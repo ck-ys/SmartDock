@@ -10,12 +10,14 @@ import type { AguiHandlers } from '@/api/smartdock/assistant/types';
 let liveHandlers: AguiHandlers | null = null;
 let resolveDone: ((r: 'finished' | 'error' | 'stopped' | 'disconnected') => void) | null = null;
 let stopCalls = 0;
-let lastInput: { resume?: Array<{ interruptId: string; status: string }> } | null = null;
+let lastInput: { resume?: Array<{ interruptId: string; status: string }>; forwardedProps?: Record<string, unknown> } | null = null;
+/** G1（2026-12-01 查漏板）：停止请求上行的 [threadId, runId]——验「只停对得上的那一轮」 */
+const stopRunCalls: Array<[string, string | undefined]> = vi.hoisted(() => []);
 vi.mock('@/api/smartdock/assistant/aguiClient', () => ({
   createAguiClient: (_opts: unknown) => ({
     startTurn: (_input: unknown, handlers: AguiHandlers) => {
       liveHandlers = handlers;
-      lastInput = _input as { resume?: Array<{ interruptId: string; status: string }> };
+      lastInput = _input as { resume?: Array<{ interruptId: string; status: string }>; forwardedProps?: Record<string, unknown> };
       const done = new Promise<'finished' | 'error' | 'stopped' | 'disconnected'>((resolve) => {
         resolveDone = resolve;
       });
@@ -33,10 +35,17 @@ vi.mock('@/api/smartdock/assistant/aguiClient', () => ({
 // 稳流① Q8①：追问拉取可控应答器（聚焦补拉用例）
 let todoResponder: (() => unknown) | null = null;
 let followupResponder: (() => unknown) | null = null;
+/** G6 多审回修：RAW 错误对账用的计划状态应答器 */
+let planStateResponder: (() => unknown) | null = null;
 vi.mock('@/api/smartdock/assistant', () => ({
   getPendingHitl: async () => ({ data: [] as unknown[] }),
   getConversationTodo: async () => (todoResponder ? todoResponder() : { code: 200, msg: 'ok', data: [] }),
-  getFollowups: async () => (followupResponder ? followupResponder() : { code: 200, msg: 'ok', data: {} })
+  getFollowups: async () => (followupResponder ? followupResponder() : { code: 200, msg: 'ok', data: {} }),
+  getAssistantPlanState: async () =>
+    planStateResponder ? planStateResponder() : { code: 200, msg: 'ok', data: { status: 'none' } },
+  stopAssistantRun: async (threadId: string, runId?: string) => {
+    stopRunCalls.push([threadId, runId]);
+  }
 }));
 
 import { useAssistant } from './useAssistant';
@@ -88,10 +97,12 @@ function stopTurn() {
 beforeEach(() => {
   todoResponder = null;
   followupResponder = null;
+  planStateResponder = null;
   lastInput = null;
   liveHandlers = null;
   resolveDone = null;
   stopCalls = 0;
+  stopRunCalls.length = 0;
   vi.clearAllTimers();
 });
 
@@ -706,6 +717,17 @@ describe('停止与门', () => {
     drain();
     expect(turn.phase).toBe('stopped');
     expect(turn.bufText).toBe('部分回答');
+  });
+
+  it('G1：停止带当前轮 runId（服务端只停对得上的那一轮）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('第一轮');
+    await Promise.resolve();
+    const rid = a.cur()!.runId;
+    a.stop();
+    await vi.waitFor(() => expect(stopRunCalls.length).toBe(1));
+    expect(stopRunCalls[0]).toEqual([a.state.threadId, rid]);
   });
 
   it('▶ 继续说完=按原问题重发', async () => {
@@ -1386,5 +1408,287 @@ describe('ckys3 题1：工具进度帧（CUSTOM tool_progress）', () => {
     expect(turn.phase).toBe('waiting');
     expect(turn.steps[0].status).toBe('run');
     expect(turn.steps[0].progress).toBeUndefined();
+  });
+});
+
+/* 2026-12-01 查漏板：切单位重置（G5）/ 计划确认失败退回（G6）/ 加载更早（G11） */
+describe('查漏板 2026-12-01', () => {
+  it('G5：切单位重置助手会话（回合清空、threadId 换新、停请求打旧会话）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('问一句');
+    await Promise.resolve();
+    const oldTid = a.state.threadId;
+    const oldRid = a.cur()!.runId;
+    expect(a.state.turns.length).toBe(1);
+    a.resetForTenantChange();
+    expect(a.state.turns.length).toBe(0);
+    expect(a.state.threadId).not.toBe(oldTid);
+    // 多审 P2：import() 的 .then 晚于 newSession，必须用同步快照的旧 threadId
+    await vi.waitFor(() => expect(stopRunCalls.length).toBeGreaterThanOrEqual(1));
+    // 2026-12-02 多审（glm54/dspro P2）：旧实现先显式 stop(true)、newSession 内又 stop(false)，
+    // 本地断流会发生两次（stopCalls=2）。旧断言用 waitFor(===1) 在第一条网络请求到达时即通过，
+    // 看不到第二次；这里直接数本地 stop 调用，恰好 1 才算过（修前此处是 2，必红）。
+    expect(stopCalls).toBe(1);
+    expect(stopRunCalls[0]).toEqual([oldTid, oldRid]);
+    stopTurn();
+    await Promise.resolve();
+  });
+
+  it('G6：确认随消息失败且服务端没收到 → 卡片退回待确认，下一次发送再带上', async () => {
+    const { a, toasts } = setup();
+    a.state.gateDone = true;
+    a.send('出个计划');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onCustom?.('plan', { planId: 'p1', title: '计划', steps: [{ label: '新增一条', state: 'pending' }] });
+    expect(turn.plan?.status).toBe('pending');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    a.notePlanDecision('confirm', 'p1');
+    expect(turn.plan?.status).toBe('confirmed');
+    a.send('按计划做');
+    await Promise.resolve();
+    // 409=数字 code：只证明这次没进 resolver，不证明计划状态没变（取消端点/另一标签页
+    // 可独立改）——先查一次 /plan/state 对账；默认应答 status=none → 按没收到退回
+    liveHandlers!.onRunError?.('服务端拒绝了这次请求', '409');
+    await vi.waitFor(() => expect(turn.plan?.status).toBe('pending'));
+    expect(toasts.some((t) => t.includes('计划确认没发出去'))).toBe(true);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    a.send('重试');
+    await Promise.resolve();
+    expect(lastInput?.forwardedProps?.planDecision).toBe('confirm');
+  });
+
+  it('G6：断网且一个帧都没收到 → 退回待确认；收到过任意帧再断线 → 不回退', async () => {
+    const { a, toasts } = setup();
+    a.state.gateDone = true;
+    a.send('出个计划');
+    await Promise.resolve();
+    liveHandlers!.onCustom?.('plan', { planId: 'p1', title: '计划', steps: [{ label: '新增一条', state: 'pending' }] });
+    const planTurn = a.cur()!;
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    // ① 断网：请求没送达，一个回应帧都没有 → 卡片退回待确认
+    a.notePlanDecision('confirm', 'p1');
+    a.send('按计划做');
+    await Promise.resolve();
+    resolveDone?.('disconnected');
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(planTurn.plan?.status).toBe('pending');
+    expect(toasts.some((t) => t.includes('计划确认没发出去'))).toBe(true);
+
+    // ② 只收到 RUN_STARTED 就断线（多审 P2 回归）：服务端已受理，不能退回——
+    //    旧判据看「有没有正文/工具/思考」，这个窗口里三者全空会被误判成「没送达」
+    a.notePlanDecision('confirm', 'p1');
+    a.send('再按计划做');
+    await Promise.resolve();
+    liveHandlers!.onFrame?.();
+    resolveDone?.('disconnected');
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(planTurn.plan?.status).toBe('confirmed');
+
+    // ③ 已收到正文再断线：同样不回退
+    a.notePlanDecision('confirm', 'p1');
+    a.send('还按计划做');
+    await Promise.resolve();
+    liveHandlers!.onFrame?.();
+    liveHandlers!.onTextStart?.('m1', 'assistant');
+    liveHandlers!.onTextDelta?.('m1', '处理中');
+    resolveDone?.('disconnected');
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(planTurn.plan?.status).toBe('confirmed');
+  });
+
+  it('G6：RAW 业务错误（无 code）→ 查计划状态对账：仍待确认才退回，已过期按服务端真值', async () => {
+    const { a, toasts } = setup();
+    a.state.gateDone = true;
+    a.send('出个计划');
+    await Promise.resolve();
+    liveHandlers!.onCustom?.('plan', { planId: 'p1', title: '计划', steps: [{ label: '新增一条', state: 'pending' }] });
+    const planTurn = a.cur()!;
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    // ① 服务端仍是 pending（确认没进去）→ 退回待确认，重试能再带上
+    a.notePlanDecision('confirm', 'p1');
+    a.send('按计划做');
+    await Promise.resolve();
+    a.cur()!.autoRetried = true; // 关掉 800ms 自动重试，避免测试结束后的定时器串场
+    planStateResponder = () => ({ code: 200, msg: 'ok', data: { status: 'pending', planId: 'p1' } });
+    liveHandlers!.onRunError?.('这张计划卡已经处理过了，请刷新后再试');
+    await vi.waitFor(() => expect(planTurn.plan?.status).toBe('pending'));
+    expect(toasts.some((t) => t.includes('计划确认没发出去'))).toBe(true);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    // ② 服务端已过期（409 对账后）→ 按服务端真值刷成已过期，不把决策挂回去反复撞 409
+    a.notePlanDecision('confirm', 'p1');
+    a.send('再按计划做');
+    await Promise.resolve();
+    a.cur()!.autoRetried = true;
+    planStateResponder = () => ({ code: 200, msg: 'ok', data: { status: 'expired', planId: 'p1' } });
+    const before = toasts.filter((t) => t.includes('计划确认没发出去')).length;
+    liveHandlers!.onRunError?.('这张计划卡已经处理过了，请刷新后再试');
+    await vi.waitFor(() => expect(planTurn.plan?.status).toBe('expired'));
+    expect(toasts.filter((t) => t.includes('计划确认没发出去')).length).toBe(before);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+  });
+
+  it('G6（2026-12-02 多审）：数字 code 失败但对账发现服务端已取消 → 按真值刷卡，不退回', async () => {
+    const { a, toasts } = setup();
+    a.state.gateDone = true;
+    a.send('出个计划');
+    await Promise.resolve();
+    liveHandlers!.onCustom?.('plan', { planId: 'p1', title: '计划', steps: [{ label: '新增一条', state: 'pending' }] });
+    const planTurn = a.cur()!;
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    a.notePlanDecision('confirm', 'p1');
+    a.send('按计划做');
+    await Promise.resolve();
+    planStateResponder = () => ({ code: 200, msg: 'ok', data: { status: 'cancelled', planId: 'p1' } });
+    liveHandlers!.onRunError?.('服务端拒绝了这次请求', '409');
+    await vi.waitFor(() => expect(planTurn.plan?.status).toBe('cancelled'));
+    // 服务端已经取消：不该再把「确认」挂回队列（否则下一条消息又撞一次）
+    expect(toasts.some((t) => t.includes('计划确认没发出去'))).toBe(false);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    a.send('下一句');
+    await Promise.resolve();
+    expect(lastInput?.forwardedProps?.planDecision).toBeUndefined();
+  });
+
+  it('G6（2026-12-02 多审）：对账请求本身失败 → 退回待确认并挂回决策（未知时不丢）', async () => {
+    const { a, toasts } = setup();
+    a.state.gateDone = true;
+    a.send('出个计划');
+    await Promise.resolve();
+    liveHandlers!.onCustom?.('plan', { planId: 'p1', title: '计划', steps: [{ label: '新增一条', state: 'pending' }] });
+    const planTurn = a.cur()!;
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    a.notePlanDecision('confirm', 'p1');
+    a.send('按计划做');
+    await Promise.resolve();
+    a.cur()!.autoRetried = true; // 关掉 800ms 自动重试，避免测试结束后的定时器串场
+    planStateResponder = () => {
+      throw new Error('network down');
+    };
+    liveHandlers!.onRunError?.('连接中断', '');
+    await vi.waitFor(() => expect(planTurn.plan?.status).toBe('pending'));
+    expect(toasts.some((t) => t.includes('计划确认没发出去'))).toBe(true);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    a.send('重试');
+    await Promise.resolve();
+    expect(lastInput?.forwardedProps?.planDecision).toBe('confirm');
+  });
+
+  it('G6（2026-12-02 多审）：对账晚归时回合上的决策已被清空 → 仍退回并挂回，下一条再带上', async () => {
+    // 自动重试会复用同一回合并把 planDecisionSent 清空；旧实现的对账在异步回来后再读回合
+    // 字段，读到的永远是 null → 卡片停在「已确认」、决策静默丢失（既不退回也不重发）
+    const { a, toasts } = setup();
+    a.state.gateDone = true;
+    a.send('出个计划');
+    await Promise.resolve();
+    liveHandlers!.onCustom?.('plan', { planId: 'p1', title: '计划', steps: [{ label: '新增一条', state: 'pending' }] });
+    const planTurn = a.cur()!;
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    a.notePlanDecision('confirm', 'p1');
+    a.send('按计划做');
+    await Promise.resolve();
+    let resolveState: ((v: unknown) => void) | null = null;
+    planStateResponder = () => new Promise((r) => (resolveState = r));
+    liveHandlers!.onRunError?.('服务端拒绝了这次请求', '409');
+    // 模拟自动重试已把决策取走（真实路径由 800ms 重试触发；这里直接模拟那一瞬间的状态）
+    a.cur()!.planDecisionSent = null;
+    resolveState!({ code: 200, msg: 'ok', data: { status: 'pending', planId: 'p1' } });
+    await vi.waitFor(() => expect(planTurn.plan?.status).toBe('pending'));
+    expect(toasts.some((t) => t.includes('计划确认没发出去'))).toBe(true);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+
+    a.send('重试');
+    await Promise.resolve();
+    expect(lastInput?.forwardedProps?.planDecision).toBe('confirm');
+  });
+
+  it('G11：更早一页游标与并到前面重放', () => {
+    const { a } = setup();
+    a.rebuildFromHistory([
+      { id: 101, role: 'user', content: 'q101' },
+      { id: 102, role: 'assistant', content: 'a102' }
+    ]);
+    expect(a.earliestHistoryId()).toBe(101);
+    a.prependEarlierHistory([
+      { id: 99, role: 'user', content: 'q99' },
+      { id: 100, role: 'assistant', content: 'a100' }
+    ]);
+    expect(a.earliestHistoryId()).toBe(99);
+    expect(a.state.turns.length).toBe(2);
+    expect(a.state.turns[0].question).toBe('q99');
+  });
+
+  it('G11：雪花 id 是字符串，游标原样保留（Number() 丢精度会指错位置）', () => {
+    const { a } = setup();
+    a.rebuildFromHistory([
+      { id: '9000000000000000151', role: 'user', content: 'q' },
+      { id: '9000000000000000152', role: 'assistant', content: 'a' }
+    ]);
+    expect(a.earliestHistoryId()).toBe('9000000000000000151');
+  });
+
+  it('G11（2026-12-02 多审）：已确认的计划卡不再算「翻页会丢的状态」，待确认/已挂决策才算', async () => {
+    // 旧口径把 confirmed 也算「忙」：确认过一次的计划卡永远留在回合里 → 「加载更早」永久被拒
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('出个计划');
+    await Promise.resolve();
+    liveHandlers!.onCustom?.('plan', { planId: 'p1', title: '计划', steps: [{ label: '新增一条', state: 'pending' }] });
+    expect(a.hasVolatilePlanState()).toBe(true); // 待回答的卡：重放会把它清掉
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    a.notePlanDecision('confirm', 'p1');
+    expect(a.hasVolatilePlanState()).toBe(true); // 点了确认还没发出去：决策会被清掉
+    a.send('按计划做');
+    await Promise.resolve();
+    expect(a.hasVolatilePlanState()).toBe(false); // 决策已随请求上行，卡面只是历史展示
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(a.hasVolatilePlanState()).toBe(false);
+  });
+
+  it('G11：游标按会话核对——A 会话的游标不能被 B 会话拿去翻页（多审 P2）', () => {
+    const { a } = setup();
+    a.rebuildFromHistory(
+      [
+        { id: 101, role: 'user', content: 'q101' },
+        { id: 102, role: 'assistant', content: 'a102' }
+      ],
+      'thread-aaaaaaaa',
+      [],
+      'conv-1'
+    );
+    expect(a.earliestHistoryId('conv-1')).toBe(101);
+    // 宿主切到另一个会话但单例里还是 A 的历史镜像（竞态/晚归）→ 不许给游标
+    expect(a.earliestHistoryId('conv-2')).toBeNull();
+    // 不传 convId（旧调用）保持原行为
+    expect(a.earliestHistoryId()).toBe(101);
+    // 翻页前插不改变所属会话
+    a.prependEarlierHistory([{ id: 99, role: 'user', content: 'q99' }]);
+    expect(a.earliestHistoryId('conv-1')).toBe(99);
+    expect(a.earliestHistoryId('conv-2')).toBeNull();
   });
 });

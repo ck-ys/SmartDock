@@ -301,6 +301,7 @@ export function createAguiClient(options: AguiClientOptions = {}) {
         const ev = parseEventFrame(f);
         if (ev) {
           sawFrame = true;
+          h.onFrame?.();
           dispatch(ev, gate);
           if (terminal) {
             try {

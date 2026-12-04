@@ -273,6 +273,12 @@ export interface AssistantTurn {
     steps: Array<{ label: string; state: 'pending' | 'run' | 'done' | 'edit' }>;
     status?: 'pending' | 'confirmed' | 'cancelled' | 'adjusted' | 'expired';
   } | null;
+  /** G6（2026-12-01 查漏板）：本轮随消息上行带走的计划决策——发送失败且服务端没收到时
+   *  用它把卡片退回「待确认」并挂回 planDecisionNext，点发送重试会再带一次 */
+  planDecisionSent?: { kind: 'confirm' | 'cancel' | 'adjust'; planId?: string } | null;
+  /** 2026-12-02 多审（hy4fh P2）：发这一轮时的会话代数——旧回合的晚归错误/对账不得把
+   *  决策挂回已经切走的新会话（切会话会清空 planDecisionNext 并递增 convGen）。 */
+  convGenAtSend?: number;
   /** G3-A1：MCP elicitation 反问卡（CUSTOM 'elicitation' 帧，run 内挂起随本回合走）；
    *  作答走独立端点不走 resolveHitl；过期前端本地收卡（后端超时 CANCEL 兜底闭环） */
   elicitations: import('@/api/smartdock/assistant').AssistantElicitationCard[];
@@ -1270,6 +1276,17 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         }
         turn.errorCode = code || '';
         turn.phase = 'error';
+        // G6（2026-12-01 查漏板）：计划确认随这条消息上行。服务端没收到时卡片不能停在「已确认」。
+        // 2026-12-02 多审回修：
+        // ① 旧回合的晚归错误不得把决策挂回已切走的新会话（代数不符直接不碰共享决策位）；
+        // ② 数字 code 只证明「本次没进 resolver」，不证明「计划状态没变」（取消端点/另一标签页
+        //    可独立改状态）——数字与空 code 都走一次 /plan/state 对账；非数字=RUN_ERROR 已受理不动。
+        const codeStr = String(turn.errorCode || '');
+        const serverAccepted = codeStr !== '' && !/^\d+$/.test(codeStr);
+        const sameGen = turn.convGenAtSend === undefined || turn.convGenAtSend === convGen;
+        if (sameGen && turn.planDecisionSent?.planId && (codeStr === '' || /^\d+$/.test(codeStr))) {
+          reconcilePlanDecision(turn);
+        }
         clearRunProgress(turn); // 挂起在途工具的进度小字不再说「执行中」（三审席2 P2）
         // AU-23: 错误轮同样收尾——否则打字机光标永久闪烁、部分文本永不渲染 md、ticker 不停
         turn.streamDone = true;
@@ -1286,8 +1303,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           // 三审 P1：非数字 code = 服务端真发过 RUN_ERROR 帧（这一轮已登记、user 消息已落库），
           // 重试带 resumeRound 让后端跳过二次落库；数字 code = HTTP 前置拒绝（429 等，多发生在落库前），
           // 仍按普通轮落一次消息。
-          const codeStr = String(turn.errorCode || '');
-          const serverAccepted = codeStr !== '' && !/^\d+$/.test(codeStr);
           const retryFwd = serverAccepted ? { ...payload.fwd, resumeRound: true } : payload.fwd;
           let waits = 0;
           const go = () => {
@@ -1459,6 +1474,17 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     return v;
   }
 
+  /** G11（2026-12-02 多审 dspro P1）：翻页会重放历史、清掉内存里的计划卡与暂存决策。
+   *  只有「待回答的计划卡」和「点了确认还没发出去」（planDecisionNext）是真会丢的东西；
+   *  已确认/已取消的卡只是历史展示，不该永久堵住翻页（旧口径把 confirmed 也算进来，
+   *  一张确认过的计划卡能让「加载更早」永远提示忙）。 */
+  function hasVolatilePlanState(): boolean {
+    if (planDecisionNext !== null) {
+      return true;
+    }
+    return state.turns.some((t) => t.plan?.status === 'pending');
+  }
+
   /** 计划状态轮询定时器（planId → timer）；会话重置/销毁时统一清 */
   const planPollTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 四审回修（dsflash-P2-9）：正在轮询的 planId 登记表——定时器在 tick 间会短暂为空，
@@ -1470,7 +1496,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   const PLAN_POLL_MAX = 100;
 
   /** 把某个 planId 的最新状态回填到所有回合（旧卡跨标签页同步） */
-  function applyPlanStatus(planId: string, status: 'confirmed' | 'cancelled' | 'adjusted' | 'expired') {
+  function applyPlanStatus(planId: string, status: 'pending' | 'confirmed' | 'cancelled' | 'adjusted' | 'expired') {
     for (const t of state.turns) {
       if (t.plan?.planId === planId) {
         // 三审回修（dsflash-P2-5）：模型确认后重新 submit_plan 时，thread 里会出现新 planId，
@@ -1568,6 +1594,80 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     return readSkillId(uid, state.threadId, localStorage);
   }
 
+  /** G6（2026-12-01 多审回修）：把随消息上行、但确认服务端没收到的计划决策退回待确认。
+   *  下一次发送（含自动重试）会再带上这次确认。
+   *  2026-12-02 多审回修：pd 由调用方传入——自动重试会复用同一回合并把 planDecisionSent
+   *  清空，异步对账晚归时不能再回读回合字段（否则退回静默失效）；跨会话的晚归直接丢弃。 */
+  function revertPlanDecision(
+    turn: AssistantTurn,
+    pdOverride?: { kind: 'confirm' | 'cancel' | 'adjust'; planId?: string } | null
+  ) {
+    if (turn.convGenAtSend !== undefined && turn.convGenAtSend !== convGen) {
+      return;
+    }
+    const pd = pdOverride ?? turn.planDecisionSent;
+    if (!pd?.planId) {
+      return;
+    }
+    planDecisionNext = planDecisionNext ?? pd;
+    applyPlanStatus(pd.planId, 'pending');
+    toast('计划确认没发出去，卡片已退回「待确认」——点发送重试会带上这次确认', 'err');
+  }
+
+  /** G6（2026-12-01 多审回修）：服务端对账得到的真值优先——直接落状态，不走「已确认不降级」
+   *  守卫（那条守卫防的是旧卡轮询误伤；这里是我们刚发的决策被服务端判过期，卡面必须说实话）。 */
+  function forcePlanStatus(planId: string, status: 'pending' | 'confirmed' | 'cancelled' | 'adjusted' | 'expired') {
+    for (const t of state.turns) {
+      if (t.plan?.planId === planId) {
+        t.plan.status = status;
+      }
+    }
+  }
+
+  /** G6（2026-12-01 多审回修）：RAW 业务错误（无 code）或带数字 code 的失败，服务端都可能已受理，
+   *  不能盲目退回——查一次计划状态：仍是 pending 才退回重试；已 confirmed/cancelled/expired 就按
+   *  服务端真值刷卡。这样「卡已过期/已处理」的 409 不会把决策挂回去反复撞 409。
+   *  2026-12-02 多审回修：pd 由调用方传入并贯穿异步链（自动重试会清 turn.planDecisionSent）；
+   *  会话代数取发这一轮时的快照——晚归的对账不得动已经切走的新会话；
+   *  对账本身失败时退回待确认——「服务端到底收没收到」未知，让用户重试是唯一不丢决策的路。 */
+  function reconcilePlanDecision(
+    turn: AssistantTurn,
+    pdOverride?: { kind: 'confirm' | 'cancel' | 'adjust'; planId?: string } | null
+  ) {
+    const pd = pdOverride ?? turn.planDecisionSent;
+    const tid = state.threadId;
+    if (!pd?.planId || !tid) {
+      return;
+    }
+    const myGen = turn.convGenAtSend ?? convGen;
+    void getAssistantPlanState(tid)
+      .then((raw) => {
+        if (myGen !== convGen) {
+          return;
+        }
+        const body =
+          (raw as unknown as { data?: { status?: string; planId?: string } })?.data ??
+          (raw as unknown as { status?: string; planId?: string });
+        const st = body?.status;
+        if (body?.planId && body.planId !== pd.planId) {
+          forcePlanStatus(pd.planId, 'expired');
+          return;
+        }
+        if (st === 'confirmed' || st === 'cancelled' || st === 'adjusted' || st === 'expired') {
+          forcePlanStatus(pd.planId, st);
+          return;
+        }
+        // pending / 空 / 未知状态（含旧后端不支持对账接口）：按「没收到」处理，退回待确认
+        revertPlanDecision(turn, pd);
+      })
+      .catch(() => {
+        if (myGen !== convGen) {
+          return;
+        }
+        revertPlanDecision(turn, pd);
+      });
+  }
+
   /** 发起一轮（runTurn；history 镜像同步 user 消息）。fwd=请求级标记（思考档位等，AGUI forwardedProps 通道） */
   async function runTurn(q: string, stamp = '', fwd: Record<string, unknown> = {}, retryDepth = 0, reuse?: AssistantTurn) {
     // R1：禁用统一闸（队列续发/立即发送/继续说完/须知门均汇入此处，见 assertUsable）
@@ -1585,6 +1685,17 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     // 计划决策由宿主点击时显式写入 planDecisionNext（不信自然语言文案）；
     // 这里只取一次并随请求上行，不带=计划卡仍挂着，后端继续硬拒写操作。
     const planDecision = takePlanDecision();
+    // G6：记在本回合上——发送失败（服务端没收到）时按它退回卡片并挂回决策
+    turn.planDecisionSent = planDecision;
+    // 2026-12-02 多审（hy4fh P2）：记下会话代数——旧回合的晚归错误/对账不得把决策挂回新会话
+    turn.convGenAtSend = convGen;
+    // 决策重新随消息上行（首次点击已是该状态，重试/失败重发时把卡片恢复回来）——幂等
+    if (planDecision?.planId) {
+      applyPlanStatus(
+        planDecision.planId,
+        planDecision.kind === 'confirm' ? 'confirmed' : planDecision.kind === 'cancel' ? 'cancelled' : 'adjusted'
+      );
+    }
     turn.stamp = stamp;
     if (!reuse) {
       // 二审 P1：尾部悬挂的压缩/熔断标记由新回合接管（否则横幅永远漂在最新回答下面）
@@ -1643,7 +1754,13 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     };
     turn.runId = input.runId;
     const myGen = convGen;
-    const myHandle = client.startTurn(input, handlers(turn));
+    // 多审 P2：记「有没有收到过任意一帧」——断线时区分「请求没送达」与「已受理后断流」
+    let sawFrame = false;
+    const hs = handlers(turn);
+    hs.onFrame = () => {
+      sawFrame = true;
+    };
+    const myHandle = client.startTurn(input, hs);
     handle = myHandle;
     const result = await myHandle.done;
     // 归属守卫：仅当 handle 仍属于本回合才清（新回合可能已接管共享槽位）
@@ -1683,6 +1800,12 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       sweepStaleHitlCards(turn);
       ensureTypingLoop();
     } else if (result === 'disconnected') {
+      // G6（2026-12-01 多审回修）：断线也分两种。一个帧都没收到 = 请求大概率没送达
+      // （服务端不知道你确认过），退回计划卡；收到过任意帧（含 RUN_STARTED）再断 = 服务端
+      // 已受理，不能退（重复确认会被 409 拒）。
+      if (!sawFrame && turn.planDecisionSent?.planId) {
+        revertPlanDecision(turn);
+      }
       if (!turn.errorMsg) {
         turn.errorMsg = '连接已断开，内容可能不完整';
         if (turn.phase !== 'done' && turn.phase !== 'error') {
@@ -1862,9 +1985,16 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     handle?.stop();
     // G1 乙类#5：服务端真取消（fire-and-forget——本地断流照旧先行，后端秒级落终态
     // 而非等 60s 收割；失败静默：会话已不在/已停=幂等无事发生）
+    // 2026-12-01 查漏板 G1：带上本轮 runId——「立即发送」先停后发的请求若晚到，
+    // 服务端只停对得上的那一轮，不会误停刚发出去的新轮。
     if (state.threadId) {
+      // 2026-12-01 多审 P2：threadId 必须同步快照——import() 的 .then 是微任务，
+      // 切单位/新会话会在同一个同步块里把 state.threadId 换成新值，晚读会把停请求
+      // 打到新会话上（旧 run 反而没人停）。
+      const tid = state.threadId;
+      const activeRunId = cur()?.runId;
       import('@/api/smartdock/assistant')
-        .then((m) => m.stopAssistantRun(state.threadId))
+        .then((m) => m.stopAssistantRun(tid, activeRunId))
         .catch((e: any) => {
           // 四审回修（dsflash-P2-5）：409=这轮在另一台实例上，本机没有它的现场。本地已断流，
           // 但对端还在出字——必须让人知道要刷新回去再停，不能只弹一条通用错误。
@@ -2034,6 +2164,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         ...(currentSkillId() ? { skillId: currentSkillId() } : {})
       }
     };
+    // 2026-12-02 多审（dspro P2）：补跑同样是独立 run——记下 runId，空回答卡拉 /run/{runId}/issue
+    // 与「停止」定向都靠它（此前 resume 轮的 runId 从不上报，停止可能停错一轮）
+    resumeTurn.runId = input.runId;
     const myGen = convGen;
     // 三审 P1-2：resume 必须覆盖本轮全部悬挂（服务端集合全等校验）——点击卡按用户意图
     // resolved/cancelled，其余未展示卡一律 cancelled（确认轮被拒的工具模型会重新询问）。
@@ -2176,6 +2309,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     state.lastCompactionBlocked = null;
     // autoLevel 是跨会话的全局偏好（原型口径），新会话不重置
     history.length = 0; // 历史镜像同步清空——旧会话指令带入新 thread 会幽灵重放（E2E 实证）
+    rawHistory = []; // G11：更早一页的游标随会话清空
+    rawHistoryConvId = null;
     state.threadId = uuid();
     if (persistKey) {
       try {
@@ -2437,6 +2572,22 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     attemptIssue(0);
   }
 
+  /** G11（2026-12-01 查漏板）：最近一次回放用的原始消息页——「加载更早」按它最早一条 id
+   *  向前翻，并把更早一页并到前面整体重放。只存只读副本，live 回合不写它。 */
+  type HistoryMsg = {
+    id?: number | string;
+    role: string;
+    content: string;
+    totalTokens?: number;
+    toolSteps?: string | null;
+    followupSuggestions?: string | null;
+    endReason?: string | null;
+  };
+  let rawHistory: HistoryMsg[] = [];
+  /** G11（2026-12-01 多审 P2）：rawHistory 属于哪个会话——抽屉与工作台共用单例，
+   *  游标必须按会话核对；不核会把 A 会话的游标拿去翻 B 会话（翻出错会话的更早消息）。 */
+  let rawHistoryConvId: string | null = null;
+
   function rebuildFromHistory(
     messages: Array<{
       id?: number | string;
@@ -2448,8 +2599,11 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       endReason?: string | null;
     }>,
     threadId?: string,
-    issues?: AssistantRunIssue[]
+    issues?: AssistantRunIssue[],
+    convId?: string | null
   ) {
+    rawHistory = [...messages];
+    rawHistoryConvId = convId ?? null;
     // 先按新会话收敛（批H P1-3）：清队列+代数递增（在途回合收尾作废）+sending 复位
     // （stop 的 abort settle 可能滞后数秒——重建的是只读视图，UI 不应停留在旧回合的发送态）
     resetForNewSession();
@@ -2569,6 +2723,40 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       void restorePendingHitl(restoreTid);
       // Q4 甲：反问卡刷新续走——查 pending 补卡/续时，不再依赖重放旧帧
       void restorePendingAskUser(restoreTid);
+    }
+  }
+
+  /** G11（2026-12-01 查漏板）：当前历史镜像里最早一条消息的 id——「加载更早」的游标。
+   *  原样返回：后端 Long 经 BigNumberSerializer 是字符串，雪花 id 超出 JS 安全整数，
+   *  一旦 Number() 会丢精度（活体实测 9000000000000000151 → 9000000000000000000，
+   *  游标指到全部消息之前，翻页永远空）。无历史 / 没有 id（历史回放前）→ null。
+   *  convId 传入时必须与 rawHistory 所属会话一致，否则 null（多审 P2：跨宿主串游标）。 */
+  function earliestHistoryId(convId?: string | null): number | string | null {
+    if (convId !== undefined && convId !== null && rawHistoryConvId !== null && rawHistoryConvId !== convId) {
+      return null;
+    }
+    const id = rawHistory[0]?.id;
+    if (id === undefined || id === null || id === '') {
+      return null;
+    }
+    return id;
+  }
+
+  /** G11：把更早一页并到历史镜像前部并整体重放（宿主「加载更早的消息」调）。
+   *  issues 传原会话问题行——已挂的「为什么没回答」不能因为翻页丢。 */
+  function prependEarlierHistory(older: HistoryMsg[], issues?: AssistantRunIssue[]) {
+    if (older.length === 0) {
+      return;
+    }
+    // 2026-12-02 多审（dsflash P2）：rebuildFromHistory 会复位「已归档」标记并清空待办清单——
+    // 同会话往前翻一页不该把这两样弄丢，重放后按原值补回并重拉清单
+    const archived = state.curConvArchived;
+    const tid = state.threadId;
+    rawHistory = [...older, ...rawHistory];
+    rebuildFromHistory(rawHistory, tid, issues, rawHistoryConvId);
+    state.curConvArchived = archived;
+    if (tid) {
+      void loadTodo(tid);
     }
   }
 
@@ -2693,6 +2881,19 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     resetForNewSession();
     stopTypingLoop();
     state.turns = [];
+    rawHistory = [];
+    rawHistoryConvId = null;
+  }
+
+  /**
+   * 切单位（2026-12-01 查漏板 G5）：页面数据全换成新单位了，助手缓存还按「谁在用」存着——
+   * 不重置的话抽屉里仍是上一个单位的会话，下一条消息却已带新单位。停掉在途轮并开新会话
+   * （threadId 换新、回合/历史/队列清空）；抽屉宿主监听同一事件把自己收起。
+   */
+  function resetForTenantChange() {
+    // 2026-12-02 多审（glm54/dspro P2）：不再先显式 stop(true)——newSession→resetForNewSession
+    // 内部就会 stop(false)，两次调用会打两次停止请求（且都读旧 threadId，第二次纯属浪费）。
+    newSession();
   }
 
   return {
@@ -2721,6 +2922,11 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     queueResume,
     gateOk,
     rebuildFromHistory,
+    /** G11：更早一页游标 + 前插重放（宿主「加载更早的消息」） */
+    earliestHistoryId,
+    prependEarlierHistory,
+    /** G11（2026-12-02 多审）：翻页会丢的内存态——待回答计划卡 / 已点但还没发出的决策 */
+    hasVolatilePlanState,
     recoverInterrupt,
     setThinkShow,
     newSession,
@@ -2728,6 +2934,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     branchFrom,
     resetForNewSession,
     dispose,
+    resetForTenantChange,
     /** 单例多宿主切换：bind 压栈生效（当前可见宿主接管草稿/toast/鉴权回调） */
     bind: (b: AssistantBindings) => {
       bindStack.push(b);
@@ -2758,6 +2965,19 @@ export function useAssistant(options: UseAssistantOptions = {}) {
  */
 const assistantPool = new Map<string, ReturnType<typeof useAssistant>>();
 
+/** 切单位广播只绑一次（2026-12-01 查漏板 G5）：池里所有实例一起重置。
+ *  只在本模块的池入口绑定，直接 useAssistant() 的测试实例不碰 window。 */
+let tenantListenerBound = false;
+function bindTenantResetListener() {
+  if (tenantListenerBound || typeof window === 'undefined') {
+    return;
+  }
+  tenantListenerBound = true;
+  window.addEventListener('tenant-changed', () => {
+    assistantPool.forEach((a) => a.resetForTenantChange());
+  });
+}
+
 export function getAssistant(userId: string | number): ReturnType<typeof useAssistant> {
   const key = String(userId ?? '0');
   let a = assistantPool.get(key);
@@ -2765,6 +2985,7 @@ export function getAssistant(userId: string | number): ReturnType<typeof useAssi
     a = useAssistant({ persistKey: 'assistant:thread:' + key });
     assistantPool.set(key, a);
   }
+  bindTenantResetListener();
   return a;
 }
 

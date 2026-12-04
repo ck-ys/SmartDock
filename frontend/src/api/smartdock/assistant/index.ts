@@ -431,7 +431,12 @@ export function getConversationByThread(threadId: string) {
   return request({ url: '/assistant/conversation/by-thread', method: 'get', params: { threadId } });
 }
 
-export function listMessages(conversationId: number | string, params?: { limit?: number; pageNum?: number; tail?: boolean }) {
+/** 历史消息。beforeId（2026-12-01 查漏板 G11）：按 id 游标向前翻「更早一页」，
+ *  与 tail/pageNum 互斥，优先命中（长会话尾部 100 条之外的历史入口）。 */
+export function listMessages(
+  conversationId: number | string,
+  params?: { limit?: number; pageNum?: number; tail?: boolean; beforeId?: number | string }
+) {
   return request<AssistantMessage[]>({
     url: `/assistant/conversation/${conversationId}/messages`,
     method: 'get',
@@ -827,12 +832,14 @@ export function removeAssistantFavorite(content: string) {
   return request<string[]>({ url: '/assistant/favorite/remove', method: 'post', data: { content } });
 }
 
-/** G1 乙类#5：停止生成=服务端真取消（定向 interrupt 在跑 run；断连不打断不受影响） */
-export function stopAssistantRun(threadId: string) {
+/** G1 乙类#5：停止生成=服务端真取消（定向 interrupt 在跑 run；断连不打断不受影响）。
+ *  2026-12-01 查漏板 G1：带上 runId，服务端只停对得上的那一轮——「立即发送」先停后发的
+ *  请求晚到时，不能把刚发出去的新一轮误停。 */
+export function stopAssistantRun(threadId: string, runId?: string) {
   return request({
     url: '/assistant/conversation/stop',
     method: 'post',
-    params: { threadId },
+    params: { threadId, ...(runId ? { runId } : {}) },
     headers: threadHeaders(threadId)
   });
 }

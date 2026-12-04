@@ -252,6 +252,9 @@
         @fill="onFillDraft"
         @new-session="onNewSession"
         @tour="startTour"
+        :has-earlier="hasEarlier"
+        :earlier-busy="earlierBusy"
+        @load-earlier="loadEarlier"
         @open-help="help.show()"
         @branch="onBranch"
         @ask="(t) => onSend(t, '')"
@@ -400,6 +403,7 @@ import { useHelpModal } from '@/components/Assistant/helpModal';
 import { relTime, cnEpoch, cnDayDiff } from '@/components/Assistant/time';
 import { displayTitle, renameSeed, shouldRename } from '@/utils/assistantTitle';
 import { pushToast } from '@/components/Assistant/toastStore';
+import { useEarlierMessages, type HistoryRow } from '@/components/Assistant/useEarlierMessages';
 import { assistantName } from '@/components/Assistant/nameState';
 import MsgFlow from '@/components/Assistant/MsgFlow.vue';
 import HitlDock from '@/components/Assistant/HitlDock.vue';
@@ -678,12 +682,23 @@ const {
   queueResume,
   gateOk,
   rebuildFromHistory,
+  earliestHistoryId,
+  prependEarlierHistory,
   recoverInterrupt,
   setThinkShow,
   newSession,
   loadTodo,
   branchFrom
 } = getAssistant(userStore.userId);
+/* G11（2026-12-01 查漏板）：长会话只载入尾部 100 条——顶部「加载更早的消息」按最早一条 id 向前
+ * 翻一页（100 条）并前插重放。逻辑与守卫在 useEarlierMessages，这里只把宿主能力接进去。 */
+const { earlierBusy, hasEarlier, applyHistory, resetEarlierState, loadEarlier } = useEarlierMessages({
+  state,
+  hasVolatilePlanState: () => getAssistant(userStore.userId).hasVolatilePlanState(),
+  rebuildFromHistory,
+  earliestHistoryId,
+  prependEarlierHistory
+});
 // 单例多宿主绑定：会话页在场时草稿/toast/鉴权提示归本页（离开页面不清状态——单例池跨路由存续）
 // H8：持有绑定引用——unbind 按身份弹，抽屉还开着时本页卸载不再误弹抽屉的绑定
 const hostBinding: AssistantBindings = {
@@ -891,6 +906,9 @@ function onBranch(turn: AssistantTurn) {
     return;
   }
   branchFrom(turn);
+  // G11（多审 P2）：分支后是新的 thread（无历史可翻），游标必须复位——
+  // 否则「加载更早」会把原会话的旧消息插进分支会话
+  resetEarlierState();
   composerRef.value?.focus();
 }
 function onPageGoto(p: { missionId: string; missionName: string }) {
@@ -957,6 +975,7 @@ function onNewSession() {
     stop(true);
   }
   newSession();
+  resetEarlierState();
   selected.value = null;
   selectedId.value = '';
   actions.value = [];
@@ -1085,6 +1104,7 @@ async function loadMoreConversations() {
 
 /** 打开会话：DB messages 重放进单例（rebuildFromHistory 同步 threadId+清队列，P1-4/P1-3）+动作账本 */
 let openSeq = 0;
+
 async function openConversation(c: AssistantConversation) {
   // 批A三审 P1：自动化视图里主区显示的是路由子页——点会话先回 /agent，
   // 否则状态悄悄换了、在途回答被掐、画面却还停在自动化页
@@ -1133,15 +1153,10 @@ async function openConversation(c: AssistantConversation) {
     if (openSeq !== mySeq) {
       return;
     }
-    const list = msgs?.data ?? [];
+    const list = (msgs?.data ?? []) as HistoryRow[];
     const issueRows = issues?.data ?? [];
-    if (list.length > 0) {
-      rebuildFromHistory(list, c.threadId, issueRows);
-    } else {
-      // 空会话保 threadId（AU-16）：旧路径 newSession() 换新 uuid——左侧行高亮
-      // 仍挂旧行、消息却落新 thread，旧行永远空着（身份漂移）
-      rebuildFromHistory([], c.threadId, issueRows);
-    }
+    // 空会话也走 applyHistory：保 threadId（AU-16）且把「更早」游标复位
+    applyHistory(list, c.threadId, issueRows, c.id);
     state.curConvArchived = archived;
     actions.value = acts?.data ?? [];
     // ZCode 对齐 Q2（批B）：恢复该会话的任务清单（StatPanel TODO 分区）

@@ -99,6 +99,38 @@ describe('createAguiClient', () => {
     expect(calls.join(',')).toBe('ts:m1|assistant,td:m1|你,td:m1|好,te:m1,ws:c1|query_my_todos,we:c1,wr:c1|{"rows":20},fin:[object Object]');
   });
 
+  it('onFrame 每收到一个事件帧调一次（G6 断线「没送达 vs 已受理」的计数锚）', async () => {
+    // useAssistant 靠它区分「一个帧都没收到=请求大概率没送达」与「收到过再断=服务端已受理」，
+    // 调少一次会把已受理的确认判成没送达、退回卡片再重发 → 409 死循环
+    const onFrame = vi.fn();
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        sseResponse([
+          ev(AGUI_EVENT.RUN_STARTED),
+          ev(AGUI_EVENT.TEXT_MESSAGE_CONTENT, { messageId: 'm1', delta: 'x' }),
+          ev(AGUI_EVENT.RUN_FINISHED)
+        ])
+      );
+    const client = createAguiClient();
+    const handle = client.startTurn({ runId: 'r1', threadId: 't1', messages: [] }, recorder({ onFrame }));
+    await expect(handle.done).resolves.toBe('finished');
+    expect(onFrame).toHaveBeenCalledTimes(3);
+  });
+
+  it('HTTP 200 单体业务 JSON（零事件帧）不触发 onFrame', async () => {
+    const onFrame = vi.fn();
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        new Response('{"code":500,"msg":"今日 50 回合已用完"}', { status: 200, headers: { 'content-type': 'application/json' } })
+      );
+    const client = createAguiClient({ ...immediate });
+    const handle = client.startTurn({ runId: 'r1', threadId: 't1', messages: [] }, recorder({ onFrame }));
+    await expect(handle.done).resolves.toBe('error');
+    expect(onFrame).not.toHaveBeenCalled();
+  });
+
   it('HTTP 401 形态→onAuthFailure 且不重试', async () => {
     const authFail = vi.fn();
     globalThis.fetch = vi.fn().mockResolvedValue(new Response('denied', { status: 401 }));

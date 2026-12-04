@@ -15,7 +15,10 @@ import { fileURLToPath } from 'node:url';
  *   2. 字面量 px 的 `border-radius`（含四角简写拆开逐个判；`50%` 这类百分比放行）
  *
  * 存量豁免在 `tokens-baseline.json`：**只减不增**。
- * 第二条用例会检查「基线里有没有已经修掉的残留行」，逼着修完就删，基线不会烂成一张白名单。
+ * 基线是「键 → 允许出现的次数」（2026-12-02 多审 glm54 P2）：旧口径是键集合，
+ * 同一文件里第二种同值的档外写法会被已有键静默放行（MsgFlow 的 load-earlier 6px 即如此混入）。
+ * 第二条用例会检查「基线里的次数现在少了」，逼着修完就把数字改小（归零即删行），
+ * 基线不会烂成一张白名单。
  */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -84,18 +87,25 @@ const key = (h: Hit) => `${h.file}|${h.kind}|${h.value}`;
 
 describe('设计令牌白名单（字号 / 圆角）', () => {
   it('没有新增越界值（新代码必须用六档字号 / 四档圆角）', () => {
-    const baseline = JSON.parse(fs.readFileSync(BASELINE, 'utf8')) as { allow: string[] };
-    const allow = new Set(baseline.allow);
-    const fresh = scan().filter((h) => !allow.has(key(h)));
-    const report = fresh.map((h) => `${h.file}:${h.line}  ${h.kind} = ${h.value}`).join('\n');
-    expect(report, `发现 ${fresh.length} 处档外值：\n${report}`).toBe('');
+    const baseline = JSON.parse(fs.readFileSync(BASELINE, 'utf8')) as { allow: Record<string, number> };
+    const counts = new Map<string, number>();
+    for (const h of scan()) counts.set(key(h), (counts.get(key(h)) ?? 0) + 1);
+    const over: string[] = [];
+    for (const [k, n] of counts) {
+      const allowed = baseline.allow[k] ?? 0;
+      if (n > allowed) over.push(`${k}  现在 ${n} 处，基线只允许 ${allowed} 处`);
+    }
+    expect(over.join('\n'), `发现 ${over.length} 个键超出基线次数（同值重复出现也算新值）：\n${over.join('\n')}`).toBe('');
   });
 
-  it('基线里没有已经修掉的残留行（只减不增）', () => {
-    const baseline = JSON.parse(fs.readFileSync(BASELINE, 'utf8')) as { allow: string[] };
-    const now = new Set(scan().map(key));
-    const stale = baseline.allow.filter((k) => !now.has(k));
-    expect(stale, `这些越界值已不存在，请从 tokens-baseline.json 删掉：\n${stale.join('\n')}`).toEqual([]);
+  it('基线次数已跟上现状（只减不增：修掉一处就把数字改小）', () => {
+    const baseline = JSON.parse(fs.readFileSync(BASELINE, 'utf8')) as { allow: Record<string, number> };
+    const counts = new Map<string, number>();
+    for (const h of scan()) counts.set(key(h), (counts.get(key(h)) ?? 0) + 1);
+    const stale = Object.entries(baseline.allow)
+      .filter(([k, n]) => (counts.get(k) ?? 0) < n)
+      .map(([k, n]) => `${k}  基线记 ${n} 处，现在只有 ${counts.get(k) ?? 0} 处`);
+    expect(stale, `这些键的数量已下降，请把 tokens-baseline.json 的数字改小（为 0 就删键）：\n${stale.join('\n')}`).toEqual([]);
   });
 
   it('白名单与基线文件里记的口径一致（防两处漂移）', () => {

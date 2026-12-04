@@ -32,119 +32,111 @@
         </div>
       </div>
 
-      <!-- 行2：两个标签页——「闲时任务」点开是诚实的空态，不是假数据 -->
+      <!-- 行2：一个标签页——闲时任务页签已撤（2026-12-01 查漏板 G13：能力没上线，
+           留个永远空的页签只会让人以为点了坏了；真做了再加回来） -->
       <div class="ag-tabs" role="tablist" aria-label="自动化类型">
-        <button type="button" role="tab" :aria-selected="tab === 'cron'" :class="{ on: tab === 'cron' }" @click="tab = 'cron'">定时任务</button>
-        <button type="button" role="tab" :aria-selected="tab === 'idle'" :class="{ on: tab === 'idle' }" @click="tab = 'idle'">闲时任务</button>
+        <button type="button" role="tab" aria-selected="true" class="on">定时任务</button>
       </div>
 
-      <template v-if="tab === 'cron'">
-        <!-- 行3：五筛选（全部/进行中/已完成/已暂停/失败——「已完成」=最近一次运行成功）+ 配额 -->
-        <div class="auto-filters" role="group" aria-label="状态筛选">
-          <button
-            v-for="f in filters"
-            :key="f.key"
-            class="chip"
-            :class="{ on: filter === f.key }"
-            type="button"
-            :aria-pressed="filter === f.key"
-            @click="filter = f.key"
-          >
-            {{ f.label }}<template v-if="f.key !== 'ALL'"> {{ countOf(f.key) }}</template>
-          </button>
-          <span class="auto-quota">共 {{ ownCount }} / {{ maxPerUser }} 条自建</span>
-        </div>
+      <!-- 行3：五筛选（全部/进行中/已完成/已暂停/失败——「已完成」=最近一次运行成功）+ 配额 -->
+      <div class="auto-filters" role="group" aria-label="状态筛选">
+        <button
+          v-for="f in filters"
+          :key="f.key"
+          class="chip"
+          :class="{ on: filter === f.key }"
+          type="button"
+          :aria-pressed="filter === f.key"
+          @click="filter = f.key"
+        >
+          {{ f.label }}<template v-if="f.key !== 'ALL'"> {{ countOf(f.key) }}</template>
+        </button>
+        <span class="auto-quota">共 {{ ownCount }} / {{ maxPerUser }} 条自建</span>
+      </div>
 
-        <!-- 行5：提示行（纯文字，无开关——网页没有「保持唤醒」这能力，画个开关是骗人） -->
-        <p class="tip-line">到点跑一轮，结果进通知和会话</p>
+      <!-- 行5：提示行（纯文字，无开关——网页没有「保持唤醒」这能力，画个开关是骗人） -->
+      <p class="tip-line">到点跑一轮，结果进通知和会话</p>
 
-        <div v-if="loading" class="auto-empty">正在读取自动化…</div>
-        <div v-else-if="failed" class="auto-empty">
-          <b>自动化没读出来</b>
-          <p>刷新页面再试；还是空的话找管理员看服务日志。</p>
-          <button class="btn-ghost" type="button" @click="reload()">重试</button>
-        </div>
-        <div v-else-if="shown.length === 0" class="auto-empty">
-          <b>{{ rows.length === 0 ? '还没有自动化' : '这个筛选下没有自动化' }}</b>
-          <p v-if="rows.length === 0">建一条试试：比如「每周一早上 9 点，汇总上周新增的重点客户」。</p>
-          <button v-if="rows.length === 0 && ownCount < maxPerUser" class="btn-primary" type="button" @click="goNew()">
-            新建第一条
-          </button>
-        </div>
+      <div v-if="loading" class="auto-empty">正在读取自动化…</div>
+      <div v-else-if="failed" class="auto-empty">
+        <b>自动化没读出来</b>
+        <p>刷新页面再试；还是空的话找管理员看服务日志。</p>
+        <button class="btn-ghost" type="button" @click="reload()">重试</button>
+      </div>
+      <div v-else-if="shown.length === 0" class="auto-empty">
+        <b>{{ rows.length === 0 ? '还没有自动化' : '这个筛选下没有自动化' }}</b>
+        <p v-if="rows.length === 0">建一条试试：比如「每周一早上 9 点，汇总上周新增的重点客户」。</p>
+        <button v-if="rows.length === 0 && ownCount < maxPerUser" class="btn-primary" type="button" @click="goNew()">
+          新建第一条
+        </button>
+      </div>
 
-        <!-- 行6：两列卡——标题/说明两行/状态徽标/已跑 N 次/下次运行；开关与操作保留（能力不倒退） -->
-        <div v-else class="auto-grid">
-          <article
-            v-for="row in shown"
-            :key="row.id"
-            class="auto-card"
-            :class="{ builtin: row.builtin === '1', clickable: row.canEdit }"
-            @click="openCard(row)"
-          >
-            <div class="ac-hd">
-              <button v-if="row.canEdit" class="ac-title ac-title-btn" type="button" :title="row.title" @click.stop="openCard(row)">
-                {{ row.title }}
-              </button>
-              <span v-else class="ac-title" :title="row.title">{{ row.title }}</span>
-              <span v-if="row.builtin === '1'" class="ac-badge">内置</span>
-              <el-switch
-                class="ac-switch"
-                size="small"
-                :model-value="row.enabled === '1'"
-                :disabled="!row.canToggle || toggling === row.id"
-                :title="row.builtin === '1' && !row.canToggle ? '内置项由管理员开关' : row.enabled === '1' ? '暂停' : '开启'"
-                @click.stop
-                @change="(v: string | number | boolean) => onToggle(row, Boolean(v))"
-              />
-            </div>
-
-            <p class="ac-desc">{{ descOf(row) }}</p>
-
-            <div class="ac-meta">
-              <span class="ac-pill">{{ row.scheduleText }}</span>
-              <span v-if="row.enabled === '1' && row.nextRunAt" class="ac-last">下次 {{ row.nextRunAt }}</span>
-              <span v-else-if="row.enabled !== '1'" class="ac-last">已暂停</span>
-            </div>
-
-            <div class="ac-foot">
-              <span class="ac-badge-st" :class="badgeOf(row).cls">{{ badgeOf(row).text }}</span>
-              <span v-if="row.runCount > 0" class="ac-last">已跑 {{ row.runCount }} 次</span>
-              <span v-if="row.consecutiveFailures > 0" class="ac-last bad" title="连续 3 次失败会自动停用">已连败 {{ row.consecutiveFailures }} 次</span>
-              <div v-if="row.canEdit" class="ac-ops" @click.stop>
-                <button class="ac-op" type="button" :disabled="runningId === row.id" @click="onRun(row)">
-                  {{ runningId === row.id ? '已提交…' : '立即运行' }}
-                </button>
-                <button class="ac-op" type="button" @click="openCard(row)">编辑</button>
-                <button class="ac-op warn" type="button" @click="onDelete(row)">删除</button>
-              </div>
-            </div>
-          </article>
-        </div>
-
-        <!-- 行7：模板四卡——点一下带真实提示词预填新建页（板上：没有真提示词就是四张空卡） -->
-        <section id="auto-templates" class="tpl-sec" aria-label="定时任务模板">
-          <div class="tpl-hd">
-            <b>定时任务模板</b>
-            <span>点一下，带上提示词和时间去新建</span>
-          </div>
-          <div class="tpl-grid">
-            <button v-for="t in templates" :key="t.key" class="tpl-card" type="button" @click="goTemplate(t.key)">
-              <span class="tpl-tile" aria-hidden="true">{{ t.title.slice(0, 1) }}</span>
-              <span class="tpl-body">
-                <b>{{ t.title }}</b>
-                <span class="tpl-desc">{{ t.desc }}</span>
-                <span class="tpl-time">{{ templateTimeText(t) }}</span>
-              </span>
+      <!-- 行6：两列卡——标题/说明两行/状态徽标/已跑 N 次/下次运行；开关与操作保留（能力不倒退） -->
+      <div v-else class="auto-grid">
+        <article
+          v-for="row in shown"
+          :key="row.id"
+          class="auto-card"
+          :class="{ builtin: row.builtin === '1', clickable: row.canEdit }"
+          @click="openCard(row)"
+        >
+          <div class="ac-hd">
+            <button v-if="row.canEdit" class="ac-title ac-title-btn" type="button" :title="row.title" @click.stop="openCard(row)">
+              {{ row.title }}
             </button>
+            <span v-else class="ac-title" :title="row.title">{{ row.title }}</span>
+            <span v-if="row.builtin === '1'" class="ac-badge">内置</span>
+            <el-switch
+              class="ac-switch"
+              size="small"
+              :model-value="row.enabled === '1'"
+              :disabled="!row.canToggle || toggling === row.id"
+              :title="row.builtin === '1' && !row.canToggle ? '内置项由管理员开关' : row.enabled === '1' ? '暂停' : '开启'"
+              @click.stop
+              @change="(v: string | number | boolean) => onToggle(row, Boolean(v))"
+            />
           </div>
-        </section>
-      </template>
 
-      <!-- 闲时任务：能力还没有——诚实空态，不放假数据 -->
-      <div v-else class="auto-empty idle-empty">
-        <b>暂不支持闲时跑</b>
-        <p>闲时（比如深夜服务空闲时）自动跑的能力还没上线；现在只能按「每天 / 每周几 + 时间」定时跑。</p>
+          <p class="ac-desc">{{ descOf(row) }}</p>
+
+          <div class="ac-meta">
+            <span class="ac-pill">{{ row.scheduleText }}</span>
+            <span v-if="row.enabled === '1' && row.nextRunAt" class="ac-last">下次 {{ row.nextRunAt }}</span>
+            <span v-else-if="row.enabled !== '1'" class="ac-last">已暂停</span>
+          </div>
+
+          <div class="ac-foot">
+            <span class="ac-badge-st" :class="badgeOf(row).cls">{{ badgeOf(row).text }}</span>
+            <span v-if="row.runCount > 0" class="ac-last">已跑 {{ row.runCount }} 次</span>
+            <span v-if="row.consecutiveFailures > 0" class="ac-last bad" title="连续 3 次失败会自动停用">已连败 {{ row.consecutiveFailures }} 次</span>
+            <div v-if="row.canEdit" class="ac-ops" @click.stop>
+              <button class="ac-op" type="button" :disabled="runningId === row.id" @click="onRun(row)">
+                {{ runningId === row.id ? '已提交…' : '立即运行' }}
+              </button>
+              <button class="ac-op" type="button" @click="openCard(row)">编辑</button>
+              <button class="ac-op warn" type="button" @click="onDelete(row)">删除</button>
+            </div>
+          </div>
+        </article>
       </div>
+
+      <!-- 行7：模板四卡——点一下带真实提示词预填新建页（板上：没有真提示词就是四张空卡） -->
+      <section id="auto-templates" class="tpl-sec" aria-label="定时任务模板">
+        <div class="tpl-hd">
+          <b>定时任务模板</b>
+          <span>点一下，带上提示词和时间去新建</span>
+        </div>
+        <div class="tpl-grid">
+          <button v-for="t in templates" :key="t.key" class="tpl-card" type="button" @click="goTemplate(t.key)">
+            <span class="tpl-tile" aria-hidden="true">{{ t.title.slice(0, 1) }}</span>
+            <span class="tpl-body">
+              <b>{{ t.title }}</b>
+              <span class="tpl-desc">{{ t.desc }}</span>
+              <span class="tpl-time">{{ templateTimeText(t) }}</span>
+            </span>
+          </button>
+        </div>
+      </section>
     </main>
   </div>
   <div v-else class="auto-blocked" aria-hidden="true">
@@ -185,8 +177,7 @@ const MAX_PER_USER = 5;
 const rows = ref<AutomationRow[]>([]);
 const loading = ref(true);
 const failed = ref(false);
-/** 批 A Q3：两页签（闲时=诚实空态）+ 五筛选（补「已完成」=最近一次 SUCCESS） */
-const tab = ref<'cron' | 'idle'>('cron');
+/** 批 A Q3：五筛选（补「已完成」=最近一次 SUCCESS）；页签只剩「定时任务」（G13 撤闲时） */
 const filter = ref<'ALL' | 'ENABLED' | 'SUCCESS' | 'PAUSED' | 'FAILED'>('ALL');
 const createOpen = ref(false);
 const templates = AUTOMATION_TEMPLATES;
@@ -285,7 +276,6 @@ function goTemplate(key: string) {
 
 function jumpTemplates() {
   createOpen.value = false;
-  tab.value = 'cron';
   document.getElementById('auto-templates')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 

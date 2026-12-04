@@ -26,15 +26,15 @@ export function startTour() {
     {
       element: '.brow .wbtn',
       popover: {
-        title: '联网开关',
-        description: '点一下变蓝=这轮对话可以联网查最新资料；不用时保持关闭，更快也更省。'
+        title: '联网搜索',
+        description: '默认「自动」：外部知识问题由模型自己判断搜不搜；想彻底不联网，到「＋」面板把「联网搜索」关掉（变成「已停用」）。'
       }
     },
     {
       element: '.brow .ring-btn',
       popover: {
         title: '会话状态环',
-        description: '环色显示这段对话占用离自动压缩线还有多远：橙=快了，红=马上自动打包前文。点开可看「已用 / 总共」两个数，条上那道竖线就是自动压缩的位置。'
+        description: '环色显示这段对话占用离自动压缩线还有多远：橙=快了，红=马上自动打包前文。点开可看「已用 / 总共」两个数。'
       }
     },
     {
@@ -47,7 +47,7 @@ export function startTour() {
     {
       popover: {
         title: '导览完了',
-        description: '就这么多——问就行。完整的说明随时点输入框旁的「说明」看。'
+        description: '就这么多——问就行。完整说明随时输入 /说明 打开。'
       }
     }
   ].filter((s) => !s.element || document.querySelector(s.element));

@@ -29,7 +29,7 @@
             <div class="ag-strip-h">
               <b>技能</b>
               <em>点一张，直接开工</em>
-              <span class="ag-strip-n">这里 {{ cando.length }} 个 · 共 {{ catalog.length }} 个</span>
+              <button type="button" class="ag-strip-n" @click="go('/agent/settings?s=skills')">全部 {{ catalog.length }} 个 →</button>
             </div>
             <!-- 2026-11-10 Q3=乙：坏数据只在真有坏的时候说一句；没有就一个字都不占 -->
             <p v-if="skillFailed > 0" class="ui-error ag-strip-warn">
@@ -63,6 +63,11 @@
         </div>
       </template>
     </AssistantWorkspace>
+
+    <!-- 助手域 toast：容器只挂在壳层抽屉里（components/Assistant/index.vue），本页是不套壳的独立分区——
+         2026-12-03 G11 量测实测 /agent 上容器 0 个，共享代码的 pushToast（翻到头/失败/忙的回执）全被丢掉。
+         挂在本页而不是 AssistantWorkspace 积木上：/ai/assistant 会话页在壳内已有抽屉那一份，再挂会一条提示显示两遍 -->
+    <assistant-toasts />
   </div>
 </template>
 
@@ -81,6 +86,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import BrandMark from '@/components/BrandMark.vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import AssistantWorkspace from '@/components/Assistant/AssistantWorkspace.vue';
+import AssistantToasts from '@/components/Assistant/AssistantToasts.vue';
 import { useUserStore } from '@/store/modules/user';
 import { getAssistantSkillCatalog, getAssistantSkillFailures, getAssistantRecentSkills, getConversationByThread } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover, skillDesc } from './prefill';
@@ -510,11 +516,20 @@ html.dark .agent-ws {
     font-weight: 400;
     color: var(--faint);
   }
-  /* 「全部 N 个 →」原本是蓝链接，但技能管理页还没建——不做假入口，退成灰色计数 */
+  /* 「全部 N 个 →」真入口（2026-12-01 查漏板 G10）：工作台设置页已有「技能」分节，
+     这里点进去直达，不再用灰色计数冒充占位 */
   .ag-strip-n {
     margin-left: auto;
+    padding: 0;
+    border: 0;
+    background: none;
     font-size: 13px;
-    color: var(--faint);
+    color: var(--el-color-primary);
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
   }
 }
 .ag-cards {

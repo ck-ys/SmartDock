@@ -211,7 +211,7 @@
             @resume="onResume"
             @stop="onStop"
             @fill="onFillDraft"
-            @new-session="newSession"
+            @new-session="startNewSession"
             @recover-interrupt="recoverInterrupt"
             @open-help="help.show()"
             @branch="onBranch"
@@ -222,6 +222,9 @@
             @elicit-done="removeElicitationCard"
             @tour="startTour"
             :active-plan-id="planCardActionable && drawerOwnsPlanUi ? (activePlan?.planId ?? '') : ''"
+            :has-earlier="hasEarlier"
+            :earlier-busy="earlierBusy"
+            @load-earlier="loadEarlier"
             @plan-confirm="onPlanConfirm"
             @plan-adjust="onPlanAdjust"
             @plan-cancel="onPlanCancel"
@@ -293,7 +296,7 @@
             @auto-level="setAutoLevel"
             @think-show="setThinkShow"
             @open-help="help.show()"
-            @new-session="newSession"
+            @new-session="startNewSession"
             @compacted="reloadCurrentConv"
           />
 
@@ -331,7 +334,7 @@
           ① 数据范围——只读你当前页面权限内的数据，不越权<br />
           ② 长期记忆——默认关闭；开启后每条可查看来源、可删除<br />
           ③ 运行留痕——每次查库记录元数据（何时/何人/查什么），管理员可见<br />
-          ④ 费用——按对话次数计，额度见输入框右上环<br />
+          ④ 费用——按你所在单位的计费方式算（积分套餐或钱包按量），额度见输入框旁的状态环<br />
           ⑤ 停用——管理员可在设置一键停用；你也可以随时关抽屉
         </div>
         <h4>三步上手</h4>
@@ -369,7 +372,7 @@
           <li>联网搜索默认「自动」：外部知识问题由模型自己判断搜不搜；想彻底不联网就在「＋」面板里点「已停用」</li>
           <li>输入 @ 引用任务、/ 唤出命令</li>
         </ul>
-        <h4>三个角色</h4>
+        <h4>两种身份</h4>
         <ul class="help-ul">
           <li>发布人/管理员：查数据、发催办、看进度</li>
           <li>成员：查自己的待办与提交状态（没有催办工具）</li>
@@ -416,6 +419,7 @@ import type { AssistantBindings, AssistantTurn } from './useAssistant';
 import { roleOf, roleLabelOf, pageNameOf, taskCtxOf, suggestionsFor } from './assistantCtx';
 import { useHelpModal } from './helpModal';
 import { pushToast } from './toastStore';
+import { useEarlierMessages, type HistoryRow } from './useEarlierMessages';
 import { displayTitle, renameSeed, shouldRename } from '@/utils/assistantTitle';
 import { assistantName } from './nameState';
 import { convPins, initConvPins, toggleConvPin } from './conversationPins';
@@ -848,10 +852,22 @@ function onFpNewSession() {
     stop(true);
   }
   newSession();
+  resetEarlierState();
 }
 /** 连点序号守卫（k3 P2-2 回修，会话页批H openSeq 同款）：连点两个会话时
- * 双 listMessages 并发在途，晚 resolve 的旧会话不得覆盖先选中的新会话 */
+ *  双 listMessages 并发在途，晚 resolve 的旧会话不得覆盖先选中的新会话 */
 let fpOpenSeq = 0;
+
+/* G11（2026-12-01 查漏板）：「加载更早的消息」的游标与守卫在 useEarlierMessages
+ * （2026-12-03 合一：抽屉与全屏工作台原先各一份逐字相同的 82 行，回修要改两遍）。本文件只留宿主接线，
+ * 见下方 getAssistant 解构之后。 */
+
+/** 新会话入口（Composer「新会话」命令）：先清状态再走单例 newSession */
+function startNewSession() {
+  newSession();
+  resetEarlierState();
+}
+
 async function onFpOpen(c: { id: number | string; threadId: string; status?: string; running?: boolean }) {
   // 自查回修：临时行=当前会话本身，点它无需加载（'tmp' 打 messages 接口必失败，
   // 且下方 stop(true) 会白掐一次在途生成）
@@ -880,14 +896,10 @@ async function onFpOpen(c: { id: number | string; threadId: string; status?: str
     if (mySeq !== fpOpenSeq) {
       return;
     }
-    const list = (msgs as unknown as { data?: Array<{ role: string; content: string; totalTokens?: number; endReason?: string | null }> })?.data ?? [];
+    const list = (msgs as unknown as { data?: HistoryRow[] })?.data ?? [];
     const issues = ((issueRes as unknown as { data?: AssistantRunIssue[] } | null)?.data ?? []) as AssistantRunIssue[];
-    if (list.length > 0) {
-      rebuildFromHistory(list, c.threadId, issues);
-    } else {
-      // 空会话保 threadId（AU-16）：newSession 会换新 uuid，左侧行与消息落库分家
-      rebuildFromHistory([], c.threadId, issues);
-    }
+    // 空会话也走 applyHistory：保 threadId（AU-16）且把「更早」游标复位
+    applyHistory(list, c.threadId, issues, c.id);
     state.curConvArchived = archived;
     // ZCode 对齐 Q2（批B）：恢复该会话的任务清单（StatPanel TODO 分区）
     loadTodo(c.threadId);
@@ -997,10 +1009,10 @@ function watchRemoteRun(c: { id: number | string; threadId: string; status?: str
         if (mySeq !== fpOpenSeq || state.threadId !== c.threadId || state.turns[state.turns.length - 1] !== placeholder) {
           return;
         }
-        const list = (msgs as unknown as { data?: Array<{ role: string; content: string; totalTokens?: number; endReason?: string | null }> })?.data ?? [];
+        const list = (msgs as unknown as { data?: HistoryRow[] })?.data ?? [];
         const issues = ((issueRes as unknown as { data?: AssistantRunIssue[] } | null)?.data ?? []) as AssistantRunIssue[];
         if (list.length > 0) {
-          rebuildFromHistory(list, c.threadId, issues);
+          applyHistory(list, c.threadId, issues, c.id);
         } else {
           placeholder.phase = 'done';
         }
@@ -1073,12 +1085,24 @@ const {
   queueResume,
   gateOk,
   rebuildFromHistory,
+  earliestHistoryId,
+  prependEarlierHistory,
   recoverInterrupt,
   setThinkShow,
   newSession,
   loadTodo,
   branchFrom
 } = getAssistant(userStore.userId);
+
+/* G11（2026-12-01 查漏板）：长会话只载入尾部 100 条——顶部「加载更早的消息」按最早一条 id 向前
+ * 翻一页（100 条）并前插重放。逻辑与守卫在 useEarlierMessages，这里只把宿主能力接进去。 */
+const { earlierBusy, hasEarlier, applyHistory, resetEarlierState, loadEarlier } = useEarlierMessages({
+  state,
+  hasVolatilePlanState: () => getAssistant(userStore.userId).hasVolatilePlanState(),
+  rebuildFromHistory,
+  earliestHistoryId,
+  prependEarlierHistory
+});
 
 /** 停靠输入框上方的待确认卡——取最近一张 pending 卡（不要求 phase=waiting：
  *  resume 失败回滚后回合的 phase 不一定是 waiting，但卡仍是用户唯一可操作的卡）；
@@ -1379,6 +1403,9 @@ function onBranch(turn: AssistantTurn) {
     return;
   }
   branchFrom(turn);
+  // G11（多审 P2）：分支后是新的 thread（无历史可翻），游标必须复位——
+  // 否则「加载更早」会把原会话的旧消息插进分支会话
+  resetEarlierState();
   composerRef.value?.focus();
 }
 function onGateOk() {
@@ -1400,6 +1427,13 @@ function close() {
   // 不依赖 .open——只关 mask 会留一块卡死的全屏面板
   full.value = false;
   modelValue.value = false;
+}
+
+/** 切单位（2026-12-01 查漏板 G5）：会话状态由 useAssistant 池监听同一事件重置，这里只负责收起面板——
+ *  切完还开着抽屉，用户会以为刚才那段对话还在新单位里（其实已经不是同一个单位的数据）。 */
+function onTenantChanged() {
+  close();
+  resetEarlierState();
 }
 
 /** 页面联动（原型 pageHighlight 降级版）：数据卡行→收抽屉→跳任务详情页+toast（高亮依赖业务页 DOM，降级为直达路由） */
@@ -1478,6 +1512,8 @@ function onKeydown(e: KeyboardEvent) {
       return;
     }
     newSession();
+    // G11（多审 P2）：Alt+N 开新会话——「更早」游标同样要复位
+    resetEarlierState();
     return;
   }
   if (e.key !== 'Escape' || (!modelValue.value && !full.value)) {
@@ -1542,10 +1578,10 @@ async function rebuildSession() {
       listMessages(conv.id, { limit: 100, tail: true }),
       listConversationIssues(conv.id).catch(() => null)
     ] as const);
-    const list = (msgs as unknown as { data?: Array<{ role: string; content: string; totalTokens?: number; endReason?: string | null }> })?.data ?? [];
+    const list = (msgs as unknown as { data?: HistoryRow[] })?.data ?? [];
     const issues = ((issueRes as unknown as { data?: AssistantRunIssue[] } | null)?.data ?? []) as AssistantRunIssue[];
     if (list.length > 0) {
-      rebuildFromHistory(list, undefined, issues);
+      applyHistory(list, undefined, issues, conv.id);
       // k3 P2-1 回修：刷新/重进恢复路径也要拉任务清单——漏接时 F5 后步骤恢复了、
       // 清单分区静默消失（onFpOpen/openConversation 都接了，独漏这条最高频路径）
       loadTodo(state.threadId);
@@ -1573,6 +1609,7 @@ async function rebuildSession() {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);
+  window.addEventListener('tenant-changed', onTenantChanged);
   rebuildSession();
 });
 
@@ -1595,10 +1632,11 @@ async function reloadCurrentConv() {
       listConversationIssues(conv.id).catch(() => null)
     ] as const);
     const issues = ((issueRes as unknown as { data?: AssistantRunIssue[] } | null)?.data ?? []) as AssistantRunIssue[];
-    rebuildFromHistory(
-      ((msgs as unknown as { data?: Array<{ role: string; content: string; totalTokens?: number; endReason?: string | null }> })?.data ?? []) as Parameters<typeof rebuildFromHistory>[0],
+    applyHistory(
+      ((msgs as unknown as { data?: HistoryRow[] })?.data ?? []) as HistoryRow[],
       state.threadId,
-      issues
+      issues,
+      conv.id
     );
   } catch {
     /* 拉不到就算了——分隔条在下次打开会话时自然出现 */
@@ -1639,6 +1677,7 @@ watch(
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
+  window.removeEventListener('tenant-changed', onTenantChanged);
   // dspro P2：远端轮询器随组件卸载回收（登出后带新 token 空跑+写孤儿状态的确定性泄漏）
   remoteWatchers.forEach((t, tid) => {
     globalThis.clearInterval(t);

@@ -43,7 +43,7 @@
           <span>你会看到：助手自动连问连答，从建任务、看数据到催办收尾跑完一整段工作，中途可停</span>
           <!-- step5 P2-D9 回修：演示是真模型真操作（催办等写操作真实发通知，关键步骤有人工确认闸）——
                风险须前置披露，不能等成员收到真实催办才发现 -->
-          <span class="demo-note">演示会在本系统留下真实记录（如催办通知真实发出）；关键写操作会先弹出确认，由你把关</span>
+          <span class="demo-note">演示会在本系统留下真实记录；关键写操作默认会先弹出确认，由你把关</span>
           <!-- 业务批(1015) Q11：演示=真模型真计费，扣哪本账必须前置说清（用户实测"积分流水没有"根因即当时走钱包） -->
           <span class="demo-note demo-bill"
             >演示按当前消费方式真实计费：<b>{{ demoBillText }}</b
@@ -56,8 +56,8 @@
           v-for="(d, i) in demoList"
           :key="d.title"
           class="s0 demo-card"
-          :title="d.steps.join(' → ')"
-          @click="emit('demo-start', d.steps, d.title)"
+          :title="fillTaskName(d.steps, SLOT_PREVIEW).join(' → ')"
+          @click="onDemoStart(d)"
         >
           <span class="demo-no">{{ i + 1 }}</span>
           <span class="s-ic"><IconSpan :name="d.icon" /></span>
@@ -100,6 +100,8 @@ import IconSpan from './IconSpan.vue';
 import { getAssistantStatus } from '@/api/smartdock/assistant';
 import { unwrap } from './util';
 import { assistantName } from './nameState';
+import { SLOT_PREVIEW, TASK_SLOT, fillTaskName, pickOwnTaskName } from './demoTask';
+import { pushToast } from './toastStore';
 
 /** 今日概况条目（全屏形态；warn=true 警示色） */
 export interface SnapItem {
@@ -228,10 +230,10 @@ const DEMO_SCRIPTS: DemoScript[] = [
   {
     icon: 'globe',
     title: '联网查最新',
-    desc: '你会看到：助手先开联网开关再作答（第一步有提示）',
+    desc: '你会看到：直接让它联网查最新，不用先点开关',
     memberSafe: true,
     steps: [
-      '帮我联网查一下最近一周数据安全相关的政策或新闻（请先点亮输入框旁的联网开关再继续）',
+      '帮我联网查一下最近一周数据安全相关的政策或新闻',
       '挑一条最重要的，用一句话告诉我它会怎么影响我们'
     ]
   },
@@ -240,7 +242,9 @@ const DEMO_SCRIPTS: DemoScript[] = [
     title: '附件读文档',
     desc: '你会看到：拖一份文件进来，三个要点立刻出来',
     memberSafe: true,
-    steps: ['（先随便拖一份 Word 或 PDF 到输入框）我上传的文件讲了什么？给我三个要点', '把它压缩成一条通知的口吻，我要发给成员']
+    // 2026-12-04：「先随便拖一份 Word 或 PDF 到输入框」这句是给演示人看的，原先放在步骤里被原样发给模型
+    // （12-02 G9-6 同类）；提示已在 desc 里（「拖一份文件进来」），步骤只留要问的话。守卫：demoScripts.test.ts
+    steps: ['我上传的文件讲了什么？给我三个要点', '把它压缩成一条通知的口吻，我要发给成员']
   },
   {
     icon: 'megaphone',
@@ -267,16 +271,19 @@ const DEMO_SCRIPTS: DemoScript[] = [
   {
     icon: 'at-sign',
     title: '@点名任务问',
-    desc: '你会看到：@ 一个任务，问答就围着它转',
+    desc: '你会看到：@ 一个任务，问答就围着它转（点的时候自动挑一条你能看到的任务）',
     memberSafe: true,
-    steps: ['@追加测试 这个任务现在的整体提交情况怎么样？', '它和填表类任务比，管起来有什么不一样？一句话说清']
+    // 2026-12-02 多审（dsflash P2）：步骤文本会被原样发出，不能带「先去做 X」的括注。
+    // 2026-12-03 回修（查漏板 G9 审计）：12-01 写死的「办公用品需求填报」只有跑过第一幕才会有，
+    // 而第一幕成员看不到——改用占位符，点的时候现查一条你能看到的任务填进去（demoTask.ts）
+    steps: [`@${TASK_SLOT} 这个任务现在的整体提交情况怎么样？`, '它和填表类任务比，管起来有什么不一样？一句话说清']
   },
   {
     icon: 'layers',
     title: '追加数据结论',
     desc: '你会看到：追加了多条记录，还能排出前三名',
     memberSafe: false,
-    steps: ['追加测试任务到现在一共追加了多条记录？', '按追加条数排一下，最多的前三名成员是谁？']
+    steps: ['我建的任务里，哪条追加记录最多？一共追加了多少条？', '按追加条数排一下，最多的前三名成员是谁？']
   },
   {
     icon: 'book',
@@ -287,6 +294,29 @@ const DEMO_SCRIPTS: DemoScript[] = [
   }
 ];
 const demoList = computed(() => (roleKey.value === 'member' ? DEMO_SCRIPTS.filter((d) => d.memberSafe) : DEMO_SCRIPTS));
+
+/** 点一幕：台词带占位符的先现查任务名再发给续跑器；查不到就提示先建任务，这一幕不开始 */
+let demoStartBusy = false;
+async function onDemoStart(d: DemoScript) {
+  if (demoStartBusy) {
+    return;
+  }
+  if (!d.steps.some((s) => s.includes(TASK_SLOT))) {
+    emit('demo-start', d.steps, d.title);
+    return;
+  }
+  demoStartBusy = true;
+  try {
+    const name = await pickOwnTaskName();
+    if (!name) {
+      pushToast('你还没有能看到的任务——先建一条，再来试这一幕', 'info');
+      return;
+    }
+    emit('demo-start', fillTaskName(d.steps, name), d.title);
+  } finally {
+    demoStartBusy = false;
+  }
+}
 
 const seen = ref<Set<string>>(new Set());
 const pool = ref<string[]>([]);

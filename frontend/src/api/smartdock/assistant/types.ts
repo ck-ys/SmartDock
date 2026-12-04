@@ -88,6 +88,8 @@ export interface AguiResume {
 /** 事件处理器（E2 组件按需挂；全量帧走 onEvent 兜底） */
 export interface AguiHandlers {
   onEvent?: (ev: AguiEventFrame) => void;
+  /** 收到任意一帧（含 RUN_STARTED）——上层用来区分「请求没送达」与「已受理后断流」 */
+  onFrame?: () => void;
   onTextStart?: (messageId: string, role?: string) => void;
   onTextDelta?: (messageId: string, delta: string) => void;
   onTextEnd?: (messageId: string) => void;

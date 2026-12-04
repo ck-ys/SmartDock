@@ -32,6 +32,11 @@
       <button v-if="demoDone" @click="stopDemo()">收起</button>
       <button v-if="!demoDone" @click="stopDemo(true)">停止演示</button>
     </div>
+    <!-- G11（2026-12-01 查漏板）：长会话只载入尾部 100 条，更早的历史此前没有入口——
+         顶部一行按钮按 id 游标向前翻一页（100 条），并到已显示内容前面 -->
+    <button v-if="hasEarlier" class="load-earlier" type="button" :disabled="earlierBusy" @click="emit('load-earlier')">
+      {{ earlierBusy ? '加载中…' : '加载更早的消息' }}
+    </button>
     <hero-welcome
       v-if="!hideWelcome && state.turns.length === 0 && state.queue.length === 0"
       :newbie-use="state.newbieUse"
@@ -204,6 +209,10 @@ const props = defineProps<{
   activePlanId?: string;
   /** 计划决策请求在飞 */
   planBusy?: boolean;
+  /** G11（2026-12-01 查漏板）：本会话还有更早的消息可加载（宿主按首屏是否满页判定） */
+  hasEarlier?: boolean;
+  /** G11：更早一页在途 */
+  earlierBusy?: boolean;
 }>();
 
 /** 原型 .avatar：用户气泡右端首字圆标（昵称>账号兜底） */
@@ -239,6 +248,8 @@ const emit = defineEmits<{
   'open-help': [];
   /** 批17 Q7：界面导览（HeroWelcome 新手行 → 宿主 driver.js 聚光灯带看） */
   tour: [];
+  /** G11（2026-12-01 查漏板）：加载更早一页消息（宿主拉取并前插重放） */
+  'load-earlier': [];
   /** 题四甲：消息流计划表单卡的决策（宿主持有真正的发送/解闸逻辑） */
   'plan-confirm': [planId: string];
   'plan-adjust': [planId: string, feedback: string];
@@ -1183,6 +1194,28 @@ defineExpose({ jumpToStep, jumpToConfirm });
 
 /* 五需求批 R4b 演示模式进度条：sticky 顶随流滚动常驻（长回合不丢进度感），
    白卡+主色描边与 .dcs-form-card 家族同语言；进度线 4px 主色轨灰 */
+/* G11（2026-12-01 查漏板）：加载更早一页——流顶部一行文字钮，弱打扰；在途禁用防连点 */
+.load-earlier {
+  flex: none;
+  align-self: center;
+  margin: 6px auto 10px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: none;
+  font-size: 13px;
+  color: var(--el-color-primary, #2f6feb);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    text-decoration: underline;
+  }
+  &:disabled {
+    color: var(--el-text-color-placeholder, #a8abb2);
+    cursor: default;
+  }
+}
+
 /* 批17 Q2：压缩分隔条（绿色系弱打扰；role=separator） */
 .compact-mark {
   flex: none;
