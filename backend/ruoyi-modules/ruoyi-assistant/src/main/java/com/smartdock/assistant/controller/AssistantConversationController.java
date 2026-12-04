@@ -255,11 +255,18 @@ public class AssistantConversationController extends BaseController {
     public R<List<AssistantMessage>> messages(@PathVariable Long id,
                                                   @RequestParam(defaultValue = "50") int limit,
                                                   @RequestParam(defaultValue = "1") int pageNum,
-                                                  @RequestParam(defaultValue = "false") boolean tail) {
+                                                  @RequestParam(defaultValue = "false") boolean tail,
+                                                  @RequestParam(required = false) Long beforeId) {
         // AU-39(1008)：limit/pageNum 夹紧同 list 端点口径——0/负数直传会让 offset 为负，
         // PG LIMIT..OFFSET 语法错 500（用户看不出原因）
         int safeLimit = Math.min(Math.max(1, limit), 100);
         int safePage = Math.max(1, pageNum);
+        // 2026-12-01 查漏板 G11：「加载更早的消息」按 id 游标向前翻（优先于 tail/分页——
+        // 长会话尾部 100 条之外的历史，此前界面上没有任何入口）
+        if (beforeId != null && beforeId > 0) {
+            return R.ok(conversationQueryService.listMessagesBefore(TenantHelper.getTenantId(),
+                LoginHelper.getUserId(), id, safeLimit, beforeId));
+        }
         // 批A 二审 P1：tail=true 取最新 N 条（压缩重载/长会话打开——ASC 首页会截掉最新回答）
         return R.ok(tail
             ? conversationQueryService.listMessagesTail(TenantHelper.getTenantId(), LoginHelper.getUserId(), id, safeLimit)
@@ -313,7 +320,8 @@ public class AssistantConversationController extends BaseController {
     @RepeatSubmit(interval = 1000)
     @Log(title = "AI助手-停止生成", businessType = BusinessType.OTHER)
     @PostMapping("/conversation/stop")
-    public R<Void> stop(@RequestParam String threadId) {
+    public R<Void> stop(@RequestParam String threadId,
+                        @RequestParam(required = false) String runId) {
         // 三审回修（dsflash/dspro）：租户口径与本文件其它端点同源（TenantHelper 动态优先），
         // 原用 LoginHelper 登录快照租户，超管切租户后 getSession 恒 miss=停止静默失效
         String tenantId = TenantHelper.getTenantId();
@@ -323,6 +331,11 @@ public class AssistantConversationController extends BaseController {
         // 盲打会把标记留给一个已终局的 run（残留=同 thread 下一轮被误判 user-stop）
         java.util.List<AssistantRun> latest =
             runMapper.selectByThread(tenantId, threadId, userId, 1);
+        // 2026-12-01 查漏板 G1：前端点「立即」是「先停旧轮、再发新轮」，停请求可能晚到——
+        // 带了 runId 且与最新一轮对不上时直接返回：不动新轮，连 ask 桥也不清（新轮可能正等人答）。
+        if (!latest.isEmpty() && stopTargetsAnotherRun(latest.get(0).getRunId(), runId)) {
+            return R.ok();
+        }
         boolean running = !latest.isEmpty() && "RUNNING".equals(latest.get(0).getStatus());
         if (!running) {
             askUserBridge.cancelThread(bridgeTenant(tenantId), userId, threadId);
@@ -380,6 +393,16 @@ public class AssistantConversationController extends BaseController {
         // 不释放的话：卡片留在屏上、作答端点还能「成功」，但 run 已终局=答案被静默吞掉
         askUserBridge.cancelThread(bridgeTenant(tenantId), userId, threadId);
         return R.ok();
+    }
+
+    /**
+     * 停止目标判定（2026-12-01 查漏板 G1）：「立即发送」先停后发的停请求可能晚到，
+     * 那时最新一轮已经是用户刚发的新消息。requestedRunId 为空=旧客户端，按最新一轮处理；
+     * 带了且与最新一轮对不上=晚到的停旧轮请求，不得动最新一轮。
+     */
+    static boolean stopTargetsAnotherRun(String latestRunId, String requestedRunId) {
+        return requestedRunId != null && !requestedRunId.isBlank()
+            && latestRunId != null && !requestedRunId.equals(latestRunId);
     }
 
     /**

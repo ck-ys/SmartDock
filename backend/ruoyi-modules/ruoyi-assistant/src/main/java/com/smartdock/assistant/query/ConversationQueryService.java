@@ -124,6 +124,20 @@ public class ConversationQueryService {
         return rows;
     }
 
+    /** 更早一页消息（2026-12-01 查漏板 G11）：id 游标向前翻，返回时间序（与其它读路径一致）。
+     *  归属校验与 listMessages 同口径——不是本人会话一律 403，不给「翻别家消息」的入口。 */
+    public List<AssistantMessage> listMessagesBefore(String tenantId, Long userId, Long conversationId,
+                                                     int limit, long beforeId) {
+        AssistantConversation conv = conversationMapper.selectOwned(tenantId, conversationId, userId);
+        if (conv == null) {
+            throw new ServiceException("会话不存在或无权访问", 403);
+        }
+        List<AssistantMessage> rows =
+            new ArrayList<>(messageMapper.selectBeforeOwned(tenantId, conversationId, userId, beforeId, limit));
+        Collections.reverse(rows);
+        return rows;
+    }
+
     /** 本会话最新一条 assistant 消息（批5 Q7-3：前端 done 后拉追问建议）。
      *  批 7C-1（2026-11-20）从 legacy 会话服务搬入——消息写路径已迁 {@code service.MessageWriteService}，
      *  只读不再寄生在写服务上。 */

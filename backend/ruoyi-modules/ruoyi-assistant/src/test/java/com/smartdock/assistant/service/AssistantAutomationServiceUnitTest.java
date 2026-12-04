@@ -272,6 +272,10 @@ class AssistantAutomationServiceUnitTest {
     void 认领_窗口内正常认领并把下次推到将来() {
         LocalDateTime now = LocalDateTime.now(AssistantAutomationService.ZONE);
         Automation a = auto(1L, USER, "0");
+        // 2026-12-02：旧写法固定 DAILY 09:00 + 槽位 now-10min——当 now 落在整点后 0..9 分时，
+        // next(now-10min) 恰好是刚过去的整点，断言「下次在将来」必红（每天 10 分钟的时间窗假红）。
+        // 把计划时刻改成 now+30min：无论几点跑，下一个 DAILY 槽位都必在将来。
+        a.setScheduleTime(now.plusMinutes(30).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")));
         a.setNextRunAt(now.minus(Duration.ofMinutes(10)));   // 在 6h 窗口内
         when(automationMapper.claimDue(any(), eq(50))).thenReturn(List.of(a));
         when(runMapper.insertIgnore(any(AutomationRun.class))).thenReturn(1);

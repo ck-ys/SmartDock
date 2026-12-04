@@ -35,6 +35,15 @@ public interface AssistantMessageMapper extends BaseMapper<AssistantMessage> {
         @Param("conversationId") Long conversationId, @Param("userId") Long userId,
         @Param("limit") int limit);
 
+    /** 更早一页（2026-12-01 查漏板 G11）：「加载更早的消息」按 id 游标向前翻——id 降序取
+     *  N 条，service 反转回时间序。游标用当前最早一条的 id：翻页期间新消息插入不会错位
+     *  （offset 翻页会因新行插入整体后移，翻出重复/漏行）。 */
+    @Select("SELECT * FROM assistant_message WHERE tenant_id=#{tenantId} AND conversation_id=#{conversationId}"
+        + " AND user_id=#{userId} AND id < #{beforeId} ORDER BY id DESC LIMIT #{limit}")
+    List<AssistantMessage> selectBeforeOwned(@Param("tenantId") String tenantId,
+        @Param("conversationId") Long conversationId, @Param("userId") Long userId,
+        @Param("beforeId") Long beforeId, @Param("limit") int limit);
+
     /** 保留期清理：message>90 天分批物理删（X-04：副本同批删由 job 编排） */
     @Delete("DELETE FROM assistant_message WHERE id IN (SELECT id FROM assistant_message"
         + " WHERE create_time < (CURRENT_TIMESTAMP - INTERVAL '90 days') LIMIT #{batch})")
