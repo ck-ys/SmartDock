@@ -135,6 +135,9 @@ security:
     - /error
     - /*/api-docs
     - /*/api-docs/**
+    # 文档转换工人协议（2026-12-06）：工人没有登录态，靠 X-Converter-Token 自证；
+    # 令牌只从环境变量 SMARTDOCK_CONVERTER_TOKEN 注入，没配或配错时接口一律 401，不会空令牌放行。
+    - /assistant/conversion/internal/**
     # 业务反馈批1015c Q6：favicon 代理——<img> 标签带不了 sa-token 头，必须匿名可达
     # （controller 已加 IP 限流兜底，miss 一律 404 不泄内容）
     - /ai/favicon
@@ -356,6 +359,33 @@ assistant:
     id: ${SMARTDOCK_ASSISTANT_INSTANCE_ID:${DCS_ASSISTANT_INSTANCE_ID:}}
     lease-seconds: ${SMARTDOCK_ASSISTANT_INSTANCE_LEASE_SECONDS:${DCS_ASSISTANT_INSTANCE_LEASE_SECONDS:45}}
     heartbeat-ms: ${SMARTDOCK_ASSISTANT_INSTANCE_HEARTBEAT_MS:${DCS_ASSISTANT_INSTANCE_HEARTBEAT_MS:15000}}
+  # 会话文件夹 · 右栏文本预览：读接口一次最多回多少字节（默认 1 MB）。
+  # 超了只回开头一段（truncated=true）并提示下载；夹在 1 KB–8 MB 之间。
+  workspace:
+    preview-limit-bytes: ${SMARTDOCK_ASSISTANT_WORKSPACE_PREVIEW_LIMIT_BYTES:1048576}
+  # 运行环境（跑脚本）走哪条路线（运行环境与工具链板 R2-1，2026-12-08）
+  # 两个都非空 = 走「运行代理（broker）」：后端不装 docker、不接控制通道，体检和跑脚本都请 broker 代跑。
+  # 留空 = 本地路线（后端自己敲 docker 命令），行为同以前。令牌只从环境变量来，不写进任何文件。
+  runtime:
+    broker-url: ${SMARTDOCK_RUNTIME_BROKER_URL:}
+    broker-token: ${SMARTDOCK_RUNTIME_BROKER_TOKEN:}
+    # 跑脚本时小房间里的东西比刚拷进去时最多能多出多少（MB，缺省 1024；两条路线都管）：
+    # /work 挂的是宿主机的盘（和数据库同盘），不设上限的话一次写飞的脚本能把盘写满。超了强拆、不交回。
+    script-disk-limit-mb: ${SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB:1024}
+  # 文档转换（Docker 转换运行时设计页第一期，2026-12-06）
+  # 默认关：这个开关关着时不注册 convert_document；要开按 docs/deploy.md 起 compose 的 converter profile。
+  # 开关开了但工人不在线时工具照常注册，下单会回「现在没有可用的转换工人」。
+  # 队列只是「敲门」，任务单与租约都在数据库；provider=redis|db（RocketMQ 第二期）。
+  conversion:
+    enabled: ${SMARTDOCK_CONVERSION_ENABLED:false}
+    lease-seconds: ${SMARTDOCK_CONVERSION_LEASE_SECONDS:120}
+    max-attempts: ${SMARTDOCK_CONVERSION_MAX_ATTEMPTS:3}
+    worker-window-seconds: ${SMARTDOCK_CONVERSION_WORKER_WINDOW_SECONDS:60}
+    queue:
+      provider: ${SMARTDOCK_CONVERSION_QUEUE_PROVIDER:redis}
+      redis:
+        stream-key: ${SMARTDOCK_CONVERSION_STREAM_KEY:smartdock:conversion:tasks}
+        group: ${SMARTDOCK_CONVERSION_GROUP:smartdock-converter}
 schedule:
   # 总开关：false 时定时扫描跳过（手动触发接口仍可用）
   enabled: true

@@ -4,7 +4,9 @@ import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.service.AssistantActionService;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -16,6 +18,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * 挂在 BizToolAgentAdapter/MemoryTools 执行体前后，天然与实际执行对齐（含平台
  * 放行的 save_memory）。hook 内含 {@link ProviderToolRegistry.AuditScope}，
  * 构造时快照档位（levelAtBuild）与放行集，无需另接集合。</p>
+ *
+ * <p><b>放行集只有业务工具，内置工具要另记一笔</b>（glm54 P1-2，2026-12-06）：{@code AuditScope}
+ * 只收业务工具（BizToolProvider）的放行名，内置的写 / 改文件不在里面。第四档「自动改文件」下
+ * 它们是真自动执行——{@link ToolRegistry#registerAll} 建放行规则时顺手调
+ * {@link #markAutoAllowedAtBuild} 登记，这里落账时与放行集一起看；不补这一笔，自动改的文件
+ * 会在审计页记成「确认后执行」，用户根本没确认过。</p>
  *
  * <p><b>失败不连坐</b>：账本写入/收口失败只 warn 不炸工具执行（对齐 enricher
  * 拒绝留痕的口径）——代价是极端故障下漏行，日志留痕可查。</p>
@@ -51,6 +59,11 @@ public class AssistantActionLedgerHook {
     private final ProviderToolRegistry.AuditScope scope;
     /** 建 agent 时的自主权档位快照——与 scope 同刻取值，auto/once 分流不读执行时现值 */
     private final String levelAtBuild;
+    /**
+     * 建 agent 时按档位直接放行的内置工具名（{@link #markAutoAllowedAtBuild} 登记）。
+     * 并发集：登记在建 agent 的线程，读取在工具执行线程。
+     */
+    private final Set<String> builtinAutoAllowed = ConcurrentHashMap.newKeySet();
     /** 同一 hook（=同一会话 agent）内的动作序，幂等键去重用 */
     private final AtomicLong seq = new AtomicLong();
 
@@ -70,15 +83,26 @@ public class AssistantActionLedgerHook {
     }
 
     /**
+     * 建 agent 时登记「这个内置工具是按档位直接放行的」——{@link ToolRegistry#registerAll} 建放行规则时调用。
+     * 与 scope / levelAtBuild 同属建时快照：这个 hook 只服务这一次装配，换档位会建新 hook，不会带着旧登记。
+     */
+    public void markAutoAllowedAtBuild(String toolName) {
+        if (toolName != null && !toolName.isBlank()) {
+            builtinAutoAllowed.add(toolName);
+        }
+    }
+
+    /**
      * 执行前落行（EXECUTING）。返回行 id 供 {@link #finish} 收口；任何异常只 warn 返回
      * null——审计失败绝不炸工具执行（null 行 id 时 finish 为 no-op，工具行为与无 hook 一致）。
      */
     public Long open(String toolName, String argsJson) {
         try {
-            // 第二参只来自建时 auto 快照（scope.autonomyAllowed），不得用 writeTools.contains——
-            // 否则 always 档经确认卡放行的执行会全被误记成 auto/once
-            String releaseMode = AssistantReleaseMode.resolve(toolName,
-                scope != null && scope.autonomyAllowed().contains(toolName), levelAtBuild);
+            // 第二参只来自建时快照（scope.autonomyAllowed ＋ 登记过的内置自动放行工具），不得用
+            // writeTools.contains——否则 always 档经确认卡放行的执行会全被误记成 auto/once
+            boolean autoAtBuild = (scope != null && scope.autonomyAllowed().contains(toolName))
+                || builtinAutoAllowed.contains(toolName);
+            String releaseMode = AssistantReleaseMode.resolve(toolName, autoAtBuild, levelAtBuild);
             String runRef = AssistantRunContext.currentRunId();
             if (runRef == null || runRef.isBlank()) {
                 runRef = UUID.randomUUID().toString();
@@ -131,6 +155,35 @@ public class AssistantActionLedgerHook {
             }
         }
         return null;
+    }
+
+    /**
+     * 从文件工具结果取回执锚点（纯函数）：path ＋ version → {@code compare.md#v3}。
+     * 写文件三件没有 taskId 可钉（{@link #refIdOf} 只认任务行 id），审计摘要用这个字符串尾巴
+     * 指回「哪个文件的第几版」。缺键/坏值/版本非正→null（不猜）。public=跨模块单测锚点。
+     */
+    public static String fileRefOf(Object data) {
+        if (!(data instanceof Map<?, ?> map)) {
+            return null;
+        }
+        Object p = map.get("path");
+        Object v = map.get("version");
+        if (!(p instanceof CharSequence path) || path.toString().isBlank()) {
+            return null;
+        }
+        long version;
+        if (v instanceof Number n) {
+            version = n.longValue();
+        } else if (v instanceof CharSequence s && !s.toString().isBlank()) {
+            try {
+                version = Long.parseLong(s.toString().trim());
+            } catch (NumberFormatException ignore) {
+                return null;
+            }
+        } else {
+            return null;
+        }
+        return version > 0 ? path.toString().trim() + "#v" + version : null;
     }
 
     /** AssistantActionService → Port 适配 */

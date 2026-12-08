@@ -1,6 +1,18 @@
 package com.smartdock.assistant.engine.core;
 
+import com.smartdock.assistant.engine.conversion.AssistantConversionHolder;
+import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
+import com.smartdock.assistant.engine.runtime.AssistantRuntimeProbeHolder;
+import com.smartdock.assistant.engine.runtime.ProcessCommandRunner;
+import com.smartdock.assistant.engine.runtime.RuntimeConfig;
+import com.smartdock.assistant.engine.tools.ConvertDocumentTool;
+import com.smartdock.assistant.engine.tools.RuntimeExecTool;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
+import com.smartdock.assistant.engine.tools.WorkspaceDocTools;
+import com.smartdock.assistant.engine.tools.WorkspaceReadTools;
+import com.smartdock.assistant.engine.tools.WorkspaceWriteTools;
+import com.smartdock.assistant.engine.workspace.WorkspacePaths;
+import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.service.IAiSearchService;
 import com.smartdock.assistant.service.MessageWriteService;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
@@ -10,10 +22,14 @@ import io.agentscope.core.permission.PermissionRule;
 import io.agentscope.core.tool.Toolkit;
 import org.dromara.common.core.service.ConfigService;
 
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 
 /**
  * 平台工具注册表（批3 微核心化，2026-10-18）：助手「平台自留」工具的
@@ -49,6 +65,9 @@ public final class ToolRegistry {
         String aguiThreadId,
         /** 建 agent 的生效租户（登录快照）；异步 supplier 线程无 Sa-Token，租户必须显式带进来 */
         String tenantId,
+        /** 会话文件归哪个租户（＝会话行所在的租户：超管切了租户后对话，会话行落在被切到的租户下）；
+         *  配置 / 额度类查询仍用 {@code tenantId}，两者只在超管切换态下不同 */
+        String fileTenantId,
         com.smartdock.assistant.engine.core.AssistantTodoSignal todoSignal,
         MessageWriteService messageWriteService,
         com.smartdock.assistant.infrastructure.AssistantWebSearchQuota webSearchQuota,
@@ -57,13 +76,14 @@ public final class ToolRegistry {
          *  null=不接（单测/未注入，行为与老版本一致：只读系统参数、不计资源包） */
         IAiSearchService searchService,
         /** 三审回修 P1-1：view_skill 自取过闸用的租户矩阵快照 */
-        java.util.Map<String, String> toolGate,
+        Map<String, String> toolGate,
         /** 题7 案1：驱逐中间件落盘目录（助手工作区）；read_file 只在此根下回读 */
         java.nio.file.Path workspaceRoot,
         /** 题12 案1：结构化反问桥（ask_user 挂起等用户点选） */
         com.smartdock.assistant.engine.core.AssistantAskUserBridge askUserBridge,
         /** 三批③：写操作审计挂钩（只传 hook 本身，不传任何集合——AuditScope 内含在 hook 里；
-         *  null=不挂账本，测试路径。record 无重载，构造点必须回填末位实参） */
+         *  null=不挂账本，测试路径。record 无重载，构造点必须回填末位实参。
+         *  {@link #registerAll} 给内置工具建「按档位放行」的规则时会往这个 hook 里登记一笔） */
         com.smartdock.assistant.engine.core.AssistantActionLedgerHook actionLedger,
         /** Q5 甲：当前装配面有没有真人可答（false=自动化/后台，ask_user 不注册） */
         boolean interactive
@@ -84,8 +104,20 @@ public final class ToolRegistry {
         PermissionBehavior behavior,
         int minRoleLevel,
         BiFunction<ToolIdentity, ToolDeps, Object> factory,
-        java.util.function.Predicate<ToolDeps> gate
+        Predicate<ToolDeps> gate,
+        /**
+         * true=这条工具自己判「问还是拒」（{@code ToolBase.checkPermissions}），注册时<b>不建规则</b>：
+         * 危险 / 白名单外的命令在确认卡出现之前就 DENY（写文件总板 v1.2 Q14-1 的 execute 用这条）。
+         * 默认 false=照旧按 behavior 建 ALLOW / ASK 规则。
+         */
+        boolean ownPermissionCheck
     ) {
+        /** 老写法（五参）：行为按 behavior 建规则 */
+        public ToolSpec(Set<String> toolNames, PermissionBehavior behavior, int minRoleLevel,
+                        BiFunction<ToolIdentity, ToolDeps, Object> factory,
+                        Predicate<ToolDeps> gate) {
+            this(toolNames, behavior, minRoleLevel, factory, gate, false);
+        }
     }
 
     /** 全部平台工具的唯一清单（顺序即注册顺序，新增工具只改这里；守卫测试直读）。 */
@@ -134,13 +166,86 @@ public final class ToolRegistry {
         new ToolSpec(Set.of("view_skill"),
             PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
             (id, d) -> new com.smartdock.assistant.engine.tools.SkillTools(id, d.toolGate()), null),
-        // 工作区回读（题7 案1，2026-10-31）：驱逐中间件把超大工具结果落盘后，
-        // 模型用 read_file 按路径回读；名字必须与驱逐占位文案里的 read_file 对齐。
-        // 只读、仅工作区根内（拒绝对路径/.. 逃逸/符号链接逃逸）。
+        // 读三件（写文件总板 v1.2 Q3-2，2026-12-06）：官方 FilesystemTool 上的薄壳——分页 / 条数上限 /
+        // 返回格式用官方实现，本仓只补官方没有的两样：边界（SessionFilesystem：真实路径核验 ＋ 会话锁）
+        // 与壳（一条注册项一个工具，管理页才能一件一行分别收紧）。
+        // read_file 的名字必须与驱逐中间件占位文案里的工具名对齐，否则模型会按提示词去调一个不存在的工具。
         new ToolSpec(Set.of("read_file"),
             PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
-            (id, d) -> new com.smartdock.assistant.engine.tools.WorkspaceReadTools(d.workspaceRoot()), null)
+            (id, d) -> new WorkspaceReadTools.ReadFileOnly(workspaceReadTools(id, d)), null),
+        new ToolSpec(Set.of("grep_files"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new WorkspaceReadTools.GrepFilesOnly(workspaceReadTools(id, d)), null),
+        new ToolSpec(Set.of("glob_files"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new WorkspaceReadTools.GlobFilesOnly(workspaceReadTools(id, d)), null),
+        // 会话文件三件（写文件拍板板 Q3-2 / Q4-1 / Q7-1，2026-12-04）：写 / 改 / 列目录。
+        // 权限一律 ASK——列目录也是（板上「登记表加三条（权限：每次都问）」原文照做）；
+        // 前端 autoOk 另有不自动放行名单（hitlAuto.ts），全自动档也不跳卡。
+        // 留底目录在会话文件夹外面，store 由「会话文件夹」反推工作区根（WorkspacePaths.baseOf）。
+        new ToolSpec(Set.of("write_file"),
+            PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new WorkspaceWriteTools.WriteFileOnly(workspaceWriteTools(id, d)), null),
+        new ToolSpec(Set.of("edit_file"),
+            PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new WorkspaceWriteTools.EditFileOnly(workspaceWriteTools(id, d)), null),
+        new ToolSpec(Set.of("list_files"),
+            PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new WorkspaceWriteTools.ListFilesOnly(workspaceWriteTools(id, d)), null),
+        // 文档工具箱（写文件总板 v1.2 Q1-2 / Q6-1 / Q10-2 / Q11-1，2026-12-06）：看结构 / 读文字 / 改一列 / 替换文字 /
+        // 原样另存 / 存成 Word——不靠 Docker，在后端自己的进程里处理 Excel / Word / PPT / PDF。
+        // 权限 ASK：板上「工具箱每次都问」——看结构也出确认卡。上传的原件只读，改完一律另存成「原名-改动说明」。
+        // 限时（默认 60 秒）是系统参数，只在建 agent 的这条路上读一次（AssistantDocWorkLimits）。
+        new ToolSpec(Set.of("doc_toolbox"),
+            PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new WorkspaceDocTools(id,
+                workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(), d.aguiThreadId()),
+                d.actionLedger(), d.aguiThreadId(), AssistantDocWorkLimits.read(d.configService(), d.tenantId())), null),
+        // 文档转换（Docker 转换运行时设计页第一期，2026-12-06）：只下单，后台工人转；结果另存新文件。
+        // 默认关（assistant.conversion.enabled=false），关着时不注册——用户不会看到一个永远失败的按钮。
+        new ToolSpec(Set.of("convert_document"),
+            PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new ConvertDocumentTool(
+                d.fileTenantId(), id.getUserId(), d.aguiThreadId()),
+            d -> AssistantConversionHolder.visible()),
+        // 跑脚本（写文件总板 v1.2 Q2-2 / Q14-1 / STEP 6，2026-12-06）：只有超管打开「运行环境」且三步全绿
+        // 才注册（gate 读 AssistantRuntimeGate）。ownPermissionCheck=true：白名单 / 危险名单在
+        // checkPermissions 里就判，命中直接 DENY——确认卡不会出现（A30 / A31）；安全命令才 ASK。
+        new ToolSpec(Set.of("execute"),
+            PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new RuntimeExecTool(
+                workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(), d.aguiThreadId()),
+                d.actionLedger(), d.aguiThreadId(),
+                AssistantRuntimeLimits.read(d.configService(), d.tenantId()),
+                new ProcessCommandRunner(),
+                AssistantRuntimeProbeHolder::probe,
+                RuntimeConfig.dockerBin()),
+            d -> AssistantRuntimeGate.ready(),
+            true)
     );
+
+    /** 写 / 改 / 列目录三件共用（Q3-2 登记表三条：管理页各占一行，档位可分别收紧）。 */
+    private static WorkspaceWriteTools workspaceWriteTools(
+            ToolIdentity id, ToolDeps d) {
+        return new WorkspaceWriteTools(id, workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(),
+            d.aguiThreadId()), d.actionLedger(), d.aguiThreadId());
+    }
+
+    /** 读三件共用：与写三件是同一个会话文件夹的同一个 store（锁、租户口径全部一致）。 */
+    private static WorkspaceReadTools workspaceReadTools(
+            ToolIdentity id, ToolDeps d) {
+        return new WorkspaceReadTools(workspaceStore(d.workspaceRoot(),
+            d.fileTenantId(), id.getUserId(), d.aguiThreadId()));
+    }
+
+    /**
+     * 本会话的会话文件夹 store。读三件、写三件、动手之前的闸（{@link AssistantToolGuardMiddleware}）
+     * 共用这一个口径：留底目录在会话文件夹外面，store 由「会话文件夹」反推工作区根（WorkspacePaths.baseOf）。
+     */
+    public static WorkspaceStore workspaceStore(Path threadWorkspace, String fileTenantId, Long userId,
+                                                String threadId) {
+        return new WorkspaceStore(WorkspacePaths.baseOf(threadWorkspace), fileTenantId, userId, threadId);
+    }
 
     /** 权限通配三态口径单点(批2 glm53 P2-8 收敛): null 拒; 裸 * / *:*:* / 精确串 放行。
      *  ProviderToolRegistry 的 provider 权限门引用本方法, 口径演进只改这一处。 */
@@ -159,7 +264,7 @@ public final class ToolRegistry {
      */
     public static Set<String> registerAll(Toolkit toolkit, ToolIdentity identity, ToolDeps deps,
                                           PermissionContextState.Builder pb,
-                                          java.util.Map<String, String> toolGate) {
+                                          Map<String, String> toolGate) {
         Set<String> registered = new LinkedHashSet<>();
         for (ToolSpec spec : SPECS) {
             int minRole = effectiveMinRole(spec, toolGate);
@@ -170,10 +275,31 @@ public final class ToolRegistry {
                 continue;
             }
             Object tool = spec.factory().apply(identity, deps);
-            toolkit.registerTool(tool);
+            if (tool instanceof io.agentscope.core.tool.AgentTool agentTool) {
+                // 自定义 ToolBase（execute）：它自己实现 checkPermissions，必须按 AgentTool 注册
+                toolkit.registerAgentTool(agentTool);
+            } else {
+                toolkit.registerTool(tool);
+            }
             for (String name : spec.toolNames()) {
+                if (spec.ownPermissionCheck()) {
+                    // 工具自己在 checkPermissions 里判「问还是拒」——这里不建规则，
+                    // 否则 ASK 规则会先于工具判定命中，危险命令就走到确认卡了
+                    registered.add(name);
+                    continue;
+                }
                 PermissionRule rule = new PermissionRule(name, "", spec.behavior(), "smartdock-assistant");
-                if (spec.behavior() == PermissionBehavior.ASK) {
+                if (spec.behavior() == PermissionBehavior.ASK
+                    && AssistantAutonomyHolder.fileAutoAllows(deps.aguiThreadId(), name)) {
+                    // 第四档「自动改文件」（写文件总板 v1.2 Q7-1）：只把写 / 改文件建规则时直接放行
+                    // （自动留底、可撤回）；其它动作、其它档位一个字不变
+                    pb.addAllowRule(name, rule);
+                    // 账本也得知道这一笔是「档位自动放行」：审计快照只收业务工具，
+                    // 内置工具不登记就会在审计页记成「确认后执行」（glm54 P1-2）
+                    if (deps.actionLedger() != null) {
+                        deps.actionLedger().markAutoAllowedAtBuild(name);
+                    }
+                } else if (spec.behavior() == PermissionBehavior.ASK) {
                     pb.addAskRule(name, rule);
                 } else {
                     pb.addAllowRule(name, rule);
@@ -246,6 +372,27 @@ public final class ToolRegistry {
         return names;
     }
 
+    /**
+     * 工具名 → 场景类别（运行环境与文档工具链板 R4-1，2026-12-08）：
+     * 工具面按场景裁剪时「谁属于哪一类」的唯一口径，{@link ToolScenePolicy}、管理页
+     * tool-scene 端点与前端镜像共用这一份。类别只有三种：
+     * {@code execute}=跑脚本；{@code file}=文件与文档（读 / 写 / 列 / 工具箱 / 转换 / 附件）；
+     * {@code interactive}=其余（聊天、清单、计划、反问、记忆、技能）。
+     * 名册外的名字不在表里（查不到 = 不参与裁剪）。
+     */
+    public static Map<String, Set<String>> sceneCategories() {
+        Map<String, Set<String>> out = new LinkedHashMap<>();
+        for (String name : allToolNames()) {
+            out.put(name, switch (name) {
+                case "execute" -> Set.of("execute");
+                case "read_attachment", "read_file", "grep_files", "glob_files", "list_files",
+                     "write_file", "edit_file", "doc_toolbox", "convert_document" -> Set.of("file");
+                default -> Set.of("interactive");
+            });
+        }
+        return out;
+    }
+
     /** 批1 Q1=B：spec 清单只读视图（toolgate 管理端合并视图用——不暴露可变 SPECS）。 */
     public static List<ToolSpec> SPECS_VIEW() {
         return List.copyOf(SPECS);
@@ -277,6 +424,17 @@ public final class ToolRegistry {
         java.util.Map.entry("save_memory", new ToolMeta("保存长期记忆", "交互", 2, "租户开启长期记忆后", "mid", "把偏好记到跨会话")),
         java.util.Map.entry("todo_write", new ToolMeta("任务清单", "交互", 3, "", "low", "在会话里维护待办")),
         java.util.Map.entry("view_skill", new ToolMeta("查看技能指引", "交互", 3, "", "low", "按需取技能说明（技能本身在技能页）")),
-        java.util.Map.entry("read_file", new ToolMeta("回读工作区文件", "查询", 1, "", "low", "把中间结果落盘后再读回来"))
+        java.util.Map.entry("read_file", new ToolMeta("读文件", "查询", 1, "", "low", "读本会话文件夹里的文本文件，也用来读回被归档的超长结果")),
+        java.util.Map.entry("grep_files", new ToolMeta("搜内容", "查询", 1, "", "low", "在本会话文件夹里按文字内容搜索")),
+        java.util.Map.entry("glob_files", new ToolMeta("找文件", "查询", 1, "", "low", "在本会话文件夹里按文件名找文件")),
+        Map.entry("write_file", new ToolMeta("写文件", "写操作", 1, "", "mid", "在本会话文件夹里新建或覆盖一个纯文本文件")),
+        Map.entry("edit_file", new ToolMeta("改文件", "写操作", 1, "", "mid", "精确替换本会话文件里的一段内容")),
+        Map.entry("list_files", new ToolMeta("列目录", "查询", 1, "", "low", "列本会话文件夹里已有的文件")),
+        Map.entry("doc_toolbox", new ToolMeta("文档工具箱", "写操作", 1, "",
+            "mid", "看表格 / 文档结构，改一列、替换文字，另存新文件（原件不动）")),
+        Map.entry("convert_document", new ToolMeta("转成 PDF", "执行", 1, "管理员启用文档转换、有工人在线时才可用",
+            "mid", "把本会话的 PPT 转成 PDF，结果另存为新文件，原文件只读")),
+        Map.entry("execute", new ToolMeta("运行脚本", "执行", 1, "管理员打开运行环境、三步检测全过后才可用",
+            "high", "在隔离容器里跑脚本（不联网、非 root、只挂本会话文件夹），危险命令直接拒绝"))
     );
 }

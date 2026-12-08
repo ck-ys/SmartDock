@@ -4564,3 +4564,114 @@ CREATE INDEX idx_asst_issue_conv ON public.assistant_run_issue USING btree (tena
 CREATE INDEX idx_asst_issue_stats ON public.assistant_run_issue USING btree (tenant_id, code, create_time);
 -- run_id 唯一（终审 P1）：「同 run 只落一条」的 DB 兜底，插入侧配 ON CONFLICT DO NOTHING
 CREATE UNIQUE INDEX uk_asst_issue_run ON public.assistant_run_issue USING btree (run_id);
+
+--
+-- Name: assistant_runtime_setting; Type: TABLE; Schema: public
+-- 运行环境（第二道门）开关与最近一次体检结果（写文件总板 v1.2 Q4-1 / Q5-1，2026-12-06）。
+-- 全局一行（tenant_id=000000）：一份装给所有租户；只有超级管理员能改（权限 smartdock:assistant:runtime）。
+--
+
+CREATE TABLE public.assistant_runtime_setting (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    enabled character varying(1) DEFAULT '0'::character varying NOT NULL,
+    status character varying(16) DEFAULT 'UNKNOWN'::character varying NOT NULL,
+    step_find character varying(1),
+    step_daemon character varying(1),
+    step_probe character varying(1),
+    detail character varying(1000),
+    last_check_at timestamp without time zone,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_runtime_setting
+    ADD CONSTRAINT pk_assistant_runtime_setting PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_asst_runtime_tenant ON public.assistant_runtime_setting USING btree (tenant_id);
+
+--
+-- Name: assistant_conversion_task; Type: TABLE; Schema: public
+-- 文档转换任务单（Docker 转换运行时设计页第一期，2026-12-06）。
+-- 数据库是唯一真相：队列只负责「敲门」，任务状态、租约、结果都在这张表里。
+-- 状态：QUEUED 排队中 / RUNNING 转换中 / DONE 已完成 / FAILED 彻底失败 / CANCELED 已取消。
+--
+
+CREATE TABLE public.assistant_conversion_task (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    user_id bigint NOT NULL,
+    thread_id character varying(128) NOT NULL,
+    source_path character varying(255) NOT NULL,
+    source_name character varying(255) NOT NULL,
+    source_bytes bigint NOT NULL,
+    target_format character varying(16) DEFAULT 'pdf'::character varying NOT NULL,
+    status character varying(16) DEFAULT 'QUEUED'::character varying NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    max_attempts integer DEFAULT 3 NOT NULL,
+    lease_owner character varying(128),
+    lease_until timestamp without time zone,
+    result_path character varying(255),
+    result_bytes bigint,
+    error_code character varying(32),
+    error_message character varying(1000),
+    idempotency_key character varying(200) NOT NULL,
+    started_at timestamp without time zone,
+    finished_at timestamp without time zone,
+    duration_ms bigint,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    del_flag character varying(1) DEFAULT '0'::character varying NOT NULL
+);
+
+ALTER TABLE ONLY public.assistant_conversion_task
+    ADD CONSTRAINT pk_assistant_conversion_task PRIMARY KEY (id);
+
+-- 同一件事只算一次：租户 + 会话 + 原文件 + 目标格式（重复下单返回已有任务）
+CREATE UNIQUE INDEX uk_asst_conv_idem ON public.assistant_conversion_task USING btree (tenant_id, idempotency_key);
+CREATE INDEX idx_asst_conv_queue ON public.assistant_conversion_task USING btree (status, create_time);
+CREATE INDEX idx_asst_conv_thread ON public.assistant_conversion_task USING btree (tenant_id, user_id, thread_id, create_time);
+
+--
+-- Name: assistant_conversion_worker; Type: TABLE; Schema: public
+-- 转换工人心跳（每 10 秒一条 upsert）。管理页靠它判断「在不在 / 忙不忙 / 当前哪一件」，
+-- 健康检查靠它判断「有排队任务却没有可用工人」。工人只自报，后端不改工人进程。
+--
+
+CREATE TABLE public.assistant_conversion_worker (
+    worker_id character varying(128) NOT NULL,
+    status character varying(16) DEFAULT 'IDLE'::character varying NOT NULL,
+    current_task_id bigint,
+    mem_used_mb integer,
+    cpu_percent integer,
+    done_today integer DEFAULT 0 NOT NULL,
+    version character varying(64),
+    message character varying(500),
+    started_at timestamp without time zone,
+    last_heartbeat timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+ALTER TABLE ONLY public.assistant_conversion_worker
+    ADD CONSTRAINT pk_assistant_conversion_worker PRIMARY KEY (worker_id);
+
+CREATE INDEX idx_asst_conv_worker_hb ON public.assistant_conversion_worker USING btree (last_heartbeat);
+
+--
+-- Name: assistant_conversion_setting; Type: TABLE; Schema: public
+-- 转换运行时的运营开关（全局一行，tenant_id=000000）：管理员点「暂停接单」后不再接新任务，
+-- 已排队的任务保留。总开关仍在配置 assistant.conversion.enabled（默认关，开了才起工人）。
+--
+
+CREATE TABLE public.assistant_conversion_setting (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    paused character varying(1) DEFAULT '0'::character varying NOT NULL,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_conversion_setting
+    ADD CONSTRAINT pk_assistant_conversion_setting PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_asst_conv_setting_tenant ON public.assistant_conversion_setting USING btree (tenant_id);

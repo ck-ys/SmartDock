@@ -1,0 +1,929 @@
+package com.smartdock.assistant.engine.tools;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.smartdock.assistant.engine.core.AssistantActionLedgerHook;
+import com.smartdock.assistant.engine.core.AssistantRuntimeLimits;
+import com.smartdock.assistant.engine.runtime.AssistantRuntimeBrokerHolder;
+import com.smartdock.assistant.engine.runtime.BrokerRuntimeProbe;
+import com.smartdock.assistant.engine.runtime.CommandScreening;
+import com.smartdock.assistant.engine.runtime.RuntimeBrokerClient;
+import com.smartdock.assistant.engine.runtime.RuntimeConfig;
+import com.smartdock.assistant.engine.runtime.RuntimeProbe;
+import com.smartdock.assistant.engine.runtime.ScriptDiskWatchdog;
+import com.smartdock.assistant.engine.workspace.WorkspaceFileException;
+import com.smartdock.assistant.engine.workspace.WorkspacePaths;
+import com.smartdock.assistant.engine.workspace.WorkspaceStore;
+import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.permission.PermissionContextState;
+import io.agentscope.core.permission.PermissionDecision;
+import io.agentscope.core.tool.ToolBase;
+import io.agentscope.core.tool.ToolCallParam;
+import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Mono;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.http.HttpTimeoutException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+/**
+ * 跑脚本 {@code execute}（写文件总板 v1.2 Q2-2 / Q14-1 / STEP 6，2026-12-06）。
+ *
+ * <p>板上原文：「跑脚本：脚本在一个隔离的小房间里跑——不联网、不用 root、限内存、限时，跑完房间就拆。
+ * 跑之前先弹确认卡，脚本原文给你看。做出来的文件交回会话文件夹；没交出来的，随小房间一起消失。」</p>
+ *
+ * <p><b>为什么自己写而不是直接挂官方的 {@code ShellExecuteTool}</b>：官方那件只在 HarnessAgent 里、
+ * 且文件系统是框架沙箱时才自动注册；官方 Docker 沙箱没有「不用 root / 去能力 / 禁提权」这些参数
+ * （板上 10 节档③已核过）。直接用它等于放弃 B7「身份不是 root」。所以这里保留官方的名字、参数和
+ * 「Exit code」口径，执行层自己按三条门做：</p>
+ *
+ * <ol>
+ *   <li><b>白名单 ＋ 危险名单</b>（{@link CommandScreening}）：在确认卡<b>之前</b>就判断——
+ *       {@link #checkPermissions} 命中直接 DENY，用户看不到卡。</li>
+ *   <li><b>每次确认</b>：安全的命令返回 ASK，前端出卡（脚本原文、工作目录、读 / 写哪些文件）。</li>
+ *   <li><b>容器兜底</b>：{@code docker run --rm --network none --user 65534:65534 --memory 512m
+ *       --cpus 1 --pids-limit 128 --cap-drop ALL --security-opt no-new-privileges --read-only
+ *       --tmpfs /tmp:size=64m,mode=1777,noexec --env HOME=/tmp}（W3b 裁定 7：和 broker 的小房间对齐），
+ *       只挂这一次的临时目录 {@code /work}；带固定标签 {@link RuntimeProbe#SANDBOX_LABEL}——后端被强杀、{@code --rm}
+ *       来不及收尾时留下的那几个，由三步体检的收尾按标签回收（{@link RuntimeProbe#sweepOrphans()}）。</li>
+ * </ol>
+ *
+ * <p><b>两条路线（W3b，2026-12-08）</b>：每次 {@code run()} 开头取一次 broker 客户端（运行环境与工具链板 R2-1）。
+ * 绑了就走 broker 路线——房间照同一套建好（拷文件、交 65534、700 / 600），跑这一刀请运行代理（broker）代劳，
+ * 它在宿主机上起加固过的小房间；没绑＝本地路线，自己敲 docker 命令，行为同以前。
+ * 交回文件和拼结果 JSON 两条路线共用一份；broker 路线的结果不带 {@code image} 字段（镜像由 broker 固定）。</p>
+ *
+ * <p><b>取 / 还小房间</b>：会话文件夹先拷进临时目录（脚本看到的是副本），跑完把新增 / 改过的文件
+ * 按会话文件夹的规则交回——新文件和覆盖都走 {@link WorkspaceStore#writeBytes}（上传口径，会话文件夹支持的类型它都认；
+ * {@link WorkspaceStore#createBytes} 只认四种文档，脚本产出的 .csv / .txt 会被它拒掉），上传的原件永远不写回。
+ * 一趟最多交回 200 个（{@code MAX_COPY_BACK}），后面的只计数、点名前几个（第三轮多审 B2，2026-12-06）。
+ * 临时目录在 {@code <工作区根>/tmp/exec-*}，用完即删——根目录只读，/tmp 是 64 MB 的临时盘，
+ * 没交回的文件随小房间一起消失。一趟脚本还有一根写盘看门狗
+ * （{@link ScriptDiskWatchdog}，裁定 4）：写出来的东西比刚拷进去时多出上限（缺省 1 GB）就强拆、不交回。</p>
+ *
+ * <p><b>broker 路线什么时候请 broker 杀小房间</b>：没拿到回包（等超时、连接断）先尽力杀；broker 按错误码拒绝时，
+ * 只有码不在 {@link #REJECTED_BEFORE_ROOM_START} 那张单子上才杀——单子上的码全是起容器之前查出来的，杀了也是白杀
+ *（主审审 W3b，2026-12-08）。</p>
+ *
+ * <p><b>「被叫停」指什么</b>：下面说的「线程被打断」都指 {@link Thread#interrupt()}，不是用户点「停止」——
+ * 停止接口调的是框架的协作式标记，正在跑的这一趟脚本会跑到结束或超时（见 {@link RuntimeProbe.CmdResult} 的注释）。</p>
+ */
+@Slf4j
+public class RuntimeExecTool extends ToolBase {
+
+    public static final String NAME = "execute";
+
+    /**
+     * 工具说明。命令名单不再手抄：从 {@link CommandScreening#whitelistByGroups()} 按 GROUPS 拼
+     * （一处写、两处用——手抄的第二份迟早和真正的白名单对不上）。对账的测试放在同包的
+     * {@code RuntimeExecToolTest} 里，这个常量保持包内可见、不为测试放宽。
+     */
+    static final String DESC =
+        "运行一段脚本 / 命令（只在管理员打开「运行环境」后才有这件工具）。脚本跑在一个隔离容器里："
+            + "不联网、不用 root、只挂本会话的文件夹、限时、限内存，跑完容器就拆。"
+            + "能用的命令只有白名单里的那些（按用途分：" + CommandScreening.whitelistByGroups() + "）；"
+            + "好几段可以用 && 、;、| 连起来，每一段都要在白名单里。rm -rf、mkfs、dd 写盘、sudo、curl|sh 这类危险命令"
+            + "在弹确认卡之前就会被直接拒绝。"
+            + "在小房间里删掉、改名、移动文件，只影响这一次的副本：会话文件夹里原来的文件不会被删掉"
+            + "（改名或移动后的文件会作为新文件交回）。"
+            + "当前目录就是本会话的文件夹（容器里是 /work），脚本新写出来、或改过的文件会自动交回会话文件夹"
+            + "（一趟最多交回 200 个，超出的只计数、不搬回）；"
+            + "根目录只读，/tmp 是 64 MB 的临时盘，里面的文件随容器一起消失。"
+            + "返回 JSON：ok / exitCode / timedOut / stdout / stderr / durationMs / copiedBack（交回的文件）。"
+            + "输出太长会截断（每路最多带回约 8 千个字符，截了会注明）。默认限时 60 秒，timeout 可以调到 5–600 秒。"
+            + "表格 / 文档的固定动作优先用 doc_toolbox，别为改一个格子现写脚本。";
+
+    /** 每个会话同时只跑一个，全局最多 2 个（板上 Q11 第 ⑤ 条「限并发」） */
+    private static final Semaphore SLOTS = new Semaphore(2);
+    /** 输出每路最多保留多少字 */
+    private static final int OUT_LIMIT = 16 * 1024;
+    /** 跑脚本的容器账号（nobody）；房间和复制进去的文件都交给它，宿主机别的账号进不来 */
+    private static final int SANDBOX_UID = 65534;
+    private static final int SANDBOX_GID = 65534;
+    private static final Set<PosixFilePermission> DIR_OWNER_ONLY = PosixFilePermissions.fromString("rwx------");
+    private static final Set<PosixFilePermission> FILE_OWNER_ONLY = PosixFilePermissions.fromString("rw-------");
+    /**
+     * 一趟最多交回多少个结果文件（第三轮多审 B2，2026-12-06）。脚本写出成千上万个文件时（循环写岔了），
+     * 全搬回会话文件夹、再把整张清单塞给模型都不合适；后面的只计数、点名前几个，随小房间一起消失
+     */
+    static final int MAX_COPY_BACK = 200;
+    /** 「没交回」清单最多列多少项（满了以后只在末尾说一句还有多少没列） */
+    static final int MAX_SKIPPED_LISTED = 50;
+    /** 超过上限没交回的文件最多点名多少个 */
+    static final int MAX_NOT_COPIED_NAMED = 20;
+    /**
+     * 会话文件夹支持的类型，给模型看的那一串。从白名单里拼，不写死：个数和名单都跟着白名单走
+     *（第五轮多审，dspro / dsflash / glm53flash 三席都抓到：这句话以前写死「七种类型」，括号里却列了 8 个名字）。
+     * 白名单是 Set、遍历顺序不定：排一下序，每次给模型看的才是同一串
+     */
+    static final String SUPPORTED_TYPES = String.join(" / ",
+        new TreeSet<>(WorkspacePaths.SERVED_EXTENSIONS).stream().map(e -> "." + e).toList());
+    /** 容器里挂载目录 */
+    private static final String WORKDIR = "/work";
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final WorkspaceStore store;
+    private final AssistantActionLedgerHook actionLedger;
+    private final String threadId;
+    private final AssistantRuntimeLimits.Limits limits;
+    private final RuntimeProbe.CommandRunner runner;
+    private final Supplier<RuntimeProbe.Step> probeBeforeUse;
+    private final String dockerBin;
+    /** broker 客户端从哪拿（默认静态桥，service 启动时绑；单测传替身）。每次 run() 开头取一次：有就走 broker，没有走本地 */
+    private final Supplier<RuntimeBrokerClient> broker;
+
+    /** 疑似内存超限（退出码 137）时给模型的那一句：本地路线的小房间是 512 MB（argv 里写死的 --memory 512m） */
+    private static final String OOM_NOTE_LOCAL =
+        "小房间是被硬杀的（退出码 137），多半是内存超了上限（512 MB）——把数据分批处理，或请管理员调大上限";
+    /** broker 路线的房间上限由 broker 自己配置（后端看不到具体数），同一件事、不带数 */
+    private static final String OOM_NOTE_BROKER =
+        "小房间是被硬杀的（退出码 137），多半是内存超了上限——把数据分批处理，或请管理员调大上限";
+
+    /**
+     * broker 用这些码拒绝时，小房间<b>一定还没起来</b>——它们全是 broker 在起容器之前查出来的
+     *（领票、目录、镜像、忙不忙、它那边的 Docker；清单照 {@code deploy/broker/broker.py} 的 handle_run 抄）。
+     * 这些码不用杀。不在这张单子上的码（INTERNAL、看不懂的回包、以后新加的码）＝说不准起没起 → 先尽力杀：
+     * 杀一个没起来的只是白跑两趟请求，漏杀一个正在跑的会占着名额和内存（主审审 W3b，2026-12-08）。
+     */
+    private static final Set<String> REJECTED_BEFORE_ROOM_START = Set.of(
+        "BUSY", RuntimeBrokerClient.CODE_IMAGE_MISSING, RuntimeBrokerClient.CODE_PATH_UNMAPPED, "PATH_FORBIDDEN",
+        RuntimeBrokerClient.CODE_UNAUTHORIZED, "TICKET_EXPIRED", "TICKET_USED", "TICKET_MISMATCH",
+        "BAD_REQUEST", "NOT_FOUND", RuntimeBrokerClient.CODE_DOCKER_ERROR);
+
+    public RuntimeExecTool(WorkspaceStore store, AssistantActionLedgerHook actionLedger, String threadId,
+                           AssistantRuntimeLimits.Limits limits, RuntimeProbe.CommandRunner runner,
+                           Supplier<RuntimeProbe.Step> probeBeforeUse, String dockerBin) {
+        this(store, actionLedger, threadId, limits, runner, probeBeforeUse, dockerBin, AssistantRuntimeBrokerHolder::get);
+    }
+
+    /**
+     * @param broker broker 客户端的来源（W3b 附录 A.2 ③，为了可测）；回 null ＝ 这一趟走本地路线
+     */
+    public RuntimeExecTool(WorkspaceStore store, AssistantActionLedgerHook actionLedger, String threadId,
+                           AssistantRuntimeLimits.Limits limits, RuntimeProbe.CommandRunner runner,
+                           Supplier<RuntimeProbe.Step> probeBeforeUse, String dockerBin,
+                           Supplier<RuntimeBrokerClient> broker) {
+        super(builder().name(NAME).description(DESC).inputSchema(schema()).readOnly(false).concurrencySafe(false));
+        this.store = store;
+        this.actionLedger = actionLedger;
+        this.threadId = threadId;
+        this.limits = limits == null
+            ? new AssistantRuntimeLimits.Limits(AssistantRuntimeLimits.DEFAULT_TIMEOUT, AssistantRuntimeLimits.DEFAULT_IMAGE)
+            : limits;
+        this.runner = runner;
+        this.probeBeforeUse = probeBeforeUse;
+        this.dockerBin = dockerBin == null || dockerBin.isBlank() ? RuntimeConfig.dockerBin() : dockerBin;
+        this.broker = broker;
+    }
+
+    private static Map<String, Object> schema() {
+        Map<String, Object> command = Map.of(
+            "type", "string",
+            "description", "要跑的命令（shell 写法；第一段的可执行文件必须在白名单里）");
+        Map<String, Object> timeout = Map.of(
+            "type", "integer",
+            "description", "最多跑多少秒（默认 60，允许 5–600）",
+            "minimum", 5,
+            "maximum", 600);
+        return Map.of(
+            "type", "object",
+            "properties", Map.of("command", command, "timeout", timeout),
+            "required", List.of("command"));
+    }
+
+    /**
+     * 权限判断：危险 / 白名单外的命令在这里就 DENY（确认卡不会出现，A30 / A31）；
+     * 安全的命令返回 ASK——由用户看脚本原文后点确认（Q14 第三层）。
+     */
+    @Override
+    public Mono<PermissionDecision> checkPermissions(Map<String, Object> input, PermissionContextState context) {
+        String command = stringArg(input, "command");
+        CommandScreening.Verdict verdict = CommandScreening.screen(command);
+        if (!verdict.ok()) {
+            recordRejected(command, verdict.reason());
+            return Mono.just(PermissionDecision.deny(verdict.reason()));
+        }
+        return Mono.just(PermissionDecision.ask("要跑脚本：确认脚本原文后，在隔离容器里执行（不联网、非 root）"));
+    }
+
+    @Override
+    public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
+        Map<String, Object> input = param == null || param.getInput() == null ? Map.of() : param.getInput();
+        return Mono.fromCallable(() -> ToolResultBlock.text(run(input)));
+    }
+
+    /**
+     * 真正执行（包内可见：单测直接喂参数，不经过权限引擎）。返回 JSON 字符串，不抛异常给框架。
+     */
+    String run(Map<String, Object> input) {
+        String command = stringArg(input, "command");
+        CommandScreening.Verdict verdict = CommandScreening.screen(command);
+        if (!verdict.ok()) {
+            // 已经由 checkPermissions 记过账（正常路径）；直接调用时也保证拒绝有据
+            return failure("DENIED", verdict.reason());
+        }
+        int timeoutSeconds = timeoutSeconds(input);
+        if (!SLOTS.tryAcquire()) {
+            return failure("BUSY", "现在已经有别的脚本在跑（最多同时 2 个），这一趟没跑；过一会儿再来");
+        }
+        Long row = actionLedger == null ? null : actionLedger.open(NAME, argsJson(command, timeoutSeconds));
+        long started = System.nanoTime();
+        // 路线在开头定一次：客户端是 service 启动时绑的，这中间不会从「有」变「没有」（反过来也一样）
+        RuntimeBrokerClient brokerClient = broker == null ? null : broker.get();
+        try {
+            RuntimeProbe.Step probe = probeBeforeUse == null
+                ? new RuntimeProbe.Step(false, "管理员没有打开运行环境")
+                : probeBeforeUse.get();
+            if (probe == null || !probe.ok()) {
+                // 探活没得出结论（线程被打断）时同样是「没就绪」：这一趟不跑。不能改成「没过且不是被叫停才拒」——
+                // 那会带着线程上的打断标记去起小房间（第五轮多审 glm54：这一环以前没有测试钉着）
+                String why = probe == null ? "管理员没有打开运行环境" : probe.detail();
+                actionLedgerFinish(row, false, why);
+                return failure("RUNTIME", why + "——这一趟没跑，文件没改");
+            }
+            return executeInSandbox(command, timeoutSeconds, row, started, brokerClient);
+        } catch (Throwable t) {
+            // 连 Error 一起收口（第二轮多审 glm54 P2-1）：内存溢出这类错误不是 Exception，原来直接从这里逃出去，
+            // 账本那一行永远停在「执行中」，模型和用户都拿不到一句人话。这里记完账、回一句话，名额在 finally 里还
+            if (t instanceof Error) {
+                log.error("[RuntimeExec] 跑脚本时出了严重错误 thread={}", threadId, t);
+            } else {
+                log.warn("[RuntimeExec] 跑脚本失败 thread={}: {}", threadId, t.toString());
+            }
+            String what = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+            actionLedgerFinish(row, false, "系统异常：" + what);
+            return failure("SYSTEM", "跑脚本时出了系统问题：" + what);
+        } finally {
+            SLOTS.release();
+        }
+    }
+
+    private String executeInSandbox(String command, int timeoutSeconds, Long row, long started,
+                                    RuntimeBrokerClient brokerClient) throws IOException {
+        Path base = WorkspacePaths.baseOf(store.sessionDir());
+        // 房间名和任务号是同一个（W3b）：broker 只认 <根>/tmp/exec-<jobId> 这个形状（票绑任务号），
+        // 本地路线沿用同一个号建房；jobId 是 12 位小写十六进制——以前 substring(0,12) 截的是带横线的 UUID，不合形状
+        String jobId = hex12();
+        Path sandbox = base.resolve("tmp").resolve("exec-" + jobId);
+        String name = "sd-exec-" + jobId;
+        try {
+            Files.createDirectories(sandbox);
+            lockDownDir(sandbox);
+            Map<String, Boolean> originals = copyIn(sandbox);
+            makeSandboxPrivate(sandbox);
+            // 写盘看门狗（裁定 4）：两条路线都有一根；超了上限各自强拆——本地拆本机的容器，broker 请运行代理杀
+            Runnable forceKill = brokerClient == null
+                ? () -> killContainer(name)
+                : () -> killViaBrokerQuietly(brokerClient, jobId);
+            try (ScriptDiskWatchdog watchdog =
+                     new ScriptDiskWatchdog(sandbox, RuntimeConfig.scriptDiskLimitBytes(), forceKill)) {
+                if (brokerClient != null) {
+                    return runViaBroker(brokerClient, sandbox, jobId, command, timeoutSeconds, row, started,
+                        originals, watchdog);
+                }
+                return runLocally(sandbox, name, command, timeoutSeconds, row, started, originals, watchdog);
+            }
+        } finally {
+            deleteTree(sandbox);
+        }
+    }
+
+    /** 本地路线：自己敲 docker 命令起小房间（没配 broker 时走这条，行为同以前；W3b 起补只读根 ＋ /tmp 临时盘） */
+    private String runLocally(Path sandbox, String name, String command, int timeoutSeconds, Long row, long started,
+                              Map<String, Boolean> originals, ScriptDiskWatchdog watchdog) throws IOException {
+        List<String> argv = new ArrayList<>(List.of(
+            dockerBin, "run", "--rm", "--name", name,
+            "--label", RuntimeProbe.SANDBOX_LABEL,
+            "--network", "none",
+            "--user", "65534:65534",
+            "--memory", "512m",
+            // 内存是硬上限：--memory-swap 与 --memory 相等 = 一点交换分区都不给。只写 --memory 时 Docker 默认还允许
+            // 等量的交换分区（512 MB 的房间实际能用 1024 MB，还把宿主机往交换分区里挤）。broker 那边同一个坑，
+            // 主审 2026-12-08 在 12 上实测后两处一起补
+            "--memory-swap", "512m",
+            "--cpus", "1",
+            "--pids-limit", "128",
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges",
+            // 裁定 7：和 broker 的小房间对齐——根目录只读、/tmp 是 64 MB 临时盘（noexec、1777）、家目录指到 /tmp
+            "--read-only",
+            "--tmpfs", "/tmp:size=64m,mode=1777,noexec",
+            "--env", "HOME=/tmp",
+            // 用 --mount 不用 -v：后端在容器里、会话文件夹目录没在宿主机上映成同一个路径时，-v 会让 Docker
+            // 在宿主机上悄悄建一个空目录——脚本看到的是空目录，写出来的文件落在宿主机上，后端永远读不到，
+            // 整趟静默失效（2026-12-06 自抓，12 机器实测）。--mount 遇到这种情况直接报错
+            "--mount", "type=bind,src=" + sandbox.toAbsolutePath() + ",dst=" + WORKDIR,
+            "--workdir", WORKDIR,
+            limits.image(), "sh", "-c", command));
+        RuntimeProbe.CmdResult r = runner.run(argv, Duration.ofSeconds(timeoutSeconds + 10L));
+        if (r.interrupted()) {
+            // 等小房间跑完的线程被打断了（Thread.interrupt()，比如进程正在关停；用户点「停止」不会走到这里，见类注释）。
+            // 容器还可能在跑：先强拆，这一趟的结果文件不交回——脚本跑到一半的文件不是结果（第三轮多审 B3）。
+            // 执行器那边已经把 docker 客户端进程杀了
+            killContainer(name);
+            return interruptedAnswer(command, timeoutSeconds, row, started, true);
+        }
+        if (diskBudgetBlown(watchdog)) {
+            return diskAnswer(command, timeoutSeconds, row, started, true, watchdog);
+        }
+        if (r.timedOut()) {
+            killContainer(name);
+            return timeoutAnswer(command, timeoutSeconds, row, started, r.stdout(), r.stderr(), true);
+        }
+        if (!r.ok() && RuntimeProbe.looksLikeBindSourceMissing(r.stderr())) {
+            // 第二道防线：体检第 3 步已经拦着不让开；万一开着开着目录挂载被拆了，这里明说，不静默
+            long ms = millis(started);
+            actionLedgerFinish(row, false, "小房间没起来：会话文件夹目录在宿主机上不是同一个位置");
+            ObjectNode out = baseJson(false, 1, false, ms, command, timeoutSeconds, false, true);
+            out.put("errorType", "MOUNT");
+            out.put("message", "小房间没起来：后端的会话文件夹目录"
+                + RuntimeProbe.PATH_MARK + "，这一趟没跑、文件没改。请管理员到「AI 助手管理 → 运行环境」"
+                + "点「重新检测」，按页面提示补上目录挂载");
+            out.put("stderr", truncate(r.stderr()));
+            return out.toString();
+        }
+        Integer exitCode = r.exitCode() != null ? r.exitCode() : (r.ok() ? 0 : 1);
+        // 疑似内存超限（W3b 附录 A.2 ②）：没超时且退出码 137。看门狗强拆也是 137，但那条路回 DISK，到不了这里
+        boolean oom = !r.timedOut() && Integer.valueOf(137).equals(r.exitCode()) && !watchdog.exceeded();
+        return deliver(command, timeoutSeconds, row, started, sandbox, originals, r.ok(), exitCode, oom,
+            r.stdout(), r.stderr(), true, OOM_NOTE_LOCAL);
+    }
+
+    /**
+     * broker 路线（W3b 附录 A.2 ③）：房间照本地路线同一套建好（拷文件、交 65534、700 / 600），
+     * 跑这一刀请运行代理代劳——它在宿主机上起加固过的小房间，把后端看到的路径换算成宿主机路径挂进去。
+     * 等待上限多给 45 秒：broker 那边最多等 timeoutSeconds + 15，剩下是领票和网络上的余量。
+     */
+    private String runViaBroker(RuntimeBrokerClient client, Path sandbox, String jobId, String command,
+                                int timeoutSeconds, Long row, long started, Map<String, Boolean> originals,
+                                ScriptDiskWatchdog watchdog) throws IOException {
+        RuntimeBrokerClient.Run r;
+        try {
+            r = client.run(sandbox, jobId, command, timeoutSeconds, Duration.ofSeconds(timeoutSeconds + 45L));
+        } catch (InterruptedException e) {
+            // 线程被打断：先清掉身上的标记再请 broker 杀小房间（带标记发请求会被立刻打断），杀完把标记还回去
+            boolean wasInterrupted = Thread.interrupted();
+            try {
+                client.kill(jobId, Duration.ofSeconds(10));
+            } catch (Exception killFailure) {
+                // kill 自己失败不改回话：broker 每 60 秒清一次带标签、起了超过 15 分钟的小房间，兜得住
+            } finally {
+                if (wasInterrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return interruptedAnswer(command, timeoutSeconds, row, started, false);
+        } catch (RuntimeBrokerClient.BrokerException e) {
+            // broker 应答了、但按错误码拒绝：各说各的话，一律不交回、账本记没成功。
+            // 码不在「起容器之前就拒绝」那张单子上＝说不准小房间起没起：先尽力杀一刀
+            if (!REJECTED_BEFORE_ROOM_START.contains(e.code())) {
+                killViaBrokerQuietly(client, jobId);
+            }
+            return brokerErrorAnswer(e, command, timeoutSeconds, row, started);
+        } catch (HttpTimeoutException e) {
+            // 没拿到回包：这一趟可能已经在 broker 那边跑起来了，先尽力杀掉再说话
+            killViaBrokerQuietly(client, jobId);
+            long ms = millis(started);
+            String message = "等运行代理回话超过了 " + (timeoutSeconds + 45L) + " 秒，这一趟的结果没有交回、文件没改";
+            actionLedgerFinish(row, false, message);
+            ObjectNode out = baseJson(false, null, false, ms, command, timeoutSeconds, false, false);
+            out.put("errorType", "RUNTIME");
+            out.put("message", message);
+            return out.toString();
+        } catch (IOException e) {
+            killViaBrokerQuietly(client, jobId);
+            long ms = millis(started);
+            // 断在半路的话说不准这一趟起没起，所以不说「没跑」，只说事实：结果没交回、文件没改。
+            // 「连不上」的几种毛病翻成人话——模型会照着这句话讲给用户听（主审审 W3b，2026-12-08）
+            String message = "叫不到运行代理（broker，" + client.baseUrl() + "）：" + BrokerRuntimeProbe.connectWords(e)
+                + "——这一趟的结果没有交回、文件没改";
+            actionLedgerFinish(row, false, message);
+            ObjectNode out = baseJson(false, null, false, ms, command, timeoutSeconds, false, false);
+            out.put("errorType", "RUNTIME");
+            out.put("message", message);
+            return out.toString();
+        }
+        if (diskBudgetBlown(watchdog)) {
+            return diskAnswer(command, timeoutSeconds, row, started, false, watchdog);
+        }
+        if (r.timedOut()) {
+            // 和本地路线超时同一个样子（不交回）；broker 在自己那边到点已经强拆，不用再杀
+            return timeoutAnswer(command, timeoutSeconds, row, started, r.stdout(), r.stderr(), false);
+        }
+        Integer exitCode = r.exitCode();
+        boolean ok = exitCode != null && exitCode == 0;
+        // broker 说 oom 才透出 oom；看门狗强拆也会得到 137，那条路回 DISK，不能说成内存超限
+        boolean oom = r.oomSuspected() && !watchdog.exceeded();
+        return deliver(command, timeoutSeconds, row, started, sandbox, originals, ok, exitCode, oom,
+            r.stdout(), r.stderr(), false, OOM_NOTE_BROKER);
+    }
+
+    /**
+     * broker 应答了、但按错误码拒绝：按码说话（W3b 附录 A.2 ③ 的表）。一律不交回、账本记没成功。
+     * PATH_UNMAPPED 不许带 {@link RuntimeProbe#PATH_MARK}——「宿主机和容器里得是同一个路径」是本地路线的病，
+     * broker 路线自己会换算路径，修法是给后端容器挂卷，不是补同路径挂载。
+     */
+    private String brokerErrorAnswer(RuntimeBrokerClient.BrokerException e, String command, int timeoutSeconds,
+                                     Long row, long started) {
+        String words = e.getMessage() == null ? "" : e.getMessage();
+        String errorType;
+        String message;
+        switch (e.code()) {
+            case "BUSY" -> {
+                errorType = "BUSY";
+                message = "运行代理那边现在已经有别的脚本在跑，这一趟没跑；过一会儿再来（" + words + "）";
+            }
+            case "IMAGE_MISSING" -> {
+                errorType = "RUNTIME";
+                message = words + "——这一趟没跑，文件没改";
+            }
+            case "PATH_UNMAPPED" -> {
+                errorType = "MOUNT";
+                message = "运行代理没法把这一趟的文件夹挂进小房间：" + words
+                    + "。请管理员到「AI 助手管理 → 运行环境」点「重新检测」，按页面提示处理——这一趟没跑，文件没改";
+            }
+            case "UNAUTHORIZED" -> {
+                errorType = "RUNTIME";
+                message = "运行代理（broker）不认我们这把令牌：" + words
+                    + "。请管理员核对后端的 SMARTDOCK_RUNTIME_BROKER_TOKEN 和 broker 的 SMARTDOCK_BROKER_TOKEN"
+                    + "是不是同一把——这一趟没跑，文件没改";
+            }
+            case "DOCKER_ERROR" -> {
+                errorType = "RUNTIME";
+                message = "运行代理在，但它那边连不上 Docker：" + words + "——这一趟没跑，文件没改";
+            }
+            case "TICKET_EXPIRED", "TICKET_USED", "TICKET_MISMATCH" -> {
+                errorType = "SYSTEM";
+                message = "运行代理没认这一趟的票（" + words + "），这一趟没跑、文件没改；再试一次";
+            }
+            case "BAD_REQUEST" -> {
+                errorType = "SYSTEM";
+                message = "运行代理不接受这次请求：" + words + "——这一趟没跑，文件没改";
+            }
+            case "BAD_REPLY" -> {
+                errorType = "SYSTEM";
+                // 这两种说不准小房间起没起（上面已经先尽力杀过），所以不说「没跑」，只说事实：结果没交回、文件没改
+                message = "运行代理回了看不懂的内容（HTTP " + e.httpStatus() + "）：" + words + "——这一趟的结果没有交回、文件没改";
+            }
+            default -> {
+                errorType = "SYSTEM";
+                message = "运行代理拒绝了这次请求（" + e.code() + "）：" + words + "——这一趟的结果没有交回、文件没改";
+            }
+        }
+        long ms = millis(started);
+        actionLedgerFinish(row, false, message);
+        ObjectNode out = baseJson(false, null, false, ms, command, timeoutSeconds, false, false);
+        out.put("errorType", errorType);
+        out.put("message", message);
+        return out.toString();
+    }
+
+    /** 「线程被打断」的收场（两条路线同一形状同一句话）：不交回 */
+    private String interruptedAnswer(String command, int timeoutSeconds, Long row, long started, boolean withImage) {
+        long ms = millis(started);
+        actionLedgerFinish(row, false, "这一趟被中断（线程被打断），容器已强拆，结果文件没有交回");
+        ObjectNode out = baseJson(false, null, false, ms, command, timeoutSeconds, false, withImage);
+        out.put("errorType", "INTERRUPTED");
+        out.put("message", "这一趟被中断了：小房间已强拆，结果文件没有交回，文件没改");
+        return out.toString();
+    }
+
+    /** 「到限时」的收场（两条路线同一形状同一句话）：不交回；本地这边补一刀强拆，broker 那边到点自己拆 */
+    private String timeoutAnswer(String command, int timeoutSeconds, Long row, long started, String stdout,
+                                 String stderr, boolean withImage) {
+        long ms = millis(started);
+        actionLedgerFinish(row, false, "到限时 " + timeoutSeconds + " 秒被停下");
+        ObjectNode out = baseJson(false, null, true, ms, command, timeoutSeconds, false, withImage);
+        out.put("stderr", truncate(stderr));
+        out.put("stdout", truncate(stdout));
+        out.put("note", "到限时（" + timeoutSeconds + " 秒）停下了，容器已强拆；这一趟的结果文件没有交回");
+        return out.toString();
+    }
+
+    /**
+     * 交回文件 ＋ 拼结果 JSON——两条路线共用的一份（W3b 附录 A.2 ③）。
+     * 跑到这一步的前提是拿到了「脚本跑完了」的回包：超时、被打断、写盘超限的收场都在各自的路线里处理。
+     * broker 路线不带 {@code image} 字段（镜像由 broker 固定，模型看到不该有的字段会当成它自己能挑）。
+     */
+    private String deliver(String command, int timeoutSeconds, Long row, long started, Path sandbox,
+                           Map<String, Boolean> originals, boolean ok, Integer exitCode, boolean oomSuspected,
+                           String stdout, String stderr, boolean withImage, String oomNote) throws IOException {
+        Map<String, String> copied = new LinkedHashMap<>();
+        List<String> skipped = new ArrayList<>();
+        List<String> originalsKept = new ArrayList<>();
+        List<String> notCopiedNamed = new ArrayList<>();
+        int notCopied = copyBack(sandbox, originals, copied, skipped, originalsKept, notCopiedNamed);
+        long ms = millis(started);
+        actionLedgerFinish(row, ok, (ok ? "跑完" : "退出码非 0")
+            + "，交回 " + copied.size() + " 个文件"
+            + (notCopied > 0 ? "（另有 " + notCopied + " 个超过上限没交回）" : ""));
+        ObjectNode out = baseJson(ok, exitCode, false, ms, command, timeoutSeconds, oomSuspected, withImage);
+        out.put("stdout", truncate(stdout));
+        out.put("stderr", truncate(stderr));
+        putArray(out, "copiedBack", copied.keySet().stream().toList());
+        putArray(out, "skipped", skipped);
+        putArray(out, "originalsKept", originalsKept);
+        if (!originalsKept.isEmpty()) {
+            out.put("originalsNote", "上传的原件永远不动：脚本改的是副本，原件没有被写回");
+        }
+        if (notCopied > 0) {
+            out.put("copiedBackNote", "小房间里的结果文件超过 " + MAX_COPY_BACK + " 个，后面的 " + notCopied + " 个没交回"
+                + (notCopiedNamed.isEmpty() ? "" : "（" + String.join("、", notCopiedNamed)
+                + (notCopied > notCopiedNamed.size() ? " 等" : "") + "）")
+                + "。它们随小房间一起消失了；把结果合成少量文件再跑一次，或者分几次取。");
+        }
+        if (!skipped.isEmpty()) {
+            out.put("skippedNote", "skipped 里每一项括号里写的是没交回的原因；没带括号的是：不是会话文件夹支持的 "
+                + WorkspacePaths.SERVED_EXTENSIONS.size() + " 种类型（" + SUPPORTED_TYPES + "）。这些文件随小房间一起消失了");
+        }
+        if (oomSuspected && oomNote != null) {
+            out.put("note", oomNote);
+        }
+        return out.toString();
+    }
+
+    /** 写盘超限了没有：先看采样线程抓没抓到，再收尾量一次（脚本在两次采样之间写爆又自己退出的，这里兜住） */
+    private static boolean diskBudgetBlown(ScriptDiskWatchdog watchdog) {
+        if (watchdog.exceeded()) {
+            return true;
+        }
+        watchdog.measureFinal();
+        return watchdog.exceeded();
+    }
+
+    /** 写盘超限的收场（裁定 4）：不交回、账本记没成功 */
+    private String diskAnswer(String command, int timeoutSeconds, Long row, long started, boolean withImage,
+                              ScriptDiskWatchdog watchdog) {
+        long excessMb = Math.max(1, Math.round(watchdog.peakBytes() / 1048576.0));
+        long limitMb = Math.max(1, Math.round((double) RuntimeConfig.scriptDiskLimitBytes() / 1048576.0));
+        String message = "脚本写出来的东西超过了上限（" + limitMb + " MB，这一趟一共写了约 " + excessMb
+            + " MB），小房间已被强拆；这一趟的结果文件没有交回，文件没改。把输出拆小、分几次写";
+        long ms = millis(started);
+        actionLedgerFinish(row, false, "写盘超过上限（约 " + excessMb + " MB），小房间已强拆，结果文件没有交回");
+        ObjectNode out = baseJson(false, null, false, ms, command, timeoutSeconds, false, withImage);
+        out.put("errorType", "DISK");
+        out.put("message", message);
+        return out.toString();
+    }
+
+    /** 请 broker 杀掉这一趟的小房间（尽力而为：kill 失败不改回话，broker 每 60 秒的清场兜底） */
+    private static void killViaBrokerQuietly(RuntimeBrokerClient client, String jobId) {
+        try {
+            client.kill(jobId, Duration.ofSeconds(10));
+        } catch (Exception e) {
+            // 杀不掉就交给 broker 的清场线程；这里说什么都是多余的
+        }
+    }
+
+    /** 房间 / 任务号：12 位小写十六进制（broker 写死的形状）。UUID 去横线取前 12 位；带横线的形状 broker 不认 */
+    private static String hex12() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
+    /** 会话文件夹 → 临时目录（脚本看到的是副本）；返回「哪些相对路径是上传的原件」 */
+    private Map<String, Boolean> copyIn(Path sandbox) throws IOException {
+        Map<String, Boolean> originals = new LinkedHashMap<>();
+        try {
+            for (var f : store.list()) {
+                originals.put(f.path(), Boolean.TRUE.equals(f.original()));
+            }
+        } catch (RuntimeException e) {
+            log.debug("[RuntimeExec] 读原件标记失败（按非原件处理）: {}", e.getMessage());
+        }
+        Path session = store.sessionDir();
+        if (!Files.isDirectory(session)) {
+            return originals;
+        }
+        try (Stream<Path> walk = Files.walk(session)) {
+            for (Path p : walk.filter(Files::isRegularFile).toList()) {
+                String rel = session.relativize(p).toString().replace('\\', '/');
+                if (rel.startsWith(WorkspacePaths.RESERVED_DIR + "/") || rel.startsWith(".")) {
+                    continue;
+                }
+                Path target = sandbox.resolve(rel).normalize();
+                if (!target.startsWith(sandbox)) {
+                    continue;
+                }
+                Files.createDirectories(target.getParent());
+                Files.copy(p, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        return originals;
+    }
+
+    /**
+     * 临时目录 → 会话文件夹：新文件 / 旧文件（非原件）都走 writeBytes；原件跳过。
+     *
+     * <p><b>符号链接一律不交回</b>（第二轮多审 glm54 P0-1，2026-12-06）：小房间里的软链指向的是<b>后端这台机器</b>上的
+     * 路径——脚本写得出来（{@code os.symlink('/proc/1/environ', 'env.txt')}，白名单放行 python3）。原来的
+     * {@code isRegularFile} 和 {@code readAllBytes} 都默认跟着链接走，交回这一步就把后端读得到的文件（环境变量里的
+     * 钥匙、别的会话的文件夹）搬进了本会话文件夹。所以这里看类型、看大小都不跟链接走（{@code NOFOLLOW_LINKS}）。</p>
+     *
+     * <p><b>先看大小再读</b>：超过单文件上限的，交回去也会被存储层拒——没道理先把整个文件读进后端内存
+     * （脚本留一个几百 MB 的结果文件，堆小一点就直接内存溢出）。读的时候容器已经退出，没有谁会在这中间改它。</p>
+     *
+     * <p><b>有上限、走一个看一个</b>（第三轮多审 B2，2026-12-06）：一趟最多交回 {@value #MAX_COPY_BACK} 个，超出的部分只计数、
+     * 点名前 {@value #MAX_NOT_COPIED_NAMED} 个；「没交回」清单最多列 {@value #MAX_SKIPPED_LISTED} 项，末尾一句说还有多少没列。
+     * 遍历目录也不先收成一张大表（原来是整棵树读完再逐个处理）：脚本写出几万个文件时，这张表本身就占内存。</p>
+     *
+     * @param notCopiedNamed 超过上限没交回的里面，点名的前几个（输出时告诉模型）
+     * @return 超过上限没交回的个数
+     */
+    private int copyBack(Path sandbox, Map<String, Boolean> originals, Map<String, String> copied,
+                         List<String> skipped, List<String> originalsKept, List<String> notCopiedNamed) throws IOException {
+        Path session = store.sessionDir();
+        int notCopied = 0;
+        int skippedLeftOut = 0;
+        try (Stream<Path> walk = Files.walk(sandbox)) {
+            for (Iterator<Path> it = walk.iterator(); it.hasNext(); ) {
+                Path p = it.next();
+                BasicFileAttributes attrs =
+                    Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                String rel = sandbox.relativize(p).toString().replace('\\', '/');
+                if (attrs.isSymbolicLink()) {
+                    skippedLeftOut += note(skipped, rel + "（符号链接，不交回）");
+                    continue;
+                }
+                if (!attrs.isRegularFile()) {
+                    continue;
+                }
+                String ext = extOf(rel);
+                if (!WorkspacePaths.SERVED_EXTENSIONS.contains(ext)) {
+                    skippedLeftOut += note(skipped, rel);
+                    continue;
+                }
+                if (attrs.size() > store.fileLimit()) {
+                    skippedLeftOut += note(skipped, rel + "（超过单文件上限 " + (store.fileLimit() >> 20) + " MB，没读进内存，没有交回）");
+                    continue;
+                }
+                if (copied.size() >= MAX_COPY_BACK) {
+                    // 上限只管「交回去多少」：内容不读，点个名就走
+                    notCopied++;
+                    if (notCopiedNamed.size() < MAX_NOT_COPIED_NAMED) {
+                        notCopiedNamed.add(rel);
+                    }
+                    continue;
+                }
+                byte[] bytes = Files.readAllBytes(p);
+                Path target = session.resolve(rel).normalize();
+                boolean exists = target.startsWith(session) && Files.isRegularFile(target);
+                if (exists) {
+                    if (sameBytes(target, bytes)) {
+                        continue;
+                    }
+                    if (Boolean.TRUE.equals(originals.get(rel))) {
+                        originalsKept.add(rel);
+                        continue;
+                    }
+                    try {
+                        store.writeBytes(rel, bytes, false);
+                        copied.put(rel, "覆盖");
+                    } catch (WorkspaceFileException e) {
+                        skippedLeftOut += note(skipped, rel + "（" + e.getMessage() + "）");
+                    }
+                } else {
+                    try {
+                        // 新文件也走 writeBytes（上传口径）：会话文件夹支持的类型它都认；createBytes 只认四种文档，
+                        // 脚本产出的 .csv / .txt 会被它拒掉
+                        store.writeBytes(rel, bytes, false);
+                        copied.put(rel, "新文件");
+                    } catch (WorkspaceFileException e) {
+                        skippedLeftOut += note(skipped, rel + "（" + e.getMessage() + "）");
+                    }
+                }
+            }
+        }
+        if (skippedLeftOut > 0) {
+            skipped.add("…（后面还有 " + skippedLeftOut + " 项没列出来）");
+        }
+        return notCopied;
+    }
+
+    /** 往「没交回」清单里记一项；清单满了就不记，回 1 让调用方数着（末尾统一说一句） */
+    private static int note(List<String> skipped, String item) {
+        if (skipped.size() >= MAX_SKIPPED_LISTED) {
+            return 1;
+        }
+        skipped.add(item);
+        return 0;
+    }
+
+    /** 结果 JSON 的公共底座。oomSuspected 两条路线恒有（W3b 附录 A.2 ②）；image 只有本地路线带（W3b ③） */
+    private ObjectNode baseJson(boolean ok, Integer exitCode, boolean timedOut, long durationMs, String command,
+                                int timeoutSeconds, boolean oomSuspected, boolean withImage) {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("ok", ok);
+        if (exitCode != null) {
+            out.put("exitCode", exitCode);
+        }
+        out.put("timedOut", timedOut);
+        out.put("oomSuspected", oomSuspected);
+        out.put("durationMs", durationMs);
+        out.put("command", command);
+        out.put("workdir", WORKDIR);
+        if (withImage) {
+            out.put("image", limits.image());
+        }
+        out.put("timeoutSeconds", timeoutSeconds);
+        return out;
+    }
+
+    private int timeoutSeconds(Map<String, Object> input) {
+        Object raw = input.get("timeout");
+        int fallback = (int) limits.timeout().toSeconds();
+        int v = fallback;
+        if (raw instanceof Number n) {
+            v = n.intValue();
+        } else if (raw != null && raw.toString().matches("\\d{1,3}")) {
+            v = Integer.parseInt(raw.toString());
+        }
+        v = Math.max(5, Math.min(600, v));
+        return v;
+    }
+
+    private String failure(String errorType, String message) {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("ok", false);
+        out.put("errorType", errorType);
+        out.put("message", message);
+        return out.toString();
+    }
+
+    private void recordRejected(String command, String reason) {
+        if (actionLedger == null) {
+            return;
+        }
+        Long row = actionLedger.open(NAME, argsJson(command, null));
+        actionLedgerFinish(row, false, reason);
+    }
+
+    private void actionLedgerFinish(Long row, boolean ok, String summary) {
+        if (actionLedger == null || row == null) {
+            return;
+        }
+        actionLedger.finish(row, ok, summary, null);
+    }
+
+    private static String argsJson(String command, Integer timeout) {
+        ObjectNode n = MAPPER.createObjectNode();
+        String c = command == null ? "" : command;
+        n.put("command", c.length() <= 500 ? c : c.substring(0, 500) + "…");
+        n.put("commandLength", c.length());
+        if (timeout != null) {
+            n.put("timeout", timeout);
+        }
+        return n.toString();
+    }
+
+    private void killContainer(String name) {
+          // 调用它的线程可能正带着「被打断」的标记（这一趟刚被打断）。不清掉就起 docker rm 的话，
+        // rm 自己会被立刻打断、来不及把小房间拆掉（第三轮多审 B3）。拆完把标记还回去
+        boolean interrupted = Thread.interrupted();
+        try {
+            // 用注入的执行器（生产=ProcessCommandRunner，单测=脚本化替身）——超时强拆也走同一条路
+            runner.run(List.of(dockerBin, "rm", "-f", name), Duration.ofSeconds(10));
+        } catch (Exception e) {
+            // 强拆失败也把结果交回去（--rm 会在命令结束时再兜一层；再不行由体检收尾按标签回收）
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * 房间只给跑脚本的那个容器账号（nobody，65534）用：房间和里面复制的文件都改成它所有，
+     * 权限收到 700 / 600。原来这里是 rwxrwxrwx——多人共用的服务器上，脚本运行期间本机别的账号
+     * 能把会话文件的副本读走（写文件总板 v1.6 09C 第 30 件）。Windows 开发机没有 POSIX 权限
+     * （也不跑 Docker 这条路），忽略；POSIX 上改失败要抛出去，不许悄悄退回「谁都能读」。
+     */
+    static void makeSandboxPrivate(Path dir) throws IOException {
+        handOverToSandboxUser(dir);
+        applyOwnerOnlyPermissions(dir);
+    }
+
+    /** 房间交给容器账号（65534）：后端容器是 root，带 CHOWN 能力；非 root 跑测试时这一步会失败，测试会跳过 */
+    private static void handOverToSandboxUser(Path dir) throws IOException {
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.forEach(p -> {
+                try {
+                    Files.setAttribute(p, "unix:uid", SANDBOX_UID, LinkOption.NOFOLLOW_LINKS);
+                    Files.setAttribute(p, "unix:gid", SANDBOX_GID, LinkOption.NOFOLLOW_LINKS);
+                } catch (UnsupportedOperationException e) {
+                    // Windows 开发机没有 POSIX 权限模型
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
+    }
+
+    /** 目录 700、文件 600：除了房间主人（和带 DAC_OVERRIDE 的后端），谁都进不来、读不到 */
+    static void applyOwnerOnlyPermissions(Path dir) throws IOException {
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.forEach(p -> {
+                try {
+                    Files.setPosixFilePermissions(p,
+                        Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS) ? DIR_OWNER_ONLY : FILE_OWNER_ONLY);
+                } catch (UnsupportedOperationException e) {
+                    // Windows 开发机没有 POSIX 权限模型
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
+    }
+
+    /** 建好房间先收到 700（root 自己所有）：复制文件的那一小会儿也不让别的账号进来 */
+    private static void lockDownDir(Path dir) throws IOException {
+        try {
+            Files.setPosixFilePermissions(dir, DIR_OWNER_ONLY);
+        } catch (UnsupportedOperationException ignored) {
+            // Windows
+        }
+    }
+
+    private static void deleteTree(Path root) {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(root)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                    // 用完即删；删不掉的（后端被强杀时连 finally 都没走到的那种也一样）不炸工具，
+                    // 由每日清理兜底：tmp/exec-* 一小时没人动过就整间清掉（WorkspaceJanitor#sweepStaleScriptRooms）
+                }
+            });
+        } catch (IOException ignored) {
+            // 同上
+        }
+    }
+
+    private static boolean sameBytes(Path path, byte[] bytes) throws IOException {
+        if (Files.size(path) != bytes.length) {
+            return false;
+        }
+        return Arrays.equals(Files.readAllBytes(path), bytes);
+    }
+
+    private static String extOf(String rel) {
+        int i = rel.lastIndexOf('.');
+        return i < 0 ? "" : rel.substring(i + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private static String truncate(String s) {
+        if (s == null) {
+            return "";
+        }
+        if (s.length() <= OUT_LIMIT) {
+            return s;
+        }
+        return s.substring(0, OUT_LIMIT) + "\n…（输出太长，已截断；完整输出在容器里，已随小房间消失）";
+    }
+
+    private static long millis(long startedNanos) {
+        return Math.max(0, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos));
+    }
+
+    private static String stringArg(Map<String, Object> input, String key) {
+        Object v = input == null ? null : input.get(key);
+        return v == null ? "" : v.toString();
+    }
+
+    private static void putArray(ObjectNode out, String field, List<String> values) {
+        ArrayNode array = out.putArray(field);
+        for (String v : values) {
+            array.add(v);
+        }
+    }
+}

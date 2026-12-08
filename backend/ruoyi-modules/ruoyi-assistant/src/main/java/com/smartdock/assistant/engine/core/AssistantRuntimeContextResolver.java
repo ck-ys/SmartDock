@@ -359,8 +359,12 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
 
     /** Q10b（业务反馈批1015b）：流线程内解析"当前看的租户"——Redis 动态租户键（超管切换产生，
      * 与 TenantHelper.setDynamic(tenantId,true) 同键）优先，否则回登录快照租户；读键异常也回退，
-     * 不让租户解析拖死对话。普通用户无该键，行为不变 */
-    private static String resolveTenantId(LoginUser user) {
+     * 不让租户解析拖死对话。普通用户无该键，行为不变。
+     *
+     * <p>包内可见（多审二轮第 3 席 S3-1）：{@link AssistantAgentFactory} 用同一个解析结果拼会话文件夹——
+     * 会话行落在哪个租户，文件就放在哪个租户的目录下。</p>
+     */
+    static String resolveTenantId(LoginUser user) {
         try {
             String dynamic = org.dromara.common.redis.utils.RedisUtils.getCacheObject(
                 org.dromara.common.core.constant.GlobalConstants.GLOBAL_REDIS_KEY

@@ -13,7 +13,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * <ul>
  *   <li>{@code always}（默认）：写类工具弹确认卡，行为与批W2 之前一致；</li>
  *   <li>{@code once}：本会话内确认过一次的同名工具，下一轮直接放行（按工具名记键）；</li>
- *   <li>{@code auto}：写类工具一律直接放行（审计仍有会话记录，提示文案显式告知）。</li>
+ *   <li>{@code auto}：写类工具一律直接放行（审计仍有会话记录，提示文案显式告知）；</li>
+ *   <li>{@code fileauto}（写文件总板 v1.2 Q7-1，2026-12-06）：第四档「自动改文件」——
+ *       <b>只</b>放开 {@code write_file} / {@code edit_file}（自动留底、可撤回），其它操作照旧弹卡。
+ *       它不是「全自动」：文档工具箱、列目录、运行脚本、业务写工具一律照问。</li>
  * </ul>
  *
  * <p>与 {@link com.smartdock.assistant.support.AssistantWebSearchHolder} 同款「会话级暂存、下一请求生效」；
@@ -24,6 +27,10 @@ public final class AssistantAutonomyHolder {
     public static final String ALWAYS = "always";
     public static final String ONCE = "once";
     public static final String AUTO = "auto";
+    /** 第四档「自动改文件」：只放开写 / 改文件（写文件总板 v1.2 Q7-1，2026-12-06） */
+    public static final String FILE_AUTO = "fileauto";
+    /** 第四档放开的工具：与板上原文「写 / 改文件不弹卡，其它操作照旧」一一对应 */
+    private static final Set<String> FILE_AUTO_TOOLS = Set.of("write_file", "edit_file");
 
     private static final Map<String, String> LEVEL = new ConcurrentHashMap<>();
     /** threadId → 本会话已确认过的工具名（once 档消费） */
@@ -88,14 +95,14 @@ public final class AssistantAutonomyHolder {
         }
     }
 
-    /** 上行解析：只认 auto/once，其余（含 null/乱填）一律按默认 always——不能靠伪造参数放宽权限 */
+    /** 上行解析：只认 auto / once / fileauto，其余（含 null/乱填）一律按默认 always——不能靠伪造参数放宽权限 */
     public static void set(String threadId, Object raw) {
         if (threadId == null || threadId.isBlank()) {
             return;
         }
         evictIfCrowded();
         String v = raw == null ? "" : String.valueOf(raw).trim().toLowerCase(Locale.ROOT);
-        if (AUTO.equals(v) || ONCE.equals(v)) {
+        if (AUTO.equals(v) || ONCE.equals(v) || FILE_AUTO.equals(v)) {
             LEVEL.put(threadId, v);
         } else {
             LEVEL.remove(threadId);
@@ -150,14 +157,37 @@ public final class AssistantAutonomyHolder {
 
     /**
      * 写类工具是否可绕过确认卡（建规则用）：
-     * auto=全部放行；once=同名已确认过才放行；always=一律不放行。
+     * auto=全部放行；once=同名已确认过才放行；fileauto=只放 {@code write_file} / {@code edit_file}；
+     * always=一律不放行。
      */
     public static boolean autoAllows(String threadId, String toolName) {
         String lv = level(threadId);
         if (AUTO.equals(lv)) {
             return true;
         }
+        if (FILE_AUTO.equals(lv)) {
+            return FILE_AUTO_TOOLS.contains(toolName);
+        }
         return ONCE.equals(lv) && isApproved(threadId, toolName);
+    }
+
+    /**
+     * 第四档「自动改文件」放不放这个工具（建权限规则用）：只有这一档、只有写 / 改文件两个。
+     * <b>全自动档不放写文件</b>（写文件拍板板 Q7-1 之前的硬规矩：写文件永远弹卡），所以别拿
+     * {@link #autoAllows} 当这张网——它在 auto 档对一切都返回 true。
+     */
+    public static boolean fileAutoAllows(String threadId, String toolName) {
+        return FILE_AUTO.equals(level(threadId)) && FILE_AUTO_TOOLS.contains(toolName);
+    }
+
+    /** 这个工具属不属于「自动改文件」放行的两件（账本卡只列这两件；催办等照旧弹卡的不算自动执行） */
+    public static boolean isFileAutoTool(String toolName) {
+        return toolName != null && FILE_AUTO_TOOLS.contains(toolName);
+    }
+
+    /** 第四档放行的两件（只读）：收尾卡按这张单子去账本里取行，别在别处再抄一份名单 */
+    public static Set<String> fileAutoTools() {
+        return FILE_AUTO_TOOLS;
     }
 
     /** AgentFactory 建 agent 后回写本次基准（档位 + 批准代次） */

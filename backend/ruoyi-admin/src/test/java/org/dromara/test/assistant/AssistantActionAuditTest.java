@@ -117,6 +117,20 @@ class AssistantActionAuditTest {
         assertNull(AssistantActionLedgerHook.refIdOf("not-a-map"));
     }
 
+    /** fileRefOf（写文件批 2026-12-04）：path+version→「path#vN」；缺键/坏值/非正→null（不猜） */
+    @Test
+    void fileRefOfTakesPathAndPositiveVersionOnly() {
+        assertEquals("compare.md#v3", AssistantActionLedgerHook.fileRefOf(Map.of("path", "compare.md", "version", 3)));
+        assertEquals("reports/q3.csv#v1", AssistantActionLedgerHook.fileRefOf(Map.of("path", "reports/q3.csv", "version", "1")));
+        assertNull(AssistantActionLedgerHook.fileRefOf(Map.of("path", "compare.md", "version", 0)), "版本 0→null");
+        assertNull(AssistantActionLedgerHook.fileRefOf(Map.of("path", "compare.md", "version", -2)), "负版本→null");
+        assertNull(AssistantActionLedgerHook.fileRefOf(Map.of("path", "compare.md", "version", "abc")), "坏版本→null");
+        assertNull(AssistantActionLedgerHook.fileRefOf(Map.of("path", " ", "version", 1)), "空路径→null");
+        assertNull(AssistantActionLedgerHook.fileRefOf(Map.of("version", 1)), "缺 path 键→null");
+        assertNull(AssistantActionLedgerHook.fileRefOf(null));
+        assertNull(AssistantActionLedgerHook.fileRefOf("not-a-map"));
+    }
+
     /** markDone 尾段顺序：长 summary+refId→总长 ≤500 且「（记录 #id）」尾段完整落在结尾 */
     @Test
     void withRefTailPinsTailWithin500() {

@@ -48,7 +48,19 @@ public class CryptoFilter implements Filter {
             String headerValue = servletRequest.getHeader(properties.getHeaderFlag());
             if (StringUtils.isNotBlank(headerValue)) {
                 // 请求解密
-                requestWrapper = new DecryptRequestBodyWrapper(servletRequest, properties.getPrivateKey(), properties.getHeaderFlag());
+                try {
+                    requestWrapper = new DecryptRequestBodyWrapper(servletRequest, properties.getPrivateKey(), properties.getHeaderFlag());
+                } catch (DecryptRequestBodyWrapper.BodyTooLargeException e) {
+                    // 请求体超过上限（1 MB）：回 413，不往后面的过滤器走。
+                    // 这里直接写响应、不走异常解析器：这是任何人一个请求就能触发的分支，不该每次都打一条带堆栈的错误日志
+                    // （第三轮多审 dspro P1-1，2026-12-06）。这句人话里没有引号和反斜杠，直接拼
+                    servletResponse.setStatus(org.springframework.http.HttpStatus.PAYLOAD_TOO_LARGE.value());
+                    servletResponse.setCharacterEncoding(java.nio.charset.StandardCharsets.UTF_8.name());
+                    servletResponse.setContentType(org.springframework.http.MediaType.APPLICATION_JSON_VALUE);
+                    servletResponse.setHeader("X-Content-Type-Options", "nosniff");
+                    servletResponse.getWriter().write("{\"code\":413,\"msg\":\"" + e.getMessage() + "\"}");
+                    return;
+                }
             } else {
                 // 是否有注解，有就报错，没有放行
                 if (ObjectUtil.isNotNull(apiEncrypt)) {

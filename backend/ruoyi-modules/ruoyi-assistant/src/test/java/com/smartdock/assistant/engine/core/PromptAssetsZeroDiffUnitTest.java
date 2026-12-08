@@ -152,6 +152,79 @@ class PromptAssetsZeroDiffUnitTest {
     }
 
     @Test
+    @Tag("local")
+    void cheatsheetMentionsEveryRegisteredTool() {
+        // 写文件批多审回修（第 3 席 S3-02）：原来只有「速查卡 ⊆ 注册表」这一个方向——从卡里删掉一件，
+        // 模型就不知道有这个工具，三套守卫照样全绿。反向也钉：注册表里的名字必须都出现在卡里。
+        // view_skill 是例外：技能目录不进系统提示词（什么时候用技能由 description 喂模型判断）。
+        java.util.Set<String> exempt = java.util.Set.of("view_skill");
+        String[] sheets = {
+            PromptAssets.sysPrompt(true),                                          // 走 classpath 的 cheatsheet.md
+            PromptAssets.assembleEmbedded(true),                                   // 内嵌兜底
+            PromptAssets.assemble(Path.of("nonexistent-external-prompt-dir"), true) // 外部目录缺省
+        };
+        for (String sheet : sheets) {
+            java.util.Set<String> missing = new java.util.TreeSet<>(ToolRegistry.allToolNames());
+            missing.removeAll(cheatsheetHeads(sheet));
+            missing.removeAll(exempt);
+            assertThat(missing).as("注册表里有、速查卡里没有的工具（模型不知道它存在）").isEmpty();
+        }
+    }
+
+    private static java.util.Set<String> cheatsheetHeads(String sheet) {
+        int h = sheet.indexOf("【工具速查卡】");
+        assertThat(h).as("速查卡段在").isGreaterThanOrEqualTo(0);
+        int tail = sheet.indexOf("【", h + 1);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("(?:[\u4e00-\u9fa5]+：)?([a-z_]+)=").matcher(tail < 0 ? sheet.substring(h) : sheet.substring(h, tail));
+        java.util.Set<String> heads = new java.util.TreeSet<>();
+        while (m.find()) {
+            heads.add(m.group(1));
+        }
+        return heads;
+    }
+
+    @Test
+    @Tag("local")
+    void cheatsheetReadFileFragmentMentionsSessionFolder() {
+        // 写文件落地二轮多审（2026-12-05，第 3 席 P2-6）：速查卡对 read_file 只说了「回读助手工作区的文件」
+        // ——助手写进本会话文件夹的文件也靠它读回，卡上不说，模型可能不知道能读自己刚写的文件。
+        // 只看 read_file= 到下一个片段头之间的文字（含它的「；」续片），不拿整张卡凑数。
+        for (String sheet : new String[] {
+            PromptAssets.sysPrompt(true),        // classpath 的 cheatsheet.md
+            PromptAssets.assembleEmbedded(true)  // 内嵌兜底（两份同源，防只改一份）
+        }) {
+            assertThat(fragmentOf(sheet, "read_file")).as("read_file 片段").contains("本会话文件夹");
+        }
+    }
+
+    /** 速查卡里某个工具的片段全文：从「tool=」那一片起，到下一个带工具名的片段头之前（「；」续片算它的） */
+    private static String fragmentOf(String sheet, String tool) {
+        java.util.regex.Pattern head = java.util.regex.Pattern.compile("^(?:[\u4e00-\u9fa5]+：)?([a-z_]+)=");
+        for (String line : sheet.split("\n", -1)) {
+            StringBuilder out = new StringBuilder();
+            boolean found = false;
+            for (String frag : line.split("；", -1)) {
+                java.util.regex.Matcher m = head.matcher(frag);
+                boolean isHead = m.find();
+                if (found && isHead) {
+                    break;
+                }
+                if (!found && isHead && tool.equals(m.group(1))) {
+                    found = true;
+                }
+                if (found) {
+                    out.append(frag);
+                }
+            }
+            if (found) {
+                return out.toString();
+            }
+        }
+        throw new AssertionError("速查卡里没有 " + tool + " 片段");
+    }
+
+    @Test
     @Tag("dev")
     void maxRowsPlaceholderSubstituted() {
         assertThat(PromptAssets.sysPrompt(false))

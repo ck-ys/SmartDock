@@ -4,14 +4,20 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.domain.model.AssistantAction;
+import com.smartdock.assistant.engine.core.AssistantAutonomyHolder;
 import com.smartdock.assistant.mapper.AssistantActionMapper;
 import com.smartdock.assistant.service.AssistantMemoryService;
 import com.smartdock.assistant.domain.model.AssistantRun;
+import com.smartdock.assistant.engine.workspace.WorkspaceFileException;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
 import org.dromara.common.core.exception.ServiceException;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 助手动作账本服务（批G G3，spec §8）：HITL 确认后写操作的全生命周期留痕。
@@ -48,6 +54,23 @@ public class AssistantActionService {
     /** 三批④：回执锚点尾段形态「（记录 #id）」（markDone/withRefTail 拼接口径） */
     private static final java.util.regex.Pattern REF_TAIL =
         java.util.regex.Pattern.compile("（记录 #(\\d+)）$");
+    /**
+     * 写文件落账的尾段形态「（文件 路径#v版本号）」（{@code WorkspaceWriteTools.finish} 拼接口径）。
+     * 写文件总板 v1.2 Q7-1：第四档「自动改文件」的收尾卡与撤回按它找回「哪个文件的第几版」。
+     */
+    private static final Pattern FILE_REF_TAIL = Pattern.compile("（文件 (.+)#v(\\d+)）$");
+    /**
+     * 收尾卡里每一项的撤回方式：kind＝restore 恢复成改之前那一版 / remove 拿掉新建的文件 / none 不能直接撤。
+     * none 时 code 说明是哪种情况（superseded＝同一文件后面又改过 / no-file＝没记下文件），reason 是给人看的整句。
+     */
+    public record FileUndo(String kind, String code, String reason) {
+        public static final FileUndo RESTORE = new FileUndo("restore", "", "");
+        public static final FileUndo REMOVE = new FileUndo("remove", "", "");
+
+        public static FileUndo none(String code, String reason) {
+            return new FileUndo("none", code, reason);
+        }
+    }
     /** 三批③：审计 CSV 导出行数上限（照 AnalyticsService.exportSessions 口径——超限报错引导缩窗） */
     private static final int EXPORT_MAX_ROWS = 50_000;
 
@@ -57,6 +80,8 @@ public class AssistantActionService {
     private final AssistantMemoryService memoryService;
     /** 三批④：provider 工具撤回分派（按 tools() 含名找 provider，无 Spring 依赖收集） */
     private final com.smartdock.assistant.engine.core.ProviderToolRegistry providerRegistry;
+    /** 写文件总板 v1.2 Q7-1：第四档自动改文件的撤回落点——把会话文件夹里的文件退回去 */
+    private final WorkspaceFileService workspaceFileService;
 
     /**
      * 账本落行（EXECUTING 起步）返回原行与是否本次新建：
@@ -286,6 +311,79 @@ public class AssistantActionService {
     }
 
     /**
+     * 第四档「自动改文件」收尾卡的数据源（写文件总板 v1.2 Q7-1）：按 run 取本轮自动改文件的行。
+     * 与 {@link #listRevocableByRun} 是<b>两条查询</b>——可撤清单的 SQL 只认存记忆 / 建任务，写文件的行
+     * 永远不在里面（第二轮多审 hy4fh P1-1：收尾卡原来从那条取行，所以第四档永远出不来这张卡）。
+     */
+    public List<AssistantAction> listFileAutoByRun(String runId) {
+        if (runId == null || runId.isBlank()) {
+            return List.of();
+        }
+        return actionMapper.selectFileAutoByRun(runId, AssistantAutonomyHolder.fileAutoTools());
+    }
+
+    /** 写文件落账行指回的「哪个文件的第几版」 */
+    public record FileRef(String path, int version) {
+    }
+
+    /**
+     * 从账本 result_summary 尾段「（文件 路径#vN）」读出文件与版本（纯函数，单测锚点）。
+     * 没有尾段 / 垃圾 / 版本不是正数 → null（不猜）。
+     */
+    public static FileRef parseFileRef(String resultSummary) {
+        if (resultSummary == null || resultSummary.isBlank()) {
+            return null;
+        }
+        Matcher m = FILE_REF_TAIL.matcher(resultSummary);
+        if (!m.find()) {
+            return null;
+        }
+        try {
+            int version = Integer.parseInt(m.group(2));
+            return version >= 1 ? new FileRef(m.group(1), version) : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 收尾卡里每一项怎么撤（纯函数，单测锚点）。行按 id 升序＝执行先后。
+     *
+     * <p>同一个文件只有<b>最后一次</b>改动能直接撤：更早的那次已经被后面的改动盖住，单独撤它会连后面的
+     * 改动一起丢——那种标成不能直接撤，并告诉人去文件栏的「历史版本」里挑一版恢复。这次是新建的文件
+     * （第 1 版）→ 拿掉；是覆盖 → 恢复成上一版。</p>
+     */
+    public static Map<Long, FileUndo> fileUndoPlan(List<AssistantAction> rows) {
+        Map<String, Long> lastPerFile = new LinkedHashMap<>();
+        for (AssistantAction r : rows) {
+            FileRef f = parseFileRef(r.getResultSummary());
+            if (f != null) {
+                lastPerFile.merge(f.path(), r.getId(), Math::max);
+            }
+        }
+        Map<Long, FileUndo> out = new LinkedHashMap<>();
+        for (AssistantAction r : rows) {
+            FileRef f = parseFileRef(r.getResultSummary());
+            if (f == null) {
+                out.put(r.getId(), FileUndo.none("no-file", "这一条没记下改的是哪个文件，撤不了；要退回请在文件栏的「历史版本」里挑一版恢复"));
+            } else if (!lastPerFile.get(f.path()).equals(r.getId())) {
+                out.put(r.getId(), FileUndo.none("superseded", "这个文件在后面又被改过，不能只撤这一条；要退回请在文件栏的「历史版本」里挑一版恢复"));
+            } else {
+                out.put(r.getId(), f.version() == 1 ? FileUndo.REMOVE : FileUndo.RESTORE);
+            }
+        }
+        return out;
+    }
+
+    /** 执行成功的写 / 改文件行 + 尾段能读出文件与版本 = 这一行能按文件撤回；其余一律 null */
+    private static FileRef fileRefOf(AssistantAction row) {
+        if (!AssistantAutonomyHolder.isFileAutoTool(row.getToolName()) || !STATUS_DONE.equals(row.getStatus())) {
+            return null;
+        }
+        return parseFileRef(row.getResultSummary());
+    }
+
+    /**
      * 撤回一次自动执行的操作（三批④，2026-11-01）。
      *
      * <p>租户源=登录快照（controller 传 {@code LoginHelper.getLoginUser().getTenantId()}，
@@ -305,14 +403,26 @@ public class AssistantActionService {
         if (STATUS_REVOKED.equals(row.getStatus())) {
             throw new ServiceException("该操作已撤回过");
         }
+        FileRef file = fileRefOf(row);
         Long refId = parseRefId(row.getResultSummary());
-        if (!canRevoke(row.getStatus(), refId, row.getToolName())) {
+        if (file == null && !canRevoke(row.getStatus(), refId, row.getToolName())) {
             if (STATUS_FAILED.equals(row.getStatus()) || STATUS_REJECTED.equals(row.getStatus())) {
-                throw new ServiceException("只有执行成功的操作能撤回");
+                throw new ServiceException("只有执行成功的操作能撤");
             }
             throw new ServiceException("该操作没有可撤回的业务对象");
         }
-        if ("save_memory".equals(row.getToolName())) {
+        String message = "已撤回";
+        if (file != null) {
+            // 第四档自动改文件的撤回（写文件总板 v1.2 Q7-1）：把文件退回这次写入之前的样子。
+            // 归属：账本行已核是本人的；storeFor 再核一遍这个会话确实是本人的（不是本人一律 404）。
+            // 文件被后来改动过 / 已经不在了，由存储层拒绝（抛出即回滚，REVOKED 不落，文件也不动）。
+            // 存储层的 WorkspaceFileException 只有文件接口自己那一个控制器认，这里要换成全局认的人话异常。
+            try {
+                message = workspaceFileService.undoAutoWrite(tenantId, userId, row.getThreadId(), file.path(), file.version());
+            } catch (WorkspaceFileException e) {
+                throw new ServiceException(e.getMessage(), e.status());
+            }
+        } else if ("save_memory".equals(row.getToolName())) {
             // 记忆行删除：属主谓词在 SQL（删别人=0 行）；0 行=已不在（记忆页手删过）
             if (!memoryService.remove(tenantId, userId, refId)) {
                 throw new ServiceException("这条记忆已经不在了（可能已在记忆页手动删除）");
@@ -333,7 +443,7 @@ public class AssistantActionService {
             }
         }
         actionMapper.markRevoked(row.getId(), userId);
-        return "已撤回";
+        return message;
     }
 
     /** 按 tools() 含名找 provider（撞名让位口径与注册侧一致：先到先得） */

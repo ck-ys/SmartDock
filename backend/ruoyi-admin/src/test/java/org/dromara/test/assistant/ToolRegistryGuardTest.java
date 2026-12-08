@@ -2,8 +2,10 @@ package org.dromara.test.assistant;
 
 import io.agentscope.core.permission.PermissionBehavior;
 import io.agentscope.core.permission.PermissionContextState;
+import io.agentscope.core.permission.PermissionRule;
 import io.agentscope.core.tool.Toolkit;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
+import com.smartdock.assistant.engine.core.AssistantAutonomyHolder;
 import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import org.junit.jupiter.api.Tag;
@@ -22,15 +24,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * S-3 工具注册表守卫单测（清剿批 2026-10-07；批3 微核心化重写 2026-10-18）：
  * 注册表是工具名/权限/门槛的唯一真相。批3 起本表只剩 6 个平台工具（题7 后 7 个；业务工具全走
- * BizToolProvider SPI），本测试守三件事——①清单完整（7 名不丢不重 + TOOL_META 同步）；
+ * BizToolProvider SPI），本测试守三件事——①清单完整（名不丢不重 + TOOL_META 同步）；
  * ②配置门控（web_search 随会话联网开关、save_memory 随租户记忆开关）；
- * ③权限口径（平台工具全 ALLOW——ASK 业务工具在 SPI 侧注册，坑71 回归防线仍在）。
+ * ③权限口径（读 = ALLOW；写文件三件 = ASK，且档位是全自动时也不改成放行——
+ * 写文件拍板板 Q4-1 / Q7-1，2026-12-04；其余 ASK 业务工具仍在 SPI 侧注册，坑71 回归防线不变）。
  *
  * <p>纯静态构造（不依赖 Spring 上下文与数据库）：工具构造器只存依赖引用，
  * null 依赖在本测试不触发调用。</p>
  */
 @Tag("local")
 class ToolRegistryGuardTest {
+
+    /** 写文件拍板板（2026-12-04）Q4-1 / Q7-1 ＋ 写文件总板 v1.2（2026-12-05）Q6 / Q14：
+     *  写类工具登记在平台注册表，权限一律「每次都问」——名单与前端不自动放行名单同源。
+     *  总板 v1.2 加两件：doc_toolbox（文档工具箱，Q6-1「每次都问」）、execute（运行脚本，Q14-1 每次确认卡）。 */
+    private static final Set<String> ALWAYS_ASK_TOOLS = Set.of(
+        "write_file", "edit_file", "list_files", "doc_toolbox", "convert_document", "execute");
+
+    /** 运行环境没开（默认）时不注册的工具：只认「超管打开 ＋ 三步检测通过」 */
+    private static final Set<String> RUNTIME_GATED = Set.of("execute");
+
+    /** 文档转换默认关时不注册：AssistantConversionHolder.visible()==false（设计页第一期）。 */
+    private static final Set<String> CONVERSION_GATED = Set.of("convert_document");
 
     /** 题10 案1（2026-10-31）：联网默认可用——守卫测试用未登记停用的 thread-t 作对照；
      *  只有显式停用（thread-off 调 Holder.set(...,"false")）才少 web_search 一枚。 */
@@ -39,11 +54,24 @@ class ToolRegistryGuardTest {
     }
 
     /** 预期全量工具名（增删工具时同步改这里——本测试的存在就是逼人显式改清单）。
-     *  批3 微核心化：18 个业务域工具退役（走 SPI），平台自留 6 个；
-     *  题7（2026-10-31）加 read_file 工作区回读 = 7 个。 */
+     * 批3 微核心化：18 个业务域工具退役（走 SPI），平台自留 6 个；
+     * 题7（2026-10-31）加 read_file 工作区回读 = 7 个；
+     * 写文件拍板板（2026-12-04）加 write_file / edit_file / list_files = 10 个；
+     * 写文件总板 v1.2（2026-12-05，全部按推荐）加 grep_files / glob_files（Q3-2 官方底座）、
+     * doc_toolbox（Q6-1）、execute（Q2-2 / Q14-1，运行环境打开后才注册）= 15 个。 */
     private static final Set<String> EXPECTED_ALL = Set.of(
         "web_search", "read_attachment", "submit_plan", "ask_user", "save_memory", "todo_write",
-        "view_skill", "read_file");
+        "view_skill", "read_file", "grep_files", "glob_files",
+        "write_file", "edit_file", "list_files", "doc_toolbox", "convert_document", "execute");
+
+    /** 默认装配（运行环境没开、转换没开）时成员能看到的全部工具 */
+    private static final Set<String> EXPECTED_DEFAULT;
+    static {
+        Set<String> names = new LinkedHashSet<>(EXPECTED_ALL);
+        names.removeAll(RUNTIME_GATED);
+        names.removeAll(CONVERSION_GATED);
+        EXPECTED_DEFAULT = Set.copyOf(names);
+    }
 
     private static ToolIdentity identity(int level) {
         return new ToolIdentity(1L, "000000", level, null);
@@ -70,7 +98,7 @@ class ToolRegistryGuardTest {
     private static ToolRegistry.ToolDeps readyDeps(Boolean memoryEnabled, String threadId, boolean interactive) {
         return new ToolRegistry.ToolDeps(
             KEY_CONFIG, null, null,
-            null, null, memoryEnabled, threadId, "000000", null, null, null, null,
+            null, null, memoryEnabled, threadId, "000000", "000000", null, null, null, null,
             // 额度三级管控批 Q16=1：搜索服务表不注入（null=只读系统参数，与老版本一致）
             null,
             null,
@@ -107,7 +135,18 @@ class ToolRegistryGuardTest {
     void memberSeesAllPlatformTools() {
         Set<String> studentNames = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_MEMBER),
             readyDeps(true), PermissionContextState.builder(), null);
-        assertEquals(EXPECTED_ALL, studentNames, "成员=平台全量 7 工具（无角色裁剪）");
+        assertEquals(EXPECTED_DEFAULT, studentNames,
+            "成员=平台全量 " + EXPECTED_DEFAULT.size() + " 工具（无角色裁剪）；运行环境没开，execute 不注册");
+    }
+
+    /** 总板 Q2-2 / Q4-1：运行环境默认关——没打开时，运行脚本这一枚对任何角色都不可见。 */
+    @Test
+    void runtimeGatedToolsStayUnregisteredByDefault() {
+        Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN + 5),
+            readyDeps(true, "thread-runtime-off"), PermissionContextState.builder(), null);
+        for (String name : RUNTIME_GATED) {
+            assertFalse(names.contains(name), "运行环境没开时 " + name + " 不许注册（超级管理员也一样）");
+        }
     }
 
     /** ②b 配置门控（二站④）：租户记忆关（null 或 false）→ save_memory 不注册。 */
@@ -117,24 +156,23 @@ class ToolRegistryGuardTest {
             Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
                 readyDeps(mem), PermissionContextState.builder(), null);
             assertFalse(names.contains("save_memory"), "记忆关(" + mem + ")时 save_memory 不可见");
-            assertEquals(EXPECTED_ALL.size() - 1, names.size());
+            assertEquals(EXPECTED_DEFAULT.size() - 1, names.size());
         }
     }
 
-    /** ②d 会话联网门控（题10 案1 反转）：默认可用——未登记线程注册 web_search；
-     *  显式停用的线程（thread-off）不注册（gate 真实生效的回归线）。 */
+    /** ②c 配置门控（二站④）：联网停用 → web_search 不注册。 */
     @Test
     void webSearchGateCutsWhenThreadWebOff() {
         webOff("thread-off");
         Set<String> offNames = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
             readyDeps(true, "thread-off"), PermissionContextState.builder(), null);
         assertFalse(offNames.contains("web_search"), "显式停用的线程不可见 web_search");
-        assertEquals(EXPECTED_ALL.size() - 1, offNames.size(), "仅少 web_search 一枚，其余不受联网门控影响");
+        assertEquals(EXPECTED_DEFAULT.size() - 1, offNames.size(), "仅少 web_search 一枚，其余不受联网门控影响");
 
         Set<String> onNames = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
             readyDeps(true, "thread-never-touched"), PermissionContextState.builder(), null);
         assertTrue(onNames.contains("web_search"), "没停用过的线程默认可用（模型自主判断）");
-        assertEquals(EXPECTED_ALL, onNames, "默认开=平台全量");
+        assertEquals(EXPECTED_DEFAULT, onNames, "默认开=平台全量（运行环境没开的那一份）");
     }
 
     /** ②f Q5 甲：自动化/后台装配没有真人可答，ask_user 必须整枚消失，不让 run 白等。 */
@@ -143,7 +181,7 @@ class ToolRegistryGuardTest {
         Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
             readyDeps(true, "thread-auto", false), PermissionContextState.builder(), null);
         assertFalse(names.contains("ask_user"), "非交互装配不注册 ask_user");
-        assertEquals(EXPECTED_ALL.size() - 1, names.size(), "仅少 ask_user 一枚");
+        assertEquals(EXPECTED_DEFAULT.size() - 1, names.size(), "仅少 ask_user 一枚");
     }
 
     /** ②e 权限通配三态口径（批2 glm53 P2-8 单点化）：ProviderToolRegistry 的 provider
@@ -158,12 +196,129 @@ class ToolRegistryGuardTest {
         assertFalse(ToolRegistry.wildcardOrContains(java.util.Set.of(), "smartdock:task:add"), "空集拒");
     }
 
-    /** ③权限口径守卫：平台工具全 ALLOW（坑71 回归防线；ASK 型确认卡工具只在 SPI 侧注册）。 */
+    /** ③权限口径守卫：读 = ALLOW，写文件三件 = ASK（坑71 回归防线：其余动作类确认卡工具
+     *  只在 SPI 侧注册，不许混进平台注册表）。 */
     @Test
     void permissionMatrixMatchesSpec() {
         for (ToolRegistry.ToolSpec spec : ToolRegistry.SPECS) {
-            assertEquals(PermissionBehavior.ALLOW,
-                spec.behavior(), "平台工具 " + spec.toolNames() + " 全 ALLOW（动作类须走 BizToolProvider SPI）");
+            for (String name : spec.toolNames()) {
+                PermissionBehavior expected = ALWAYS_ASK_TOOLS.contains(name)
+                    ? PermissionBehavior.ASK : PermissionBehavior.ALLOW;
+                assertEquals(expected, spec.behavior(),
+                    "平台工具 " + name + " 的权限行为应为 " + expected + "（读=不用问，写=每次都问）");
+            }
         }
+    }
+
+    /** ③b 写文件拍板板 Q4-1 / Q7-1 ＋ 总板 v1.2 Q6-1 / Q14-1：平台注册表里「每次都问」的恰好是
+     *  写 / 改 / 列目录 / 文档工具箱 / 运行脚本——多一个少一个都红
+     *  （前端「不自动放行名单」与本名单同源，靠这条对齐）。 */
+    @Test
+    void askRosterIsExactlyTheWriteTools() {
+        Set<String> askRoster = new LinkedHashSet<>();
+        for (ToolRegistry.ToolSpec spec : ToolRegistry.SPECS) {
+            if (spec.behavior() == PermissionBehavior.ASK) {
+                askRoster.addAll(spec.toolNames());
+            }
+        }
+        assertEquals(ALWAYS_ASK_TOOLS, askRoster, "平台注册表里「每次都问」的 = 写 / 改 / 列目录 / 文档工具箱 / 运行脚本，不多不少");
+    }
+
+    /** 总板 Q14-1：运行环境打开后 execute 注册，但**不建规则**——它自己在 checkPermissions 里判
+     *  「危险 / 白名单外直接拒、安全才 ASK」；若建了 ASK 规则，规则会先命中，危险命令就走到确认卡了。 */
+    @Test
+    void executeRegistersWhenRuntimeReadyWithoutBuildingRules() {
+        com.smartdock.assistant.engine.runtime.AssistantRuntimeGate.set(true);
+        try {
+            PermissionContextState.Builder pb = PermissionContextState.builder();
+            Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_MEMBER),
+                readyDeps(true, "thread-runtime-on"), pb, null);
+            assertTrue(names.contains("execute"), "运行环境打开后 execute 应注册");
+            PermissionContextState state = pb.build();
+            assertFalse(toolNames(state.getAskRules()).contains("execute"),
+                "execute 不建 ASK 规则（否则危险命令会先命中规则、绕过工具的硬拒绝）");
+            assertFalse(toolNames(state.getAllowRules()).contains("execute"),
+                "execute 也不建 ALLOW 规则（不能绕过每次确认）");
+        } finally {
+            com.smartdock.assistant.engine.runtime.AssistantRuntimeGate.set(false);
+        }
+    }
+
+    /** ③c 规则真的按 ASK 落下：注册后 ask 规则里有这些写类工具、allow 规则里没有；
+     *  read_file / grep_files / glob_files 仍在 allow 一侧（只读不弹卡）。 */
+    @Test
+    void writeToolsLandInAskRulesOnly() {
+        PermissionContextState.Builder pb = PermissionContextState.builder();
+        ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_MEMBER), readyDeps(true), pb, null);
+        PermissionContextState state = pb.build();
+        Set<String> allow = toolNames(state.getAllowRules());
+        Set<String> ask = toolNames(state.getAskRules());
+        for (String name : ALWAYS_ASK_TOOLS) {
+            // 被运行时闸 / 转换开关挡住的工具默认不注册，也就没有 ASK 规则可查；各自的注册用例单独验
+            if (!RUNTIME_GATED.contains(name) && !CONVERSION_GATED.contains(name)) {
+                assertTrue(ask.contains(name), "ask 规则缺 " + name + "（实际 ask=" + ask + "）");
+            }
+            assertFalse(allow.contains(name), "写类工具 " + name + " 不许出现在 allow 规则里");
+        }
+        for (String name : new String[] {"read_file", "grep_files", "glob_files"}) {
+            assertTrue(allow.contains(name), name + " 是只读工具，应在 allow 规则里");
+        }
+    }
+
+    /** ③c2 总板 Q3-2：读文件 / 搜内容 / 找文件三件是官方 FilesystemTool 上的薄壳——
+     *  查的是编译产物（WorkspaceReadTools 的字节码里真的引用了官方类才算数，字符串里提到不算）。 */
+    @Test
+    void readToolsAreThinShellsOverTheOfficialFilesystemTool() throws Exception {
+        String marker = "io/agentscope/harness/agent/tool/FilesystemTool";
+        try (java.io.InputStream in = ToolRegistryGuardTest.class.getClassLoader()
+                .getResourceAsStream("com/smartdock/assistant/engine/tools/WorkspaceReadTools.class")) {
+            assertNotNull(in, "classpath 上找不到 WorkspaceReadTools.class");
+            String text = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.ISO_8859_1);
+            assertTrue(text.contains(marker),
+                "WorkspaceReadTools 没有引用官方 " + marker + "——Q3-2 定的是「官方底座 + 本仓薄壳」，不是继续自研");
+        }
+    }
+
+    /** ③d 档位是「全自动」时也一样：平台注册表不按档位给写文件工具配放行规则
+     *  （Q7-1「后端在全自动档下也不给它们配放行规则」；总板 Q7-1 的「自动改文件」是单独一档，见下）。 */
+    @Test
+    void writeToolsStayAskUnderFullAuto() {
+        AssistantAutonomyHolder.set("thread-full-auto", AssistantAutonomyHolder.AUTO);
+        try {
+            PermissionContextState.Builder pb = PermissionContextState.builder();
+            ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_MEMBER),
+                readyDeps(true, "thread-full-auto"), pb, null);
+            PermissionContextState state = pb.build();
+            Set<String> allow = toolNames(state.getAllowRules());
+            for (String name : ALWAYS_ASK_TOOLS) {
+                assertFalse(allow.contains(name), "全自动档下 " + name + " 仍不许进 allow 规则");
+            }
+        } finally {
+            AssistantAutonomyHolder.set("thread-full-auto", null);
+        }
+    }
+
+    /** ③e 管理页「工具闸」与工作台工具表读的是 TOOL_META：写类工具与三件只读工具的中文名必须齐
+     *  （漏写 = 管理页静默显示英文码，dspro P2-5 同族）。 */
+    @Test
+    void writeToolMetaCarriesChineseNames() {
+        assertEquals("写文件", ToolRegistry.TOOL_META.get("write_file").displayName());
+        assertEquals("改文件", ToolRegistry.TOOL_META.get("edit_file").displayName());
+        assertEquals("列目录", ToolRegistry.TOOL_META.get("list_files").displayName());
+        assertEquals("文档工具箱", ToolRegistry.TOOL_META.get("doc_toolbox").displayName());
+        assertEquals("运行脚本", ToolRegistry.TOOL_META.get("execute").displayName());
+        assertEquals("搜内容", ToolRegistry.TOOL_META.get("grep_files").displayName());
+        assertEquals("找文件", ToolRegistry.TOOL_META.get("glob_files").displayName());
+    }
+
+    /** PermissionContextState 的规则按工具名分组：取全部组里的工具名集合。 */
+    private static Set<String> toolNames(java.util.Map<String, List<PermissionRule>> rules) {
+        Set<String> names = new LinkedHashSet<>();
+        for (List<PermissionRule> list : rules.values()) {
+            for (PermissionRule rule : list) {
+                names.add(rule.toolName());
+            }
+        }
+        return names;
     }
 }

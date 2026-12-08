@@ -1,5 +1,6 @@
 package com.smartdock.assistant.engine.core;
 
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ImageBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -232,5 +233,39 @@ class CompactionMiddlewareTest {
         AgentState state = stateWithGroups(5, "query_mission", false);
         assertThat(mw.microcompact(state).savedTokens()).isZero();
         assertThat(clearedCount(state)).isZero();
+    }
+
+    /**
+     * 写文件总板 v1.2 Q8-1（2026-12-06）的依据：微压缩不清 read_file 的结果，所以「读过」的账在微压缩之后
+     * 仍然作数（账本只在全量压缩时作废）。哪天有人把 read_file 从豁免名单里拿掉，这条先红。
+     *
+     * <p>方法上再挂 {@code local}（与类上的 {@code dev} 叠加）：这两条是 Q8-1「写过就算读过」的地基，
+     * 常规 local 门禁也要跑到——类里其余几条是老的压缩行为测试，留在 dev 组不动。</p>
+     */
+    @Test
+    @Tag("local")
+    void microcompactionLeavesReadFileResultsAloneSoTheReadLedgerStillCounts() {
+        AssistantCompactionMiddleware mw = middleware(4_000);
+        AgentState state = stateWithGroups(8, "read_file", false);
+
+        assertThat(mw.microcompact(state).savedTokens()).isZero();
+        assertThat(clearedCount(state)).isZero();
+    }
+
+    /** 全量压缩把上下文换成一段摘要：读过的内容不在模型眼前了，这个会话的「读过」账本作废，别的会话不动 */
+    @Test
+    @Tag("local")
+    void fullCompactionForgetsOnlyThatConversationsReads() {
+        AssistantReadLedger.record("th-compact-a", "a.md", new AssistantReadLedger.Stamp(1L, 2L));
+        AssistantReadLedger.record("th-compact-b", "b.md", new AssistantReadLedger.Stamp(3L, 4L));
+        try {
+            middleware(4_000).forgetReads(RuntimeContext.builder().sessionId("th-compact-a").build());
+
+            assertThat(AssistantReadLedger.lastSeen("th-compact-a", "a.md")).isNull();
+            assertThat(AssistantReadLedger.lastSeen("th-compact-b", "b.md")).isNotNull();
+        } finally {
+            AssistantReadLedger.clear("th-compact-a");
+            AssistantReadLedger.clear("th-compact-b");
+        }
     }
 }

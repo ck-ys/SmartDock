@@ -140,6 +140,8 @@ public class AssistantCompactionMiddleware extends CompactionMiddleware {
                             && before.stream().noneMatch((m) ->
                                 m.getId() != null && m.getId().equals(head.getId()));
                         if (compacted) {
+                            // 全量摘要换掉了原文：读过的文件内容不在模型眼前了，「读过」账本作废
+                            forgetReads(ctx);
                             if (summaryFailed(after)) {
                                 // 摘要失败：上下文照样收缩但承诺是假的——只落 FAILED 审计行
                                 // 与「本次没压成」提示行（用户得知道模型可能忘了较早内容），
@@ -173,6 +175,19 @@ public class AssistantCompactionMiddleware extends CompactionMiddleware {
                     }
                 });
         });
+    }
+
+    /**
+     * 全量压缩真的发生了：上下文被换成一段摘要，读过的文件内容已经不在模型眼前——这个会话的「读过」账本作废
+     * （写文件总板 v1.2 Q8-1），再改之前要重新读，免得凭印象改。只动这一个会话；没有会话号就什么都不做。
+     *
+     * <p>微压缩不清账：read_file 的结果在 {@link AssistantCompactionPolicy#MICROCOMPACT_EXCLUDED_TOOLS} 里，
+     * 微压缩不动它，读过的内容还在上下文里。</p>
+     */
+    void forgetReads(RuntimeContext ctx) {
+        if (ctx != null) {
+            AssistantReadLedger.clear(ctx.getSessionId());
+        }
     }
 
     /**

@@ -27,6 +27,11 @@ import com.smartdock.service.support.TenantWalletService;
 import com.smartdock.assistant.service.MessageWriteService;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.service.RunLedgerService;
+import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
+import com.smartdock.assistant.engine.workspace.WorkspaceFile;
+import com.smartdock.assistant.engine.workspace.WorkspacePaths;
+import com.smartdock.assistant.engine.workspace.WorkspaceStore;
+import com.smartdock.assistant.support.AssistantWebSearchHolder;
 import org.springframework.stereotype.Component;
 
 import java.util.Set;
@@ -243,9 +248,13 @@ public class AssistantAgentFactory {
         // S-3 单点化：工具注册+权限规则同循环生成（ToolRegistry 唯一登记处，
         // 替代原 toolkit.registerTool 散调 + buildPermissionContext 硬编码名数组）
         PermissionContextState.Builder pb = PermissionContextState.builder();
+        // 会话文件归「会话行所在的租户」（多审二轮第 3 席 S3-1）：超管切了租户后对话＝被切到的那个租户，
+        // 和会话列表 / 只读接口（TenantHelper.getTenantId() 动态优先）同一个口径。
+        // 驱逐落盘目录、写文件三件、只读接口的目录查找，三处永远用同一个租户段
+        String fileTenantId = AssistantRuntimeContextResolver.resolveTenantId(user);
         // 题7 三席回修：驱逐落盘与 read_file 根都按「租户/用户/会话」分目录——
         // 工作区是进程级单例，不分目录=全租户共用一盘，任何会话拿到路径就能读别人的工具结果
-        java.nio.file.Path threadWorkspace = threadWorkspace(user.getTenantId(), user.getUserId(), aguiThreadId);
+        java.nio.file.Path threadWorkspace = threadWorkspace(fileTenantId, user.getUserId(), aguiThreadId);
         // 三批③（2026-11-01）：写操作审计——建时快照放行口径。autoAllow 谓词与下方
         // registerProviders 传同一条实例（=与实际装进引擎的权限规则一致）；hook 内含
         // AuditScope（writeTools/autonomyAllowed 两集合）与建时档位，release_mode 据此判定——
@@ -259,7 +268,7 @@ public class AssistantAgentFactory {
         Set<String> registered = ToolRegistry.registerAll(toolkit, identity,
             new ToolRegistry.ToolDeps(
                 configService, piiFilter, attachmentService,
-                planSignal, memoryTurnService, memoryOn, aguiThreadId, user.getTenantId(),
+                planSignal, memoryTurnService, memoryOn, aguiThreadId, user.getTenantId(), fileTenantId,
                 todoSignal, messageWriteService, webSearchQuota, quotaService, searchService, tenantCfg.toolGate(),
                 // 题7 案1：工作区根 = 本会话驱逐落盘目录（read_file 只在此根下回读）
                 threadWorkspace,
@@ -296,13 +305,13 @@ public class AssistantAgentFactory {
         }
         if (readOnly) {
             // 只读白名单：技能正文（load_skill_through_path 由下方中间件注册）+ view_skill
-            // + read_file（只在会话驱逐落盘目录内回读，纯读）+ 业务侧 readOnly 查询工具。
+            // + 读三件（read_file / grep_files / glob_files，只在本会话文件夹里读，纯读）+ 业务侧 readOnly 查询工具。
             // 其余（web_search/read_attachment/save_memory/submit_plan/ask_user/todo_write
             // 及各写类业务工具）一律摘除。
             // read_file 必须留：大结果被驱逐后模型要靠它回读，摘掉就只能交半截答案
             //（席1 P2-D5：结果驱逐中间件对只读模式同样生效）。
             java.util.Set<String> keep = new java.util.HashSet<>(
-                java.util.Set.of("view_skill", "load_skill_through_path", "read_file"));
+                java.util.Set.of("view_skill", "load_skill_through_path", "read_file", "grep_files", "glob_files"));
             keep.addAll(providerToolRegistry.readOnlyToolNames(identity));
             // 勾选的只读外部工具：挂载成功才在 keep 里（挂失败自然不在，不留空名）
             keep.addAll(readOnlyMcpTools);
@@ -355,6 +364,19 @@ public class AssistantAgentFactory {
                     io.agentscope.core.tool.AgentTool t = toolkit.getTool(name);
                     return t != null && t.isReadOnly();
                 }, aguiThreadId))
+            // 运行环境与文档工具链板 R4-1（2026-12-08）：工具面按场景裁剪——紧跟 PlanGate 装
+            // （PlanGate 先摘计划态写类，本中间件后摘场景无关类）；场景事实每轮重算（Supplier
+            // 进 onReasoning 才取），scriptIntent（话里词表 + 上一轮调过 execute）由中间件从
+            // messages 现判，建 agent 时不缓存
+            .middleware(new AssistantToolSceneMiddleware(
+                () -> sceneFacts(user, aguiThreadId, fileTenantId, threadWorkspace, memoryOn, identity),
+                aguiThreadId))
+            // 写文件总板 v1.2 Q8-1 / Q14-1（2026-12-06）：动手之前的闸——没读过就要改的文件、
+            // 不在名单里或危险的命令，在确认卡之前就拒掉并说清原因（官方权限规则拒了只给一句写死的英文）
+            .middleware(new AssistantToolGuardMiddleware(
+                new AssistantToolGuard((threadId, path) -> ToolRegistry
+                    .workspaceStore(threadWorkspace, fileTenantId, user.getUserId(), aguiThreadId).stampOf(path)),
+                planSignal, actionLedgerHook, aguiThreadId))
             .middleware(skillGate)
             // 题2 案3（2026-10-31）：技能取用统计——官方 load_skill_through_path 与遗留
             // view_skill 成功返回才 +1；租户显式传入（运行时线程无 Sa-Token）。
@@ -416,6 +438,41 @@ public class AssistantAgentFactory {
     }
 
     /**
+     * 场景事实每轮现算（R4-1）：附件有没有、会话文件夹里有几个文件、运行环境探活、
+     * 联网开关——这些都是会话里随时会变的，建 agent 时算一次就是错的。
+     * 读不到按「没有」处理（fail-open：宁可多给工具，不让推理挂掉）。
+     */
+    private ToolScenePolicy.SceneFacts sceneFacts(LoginUser user, String aguiThreadId, String fileTenantId,
+                                                  java.nio.file.Path threadWorkspace, boolean memoryOn,
+                                                  ToolIdentity identity) {
+        boolean hasAttachments;
+        try {
+            hasAttachments = !attachmentService.listOwned(user.getTenantId(), user.getUserId(), aguiThreadId)
+                .isEmpty();
+        } catch (Exception e) {
+            log.debug("[tool-scene] 附件事实读不到按无附件处理: {}", e.toString());
+            hasAttachments = false;
+        }
+        int fileCount = 0;
+        boolean hasPy = false;
+        try {
+            for (WorkspaceFile f : ToolRegistry.workspaceStore(
+                threadWorkspace, fileTenantId, user.getUserId(), aguiThreadId).list()) {
+                fileCount++;
+                if ("py".equalsIgnoreCase(f.ext())) {
+                    hasPy = true;
+                }
+            }
+        } catch (Exception e) {
+            log.debug("[tool-scene] 会话文件事实读不到按空文件夹处理: {}", e.toString());
+        }
+        return new ToolScenePolicy.SceneFacts(hasAttachments, fileCount,
+            AssistantRuntimeGate.ready(),
+            AssistantWebSearchHolder.isOn(aguiThreadId),
+            memoryOn, identity.getRoleLevel() >= ToolIdentity.LEVEL_MEMBER, false, hasPy);
+    }
+
+    /**
      * 供 registerFactory 的 Supplier 引用：取 resolver 身份桥里的登录用户建租户 agent。
      *
      * <p>supplier 在响应式线程池执行（无 Sa-Token 上下文，12机 冒烟实证），身份由
@@ -446,27 +503,26 @@ public class AssistantAgentFactory {
      * 本会话的工作区子目录（题7 三席回修）：{@code s/<租户>/<用户>/<会话>}。
      * 驱逐落盘与 read_file 共用这一个根，跨租户/跨会话互不可见；目录不存在则建（失败只降级
      * 到原共享根之外建不了——照旧返回路径，读工具会按「文件不存在」人话兜底，不炸会话）。
+     *
+     * <p>建目录走 {@link WorkspaceStore#createInsideBase}（先核后建、建完再核，多审二轮第 3 席 S3-4）：
+     * 中间哪一级被换成了指到外面的链接，就不顺着它往外建——和写文件用的是同一道关。</p>
      */
     private java.nio.file.Path threadWorkspace(String tenantId, Long userId, String threadId) {
         java.nio.file.Path base = workspaceManager.getWorkspace();
-        String scope = "s/" + safeSegment(tenantId) + "/" + (userId == null ? "0" : userId)
-            + "/" + safeSegment(threadId);
-        java.nio.file.Path dir = base.resolve(scope).normalize();
+        java.nio.file.Path dir = WorkspacePaths
+            .sessionDir(base, tenantId, userId, threadId);
         try {
-            java.nio.file.Files.createDirectories(dir);
+            WorkspaceStore.createInsideBase(base, dir);
         } catch (Exception e) {
             log.debug("[AgentFactory] 工作区子目录创建失败（读工具会按不存在兜底）: {}", e.getMessage());
         }
         return dir;
     }
 
-    /** 路径段净化：只留字母数字与 _-，其余换 _；空段给 anon，最长 80 字符 */
+    /** 路径段净化：委托 {@link WorkspacePaths#safeSegment}
+     *  （写文件批 2026-12-04：写工具与读工具、文件接口必须同一套净化口径——两套迟早漂移） */
     private static String safeSegment(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "anon";
-        }
-        String s = raw.replaceAll("[^A-Za-z0-9_-]", "_");
-        return s.length() > 80 ? s.substring(0, 80) : s;
+        return WorkspacePaths.safeSegment(raw);
     }
 
     /**

@@ -4,6 +4,7 @@ import com.smartdock.assistant.domain.model.AssistantTodoItem;
 import com.smartdock.assistant.domain.model.AssistantAction;
 import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.assistant.engine.persist.AssistantRunRecorder;
+import com.smartdock.assistant.service.AssistantActionService;
 import io.agentscope.core.agui.adapter.strategy.AguiEventEnricher;
 import io.agentscope.core.agui.event.AguiEvent;
 import io.agentscope.core.agui.event.AguiEventType;
@@ -12,7 +13,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -256,25 +260,47 @@ public class AssistantEventEnricher implements AguiEventEnricher {
         // 行=动态租户/账本执行行=登录快照/REJECTED 行=run 租户三源并存，超管切租户态带
         // 租户会查空→卡静默不发）；查不到/异常=无帧不连坐。帧只随本批出网：刷新后历史
         // 回放不重放 CUSTOM 帧，卡片随回合内存态消失=预期（对齐 plan/todo 帧口径）
+        // 第四档「自动改文件」同款收尾卡，行从写文件自己的查询取（见下）。
         if (actionService != null && context != null && context.getRunId() != null
-            && AssistantAutonomyHolder.AUTO.equals(AssistantAutonomyHolder.level(context.getThreadId()))
+            && (AssistantAutonomyHolder.AUTO.equals(AssistantAutonomyHolder.level(context.getThreadId()))
+                || AssistantAutonomyHolder.FILE_AUTO.equals(AssistantAutonomyHolder.level(context.getThreadId())))
             && events.stream().anyMatch(e -> e.getType() == AguiEventType.RUN_FINISHED)
             && events.stream().noneMatch(e -> e instanceof AguiEvent.RunFinished fin
                 && fin.outcome() instanceof AguiEvent.RunFinishedInterruptOutcome)) {
             try {
-                List<AssistantAction> rows =
-                    actionService.listRevocableByRun(context.getRunId());
+                // 第四档（写文件总板 v1.2 Q7-1）：收尾卡列的是本轮自动改文件的两件（write_file / edit_file），
+                // 从它自己那条查询取行——可撤清单的 SQL 只认存记忆 / 建任务，写文件的行永远不在里面
+                // （第二轮多审 hy4fh P1-1：原来从可撤清单取再过滤，这张卡在第四档永远出不来）。
+                // 催办 / 创建任务等在这一档仍然弹卡，不能算作「已自动执行」。
+                boolean fileAuto = AssistantAutonomyHolder.FILE_AUTO.equals(
+                    AssistantAutonomyHolder.level(context.getThreadId()));
+                List<AssistantAction> rows = fileAuto
+                    ? actionService.listFileAutoByRun(context.getRunId())
+                    : actionService.listRevocableByRun(context.getRunId());
+                Map<Long, AssistantActionService.FileUndo> undoPlan = fileAuto
+                    ? AssistantActionService.fileUndoPlan(rows) : null;
                 if (!rows.isEmpty()) {
                     java.util.List<java.util.Map<String, Object>> items = new java.util.ArrayList<>();
                     for (AssistantAction r : rows) {
-                        items.add(java.util.Map.of(
-                            "id", String.valueOf(r.getId()),
-                            "toolName", r.getToolName() == null ? "" : r.getToolName(),
-                            "summary", r.getResultSummary() == null ? "" : r.getResultSummary()));
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("id", String.valueOf(r.getId()));
+                        item.put("toolName", r.getToolName() == null ? "" : r.getToolName());
+                        item.put("summary", r.getResultSummary() == null ? "" : r.getResultSummary());
+                        if (undoPlan != null) {
+                            // 每一项怎么撤：restore 恢复上一版 / remove 拿掉新建的文件 / none 不能直接撤（reason 说明原因）
+                            AssistantActionService.FileUndo undo = undoPlan.getOrDefault(r.getId(),
+                                AssistantActionService.FileUndo.none("", ""));
+                            item.put("undo", undo.kind());
+                            item.put("reasonCode", undo.code());
+                            item.put("reason", undo.reason());
+                            AssistantActionService.FileRef ref = AssistantActionService.parseFileRef(r.getResultSummary());
+                            item.put("path", ref == null ? "" : ref.path());
+                        }
+                        items.add(item);
                     }
-                    out = new java.util.ArrayList<>(out);
+                    out = new ArrayList<>(out);
                     out.add(0, new AguiEvent.Custom(context.getThreadId(), context.getRunId(),
-                        "auto_done", java.util.Map.of("items", items)));
+                        "auto_done", Map.of("items", items)));
                 }
             } catch (Exception e) {
                 log.warn("[AssistantAutoDone] 完成帧查询失败（不连坐事件流）：{}", e.getMessage());

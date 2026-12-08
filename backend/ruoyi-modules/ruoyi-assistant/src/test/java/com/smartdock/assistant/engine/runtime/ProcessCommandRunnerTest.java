@@ -1,0 +1,198 @@
+package com.smartdock.assistant.engine.runtime;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 真起进程的执行器（第二轮多审 glm54 P2-3，2026-12-06）。
+ *
+ * <p>输出各截前 8192 字符。原来截了不说：脚本输出一长，模型只拿到前半截、末尾没有任何提示，
+ * 报错常在最后几行，模型就以为脚本正常结束了。{@code RuntimeExecTool} 里那句「输出太长，已截断」
+ * 要到 16 KB 才触发，而这个执行器永远给不出超过 8192 的输出——所以那句在生产上走不到。
+ * 这里用真执行器起真子进程（本 JVM 的 java 跑 {@link SpewMain}），不拿替身测。</p>
+ */
+@Tag("local")
+class ProcessCommandRunnerTest {
+
+    private static final int CAP = 8192;
+
+    @Test
+    void outputIsCappedAndTheCutIsSaidOutLoud() throws Exception {
+        RuntimeProbe.CmdResult r = spew(20000, 0);
+
+        assertTrue(r.ok(), "子进程自己正常结束：" + r.stderr());
+        assertTrue(r.stdout().startsWith("x".repeat(CAP)), "前面 8192 个字符原样交回");
+        assertTrue(r.stdout().contains("已截断"), "截了要说，不能让模型以为脚本只有这么点输出：" + tail(r.stdout()));
+        assertTrue(r.stdout().length() < CAP + 200, "标记只是一句话，后面的别再带上：" + r.stdout().length());
+    }
+
+    @Test
+    void stderrGetsTheSameMarker() throws Exception {
+        RuntimeProbe.CmdResult r = spew(10, 20000);
+
+        assertEquals("xxxxxxxxxx", r.stdout());
+        assertTrue(r.stderr().startsWith("e".repeat(CAP)), "前面 8192 个字符原样交回：" + tail(r.stderr()));
+        assertTrue(r.stderr().contains("已截断"), tail(r.stderr()));
+    }
+
+    @Test
+    void shortOutputComesBackVerbatimWithNoMarker() throws Exception {
+        RuntimeProbe.CmdResult r = spew(CAP, CAP);
+
+        assertEquals("x".repeat(CAP), r.stdout(), "正好到上限 = 没截，不许加标记");
+        assertEquals("e".repeat(CAP), r.stderr());
+    }
+
+    /**
+     * 第三轮多审 B3（2026-12-06）：等子进程跑完的那根线程被 Thread.interrupt() 打断时，子进程必须跟着被杀。
+     * 修之前这个分支只回一句「执行被中断」——子进程（以及它拉起来的 docker 容器）留在机器上跑完为止。
+     * 这里拿真执行器起一个睡 60 秒的真子进程，打断以后看它还活不活着。
+     */
+    @Test
+    void anInterruptedWaitKillsTheChildAndSaysItWasInterrupted() throws Exception {
+        Process[] started = new Process[1];
+        ProcessCommandRunner runner = new ProcessCommandRunner() {
+            @Override
+            protected Process startProcess(ProcessBuilder pb) throws IOException {
+                // 抓住「刚才起的那个子进程」，外面好验它有没有被杀
+                return started[0] = super.startProcess(pb);
+            }
+        };
+        AtomicReference<RuntimeProbe.CmdResult> got = new AtomicReference<>();
+        // run 返回的那一刻，线程身上还带不带「被打断」的标记（第四轮多审 glm54 V-1：这一行以前没人守）
+        AtomicBoolean flagHandedBack = new AtomicBoolean();
+        Thread waiter = new Thread(() -> {
+            got.set(runner.run(sleepy(60_000), Duration.ofSeconds(120)));
+            flagHandedBack.set(Thread.currentThread().isInterrupted());
+        }, "interrupted-wait-test");
+        waiter.start();
+
+        long until = System.currentTimeMillis() + 20_000;
+        while (started[0] == null && System.currentTimeMillis() < until) {
+            Thread.sleep(20);
+        }
+        assertNotNull(started[0], "子进程没起来");
+        Thread.sleep(500);
+        waiter.interrupt();
+        waiter.join(15_000);
+
+        assertFalse(waiter.isAlive(), "被打断以后 run 要马上返回，不能接着等子进程跑完");
+        assertNotNull(got.get());
+        assertTrue(got.get().interrupted(), "结果里要带「被打断」的标记：" + got.get());
+        // 执行器为了杀子进程先把标记清了，杀完必须还回去：执行工具、线程池和框架都靠线程身上这个标记
+        // 知道这一趟是被叫停的。工具层那条测试用的是替身，真执行器这一行只有这里守
+        assertTrue(flagHandedBack.get(), "run 返回的时候，「被打断」的标记要还在线程身上——清了不还，外面就不知道这趟是被叫停的");
+        until = System.currentTimeMillis() + 5_000;
+        while (started[0].isAlive() && System.currentTimeMillis() < until) {
+            Thread.sleep(50);
+        }
+        assertFalse(started[0].isAlive(), "子进程要跟着被杀，不能留在机器上跑：" + started[0]);
+    }
+
+    private static List<String> sleepy(long sleepMillis) {
+        return spewArgv(0, 0, String.valueOf(sleepMillis));
+    }
+
+    // ------------------------------------------------------------------
+    // W3b（附录 A.2 ①，2026-12-08）：真实退出码。以前只有 0 / 1，模型分不清
+    // 「没跑成」和「跑完但失败」；进程正常结束时退出码要原样带回，超时 / 被打断则没有
+    // ------------------------------------------------------------------
+
+    /** 脚本以退出码 3 结束：exitCode()==3 且 ok()==false（不许压成 0 / 1） */
+    @Test
+    void theRealExitCodeComesBackWhenTheChildFailsWithThree() throws Exception {
+        RuntimeProbe.CmdResult r = new ProcessCommandRunner().run(spewArgv(0, 0, "0", "3"), Duration.ofSeconds(60));
+
+        assertFalse(r.ok(), "退出码 3 ＝ 没跑成");
+        assertEquals(3, r.exitCode(), "退出码要原样带回，不许压成 0 / 1");
+    }
+
+    /** 退出码 0 还是 0 */
+    @Test
+    void exitZeroStillComesBackAsZero() throws Exception {
+        RuntimeProbe.CmdResult r = spew(0, 0);
+
+        assertTrue(r.ok());
+        assertEquals(0, r.exitCode());
+    }
+
+    /** 到限时被我们强杀的：没有退出码（null） */
+    @Test
+    void aTimedOutChildHasNoExitCode() throws Exception {
+        RuntimeProbe.CmdResult r = new ProcessCommandRunner().run(sleepy(60_000), Duration.ofSeconds(2));
+
+        assertTrue(r.timedOut());
+        assertNull(r.exitCode(), "被强杀的没有退出码：" + r);
+    }
+
+    /** 等它跑完的线程被打断、子进程跟着被杀：同样没有退出码 */
+    @Test
+    void anInterruptedWaitHasNoExitCodeEither() throws Exception {
+        Process[] started = new Process[1];
+        ProcessCommandRunner runner = new ProcessCommandRunner() {
+            @Override
+            protected Process startProcess(ProcessBuilder pb) throws IOException {
+                return started[0] = super.startProcess(pb);
+            }
+        };
+        AtomicReference<RuntimeProbe.CmdResult> got = new AtomicReference<>();
+        Thread waiter = new Thread(() -> got.set(runner.run(sleepy(60_000), Duration.ofSeconds(120))),
+            "interrupted-exit-code-test");
+        waiter.start();
+
+        long until = System.currentTimeMillis() + 20_000;
+        while (started[0] == null && System.currentTimeMillis() < until) {
+            Thread.sleep(20);
+        }
+        assertNotNull(started[0], "子进程没起来");
+        Thread.sleep(500);
+        waiter.interrupt();
+        waiter.join(15_000);
+
+        assertFalse(waiter.isAlive(), "被打断以后 run 要马上返回");
+        assertNotNull(got.get());
+        assertTrue(got.get().interrupted(), "结果里要带「被打断」的标记：" + got.get());
+        assertNull(got.get().exitCode(), "被打断的没有退出码：" + got.get());
+    }
+
+    /**
+     * 起一个子进程：标准输出打 out 个字符、标准错误打 err 个字符，再带上 extra 当余下的参数。
+     * 类路径只带「测试类编译输出的那一个目录」——SpewMain 不依赖任何库；把整条 java.class.path 传过去
+     * 在 Windows 上会超过命令行长度上限（CreateProcess error=206），起不来进程。
+     */
+    private static RuntimeProbe.CmdResult spew(int out, int err) throws Exception {
+        return new ProcessCommandRunner().run(spewArgv(out, err), Duration.ofSeconds(60));
+    }
+
+    private static List<String> spewArgv(int out, int err, String... extra) {
+        try {
+            String exe = System.getProperty("os.name", "").toLowerCase().startsWith("win") ? "java.exe" : "java";
+            String java = Path.of(System.getProperty("java.home"), "bin", exe).toString();
+            String testClasses = Path.of(SpewMain.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+            List<String> argv = new ArrayList<>(List.of(java, "-Xmx64m", "-cp", testClasses, SpewMain.class.getName(),
+                String.valueOf(out), String.valueOf(err)));
+            argv.addAll(List.of(extra));
+            return argv;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static String tail(String s) {
+        return s.length() <= 60 ? s : "…" + s.substring(s.length() - 60);
+    }
+}

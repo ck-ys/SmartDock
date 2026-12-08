@@ -151,4 +151,19 @@ public interface AssistantActionMapper extends BaseMapper<AssistantAction> {
         + " ORDER BY id</script>")
     List<AssistantAction> selectRevocableByRun(@Param("runId") String runId,
                                                             @Param("tools") Collection<String> tools);
+
+    /**
+     * 写文件总板 v1.2 Q7-1：第四档「自动改文件」的收尾卡按 run 取行——执行成功 + 写 / 改文件 +
+     * 摘要带「（文件 路径#vN）」尾段（{@code WorkspaceWriteTools.finish} 拼的，撤回时按它找文件和版本）。
+     *
+     * <p>与 {@link #selectRevocableByRun} 是<b>两条查询</b>：那条的尾段是「（记录 #id）」、工具白名单只有存记忆 /
+     * 建任务，写文件的行永远不在里面（第二轮多审 hy4fh P1-1：收尾卡原来从那条取行，所以永远出不来）。
+     * 租户锚同那条：按 run_id 全局直查、不带租户条件；撤回时再按账本行的租户 / 用户核归属。</p>
+     */
+    @Select("<script>SELECT id, tool_name, result_summary FROM assistant_action"
+        + " WHERE run_id=#{runId} AND status='DONE' AND result_summary LIKE '%（文件 %）'"
+        + " AND tool_name IN <foreach collection='tools' item='t' open='(' separator=',' close=')'>#{t}</foreach>"
+        + " ORDER BY id</script>")
+    List<AssistantAction> selectFileAutoByRun(@Param("runId") String runId,
+                                              @Param("tools") Collection<String> tools);
 }

@@ -1,120 +1,175 @@
 package com.smartdock.assistant.engine.tools;
 
+import com.smartdock.assistant.engine.core.AssistantReadLedger;
+import com.smartdock.assistant.engine.workspace.WorkspaceStore;
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
-import lombok.extern.slf4j.Slf4j;
+import io.agentscope.harness.agent.tool.FilesystemTool;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.stream.Stream;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
- * 助手工作区只读回读工具（2.0.4 驱逐中间件配套，2026-10-31 题7=案1）。
+ * 会话文件夹的读三件（写文件总板 v1.2 Q3-2，2026-12-06）：{@code read_file} / {@code grep_files} /
+ * {@code glob_files}——官方 {@link FilesystemTool} 上的薄壳。
  *
- * <p>驱逐中间件把超大工具结果落盘到 {@code large_tool_results/<agent>/...}，
- * 上下文里只留头尾预览 + 路径。模型追问细节时用本工具按路径回读。</p>
+ * <p>三件的分页、条数上限、返回格式全用官方实现（模型在别的智能体里见过的就是这一套）；
+ * 本仓只补官方没有的两样：①边界——路径先过 {@link SessionFilesystem}（真实路径核验 ＋ 会话锁）；
+ * ②壳——一条注册项只暴露一个工具（与写三件同款，管理页才能一件一行分别收紧）。</p>
  *
- * <p><b>边界</b>：根目录固定为助手工作区（不是代码仓，也不是用户文件区）；
- * 只读、不能写；拒绝绝对路径与 {@code ..} 逃逸，符号链接按真实路径再校验一次。
- * 只注册 {@code read_file} 一个名字——与驱逐中间件占位文案里的工具名对齐，
- * 否则模型会按提示词去调一个不存在的工具。</p>
- *
- * @author smartdock
+ * <p>与旧版 {@code read_file}（题7 案1 自研）的差别：不再给每行加行号；一页按字符数封顶
+ * （默认 16000、最多 32000 个字符），读不完按返回里的提示用 {@code char_offset} 接着读；
+ * 搜内容、找文件是新增的两件。超长工具结果归档后的回读链路不变（{@code large_tool_results/...}
+ * 照样按相对路径读）。</p>
  */
-@Slf4j
 public class WorkspaceReadTools {
 
-    /** 默认一次读 400 行：足够回答追问，又不至于把上下文重新撑爆 */
-    static final int DEFAULT_LIMIT = 400;
-    /** 单次最多 2000 行 / 6 万字符；超了让模型用 offset 续读 */
-    static final int MAX_LIMIT = 2_000;
-    static final int MAX_CHARS = 60_000;
+    /** 本轮会话 threadId（先读后改的「读过」账本按它记） */
+    private final String threadId;
+    private final WorkspaceStore store;
 
-    private final Path root;
-
-    public WorkspaceReadTools(Path root) {
-        this.root = root.toAbsolutePath().normalize();
+    public WorkspaceReadTools(WorkspaceStore store) {
+        this.store = store;
+        this.threadId = store.threadId();
     }
 
-    @Tool(name = "read_file",
-        description = "读取助手工作区里的文件（超大工具结果会自动归档到这里，上下文里只留路径）。"
-            + "path 用相对路径，例如 large_tool_results/AGENT_ID/xxx.json；"
-            + "文件很长时用 offset/limit 分页读，不要一次全读。",
-        readOnly = true)
-    public String readFile(
-        @ToolParam(name = "path", description = "相对助手工作区的文件路径（如 large_tool_results/...）")
-        String path,
-        @ToolParam(name = "offset", description = "起始行（0 开始），默认 0", required = false)
-        Integer offset,
-        @ToolParam(name = "limit", description = "最多读多少行，默认 400，上限 2000", required = false)
-        Integer limit) {
-
-        if (path == null || path.isBlank()) {
-            return "读取失败：path 不能为空（用 large_tool_results/ 下的相对路径）";
-        }
-        String raw = path.trim().replace('\\', '/');
-        if (raw.startsWith("/") || raw.matches("^[A-Za-z]:.*")) {
-            return "读取失败：只接受工作区内的相对路径，不接受绝对路径";
-        }
-        Path resolved = root.resolve(raw).normalize();
-        if (!resolved.startsWith(root)) {
-            return "读取失败：路径越出了助手工作区（不允许 .. 或符号链接逃逸）";
-        }
-        try {
-            Path realRoot = root.toRealPath();
-            Path real = resolved.toRealPath();
-            if (!real.startsWith(realRoot)) {
-                return "读取失败：路径越出了助手工作区（符号链接指向工作区外）";
-            }
-            if (!Files.isRegularFile(real)) {
-                return "读取失败：不是文件或不存在（" + raw + "）";
-            }
-            int off = offset == null || offset < 0 ? 0 : offset;
-            int lim = limit == null || limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
-            return readLines(real, off, lim);
-        } catch (IOException e) {
-            log.debug("[WorkspaceRead] 读取失败 path={}: {}", raw, e.getMessage());
-            return "读取失败：文件不存在或不可读（" + raw + "）";
-        } catch (Exception e) {
-            log.debug("[WorkspaceRead] 路径校验失败 path={}: {}", raw, e.getMessage());
-            return "读取失败：路径不合法（" + raw + "）";
-        }
+    public String threadId() {
+        return threadId;
     }
 
-    private String readLines(Path file, int offset, int limit) throws IOException {
+    WorkspaceStore store() {
+        return store;
+    }
+
+    /** 每次调用现建：会话文件夹可能被清掉后重建，根不能缓存 */
+    private FilesystemTool official() {
+        return new FilesystemTool(new SessionFilesystem(store));
+    }
+
+    /** 读文件专用：读成功时顺带拿到文件此刻的版本号（记进「读过」账本） */
+    private FilesystemTool official(Consumer<WorkspaceStore.FileStamp> onRead) {
+        return new FilesystemTool(new SessionFilesystem(store, onRead));
+    }
+
+    /** 读一个文本文件（不带分页参数：整份读，一页放不下按官方分页提示续读） */
+    public String readFile(String path, Integer offset, Integer limit) {
+        return readFile(path, offset, limit, null, null);
+    }
+
+    public String readFile(String path, Integer offset, Integer limit, Integer charOffset, Integer maxChars) {
+        return readFile(null, path, offset, limit, charOffset, maxChars);
+    }
+
+    public String readFile(RuntimeContext ctx, String path, Integer offset, Integer limit, Integer charOffset, Integer maxChars) {
+        AtomicReference<WorkspaceStore.FileStamp> seen = new AtomicReference<>();
+        String out = text(official(seen::set).readFile(ctx == null ? RuntimeContext.empty() : ctx, path, offset, limit, charOffset, maxChars));
+        WorkspaceStore.FileStamp stamp = seen.get();
+        if (stamp != null) {
+            // 先读后改（写文件总板 v1.2 Q8-1）：读过就记账——改之前的那道闸问的是这本账。
+            // 分段读也算读过；账本里记的是版本号（改时间 ＋ 大小），内容后来变过照样拒
+            AssistantReadLedger.record(threadId, stamp.key(), new AssistantReadLedger.Stamp(stamp.modifiedAt(), stamp.size()));
+        }
+        return out;
+    }
+
+    public String grepFiles(String pattern, String path, String glob, Integer limit) {
+        return text(official().grepFiles(RuntimeContext.empty(), pattern, path, glob, limit));
+    }
+
+    public String globFiles(String pattern, String path, Integer limit) {
+        return text(official().globFiles(RuntimeContext.empty(), pattern, path, limit));
+    }
+
+    /** 官方工具回的是结果块：取出里面的文字（错误块的文字也在里面），其余交给框架 */
+    private static String text(ToolResultBlock block) {
+        if (block == null || block.getOutput() == null) {
+            return "";
+        }
         StringBuilder out = new StringBuilder();
-        int read = 0;
-        boolean cut = false;
-        try (Stream<String> lines = Files.lines(file, StandardCharsets.UTF_8)) {
-            var it = lines.skip(offset).iterator();
-            while (it.hasNext() && read < limit && out.length() < MAX_CHARS) {
-                String line = it.next();
-                // 单行超长（业务工具返回的紧凑 JSON 常见一行几十万字符）：必须按字符预算截断，
-                // 否则一次回读就把刚驱逐的结果整份塞回上下文，驱逐机制形同虚设
-                int budget = Math.max(0, MAX_CHARS - out.length());
-                if (line.length() > budget) {
-                    line = line.substring(0, budget);
-                    cut = true;
-                }
-                out.append(String.format("%6d\t%s%n", offset + read + 1, line));
-                read++;
-                if (cut) {
-                    break;
-                }
+        for (ContentBlock part : block.getOutput()) {
+            if (part instanceof TextBlock tb && tb.getText() != null) {
+                out.append(tb.getText());
             }
-        }
-        if (read == 0) {
-            return "（从第 " + offset + " 行起没有内容：文件比这更短，或 offset 越界）";
-        }
-        if (cut) {
-            out.append("…（本行超长，已截断到 ").append(MAX_CHARS)
-                .append(" 字符；单行文件无法按行分页，请按需读其它归档文件）\n");
-        } else if (read >= limit || out.length() >= MAX_CHARS) {
-            out.append("…（本次读到第 ").append(offset + read)
-                .append(" 行；继续读用 offset=").append(offset + read).append("）\n");
         }
         return out.toString();
+    }
+
+    // ---------------------------------------------------------------- 三个壳
+
+    private static final String READ_DESC =
+        "读取本会话文件夹里的文本文件（自己写的 md / csv / json / txt，以及被归档的超长工具结果）。"
+            + "path 用相对路径，例如 compare.md 或 large_tool_results/AGENT_ID/xxx；"
+            + "文件很长时用 offset/limit 分行读，一页读不完就按返回里的提示用 char_offset 接着读，不要一次全读。"
+            + "Excel / Word / PPT / PDF 这类文档不归它读（用 doc_toolbox）。"
+            + "改文件之前必须先用它把目标文件读一遍（可以只读要改的那一段，用 offset/limit），否则改文件的工具会拒绝。";
+    private static final String GREP_DESC =
+        "在本会话文件夹里按文字内容搜索文本文件（一字不差的字面文本，不是正则），返回「文件:行号:该行内容」，"
+            + "默认最多 100 条；一行太长时只回命中处前后各一小段。"
+            + "Excel / Word / PPT / PDF 这类文档不搜（里面的内容用 doc_toolbox 读）。"
+            + "找文件名用 glob_files；要看上下文用 read_file。";
+    private static final String GLOB_DESC =
+        "在本会话文件夹里按文件名找文件（通配式，如 **/*.csv 或 report*.md），默认最多 200 条。"
+            + "按内容找用 grep_files。";
+
+    /** 只暴露 read_file 的壳 */
+    public static final class ReadFileOnly {
+        private final WorkspaceReadTools inner;
+
+        public ReadFileOnly(WorkspaceReadTools inner) {
+            this.inner = inner;
+        }
+
+        @Tool(name = "read_file", description = READ_DESC, readOnly = true)
+        public String readFile(
+            RuntimeContext runtimeContext,
+            @ToolParam(name = "path", description = "相对本会话文件夹的文件路径（如 compare.md 或 large_tool_results/...）")
+            String path,
+            @ToolParam(name = "offset", description = "起始行（从 0 开始），默认 0", required = false) Integer offset,
+            @ToolParam(name = "limit", description = "最多读多少行，默认全部", required = false) Integer limit,
+            @ToolParam(name = "char_offset", description = "同一批行里接着上一页往下读的字符位置（按上一页返回的提示填）",
+                required = false) Integer charOffset,
+            @ToolParam(name = "max_chars", description = "一页最多多少字符，默认 16000，最多 32000", required = false)
+            Integer maxChars) {
+            return inner.readFile(runtimeContext, path, offset, limit, charOffset, maxChars);
+        }
+    }
+
+    /** 只暴露 grep_files 的壳 */
+    public static final class GrepFilesOnly {
+        private final WorkspaceReadTools inner;
+
+        public GrepFilesOnly(WorkspaceReadTools inner) {
+            this.inner = inner;
+        }
+
+        @Tool(name = "grep_files", description = GREP_DESC, readOnly = true)
+        public String grepFiles(
+            @ToolParam(name = "pattern", description = "要搜的文字（字面文本，不是正则）") String pattern,
+            @ToolParam(name = "path", description = "从哪个文件或目录搜，默认整个会话文件夹", required = false) String path,
+            @ToolParam(name = "glob", description = "只搜文件名符合这个通配式的文件，如 *.md", required = false) String glob,
+            @ToolParam(name = "limit", description = "最多返回多少条，默认 100，最多 1000", required = false) Integer limit) {
+            return inner.grepFiles(pattern, path, glob, limit);
+        }
+    }
+
+    /** 只暴露 glob_files 的壳 */
+    public static final class GlobFilesOnly {
+        private final WorkspaceReadTools inner;
+
+        public GlobFilesOnly(WorkspaceReadTools inner) {
+            this.inner = inner;
+        }
+
+        @Tool(name = "glob_files", description = GLOB_DESC, readOnly = true)
+        public String globFiles(
+            @ToolParam(name = "pattern", description = "文件名通配式，如 **/*.csv 或 report*.md") String pattern,
+            @ToolParam(name = "path", description = "从哪个目录找，默认整个会话文件夹", required = false) String path,
+            @ToolParam(name = "limit", description = "最多返回多少个，默认 200，最多 1000", required = false) Integer limit) {
+            return inner.globFiles(pattern, path, limit);
+        }
     }
 }

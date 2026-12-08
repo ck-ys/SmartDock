@@ -12,12 +12,18 @@ import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.query.AssistantStatusContextService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
 import com.smartdock.assistant.domain.model.AssistantConversation;
+import com.smartdock.assistant.domain.vo.WorkspaceAdminInfoVo;
+import com.smartdock.assistant.engine.workspace.WorkspaceJanitor;
+import com.smartdock.assistant.engine.workspace.WorkspaceStore;
+import com.smartdock.assistant.engine.workspace.WorkspaceUsage;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.satoken.utils.LoginHelper;
 import com.smartdock.assistant.engine.tools.WebSearchTools;
+import com.smartdock.assistant.engine.core.ToolRegistry;
+import com.smartdock.assistant.engine.core.ToolScenePolicy;
 import com.smartdock.assistant.query.ConversationQueryService;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.common.web.core.BaseController;
@@ -28,8 +34,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 助手租户状态/配置端点（批G G1，spec §18）。
@@ -67,6 +77,8 @@ public class AssistantStatusController extends BaseController {
     private final com.smartdock.assistant.infrastructure.AssistantModelFactory modelFactory;
     /** 批 7 · 7A（2026-11-20）：/status/context 主体（168 行搬到新根 query 包，本类只留门卫） */
     private final AssistantStatusContextService statusContextService;
+    /** 写文件 Q8（2026-12-04）：/admin/workspace 的存储位置与占用（会话文件夹根） */
+    private final io.agentscope.harness.agent.workspace.WorkspaceManager assistantWorkspaceManager;
 
     /**
      * 批3.5·题5（2026-11-03 拍板）：当前登录人最近用过的技能（真值来自 assistant_skill_usage
@@ -311,6 +323,110 @@ public class AssistantStatusController extends BaseController {
     @GetMapping("/admin/stats")
     public R<com.smartdock.assistant.domain.vo.AssistantAdminStatsVo> adminStats() {
         return R.ok(configService.adminStats(LoginHelper.getTenantId()));
+    }
+
+    /**
+     * 管理页「会话文件」页签（写文件 Q8，2026-12-04）：存储位置 / 保留期限 / 容量上限 / 留底份数 /
+     * 当前占用。数字全部现算（占用来自 WorkspaceJanitor 真扫盘，不写死）。
+     *
+     * <p>租户管理员只看得到本租户的占用、拿不到服务器路径；超级管理员才看全量与路径。
+     * 租户口径和同页 {@code /admin/stats}、{@code /config} <b>不是</b>同一个：那两个按登录租户算
+     * （{@code LoginHelper.getTenantId()}），这里按动态租户算（{@link #tenantId()}，跟会话文件的读 / 写 / 清理走）。
+     * 非超管两种读法是同一个租户，页面上对得上；要不要统一成一种，待定（第二轮多审 glm54 记录项，只记账不改）。</p>
+     */
+    @SaCheckPermission("smartdock:assistant:config")
+    @GetMapping("/admin/workspace")
+    public R<WorkspaceAdminInfoVo> workspaceInfo() {
+        Path base = assistantWorkspaceManager.getWorkspace().toAbsolutePath().normalize();
+        boolean all = superAdmin();
+        WorkspaceUsage usage = new WorkspaceJanitor(base).usage(all ? null : tenantId());
+        WorkspaceAdminInfoVo out = new WorkspaceAdminInfoVo();
+        out.setBasePath(all ? base.toString() : null);
+        out.setRetentionDays(WorkspaceJanitor.RETENTION_MILLIS / (24L * 60 * 60 * 1000));
+        out.setSessionQuotaMb(WorkspaceStore.DEFAULT_SESSION_LIMIT / (1024 * 1024));
+        out.setUserQuotaMb(WorkspaceStore.DEFAULT_USER_LIMIT / (1024 * 1024));
+        out.setBackupVersions(WorkspaceStore.MAX_BACKUPS);
+        out.setUsedBytes(usage.totalBytes());
+        out.setSessionDirs(usage.sessionDirs());
+        out.setOldestAccessedAt(usage.oldestMillis());
+        return R.ok(out);
+    }
+
+    /** 是不是超级管理员（测试覆写） */
+    protected boolean superAdmin() {
+        return LoginHelper.isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------------- 工具面按场景裁剪（R4-1）
+
+    /** tool-scene 一行的展示形状：名字、中文名、给不给、不给的一句 why（给的不带 why，前端只渲染不自己编） */
+    public record ToolSceneRow(String name, String displayName, String category,
+                               boolean given, String why) {
+    }
+
+    /** tool-scene 回包：该场景的 given / hidden / why ＋ 现成的行（given ∪ hidden = 全量 16 项，不掉工具） */
+    public record ToolSceneVo(String scene, String title, List<String> given, List<String> hidden,
+                              List<String> why, List<ToolSceneRow> rows) {
+    }
+
+    /**
+     * 工具面按场景裁剪的静态视图（运行环境与文档工具链板 R4-1，2026-12-08）：
+     * 管理页「工具面（按场景裁剪）」卡的数据源。判定本体在 {@link ToolScenePolicy}（纯函数），
+     * 这里只按档位喂「满配事实」（全部工具都在册的口径：runtimeReady=true、租户三开关全开），
+     * given 由全量名册减 hidden 得出。chat=纯聊天 / files=手头有文件 / script=要跑脚本。
+     */
+    @SaCheckPermission("smartdock:assistant:config")
+    @GetMapping("/admin/tool-scene")
+    public R<ToolSceneVo> toolScene(@RequestParam("scene") String scene) {
+        ToolScenePolicy.SceneFacts facts = switch (scene == null ? "" : scene) {
+            case ToolScenePolicy.SCENE_FILES ->
+                new ToolScenePolicy.SceneFacts(true, 2, true, true, true, true, false, false);
+            case ToolScenePolicy.SCENE_SCRIPT ->
+                new ToolScenePolicy.SceneFacts(true, 2, true, true, true, true, true, false);
+            // 未知值按纯聊天处理（页面默认档），不报错
+            default -> new ToolScenePolicy.SceneFacts(false, 0, true, true, true, true, false, false);
+        };
+        String key = switch (scene == null ? "" : scene) {
+            case ToolScenePolicy.SCENE_FILES -> ToolScenePolicy.SCENE_FILES;
+            case ToolScenePolicy.SCENE_SCRIPT -> ToolScenePolicy.SCENE_SCRIPT;
+            default -> ToolScenePolicy.SCENE_CHAT;
+        };
+        ToolScenePolicy.Scene decided = ToolScenePolicy.decide(facts);
+        Set<String> all = ToolRegistry.allToolNames();
+        List<String> given = new ArrayList<>();
+        for (String name : all) {
+            if (!decided.hidden().contains(name)) {
+                given.add(name);
+            }
+        }
+        // why 按工具名配对（why 行以「name：」开头）；租户未开的补充说明不占行
+        Map<String, String> whyByName = new LinkedHashMap<>();
+        for (String line : decided.why()) {
+            int at = line.indexOf('：');
+            if (at > 0) {
+                whyByName.put(line.substring(0, at), line);
+            }
+        }
+        List<ToolSceneRow> rows = new ArrayList<>();
+        for (String name : all) {
+            ToolRegistry.ToolMeta meta = ToolRegistry.TOOL_META.get(name);
+            boolean isGiven = !decided.hidden().contains(name);
+            rows.add(new ToolSceneRow(name,
+                meta == null ? name : meta.displayName(),
+                meta == null ? "" : meta.category(),
+                isGiven,
+                isGiven ? "" : whyByName.getOrDefault(name, "")));
+        }
+        return R.ok(new ToolSceneVo(key, decided.title(), given, List.copyOf(decided.hidden()),
+            decided.why(), rows));
+    }
+
+    /**
+     * 会话文件夹按哪个租户算占用（测试覆写）。用动态租户，与会话文件的读 / 写 / 清理同一个口径：
+     * 超管切到某个租户后，这里看到的占用就是那个租户的（design-decisions #19）。
+     */
+    protected String tenantId() {
+        return TenantHelper.getTenantId();
     }
 
     /** 租户配置读（perm=smartdock:assistant:config；effective=两级默认合并结果，row=覆盖行原文；
