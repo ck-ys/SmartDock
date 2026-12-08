@@ -1,6 +1,9 @@
 <template>
   <!-- 多根组件：宿主 :class 无法透传到本节点（Vue 对 fragment 不做 attribute 继承），
        状态类一律走 prop 在此内部绑定；面板让位已上移宿主父层（Q8/Q9 统一廊位机制） -->
+  <!-- 2026-12-07（02D）：新增 .chat-stage 包住滚动容器——左侧回合刻度搬到这里当固定层，
+       不再随滚动容器一起被 translateY 平移（那就是红圈里"滚动时左侧刻度跳一下"的根因）。 -->
+  <div class="chat-stage">
   <div ref="flowRef" class="dcs-flow" :class="{ full }">
     <!-- 五需求批 R4b 演示模式进度条（sticky 顶）：进行中/暂停（HITL 等确认）/完成三态 + 停止钮；
          批17 Q7：速度档三键（步间等待时长）+ 完成态小结条（重播/收起，不再 3.2s 自灭） -->
@@ -122,42 +125,6 @@
     </div>
     <div class="flow-pad" />
 
-    <!-- 左侧回合刻度（2026-11-07 拍板 Q6 丙；2026-11-09 按 ZCode 真源码 ConversationTurnNavigator.tsx 重做）：
-         ① 形状=2px 高 × 12px 宽圆头短横杠（不是圆点），origin-left 伸缩；
-         ② 悬停按距离做"山峰"：scaleX 2.6/1.7/1.25/1，透明度 1/.86/.72/.58（常态 .58）；
-         ③ 不悬停时，滚动位置对应的那一条变实色（真源码 showScrollActiveColor）；
-         ④ 悬停 120ms 后右侧出 320px 预览卡（问题 2 行 + 回答 3 行）；
-         ⑤ 回合 <2 条、或左侧留白塞不下 40px 轨时整条收起。刻度随滚动平移钉在视口。 -->
-    <nav
-      v-if="railOn"
-      ref="railEl"
-      class="rail"
-      :style="{ transform: `translateY(${railTop}px)`, height: railH + 'px' }"
-      aria-label="回合导航"
-    >
-      <div class="rail-in">
-        <button
-          v-for="(t, i) in state.turns"
-          :key="t.id"
-          type="button"
-          class="rail-b"
-          :aria-current="i === railActive ? 'location' : undefined"
-          :aria-label="`跳到第 ${i + 1} 回合`"
-          @mouseenter="railEnter(i, $event)"
-          @mouseleave="railLeave()"
-          @focus="railEnter(i, $event)"
-          @blur="railLeave()"
-          @click="railGoto(t)"
-        >
-          <span class="rail-bar" :class="`t-${railTone(i)}`" :style="railBarStyle(i)" />
-        </button>
-      </div>
-      <!-- 预览卡跟着刻度一起随滚动平移，所以必须留在 .rail 内部 -->
-      <div v-if="railCardAt >= 0 && state.turns[railCardAt]" class="rail-card" :style="{ top: `${railCardTop}px` }">
-        <p class="rc-q">{{ state.turns[railCardAt].question }}</p>
-        <p class="rc-a" :class="{ ph: !railPreview(railCardAt) }">{{ railPreview(railCardAt) || '还没有回答' }}</p>
-      </div>
-    </nav>
 
     <!-- 回到底部钮（原型 tobot：距底>48px 且内容超一屏才出；点击回底自动恢复 followTail）。
          与活卡矩形实测重叠时不出——圆钮会压在卡内自由输入行上（真机实拍） -->
@@ -171,6 +138,39 @@
     >
       <IconSpan name="arrow-down" />
     </button>
+  </div>
+      <!-- 左侧回合刻度（2026-11-07 拍板 Q6 丙；2026-11-09 按 ZCode 真源码 ConversationTurnNavigator.tsx 重做；
+           2026-12-07 02D 搬到滚动容器外当固定层）：形状=2px 高 × 12px 宽圆头短横杠；悬停按距离做"山峰"；
+           不悬停时滚动位置对应那条变实色；悬停 120ms 出 320px 预览卡；回合 <2 条或留白不够时整条收起。 -->
+      <nav
+        v-if="railOn"
+        ref="railEl"
+        class="rail"
+        aria-label="回合导航"
+      >
+        <div class="rail-in">
+          <button
+            v-for="(t, i) in state.turns"
+            :key="t.id"
+            type="button"
+            class="rail-b"
+            :aria-current="i === railActive ? 'location' : undefined"
+            :aria-label="`跳到第 ${i + 1} 回合`"
+            @mouseenter="railEnter(i, $event)"
+            @mouseleave="railLeave()"
+            @focus="railEnter(i, $event)"
+            @blur="railLeave()"
+            @click="railGoto(t)"
+          >
+            <span class="rail-bar" :class="`t-${railTone(i)}`" :style="railBarStyle(i)" />
+          </button>
+        </div>
+        <!-- 预览卡在 .rail 内部按视口坐标定位（top 由脚本按刻度按钮的 rect 算），不随滚动平移 -->
+        <div v-if="railCardAt >= 0 && state.turns[railCardAt]" class="rail-card" :style="{ top: `${railCardTop}px` }">
+          <p class="rc-q">{{ state.turns[railCardAt].question }}</p>
+          <p class="rc-a" :class="{ ph: !railPreview(railCardAt) }">{{ railPreview(railCardAt) || '还没有回答' }}</p>
+        </div>
+      </nav>
   </div>
 
   <!-- 选区悬浮操作条（原型 selbar：深色胶囊；选中回答文字→＋加入对话/🔍 追问。
@@ -355,14 +355,16 @@ function onFlowScroll() {
   scheduleSelRepos();
 }
 
-/* ---- 左侧回合刻度（rail）——2026-11-09 按 ZCode 真源码重做 ----
+/* ---- 左侧回合刻度（rail）——2026-11-09 按 ZCode 真源码重做；2026-12-07 搬到滚动容器外 ----
  * 形状/动画/交互全部对齐 `ZCode/packages/ui/src/v4/ConversationTurnNavigator.tsx`
  * 与 `conversationTurnNavigatorHelpers.ts:488-507`：
  *   常态 opacity .58；悬停距离 0/1/2 分别 1/.86/.72，比例见 railBarStyle；
  *   不悬停时"当前滚动位置那一条"给实色 + .9；预览卡延迟 120ms 打开。
- * 本仓差异：ZCode 的轨是视口固定层，我们的在滚动容器内——靠 translateY(scrollTop)
- * 反向平移钉在视口；轨的横向位置落在消息列左侧留白里（railGutter 实测，塞不下就收起）。 */
-const railTop = ref(0);
+ * **2026-12-07（红圈：滚动时左侧刻度跳一下）**：ZCode 的轨是**滚动容器外**的固定层
+ * （`absolute inset-y-0 left-3 pointer-events-none`），旧实现把它放在滚动容器里、每帧
+ * `translateY(scrollTop)` 反向平移来"假装固定"——滚动与绘制不同帧就会看到刻度跳。
+ * 现在照 ZCode：`.rail` 挂在 `.chat-stage`（滚动容器外），纵向 `top:50%` 居中、完全不 translate；
+ * 预览卡改用按钮的视口 rect 与轨自身 rect 求相对位置（原来靠父层平移才能对齐）。 */
 const railH = ref(0);
 /** 消息列左缘的可用留白（px）——刻度 22px 轨要完整放进去，否则会压到正文 */
 const railGutter = ref(0);
@@ -393,7 +395,7 @@ function measureRail() {
   if (!el) {
     return;
   }
-  railTop.value = el.scrollTop;
+  // 轨现在挂在滚动容器外（.chat-stage）且不 translate，这里只需轨道自身可用高度
   railH.value = Math.max(0, el.clientHeight - 28);
   railW.value = el.clientWidth;
   // 留白实测：取第一条消息列元素左缘到容器左缘的距离（列是居中定宽的，逐条都一样）
@@ -1330,18 +1332,29 @@ defineExpose({ jumpToStep, jumpToConfirm });
   }
 }
 
-/* 左侧回合刻度（2026-11-09 按 ZCode 真源码重做）——
+/* 左侧回合刻度（2026-11-09 按 ZCode 真源码重做；2026-12-07 02D 搬到滚动容器外）——
    短横杠 2×12px、origin-left、按悬停距离做山峰；轨落在消息列左侧留白里，
-   留白不足 44px 时由脚本整条收起（railOn），CSS 不再用视口断点猜。 */
+   留白不足 24px 时由脚本整条收起（railOn），CSS 不再用视口断点猜。
+   **不 translate**：ZCode 的轨就是滚动容器外的固定层（absolute inset-y-0 left-3 pointer-events-none），
+   旧实现靠每帧 translateY(scrollTop) 假装固定，滚动时会看到刻度跳一下。 */
+.chat-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
 .rail {
   position: absolute;
+  /* 纵向钉满 stage，内层 .rail-in 自己垂直居中；不再有 top/transform 绑定 */
   top: 0;
+  bottom: 0;
   left: 0;
   /* 只占消息列左侧留白（实测 24px），刻度右对齐贴列、向左生长——留白不够时脚本收起 */
   width: 22px;
-  z-index: 4;
-  /* 平移量由脚本按 scrollTop 绑定（syncRail），这里只管形 */
-  will-change: transform;
+  z-index: 5;
+  /* 刻度只是导航，不接滚动事件（ZCode pointer-events-none 的等价做法） */
+  pointer-events: none;
 }
 /* 轨内滚动：回合多到装不下时自己滚（ZCode 同款，滚动条藏掉） */
 .rail-in {
@@ -1378,6 +1391,8 @@ defineExpose({ jumpToStep, jumpToConfirm });
   border: 0;
   cursor: pointer;
   border-radius: 2px;
+  /* 轨本身 pointer-events:none（下方），按钮要收回来才能点 */
+  pointer-events: auto;
   &:focus-visible {
     outline: 2px solid var(--el-color-primary-light-5);
     outline-offset: 1px;

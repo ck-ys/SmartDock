@@ -88,6 +88,78 @@
     </div>
 
     <!-- 批W2 富卡正文（act_audit）：任务 + 批次/版本三定位内联 + 结论 + 退回原因（必填） -->
+    <!-- 写文件拍板板 Q5-1：文件写入卡（新建 / 修改 + 文件行 + 前 6 行预览 + 查看全部内容 + 留底说明） -->
+    <div v-else-if="toolKind === 'file'" class="cb rich fc">
+      <div class="fc-head">
+        <span class="fc-tag" :class="fileTagClass">{{ fileTag }}</span>
+        <b class="fc-name" :title="filePath">{{ filePath }}</b>
+        <span v-if="!isEditFile" class="fc-meta">{{ fileLines }} 行</span>
+        <span class="fc-pos">位置：本会话文件夹</span>
+      </div>
+      <div class="fc-prev">
+        <div class="fc-prev-head">
+          <span>{{ previewTitle }}</span>
+          <button class="fc-link" type="button" @click="openFullContent">查看全部内容</button>
+        </div>
+        <pre class="fc-pre">{{ previewText }}</pre>
+      </div>
+      <label class="fc-note"><input type="checkbox" disabled /> 写入前自动留底：如果是覆盖已有文件，可一键恢复上一版</label>
+    </div>
+
+    <!-- 写文件总板 v1.2 Q6-1：文档工具箱卡（原件只读 + 会另存成哪个文件 + 新文件前几行 + 形状） -->
+    <div v-else-if="toolKind === 'doc'" class="cb rich fc">
+      <div class="fc-head">
+        <span class="fc-tag ro">原件只读</span>
+        <b class="fc-name" :title="docSourcePath">{{ docSourcePath || '会话文件夹里的文档' }}</b>
+        <span class="fc-pos">位置：本会话文件夹</span>
+      </div>
+      <div class="fc-sum">{{ docSummary }}</div>
+      <div v-if="!docReadOnly && docOutPath" class="fc-out">会另存成新文件：<b>{{ docOutPath }}</b></div>
+      <div v-if="docShapeText" class="fc-meta">{{ docShapeText }}</div>
+      <div v-if="docPreviewLines.length > 0" class="fc-prev">
+        <div class="fc-prev-head">
+          <span>{{ docReadOnly ? '要读的内容（前几行）' : '新文件前几行' }}</span>
+        </div>
+        <pre class="fc-pre">{{ docPreviewLines.join('\n') }}</pre>
+      </div>
+      <div v-else-if="docPreviewFailed" class="fc-warn">预览没取到——确认后仍会按上面的动作执行</div>
+      <div class="fc-ro">{{ docReadOnly ? '只读：不会改任何文件' : '原件不动：结果另存为新文件，原件可以随时重传' }}</div>
+    </div>
+
+    <!-- 文档转换（设计页第一期，2026-12-06）：原文件只读、结果另存；后台转换不显示百分比 -->
+    <div v-else-if="toolKind === 'convert'" class="cb rich fc">
+      <div class="fc-head">
+        <span class="fc-tag warn">转成 PDF</span>
+        <b class="fc-name">{{ convertPath }}</b>
+        <span class="fc-pos">目标：PDF</span>
+      </div>
+      <div class="fc-sum">原文件只读；结果另存为「原名-转PDF.pdf」，完成后出现在右侧「本会话文件」。</div>
+      <div class="fc-note2">
+        转换在隔离容器里做：不联网、非 root；后台排队，只报已用秒数，不显示百分比。
+      </div>
+    </div>
+
+    <!-- 写文件总板 v1.2 Q14-1：跑脚本卡（脚本原文 + 工作目录 + 读写范围 + 隔离说明） -->
+    <div v-else-if="toolKind === 'exec'" class="cb rich fc">
+      <div class="fc-head">
+        <span class="fc-tag warn">运行脚本</span>
+        <b class="fc-name">隔离容器里跑一段脚本</b>
+        <span class="fc-pos">工作目录：/work（本会话文件夹的副本）</span>
+      </div>
+      <div class="fc-prev">
+        <div class="fc-prev-head">
+          <span>脚本原文</span>
+          <span class="cell-note">已过白名单和危险名单</span>
+        </div>
+        <pre class="fc-pre fc-cmd">{{ execCommand }}</pre>
+      </div>
+      <div class="fc-sum">会读 / 写：本会话文件夹{{ execFileHint }}；新产生或改过的文件交回这里，写到别的目录的随容器消失</div>
+      <div class="fc-note2">
+        隔离：不联网 · 非 root · 只挂本会话 · 最多 {{ execTimeout }} 秒 · 内存 512 MB。
+        上传的原件不会被写回（脚本改的是副本）。
+      </div>
+    </div>
+
     <div v-else class="cb rich">
       <div class="kvl">
         <span class="k">任务</span>
@@ -138,7 +210,10 @@
     <!-- pending：确认/取消（取消不算过错，留审计记录）。
       SPEC §3.1'：act_ 前缀动作类永不渲染「本会话内不再确认」——写操作无免确认通道 -->
     <div v-if="ask.cardState === 'pending'" class="cf">
-      <label v-if="!isActTool" class="cbx"><input v-model="remember" type="checkbox" /> 本会话内同类操作不再逐次确认</label>
+      <label v-if="!isActTool && toolKind !== 'file' && toolKind !== 'doc' && toolKind !== 'exec'" class="cbx"><input v-model="remember" type="checkbox" /> 本会话内同类操作不再逐次确认</label>
+      <!-- 写文件永远弹卡（Q7-1）：免确认通道对文件工具整条关掉，勾选灰掉；文档工具箱同理（Q6-1 每次都问）；
+           跑脚本同理（Q14-1：确认不能推翻前两层，也没有免确认通道） -->
+      <label v-else-if="toolKind === 'file' || toolKind === 'doc' || toolKind === 'convert' || toolKind === 'exec'" class="cbx"><input type="checkbox" disabled /> 本会话内同类操作不再逐次确认</label>
       <div v-if="rich && allRemoved" class="cwarn">已移除全部人员——请至少保留一人，或改用取消</div>
       <div v-if="rejectReasonMissing" class="cwarn">退回需填写原因（将转达责任人）</div>
       <div class="cf-btns">
@@ -157,6 +232,11 @@
       <template v-else-if="ask.stopped">已停止 · 执行结果未知（可重新发起）</template>
       <template v-else><IconSpan name="check" /> 已执行完成（结果见下方回答）</template>
     </div>
+
+    <!-- 兜底（壳层抽屉里没有右侧文件栏）：「查看全部内容」用本地弹层显示全文，不改壳层 -->
+    <el-dialog v-model="fullOpen" title="完整内容" width="720px" append-to-body>
+      <pre class="fc-full">{{ fullText }}</pre>
+    </el-dialog>
   </div>
 </template>
 
@@ -173,6 +253,9 @@
  * aria-label 逐人命名、Esc 链前置 pending 卡分支（AssistantDrawer）。
  */
 import type { HitlAsk, HitlEdits } from './useAssistant';
+import { FILE_PANEL_HOST, filePanel } from './filePanel';
+import { countLines, docShapeLine, editDiffLines, previewHead } from './fileCard';
+import { previewWorkspaceDoc, type WorkspaceDocPlanVo } from '@/api/smartdock/assistant/workspaceFile';
 /** 批5 催办名单端点退役后 targets 恒空——富字段展示机道按退役前口径保留（全可选） */
 type TopicUrgeTargetVO = {
   userId: number;
@@ -187,7 +270,8 @@ type TopicUrgeTargetVO = {
 };
 import IconSpan from './IconSpan.vue';
 
-const props = defineProps<{ ask: HitlAsk }>();
+/** threadId：文档工具箱卡「先看一遍」要用它（右栏状态机里的会话号在壳层抽屉里可能是空的，所以由宿主显式传） */
+const props = defineProps<{ ask: HitlAsk; threadId?: string }>();
 const emit = defineEmits<{ resolve: [approved: boolean, remember?: boolean, edits?: HitlEdits] }>();
 
 const whyOpen = ref(false);
@@ -195,11 +279,17 @@ const remember = ref(false);
 const rootEl = ref<HTMLElement | null>(null);
 
 // ===== 批W2 动作词法表（SPEC §2.1）：标题/按钮动词跟动词走，色阶=通过蓝/转发催办橙/退回红 =====
-type ToolKind = 'remind' | 'forward' | 'audit-pass' | 'audit-reject' | 'generic';
+type ToolKind = 'remind' | 'forward' | 'audit-pass' | 'audit-reject' | 'file' | 'doc' | 'convert' | 'exec' | 'generic';
 const toolKind = computed<ToolKind>(() => {
   const tn = props.ask.toolName ?? '';
   if (tn === 'act_remind') return 'remind';
   if (tn === 'act_forward') return 'forward';
+  if (tn === 'write_file' || tn === 'edit_file') return 'file';
+  // 写文件总板 v1.2 Q6-1：文档工具箱专用卡（原件只读；先看新文件长什么样）
+  if (tn === 'doc_toolbox') return 'doc';
+  // 写文件总板 v1.2 Q14-1 / STEP 6：跑脚本专用卡（脚本原文 + 工作目录 + 隔离说明）
+  if (tn === 'convert_document') return 'convert';
+  if (tn === 'execute') return 'exec';
   if (tn === 'act_audit') {
     // 三审 P0（glm53/dspro/dsflash 交叉确认）：dcsToolInput 镜像把所有值字符串化
     // （19 位 Long 精度保护的副作用），pass 到这里必为 "false" 字符串——严格 === false
@@ -217,15 +307,32 @@ const KIND_CFG: Record<ToolKind, { title: string; verb: string; tone: '' | 'warn
   forward: { title: '确认要执行这次转发吗', verb: '确认转发', tone: 'warn' },
   'audit-pass': { title: '确认要通过这条提交吗', verb: '确认通过', tone: '' },
   'audit-reject': { title: '确认要退回这条提交吗', verb: '确认退回', tone: 'danger' },
+  file: { title: '确认写入文件？', verb: '确认写入', tone: '' },
+  // 写文件总板 v1.2 Q6-1：卡面写明走的是内置文档工具箱；原件不动，结果另存
+  doc: { title: '确认要用文档工具箱处理这份文档吗', verb: '确认处理', tone: '' },
+  // 写文件总板 v1.2 Q14-1：跑脚本卡——脚本原文给你看，确认后在隔离容器里跑
+  // 文档转换（设计页第一期）：原件只读、结果另存；后台不编百分比
+  convert: { title: '确认要把这份 PPT 转成 PDF 吗', verb: '确认转换', tone: 'warn' },
+  exec: { title: '确认要在隔离容器里跑这段脚本吗', verb: '确认运行', tone: 'warn' },
   generic: { title: '确认要执行这个操作吗', verb: '确认执行', tone: '' }
 };
 /* 业务批7 Q14：web_search 等工具的标题/动词人话化——常量前置声明（AGENTS.md 记录的 TDZ 坑） */
 const GENERIC_TOOL_TXT: Record<string, { title: string; verb: string }> = {
-  web_search: { title: '确认要联网搜索吗', verb: '确认搜索' }
+  web_search: { title: '确认要联网搜索吗', verb: '确认搜索' },
+  // 写文件拍板板 Q4-1：列目录也每次都问，但它是只读的——标题说清楚「只是列一下」
+  list_files: { title: '确认要列出本会话的文件吗', verb: '确认列目录' },
+  // 写文件总板 v1.2 Q6-1：入参缺失时的兜底（正常走专用文档卡）
+  doc_toolbox: { title: '确认要用文档工具箱处理这份文档吗', verb: '确认处理' }
 };
 /** 业务批7 Q14：通用卡正文人话化——框架英文默认句按工具名映射中文；无映射回落原文（不瞎编） */
 const TOOL_BODY_ZH: Record<string, string> = {
-  web_search: '模型想联网搜索公开网络信息来回答你的问题，确认后才会执行搜索。'
+  web_search: '模型想联网搜索公开网络信息来回答你的问题，确认后才会执行搜索。',
+  // 写文件拍板板 Q4-1：列目录是只读的，别让用户以为要改东西
+  list_files: '只读：列出本会话文件夹里已有的文件（路径 / 行数 / 第几版 / 更新时间），不会改任何东西。',
+  // 写文件总板 v1.2 Q6-1：文档工具箱每次都问；原件只读、结果另存
+  doc_toolbox: '用内置文档工具箱看看或处理本会话里的 Excel / Word / PPT；原件不动，结果另存为新文件。',
+  // 文档转换：原件只读、结果另存；容器隔离
+  convert_document: '把本会话里的 PPT 转成 PDF；原文件只读，结果另存为新文件。'
 };
 /* 未登记的新写工具也要能读懂——act_ 前缀一律中文兜底，不再透出框架英文默认句 */
 const kindCfg = computed(() => {
@@ -268,6 +375,161 @@ watch(
 /** 富卡判定：动作类工具且 toolInput 可用（镜像缺失且原始入参含不安全数字时
  *  useAssistant 已置空 toolInput——editedArgs 回声须逐字精确，降级通用卡） */
 const rich = computed(() => toolKind.value !== 'generic' && !!props.ask.toolInput);
+
+// ===== 写文件拍板板 Q5-1（2026-12-04）：文件卡型的展示数据 =====
+/** 相对路径（模型入参原样，只做显示） */
+const filePath = computed(() => String(props.ask.toolInput?.path ?? '').trim());
+const isEditFile = computed(() => props.ask.toolName === 'edit_file');
+/** 这个文件在本会话清单里有没有（清单没加载成功时这个值不作数，见 fileTag） */
+const fileExists = computed(() => filePanel.state.files.some((f) => f.path === filePath.value));
+/** 标签：改文件（edit_file）改的就是已有文件 →「修改」；write_file 是新建还是修改要看「本会话文件清单」——
+ *  清单加载成功：有这个文件 = 修改、没有 = 新建；清单没加载出来（失败 / 还没回来）= 不知道，说「写入」，不猜
+ *  （多审二轮第 2 席 S2-3：原来一律说「新建」，已有文件的覆盖写会被标错） */
+const fileTag = computed(() => {
+  if (isEditFile.value) {
+    return '修改';
+  }
+  if (!filePanel.state.listLoaded) {
+    return '写入';
+  }
+  return fileExists.value ? '修改' : '新建';
+});
+const fileTagClass = computed(() => (fileTag.value === '新建' ? 'new' : fileTag.value === '修改' ? 'mod' : 'write'));
+/** write_file 的完整内容（预览与「查看全部内容」都用它，不二次请求） */
+const writeContent = computed(() => String(props.ask.toolInput?.content ?? ''));
+const fileLines = computed(() => (isEditFile.value ? 0 : countLines(writeContent.value)));
+const previewTitle = computed(() =>
+  isEditFile.value ? '预览 · 改哪里' : previewHead(fileLines.value, 6)
+);
+const previewText = computed(() => {
+  if (isEditFile.value) {
+    return editDiffLines(String(props.ask.toolInput?.old_text ?? ''), String(props.ask.toolInput?.new_text ?? '')).join('\n');
+  }
+  return writeContent.value.split('\n').slice(0, 6).join('\n');
+});
+
+/** 「查看全部内容」：把将要写入的全文交给右侧文件栏（写入之前的样子，点了确认才落盘）；
+ *  改文件交给它的是完整差异行（− 原来的 / + 改成的）——不带文件全文，右栏原样显示差异。
+ *  当前这棵组件树里没有文件栏宿主（壳层抽屉——哪怕它开在会话页上面）时改开本地弹层显示全文（板 Q11 兜底） */
+/** 这棵组件树里有没有文件栏宿主：工作台 provide(true) / 壳层抽屉 provide(false)；没人 provide 时看全局标记 */
+const fpHost = inject(FILE_PANEL_HOST, undefined);
+
+
+
+function openFullContent() {
+  if (!(fpHost ?? filePanel.state.hosted)) {
+    fullOpen.value = true;
+    return;
+  }
+  filePanel.openPending({
+    path: filePath.value,
+    action: isEditFile.value ? 'edit' : 'write',
+    content: isEditFile.value ? previewText.value : writeContent.value,
+    interruptId: props.ask.interruptId
+  });
+}
+
+const fullOpen = ref(false);
+/** 弹层里的全文：改文件给完整 diff，新建给整份内容（都不截断） */
+const fullText = computed(() =>
+  isEditFile.value
+    ? editDiffLines(String(props.ask.toolInput?.old_text ?? ''), String(props.ask.toolInput?.new_text ?? '')).join('\n')
+    : writeContent.value
+);
+
+// ===== 写文件总板 v1.2 Q6-1（2026-12-06）：文档工具箱卡 =====
+/** 动作的人话（模型入参决定的），预览接口没回来也能说清要做什么 */
+const DOC_ACTION_ZH: Record<string, string> = {
+  inspect: '看一眼结构',
+  read_text: '读里面的文字',
+  set_column: '改一列',
+  replace_text: '替换文字',
+  save_as: '原样另存一份',
+  markdown_to_word: '把 Markdown 存成 Word'
+};
+const READ_ONLY_DOC_ACTIONS = ['inspect', 'read_text'];
+const docAction = computed(() => String(props.ask.toolInput?.action ?? '').trim());
+const docReadOnly = computed(() => READ_ONLY_DOC_ACTIONS.includes(docAction.value));
+const docSourcePath = computed(() => String(props.ask.toolInput?.path ?? '').trim());
+function docOpText(): string {
+  const ti = props.ask.toolInput ?? {};
+  const a = docAction.value;
+  if (a === 'set_column') {
+    const col = String(ti.column ?? '').trim() || '要改的那一列';
+    const op = String(ti.column_op ?? '').trim();
+    if (op === 'divide' || op === 'multiply') {
+      const f = ti.factor == null ? '' : String(ti.factor);
+      return `把「${col}」一列${op === 'divide' ? '除以' : '乘以'} ${f}`.trim();
+    }
+    if (op === 'rename_header') {
+      return `把「${col}」的表头改成「${String(ti.new_header ?? '').trim()}」`;
+    }
+    if (op === 'replace_map') {
+      return `按对照表换「${col}」一列的内容`;
+    }
+    return `改「${col}」一列`;
+  }
+  if (a === 'replace_text') {
+    return `把「${String(ti.old_text ?? '')}」换成「${String(ti.new_text ?? '')}」`;
+  }
+  return DOC_ACTION_ZH[a] ?? '处理这份文档';
+}
+/** 「先看一遍」的结果（后端用同一个 doc_toolbox 只算不落盘）；取不到就退回入参说法 */
+const docPlan = ref<WorkspaceDocPlanVo | null>(null);
+const docPreviewFailed = ref(false);
+// 写文件总板 v1.2 Q14-1 / STEP 6：跑脚本卡——脚本原文、限时、本会话有几个文件
+const execCommand = computed(() => String(props.ask.toolInput?.command ?? ''));
+const convertPath = computed(() => String(props.ask.toolInput?.path ?? ''));
+const execTimeout = computed(() => {
+  const t = Number(props.ask.toolInput?.timeout);
+  return Number.isFinite(t) && t >= 5 && t <= 600 ? t : 60;
+});
+const execFileHint = computed(() => {
+  if (!filePanel.state.listLoaded || filePanel.state.threadId !== (props.threadId || filePanel.state.threadId)) {
+    return '';
+  }
+  return `（当前 ${filePanel.state.files.length} 个文件）`;
+});
+const docPreviewThread = computed(() => props.threadId || filePanel.state.threadId || '');
+async function loadDocPreview() {
+  docPlan.value = null;
+  docPreviewFailed.value = false;
+  if (toolKind.value !== 'doc' || props.ask.cardState !== 'pending') {
+    return;
+  }
+  const tid = docPreviewThread.value;
+  if (!tid) {
+    return; // 壳层抽屉里可能还没有会话号：不拿空号乱查，按入参说清
+  }
+  try {
+    const plan = await previewWorkspaceDoc(tid, { ...(props.ask.toolInput ?? {}) });
+    if (!plan || plan.ok === false) {
+      docPreviewFailed.value = true;
+      return;
+    }
+    docPlan.value = plan;
+  } catch {
+    // 预览失败不挡确认（板上：确认卡照样能点；话术里明说没取到）
+    docPreviewFailed.value = true;
+  }
+}
+watch(
+  () => [props.ask.interruptId, props.ask.cardState, props.threadId, filePanel.state.threadId] as const,
+  () => {
+    void loadDocPreview();
+  },
+  { immediate: true }
+);
+const docSummary = computed(() => {
+  const s = docPlan.value?.summary;
+  if (s) {
+    return s;
+  }
+  return docReadOnly.value ? `${docOpText()}（不会改任何文件）` : `${docOpText()}，结果另存为新文件`;
+});
+const docOutPath = computed(() => docPlan.value?.path ?? '');
+const docPreviewLines = computed(() => (docPlan.value?.preview ?? []).slice(0, 6));
+const docShapeText = computed(() => docShapeLine(docPlan.value?.doc));
 
 // ===== 批W2 forward/audit 卡正文数据（toolInput 出参均为字符串/小整数，无 BigNumber 险） =====
 const remarkInput = ref('');
@@ -496,6 +758,11 @@ watch(
 );
 
 function onConfirm() {
+  // 写文件永远弹卡（Q7-1）：文件卡不放行「本会话不再确认」，确认也不回传 remember
+  if (toolKind.value === 'file') {
+    emit('resolve', true, false, undefined);
+    return;
+  }
   // 只在用户真删过人时才回传保留名单（否则省略 target_user_ids=服务端全量单次催办，
   // 避免「没删人却把 1 次全量劣化成 N 次逐人调用」——E2E 实证 221 人场景）。
   // P1-1：模型圈了子集时卡面已过滤为该子集，此处的 keptTargets 即子集扣删——不删人
@@ -518,9 +785,188 @@ function onConfirm() {
     : undefined;
   emit('resolve', true, remember.value, edits);
 }
+/** 写文件总板 v1.2 Q6-1：「右边同步能看到新文件的样子」——预览一回来，就把待生成的新文件交给右栏。
+ *  只读动作（看结构 / 读文字）没有新文件，不开右栏；这棵树里没有文件栏宿主（壳层抽屉）时不开
+ *  （抽屉里右栏在别的组件树里，拿不到这张卡的数据）；卡收尾时右栏按 interruptId 自动收起。 */
+watch(
+  [() => docPlan.value, () => props.ask.interruptId],
+  () => {
+    const plan = docPlan.value;
+    if (!plan || docReadOnly.value || !(fpHost ?? filePanel.state.hosted)) {
+      return;
+    }
+    filePanel.openPending({
+      kind: 'doc',
+      path: plan.path || docSourcePath.value,
+      action: 'write',
+      content: '',
+      docSummary: plan.summary || docSummary.value,
+      docPreview: plan.preview ?? [],
+      docNote: '原件只读：结果另存为新文件',
+      docSource: docSourcePath.value,
+      interruptId: props.ask.interruptId
+    });
+  },
+  { immediate: true }
+);
+
 </script>
 
 <style lang="scss" scoped>
+/* 写文件拍板板 Q5-1：文件写入卡的卡身（原型 q5-1 的 .frow / .prev / .safe）。
+   2026-12-06 补：这几种类名原先一行样式都没有——文件行挤成光的一行，「查看全部内容」是浏览器默认按钮 */
+.fc {
+  margin-bottom: 0;
+  line-height: 21px;
+}
+.fc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fc-tag {
+  flex: none;
+  padding: 0 7px;
+  font-size: var(--dcs-font-xs);
+  line-height: 18px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--dcs-color-info-light-9);
+  color: var(--dcs-text-secondary);
+
+  &.new {
+    border-color: var(--el-color-success-light-5);
+    background: var(--dcs-color-success-light-9);
+    color: var(--dcs-color-success);
+  }
+  &.mod {
+    border-color: var(--el-color-primary-light-5);
+    background: var(--el-color-primary-light-9);
+    color: var(--dcs-color-primary);
+  }
+  /* 写文件总板 v1.2 Q6-1：原件只读的角标（不用「新建 / 修改」两色，灰底黑字把「只读」说清） */
+  &.ro {
+    border-color: var(--dcs-border-color-light);
+    background: var(--el-fill-color-light);
+    color: var(--dcs-text-primary);
+  }
+  /* 写文件总板 v1.2 Q14-1：跑脚本角标（黄底，提醒这不是改文件那么简单） */
+  &.warn {
+    border-color: var(--el-color-warning-light-5);
+    background: var(--dcs-color-warning-light-9);
+    color: var(--dcs-color-warning);
+  }
+}
+/* 写文件总板 v1.2 Q6-1：文档卡的动作一句、会另存成谁、预览没取到的中性提示、原件说明 */
+.fc-sum {
+  margin-top: 8px;
+  font-size: var(--dcs-font-sm);
+  color: var(--dcs-text-primary);
+}
+.fc-out {
+  margin-top: 4px;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-secondary);
+
+  b {
+    color: var(--dcs-text-primary);
+  }
+}
+.fc-warn {
+  margin-top: 8px;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-color-warning);
+}
+.fc-ro {
+  margin-top: 8px;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-secondary);
+}
+/* 写文件总板 v1.2 Q14-1：跑脚本卡——命令原文要能完整看到（长命令换行，不横向撑破） */
+.fc-cmd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow: auto;
+}
+.fc-note2 {
+  margin-top: 8px;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.6;
+  color: var(--dcs-text-secondary);
+}
+.fc-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--dcs-font-lg);
+  color: var(--dcs-text-primary);
+}
+.fc-meta,
+.fc-pos {
+  flex: none;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-secondary);
+}
+.fc-pos {
+  margin-left: auto;
+}
+.fc-prev {
+  margin-top: 8px;
+  border: 1px solid var(--dcs-border-color-lighter);
+  border-radius: var(--dcs-radius-md);
+  background: var(--el-bg-color);
+  overflow: hidden;
+}
+.fc-prev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-secondary);
+  background: var(--el-fill-color-lighter);
+  border-bottom: 1px solid var(--dcs-border-color-lighter);
+}
+.fc-link {
+  flex: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-color-primary);
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+.fc-pre {
+  margin: 0;
+  padding: 8px 10px;
+  font-family: ui-monospace, Consolas, 'Courier New', monospace;
+  font-size: var(--dcs-font-xs);
+  line-height: 19px;
+  color: var(--dcs-text-regular);
+  white-space: pre;
+  overflow-x: auto;
+}
+.fc-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-secondary);
+
+  input {
+    margin: 0;
+  }
+}
 .dcs-confirm {
   border: 1px solid var(--app-warm-border);
   background: var(--app-warm-bg);
@@ -814,5 +1260,18 @@ function onConfirm() {
   .spin {
     animation: none;
   }
+}
+
+/* 兜底弹层里的全文（壳层抽屉没有右侧文件栏时用） */
+.fc-full {
+  margin: 0;
+  max-height: 60vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dcs-text-primary);
 }
 </style>

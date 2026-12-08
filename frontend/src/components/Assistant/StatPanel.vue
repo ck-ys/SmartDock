@@ -244,6 +244,8 @@ const props = defineProps<{
   /** Q2（20261011 拍板A）：todo 行跳转目标=全会话最近一次 todo_write 步骤 id（清单是会话级，
    *  步骤可能在更早回合——由宿主从 state.turns 跨回合解算后传入；无目标=行不可点） */
   todoJumpId?: string | null;
+  /** 写文件拍板板 Q11（2026-12-04）：右侧文件栏打开时收成 168px 胶囊，别和文件栏抢右边 */
+  forceMini?: boolean;
 }>();
 const emit = defineEmits<{
   /** 步骤行点击：宿主转 MsgFlow.jumpToStep 定位对应工具行 */
@@ -722,6 +724,15 @@ const todoView = computed(() => {
 const stateWord = computed(() => (props.turn ? turnStateWord(props.turn.phase) : ''));
 const dotCls = computed(() => (live.value ? 'run' : props.turn?.phase === 'error' ? 'err' : props.turn?.phase === 'waiting' ? 'wait' : 'ok'));
 /** 面板三态类（批J-2 原型 L405-409）：running/waiting/finish 驱动边框与文案色 */
+watch(
+  () => props.forceMini,
+  (v) => {
+    if (v) {
+      mini.value = true;
+    }
+  }
+);
+
 const panelCls = computed(() => ({
   mini: mini.value,
   /** Q19：叠在正文列上（走廊放不下）——胶囊补毛玻璃背板，展开卡补强投影 */

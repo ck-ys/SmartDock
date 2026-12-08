@@ -508,6 +508,13 @@
           <button class="arow" type="button" @click="pickFile">
             <IconSpan name="paperclip" /><b>附件</b><span>上传表格、文档给小助分析</span><span class="tagline on">可提问</span>
           </button>
+          <!-- 写文件总板 v1.2 Q13-1：传进「这个会话的文件夹」（助手可读、可另存；上传的原件只读） -->
+          <button class="arow" type="button" @click="pickWorkspaceFile">
+            <IconSpan name="paperclip" /><b>传到会话文件夹</b><span>助手能读、能另存新版本；原件只读</span><span class="tagline on">副本</span>
+          </button>
+          <button class="arow" type="button" @click="pickWorkspaceFolder">
+            <IconSpan name="layers" /><b>选文件夹</b><span>只上传副本；每个会话最多 50 MB</span><span class="tagline">副本</span>
+          </button>
           <button class="arow" @click="startAt"><IconSpan name="target" /><b>引用任务</b><span>输入 @ 选择要聊的任务</span></button>
           <!-- 五需求批 R1：技能组（会话级选择，再点取消）。正文永不下发前端——后端选中当轮注入；
                发布人级技能按角色裁（与后端 SkillAssets.minRole 同口径） -->
@@ -545,6 +552,9 @@
     <p class="hint">内容由 AI 生成，请注意核对</p>
     <!-- 隐藏文件选择（ATTACH：白名单+10MB 前置校验在 uploadOne） -->
     <input ref="fileInputRef" type="file" hidden multiple accept=".docx,.xlsx,.pptx,.pdf,.txt" @change="onFileChange" />
+    <!-- 写文件总板 v1.2 Q13-1：会话文件夹上传（类型 / 10 MB / 50 MB 预检在 planFolderUpload，后端再核一遍） -->
+    <input ref="wsFileInputRef" type="file" hidden multiple :accept="wsAccept" @change="onWsFilesChange" />
+    <input ref="wsDirInputRef" type="file" hidden webkitdirectory multiple :accept="wsAccept" @change="onWsFilesChange" />
   </div>
 </template>
 
@@ -582,6 +592,15 @@ import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
 import { getAgentPrefs } from './prefsStore';
 import { globalHeaders } from '@/utils/request';
 import { listAssistantAttachments, registerAssistantAttachment, removeAssistantAttachment, type AssistantAttachmentItem } from '@/api/smartdock/assistant';
+import { uploadWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
+import { filePanel } from './filePanel';
+import {
+  SERVED_EXT,
+  SESSION_MAX_BYTES,
+  flattenName,
+  folderUploadSummary,
+  planFolderUpload
+} from './sessionFolderUpload';
 
 const props = defineProps<{
   state: AssistantState;
@@ -600,7 +619,7 @@ const emit = defineEmits<{
   'queue-go': [i: number];
   'queue-drop': [i: number];
   'queue-resume': [];
-  'auto-level': [level: 'always' | 'once' | 'auto'];
+  'auto-level': [level: 'always' | 'once' | 'auto' | 'fileauto'];
   /** T-2：思考过程总显示开关（弹层内「过程显示」行） */
   'think-show': [v: boolean];
   'open-help': [];
@@ -785,6 +804,81 @@ async function uploadOne(file: File) {
     pushToast(err?.msg || '附件上传失败，请稍后重试', 'err');
   } finally {
     uploading.value = false;
+  }
+}
+
+/** 写文件总板 v1.2 Q13-1：传到会话文件夹（只传副本；选文件夹时拍平成文件名，不建子目录） */
+const wsAccept = SERVED_EXT.map((e) => `.${e}`).join(',');
+const wsFileInputRef = ref<HTMLInputElement | null>(null);
+const wsDirInputRef = ref<HTMLInputElement | null>(null);
+
+function pickWorkspaceFile() {
+  wsFileInputRef.value?.click();
+}
+
+function pickWorkspaceFolder() {
+  wsDirInputRef.value?.click();
+}
+
+function onWsFilesChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  if (files.length === 0) {
+    return;
+  }
+  void uploadWorkspaceBatch(files);
+}
+
+/** 配额先摆出来：这个会话已放了多少（清单没加载成功时先拉一次；拉不到就按 0 算，后端仍会兜底） */
+async function uploadWorkspaceBatch(files: File[]) {
+  const tid = props.state.threadId;
+  if (!tid) {
+    pushToast('先打开或新建一个会话，再传文件到会话文件夹', 'err');
+    return;
+  }
+  if (!filePanel.state.listLoaded) {
+    await filePanel.refreshList();
+  }
+  const used = filePanel.state.listLoaded
+    ? filePanel.state.files.reduce((sum, f) => sum + (f.bytes || 0), 0)
+    : 0;
+  const remaining = Math.max(0, SESSION_MAX_BYTES - used);
+  const entries = files.map((f) => ({
+    relPath: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name,
+    size: f.size,
+    file: f
+  }));
+  const plan = planFolderUpload(entries, remaining);
+  if (plan.files.length === 0) {
+    pushToast(folderUploadSummary(plan), plan.rejected.length > 0 ? 'err' : 'ok');
+    return;
+  }
+  let ok = 0;
+  const failed: string[] = [];
+  for (const item of plan.accepted) {
+    try {
+      await uploadWorkspaceFile(tid, item.file);
+      ok += 1;
+    } catch (err: any) {
+      // 后端按 HTTP 状态码拒的（413 超限 / 400 名字不合法）没有 msg，原因在响应体里
+      failed.push(
+        `${flattenName(item.relPath)}：${err?.msg || err?.response?.data?.msg || '上传失败'}`
+      );
+    }
+  }
+  if (failed.length === 0) {
+    pushToast(folderUploadSummary(plan), 'ok');
+  } else {
+    pushToast(
+      `已传 ${ok} 个到会话文件夹；${failed.length} 个没传上：${failed.slice(0, 2).join('；')}`,
+      'err'
+    );
+  }
+  await filePanel.refreshList();
+  // 右栏正开着就切到清单，让新传的文件马上看得见（停在某个文件上时不打断）
+  if (filePanel.state.open && filePanel.state.mode !== 'list') {
+    filePanel.openList();
   }
 }
 
@@ -983,6 +1077,17 @@ const AUTO_LV = [
     desc: '同类第二次起直接执行',
     popT: '同类操作只问一次',
     popD: '本会话内第二次起直接执行'
+  },
+  {
+    // 写文件总板 v1.2 Q7-1：第四档「自动改文件」——写 / 改文件不弹卡（自动留底、可撤回），
+    // 其它操作（文档工具箱、运行脚本、催办……）照旧弹卡
+    key: 'fileauto',
+    icon: 'pen',
+    title: '自动改文件',
+    mch: '改文件自动',
+    desc: '写 / 改文件不弹卡，其它操作照旧确认',
+    popT: '写文件自动，其它照问',
+    popD: '写 / 改文件不弹卡（覆盖前自动留底、可撤回）；其它操作照旧出确认卡'
   },
   {
     key: 'auto',
@@ -3016,7 +3121,13 @@ html.dark .brow .btool.bicon.wbtn.on {
   container-type: inline-size;
   border: 1px solid var(--dcs-border-color-light);
   background: var(--el-bg-color);
-  border-radius: 16px;
+  /* 2026-12-07（预览页重做 02B，照 ZCode 真值）：外壳 32px 连续圆角 ＋ squircle。
+     ZCode：ChatPromptEditor.tsx:424 `rounded-2xl` + styles.css:2435 的
+     `[data-composer-layout]`（corner-shape:squircle，半径 32px，Chromium 计算值
+     superellipse(2) / 32px）。旧值 16px 在 28px 控件旁边「半圆不够、方角不像」，
+     与 ZCode 观感差一档。令牌见 dcs-tokens.scss 的 --dcs-radius-squircle。 */
+  border-radius: var(--dcs-radius-squircle);
+  corner-shape: squircle;
   padding: 12px;
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
   transition:
@@ -3038,15 +3149,18 @@ html.dark .brow .btool.bicon.wbtn.on {
   }
   textarea {
     width: 100%;
-    min-height: 44px;
+    /* 2026-12-07（02B，照 ZCode LexicalChatInput.tsx:1828）：min-h-10 max-h-40 = 40 / 160px，
+       text-ui-base leading-5 = 14px / 20px。旧值 44px / 15px / 21px 比 ZCode 大一档，
+       输入框看着比旁边的 28px 控件「胖」一点。 */
+    min-height: 40px;
     max-height: 160px;
     border: none;
     outline: none;
     resize: none;
     font: inherit;
-    font-size: 15px;
-    line-height: 21px;
-    padding: 11px 2px;
+    font-size: 14px;
+    line-height: 20px;
+    padding: 10px 2px;
     color: var(--dcs-text-primary);
     background: transparent;
 

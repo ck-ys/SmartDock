@@ -272,7 +272,7 @@
           <!-- 三审 P2：key 绑卡 id——连出两张卡时不复用实例（倒计时/选项串台） -->
           <ask-user-card v-if="askCard" :key="askCard.id" :card="askCard" :thread-id="state.threadId" :auto-continue="prefs.askAutoContinue" @done="onAskUserDone" />
 
-          <hitl-dock v-if="modelValue && !isAssistantSessionRoute" :ask="pendingAsk" :full="full" @resolve="resolveHitl" @revise="onDockRevise" />
+          <hitl-dock v-if="modelValue && !isAssistantSessionRoute" :ask="pendingAsk" :thread-id="state.threadId" :full="full" @resolve="resolveHitl" @revise="onDockRevise" />
 
           <!-- v-show 而不是 v-if：草稿/队列/附件/--dcs-col-max 都要保活 -->
           <!-- 题8 甲（2026-11-06 对齐线）：反问/确认卡出现时输入框 display:none 但保留挂载
@@ -435,10 +435,15 @@ import GateCard from './GateCard.vue';
 import AssistantToasts from './AssistantToasts.vue';
 import StatPanel from './StatPanel.vue';
 import { findVisibleHitlDock, unwrap } from './util';
+import { FILE_PANEL_HOST } from './filePanel';
 import type { SnapItem } from './HeroWelcome.vue';
 // 批17 Q7：界面导览（聚光灯带看，新手首开引导）
 
 const modelValue = defineModel<boolean>({ required: true });
+// 抽屉里没有右侧文件栏（384px 放不下）：告诉本组件树里的确认卡 / 文件卡——「预览」= 下载、「查看全部
+// 内容」走本地弹层。必须按组件树声明：抽屉可以开在会话页上面，页面底下挂着宿主，只看全局标记会把
+// 面板开到抽屉底下（写文件拍板板 Q11 兜底；多审 4 席 S4-05）
+provide(FILE_PANEL_HOST, false);
 // AU-34(1008)：原 defineEmits<{stopped}> 已随死代码删除（唯一消费方 index.vue onStoppedBall）
 
 const mounted = ref(true);
@@ -1809,6 +1814,15 @@ defineExpose({ state, ask: (q: string) => onSend(q, '') });
      走 0 兜底）；StatPanel 为 absolute 浮层不吃本层 padding，正文列与聊天框一起让、一起回 */
   padding-right: var(--sp-strip, 0px);
   transition: padding-right 0.3s ease;
+
+  /* 2026-12-07（02D）：MsgFlow 根下多了 .chat-stage（回合刻度固定层宿主），
+     弹性伸缩在那一层吃满——与 AssistantWorkspace 的同名规则保持同口径 */
+  :deep(.chat-stage) {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    min-width: 0;
+  }
 
   /* Q28（2026-10-30）：让位带与会话页同口径——面板是浮在会话画布上的一层，它身后这条
      竖带按答案区同一档画布色铺底（--el-fill-color-light），不再是白 gutter；

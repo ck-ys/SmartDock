@@ -17,6 +17,7 @@ import { reactive } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { readWebOn } from './webOnState';
 import { readSkillId } from './skillState';
+import { autoResolveAllowed } from './hitlAuto';
 import { getAgentPrefs, lastUseKey } from './prefsStore';
 import { createAguiClient, type AguiClientOptions, type AguiTurnHandle } from '@/api/smartdock/assistant/aguiClient';
 import {
@@ -35,6 +36,7 @@ import { humanizeAiError } from '@/utils/aiErrorText';
 import type { AguiHandlers, AguiMessage, AguiRunInput } from '@/api/smartdock/assistant/types';
 import { renderMd } from './md';
 import { parseToolJson } from './toolJson';
+import { filePanel } from './filePanel';
 
 /** 批5 Q7-3：追问拉取递进间隔（侧车写库实测比 done 慢 2~8s）。
  *  业务反馈批1015b Q2：累计窗口 18s→30s——侧车生成允许跑到 45s，前端 18s 就放弃
@@ -96,7 +98,17 @@ export const ACT: Record<string, string> = {
   // 批F2 二站表单卡（2026-10-12）：建任务草稿
   act_create_mission: '创建任务',
   // 同族 TemplateCard 早就在用，但步骤行/账本一直英文直出（漏登记教训）
-  act_create_template: '创建模板'
+  act_create_template: '创建模板',
+  // 写文件拍板板（2026-12-04）Q3：文件三件进词典，漏登记=步骤行英文直出 write file
+  write_file: '写文件',
+  edit_file: '改文件',
+  list_files: '列目录',
+  // 写文件总板 v1.2 Q6-1：文档工具箱进词典，漏登记=步骤行英文直出 doc toolbox
+  doc_toolbox: '文档工具箱',
+  // 写文件总板 v1.2 Q14-1：跑脚本进词典
+  execute: '运行脚本',
+  // 文档转换（设计页第一期）
+  convert_document: '转成 PDF'
 };
 
 /** 账本状态→中文（批I 账本两列：真实落库值 DONE/EXECUTING/FAILED/REJECTED/PENDING/REVOKED——
@@ -291,8 +303,9 @@ export interface AssistantTurn {
   /** 三批④（2026-11-01）：全自动档完成通知卡（CUSTOM 'auto_done' 帧——仅 auto 档且
    *  RUN_FINISHED 非 interrupt 收尾时后端按 run 查可撤行下发；save_memory/create_task
    *  才有行）。id=动作账本行 id（撤回端点锚点）；卡片随回合内存态走——刷新后历史回放
-   *  不重放 CUSTOM 帧=卡片消失，属预期（对齐 plan/todo 帧口径）；撤回走 revokeAutoDone */
-  autoDone?: Array<{ id: string; toolName: string; summary?: string }>;
+   *  不重放 CUSTOM 帧=卡片消失，属预期（对齐 plan/todo 帧口径）；撤回走 revokeAutoDone。
+   *  写文件总板 v1.2 Q7-1（2026-12-06）：第四档「自动改文件」也走这张卡，每项带「怎么撤」（undo） */
+  autoDone?: import('./autoDoneCard').AutoDoneItem[];
   /** 批5 Q7-3：LLM 生成的贴题追问（侧车异步回写消息行）；空=前端回退角色静态池 */
   followups?: string[];
   /** 自查回修：追问侧车三次拉取全部落空才置 true——「本轮未生成贴题追问」灰字只在这之后显示，
@@ -333,7 +346,8 @@ export interface AssistantState {
   /** 同类免确认积累（档1「同类只问一次」）：存确认过的工具名（如 act_remind）；切档/新会话即清 */
   autoApproved: string[];
   /** 三档自主权（批I-2 原型 autoPop）：always=每次都问 / once=同类只问一次 / auto=全自动+事后通知 */
-  autoLevel: 'always' | 'once' | 'auto';
+  /** 写文件总板 v1.2 Q7-1：第四档 fileauto = 只放开写 / 改文件，其它操作照旧弹卡 */
+  autoLevel: 'always' | 'once' | 'auto' | 'fileauto';
   /** T-2(1008 拍板B)：思考过程总显示开关——false=每回合思考块默认收起（点哪条开哪条），
    *  true=全部默认展开；按用户持久化，由 Composer 🧠 弹层「过程显示」行驱动 */
   showThink: boolean;
@@ -565,7 +579,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     // 自主权档位持久化（Q9 拍板）：按用户分键（与 persistKey 同源派生），刷新不回 always
     autoLevel: (() => {
       const saved = persistKey ? safeGet(persistKey.replace(':thread:', ':autoLevel:')) : null;
-      return saved === 'once' || saved === 'auto' ? saved : 'always';
+      // 写文件总板 v1.2 Q7-1：第四档 fileauto 也要能恢复（漏了它会悄悄退回「每次都问」）
+      return saved === 'once' || saved === 'auto' || saved === 'fileauto' ? saved : 'always';
     })(),
     // T-2(1008)：思考过程总显示——同源派生键持久化，默认收起（思考是配菜答案是主菜）
     showThink: (() => (persistKey ? safeGet(persistKey.replace(':thread:', ':thinkShow:')) === '1' : false))(),
@@ -760,14 +775,24 @@ export function useAssistant(options: UseAssistantOptions = {}) {
    * 双弹教训 k3 P2），条目保留可看清失败原因。id 全局唯一跨回合安全移除。
    */
   async function revokeAutoDone(id: string) {
+    // 先记下这一项：条目移除之后就找不到了，而撤完还要让文件栏跟着变（第四档的写 / 改文件）
+    let undone: import('./autoDoneCard').AutoDoneItem | undefined;
+    for (const t of state.turns) {
+      undone ??= t.autoDone?.find((a) => a.id === id);
+    }
     try {
-      await revokeAssistantAction(id);
+      const res = await revokeAssistantAction(id);
       for (const t of state.turns) {
         if (t.autoDone?.length) {
           t.autoDone = t.autoDone.filter((a) => a.id !== id);
         }
       }
-      toast('已撤回', 'ok');
+      // 后端回的话说清撤了什么（「已撤回：a.md 恢复成第 2 版」）；没带回话就还是「已撤回」
+      const said = (res as { data?: unknown } | undefined)?.data;
+      toast(typeof said === 'string' && said ? said : '已撤回', 'ok');
+      if (undone?.path && (undone.undo === 'restore' || undone.undo === 'remove')) {
+        await filePanel.onFileUndone(undone.path);
+      }
     } catch {
       /* 失败 toast 交给 request 层（后端人话已弹）；此处只保住条目不误删 */
     }
@@ -1140,16 +1165,30 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           }
         } else if (name === 'auto_done' && value && typeof value === 'object') {
           // 三批④（2026-11-01）：全自动完成通知——后端 RUN_FINISHED 非 interrupt 收尾时按 run
-          // 查可撤行下发；坏载荷忽略、按 id 去重（续看重放路径重复帧不双记）
-          const v = value as { items?: Array<{ id?: unknown; toolName?: unknown; summary?: unknown }> };
+          // 查账本下发；坏载荷忽略、按 id 去重（续看重放路径重复帧不双记）
+          // 写文件总板 v1.2 Q7-1：第四档的写 / 改文件每项带「怎么撤」——只认 restore / remove / none
+          // 三个值，别的一律不带（按存记忆那种老形状显示）
+          // 不在这里截断：每一项都带撤回按钮，截断 = 卡头少报数 + 第 11 项起撤回入口静默消失（glm54 P2-4）
+          const v = value as {
+            items?: Array<{ id?: unknown; toolName?: unknown; summary?: unknown; undo?: unknown; reasonCode?: unknown; reason?: unknown; path?: unknown }>;
+          };
+          const text = (x: unknown): string | undefined => (typeof x === 'string' && x ? x : undefined);
           const items = (Array.isArray(v.items) ? v.items : [])
             .filter((it) => it && typeof it.id === 'string' && it.id && typeof it.toolName === 'string' && it.toolName)
-            .slice(0, 10)
-            .map((it) => ({
-              id: String(it.id),
-              toolName: String(it.toolName),
-              summary: typeof it.summary === 'string' && it.summary ? it.summary : undefined
-            }));
+            .map((it) => {
+              const item: import('./autoDoneCard').AutoDoneItem = {
+                id: String(it.id),
+                toolName: String(it.toolName),
+                summary: text(it.summary)
+              };
+              if (it.undo === 'restore' || it.undo === 'remove' || it.undo === 'none') {
+                item.undo = it.undo;
+                item.reasonCode = text(it.reasonCode);
+                item.reason = text(it.reason);
+                item.path = text(it.path);
+              }
+              return item;
+            });
           if (items.length > 0) {
             const seen = new Set((turn.autoDone ?? []).map((a) => a.id));
             const merged = [...(turn.autoDone ?? [])];
@@ -1838,6 +1877,10 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     const autoOk =
       lastTurn?.hitl &&
       lastTurn.hitl.cardState === 'pending' &&
+      // 写文件拍板板 Q7-1（2026-12-04）：写文件三件永远弹卡——后端登记 ASK 也挡不住全自动档
+      // 这一关替你点确认，所以名单里的工具在这里直接不放行（hitlAuto.ts 与后端守卫同源）。
+      // 卡上没带 toolName 时按 reason 认；两个都没有也不放行
+      autoResolveAllowed(lastTurn.hitl.toolName, lastTurn.hitl.reason) &&
       // 业务批7 Q14：勾过「本会话不再逐次确认」的 key 直接放行——不再叠加档位门槛
       //（原 `autoLevel==='once' &&` 门槛使"每次都问"档勾选形同虚设；勾选升档会改写全局
       // 偏好、与卡面「本会话内」文案冲突——resolveHitl 里的升档段已同步摘除，k3 P2-3 修正史实）

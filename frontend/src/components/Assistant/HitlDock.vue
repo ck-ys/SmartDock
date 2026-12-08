@@ -22,7 +22,7 @@
         @resolve="(a, r, e) => emit('resolve', a, r, e)"
         @revise="(m) => emit('revise', m)"
       />
-      <confirm-card v-else :ask="ask" @resolve="(a, r, e) => emit('resolve', a, r, e)" />
+      <confirm-card v-else :ask="ask" :thread-id="threadId" @resolve="(a, r, e) => emit('resolve', a, r, e)" />
     </div>
     <div class="dock-foot">
       <span class="dock-note">待确认期间暂停输入，确认或取消后自动恢复（草稿保留）</span>
@@ -45,7 +45,8 @@ import FormCard from './FormCard.vue';
 import TemplateCard from './TemplateCard.vue';
 import ConfirmCard from './ConfirmCard.vue';
 
-const props = defineProps<{ ask: HitlAsk | null; full?: boolean }>();
+/** threadId：文档工具箱确认卡「先看一遍」要用它（宿主显式传；没有就按入参说清，不瞎查） */
+const props = defineProps<{ ask: HitlAsk | null; full?: boolean; threadId?: string }>();
 const emit = defineEmits<{
   resolve: [approved: boolean, remember?: boolean, edits?: HitlEdits];
   revise: [message: string];

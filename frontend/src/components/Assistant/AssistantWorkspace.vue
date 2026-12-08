@@ -223,14 +223,28 @@
     <section v-if="autoMode" class="main auto-host" aria-label="自动化">
       <router-view />
     </section>
-    <section v-else class="main" :class="{ 'ag-empty': agEmpty }">
+    <section v-else ref="mainRef" class="main" :style="fpVars" :class="{ 'ag-empty': agEmpty, 'has-fp': filePanel.state.open && fpWide, 'fp-resizing': filePanel.state.resizing }">
       <!-- 批3.5·题1/题5：agent 壳进门内容（hero + 能做什么）——空态渲染在会话区顶部，会话开始即让位。
            条件与 agEmpty 同一份（原来内联写了一遍，两处改一处忘一处就会「标题在、技能条不在」） -->
       <slot v-if="agEmpty" name="intro" />
       <div class="main-hd">
         <button class="side-toggle" type="button" @click="sideOpen = true"><IconSpan name="history" /> 历史会话</button>
-        <span>{{ selected ? displayTitle(selected) : '新会话' }}</span>
+        <span class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
         <el-tag v-if="selected" size="small" type="info">thread {{ selected.threadId?.slice(0, 8) }}</el-tag>
+        <!-- 右栏开关照 ZCode WorkspaceSidePaneToggleButton（预览页重做，2026-12-07）：
+             开=PanelRightClose / 关=PanelRightOpen；开时带选中底，aria-pressed 跟着翻 -->
+        <button
+          v-if="state.threadId"
+          type="button"
+          class="fp-toggle"
+          :class="{ on: filePanel.state.open }"
+          :aria-pressed="filePanel.state.open ? 'true' : 'false'"
+          :aria-label="filePanel.state.open ? '收起右侧面板' : '展开右侧面板'"
+          :title="filePanel.state.open ? '收起右侧面板' : '展开右侧面板'"
+          @click="onToggleFiles"
+        >
+          <IconSpan :name="filePanel.state.open ? 'panel-right-close' : 'panel-right-open'" :size="16" />
+        </button>
         <el-tag v-if="selected?.status === 'ARCHIVED'" size="small" type="warning">已归档（只读回放，发消息前先恢复）</el-tag>
       </div>
 
@@ -278,7 +292,7 @@
       <ask-user-card v-if="askCard" :key="askCard.id" :card="askCard" :thread-id="state.threadId" :auto-continue="prefs.askAutoContinue" @done="onAskUserDone" />
 
       <!-- HITL 待确认停靠区——占输入框位置，输入框由 blocked 收起（草稿保留） -->
-      <hitl-dock :ask="pendingAsk" full @resolve="resolveHitl" @revise="onDockRevise" />
+      <hitl-dock :ask="pendingAsk" :thread-id="state.threadId" full @resolve="resolveHitl" @revise="onDockRevise" />
 
       <!-- v-show 而不是 v-if：草稿/队列/附件/--dcs-col-max 都要保活（宽度不跳、状态不丢） -->
       <!-- 题8 甲（2026-11-06 对齐线）：反问/确认卡出现时输入框 display:none 但保留挂载
@@ -318,6 +332,7 @@
         :turn="cur()"
         :todo="state.todoItems"
         :todo-jump-id="todoJumpId"
+        :force-mini="filePanel.state.open"
         @step-jump="(id) => msgFlowRef?.jumpToStep(id)"
         @jump-confirm="msgFlowRef?.jumpToConfirm()"
       />
@@ -343,6 +358,57 @@
           </el-table>
         </el-collapse-item>
       </el-collapse>
+
+      <!-- 右侧文件栏（Q11：≥1280 常驻 400px；更窄退成 86vw 抽屉）。点开才出现；
+           写入完成只刷新清单、不自动再开（Q12） -->
+      <div v-if="fpWide && filePanel.state.open" class="fp-host">
+        <file-panel
+          :content="fpContent"
+          :versions="fpVersions"
+          :loading="fpLoading"
+          :error="fpError"
+          :max-width="fpMaxWidth"
+          @close="filePanel.close()"
+          @back="onFpBack"
+          @restore="onFpRestore"
+          @download="onFpDownload"
+          @version-download="onFpVersionDownload"
+          @version="onFpVersion"
+          @pick="onFpPick"
+          @retry="onFpRetry"
+        />
+      </div>
+      <!-- close-on-click-modal 必须显式写：main.ts 把 ElDialog 的遮罩点击默认关了，el-drawer 共用那份 props 定义。
+           自带的标题栏关掉（2026-12-06）：面板自己有「▤ 文件 · 文件名 · 收起」，抽屉再顶一个「文件 ＋ ×」就是同一屏
+           两个标题、两个关闭入口；title 留着——抽屉的读屏标签（aria-label）取它，不靠标题栏 -->
+      <el-drawer
+        v-else-if="!fpWide"
+        v-model="fpDrawer"
+        direction="rtl"
+        size="86%"
+        title="文件"
+        :with-header="false"
+        class="fp-drawer"
+        append-to-body
+        close-on-click-modal
+      >
+        <file-panel
+          v-if="filePanel.state.open"
+          :content="fpContent"
+          :versions="fpVersions"
+          :loading="fpLoading"
+          :error="fpError"
+          :resizable="false"
+          @close="filePanel.close()"
+          @back="onFpBack"
+          @restore="onFpRestore"
+          @download="onFpDownload"
+          @version-download="onFpVersionDownload"
+          @version="onFpVersion"
+          @pick="onFpPick"
+          @retry="onFpRetry"
+        />
+      </el-drawer>
     </section>
 
     <!-- 使用说明弹层（与抽屉共享 helpModal 单例开关） -->
@@ -416,6 +482,21 @@ import AskUserCard from '@/components/Assistant/AskUserCard.vue';
 import Composer from '@/components/Assistant/Composer.vue';
 import GateCard from '@/components/Assistant/GateCard.vue';
 import StatPanel from '@/components/Assistant/StatPanel.vue';
+import FilePanel from '@/components/Assistant/FilePanel.vue';
+import { FILE_PANEL_HOST, filePanel } from '@/components/Assistant/filePanel';
+import { resetSessionOpened } from '@/components/Assistant/fileTree';
+import { createFileContentLoader } from '@/components/Assistant/filePanelLoader';
+import { downloadSessionFile } from '@/components/Assistant/fileActions';
+import { extOf, parseFileResult } from '@/components/Assistant/fileCard';
+import { fileErrorMessage } from '@/api/smartdock/assistant/fileErrorMessage';
+import {
+  getWorkspaceFileContent,
+  listWorkspaceFileVersions,
+  listWorkspaceFiles,
+  restoreWorkspaceFile,
+  type WorkspaceFileVersionVo,
+  type WorkspaceFileVo
+} from '@/api/smartdock/assistant/workspaceFile';
 import type { AssistantTurn } from '@/components/Assistant/useAssistant';
 
 /** 批3.5·题2（★案甲：整页公共积木）：宿主只有两个——会话页(默认)与 /agent 工作台。
@@ -708,6 +789,206 @@ const hostBinding: AssistantBindings = {
   clearDraft: () => composerRef.value?.clearDraft()
 };
 getAssistant(userStore.userId).bind(hostBinding);
+
+// ===== 右侧文件栏（写文件拍板板 Q11 / Q12 / Q14，2026-12-04） =====
+// 宿主职责：注册清单加载器、跟会话切换、把本轮写入结果同步进清单、按需拉内容 / 版本 / 恢复。
+// 「拉内容」的状态口径（序号、换文件清空、从干净状态开始）在 filePanelLoader 里，那里有行为用例（多审二轮第 2 席 S2-2）
+const fpLoader = createFileContentLoader({
+  fetch: async (threadId, path, version) => {
+    // 版本列表拿不到时降级成「不可翻页」，不连累正文
+    const [content, versions] = await Promise.all([
+      getWorkspaceFileContent(threadId, path, version),
+      listWorkspaceFileVersions(threadId, path).catch(() => [] as WorkspaceFileVersionVo[])
+    ]);
+    return { content, versions };
+  },
+  errorMessage: (e, fallback) => fileErrorMessage(e, fallback)
+});
+const { content: fpContent, versions: fpVersions, loading: fpLoading, error: fpError } = fpLoader;
+/** ≥1280 常驻右栏 400px；更窄退成 86vw 抽屉（板 Q11） */
+const mqFpWide = window.matchMedia('(min-width: 1280px)');
+const fpWide = ref(mqFpWide.matches);
+const syncFpWide = (e: MediaQueryListEvent) => {
+  fpWide.value = e.matches;
+};
+mqFpWide.addEventListener('change', syncFpWide);
+const fpDrawer = computed({
+  get: () => !fpWide.value && filePanel.state.open,
+  set: (v: boolean) => {
+    if (!v) {
+      filePanel.close();
+    }
+  }
+});
+/** Q9-1：右栏宽度由文件栏拖宽后写进 filePanel.state.width，这里把它接到让位计算用的 --fp-w 上 */
+/** 拖宽也要给正文留活路：按 .main 的实际宽度算上限，不按视口（2026-12-06 12 机器实测 520px 时标题已被挤变形） */
+const mainRef = ref<HTMLElement | null>(null);
+const mainWidth = ref(0);
+let mainRO: ResizeObserver | null = null;
+const FP_MIN_CHAT = 360;
+const fpMaxWidth = computed(() => (mainWidth.value > 0 ? Math.max(240, mainWidth.value - FP_MIN_CHAT) : 720));
+onMounted(() => {
+  const el = mainRef.value;
+  if (!el) {
+    return;
+  }
+  mainWidth.value = el.clientWidth;
+  mainRO = new ResizeObserver(() => {
+    mainWidth.value = mainRef.value?.clientWidth ?? 0;
+  });
+  mainRO.observe(el);
+});
+onBeforeUnmount(() => {
+  mainRO?.disconnect();
+  mainRO = null;
+});
+const fpVars = computed<Record<string, string>>(() => {
+  if (!(fpWide.value && filePanel.state.open)) {
+    return {};
+  }
+  // 存的还是用户拖出来的宽度；窗口不够宽时按上限收窄，别把正文挤没
+  return { '--fp-w': `${Math.min(filePanel.state.width, fpMaxWidth.value)}px` };
+});
+
+filePanel.registerLoaders({ list: listWorkspaceFiles });
+filePanel.setHosted(true);
+// 告诉本组件树里的确认卡 / 文件卡：这里有文件栏宿主（壳层抽屉那边 provide(false)）
+provide(FILE_PANEL_HOST, true);
+onBeforeUnmount(() => {
+  filePanel.setHosted(false);
+  mqFpWide.removeEventListener('change', syncFpWide);
+});
+
+watch(() => state.threadId, (id) => filePanel.setThread(id), { immediate: true });
+
+/** 会写文件的工具：写 / 改 + 文档工具箱（写文件总板 v1.2 Q6-1：另存的新文件同样要进清单和右栏） */
+function isFileWriteStep(name: string | undefined): boolean {
+  return name === 'write_file' || name === 'edit_file' || name === 'doc_toolbox';
+}
+
+/** 本轮 / 历史回合里已完成的写文件结果 → 清单一行（工具返回的真数，不另查库） */
+function fpVoOf(parsed: { path: string; name?: string; bytes?: number; lines?: number; version?: number; modifiedAt?: number }): WorkspaceFileVo {
+  return {
+    path: parsed.path,
+    name: parsed.name ?? parsed.path.split('/').pop() ?? parsed.path,
+    ext: extOf(parsed.path),
+    bytes: parsed.bytes ?? 0,
+    lines: parsed.lines ?? 0,
+    version: parsed.version ?? 1,
+    modifiedAt: parsed.modifiedAt ?? Date.now()
+  };
+}
+const fpSeenSteps = new Set<string>();
+/** 已完成的写文件步骤数（只在这个数变化时扫一遍；流式每帧都扫全量会白烧 CPU） */
+const fpDoneCount = computed(() =>
+  state.turns.reduce(
+    (n, t) => n + (t.steps ?? []).filter((s) => s.status === 'ok' && isFileWriteStep(s.name) && s.resultFull).length,
+    0
+  )
+);
+function syncFpFromTurns(): void {
+  for (const t of state.turns) {
+    for (const s of t.steps ?? []) {
+      if (s.status !== 'ok' || !isFileWriteStep(s.name) || !s.resultFull || fpSeenSteps.has(s.id)) {
+        continue;
+      }
+      fpSeenSteps.add(s.id);
+      const parsed = parseFileResult(s.resultFull);
+      if (parsed) {
+        // 清单刷新、文件栏正停在这个文件上时换成刚写的那一版（含「即将写入」→ 落盘版），都在状态机里
+        void filePanel.onFileWritten(fpVoOf(parsed));
+      }
+    }
+  }
+}
+watch(fpDoneCount, () => syncFpFromTurns(), { immediate: true });
+
+/** 已收尾的写文件确认卡（点过取消 / 写入失败 / resume 被拒后重问都会经过 done）：
+ *  文件栏若还停在它那张卡的「即将写入」上，说明没写成——状态机负责收起 */
+const fpDoneCardIds = computed(() =>
+  state.turns
+    .filter((t) => t.hitl && t.hitl.cardState === 'done' && isFileWriteStep(t.hitl.toolName))
+    .map((t) => String(t.hitl?.interruptId ?? ''))
+    .filter(Boolean)
+);
+watch(fpDoneCardIds, (ids) => filePanel.settleIfUnwritten(ids), { immediate: true });
+
+/** 文件栏停在什么上变了（文件 / 版本 / 模式 / 同一个文件又被写了一次）就重拉一次内容；
+ *  每次都把文件栏现状整个交给加载器——迟到的结果、迟到的错误由它按序号作废 */
+async function loadFpContent(): Promise<void> {
+  await fpLoader.load(filePanel.state);
+}
+// contentTick：文件栏正停着的文件又被写了一次（文件 / 版本 / 模式都没变），也要重拉
+watch(
+  () => [filePanel.state.mode, filePanel.state.path, filePanel.state.version, filePanel.state.contentTick],
+  () => void loadFpContent(),
+  { immediate: true }
+);
+
+function onFpRetry() {
+  void filePanel.refreshList();
+}
+
+function onToggleFiles() {
+  if (filePanel.state.open) {
+    filePanel.close();
+  } else {
+    filePanel.openList();
+  }
+}
+function onFpPick(path: string) {
+  filePanel.openSaved({ path });
+}
+/** Q1（板上原型 ppBack）：预览头返回箭头回到本会话文件清单 */
+function onFpBack() {
+  filePanel.openList();
+}
+function onFpVersion(version: number) {
+  const path = filePanel.state.path;
+  if (path) {
+    filePanel.openSaved({ path, version });
+  }
+}
+function onFpDownload() {
+  const s = filePanel.state;
+  if (s.path) {
+    void downloadSessionFile(s.threadId, s.path, s.version);
+  }
+}
+/** Q6-1（2026-12-07）：历史版本弹窗里的「下载」——下指定那一版，不动当前正在看的那版 */
+function onFpVersionDownload(version: number) {
+  const s = filePanel.state;
+  if (s.path) {
+    void downloadSessionFile(s.threadId, s.path, version);
+  }
+}
+async function onFpRestore() {
+  const s = filePanel.state;
+  if (!s.threadId || !s.path || !s.version) {
+    return;
+  }
+  const version = s.version;
+  // 板 Q14-1（验收行 8）：恢复也是一次写入，先弹系统确认框；写回前照样留底。
+  try {
+    await ElMessageBox.confirm(
+      `把「${s.path}」恢复成第 ${version} 版？当前内容会先留一份底，恢复错了还能再恢复回来。`,
+      '恢复成这版？',
+      { type: 'warning', confirmButtonText: '恢复成这版', cancelButtonText: '取消' }
+    );
+  } catch {
+    return; // 用户取消 / 关闭确认框：什么都不做
+  }
+  try {
+    await restoreWorkspaceFile(s.threadId, s.path, version);
+    ElMessage.success(`已恢复成第 ${version} 版（当前内容先留了底）`);
+    await filePanel.refreshList();
+    // 恢复=写回成新版本；回到「当前版」看结果
+    filePanel.openSaved({ path: s.path });
+    await loadFpContent();
+  } catch (e) {
+    ElMessage.error(await fileErrorMessage(e, '恢复失败，请稍后再试'));
+  }
+}
 
 /** 批3.6：agent 工作台空态（与 intro 槽位同一判据，另加 variant 闸门）。
  *  命中时：会话区让位、标题条收起、进门内容 + 输入框作为一组居中——
@@ -1136,6 +1417,9 @@ async function openConversation(c: AssistantConversation) {
   const prevSelectedId = selectedId.value;
   selected.value = c;
   selectedId.value = c.id;
+  // R6-1 主审回修（2026-12-08）：每次打开会话都算新的一次——「刚由助手新建」徽章以这一刻为界，
+  // 切走再回来就不该还标（文件栏关掉再开不重置，见 fileTree.sessionOpenedAtOf）
+  resetSessionOpened(c.threadId);
   // 单例归档闸（AU-36）：rebuildFromHistory 开头 reset 会清位，rebuild 之后再置
   const archived = c.status === 'ARCHIVED';
   try {
@@ -1932,6 +2216,16 @@ defineExpose({
     }
   }
 
+  /* 右侧文件栏宿主（Q11）：贴 .main 右缘的 400px 竖栏，压在让位带之上 */
+  .fp-host {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--fp-w, 400px);
+    z-index: 4;
+  }
+
   .main {
     flex: 1;
     min-width: 0;
@@ -1957,11 +2251,25 @@ defineExpose({
        StatPanel 为 absolute 浮层不吃本层 padding，正文列与聊天框一起让、一起回
        Q32（2026-10-30）：mini 退状态点时另写 --sp-strip-l，**左右等量**——
        旧版只让右侧，列按剩余区居中 ⇒ 左 25 / 右 48（1280）差 23px，肉眼就是歪的 */
-    padding-right: var(--sp-strip, 0px);
+    /* 写文件 Q11（2026-12-04）：右侧文件栏常驻 400px——正文列与聊天框一起让位，
+       文件栏自己 absolute 贴在右缘（和 StatPanel 同一套让位思路） */
+    &.has-fp {
+      --fp-w: 400px;
+      /* 2026-12-06：文件栏打开时只为它让位，不再叠加 StatPanel 的 --sp-strip。
+         统计胶囊已挪到文件栏左边（下面的 !important 规则），落在这一段让位里；
+         两份都让的话 520px 栏宽把正文挤到 250px，标题只剩一个字 */
+      padding-right: var(--fp-w, 400px);
+    }
+    padding-right: calc(var(--sp-strip, 0px) + var(--fp-w, 0px));
     padding-left: var(--sp-strip-l, 0px);
     transition:
       padding-right 0.3s ease,
       padding-left 0.3s ease;
+
+    /* Q9-1：拖宽时让位跟手走，过渡动画反而像延迟（松手再恢复动画） */
+    &.fp-resizing {
+      transition: none;
+    }
 
     /* Q28（2026-10-30 用户实拍两个红框）：让位带不留白。面板是浮在会话画布上的一层，
        它身后这条竖带以前是 .main 的白底，和右侧白卡糊成一片白；现在按答案区同一档
@@ -1978,6 +2286,16 @@ defineExpose({
       /* Q36：滚动区（.dcs-flow）现在压进让位带里，得让它画在这条带之上——
          否则 6px 滚动条正好被带子盖掉（带子是定位元素，默认压在普通流内容上）。 */
       z-index: 0;
+    }
+    /* 文件栏打开时：统计胶囊挪到文件栏左边；让位带也左移，不钻到文件栏下面。
+       StatPanel 的右锚是 JS 写的内联样式（按内容列现算），普通选择器盖不过内联；
+       这里用 !important 覆盖，关掉文件栏后规则失效、内联运回接管。 */
+    &.has-fp :deep(.stat-panel) {
+      right: calc(var(--fp-w, 400px) + 16px) !important;
+    }
+    &.has-fp::after {
+      /* 让位只留文件栏这一段，已经没有 --sp-strip 的空档要铺带子；再画会盖到正文上 */
+      display: none;
     }
 
     .main-hd {
@@ -2002,6 +2320,61 @@ defineExpose({
       border-bottom: 1px solid var(--dcs-border-color-lighter);
       font-weight: 600;
       color: var(--dcs-text-primary);
+
+      /* Q9-1 拖宽后实测：右栏越宽、这一行越窄，裸 span 会缩到「一个字一行」。
+         标题吃剩余宽度、放不下就省略号；徽章与按钮不收缩 */
+      .main-hd-title {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .el-tag {
+        flex-shrink: 0;
+      }
+
+      /* 右栏开关（预览页重做 2026-12-07，照 ZCode WorkspaceSidePaneToggleButton）：
+         ghost 图标按钮，开时带选中底；size=icon-md 的 28px 见方，图标 16px */
+      .fp-toggle {
+        margin-left: 4px;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 1px solid transparent;
+        background: none;
+        color: var(--dcs-text-secondary);
+        border-radius: var(--dcs-radius-sm);
+        cursor: pointer;
+
+        &:hover {
+          background: var(--el-fill-color-light);
+          color: var(--dcs-text-primary);
+        }
+        &.on {
+          background: var(--el-fill-color);
+          color: var(--dcs-text-primary);
+        }
+        &:focus-visible {
+          outline: 1px solid var(--el-color-primary);
+          outline-offset: -1px;
+        }
+      }
+    }
+    /* 2026-12-07（02D）：MsgFlow 根下多了一层 .chat-stage（回合刻度的固定层宿主），
+       弹性伸缩要在这一层吃满，内层 .dcs-flow 再撑满它。
+       .main 是 flex 列，stage 作为子项默认 auto 宽——显式 width:100% 才能让
+       下面 .dcs-flow.full 的负边距（滚动条贴右缘）仍然算在同一个宽度基准上。 */
+    :deep(.chat-stage) {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      min-width: 0;
     }
     :deep(.dcs-flow) {
       flex: 1;
@@ -2045,6 +2418,13 @@ defineExpose({
       }
     }
   }
+}
+
+/* 手机档文件抽屉（2026-12-06）：抽屉自带的标题栏关掉了，面板自己的标题栏顶到最上面，内边距跟着归零
+   （原先四边各 20px：390 宽的屏上面板只占 295px，头顶还多一个重复的标题栏）。
+   抽屉根节点由 el-drawer 渲染、teleport 到 body、身上没有 scope id——这条必须走 :global、写在顶层 */
+:global(.fp-drawer .el-drawer__body) {
+  padding: 0;
 }
 
 /* 深色档空态：.box 与 .main 同为 --el-bg-color，容器背景透明后只剩 1px 描边会糊在面板里，

@@ -37,6 +37,8 @@ let todoResponder: (() => unknown) | null = null;
 let followupResponder: (() => unknown) | null = null;
 /** G6 多审回修：RAW 错误对账用的计划状态应答器 */
 let planStateResponder: (() => unknown) | null = null;
+/** 第四档收尾卡的撤回：记下撤回请求打到哪个账本行 */
+const revokeCalls: string[] = vi.hoisted(() => []);
 vi.mock('@/api/smartdock/assistant', () => ({
   getPendingHitl: async () => ({ data: [] as unknown[] }),
   getConversationTodo: async () => (todoResponder ? todoResponder() : { code: 200, msg: 'ok', data: [] }),
@@ -45,10 +47,16 @@ vi.mock('@/api/smartdock/assistant', () => ({
     planStateResponder ? planStateResponder() : { code: 200, msg: 'ok', data: { status: 'none' } },
   stopAssistantRun: async (threadId: string, runId?: string) => {
     stopRunCalls.push([threadId, runId]);
+  },
+  revokeAssistantAction: async (id: string) => {
+    revokeCalls.push(id);
+    return { code: 200, msg: '操作成功', data: '已撤回' };
   }
 }));
 
 import { useAssistant } from './useAssistant';
+import { filePanel } from './filePanel';
+import { autoDoneView } from './autoDoneCard';
 
 /** 手动帧时钟：收集 tick 由测试驱动（打字机合帧） */
 function manualTicker() {
@@ -92,6 +100,24 @@ function finishTurn() {
 /** 手动停止：真实 client 停止路径 resolve 'stopped'，fake 同口径 */
 function stopTurn() {
   resolveDone?.('stopped');
+}
+
+/** 批W2：非 act_ 的 ASK 工具帧（真实 metadata 形态，reason=tool_call）——自主权
+ *  机器只对这类工具生效（act_* 写操作 SPEC §3.1' 一律强制确认，见下方专项用例）。
+ *  写文件拍板板 Q7-1 的用例（文件末尾）也用它造 write_file / edit_file / list_files 的卡 */
+function interruptAskTool(toolName: string, callId: string) {
+  liveHandlers!.onFinished?.({
+    type: 'interrupt',
+    interrupts: [
+      {
+        id: `th-1:${callId}`,
+        toolCallId: callId,
+        reason: 'tool_call',
+        message: '确认执行',
+        metadata: { toolName, toolInput: {} }
+      }
+    ]
+  });
 }
 
 beforeEach(() => {
@@ -997,23 +1023,6 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
     });
   }
 
-  /** 批W2：非 act_ 的 ASK 工具帧（真实 metadata 形态，reason=tool_call）——自主权
-   *  机器只对这类工具生效（act_* 写操作 SPEC §3.1' 一律强制确认，见下方专项用例） */
-  function interruptAskTool(toolName: string, callId: string) {
-    liveHandlers!.onFinished?.({
-      type: 'interrupt',
-      interrupts: [
-        {
-          id: `th-1:${callId}`,
-          toolCallId: callId,
-          reason: 'tool_call',
-          message: '确认执行',
-          metadata: { toolName, toolInput: {} }
-        }
-      ]
-    });
-  }
-
   it('档2 auto：非 act 工具 interrupt 到达即自动确认执行（resume 带 approved payload+toast 提示）', async () => {
     const { a, toasts } = setup();
     a.state.gateDone = true;
@@ -1163,6 +1172,110 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
     a.setAutoLevel('always');
     expect(a.state.autoLevel).toBe('always');
     expect(a.state.autoApproved).toEqual([]); // 切档即重置（autoDid=false 同义）
+  });
+});
+
+describe('第四档「自动改文件」：刷新后不回退（写文件总板 v1.2 Q7-1，2026-12-06）', () => {
+  it('落盘的是 fileauto：重建后用 assistant 仍是 fileauto（不能悄悄退回每次都问）', () => {
+    // 这个测试文件跑在 node 环境（没有 localStorage）：临时垫一个最小的存储，
+    // 让「刷新后从存储恢复档位」这条路径真的走一遍
+    const saved = new Map<string, string>();
+    const stub = {
+      getItem: (k: string) => saved.get(k) ?? null,
+      setItem: (k: string, v: string) => void saved.set(k, String(v)),
+      removeItem: (k: string) => void saved.delete(k)
+    };
+    const g = globalThis as unknown as { localStorage?: unknown };
+    const previous = g.localStorage;
+    g.localStorage = stub;
+    const key = 'assistant:thread:fileauto-test';
+    try {
+      stub.setItem(key.replace(':thread:', ':autoLevel:'), 'fileauto');
+      const a = useAssistant({ persistKey: key });
+      expect(a.state.autoLevel).toBe('fileauto');
+    } finally {
+      if (previous === undefined) {
+        delete g.localStorage;
+      } else {
+        g.localStorage = previous;
+      }
+    }
+  });
+});
+
+describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q7-1，2026-12-04）', () => {
+  /** 走完一张挂着的卡：同意 → resume 轮 → 收尾。用例之间不留下挂着的卡 */
+  async function drain(a: ReturnType<typeof useAssistant>) {
+    void a.resolveHitl(true);
+    liveHandlers!.onFinished?.(undefined);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+  }
+
+  it('写文件 / 改文件 / 列目录：全自动档下卡照样停着等人点，不发 resume、不弹「全自动」提示', async () => {
+    for (const tool of ['write_file', 'edit_file', 'list_files']) {
+      const { a, toasts } = setup();
+      a.state.gateDone = true;
+      a.state.autoLevel = 'auto';
+      a.send('把对比写成文件');
+      await Promise.resolve();
+      interruptAskTool(tool, `call_00_${tool}`);
+      finishTurn();
+      await vi.waitFor(() => expect(a.state.sending).toBe(false));
+      await new Promise((r) => setTimeout(r, 30));
+
+      expect(a.cur()!.phase, tool).toBe('waiting');
+      expect(a.cur()!.hitl?.cardState, tool).toBe('pending');
+      expect(lastInput?.resume, tool).toBeUndefined();
+      expect(toasts.some((t) => t.includes('全自动')), tool).toBe(false);
+      await drain(a);
+    }
+  });
+
+  it('对照：同一个全自动档下，名单外的工具照旧自动放行（上一条不是因为档位没生效）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.state.autoLevel = 'auto';
+    a.send('确认导出这份报表');
+    await Promise.resolve();
+    interruptAskTool('confirm_export', 'call_00_ctl');
+    finishTurn();
+    await vi.waitFor(() => expect(lastInput?.resume).toEqual([{ interruptId: 'th-1:call_00_ctl', status: 'resolved', payload: { approved: true } }]));
+    liveHandlers!.onFinished?.(undefined);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+  });
+
+  it('卡上没带工具名（metadata 与 reason 都缺）：全自动档也不替你点——证明不了它不是写文件', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.state.autoLevel = 'auto';
+    a.send('把对比写成文件');
+    await Promise.resolve();
+    liveHandlers!.onFinished?.({ type: 'interrupt', interrupts: [{ id: 'th-1:call_00_nn', toolCallId: 'call_00_nn', message: '确认执行' }] });
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(a.cur()!.hitl?.cardState).toBe('pending');
+    expect(lastInput?.resume).toBeUndefined();
+    await drain(a);
+  });
+
+  it('卡上没带 toolName、reason 里写着工具名：按 reason 认——reason 是 write_file 时不放行', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.state.autoLevel = 'auto';
+    a.send('把对比写成文件');
+    await Promise.resolve();
+    liveHandlers!.onFinished?.({ type: 'interrupt', interrupts: [{ id: 'th-1:call_00_rn', toolCallId: 'call_00_rn', reason: 'write_file', message: '确认执行' }] });
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(a.cur()!.hitl?.cardState).toBe('pending');
+    expect(lastInput?.resume).toBeUndefined();
+    await drain(a);
   });
 });
 
@@ -1690,5 +1803,158 @@ describe('查漏板 2026-12-01', () => {
     a.prependEarlierHistory([{ id: 99, role: 'user', content: 'q99' }]);
     expect(a.earliestHistoryId('conv-1')).toBe(99);
     expect(a.earliestHistoryId('conv-2')).toBeNull();
+  });
+});
+
+describe('第四档收尾卡「已自动执行 N 项操作」（写文件总板 v1.2 Q7-1；第二轮多审 hy4fh P1-1 回修）', () => {
+  const FILE_ITEM = {
+    id: '13',
+    toolName: 'write_file',
+    summary: '已写入 b.md（第 1 版，旧内容已留底）（文件 b.md#v1）',
+    undo: 'remove',
+    reason: '',
+    path: 'b.md'
+  };
+  const MEMORY_ITEM = { id: '9', toolName: 'save_memory', summary: '已记住一件事（记录 #5）' };
+
+  it('onCustom auto_done：每一项带着「怎么撤」进回合；坏值不带、老形状（存记忆）照旧', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('帮我改一下文件');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onCustom?.('auto_done', {
+      items: [
+        { id: '11', toolName: 'write_file', summary: '已写入 a.md（文件 a.md#v2）', undo: 'none', reason: '这个文件在后面又被改过', path: 'a.md' },
+        FILE_ITEM,
+        MEMORY_ITEM,
+        { id: '12', toolName: 'write_file', summary: 'x', undo: 42, reason: '不是字符串的撤回方式', path: 'c.md' }
+      ]
+    });
+    expect(turn.autoDone).toHaveLength(4);
+    expect(turn.autoDone![0]).toMatchObject({ id: '11', undo: 'none', reason: '这个文件在后面又被改过', path: 'a.md' });
+    expect(turn.autoDone![1]).toMatchObject({ id: '13', undo: 'remove', path: 'b.md' });
+    expect(turn.autoDone![2].undo).toBeUndefined();
+    expect(turn.autoDone![3].undo, '不认识的撤回方式不带，按老形状显示').toBeUndefined();
+    expect(turn.autoDone![3].path).toBeUndefined();
+  });
+
+  it('一轮里自动改了 12 个文件：12 项都在卡上（第 11、12 项的撤回按钮不许静默消失），重放同一帧不翻倍', async () => {
+    // glm54 P2-4：原来只留前 10 项——卡头写「已自动执行 10 项操作」，第 11 项起连撤回按钮一起没了
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('帮我把这 12 个文件都改一下');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      id: String(100 + i),
+      toolName: 'write_file',
+      summary: `已写入 f${i}.md（文件 f${i}.md#v1）`,
+      undo: 'remove' as const,
+      reason: '',
+      path: `f${i}.md`
+    }));
+    liveHandlers!.onCustom?.('auto_done', { items });
+    expect(turn.autoDone).toHaveLength(12);
+    expect(turn.autoDone!.map((x) => x.id)).toEqual(items.map((x) => x.id));
+    expect(turn.autoDone![11]).toMatchObject({ id: '111', undo: 'remove', path: 'f11.md' });
+
+    // 续看重放会把同一帧再送一遍：按 id 去重，不许变 24 项
+    liveHandlers!.onCustom?.('auto_done', { items });
+    expect(turn.autoDone).toHaveLength(12);
+  });
+
+  it('撤回一个自动改文件的项：条目移除、文件栏跟着变（回到当前版重拉内容 + 清单重拉）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('帮我改一下文件');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onCustom?.('auto_done', { items: [FILE_ITEM] });
+    const lists: string[] = [];
+    filePanel.registerLoaders({
+      list: async (threadId: string) => {
+        lists.push(threadId);
+        return [];
+      }
+    });
+    filePanel.setThread('th-file-undo');
+    await filePanel.refreshList(); // 切会话自己会拉一次清单：等它回来，下面数的才是「撤回」触发的那一次
+    lists.length = 0;
+    filePanel.state.open = true;
+    filePanel.state.mode = 'saved';
+    filePanel.state.path = 'b.md';
+    filePanel.state.version = 1;
+    const tickBefore = filePanel.state.contentTick;
+    revokeCalls.length = 0;
+
+    await a.revokeAutoDone('13');
+
+    expect(revokeCalls).toEqual(['13']);
+    expect(turn.autoDone ?? []).toHaveLength(0);
+    expect(filePanel.state.version, '撤回是一次新写入：文件栏回到当前版').toBeNull();
+    expect(filePanel.state.contentTick).toBe(tickBefore + 1);
+    expect(lists).toEqual(['th-file-undo']);
+    filePanel.setThread(null);
+    filePanel.registerLoaders({ list: undefined });
+  });
+
+  it('撤回存记忆那种老形状的项：不碰文件栏', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('记一下');
+    await Promise.resolve();
+    liveHandlers!.onCustom?.('auto_done', { items: [MEMORY_ITEM] });
+    filePanel.registerLoaders({
+      list: async () => {
+        throw new Error('存记忆的撤回不该重拉文件清单');
+      }
+    });
+    filePanel.setThread('th-memory-undo');
+    const tickBefore = filePanel.state.contentTick;
+    revokeCalls.length = 0;
+
+    await a.revokeAutoDone('9');
+
+    expect(revokeCalls).toEqual(['9']);
+    expect(filePanel.state.contentTick).toBe(tickBefore);
+    filePanel.setThread(null);
+    filePanel.registerLoaders({ list: undefined });
+  });
+
+  it('同一文件改两次：撤完后一次，前一次仍显示「后面又被改过」、不给按钮（卡没刷新不是病——后端也会拒）', async () => {
+    // glm54 P2-6 证伪：撤回在存储层是「把旧内容当成新的一版写回去」（版本号往前走），前一次产出的那一版
+    // 回不到「当前版」，再撤它照样被拒。所以卡上保持原样是对的；后端那头由 AssistantActionFileUndoTest 钉着。
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('同一个文件帮我改两处');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    const earlier = {
+      id: '21',
+      toolName: 'write_file',
+      summary: '已写入 a.md（文件 a.md#v2）',
+      undo: 'none',
+      reasonCode: 'superseded',
+      reason: '这个文件在后面又被改过，不能只撤这一条；要退回请在文件栏的「历史版本」里挑一版恢复',
+      path: 'a.md'
+    };
+    const later = { id: '22', toolName: 'edit_file', summary: '已改好 a.md（文件 a.md#v3）', undo: 'restore', reason: '', path: 'a.md' };
+    liveHandlers!.onCustom?.('auto_done', { items: [earlier, later] });
+    filePanel.registerLoaders({ list: async () => [] });
+    filePanel.setThread('th-file-undo');
+    await filePanel.refreshList();
+    revokeCalls.length = 0;
+
+    await a.revokeAutoDone('22');
+
+    expect(revokeCalls).toEqual(['22']);
+    expect(turn.autoDone).toHaveLength(1);
+    expect(turn.autoDone![0]).toMatchObject({ id: '21', undo: 'none', reasonCode: 'superseded' });
+    const view = autoDoneView(turn.autoDone![0], {});
+    expect(view.stuck).toBe(true);
+    expect(view.note).toBe('后面又被改过');
+    filePanel.setThread(null);
+    filePanel.registerLoaders({ list: undefined });
   });
 });

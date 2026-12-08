@@ -175,7 +175,7 @@
             /></span>
           </span>
           <!-- 题8：反问的原始参数不摆给用户看（ZCode 那行 <pre> 也是注释掉的）；要排错点详情/看返回 -->
-          <span v-if="it.step.argsText && it.step.name !== 'ask_user'" class="args">{{ shortArgs(it.step.argsText) }}</span>
+          <span v-if="it.step.argsText && it.step.name !== 'ask_user'" class="args">{{ shortArgs(it.step) }}</span>
           <!-- ckys3 题1 案1：慢工具执行中的真实进度小字（后端 tool_progress 帧；只报真实
                经过时间不编步骤；终态定格时该行随 status!=='run' 条件自然消失，不留残影） -->
           <div v-if="it.step.status === 'run' && it.step.progress" class="tprog">{{ it.step.progress }}</div>
@@ -271,27 +271,45 @@
       <div v-if="turn.interrupted" class="cut-mark">回答被中断 · 以上是已生成的部分，内容可能不完整</div>
     </div>
 
-    <!-- 三批④（2026-11-01）：全自动档完成通知卡（auto_done CUSTOM 帧，RUN_FINISHED 非
-         interrupt 收尾时后端按 run 查可撤行下发）——逐条列出本轮 AI 自动执行且可撤回的
-         操作（只有存记忆/建任务可撤）；卡片随回合内存态（刷新消失属预期） -->
+    <!-- 写文件 Q9（2026-12-04）：本轮写出的文件卡。数据全部来自工具返回（路径 / 行数 / 字节 /
+         第几版 / 修改时间），不编数字；同一文件一轮里写多次只留最后一版。
+         预览 / 下载显式带「这条对话自己的会话号」（多审二轮第 2 席 S2-1）：壳层抽屉里没人同步
+         filePanel 的会话号，去读它会读到空的或上一个会话的 -->
+    <div v-if="fileCards.length" class="turn-files">
+      <FileCard
+        v-for="f in fileCards"
+        :key="f.path"
+        :path="f.path"
+        :version="f.version ?? 1"
+        :lines="f.lines ?? 0"
+        :bytes="f.bytes ?? 0"
+        :written-at="f.modifiedAt"
+        @preview="previewSessionFile(props.threadId, f.path, undefined, fpHosted())"
+        @versions="versionsSessionFile(f.path, fpHosted())"
+        @download="downloadSessionFile(props.threadId, f.path)"
+      />
+    </div>
+
+    <!-- 三批④（2026-11-01）+ 写文件总板 v1.2 Q7-1（2026-12-06）：自动执行完成卡（auto_done CUSTOM 帧，
+         RUN_FINISHED 非 interrupt 收尾时后端按 run 查账本下发）——逐条列出本轮 AI 自动执行的操作：
+         全自动档的存记忆 / 建任务，第四档「自动改文件」的写 / 改文件。每一项能不能直接撤由后端定
+         （autoDoneView）：同一文件后面又改过的只给说明、不给按钮。卡片随回合内存态（刷新消失属预期） -->
     <div v-if="autoDoneRows.length" class="autodone">
       <div class="ad-head"><IconSpan name="check-circle" cls="ok-ic" :size="13" /> 已自动执行 {{ autoDoneRows.length }} 项操作</div>
       <div v-for="a in autoDoneRows" :key="a.id" class="ad-row">
-        <span class="ad-verb">{{ ACT[a.toolName] ?? a.toolName.replace(/_/g, ' ') }}</span>
-        <span v-if="adSummary(a.summary)" class="ad-sum" :title="adSummary(a.summary)">{{ adSummary(a.summary) }}</span>
+        <span class="ad-verb">{{ a.verb }}</span>
+        <span v-if="a.summary" class="ad-sum" :title="a.summary">{{ a.summary }}</span>
         <button
+          v-if="!a.stuck"
           class="ad-revoke"
           type="button"
           :disabled="revokeBusyId === a.id"
-          :title="
-            a.toolName === 'save_memory'
-              ? '撤销这条记忆：记忆页同步删除，审计页留「已撤回」记录'
-              : '撤销这个任务草稿：草稿删除（已发布的不能撤），审计页留「已撤回」记录'
-          "
+          :title="a.tooltip"
           @click="onRevokeAutoDone(a.id)"
         >
           撤回
         </button>
+        <span v-else class="ad-stuck" :title="a.tooltip">{{ a.note }}</span>
       </div>
     </div>
 
@@ -542,11 +560,16 @@ const favHostDead = reactive(new Set<string>());
  */
 import type { AssistantAskReceipt, AssistantStep, AssistantTurn, HitlEdits, ThinkSeg } from './useAssistant';
 import { ACT, ASSISTANT_ISSUE_COPY, getAssistant } from './useAssistant';
-import { createVNode, defineAsyncComponent, render, watch } from 'vue';
+import { createVNode, defineAsyncComponent, inject, render, watch } from 'vue';
 import ConfirmCard from './ConfirmCard.vue';
 import DataCard from './DataCard.vue';
 import FormCard from './FormCard.vue';
 import TemplateCard from './TemplateCard.vue';
+import FileCard from './FileCard.vue';
+import { parseFileResult, type FileResult } from './fileCard';
+import { autoDoneView } from './autoDoneCard';
+import { downloadSessionFile, previewSessionFile, versionsSessionFile } from './fileActions';
+import { FILE_PANEL_HOST, filePanel } from './filePanel';
 import PlanCard from './PlanCard.vue';
 import PlanFormCard from './PlanFormCard.vue';
 import ElicitCard from './ElicitationCard.vue';
@@ -579,6 +602,10 @@ const props = defineProps<{
 const userStore = useUserStore();
 const prefs = getAgentPrefs(userStore.userId);
 const rootEl = ref<HTMLElement | null>(null);
+/** 这棵组件树里有没有文件栏宿主：工作台 provide(true) / 壳层抽屉 provide(false)；没人 provide 时看全局标记。
+ *  抽屉可能开在会话页上面——只看全局会把面板开到抽屉底下（多审 4 席 S4-05） */
+const fpHost = inject(FILE_PANEL_HOST, undefined);
+const fpHosted = () => fpHost ?? filePanel.state.hosted;
 /** 只有「最新一张 pending 卡」可操作；历史卡/已决策卡走只读收据 */
 const isActivePlan = computed(
   () => !!props.turn.plan?.planId && props.turn.plan.planId === props.activePlanId && (!props.turn.plan.status || props.turn.plan.status === 'pending')
@@ -592,7 +619,17 @@ const HITL_LABELS: Record<string, string> = {
   act_create_template: '创建模板',
   act_remind: '催办',
   act_forward: '转发',
-  act_audit: '审核'
+  act_audit: '审核',
+  // 写文件拍板板 Q3（2026-12-04）：文件三件的回执行说人话，别落到兜底「操作」
+  write_file: '写文件',
+  edit_file: '改文件',
+  list_files: '列目录',
+  // 写文件总板 v1.2 Q6-1：文档工具箱的回执行也说人话
+  doc_toolbox: '文档工具箱',
+  // 写文件总板 v1.2 Q14-1：跑脚本的回执行
+  execute: '运行脚本',
+  // 文档转换（设计页第一期）
+  convert_document: '转成 PDF'
 };
 const hitlPending = computed(() => props.turn.hitl?.cardState === 'pending');
 const hitlLabel = computed(() => HITL_LABELS[props.turn.hitl?.toolName ?? ''] ?? '操作');
@@ -1071,6 +1108,35 @@ const sourceItems = computed<SrcItem[]>(() =>
 const hotRef = ref(0);
 /** 正文 [n] 变成可点的 .refn（只处理正文，代码块里原样保留） */
 const answerHtmlRefs = computed(() => linkRefs(props.turn.answerHtml, sourceItems.value.length));
+
+/** 本轮写文件结果（write_file / edit_file 成功行）；同一路径只留最后一次写入的版本 */
+const fileCards = computed<FileResult[]>(() => {
+  const byPath = new Map<string, FileResult>();
+  for (const step of props.turn.steps ?? []) {
+    if (step.status !== 'ok' || (step.name !== 'write_file' && step.name !== 'edit_file')) {
+      continue;
+    }
+    const parsed = parseFileResult(step.resultFull || step.brief);
+    if (parsed) {
+      byPath.set(parsed.path, parsed);
+    }
+  }
+  return [...byPath.values()];
+});
+
+/** 文件类工具的参数里 content/old_text 可能是几百 KB——摘要/原文区只给路径，别把正文铺出来 */
+function isFileWriteStep(step: AssistantStep): boolean {
+  return step.name === 'write_file' || step.name === 'edit_file';
+}
+
+function fileArgPath(argsText: string): string {
+  try {
+    const parsed = JSON.parse(argsText || '{}');
+    return typeof parsed?.path === 'string' ? parsed.path : '';
+  } catch {
+    return '';
+  }
+}
 const mdEl = ref<HTMLElement | null>(null);
 /** 悬停来源 → 反过来高亮正文里所有同号 [n]（v-html 里的节点只能直接操作类名） */
 watch(hotRef, (n) => {
@@ -1126,13 +1192,13 @@ function openCitation(url: string) {
  *  静态角色池已删——生成失败该区不渲染（宁缺毋滥，对齐行业做法） */
 const followups = computed(() => props.turn.followups ?? []);
 
-/* ---- 三批④（2026-11-01）：全自动完成通知卡撤回。自治模式（同 ElicitCard/AskUserCard
+/* ---- 三批④（2026-11-01）+ 写文件总板 v1.2 Q7-1：自动执行完成卡撤回。自治模式（同 ElicitCard/AskUserCard
  *      卡内直接触后端的口径）：经 getAssistant 单例直达 store.revokeAutoDone（api 调用+
  *      条目移除+toast 都在 store 单点），不上浮事件到 MsgFlow/宿主——撤回只按账本行 id
  *      （全局唯一），不依赖 threadId。useUserStore 在点击时才取（组件测试不点撤回不触 pinia）。 ---- */
-const autoDoneRows = computed(() => props.turn.autoDone ?? []);
-/** 完成卡摘要去掉账本回执尾段「（记录 #id）」——雪花 id 是后端撤回锚点，不该上屏 */
-const adSummary = (s?: string) => (s ?? '').replace(/（记录 #\d+）$/, '');
+/** 卡上每一项 = 账本行 id + 怎么显示、能不能直接撤（autoDoneView：纯函数，单测在 autoDoneCard.test.ts；
+ *  摘要去掉账本尾段、动词走 ACT 词典都在它里面） */
+const autoDoneRows = computed(() => (props.turn.autoDone ?? []).map((a) => ({ id: a.id, ...autoDoneView(a, ACT) })));
 const revokeBusyId = ref('');
 function onRevokeAutoDone(id: string) {
   if (revokeBusyId.value) {
@@ -1402,9 +1468,17 @@ function segCut(seg: ThinkSeg): boolean {
   return props.turn.phase === 'stopped' && !seg.done;
 }
 
-function shortArgs(a: string): string {
+function shortArgs(step: AssistantStep): string {
+  // 写文件三件：只给路径（正文/原文可能几百行，摘要里出现「内容 # 标题…」既长又没信息）
+  if (isFileWriteStep(step)) {
+    const path = fileArgPath(step.argsText);
+    return path.length > 60 ? path.slice(0, 60) + '…' : path;
+  }
+  if (step.name === 'list_files') {
+    return '本会话文件夹';
+  }
   // 批I 零技术词：JSON 英文键名→中文摘要（mission_id→任务 等）；非 JSON 原样截断
-  const s = summarizeArgs(a);
+  const s = summarizeArgs(step.argsText);
   return s.length > 60 ? s.slice(0, 60) + '…' : s;
 }
 
@@ -1484,7 +1558,11 @@ const GROUP_META: Record<string, { title: string; icon: string }> = {
   web_search: { title: '联网搜索', icon: 'globe' },
   read_file: { title: '读文件', icon: 'file' },
   write_file: { title: '写文件', icon: 'file' },
-  list_dir: { title: '列目录', icon: 'file' },
+  edit_file: { title: '改文件', icon: 'file' },
+  list_files: { title: '列目录', icon: 'file' },
+  doc_toolbox: { title: '文档工具箱', icon: 'file' },
+  execute: { title: '运行脚本', icon: 'play-circle' },
+  convert_document: { title: '转成 PDF', icon: 'file' },
   search_knowledge: { title: '知识库', icon: 'book' },
   todo_write: { title: '任务清单', icon: 'check-circle' },
   submit_plan: { title: '计划', icon: 'flag' }
@@ -1516,7 +1594,16 @@ function groupIcon(name: string): string {
 
 /** 三段式详情：参数段（键值对，最多 8 对） */
 function toolParams(step: AssistantStep) {
-  return argPairs(step.argsText);
+  const pairs = argPairs(step.argsText);
+  if (!isFileWriteStep(step)) {
+    return pairs;
+  }
+  // 文件正文不进参数区（10 MB 的 content 铺进 span 会把页面卡死）：只报字数
+  return pairs.map((p) =>
+    p.raw === 'content' || p.raw === 'old_text' || p.raw === 'new_text'
+      ? { ...p, v: `${p.v.length} 字（正文在文件里，不在这里铺开）` }
+      : p
+  );
 }
 /** 失败行的错误正文：ask_user 有专门的人话口径，其它工具原样截 300 字 */
 function toolErrorText(step: AssistantStep): string {
@@ -1535,7 +1622,11 @@ function toolResultBrief(step: AssistantStep): string {
 function toolRaw(step: AssistantStep): string {
   const parts: string[] = [];
   if (step.argsText) {
-    parts.push('参数：\n' + step.argsText);
+    // 写文件的参数里带着整份正文——原始 JSON 只留开头，别把 10 MB 塞进 <pre>
+    const args = isFileWriteStep(step) && step.argsText.length > 2000
+      ? step.argsText.slice(0, 2000) + '\n…（参数过长，已省略）'
+      : step.argsText;
+    parts.push('参数：\n' + args);
   }
   if (step.resultFull) {
     parts.push('结果：\n' + step.resultFull);
@@ -1894,6 +1985,11 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
         opacity: 0.6;
         cursor: default;
       }
+    }
+    /* 这一项不能直接撤（同一文件后面又改过 / 没记下文件）：按钮的位置换一句短说明，整句原因在悬停里 */
+    .ad-stuck {
+      flex: none;
+      color: var(--dcs-text-secondary);
     }
   }
 
@@ -2923,6 +3019,13 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
   &.st-ok .s-verb {
     color: var(--dcs-text-secondary);
   }
+}
+
+.turn-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .bub {

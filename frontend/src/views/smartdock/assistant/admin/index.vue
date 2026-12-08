@@ -12,6 +12,8 @@
         <button type="button" :class="{ on: tab === 'overview' }" @click="jumpTo('overview')">总览</button>
         <button v-if="canConfig" type="button" :class="{ on: tab === 'caps' }" @click="jumpTo('caps')">能力</button>
         <button v-if="canConfig" type="button" :class="{ on: tab === 'rules' }" @click="jumpTo('rules')">规则</button>
+        <button v-if="canConfig" type="button" :class="{ on: tab === 'files' }" title="会话文件" @click="jumpTo('files')">文件</button>
+        <button v-if="canRuntime" type="button" :class="{ on: tab === 'runtime' }" @click="jumpTo('runtime')">运行环境<span class="adm-new">新</span></button>
         <button v-if="canConfig || canFeedback" type="button" :class="{ on: tab === 'ops' }" @click="jumpTo('ops')">运营</button>
       </nav>
       <span class="adm-sub">总览看现状 · 能力看它会什么、谁能用 · 规则定租户的规矩 · 运营看出过什么事</span>
@@ -121,6 +123,268 @@
       </div>
 
       <!-- ============ 能力：一条控制台（工具栏 + 表格 + 行内改档 + 勾选批量 + 底部出口） ============ -->
+      <!-- 会话文件（写文件 Q8，2026-12-04）：五行——存储位置 / 保留期限 / 容量上限 / 留底份数 / 当前占用。
+           数字全部来自 /assistant/admin/workspace 现算，不写死。 -->
+      <div v-show="tab === 'files'" v-if="canConfig" class="adm-pane">
+        <section class="adm-sec">
+          <div class="sec-head">
+            <div class="sec-ttl">
+              <b>会话文件</b>
+              <span class="sec-note">助手写出来的文件存在服务器本地盘；这里只看现状，不改任何东西</span>
+            </div>
+            <el-button link type="primary" size="small" :loading="wsLoading" @click="loadWorkspaceInfo">刷新</el-button>
+          </div>
+          <el-descriptions v-loading="wsLoading" :column="1" border size="small">
+            <el-descriptions-item label="存储位置">{{ wsInfo?.basePath ?? '—' }}</el-descriptions-item>
+            <el-descriptions-item label="保留期限">超过 {{ wsInfo?.retentionDays ?? '—' }} 天没访问自动清理（每天 03:40）</el-descriptions-item>
+            <!-- 多审二轮第 4 席 P2-3：上限的三句话口径要写全——会话额不含留底和归档、每人额含留底不含归档、
+                 而「当前占用」是盘上实际（含归档），所以可能大于上限；原先只写「含留底」，两行数字并排看会打架 -->
+            <el-descriptions-item label="容量上限">
+              每个会话 {{ wsInfo?.sessionQuotaMb ?? '—' }} MB（只算当前文件，不含留底与系统归档）·
+              每人 {{ wsInfo?.userQuotaMb ?? '—' }} MB（含留底，不含系统归档）
+            </el-descriptions-item>
+            <el-descriptions-item label="留底份数">每个文件保留最近 {{ wsInfo?.backupVersions ?? '—' }} 版，可恢复</el-descriptions-item>
+            <el-descriptions-item label="当前占用">
+              {{ formatBytes(wsInfo?.usedBytes ?? 0) }} · {{ wsInfo?.sessionDirs ?? 0 }} 个会话文件夹
+              <span class="cell-note">（盘上实际占用，含留底与系统归档，所以可能大于上面的上限）</span>
+              <span v-if="wsOldestText" class="cell-note"> · 最久没动的是 {{ wsOldestText }}</span>
+            </el-descriptions-item>
+          </el-descriptions>
+        </section>
+      </div>
+
+      <!-- ============ 运行环境（第二道门，Q4-1 / Q5-1 / Q15-1；只授超管） ============ -->
+      <div v-show="tab === 'runtime'" v-if="canRuntime" class="adm-pane">
+        <!-- 运行代理（broker）路线：两栏布局，照模拟界面 m1a / m9a（20261208-runenv 施工计划 4.4 / 裁定 11）。
+             布局由后端下发的 route 决定，前端不在本地猜；两栏与缺件卡的文字全部用后端下发的字符串，前端只负责摆 -->
+        <section v-if="rtPane === 'broker'" class="adm-sec rt-sec" v-loading="rtLoading">
+          <div class="sec-head">
+            <div class="sec-ttl"><b>运行环境</b></div>
+            <div class="rt-head-right">
+              <el-tag :type="rtTone" size="small" effect="light">{{ rtStale ? `上次检测于 ${rtLastCheckShort}` : (rt?.statusText ?? '—') }}</el-tag>
+              <el-button link type="primary" size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
+            </div>
+          </div>
+          <p class="rt-head-note">{{ rtHeadNote }}</p>
+
+          <div v-if="rtStale" class="rt-stale">
+            <i>!</i>
+            <div><b>这不是刚测的。</b>下面看到的是上次检测的结果（{{ rtLastCheckText || '时间未知' }}），不是这一趟刚测的。点「重新检测」再确认。</div>
+          </div>
+
+          <!-- 缺件（R9，缺 ≥1 样才出现）：页头说明已换成缺件那句；缺件卡＋「已经能用的」卡照 m9a，摆在两栏上面 -->
+          <div v-if="rtMissing" class="rt-miss">
+            <div class="rt-card">
+              <div class="rt-card-head">
+                <b class="rt-card-ttl">这台机器缺 {{ rtMissing.count }} 样</b>
+                <span class="rt-badge">只提醒</span>
+              </div>
+              <p class="rt-card-note">{{ rtMissing.note }}</p>
+              <div v-for="m in rtMissing.missing" :key="m.key" class="rt-row">
+                <span class="rt-glyph" :class="`rt-glyph-${m.state || 'plain'}`">{{ rowGlyph(m.state) }}</span>
+                <span class="rt-step-txt">
+                  <b>{{ m.label }}</b>
+                  <i>{{ m.value }}</i>
+                </span>
+              </div>
+              <div class="rt-cmd">
+                <code>{{ rtMissing.command }}</code>
+                <el-button size="small" @click="copyText(rtMissing?.command ?? '', '已复制那条命令')">复制</el-button>
+              </div>
+              <p class="rt-cmd-note">{{ rtMissing.commandNote }}</p>
+            </div>
+            <div class="rt-card">
+              <div class="rt-card-head"><b class="rt-card-ttl">已经能用的</b></div>
+              <p class="rt-ready-txt">{{ (rtMissing?.readyTools ?? []).join(' · ') }}</p>
+            </div>
+          </div>
+
+          <!-- 两栏（照 m1a）：栏一「这台机器」是标签—值行；栏二「这个服务进程」行首字形按 rowGlyph -->
+          <div class="rt-cols">
+            <div v-if="rtHostLayer" class="rt-card">
+              <div class="rt-card-head">
+                <b class="rt-card-ttl">{{ rtHostLayer.title }}</b>
+                <span class="rt-badge" :class="`rt-badge-${rtHostLayer.tone || 'muted'}`">{{ rtHostLayer.badge }}</span>
+              </div>
+              <p class="rt-card-note">{{ rtHostLayer.note }}</p>
+              <div class="rt-kvs">
+                <div v-for="row in rtHostLayer.rows" :key="row.key" class="rt-kv">
+                  <!-- 没过 / 没测才画字形（✗ 红 / – 灰）；全好的行不画，照模拟界面 m1a。后端给每一行都带了状态，
+                       以前这一栏只摆「标签—值」，docker 连不上那一行在页面上看不出是 ✗（主审对账 2026-12-08） -->
+                  <span v-if="row.state === 'fail' || row.state === 'skip'" class="rt-glyph" :class="`rt-glyph-${row.state}`">{{ rowGlyph(row.state) }}</span>
+                  <!-- 这一栏只要有一行画了字形，其余行就留同样宽的空位：标签列和值列逐行对齐
+                       （不留位的话「最近检测」那一行比别的行靠左 30px，主审读图 2026-12-08）。全好的状态一个位都不占 -->
+                  <span v-else-if="rtHostHasGlyph" class="rt-glyph rt-glyph-blank" aria-hidden="true"></span>
+                  <span class="rt-k">{{ row.label }}</span>
+                  <span class="rt-v">{{ row.value }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="rtProcLayer" class="rt-card">
+              <div class="rt-card-head">
+                <b class="rt-card-ttl">{{ rtProcLayer.title }}</b>
+                <span class="rt-badge" :class="`rt-badge-${rtProcLayer.tone || 'muted'}`">{{ rtProcLayer.badge }}</span>
+              </div>
+              <p class="rt-card-note">{{ rtProcLayer.note }}</p>
+              <div class="rt-rows">
+                <div v-for="row in rtProcLayer.rows" :key="row.key" class="rt-row">
+                  <span class="rt-glyph" :class="`rt-glyph-${row.state || 'plain'}`">{{ rowGlyph(row.state) }}</span>
+                  <span class="rt-step-txt">
+                    <b>{{ row.label }}</b>
+                    <i>{{ row.value }}</i>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 「怎么接上」：与本地路线同一套（runtimeHint.ts 的文案；方框和「复制」给的都是后端下发的 hintLines）。
+               摆在两栏正下方——两栏里刚说了「卡在哪」，紧接着就是「怎么办」，不用翻过整张加固清单才找到
+               （主审视觉验收：放在最底下时 1440 档首屏完全看不到，2026-12-08） -->
+          <div v-if="rt?.hint" class="rt-hint">
+            <div class="rt-hint-top">
+              <p>
+                <b>{{ rtHintCopy.label }}</b>
+                <template v-for="(seg, i) in rtHintCopy.lead" :key="i">
+                  <code v-if="typeof seg === 'object'">{{ seg.code }}</code>
+                  <template v-else>{{ seg }}</template>
+                </template>
+              </p>
+              <el-button size="small" @click="copyText(rtHintLines, rtHintCopy.copied)">{{ rtHintCopy.button }}</el-button>
+            </div>
+            <pre>{{ rtHintLines }}</pre>
+            <div class="rt-hint-note">{{ rtHintCopy.note }}</div>
+          </div>
+          <div v-if="rt?.hint && rtHintCopy.cost" class="rt-warn">
+            <i>!</i>
+            <div><b>{{ rtHintCopy.cost.head }}</b>{{ rtHintCopy.cost.text }}</div>
+          </div>
+
+          <div class="rt-switch">
+            <div class="rt-switch-txt">
+              <b>允许助手跑脚本</b>
+              <p>{{ rtSwitchNote }}</p>
+            </div>
+            <el-switch v-model="rtOn" :loading="rtSaving" active-text="开" inactive-text="关" @change="onRuntimeToggle" />
+          </div>
+
+          <div class="rt-hard">
+            <div class="rt-sub-ttl"><b>加固清单</b><span class="cell-note">{{ rtHardSub }}</span></div>
+            <div v-for="h in rt?.hardening ?? []" :key="h.key" class="rt-step rt-hard-row" :class="{ ok: h.ok && h.measured !== false, none: h.measured === false }">
+              <span class="rt-dot">{{ hardeningGlyph(h) }}</span>
+              <span class="rt-step-txt">
+                <b>{{ h.label }}</b>
+                <i>{{ h.detail }}</i>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 本地路线（后端自己直连 Docker）：现有布局原样保留（20261208-runenv 裁定 11）；「没装 Docker？」只在这条路线出现。
+             v-else-if="rt"：拿到检测结果才画——数据没到之前先画下面那一小块等待态，别在遮罩底下闪一帧旧布局 -->
+        <section v-else-if="rt" class="adm-sec rt-sec" v-loading="rtLoading">
+          <div class="sec-head">
+            <div class="sec-ttl">
+              <b>运行环境</b>
+              <span class="sec-note">跑脚本关在一个隔离的小房间里：不联网、非 root、只挂本会话的文件、限时限内存。默认关，只有超级管理员能开</span>
+            </div>
+            <div class="rt-head-right">
+              <el-tag :type="rtTone" size="small" effect="light">{{ rtStale ? `上次检测于 ${rtLastCheckShort}` : (rt?.statusText ?? '—') }}</el-tag>
+              <el-button link type="primary" size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
+            </div>
+          </div>
+
+          <div class="rt-switch">
+            <div class="rt-switch-txt">
+              <b>允许助手跑脚本</b>
+              <p>打开时先做三步检测，<b>三步全过才真的打开</b>；之后每天凌晨复检，每次使用前再探一次（3 秒）。</p>
+              <p v-if="rtLastCheckText" class="cell-note">最近一次检测：{{ rtLastCheckText }}</p>
+            </div>
+            <el-switch v-model="rtOn" :loading="rtSaving" active-text="开" inactive-text="关" @change="onRuntimeToggle" />
+          </div>
+
+          <div v-if="rtStale" class="rt-stale">
+            <i>!</i>
+            <div><b>这不是刚测的。</b>下面看到的是上次检测的结果（{{ rtLastCheckText || '时间未知' }}），不是这一趟刚测的。点「重新检测」再确认。</div>
+          </div>
+
+          <div class="rt-steps">
+            <div v-for="(s, i) in rt?.steps ?? []" :key="s.key" class="rt-step" :class="{ ok: s.ok }">
+              <span class="rt-dot">{{ s.ok ? '✓' : '✗' }}</span>
+              <span class="rt-step-txt">
+                <b>{{ i + 1 }}. {{ s.label }}</b>
+                <i>{{ s.detail }}</i>
+                <details v-if="s.reason" class="rt-reason">
+                  <summary>查看原因</summary>
+                  <pre>{{ s.reason }}</pre>
+                </details>
+              </span>
+            </div>
+          </div>
+
+          <!-- 「怎么接上」（拍板示意图 12-2）：一句话 → 方框里只有要加的那几行 → 一句说明；代价单独一条，紧跟在下面。
+               方框和「复制」给的都是后端单独下发的 hintLines——以前放的是整段说明，点「复制这两行」复制进去 5 行说明文字（2026-12-06 自抓） -->
+          <div v-if="rt?.hint" class="rt-hint">
+            <div class="rt-hint-top">
+              <p>
+                <b>{{ rtHintCopy.label }}</b>
+                <template v-for="(seg, i) in rtHintCopy.lead" :key="i">
+                  <code v-if="typeof seg === 'object'">{{ seg.code }}</code>
+                  <template v-else>{{ seg }}</template>
+                </template>
+              </p>
+              <el-button size="small" @click="copyText(rtHintLines, rtHintCopy.copied)">{{ rtHintCopy.button }}</el-button>
+            </div>
+            <pre>{{ rtHintLines }}</pre>
+            <div class="rt-hint-note">{{ rtHintCopy.note }}</div>
+          </div>
+          <div v-if="rt?.hint && rtHintCopy.cost" class="rt-warn">
+            <i>!</i>
+            <div><b>{{ rtHintCopy.cost.head }}</b>{{ rtHintCopy.cost.text }}</div>
+          </div>
+
+          <div class="rt-hard">
+            <div class="rt-sub-ttl"><b>加固清单</b><span class="cell-note">{{ rtHardSub }}</span></div>
+            <div v-for="h in rt?.hardening ?? []" :key="h.key" class="rt-step rt-hard-row" :class="{ ok: h.ok && h.measured !== false, none: h.measured === false }">
+              <span class="rt-dot">{{ hardeningGlyph(h) }}</span>
+              <span class="rt-step-txt">
+                <b>{{ h.label }}</b>
+                <i>{{ h.detail }}</i>
+              </span>
+            </div>
+          </div>
+
+          <div v-if="!rtAllOk" class="rt-install">
+            <div class="rt-sub-ttl">
+              <b>没装 Docker？</b>
+              <span class="cell-note">这里只提醒、给命令——服务端不替管理员改系统（没有「安装」按钮）</span>
+            </div>
+            <div v-for="it in rt?.installs ?? []" :key="it.os" class="rt-inst-row">
+              <span class="rt-os">{{ it.os }}</span>
+              <code>{{ it.command }}</code>
+              <el-button link type="primary" size="small" @click="copyText(it.command, '已复制安装命令')">复制</el-button>
+            </div>
+            <div class="rt-docs">
+              <span>部署文档：{{ rt?.docsHint ?? 'docs/deploy.md（仓库根目录）' }}</span>
+              <el-button link type="primary" size="small" @click="openDeployDoc">打开文档</el-button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 还没拿到检测结果（第一次读、或读失败）：只画标题和一行话。以前这里先画本地路线那一整套、
+             数据到了再换成 broker 两栏——加载遮罩底下会闪一帧旧布局（主审视觉验收抓到，2026-12-08） -->
+        <section v-else class="adm-sec rt-sec rt-wait" v-loading="rtLoading">
+          <div class="sec-head">
+            <div class="sec-ttl"><b>运行环境</b></div>
+            <div class="rt-head-right">
+              <el-tag type="info" size="small" effect="light">—</el-tag>
+              <el-button link type="primary" size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
+            </div>
+          </div>
+          <p class="rt-head-note">{{ rtLoading ? '正在读取检测结果…' : '还没拿到运行环境的检测结果——点右上角「重新检测」再试一次。' }}</p>
+        </section>
+      </div>
+
       <div v-show="tab === 'caps'" v-if="canConfig" class="adm-pane">
         <section class="adm-sec cap-card">
           <!-- 工具栏：位置永远固定（搜能力 / 按角色看 / 只看高危 / 一键收紧） -->
@@ -271,6 +535,36 @@
           </div>
           <!-- 有清单但筛空才说「没有符合条件」；清单本身为空时以上一条「加载失败」为准，不再两句同屏 -->
           <div v-else-if="tgRows.length && !tgLoading" class="cap-empty">没有符合条件的能力</div>
+
+          <!-- 工具面（按场景裁剪）（运行环境与文档工具链板 R4-1，2026-12-08）：
+               助手每一轮按「手头有什么」拿工具，这里按三档场景看它会拿到哪些、不给的为什么。
+               数据来自 GET /assistant/admin/tool-scene（后端 ToolScenePolicy 的原话），本页只渲染。 -->
+          <div v-if="tgRows.length && !tgLoading" class="ts-card">
+            <div class="ts-head">
+              <b>工具面（按场景裁剪）</b>
+              <span class="ts-sub">助手每一轮按「手头有什么」拿工具；不给的工具写一句为什么，模型只会拿到用得上的</span>
+              <div class="ts-scenes" role="group" aria-label="按场景看工具面">
+                <button
+                  v-for="s in TS_SCENES"
+                  :key="s.key"
+                  type="button"
+                  :aria-pressed="tsScene === s.key"
+                  @click="tsScene = s.key"
+                >
+                  {{ s.label }}
+                </button>
+              </div>
+            </div>
+            <div v-if="tsLoading" class="ts-note">正在读取这一档的工具面…</div>
+            <div v-else-if="tsFallback" class="ts-note">后端没应答，先按本地同词表镜像显示（数据以端点恢复后为准）</div>
+            <div class="ts-grid">
+              <div v-for="r in tsRows" :key="r.name" class="ts-row">
+                <span class="ts-name">{{ r.displayName }}</span>
+                <span class="ts-badge" :class="r.given ? 'is-given' : 'is-hidden'">{{ r.given ? '给' : '不给' }}</span>
+                <span v-if="!r.given" class="ts-why" :title="r.why || undefined">{{ r.why || '（后端没给原因）' }}</span>
+              </div>
+            </div>
+          </div>
 
           <div v-if="capLens !== 'all'" class="cap-note">
             正在以「{{ capLensName }}」的身份看：✓ 是能用的行，× 写了它需要的最低角色；暗掉的行这个角色用不到。
@@ -1915,6 +2209,9 @@ import {
   getAssistantHealth,
   type AssistantHealthReport
 } from '@/api/smartdock/assistant';
+import { getWorkspaceAdminInfo, type WorkspaceAdminInfoVo } from '@/api/smartdock/assistant/workspaceFile';
+import { checkRuntime, getRuntime, toggleRuntime, type RuntimeVo } from '@/api/smartdock/assistant/runtime';
+import { formatBytes } from '@/components/Assistant/fileCard';
 import { listTenantWallet } from '@/api/smartdock/tenant-wallet';
 // 额度三级管控批（Q21=1）：档位按钮要读本周积分池（周池 ÷ 7 ÷ 在册人数 现算）
 import { getMyCreditSummary } from '@/api/smartdock/ai-credit';
@@ -1938,19 +2235,45 @@ import { ACT, LOG_ST, logSt } from '@/components/Assistant/useAssistant';
 import { fmtIsoTime } from '@/components/Assistant/util';
 import { applyAssistantName } from '@/components/Assistant/nameState';
 import { skillLastUsedText } from './skillUsageText';
+import { SCENES as TS_SCENES, fetchToolScene, sceneRows, type SceneKey, type ToolSceneRow } from './toolScene';
 // 额度三级管控批（Q21=1）：档位现算抽成纯函数，按 0/1/20 人三规模单测（creditTier.test.ts）
 import { computeCreditTiers, creditTierFormulaText } from './creditTier';
+// 运行环境页「怎么接上」那块话：文案抽成纯函数，照拍板示意图 12-2 逐字钉单测（runtimeHint.test.ts）
+import { runtimeHintCopy } from './runtimeHint';
+// 运行环境页两种布局共用的纯函数（路线判定 / 行首字形 / 加固三态 / 三句话案）：逐字钉单测（runtimePane.test.ts）
+import { hardeningGlyph, isStaleResult, paneHardeningSub, paneHeadNote, paneMode, paneSwitchNote, rowGlyph } from './runtimePane';
 
 const userStore = useUserStore();
 const router = useRouter();
 /** 题2：窄屏收起低价值列/放开内层限高都用它（760 是拍板口径，与壳层 992 断点各管一段） */
 const isNarrow = useMediaQuery('(max-width: 760px)');
 
-/** 四段导航：总览 / 能力 / 规则 / 运营（原 8 个平铺页签，同类项合一） */
+/** 四段导航：总览 / 能力 / 规则 / 运营（原 8 个平铺页签，同类项合一）；文件=写文件批加的会话文件页 */
 const tab = ref('overview');
+/** 写文件 Q8：管理页「会话文件」页签（五行全部来自后端现算） */
+const wsInfo = ref<WorkspaceAdminInfoVo | null>(null);
+const wsLoading = ref(false);
+const wsOldestText = computed(() =>
+  wsInfo.value?.oldestAccessedAt ? new Date(wsInfo.value.oldestAccessedAt).toLocaleDateString('zh-CN') : ''
+);
+async function loadWorkspaceInfo() {
+  if (!canConfig.value || wsLoading.value) {
+    return;
+  }
+  wsLoading.value = true;
+  try {
+    wsInfo.value = await getWorkspaceAdminInfo();
+  } catch {
+    // 读不到就显示「—」，用户可点刷新重试；管理页不弹红条
+  } finally {
+    wsLoading.value = false;
+  }
+}
 /** 权限闸（模板里多处复用，集中成 computed 避免逐处 checkPermi） */
 const canConfig = computed(() => checkPermi(['smartdock:assistant:config']));
 const canFeedback = computed(() => checkPermi(['smartdock:assistant:feedback:query']));
+/** 运行环境页签只授超级管理员（菜单 11996 只给角色 1；租户管理员既看不到也调不通） */
+const canRuntime = computed(() => checkPermi(['smartdock:assistant:runtime']));
 const loading = ref(false);
 const saving = ref(false);
 const cfg = ref<AssistantEffectiveConfig>({
@@ -3084,6 +3407,43 @@ function fuTone(k: string): string {
   return k === 'succeeded' ? 'ok' : k === 'answer-too-short' || k === 'budget-gated' ? 'mid' : 'bad';
 }
 
+/* ===== 工具面（按场景裁剪）（R4-1，2026-12-08）=====
+   三档各拉一次端点；端点没应答时退本地同词表镜像（toolScene.ts），页面标注是镜像。 */
+const tsScene = ref<SceneKey>('chat');
+const tsRows = ref<ToolSceneRow[]>([]);
+const tsLoading = ref(false);
+const tsFallback = ref(false);
+const tsCache = new Map<SceneKey, ToolSceneRow[]>();
+async function loadToolScene(scene: SceneKey) {
+  const cached = tsCache.get(scene);
+  if (cached) {
+    tsRows.value = cached;
+    tsFallback.value = false;
+    return;
+  }
+  tsLoading.value = true;
+  try {
+    const vo = await fetchToolScene(scene);
+    const rows = (vo?.rows ?? []).map((r) => ({
+      name: r.name,
+      displayName: r.displayName || r.name,
+      category: r.category ?? '',
+      given: !!r.given,
+      why: r.why ?? ''
+    }));
+    tsCache.set(scene, rows);
+    tsRows.value = rows;
+    tsFallback.value = false;
+  } catch {
+    // 端点没应答：按本地同词表镜像兜底渲染（页面上标注），不冒充后端结论
+    tsRows.value = sceneRows(scene);
+    tsFallback.value = true;
+  } finally {
+    tsLoading.value = false;
+  }
+}
+watch(tsScene, (s) => void loadToolScene(s), { immediate: true });
+
 /* ===== 能力数据源（能力清单 + 行为总纲） ===== */
 const panoLoading = ref(false);
 const panoTools = ref<AssistantPanoramaTool[]>([]);
@@ -3155,8 +3515,108 @@ async function copyText(text: string, okMsg: string) {
     ElMessage.warning('复制失败——请手动选中文本复制');
   }
 }
-function copyFullPrompt() {
-  void copyText(panoSysPrompt.value || panoSegments.value.map((s) => s.content).join('\n\n'), '已复制完整提示词');
+/* ===== 运行环境页签（写文件总板 v1.2 Q4-1 / Q5-1 / Q15-1） ===== */
+const rt = ref<RuntimeVo | null>(null);
+const rtLoading = ref(false);
+const rtSaving = ref(false);
+/** 开关的本地态：以后端返回的 enabled 为准（三步没全过时后端仍是关，开关要跟着回弹） */
+const rtOn = ref(false);
+const rtLastCheckText = computed(() =>
+  rt.value?.lastCheckAt ? new Date(rt.value.lastCheckAt).toLocaleString('zh-CN') : ''
+);
+/** 短一点的「上次检测于」：标签里放得下（月-日 时:分） */
+const rtLastCheckShort = computed(() => {
+  const t = rt.value?.lastCheckAt;
+  if (!t) return '时间未知';
+  const d = new Date(t);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}-${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+});
+/**
+ * 旧结论（波 A 第 36 件）：本进程没测过（runId 为空）或这次没连上后端时，页面上的「全过」是上一次的，
+ * 不能当成刚测的——标签改标「上次检测于 …」，下面加一条说明。
+ */
+const rtStale = ref(false);
+/** 三步全过：全过时「没装 Docker？」整块收起（波 A 第 10 件） */
+const rtAllOk = computed(() => !!rt.value && rt.value.steps.length === 3 && rt.value.steps.every((s) => s.ok));
+/**
+ * 「怎么接上」那块话按种类换（后端 hintKind）：没有控制通道 = 加两行；会话文件夹目录在宿主机上不是同一个位置 = 加一行。
+ * 文案在 ./runtimeHint.ts（照拍板示意图 12-2，逐字钉了单测）；这里只管取。
+ */
+const rtHintCopy = computed(() => runtimeHintCopy(rt.value?.hintKind));
+/** 方框里和「复制」给的内容：后端单独下发的要加的那几行。只有旧后端（没这个字段）才退回整段说明——新前端配旧后端的过渡 */
+const rtHintLines = computed(() => rt.value?.hintLines || rt.value?.hint || '');
+const rtTone = computed(() => {
+  if (!rt.value || rtStale.value) return 'info';
+  if (rt.value.ready) return 'success';
+  return rt.value.status === 'UNAVAILABLE' ? 'danger' : 'info';
+});
+/**
+ * 两种布局由后端下发的 route 决定（20261208-runenv 裁定 11）：broker = 两栏新布局（照 m1a / m9a），
+ * local / 旧后端没这个字段 = 现有布局，前端不在本地猜。
+ * 三句话案（页头说明 / 开关说明 / 加固清单副标题）在 ./runtimePane.ts（broker 照施工计划 3.3 逐字，
+ * 本地沿用今天页面上的原句），逐字钉了单测；这里只管取。
+ */
+const rtPane = computed(() => paneMode(rt.value));
+const rtHeadNote = computed(() => paneHeadNote(rtPane.value, rt.value?.missing?.count ?? undefined));
+const rtSwitchNote = computed(() => paneSwitchNote(rtPane.value));
+const rtHardSub = computed(() => paneHardeningSub(rtPane.value));
+/** 两栏数据源：后端 layers 里 key = host（这台机器）/ process（这个服务进程）的那一栏（契约见施工计划 3.3） */
+const rtHostLayer = computed(() => rt.value?.layers?.find((l) => l.key === 'host') ?? null);
+/** 栏一有没有哪一行要画字形（没过 / 没测）：有 → 其余行留同样宽的空位，标签列和值列才对得上 */
+const rtHostHasGlyph = computed(() =>
+  !!rtHostLayer.value?.rows.some((row) => row.state === 'fail' || row.state === 'skip')
+);
+const rtProcLayer = computed(() => rt.value?.layers?.find((l) => l.key === 'process') ?? null);
+/** 缺件（R9）：count >= 1 才画缺件卡与「已经能用的」卡 */
+const rtMissing = computed(() => (rt.value?.missing && rt.value.missing.count >= 1 ? rt.value.missing : null));
+async function loadRuntime(recheck = false) {
+  if (!canRuntime.value || rtLoading.value) {
+    return;
+  }
+  rtLoading.value = true;
+  try {
+    rt.value = recheck ? await checkRuntime() : await getRuntime();
+    rtOn.value = rt.value.enabled;
+    // 本进程测过（runId 非空）才是刚测的；后端重启后还没测过 → 标「上次检测于 …」
+    rtStale.value = isStaleResult(rt.value);
+    if (recheck) {
+      ElMessage.success(rt.value.ready ? '三步全过，运行正常' : '检测完了——哪一步没过看下面');
+    }
+  } catch {
+    // 读不到就留着上一次的结果，页面不弹红条（管理页自处理）——
+    // 但必须标成「不是刚测的」：后端停了还显示上一次的「全过」，用户会按错信息操作（波 A 第 36 件）
+    rtStale.value = true;
+  } finally {
+    rtLoading.value = false;
+  }
+}
+async function onRuntimeToggle(v: boolean | string | number) {
+  const want = Boolean(v);
+  if (!rt.value || rtSaving.value) return;
+  rtSaving.value = true;
+  try {
+    rt.value = await toggleRuntime(want);
+    rtOn.value = rt.value.enabled;
+    rtStale.value = isStaleResult(rt.value);
+    if (want && !rt.value.enabled) {
+      ElMessage.warning('三步没全过，开关保持关——上面写着卡在哪一步');
+    } else {
+      ElMessage.success(want ? '运行环境已打开' : '运行环境已关闭');
+    }
+  } catch {
+    rtOn.value = rt.value?.enabled ?? false;
+    ElMessage.error('没保存成功，再试一次');
+  } finally {
+    rtSaving.value = false;
+  }
+}
+/** 「打开文档」：部署文档在仓库里，指到公开仓的 docs/deploy.md */
+function openDeployDoc() {
+  window.open('https://gitee.com/rickie182/smart-dock/blob/master/docs/deploy.md', '_blank', 'noopener');
+}
+
+function copyFullPrompt() {  void copyText(panoSysPrompt.value || panoSegments.value.map((s) => s.content).join('\n\n'), '已复制完整提示词');
 }
 function copyOneSegment() {
   if (activeSegment.value) void copyText(activeSegment.value.content, '已复制这一段');
@@ -3734,8 +4194,18 @@ const CAP_DESC: Record<string, string> = {
   todo_write: '维护本次会话的任务清单（整表替换式），用户在侧栏能看到进度。',
   save_memory: '把用户偏好写成长期记忆，跨会话保留；用户可在「AI 助手记忆」页删除。',
   ask_user: '拿不准需求时弹一张选择题卡（最多 4 题、每题 2-4 个选项），用户选完再继续，不写入任何数据。',
-  read_file: '回读助手工作区里被归档的长工具结果（只在本会话目录、只读），长文件可以分段读。',
-  view_skill: '模型按需自取某个技能的详细做法（技能正文只在需要时读取，不常驻）。'
+  // 写文件总板 v1.2（2026-12-05）Q3-2：读三件是官方底座上的薄壳，read_file 不再只是「回读归档」
+  read_file: '读本会话文件夹里的文本文件（自己写的文件和被归档的超长结果都用它），只读，长文件可以分段读。',
+  grep_files: '在本会话文件夹里按文字内容搜索（字面文本、不是正则），返回文件、行号和该行内容，只读。',
+  glob_files: '在本会话文件夹里按文件名找文件（通配式，如 **/*.csv），只读。',
+  view_skill: '模型按需自取某个技能的详细做法（技能正文只在需要时读取，不常驻）。',
+  // 写文件拍板板（2026-12-04）Q3-2：三件每次都问；与后端 ToolRegistry.TOOL_META 的说明同一个意思
+  write_file: '在本会话文件夹里新建或覆盖一个纯文本文件（md / csv / json / txt）；覆盖前自动留底，可恢复上一版。',
+  edit_file: '精确替换本会话文件里的一段内容（原文必须只出现一处才改）；改之前自动留底。',
+  list_files: '列出本会话文件夹里已有的文件（路径 / 行数 / 第几版 / 更新时间），只读。',
+  // 写文件总板 v1.2（2026-12-05）Q6-1：文档工具箱每次都问；原件只读、产出一律另存为新文件
+  doc_toolbox: '看看或处理本会话里的 Excel / Word / PPT（看结构、读文字、按列改值、替换文字、转格式）；原件不动，结果另存为新文件。',
+  execute: '在隔离容器里跑一段脚本（不联网、非 root、只挂本会话的文件）；危险命令和不在白名单的命令直接拒绝。需要管理员先打开「运行环境」。'
 };
 function capDesc(row: TgRowUi): string {
   const first = row.toolNames[0];
@@ -4099,6 +4569,12 @@ async function onRestoreSkill() {
 /** 四段导航的懒加载（总览首屏已带齐数字/健康/能力快照，其余段进到才拉）。
  *  三审 P1：按各段权限分别收口——单一权限角色进段不该对无权端点连发请求（每条 403 都会弹通知）。 */
 function onTabChange(name: string | number) {
+  if (name === 'files') {
+    if (!wsInfo.value) void loadWorkspaceInfo();
+  }
+  if (name === 'runtime' && canRuntime.value && !rt.value) {
+    void loadRuntime();
+  }
   if (name === 'caps' && canConfig.value) {
     if (tgRows.value.length === 0 && !tgLoading.value) void loadToolGate();
     if (panoSegments.value.length === 0 && !panoLoading.value) void loadPanorama();
@@ -5592,6 +6068,18 @@ onMounted(() => {
           background: var(--el-color-primary);
         }
       }
+      /* 波 A 第 2 件（09C）：新页签带「新」小标（11 节展示细节表写了要带） */
+      .adm-new {
+        display: inline-block;
+        margin-left: 5px;
+        padding: 1px 5px;
+        border-radius: 999px;
+        background: var(--el-color-primary-light-9);
+        color: var(--el-color-primary);
+        font-size: 12px;
+        line-height: 1.5;
+        vertical-align: 2px;
+      }
     }
   }
   .adm-sub {
@@ -5902,6 +6390,111 @@ onMounted(() => {
     border-radius: var(--app-control-radius);
     font-size: 13px;
     color: var(--dcs-text-secondary);
+  }
+  /* ===== 工具面（按场景裁剪）（R4-1）：表格下面一张卡，三档切换；样式只跟能力卡同族（安静边框、小字） ===== */
+  .ts-card {
+    margin: 4px 0 10px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: var(--dcs-radius-sm);
+    background: #fff;
+    font-size: 13px;
+
+    .ts-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      color: var(--dcs-text-primary);
+
+      b {
+        font-weight: 600;
+      }
+      .ts-sub {
+        color: var(--dcs-text-secondary);
+        font-size: 12px;
+      }
+      .ts-scenes {
+        margin-left: auto;
+        display: flex;
+        gap: 4px;
+
+        button {
+          padding: 2px 10px;
+          border: 1px solid var(--el-border-color-lighter);
+          border-radius: 999px;
+          background: transparent;
+          font: inherit;
+          font-size: 12px;
+          color: var(--dcs-text-secondary);
+          cursor: pointer;
+
+          &:hover {
+            color: var(--dcs-text-primary);
+            border-color: var(--el-border-color);
+          }
+          &.on,
+          &[aria-pressed='true'] {
+            background: var(--el-color-primary-light-9);
+            border-color: var(--el-color-primary);
+            color: var(--el-color-primary);
+          }
+        }
+      }
+    }
+    .ts-note {
+      padding: 6px 10px;
+      border-top: 1px solid var(--el-border-color-lighter);
+      font-size: 12px;
+      color: var(--dcs-text-secondary);
+    }
+    .ts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 0;
+      border-top: 1px solid var(--el-border-color-lighter);
+    }
+    .ts-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--el-border-color-extra-light);
+      min-width: 0;
+
+      .ts-name {
+        flex: none;
+        font-weight: 500;
+        color: var(--dcs-text-primary);
+      }
+      .ts-badge {
+        flex: none;
+        padding: 0 7px;
+        border-radius: 999px;
+        font-size: 12px;
+        line-height: 18px;
+
+        &.is-given {
+          background: var(--el-color-success-light-9);
+          color: var(--el-color-success);
+        }
+        &.is-hidden {
+          background: var(--el-fill-color-light);
+          color: var(--dcs-text-secondary);
+        }
+      }
+      .ts-why {
+        flex: 1 1 auto;
+        min-width: 0;
+        /* 主审 2026-12-08 回修：原来 nowrap+省略号，三列网格里一句话被截成半句（读图抓到），
+           「不给的为什么」等于没写；改成换行显示，超长再靠 title 悬停看全 */
+        white-space: normal;
+        overflow-wrap: anywhere;
+        line-height: 18px;
+        font-size: 12px;
+        color: var(--dcs-text-placeholder);
+      }
+    }
   }
   .risk-badge {
     display: inline-block;
@@ -7440,4 +8033,409 @@ onMounted(() => {
   }
 }
 
+/* ===== 运行环境页签（写文件总板 v1.2 Q4-1 / Q5-1 / Q15-1） ===== */
+.rt-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rt-switch {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.rt-switch-txt b {
+  font-size: 14px;
+}
+.rt-switch-txt p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.6;
+}
+.rt-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.rt-step {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.rt-step .rt-dot {
+  flex: 0 0 auto;
+  width: 16px;
+  text-align: center;
+  font-weight: 700;
+}
+.rt-step.ok .rt-dot {
+  color: var(--el-color-success);
+}
+.rt-step:not(.ok) .rt-dot {
+  color: var(--el-color-danger);
+}
+.rt-step-txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.rt-step-txt i {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow-wrap: anywhere;
+}
+/* 原始报错折叠（波 A 第 12 件）：外面一句人话，Java / Docker 原文收在这里 */
+.rt-reason {
+  margin-top: 2px;
+  font-size: 12px;
+}
+.rt-reason summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--el-text-color-secondary);
+  user-select: none;
+}
+.rt-reason pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 旧结论提示（波 A 第 36 件）：后端停了 / 重启后还没测过，页面上是上一次的结果 */
+.rt-stale {
+  display: flex;
+  gap: 10px;
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--el-color-warning-light-9);
+  border: 1px solid var(--el-color-warning-light-5);
+  font-size: 12px;
+  line-height: 20px;
+}
+.rt-stale i {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: var(--el-color-warning);
+  color: var(--el-color-white);
+  font-style: normal;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+.rt-stale b {
+  font-weight: 600;
+}
+.rt-hint {
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: 4px;
+  background: var(--el-color-warning-light-9);
+  border: 1px solid var(--el-color-warning-light-5);
+  font-size: 13px;
+}
+/* 一句话说明和「复制」同一行；窄屏放不下时按钮自己掉到下一行 */
+.rt-hint-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.rt-hint-top p {
+  flex: 1 1 320px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--el-text-color-secondary);
+}
+.rt-hint-top p b {
+  margin-right: 4px;
+  color: var(--el-color-warning-dark-2);
+}
+.rt-hint-top p code {
+  padding: 1px 4px;
+  background: var(--el-fill-color-light);
+  border-radius: 2px;
+  color: var(--el-text-color-primary);
+  overflow-wrap: anywhere;
+}
+.rt-hint pre {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rt-hint-note {
+  margin-top: 8px;
+  font-size: 12px;
+}
+/* 代价条：紧跟在那几行下面（板上原文：必须写在那两行的旁边，不能只写在文档里） */
+.rt-warn {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--el-color-warning-light-9);
+  border: 1px solid var(--el-color-warning-light-5);
+  font-size: 12px;
+  line-height: 20px;
+}
+.rt-warn i {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: var(--el-color-warning);
+  color: var(--el-color-white);
+  font-style: normal;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+.rt-warn b {
+  font-weight: 600;
+}
+.rt-hard,
+.rt-install {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.rt-sub-ttl {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.rt-hard-row {
+  font-size: 13px;
+}
+.rt-inst-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 0;
+  flex-wrap: wrap;
+}
+.rt-os {
+  flex: 0 0 110px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.rt-inst-row code {
+  flex: 1;
+  min-width: 200px;
+  padding: 3px 6px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rt-docs {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+/* ===== broker 路线两栏布局（20261208-runenv 施工计划 4.4，照模拟界面 m1a / m9a）：安静边框、小标签，不用渐变辉光 ===== */
+/* 页头说明独占一行（m1a：标题行下面一句） */
+.rt-head-note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+/* 两栏：1440 并排，767 以下竖排（m1a / m1a-m） */
+.rt-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+.rt-card {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+.rt-card-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.rt-card-ttl {
+  font-size: 15px;
+}
+.rt-card-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  overflow-wrap: anywhere;
+}
+/* 徽章（m1a：「docker 在跑」绿 /「自己没有 docker」黄；m9a：「只提醒」灰 = 基础样式） */
+.rt-badge {
+  flex: 0 0 auto;
+  padding: 1px 10px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 999px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.rt-badge-ok {
+  border-color: var(--el-color-success-light-5);
+  background: var(--el-color-success-light-9);
+  color: var(--el-color-success);
+}
+.rt-badge-warn {
+  border-color: var(--el-color-warning-light-5);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+}
+.rt-badge-bad {
+  border-color: var(--el-color-danger-light-5);
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger);
+}
+/* 栏一「标签—值」行（m1a：左灰标签、右黑值；值可能是长路径，必须能折行） */
+.rt-kvs {
+  margin-top: 8px;
+}
+.rt-kv {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 5px 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.rt-k {
+  flex: 0 0 88px;
+  color: var(--el-text-color-secondary);
+}
+.rt-v {
+  min-width: 0;
+  /* 不加 break-all 那条规则——它会把英文单词从中间掰断（真机上见过「docker v/ersion」「docker.s/ock」）；
+     anywhere 够用：先在单词之间折，长路径放不下才从里面折 */
+  overflow-wrap: anywhere;
+}
+/* 栏二／缺件卡的「字形行」：行首小圆字形，✓ 绿 / ✗ 红 / 其余灰（文字全由后端下发） */
+.rt-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.rt-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.rt-glyph {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 999px;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-secondary);
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+.rt-glyph-pass {
+  background: var(--el-color-success-light-9);
+  color: var(--el-color-success);
+}
+.rt-glyph-fail {
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger);
+}
+/* 栏一的空位：这一栏有字形行时，没字形的行留同样宽的一格，标签列 / 值列才逐行对齐 */
+.rt-glyph-blank {
+  background: transparent;
+}
+/* 缺件卡（m9a）：可复制的命令一行＋方框下面那句 */
+.rt-miss {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.rt-cmd {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+.rt-cmd code {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rt-cmd-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.rt-ready-txt {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  overflow-wrap: anywhere;
+}
+/* 加固清单「没量」的行：弱化灰（裁定 1：没量不许冒充通过，也不许看着像失败；放在 ：not(.ok) 之后才盖得住红） */
+.rt-step.none .rt-dot {
+  color: var(--el-text-color-secondary);
+}
+@media (max-width: 767px) {
+  .rt-switch {
+    flex-direction: column;
+  }
+  .rt-os {
+    flex-basis: auto;
+  }
+  .rt-cols {
+    grid-template-columns: 1fr;
+  }
+}
 </style>
