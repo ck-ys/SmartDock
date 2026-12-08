@@ -120,7 +120,7 @@ OSS 上传事件 → `OssUploadedEventListener` 建单，判定序（顺序不�
 
 - Agent 按 `agentId` 注册到 AGUI 注册表，统一从 `POST /agui/run/{agentId}` 进入（内置 `smartdock-assistant` 助手应用；该端点由 starter jar 提供，不在本仓源码里）；
 - SSE 流式：前端走 `api/smartdock/assistant/aguiClient.ts` 的 `fetch + ReadableStream`（`utils/sse.ts` 是站内通知 EventSource，不是对话流）；
-- 工具循环三层：8 个平台工具（`ToolRegistry`）+ 3 个 `BizToolProvider` SPI（mission/profile/analytics，共 14 个业务工具）+ 租户级 MCP；页面上下文随对话框携带；
+- 工具循环三层：16 个平台工具（`ToolRegistry`）+ 3 个 `BizToolProvider` SPI（mission/profile/analytics，共 14 个业务工具）+ 租户级 MCP；页面上下文随对话框携带；
 - 会话状态落 `agentscope` schema（JDBC state store，独立 schema 隔离）；
 - 计费：ai-billing 的钱包/积分双轨（`tenant_wallet`、`ai_credit_ledger`）；
   幂等键只覆盖同一订阅内的重复帧，跨订阅或 agent 重建后的重放仍可能重复计费（`BillingModelDecorator` 注释已承认该边界）；

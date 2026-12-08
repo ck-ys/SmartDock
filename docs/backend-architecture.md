@@ -915,7 +915,7 @@ flowchart LR
 | 5 | 从内到外构造模型装饰器链（见 5.7） | L198-227 |
 | 6 | `new Toolkit()`、`PermissionContextState.Builder`、会话工作区 `s/<租户>/<用户>/<thread>` | L228-234 |
 | 7 | `autoAllow` 谓词 + `AuditScope` + `AssistantActionLedgerHook`（写操作审计） | L239-244 |
-| 8 | `ToolRegistry.registerAll(...)`：注册 8 个平台工具，**同循环**生成 ALLOW/ASK 规则 | L245-260 |
+| 8 | `ToolRegistry.registerAll(...)`：注册 16 个平台工具，**同循环**生成 ALLOW/ASK 规则 | L245-260 |
 | 9 | `ProviderToolRegistry.registerProviders(...)`：注册 mission/profile/analytics 三个 SPI 提供方 | L265-266 |
 | 10 | `McpPilotService.attachEnabled(...)`：挂启用中的 MCP 工具；单个失败只 warn 不连坐 | L271-277 |
 | 11 | 只读模式裁剪：只留 `view_skill` / `load_skill_through_path` / `read_file` + 只读 SPI + 勾选的只读 MCP | L283-302 |
@@ -960,7 +960,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  T["Toolkit<br/>本会话工具袋"] --> P["平台工具 8 个<br/>ToolRegistry.SPECS"]
+  T["Toolkit<br/>本会话工具袋"] --> P["平台工具 16 个<br/>ToolRegistry.SPECS"]
   T --> S["业务 SPI 工具<br/>ProviderToolRegistry"]
   T --> M["外部 MCP 工具<br/>McpPilotService"]
   P --> R["PermissionContext<br/>ALLOW / ASK 规则"]
@@ -971,7 +971,7 @@ flowchart TB
 
 | 层 | 谁提供 | 数量 | 例子 |
 |---|---|---:|---|
-| 平台内置 | `ToolRegistry.SPECS`（L87-138） | 8 | `web_search`、`read_attachment`、`submit_plan`、`ask_user`、`todo_write`、`save_memory`、`view_skill`、`read_file` |
+| 平台内置 | `ToolRegistry.SPECS` | 16 个注册项（名单由 `ToolRegistryGuardTest` 钉死） | 读文件三件 `read_file` / `grep_files` / `glob_files`；会话文件三件 `write_file` / `edit_file` / `list_files`；文档 `doc_toolbox` / `convert_document`；跑脚本 `execute`；以及 `web_search`、`read_attachment`、`submit_plan`、`ask_user`、`todo_write`、`save_memory`、`view_skill`。其中三件有开关：`save_memory` 要租户开了记忆、`convert_document` 要开了文档转换、`execute` 要运行环境体检三步全绿，否则不注册 |
 | 业务 SPI | `BizToolProvider` 实现方 | 3 个提供方 | mission：查任务/查我的待办/查提交/建任务；profile：查画像/圈人/分群概况/低分复核；analytics：总览/趋势/漏斗/留存/路径/自定义 |
 | 外部 MCP | `McpPilotService` 挂载 | 动态 | 管理员配置的 MCP server 工具；受 `mcp:<server>` 闸和角色档限制 |
 
@@ -1203,7 +1203,7 @@ sequenceDiagram
 | `elicitation` | 同上 L191-200 | MCP elicitation 表单 |
 | `cost_meta` | 同上 L210-220 | 本回合金额/token |
 | `memory_turn` | 同上 L226-247 | 记忆注入/更新统计 |
-| `auto_done` | 同上 L256-277 | 自动完成的可撤回动作 |
+| `auto_done` | 同上，`enrich` 末尾「批次里有 RUN_FINISHED」那一段（不写行号：这段改得勤，行号对不上过一次） | 第四档「自动改文件」自动执行的动作，收尾卡按它列可撤回项 |
 | `dcs-heartbeat` | `HeartbeatMiddleware` L49 | 20 秒心跳，喂前端 600 秒看门狗 |
 | `dcs-resume-truncated` | `AssistantRunStreamHub` L52 | 续看保留窗溢出提示 |
 
@@ -1294,7 +1294,7 @@ AutomationRunner.run
 | `MemoryInjectModelDecorator` | `engine/core/MemoryInjectModelDecorator.java:38` | 长期记忆注入 | `stream` | 按最后一条提问检索记忆，追加 system 消息 | 记忆不生效 |
 | `AssistantPiiModelDecorator` | `engine/security/AssistantPiiModelDecorator.java:23` | 出网脱敏 | `stream` | 姓名/手机/证件/邮箱逐块脱敏 | 原始 PII 出网 |
 | `BillingModelDecorator` | `infrastructure/BillingModelDecorator.java:216` | 计费 | `doStream` / `record` | 前置余额闸；聚合 usage；落账；成本累计 | 不扣费、不记 usage |
-| `ToolRegistry` | `engine/core/ToolRegistry.java:155` | 平台工具唯一登记处 | `registerAll` / `effectiveMinRoleSingle` | 8 个工具按角色/闸注册，同循环写权限规则 | 平台工具全消失 |
+| `ToolRegistry` | `engine/core/ToolRegistry.java:155` | 平台工具唯一登记处 | `registerAll` / `effectiveMinRoleSingle` | 16 个工具按角色/闸注册，同循环写权限规则 | 平台工具全消失 |
 | `ProviderToolRegistry` | `engine/core/ProviderToolRegistry.java:112` | SPI 工具注册 | `registerProviders` / `eligibleSpecs` | 收集 provider，过滤后桥接注册，写 ALLOW/ASK | 业务工具全不可用 |
 | `BizToolAgentAdapter` | `engine/core/BizToolAgentAdapter.java:32` | SPI → 引擎工具 | `doExecute` / `checkPermissions` | 只读放行、写类 ASK、审计、进度 | SPI 工具无法执行 |
 | `AssistantSkillGateMiddleware` | `engine/core/AssistantSkillGateMiddleware.java:55` | 技能可见性权威 | `filterVisible` / `visibleTo` | 停用遮罩 + minRole + 矩阵 | 技能对所有人可见 |

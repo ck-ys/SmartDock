@@ -18,6 +18,17 @@ cd frontend
 npm ci && npm run build:prod
 ```
 
+**后端镜像默认会装 docker 客户端**（只有旧路线「后端直连 Docker」要用，见第 4 节「运行环境」；只装客户端，
+不装守护进程）。这一步发生在 `docker compose build backend` 的时候，构建机要连得上至少一个 Docker 软件源：
+
+- 构建机不通外网、走运行代理（broker）路线、或不需要跑脚本：`INSTALL_DOCKER_CLI=false docker compose up -d --build backend`
+  （也可以写进 `deploy/.env`）。这样出来的镜像用不了旧路线：走旧路线时，管理台那页第一步会显示没找到 docker 命令。
+- 有自己的软件源：`DOCKER_CE_MIRRORS="地址1 地址2"`（多个地址用引号包住），构建时按顺序试。
+  默认是国内两个镜像站打头、官方源兜底。
+
+软件源的签名钥匙按指纹钉死：拿到的不是 Docker 官方那一把就立刻停下，没签过的包装不进来。
+三个软件源都连不上时构建会失败并列出试过的地址——要么修网络，要么用 `INSTALL_DOCKER_CLI=false` 跳过。
+
 ## 3. 一键起栈（deploy/）
 
 ```bash
@@ -29,7 +40,7 @@ docker compose up -d --build
 
 | 服务 | 镜像 | 说明 |
 |---|---|---|
-| postgres | postgres:17-alpine | 首次启动自动执行 `../backend/script/sql/baseline/`（01→07 依序，含 05 演示数据；不需要时在首次启动前移出该文件）|
+| postgres | postgres:17-alpine | 数据目录为空时首次启动自动执行 `deploy/sql/initdb/`：00 扩展 + 01..07（基线原文，含 05 演示数据；不需要演示数据时在首次启动前移出该文件）+ 08（全部增量迁移合并）。起来以后跑一次 `./scripts/verify-schema.sh`，表齐不齐以它为准 |
 | redis | redis:7-alpine | 会话/幂等/限流，AOF 开启（AOF：Redis 的追加式持久化文件，重启不丢已写入数据）|
 | minio | quay.io/minio（钉版）| 附件对象存储；9000 API / 9001 管理台（仅本机回环）|
 | backend | 自建（JDK21）| 8080；数据源/Redis 全走环境变量注入 |
@@ -60,6 +71,183 @@ docker compose up -d
 4. 上生产前必改三处口令：compose 的 `POSTGRES_PASSWORD/REDIS_PASSWORD/MINIO_PASSWORD`
    与 `backend/.../application.yml` 的 `jwt-secret-key`、`api-decrypt`（仓库内是可公开的演示默认值）；
 5. （可选）调低 JVM：编辑 compose 的 `JAVA_OPTS`。
+
+### 运行环境（跑脚本，可选）
+
+「运行环境」默认关。打开后助手可以在隔离容器里跑脚本：不联网、非 root、只挂本会话的文件、
+限时 / 限内存，跑完容器就拆。有两条路线：
+
+| 路线 | 谁去敲 docker 命令 | 适合 | 代价 |
+|---|---|---|---|
+| **运行代理（broker，推荐）** | 一个单独的小服务 broker，后端经内部网络请它代跑 | 后端也在容器里（本 compose 默认就是） | 多一个常驻容器（broker），多构建一个工具镜像 |
+| 旧路线：后端直连 | 后端自己敲 docker 命令 | 裸机部署，或本来就把 Docker 控制通道交给后端 | 后端容器 = 这台机器的最高权限；后端换成非 root 账号后，跑脚本会在「把房间交给小房间账号」那一步失败 |
+
+#### 路线一：运行代理（broker）
+
+后端不装 docker 客户端、不接控制通道。broker 是这套栈里唯一能控制宿主机 Docker 的服务，只认五件事
+（探活 / 领票 / 体检 / 跑一个任务 / 强拆，协议见 `deploy/broker/README.md`）：镜像、加固参数、挂哪个目录都由它自己定，
+后端说了不算；跑和体检还必须带一张 30 秒有效、只能用一次的票。会话文件夹不用迁：broker 查后端容器的挂载表，
+把后端看到的 `/app/data/assistant-workspace` 换成宿主机上的同一份，再挂进小房间。
+
+打开步骤：
+
+1. 生成令牌（只放环境变量，别写进源码）：
+
+   ```bash
+   openssl rand -base64 24
+   # 写进 deploy/.env（已 gitignore）：
+   #   SMARTDOCK_BROKER_TOKEN=<上面生成的值>
+   #   BROKER_SOURCE_CONTAINER=smartdock-backend      # compose 里 backend 的 container_name
+   ```
+
+2. 起 broker 并构建工具镜像（在 `deploy/` 目录）：
+
+   ```bash
+   docker compose --profile tools up -d --build
+   ```
+
+   工具镜像里有 Python 3.12、pandas / openpyxl / python-docx / python-pptx、LibreOffice、中文字体（Noto Sans CJK）、
+   pandoc、poppler（pdftotext）、jq、git、zip / unzip。体积较大，首次构建要能访问 apt / pip 源；连不上官方源的机器在 `.env`
+   里设 `TOOLS_APT_MIRROR` / `TOOLS_PIP_INDEX_URL` / `TOOLS_BASE_IMAGE`（见 `.env.example`）。
+
+   构建完**先打一次探活**：`curl -s -H "Authorization: Bearer <BROKER_TOKEN>" http://127.0.0.1:<BROKER_PORT>/v1/ping`
+   （在 broker 容器内部网络里打；或从同机的另一个容器打）。回 `ok:true` 且带 `docker.serverVersion` 才算真起来——
+   单测用替身顶替 docker，抓不到「`docker version` 的模板写错」这类只有真引擎才会暴露的问题。这一步
+   换 Docker 版本、换基底镜像之后都要重做一遍。
+
+3. 让后端读到新环境变量：`docker compose up -d backend`。这条路用不上后端镜像里的 docker 客户端，
+   可以在 `.env` 里设 `INSTALL_DOCKER_CLI=false` 再 `--build`（后端镜像里不再有 docker 命令）。
+
+4. 到「AI 助手管理 → 运行环境」点「重新检测」，三步全绿后打开「允许助手跑脚本」。
+
+打开后每次使用前都会探一次 broker（3 秒）；探不通就把这一趟判为没跑，不会降级到本机执行。开关开着而状态
+不是「可用」时，每 60 秒自动复检一次，三步又全绿就自动恢复（等不及可以点「重新检测」）。
+
+小房间的参数（`.env` 里可调）：768 MB 内存（硬上限，不用交换分区）/ 1 核 / 128 个进程 / 断网 / 非 root（65534）/ 去掉全部系统权限 /
+根目录只读（只有工作目录和一个 64 MB 的 `/tmp` 可写）；同时最多 2 个（`BROKER_MAX_JOBS`，体检也占名额；
+4 核机器建议改成 1）。
+
+**写盘也有上限**（两条路线都管）：Docker 只限内存 / CPU / 进程数，不限写盘。一趟脚本在小房间里写出来的东西
+比刚拷进去时多出 `SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB`（默认 1024 MB）以上，小房间就被强拆、结果不交回，
+助手收到「写盘超过上限」。工作目录挂的是宿主机的盘（多半和数据库同盘），别把它调得比空闲空间还大。
+
+这一路的「加固清单」是量出来的：broker 在真实的小房间里逐项看身份、网卡、内存上限、进程数上限、系统权限、
+根目录是否只读；没量的那一行写「没测」，不冒充通过。
+
+**页面怎么读**（服务器明明有 Docker，页面却写「自己没有 docker」——这是对的，不是检测坏了）：
+
+- 「这个服务进程」一栏说的是后端自己：它不装 docker、不接控制通道，这一行写「自己没有 docker」才是安全的；
+  反过来写「自己就能连上 Docker」才是要拆控制通道的警告。
+- 「这台机器」一栏是 broker 在宿主机上量出来的：Docker 版本、上次体检有没有真跑通、磁盘余量、最近检测时间。
+- 后端刚重启过时，库里存的结论还是「可用」，可量到的数只在内存里、重启就没了：页面如实写「没量：后端刚重启过，
+  上次量到的数丢了；一分钟内会自动重量」，不用手点。
+- 三步哪一步没过，「怎么接上」会给一条能直接复制的命令（起 broker / 构建工具镜像 / 给后端容器的会话文件夹挂一个卷）。
+
+#### 路线二：旧路线（后端直连 Docker）
+
+它需要三个前提：
+
+1. 后端镜像里有 docker 客户端（`deploy/backend/Dockerfile` 构建时默认会装 `docker-ce-cli`；
+   用 `INSTALL_DOCKER_CLI=false` 构建出来的镜像没有，见第 2 节）；
+2. 会话文件夹目录在宿主机和后端容器里是**同一个绝对路径**。小房间（跑脚本的容器）是宿主机的 Docker
+   起的，它只认宿主机上的路径——两边不一样，脚本就看不到会话里的文件，写出来的文件也交不回来；
+3. 后端容器能控制宿主机的 Docker。默认 compose 这两样都**不**挂；要开时在 `deploy/docker-compose.yml`
+   的 `backend` 服务 `volumes:` 下取消注释下面两行，再 `docker compose up -d`：
+
+   ```yaml
+   volumes:
+     - ./logs/backend:/app/logs
+     - /app/data/assistant-workspace:/app/data/assistant-workspace
+     - /var/run/docker.sock:/var/run/docker.sock
+   ```
+
+   > 第一行冒号两边必须一字不差：右边是后端容器里的会话文件夹目录（跟着 `assistant.compaction.workspace-dir`
+   > 走，默认就是 `/app/data/assistant-workspace`），左边是宿主机上的目录，Docker 只认宿主机上的路径。
+   > 挂上之后会话文件夹就留在宿主机的这个目录里。
+   > ⚠ 它挂在原来的 `backend_data` 卷**里面**：挂上之后，卷里原有的会话文件夹会被这个宿主机目录盖住、看不见
+   > （数据还在卷里，没丢）。已经有会话文件的部署，先把卷里的 `assistant-workspace` 拷到宿主机目录再挂
+   > （命令见 `deploy/docker-compose.yml` 同一处注释）。
+   > 第二行接上 = 后端容器能控制宿主机的 Docker，等于整台机器的最高权限，请自行决定。
+   > 没接上时只有「跑脚本」用不了，表格 / 文档照常能改。
+
+打开位置：「AI 助手管理 → 运行环境」，三步检测（找得到 docker 命令 / 连得上服务 / 跑得起加固过的
+测试小房间）全绿才算打开；之后每天凌晨复检，每次使用前再探 3 秒。第 3 步会真挂一个会话文件夹目录
+验「文件进得去出得来」，没过时页面写明缺哪一行。这条路线的体检只验「小房间跑得起来」，不逐项量墙，
+所以加固清单里小房间那几行写「没测」。没装 Docker 的机器只给安装命令和文档位置——没有「安装」按钮，
+服务端不替管理员改系统。
+
+两种路线都**不会自动安装**任何东西：工具镜像缺东西时，管理页只提醒缺什么、给一条构建命令。
+
+### 文档转换（可选）
+
+让助手把会话里的 PPT / PPTX 转成 PDF（会话文件夹目前只收得下 `.pptx`；旧版 `.ppt` 请先另存为 `.pptx`）。
+默认关闭（`assistant.conversion.enabled=false`），
+关着时助手没有 `convert_document` 这件工具，管理页显示「未启用」，**不会自动装 Docker、不会自动拉镜像**。
+
+打开步骤：
+
+1. 生成工人令牌（只放环境变量，别写进源码）：
+
+   ```bash
+   export SMARTDOCK_CONVERTER_TOKEN=$(openssl rand -base64 24)
+   # 写进 deploy/.env（已 gitignore）：SMARTDOCK_CONVERTER_TOKEN=...
+   #                          SMARTDOCK_CONVERSION_ENABLED=true
+   ```
+
+2. 起后端与两个工人：
+
+   ```bash
+   cd deploy
+   docker compose up -d --build backend
+   docker compose --profile conversion up -d --build --scale converter=2
+   ```
+
+3. 登录 admin 打开「AI 助手管理 → 文档转换」，看到「运行中」和 2 个在线工人即可用。
+
+工人口径（与设计页一致）：
+
+| 项 | 值 |
+|---|---|
+| 每个工人 | 3 GB 内存 / 1.25 CPU / pids 256 / shm 512 MB |
+| 隔离 | 只接 `converter_net`（`internal: true`，无外网）/ UID 10001 / 只读根 / tmpfs 1 GB / 去能力 / 禁提权 |
+| 单件 | 转换器上限 50 MB、300 页、180 秒；结果另存进会话文件夹，受它的单文件上限 10 MB 约束（转出来超过 10 MB 直接判失败、不重试——同一个原件再转一遍还是这么大）。网页上传的源文件也先受这一道约束 |
+| 队列 | 默认 Redis Stream（`smartdock:conversion:tasks`）；任务单与租约都在数据库，队列坏了由 5 秒补扫兜底 |
+| 用完即走 | 一个容器同时只做一件；做满 20 件退出，由 compose 重启一个干净容器 |
+
+`SMARTDOCK_CONVERSION_QUEUE_PROVIDER` 可选 `redis` 或 `db`。RocketMQ 适配器是第二期，
+第一期不引入客户端；不要指望「自动探测」——机器上可能有别人家的 MQ。
+
+健康检查：没有排队任务时 `/actuator/health` 恒为 UP（工人全掉线也不影响用户）；有排队却 60 秒
+没有任何工人心跳时变 DOWN；管理员点「暂停接单」只停新任务，已排队的保留。
+
+**中文文件名与本地编码**：转换器读写会话文件夹里的中文文件名，后端 JVM 必须看到 UTF-8 本地编码。
+`deploy/backend/Dockerfile` 已设 `LANG=C.UTF-8` / `LC_ALL=C.UTF-8`；若用裸 JDK 起后端（不进容器）而宿主机
+locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工人读中文路径直接
+`InvalidPathException`（2026-12-06 实测）。注意 `-Dsun.jnu.encoding=UTF-8` 在 HotSpot 上无效，必须设环境变量。
+
+### 右栏文本预览上限（可选）
+
+右栏看文本 / Markdown / CSV / JSON 时，读接口一次最多回
+`assistant.workspace.preview-limit-bytes`（默认 1 MB，环境变量
+`SMARTDOCK_ASSISTANT_WORKSPACE_PREVIEW_LIMIT_BYTES`，夹在 1 KB–8 MB）。超了只回开头一段并提示下载。
+前端另有一道保险：Markdown / JSON 超过 512 KB 字符时按纯文本显示，不整份转 DOM（防大文件点开就卡）。
+
+### 上传上限的三个数（可选）
+
+会话文件夹单个文件收 10 MB，外面还有两道全站的上传上限。从外到内小的先拒，2026-12-06 在测试机上逐道实测过：
+
+| 哪一道 | 配置在哪 | 默认 | 超了用户看到什么 |
+|---|---|---|---|
+| 网关（nginx） | `deploy/frontend/nginx.conf` 的 `client_max_body_size` | 100 MB | 网关自己的 413 页面（不是人话） |
+| 应用容器 | `spring.servlet.multipart.max-file-size / max-request-size` | 500 MB | 连接直接被断开，浏览器只看到「网络错误」 |
+| 会话文件夹单文件 | 代码里的常量（`WorkspaceStore.DEFAULT_FILE_LIMIT`） | 10 MB | 「文件太大：单个文件最多 10 MB，这份大约有 N MB…」 |
+
+**别把容器这道调到 10 MB 以下**：对带大小的上传请求，容器在请求进入应用之前就按自己的上限比较、超了直接断开连接，
+用户只看到「网络错误」，拿不到「文件太大」的提示——这道检查发生在应用的过滤器之前，应用拦不住。两个上限倒挂时后端
+启动日志里会有一条 WARN 说明；按默认配置部署不用管这一节。
+
+「文件太大」这句提示**经网关上传一定拿得到**（网关先把请求体收完再转给后端）。绕过网关用浏览器直连后端端口时拿不到
+（浏览器只看到「网络错误」），命令行客户端直连则拿得到——所以浏览器访问请一律走网关。
 
 ## 5. 多实例部署（AI 助手水平扩容）
 

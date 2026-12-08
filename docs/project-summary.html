@@ -1,0 +1,1398 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartDock 项目总结 · 业务 / 技术 / 框架</title>
+<meta name="description" content="SmartDock 项目总结：业务闭环、系统架构、关键技术、框架分工与简历可摘取内容。">
+<style>
+:root{
+  --paper:#fbfbfa; --surface:#ffffff; --surface-2:#f5f7fa;
+  --ink:#1e2a38; --ink-2:#334155; --muted:#5c6c81; --faint:#94a3b8;
+  --line:#e3e7ee; --line-strong:#cfd8e3;
+  --accent:#2f6feb; --accent-ink:#1d4ed8; --accent-soft:#eef4ff;
+  --ok:#0f766e; --ok-soft:#ecfdf5;
+  --warn:#b45309; --warn-soft:#fff7ed;
+  --danger:#b91c1c; --danger-soft:#fef2f2;
+  --code-bg:#f6f8fb; --radius:8px; --top-h:56px;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC","Noto Sans SC","Hiragino Sans GB",sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--top-h) + 20px)}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.75 var(--font);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:var(--accent-ink);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:3px}
+strong{color:var(--ink);font-weight:650}
+code,kbd,pre{font-family:var(--mono)}
+code{background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:.08em .35em;font-size:.88em;color:var(--ink-2);overflow-wrap:anywhere}
+.skip{position:absolute;left:-9999px;top:8px;background:var(--accent);color:#fff;padding:8px 14px;border-radius:6px;z-index:999}
+.skip:focus{left:12px;color:#fff}
+.grow{flex:1}
+
+/* ---------- 顶栏 ---------- */
+.topbar{position:fixed;inset:0 0 auto 0;z-index:60;height:var(--top-h);display:flex;align-items:center;gap:16px;padding:0 20px;background:rgba(251,251,250,.94);border-bottom:1px solid var(--line);backdrop-filter:blur(10px)}
+.brand{display:inline-flex;align-items:center;gap:9px;color:var(--ink);font-weight:700;letter-spacing:.01em}
+.brand:hover{text-decoration:none}
+.brand-mark{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:7px;background:var(--ink);color:#fff;font-size:11px;font-weight:800;letter-spacing:.02em}
+.brand-sub{color:var(--muted);font-weight:500;font-size:12.5px;border-left:1px solid var(--line-strong);padding-left:9px}
+.topnav{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.topnav a{color:var(--ink-2);font-size:13px;padding:5px 9px;border-radius:6px;border:1px solid transparent}
+.topnav a:hover{background:var(--surface-2);text-decoration:none}
+.topnav a.active{background:var(--accent-soft);border-color:#d8e5ff;color:var(--accent-ink);font-weight:600}
+.top-btn{height:32px;padding:0 12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:var(--ink-2);font:12.5px var(--font);cursor:pointer;white-space:nowrap}
+.top-btn:hover{color:var(--ink);border-color:var(--faint)}
+.top-btn:focus-visible,a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.progress{position:fixed;top:var(--top-h);left:0;height:2px;width:0;background:var(--accent);z-index:59;transition:width .1s linear}
+
+/* ---------- 布局 ---------- */
+.main{max-width:1180px;margin:0 auto;padding:calc(var(--top-h) + 48px) 32px 120px}
+.cover{padding:8px 0 8px;border-bottom:1px solid var(--line);margin-bottom:56px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent-ink);font-weight:650;margin-bottom:14px}
+.eyebrow::before{content:"";width:22px;height:1px;background:var(--accent)}
+.cover h1{font-size:40px;line-height:1.2;letter-spacing:-.01em;margin:0 0 14px}
+.lede{font-size:17px;line-height:1.75;color:var(--ink-2);max-width:820px;margin:0 0 22px}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:26px}
+.chip{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;background:var(--surface);padding:5px 11px;font-size:12.5px;color:var(--ink-2)}
+.chip b{color:var(--muted);font-weight:600}
+.chip.accent{border-color:#d8e5ff;background:var(--accent-soft);color:var(--accent-ink)}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.mini{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:14px 15px}
+.mini h4{margin:0 0 5px;font-size:13px;color:var(--accent-ink);letter-spacing:.02em}
+.mini p{margin:0;color:var(--ink-2);font-size:13px;line-height:1.65}
+.mini.center{background:var(--accent-soft);border-color:#d8e5ff}
+.mini.center h4{color:var(--accent-ink)}
+
+/* ---------- 章 ---------- */
+.chapter{padding-top:8px;margin-top:56px}
+.chapter-head{margin-bottom:22px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.chapter-no{font-size:11.5px;letter-spacing:.14em;color:var(--muted);font-weight:650;margin-bottom:4px}
+.chapter h2{font-size:30px;line-height:1.25;letter-spacing:-.01em;margin:0 0 6px}
+.lead{color:var(--ink-2);font-size:15px;margin:0;max-width:900px}
+h3{font-size:20px;line-height:1.4;margin:34px 0 10px;letter-spacing:-.005em}
+h4{font-size:15px;margin:18px 0 6px}
+p{margin:0 0 12px}
+ul,ol{margin:0 0 12px;padding-left:22px}
+li{margin:3px 0}
+hr{border:0;border-top:1px solid var(--line);margin:36px 0}
+
+/* ---------- 图卡 ---------- */
+.figure{border:1px solid var(--line);border-radius:10px;background:var(--surface);margin:18px 0 22px;overflow:hidden}
+.fig-head{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:start;padding:16px 18px 12px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fff,var(--paper))}
+.fig-no{display:grid;place-items:center;width:38px;height:38px;border-radius:8px;background:var(--accent-soft);border:1px solid #d8e5ff;color:var(--accent-ink);font-weight:750;font-size:13px}
+.fig-head h3{margin:0 0 2px;font-size:17px}
+.fig-q{margin:0;color:var(--muted);font-size:12.5px;line-height:1.55}
+.fig-body{padding:16px 18px}
+.fig-body.flush{padding:0}
+.svgbox{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+.svgbox svg{display:block;width:100%;height:auto;min-width:880px}
+.scroll-hint{display:none;margin:0 0 8px;font-size:11.5px;color:var(--muted);text-align:center}
+.scroll-hint.show{display:block}
+.mobile-toc{display:none}
+.read{margin-top:14px;border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:0 8px 8px 0;padding:11px 14px}
+.read-title{font-size:12px;font-weight:700;color:var(--accent-ink);letter-spacing:.06em;margin:0 0 4px}
+.read ol{margin:0;padding-left:20px}
+.read li{font-size:12.8px;line-height:1.65;color:var(--ink-2);margin:2px 0}
+.fig-links{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:10px 18px;border-top:1px solid var(--line);background:var(--paper);font-size:12px;color:var(--muted)}
+.fig-links a{font-size:12px}
+.hint-note{color:var(--muted)}
+
+/* ---------- 分层横条 ---------- */
+.bands{display:flex;flex-direction:column;gap:0}
+.band{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:11px 13px}
+.band-k{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted);font-weight:700;letter-spacing:.06em;margin-bottom:7px}
+.band-k b{color:var(--ink-2);font-weight:650;letter-spacing:0;font-size:11.5px}
+.band-v{display:flex;flex-wrap:wrap;gap:7px}
+.chip-node{display:inline-flex;flex-direction:column;gap:1px;border:1px solid var(--line-strong);border-radius:6px;padding:6px 10px;background:var(--paper);font-size:12.5px;line-height:1.35;color:var(--ink-2)}
+.chip-node small{color:var(--muted);font-size:11px}
+.chip-node.accent{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink)}
+.chip-node.muted{border-style:dashed;color:var(--muted)}
+.band-arrow{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted);font-size:11.5px;padding:2px 0}
+.band-arrow::before{content:"↓";color:var(--accent);font-weight:700;font-size:12px;line-height:1}
+
+/* ---------- 流程 ---------- */
+.flow{display:flex;flex-direction:column}
+.step{display:grid;grid-template-columns:34px 1fr;gap:12px;position:relative;padding:9px 0}
+.step .n{width:26px;height:26px;border-radius:50%;background:var(--surface-2);border:1px solid var(--line-strong);display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--accent-ink);margin-top:2px}
+.step:not(:last-child)::after{content:"";position:absolute;left:12.5px;top:36px;bottom:-6px;width:1px;background:var(--line)}
+.step .b b{display:block;font-size:14px;line-height:1.45}
+.step .b small{display:block;color:var(--muted);font-size:12.4px;line-height:1.6;margin-top:1px}
+.step .phase{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.04em;color:var(--accent-ink);background:var(--accent-soft);border:1px solid #d8e5ff;border-radius:999px;padding:0 7px;margin-bottom:2px}
+.step .bad{display:inline-block;font-size:10.5px;font-weight:600;color:var(--danger);background:var(--danger-soft);border:1px solid #fecaca;border-radius:999px;padding:0 7px;margin-left:6px}
+.flow-grid{display:grid;grid-template-columns:1.35fr .9fr;gap:16px}
+.gates{border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:13px 14px}
+.gates-title{font-size:12px;font-weight:700;color:var(--danger);letter-spacing:.05em;margin:0 0 8px}
+.gate{display:grid;grid-template-columns:22px 1fr;gap:7px;padding:5px 0;border-bottom:1px dashed var(--line)}
+.gate:last-child{border-bottom:0}
+.gate .n{color:var(--danger);font-size:11.5px;font-weight:700}
+.gate b{font-size:12.4px;font-weight:600}
+.gate small{display:block;color:var(--muted);font-size:11.5px;line-height:1.5}
+
+/* ---------- 流水线（竖向轨道） ---------- */
+.pipe{position:relative;display:flex;flex-direction:column;margin-left:2px}
+.pipe::before{content:"";position:absolute;left:13px;top:18px;bottom:18px;width:1px;background:var(--line)}
+.stage{position:relative;display:grid;grid-template-columns:28px 1fr;gap:12px;padding:7px 0}
+.stage .k{width:26px;height:26px;border-radius:50%;background:var(--accent-soft);border:1px solid #d8e5ff;color:var(--accent-ink);display:grid;place-items:center;font-size:11px;font-weight:700;z-index:1;margin-top:10px}
+.stage .sb{border:1px solid var(--line);border-radius:8px;padding:9px 12px;background:var(--surface)}
+.stage .klabel{display:block;font-size:10.5px;color:var(--accent-ink);font-weight:700;letter-spacing:.04em;line-height:1.4}
+.stage .sb b{display:block;font-size:13.5px;line-height:1.4;margin:1px 0 2px}
+.stage .sb small{display:block;color:var(--muted);font-size:12px;line-height:1.6}
+
+/* ---------- 安全门 ---------- */
+.gategrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sgate{display:grid;grid-template-columns:28px 1fr;gap:9px;border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:var(--surface)}
+.sgate .n{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);font-size:11px;font-weight:700}
+.sgate b{font-size:13px;display:block}
+.sgate small{display:block;color:var(--muted);font-size:11.6px;line-height:1.55}
+
+/* ---------- 表格 ---------- */
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface);margin:12px 0 18px}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:12.8px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{background:var(--surface-2);color:var(--muted);font-weight:700;font-size:11.5px;letter-spacing:.03em;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td b{font-weight:650}
+
+/* ---------- 提示 / 卡片 ---------- */
+.callout{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:0 8px 8px 0;background:var(--surface);padding:12px 15px;margin:14px 0 18px}
+.callout .t{display:block;font-size:12px;font-weight:700;color:var(--accent-ink);letter-spacing:.04em;margin-bottom:3px}
+.callout p{margin:0;font-size:13px;line-height:1.7;color:var(--ink-2)}
+.callout.warn{border-left-color:var(--warn);background:var(--warn-soft)}
+.callout.warn .t{color:var(--warn)}
+.callout.danger{border-left-color:var(--danger);background:var(--danger-soft)}
+.callout.danger .t{color:var(--danger)}
+.callout.ok{border-left-color:var(--ok);background:var(--ok-soft)}
+.callout.ok .t{color:var(--ok)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:14px 15px}
+.card h4{margin:0 0 5px;font-size:14px}
+.card p{margin:0;font-size:12.8px;line-height:1.65;color:var(--ink-2)}
+.card ul{margin:6px 0 0;padding-left:18px}
+.card li{font-size:12.5px;line-height:1.6;color:var(--ink-2)}
+.card.accent{border-color:#d8e5ff;background:var(--accent-soft)}
+.card.accent h4{color:var(--accent-ink)}
+.tag{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.03em;border-radius:999px;padding:1px 7px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);margin-right:4px}
+.tag.blue{background:var(--accent-soft);border-color:#d8e5ff;color:var(--accent-ink)}
+.tag.green{background:var(--ok-soft);border-color:#bbf7d0;color:var(--ok)}
+.tag.amber{background:var(--warn-soft);border-color:#fed7aa;color:var(--warn)}
+
+/* ---------- 问答 ---------- */
+details{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:0;margin:8px 0;overflow:hidden}
+summary{cursor:pointer;padding:11px 14px;font-size:13.5px;font-weight:600;color:var(--ink);list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"＋";display:inline-block;width:18px;color:var(--accent-ink);font-weight:700}
+details[open] summary::before{content:"－"}
+details .ans{padding:0 14px 12px 32px;color:var(--ink-2);font-size:13px;line-height:1.7}
+details .ans p{margin:0 0 6px}
+
+/* ---------- 页脚 ---------- */
+.footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px;line-height:1.8}
+.fig-index{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px;margin:10px 0 0}
+.fig-index a{display:flex;align-items:baseline;gap:8px;font-size:12.8px;color:var(--ink-2);padding:5px 0;border-bottom:1px dashed var(--line)}
+.fig-index a:hover{color:var(--accent-ink);text-decoration:none}
+.fig-index b{color:var(--accent-ink);font-weight:700;min-width:22px}
+.fig-index i{margin-left:auto;font-style:normal;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.fig-index .idx-note{grid-column:1 / -1;margin-top:10px;font-size:12.3px;color:var(--muted)}
+.footer p{margin:0 0 4px}
+.to-top{position:fixed;right:18px;bottom:18px;width:38px;height:38px;border-radius:50%;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink-2);font-size:16px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .16s;z-index:50}
+.to-top.show{opacity:1;pointer-events:auto}
+
+/* ---------- SVG ---------- */
+svg text{font-family:var(--font);fill:var(--ink)}
+.n-title{font-size:14px;font-weight:700}
+.n-sub{font-size:11.5px;fill:var(--muted)}
+.n-small{font-size:10.5px;fill:var(--muted)}
+.edge{stroke:var(--line-strong);stroke-width:1.4;fill:none;marker-end:url(#arw)}
+.edge-plain{stroke:var(--line-strong);stroke-width:1.3;fill:none}
+.edge-dash{stroke:var(--line-strong);stroke-width:1.2;fill:none;stroke-dasharray:4 3;marker-end:url(#arw)}
+.box{fill:var(--surface);stroke:var(--line-strong);stroke-width:1}
+.box-accent{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1}
+.box-soft{fill:var(--surface-2);stroke:var(--line);stroke-width:1}
+.box-warn{fill:var(--warn-soft);stroke:#fed7aa;stroke-width:1}
+.lbl{font-size:11px;fill:var(--muted)}
+.lbl-ink{font-size:11.5px;fill:var(--ink-2);font-weight:600}
+
+/* ---------- 响应式 ---------- */
+@media(max-width:1000px){
+  .grid4{grid-template-columns:1fr 1fr}
+  .flow-grid{grid-template-columns:1fr}
+  .grid3{grid-template-columns:1fr 1fr}
+}
+@media(max-width:760px){
+  .main{padding:calc(var(--top-h) + 30px) 18px 90px}
+  .cover h1{font-size:30px}
+  .lede{font-size:15.5px}
+  .topnav{display:none}
+  .grid4,.grid2,.grid3,.gategrid{grid-template-columns:1fr}
+  .fig-head{grid-template-columns:36px 1fr;padding:13px 14px 10px}
+  .fig-body{padding:12px 14px}
+  .chapter h2{font-size:25px}
+  h3{font-size:18px}
+  .fig-index{grid-template-columns:1fr}
+  .mobile-toc{display:flex;flex-wrap:wrap;gap:6px;margin:-34px 0 34px;padding:0 0 14px;border-bottom:1px solid var(--line)}
+  .mobile-toc a{border:1px solid var(--line-strong);border-radius:999px;padding:4px 10px;font-size:12px;color:var(--ink-2);background:var(--surface)}
+}
+@media(max-width:420px){
+  .cover h1{font-size:27px}
+}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+@media print{
+  .topbar,.progress,.to-top,.topnav,.scroll-hint{display:none!important}
+  .main{max-width:none;padding:0}
+  body{background:#fff;font-size:10.5pt}
+  .figure,.callout,.table-wrap,.card,.mini{break-inside:avoid}
+  .chapter{break-before:auto}
+  a{color:inherit;text-decoration:none}
+  .fig-body{padding:10px 12px}
+  .svgbox{overflow:visible}
+  .svgbox svg{min-width:0}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="topbar">
+  <a class="brand" href="#top"><span class="brand-mark">SD</span><span>SmartDock</span><span class="brand-sub">项目总结</span></a>
+  <nav class="topnav" aria-label="章节">
+    <a href="#ch-1" data-nav>业务</a>
+    <a href="#ch-2" data-nav>架构</a>
+    <a href="#ch-3" data-nav>技术</a>
+    <a href="#ch-4" data-nav>框架</a>
+    <a href="#ch-5" data-nav>简历摘取</a>
+  </nav>
+  <span class="grow"></span>
+  <button class="top-btn" type="button" data-print title="打印或存为 PDF">打印 / PDF</button>
+</header>
+<div class="progress" data-progress></div>
+
+<main class="main" id="main">
+
+<!-- ================= 封面 ================= -->
+<section class="cover" id="top">
+  <div class="eyebrow">Project Summary · SmartDock</div>
+  <h1>SmartDock：让 AI 在企业里真正干活</h1>
+  <p class="lede">一个开源的智能体工作台 + 用户画像引擎：左侧会话、右侧工作区，技能点一下开工，工具调用全程可见，写操作先确认再执行。</p>
+  <div class="meta">
+    <span class="chip"><b>定位</b> 开源智能体工作台</span>
+    <span class="chip"><b>栈</b> Java 21 · Spring Boot 3.5 · Vue 3.5</span>
+    <span class="chip"><b>规模</b> 9 个模块 · 100 页面 · 300+ 测试类</span>
+    <span class="chip accent">口径：项目客观事实，不含个人贡献</span>
+  </div>
+
+  <div class="grid4">
+    <div class="mini">
+      <h4>业务</h4>
+      <p>把企业 SOP 做成 Markdown 技能，AI 按步骤执行；写操作 HITL 确认，自动化只读，生产可跑。</p>
+    </div>
+    <div class="mini">
+      <h4>技术</h4>
+      <p>双引擎同进程解耦：Agent 走工具 SPI 接业务，画像走事件协议收数据；AGUI/SSE 28 类事件流式输出。</p>
+    </div>
+    <div class="mini">
+      <h4>数据</h4>
+      <p>事件源 + 幂等 + 身份图谱 + 会话化 + 评分快照链，画像可回放、可对账。</p>
+    </div>
+    <div class="mini">
+      <h4>工程</h4>
+      <p>多租户 / 权限 / 计费 / 文件安全 / 风控底座；架构门禁 + 红绿闭环 + 双视角活体验收。</p>
+    </div>
+  </div>
+
+  <div class="callout note">
+    <span class="t">这份页面怎么用</span>
+    <p>上面四张卡是简历速览。往下是业务闭环、系统架构、关键技术、框架分工，共 12 张图；最后第 5 节是可以直接摘进简历的项目描述与 6 个面试问题。所有内容只写项目客观事实，不含「我负责」。</p>
+  </div>
+</section>
+
+<nav class="mobile-toc" aria-label="章节导航">
+  <a href="#ch-1">01 业务</a>
+  <a href="#ch-2">02 架构</a>
+  <a href="#ch-3">03 技术</a>
+  <a href="#ch-4">04 框架</a>
+  <a href="#ch-5">05 简历摘取</a>
+</nav>
+
+<!-- ================= 01 业务 ================= -->
+<section class="chapter" id="ch-1">
+  <div class="chapter-head">
+    <div class="chapter-no">CHAPTER 01 · 业务</div>
+    <h2>这个项目到底解决什么问题</h2>
+    <p class="lead">先看业务闭环：员工在业务系统里做事，动作变成事件；事件喂给画像与分析，产出洞察；AI 助手带着洞察去查数、调工具、跑技能，再把结果送回业务。</p>
+  </div>
+
+  <figure class="figure" id="f1">
+    <div class="fig-head">
+      <span class="fig-no">01</span>
+      <div>
+        <h3>业务全景闭环：动作 → 事件 → 洞察 → AI 助手 → 回到业务</h3>
+        <p class="fig-q">业务动作怎么变成数据，数据怎么变成 AI 能用的洞察，AI 又怎么把结果送回业务？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <p class="scroll-hint">← 左右滑动查看完整图 →</p>
+      <div class="svgbox">
+        <svg viewBox="0 0 960 540" role="img" aria-label="业务全景闭环图：业务动作、事件接入、洞察、AI 智能体四个环节首尾相接">
+          <defs>
+            <marker id="arw1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+          </defs>
+          <!-- 顶部：业务动作 -->
+          <rect class="box-accent" x="320" y="24" width="320" height="76" rx="8"/>
+          <text class="n-title" x="480" y="54" text-anchor="middle">业务动作</text>
+          <text class="n-sub" x="480" y="78" text-anchor="middle">登录 · 发布 · 提交 · 审核</text>
+
+          <!-- 右侧：事件接入 -->
+          <rect class="box" x="648" y="210" width="280" height="104" rx="8"/>
+          <text class="n-title" x="788" y="242" text-anchor="middle">事件接入</text>
+          <text class="n-sub" x="788" y="266" text-anchor="middle">幂等 · Schema · 事件账本</text>
+          <text class="n-small" x="788" y="288" text-anchor="middle">画像引擎 / 分析中心</text>
+
+          <!-- 底部：洞察 -->
+          <rect class="box" x="320" y="430" width="320" height="76" rx="8"/>
+          <text class="n-title" x="480" y="460" text-anchor="middle">洞察</text>
+          <text class="n-sub" x="480" y="484" text-anchor="middle">谁活跃 · 哪里卡住 · 下一步做什么</text>
+
+          <!-- 左侧：AI 智能体 -->
+          <rect class="box" x="32" y="210" width="280" height="104" rx="8"/>
+          <text class="n-title" x="172" y="242" text-anchor="middle">AI 智能体</text>
+          <text class="n-sub" x="172" y="266" text-anchor="middle">查数 · 调工具 · 跑技能 · 自动化</text>
+          <text class="n-small" x="172" y="288" text-anchor="middle">写操作先确认</text>
+
+          <!-- 中心：双引擎 -->
+          <rect class="box-accent" x="356" y="218" width="248" height="88" rx="10"/>
+          <text class="n-title" x="480" y="250" text-anchor="middle">双引擎同进程</text>
+          <text class="n-small" x="480" y="274" text-anchor="middle">Agent 走工具 SPI</text>
+          <text class="n-small" x="480" y="290" text-anchor="middle">画像走事件协议</text>
+
+          <!-- 环形箭头 -->
+          <path class="edge" d="M 640 100 C 720 120, 760 150, 788 210"/>
+          <text class="lbl" x="736" y="140" text-anchor="middle">事件 / 操作</text>
+          <path class="edge" d="M 788 314 C 790 380, 700 410, 640 446"/>
+          <text class="lbl" x="742" y="390" text-anchor="middle">指标 / 快照</text>
+          <path class="edge" d="M 320 446 C 240 430, 200 380, 172 314"/>
+          <text class="lbl" x="236" y="390" text-anchor="middle">洞察 / 建议</text>
+          <path class="edge" d="M 172 210 C 190 150, 240 110, 320 100"/>
+          <text class="lbl" x="236" y="140" text-anchor="middle">动作 / 通知</text>
+
+          <text class="n-small" x="480" y="530" text-anchor="middle">业务动作 → 事件 → 画像/分析 → 洞察 → AI 助手 → 回到业务；两条引擎同进程、互不依赖。</text>
+        </svg>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>从顶上的「业务动作」开始，顺时针走一圈：动作 → 事件 → 洞察 → AI 助手 → 回到业务。</li>
+          <li>右侧是数据侧：事件先做幂等与 Schema 校验，再进画像/分析；不是直接拿去算分。</li>
+          <li>左侧是执行侧：AI 助手通过工具 SPI 调业务能力，写操作先出确认卡，自动化只读。</li>
+          <li>两条引擎同进程但互不依赖：Agent 不 import 画像，画像也不 import Agent；中间只隔事件协议与工具端口。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <h3>三条业务主线</h3>
+  <div class="grid3">
+    <div class="card accent">
+      <h4>AI 智能体工作台</h4>
+      <p>让 AI 在企业里真正干活，而不是只聊天。</p>
+      <ul>
+        <li>多 agent 注册（<code>agentId</code>）与路由</li>
+        <li>ReAct 工具循环，AGUI/SSE 流式输出（28 类事件）</li>
+        <li>技能是 Markdown 文件，管理台改完下一轮生效</li>
+        <li>工具三层：8 个平台工具 + SPI 业务工具 + MCP</li>
+        <li>HITL 写操作确认；自动化只读</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>用户画像引擎</h4>
+      <p>把业务动作变成「这个人最近怎么样」。</p>
+      <ul>
+        <li>事件接入：业务系统走 <code>ProfileEventPublisher</code>，离线走 CSV</li>
+        <li>身份图谱：匿名 ID ↔ 登录主体归并</li>
+        <li>评分模型：指标 → 分箱 → 权重 → 等级</li>
+        <li>分群（规则 / 静态名单）与低分复核</li>
+        <li>快照链：<code>prev_snapshot_id</code> 串趋势，可回放</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>行为分析中心</h4>
+      <p>不新增埋点，复用同一本事件账本。</p>
+      <ul>
+        <li>会话重建：显式 sessionId 或 30 分钟切分</li>
+        <li>日汇总 → 流量 / 页面 / 漏斗 / 留存 / 自定义分析</li>
+        <li>CSV 补录：离线数据进系统</li>
+        <li>事件写入 → 2s 去抖 → 会话重建 → 日汇总</li>
+      </ul>
+    </div>
+  </div>
+
+  <figure class="figure" id="f2">
+    <div class="fig-head">
+      <span class="fig-no">02</span>
+      <div>
+        <h3>业务状态机：任务与提交（内置 demo）</h3>
+        <p class="fig-q">多任务采集已退为内置 demo，但它保留了「任务 → 提交 → 审核 → 审计轨迹」的最小闭环，用来说明状态机怎么设计。</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <p class="scroll-hint">← 左右滑动查看完整图 →</p>
+      <div class="svgbox">
+        <svg viewBox="0 0 900 400" role="img" aria-label="任务与提交状态机：任务 DRAFT、COLLECTING、CLOSED；提交 PENDING_AUDIT、APPROVED、REJECTED">
+          <defs>
+            <marker id="arw2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+          </defs>
+          <!-- 任务状态机 -->
+          <text class="lbl-ink" x="50" y="28">任务</text>
+          <rect class="box" x="50" y="40" width="170" height="56" rx="7"/>
+          <text class="n-title" x="135" y="66" text-anchor="middle">DRAFT</text>
+          <text class="n-small" x="135" y="84" text-anchor="middle">草稿</text>
+          <rect class="box-accent" x="330" y="40" width="200" height="56" rx="7"/>
+          <text class="n-title" x="430" y="66" text-anchor="middle">COLLECTING</text>
+          <text class="n-small" x="430" y="84" text-anchor="middle">收集中 · 成员可提交</text>
+          <rect class="box" x="640" y="40" width="170" height="56" rx="7"/>
+          <text class="n-title" x="725" y="66" text-anchor="middle">CLOSED</text>
+          <text class="n-small" x="725" y="84" text-anchor="middle">已关闭</text>
+          <path class="edge" d="M 220 68 L 330 68"/>
+          <text class="lbl" x="275" y="58" text-anchor="middle">publish</text>
+          <path class="edge" d="M 530 68 L 640 68"/>
+          <text class="lbl" x="585" y="58" text-anchor="middle">close · 在途审毕</text>
+
+          <!-- 提交状态机 -->
+          <text class="lbl-ink" x="50" y="200">提交</text>
+          <circle cx="62" cy="258" r="5" fill="#94a3b8"/>
+          <path class="edge-plain" d="M 67 258 L 110 258"/>
+          <rect class="box" x="110" y="230" width="210" height="56" rx="7"/>
+          <text class="n-title" x="215" y="256" text-anchor="middle">PENDING_AUDIT</text>
+          <text class="n-small" x="215" y="274" text-anchor="middle">待审核</text>
+          <rect class="box-accent" x="470" y="180" width="180" height="56" rx="7"/>
+          <text class="n-title" x="560" y="206" text-anchor="middle">APPROVED</text>
+          <text class="n-small" x="560" y="224" text-anchor="middle">通过</text>
+          <rect class="box-warn" x="470" y="290" width="180" height="56" rx="7"/>
+          <text class="n-title" x="560" y="316" text-anchor="middle">REJECTED</text>
+          <text class="n-small" x="560" y="334" text-anchor="middle">退回</text>
+          <path class="edge" d="M 320 244 C 380 230, 420 215, 470 208"/>
+          <text class="lbl" x="390" y="212" text-anchor="middle">approve</text>
+          <path class="edge" d="M 320 272 C 380 285, 420 305, 470 318"/>
+          <text class="lbl" x="390" y="312" text-anchor="middle">reject</text>
+          <path class="edge-dash" d="M 470 318 C 420 360, 300 350, 215 286"/>
+          <text class="lbl" x="330" y="352" text-anchor="middle">重提（新版本）</text>
+
+          <text class="n-small" x="50" y="388">只有 COLLECTING 期成员可提交；退回后重提生成新版本，旧版本只读保留；audit 表只追加。</text>
+        </svg>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>先看上面一条：任务只有 DRAFT → COLLECTING → CLOSED 三态；publish 之后成员才能提交。</li>
+          <li>下面一条是提交：PENDING_AUDIT 是唯一入口，approve / reject 两条出口；退回后重提是新版本，不是改旧行。</li>
+          <li>虚线是「重提」：REJECTED 回到 PENDING_AUDIT，但生成新版本；旧版本只读保留，审计可回放。</li>
+          <li>这张图只代表内置 demo；它用来说明「状态机 + 审计轨迹」的设计，不是项目的主业务。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <h3>业务价值：谁用、痛点、方案、可验证的产品行为</h3>
+  <p class="scroll-hint">表格较宽，左右滑动查看 →</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>谁</th><th>痛点</th><th>项目给的方案</th><th>可验证的产品行为</th></tr></thead>
+      <tbody>
+        <tr><td><b>业务成员</b></td><td>SOP 在文档里，问 AI 要自己拼提示词</td><td>技能卡一点开工；技能是 Markdown，写清「怎么做」</td><td>技能改完下一轮会话生效，不用发版</td></tr>
+        <tr><td><b>运营</b></td><td>数据散在表里，不知道谁活跃、哪里卡住</td><td>事件 → 画像 → 分群 → 低分复核；分析中心做会话/漏斗/留存</td><td>快照可回放；分群规则可预览；低分复核不重复打扰</td></tr>
+        <tr><td><b>管理员</b></td><td>AI 写操作不可控，权限与成本难管</td><td>三段式权限、工具开关矩阵、HITL 确认、钱包/积分双轨</td><td>写操作先确认；自动化只读；额度不足有可读提示</td></tr>
+        <tr><td><b>开发者</b></td><td>接一个业务要改引擎核心</td><td>工具 SPI / 事件协议 / CSV 补录</td><td>新业务接事件不改引擎；工具 Provider 注册即用</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout warn">
+    <span class="t">口径提醒</span>
+    <p>这一列是「产品侧可验证的行为」，不是业务 ROI。简历里不要把它写成「提升 X% 转化」——没有线上统计支撑，面试一问就穿。</p>
+  </div>
+</section>
+
+<!-- ================= 02 架构 ================= -->
+<section class="chapter" id="ch-2">
+  <div class="chapter-head">
+    <div class="chapter-no">CHAPTER 02 · 架构</div>
+    <h2>系统怎么搭：一个单体，两条引擎，单向依赖</h2>
+    <p class="lead">架构一句话：一个 Spring Boot 单体，组合根负责装配；两条引擎同进程、互不依赖；跨模块协作走端口，不互相 import。</p>
+  </div>
+
+  <figure class="figure" id="f3">
+    <div class="fig-head">
+      <span class="fig-no">03</span>
+      <div>
+        <h3>系统架构分层：从浏览器到数据与外部</h3>
+        <p class="fig-q">客户端、接入、组合根、业务引擎、公共件、数据与外部，各在哪一层？依赖方向是什么？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <div class="bands">
+        <div class="band">
+          <div class="band-k"><span>客户端</span></div>
+          <div class="band-v">
+            <span class="chip-node">Vue 3 页面<small>views / components</small></span>
+            <span class="chip-node">AGUI 客户端<small>对话流 · fetch + ReadableStream</small></span>
+            <span class="chip-node">Element Plus<small>表格 / 表单 / 弹窗</small></span>
+          </div>
+        </div>
+        <div class="band-arrow">HTTP / SSE</div>
+        <div class="band">
+          <div class="band-k"><span>接入与组合根</span></div>
+          <div class="band-v">
+            <span class="chip-node">Vite 代理 / Nginx<small>开发期 / 生产期</small></span>
+            <span class="chip-node">Filter 链<small>TraceId → XSS → Repeatable body</small></span>
+            <span class="chip-node accent">Sa-Token<small>登录 / 权限 / 租户</small></span>
+            <span class="chip-node">ruoyi-admin<small>组合根 · web/adapter 端口实现</small></span>
+          </div>
+        </div>
+        <div class="band-arrow">装配 / 调用</div>
+        <div class="band">
+          <div class="band-k"><span>业务引擎与模块</span></div>
+          <div class="band-v">
+            <span class="chip-node accent">ruoyi-assistant<small>AI 助手 · AgentScope</small></span>
+            <span class="chip-node accent">ruoyi-profile-engine<small>画像 + 分析</small></span>
+            <span class="chip-node">ruoyi-mission<small>采集 demo</small></span>
+            <span class="chip-node">ruoyi-ai-billing<small>模型与计费</small></span>
+            <span class="chip-node">ruoyi-risk<small>风控</small></span>
+            <span class="chip-node">ruoyi-file-security<small>文件安全</small></span>
+            <span class="chip-node">ruoyi-system / job<small>用户 / 角色 / 菜单 / 调度</small></span>
+          </div>
+        </div>
+        <div class="band-arrow">依赖公共件</div>
+        <div class="band">
+          <div class="band-k"><span>平台公共件</span></div>
+          <div class="band-v">
+            <span class="chip-node muted">ruoyi-common/*<small>mybatis · satoken · redis · oss · excel · sse …</small></span>
+          </div>
+        </div>
+        <div class="band-arrow">SQL / 缓存 / 对象 / 模型</div>
+        <div class="band">
+          <div class="band-k"><span>数据与外部</span></div>
+          <div class="band-v">
+            <span class="chip-node">PostgreSQL<small>业务表 + agentscope schema</small></span>
+            <span class="chip-node">Redis / Redisson<small>缓存 / 锁 / 会话</small></span>
+            <span class="chip-node">MinIO<small>对象存储</small></span>
+            <span class="chip-node">模型供应商 / MCP<small>OpenAI 兼容 / 外部工具</small></span>
+          </div>
+        </div>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>从上往下是依赖方向：客户端 → 接入/组合根 → 业务引擎 → 公共件 → 数据与外部。</li>
+          <li>入口只有 ruoyi-admin 一个，它负责装配全部模块；跨模块端口实现落在 <code>web/adapter</code>。</li>
+          <li>业务模块之间不互相 import：微核心不依赖兄弟模块，文件安全只依赖 system 的端口接口与 risk 上报。</li>
+          <li>所有业务最终落到 PostgreSQL；Redis 只做缓存/锁/会话；模型与 MCP 走外部 HTTPS。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="figure" id="f4">
+    <div class="fig-head">
+      <span class="fig-no">04</span>
+      <div>
+        <h3>模块依赖图：谁能调谁</h3>
+        <p class="fig-q">admin、业务模块、SPI、common 之间的依赖方向；为什么微核心不 import 兄弟模块？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <p class="scroll-hint">← 左右滑动查看完整图 →</p>
+      <div class="svgbox">
+        <svg viewBox="0 0 1000 520" role="img" aria-label="模块依赖图：ruoyi-admin 依赖业务模块，业务模块依赖 common；assistant 依赖 assistant-spi；mission 与 profile-engine 实现 SPI">
+          <defs>
+            <marker id="arw4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+          </defs>
+          <!-- admin -->
+          <rect class="box-accent" x="370" y="20" width="260" height="58" rx="8"/>
+          <text class="n-title" x="500" y="44" text-anchor="middle">ruoyi-admin</text>
+          <text class="n-small" x="500" y="64" text-anchor="middle">组合根 · web/adapter 端口实现</text>
+          <!-- 模块 -->
+          <g>
+            <rect class="box" x="42" y="170" width="105" height="54" rx="6"/><text class="n-sub" x="94.5" y="193" text-anchor="middle" style="font-weight:700;fill:#1e2a38">mission</text><text class="n-small" x="94.5" y="211" text-anchor="middle">采集 demo</text>
+            <rect class="box" x="157" y="170" width="105" height="54" rx="6"/><text class="n-sub" x="209.5" y="193" text-anchor="middle" style="font-weight:700;fill:#1e2a38">profile-engine</text><text class="n-small" x="209.5" y="211" text-anchor="middle">画像 + 分析</text>
+            <rect class="box-accent" x="272" y="170" width="105" height="54" rx="6"/><text class="n-sub" x="324.5" y="193" text-anchor="middle" style="font-weight:700;fill:#1d4ed8">assistant</text><text class="n-small" x="324.5" y="211" text-anchor="middle">AI 助手</text>
+            <rect class="box" x="387" y="170" width="105" height="54" rx="6"/><text class="n-sub" x="439.5" y="193" text-anchor="middle" style="font-weight:700;fill:#1e2a38">ai-billing</text><text class="n-small" x="439.5" y="211" text-anchor="middle">模型与计费</text>
+            <rect class="box" x="502" y="170" width="105" height="54" rx="6"/><text class="n-sub" x="554.5" y="193" text-anchor="middle" style="font-weight:700;fill:#1e2a38">risk</text><text class="n-small" x="554.5" y="211" text-anchor="middle">风控</text>
+            <rect class="box" x="617" y="170" width="105" height="54" rx="6"/><text class="n-sub" x="669.5" y="193" text-anchor="middle" style="font-weight:700;fill:#1e2a38">file-security</text><text class="n-small" x="669.5" y="211" text-anchor="middle">文件安全</text>
+            <rect class="box" x="732" y="170" width="105" height="54" rx="6"/><text class="n-sub" x="784.5" y="193" text-anchor="middle" style="font-weight:700;fill:#1e2a38">system</text><text class="n-small" x="784.5" y="211" text-anchor="middle">用户 / 角色</text>
+            <rect class="box" x="847" y="170" width="105" height="54" rx="6"/><text class="n-sub" x="899.5" y="193" text-anchor="middle" style="font-weight:700;fill:#1e2a38">job</text><text class="n-small" x="899.5" y="211" text-anchor="middle">调度</text>
+          </g>
+          <!-- admin -> modules 总线 -->
+          <path class="edge-plain" d="M 500 78 L 500 118"/>
+          <path class="edge-plain" d="M 94.5 118 L 899.5 118"/>
+          <g>
+            <path class="edge" d="M 94.5 118 L 94.5 170"/>
+            <path class="edge" d="M 209.5 118 L 209.5 170"/>
+            <path class="edge" d="M 324.5 118 L 324.5 170"/>
+            <path class="edge" d="M 439.5 118 L 439.5 170"/>
+            <path class="edge" d="M 554.5 118 L 554.5 170"/>
+            <path class="edge" d="M 669.5 118 L 669.5 170"/>
+            <path class="edge" d="M 784.5 118 L 784.5 170"/>
+            <path class="edge" d="M 899.5 118 L 899.5 170"/>
+          </g>
+          <text class="lbl" x="516" y="110">装配全部模块</text>
+          <!-- modules -> common 总线 -->
+          <path class="edge-plain" d="M 94.5 224 L 94.5 252"/>
+          <path class="edge-plain" d="M 209.5 224 L 209.5 252"/>
+          <path class="edge-plain" d="M 324.5 224 L 324.5 252"/>
+          <path class="edge-plain" d="M 439.5 224 L 439.5 252"/>
+          <path class="edge-plain" d="M 554.5 224 L 554.5 252"/>
+          <path class="edge-plain" d="M 669.5 224 L 669.5 252"/>
+          <path class="edge-plain" d="M 784.5 224 L 784.5 252"/>
+          <path class="edge-plain" d="M 899.5 224 L 899.5 252"/>
+          <path class="edge-plain" d="M 94.5 252 L 899.5 252"/>
+          <path class="edge" d="M 500 252 L 500 410"/>
+          <text class="lbl" x="516" y="270">依赖公共件</text>
+          <!-- SPI -->
+          <rect class="box-soft" x="370" y="300" width="260" height="52" rx="8"/>
+          <text class="n-sub" x="500" y="322" text-anchor="middle" style="font-weight:700;fill:#334155">ruoyi-assistant-spi</text>
+          <text class="n-small" x="500" y="340" text-anchor="middle">工具端口 · BizToolProvider</text>
+          <path class="edge" d="M 324.5 224 C 324.5 270, 400 285, 470 300"/>
+          <text class="lbl" x="382" y="276">依赖端口</text>
+          <path class="edge-dash" d="M 94.5 224 L 94.5 280 L 340 280 L 340 326 L 370 326"/>
+          <path class="edge-dash" d="M 209.5 224 L 209.5 280"/>
+          <text class="lbl" x="196" y="272">mission / profile 实现 SPI</text>
+          <!-- common -->
+          <rect class="box" x="250" y="410" width="500" height="56" rx="8"/>
+          <text class="n-title" x="500" y="434" text-anchor="middle">ruoyi-common/*</text>
+          <text class="n-small" x="500" y="454" text-anchor="middle">公共件：mybatis · satoken · redis · oss · excel · sse …</text>
+          <text class="n-small" x="50" y="500">依赖方向永远向下；微核心不 import 兄弟模块；跨模块端口定义在消费方、实现落 admin 组合根。</text>
+        </svg>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>admin 在最上面，向下依赖所有业务模块；模块再向下依赖 common。</li>
+          <li>assistant 依赖 assistant-spi（工具端口）；mission / profile 等业务模块实现 SPI，不反向依赖 assistant。</li>
+          <li>微核心 mission 不 import 任何兄弟模块，它只依赖 common。</li>
+          <li>这张图是「谁能调谁」的边界，不是部署图；部署看下一张。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="figure" id="f5">
+    <div class="fig-head">
+      <span class="fig-no">05</span>
+      <div>
+        <h3>部署拓扑：浏览器 → 网关 → 后端 → 数据与外部</h3>
+        <p class="fig-q">一个 Docker Compose 环境里，前端、后端、数据库、缓存、对象存储、模型与 MCP 怎么连？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <p class="scroll-hint">← 左右滑动查看完整图 →</p>
+      <div class="svgbox">
+        <svg viewBox="0 0 1000 430" role="img" aria-label="部署拓扑：浏览器经 Nginx 到后端 8090，后端连接 PostgreSQL、Redis、MinIO、模型供应商、MCP 与 converter">
+          <defs>
+            <marker id="arw5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+          </defs>
+          <rect class="box" x="30" y="150" width="180" height="90" rx="8"/>
+          <text class="n-title" x="120" y="182" text-anchor="middle">浏览器</text>
+          <text class="n-sub" x="120" y="204" text-anchor="middle">Vue 3 SPA</text>
+          <text class="n-small" x="120" y="222" text-anchor="middle">REST / SSE</text>
+
+          <rect class="box" x="270" y="150" width="180" height="90" rx="8"/>
+          <text class="n-title" x="360" y="182" text-anchor="middle">Nginx / 静态</text>
+          <text class="n-sub" x="360" y="204" text-anchor="middle">前端 dist + 反向代理</text>
+          <text class="n-small" x="360" y="222" text-anchor="middle">开发期是 Vite 代理</text>
+
+          <rect class="box-accent" x="520" y="120" width="220" height="150" rx="8"/>
+          <text class="n-title" x="630" y="150" text-anchor="middle">ruoyi-admin :8090</text>
+          <text class="n-sub" x="630" y="174" text-anchor="middle">Spring Boot 单体</text>
+          <text class="n-small" x="630" y="196" text-anchor="middle">Filter · Sa-Token</text>
+          <text class="n-small" x="630" y="214" text-anchor="middle">Agent · 画像 · 计费</text>
+          <text class="n-small" x="630" y="232" text-anchor="middle">HITL · 自动化</text>
+
+          <rect class="box" x="790" y="30" width="180" height="56" rx="8"/>
+          <text class="n-sub" x="880" y="54" text-anchor="middle" style="font-weight:700;fill:#1e2a38">PostgreSQL</text>
+          <text class="n-small" x="880" y="72" text-anchor="middle">业务表 + agentscope</text>
+          <rect class="box" x="790" y="100" width="180" height="56" rx="8"/>
+          <text class="n-sub" x="880" y="124" text-anchor="middle" style="font-weight:700;fill:#1e2a38">Redis</text>
+          <text class="n-small" x="880" y="142" text-anchor="middle">缓存 / 锁 / 会话</text>
+          <rect class="box" x="790" y="170" width="180" height="56" rx="8"/>
+          <text class="n-sub" x="880" y="194" text-anchor="middle" style="font-weight:700;fill:#1e2a38">MinIO</text>
+          <text class="n-small" x="880" y="212" text-anchor="middle">对象存储</text>
+          <rect class="box" x="790" y="240" width="180" height="56" rx="8"/>
+          <text class="n-sub" x="880" y="264" text-anchor="middle" style="font-weight:700;fill:#1e2a38">模型供应商 / MCP</text>
+          <text class="n-small" x="880" y="282" text-anchor="middle">HTTPS</text>
+
+          <rect class="box-soft" x="520" y="320" width="220" height="50" rx="8"/>
+          <text class="n-sub" x="630" y="342" text-anchor="middle" style="font-weight:700;fill:#334155">converter</text>
+          <text class="n-small" x="630" y="358" text-anchor="middle">文档转换（可选）</text>
+
+          <path class="edge" d="M 210 195 L 270 195"/>
+          <text class="lbl" x="240" y="185" text-anchor="middle">HTTP</text>
+          <path class="edge" d="M 450 195 L 520 195"/>
+          <text class="lbl" x="485" y="185" text-anchor="middle">HTTP / SSE</text>
+          <path class="edge" d="M 740 150 L 790 80"/>
+          <text class="lbl" x="770" y="110" text-anchor="middle">SQL</text>
+          <path class="edge" d="M 740 180 L 790 130"/>
+          <text class="lbl" x="770" y="150" text-anchor="middle">缓存</text>
+          <path class="edge" d="M 740 210 L 790 198"/>
+          <text class="lbl" x="770" y="200" text-anchor="middle">对象</text>
+          <path class="edge" d="M 740 240 L 790 266"/>
+          <text class="lbl" x="770" y="250" text-anchor="middle">模型</text>
+          <path class="edge" d="M 630 270 L 630 320"/>
+          <text class="lbl" x="646" y="300">转换</text>
+
+          <text class="n-small" x="30" y="405">多实例：LB 按 X-Thread-Id 粘性路由；SSE 回放汇在进程内存，跨实例拿不到；agentscope schema 落 PG。</text>
+        </svg>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>浏览器只调 REST/SSE；Nginx 同时服务前端静态资源与反向代理；开发期换成 Vite 代理。</li>
+          <li>后端单进程 8090，内部装配 Filter / Sa-Token / Agent / 画像；agentscope schema 落 PG。</li>
+          <li>PG 存业务表与运行态；Redis 做缓存/锁/会话；MinIO 存附件；模型与 MCP 走外部。</li>
+          <li>多实例时 LB 按 <code>X-Thread-Id</code> 粘性路由；SSE 回放汇在进程内存，跨实例拿不到。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <h3>关键取舍：为什么这么搭</h3>
+  <p class="scroll-hint">表格较宽，左右滑动查看 →</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>决策</th><th>选择</th><th>放弃了什么</th><th>为什么</th></tr></thead>
+      <tbody>
+        <tr><td><b>引擎形态</b></td><td>双引擎同进程</td><td>独立微服务的伸缩与隔离</td><td>纯 SDK 内嵌、链路短；解耦靠工具 SPI / 事件协议；多实例靠粘性路由与 run 收割</td></tr>
+        <tr><td><b>跨模块协作</b></td><td>端口在消费方，实现落 admin 组合根</td><td>模块间直接调用</td><td>依赖方向单向收口，避免循环依赖</td></tr>
+        <tr><td><b>旧代码</b></td><td>legacy 根只许改、不许新增</td><td>一次性大重构</td><td>降低改名风险，门禁钉住</td></tr>
+        <tr><td><b>数据隔离</b></td><td><code>tenant_id</code> 行级 + 字段加密</td><td>每租户独立库</td><td>底座统一，迁移成本低；密钥只从环境变量来</td></tr>
+        <tr><td><b>表结构</b></td><td>baseline + migration 双写</td><td>只写一份</td><td>新环境与老环境都能建出来</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= 03 技术 ================= -->
+<section class="chapter" id="ch-3">
+  <div class="chapter-head">
+    <div class="chapter-no">CHAPTER 03 · 技术</div>
+    <h2>难点怎么解：一次请求、一条画像、一道权限</h2>
+    <p class="lead">这一节是面试深聊的部分：一次 AI 请求怎么走、画像怎么从事件算到分、权限怎么串、质量怎么卡。</p>
+  </div>
+
+  <figure class="figure" id="f6">
+    <div class="fig-head">
+      <span class="fig-no">06</span>
+      <div>
+        <h3>一次 AI 请求：五个阶段 + 十道闸</h3>
+        <p class="fig-q">从浏览器发起到 SSE 回帧，中间经过哪些环节？哪十道判断在请求见到模型之前？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <div class="flow-grid">
+        <div class="flow">
+          <div class="step">
+            <span class="n">1</span>
+            <div class="b"><span class="phase">入口</span><b>前端 aguiClient 发起请求</b><small><code>POST /agui/run/{agentId}</code>，带 Authorization、clientid、X-Thread-Id。</small></div>
+          </div>
+          <div class="step">
+            <span class="n">2</span>
+            <div class="b"><span class="phase">鉴权 / 上下文</span><b>两个 Filter + 运行时上下文</b><small>未登录直接真 401；悬挂确认卡自动注入 <code>resume=cancelled</code>；一次算清身份、权限、配额、预算、落库策略。</small><span class="bad">401 / 403</span></div>
+          </div>
+          <div class="step">
+            <span class="n">3</span>
+            <div class="b"><span class="phase">Agent 装配</span><b>agentId 解析 → 线程会话复用 → 建 ReActAgent</b><small>三条链同时挂上：模型装饰器 6 件（计费 / PII / 记忆 / 日期 / 技能 / 思考）、工具 + 权限（8 平台 + SPI + MCP）、中间件 6 件（PlanGate / SkillGate / SkillUsage / Heartbeat / Eviction / Compaction）。</small></div>
+          </div>
+          <div class="step">
+            <span class="n">4</span>
+            <div class="b"><span class="phase">执行</span><b>ReAct 工具循环 + HITL</b><small><code>readOnly=false</code> 的工具在落库前停下来出确认卡；待确认期间输入暂停、草稿保留；运行态落 JdbcAgentStateStore。</small><span class="bad">拒绝 / 中断</span></div>
+          </div>
+          <div class="step">
+            <span class="n">5</span>
+            <div class="b"><span class="phase">输出</span><b>EventEnricher → RunStreamHub → SSE</b><small>标准事件 + CUSTOM 帧 + 落库；回放汇保证断线后能接上；计费结算；run 终态条件 UPDATE。</small></div>
+          </div>
+        </div>
+        <aside class="gates">
+          <p class="gates-title">十道闸 · 见到模型之前</p>
+          <div class="gate"><span class="n">1</span><div><b>登录与租户</b><small>401 / 403，前端清 token 回登录</small></div></div>
+          <div class="gate"><span class="n">2</span><div><b>agentId 解析</b><small>找不到 agent → 明确错误帧</small></div></div>
+          <div class="gate"><span class="n">3</span><div><b>会话归属</b><small>不是你的 thread → 拒绝，不泄露存在性</small></div></div>
+          <div class="gate"><span class="n">4</span><div><b>模型可用性</b><small>模型 / 渠道停用 → 可读错误，不重试</small></div></div>
+          <div class="gate"><span class="n">5</span><div><b>额度与余额</b><small>余额不足 → 计费事件 + 终答提示</small></div></div>
+          <div class="gate"><span class="n">6</span><div><b>工具权限</b><small>租户 / 角色闸挡 → 不进候选列表</small></div></div>
+          <div class="gate"><span class="n">7</span><div><b>技能门</b><small>计划 / 技能未过闸 → 不注入</small></div></div>
+          <div class="gate"><span class="n">8</span><div><b>PII 与脱敏</b><small>命中敏感模式 → 替换后再发模型</small></div></div>
+          <div class="gate"><span class="n">9</span><div><b>并发占用</b><small>同 thread 已有 run → 409 或排队</small></div></div>
+          <div class="gate"><span class="n">10</span><div><b>计费幂等</b><small>同订阅重复帧 → 不重复扣</small></div></div>
+        </aside>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>先看五个阶段：入口 → 鉴权/上下文 → Agent 装配 → 执行 → 输出。</li>
+          <li>两个 Filter 在框架之前：一个管未登录 401，一个管悬挂确认卡的 resume 注入。</li>
+          <li>Agent 装配出三条并行链：模型装饰器 6 件、工具 + 权限（8 平台 + SPI + MCP）、中间件 6 件。</li>
+          <li>十道闸在请求见到模型之前：任何一道拒绝，都以前端能看懂的事件结束。</li>
+          <li>输出侧有回放汇：断线后能接上；run 终态是条件 UPDATE，迟到终态直接丢弃。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="figure" id="f7">
+    <div class="fig-head">
+      <span class="fig-no">07</span>
+      <div>
+        <h3>画像引擎流水线：事件 → 身份 → 会话 → 评分 → 快照</h3>
+        <p class="fig-q">一条业务事件，怎么从接入走到可运营的画像？哪几步最容易算错？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <div class="pipe">
+        <div class="stage"><span class="k">01</span><div class="sb"><span class="klabel">接入</span><b>业务事件</b><small>业务系统走 <code>ProfileEventPublisher</code>；离线走 CSV 补录。</small></div></div>
+        <div class="stage"><span class="k">02</span><div class="sb"><span class="klabel">校验</span><b>幂等 + Schema</b><small><code>(tenant, source, event_uid)</code> 重复返回 false；账本 append-only。</small></div></div>
+        <div class="stage"><span class="k">03</span><div class="sb"><span class="klabel">身份</span><b>身份图谱</b><small>匿名 ID ↔ 登录主体 <code>resolveAndLink</code>；只改挂匿名链接。</small></div></div>
+        <div class="stage"><span class="k">04</span><div class="sb"><span class="klabel">会话</span><b>会话化</b><small>显式 sessionId 优先；否则 30 分钟无操作切分。</small></div></div>
+        <div class="stage"><span class="k">05</span><div class="sb"><span class="klabel">评分</span><b>评分模型</b><small>指标 → 分箱 → 权重 → 等级；整份 JSON 配置。</small></div></div>
+        <div class="stage"><span class="k">06</span><div class="sb"><span class="klabel">快照</span><b>快照与运营</b><small><code>prev_snapshot_id</code> 串趋势；分群 / 低分复核 / 分析。</small></div></div>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>从上到下：业务事件 → 接入校验 → 身份图谱 → 会话化 → 评分模型 → 快照与运营。</li>
+          <li>幂等键是 <code>(tenant, source, event_uid)</code>；重复投递返回 false，不报错；账本 append-only，重放可补齐。</li>
+          <li>身份归并只改挂匿名链接，绝不搬走对方身份；共享浏览器换账号也安全。</li>
+          <li>会话显式 sessionId 优先，否则 30 分钟无操作切分；隐式会话键锚定首事件。</li>
+          <li>评分是「指标→分箱→权重→等级」的 JSON 配置；每次计算进快照，<code>prev_snapshot_id</code> 串趋势。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="figure" id="f8">
+    <div class="fig-head">
+      <span class="fig-no">08</span>
+      <div>
+        <h3>权限与安全链路：登录 → 菜单 → 接口 → 按钮 → 数据 → 字段</h3>
+        <p class="fig-q">一个请求要过几道权限？为什么两段式权限串会让超管也 403？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <div class="gategrid">
+        <div class="sgate"><span class="n">1</span><div><b>登录</b><small>Sa-Token；登录 ID 是 <code>userType:userId</code>；clientId 一致性校验。</small></div></div>
+        <div class="sgate"><span class="n">2</span><div><b>令牌</b><small><code>Authorization: Bearer</code>；未登录 401；clientid 必须同源。</small></div></div>
+        <div class="sgate"><span class="n">3</span><div><b>菜单权限</b><small><code>sys_menu.perms</code> 三段式（如 <code>analytics:center:edit</code>）；角色绑定菜单。</small></div></div>
+        <div class="sgate"><span class="n">4</span><div><b>接口注解</b><small><code>@SaCheckPermission</code>；两段式匹配不上超管 <code>*:*:*</code>。</small></div></div>
+        <div class="sgate"><span class="n">5</span><div><b>前端按钮</b><small><code>v-hasPermi</code> 用同一串；没权限就不渲染按钮。</small></div></div>
+        <div class="sgate"><span class="n">6</span><div><b>数据归属</b><small><code>tenant_id</code> 行级隔离；按 id 取数校归属；<code>TenantHelper</code> 先存后还。</small></div></div>
+        <div class="sgate"><span class="n">7</span><div><b>字段加密</b><small><code>@EncryptField</code> 只写占位符；两把环境变量钥匙；未配置拒绝启动。</small></div></div>
+        <div class="sgate"><span class="n">8</span><div><b>出网防护</b><small>PII 脱敏、工具结果注入打标、16K 输入闸、工具开关矩阵。</small></div></div>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>登录态由 Sa-Token 管，登录 ID 是 <code>userType:userId</code>；请求头带 Authorization 与 clientid。</li>
+          <li>菜单权限串三段式（如 <code>analytics:center:edit</code>）；后端注解与前端 <code>v-hasPermi</code> 用同一串。</li>
+          <li>两段式匹配不上超管 <code>*:*:*</code>，这是最常见的 403 来源。</li>
+          <li>数据级再校 <code>tenant_id</code> 与归属；跨租户用 <code>TenantHelper</code> 要「先存后还」。</li>
+          <li>字段加密只从环境变量拿钥匙；未配置 / 长度错 / 旧钥匙，服务拒绝启动。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="figure" id="f9">
+    <div class="fig-head">
+      <span class="fig-no">09</span>
+      <div>
+        <h3>质量门禁：编译 → 单测 → 架构 → 活体 → 数据 → 收口</h3>
+        <p class="fig-q">一个批次从写完到能收口，要过哪几道？哪一步最容易被跳过？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <div class="flow">
+        <div class="step"><span class="n">1</span><div class="b"><b>编译</b><small>后端 <code>mvn compile</code>；前端 <code>vite build</code>。编译不过，后面都免谈。</small></div></div>
+        <div class="step"><span class="n">2</span><div class="b"><b>单测 + 红绿闭环</b><small>新增功能配 <code>@Tag("local")</code> 纯函数单测；修复类必须「修前红两次 → 修后绿 → 撤回再红」。</small></div></div>
+        <div class="step"><span class="n">3</span><div class="b"><b>架构门禁</b><small><code>PackageHygieneTest</code> / <code>LayeringTest</code> / <code>CodeRedlineTest</code>；分层、命名、红线一次过。</small></div></div>
+        <div class="step"><span class="n">4</span><div class="b"><b>活体 + 双视角</b><small>起服务实测；超管 + 普通用户各走一遍；首次冷启动也要走；禁止「API 通 = UI 可用」。</small></div></div>
+        <div class="step"><span class="n">5</span><div class="b"><b>数据复原</b><small>测试数据用独立 eventUid 前缀；验完删除并 rebuild；口径复原到演示基线。</small></div></div>
+        <div class="step"><span class="n">6</span><div class="b"><b>收口</b><small>文档回刷、更新日志、前后对比页、进程清理；缺一项不算收口。</small></div></div>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>编译 → 单测 → 架构门禁 → 活体 → 数据复原 → 收口，六步缺一不可。</li>
+          <li>修复类必须红绿闭环：修前稳定变红（同一测试连跑两次失败）→ 修后绿 → 撤回再红。</li>
+          <li>活体要双视角：超管 + 普通用户；只测超管等于只测一半；首次冷启动也要走。</li>
+          <li>测试数据用独立 eventUid 前缀，验完删除并 rebuild，口径复原到演示基线。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <h3>两张补充图：数据怎么留痕、多实例怎么收尾</h3>
+
+  <figure class="figure" id="f10">
+    <div class="fig-head">
+      <span class="fig-no">10</span>
+      <div>
+        <h3>快照链：事件怎么留痕、分数怎么回放</h3>
+        <p class="fig-q">一条事件进入账本后，怎么变成可追溯的评分快照？为什么用 <code>prev_snapshot_id</code> 串趋势？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <p class="scroll-hint">← 左右滑动查看完整图 →</p>
+      <div class="svgbox">
+        <svg viewBox="0 0 1000 420" role="img" aria-label="快照链：事件账本触发重算批次，写入评分快照；快照之间用 prev_snapshot_id 串成趋势">
+          <defs>
+            <marker id="arw11" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+          </defs>
+          <!-- 事件账本 -->
+          <rect class="box" x="24" y="24" width="240" height="300" rx="10"/>
+          <text class="n-title" x="144" y="50" text-anchor="middle">事件账本</text>
+          <text class="n-small" x="144" y="70" text-anchor="middle">profile_event · append-only</text>
+          <rect class="box-soft" x="44" y="88" width="200" height="28" rx="5"/><text class="n-sub" x="144" y="107" text-anchor="middle">e1 · 登录</text>
+          <rect class="box-soft" x="44" y="128" width="200" height="28" rx="5"/><text class="n-sub" x="144" y="147" text-anchor="middle">e2 · 发布</text>
+          <rect class="box-soft" x="44" y="168" width="200" height="28" rx="5"/><text class="n-sub" x="144" y="187" text-anchor="middle">e3 · 提交</text>
+          <rect class="box-soft" x="44" y="208" width="200" height="28" rx="5"/><text class="n-sub" x="144" y="227" text-anchor="middle">e4 · 审核</text>
+          <rect class="box-soft" x="44" y="248" width="200" height="28" rx="5"/><text class="n-sub" x="144" y="267" text-anchor="middle">e5 · 关闭</text>
+
+          <!-- 重算批次 -->
+          <rect class="box" x="320" y="100" width="200" height="160" rx="10"/>
+          <text class="n-title" x="420" y="128" text-anchor="middle">重算批次</text>
+          <text class="n-small" x="420" y="148" text-anchor="middle">profile_recalc_batch</text>
+          <rect class="box-accent" x="346" y="174" width="60" height="28" rx="5"/><text class="n-sub" x="376" y="193" text-anchor="middle">b1</text>
+          <rect class="box-accent" x="434" y="174" width="60" height="28" rx="5"/><text class="n-sub" x="464" y="193" text-anchor="middle">b2</text>
+          <text class="n-small" x="420" y="232" text-anchor="middle">按规则 / 开关触发</text>
+
+          <!-- 快照链 -->
+          <rect class="box" x="580" y="24" width="396" height="320" rx="10"/>
+          <text class="n-title" x="778" y="50" text-anchor="middle">评分快照链</text>
+          <text class="n-small" x="778" y="70" text-anchor="middle">profile_score_snapshot · 每次计算进快照</text>
+          <rect class="box-accent" x="610" y="86" width="336" height="62" rx="7"/>
+          <text class="n-sub" x="778" y="110" text-anchor="middle" style="font-weight:700;fill:#1d4ed8">s3 · 最新</text>
+          <text class="n-small" x="778" y="130" text-anchor="middle">score / level / model_version</text>
+          <rect class="box-soft" x="610" y="178" width="336" height="62" rx="7"/>
+          <text class="n-sub" x="778" y="202" text-anchor="middle" style="font-weight:700;fill:#334155">s2</text>
+          <text class="n-small" x="778" y="222" text-anchor="middle">score / level / model_version</text>
+          <rect class="box-soft" x="610" y="270" width="336" height="62" rx="7"/>
+          <text class="n-sub" x="778" y="294" text-anchor="middle" style="font-weight:700;fill:#334155">s1 · 最早</text>
+          <text class="n-small" x="778" y="314" text-anchor="middle">score / level / model_version</text>
+          <path class="edge" d="M 778 148 L 778 178"/>
+          <text class="lbl" x="800" y="166">prev_snapshot_id</text>
+          <path class="edge" d="M 778 240 L 778 270"/>
+          <text class="lbl" x="800" y="258">prev_snapshot_id</text>
+
+          <path class="edge" d="M 264 180 L 320 180"/>
+          <text class="lbl" x="292" y="170" text-anchor="middle">触发重算</text>
+          <path class="edge" d="M 520 160 C 550 140, 570 120, 610 110"/>
+          <text class="lbl" x="560" y="138" text-anchor="middle">写入</text>
+
+          <text class="n-small" x="24" y="372">快照被分群 / 低分复核 / 分析引用；重算批次留痕；prev_snapshot_id 串趋势，可回放、可对账。</text>
+        </svg>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>左到右：事件账本 → 重算批次 → 评分快照；事件不直接改分数，必须经过一次重算。</li>
+          <li>快照之间用 <code>prev_snapshot_id</code> 串成链：最新快照指向上一次，趋势可回放。</li>
+          <li>每次快照都带 score / level / model_version，所以「当时按什么模型算的」能对账。</li>
+          <li>分群、低分复核、分析都引用快照，不直接读原始事件，口径一致。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="figure" id="f11">
+    <div class="fig-head">
+      <span class="fig-no">11</span>
+      <div>
+        <h3>多实例收割时序：卡住的 run 谁来收</h3>
+        <p class="fig-q">实例挂了、客户端断连、终态迟到，分别怎么处理？为什么跨实例不抢收？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <p class="scroll-hint">← 左右滑动查看完整图 →</p>
+      <div class="svgbox">
+        <svg viewBox="0 0 1000 540" role="img" aria-label="多实例收割时序图：实例 A 开跑并续租，客户端断连后条件更新为中断；实例 B 查租约不抢收；RetentionJob 15 分钟兜底">
+          <defs>
+            <marker id="arw12" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+          </defs>
+          <!-- 参与者 -->
+          <rect class="box-accent" x="30" y="20" width="150" height="46" rx="7"/><text class="n-sub" x="105" y="48" text-anchor="middle" style="font-weight:700;fill:#1d4ed8">实例 A</text>
+          <rect class="box" x="210" y="20" width="150" height="46" rx="7"/><text class="n-sub" x="285" y="48" text-anchor="middle" style="font-weight:700;fill:#1e2a38">实例 B</text>
+          <rect class="box" x="390" y="20" width="160" height="46" rx="7"/><text class="n-sub" x="470" y="48" text-anchor="middle" style="font-weight:700;fill:#1e2a38">Redis 租约</text>
+          <rect class="box" x="580" y="20" width="160" height="46" rx="7"/><text class="n-sub" x="660" y="48" text-anchor="middle" style="font-weight:700;fill:#1e2a38">assistant_run</text>
+          <rect class="box" x="770" y="20" width="160" height="46" rx="7"/><text class="n-sub" x="850" y="48" text-anchor="middle" style="font-weight:700;fill:#1e2a38">RetentionJob</text>
+          <!-- 生命线 -->
+          <path class="edge-dash" d="M 105 66 L 105 510" style="marker-end:none"/>
+          <path class="edge-dash" d="M 285 66 L 285 510" style="marker-end:none"/>
+          <path class="edge-dash" d="M 470 66 L 470 510" style="marker-end:none"/>
+          <path class="edge-dash" d="M 660 66 L 660 510" style="marker-end:none"/>
+          <path class="edge-dash" d="M 850 66 L 850 510" style="marker-end:none"/>
+          <!-- 消息 -->
+          <path class="edge" d="M 105 105 L 660 105"/>
+          <text class="lbl" x="380" y="96" text-anchor="middle">insertIgnoreRun → RUNNING；owner=A；lease 45s</text>
+          <path class="edge" d="M 105 145 L 470 145"/>
+          <text class="lbl" x="287" y="136" text-anchor="middle">每 15s 续租</text>
+          <path class="edge" d="M 105 185 L 660 185"/>
+          <text class="lbl" x="380" y="176" text-anchor="middle">每 10s 刷 last_event_at</text>
+          <rect class="box-warn" x="30" y="208" width="300" height="34" rx="6"/>
+          <text class="n-small" x="180" y="230" text-anchor="middle">客户端断连 / 60s 无事件</text>
+          <path class="edge" d="M 105 275 L 660 275"/>
+          <text class="lbl" x="380" y="266" text-anchor="middle">条件 UPDATE → INTERRUPTED</text>
+          <path class="edge" d="M 285 315 L 470 315"/>
+          <text class="lbl" x="377" y="306" text-anchor="middle">查租约</text>
+          <path class="edge-dash" d="M 470 345 L 285 345"/>
+          <text class="lbl" x="377" y="336" text-anchor="middle">未过期 → 不抢收</text>
+          <path class="edge" d="M 850 385 L 660 385"/>
+          <text class="lbl" x="755" y="376" text-anchor="middle">15min 兜底</text>
+          <rect class="box-soft" x="580" y="408" width="350" height="34" rx="6"/>
+          <text class="n-small" x="755" y="430" text-anchor="middle">迟到终态 WHERE status='RUNNING' → 0 行 → 丢弃</text>
+          <text class="n-small" x="30" y="480">等确认仍是 RUNNING（豁免收割）；跨实例 owner 非本机且租约未过期就跳过。</text>
+          <text class="n-small" x="30" y="502">三档：本机 60s 无事件 / 纯心跳 10min / RetentionJob 15min。</text>
+        </svg>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>实例 A 开跑时写 RUNNING，同时绑定 owner=A、租约 45s；之后每 15s 续租、每 10s 刷 <code>last_event_at</code>。</li>
+          <li>客户端断连或 60s 无事件：A 用条件 UPDATE 把 run 迁到 INTERRUPTED；只允许 RUNNING 迁出。</li>
+          <li>实例 B 想收尾时先查租约；owner 不是本机且租约未过期，就不抢收。</li>
+          <li>实例真挂了：RetentionJob 每 15min 兜底；迟到的第二个终态因为 WHERE 条件不成立被丢弃。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <h3>六个技术难点：面试可以展开讲</h3>
+  <div class="grid3">
+    <div class="card">
+      <h4>1. 事件幂等与账本</h4>
+      <p><code>(tenant, source, event_uid)</code> 重复投递返回 false；账本 append-only；重放可补齐。</p>
+      <p><b>面试点：</b>为什么不用「先查再插」？并发下会竞态；唯一索引 + 冲突处理更稳。</p>
+    </div>
+    <div class="card">
+      <h4>2. 身份归并</h4>
+      <p>匿名 ID ↔ 登录主体经 <code>resolveAndLink</code> 归并；共享浏览器换账号只改挂匿名链接。</p>
+      <p><b>面试点：</b>匿名 ID 是共享的，登录主体是私有的；搬错会串数据，所以绝不搬走对方身份。</p>
+    </div>
+    <div class="card">
+      <h4>3. 会话切分</h4>
+      <p>显式 sessionId 优先；否则 30 分钟无操作切分；隐式会话键锚定首事件。</p>
+      <p><b>面试点：</b>为什么锚定首事件？避免会话键漂移，把同一会话拆散。</p>
+    </div>
+    <div class="card">
+      <h4>4. HITL 写操作</h4>
+      <p><code>readOnly=false</code> 停下来出确认卡；待确认期间输入暂停、草稿保留；恢复带全量 interrupt id。</p>
+      <p><b>面试点：</b>确认不是弹窗，是 run 里的一个可恢复中断。</p>
+    </div>
+    <div class="card">
+      <h4>5. run 状态机与多实例</h4>
+      <p>四态；终态条件 UPDATE；60s / 10min / 15min 三档收割；owner + Redis 租约；LB 粘性。</p>
+      <p><b>面试点：</b>为什么没有 WAITING 态？等确认仍是 RUNNING，只做收割豁免。</p>
+    </div>
+    <div class="card">
+      <h4>6. 上下文压缩</h4>
+      <p>两级减负：先清工具结果，再做摘要；预算与模型窗口匹配。</p>
+      <p><b>面试点：</b>压缩不是截断，要保留可续看的上下文。</p>
+    </div>
+  </div>
+  <div class="callout note">
+    <span class="t">还可以补一个诚实边界</span>
+    <p>计费幂等只覆盖同一订阅内的重复帧；跨订阅或 agent 重建后的重放仍可能重复计费——这是文档里写明的边界。面试时主动说出来，比吹「绝不重复」可信。</p>
+  </div>
+</section>
+
+<!-- ================= 04 框架 ================= -->
+<section class="chapter" id="ch-4">
+  <div class="chapter-head">
+    <div class="chapter-no">CHAPTER 04 · 框架</div>
+    <h2>用了什么：技术栈思维导图与分工</h2>
+    <p class="lead">框架不是清单，是「为什么用」。先看思维导图，再看分工表。</p>
+  </div>
+
+  <figure class="figure" id="f12">
+    <div class="fig-head">
+      <span class="fig-no">12</span>
+      <div>
+        <h3>技术栈思维导图：六条分支</h3>
+        <p class="fig-q">前端、后端、数据、AI、平台工程、文档，各自用了什么？</p>
+      </div>
+    </div>
+    <div class="fig-body">
+      <p class="scroll-hint">← 左右滑动查看完整图 →</p>
+      <div class="svgbox">
+        <svg viewBox="0 0 1000 620" role="img" aria-label="技术栈思维导图：中心 SmartDock，分支为前端、后端、数据与基础设施、AI 与智能体、平台与工程、文档">
+          <defs>
+            <marker id="arw10" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+          </defs>
+          <!-- 中心 -->
+          <rect class="box-accent" x="390" y="278" width="220" height="64" rx="12"/>
+          <text class="n-title" x="500" y="304" text-anchor="middle">SmartDock</text>
+          <text class="n-small" x="500" y="324" text-anchor="middle">技术栈 · 六条分支</text>
+
+          <!-- 连接线 -->
+          <path class="edge-plain" d="M 390 292 C 340 250, 300 210, 300 180"/>
+          <path class="edge-plain" d="M 610 292 C 660 250, 700 210, 700 180"/>
+          <path class="edge-plain" d="M 610 310 C 680 310, 720 305, 760 305"/>
+          <path class="edge-plain" d="M 610 342 C 660 380, 700 410, 700 430"/>
+          <path class="edge-plain" d="M 390 342 C 340 380, 300 410, 300 430"/>
+          <path class="edge-plain" d="M 390 310 C 340 310, 300 305, 260 305"/>
+
+          <!-- 前端 -->
+          <rect class="box" x="40" y="30" width="260" height="150" rx="10"/>
+          <text class="n-title" x="56" y="54">前端</text>
+          <text class="n-sub" x="56" y="78">Vue 3.5 · TypeScript</text>
+          <text class="n-sub" x="56" y="98">Vite · Element Plus</text>
+          <text class="n-sub" x="56" y="118">Pinia · Vue Router</text>
+          <text class="n-sub" x="56" y="138">Vitest · AGUI 客户端</text>
+          <text class="n-small" x="56" y="162">组合式 API · 类型约束</text>
+
+          <!-- 后端 -->
+          <rect class="box" x="700" y="30" width="260" height="150" rx="10"/>
+          <text class="n-title" x="716" y="54">后端</text>
+          <text class="n-sub" x="716" y="78">Spring Boot 3.5 · Java 21</text>
+          <text class="n-sub" x="716" y="98">MyBatis-Plus · Sa-Token</text>
+          <text class="n-sub" x="716" y="118">Redisson · Spring AI</text>
+          <text class="n-sub" x="716" y="138">AgentScope 2.1</text>
+          <text class="n-small" x="716" y="162">RuoYi-Vue-Plus 5.6.1 底座</text>
+
+          <!-- 数据 -->
+          <rect class="box" x="760" y="230" width="220" height="140" rx="10"/>
+          <text class="n-title" x="776" y="254">数据 / 基础设施</text>
+          <text class="n-sub" x="776" y="278">PostgreSQL</text>
+          <text class="n-sub" x="776" y="298">Redis · Redisson</text>
+          <text class="n-sub" x="776" y="318">MinIO</text>
+          <text class="n-small" x="776" y="342">agentscope schema</text>
+
+          <!-- AI -->
+          <rect class="box" x="680" y="420" width="280" height="150" rx="10"/>
+          <text class="n-title" x="696" y="444">AI / 智能体</text>
+          <text class="n-sub" x="696" y="468">ReAct 工具循环</text>
+          <text class="n-sub" x="696" y="488">AGUI / SSE · 28 类事件</text>
+          <text class="n-sub" x="696" y="508">HITL · 工具 SPI</text>
+          <text class="n-sub" x="696" y="528">技能（Markdown）· 计费</text>
+          <text class="n-small" x="696" y="552">多 agent 注册 · 记忆 · 压缩</text>
+
+          <!-- 平台 -->
+          <rect class="box" x="40" y="420" width="280" height="150" rx="10"/>
+          <text class="n-title" x="56" y="444">平台 / 工程</text>
+          <text class="n-sub" x="56" y="468">多租户 · 权限 · 字典</text>
+          <text class="n-sub" x="56" y="488">SnailJob · 调度 · 监控</text>
+          <text class="n-sub" x="56" y="508">Docker Compose</text>
+          <text class="n-sub" x="56" y="528">Maven · npm</text>
+          <text class="n-small" x="56" y="552">Playwright · 架构门禁</text>
+
+          <!-- 文档 -->
+          <rect class="box" x="20" y="230" width="240" height="140" rx="10"/>
+          <text class="n-title" x="36" y="254">文档</text>
+          <text class="n-sub" x="36" y="278">架构详解（Markdown）</text>
+          <text class="n-sub" x="36" y="298">后端手册 12 章 · 34 图</text>
+          <text class="n-sub" x="36" y="318">前端手册 13 章 · 20 图</text>
+          <text class="n-small" x="36" y="342">Mermaid / drawio 矢量图</text>
+
+          <text class="n-small" x="500" y="596" text-anchor="middle">中心是项目；六条分支是前端、后端、数据、AI、平台工程、文档。每一支只列主线，不追求全。</text>
+        </svg>
+      </div>
+      <div class="read">
+        <p class="read-title">读图顺序</p>
+        <ol>
+          <li>中心是项目，六条分支是前端、后端、数据、AI、平台工程、文档。</li>
+          <li>后端主线是 Spring Boot + Java 21；AI 主线是 AgentScope；数据主线是 PostgreSQL + Redis。</li>
+          <li>前端主线是 Vue 3 + TypeScript；UI 用 Element Plus，状态用 Pinia。</li>
+          <li>底座是 RuoYi-Vue-Plus：多租户、权限、字典、OSS、调度、监控不重复造。</li>
+        </ol>
+      </div>
+    </div>
+  </figure>
+
+  <h3>框架分工表：为什么用它</h3>
+  <p class="scroll-hint">表格较宽，左右滑动查看 →</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>层</th><th>框架 / 版本</th><th>在项目里做什么</th><th>为什么选它</th></tr></thead>
+      <tbody>
+        <tr><td><b>前端框架</b></td><td>Vue 3.5 + TypeScript</td><td>页面、组件、响应式、契约类型</td><td>组合式 API、类型约束、生态成熟</td></tr>
+        <tr><td><b>构建</b></td><td>Vite</td><td>开发服务器、生产构建</td><td>快、配置简单、与 Vue 同源</td></tr>
+        <tr><td><b>UI</b></td><td>Element Plus</td><td>表格、表单、弹窗、抽屉</td><td>企业后台组件全，坑谱可查</td></tr>
+        <tr><td><b>状态</b></td><td>Pinia</td><td>用户、字典、会话状态</td><td>官方推荐、TS 友好</td></tr>
+        <tr><td><b>后端</b></td><td>Spring Boot 3.5.14 / Java 21</td><td>Web、配置、事务、调度</td><td>主流、记录类与虚拟线程可用</td></tr>
+        <tr><td><b>ORM</b></td><td>MyBatis-Plus</td><td>CRUD、分页、租户插件</td><td>国内生态、少写 SQL、插件可扩展</td></tr>
+        <tr><td><b>鉴权</b></td><td>Sa-Token</td><td>登录、权限注解、踢人</td><td>轻量、注解式、与 RuoYi 底座一致</td></tr>
+        <tr><td><b>缓存 / 锁</b></td><td>Redisson</td><td>缓存、分布式锁、会话</td><td>功能全、开箱即用</td></tr>
+        <tr><td><b>数据库</b></td><td>PostgreSQL</td><td>业务表、JSONB、agentscope schema</td><td>稳定、JSONB 适合事件与快照</td></tr>
+        <tr><td><b>智能体</b></td><td>AgentScope 2.1（fork ckys3）</td><td>ReAct、工具、记忆、HITL、状态存储</td><td>Java 原生、可扩展、与 Spring 同进程</td></tr>
+        <tr><td><b>后台任务</b></td><td>Spring AI</td><td>后台任务（不抢 AgentScope 主链）</td><td>与 Spring 生态一致</td></tr>
+        <tr><td><b>底座</b></td><td>RuoYi-Vue-Plus 5.6.1</td><td>多租户、权限、字典、OSS、调度、监控</td><td>不重复造后台</td></tr>
+        <tr><td><b>部署</b></td><td>Docker Compose</td><td>一键起 PG / Redis / MinIO / 后端 / 前端</td><td>本地与服务器一致</td></tr>
+        <tr><td><b>测试</b></td><td>Vitest / JUnit 5</td><td>前后端单测、契约测试</td><td>生态默认、跑得快</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>规模与质量数字</h3>
+  <p class="scroll-hint">表格较宽，左右滑动查看 →</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>维度</th><th>数字（按当前工作区统计）</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><b>模块</b></td><td>9</td><td>mission / profile-engine / assistant / assistant-spi / ai-billing / risk / file-security / system / job</td></tr>
+        <tr><td><b>页面</b></td><td>100</td><td><code>frontend/src/views</code> 下 <code>.vue</code></td></tr>
+        <tr><td><b>Vue 组件</b></td><td>176</td><td>全部 <code>.vue</code>（含组件与页面）</td></tr>
+        <tr><td><b>后端 Java</b></td><td>1578</td><td>含测试；不含 target</td></tr>
+        <tr><td><b>后端测试类</b></td><td>312</td><td><code>*Test.java</code></td></tr>
+        <tr><td><b>前端 TS</b></td><td>253</td><td>不含 <code>.d.ts</code></td></tr>
+        <tr><td><b>前端测试文件</b></td><td>63</td><td><code>*.test.ts</code></td></tr>
+        <tr><td><b>文档</b></td><td>12 + 13 章 / 54 图</td><td>两本 HTML 开发手册 + 架构详解</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint-note">统计于 2026-12-07，基准 <code>master @ 3f212a7</code>；工作区含未提交改动，数字可能随提交漂移。</p>
+
+  <h3>工程化清单</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>构建与部署</h4>
+      <ul>
+        <li>Maven 多模块；后端打包前先停进程（jar 会被锁）</li>
+        <li>npm / Vite；前端固定 5188，后端固定 8090</li>
+        <li>Docker Compose：postgres / redis / minio / backend / converter / frontend</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>质量与验收</h4>
+      <ul>
+        <li>架构门禁：包卫生、分层、红线</li>
+        <li>红绿闭环：修前红两次 → 修后绿 → 撤回再红</li>
+        <li>双视角活体：超管 + 普通用户；首次冷启动</li>
+        <li>演示基线复原：测试数据用独立前缀</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 05 简历摘取 ================= -->
+<section class="chapter" id="ch-5">
+  <div class="chapter-head">
+    <div class="chapter-no">CHAPTER 05 · 简历摘取</div>
+    <h2>可以直接摘进简历的四条 + 六个面试问题</h2>
+    <p class="lead">下面是项目客观描述，不含个人贡献。投递时按你的真实分工改成第一人称；不要照抄「我负责」。</p>
+  </div>
+
+  <h3>四条项目描述</h3>
+  <div class="card">
+    <p><span class="tag blue">业务</span><b>开源智能体工作台：</b>基于 Spring Boot 3.5 + Java 21 + Vue 3 构建多租户 AI 工作台，支持多 agent 注册、ReAct 工具循环、Markdown 技能、HITL 写操作确认与只读自动化。</p>
+    <p><span class="tag blue">架构</span><b>双引擎解耦：</b>智能体通过工具 SPI 接入业务能力，用户画像通过事件协议接收业务动作；两条链路同进程、互不依赖，跨模块协作走端口与组合根。</p>
+    <p><span class="tag blue">数据</span><b>事件源画像链路：</b>事件幂等 + Schema 校验 + 匿名/登录身份归并 + 30 分钟会话切分 + 评分快照链，支持分群、低分复核与漏斗/留存分析。</p>
+    <p><span class="tag blue">工程</span><b>工程化门禁：</b>架构分层测试、红绿闭环、双视角活体验收、演示基线复原；沉淀两本 HTML 开发手册（12/13 章、54 图）与架构详解。</p>
+  </div>
+  <div class="callout warn">
+    <span class="t">改写口径</span>
+    <p>投递时把上面四条改成「我做了什么」：保留技术名词，补上你实际负责的模块、你做的取舍、你验证的结果。没有参与的部分不要写「我负责」。</p>
+  </div>
+
+  <h3>六个面试问题</h3>
+  <details>
+    <summary>Q1 为什么双引擎同进程，不拆微服务？</summary>
+    <div class="ans"><p>同进程减少部署与链路开销；两条引擎通过工具 SPI / 事件协议解耦，不互相 import。需要扩容时再抽独立服务，多实例靠粘性路由与 run 收割兜底。</p></div>
+  </details>
+  <details>
+    <summary>Q2 事件重复或乱序怎么办？</summary>
+    <div class="ans"><p>幂等键是 <code>(tenant, source, event_uid)</code>；唯一索引 + 冲突处理；账本 append-only；重放可补齐；会话窗口左移 30 分钟，避免边界事件被切散。</p></div>
+  </details>
+  <details>
+    <summary>Q3 匿名和登录身份怎么归并？</summary>
+    <div class="ans"><p><code>resolveAndLink</code> 在匿名 ID 与登录主体之间建链接；共享浏览器换账号只改挂匿名链接，绝不搬走对方身份，避免串数据。</p></div>
+  </details>
+  <details>
+    <summary>Q4 AI 写操作怎么保证不误伤？</summary>
+    <div class="ans"><p>工具标 <code>readOnly</code>；写操作在落库前出确认卡；待确认期间输入暂停、草稿保留；自动化只读；恢复时带全量 interrupt id。</p></div>
+  </details>
+  <details>
+    <summary>Q5 多实例下 run 怎么收尾？</summary>
+    <div class="ans"><p>run 只有 RUNNING / COMPLETED / FAILED / INTERRUPTED 四态；终态是条件 UPDATE，迟到终态直接丢弃；owner_instance + Redis 租约避免抢收；60s / 10min / 15min 三档收割；LB 按 <code>X-Thread-Id</code> 粘性。</p></div>
+  </details>
+  <details>
+    <summary>Q6 上下文爆了怎么办？</summary>
+    <div class="ans"><p>两级压缩：先清工具结果（大结果驱逐落盘），再做摘要；预算与模型窗口匹配。压缩不是截断，要保留可续看的上下文。</p></div>
+  </details>
+
+  <h3>不建议写进简历的内容</h3>
+  <div class="callout danger">
+    <span class="t">三类会被面试官一问就穿的内容</span>
+    <p><b>演示基线数字</b>（292 事件 / 81 会话 / 4 位同事）是合成演示数据，不是业务成果；<b>内部代号 / 旧名</b>不要出现在对外简历；<b>未验证的量化收益</b>（提升 X%、节省 Y 小时）没有统计口径就不要写。「我负责」除非真是你。</p>
+  </div>
+
+  <h3 id="figindex">图目录：12 张图，10 种画法</h3>
+  <p>面试讲项目时，一张图对应一段话。下面按阅读顺序列出，点一下直达。</p>
+  <div class="fig-index" aria-label="图目录">
+    <a href="#f1"><b>01</b><span>业务全景闭环</span><i>闭环图</i></a>
+    <a href="#f2"><b>02</b><span>任务与提交状态机</span><i>状态机</i></a>
+    <a href="#f3"><b>03</b><span>系统架构分层</span><i>框架图</i></a>
+    <a href="#f4"><b>04</b><span>模块依赖图</span><i>依赖图</i></a>
+    <a href="#f5"><b>05</b><span>部署拓扑</span><i>拓扑图</i></a>
+    <a href="#f6"><b>06</b><span>一次 AI 请求</span><i>流程图</i></a>
+    <a href="#f7"><b>07</b><span>画像引擎流水线</span><i>流水线图</i></a>
+    <a href="#f8"><b>08</b><span>权限与安全链路</span><i>链路图</i></a>
+    <a href="#f9"><b>09</b><span>质量门禁</span><i>流程图</i></a>
+    <a href="#f10"><b>10</b><span>快照链</span><i>链路图</i></a>
+    <a href="#f11"><b>11</b><span>多实例收割时序</span><i>时序图</i></a>
+    <a href="#f12"><b>12</b><span>技术栈思维导图</span><i>思维导图</i></a>
+    <p class="idx-note">10 种 = 8 类经典图种（闭环图 · 状态机 · 框架图 · 依赖图 · 拓扑图 · 流程图 · 时序图 · 思维导图）+ 2 种直线变体（流水线图 · 链路图）。06 与 09 同为流程图，08 与 10 同为链路图。</p>
+  </div>
+</section>
+
+<footer class="footer">
+  <p><b>SmartDock 项目总结</b> · 基准 <code>master @ 3f212a7</code> · 2026-12-07</p>
+  <p>来源：<a href="../README.md">项目 README</a> · <a href="architecture.md">架构讲解</a> · <a href="backend-dev-manual.html">后端开发手册</a> · <a href="frontend-dev-manual.html">前端开发手册</a></p>
+  <p>开源地址：<a href="https://gitee.com/rickie182/smart-dock">gitee.com/rickie182/smart-dock</a></p>
+  <p>本页只做项目事实提炼，不含个人贡献与绩效数字；投递前请按真实分工改写。行号会漂，类名与方法名不会。</p>
+</footer>
+
+</main>
+
+<button class="to-top" type="button" data-to-top aria-label="回到顶部">↑</button>
+
+<script>
+(function(){
+  "use strict";
+  var progress=document.querySelector("[data-progress]");
+  var toTop=document.querySelector("[data-to-top]");
+  var navLinks=Array.prototype.slice.call(document.querySelectorAll("[data-nav]"));
+  var sections=navLinks.map(function(a){return document.querySelector(a.getAttribute("href"));});
+  var ticking=false;
+  function sync(){
+    ticking=false;
+    var max=document.documentElement.scrollHeight-window.innerHeight;
+    if(progress){progress.style.width=(max>0?Math.min(1,Math.max(0,window.scrollY/max))*100:0).toFixed(2)+"%";}
+    if(toTop){toTop.classList.toggle("show",window.scrollY>600);}
+    var y=window.scrollY+120;
+    var active=null;
+    sections.forEach(function(sec){if(sec&&sec.offsetTop<=y)active=sec;});
+    navLinks.forEach(function(a){
+      var sec=document.querySelector(a.getAttribute("href"));
+      a.classList.toggle("active",sec===active);
+    });
+  }
+  function onScroll(){if(!ticking){ticking=true;window.requestAnimationFrame(sync);}}
+  // 宽图 / 宽表提示：图框真的能横向滚动时才显示「左右滑动」，按实际可滚动性判断，不按屏幕宽度猜
+  function syncHints(){
+    document.querySelectorAll(".scroll-hint").forEach(function(hint){
+      var box=hint.nextElementSibling;
+      if(box&&(box.classList.contains("svgbox")||box.classList.contains("table-wrap"))){
+        hint.classList.toggle("show",box.scrollWidth>box.clientWidth+1);
+      }
+    });
+  }
+  window.addEventListener("scroll",onScroll,{passive:true});
+  window.addEventListener("resize",onScroll);
+  window.addEventListener("resize",syncHints);
+  sync();
+  syncHints();
+  if(toTop){toTop.addEventListener("click",function(){window.scrollTo({top:0,behavior:"smooth"});});}
+  document.querySelectorAll("[data-print]").forEach(function(btn){btn.addEventListener("click",function(){window.print();});});
+})();
+</script>
+</body>
+</html>

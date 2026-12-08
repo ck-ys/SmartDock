@@ -90,7 +90,7 @@ minRole: member
 <table>
 <tr>
 <td width="50%"><img src="docs/images/screenshots/22-workspace-skills.png" alt="技能库"><br><sub>技能库：左边目录只放一句话说明，右边是完整步骤、谁能用、怎么用，还能「试一句」直接填进输入框</sub></td>
-<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>工具面：9 个工具，按查询/交互/外部服务分类，标注风险与「谁能用」，不用的直接停用</sub></td>
+<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>工具面：16 个工具，按查询 / 交互 / 写操作 / 执行分类，标注风险与「谁能用」；要停用去「AI 助手管理 › 能力」</sub></td>
 </tr>
 </table>
 
@@ -452,7 +452,7 @@ public class BizEventReporter {
 <td width="50%"><img src="docs/images/screenshots/14-assistant-toolgate.png" alt="工具与技能开关矩阵"><br><sub>工具开关矩阵：平台工具、MCP 外部工具、技能统一按角色与租户分档</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/screenshots/12-assistant-admin.png" alt="AI 助手管理端"><br><sub>管理端总览：开关、每日回合上限、联网次数与租户日预算，加上进程内运行健康</sub></td>
+<td width="50%"><img src="docs/images/screenshots/12-assistant-admin.png" alt="AI 助手管理端"><br><sub>管理端总览：会话 / 消息 / 动作执行 / 反馈 / 本月费用五张数字卡、运行健康、「需要处理」与「这一页管什么」；开关、每日回合上限、联网次数与租户日预算都在「规则」页签（图为 12 测试库示例，13 个会话）</sub></td>
 <td width="50%"><img src="docs/images/screenshots/19-assistant-quota.png" alt="每人每天额度"><br><sub>每人每天额度：企业设默认，再按人覆盖回合 / 联网 / 积分三项；今日用量、本月费用、谁能用一目了然</sub></td>
 </tr>
 <tr>
