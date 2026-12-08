@@ -1,0 +1,44 @@
+# 助手「能用的命令」全名单——与后端命令白名单（CommandScreening.java 的五组）逐条对应，顺序也一致。
+# 改后端白名单就要同步改这里：deploy/tools/tests/test_whitelist_sync.py 会把两边逐条对，对不上就红。
+# 镜像自检（check_tools.py）逐条查这些命令在不在；缺了的报进「缺什么」，管理页的缺件卡看得见。
+python
+python3
+node
+soffice
+libreoffice
+pandoc
+pdftotext
+pdfinfo
+pdftoppm
+zip
+unzip
+mkdir
+cp
+mv
+touch
+rm
+rmdir
+ls
+cat
+head
+tail
+grep
+wc
+sort
+uniq
+cut
+jq
+file
+awk
+sed
+tr
+paste
+column
+md5sum
+sha256sum
+diff
+comm
+basename
+dirname
+echo
+printf

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 建表自检：期望 117 张表（含 agentscope 8 张）都建出来了没有
+# 建表自检：sql/verify-schema.sql 清单上的表（125 张，含 agentscope 8 张；实际会多 1 张迁移自建的备份表）都建出来了没有
 # 用法：./scripts/verify-schema.sh           # 跑 compose 里的 postgres
 #      ./scripts/verify-schema.sh <dump容器外的连接>   # 暂不支持，跨机请手动 psql -f ../sql/verify-schema.sql
 set -euo pipefail

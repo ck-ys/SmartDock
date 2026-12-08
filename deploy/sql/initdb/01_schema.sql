@@ -77,7 +77,10 @@ CREATE TABLE public.ai_credit_ledger (
     idempotency_key character varying(120),
     remark character varying(300),
     create_by bigint,
-    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    model_name character varying(128),
+    credit_multiplier numeric(8,2),
+    unit_price numeric(14,6)
 );
 
 
@@ -99,7 +102,8 @@ CREATE TABLE public.ai_credit_plan (
     enabled character(1) DEFAULT '1'::bpchar NOT NULL,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     websearch_limit_per_user_daily integer DEFAULT 0 NOT NULL,
-    total_credits bigint
+    total_credits bigint,
+    suggested_daily_credit_per_user integer
 );
 
 
@@ -185,6 +189,41 @@ CREATE TABLE public.ai_model_health (
     fail_streak integer DEFAULT 0 NOT NULL,
     check_time timestamp without time zone NOT NULL,
     create_time timestamp without time zone
+);
+
+
+--
+-- Name: ai_search_service; Type: TABLE; Schema: public; Owner: -
+--
+-- 额度三级管控批（Q16=1，2026-11-26）：联网搜索服务单独一张小表。
+-- 为什么不能并进 ai_provider_access（板上逐条核过）：① api_format 有 CHECK 只认三种对话格式；
+-- ② 厂商是枚举 AiProvider（14 家，没有博查）；③ 探测前过 isBaseUrlAllowed 域名白名单；
+-- ④ 钥匙管理的厂商下拉是从 ai_config 生成的，搜索没有模型，进不了下拉。
+-- 口径：balance_amount 是账户余额（元，官方接口查）；pack_total/pack_used 是资源包次数
+-- （厂商没有查询接口，靠「管理员填总量 + 系统每搜一次减一」估算，必须标「估算」）。
+
+CREATE TABLE public.ai_search_service (
+    id bigint NOT NULL,
+    tenant_id character varying(20) DEFAULT '000000'::character varying NOT NULL,
+    provider character varying(32) DEFAULT 'BOCHA'::character varying NOT NULL,
+    label character varying(64),
+    enabled character(1) DEFAULT '1'::bpchar NOT NULL,
+    api_key text,
+    console_url character varying(255),
+    balance_amount numeric(14,4),
+    balance_currency character varying(8),
+    balance_checked_at timestamp without time zone,
+    balance_status character varying(16),
+    pack_total integer,
+    pack_used integer DEFAULT 0 NOT NULL,
+    pack_expire_at date,
+    remark character varying(500),
+    create_dept bigint,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone,
+    del_flag character(1) DEFAULT '0'::bpchar NOT NULL
 );
 
 
@@ -393,7 +432,8 @@ CREATE TABLE public.assistant_config (
     websearch_limit_per_user integer DEFAULT 20 NOT NULL,
     digest_enabled character(1) DEFAULT '0'::bpchar NOT NULL,
     assistant_name character varying(50),
-    tool_gate text
+    tool_gate text,
+    daily_credit_limit_per_user integer
 );
 
 
@@ -689,7 +729,8 @@ CREATE TABLE public.assistant_user_quota (
     create_by bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     update_by bigint,
-    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    credit_limit_override integer
 );
 
 
@@ -2625,6 +2666,25 @@ ALTER TABLE ONLY public.ai_model_price
 
 
 --
+-- Name: ai_search_service pk_ai_search_service; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_search_service
+    ADD CONSTRAINT pk_ai_search_service PRIMARY KEY (id);
+
+
+--
+-- Name: ai_search_service idx_ai_search_service_tp; Type: INDEX; Schema: public; Owner: -
+--
+-- 2026-11-26 拍板 Q2=1：唯一索引 → 普通索引，同厂商可挂多把钥匙。
+-- 主钥匙口径 = enabled 行里 id 最小（最先建）的那把，与 ProviderKeyPool 一致。
+
+CREATE INDEX idx_ai_search_service_tp
+    ON public.ai_search_service USING btree (tenant_id, provider)
+    WHERE (del_flag = '0'::bpchar);
+
+
+--
 -- Name: ai_provider_access pk_ai_provider_access; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3712,6 +3772,15 @@ CREATE INDEX idx_wallet_ledger_wallet_time ON public.tenant_wallet_ledger USING 
 
 
 --
+-- Name: idx_tw_ledger_tenant_time; Type: INDEX; Schema: public; Owner: -
+--
+
+-- 2026-11-25 钱包流水批 Q5：按日期筛选 + 合计走 (tenant_id, create_time)；
+-- 列表默认时间倒序，DESC 进索引让反向扫描同样命中；部分索引与查询条件 del_flag='0' 一致。
+CREATE INDEX idx_tw_ledger_tenant_time ON public.tenant_wallet_ledger USING btree (tenant_id, create_time DESC) WHERE (del_flag = '0'::bpchar);
+
+
+--
 -- Name: idx_wallet_payment_order_tenant_time; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4495,3 +4564,114 @@ CREATE INDEX idx_asst_issue_conv ON public.assistant_run_issue USING btree (tena
 CREATE INDEX idx_asst_issue_stats ON public.assistant_run_issue USING btree (tenant_id, code, create_time);
 -- run_id 唯一（终审 P1）：「同 run 只落一条」的 DB 兜底，插入侧配 ON CONFLICT DO NOTHING
 CREATE UNIQUE INDEX uk_asst_issue_run ON public.assistant_run_issue USING btree (run_id);
+
+--
+-- Name: assistant_runtime_setting; Type: TABLE; Schema: public
+-- 运行环境（第二道门）开关与最近一次体检结果（写文件总板 v1.2 Q4-1 / Q5-1，2026-12-06）。
+-- 全局一行（tenant_id=000000）：一份装给所有租户；只有超级管理员能改（权限 smartdock:assistant:runtime）。
+--
+
+CREATE TABLE public.assistant_runtime_setting (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    enabled character varying(1) DEFAULT '0'::character varying NOT NULL,
+    status character varying(16) DEFAULT 'UNKNOWN'::character varying NOT NULL,
+    step_find character varying(1),
+    step_daemon character varying(1),
+    step_probe character varying(1),
+    detail character varying(1000),
+    last_check_at timestamp without time zone,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_runtime_setting
+    ADD CONSTRAINT pk_assistant_runtime_setting PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_asst_runtime_tenant ON public.assistant_runtime_setting USING btree (tenant_id);
+
+--
+-- Name: assistant_conversion_task; Type: TABLE; Schema: public
+-- 文档转换任务单（Docker 转换运行时设计页第一期，2026-12-06）。
+-- 数据库是唯一真相：队列只负责「敲门」，任务状态、租约、结果都在这张表里。
+-- 状态：QUEUED 排队中 / RUNNING 转换中 / DONE 已完成 / FAILED 彻底失败 / CANCELED 已取消。
+--
+
+CREATE TABLE public.assistant_conversion_task (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    user_id bigint NOT NULL,
+    thread_id character varying(128) NOT NULL,
+    source_path character varying(255) NOT NULL,
+    source_name character varying(255) NOT NULL,
+    source_bytes bigint NOT NULL,
+    target_format character varying(16) DEFAULT 'pdf'::character varying NOT NULL,
+    status character varying(16) DEFAULT 'QUEUED'::character varying NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    max_attempts integer DEFAULT 3 NOT NULL,
+    lease_owner character varying(128),
+    lease_until timestamp without time zone,
+    result_path character varying(255),
+    result_bytes bigint,
+    error_code character varying(32),
+    error_message character varying(1000),
+    idempotency_key character varying(200) NOT NULL,
+    started_at timestamp without time zone,
+    finished_at timestamp without time zone,
+    duration_ms bigint,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    del_flag character varying(1) DEFAULT '0'::character varying NOT NULL
+);
+
+ALTER TABLE ONLY public.assistant_conversion_task
+    ADD CONSTRAINT pk_assistant_conversion_task PRIMARY KEY (id);
+
+-- 同一件事只算一次：租户 + 会话 + 原文件 + 目标格式（重复下单返回已有任务）
+CREATE UNIQUE INDEX uk_asst_conv_idem ON public.assistant_conversion_task USING btree (tenant_id, idempotency_key);
+CREATE INDEX idx_asst_conv_queue ON public.assistant_conversion_task USING btree (status, create_time);
+CREATE INDEX idx_asst_conv_thread ON public.assistant_conversion_task USING btree (tenant_id, user_id, thread_id, create_time);
+
+--
+-- Name: assistant_conversion_worker; Type: TABLE; Schema: public
+-- 转换工人心跳（每 10 秒一条 upsert）。管理页靠它判断「在不在 / 忙不忙 / 当前哪一件」，
+-- 健康检查靠它判断「有排队任务却没有可用工人」。工人只自报，后端不改工人进程。
+--
+
+CREATE TABLE public.assistant_conversion_worker (
+    worker_id character varying(128) NOT NULL,
+    status character varying(16) DEFAULT 'IDLE'::character varying NOT NULL,
+    current_task_id bigint,
+    mem_used_mb integer,
+    cpu_percent integer,
+    done_today integer DEFAULT 0 NOT NULL,
+    version character varying(64),
+    message character varying(500),
+    started_at timestamp without time zone,
+    last_heartbeat timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+ALTER TABLE ONLY public.assistant_conversion_worker
+    ADD CONSTRAINT pk_assistant_conversion_worker PRIMARY KEY (worker_id);
+
+CREATE INDEX idx_asst_conv_worker_hb ON public.assistant_conversion_worker USING btree (last_heartbeat);
+
+--
+-- Name: assistant_conversion_setting; Type: TABLE; Schema: public
+-- 转换运行时的运营开关（全局一行，tenant_id=000000）：管理员点「暂停接单」后不再接新任务，
+-- 已排队的任务保留。总开关仍在配置 assistant.conversion.enabled（默认关，开了才起工人）。
+--
+
+CREATE TABLE public.assistant_conversion_setting (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    paused character varying(1) DEFAULT '0'::character varying NOT NULL,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_conversion_setting
+    ADD CONSTRAINT pk_assistant_conversion_setting PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_asst_conv_setting_tenant ON public.assistant_conversion_setting USING btree (tenant_id);

@@ -4,3 +4,7 @@ data/
 logs/
 backups/
 release/
+
+# Python 工人（2026-12-06）
+__pycache__/
+*.pyc

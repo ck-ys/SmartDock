@@ -1,7 +1,9 @@
 -- 建表自检：跑完 00..08 后执行，输出应为 0 行（没有 missing_table）
 -- 用法：psql -d smartdock -f deploy/sql/verify-schema.sql
--- 批 9（2026-11-21）重生成：期望清单 = 新世界表名实测 120 张（agentscope 8 + public 112），
--- 排除迁移自建的 dcs_assistant_conversation_title_bak_* 备份表与白名单 dcs_changelog 之外无 dcs_ 名。
+-- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（125 张）。
+-- 改了基线就按这两份重新列一遍（建表语句里的表名，一张一行）；后端测试 DeploySqlSyncTest 逐张核对，
+-- 改了 baseline 它会红。口径见 deploy/sql/initdb/README.md，别顺手手改这份清单。
+-- 排除迁移自建的备份表与白名单 dcs_changelog 之外无 dcs_ 名。
 WITH expected(t) AS (VALUES
   ('agentscope.agentscope_sessions'),
   ('agentscope.agentscope_snapshots'),
@@ -20,6 +22,7 @@ WITH expected(t) AS (VALUES
   ('public.ai_model_health'),
   ('public.ai_model_price'),
   ('public.ai_provider_access'),
+  ('public.ai_search_service'),
   ('public.ai_usage'),
   ('public.analytics_custom_report'),
   ('public.analytics_daily'),
@@ -34,6 +37,9 @@ WITH expected(t) AS (VALUES
   ('public.assistant_compaction'),
   ('public.assistant_config'),
   ('public.assistant_conversation'),
+  ('public.assistant_conversion_setting'),
+  ('public.assistant_conversion_task'),
+  ('public.assistant_conversion_worker'),
   ('public.assistant_favorite'),
   ('public.assistant_feedback'),
   ('public.assistant_memory'),
@@ -42,6 +48,7 @@ WITH expected(t) AS (VALUES
   ('public.assistant_model_setting'),
   ('public.assistant_run'),
   ('public.assistant_run_issue'),
+  ('public.assistant_runtime_setting'),
   ('public.assistant_skill'),
   ('public.assistant_skill_usage'),
   ('public.assistant_user_pref'),

@@ -11,7 +11,7 @@ deploy/
 ├── .env.example                # 复制成 .env 后填
 ├── sql/
 │   ├── initdb/                 # 首启自动执行：00 扩展 + 01..07 基线 + 08 迁移合并版
-│   └── verify-schema.sql       # 建表自检（输出 0 行 = 117 张表齐全）
+│   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的 125 张表齐全）
 ├── scripts/
 │   ├── package.sh              # 打交付包（jar + dist + 配方 → release/*.tar.gz）
 │   ├── deploy.sh               # 一键起（首次自动建库）
@@ -20,7 +20,7 @@ deploy/
 │   ├── export-remote-db.sh     # 从任意可达 PG 导出（跨机迁移用）
 │   ├── dump-data.js            # 无 pg_dump 时的数据导出（只导数据）
 │   └── restore-db.sh           # 恢复备份
-├── backend/Dockerfile          # JDK21 + GMT+8 + exec 顶 PID1
+├── backend/Dockerfile          # JDK21 + GMT+8 + exec 顶 PID1 + docker 客户端（构建参数可跳过，见 docs/deploy.md 第 2 节）
 ├── frontend/{Dockerfile,nginx.conf}
 └── data/ logs/ backups/        # 运行时生成，已 gitignore
 ```
@@ -50,16 +50,15 @@ vi .env          # 改 POSTGRES_PASSWORD / REDIS_PASSWORD / 两把 SMARTDOCK_* �
 | `01..04` | 业务表 + agentscope schema、菜单/字典/模型目录、租户/部门/用户、角色菜单 |
 | `05_demo_data.optional.sql` | 可选：一条开箱演示任务（生产不要就首启前移走） |
 | `06/07` | 画像接入协议、分析中心 |
-| `08_migrations.sql` | **`backend/script/sql/migration/` 全部 59 个脚本按日期序合并** |
+| `08_migrations.sql` | **`backend/script/sql/migration/` 全部脚本按文件名序合并**（每份前面一行分隔线） |
 
-> ⚠ `08` 不能省：基线是某次导出的结构快照，**不含 batch10 之后新增的 4 张表**
-> （`analytics_rebuild_log` / `analytics_replay_task` / `analytics_visitor_first_seen` /
-> `profile_event_archive`），只跑 01..07 时后端 Mapper 会报 relation does not exist。
+> 基线已是全量结构，`08` 在全新库上预期全部无事可做；留着它是为了增量留档和重放核对。
+> **✅ 已活体验证（2026-12-06，官方 PostgreSQL 17 镜像全新库）**：`00..08` 按序执行全部成功；
+> `verify-schema.sql` 输出 0 行缺失；public 118 + agentscope 8 张表（比清单多的 1 张是迁移自建的备份表）。
+> 起来以后执行 `./scripts/verify-schema.sh` 复核即可。
 >
-> **✅ 已活体验证（2026-11-08，本地 PG 17.10）**：全新空库按序执行 `00..08` 十个文件
-> 全部成功、零冲突；`verify-schema.sql` 输出 0 行缺失（期望 116 张全在，实际 118 张，
-> 多出的 2 张是迁移自建的备份表）；种子齐全（用户 4 / 菜单 229 / 角色 4 / 维度 4）。
-> 装完执行 `./scripts/verify-schema.sh` 复核即可。
+> 这个目录和 `backend/script/sql/` 对不对得上，由后端测试 `DeploySqlSyncTest` 钉着——它红了说明部署包
+> 落后于权威 SQL，按 `sql/initdb/README.md` 的口径重新生成，别手改。
 
 ### 没有旧库备份时，表怎么来（重建路）
 

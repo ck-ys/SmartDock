@@ -261,6 +261,7 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 - **替换已用顺手的界面须满足五条**：零操作默认价值 / 旧能力不倒退 / 核心路径 ≤2 次点击 / 真人可用 / 并行灰度过渡——不满足就别替换
 - 修复类提交必须在更新日志页补人话条目（≤3 条，类型=新增/优化/修复）并验收首位徽标；2026-10-23 起日志改为数据库驱动（`dcs_changelog`，草稿→发布→通知），操作口径见 `frontend/AGENTS.md`「更新日志铁律」
 - 人话日志追加 `.workshop/logs/`；选择题一律做 HTML 拍板页（归档 `.workshop/plans/`，不写会话目录），**答案唯一通道 = 用户在对话里明说**
+- **改了 `deploy/converter/worker.py`（转换工人）就要手工跑它的测试**：`cd deploy/converter && python -m unittest discover -s tests`——它是 Python，不在 Maven / vitest 任何一道门禁里，仓里也没有 CI 替你跑。Windows 上「整组杀」那条按设计跳过，改动碰到它时到 Linux 机器上再跑一遍
 
 **取证与结论口径（审查报告 / 子智能体交付 / 缺陷定性适用，界面与文案微修豁免）：**
 

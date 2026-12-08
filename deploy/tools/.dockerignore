@@ -1,0 +1,7 @@
+# 镜像里只装「要跑的东西」：自检脚本 + 黄金场景。测试、说明、上机脚本、Python 缓存都不进构建上下文
+__pycache__/
+**/__pycache__/
+*.pyc
+tests/
+README.md
+run-on-host.sh

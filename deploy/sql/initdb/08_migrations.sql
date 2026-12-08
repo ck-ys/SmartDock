@@ -187,7 +187,6 @@ VALUES
     {"type":"object","properties":{"plan":{"type":"string"}}}
     $schema$::jsonb, 'ACTIVE', 1, '2026-10-19 00:00:00')
 ON CONFLICT DO NOTHING;
-
 -- ===================== 2026-10-19_profile_models_segments_review.sql =====================
 -- 2026-10-19 画像二期: 通用 scoreModel / RFM / 标签分群 / 低分复核 / 自动重算配置
 -- 幂等，可重复执行；不改历史快照。
@@ -462,7 +461,6 @@ INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES
 ON CONFLICT DO NOTHING;
 
 COMMIT;
-
 -- ===================== 2026-10-19_profile_protocol_v1.sql =====================
 -- 2026-10-19 profile.protocol/v1 升级脚本（已有库执行；空库直接跑 baseline 即可）
 -- 所有语句幂等，可重复执行。
@@ -602,7 +600,6 @@ INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES
 ON CONFLICT DO NOTHING;
 
 COMMIT;
-
 -- ===================== 2026-10-19_profile_studio.sql =====================
 -- 2026-10-19 画像工作室（维度/权重规则治理）升级脚本
 -- 幂等，可重复执行；只新增列/索引/菜单，不改历史快照。
@@ -667,7 +664,6 @@ INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES
 ON CONFLICT DO NOTHING;
 
 COMMIT;
-
 -- ===================== 2026-10-20_assistant_9req_quickfix.sql =====================
 -- 2026-10-20 AI 助手九题快刀批（拍板页 20261020 全按推荐）
 -- Q6 助手称呼配置列 + Q9 MiniMax 国内站预置种子
@@ -694,7 +690,6 @@ INSERT INTO public.ai_model_price (price_id, tenant_id, provider, model_name, cu
 ON CONFLICT (price_id) DO NOTHING;
 
 COMMIT;
-
 -- ===================== 2026-10-20_batch10_lifecycle.sql =====================
 -- 2026-10-20 批10 多实例与数据生命周期
 --
@@ -835,7 +830,6 @@ WHERE NOT EXISTS (SELECT 1 FROM public.sys_menu WHERE menu_id = 12006);
 ALTER TABLE analytics_rebuild_log ADD COLUMN IF NOT EXISTS read_watermark timestamp;
 
 COMMIT;
-
 -- ===================== 2026-10-20_batch11_compliance.sql =====================
 -- 2026-10-20 批11 安全合规：PII 脱敏清单 / 主体删除向导 / 导出审计 / 采集签名
 --
@@ -987,7 +981,6 @@ WHERE m.menu_id IN (12010, 12011, 12012, 12013, 12014, 12015, 12016, 12017)
 ON CONFLICT DO NOTHING;
 
 COMMIT;
-
 -- ===================== 2026-10-20_collect_quality.sql =====================
 -- =====================================================================
 -- 批7 采集质量：丢弃留痕表（robot/domain_mismatch/oversize/duplicate/schema_invalid）
@@ -1013,14 +1006,12 @@ CREATE INDEX IF NOT EXISTS idx_analytics_collect_log_time
     ON public.analytics_collect_log USING btree (tenant_id, source, create_time DESC);
 CREATE INDEX IF NOT EXISTS idx_analytics_collect_log_reason
     ON public.analytics_collect_log USING btree (tenant_id, source, drop_reason);
-
 -- ===================== 2026-10-20_menu_fixes.sql =====================
 -- 二期批7前置快赢: 菜单结构修正
 -- 1) 11987(数据分析编辑) 原挂在 9070(用户画像) 下, 只勾数据分析菜单的角色拿不到编辑权限 → 挂到 11986(数据分析)
 -- 2) 9070 remark 提到不存在的 "AI诊断" 能力 → 移除
 UPDATE public.sys_menu SET parent_id = 11986 WHERE menu_id = 11987 AND parent_id = 9070;
 UPDATE public.sys_menu SET remark = '用户画像查询(综合分/4维/排行)' WHERE menu_id = 9070 AND remark LIKE '%AI诊断%';
-
 -- ===================== 2026-10-20_menu_ia_profile_group.sql =====================
 -- 2026-10-20 菜单 IA：画像与分析独立成顶级组（双引擎定位）
 --
@@ -1080,7 +1071,6 @@ DELETE FROM public.sys_role_menu WHERE menu_id = 4;
 DELETE FROM public.sys_menu WHERE menu_id = 4;
 
 COMMIT;
-
 -- ===================== 2026-10-20_profile_ops.sql =====================
 -- 批9 画像运营化: 分群定时刷新 / 复核SLA / 触达审计 / 模型版本纪律
 -- 可重复执行(IF NOT EXISTS / ON CONFLICT); baseline 01_schema.sql 已同步
@@ -1189,7 +1179,6 @@ CREATE TABLE IF NOT EXISTS public.profile_model_config_snapshot (
 );
 CREATE INDEX IF NOT EXISTS idx_profile_model_cfg_snap_model
     ON public.profile_model_config_snapshot USING btree (tenant_id, model_id, published_at DESC);
-
 -- ===================== 2026-10-20_profile_reach_menu.sql =====================
 -- 批9 画像运营化: 触达/导出权限按钮(挂 9070 用户画像下, 与画像域 F 按钮同风格)
 -- 可重复执行; baseline 02_reference.sql 已同步
@@ -1203,7 +1192,6 @@ WHERE NOT EXISTS (SELECT 1 FROM public.sys_menu WHERE menu_id = 11991);
 
 -- 角色授权: 管理员角色(role_id=1)默认全量(F 按钮对超管天然可见, 此处给 member 之外的运营角色留位);
 -- 演示库仅超管使用触达能力, 不给 user001 授权(双视角验收用)
-
 -- ===================== 2026-10-21_assistant_tool_gate.sql =====================
 -- 2026-10-21 批1 Q1=B（开关矩阵）：assistant_config 新增 tool_gate 列
 -- 存租户级工具档位覆盖 JSON（工具名→off/member/admin），空=全部按内置门槛。
@@ -1211,7 +1199,6 @@ WHERE NOT EXISTS (SELECT 1 FROM public.sys_menu WHERE menu_id = 11991);
 -- 幂等可重跑。
 
 ALTER TABLE public.assistant_config ADD COLUMN IF NOT EXISTS tool_gate text;
-
 -- ===================== 2026-10-21_key_mgmt_provider_default_base_url.sql =====================
 -- 2026-10-21 批1 钥匙管理：标准厂商空 base_url 补官方默认地址
 -- 背景：批0 实证——空 base_url 的配置行会让运行时静默回退框架默认 api.openai.com
@@ -1247,7 +1234,6 @@ UPDATE ai_provider_access SET base_url = 'https://api.siliconflow.cn/v1'     WHE
 UPDATE ai_provider_access SET base_url = 'https://opencode.ai/zen/go/v1'     WHERE provider = 'OPENCODE'       AND COALESCE(trim(base_url), '') = '';
 UPDATE ai_provider_access SET base_url = 'https://api.stepfun.com/v1'        WHERE provider = 'STEPFUN'        AND COALESCE(trim(base_url), '') = '';
 UPDATE ai_provider_access SET base_url = 'https://openrouter.ai/api/v1'      WHERE provider = 'OPENROUTER'     AND COALESCE(trim(base_url), '') = '';
-
 -- ===================== 2026-10-21_mcp_pilot_tables.sql =====================
 -- 2026-10-21 批2 Q2=A（MCP 试点包）：mcp_server / mcp_call_log 两表（可重复执行）
 
@@ -1302,7 +1288,6 @@ CREATE TABLE IF NOT EXISTS public.mcp_call_log (
     CONSTRAINT ck_mcp_call_status CHECK (status IN ('0', '1'))
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_call_tenant_time ON public.mcp_call_log (tenant_id, create_time DESC);
-
 -- ===================== 2026-10-22_assistant_compaction.sql =====================
 -- 批A-2（2026-10-22 拍板 Q9-A）：自动压缩记录表（链式审计）
 -- 背景：压缩目前只落 assistant_message 的 system 分隔条，无法审计「压了几次、
@@ -1338,7 +1323,6 @@ CREATE INDEX IF NOT EXISTS idx_asst_comp_conv
 -- 二审 P2：保留期清理按 create_time 过滤分批删——补时间索引（幂等）
 CREATE INDEX IF NOT EXISTS idx_asst_comp_time
     ON public.assistant_compaction (create_time);
-
 -- ===================== 2026-10-22_mcp_calllog_index_retention.sql =====================
 -- G4-#5（2026-10-22）：MCP 调用审计表补服务维度索引
 -- 背景：管理页审计查询按 server_name 等值 + create_time DESC 分页；现有唯一索引
@@ -1348,7 +1332,6 @@ CREATE INDEX IF NOT EXISTS idx_asst_comp_time
 
 CREATE INDEX IF NOT EXISTS idx_mcp_call_server_time
     ON public.mcp_call_log (server_name, create_time DESC);
-
 -- ===================== 2026-10-22_mcp_calllog_retention_index.sql =====================
 -- G4 三审回修（2026-10-22）：审计保留期清理的支撑索引
 -- 背景：每日清理 DELETE ... WHERE create_time < cutoff（分批 5000 子查询）；既有两个
@@ -1357,7 +1340,6 @@ CREATE INDEX IF NOT EXISTS idx_mcp_call_server_time
 
 CREATE INDEX IF NOT EXISTS idx_mcp_call_create_time
     ON public.mcp_call_log (create_time);
-
 -- ===================== 2026-10-22_mcp_elicit_audit_action.sql =====================
 -- G3 三审回修（双席共识 P0）：mcp_call_log.action CHECK 约束补 ELICIT_* 五值
 -- 背景：G3-A1 elicitation 反问桥写入 ELICIT_ASK/ACCEPT/DECLINE/CANCEL/TIMEOUT 审计，
@@ -1370,7 +1352,6 @@ ALTER TABLE public.mcp_call_log ADD CONSTRAINT ck_mcp_call_action CHECK (
     action IN ('MOUNT_OK', 'MOUNT_ERROR', 'CALL_OK', 'CALL_ERROR', 'RATE_LIMITED',
                'ELICIT_ASK', 'ELICIT_ACCEPT', 'ELICIT_DECLINE', 'ELICIT_CANCEL', 'ELICIT_TIMEOUT')
 );
-
 -- ===================== 2026-10-22_support_changelog_menu.sql =====================
 -- 2026-10-22：修复「系统支持」白屏——补回迁移漏搬的「更新日志」子菜单
 -- 背景：开源迁移基线只搬了顶级目录 9180，未搬子菜单 9160（git 全历史无 9160 记录），
@@ -1408,14 +1389,12 @@ SELECT r.role_id, m.menu_id
  CROSS JOIN (VALUES (9180), (9160)) AS m(menu_id)
  WHERE r.del_flag = '0' AND r.status = '0'
 ON CONFLICT (role_id, menu_id) DO NOTHING;
-
 -- ===================== 2026-10-23_drop_external_collect.sql =====================
 -- 2026-10-23 拍板：移除外部网站接入能力（公开采集口/SDK/siteKey 全链下线）
 -- 系统回归内部数据源：业务系统经 ProfileEventPublisher 喂事件，离线数据走 CSV 补录。
 -- 本迁移可重复执行：仅删除外部采集专属的两张表（幂等）。
 DROP TABLE IF EXISTS public.analytics_site;
 DROP TABLE IF EXISTS public.analytics_collect_log;
-
 -- ===================== 2026-10-23_n1_api_format_price_source.sql =====================
 -- N1 批（2026-10-23）：接口格式三选一 + 价格来源标记（可重复执行）
 -- Q5-A：老配置/老钥匙默认 CHAT_COMPLETIONS，行为不变
@@ -1477,7 +1456,6 @@ END $$;
 CREATE INDEX IF NOT EXISTS idx_ai_model_price_source
     ON public.ai_model_price (tenant_id, price_source)
     WHERE del_flag = '0';
-
 -- ===================== 2026-10-23_n3_announcement_feedback_changelog.sql =====================
 -- 2026-10-23 N3：公告专业化 + 反馈中心 + 更新日志数据库驱动
 -- 可重复执行：列 ADD IF NOT EXISTS / 表 IF NOT EXISTS / 菜单 ON CONFLICT DO UPDATE / 授权 DO NOTHING
@@ -1924,7 +1902,6 @@ INSERT INTO public.dcs_changelog (log_id, version, title, items, target_tenants,
   (SELECT COALESCE(jsonb_agg(t.tenant_id ORDER BY t.tenant_id), '[]'::jsonb) FROM public.sys_tenant t WHERE t.del_flag = '0' AND t.status = '0'),
   '1', '2026-09-24 12:00:00', '0', '2026-09-24 12:00:00')
 ON CONFLICT (version) WHERE (del_flag = '0'::bpchar) DO NOTHING;
-
 -- ===================== 2026-10-25_deepopt_r2_scale_export.sql =====================
 -- 2026-10-25 深度优化批 R2: 分析中心 CSV 导出按钮位(菜单 11988, 权限串 analytics:center:export)
 -- 可重复执行: ON CONFLICT / NOT EXISTS 幂等
@@ -1936,7 +1913,6 @@ ON CONFLICT (menu_id) DO NOTHING;
 
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT 1, 11988 WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu WHERE role_id = 1 AND menu_id = 11988);
-
 -- ===================== 2026-10-26_assistant_menu_memory.sql =====================
 -- 2026-10-26 助手三页批一 P0-2 菜单调整 DDL
 -- 内容: AI助手记忆菜单 11928 从顶级隐藏挪入「AI 助手」目录(11930)下并翻显
@@ -1951,7 +1927,6 @@ SET parent_id = 11930,
     path      = 'memory',
     visible   = '0'
 WHERE menu_id = 11928;
-
 -- ===================== 2026-10-26_deepopt_b4b_indexes.sql =====================
 -- 批4B 归档表查询索引: 主体维度回溯 + 匿名 ID 反查(部分索引)
 -- 可重复执行: IF NOT EXISTS。
@@ -1959,7 +1934,6 @@ CREATE INDEX IF NOT EXISTS idx_profile_event_archive_subject
     ON public.profile_event_archive USING btree (tenant_id, source, subject_type, subject_id);
 CREATE INDEX IF NOT EXISTS idx_profile_event_archive_anon
     ON public.profile_event_archive (tenant_id, source, anonymous_id) WHERE anonymous_id IS NOT NULL;
-
 -- ===================== 2026-10-26_deepopt_b5b_backfill_kind.sql =====================
 -- =====================================================================
 -- 批5B 日汇总兜底(2026-10-26): 重建留痕 kind 白名单增加 BACKFILL
@@ -1971,7 +1945,6 @@ CREATE INDEX IF NOT EXISTS idx_profile_event_archive_anon
 ALTER TABLE public.analytics_rebuild_log DROP CONSTRAINT IF EXISTS ck_analytics_rebuild_kind;
 ALTER TABLE public.analytics_rebuild_log
     ADD CONSTRAINT ck_analytics_rebuild_kind CHECK (kind IN ('RECENT', 'MANUAL', 'REPLAY', 'UNMERGE', 'DELETION', 'BACKFILL'));
-
 -- ===================== 2026-10-26_deepopt_r22_engine_admin.sql =====================
 -- R2-2 引擎管理页: 画像与分析目录(12000)下新增 C 菜单「引擎管理」
 -- 页面内写操作(重算/协议/Schema/灌数)复用既有 11971-11976 按钮权限位, 本迁移只加页面入口。
@@ -1987,7 +1960,6 @@ SELECT 1, 11989
 WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu WHERE role_id = 1 AND menu_id = 11989);
 
 COMMIT;
-
 -- ===================== 2026-10-26_deepopt_r24_custom_report.sql =====================
 -- =====================================================================
 -- R2-4 报表资产与联动(2026-10-26): 自定义分析视图表 + 分析报表三按钮位
@@ -2042,7 +2014,6 @@ WHERE EXISTS (SELECT 1 FROM public.sys_role WHERE role_id = 6)
 ON CONFLICT (role_id, menu_id) DO NOTHING;
 
 COMMIT;
-
 -- ===================== 2026-10-26_deepopt_review_fixes.sql =====================
 -- 2026-10-26 画像与分析深度优化批·三审回修 DDL
 -- 内容: ①backfill 手工入口独立权限位 analytics:backfill:run(菜单 11995, 只授超管角色 1)
@@ -2057,7 +2028,6 @@ INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT 1, 11995
 WHERE EXISTS (SELECT 1 FROM public.sys_menu WHERE menu_id = 11995)
 ON CONFLICT (role_id, menu_id) DO NOTHING;
-
 -- ===================== 2026-10-27_direction_b1_menu_collapse.sql =====================
 -- ============================================================================
 -- 画像方向重构 · 第一批：菜单收缩 11 → 3（2026-10-27）
@@ -2122,7 +2092,6 @@ WHERE rm.menu_id = 11982
 DELETE FROM public.sys_role_menu rm
 WHERE rm.menu_id = 12018
   AND NOT EXISTS (SELECT 1 FROM public.sys_role r WHERE r.role_id = rm.role_id);
-
 -- ===================== 2026-10-27_direction_b2_source_config.sql =====================
 -- ============================================================================
 -- 画像方向重构 · 第二批：来源改名/停用（2026-10-27）
@@ -2164,7 +2133,6 @@ INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT DISTINCT rm.role_id, 12019 FROM public.sys_role_menu rm
 WHERE rm.menu_id = 11989
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12019);
-
 -- ===================== 2026-10-28_singlesource_m1_closeout.sql =====================
 -- ============================================================
 -- 单源重构 M1 批·批末收口迁移 (2026-10-28)
@@ -2210,7 +2178,6 @@ DELETE FROM public.sys_role_menu WHERE menu_id = 12019;
 DELETE FROM public.sys_menu WHERE menu_id = 12019 AND perms = 'profile:source:edit';
 
 COMMIT;
-
 -- ===================== 2026-10-28_singlesource_m1_engine_tab.sql =====================
 -- 单源重构第一批·题4: 测试发送权限错位修复(完整版)
 -- 现状两个问题(板上题4 实证 + 落库核对新发现):
@@ -2245,7 +2212,6 @@ SELECT 6, 12020 WHERE EXISTS (SELECT 1 FROM public.sys_role WHERE role_id = 6)
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu WHERE role_id = 6 AND menu_id = 12020);
 
 COMMIT;
-
 -- ===================== 2026-10-28_singlesource_m1_force_enable_unified_source.sql =====================
 -- 单源重构 M1 D 片(2026-10-28): 「来源管理」页签已随单源口径退役, 页面上不再存在
 -- 任何启用入口。若租户曾用旧界面把统一源 dcs 停用(enabled='0'), 升级后画像/分析
@@ -2255,7 +2221,6 @@ SET enabled    = '1',
     update_time = now()
 WHERE source = 'dcs'
   AND enabled = '0';
-
 -- ===================== 2026-10-28_singlesource_m1_identity_scope.sql =====================
 -- 单源重构第一批·题0-丁: 身份链接按主体类型隔离(强标识), 匿名桥保持跨类型单行
 -- 现状: 唯一键 (tenant_id, source, identifier_type, identifier_value) 不含 subject_type,
@@ -2270,7 +2235,6 @@ ALTER TABLE profile_identity_link
     ADD CONSTRAINT uk_profile_identity_link
     UNIQUE (tenant_id, source, subject_type, identifier_type, identifier_value);
 COMMIT;
-
 -- ===================== 2026-10-28_singlesource_m1_mainview_indexes.sql =====================
 -- 单源重构第一批 B 片三审回修: 画像主视图/跨源查询形态的专用索引。
 -- 背景: 主视图(c74523a)与占位守卫读路径都不带 source 条件, 而既有索引全部以
@@ -2295,7 +2259,6 @@ CREATE INDEX IF NOT EXISTS idx_profile_subject_xsrc
     WHERE (del_flag = '0'::bpchar);
 
 COMMIT;
-
 -- ===================== 2026-10-28_singlesource_m1_mark_legacy_placeholders.sql =====================
 -- 单源重构 M1 D 片(消 B 片夜审登记的存量 P2): 97ad78f 之前的未配置维度快照
 -- 形状是 '{}' 且总分恒 50——读侧(画像主列表/依据抽屉/总览 KPI)按 _noDimensions
@@ -2333,7 +2296,6 @@ UPDATE profile_review_queue q
    AND latest.dimension_detail @> '{"_noDimensions": true}'::jsonb
    AND q.status = 'PENDING'
    AND q.del_flag = '0';
-
 -- ===================== 2026-10-28_singlesource_m1_merge_legacy_sources.sql =====================
 -- 单源重构 M1 E 片(2026-10-28): 存量非 dcs 源的身份链接与首见记录合并到统一源 dcs。
 -- 背景: B 片三席 dspro P1——单源化后 identity_link/首见表按 (tenant, source) 键控,
@@ -2371,7 +2333,6 @@ SELECT (SELECT COALESCE(max(l2.link_id), 0) FROM profile_identity_link l2) + row
 FROM profile_identity_link
 WHERE source <> 'dcs'
 ON CONFLICT (tenant_id, source, subject_type, identifier_type, identifier_value) DO NOTHING;
-
 -- ===================== 2026-10-28_singlesource_m1_protocol_events.sql =====================
 -- 单源重构 M1 E 片三席回修(2026-10-28): 接入协议清单补两个自监控事件。
 -- 背景(dspro P2): user.login 与 data.audited 是采用度指标的取数口径, 但协议文档(v1.0.0)的
@@ -2456,7 +2417,6 @@ SELECT i.protocol_id, i.tenant_id, 'dcs', '1.1.0', 'PUBLISHED', doc,
        '2026-10-28 00:00:00', 1, 103, 1, '2026-10-28 00:00:00'
 FROM ids i CROSS JOIN manifest
 ON CONFLICT (tenant_id, source, version) DO NOTHING;
-
 -- ===================== 2026-10-28_singlesource_m1_scenario_templates.sql =====================
 -- 单源重构 M1 F 片(2026-10-28): 场景模板库。
 -- ① 新表 profile_scenario_template(我的模板, 导入落库; 内置 7 套是代码常量不落库)
@@ -2500,7 +2460,6 @@ WHERE EXISTS (SELECT 1 FROM public.sys_role WHERE role_id = 6)
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu WHERE role_id = 6 AND menu_id = 12021);
 
 COMMIT;
-
 -- ===================== 2026-10-28_singlesource_m1_score_subject_type.sql =====================
 -- 单源重构第一批 B 片(题0-乙): 评分配置三表加 subject_type——员工/会员各一套维度/权重/模型
 -- 可重复执行(IF NOT EXISTS)。存量行经 DEFAULT 全部落 'user'(与事件主体缺省一致);
@@ -2533,7 +2492,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_profile_model_code
     WHERE (del_flag = '0'::bpchar);
 
 COMMIT;
-
 -- ===================== 2026-10-28_singlesource_m1_seen_backfill.sql =====================
 -- 单源重构 M1 E 片三席回修(2026-10-28): 首见物化表回填 + 幽灵行清理 + 用户键表达式索引。
 -- 背景(dspro P1): 首见表只有「事件写入时增量 upsert」一个写入点——
@@ -2571,7 +2529,6 @@ DELETE FROM analytics_visitor_first_seen fs
 WHERE NOT EXISTS (SELECT 1 FROM profile_event pe
     WHERE pe.tenant_id = fs.tenant_id AND pe.source = fs.source AND pe.del_flag = '0'
       AND COALESCE(NULLIF(pe.anonymous_id, ''), pe.subject_id) = fs.visitor_key);
-
 -- ===================== 2026-10-28_singlesource_m1_self_monitor.sql =====================
 -- 单源重构 C 片(题1): 引擎配置加自监控总开关。
 -- '1'=记录本产品用户登录与站内核心操作画像事件(默认, 静默发布不触发打分/汇总);
@@ -2590,7 +2547,6 @@ DO $$ BEGIN
 END $$;
 
 COMMIT;
-
 -- ===================== 2026-10-28_skill_pg_5b.sql =====================
 -- 5b 批（2026-10-28 拍板）：技能内容在线层 assistant_skill
 -- 可重复执行（IF NOT EXISTS / IF NOT EXISTS 约束 DO 块 / 存在性守卫 INSERT）；与 baseline 01_schema.sql 同步维护。
@@ -2633,7 +2589,6 @@ WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 12040 OR perms = 'smart
 -- 权限串授权不做自动绑定（三审 dsflash P1-5 回修）：角色 6（租户管理员）在基线里连宿主菜单
 -- 11927 都没有，自动授 12040 只会造出「能盲写、不能读、看不到页面」的半授权；
 -- 拍板口径=「超管默认有，其他管理员按需勾」（板 v7 题5），由部署方在角色管理里自行勾选。
-
 -- ===================== 2026-10-30_assistant_title_fragment_cleanup.sql =====================
 -- 2026-10-30 题3：AI 会话标题残片存量清洗
 -- 背景：模型流式输出被截断时，标题侧车会把半截 JSON（如 {"title":"按周复盘适合的）当标题收下，
@@ -2686,7 +2641,6 @@ UPDATE public.assistant_conversation
         OR title ~* '"title"\s*:');
 
 COMMIT;
-
 -- ===================== 2026-10-30_drop_legacy_sys_notice_seed.sql =====================
 -- 2026-10-30 题6：删除框架自带的 2018 年演示公告
 -- 背景：RuoYi 模板在 sys_notice 里塞了两条假数据（「温馨提醒：2018-07-01 新版本发布啦」/
@@ -2706,7 +2660,6 @@ DELETE FROM public.sys_notice
 DELETE FROM public.sys_notice_read r
  WHERE r.notice_id IN (1, 2)
    AND NOT EXISTS (SELECT 1 FROM public.sys_notice n WHERE n.notice_id = r.notice_id);
-
 -- ===================== 2026-10-31_assistant_skill_usage.sql =====================
 -- 2026-10-31 题2 案3：技能使用统计（只记次数与最近一次，不做调用明细归档）
 -- 背景：管理页技能库要能看见「这个技能到底有没有人用」，避免凭感觉删改技能。
@@ -2727,7 +2680,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_assistant_skill_usage_tenant
     ON public.assistant_skill_usage (tenant_id, skill_id);
 
 COMMENT ON TABLE public.assistant_skill_usage IS '助手技能使用统计（题2 案3）：一技一行，use_count=成功取用次数，last_used_at=最近一次';
-
 -- ===================== 2026-10-31_assistant_title_backup_idempotent.sql =====================
 -- 2026-10-31 题9：把「先备份再置 NULL」补成真正幂等的备份
 -- 背景：2026-10-30 那份迁移用 `CREATE TABLE IF NOT EXISTS … AS SELECT` 建备份表。
@@ -2764,7 +2716,6 @@ UPDATE public.assistant_conversation
    AND (btrim(title) LIKE '{"%'
         OR btrim(title) LIKE '[{%'
         OR title ~* '"title"\s*:');
-
 -- ===================== 2026-11-01_assistant_action_audit.sql =====================
 -- 2026-11-01 三批③ 写操作审计：assistant_action 补 release_mode + 审计独立页菜单
 -- 内容: ①动作账本补 release_mode 列（confirm=确认卡放行 / once=同类已确认 / auto=全自动 /
@@ -2803,7 +2754,6 @@ ON CONFLICT (menu_id) DO UPDATE SET
     perms = EXCLUDED.perms,
     remark = EXCLUDED.remark,
     update_time = now();
-
 -- ===================== 2026-11-01_assistant_action_revoke.sql =====================
 -- 2026-11-01 三批④ 全自动完成通知+撤回：assistant_action 补撤回留痕两列
 -- 内容: 撤回成功后账本行 status=REVOKED，并记 revoked_by（撤回人）/ revoked_at（撤回时刻）
@@ -2822,7 +2772,6 @@ COMMENT ON COLUMN public.assistant_action.revoked_by
 
 COMMENT ON COLUMN public.assistant_action.revoked_at
     IS '撤回时刻(status=REVOKED时非空)';
-
 -- ===================== 2026-11-01_assistant_attachment_owner.sql =====================
 -- 多实例：附件解析认领归属（2026-11-01 四审 dspro-P1-2）
 -- 没有归属时，另一台实例启动/巡检会把本机排队中的 PENDING 行一起认领，
@@ -2833,7 +2782,6 @@ ALTER TABLE public.assistant_attachment
 
 COMMENT ON COLUMN public.assistant_attachment.parse_owner IS
     '解析认领实例 id（多实例防重复解析；空=未认领）';
-
 -- ===================== 2026-11-01_assistant_run_owner.sql =====================
 -- 多实例批 3：run 归属实例与末次事件时间
 -- 幂等：可重复执行（IF NOT EXISTS）
@@ -2850,7 +2798,6 @@ CREATE INDEX IF NOT EXISTS idx_asst_run_status_event_ref
     ON public.assistant_run USING btree (status, COALESCE(last_event_at, create_time));
 
 DROP INDEX IF EXISTS public.idx_asst_run_status_last_event;
-
 -- ===================== 2026-11-02_smallfix_retire_invite_button.sql =====================
 -- 小修包批(2026-11-02, 剩余工作板回执「全按推荐」题6): 摘除邀请注册死入口。
 -- 背景: 菜单 9181(system:user:invite) 自 2026-09-26 挂出, 后端接口从未实现
@@ -2865,7 +2812,6 @@ DELETE FROM public.sys_role_menu WHERE menu_id = 9181;
 DELETE FROM public.sys_menu WHERE menu_id = 9181;
 
 COMMIT;
-
 -- ===================== 2026-11-03_agent_rework.sql =====================
 -- 2026-11-03 批3.5·题5（拍板：全按推荐）：技能使用统计加「人」维度。
 -- 背景：assistant_skill_usage 原先按 (tenant_id, skill_id) 一技一行（单位级），撑不住
@@ -2883,7 +2829,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_assistant_skill_usage_tenant_user
 
 COMMENT ON COLUMN public.assistant_skill_usage.user_id IS '使用人（雪花 userId；批3.5·题5 加列，历史单位级行=0）';
 COMMENT ON CONSTRAINT assistant_skill_usage_pk ON public.assistant_skill_usage IS 'PRIMARY KEY (id)';
-
 -- ===================== 2026-11-03_agent_workspace_menu.sql =====================
 -- 批3（2026-11-03）：智能体工作台入口权限 agentws:workspace:use
 -- 背景：工作台 /agent 是「独立分区」——前端 constantRoutes 直挂（不套业务壳层，自带 264 左栏），
@@ -2909,7 +2854,6 @@ JOIN sys_role r ON r.role_id = rm.role_id
 WHERE rm.menu_id = 11920
   AND EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 12060)
   AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12060);
-
 -- ===================== 2026-11-05_agent_settings_audit.sql =====================
 -- 2026-11-05 工作台设置页·审计分节授权（拍板 A3 / 题5 乙）
 -- 背景：智能体工作台的「设置」改成独立页后，审计从设置页进（只读，复用
@@ -2951,11 +2895,10 @@ WHERE r.role_key IN ('admin', 'tenant_admin')
   AND r.del_flag = '0'
   AND r.status = '0'
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = 12061);
-
 -- ===================== 2026-11-05_assistant_automation.sql =====================
 -- 2026-11-05 自动化批（拍板 题0 甲 / 题1 乙 / 题2 甲 / 题3 甲 / 题4 乙 / 题5 甲 / 题6 甲 / 题7 乙 / 题8 甲）
--- 内容: ①dcs_automation 用户自建「到点替你跑一件事」（一句话 + 每天/每周几 + 开关）
---       ②dcs_automation_run 运行记录（计划时刻 / 状态 / 耗时 / 会话）
+-- 内容: ①automation（批9 前名为 dcs_automation）用户自建「到点替你跑一件事」（一句话 + 每天/每周几 + 开关）
+--       ②automation_run（批9 前名为 dcs_automation_run）运行记录（计划时刻 / 状态 / 耗时 / 会话）
 --       ③F 型权限行 12062 smartdock:assistant:automation（不生成动态路由，只作权限载体）
 -- 边界: 每人 5 条自建（服务端硬校验）；内置每日摘要为 builtin='1'（租户级 user_id=0），
 --       只能开关、不能改提示词/删除，由服务首次列列表时懒建。
@@ -3066,7 +3009,6 @@ FROM public.sys_role_menu rm
 JOIN public.sys_role r ON r.role_id = rm.role_id
 WHERE rm.menu_id = 11920
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12062);
-
 -- ===================== 2026-11-06_automation_mcp_servers.sql =====================
 -- 2026-11-06 旧板题 3 乙：自动化可显式勾选「只读外部服务」（MCP 只读）
 -- 默认 NULL/空 = 一个都不挂（与改造前行为一致）；挂载面二次过滤 read_only='1'
@@ -3075,7 +3017,6 @@ ALTER TABLE public.automation
 
 COMMENT ON COLUMN public.automation.mcp_servers IS
     '只读外部服务白名单（逗号分隔的 MCP serverName）；空=不挂任何外部工具';
-
 -- ===================== 2026-11-11_assistant_run_issue.sql =====================
 -- 2026-11-11 拍板 Q1-3：「这轮为什么没回答」问题表 assistant_run_issue
 -- 可重复执行（IF NOT EXISTS）；与 baseline/01_schema.sql 尾部同构。
@@ -3103,7 +3044,6 @@ CREATE INDEX IF NOT EXISTS idx_asst_issue_stats ON public.assistant_run_issue US
 -- 已按旧版执行过的库：先删普通索引再建唯一（表新无重复行，安全）。
 DROP INDEX IF EXISTS public.idx_asst_issue_run;
 CREATE UNIQUE INDEX IF NOT EXISTS uk_asst_issue_run ON public.assistant_run_issue USING btree (run_id);
-
 -- ===================== 2026-11-12_assistant_memory_v2.sql =====================
 -- 2026-11-12 拍板（ckys3 解锁板 v8.2 题7~题10，全部按★案1）：
 -- 题7 记忆页可用性：类型 / 出处 / 编辑 / 条数
@@ -3164,7 +3104,6 @@ CREATE TABLE IF NOT EXISTS public.assistant_memory_pref (
     CONSTRAINT pk_assistant_memory_pref PRIMARY KEY (id),
     CONSTRAINT uk_asst_memory_pref UNIQUE (tenant_id, user_id)
 );
-
 -- ===================== 2026-11-13_remove_member_manage_perms.sql =====================
 -- 2026-11-13 题 6（P1-15 越权）：把「成员 member」误授的管理类权限收回来。
 --
@@ -3185,7 +3124,6 @@ WITH RECURSIVE manage_tree AS (
 DELETE FROM sys_role_menu
 WHERE role_id IN (SELECT role_id FROM sys_role WHERE role_key = 'member' AND del_flag = '0')
   AND menu_id IN (SELECT menu_id FROM manage_tree);
-
 -- ===================== 2026-11-15_assistant_user_pref.sql =====================
 -- 2026-11-15 批C Q8 案1（2026-11-13 待办板已拍 · 12 题全按推荐）：
 -- 「常规偏好」七行（发送键 / 流式输出 / 明细展开 / 失败重试 / 动效强度 / 字号 / 5 分钟自动继续）
@@ -3224,7 +3162,6 @@ BEGIN
             ON public.assistant_user_pref (tenant_id, user_id);
     END IF;
 END $$;
-
 -- ===================== 2026-11-20_memory_active_topic_unique.sql =====================
 -- 批 7 前置 STEP 1（05C 题 3 案 1，D1，2026-11-20 拍板 Q1-1/Q2-1/Q3-1；多审回修 v2）：
 -- 同一（租户,人,主题）只能一条生效中记忆。
@@ -3287,7 +3224,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_asst_memory_active_topic
     WHERE status = 'ACTIVE' AND topic_key IS NOT NULL AND del_flag = '0';
 
 COMMIT;
-
 -- ===================== 2026-11-20_memory_pref_constraints.sql =====================
 -- 批 7 前置 D1 多审 P1（席3，2026-11-20；二轮席3 加固）：assistant_memory_pref 补主键 + 唯一键。
 --
@@ -3323,15 +3259,16 @@ BEGIN
             ON public.assistant_memory_pref (tenant_id, user_id);
     END IF;
 END $$;
-
 -- ===================== 2026-11-21_b9_strip_dcs_prefix.sql =====================
--- 20261121_b9_strip_dcs_prefix.sql
+-- 2026-11-21_b9_strip_dcs_prefix.sql
 -- 批 9A: 去 dcs 前缀硬切(存量环境)。新环境直接用 baseline, 不跑本文件。
 -- 幂等: 全部带 IF EXISTS/条件守卫; 重复执行不报错。
 -- 白名单(表名不改): dcs_changelog(公告式更新日志表) / dcs_mid(另一 schema) / dcs_assistant_conversation_title_bak_*(备份表)
 --   白名单只锁表名; 其约束/索引/序列仍按前缀归一(pk_dcs_changelog→pk_changelog 恰与新 baseline 命名一致)
 
 BEGIN;
+SET lock_timeout = '5s'; -- R2 P2-6: ~60 张表 ACCESS EXCLUSIVE, 排队超 5s 快速失败防堆积
+SET lock_timeout = '5s'; -- R2 P2-6: ~60 张表 ACCESS EXCLUSIVE, 排队超 5s 快速失败防堆积
 
 -- ── 1) 表改名 (60 张) ──
 ALTER TABLE IF EXISTS agentscope.dcs_p0_probe_audit RENAME TO p0_probe_audit;
@@ -3482,4 +3419,339 @@ WHERE t.dict_type LIKE 'dcs\_%'
 UPDATE sys_dict_data t SET dict_type = substring(t.dict_type from 5) WHERE t.dict_type LIKE 'dcs\_%';
 
 COMMIT;
+-- ===================== 2026-11-25_wallet_ledger_date_index_and_tenant_admin.sql =====================
+-- ============================================================================
+-- 2026-11-25 钱包/额度体验批（板 20261125-wallet-ux-board.html）
+--   ① 钱包流水按日期筛选的索引：列表与合计都按 (tenant_id, create_time) 过滤 + 倒序
+--   ② 租户管理员（role 6）授权：本单位只读 + 充值/购买套餐（Q9 = 案 1）
+--
+-- 可重复执行：索引 IF NOT EXISTS；授权 ON CONFLICT DO NOTHING。
+-- baseline 同步：01_schema.sql 索引段 + 04_role_menu.sql role 6 段。
+-- ============================================================================
 
+-- ① 钱包流水按日期筛选索引（Q5：日期预设 + 自定义区间 + 合计都要走这条）
+--    create_time DESC 进索引：列表默认按时间倒序，B-tree 反向扫描同样走索引。
+--    带 del_flag 部分索引：逻辑删除行不进索引，与查询条件（del_flag = '0'）一致。
+CREATE INDEX IF NOT EXISTS idx_tw_ledger_tenant_time
+    ON public.tenant_wallet_ledger USING btree (tenant_id, create_time DESC)
+    WHERE (del_flag = '0'::bpchar);
+
+-- ② 租户管理员（role 6）钱包/积分权限
+--    只授「看自己单位 + 自己买」四项，不授扣减/冻结/改价/赠送（那是平台操作）。
+--    Q9 案 1 的安全前提：后端已有租户隔离——TenantWalletLedgerService 非超管强制收窄本租户，
+--    TenantWalletService.walletSummary/queryPageList 同口径，AiCreditController 一律取登录租户。
+--    菜单 6（平台运营目录）本身也要授，否则子菜单挂不上导航。
+INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES
+    (6, 6)     -- 平台运营（目录）
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES
+    (6, 9067),   -- 账户与账单      smartdock:wallet:list
+    (6, 9068),   -- 钱包流水        smartdock:wallet-ledger:list
+    (6, 11940),  -- 积分套餐        smartdock:aicredit:list
+    (6, 11941)   -- 积分订阅与加油包 smartdock:aicredit:subscribe
+ON CONFLICT DO NOTHING;
+
+-- 说明（有意不授）：
+--   9097 smartdock:wallet:recharge   —— 充值是「往单位钱包里加钱」，等于平台自己的钱；
+--                                       客户管理员要加钱走充值订单/线下，不给直接改余额。
+--   9098 smartdock:wallet:deduct     —— 扣减是平台调账
+--   9099 smartdock:wallet:status     —— 冻结/停用是平台风控
+--   11942 smartdock:aicredit:plan-edit —— 改价/赠送是平台定价权
+-- ===================== 2026-11-26_ai_search_multi_key.sql =====================
+-- 联网搜索支持多把钥匙（2026-11-26 拍板板 Q2=1）
+--
+-- 背景：ai_search_service 建表时用了唯一索引，导致「一个租户 + 一个厂商只能一行」，
+--       想挂第二把博查钥匙会被数据库直接拒绝（duplicate key）。
+--       模型钥匙表 ai_provider_access 用的是普通索引，同厂商可挂多把，这里对齐它。
+--
+-- 改动：唯一索引 → 普通索引。索引名一并换掉（uk_ → idx_），让「曾经是唯一」这件事
+--       在库结构上不再有误导性；同时保留 tenant_id+provider 的查询加速能力。
+--
+-- 主钥匙口径：enabled 行按 id 升序，id 最小（最先建）的那把为主钥匙。
+--             与 ProviderKeyPool 的轮询起点、回退口径一致，不额外加 is_primary 字段。
+--
+-- 存量数据：2026-11-26 查正式库 ai_search_service 为 0 行，不存在唯一冲突。
+--           若目标环境已有数据，普通索引同样兼容（不会失败、不需要清洗）。
+--
+-- 可重复执行：DROP ... IF EXISTS / CREATE INDEX ... IF NOT EXISTS。
+
+DROP INDEX IF EXISTS public.uk_ai_search_service_tenant_provider;
+
+CREATE INDEX IF NOT EXISTS idx_ai_search_service_tp
+    ON public.ai_search_service USING btree (tenant_id, provider)
+    WHERE (del_flag = '0'::bpchar);
+
+COMMENT ON INDEX public.idx_ai_search_service_tp IS
+    '联网搜索服务：租户+厂商查询加速（非唯一——同厂商可挂多把钥匙，主钥匙=id 最小）';
+-- ===================== 2026-11-26_quota_three_tier_credit_columns.sql =====================
+-- 2026-11-26 额度三级管控（超管 → 企业 → 用户）：三张表各加一列
+--
+-- 背景：企业买了积分套餐后全公司共用一个积分池，任何一个人都能一直花到池子见底。
+-- 本迁移补「单个人最多花多少」这道闸所需的三个存储位：
+--   1) assistant_config.daily_credit_limit_per_user —— 企业默认（每人每天积分上限）
+--   2) assistant_user_quota.credit_limit_override   —— 个人覆盖
+--   3) ai_credit_plan.suggested_daily_credit_per_user —— 套餐建议值
+--
+-- 取值优先级（后端 AssistantCreditQuota 实现）：个人覆盖 → 企业默认 → 套餐建议值 → 平台兜底。
+--
+-- 全部可空：NULL = 该级没设，落到下一级。这是「跟随上一级」的语义。
+-- 企业默认列另有一个显式记号 -2 = 「显式跟随套餐」——只留 NULL 清不回跟随，
+-- 因为现有保存链路把「没传」当成「保持原值」（service 先读在位行合并非空字段再整行 upsert，
+-- SQL 侧又是 INSERT ... COALESCE），所以「设过之后想退回去」必须有一个能落库的值。
+-- 写入时 -2 归一成 NULL（见 AssistantConfigMapper.upsert），读侧与 NULL 同义。
+--
+-- 可重复执行：IF NOT EXISTS。
+
+ALTER TABLE public.assistant_config
+    ADD COLUMN IF NOT EXISTS daily_credit_limit_per_user integer;
+
+ALTER TABLE public.assistant_user_quota
+    ADD COLUMN IF NOT EXISTS credit_limit_override integer;
+
+ALTER TABLE public.ai_credit_plan
+    ADD COLUMN IF NOT EXISTS suggested_daily_credit_per_user integer;
+
+COMMENT ON COLUMN public.assistant_config.daily_credit_limit_per_user IS
+    '企业默认：每人每天积分上限；NULL=跟随套餐建议值，-2=显式跟随（写入归一为 NULL）';
+COMMENT ON COLUMN public.assistant_user_quota.credit_limit_override IS
+    '个人覆盖：该用户每天积分上限；NULL=跟随企业默认';
+COMMENT ON COLUMN public.ai_credit_plan.suggested_daily_credit_per_user IS
+    '套餐建议值：该档位下每人每天建议积分上限；NULL=没给建议';
+
+-- 存量库补套餐建议值（基线 02_reference.sql 已同步写入，新库不需要这一步）。
+-- 经验值 = 每周积分 ÷ 40（每人一周最多占周池 17.5%）：轻量 2000→50 / 专业 9000→225 / 旗舰 36000→900。
+-- 只填空值：超管已在套餐页改过的行不动（IS NULL 守卫，可重复执行）。
+UPDATE public.ai_credit_plan SET suggested_daily_credit_per_user = 50
+ WHERE plan_code = 'LITE' AND suggested_daily_credit_per_user IS NULL;
+UPDATE public.ai_credit_plan SET suggested_daily_credit_per_user = 225
+ WHERE plan_code = 'PRO' AND suggested_daily_credit_per_user IS NULL;
+UPDATE public.ai_credit_plan SET suggested_daily_credit_per_user = 900
+ WHERE plan_code = 'MAX' AND suggested_daily_credit_per_user IS NULL;
+
+-- ── Q19=案1：租户管理员补授「企业自己管额度」闭环的 4 项 ──
+-- 11927 AI助手管理（smartdock:assistant:config）+ 11935 额度操作（smartdock:assistant:quota:edit）
+-- + 9060 AI 模型与钥匙（smartdock:ai:list，只授看）+ 11940 积分套餐（wallet 批已授，此处幂等重列）。
+-- 页面和页里的按钮一起授——只授按钮会造出「能改额度、看不见页面」的半授权。
+-- 有意不授：9060 页内的 add/edit/remove、11940 的订阅/改价（11941/11942）。
+-- 前置（本批代码已修）：/ai-config/list 非超管强制本租户；MCP 成员清单按租户收窄。
+-- 按 role_key 授，不写死 role_id（先例 04_role_menu.sql:227）。
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, m.menu_id
+FROM public.sys_role r
+CROSS JOIN (VALUES (11927), (11935), (11940), (9060)) AS m(menu_id)
+WHERE r.role_key IN ('admin', 'tenant_admin')
+  AND r.del_flag = '0'
+  AND r.status = '0'
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id);
+
+-- ── Q22=1：平台加价系数（扣分 = 一轮成本 × 100 × 平台系数 × 手工系数）──
+-- 先落 sys_config 键 ai.credit.platform-factor，缺省 1.0（= 老口径，行为不变）。
+-- 这个数写错会影响所有租户的扣分，所以代码侧读失败一律回落 1.0（AiCreditServiceImpl#platformFactor）。
+-- 唯一索引是 (tenant_id, config_key)，不是单列——用 WHERE NOT EXISTS 保证可重复执行。
+INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, update_by, update_time, remark)
+SELECT 2111260000000000001, '000000', '积分扣费-平台加价系数', 'ai.credit.platform-factor', '1.0', 'N', NULL, 1, '2026-11-26 09:00:00', NULL, NULL,
+       '扣分 = 一轮成本（元）× 100 × 本系数 × 该模型手工系数。1.0 = 按成本价（老口径）；上调即产生毛利。改这里影响所有租户'
+WHERE NOT EXISTS (SELECT 1 FROM public.sys_config c
+                  WHERE c.tenant_id = '000000' AND c.config_key = 'ai.credit.platform-factor');
+
+-- ── Q17=1：积分流水加「模型 / 倍率 / 一轮成本」三列（快照口径）──
+-- 进门预检时取快照、结算写快照值——改倍率后旧流水数字不变（板上验收要求）。
+-- 历史行保持 NULL（不追填：当时的倍率已经无从考证，编一个数就是假账）。
+ALTER TABLE public.ai_credit_ledger ADD COLUMN IF NOT EXISTS model_name character varying(128);
+ALTER TABLE public.ai_credit_ledger ADD COLUMN IF NOT EXISTS credit_multiplier numeric(8,2);
+ALTER TABLE public.ai_credit_ledger ADD COLUMN IF NOT EXISTS unit_price numeric(14,6);
+COMMENT ON COLUMN public.ai_credit_ledger.model_name IS '快照：结算时用的模型名；NULL=历史行（改倍率不影响已有行）';
+COMMENT ON COLUMN public.ai_credit_ledger.credit_multiplier IS '快照：结算时用的倍率（平台系数 × 手工系数）；NULL=历史行';
+COMMENT ON COLUMN public.ai_credit_ledger.unit_price IS '快照：结算时一轮的官方成本（元）；NULL=历史行';
+
+-- ── Q16=1：联网搜索服务小表（余额 + 资源包次数估算）──
+-- 为什么不并进 ai_provider_access：api_format CHECK 只认三种对话格式 / 厂商枚举没有博查 /
+-- 探测前过域名白名单 / 钥匙管理的厂商下拉来自 ai_config（搜索没有模型，进不了下拉）。
+-- 口径：balance_amount 走官方 GET /v1/fund/remaining（单位元，自动查）；
+--       pack_total/pack_used 厂商没有接口，靠「管理员填总量 + 系统每搜一次减一」估算，界面必须标「估算」。
+CREATE TABLE IF NOT EXISTS public.ai_search_service (
+    id bigint NOT NULL,
+    tenant_id character varying(20) DEFAULT '000000'::character varying NOT NULL,
+    provider character varying(32) DEFAULT 'BOCHA'::character varying NOT NULL,
+    label character varying(64),
+    enabled character(1) DEFAULT '1'::bpchar NOT NULL,
+    api_key text,
+    console_url character varying(255),
+    balance_amount numeric(14,4),
+    balance_currency character varying(8),
+    balance_checked_at timestamp without time zone,
+    balance_status character varying(16),
+    pack_total integer,
+    pack_used integer DEFAULT 0 NOT NULL,
+    pack_expire_at date,
+    remark character varying(500),
+    create_dept bigint,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone,
+    del_flag character(1) DEFAULT '0'::bpchar NOT NULL,
+    CONSTRAINT pk_ai_search_service PRIMARY KEY (id)
+);
+COMMENT ON TABLE public.ai_search_service IS '联网搜索服务（一家一行）：余额走官方接口，资源包次数=管理员填总量+系统每搜一次减一（估算）';
+COMMENT ON COLUMN public.ai_search_service.pack_used IS '估算：系统累计调用次数（厂商无查询接口，以厂商后台为准）';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_ai_search_service_tenant_provider
+    ON public.ai_search_service USING btree (tenant_id, provider)
+    WHERE (del_flag = '0'::bpchar);
+-- ===================== 2026-12-06_assistant_conversion.sql =====================
+-- 文档转换运行时（Docker 转换运行时设计页第一期，2026-12-06）
+-- 可重复执行：表 / 索引 IF NOT EXISTS，菜单 ON CONFLICT DO NOTHING。
+-- 数据库是唯一真相；Redis Stream 只做「敲门」，坏了由 5 秒补扫捡起来。
+
+CREATE TABLE IF NOT EXISTS public.assistant_conversion_task (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    user_id bigint NOT NULL,
+    thread_id character varying(128) NOT NULL,
+    source_path character varying(255) NOT NULL,
+    source_name character varying(255) NOT NULL,
+    source_bytes bigint NOT NULL,
+    target_format character varying(16) DEFAULT 'pdf'::character varying NOT NULL,
+    status character varying(16) DEFAULT 'QUEUED'::character varying NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    max_attempts integer DEFAULT 3 NOT NULL,
+    lease_owner character varying(128),
+    lease_until timestamp without time zone,
+    result_path character varying(255),
+    result_bytes bigint,
+    error_code character varying(32),
+    error_message character varying(1000),
+    idempotency_key character varying(200) NOT NULL,
+    started_at timestamp without time zone,
+    finished_at timestamp without time zone,
+    duration_ms bigint,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    del_flag character varying(1) DEFAULT '0'::character varying NOT NULL
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'pk_assistant_conversion_task'
+    ) THEN
+        ALTER TABLE ONLY public.assistant_conversion_task
+            ADD CONSTRAINT pk_assistant_conversion_task PRIMARY KEY (id);
+    END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_asst_conv_idem
+    ON public.assistant_conversion_task USING btree (tenant_id, idempotency_key);
+CREATE INDEX IF NOT EXISTS idx_asst_conv_queue
+    ON public.assistant_conversion_task USING btree (status, create_time);
+CREATE INDEX IF NOT EXISTS idx_asst_conv_thread
+    ON public.assistant_conversion_task USING btree (tenant_id, user_id, thread_id, create_time);
+
+CREATE TABLE IF NOT EXISTS public.assistant_conversion_worker (
+    worker_id character varying(128) NOT NULL,
+    status character varying(16) DEFAULT 'IDLE'::character varying NOT NULL,
+    current_task_id bigint,
+    mem_used_mb integer,
+    cpu_percent integer,
+    done_today integer DEFAULT 0 NOT NULL,
+    version character varying(64),
+    message character varying(500),
+    started_at timestamp without time zone,
+    last_heartbeat timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'pk_assistant_conversion_worker'
+    ) THEN
+        ALTER TABLE ONLY public.assistant_conversion_worker
+            ADD CONSTRAINT pk_assistant_conversion_worker PRIMARY KEY (worker_id);
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_asst_conv_worker_hb
+    ON public.assistant_conversion_worker USING btree (last_heartbeat);
+
+CREATE TABLE IF NOT EXISTS public.assistant_conversion_setting (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    paused character varying(1) DEFAULT '0'::character varying NOT NULL,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'pk_assistant_conversion_setting'
+    ) THEN
+        ALTER TABLE ONLY public.assistant_conversion_setting
+            ADD CONSTRAINT pk_assistant_conversion_setting PRIMARY KEY (id);
+    END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_asst_conv_setting_tenant
+    ON public.assistant_conversion_setting USING btree (tenant_id);
+
+-- 管理页入口：AI助手管理 → 文档转换（只授超级管理员，role_id=1）
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param,
+    is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time,
+    update_by, update_time, remark)
+VALUES (11997, '文档转换', 11930, 3, 'assistant-conversion', 'smartdock/assistant/conversion/index',
+    NULL, '1', '0', 'C', '0', '0', 'smartdock:conversion:view', 'documentation', 103, 1,
+    '2026-12-06 00:00:00', NULL, NULL, '转换工人 / 队列 / 最近任务（Docker 转换运行时第一期）')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param,
+    is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time,
+    update_by, update_time, remark)
+VALUES (11998, '转换操作', 11997, 1, '', '', NULL, '1', '0', 'F', '0', '0',
+    'smartdock:conversion:manage', '#', 103, 1, '2026-12-06 00:00:00', NULL, NULL,
+    '暂停 / 恢复接单、失败重试、取消排队任务')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES (1, 11997) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES (1, 11998) ON CONFLICT DO NOTHING;
+-- ===================== 2026-12-06_assistant_runtime.sql =====================
+-- 写文件总板 v1.2（2026-12-05）Q4-1 / Q5-1：运行环境（第二道门）开关与最近一次体检
+-- 可重复执行：表、索引、菜单行全部 IF NOT EXISTS / ON CONFLICT。
+-- 全局一行（tenant_id=000000）：一份装给所有租户；只有超级管理员能改（smartdock:assistant:runtime）。
+
+CREATE TABLE IF NOT EXISTS public.assistant_runtime_setting (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    enabled character varying(1) DEFAULT '0'::character varying NOT NULL,
+    status character varying(16) DEFAULT 'UNKNOWN'::character varying NOT NULL,
+    step_find character varying(1),
+    step_daemon character varying(1),
+    step_probe character varying(1),
+    detail character varying(1000),
+    last_check_at timestamp without time zone,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'pk_assistant_runtime_setting'
+    ) THEN
+        ALTER TABLE public.assistant_runtime_setting
+            ADD CONSTRAINT pk_assistant_runtime_setting PRIMARY KEY (id);
+    END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_asst_runtime_tenant
+    ON public.assistant_runtime_setting USING btree (tenant_id);
+
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES (11996, '运行环境', 11920, 6, '', NULL, NULL, '1', '0', 'F', '0', '0', 'smartdock:assistant:runtime', '#', 103, 1, '2026-12-06 00:00:00', NULL, NULL, '第二道门：只授超级管理员（租户管理员看不见这个页签）')
+ON CONFLICT (menu_id) DO NOTHING;
+
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+VALUES (1, 11996)
+ON CONFLICT (role_id, menu_id) DO NOTHING;

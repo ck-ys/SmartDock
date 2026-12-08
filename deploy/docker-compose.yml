@@ -3,8 +3,9 @@ name: smartdock
 # SmartDock 一键部署（教科书口径）：postgres + redis + minio + backend + frontend
 # 首次启动前：先构建产物（backend: mvn package；frontend: npm run build:prod），
 # PostgreSQL 首次初始化会自动按文件名序执行 sql/initdb/：00 扩展 + 01..07 基线 + 08 迁移
-# （08 是把 backend/script/sql/migration/ 全部脚本拼成的一份；基线快照缺 batch10 之后的 4 张表，
-#   不跑 08 会报表不存在。含 05 演示数据，不要演示数据时首次启动前移出该文件）。
+# （08 是把 backend/script/sql/migration/ 全部脚本拼成的一份。基线已是全量结构，在新库上 08 预期全部
+#   无事可做，留着做增量留档和重放核对。含 05 演示数据，不要演示数据时首次启动前移出该文件。
+#   起来以后跑一次 scripts/verify-schema.sh：表齐不齐它说了算，别靠肉眼翻页面）。
 
 services:
   postgres:
@@ -68,10 +69,20 @@ services:
     build:
       context: ..
       dockerfile: deploy/backend/Dockerfile
+      args:
+        # 后端镜像构建时会装 docker 客户端（「运行环境 / 跑脚本」要用；只装客户端，不装守护进程），
+        # 构建机要连得上至少一个 Docker 软件源。构建机不通外网、或不需要跑脚本：在 .env 里设
+        # INSTALL_DOCKER_CLI=false 再构建（这样出来的镜像用不了运行环境，管理台那页第一步会显示没找到 docker 命令）。
+        # 有自己的软件源：DOCKER_CE_MIRRORS 填一个或多个地址，按顺序试（多个地址用引号包住）。
+        INSTALL_DOCKER_CLI: ${INSTALL_DOCKER_CLI:-true}
+        DOCKER_CE_MIRRORS: ${DOCKER_CE_MIRRORS:-https://mirrors.aliyun.com/docker-ce/linux/centos https://mirrors.tuna.tsinghua.edu.cn/docker-ce/linux/centos https://download.docker.com/linux/centos}
     container_name: smartdock-backend
     environment:
       TZ: Asia/Shanghai
-      JAVA_OPTS: "-Xms512m -Xmx2g"
+      # 波 A 第 29 件实机验证发现：只读根 + tmpfs 的 /tmp 默认带 noexec，sqlite 的原生库
+      # 加载不出来（工作区索引要用）。这里把 JVM 的临时目录挪到 /app/temp（下面单独挂的
+      # 可执行 tmpfs），/tmp 继续保持 noexec。
+      JAVA_OPTS: "-Xms512m -Xmx2g -Djava.io.tmpdir=/app/temp"
       # JDBC 参数只留 PG 认识的 reWriteBatchedInserts(useUnicode/useSSL 是 MySQL 驱动参数, 全审 P1)
       SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_URL: jdbc:postgresql://postgres:5432/smartdock?reWriteBatchedInserts=true
       SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_USERNAME: postgres
@@ -93,14 +104,163 @@ services:
       SMARTDOCK_ASSISTANT_SHARED_STATE_MODE: ${SMARTDOCK_ASSISTANT_SHARED_STATE_MODE:-local}
       SMARTDOCK_ASSISTANT_INSTANCE_ID: ${SMARTDOCK_ASSISTANT_INSTANCE_ID:-}
       SMARTDOCK_ASSISTANT_STICKY_REQUIRE_HEADER: ${SMARTDOCK_ASSISTANT_STICKY_REQUIRE_HEADER:-false}
+      # 文档转换（设计页第一期，2026-12-06）：默认关。要开时在 .env 里设
+      # SMARTDOCK_CONVERSION_ENABLED=true 并生成一个 SMARTDOCK_CONVERTER_TOKEN
+      # （openssl rand -base64 24），再 `docker compose --profile conversion up -d --build`。
+      SMARTDOCK_CONVERSION_ENABLED: ${SMARTDOCK_CONVERSION_ENABLED:-false}
+      SMARTDOCK_CONVERSION_QUEUE_PROVIDER: ${SMARTDOCK_CONVERSION_QUEUE_PROVIDER:-redis}
+      # 转换运行时运营参数（默认 120 秒租约 / 3 次 / 60 秒工人窗口）：想调时在 .env 里设
+      SMARTDOCK_CONVERSION_LEASE_SECONDS: ${SMARTDOCK_CONVERSION_LEASE_SECONDS:-120}
+      SMARTDOCK_CONVERSION_MAX_ATTEMPTS: ${SMARTDOCK_CONVERSION_MAX_ATTEMPTS:-3}
+      SMARTDOCK_CONVERSION_WORKER_WINDOW_SECONDS: ${SMARTDOCK_CONVERSION_WORKER_WINDOW_SECONDS:-60}
+      SMARTDOCK_CONVERTER_TOKEN: ${SMARTDOCK_CONVERTER_TOKEN:-}
+      # 会话右栏文本预览一次最多回多少字节（写文件总板 v1.2 Q9，默认 1 MB；1 KB–8 MB 夹紧）
+      SMARTDOCK_ASSISTANT_WORKSPACE_PREVIEW_LIMIT_BYTES: ${SMARTDOCK_ASSISTANT_WORKSPACE_PREVIEW_LIMIT_BYTES:-1048576}
+      # 运行环境（跑脚本）走「运行代理（broker）」路线（运行环境与工具链板 R2-1，2026-12-08）：
+      # 后端不装 docker 客户端、不接控制通道，体检和跑脚本都请 broker 代跑。
+      # 地址与令牌都非空才走这条路；留空 = 旧路线（后端自己敲 docker 命令，见下面 volumes 的注释）。
+      # 开法：.env 里填 SMARTDOCK_BROKER_TOKEN，再 `docker compose --profile tools up -d --build`（docs/deploy.md）。
+      SMARTDOCK_RUNTIME_BROKER_URL: ${SMARTDOCK_RUNTIME_BROKER_URL:-http://broker:8090}
+      SMARTDOCK_RUNTIME_BROKER_TOKEN: ${SMARTDOCK_BROKER_TOKEN:-}
+      # 一趟脚本在小房间里的东西最多能比刚拷进去时多出多少（MB；两条路线都管，超了强拆、结果不交回）。不填 = 1024。
+      SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB: ${SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB:-1024}
+    networks:
+      - default
+      - converter_net
+      - tools_net
     volumes:
       - ./logs/backend:/app/logs
+      # 会话文件夹的落点（容器里的 /app/data）：只读根之后这里必须给一个可写的卷。
+      - backend_data:/app/data
+      # ── 旧路线「后端自己敲 docker 命令」才需要最下面两行（写文件总板 v1.2 Q12-2）。默认不接：接上控制通道 =
+      # 后端容器能控制宿主机的 Docker，等于整台机器的最高权限。走运行代理（broker）路线时两行都不用，
+      # 卷也不用换：broker 会查后端容器的挂载表，把这里的路径换成宿主机上的同一份。
+      # 要走旧路线时取消下面两行注释，再 docker compose up -d：
+      # ① 会话文件夹目录在宿主机和后端容器里必须是同一个绝对路径——小房间（跑脚本的容器）是宿主机的
+      #    Docker 起的，只认宿主机上的路径；两边不一样，脚本就看不到会话里的文件，写出来的文件也交不回来。
+      #    右边是容器里的目录（跟着 assistant.compaction.workspace-dir 走，默认 /app/data/assistant-workspace），
+      #    左边必须一字不差。管理台「运行环境」页第 3 步会查这一条，不过就开不了，并写明缺哪一行。
+      #    ⚠ 这一行挂在上面那个卷的里面：挂上之后，卷里原有的会话文件夹会被这个宿主机目录盖住、看不见
+      #    （数据还在卷里，没丢）。已经有会话文件的部署，先把卷里的 assistant-workspace 拷到宿主机目录再挂：
+      #      docker run --rm -v smartdock_backend_data:/from -v "$PWD/data/assistant-workspace:/to" alpine \
+      #        sh -c 'cp -a /from/assistant-workspace/. /to/'
+      # ② 控制通道。
+      # - /app/data/assistant-workspace:/app/data/assistant-workspace
+      # - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # 波 A 第 29 件（2026-12-07）：后端容器按转换工人的标准加固——它才是能起小房间的那个。
+    # 只读根：可写的只有日志（挂载）、会话文件夹（/app/data 卷，或接控制通道时换成宿主目录）和 /tmp。
+    # 保留 CHOWN + DAC_OVERRIDE 两个能力：跑脚本的小房间要交给容器账号 nobody（65534），
+    # 后端（root）随后还要读回结果、清理房间——没有这两个能力会直接 EACCES（09C 第 30 件的配套改动）。
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      # JVM 自己的临时目录（-Djava.io.tmpdir 指到这里）：sqlite 的原生库要能 mmap 执行，
+      # 而 Docker 给 tmpfs 的默认挂载带 noexec，所以这一个单独加 exec。/tmp 保持 noexec。
+      - /app/temp:size=256m,mode=1777,exec
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    stop_grace_period: 30s
     restart: unless-stopped
+
+  # 文档转换工人（设计页第一期，2026-12-06）：默认不起。`--profile conversion` 才启动；
+  # 两个工人：`docker compose --profile conversion up -d --scale converter=2`。
+  # 安全边界：只接 converter_net（internal，没有外网）、非 root、只读根、tmpfs、去能力、禁提权。
+  converter:
+    build:
+      context: ./converter
+    profiles: ["conversion"]
+    environment:
+      BACKEND_URL: http://backend:8080
+      SMARTDOCK_CONVERTER_TOKEN: ${SMARTDOCK_CONVERTER_TOKEN:?请设置 SMARTDOCK_CONVERTER_TOKEN（openssl rand -base64 24）}
+      CONVERTER_JOBS_PER_LIFE: ${CONVERTER_JOBS_PER_LIFE:-20}
+      TZ: Asia/Shanghai
+    networks:
+      - converter_net
+    mem_limit: 3g
+    cpus: 1.25
+    pids_limit: 256
+    shm_size: 512m
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  # 运行代理（broker，运行环境与工具链板 R2-1，2026-12-08）：默认不起，`--profile tools` 才启动。
+  # 它是这套栈里唯一能控制宿主机 Docker 的服务：后端不装 docker 客户端、不接控制通道，
+  # 体检和跑脚本都经 tools_net 请它代跑。它只认四个动作（探活 / 领票 / 体检 / 跑一个任务），镜像、
+  # 加固参数、挂哪个目录都由它自己定，后端说了不算（deploy/broker/README.md）。
+  # 安全边界靠这里而不是靠镜像：只接 tools_net（internal，没有外网）、只读根、去能力、禁提权。
+  broker:
+    build:
+      context: ./broker
+      args:
+        DOCKER_CLI_IMAGE: ${BROKER_DOCKER_CLI_IMAGE:-docker:27-cli}
+        BASE_IMAGE: ${BROKER_BASE_IMAGE:-python:3.12-slim}
+    container_name: smartdock-broker
+    profiles: ["tools"]
+    environment:
+      SMARTDOCK_BROKER_TOKEN: ${SMARTDOCK_BROKER_TOKEN:?请设置 SMARTDOCK_BROKER_TOKEN（openssl rand -base64 24）}
+      # 跑脚本的小房间与体检都用这一个镜像（下面的 tools 服务负责构建它）
+      BROKER_IMAGE: ${BROKER_IMAGE:-smartdock-tools:1.0}
+      # 后端容器里看到的会话文件夹根目录（跟着 assistant.compaction.workspace-dir 走）
+      BROKER_WORKSPACE_ROOT: ${BROKER_WORKSPACE_ROOT:-/app/data/assistant-workspace}
+      # broker 靠「查这个容器的挂载表」把上面的路径换成宿主机上的路径；填 backend 的 container_name
+      BROKER_SOURCE_CONTAINER: ${BROKER_SOURCE_CONTAINER:?请设置 BROKER_SOURCE_CONTAINER（backend 的容器名）}
+      # 同时最多几个小房间（体检也占名额）。每个小房间默认 768 MB / 1 核（内存是硬上限，不给交换分区）：4 核机器建议改成 1
+      BROKER_MAX_JOBS: ${BROKER_MAX_JOBS:-2}
+      BROKER_MEMORY: ${BROKER_MEMORY:-768m}
+      BROKER_CPUS: ${BROKER_CPUS:-1}
+      BROKER_PIDS: ${BROKER_PIDS:-128}
+      TZ: Asia/Shanghai
+    networks:
+      - tools_net
+    volumes:
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+
+  # 工具镜像（跑脚本的小房间和体检都在它里面跑）：只负责构建，不常驻（replicas: 0 = 不起容器）。
+  # 单独重建：`docker compose --profile tools build tools`
+  tools:
+    build:
+      context: ./tools
+      args:
+        BASE_IMAGE: ${TOOLS_BASE_IMAGE:-python:3.12-slim}
+        APT_MIRROR: ${TOOLS_APT_MIRROR:-}
+        PIP_INDEX_URL: ${TOOLS_PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
+    image: ${BROKER_IMAGE:-smartdock-tools:1.0}
+    container_name: smartdock-tools
+    profiles: ["tools"]
+    networks:
+      - tools_net
+    deploy:
+      replicas: 0
+    command: ["python3", "/opt/smartdock/check_tools.py"]
+    restart: "no"
 
   frontend:
     build:
@@ -114,3 +274,17 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+
+volumes:
+  # 会话文件夹（/app/data/assistant-workspace）的持久卷；后端容器根文件系统是只读的
+  backend_data:
+
+networks:
+  # 转换工人专用：internal: true = 没有外网路由，工人拿不到数据库 / MinIO / 互联网。
+  # 后端同时接在 default 和 converter_net 上，是工人唯一能访问的服务。
+  converter_net:
+    internal: true
+  # 运行代理专用：internal: true = 没有外网路由。后端和 broker 在上面；broker 靠挂进来的 Docker socket
+  # 起小房间，小房间自己 --network none，不接任何 compose 网络。
+  tools_net:
+    internal: true
