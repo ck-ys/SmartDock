@@ -26,6 +26,25 @@ public class ProcessCommandRunner implements RuntimeProbe.CommandRunner {
     private static final int CAPTURE_BYTES = 8192;
     /** 输出被截断时接在末尾的一句（第二轮多审 glm54 P2-3）。不说的话，模型以为脚本只有这么点输出——报错常在最后几行 */
     static final String TRUNCATED_MARK = "\n…（输出超过 " + CAPTURE_BYTES + " 个字符，后面的没带回，已截断）";
+    /** 二进制 / 非 UTF-8 的标记（板 v2.3，2026-12-09；3B·B 层「输出是二进制」） */
+    static final String BINARY_MARK = "（二进制或非 UTF-8 输出，已跳过）";
+    /** 替换字符占采样输出的比例达到这道线，就按二进制处理（GBK 文本、图片、压缩包都落在这里） */
+    private static final double BINARY_RATIO = 0.10;
+    private static final int BINARY_MIN_REPLACEMENTS = 8;
+    /** 超时后先 SIGTERM，宽限这么久还不退才强杀（板 v2.3：宽限 30 秒，对齐 K8s 默认） */
+    static final Duration DEFAULT_TERMINATE_GRACE = Duration.ofSeconds(30);
+
+    private final Duration terminateGrace;
+
+    public ProcessCommandRunner() {
+        this(DEFAULT_TERMINATE_GRACE);
+    }
+
+    /** 单测用：把宽限缩到毫秒级，免得每条「超时要先礼后兵」的用例都白等 30 秒 */
+    ProcessCommandRunner(Duration terminateGrace) {
+        this.terminateGrace = terminateGrace == null || terminateGrace.isNegative()
+            ? DEFAULT_TERMINATE_GRACE : terminateGrace;
+    }
 
     @Override
     public RuntimeProbe.CmdResult run(List<String> argv, Duration timeout) {
@@ -42,8 +61,14 @@ public class ProcessCommandRunner implements RuntimeProbe.CommandRunner {
             Thread tErr = reader(p.getErrorStream(), err, errCut);
             boolean finished = p.waitFor(Math.max(1, timeout.toMillis()), TimeUnit.MILLISECONDS);
             if (!finished) {
-                p.destroyForcibly();
-                p.waitFor(2, TimeUnit.SECONDS);
+                // 先礼后兵（板 v2.3）：destroy() = 请它自己退（信号）；宽限到点还不退才 destroyForcibly()。
+                // 以前直接强杀——脚本没机会写完日志、也没机会清自己的临时东西，日志里看不出是怎么被收掉的
+                p.destroy();
+                boolean exited = p.waitFor(Math.max(0, terminateGrace.toMillis()), TimeUnit.MILLISECONDS);
+                if (!exited) {
+                    p.destroyForcibly();
+                    p.waitFor(2, TimeUnit.SECONDS);
+                }
                 join(tOut);
                 join(tErr);
                 return RuntimeProbe.CmdResult.of(false, out.toString(), err.toString(), true);
@@ -116,7 +141,16 @@ public class ProcessCommandRunner implements RuntimeProbe.CommandRunner {
                 // 进程被强杀时读流会断：结果已够判定（那一路带 timedOut 标记），不记错误
                 cut = false;
             }
-            if (cut) {
+            if (looksBinary(sink)) {
+                // 非 UTF-8（GBK 文本 / 图片 / 压缩包）按 UTF-8 读会得到一堆替换字符，原样交给模型只会是乱码。
+                // 换成一句话说明，别让模型拿着乱码瞎猜（板 v2.3，3B·B 层）
+                synchronized (sink) {
+                    int lost = sink.length();
+                    sink.setLength(0);
+                    sink.append(BINARY_MARK).append("原样 ").append(lost).append(" 个字符没带回");
+                }
+                truncated.set(false);
+            } else if (cut) {
                 truncated.set(true);
                 synchronized (sink) {
                     sink.append(TRUNCATED_MARK);
@@ -133,6 +167,36 @@ public class ProcessCommandRunner implements RuntimeProbe.CommandRunner {
             t.join(500);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * 采样里像不像二进制：出现 NUL，或者替换字符（U+FFFD）占到 10% 以上且至少 8 个。
+     * 阈值不按「一个坏字节就判死」——正常文本偶尔也会带一个坏字节，那种照常交回。
+     */
+    private static boolean looksBinary(StringBuilder sink) {
+        int n = sinkLength(sink);
+        if (n == 0) {
+            return false;
+        }
+        int repl = 0;
+        synchronized (sink) {
+            for (int i = 0; i < sink.length(); i++) {
+                char c = sink.charAt(i);
+                if (c == '\u0000') {
+                    return true;
+                }
+                if (c == '\uFFFD') {
+                    repl++;
+                }
+            }
+        }
+        return repl >= BINARY_MIN_REPLACEMENTS && (double) repl / n >= BINARY_RATIO;
+    }
+
+    private static int sinkLength(StringBuilder sink) {
+        synchronized (sink) {
+            return sink.length();
         }
     }
 }

@@ -293,6 +293,32 @@ class CommandScreeningTest {
         assertTrue(v.reason().contains("别的命令直接拒绝"), v.reason());
     }
 
+    /**
+     * 板 v2.3（2026-12-09，3B·C 层「模型想常驻服务」）：永远不自己结束的命令提前拒绝。
+     * 以前这类命令会一直跑到限时才失败——用户白等、2 个槽位之一被占住。
+     */
+    @Test
+    void commandsThatNeverEndAreRejectedUpFront() {
+        for (String cmd : new String[] {
+            "python3 -m http.server 8000",
+            "python -m http.server",
+            "tail -f run.log",
+            "tail -n 50 --follow run.log",
+            "tail -Fn 100 app.log"}) {
+            CommandScreening.Verdict v = screen(cmd);
+            assertFalse(v.ok(), "要拒绝：" + cmd);
+            assertTrue(v.reason().contains("不会自己结束"), cmd + " → " + v.reason());
+        }
+    }
+
+    /** 反向：长得像但不是常驻的，照常放行（新规则不许误伤） */
+    @Test
+    void commandsThatMerelyLookSimilarAreStillAllowed() {
+        for (String cmd : new String[] {"tail -n 50 run.log", "python -m json.tool a.json", "python3 script.py"}) {
+            assertTrue(screen(cmd).ok(), "不该拒绝：" + cmd);
+        }
+    }
+
     /** 数拒绝话术里念出的命令名个数（41 条；组名括号不算——组内用「 / 」、组间用「、」） */
     private static int countWhitelistNames(String reason) {
         int at = reason.indexOf("白名单里只有 ");

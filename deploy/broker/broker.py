@@ -181,7 +181,7 @@ class Config:
     def __init__(self, token, image, source_container,
                  workspace_root="/app/data/assistant-workspace",
                  max_jobs=2, memory="768m", cpus="1", pids="128",
-                 max_timeout=600, port=8090, ticket_ttl=30):
+                 max_timeout=14_400, port=8090, ticket_ttl=30):
         root = (workspace_root or "/app/data/assistant-workspace").strip() \
             or "/app/data/assistant-workspace"
         if root != "/":
@@ -210,7 +210,7 @@ class Config:
             memory=(env.get("BROKER_MEMORY") or "768m").strip(),
             cpus=(env.get("BROKER_CPUS") or "1").strip(),
             pids=(env.get("BROKER_PIDS") or "128").strip(),
-            max_timeout=int(env.get("BROKER_MAX_TIMEOUT") or 600),
+            max_timeout=int(env.get("BROKER_MAX_TIMEOUT") or 14_400),
             port=int(env.get("BROKER_PORT") or 8090),
             ticket_ttl=int(env.get("BROKER_TICKET_TTL_SECONDS") or 30),
         )

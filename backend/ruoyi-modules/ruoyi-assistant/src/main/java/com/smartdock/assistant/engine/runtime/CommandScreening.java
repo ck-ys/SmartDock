@@ -84,6 +84,18 @@ public final class CommandScreening {
         Pattern.compile("\\$\\s*\\("),
         Pattern.compile("`"));
 
+    /**
+     * 永远不会自己结束的命令（板 v2.3，2026-12-09；3B·C 层「模型想常驻服务」）。
+     *
+     * <p>{@code python -m http.server} 与 {@code tail -f} 都在白名单里，命令本身也合法——但它们不会自己退出，
+     * 结果就是跑到限时才失败：用户白等、2 个槽位之一被占住。这里提前拒绝并说清原因，不让它跑到超时才报。
+     * 只认这两种最典型的形状，不做「猜这个脚本会不会循环」那种检测（误报高、收益低）。</p>
+     */
+    private static final List<Pattern> NEVER_ENDS = List.of(
+        Pattern.compile("(?i)\\bpython3?\\s+-m\\s+http\\.server\\b"),
+        // tail 的 -f 可能排在别的旗子后面（tail -n 50 --follow / tail -Fn 100），所以中间允许夹参数
+        Pattern.compile("(?i)\\btail\\b[^;|&\\n]*(\\s-[a-zA-Z]*[fF][a-zA-Z]*\\b|\\s--follow\\b)"));
+
     /** 拆分出的每一段（引号里的分隔符不算） */
     record Segment(String text, String executable) {
     }
@@ -104,6 +116,12 @@ public final class CommandScreening {
             if (p.matcher(cmd).find()) {
                 return new Verdict(false, "这条是危险命令（命中危险名单），已直接拒绝、没有执行、也没弹出确认卡。"
                     + "如果确实要做，请管理员在服务器上手动做", List.of());
+            }
+        }
+        for (Pattern p : NEVER_ENDS) {
+            if (p.matcher(cmd).find()) {
+                return new Verdict(false, "这条命令不会自己结束（常驻服务 / 一直跟着读），这里跑不了——"
+                    + "跑脚本要能跑完并把结果交回。真要起常驻服务，请管理员在服务器上配", List.of());
             }
         }
         List<Segment> segments = new ArrayList<>();

@@ -341,7 +341,9 @@ public final class RuntimeProbe implements RuntimeChecker {
             "--security-opt", "no-new-privileges",
             "--read-only",
             "--tmpfs", "/tmp:size=64m,mode=1777,noexec",
-            "--env", "HOME=/tmp"));
+            "--env", "HOME=/tmp",
+            // 板 v2.3（2026-12-09）：体检房与跑脚本房同一套参数，时区也一起对齐（后端 GMT+8）
+            "--env", "TZ=Asia/Shanghai"));
         argv.addAll(extra);
         argv.add(image);
         argv.addAll(List.of(command));

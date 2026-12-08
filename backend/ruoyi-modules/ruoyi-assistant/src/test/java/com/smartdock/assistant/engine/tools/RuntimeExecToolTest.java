@@ -481,9 +481,12 @@ class RuntimeExecToolTest {
             "系统目录不进小房间：" + inRoom);
     }
 
-    /** 限时上限 600 秒：模型报再大的数也只按 600 跑（等容器的时间 = 限时 + 10 秒收尾） */
+    /**
+     * 限时上限 4 小时（板 v2.3，2026-12-09）：模型报再大的数也只按 14400 秒跑
+     * （等容器的时间 = 限时 + 10 秒收尾）。原来上限是 600 秒，长编译 / 长转码一律被砍。
+     */
     @Test
-    void timeoutIsCappedAtTenMinutes() throws Exception {
+    void timeoutIsCappedAtFourHours() throws Exception {
         WorkspaceStore store = store();
         List<Duration> waited = new ArrayList<>();
         RuntimeExecTool t = tool(store, null, (argv, timeout) -> {
@@ -493,8 +496,22 @@ class RuntimeExecToolTest {
 
         String json = t.run(Map.of("command", "ls", "timeout", 100000));
 
-        assertTrue(json.contains("\"timeoutSeconds\":600"), json);
-        assertEquals(List.of(Duration.ofSeconds(610)), waited, "等容器的时间不能跟着模型报的数走");
+        assertTrue(json.contains("\"timeoutSeconds\":14400"), json);
+        assertEquals(List.of(Duration.ofSeconds(14410)), waited, "等容器的时间不能跟着模型报的数走");
+    }
+
+    /** 板 v2.3：小房间要显式拿到 TZ=Asia/Shanghai（容器默认 UTC、后端 GMT+8，脚本里 print 的时间会差 8 小时） */
+    @Test
+    void theSandboxGetsTheShanghaiTimezoneExplicitly() throws Exception {
+        WorkspaceStore store = store();
+        FakeRunner runner = new FakeRunner().then(true, "", "", false);
+        RuntimeExecTool t = tool(store, null, runner, true);
+
+        t.run(Map.of("command", "ls"));
+
+        List<String> argv = runner.calls.get(0);
+        assertTrue(argv.contains("TZ=Asia/Shanghai"), "时区要显式设成 Asia/Shanghai：" + argv);
+        assertTrue(argv.contains("HOME=/tmp"), "HOME 那条还在：" + argv);
     }
 
     // ------------------------------------------------------------------

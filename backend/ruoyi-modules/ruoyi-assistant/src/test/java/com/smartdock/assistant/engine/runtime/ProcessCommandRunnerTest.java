@@ -192,6 +192,127 @@ class ProcessCommandRunnerTest {
         }
     }
 
+    /**
+     * 板 v2.3（2026-12-09，3B·B 层「输出是二进制」）：非 UTF-8 的字节不许原样塞给模型。
+     * 以前按 UTF-8 读出来是一堆替换字符（U+FFFD），模型拿着乱码只能瞎猜。
+     */
+    @Test
+    void binaryOutputIsMarkedInsteadOfPasted() throws Exception {
+        RuntimeProbe.CmdResult r = new ProcessCommandRunner().run(binArgv(2000), Duration.ofSeconds(60));
+
+        assertTrue(r.ok(), "子进程自己正常结束：" + r.stderr());
+        assertTrue(r.stdout().contains("二进制"), "要说清这是二进制输出：" + tail(r.stdout()));
+        assertFalse(r.stdout().contains("\uFFFD"), "乱码不许带回会话：" + tail(r.stdout()));
+    }
+
+    /**
+     * 板 v2.3（3B·B 层「进程不肯退」）：超时后先 {@code destroy()}（请它自己退），
+     * 宽限内退了就不许再强杀。用假进程验调用顺序——真子进程在 Windows 上没有 SIGTERM 语义，验不出「先礼」。
+     */
+    @Test
+    void aTimeoutAsksTheChildToStopBeforeForcing() throws Exception {
+        FakeProcess fake = new FakeProcess(true);
+        RuntimeProbe.CmdResult r = new ProcessCommandRunner(Duration.ofMillis(20)) {
+            @Override
+            protected Process startProcess(ProcessBuilder pb) {
+                return fake;
+            }
+        }.run(List.of("x"), Duration.ofMillis(5));
+
+        assertTrue(r.timedOut());
+        assertTrue(fake.destroyed.get(), "到点要先请它自己退");
+        assertFalse(fake.forced.get(), "它自己退了就不许强杀");
+    }
+
+    /** 宽限到了还不退：这时才强杀（30 秒的默认宽限在单测里缩到毫秒） */
+    @Test
+    void aChildThatIgnoresTheRequestIsForcedAfterTheGrace() throws Exception {
+        FakeProcess fake = new FakeProcess(false);
+        RuntimeProbe.CmdResult r = new ProcessCommandRunner(Duration.ofMillis(20)) {
+            @Override
+            protected Process startProcess(ProcessBuilder pb) {
+                return fake;
+            }
+        }.run(List.of("x"), Duration.ofMillis(5));
+
+        assertTrue(r.timedOut());
+        assertTrue(fake.destroyed.get(), "先礼：请它自己退");
+        assertTrue(fake.forced.get(), "宽限过了还不退，才强杀");
+    }
+
+    /** 假进程：第一次等＝超时没结束；第二次等＝宽限那一等（看不看它退）；之后都算结束 */
+    private static final class FakeProcess extends Process {
+        private final java.util.concurrent.atomic.AtomicInteger waits = new java.util.concurrent.atomic.AtomicInteger();
+        private final boolean exitsOnTerminate;
+        final AtomicBoolean destroyed = new AtomicBoolean();
+        final AtomicBoolean forced = new AtomicBoolean();
+
+        FakeProcess(boolean exitsOnTerminate) {
+            this.exitsOnTerminate = exitsOnTerminate;
+        }
+
+        @Override
+        public java.io.OutputStream getOutputStream() {
+            return new java.io.ByteArrayOutputStream();
+        }
+
+        @Override
+        public java.io.InputStream getInputStream() {
+            return new java.io.ByteArrayInputStream(new byte[0]);
+        }
+
+        @Override
+        public java.io.InputStream getErrorStream() {
+            return new java.io.ByteArrayInputStream(new byte[0]);
+        }
+
+        @Override
+        public int waitFor() {
+            return 0;
+        }
+
+        @Override
+        public boolean waitFor(long timeout, java.util.concurrent.TimeUnit unit) {
+            int n = waits.incrementAndGet();
+            if (n == 1) {
+                return false;
+            }
+            return n != 2 || exitsOnTerminate;
+        }
+
+        @Override
+        public int exitValue() {
+            return 0;
+        }
+
+        @Override
+        public void destroy() {
+            destroyed.set(true);
+        }
+
+        @Override
+        public Process destroyForcibly() {
+            forced.set(true);
+            return this;
+        }
+
+        @Override
+        public boolean isAlive() {
+            return false;
+        }
+    }
+
+    private static List<String> binArgv(int bytes) {
+        try {
+            String exe = System.getProperty("os.name", "").toLowerCase().startsWith("win") ? "java.exe" : "java";
+            String java = Path.of(System.getProperty("java.home"), "bin", exe).toString();
+            String testClasses = Path.of(BinSpewMain.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+            return List.of(java, "-cp", testClasses, BinSpewMain.class.getName(), String.valueOf(bytes));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     private static String tail(String s) {
         return s.length() <= 60 ? s : "…" + s.substring(s.length() - 60);
     }

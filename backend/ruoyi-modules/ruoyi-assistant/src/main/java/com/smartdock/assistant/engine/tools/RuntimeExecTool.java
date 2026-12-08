@@ -113,7 +113,7 @@ public class RuntimeExecTool extends ToolBase {
             + "（一趟最多交回 200 个，超出的只计数、不搬回）；"
             + "根目录只读，/tmp 是 64 MB 的临时盘，里面的文件随容器一起消失。"
             + "返回 JSON：ok / exitCode / timedOut / stdout / stderr / durationMs / copiedBack（交回的文件）。"
-            + "输出太长会截断（每路最多带回约 8 千个字符，截了会注明）。默认限时 60 秒，timeout 可以调到 5–600 秒。"
+            + "输出太长会截断（每路最多带回约 8 千个字符，截了会注明）。默认限时 120 秒，timeout 可以调到 5–14400 秒（4 小时）。"
             + "表格 / 文档的固定动作优先用 doc_toolbox，别为改一个格子现写脚本。";
 
     /** 每个会话同时只跑一个，全局最多 2 个（板上 Q11 第 ⑤ 条「限并发」） */
@@ -206,9 +206,9 @@ public class RuntimeExecTool extends ToolBase {
             "description", "要跑的命令（shell 写法；第一段的可执行文件必须在白名单里）");
         Map<String, Object> timeout = Map.of(
             "type", "integer",
-            "description", "最多跑多少秒（默认 60，允许 5–600）",
-            "minimum", 5,
-            "maximum", 600);
+            "description", "最多跑多少秒（默认 120，允许 5–14400）",
+            "minimum", AssistantRuntimeLimits.LOWER,
+            "maximum", AssistantRuntimeLimits.UPPER);
         return Map.of(
             "type", "object",
             "properties", Map.of("command", command, "timeout", timeout),
@@ -333,6 +333,9 @@ public class RuntimeExecTool extends ToolBase {
             "--read-only",
             "--tmpfs", "/tmp:size=64m,mode=1777,noexec",
             "--env", "HOME=/tmp",
+            // 板 v2.3（2026-12-09）：容器默认 UTC，后端固定 GMT+8——脚本里 print 的时间会差 8 小时。
+            // 显式设时区，跟后端对齐（六道墙不变，只多一个无害的环境变量）
+            "--env", "TZ=Asia/Shanghai",
             // 用 --mount 不用 -v：后端在容器里、会话文件夹目录没在宿主机上映成同一个路径时，-v 会让 Docker
             // 在宿主机上悄悄建一个空目录——脚本看到的是空目录，写出来的文件落在宿主机上，后端永远读不到，
             // 整趟静默失效（2026-12-06 自抓，12 机器实测）。--mount 遇到这种情况直接报错
@@ -761,7 +764,7 @@ public class RuntimeExecTool extends ToolBase {
         } else if (raw != null && raw.toString().matches("\\d{1,3}")) {
             v = Integer.parseInt(raw.toString());
         }
-        v = Math.max(5, Math.min(600, v));
+        v = Math.max(AssistantRuntimeLimits.LOWER, Math.min(AssistantRuntimeLimits.UPPER, v));
         return v;
     }
 
