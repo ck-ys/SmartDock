@@ -220,15 +220,23 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 
 ## 分支与提交策略
 
-1. **默认只提交到 `master`**（开源主干）；新会话启动先 `git branch --show-current` 确认。
-2. **显式例外**：仅当用户在当次提示词中明确要求「新建分支 / 开 PR / 隔离实验」时，才允许创建临时分支：
-   - 从最新 `origin/master` 切出，命名 `<type>/<简短主题>`（如 `docs/readme-slim`）；
-   - 只提交本任务涉及的文件，PR 目标分支为 `master`；
-   - 合并后删除分支并切回 `master`，不长期驻留；
-   - 未收到明确指令时，不得自行开分支、长期 feature 分支或 Git worktree。
-3. 提交按业务批次拆分并写清 subject（人话标题）——"只用一个分支"不等于把多个不相关需求混成一个提交。
-4. **多窗口并行纪律**：只 `git add` 自己改的文件；禁止 `git add -A` / `git add .`；push 前自查 `git diff --cached` 只含本批文件；他人正在改的文件（如前端壳层 index.html / layout / changelog / AI 助手组件 / vite 配置）不碰。
-5. jar 会被运行中的后端锁住：**先停进程再打包**。
+### 角色与权限
+
+| 角色 | 文档 / 错字 / 版本号 | 代码 / 接口 / DB / 配置 |
+|------|--------------------|------------------------|
+| 维护者（用户本人） | 可直接提交 `master` | 建议短命分支 + PR 自审；急修可直推，事后补说明 |
+| AI 代理（本文件的约束对象） | 仅当用户明确说「提交到 master」才可直推 | 一律走短命分支或 worktree；产出 diff + 验证证据，**合并由用户决定** |
+| 外部贡献者 | fork + PR | fork + PR（流程见 `CONTRIBUTING.md`） |
+
+### 硬规则
+
+1. `master` 永远保持可发布；新会话启动先 `git branch --show-current` 确认。
+2. **AI 代理未经用户明确授权，不得 push、不得合并**；「改完」「继续」「看看」都不算授权。
+3. 分支从最新 `origin/master` 切出，命名 `<type>/<简短主题>`（type 取 Conventional Commits 的类型）；**合并即删，不长期驻留**。
+4. **Worktree**：一任务一分支，提交前先 `git switch -c <type>/<主题>`（detached HEAD 不能直接提交）；不许在 worktree 里检出 `master`；合并后删分支和 worktree。
+5. 提交信息用 **Conventional Commits**（`feat|fix|docs|chore|test|refactor|perf|ci`），按业务批次拆分并写清人话 subject。
+6. **多窗口并行纪律**：只 `git add` 自己改的文件；禁止 `git add -A` / `git add .`；push 前自查 `git diff --cached` 只含本批文件；他人正在改的文件（如前端壳层 index.html / layout / changelog / AI 助手组件 / vite 配置）不碰。
+7. 不许 `force push`、不许改写已推送历史；jar 会被运行中的后端锁住，**先停进程再打包**。
 
 ## AI 协作规则
 
@@ -385,7 +393,7 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 
 ## 🔥 当前入口（新会话先看）
 
-- 唯一工作区：`D:\Git\git-gitee\smart-dock`；默认开发分支：`master`（用户明确要求时可开临时分支，见「分支与提交策略」）
+- 唯一工作区：`D:\Git\git-gitee\smart-dock`；默认开发分支：`master`；维护者可直接提交，AI 代理走短命分支/草稿、合并由用户决定（见「分支与提交策略」）
 - 二期计划入口：`.workshop/plans/phase2-development-plan.html`（批 7-12 + 一期遗留清零表）
 - 最近发生了什么：`git log --oneline -10` + `.workshop/logs/phase2-profile-analytics.md` 尾部
 - 每批开工前先出拍板页（选择题进 HTML，不弹问答、不臆测；**出板规范见「AI 协作规则 §6」**）；批 7-12：采集质量 → 分析深度 → 画像运营化 → 多实例 → 安全合规 → 体验交付
