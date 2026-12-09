@@ -116,12 +116,18 @@ services:
       SMARTDOCK_CONVERTER_TOKEN: ${SMARTDOCK_CONVERTER_TOKEN:-}
       # 会话右栏文本预览一次最多回多少字节（写文件总板 v1.2 Q9，默认 1 MB；1 KB–8 MB 夹紧）
       SMARTDOCK_ASSISTANT_WORKSPACE_PREVIEW_LIMIT_BYTES: ${SMARTDOCK_ASSISTANT_WORKSPACE_PREVIEW_LIMIT_BYTES:-1048576}
-      # 运行环境（跑脚本）走「运行代理（broker）」路线（运行环境与工具链板 R2-1，2026-12-08）：
-      # 后端不装 docker 客户端、不接控制通道，体检和跑脚本都请 broker 代跑。
-      # 地址与令牌都非空才走这条路；留空 = 旧路线（后端自己敲 docker 命令，见下面 volumes 的注释）。
-      # 开法：.env 里填 SMARTDOCK_BROKER_TOKEN，再 `docker compose --profile tools up -d --build`（docs/deploy.md）。
-      SMARTDOCK_RUNTIME_BROKER_URL: ${SMARTDOCK_RUNTIME_BROKER_URL:-http://broker:8090}
-      SMARTDOCK_RUNTIME_BROKER_TOKEN: ${SMARTDOCK_BROKER_TOKEN:-}
+      # 运行环境（跑脚本）走「沙箱服务（OpenSandbox）」路线（运行环境与工具链板 R16-2 / R13，2026-12-09）：
+      # 后端不装 docker 客户端、不接控制通道，体检和跑脚本都通过官方 SDK 交给 server。
+      # 地址与钥匙都非空才走这条路；留空 = 旧路线（后端自己敲 docker 命令，见下面 volumes 的注释）。
+      # 开法：cp opensandbox/config.toml.example opensandbox/config.toml 并改好（api_key / allowed_host_paths），
+      # .env 里填 SMARTDOCK_RUNTIME_SANDBOX_API_KEY（和 config.toml 的 api_key 同一把）、
+      # SMARTDOCK_RUNTIME_SANDBOX_IMAGE（sha256:<64 位>，查法见 docs/deploy.md）、
+      # SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE（宿主机会话文件夹的绝对路径），
+      # 再 `docker compose --profile tools up -d --build`（docs/deploy.md）。
+      SMARTDOCK_RUNTIME_SANDBOX_URL: ${SMARTDOCK_RUNTIME_SANDBOX_URL:-http://opensandbox:8080}
+      SMARTDOCK_RUNTIME_SANDBOX_API_KEY: ${SMARTDOCK_RUNTIME_SANDBOX_API_KEY:-}
+      SMARTDOCK_RUNTIME_SANDBOX_IMAGE: ${SMARTDOCK_RUNTIME_SANDBOX_IMAGE:-}
+      SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE: ${SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE:-}
       # 一趟脚本在小房间里的东西最多能比刚拷进去时多出多少（MB；两条路线都管，超了强拆、结果不交回）。不填 = 1024。
       SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB: ${SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB:-1024}
     networks:
@@ -132,18 +138,22 @@ services:
       - ./logs/backend:/app/logs
       # 会话文件夹的落点（容器里的 /app/data）：只读根之后这里必须给一个可写的卷。
       - backend_data:/app/data
+      # 沙箱路线要的宿主目录：会话文件夹在宿主机上的落点。SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE 要填
+      # 左边这个路径的绝对值（server 按它把目录挂进沙箱，而且必须列在 config.toml 的 allowed_host_paths 里）。
+      # 默认放 deploy/data/assistant-workspace；换成别的目录时两边一起改。
+      # ⚠ 这一行挂在上面的卷里面：挂上之后，卷里原有的会话文件夹会被这个宿主机目录盖住、看不见（数据还在卷里）。
+      # 已经有会话文件的部署，先把卷里的 assistant-workspace 拷到宿主机目录再挂：
+      #   docker run --rm -v smartdock_backend_data:/from -v "$PWD/data/assistant-workspace:/to" alpine \
+      #     sh -c 'cp -a /from/assistant-workspace/. /to/'
+      - ${SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE:-./data/assistant-workspace}:/app/data/assistant-workspace
       # ── 旧路线「后端自己敲 docker 命令」才需要最下面两行（写文件总板 v1.2 Q12-2）。默认不接：接上控制通道 =
-      # 后端容器能控制宿主机的 Docker，等于整台机器的最高权限。走运行代理（broker）路线时两行都不用，
-      # 卷也不用换：broker 会查后端容器的挂载表，把这里的路径换成宿主机上的同一份。
+      # 后端容器能控制宿主机的 Docker，等于整台机器的最高权限。走沙箱路线时两行都不用：
+      # server 会按 SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE 把宿主目录挂进沙箱。
       # 要走旧路线时取消下面两行注释，再 docker compose up -d：
       # ① 会话文件夹目录在宿主机和后端容器里必须是同一个绝对路径——小房间（跑脚本的容器）是宿主机的
       #    Docker 起的，只认宿主机上的路径；两边不一样，脚本就看不到会话里的文件，写出来的文件也交不回来。
       #    右边是容器里的目录（跟着 assistant.compaction.workspace-dir 走，默认 /app/data/assistant-workspace），
       #    左边必须一字不差。管理台「运行环境」页第 3 步会查这一条，不过就开不了，并写明缺哪一行。
-      #    ⚠ 这一行挂在上面那个卷的里面：挂上之后，卷里原有的会话文件夹会被这个宿主机目录盖住、看不见
-      #    （数据还在卷里，没丢）。已经有会话文件的部署，先把卷里的 assistant-workspace 拷到宿主机目录再挂：
-      #      docker run --rm -v smartdock_backend_data:/from -v "$PWD/data/assistant-workspace:/to" alpine \
-      #        sh -c 'cp -a /from/assistant-workspace/. /to/'
       # ② 控制通道。
       # - /app/data/assistant-workspace:/app/data/assistant-workspace
       # - /var/run/docker.sock:/var/run/docker.sock
@@ -202,49 +212,30 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
 
-  # 运行代理（broker，运行环境与工具链板 R2-1，2026-12-08）：默认不起，`--profile tools` 才启动。
+  # 沙箱服务（OpenSandbox，运行环境与工具链板 R16-2 / R13，2026-12-09）：默认不起，`--profile tools` 才启动。
   # 它是这套栈里唯一能控制宿主机 Docker 的服务：后端不装 docker 客户端、不接控制通道，
-  # 体检和跑脚本都经 tools_net 请它代跑。它只认四个动作（探活 / 领票 / 体检 / 跑一个任务），镜像、
-  # 加固参数、挂哪个目录都由它自己定，后端说了不算（deploy/broker/README.md）。
-  # 安全边界靠这里而不是靠镜像：只接 tools_net（internal，没有外网）、只读根、去能力、禁提权。
-  broker:
-    build:
-      context: ./broker
-      args:
-        DOCKER_CLI_IMAGE: ${BROKER_DOCKER_CLI_IMAGE:-docker:27-cli}
-        BASE_IMAGE: ${BROKER_BASE_IMAGE:-python:3.12-slim}
-    container_name: smartdock-broker
+  # 体检和跑脚本都通过官方 SDK 经 tools_net 交给它。镜像、加固参数、挂哪个目录都由后端决定，它只执行
+  #（deploy/opensandbox/README.md）。安全边界靠这里：只接 tools_net（internal，没有外网）、只挂 Docker socket。
+  opensandbox:
+    image: ${OPENSANDBOX_SERVER_IMAGE:-opensandbox/server:release-1.1.0}
+    container_name: smartdock-opensandbox
     profiles: ["tools"]
     environment:
-      SMARTDOCK_BROKER_TOKEN: ${SMARTDOCK_BROKER_TOKEN:?请设置 SMARTDOCK_BROKER_TOKEN（openssl rand -base64 24）}
-      # 跑脚本的小房间与体检都用这一个镜像（下面的 tools 服务负责构建它）
-      BROKER_IMAGE: ${BROKER_IMAGE:-smartdock-tools:1.0}
-      # 后端容器里看到的会话文件夹根目录（跟着 assistant.compaction.workspace-dir 走）
-      BROKER_WORKSPACE_ROOT: ${BROKER_WORKSPACE_ROOT:-/app/data/assistant-workspace}
-      # broker 靠「查这个容器的挂载表」把上面的路径换成宿主机上的路径；填 backend 的 container_name
-      BROKER_SOURCE_CONTAINER: ${BROKER_SOURCE_CONTAINER:?请设置 BROKER_SOURCE_CONTAINER（backend 的容器名）}
-      # 同时最多几个小房间（体检也占名额）。每个小房间默认 768 MB / 1 核（内存是硬上限，不给交换分区）：4 核机器建议改成 1
-      BROKER_MAX_JOBS: ${BROKER_MAX_JOBS:-2}
-      BROKER_MEMORY: ${BROKER_MEMORY:-768m}
-      BROKER_CPUS: ${BROKER_CPUS:-1}
-      BROKER_PIDS: ${BROKER_PIDS:-128}
       TZ: Asia/Shanghai
     networks:
       - tools_net
     volumes:
+      # 先 cp opensandbox/config.toml.example opensandbox/config.toml 并改好（api_key / allowed_host_paths）。
+      # 这个文件里有一把钥匙，已在 .gitignore 里，不许提交。
+      - ${OPENSANDBOX_CONFIG:-./opensandbox/config.toml}:/etc/opensandbox/config.toml:ro
+      # 全机只有它握这个 socket；后端没有。
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-    read_only: true
-    tmpfs:
-      - /tmp:size=64m,mode=1777
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    init: true
     restart: unless-stopped
 
   # 工具镜像（跑脚本的小房间和体检都在它里面跑）：只负责构建，不常驻（replicas: 0 = 不起容器）。
   # 单独重建：`docker compose --profile tools build tools`
+  # 构建完用 `docker image inspect --format '{{.Id}}' smartdock-tools:1.0` 查 digest，
+  # 填进 .env 的 SMARTDOCK_RUNTIME_SANDBOX_IMAGE。
   tools:
     build:
       context: ./tools
@@ -252,7 +243,7 @@ services:
         BASE_IMAGE: ${TOOLS_BASE_IMAGE:-python:3.12-slim}
         APT_MIRROR: ${TOOLS_APT_MIRROR:-}
         PIP_INDEX_URL: ${TOOLS_PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
-    image: ${BROKER_IMAGE:-smartdock-tools:1.0}
+    image: ${SMARTDOCK_TOOLS_IMAGE:-smartdock-tools:1.0}
     container_name: smartdock-tools
     profiles: ["tools"]
     networks:
@@ -284,7 +275,7 @@ networks:
   # 后端同时接在 default 和 converter_net 上，是工人唯一能访问的服务。
   converter_net:
     internal: true
-  # 运行代理专用：internal: true = 没有外网路由。后端和 broker 在上面；broker 靠挂进来的 Docker socket
-  # 起小房间，小房间自己 --network none，不接任何 compose 网络。
+  # 沙箱服务专用：internal: true = 没有外网路由。后端和沙箱服务（OpenSandbox）在上面；
+  # 沙箱服务靠挂进来的 Docker socket 起小房间，小房间按 config.toml 的 network_mode 走（默认 bridge）。
   tools_net:
     internal: true

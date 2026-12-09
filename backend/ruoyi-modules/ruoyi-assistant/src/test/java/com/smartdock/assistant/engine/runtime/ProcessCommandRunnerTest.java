@@ -206,6 +206,48 @@ class ProcessCommandRunnerTest {
     }
 
     /**
+     * 三层时钟（2026-12-09）：边跑边回流拿到的是<b>全文</b>，返回的头仍按 8192 截——两套口径互不干扰。
+     * 空闲 300 秒「有没有输出」、超长输出落全文，都靠这条回流。
+     */
+    @Test
+    void streamingDeliversEveryChunkWhileTheReturnedHeadStaysCapped() throws Exception {
+        StringBuilder echoed = new StringBuilder();
+        java.util.concurrent.atomic.AtomicLong lastAt = new java.util.concurrent.atomic.AtomicLong();
+        RuntimeProbe.CmdResult r = new ProcessCommandRunner().runStreaming(
+            spewArgv(20_000, 0), Duration.ofSeconds(60),
+            new StreamingCommandRunner.OutputListener() {
+                @Override
+                public void stdout(String chunk) {
+                    echoed.append(chunk);
+                    lastAt.set(System.nanoTime());
+                }
+
+                @Override
+                public void stderr(String chunk) {
+                    // 这一趟不验标准错误
+                }
+            });
+
+        assertTrue(r.stdout().startsWith("x".repeat(CAP)), "返回的头仍是前 8192：" + r.stdout().length());
+        assertTrue(r.stdout().contains("已截断"), "头截了仍要说");
+        assertEquals(20_000, echoed.length(), "回流拿到的是全文，不是 8192");
+        assertTrue(lastAt.get() > 0, "每一片都要刷新活动时间（空闲判活靠它）");
+    }
+
+    /** 阈值边界（多审 P2）：7 个替换符不算、8 个才算；NUL 一个就够——三档都要钉住 */
+    @Test
+    void theBinaryBoundaryIsSevenVersusEightReplacementsAndAnyNul() throws Exception {
+        RuntimeProbe.CmdResult seven = new ProcessCommandRunner().run(binArgv(7), Duration.ofSeconds(60));
+        assertFalse(seven.stdout().contains("二进制"), "7 个坏字节是正常文本偶尔带坏字节，照常交回：" + tail(seven.stdout()));
+
+        RuntimeProbe.CmdResult eight = new ProcessCommandRunner().run(binArgv(8), Duration.ofSeconds(60));
+        assertTrue(eight.stdout().contains("二进制"), "8 个坏字节才按二进制处理：" + tail(eight.stdout()));
+
+        RuntimeProbe.CmdResult nul = new ProcessCommandRunner().run(nulArgv(3), Duration.ofSeconds(60));
+        assertTrue(nul.stdout().contains("二进制"), "出现 NUL 就是二进制：" + tail(nul.stdout()));
+    }
+
+    /**
      * 板 v2.3（3B·B 层「进程不肯退」）：超时后先 {@code destroy()}（请它自己退），
      * 宽限内退了就不许再强杀。用假进程验调用顺序——真子进程在 Windows 上没有 SIGTERM 语义，验不出「先礼」。
      */
@@ -222,6 +264,8 @@ class ProcessCommandRunnerTest {
         assertTrue(r.timedOut());
         assertTrue(fake.destroyed.get(), "到点要先请它自己退");
         assertFalse(fake.forced.get(), "它自己退了就不许强杀");
+        assertEquals(20L, fake.waitTimeoutsMs.get(1).longValue(),
+            "宽限那一等要真按传入的宽限等（旧假进程忽略 timeout，把宽限改成 0 也全绿）");
     }
 
     /** 宽限到了还不退：这时才强杀（30 秒的默认宽限在单测里缩到毫秒） */
@@ -238,6 +282,23 @@ class ProcessCommandRunnerTest {
         assertTrue(r.timedOut());
         assertTrue(fake.destroyed.get(), "先礼：请它自己退");
         assertTrue(fake.forced.get(), "宽限过了还不退，才强杀");
+        assertEquals(20L, fake.waitTimeoutsMs.get(1).longValue(), "强杀前必须真的等满宽限");
+    }
+
+    /** 默认宽限就是 30 秒（板 v2.3）：不传构造参数时走这个值，不许悄悄变短 */
+    @Test
+    void theDefaultTerminateGraceIsThirtySeconds() throws Exception {
+        FakeProcess fake = new FakeProcess(false);
+        RuntimeProbe.CmdResult r = new ProcessCommandRunner() {
+            @Override
+            protected Process startProcess(ProcessBuilder pb) {
+                return fake;
+            }
+        }.run(List.of("x"), Duration.ofMillis(1));
+
+        assertTrue(r.timedOut());
+        assertEquals(30_000L, fake.waitTimeoutsMs.get(1).longValue(),
+            "默认宽限 30 秒（对齐 K8s）：改小了 4 小时任务的日志就来不及写完");
     }
 
     /** 假进程：第一次等＝超时没结束；第二次等＝宽限那一等（看不看它退）；之后都算结束 */
@@ -246,6 +307,8 @@ class ProcessCommandRunnerTest {
         private final boolean exitsOnTerminate;
         final AtomicBoolean destroyed = new AtomicBoolean();
         final AtomicBoolean forced = new AtomicBoolean();
+        /** 每次 waitFor 传进来的 timeout（毫秒）：宽限时长必须能被断言，不许被假进程吞掉 */
+        final java.util.List<Long> waitTimeoutsMs = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
 
         FakeProcess(boolean exitsOnTerminate) {
             this.exitsOnTerminate = exitsOnTerminate;
@@ -273,6 +336,7 @@ class ProcessCommandRunnerTest {
 
         @Override
         public boolean waitFor(long timeout, java.util.concurrent.TimeUnit unit) {
+            waitTimeoutsMs.add(unit.toMillis(timeout));
             int n = waits.incrementAndGet();
             if (n == 1) {
                 return false;
@@ -303,11 +367,21 @@ class ProcessCommandRunnerTest {
     }
 
     private static List<String> binArgv(int bytes) {
+        return spewArgv(String.valueOf(bytes));
+    }
+
+    private static List<String> nulArgv(int bytes) {
+        return spewArgv(String.valueOf(bytes), "nul");
+    }
+
+    private static List<String> spewArgv(String... args) {
         try {
             String exe = System.getProperty("os.name", "").toLowerCase().startsWith("win") ? "java.exe" : "java";
             String java = Path.of(System.getProperty("java.home"), "bin", exe).toString();
             String testClasses = Path.of(BinSpewMain.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
-            return List.of(java, "-cp", testClasses, BinSpewMain.class.getName(), String.valueOf(bytes));
+            List<String> argv = new java.util.ArrayList<>(List.of(java, "-cp", testClasses, BinSpewMain.class.getName()));
+            argv.addAll(List.of(args));
+            return argv;
         } catch (Exception e) {
             throw new RuntimeException(e);
         }

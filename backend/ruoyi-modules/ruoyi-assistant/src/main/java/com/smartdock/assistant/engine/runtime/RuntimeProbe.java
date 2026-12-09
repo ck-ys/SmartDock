@@ -133,11 +133,12 @@ public final class RuntimeProbe implements RuntimeChecker {
     public static final String SANDBOX_LABEL = "smartdock.sandbox=1";
 
     /**
-     * 小房间起了多久就算「没人管了」：一趟脚本最长 600 秒 ＋ 10 秒收尾；体检自己起的小房间最多等 20 秒
-     * （第 3 步两趟，加上前两步一共 55 秒）。超过它还活着的带标签小房间，
-     * 只可能是后端被强杀、{@code --rm} 没来得及收尾留下的
+     * 「很久没人管」的判定线（2026-12-09 多审活体席 P1）：必须大于「单条命令硬上限 ＋ 宽限」。
+     * 板 v2.3 把上限放到 4 小时，清场线却还停在 15 分钟——长任务会在第 16 分钟被当成孤儿拆掉，
+     * 还以退出码 137 冒充内存超限。这里取 5 小时 = 4 小时上限 ＋ 1 小时余量；上限再放宽时，
+     * {@code RuntimeProbeTest#orphanAgeExceedsMaxCommandLife} 会拦住忘了改这里的人。
      */
-    public static final Duration ORPHAN_MAX_AGE = Duration.ofMinutes(15);
+    public static final Duration ORPHAN_MAX_AGE = Duration.ofHours(5);
 
     /**
      * 目录对不上时给管理员的话（2026-12-06 自抓，12 机器实测：后端在容器里、挂了 docker.sock、但会话文件夹目录
@@ -165,38 +166,6 @@ public final class RuntimeProbe implements RuntimeChecker {
         String dir = workspaceBase == null ? "<会话文件夹目录>"
             : workspaceBase.toAbsolutePath().normalize().toString();
         return "      - " + dir + ":" + dir;
-    }
-
-    /**
-     * broker 路线下「挂一个卷」时要加的那一行——页面「复制这一行」复制的就是它（运行环境与工具链板 R2-1，2026-12-08）。
-     * 冒号右边是后端容器里的目录（一字不差）；左边是宿主机上的目录，放哪都行——运行代理从后端容器的挂载表里查这个目录
-     * 在宿主机上的位置，自己换算，所以不用像 {@link #pathLines} 那样两边写成同一个路径。
-     *
-     * @param workspaceBase 后端这边的会话文件夹根目录；null＝只给形状
-     */
-    public static String volumeLines(Path workspaceBase) {
-        return "      - ./data/" + (workspaceBase == null ? "assistant-workspace" : workspaceBase.getFileName())
-            + ":" + dirOf(workspaceBase);
-    }
-
-    /**
-     * broker 路线下「会话文件夹目录没挂在卷上」时给管理员的话（2026-12-08 主审对账）。
-     * 以前这里复用了本地路线的 {@link #pathHint}（「两边得是同一个路径」）——broker 路线自己会换算路径，
-     * 那句话是错的，等于让管理员去做一件不必要的事。
-     *
-     * @param workspaceBase 后端这边的会话文件夹根目录；null＝只给形状
-     */
-    public static String volumeHint(Path workspaceBase) {
-        return "后端容器的会话文件夹目录（" + dirOf(workspaceBase) + "）要挂在一个卷上：跑脚本的小房间由宿主机的 Docker 起，"
-            + "运行代理（broker）要从后端容器的挂载表里查这个目录在宿主机上的位置——没挂卷就查不到，小房间挂不上；"
-            + "而且没挂卷的话，容器一重建文件就丢。请在 deploy/docker-compose.yml 的 backend 服务 volumes 下加这一行"
-            + "（冒号右边是后端容器里的这个目录，一字不差；左边是宿主机上的目录，放哪都行，运行代理会自己换算），"
-            + "再执行 docker compose up -d：\n    volumes:\n" + volumeLines(workspaceBase);
-    }
-
-    private static String dirOf(Path workspaceBase) {
-        return workspaceBase == null ? "<会话文件夹目录>"
-            : workspaceBase.toAbsolutePath().normalize().toString().replace('\\', '/');
     }
 
     private final String dockerBin;
@@ -370,8 +339,8 @@ public final class RuntimeProbe implements RuntimeChecker {
         boolean stopped = find.interrupted() || daemon.interrupted() || probe.interrupted();
         int swept = stopped ? 0 : sweepOrphans();
         if (swept > 0) {
-            log.info("[runtime] 体检收尾回收了 {} 个没人管的小房间（带标签 {}、起了超过 {} 分钟）", swept, SANDBOX_LABEL,
-                ORPHAN_MAX_AGE.toMinutes());
+            log.info("[runtime] 体检收尾回收了 {} 个没人管的小房间（带标签 {}、起了超过 {} 小时）", swept, SANDBOX_LABEL,
+                ORPHAN_MAX_AGE.toHours());
         }
         return new Outcome(find, daemon, probe, hint);
     }
@@ -380,8 +349,8 @@ public final class RuntimeProbe implements RuntimeChecker {
      * 回收没人管的小房间（第三轮多审 B3，2026-12-06）。
      *
      * <p>病根：跑脚本的小房间靠 {@code --rm} 用完即删，但后端被强杀时（{@code kill -9}、容器被重建）finally 走不到，
-     * 正在跑的那一个就留在机器上，占着内存限额一直跑到脚本自己结束（最长 10 分钟；脚本死循环的就一直占着）。
-     * 以前没人回收。</p>
+     * 正在跑的那一个就留在机器上，占着内存限额一直跑到脚本自己结束（上限 4 小时；脚本死循环的就一直占着）。
+     * 以前没人回收。清场线必须大于这个上限（见 {@link #ORPHAN_MAX_AGE}），否则长任务会被误杀。</p>
      *
      * <p>规矩：① 只认 {@link #SANDBOX_LABEL}；② 起了不到 {@link #ORPHAN_MAX_AGE} 的可能是正在跑的，不动；
      * ③ 查不到它是什么时候起的，也不动——拿不准就不删。Docker 不答、删失败都不抛：它不能影响体检结论。</p>

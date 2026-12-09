@@ -8,6 +8,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.engine.core.AssistantRunContext;
+import com.smartdock.assistant.engine.core.AssistantRuntimeLimits;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
@@ -237,6 +238,14 @@ public class AssistantRunRecorder {
     final Map<String, Long> interactionWaitUntil = new ConcurrentHashMap<>();
     /** 纯心跳收割阈值：10 分钟零业务事件（合法静默=搜索 10-25s/压缩摘要分钟级，10min 只剩挂死） */
     private static final long PURE_HEARTBEAT_MS = 600_000L;
+    /** 允许合法长跑的工具名（{@link com.smartdock.assistant.engine.tools.RuntimeExecTool#NAME}；
+     *  这里不引 tools 包，名字写死并由此注释锚定）。只有它能在 10 分钟后仍只发心跳。 */
+    static final String LONG_RUNNING_TOOL = "execute";
+    /** 长跑工具在飞时的纯心跳豁免上限：命令上限 4 小时 ＋ 宽限/余量 600 秒。
+     *  2026-12-09 多审 P1-3：4 小时脚本期间零业务事件，旧的 10 分钟阈值会把合法任务标成挂死。 */
+    static final long LONG_TOOL_MAX_MS = (AssistantRuntimeLimits.UPPER + 600L) * 1000L;
+    /** 长跑工具在飞记录：stepKey → toolCallId → 开始时刻（TOOL_CALL_RESULT 到就删；终局整键清） */
+    final Map<String, Map<String, Long>> longCallsInFlight = new ConcurrentHashMap<>();
     /** 终态计数（租户 → status|reason → 次数；进程内累计，稳流②管理报表数据源。
      *  glm53 审查 P2-2：按租户分桶——原进程级聚合会把全平台流量下发给租户管理员，破多租户信息隔离口径 */
     private final Map<String, Map<String, java.util.concurrent.atomic.LongAdder>> terminalOutcomeCounts =
@@ -446,6 +455,10 @@ public class AssistantRunRecorder {
                             producedToolRuns.add(runId);
                             stepBuffers.computeIfAbsent(stepKey, k -> new LinkedHashMap<>())
                                 .putIfAbsent(s.toolCallId(), new ToolStepBuf(s.toolCallId(), s.toolCallName(), nextOrder(stepKey)));
+                            if (LONG_RUNNING_TOOL.equals(s.toolCallName())) {
+                                longCallsInFlight.computeIfAbsent(stepKey, k -> new ConcurrentHashMap<>())
+                                    .put(s.toolCallId(), System.currentTimeMillis());
+                            }
                         }
                     }
                     case REASONING_START, REASONING_MESSAGE_START -> {
@@ -495,6 +508,10 @@ public class AssistantRunRecorder {
                     }
                     case TOOL_CALL_RESULT -> {
                         if (event instanceof AguiEvent.ToolCallResult r) {
+                            Map<String, Long> inflight = longCallsInFlight.get(stepKey);
+                            if (inflight != null) {
+                                inflight.remove(r.toolCallId());
+                            }
                             Map<String, ToolStepBuf> steps = stepBuffers.get(stepKey);
                             ToolStepBuf buf = steps == null ? null : steps.get(r.toolCallId());
                             if (buf != null && r.content() != null) {
@@ -838,7 +855,10 @@ public class AssistantRunRecorder {
     private void clearRunTracking(String runId) {
         lastEventAt.remove(runId);
         lastLeaseTouchAt.remove(runId);
-        runStepKeys.remove(runId);
+        String stepKey = runStepKeys.remove(runId);
+        if (stepKey != null) {
+            longCallsInFlight.remove(stepKey);
+        }
         lastPartialFlushAt.remove(runId);
         lastPartialLen.remove(runId);
         producedContentRuns.remove(runId);
@@ -958,7 +978,7 @@ public class AssistantRunRecorder {
                 if (!stalled) {
                     Long lastBiz = lastBusinessEventAt.get(runId);
                     long bizRef = lastBiz != null ? lastBiz : runFirstEventAt.getOrDefault(runId, entry.getValue());
-                    stalled = now - bizRef >= PURE_HEARTBEAT_MS;
+                    stalled = heartbeatStalled(runId, bizRef, now);
                 }
                 Map<String, StringBuilder> runBuffers = buffers.get(runId);
                 String merged = runBuffers == null ? "" : runBuffers.values().stream()
@@ -991,6 +1011,22 @@ public class AssistantRunRecorder {
             }
         }
         reapZeroEventRuns();
+    }
+
+    /**
+     * 纯心跳是否算「挂死」：默认 10 分钟零业务事件即挂死；但长跑工具（execute）在飞时，
+     * 合法长任务期间只有心跳，阈值放到「命令上限 ＋ 余量」，到点仍未回即按挂死收割。
+     * 连接级停滞（{@link #STALL_MS}）不走这里，断连照样 60 秒收割——工具在飞不是免死金牌。
+     */
+    boolean heartbeatStalled(String runId, long lastBusinessAt, long now) {
+        Map<String, Long> inflight = longCallsInFlight.get(runStepKeys.get(runId));
+        if (inflight != null && !inflight.isEmpty()) {
+            long oldest = inflight.values().stream().mapToLong(Long::longValue).min().orElse(Long.MAX_VALUE);
+            if (now - oldest < LONG_TOOL_MAX_MS) {
+                return now - lastBusinessAt >= LONG_TOOL_MAX_MS;
+            }
+        }
+        return now - lastBusinessAt >= PURE_HEARTBEAT_MS;
     }
 
     /**

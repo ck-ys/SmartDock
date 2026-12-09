@@ -1,11 +1,13 @@
 package com.smartdock.assistant.engine.core;
 
 import io.agentscope.core.ReActAgent;
+import io.agentscope.core.model.ExecutionConfig;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.permission.PermissionBehavior;
 import io.agentscope.core.permission.PermissionRule;
 import io.agentscope.core.tool.Toolkit;
+import io.agentscope.core.tool.ToolkitConfig;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.infrastructure.AssistantModelFactory;
@@ -34,6 +36,7 @@ import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.Set;
 
 /**
@@ -244,7 +247,7 @@ public class AssistantAgentFactory {
             // 2026-11-11 Q2-2 补丁：模型失败侧落问题行——框架对服务商故障不出 RUN_ERROR
             // （活体实证见 BillingModelDecorator#issueRecorder 注释），主链接上捕获链
             .issueRecorder(runLedgerService);
-        Toolkit toolkit = new Toolkit();
+        Toolkit toolkit = newToolkit();
         // S-3 单点化：工具注册+权限规则同循环生成（ToolRegistry 唯一登记处，
         // 替代原 toolkit.registerTool 散调 + buildPermissionContext 硬编码名数组）
         PermissionContextState.Builder pb = PermissionContextState.builder();
@@ -532,5 +535,22 @@ public class AssistantAgentFactory {
      */
     public static String sysPromptText(boolean memoryOn) {
         return PromptAssets.sysPrompt(memoryOn);
+    }
+
+    /**
+     * 工具执行器（包内可见：单测要验框架超时，不经过 Spring）。
+     *
+     * <p>AgentScope 的 {@code TOOL_DEFAULTS} 是 5 分钟（2.0.4 实测 PT5M）。不在这里盖掉它，
+     * 工具自己声明 14400 秒也没用——到 5 分钟框架就回 {@code Tool execution timeout after PT5M}。
+     * 这里盖成「命令上限 ＋ 10 分钟余量」：真正的到点收工仍由执行器自己的 timeout 负责，
+     * 框架超时只是最后一道保险；重试次数钉 1，脚本跑两遍可能把文件改两遍。</p>
+     */
+    static Toolkit newToolkit() {
+        return new Toolkit(ToolkitConfig.builder()
+            .executionConfig(ExecutionConfig.builder()
+                .timeout(Duration.ofSeconds(AssistantRuntimeLimits.UPPER + 600L))
+                .maxAttempts(1)
+                .build())
+            .build());
     }
 }

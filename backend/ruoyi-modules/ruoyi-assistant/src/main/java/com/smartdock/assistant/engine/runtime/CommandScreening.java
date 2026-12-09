@@ -92,9 +92,12 @@ public final class CommandScreening {
      * 只认这两种最典型的形状，不做「猜这个脚本会不会循环」那种检测（误报高、收益低）。</p>
      */
     private static final List<Pattern> NEVER_ENDS = List.of(
-        Pattern.compile("(?i)\\bpython3?\\s+-m\\s+http\\.server\\b"),
-        // tail 的 -f 可能排在别的旗子后面（tail -n 50 --follow / tail -Fn 100），所以中间允许夹参数
-        Pattern.compile("(?i)\\btail\\b[^;|&\\n]*(\\s-[a-zA-Z]*[fF][a-zA-Z]*\\b|\\s--follow\\b)"));
+        // 解释器选项可以插在 -m 前面（python3 -u -m … / python3 -X dev -m …），版本号写法也要认；
+        // 选项后面可能还跟一个参数（-X dev），所以选项组允许「旗子 ＋ 至多一个参数」
+        Pattern.compile("(?i)\\bpython3?(?:\\.\\d+)?(?:\\s+-{1,2}[A-Za-z][A-Za-z0-9-]*(?:[=\\s][^\\s;|&]+)?)*\\s+-m\\s+http\\.server\\b"),
+        // tail 的 -f 可能排在别的旗子后面（tail -n 50 --follow / tail -Fn 100 / tail -100f），
+        // 所以中间允许夹参数；旗子里允许数字（-100f 是合法写法）
+        Pattern.compile("(?i)\\btail\\b[^;|&\\n]*(\\s-[a-zA-Z0-9]*[fF][a-zA-Z0-9]*\\b|\\s--follow\\b)"));
 
     /** 拆分出的每一段（引号里的分隔符不算） */
     record Segment(String text, String executable) {
@@ -104,6 +107,30 @@ public final class CommandScreening {
     }
 
     private CommandScreening() {
+    }
+
+    /** 把引号里的内容和反斜杠转义的字符换成空格，只留「真会执行的代码」给常驻命令规则匹配 */
+    static String codeOnly(String command) {
+        StringBuilder out = new StringBuilder(command.length());
+        char quote = 0;
+        for (int i = 0; i < command.length(); i++) {
+            char c = command.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+                out.append(' ');
+            } else if (c == '\'' || c == '"') {
+                quote = c;
+                out.append(' ');
+            } else if (c == '\\' && i + 1 < command.length()) {
+                i++;
+                out.append(' ');
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     /** 两道名单。ok=false 时 reason 已经写好该给用户看的话。 */
@@ -118,8 +145,11 @@ public final class CommandScreening {
                     + "如果确实要做，请管理员在服务器上手动做", List.of());
             }
         }
+        // 常驻命令只在「代码」上判：引号里的字面量不是命令（grep "tail -f" / echo "python -m http.server" 是正常用法）。
+        // sh / bash 不在白名单，所以剥引号不会被 sh -c "…" 绕过去；这里只做形状识别，不是安全边界。
+        String code = codeOnly(cmd);
         for (Pattern p : NEVER_ENDS) {
-            if (p.matcher(cmd).find()) {
+            if (p.matcher(code).find()) {
                 return new Verdict(false, "这条命令不会自己结束（常驻服务 / 一直跟着读），这里跑不了——"
                     + "跑脚本要能跑完并把结果交回。真要起常驻服务，请管理员在服务器上配", List.of());
             }

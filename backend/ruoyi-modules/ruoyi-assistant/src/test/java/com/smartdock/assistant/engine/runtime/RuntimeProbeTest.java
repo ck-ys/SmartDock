@@ -139,26 +139,6 @@ class RuntimeProbeTest {
         assertEquals("      - <会话文件夹目录>:<会话文件夹目录>", RuntimeProbe.pathLines(null), "不给目录时只给形状");
     }
 
-    /**
-     * broker 路线的「挂一个卷」那套（主审对账 2026-12-08）：运行代理查不到后端容器的会话文件夹目录在宿主机上的位置
-     * （多半是没挂卷）。修法是挂一个卷——左边放哪都行，运行代理自己换算；不是本地路线的「两边同一个路径」。
-     */
-    @Test
-    void theVolumeLineForTheBrokerRouteOnlyPinsTheRightHandSide(@TempDir Path base) {
-        Path root = base.resolve("assistant-workspace");
-        String line = RuntimeProbe.volumeLines(root);
-
-        assertEquals(1, line.lines().count(), "挂卷是加一行");
-        // 这一行是粘进服务器上 compose 文件的：右边一律正斜杠（Windows 开发机上 Path.toString 给的是反斜杠）
-        assertTrue(line.startsWith("      - ./data/assistant-workspace:"
-            + root.toAbsolutePath().normalize().toString().replace('\\', '/')), line);
-        assertTrue(RuntimeProbe.volumeHint(root).endsWith("    volumes:\n" + line), "整段说明里原样带着这一行");
-        assertFalse(RuntimeProbe.volumeHint(root).contains("同一个路径"),
-            "broker 路线不要求两边同一个路径：" + RuntimeProbe.volumeHint(root));
-        assertTrue(RuntimeProbe.volumeHint(root).contains("运行代理"), "要说清为什么：是运行代理要靠它换算");
-        assertEquals("      - ./data/assistant-workspace:<会话文件夹目录>", RuntimeProbe.volumeLines(null), "不给目录时只给形状");
-    }
-
     @Test
     void whenTheWorkspaceIsTheSamePlaceStepThreeIsGreenAfterARealFileRoundTrip(@TempDir Path base) throws Exception {
         TopologyRunner runner = new TopologyRunner(true);
@@ -260,7 +240,34 @@ class RuntimeProbeTest {
             int env = argv.indexOf("--env");
             assertTrue(env >= 0 && env + 1 < argv.size() && "HOME=/tmp".equals(argv.get(env + 1)),
                 "HOME 要指到 /tmp（只读根下写不进家目录）：" + argv);
+            assertTrue(argv.contains("TZ=Asia/Shanghai"),
+                "体检房也要显式拿时区（多审：删掉这条 17 条全绿，等于没测）：" + argv);
         }
+    }
+
+    /** 清场线必须永远大于「命令硬上限 ＋ 宽限」——上限以后放宽了，忘了改清场线就在这里红 */
+    @Test
+    void orphanAgeExceedsMaxCommandLife() {
+        assertTrue(RuntimeProbe.ORPHAN_MAX_AGE.getSeconds()
+                > com.smartdock.assistant.engine.core.AssistantRuntimeLimits.UPPER + 60,
+            "清场线 " + RuntimeProbe.ORPHAN_MAX_AGE + " 必须大于命令上限 "
+                + com.smartdock.assistant.engine.core.AssistantRuntimeLimits.UPPER + " 秒");
+    }
+
+    /**
+     * 4 小时硬上限内的长任务不能被当成孤儿清掉（2026-12-09 多审活体席 P0）：
+     * 清场原来是「起了超过 15 分钟就删」，模型把 timeout 调到 1800 秒照样会在第 16 分钟被删，
+     * 还以退出码 137 冒充内存超限。清场的年龄必须大于「命令上限 ＋ 宽限」。
+     */
+    @Test
+    void aLongJobIsNotMistakenForAnOrphan(@TempDir Path base) {
+        TopologyRunner runner = new TopologyRunner(true);
+        runner.sandboxRooms = "aaaa3333bbbb\n";
+        runner.startedAt.put("aaaa3333bbbb", Instant.now().minus(Duration.ofHours(3)).toString());
+
+        new RuntimeProbe("docker", "alpine:3.20", runner, base).fullCheck();
+
+        assertEquals(List.of(), runner.removed, "4 小时上限内的任务不能被清场杀掉：" + runner.removed);
     }
 
     /** 后端被强杀时 finally 没走到，小房间会留在机器上：三步体检的收尾顺手把「起了很久的」拆掉 */
@@ -268,7 +275,7 @@ class RuntimeProbeTest {
     void aFullCheckSweepsRoomsLeftBehindByAKilledBackend(@TempDir Path base) {
         TopologyRunner runner = new TopologyRunner(true);
         runner.sandboxRooms = "aaaa1111bbbb\ncccc2222dddd\n";
-        runner.startedAt.put("aaaa1111bbbb", Instant.now().minus(Duration.ofHours(2)).toString());
+        runner.startedAt.put("aaaa1111bbbb", Instant.now().minus(Duration.ofHours(6)).toString());
         runner.startedAt.put("cccc2222dddd", Instant.now().minus(Duration.ofSeconds(30)).toString());
 
         new RuntimeProbe("docker", "alpine:3.20", runner, base).fullCheck();
@@ -276,7 +283,7 @@ class RuntimeProbeTest {
         List<List<String>> ps = runner.calls.stream().filter(a -> a.size() > 1 && "ps".equals(a.get(1))).toList();
         assertEquals(1, ps.size(), "体检收尾要巡检一遍：" + runner.calls.size());
         assertTrue(ps.get(0).contains("label=smartdock.sandbox=1"), "只列自己带标签的小房间，别人的容器不在名单上：" + ps.get(0));
-        assertEquals(List.of("aaaa1111bbbb"), runner.removed, "两小时前留下的拆掉；半分钟前的可能正在跑，不动：" + runner.removed);
+        assertEquals(List.of("aaaa1111bbbb"), runner.removed, "六小时前留下的拆掉；半分钟前的可能正在跑，不动：" + runner.removed);
     }
 
     /** 拿不准的不删：没有带标签的小房间、或者查不到它是什么时候起的 */
@@ -294,7 +301,7 @@ class RuntimeProbeTest {
 
         // 查不到时间的排在前面，后面还跟着一个该拆的：这一个「不动」不等于整趟收工（第四轮多审 glm54 V-2）
         runner.sandboxRooms = "dddd4444eeee\naaaa1111bbbb\n";
-        runner.startedAt.put("aaaa1111bbbb", Instant.now().minus(Duration.ofHours(2)).toString());
+        runner.startedAt.put("aaaa1111bbbb", Instant.now().minus(Duration.ofHours(6)).toString());
         probe.fullCheck();
         assertEquals(List.of("aaaa1111bbbb"), runner.removed,
             "查不到时间的那个不动，排在它后面的照常扫——不能碰到它就整趟收工：" + runner.removed);

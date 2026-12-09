@@ -1,14 +1,15 @@
 #!/bin/sh
 # SmartDock 工具镜像 · 黄金场景上机脚本（给主审在装了 docker 的服务器上用）
-# 用与 broker 起小房间一字不差的加固参数，起一次性容器跑七条黄金场景（run_golden.py），
+# 用最严的一套加固参数（旧版小房间那套，留作对照），起一次性容器跑七条黄金场景（run_golden.py），
 # 报告与产物落在这个目录里（bind 挂进容器 /work，容器退出后直接留在宿主机上）。
 #
 # 用法（镜像名与工作目录都用参数或环境变量传，本脚本不写死任何地址）：
 #   ./run-on-host.sh <镜像名> [宿主机工作目录]
 #   或：IMAGE=smartdock-tools:1.0 WORK_DIR=/tmp/golden-evidence ./run-on-host.sh
 #
-# 加固参数与 deploy/broker 的 argv 逐字一致（memory/cpus/pids 对应 broker 默认值
-# 768m / 1 / 128；若服务器上调过 BROKER_MEMORY 等，这里请跟着改）。
+# 加固参数是最严的一套（--network none / --read-only / 去能力 / 768m / 1 核 / 128 进程）；
+# 沙箱服务默认的墙比这套少（断网、只读根没有；非 root 与去能力靠镜像自带），这里跑过只说明
+# 镜像里的工具在更严的条件下也能用。
 # --memory-swap 必须与 --memory 相等：只写 --memory 时 Docker 默认还给等量的交换分区，
 # 768 MB 的房间实际能用 1536 MB（主审 2026-12-08 在 12 上实测）。
 set -eu
@@ -39,7 +40,7 @@ if ! chown 65534:65534 "$WORK_DIR" 2>/dev/null; then
   chmod 1777 "$WORK_DIR"
 fi
 
-# 12 位小写十六进制任务号（与 broker 的 jobId 形态一致，只用于容器名）
+# 12 位小写十六进制任务号（与跑脚本的任务号形态一致，只用于容器名）
 JOB_ID="$(LC_ALL=C tr -dc 'a-f0-9' </dev/urandom | head -c 12)"
 CONTAINER="sd-job-$JOB_ID"
 
@@ -47,15 +48,15 @@ echo "镜像：$IMAGE"
 echo "证据目录：$WORK_DIR（容器内 /work）"
 echo "容器：$CONTAINER（用完即删）"
 
-# ---- 加固参数：与 broker 的小房间一字不差（计划 3.2 节那段 docker run）----
+# ---- 加固参数：最严的一套（旧版小房间那套，留作对照）----
 TS="$(date +%Y%m%d-%H%M%S)"
 RAW_LOG="$WORK_DIR/golden-run-$TS.log"
 RC=0
 docker run --rm --name "$CONTAINER" \
-  --label smartdock.sandbox=1 --label smartdock.broker=1 \
+  --label smartdock.sandbox=1 --label smartdock.tools-test=1 \
   --network none --user 65534:65534 --memory 768m --memory-swap 768m --cpus 1 --pids-limit 128 \
   --cap-drop ALL --security-opt no-new-privileges --read-only \
-  --tmpfs /tmp:size=64m,mode=1777,noexec --env HOME=/tmp \
+  --tmpfs /tmp:size=64m,mode=1777,noexec --env HOME=/tmp --env TZ=Asia/Shanghai \
   --mount type=bind,src="$WORK_DIR",dst=/work --workdir /work \
   "$IMAGE" python3 /opt/smartdock/scenarios/run_golden.py >"$RAW_LOG" || RC=$?
 

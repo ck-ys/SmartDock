@@ -42,7 +42,7 @@ class ToolRegistryGuardTest {
         "write_file", "edit_file", "list_files", "doc_toolbox", "convert_document", "execute");
 
     /** 运行环境没开（默认）时不注册的工具：只认「超管打开 ＋ 三步检测通过」 */
-    private static final Set<String> RUNTIME_GATED = Set.of("execute");
+    private static final Set<String> RUNTIME_GATED = Set.of("execute", "job_output");
 
     /** 文档转换默认关时不注册：AssistantConversionHolder.visible()==false（设计页第一期）。 */
     private static final Set<String> CONVERSION_GATED = Set.of("convert_document");
@@ -62,7 +62,9 @@ class ToolRegistryGuardTest {
     private static final Set<String> EXPECTED_ALL = Set.of(
         "web_search", "read_attachment", "submit_plan", "ask_user", "save_memory", "todo_write",
         "view_skill", "read_file", "grep_files", "glob_files",
-        "write_file", "edit_file", "list_files", "doc_toolbox", "convert_document", "execute");
+        "write_file", "edit_file", "list_files", "doc_toolbox", "convert_document", "execute",
+        // 运行环境板 v2.3 三层时钟（2026-12-09）：execute 转后台后按任务号查结果（只读、与 execute 同闸）
+        "job_output");
 
     /** 默认装配（运行环境没开、转换没开）时成员能看到的全部工具 */
     private static final Set<String> EXPECTED_DEFAULT;
@@ -234,6 +236,7 @@ class ToolRegistryGuardTest {
             Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_MEMBER),
                 readyDeps(true, "thread-runtime-on"), pb, null);
             assertTrue(names.contains("execute"), "运行环境打开后 execute 应注册");
+            assertTrue(names.contains("job_output"), "运行环境打开后 job_output 也要注册（它和 execute 同源开门）：" + names);
             PermissionContextState state = pb.build();
             assertFalse(toolNames(state.getAskRules()).contains("execute"),
                 "execute 不建 ASK 规则（否则危险命令会先命中规则、绕过工具的硬拒绝）");

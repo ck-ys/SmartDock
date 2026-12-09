@@ -481,8 +481,9 @@ const docPreviewFailed = ref(false);
 const execCommand = computed(() => String(props.ask.toolInput?.command ?? ''));
 const convertPath = computed(() => String(props.ask.toolInput?.path ?? ''));
 const execTimeout = computed(() => {
+  // 与后端同口径：下限 5 秒、上限 14400 秒（4 小时）、默认 120 秒
   const t = Number(props.ask.toolInput?.timeout);
-  return Number.isFinite(t) && t >= 5 && t <= 600 ? t : 60;
+  return Number.isFinite(t) && t >= 5 && t <= 14400 ? t : 120;
 });
 const execFileHint = computed(() => {
   if (!filePanel.state.listLoaded || filePanel.state.threadId !== (props.threadId || filePanel.state.threadId)) {

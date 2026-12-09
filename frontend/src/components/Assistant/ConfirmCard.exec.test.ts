@@ -65,8 +65,20 @@ describe('确认卡：运行脚本', () => {
     expect(cbx!.disabled).toBe(true);
   });
 
-  it('没给 timeout：按默认 60 秒说', async () => {
+  it('没给 timeout：按默认 120 秒说', async () => {
     const root = await mount(ask({ command: 'ls' }));
-    expect(root.textContent ?? '').toContain('最多 60 秒');
+    expect(root.textContent ?? '').toContain('最多 120 秒');
+  });
+
+  it('给了 timeout：5–14400 秒内照写，越界回默认 120 秒', async () => {
+    // 后端上限已放到 4 小时（14400 秒）：确认卡不能还按旧的 600 秒截断
+    const long = await mount(ask({ command: 'sleep 3600', timeout: 3600 }));
+    expect(long.textContent ?? '').toContain('最多 3600 秒');
+
+    const cap = await mount(ask({ command: 'sleep 14400', timeout: 14400 }));
+    expect(cap.textContent ?? '').toContain('最多 14400 秒');
+
+    const over = await mount(ask({ command: 'sleep 14401', timeout: 14401 }));
+    expect(over.textContent ?? '').toContain('最多 120 秒');
   });
 });

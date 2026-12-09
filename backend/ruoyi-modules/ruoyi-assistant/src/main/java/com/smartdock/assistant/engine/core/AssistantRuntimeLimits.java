@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  *
  * <ul>
  *   <li>{@link #TIMEOUT_KEY}：一条命令最多跑多久，默认 120 秒（5–14400 秒，越界视为未配置）。
- *       运行环境板 v2.3（2026-12-09，3B 三个决定·全按推荐）：前台等 120 秒、硬上限 4 小时可配到 24 小时；
+ *       运行环境板 v2.3（2026-12-09，3B 三个决定·全按推荐）：前台等 120 秒、硬上限 4 小时；
  *       口径是「隔离已经做好，规则层别把命令限制死」。</li>
  *   <li>{@link #IMAGE_KEY}：小房间用哪个镜像，默认 {@code python:3.12-slim}（板上「固定动作 Java 做、
  *       现写代码 Python 做」——镜像要带 python）。</li>
@@ -31,7 +31,7 @@ public final class AssistantRuntimeLimits {
     public static final String DEFAULT_IMAGE = "python:3.12-slim";
 
     public static final int LOWER = 5;
-    /** 4 小时（板 v2.3：硬上限 4 小时、可配到 24 小时；这里给到 14400，再长请改用后台工人而不是跑脚本） */
+    /** 4 小时硬上限（板 v2.3：当前代码给到 14400；再长请改用后台工人而不是跑脚本） */
     public static final int UPPER = 14_400;
     private static final String DEFAULT_TENANT = "000000";
 

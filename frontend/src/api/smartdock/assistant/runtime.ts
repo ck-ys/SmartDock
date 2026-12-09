@@ -30,7 +30,7 @@ export interface RuntimeRowVo {
   state: 'pass' | 'fail' | 'skip' | 'plain';
 }
 
-/** broker 路线的一栏（key：host = 这台机器 / process = 这个服务进程）；本地路线不下发（null） */
+/** 沙箱路线的一栏（key：host = 沙箱服务 / process = 这个服务进程）；本地路线不下发（null） */
 export interface RuntimeLayerVo {
   key: string;
   title: string;
@@ -52,7 +52,7 @@ export interface RuntimeMissingVo {
   readyTools: string[];
   /** 管理员在宿主机上跑的那一条命令（可复制） */
   command: string;
-  /** 方框下面那句（如「管理员在宿主机上跑这一行，再点「重新检测」。」） */
+  /** 方框下面那句（如「管理员在服务器的 deploy/ 目录跑这一行，再点「重新检测」。」） */
   commandNote: string;
 }
 
@@ -84,10 +84,10 @@ export interface RuntimeVo {
   hint: string | null;
   /**
    * 提示的种类（hint 非空时才有）：socket = 没有控制通道，要加两行；path = 会话文件夹目录在宿主机上不是
-   * 同一个位置（本地路线），要加一行；broker = 叫不到运行代理（20261208-runenv 契约 3.3）；image = 工具镜像没构建；
-   * volume = broker 路线下会话文件夹目录没挂在卷上，运行代理换算不出宿主机路径，要挂一个卷（左边放哪都行）。
+   * 同一个位置（本地路线），要加一行；sandbox = 叫不到沙箱服务（OpenSandbox）；image = 工具镜像不在服务器上；
+   * digest = 镜像没按 digest 钉死；volume = 会话文件夹在宿主机上的位置没配 / 不在沙箱服务的允许清单里。
    */
-  hintKind: 'socket' | 'path' | 'broker' | 'image' | 'volume' | null;
+  hintKind: 'socket' | 'path' | 'sandbox' | 'image' | 'digest' | 'volume' | null;
   /**
    * 「复制这两行 / 复制这一行」复制的内容：只有要加的那几行，不带说明（和 hint 同出同没）。
    * 2026-12-06 加：以前页面把整段 hint 放进方框、复制按钮也复制它，粘进编排文件的是 5 行说明文字。
@@ -97,11 +97,11 @@ export interface RuntimeVo {
   docsHint: string;
   hardening: RuntimeHardeningVo[];
   /**
-   * 路线（20261208-runenv 契约 3.1 / 裁定 11）：broker = 走运行代理，页面画两栏新布局；
+   * 路线（20261208-runenv 契约 3.1 / 裁定 11；20261209 STEP 3 换沙箱）：sandbox = 走沙箱服务，页面画两栏新布局；
    * local = 本机直连 Docker，页面画现有布局。旧后端没这个字段 → 按本地路线画，前端不在本地猜。
    */
-  route?: 'broker' | 'local' | null;
-  /** broker 路线的两栏（host / process）；本地路线 null */
+  route?: 'sandbox' | 'local' | null;
+  /** 沙箱路线的两栏（host / process）；本地路线 null */
   layers?: RuntimeLayerVo[] | null;
   /** 缺件（R9）；没有或缺不了 null */
   missing?: RuntimeMissingVo | null;
@@ -121,6 +121,8 @@ export function toggleRuntime(enabled: boolean): Promise<RuntimeVo> {
     url: '/assistant/admin/runtime/toggle',
     method: 'post',
     data: { enabled },
+    // 三步体检最坏要几十秒（docker info 10s + 两次小房间各 20s ＋ 收尾），默认 50s 会先报网络错误
+    timeout: 120000,
     custom: { silent: true }
   }).then((r: any) => r?.data as RuntimeVo);
 }
@@ -130,6 +132,7 @@ export function checkRuntime(): Promise<RuntimeVo> {
   return request({
     url: '/assistant/admin/runtime/check',
     method: 'post',
+    timeout: 120000,
     custom: { silent: true }
   }).then((r: any) => r?.data as RuntimeVo);
 }

@@ -1,6 +1,0 @@
-# 镜像里只装 broker.py 一个文件：测试、说明、Python 缓存都不进构建上下文
-__pycache__/
-**/__pycache__/
-*.pyc
-tests/
-README.md

@@ -3,21 +3,23 @@ package com.smartdock.assistant.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.smartdock.assistant.domain.model.AssistantRuntimeSetting;
 import com.smartdock.assistant.engine.core.AssistantDocWorkLimits;
-import com.smartdock.assistant.engine.runtime.AssistantRuntimeBrokerHolder;
 import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
 import com.smartdock.assistant.engine.runtime.AssistantRuntimeProbeHolder;
-import com.smartdock.assistant.engine.runtime.BrokerRuntimeProbe;
+import com.smartdock.assistant.engine.runtime.AssistantRuntimeSandboxHolder;
 import com.smartdock.assistant.engine.runtime.ProcessCommandRunner;
-import com.smartdock.assistant.engine.runtime.RuntimeBrokerClient;
 import com.smartdock.assistant.engine.runtime.RuntimeChecker;
 import com.smartdock.assistant.engine.runtime.RuntimeConfig;
 import com.smartdock.assistant.engine.runtime.RuntimeIdentity;
 import com.smartdock.assistant.engine.runtime.RuntimeProbe;
 import com.smartdock.assistant.engine.runtime.RuntimeProbeFactory;
+import com.smartdock.assistant.engine.runtime.SandboxRunner;
+import com.smartdock.assistant.engine.runtime.SandboxRuntimeProbe;
 import com.smartdock.assistant.mapper.AssistantRuntimeSettingMapper;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.service.ConfigService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -33,28 +35,31 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 运行环境（第二道门）的开关与体检（写文件总板 v1.2 Q4-1 / Q5-1 / Q15-1，2026-12-06；
- * 运行环境与工具链板 R1-1 / R2-1 / R9-1，2026-12-08）。
+ * 运行环境与工具链板 R1-1 / R2-1 / R9-1，2026-12-08；R16-2 / R13 换沙箱服务，2026-12-09）。
  *
  * <p>口径：</p>
  * <ul>
  *   <li>默认关；只有超级管理员能动（接口权限 {@code smartdock:assistant:runtime}，只授超管）。</li>
- *   <li>两条路线（R2-1）：配了 broker（地址与令牌都非空）→ 体检和跑脚本都请运行代理（broker）代跑；
- *       否则 → 本地路线（后端自己敲 docker 命令，行为同以前）。页面走哪套布局由下发的 {@code route} 决定。</li>
+ *   <li>两条路线（R16-2）：配了沙箱服务（地址与钥匙都非空）→ 体检和跑脚本都交给 OpenSandbox 的 server；
+ *       否则 → 本地路线（后端自己敲 docker 命令，开发机行为同以前）。页面走哪套布局由下发的 {@code route} 决定。</li>
  *   <li>打开时三步逐项检测，<b>三步全绿才算开</b>；没通过就把哪一步、怎么修写清楚，开关保持关。</li>
  *   <li>之后每天凌晨复检；不通过标成「不可用」并摘掉「运行脚本」（{@link AssistantRuntimeGate}）。</li>
  *   <li>每次使用前再探一下（{@link #probeForUse()}）：没响应就这一趟不跑，文件什么都不改。</li>
  *   <li>闸自愈（裁定 5）：探活失败只让这一趟不跑；开关开着而状态不是「可用」时，每 60 秒自动复检一次
  *       （{@link #recoverIfNotReady()}），三步又全绿就自动恢复，不用管理员来点。</li>
+ *   <li>清场：带我们标签、起了超过 5 小时的沙箱每 10 分钟清一次（正常最晚 4 小时，宽限 1 小时）。</li>
  *   <li>环境没装只提醒：给安装命令和文档位置，<b>没有「安装」按钮</b>（Q15-1）。</li>
  * </ul>
  *
  * <p>全局一行（tenant_id=000000）：一份装给所有租户，不随登录租户变化。
- * 「这台机器」一栏的实时数（broker 报的版本 / 磁盘 / 缺件 / 小房间里量到的墙）只放内存
+ * 「这台机器」一栏的实时数（沙箱服务报的固定镜像 / 宿主目录 / 缺件 / 小房间里量到的墙）只放内存
  * （{@link #scene}，最近一次体检顺手拿到的），后端重启就没了、页面回到「还没检测」——不加表不加列。</p>
  */
 @Service
 @RequiredArgsConstructor
 public class AssistantRuntimeService {
+
+    private static final Logger log = LoggerFactory.getLogger(AssistantRuntimeService.class);
 
     static final String GLOBAL_TENANT = "000000";
     static final String STATUS_UNKNOWN = "UNKNOWN";
@@ -63,25 +68,29 @@ public class AssistantRuntimeService {
     /** 提示的种类（页面按它写标题和按钮）：没有控制通道（要加两行）/ 会话文件夹目录在宿主机上不是同一个位置（要加一行） */
     static final String HINT_SOCKET = "socket";
     static final String HINT_PATH = "path";
-    /** 提示的种类：叫不到运行代理（broker）（R2-1） */
-    static final String HINT_BROKER = "broker";
+    /** 提示的种类：叫不到沙箱服务（OpenSandbox）（R16-2） */
+    static final String HINT_SANDBOX = "sandbox";
     /** 提示的种类：工具镜像没构建（R7-1） */
     static final String HINT_IMAGE = "image";
-    /** 提示的种类：后端容器的会话文件夹目录没挂在卷上，运行代理换算不出宿主机路径（broker 路线；要挂一个卷） */
+    /** 提示的种类：镜像没按 digest 钉死（R16-2；同一个名字下次可能指向另一份镜像） */
+    static final String HINT_DIGEST = "digest";
+    /** 提示的种类：会话文件夹在宿主机上的位置没配，或不在沙箱服务的允许清单里（R16-2） */
     static final String HINT_VOLUME = "volume";
 
-    /** 路线（R2-1）：走运行代理（broker） */
-    static final String ROUTE_BROKER = "broker";
-    /** 路线（R2-1）：本机直连 docker（今天的行为） */
+    /** 路线（R16-2）：走沙箱服务（OpenSandbox） */
+    static final String ROUTE_SANDBOX = "sandbox";
+    /** 路线（R2-1）：本机直连 docker（开发机行为） */
     static final String ROUTE_LOCAL = "local";
 
-    /** 叫不到 broker 时「复制这一条」的内容 */
-    static final String BROKER_UP_LINES = "docker compose --profile tools up -d --build";
-    /** 工具镜像没构建时「复制这一条」的内容 */
+    /** 叫不到沙箱服务时「复制这一条」的内容 */
+    static final String SANDBOX_UP_LINES = "docker compose --profile tools up -d opensandbox";
+    /** 工具镜像没构建时「复制这一条」的内容（在 deploy/ 目录跑；与 docs/deploy.md 一致） */
     static final String IMAGE_BUILD_LINES = "docker compose --profile tools build tools";
+    /** 镜像没按 digest 钉死时「复制这一条」的内容 */
+    static final String DIGEST_LINES = "docker image inspect --format '{{.Id}}' smartdock-tools:1.0";
     /** 缺件卡的可复制命令与下面那句（R9） */
     static final String MISSING_COMMAND = "docker compose --profile tools build tools";
-    static final String MISSING_COMMAND_NOTE = "管理员在宿主机上跑这一行，再点「重新检测」。";
+    static final String MISSING_COMMAND_NOTE = "管理员在服务器的 deploy/ 目录跑这一行，再点「重新检测」。";
     static final String MISSING_NOTE = "都是装进「工具镜像」，不动宿主机。";
 
     private final AssistantRuntimeSettingMapper mapper;
@@ -112,7 +121,7 @@ public class AssistantRuntimeService {
     }
 
     /**
-     * 两栏之一（R1-1，broker 路线才下发）：host＝「这台机器」（broker 在宿主机上报告的），
+     * 两栏之一（R1-1，沙箱路线才下发）：host＝「沙箱服务」（OpenSandbox 报告的），
      * process＝「这个服务进程」（后端自己的事实）。tone 取 ok / warn / bad / muted。
      */
     public record LayerVo(String key, String title, String badge, String tone, String note, List<RowVo> rows) {
@@ -129,11 +138,11 @@ public class AssistantRuntimeService {
      * @param runId     这一趟体检的编号（波 A 第 36 件）：本进程每记下一次结论就换一个；null＝页面上的结果来自上一个进程
      *                  （后端重启后还没测过），页面要标「上次检测于 …」，不能把旧结论当成刚测的
      * @param hint      没开成时的整段说明（原因、要加什么、代价）
-     * @param hintKind  提示的种类，页面按它写话（socket / path 之外新增 broker / image）
+     * @param hintKind  提示的种类，页面按它写话（socket / path 之外新增 sandbox / image / digest / volume）
      * @param hintLines 「复制这两行 / 复制这一行」复制的内容：只有要加的那几行，不带说明（和 hint 同出同没）。
      *                  页面上的方框也只显示它——以前方框里是整段 hint，按钮也复制它，管理员粘进编排文件的是 5 行说明文字
-     * @param route     走哪条路线（broker / local）；页面据此选布局，前端不在本地猜
-     * @param layers    broker 路线的两栏（这台机器 / 这个服务进程）；本地路线 null
+     * @param route     走哪条路线（sandbox / local）；页面据此选布局，前端不在本地猜
+     * @param layers    沙箱路线的两栏（沙箱服务 / 这个服务进程）；本地路线 null
      * @param missing   缺件卡（R9）；没有或缺不了 null
      */
     public record RuntimeVo(boolean enabled, boolean ready, String status, String statusText,
@@ -159,12 +168,12 @@ public class AssistantRuntimeService {
     private String currentRunId;
 
     /**
-     * 只在内存里的「现场情况」（最近一次体检顺手拿到的：本进程能不能连上 Docker、broker 的 ping、
-     * 小房间里量到的墙与映射后的路径、检测时间）。重启清空；broker 路线的两栏与加固清单从这里拿。
+     * 只在内存里的「现场情况」（最近一次体检顺手拿到的：本进程能不能连上 Docker、沙箱服务的 ping、
+     * 小房间里量到的墙与映射后的路径、检测时间）。重启清空；沙箱路线的两栏与加固清单从这里拿。
      */
     private record Scene(Boolean backendDockerReachable, String backendDockerNote,
-                         RuntimeBrokerClient.Ping ping, RuntimeBrokerClient.Probe probe,
-                         boolean brokerAnswered, Date checkedAt) {
+                         SandboxRunner.Ping ping, SandboxRunner.Probe probe,
+                         boolean serverAnswered, Date checkedAt) {
     }
 
     private Scene scene;
@@ -181,8 +190,10 @@ public class AssistantRuntimeService {
             AssistantRuntimeGate.set(readyOf(row));
             // 工具执行前「再探一下」走这里（engine 层不反向依赖 service）
             AssistantRuntimeProbeHolder.bind(this::probeForUse);
-            // broker 客户端绑给静态桥（「跑脚本」工具在 engine 层要用；没配＝null＝没绑）
-            AssistantRuntimeBrokerHolder.bind(probes.brokerClient());
+            // 沙箱客户端绑给静态桥（「跑脚本」工具在 engine 层要用；没配＝null＝没绑）。
+            // 绑「每次现取」的来源而不是启动时的快照：Spring 不保证 RuntimeConfig 先于本 bean 初始化，
+            // 快照可能把 null 绑死（v2.7 真机验收在 12 上抓到：execute 全走本地路线、10 ms 退出码 1）
+            AssistantRuntimeSandboxHolder.bindSupplier(probes::sandboxClient);
         } finally {
             LOCK.unlock();
         }
@@ -325,13 +336,13 @@ public class AssistantRuntimeService {
     }
 
     /**
-     * 闸自愈（裁定 5）：broker 抖 3 秒不能把全站脚本能力关到凌晨复检。
+     * 闸自愈（裁定 5）：沙箱服务抖 3 秒不能把全站脚本能力关到凌晨复检。
      *
      * <p>开关是开的、状态不是「可用」→ 每 60 秒跑一遍三步；全绿就回「可用」、闸抬起；
      * 没全绿保持不可用。开关没开的不跑（不制造红）。和手动「重新检测」走同一把锁，
      * 上一轮还没跑完就<b>跳过</b>这一轮（tryLock，不排队堆检测）。</p>
      *
-     * <p>还有一种是「可用」也要跑：broker 路线、后端刚重启过（{@link #factsLost}）——库里是「可用」，量到的数却只在内存里，
+     * <p>还有一种是「可用」也要跑：沙箱路线、后端刚重启过（{@link #factsLost}）——库里是「可用」，量到的数却只在内存里，
      * 重启就没了。以前「可用」直接跳过：重启后加固清单和两栏的数一直空着，要等管理员手点「重新检测」
      *（主审对账，2026-12-08）。</p>
      */
@@ -363,13 +374,13 @@ public class AssistantRuntimeService {
         }
     }
 
-    /** 包内可见：单测把体检器换成脚本化替身（不真起 Docker / 不连 broker） */
+    /** 包内可见：单测把体检器换成脚本化替身（不真起 Docker / 不连沙箱服务） */
     RuntimeChecker probe() {
         return probes.create();
     }
 
     /**
-     * 体检时从本进程试一次 docker info（5 秒），能连上就是能（这是加固清单第 1 行「broker 路线」的「量」，
+     * 体检时从本进程试一次 docker info（5 秒），能连上就是能（这是加固清单第 1 行的「量」，
      * 也是两栏里「这个服务进程」的事实）。包内可见：单测换掉它，不真起进程。
      */
     RuntimeProbe.CmdResult dockerReach() {
@@ -377,9 +388,9 @@ public class AssistantRuntimeService {
             List.of(RuntimeConfig.dockerBin(), "info", "--format", "{{.ServerVersion}}"), Duration.ofSeconds(5));
     }
 
-    /** 体检顺手把「现场情况」留在内存里（只在 broker 路线；两栏与加固清单从这里拿，重启清空） */
+    /** 体检顺手把「现场情况」留在内存里（只在沙箱路线；两栏与加固清单从这里拿，重启清空） */
     private void captureScene(RuntimeChecker checker) {
-        if (!RuntimeConfig.brokerConfigured()) {
+        if (!RuntimeConfig.sandboxConfigured()) {
             return;
         }
         Boolean reachable = null;
@@ -390,19 +401,19 @@ public class AssistantRuntimeService {
             note = reachable ? "已连上 Docker（" + firstNonBlank(r.stdout(), r.stderr()) + "）"
                 : "连不上（" + firstNonBlank(r.stderr(), r.stdout()) + "）";
         }
-        RuntimeBrokerClient.Ping ping = checker instanceof BrokerRuntimeProbe broker ? broker.lastPing() : null;
-        RuntimeBrokerClient.Probe probe = checker instanceof BrokerRuntimeProbe broker ? broker.lastProbe() : null;
-        boolean answered = checker instanceof BrokerRuntimeProbe broker && broker.brokerAnswered();
+        SandboxRunner.Ping ping = checker instanceof SandboxRuntimeProbe sandbox ? sandbox.lastPing() : null;
+        SandboxRunner.Probe probe = checker instanceof SandboxRuntimeProbe sandbox ? sandbox.lastProbe() : null;
+        boolean answered = checker instanceof SandboxRuntimeProbe sandbox && sandbox.serverAnswered();
         scene = new Scene(reachable, note, ping, probe, answered, new Date());
     }
 
     /**
-     * 「后端刚重启过」：broker 路线、开关开着、库里有过检测结论，可这个进程还没量过（内存里的现场是空的）。
+     * 「后端刚重启过」：沙箱路线、开关开着、库里有过检测结论，可这个进程还没量过（内存里的现场是空的）。
      * 量到的数只在内存里，重启就没了——页面上如实说「数丢了、会自动重量」，自愈也要重量一遍。
      * 本地路线没有「内存里的现场」这回事，一律 false（否则本地路线每分钟白跑一遍三步）（主审对账，2026-12-08）
      */
     private boolean factsLost(AssistantRuntimeSetting row) {
-        return RuntimeConfig.brokerConfigured() && scene == null
+        return RuntimeConfig.sandboxConfigured() && scene == null
             && "1".equals(row.getEnabled()) && row.getStepFind() != null;
     }
 
@@ -528,7 +539,7 @@ public class AssistantRuntimeService {
 
     /** 页面数据按路线拼（route / steps 标签 / installs / hint / hardening / 两栏 / 缺件卡） */
     private RuntimeVo voOf(AssistantRuntimeSetting row) {
-        boolean broker = RuntimeConfig.brokerConfigured();
+        boolean sandbox = RuntimeConfig.sandboxConfigured();
         RuntimeProbe.Outcome outcome = new RuntimeProbe.Outcome(
             new RuntimeProbe.Step("1".equals(row.getStepFind()), stepDetail(row, 1)),
             new RuntimeProbe.Step("1".equals(row.getStepDaemon()), stepDetail(row, 2)),
@@ -544,32 +555,40 @@ public class AssistantRuntimeService {
         MissingVo missing = null;
         Duration docTimeout = docTimeout();
         RuntimeIdentity identity = RuntimeIdentity.detect();
-        if (broker) {
+        if (sandbox) {
             steps = List.of(
-                stepVo("find", "能叫到 broker 吗？", outcome.find()),
-                stepVo("daemon", "broker 那边连得上 Docker 吗？", outcome.daemon()),
-                stepVo("probe", "broker 能跑起加固过的测试小房间吗（文件进得去出得来）？", outcome.probe()));
-            // broker 路线不装 docker：四个系统的安装命令一张都不给
+                stepVo("find", "连得上沙箱服务（OpenSandbox）吗？", outcome.find()),
+                stepVo("daemon", "沙箱服务能按固定镜像起房吗？", outcome.daemon()),
+                stepVo("probe", "测试沙箱跑得通吗（非 root、限内存、文件进得去出得来）？", outcome.probe()));
+            // 沙箱路线不装 docker：四个系统的安装命令一张都不给
             installs = List.of();
-            // 没开成时把「怎么修」给出去。叫不到 broker → 一条 up 命令；工具镜像没构建 → 一条 build 命令；
-            // 后端容器的会话文件夹目录没挂在卷上 → 「挂一个卷」那套（volume：左边放哪都行，broker 自己换算——
-            // 不是本地路线 path 那套「两边同一个路径」，主审对账 2026-12-08）。
-            // broker 在、只是不认令牌 / 那个地址上不是 broker：不给「启动 broker」那套（它已经在跑了），原因写在两栏里
-            boolean brokerDown = "0".equals(row.getStepFind()) && row.getDetail() != null
-                && !row.getDetail().contains(BrokerRuntimeProbe.TOKEN_MARK)
-                && !row.getDetail().contains(BrokerRuntimeProbe.NOT_A_BROKER_MARK);
-            boolean imageMissing = "0".equals(row.getStepProbe()) && row.getDetail() != null
-                && row.getDetail().contains(BrokerRuntimeProbe.IMAGE_MISSING_MARK);
-            boolean unmapped = "0".equals(row.getStepProbe()) && row.getDetail() != null
-                && row.getDetail().contains(BrokerRuntimeProbe.UNMAPPED_MARK);
-            hint = brokerDown ? row.getDetail()
+            // 没开成时把「怎么修」给出去。叫不到沙箱服务 → 一条 up 命令；工具镜像不在 → 一条 build 命令；
+            // 镜像没按 digest 钉死 → 查镜像 ID 的命令；会话文件夹在宿主机上的位置没配 / 不在允许清单里 →
+            // 「把宿主路径告诉后端、并加进 server 的允许清单」那套。
+            // 沙箱服务在、只是不认钥匙 / 那个地址上不是沙箱服务：不给「启动服务」那套（它已经在跑了），原因写在两栏里
+            boolean sandboxDown = "0".equals(row.getStepFind()) && row.getDetail() != null
+                && !row.getDetail().contains(SandboxRuntimeProbe.UNAUTHORIZED_MARK)
+                && !row.getDetail().contains(SandboxRuntimeProbe.NOT_SANDBOX_MARK);
+            boolean imageMissing = "0".equals(row.getStepDaemon()) && row.getDetail() != null
+                && row.getDetail().contains(SandboxRuntimeProbe.IMAGE_MISSING_MARK);
+            boolean notPinned = "0".equals(row.getStepDaemon()) && row.getDetail() != null
+                && row.getDetail().contains(SandboxRuntimeProbe.IMAGE_NOT_PINNED_MARK);
+            boolean unmapped = row.getDetail() != null
+                && (("0".equals(row.getStepDaemon())
+                        && (row.getDetail().contains(SandboxRuntimeProbe.HOST_WORKSPACE_MARK)
+                            || row.getDetail().contains(SandboxRuntimeProbe.HOST_PATH_MARK)))
+                    || ("0".equals(row.getStepProbe())
+                        && SandboxRuntimeProbe.isMappingFault(row.getDetail())));
+            hint = sandboxDown ? row.getDetail()
                 : imageMissing ? row.getDetail()
-                : unmapped ? RuntimeProbe.volumeHint(probes.workspaceDir()) : null;
-            hintKind = brokerDown ? HINT_BROKER : imageMissing ? HINT_IMAGE : unmapped ? HINT_VOLUME : null;
-            hintLines = brokerDown ? BROKER_UP_LINES : imageMissing ? IMAGE_BUILD_LINES
-                : unmapped ? RuntimeProbe.volumeLines(probes.workspaceDir()) : null;
+                : notPinned ? digestHint()
+                : unmapped ? sandboxVolumeHint() : null;
+            hintKind = sandboxDown ? HINT_SANDBOX : imageMissing ? HINT_IMAGE
+                : notPinned ? HINT_DIGEST : unmapped ? HINT_VOLUME : null;
+            hintLines = sandboxDown ? SANDBOX_UP_LINES : imageMissing ? IMAGE_BUILD_LINES
+                : notPinned ? DIGEST_LINES : unmapped ? sandboxVolumeLines() : null;
             // 第 1–7 行的数只在内存里：这个进程还没量过、可开关开着（后端刚重启过）→ 写「数丢了、会自动重量」
-            hardening = RuntimeHardening.brokerRows(identity,
+            hardening = RuntimeHardening.sandboxRows(identity,
                 scene == null ? null : scene.backendDockerReachable(),
                 scene == null ? null : scene.probe(), docTimeout, factsLost(row));
             layers = layersOf(row, hint != null);
@@ -611,112 +630,159 @@ public class AssistantRuntimeService {
             installs,
             "docs/deploy.md（仓库根目录）",
             hardening,
-            broker ? ROUTE_BROKER : ROUTE_LOCAL,
+            sandbox ? ROUTE_SANDBOX : ROUTE_LOCAL,
             layers,
             missing);
+    }
+
+    /** 镜像没按 digest 钉死时给的话（页面「怎么接上」用） */
+    static String digestHint() {
+        return "配的镜像不是 digest 形状：要写成 sha256:<64 位十六进制>（或 仓库名@sha256:…），"
+            + "否则同一个名字下次可能指向另一份镜像。查本机镜像的 ID：";
+    }
+
+    /** 会话文件夹在宿主机上的位置没配 / 不在沙箱服务允许清单里时给的话（页面「怎么接上」用） */
+    static String sandboxVolumeHint() {
+        return "沙箱服务没拿到「会话文件夹在宿主机上的路径」，或者它的允许清单（allowed_host_paths）里没有这个目录。"
+            + "后端要设 SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE＝宿主机上的会话文件夹路径，"
+            + "沙箱服务的 config.toml 里 allowed_host_paths 要包含同一个路径。";
+    }
+
+    /** 同上，复制框里只放要加的那一行 */
+    static String sandboxVolumeLines() {
+        return "SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE=<宿主机上的会话文件夹路径>";
     }
 
     /**
      * 两栏（文案见施工计划 3.3 节；事实来自内存里最近一次体检，后端重启就没了）。
      *
-     * <p>broker 布局不画「三步」那一列，所以哪一步没过、为什么必须写进这两栏（主审对账，2026-12-08）：
-     * 第 1 步没过写在栏二「能叫到 broker」那一行，第 2 步没过写在栏一「docker」那一行，第 3 步没过写在「运行小房间」那一行；
-     * 没过那一步的原始报错另起一行放在栏一末尾（相当于本地路线的「查看原因」）。「没测」也分清是哪种没测：
-     * 还没检测过 / 后端刚重启过这个进程还没量 / 叫过但 broker 没应答 / broker 应答了但前一步没过、没往下测。</p>
+     * <p>沙箱布局不画「三步」那一列，所以哪一步没过、为什么必须写进这两栏（主审对账，2026-12-08）：
+     * 第 1 步没过写在栏二「能叫到沙箱服务」那一行，第 2 步没过写在栏一「固定镜像 / 宿主目录」那几行，
+     * 第 3 步没过写在「运行小房间」那一行；没过那一步的原始报错另起一行放在栏一末尾
+     * （相当于本地路线的「查看原因」）。「没测」也分清是哪种没测：还没检测过 / 后端刚重启过这个进程还没量 /
+     * 叫过但沙箱服务没应答 / 应答了但前一步没过、没往下测。</p>
      *
      * @param row     库里存的三步结论（哪一步没过、原话）
      * @param hasHint 没过的那一步下面已经有「怎么接上」了：行里就不重复整段怎么修，指一下
      */
     private List<LayerVo> layersOf(AssistantRuntimeSetting row, boolean hasHint) {
         Scene s = scene;
-        RuntimeBrokerClient.Ping p = s == null ? null : s.ping();
-        RuntimeBrokerClient.Probe pr = s == null ? null : s.probe();
+        SandboxRunner.Ping p = s == null ? null : s.ping();
+        SandboxRunner.Probe pr = s == null ? null : s.probe();
         boolean checked = s != null;
         boolean never = row.getStepFind() == null;
-        boolean dockerSeen = p != null && p.dockerVersion() != null && !p.dockerVersion().isBlank();
+        boolean serverOk = p != null && p.ready();
         boolean roomOk = pr != null && pr.mountOk() && pr.exitCode() != null && pr.exitCode() == 0;
 
         String idle = never ? "还没检测（点「重新检测」）" : "还没检测（后端刚重启过，点「重新检测」）";
-        // 这个进程量过了：broker 没应答，或者应答了但前一步没过、没往下测
-        String hostIdle = !checked ? idle
-            : s.brokerAnswered() ? "没测（前一步没过，没往下测）" : "没测（broker 没应答）";
+        // 这个进程量过了：沙箱服务没应答，或者应答了但前一步没过、没往下测
+        String serverIdle = !checked ? idle
+            : s.serverAnswered() ? "没测（前一步没过，没往下测）" : "没测（沙箱服务没应答）";
         String procIdle = !checked ? idle
-            : s.brokerAnswered() ? "没测（前一步没过，没往下测）" : "还没量：broker 没应答";
+            : s.serverAnswered() ? "没测（前一步没过，没往下测）" : "还没量：沙箱服务没应答";
 
-        RowVo dockerRow;
-        if (dockerSeen) {
-            dockerRow = new RowVo("docker", "docker", "在跑（socket 正常，Docker " + p.dockerVersion() + "）", "pass");
-        } else if (testedAndFailed(row, 2)) {
-            dockerRow = new RowVo("docker", "docker", "连不上：" + plain(stepDetail(row, 2)), "fail");
+        RowVo serverRow;
+        if (serverOk) {
+            serverRow = new RowVo("server", "沙箱服务", "在应答（OpenSandbox）", "pass");
+        } else if (testedAndFailed(row, 1)) {
+            serverRow = new RowVo("server", "沙箱服务", "连不上：" + plain(stepDetail(row, 1)), "fail");
         } else {
-            dockerRow = new RowVo("docker", "docker", hostIdle, "skip");
+            serverRow = new RowVo("server", "沙箱服务", serverIdle, "skip");
+        }
+        String image = p == null ? null : p.image();
+        boolean imageFault = testedAndFailed(row, 2) && row.getDetail() != null
+            && (row.getDetail().contains(SandboxRuntimeProbe.IMAGE_MISSING_MARK)
+                || row.getDetail().contains(SandboxRuntimeProbe.IMAGE_NOT_PINNED_MARK));
+        RowVo imageRow;
+        if (imageFault) {
+            imageRow = new RowVo("image", "固定镜像",
+                "配的这个镜像用不了：" + shortDigest(image), "fail");
+        } else if (image != null && !image.isBlank()) {
+            imageRow = new RowVo("image", "固定镜像", "按 digest 钉死：" + shortDigest(image), "plain");
+        } else {
+            imageRow = new RowVo("image", "固定镜像", checked ? "没报上（看服务配置）" : serverIdle, "skip");
+        }
+        String hostDir = p == null ? null : p.hostWorkspace();
+        boolean hostFault = testedAndFailed(row, 2) && row.getDetail() != null
+            && (row.getDetail().contains(SandboxRuntimeProbe.HOST_WORKSPACE_MARK)
+                || row.getDetail().contains(SandboxRuntimeProbe.HOST_PATH_MARK));
+        RowVo hostDirRow;
+        if (hostFault) {
+            hostDirRow = new RowVo("host-workspace", "宿主目录",
+                hasHint ? "没配好——怎么修见下面「怎么接上」" : "没配好：" + plain(stepDetail(row, 2)), "fail");
+        } else if (hostDir != null && !hostDir.isBlank()) {
+            hostDirRow = new RowVo("host-workspace", "宿主目录", hostDir, "plain");
+        } else {
+            hostDirRow = new RowVo("host-workspace", "宿主目录",
+                checked ? "没配（SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE）" : serverIdle, "skip");
         }
         RowVo roomRow;
-        if (testedAndFailed(row, 3)) {
+        if (testedAndFailed(row, 2) || testedAndFailed(row, 3)) {
+            int failedStep = testedAndFailed(row, 2) ? 2 : 3;
             roomRow = new RowVo("sandbox", "运行小房间",
-                hasHint ? "没跑成——怎么修见下面「怎么接上」" : "没跑成：" + plain(stepDetail(row, 3)), "fail");
+                hasHint ? "没跑成——怎么修见下面「怎么接上」"
+                    : "没跑成：" + plain(stepDetail(row, failedStep)), "fail");
         } else if (roomOk) {
             roomRow = new RowVo("sandbox", "运行小房间", "上次检测真跑通一趟（退出码 0）", "pass");
         } else {
-            roomRow = new RowVo("sandbox", "运行小房间", hostIdle, "skip");
-        }
-        RowVo diskRow;
-        if (p != null && p.diskFreeBytes() != null) {
-            long gb = Math.round(p.diskFreeBytes() / 1073741824.0);
-            String cache = p.buildCacheReclaimable() == null || p.buildCacheReclaimable().isBlank()
-                ? "0" : p.buildCacheReclaimable();
-            diskRow = new RowVo("disk", "磁盘余量", gb + " GB（镜像构建缓存另有 " + cache + " 可回收）", "plain");
-        } else {
-            diskRow = new RowVo("disk", "磁盘余量", hostIdle, "skip");
+            roomRow = new RowVo("sandbox", "运行小房间", serverIdle, "skip");
         }
         RowVo checkedRow = s != null && s.checkedAt() != null
             ? new RowVo("checked-at", "最近检测", CHECKED_AT.format(s.checkedAt().toInstant().atZone(ZoneId.systemDefault())), "plain")
             : new RowVo("checked-at", "最近检测", idle, "skip");
-        List<RowVo> hostRows = new ArrayList<>(List.of(dockerRow, roomRow, diskRow, checkedRow));
+        List<RowVo> hostRows = new ArrayList<>(List.of(serverRow, imageRow, hostDirRow, roomRow, checkedRow));
         String raw = firstRaw(row);
         if (raw != null) {
             hostRows.add(new RowVo("reason", "原始报错", raw, "plain"));
         }
-        LayerVo machine = new LayerVo("host", "这台机器",
-            dockerSeen ? "docker 在跑" : testedAndFailed(row, 2) ? "docker 连不上" : "看不到",
-            dockerSeen ? "ok" : checked ? "bad" : "muted",
-            "由运行代理（broker）在宿主机上报告；它住在同一台机器上，看得到 daemon。",
+        LayerVo machine = new LayerVo("host", "沙箱服务",
+            testedAndFailed(row, 1) ? "连不上" : testedAndFailed(row, 2) ? "起不了房"
+                : serverOk ? "在应答" : "看不到",
+            serverOk && !testedAndFailed(row, 2) ? "ok" : checked ? "bad" : "muted",
+            "由沙箱服务（OpenSandbox）报告；后端只发 HTTP，不直接碰宿主机的 Docker。",
             List.copyOf(hostRows));
 
         // 栏二的徽章与说明按量到的写（3.3 节括号）；没量到就照原句
         String processBadge = "自己没有 docker";
         String processTone = "muted";
-        String processNote = "后端跑在容器里，这个镜像里没有 docker 命令，也没接控制通道——这不影响跑脚本，因为活交给 broker。";
+        String processNote = "后端跑在容器里，这个镜像里没有 docker 命令，也没接控制通道——这不影响跑脚本，因为活交给沙箱服务。";
         if (s != null && Boolean.TRUE.equals(s.backendDockerReachable())) {
             processBadge = "自己就能连上 Docker";
             processTone = "bad";
-            processNote = "量过：这个进程自己就能连上 Docker——等于这台机器的最高权限，建议拆掉控制通道、统一走 broker。";
+            processNote = "量过：这个进程自己就能连上 Docker——等于这台机器的最高权限，建议拆掉控制通道、统一走沙箱服务。";
         }
         Path ws = probes.workspaceDir();
         String rootSeen = ws == null ? "还没配会话文件夹根目录" : ws.toString();
         RowVo reachableRow;
         if ("1".equals(row.getStepFind())) {
-            reachableRow = new RowVo("broker-reachable", "能叫到 broker",
-                "地址与令牌都配好了；跑脚本本来就走它，不直接碰宿主机的 socket。", "pass");
+            reachableRow = new RowVo("sandbox-reachable", "能叫到沙箱服务",
+                "地址与钥匙都配好了；跑脚本本来就走它，不直接碰宿主机的 socket。", "pass");
         } else if (testedAndFailed(row, 1)) {
-            reachableRow = new RowVo("broker-reachable", "能叫到 broker", plain(stepDetail(row, 1)), "fail");
+            reachableRow = new RowVo("sandbox-reachable", "能叫到沙箱服务", plain(stepDetail(row, 1)), "fail");
         } else {
-            reachableRow = new RowVo("broker-reachable", "能叫到 broker", procIdle, "skip");
+            reachableRow = new RowVo("sandbox-reachable", "能叫到沙箱服务", procIdle, "skip");
         }
         RowVo mappingRow;
-        // 第 3 步没过才看是不是映射的错：是（目录没挂在卷上、根目录对不上、文件没原样回来）→ ✗；
-        // 不是（镜像没构建、小房间压根没起来、超时）→ 映射根本没验到，画 –，不许把别的原因记在映射头上（主审对账 2026-12-08）
-        boolean mappingFault = testedAndFailed(row, 3) && BrokerRuntimeProbe.isMappingFault(stepDetail(row, 3));
+        // 映射的错可能落在第 2 步（宿主路径没配 / 不在允许清单）或第 3 步（文件没原样回来）：
+        // 是 → ✗；不是（镜像不在、小房间压根没起来、超时）→ 映射根本没验到，画 –，
+        // 不许把别的原因记在映射头上（主审对账 2026-12-08）
+        boolean mappingAtTwo = testedAndFailed(row, 2) && row.getDetail() != null
+            && (row.getDetail().contains(SandboxRuntimeProbe.HOST_WORKSPACE_MARK)
+                || row.getDetail().contains(SandboxRuntimeProbe.HOST_PATH_MARK));
+        boolean mappingFault = mappingAtTwo
+            || (testedAndFailed(row, 3) && SandboxRuntimeProbe.isMappingFault(stepDetail(row, 3)));
         if (mappingFault) {
-            mappingRow = new RowVo("workspace-mapping", "会话目录由 broker 映射",
-                hasHint ? "没映射成——怎么修见下面「怎么接上」" : "没映射成：" + plain(stepDetail(row, 3)), "fail");
+            mappingRow = new RowVo("workspace-mapping", "会话目录由沙箱服务挂进小房间",
+                hasHint ? "没映射成——怎么修见下面「怎么接上」"
+                    : "没映射成：" + plain(stepDetail(row, mappingAtTwo ? 2 : 3)), "fail");
         } else if (roomOk && pr.mappedDir() != null) {
-            mappingRow = new RowVo("workspace-mapping", "会话目录由 broker 映射",
-                "我们看到的 " + rootSeen + "，它挂进小房间时自动换成宿主机的同一份（" + pr.mappedDir() + "）。", "pass");
-        } else if (testedAndFailed(row, 3)) {
-            mappingRow = new RowVo("workspace-mapping", "会话目录由 broker 映射", "没测（小房间没跑通，没验到映射）", "skip");
+            mappingRow = new RowVo("workspace-mapping", "会话目录由沙箱服务挂进小房间",
+                "我们看到的 " + rootSeen + "，挂进小房间时换成宿主机的同一份（" + pr.mappedDir() + "）。", "pass");
+        } else if (testedAndFailed(row, 2) || testedAndFailed(row, 3)) {
+            mappingRow = new RowVo("workspace-mapping", "会话目录由沙箱服务挂进小房间",
+                "没测（小房间没跑通，没验到映射）", "skip");
         } else {
-            mappingRow = new RowVo("workspace-mapping", "会话目录由 broker 映射", procIdle, "skip");
+            mappingRow = new RowVo("workspace-mapping", "会话目录由沙箱服务挂进小房间", procIdle, "skip");
         }
         LayerVo process = new LayerVo("process", "这个服务进程", processBadge, processTone, processNote, List.of(
             reachableRow,
@@ -724,6 +790,17 @@ public class AssistantRuntimeService {
             new RowVo("no-direct-docker", "本进程直接用 docker",
                 "不做，也不需要；这一栏只用于说明「为什么这里显示没有」。", "skip")));
         return List.of(machine, process);
+    }
+
+    /** 页面上显示的短 digest：sha256:＋前 12 位，完整值在服务配置里 */
+    static String shortDigest(String image) {
+        int at = image == null ? -1 : image.indexOf("sha256:");
+        if (at < 0) {
+            return image == null ? "" : image;
+        }
+        String head = image.substring(0, at + 7);
+        String hex = image.substring(at + 7);
+        return head + (hex.length() > 12 ? hex.substring(0, 12) + "…" : hex);
     }
 
     /** 这一步是真测过（不是「还没检测」，也不是「前一步没过、压根没往下测」）而且没过 */
@@ -752,18 +829,40 @@ public class AssistantRuntimeService {
         return null;
     }
 
-    /** 缺件卡（R9）：只在 broker 报了缺件且 ≥1 样时出现；「已经能用的」一并列出来 */
+    /** 缺件卡（R9）：只在沙箱的测试小房间报了缺件且 ≥1 样时出现；「已经能用的」一并列出来 */
     private MissingVo missingOf() {
         Scene s = scene;
-        if (s == null || s.ping() == null || s.ping().missing() == null || s.ping().missing().isEmpty()) {
+        SandboxRunner.Probe pr = s == null ? null : s.probe();
+        if (pr == null || pr.missing() == null || pr.missing().isEmpty()) {
             return null;
         }
         List<RowVo> rows = new ArrayList<>();
-        for (RuntimeBrokerClient.Missing m : s.ping().missing()) {
+        for (SandboxRunner.Missing m : pr.missing()) {
             rows.add(new RowVo(m.key(), m.label(), m.impact(), "fail"));
         }
-        List<String> ready = s.ping().readyTools() == null ? List.of() : s.ping().readyTools();
+        List<String> ready = pr.readyTools() == null ? List.of() : pr.readyTools();
         return new MissingVo(rows.size(), MISSING_NOTE, rows, ready, MISSING_COMMAND, MISSING_COMMAND_NOTE);
+    }
+
+    /**
+     * 清场（R16-2：旧运行代理的孤儿清扫搬进 Java）：带我们标签、起了超过 5 小时的沙箱每 10 分钟清一次。
+     * 正常最晚 4 小时（server 硬上限），留 1 小时宽限。没配沙箱服务＝什么都不做。
+     */
+    @Scheduled(fixedDelay = 600_000)
+    public void sweepSandboxOrphans() {
+        SandboxRunner client = probes.sandboxClient();
+        if (client == null) {
+            return;
+        }
+        try {
+            int killed = client.sweepOrphans(Duration.ofHours(5));
+            if (killed > 0) {
+                log.info("[sandbox] 清掉 {} 个超时的沙箱", killed);
+            }
+        } catch (RuntimeException e) {
+            // 清场失败不影响任何业务：下一轮再来
+            log.debug("[sandbox] 清场失败: {}", e.toString());
+        }
     }
 
     /** 没测过的那一步不冒充「通过了」也不冒充「失败了」：说「还没检测」；

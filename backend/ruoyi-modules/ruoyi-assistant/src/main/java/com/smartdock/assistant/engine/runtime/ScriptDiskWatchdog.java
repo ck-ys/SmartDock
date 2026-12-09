@@ -17,11 +17,11 @@ import java.util.stream.Stream;
 /**
  * 跑脚本的写盘看门狗（运行环境与工具链板裁定 4，W3b 附录 A.2 ④，2026-12-08）。
  *
- * <p>病根：小房间的 {@code /work} 没有配额，一次跑飞的脚本最长 600 秒能把和数据库同盘的空闲空间写满——
+ * <p>病根：小房间的 {@code /work} 没有配额，一次跑飞的脚本最长 4 小时（14400 秒；2026-12-09 前是 600 秒）能把和数据库同盘的空闲空间写满——
  * Docker 只限内存 / CPU / 进程数，不限写盘。这里一趟脚本配一根守护线程，每 1 秒量一次房间里
  * 「普通文件」的大小之和（符号链接不跟、不计），比刚拷进去时（构造那一刻＝拷完会话文件、脚本还没跑）
  * 多出 {@code limitBytes} 以上就算超：只触发一次 {@code onExceed}（两条路线各自强拆——本地
- * {@code docker rm -f 容器名}，broker 请运行代理杀），线程自己收工。</p>
+ * {@code docker rm -f 容器名}，沙箱路线请服务端杀），线程自己收工。</p>
  *
  * <p>{@link #measureFinal()} 是「收尾再量一次」：脚本在两次采样之间写爆又自己退出了，靠它兜住。
  * {@link #close()} 停线程（最多等 1 秒）、不抛，停了以后不再量、不再回调。</p>
@@ -30,7 +30,7 @@ import java.util.stream.Stream;
  * 空档里被删的那一项读不到——只跳过它，别的照量。一项读不到就整轮放弃的话，写得越欢、删得越勤的脚本越量不到
  *（主审审 W3b，2026-12-08）。</p>
  *
- * <p><b>为什么类是 public 而规格写「包内可见」</b>：要用它的两个调用方（跑脚本工具的本地路线与 broker 路线）
+ * <p><b>为什么类是 public 而规格写「包内可见」</b>：要用它的两个调用方（跑脚本工具的本地路线与沙箱路线）
  * 都在 {@code engine.tools} 包里，包内可见够不着；构造与读口公开、别的字段全收在锁里，暴露面就这一个类。</p>
  */
 public final class ScriptDiskWatchdog implements AutoCloseable {
@@ -71,7 +71,7 @@ public final class ScriptDiskWatchdog implements AutoCloseable {
     }
 
     /**
-     * @param room       跑脚本的小房间（本机可见的目录；broker 路线是后端这边的房间，broker 那边挂的就是它）
+     * @param room       跑脚本的小房间（本机可见的目录；沙箱路线是后端这边的房间，沙箱那边挂的就是它）
      * @param limitBytes 上限（字节）；量的是「比基线多出来的」
      * @param onExceed   超限时的强拆动作；只调一次
      */

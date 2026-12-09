@@ -363,12 +363,17 @@ assistant:
   # 超了只回开头一段（truncated=true）并提示下载；夹在 1 KB–8 MB 之间。
   workspace:
     preview-limit-bytes: ${SMARTDOCK_ASSISTANT_WORKSPACE_PREVIEW_LIMIT_BYTES:1048576}
-  # 运行环境（跑脚本）走哪条路线（运行环境与工具链板 R2-1，2026-12-08）
-  # 两个都非空 = 走「运行代理（broker）」：后端不装 docker、不接控制通道，体检和跑脚本都请 broker 代跑。
-  # 留空 = 本地路线（后端自己敲 docker 命令），行为同以前。令牌只从环境变量来，不写进任何文件。
+  # 运行环境（跑脚本）走哪条路线（运行环境与工具链板 R16-2 / R13，2026-12-09）
+  # sandbox-url 与 sandbox-api-key 两个都非空 = 走「沙箱服务（OpenSandbox）」：后端不装 docker、不接控制通道，
+  # 体检和跑脚本都通过官方 SDK 交给 server（全机只有它握 docker.sock）。
+  # 留空 = 本地路线（后端自己敲 docker 命令），行为同以前。
+  # 钥匙只从环境变量来，不写进任何文件；镜像必须按 digest 钉死（sha256:<64 位> 或 仓库名@sha256:…）。
+  # host-workspace = 会话文件夹根目录在宿主机上的路径（server 按它挂进沙箱，且必须在 allowed_host_paths 里）。
   runtime:
-    broker-url: ${SMARTDOCK_RUNTIME_BROKER_URL:}
-    broker-token: ${SMARTDOCK_RUNTIME_BROKER_TOKEN:}
+    sandbox-url: ${SMARTDOCK_RUNTIME_SANDBOX_URL:}
+    sandbox-api-key: ${SMARTDOCK_RUNTIME_SANDBOX_API_KEY:}
+    sandbox-image: ${SMARTDOCK_RUNTIME_SANDBOX_IMAGE:}
+    sandbox-host-workspace: ${SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE:}
     # 跑脚本时小房间里的东西比刚拷进去时最多能多出多少（MB，缺省 1024；两条路线都管）：
     # /work 挂的是宿主机的盘（和数据库同盘），不设上限的话一次写飞的脚本能把盘写满。超了强拆、不交回。
     script-disk-limit-mb: ${SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB:1024}
@@ -409,5 +414,8 @@ agentscope:
     interrupt-on-disconnect: false
     # 会话超时 60 分钟（悬浮球问答场景，低于默认 30 不够长思考+工具链）
     session-timeout-minutes: 60
+    # SSE 连接最长存活（毫秒）。框架默认 600000（10 分钟）会先于命令上限 4 小时把主链掐断；
+    # 取 4 小时 ＋ 10 分钟余量（2026-12-09 多审 P1-6）
+    sse-timeout: 15000000
     # 默认 agent 钉死（不带 agentId 的请求也路由到 smartdock-assistant）
     default-agent-id: smartdock-assistant

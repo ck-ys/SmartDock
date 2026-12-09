@@ -1,5 +1,6 @@
 package org.dromara.test.assistant;
 
+import com.smartdock.assistant.engine.core.AssistantRuntimeLimits;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.engine.tools.WorkspaceReadTools;
 import com.smartdock.assistant.engine.tools.WorkspaceWriteTools;
@@ -305,7 +306,8 @@ class WorkspaceJanitorTest {
     /**
      * 第二轮多审 glm54 P2-1：跑脚本用的小房间（tmp/exec-*）平时用完即删；后端中途被杀、或者删失败了，
      * 目录会留在那——原来没有任何清理会扫到它（代码注释里说的「下一次启动前的清理」并不存在），也不占配额。
-     * 现在每日清理顺带扫：一小时没人动过的小房间整体删掉（脚本最长跑 10 分钟，放那么久的不可能还在用）。
+     * 现在每日清理顺带扫：五小时没人动过的小房间整体删掉（脚本最长跑 4 小时，放那么久的不可能还在用；
+     * 2026-12-09 上限从 10 分钟放宽到 4 小时后同步改这条线）。
      * 「没人动过」看的是房间目录<b>和里面所有文件</b>的修改时间——只看目录时间不够，脚本原地覆盖文件不刷新它。
      */
     @Test
@@ -318,19 +320,27 @@ class WorkspaceJanitorTest {
         Files.writeString(busy.resolve("out.txt"), "还在写", StandardCharsets.UTF_8);
         Path fresh = Files.createDirectories(tmp.resolve("exec-fresh000001"));
         Path foreign = Files.createDirectories(tmp.resolve("someone-else"));
+        FileTime sixHoursAgo = FileTime.from(Instant.now().minus(Duration.ofHours(6)));
         FileTime twoHoursAgo = FileTime.from(Instant.now().minus(Duration.ofHours(2)));
-        Files.setLastModifiedTime(stale, twoHoursAgo);
-        Files.setLastModifiedTime(staleFile, twoHoursAgo);
+        Files.setLastModifiedTime(stale, sixHoursAgo);
+        Files.setLastModifiedTime(staleFile, sixHoursAgo);
         Files.setLastModifiedTime(busy, twoHoursAgo);
-        Files.setLastModifiedTime(foreign, twoHoursAgo);
+        Files.setLastModifiedTime(foreign, sixHoursAgo);
 
         assertEquals(0, new WorkspaceJanitor(base).sweepExpired(10), "小房间不是会话，不计入「清了几个会话」");
 
-        assertFalse(Files.exists(stale), "房间和里面的文件都是两小时前的：清掉");
-        assertTrue(Files.exists(busy), "目录时间是旧的、里面刚写过文件：还有人在用，不动");
+        assertFalse(Files.exists(stale), "房间和里面的文件都是六小时前的：清掉");
+        assertTrue(Files.exists(busy), "目录时间是两小时前、里面刚写过文件：还在用（4 小时任务也可能），不动");
         assertTrue(Files.exists(fresh), "刚建的小房间（可能还有脚本在跑）不动");
         assertTrue(Files.exists(foreign), "tmp 下不是我们建的目录不碰");
         assertTrue(Files.isDirectory(tmp), "tmp 目录自己留着");
+    }
+
+    @Test
+    void scriptRoomIdleLineLeavesEnoughGraceOverTheMaxCommandLife() {
+        long commandLifeMillis = Duration.ofSeconds(AssistantRuntimeLimits.UPPER).toMillis();
+        assertTrue(WorkspaceJanitor.SCRIPT_ROOM_IDLE_MILLIS > commandLifeMillis + Duration.ofMinutes(1).toMillis(),
+            "清场线必须高于单条命令上限（4 小时）再留一分钟宽限，否则还在跑的房间会被清掉");
     }
 
     @Test

@@ -1,7 +1,8 @@
 # SmartDock 工具镜像（运行环境与文档工具链 · 施工计划 2026-12-08 第 4.2 节 W2）
 # 里面装「助手写脚本会用到的」文档与数据工具；自检脚本 check_tools.py 一项一项报在不在，
 # 七条黄金场景（/opt/smartdock/scenarios/）在镜像里逐条跑通，证明这套工具真的能用。
-# 安全边界不靠镜像，靠 broker 起小房间时的加固参数：断网、非 root、只读根、tmpfs、去能力、限资源。
+# 安全边界不靠镜像，靠起小房间时的加固参数：非 root（本文件 USER 65534）、限内存、限时；
+# 断网 / 只读根 / tmpfs / 去能力是本地路线那一套，OpenSandbox 路线实测没有（见 deploy/opensandbox/README.md）。
 # 换源构建（内网 / 拉不动官方源时）：
 #   --build-arg BASE_IMAGE=<镜像源>/library/python:3.12-slim
 #   --build-arg APT_MIRROR=<Debian 镜像源主机，如 mirrors.aliyun.com/debian>（空＝官方源 deb.debian.org）
@@ -45,9 +46,9 @@ COPY scripts/check_tools.py /opt/smartdock/check_tools.py
 COPY whitelist.txt /opt/smartdock/whitelist.txt
 COPY scenarios/ /opt/smartdock/scenarios/
 
-# 非 root：65534(nobody)，与 broker 起小房间的 --user 65534:65534 一致；根只读时家目录落在 /tmp（tmpfs）
+# 非 root：65534(nobody)——两条路线都靠这一行；本地路线根只读时家目录落在 /tmp（tmpfs）
 USER 65534:65534
 WORKDIR /work
 
-# 不带命令 docker run 时打一份自检（缺件退出码 1）；broker 平时用 sh -c <命令> 进来，不受它影响
+# 不带命令 docker run 时打一份自检（缺件退出码 1）；平时跑脚本用 sh -c <命令> 进来，不受它影响
 CMD ["python3", "/opt/smartdock/check_tools.py"]

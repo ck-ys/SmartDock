@@ -50,3 +50,5 @@ frontend/data/
 .mimosa/
 # video-agent-kit 插件每次会话往项目根写 .video_agent/plugin_root（内容是本机插件缓存路径，带用户名）
 .video_agent/
+# ZCode/Electron 打包工具散落物（非本仓产物，2026-12-09 实见 appVersion 4.1.2）
+/build-meta.json

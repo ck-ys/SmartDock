@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * 真起进程的命令执行器（{@link RuntimeProbe.CommandRunner} 的生产实现）。
@@ -20,19 +21,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 超时就 {@code destroyForcibly()}，输出各截前 8 KB 并在截了的时候明说（体检只需要第一行，
  * 脚本结果另有截断口径）。等子进程的线程被 {@link Thread#interrupt()} 打断时，子进程同样被杀、结果带「被打断」的标记。</p>
  */
-public class ProcessCommandRunner implements RuntimeProbe.CommandRunner {
+public class ProcessCommandRunner implements StreamingCommandRunner {
 
     private static final Logger log = LoggerFactory.getLogger(ProcessCommandRunner.class);
     private static final int CAPTURE_BYTES = 8192;
     /** 输出被截断时接在末尾的一句（第二轮多审 glm54 P2-3）。不说的话，模型以为脚本只有这么点输出——报错常在最后几行 */
     static final String TRUNCATED_MARK = "\n…（输出超过 " + CAPTURE_BYTES + " 个字符，后面的没带回，已截断）";
-    /** 二进制 / 非 UTF-8 的标记（板 v2.3，2026-12-09；3B·B 层「输出是二进制」） */
-    static final String BINARY_MARK = "（二进制或非 UTF-8 输出，已跳过）";
+    /** 二进制 / 非 UTF-8 的标记（板 v2.3，2026-12-09；3B·B 层「输出是二进制」）。公开：落全文文件时要按它跳过 */
+    public static final String BINARY_MARK = "（二进制或非 UTF-8 输出，已跳过）";
     /** 替换字符占采样输出的比例达到这道线，就按二进制处理（GBK 文本、图片、压缩包都落在这里） */
     private static final double BINARY_RATIO = 0.10;
     private static final int BINARY_MIN_REPLACEMENTS = 8;
     /** 超时后先 SIGTERM，宽限这么久还不退才强杀（板 v2.3：宽限 30 秒，对齐 K8s 默认） */
     static final Duration DEFAULT_TERMINATE_GRACE = Duration.ofSeconds(30);
+    /** 体检命令用的短宽限：探活只是问一句，用 30 秒会把「重新检测」拖过前端请求上限（多审 P1-9） */
+    static final Duration PROBE_TERMINATE_GRACE = Duration.ofSeconds(2);
 
     private final Duration terminateGrace;
 
@@ -48,6 +51,16 @@ public class ProcessCommandRunner implements RuntimeProbe.CommandRunner {
 
     @Override
     public RuntimeProbe.CmdResult run(List<String> argv, Duration timeout) {
+        return execute(argv, timeout, null);
+    }
+
+    /** 边跑边回流（三层时钟）：每一片输出到手就交给听众，其余口径与 {@link #run} 完全一致 */
+    @Override
+    public RuntimeProbe.CmdResult runStreaming(List<String> argv, Duration timeout, OutputListener listener) {
+        return execute(argv, timeout, listener);
+    }
+
+    private RuntimeProbe.CmdResult execute(List<String> argv, Duration timeout, OutputListener listener) {
         ProcessBuilder pb = new ProcessBuilder(new ArrayList<>(argv));
         pb.redirectErrorStream(false);
         Process p = null;
@@ -57,8 +70,8 @@ public class ProcessCommandRunner implements RuntimeProbe.CommandRunner {
             StringBuilder err = new StringBuilder();
             AtomicBoolean outCut = new AtomicBoolean();
             AtomicBoolean errCut = new AtomicBoolean();
-            Thread tOut = reader(p.getInputStream(), out, outCut);
-            Thread tErr = reader(p.getErrorStream(), err, errCut);
+            Thread tOut = reader(p.getInputStream(), out, outCut, tap(listener, true));
+            Thread tErr = reader(p.getErrorStream(), err, errCut, tap(listener, false));
             boolean finished = p.waitFor(Math.max(1, timeout.toMillis()), TimeUnit.MILLISECONDS);
             if (!finished) {
                 // 先礼后兵（板 v2.3）：destroy() = 请它自己退（信号）；宽限到点还不退才 destroyForcibly()。
@@ -101,9 +114,30 @@ public class ProcessCommandRunner implements RuntimeProbe.CommandRunner {
         }
     }
 
-    /** 真正起进程的那一句。单独成方法：单测要换掉它，好抓住「刚才起的那个子进程」验它有没有被杀 */
+    /** 真起进程的那一句。单独成方法：单测要换掉它，好抓住「刚才起的那个子进程」验它有没有被杀 */
     protected Process startProcess(ProcessBuilder pb) throws IOException {
         return pb.start();
+    }
+
+    /** 把听众包装成「两路分开、异常吞掉」的回调：读流线程不许因为听众抛错而提前死掉 */
+    private static Consumer<String> tap(OutputListener listener, boolean stdout) {
+        if (listener == null) {
+            return null;
+        }
+        return chunk -> {
+            if (chunk == null || chunk.isEmpty()) {
+                return;
+            }
+            try {
+                if (stdout) {
+                    listener.stdout(chunk);
+                } else {
+                    listener.stderr(chunk);
+                }
+            } catch (RuntimeException ignored) {
+                // 听众自己出错（比如登记簿被清空）不该影响命令跑完：读流继续
+            }
+        };
     }
 
     /**
@@ -112,13 +146,17 @@ public class ProcessCommandRunner implements RuntimeProbe.CommandRunner {
      * 「输出太长，已截断」要到 16 KB 才触发——这个执行器永远给不出超过 8192 的输出，那句在生产上走不到。
      */
     private static Thread reader(java.io.InputStream in, StringBuilder sink,
-                                 AtomicBoolean truncated) {
+                                 AtomicBoolean truncated, Consumer<String> tap) {
         Thread t = new Thread(() -> {
             boolean cut = false;
             try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                 char[] buf = new char[1024];
                 int n;
                 while ((n = r.read(buf)) > 0) {
+                    if (tap != null) {
+                        // 实时回流放在截断判断之前：长任务的全文、最后活动时间都不受「只留前 8 KB」影响
+                        tap.accept(new String(buf, 0, n));
+                    }
                     if (cut) {
                         continue;
                     }

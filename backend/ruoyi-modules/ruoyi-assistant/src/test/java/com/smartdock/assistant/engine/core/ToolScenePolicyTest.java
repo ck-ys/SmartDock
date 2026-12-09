@@ -42,10 +42,10 @@ class ToolScenePolicyTest {
         Scene chat = ToolScenePolicy.decide(full(false, false, false));
         assertEquals("chat", chat.key());
         assertEquals("纯聊天", chat.title());
-        // 附录 C.2 ① 点名的十件，一件不少
-        Set<String> expect = Set.of("execute", "doc_toolbox", "convert_document",
+        // 附录 C.2 ① 点名的十件 ＋ 三层时钟的 job_output（2026-12-09），一件不少
+        Set<String> expect = Set.of("execute", "job_output", "doc_toolbox", "convert_document",
             "read_file", "grep_files", "glob_files", "list_files", "write_file", "edit_file", "read_attachment");
-        assertEquals(expect, chat.hidden(), "纯聊天该摘的十件要与规格逐字对上");
+        assertEquals(expect, chat.hidden(), "纯聊天该摘的十一件要与规格逐字对上");
     }
 
     @Test
@@ -57,6 +57,7 @@ class ToolScenePolicyTest {
         assertFalse(files.hidden().contains("read_file"), "有文件时 read_file 要回来");
         assertFalse(files.hidden().contains("doc_toolbox"), "有文件时 doc_toolbox 要回来");
         assertTrue(files.hidden().contains("execute"), "没说要用脚本时 execute 仍摘");
+        assertTrue(files.hidden().contains("job_output"), "没有后台任务时 job_output 也摘");
     }
 
     @Test
@@ -88,17 +89,17 @@ class ToolScenePolicyTest {
     void chatGivenHasNoExecutionOrWriteClassTools() {
         Scene chat = ToolScenePolicy.decide(full(false, false, false));
         Set<String> given = givenOf(chat);
-        for (String name : List.of("execute", "doc_toolbox", "convert_document",
+        for (String name : List.of("execute", "job_output", "doc_toolbox", "convert_document",
             "write_file", "edit_file", "list_files", "read_file", "grep_files", "glob_files", "read_attachment")) {
             assertFalse(given.contains(name), "纯聊天的 given 里不该有 " + name);
         }
     }
 
-    /** given ∪ hidden = allToolNames（16 项，不掉工具）；两边都不许冒出名册外的名字 */
+    /** given ∪ hidden = allToolNames（17 项，不掉工具）；两边都不许冒出名册外的名字 */
     @Test
     void givenUnionHiddenCoversAllToolNamesForEveryScene() {
         Set<String> all = ToolRegistry.allToolNames();
-        assertEquals(16, all.size(), "注册表 16 项是三档对账的基准");
+        assertEquals(17, all.size(), "注册表 17 项是三档对账的基准");
         for (SceneFacts facts : List.of(
             full(false, false, false),
             full(true, false, false),

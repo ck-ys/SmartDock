@@ -302,9 +302,13 @@ class CommandScreeningTest {
         for (String cmd : new String[] {
             "python3 -m http.server 8000",
             "python -m http.server",
+            "python3 -u -m http.server",
+            "python3 -X dev -m http.server",
+            "python3.12 -m http.server",
             "tail -f run.log",
             "tail -n 50 --follow run.log",
-            "tail -Fn 100 app.log"}) {
+            "tail -Fn 100 app.log",
+            "tail -100f run.log"}) {
             CommandScreening.Verdict v = screen(cmd);
             assertFalse(v.ok(), "要拒绝：" + cmd);
             assertTrue(v.reason().contains("不会自己结束"), cmd + " → " + v.reason());
@@ -314,8 +318,15 @@ class CommandScreeningTest {
     /** 反向：长得像但不是常驻的，照常放行（新规则不许误伤） */
     @Test
     void commandsThatMerelyLookSimilarAreStillAllowed() {
-        for (String cmd : new String[] {"tail -n 50 run.log", "python -m json.tool a.json", "python3 script.py"}) {
-            assertTrue(screen(cmd).ok(), "不该拒绝：" + cmd);
+        for (String cmd : new String[] {
+            "tail -n 50 run.log",
+            "python -m json.tool a.json",
+            "python3 script.py",
+            // 引号里的字面量不是命令（多审：旧规则把这三条误拒）
+            "grep -n \"tail -f\" notes.md",
+            "echo \"python -m http.server 8000\"",
+            "python3 -c 'print(\"tail -f\")'"}) {
+            assertTrue(screen(cmd).ok(), "不该拒绝：" + cmd + " → " + screen(cmd).reason());
         }
     }
 

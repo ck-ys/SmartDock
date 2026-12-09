@@ -1562,6 +1562,8 @@ const GROUP_META: Record<string, { title: string; icon: string }> = {
   list_files: { title: '列目录', icon: 'file' },
   doc_toolbox: { title: '文档工具箱', icon: 'file' },
   execute: { title: '运行脚本', icon: 'play-circle' },
+  // 运行环境板 v2.3 三层时钟（2026-12-09）：查后台脚本结果（和运行脚本同类目）
+  job_output: { title: '查任务结果', icon: 'play-circle' },
   convert_document: { title: '转成 PDF', icon: 'file' },
   search_knowledge: { title: '知识库', icon: 'book' },
   todo_write: { title: '任务清单', icon: 'check-circle' },

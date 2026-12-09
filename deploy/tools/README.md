@@ -1,8 +1,9 @@
 # SmartDock 工具镜像（deploy/tools）
 
 给助手跑脚本用的「工具间」：一个装好文档与数据工具的镜像。安全边界**不靠镜像**——
-断网、非 root、只读根、限内存这些墙由运行代理（broker）起一次性小房间时加（见
-`deploy/broker/` 与施工计划 3.2 节）；镜像只负责「工具有没有、好不好使」。
+非 root、去能力、限内存、进程数上限这些墙由沙箱服务起一次性小房间时加（非 root 与去能力靠镜像的
+`USER 65534` 自带；见 `deploy/opensandbox/`）；断网、只读根这个版本没有，管理台「加固清单」会如实标 ✗。
+镜像只负责「工具有没有、好不好使」。
 
 ## 镜像里有什么
 
@@ -40,7 +41,7 @@ docker build -t smartdock-tools:1.0 \
 
 ```sh
 docker run --rm smartdock-tools:1.0            # 不带命令 → 默认打自检
-# 或在 broker 里：/v1/ping 会对镜像跑一次 python3 /opt/smartdock/check_tools.py（结果缓存 5 分钟）
+# 管理台体检第 3 步也会对镜像跑一次 python3 /opt/smartdock/check_tools.py（结果进缺件卡）
 ```
 
 输出一行 JSON：`{"ok":true,"items":[{"key","label","present","version","impact"},...]}`。
@@ -75,7 +76,7 @@ cjk-fonts / pandoc / poppler / jq / git / zip / unzip。**再加上**：`whiteli
 docker run --rm -v "$PWD/evidence:/work" smartdock-tools:1.0 \
   python3 /opt/smartdock/scenarios/run_golden.py
 
-# 2) 服务器上一条命令（用与 broker 一字不差的加固参数起一次性容器；推荐）
+# 2) 服务器上一条命令（用最严的一套加固参数起一次性容器；推荐）
 ./run-on-host.sh smartdock-tools:1.0 /tmp/golden-evidence
 
 # 3) 本机开发（装了 pandas 等四个库就能跑大部分；s05 要 LibreOffice 只能在服务器跑）

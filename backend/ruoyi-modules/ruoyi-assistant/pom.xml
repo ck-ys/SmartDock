@@ -61,6 +61,15 @@
             <!-- scope 一律 compile 不设 provided：starter 需要运行时 classpath（Task 0 口径） -->
         </dependency>
 
+        <!-- OpenSandbox 官方 Java SDK（运行环境与工具链板 R16-2 / R13，2026-12-09）：
+             跑脚本的沙箱由 server 开，后端只发 HTTP；全机只有 server 握 docker.sock。
+             版本钉死 1.3.0（与 12 上 server release-1.1.0 / execd release-1.3.0 配套，STEP 0 实测）。 -->
+        <dependency>
+            <groupId>com.alibaba.opensandbox</groupId>
+            <artifactId>sandbox</artifactId>
+            <version>1.3.0</version>
+        </dependency>
+
         <!-- ===== 项目基础件 ===== -->
         <dependency>
             <groupId>org.dromara</groupId>

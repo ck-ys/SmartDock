@@ -155,9 +155,9 @@
 
       <!-- ============ 运行环境（第二道门，Q4-1 / Q5-1 / Q15-1；只授超管） ============ -->
       <div v-show="tab === 'runtime'" v-if="canRuntime" class="adm-pane">
-        <!-- 运行代理（broker）路线：两栏布局，照模拟界面 m1a / m9a（20261208-runenv 施工计划 4.4 / 裁定 11）。
+        <!-- 沙箱服务（OpenSandbox）路线：两栏布局，照模拟界面 m1a / m9a（20261208-runenv 施工计划 4.4 / 裁定 11；20261209 STEP 3 换沙箱）。
              布局由后端下发的 route 决定，前端不在本地猜；两栏与缺件卡的文字全部用后端下发的字符串，前端只负责摆 -->
-        <section v-if="rtPane === 'broker'" class="adm-sec rt-sec" v-loading="rtLoading">
+        <section v-if="rtPane === 'sandbox'" class="adm-sec rt-sec" v-loading="rtLoading">
           <div class="sec-head">
             <div class="sec-ttl"><b>运行环境</b></div>
             <div class="rt-head-right">
@@ -176,7 +176,7 @@
           <div v-if="rtMissing" class="rt-miss">
             <div class="rt-card">
               <div class="rt-card-head">
-                <b class="rt-card-ttl">这台机器缺 {{ rtMissing.count }} 样</b>
+                <b class="rt-card-ttl">沙箱环境缺 {{ rtMissing.count }} 样</b>
                 <span class="rt-badge">只提醒</span>
               </div>
               <p class="rt-card-note">{{ rtMissing.note }}</p>
@@ -199,7 +199,7 @@
             </div>
           </div>
 
-          <!-- 两栏（照 m1a）：栏一「这台机器」是标签—值行；栏二「这个服务进程」行首字形按 rowGlyph -->
+          <!-- 两栏（照 m1a）：栏一「沙箱服务」是标签—值行；栏二「这个服务进程」行首字形按 rowGlyph -->
           <div class="rt-cols">
             <div v-if="rtHostLayer" class="rt-card">
               <div class="rt-card-head">
@@ -372,7 +372,7 @@
         </section>
 
         <!-- 还没拿到检测结果（第一次读、或读失败）：只画标题和一行话。以前这里先画本地路线那一整套、
-             数据到了再换成 broker 两栏——加载遮罩底下会闪一帧旧布局（主审视觉验收抓到，2026-12-08） -->
+             数据到了再换成沙箱两栏——加载遮罩底下会闪一帧旧布局（主审视觉验收抓到，2026-12-08） -->
         <section v-else class="adm-sec rt-sec rt-wait" v-loading="rtLoading">
           <div class="sec-head">
             <div class="sec-ttl"><b>运行环境</b></div>
@@ -3552,9 +3552,9 @@ const rtTone = computed(() => {
   return rt.value.status === 'UNAVAILABLE' ? 'danger' : 'info';
 });
 /**
- * 两种布局由后端下发的 route 决定（20261208-runenv 裁定 11）：broker = 两栏新布局（照 m1a / m9a），
+ * 两种布局由后端下发的 route 决定（20261208-runenv 裁定 11）：sandbox = 两栏新布局（照 m1a / m9a），
  * local / 旧后端没这个字段 = 现有布局，前端不在本地猜。
- * 三句话案（页头说明 / 开关说明 / 加固清单副标题）在 ./runtimePane.ts（broker 照施工计划 3.3 逐字，
+ * 三句话案（页头说明 / 开关说明 / 加固清单副标题）在 ./runtimePane.ts（sandbox 照施工计划 3.3 改写，
  * 本地沿用今天页面上的原句），逐字钉了单测；这里只管取。
  */
 const rtPane = computed(() => paneMode(rt.value));
@@ -4205,7 +4205,7 @@ const CAP_DESC: Record<string, string> = {
   list_files: '列出本会话文件夹里已有的文件（路径 / 行数 / 第几版 / 更新时间），只读。',
   // 写文件总板 v1.2（2026-12-05）Q6-1：文档工具箱每次都问；原件只读、产出一律另存为新文件
   doc_toolbox: '看看或处理本会话里的 Excel / Word / PPT（看结构、读文字、按列改值、替换文字、转格式）；原件不动，结果另存为新文件。',
-  execute: '在隔离容器里跑一段脚本（不联网、非 root、只挂本会话的文件）；危险命令和不在白名单的命令直接拒绝。需要管理员先打开「运行环境」。'
+  execute: '在隔离沙箱里跑一段脚本（非 root、只挂本会话的文件；断网与否看部署）；危险命令和不在白名单的命令直接拒绝。需要管理员先打开「运行环境」。'
 };
 function capDesc(row: TgRowUi): string {
   const first = row.toolNames[0];
@@ -8265,7 +8265,7 @@ onMounted(() => {
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }
-/* ===== broker 路线两栏布局（20261208-runenv 施工计划 4.4，照模拟界面 m1a / m9a）：安静边框、小标签，不用渐变辉光 ===== */
+/* ===== 沙箱路线两栏布局（20261208-runenv 施工计划 4.4，照模拟界面 m1a / m9a）：安静边框、小标签，不用渐变辉光 ===== */
 /* 页头说明独占一行（m1a：标题行下面一句） */
 .rt-head-note {
   margin: 6px 0 0;

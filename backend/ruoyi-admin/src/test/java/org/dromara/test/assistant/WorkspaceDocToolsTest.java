@@ -880,10 +880,12 @@ class WorkspaceDocToolsTest {
 
     @Test
     void theListTellsTheAssistantWhichFilesAreOriginals() throws Exception {
-        upload("费用.xlsx", xlsx());
+        // 期望值必须是「上传的那一份」的字节数：POI 每次生成都会往 docProps/core.xml 写当前时间，
+        // 同一份样张生成两次的压缩长度会差 1 字节（2026-12-09 实测 3442 / 3443 两个值都会出现）。
+        byte[] original = upload("费用.xlsx", xlsx());
         WorkspaceFile row = listed("费用.xlsx");
         assertTrue(row != null && row.original());
-        assertEquals(xlsx().length, row.bytes());
+        assertEquals(original.length, row.bytes());
     }
 
     @Test

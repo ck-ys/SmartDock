@@ -6,6 +6,7 @@ import com.smartdock.assistant.engine.runtime.AssistantRuntimeProbeHolder;
 import com.smartdock.assistant.engine.runtime.ProcessCommandRunner;
 import com.smartdock.assistant.engine.runtime.RuntimeConfig;
 import com.smartdock.assistant.engine.tools.ConvertDocumentTool;
+import com.smartdock.assistant.engine.tools.JobOutputTool;
 import com.smartdock.assistant.engine.tools.RuntimeExecTool;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.engine.tools.WorkspaceDocTools;
@@ -221,7 +222,14 @@ public final class ToolRegistry {
                 AssistantRuntimeProbeHolder::probe,
                 RuntimeConfig.dockerBin()),
             d -> AssistantRuntimeGate.ready(),
-            true)
+            true),
+        // 查后台脚本结果（运行环境与工具链板 v2.3「三层时钟」决定①，2026-12-09）：
+        // execute 跑超过前台 120 秒会转后台返任务号，模型用本工具按任务号查进度 / 结果。
+        // 只读、不弹卡；可用条件与 execute 同源（没有运行环境就没有后台任务可查）。
+        new ToolSpec(Set.of("job_output"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new JobOutputTool(d.aguiThreadId()),
+            d -> AssistantRuntimeGate.ready(), false)
     );
 
     /** 写 / 改 / 列目录三件共用（Q3-2 登记表三条：管理页各占一行，档位可分别收紧）。 */
@@ -384,7 +392,7 @@ public final class ToolRegistry {
         Map<String, Set<String>> out = new LinkedHashMap<>();
         for (String name : allToolNames()) {
             out.put(name, switch (name) {
-                case "execute" -> Set.of("execute");
+                case "execute", "job_output" -> Set.of("execute");
                 case "read_attachment", "read_file", "grep_files", "glob_files", "list_files",
                      "write_file", "edit_file", "doc_toolbox", "convert_document" -> Set.of("file");
                 default -> Set.of("interactive");
@@ -435,6 +443,8 @@ public final class ToolRegistry {
         Map.entry("convert_document", new ToolMeta("转成 PDF", "执行", 1, "管理员启用文档转换、有工人在线时才可用",
             "mid", "把本会话的 PPT 转成 PDF，结果另存为新文件，原文件只读")),
         Map.entry("execute", new ToolMeta("运行脚本", "执行", 1, "管理员打开运行环境、三步检测全过后才可用",
-            "high", "在隔离容器里跑脚本（不联网、非 root、只挂本会话文件夹），危险命令直接拒绝"))
+            "high", "在隔离容器里跑脚本（不联网、非 root、只挂本会话文件夹），危险命令直接拒绝")),
+        Map.entry("job_output", new ToolMeta("查任务结果", "查询", 1, "只有跑脚本转到后台时才有任务可查",
+            "low", "查后台脚本跑到哪了、结果是什么"))
     );
 }

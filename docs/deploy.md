@@ -21,7 +21,7 @@ npm ci && npm run build:prod
 **后端镜像默认会装 docker 客户端**（只有旧路线「后端直连 Docker」要用，见第 4 节「运行环境」；只装客户端，
 不装守护进程）。这一步发生在 `docker compose build backend` 的时候，构建机要连得上至少一个 Docker 软件源：
 
-- 构建机不通外网、走运行代理（broker）路线、或不需要跑脚本：`INSTALL_DOCKER_CLI=false docker compose up -d --build backend`
+- 构建机不通外网、走沙箱服务（OpenSandbox）路线、或不需要跑脚本：`INSTALL_DOCKER_CLI=false docker compose up -d --build backend`
   （也可以写进 `deploy/.env`）。这样出来的镜像用不了旧路线：走旧路线时，管理台那页第一步会显示没找到 docker 命令。
 - 有自己的软件源：`DOCKER_CE_MIRRORS="地址1 地址2"`（多个地址用引号包住），构建时按顺序试。
   默认是国内两个镜像站打头、官方源兜底。
@@ -74,74 +74,93 @@ docker compose up -d
 
 ### 运行环境（跑脚本，可选）
 
-「运行环境」默认关。打开后助手可以在隔离容器里跑脚本：不联网、非 root、只挂本会话的文件、
-限时 / 限内存，跑完容器就拆。有两条路线：
+「运行环境」默认关。打开后助手可以在隔离沙箱里跑脚本：非 root、只挂本会话的文件、限时 / 限内存，
+跑完沙箱就拆。有两条路线：
 
-| 路线 | 谁去敲 docker 命令 | 适合 | 代价 |
+| 路线 | 谁去开容器 | 适合 | 代价 |
 |---|---|---|---|
-| **运行代理（broker，推荐）** | 一个单独的小服务 broker，后端经内部网络请它代跑 | 后端也在容器里（本 compose 默认就是） | 多一个常驻容器（broker），多构建一个工具镜像 |
+| **沙箱服务（OpenSandbox，推荐）** | 一个单独的服务 opensandbox，后端通过官方 Java SDK 交给它 | 后端也在容器里（本 compose 默认就是） | 多一个常驻容器（opensandbox），多构建一个工具镜像 |
 | 旧路线：后端直连 | 后端自己敲 docker 命令 | 裸机部署，或本来就把 Docker 控制通道交给后端 | 后端容器 = 这台机器的最高权限；后端换成非 root 账号后，跑脚本会在「把房间交给小房间账号」那一步失败 |
 
-#### 路线一：运行代理（broker）
+#### 路线一：沙箱服务（OpenSandbox）
 
-后端不装 docker 客户端、不接控制通道。broker 是这套栈里唯一能控制宿主机 Docker 的服务，只认五件事
-（探活 / 领票 / 体检 / 跑一个任务 / 强拆，协议见 `deploy/broker/README.md`）：镜像、加固参数、挂哪个目录都由它自己定，
-后端说了不算；跑和体检还必须带一张 30 秒有效、只能用一次的票。会话文件夹不用迁：broker 查后端容器的挂载表，
-把后端看到的 `/app/data/assistant-workspace` 换成宿主机上的同一份，再挂进小房间。
+后端不装 docker 客户端、不接控制通道。opensandbox 是这套栈里唯一能控制宿主机 Docker 的服务（全机只有它握
+`docker.sock`），后端用官方 Java SDK 和它说话。镜像、加固参数、挂哪个目录、任务限时都由后端决定，它只执行
+（`deploy/opensandbox/README.md`）。
+
+**沙箱里实测有哪些墙**（2026-12-09 在测试机上量的，这个版本）：非 root、去掉系统权限——靠工具镜像的
+`USER 65534` 自带；内存上限 512 MiB（这个版本还给 1 GiB 交换分区）；进程数上限 4096。
+**断网、根目录只读这两道没有。** 管理台「加固清单」逐项如实标，没量的写「没测」，不冒充通过。
 
 打开步骤：
 
-1. 生成令牌（只放环境变量，别写进源码）：
+1. 准备配置和钥匙（钥匙只放环境变量，别写进源码）：
 
    ```bash
-   openssl rand -base64 24
-   # 写进 deploy/.env（已 gitignore）：
-   #   SMARTDOCK_BROKER_TOKEN=<上面生成的值>
-   #   BROKER_SOURCE_CONTAINER=smartdock-backend      # compose 里 backend 的 container_name
+   cd deploy
+   cp opensandbox/config.toml.example opensandbox/config.toml
+   openssl rand -hex 16          # 这把钥匙两边共用
    ```
 
-2. 起 broker 并构建工具镜像（在 `deploy/` 目录）：
+   改 `opensandbox/config.toml` 两处：`api_key` 填上面生成的值；`allowed_host_paths` 填会话文件夹在
+   宿主机上的绝对路径。再写进 `deploy/.env`（已 gitignore）：
 
    ```bash
-   docker compose --profile tools up -d --build
+   SMARTDOCK_RUNTIME_SANDBOX_API_KEY=<上面生成的值>
+   SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE=/绝对路径/assistant-workspace
    ```
+
+   后端容器里的会话文件夹默认落在 compose 的 `${SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE:-./data/assistant-workspace}`，
+   所以这个值通常就是 `deploy/data/assistant-workspace` 的绝对路径。**已有会话文件的部署先迁数据**：
+   这一行挂上之后，卷里原来的会话文件夹会被这个宿主机目录盖住（数据还在卷里），拷贝命令见 compose 里的注释。
+
+2. 构建工具镜像并查它的 digest（在 `deploy/` 目录）：
+
+   ```bash
+   docker compose --profile tools build tools
+   docker image inspect --format '{{.Id}}' smartdock-tools:1.0
+   ```
+
+   把查到的 `sha256:…` 写进 `.env` 的 `SMARTDOCK_RUNTIME_SANDBOX_IMAGE`。**镜像必须按 digest 钉死**：
+   非 root 和能力清零是镜像本身的属性，只写名字的话下次构建 / 拉取可能换成另一份镜像，这两道墙就静默失效了。
 
    工具镜像里有 Python 3.12、pandas / openpyxl / python-docx / python-pptx、LibreOffice、中文字体（Noto Sans CJK）、
    pandoc、poppler（pdftotext）、jq、git、zip / unzip。体积较大，首次构建要能访问 apt / pip 源；连不上官方源的机器在 `.env`
    里设 `TOOLS_APT_MIRROR` / `TOOLS_PIP_INDEX_URL` / `TOOLS_BASE_IMAGE`（见 `.env.example`）。
 
-   构建完**先打一次探活**：`curl -s -H "Authorization: Bearer <BROKER_TOKEN>" http://127.0.0.1:<BROKER_PORT>/v1/ping`
-   （在 broker 容器内部网络里打；或从同机的另一个容器打）。回 `ok:true` 且带 `docker.serverVersion` 才算真起来——
-   单测用替身顶替 docker，抓不到「`docker version` 的模板写错」这类只有真引擎才会暴露的问题。这一步
-   换 Docker 版本、换基底镜像之后都要重做一遍。
+3. 起沙箱服务并让后端读到新环境变量：
 
-3. 让后端读到新环境变量：`docker compose up -d backend`。这条路用不上后端镜像里的 docker 客户端，
-   可以在 `.env` 里设 `INSTALL_DOCKER_CLI=false` 再 `--build`（后端镜像里不再有 docker 命令）。
+   ```bash
+   docker compose --profile tools up -d opensandbox
+   docker compose up -d backend
+   ```
+
+   这条路用不上后端镜像里的 docker 客户端，可以在 `.env` 里设 `INSTALL_DOCKER_CLI=false` 再 `--build`
+   （后端镜像里不再有 docker 命令）。
 
 4. 到「AI 助手管理 → 运行环境」点「重新检测」，三步全绿后打开「允许助手跑脚本」。
 
-打开后每次使用前都会探一次 broker（3 秒）；探不通就把这一趟判为没跑，不会降级到本机执行。开关开着而状态
+打开后每次使用前都会探一次沙箱服务（3 秒）；探不通就把这一趟判为没跑，不会降级到本机执行。开关开着而状态
 不是「可用」时，每 60 秒自动复检一次，三步又全绿就自动恢复（等不及可以点「重新检测」）。
 
-小房间的参数（`.env` 里可调）：768 MB 内存（硬上限，不用交换分区）/ 1 核 / 128 个进程 / 断网 / 非 root（65534）/ 去掉全部系统权限 /
-根目录只读（只有工作目录和一个 64 MB 的 `/tmp` 可写）；同时最多 2 个（`BROKER_MAX_JOBS`，体检也占名额；
-4 核机器建议改成 1）。
+小房间的参数：512 MiB 内存 / 1 核 / 非 root（65534）；一个任务一个沙箱，用完即删；全机同时最多 2 个
+（体检也占名额）；带我们标签、起了超过 5 小时的沙箱每 10 分钟清一次（正常最晚 4 小时）。
 
-**写盘也有上限**（两条路线都管）：Docker 只限内存 / CPU / 进程数，不限写盘。一趟脚本在小房间里写出来的东西
-比刚拷进去时多出 `SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB`（默认 1024 MB）以上，小房间就被强拆、结果不交回，
+**写盘也有上限**（两条路线都管）：一趟脚本在小房间里写出来的东西比刚拷进去时多出
+`SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB`（默认 1024 MB）以上，沙箱就被强拆、结果不交回，
 助手收到「写盘超过上限」。工作目录挂的是宿主机的盘（多半和数据库同盘），别把它调得比空闲空间还大。
 
-这一路的「加固清单」是量出来的：broker 在真实的小房间里逐项看身份、网卡、内存上限、进程数上限、系统权限、
+这一路的「加固清单」是量出来的：体检时在真实的测试沙箱里逐项看身份、网卡、内存上限、进程数上限、系统权限、
 根目录是否只读；没量的那一行写「没测」，不冒充通过。
 
 **页面怎么读**（服务器明明有 Docker，页面却写「自己没有 docker」——这是对的，不是检测坏了）：
 
 - 「这个服务进程」一栏说的是后端自己：它不装 docker、不接控制通道，这一行写「自己没有 docker」才是安全的；
   反过来写「自己就能连上 Docker」才是要拆控制通道的警告。
-- 「这台机器」一栏是 broker 在宿主机上量出来的：Docker 版本、上次体检有没有真跑通、磁盘余量、最近检测时间。
+- 「沙箱服务」一栏是它报的：在不在应答、固定镜像、宿主目录、上次体检有没有真跑通、最近检测时间。
 - 后端刚重启过时，库里存的结论还是「可用」，可量到的数只在内存里、重启就没了：页面如实写「没量：后端刚重启过，
   上次量到的数丢了；一分钟内会自动重量」，不用手点。
-- 三步哪一步没过，「怎么接上」会给一条能直接复制的命令（起 broker / 构建工具镜像 / 给后端容器的会话文件夹挂一个卷）。
+- 三步哪一步没过，「怎么接上」会给一条能直接复制的命令（起沙箱服务 / 构建工具镜像 / 查镜像 digest / 配宿主目录）。
 
 #### 路线二：旧路线（后端直连 Docker）
 

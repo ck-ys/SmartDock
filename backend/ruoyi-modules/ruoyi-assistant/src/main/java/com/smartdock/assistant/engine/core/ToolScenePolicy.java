@@ -121,6 +121,8 @@ public final class ToolScenePolicy {
         List<String> why = new ArrayList<>();
         hidden.add("execute");
         why.add("execute：手头有文件先处理文件；要跑脚本请直接说「用脚本跑」");
+        hidden.add("job_output");
+        why.add("job_output：没有脚本在后台跑，没有任务可查；说了要用脚本跑之后自动回来");
         addTenantNotes(facts, why);
         return new Scene(SCENE_FILES, "手头有文件", hidden, why);
     }

@@ -39,12 +39,13 @@ public class WorkspaceJanitor {
 
     /** 保留期：30 天没访问就清 */
     public static final long RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000;
-    /** 跑脚本的小房间（{@code tmp/exec-*}）这么久没人动过就清：一趟脚本最多跑 10 分钟，一小时没动的不可能还在用 */
-    public static final long SCRIPT_ROOM_IDLE_MILLIS = 60L * 60 * 1000;
+    /** 跑脚本的小房间（{@code tmp/exec-*}）和全文输出暂存（{@code tmp/output-*}）这么久没人动过就清：
+     *  一趟脚本最长 4 小时，5 小时没动的不可能还在用 */
+    public static final long SCRIPT_ROOM_IDLE_MILLIS = 5L * 60 * 60 * 1000;
     /** s/<租户>/<用户>/<会话>：会话文件夹在 s 树里的深度 */
     private static final int SESSION_DEPTH = 3;
-    /** 小房间的目录名开头（{@code RuntimeExecTool} 建的）；tmp 下别的东西不归这里管 */
-    private static final String SCRIPT_ROOM_PREFIX = "exec-";
+    /** 小房间与全文输出暂存的目录名开头（{@code RuntimeExecTool} 建的）；tmp 下别的东西不归这里管 */
+    private static final List<String> SCRIPT_ROOM_PREFIXES = List.of("exec-", "output-");
 
     private final Path base;
 
@@ -83,11 +84,12 @@ public class WorkspaceJanitor {
     }
 
     /**
-     * 清掉一小时没人动过的脚本小房间（{@code tmp/exec-*}），返回清掉的个数。
+     * 清掉五小时没人动过的脚本小房间（{@code tmp/exec-*}），返回清掉的个数。
      *
      * <p>小房间正常用完即删（{@code RuntimeExecTool} 的 finally）；后端被强杀、或删到一半失败时会留下来，
      * 原来没有任何地方清它们，也不占配额（第二轮多审 glm54 P2-1，2026-12-06）。「没人动过」= 房间目录和
-     * 里面所有文件的修改时间全都超过一小时——只看目录自己的时间不够，脚本往子目录里写、原地覆盖文件都不刷新它。</p>
+     * 里面所有文件的修改时间全都超过五小时——只看目录自己的时间不够，脚本往子目录里写、原地覆盖文件都不刷新它。
+     * 2026-12-09 起脚本上限从 10 分钟放宽到 4 小时，这条线同步放到 5 小时（4 小时 ＋ 1 小时余量）。</p>
      *
      * <p>只认 {@code exec-} 开头、真是目录、目录链没被换成链接的；{@code tmp} 下不是我们建的东西不碰。</p>
      */
@@ -108,7 +110,8 @@ public class WorkspaceJanitor {
         for (WorkspaceTree.Entry e : rooms) {
             Path room = e.path();
             String name = room.getFileName() == null ? "" : room.getFileName().toString();
-            if (e.link() || !e.attrs().isDirectory() || !name.startsWith(SCRIPT_ROOM_PREFIX)) {
+            if (e.link() || !e.attrs().isDirectory()
+                || SCRIPT_ROOM_PREFIXES.stream().noneMatch(name::startsWith)) {
                 continue;
             }
             Path real = realOrNothing(room);
@@ -121,7 +124,7 @@ public class WorkspaceJanitor {
                 }
                 WorkspaceTree.deleteRecursively(real, this::deleteEntry);
                 deleted++;
-                log.info("[WorkspaceJanitor] 清掉一小时没人动过的脚本小房间: {}", real);
+                log.info("[WorkspaceJanitor] 清掉五小时没人动过的脚本小房间: {}", real);
             } catch (IOException ex) {
                 log.warn("[WorkspaceJanitor] 脚本小房间没清掉（下次清理接着清） {}: {}", real, ex.getMessage());
             }

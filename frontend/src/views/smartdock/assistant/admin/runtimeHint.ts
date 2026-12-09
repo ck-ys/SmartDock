@@ -1,12 +1,12 @@
 /**
- * 运行环境页「怎么接上」那块话（写文件总板 v1.2 Q12-2，2026-12-06；20261208-runenv 施工计划 4.4 加两种）。
+ * 运行环境页「怎么接上」那块话（写文件总板 v1.2 Q12-2，2026-12-06；20261209 换沙箱服务后改写）。
  *
- * 五种情形（后端 hintKind）：socket = 后端容器里没有 Docker 的控制通道，加两行；path = 会话文件夹目录在
- * 宿主机上不是同一个位置（本地路线），加一行；broker = 叫不到运行代理（broker），起它再点「重新检测」；
- * image = 运行代理在但工具镜像没构建，构建再点「重新检测」；volume = broker 路线下会话文件夹目录没挂在卷上，
- * 运行代理换算不出宿主机路径，挂一个卷（左边放哪都行，它自己换算——不是 path 那套「两边同一个路径」）。
+ * 六种情形（后端 hintKind）：socket = 后端容器里没有 Docker 的控制通道，加两行；path = 会话文件夹目录在
+ * 宿主机上不是同一个位置（本地路线），加一行；sandbox = 叫不到沙箱服务（OpenSandbox），起它再点「重新检测」；
+ * image = 沙箱服务在但工具镜像不在服务器上，构建再点「重新检测」；digest = 配的镜像没按 digest 钉死，
+ * 查镜像 ID 改配置；volume = 会话文件夹在宿主机上的位置没配 / 不在沙箱服务的允许清单里。
  * 没有控制通道那一套的文案照拍板示意图 12-2 逐字；目录对不上那一套是落地当天自抓的，句式跟着前一套；
- * broker / image 那两种照 20261208-runenv 施工计划 4.4 逐字；volume 是主审对账当天加的（2026-12-08）。
+ * 沙箱那几种照 20261209 运行环境与工具链板 STEP 3 改写。
  *
  * 方框里和「复制」按钮给的都是后端单独下发的 hintLines（只有要加的那几行）。以前方框里放的是整段说明、
  * 按钮也复制它——管理员粘进编排文件的是 5 行不是配置的句子（2026-12-06 真机截图自抓）。
@@ -31,17 +31,17 @@ export interface RuntimeHintCopy {
   cost: { head: string; text: string } | null;
 }
 
-export type RuntimeHintKind = 'socket' | 'path' | 'broker' | 'image' | 'volume' | null | undefined;
+export type RuntimeHintKind = 'socket' | 'path' | 'sandbox' | 'image' | 'digest' | 'volume' | null | undefined;
 
 export function runtimeHintCopy(kind: RuntimeHintKind): RuntimeHintCopy {
-  if (kind === 'broker') {
+  if (kind === 'sandbox') {
     return {
       label: '怎么接上：',
       lead: [
-        '运行代理（broker）还没起来，或者地址不对。在服务器的 ',
+        '沙箱服务（OpenSandbox）还没起来，或者地址不对。在服务器的 ',
         { code: 'deploy/' },
         ' 目录执行 ',
-        { code: 'docker compose --profile tools up -d --build' },
+        { code: 'docker compose --profile tools up -d opensandbox' },
         '，再回到这里点「重新检测」。'
       ],
       button: '复制这一条',
@@ -54,7 +54,7 @@ export function runtimeHintCopy(kind: RuntimeHintKind): RuntimeHintCopy {
     return {
       label: '怎么接上：',
       lead: [
-        '运行代理在，但工具镜像还没构建（跑脚本要用它）。在服务器的 ',
+        '沙箱服务在，但工具镜像不在服务器上（跑脚本要用它）。在服务器的 ',
         { code: 'deploy/' },
         ' 目录执行 ',
         { code: 'docker compose --profile tools build tools' },
@@ -66,23 +66,39 @@ export function runtimeHintCopy(kind: RuntimeHintKind): RuntimeHintCopy {
       cost: null
     };
   }
+  if (kind === 'digest') {
+    return {
+      label: '怎么接上：',
+      lead: [
+        '沙箱服务在，但配的镜像没按 digest 钉死（同一个名字下次可能指向另一份镜像）。用 ',
+        { code: "docker image inspect --format '{{.Id}}' smartdock-tools:1.0" },
+        ' 查到镜像 ID，把后端的 ',
+        { code: 'SMARTDOCK_RUNTIME_SANDBOX_IMAGE' },
+        ' 写成 ',
+        { code: 'sha256:<64 位十六进制>' },
+        '，再点「重新检测」。'
+      ],
+      button: '复制这一条',
+      copied: '已复制那一条',
+      note: '钉死后上面两栏会变成刚测的结果',
+      cost: null
+    };
+  }
   if (kind === 'volume') {
     return {
       label: '怎么接上：',
       lead: [
-        '后端的会话文件夹目录得挂在一个卷上。在 ',
-        { code: 'deploy/docker-compose.yml' },
-        ' 的 ',
-        { code: 'backend' },
-        ' 下面加这一行，再执行 ',
-        { code: 'docker compose up -d' },
-        '：'
+        '沙箱服务没拿到会话文件夹在宿主机上的位置。把后端的 ',
+        { code: 'SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE' },
+        ' 设成宿主机上的会话文件夹路径，并在沙箱服务的 ',
+        { code: 'config.toml' },
+        ' 里把这个路径加进 ',
+        { code: 'allowed_host_paths' },
+        '（允许挂载的宿主目录清单），再点「重新检测」。'
       ],
       button: '复制这一行',
       copied: '已复制那一行',
-      // 为什么、左右两边怎么写，都放在方框下面：上面那句只留「做什么」，390 档命令行才落在首屏里
-      //（主审视觉验收 2026-12-08：说明一长，命令行就掉到首屏外面）
-      note: '挂了卷，运行代理才查得到这个目录在宿主机上的位置。冒号右边是后端容器里的目录（改不了），左边放哪都行、运行代理会自己换算；加好后点「重新检测」，「运行小房间」那一行就会亮',
+      note: '配好后「运行小房间」那一行就会亮',
       cost: null
     };
   }

@@ -68,18 +68,19 @@ describe('runtimeHintCopy 会话文件夹目录在宿主机上不是同一个位
 });
 
 /**
- * 20261208-runenv 施工计划 4.4 加的两种：broker 路线的「叫不到运行代理」与「工具镜像没构建」。
- * 句式照现有两种（一句话拆 lead、命令行内代码、方框和「复制」只给 hintLines）；逐字钉住。
+ * 20261209 STEP 3 换沙箱服务后的四种：叫不到沙箱服务 / 工具镜像不在服务器上 / 镜像没按 digest 钉死 /
+ * 会话文件夹在宿主机上的位置没配好。句式照现有两种（一句话拆 lead、命令行内代码、方框和「复制」只给 hintLines）；
+ * 逐字钉住。
  */
-describe('runtimeHintCopy broker：叫不到运行代理（20261208-runenv 施工计划 4.4）', () => {
-  const c = runtimeHintCopy('broker');
+describe('runtimeHintCopy sandbox：叫不到沙箱服务（20261209 STEP 3）', () => {
+  const c = runtimeHintCopy('sandbox');
 
   it('一句话说明 + 行内代码，逐字', () => {
     expect(c.label).toBe('怎么接上：');
     expect(plain(c.lead)).toBe(
-      '运行代理（broker）还没起来，或者地址不对。在服务器的 deploy/ 目录执行 docker compose --profile tools up -d --build，再回到这里点「重新检测」。'
+      '沙箱服务（OpenSandbox）还没起来，或者地址不对。在服务器的 deploy/ 目录执行 docker compose --profile tools up -d opensandbox，再回到这里点「重新检测」。'
     );
-    expect(codes(c.lead)).toEqual(['deploy/', 'docker compose --profile tools up -d --build']);
+    expect(codes(c.lead)).toEqual(['deploy/', 'docker compose --profile tools up -d opensandbox']);
   });
 
   it('按钮 / 复制后的提示 / 方框下面那一句；这条不挂代价条', () => {
@@ -90,18 +91,18 @@ describe('runtimeHintCopy broker：叫不到运行代理（20261208-runenv 施�
   });
 });
 
-describe('runtimeHintCopy image：工具镜像没构建（其余同 broker）', () => {
+describe('runtimeHintCopy image：工具镜像不在服务器上（其余同 sandbox）', () => {
   const c = runtimeHintCopy('image');
 
   it('一句话说明 + 行内代码，逐字', () => {
     expect(c.label).toBe('怎么接上：');
     expect(plain(c.lead)).toBe(
-      '运行代理在，但工具镜像还没构建（跑脚本要用它）。在服务器的 deploy/ 目录执行 docker compose --profile tools build tools，再点「重新检测」。'
+      '沙箱服务在，但工具镜像不在服务器上（跑脚本要用它）。在服务器的 deploy/ 目录执行 docker compose --profile tools build tools，再点「重新检测」。'
     );
     expect(codes(c.lead)).toEqual(['deploy/', 'docker compose --profile tools build tools']);
   });
 
-  it('按钮 / 复制后的提示与 broker 同；这条不挂代价条', () => {
+  it('按钮 / 复制后的提示与 sandbox 同；这条不挂代价条', () => {
     expect(c.button).toBe('复制这一条');
     expect(c.copied).toBe('已复制那一条');
     expect(c.cost).toBeNull();
@@ -109,33 +110,53 @@ describe('runtimeHintCopy image：工具镜像没构建（其余同 broker）', 
 
   it('方框下面那一句说的是「构建」——镜像是构建出来的，不是「起来」的', () => {
     expect(c.note).toBe('构建好后上面两栏会变成刚测的结果');
-    expect(c.note).not.toBe(runtimeHintCopy('broker').note);
+    expect(c.note).not.toBe(runtimeHintCopy('sandbox').note);
+  });
+});
+
+describe('runtimeHintCopy digest：镜像没按 digest 钉死（20261209 STEP 3）', () => {
+  const c = runtimeHintCopy('digest');
+
+  it('一句话说明 + 行内代码，逐字', () => {
+    expect(c.label).toBe('怎么接上：');
+    expect(plain(c.lead)).toBe(
+      "沙箱服务在，但配的镜像没按 digest 钉死（同一个名字下次可能指向另一份镜像）。用 docker image inspect --format '{{.Id}}' smartdock-tools:1.0 查到镜像 ID，把后端的 SMARTDOCK_RUNTIME_SANDBOX_IMAGE 写成 sha256:<64 位十六进制>，再点「重新检测」。"
+    );
+    expect(codes(c.lead)).toEqual([
+      "docker image inspect --format '{{.Id}}' smartdock-tools:1.0",
+      'SMARTDOCK_RUNTIME_SANDBOX_IMAGE',
+      'sha256:<64 位十六进制>'
+    ]);
+  });
+
+  it('按钮 / 复制后的提示 / 方框下面那一句；这条不挂代价条', () => {
+    expect(c.button).toBe('复制这一条');
+    expect(c.copied).toBe('已复制那一条');
+    expect(c.note).toBe('钉死后上面两栏会变成刚测的结果');
+    expect(c.cost).toBeNull();
   });
 });
 
 /**
- * broker 路线第五种（主审对账 2026-12-08）：运行代理换算不出会话文件夹目录在宿主机上的位置（多半是没挂卷）。
- * 修法是挂一个卷——左边放哪都行，运行代理自己换算。不能复用「path」那一套（「两边得是同一个路径」）：
- * 那是本地路线的病，broker 路线下这句话是错的，等于让管理员去做一件不必要的事。
+ * 沙箱路线第五种：会话文件夹在宿主机上的位置没配，或不在沙箱服务的允许清单里。
+ * 不能复用「path」那一套（「两边得是同一个路径」）——沙箱路线由 server 按配置换算，修法不是补同路径挂载。
  */
-describe('runtimeHintCopy volume：会话文件夹目录没挂在卷上（broker 路线）', () => {
+describe('runtimeHintCopy volume：会话文件夹在宿主机上的位置没配好（沙箱路线）', () => {
   const c = runtimeHintCopy('volume');
 
   it('一句话说明 + 行内代码，逐字', () => {
     expect(c.label).toBe('怎么接上：');
     expect(plain(c.lead)).toBe(
-      '后端的会话文件夹目录得挂在一个卷上。在 deploy/docker-compose.yml 的 backend 下面加这一行，再执行 docker compose up -d：'
+      '沙箱服务没拿到会话文件夹在宿主机上的位置。把后端的 SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE 设成宿主机上的会话文件夹路径，并在沙箱服务的 config.toml 里把这个路径加进 allowed_host_paths（允许挂载的宿主目录清单），再点「重新检测」。'
     );
-    expect(codes(c.lead)).toEqual(['deploy/docker-compose.yml', 'backend', 'docker compose up -d']);
+    expect(codes(c.lead)).toEqual(['SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE', 'config.toml', 'allowed_host_paths']);
     expect(plain(c.lead)).not.toContain('同一个路径');
   });
 
   it('按钮 / 复制后的提示 / 方框下面那一句；这条不挂代价条', () => {
     expect(c.button).toBe('复制这一行');
     expect(c.copied).toBe('已复制那一行');
-    // 上面那句只留「做什么」（390 档命令行才落在首屏里）；左右两边怎么写放在方框下面
-    expect(c.note).toBe('挂了卷，运行代理才查得到这个目录在宿主机上的位置。冒号右边是后端容器里的目录（改不了），左边放哪都行、运行代理会自己换算；加好后点「重新检测」，「运行小房间」那一行就会亮');
-    expect(c.note).toContain('左边放哪都行');
+    expect(c.note).toBe('配好后「运行小房间」那一行就会亮');
     expect(c.cost).toBeNull();
   });
 });

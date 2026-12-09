@@ -1,9 +1,11 @@
 package com.smartdock.assistant.service;
 
 import com.smartdock.assistant.domain.model.AssistantRuntimeSetting;
+import com.smartdock.assistant.engine.runtime.AssistantRuntimeSandboxHolder;
 import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
-import com.smartdock.assistant.engine.runtime.BrokerRuntimeProbe;
-import com.smartdock.assistant.engine.runtime.RuntimeBrokerClient;
+import com.smartdock.assistant.engine.runtime.SandboxRunner;
+import com.smartdock.assistant.engine.runtime.SandboxRuntimeProbe;
+import com.smartdock.assistant.engine.runtime.StreamingCommandRunner;
 import com.smartdock.assistant.engine.runtime.RuntimeChecker;
 import com.smartdock.assistant.engine.runtime.RuntimeConfig;
 import com.smartdock.assistant.engine.runtime.RuntimeIdentity;
@@ -97,7 +99,7 @@ class AssistantRuntimeServiceUnitTest {
         };
     }
 
-    /** broker 路线的测试：体检器整个换成给定的（用 RuntimeBrokerClient 的脚本化替身，见 BrokerRuntimeProbeTest） */
+    /** 沙箱路线的测试：体检器整个换成给定的（用 SandboxRunner 的脚本化替身，见 SandboxRuntimeProbeTest） */
     private AssistantRuntimeService service(RuntimeChecker checker) {
         return new AssistantRuntimeService(mapper, factory, config) {
             @Override
@@ -110,7 +112,28 @@ class AssistantRuntimeServiceUnitTest {
     @AfterEach
     void resetGate() {
         AssistantRuntimeGate.set(false);
-        RuntimeConfig.publishForTest("", "");
+        AssistantRuntimeSandboxHolder.bind(null);
+        RuntimeConfig.publishSandboxForTest("", "");
+    }
+
+    /**
+     * 真机缺陷回归（v2.7，2026-12-09 在 12 上抓到）：service 启动时 {@code RuntimeConfig} 可能还没发布
+     * （Spring 不保证 bean 初始化顺序）。以前 init() 绑的是「启动那一刻的快照」——那一刻没配沙箱服务，
+     * 快照就是 null，整个进程的 execute 都静默走本地路线（后端容器没装 docker，10 ms 内退出码 1）。
+     * 现在绑的是「每次现取」的来源：配置晚到，取的时候也能拿到客户端。
+     */
+    @Test
+    void sandboxHolderBindsLazilySoStartupOrderDoesNotMatter() {
+        when(mapper.selectOne(any())).thenReturn(null);
+        RuntimeConfig.publishSandboxForTest("", ""); // 模拟：本 bean 初始化时配置还没发布
+        AssistantRuntimeService svc = service(new ScriptedRunner());
+
+        svc.init();
+
+        assertNull(AssistantRuntimeSandboxHolder.get(), "那一刻没配沙箱服务，取到的就该是 null");
+        RuntimeConfig.publishSandboxForTest("http://sandbox:8080", "test-key"); // 配置晚到（别的 bean 先初始化完）
+        assertNotNull(AssistantRuntimeSandboxHolder.get(),
+            "配置发布后必须现取到客户端——不能被启动时的 null 快照绑死");
     }
 
     @Test
@@ -122,14 +145,14 @@ class AssistantRuntimeServiceUnitTest {
 
         assertFalse(vo.enabled(), "默认关（Q4-1）");
         assertFalse(vo.ready(), "没打开过就不许放「运行脚本」");
-        assertEquals("local", vo.route(), "没配 broker 就是本地路线");
+        assertEquals("local", vo.route(), "没配沙箱服务就是本地路线");
         assertEquals("还没检测", vo.statusText());
         assertEquals(3, vo.steps().size());
         assertTrue(vo.steps().stream().allMatch(s -> !s.ok() && s.detail().contains("还没检测")));
         assertNull(vo.hint(), "没检测过就不该先给「没有控制通道」的结论");
         assertNull(vo.hintKind());
         assertNull(vo.hintLines(), "没有提示就没有要加的行");
-        assertNull(vo.layers(), "本地路线没有两栏（那是 broker 路线的布局）");
+        assertNull(vo.layers(), "本地路线没有两栏（那是沙箱路线的布局）");
         assertNull(vo.missing());
     }
 
@@ -460,7 +483,7 @@ class AssistantRuntimeServiceUnitTest {
         assertFalse(account.ok(), "A27：root 直接启动 → 没有，不写成有");
         assertTrue(account.detail().contains("root"));
         assertTrue(account.detail().contains("useradd"), "要给换专用账号的命令");
-        assertTrue(account.detail().contains("broker"), "裁定 1：写明换账号那条路跑脚本会失败、建议改走 broker：" + account.detail());
+        assertTrue(account.detail().contains("沙箱服务"), "裁定 1：写明换账号那条路跑脚本会失败、建议改走沙箱服务：" + account.detail());
         // 文档动作那三行哪种部署都量得到
         assertTrue(rows.subList(7, 10).stream().allMatch(AssistantRuntimeService.HardeningVo::ok));
     }
@@ -486,7 +509,7 @@ class AssistantRuntimeServiceUnitTest {
                 assertFalse(row.label().matches(".*Q\\d+.*"), "标题漏了题号: " + row.label());
                 assertFalse(row.detail().matches(".*Q\\d+.*"), "说明漏了题号: " + row.detail());
             }
-            for (AssistantRuntimeService.HardeningVo row : RuntimeHardening.brokerRows(id, Boolean.FALSE, null, Duration.ofSeconds(60))) {
+            for (AssistantRuntimeService.HardeningVo row : RuntimeHardening.sandboxRows(id, Boolean.FALSE, null, Duration.ofSeconds(60))) {
                 assertFalse(row.label().matches(".*Q\\d+.*"), "标题漏了题号: " + row.label());
                 assertFalse(row.detail().matches(".*Q\\d+.*"), "说明漏了题号: " + row.detail());
             }
@@ -494,43 +517,105 @@ class AssistantRuntimeServiceUnitTest {
     }
 
     // ------------------------------------------------------------------
-    // broker 路线（运行环境与工具链板 R2-1 / R9，2026-12-08）：route 告诉页面走哪套布局，
-    // 两栏「这台机器 / 这个服务进程」、缺件卡，都由后端下发——前端不在本地猜
+    // 沙箱路线（运行环境与工具链板 R16-2 / R13，2026-12-09）：route 告诉页面走哪套布局，
+    // 两栏「沙箱服务 / 这个服务进程」、缺件卡，都由后端下发——前端不在本地猜
     // ------------------------------------------------------------------
 
+    private static final String IMAGE =
+        "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /** 沙箱执行者的替身：ping / probe 摆成给定的样子（体检不走 run） */
+    private static final class ScriptedSandbox implements SandboxRunner {
+        final Ping ping;
+        final Probe probe;
+        final SandboxRunner.SandboxRunException probeError;
+
+        ScriptedSandbox(Ping ping, Probe probe, SandboxRunner.SandboxRunException probeError) {
+            this.ping = ping;
+            this.probe = probe;
+            this.probeError = probeError;
+        }
+
+        @Override
+        public boolean configured() {
+            return true;
+        }
+
+        @Override
+        public Ping ping(Duration timeout) {
+            return ping;
+        }
+
+        @Override
+        public Ping pingQuick(Duration timeout) {
+            return ping;
+        }
+
+        @Override
+        public Probe probe(Path localDir, String jobId, Duration timeout) throws SandboxRunException {
+            if (probeError != null) {
+                throw probeError;
+            }
+            return probe;
+        }
+
+        @Override
+        public Run run(Path localDir, String jobId, String command, int timeoutSeconds,
+                       StreamingCommandRunner.OutputListener listener) {
+            throw new UnsupportedOperationException("体检不走 run");
+        }
+
+        @Override
+        public void kill(String jobId, Duration timeout) {
+        }
+
+        @Override
+        public int sweepOrphans(Duration maxAge) {
+            return 0;
+        }
+    }
+
+    private static SandboxRunner.Ping readyPing() {
+        return new SandboxRunner.Ping(true, "已连上沙箱服务（OpenSandbox）", IMAGE, "/host/ws");
+    }
+
+    private static SandboxRunner.Ping downPing() {
+        return new SandboxRunner.Ping(false, "连不上沙箱服务（OpenSandbox）：连接被拒绝", IMAGE, "/host/ws");
+    }
+
     @Test
-    void brokerRouteSaysWhoMeasured() {
-        RuntimeConfig.publishForTest("http://127.0.0.1:8090", "broker-token-for-test");
+    void sandboxRouteSaysWhoMeasured() {
+        RuntimeConfig.publishSandboxForTest("http://127.0.0.1:8080", "sandbox-key-for-test");
         when(mapper.selectOne(any())).thenReturn(null);
         try {
             AssistantRuntimeService.RuntimeVo vo = service(new ScriptedRunner()).view();
 
-            assertEquals("broker", vo.route());
-            assertNotNull(vo.layers(), "broker 路线下发两栏");
+            assertEquals("sandbox", vo.route());
+            assertNotNull(vo.layers(), "沙箱路线下发两栏");
             assertEquals(2, vo.layers().size());
-            assertEquals("这台机器", vo.layers().get(0).title());
+            assertEquals("沙箱服务", vo.layers().get(0).title());
             assertEquals("这个服务进程", vo.layers().get(1).title());
-            assertEquals("看不到", vo.layers().get(0).badge(), "还没测到 broker：机器一栏不冒充「docker 在跑」");
+            assertEquals("看不到", vo.layers().get(0).badge(), "还没测到沙箱服务：这一栏不冒充「在应答」");
             assertTrue(vo.layers().get(0).rows().stream().allMatch(r -> "skip".equals(r.state()) && r.value().contains("还没检测")),
                 "没量过的行写「还没检测」，不写结论：" + vo.layers().get(0).rows());
             assertNull(vo.missing(), "没测过就没有缺件卡");
-            assertEquals(List.of(), vo.installs(), "broker 路线不给「装 docker」的命令表（机器上不用装）");
-            // 栏二三行的字形照模拟界面是 ✓ ✓ –。没体检过之前「能叫到 broker」也不能打勾（还没叫过）；第三行是「不做、也不需要」，画 –
+            assertEquals(List.of(), vo.installs(), "沙箱路线不给「装 docker」的命令表（机器上不用装）");
+            // 栏二三行的字形照模拟界面是 ✓ ✓ –。没体检过之前「能叫到沙箱服务」也不能打勾（还没叫过）；第三行是「不做、也不需要」，画 –
             List<AssistantRuntimeService.RowVo> proc = vo.layers().get(1).rows();
-            assertEquals("skip", proc.get(0).state(), "还没叫过 broker，不能先打勾说「能叫到」：" + proc.get(0));
+            assertEquals("skip", proc.get(0).state(), "还没叫过沙箱服务，不能先打勾说「能叫到」：" + proc.get(0));
             assertEquals("skip", proc.get(2).state(), "「本进程直接用 docker」不做也不需要＝没测，画 –：" + proc.get(2));
         } finally {
-            RuntimeConfig.publishForTest("", "");
+            RuntimeConfig.publishSandboxForTest("", "");
         }
     }
 
     /**
      * 「没测」要分清是哪种没测（主审对账，2026-12-08）：后端刚重启、这个进程还没体检过 → 写「还没检测」、徽章灰，
-     * 别写成「broker 没应答」（broker 可能好好的）；真去叫过、broker 没应答 → 才写「没测（broker 没应答）」、徽章红。
+     * 别写成「沙箱服务没应答」（它可能好好的）；真去叫过、没应答 → 才写「没测（沙箱服务没应答）」、徽章红。
      */
     @Test
-    void notCheckedAfterRestartIsNotBlamedOnTheBroker(@TempDir Path root) {
-        RuntimeConfig.publishForTest("http://127.0.0.1:8090", "broker-token-for-test");
+    void notCheckedAfterRestartIsNotBlamedOnTheSandbox(@TempDir Path root) {
+        RuntimeConfig.publishSandboxForTest("http://127.0.0.1:8080", "sandbox-key-for-test");
         when(mapper.selectOne(any())).thenReturn(null);
         try {
             // 刚重启：这个进程还没体检过
@@ -539,131 +624,90 @@ class AssistantRuntimeServiceUnitTest {
             assertTrue(fresh.layers().get(0).rows().stream().allMatch(r -> r.value().contains("还没检测")),
                 "后端刚重启过＝这个进程还没量，如实说：" + fresh.layers().get(0).rows());
             assertTrue(fresh.layers().get(0).rows().stream().noneMatch(r -> r.value().contains("没应答")),
-                "没去叫过 broker，不能说它「没应答」");
-            // 真去叫了、broker 没应答
-            RuntimeBrokerClient.Transport silent = (method, url, authorization, bodyJson, timeout) -> {
-                if (url.endsWith("/v1/ping")) {
-                    throw new IOException("Connection refused");
-                }
-                throw new IOException("测试替身：不该走到这里 " + url);
-            };
-            BrokerRuntimeProbe down = new BrokerRuntimeProbe(
-                new RuntimeBrokerClient("http://127.0.0.1:8090", "broker-token-for-test", silent), root);
+                "没去叫过沙箱服务，不能说它「没应答」");
+            // 真去叫了、没应答
+            SandboxRuntimeProbe down = new SandboxRuntimeProbe(
+                new ScriptedSandbox(downPing(), null, null), root);
             AssistantRuntimeService.RuntimeVo tried = service(down).checkNow(9001L);
 
             assertEquals("UNAVAILABLE", tried.status());
             assertEquals("bad", tried.layers().get(0).tone(), "叫过了没应答才是坏了，徽章红：" + tried.layers().get(0));
-            // 「最近检测」那一行是刚量到的时间，不算没测；其余三行都是「没测（broker 没应答）」
-            List<AssistantRuntimeService.RowVo> skipped = tried.layers().get(0).rows().stream()
-                .filter(r -> "skip".equals(r.state())).toList();
-            assertEquals(3, skipped.size(), "docker / 运行小房间 / 磁盘余量三行没测：" + tried.layers().get(0).rows());
-            assertTrue(skipped.stream().allMatch(r -> r.value().contains("没测（broker 没应答）")),
-                "叫过没应答如实写：" + skipped);
-            assertEquals("fail", tried.layers().get(1).rows().get(0).state(), "「能叫到 broker」这一行量过了，是 ✗：" + tried.layers().get(1).rows().get(0));
-            assertTrue(tried.layers().get(1).rows().get(0).value().contains("叫不到运行代理"), "要把第 1 步的原话写进两栏：" + tried.layers().get(1).rows().get(0));
+            // 第 1 步就没过：只有「运行小房间」这一行是「没测（沙箱服务没应答）」；
+            // 固定镜像 / 宿主目录是配置里就有的值（如实显示，不当成测过），沙箱服务那一行是 ✗
+            AssistantRuntimeService.RowVo roomRow = tried.layers().get(0).rows().get(3);
+            assertEquals("skip", roomRow.state(), "小房间没测：" + tried.layers().get(0).rows());
+            assertEquals("没测（沙箱服务没应答）", roomRow.value());
+            assertEquals("fail", tried.layers().get(0).rows().get(0).state(), "沙箱服务那一行是 ✗：" + tried.layers().get(0).rows());
+            assertEquals("plain", tried.layers().get(0).rows().get(1).state(), "固定镜像是配置值，不是测出来的：" + tried.layers().get(0).rows());
+            assertEquals("plain", tried.layers().get(0).rows().get(2).state(), "宿主目录是配置值，不是测出来的：" + tried.layers().get(0).rows());
+            assertEquals("fail", tried.layers().get(1).rows().get(0).state(), "「能叫到沙箱服务」这一行量过了，是 ✗：" + tried.layers().get(1).rows().get(0));
+            assertTrue(tried.layers().get(1).rows().get(0).value().contains("连不上"), "要把第 1 步的原话写进两栏：" + tried.layers().get(1).rows().get(0));
             assertEquals("skip", tried.layers().get(1).rows().get(1).state(), "映射没量到，画 –");
-            assertEquals("broker", tried.hintKind(), "叫不到 broker：给启动它的那一条");
+            assertEquals("sandbox", tried.hintKind(), "叫不到沙箱服务：给启动它的那一条");
         } finally {
-            RuntimeConfig.publishForTest("", "");
+            RuntimeConfig.publishSandboxForTest("", "");
         }
     }
 
     /**
-     * broker 布局不画「三步」那一列：第 2 步（broker 那边的 Docker 不通）、第 3 步（镜像没构建 / 目录没挂在卷上）
+     * 沙箱布局不画「三步」那一列：第 2 步（镜像不在 / 宿主目录没配）、第 3 步（文件没原样回来）
      * 没过时，原因和怎么修必须在两栏和「怎么接上」里看得到（主审对账，2026-12-08）。
      */
     @Test
-    void brokerLayoutCarriesWhyEachStepFailed(@TempDir Path root) throws IOException {
-        RuntimeConfig.publishForTest("http://127.0.0.1:8090", "broker-token-for-test");
+    void sandboxLayoutCarriesWhyEachStepFailed(@TempDir Path root) {
+        RuntimeConfig.publishSandboxForTest("http://127.0.0.1:8080", "sandbox-key-for-test");
         when(mapper.selectOne(any())).thenReturn(null);
-        String dockerDown = "{\"ok\":false,\"error\":\"DOCKER_ERROR\",\"message\":\"docker version 没成功："
-            + "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\"}";
-        RuntimeBrokerClient.Transport dockerDead = (method, url, authorization, bodyJson, timeout) -> {
-            if (url.endsWith("/v1/ping")) {
-                return new RuntimeBrokerClient.Reply(502, dockerDown);
-            }
-            throw new IOException("测试替身：Docker 都不通不该走到这里 " + url);
-        };
         try {
-            AssistantRuntimeService.RuntimeVo vo = service(new BrokerRuntimeProbe(
-                new RuntimeBrokerClient("http://127.0.0.1:8090", "broker-token-for-test", dockerDead), root)).checkNow(9001L);
+            // ① 服务在、镜像不在
+            SandboxRuntimeProbe noImage = new SandboxRuntimeProbe(new ScriptedSandbox(readyPing(), null,
+                new SandboxRunner.SandboxRunException("IMAGE_MISSING", 409,
+                    "工具镜像不在服务器上：" + IMAGE)), root);
+            AssistantRuntimeService.RuntimeVo vo = service(noImage).checkNow(9001L);
 
             assertEquals("UNAVAILABLE", vo.status());
-            assertEquals("docker 连不上", vo.layers().get(0).badge(), "第 2 步没过：机器一栏的徽章说 docker：" + vo.layers().get(0));
-            AssistantRuntimeService.RowVo docker = vo.layers().get(0).rows().get(0);
-            assertEquals("fail", docker.state());
-            assertTrue(docker.value().contains("运行代理在") && docker.value().contains("连不上 Docker"), docker.value());
-            assertFalse(docker.value().contains("Cannot connect to the Docker daemon"), "原始报错不混在人话里：" + docker.value());
-            assertEquals("pass", vo.layers().get(1).rows().get(0).state(), "第 1 步是过的：broker 应答了");
-            assertNull(vo.hint(), "broker 在跑、只是它那边 Docker 不通：不给「启动 broker」那套提示");
-            AssistantRuntimeService.RowVo reason = vo.layers().get(0).rows().get(vo.layers().get(0).rows().size() - 1);
-            assertEquals("原始报错", reason.label(), "原始报错另起一行（相当于本地路线的「查看原因」）：" + vo.layers().get(0).rows());
-            assertTrue(reason.value().contains("Cannot connect to the Docker daemon"), reason.value());
-            assertTrue(vo.layers().get(0).rows().get(1).value().contains("没往下测"), "小房间没往下测：" + vo.layers().get(0).rows().get(1));
+            assertEquals("起不了房", vo.layers().get(0).badge(), "第 2 步没过：这一栏的徽章说房没起来：" + vo.layers().get(0));
+            AssistantRuntimeService.RowVo image = vo.layers().get(0).rows().get(1);
+            assertEquals("fail", image.state());
+            assertTrue(image.value().contains("用不了"), image.value());
+            assertEquals("pass", vo.layers().get(1).rows().get(0).state(), "第 1 步是过的：沙箱服务应答了");
+            assertEquals("image", vo.hintKind(), "镜像不在：给构建命令");
+            assertTrue(vo.hint().contains("不在服务器上"), vo.hint());
+            assertEquals("docker compose --profile tools build tools", vo.hintLines(),
+                "「复制这一条」复制的命令要在 deploy/ 目录下真能跑（多席审查 2026-12-09 P2）");
+            AssistantRuntimeService.RowVo room = vo.layers().get(0).rows().get(3);
+            assertEquals("fail", room.state(), "小房间没跑成：" + vo.layers().get(0).rows());
+            assertTrue(room.value().contains("怎么修见下面"), "下面已经有「怎么接上」，行里指一下：" + room);
+            // 这句不是 Java / Docker 的原始报错（没有可拆的原文）：整句留在「怎么接上」里，
+            // 不硬造一个「原始报错」行
+            assertTrue(vo.hint().contains("工具镜像不在服务器上"), "整句要留在「怎么接上」里：" + vo.hint());
+
+            // ② 服务在、宿主目录没配 → 给「怎么接上」的 volume 那套
+            SandboxRuntimeProbe noHost = new SandboxRuntimeProbe(new ScriptedSandbox(
+                new SandboxRunner.Ping(true, "已连上沙箱服务（OpenSandbox）", IMAGE, ""), null,
+                new SandboxRunner.SandboxRunException("HOST_WORKSPACE_UNSET", 0,
+                    "没配会话文件夹在宿主机上的位置（assistant.runtime.sandbox-host-workspace）")), root);
+            AssistantRuntimeService.RuntimeVo vo2 = service(noHost).checkNow(9001L);
+
+            assertEquals("volume", vo2.hintKind(), "宿主目录没配：" + vo2.hintKind());
+            assertEquals(AssistantRuntimeService.sandboxVolumeLines(), vo2.hintLines(), "「复制这一行」复制的就是要配的那一行");
+            assertTrue(vo2.hint().contains("allowed_host_paths"), "要说清 server 那边的允许清单：" + vo2.hint());
+            assertEquals("fail", vo2.layers().get(0).rows().get(2).state(), "宿主目录那一行是 ✗");
+            assertTrue(vo2.layers().get(0).rows().get(2).value().contains("怎么修见下面"), vo2.layers().get(0).rows().get(2).value());
+            assertEquals("fail", vo2.layers().get(1).rows().get(1).state(), "映射那一行是 ✗");
         } finally {
-            RuntimeConfig.publishForTest("", "");
-        }
-
-        // 第 3 步：后端容器的会话文件夹目录没挂在卷上 → 给「加一行卷」那套（和本地路线同一种修法）。
-        // 「复制这一行」的内容取自工厂的会话文件夹根目录，所以这里要给工厂一个真的 WorkspaceManager（会开索引库，用完要关）
-        Path ws = Files.createDirectories(root.resolve("assistant-workspace"));
-        try (WorkspaceManager wm = new WorkspaceManager(ws, new LocalFilesystem(ws))) {
-            ReflectionTestUtils.setField(factory, "workspaceManager", wm);
-            RuntimeConfig.publishForTest("http://127.0.0.1:8090", "broker-token-for-test");
-            when(mapper.selectOne(any())).thenReturn(null);
-            String rootJson = wm.getWorkspace().toString().replace("\\", "\\\\").replace("\"", "\\\"");
-            String okPing = "{\"ok\":true,\"docker\":{\"serverVersion\":\"26.1.4\"},"
-                + "\"image\":{\"ref\":\"smartdock-tools:1.0\",\"present\":true},"
-                + "\"policy\":{\"workspaceRoot\":\"" + rootJson + "\"},"
-                + "\"host\":{},\"jobs\":{\"running\":0,\"max\":2},\"missing\":[],\"readyTools\":[],\"ready\":true}";
-            String unmapped = "{\"ok\":false,\"error\":\"PATH_UNMAPPED\",\"message\":\"后端容器的 /app/data 不在任何挂载上\"}";
-            RuntimeBrokerClient.Transport noMount = (method, url, authorization, bodyJson, timeout) -> {
-                if (url.endsWith("/v1/ping")) {
-                    return new RuntimeBrokerClient.Reply(200, okPing);
-                }
-                if (url.endsWith("/v1/ticket")) {
-                    return new RuntimeBrokerClient.Reply(200, "{\"ok\":true,\"ticket\":\"t\",\"expiresInSeconds\":30}");
-                }
-                if (url.endsWith("/v1/probe")) {
-                    return new RuntimeBrokerClient.Reply(409, unmapped);
-                }
-                throw new IOException("测试替身：不该走到这里 " + url);
-            };
-            try {
-                AssistantRuntimeService.RuntimeVo vo = service(new BrokerRuntimeProbe(
-                    new RuntimeBrokerClient("http://127.0.0.1:8090", "broker-token-for-test", noMount), wm.getWorkspace()))
-                    .checkNow(9001L);
-
-                assertFalse(vo.steps().get(2).ok());
-                // broker 路线的修法是「挂一个卷」（放哪都行，broker 自己换算），不是本地路线的「两边同一个路径」
-                //（主审对账 2026-12-08：以前这里复用了本地路线那套话，等于让管理员去做一件不必要的事）
-                assertEquals("volume", vo.hintKind(), "目录没挂在卷上＝挂一个卷：" + vo.hintKind());
-                assertEquals(RuntimeProbe.volumeLines(wm.getWorkspace()), vo.hintLines(), "「复制这一行」复制的就是要加的那一行");
-                assertEquals(1, vo.hintLines().lines().count(), "加的是一行");
-                assertTrue(vo.hintLines().endsWith(":" + wm.getWorkspace().toString().replace('\\', '/')),
-                    "冒号右边是后端容器里的目录，一字不差：" + vo.hintLines());
-                assertFalse(vo.hint().contains("同一个路径"), "broker 路线不要求两边同一个路径：" + vo.hint());
-                assertTrue(vo.hint().contains("卷"), "要说清要做的是挂一个卷：" + vo.hint());
-                assertEquals("docker 在跑", vo.layers().get(0).badge(), "前两步是好的");
-                assertEquals("pass", vo.layers().get(1).rows().get(0).state(), "broker 叫得到了，这一行才是 ✓");
-                assertEquals("fail", vo.layers().get(0).rows().get(1).state(), "运行小房间那一行是 ✗");
-                assertTrue(vo.layers().get(0).rows().get(1).value().contains("怎么修见下面"), "下面已经有「怎么接上」，行里指一下：" + vo.layers().get(0).rows().get(1));
-                assertEquals("fail", vo.layers().get(1).rows().get(1).state(), "映射那一行是 ✗");
-            } finally {
-                RuntimeConfig.publishForTest("", "");
-            }
+            RuntimeConfig.publishSandboxForTest("", "");
         }
     }
 
     // ------------------------------------------------------------------
-    // 闸自愈（裁定 5）：broker 抖 3 秒不能把全站脚本能力关到凌晨复检。
+    // 闸自愈（裁定 5）：沙箱服务抖 3 秒不能把全站脚本能力关到凌晨复检。
     // 探活失败 → 这一趟不跑、状态落库成不可用、闸放下（与今天一致）；
     // 每 60 秒自动复检：开关开着而状态不是「可用」→ 跑一遍三步，全绿就自己恢复；
     // 开关没开的不跑（不制造红）；和手动检测同一把锁，上一轮没跑完就跳过这一轮
     // ------------------------------------------------------------------
 
     @Test
-    void brokerOutageClosesGateAndRecoversWithoutAdmin() {
+    void sandboxOutageClosesGateAndRecoversWithoutAdmin() {
         AssistantRuntimeSetting row = readyRow();
         when(mapper.selectOne(any())).thenReturn(row);
         AssistantRuntimeGate.set(true);
@@ -832,25 +876,25 @@ class AssistantRuntimeServiceUnitTest {
     /** 重启后「没量」那几行的话（照视觉验收脚本的 stale 状态逐字） */
     private static final String NUMBERS_LOST = "没量：后端刚重启过，上次量到的数丢了；一分钟内会自动重量（也可以点「重新检测」）";
 
-    /** 数调用次数的体检器替身（broker 路线）：三步全绿 */
+    /** 数调用次数的体检器替身（沙箱路线）：三步全绿 */
     private static final class GreenChecker implements RuntimeChecker {
         int fullChecks;
 
         @Override
         public RuntimeProbe.Outcome fullCheck() {
             fullChecks++;
-            return new RuntimeProbe.Outcome(new RuntimeProbe.Step(true, "叫到了运行代理（broker）"),
-                new RuntimeProbe.Step(true, "运行代理那边连得上 Docker（26.1.4）"),
+            return new RuntimeProbe.Outcome(new RuntimeProbe.Step(true, "叫到了沙箱服务（OpenSandbox）"),
+                new RuntimeProbe.Step(true, "沙箱服务能按固定镜像起房"),
                 new RuntimeProbe.Step(true, "加固后的小房间跑通了"), null);
         }
 
         @Override
         public RuntimeProbe.Step probeBeforeUse() {
-            return new RuntimeProbe.Step(true, "已连上运行代理（broker）");
+            return new RuntimeProbe.Step(true, "已连上沙箱服务（OpenSandbox）");
         }
     }
 
-    /** broker 路线、库里是「可用」、这个进程还没量过。体检器与「本进程连不连得上 Docker」都换成替身，不起进程 */
+    /** 沙箱路线、库里是「可用」、这个进程还没量过。体检器与「本进程连不连得上 Docker」都换成替身，不起进程 */
     private AssistantRuntimeService readySinceBeforeThisProcess(RuntimeChecker checker) {
         AssistantRuntimeSetting row = readyRow();
         row.setLastCheckAt(new Date(System.currentTimeMillis() - 20_000));
@@ -874,7 +918,7 @@ class AssistantRuntimeServiceUnitTest {
      */
     @Test
     void afterARestartTheUnmeasuredRowsSayTheNumbersWereLostNotThatTheGateIsClosed() {
-        RuntimeConfig.publishForTest("http://127.0.0.1:8090", "broker-token-for-test");
+        RuntimeConfig.publishSandboxForTest("http://127.0.0.1:8090", "sandbox-key-for-test");
         try {
             AssistantRuntimeService.RuntimeVo vo = readySinceBeforeThisProcess(new GreenChecker()).view();
 
@@ -886,7 +930,7 @@ class AssistantRuntimeServiceUnitTest {
             }
             assertTrue(vo.ready(), "库里的结论是可用：开关没关");
         } finally {
-            RuntimeConfig.publishForTest("", "");
+            RuntimeConfig.publishSandboxForTest("", "");
         }
     }
 
@@ -896,7 +940,7 @@ class AssistantRuntimeServiceUnitTest {
      */
     @Test
     void afterARestartTheSelfHealMeasuresAgainEvenThoughTheStatusIsReady() {
-        RuntimeConfig.publishForTest("http://127.0.0.1:8090", "broker-token-for-test");
+        RuntimeConfig.publishSandboxForTest("http://127.0.0.1:8090", "sandbox-key-for-test");
         try {
             GreenChecker checker = new GreenChecker();
             AssistantRuntimeService svc = readySinceBeforeThisProcess(checker);
@@ -910,7 +954,7 @@ class AssistantRuntimeServiceUnitTest {
             assertTrue(vo.hardening().stream().noneMatch(h -> NUMBERS_LOST.equals(h.detail())),
                 "量过了就不许再说「数丢了」：" + vo.hardening());
         } finally {
-            RuntimeConfig.publishForTest("", "");
+            RuntimeConfig.publishSandboxForTest("", "");
         }
     }
 
@@ -927,42 +971,40 @@ class AssistantRuntimeServiceUnitTest {
     }
 
     /**
-     * 第 3 步没过、但不是映射的错（镜像没构建、小房间压根没起来）：映射那一行是「没验到」，画 –；
-     * 只有映射真出错了（目录没挂在卷上、文件没原样回来）才画 ✗（主审对账 2026-12-08）
+     * 第 2 步没过、但不是映射的错（镜像不在服务器上、小房间压根没起来）：映射那一行是「没验到」，画 –；
+     * 只有映射真出错了（宿主目录没配 / 不在允许清单 / 文件没原样回来）才画 ✗（主审对账 2026-12-08）
      */
     @Test
     void whenTheRoomNeverStartedTheMappingRowIsNotTestedNotFailed(@TempDir Path root) {
-        RuntimeConfig.publishForTest("http://127.0.0.1:8090", "broker-token-for-test");
+        RuntimeConfig.publishSandboxForTest("http://127.0.0.1:8080", "sandbox-key-for-test");
         when(mapper.selectOne(any())).thenReturn(null);
-        String rootJson = root.toString().replace("\\", "\\\\").replace("\"", "\\\"");
-        String okPing = "{\"ok\":true,\"docker\":{\"serverVersion\":\"26.1.4\"},"
-            + "\"image\":{\"ref\":\"smartdock-tools:1.0\",\"present\":false},"
-            + "\"policy\":{\"workspaceRoot\":\"" + rootJson + "\"},"
-            + "\"host\":{},\"jobs\":{\"running\":0,\"max\":2},\"missing\":[],\"readyTools\":[],\"ready\":false}";
-        String noImage = "{\"ok\":false,\"error\":\"IMAGE_MISSING\",\"message\":\"工具镜像 smartdock-tools:1.0 还没构建\"}";
-        RuntimeBrokerClient.Transport transport = (method, url, authorization, bodyJson, timeout) -> {
-            if (url.endsWith("/v1/ping")) {
-                return new RuntimeBrokerClient.Reply(200, okPing);
-            }
-            if (url.endsWith("/v1/ticket")) {
-                return new RuntimeBrokerClient.Reply(200, "{\"ok\":true,\"ticket\":\"t\",\"expiresInSeconds\":30}");
-            }
-            if (url.endsWith("/v1/probe")) {
-                return new RuntimeBrokerClient.Reply(409, noImage);
-            }
-            throw new IOException("测试替身：不该走到这里 " + url);
-        };
         try {
-            AssistantRuntimeService.RuntimeVo vo = service(new BrokerRuntimeProbe(
-                new RuntimeBrokerClient("http://127.0.0.1:8090", "broker-token-for-test", transport), root)).checkNow(9001L);
+            SandboxRuntimeProbe noImage = new SandboxRuntimeProbe(new ScriptedSandbox(readyPing(), null,
+                new SandboxRunner.SandboxRunException("IMAGE_MISSING", 409,
+                    "工具镜像不在服务器上：" + IMAGE)), root);
+            AssistantRuntimeService.RuntimeVo vo = service(noImage).checkNow(9001L);
 
             assertEquals("image", vo.hintKind());
-            assertEquals("fail", vo.layers().get(0).rows().get(1).state(), "「运行小房间」那一行才是 ✗：" + vo.layers().get(0).rows());
+            assertEquals("fail", vo.layers().get(0).rows().get(1).state(), "「固定镜像」那一行是 ✗：" + vo.layers().get(0).rows());
+            assertEquals("fail", vo.layers().get(0).rows().get(3).state(), "「运行小房间」那一行也是 ✗：" + vo.layers().get(0).rows());
             AssistantRuntimeService.RowVo mapping = vo.layers().get(1).rows().get(1);
             assertEquals("skip", mapping.state(), "小房间没跑通，映射根本没验到——不是 ✗：" + mapping);
             assertEquals("没测（小房间没跑通，没验到映射）", mapping.value());
         } finally {
-            RuntimeConfig.publishForTest("", "");
+            RuntimeConfig.publishSandboxForTest("", "");
         }
+    }
+
+    /**
+     * 构建命令必须与 docs/deploy.md 的部署口径一致：说明让在 deploy/ 目录跑，
+     * 命令本身就不能再带 deploy/ 前缀，否则变成 deploy/deploy/tools（多席审查 2026-12-09 P2）。
+     */
+    @Test
+    void imageBuildHintIsRunnableFromTheDeployDir() {
+        assertEquals("docker compose --profile tools build tools", AssistantRuntimeService.IMAGE_BUILD_LINES);
+        assertEquals(AssistantRuntimeService.IMAGE_BUILD_LINES, AssistantRuntimeService.MISSING_COMMAND,
+            "「怎么接上」和缺件卡给的是同一条命令，不能各写各的");
+        assertTrue(AssistantRuntimeService.MISSING_COMMAND_NOTE.contains("deploy/"),
+            "复制这一条不带 cd，说明里必须写清在哪个目录跑");
     }
 }

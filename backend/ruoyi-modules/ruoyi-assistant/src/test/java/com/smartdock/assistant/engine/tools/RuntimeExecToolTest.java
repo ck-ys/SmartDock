@@ -59,6 +59,8 @@ class RuntimeExecToolTest {
     void clean() throws Exception {
         // 看门狗的上限是全局静态：谁改小了，走之前必须放回缺省 1 GB，别把别的测试带歪
         RuntimeConfig.publishDiskLimitForTest(1024L * 1024 * 1024);
+        // 三层时钟的前台等待也是全局静态：测试里缩到 1 秒的，走之前放回 120 秒
+        RuntimeConfig.publishForegroundForTest(120);
         if (base != null && Files.exists(base)) {
             try (var walk = Files.walk(base)) {
                 walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
@@ -210,7 +212,7 @@ class RuntimeExecToolTest {
         assertTrue(argv.contains("--user") && argv.contains("65534:65534"), "非 root（B7）");
         assertTrue(argv.contains("--memory") && argv.contains("512m"), "限内存");
         // 内存上限是硬的：--memory-swap 必须紧跟在 --memory 后面、值相同。只写 --memory 时 Docker 默认还给等量的
-        // 交换分区（512 MB 的房间实际能用 1024 MB）；主审 2026-12-08 在 12 上实测 broker 那边中招，本地路线同一处一起补
+        // 交换分区（512 MB 的房间实际能用 1024 MB）；主审 2026-12-08 在 12 上实测沙箱那边中招，本地路线同一处一起补
         int memAt = argv.indexOf("--memory");
         assertTrue(memAt >= 0 && "--memory-swap".equals(argv.get(memAt + 2))
             && argv.get(memAt + 1).equals(argv.get(memAt + 3)), "内存硬上限（不给交换分区）：" + argv);
@@ -483,7 +485,8 @@ class RuntimeExecToolTest {
 
     /**
      * 限时上限 4 小时（板 v2.3，2026-12-09）：模型报再大的数也只按 14400 秒跑
-     * （等容器的时间 = 限时 + 10 秒收尾）。原来上限是 600 秒，长编译 / 长转码一律被砍。
+     * （这里断言的是传给执行器的等待上限 = 限时 + 10 秒；执行器内部超时后还会给 30 秒宽限，
+     * 所以最坏墙钟是 限时 + 42 秒，见 ProcessCommandRunner）。原来上限是 600 秒，长编译 / 长转码一律被砍。
      */
     @Test
     void timeoutIsCappedAtFourHours() throws Exception {
@@ -498,6 +501,41 @@ class RuntimeExecToolTest {
 
         assertTrue(json.contains("\"timeoutSeconds\":14400"), json);
         assertEquals(List.of(Duration.ofSeconds(14410)), waited, "等容器的时间不能跟着模型报的数走");
+    }
+
+    /** 默认值与字符串分支（多审 P2-8）：没给 timeout = 120 秒；字符串 "14400" 不能落回默认 */
+    @Test
+    void defaultTimeoutIsTwoMinutesAndStringValuesAreParsed() throws Exception {
+        WorkspaceStore store = store();
+        List<Duration> waited = new ArrayList<>();
+        RuntimeExecTool t = new RuntimeExecTool(store, null, "thread-exec",
+            new AssistantRuntimeLimits.Limits(Duration.ofSeconds(120), "python:3.12-slim"),
+            (argv, timeout) -> {
+                waited.add(timeout);
+                return new RuntimeProbe.CmdResult(true, "", "", false);
+            }, () -> new RuntimeProbe.Step(true, "通过"), "docker");
+
+        String none = t.run(Map.of("command", "ls"));
+        assertTrue(none.contains("\"timeoutSeconds\":120"), none);
+
+        String str = t.run(Map.of("command", "ls", "timeout", "14400"));
+        assertTrue(str.contains("\"timeoutSeconds\":14400"), str);
+        String over = t.run(Map.of("command", "ls", "timeout", "100000"));
+        assertTrue(over.contains("\"timeoutSeconds\":14400"), over);
+        String low = t.run(Map.of("command", "ls", "timeout", "1"));
+        assertTrue(low.contains("\"timeoutSeconds\":5"), low);
+    }
+
+    /** 模型可见的上限必须与 clamp 同口径（多审 P2-8：只测 clamp 时，schema 改回 600 仍全绿） */
+    @Test
+    @SuppressWarnings("unchecked")
+    void schemaAndDescriptionAgreeWithTheFourHourCap() {
+        Map<String, Object> props = (Map<String, Object>) RuntimeExecTool.schema().get("properties");
+        Map<String, Object> timeout = (Map<String, Object>) props.get("timeout");
+        assertEquals(5, timeout.get("minimum"), "模型看到的低限：" + timeout);
+        assertEquals(14400, timeout.get("maximum"), "模型看到的高限：" + timeout);
+        assertTrue(RuntimeExecTool.DESC.contains("默认限时 120 秒"), RuntimeExecTool.DESC);
+        assertTrue(RuntimeExecTool.DESC.contains("5–14400 秒"), RuntimeExecTool.DESC);
     }
 
     /** 板 v2.3：小房间要显式拿到 TZ=Asia/Shanghai（容器默认 UTC、后端 GMT+8，脚本里 print 的时间会差 8 小时） */
@@ -754,10 +792,10 @@ class RuntimeExecToolTest {
     }
 
     // ------------------------------------------------------------------
-    // W3b（运行环境与工具链板裁定 7，2026-12-08）：小房间补只读根 ＋ /tmp 临时盘，和 broker 的小房间对齐
+    // W3b（运行环境与工具链板裁定 7，2026-12-08）：小房间补只读根 ＋ /tmp 临时盘（本地路线的最严一套）
     // ------------------------------------------------------------------
 
-    /** 本地路线的小房间也要 --read-only ＋ /tmp 64 MB 临时盘 ＋ HOME=/tmp（裁定 7；参数和 broker 一字不差） */
+    /** 本地路线的小房间也要 --read-only ＋ /tmp 64 MB 临时盘 ＋ HOME=/tmp（裁定 7；本机最严的一套） */
     @Test
     void theLocalRoomGetsAReadOnlyRootATmpfsAndHome() throws Exception {
         WorkspaceStore store = store();
@@ -979,5 +1017,99 @@ class RuntimeExecToolTest {
         assertTrue(out.get("copiedBack").toString().contains("成品.txt"), "交回清单里是新名字：" + out);
         assertTrue(RuntimeExecTool.DESC.contains("只影响这一次的副本"),
             "说明里要有「删 / 改名 / 移动只影响副本」那句（模型只能从说明里知道这个）：" + RuntimeExecTool.DESC);
+    }
+
+    // ------------------------------------------------------------------
+    // 运行环境板 v2.3 三层时钟（2026-12-09）：前台 120 秒转后台、任务号、全文落会话夹
+    // ------------------------------------------------------------------
+
+    /** 跑得慢的执行器：睡够时间再交结果（用来演「前台等不到」） */
+    private static final class SlowRunner implements RuntimeProbe.CommandRunner {
+        final long sleepMillis;
+        final RuntimeProbe.CmdResult result;
+        final List<List<String>> calls = new ArrayList<>();
+
+        SlowRunner(long sleepMillis, RuntimeProbe.CmdResult result) {
+            this.sleepMillis = sleepMillis;
+            this.result = result;
+        }
+
+        @Override
+        public RuntimeProbe.CmdResult run(List<String> argv, Duration timeout) {
+            if (argv.size() > 2 && "run".equals(argv.get(1))) {
+                calls.add(argv);
+                try {
+                    Thread.sleep(sleepMillis);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return new RuntimeProbe.CmdResult(false, "", "执行被中断", false, true);
+                }
+            }
+            return result;
+        }
+    }
+
+    /**
+     * 跑一条 3 分钟的命令 → 前台线（测试里缩到 1 秒）到了先返任务号，<b>任务继续跑、不杀</b>；
+     * 之后按任务号能查到结果，而且这条命令只起过一次（不重跑）。
+     */
+    @Test
+    void aLongCommandReturnsAJobIdAtTheForegroundLineAndCanBeQueriedLater() throws Exception {
+        RuntimeConfig.publishForegroundForTest(1);
+        WorkspaceStore store = store();
+        SlowRunner runner = new SlowRunner(2500,
+            new RuntimeProbe.CmdResult(true, "后台跑完了", "", false, false, 0));
+        RuntimeExecTool t = tool(store, null, runner, true);
+
+        long started = System.currentTimeMillis();
+        JsonNode running = JSON.readTree(t.run(Map.of("command", "python3 long.py", "timeout", 30)));
+        long waited = System.currentTimeMillis() - started;
+
+        assertTrue(running.path("running").asBoolean(), "前台等不到要明说转后台了：" + running);
+        assertTrue(waited < 2200, "前台只等 1 秒左右，不许把这次工具调用挂 3 分钟：" + waited);
+        String jobId = running.path("jobId").asText();
+        assertTrue(jobId.matches("[0-9a-f]{12}"), "任务号是 12 位小写十六进制：" + jobId);
+        assertTrue(running.path("message").asText().contains("不要重复提交"), running.toString());
+        assertEquals(1, runner.calls.size(), "命令已经起来了，不是排队等前台决定");
+
+        JsonNode finished = JSON.readTree(new JobOutputTool("thread-exec")
+            .run(Map.of("jobId", jobId, "waitSeconds", 10)));
+
+        assertEquals("finished", finished.path("status").asText(), finished.toString());
+        assertEquals("后台跑完了", finished.path("stdout").asText());
+        assertTrue(finished.path("ok").asBoolean(), finished.toString());
+        assertEquals(1, runner.calls.size(), "按任务号查结果不许再跑一遍命令");
+    }
+
+    /** 超过 16 KB 的输出：返回里只带开头，全文落到会话文件夹（板上「超长输出全文落会话夹」） */
+    @Test
+    void veryLongOutputIsSavedIntoTheSessionFolderWhole() throws Exception {
+        WorkspaceStore store = store();
+        String big = "a".repeat(20_000);
+        FakeRunner runner = new FakeRunner().then(true, big, "", false);
+
+        JsonNode out = runAndParse(tool(store, null, runner, true));
+
+        assertEquals(1, out.path("outputFiles").size(), "要交出全文文件：" + out);
+        String name = out.path("outputFiles").get(0).asText();
+        String jobId = out.path("jobId").asText();
+        assertEquals("exec-" + jobId + "-stdout.txt", name, "文件名以任务号为基（结果里带着 jobId）");
+        assertTrue(Files.isRegularFile(store.sessionDir().resolve(name)), "全文文件要真的在会话文件夹里：" + name);
+        assertEquals(20_000, Files.readString(store.sessionDir().resolve(name), StandardCharsets.UTF_8).length(),
+            "落下去的是全文，不是截断后的 16 KB");
+        assertTrue(out.path("stdout").asText().contains("已截断"), "返回里的 stdout 仍是截断版");
+        assertTrue(out.path("outputFilesNote").asText().contains("完整内容已存到会话文件夹"));
+    }
+
+    /** 二进制输出不落全文文件：写成 .txt 只会是一堆乱码 */
+    @Test
+    void binaryOutputIsNotPersistedAsATextFile() throws Exception {
+        WorkspaceStore store = store();
+        FakeRunner runner = new FakeRunner()
+            .then(true, "（二进制或非 UTF-8 输出，已跳过）原样 9000 个字符没带回", "", false);
+
+        JsonNode out = runAndParse(tool(store, null, runner, true));
+
+        assertFalse(out.has("outputFiles"), "二进制输出不该落 .txt：" + out);
     }
 }

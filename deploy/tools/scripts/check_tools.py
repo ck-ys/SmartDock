@@ -3,12 +3,12 @@
 """工具镜像自检：逐项检查 13 个工具在不在，只打印一行 JSON。
 
 镜像里跑：python3 /opt/smartdock/check_tools.py
-（broker 的 /v1/ping 也用它做自检，结果缓存 5 分钟。）
+（运行环境页的「重新检测」也用它做自检。）
 
 输出一行 JSON：{"ok":true/false,"items":[{key,label,present,version,impact},...]}
 - 任何一项查不到都不许抛异常：标 present:false、整体 ok:false、退出码 1；
 - version 查不到就填 null（不算缺件，present 才算）；
-- 缺了会怎样（impact）是给人看的人话，broker 拿去填缺件卡。
+- 缺了会怎样（impact）是给人看的人话，页面拿去填缺件卡。
 
 13 个条目之外，还逐条查「助手能用的命令」名单（whitelist.txt，构建时一起拷进镜像）在不在：
 工具说明告诉模型这些命令能用，镜像里却缺一条，它一用就失败——2026-12-08 主审在真镜像上量到

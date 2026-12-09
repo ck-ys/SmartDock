@@ -107,6 +107,8 @@ export const ACT: Record<string, string> = {
   doc_toolbox: '文档工具箱',
   // 写文件总板 v1.2 Q14-1：跑脚本进词典
   execute: '运行脚本',
+  // 运行环境板 v2.3 三层时钟（2026-12-09）：按任务号查后台脚本结果
+  job_output: '查任务结果',
   // 文档转换（设计页第一期）
   convert_document: '转成 PDF'
 };

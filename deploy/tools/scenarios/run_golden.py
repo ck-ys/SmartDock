@@ -5,7 +5,7 @@
 镜像里跑：python3 /opt/smartdock/scenarios/run_golden.py（/work 是工作目录）。
 场景工作根取环境变量 GOLDEN_ROOT（默认 /work/golden）；跑完每条的产物留在 GOLDEN_ROOT/out/<场景>/。
 
-最后只打印一行 JSON 报告（broker / 验收脚本解析它）：
+最后只打印一行 JSON 报告（验收脚本解析它）：
   {"total":7,"passed":n,"failed":m,"items":[{"id","name","passed","rows","durationMs","detail"[,"maxRssMb"]},...]}
 行数、耗时都是真跑出来的；rows 是各场景「主要数量」的口径（合并行数/页数/清洗行数/统计行数/图数/表行/文件数），
 失败时 rows=null。maxRssMb 只在解法的统计行里报了峰值内存的场景才有（s07）。退出码：failed>0 → 1。
