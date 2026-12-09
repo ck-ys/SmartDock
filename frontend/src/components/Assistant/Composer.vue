@@ -365,77 +365,146 @@
 
         <!-- 业务批7 Q2：技能胶囊已挪联网旁，此处原右组位移除 -->
 
-        <!-- 批 A Q9（2026-11-14 拍板案1）：模型+档位合成一键（ZCode combined-model）——右组少一个键；
-             点开上下两段（选模型 / 选档位）。档位三选与「过程显示」一行没动，只换入口；
+        <!-- 批 A Q9（2026-11-14 拍板案1）+ 2026-12-09 Q2-1（ZCode 源码同构）：
+             入口 pill 关闭=模型名·档位，打开=居中「选择模型」（源码 ModelConfigSelect:117-138）；
+             面板 288px：厂商行＋子菜单（底部管理模型，仅管理员）→「模型」＋搜索 → 连接胶囊（多钥匙）
+             → 模型列表（视觉徽标/✓，240px）→ 思考强度滑杆 →「过程显示」（本仓保留，ZCode 无）。
              自选关=模型段退只读组头（不放假选项），模型名/告警文案全部沿用原口径 -->
         <button
           v-if="comboShow"
           class="btool bpill combo-pill"
-          :class="{ 'mpill-warn': choiceOn && defaultMissing, below: comboBelow }"
+          :class="{ 'mpill-warn': choiceOn && defaultMissing, below: comboBelow, 'picker-open': comboPopOpen }"
           :title="comboTitle"
           :aria-expanded="comboPopOpen"
-          aria-label="模型与思考档位"
+          aria-label="模型选择器"
           @click="toggleComboPop()"
         >
-          <i v-if="thinkSupported" class="tprog"><i class="tfill" :style="{ height: ((thinkLevel + 1) / 3) * 100 + '%' }" /></i>
-          <span class="tlabel">{{ comboLabel }}</span>
+          <i v-if="thinkSupported && !comboPopOpen" class="tprog"><i class="tfill" :style="{ height: ((thinkLevel + 1) / 3) * 100 + '%' }" /></i>
+          <span class="tlabel">{{ pickerTriggerLabel(comboPopOpen, comboLabel) }}</span>
           <IconSpan name="chevron-down" :size="13" class="bchev" />
-          <div v-if="comboPopOpen" class="autopop tpop mpop" role="dialog" aria-label="模型与思考档位">
-            <template v-if="choiceOn">
-              <div class="apgrp">模型</div>
-              <!-- 首行=跟随默认，其余=本租户可用模型+单价（markup 原样搬进合成弹层） -->
-              <button class="apopt" :class="{ on: !modelPin }" @click.stop="pickModel(null)">
-                <span class="apic"><IconSpan name="star" :size="15" /></span>
-                <span class="aptx"
-                  ><b>跟随默认</b><span>{{ defaultModelLabel }}</span></span
-                >
-                <span v-if="!modelPin" class="apck"><IconSpan name="check" :size="14" /></span>
-              </button>
-              <!-- 批B 三审 P1：组头移出按钮独立成行（点组名不误选组首模型） -->
-              <template v-for="g in groupedModelOptions" :key="g.provider">
-                <div class="apgrp">{{ g.label }}</div>
-                <button
-                  v-for="o in g.options"
-                  :key="String(o.configId)"
-                  class="apopt"
-                  :class="{ on: String(o.configId) === modelPin }"
-                  @click.stop="pickModel(String(o.configId))"
-                >
-                  <span class="apic"><IconSpan name="package" :size="15" /></span>
-                  <span class="aptx"
-                    ><b>{{ o.modelName }}</b
-                    ><span>{{ modelPriceLine(o) }}</span></span
-                  >
-                  <span v-if="String(o.configId) === modelPin" class="apck"><IconSpan name="check" :size="14" /></span>
-                </button>
-              </template>
-            </template>
-            <!-- 自选关：模型段退一行只读组头（原 mlock 徽标口径，title 走 defaultBadgeTitle 四态文案） -->
-            <div v-else-if="defaultBadgeOn" class="apgrp">默认模型 · {{ defaultBadgeLabel }}</div>
+          <div v-if="comboPopOpen" class="autopop tpop mpop zpicker" role="dialog" aria-label="模型选择器" @click.stop>
+            <!-- ① 厂商行：点开子菜单（源码 ComposerProviderMenu；本仓徽标位显示主钥标签） -->
+            <button class="zprov" type="button" @click.stop="toggleProviderMenu()">
+              <span class="plogo">{{ initialOf(viewProviderLabel) }}</span>
+              <span class="pname">{{ viewProviderLabel || '厂商' }}</span>
+              <span v-if="viewProviderBadge" class="pbadge">{{ viewProviderBadge }}</span>
+              <IconSpan name="chevron-down" :size="13" class="pchev" />
+            </button>
+            <div class="zsep" />
 
-            <div v-if="thinkSupported && (choiceOn || defaultBadgeOn)" class="apgrp">思考档位</div>
-            <!-- 档位三选+过程显示（T-2 1008 拍板B）：一行没动，只是搬进合成弹层 -->
-            <template v-if="thinkSupported">
-              <button v-for="(t, i) in THINK" :key="t.tier" class="apopt" :class="{ on: i === thinkLevel }" @click.stop="pickThink(i)">
-                <span class="apic"><IconSpan :name="t.icon" :size="15" /></span>
-                <span class="aptx"
-                  ><b>{{ t.label }}</b
-                  ><span>{{ t.title }}</span></span
-                >
-                <span v-if="i === thinkLevel" class="apck"><IconSpan name="check" :size="14" /></span>
+            <!-- ②「模型」标题 + 搜索框（源码 ComposerModelMenu:197-264，空态「未找到匹配模型」） -->
+            <div class="zsrow">
+              <span class="sh">模型</span>
+              <div class="sbox">
+                <IconSpan name="search" :size="13" class="sicon" />
+                <input v-model="pickerQuery" type="text" placeholder="搜索模型..." aria-label="搜索模型" />
+                <button v-if="pickerQuery" type="button" class="sclr" aria-label="清除搜索" @click.stop="pickerQuery = ''">
+                  <IconSpan name="x" :size="10" />
+                </button>
+              </div>
+            </div>
+
+            <!-- ③ 连接胶囊：同一厂商多把钥匙时才出现；只读展示主钥（本仓钥匙自动轮询，不做会话内切钥匙） -->
+            <div v-if="connKeyLine" class="zconn" :title="connKeyTitle">{{ connKeyLine }}</div>
+
+            <!-- ④ 模型列表（最高 240px；搜索态跨厂商平铺，行尾带厂商名） -->
+            <div class="zmlist" role="listbox" aria-label="模型列表">
+              <!-- 自选关：模型段退一行只读组头（原 mlock 徽标口径，title 走 defaultBadgeTitle 四态文案） -->
+              <div v-if="!choiceOn && defaultBadgeOn" class="zro">默认模型 · {{ defaultBadgeLabel }}</div>
+              <button
+                v-if="!pickerQuery && choiceOn"
+                type="button"
+                class="zmrow"
+                :class="{ on: !modelPin }"
+                @click.stop="pickModel(null)"
+              >
+                <span class="apic"><IconSpan name="star" :size="14" /></span>
+                <span class="mn">跟随默认</span>
+                <span class="msub">{{ defaultModelLabel }}</span>
+                <span v-if="!modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
               </button>
               <button
-                class="apopt tshow"
-                role="switch"
-                :aria-checked="state.showThink"
-                title="开=每条回复的思考过程默认展开；关=点哪条开哪条"
-                @click.stop="emit('think-show', !state.showThink)"
+                v-for="o in pickerModels"
+                :key="String(o.configId)"
+                type="button"
+                class="zmrow"
+                :class="{ on: String(o.configId) === modelPin }"
+                role="option"
+                :aria-selected="String(o.configId) === modelPin"
+                @click.stop="pickModel(String(o.configId))"
               >
-                <span class="apic"><IconSpan name="eye" :size="15" /></span>
-                <span class="aptx"><b>过程显示</b><span>展开每条回复的思考过程</span></span>
-                <span class="apsw" :class="{ on: state.showThink }"><i /></span>
+                <span class="mn">{{ o.modelName }}</span>
+                <span v-if="pickerQuery" class="mprov">{{ o.providerName || o.provider }}</span>
+                <span v-if="visionOn(o)" class="vb">视觉</span>
+                <span v-if="modelPriceLine(o)" class="mprice">{{ modelPriceLine(o) }}</span>
+                <span v-if="String(o.configId) === modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
               </button>
-            </template>
+              <div v-if="!pickerModels.length" class="zempty">未找到匹配模型</div>
+            </div>
+
+            <div class="zsep" />
+
+            <!-- ⑤ 思考强度：标题＋当前档＋分段滑杆（三档=三个圆点；最高档蓝绿渐变）。
+                 ZCode 的 Ctrl+T 键帽在浏览器里会被标签页占用，本仓不画不可用的快捷键。 -->
+            <div v-if="thinkSupported" class="zeff">
+              <div class="eh"><span>思考强度</span><b>{{ THINK[thinkLevel].label }}</b></div>
+              <div
+                class="zslider"
+                role="slider"
+                tabindex="0"
+                aria-label="思考强度"
+                :aria-valuemin="1"
+                :aria-valuemax="THINK.length"
+                :aria-valuenow="thinkLevel + 1"
+                :aria-valuetext="THINK[thinkLevel].label"
+                @pointerdown="onEffortPointer"
+                @keydown.left.prevent="setThinkLevel(Math.max(0, thinkLevel - 1))"
+                @keydown.right.prevent="setThinkLevel(Math.min(THINK.length - 1, thinkLevel + 1))"
+              >
+                <div class="track"><div class="fill" :class="'g' + (thinkLevel + 1)" /></div>
+                <div class="stops">
+                  <span v-for="(t, i) in THINK" :key="t.tier" class="stop" :class="{ on: i <= thinkLevel }" />
+                </div>
+                <div class="thumb" :style="{ left: `calc((100% - 28px) * ${thinkLevel / (THINK.length - 1)})` }" />
+              </div>
+            </div>
+
+            <!-- ⑥「过程显示」：本仓保留（ZCode 无此项），口径一个字段不动 -->
+            <button
+              v-if="thinkSupported"
+              type="button"
+              class="apopt tshow"
+              role="switch"
+              :aria-checked="state.showThink"
+              title="开=每条回复的思考过程默认展开；关=点哪条开哪条"
+              @click.stop="emit('think-show', !state.showThink)"
+            >
+              <span class="apic"><IconSpan name="eye" :size="15" /></span>
+              <span class="aptx"><b>过程显示</b><span>展开每条回复的思考过程</span></span>
+              <span class="apsw" :class="{ on: state.showThink }"><i /></span>
+            </button>
+
+            <!-- 厂商子菜单（源码 side=right / collisionPadding=12；窄屏变成面板内二级页，顶部「‹ 返回」） -->
+            <div v-if="providerMenuOpen" class="zsub">
+              <button type="button" class="zback" @click.stop="providerMenuOpen = false">‹ 返回</button>
+              <div class="zsep" />
+              <button
+                v-for="g in groupedModelOptions"
+                :key="g.provider"
+                type="button"
+                class="zprovrow"
+                :class="{ on: g.provider === viewProvider }"
+                @click.stop="selectProviderView(g.provider)"
+              >
+                <span class="plogo">{{ initialOf(g.label) }}</span>
+                <span class="pn">{{ g.label }}</span>
+                <span v-if="keyBadgeOf(g.provider)" class="pbadge">{{ keyBadgeOf(g.provider) }}</span>
+                <span class="pcount">{{ g.options.length }}</span>
+                <span v-if="g.provider === viewProvider" class="ck2"><IconSpan name="check" :size="13" /></span>
+              </button>
+              <div class="zsep" />
+              <button v-if="canManageModels" type="button" class="zmng" @click.stop="goManageModels">管理模型</button>
+            </div>
           </div>
         </button>
 
@@ -578,7 +647,7 @@ import { useMutationObserver } from '@vueuse/core';
 import { checkPermi } from '@/utils/permission';
 import { readWebOn, writeWebOn, webOnKey } from './webOnState';
 import { skillCatalog, applyRemoteCatalog, readSkillId, writeSkillId, isSkillKey } from './skillState';
-import { matchAiCapability } from '@/api/smartdock/ai';
+import { matchAiCapability, listAiProviderAccessKeys } from '@/api/smartdock/ai';
 import { mentionTasks } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
 import { roleOf } from './assistantCtx';
@@ -589,6 +658,7 @@ import IconSpan from './IconSpan.vue';
 import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
+import { effortIndexFromPointer, filterPickerModels, initialOf, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
 import { getAgentPrefs } from './prefsStore';
 import { globalHeaders } from '@/utils/request';
 import { listAssistantAttachments, registerAssistantAttachment, removeAssistantAttachment, type AssistantAttachmentItem } from '@/api/smartdock/assistant';
@@ -1107,7 +1177,6 @@ let autoPopTimer: ReturnType<typeof setTimeout> | null = null;
 /** 思考三档弹层（批I-3 BN-8，与自主权弹层同款 700ms 自动收口径） */
 /** 批 A Q9：合成弹层开关（原 modelPopOpen/thinkPopOpen 两套合一） */
 const comboPopOpen = ref(false);
-let comboPopTimer: ReturnType<typeof setTimeout> | null = null;
 const addpopRef = ref<HTMLDivElement>();
 /** 题9：档位弹层已移出 addpop，点外关闭要单独认它（否则 mousedown 先收、click 落空） */
 const autoPopRef = ref<HTMLDivElement>();
@@ -1868,9 +1937,6 @@ onBeforeUnmount(() => {
   if (autoPopTimer) {
     clearTimeout(autoPopTimer);
   }
-  if (comboPopTimer) {
-    clearTimeout(comboPopTimer);
-  }
   // 批4回修（glm53 P2-3）：零命中回查 timer 同族清理——不清则卸载后 400ms 内仍发一次
   // mentionTasks，token 已失效时命中 request.ts 401 弹「登录状态已过期」幽灵框（step5 P1-2 同族）
   cancelKwFallback();
@@ -2008,7 +2074,14 @@ function autoGrow() {
     ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
   }
 }
-function pickThink(i: number) {
+/**
+ * 2026-12-09 Q2-1：思考强度改为分段滑杆——选完不自动收面板（可在面板里继续对比模型），
+ * 只落盘+提示；面板收起仍走点外/再点 pill。
+ */
+function setThinkLevel(i: number) {
+  if (i === thinkLevel.value) {
+    return;
+  }
   thinkLevel.value = i;
   try {
     localStorage.setItem(THINK_LEVEL_KEY, String(i));
@@ -2016,12 +2089,6 @@ function pickThink(i: number) {
     /* 存储不可用忽略 */
   }
   pushToast('思考程度已切换：' + THINK[i].label, 'ok');
-  // 批 A Q9：合成弹层里选完档位 700ms 自动收（原 thinkPop 同款节奏）
-  if (comboPopTimer) clearTimeout(comboPopTimer);
-  comboPopTimer = setTimeout(() => {
-    comboPopOpen.value = false;
-    comboPopTimer = null;
-  }, 700);
 }
 
 /* ---- 批7 Q5 消费端+Q12-④：用户侧模型自选（按会话记住）+思考档按能力显隐 ---- */
@@ -2071,6 +2138,110 @@ const groupedModelOptions = computed(() => {
   }
   return groups;
 });
+
+/* ---- 2026-12-09 Q2-1（ZCode 源码同构）：厂商行/子菜单 + 模型搜索 + 视觉徽标 + 连接胶囊 ----
+   面板顺序与词条照源码 ModelConfigSelect / ComposerProviderMenu / ComposerModelMenu；
+   本仓差异：① 无 Ctrl+T（浏览器保留键，不画假快捷键）；② 无倍率（源码证伪，保留价格行）；
+   ③「过程显示」为本仓既有项，保留；④ 钥匙只读展示（运行时自动轮询，无会话内切钥匙后端）。 */
+const pickerQuery = ref('');
+const providerMenuOpen = ref(false);
+const viewProvider = ref('');
+const viewProviderLabel = computed(
+  () => groupedModelOptions.value.find((g) => g.provider === viewProvider.value)?.label || ''
+);
+/** 当前视图厂商的模型；搜索态跨厂商平铺（源码同款），空态文案「未找到匹配模型」 */
+const pickerModels = computed(() => filterPickerModels(modelOptions.value, pickerQuery.value, viewProvider.value));
+/** 钥匙名徽标（ZCode 的账号类型位 → 本仓显示主钥标签；无权限/未接入=不显示） */
+interface ProviderKeyInfo {
+  label: string;
+  count: number;
+}
+const keyInfoByProvider = ref<Record<string, ProviderKeyInfo>>({});
+const canReadAccessKeys = checkPermi(['smartdock:ai:query']);
+function keyBadgeOf(provider: string): string {
+  return keyInfoByProvider.value[provider]?.label || '';
+}
+const viewProviderBadge = computed(() => keyBadgeOf(viewProvider.value));
+/** 连接胶囊：同一厂商多把钥匙才出现（主钥 = enabled 按 id 升序第一行，与后端同口径） */
+const connKeyLine = computed(() => {
+  const k = keyInfoByProvider.value[viewProvider.value];
+  return k && k.count > 1 ? `当前钥匙：${k.label}（共 ${k.count} 把，自动轮询）` : '';
+});
+const connKeyTitle = '同一厂商可挂多把钥匙：调用时自动轮询、失败冷却，无需也不支持会话内手动切换';
+async function ensureProviderKeys(provider: string) {
+  if (!canReadAccessKeys || !provider || keyInfoByProvider.value[provider]) {
+    return;
+  }
+  const tenantId = String(userStore.tenantId || '');
+  if (!tenantId) {
+    return;
+  }
+  // 占位防重复请求；失败保持空徽标（不显示比显示错的强）
+  keyInfoByProvider.value = { ...keyInfoByProvider.value, [provider]: { label: '', count: 0 } };
+  try {
+    const res: any = await listAiProviderAccessKeys({ tenantId, provider });
+    const rows: any[] = (res?.data ?? res) ?? [];
+    const primary = rows.find((r) => r.primary) ?? rows[0];
+    const label = primary?.label ? String(primary.label) : rows.length ? `钥匙 ${rows.length}` : '';
+    keyInfoByProvider.value = { ...keyInfoByProvider.value, [provider]: { label, count: rows.length } };
+  } catch {
+    /* 无权限/网络失败=不显示钥匙徽标 */
+  }
+}
+/** 视觉徽标：只认能力目录（match 接口 supportsImage），目录没数据/失败一律不显示（不猜） */
+const visionMap = reactive<Record<string, 'yes' | 'no'>>({});
+function visionKeyOf(o: { provider?: unknown; modelName?: unknown }): string {
+  return `${o.provider}|${o.modelName}`;
+}
+function visionOn(o: { provider?: unknown; modelName?: unknown }): boolean {
+  return visionBadgeOn(visionMap[visionKeyOf(o)]);
+}
+async function ensureVision(o: { provider?: unknown; modelName?: unknown }) {
+  const key = visionKeyOf(o);
+  if (!o.provider || !o.modelName || visionMap[key]) {
+    return;
+  }
+  visionMap[key] = 'no';
+  try {
+    const res: any = await matchAiCapability({ provider: String(o.provider), model: String(o.modelName) });
+    const d = res?.data ?? res;
+    if (d?.supportsImage === true) {
+      visionMap[key] = 'yes';
+    }
+  } catch {
+    /* 能力目录无数据=不显示 */
+  }
+}
+watch(
+  [comboPopOpen, viewProvider, pickerQuery],
+  () => {
+    if (!comboPopOpen.value) {
+      return;
+    }
+    for (const o of pickerModels.value.slice(0, 40)) {
+      void ensureVision(o);
+    }
+  },
+  { immediate: false }
+);
+function toggleProviderMenu() {
+  providerMenuOpen.value = !providerMenuOpen.value;
+}
+function selectProviderView(provider: string) {
+  viewProvider.value = provider;
+  providerMenuOpen.value = false;
+  void ensureProviderKeys(provider);
+}
+const canManageModels = checkPermi(['smartdock:ai:add']);
+function goManageModels() {
+  comboPopOpen.value = false;
+  void router.push('/tenant/ai-config');
+}
+/** 滑杆点按/拖动：按 x 位置取最近档位（三档=三个圆点） */
+function onEffortPointer(e: PointerEvent) {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  setThinkLevel(effortIndexFromPointer(e.clientX, rect.left, rect.width, THINK.length));
+}
 /** 会话级 pin（Q12-④）：localStorage 按 userId+threadId 分键，各会话互不干扰 */
 const modelPin = ref<string | null>(null);
 function modelPinKey(tid: string): string {
@@ -2142,8 +2313,19 @@ function syncComboDir() {
 }
 function openComboPop() {
   syncComboDir();
+  // 每次打开：视图厂商对齐当前生效行（pin/默认/上次），搜索与子菜单复位
+  const fallback = String(effectiveRow.value?.provider || groupedModelOptions.value[0]?.provider || '');
+  if (!groupedModelOptions.value.some((g) => g.provider === viewProvider.value)) {
+    viewProvider.value = fallback;
+  }
+  pickerQuery.value = '';
+  providerMenuOpen.value = false;
   comboPopOpen.value = true;
   closePops('combo');
+  void ensureProviderKeys(viewProvider.value);
+  for (const o of pickerModels.value.slice(0, 40)) {
+    void ensureVision(o);
+  }
 }
 function toggleComboPop() {
   if (comboPopOpen.value) {
@@ -3766,6 +3948,17 @@ html.dark .brow .btool.bicon.wbtn.on {
   bottom: auto;
   transform-origin: top left;
 }
+/* 2026-12-09 Q2-1：打开态 pill 换成居中的「选择模型」（源码同款，宽 max(min,8rem)） */
+.combo-pill.picker-open {
+  justify-content: center;
+  min-width: 8rem;
+  background: var(--el-fill-color-light);
+  border-color: transparent;
+}
+.combo-pill.picker-open .tlabel {
+  font-weight: 500;
+  color: var(--dcs-text-regular);
+}
 .autopop {
   position: absolute;
   bottom: calc(100% + 8px);
@@ -3806,14 +3999,6 @@ html.dark .brow .btool.bicon.wbtn.on {
         color: var(--dcs-text-placeholder);
       }
     }
-  }
-  /* 批B 三审 P1：组头独立成行（按钮外），不再需要 .apopt 的 flex-wrap 断行 hack */
-  .apgrp {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.4px;
-    opacity: 0.72;
-    padding: 5px 9px 1px;
   }
   .apopt {
     display: flex;
@@ -3868,6 +4053,380 @@ html.dark .brow .btool.bicon.wbtn.on {
     .apck {
       flex: none;
       color: var(--el-color-primary);
+    }
+  }
+  /* ===== 2026-12-09 Q2-1：ZCode 同构选择器（面板 288px；厂商行/搜索/模型行/强度条/子菜单） ===== */
+  &.zpicker {
+    width: min(288px, 92cqw);
+    padding: 4px;
+  }
+  .zprov {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 32px;
+    padding: 0 8px;
+    border: none;
+    border-radius: var(--dcs-radius-md);
+    background: var(--el-fill-color-light);
+    color: var(--dcs-text-regular);
+    font: inherit;
+    cursor: pointer;
+  }
+  .plogo {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border-radius: var(--dcs-radius-sm);
+    background: var(--el-color-primary-light-9);
+    color: var(--el-color-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--dcs-font-xs);
+    font-weight: 700;
+  }
+  .zprov .pname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+  }
+  .pbadge {
+    flex: none;
+    font-size: var(--dcs-font-xs);
+    line-height: 16px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--el-fill-color);
+    color: var(--dcs-text-secondary);
+  }
+  .zprov .pchev {
+    margin-left: auto;
+    flex: none;
+    color: var(--dcs-text-placeholder);
+    transform: rotate(-90deg);
+  }
+  .zsep {
+    height: 1px;
+    background: var(--dcs-border-color-light-7, #e4e7ed);
+    margin: 4px -4px;
+  }
+  .zsrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0 4px 8px;
+  }
+  .zsrow .sh {
+    flex: none;
+    font-size: 12px;
+    color: var(--dcs-text-secondary);
+  }
+  .zsrow .sbox {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+  .zsrow .sicon {
+    position: absolute;
+    left: 8px;
+    color: var(--dcs-text-placeholder);
+    pointer-events: none;
+  }
+  .zsrow input {
+    width: 100%;
+    height: 28px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    padding: 0 28px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--dcs-text-primary);
+    outline: none;
+  }
+  .zsrow input::placeholder {
+    color: var(--dcs-text-placeholder);
+  }
+  .zsrow .sclr {
+    position: absolute;
+    right: 6px;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: none;
+    border-radius: var(--el-border-radius-circle);
+    background: var(--dcs-text-placeholder);
+    color: var(--el-bg-color);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .zconn {
+    display: flex;
+    align-items: center;
+    min-height: 26px;
+    padding: 2px 8px;
+    font-size: 12px;
+    color: var(--dcs-text-placeholder);
+  }
+  .zmlist {
+    max-height: 240px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .zmrow {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    min-height: 32px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    color: var(--dcs-text-regular);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--el-fill-color-light);
+    }
+    .mn {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 13px;
+    }
+    .msub,
+    .mprov {
+      flex: none;
+      font-size: var(--dcs-font-xs);
+      color: var(--dcs-text-placeholder);
+    }
+    .mprice {
+      margin-left: auto;
+      flex: none;
+      font-size: var(--dcs-font-xs);
+      color: var(--dcs-text-placeholder);
+    }
+    .vb {
+      flex: none;
+      border: 1px solid var(--dcs-border-color-light);
+      border-radius: 999px;
+      font-size: var(--dcs-font-xs);
+      line-height: 14px;
+      padding: 0 4px;
+      color: var(--dcs-text-secondary);
+    }
+    .ck2 {
+      flex: none;
+      display: flex;
+      color: var(--el-color-primary);
+    }
+    &.on .mn {
+      color: var(--el-color-primary);
+    }
+  }
+  .zempty {
+    padding: 12px 8px;
+    font-size: 12px;
+    color: var(--dcs-text-placeholder);
+  }
+  .zro {
+    padding: 6px 8px;
+    font-size: 12px;
+    color: var(--dcs-text-secondary);
+  }
+  .zeff {
+    padding: 6px 8px 8px;
+
+    .eh {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 12px;
+      color: var(--dcs-text-secondary);
+
+      b {
+        font-weight: 500;
+        color: var(--dcs-text-primary);
+      }
+    }
+  }
+  .zslider {
+    position: relative;
+    height: 32px;
+    cursor: pointer;
+    outline: none;
+
+    &:focus-visible {
+      outline: 2px solid var(--el-color-primary-light-5);
+      outline-offset: 2px;
+      border-radius: 999px;
+    }
+    .track {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 4px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--el-fill-color);
+      overflow: hidden;
+    }
+    .fill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      border-radius: 999px;
+      background: #10a86a;
+      transition: width 0.15s ease;
+
+      &.g1 {
+        width: 14px;
+      }
+      &.g2 {
+        width: calc(14px + (100% - 28px) * 0.5);
+      }
+      &.g3 {
+        width: 100%;
+        background: linear-gradient(270deg, #3b82f6 0%, #10a86a 100%);
+      }
+    }
+    .stops {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+
+      .stop {
+        width: 4px;
+        height: 4px;
+        border-radius: var(--el-border-radius-circle);
+        background: var(--dcs-text-placeholder);
+
+        &.on {
+          background: #fff;
+          opacity: 0.5;
+        }
+      }
+    }
+    .thumb {
+      position: absolute;
+      top: 2px;
+      width: 28px;
+      height: 28px;
+      border-radius: var(--el-border-radius-circle);
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+      pointer-events: none;
+      transition: left 0.15s ease;
+    }
+  }
+  .zsub {
+    position: absolute;
+    top: 0;
+    right: calc(100% + 8px);
+    width: 208px;
+    padding: 4px;
+    background: var(--el-bg-color);
+    border: 1px solid var(--dcs-border-color-light);
+    border-radius: 12px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+  }
+  .zsub .zback {
+    display: none;
+  }
+  .zprovrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 32px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    color: var(--dcs-text-regular);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--el-fill-color-light);
+    }
+    .pn {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 13px;
+    }
+    .pcount {
+      flex: none;
+      font-size: var(--dcs-font-xs);
+      color: var(--dcs-text-placeholder);
+    }
+    .ck2 {
+      flex: none;
+      display: flex;
+      color: var(--el-color-primary);
+    }
+  }
+  .zmng {
+    display: block;
+    width: 100%;
+    padding: 7px 8px;
+    border: none;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    text-align: left;
+    font: inherit;
+    font-size: 13px;
+    color: var(--dcs-text-secondary);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--el-fill-color-light);
+    }
+  }
+  /* 窄屏（源码 <640px 两级导航）：子菜单变成面板内二级页，顶部「‹ 返回」 */
+  @media (max-width: 640px) {
+    .zsub {
+      position: absolute;
+      inset: 0;
+      width: auto;
+      border: none;
+      box-shadow: none;
+      background: var(--el-bg-color);
+      z-index: 2;
+    }
+    .zsub .zback {
+      display: block;
+      width: 100%;
+      padding: 6px 8px;
+      border: none;
+      background: transparent;
+      text-align: left;
+      font: inherit;
+      font-size: 13px;
+      color: var(--dcs-text-secondary);
+      cursor: pointer;
     }
   }
   /* T-2(1008)：「过程显示」开关行——EP switch 视觉口径（28×16 滑轨+12 圆点，主蓝点亮） */

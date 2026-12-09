@@ -186,6 +186,15 @@
                     </el-dropdown>
                   </div>
                   <el-button v-hasPermi="['smartdock:ai:add']" type="primary" icon="Plus" @click="handleQuickAdd(activeGroup.provider)">添加模型</el-button>
+                  <!-- 2026-12-09 Q3-1：厂商卡头部「⋯」→ 删除厂商（ZCode 同位置；整厂删模型+钥匙） -->
+                  <el-dropdown v-hasPermi="['smartdock:ai:remove']" trigger="click" @command="onVendorMoreCommand">
+                    <el-button plain icon="MoreFilled" aria-label="厂商更多操作" title="厂商更多操作" />
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="delete">删除厂商</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </div>
               </div>
 
@@ -623,7 +632,7 @@
           </el-col>
           <el-col :xs="24" :span="12">
             <el-form-item label="接入模板">
-              <!-- Q5(2026-10-23)：20 家模板=官方地址+接口格式+候选模型一次带出；
+              <!-- Q5(2026-10-23)：厂商模板（2026-12-09 加 Magpie 后 21 条）=官方地址+接口格式+候选模型一次带出；
                    国内站/国际站、opencode 网关等变体都在这里，选完仍可手改 -->
               <el-select
                 v-model="selectedTemplateId"
@@ -658,10 +667,10 @@
         <el-row :gutter="20">
           <el-col :xs="24" :span="12">
             <el-form-item label="Base URL" prop="baseUrl">
-              <!-- 批1：标准厂商按官方地址自动接入（applyPreset 已随厂商切换预填），仅自定义厂商手填；
-                   已有厂商接入时维持只读展示（地址由接入层统一管理） -->
+              <!-- 批1：标准厂商按官方地址自动接入（applyPreset 已随厂商切换预填）；无预置地址的厂商
+                   （自定义 / Magpie 本地网关）必须手填；已有厂商接入时维持只读展示（地址由接入层统一管理） -->
               <el-input
-                v-if="form.provider === 'CUSTOM' || accessInfo"
+                v-if="providerNeedsBaseUrl(form.provider) || accessInfo"
                 v-model="form.baseUrl"
                 :disabled="!!accessInfo"
                 placeholder="请输入 OpenAI 兼容接口地址"
@@ -1078,8 +1087,8 @@
         </el-form-item>
         <el-form-item label="Base URL" prop="baseUrl">
           <!-- 批1(2026-10-21 用户需求)：选了厂商就不该让人手填 URL——标准厂商按官方地址
-               自动接入（提交时后端同口径兜底补齐），只有「自定义」厂商显示手填框 -->
-          <el-input v-if="accessForm.provider === 'CUSTOM'" v-model="accessForm.baseUrl" placeholder="自定义厂商必须填写 OpenAI 兼容接口地址" />
+               自动接入（提交时后端同口径兜底补齐）；无预置地址的厂商（自定义 / Magpie）手填 -->
+          <el-input v-if="providerNeedsBaseUrl(accessForm.provider)" v-model="accessForm.baseUrl" placeholder="该厂商没有预置接口地址，必须填写 OpenAI 兼容接口地址" />
           <div v-else class="field-hint">
             {{ accessForm.baseUrl || presetBaseUrl(accessForm.provider) || '选择厂商后按官方地址自动接入' }} ·
             已按厂商官方地址自动接入，无需手填；要走中转/代理地址请选「自定义」厂商
@@ -1281,6 +1290,55 @@
         <el-button type="primary" :loading="searchEdit.saving" @click="onSaveSearch">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 2026-12-09 Q3-1：整厂删除（入口与破坏性确认框照 ZCode；影响面与默认模型守卫为本仓新增） -->
+    <el-dialog
+      v-model="vendorDelete.open"
+      width="480px"
+      class="ai-config-dialog vendor-del-dialog"
+      :close-on-click-modal="false"
+      append-to-body
+    >
+      <template #header>
+        <div class="vd-head"><span class="vd-warn">!</span>删除厂商“{{ vendorDelete.providerName }}”？</div>
+      </template>
+      <div class="vd-body">
+        <p v-if="vendorDelete.previewing" class="vd-lead">正在统计这个厂商的影响面…</p>
+        <p v-else class="vd-lead">
+          删除后将移除这个厂商在目标租户的 <b>{{ vendorDelete.keyCount }}</b> 把钥匙（含已停用）与
+          <b>{{ vendorDelete.modelCount }}</b> 个模型配置（含已停用），当前设置页中的相关内容不会自动恢复。
+        </p>
+        <div v-if="vendorDelete.tenantOptions.length > 1" class="vd-tenant">
+          <span class="vd-tenant-label">目标租户</span>
+          <el-select v-model="vendorDelete.tenantId" size="small" style="width: 220px" @change="loadVendorDeletePreview()">
+            <el-option v-for="t in vendorDelete.tenantOptions" :key="t" :value="t" :label="tenantOptionLabel(t)" />
+          </el-select>
+        </div>
+        <div class="vd-impact">
+          <div v-if="vendorDelete.previewing">· 正在统计影响面…</div>
+          <template v-else>
+            <div>· 钥匙：{{ vendorDelete.keyLabels || (vendorDelete.keyCount > 0 ? '明细暂不可见，以数量为准' : '无') }}</div>
+            <div>· 模型：{{ vendorDelete.modelNames || (vendorDelete.modelCount > 0 ? '明细暂不可见，以数量为准' : '无') }}</div>
+          </template>
+          <div class="vd-note">名单来自当前列表与钥匙页，数量以上方预检为准。</div>
+          <div class="vd-keep">· 历史会话与用量记录保留，不受影响</div>
+        </div>
+        <div v-if="vendorDelete.previewError" class="vd-block">影响面预检失败，暂时不能删除——请关闭后重试。</div>
+        <div v-if="vendorDelete.blocked" class="vd-block">
+          <div v-for="(b, i) in vendorDelete.blockers" :key="i">{{ b }}</div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="vendorDelete.open = false">取消</el-button>
+        <el-button
+          type="danger"
+          :disabled="vendorDelete.blocked || vendorDelete.previewing || vendorDelete.previewError"
+          :loading="vendorDelete.submitting"
+          @click="confirmVendorDelete()"
+          >确认删除</el-button
+        >
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1339,6 +1397,7 @@ import {
   listAiProviderAccessKeys,
   changeAiKeyStatus,
   deleteAiKey,
+  deleteAiProviderAccess,
   refreshAiKeyBalance,
   refreshAllAiKeyBalances,
   getAiModelHealthLatest,
@@ -1363,6 +1422,7 @@ import {
   AiProbeForm,
   AiProviderAccessForm,
   AiProviderAccessVO,
+  AiProviderDeleteVO,
   AiProviderPresetVO,
   AiTestResultVO,
   AiApiFormatVO,
@@ -1385,7 +1445,7 @@ const ids = ref<Array<string | number>>([]);
 const configList = ref<AiConfigVO[]>([]);
 const providerOptions = ref<AiProviderPresetVO[]>([]);
 const providerDictOptions = ref<any[]>([]);
-/** Q5(2026-10-23)：厂商模板（20 家）+ 接口格式字典（3 种），模板选中即带出地址/格式/模型 */
+/** Q5(2026-10-23)：厂商模板（2026-12-09 加 Magpie 后 21 条）+ 接口格式字典（3 种），模板选中即带出地址/格式/模型 */
 const providerTemplates = ref<AiProviderTemplateVO[]>([]);
 const apiFormats = ref<AiApiFormatVO[]>([]);
 const selectedTemplateId = ref('');
@@ -1495,13 +1555,15 @@ const accessForm = ref<AiProviderAccessForm>({ ...initAccessFormData });
 /** 首建必须填 Key；已有接入留空沿用（占位符/校验与后端 upsert 口径一致）；
  *  批1：标准厂商地址自动接入，Base URL 仅「自定义」厂商必填 */
 const accessRules = computed(() => ({
-  baseUrl: accessForm.value.provider === 'CUSTOM'
-    ? [{ required: true, message: '自定义厂商必须填写接口地址', trigger: 'blur' }]
+  baseUrl: providerNeedsBaseUrl(accessForm.value.provider)
+    ? [{ required: true, message: '该厂商没有预置接口地址，必须填写接口地址', trigger: 'blur' }]
     : [],
   apiKey: accessHasKey.value ? [] : [{ required: true, message: '首次配置接入必须填写 API Key', trigger: 'blur' }]
 }));
 /** 批1：厂商官方默认地址（providerOptions 即 presets 接口下发） */
 const presetBaseUrl = (provider: string) => providerOptions.value.find((item) => item.provider === provider)?.baseUrl || '';
+/** 没有预置地址的厂商（自定义 / Magpie 本地网关）必须手填 Base URL */
+const providerNeedsBaseUrl = (provider: string) => provider === 'CUSTOM' || !presetBaseUrl(provider);
 /** 接入状态请求定序令牌：租户/厂商快速切换时丢弃过期响应，防晚到的旧响应覆盖新形态 */
 let accessReqSeq = 0;
 /** 接入状态加载中（表单保存按钮防抖：未拉到状态就保存会走错分支） */
@@ -2982,6 +3044,115 @@ async function refreshKeyBadge(tenantId: string, provider: string) {
   keyBadgeStore.value = next;
 }
 
+/* ===== 2026-12-09 Q3-1：整厂删除（厂商卡头部「⋯」→ 删除厂商） =====
+ * 影响面（模型/钥匙数量与名单）来自 dryRun 预检；助手默认/后台默认槽指向待删模型时
+ * 后端拦阻（blocked + 人话原因），确认键置灰。真实删除=软删该厂全部模型+钥匙并清钥匙池。 */
+const vendorDelete = reactive({
+  open: false,
+  submitting: false,
+  previewing: false,
+  previewError: false,
+  tenantId: '',
+  tenantOptions: [] as string[],
+  provider: '',
+  providerName: '',
+  modelCount: 0,
+  keyCount: 0,
+  modelNames: '',
+  keyLabels: '',
+  blocked: false,
+  blockers: [] as string[]
+});
+function tenantOptionLabel(t: string) {
+  return t === String(myTenantId.value) ? `本租户（${t}）` : `租户 ${t}`;
+}
+function onVendorMoreCommand(cmd: string) {
+  if (cmd === 'delete') {
+    openVendorDelete();
+  }
+}
+function openVendorDelete() {
+  const g = activeGroup.value;
+  if (!g) {
+    return;
+  }
+  const tenants = [...new Set(g.models.map((m) => String(m.tenantId)).filter(Boolean))];
+  vendorDelete.provider = g.provider;
+  vendorDelete.providerName = getProviderName(g.provider);
+  vendorDelete.tenantOptions = tenants;
+  vendorDelete.tenantId = tenants.includes(String(myTenantId.value)) ? String(myTenantId.value) : tenants[0] || '';
+  // 换厂商/重新打开：先清掉上一次的数字与名单，避免旧值被当成本次影响面
+  vendorDelete.modelCount = 0;
+  vendorDelete.keyCount = 0;
+  vendorDelete.modelNames = '';
+  vendorDelete.keyLabels = '';
+  vendorDelete.blocked = false;
+  vendorDelete.blockers = [];
+  vendorDelete.previewError = false;
+  vendorDelete.open = true;
+  void loadVendorDeletePreview(true);
+}
+async function loadVendorDeletePreview(refreshKeys = false) {
+  if (!vendorDelete.provider || !vendorDelete.tenantId) {
+    return;
+  }
+  vendorDelete.previewing = true;
+  vendorDelete.previewError = false;
+  try {
+    if (refreshKeys) {
+      await refreshKeyBadge(vendorDelete.tenantId, vendorDelete.provider);
+    }
+    const res: any = await deleteAiProviderAccess({
+      tenantId: vendorDelete.tenantId,
+      provider: vendorDelete.provider,
+      dryRun: true
+    });
+    const d: AiProviderDeleteVO = res?.data ?? res;
+    vendorDelete.modelCount = Number(d?.modelCount ?? 0);
+    vendorDelete.keyCount = Number(d?.keyCount ?? 0);
+    vendorDelete.blocked = d?.blocked === true;
+    vendorDelete.blockers = Array.isArray(d?.blockers) ? d.blockers : [];
+    const keys = keyBadgeStore.value[`${vendorDelete.tenantId}|${vendorDelete.provider}`] || [];
+    vendorDelete.keyLabels = keys.map((k) => k.label || `钥匙 ${k.id}`).join('、');
+    vendorDelete.modelNames =
+      activeGroup.value?.models
+        .filter((m) => String(m.tenantId) === vendorDelete.tenantId)
+        .map((m) => m.modelName)
+        .join('、') || '';
+  } catch (e: any) {
+    vendorDelete.previewError = true;
+    vendorDelete.blocked = false;
+    vendorDelete.blockers = [];
+    proxy?.$modal.msgError(e?.msg || '影响面预检失败');
+  } finally {
+    vendorDelete.previewing = false;
+  }
+}
+async function confirmVendorDelete() {
+  if (vendorDelete.blocked || vendorDelete.previewing || vendorDelete.previewError) {
+    return;
+  }
+  vendorDelete.submitting = true;
+  try {
+    const res: any = await deleteAiProviderAccess({
+      tenantId: vendorDelete.tenantId,
+      provider: vendorDelete.provider,
+      dryRun: false
+    });
+    const d: AiProviderDeleteVO = res?.data ?? res;
+    proxy?.$modal.msgSuccess(`已删除 ${Number(d?.deletedModels ?? 0)} 个模型、${Number(d?.deletedKeys ?? 0)} 把钥匙`);
+    vendorDelete.open = false;
+    await getList();
+    await loadKeyBadges(vendorGroups.value);
+  } catch (e: any) {
+    proxy?.$modal.msgError(e?.msg || '删除失败');
+    // 409=默认模型拦阻：重新预检，确认键保持置灰
+    void loadVendorDeletePreview();
+  } finally {
+    vendorDelete.submitting = false;
+  }
+}
+
 interface KeyBadgeInfo {
   level: 'none' | 'ok' | 'warn' | 'bad';
   total: number;
@@ -4027,6 +4198,73 @@ onUnmounted(() => {
     max-height: calc(100vh - 180px);
     overflow-y: auto;
     padding-top: 12px;
+  }
+}
+
+/* 2026-12-09 Q3-1：厂商整厂删除确认框（破坏性句式照 ZCode，影响面/守卫为本仓新增） */
+.vendor-del-dialog {
+  .vd-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--dcs-text-primary);
+  }
+  .vd-warn {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--el-border-radius-circle);
+    background: var(--el-color-danger-light-9);
+    color: var(--el-color-danger);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .vd-lead {
+    margin: 0 0 10px;
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--dcs-text-regular);
+  }
+  .vd-tenant {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+    font-size: 13px;
+    color: var(--dcs-text-secondary);
+  }
+  .vd-tenant-label {
+    flex: none;
+  }
+  .vd-impact {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--el-fill-color-light);
+    font-size: 12px;
+    line-height: 1.8;
+    color: var(--dcs-text-regular);
+  }
+  .vd-note {
+    margin-top: 4px;
+    color: var(--dcs-text-placeholder);
+  }
+  .vd-keep {
+    color: var(--dcs-text-placeholder);
+  }
+  .vd-block {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--el-color-danger-light-7);
+    border-radius: 8px;
+    background: var(--el-color-danger-light-9);
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--el-color-danger);
   }
 }
 

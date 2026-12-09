@@ -174,6 +174,10 @@ export const changeAiKeyStatus = (id: number | string, enabled: '0' | '1') =>
 /** 删除钥匙（软删，不能删最后一把启用中的钥匙） */
 export const deleteAiKey = (id: number | string) => request({ url: `${CONFIG_BASE}/access/delete`, method: 'post', params: { id } });
 
+/** 厂商整厂删除（2026-12-09 Q3-1）：dryRun=true 只回影响面与拦阻原因（默认模型指向待删模型时拦阻） */
+export const deleteAiProviderAccess = (params: { tenantId: string; provider: string; dryRun?: boolean }) =>
+  request({ url: `${CONFIG_BASE}/access/provider-delete`, method: 'post', params });
+
 /** 单钥匙余额刷新（实查厂商端点落快照） */
 export const refreshAiKeyBalance = (id: number | string): AxiosPromise<AiProviderAccessVO> =>
   request({ url: `${CONFIG_BASE}/access/${id}/balance`, method: 'post' });

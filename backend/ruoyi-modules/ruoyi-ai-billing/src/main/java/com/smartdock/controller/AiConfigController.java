@@ -23,6 +23,7 @@ import com.smartdock.domain.vo.AiBalanceVo;
 import com.smartdock.domain.vo.AiConfigVo;
 import com.smartdock.domain.vo.AiModelVo;
 import com.smartdock.domain.vo.AiProviderAccessVo;
+import com.smartdock.domain.vo.AiProviderDeleteVo;
 import com.smartdock.domain.vo.AiProviderPresetVo;
 import com.smartdock.domain.vo.AiProviderTemplateVo;
 import com.smartdock.domain.vo.AiTestResultVo;
@@ -108,7 +109,7 @@ public class AiConfigController extends BaseController {
     }
 
     /**
-     * Q5-A（2026-10-23 拍板）：20 家厂商模板库——选厂商自动预填地址/格式/模型清单。
+     * Q5-A（2026-10-23 拍板）：厂商模板库（2026-12-09 加 Magpie 后共 21 条）——选厂商自动预填地址/格式/模型清单。
      */
     @SaCheckPermission(value = {"smartdock:ai:list", "smartdock:ai-config:query"}, mode = SaMode.OR)
     @GetMapping("/templates")
@@ -402,6 +403,21 @@ public class AiConfigController extends BaseController {
     public R<Void> deleteKey(@RequestParam Long id) {
         providerAccessService.deleteKey(id);
         return R.ok();
+    }
+
+    /**
+     * 2026-12-09 Q3-1：整厂删除（模型 + 钥匙，软删）。
+     * dryRun=true 只回影响面与拦阻原因（助手/后台默认模型指向待删模型时拦阻）。
+     * 2026-12-09 审查回修：默认 dryRun=true（漏传参数不会真删）；@RepeatSubmit 防双击双删。
+     */
+    @SaCheckPermission("smartdock:ai:remove")
+    @Log(title = "SmartDock AI配置-厂商删除", businessType = BusinessType.DELETE)
+    @RepeatSubmit
+    @PostMapping("/access/provider-delete")
+    public R<AiProviderDeleteVo> deleteProvider(@RequestParam String tenantId,
+                                                @RequestParam String provider,
+                                                @RequestParam(defaultValue = "true") boolean dryRun) {
+        return R.ok(providerAccessService.deleteProviderAccess(tenantId, provider, dryRun));
     }
 
     /**

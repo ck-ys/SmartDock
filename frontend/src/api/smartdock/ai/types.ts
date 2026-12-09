@@ -165,6 +165,20 @@ export interface AiProviderAccessForm {
   enabled?: string;
 }
 
+/** 厂商整厂删除影响面/结果（2026-12-09 Q3-1；dryRun=只预检不写库） */
+export interface AiProviderDeleteVO {
+  tenantId: string;
+  provider: string;
+  providerName?: string;
+  modelCount: number;
+  keyCount: number;
+  blocked: boolean;
+  blockers: string[];
+  deletedModels?: number;
+  deletedKeys?: number;
+  dryRun?: boolean;
+}
+
 export interface AiTestResultVO {
   /** 批C C2 P2-1：批量体检结果归属行（按 configId 对位，防筛选/翻页下标错位） */
   configId?: number | string;

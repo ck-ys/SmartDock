@@ -33,4 +33,17 @@ public interface AssistantBackendDefaultMapper {
     /** 后台槽参数行（无行=null；tier 空串/null=未启用；maxTokens null=沿用配置行, 0=显式不限制） */
     record BackendCallParams(Long backendConfigId, String thinkingTier, Integer maxTokens) {
     }
+
+    /**
+     * 2026-12-09 Q3-1（厂商整厂删除守卫）：一次读两槽——助手默认模型与后台任务默认模型。
+     * 删除厂商会连带软删该厂全部模型，槽指向其中任一行时前端必须拦阻（先换默认再删）。
+     */
+    @Select("SELECT assistant_default_config_id AS assistantConfigId,"
+        + " backend_default_config_id AS backendConfigId FROM assistant_model_setting"
+        + " WHERE tenant_id = #{tenantId} AND del_flag = '0' LIMIT 1")
+    DefaultSlots findDefaultSlots(@Param("tenantId") String tenantId);
+
+    /** 两槽当前指向（无设置行=null；槽值 0/null=未设） */
+    record DefaultSlots(Long assistantConfigId, Long backendConfigId) {
+    }
 }

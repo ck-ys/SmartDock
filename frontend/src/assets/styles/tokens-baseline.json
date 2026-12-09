@@ -46,7 +46,7 @@
     "src/components/Assistant/AssistantWorkspace.vue|radius|6px": 2,
     "src/components/Assistant/ChartBlock.vue|radius|10px": 1,
     "src/components/Assistant/Composer.vue|font|10px": 4,
-    "src/components/Assistant/Composer.vue|font|11px": 22,
+    "src/components/Assistant/Composer.vue|font|11px": 21,
     "src/components/Assistant/Composer.vue|radius|10px": 4,
     "src/components/Assistant/Composer.vue|radius|13px": 1,
     "src/components/Assistant/Composer.vue|radius|16px": 1,

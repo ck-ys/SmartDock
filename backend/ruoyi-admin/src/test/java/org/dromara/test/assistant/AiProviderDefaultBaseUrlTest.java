@@ -27,20 +27,26 @@ class AiProviderDefaultBaseUrlTest {
     @Test
     void customAndUnknownReturnNull() {
         assertNull(AiProvider.defaultBaseUrl("CUSTOM"), "自定义厂商必须手填，返回 null 才会被拒");
+        assertNull(AiProvider.defaultBaseUrl("MAGPIE"), "Magpie 本地网关地址随部署变化，必须手填");
         assertNull(AiProvider.defaultBaseUrl("NO_SUCH_PROVIDER"));
         assertNull(AiProvider.defaultBaseUrl(null));
     }
 
     @Test
-    void everyNonCustomEnumHasNonBlankPreset() {
+    void everyEnumWithPresetReturnsItAndMustFillOnesReturnNull() {
         for (AiProvider p : AiProvider.values()) {
             if (p == AiProvider.CUSTOM) {
                 continue;
             }
+            if (p.getBaseUrl().isBlank()) {
+                // 2026-12-09 Q1：枚举留空=该厂必须手填（MAGPIE 本地网关），
+                // 必须返回 null 才会在保存侧被拒——返回空串会让空地址悄悄合法化
+                assertNull(AiProvider.defaultBaseUrl(p.name()),
+                    p.name() + " 未预置地址必须返回 null 强制手填");
+                continue;
+            }
             assertEquals(p.getBaseUrl(), AiProvider.defaultBaseUrl(p.name()),
                 p.name() + " 默认地址必须与枚举一致");
-            org.junit.jupiter.api.Assertions.assertFalse(p.getBaseUrl().isBlank(),
-                p.name() + " 预设地址不得为空（空=保存侧补不进地址）");
         }
     }
 }

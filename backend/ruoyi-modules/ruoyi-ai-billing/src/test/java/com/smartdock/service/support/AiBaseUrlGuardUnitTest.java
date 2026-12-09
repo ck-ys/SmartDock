@@ -86,15 +86,58 @@ class AiBaseUrlGuardUnitTest {
     @Test
     @Tag("dev")
     void allowsAllPresetProvidersDefaultUrls() {
-        // 5 个预置 provider 的默认 baseUrl 全部通过
+        // 预置了默认 baseUrl 的 provider 全部通过（MAGPIE/CUSTOM 不预置地址，不在本断言内）
         for (AiProvider p : AiProvider.values()) {
-            if (p == AiProvider.CUSTOM) {
+            if (p == AiProvider.CUSTOM || p.getBaseUrl().isBlank()) {
                 continue;
             }
             assertThat(AiProviderProbeClient.isBaseUrlAllowed(p, p.getBaseUrl()))
                 .as("provider %s 默认 baseUrl 应通过", p.name())
                 .isTrue();
         }
+    }
+
+    // ===== MAGPIE 豁免（2026-12-09 Q1）：本地 OpenAI 兼容网关，地址随部署手填 =====
+
+    @Test
+    @Tag("dev")
+    void magpieExemptAllowsHttpIntranetGateway() {
+        assertThat(AiProviderProbeClient.isBaseUrlAllowed(
+            AiProvider.MAGPIE, "http://192.0.2.11:7788/v1")).isTrue();
+    }
+
+    @Test
+    @Tag("dev")
+    void magpieExemptRejectsGarbage() {
+        // 豁免≠不校验：空 host / 非 http(s) 仍拒绝
+        assertThat(AiProviderProbeClient.isBaseUrlAllowed(
+            AiProvider.MAGPIE, "ftp://x")).isFalse();
+        assertThat(AiProviderProbeClient.isBaseUrlAllowed(
+            AiProvider.MAGPIE, "http://")).isFalse();
+        assertThat(AiProviderProbeClient.isBaseUrlAllowed(
+            AiProvider.MAGPIE, "")).isFalse();
+    }
+
+    @Test
+    @Tag("dev")
+    void magpieExemptRejectsLinkLocalMetadataAndUnspecified() {
+        // 2026-12-09 数据面审查 P1：豁免只能开放私网网关，不能连云元数据/链路本地/未指定/组播
+        assertThat(AiProviderProbeClient.isBaseUrlAllowed(
+            AiProvider.MAGPIE, "http://169.254.169.254/latest/meta-data/")).isFalse();
+        assertThat(AiProviderProbeClient.isBaseUrlAllowed(
+            AiProvider.MAGPIE, "http://0.0.0.0:8080/v1")).isFalse();
+        assertThat(AiProviderProbeClient.isBaseUrlAllowed(
+            AiProvider.MAGPIE, "http://[fe80::1]/v1")).isFalse();
+        assertThat(AiProviderProbeClient.isBaseUrlAllowed(
+            AiProvider.MAGPIE, "http://224.0.0.1/v1")).isFalse();
+    }
+
+    @Test
+    @Tag("dev")
+    void opencodeExemptAlsoRejectsLinkLocalMetadata() {
+        // 同一豁免分支，OPENCODE 也一并收紧
+        assertThat(AiProviderProbeClient.isBaseUrlAllowed(
+            AiProvider.OPENCODE, "http://169.254.169.254/latest/meta-data/")).isFalse();
     }
 
     // ===== OPENCODE 豁免（2026-10-16 客户机实锤）：部署形态=自建内网 Go 网关 =====

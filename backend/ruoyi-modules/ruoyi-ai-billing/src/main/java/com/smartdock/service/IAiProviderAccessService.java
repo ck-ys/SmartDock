@@ -2,6 +2,7 @@ package com.smartdock.service;
 
 import com.smartdock.domain.bo.AiProviderAccessBo;
 import com.smartdock.domain.vo.AiProviderAccessVo;
+import com.smartdock.domain.vo.AiProviderDeleteVo;
 
 import java.util.List;
 
@@ -60,6 +61,20 @@ public interface IAiProviderAccessService {
      * Q8 删除钥匙（软删）。守卫同启停：不能删最后一把 enabled 钥匙。
      */
     void deleteKey(Long id);
+
+    /**
+     * 2026-12-09 Q3-1：整厂删除（该租户该厂商全部模型 + 全部钥匙，软删）。
+     *
+     * <p>dryRun=true 只回影响面（模型数/钥匙数）与拦阻原因，不写库；dryRun=false 时
+     * 若助手默认槽/后台任务默认槽指向待删模型则抛 409（人话原因逐条拼接），否则执行
+     * 软删并清钥匙池冷却。仓库归属守卫同其它接入方法（本租户或超管）。</p>
+     *
+     * @param tenantId 目标租户
+     * @param provider 模型厂商
+     * @param dryRun   true=仅预检
+     * @return 影响面与结果
+     */
+    AiProviderDeleteVo deleteProviderAccess(String tenantId, String provider, boolean dryRun);
 
     /**
      * Q8 单钥匙余额刷新：向厂商余额端点实查（按钥匙行指定的那把 key）并落快照。

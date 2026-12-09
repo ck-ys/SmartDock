@@ -16,8 +16,10 @@ import com.smartdock.enums.AiApiFormat;
 import com.smartdock.enums.AiProvider;
 import org.springframework.stereotype.Component;
 
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -532,6 +534,9 @@ public class AiProviderProbeClient {
      *   <li>host 不能是 IP 字面量, 不能命中内网/环回/链路本地段 (10/172.16-31/192.168/127/169.254)。</li>
      * </ol>
      *
+     * <p>例外：OPENCODE / MAGPIE 是客户自建网关（http + 内网 IP 是常态），跳过域名白名单与
+     * 内网限制，但仍只接受 http/https、host 非空，且拒绝链路本地/云元数据/未指定/组播地址。</p>
+     *
      * <p>2026-10-23 N1 回修（dspro P1-4）：原实现只认预置单域名，模板库里的国际站模板
      * （z.ai / moonshot.cn / dashscope-intl / minimax.io / siliconflow.com）选完一探测就被
      * 自己的 SSRF 白名单拒掉——白名单与模板库同源后不再自相矛盾。</p>
@@ -558,10 +563,15 @@ public class AiProviderProbeClient {
         // 枚举预置的 opencode.ai 仅是云端中转参考值——host 相等性/https/内网三检查
         // 会把所有真实网关地址全拒（2026-10-16 客户机"获取模型"实锤）。该厂商行由
         // 管理员配置、指向自家网关，无 SSRF 外泄面；仅要求 URL 合法且 host 非空。
-        if (provider == AiProvider.OPENCODE) {
+        // 2026-12-09 Q1：MAGPIE（本地网关）同形态——枚举不预置域名、地址必须手填，
+        // 同一豁免口径；豁免≠不校验：仍要求 http/https 且 host 非空。
+        // 2026-12-09 数据面审查 P1：豁免不等于放行云元数据/链路本地/未指定/组播；
+        // 私网与环回保留（本机同机部署网关是真实形态）。
+        if (provider == AiProvider.OPENCODE || provider == AiProvider.MAGPIE) {
             String scheme = input.getScheme();
             return (("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                && StrUtil.isNotBlank(input.getHost()));
+                && StrUtil.isNotBlank(input.getHost())
+                && !isLinkLocalOrUnspecified(input.getHost()));
         }
         // 1) 必须 https (预置厂商全是 https)
         if (!"https".equalsIgnoreCase(input.getScheme())) {
@@ -582,6 +592,40 @@ public class AiProviderProbeClient {
             return false;
         }
         return true;
+    }
+
+    /** 豁免厂商仍拒绝链路本地/云元数据/未指定/组播地址；只解析 IP 字面量，不做 DNS 解析。 */
+    private static boolean isLinkLocalOrUnspecified(String host) {
+        String h = host;
+        if (h.startsWith("[") && h.endsWith("]")) {
+            h = h.substring(1, h.length() - 1);
+        }
+        boolean ipLiteral = h.indexOf(':') >= 0;
+        if (!ipLiteral) {
+            String[] parts = h.split("\\.");
+            if (parts.length != 4) {
+                return false;
+            }
+            for (String part : parts) {
+                try {
+                    if (part.isEmpty() || Integer.parseInt(part) > 255) {
+                        return false;
+                    }
+                } catch (NumberFormatException e) {
+                    return false;
+                }
+            }
+            ipLiteral = true;
+        }
+        if (!ipLiteral) {
+            return false;
+        }
+        try {
+            InetAddress addr = InetAddress.getByName(h);
+            return addr.isLinkLocalAddress() || addr.isAnyLocalAddress() || addr.isMulticastAddress();
+        } catch (UnknownHostException e) {
+            return false;
+        }
     }
 
     /**

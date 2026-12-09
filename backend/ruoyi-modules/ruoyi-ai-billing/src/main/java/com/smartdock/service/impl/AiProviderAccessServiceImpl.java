@@ -16,9 +16,11 @@ import com.smartdock.domain.bo.AiProbeBo;
 import com.smartdock.domain.bo.AiProviderAccessBo;
 import com.smartdock.domain.vo.AiBalanceVo;
 import com.smartdock.domain.vo.AiProviderAccessVo;
+import com.smartdock.domain.vo.AiProviderDeleteVo;
 import com.smartdock.enums.AiProvider;
 import com.smartdock.mapper.AiConfigMapper;
 import com.smartdock.mapper.AiProviderAccessMapper;
+import com.smartdock.mapper.AssistantBackendDefaultMapper;
 import com.smartdock.service.IAiProviderAccessService;
 import com.smartdock.service.support.AiProviderProbeClient;
 import com.smartdock.service.support.ProviderKeyPool;
@@ -30,6 +32,9 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 厂商接入层 Service 实现（批B，2026-10-09；AI 缺口批 Q8 2026-10-14 钥匙池扩展）。
@@ -66,6 +71,8 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
     private final AiProviderProbeClient probeClient;
     /** 钥匙池（删除/禁用时清冷却） */
     private final ProviderKeyPool keyPool;
+    /** 助手/后台默认模型槽只读（整厂删除守卫，2026-12-09 Q3-1） */
+    private final AssistantBackendDefaultMapper backendDefaultMapper;
 
     /** 查询某租户某厂商的接入（主钥匙行；不存在返回 null，前端据此切「首次配置」形态） */
     @Override
@@ -114,7 +121,7 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
             // 批1：标准厂商空地址=按官方默认接入（选了厂商不该让人手填 URL）；自定义厂商仍须手填
             String preset = AiProvider.defaultBaseUrl(bo.getProvider());
             if (preset == null) {
-                throw new ServiceException("自定义厂商必须填写接口地址");
+                throw new ServiceException("该厂商没有预置接口地址，必须手动填写");
             }
             bo.setBaseUrl(preset);
         }
@@ -227,7 +234,7 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
             // 批1：标准厂商空地址=按官方默认接入；自定义厂商仍须手填（同 updateAccess）
             String preset = AiProvider.defaultBaseUrl(bo.getProvider());
             if (preset == null) {
-                throw new ServiceException("自定义厂商必须填写接口地址");
+                throw new ServiceException("该厂商没有预置接口地址，必须手动填写");
             }
             bo.setBaseUrl(preset);
         }
@@ -286,6 +293,84 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
         keyPool.evict(row.getTenantId(), row.getProvider(), id);
         log.info("[KeyPool] 钥匙删除 id={} tenant={} provider={} operator={}",
             id, row.getTenantId(), row.getProvider(), LoginHelper.getUserId());
+    }
+
+    /**
+     * 2026-12-09 Q3-1：整厂删除（该租户该厂商的全部模型 + 全部钥匙，软删）。
+     * dryRun=true 只回影响面与拦阻原因；真实删除前必须过默认模型槽守卫（409）。
+     * 钥匙池同步清冷却，避免删后仍被轮询到；模型侧默认星标行删除留 warn（同 deleteByIds 口径）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AiProviderDeleteVo deleteProviderAccess(String tenantId, String provider, boolean dryRun) {
+        if (!AiProvider.supported(provider)) {
+            throw new ServiceException("暂不支持该模型厂商");
+        }
+        if (StrUtil.isBlank(tenantId)) {
+            throw new ServiceException("租户编号不能为空");
+        }
+        AiConfigServiceImpl.ensureCanAccessAiConfig(
+            LoginHelper.getTenantId(), tenantId, LoginHelper.isSuperAdmin());
+        List<AiConfig> models = TenantHelper.ignore(() -> aiConfigMapper.selectList(
+            new LambdaQueryWrapper<AiConfig>()
+                .eq(AiConfig::getTenantId, tenantId)
+                .eq(AiConfig::getProvider, provider)));
+        List<AiProviderAccess> keys = selectRows(tenantId, provider);
+        Set<Long> modelIds = models.stream().map(AiConfig::getConfigId).collect(Collectors.toSet());
+        Map<Long, String> modelNames = models.stream()
+            .collect(Collectors.toMap(AiConfig::getConfigId,
+                m -> StrUtil.blankToDefault(m.getModelName(), "未命名模型"), (a, b) -> a));
+        AssistantBackendDefaultMapper.DefaultSlots slots =
+            TenantHelper.ignore(() -> backendDefaultMapper.findDefaultSlots(tenantId));
+        List<String> blockers = defaultSlotBlockers(modelIds,
+            slots == null ? null : slots.assistantConfigId(),
+            slots == null ? null : slots.backendConfigId(), modelNames);
+
+        AiProviderDeleteVo vo = new AiProviderDeleteVo();
+        vo.setTenantId(tenantId);
+        vo.setProvider(provider);
+        vo.setProviderName(providerLabel(provider));
+        vo.setModelCount(models.size());
+        vo.setKeyCount(keys.size());
+        vo.setBlocked(!blockers.isEmpty());
+        vo.setBlockers(blockers);
+        vo.setDryRun(dryRun);
+        if (dryRun) {
+            return vo;
+        }
+        if (!blockers.isEmpty()) {
+            throw new ServiceException(String.join("；", blockers), 409);
+        }
+        long starRows = models.stream().filter(m -> "1".equals(m.getIsDefault())).count();
+        if (starRows > 0) {
+            log.warn("[ProviderDelete] 删除的模型含 {} 条默认星标行，接口默认将静默回退（操作人={}）",
+                starRows, LoginHelper.getUserId());
+        }
+        int deletedModels = 0;
+        if (!models.isEmpty()) {
+            deletedModels = TenantHelper.ignore(() -> aiConfigMapper.deleteByIds(modelIds));
+        }
+        int deletedKeys = 0;
+        if (!keys.isEmpty()) {
+            deletedKeys = TenantHelper.ignore(() -> accessMapper.deleteByIds(
+                keys.stream().map(AiProviderAccess::getId).toList()));
+            for (AiProviderAccess key : keys) {
+                keyPool.evict(tenantId, provider, key.getId());
+            }
+        }
+        vo.setDeletedModels(deletedModels);
+        vo.setDeletedKeys(deletedKeys);
+        log.info("[ProviderDelete] 整厂删除完成 tenant={} provider={} models={} keys={} operator={}",
+            tenantId, provider, deletedModels, deletedKeys, LoginHelper.getUserId());
+        return vo;
+    }
+
+    private static String providerLabel(String provider) {
+        try {
+            return AiProvider.valueOf(provider).getLabel();
+        } catch (IllegalArgumentException e) {
+            return provider;
+        }
     }
 
     /** 删/停守卫失败时抛 409 人话 */
@@ -445,6 +530,39 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
     }
 
     // ==================== 公共小件 ====================
+
+    /**
+     * 2026-12-09 Q3-1：整厂删除的默认模型槽守卫（纯函数，便于单测）。
+     * 助手默认槽在前、后台任务槽在后；同一模型同时占两槽回两条（两种角色都真实存在）。
+     */
+    static List<String> defaultSlotBlockers(Set<Long> deletingConfigIds, Long assistantDefaultConfigId,
+                                            Long backendDefaultConfigId, Map<Long, String> modelNames) {
+        if (deletingConfigIds == null || deletingConfigIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> blockers = new ArrayList<>(2);
+        if (isSlotInDeleting(assistantDefaultConfigId, deletingConfigIds)) {
+            blockers.add(String.format(
+                "「%s」是当前的助手默认模型——删除厂商后助手将无法回答，请先在 AI 助手设置里更换默认模型",
+                displayName(assistantDefaultConfigId, modelNames)));
+        }
+        if (isSlotInDeleting(backendDefaultConfigId, deletingConfigIds)) {
+            blockers.add(String.format(
+                "「%s」是当前的后台任务默认模型（画像诊断、字段生成等）——请先更换默认模型后再删除厂商",
+                displayName(backendDefaultConfigId, modelNames)));
+        }
+        return blockers;
+    }
+
+    /** 槽值 null/0=未设；>0 且落在待删模型集合里才算拦阻 */
+    private static boolean isSlotInDeleting(Long slot, Set<Long> deletingConfigIds) {
+        return slot != null && slot > 0 && deletingConfigIds.contains(slot);
+    }
+
+    private static String displayName(Long configId, Map<Long, String> modelNames) {
+        String name = modelNames == null ? null : modelNames.get(configId);
+        return StrUtil.isBlank(name) ? "未命名模型" : name;
+    }
 
     /** 按租户+厂商取全部未删行，id 升序（首行语义=最老钥匙） */
     private List<AiProviderAccess> selectRows(String tenantId, String provider) {

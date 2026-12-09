@@ -317,10 +317,10 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 return;
             }
             if (StrUtil.isBlank(bo.getBaseUrl())) {
-                // 批1：标准厂商空地址=按官方默认接入（模型表单首配路径同口径）；自定义厂商须手填
+                // 批1：标准厂商空地址=按官方默认接入（模型表单首配路径同口径）；无预置地址的厂商须手填
                 String preset = AiProvider.defaultBaseUrl(bo.getProvider());
                 if (preset == null) {
-                    throw new ServiceException("自定义厂商首次配置，必须填写接口地址");
+                    throw new ServiceException("该厂商没有预置接口地址，必须填写接口地址");
                 }
                 bo.setBaseUrl(preset);
             }
@@ -535,6 +535,9 @@ public class AiConfigServiceImpl implements IAiConfigService {
     /**
      * 批B 探测补钥：apiKey 留空且带 tenantId → 从厂商接入行取钥（同厂加模型不重填钥匙）。
      * 无接入行时保持空钥（探测端自然报鉴权失败，不静默串到别厂）。
+     *
+     * <p>2026-12-09 数据面审查 P1：只在本探测地址与已保存接入行地址一致时补钥，
+     * 否则库里的明文钥会被 Bearer 发往调用者给的任意主机（密钥外送）。</p>
      */
     private void fillProbeKeyFromAccess(AiProbeBo bo) {
         if (StrUtil.isNotBlank(bo.getApiKey()) || StrUtil.isBlank(bo.getTenantId())) {
@@ -545,9 +548,18 @@ public class AiConfigServiceImpl implements IAiConfigService {
         // Q8：探测类端点固定主钥匙（enabled 按 id 升序第一行）——语义稳定可解释
         AiProviderAccess access = TenantHelper.ignore(() ->
             keyPool.primaryKey(bo.getTenantId(), bo.getProvider()));
-        if (access != null) {
+        if (access != null && probeKeyReusable(bo.getBaseUrl(), access.getBaseUrl())) {
             bo.setApiKey(access.getApiKey());
         }
+    }
+
+    /** 探测地址与接入行地址是否同一个网关（忽略首尾空白与末尾斜杠，大小写不敏感）。 */
+    static boolean probeKeyReusable(String probeBaseUrl, String savedBaseUrl) {
+        if (StrUtil.isBlank(probeBaseUrl) || StrUtil.isBlank(savedBaseUrl)) {
+            return false;
+        }
+        return StrUtil.removeSuffix(probeBaseUrl.trim(), "/")
+            .equalsIgnoreCase(StrUtil.removeSuffix(savedBaseUrl.trim(), "/"));
     }
 
     /** 基于已保存配置探测模型(可被 overrideBo 覆盖部分字段) */

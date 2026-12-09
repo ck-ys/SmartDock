@@ -42,6 +42,8 @@ public enum AiProvider {
     STEPFUN("阶跃星辰", "https://api.stepfun.com/v1", "step-5-preview"),
     /** OpenRouter 聚合网关(业务批4 Q11:OpenAI 兼容端点 /chat/completions 直通;余额走专有端点 /key,见 ProbeClient) */
     OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1", "deepseek/deepseek-flash-latest"),
+    /** Magpie 本地网关(2026-12-09 Q1-1:OpenAI 兼容聚合网关,服务端地址随部署变化,不预置域名——必须手填) */
+    MAGPIE("Magpie（本地网关）", "", ""),
     /** 自定义(走用户自填 baseUrl/模型名) */
     CUSTOM("自定义", "", "");
 
@@ -63,11 +65,12 @@ public enum AiProvider {
     /**
      * 批1（2026-10-21 钥匙管理需求）：标准厂商地址自动接入——选了厂商就不该让人手填 URL。
      * 标准厂商返回官方默认地址（供空地址保存时自动补齐）；自定义/未知厂商返回 null（必须手填）。
+     * 2026-12-09 Q1：MAGPIE 本地网关地址随部署变化、枚举里留空——同样返回 null 强制手填。
      */
     public static String defaultBaseUrl(String provider) {
         try {
             AiProvider p = valueOf(provider);
-            return p == CUSTOM ? null : p.getBaseUrl();
+            return p.getBaseUrl() == null || p.getBaseUrl().isBlank() ? null : p.getBaseUrl();
         } catch (IllegalArgumentException | NullPointerException e) {
             return null;
         }

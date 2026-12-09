@@ -5,7 +5,7 @@ import com.smartdock.domain.vo.AiProviderTemplateVo;
 import java.util.List;
 
 /**
- * Q5-A（2026-10-23 拍板）：20 家厂商模板库。
+ * Q5-A（2026-10-23 拍板）：厂商模板库（2026-12-09 加 Magpie 后共 21 条）。
  *
  * <p>模板只预填「地址 + 格式 + 模型建议」，不写钥匙；provider 仍落现有枚举值，
  * 同一厂商的国内/国际/网关变体用不同 templateId 区分。默认全部走 OpenAI 兼容端点
@@ -80,6 +80,8 @@ public final class AiProviderTemplates {
             t("xfyun-spark", "讯飞星火", "XFYUN_SPARK", "https://spark-api-open.xf-yun.com/v1",
                 "4.0Ultra", "https://console.xfyun.cn/services/bm4",
                 List.of("4.0Ultra", "generalv3.5", "generalv3"), null),
+            t("magpie", "Magpie（本地网关）", "MAGPIE", "",
+                "", null, List.of(), "本地 OpenAI 兼容网关，地址与模型名按部署填写"),
             t("custom", "自定义厂商", "CUSTOM", "",
                 "", null, List.of(), "地址与模型全部手填")
         );
