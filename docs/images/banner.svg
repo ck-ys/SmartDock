@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="340" viewBox="0 0 1280 340" role="img" aria-label="SmartDock — 通用智能体引擎，附带用户画像">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="340" viewBox="0 0 1280 340" role="img" aria-label="SmartDock — 开源的智能体工作台（AI 助手引擎 + 用户画像引擎）">
   <rect width="1280" height="340" fill="#ffffff"/>
   <rect x="0" y="0" width="8" height="340" fill="#2f6feb"/>
 
   <text x="72" y="84" font-family="'IBM Plex Sans','MiSans','HarmonyOS Sans SC','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="15" fill="#4b5563">开源 · Apache-2.0 · 10 分钟本地跑通</text>
   <text x="72" y="150" font-family="'IBM Plex Sans','MiSans','HarmonyOS Sans SC','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="62" font-weight="800" fill="#14202d" letter-spacing="-1.2">SmartDock</text>
-  <text x="72" y="196" font-family="'IBM Plex Sans','MiSans','HarmonyOS Sans SC','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="600" fill="#374151">通用智能体引擎，附带用户画像</text>
+  <text x="72" y="196" font-family="'IBM Plex Sans','MiSans','HarmonyOS Sans SC','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="600" fill="#374151">开源的智能体工作台 · AI 助手 + 用户画像</text>
   <text x="72" y="230" font-family="'IBM Plex Sans','MiSans','HarmonyOS Sans SC','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif" font-size="17" fill="#4b5563">多 agent 按 agentId 注册路由 · ReAct 工具循环 · 写操作 HITL 确认 · AGUI 流式输出</text>
-  <text x="72" y="268" font-family="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace" font-size="14" fill="#2f6feb">Java 21 · Spring Boot 3.5.14 · AgentScope 2.0.4 · Spring AI 1.1.5 · Vue 3.5</text>
+  <text x="72" y="268" font-family="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace" font-size="14" fill="#2f6feb">Java 21 · Spring Boot 3.5.14 · AgentScope 2.1.0-ckys3 · Spring AI 1.1.5 · Vue 3.5</text>
 
   <rect x="744" y="36" width="472" height="268" rx="12" fill="#f7f8fa"/>
 

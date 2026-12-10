@@ -16,7 +16,7 @@
 <rect x='0' y='0' width='960' height='850' rx='0' fill='#ffffff' stroke='none' stroke-width='1.0'/>
 <text x='40' y='52' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='30' fill='#14202d' font-weight='700' text-anchor='start'>SmartDock 技术架构</text>
 <text x='40' y='80' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='15' fill='#4b5563' font-weight='400' text-anchor='start'>两个可独立复用的引擎 + 一个内置 demo；平台能力是底座，不是胶水。</text>
-<text x='920' y='52' font-family="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace" font-size='11.5' fill='#6b7280' font-weight='400' text-anchor='end'>Spring Boot 3.5 · Java 21 · AgentScope 2.0.4</text>
+<text x='920' y='52' font-family="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace" font-size='11.5' fill='#6b7280' font-weight='400' text-anchor='end'>Spring Boot 3.5 · Java 21 · AgentScope 2.1.0-ckys3</text>
 <rect x='40' y='100' width='880' height='80' rx='12' fill='#f7f8fa' stroke='#e2e5ea' stroke-width='1.0'/>
 <text x='60' y='126' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='13' fill='#4b5563' font-weight='600' text-anchor='start'>客户端</text>
 <text x='60' y='152' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='20' fill='#14202d' font-weight='600' text-anchor='start'>Vue 3.5 SPA</text>
@@ -95,7 +95,7 @@
 <text x='130' y='686' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='13' fill='#374151' font-weight='400' text-anchor='start'>多租户 · 权限 · 计费 · 文件安全 · 风控 · 调度 · 监控 · 对象存储</text>
 <text x='40' y='720' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='12' fill='#4b5563' font-weight='600' text-anchor='start'>数据与外部服务</text>
 <rect x='40' y='732' width='211' height='80' rx='10' fill='#ffffff' stroke='#e2e5ea' stroke-width='1.0'/>
-<text x='56' y='758' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='15' fill='#14202d' font-weight='600' text-anchor='start'>PostgreSQL 14+ / 17</text>
+<text x='56' y='758' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='15' fill='#14202d' font-weight='600' text-anchor='start'>PostgreSQL 17</text>
 <text x='56' y='781' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='12' fill='#4b5563' font-weight='400' text-anchor='start'>业务 · 画像 · 计费账本</text>
 <text x='56' y='801' font-family="'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif" font-size='11.5' fill='#6b7280' font-weight='400' text-anchor='start'>结构化 + JSONB</text>
 <rect x='263' y='732' width='211' height='80' rx='10' fill='#ffffff' stroke='#e2e5ea' stroke-width='1.0'/>
