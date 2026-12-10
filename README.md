@@ -1,7 +1,11 @@
 # <img src="docs/images/brand-mark.svg" width="30" height="30" alt="SmartDock 标"> SmartDock
 
 <p align="center">
-  <img src="docs/images/banner.svg" alt="SmartDock：开源通用智能体引擎（附带用户画像引擎）" width="100%">
+  中文 ｜ <a href="README.en.md">English (summary)</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/banner.svg" alt="SmartDock：开源的智能体工作台（AI 助手引擎 + 用户画像引擎）" width="100%">
 </p>
 
 <p align="center">
@@ -10,155 +14,72 @@
   <img alt="Spring Boot" src="https://img.shields.io/badge/Spring_Boot-3.5.14-6DB33F?style=flat-square&logo=springboot&logoColor=white">
   <img alt="AgentScope" src="https://img.shields.io/badge/AgentScope-2.1.0--ckys3-0F766E?style=flat-square">
   <img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-42B883?style=flat-square&logo=vuedotjs&logoColor=white">
-  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?style=flat-square&logo=postgresql&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/static/v1?label=PostgreSQL&message=17&color=4169E1&style=flat-square&logo=postgresql&logoColor=white">
 </p>
 
 <p align="center">
   <b>一个能查真实数据、能走真实流程的智能体工作台。</b><br>
-  <sub>Java 21 · Spring Boot 3.5 · Vue 3.5 · PostgreSQL · 多租户 · Apache-2.0</sub>
+  <sub>Java 21 · Spring Boot 3.5 · Vue 3.5 · PostgreSQL 17 · 多租户 · Apache-2.0</sub>
 </p>
 
 SmartDock 是一个**开源的智能体工作台**：左侧是会话，右侧是工作区，技能点一下就能开工，工具调用全程可见，写操作先确认再执行。它就是你在截图里看到的那个界面——不是 SDK 加一个聊天框的示例。
 
-引擎侧按 `agentId` 注册多智能体，走 ReAct 工具循环；业务能力通过「工具 SPI」接进来，不用改引擎核心。同一套底座上还带一条**用户画像引擎**（事件 → 指标 → 快照），让助手能查「这个人最近怎么样」，而不只是查任务列表。
+底座是两套可独立复用的引擎：**AI 助手引擎**（按 `agentId` 注册多智能体，走 ReAct 工具循环；业务能力通过「工具 SPI」接进来，不用改引擎核心）和**用户画像引擎**（事件 → 指标 → 快照）——画像不依赖助手，助手也不依赖画像。助手因此能查「这个人最近怎么样」，而不只是查任务列表。
 
 <p align="center">
-  <a href="#智能体工作台"><b>智能体工作台</b></a> ｜
-  <a href="#30-秒了解">30 秒了解</a> ｜
-  <a href="#一次请求怎么跑">一次请求怎么跑</a> ｜
-  <a href="#快速开始">10 分钟跑起来</a> ｜
+  <a href="#能做什么">能做什么</a> ｜
+  <a href="#10-分钟跑起来">10 分钟跑起来</a> ｜
+  <a href="#智能体工作台">智能体工作台</a> ｜
+  <a href="#运行环境沙箱可选">运行环境</a> ｜
   <a href="#把自己的业务接进来">业务接入</a> ｜
-  <a href="#扩展指南">扩展</a> ｜
+  <a href="#技术架构">技术架构</a> ｜
+  <a href="#扩展指南">扩展指南</a> ｜
   <a href="docs/architecture.md">分层与判定序</a>
 </p>
 
-## 30 秒了解
+## 能做什么
 
-<table>
-<tr><th align="left">你想要</th><th align="left">SmartDock 给你</th></tr>
-<tr><td><b>一个能用的智能体工作台</b></td><td>会话 / 技能 / 工具 / 自动化 / 审计，一套界面全在里面；不是要你自己攒的组件库</td></tr>
-<tr><td><b>让 AI 真的干活</b></td><td>ReAct 工具循环、工具 SPI 扩业务、HITL 写操作确认、AGUI/SSE 流式输出（28 类事件）</td></tr>
-<tr><td><b>把业务 SOP 交给 AI</b></td><td>技能就是 Markdown 文件：写清「怎么做」，模型按步骤执行；管理台改完立即生效，不用发版</td></tr>
-<tr><td><b>让 AI 到点自己跑</b></td><td>自动化：一句话 + 一个时间，到点用只读工具跑一轮，结果进通知和会话</td></tr>
-<tr><td><b>看懂用户</b></td><td>事件源画像：维度配置 → 评分 → 分群 → 低分复核；快照可回放、可对账</td></tr>
-<tr><td><b>不用从零搭后台</b></td><td>RuoYi-Vue-Plus 5.6.1 底座：多租户、权限、字典、OSS、风控、调度、监控</td></tr>
-</table>
+**智能体工作台**
 
-## 智能体工作台
+- **智能体会话**：ReAct 工具循环、AGUI/SSE 28 类事件、多会话历史；`@` 带文件、`/` 调技能与命令
+- **技能**：Markdown `SKILL.md`，三层装载，按角色与租户双重闸；管理台改完下一轮生效
+- **工具 SPI**：一个 `BizToolProvider` Bean 接一套业务工具，写操作自动进 HITL 确认
+- **自动化**：一句话 + 一个时间，到点用只读工具跑一轮，结果进通知和会话
+- **运行环境（沙箱）**：助手可在一次性沙箱里跑脚本，默认关闭；Windows / Linux 教程见 [docs/sandbox.md](docs/sandbox.md)
 
-<p align="center">
-  <img src="docs/images/screenshots/20-workspace-entry.png" alt="智能体工作台：进门页" width="100%">
-</p>
+**引擎与平台底座**
 
-进门就是这一步：一句「今天帮你做点什么」，下面是这个租户里你能用的技能卡——点一张，输入框自动填好完整问法，不用想怎么开口。
+- **用户画像与行为分析**：事件 → 维度 → 评分 → 分群 → 复核；会话重建、漏斗、留存、CSV 补录，快照可回放、可对账
+- **平台基线**：多租户、权限、计费、审计、文件安全、调度、监控
+
+> 深入看：[智能体引擎](docs/agent-engine.md) ｜ [用户画像引擎](docs/profile-engine.md) ｜ [架构与分层](docs/architecture.md)
 
 <p align="center">
-  <img src="docs/images/screenshots/27-workspace-ask.gif" width="760" alt="工作台：一次完整问答（录屏）">
-  <br><sub>一次完整问答（真实录屏，加速播放）：提问 → 思考 → 调 <code>query_my_todos</code> → 流式回答 → 标注来源与用量</sub>
+  <img src="docs/images/screenshots/20-workspace-entry.png" alt="智能体工作台：进门页" width="100%"><br>
+  <sub>进门就是这一步：一句「今天帮你做点什么」，下面是你这个租户能用的技能卡；点一张，输入框自动填好完整问法。</sub>
 </p>
 
-会话页长这样：左边是会话历史，中间是消息流。工具调用不是黑盒——「已完成 · 用了 1 个工具 · 37 秒」点开就是每一步的耗时和参数。
+**最短路径（Linux 本机）**
 
-### 技能：点一张，直接开工
-
-<p align="center">
-  <img src="docs/images/screenshots/28-workspace-skill.gif" width="760" alt="技能卡：点一下自动填好问法">
-  <br><sub>点技能卡 → 输入框自动填好完整问法（不是替你发送，你可以先改）</sub>
-</p>
-
-技能是一个 Markdown 文件（官方 SKILL.md 格式，YAML frontmatter + 正文），业务和运维同学可以直接在管理台改，不用发版。本仓内置 10 个，成员默认能用 7 个：
-
-```markdown
----
-name: weekly-report
-description: 用户说「帮我写周报/周报怎么写/本周总结」时，按三步问法帮用户成稿（进展/问题/下周计划）
-displayName: 写周报
-minRole: member
----
-你正在使用「写周报」技能。目标：帮用户把这一周的事整理成一份能直接发出去的周报。
-1. 先问：本周主要做了哪些事？（用户可能随手列几条，帮他归类，不要追问细节）
-2. 再问：过程中遇到什么问题或卡点？怎么处理的？
-3. 最后问：下周打算做什么？
-成稿要求：三段式，进展写结果不写过程，问题写「卡在哪 + 谁来解决」，计划写具体动作。
+```bash
+# 0) PostgreSQL 17 / Redis 7 先就绪；建库与 baseline/01..07 见下方「10 分钟跑起来」。
+# 1) 构建后端
+cd backend && mvn clean package -DskipTests && cd ..
+# 2) 起后端（前台；另开一个终端执行）
+java -Duser.timezone=GMT+8 -jar backend/ruoyi-admin/target/ruoyi-admin.jar --server.port=8090
+# 3) 起前端（再开一个终端）
+cd frontend && npm ci && npm run dev   # http://localhost:5188
 ```
 
-- **渐进披露**：只有 `description` 常驻技能目录（模型靠它判断何时调用），正文默认不占上下文、用到才读——单技能正文上限 20000 字符
-- **三层装载**：内置 classpath → `config/skills/` 部署期覆写 → 管理台在线编辑（优先级最高，下一轮会话生效）
-- **权限双重闸**：`minRole` 控制谁能用，租户工具开关矩阵控制是否启用（停用后对所有角色整技能遮罩，超管也看不见）
-- **可度量**：每个技能的使用次数与最近使用时间都落在管理台
-
-<table>
-<tr>
-<td width="50%"><img src="docs/images/screenshots/22-workspace-skills.png" alt="技能库"><br><sub>技能库：左边目录只放一句话说明，右边是完整步骤、谁能用、怎么用，还能「试一句」直接填进输入框</sub></td>
-<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>工具面：16 个工具，按查询 / 交互 / 写操作 / 执行分类，标注风险与「谁能用」；要停用去「AI 助手管理 › 能力」</sub></td>
-</tr>
-</table>
-
-### 自动化：到点自己跑一轮
+> 起后端前先设好两把加密密钥（见下方「10 分钟跑起来」的「方式一」第 2 步），否则会拒绝启动。Windows 走 WSL2 + Docker Desktop，或原生后端 8090；差异见 [10 分钟跑起来](#10-分钟跑起来)。
 
 <p align="center">
-  <img src="docs/images/screenshots/26-workspace-automation-new.png" alt="新建自动化" width="100%">
+  <b>活跃开发</b> ｜ 暂无正式发行版 ｜ Gitee + GitHub ｜ master 可直接跑 ｜ 最近验证 2026-12-10 ｜ <a href="docs/roadmap.md">下一步：docs/roadmap.md</a>
 </p>
 
-写一句要它做什么，选个时间；到点用**只读工具**跑一轮，结果放通知和会话里。写操作一律不执行——这是自动化与「定时脚本」的区别，也是它敢在生产环境跑的原因。失败不会静默：页面上能看原因，连续 3 次失败自动停用。
+> 为什么这样分层、为什么不做多 agent 自主编排 → [docs/design-decisions.md](docs/design-decisions.md) ｜ 安全边界 → [安全与上线前检查](#安全与上线前检查)
 
-<table>
-<tr>
-<td width="50%"><img src="docs/images/screenshots/25-workspace-automation.png" alt="自动化列表"><br><sub>自动化列表：全部 / 进行中 / 已完成 / 已暂停 / 失败五档筛选，下方四张模板一点即建；内置一条「每日未交摘要」可直接开关</sub></td>
-<td width="50%"><img src="docs/images/screenshots/24-workspace-mcp.png" alt="MCP 外部服务"><br><sub>MCP 服务：平台级注册、启停、header 令牌加密存储；外部工具调用单独限频</sub></td>
-</tr>
-</table>
-
-### 设置与能力开关
-
-<p align="center">
-  <img src="docs/images/screenshots/29-workspace-caps.gif" width="760" alt="设置页：常规 / 技能 / 工具 / MCP">
-  <br><sub>设置页：常规手感（发送键、流式、动效、字号）自己调；技能与工具只读看清单；MCP 服务平台级注册</sub>
-</p>
-
-技能与工具是只读的——能力和权限在「AI 助手管理」里配，工作台只负责让你看清「我现在能用什么」。这条边界是有意为之：使用者不该在会话页里改权限。
-
-## 一次请求怎么跑
-
-<p align="center">
-  <img src="docs/images/ai-flow.svg" alt="智能体运行时：一次请求的完整链路" width="100%">
-</p>
-
-接入 → ReAct 推理循环 → 工具行动 → AGUI 流式输出；模型装饰器链与权限闸贯穿同一次请求。分层细节、模块边界与判定顺序见 [docs/architecture.md](docs/architecture.md)；逐层代码地图看 [后端架构详解](docs/backend-architecture.md) 与 [前端架构详解](docs/frontend-architecture.md)；带流程图与清单的网页版是 [后端开发手册](docs/backend-dev-manual.html) 和 [前端开发手册](docs/frontend-dev-manual.html)。
-
-## 技术架构
-
-<p align="center">
-  <img src="docs/images/architecture-overview.svg" alt="SmartDock 技术架构" width="100%">
-</p>
-
-客户端只调 REST/SSE；智能体引擎与画像引擎同进程、互不依赖——智能体通过「工具 SPI」接业务能力，画像通过「业务事件」收业务动作；平台能力（多租户、权限、计费、文件安全、风控、调度、监控、对象存储）全部来自底座。
-
-## 核心能力
-
-### 🧩 智能体引擎（主打）
-
-- **多智能体注册**：按 `agentId` 注册与路由，共用工具注册、权限、记忆、技能与计费
-- **ReAct 工具循环**：模型自主决策调用工具，全程流式输出（AGUI/SSE，28 类事件）
-- **工具 SPI 机制**：业务能力通过 `BizToolProvider` 扩展，无需修改引擎核心
-- **写操作先确认**：`readOnly=false` 的工具在落库前停下来出确认卡，写明将改什么；待确认期间输入暂停、草稿保留
-- **会话能力**：多会话历史、`@` 引用文件与业务对象、`/` 调技能与命令、计划卡（多步任务先列计划）、结构化反问（缺信息时给选项而不是瞎猜）
-- **安全防护**：PII 出网脱敏、工具结果注入打标、16K 输入闸、权限三态与工具开关矩阵
-- **计费系统**：钱包/积分双轨、19 家预置供应商 + 自定义、多 Key 池
-
-### 📊 用户画像引擎（配套）
-
-- **事件源评分**：业务动作 → 事件 → 规则 → 版本化快照，可回放、可对账
-- **配置化维度**：六种算子 + 时间窗 + 打分映射 + 缺失策略，80% 维度零代码
-- **通用接入**：任意业务源通过同构事件接入，配置维度即可产出画像
-
-画像的完整界面与运营细节见 [画像引擎文档](docs/profile-engine.md)。
-
-### 🏢 平台基线
-
-继承 RuoYi-Vue-Plus 5.6.1，多租户、权限、字典、OSS、文件安全、风控、调度、监控一应俱全。
-
-## 快速开始
+## 10 分钟跑起来
 
 > **只想最快看到效果？** 按「方式一」起好后端与前端（约 3 分钟），用内置演示账号登录，进「智能体工作台」——
 > 先在「AI 模型配置」录入一个供应商 Key，就能在工作台里对话、点技能卡、看工具调用链。
@@ -171,11 +92,13 @@ minRole: member
 
 - JDK 21、Maven 3.8+
 - Node.js ≥ 20.19.0、npm ≥ 8.19.0
-- PostgreSQL 14+、Redis 7
+- PostgreSQL 17、Redis 7
 - 本机演示建议可用内存 ≥ 4G；浏览器需支持 ES2020
 - 可选：MinIO（附件存储）
 
-### 方式一：本地开发
+### Linux
+
+#### 方式一：本地开发
 
 **1. 建库执行 SQL**
 
@@ -246,7 +169,7 @@ node backend/script/demo/seed-internal-ops-demo.js --base http://localhost:8090 
 
 脚本走管理员登录 + CSV 导入端点写入合成事件（4 位同事 30 天的登录/发布/提交/审核/关闭，约 292 条），再到「数据分析 → 重建汇总」跑一次重建，即可得到约 81 会话 / 4 位同事的内部协作演示口径。同一天重复执行幂等；跨天重播请先清掉旧的 `demo-io-` 前缀数据，否则会叠加。
 
-### 方式二：Docker Compose（Linux 服务器推荐）
+#### 方式二：Docker Compose（Linux 服务器推荐）
 
 编排文件在 **`deploy/docker-compose.yml`**，包含 postgres / redis / minio / backend / frontend 五个服务。
 Dockerfile 的构建上下文是**仓库根目录**，镜像会直接拷 `backend/ruoyi-admin/target/ruoyi-admin.jar`
@@ -261,7 +184,10 @@ Dockerfile 的构建上下文是**仓库根目录**，镜像会直接拷 `backen
 **2. 构建产物**
 
 ```bash
-git clone https://gitee.com/rickie182/smart-dock.git
+# Gitee（国内）
+git clone https://gitee.com/rickie182/smart-dock.git smart-dock
+# 或 GitHub
+# git clone https://github.com/ck-ys/SmartDock.git smart-dock
 cd smart-dock
 
 cd backend && mvn clean package -DskipTests && cd ..
@@ -304,7 +230,95 @@ docker compose ps        # 五个服务应为 running / healthy
 - **HTTPS**：compose 只监听 80，生产建议在前面加 Nginx/Caddy 终止 TLS，再反代到 `HTTP_PORT`。
 - 裸机部署、健康检查与更多细节见 [docs/deploy.md](docs/deploy.md)。
 
-### 运行环境（沙箱，可选）
+### Windows
+
+推荐 **WSL2 + Docker Desktop（Linux 容器）**：在 WSL2 终端里按上面的 Linux 方式一或方式二执行。
+
+```powershell
+# 管理员 PowerShell；未装 WSL2 时执行一次，装完重启
+wsl --install
+```
+
+```bash
+# 以下在 WSL2 终端里执行
+git clone https://github.com/ck-ys/SmartDock.git smart-dock
+cd smart-dock
+# 之后与 Linux 相同
+```
+
+> WSL2 路径尚未在本机逐条复跑；端口或路径有差异时，以 [docs/deploy.md](docs/deploy.md) 为准。
+
+原生 Windows（不装 WSL2）也能跑：用 Docker Desktop 起 PostgreSQL/Redis，后端按上面的方式一原生启动（`--server.port=8090`），前端 `npm run dev`。沙箱在 Windows 原生后端下需要额外两步——`deploy/opensandbox/config.toml` 加 `eip = "127.0.0.1"`，并用防火墙挡掉 8080 的局域网入站；完整命令与原因见 [docs/sandbox.md](docs/sandbox.md)。该沙箱路径已于 2026-12-10 实测，其余 Windows 原生步骤未逐条复跑。
+
+## 智能体工作台
+
+<p align="center">
+  <img src="docs/images/screenshots/27-workspace-ask.gif" width="760" alt="工作台：一次完整问答（录屏）">
+  <br><sub>一次完整问答（真实录屏，加速播放）：提问 → 思考 → 调 <code>query_my_todos</code> → 流式回答 → 标注来源与用量</sub>
+</p>
+
+会话页长这样：左边是会话历史，中间是消息流。工具调用不是黑盒——「已完成 · 用了 1 个工具 · 37 秒」点开就是每一步的耗时和参数。
+
+### 技能：点一张，直接开工
+
+<p align="center">
+  <img src="docs/images/screenshots/28-workspace-skill.gif" width="760" alt="技能卡：点一下自动填好问法">
+  <br><sub>点技能卡 → 输入框自动填好完整问法（不是替你发送，你可以先改）</sub>
+</p>
+
+技能是一个 Markdown 文件（官方 SKILL.md 格式，YAML frontmatter + 正文），业务和运维同学可以直接在管理台改，不用发版。本仓内置 10 个，成员默认能用 7 个：
+
+```markdown
+---
+name: weekly-report
+description: 用户说「帮我写周报/周报怎么写/本周总结」时，按三步问法帮用户成稿（进展/问题/下周计划）
+displayName: 写周报
+minRole: member
+---
+你正在使用「写周报」技能。目标：帮用户把这一周的事整理成一份能直接发出去的周报。
+1. 先问：本周主要做了哪些事？（用户可能随手列几条，帮他归类，不要追问细节）
+2. 再问：过程中遇到什么问题或卡点？怎么处理的？
+3. 最后问：下周打算做什么？
+成稿要求：三段式，进展写结果不写过程，问题写「卡在哪 + 谁来解决」，计划写具体动作。
+```
+
+- **渐进披露**：只有 `description` 常驻技能目录（模型靠它判断何时调用），正文默认不占上下文、用到才读——单技能正文上限 20000 字符
+- **三层装载**：内置 classpath → `config/skills/` 部署期覆写 → 管理台在线编辑（优先级最高，下一轮会话生效）
+- **权限双重闸**：`minRole` 控制谁能用，租户工具开关矩阵控制是否启用（停用后对所有角色整技能遮罩，超管也看不见）
+- **可度量**：每个技能的使用次数与最近使用时间都落在管理台
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/screenshots/22-workspace-skills.png" alt="技能库"><br><sub>技能库：左边目录只放一句话说明，右边是完整步骤、谁能用、怎么用，还能「试一句」直接填进输入框</sub></td>
+<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>工具面：16 个工具，按查询 / 交互 / 写操作 / 执行分类，标注风险与「谁能用」；要停用去「AI 助手管理 › 能力」</sub></td>
+</tr>
+</table>
+
+### 自动化：到点自己跑一轮
+
+<p align="center">
+  <img src="docs/images/screenshots/26-workspace-automation-new.png" alt="新建自动化" width="100%">
+</p>
+
+写一句要它做什么，选个时间；到点用**只读工具**跑一轮，结果放通知和会话里。写操作一律不执行——这是自动化与「定时脚本」的区别，也是它敢在生产环境跑的原因。失败不会静默：页面上能看原因，连续 3 次失败自动停用。
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/screenshots/25-workspace-automation.png" alt="自动化列表"><br><sub>自动化列表：全部 / 进行中 / 已完成 / 已暂停 / 失败五档筛选，下方四张模板一点即建；内置一条「每日未交摘要」可直接开关</sub></td>
+<td width="50%"><img src="docs/images/screenshots/24-workspace-mcp.png" alt="MCP 外部服务"><br><sub>MCP 服务：平台级注册、启停、header 令牌加密存储；外部工具调用单独限频</sub></td>
+</tr>
+</table>
+
+### 设置与能力开关
+
+<p align="center">
+  <img src="docs/images/screenshots/29-workspace-caps.gif" width="760" alt="设置页：常规 / 技能 / 工具 / MCP">
+  <br><sub>设置页：常规手感（发送键、流式、动效、字号）自己调；技能与工具只读看清单；MCP 服务平台级注册</sub>
+</p>
+
+技能与工具是只读的——能力和权限在「AI 助手管理」里配，工作台只负责让你看清「我现在能用什么」。这条边界是有意为之：使用者不该在会话页里改权限。
+
+## 运行环境（沙箱，可选）
 
 「跑脚本」默认关。打开后助手在一次性沙箱里执行命令：非 root、只挂本会话的文件、限时 / 限内存，跑完即拆。
 完整教程（Windows Docker Desktop + 原生后端 / Linux Docker Compose、防火墙、排错、六道墙）见
@@ -315,12 +329,22 @@ docker compose ps        # 五个服务应为 running / healthy
 1. `cd deploy && cp opensandbox/config.toml.example opensandbox/config.toml`，填 `api_key` 和 `allowed_host_paths`；
 2. `docker compose --profile tools build tools`，把 `docker image inspect --format '{{.Id}}' smartdock-tools:1.0`
    的输出填进 `.env` 的 `SMARTDOCK_RUNTIME_SANDBOX_IMAGE`；
-3. `.env` 里设 `SMARTDOCK_RUNTIME_SANDBOX_URL=http://172.17.0.1:8080`，再起 server：
-   `docker compose --profile tools -f docker-compose.yml -f docker-compose.local-sandbox.yml up -d opensandbox`；
+3. `.env` 里把 `SMARTDOCK_RUNTIME_SANDBOX_URL` 设为 `http://172.17.0.1:8080`，再起 server：
+
+   ```bash
+   docker compose --profile tools -f docker-compose.yml -f docker-compose.local-sandbox.yml up -d opensandbox
+   ```
+
 4. 「AI 助手管理 → 运行环境」点「重新检测」，三步全绿后打开开关。
 
 > Windows 本机（Docker Desktop + 原生 8090）多两步：`config.toml` 加 `eip = "127.0.0.1"`，
 > 并用防火墙挡掉 8080 的局域网入站。命令与原因见 [docs/sandbox.md](docs/sandbox.md)。
+
+## 用户画像（配套）
+
+1. 业务系统通过 `ProfileEventPublisher` 发送事件（见 [把自己的业务接进来](#把自己的业务接进来)）；
+2. 在「画像工作室」配置维度、权重与覆盖度；
+3. 触发重算，查看主体画像与历史快照。
 
 ## 把自己的业务接进来
 
@@ -403,6 +427,46 @@ public class BizEventReporter {
 >
 > 完整字段表、编号规则、HTTP 接入方式见 [业务接入指南（10 分钟）](docs/profile-integration.md)。
 
+## 一次请求怎么跑
+
+<p align="center">
+  <img src="docs/images/ai-flow.svg" alt="智能体运行时：一次请求的完整链路" width="100%">
+</p>
+
+接入 → ReAct 推理循环 → 工具行动 → AGUI 流式输出；模型装饰器链与权限闸贯穿同一次请求。分层细节、模块边界与判定顺序见 [docs/architecture.md](docs/architecture.md)；逐层代码地图看 [后端架构详解](docs/backend-architecture.md) 与 [前端架构详解](docs/frontend-architecture.md)；带流程图与清单的网页版是 [后端开发手册](docs/backend-dev-manual.html) 和 [前端开发手册](docs/frontend-dev-manual.html)。
+
+## 技术架构
+
+<p align="center">
+  <img src="docs/images/architecture-overview.svg" alt="SmartDock 技术架构" width="100%">
+</p>
+
+客户端只调 REST/SSE；智能体引擎与画像引擎同进程、互不依赖——智能体通过「工具 SPI」接业务能力，画像通过「业务事件」收业务动作；平台能力（多租户、权限、计费、文件安全、风控、调度、监控、对象存储）全部来自底座。
+
+## 核心能力
+
+### 🧩 智能体引擎（主打）
+
+- **多智能体注册**：按 `agentId` 注册与路由，共用工具注册、权限、记忆、技能与计费
+- **ReAct 工具循环**：模型自主决策调用工具，全程流式输出（AGUI/SSE，28 类事件）
+- **工具 SPI 机制**：业务能力通过 `BizToolProvider` 扩展，无需修改引擎核心
+- **写操作先确认**：`readOnly=false` 的工具在落库前停下来出确认卡，写明将改什么；待确认期间输入暂停、草稿保留
+- **会话能力**：多会话历史、`@` 引用文件与业务对象、`/` 调技能与命令、计划卡（多步任务先列计划）、结构化反问（缺信息时给选项而不是瞎猜）
+- **安全防护**：PII 出网脱敏、工具结果注入打标、16K 输入闸、权限三态与工具开关矩阵
+- **计费系统**：钱包/积分双轨、19 家预置供应商 + 自定义、多 Key 池
+
+### 📊 用户画像引擎（配套）
+
+- **事件源评分**：业务动作 → 事件 → 规则 → 版本化快照，可回放、可对账
+- **配置化维度**：六种算子 + 时间窗 + 打分映射 + 缺失策略，80% 维度零代码
+- **通用接入**：任意业务源通过同构事件接入，配置维度即可产出画像
+
+画像的完整界面与运营细节见 [画像引擎文档](docs/profile-engine.md)。
+
+### 🏢 平台基线
+
+继承 RuoYi-Vue-Plus 5.6.1，多租户、权限、字典、OSS、文件安全、风控、调度、监控一应俱全。
+
 ## 核心模块
 
 | 模块 | 职责 |
@@ -430,7 +494,7 @@ public class BizEventReporter {
 
 不想离开当前页面？业务页右侧的悬浮球打开助手抽屉，能力与工作台一致，只是收在一侧。
 
-<p align="center"><img src="docs/images/screenshots/06a-assistant-demo.gif" width="360" alt="助手抽屉：一次完整问答"><br><sub>抽屉模式（录屏）：思考 → 调工具 → 引用来源 → 给结论；工具面之外就直说查不到</sub></p>
+<p align="center"><img src="docs/images/screenshots/06a-assistant-demo.gif" width="360" alt="助手抽屉：一次完整问答"><br><sub>抽屉模式（早期录屏，界面细节以当前版本为准）：思考 → 调工具 → 引用来源 → 给结论；工具面之外就直说查不到</sub></p>
 
 ### 写操作确认
 
@@ -439,12 +503,6 @@ public class BizEventReporter {
 </p>
 
 要写库之前先停下来问：卡片写明这一步会动真实数据，点「确认执行」才落库；待确认期间输入暂停、草稿保留。
-
-### 用户画像（配套）
-
-1. 业务系统通过 `ProfileEventPublisher` 发送事件（见 [把自己的业务接进来](#把自己的业务接进来)）；
-2. 在「画像工作室」配置维度、权重与覆盖度；
-3. 触发重算，查看主体画像与历史快照。
 
 ### 内置 Demo
 
@@ -520,7 +578,7 @@ public AguiAgentRegistryCustomizer myAgentCustomizer() {
 | 后端 | Java 21、Spring Boot 3.5.14、Spring AI 1.1.5、AgentScope 2.1.0-ckys3（自发布构建）|
 | 框架 | Sa-Token、MyBatis-Plus、Redisson、Hutool、SnailJob |
 | 前端 | Vue 3.5、TypeScript、Element Plus、Vite、Pinia、ECharts |
-| 数据库 | PostgreSQL 14+、Redis 7、MinIO |
+| 数据库 | PostgreSQL 17、Redis 7、MinIO |
 | 基础 | RuoYi-Vue-Plus 5.6.1 (MIT) |
 
 ## 使用边界与适合谁
@@ -546,17 +604,17 @@ public AguiAgentRegistryCustomizer myAgentCustomizer() {
 
 ## 测试与质量
 
-后端 JUnit **451** 用例 + 前端 Vitest **241** 用例，覆盖权限矩阵、状态机、PII 脱敏、注入打标、HITL、AGUI 协议与计费。其中 8 个红队集成用例（`RedteamCore8Test`）需要完整的 PostgreSQL/Redis 才能启动 Spring 上下文；纯本地环境跑会报 8 个 context 加载错误，属预期（其余 443 个全部通过）。
-
 ```bash
-# 后端（根 pom 默认 skipTests=true，且默认 dev profile；跑 local 组需显式指定）
+# 后端（根 pom 默认 skipTests=true；-P local 会跑 local 组）
 cd backend && mvn test -DskipTests=false -P local
 
 # 前端
 cd frontend && npm test && npm run build:prod
 ```
 
-README 里的界面截图由 `frontend/scripts/readme-screenshots.mjs` 生成（1440×900、亮色、同一套演示数据），改版后可一条命令重拍。
+测试覆盖权限矩阵、状态机、PII 脱敏、注入打标、HITL、AGUI 协议与计费。最近一次完整验证：2026-12-10（后端 local 组 0 失败；前端 0 失败；红队用例需完整 PostgreSQL/Redis，单独跑）。测试数会随批次变化，以当次命令输出为准。`RedteamCore8Test` 需要完整 PostgreSQL/Redis 才能启动 Spring 上下文，纯本地环境跑会报 context 加载错误，属预期。
+
+README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆盖 01–12（1440×900、亮色、同一套演示数据）；06a 与 13–29 为手工截取或早期录屏。改版后先重跑脚本 01–12，再逐张核对未覆盖的图。
 
 ## 内置账号
 
@@ -571,13 +629,17 @@ README 里的界面截图由 `frontend/scripts/readme-screenshots.mjs` 生成（
 
 ## 文档导航
 
+- [English summary（README.en.md）](README.en.md)
 - [智能体引擎深度文档](docs/agent-engine.md)
 - [用户画像引擎深度文档](docs/profile-engine.md)
 - [业务接入指南（10 分钟）](docs/profile-integration.md)
 - [架构设计](docs/architecture.md)
 - [架构图册（可缩放）](docs/diagrams.html)
-- [使用说明（按角色走读）](docs/usage.md)
+- [运行环境 / 沙箱（Windows + Linux）](docs/sandbox.md)
 - [部署指南](docs/deploy.md)
+- [路线图](docs/roadmap.md)
+- [设计取舍](docs/design-decisions.md)
+- [使用说明（按角色走读）](docs/usage.md)
 - [基线 SQL 说明](backend/script/sql/baseline/README.md)
 - [前端开发说明](frontend/README.md)
 - [NOTICE（上游版权与署名）](NOTICE)
