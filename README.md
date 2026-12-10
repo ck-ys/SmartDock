@@ -304,6 +304,24 @@ docker compose ps        # 五个服务应为 running / healthy
 - **HTTPS**：compose 只监听 80，生产建议在前面加 Nginx/Caddy 终止 TLS，再反代到 `HTTP_PORT`。
 - 裸机部署、健康检查与更多细节见 [docs/deploy.md](docs/deploy.md)。
 
+### 运行环境（沙箱，可选）
+
+「跑脚本」默认关。打开后助手在一次性沙箱里执行命令：非 root、只挂本会话的文件、限时 / 限内存，跑完即拆。
+完整教程（Windows Docker Desktop + 原生后端 / Linux Docker Compose、防火墙、排错、六道墙）见
+**[docs/sandbox.md](docs/sandbox.md)**。
+
+最短路径（Linux 单机，后端也在 compose 里）：
+
+1. `cd deploy && cp opensandbox/config.toml.example opensandbox/config.toml`，填 `api_key` 和 `allowed_host_paths`；
+2. `docker compose --profile tools build tools`，把 `docker image inspect --format '{{.Id}}' smartdock-tools:1.0`
+   的输出填进 `.env` 的 `SMARTDOCK_RUNTIME_SANDBOX_IMAGE`；
+3. `.env` 里设 `SMARTDOCK_RUNTIME_SANDBOX_URL=http://172.17.0.1:8080`，再起 server：
+   `docker compose --profile tools -f docker-compose.yml -f docker-compose.local-sandbox.yml up -d opensandbox`；
+4. 「AI 助手管理 → 运行环境」点「重新检测」，三步全绿后打开开关。
+
+> Windows 本机（Docker Desktop + 原生 8090）多两步：`config.toml` 加 `eip = "127.0.0.1"`，
+> 并用防火墙挡掉 8080 的局域网入站。命令与原因见 [docs/sandbox.md](docs/sandbox.md)。
+
 ## 把自己的业务接进来
 
 ### 智能体：一个 Bean 就是一套工具
