@@ -88,6 +88,12 @@ docker compose up -d
 `docker.sock`），后端用官方 Java SDK 和它说话。镜像、加固参数、挂哪个目录、任务限时都由后端决定，它只执行
 （`deploy/opensandbox/README.md`）。
 
+> **先看这条（2026-12-10 实测口径）**：单机/本机验证过的是 **server 在默认 bridge、发布 `0.0.0.0:8080`** 的形态。
+> 仓里默认的 `opensandbox` 服务在 `internal: true` 的 `tools_net` 上、不发布端口；后端虽然能通过
+> `http://opensandbox:8080` 连上它，但 server 报给后端的沙箱 endpoint 是 `host_ip:port`，后端/沙箱不一定够得到。
+> 下面步骤按验证过的 bridge 形态写，起服务时加 `deploy/docker-compose.local-sandbox.yml` 这份 override。
+> Windows 原生后端、`eip`、8080 防火墙和完整排错见 **[sandbox.md](sandbox.md)**。
+
 **沙箱里实测有哪些墙**（2026-12-09 在测试机上量的，这个版本）：非 root、去掉系统权限——靠工具镜像的
 `USER 65534` 自带；内存上限 512 MiB（这个版本还给 1 GiB 交换分区）；进程数上限 4096。
 **断网、根目录只读这两道没有。** 管理台「加固清单」逐项如实标，没量的写「没测」，不冒充通过。
@@ -106,9 +112,14 @@ docker compose up -d
    宿主机上的绝对路径。再写进 `deploy/.env`（已 gitignore）：
 
    ```bash
+   SMARTDOCK_RUNTIME_SANDBOX_URL=http://172.17.0.1:8080
    SMARTDOCK_RUNTIME_SANDBOX_API_KEY=<上面生成的值>
    SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE=/绝对路径/assistant-workspace
    ```
+
+   `172.17.0.1` 是默认 bridge 的网关；以 `docker network inspect bridge` 的 `Gateway` 为准。
+   后端也在容器里时**不要**在 `config.toml` 里设 `eip`（让它按 `host_ip` 报地址）；原生后端才需要
+   `eip = "127.0.0.1"`，见 [sandbox.md](sandbox.md)。
 
    后端容器里的会话文件夹默认落在 compose 的 `${SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE:-./data/assistant-workspace}`，
    所以这个值通常就是 `deploy/data/assistant-workspace` 的绝对路径。**已有会话文件的部署先迁数据**：
@@ -131,9 +142,13 @@ docker compose up -d
 3. 起沙箱服务并让后端读到新环境变量：
 
    ```bash
-   docker compose --profile tools up -d opensandbox
+   docker compose --profile tools -f docker-compose.yml -f docker-compose.local-sandbox.yml up -d opensandbox
    docker compose up -d backend
    ```
+
+   这条 override 只改 server 的网络、端口和配置挂载：把它从 `tools_net` 移到默认 bridge，并发布
+   `0.0.0.0:8080`。**不要对公网开放 8080**；Linux 用 `ufw`/`firewalld` 只放行本机和
+   `172.17.0.0/16`，Windows 用防火墙规则，见 [sandbox.md](sandbox.md)。
 
    这条路用不上后端镜像里的 docker 客户端，可以在 `.env` 里设 `INSTALL_DOCKER_CLI=false` 再 `--build`
    （后端镜像里不再有 docker 命令）。

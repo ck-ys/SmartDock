@@ -14,15 +14,20 @@ cd deploy
 cp opensandbox/config.toml.example opensandbox/config.toml
 # 改三处：api_key / allowed_host_paths / （一般不用动）max_sandbox_timeout_seconds
 # 在 .env 里填同一把钥匙、固定镜像的 digest、宿主目录：
+#   SMARTDOCK_RUNTIME_SANDBOX_URL=http://172.17.0.1:8080
 #   SMARTDOCK_RUNTIME_SANDBOX_API_KEY=<和 config.toml 的 api_key 一样>
 #   SMARTDOCK_RUNTIME_SANDBOX_IMAGE=sha256:<64 位十六进制>
 #   SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE=/绝对路径/assistant-workspace
 docker compose --profile tools build tools
 docker image inspect --format '{{.Id}}' smartdock-tools:1.0   # 这个值就是 digest
-docker compose --profile tools up -d opensandbox
+docker compose --profile tools -f docker-compose.yml -f docker-compose.local-sandbox.yml up -d opensandbox
 ```
 
-后端走 compose 内网 `http://opensandbox:8080`（compose 里已默认填好），不需要对外开端口。
+**2026-12-10 起按 bridge 形态起**：server 从 `internal` 的 `tools_net` 移到默认 bridge，并发布
+`0.0.0.0:8080`；后端用 `http://172.17.0.1:8080`（bridge 网关）。默认 compose 的
+`http://opensandbox:8080` 只适合「后端也在同一个 internal 网络」的旧形态；server 报给后端的
+沙箱 endpoint 是 `host_ip:port`，端口没发布时后端够不到，别直接照抄。8080 不要对公网开放；
+Windows 原生后端、`eip`、防火墙和完整排错见 [`docs/sandbox.md`](../../docs/sandbox.md)。
 
 ## 为什么要按 digest 钉死镜像
 
