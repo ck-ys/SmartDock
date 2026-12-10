@@ -1,11 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="SmartDock">
-  <!-- 品牌标「停靠」：方料右侧铣一个槽，珊瑚件坐在槽里，四周缝恒等 1.4。
-       24 网格：方料 18.8 见方 / 圆角 4.6；槽 7.8 见方、偏心 4.0；件 5.0。
+  <!-- 品牌标「S-D 共生」（2026-12-10 拍板页 v1.2 回执 Q1-1 / Q4-1）：
+       D 的碗里铣出一条 S 形白缝（2.8 圆头描边），右上角 3.2 珊瑚块停在缝口。
+       颜色：石墨 #111827 + 珊瑚 #FF5A3C；深底用 #F8FAFC 反白。
        改这里要同步 frontend/src/components/BrandMark.vue 与 frontend/public/favicon.ico。 -->
-  <mask id="sd-bay">
-    <rect width="24" height="24" fill="#fff" />
-    <rect x="12.2" y="8.4" width="7.8" height="7.8" fill="#000" />
-  </mask>
-  <rect x="2.6" y="2.6" width="18.8" height="18.8" rx="4.6" fill="#12A594" mask="url(#sd-bay)" />
-  <rect x="13.6" y="9.8" width="5" height="5" fill="#FF5A3C" />
+  <defs>
+    <mask id="sd-cut">
+      <rect width="24" height="24" fill="#fff" />
+      <path d="M16.6 7.1C15.1 5.9 12.9 6.2 11.6 7.8C10.2 9.5 11.2 11.0 12.9 11.6C14.6 12.2 15.6 13.7 14.2 15.4C13.0 16.8 11.0 17.1 9.7 16.3" fill="none" stroke="#000" stroke-width="2.8" stroke-linecap="round" />
+    </mask>
+  </defs>
+  <path d="M3 3H8.2C15.4 3 21 7 21 12C21 17 15.4 21 8.2 21H3Z" fill="#111827" mask="url(#sd-cut)" />
+  <rect x="15.9" y="5.4" width="3.2" height="3.2" rx="0.8" fill="#FF5A3C" />
 </svg>
