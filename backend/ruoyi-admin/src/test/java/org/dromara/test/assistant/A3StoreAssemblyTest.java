@@ -74,8 +74,9 @@ class A3StoreAssemblyTest {
     }
 
     @Test
-    void reasoningGateDefaultsOff() {
+    void reasoningGateDefaultsOn() {
         assertNotNull(reasoningGate);
-        assertFalse(reasoningGate.isEnabled(), "思考闸默认关（用户拍板：默认只见思考中）");
+        assertTrue(reasoningGate.isEnabled(),
+            "思考闸默认开（批 1008 改开；要全局关停用 assistant.reasoning-display.enabled=false）");
     }
 }

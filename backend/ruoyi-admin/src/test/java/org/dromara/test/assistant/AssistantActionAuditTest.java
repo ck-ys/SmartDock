@@ -1,6 +1,7 @@
 package org.dromara.test.assistant;
 
 import com.smartdock.assistant.engine.core.AssistantActionLedgerHook;
+import com.smartdock.assistant.engine.core.AssistantAutonomyHolder;
 import com.smartdock.assistant.engine.core.AssistantReleaseMode;
 import com.smartdock.assistant.engine.core.AssistantRunContext;
 import com.smartdock.assistant.engine.core.ProviderToolRegistry;
@@ -52,6 +53,9 @@ class AssistantActionAuditTest {
     @Test
     void hookOpenProducesDistinctKeysAndReleaseMode() {
         AssistantRunContext.refresh("run-audit-1", "th-audit");
+        // Q3-1：release_mode 现在按「建时档位快照」分流（AUTO/FULL→auto，ONCE/SELF→once），
+        // 这个用例的 scope 本来就是「建时 auto 快照」，档位也必须显式置 auto 才算完整夹具。
+        AssistantAutonomyHolder.set("th-audit", AssistantAutonomyHolder.AUTO);
         List<String> keys = new ArrayList<>();
         List<String> modes = new ArrayList<>();
         AssistantActionLedgerHook.Port port = new AssistantActionLedgerHook.Port() {
@@ -81,6 +85,7 @@ class AssistantActionAuditTest {
         assertNotEquals(keys.get(0), keys.get(1));
         assertEquals(AssistantReleaseMode.ALLOW, modes.get(0), "save_memory=平台放行（不在放行集也 allow）");
         assertEquals(AssistantReleaseMode.AUTO, modes.get(1), "放行集内（建时 auto 快照）=auto");
+        AssistantAutonomyHolder.set("th-audit", null);
     }
 
     /** 账本写入失败绝不外传：open/finish 抛异常→hook 吞掉（warn 留痕），open 返回 null */

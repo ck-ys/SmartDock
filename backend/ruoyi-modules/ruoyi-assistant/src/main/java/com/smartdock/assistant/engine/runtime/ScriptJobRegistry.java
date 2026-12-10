@@ -1,5 +1,6 @@
 package com.smartdock.assistant.engine.runtime;
 
+import lombok.extern.slf4j.Slf4j;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p><b>清理</b>：完成的任务保留 6 小时（够用户回头查一眼）；每次登记新任务时顺手清一次，
  * 最多同时留 {@value #MAX_JOBS} 条——不另起守护线程，也不让登记簿无限长。</p>
  */
+@Slf4j
 public final class ScriptJobRegistry {
 
     /** 状态：还在跑 / 已经结束 */
@@ -44,6 +46,30 @@ public final class ScriptJobRegistry {
 
     private static final Map<String, Job> JOBS = new ConcurrentHashMap<>();
     private static final AtomicInteger THREAD_NO = new AtomicInteger();
+    /** 落库钩子（Q6-1）：Spring 启动时装上；单测不装＝纯内存行为不变 */
+    private static volatile Persister persister;
+
+    /**
+     * 登记簿的落库口（Q6-1，2026-12-10）：登记时插一行、结束时更新结果、内存里没有时按任务号读回。
+     * 实现失败一律不炸脚本（登记簿只记日志）——落库是「重启后还能查」的加分项，不是跑脚本的前置条件。
+     */
+    public interface Persister {
+        void created(Job job);
+
+        void finished(Job job);
+
+        /** 内存里没有时按任务号 + 会话读回；没有返回 null */
+        Job load(String jobId, String threadId);
+    }
+
+    /** Spring 启动装钩子（重复装覆盖为上，单测可传 null 卸下） */
+    public static void installPersister(Persister p) {
+        persister = p;
+    }
+
+    public static Persister persister() {
+        return persister;
+    }
 
     private static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(
         POOL_SIZE, POOL_SIZE, 60L, TimeUnit.SECONDS,
@@ -61,27 +87,63 @@ public final class ScriptJobRegistry {
     /** 一个后台任务的全部可见状态。字段都是 volatile：读状态的是工具线程，写状态的是后台线程 */
     public static final class Job {
 
+        private final String tenantId;
+        private final Long userId;
         private final String jobId;
         private final String threadId;
         private final String command;
         private final int timeoutSeconds;
-        private final long startedAt = System.currentTimeMillis();
+        private final long startedAt;
         private final CountDownLatch done = new CountDownLatch(1);
         private final StringBuilder stdoutTail = new StringBuilder();
         private final StringBuilder stderrTail = new StringBuilder();
 
         private volatile boolean running = true;
-        private volatile long lastOutputAt = startedAt;
+        private volatile long lastOutputAt;
         private volatile long finishedAt;
         private volatile String resultJson;
         private volatile boolean outputObserved;
         private volatile boolean outputFileWritten;
 
-        private Job(String jobId, String threadId, String command, int timeoutSeconds) {
+        private Job(String tenantId, Long userId, String jobId, String threadId, String command, int timeoutSeconds) {
+            this.tenantId = tenantId;
+            this.userId = userId;
             this.jobId = jobId;
             this.threadId = threadId;
             this.command = command;
             this.timeoutSeconds = timeoutSeconds;
+            this.startedAt = System.currentTimeMillis();
+            this.lastOutputAt = startedAt;
+        }
+
+        /** 从库里读回一个已结束的任务（重启后 job_output 还能按任务号给出结果） */
+        public static Job restored(String tenantId, Long userId, String jobId, String threadId, String command,
+                            int timeoutSeconds, long startedAt, long lastOutputAt, long finishedAt,
+                            String stdoutTail, String stderrTail, String resultJson,
+                            boolean outputObserved, boolean outputFileWritten) {
+            Job job = new Job(tenantId, userId, jobId, threadId, command, timeoutSeconds);
+            job.lastOutputAt = lastOutputAt > 0 ? lastOutputAt : job.startedAt;
+            job.finishedAt = finishedAt > 0 ? finishedAt : job.lastOutputAt;
+            job.resultJson = resultJson;
+            job.outputObserved = outputObserved;
+            job.outputFileWritten = outputFileWritten;
+            if (stdoutTail != null) {
+                job.stdoutTail.append(stdoutTail);
+            }
+            if (stderrTail != null) {
+                job.stderrTail.append(stderrTail);
+            }
+            job.running = false;
+            job.done.countDown();
+            return job;
+        }
+
+        public String tenantId() {
+            return tenantId;
+        }
+
+        public Long userId() {
+            return userId;
         }
 
         public String jobId() {
@@ -194,6 +256,15 @@ public final class ScriptJobRegistry {
             this.lastOutputAt = this.finishedAt;
             this.running = false;
             done.countDown();
+            Persister p = persister;
+            if (p != null) {
+                try {
+                    p.finished(this);
+                } catch (Exception e) {
+                    // 落库失败不影响跑脚本：内存里这份结果照样能查，只是重启后差这一条
+                    log.warn("[ScriptJob] 任务结果落库失败 job={}: {}", jobId, e.toString());
+                }
+            }
         }
 
         /** 等任务结束；返回 true＝等到了，false＝等超时还在跑 */
@@ -220,9 +291,23 @@ public final class ScriptJobRegistry {
 
     /** 登记一个新任务（顺手清一次过期任务）；任务号必须由调用方保证是 12 位小写十六进制 */
     public static Job create(String jobId, String threadId, String command, int timeoutSeconds) {
+        return create(jobId, null, null, threadId, command, timeoutSeconds);
+    }
+
+    /** 带租户 / 用户的登记（Q6-1）：落库行要能按租户清、按用户审计 */
+    public static Job create(String jobId, String tenantId, Long userId, String threadId, String command,
+                             int timeoutSeconds) {
         prune(System.currentTimeMillis());
-        Job job = new Job(jobId, threadId, command, timeoutSeconds);
+        Job job = new Job(tenantId, userId, jobId, threadId, command, timeoutSeconds);
         JOBS.put(jobId, job);
+        Persister p = persister;
+        if (p != null) {
+            try {
+                p.created(job);
+            } catch (Exception e) {
+                log.warn("[ScriptJob] 任务登记落库失败 job={}: {}", jobId, e.toString());
+            }
+        }
         return job;
     }
 
@@ -232,10 +317,25 @@ public final class ScriptJobRegistry {
             return null;
         }
         Job job = JOBS.get(jobId);
-        if (job == null || !threadId.equals(job.threadId())) {
+        if (job != null && threadId.equals(job.threadId())) {
+            return job;
+        }
+        Persister p = persister;
+        if (p == null) {
             return null;
         }
-        return job;    }
+        try {
+            Job restored = p.load(jobId, threadId);
+            if (restored != null) {
+                // 读回的先放进内存：同一个任务号再查不用再走库
+                JOBS.put(jobId, restored);
+            }
+            return restored;
+        } catch (Exception e) {
+            log.warn("[ScriptJob] 任务读回落库失败 job={}: {}", jobId, e.toString());
+            return null;
+        }
+    }
 
     /** 后台线程池（登记簿自己管；工具层只管提交） */
     public static ThreadPoolExecutor executor() {

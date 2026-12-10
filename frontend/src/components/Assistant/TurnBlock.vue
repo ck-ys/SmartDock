@@ -374,9 +374,10 @@
       <button v-else-if="turn.question" class="ec-recover" @click="emit('resend-run', turn.question)">↻ 重试</button>
     </div>
 
-    <!-- 停止便条（v3.18⑤：继续说完=按原问题重新请求；Q10 预期管理：说明会整段重生成，不是接着写） -->
+    <!-- 停止便条（v3.18⑤：继续说完=按原问题重新请求；Q10 预期管理：说明会整段重生成，不是接着写；
+         Q1-1·35 文案：停止是「请求停下」，正在跑的脚本可能继续跑完，不再承诺立刻停） -->
     <div v-if="turn.phase === 'stopped'" class="stop-note">
-      已停止——上面是已生成的部分。<button class="sn-go" @click="emit('resume')"><IconSpan name="play-circle" /> 继续说完</button
+      已请求停止——正在跑的脚本可能继续跑完、结果稍后回；上面是已生成的部分。<button class="sn-go" @click="emit('resume')"><IconSpan name="play-circle" /> 继续说完</button
       ><span class="sn-hint">（按原问题重新生成完整回答，不是从断处接着写）</span>
     </div>
 

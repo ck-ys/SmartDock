@@ -7,11 +7,13 @@ import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ToolSchema;
 import com.smartdock.assistant.engine.core.AssistantThinkingTierHolder;
 import com.smartdock.assistant.engine.core.ThinkingTierModelDecorator;
+import com.smartdock.assistant.service.CapabilityService.CapabilityVo;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,10 +59,22 @@ class Au03ThinkingTierTest {
         assertEquals("balanced", AssistantThinkingTierHolder.normalize(42));
     }
 
+    /**
+     * 双层档位（批2）后，注入必须先有「能力目录」：capability 为 null 按 NONE 处理、永不注入。
+     * 这里用一张 TIERS 能力行（DS/GLM 同款语义映射）把注入链路测实。
+     */
+    private static CapabilityVo tiers() {
+        CapabilityVo c = new CapabilityVo();
+        c.setTierKind("TIERS");
+        c.setTierValues(List.of("low", "high", "max"));
+        c.setSemanticMap(Map.of("FAST", "low", "BALANCED", "medium", "DEEP", "high"));
+        return c;
+    }
+
     @Test
     void fastTierInjectsLowEffort() {
         CapturingModel stub = new CapturingModel();
-        ThinkingTierModelDecorator decorator = new ThinkingTierModelDecorator(stub, "th-au03");
+        ThinkingTierModelDecorator decorator = new ThinkingTierModelDecorator(stub, "th-au03", tiers());
         AssistantThinkingTierHolder.set("th-au03", "fast");
         decorator.stream(List.of(), List.of(), GenerateOptions.builder().temperature(0.3).build());
         assertEquals("low", stub.captured.get().getReasoningEffort());
@@ -72,10 +86,10 @@ class Au03ThinkingTierTest {
     void deepTierInjectsHighEffort() {
         CapturingModel stub = new CapturingModel();
         // 独立 threadId：Holder 是进程级静态表，别染上其它用例的档位残留
-        new ThinkingTierModelDecorator(stub, "th-au03-deep").stream(List.of(), List.of(), null);
+        new ThinkingTierModelDecorator(stub, "th-au03-deep", tiers()).stream(List.of(), List.of(), null);
         assertNull(stub.captured.get(), "默认档(未 set 过)不追加参数=原样透传 null");
         AssistantThinkingTierHolder.set("th-au03-deep", "deep");
-        new ThinkingTierModelDecorator(stub, "th-au03-deep").stream(List.of(), List.of(), null);
+        new ThinkingTierModelDecorator(stub, "th-au03-deep", tiers()).stream(List.of(), List.of(), null);
         assertEquals("high", stub.captured.get().getReasoningEffort());
     }
 
@@ -84,7 +98,7 @@ class Au03ThinkingTierTest {
         CapturingModel stub = new CapturingModel();
         AssistantThinkingTierHolder.set("th-au03", "balanced");
         GenerateOptions original = GenerateOptions.builder().maxTokens(2048).build();
-        new ThinkingTierModelDecorator(stub, "th-au03").stream(List.of(), List.of(), original);
+        new ThinkingTierModelDecorator(stub, "th-au03", tiers()).stream(List.of(), List.of(), original);
         assertNull(stub.captured.get().getReasoningEffort(), "balanced 不注入 effort");
         assertEquals(2048, stub.captured.get().getMaxTokens());
     }
@@ -101,7 +115,7 @@ class Au03ThinkingTierTest {
     void tierOverridesExistingEffort() {
         CapturingModel stub = new CapturingModel();
         AssistantThinkingTierHolder.set("th-au03", "deep");
-        new ThinkingTierModelDecorator(stub, "th-au03").stream(List.of(), List.of(),
+        new ThinkingTierModelDecorator(stub, "th-au03", tiers()).stream(List.of(), List.of(),
             GenerateOptions.builder().reasoningEffort("low").build());
         assertEquals("high", stub.captured.get().getReasoningEffort(),
             "用户当次切档胜过既有 effort(mergeOptions 首参优先)");

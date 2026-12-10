@@ -510,4 +510,26 @@ class WorkspaceStoreTest {
         // 原始字节还在：writeBytes 走的是 SERVED（上传口径），不受纯文本通道影响
         assertTrue(Files.isRegularFile(s.sessionDir().resolve("包.zip")));
     }
+
+    /**
+     * Q1-1·14（2026-12-10）：撤回要可重试——巡检补做时「上次已经撤过」按成功算，不因为版本号变了就误判。
+     * 覆盖（第 2 版→退成第 1 版）与新建（第 1 版→拿掉）两种。
+     */
+    @Test
+    void undoIsIdempotentSoAPendingRevokeCanBeRetried(@TempDir Path base) throws Exception {
+        WorkspaceStore s = store(base);
+        s.write("a.md", "一\n");
+        s.write("a.md", "二\n");
+
+        assertTrue(s.undoWrite("a.md", 2).startsWith("已撤回"));
+        assertEquals(3, s.read("a.md", null).version(), "撤回是一次新写入");
+        assertTrue(s.undoWrite("a.md", 2).contains("此前已完成"), "第二次按「已经撤过」算成功");
+        assertEquals(3, s.read("a.md", null).version(), "第二次没有再写一版");
+        assertEquals("一\n", s.read("a.md", null).content());
+
+        s.write("new.md", "x\n");
+        s.undoWrite("new.md", 1);
+        assertTrue(s.undoWrite("new.md", 1).contains("此前已完成"), "新建文件拿掉之后再补做也按成功");
+        assertFalse(Files.exists(s.sessionDir().resolve("new.md")));
+    }
 }

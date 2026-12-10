@@ -527,12 +527,14 @@ public final class OpenSandboxClient implements SandboxRunner {
     // ------------------------------------------------------------------
 
     @Override
-    public void kill(String jobId, Duration timeout) {
+    public boolean kill(String jobId, Duration timeout) {
         Sandbox sandbox = active.remove(jobId);
         if (sandbox != null) {
+            boolean killed = true;
             try {
                 sandbox.kill();
             } catch (Exception e) {
+                killed = false;
                 log.debug("[sandbox] 杀沙箱失败 job={}: {}", jobId, e.toString());
             } finally {
                 try {
@@ -541,7 +543,7 @@ public final class OpenSandboxClient implements SandboxRunner {
                     // 关连接失败没有补救
                 }
             }
-            return;
+            return killed;
         }
         // 建房和登记之间被打断：按标签找一遍（server 侧 TTL 也会兜底）
         try {
@@ -550,8 +552,11 @@ public final class OpenSandboxClient implements SandboxRunner {
             for (SandboxInfo info : page.getSandboxInfos()) {
                 manager().killSandbox(info.getId());
             }
+            // 没找到＝没有东西可杀，不会留孤儿：也算成功
+            return true;
         } catch (Exception e) {
             log.debug("[sandbox] 按任务号找沙箱失败 job={}: {}", jobId, e.toString());
+            return false;
         }
     }
 

@@ -552,6 +552,28 @@ class AssistantConversionServiceUnitTest {
         verify(workers, never()).upsert(any());
     }
 
+    /**
+     * Q1-1·21（2026-12-10）：暂停正好插在「查过没暂停」与「插行」之间——SQL 里的 NOT EXISTS 挡住插入，
+     * 回话必须是 PAUSED（管理员暂停了），不能说成笼统的「下单失败」。
+     */
+    @Test
+    void pauseWinningTheRaceIsReportedAsPausedNotConflict() throws Exception {
+        putPptx();
+        AssistantConversionSetting paused = new AssistantConversionSetting();
+        paused.setPaused("1");
+        // 第一次读：还没暂停（放过前置检查）；插行返回 0 后第二次读：已经暂停
+        when(settings.selectGlobal()).thenReturn(null, paused);
+        when(workers.countAlive(any())).thenReturn(1L);
+        when(tasks.insertOne(any())).thenReturn(0);
+        when(tasks.selectByIdempotency(eq(TENANT), anyString())).thenReturn(null);
+
+        ConversionException e = assertThrows(ConversionException.class,
+            () -> service.submit(TENANT, USER, THREAD, "Q4-业务汇报.pptx", "pdf"));
+
+        assertEquals("PAUSED", e.code(), "被暂停挡下要如实说暂停，不是下单失败：" + e.getMessage());
+        verify(queue, never()).publish(any());
+    }
+
     private AssistantConversionTask runningTask(long id) {
         AssistantConversionTask t = new AssistantConversionTask();
         t.setId(id);

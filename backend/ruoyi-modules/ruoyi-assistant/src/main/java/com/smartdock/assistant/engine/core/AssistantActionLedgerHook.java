@@ -110,8 +110,11 @@ public class AssistantActionLedgerHook {
             long n = seq.incrementAndGet();
             return port.open(tenantId, userId, runRef, threadId, toolName, argsJson,
                 buildKey(tenantId, runRef, toolName, n), releaseMode);
-        } catch (Exception e) {
-            log.warn("[AssistantActionAudit] 账本落行失败（不炸工具执行）tool={}: {}", toolName, e.getMessage());
+        } catch (Throwable t) {
+            // 连 Error 一起收口（沙箱欠账清点板 Q1-1·15，2026-12-10）：内存溢出这类错误不是 Exception，
+            // 原来会从这里逃出去——工具执行线程拿不到行号，账本也就没有「失败」这一笔可写。
+            // 这里只记日志、返回 null（finish 对 null 是 no-op），工具行为与无账本时一致。
+            log.warn("[AssistantActionAudit] 账本落行失败（不炸工具执行）tool={}: {}", toolName, t.toString());
             return null;
         }
     }
@@ -123,8 +126,9 @@ public class AssistantActionLedgerHook {
         }
         try {
             port.finish(rowId, ok, summary, refId);
-        } catch (Exception e) {
-            log.warn("[AssistantActionAudit] 账本收口失败 rowId={}: {}", rowId, e.getMessage());
+        } catch (Throwable t) {
+            // 同 open：收口时抛 Error 也要咽下去，否则这一笔停在 EXECUTING 而调用方已经拿到失败回话。
+            log.warn("[AssistantActionAudit] 账本收口失败 rowId={}: {}", rowId, t.toString());
         }
     }
 

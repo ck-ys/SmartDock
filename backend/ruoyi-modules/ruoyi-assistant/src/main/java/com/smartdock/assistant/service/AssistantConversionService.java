@@ -223,12 +223,16 @@ public class AssistantConversionService {
         task.setCreateBy(userId);
         int inserted = taskMapper.insertOne(task);
         if (inserted == 0) {
-            // 唯一索引吸收了并发：另一路已经建好，返回它
+            // 0 有两种来源：幂等键已存在，或「暂停」在插行那一刻先生效（SQL 里的 NOT EXISTS）。
+            // 先按幂等键认领主的单子；没有的话再判暂停——被暂停挡下要说 PAUSED，不能说成「下单失败」。
             AssistantConversionTask winner = taskMapper.selectByIdempotency(tenantId, idem);
-            if (winner == null) {
-                throw new ConversionException("CONFLICT", "下单失败，请稍后再试");
+            if (winner != null) {
+                return new SubmitResult(winner, true, "这件已经在转换队列里了，不用重复下单");
             }
-            return new SubmitResult(winner, true, "这件已经在转换队列里了，不用重复下单");
+            if (isPaused()) {
+                throw new ConversionException("PAUSED", "管理员暂停了文档转换，稍后再试");
+            }
+            throw new ConversionException("CONFLICT", "下单失败，请稍后再试");
         }
         AssistantConversionTask saved = taskMapper.selectOneIgnore(task.getId());
         publishAfterSubmit(saved);

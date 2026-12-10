@@ -128,11 +128,39 @@ public interface AssistantActionMapper extends BaseMapper<AssistantAction> {
     @Delete("DELETE FROM assistant_action WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
     int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
-    /** 三批④（2026-11-01）：撤回留痕——status=REVOKED + 撤回人/时刻（业务动作成功后
-     *  由 service 同事务落，业务失败抛出回滚则不落 REVOKED） */
+    /**
+     * 撤回第一步：先把这一行改成「待撤回」（REVOKING），单独一条 UPDATE 立刻提交
+     * （{@code AssistantActionService.revoke} 已不再整套包事务——沙箱欠账清点板 Q1-1·14，2026-12-10）。
+     *
+     * <p>为什么：撤回要同时动数据库和磁盘，做不到一个事务。先把意图写进库，进程在「盘改了、库没改」
+     * 的中间被杀，巡检还能看到这一行并补做；不改状态就动手，崩了以后库里仍是 DONE、盘上已经恢复，
+     * 两边永远对不上而且没人知道。允许 REVOKING 再进（重试幂等）与 REVOKE_FAILED（手动再来一次）。</p>
+     */
+    @Update("UPDATE assistant_action SET status='REVOKING', revoked_by=#{revokedBy}, update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND status IN ('DONE','REVOKING','REVOKE_FAILED')")
+    int markRevoking(@Param("id") Long id, @Param("revokedBy") Long revokedBy);
+
+    /** 撤回第二步：待撤回 → 已撤回（业务动作成功后落）；兼容历史上直接 DONE→REVOKED 的行 */
     @Update("UPDATE assistant_action SET status='REVOKED', revoked_by=#{revokedBy},"
-        + " revoked_at=CURRENT_TIMESTAMP, update_time=CURRENT_TIMESTAMP WHERE id=#{id}")
+        + " revoked_at=CURRENT_TIMESTAMP, update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND status IN ('DONE','REVOKING')")
     int markRevoked(@Param("id") Long id, @Param("revokedBy") Long revokedBy);
+
+    /** 用户当场撤回失败：待撤回退回 DONE（没撤成，和原来一样还能再点），不把「待撤回」假象留在页面上 */
+    @Update("UPDATE assistant_action SET status='DONE', update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND status='REVOKING'")
+    int markRevokeBack(@Param("id") Long id);
+
+    /** 巡检补做失败：待撤回 → 撤回失败（可再点一次重试；不冒充已撤回，也不永远停在待撤回） */
+    @Update("UPDATE assistant_action SET status='REVOKE_FAILED',"
+        + " result_summary=LEFT(COALESCE(result_summary,'') || ' [撤回未完成：' || #{reason} || ']', 1000),"
+        + " update_time=CURRENT_TIMESTAMP WHERE id=#{id} AND status='REVOKING'")
+    int markRevokeFailed(@Param("id") Long id, @Param("reason") String reason);
+
+    /** 巡检：捞待撤回的行（跨租户全局扫，方法自带归属字段；绕过租户插件在接口级已声明） */
+    @Select("SELECT * FROM assistant_action WHERE status='REVOKING'"
+        + " AND update_time < (CURRENT_TIMESTAMP - INTERVAL '1 minute') ORDER BY id LIMIT #{limit}")
+    List<AssistantAction> selectRevoking(@Param("limit") int limit);
 
     /**
      * 三批④：完成帧按 run 取可撤行（DONE + 可撤工具 + 有「（记录 #id）」尾段）。

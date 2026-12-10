@@ -259,4 +259,48 @@ class AssistantActionFileUndoTest {
         assertFalse(AssistantActionService.canRevoke("DONE", 1L, "write_file"),
             "存记忆 / 建任务那条老路不变：写文件不走它");
     }
+
+    /**
+     * Q1-1·14（2026-12-10）：先落「待撤回」，再动磁盘；当场失败退回 DONE。
+     * 原来整套包事务，盘上恢复退不回去；现在断在中间也有据可查（巡检补做）。
+     */
+    @Test
+    void revokeMarksPendingBeforeTouchingTheDiskAndRollsBackOnFailure() {
+        AssistantAction row = fileRow(30L, "write_file", writeSummary("a.md", 2), USER);
+        when(ledger.selectById(30L)).thenReturn(row);
+        WorkspaceFileService failing = mock(WorkspaceFileService.class);
+        when(failing.undoAutoWrite(TENANT, USER, THREAD, "a.md", 2))
+            .thenThrow(new WorkspaceFileException(500, "撤回失败：盘上读写不了，请稍后再试"));
+        AssistantActionService svc = new AssistantActionService(ledger, mock(AssistantRunMapper.class), memory,
+            mock(ProviderToolRegistry.class), failing);
+
+        assertThrows(ServiceException.class, () -> svc.revoke(TENANT, USER, 30L));
+
+        org.mockito.InOrder in = org.mockito.Mockito.inOrder(ledger, failing);
+        in.verify(ledger).markRevoking(30L, USER);
+        in.verify(failing).undoAutoWrite(TENANT, USER, THREAD, "a.md", 2);
+        verify(ledger).markRevokeBack(30L);
+        verify(ledger, never()).markRevoked(anyLong(), anyLong());
+    }
+
+    /**
+     * Q1-1·14：进程在「盘已改、账未改」的中间被杀——巡检看到 REVOKING，补做成功并落 REVOKED。
+     * 撤回本身是一次新写入，补做必须幂等：版本号不能再往前走一版。
+     */
+    @Test
+    void sweeperRedoesRevokeLeftPendingAfterACrash() {
+        seed.write("a.md", "一\n");
+        seed.write("a.md", "二\n");
+        seed.undoWrite("a.md", 2); // 模拟崩在「盘已恢复、账本还没改成已撤回」
+        AssistantAction pending = fileRow(31L, "write_file", writeSummary("a.md", 2), USER);
+        pending.setStatus(AssistantActionService.STATUS_REVOKING);
+        when(ledger.selectRevoking(20)).thenReturn(List.of(pending));
+
+        service().sweepPendingRevokes();
+
+        verify(ledger).markRevoked(31L, USER);
+        verify(ledger, never()).markRevokeFailed(anyLong(), org.mockito.ArgumentMatchers.anyString());
+        assertEquals("一\n", seed.read("a.md", null).content(), "文件回到改之前的样子");
+        assertEquals(3, seed.read("a.md", null).version(), "补做没有重复写一版");
+    }
 }

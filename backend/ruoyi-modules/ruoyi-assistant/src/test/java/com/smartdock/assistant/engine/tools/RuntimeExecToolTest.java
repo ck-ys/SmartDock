@@ -1112,4 +1112,102 @@ class RuntimeExecToolTest {
 
         assertFalse(out.has("outputFiles"), "二进制输出不该落 .txt：" + out);
     }
+
+    /**
+     * Q1-1·22（2026-12-10）：开账本抛 OOM 这类 Error 时，并发名额必须还回去。
+     * 原来 {@code actionLedger.open} 在 try 外面，Error 逃出去，finally 没机会执行——
+     * 2 个名额变 1 个，直到重启才恢复。
+     */
+    @Test
+    void ledgerOpenErrorDoesNotLeakAConcurrencySlot() throws Exception {
+        WorkspaceStore store = store();
+        AssistantActionLedgerHook.Port noop = new AssistantActionLedgerHook.Port() {
+            @Override
+            public Long open(String tenantId, Long userId, String runId, String threadId, String toolName,
+                             String argsJson, String idempotencyKey, String releaseMode) {
+                return 1L;
+            }
+
+            @Override
+            public void finish(Long rowId, boolean ok, String summary, Long refId) {
+            }
+        };
+        // hook 自己能收 Error（Q1-1·15），所以这里用子类把 open 整个换掉：模拟「连 hook 都没接住」的 JVM 级错误，
+        // 专门验 executeJob 的 try/finally 有没有把名额还回去
+        AssistantActionLedgerHook hook = new AssistantActionLedgerHook(noop, "000000", 7L, "thread-exec", null) {
+            @Override
+            public Long open(String toolName, String argsJson) {
+                throw new AssertionError("模拟 OOM");
+            }
+        };
+        RuntimeExecTool t = tool(store, hook,
+            new FakeRunner().then(true, "done\n", "", false), true);
+
+        java.lang.reflect.Field f = RuntimeExecTool.class.getDeclaredField("SLOTS");
+        f.setAccessible(true);
+        java.util.concurrent.Semaphore slots = (java.util.concurrent.Semaphore) f.get(null);
+        int before = slots.availablePermits();
+
+        JsonNode out = runAndParse(t);
+
+        assertEquals(before, slots.availablePermits(), "名额必须原数还回来（不许漏）");
+        assertEquals("SYSTEM", out.path("errorType").asText(), "还要回一句人话，不能只剩后台异常");
+    }
+
+    /**
+     * Q1-1·23（2026-12-10）：一个文件读不出来，其余照常交回，失败项进「没交回」清单。
+     * 原来 {@code Files.readAllBytes} 没接住，一个 IOException 就把整趟抛出，清单也没有。
+     */
+    @Test
+    void oneUnreadableResultFileDoesNotAbortTheWholeCopyBack() throws Exception {
+        WorkspaceStore store = store();
+        RuntimeExecTool t = tool(store, null, new FakeRunner(), true);
+        Path sandbox = Files.createTempDirectory("copyback-");
+        Files.writeString(sandbox.resolve("good.txt"), "好\n", StandardCharsets.UTF_8);
+        Files.writeString(sandbox.resolve("bad.txt"), "坏\n", StandardCharsets.UTF_8);
+
+        java.util.Map<String, String> copied = new java.util.LinkedHashMap<>();
+        List<String> skipped = new ArrayList<>();
+        List<String> originalsKept = new ArrayList<>();
+        List<String> notCopiedNamed = new ArrayList<>();
+
+        int notCopied = t.copyBack(sandbox, Map.of(), copied, skipped, originalsKept, notCopiedNamed,
+            p -> {
+                if ("bad.txt".equals(p.getFileName().toString())) {
+                    throw new IOException("模拟权限不足");
+                }
+                return Files.readAllBytes(p);
+            });
+
+        assertEquals(0, notCopied);
+        assertTrue(copied.containsKey("good.txt"), "能读的照常交回：" + copied);
+        assertTrue(Files.isRegularFile(store.sessionDir().resolve("good.txt")), "会话文件夹里真有这个文件");
+        assertTrue(skipped.toString().contains("bad.txt"), "读不出来的要进清单：" + skipped);
+        assertTrue(skipped.toString().contains("读不出来"), "清单里要说清为什么：" + skipped);
+    }
+
+    /**
+     * Q1-1·24（2026-12-10）：强拆失败就写「强拆没成功」，不能再冒充「容器已强拆」。
+     * 这里让 docker rm 抛错，看超时收场的文案。
+     */
+    @Test
+    void timeoutDoesNotClaimTheContainerWasKilledWhenRemovalFails() throws Exception {
+        WorkspaceStore store = store();
+        RuntimeProbe.CommandRunner runner = (argv, timeout) -> {
+            if (argv.size() > 1 && "run".equals(argv.get(1))) {
+                return new RuntimeProbe.CmdResult(false, "", "", true);
+            }
+            if (argv.size() > 1 && "rm".equals(argv.get(1))) {
+                throw new IllegalStateException("docker rm 失败");
+            }
+            return new RuntimeProbe.CmdResult(false, "", "", false);
+        };
+        RuntimeExecTool t = tool(store, null, runner, true);
+
+        JsonNode out = runAndParse(t);
+
+        String note = out.path("note").asText();
+        assertTrue(note.contains("强拆没成功"), "拆失败要如实说：" + note);
+        assertFalse(note.contains("容器已强拆"), "不许写「已强拆」：" + note);
+    }
 }

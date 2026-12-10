@@ -51,11 +51,12 @@ class P11MemoryCasTest {
 
     private static DataSource controlledDataSource() {
         PGSimpleDataSource ds = new PGSimpleDataSource();
-        ds.setServerNames(new String[]{"127.0.0.1"});
-        ds.setPortNumbers(new int[]{5432});
-        ds.setDatabaseName("smartdock");
-        ds.setUser("postgres");
-        ds.setPassword("postgres");
+        // p0probe 可在任意实验库上跑：-Dp0.pg.host/port/database/user/password 覆盖，默认仍是本机旧口径
+        ds.setServerNames(new String[]{System.getProperty("p0.pg.host", "127.0.0.1")});
+        ds.setPortNumbers(new int[]{Integer.getInteger("p0.pg.port", 5432)});
+        ds.setDatabaseName(System.getProperty("p0.pg.database", "smartdock"));
+        ds.setUser(System.getProperty("p0.pg.user", "postgres"));
+        ds.setPassword(System.getProperty("p0.pg.password", "postgres"));
         ds.setCurrentSchema("agentscope");
         return ds;
     }

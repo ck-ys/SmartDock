@@ -124,6 +124,16 @@ public class WorkspaceStore {
         return threadId;
     }
 
+    /** 这个 store 属于哪个租户（Q6-1：后台任务登记要按租户落库） */
+    public String tenantId() {
+        return tenantId;
+    }
+
+    /** 这个 store 属于哪个用户（Q6-1：后台任务登记要按用户归属） */
+    public Long userId() {
+        return userId;
+    }
+
     /** 单文件上限（字节）。给「读进内存之前先看大小」的地方用——跑脚本交回结果就是这么做的 */
     public long fileLimit() {
         return fileLimit;
@@ -405,9 +415,27 @@ public class WorkspaceStore {
         String path = WorkspacePaths.normalizeReadPath(rawPath);
         lockWrite();
         try {
-            Located at = locate(path, false);
-            requireCurrent(at, path);
+            Located at;
+            try {
+                at = locate(path, false);
+                requireCurrent(at, path);
+            } catch (WorkspaceFileException e) {
+                // 新建文件（第 1 版）已经被拿掉了：上一次撤回其实做完了（巡检补做会再走一遍），
+                // 按成功回，不再报「文件不存在」（Q1-1·14 幂等）。
+                if (version == 1 && e.status() == 404) {
+                    return "已撤回（此前已完成）：" + path;
+                }
+                throw e;
+            }
             int current = currentVersionOf(at.key());
+            if (version >= 1 && current == version + 1) {
+                // 撤回本身是一次新写入（版本号往前走）：当前是 version+1、内容又等于 version-1，
+                // 说明上一次撤回已经落地，只是没来得及把账本改成「已撤回」。补做按成功算，不重复写。
+                Path previous = versionFile(at.key(), version - 1);
+                if (Files.isRegularFile(previous) && Files.mismatch(at.target(), previous) == -1L) {
+                    return "已撤回（此前已完成）：" + path + " 在第 " + (version - 1) + " 版";
+                }
+            }
             if (version < 1 || current != version) {
                 throw WorkspaceFileException.badRequest("这个文件在这次改动之后又被改过（现在是第 " + current
                     + " 版），不能只撤这一项：请在文件栏的「历史版本」里挑一版恢复");

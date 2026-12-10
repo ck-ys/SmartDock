@@ -58,7 +58,8 @@ import java.util.regex.Pattern;
  *
  * <p>返回一律 JSON（成功 {@code ok=true}；失败 {@code ok=false} ＋ {@code errorType} ＋ 人话 {@code message}），
  * <b>不抛异常给框架</b>——模型照 message 转告用户，会话不因一次处理失败中断。
- * {@code errorType}：DENIED=做不了 / 参数不对（话里说了下一步）；TIMEOUT=到限时；BUSY=排队没排到；
+ * {@code errorType}：UNSUPPORTED=这种格式 / 这个动作文档工具箱做不了（不是没权限，下一步是换 execute）；
+ * DENIED=参数不对或业务上拒绝（话里说了下一步）；TIMEOUT=到限时；BUSY=排队没排到；
  * CANCELLED=被打断；SYSTEM=系统异常。</p>
  */
 @Slf4j
@@ -418,6 +419,16 @@ public class WorkspaceDocTools {
         }
     }
 
+    /**
+     * 这种格式 / 这个动作文档工具箱做不了——不是没权限（Q4-1 / R3，2026-12-10）。
+     * 和 {@link Refusal} 分开报：模型看到 UNSUPPORTED 才知道换 execute，而不是重复重试同一条。
+     */
+    private static final class Unsupported extends RuntimeException {
+        Unsupported(String message) {
+            super(message, null, false, false);
+        }
+    }
+
     /** 排队等到头也没排到 */
     private static final class Busy extends RuntimeException {
         final int ahead;
@@ -452,6 +463,8 @@ public class WorkspaceDocTools {
             }
             Outcome<ObjectNode> outcome = withEngine(progress, engine -> readNode(plan, sourceBytes, engine));
             return outcome.value();
+        } catch (Unsupported e) {
+            return failureNode("UNSUPPORTED", e.getMessage());
         } catch (Refusal e) {
             return failureNode("DENIED", e.getMessage());
         } catch (Busy e) {
@@ -500,7 +513,7 @@ public class WorkspaceDocTools {
                 String source = documentPath(path);
                 String ext = extOf(source);
                 if (!"xlsx".equals(ext)) {
-                    throw new Refusal("改一列（set_column）只对 Excel（.xlsx）表格；" + source + " 是 "
+                    throw new Unsupported("改一列（set_column）只对 Excel（.xlsx）表格；" + source + " 是 "
                         + kindName(ext) + "——要改它的文字请用 replace_text（替换文字）");
                 }
                 String column = requireText(req.column(), "改哪一列：用 column 填表头文字或列字母（比如「金额」或 C）");
@@ -539,7 +552,7 @@ public class WorkspaceDocTools {
                 String source = documentPath(path);
                 String ext = extOf(source);
                 if ("pdf".equals(ext)) {
-                    throw new Refusal(source + " 是 PDF：PDF 只读、不改。要改它的内容，请先用 read_text 读出来，"
+                    throw new Unsupported(source + " 是 PDF：PDF 只读、不改。要改它的内容，请先用 read_text 读出来，"
                         + "整理成 markdown，再用 markdown_to_word 另存一份 Word");
                 }
                 if (req.oldText() == null || req.oldText().isEmpty() || req.newText() == null) {
@@ -907,6 +920,7 @@ public class WorkspaceDocTools {
 
     private static String docErrorType(DocException e) {
         return switch (e.code()) {
+            case UNSUPPORTED -> "UNSUPPORTED";
             case TIMEOUT -> "TIMEOUT";
             case CANCELLED -> "CANCELLED";
             default -> "DENIED";
@@ -945,7 +959,7 @@ public class WorkspaceDocTools {
         }
         String rel = WorkspacePaths.normalizeReadPath(path);
         if (!WorkspacePaths.isDocument(rel)) {
-            throw new Refusal(rel + " 是纯文本文件，不是文档（文档指 Excel / Word / PPT / PDF）：读它用 read_file，"
+            throw new Unsupported(rel + " 是纯文本文件，不是文档（文档指 Excel / Word / PPT / PDF）：读它用 read_file，"
                 + "改它用 edit_file，不用文档工具箱");
         }
         return rel;

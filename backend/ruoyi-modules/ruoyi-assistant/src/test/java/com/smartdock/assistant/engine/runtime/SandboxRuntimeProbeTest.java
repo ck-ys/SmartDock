@@ -75,8 +75,9 @@ class SandboxRuntimeProbeTest {
         }
 
         @Override
-        public void kill(String jobId, Duration timeout) {
+        public boolean kill(String jobId, Duration timeout) {
             calls.add("kill:" + jobId);
+            return true;
         }
 
         @Override

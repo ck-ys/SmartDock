@@ -53,7 +53,15 @@ public final class AssistantReleaseMode {
         if (AssistantAutonomyHolder.FILE_AUTO.equals(levelAtBuild)) {
             return FILE_AUTO;
         }
-        return AssistantAutonomyHolder.ONCE.equals(levelAtBuild) ? ONCE : AUTO;
+        if (AssistantAutonomyHolder.FILE_AUTO.equals(levelAtBuild)
+            || (AssistantAutonomyHolder.SELF.equals(levelAtBuild) && AssistantAutonomyHolder.isFileAutoTool(toolName))) {
+            return FILE_AUTO;
+        }
+        if (AssistantAutonomyHolder.ONCE.equals(levelAtBuild) || AssistantAutonomyHolder.SELF.equals(levelAtBuild)) {
+            return ONCE;
+        }
+        return AssistantAutonomyHolder.FULL.equals(levelAtBuild) || AssistantAutonomyHolder.AUTO.equals(levelAtBuild)
+            ? AUTO : CONFIRM;
     }
 
     /** 中文展示映射（审计页/CSV 共用；空值=拒绝行/历史行，显示「—」） */

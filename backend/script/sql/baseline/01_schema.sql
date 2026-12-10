@@ -4591,6 +4591,42 @@ ALTER TABLE ONLY public.assistant_runtime_setting
 CREATE UNIQUE INDEX uk_asst_runtime_tenant ON public.assistant_runtime_setting USING btree (tenant_id);
 
 --
+-- Name: assistant_script_job; Type: TABLE; Schema: public
+-- 后台脚本任务登记（沙箱欠账清点板 Q6-1，2026-12-10）。
+-- 内存登记簿仍是运行中的真相；这张表只保存「任务号 → 状态 / 结果」，让后端重启后还能按号查。
+-- 启动时把所有 running 行收成「中断」，结束的任务保留 7 天。
+--
+
+CREATE TABLE public.assistant_script_job (
+    id bigint NOT NULL,
+    tenant_id character varying(20),
+    user_id bigint,
+    thread_id character varying(128) NOT NULL,
+    job_id character varying(32) NOT NULL,
+    command text,
+    timeout_seconds integer,
+    status character varying(16) DEFAULT 'running'::character varying NOT NULL,
+    started_at timestamp without time zone,
+    last_output_at timestamp without time zone,
+    finished_at timestamp without time zone,
+    stdout_tail text,
+    stderr_tail text,
+    result_json text,
+    output_observed boolean DEFAULT FALSE NOT NULL,
+    output_file_written boolean DEFAULT FALSE NOT NULL,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_script_job
+    ADD CONSTRAINT pk_assistant_script_job PRIMARY KEY (id);
+
+-- 任务号全局唯一（12 位随机十六进制）；查询一律按任务号 + 会话（别人的任务号不命中）
+CREATE UNIQUE INDEX uk_asst_script_job ON public.assistant_script_job USING btree (job_id);
+CREATE INDEX idx_asst_script_job_thread ON public.assistant_script_job USING btree (thread_id, job_id);
+CREATE INDEX idx_asst_script_job_retain ON public.assistant_script_job USING btree (status, finished_at);
+
+--
 -- Name: assistant_conversion_task; Type: TABLE; Schema: public
 -- 文档转换任务单（Docker 转换运行时设计页第一期，2026-12-06）。
 -- 数据库是唯一真相：队列只负责「敲门」，任务状态、租约、结果都在这张表里。

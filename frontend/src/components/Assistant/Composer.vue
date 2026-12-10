@@ -121,7 +121,7 @@
         <span class="modewrap">
           <button
             class="btool bmode"
-            :class="{ warn: autoIdx === 2 }"
+            :class="{ warn: autoIdx === 3 }"
             aria-haspopup="dialog"
             :aria-expanded="autoPopOpen"
             :aria-label="`自主权：${autoCur.title}（${autoCur.desc}）`"
@@ -132,7 +132,14 @@
             <span class="mlab">{{ autoCur.mch }}</span>
             <IconSpan name="chevron-down" :size="11" />
           </button>
-          <div v-if="autoPopOpen" ref="autoPopRef" class="autopop" role="dialog" aria-label="自主权">
+          <div
+            v-if="autoPopOpen"
+            ref="autoPopRef"
+            class="autopop"
+            :class="{ below: autoBelow }"
+            role="dialog"
+            aria-label="自主权"
+          >
             <button v-for="(a, i) in AUTO_LV" :key="a.key" class="apopt" :class="{ on: i === autoIdx }" @click="pickAuto(i)">
               <span class="apic"><IconSpan :name="a.icon" :size="15" /></span>
               <span class="aptx"
@@ -513,8 +520,8 @@
         <button
           class="round-btn"
           :class="stopMode ? 'stop show' : ['send', { dim: !canSend && !sending, busy: sending }]"
-          :aria-label="stopMode ? '停止生成' : sending ? '排队' : '发送'"
-          :title="stopMode ? '停止生成（点错可点「继续说完」，Esc 同效）' : sendTitle"
+          :aria-label="stopMode ? '停止等待' : sending ? '排队' : '发送'"
+          :title="stopMode ? '停止等待：请求停下这一轮；正在跑的脚本可能继续跑完、结果稍后回（点错可点「继续说完」，Esc 同效）' : sendTitle"
           @click="stopMode ? emit('stop') : onSend()"
         >
           <svg v-if="stopMode" viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
@@ -624,6 +631,24 @@
     <!-- 写文件总板 v1.2 Q13-1：会话文件夹上传（类型 / 10 MB / 50 MB 预检在 planFolderUpload，后端再核一遍） -->
     <input ref="wsFileInputRef" type="file" hidden multiple :accept="wsAccept" @change="onWsFilesChange" />
     <input ref="wsDirInputRef" type="file" hidden webkitdirectory multiple :accept="wsAccept" @change="onWsFilesChange" />
+    <!-- Q3-1（2026-12-10）：完全访问开启前必须勾风险（fixed 覆盖层，不受输入条裁剪影响） -->
+    <div v-if="fullRiskOpen" class="fullrisk" role="dialog" aria-label="完全访问风险确认">
+      <div class="frbox">
+        <h4>开启「完全访问」前请确认</h4>
+        <p>
+          完全访问会让助手不再逐次确认，直接执行写操作、运行脚本、改文件。执行错了可能改坏或删掉重要文件，
+          重要资料请先自行备份。
+        </p>
+        <label class="frchk">
+          <input v-model="riskAck" type="checkbox" />
+          <span>我了解风险，仍要开启「完全访问」</span>
+        </label>
+        <div class="fract">
+          <button class="frbtn" @click="cancelFull">取消</button>
+          <button class="frbtn primary" :disabled="!riskAck" @click="confirmFull">开启完全访问</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -689,7 +714,8 @@ const emit = defineEmits<{
   'queue-go': [i: number];
   'queue-drop': [i: number];
   'queue-resume': [];
-  'auto-level': [level: 'always' | 'once' | 'auto' | 'fileauto'];
+  /** Q3-1（2026-12-10）四项照 ZCode：先问 / 自主 / 计划 / 完全访问 */
+  'auto-level': [level: 'ask' | 'self' | 'plan' | 'full'];
   /** T-2：思考过程总显示开关（弹层内「过程显示」行） */
   'think-show': [v: boolean];
   'open-help': [];
@@ -1131,43 +1157,42 @@ const dragover = ref(false);
  */
 const AUTO_LV = [
   {
-    key: 'always',
+    key: 'ask',
     icon: 'help',
-    title: '每次都问',
-    mch: '每次都问',
+    title: '先问',
+    mch: '先问',
     desc: '写操作前先经我确认',
-    popT: '每次执行前都问我',
+    popT: '先问',
     popD: '默认。写操作每次出确认卡'
   },
   {
-    key: 'once',
-    icon: 'repeat',
-    title: '同类只问一次',
-    mch: '同类一次',
-    desc: '同类第二次起直接执行',
-    popT: '同类操作只问一次',
-    popD: '本会话内第二次起直接执行'
-  },
-  {
-    // 写文件总板 v1.2 Q7-1：第四档「自动改文件」——写 / 改文件不弹卡（自动留底、可撤回），
-    // 其它操作（文档工具箱、运行脚本、催办……）照旧弹卡
-    key: 'fileauto',
+    // Q3-1：自主 = 旧「同类只问一次」＋「自动改文件」并成的一档——写 / 改文件直接执行（自动留底、
+    // 可撤回），其它写操作同类问过一次就不再问。后端 autoAllows 同源（self 档）。
+    key: 'self',
     icon: 'pen',
-    title: '自动改文件',
-    mch: '改文件自动',
-    desc: '写 / 改文件不弹卡，其它操作照旧确认',
-    popT: '写文件自动，其它照问',
-    popD: '写 / 改文件不弹卡（覆盖前自动留底、可撤回）；其它操作照旧出确认卡'
+    title: '自主',
+    mch: '自主',
+    desc: '写文件直接执行，其它操作先确认',
+    popT: '自主',
+    popD: '写 / 改文件不弹卡（自动留底、可撤回）；其它写操作同类问过一次就不再问'
   },
   {
-    key: 'auto',
+    key: 'plan',
+    icon: 'map',
+    title: '计划',
+    mch: '计划',
+    desc: '先出计划，确认后才动手',
+    popT: '计划',
+    popD: '先交计划；你确认前不执行写操作，只读照常'
+  },
+  {
+    key: 'full',
     icon: 'rocket',
-    title: '全自动',
-    mch: '全自动',
-    // 三批④（2026-11-01）：完成通知+可撤回落地——文案恢复「通知+可撤回（部分操作）」口径
-    desc: '不确认直接执行，完成后通知，部分可撤回',
-    popT: '全自动 + 完成通知',
-    popD: '不再弹确认；执行完在对话里通知，保存记忆/创建任务可撤回'
+    title: '完全访问',
+    mch: '完全访问',
+    desc: '所有写操作不再确认（开启前要勾风险）',
+    popT: '完全访问',
+    popD: '不再弹确认，直接执行；开启前必须勾选风险确认'
   }
 ] as const;
 const autoIdx = computed(() => AUTO_LV.findIndex((a) => a.key === props.state.autoLevel));
@@ -1187,15 +1212,47 @@ function fillDraft(t: string) {
   nextTick(() => taRef.value?.focus());
 }
 
-function pickAuto(i: number) {
+/** 完全访问的风险确认弹层（Q3-1：和「全自动」区分开——开启前必须勾风险） */
+const fullRiskOpen = ref(false);
+const riskAck = ref(false);
+
+function applyAuto(i: number) {
   emit('auto-level', AUTO_LV[i].key);
-  pushToast('自主权已切换：' + AUTO_LV[i].popT, 'ok');
+  pushToast('运行模式已切换：' + AUTO_LV[i].popT, 'ok');
   // 原型口径：选中后 700ms 自动收（对勾切换可见后再合上）
   if (autoPopTimer) clearTimeout(autoPopTimer);
   autoPopTimer = setTimeout(() => {
     autoPopOpen.value = false;
     autoPopTimer = null;
   }, 700);
+}
+
+function pickAuto(i: number) {
+  if (AUTO_LV[i].key === 'full') {
+    // 先问风险：勾了才让开（每次切到这一档都要重新确认，不记住上次的勾）
+    riskAck.value = false;
+    fullRiskOpen.value = true;
+    autoPopOpen.value = false;
+    return;
+  }
+  applyAuto(i);
+}
+
+function cancelFull() {
+  fullRiskOpen.value = false;
+  riskAck.value = false;
+}
+
+function confirmFull() {
+  if (!riskAck.value) {
+    return;
+  }
+  const i = AUTO_LV.findIndex((a) => a.key === 'full');
+  fullRiskOpen.value = false;
+  riskAck.value = false;
+  if (i >= 0) {
+    applyAuto(i);
+  }
 }
 
 /** 余量环数据（status 实值；挂载+每轮答完刷新） */
@@ -2299,9 +2356,29 @@ function toggleAddPop() {
   addOpen.value = !addOpen.value;
   if (addOpen.value) closePops('add');
 }
+/** 四项菜单约 260px 高：上方（滚动容器内）空间不够就向下弹——390 宽时按钮离顶只有 250px，会切掉「先问」 */
+const autoBelow = ref(false);
+function syncAutoDir() {
+  nextTick(() => {
+    const pop = autoPopRef.value;
+    if (!pop) return;
+    let box: HTMLElement | null = pop.parentElement;
+    while (box) {
+      const ov = getComputedStyle(box).overflowY;
+      if (ov === 'auto' || ov === 'scroll' || ov === 'hidden') break;
+      box = box.parentElement;
+    }
+    const top = box ? box.getBoundingClientRect().top : 0;
+    autoBelow.value = pop.getBoundingClientRect().top < top + 4;
+  });
+}
 function toggleAutoPop() {
   autoPopOpen.value = !autoPopOpen.value;
-  if (autoPopOpen.value) closePops('auto');
+  if (autoPopOpen.value) {
+    closePops('auto');
+    autoBelow.value = false;
+    syncAutoDir();
+  }
 }
 /** 批 A Q9：合成键唯一入口 */
 const comboBelow = ref(false);
@@ -3959,6 +4036,11 @@ html.dark .brow .btool.bicon.wbtn.on {
   font-weight: 500;
   color: var(--dcs-text-regular);
 }
+.autopop.below {
+  top: calc(100% + 8px);
+  bottom: auto;
+  transform-origin: top left;
+}
 .autopop {
   position: absolute;
   bottom: calc(100% + 8px);
@@ -4801,5 +4883,72 @@ textarea.ta-disabled {
   .autopop {
     animation: none !important;
   }
+}
+
+/* Q3-1（2026-12-10）：完全访问开启前的风险确认（fixed 覆盖层，输入条裁剪管不到） */
+.fullrisk {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.32);
+}
+.frbox {
+  width: min(420px, 100%);
+  padding: 18px 18px 14px;
+  border: 1px solid var(--dcs-border-color);
+  border-radius: 12px;
+  background: var(--dcs-bg-card);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+.frbox h4 {
+  margin: 0 0 8px;
+  font-size: var(--dcs-font-lg);
+  font-weight: 600;
+}
+.frbox p {
+  margin: 0 0 12px;
+  font-size: var(--dcs-font-sm);
+  line-height: 1.7;
+  color: var(--dcs-text-regular);
+}
+.frchk {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--dcs-font-sm);
+  line-height: 1.6;
+  cursor: pointer;
+}
+.frchk input {
+  margin-top: 2px;
+  flex: none;
+}
+.fract {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+.frbtn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--dcs-border-color);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--dcs-bg-card);
+  font-size: var(--dcs-font-sm);
+  cursor: pointer;
+}
+.frbtn.primary {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary);
+  color: #fff;
+}
+.frbtn.primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 </style>

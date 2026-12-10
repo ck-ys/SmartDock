@@ -39,6 +39,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -268,7 +269,8 @@ public class RuntimeExecTool extends ToolBase {
         }
         // 任务号先定（前台等不到的时候要把它交给模型），后台线程用它建房、记账
         String jobId = hex12();
-        ScriptJobRegistry.Job job = ScriptJobRegistry.create(jobId, threadId, command, timeoutSeconds);
+        ScriptJobRegistry.Job job = ScriptJobRegistry.create(jobId, store.tenantId(), store.userId(),
+            threadId, command, timeoutSeconds);
         if (Thread.currentThread().isInterrupted()) {
             // 这条线程进来时就带着「被打断」的标记（进程关停、或调用方本来就处于中断态）：
             // 不走后台——旧行为是同一个线程跑、执行器看见标记立刻收手并拆房，这里照旧，把标记还回去
@@ -323,9 +325,13 @@ public class RuntimeExecTool extends ToolBase {
         if (!SLOTS.tryAcquire()) {
             return failure("BUSY", "现在已经有别的脚本在跑（最多同时 2 个），这一趟没跑；过一会儿再来");
         }
-        Long row = actionLedger == null ? null : actionLedger.open(NAME, argsJson(command, timeoutSeconds));
+        Long row = null;
         long started = System.nanoTime();
         try {
+            // 开账本放进 try 里（沙箱欠账清点板 Q1-1·22，2026-12-10）：open 内部已经连 Error 一起收口，
+            // 但万一它还是逃出来（JVM 级错误），名额也必须由 finally 还——原来这行在 try 外面，
+            // 2 个并发名额会少一个，直到重启才恢复。
+            row = actionLedger == null ? null : actionLedger.open(NAME, argsJson(command, timeoutSeconds));
             return executeInSandbox(command, timeoutSeconds, row, started, sandboxRunner, job, jobId);
         } catch (Throwable t) {
             // 连 Error 一起收口（第二轮多审 glm54 P2-1）：内存溢出这类错误不是 Exception，原来直接从这里逃出去，
@@ -375,19 +381,21 @@ public class RuntimeExecTool extends ToolBase {
             lockDownDir(sandbox);
             Map<String, Boolean> originals = copyIn(sandbox);
             makeSandboxPrivate(sandbox);
-            // 写盘看门狗（裁定 4）：两条路线都有一根；超了上限各自强拆——本地拆本机的容器，沙箱请 server 杀
+            // 写盘看门狗（裁定 4）：两条路线都有一根；超了上限各自强拆——本地拆本机的容器，沙箱请 server 杀。
+            // 强拆成败留给收场文案用（Q1-1·24）：看门狗线程调它，结果记在这里
+            AtomicBoolean watchdogKilled = new AtomicBoolean(false);
             Runnable forceKill = sandboxRunner == null
-                ? () -> killContainer(name)
-                : () -> killViaSandboxQuietly(sandboxRunner, jobId);
+                ? () -> watchdogKilled.set(killContainer(name))
+                : () -> watchdogKilled.set(killViaSandbox(sandboxRunner, jobId));
             try (ScriptDiskWatchdog watchdog =
                      new ScriptDiskWatchdog(sandbox, RuntimeConfig.scriptDiskLimitBytes(), forceKill);
                  OutputCapture capture = new OutputCapture(outputDir, job)) {
                 if (sandboxRunner != null) {
                     return runViaSandbox(sandboxRunner, sandbox, jobId, command, timeoutSeconds, row, started,
-                        originals, watchdog, job, capture);
+                        originals, watchdog, watchdogKilled, job, capture);
                 }
                 return runLocally(sandbox, name, command, timeoutSeconds, row, started, originals, watchdog,
-                    job, capture);
+                    watchdogKilled, job, capture);
             }
         } finally {
             deleteTree(sandbox);
@@ -398,6 +406,7 @@ public class RuntimeExecTool extends ToolBase {
     /** 本地路线：自己敲 docker 命令起小房间（没配沙箱服务时走这条，开发机行为同以前） */
     private String runLocally(Path sandbox, String name, String command, int timeoutSeconds, Long row, long started,
                               Map<String, Boolean> originals, ScriptDiskWatchdog watchdog,
+                              AtomicBoolean watchdogKilled,
                               ScriptJobRegistry.Job job, OutputCapture capture) throws IOException {
         List<String> argv = new ArrayList<>(List.of(
             dockerBin, "run", "--rm", "--name", name,
@@ -433,16 +442,16 @@ public class RuntimeExecTool extends ToolBase {
         if (r.interrupted()) {
             // 等小房间跑完的线程被打断了（Thread.interrupt()，比如进程正在关停；用户点「停止」不会走到这里，见类注释）。
             // 容器还可能在跑：先强拆，这一趟的结果文件不交回——脚本跑到一半的文件不是结果（第三轮多审 B3）。
-            // 执行器那边已经把 docker 客户端进程杀了
-            killContainer(name);
-            return interruptedAnswer(command, timeoutSeconds, row, started, true);
+            // 执行器那边已经把 docker 客户端进程杀了；强拆成败交给收场文案（Q1-1·24）
+            boolean killed = killContainer(name);
+            return interruptedAnswer(command, timeoutSeconds, row, started, true, killed);
         }
         if (diskBudgetBlown(watchdog)) {
-            return diskAnswer(command, timeoutSeconds, row, started, true, watchdog);
+            return diskAnswer(command, timeoutSeconds, row, started, true, watchdog, watchdogKilled.get());
         }
         if (r.timedOut()) {
-            killContainer(name);
-            return timeoutAnswer(command, timeoutSeconds, row, started, r.stdout(), r.stderr(), true);
+            boolean killed = killContainer(name);
+            return timeoutAnswer(command, timeoutSeconds, row, started, r.stdout(), r.stderr(), true, killed);
         }
         if (!r.ok() && RuntimeProbe.looksLikeBindSourceMissing(r.stderr())) {
             // 第二道防线：体检第 3 步已经拦着不让开；万一开着开着目录挂载被拆了，这里明说，不静默
@@ -470,7 +479,8 @@ public class RuntimeExecTool extends ToolBase {
      */
     private String runViaSandbox(SandboxRunner client, Path sandbox, String jobId, String command,
                                  int timeoutSeconds, Long row, long started, Map<String, Boolean> originals,
-                                 ScriptDiskWatchdog watchdog, ScriptJobRegistry.Job job,
+                                 ScriptDiskWatchdog watchdog, AtomicBoolean watchdogKilled,
+                                 ScriptJobRegistry.Job job,
                                  OutputCapture capture) throws IOException {
         SandboxRunner.Run r;
         try {
@@ -478,27 +488,26 @@ public class RuntimeExecTool extends ToolBase {
         } catch (InterruptedException e) {
             // 线程被打断：先清掉身上的标记再请 server 杀沙箱，杀完把标记还回去
             boolean wasInterrupted = Thread.interrupted();
+            boolean killed;
             try {
-                client.kill(jobId, Duration.ofSeconds(10));
-            } catch (Exception killFailure) {
-                // kill 自己失败不改回话：server 的 TTL 兜得住
+                killed = killViaSandbox(client, jobId);
             } finally {
                 if (wasInterrupted) {
                     Thread.currentThread().interrupt();
                 }
             }
-            return interruptedAnswer(command, timeoutSeconds, row, started, false);
+            return interruptedAnswer(command, timeoutSeconds, row, started, false, killed);
         } catch (SandboxRunner.SandboxRunException e) {
             // 说不准房起没起：先尽力杀一刀（server 的 TTL 也会兜底），再按码说话
-            killViaSandboxQuietly(client, jobId);
+            killViaSandbox(client, jobId);
             return sandboxErrorAnswer(e, command, timeoutSeconds, row, started);
         }
         if (diskBudgetBlown(watchdog)) {
-            return diskAnswer(command, timeoutSeconds, row, started, false, watchdog);
+            return diskAnswer(command, timeoutSeconds, row, started, false, watchdog, watchdogKilled.get());
         }
         if (r.timedOut()) {
             // 和本地路线超时同一个样子（不交回）；server 在它那边到点已经强杀，不用再杀
-            return timeoutAnswer(command, timeoutSeconds, row, started, r.stdout(), r.stderr(), false);
+            return timeoutAnswer(command, timeoutSeconds, row, started, r.stdout(), r.stderr(), false, true);
         }
         Integer exitCode = r.exitCode();
         boolean ok = exitCode != null && exitCode == 0;
@@ -556,24 +565,41 @@ public class RuntimeExecTool extends ToolBase {
     }
 
     /** 「线程被打断」的收场（两条路线同一形状同一句话）：不交回 */
+    /**
+     * 收场时还没拿到强拆结论的那一路（前台等结果的线程被打断，后台任务还在收尾）：
+     * 不写「已强拆」，也不写「拆失败」——只说已请求停止、容器由后台收尾。
+     */
     private String interruptedAnswer(String command, int timeoutSeconds, Long row, long started, boolean withImage) {
         long ms = millis(started);
-        actionLedgerFinish(row, false, "这一趟被中断（线程被打断），容器已强拆，结果文件没有交回");
+        actionLedgerFinish(row, false, "这一趟被中断（线程被打断），容器由后台收尾，结果文件没有交回");
         ObjectNode out = baseJson(false, null, false, ms, command, timeoutSeconds, false, withImage);
         out.put("errorType", "INTERRUPTED");
-        out.put("message", "这一趟被中断了：小房间已强拆，结果文件没有交回，文件没改");
+        out.put("message", "这一趟被中断了：已请求停止，容器由后台收尾；结果文件没有交回，文件没改");
         return out.toString();
     }
 
-    /** 「到限时」的收场（两条路线同一形状同一句话）：不交回；本地这边补一刀强拆，沙箱那边到点自己拆 */
+    private String interruptedAnswer(String command, int timeoutSeconds, Long row, long started, boolean withImage,
+                                     boolean killed) {
+        long ms = millis(started);
+        String killWord = killed ? "容器已强拆" : "强拆没成功（server 的 TTL / 体检清场会兜底）";
+        actionLedgerFinish(row, false, "这一趟被中断（线程被打断），" + killWord + "，结果文件没有交回");
+        ObjectNode out = baseJson(false, null, false, ms, command, timeoutSeconds, false, withImage);
+        out.put("errorType", "INTERRUPTED");
+        out.put("message", "这一趟被中断了：" + (killed ? "小房间已强拆" : "强拆没成功") + "，结果文件没有交回，文件没改");
+        return out.toString();
+    }
+
+    /** 「到限时」的收场（两条路线同一个形状）：不交回；本地这边补一刀强拆，沙箱那边到点由 server 拆 */
     private String timeoutAnswer(String command, int timeoutSeconds, Long row, long started, String stdout,
-                                 String stderr, boolean withImage) {
+                                 String stderr, boolean withImage, boolean killed) {
         long ms = millis(started);
         actionLedgerFinish(row, false, "到限时 " + timeoutSeconds + " 秒被停下");
         ObjectNode out = baseJson(false, null, true, ms, command, timeoutSeconds, false, withImage);
         out.put("stderr", truncate(stderr));
         out.put("stdout", truncate(stdout));
-        out.put("note", "到限时（" + timeoutSeconds + " 秒）停下了，容器已强拆；这一趟的结果文件没有交回");
+        out.put("note", "到限时（" + timeoutSeconds + " 秒）停下了，"
+            + (killed ? "容器已强拆" : "强拆没成功（server 的 TTL / 体检清场会兜底）")
+            + "；这一趟的结果文件没有交回");
         return out.toString();
     }
 
@@ -775,25 +801,28 @@ public class RuntimeExecTool extends ToolBase {
 
     /** 写盘超限的收场（裁定 4）：不交回、账本记没成功 */
     private String diskAnswer(String command, int timeoutSeconds, Long row, long started, boolean withImage,
-                              ScriptDiskWatchdog watchdog) {
+                              ScriptDiskWatchdog watchdog, boolean killed) {
         long excessMb = Math.max(1, Math.round(watchdog.peakBytes() / 1048576.0));
         long limitMb = Math.max(1, Math.round((double) RuntimeConfig.scriptDiskLimitBytes() / 1048576.0));
+        String killWord = killed ? "小房间已被强拆" : "强拆没成功（server 的 TTL / 体检清场会兜底）";
         String message = "脚本写出来的东西超过了上限（" + limitMb + " MB，这一趟一共写了约 " + excessMb
-            + " MB），小房间已被强拆；这一趟的结果文件没有交回，文件没改。把输出拆小、分几次写";
+            + " MB），" + killWord + "；这一趟的结果文件没有交回，文件没改。把输出拆小、分几次写";
         long ms = millis(started);
-        actionLedgerFinish(row, false, "写盘超过上限（约 " + excessMb + " MB），小房间已强拆，结果文件没有交回");
+        actionLedgerFinish(row, false, "写盘超过上限（约 " + excessMb + " MB），"
+            + (killed ? "小房间已强拆" : "强拆没成功") + "，结果文件没有交回");
         ObjectNode out = baseJson(false, null, false, ms, command, timeoutSeconds, false, withImage);
         out.put("errorType", "DISK");
         out.put("message", message);
         return out.toString();
     }
 
-    /** 请 server 杀掉这一趟的沙箱（尽力而为：kill 失败不改回话，server 的 TTL 和清场兜底） */
-    private static void killViaSandboxQuietly(SandboxRunner client, String jobId) {
+    /** 请 server 杀掉这一趟的沙箱；返回成没成功（TTL / 清场仍是兜底，但收场文案不再冒充已拆掉） */
+    private static boolean killViaSandbox(SandboxRunner client, String jobId) {
         try {
-            client.kill(jobId, Duration.ofSeconds(10));
+            return client.kill(jobId, Duration.ofSeconds(10));
         } catch (Exception e) {
             // 杀不掉就交给 server 的 TTL 清场；这里说什么都是多余的
+            return false;
         }
     }
 
@@ -853,15 +882,37 @@ public class RuntimeExecTool extends ToolBase {
      */
     private int copyBack(Path sandbox, Map<String, Boolean> originals, Map<String, String> copied,
                          List<String> skipped, List<String> originalsKept, List<String> notCopiedNamed) throws IOException {
+        return copyBack(sandbox, originals, copied, skipped, originalsKept, notCopiedNamed, Files::readAllBytes);
+    }
+
+    /** 单个文件读字节的缝（单测注入「读这个就失败」的替身；生产=Files.readAllBytes） */
+    @FunctionalInterface
+    interface CopyReader {
+        byte[] read(Path path) throws IOException;
+    }
+
+    /**
+     * 同 {@link #copyBack(Path, Map, Map, List, List, List)}，读字节走注入的 {@code reader}。
+     * package-private：{@code RuntimeExecToolTest} 用它验证「一个文件读失败，其余照常交回，失败项进清单」。
+     */
+    int copyBack(Path sandbox, Map<String, Boolean> originals, Map<String, String> copied,
+                 List<String> skipped, List<String> originalsKept, List<String> notCopiedNamed,
+                 CopyReader reader) throws IOException {
         Path session = store.sessionDir();
         int notCopied = 0;
         int skippedLeftOut = 0;
         try (Stream<Path> walk = Files.walk(sandbox)) {
             for (Iterator<Path> it = walk.iterator(); it.hasNext(); ) {
                 Path p = it.next();
-                BasicFileAttributes attrs =
-                    Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 String rel = sandbox.relativize(p).toString().replace('\\', '/');
+                BasicFileAttributes attrs;
+                try {
+                    attrs = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                } catch (IOException e) {
+                    // 连属性都读不出来（权限 / 文件刚被删）：这一项进清单，不拖垮整趟
+                    skippedLeftOut += note(skipped, rel + "（读不了这个文件的属性，没交回：" + e.getMessage() + "）");
+                    continue;
+                }
                 if (attrs.isSymbolicLink()) {
                     skippedLeftOut += note(skipped, rel + "（符号链接，不交回）");
                     continue;
@@ -886,7 +937,15 @@ public class RuntimeExecTool extends ToolBase {
                     }
                     continue;
                 }
-                byte[] bytes = Files.readAllBytes(p);
+                byte[] bytes;
+                try {
+                    bytes = reader.read(p);
+                } catch (IOException e) {
+                    // 沙箱欠账清点板 Q1-1·23（2026-12-10）：原来这一行没接住，一个文件读不出来就把整趟抛出，
+                    // 结果里连「哪些没交回」的清单都没有。改成逐文件收：这一项进清单，其余照常交回。
+                    skippedLeftOut += note(skipped, rel + "（读不出来，没交回：" + e.getMessage() + "）");
+                    continue;
+                }
                 Path target = session.resolve(rel).normalize();
                 boolean exists = target.startsWith(session) && Files.isRegularFile(target);
                 if (exists) {
@@ -998,15 +1057,22 @@ public class RuntimeExecTool extends ToolBase {
         return n.toString();
     }
 
-    private void killContainer(String name) {
+    /**
+     * 强拆本机容器：真实执行 {@code docker rm -f}。返回成没成功——收场文案按它写（Q1-1·24），
+     * 不再「失败了也写容器已强拆」。--rm 与体检清场仍是兜底，但不拿兜底冒充已经拆掉。
+     */
+    private boolean killContainer(String name) {
           // 调用它的线程可能正带着「被打断」的标记（这一趟刚被打断）。不清掉就起 docker rm 的话，
         // rm 自己会被立刻打断、来不及把小房间拆掉（第三轮多审 B3）。拆完把标记还回去
         boolean interrupted = Thread.interrupted();
         try {
             // 用注入的执行器（生产=ProcessCommandRunner，单测=脚本化替身）——超时强拆也走同一条路
-            runner.run(List.of(dockerBin, "rm", "-f", name), Duration.ofSeconds(10));
+            RuntimeProbe.CmdResult r = runner.run(List.of(dockerBin, "rm", "-f", name), Duration.ofSeconds(10));
+            return r != null && r.ok();
         } catch (Exception e) {
             // 强拆失败也把结果交回去（--rm 会在命令结束时再兜一层；再不行由体检收尾按标签回收）
+            log.warn("[RuntimeExec] 强拆容器失败 name={}: {}", name, e.toString());
+            return false;
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();

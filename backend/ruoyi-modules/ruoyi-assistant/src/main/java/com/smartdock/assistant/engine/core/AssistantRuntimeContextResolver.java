@@ -171,6 +171,7 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         // ②（2026-10-31）：清闸 owner 必须用 user.getTenantId() 登录快照（与 PlanTools submit
         // 的 ToolIdentity.from 同源）——不能用 resolveTenantId 的动态值：超管切换态下动态 B≠快照 A，
         // owner 匹配不上=本人清不掉只剩 TTL。该路径上游 persistUserSide 异主 403 已挡，owner 属纵深防御
+        boolean planRunConfirmed = false;
         if (input != null) {
             Object planDecision = input.getForwardedProp("planDecision");
             String pd = planDecision == null ? "" : String.valueOf(planDecision).trim().toLowerCase(java.util.Locale.ROOT);
@@ -183,6 +184,7 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
                     default -> "cancelled";
                 };
                 boolean consumed = planSignal.decide(aguiThreadId, user.getTenantId(), userId, planId, decision);
+                planRunConfirmed = "confirm".equals(pd) && consumed;
                 if ("confirm".equals(pd) && !consumed) {
                     // 旧卡/第二次抢点：pending 已被另一处消费或 planId 不匹配，禁止再跑一轮。
                     // 二审回修（dspro-P1-3）：persistUserSide 已落 RUNNING run + 扣回合，这里抛错
@@ -203,8 +205,18 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             }
         }
         // 题9 案1：自主权档位逐请求上行（always/once/auto；非法值回落 always，不能靠伪造参数放宽）
-        com.smartdock.assistant.engine.core.AssistantAutonomyHolder.set(aguiThreadId,
+        AssistantAutonomyHolder.set(aguiThreadId,
             input == null ? null : input.getForwardedProp("autoLevel"));
+        // Q3-1（2026-12-10）：「计划」模式的闸——新的一条用户消息重新要求先出计划；
+        // 只有用户点「确认」的那一轮续跑放行写操作（换档由 set 自己作废确认）。
+        if (aguiThreadId != null) {
+            if (input != null && !input.hasResume()) {
+                AssistantAutonomyHolder.clearPlanConfirmed(aguiThreadId);
+            }
+            if (planRunConfirmed) {
+                AssistantAutonomyHolder.markPlanConfirmed(aguiThreadId);
+            }
+        }
         // 五需求批 R1：技能选择逐请求上行（未选=不传）。与 thinkTier/model 不同，装饰器每次
         // 模型调用现读 holder——换选/摘掉下一轮即生效，无需失效缓存 agent。
         // 5b 三审回修（dspro P1-3）：判存必须带租户——本方法跑在框架流线程，Sa-Token 上下文
@@ -240,7 +252,7 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         // 题9 案1：档位翻转=权限规则要重算，缓存 agent 必须重建。
         // 符合性审查（dspro P1，2026-10-31）：档位/批准代次变化属「权限面变化」——重建后
         // 新规则必须装回旧会话持久化 state（框架复用旧 state，不装=auto→always 降级失效）
-        boolean autonomyChanged = com.smartdock.assistant.engine.core.AssistantAutonomyHolder.needsRebuild(aguiThreadId);
+        boolean autonomyChanged = AssistantAutonomyHolder.needsRebuild(aguiThreadId);
         // G1 遗留#3：工具闸/记忆/压缩配置变化同样失效重建（与 Factory 建侧同源指纹）。
         // 三审回修（dspro P1-5）：比对侧必须用 Factory 落标同款租户源（user 登录快照）——
         // 原用 resolveTenantId 的动态租户，超管切租户且两租户配置有差时每请求恒失配=空转重建。
@@ -267,7 +279,7 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             // P1 修复配套：权限面变化的重建置「待装规则」标记，AgentFactory 建完 agent
             // 消费并调 replacePermissionContext 把新规则装进旧会话 state
             if (autonomyChanged || configChanged) {
-                com.smartdock.assistant.engine.core.AssistantAutonomyHolder.markRuleInstallPending(aguiThreadId);
+                AssistantAutonomyHolder.markRuleInstallPending(aguiThreadId);
             }
         }
         return RuntimeContext.builder()

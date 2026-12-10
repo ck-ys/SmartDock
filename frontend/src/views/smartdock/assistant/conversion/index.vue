@@ -88,7 +88,7 @@
 
       <section class="cv-block">
         <h3>最近任务</h3>
-        <el-table :data="ov.tasks" size="small" empty-text="还没有转换任务">
+        <el-table class="cv-table" :data="ov.tasks" size="small" empty-text="还没有转换任务">
           <el-table-column label="时间" width="104">
             <template #default="{ row }">{{ clock(row.createTime) }}</template>
           </el-table-column>
@@ -144,6 +144,47 @@
             </template>
           </el-table-column>
         </el-table>
+        <!-- 手机档（≤900px）不横滑：一条任务一张卡，时间 / 用户 / 耗时 / 说明 / 操作都在卡里看全（Q2-1） -->
+        <p v-if="!ov.tasks.length" class="cv-empty cv-cards">还没有转换任务</p>
+        <div v-else class="cv-cards">
+          <article v-for="row in ov.tasks" :key="row.id" class="cv-card">
+            <div class="cv-card-head">
+              <div class="cv-card-file">
+                <div class="cv-file">{{ row.sourceName }}</div>
+                <div class="cv-sub">{{ row.sourcePath }}</div>
+              </div>
+              <span class="cv-tag" :class="taskTone(row.status)">{{ row.statusText }}</span>
+            </div>
+            <div class="cv-card-meta">
+              <span><em>时间</em>{{ clock(row.createTime) }}</span>
+              <span><em>用户</em>#{{ row.userId ?? '—' }}</span>
+              <span><em>耗时</em>{{ row.durationMs == null ? '—' : shortMs(row.durationMs) }}</span>
+              <span v-if="row.status === 'QUEUED' && row.attempts > 0"><em>重试</em>第 {{ row.attempts + 1 }} 次</span>
+            </div>
+            <p v-if="row.errorMessage" class="cv-card-note cv-error-text">{{ row.errorMessage }}</p>
+            <p v-else-if="row.resultPath" class="cv-card-note cv-sub">结果：{{ row.resultPath }}</p>
+            <div v-if="row.status === 'FAILED' || row.status === 'QUEUED'" class="cv-card-actions">
+              <el-button
+                v-if="row.status === 'FAILED'"
+                v-hasPermi="['smartdock:conversion:manage']"
+                link
+                type="primary"
+                @click="retry(row.id)"
+              >
+                重试
+              </el-button>
+              <el-button
+                v-else
+                v-hasPermi="['smartdock:conversion:manage']"
+                link
+                type="danger"
+                @click="cancel(row.id)"
+              >
+                取消
+              </el-button>
+            </div>
+          </article>
+        </div>
       </section>
     </template>
   </div>
@@ -365,6 +406,8 @@ html.dark .cv-page {
 .cv-tag {
   display: inline-flex;
   align-items: center;
+  flex: none;
+  white-space: nowrap;
   height: 20px;
   padding: 0 8px;
   border-radius: 4px;
@@ -515,6 +558,66 @@ html.dark .cv-page {
   color: var(--cv-err-fg);
 }
 
+/* 手机档任务卡（Q2-1）：桌面显示表格，≤900px 换成卡片列表，避免横向滚动 */
+.cv-cards {
+  display: none;
+}
+
+.cv-card {
+  padding: 12px 14px;
+  border: 1px solid var(--dcs-border-color);
+  border-radius: 8px;
+  background: var(--dcs-bg-card);
+
+  & + & {
+    margin-top: 10px;
+  }
+}
+
+.cv-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.cv-card-file {
+  min-width: 0;
+
+  .cv-file,
+  .cv-sub {
+    overflow-wrap: anywhere;
+  }
+}
+
+.cv-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: var(--dcs-font-sm);
+  color: var(--dcs-text-regular);
+  line-height: 1.7;
+
+  em {
+    margin-right: 4px;
+    font-style: normal;
+    color: var(--dcs-text-secondary);
+  }
+}
+
+.cv-card-note {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.cv-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 6px;
+}
+
 code {
   padding: 0 4px;
   border-radius: 4px;
@@ -528,6 +631,12 @@ code {
   }
   .cv-workers {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .cv-table {
+    display: none;
+  }
+  .cv-cards {
+    display: block;
   }
 }
 </style>

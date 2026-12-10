@@ -56,6 +56,10 @@ public class AssistantPlanGateMiddleware implements HarnessRuntimeMiddleware {
     /** 合成拒绝文案：给模型看（它会转述人话），也给前端工具卡展示 */
     public static final String DENY_TEXT = "已拒绝：计划阶段不执行写操作。请先让用户确认计划卡，确认后再执行这一步。";
 
+    /** 计划模式（Q3-1）专用文案：不是「计划卡挂着」，而是「这一档要求先交计划」 */
+    public static final String PLAN_MODE_DENY_TEXT =
+        "已拒绝：当前是「计划」模式，先交计划（submit_plan）；用户确认前不执行写操作，只读操作照常。";
+
     private final AssistantPlanSignal planSignal;
     private final Predicate<String> readOnlyResolver;
     private final String threadId;
@@ -77,7 +81,7 @@ public class AssistantPlanGateMiddleware implements HarnessRuntimeMiddleware {
     @Override
     public Flux<AgentEvent> onReasoning(Agent agent, RuntimeContext ctx, ReasoningInput input,
                                         Function<ReasoningInput, Flux<AgentEvent>> next) {
-        if (!planSignal.isPending(threadId) || input.tools() == null || input.tools().isEmpty()) {
+        if (!planGateOn() || input.tools() == null || input.tools().isEmpty()) {
             return next.apply(input);
         }
         List<ToolSchema> kept = new ArrayList<>(input.tools().size());
@@ -99,12 +103,15 @@ public class AssistantPlanGateMiddleware implements HarnessRuntimeMiddleware {
         if (calls == null || calls.isEmpty()) {
             return next.apply(input);
         }
-        // 同批出现 submit_plan：本批其余写调用也按待确认处理（批次开始时 pending 还是 false）
-        boolean pendingNow = planSignal.isPending(threadId)
+        // 同批出现 submit_plan：本批其余写调用也按待确认处理（批次开始时 pending 还是 false）；
+        // Q3-1（2026-12-10）：「计划」模式没确认前同样拦写（先交计划再动手）
+        boolean planMode = AssistantAutonomyHolder.planGateActive(threadId);
+        boolean pendingNow = planSignal.isPending(threadId) || planMode
             || calls.stream().anyMatch(c -> "submit_plan".equals(c.getName()));
         if (!pendingNow) {
             return next.apply(input);
         }
+        String denyText = planMode ? PLAN_MODE_DENY_TEXT : DENY_TEXT;
         List<ToolUseBlock> allowed = new ArrayList<>();
         List<ToolUseBlock> denied = new ArrayList<>();
         for (ToolUseBlock call : calls) {
@@ -121,7 +128,7 @@ public class AssistantPlanGateMiddleware implements HarnessRuntimeMiddleware {
         AgentState state = RuntimeContext.resolveAgentState(ctx, agent);
         String agentName = agent.getName();
         for (ToolUseBlock call : denied) {
-            ToolResultBlock result = ToolResultBlock.text(DENY_TEXT)
+            ToolResultBlock result = ToolResultBlock.text(denyText)
                 .withIdAndName(call.getId(), call.getName())
                 .withState(ToolResultState.DENIED);
             state.contextMutable().add(
@@ -129,11 +136,16 @@ public class AssistantPlanGateMiddleware implements HarnessRuntimeMiddleware {
             Map<String, Object> notice = new LinkedHashMap<>();
             notice.put("toolCallId", call.getId());
             notice.put("toolName", call.getName());
-            notice.put("message", DENY_TEXT);
+            notice.put("message", denyText);
             planSignal.submitDenied(threadId, notice);
         }
         // 不合成事件（框架不发布中间件事件）；DENIED 已入上下文，下一轮自然收敛
         return allowed.isEmpty() ? Flux.empty() : next.apply(new ActingInput(allowed));
+    }
+
+    /** 计划闸是否合上：计划卡待确认（旧行为）或「计划」模式且本轮计划还没被确认（Q3-1） */
+    private boolean planGateOn() {
+        return planSignal.isPending(threadId) || AssistantAutonomyHolder.planGateActive(threadId);
     }
 
     private boolean permitted(String name) {

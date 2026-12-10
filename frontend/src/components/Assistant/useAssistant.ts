@@ -347,9 +347,8 @@ export interface AssistantState {
   curConvArchived: boolean;
   /** 同类免确认积累（档1「同类只问一次」）：存确认过的工具名（如 act_remind）；切档/新会话即清 */
   autoApproved: string[];
-  /** 三档自主权（批I-2 原型 autoPop）：always=每次都问 / once=同类只问一次 / auto=全自动+事后通知 */
-  /** 写文件总板 v1.2 Q7-1：第四档 fileauto = 只放开写 / 改文件，其它操作照旧弹卡 */
-  autoLevel: 'always' | 'once' | 'auto' | 'fileauto';
+  /** 运行模式（Q3-1，2026-12-10 照 ZCode 四项）：ask=先问 / self=自主 / plan=计划 / full=完全访问 */
+  autoLevel: 'ask' | 'self' | 'plan' | 'full';
   /** T-2(1008 拍板B)：思考过程总显示开关——false=每回合思考块默认收起（点哪条开哪条），
    *  true=全部默认展开；按用户持久化，由 Composer 🧠 弹层「过程显示」行驱动 */
   showThink: boolean;
@@ -581,8 +580,18 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     // 自主权档位持久化（Q9 拍板）：按用户分键（与 persistKey 同源派生），刷新不回 always
     autoLevel: (() => {
       const saved = persistKey ? safeGet(persistKey.replace(':thread:', ':autoLevel:')) : null;
-      // 写文件总板 v1.2 Q7-1：第四档 fileauto 也要能恢复（漏了它会悄悄退回「每次都问」）
-      return saved === 'once' || saved === 'auto' || saved === 'fileauto' ? saved : 'always';
+      // Q3-1（2026-12-10）：四项照 ZCode；老档位按表迁移，不能悄悄退回「每次都问」
+      //（always→先问 / once→自主 / fileauto→自主 / auto→完全访问）
+      if (saved === 'ask' || saved === 'self' || saved === 'plan' || saved === 'full') {
+        return saved;
+      }
+      if (saved === 'once' || saved === 'fileauto') {
+        return 'self';
+      }
+      if (saved === 'auto') {
+        return 'full';
+      }
+      return 'ask';
     })(),
     // T-2(1008)：思考过程总显示——同源派生键持久化，默认收起（思考是配菜答案是主菜）
     showThink: (() => (persistKey ? safeGet(persistKey.replace(':thread:', ':thinkShow:')) === '1' : false))(),
@@ -1886,9 +1895,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       // 业务批7 Q14：勾过「本会话不再逐次确认」的 key 直接放行——不再叠加档位门槛
       //（原 `autoLevel==='once' &&` 门槛使"每次都问"档勾选形同虚设；勾选升档会改写全局
       // 偏好、与卡面「本会话内」文案冲突——resolveHitl 里的升档段已同步摘除，k3 P2-3 修正史实）
-      (state.autoLevel === 'auto' || (!!hitlKey && state.autoApproved.includes(hitlKey)));
+      (state.autoLevel === 'full' || (!!hitlKey && state.autoApproved.includes(hitlKey)));
     if (result === 'finished' && autoOk) {
-      toast(state.autoLevel === 'auto' ? '已按「全自动」直接执行，完成见回答（点输入条档位可调回）' : '同类操作只问一次：已自动确认执行', 'ok');
+      toast(state.autoLevel === 'full' ? '已按「完全访问」直接执行，完成见回答（点输入条档位可调回）' : '同类操作只问一次：已自动确认执行', 'ok');
       resolveHitl(true);
       return;
     }
@@ -2175,7 +2184,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         // 档1 确认即记同类（第二次起免问）；档0 勾「本会话内不再逐次确认」也记
         //（k3 P2-3：勾选不再升档改全局偏好——消费端 autoOk 已按 autoApproved 放行，
         // 升档+persistAutoLevel 属「本会话内」文案之外的越权副作用，整段摘除）
-        if (state.autoLevel === 'once' || remember) {
+        if (state.autoLevel === 'self' || remember) {
           state.autoApproved.push(key);
         }
       }

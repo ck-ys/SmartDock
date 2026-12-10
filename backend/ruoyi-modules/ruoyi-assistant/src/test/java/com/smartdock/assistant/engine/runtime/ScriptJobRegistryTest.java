@@ -94,4 +94,56 @@ class ScriptJobRegistryTest {
         ScriptJobRegistry.clearForTest();
         assertEquals(0, ScriptJobRegistry.sizeForTest());
     }
+
+    /**
+     * Q6-1（2026-12-10）：登记 / 收尾要通知落库口；内存里没有时按任务号 + 会话从库里读回。
+     * 这里用假持久化口，不连库。
+     */
+    @Test
+    void createAndFinishNotifyThePersisterAndFindFallsBackToIt() {
+        java.util.List<String> calls = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicReference<ScriptJobRegistry.Job> created =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        ScriptJobRegistry.Persister fake = new ScriptJobRegistry.Persister() {
+            @Override
+            public void created(ScriptJobRegistry.Job job) {
+                created.set(job);
+                calls.add("created:" + job.jobId());
+            }
+
+            @Override
+            public void finished(ScriptJobRegistry.Job job) {
+                calls.add("finished:" + job.jobId());
+            }
+
+            @Override
+            public ScriptJobRegistry.Job load(String jobId, String threadId) {
+                calls.add("load:" + jobId);
+                return ScriptJobRegistry.Job.restored("000000", 7L, jobId, threadId, "ls", 120,
+                    System.currentTimeMillis() - 5000, System.currentTimeMillis() - 1000,
+                    System.currentTimeMillis(), "", "", "{\"ok\":true}", false, false);
+            }
+        };
+        ScriptJobRegistry.installPersister(fake);
+        try {
+            ScriptJobRegistry.Job job = ScriptJobRegistry.create("aaaaaaaaaaaa", "000000", 7L,
+                "thread-a", "ls", 120);
+            assertEquals("000000", created.get().tenantId(), "租户要带下去");
+            assertEquals(7L, created.get().userId(), "用户要带下去");
+
+            job.finish("{\"ok\":true}");
+
+            ScriptJobRegistry.clearForTest();
+            ScriptJobRegistry.Job restored = ScriptJobRegistry.find("aaaaaaaaaaaa", "thread-a");
+
+            assertNotNull(restored, "内存里没有就按任务号从库里读回");
+            assertFalse(restored.isRunning(), "读回的是已结束任务");
+            assertTrue(restored.resultJson().contains("\"ok\":true"), restored.resultJson());
+            assertTrue(calls.contains("created:aaaaaaaaaaaa"));
+            assertTrue(calls.contains("finished:aaaaaaaaaaaa"));
+            assertTrue(calls.contains("load:aaaaaaaaaaaa"));
+        } finally {
+            ScriptJobRegistry.installPersister(null);
+        }
+    }
 }

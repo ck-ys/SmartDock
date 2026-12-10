@@ -1015,7 +1015,7 @@ describe('E5 会话重建', () => {
   });
 });
 
-describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () => {
+describe('运行模式（Q3-1 四项照 ZCode：ask/self/plan/full）', () => {
   function interruptRemind() {
     liveHandlers!.onFinished?.({
       type: 'interrupt',
@@ -1023,10 +1023,10 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
     });
   }
 
-  it('档2 auto：非 act 工具 interrupt 到达即自动确认执行（resume 带 approved payload+toast 提示）', async () => {
+  it('完全访问：非 act 工具 interrupt 到达即自动确认执行（resume 带 approved payload+toast 提示）', async () => {
     const { a, toasts } = setup();
     a.state.gateDone = true;
-    a.state.autoLevel = 'auto';
+    a.state.autoLevel = 'full';
     a.send('确认导出这份报表');
     await Promise.resolve();
     interruptAskTool('confirm_export', 'call_00_abc');
@@ -1034,16 +1034,16 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
     // runTurn 尾部检测 autoOk → 自动 resolveHitl(true)：sending 回升（resume 轮启动）
     await vi.waitFor(() => expect(a.state.turns[a.state.turns.length - 1].question).toContain('（确认执行）'));
     expect(lastInput?.resume).toEqual([{ interruptId: 'th-1:call_00_abc', status: 'resolved', payload: { approved: true } }]);
-    expect(toasts.some((t) => t.includes('全自动'))).toBe(true);
+    expect(toasts.some((t) => t.includes('完全访问'))).toBe(true);
     liveHandlers!.onFinished?.(undefined);
     finishTurn();
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
   });
 
-  it('档1 once：同类确认过一次后，下一次 interrupt 自动放行（toolName=稳定同类键，批W2）', async () => {
+  it('自主：同类确认过一次后，下一次 interrupt 自动放行（toolName=稳定同类键，批W2）', async () => {
     const { a } = setup();
     a.state.gateDone = true;
-    a.state.autoLevel = 'once';
+    a.state.autoLevel = 'self';
     a.send('确认导出这份报表');
     await Promise.resolve();
     interruptAskTool('confirm_export', 'call_00_x1');
@@ -1080,7 +1080,7 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
     await Promise.resolve();
     expect(a.state.autoApproved).toContain('confirm_export');
     // k3 P2-3：勾选承诺「本会话内」——autoLevel 保持 always（升档+persist 属越权副作用，已摘除）
-    expect(a.state.autoLevel).toBe('always');
+    expect(a.state.autoLevel).toBe('ask');
     liveHandlers!.onFinished?.(undefined);
     finishTurn();
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
@@ -1098,7 +1098,7 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
   it('题9 案1（2026-10-31）：act_* 写操作同样适用三档——auto 档直接放行，不再一刀切强制确认', async () => {
     const { a, toasts } = setup();
     a.state.gateDone = true;
-    a.state.autoLevel = 'auto';
+    a.state.autoLevel = 'full';
     a.send('帮我通过这条提交');
     await Promise.resolve();
     // metadata 形态（真实帧）：toolName=act_audit
@@ -1110,7 +1110,7 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
         { interruptId: 'th-1:call_00_aud', status: 'resolved', payload: { approved: true } }
       ])
     );
-    expect(toasts.some((t) => t.includes('全自动'))).toBe(true);
+    expect(toasts.some((t) => t.includes('完全访问'))).toBe(true);
     liveHandlers!.onFinished?.(undefined);
     finishTurn();
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
@@ -1119,7 +1119,7 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
   it('题9 案1：旧形态帧（reason=act_remind，无 metadata）在 auto 档同样直接放行', async () => {
     const { a } = setup();
     a.state.gateDone = true;
-    a.state.autoLevel = 'auto';
+    a.state.autoLevel = 'full';
     a.send('催一下 022 班');
     await Promise.resolve();
     interruptRemind();
@@ -1133,7 +1133,7 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
   it('题9 案1：act_create_mission（表单卡）在 auto 档同样直接放行', async () => {
     const { a } = setup();
     a.state.gateDone = true;
-    a.state.autoLevel = 'auto';
+    a.state.autoLevel = 'full';
     a.send('帮我建个任务');
     await Promise.resolve();
     interruptAskTool('act_create_mission', 'call_00_cre');
@@ -1164,19 +1164,19 @@ describe('三档自主权（批I-2，原型 autoPop：always/once/auto）', () =
   it('newSession 清 autoApproved 但不重置 autoLevel（全局偏好）；setAutoLevel 切档即清积累', () => {
     const { a } = setup();
     a.state.autoApproved.push('act_remind');
-    a.state.autoLevel = 'auto';
+    a.state.autoLevel = 'full';
     a.newSession();
     expect(a.state.autoApproved).toEqual([]);
-    expect(a.state.autoLevel).toBe('auto'); // 原型口径：自主权跨会话保留
+    expect(a.state.autoLevel).toBe('full'); // 原型口径：自主权跨会话保留
     a.state.autoApproved.push('act_remind');
-    a.setAutoLevel('always');
-    expect(a.state.autoLevel).toBe('always');
+    a.setAutoLevel('ask');
+    expect(a.state.autoLevel).toBe('ask');
     expect(a.state.autoApproved).toEqual([]); // 切档即重置（autoDid=false 同义）
   });
 });
 
-describe('第四档「自动改文件」：刷新后不回退（写文件总板 v1.2 Q7-1，2026-12-06）', () => {
-  it('落盘的是 fileauto：重建后用 assistant 仍是 fileauto（不能悄悄退回每次都问）', () => {
+describe('运行模式刷新后不回退（Q3-1，2026-12-10：四项照 ZCode，旧档位按表迁移）', () => {
+  it('落盘的 fileauto 重建后迁移成 self（不能悄悄退回「先问」）', () => {
     // 这个测试文件跑在 node 环境（没有 localStorage）：临时垫一个最小的存储，
     // 让「刷新后从存储恢复档位」这条路径真的走一遍
     const saved = new Map<string, string>();
@@ -1192,7 +1192,7 @@ describe('第四档「自动改文件」：刷新后不回退（写文件总板 
     try {
       stub.setItem(key.replace(':thread:', ':autoLevel:'), 'fileauto');
       const a = useAssistant({ persistKey: key });
-      expect(a.state.autoLevel).toBe('fileauto');
+      expect(a.state.autoLevel).toBe('self');
     } finally {
       if (previous === undefined) {
         delete g.localStorage;
@@ -1200,6 +1200,41 @@ describe('第四档「自动改文件」：刷新后不回退（写文件总板 
         g.localStorage = previous;
       }
     }
+  });
+
+  const restore = (saved: string) => {
+    const savedMap = new Map<string, string>();
+    const stub = {
+      getItem: (k: string) => savedMap.get(k) ?? null,
+      setItem: (k: string, v: string) => void savedMap.set(k, String(v)),
+      removeItem: (k: string) => void savedMap.delete(k)
+    };
+    const g = globalThis as unknown as { localStorage?: unknown };
+    const previous = g.localStorage;
+    g.localStorage = stub;
+    try {
+      const key = 'assistant:thread:migrate-test';
+      stub.setItem(key.replace(':thread:', ':autoLevel:'), saved);
+      return useAssistant({ persistKey: key }).state.autoLevel;
+    } finally {
+      if (previous === undefined) {
+        delete g.localStorage;
+      } else {
+        g.localStorage = previous;
+      }
+    }
+  };
+
+  it('旧档位按表迁移：always→ask / once→self / auto→full，新四项原样保留', () => {
+    expect(restore('always')).toBe('ask');
+    expect(restore('once')).toBe('self');
+    expect(restore('auto')).toBe('full');
+    expect(restore('fileauto')).toBe('self');
+    expect(restore('ask')).toBe('ask');
+    expect(restore('self')).toBe('self');
+    expect(restore('plan')).toBe('plan');
+    expect(restore('full')).toBe('full');
+    expect(restore('乱填的值')).toBe('ask');
   });
 });
 
@@ -1212,11 +1247,11 @@ describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
   }
 
-  it('写文件 / 改文件 / 列目录：全自动档下卡照样停着等人点，不发 resume、不弹「全自动」提示', async () => {
+  it('写文件 / 改文件 / 列目录：完全访问档下卡照样停着等人点，不发 resume、不弹「完全访问」提示', async () => {
     for (const tool of ['write_file', 'edit_file', 'list_files']) {
       const { a, toasts } = setup();
       a.state.gateDone = true;
-      a.state.autoLevel = 'auto';
+      a.state.autoLevel = 'full';
       a.send('把对比写成文件');
       await Promise.resolve();
       interruptAskTool(tool, `call_00_${tool}`);
@@ -1227,15 +1262,15 @@ describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q
       expect(a.cur()!.phase, tool).toBe('waiting');
       expect(a.cur()!.hitl?.cardState, tool).toBe('pending');
       expect(lastInput?.resume, tool).toBeUndefined();
-      expect(toasts.some((t) => t.includes('全自动')), tool).toBe(false);
+      expect(toasts.some((t) => t.includes('完全访问')), tool).toBe(false);
       await drain(a);
     }
   });
 
-  it('对照：同一个全自动档下，名单外的工具照旧自动放行（上一条不是因为档位没生效）', async () => {
+  it('对照：同一个完全访问档下，名单外的工具照旧自动放行（上一条不是因为档位没生效）', async () => {
     const { a } = setup();
     a.state.gateDone = true;
-    a.state.autoLevel = 'auto';
+    a.state.autoLevel = 'full';
     a.send('确认导出这份报表');
     await Promise.resolve();
     interruptAskTool('confirm_export', 'call_00_ctl');
@@ -1246,10 +1281,10 @@ describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
   });
 
-  it('卡上没带工具名（metadata 与 reason 都缺）：全自动档也不替你点——证明不了它不是写文件', async () => {
+  it('卡上没带工具名（metadata 与 reason 都缺）：完全访问档也不替你点——证明不了它不是写文件', async () => {
     const { a } = setup();
     a.state.gateDone = true;
-    a.state.autoLevel = 'auto';
+    a.state.autoLevel = 'full';
     a.send('把对比写成文件');
     await Promise.resolve();
     liveHandlers!.onFinished?.({ type: 'interrupt', interrupts: [{ id: 'th-1:call_00_nn', toolCallId: 'call_00_nn', message: '确认执行' }] });
@@ -1265,7 +1300,7 @@ describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q
   it('卡上没带 toolName、reason 里写着工具名：按 reason 认——reason 是 write_file 时不放行', async () => {
     const { a } = setup();
     a.state.gateDone = true;
-    a.state.autoLevel = 'auto';
+    a.state.autoLevel = 'full';
     a.send('把对比写成文件');
     await Promise.resolve();
     liveHandlers!.onFinished?.({ type: 'interrupt', interrupts: [{ id: 'th-1:call_00_rn', toolCallId: 'call_00_rn', reason: 'write_file', message: '确认执行' }] });

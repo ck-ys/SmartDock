@@ -55,11 +55,12 @@ class P10JdbcStoreTest {
     /** 受控账号：仅 CONNECT + agentscope USAGE + 三表 DML，无任何 DDL 权限（已 psql 实证 CREATE 被拒） */
     private static DataSource controlledDataSource() {
         PGSimpleDataSource ds = new PGSimpleDataSource();
-        ds.setServerNames(new String[]{"127.0.0.1"});
-        ds.setPortNumbers(new int[]{5432});
-        ds.setDatabaseName("smartdock");
-        ds.setUser("postgres");
-        ds.setPassword("postgres");
+        // p0probe 可在任意实验库上跑：-Dp0.pg.host/port/database/user/password 覆盖，默认仍是本机旧口径
+        ds.setServerNames(new String[]{System.getProperty("p0.pg.host", "127.0.0.1")});
+        ds.setPortNumbers(new int[]{Integer.getInteger("p0.pg.port", 5432)});
+        ds.setDatabaseName(System.getProperty("p0.pg.database", "smartdock"));
+        ds.setUser(System.getProperty("p0.pg.user", "postgres"));
+        ds.setPassword(System.getProperty("p0.pg.password", "postgres"));
         // 官方 checkTableExists 按 current_schema() 判定；裸表名 DML 也靠 search_path 定位
         ds.setCurrentSchema("agentscope");
         return ds;

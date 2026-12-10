@@ -11,6 +11,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>前端输入条常驻档位（每次/同类一次/全自动）经 AGUI {@code forwardedProps.autoLevel}
  * 逐请求上行；建 agent 时按本表决定写类工具的权限规则：</p>
  * <ul>
+ *   <li><b>Q3-1（2026-12-10）起前端四项照 ZCode</b>：{@code ask}（先问，默认）/
+ *       {@code self}（自主：写文件直接执行、其它同类问过一次才免问）/
+ *       {@code plan}（计划：先出计划，确认前不许写）/{@code full}（完全访问，前端开启前勾风险）；</li>
  *   <li>{@code always}（默认）：写类工具弹确认卡，行为与批W2 之前一致；</li>
  *   <li>{@code once}：本会话内确认过一次的同名工具，下一轮直接放行（按工具名记键）；</li>
  *   <li>{@code auto}：写类工具一律直接放行（审计仍有会话记录，提示文案显式告知）；</li>
@@ -29,6 +32,20 @@ public final class AssistantAutonomyHolder {
     public static final String AUTO = "auto";
     /** 第四档「自动改文件」：只放开写 / 改文件（写文件总板 v1.2 Q7-1，2026-12-06） */
     public static final String FILE_AUTO = "fileauto";
+
+    // ---- 沙箱欠账清点板 Q3-1（2026-12-10）：运行模式照 ZCode 四项 ----
+    /** 先问（默认）：每次写操作都先确认（=旧 always） */
+    public static final String ASK = "ask";
+    /**
+     * 自主：写 / 改文件直接执行（自动留底、可撤回），其它写操作同类问过一次就不再问。
+     * 它把旧「同类只问一次」与「自动改文件」两档并成一档——两者都属「少确认」，
+     * 且 ZCode 只有四档；旧的 once / fileauto 仍按原名收（老前端不迁移也不放宽）。
+     */
+    public static final String SELF = "self";
+    /** 计划：先出计划、用户确认前不执行写操作（只读照常） */
+    public static final String PLAN = "plan";
+    /** 完全访问：写操作一律直接执行（=旧 auto）；前端开启前要做风险确认 */
+    public static final String FULL = "full";
     /** 第四档放开的工具：与板上原文「写 / 改文件不弹卡，其它操作照旧」一一对应 */
     private static final Set<String> FILE_AUTO_TOOLS = Set.of("write_file", "edit_file");
 
@@ -50,6 +67,8 @@ public final class AssistantAutonomyHolder {
      * 调官方 {@code replacePermissionContext} 把新规则装进该会话持久化 state。</p>
      */
     private static final Map<String, Boolean> RULE_INSTALL_PENDING = new ConcurrentHashMap<>();
+    /** threadId → 计划模式下「这一轮的计划已被用户确认」（仅确认后的续跑放行；新消息清掉） */
+    private static final Map<String, Boolean> PLAN_CONFIRMED = new ConcurrentHashMap<>();
     private static final int CAP = 50_000;
 
     /**
@@ -85,27 +104,39 @@ public final class AssistantAutonomyHolder {
 
     private static void evictIfCrowded() {
         if (LEVEL.size() > CAP || LAST_BUILT.size() > CAP || APPROVED.size() > CAP
-            || APPROVED_GEN.size() > CAP || BUILT_GEN.size() > CAP || RULE_INSTALL_PENDING.size() > CAP) {
+            || APPROVED_GEN.size() > CAP || BUILT_GEN.size() > CAP || RULE_INSTALL_PENDING.size() > CAP
+            || PLAN_CONFIRMED.size() > CAP) {
             LEVEL.clear();
             LAST_BUILT.clear();
             APPROVED.clear();
             APPROVED_GEN.clear();
             BUILT_GEN.clear();
             RULE_INSTALL_PENDING.clear();
+            PLAN_CONFIRMED.clear();
         }
     }
 
-    /** 上行解析：只认 auto / once / fileauto，其余（含 null/乱填）一律按默认 always——不能靠伪造参数放宽权限 */
+    /**
+     * 上行解析：认 {@code ask / self / plan / full}（Q3-1 新四档），也继续认旧的
+     * {@code auto / once / fileauto}（老前端不迁移也不放宽）；其余（含 null / 乱填）一律按默认
+     * always——不能靠伪造参数放宽权限。
+     */
     public static void set(String threadId, Object raw) {
         if (threadId == null || threadId.isBlank()) {
             return;
         }
         evictIfCrowded();
         String v = raw == null ? "" : String.valueOf(raw).trim().toLowerCase(Locale.ROOT);
-        if (AUTO.equals(v) || ONCE.equals(v) || FILE_AUTO.equals(v)) {
-            LEVEL.put(threadId, v);
+        if (ASK.equals(v) || SELF.equals(v) || PLAN.equals(v) || FULL.equals(v)
+            || AUTO.equals(v) || ONCE.equals(v) || FILE_AUTO.equals(v)) {
+            String previous = LEVEL.put(threadId, v);
+            if (!v.equals(previous)) {
+                // 换档作废「计划已确认」：不能在别的档里继承一次确认
+                PLAN_CONFIRMED.remove(threadId);
+            }
         } else {
             LEVEL.remove(threadId);
+            PLAN_CONFIRMED.remove(threadId);
         }
     }
 
@@ -157,13 +188,17 @@ public final class AssistantAutonomyHolder {
 
     /**
      * 写类工具是否可绕过确认卡（建规则用）：
-     * auto=全部放行；once=同名已确认过才放行；fileauto=只放 {@code write_file} / {@code edit_file}；
-     * always=一律不放行。
+     * full=全部放行；self=写 / 改文件直接放行，其它工具同类确认过才放行；plan=一律不放行（等计划确认）；
+     * ask/always=一律不放行。旧档位口径不变：once=同名已确认过才放行；fileauto=只放写 / 改文件；
+     * auto=全部放行。
      */
     public static boolean autoAllows(String threadId, String toolName) {
         String lv = level(threadId);
-        if (AUTO.equals(lv)) {
+        if (FULL.equals(lv) || AUTO.equals(lv)) {
             return true;
+        }
+        if (SELF.equals(lv)) {
+            return FILE_AUTO_TOOLS.contains(toolName) || isApproved(threadId, toolName);
         }
         if (FILE_AUTO.equals(lv)) {
             return FILE_AUTO_TOOLS.contains(toolName);
@@ -172,12 +207,40 @@ public final class AssistantAutonomyHolder {
     }
 
     /**
-     * 第四档「自动改文件」放不放这个工具（建权限规则用）：只有这一档、只有写 / 改文件两个。
-     * <b>全自动档不放写文件</b>（写文件拍板板 Q7-1 之前的硬规矩：写文件永远弹卡），所以别拿
-     * {@link #autoAllows} 当这张网——它在 auto 档对一切都返回 true。
+     * 「自动改文件」放不放这个工具（建权限规则用）：self / fileauto 两档、只有写 / 改文件两个。
+     * <b>完全访问 / 旧全自动档不放写文件</b>（写文件拍板板 Q7-1 之前的硬规矩：写文件永远弹卡），
+     * 所以别拿 {@link #autoAllows} 当这张网——它在 full 档对一切都返回 true。
      */
     public static boolean fileAutoAllows(String threadId, String toolName) {
-        return FILE_AUTO.equals(level(threadId)) && FILE_AUTO_TOOLS.contains(toolName);
+        String lv = level(threadId);
+        return (SELF.equals(lv) || FILE_AUTO.equals(lv)) && FILE_AUTO_TOOLS.contains(toolName);
+    }
+
+    /** 计划模式下「先交计划、确认前不许写」是否还生效（Q3-1）：确认过的续跑那一轮放行 */
+    public static boolean planGateActive(String threadId) {
+        return threadId != null && PLAN.equals(level(threadId)) && !Boolean.TRUE.equals(PLAN_CONFIRMED.get(threadId));
+    }
+
+    /**
+     * 用户确认了计划：本轮续跑放行写操作（下一轮新消息重新要求先出计划）。
+     * 只对「计划」档有意义，别的档不置位（防换档后继承确认）。
+     */
+    public static void markPlanConfirmed(String threadId) {
+        if (threadId == null || threadId.isBlank()) {
+            return;
+        }
+        evictIfCrowded();
+        if (PLAN.equals(level(threadId))) {
+            PLAN_CONFIRMED.put(threadId, true);
+        }
+    }
+
+    /** 新的一轮用户消息（非确认续跑）：计划闸重新合上 */
+    public static void clearPlanConfirmed(String threadId) {
+        if (threadId == null || threadId.isBlank()) {
+            return;
+        }
+        PLAN_CONFIRMED.remove(threadId);
     }
 
     /** 这个工具属不属于「自动改文件」放行的两件（账本卡只列这两件；催办等照旧弹卡的不算自动执行） */

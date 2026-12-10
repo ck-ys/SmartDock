@@ -84,8 +84,12 @@ public interface SandboxRunner {
     Run run(Path localDir, String jobId, String command, int timeoutSeconds,
             StreamingCommandRunner.OutputListener listener) throws SandboxRunException, InterruptedException;
 
-    /** 按任务号杀沙箱（尽力而为：找不到就找带这个任务号标签的） */
-    void kill(String jobId, Duration timeout);
+    /**
+     * 按任务号杀沙箱（尽力而为：找不到就找带这个任务号标签的）。
+     * 返回这次杀成功没有——调用方的收场文案按它写，不再「失败了也写已强拆」（Q1-1·24，2026-12-10）。
+     * 没有找到任何沙箱＝没有东西可杀，也按成功算（不会留下孤儿）。
+     */
+    boolean kill(String jobId, Duration timeout);
 
     /** 清掉带我们标签、起了超过 maxAge 的沙箱；返回杀掉的个数 */
     int sweepOrphans(Duration maxAge);

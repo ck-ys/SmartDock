@@ -201,7 +201,6 @@
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/engine/core/AssistantResumeUnlockFilter.java|java.util.Collections|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/engine/core/AssistantResumeUnlockFilter.java|java.util.Enumeration|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/engine/core/AssistantRunStreamHub.java|java.util.concurrent.atomic.AtomicInteger|2",
-    "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/engine/core/AssistantRuntimeContextResolver.java|com.smartdock.assistant.engine.core.AssistantAutonomyHolder|3",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/engine/core/AssistantRuntimeContextResolver.java|com.smartdock.assistant.engine.tools.ToolIdentity|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/engine/core/AssistantRuntimeContextResolver.java|com.smartdock.assistant.engine.tools.WebSearchTools|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/engine/core/AssistantRuntimeContextResolver.java|com.smartdock.assistant.infrastructure.AssistantModelFactory|1",

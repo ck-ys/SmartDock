@@ -198,6 +198,21 @@ class PromptAssetsZeroDiffUnitTest {
         }
     }
 
+    /**
+     * Q4-1 / R3（2026-12-10）：速查卡要教模型「doc_toolbox 说做不了就换 execute」。
+     * 两份同源（classpath 与内嵌兜底）都要有，防只改一份。
+     */
+    @Test
+    @Tag("local")
+    void cheatsheetTeachesTheUnsupportedFallbackToExecute() {
+        for (String sheet : new String[] {
+            PromptAssets.sysPrompt(true),
+            PromptAssets.assembleEmbedded(true)
+        }) {
+            assertThat(sheet).as("速查卡").contains("UNSUPPORTED").contains("换 execute");
+        }
+    }
+
     /** 速查卡里某个工具的片段全文：从「tool=」那一片起，到下一个带工具名的片段头之前（「；」续片算它的） */
     private static String fragmentOf(String sheet, String tool) {
         java.util.regex.Pattern head = java.util.regex.Pattern.compile("^(?:[\u4e00-\u9fa5]+：)?([a-z_]+)=");

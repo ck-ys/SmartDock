@@ -31,12 +31,23 @@ public interface AssistantConversionTaskMapper extends BaseMapper<AssistantConve
         + " AND idempotency_key=#{key} AND del_flag='0'")
     AssistantConversionTask selectByIdempotency(@Param("tenantId") String tenantId, @Param("key") String key);
 
+    /**
+     * 下单：插入与「暂停接单」判断在同一条 SQL 里（沙箱欠账清点板 Q1-1·21，2026-12-10）。
+     *
+     * <p>原先是 service 里先 {@code isPaused()} 再插行，管理员正好在两次之间点暂停时这一单仍会被收下。
+     * 现在 {@code INSERT ... SELECT ... WHERE NOT EXISTS (暂停行)}：数据库自己决定这一单落不落，
+     * 与 {@code setPaused} 的单条 upsert 形成先后次序——谁先提交谁生效，不会「查过没暂停、插的时候已经暂停」。</p>
+     *
+     * @return 0＝被暂停挡下 / 幂等键已存在（两条都由调用方再查一次区分）
+     */
     @Insert("INSERT INTO assistant_conversion_task (id, tenant_id, user_id, thread_id, source_path,"
         + " source_name, source_bytes, target_format, status, attempts, max_attempts, idempotency_key,"
         + " create_by, create_time, update_time, del_flag)"
-        + " VALUES (#{t.id}, #{t.tenantId}, #{t.userId}, #{t.threadId}, #{t.sourcePath},"
+        + " SELECT #{t.id}, #{t.tenantId}, #{t.userId}, #{t.threadId}, #{t.sourcePath},"
         + " #{t.sourceName}, #{t.sourceBytes}, #{t.targetFormat}, 'QUEUED', 0, #{t.maxAttempts},"
-        + " #{t.idempotencyKey}, #{t.createBy}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '0')"
+        + " #{t.idempotencyKey}, #{t.createBy}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '0'"
+        + " WHERE NOT EXISTS (SELECT 1 FROM assistant_conversion_setting"
+        + "   WHERE tenant_id='000000' AND paused='1')"
         + " ON CONFLICT DO NOTHING")
     int insertOne(@Param("t") AssistantConversionTask task);
 

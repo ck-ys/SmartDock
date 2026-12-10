@@ -566,7 +566,8 @@ class AssistantRuntimeServiceUnitTest {
         }
 
         @Override
-        public void kill(String jobId, Duration timeout) {
+        public boolean kill(String jobId, Duration timeout) {
+            return true;
         }
 
         @Override

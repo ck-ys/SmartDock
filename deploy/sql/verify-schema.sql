@@ -1,6 +1,6 @@
 -- 建表自检：跑完 00..08 后执行，输出应为 0 行（没有 missing_table）
 -- 用法：psql -d smartdock -f deploy/sql/verify-schema.sql
--- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（125 张）。
+-- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（126 张）。
 -- 改了基线就按这两份重新列一遍（建表语句里的表名，一张一行）；后端测试 DeploySqlSyncTest 逐张核对，
 -- 改了 baseline 它会红。口径见 deploy/sql/initdb/README.md，别顺手手改这份清单。
 -- 排除迁移自建的备份表与白名单 dcs_changelog 之外无 dcs_ 名。
@@ -49,6 +49,7 @@ WITH expected(t) AS (VALUES
   ('public.assistant_run'),
   ('public.assistant_run_issue'),
   ('public.assistant_runtime_setting'),
+  ('public.assistant_script_job'),
   ('public.assistant_skill'),
   ('public.assistant_skill_usage'),
   ('public.assistant_user_pref'),

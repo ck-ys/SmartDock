@@ -666,6 +666,22 @@ class WorkspaceDocToolsTest {
         assertArrayEquals(original, store.rawBytes("说明.pdf", null));
     }
 
+    /**
+     * 沙箱欠账清点板 Q4-1 / R3（2026-12-10）：「这个格式做不了」要和「你没权限」分开。
+     * 模型看到 UNSUPPORTED 才知道该换 execute，看到 DENIED 只会以为被拒。
+     */
+    @Test
+    void anUnsupportedFormatOrActionIsNotReportedAsDenied() throws Exception {
+        upload("说明.pdf", pdf("Quarterly report summary"));
+
+        JsonNode out = json(tools.run(DocRequest.of("replace_text", "说明.pdf").outLabel("改字")
+            .oldText("Quarterly").newText("Annual")));
+
+        assertFalse(out.path("ok").asBoolean(), out.toString());
+        assertEquals("UNSUPPORTED", out.path("errorType").asText(),
+            "做不了 ≠ 没权限；分不开模型就只会重复重试：" + out);
+    }
+
     @Test
     void thePointsOfADocumentCanBeSavedAsWord() throws Exception {
         upload("说明.pdf", pdf("Quarterly report summary"));
@@ -748,25 +764,27 @@ class WorkspaceDocToolsTest {
         upload("费用.xlsx", xlsx());
         upload("合同.docx", docx());
         List<Object[]> cases = new ArrayList<>();
-        cases.add(new Object[]{inspect("没有这个.xlsx"), "不存在"});
+        // 第三列=期望的 errorType：参数 / 业务拒绝是 DENIED；「这种格式做不了」是 UNSUPPORTED
+        // （Q4-1 / R3 2026-12-10：分开报，模型才知道该换 execute 而不是重复重试）
+        cases.add(new Object[]{inspect("没有这个.xlsx"), "不存在", "DENIED"});
         cases.add(new Object[]{DocRequest.of("set_column", "合同.docx").outLabel("x").column("金额")
-            .columnOp("divide").factor(2.0), "Excel"});
-        cases.add(new Object[]{DocRequest.of("replace_text", "费用.xlsx").outLabel("x"), "要替换的文字"});
+            .columnOp("divide").factor(2.0), "Excel", "UNSUPPORTED"});
+        cases.add(new Object[]{DocRequest.of("replace_text", "费用.xlsx").outLabel("x"), "要替换的文字", "DENIED"});
         cases.add(new Object[]{DocRequest.of("set_column", "费用.xlsx").column("金额").columnOp("divide")
-            .factor(2.0), "改动说明"});
-        cases.add(new Object[]{DocRequest.of("save_as", "费用.xlsx"), "改动说明"});
-        cases.add(new Object[]{DocRequest.of("bogus_action", "费用.xlsx"), "动作"});
+            .factor(2.0), "改动说明", "DENIED"});
+        cases.add(new Object[]{DocRequest.of("save_as", "费用.xlsx"), "改动说明", "DENIED"});
+        cases.add(new Object[]{DocRequest.of("bogus_action", "费用.xlsx"), "动作", "DENIED"});
         cases.add(new Object[]{DocRequest.of("set_column", "费用.xlsx").outLabel("x").column("金额")
-            .columnOp("hack").factor(2.0), "column_op"});
+            .columnOp("hack").factor(2.0), "column_op", "DENIED"});
         cases.add(new Object[]{DocRequest.of("set_column", "费用.xlsx").outLabel("x").column("部门")
-            .columnOp("replace_map"), "mapping"});
-        cases.add(new Object[]{DocRequest.of("save_as", "费用.xlsx").outLabel("../逃出去"), "改动说明"});
-        cases.add(new Object[]{DocRequest.of("save_as", null).outLabel("x"), "path"});
+            .columnOp("replace_map"), "mapping", "DENIED"});
+        cases.add(new Object[]{DocRequest.of("save_as", "费用.xlsx").outLabel("../逃出去"), "改动说明", "DENIED"});
+        cases.add(new Object[]{DocRequest.of("save_as", null).outLabel("x"), "path", "DENIED"});
         for (Object[] c : cases) {
             JsonNode out = json(tools.run((DocRequest) c[0]));
             String what = ((DocRequest) c[0]).action() + " " + ((DocRequest) c[0]).path();
             assertFalse(out.path("ok").asBoolean(), what + " 应当拒: " + out);
-            assertEquals("DENIED", out.path("errorType").asText(), what + ": " + out);
+            assertEquals((String) c[2], out.path("errorType").asText(), what + ": " + out);
             assertTrue(out.path("message").asText().contains((String) c[1]),
                 what + " 的话里要有「" + c[1] + "」: " + out);
         }

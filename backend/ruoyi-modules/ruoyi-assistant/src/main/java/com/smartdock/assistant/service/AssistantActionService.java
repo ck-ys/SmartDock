@@ -44,6 +44,13 @@ public class AssistantActionService {
      */
     public static final String STATUS_REVOKED = "REVOKED";
     /**
+     * 待撤回（沙箱欠账清点板 Q1-1·14，2026-12-10）：撤回要同时改库和改盘，做不到一个事务。
+     * 先把意图写成这一状态并立刻提交，再动业务对象；进程在中间被杀，巡检看得出这一行还要补做。
+     */
+    public static final String STATUS_REVOKING = "REVOKING";
+    /** 巡检补做失败：没撤成，但也不冒充已撤回；用户可以再点一次（撤回入口接受这一状态） */
+    public static final String STATUS_REVOKE_FAILED = "REVOKE_FAILED";
+    /**
      * 三批④：可撤回工具白名单（完成卡只给这两类出撤回按钮）。save_memory 走
      * {@link AssistantMemoryService#remove}（本模块直删，属主谓词 SQL）；create_task
      * 走 SPI {@code BizToolProvider.revoke}（ToolProvider override，DRAFT 条件删除 CAS）。
@@ -375,26 +382,30 @@ public class AssistantActionService {
         return out;
     }
 
-    /** 执行成功的写 / 改文件行 + 尾段能读出文件与版本 = 这一行能按文件撤回；其余一律 null */
+    /** 可撤回/补做的写文件行：执行成功、待撤回或上次撤回失败；尾段能读出文件与版本 */
     private static FileRef fileRefOf(AssistantAction row) {
-        if (!AssistantAutonomyHolder.isFileAutoTool(row.getToolName()) || !STATUS_DONE.equals(row.getStatus())) {
+        String status = row.getStatus();
+        boolean revocable = STATUS_DONE.equals(status) || STATUS_REVOKING.equals(status)
+            || STATUS_REVOKE_FAILED.equals(status);
+        if (!AssistantAutonomyHolder.isFileAutoTool(row.getToolName()) || !revocable) {
             return null;
         }
         return parseFileRef(row.getResultSummary());
     }
 
     /**
-     * 撤回一次自动执行的操作（三批④，2026-11-01）。
+     * 撤回一次自动执行的操作（三批④，2026-11-01；14 号补偿重做，2026-12-10）。
      *
      * <p>租户源=登录快照（controller 传 {@code LoginHelper.getLoginUser().getTenantId()}，
      * 与账本执行行 tenant_id 同源——建行时即快照；不做任何动态租户解析：超管切租户态
      * 动态值≠快照会查不到行→403，可撤回功能失效）。行归属不符 fail-closed 403（不误删）。</p>
      *
-     * <p>分流人话：REVOKED→已撤回过；FAILED/REJECTED→只有执行成功的能撤；无尾段锚点→
-     * 没有可撤回的业务对象。业务动作（记忆行删/草稿删）与 markRevoked 同事务：业务失败
-     * 抛出即回滚，REVOKED 不落。</p>
+     * <p><b>为什么不再整套包事务</b>：业务动作里包含磁盘操作（文件退回），它跟数据库不可能同提交。
+     * 原来的 {@code @Transactional} 只保证「库回滚」，盘上已经恢复的内容退不回去。现在改成三拍：
+     * ① 先把行改成 {@link #STATUS_REVOKING} 并且这条 UPDATE 单独提交；② 再动业务对象；③ 成功才落 REVOKED。
+     * 中间进程被杀，行停在 REVOKING，由 {@link #sweepPendingRevokes()} 补做；当场失败则退回 DONE，
+     * 用户看到的是「没撤成」，不是「撤了一半」。</p>
      */
-    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public String revoke(String tenantId, Long userId, Long actionId) {
         AssistantAction row = actionMapper.selectById(actionId);
         if (row == null || !tenantId.equals(row.getTenantId()) || !userId.equals(row.getUserId())) {
@@ -403,47 +414,102 @@ public class AssistantActionService {
         if (STATUS_REVOKED.equals(row.getStatus())) {
             throw new ServiceException("该操作已撤回过");
         }
+        boolean retry = STATUS_REVOKING.equals(row.getStatus()) || STATUS_REVOKE_FAILED.equals(row.getStatus());
         FileRef file = fileRefOf(row);
         Long refId = parseRefId(row.getResultSummary());
-        if (file == null && !canRevoke(row.getStatus(), refId, row.getToolName())) {
+        boolean revocable = file != null
+            || (refId != null && REVOCABLE_TOOLS.contains(row.getToolName()) && (STATUS_DONE.equals(row.getStatus()) || retry));
+        if (!revocable) {
             if (STATUS_FAILED.equals(row.getStatus()) || STATUS_REJECTED.equals(row.getStatus())) {
                 throw new ServiceException("只有执行成功的操作能撤");
             }
             throw new ServiceException("该操作没有可撤回的业务对象");
         }
-        String message = "已撤回";
+        // ① 先写「待撤回」：这条 UPDATE 不包事务，立刻落库。崩在下一步，巡检还能补。
+        actionMapper.markRevoking(row.getId(), userId);
+        String message;
+        try {
+            message = performRevoke(tenantId, userId, row, file, refId);
+        } catch (RuntimeException e) {
+            // 当场没撤成：退回 DONE（没动过就还是「能再点一次」），原样抛给人看
+            actionMapper.markRevokeBack(row.getId());
+            throw e;
+        }
+        // ③ 业务对象已经撤掉，才落「已撤回」
+        actionMapper.markRevoked(row.getId(), userId);
+        return message;
+    }
+
+    /** 撤回的业务动作本体（当场撤回与巡检补做共用一份，避免两条路写法分叉） */
+    private String performRevoke(String tenantId, Long userId, AssistantAction row, FileRef file, Long refId) {
         if (file != null) {
             // 第四档自动改文件的撤回（写文件总板 v1.2 Q7-1）：把文件退回这次写入之前的样子。
             // 归属：账本行已核是本人的；storeFor 再核一遍这个会话确实是本人的（不是本人一律 404）。
-            // 文件被后来改动过 / 已经不在了，由存储层拒绝（抛出即回滚，REVOKED 不落，文件也不动）。
-            // 存储层的 WorkspaceFileException 只有文件接口自己那一个控制器认，这里要换成全局认的人话异常。
+            // 文件被后来改动过 / 已经不在了，由存储层拒绝（抛出即退回 DONE，REVOKED 不落，文件也不动）。
+            // undoWrite 已改成幂等：巡检补做时「上次已经撤过」按成功算，不会因为版本号变了就误判。
             try {
-                message = workspaceFileService.undoAutoWrite(tenantId, userId, row.getThreadId(), file.path(), file.version());
+                return workspaceFileService.undoAutoWrite(tenantId, userId, row.getThreadId(), file.path(), file.version());
             } catch (WorkspaceFileException e) {
                 throw new ServiceException(e.getMessage(), e.status());
             }
-        } else if ("save_memory".equals(row.getToolName())) {
+        }
+        if ("save_memory".equals(row.getToolName())) {
             // 记忆行删除：属主谓词在 SQL（删别人=0 行）；0 行=已不在（记忆页手删过）
             if (!memoryService.remove(tenantId, userId, refId)) {
                 throw new ServiceException("这条记忆已经不在了（可能已在记忆页手动删除）");
             }
-        } else {
-            com.smartdock.assistant.spi.BizToolProvider provider = findProvider(row.getToolName());
-            if (provider == null) {
-                throw new ServiceException("找不到该操作对应的功能模块，无法撤回");
-            }
-            com.smartdock.assistant.spi.BizToolCall call = new com.smartdock.assistant.spi.BizToolCall();
-            call.setToolName(row.getToolName());
-            call.setTenantId(tenantId);
-            call.setUserId(userId);
-            call.setThreadId(row.getThreadId());
-            com.smartdock.assistant.spi.BizToolResult r = provider.revoke(row.getToolName(), refId, call);
-            if (r == null || !r.isOk()) {
-                throw new ServiceException(r == null || r.getMessage() == null ? "撤回失败，请稍后重试" : r.getMessage());
+            return "已撤回";
+        }
+        com.smartdock.assistant.spi.BizToolProvider provider = findProvider(row.getToolName());
+        if (provider == null) {
+            throw new ServiceException("找不到该操作对应的功能模块，无法撤回");
+        }
+        com.smartdock.assistant.spi.BizToolCall call = new com.smartdock.assistant.spi.BizToolCall();
+        call.setToolName(row.getToolName());
+        call.setTenantId(tenantId);
+        call.setUserId(userId);
+        call.setThreadId(row.getThreadId());
+        com.smartdock.assistant.spi.BizToolResult r = provider.revoke(row.getToolName(), refId, call);
+        if (r == null || !r.isOk()) {
+            throw new ServiceException(r == null || r.getMessage() == null ? "撤回失败，请稍后重试" : r.getMessage());
+        }
+        return "已撤回";
+    }
+
+    /**
+     * 巡检补做「待撤回」（Q1-1·14）：每 2 分钟捞一次停在 REVOKING 超过 1 分钟的行——正常撤回是秒级的，
+     * 停这么久只可能是进程在中间被杀。补做成功落 REVOKED；补不成落 REVOKE_FAILED 并写明原因，
+     * 用户在页面上再点一次即可重试，不会永远停在「待撤回」。
+     */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 120_000L)
+    public void sweepPendingRevokes() {
+        List<AssistantAction> rows;
+        try {
+            rows = actionMapper.selectRevoking(20);
+        } catch (RuntimeException e) {
+            log.warn("[AssistantAction] 待撤回巡检读取失败: {}", e.getMessage());
+            return;
+        }
+        for (AssistantAction row : rows) {
+            try {
+                FileRef file = fileRefOf(row);
+                Long refId = parseRefId(row.getResultSummary());
+                if (file == null && (refId == null || !REVOCABLE_TOOLS.contains(row.getToolName()))) {
+                    actionMapper.markRevokeFailed(row.getId(), "没有可撤回的业务对象（记录过期或格式不认识）");
+                    continue;
+                }
+                performRevoke(row.getTenantId(), row.getUserId(), row, file, refId);
+                actionMapper.markRevoked(row.getId(), row.getUserId());
+                log.info("[AssistantAction] 待撤回已补做 id={} tool={}", row.getId(), row.getToolName());
+            } catch (Exception e) {
+                String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                if (reason.length() > 200) {
+                    reason = reason.substring(0, 200) + "…";
+                }
+                actionMapper.markRevokeFailed(row.getId(), reason);
+                log.warn("[AssistantAction] 待撤回补做失败 id={}: {}", row.getId(), reason);
             }
         }
-        actionMapper.markRevoked(row.getId(), userId);
-        return message;
     }
 
     /** 按 tools() 含名找 provider（撞名让位口径与注册侧一致：先到先得） */
