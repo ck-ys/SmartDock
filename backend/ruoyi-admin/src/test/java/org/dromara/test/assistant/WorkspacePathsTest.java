@@ -204,11 +204,11 @@ class WorkspacePathsTest {
         assertEquals("包.zip", WorkspacePaths.uploadName("包.zip"));
         assertEquals("脚本.py", WorkspacePaths.uploadName(" 脚本.py "));
 
-        // SERVED = 纯文本 ∪ 文档 ∪ 图片 ∪ 压缩包，恰好 13 个、逐项点清
+        // SERVED = 纯文本 ∪ 文档 ∪ 图片 ∪ 压缩包，恰好 14 个、逐项点清
         Set<String> served = WorkspacePaths.SERVED_EXTENSIONS;
-        assertEquals(Set.of("csv", "docx", "jpeg", "jpg", "json", "md", "pdf", "png", "pptx", "py",
-            "txt", "xlsx", "zip"), served, "可服务类型恰好 13 个（纯文本 5 ＋ 文档 4 ＋ 图片 3 ＋ 压缩包 1）");
-        assertEquals(13, served.size());
+        assertEquals(Set.of("csv", "docx", "jpeg", "jpg", "json", "md", "pdf", "png", "ppt", "pptx", "py",
+            "txt", "xlsx", "zip"), served, "可服务类型恰好 14 个（纯文本 5 ＋ 文档 5 ＋ 图片 3 ＋ 压缩包 1）");
+        assertEquals(14, served.size());
         // 四个集合的源码仍是 Set.of(...) 字面量：前端 servedExtGuard.test.ts 靠正则从这份源码里抠集合
 
         // 两句 hint 从集合拼、逐字钉（防名单加进集合、句子却忘了改）。
@@ -216,7 +216,7 @@ class WorkspacePathsTest {
         WorkspaceFileException hint = assertThrows(WorkspaceFileException.class,
             () -> WorkspacePaths.normalizeWritePath("a.exe"));
         assertEquals("只支持纯文本文件（csv / json / md / py / txt），不能写 .exe", hint.getMessage());
-        assertEquals("只支持纯文本（csv / json / md / py / txt）、文档（docx / pdf / pptx / xlsx）、"
+        assertEquals("只支持纯文本（csv / json / md / py / txt）、文档（docx / pdf / ppt / pptx / xlsx）、"
                 + "图片（jpeg / jpg / png）和压缩包（zip），不能传 .rar",
             assertThrows(WorkspaceFileException.class, () -> WorkspacePaths.uploadName("a.rar")).getMessage());
         assertEquals("zip 是压缩包（二进制），不能当纯文本写或改；要打包 / 解包请让助手跑脚本（zip / unzip，或 python 的 zipfile）",

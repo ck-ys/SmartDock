@@ -627,7 +627,7 @@
     </div>
     <p class="hint">内容由 AI 生成，请注意核对</p>
     <!-- 隐藏文件选择（ATTACH：白名单+10MB 前置校验在 uploadOne） -->
-    <input ref="fileInputRef" type="file" hidden multiple accept=".docx,.xlsx,.pptx,.pdf,.txt" @change="onFileChange" />
+    <input ref="fileInputRef" type="file" hidden multiple accept=".docx,.xlsx,.pptx,.ppt,.pdf,.txt" @change="onFileChange" />
     <!-- 写文件总板 v1.2 Q13-1：会话文件夹上传（类型 / 10 MB / 50 MB 预检在 planFolderUpload，后端再核一遍） -->
     <input ref="wsFileInputRef" type="file" hidden multiple :accept="wsAccept" @change="onWsFilesChange" />
     <input ref="wsDirInputRef" type="file" hidden webkitdirectory multiple :accept="wsAccept" @change="onWsFilesChange" />

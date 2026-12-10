@@ -35,7 +35,7 @@ public final class WorkspacePaths {
      * 文档类型（写文件总板 v1.2 Q1-2 / Q6-1）：能上传、能另存、能下载预览；
      * 不能当纯文本写、不能当纯文本读——要动它走文档工具箱（另存一个新文件）。
      */
-    public static final Set<String> DOCUMENT_EXTENSIONS = Set.of("xlsx", "docx", "pptx", "pdf");
+    public static final Set<String> DOCUMENT_EXTENSIONS = Set.of("xlsx", "docx", "pptx", "ppt", "pdf");
     /**
      * 图片类型（预览页重做 Q8-3，2026-12-07）：能上传、能下载、能在右栏和放大层按图显示；
      * <b>不能当纯文本写 / 读</b>（二进制），助手要动它只能另存一张新图。
@@ -242,9 +242,10 @@ public final class WorkspacePaths {
         return normalizeUploadPath(stem + "." + ext);
     }
 
-    /** 文档工具箱另存用：只收四种文档。 */
+    /** 文档工具箱另存用：只收文档白名单里的类型。 */
     public static String normalizeDocumentPath(String raw) {
-        return normalize(raw, DOCUMENT_EXTENSIONS, "另存出来的必须是 xlsx / docx / pptx / pdf 四种文档之一");
+        return normalize(raw, DOCUMENT_EXTENSIONS,
+            "另存出来的必须是 " + String.join(" / ", sorted(DOCUMENT_EXTENSIONS)) + " 文档之一");
     }
 
     /** 按扩展名认文档（纯路径判断，不碰盘） */
