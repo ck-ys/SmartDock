@@ -144,12 +144,13 @@ const hasTitle = (title: string | undefined): string => {
 </script>
 
 <style scoped lang="scss">
-/* 分组标题：不可点、不展开，只当一条小标签；左侧 24px 与二级菜单文字对齐 */
+/* 分组标题：不可点、不展开，只当一条小标签；Q9-1 二级文字起点 56，
+   标签用同一左缘（行左缩 6 + 内缩 50） */
 .menu-group-label {
   height: 24px;
   line-height: 24px;
-  margin: 6px var(--app-nav-inset) 0;
-  padding-left: 24px;
+  margin: 8px var(--app-nav-inset) 0;
+  padding-left: 50px;
   overflow: hidden;
   color: var(--app-side-text);
   font-size: var(--dcs-font-xs);

@@ -379,7 +379,7 @@
              自选关=模型段退只读组头（不放假选项），模型名/告警文案全部沿用原口径 -->
         <button
           v-if="comboShow"
-          class="btool bpill combo-pill"
+          class="btool bpill combo-pill mpill"
           :class="{ 'mpill-warn': choiceOn && defaultMissing, below: comboBelow, 'picker-open': comboPopOpen }"
           :title="comboTitle"
           :aria-expanded="comboPopOpen"
@@ -706,6 +706,9 @@ const props = defineProps<{
   blocked?: boolean;
   /** 草稿作用域：草稿态传 'draft'，真实会话传 threadId；缺省用 state.threadId */
   draftScope?: string;
+  /** 宿主显式钉死内容列宽（px）。工作台 Q5-1 固定 672（ZCode 草稿列）；
+   *  缺省沿用宿主宽档位（≥1380 → 1080，否则 900），业务会话页行为不变 */
+  colMax?: number;
 }>();
 const emit = defineEmits<{
   send: [text: string, stamp: string, fwd: Record<string, unknown>];
@@ -2042,25 +2045,47 @@ const rootEl = ref<HTMLElement | null>(null);
 const COL_STEP_HOST_W = 1380;
 let colHostObserver: ResizeObserver | null = null;
 let colHostEl: HTMLElement | null = null;
+/** 列宽唯一写入口：colMax 显式值优先（工作台 672），否则按宿主宽爬档 */
+function applyColMax(host: HTMLElement, w: number) {
+  if (props.colMax) {
+    host.style.setProperty('--dcs-col-max', `${props.colMax}px`);
+    return;
+  }
+  if (w >= COL_STEP_HOST_W) {
+    host.style.setProperty('--dcs-col-max', '1080px');
+  } else {
+    host.style.removeProperty('--dcs-col-max');
+  }
+}
 onMounted(() => {
   const host = rootEl.value?.parentElement ?? null;
-  if (!host || typeof ResizeObserver === 'undefined') {
+  if (!host) {
     return;
   }
   colHostEl = host;
+  // 首帧就写：colMax 是显式值，不依赖宿主宽；观测器首回调之前的空白期不能先按 900 渲染
+  applyColMax(host, 0);
+  if (typeof ResizeObserver === 'undefined') {
+    return;
+  }
   colHostObserver = new ResizeObserver((entries) => {
     // borderBox 口径（同 StatPanel：宿主 padding 变化不算宽变，防让位反馈环）
     const b = entries[0]?.borderBoxSize;
     const single = Array.isArray(b) ? b[0] : b;
     const w = single?.inlineSize ?? entries[0]?.contentRect.width ?? 0;
-    if (w >= COL_STEP_HOST_W) {
-      host.style.setProperty('--dcs-col-max', '1080px');
-    } else {
-      host.style.removeProperty('--dcs-col-max');
-    }
+    applyColMax(host, w);
   });
   colHostObserver.observe(host, { box: 'border-box' });
 });
+// 宿主可能原地切换形态（同一实例 v-show 保活）：colMax 变化时立即重写/归还
+watch(
+  () => props.colMax,
+  () => {
+    if (colHostEl) {
+      applyColMax(colHostEl, colHostEl.getBoundingClientRect().width);
+    }
+  }
+);
 onBeforeUnmount(() => {
   colHostObserver?.disconnect();
   colHostEl?.style.removeProperty('--dcs-col-max');
@@ -3484,6 +3509,11 @@ html.dark .brow .btool.bicon.wbtn.on {
   .bpill .tlabel {
     font-size: 13px;
   }
+  /* Q5-1（2026-12-11）：模型 pill 的文字档现在一直显示（含 390），绿色充能条只剩重复信息；
+     旧规则只对「非模型 pill」隐藏 tprog，模型 pill 补上后桌面会多出一根绿竖条 */
+  .bpill.mpill .tprog {
+    display: none;
+  }
   /* 题9 案1：自主权档位常驻按钮（紧挨＋，图标+档名+下拉箭头）——弹层锚在按钮上方 */
   .modewrap {
     position: relative;
@@ -4815,6 +4845,33 @@ html.dark .brow .btool.bicon.wbtn.on {
   .brow .bpill.mpill .tlabel,
   .brow .bpill.mpill .bchev {
     display: none;
+  }
+}
+/* Q5-1 手机档（板 图 Q5-2 / STEP 2 验收）：模型名必须完整可见。
+   ≤399 旧口径是「收成图标」，390 实测只剩 19px 小胶囊，用户不知道当前在用谁。
+   这里改为完整文字：腾 34px = 隐藏上下文环（31，数值在状态弹层里仍可看）+ 间隙 3→2（5），
+   文字降到 12px（六档下限）实测 143px；390 行内实测 312/316 放得下，不挤发送键。 */
+@container (max-width: 430px) {
+  .brow {
+    gap: 2px;
+
+    .ring-btn {
+      display: none;
+    }
+    .bpill.mpill .tlabel {
+      display: inline;
+      max-width: none;
+      font-size: 12px;
+    }
+  }
+}
+/* 360 级真窄屏：模型名已常显，再留联网/自主权两个钮会溢出——这两个功能在 ➕ 面板里仍可操作 */
+@container (max-width: 340px) {
+  .brow {
+    .modewrap,
+    .wbtn {
+      display: none;
+    }
   }
 }
 /* G2 问题②：mlock 徽标豁免批4 Q7 折叠——锁定的模型名是徽标唯一信息，收成图标

@@ -1,7 +1,6 @@
 {
   "allow": {
     "src/assets/styles/dcs-agent-automation.scss|font|11px": 2,
-    "src/assets/styles/dcs-agent-automation.scss|font|24px": 1,
     "src/assets/styles/dcs-agent-automation.scss|radius|5px": 1,
     "src/assets/styles/dcs-agent-automation.scss|radius|6px": 1,
     "src/assets/styles/dcs-list-cards.scss|radius|10px": 1,
@@ -155,7 +154,6 @@
     "src/views/smartdock/agent/mcp/McpPanel.vue|radius|5px": 1,
     "src/views/smartdock/agent/settings.vue|font|10px": 1,
     "src/views/smartdock/agent/settings.vue|font|11px": 26,
-    "src/views/smartdock/agent/settings.vue|font|18px": 3,
     "src/views/smartdock/agent/settings.vue|radius|10px": 1,
     "src/views/smartdock/agent/settings.vue|radius|3px": 1,
     "src/views/smartdock/agent/settings.vue|radius|50%": 1,

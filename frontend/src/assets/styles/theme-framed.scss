@@ -104,12 +104,13 @@
      真机把 8/12 放大 4 倍并排比过，1440 宽下几乎看不出差别，不值得为这 4px 引一条新规则 */
   --app-card-radius: 8px;
   --app-control-radius: 8px;
-  --app-nav-radius: 8px; // 导航药丸专用：不跟控件圆角走
-  /* 导航行：波一按蓝本对齐 shadcn 32px（2026-10-27 拍板 Q1=甲），左右留 6px 让药丸不顶边 */
-  --app-nav-row-h: 32px;
+  --app-nav-radius: 6px; // 导航药丸专用：不跟控件圆角走（Q9-1：8→6，不再像长胶囊）
+  /* 导航行：Q9-1 把一把尺子拆三档——一级 36 / 二级 30；间距/内缩不变 */
+  --app-nav-row-h: 36px;
+  --app-nav-row-h-child: 30px;
   --app-nav-row-gap: 4px;
   --app-nav-inset: 6px;
-  --app-nav-icon: 18px;
+  --app-nav-icon: 16px;
   --app-card-border: 1px solid var(--app-border);
   --app-card-shadow: 0 1px 3px rgba(15, 23, 42, 0.07);
   --app-shadow-sm: none;
@@ -706,6 +707,40 @@ body {
 #app .sidebar-container .el-menu--vertical > div > .el-sub-menu > .el-sub-menu__title {
   color: var(--app-side-text);
   font-weight: 500;
+  /* Q9-1：一级文字起点 48→38（图标 16 + 间隙 8，行内左缩 8） */
+  padding-left: 8px !important;
+}
+
+#app .sidebar-container .el-menu--vertical > .el-menu-item .svg-icon,
+#app .sidebar-container .el-menu--vertical > a > .el-menu-item .svg-icon,
+#app .sidebar-container .el-menu--vertical > div > a > .el-menu-item .svg-icon,
+#app .sidebar-container .el-menu--vertical > .el-sub-menu > .el-sub-menu__title .svg-icon,
+#app .sidebar-container .el-menu--vertical > div > .el-sub-menu > .el-sub-menu__title .svg-icon {
+  margin-right: 8px;
+}
+
+/* Q9-1 二级：行 30 / 字 13 / 图标 14；文字起点实测 56（24 缩进 + 14 图标 + 12 间隙） */
+#app .sidebar-container .nest-menu .el-menu-item,
+#app .sidebar-container .nest-menu .el-sub-menu__title {
+  height: var(--app-nav-row-h-child) !important;
+  line-height: var(--app-nav-row-h-child) !important;
+  font-size: 13px;
+}
+
+#app .sidebar-container .nest-menu .svg-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 12px;
+}
+
+/* 折叠成 48px 图标轨时回到居中：上面的一级 8px 左缩只服务展开态 */
+#app .sidebar-container .el-menu--collapse .el-menu-item,
+#app .sidebar-container .el-menu--collapse .el-sub-menu__title {
+  padding-left: 0 !important;
+}
+
+#app .sidebar-container .el-menu--collapse .svg-icon {
+  margin-right: 0;
 }
 
 #app .sidebar-container .el-menu-item:hover,

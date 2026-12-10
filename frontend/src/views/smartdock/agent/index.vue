@@ -4,6 +4,8 @@
     <header class="ag-top">
       <span class="brand"><BrandMark :size="22" /> 智能体工作台</span>
       <span class="sp"></span>
+      <!-- Q5-1 手机档（板 图 Q5-2）：≤992 左栏变抽屉，顶栏必须留一个常驻「历史会话」入口 -->
+      <button class="tb-btn hist-btn" type="button" @click="wsRef?.openSide()"><IconSpan name="history" :size="13" /> 历史会话</button>
       <button v-if="canAudit" class="tb-btn" type="button" @click="go('/agent/settings?s=audit')"><IconSpan name="clipboard" :size="13" /> 审计</button>
       <button class="tb-btn" type="button" @click="go('/index')"><IconSpan name="arrow-up-right" :size="13" /> 返回业务系统</button>
     </header>
@@ -25,40 +27,30 @@
 
       <template #intro-foot>
         <div class="ag-dcol">
-          <section class="ag-strip" aria-label="技能">
-            <div class="ag-strip-h">
-              <b>技能</b>
-              <em>点一张，直接开工</em>
-              <button type="button" class="ag-strip-n" @click="go('/agent/settings?s=skills')">全部 {{ catalog.length }} 个 →</button>
-            </div>
-            <!-- 2026-11-10 Q3=乙：坏数据只在真有坏的时候说一句；没有就一个字都不占 -->
-            <p v-if="skillFailed > 0" class="ui-error ag-strip-warn">
-              技能库里有 {{ skillFailed }} 个加载失败，已按其余技能继续——多半是那条数据的「名称」或「说明」为空。
-            </p>
-            <!-- 三张：最近用过的排前，技能库补足；数据全来自 /skills/recent ∪ /skills，没有一张是写死的 -->
-            <div v-if="cando.length" class="ag-cards">
-              <article
+          <section class="ag-chips-wrap" aria-label="建议任务">
+            <div v-if="cando.length" class="ag-chips">
+              <button
                 v-for="s in cando"
                 :key="s.id"
-                class="ag-card"
-                role="button"
-                tabindex="0"
+                type="button"
+                class="ag-chip"
                 :aria-label="`用「${s.name}」开个头`"
                 @click="pick(s)"
                 @mouseenter="onCardEnter(s)"
                 @mouseleave="onCardLeave(s)"
-                @keydown.enter="pick(s)"
-                @keydown.space.prevent="pick(s)"
               >
-                <div class="ag-card-hd">
-                  <span class="ag-tile" aria-hidden="true">{{ s.name.slice(0, 1) }}</span>
-                  <b class="ag-card-n">{{ s.name }}</b>
-                </div>
-                <p class="ag-card-d" :title="skillDesc(s.desc)">{{ skillDesc(s.desc) }}</p>
-                <div class="ag-card-m">{{ s.source === 'recent' ? `你用过 ${s.count} 次` : '技能库' }}</div>
-              </article>
+                {{ s.name }}
+              </button>
             </div>
             <p v-else class="ag-strip-empty">{{ stripEmptyText }}</p>
+            <!-- 坏数据只在真有坏的时候说一句；没有就一个字都不占 -->
+            <p v-if="skillFailed > 0" class="ui-error ag-strip-warn">
+              技能库里有 {{ skillFailed }} 个加载失败，已按其余技能继续——多半是那条数据的「名称」或「说明」为空。
+            </p>
+            <p class="ag-chips-meta">
+              技能库 · {{ catalog.length }} 个技能 ·
+              <button type="button" class="ag-chips-more" @click="go('/agent/settings?s=skills')">全部技能 →</button>
+            </p>
           </section>
         </div>
       </template>
@@ -134,13 +126,13 @@ const cando = computed<CandoRow[]>(() => {
     }
   }
   for (const s of catalog.value) {
-    if (out.length >= 3) break;
+    if (out.length >= 4) break;
     if (!seen.has(s.id)) {
       seen.add(s.id);
       out.push({ ...s, source: 'catalog', count: 0 });
     }
   }
-  return out.slice(0, 3);
+  return out.slice(0, 4);
 });
 
 /** 空态文案分三种：还在读 / 读失败 / 真的没有——三件事不能混成一句「技能库是空的」 */
@@ -335,25 +327,20 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 /* 壳层口径：--app-chrome 归零（无业务壳页头），积木高度扣顶栏 48px；双肤沿用批3 令牌 */
 .agent-ws {
   --bd: rgba(13, 13, 13, 0.1);
-  --bg: #fafafa;
+  /* Q5-1（ZCode 口径）：主区 #f8f8f8 平铺，不再 #fafafa 的「白到看不出灰」 */
+  --bg: #f8f8f8;
   --panel: #ffffff;
   --text: #0d0d0d;
   --mut: #52525b;
   --faint: #6b6b6b;
-  --tile: #f0f0f0;
   --acc: #0d0d0d;
   --acc-txt: #ffffff;
   /* 提示条用的警示色（深度链落地失败）：亮档用深琥珀，深档换亮一档才读得清 */
   --warn: #9a6700;
-  /* 批4：白卡原来和面板共用 --bd（0.10），全页 6 条同重线；卡边单独收淡一档，
-     读起来是「柔边」而不是「画了一根线」。环色 / 落影色都从这里取。
-     静止态故意不到 3:1（要到得用 #949494 中灰实线，和整站安静边框冲突），
-     「我是可以点的」由交互态补：指针移上/键盘聚焦时边框转主色（#2f6feb 对白 4.57:1） */
-  --card-ring: rgba(16, 24, 40, 0.07);
-  --card-ring-2: rgba(16, 24, 40, 0.04);
-  --card-ring-hover: var(--el-color-primary);
-  --card-ring-2-hover: rgba(16, 24, 40, 0.06);
   --app-chrome: 0px;
+  /* Q5-1（板 图 Q5-1）：输入框 16px 圆角。只在本页覆盖——业务会话页仍用
+     2026-12-07 预览页 02B 拍的 32px squircle（ZCode 真源码值），两处各有各的依据 */
+  --dcs-radius-squircle: 16px;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -365,7 +352,6 @@ html[data-skin='t7'].dark .agent-ws {
   --bd: #333333;
   --bg: #101010;
   --panel: #242424;
-  --tile: rgba(255, 255, 255, 0.07);
 }
 html.dark .agent-ws {
   --bd: rgba(255, 255, 255, 0.12);
@@ -374,16 +360,9 @@ html.dark .agent-ws {
   --text: #e9ebee;
   --mut: #a8adb5;
   --faint: #8d929a;
-  --tile: rgba(255, 255, 255, 0.06);
   --acc: #e9ebee;
   --acc-txt: #17191c;
   --warn: #d4a72c;
-  /* 深色档不能照搬亮色的黑影：卡片本来就比容器亮一点点（1.05:1），再压一层黑影
-     四周反而更暗，读起来像「挖了个坑」。深色下取消落影，靠底色抬升 + 一条更亮的边成形 */
-  --card-ring: rgba(255, 255, 255, 0.13);
-  --card-ring-2: transparent;
-  --card-ring-hover: var(--el-color-primary);
-  --card-ring-2-hover: transparent;
 }
 
 /* 顶栏：字号 12/14、间距 4/8/12、圆角 4/8，全部对齐 dcs-tokens 六档（原 13.5px/650/6px/30px 在档外） */
@@ -395,7 +374,7 @@ html.dark .agent-ws {
   gap: 8px;
   padding: 0 12px;
   border-bottom: 1px solid var(--bd);
-  background: var(--panel);
+  background: var(--bg);
   font-size: 13px;
 }
 .brand {
@@ -425,6 +404,19 @@ html.dark .agent-ws {
 .tb-btn:hover {
   color: var(--text);
   border-color: var(--text);
+}
+/* 手机档顶栏只留「品牌 + 历史会话」（板 图 Q5-2）：桌面档左栏常驻，不需要这个按钮；
+   ≤992 左栏变抽屉后它才是唯一入口，同时让审计/返回业务系统让位——390 放不下四个按钮 */
+.hist-btn {
+  display: none;
+}
+@media (max-width: 992px) {
+  .hist-btn {
+    display: inline-flex;
+  }
+  .ag-top .tb-btn:not(.hist-btn) {
+    display: none;
+  }
 }
 
 /* 深链落地失败的页内提示：一条安静的通栏，不抢会话区的注意力。
@@ -467,18 +459,19 @@ html.dark .agent-ws {
   height: calc(100dvh - 48px - 34px);
 }
 
-/* 进门内容：与输入框同一条列几何。宽度必须读 --dcs-col-max（Composer 观测宿主宽写的
-   单一真源：宿主 ≥1380 时 900 → 1080），不能写死 900——写死的话全屏下输入框 1080、
-   标题和卡片还是 900，三张卡比上面的输入框窄一圈、左边缘也对不齐。 */
+/* 进门内容：与输入框同一条列几何。Q5-1 给工作台固定 672（Composer 的 col-max 属性写宿主变量），
+   标题与 chips 同宽；业务会话页仍走原来的 900/1080 响应式档。 */
 .ag-dcol {
   width: 100%;
-  max-width: var(--dcs-col-max, 900px);
+  max-width: var(--dcs-col-max, 672px);
   margin-inline: auto;
-  /* 容器基线定 13：不写就继承 body 的 16px，档外字号会从这里漏进新加的元素 */
-  font-size: 13px;
+  /* Q5-1：工作台基准字号 14（13 只留给 chips 的元信息/次要说明） */
+  font-size: 14px;
 }
 .ag-h1 {
   margin: 0;
+  /* Q5-1 参考值是 30px；本仓字号令牌只有六档（12/13/14/15/20/26），
+     取页面级 26px 保持「两套壳共享令牌」，不引第七档 */
   font-size: 26px;
   line-height: 32px;
   font-weight: 500;
@@ -487,140 +480,69 @@ html.dark .agent-ws {
 }
 .ag-sub {
   margin: 8px 0 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--mut);
   text-align: center;
 }
 
-/* 技能条 */
-.ag-strip {
-  margin-top: 24px;
+/* 建议 chips：ZCode 口径——输入框下方一行小按钮，不再占三张大卡 */
+.ag-chips-wrap {
+  margin-top: 16px;
 }
-/* Q3=乙：安静一条横条，不抢技能卡的视觉重心（底色/字号全走 .ui-error 共用口径） */
-.ag-strip-warn {
-  margin-top: 12px;
-}
-.ag-strip-h {
+.ag-chips {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
-
-  b {
-    font-size: 14px;
-    font-weight: 600;
-  }
-  em {
-    font-style: normal;
-    font-size: 13px;
-    font-weight: 400;
-    color: var(--faint);
-  }
-  /* 「全部 N 个 →」真入口（2026-12-01 查漏板 G10）：工作台设置页已有「技能」分节，
-     这里点进去直达，不再用灰色计数冒充占位 */
-  .ag-strip-n {
-    margin-left: auto;
-    padding: 0;
-    border: 0;
-    background: none;
-    font-size: 13px;
-    color: var(--el-color-primary);
-    cursor: pointer;
-
-    &:hover {
-      text-decoration: underline;
-    }
-  }
 }
-.ag-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 12px;
-  align-items: stretch;
-}
-.ag-card {
-  display: flex;
-  flex-direction: column;
-  padding: 16px;
-  /* 批4：白卡原来靠 1px 边成形，和面板边同重、全页 6 条同色线；把同一条边的颜色调淡一档，
-     读起来比线软。**不用外扩的环阴影**：0 0 0 1px 画在 border-box 外面，卡会比输入框
-     左右各宽 1px、16px 的 gap 读成 14px——本页刚把「卡和输入框不同宽」当过问题修 */
-  border: 1px solid var(--card-ring);
-  border-radius: 12px;
+.ag-chip {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
   background: var(--panel);
-  box-shadow: 0 1px 2px var(--card-ring-2);
-  text-align: left;
+  color: var(--mut);
+  font-family: inherit;
+  font-size: 13px;
   cursor: pointer;
   transition:
     border-color 0.16s,
-    box-shadow 0.16s;
+    color 0.16s,
+    background-color 0.16s;
 }
-/* 键盘聚焦与指针悬停同一条反馈：边界转主色——静止态那条淡边不够 3:1（见上方令牌注释），
-   交互态这条 4.57:1 才过 WCAG 1.4.11 */
-.ag-card:hover,
-.ag-card:focus-visible {
-  border-color: var(--card-ring-hover);
-  box-shadow: 0 2px 6px var(--card-ring-2-hover);
-}
-/* 颜色预算（批4 题6 甲）：平时中性灰块，指针移上去才转主色——色只放在"要动手"的地方 */
-.ag-card:hover .ag-tile,
-.ag-card:focus-visible .ag-tile {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
-}
-.ag-card-hd {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-/* 图标位用技能名首字：技能是动态数据，硬编码图标会瞎配（10 个技能里 4 个换过名字） */
-.ag-tile {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--tile);
+.ag-chip:hover {
+  border-color: var(--text);
   color: var(--text);
-  font-size: 15px;
-  font-weight: 500;
-  transition:
-    background-color 0.16s,
-    color 0.16s;
+  background: var(--panel);
 }
-.ag-card-n {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
-}
-.ag-card-d {
-  margin: 8px 0 0;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--mut);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  /* 批4：三卡并排时眼睛横扫的是同一条线，正文一行 / 两行不定会让出处行一高一低
-     （实测 720 / 720 / 740，差 20px）。给正文一个两行高，出处自然对齐。
-     断点口径跟全仓统一在 992（不另写 993，否则 992~993 之间那 1px 落空档）：
-     手机档在下方 ≤992 里归零——那是竖排，没有横向对齐这回事，加了两张卡白长 20px */
-  min-height: 40px;
-}
-/* 原来 min-height:40 + margin-top:auto 把「技能库」顶到卡片底部：正文两行撑满、
-   底下一条孤零零的字，卡片看着又高又空。现在正文按实际行数走，出处紧跟其后 */
-.ag-card-m {
-  margin-top: 8px;
+.ag-chips-meta {
+  margin: 10px 0 0;
+  text-align: center;
   font-size: 12px;
   color: var(--faint);
+}
+.ag-chips-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* Q3=乙：安静一条横条，不抢输入框的视觉重心（底色/字号全走 .ui-error 共用口径） */
+.ag-strip-warn {
+  margin-top: 12px;
+  text-align: center;
 }
 .ag-strip-empty {
   margin: 12px 0 0;
   font-size: 13px;
   color: var(--faint);
+  text-align: center;
 }
 
 .agent-ws :is(button, [role='button']):focus-visible {

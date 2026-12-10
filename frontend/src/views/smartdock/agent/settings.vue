@@ -1123,6 +1123,17 @@ html.dark .set-ws {
   --acc-txt: #17191c;
 }
 
+/* Q5-1（2026-12-11）：本页唯一一个 EP 主按钮（记忆节的「去记忆页」）跟随本页黑主色，
+   不再露 Element 主题蓝；其余控件不动（本批只跟令牌，不改布局） */
+.set-ws :deep(.el-button.is-plain.el-button--primary) {
+  --el-button-text-color: var(--acc);
+  --el-button-border-color: var(--acc);
+  --el-button-bg-color: transparent;
+  --el-button-hover-text-color: var(--acc-txt);
+  --el-button-hover-bg-color: var(--acc);
+  --el-button-hover-border-color: var(--acc);
+}
+
 /* 顶栏 */
 .set-top {
   flex: none;
@@ -1321,8 +1332,9 @@ html.dark .set-ws {
 
   h1 {
     margin: 0;
-    font-size: 18px;
-    line-height: 24px;
+    /* Q5-1（2026-12-11）：设置页各分节标题统一 20px（六档令牌的页面级档） */
+    font-size: 20px;
+    line-height: 28px;
     font-weight: 600;
     letter-spacing: -0.01em;
   }
@@ -1508,8 +1520,9 @@ html.dark .set-ws {
 
   h1 {
     margin: 0;
-    font-size: 18px;
-    line-height: 24px;
+    /* Q5-1（2026-12-11）：设置页各分节标题统一 20px（六档令牌的页面级档） */
+    font-size: 20px;
+    line-height: 28px;
     font-weight: 600;
     letter-spacing: -0.01em;
   }
@@ -1864,8 +1877,9 @@ html.dark .set-meta code {
 
   h1 {
     margin: 0;
-    font-size: 18px;
-    line-height: 24px;
+    /* Q5-1（2026-12-11）：设置页各分节标题统一 20px（六档令牌的页面级档） */
+    font-size: 20px;
+    line-height: 28px;
     font-weight: 600;
     letter-spacing: -0.01em;
   }
@@ -2043,10 +2057,13 @@ html.dark .tool-st .dot.d-off {
     width: auto;
     flex: none;
     flex-direction: row;
+    /* Q5-1 手机档（板 STEP 2 验收）：六个分节全可见——390 一行放不下（528px），
+       横滑又没有任何提示，MCP 与审计会被静默裁掉；改成换行两排，判据从「能滑到」变「看得见」 */
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     padding: 8px 12px;
-    overflow-x: auto;
+    overflow: visible;
     border-bottom: 1px solid var(--bd);
   }
   .set-brand,
