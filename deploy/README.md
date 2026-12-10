@@ -1,7 +1,7 @@
 # SmartDock 部署包
 
-照 DCS 交付目录（`D:\Git\git-se\dcs\deploy`）同款结构：**四容器 compose + 一套构建/迁移脚本 + 一份安装说明**。
-与 DCS 的差异只有两处：本项目用 **PostgreSQL**（DCS 同款 pg17）、前端网关去掉 monitor / warm-flow 两段（本仓没有这两个服务）。
+本仓部署包的结构：**四容器 compose + 一套构建/迁移脚本 + 一份安装说明**。
+差异说明：本项目用 **PostgreSQL 17**；前端网关不含 monitor / warm-flow 两段（本仓没有这两个服务）。
 
 ## 目录
 
