@@ -57,7 +57,7 @@ describe('planFolderUpload', () => {
     ]);
     expect(plan.files).toEqual(['image.png']);
     expect(plan.rejected.map((r) => r.reason)).toEqual([
-      '.js 不是会话文件夹收的类型。只支持纯文本（csv / json / md / py / txt）、文档（docx / pdf / pptx / xlsx）、图片（jpeg / jpg / png）和压缩包（zip）',
+      '.js 不是会话文件夹收的类型。只支持纯文本（csv / json / md / py / txt）、文档（docx / pdf / ppt / pptx / xlsx）、图片（jpeg / jpg / png）和压缩包（zip）',
       '没有扩展名'
     ]);
   });

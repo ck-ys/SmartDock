@@ -96,8 +96,8 @@ export function docShapeLine(
   return '';
 }
 
-/** 会话文件夹里的四种文档（写文件总板 v1.2 Q13-1） */
-export const DOC_EXTS = ['xlsx', 'docx', 'pptx', 'pdf'];
+/** 会话文件夹里的文档（写文件总板 v1.2 Q13-1；.ppt 随上传白名单一起放行） */
+export const DOC_EXTS = ['xlsx', 'docx', 'pptx', 'ppt', 'pdf'];
 
 export function isDocPath(path: string): boolean {
   return DOC_EXTS.includes(extOf(path));

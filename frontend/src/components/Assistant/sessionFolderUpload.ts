@@ -10,10 +10,10 @@
  */
 
 /** 会话文件夹收的类型（与后端 {@code WorkspacePaths.SERVED_EXTENSIONS} 一致：纯文本 + 文档 + 图片 + 压缩包，W3c 起加 py / zip） */
-export const SERVED_EXT = ['md', 'csv', 'json', 'txt', 'xlsx', 'docx', 'pptx', 'pdf', 'png', 'jpg', 'jpeg', 'py', 'zip'];
+export const SERVED_EXT = ['md', 'csv', 'json', 'txt', 'xlsx', 'docx', 'pptx', 'ppt', 'pdf', 'png', 'jpg', 'jpeg', 'py', 'zip'];
 
 /** 类型不符时的人话，与后端 WorkspacePaths.SERVED_HINT 逐字一致（对账靠 servedExtGuard.test.ts） */
-export const SERVED_HINT = '只支持纯文本（csv / json / md / py / txt）、文档（docx / pdf / pptx / xlsx）、图片（jpeg / jpg / png）和压缩包（zip）';
+export const SERVED_HINT = '只支持纯文本（csv / json / md / py / txt）、文档（docx / pdf / ppt / pptx / xlsx）、图片（jpeg / jpg / png）和压缩包（zip）';
 
 /** 会话文件夹 50 MB、单文件 10 MB（与后端 {@code WorkspaceStore} 的默认值一致） */
 export const SESSION_MAX_BYTES = 50 * 1024 * 1024;

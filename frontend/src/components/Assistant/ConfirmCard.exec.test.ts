@@ -51,7 +51,8 @@ describe('确认卡：运行脚本', () => {
     expect(text).toContain(command);
     expect(text).toContain('/work');
     expect(text).toContain('会读 / 写：本会话文件夹');
-    expect(text).toContain('不联网');
+    expect(text).toContain('断网 / 只读根看部署');
+    expect(text).not.toContain('不联网');
     expect(text).toContain('非 root');
     expect(text).toContain('最多 15 秒');
     expect(text).toContain('内存 512 MB');

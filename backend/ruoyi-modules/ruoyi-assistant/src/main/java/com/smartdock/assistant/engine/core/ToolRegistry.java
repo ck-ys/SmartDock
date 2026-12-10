@@ -443,7 +443,7 @@ public final class ToolRegistry {
         Map.entry("convert_document", new ToolMeta("转成 PDF", "执行", 1, "管理员启用文档转换、有工人在线时才可用",
             "mid", "把本会话的 PPT 转成 PDF，结果另存为新文件，原文件只读")),
         Map.entry("execute", new ToolMeta("运行脚本", "执行", 1, "管理员打开运行环境、三步检测全过后才可用",
-            "high", "在隔离容器里跑脚本（不联网、非 root、只挂本会话文件夹），危险命令直接拒绝")),
+            "high", "隔离容器跑脚本（非 root；断网 / 只读根看部署；危险命令拒绝）")),
         Map.entry("job_output", new ToolMeta("查任务结果", "查询", 1, "只有跑脚本转到后台时才有任务可查",
             "low", "查后台脚本跑到哪了、结果是什么"))
     );

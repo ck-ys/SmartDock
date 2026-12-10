@@ -155,7 +155,7 @@
       </div>
       <div class="fc-sum">会读 / 写：本会话文件夹{{ execFileHint }}；新产生或改过的文件交回这里，写到别的目录的随容器消失</div>
       <div class="fc-note2">
-        隔离：不联网 · 非 root · 只挂本会话 · 最多 {{ execTimeout }} 秒 · 内存 512 MB。
+        隔离：非 root · 只挂本会话 · 最多 {{ execTimeout }} 秒 · 内存 512 MB；断网 / 只读根看部署。
         上传的原件不会被写回（脚本改的是副本）。
       </div>
     </div>

@@ -230,7 +230,7 @@ public class RuntimeExecTool extends ToolBase {
             recordRejected(command, verdict.reason());
             return Mono.just(PermissionDecision.deny(verdict.reason()));
         }
-        return Mono.just(PermissionDecision.ask("要跑脚本：确认脚本原文后，在隔离容器里执行（不联网、非 root）"));
+        return Mono.just(PermissionDecision.ask("要跑脚本：确认脚本原文后，在隔离容器里执行（非 root；断网 / 只读根看部署）"));
     }
 
     @Override

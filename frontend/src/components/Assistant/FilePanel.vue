@@ -151,9 +151,9 @@
       <!-- 版本切换条（Q14）：‹ 第 2 版 / 共 3 版 › -->
       <template v-else>
       <div v-if="showStepper" class="fp-vbar">
-        <button type="button" class="fp-vprev" :disabled="prevDisabled" title="上一版" @click="goVersion(-1)">‹</button>
+        <button type="button" class="fp-vprev" :disabled="prevDisabled" :aria-disabled="prevDisabled" :title="prevDisabled ? '已到最早版本' : '上一版'" @click="goVersion(-1)">{{ prevDisabled ? '最早' : '‹' }}</button>
         <span class="fp-vtext">第 {{ shownVersion }} 版 <span class="fp-vsep">/</span> 共 {{ content?.totalVersions }} 版</span>
-        <button type="button" class="fp-vnext" :disabled="nextDisabled" title="下一版" @click="goVersion(1)">›</button>
+        <button type="button" class="fp-vnext" :disabled="nextDisabled" :aria-disabled="nextDisabled" :title="nextDisabled ? '已到最新版本' : '下一版'" @click="goVersion(1)">{{ nextDisabled ? '最新' : '›' }}</button>
       </div>
 
       <!-- Q7=3（2026-12-07）：不再有常驻「预览 / 原文」页签；查看原文走右上「⋯」→ 原地切成原文 -->
@@ -207,9 +207,9 @@
               </tbody>
             </table>
             <div class="fp-pager">
-              <button type="button" class="fp-pg" :disabled="page <= 1" @click="page--">上一页</button>
+              <button type="button" class="fp-pg" :disabled="page <= 1" :aria-disabled="page <= 1" :title="page <= 1 ? '已在首页' : '上一页'" @click="page--">{{ page <= 1 ? '已在首页' : '上一页' }}</button>
               <span class="fp-pglabel">{{ csvPager }}</span>
-              <button type="button" class="fp-pg" :disabled="page >= csvPages" @click="page++">下一页</button>
+              <button type="button" class="fp-pg" :disabled="page >= csvPages" :aria-disabled="page >= csvPages" :title="page >= csvPages ? '已在末页' : '下一页'" @click="page++">{{ page >= csvPages ? '已在末页' : '下一页' }}</button>
             </div>
           </template>
           <VueJsonPretty v-else-if="ext === 'json' && jsonData !== null" class="fp-json" :data="jsonData" :deep="2" />
@@ -1020,12 +1020,14 @@ onBeforeUnmount(() => {
     color: var(--dcs-text-primary);
   }
 }
-/* Q1（板上原型 ppZoom）：预览头「放大」——24px 高小按钮，边框款 */
+/* Q1（板上原型 ppZoom）：预览头「放大」——触屏热区至少 44px 高（样式验收 2026-12-10） */
 .fp-zoom {
-  height: 24px;
+  height: 44px;
+  min-width: 44px;
   flex: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   padding: 0 8px;
   border: 1px solid var(--app-warm-border);
   border-radius: var(--dcs-radius-sm);
@@ -1102,16 +1104,20 @@ onBeforeUnmount(() => {
 }
 .fp-vprev,
 .fp-vnext {
-  width: 24px;
-  height: 22px;
+  min-width: 44px;
+  height: 44px;
   border: 1px solid var(--app-warm-border);
   background: var(--app-warm-bg-top);
   border-radius: 4px;
   cursor: pointer;
   color: var(--dcs-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 
   &:disabled {
-    opacity: 0.4;
+    opacity: 1;
+    color: var(--dcs-text-placeholder);
     cursor: not-allowed;
   }
 }
@@ -1403,17 +1409,28 @@ onBeforeUnmount(() => {
   margin-top: 8px;
   font-size: 12px;
   color: var(--dcs-text-secondary);
+  flex-wrap: wrap;
+}
+.fp-pglabel {
+  white-space: nowrap;
 }
 .fp-pg {
   border: 1px solid var(--app-warm-border);
   background: var(--app-warm-bg-top);
   border-radius: 4px;
-  padding: 2px 8px;
+  padding: 0 12px;
   font-size: 12px;
   cursor: pointer;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex: none;
 
   &:disabled {
-    opacity: 0.4;
+    opacity: 1;
+    color: var(--dcs-text-placeholder);
     cursor: not-allowed;
   }
 }
