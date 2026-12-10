@@ -394,7 +394,7 @@
               <span class="cap-bar-cnt">{{ capAvailCount }} 项<template v-if="capHighCount"> · {{ capHighCount }} 项高危</template></span>
               <span
                 class="cap-tip"
-                title="查任务、查待办、待审列表、建任务等业务工具由角色菜单权限控制，见「系统管理 → 角色管理」"
+                title="查任务、查待办、待审列表、建任务等业务工具由角色菜单权限控制，见「系统 → 后台管理 → 角色管理」"
               >业务工具另由角色菜单控制</span>
             </div>
             <div class="cap-bar-tools">

@@ -113,7 +113,7 @@ public class BizEventReporter {
 ## 7. 发完之后去哪看（三条验证路）
 
 1. **画像页**（最快）：主体几秒内出现并带这条事件；分数若显示约 2 秒内刷新（事件触发自动重算）；
-2. **测试发送页**：想先验证格式，「引擎与运维 → 引擎运维 → 引擎管理 → 测试发送」粘一段 JSON 事件数组发一条，发完点「去画像页看效果」；
+2. **测试发送页**：想先验证格式，「系统 → 运行监控 → 引擎运维 → 引擎管理 → 测试发送」粘一段 JSON 事件数组发一条，发完点「去画像页看效果」；
 3. **查库**：`SELECT event_name, subject_id, occurred_time FROM profile_event WHERE event_uid LIKE 'myapp.%' ORDER BY occurred_time DESC;`
 
 ## 8. 常见坑对照表

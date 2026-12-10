@@ -102,7 +102,9 @@
             </el-row>
           </template>
 
-          <ListState :loading="loading && !userList.length" :error="listError" :empty="!userList.length" empty-text="没有符合条件的用户" @retry="getList">
+          <!-- 空态交给表格/移动列表自己的「暂无用户」（含筛选条件说明），与批 1 前一致；
+               ListState 只负责骨架与错误重试，empty 置 false 防止通用空态把原插槽永久遮蔽 -->
+          <ListState :loading="loading && !userList.length" :error="listError" :empty="false" @retry="getList">
           <div class="dcs-ops-table-wrap">
             <el-table v-loading="loading" class="ui-table dcs-table-only" :data="userList" @selection-change="handleSelectionChange">
               <el-table-column type="selection" width="50" align="center" />

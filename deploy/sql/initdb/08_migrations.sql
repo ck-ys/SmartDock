@@ -3852,7 +3852,7 @@ SET menu_name = '系统',
     path = 'system',
     order_num = 1,
     update_time = CURRENT_TIMESTAMP,
-    remark = 'UI批1：系统管理/系统监控/系统支持三合一后的唯一系统入口'
+    remark = 'UI批1：三合一后的唯一系统入口'
 WHERE menu_id = 1;
 
 -- 2) 复用原「系统监控」id=2 作为「运行监控」分组标题（不可点、不展开、不占 URL 段）
@@ -3992,5 +3992,36 @@ UPDATE sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id
 UPDATE sys_menu SET order_num = 6, update_time = CURRENT_TIMESTAMP WHERE menu_id = 117;
 UPDATE sys_menu SET order_num = 7, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12001;
 UPDATE sys_menu SET order_num = 8, update_time = CURRENT_TIMESTAMP WHERE menu_id = 120;
+
+-- 15) /insight 目录落点固定（回归席 P2）：11979-81 迁到 12000 后与 11986 同 order=1，
+--     getRouters 只按 parent_id, order_num 排序，目录 redirect 取 children[0] 由数据库返回顺序决定。
+--     11986 数据分析保持首项，9070 用户画像原位次，11979-81 顺延（11979 原 order=2 会与 9070 撞号，
+--     同 order 无 tie-breaker，必须显式错开）。
+UPDATE sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11986;
+UPDATE sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9070;
+UPDATE sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11979;
+UPDATE sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11980;
+UPDATE sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11981;
+
+-- 16) 租户套餐 menu_ids 补链（回归席 P1）：分组迁移只改了已有角色授权，存量套餐里仍是旧叶子 ID；
+--     新建租户（createTenantRole）与「同步套餐」（syncTenantPackage）按套餐原样复制授权，
+--     父分组不在 menu_ids 里就会丢孤儿，新租户侧栏整片缺失。按「含哪个分组的子项就补哪个分组」追加，
+--     再补顶级祖先 1/6；不相关的分组不塞（避免出现空分组标题）。可重复执行。
+UPDATE sys_tenant_package p
+SET menu_ids = (
+  SELECT string_agg(DISTINCT x, ',')
+  FROM (
+    SELECT trim(unnest(string_to_array(COALESCE(p.menu_ids, ''), ','))) AS x
+    UNION ALL SELECT '12070' WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['100','101','102','103','104','105','106','118','123']
+    UNION ALL SELECT '2'     WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['500','501','109','113','117','120','12010','12001']
+    UNION ALL SELECT '9180'  WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['9150','9160','9170']
+    UNION ALL SELECT '12071' WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['121','122','9060','9069','11940']
+    UNION ALL SELECT '12072' WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['9067','9066','9068','9096']
+    UNION ALL SELECT '1'     WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['100','101','102','103','104','105','106','118','123','500','501','109','113','117','120','12010','12001','9150','9160','9170']
+    UNION ALL SELECT '6'     WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['121','122','9060','9069','11940','9067','9066','9068','9096']
+  ) u
+  WHERE x <> ''
+)
+WHERE COALESCE(p.menu_ids, '') <> '';
 
 COMMIT;

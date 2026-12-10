@@ -191,6 +191,8 @@ psql -U postgres -d smartdock -f backend/script/sql/baseline/04_role_menu.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/05_demo_data.optional.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/06_profile_protocol.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/07_analytics.sql
+# 增量迁移：baseline 之后必须按文件名顺序补跑；每份都可重复执行
+for f in backend/script/sql/migration/*.sql; do psql -U postgres -d smartdock -f "$f"; done
 ```
 
 Windows CMD 用 `set PGCLIENTENCODING=UTF8`，PowerShell 用 `$env:PGCLIENTENCODING='UTF8'`。
@@ -300,7 +302,7 @@ docker compose ps        # 五个服务应为 running / healthy
 - **防火墙**：只放行 80/443 与 9000；不要暴露 9001 与数据库/Redis 端口。
 - **数据**：持久化在 `deploy/data/{postgres,redis,minio}`，日志在 `deploy/logs/`；备份直接打包 `deploy/data`。
 - **升级/回滚**：重新构建产物后 `docker compose up -d --build`；`docker compose down`（不加 `-v`）保留数据，可回退镜像。
-- **初始化 SQL**：首次启动自动执行 `backend/script/sql/baseline/` 的 01→07（含 05 演示数据）；不需要演示数据时，在**首次启动前**把 `05_demo_data.optional.sql` 移出该目录。修改 SQL 后需清空 `deploy/data/postgres` 才会重放。
+- **初始化 SQL**：首次启动自动执行 `deploy/sql/initdb/` 的 00→08：00 扩展、01→07 基线（含 05 演示数据）、08 为 `backend/script/sql/migration/` 全部迁移按文件名序合并。不需要演示数据时，在**首次启动前**把 `05_demo_data.optional.sql` 移出该目录。修改 SQL 后需清空 `deploy/data/postgres` 才会重放。
 - **HTTPS**：compose 只监听 80，生产建议在前面加 Nginx/Caddy 终止 TLS，再反代到 `HTTP_PORT`。
 - 裸机部署、健康检查与更多细节见 [docs/deploy.md](docs/deploy.md)。
 

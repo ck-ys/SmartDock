@@ -214,6 +214,17 @@ export const constantRoutes: RouteRecordRaw[] = [
   { path: '/insight/engine-admin', redirect: '/system/profile-ops?tab=admin', hidden: true },
   { path: '/insight/compliance', redirect: '/system/compliance', hidden: true },
   { path: '/insight/engine-ops/compliance', redirect: '/system/compliance', hidden: true },
+  // 2026-12-11 批 1 回归席 P2：运行监控 / 日志旧地址族兜底。
+  // 菜单 2 变 path='#' 分组、108 隐藏后，这九个旧地址没有动态路由，旧书签会直接进 /403。
+  { path: '/monitor', redirect: '/system/online', hidden: true },
+  { path: '/monitor/online', redirect: '/system/online', hidden: true },
+  { path: '/monitor/cache', redirect: '/system/cache', hidden: true },
+  { path: '/monitor/Admin', redirect: '/system/Admin', hidden: true },
+  { path: '/monitor/snailjob', redirect: '/system/snailjob', hidden: true },
+  { path: '/system/log', redirect: '/system/operlog', hidden: true },
+  { path: '/system/log/operlog', redirect: '/system/operlog', hidden: true },
+  { path: '/system/log/logininfor', redirect: '/system/logininfor', hidden: true },
+  { path: '/insight/engine-ops', redirect: '/system/profile-ops', hidden: true },
   { path: '/profile-analytics', redirect: '/insight/profile-analytics', hidden: true },
   {
     path: '/profile-detail/:source/:subjectId',

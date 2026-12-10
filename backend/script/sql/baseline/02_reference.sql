@@ -999,7 +999,7 @@ INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES (1, 11998);
 -- 用 后台管理 / 运行监控 / 支持与反馈 三个分组标题承接；平台运营分 平台设置 / 租户账单与用量。
 -- ============================================================
 UPDATE public.sys_menu SET menu_name = '系统', path = 'system', order_num = 1, update_time = CURRENT_TIMESTAMP,
-  remark = 'UI批1：三系统合一后的唯一系统入口' WHERE menu_id = 1;
+  remark = 'UI批1：三合一后的唯一系统入口' WHERE menu_id = 1;
 UPDATE public.sys_menu SET menu_name = '运行监控', parent_id = 1, order_num = 2, path = '#', component = NULL,
   query_param = NULL, menu_type = 'M', visible = '0', status = '0', icon = '#', update_time = CURRENT_TIMESTAMP,
   remark = 'UI批1：分组标题（原系统监控），不可点' WHERE menu_id = 2;
@@ -1021,14 +1021,9 @@ UPDATE public.sys_menu SET parent_id = 12071, update_time = CURRENT_TIMESTAMP WH
 UPDATE public.sys_menu SET parent_id = 12072, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9067, 9066, 9068, 9096);
 UPDATE public.sys_menu SET parent_id = 12000, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (11979, 11980, 11981);
 UPDATE public.sys_menu SET visible = '1', update_time = CURRENT_TIMESTAMP WHERE menu_id IN (108, 12018);
-INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12070 FROM public.sys_role_menu rm WHERE rm.menu_id IN (100, 101, 102, 103, 104, 105, 106, 118, 123) ON CONFLICT DO NOTHING;
-INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 2 FROM public.sys_role_menu rm WHERE rm.menu_id IN (500, 501, 109, 113, 117, 120, 12010, 12001) ON CONFLICT DO NOTHING;
-INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 9180 FROM public.sys_role_menu rm WHERE rm.menu_id IN (9150, 9160, 9170) ON CONFLICT DO NOTHING;
-INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12071 FROM public.sys_role_menu rm WHERE rm.menu_id IN (121, 122, 9060, 9069, 11940) ON CONFLICT DO NOTHING;
-INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12072 FROM public.sys_role_menu rm WHERE rm.menu_id IN (9067, 9066, 9068, 9096) ON CONFLICT DO NOTHING;
--- 祖先补链：只补直接父节点不够，getRouters 从 parent_id=0 建树；缺 1/6 会让整块分组被丢弃
-INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 1 FROM public.sys_role_menu rm WHERE rm.menu_id IN (2, 9180, 12070) ON CONFLICT DO NOTHING;
-INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 6 FROM public.sys_role_menu rm WHERE rm.menu_id IN (12071, 12072) ON CONFLICT DO NOTHING;
+-- 分组/祖先授权不在这里做：本文件先于 04_role_menu.sql 执行，此时 sys_role_menu 里还没有
+-- 04 写入的角色授权行，按子项派生会全部落空（2026-12-11 回归席 P1）。派生语句放在
+-- 04_role_menu.sql 末尾——新建库按 01→07 顺序也能拿到完整菜单树。
 -- 排序去撞号（审查 P2）：同父同 order_num 没有 tie-breaker，隐藏项可能抢到目录 redirect 首项
 UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12070;
 UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 2;
@@ -1046,4 +1041,12 @@ UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE 
 UPDATE public.sys_menu SET order_num = 6, update_time = CURRENT_TIMESTAMP WHERE menu_id = 117;
 UPDATE public.sys_menu SET order_num = 7, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12001;
 UPDATE public.sys_menu SET order_num = 8, update_time = CURRENT_TIMESTAMP WHERE menu_id = 120;
+-- /insight 目录落点固定：11986 数据分析 1、9070 用户画像 2，11979-81 顺延 3/4/5。
+-- 迁移后 11979-81 挂到 12000，与 11986 同 order=1、11979 与 9070 同 order=2 时，目录 redirect
+-- 首项与相邻项顺序由数据库返回顺序决定（回归席 P2）——所有同父项 order 必须唯一。
+UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11986;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9070;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11979;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11980;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11981;
 

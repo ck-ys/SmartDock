@@ -47,7 +47,8 @@ describe('文件栏让位：只在宽屏常驻，统计胶囊必须让开', () =
     // title 留着：抽屉的读屏标签（aria-label）取它，不靠标题栏
     expect(m![0]).toMatch(/title="文件"/);
     // 抽屉被 teleport 到 body、根节点没有 scope id：内边距这条必须走顶层的 :global
-    expect(SRC).toMatch(/\n:global\(\.fp-drawer \.el-drawer__body\) \{\n {2}padding: 0;\n\}/);
+    // 行尾用 \r?\n：本机 core.autocrlf=true，工作区是 CRLF；只写 \n 在 Windows 上恒红（2026-12-11 实测）
+    expect(SRC).toMatch(/\n:global\(\.fp-drawer \.el-drawer__body\) \{\r?\n {2}padding: 0;\r?\n\}/);
   });
 
   it('右栏开关是固定 28×28 的图标钮，不可能是「▤ 文 / 件」那种会折行的文字钮', () => {

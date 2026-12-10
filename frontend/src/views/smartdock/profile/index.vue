@@ -32,7 +32,7 @@
       <AccessGuideCard class="empty-guide__card" variant="onboard" />
       <div class="empty-guide__foot">
         <el-button :loading="!sourcesReady" @click="reloadAll">重新检测</el-button>
-        <span v-if="!canTestSend" class="empty-guide__hint">数据接入由管理员在「引擎与运维」里配置</span>
+        <span v-if="!canTestSend" class="empty-guide__hint">数据接入由管理员在「系统 → 运行监控 → 引擎运维」里配置</span>
       </div>
     </el-card>
 
@@ -67,7 +67,7 @@
         <template #empty>
           <div class="ui-empty">
             <p class="ui-empty__title">{{ identity === 'user' ? '本单位还没有用户' : '这个身份下还没有数据' }}</p>
-            <p class="ui-empty__hint">{{ identity === 'user' ? '请先在系统管理里创建用户' : '接入对应身份的业务事件后，出现在这里' }}</p>
+            <p class="ui-empty__hint">{{ identity === 'user' ? '请先在「系统 → 后台管理 → 用户管理」里创建用户' : '接入对应身份的业务事件后，出现在这里' }}</p>
           </div>
         </template>
         <el-table-column label="用户" min-width="200">

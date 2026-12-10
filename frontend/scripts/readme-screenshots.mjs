@@ -186,7 +186,7 @@ const main = async () => {
     }
 
     if (want('04')) {
-      await goto(page, '/insight/engine-ops/profile-studio', '画像工作室', 1500);
+      await goto(page, '/insight/profile-studio', '画像工作室', 1500);
       await shot(page, '04-profile-studio.png');
     }
 
@@ -231,7 +231,7 @@ const main = async () => {
     }
 
     if (want('08')) {
-      await goto(page, '/insight/engine-ops/profile-segments', '标签分群', 1600);
+      await goto(page, '/insight/profile-segments', '标签分群', 1600);
       await shot(page, '08-profile-segments.png');
     }
 
@@ -244,8 +244,8 @@ const main = async () => {
     }
 
     if (want('10')) {
-      // 2026-10-27 菜单折叠后合规中心新址在 engine-ops 组下, waitText 用页面正文独有文案
-      await goto(page, '/insight/engine-ops/compliance', 'PII 字段清单', 1600);
+      // 2026-12-11 UI 批 1：合规中心随运行监控并入 /system/compliance, waitText 用页面正文独有文案
+      await goto(page, '/system/compliance', 'PII 字段清单', 1600);
       await shot(page, '10-compliance.png');
     }
 
