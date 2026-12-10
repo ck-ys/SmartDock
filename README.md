@@ -5,7 +5,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/banner.svg" alt="SmartDock：开源的智能体工作台（AI 助手引擎 + 用户画像引擎）" width="100%">
+  <b>一个能查真实数据、能走真实流程的智能体工作台。</b><br>
+  <sub>会话 + 工作区 ｜ 技能 + 工具 SPI ｜ 写操作先确认</sub><br>
+  <sub>Java 21 · Spring Boot 3.5 · Vue 3.5 · PostgreSQL 17 · 多租户 · Apache-2.0</sub>
 </p>
 
 <p align="center">
@@ -18,13 +20,18 @@
 </p>
 
 <p align="center">
-  <b>一个能查真实数据、能走真实流程的智能体工作台。</b><br>
-  <sub>Java 21 · Spring Boot 3.5 · Vue 3.5 · PostgreSQL 17 · 多租户 · Apache-2.0</sub>
+  <img src="docs/images/banner.svg" alt="SmartDock 智能体工作台：在对话框里描述任务，技能点一下就能开工，写操作等待确认。" width="100%">
 </p>
 
-SmartDock 是一个**开源的智能体工作台**：左侧是会话，右侧是工作区，技能点一下就能开工，工具调用全程可见，写操作先确认再执行。它就是你在截图里看到的那个界面——不是 SDK 加一个聊天框的示例。
+**最短路径（Linux 本机）**
 
-底座是两套可独立复用的引擎：**AI 助手引擎**（按 `agentId` 注册多智能体，走 ReAct 工具循环；业务能力通过「工具 SPI」接进来，不用改引擎核心）和**用户画像引擎**（事件 → 指标 → 快照）——画像不依赖助手，助手也不依赖画像。助手因此能查「这个人最近怎么样」，而不只是查任务列表。
+```bash
+cd backend && mvn clean package -DskipTests && cd ..
+java -Duser.timezone=GMT+8 -jar backend/ruoyi-admin/target/ruoyi-admin.jar --server.port=8090
+cd frontend && npm ci && npm run dev   # http://localhost:5188
+```
+
+> 需先备好 PostgreSQL 17 / Redis 7；起后端前设好两把加密密钥（见下方「10 分钟跑起来」的「方式一」第 2 步），否则会拒绝启动。Windows 走 WSL2 + Docker Desktop，或原生后端 8090；差异见 [10 分钟跑起来](#10-分钟跑起来)。
 
 <p align="center">
   <a href="#能做什么">能做什么</a> ｜
@@ -38,6 +45,8 @@ SmartDock 是一个**开源的智能体工作台**：左侧是会话，右侧是
 </p>
 
 ## 能做什么
+
+SmartDock 的底座是两套可独立复用的引擎：**AI 助手引擎**（按 `agentId` 注册多智能体、走 ReAct 工具循环，业务能力通过「工具 SPI」接入）和**用户画像引擎**（事件 → 指标 → 快照），画像不依赖助手，助手也不依赖画像。界面左侧是会话、右侧是工作区：技能点一下就能开工，工具调用全程可见，写操作先确认再执行。
 
 **智能体工作台**
 
@@ -53,25 +62,6 @@ SmartDock 是一个**开源的智能体工作台**：左侧是会话，右侧是
 - **平台基线**：多租户、权限、计费、审计、文件安全、调度、监控
 
 > 深入看：[智能体引擎](docs/agent-engine.md) ｜ [用户画像引擎](docs/profile-engine.md) ｜ [架构与分层](docs/architecture.md)
-
-<p align="center">
-  <img src="docs/images/screenshots/20-workspace-entry.png" alt="智能体工作台：进门页" width="100%"><br>
-  <sub>进门就是这一步：一句「今天帮你做点什么」，下面是你这个租户能用的技能卡；点一张，输入框自动填好完整问法。</sub>
-</p>
-
-**最短路径（Linux 本机）**
-
-```bash
-# 0) PostgreSQL 17 / Redis 7 先就绪；建库与 baseline/01..07 见下方「10 分钟跑起来」。
-# 1) 构建后端
-cd backend && mvn clean package -DskipTests && cd ..
-# 2) 起后端（前台；另开一个终端执行）
-java -Duser.timezone=GMT+8 -jar backend/ruoyi-admin/target/ruoyi-admin.jar --server.port=8090
-# 3) 起前端（再开一个终端）
-cd frontend && npm ci && npm run dev   # http://localhost:5188
-```
-
-> 起后端前先设好两把加密密钥（见下方「10 分钟跑起来」的「方式一」第 2 步），否则会拒绝启动。Windows 走 WSL2 + Docker Desktop，或原生后端 8090；差异见 [10 分钟跑起来](#10-分钟跑起来)。
 
 <p align="center">
   <b>活跃开发</b> ｜ 暂无正式发行版 ｜ Gitee + GitHub ｜ master 可直接跑 ｜ 最近验证 2026-12-10 ｜ <a href="docs/roadmap.md">下一步：docs/roadmap.md</a>
