@@ -5,6 +5,11 @@ logs/
 backups/
 release/
 
+# 本地沙箱（含 api_key / 本机路径，绝不进 git）
+opensandbox/config.toml
+opensandbox/config.local.toml
+local-sandbox.env
+
 # Python 工人（2026-12-06）
 __pycache__/
 *.pyc

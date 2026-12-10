@@ -15,6 +15,9 @@ port = 8080
 api_key = "REPLACE_WITH_A_RANDOM_KEY"
 # 单个沙箱最长活多久（秒）。后端把 4 小时当硬上限，这里别比它小。
 max_sandbox_timeout_seconds = 14400
+# 原生后端（Windows Docker Desktop 本机 / Linux 裸机）才需要这一行：让 server 把沙箱 endpoint
+# 报成 127.0.0.1，宿主机才够得到。后端在容器里时不要设，让它按下面的 host_ip 报。
+# eip = "127.0.0.1"
 
 [runtime]
 type = "docker"

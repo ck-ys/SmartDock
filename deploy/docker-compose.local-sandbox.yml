@@ -1,0 +1,23 @@
+# 本地开发用 override（2026-12-10 本地沙箱板 Q1-1 / Q2-1 / Q3-1）
+#
+# 正式 compose 里的 opensandbox 在 internal tools_net 上、不发布端口，适合
+# 「后端也在 compose 里」的服务器形态。本机是原生 8090，必须能从宿主机访问
+# server，沙箱里的 execd 也要从默认 bridge 网关（172.17.0.1）回连，所以这里
+# 只覆盖三件事：网络、端口、配置挂载路径。
+#
+# 用法（在 deploy/ 下）：
+#   cp opensandbox/config.toml.example opensandbox/config.toml
+#   # 改 api_key / allowed_host_paths / host_ip（本机以 docker network inspect bridge 为准）
+#   docker compose --profile tools -f docker-compose.yml -f docker-compose.local-sandbox.yml up -d opensandbox
+#
+# 注意：network_mode 与 networks 互斥，必须用 !reset 清掉 base 里的 tools_net；
+# Docker Compose v2.24+ 才支持 !reset（本机 v5.8.1 实测通过）。
+services:
+  opensandbox:
+    network_mode: bridge
+    networks: !reset []
+    ports:
+      - "0.0.0.0:8080:8080"
+    volumes:
+      - ${OPENSANDBOX_CONFIG:-./opensandbox/config.toml}:/etc/opensandbox/config.toml:ro
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
