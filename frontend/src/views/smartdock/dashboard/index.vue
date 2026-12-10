@@ -51,14 +51,14 @@
         <el-card shadow="never">
           <template #header><span>我发布的任务</span></template>
           <el-button @click="go('/smartdock/mission')">任务管理</el-button>
-          <el-button @click="go('/audit')">审核队列</el-button>
+          <el-button @click="go('/smartdock/audit')">审核队列</el-button>
         </el-card>
       </el-col>
       <el-col :xs="24" :md="isPublisher ? 12 : 24">
         <el-card shadow="never">
           <template #header><span>我的填报</span></template>
           <el-button @click="go('/smartdock/todo')">我的待办</el-button>
-          <el-button @click="go('/notice')">
+          <el-button @click="go('/smartdock/notice')">
             消息<span v-if="stats?.member?.unreadNotices" class="badge">{{ stats.member.unreadNotices }}</span>
           </el-button>
         </el-card>

@@ -22,7 +22,8 @@ export interface TaskRow {
   /** 仅 /task/my 出参: 本人最新提交态(PENDING_AUDIT/APPROVED/REJECTED/null) */
   mySubmissionStatus?: 'PENDING_AUDIT' | 'APPROVED' | 'REJECTED';
   auditMode: 'PUBLISHER' | 'ASSIGNED';
-  assigneeUserIds?: number[];
+  /** 出参是 JSON 文本（如 "[1,2]"），提交时 BO 收数组；雪花 ID 19 位超过 JS 安全整数，统一按字符串处理 */
+  assigneeUserIds?: string | Array<string | number>;
   assigneeNames?: string[];
   deadline?: string;
   publisherUserId: number;

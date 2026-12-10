@@ -15,6 +15,7 @@
       </template>
     </OperationsPageHeader>
 
+    <ListState :loading="loading && !segments.length" :error="segmentError" :empty="false" @retry="loadAll">
     <div v-loading="loading" class="segment-grid" :class="{ 'is-single': segments.length === 1 }">
       <el-card v-for="segment in segments" :key="segment.segmentId" shadow="hover" class="segment-card">
         <div class="segment-top">
@@ -88,6 +89,7 @@
         <el-button v-hasPermi="['profile:segment:edit']" @click="openCreate">新建第一个分群</el-button>
       </el-empty>
     </div>
+    </ListState>
 
     <!-- 新建/编辑 -->
     <el-dialog v-model="dialogVisible" :title="form.segmentId ? '编辑分群' : '新建分群'" width="760px" destroy-on-close>
@@ -484,6 +486,7 @@ import {
 } from '@/api/smartdock/core/profile';
 import { useSourceOptions, autoPickSource } from '@/composables/useProfileSources';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import ListState from '@/components/ListState/index.vue';
 const { list: sourceOpts, ensureSources } = useSourceOptions('subject');
 const router = useRouter();
 /** 批2 看画像: 成员行直达画像详情页(成员必有主体, 无需禁用态) */
@@ -500,6 +503,7 @@ const source = ref('dcs');
 const initialSource = source.value;
 const segments = ref<ProfileSegment[]>([]);
 const loading = ref(false);
+const segmentError = ref(false);
 const evaluatingId = ref('');
 /** 图表色随主题切换 */
 const ct = useChartTokens();
@@ -541,8 +545,13 @@ const ruleSummary = (segment: ProfileSegment) => {
 
 const loadAll = async () => {
   loading.value = true;
+  segmentError.value = false;
   try {
     segments.value = await listSegments(source.value);
+  } catch (e) {
+    console.warn('[segments] 分群列表加载失败:', e);
+    segmentError.value = true;
+    segments.value = [];
   } finally {
     loading.value = false;
   }

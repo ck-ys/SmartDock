@@ -42,7 +42,7 @@ import java.util.Set;
 public class ChangelogService {
 
     private static final String NOTICE_TYPE = "CHANGELOG_PUBLISH";
-    private static final String URL = "/support/changelog";
+    private static final String URL = "/system/changelog";
     private static final int MAX_ITEMS = 50;
 
     private final ChangelogMapper changelogMapper;

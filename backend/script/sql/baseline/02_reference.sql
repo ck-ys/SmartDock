@@ -993,3 +993,57 @@ INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, com
 INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES (1, 11997);
 INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES (1, 11998);
 
+-- ============================================================
+-- 2026-12-11 UI 批 1 · Q1 菜单 IA「三系统合一」（与 migration/2026-12-11_ui_batch1_menu_ia.sql 同步）
+-- 8 个顶级模块 → 6 个；49 个可见叶子不丢；系统管理/系统监控/系统支持合并为「系统」，
+-- 用 后台管理 / 运行监控 / 支持与反馈 三个分组标题承接；平台运营分 平台设置 / 租户账单与用量。
+-- ============================================================
+UPDATE public.sys_menu SET menu_name = '系统', path = 'system', order_num = 1, update_time = CURRENT_TIMESTAMP,
+  remark = 'UI批1：三系统合一后的唯一系统入口' WHERE menu_id = 1;
+UPDATE public.sys_menu SET menu_name = '运行监控', parent_id = 1, order_num = 2, path = '#', component = NULL,
+  query_param = NULL, menu_type = 'M', visible = '0', status = '0', icon = '#', update_time = CURRENT_TIMESTAMP,
+  remark = 'UI批1：分组标题（原系统监控），不可点' WHERE menu_id = 2;
+UPDATE public.sys_menu SET menu_name = '支持与反馈', parent_id = 1, order_num = 3, path = '#', component = NULL,
+  query_param = NULL, menu_type = 'M', visible = '0', status = '0', icon = '#', update_time = CURRENT_TIMESTAMP,
+  remark = 'UI批1：分组标题（原系统支持），不可点' WHERE menu_id = 9180;
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES
+  (12070, '后台管理', 1, 1, '#', NULL, NULL, '1', '0', 'M', '0', '0', '', '#', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'UI批1：分组标题（系统/后台管理），不可点'),
+  (12071, '平台设置', 6, 1, '#', NULL, NULL, '1', '0', 'M', '0', '0', '', '#', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'UI批1：分组标题（平台运营/平台设置），不可点'),
+  (12072, '租户账单与用量', 6, 2, '#', NULL, NULL, '1', '0', 'M', '0', '0', '', '#', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'UI批1：分组标题（平台运营/租户账单与用量），不可点')
+ON CONFLICT (menu_id) DO UPDATE SET menu_name = EXCLUDED.menu_name, parent_id = EXCLUDED.parent_id, order_num = EXCLUDED.order_num,
+  path = EXCLUDED.path, component = EXCLUDED.component, menu_type = EXCLUDED.menu_type, visible = EXCLUDED.visible,
+  status = EXCLUDED.status, update_time = CURRENT_TIMESTAMP, remark = EXCLUDED.remark;
+UPDATE public.sys_menu SET parent_id = 12070, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (100, 101, 102, 103, 104, 105, 106, 118, 123);
+UPDATE public.sys_menu SET parent_id = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (500, 501, 109, 113, 117, 120, 12010, 12001);
+UPDATE public.sys_menu SET parent_id = 9180, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9150, 9160, 9170);
+UPDATE public.sys_menu SET parent_id = 12071, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (121, 122, 9060, 9069, 11940);
+UPDATE public.sys_menu SET parent_id = 12072, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9067, 9066, 9068, 9096);
+UPDATE public.sys_menu SET parent_id = 12000, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (11979, 11980, 11981);
+UPDATE public.sys_menu SET visible = '1', update_time = CURRENT_TIMESTAMP WHERE menu_id IN (108, 12018);
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12070 FROM public.sys_role_menu rm WHERE rm.menu_id IN (100, 101, 102, 103, 104, 105, 106, 118, 123) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 2 FROM public.sys_role_menu rm WHERE rm.menu_id IN (500, 501, 109, 113, 117, 120, 12010, 12001) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 9180 FROM public.sys_role_menu rm WHERE rm.menu_id IN (9150, 9160, 9170) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12071 FROM public.sys_role_menu rm WHERE rm.menu_id IN (121, 122, 9060, 9069, 11940) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12072 FROM public.sys_role_menu rm WHERE rm.menu_id IN (9067, 9066, 9068, 9096) ON CONFLICT DO NOTHING;
+-- 祖先补链：只补直接父节点不够，getRouters 从 parent_id=0 建树；缺 1/6 会让整块分组被丢弃
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 1 FROM public.sys_role_menu rm WHERE rm.menu_id IN (2, 9180, 12070) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 6 FROM public.sys_role_menu rm WHERE rm.menu_id IN (12071, 12072) ON CONFLICT DO NOTHING;
+-- 排序去撞号（审查 P2）：同父同 order_num 没有 tie-breaker，隐藏项可能抢到目录 redirect 首项
+UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12070;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 2;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9180;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 107;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 133;
+UPDATE public.sys_menu SET order_num = 90, update_time = CURRENT_TIMESTAMP WHERE menu_id = 108;
+UPDATE public.sys_menu SET order_num = 91, update_time = CURRENT_TIMESTAMP WHERE menu_id = 131;
+UPDATE public.sys_menu SET order_num = 92, update_time = CURRENT_TIMESTAMP WHERE menu_id = 130;
+UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 500;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 501;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 109;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12010;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 113;
+UPDATE public.sys_menu SET order_num = 6, update_time = CURRENT_TIMESTAMP WHERE menu_id = 117;
+UPDATE public.sys_menu SET order_num = 7, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12001;
+UPDATE public.sys_menu SET order_num = 8, update_time = CURRENT_TIMESTAMP WHERE menu_id = 120;
+

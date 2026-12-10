@@ -1,6 +1,21 @@
 <template>
   <div v-if="!item.hidden">
-    <template v-if="hasOneShowingChild(item, item.children) && (!onlyOneChild.children || onlyOneChild.noShowingChildren) && !item.alwaysShow">
+    <!-- 分组标题（path='#'）：只做视觉分组，不可点、不展开；子项仍挂在上一级的路径下。
+         2026-12-11 批 1 补：数据迁移引入 '#' 后，若按普通菜单递归会把子项拼成 /system/#/user，
+         所有菜单点开即 404——分组节点自己不加 URL 段，basePath 原样传给子项。 -->
+    <template v-if="item.path === '#'">
+      <div class="menu-group-label" :title="item.meta?.title">{{ item.meta?.title }}</div>
+      <sidebar-item
+        v-for="(child, index) in item.children"
+        :key="child.path + index"
+        :is-nest="true"
+        :item="child"
+        :base-path="child.path === '#' ? basePath : resolvePath(child.path)"
+        class="nest-menu"
+      />
+    </template>
+
+    <template v-else-if="hasOneShowingChild(item, item.children) && (!onlyOneChild.children || onlyOneChild.noShowingChildren) && !item.alwaysShow">
       <app-link v-if="onlyOneChild.meta" :to="resolvePath(onlyOneChild.path, onlyOneChild.query)">
         <el-menu-item :index="resolvePath(onlyOneChild.path)" :class="{ 'submenu-title-noDropdown': !isNest }">
           <svg-icon :icon-class="onlyOneChild.meta.icon || (item.meta && item.meta.icon)" />
@@ -31,7 +46,7 @@
         :key="child.path + index"
         :is-nest="true"
         :item="child"
-        :base-path="resolvePath(child.path)"
+        :base-path="child.path === '#' ? basePath : resolvePath(child.path)"
         class="nest-menu"
       />
     </el-sub-menu>
@@ -129,6 +144,23 @@ const hasTitle = (title: string | undefined): string => {
 </script>
 
 <style scoped lang="scss">
+/* 分组标题：不可点、不展开，只当一条小标签；左侧 24px 与二级菜单文字对齐 */
+.menu-group-label {
+  height: 24px;
+  line-height: 24px;
+  margin: 6px var(--app-nav-inset) 0;
+  padding-left: 24px;
+  overflow: hidden;
+  color: var(--app-side-text);
+  font-size: var(--dcs-font-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0.62;
+  pointer-events: none;
+}
+
 /* 12b 文件审核待审徽标：随菜单标题内联，去掉 EP 默认右上角位移 */
 .menu-review-badge {
   margin-left: 8px;

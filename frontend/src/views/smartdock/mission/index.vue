@@ -29,6 +29,7 @@
         </el-form-item>
       </el-form>
 
+      <ListState :loading="loading && !rows.length" :error="loadError" :empty="false" @retry="load">
       <div class="dcs-ops-table-wrap">
         <el-table v-loading="loading" class="dcs-table-only ui-table mission-table" :data="rows">
           <el-table-column label="任务" min-width="220">
@@ -104,6 +105,7 @@
           </div>
         </div>
       </div>
+      </ListState>
 
       <pagination v-show="total > 0" v-model:page="query.pageNum" v-model:limit="query.pageSize" :total="total" @pagination="load" />
     </el-card>
@@ -119,7 +121,10 @@
         <el-form-item label="截止日期">
           <el-date-picker v-model="form.deadline" type="date" value-format="YYYY-MM-DD" class="form-full" />
         </el-form-item>
-        <el-form-item label="目标成员" prop="assigneeUserIds" required>
+        <!-- 2026-12-10 UI 批 1：不再用 el-form-item required——模型里没有 assigneeUserIds 字段，
+             自动必填校验会在提交前直接拦截（表现就是「选好成员仍报 assigneeUserIds is required、0 请求」）。
+             校验由 save() 里的 assigneeUserIds.length 负责 -->
+        <el-form-item label="目标成员">
           <!-- 2026-10-30 题7（方案A）：搜姓名勾人，不再让人背数字 ID；底层仍提交 userId 数组 -->
           <el-select
             v-model="assigneeIds"
@@ -175,6 +180,7 @@ import type { TaskRow, TaskFieldDef } from '@/api/smartdock/core/task';
 // 若日后新增「只授 smartdock:task:*」的角色，选人下拉会取不到数据）
 import { listUser, optionSelect } from '@/api/system/user';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import ListState from '@/components/ListState/index.vue';
 
 const { proxy } = getCurrentInstance() as any;
 const router = useRouter();
@@ -283,16 +289,24 @@ const rules = { title: [{ required: true, message: '请输入标题', trigger: '
 
 /* 2026-11-01 Q6 深挖席 P1-3：并发序号，过期响应直接丢 */
 let loadSeq = 0;
+const loadError = ref(false);
 const load = async () => {
   const seq = ++loadSeq;
   const title = String(query.title || '').trim();
   appliedFilter.value = !!title || !!query.status;
   loading.value = true;
+  loadError.value = false;
   try {
     const res = await pageTasks({ ...query, title: title || undefined, status: query.status || undefined });
     if (seq !== loadSeq) return;
     rows.value = res.rows;
     total.value = res.total;
+  } catch (e) {
+    if (seq !== loadSeq) return;
+    console.warn('[mission] 任务列表加载失败:', e);
+    loadError.value = true;
+    rows.value = [];
+    total.value = 0;
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
@@ -372,7 +386,9 @@ const assigneeCount = (row: TaskRow) => {
   return Array.isArray(v) ? v.length : (String(v ?? '').match(/\d+/g) || []).length;
 };
 const save = async () => {
-  await formRef.value?.validate();
+  // 表单校验失败会 reject；不接住会变成 unhandled rejection，红字照常显示但控制台变脏
+  const valid = await formRef.value?.validate().catch(() => false);
+  if (!valid) return;
   // 选择器给的是字符串 ID（雪花 19 位转 Number 会丢精度，三审 P0）；只做合法性校验，不做类型转换
   const assigneeUserIds = assigneeIds.value.map(String).filter((v) => /^\d+$/.test(v));
   if (!assigneeUserIds.length) {
@@ -398,6 +414,9 @@ const save = async () => {
     proxy.$modal.msgSuccess('已保存');
     dialog.visible = false;
     load();
+  } catch (e) {
+    // 请求层已弹错误提示；这里只接住 rejection，避免页面级 unhandled rejection（2026-12-11 批 1 审查）
+    console.warn('[mission] 保存任务失败:', e);
   } finally {
     saving.value = false;
   }
