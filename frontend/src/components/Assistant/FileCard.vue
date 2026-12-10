@@ -1,16 +1,18 @@
 <template>
-  <div class="dcs-filecard" :title="path">
-    <span class="fcard-badge">{{ badge }}</span>
-    <div class="fcard-main">
-      <b class="fcard-name">{{ name }}</b>
-      <span class="fcard-sub">{{ subline }}</span>
+  <CardShell>
+    <div class="dcs-filecard" :title="path">
+      <span class="fcard-badge">{{ badge }}</span>
+      <div class="fcard-main">
+        <b class="fcard-name card-title">{{ name }}</b>
+        <span class="fcard-sub card-desc">{{ subline }}</span>
+      </div>
+      <div class="fcard-btns">
+        <button type="button" class="fcard-b" @click="emit('versions')">历史版本 {{ version }}</button>
+        <button type="button" class="fcard-b" @click="emit('preview')">预览</button>
+        <button type="button" class="fcard-b" @click="emit('download')">下载</button>
+      </div>
     </div>
-    <div class="fcard-btns">
-      <button type="button" class="fcard-b" @click="emit('versions')">历史版本 {{ version }}</button>
-      <button type="button" class="fcard-b" @click="emit('preview')">预览</button>
-      <button type="button" class="fcard-b" @click="emit('download')">下载</button>
-    </div>
-  </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -19,6 +21,7 @@
  * 行数 · 大小 · 时间）＋ 三个按钮（历史版本 / 预览 / 下载）。数字全部来自工具返回，不编。
  */
 import { computed } from 'vue';
+import CardShell from './CardShell.vue';
 import { fileBadge, fileSubline, extOf } from './fileCard';
 
 const props = defineProps<{
@@ -45,9 +48,6 @@ const subline = computed(() => fileSubline(props.version, props.lines, props.byt
   display: flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg);
-  border-radius: 8px;
   padding: 8px 10px;
   font-size: 13px;
 }

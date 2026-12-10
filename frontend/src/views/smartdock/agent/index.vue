@@ -6,7 +6,7 @@
       <span class="sp"></span>
       <!-- Q5-1 手机档（板 图 Q5-2）：≤992 左栏变抽屉，顶栏必须留一个常驻「历史会话」入口 -->
       <button class="tb-btn hist-btn" type="button" @click="wsRef?.openSide()"><IconSpan name="history" :size="13" /> 历史会话</button>
-      <button v-if="canAudit" class="tb-btn" type="button" @click="go('/agent/settings?s=audit')"><IconSpan name="clipboard" :size="13" /> 审计</button>
+      <button v-if="canAudit" class="tb-btn" type="button" @click="go('/ai/assistant-caps?s=audit')"><IconSpan name="clipboard" :size="13" /> 审计</button>
       <button class="tb-btn back-btn" type="button" title="返回业务系统" aria-label="返回业务系统" @click="go('/index')"><IconSpan name="arrow-up-right" :size="13" /><span class="tb-tx">返回业务系统</span></button>
     </header>
 
@@ -49,7 +49,7 @@
             </p>
             <p class="ag-chips-meta">
               技能库 · {{ catalog.length }} 个技能 ·
-              <button type="button" class="ag-chips-more" @click="go('/agent/settings?s=skills')">全部技能 →</button>
+              <button type="button" class="ag-chips-more" @click="go('/ai/assistant-caps?s=skills')">全部技能 →</button>
             </p>
           </section>
         </div>
@@ -202,7 +202,7 @@ onBeforeRouteLeave((to) => {
   }
 });
 
-/** 设置页「试一句」回来：先恢复会话与草稿，再填这句。
+/** 能力中心 / 设置页「试一句」回来：先恢复会话与草稿，再填这句。
  *  「框里有字」必须排除我们自己刚恢复的旧草稿——点「试一句」本身就是明确选择；
  *  那字如果是出发前的自己，再问一遍「要不要换」就自相矛盾（三审 P1：选「保留原样」还会把这句静默丢掉）。
  *  只有往返窗口里用户新打的字才问。 */
@@ -406,9 +406,9 @@ html.dark .agent-ws {
   border-color: var(--text);
 }
 /* 手机档顶栏只留「品牌 + 历史会话 + 返回业务系统(图标)」（板 图 Q5-2）：桌面档左栏常驻，
-   不需要历史按钮；≤992 左栏变抽屉后它才是唯一入口，同时让审计/返回业务系统让位——390 放不下四个按钮。
-   2026-12-11 批2 审查 P1：返回业务系统不能整块消失（移动端没有第二个显式出口），改成图标钮常驻，
-   文字收进 .tb-tx；审计仍从设置页分节进。 */
+   不需要历史按钮；≤992 左栏变抽屉后它是打开抽屉的入口。审计等次要按钮让位（390 放不下四个），
+   但返回业务系统不能整块消失（移动端没有第二个显式出口）：2026-12-11 批2 审查 P1 起改成
+   图标钮常驻，文字收进 .tb-tx；审计仍从设置页分节进。 */
 .hist-btn {
   display: none;
 }

@@ -62,7 +62,7 @@ export interface FilePanelState {
 
 export interface FilePanelApi {
   state: FilePanelState;
-  setThread: (threadId: string | null | undefined) => void;
+  setThread: (threadId: string | null | undefined, opts?: { eagerList?: boolean }) => void;
   openPending: (pending: FilePanelPending) => void;
   openSaved: (target: { path: string; version?: number | null }) => void;
   openList: () => void;

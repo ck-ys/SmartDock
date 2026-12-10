@@ -38,9 +38,10 @@
               class="set-row"
               :class="{ on: section === it.key }"
               :aria-current="section === it.key ? 'page' : undefined"
-              @click="goSection(it.key)"
+              @click="it.to ? goCaps(it.to) : goSection(it.key)"
             >
               <IconSpan :name="it.icon" :size="15" /><span>{{ it.label }}</span>
+              <span v-if="it.to" class="set-ext" aria-hidden="true">↗</span>
             </button>
             <span
               v-else
@@ -54,9 +55,7 @@
         </template>
 
         <div class="set-navfoot">
-          <template v-if="canManageMcp">技能与工具只读，改动在「AI 助手管理 → 能力」；MCP 服务在本页可直接注册、启停（平台级）。</template>
-          <template v-else-if="isManager">技能与工具只读，改动在「AI 助手管理 → 能力」；MCP 服务由平台超管注册，本页可看清单与谁能用。</template>
-          <template v-else>技能与工具由管理员统一维护；MCP 服务由平台管理员配置。</template>
+          技能、工具、MCP、审计都收进了「智能体能力」页；这里只保留你的常规与记忆。
         </div>
       </aside>
 
@@ -207,12 +206,12 @@
             </div>
 
             <p class="gen-foot">
-              这些是聊天手感，不是平台策略——技能、工具谁能用、每日额度仍由管理员在「AI 助手管理」里配。
+              这些是聊天手感，不是平台策略——技能、工具谁能用、每日额度在「智能体能力」与管理台里配。
             </p>
           </div>
         </section>
 
-        <!-- ============ 技能：列表 + 右侧详情（题 2 丙：只读三件套 + 试一句） ============ -->
+        <!-- ============ 记忆：开关 + 条数 + 入口 ============ -->
         <section v-else-if="section === 'memory'" class="set-sheet memory" aria-label="记忆">
           <div class="gen-head">
             <h1>记忆</h1>
@@ -240,279 +239,6 @@
           </div>
         </section>
 
-        <section v-else-if="section === 'skills'" class="set-sheet" aria-label="技能">
-          <div class="set-list" :class="{ 'is-hidden': isNarrow && mobileDetail }">
-            <div class="set-lhead">
-              <h1>技能</h1>
-              <p>{{ listLead }}</p>
-            </div>
-            <el-input
-              v-model="keyword"
-              class="set-search"
-              placeholder="搜索技能"
-              aria-label="搜索技能"
-              clearable
-              :prefix-icon="SearchIcon"
-            />
-            <div class="set-lgrouph">
-              <span>可用技能</span>
-              <span>{{ filtered.length }}</span>
-            </div>
-            <div class="set-rows">
-              <button
-                v-for="s in filtered"
-                :key="s.id"
-                type="button"
-                class="set-row2"
-                :class="{ on: s.id === selectedId }"
-                :aria-current="s.id === selectedId ? 'true' : undefined"
-                @click="pickSkill(s.id)"
-              >
-                <span class="set-ic" aria-hidden="true"><IconSpan name="sparkles" :size="15" /></span>
-                <span class="set-rmain">
-                  <span class="set-name"
-                    >{{ s.name }}<span class="set-tag">{{ roleLabel(s.minRole) }}起</span></span
-                  >
-                  <span class="set-ds" :title="skillDesc(s.desc)">{{ skillDesc(s.desc) }}</span>
-                </span>
-              </button>
-            </div>
-            <p v-if="!loading && !filtered.length" class="set-lempty">
-              {{ failed ? '技能清单没读出来——刷新页面再试；还是空的话找管理员看技能库。' : keyword.trim() ? `没有匹配「${keyword.trim()}」的技能` : '还没有你能用的技能——管理员上架后这里会自动出现。' }}
-            </p>
-            <div class="set-lfoot">
-              <template v-if="canEditSkills">
-                只读 · 编辑在「AI 助手管理 → 能力」<button class="set-lfontlink" type="button" @click="goAdmin">去管理台 →</button>
-              </template>
-              <template v-else-if="isManager">只读 · 改技能内容要超级管理员</template>
-              <template v-else>只读 · 技能由管理员统一维护</template>
-            </div>
-          </div>
-
-          <div class="set-detail" :class="{ 'is-hidden': isNarrow && !mobileDetail }">
-            <button v-if="isNarrow" class="set-mback" type="button" @click="mobileDetail = false">
-              <IconSpan name="arrow-left" :size="13" /> 技能列表
-            </button>
-
-            <template v-if="sel">
-              <div class="set-dh">
-                <h2>{{ sel.name }}</h2>
-                <span class="set-tag">{{ roleLabel(sel.minRole) }}起</span>
-              </div>
-              <div class="set-meta"><code>{{ sel.id }}</code> · 只读</div>
-              <p class="set-desc">{{ skillDesc(sel.desc) }}</p>
-
-              <div class="set-well">
-                <div class="set-kv"><b>谁能用</b><span>{{ roleText(sel.minRole) }}</span></div>
-                <div class="set-kv"><b>怎么用</b><span>在输入框打 <kbd>/</kbd> 选「{{ sel.name }}」；或在工作台技能条点一张卡</span></div>
-              </div>
-
-              <template v-if="detailLoading">
-                <div class="set-label">它会怎么带你做</div>
-                <p class="set-dnote">正在读技能说明…</p>
-              </template>
-              <template v-else-if="steps.length">
-                <div class="set-label">它会怎么带你做</div>
-                <ol class="set-steps">
-                  <li v-for="(t, i) in steps" :key="i"><span class="n">{{ i + 1 }}</span><span>{{ t }}</span></li>
-                </ol>
-              </template>
-              <template v-else-if="detailFailed">
-                <div class="set-label">它会怎么带你做</div>
-                <p class="set-dnote">技能说明没读出来——刷新页面再试；不影响点「试一句」。</p>
-              </template>
-
-              <template v-if="phrases.length">
-                <div class="set-label">你可以这样说</div>
-                <div class="set-say">
-                  <span v-for="p in phrases" :key="p">「{{ p }}」</span>
-                </div>
-              </template>
-
-              <div class="set-actions">
-                <button class="set-btn primary" type="button" @click="tryOne">试一句</button>
-                <button class="set-btn" type="button" @click="copySentence">复制问法</button>
-              </div>
-              <p class="set-hint">
-                「试一句」回工作台并把这句填进输入框，不会直接发出去；你出发前框里留的草稿会被这句替换（回来后再新写的字才会先问你）。
-                <template v-if="canEditSkills">本批只读，改内容去「AI 助手管理 → 能力」。</template>
-              </p>
-
-              <div class="set-label">
-                最近使用<span>{{ recentCount }} 次</span>
-              </div>
-              <div class="set-empty">
-                <template v-if="recentCount">你用过 {{ recentCount }} 次<template v-if="lastUsedText">，最后一次是 {{ lastUsedText }}</template>。</template>
-                <template v-else>你还没用过这个技能。用过之后，这里会显示你自己的使用次数。</template>
-              </div>
-            </template>
-            <p v-else class="set-dnote">{{ loading ? '正在读取技能…' : '左边选一个技能看它怎么带你做。' }}</p>
-          </div>
-        </section>
-
-        <!-- ============ 工具：只读清单（题1-4 全甲：全员可见 / 表格 / 后端一句话 / 档位只读） ============ -->
-        <section v-else-if="section === 'tools'" class="set-sheet tools" aria-label="工具">
-          <div class="audit-hd">
-            <div>
-              <h1>工具</h1>
-              <p>这个助手会做哪些事、每件风险多高、现在能不能用。{{ toolsSummary }}</p>
-            </div>
-          </div>
-
-          <div class="audit-scroll">
-            <el-table
-              v-loading="toolsLoading"
-              :data="toolsRows"
-              class="ui-table tools-table"
-              :style="isNarrow ? undefined : 'min-width: 760px'"
-            >
-              <el-table-column label="工具" min-width="300">
-                <template #default="{ row }">
-                  <div class="tool-nm">{{ row.displayName }}</div>
-                  <div class="tool-ds">
-                    {{ row.userDesc }}<template v-if="row.kind === 'mcp'"> · {{ callsText(row.calls) }}</template>
-                  </div>
-                  <!-- 窄屏只留工具一列，其余并到名字下面——避免横滑后只剩一排数字、对不上是哪个工具 -->
-                  <div v-if="isNarrow" class="tool-meta">
-                    {{ row.category }} · 风险
-                    <span class="risk" :class="'r-' + row.riskLevel">{{ riskText(row.riskLevel) }}</span>
-                    · {{ row.whoCanUse }}
-                    <span class="tool-st tool-st-inline">
-                      <i class="dot" :class="'d-' + row.status" aria-hidden="true"></i>{{ row.statusText }}
-                    </span>
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column v-if="!isNarrow" label="分类" width="96">
-                <template #default="{ row }"><span class="tool-mut">{{ row.category }}</span></template>
-              </el-table-column>
-              <el-table-column v-if="!isNarrow" label="风险" width="76">
-                <template #default="{ row }">
-                  <span class="risk" :class="'r-' + row.riskLevel">{{ riskText(row.riskLevel) }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column v-if="!isNarrow" label="状态" width="132">
-                <template #default="{ row }">
-                  <span class="tool-st"><i class="dot" :class="'d-' + row.status" aria-hidden="true"></i>{{ row.statusText }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column v-if="!isNarrow" label="谁能用" width="118">
-                <template #default="{ row }"><span class="tool-mut">{{ row.whoCanUse }}</span></template>
-              </el-table-column>
-              <template #empty>
-                <el-empty
-                  :description="
-                    toolsLoading
-                      ? '正在读工具清单…'
-                      : toolsFailed
-                        ? '工具清单没读出来——刷新页面再试；还是不行找管理员'
-                        : '这个助手还没有登记任何工具'
-                  "
-                />
-              </template>
-            </el-table>
-          </div>
-
-          <p class="tools-foot">
-            <template v-if="canConfigAssistant">只读；谁能用和停用只能在「AI 助手管理 → 能力」里改<button class="set-lfontlink" type="button" @click="goAdmin">打开管理台 →</button></template>
-            <template v-else>只读；谁能用由平台管理员在「AI 助手管理 → 能力」里配。</template>
-          </p>
-        </section>
-
-        <!-- ============ MCP 服务（旧板题 0/1/2，2026-11-06）：管理/成员两视角 ============ -->
-        <section v-else-if="section === 'mcp'" class="set-sheet" aria-label="MCP 服务">
-          <McpPanel />
-        </section>
-
-        <!-- ============ 审计：只读，复用现有接口与列（业务审计页不动） ============ -->
-        <section v-else-if="section === 'audit'" class="set-sheet audit" aria-label="审计">
-          <div class="audit-hd">
-            <div>
-              <h1>审计</h1>
-              <p>AI 替成员执行过的每一笔写操作：怎么放行的、谁确认的、结果如何。只读；业务系统里的「写操作审计」页保持原样。</p>
-            </div>
-            <button class="set-btn" type="button" :disabled="exporting" @click="handleExport">
-              <IconSpan name="download" :size="13" /> {{ exporting ? '导出中…' : '导出 CSV' }}
-            </button>
-          </div>
-
-          <div class="audit-filters">
-            <el-input
-              v-model="queryParams.keyword"
-              clearable
-              placeholder="成员昵称（模糊）"
-              class="f-180"
-              @keyup.enter="handleQuery"
-              @clear="handleQuery"
-            />
-            <el-select v-model="queryParams.toolName" clearable filterable allow-create placeholder="工具" class="f-160" @change="handleQuery">
-              <el-option v-for="t in TOOL_OPTIONS" :key="t.value" :label="t.label" :value="t.value" />
-            </el-select>
-            <el-select v-model="queryParams.releaseMode" clearable placeholder="放行方式" class="f-140" @change="handleQuery">
-              <el-option v-for="[value, label] in RELEASE_OPTIONS" :key="value" :label="label" :value="value" />
-            </el-select>
-            <el-date-picker
-              v-model="timeRange"
-              type="datetimerange"
-              value-format="YYYY-MM-DD HH:mm:ss"
-              range-separator="至"
-              start-placeholder="开始时间"
-              end-placeholder="结束时间"
-              class="f-330"
-              @change="handleQuery"
-            />
-            <button class="set-btn" type="button" @click="handleQuery">查询</button>
-            <button class="set-btn" type="button" @click="resetQuery">重置</button>
-          </div>
-
-          <div class="audit-scroll">
-            <el-table v-loading="auditLoading" :data="auditRows" class="ui-table dcs-table-only" style="min-width: 820px">
-              <el-table-column label="时间" width="158">
-                <template #default="{ row }">{{ fmtIsoTime(row.createTime) }}</template>
-              </el-table-column>
-              <el-table-column label="成员" width="120">
-                <template #default="{ row }">{{ row.userName || '—' }}</template>
-              </el-table-column>
-              <el-table-column label="工具" width="140">
-                <template #default="{ row }">{{ toolLabel(row.toolName) }}</template>
-              </el-table-column>
-              <el-table-column label="放行方式" width="110">
-                <template #default="{ row }">
-                  <span :class="{ muted: !row.releaseMode }">{{ releaseLabel(row.releaseMode) }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column label="状态" width="90" align="center">
-                <template #default="{ row }">
-                  <el-tag :type="logSt(row.status).type" size="small">{{ logSt(row.status).label }}</el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="结果摘要" min-width="220" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.resultSummary || '—' }}</template>
-              </el-table-column>
-              <template #empty>
-                <el-empty
-                  :description="
-                    auditLoading
-                      ? '加载中…'
-                      : auditFailed
-                        ? '审计记录没读出来——刷新页面再试；还是不行就把筛选清空重查一次'
-                        : auditSearched
-                          ? '没有符合条件的审计记录——换个筛选条件或放宽时间范围试试'
-                          : 'AI 替成员执行的写操作（建任务、保存记忆等）会按放行方式逐笔记在这里；现在还没有记录'
-                  "
-                  :image-size="56"
-                />
-              </template>
-            </el-table>
-          </div>
-          <pagination
-            v-show="auditTotal > 0"
-            v-model:page="queryParams.pageNum"
-            v-model:limit="queryParams.pageSize"
-            :total="auditTotal"
-            @pagination="loadAudit"
-          />
-        </section>
       </main>
     </div>
   </div>
@@ -523,53 +249,27 @@
 
 <script setup lang="ts">
 /**
- * 工作台设置页（2026-11-05 拍板 A · 题1 A3 / 题2 丙 / 题5 乙 / 题6 A′）。
+ * 工作台设置页（2026-12-11 Q7 收口版）。
  *
  * - 真路由：/agent/settings（左栏点「设置」整页跳；地址变、浏览器返回可用）；
- * - A3 版式：264 子导航 + 360 列表 + 右侧详情；列表与详情同一张白卡，不丢上下文；
- * - 内容只读：技能来自 /assistant/skills（按角色过滤），详情补 body 只为取
- *   第一条编号清单做「它会怎么带你做」；没有任何开关/删除/新建；
- * - 成员（A′）：显示「技能」「工具」两个分节；工具全员只读，审计与其它分节不出现；
- * - 审计（题5 乙）：admin/tenant_admin 靠 F 型权限 12061 进来，只读、复用现有接口与列；
- *   业务系统里的 11936 审计页原样不动。
+ * - 只保留个人「常规 / 记忆」；技能 / 工具 / MCP / 审计四项跳 /ai/assistant-caps 对应分节，
+ *   避免两套页面各自维护、入口漂移；
+ * - 旧深链 ?s=skills|tools|mcp|audit 兼容：进入即转到能力中心同分节。
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Search as SearchIcon } from '@element-plus/icons-vue';
 import BrandMark from '@/components/BrandMark.vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useUserStore } from '@/store/modules/user';
-import { ASSISTANT_ADMIN_PATH } from '@/router';
 import {
-  getAssistantSkillCatalog,
-  getAssistantSkillDetailView,
-  getAssistantRecentSkills,
-  getAssistantToolCatalog,
-  pageAssistantActionAudit,
-  exportAssistantActionAudit,
   getAssistantMemoryUsage,
   getAssistantMemoryPref,
   setAssistantMemoryPref,
-  type AssistantActionAuditRow,
-  type AssistantRecentSkill,
-  type AssistantSkillDetailView,
-  type AssistantToolRow
 } from '@/api/smartdock/assistant';
-import { ACT, logSt } from '@/components/Assistant/useAssistant';
-import { fmtIsoTime } from '@/components/Assistant/util';
 import { getAgentPrefs } from '@/components/Assistant/prefsStore';
-import { buildSkillDraft, guideSteps, skillDesc, triggerPhrases } from './prefill';
-import { setPendingSkill } from './bridge';
-import McpPanel from './mcp/McpPanel.vue';
+import { legacyCapsSection } from '@/views/smartdock/assistant/caps/capsSections';
 
 defineOptions({ name: 'AgentWorkspaceSettings' });
-
-interface CatalogRow {
-  id: string;
-  name: string;
-  desc: string;
-  minRole: 'member' | 'publisher' | 'admin';
-}
 
 const route = useRoute();
 const router = useRouter();
@@ -580,13 +280,6 @@ const prefs = getAgentPrefs(userStore.userId);
 /* ---------- 权限与身份 ---------- */
 const perms = computed(() => userStore.permissions);
 const canEditSkills = computed(() => perms.value.includes('*:*:*') || perms.value.includes('smartdock:assistant:skill:edit'));
-/** 能进「AI 助手管理 → 能力」改档位的人：只认真正的配置权（租户管理员只有审计权时不挂死链） */
-const canConfigAssistant = computed(() => perms.value.includes('*:*:*') || perms.value.includes('smartdock:assistant:config'));
-/** MCP 是平台级配置：后端 save/toggle/delete 三处都要求超管（AssistantMcpController.requireSuperAdmin）。
- *  只有 config 权限的自定义管理员能看到按钮但点了必失败，所以这里跟后端同口径——必须带超管标记。 */
-const canManageMcp = computed(
-  () => (perms.value.includes('*:*:*') || perms.value.includes('smartdock:assistant:config')) && userStore.roles.includes('superadmin')
-);
 const canAudit = computed(() => perms.value.includes('*:*:*') || perms.value.includes('smartdock:assistant:audit:query'));
 /** 管理员视角=能审计 / 能改技能 / 有助手配置权；其余按成员/发布人视角（A′） */
 const isManager = computed(
@@ -606,85 +299,44 @@ const scopeText = computed(() => {
   return nick && nick !== role ? `${role} · ${nick}` : role;
 });
 
-/* ---------- 分节导航 ---------- */
-type SectionKey = 'general' | 'memory' | 'skills' | 'tools' | 'mcp' | 'audit';
+/* ---------- 分节导航（只留个人常规/记忆；能力四项跳能力中心） ---------- */
+type SectionKey = 'general' | 'memory';
 interface NavItem {
-  key: SectionKey | string;
+  key: string;
   label: string;
   icon: string;
   ready?: boolean;
+  to?: string;
 }
-const READY: NavItem[] = [
-  { key: 'skills', label: '技能', icon: 'sparkles', ready: true },
-  // 题1 甲：全员可见全部工具行（含用不了的），状态列说清原因
-  { key: 'tools', label: '工具', icon: 'wrench', ready: true },
-  // 旧板题 0/2（2026-11-06）：MCP 迁进设置页；成员看清单+带来的工具+能不能用
-  { key: 'mcp', label: 'MCP 服务', icon: 'globe', ready: true },
-  ...(canAudit.value ? [{ key: 'audit', label: '审计', icon: 'clipboard', ready: true } as NavItem] : [])
+const CAP_LINKS: NavItem[] = [
+  { key: 'skills', label: '技能', icon: 'sparkles', ready: true, to: '/ai/assistant-caps?s=skills' },
+  { key: 'tools', label: '工具', icon: 'wrench', ready: true, to: '/ai/assistant-caps?s=tools' },
+  { key: 'mcp', label: 'MCP 服务', icon: 'globe', ready: true, to: '/ai/assistant-caps?s=mcp' },
+  ...(canAudit.value
+    ? [{ key: 'audit', label: '审计', icon: 'clipboard', ready: true, to: '/ai/assistant-caps?s=audit' } as NavItem]
+    : [])
 ];
 const navGroups = computed(() => {
-  // 常规是纯本机手感，所有人都有；其余灰项仍按身份显示
   const generalRow = { key: 'general', label: '常规', icon: 'settings', ready: true } as NavItem;
-  // ckys3 解锁板题7/题10（2026-11-12）：记忆分节全员可见（后端只操作本人数据），
-  // 设置页只做「条数＋开关＋入口」，编辑仍单点在记忆页（两处都能改必打架）
   const memoryRow = { key: 'memory', label: '记忆', icon: 'brain', ready: true } as NavItem;
-  if (!isManager.value) {
-    return [
-      { label: '工作台', items: [generalRow, memoryRow] },
-      { label: 'Agent 能力', items: READY.filter((i) => i.key === 'skills' || i.key === 'tools' || i.key === 'mcp') }
-    ];
-  }
   return [
-    {
-      label: '工作台',
-      items: [
-        generalRow,
-        memoryRow,
-        { key: 'appearance', label: '外观', icon: 'lightbulb' },
-        { key: 'model', label: '模型', icon: 'brain' }
-      ] as NavItem[]
-    },
-    {
-      label: 'Agent 能力',
-      items: [
-        { key: 'skills', label: '技能', icon: 'sparkles', ready: true },
-        { key: 'tools', label: '工具', icon: 'wrench', ready: true },
-        { key: 'mcp', label: 'MCP 服务', icon: 'globe', ready: true },
-        { key: 'plugins', label: '插件', icon: 'package' },
-        { key: 'subagents', label: '子智能体', icon: 'bot' }
-      ] as NavItem[]
-    },
-    {
-      label: '数据与审计',
-      items: [
-        ...(canAudit.value ? [{ key: 'audit', label: '审计', icon: 'clipboard', ready: true } as NavItem] : []),
-        { key: 'usage', label: '用量', icon: 'chart' }
-      ] as NavItem[]
-    }
+    { label: '工作台', items: [generalRow, memoryRow] },
+    { label: 'Agent 能力', items: CAP_LINKS }
   ];
 });
-const SECTION_LABEL: Record<SectionKey, string> = { general: '常规', memory: '记忆', skills: '技能', tools: '工具', mcp: 'MCP 服务', audit: '审计' };
-
-/** 分节状态跟地址：?s=audit / ?s=tools 可直达（审计只给有权限的人） */
+const SECTION_LABEL: Record<SectionKey, string> = { general: '常规', memory: '记忆' };
+/** 分节状态跟地址：?s=memory 直达；旧 s=skills/tools/mcp/audit 统一跳能力中心 */
 const section = ref<SectionKey>('general');
 const currentLabel = computed(() => SECTION_LABEL[section.value]);
 watch(
   () => route.query.s,
   (v) => {
-    const next: SectionKey =
-      v === 'general'
-        ? 'general'
-        : v === 'memory'
-          ? 'memory'
-          : v === 'audit' && canAudit.value
-          ? 'audit'
-          : v === 'tools'
-            ? 'tools'
-            : v === 'mcp'
-              ? 'mcp'
-              : v === 'skills'
-                ? 'skills'
-                : 'general';
+    const legacy = legacyCapsSection(v);
+    if (legacy) {
+      void router.replace(`/ai/assistant-caps?s=${legacy}`);
+      return;
+    }
+    const next: SectionKey = v === 'memory' ? 'memory' : 'general';
     if (next !== section.value) {
       section.value = next;
     }
@@ -742,12 +394,16 @@ watch(
 );
 
 function goSection(key: string) {
-  // 三审 P0：mcp 是本批新加的分节，漏在白名单里＝点「MCP 服务」静默无反应（只有 ?s=mcp 直达能进）
-  if (key !== 'general' && key !== 'memory' && key !== 'skills' && key !== 'tools' && key !== 'mcp' && key !== 'audit') return;
+  if (key !== 'general' && key !== 'memory') return;
   if (key === section.value) return;
   section.value = key;
   // replace：切分节不堆历史，浏览器返回=离开设置页回工作台
   router.replace({ path: '/agent/settings', query: key === 'general' ? {} : { s: key } });
+}
+/** 能力四项的唯一入口：旧页内分节已删，点一下直达能力中心对应分节。
+ *  这里接的是完整路径（CAP_LINKS.to），别再拼一次前缀，否则 ?s= 会变成整条 URL。 */
+function goCaps(to: string) {
+  void router.push(to);
 }
 
 /** 返回工作台：从工作台来的走浏览器返回（工作台会接回刚才的会话与草稿）；
@@ -765,317 +421,12 @@ function backToWorkbench() {
   }
   router.push('/agent');
 }
-function goAdmin() {
-  router.push(ASSISTANT_ADMIN_PATH);
-}
 
-/* ---------- 技能列表 ---------- */
-const skills = ref<CatalogRow[]>([]);
-const recent = ref<AssistantRecentSkill[]>([]);
-const loading = ref(true);
-const failed = ref(false);
-const keyword = ref('');
-const selectedId = ref('');
-const mobileDetail = ref(false);
-
-const isNarrow = ref(false);
-const mq = typeof window !== 'undefined' ? window.matchMedia('(max-width: 992px)') : null;
-function onMqChange(e: MediaQueryListEvent) {
-  isNarrow.value = e.matches;
-  if (!e.matches) mobileDetail.value = false;
-}
-if (mq) {
-  isNarrow.value = mq.matches;
-  mq.addEventListener('change', onMqChange);
-}
-onBeforeUnmount(() => mq?.removeEventListener('change', onMqChange));
-
-const ROLE_RANK: Record<string, number> = { member: 0, publisher: 1, admin: 2 };
-const filtered = computed(() => {
-  // 成员能用的排前面（同一档内保持后端顺序）：成员打开先看到自己够得着的
-  const list = [...skills.value].sort((a, b) => (ROLE_RANK[a.minRole] ?? 9) - (ROLE_RANK[b.minRole] ?? 9));
-  const kw = keyword.value.trim().toLowerCase();
-  if (!kw) return list;
-  return list.filter((s) => s.name.toLowerCase().includes(kw) || skillDesc(s.desc).toLowerCase().includes(kw) || s.id.includes(kw));
-});
-const sel = computed(() => skills.value.find((s) => s.id === selectedId.value) ?? null);
-
-/** 真实计数：管理员看到全量，能说「成员可用几个」；成员/发布人只知道自己能用的数量，不编总数 */
-const listLead = computed(() => {
-  const total = skills.value.length;
-  if (isAdminLevel.value) {
-    const memberCount = skills.value.filter((s) => s.minRole === 'member').length;
-    return `本租户 ${total} 个技能；成员可直接用 ${memberCount} 个，其余要发布人及以上。`;
-  }
-  if (canPublish.value) {
-    return `你能用 ${total} 个技能（含发布人技能）；管理员专属的技能不在这里。`;
-  }
-  return `你能用 ${total} 个技能；需要发布人角色的技能不在这里，找管理员开。`;
-});
-
-const ROLE_TEXT: Record<string, string> = { member: '成员', publisher: '发布人', admin: '管理员' };
-const roleLabel = (r: string) => ROLE_TEXT[r] ?? '成员';
-function roleText(r: string) {
-  if (r === 'admin') return '管理员及以上（本租户全部技能）';
-  if (r === 'publisher') return '发布人及以上（发布人、管理员）';
-  return '成员及以上（所有登录成员）';
-}
-
-function pickSkill(id: string) {
-  selectedId.value = id;
-  if (isNarrow.value) mobileDetail.value = true;
-}
-
-/* ---------- 技能详情（正文只为取编号清单；取不到就整段不渲染） ---------- */
-const detailCache = new Map<string, AssistantSkillDetailView>();
-const detailLoading = ref(false);
-const detailFailed = ref(false);
-const steps = ref<string[]>([]);
-/** 连点技能的自增序号：只让最后一次点选的结果落到界面上（三审 P2：A 的失败态不许写到 B） */
-let detailSeq = 0;
-
-async function loadDetail(id: string) {
-  const my = ++detailSeq;
-  if (!id) {
-    steps.value = [];
-    detailLoading.value = false;
-    detailFailed.value = false;
-    return;
-  }
-  detailFailed.value = false;
-  const hit = detailCache.get(id);
-  if (hit) {
-    steps.value = guideSteps(hit.body);
-    detailLoading.value = false;
-    return;
-  }
-  steps.value = [];
-  detailLoading.value = true;
-  try {
-    const res = (await getAssistantSkillDetailView(id)) as unknown as { data?: AssistantSkillDetailView };
-    if (my !== detailSeq) {
-      return;
-    }
-    if (res?.data) {
-      detailCache.set(id, res.data);
-      steps.value = guideSteps(res.data.body);
-    }
-  } catch {
-    // 详情读不到不影响列表与试一句：步骤区整段不渲染，不编
-    if (my === detailSeq) {
-      detailFailed.value = true;
-    }
-  } finally {
-    if (my === detailSeq) {
-      detailLoading.value = false;
-    }
-  }
-}
-
-watch(selectedId, (id) => void loadDetail(id));
-
-const phrases = computed(() => (sel.value ? triggerPhrases(sel.value.desc) : []));
-const sentence = computed(() => (sel.value ? buildSkillDraft(sel.value.name, sel.value.desc) : ''));
-
-const recentRow = computed(() => recent.value.find((r) => r.skillId === selectedId.value) ?? null);
-const recentCount = computed(() => (recentRow.value?.useCount ?? 0) as number);
-const lastUsedText = computed(() => (recentRow.value?.lastUsedAt ? fmtIsoTime(recentRow.value.lastUsedAt) : ''));
-
-/* ---------- 试一句 / 复制 ---------- */
-function tryOne() {
-  if (!sel.value) return;
-  // 一次性交接：回工作台后由 /agent 取走并清空（刷新不会又填一遍）
-  setPendingSkill({ id: sel.value.id, name: sel.value.name, desc: sel.value.desc });
-  router.push('/agent');
-}
-async function copySentence() {
-  const text = sentence.value;
-  if (!text) return;
-  try {
-    await navigator.clipboard.writeText(text);
-    ElMessage.success('已复制这句问法');
-  } catch {
-    ElMessage.warning('浏览器不让读写剪贴板——手动选中这句复制吧');
-  }
-}
-
-/* ---------- 审计分节 ---------- */
-const auditLoading = ref(false);
-const auditSearched = ref(false);
-const auditFailed = ref(false);
-const auditRows = ref<AssistantActionAuditRow[]>([]);
-const auditTotal = ref(0);
-const exporting = ref(false);
-/** 筛选/翻页连点的自增序号：旧响应不许覆盖新结果（三审 P2） */
-let auditSeq = 0;
-const queryParams = reactive({ pageNum: 1, pageSize: 20, keyword: '', toolName: '', releaseMode: '' });
-const timeRange = ref<[string, string] | []>([]);
-const TOOL_OPTIONS = [
-  { value: 'save_memory', label: '保存长期记忆' },
-  { value: 'create_task', label: '建任务' }
-];
-const RELEASE_OPTIONS: [string, string][] = [
-  ['confirm', '确认后执行'],
-  ['once', '同类已确认'],
-  ['auto', '全自动'],
-  ['allow', '平台放行']
-];
-const releaseLabel = (mode?: string) => {
-  if (!mode) return '—';
-  return RELEASE_OPTIONS.find(([v]) => v === mode)?.[1] ?? mode;
-};
-const toolLabel = (name?: string) => (name ? (ACT[name] ?? name) : '—');
-const buildQuery = () => {
-  const [begin, end] = timeRange.value || [];
-  return {
-    ...queryParams,
-    keyword: queryParams.keyword || undefined,
-    toolName: queryParams.toolName || undefined,
-    releaseMode: queryParams.releaseMode || undefined,
-    beginTime: begin || undefined,
-    endTime: end || undefined
-  };
-};
-async function loadAudit() {
-  const my = ++auditSeq;
-  auditLoading.value = true;
-  auditFailed.value = false;
-  try {
-    const res = (await pageAssistantActionAudit(buildQuery())) as unknown as { rows?: AssistantActionAuditRow[]; total?: number };
-    if (my !== auditSeq) {
-      return;
-    }
-    auditRows.value = res?.rows ?? [];
-    auditTotal.value = res?.total ?? 0;
-  } catch {
-    // 读失败要说「读不出来」，不能显示成「还没有记录」（拦截器已 toast，这里只记状态）
-    if (my === auditSeq) {
-      auditFailed.value = true;
-      auditRows.value = [];
-      auditTotal.value = 0;
-    }
-  } finally {
-    if (my === auditSeq) {
-      auditLoading.value = false;
-    }
-  }
-}
-function handleQuery() {
-  queryParams.pageNum = 1;
-  auditSearched.value = true;
-  void loadAudit();
-}
-function resetQuery() {
-  queryParams.keyword = '';
-  queryParams.toolName = '';
-  queryParams.releaseMode = '';
-  timeRange.value = [];
-  handleQuery();
-}
-async function handleExport() {
-  exporting.value = true;
-  try {
-    const { pageNum: _pn, pageSize: _ps, ...rest } = buildQuery();
-    await exportAssistantActionAudit(rest);
-  } catch {
-    // 下载失败已由 axios 拦截器 toast，这里只复位按钮态
-  } finally {
-    exporting.value = false;
-  }
-}
-
-/* ---------- 工具清单（题1-4 全甲：全员只读；状态/一句话都由后端给，页面不自己翻译） ---------- */
-const toolsRows = ref<AssistantToolRow[]>([]);
-const toolsLoading = ref(false);
-const toolsFailed = ref(false);
-let toolsLoaded = false;
-
-const RISK_TEXT: Record<string, string> = { low: '低', mid: '中', high: '高' };
-const riskText = (r: string) => RISK_TEXT[r] ?? '—';
-
-/** 外部服务的调用次数：0 不写成「已调用 0 次」；负数=后端没读出来，别冒充 0；账本只留 90 天 */
-const callsText = (n: number | null | undefined) => {
-  const v = n ?? 0;
-  if (v < 0) return '调用次数没读出来';
-  if (v === 0) return '近 90 天还没调用过';
-  return v >= 10000 ? `近 90 天调用 ${(v / 10000).toFixed(1)} 万次` : `近 90 天调用 ${v} 次`;
-};
-
-/** 说明条：真实计数从行里数出来（不写死「9 个」——以后加工具/加外部服务会自动变） */
-const toolsSummary = computed(() => {
-  const list = toolsRows.value;
-  if (!list.length) return '';
-  const ready = list.filter((t) => t.status === 'ready').length;
-  const waiting = list.filter((t) => t.status === 'waiting').length;
-  const off = list.filter((t) => t.status === 'off').length;
-  const admin = list.filter((t) => t.status === 'admin').length;
-  // 管理员档对管理员本人是可用的：按当前视角算「你能用」，避免和表格里的「管理员限定」打架
-  const usable = isAdminLevel.value ? ready + admin : ready;
-  const parts = [`共 ${list.length} 个，你能用 ${usable} 个`];
-  if (admin) parts.push(`${admin} 个仅管理员可用`);
-  if (waiting) parts.push(`${waiting} 个等租户开启`);
-  if (off) parts.push(`${off} 个已停用`);
-  return parts.join('；') + '。';
-});
-
-async function loadTools() {
-  if (toolsLoading.value) return;
-  toolsLoading.value = true;
-  toolsFailed.value = false;
-  try {
-    const res = (await getAssistantToolCatalog()) as unknown as { data?: AssistantToolRow[] };
-    toolsRows.value = res?.data ?? [];
-    toolsLoaded = true;
-  } catch {
-    // 读失败是「读不出来」，不是「没有工具」——空态文案按这个状态分支
-    toolsFailed.value = true;
-    toolsRows.value = [];
-  } finally {
-    toolsLoading.value = false;
-  }
-}
 
 /* ---------- 挂载 ---------- */
-function ensureFirstSelected() {
-  // 默认选中第一条：A3 的右侧详情不该一开始就是空的（手机单列不自动跳详情）
-  if (!isNarrow.value && !selectedId.value && filtered.value.length) {
-    selectedId.value = filtered.value[0].id;
-  }
-}
-onMounted(async () => {
+onMounted(() => {
   if (!allowed.value) {
-    router.replace('/403');
-    return;
-  }
-  // 没权限的人被钳回技能分节后，地址栏的 ?s=audit 也要清掉（三审 P2：别让地址和内容打架）
-  if (route.query.s === 'audit' && !canAudit.value) {
-    router.replace({ path: '/agent/settings' });
-  }
-  const [catRes, recRes] = await Promise.allSettled([getAssistantSkillCatalog(), getAssistantRecentSkills()]);
-  skills.value = catRes.status === 'fulfilled' ? ((catRes.value as unknown as { data?: CatalogRow[] })?.data ?? []) : [];
-  recent.value = recRes.status === 'fulfilled' ? ((recRes.value as unknown as { data?: AssistantRecentSkill[] })?.data ?? []) : [];
-  failed.value = catRes.status === 'rejected';
-  loading.value = false;
-  // 审计分节不自动选技能：省掉一条没人看的详情请求（三审 P2）
-  if (section.value === 'skills') {
-    ensureFirstSelected();
-  }
-  if (section.value === 'tools') {
-    void loadTools();
-  }
-  if (section.value === 'audit' && canAudit.value) {
-    void loadAudit();
-  }
-});
-watch(section, (v) => {
-  if (v === 'skills') {
-    ensureFirstSelected();
-  }
-  if (v === 'tools' && !toolsLoaded) {
-    void loadTools();
-  }
-  if (v === 'audit' && canAudit.value && !auditRows.value.length && !auditLoading.value) {
-    void loadAudit();
+    void router.replace('/403');
   }
 });
 </script>
@@ -1293,6 +644,11 @@ html.dark .set-ws {
     background: var(--fill);
     color: var(--text);
     font-weight: 500;
+  }
+  .set-ext {
+    margin-left: auto;
+    color: var(--faint);
+    font-size: 12px;
   }
   &.soon {
     color: var(--mut);

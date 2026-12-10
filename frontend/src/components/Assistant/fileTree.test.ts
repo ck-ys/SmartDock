@@ -76,9 +76,9 @@ describe('文件栏树形（fileTree）', () => {
     );
     const byLabel = new Map(tree.map((n) => [n.label, n]));
     expect(byLabel.get('scripts')?.justCreated).toBe(true);
-    expect(byLabel.get('userdir')?.justCreated).toBe(false, '用户建的不出徽章');
+    expect(byLabel.get('userdir')?.justCreated, '用户建的不出徽章').toBe(false);
     expect(byLabel.get('旧目录')?.createdByAssistant).toBe(true);
-    expect(byLabel.get('旧目录')?.justCreated).toBe(false, '早于本会话首次打开的不出徽章（不是永远标）');
+    expect(byLabel.get('旧目录')?.justCreated, '早于本会话首次打开的不出徽章（不是永远标）').toBe(false);
   });
 
   it('空目录也显示，标 empty', () => {

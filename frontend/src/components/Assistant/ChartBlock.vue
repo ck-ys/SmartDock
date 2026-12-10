@@ -1,10 +1,11 @@
 <template>
   <!-- 畸形 spec/type 统一降级为提示行（不炸页面；md 层已兜住 JSON.parse 失败，这里兜 type/结构） -->
   <div v-if="err" class="cb-err">图表无法渲染：{{ err }}</div>
-  <div v-else class="cb-wrap">
+  <CardShell v-else>
+  <div class="cb-wrap">
     <div class="cb-head">
-      <span class="cb-title">{{ headTitle || '统计图' }}</span>
-      <span v-if="headSub" class="cb-sub">{{ headSub }}</span>
+      <span class="cb-title card-title">{{ headTitle || '统计图' }}</span>
+      <span v-if="headSub" class="cb-sub card-desc">{{ headSub }}</span>
       <!-- 批3.5·题1：图默认收成一行摘要（标题+口径），点开才画图——对齐 ZCode「不全展开」 -->
       <button class="cb-toggle" type="button" :aria-expanded="open" @click="open = !open">
         {{ open ? '收起 ↑' : '点开看图 ↓' }}
@@ -12,6 +13,7 @@
     </div>
     <div v-show="open" ref="el" class="cb-box" :style="boxStyle"></div>
   </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -32,6 +34,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as echarts from 'echarts';
+import CardShell from './CardShell.vue';
 import { useChartTokens, alpha, type ChartTokens } from '@/utils/chart-theme';
 
 const props = defineProps<{ spec: string }>();
@@ -534,10 +537,7 @@ onBeforeUnmount(() => {
 }
 .cb-wrap {
   width: 100%;
-  border: 1px solid var(--app-border, #ebeef5);
-  border-radius: 10px;
   padding: 12px 12px 6px;
-  background: var(--app-surface, #fff);
 }
 .cb-head {
   display: flex;

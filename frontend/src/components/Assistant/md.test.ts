@@ -306,3 +306,44 @@ describe('linkRefs 只改文本段', () => {
     expect(html).toContain('data-ref="2"');
   });
 });
+
+describe('Q11-3 表格三件套 / Mermaid / FileRef', () => {
+  it('表格卡条带复制 Markdown、CSV、放大，data-md 存原始 GFM 表源', () => {
+    const html = renderMd('| 任务 | 数量 |\n| --- | --- |\n| 周报 | 3 |');
+    expect(html).toContain('data-act="md"');
+    expect(html).toContain('data-act="csv"');
+    expect(html).toContain('data-act="zoom"');
+    expect(decodeURIComponent(/data-md="([^"]+)"/.exec(html)?.[1] ?? '')).toBe(
+      '| 任务 | 数量 |\n| --- | --- |\n| 周报 | 3 |'
+    );
+    expect(html).toContain('class="tbl-copy tbl-act"');
+  });
+
+  it('data-md 反转义 HTML 实体：复制出来是原文，不是 &amp; 这类实体', () => {
+    const html = renderMd('| 表达式 | 说明 |\n| --- | --- |\n| a & b | 1 < 2 > 0 |\n| "引用" | it\'s |');
+    const md = decodeURIComponent(/data-md="([^"]+)"/.exec(html)?.[1] ?? '');
+    expect(md).toContain('a & b');
+    expect(md).toContain('1 < 2 > 0');
+    expect(md).toContain('"引用"');
+    expect(md).not.toContain('&amp;');
+    expect(md).not.toContain('&lt;');
+  });
+
+  it('Mermaid 只在完成态 renderMd 出占位；流式 renderStream 只出纯文本', () => {
+    const src = '```mermaid\ngraph TD; A-->B;\n```';
+    const done = renderMd(src);
+    expect(done).toContain('class="mermaid-src"');
+    expect(decodeURIComponent(/data-mermaid="([^"]+)"/.exec(done)?.[1] ?? '')).toBe('graph TD; A-->B;');
+    const stream = renderStream(src);
+    expect(stream).not.toContain('mermaid-src');
+    expect(stream).toContain('graph TD; A--&gt;B;');
+  });
+
+  it('FileRef 只认明确文件扩展名；.. 与外链不升格', () => {
+    expect(renderMd('[周报](notes/weekly-report.md)')).toContain('data-file-ref="notes/weekly-report.md"');
+    expect(renderMd('[周报](sandbox:notes/weekly-report.md)')).toContain('data-file-ref="notes/weekly-report.md"');
+    expect(renderMd('[坏人](../secret.md)')).not.toContain('data-file-ref');
+    expect(renderMd('[外链](https://example.com/a.md)')).not.toContain('data-file-ref');
+    expect(renderMd('[没有扩展名](notes/report)')).not.toContain('data-file-ref');
+  });
+});

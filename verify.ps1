@@ -109,7 +109,9 @@ if (-not $SkipFrontend) {
         # Serial: two timing-sensitive files (prefsStore debounce, useAssistant focus
         # polling) and two 60 KB shiki tests flake when the suite runs in parallel.
         Run-Step 'Frontend vitest' { & npx.cmd vitest run --maxWorkers=1 }
-        Run-Step 'Frontend build' { & npx.cmd vite build }
+        # 走 build:prod（内含 fail-closed 类型检查 + 6144MB 堆），不要直接调 vite build：
+        # 直调会绕过类型门禁，也会在 mermaid 全量构建时按默认堆 OOM（2026-12-11 回归审查 P1-E1）。
+        Run-Step 'Frontend build' { & npm.cmd run build:prod }
     } finally {
         Pop-Location
     }

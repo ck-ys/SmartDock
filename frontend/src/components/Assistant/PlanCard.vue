@@ -1,21 +1,23 @@
 <template>
-  <div class="pcard">
-    <div class="phead">
-      <div class="pt">{{ plan.title ?? `这个任务我打算分 ${plan.steps.length} 步做` }}</div>
-      <span v-if="badge" class="pbadge" :class="statusKey">{{ badge }}</span>
+  <CardShell>
+    <div class="pcard">
+      <div class="phead">
+        <div class="pt card-title">{{ plan.title ?? `这个任务我打算分 ${plan.steps.length} 步做` }}</div>
+        <span v-if="badge" class="pbadge card-badge" :class="statusKey">{{ badge }}</span>
+      </div>
+      <div class="pst">
+        <template v-for="(s, i) in plan.steps" :key="i">
+          <span v-if="i > 0" class="parw"><IconSpan name="arrow-right" :size="12" /></span>
+          <!-- eslint-disable-next-line vue/no-v-html —— 源串保持 ✏️（原型口径），渲染层按 EMO2IC 换 Lucide -->
+          <span class="pstep" :class="s.state" v-html="emoToSvgHtml(stepText(s, i))"></span>
+        </template>
+      </div>
+      <div class="pfoot" :class="statusKey">
+        <IconSpan v-if="statusKey === 'pending'" name="arrow-down" :size="12" />
+        <span>{{ footerText }}</span>
+      </div>
     </div>
-    <div class="pst">
-      <template v-for="(s, i) in plan.steps" :key="i">
-        <span v-if="i > 0" class="parw"><IconSpan name="arrow-right" :size="12" /></span>
-        <!-- eslint-disable-next-line vue/no-v-html —— 源串保持 ✏️（原型口径），渲染层按 EMO2IC 换 Lucide -->
-        <span class="pstep" :class="s.state" v-html="emoToSvgHtml(stepText(s, i))"></span>
-      </template>
-    </div>
-    <div class="pfoot" :class="statusKey">
-      <IconSpan v-if="statusKey === 'pending'" name="arrow-down" :size="12" />
-      <span>{{ footerText }}</span>
-    </div>
-  </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -25,6 +27,7 @@
  * 历史卡仍能看到「已确认 / 已取消 / 已调整 / 已失效」，但不再提供第二个操作入口。
  */
 import IconSpan from './IconSpan.vue';
+import CardShell from './CardShell.vue';
 import { emoToSvgHtml } from './icons';
 
 const props = defineProps<{
@@ -67,9 +70,7 @@ const footerText = computed(() => {
 
 <style lang="scss" scoped>
 .pcard {
-  border: 1px solid var(--dcs-border-color);
-  border-radius: 10px;
-  background: var(--el-bg-color);
+  /* Q6：外壳交给 CardShell（白底/1px/12px），卡内只留自己的留白 */
   padding: 12px;
 }
 .phead {
@@ -81,17 +82,9 @@ const footerText = computed(() => {
 }
 .pt {
   font-weight: 600;
-  font-size: 13px;
   color: var(--dcs-text-primary);
 }
 .pbadge {
-  flex: none;
-  border-radius: 999px;
-  padding: 1px 8px;
-  font-size: 11px;
-  border: 1px solid var(--dcs-border-color-light);
-  color: var(--dcs-text-secondary);
-
   &.pending {
     color: var(--el-color-primary);
     border-color: var(--el-color-primary-light-5);

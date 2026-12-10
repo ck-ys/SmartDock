@@ -89,8 +89,8 @@ minRole: member
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/screenshots/22-workspace-skills.png" alt="技能库"><br><sub>技能库：左边目录只放一句话说明，右边是完整步骤、谁能用、怎么用，还能「试一句」直接填进输入框</sub></td>
-<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>工具面：16 个工具，按查询 / 交互 / 写操作 / 执行分类，标注风险与「谁能用」；要停用去「AI 助手管理 › 能力」</sub></td>
+<td width="50%"><img src="docs/images/screenshots/22-workspace-skills.png" alt="技能库"><br><sub>能力中心 · 技能：左边目录只放一句话说明，右边是完整步骤、谁能用、怎么用，还能「试一句」直接填进输入框</sub></td>
+<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>能力中心 · 工具：17 个工具，按查询 / 交互 / 写操作 / 执行分类，标注风险与「谁能用」；要停用去「AI 助手管理 › 能力」</sub></td>
 </tr>
 </table>
 
@@ -468,7 +468,7 @@ public class BizEventReporter {
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/screenshots/15-assistant-skill.png" alt="AI 助手管理：技能库"><br><sub>管理端技能库：编辑 SKILL.md 正文、指定最低角色、看使用统计</sub></td>
+<td width="50%"><img src="docs/images/screenshots/15-assistant-skill.png" alt="能力中心：技能库"><br><sub>技能库（能力中心）：编辑 SKILL.md 正文、指定最低角色、看使用统计</sub></td>
 <td width="50%"><img src="docs/images/screenshots/14-assistant-toolgate.png" alt="工具与技能开关矩阵"><br><sub>工具开关矩阵：平台工具、MCP 外部工具、技能统一按角色与租户分档</sub></td>
 </tr>
 <tr>
@@ -477,7 +477,7 @@ public class BizEventReporter {
 </tr>
 <tr>
 <td width="50%"><img src="docs/images/screenshots/17-assistant-panorama.png" alt="能力全景"><br><sub>能力全景：助手会用哪些工具、怎么执行、什么门槛、本租户是否生效</sub></td>
-<td width="50%"><img src="docs/images/screenshots/18-assistant-mcp.png" alt="外部工具 MCP"><br><sub>外部工具：MCP 服务挂载与调用审计——每次挂载、每次调用都落账</sub></td>
+<td width="50%"><img src="docs/images/screenshots/18-assistant-mcp.png" alt="外部工具 MCP"><br><sub>外部工具：MCP 服务挂载与工具调用日志——每次挂载、每次调用都落账</sub></td>
 </tr>
 </table>
 
@@ -500,7 +500,7 @@ public AguiAgentRegistryCustomizer myAgentCustomizer() {
 
 ### 新增技能
 
-在管理台「AI 助手管理 → 技能库」新建，或往 `config/skills/<技能名>/SKILL.md` 放一个文件：YAML frontmatter 写 `name/description/displayName/minRole`，正文写操作步骤。`description` 决定模型何时调用它，正文只在用到时进上下文。
+在能力中心「智能体能力 → 技能」新建（`/ai/assistant-caps?s=skills`），或往 `config/skills/<技能名>/SKILL.md` 放一个文件：YAML frontmatter 写 `name/description/displayName/minRole`，正文写操作步骤。`description` 决定模型何时调用它，正文只在用到时进上下文。
 
 ### 新增画像维度（配套）
 

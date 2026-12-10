@@ -43,7 +43,18 @@ beforeEach(() => {
   sessionStorage.clear();
   (request.defaults as any).adapter = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
     sent.push({ url: config.url, data: config.data });
-    return { data: { code: 200, msg: 'ok', data: {} }, status: 200, statusText: 'OK', headers: {}, config, request: {} as any };
+    return {
+      data: { code: 200, msg: 'ok', data: {} },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config,
+      request: {} as any,
+      code: 200,
+      msg: 'ok',
+      rows: {},
+      total: 0
+    };
   };
 });
 

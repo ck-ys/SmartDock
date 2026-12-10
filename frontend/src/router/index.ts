@@ -271,6 +271,22 @@ export const constantRoutes: RouteRecordRaw[] = [
     hidden: true
   },
 
+  // 开发画廊（批 3 Q6/Q10 视觉验收替身）：只注册在 DEV，生产构建死代码消除
+  ...(import.meta.env.DEV
+    ? [
+        {
+          path: '/dev/assistant-gallery',
+          component: () => import('@/views/dev/AssistantGallery.vue'),
+          hidden: true
+        } as RouteRecordRaw,
+        {
+          path: '/dev/assistant-gallery-compare',
+          component: () => import('@/views/dev/AssistantGalleryCompare.vue'),
+          hidden: true
+        } as RouteRecordRaw
+      ]
+    : []),
+
   // 404 兜底必须放最后
   {
     path: NOT_FOUND_ROUTE_PATH,

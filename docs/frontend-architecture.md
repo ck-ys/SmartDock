@@ -169,7 +169,7 @@ sequenceDiagram
 | 页面族 | 作用 |
 |---|---|
 | `agent` | 智能体工作台（`index.vue`）、工作台设置（`settings.vue`）、自动化（`automation/`）、MCP（`mcp/`）、深链辅助（`bridge.ts`/`prefill.ts`） |
-| `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页 |
+| `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页、`caps` 能力中心（技能/工具/MCP/记忆/审计/自动化六节） |
 | `profile` | 用户画像：首页、详情、分析、RFM、分群、工作室、合规、运维、审核 |
 | `mission` / `todo` / `audit` / `notice` / `dashboard` | 采集 demo：任务、待办、审核、通知、统计 |
 | `risk` | 风控：仪表盘、事件、规则、白名单、处置、内容配置、敏感词、验证码弹窗 |
@@ -743,7 +743,7 @@ flowchart TB
 | 代理 | `/dev-api` → `http://localhost:8090`（后端固定 8090） |
 | 别名 | `@` → `src` |
 | Node | ≥ 20.19 |
-| 生产构建 | `npm run build:prod` = `typecheck-warn.mjs` + `vite build --mode production` |
+| 生产构建 | `npm run build:prod` = `typecheck-warn.mjs`（fail-closed）+ Vite 生产构建；Node 堆 6144MB（mermaid 全量构建实测 4096MB 会 OOM） |
 | 类型检查 | `npm run type-check` = `vue-tsc --noEmit` |
 | 单测 | `npm test` = `vitest run` |
 | 分包 | 没有手写 `manualChunks`；靠路由懒加载 + Vite 默认策略 |
@@ -752,8 +752,8 @@ flowchart TB
 
 ```
 dev        vite serve --mode development
-build:prod node scripts/typecheck-warn.mjs && vite build --mode production
-build:dev  vite build --mode development
+build:prod node --max-old-space-size=6144 scripts/typecheck-warn.mjs && node --max-old-space-size=6144 node_modules/vite/bin/vite.js build --mode production
+build:dev  node --max-old-space-size=6144 node_modules/vite/bin/vite.js build --mode development
 preview    vite preview
 test       vitest run
 test:watch vitest

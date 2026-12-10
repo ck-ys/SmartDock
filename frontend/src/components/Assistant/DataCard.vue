@@ -1,8 +1,9 @@
 <template>
-  <div v-if="card" class="dc" :data-tool="card.tool">
+  <CardShell v-if="card">
+  <div class="dc" :data-tool="card.tool">
     <!-- 头行：标题 + 数据截止 + 导出 -->
     <div class="dh">
-      <span>{{ card.title }}</span>
+      <span class="card-title">{{ card.title }}</span>
       <span class="asof" :title="card.asOf">数据截止 {{ fmtTime(card.asOf) }}</span>
       <button class="dex" title="导出当前视图为 CSV" @click="exportCsv"><IconSpan name="download" /> 导出</button>
     </div>
@@ -145,6 +146,7 @@
     </div>
     </template>
   </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -157,6 +159,7 @@
  * 解析失败或无 rows 时本组件不渲染（父级回退纯文本摘要）——展示的是工具真值，禁前端编数。</p>
  */
 import type { AssistantStep } from './useAssistant';
+import CardShell from './CardShell.vue';
 import { parseToolJson } from './toolJson';
 import { fmtIsoTime } from './util';
 // 批5: 旧任务树 statusColor 退役, 微核心 3 态本地化
@@ -552,9 +555,6 @@ watch(
 
 <style lang="scss" scoped>
 .dc {
-  border: 1px solid var(--dcs-border-color);
-  border-radius: 10px;
-  background: var(--el-bg-color);
   overflow: hidden;
   font-size: 13px;
 }

@@ -1,8 +1,9 @@
 <template>
+  <CardShell>
   <div ref="rootEl" class="dcs-confirm" :class="ask.cardState" tabindex="-1">
     <div class="ch">
       <span class="ch-ic"><IconSpan name="power" /></span>
-      <b>{{ kindCfg.title }}</b>
+      <b class="card-title">{{ kindCfg.title }}</b>
       <button class="ch-why" type="button" :aria-expanded="whyOpen" title="为什么问我？" @click="whyOpen = !whyOpen">ⓘ</button>
     </div>
 
@@ -238,6 +239,7 @@
       <pre class="fc-full">{{ fullText }}</pre>
     </el-dialog>
   </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -269,6 +271,7 @@ type TopicUrgeTargetVO = {
   nextAllowedAt?: string;
 };
 import IconSpan from './IconSpan.vue';
+import CardShell from './CardShell.vue';
 
 /** threadId：文档工具箱卡「先看一遍」要用它（右栏状态机里的会话号在壳层抽屉里可能是空的，所以由宿主显式传） */
 const props = defineProps<{ ask: HitlAsk; threadId?: string }>();
@@ -969,9 +972,6 @@ watch(
   }
 }
 .dcs-confirm {
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg);
-  border-radius: 10px;
   padding: 0;
   font-size: 13px;
   /* SPEC §2.1 可达性：卡容器可聚焦（到卡自动 focus）；焦点可见性克制为细线 */
@@ -986,27 +986,24 @@ watch(
   }
 
   &.run {
-    border-color: var(--el-color-primary-light-5);
     background: var(--el-color-primary-light-9);
   }
   &.done {
-    border-color: var(--app-warm-done-border);
     background: var(--app-warm-done-bg);
 
     /* 079：停止态去绿——结果未知不是成功，回中性琥珀底 */
     &.stopped {
-      border-color: var(--app-warm-border);
       background: var(--app-warm-bg);
     }
   }
 }
 .ch {
-  /* 原型 .confirm .ch（L219）：头带=渐变底+暖色下边线 */
+  /* 原型 .confirm .ch（L219）：头带用中性底色，暖色只留给危险操作提示 */
   display: flex;
   align-items: center;
   gap: 6px;
-  border-bottom: 1px solid var(--app-warm-rule);
-  background: linear-gradient(var(--app-warm-bg-top), var(--app-warm-bg));
+  border-bottom: 1px solid var(--dcs-border-color-light);
+  background: transparent;
 
   b {
     font-size: 14px;

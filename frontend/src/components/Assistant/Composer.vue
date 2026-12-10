@@ -1,5 +1,10 @@
 <template>
   <div ref="rootEl" class="dcs-comp" :class="{ full, blocked: !!blocked }" :aria-hidden="blocked || undefined" :inert="blocked || undefined">
+    <!-- Q11-3 状态胶囊：只画有真实数据源的那一颗（会话 TODO）；Git/后台活动当前没有数据源，
+         按口径整颗不画，也不画 0。胶囊是信息条，不假装可点。 -->
+    <div v-if="todoCapsule" class="status-caps" aria-live="polite">
+      <StatusCapsule :done="todoCapsule.done" :total="todoCapsule.total" :current="todoCapsule.current" />
+    </div>
     <!-- 队列条（v3.18 四件套展示位；aria-live 播报）。R1 回修：被禁态隐藏——
          活的"立即发送/继续发送"按钮与禁用横幅自相矛盾（dspro P1-3 配套） -->
     <div v-if="(state.queue.length > 0 || state.queuePaused) && !disabled" class="queue-bar" aria-live="polite">
@@ -680,6 +685,7 @@ import { pushToast } from './toastStore';
 import { assistantName } from './nameState';
 import { useFavs } from './favStore';
 import IconSpan from './IconSpan.vue';
+import StatusCapsule from './StatusCapsule.vue';
 import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
@@ -710,6 +716,18 @@ const props = defineProps<{
    *  缺省沿用宿主宽档位（≥1380 → 1080，否则 900），业务会话页行为不变 */
   colMax?: number;
 }>();
+/** Q11-3 状态胶囊：只有会话 TODO 有真实数据源；没有条目时整颗不画（不画 0 充数） */
+const todoCapsule = computed(() => {
+  const items = props.state.todoItems ?? [];
+  if (!items.length) {
+    return null;
+  }
+  return {
+    done: items.filter((i) => i.status === 'completed').length,
+    total: items.length,
+    current: items.find((i) => i.status === 'in_progress')?.content ?? ''
+  };
+});
 const emit = defineEmits<{
   send: [text: string, stamp: string, fwd: Record<string, unknown>];
   stop: [];
@@ -1551,6 +1569,21 @@ watch(
 );
 const ctxPopEl = ref<HTMLElement | null>(null);
 const ctxRingEl = ref<HTMLElement | null>(null);
+/** 最近一个会裁切子元素的祖先（抽屉 / 消息列），没有就按视口 */
+function nearestClipBox(el: HTMLElement): { left: number; right: number } {
+  let p = el.parentElement;
+  while (p && p !== document.body) {
+    const cs = getComputedStyle(p);
+    if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+      const r = p.getBoundingClientRect();
+      if (r.width > 0) {
+        return { left: r.left, right: r.right };
+      }
+    }
+    p = p.parentElement;
+  }
+  return { left: 0, right: window.innerWidth };
+}
 function toggleRingCard() {
   ringCardOpen.value = !ringCardOpen.value;
   if (ringCardOpen.value) {
@@ -1558,13 +1591,22 @@ function toggleRingCard() {
     ctxDetailOpen.value = false;
     // 手机档（2026-11-09 实拍）：250px 的卡右锚在圆环上，390 宽会把左半截顶出屏。
     // 打开后量一次，只往右推「超出量 + 8px 边距」，不猜容器宽度。
+    // 2026-12-11 批2 二轮活体复核：业务抽屉 .dcs-dw 自身 overflow:visible（不裁切），
+    // 300px 卡完整可见；这里仍按「最近一个会裁切的祖先」夹紧，遇到真正裁切的窄容器
+    // （消息列 / 未来加的 overflow:hidden 壳）不会把卡推到裁切边界外。
     nextTick(() => {
       const el = ctxPopEl.value;
       if (!el) return;
       el.style.transform = '';
       const r = el.getBoundingClientRect();
-      const over = 8 - r.left;
-      if (over > 0) el.style.transform = `translateX(${Math.round(over)}px)`;
+      const clip = nearestClipBox(el);
+      let dx = 0;
+      if (r.left < clip.left + 8) {
+        dx = clip.left + 8 - r.left;
+      } else if (r.right > clip.right - 8) {
+        dx = clip.right - 8 - r.right;
+      }
+      if (dx) el.style.transform = `translateX(${Math.round(dx)}px)`;
     });
   }
 }
@@ -3213,6 +3255,12 @@ defineExpose({
     }
   }
 }
+.status-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
 .queue-bar {
   border: 1px solid var(--dcs-border-color-light);
   border-radius: 12px;
@@ -4839,21 +4887,12 @@ html.dark .brow .btool.bicon.wbtn.on {
     display: none;
   }
 }
-/* 业务批4 Q7：超窄档（手机竖屏抽屉）mpill 图标化——96px 文字位在 360px 级容器仍挤走
-   发送键/➕钮；收成 package 图标 only，全名走 pill 自带 title 悬停/长按可见（拍板口径） */
-@container (max-width: 399px) {
-  .brow .bpill.mpill .tlabel,
-  .brow .bpill.mpill .bchev {
-    display: none;
-  }
-}
 /* Q5-1 手机档（板 图 Q5-2 / STEP 2 验收）：模型名必须完整可见。
-   ≤399 旧口径是「收成图标」，390 实测只剩 19px 小胶囊，用户不知道当前在用谁。
-   这里改为完整文字：腾 34px = 隐藏上下文环（31，数值在状态弹层里仍可看）+ 间隙 3→2（5），
-   文字降到 12px（六档下限）实测 143px；390 行内实测 312/316 放得下，不挤发送键。
+   390 实测模型名 143px，行内 312/316 放得下，不挤发送键。
    2026-12-11 批2 审查 P1：业务抽屉内容盒恒约 330px 也会命中 430/340 两档——
    额度环（/用量 唯一入口）和自主权档位曾被一起隐藏，抽屉里静默失效。改为：
-   430 档只让联网钮让位（＋面板有同款开关），额度环保留；340 档自主权只收文字不收按钮。 */
+   430 档只让联网钮让位（＋面板有同款开关），额度环与模型名保留；
+   340 档自主权只收文字不收按钮。 */
 @container (max-width: 430px) {
   .brow {
     gap: 2px;
@@ -4877,7 +4916,7 @@ html.dark .brow .btool.bicon.wbtn.on {
       white-space: nowrap;
       font-size: 12px;
     }
-    /* 399 档把 chevron 也藏了；这里恢复，模型胶囊要看起来可点 */
+    /* 模型胶囊要看起来可点：chevron 在窄档始终保留 */
     .bpill.mpill .bchev {
       display: inline-flex;
     }

@@ -1,9 +1,10 @@
 <template>
   <!-- dcs-confirm 标记类：MsgFlow.jumpToConfirm 的 .dcs-confirm.pending 选择器可跳到本卡（样式自持，见 scoped） -->
+  <CardShell>
   <div ref="rootEl" class="dcs-form-card dcs-confirm" :class="ask.cardState" tabindex="-1">
     <div class="ch">
       <span class="ch-ic"><IconSpan name="file" /></span>
-      <b>确认执行 · 创建任务（AI 已预填，请过目）</b>
+      <b class="card-title">确认执行 · 创建任务（AI 已预填，请过目）</b>
       <button class="ch-why" type="button" :aria-expanded="whyOpen" title="为什么问我？" @click="whyOpen = !whyOpen">ⓘ</button>
     </div>
 
@@ -121,6 +122,7 @@
       <template v-else><IconSpan name="check" /> 已执行完成（结果见下方回答）</template>
     </div>
   </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -142,6 +144,7 @@
  */
 import type { HitlAsk, HitlEdits } from './useAssistant';
 import IconSpan from './IconSpan.vue';
+import CardShell from './CardShell.vue';
 
 const props = defineProps<{ ask: HitlAsk }>();
 const emit = defineEmits<{ resolve: [approved: boolean, remember?: boolean, edits?: HitlEdits]; revise: [message: string] }>();
@@ -328,9 +331,6 @@ function onRevise() {
 <style lang="scss" scoped>
 /* 与 ConfirmCard 同族的暖底确认卡；字段行=左标签右控件（EP 真控件，工作面企业风） */
 .dcs-form-card {
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg);
-  border-radius: 10px;
   font-size: 13px;
   line-height: 1.6;
   outline: none;
@@ -341,7 +341,7 @@ function onRevise() {
     align-items: center;
     gap: 6px;
     padding: 9px 12px;
-    border-bottom: 1px solid #f3e3c3;
+    border-bottom: 1px solid var(--dcs-border-color-light);
     b {
       flex: 1;
     }

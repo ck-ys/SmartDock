@@ -1,4 +1,5 @@
 <template>
+  <CardShell>
   <div
     ref="rootEl"
     class="dcs-ask"
@@ -11,7 +12,7 @@
     <div class="ask-head">
       <div class="ask-title">
         <span class="ask-chip">{{ q?.header || '请选择' }}</span>
-        <span class="ask-question">{{ q?.question }}</span>
+        <span class="ask-question card-title">{{ q?.question }}</span>
       </div>
       <div class="ask-tools">
         <button
@@ -89,6 +90,7 @@
     </div>
     <p v-if="errText" class="ask-err">{{ errText }}</p>
   </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -100,6 +102,7 @@
  */
 import type { AssistantAskUserAnswer, AssistantAskUserCard } from '@/api/smartdock/assistant';
 import { answerAskUser, snoozeAskUser } from '@/api/smartdock/assistant';
+import CardShell from './CardShell.vue';
 
 interface AskUserDone {
   id: string;
@@ -364,10 +367,6 @@ async function submit(action: 'answer' | 'cancel' | 'skip') {
 .dcs-ask {
   width: 100%;
   max-height: min(72dvh, 42rem);
-  border: 1px solid var(--app-border, rgba(13, 13, 13, 0.1));
-  border-radius: 16px;
-  background: var(--app-surface, #fff);
-  box-shadow: 0 1px 2px rgba(13, 13, 13, 0.05);
   padding: 12px;
   display: flex;
   flex-direction: column;

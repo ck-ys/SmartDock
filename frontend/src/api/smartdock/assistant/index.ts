@@ -617,7 +617,10 @@ export function getTemplateRecommendations(threadId?: string) {
     url: '/assistant/conversation/template-recommendations',
     method: 'get',
     params: threadId ? { threadId } : undefined,
-    headers: threadHeaders(threadId)
+    headers: threadHeaders(threadId),
+    // 推荐是锦上添花（调用方 catch 里本来就写「失败不打扰」）：静默通道，
+    // 后端缺此端点时不再每次打开模板卡都弹红色错误通知（2026-12-11 批 3 实测定性）
+    custom: { silent: true }
   }) as Promise<{ data?: TemplateRecommendItem[] }>;
   // 失败清缓存须核对还是同一个 promise（三审 P2）：无条件清会把更新的在途请求误踢出缓存
   req.catch(() => {
