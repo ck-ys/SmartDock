@@ -182,14 +182,20 @@ export function createFilePanelState(loaders?: Partial<FilePanelLoaders>): FileP
     return mine.done;
   }
 
-  function setThread(threadId: string | null | undefined): void {
+  function setThread(threadId: string | null | undefined, opts?: { eagerList?: boolean }): void {
     const next = threadId || null;
     if (state.threadId === next) {
+      // 同一会话：上次若在发送中跳过了清单，发送结束后补一次
+      //（2026-12-11 批2 审查 P2-1：首句发送时 draftMode 先翻 false，会话行还没落库，
+      //  立刻按客户端 uuid 拉清单必 404；等 sending 结束再拉，后端 ensureConversation 已落库）
+      if (next && opts?.eagerList !== false && !state.listLoaded) {
+        void refreshList();
+      }
       return;
     }
     clear();
     state.threadId = next;
-    if (next) {
+    if (next && opts?.eagerList !== false) {
       void refreshList();
     }
   }

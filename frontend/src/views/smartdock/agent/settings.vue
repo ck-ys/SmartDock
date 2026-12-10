@@ -1124,14 +1124,25 @@ html.dark .set-ws {
 }
 
 /* Q5-1（2026-12-11）：本页唯一一个 EP 主按钮（记忆节的「去记忆页」）跟随本页黑主色，
-   不再露 Element 主题蓝；其余控件不动（本批只跟令牌，不改布局） */
+   不再露 Element 主题蓝；其余控件不动（本批只跟令牌，不改布局）。
+   只覆盖 CSS 变量不够：theme-framed.scss 的 `.el-button--primary.is-plain` 直接写
+   color / border-color，优先级压过变量继承——这里直接给属性和 hover 态，且选择器多一层
+   `.set-ws` 作用域，稳定压住全局规则（批2 审查 P1-1）。 */
 .set-ws :deep(.el-button.is-plain.el-button--primary) {
-  --el-button-text-color: var(--acc);
+  --el-button-text-color: var(--acc-txt);
+  --el-button-bg-color: var(--acc);
   --el-button-border-color: var(--acc);
-  --el-button-bg-color: transparent;
   --el-button-hover-text-color: var(--acc-txt);
   --el-button-hover-bg-color: var(--acc);
   --el-button-hover-border-color: var(--acc);
+  color: var(--acc-txt);
+  background: var(--acc);
+  border-color: var(--acc);
+}
+.set-ws :deep(.el-button.is-plain.el-button--primary:hover) {
+  color: var(--acc-txt);
+  background: var(--acc);
+  border-color: var(--acc);
 }
 
 /* 顶栏 */

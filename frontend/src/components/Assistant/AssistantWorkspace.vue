@@ -862,7 +862,14 @@ onBeforeUnmount(() => {
 
 // 草稿会话的 threadId 是客户端先铸的，会话行还没落库——此时拉文件清单必 404（新会话/刷新后每次访问都报）。
 // 以 draftMode 为准映射成 null；第一句发出去 draftMode 翻 false 后，同一个 threadId 才真正挂上。
-watch(() => (state.draftMode ? '' : state.threadId), (id) => filePanel.setThread(id), { immediate: true });
+// 但 draftMode 翻 false 发生在请求发出时、后端 ensureConversation 落库之前，仍会 404——所以发送中只挂
+// threadId 不拉清单，等 sending 结束再补（2026-12-11 批2 审查 P2-1；发送中打开文件栏时由 openList 拉，
+// 那时会话已落库）。watch 的 sending 依赖就是为这次补拉。
+watch(
+  () => [state.draftMode ? '' : state.threadId, state.sending] as const,
+  ([id, sending]) => filePanel.setThread(id, { eagerList: !sending }),
+  { immediate: true }
+);
 
 /** 会写文件的工具：写 / 改 + 文档工具箱（写文件总板 v1.2 Q6-1：另存的新文件同样要进清单和右栏） */
 function isFileWriteStep(name: string | undefined): boolean {

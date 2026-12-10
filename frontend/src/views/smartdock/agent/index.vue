@@ -7,7 +7,7 @@
       <!-- Q5-1 手机档（板 图 Q5-2）：≤992 左栏变抽屉，顶栏必须留一个常驻「历史会话」入口 -->
       <button class="tb-btn hist-btn" type="button" @click="wsRef?.openSide()"><IconSpan name="history" :size="13" /> 历史会话</button>
       <button v-if="canAudit" class="tb-btn" type="button" @click="go('/agent/settings?s=audit')"><IconSpan name="clipboard" :size="13" /> 审计</button>
-      <button class="tb-btn" type="button" @click="go('/index')"><IconSpan name="arrow-up-right" :size="13" /> 返回业务系统</button>
+      <button class="tb-btn back-btn" type="button" title="返回业务系统" aria-label="返回业务系统" @click="go('/index')"><IconSpan name="arrow-up-right" :size="13" /><span class="tb-tx">返回业务系统</span></button>
     </header>
 
     <div v-if="deepLinkError" class="ag-alert" role="alert">
@@ -81,7 +81,7 @@ import AssistantWorkspace from '@/components/Assistant/AssistantWorkspace.vue';
 import AssistantToasts from '@/components/Assistant/AssistantToasts.vue';
 import { useUserStore } from '@/store/modules/user';
 import { getAssistantSkillCatalog, getAssistantSkillFailures, getAssistantRecentSkills, getConversationByThread } from '@/api/smartdock/assistant';
-import { buildSkillDraft, shouldGhostOnHover, skillDesc } from './prefill';
+import { buildSkillDraft, shouldGhostOnHover } from './prefill';
 import { setWorkspaceSnapshot, takePendingSkill, takeWorkspaceSnapshot } from './bridge';
 
 interface CatalogRow {
@@ -405,8 +405,10 @@ html.dark .agent-ws {
   color: var(--text);
   border-color: var(--text);
 }
-/* 手机档顶栏只留「品牌 + 历史会话」（板 图 Q5-2）：桌面档左栏常驻，不需要这个按钮；
-   ≤992 左栏变抽屉后它才是唯一入口，同时让审计/返回业务系统让位——390 放不下四个按钮 */
+/* 手机档顶栏只留「品牌 + 历史会话 + 返回业务系统(图标)」（板 图 Q5-2）：桌面档左栏常驻，
+   不需要历史按钮；≤992 左栏变抽屉后它才是唯一入口，同时让审计/返回业务系统让位——390 放不下四个按钮。
+   2026-12-11 批2 审查 P1：返回业务系统不能整块消失（移动端没有第二个显式出口），改成图标钮常驻，
+   文字收进 .tb-tx；审计仍从设置页分节进。 */
 .hist-btn {
   display: none;
 }
@@ -414,7 +416,14 @@ html.dark .agent-ws {
   .hist-btn {
     display: inline-flex;
   }
-  .ag-top .tb-btn:not(.hist-btn) {
+  .ag-top .tb-btn:not(.hist-btn):not(.back-btn) {
+    display: none;
+  }
+  .ag-top .back-btn .tb-tx {
+    display: none;
+  }
+  /* 非空会话的标题条里还有一个「历史会话」，与顶栏重复——agent 壳只留顶栏那个 */
+  .agent-ws :deep(.main-hd .side-toggle) {
     display: none;
   }
 }
@@ -551,9 +560,6 @@ html.dark .agent-ws {
 }
 
 @media (max-width: 992px) {
-  .ag-cards {
-    grid-template-columns: 1fr;
-  }
   .ag-h1 {
     font-size: 20px;
     line-height: 26px;
@@ -562,10 +568,6 @@ html.dark .agent-ws {
      否则卡片比输入框宽出一圈，读起来是两套边 */
   .ag-dcol {
     padding: 0 24px;
-  }
-  /* 竖排没有「横向对齐出处行」这回事，两行高只让每张卡白长 20px */
-  .ag-card-d {
-    min-height: 0;
   }
 }
 </style>

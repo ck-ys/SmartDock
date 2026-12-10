@@ -4850,26 +4850,45 @@ html.dark .brow .btool.bicon.wbtn.on {
 /* Q5-1 手机档（板 图 Q5-2 / STEP 2 验收）：模型名必须完整可见。
    ≤399 旧口径是「收成图标」，390 实测只剩 19px 小胶囊，用户不知道当前在用谁。
    这里改为完整文字：腾 34px = 隐藏上下文环（31，数值在状态弹层里仍可看）+ 间隙 3→2（5），
-   文字降到 12px（六档下限）实测 143px；390 行内实测 312/316 放得下，不挤发送键。 */
+   文字降到 12px（六档下限）实测 143px；390 行内实测 312/316 放得下，不挤发送键。
+   2026-12-11 批2 审查 P1：业务抽屉内容盒恒约 330px 也会命中 430/340 两档——
+   额度环（/用量 唯一入口）和自主权档位曾被一起隐藏，抽屉里静默失效。改为：
+   430 档只让联网钮让位（＋面板有同款开关），额度环保留；340 档自主权只收文字不收按钮。 */
 @container (max-width: 430px) {
   .brow {
     gap: 2px;
 
-    .ring-btn {
+    .wbtn {
       display: none;
+    }
+    /* 320–360 小屏：四个 28px 钮 + 胶囊天然宽 299，比 320 的行盒 246 还宽；
+       .btool 是 flex:none，会把发送键顶出输入框。胶囊允许收缩，模型名走 ellipsis，
+       390 有余量时仍完整显示 143px（不收缩） */
+    .bpill.mpill {
+      flex: 0 1 auto;
+      min-width: 0;
     }
     .bpill.mpill .tlabel {
       display: inline;
-      max-width: none;
+      max-width: 160px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       font-size: 12px;
+    }
+    /* 399 档把 chevron 也藏了；这里恢复，模型胶囊要看起来可点 */
+    .bpill.mpill .bchev {
+      display: inline-flex;
     }
   }
 }
-/* 360 级真窄屏：模型名已常显，再留联网/自主权两个钮会溢出——这两个功能在 ➕ 面板里仍可操作 */
+/* 360 级真窄屏：自主权档位（autoLevel 随请求上行，弹层是唯一入口）不能整块藏，
+   只收文字与 chevron、留图标按钮；联网钮已在 430 档让位，＋面板仍可开关 */
 @container (max-width: 340px) {
   .brow {
-    .modewrap,
-    .wbtn {
+    .modewrap .mlab,
+    .modewrap .btool > .iswap:last-child {
       display: none;
     }
   }

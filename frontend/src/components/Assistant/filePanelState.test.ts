@@ -171,6 +171,50 @@ function gatedList() {
   };
 }
 
+describe('文件栏：首句发送期间不拉清单（2026-12-11 批2 审查 P2-1）', () => {
+  function counted() {
+    let calls = 0;
+    const p = createFilePanelState({
+      list: async () => {
+        calls++;
+        return [file('a.md')];
+      }
+    });
+    return { p, calls: () => calls };
+  }
+
+  it('发送中切到新会话：eagerList=false 不发请求；发送结束后同会话补一次', async () => {
+    const c = counted();
+    c.p.setThread('t1', { eagerList: false });
+    expect(c.calls(), '草稿刚翻正式会话、后端还没落库：不能按客户端 uuid 去拉清单').toBe(0);
+
+    // 发送结束：watch 再跑一次，会话没变，补拉
+    c.p.setThread('t1');
+    expect(c.calls()).toBe(1);
+    await Promise.resolve();
+  });
+
+  it('清单已加载后再触发同会话：不重复拉', async () => {
+    const c = counted();
+    c.p.setThread('t1');
+    await c.p.refreshList();
+    expect(c.calls()).toBe(1);
+
+    c.p.setThread('t1');
+    expect(c.calls()).toBe(1);
+  });
+
+  it('连续两次发送中切会话（eagerList=false）：都不拉；之后任一次发送结束补拉当前会话', async () => {
+    const c = counted();
+    c.p.setThread('t1', { eagerList: false });
+    c.p.setThread('t2', { eagerList: false });
+    expect(c.calls()).toBe(0);
+
+    c.p.setThread('t2');
+    expect(c.calls()).toBe(1);
+  });
+});
+
 describe('文件栏：多审回修（2026-12-04，第 3 / 4 席）', () => {
   it('确认写入成功：面板从「即将写入」换成落盘的当前版（底栏这时才有历史版本 / 下载）', async () => {
     const { p, state } = harness();

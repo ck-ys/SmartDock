@@ -4,7 +4,9 @@
          2026-12-11 批 1 补：数据迁移引入 '#' 后，若按普通菜单递归会把子项拼成 /system/#/user，
          所有菜单点开即 404——分组节点自己不加 URL 段，basePath 原样传给子项。 -->
     <template v-if="item.path === '#'">
-      <div class="menu-group-label" :title="item.meta?.title">{{ item.meta?.title }}</div>
+      <!-- 折叠成 48px 轨时一级分组标题无处可放（一排文字会撑破图标轨），隐藏；
+           二级弹层里的标题照常显示（弹层有 202px 宽） -->
+      <div v-if="isNest || !sidebarCollapsed" class="menu-group-label" :class="{ 'menu-group-label-root': !isNest }" :title="item.meta?.title">{{ item.meta?.title }}</div>
       <sidebar-item
         v-for="(child, index) in item.children"
         :key="child.path + index"
@@ -160,6 +162,12 @@ const hasTitle = (title: string | undefined): string => {
   text-overflow: ellipsis;
   opacity: 0.62;
   pointer-events: none;
+}
+
+/* 顶级分组（parent_id=0）：未来若出现，文字按一级菜单左缘 38 对齐。
+   现有分组都在第二层，本规则不命中任何菜单。 */
+.menu-group-label.menu-group-label-root {
+  padding-left: 32px;
 }
 
 /* 12b 文件审核待审徽标：随菜单标题内联，去掉 EP 默认右上角位移 */
