@@ -1,13 +1,16 @@
 <template>
   <div class="pv">
     <div class="pv-bar">
-      <button type="button" class="pv-b" :disabled="page <= 1 || busy" title="上一页" @click="go(-1)">‹ 上一页</button>
-      <span class="pv-page">{{ page }} / {{ pages || '…' }}</span>
-      <button type="button" class="pv-b" :disabled="page >= pages || busy" title="下一页" @click="go(1)">下一页 ›</button>
-      <span class="pv-sep"></span>
-      <button type="button" class="pv-b pv-b-zoom" :disabled="zoom <= MIN_ZOOM || busy" title="缩小" @click="setZoom(zoom - 0.2)">−</button>
-      <span class="pv-page">{{ Math.round(zoom * 100) }}%</span>
-      <button type="button" class="pv-b pv-b-zoom" :disabled="zoom >= MAX_ZOOM || busy" title="放大" @click="setZoom(zoom + 0.2)">＋</button>
+      <div class="pv-group">
+        <button type="button" class="pv-b" :disabled="page <= 1 || busy" :aria-disabled="page <= 1 || busy" :title="page <= 1 ? '已在首页' : '上一页'" @click="go(-1)">{{ page <= 1 ? '已在首页' : '‹ 上一页' }}</button>
+        <span class="pv-page">{{ page }} / {{ pages || '…' }}</span>
+        <button type="button" class="pv-b" :disabled="page >= pages || busy" :aria-disabled="page >= pages || busy" :title="page >= pages ? '已在末页' : '下一页'" @click="go(1)">{{ page >= pages ? '已在末页' : '下一页 ›' }}</button>
+      </div>
+      <div class="pv-group">
+        <button type="button" class="pv-b pv-b-zoom" :disabled="zoom <= MIN_ZOOM || busy" :aria-disabled="zoom <= MIN_ZOOM || busy" :title="zoom <= MIN_ZOOM ? '已缩到最小' : '缩小'" @click="setZoom(zoom - 0.2)">{{ zoom <= MIN_ZOOM ? '最小' : '−' }}</button>
+        <span class="pv-page">{{ Math.round(zoom * 100) }}%</span>
+        <button type="button" class="pv-b pv-b-zoom" :disabled="zoom >= MAX_ZOOM || busy" :aria-disabled="zoom >= MAX_ZOOM || busy" :title="zoom >= MAX_ZOOM ? '已放到最大' : '放大'" @click="setZoom(zoom + 0.2)">{{ zoom >= MAX_ZOOM ? '最大' : '＋' }}</button>
+      </div>
     </div>
     <div ref="wrap" class="pv-stage">
       <canvas ref="canvas" class="pv-canvas"></canvas>
@@ -173,10 +176,15 @@ onBeforeUnmount(() => {
 .pv-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 6px 2px 8px;
   border-bottom: 1px solid var(--app-warm-rule);
   flex-wrap: wrap;
+}
+.pv-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .pv-b {
   border: 1px solid var(--app-warm-border);
@@ -187,6 +195,11 @@ onBeforeUnmount(() => {
   line-height: 18px;
   color: var(--dcs-text-primary);
   cursor: pointer;
+  /* 触屏热区：预览页翻页 / 缩放按钮至少 44px 高（样式验收 2026-12-10） */
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 
   &:disabled {
     color: var(--dcs-text-placeholder);
@@ -194,17 +207,14 @@ onBeforeUnmount(() => {
   }
 }
 .pv-b-zoom {
-  min-width: 26px;
+  min-width: 44px;
   padding: 2px 4px;
 }
 .pv-page {
   font-size: 12px;
   color: var(--dcs-text-secondary);
-  min-width: 40px;
+  min-width: 34px;
   text-align: center;
-}
-.pv-sep {
-  flex: 1;
 }
 .pv-stage {
   flex: 1;
