@@ -55,3 +55,4 @@ frontend/data/
 .video_agent/
 # ZCode/Electron 打包工具散落物（非本仓产物，2026-12-09 实见 appVersion 4.1.2）
 /build-meta.json
+docs/diagrams-src/puppeteer.json

@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const failures = [];
-const stats = { localImages: 0, pictureBlocks: 0, anchors: 0, fileLinks: 0, details: 0 };
+const stats = { localImages: 0, pictureBlocks: 0, anchors: 0, fileLinks: 0, details: 0, svgs: 0 };
 
 const fail = (file, msg) => failures.push(`${file}: ${msg}`);
 const read = (rel) => readFileSync(join(root, rel), "utf8");
@@ -104,12 +104,26 @@ function checkLink(file, url) {
 
 function checkImages(file, text) {
   const seen = new Set();
+  const svgChecked = new Set();
   const local = (src) => {
     if (!src || isExternal(src) || src.startsWith("data:")) return;
     stats.localImages++;
     const abs = resolveLocal(file, src);
     if (!abs) return fail(file, `图片越出仓库：${src}`);
     if (!existsSync(abs)) return fail(file, `图片不存在：${src}`);
+    // Gitee 的 raw 服务对带 <style> / <foreignObject> / <script> 的 SVG 返回 text/plain，
+    // <img> 里就是灰色占位图。构建脚本会把这些扁平化掉（docs/diagrams-src/README.md）。
+    if (/\.svg$/i.test(src) && !svgChecked.has(abs)) {
+      svgChecked.add(abs);
+      stats.svgs++;
+      const svg = readFileSync(abs, "utf8");
+      if (/<style[\s>]|<foreignObject[\s>]|<script[\s>]/i.test(svg)) {
+        fail(file, `SVG 含 Gitee 不认的标签（<style>/<foreignObject>/<script>）：${src}`);
+      }
+      if (!/^<svg[^>]*\bwidth="\d+"/i.test(svg)) {
+        fail(file, `SVG 缺显式 width，Gitee 可能不显示：${src}`);
+      }
+    }
     seen.add(src);
   };
   const altOk = (alt, src) => {
@@ -186,7 +200,7 @@ for (const file of files) {
 }
 
 console.log(
-  `\n统计：本地图片 ${stats.localImages} 处 · <picture> ${stats.pictureBlocks} 块 · 锚点 ${stats.anchors} 个 · 相对文件链接 ${stats.fileLinks} 个 · <details> ${stats.details} 个`,
+  `\n统计：本地图片 ${stats.localImages} 处 · <picture> ${stats.pictureBlocks} 块 · 锚点 ${stats.anchors} 个 · 相对文件链接 ${stats.fileLinks} 个 · <details> ${stats.details} 个 · SVG ${stats.svgs} 个`,
 );
 if (failures.length) {
   console.error(`\nFAIL ${failures.length} 项：`);

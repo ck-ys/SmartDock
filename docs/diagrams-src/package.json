@@ -1,0 +1,14 @@
+{
+  "name": "smartdock-diagrams",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "SmartDock README 架构图源文件与构建脚本",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@mermaid-js/mermaid-cli": "12.2.0",
+    "puppeteer-core": "^25.19.0"
+  }
+}
