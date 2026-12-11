@@ -14,7 +14,9 @@
   },
   "flowchart": {
     "curve": "linear",
-    "htmlLabels": true,
+    "htmlLabels": false,
     "wrappingWidth": 300
-  }
+  },
+  "htmlLabels": false,
+  "securityLevel": "strict"
 }

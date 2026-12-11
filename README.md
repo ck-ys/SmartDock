@@ -739,7 +739,7 @@ cd frontend && npm test && npm run build:prod
 
 测试覆盖权限矩阵、状态机、PII 脱敏、注入打标、HITL、AGUI 协议与计费。最近一次完整验证：2026-12-10（后端 local 组 0 失败；前端 0 失败；红队用例需完整 PostgreSQL/Redis，单独跑）。测试数会随批次变化，以当次命令输出为准。`RedteamCore8Test` 需要完整 PostgreSQL/Redis 才能启动 Spring 上下文，纯本地环境跑会报 context 加载错误，属预期。
 
-README 的插图与锚点有独立门禁：`node scripts/check-readme-visuals.mjs`（图存在、明暗两版齐全、alt 非空、锚点可达）；流程图源文件在 `docs/diagrams-src/`，改图后先 `node docs/diagrams-src/build.mjs` 再跑门禁。
+README 的插图与锚点有独立门禁：`node scripts/check-readme-visuals.mjs`（图存在、明暗两版齐全、alt 非空、锚点可达）；流程图源文件在 `docs/diagrams-src/`（构建步骤见该目录 README；导出后会去掉 SVG 里的 `<style>`，否则 Gitee 会把图当纯文本、显示灰色占位图），改完再跑门禁。
 
 README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆盖 01–12（1440×900、亮色、同一套演示数据）；06a 与 13–29 为手工截取或早期录屏。改版后先重跑脚本 01–12，再逐张核对未覆盖的图。
 
