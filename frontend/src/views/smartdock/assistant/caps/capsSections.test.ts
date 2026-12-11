@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  CAP_SECTIONS,
-  isCapSection,
-  legacyCapsSection,
-  normalizeCapSection
-} from './capsSections';
+import { CAP_SECTIONS, auditCardCount, isCapSection, legacyCapsSection, normalizeCapSection, shouldPrefetchSkillCount } from './capsSections';
 
 /**
  * Q7 能力中心分节口径（纯函数）：
@@ -40,5 +35,18 @@ describe('能力中心分节口径', () => {
     expect(normalizeCapSection('', { canAudit: true, canAutomation: true })).toBeNull();
     expect(normalizeCapSection('skills ', { canAudit: true, canAutomation: true })).toBeNull();
     expect(normalizeCapSection(undefined, { canAudit: true, canAutomation: true })).toBeNull();
+  });
+
+  it('审计节计数跟实际卡片走：只有一项权限就是 1 张，两项都有才是 2 张', () => {
+    expect(auditCardCount(true, true)).toBe(2);
+    expect(auditCardCount(true, false)).toBe(1);
+    expect(auditCardCount(false, true)).toBe(1);
+    expect(auditCardCount(false, false)).toBe(0);
+  });
+
+  it('首屏就是技能节且可编辑时不预取技能数（SkillLibrary 会回传）', () => {
+    expect(shouldPrefetchSkillCount('skills', true)).toBe(false);
+    expect(shouldPrefetchSkillCount('skills', false)).toBe(true);
+    expect(shouldPrefetchSkillCount('tools', true)).toBe(true);
   });
 });

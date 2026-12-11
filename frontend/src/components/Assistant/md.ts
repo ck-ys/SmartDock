@@ -21,6 +21,37 @@ function unesc(s: string): string {
   return s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
+/** 把孤立代理项换成 U+FFFD（模型偶发坏码点；正常代理对原样保留） */
+function toWellFormedText(s: string): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += s[i] + s[i + 1];
+        i++;
+      } else {
+        out += '\uFFFD';
+      }
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      out += '\uFFFD';
+    } else {
+      out += s[i];
+    }
+  }
+  return out;
+}
+
+/** encodeURIComponent 的安全版：孤立代理项会让原生函数抛 URIError（渲染链不能被打断） */
+function encodeSafe(s: string): string {
+  try {
+    return encodeURIComponent(s);
+  } catch {
+    return encodeURIComponent(toWellFormedText(s));
+  }
+}
+
 /** 站内链白名单（在转义后的文本上匹配：标题引号已变 &quot;；URL 字符集不含引号/尖括号，
  *  产物直接可进属性）。meta=title 元信息，任务卡第二行灰字用。 */
 const DCS_LINK_DEST = '(\\/smartdock\\/mission\\/detail\\/\\d{6,25}|\\/smartdock\\/mission|\\/smartdock\\/todo|\\/smartdock\\/dashboard)';
@@ -223,7 +254,7 @@ export function renderMd(text: string): string {
           }
           const src = unesc(body.join('\n'));
           out.push(
-            `<div class="mermaid-src" data-mermaid="${encodeURIComponent(src)}"><pre><code>${body.join('\n')}</code></pre></div>`
+            `<div class="mermaid-src" data-mermaid="${encodeSafe(src)}"><pre><code>${body.join('\n')}</code></pre></div>`
           );
           i = j;
           continue;
@@ -302,11 +333,11 @@ export function renderMd(text: string): string {
       // 窄表不再 width:100% 强拉出大片空白），外层 .tbl-scroll 独立承载横向滚动——
       // 表格三件套（Q11-3）：复制 Markdown / 下载 CSV / 放大；data-md 存原始 GFM 表源
       // 二轮审查 P2：单元格在显示层是转义后的文本，data-md 必须先 unesc，否则复制出 &amp; 这类实体
-      const mdTable = [head, head.map(() => '---'), ...rows.map((r) => r.map(unesc))]
+      const mdTable = [head.map(unesc), head.map(() => '---'), ...rows.map((r) => r.map(unesc))]
         .map((r) => `| ${r.join(' | ')} |`)
         .join('\n');
       out.push(
-        `<div class="tbl" data-md="${encodeURIComponent(mdTable)}"><div class="tbl-bar"><span>表格</span><span class="tbl-ops"><button class="tbl-copy tbl-act" data-act="md" type="button">复制 Markdown</button><button class="tbl-act" data-act="csv" type="button">CSV</button><button class="tbl-act" data-act="zoom" type="button">放大</button></span></div><div class="tbl-scroll"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div></div>`
+        `<div class="tbl" data-md="${encodeSafe(mdTable)}"><div class="tbl-bar"><span>表格</span><span class="tbl-ops"><button class="tbl-copy tbl-act" data-act="md" type="button">复制 Markdown</button><button class="tbl-act" data-act="csv" type="button">CSV</button><button class="tbl-act" data-act="zoom" type="button">放大</button></span></div><div class="tbl-scroll"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div></div>`
       );
       i = j - 1;
       continue;

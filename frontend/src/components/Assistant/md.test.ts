@@ -198,6 +198,21 @@ describe('renderMd 站内链与任务卡（批3）', () => {
     expect(html).toContain('class="tbl"');
     expect(html).toContain('tbl-copy');
   });
+
+  it('表格 / Mermaid 含孤立代理项时不抛错（模型坏字符不能打断渲染）', () => {
+    const lone = '\uD800';
+    expect(() => renderMd(`| 名 | 值 |\n| --- | --- |\n| ${lone} | 1 |`)).not.toThrow();
+    const html = renderMd(`\`\`\`mermaid\ngraph TD\nA[${lone}] --> B\n\`\`\``);
+    expect(html).toContain('class="mermaid-src"');
+  });
+
+  it('复制 Markdown：表头与数据行一样反转义 HTML 实体', () => {
+    const html = renderMd('| A & B | <x> |\n| --- | --- |\n| 1 | 2 |');
+    const md = decodeURIComponent(/data-md="([^"]+)"/.exec(html)?.[1] ?? '');
+    expect(md).toContain('| A & B | <x> |');
+    expect(md).not.toContain('&amp;');
+    expect(md).not.toContain('&lt;');
+  });
 });
 
 /** 批4 Q5 ```chart 协议：合法 JSON → 占位 div（宿主挂 ECharts）；畸形降级代码卡 */

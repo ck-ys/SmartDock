@@ -301,7 +301,7 @@ import {
   type AssistantToolRow
 } from '@/api/smartdock/assistant';
 import { listAutomations, type AutomationRow } from '@/api/smartdock/assistant/automation';
-import { normalizeCapSection, type CapSection } from './capsSections';
+import { auditCardCount, normalizeCapSection, shouldPrefetchSkillCount, type CapSection } from './capsSections';
 
 const route = useRoute();
 const router = useRouter();
@@ -373,7 +373,8 @@ const sections = computed(() => {
     { key: 'mcp', label: 'MCP', icon: 'globe', count: mcpCount.value },
     { key: 'memory', label: '记忆', icon: 'brain', count: memCount.value || null }
   ];
-  if (canAudit.value || canConfig.value) out.push({ key: 'audit', label: '审计', icon: 'clipboard', count: 2 });
+  if (canAudit.value || canConfig.value)
+    out.push({ key: 'audit', label: '审计', icon: 'clipboard', count: auditCardCount(canAudit.value, canConfig.value) });
   if (canAutomation.value) out.push({ key: 'automation', label: '自动化', icon: 'timer', count: autoRows.value.length || null });
   return out;
 });
@@ -429,13 +430,15 @@ const releaseLabel = (mode?: string) =>
 const mcpActionText = (a: string) =>
   ({ CALL_OK: '调用成功', CALL_FAIL: '调用失败', MOUNT_OK: '挂载成功', MOUNT_FAIL: '挂载失败', RATE_LIMITED: '已限频' } as Record<string, string>)[a] || a;
 
-async function loadCounts() {
+async function loadCounts(skipSkills = false) {
   // 技能
-  if (editableSkills.value) {
-    const res = (await listAssistantSkillsAdmin().catch(() => null)) as unknown as { data?: unknown[] };
-    if (res?.data) skillCount.value = res.data.length;
-  } else {
-    await loadReadSkills();
+  if (!skipSkills) {
+    if (editableSkills.value) {
+      const res = (await listAssistantSkillsAdmin().catch(() => null)) as unknown as { data?: unknown[] };
+      if (res?.data) skillCount.value = res.data.length;
+    } else {
+      await loadReadSkills();
+    }
   }
   // 工具
   void loadTools();
@@ -625,8 +628,8 @@ onMounted(async () => {
     void router.replace('/403');
     return;
   }
-  await loadCounts();
   const first = normalizeSec(route.query.s);
+  await loadCounts(!shouldPrefetchSkillCount(first ?? section.value, editableSkills.value));
   if (first) {
     section.value = first;
     void ensureLoaded(first);

@@ -34,7 +34,7 @@ import {
 import type { AguiResume } from '@/api/smartdock/assistant/types';
 import { humanizeAiError } from '@/utils/aiErrorText';
 import type { AguiHandlers, AguiMessage, AguiRunInput } from '@/api/smartdock/assistant/types';
-import { renderMd } from './md';
+import { renderMd, renderStream } from './md';
 import { parseToolJson } from './toolJson';
 import { filePanel } from './filePanel';
 
@@ -694,6 +694,15 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   /** 当前回合（打字机/统计面板消费） */
   const cur = (): AssistantTurn | null => (state.turns.length > 0 ? state.turns[state.turns.length - 1] : null);
 
+  /** 正文渲染兜底：渲染器异常不能打断打字机（否则 typingRunning 卡 true，后续消息不再渲染） */
+  const renderAnswer = (text: string): string => {
+    try {
+      return renderMd(text);
+    } catch {
+      return renderStream(text);
+    }
+  };
+
   /** 打字机推进：60ms 合帧追赶（每帧 ≥2 字、按剩余 35% 追赶，3000 帧不积压）；流收尾后全量 md 渲染 */
   const tick = () => {
     const t = cur();
@@ -710,7 +719,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       }
     }
     if (t.streamDone && t.shownLen >= t.bufText.length && !t.answerHtml) {
-      t.answerHtml = renderMd(t.bufText);
+      t.answerHtml = renderAnswer(t.bufText);
       stopTypingLoop();
     }
   };
@@ -2733,7 +2742,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         cur.interrupted = cur.interrupted || m.endReason === 'partial' || m.endReason === 'truncated';
         // m3 P0-1 回修：渲染合并后全文——首条 message 时 renderMd(content) 与 bufText 等价，
         // 第二条起若只渲 content 会把首段回答从气泡里无声吃掉
-        cur.answerHtml = renderMd(cur.bufText);
+        cur.answerHtml = renderAnswer(cur.bufText);
         cur.durMs = 0;
         const { steps, thinks } = parsePersistedTurnSteps(m.toolSteps);
         // m3 P1-4 回修：段/步合并而非覆盖（seq=后端同 thread 单调计数器，跨消息不回卷不碰撞），

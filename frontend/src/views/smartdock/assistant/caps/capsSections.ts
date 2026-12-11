@@ -32,3 +32,13 @@ export function normalizeCapSection(
   if (v === 'automation' && !opts.canAutomation) return null;
   return v;
 }
+
+/** 审计节导航计数：两张卡各按权限渲染，计数必须跟实际卡片数走（别写死）。 */
+export function auditCardCount(canAudit: boolean, canConfig: boolean): number {
+  return (canAudit ? 1 : 0) + (canConfig ? 1 : 0);
+}
+
+/** 首屏是否预取技能数：落到技能节且能编辑时，SkillLibrary 挂载后会回传计数，不再重复拉一次。 */
+export function shouldPrefetchSkillCount(initial: CapSection, editableSkills: boolean): boolean {
+  return !(initial === 'skills' && editableSkills);
+}

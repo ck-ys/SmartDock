@@ -5,7 +5,7 @@
     </div>
     <div v-else-if="error" class="ui-liststate__panel ui-liststate__panel--error" role="alert">
       <p class="ui-liststate__title">加载失败</p>
-      <p class="ui-liststate__hint">{{ errorText }}</p>
+      <p class="ui-liststate__hint">{{ typeof error === 'string' ? error : errorText }}</p>
       <el-button type="primary" plain @click="emit('retry')">重试</el-button>
     </div>
     <el-empty v-else-if="empty" class="ui-liststate__panel" :description="emptyText" :image-size="80">
