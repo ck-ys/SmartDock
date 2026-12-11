@@ -68,6 +68,7 @@ import { Menu, Search } from '@element-plus/icons-vue';
 import { usePermissionStore } from '@/store/modules/permission';
 import { isExternal } from '@/utils/validate';
 import { getNormalPath } from '@/utils/ruoyi';
+import { checkPermi } from '@/utils/permission';
 
 interface CommandItem {
   path: string;
@@ -94,8 +95,11 @@ const collectItems = (routes: RouteRecordRaw[], basePath = '', parents: string[]
       return;
     }
     const rawPath = String(route.path || '');
+    // '#' 是分组标题占位（UI 批 1）：它不占 URL 段，子项仍挂在上一级路径下；
+    // 若按普通路由拼接会生成 /system/#/user（# 之后被当成 hash，点开跳错页）
+    const isGroup = rawPath === '#';
     // 根路由的 path 可能为空字符串（仅作 Layout 容器），不能直接丢弃，否则子路由（如 /index）会一起丢
-    const fullPath = isExternal(rawPath) ? rawPath : getNormalPath(rawPath.startsWith('/') ? rawPath : `${basePath}/${rawPath}`);
+    const fullPath = isGroup ? basePath : isExternal(rawPath) ? rawPath : getNormalPath(rawPath.startsWith('/') ? rawPath : `${basePath}/${rawPath}`);
     const title = typeof route.meta?.title === 'string' ? route.meta.title : '';
     const icon = typeof route.meta?.icon === 'string' ? route.meta.icon : undefined;
 
@@ -120,13 +124,24 @@ const collectItems = (routes: RouteRecordRaw[], basePath = '', parents: string[]
 
 const allItems = computed<CommandItem[]>(() => {
   const seen = new Set<string>();
-  return collectItems(permissionStore.getSidebarRoutes()).filter((item) => {
+  const items = collectItems(permissionStore.getSidebarRoutes()).filter((item) => {
     if (seen.has(item.path)) {
       return false;
     }
     seen.add(item.path);
     return true;
   });
+  // /agent 是独立壳的隐藏常驻路由，不在侧栏树里；命令面板补一条，保证工作台可搜到。
+  // 权限与工作台页面内自检同源：无 agentws:workspace:use 的账号不显示，避免点进去才吃 /403
+  if (!seen.has('/agent') && checkPermi(['agentws:workspace:use'])) {
+    items.push({
+      path: '/agent',
+      title: '智能体工作台',
+      group: '独立工作台',
+      haystack: '智能体工作台 独立工作台 /agent'
+    });
+  }
+  return items;
 });
 
 const filteredItems = computed<CommandItem[]>(() => {

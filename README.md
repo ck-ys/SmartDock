@@ -183,6 +183,8 @@ psql -U postgres -d smartdock -f backend/script/sql/baseline/04_role_menu.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/05_demo_data.optional.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/06_profile_protocol.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/07_analytics.sql
+# 增量迁移：baseline 之后必须按文件名顺序补跑；每份都可重复执行
+for f in backend/script/sql/migration/*.sql; do psql -U postgres -d smartdock -f "$f"; done
 ```
 
 Windows CMD 用 `set PGCLIENTENCODING=UTF8`，PowerShell 用 `$env:PGCLIENTENCODING='UTF8'`。
@@ -295,7 +297,7 @@ docker compose ps        # 五个服务应为 running / healthy
 - **防火墙**：只放行 80/443 与 9000；不要暴露 9001 与数据库/Redis 端口。
 - **数据**：持久化在 `deploy/data/{postgres,redis,minio}`，日志在 `deploy/logs/`；备份直接打包 `deploy/data`。
 - **升级/回滚**：重新构建产物后 `docker compose up -d --build`；`docker compose down`（不加 `-v`）保留数据，可回退镜像。
-- **初始化 SQL**：首次启动自动执行 `backend/script/sql/baseline/` 的 01→07（含 05 演示数据）；不需要演示数据时，在**首次启动前**把 `05_demo_data.optional.sql` 移出该目录。修改 SQL 后需清空 `deploy/data/postgres` 才会重放。
+- **初始化 SQL**：首次启动自动执行 `deploy/sql/initdb/` 的 00→08：00 扩展、01→07 基线（含 05 演示数据）、08 为 `backend/script/sql/migration/` 全部迁移按文件名序合并。不需要演示数据时，在**首次启动前**把 `05_demo_data.optional.sql` 移出该目录。修改 SQL 后需清空 `deploy/data/postgres` 才会重放。
 - **HTTPS**：compose 只监听 80，生产建议在前面加 Nginx/Caddy 终止 TLS，再反代到 `HTTP_PORT`。
 - 裸机部署、健康检查与更多细节见 [docs/deploy.md](docs/deploy.md)。
 
@@ -365,8 +367,8 @@ minRole: member
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/screenshots/22-workspace-skills.png" alt="技能库"><br><sub>技能库：左边目录只放一句话说明，右边是完整步骤、谁能用、怎么用，还能「试一句」直接填进输入框</sub></td>
-<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>工具面：16 个工具，按查询 / 交互 / 写操作 / 执行分类，标注风险与「谁能用」；要停用去「AI 助手管理 › 能力」</sub></td>
+<td width="50%"><img src="docs/images/screenshots/22-workspace-skills.png" alt="技能库"><br><sub>能力中心 · 技能：左边目录只放一句话说明，右边是完整步骤、谁能用、怎么用，还能「试一句」直接填进输入框</sub></td>
+<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>能力中心 · 工具：17 个工具，按查询 / 交互 / 写操作 / 执行分类，标注风险与「谁能用」；要停用去「AI 助手管理 › 能力」</sub></td>
 </tr>
 </table>
 
@@ -638,7 +640,7 @@ public class BizEventReporter {
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/screenshots/15-assistant-skill.png" alt="AI 助手管理：技能库"><br><sub>管理端技能库：编辑 SKILL.md 正文、指定最低角色、看使用统计</sub></td>
+<td width="50%"><img src="docs/images/screenshots/15-assistant-skill.png" alt="能力中心：技能库"><br><sub>技能库（能力中心）：编辑 SKILL.md 正文、指定最低角色、看使用统计</sub></td>
 <td width="50%"><img src="docs/images/screenshots/14-assistant-toolgate.png" alt="工具与技能开关矩阵"><br><sub>工具开关矩阵：平台工具、MCP 外部工具、技能统一按角色与租户分档</sub></td>
 </tr>
 <tr>
@@ -647,7 +649,7 @@ public class BizEventReporter {
 </tr>
 <tr>
 <td width="50%"><img src="docs/images/screenshots/17-assistant-panorama.png" alt="能力全景"><br><sub>能力全景：助手会用哪些工具、怎么执行、什么门槛、本租户是否生效</sub></td>
-<td width="50%"><img src="docs/images/screenshots/18-assistant-mcp.png" alt="外部工具 MCP"><br><sub>外部工具：MCP 服务挂载与调用审计——每次挂载、每次调用都落账</sub></td>
+<td width="50%"><img src="docs/images/screenshots/18-assistant-mcp.png" alt="外部工具 MCP"><br><sub>外部工具：MCP 服务挂载与工具调用日志——每次挂载、每次调用都落账</sub></td>
 </tr>
 </table>
 
@@ -677,7 +679,7 @@ public AguiAgentRegistryCustomizer myAgentCustomizer() {
 
 ### 新增技能
 
-在管理台「AI 助手管理 → 技能库」新建，或往 `config/skills/<技能名>/SKILL.md` 放一个文件：YAML frontmatter 写 `name/description/displayName/minRole`，正文写操作步骤。`description` 决定模型何时调用它，正文只在用到时进上下文。
+在能力中心「智能体能力 → 技能」新建（`/ai/assistant-caps?s=skills`），或往 `config/skills/<技能名>/SKILL.md` 放一个文件：YAML frontmatter 写 `name/description/displayName/minRole`，正文写操作步骤。`description` 决定模型何时调用它，正文只在用到时进上下文。
 
 ### 新增画像维度（配套）
 

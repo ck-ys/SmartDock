@@ -268,13 +268,15 @@ public class WorkspaceFileService {
      * 文档（Excel / Word / PPT / PDF）没有「文字内容」：只回文件那一行（content 为空，右栏按类型预览）。
      */
     public WorkspaceFileContentVo restore(String tenantId, Long userId, String threadId,
-                                          String path, String version) {
+                                          String path, String version, String expectedVersion) {
         WorkspaceStore store = storeFor(tenantId, userId, threadId);
         Integer v = parseVersion(version);
         if (v == null) {
             throw WorkspaceFileException.badRequest("要恢复成哪一版？version 不能为空");
         }
-        WorkspaceFile file = store.restore(path, v);
+        // 整轮回滚带上「期望的当前版本」：存储层在写锁内再核一次，防止本地核完到执行之间又被别的客户端改过
+        Integer expected = expectedVersion == null || expectedVersion.isBlank() ? null : parseVersion(expectedVersion);
+        WorkspaceFile file = store.restore(path, v, expected);
         store.touch();
         if (WorkspacePaths.isDocument(file.path()) || WorkspacePaths.isImage(file.path())
             || WorkspacePaths.isArchive(file.path())) {

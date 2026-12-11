@@ -198,6 +198,21 @@ describe('renderMd 站内链与任务卡（批3）', () => {
     expect(html).toContain('class="tbl"');
     expect(html).toContain('tbl-copy');
   });
+
+  it('表格 / Mermaid 含孤立代理项时不抛错（模型坏字符不能打断渲染）', () => {
+    const lone = '\uD800';
+    expect(() => renderMd(`| 名 | 值 |\n| --- | --- |\n| ${lone} | 1 |`)).not.toThrow();
+    const html = renderMd(`\`\`\`mermaid\ngraph TD\nA[${lone}] --> B\n\`\`\``);
+    expect(html).toContain('class="mermaid-src"');
+  });
+
+  it('复制 Markdown：表头与数据行一样反转义 HTML 实体', () => {
+    const html = renderMd('| A & B | <x> |\n| --- | --- |\n| 1 | 2 |');
+    const md = decodeURIComponent(/data-md="([^"]+)"/.exec(html)?.[1] ?? '');
+    expect(md).toContain('| A & B | <x> |');
+    expect(md).not.toContain('&amp;');
+    expect(md).not.toContain('&lt;');
+  });
 });
 
 /** 批4 Q5 ```chart 协议：合法 JSON → 占位 div（宿主挂 ECharts）；畸形降级代码卡 */
@@ -304,5 +319,46 @@ describe('linkRefs 只改文本段', () => {
     const html = linkRefs('<pre><b>x</b>[1]</pre>正文 [2]', 3);
     expect(html.startsWith('<pre><b>x</b>[1]</pre>')).toBe(true);
     expect(html).toContain('data-ref="2"');
+  });
+});
+
+describe('Q11-3 表格三件套 / Mermaid / FileRef', () => {
+  it('表格卡条带复制 Markdown、CSV、放大，data-md 存原始 GFM 表源', () => {
+    const html = renderMd('| 任务 | 数量 |\n| --- | --- |\n| 周报 | 3 |');
+    expect(html).toContain('data-act="md"');
+    expect(html).toContain('data-act="csv"');
+    expect(html).toContain('data-act="zoom"');
+    expect(decodeURIComponent(/data-md="([^"]+)"/.exec(html)?.[1] ?? '')).toBe(
+      '| 任务 | 数量 |\n| --- | --- |\n| 周报 | 3 |'
+    );
+    expect(html).toContain('class="tbl-copy tbl-act"');
+  });
+
+  it('data-md 反转义 HTML 实体：复制出来是原文，不是 &amp; 这类实体', () => {
+    const html = renderMd('| 表达式 | 说明 |\n| --- | --- |\n| a & b | 1 < 2 > 0 |\n| "引用" | it\'s |');
+    const md = decodeURIComponent(/data-md="([^"]+)"/.exec(html)?.[1] ?? '');
+    expect(md).toContain('a & b');
+    expect(md).toContain('1 < 2 > 0');
+    expect(md).toContain('"引用"');
+    expect(md).not.toContain('&amp;');
+    expect(md).not.toContain('&lt;');
+  });
+
+  it('Mermaid 只在完成态 renderMd 出占位；流式 renderStream 只出纯文本', () => {
+    const src = '```mermaid\ngraph TD; A-->B;\n```';
+    const done = renderMd(src);
+    expect(done).toContain('class="mermaid-src"');
+    expect(decodeURIComponent(/data-mermaid="([^"]+)"/.exec(done)?.[1] ?? '')).toBe('graph TD; A-->B;');
+    const stream = renderStream(src);
+    expect(stream).not.toContain('mermaid-src');
+    expect(stream).toContain('graph TD; A--&gt;B;');
+  });
+
+  it('FileRef 只认明确文件扩展名；.. 与外链不升格', () => {
+    expect(renderMd('[周报](notes/weekly-report.md)')).toContain('data-file-ref="notes/weekly-report.md"');
+    expect(renderMd('[周报](sandbox:notes/weekly-report.md)')).toContain('data-file-ref="notes/weekly-report.md"');
+    expect(renderMd('[坏人](../secret.md)')).not.toContain('data-file-ref');
+    expect(renderMd('[外链](https://example.com/a.md)')).not.toContain('data-file-ref');
+    expect(renderMd('[没有扩展名](notes/report)')).not.toContain('data-file-ref');
   });
 });

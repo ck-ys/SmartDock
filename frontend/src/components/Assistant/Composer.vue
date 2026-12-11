@@ -1,5 +1,10 @@
 <template>
   <div ref="rootEl" class="dcs-comp" :class="{ full, blocked: !!blocked }" :aria-hidden="blocked || undefined" :inert="blocked || undefined">
+    <!-- Q11-3 状态胶囊：只画有真实数据源的那一颗（会话 TODO）；Git/后台活动当前没有数据源，
+         按口径整颗不画，也不画 0。胶囊是信息条，不假装可点。 -->
+    <div v-if="todoCapsule" class="status-caps" aria-live="polite">
+      <StatusCapsule :done="todoCapsule.done" :total="todoCapsule.total" :current="todoCapsule.current" />
+    </div>
     <!-- 队列条（v3.18 四件套展示位；aria-live 播报）。R1 回修：被禁态隐藏——
          活的"立即发送/继续发送"按钮与禁用横幅自相矛盾（dspro P1-3 配套） -->
     <div v-if="(state.queue.length > 0 || state.queuePaused) && !disabled" class="queue-bar" aria-live="polite">
@@ -379,7 +384,7 @@
              自选关=模型段退只读组头（不放假选项），模型名/告警文案全部沿用原口径 -->
         <button
           v-if="comboShow"
-          class="btool bpill combo-pill"
+          class="btool bpill combo-pill mpill"
           :class="{ 'mpill-warn': choiceOn && defaultMissing, below: comboBelow, 'picker-open': comboPopOpen }"
           :title="comboTitle"
           :aria-expanded="comboPopOpen"
@@ -680,6 +685,7 @@ import { pushToast } from './toastStore';
 import { assistantName } from './nameState';
 import { useFavs } from './favStore';
 import IconSpan from './IconSpan.vue';
+import StatusCapsule from './StatusCapsule.vue';
 import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
@@ -706,7 +712,22 @@ const props = defineProps<{
   blocked?: boolean;
   /** 草稿作用域：草稿态传 'draft'，真实会话传 threadId；缺省用 state.threadId */
   draftScope?: string;
+  /** 宿主显式钉死内容列宽（px）。工作台 Q5-1 固定 672（ZCode 草稿列）；
+   *  缺省沿用宿主宽档位（≥1380 → 1080，否则 900），业务会话页行为不变 */
+  colMax?: number;
 }>();
+/** Q11-3 状态胶囊：只有会话 TODO 有真实数据源；没有条目时整颗不画（不画 0 充数） */
+const todoCapsule = computed(() => {
+  const items = props.state.todoItems ?? [];
+  if (!items.length) {
+    return null;
+  }
+  return {
+    done: items.filter((i) => i.status === 'completed').length,
+    total: items.length,
+    current: items.find((i) => i.status === 'in_progress')?.content ?? ''
+  };
+});
 const emit = defineEmits<{
   send: [text: string, stamp: string, fwd: Record<string, unknown>];
   stop: [];
@@ -1548,6 +1569,21 @@ watch(
 );
 const ctxPopEl = ref<HTMLElement | null>(null);
 const ctxRingEl = ref<HTMLElement | null>(null);
+/** 最近一个会裁切子元素的祖先（抽屉 / 消息列），没有就按视口 */
+function nearestClipBox(el: HTMLElement): { left: number; right: number } {
+  let p = el.parentElement;
+  while (p && p !== document.body) {
+    const cs = getComputedStyle(p);
+    if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+      const r = p.getBoundingClientRect();
+      if (r.width > 0) {
+        return { left: r.left, right: r.right };
+      }
+    }
+    p = p.parentElement;
+  }
+  return { left: 0, right: window.innerWidth };
+}
 function toggleRingCard() {
   ringCardOpen.value = !ringCardOpen.value;
   if (ringCardOpen.value) {
@@ -1555,13 +1591,22 @@ function toggleRingCard() {
     ctxDetailOpen.value = false;
     // 手机档（2026-11-09 实拍）：250px 的卡右锚在圆环上，390 宽会把左半截顶出屏。
     // 打开后量一次，只往右推「超出量 + 8px 边距」，不猜容器宽度。
+    // 2026-12-11 批2 二轮活体复核：业务抽屉 .dcs-dw 自身 overflow:visible（不裁切），
+    // 300px 卡完整可见；这里仍按「最近一个会裁切的祖先」夹紧，遇到真正裁切的窄容器
+    // （消息列 / 未来加的 overflow:hidden 壳）不会把卡推到裁切边界外。
     nextTick(() => {
       const el = ctxPopEl.value;
       if (!el) return;
       el.style.transform = '';
       const r = el.getBoundingClientRect();
-      const over = 8 - r.left;
-      if (over > 0) el.style.transform = `translateX(${Math.round(over)}px)`;
+      const clip = nearestClipBox(el);
+      let dx = 0;
+      if (r.left < clip.left + 8) {
+        dx = clip.left + 8 - r.left;
+      } else if (r.right > clip.right - 8) {
+        dx = clip.right - 8 - r.right;
+      }
+      if (dx) el.style.transform = `translateX(${Math.round(dx)}px)`;
     });
   }
 }
@@ -2042,25 +2087,47 @@ const rootEl = ref<HTMLElement | null>(null);
 const COL_STEP_HOST_W = 1380;
 let colHostObserver: ResizeObserver | null = null;
 let colHostEl: HTMLElement | null = null;
+/** 列宽唯一写入口：colMax 显式值优先（工作台 672），否则按宿主宽爬档 */
+function applyColMax(host: HTMLElement, w: number) {
+  if (props.colMax) {
+    host.style.setProperty('--dcs-col-max', `${props.colMax}px`);
+    return;
+  }
+  if (w >= COL_STEP_HOST_W) {
+    host.style.setProperty('--dcs-col-max', '1080px');
+  } else {
+    host.style.removeProperty('--dcs-col-max');
+  }
+}
 onMounted(() => {
   const host = rootEl.value?.parentElement ?? null;
-  if (!host || typeof ResizeObserver === 'undefined') {
+  if (!host) {
     return;
   }
   colHostEl = host;
+  // 首帧就写：colMax 是显式值，不依赖宿主宽；观测器首回调之前的空白期不能先按 900 渲染
+  applyColMax(host, 0);
+  if (typeof ResizeObserver === 'undefined') {
+    return;
+  }
   colHostObserver = new ResizeObserver((entries) => {
     // borderBox 口径（同 StatPanel：宿主 padding 变化不算宽变，防让位反馈环）
     const b = entries[0]?.borderBoxSize;
     const single = Array.isArray(b) ? b[0] : b;
     const w = single?.inlineSize ?? entries[0]?.contentRect.width ?? 0;
-    if (w >= COL_STEP_HOST_W) {
-      host.style.setProperty('--dcs-col-max', '1080px');
-    } else {
-      host.style.removeProperty('--dcs-col-max');
-    }
+    applyColMax(host, w);
   });
   colHostObserver.observe(host, { box: 'border-box' });
 });
+// 宿主可能原地切换形态（同一实例 v-show 保活）：colMax 变化时立即重写/归还
+watch(
+  () => props.colMax,
+  () => {
+    if (colHostEl) {
+      applyColMax(colHostEl, colHostEl.getBoundingClientRect().width);
+    }
+  }
+);
 onBeforeUnmount(() => {
   colHostObserver?.disconnect();
   colHostEl?.style.removeProperty('--dcs-col-max');
@@ -3188,6 +3255,12 @@ defineExpose({
     }
   }
 }
+.status-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
 .queue-bar {
   border: 1px solid var(--dcs-border-color-light);
   border-radius: 12px;
@@ -3483,6 +3556,11 @@ html.dark .brow .btool.bicon.wbtn.on {
   }
   .bpill .tlabel {
     font-size: 13px;
+  }
+  /* Q5-1（2026-12-11）：模型 pill 的文字档现在一直显示（含 390），绿色充能条只剩重复信息；
+     旧规则只对「非模型 pill」隐藏 tprog，模型 pill 补上后桌面会多出一根绿竖条 */
+  .bpill.mpill .tprog {
+    display: none;
   }
   /* 题9 案1：自主权档位常驻按钮（紧挨＋，图标+档名+下拉箭头）——弹层锚在按钮上方 */
   .modewrap {
@@ -4809,12 +4887,49 @@ html.dark .brow .btool.bicon.wbtn.on {
     display: none;
   }
 }
-/* 业务批4 Q7：超窄档（手机竖屏抽屉）mpill 图标化——96px 文字位在 360px 级容器仍挤走
-   发送键/➕钮；收成 package 图标 only，全名走 pill 自带 title 悬停/长按可见（拍板口径） */
-@container (max-width: 399px) {
-  .brow .bpill.mpill .tlabel,
-  .brow .bpill.mpill .bchev {
-    display: none;
+/* Q5-1 手机档（板 图 Q5-2 / STEP 2 验收）：模型名必须完整可见。
+   390 实测模型名 143px，行内 312/316 放得下，不挤发送键。
+   2026-12-11 批2 审查 P1：业务抽屉内容盒恒约 330px 也会命中 430/340 两档——
+   额度环（/用量 唯一入口）和自主权档位曾被一起隐藏，抽屉里静默失效。改为：
+   430 档只让联网钮让位（＋面板有同款开关），额度环与模型名保留；
+   340 档自主权只收文字不收按钮。 */
+@container (max-width: 430px) {
+  .brow {
+    gap: 2px;
+
+    .wbtn {
+      display: none;
+    }
+    /* 320–360 小屏：四个 28px 钮 + 胶囊天然宽 299，比 320 的行盒 246 还宽；
+       .btool 是 flex:none，会把发送键顶出输入框。胶囊允许收缩，模型名走 ellipsis，
+       390 有余量时仍完整显示 143px（不收缩） */
+    .bpill.mpill {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+    .bpill.mpill .tlabel {
+      display: inline;
+      max-width: 160px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+    }
+    /* 模型胶囊要看起来可点：chevron 在窄档始终保留 */
+    .bpill.mpill .bchev {
+      display: inline-flex;
+    }
+  }
+}
+/* 360 级真窄屏：自主权档位（autoLevel 随请求上行，弹层是唯一入口）不能整块藏，
+   只收文字与 chevron、留图标按钮；联网钮已在 430 档让位，＋面板仍可开关 */
+@container (max-width: 340px) {
+  .brow {
+    .modewrap .mlab,
+    .modewrap .btool > .iswap:last-child {
+      display: none;
+    }
   }
 }
 /* G2 问题②：mlock 徽标豁免批4 Q7 折叠——锁定的模型名是徽标唯一信息，收成图标

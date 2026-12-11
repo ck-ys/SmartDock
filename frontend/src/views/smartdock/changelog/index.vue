@@ -16,6 +16,7 @@
       <span class="cl-admin-tip">草稿只有超级管理员可见；发布后按推送名单通知各单位管理员。</span>
     </div>
 
+    <ListState :loading="loading && !entries.length" :error="loadError" :empty="false" @retry="load">
     <section v-loading="loading" class="cl-list" aria-label="版本记录">
       <article
         v-for="(entry, index) in entries"
@@ -50,6 +51,7 @@
 
       <el-empty v-if="!loading && entries.length === 0" class="cl-empty" :description="emptyText" :image-size="72" />
     </section>
+    </ListState>
 
     <pagination
       v-show="total > query.pageSize"
@@ -142,10 +144,12 @@ import { getTenantList } from '@/api/login';
 import type { TenantVO } from '@/api/types';
 import { checkPermi } from '@/utils/permission';
 import SupportPageHead from '@/views/smartdock/support/components/SupportPageHead.vue';
+import ListState from '@/components/ListState/index.vue';
 
 const canManage = computed(() => checkPermi(['smartdock:changelog:add']));
 
 const loading = ref(false);
+const loadError = ref(false);
 const entries = ref<ChangelogRow[]>([]);
 const total = ref(0);
 const query = reactive({ pageNum: 1, pageSize: 50, status: '' });
@@ -177,6 +181,7 @@ let loadSeq = 0;
 const load = async () => {
   const currentSeq = ++loadSeq;
   loading.value = true;
+  loadError.value = false;
   try {
     const res: any = await listChangelog({
       pageNum: query.pageNum,
@@ -191,6 +196,13 @@ const load = async () => {
     const published = entries.value.find((entry) => entry.status === '1');
     if (published) {
       latest.value = published;
+    }
+  } catch (e) {
+    if (currentSeq === loadSeq) {
+      console.warn('[changelog] 更新日志加载失败:', e);
+      loadError.value = true;
+      entries.value = [];
+      total.value = 0;
     }
   } finally {
     if (currentSeq === loadSeq) {

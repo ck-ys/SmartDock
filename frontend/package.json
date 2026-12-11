@@ -8,8 +8,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite serve --mode development",
-    "build:prod": "node scripts/typecheck-warn.mjs && vite build --mode production",
-    "build:dev": "vite build --mode development",
+    "build:prod": "node --max-old-space-size=6144 scripts/typecheck-warn.mjs && node --max-old-space-size=6144 node_modules/vite/bin/vite.js build --mode production",
+    "build:dev": "node --max-old-space-size=6144 node_modules/vite/bin/vite.js build --mode development",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -45,6 +45,7 @@
     "js-cookie": "3.0.5",
     "jsencrypt": "3.5.4",
     "markdown-it": "15.0.3",
+    "mermaid": "^12.4.1",
     "nprogress": "0.2.0",
     "papaparse": "5.7.1",
     "pdfjs-dist": "4.10.38",

@@ -187,21 +187,44 @@ export const constantRoutes: RouteRecordRaw[] = [
   // 2026-10-20 菜单 IA：画像域迁入「画像与分析」，旧地址重定向兜底
   // （对端批 8 E2E 若仍用旧地址也不会 404）
   { path: '/profile', redirect: '/insight/profile', hidden: true },
-  // 2026-10-27 画像方向第一批: 工作室/RFM/分群收进「引擎与运维」折叠组, 旧址(含 insight 前缀)兜底到新址
-  { path: '/profile-studio', redirect: '/insight/engine-ops/profile-studio', hidden: true },
-  { path: '/insight/profile-studio', redirect: '/insight/engine-ops/profile-studio', hidden: true },
-  { path: '/profile-rfm', redirect: '/insight/engine-ops/profile-rfm', hidden: true },
-  { path: '/insight/profile-rfm', redirect: '/insight/engine-ops/profile-rfm', hidden: true },
-  { path: '/profile-segments', redirect: '/insight/engine-ops/profile-segments', hidden: true },
-  { path: '/insight/profile-segments', redirect: '/insight/engine-ops/profile-segments', hidden: true },
+  // 2026-12-10 UI 批 1：旧直达地址兜底（消息/审核在「任务中心」下、积分套餐在「平台运营」下）
+  { path: '/notice', redirect: '/smartdock/notice', hidden: true },
+  { path: '/audit', redirect: '/smartdock/audit', hidden: true },
+  { path: '/ai-credit', redirect: '/tenant/ai-credit', hidden: true },
+  // 2026-12-11 批 1 审查：原「系统支持」一级路径 /support/* 并入「系统 → 支持与反馈」；
+  // 通知里的 refUrl 与旧书签仍可能指向旧址，统一兜底（后端通知 URL 已同步新址）
+  { path: '/support', redirect: '/system/announcement', hidden: true },
+  { path: '/support/announcement', redirect: '/system/announcement', hidden: true },
+  { path: '/support/changelog', redirect: '/system/changelog', hidden: true },
+  { path: '/support/feedback', redirect: '/system/feedback', hidden: true },
+  // 2026-12-11 UI 批 1（Q1 三系统合一）：工作室 / RFM / 分群回到「画像与分析」一级；
+  // 合规中心 / 引擎运维并入「系统 → 运行监控」。旧地址（含 engine-ops 前缀）全部兜底到新址。
+  { path: '/profile-studio', redirect: '/insight/profile-studio', hidden: true },
+  { path: '/insight/engine-ops/profile-studio', redirect: '/insight/profile-studio', hidden: true },
+  { path: '/profile-rfm', redirect: '/insight/profile-rfm', hidden: true },
+  { path: '/insight/engine-ops/profile-rfm', redirect: '/insight/profile-rfm', hidden: true },
+  { path: '/profile-segments', redirect: '/insight/profile-segments', hidden: true },
+  { path: '/insight/engine-ops/profile-segments', redirect: '/insight/profile-segments', hidden: true },
   // 低分复核并入画像页抽屉; 数据运维/引擎健康/引擎管理三页合一为「引擎运维」(tab 深链)
   { path: '/profile-review', redirect: '/insight/profile?review=1', hidden: true },
   { path: '/insight/profile-review', redirect: '/insight/profile?review=1', hidden: true },
-  { path: '/insight/profile-ops', redirect: '/insight/engine-ops/profile-ops', hidden: true },
-  { path: '/insight/profile-health', redirect: '/insight/engine-ops/profile-ops?tab=health', hidden: true },
-  { path: '/insight/engine-admin', redirect: '/insight/engine-ops/profile-ops?tab=admin', hidden: true },
-  // 第二批补: 合规中心旧地址兜底(第一批挪折叠组时漏配)
-  { path: '/insight/compliance', redirect: '/insight/engine-ops/compliance', hidden: true },
+  { path: '/insight/profile-ops', redirect: '/system/profile-ops', hidden: true },
+  { path: '/insight/engine-ops/profile-ops', redirect: '/system/profile-ops', hidden: true },
+  { path: '/insight/profile-health', redirect: '/system/profile-ops?tab=health', hidden: true },
+  { path: '/insight/engine-admin', redirect: '/system/profile-ops?tab=admin', hidden: true },
+  { path: '/insight/compliance', redirect: '/system/compliance', hidden: true },
+  { path: '/insight/engine-ops/compliance', redirect: '/system/compliance', hidden: true },
+  // 2026-12-11 批 1 回归席 P2：运行监控 / 日志旧地址族兜底。
+  // 菜单 2 变 path='#' 分组、108 隐藏后，这九个旧地址没有动态路由，旧书签会直接进 /403。
+  { path: '/monitor', redirect: '/system/online', hidden: true },
+  { path: '/monitor/online', redirect: '/system/online', hidden: true },
+  { path: '/monitor/cache', redirect: '/system/cache', hidden: true },
+  { path: '/monitor/Admin', redirect: '/system/Admin', hidden: true },
+  { path: '/monitor/snailjob', redirect: '/system/snailjob', hidden: true },
+  { path: '/system/log', redirect: '/system/operlog', hidden: true },
+  { path: '/system/log/operlog', redirect: '/system/operlog', hidden: true },
+  { path: '/system/log/logininfor', redirect: '/system/logininfor', hidden: true },
+  { path: '/insight/engine-ops', redirect: '/system/profile-ops', hidden: true },
   { path: '/profile-analytics', redirect: '/insight/profile-analytics', hidden: true },
   {
     path: '/profile-detail/:source/:subjectId',
@@ -247,6 +270,22 @@ export const constantRoutes: RouteRecordRaw[] = [
     redirect: '/tenant/ai-config?tab=domains',
     hidden: true
   },
+
+  // 开发画廊（批 3 Q6/Q10 视觉验收替身）：只注册在 DEV，生产构建死代码消除
+  ...(import.meta.env.DEV
+    ? [
+        {
+          path: '/dev/assistant-gallery',
+          component: () => import('@/views/dev/AssistantGallery.vue'),
+          hidden: true
+        } as RouteRecordRaw,
+        {
+          path: '/dev/assistant-gallery-compare',
+          component: () => import('@/views/dev/AssistantGalleryCompare.vue'),
+          hidden: true
+        } as RouteRecordRaw
+      ]
+    : []),
 
   // 404 兜底必须放最后
   {

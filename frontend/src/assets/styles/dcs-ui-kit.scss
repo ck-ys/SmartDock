@@ -31,7 +31,8 @@
      只作用在 .ui-* 的间距变量上，不改变壳层与页面布局结构 */
   --dcs-density-page-pad: 20px;
   --dcs-density-page-gap: 12px;
-  --dcs-density-toolbar-pad-y: 12px;
+  /* 2026-12-11 UI 批 1：筛选条内容高 48px（36 控件 + 6×2 内边距），含底部分隔线实测 49px */
+  --dcs-density-toolbar-pad-y: 6px;
   --dcs-density-toolbar-pad-x: 16px;
   --dcs-density-kpi-pad-y: 14px;
   --dcs-density-kpi-pad-x: 16px;
@@ -79,7 +80,8 @@ html.dark {
 html.density-compact {
   --dcs-density-page-pad: 14px;
   --dcs-density-page-gap: 8px;
-  --dcs-density-toolbar-pad-y: 8px;
+  /* 紧凑档必须比默认档更紧：默认 36+6×2+1=49，这里 32+4×2+1=41（原 8px 会比默认档还高） */
+  --dcs-density-toolbar-pad-y: 4px;
   --dcs-density-toolbar-pad-x: 12px;
   --dcs-density-kpi-pad-y: 10px;
   --dcs-density-kpi-pad-x: 12px;

@@ -131,7 +131,9 @@ export const usePermissionStore = defineStore('permission', () => {
   const filterChildren = (childrenMap: RouteRecordRaw[], lastRouter?: RouteRecordRaw): RouteRecordRaw[] => {
     let children: RouteRecordRaw[] = [];
     childrenMap.forEach((el) => {
-      el.path = lastRouter ? lastRouter.path + '/' + el.path : el.path;
+      // '#' 是分组标题占位路径（UI 批 1）：它不参与 URL 拼接，子菜单仍挂在祖父路径下
+      const base = lastRouter && lastRouter.path !== '#' ? String(lastRouter.path || '').replace(/\/+$/, '') : '';
+      el.path = base ? `${base}/${el.path}` : el.path;
       if (el.children && el.children.length && el.component?.toString() === 'ParentView') {
         children = children.concat(filterChildren(el.children, el));
       } else {

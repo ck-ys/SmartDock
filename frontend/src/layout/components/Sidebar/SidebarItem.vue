@@ -1,6 +1,23 @@
 <template>
   <div v-if="!item.hidden">
-    <template v-if="hasOneShowingChild(item, item.children) && (!onlyOneChild.children || onlyOneChild.noShowingChildren) && !item.alwaysShow">
+    <!-- 分组标题（path='#'）：只做视觉分组，不可点、不展开；子项仍挂在上一级的路径下。
+         2026-12-11 批 1 补：数据迁移引入 '#' 后，若按普通菜单递归会把子项拼成 /system/#/user，
+         所有菜单点开即 404——分组节点自己不加 URL 段，basePath 原样传给子项。 -->
+    <template v-if="item.path === '#'">
+      <!-- 折叠成 48px 轨时一级分组标题无处可放（一排文字会撑破图标轨），隐藏；
+           二级弹层里的标题照常显示（弹层有 202px 宽） -->
+      <div v-if="isNest || !sidebarCollapsed" class="menu-group-label" :class="{ 'menu-group-label-root': !isNest }" :title="item.meta?.title">{{ item.meta?.title }}</div>
+      <sidebar-item
+        v-for="(child, index) in item.children"
+        :key="child.path + index"
+        :is-nest="true"
+        :item="child"
+        :base-path="child.path === '#' ? basePath : resolvePath(child.path)"
+        class="nest-menu"
+      />
+    </template>
+
+    <template v-else-if="hasOneShowingChild(item, item.children) && (!onlyOneChild.children || onlyOneChild.noShowingChildren) && !item.alwaysShow">
       <app-link v-if="onlyOneChild.meta" :to="resolvePath(onlyOneChild.path, onlyOneChild.query)">
         <el-menu-item :index="resolvePath(onlyOneChild.path)" :class="{ 'submenu-title-noDropdown': !isNest }">
           <svg-icon :icon-class="onlyOneChild.meta.icon || (item.meta && item.meta.icon)" />
@@ -31,7 +48,7 @@
         :key="child.path + index"
         :is-nest="true"
         :item="child"
-        :base-path="resolvePath(child.path)"
+        :base-path="child.path === '#' ? basePath : resolvePath(child.path)"
         class="nest-menu"
       />
     </el-sub-menu>
@@ -129,6 +146,30 @@ const hasTitle = (title: string | undefined): string => {
 </script>
 
 <style scoped lang="scss">
+/* 分组标题：不可点、不展开，只当一条小标签；Q9-1 二级文字起点 56，
+   标签用同一左缘（行左缩 6 + 内缩 50） */
+.menu-group-label {
+  height: 24px;
+  line-height: 24px;
+  margin: 8px var(--app-nav-inset) 0;
+  padding-left: 50px;
+  overflow: hidden;
+  color: var(--app-side-text);
+  font-size: var(--dcs-font-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0.62;
+  pointer-events: none;
+}
+
+/* 顶级分组（parent_id=0）：未来若出现，文字按一级菜单左缘 38 对齐。
+   现有分组都在第二层，本规则不命中任何菜单。 */
+.menu-group-label.menu-group-label-root {
+  padding-left: 32px;
+}
+
 /* 12b 文件审核待审徽标：随菜单标题内联，去掉 EP 默认右上角位移 */
 .menu-review-badge {
   margin-left: 8px;

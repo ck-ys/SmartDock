@@ -36,7 +36,7 @@
     <AccessGuideCard v-if="noRealSource" class="analytics-empty-guide" />
     <!-- 无测试发送权限者给「找管理员」脚注(三审 dsflash P2: 卡内步骤②指引走不通时要兜底) -->
     <p v-if="noRealSource && !canTestSend" class="analytics-empty-guide__hint analytics-empty-guide__hint--block">
-      数据接入由管理员在「引擎与运维 → 引擎运维」里配置
+      数据接入由管理员在「系统 → 运行监控 → 引擎运维」里配置
     </p>
     <div class="meta-line">
       <!-- 单源重构批末: 恒单源,「数据源 dcs」技术字眼标签不再展示 -->

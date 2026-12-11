@@ -1,4 +1,5 @@
 <template>
+  <CardShell>
   <div
     ref="rootEl"
     class="dcs-pfc"
@@ -10,7 +11,7 @@
   >
     <div class="pfc-hd">
       <span class="pfc-kicker">计划待确认</span>
-      <b class="pfc-title">{{ plan.title ?? `这个任务我打算分 ${plan.steps.length} 步做` }}</b>
+      <b class="pfc-title card-title">{{ plan.title ?? `这个任务我打算分 ${plan.steps.length} 步做` }}</b>
       <span v-if="tail" class="pfc-tail" title="卡号尾号，用来区分同一线程里的多张卡">尾号 {{ tail }}</span>
     </div>
     <div v-if="stepSummary" class="pfc-steps">{{ stepSummary }}</div>
@@ -59,6 +60,7 @@
     </div>
     <p class="pfc-err" aria-live="polite">{{ errText }}</p>
   </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -69,6 +71,7 @@
  * 选中不靠背景色（序号变色 + 行底 5% 灰），Tab / ↑↓ / Enter / Space 全接管。
  */
 import type { AssistantPlan } from './planDock';
+import CardShell from './CardShell.vue';
 import { planTail } from './planDock';
 
 const props = defineProps<{ plan: AssistantPlan }>();
@@ -276,9 +279,6 @@ defineExpose({ focus: () => rootEl.value?.focus({ preventScroll: true }) });
 <style lang="scss" scoped>
 /* 视觉语言：ZCode 追问卡——白卡、1px 10% 黑描边、无阴影无渐变；选中=5% 黑底+序号变深 */
 .dcs-pfc {
-  border: 1px solid var(--app-border, rgba(13, 13, 13, 0.1));
-  border-radius: 12px;
-  background: var(--app-surface, #fff);
   padding: 12px 14px 10px;
   &:focus-visible {
     outline: 2px solid var(--el-color-primary-light-5);

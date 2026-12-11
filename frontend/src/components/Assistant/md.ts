@@ -16,6 +16,41 @@
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
+/** 与 esc 互逆：data-* 里存原文，复制 Markdown / 下载 CSV 时不把 HTML 实体带给用户 */
+function unesc(s: string): string {
+  return s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+/** 把孤立代理项换成 U+FFFD（模型偶发坏码点；正常代理对原样保留） */
+function toWellFormedText(s: string): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += s[i] + s[i + 1];
+        i++;
+      } else {
+        out += '\uFFFD';
+      }
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      out += '\uFFFD';
+    } else {
+      out += s[i];
+    }
+  }
+  return out;
+}
+
+/** encodeURIComponent 的安全版：孤立代理项会让原生函数抛 URIError（渲染链不能被打断） */
+function encodeSafe(s: string): string {
+  try {
+    return encodeURIComponent(s);
+  } catch {
+    return encodeURIComponent(toWellFormedText(s));
+  }
+}
 
 /** 站内链白名单（在转义后的文本上匹配：标题引号已变 &quot;；URL 字符集不含引号/尖括号，
  *  产物直接可进属性）。meta=title 元信息，任务卡第二行灰字用。 */
@@ -23,6 +58,9 @@ const DCS_LINK_DEST = '(\\/smartdock\\/mission\\/detail\\/\\d{6,25}|\\/smartdock
 const DCS_LINK_RE = new RegExp('(?<!!)\\[([^\\]\\n]{1,120})\\]\\(' + DCS_LINK_DEST + '(?:\\s+&quot;([^&\\n]{0,160})&quot;)?\\)', 'g');
 /** 任务卡形态：整段恰好一条任务详情链（独占段落才升格卡片，行内混排仍是文字链） */
 const TASK_CARD_RE = new RegExp('^\\[([^\\]\\n]{1,120})\\]\\((\\/smartdock\\/mission\\/detail\\/\\d{6,25})(?:\\s+&quot;([^&\\n]{0,160})&quot;)?\\)$');
+/** 文件引用（Q11-3）：只认明确文件扩展名，拒绝 `..`/协议/裸 URL；
+ *  sandbox:/file: 前缀可省，正文渲染成 .file-ref，宿主按文件清单校验后才给预览卡，死链不冒充 */
+const FILE_LINK_RE = /(?<!!)\[([^\]\n]{1,120})\]\((?:(?:sandbox|file):)?([A-Za-z0-9_\-./]+\.(?:md|markdown|txt|csv|tsv|json|pdf|docx|xlsx|pptx|html?))\)/g;
 
 /** 行内白名单：行内代码 / 粗体 / 站内链（先转义后替换，替换产物不受再转义影响；
  *  行内代码先换成 \x00N\x00 占位符，链/粗体替换不吞 code 内容，最后还原成 <code>） */
@@ -58,6 +96,11 @@ function inline(s: string, keepOpenMarks = false): string {
       meta
         ? `<a class="dcs-link" role="link" tabindex="0" data-dcs-link="${url}" title="${meta}">${text}</a>`
         : `<a class="dcs-link" role="link" tabindex="0" data-dcs-link="${url}">${text}</a>`
+    )
+    .replace(FILE_LINK_RE, (m, text: string, path: string) =>
+      path.includes('..')
+        ? m
+        : `<a class="file-ref" role="link" tabindex="0" data-file-ref="${path}">${text}</a>`
     )
     .replace(/\x00(\d+)\x00/g, (_m, i: string) => `<code>${codes[Number(i)]}</code>`)
     .replace(/\x01(\d+)\x01/g, (_m, i: string) => masks[Number(i)]);
@@ -200,6 +243,22 @@ export function renderMd(text: string): string {
         inCode = false;
       } else {
         const lang = line.slice(3).trim();
+        // Q11-3：```mermaid 完成态才出渲染占位（流式期 renderStream 不做块结构，天然只看源码）；
+        // 画图由宿主异步挂载，失败保留源码并标错，不炸整条消息
+        if (lang === 'mermaid') {
+          let j = i + 1;
+          const body: string[] = [];
+          while (j < lines.length && !lines[j].startsWith('```')) {
+            body.push(lines[j]);
+            j++;
+          }
+          const src = unesc(body.join('\n'));
+          out.push(
+            `<div class="mermaid-src" data-mermaid="${encodeSafe(src)}"><pre><code>${body.join('\n')}</code></pre></div>`
+          );
+          i = j;
+          continue;
+        }
         // 批4 Q5 图表协议：```chart 围栏收 JSON 体 → 占位 div（宿主挂 ChartBlock/ECharts）。
         // 体在整体转义后的文本上收集，parse 前反转义；畸形 JSON 降级普通代码卡（不炸不吞）
         if (lang === 'chart') {
@@ -272,9 +331,13 @@ export function renderMd(text: string): string {
         .join('');
       // 表格优化（参考 ZCode markdown-table）：宽度由内容决定（fit-content 动态收缩，
       // 窄表不再 width:100% 强拉出大片空白），外层 .tbl-scroll 独立承载横向滚动——
-      // table 不再 display:block（块化会丢表格布局语义）；复制钮沿用 .tbl-bar
+      // 表格三件套（Q11-3）：复制 Markdown / 下载 CSV / 放大；data-md 存原始 GFM 表源
+      // 二轮审查 P2：单元格在显示层是转义后的文本，data-md 必须先 unesc，否则复制出 &amp; 这类实体
+      const mdTable = [head.map(unesc), head.map(() => '---'), ...rows.map((r) => r.map(unesc))]
+        .map((r) => `| ${r.join(' | ')} |`)
+        .join('\n');
       out.push(
-        `<div class="tbl"><div class="tbl-bar"><span>表格</span><button class="tbl-copy" type="button">复制</button></div><div class="tbl-scroll"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div></div>`
+        `<div class="tbl" data-md="${encodeSafe(mdTable)}"><div class="tbl-bar"><span>表格</span><span class="tbl-ops"><button class="tbl-copy tbl-act" data-act="md" type="button">复制 Markdown</button><button class="tbl-act" data-act="csv" type="button">CSV</button><button class="tbl-act" data-act="zoom" type="button">放大</button></span></div><div class="tbl-scroll"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div></div>`
       );
       i = j - 1;
       continue;

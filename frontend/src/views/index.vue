@@ -131,7 +131,7 @@
             <span class="v">{{ statNum('pendingAudit') }}</span>
           </li>
           <li>
-            <button type="button" class="k" @click="go('/notice')">未读消息</button>
+            <button type="button" class="k" @click="go('/smartdock/notice')">未读消息</button>
             <span class="v">{{ statNum('unreadNotices') }}</span>
           </li>
         </ul>
@@ -142,7 +142,7 @@
     <section class="ov-panel">
       <header class="ov-panel__head">
         <h2>最近更新</h2>
-        <button type="button" class="ov-link" @click="go('/support/changelog')">全部日志 →</button>
+        <button type="button" class="ov-link" @click="go('/system/changelog')">全部日志 →</button>
       </header>
       <div class="ov-log">
         <article v-for="entry in recentLogs" :key="entry.logId">

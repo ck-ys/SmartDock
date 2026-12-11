@@ -137,12 +137,18 @@ export function listWorkspaceFileVersions(threadId: string, path: string): Promi
 export function restoreWorkspaceFile(
   threadId: string,
   path: string,
-  version: number
+  version: number,
+  expectedVersion?: number
 ): Promise<WorkspaceFileContentVo> {
   return request({
     url: `${ROOT}/restore`,
     method: 'post',
-    data: { threadId, path, version: String(version) },
+    data: {
+      threadId,
+      path,
+      version: String(version),
+      ...(expectedVersion === undefined ? {} : { expectedVersion: String(expectedVersion) })
+    },
     custom: { silent: true }
   }).then((r: any) => r?.data as WorkspaceFileContentVo);
 }

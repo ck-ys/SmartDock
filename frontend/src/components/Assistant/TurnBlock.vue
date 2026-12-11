@@ -114,6 +114,28 @@
              Q6 甲（2026-11-07 拍板，照 ZCode）：连续同类工具收成一组，组头给次数/合计耗时/失败数；
              命中即建组（gsize≥2），单次调用仍是原来那一行。组内跑着时强制展开，别把进度藏起来。 -->
         <template v-else>
+          <!-- Q10（2026-12-11 批 3）：待办与 MCP 各有自己的轨迹行，不进普通工具组 -->
+          <todo-trace
+            v-if="it.step.name === 'todo_write'"
+            :step="it.step"
+            :data-step-id="it.step.id"
+            :open="openSteps.has(it.step.id)"
+            @toggle="toggleStep(it.step.id)"
+          />
+          <mcp-trace
+            v-else-if="mcpServerFor(it.step)"
+            :step="it.step"
+            :server="mcpServerFor(it.step)"
+            :data-step-id="it.step.id"
+            :open="openSteps.has(it.step.id)"
+            :duration="stepDur(it.step)"
+            :params="toolParams(it.step)"
+            :brief="toolResultBrief(it.step)"
+            :raw="toolRaw(it.step)"
+            :error-text="toolErrorText(it.step)"
+            @toggle="toggleStep(it.step.id)"
+          />
+          <template v-else>
           <button
             v-if="it.gid && it.gpos === 0"
             type="button"
@@ -122,10 +144,10 @@
             :aria-expanded="groupIsOpen(it.gid)"
             @click="toggleGroup(it.gid)"
           >
-            <IconSpan :name="groupIcon(it.step.name)" :size="13" />
-            <span class="tgh-n">{{ groupTitle(it.step) }} · {{ it.gsize }} 次</span>
+            <IconSpan :name="it.gsize > 1 && groupCatCount(it.gid) > 1 ? 'layers' : groupIcon(it.step.name)" :size="16" />
+            <span class="tgh-n">{{ groupCatText(it.gid) }}</span>
             <span class="tgh-m">
-              合计 {{ groupDurText(it.gid) }}<template v-if="groupFailCount(it.gid)"> · {{ groupFailCount(it.gid) }} 失败</template>
+              · {{ it.gsize }} 项 · 合计 {{ groupDurText(it.gid) }}<template v-if="groupFailCount(it.gid)"> · {{ groupFailCount(it.gid) }} 失败</template>
             </span>
             <span class="tgh-c"
               ><IconSpan :name="groupIsOpen(it.gid) ? 'chevron-up' : 'chevron-down'" :size="12"
@@ -145,9 +167,10 @@
             @click="toggleStep(it.step.id)"
             @keydown.enter="toggleStep(it.step.id)"
           >
-            <IconSpan v-if="it.step.status === 'run'" name="loader-circle" cls="spin mini" />
-            <IconSpan v-else-if="it.step.status === 'ok'" name="check-circle" cls="ok-ic" />
-            <IconSpan v-else name="circle-x" cls="fail-ic" />
+            <IconSpan v-if="it.step.status === 'run'" name="loader-circle" cls="spin mini" :size="16" />
+            <IconSpan v-else-if="it.step.status === 'ok'" name="check-circle" cls="ok-ic" :size="16" />
+            <IconSpan v-else name="circle-x" cls="fail-ic" :size="16" />
+            <span v-if="toolCategory(it.step.name) !== 'other'" class="s-cat">{{ categoryLabel(toolCategory(it.step.name)) }}</span>
             <span class="s-verb">{{ it.step.name === 'ask_user' ? '已询问' : it.step.verb }}</span>
             <span v-if="it.step.name === 'ask_user' && askedCount(it.step)" class="s-dur">· {{ askedCount(it.step) }} 个问题</span>
             <span v-if="stepDur(it.step)" class="s-dur">· {{ stepDur(it.step) }}</span>
@@ -163,13 +186,16 @@
             <span
               v-if="it.step.status === 'err' && it.step.name !== 'ask_user'"
               class="failword"
-              title="点击复制错误信息"
+              :title="stepErrReason(it.step)"
               role="button"
               tabindex="0"
               @click.stop="copyFail(it.step)"
               @keydown.enter.stop="copyFail(it.step)"
               >失败</span
             >
+            <span v-if="it.step.status === 'err'" class="s-why" :title="stepErrReason(it.step)">{{
+              shortErrReason(it.step)
+            }}</span>
             <span v-if="isTerminal && it.step.resultFull" class="s-exp"
               ><IconSpan :name="openSteps.has(it.step.id) ? 'chevron-up' : 'chevron-down'" :size="12"
             /></span>
@@ -206,6 +232,7 @@
             </details>
           </div>
         </div>
+          </template>
         </template>
       </template>
     </div>
@@ -271,23 +298,102 @@
       <div v-if="turn.interrupted" class="cut-mark">回答被中断 · 以上是已生成的部分，内容可能不完整</div>
     </div>
 
-    <!-- 写文件 Q9（2026-12-04）：本轮写出的文件卡。数据全部来自工具返回（路径 / 行数 / 字节 /
-         第几版 / 修改时间），不编数字；同一文件一轮里写多次只留最后一版。
-         预览 / 下载显式带「这条对话自己的会话号」（多审二轮第 2 席 S2-1）：壳层抽屉里没人同步
-         filePanel 的会话号，去读它会读到空的或上一个会话的 -->
-    <div v-if="fileCards.length" class="turn-files">
-      <FileCard
-        v-for="f in fileCards"
-        :key="f.path"
-        :path="f.path"
-        :version="f.version ?? 1"
-        :lines="f.lines ?? 0"
-        :bytes="f.bytes ?? 0"
-        :written-at="f.modifiedAt"
-        @preview="previewSessionFile(props.threadId, f.path, undefined, fpHosted())"
-        @versions="versionsSessionFile(f.path, fpHosted())"
-        @download="downloadSessionFile(props.threadId, f.path)"
-      />
+    <!-- 本轮改动摘要（2026-12-11 文件改动摘要拍板 Q1-1 / Q2-1 / Q3-1 / Q4-1）：
+         回答下方一条，默认收起；每完成一个写文件步骤就更新；数字来自版本接口，
+         取不到 / 文件太大就显示「—」，不编数字。点文件名在右栏预览（含历史版本与下载） -->
+    <div v-if="tfEntries.length || turnFileInfo.failed" class="tfc">
+      <button type="button" class="tfc-head" :aria-expanded="tfOpen" @click="tfOpen = !tfOpen">
+        <span class="tfc-ic"><IconSpan name="file" :size="15" /></span>
+        <span class="tfc-title">
+          本轮改动 <b>{{ tfEntries.length }}</b> 个文件
+          <span v-if="turnFileInfo.failed" class="tfc-fail">· {{ turnFileInfo.failed }} 个写入失败</span>
+          <span v-if="tfLive" class="tfc-live">写入中…</span>
+          <span v-else-if="tfRolledBack.size" class="tfc-live">· 已回滚 {{ tfRolledBack.size }} 个</span>
+        </span>
+        <span v-if="tfDiffKnown" class="tfc-num">
+          <b class="tfc-add">+{{ tfTotals.added }}</b>
+          <b class="tfc-del">−{{ tfTotals.removed }}</b>
+          <span v-if="tfDiffLoading" class="tfc-wait" title="还有文件在算行差">…</span>
+          <span v-if="tfTotals.unknown" class="tfc-more" :title="`${tfTotals.unknown} 个文件没有逐行比：文档、超大文件，或取不到上一版`">
+            · {{ tfTotals.unknown }} 个未比
+          </span>
+        </span>
+        <span v-else-if="tfDiffLoading" class="tfc-num is-wait">算行差…</span>
+        <span v-else-if="tfDiffAttempted" class="tfc-num is-wait" title="没有可用的行差，点开看每个文件的原因">—</span>
+        <span class="tfc-toggle"><span class="tfc-toggle-t">{{ tfOpen ? '收起' : '展开' }}</span><IconSpan :name="tfOpen ? 'chevron-up' : 'chevron-down'" :size="13" /></span>
+      </button>
+
+      <div v-if="tfOpen" class="tfc-list">
+        <div v-if="!tfEntries.length" class="tfc-empty">本轮没有写入成功的文件</div>
+        <div v-for="f in tfEntries" :key="f.path" class="tfc-row">
+          <span class="tfc-badge">{{ fileBadge(extOf(f.path)) || 'FILE' }}</span>
+          <button type="button" class="tfc-name" :title="`${f.path}（点击在右栏预览，含历史版本与下载）`" @click="openTurnFile(f.path)">
+            {{ f.path }}
+          </button>
+          <span v-if="f.created === true" class="tfc-tag is-new" title="本轮新建；系统还没有删除文件的能力，需要手动删除">新建 · 需手动删除</span>
+          <span v-else-if="f.writes > 1" class="tfc-tag">写入 {{ f.writes }} 次</span>
+          <span v-if="tfRolledBack.has(f.path)" class="tfc-tag is-done">已回滚</span>
+          <span class="tfc-diff" :title="tfDiffTitle(f.path)">
+            <template v-if="tfDiffs[f.path]?.status === 'loading'"><i class="tfc-dot" />…</template>
+            <template v-else-if="tfDiffs[f.path]?.status === 'ok'">
+              <b class="tfc-add">+{{ tfDiffs[f.path]!.diff!.added }}</b>
+              <b class="tfc-del">−{{ tfDiffs[f.path]!.diff!.removed }}</b>
+            </template>
+            <template v-else>—</template>
+          </span>
+          <span class="tfc-acts">
+            <button type="button" title="在右栏预览" @click="openTurnFile(f.path)">打开</button>
+            <button type="button" title="下载当前版本" @click="downloadSessionFile(props.threadId, f.path)">下载</button>
+          </span>
+        </div>
+        <div v-if="tfEntries.length" class="tfc-foot">
+          <span v-if="tfCreated.length" class="tfc-hint">
+            新建的 {{ tfCreated.length }} 个文件不会随回滚删除，需要手动删除
+          </span>
+          <span v-if="tfExisting.length && !tfRollbackTargets.length" class="tfc-hint">
+            本轮改过的旧文件都已回滚
+          </span>
+          <span v-if="tfVersionUnknown.length" class="tfc-hint">
+            另有 {{ tfVersionUnknown.length }} 个文件版本未知，无法回滚
+          </span>
+          <button
+            v-if="tfRollbackTargets.length"
+            type="button"
+            class="tfc-rollback"
+            :disabled="tfRollbackBusy || !tfTerminal || props.threadBusy"
+            :title="
+              !tfTerminal
+                ? '这一轮还没结束，等它结束再回滚'
+                : props.threadBusy
+                  ? '对话还在运行，等它停下来再回滚'
+                  : '只还原本轮改过的文件到本轮开始前的版本'
+            "
+            @click="rollbackTurnFiles"
+          >
+            {{ tfRollbackBusy ? '回滚中…' : `回滚本轮改过的 ${tfRollbackTargets.length} 个文件` }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Q11-3：正文里的文件引用 → 终态预览卡（只列本会话文件清单里真实存在的，最多 10 张；
+         不在清单里的正文链接不冒充可点，点了给人话） -->
+    <div v-if="fileRefCards.length" class="turn-files turn-filerefs">
+      <div class="turn-files-h">正文引用的文件</div>
+      <div class="fr-grid">
+        <button
+          v-for="f in fileRefCards"
+          :key="f.path"
+          type="button"
+          class="fr-card"
+          :title="f.path"
+          @click="openFileRef(f.path)"
+        >
+          <span class="fr-ic"><IconSpan name="file" :size="16" /></span>
+          <span class="fr-main"><b>{{ f.name || f.path.split('/').pop() }}</b><span>{{ formatBytes(f.bytes) }}</span></span>
+          <span class="fr-open">打开</span>
+        </button>
+      </div>
     </div>
 
     <!-- 三批④（2026-11-01）+ 写文件总板 v1.2 Q7-1（2026-12-06）：自动执行完成卡（auto_done CUSTOM 帧，
@@ -535,6 +641,28 @@ ${it.url}`"
         ><IconSpan name="brain" /> 参考 {{ turn.memInjected.count }} 条记忆 · 约 {{ turn.memInjected.chars }} 字</span
       >
     </div>
+
+    <!-- Q11-3 表格放大：只读预览，Esc / 点遮罩关闭；内容与正文同一张表 -->
+    <Teleport to="body">
+      <div
+        v-if="zoomHtml"
+        class="tbl-zoom-mask"
+        role="dialog"
+        aria-modal="true"
+        aria-label="表格放大预览"
+        tabindex="-1"
+        @click.self="closeZoom"
+        @keydown.esc="closeZoom"
+      >
+        <div class="tbl-zoom">
+          <div class="tz-h">
+            <b>表格预览</b>
+            <button type="button" class="tz-x" title="关闭（Esc）" @click="closeZoom"><IconSpan name="x" :size="14" /></button>
+          </div>
+          <div class="tz-body" v-html="zoomHtml" />
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -566,15 +694,22 @@ import ConfirmCard from './ConfirmCard.vue';
 import DataCard from './DataCard.vue';
 import FormCard from './FormCard.vue';
 import TemplateCard from './TemplateCard.vue';
-import FileCard from './FileCard.vue';
-import { parseFileResult, type FileResult } from './fileCard';
+import { formatBytes, extOf, fileBadge, isDocPath } from './fileCard';
+import { collectTurnFiles, DIFF_MAX_LINES, lineDiff, sumDiffs, toDiffView, type LineDiff, type TurnFileEntry } from './turnFiles';
+import type { WorkspaceFileVo } from '@/api/smartdock/assistant/workspaceFile';
+import { getWorkspaceFileContent, listWorkspaceFileVersions, restoreWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { autoDoneView } from './autoDoneCard';
-import { downloadSessionFile, previewSessionFile, versionsSessionFile } from './fileActions';
+import { downloadSessionFile, previewSessionFile } from './fileActions';
 import { FILE_PANEL_HOST, filePanel } from './filePanel';
 import PlanCard from './PlanCard.vue';
 import PlanFormCard from './PlanFormCard.vue';
 import ElicitCard from './ElicitationCard.vue';
 import IconSpan from './IconSpan.vue';
+import TodoTrace from './TodoTrace.vue';
+import McpTrace from './McpTrace.vue';
+import { categoryLabel, categorySummary, toolCategory } from './trace';
+import { ensureMcpCatalog, mcpServerOf } from './mcpCatalog';
 import { emoToSvgHtml } from './icons';
 import { turnStateWord } from './assistantCtx';
 import { linkRefs, renderStream } from './md';
@@ -589,19 +724,38 @@ import { findVisibleHitlDock } from './util';
 // 不随抽屉 chunk 人人必载；createVNode 支持异步组件，加载完成自动填充 host
 const ChartBlock = defineAsyncComponent(() => import('./ChartBlock.vue'));
 
-const props = defineProps<{
-  turn: AssistantTurn;
-  turnIndex?: number;
-  now: number;
-  threadId?: string;
-  showThink?: boolean;
-  /** 题四甲：当前可操作的计划卡 id（宿主算好传进来；空串=没有可操作的卡） */
-  activePlanId?: string;
-  /** 计划决策请求在飞（锁卡防重复提交） */
-  planBusy?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    turn: AssistantTurn;
+    turnIndex?: number;
+    now: number;
+    threadId?: string;
+    showThink?: boolean;
+    /** 题四甲：当前可操作的计划卡 id（宿主算好传进来；空串=没有可操作的卡） */
+    activePlanId?: string;
+    /** 计划决策请求在飞（锁卡防重复提交） */
+    planBusy?: boolean;
+    /** 挂载时是否自动算「本轮改动」的行差：最新回合 true；历史回合传 false，展开时再取，
+     *  免得一打开长会话就对每个历史回合打一串版本接口（本会话亲眼看过的活跃回合不受它限制） */
+    autoLoadDiffs?: boolean;
+    /** 这条会话有运行中的回合（HITL 续跑可能正在写同一文件）：回滚按钮先禁用，避免与进行中的写入抢 */
+    threadBusy?: boolean;
+  }>(),
+  { autoLoadDiffs: true, threadBusy: false }
+);
 const userStore = useUserStore();
 const prefs = getAgentPrefs(userStore.userId);
+/* Q10（2026-12-11 批 3）：MCP 服务名目录——工具事件只带工具名，服务名来自真实调用账本。
+   平台工具优先（filesystem 的 read_file 与平台同名时按平台渲染，绝不冒充 MCP） */
+onMounted(() => {
+  void ensureMcpCatalog();
+});
+function mcpServerFor(s: AssistantStep): string {
+  return ACT[s.name] ? '' : mcpServerOf(s.name);
+}
+function isSpecialTrace(s: AssistantStep): boolean {
+  return s.name === 'todo_write' || !!mcpServerFor(s);
+}
 const rootEl = ref<HTMLElement | null>(null);
 /** 这棵组件树里有没有文件栏宿主：工作台 provide(true) / 壳层抽屉 provide(false)；没人 provide 时看全局标记。
  *  抽屉可能开在会话页上面——只看全局会把面板开到抽屉底下（多审 4 席 S4-05） */
@@ -968,6 +1122,8 @@ onBeforeUnmount(() => {
   tblRo = null;
   document.removeEventListener('mousedown', onFbDocDown);
   document.removeEventListener('keydown', onFbEsc);
+  document.removeEventListener('keydown', onZoomKey);
+  document.body.style.overflow = '';
   unmountCharts();
 });
 
@@ -979,6 +1135,46 @@ const chartHosts: { el: Element; unmount: () => void }[] = [];
 function unmountCharts() {
   chartHosts.forEach((h) => h.unmount());
   chartHosts.length = 0;
+}
+/** Q11-3 Mermaid：只有完成态 answerHtml 才产 .mermaid-src 占位（流式 renderStream 不解析
+ *  块结构，天然只显示源码）；库按需动态加载，单张渲染失败保留源码并标错，不炸整条消息 */
+let mermaidApi: { initialize: (cfg: Record<string, unknown>) => void; render: (id: string, src: string) => Promise<{ svg: string }> } | null = null;
+let mmSeq = 0;
+async function mountMermaid(): Promise<void> {
+  const root = rootEl.value;
+  if (!root) {
+    return;
+  }
+  const boxes = [...root.querySelectorAll<HTMLElement>('.bub .md .mermaid-src[data-mermaid]:not([data-mm-done])')];
+  if (!boxes.length) {
+    return;
+  }
+  try {
+    if (!mermaidApi) {
+      const mod = await import('mermaid');
+      mermaidApi = mod.default as unknown as NonNullable<typeof mermaidApi>;
+      mermaidApi.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral' });
+    }
+    const api = mermaidApi;
+    for (const box of boxes) {
+      box.dataset.mmDone = '1';
+      const src = decodeURIComponent(box.dataset.mermaid || '');
+      if (!src.trim()) {
+        box.classList.add('is-err');
+        continue;
+      }
+      try {
+        const { svg } = await api.render(`sd-mm-${++mmSeq}`, src);
+        box.innerHTML = svg;
+        box.classList.add('is-done');
+      } catch {
+        box.classList.add('is-err');
+        box.title = 'Mermaid 源码无法渲染，已保留原文';
+      }
+    }
+  } catch {
+    boxes.forEach((b) => b.classList.add('is-err'));
+  }
 }
 function mountCharts() {
   const root = rootEl.value;
@@ -1001,6 +1197,8 @@ function mountCharts() {
   // 业务批4 Q12 基线修：横向滚动提示——.tbl-scroll 实际溢出才挂 .can-scroll
   // （右缘 hover 渐隐+卡条「横滑」提示只给真溢出的表，窄表保持完整不盖字）
   measureTables();
+  syncFileRefs();
+  void mountMermaid();
 }
 /** Q12 表格溢出复测：m3 P1-3 回修——窗口 resize/抽屉全屏切换/520px 媒体查询跨越都会
  *  改变气泡宽度使溢出状态翻转，靠 ResizeObserver 兜底重测（挂类幂等，无副作用） */
@@ -1110,20 +1308,355 @@ const hotRef = ref(0);
 /** 正文 [n] 变成可点的 .refn（只处理正文，代码块里原样保留） */
 const answerHtmlRefs = computed(() => linkRefs(props.turn.answerHtml, sourceItems.value.length));
 
-/** 本轮写文件结果（write_file / edit_file 成功行）；同一路径只留最后一次写入的版本 */
-const fileCards = computed<FileResult[]>(() => {
-  const byPath = new Map<string, FileResult>();
-  for (const step of props.turn.steps ?? []) {
-    if (step.status !== 'ok' || (step.name !== 'write_file' && step.name !== 'edit_file')) {
-      continue;
+/** 本轮写文件结果（write_file / edit_file / doc_toolbox 成功行），按路径归组。
+ *  收集规则与行差算法在 turnFiles.ts（纯函数有单测），这里只负责显示与按需取数 */
+const turnFileInfo = computed(() => collectTurnFiles(props.turn.steps ?? []));
+const tfEntries = computed(() => turnFileInfo.value.files);
+const tfExisting = computed(() => tfEntries.value.filter((f) => f.created === false));
+const tfCreated = computed(() => tfEntries.value.filter((f) => f.created === true));
+/** 还没回滚的旧文件：按钮计数与确认范围都用这一份，避免「全部回滚后按钮还在、点了没反应」 */
+const tfRollbackTargets = computed(() =>
+  tfExisting.value.filter(
+    (f) => typeof f.first.version === 'number' && f.first.version > 1 && !tfRolledBack.has(f.path)
+  )
+);
+/** 版本号缺失的文件：不能回滚，但要在列表底部说清楚 */
+const tfVersionUnknown = computed(() => tfEntries.value.filter((f) => f.created === null));
+
+interface TfDiffState {
+  status: 'loading' | 'ok' | 'na';
+  diff?: LineDiff;
+  note?: string;
+}
+
+const tfOpen = ref(false);
+const tfDiffs = reactive<Record<string, TfDiffState>>({});
+/** 已回滚的路径：行差归零（文件已经回到本轮基线），旁边标「已回滚」说明 */
+const tfRolledBack = reactive(new Set<string>());
+const tfRollbackBusy = ref(false);
+/** 每个路径最近一次取数用的「版本指纹」；步骤里版本变了才重新取（流式期间每写完一个文件就更新） */
+const tfKeys: Record<string, string> = {};
+const tfSeq = new Map<string, number>();
+let tfAlive = true;
+onBeforeUnmount(() => {
+  tfAlive = false;
+});
+/** 一轮写太多文件时自动取数封顶：展开后再按需取，避免一次打几十个请求 */
+const TF_AUTO_DIFF_MAX = 12;
+/** 本会话里亲眼见过的活跃回合才自动取行差；打开历史会话时先不批量打版本接口，展开再取 */
+const TF_TERMINAL_PHASES = ['done', 'stopped', 'error'];
+let tfSeenLive = !TF_TERMINAL_PHASES.includes(props.turn.phase);
+watch(
+  () => props.turn.phase,
+  (phase) => {
+    if (!TF_TERMINAL_PHASES.includes(phase)) {
+      tfSeenLive = true;
     }
-    const parsed = parseFileResult(step.resultFull || step.brief);
-    if (parsed) {
-      byPath.set(parsed.path, parsed);
+  },
+  { immediate: true }
+);
+const tfLive = computed(() => ['thinking', 'acting', 'writing'].includes(props.turn.phase));
+const tfTerminal = computed(() => TF_TERMINAL_PHASES.includes(props.turn.phase));
+const tfDiffKnown = computed(() => tfEntries.value.some((f) => tfDiffs[f.path]?.status === 'ok'));
+const tfDiffLoading = computed(() => tfEntries.value.some((f) => tfDiffs[f.path]?.status === 'loading'));
+/** 是否真的取过数：历史回合默认不自动取，抬头不能写「取不到」——那是还没取 */
+const tfDiffAttempted = computed(() =>
+  tfEntries.value.some((f) => !!tfDiffs[f.path] && tfDiffs[f.path].status !== 'loading')
+);
+const tfTotals = computed(() =>
+  sumDiffs(
+    tfEntries.value.map((f) => {
+      const d = tfDiffs[f.path];
+      return d?.status === 'ok' && d.diff ? d.diff : { added: null, removed: null };
+    })
+  )
+);
+
+function tfVersionKey(f: TurnFileEntry): string {
+  return `${f.first.version ?? '-'}/${f.last.version ?? '-'}/${f.last.bytes ?? '-'}`;
+}
+
+function tfDiffTitle(path: string): string {
+  const d = tfDiffs[path];
+  const f = tfEntries.value.find((e) => e.path === path);
+  if (!d) {
+    return '还没算行差';
+  }
+  if (d.status === 'loading') {
+    return '正在取上一版内容…';
+  }
+  if (d.status === 'na') {
+    return d.note || '未逐行比较';
+  }
+  const base = f && f.created === false && typeof f.first.version === 'number' ? `对比第 ${f.first.version - 1} 版` : '本轮新建，按全文算';
+  return `${base}：新增 ${d.diff?.added ?? 0} 行，删除 ${d.diff?.removed ?? 0} 行`;
+}
+
+/** 行差取数并发上限：一次展开几十个文件时不把浏览器连接和主线程打满 */
+const TF_DIFF_CONCURRENCY = 3;
+let tfDiffActive = 0;
+const tfDiffQueue: Array<() => void> = [];
+function tfQueueDiff(task: () => Promise<void>): void {
+  const start = () => {
+    tfDiffActive++;
+    void task().finally(() => {
+      tfDiffActive--;
+      const next = tfDiffQueue.shift();
+      if (next) {
+        next();
+      }
+    });
+  };
+  if (tfDiffActive < TF_DIFF_CONCURRENCY) {
+    start();
+  } else {
+    tfDiffQueue.push(start);
+  }
+}
+
+/** 取一个文件的上一版与当前版算行差；失败 / 太大 / 版本未知都给「—」和一句原因，不编数字 */
+async function loadTurnFileDiff(entry: TurnFileEntry, key: string): Promise<void> {
+  const seq = (tfSeq.get(entry.path) ?? 0) + 1;
+  tfSeq.set(entry.path, seq);
+  const stillMine = () => tfAlive && tfSeq.get(entry.path) === seq && tfKeys[entry.path] === key;
+
+  if (isDocPath(entry.path)) {
+    tfDiffs[entry.path] = { status: 'na', note: '文档不逐行比，点开可以看内容和历史版本' };
+    return;
+  }
+  if (entry.created === null) {
+    tfDiffs[entry.path] = { status: 'na', note: '工具结果没有版本号，算不出行差' };
+    return;
+  }
+  // 本轮新建：没有上一版，增行就是全文行数（工具返回的总行数，不截断）
+  if (entry.created === true && typeof entry.last.lines === 'number') {
+    if (entry.last.lines > DIFF_MAX_LINES) {
+      tfDiffs[entry.path] = { status: 'na', note: '大文件（超过 3000 行），未逐行比' };
+      return;
+    }
+    tfDiffs[entry.path] = { status: 'ok', diff: { added: entry.last.lines, removed: 0, capped: false } };
+    return;
+  }
+  if (!props.threadId) {
+    tfDiffs[entry.path] = { status: 'na', note: '没有会话号，取不到上一版' };
+    return;
+  }
+
+  tfDiffs[entry.path] = { status: 'loading' };
+  try {
+    if (entry.created === true) {
+      const current = await getWorkspaceFileContent(props.threadId, entry.path, entry.last.version ?? null);
+      if (!stillMine()) {
+        return;
+      }
+      if (current?.truncated) {
+        tfDiffs[entry.path] = { status: 'na', note: '文件较大，只取到前一段，未逐行比' };
+        return;
+      }
+      if ((current?.lines ?? 0) > DIFF_MAX_LINES) {
+        tfDiffs[entry.path] = { status: 'na', note: '大文件（超过 3000 行），未逐行比' };
+        return;
+      }
+      tfDiffs[entry.path] = toDiffView(lineDiff('', current?.content ?? ''));
+      return;
+    }
+    const baseVersion = (entry.first.version as number) - 1;
+    if (baseVersion < 1) {
+      tfDiffs[entry.path] = { status: 'na', note: '版本号异常，算不出上一版' };
+      return;
+    }
+    const [previous, current] = await Promise.all([
+      getWorkspaceFileContent(props.threadId, entry.path, baseVersion),
+      getWorkspaceFileContent(props.threadId, entry.path, entry.last.version ?? null)
+    ]);
+    if (!stillMine()) {
+      return;
+    }
+    if (previous?.truncated || current?.truncated) {
+      tfDiffs[entry.path] = { status: 'na', note: '文件较大，只取到前一段，未逐行比' };
+      return;
+    }
+    if ((previous?.lines ?? 0) > DIFF_MAX_LINES || (current?.lines ?? 0) > DIFF_MAX_LINES) {
+      tfDiffs[entry.path] = { status: 'na', note: '大文件（超过 3000 行），未逐行比' };
+      return;
+    }
+    tfDiffs[entry.path] = toDiffView(lineDiff(previous?.content ?? '', current?.content ?? ''));
+  } catch {
+    if (stillMine()) {
+      tfDiffs[entry.path] = { status: 'na', note: '取不到上一版（可能已被清理），未逐行比' };
     }
   }
-  return [...byPath.values()];
+}
+
+/** 步骤变化 / 展开时补取：每个版本指纹只取一次；展开后不再受自动取数上限约束 */
+function ensureTurnFileDiffs(): void {
+  const autoLoad = tfSeenLive || props.autoLoadDiffs !== false;
+  tfEntries.value.forEach((entry, index) => {
+    if (!tfOpen.value && (!autoLoad || index >= TF_AUTO_DIFF_MAX)) {
+      if (autoLoad && !tfDiffs[entry.path]) {
+        tfDiffs[entry.path] = { status: 'na', note: '文件较多：展开后再按需取数' };
+      }
+      return;
+    }
+    const key = tfVersionKey(entry);
+    if (tfKeys[entry.path] === key) {
+      return;
+    }
+    // 回滚后又写了一次同一文件：旧「已回滚」标不再代表当前状态
+    if (tfKeys[entry.path] && tfKeys[entry.path] !== key) {
+      tfRolledBack.delete(entry.path);
+    }
+    tfKeys[entry.path] = key;
+    tfDiffs[entry.path] = { status: 'loading' };
+    tfQueueDiff(() => {
+      if (tfKeys[entry.path] !== key) {
+        return Promise.resolve();
+      }
+      return loadTurnFileDiff(entry, key);
+    });
+  });
+}
+
+watch(
+  () => [turnFileInfo.value, tfOpen.value] as const,
+  () => ensureTurnFileDiffs(),
+  { immediate: true }
+);
+
+function openTurnFile(path: string): void {
+  previewSessionFile(props.threadId, path, undefined, fpHosted());
+}
+
+/** 整轮回滚（Q3-1）：只还原已有文件到本轮开始前那一版；新建文件没有删除接口，明确说明需手动删除 */
+async function rollbackTurnFiles(): Promise<void> {
+  const threadId = props.threadId;
+  if (tfRollbackBusy.value || !tfTerminal.value || props.threadBusy || !threadId) {
+    return;
+  }
+  const targets = tfRollbackTargets.value;
+  if (!targets.length) {
+    return;
+  }
+  const createdCount = tfCreated.value.length;
+  const createdLine = createdCount
+    ? `本轮新建的 ${createdCount} 个文件不会删除（系统还没有删除文件的能力），需要你手动删除。`
+    : '';
+  try {
+    await ElMessageBox.confirm(
+      `只还原本轮改过的 ${targets.length} 个文件到本轮开始前的那一版。${createdLine}`,
+      '回滚本轮改动',
+      { confirmButtonText: '回滚', cancelButtonText: '取消', type: 'warning' }
+    );
+  } catch {
+    return;
+  }
+  tfRollbackBusy.value = true;
+  const okPaths: string[] = [];
+  const badDetails: string[] = [];
+  try {
+    for (const f of targets) {
+      // 先核当前版本与基线是否还在：本轮之后又被改过 / 查不到版本 / 基线被清理，都不回滚
+      let versions: Array<{ version: number }> | null = null;
+      try {
+        versions = await listWorkspaceFileVersions(threadId, f.path);
+      } catch {
+        versions = null;
+      }
+      if (!versions) {
+        badDetails.push(`${f.path}（查不到当前版本）`);
+        continue;
+      }
+      const latest = versions.reduce((max, v) => Math.max(max, Number(v.version) || 0), 0) || null;
+      if (typeof f.last.version !== 'number') {
+        badDetails.push(`${f.path}（本轮结果没有版本号）`);
+        continue;
+      }
+      if (latest !== f.last.version) {
+        badDetails.push(`${f.path}（本轮之后又被改过）`);
+        continue;
+      }
+      const baseVersion = (f.first.version as number) - 1;
+      if (!versions.some((v) => Number(v.version) === baseVersion)) {
+        badDetails.push(`${f.path}（本轮开始前的版本已被清理，只保留最近 5 版）`);
+        continue;
+      }
+      try {
+        await restoreWorkspaceFile(threadId, f.path, baseVersion, f.last.version);
+        okPaths.push(f.path);
+        tfRolledBack.add(f.path);
+        // 回滚前可能还有一次行差请求在飞：作废它，别让旧结果把「已回滚 +0 −0」盖回去
+        tfSeq.set(f.path, (tfSeq.get(f.path) ?? 0) + 1);
+        tfDiffs[f.path] = { ...(tfDiffs[f.path] ?? { status: 'na' }), status: 'ok', diff: { added: 0, removed: 0, capped: false } };
+      } catch (e) {
+        // 后端 400 的原话在 response.data.msg（axios 的 message 只有「Request failed with status code 400」）
+        const err = e as { message?: string; response?: { data?: { msg?: string } } } | null;
+        const reason = err?.response?.data?.msg || err?.message || '';
+        badDetails.push(`${f.path}（${reason && reason.length <= 80 ? reason : '恢复请求失败'}）`);
+      }
+    }
+    if (filePanel.state.threadId === threadId) {
+      await Promise.all(okPaths.map((p) => filePanel.onFileUndone(p)));
+    }
+  } finally {
+    tfRollbackBusy.value = false;
+  }
+  if (okPaths.length) {
+    ElMessage.success(`已回滚 ${okPaths.length} 个文件`);
+  }
+  if (badDetails.length) {
+    ElMessage.error(`有 ${badDetails.length} 个文件没回滚：${badDetails.join('、')}。可以到右栏历史版本里确认后再恢复`);
+  }
+}
+
+/** Q11-3 FileRef：正文里的 data-file-ref → 只保留本会话清单里真实存在的（最多 10 张）；
+ *  清单没加载出来时不画卡（宁缺毋滥），正文链接保持中性，不冒充死链 */
+const fileRefPaths = computed<string[]>(() => {
+  const html = props.turn.answerHtml || '';
+  const out: string[] = [];
+  const re = /data-file-ref="([^"]{1,240})"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) && out.length < 10) {
+    if (!out.includes(m[1])) {
+      out.push(m[1]);
+    }
+  }
+  return out;
 });
+function findWorkspaceFile(path: string): WorkspaceFileVo | undefined {
+  const norm = path.replace(/^\.?\//, '');
+  return filePanel.state.files.find((f) => f.path === norm || f.path === path);
+}
+const fileRefCards = computed<WorkspaceFileVo[]>(() =>
+  fileRefPaths.value
+    .map((p) => findWorkspaceFile(p))
+    .filter((f): f is WorkspaceFileVo => !!f)
+    .slice(0, 10)
+);
+function openFileRef(path: string): void {
+  const f = findWorkspaceFile(path);
+  if (!f) {
+    pushToast('文件清单里没有这个文件，可能已被删除或改名', 'info');
+    return;
+  }
+  previewSessionFile(props.threadId, f.path, undefined, fpHosted());
+}
+/** 正文链接可用态：清单已加载且命中→可点；清单已加载但没命中→灰掉（不冒充能打开） */
+function syncFileRefs(): void {
+  const root = rootEl.value;
+  if (!root) {
+    return;
+  }
+  const loaded = filePanel.state.listLoaded;
+  root.querySelectorAll<HTMLElement>('.bub .md .file-ref').forEach((a) => {
+    const ok = !!findWorkspaceFile(a.dataset.fileRef || '');
+    a.classList.toggle('is-ok', ok);
+    a.classList.toggle('is-missing', !ok && loaded);
+  });
+}
+// 文件清单可能比消息晚到（2026-12-11 审查 P2-5）：晚到后重跑一次同步，
+// 否则预览卡都出来了，正文链接还停在「未标记」。
+watch(() => filePanel.state.files, () => nextTick(syncFileRefs), { deep: true });
+watch(() => filePanel.state.listLoaded, () => nextTick(syncFileRefs));
 
 /** 文件类工具的参数里 content/old_text 可能是几百 KB——摘要/原文区只给路径，别把正文铺出来 */
 function isFileWriteStep(step: AssistantStep): boolean {
@@ -1337,7 +1870,7 @@ function expandFail() {
   folded.value = false;
   userFolded = true;
   nextTick(() => {
-    const el = rootEl.value?.querySelector('.tool.st-err');
+    const el = rootEl.value?.querySelector('.tool.st-err, .trow.st-err');
     el?.classList.add('flash');
     el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     setTimeout(() => el?.classList.remove('flash'), 1400);
@@ -1410,14 +1943,15 @@ const timeline = computed<TlItem[]>(() => {
   // 排序键：事件序（回放行无 seq=排最后按插入序稳定兜底；legacy 合成段 seq=-1 置顶）
   const key = (it: TlItem) => (it.kind === 'think' ? it.seg.seq : (it.step.seq ?? Number.MAX_SAFE_INTEGER));
   const sorted = items.sort((a, b) => key(a) - key(b));
-  // 合并：排序后相邻、都是工具、工具名相同 → 建组（单次调用不建组，仍是一行）
-  // 中段折叠（>PROC_KEEP 且未展开）时不建组：折叠把中间同类步骤藏起来后，组的首行
+  // Q10（2026-12-11 批 3）：连续工具合并成组（不再要求同名），组头按
+  // 「查阅 / 执行 / 修改」统计；MCP 与 todo_write 有专门轨迹行，不并进普通组。
+  // 中段折叠（>PROC_KEEP 且未展开）时不建组：折叠把中间步骤藏起来后，组的首行
   // 可能不在可见集里，会出现「有组身没组头、点了也打不开」的死行；此时按单步渲染，数字不会错
   const grouping = stepsAll.value || props.turn.steps.length <= PROC_KEEP;
   const out: TlItem[] = [];
   for (let i = 0; i < sorted.length; ) {
     const cur = sorted[i];
-    if (cur.kind !== 'tool') {
+    if (cur.kind !== 'tool' || isSpecialTrace(cur.step)) {
       out.push(cur);
       i++;
       continue;
@@ -1425,13 +1959,13 @@ const timeline = computed<TlItem[]>(() => {
     let j = i + 1;
     while (j < sorted.length) {
       const nx = sorted[j];
-      if (nx.kind !== 'tool' || nx.step.name !== cur.step.name) {
+      if (nx.kind !== 'tool' || isSpecialTrace(nx.step)) {
         break;
       }
       j++;
     }
     const size = j - i;
-    const gid = grouping && size >= 2 ? `g:${cur.step.name}:${cur.step.id}` : null;
+    const gid = grouping && size >= 2 ? `g:${i}:${cur.step.id}` : null;
     for (let k = i; k < j; k++) {
       const t = sorted[k];
       if (t.kind !== 'tool') {
@@ -1570,17 +2104,25 @@ const GROUP_META: Record<string, { title: string; icon: string }> = {
   todo_write: { title: '任务清单', icon: 'check-circle' },
   submit_plan: { title: '计划', icon: 'flag' }
 };
-function groupTitle(s: AssistantStep): string {
-  if (GROUP_META[s.name]) {
-    return GROUP_META[s.name].title;
+function groupCatText(gid: string): string {
+  return categorySummary((groupSteps.value.get(gid) ?? []).map((s) => s.name)) || '工具';
+}
+function groupCatCount(gid: string): number {
+  return new Set((groupSteps.value.get(gid) ?? []).map((s) => toolCategory(s.name))).size;
+}
+/** 失败原因（Q10：虚线下划线 + 原因，不静默变完成）：优先工具返回里的 message，再退回原文 */
+function stepErrReason(step: AssistantStep): string {
+  if (step.name === 'ask_user') {
+    return askFailReason(step) || '执行失败';
   }
-  if (s.name.startsWith('analytics_')) {
-    return '分析工具';
-  }
-  if (s.name.startsWith('query_')) {
-    return '业务数据';
-  }
-  return s.verb;
+  const parsed = parseToolJson(step.resultFull || '') as (Record<string, unknown> & { message?: unknown }) | null;
+  const msg = parsed && typeof parsed.message === 'string' ? parsed.message : '';
+  const raw = msg || (step.brief || step.resultFull || '').replace(/\s+/g, ' ').trim();
+  return raw ? raw.slice(0, 300) : '执行失败（没有返回错误详情）';
+}
+function shortErrReason(step: AssistantStep): string {
+  const s = stepErrReason(step).replace(/^错误[:：]\s*/, '');
+  return s.length > 46 ? s.slice(0, 46) + '…' : s;
 }
 function groupIcon(name: string): string {
   if (GROUP_META[name]) {
@@ -1796,6 +2338,53 @@ function tableToTsv(table: Element): string {
     .map((tr) => [...tr.children].map((td) => (td.textContent ?? '').replace(/[\t\n]+/g, ' ').trim()).join('\t'))
     .join('\n');
 }
+/** Q11-3 CSV：按 RFC4180 给逗号/引号/换行加引号；带 BOM 让 Excel 认中文 */
+function tableToCsv(table: Element): string {
+  const cell = (td: Element) => {
+    let v = (td.textContent ?? '').trim();
+    // 2026-12-11 审查 P2-4：单元格可能回显用户输入/模型输出，以 = + @ 或制表符开头会被 Excel
+    // 当公式执行；负数不算（-5 这种纯数字放行）。前缀一个单引号，Excel 按文本处理。
+    if (/^[=+@\t\r]/.test(v) || (/^-/.test(v) && !/^-?\d+(?:\.\d+)?$/.test(v))) {
+      v = `'${v}`;
+    }
+    return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  };
+  return [...table.querySelectorAll('tr')].map((tr) => [...tr.children].map(cell).join(',')).join('\r\n');
+}
+function downloadTableCsv(table: Element): void {
+  const d = new Date();
+  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const blob = new Blob(['\ufeff' + tableToCsv(table)], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `表格_${stamp}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  pushToast('CSV 已开始下载', 'ok');
+}
+/** Q11-3 放大：只读整表预览，不复制 DOM 事件（Teleport 到 body，Esc / 遮罩关闭） */
+const zoomHtml = ref('');
+function openTableZoom(table: Element): void {
+  zoomHtml.value = (table as HTMLElement).outerHTML;
+  document.body.style.overflow = 'hidden';
+  nextTick(() => (document.querySelector('.tbl-zoom-mask') as HTMLElement | null)?.focus());
+}
+function closeZoom(): void {
+  zoomHtml.value = '';
+  document.body.style.overflow = '';
+}
+function onZoomKey(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    closeZoom();
+  }
+}
+watch(zoomHtml, (v) => {
+  document.removeEventListener('keydown', onZoomKey);
+  if (v) {
+    document.addEventListener('keydown', onZoomKey);
+  }
+});
 /** 剪贴板兜底（回修 P1-3）：http 局域网下 navigator.clipboard 不存在——退化 execCommand
  *  textarea 方案（同 src/directive/common/copyText.ts 口径）；失败 reject 交调用方提示 */
 function writeClipboard(text: string): Promise<void> {
@@ -1845,18 +2434,53 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
     }
     return;
   }
-  const btn = (e.target as HTMLElement).closest('.cc-copy, .tbl-copy');
+  // Q11-3 FileRef：正文文件链接 → 本会话文件清单命中才打开预览；没命中给人话，不当死链硬跳
+  const fref = (e.target as HTMLElement).closest('[data-file-ref]');
+  if (fref) {
+    e.preventDefault();
+    openFileRef(fref.getAttribute('data-file-ref') || '');
+    return;
+  }
+  // Q11-3 表格三件套：复制 Markdown / 下载 CSV / 放大
+  const tblAct = (e.target as HTMLElement).closest('.tbl-act');
+  if (tblAct) {
+    const host = tblAct.closest('.tbl');
+    const table = host?.querySelector('table');
+    if (!host || !table) {
+      return;
+    }
+    const act = tblAct.getAttribute('data-act');
+    if (act === 'zoom') {
+      openTableZoom(table);
+      return;
+    }
+    if (act === 'csv') {
+      downloadTableCsv(table);
+      return;
+    }
+    let md = '';
+    try {
+      md = decodeURIComponent(host.getAttribute('data-md') || '');
+    } catch {
+      md = '';
+    }
+    copyAndFlash(tblAct, md || tableToTsv(table), '复制 Markdown');
+    return;
+  }
+  const btn = (e.target as HTMLElement).closest('.cc-copy');
   if (!btn) {
     return;
   }
-  const host = btn.closest('.cc, .tbl');
+  const host = btn.closest('.cc');
   const code = host?.querySelector('code');
-  const table = host?.querySelector('table');
-  const text = table ? tableToTsv(table) : (code?.textContent ?? '');
+  copyAndFlash(btn, code?.textContent ?? '', '复制');
+}
+/** 复制 + 按钮原地回显（表格按钮文案较长，必须还原原标签，不能统一写回「复制」） */
+function copyAndFlash(btn: Element, text: string, label: string): void {
   writeClipboard(text)
     .then(() => {
       btn.textContent = '已复制';
-      setTimeout(() => (btn.textContent = '复制'), 1200);
+      setTimeout(() => (btn.textContent = label), 1200);
     })
     .catch(() => pushToast('复制失败，请手动选择内容复制', 'err'));
 }
@@ -2040,10 +2664,16 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
         content: '';
       }
     }
+    .tbl-ops {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
     &:has(> .tbl-scroll.can-scroll) .tbl-bar span:first-child::after {
       content: ' · ←→ 可横滑';
     }
-    .tbl-copy {
+    .tbl-copy,
+    .tbl-act {
       border: 1px solid var(--dcs-border-color-light);
       background: var(--el-bg-color);
       color: var(--dcs-text-secondary);
@@ -2826,7 +3456,7 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
   border: 0;
   background: none;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--dcs-text-secondary);
   cursor: pointer;
 
@@ -2850,22 +3480,36 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
   }
 }
 .tool.in-grp {
-  margin-left: 18px;
+  /* Q10 左导线：组内明细缩进一级，14px 导线标出从属关系 */
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--dcs-border-color-light);
+}
+
+/* Q10：MCP / 待办轨迹行也能被失败定位（expandFail 与 MsgFlow 跳转） */
+.trow.flash {
+  outline: 2px solid var(--dcs-color-danger);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .tool {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12px;
+  font-size: 14px;
 
   .th {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
+    min-height: 24px;
+    line-height: 24px;
     color: var(--dcs-text-secondary);
     border-radius: 4px;
     width: fit-content;
+    max-width: 100%;
 
     &.clickable {
       cursor: pointer;
@@ -2874,8 +3518,23 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
       outline: 2px solid var(--el-color-primary-light-5);
     }
   }
+  .s-cat {
+    flex: none;
+    color: var(--dcs-text-placeholder);
+    font-size: 12px;
+  }
   .s-verb {
     font-weight: 500;
+  }
+  /* Q10 失败原因：虚线下划线的「失败」后面跟一句真实原因，不静默变完成 */
+  .s-why {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--dcs-color-danger);
+    font-size: 12px;
   }
   /* ckys3 题1 案1：慢工具真实进度小字——左蓝边一行，安静不抢动词；
      数字用等宽变体防 2→10 秒跳变时行宽抖动 */
@@ -2983,7 +3642,7 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
   .failword {
     /* 原型 L537：红字+点状下划线（非胶囊） */
     color: var(--dcs-color-danger);
-    font-size: 12px;
+    font-size: 14px;
     border-bottom: 1px dotted var(--dcs-color-danger);
     cursor: copy;
   }
@@ -3029,6 +3688,476 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
   flex-direction: column;
   gap: 8px;
   margin-top: 8px;
+}
+.turn-files-h {
+  font-size: 12px;
+  color: var(--dcs-text-secondary);
+}
+
+/* 本轮改动摘要（2026-12-11 文件改动摘要拍板 Q1-1/Q2-1/Q3-1/Q4-1） */
+.tfc {
+  margin-top: 8px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: 12px;
+  background: var(--el-bg-color);
+  overflow: hidden;
+}
+.tfc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--app-text, #181818);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--el-fill-color-lighter);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: -2px;
+  }
+}
+.tfc-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+  color: var(--dcs-text-secondary);
+}
+.tfc-title {
+  min-width: 0;
+  font-size: 13px;
+
+  b {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+}
+.tfc-fail {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--dcs-color-danger);
+}
+.tfc-live {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--dcs-text-secondary);
+}
+.tfc-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+
+  &.is-wait {
+    color: var(--dcs-text-secondary);
+  }
+}
+.tfc-add {
+  color: var(--dcs-color-success);
+  font-weight: 600;
+}
+.tfc-del {
+  color: var(--dcs-color-danger);
+  font-weight: 600;
+}
+.tfc-more {
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+}
+.tfc-wait {
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+}
+.tfc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--el-color-primary);
+}
+.tfc-list {
+  border-top: 1px solid var(--dcs-border-color-light);
+  padding: 4px 8px 8px;
+}
+.tfc-empty {
+  padding: 8px 4px;
+  font-size: 12px;
+  color: var(--dcs-text-secondary);
+}
+.tfc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px;
+  border-radius: 8px;
+
+  &:hover {
+    background: var(--el-fill-color-lighter);
+  }
+}
+.tfc-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 34px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.tfc-name {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-text, #181818);
+  font-size: 13px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--el-color-primary);
+    text-decoration: underline;
+  }
+}
+.tfc-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+
+  &.is-new {
+    background: var(--el-color-warning-light-9);
+    color: var(--el-color-warning-dark-2);
+  }
+  &.is-done {
+    background: var(--el-color-success-light-9);
+    color: var(--el-color-success-dark-2);
+  }
+}
+.tfc-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dcs-text-secondary);
+}
+.tfc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dcs-text-secondary);
+  animation: tfc-pulse 1s ease-in-out infinite;
+}
+@keyframes tfc-pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.tfc-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+
+  button {
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--dcs-text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--el-color-primary);
+      background: var(--el-fill-color-light);
+    }
+  }
+}
+.tfc-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 4px 0;
+  border-top: 1px dashed var(--dcs-border-color-light);
+  margin-top: 4px;
+}
+.tfc-hint {
+  font-size: 12px;
+  color: var(--dcs-text-secondary);
+}
+.tfc-rollback {
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--el-color-danger-light-5);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dcs-color-danger);
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--el-color-danger-light-9);
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+@media (max-width: 480px) {
+  .tfc-title {
+    font-size: 12px;
+  }
+  .tfc-toggle {
+    display: none;
+  }
+  .tfc-row {
+    flex-wrap: wrap;
+  }
+  .tfc-name {
+    flex: 1 1 auto;
+  }
+  .tfc-diff {
+    margin-left: 0;
+  }
+  .tfc-acts button {
+    padding: 2px 4px;
+  }
+}
+.fr-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fr-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+  max-width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: 12px;
+  background: var(--el-bg-color);
+  color: var(--app-text, #181818);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--el-color-primary-light-5);
+  }
+}
+.fr-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+  color: var(--dcs-text-secondary);
+}
+.fr-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+
+  b {
+    font-size: 13px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  span {
+    font-size: 12px;
+    color: var(--dcs-text-secondary);
+  }
+}
+.fr-open {
+  flex: none;
+  font-size: 12px;
+  color: var(--el-color-primary);
+}
+@media (max-width: 480px) {
+  .fr-card {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+.tbl-zoom-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.tbl-zoom {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 92vw);
+  max-height: 86vh;
+  border-radius: 12px;
+  background: var(--el-bg-color);
+  overflow: hidden;
+}
+.tz-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--dcs-border-color-light);
+  font-size: 14px;
+}
+.tz-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dcs-text-secondary);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--el-fill-color-light);
+  }
+}
+.tz-body {
+  overflow: auto;
+  padding: 12px;
+
+  :deep(table) {
+    border-collapse: collapse;
+    width: 100%;
+  }
+  :deep(th),
+  :deep(td) {
+    padding: 6px 8px;
+    border: 1px solid var(--dcs-border-color-light);
+    font-size: 13px;
+    text-align: left;
+    white-space: nowrap;
+  }
+  :deep(th) {
+    background: var(--el-fill-color-light);
+    font-weight: 600;
+  }
+  /* 放大层 Teleport 到 body，正文 .md 作用域里的状态标签样式不跟过来（2026-12-11 审查 P2-1）：
+     这里补一份同色标签；字号用 12px 令牌档，与正文 11px 差 1px，避免为视觉一致往基线加豁免。 */
+  :deep(.cell-tag) {
+    display: inline-block;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+  :deep(.ct-ok) {
+    color: var(--el-color-success);
+    background: var(--el-color-success-light-9);
+  }
+  :deep(.ct-bad) {
+    color: var(--el-color-danger);
+    background: var(--el-color-danger-light-9);
+  }
+  :deep(.ct-mid) {
+    color: var(--el-color-warning);
+    background: var(--el-color-warning-light-9);
+  }
+  :deep(.ct-dim) {
+    color: var(--dcs-text-secondary);
+    background: var(--el-fill-color-light);
+  }
+}
+@media (max-width: 480px) {
+  .tbl-zoom-mask {
+    padding: 12px;
+  }
+  .tbl-zoom {
+    width: 96vw;
+    max-height: 90vh;
+  }
+}
+:deep(.file-ref) {
+  color: var(--el-color-primary);
+  text-decoration: underline dotted;
+  cursor: pointer;
+
+  &.is-missing {
+    color: var(--dcs-text-secondary);
+    text-decoration: line-through;
+    cursor: not-allowed;
+  }
+}
+:deep(.mermaid-src) {
+  margin: 8px 0;
+  padding: 10px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: 8px;
+  background: var(--el-bg-color);
+  overflow-x: auto;
+
+  svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+  &.is-err {
+    border-color: var(--el-color-danger-light-5);
+  }
+  &.is-err::before {
+    content: '图渲染失败，已保留源码';
+    display: block;
+    margin-bottom: 6px;
+    color: var(--el-color-danger);
+    font-size: 12px;
+  }
 }
 
 .bub {

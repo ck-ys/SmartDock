@@ -1,5 +1,6 @@
 <template>
   <div class="p-2">
+    <OperationsPageHeader title="用户管理" subtitle="账号、部门与角色维护" />
     <el-row :gutter="20">
       <!-- 部门树 -->
       <el-col :lg="4" :xs="24" class="user-dept-col">
@@ -101,6 +102,9 @@
             </el-row>
           </template>
 
+          <!-- 空态交给表格/移动列表自己的「暂无用户」（含筛选条件说明），与批 1 前一致；
+               ListState 只负责骨架与错误重试，empty 置 false 防止通用空态把原插槽永久遮蔽 -->
+          <ListState :loading="loading && !userList.length" :error="listError" :empty="false" @retry="getList">
           <div class="dcs-ops-table-wrap">
             <el-table v-loading="loading" class="ui-table dcs-table-only" :data="userList" @selection-change="handleSelectionChange">
               <el-table-column type="selection" width="50" align="center" />
@@ -210,6 +214,7 @@
               </template>
             </mobile-row-list>
           </div>
+          </ListState>
 
           <pagination
             v-show="total > 0"
@@ -386,12 +391,14 @@ import { optionselect } from '@/api/system/post';
 import { checkPermi } from '@/utils/permission';
 import { useUserStore } from '@/store/modules/user';
 import MobileRowList from '@/components/MobileRowList/index.vue';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import ListState from '@/components/ListState/index.vue';
 import { buildLoginNameChangeConfirmMessage, shouldConfirmLoginNameChange } from './utils/userNameChangePolicy';
 
 const router = useRouter();
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_normal_disable, sys_user_sex, sys_user_level } = toRefs<any>(proxy?.useDict('sys_normal_disable', 'sys_user_sex', 'sys_user_level'));
-const userList = ref<UserVO[]>();
+const userList = ref<UserVO[]>([]);
 const loading = ref(true);
 // 2026-11-01 Q3=乙：手机档默认收起筛选区（否则表格/行卡要滚过一整屏表单才看得到）
 const showSearch = ref(!window.matchMedia('(max-width: 992px)').matches);
@@ -538,12 +545,30 @@ watchEffect(
 );
 
 /** 查询用户列表 */
+const listError = ref(false);
+/** 清空勾选：表格被空态/错误态卸载时 EP 不会发 selection-change，ids 会留着旧用户导致误删 */
+const clearSelection = () => {
+  ids.value = [];
+  single.value = true;
+  multiple.value = true;
+};
 const getList = async () => {
   loading.value = true;
-  const res = await api.listUser(proxy?.addDateRange(queryParams.value, dateRange.value));
-  loading.value = false;
-  userList.value = res.rows;
-  total.value = res.total;
+  listError.value = false;
+  clearSelection();
+  try {
+    const res = await api.listUser(proxy?.addDateRange(queryParams.value, dateRange.value));
+    userList.value = res.rows;
+    total.value = res.total;
+  } catch (e) {
+    // 失败必须落到可见的「加载失败 + 重试」，且 loading 一定复位（2026-12-10 UI 批 1）
+    console.warn('[system/user] 列表加载失败:', e);
+    listError.value = true;
+    userList.value = [];
+    total.value = 0;
+  } finally {
+    loading.value = false;
+  }
 };
 
 /** UI八条Q6: 部门树扁平映射(key 统一 String 归一, 防雪花ID string/number 混型 miss) */

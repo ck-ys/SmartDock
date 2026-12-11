@@ -1,0 +1,558 @@
+<template>
+  <div class="cap-skill">
+    <div class="sk-head">
+      <div class="sk-ttl">
+        <b>技能库</b>
+        <span class="sk-cnt">{{ rows.length }} 个</span>
+        <small>助手按需取用的操作手册；目录只放一句话说明，正文用到才读</small>
+      </div>
+      <el-button v-hasPermi="['smartdock:assistant:skill:edit']" size="small" @click="confirmNewSkill">新增技能</el-button>
+    </div>
+    <div class="sk-note">
+      改完保存立即生效（下一轮新会话起）；「一句话说明」是助手判断什么时候用这个技能的唯一依据。
+    </div>
+    <div class="pd-wrap" v-loading="loading">
+      <nav class="pd-toc">
+        <button
+          v-for="row in rows"
+          :key="row.skillId"
+          type="button"
+          :class="{ on: !newMode && activeId === row.skillId }"
+          @click="confirmOpenSkill(row)"
+        >
+          <i class="ski">{{ (row.displayName || row.skillId).slice(0, 1) }}</i>
+          <span class="pt">{{ row.displayName || row.skillId }}</span>
+          <span class="pf">{{ SOURCE_TXT[row.source] || row.source }} · {{ ROLE_TXT[row.minRole] }}</span>
+          <span
+            class="pu"
+            :class="{ 'pu-zero': !row.useCount && !row.lastUsedAt }"
+            :title="`本租户累计取用 ${row.useCount ?? 0} 次；最近一次 ${row.lastUsedAt ? row.lastUsedAt : '从未使用'}`"
+          >
+            <span class="pu-k">用次</span>
+            <span class="pu-v">{{ row.useCount ?? 0 }}</span>
+            <span class="pu-k">最近一次</span>
+            <span class="pu-v">{{ skillLastUsedText(row.lastUsedAt) }}</span>
+          </span>
+        </button>
+        <button v-if="newMode" type="button" class="on">
+          <i>＋</i>
+          <span class="pt">新技能（未保存）</span>
+          <span class="pf">在线新增</span>
+        </button>
+        <div v-if="!rows.length && !loading" class="pf faint">技能加载失败或为空——稍后重试</div>
+      </nav>
+      <article v-if="newMode || activeRow" class="pd-body sk-edit">
+        <div class="pd-meta">
+          <b>{{ newMode ? '新增技能' : activeRow?.displayName || activeRow?.skillId }}</b>
+          <el-tag v-if="!newMode" size="small" effect="plain" :type="sourceKey.startsWith('online') ? 'success' : 'info'">
+            {{ SOURCE_TXT[sourceKey] || sourceKey }}
+          </el-tag>
+          <span v-if="!newMode" class="pd-file">{{ activeRow?.skillId }}</span>
+          <span class="sp" />
+          <el-button
+            v-if="!newMode && hasOnlineRow"
+            v-hasPermi="['smartdock:assistant:skill:edit']"
+            link
+            type="danger"
+            size="small"
+            @click="onRestoreSkill"
+          >
+            {{ isBuiltinRow ? '恢复内置原文' : '删除这个技能' }}
+          </el-button>
+          <el-button v-if="newMode" link type="info" size="small" @click="cancelNewSkill">取消新增</el-button>
+        </div>
+        <div class="sk-field">
+          <label>技能名</label>
+          <el-input v-model="form.displayName" maxlength="32" placeholder="给管理员看的名字，如「催办话术」" />
+        </div>
+        <div v-if="newMode" class="sk-field sk-id">
+          <label>技能标识</label>
+          <el-input v-model="form.skillId" placeholder="英文小写/数字/中划线，如 weekly-report；保存后不可改" />
+        </div>
+        <div class="sk-field">
+          <label>谁能用</label>
+          <el-select v-model="form.minRole" style="width: 220px">
+            <el-option
+              v-for="opt in ROLE_OPTS"
+              :key="opt.v"
+              :value="opt.v"
+              :label="opt.label"
+              :disabled="!newMode && isBuiltinRow && opt.level < builtinRoleLevel"
+            />
+          </el-select>
+          <span v-if="!newMode && isBuiltinRow" class="sk-hint">内置档「{{ ROLE_TXT[activeRow?.builtinMinRole ?? ''] || activeRow?.builtinMinRole }}」起，只能升不能降</span>
+        </div>
+        <div class="sk-field">
+          <label>一句话说明</label>
+          <el-input
+            v-model="form.description"
+            type="textarea"
+            :rows="2"
+            maxlength="1024"
+            show-word-limit
+            placeholder="什么时候用这个技能、用完产出什么——助手只看这句决定要不要用它"
+          />
+          <span class="sk-hint">⬆ 助手判断什么时候用这个技能的唯一依据，写给助手看，不写给管理员看</span>
+        </div>
+        <div class="sk-field">
+          <label>正文（详细做法）</label>
+          <el-input v-model="form.body" type="textarea" :rows="12" maxlength="20000" show-word-limit class="sk-body" />
+          <span class="sk-hint">只在助手决定用这个技能时才整篇读入，平时不占上下文</span>
+        </div>
+        <div class="sk-acts">
+          <el-button
+            v-hasPermi="['smartdock:assistant:skill:edit']"
+            type="primary"
+            size="small"
+            :loading="saving"
+            @click="onSaveSkill()"
+          >
+            {{ form.disabled ? '保存（仍停用）' : '保存并生效' }}
+          </el-button>
+          <el-button
+            v-if="!newMode"
+            v-hasPermi="['smartdock:assistant:skill:edit']"
+            size="small"
+            :loading="saving"
+            @click="form.disabled ? enableSkill() : disableSkill()"
+          >
+            {{ form.disabled ? '重新启用' : '停用（藏起来）' }}
+          </el-button>
+          <span class="sk-saved">保存后立即生效：下一轮新会话起，助手目录就换成新内容</span>
+        </div>
+      </article>
+      <el-empty v-else description="技能加载失败或为空" :image-size="56" />
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 技能库编辑器（2026-12-11 Q7 能力中心）：从管理台「能力」页原样搬出，
+ * 只换外层容器与标题；脏检查、保存、恢复/删除逻辑全部保留，避免两处实现漂移。
+ */
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { onBeforeRouteLeave } from 'vue-router';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import {
+  deleteAssistantSkillAdmin,
+  listAssistantSkillsAdmin,
+  saveAssistantSkillAdmin,
+  type AssistantSkillAdminRow
+} from '@/api/smartdock/assistant';
+import { skillLastUsedText } from '../admin/skillUsageText';
+
+const emit = defineEmits<{ (e: 'count', n: number): void }>();
+
+const SOURCE_TXT: Record<string, string> = {
+  builtin: '随版内置',
+  'online-overwrite': '在线覆写',
+  'online-new': '在线新增',
+  'builtin-disabled': '内置·已停用',
+  'online-disabled': '新增·已停用'
+};
+const ROLE_TXT: Record<string, string> = { member: '成员及以上', publisher: '发布人及以上', admin: '仅管理员' };
+const ROLE_LEVEL: Record<string, number> = { member: 0, publisher: 1, admin: 2 };
+const ROLE_OPTS = [
+  { v: 'member', label: '成员及以上', level: 0 },
+  { v: 'publisher', label: '发布人及以上', level: 1 },
+  { v: 'admin', label: '仅管理员', level: 2 }
+] as const;
+
+const loading = ref(false);
+const saving = ref(false);
+const rows = ref<AssistantSkillAdminRow[]>([]);
+const activeId = ref('');
+const newMode = ref(false);
+const form = reactive({
+  skillId: '',
+  displayName: '',
+  description: '',
+  minRole: 'member' as 'member' | 'publisher' | 'admin',
+  body: '',
+  disabled: false
+});
+const activeRow = computed(() => rows.value.find((r) => r.skillId === activeId.value) ?? null);
+const sourceKey = computed(() => activeRow.value?.source ?? 'online-new');
+const hasOnlineRow = computed(() => !!activeRow.value && activeRow.value.source !== 'builtin');
+const isBuiltinRow = computed(() => !!activeRow.value && !!activeRow.value.builtinMinRole);
+const builtinRoleLevel = computed(() => ROLE_LEVEL[activeRow.value?.builtinMinRole ?? 'member'] ?? 0);
+
+const baseline = ref(snapshot());
+function snapshot(): string {
+  return JSON.stringify([
+    form.skillId.trim(),
+    form.displayName.trim(),
+    form.description.trim(),
+    form.minRole,
+    form.body,
+    form.disabled
+  ]);
+}
+const dirty = computed(() => snapshot() !== baseline.value);
+function markClean() {
+  baseline.value = snapshot();
+}
+async function confirmLeaveIfDirty(): Promise<boolean> {
+  if (!dirty.value) return true;
+  try {
+    await ElMessageBox.confirm('编辑内容还没保存，离开会丢掉这些改动。', '有未保存的改动', {
+      type: 'warning',
+      confirmButtonText: '离开并丢弃',
+      cancelButtonText: '继续编辑'
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function confirmOpenSkill(row: AssistantSkillAdminRow) {
+  if (!(await confirmLeaveIfDirty())) return;
+  openSkill(row);
+}
+async function confirmNewSkill() {
+  if (!(await confirmLeaveIfDirty())) return;
+  newSkill();
+}
+onBeforeRouteLeave(async () => (dirty.value ? await confirmLeaveIfDirty() : true));
+// 能力中心同路由切分节不会触发 onBeforeRouteLeave（只变 query），父页要能先问一句；
+// 编辑中切节不能静默丢（2026-12-11 回归审查 P1-A1）。
+defineExpose({
+  isDirty: () => dirty.value,
+  confirmLeave: () => confirmLeaveIfDirty()
+});
+onMounted(() => {
+  const onUnload = (e: BeforeUnloadEvent) => {
+    if (!dirty.value) return;
+    e.preventDefault();
+    e.returnValue = '';
+  };
+  window.addEventListener('beforeunload', onUnload);
+  onUnmounted(() => window.removeEventListener('beforeunload', onUnload));
+});
+
+async function load() {
+  loading.value = true;
+  try {
+    const res = (await listAssistantSkillsAdmin()) as unknown as { data?: AssistantSkillAdminRow[] };
+    rows.value = res?.data ?? [];
+    if (!newMode.value) {
+      if (rows.value.length && !rows.value.some((r) => r.skillId === activeId.value)) {
+        openSkill(rows.value[0]);
+      }
+    }
+  } catch {
+    rows.value = [];
+  } finally {
+    loading.value = false;
+    emit('count', rows.value.length);
+  }
+}
+function openSkill(row: AssistantSkillAdminRow) {
+  newMode.value = false;
+  activeId.value = row.skillId;
+  form.skillId = row.skillId;
+  form.displayName = row.displayName || row.skillId;
+  form.description = row.description || '';
+  form.minRole = row.minRole === 'admin' ? 'admin' : row.minRole === 'publisher' ? 'publisher' : 'member';
+  form.body = row.body || '';
+  form.disabled = row.source === 'builtin-disabled' || row.source === 'online-disabled';
+  markClean();
+}
+function newSkill() {
+  newMode.value = true;
+  activeId.value = '';
+  form.skillId = '';
+  form.displayName = '';
+  form.description = '';
+  form.minRole = 'member';
+  form.body = '';
+  form.disabled = false;
+  markClean();
+}
+async function cancelNewSkill() {
+  if (!(await confirmLeaveIfDirty())) return;
+  newMode.value = false;
+  if (rows.value.length) openSkill(rows.value[0]);
+  else markClean();
+}
+async function persistSkill(disabled: boolean) {
+  saving.value = true;
+  try {
+    await saveAssistantSkillAdmin({
+      skillId: form.skillId.trim(),
+      displayName: form.displayName.trim(),
+      description: form.description.trim(),
+      minRole: form.minRole,
+      body: form.body,
+      disabled: disabled ? 1 : 0
+    });
+    form.disabled = disabled;
+    newMode.value = false;
+    ElMessage.success(disabled ? '已保存（仍停用）' : '已保存并生效——下一轮新会话起助手就用新内容');
+    activeId.value = form.skillId.trim();
+    markClean();
+    await load();
+  } catch {
+    /* 校验人话报错已由 request 层弹出 */
+  } finally {
+    saving.value = false;
+  }
+}
+function onSaveSkill() {
+  void persistSkill(form.disabled);
+}
+function disableSkill() {
+  ElMessageBox.confirm(
+    `停用后「${form.displayName || form.skillId}」对本租户全员藏起（下一轮新会话起），随时可重新启用。继续？`,
+    '停用技能',
+    { type: 'warning', confirmButtonText: '停用', cancelButtonText: '再想想' }
+  )
+    .then(() => void persistSkill(true))
+    .catch(() => undefined);
+}
+function enableSkill() {
+  void persistSkill(false);
+}
+async function onRestoreSkill() {
+  const row = activeRow.value;
+  if (!row) return;
+  if (!(await confirmLeaveIfDirty())) return;
+  const restoreBuiltin = !!row.builtinMinRole;
+  ElMessageBox.confirm(
+    restoreBuiltin
+      ? `删掉本租户对「${row.displayName || row.skillId}」的在线改动，恢复出厂内置原文（下一轮新会话起）。继续？`
+      : `「${row.displayName || row.skillId}」是纯在线新增，删除后彻底消失（没有内置原文可恢复）。继续？`,
+    restoreBuiltin ? '恢复内置原文' : '删除在线技能',
+    { type: 'warning', confirmButtonText: restoreBuiltin ? '恢复内置' : '彻底删除', cancelButtonText: '再想想' }
+  )
+    .then(async () => {
+      saving.value = true;
+      try {
+        await deleteAssistantSkillAdmin(row.skillId);
+        ElMessage.success(restoreBuiltin ? '已恢复内置原文' : '已删除');
+        await load();
+        const fresh = rows.value.find((r) => r.skillId === row.skillId);
+        if (fresh) openSkill(fresh);
+      } catch {
+        /* 人话报错已由 request 层弹出 */
+      } finally {
+        saving.value = false;
+      }
+    })
+    .catch(() => undefined);
+}
+
+void load();
+</script>
+
+<style lang="scss" scoped>
+.cap-skill {
+  min-width: 0;
+}
+.sk-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+
+  .sk-ttl {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+
+    b {
+      font-size: 15px;
+      color: var(--dcs-text-primary);
+    }
+    .sk-cnt {
+      font-size: 12px;
+      color: var(--dcs-text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    small {
+      font-size: 12px;
+      color: var(--dcs-text-placeholder, var(--el-text-color-placeholder));
+    }
+  }
+}
+.sk-note {
+  margin-bottom: 10px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--dcs-text-secondary);
+}
+.pd-wrap {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.pd-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: var(--dcs-radius-lg);
+  background: var(--el-fill-color-blank);
+
+  button {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 2px 8px;
+    padding: 7px 8px;
+    border: none;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--el-fill-color-light);
+    }
+    &.on {
+      background: var(--el-color-primary-light-9);
+
+      .pt {
+        color: var(--el-color-primary);
+        font-weight: 600;
+      }
+    }
+    i {
+      grid-row: span 2;
+      font-style: normal;
+      font-size: 12px;
+      line-height: 18px;
+      text-align: center;
+      color: var(--el-text-color-placeholder);
+    }
+    i.ski {
+      grid-row: span 3;
+    }
+    .pt {
+      font-size: 13px;
+      color: var(--dcs-text-primary);
+    }
+    .pf {
+      font-size: 12px;
+      color: var(--el-text-color-placeholder);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pu {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 2px 8px;
+      font-size: 12px;
+      color: var(--el-text-color-regular);
+      font-variant-numeric: tabular-nums;
+      span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .pu-k {
+        color: var(--el-text-color-regular);
+      }
+      .pu-v {
+        text-align: right;
+        font-weight: 500;
+      }
+      &.pu-zero .pu-v {
+        color: var(--el-text-color-placeholder);
+        font-weight: 400;
+      }
+    }
+  }
+  .faint {
+    padding: 8px;
+    font-size: 12px;
+    color: var(--el-text-color-placeholder);
+  }
+}
+.pd-body {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: var(--dcs-radius-lg);
+  background: var(--el-bg-color);
+}
+.pd-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+
+  b {
+    font-size: 14px;
+    color: var(--dcs-text-primary);
+  }
+  .pd-file {
+    font-size: 12px;
+    color: var(--el-text-color-placeholder);
+  }
+  .sp {
+    flex: 1;
+  }
+}
+.sk-edit .sk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+
+  > label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--el-text-color-secondary);
+  }
+  .sk-hint {
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--el-text-color-placeholder);
+  }
+}
+.sk-edit .sk-field .el-select {
+  align-self: flex-start;
+}
+.sk-edit .sk-body :deep(textarea) {
+  font-family: Consolas, 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.sk-edit .sk-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+
+  .sk-saved {
+    font-size: 12px;
+    color: var(--el-text-color-placeholder);
+  }
+}
+@media (max-width: 900px) {
+  .pd-wrap {
+    grid-template-columns: 1fr;
+  }
+  .pd-toc {
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 4px;
+
+    button {
+      flex: none;
+      min-width: 132px;
+    }
+  }
+}
+</style>

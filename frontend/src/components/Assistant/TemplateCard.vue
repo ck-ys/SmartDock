@@ -1,8 +1,9 @@
 <template>
+  <CardShell>
   <div ref="rootEl" class="dcs-form-card tpl dcs-confirm" :class="ask.cardState" tabindex="-1">
     <div class="ch">
       <span class="ch-ic"><IconSpan name="file" /></span>
-      <b>确认执行 · 创建模板（AI 已预填，请过目）</b>
+      <b class="card-title">确认执行 · 创建模板（AI 已预填，请过目）</b>
       <button class="ch-why" type="button" :aria-expanded="whyOpen" title="为什么问我？" @click="whyOpen = !whyOpen">ⓘ</button>
     </div>
 
@@ -156,6 +157,7 @@
       <template v-else><IconSpan name="check" /> 已执行完成（结果见下方回答）</template>
     </div>
   </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -168,6 +170,7 @@
  */
 import type { HitlAsk, HitlEdits } from './useAssistant';
 import IconSpan from './IconSpan.vue';
+import CardShell from './CardShell.vue';
 import { pushToast } from './toastStore';
 import { useUserStore } from '@/store/modules/user';
 import { getTemplateRecommendations, type TemplateRecommendItem } from '@/api/smartdock/assistant';
@@ -442,9 +445,6 @@ function onRevise() {
 <style lang="scss" scoped>
 /* FormCard 同族暖底卡；字段清单=动态行区（窄抽屉 300px 内换行排布） */
 .dcs-form-card.tpl {
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg);
-  border-radius: 10px;
   font-size: 13px;
   line-height: 1.6;
   outline: none;
@@ -455,7 +455,7 @@ function onRevise() {
     align-items: center;
     gap: 6px;
     padding: 9px 12px;
-    border-bottom: 1px solid #f3e3c3;
+    border-bottom: 1px solid var(--dcs-border-color-light);
     b {
       flex: 1;
     }

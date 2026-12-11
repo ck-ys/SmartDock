@@ -378,12 +378,30 @@ public class WorkspaceStore {
      * 对助手照旧只读。②文档（Excel / Word / PPT / PDF）<b>按字节</b>恢复——当成文字转一圈会把文件弄坏。</p>
      */
     public WorkspaceFile restore(String rawPath, int version) {
+        return restore(rawPath, version, null);
+    }
+
+    /**
+     * 同 {@link #restore(String, int)}，另带「期望的当前版本」（整轮回滚，2026-12-11）。
+     *
+     * <p>网页端整轮回滚前先在本地核过「文件还是本轮最后一版」，但核完到真正执行 restore 之间还有窗口：
+     * 另一个标签页 / 客户端可能又写了一次。这里在会话写锁内再核一遍当前版本，对不上就 400，
+     * 不把后面的改动静默盖掉。{@code expectedCurrentVersion == null} 时保持旧行为（历史版本里手动恢复）。</p>
+     */
+    public WorkspaceFile restore(String rawPath, int version, Integer expectedCurrentVersion) {
         String path = WorkspacePaths.normalizeReadPath(rawPath);
         lockWrite();
         try {
             // 先按「不建目录」看一眼：文件本身已经没了（只剩留底）的不许恢复——那是把删掉的文件复活（S3-2）
             Located at = locate(path, false);
             requireCurrent(at, path);
+            if (expectedCurrentVersion != null) {
+                int current = currentVersionOf(at.key());
+                if (current != expectedCurrentVersion) {
+                    throw WorkspaceFileException.badRequest("这个文件在本轮之后又被改过（现在是第 " + current
+                        + " 版），不能整轮回滚：请在文件栏的「历史版本」里挑一版恢复");
+                }
+            }
             Path source = versionFile(at.key(), version);
             boolean original = originalsOf(at.realSession()).contains(at.key());
             byte[] bytes = Files.readAllBytes(source);

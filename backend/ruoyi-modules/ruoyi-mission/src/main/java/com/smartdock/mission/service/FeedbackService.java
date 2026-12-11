@@ -45,7 +45,7 @@ public class FeedbackService {
     private static final String NOTICE_NEW = "FEEDBACK_NEW";
     private static final String NOTICE_REPLY = "FEEDBACK_REPLY";
     /** 管理员入口：反馈中心。 */
-    private static final String ADMIN_URL = "/support/feedback";
+    private static final String ADMIN_URL = "/system/feedback";
     /** 提交人入口：首页 + 自动打开「我的反馈」弹窗（提交人没有反馈中心菜单权限，直接跳管理页会 403）。 */
     private static final String USER_URL = "/index?feedback=mine";
 

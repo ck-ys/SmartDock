@@ -220,7 +220,8 @@ WHERE rm.menu_id = 11920
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12060);
 
 -- 工作台设置页审计分节（2026-11-05 拍板 A3/题5 乙）：F 型权限行 12061 显式授给管理员
--- （租户管理员 + 自定义 admin 角色），成员角色 5 不授；业务审计菜单 11936 保持 0 绑定
+-- （租户管理员 + 自定义 admin 角色），成员角色 5 不授；业务审计菜单 11936 当时保持 0 绑定，
+-- 2026-12-11 Q7 起改为授给「已有 11927 的租户管理员」（见本文件末尾批 3 段）
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT r.role_id, 12061
 FROM public.sys_role r
@@ -267,3 +268,25 @@ WHERE r.role_key IN ('admin', 'tenant_admin')
   AND r.del_flag = '0'
   AND r.status = '0'
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id);
+
+-- ============================================================
+-- 2026-12-11 UI 批 1 · 菜单 IA 迁移后的角色授权补链（与 migration/2026-12-11_ui_batch1_menu_ia.sql 同步）
+-- 必须放在本文件末尾：这些语句按「角色已有哪些子项」派生分组/祖先授权，
+-- 02_reference.sql 先于本文件执行时 sys_role_menu 还是空的，派生会全部落空（2026-12-11 回归席 P1）。
+-- ============================================================
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12070 FROM public.sys_role_menu rm WHERE rm.menu_id IN (100, 101, 102, 103, 104, 105, 106, 118, 123) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 2 FROM public.sys_role_menu rm WHERE rm.menu_id IN (500, 501, 109, 113, 117, 120, 12010, 12001) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 9180 FROM public.sys_role_menu rm WHERE rm.menu_id IN (9150, 9160, 9170) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12071 FROM public.sys_role_menu rm WHERE rm.menu_id IN (121, 122, 9060, 9069, 11940) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12072 FROM public.sys_role_menu rm WHERE rm.menu_id IN (9067, 9066, 9068, 9096) ON CONFLICT DO NOTHING;
+-- 祖先补链：只补直接父节点不够，getRouters 从 parent_id=0 建树；缺 1/6 会让整块分组被丢弃
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 1 FROM public.sys_role_menu rm WHERE rm.menu_id IN (2, 9180, 12070) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 6 FROM public.sys_role_menu rm WHERE rm.menu_id IN (12071, 12072) ON CONFLICT DO NOTHING;
+
+-- ============================================================
+-- 2026-12-11 UI 批 3 · Q7 能力中心授权（与 migration/2026-12-11_ui_batch3_caps_menu.sql 同步）
+-- ============================================================
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12063 FROM public.sys_role_menu rm WHERE rm.menu_id IN (11920, 11927) ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 11920 FROM public.sys_role_menu rm WHERE rm.menu_id = 12063 ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 11930 FROM public.sys_role_menu rm WHERE rm.menu_id = 12063 ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT r.role_id, m.menu_id FROM public.sys_role r CROSS JOIN (VALUES (12040), (11936)) AS m(menu_id) WHERE r.role_key = 'tenant_admin' AND r.del_flag = '0' AND r.status = '0' AND EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = 11927) ON CONFLICT DO NOTHING;

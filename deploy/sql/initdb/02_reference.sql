@@ -558,7 +558,7 @@ INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, com
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11925, '助手配置', 11920, 5, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:assistant:config', '#', 103, 1, '2026-10-05 07:39:41.855678', NULL, NULL, '租户开关/限额/模型配置');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11926, '会话管理', 11920, 6, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:assistant:session:manage', '#', 103, 1, '2026-10-05 07:39:41.855678', NULL, NULL, '会话归档/租户清除通道');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11920, 'AI助手会话', 11930, 1, 'assistant', 'smartdock/assistant/session/index', NULL, '1', '0', 'C', '0', '0', 'smartdock:assistant:use', 'message', 103, 1, '2026-10-05 07:39:41.855678', NULL, NULL, 'AI 助手独立会话页(批E 就绪翻显)');
-INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11927, 'AI助手管理', 11930, 2, 'assistant-admin', 'smartdock/assistant/admin/index', NULL, '1', '0', 'C', '0', '0', 'smartdock:assistant:config', 'tool', 103, 1, '2026-10-05 16:38:28.737693', NULL, NULL, '租户开关/限额/钱包/错答反馈');
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11927, 'AI助手管理', 11930, 5, 'assistant-admin', 'smartdock/assistant/admin/index', NULL, '1', '0', 'C', '0', '0', 'smartdock:assistant:config', 'tool', 103, 1, '2026-10-05 16:38:28.737693', NULL, NULL, '租户开关/限额/钱包/错答反馈');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11928, 'AI助手记忆', 11930, 102, 'memory', 'smartdock/assistant/memory/index', NULL, '1', '0', 'C', '0', '0', 'smartdock:assistant:use', 'guide', 103, 1, '2026-10-05 16:38:28.737693', NULL, NULL, '本人记忆(试点期空态)');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11930, 'AI 助手', 0, 100, 'ai', NULL, NULL, '1', '0', 'M', '0', '0', '', 'ai-brain', 103, 1, '2026-10-08 23:22:24.040082', NULL, NULL, '三合一目录');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11923, '用量查询', 11920, 3, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:ai-config:query', '#', 103, 1, '2026-10-05 07:39:41.855678', NULL, '2026-10-09 00:55:20.885295', '本人用量查询(真实端点=/ai-usage, 权限串对齐)');
@@ -568,6 +568,7 @@ INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, com
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (12060, '智能体工作台入口', 11930, 0, '', NULL, NULL, '1', '0', 'F', '0', '0', 'agentws:workspace:use', '#', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, '批3：独立分区 /agent 的工作台入口权限(不生成动态路由)');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (12061, '工作台审计查看', 11930, 11, '', NULL, NULL, '1', '0', 'F', '0', '0', 'smartdock:assistant:audit:query', '#', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, '工作台设置页审计分节(只读; 仅授 admin/tenant_admin, 不生成路由)');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (12062, '自动化任务', 11930, 12, '', NULL, NULL, '1', '0', 'F', '0', '0', 'smartdock:assistant:automation', '#', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, '自动化一级页/新建/开关/立即运行权限载体(不生成动态路由)');
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (12063, '智能体能力', 11930, 2, 'assistant-caps', 'smartdock/assistant/caps/index', NULL, '1', '0', 'C', '0', '0', 'smartdock:assistant:caps', 'component', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'Q7 能力中心：技能/工具/MCP/记忆/审计/自动化六节，?s= 直达');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11941, '积分订阅与加油包', 11940, 1, '', '', '', '1', '0', 'F', '0', '0', 'smartdock:aicredit:subscribe', '#', 103, 1, '2026-10-14 02:16:47.420323', NULL, NULL, '订阅档位切换与加油包购买（记账动作，非真实支付）');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11942, '套餐改价与消费方式', 11940, 2, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:aicredit:plan-edit', '#', 103, 1, '2026-10-15 00:18:11.096726', NULL, NULL, '业务Q4: 套餐任何参数可改(仅超管)');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11901, '低分复核', 9070, 2, '', NULL, NULL, '1', '0', 'F', '0', '0', 'smartdock:profile:review', 'eye', 103, 1, '2026-07-27 09:45:40.938073', NULL, '2026-10-16 13:04:19.897085', '业务画像风险独立复核队列');
@@ -992,4 +993,61 @@ INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, com
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (11998, '转换操作', 11997, 1, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:conversion:manage', '#', 103, 1, '2026-12-06 00:00:00', NULL, NULL, '暂停 / 恢复接单、失败重试、取消排队任务');
 INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES (1, 11997);
 INSERT INTO public.sys_role_menu (role_id, menu_id) VALUES (1, 11998);
+
+-- ============================================================
+-- 2026-12-11 UI 批 1 · Q1 菜单 IA「三系统合一」（与 migration/2026-12-11_ui_batch1_menu_ia.sql 同步）
+-- 8 个顶级模块 → 6 个；49 个可见叶子不丢；系统管理/系统监控/系统支持合并为「系统」，
+-- 用 后台管理 / 运行监控 / 支持与反馈 三个分组标题承接；平台运营分 平台设置 / 租户账单与用量。
+-- ============================================================
+UPDATE public.sys_menu SET menu_name = '系统', path = 'system', order_num = 1, update_time = CURRENT_TIMESTAMP,
+  remark = 'UI批1：三合一后的唯一系统入口' WHERE menu_id = 1;
+UPDATE public.sys_menu SET menu_name = '运行监控', parent_id = 1, order_num = 2, path = '#', component = NULL,
+  query_param = NULL, menu_type = 'M', visible = '0', status = '0', icon = '#', update_time = CURRENT_TIMESTAMP,
+  remark = 'UI批1：分组标题（原系统监控），不可点' WHERE menu_id = 2;
+UPDATE public.sys_menu SET menu_name = '支持与反馈', parent_id = 1, order_num = 3, path = '#', component = NULL,
+  query_param = NULL, menu_type = 'M', visible = '0', status = '0', icon = '#', update_time = CURRENT_TIMESTAMP,
+  remark = 'UI批1：分组标题（原系统支持），不可点' WHERE menu_id = 9180;
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES
+  (12070, '后台管理', 1, 1, '#', NULL, NULL, '1', '0', 'M', '0', '0', '', '#', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'UI批1：分组标题（系统/后台管理），不可点'),
+  (12071, '平台设置', 6, 1, '#', NULL, NULL, '1', '0', 'M', '0', '0', '', '#', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'UI批1：分组标题（平台运营/平台设置），不可点'),
+  (12072, '租户账单与用量', 6, 2, '#', NULL, NULL, '1', '0', 'M', '0', '0', '', '#', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'UI批1：分组标题（平台运营/租户账单与用量），不可点')
+ON CONFLICT (menu_id) DO UPDATE SET menu_name = EXCLUDED.menu_name, parent_id = EXCLUDED.parent_id, order_num = EXCLUDED.order_num,
+  path = EXCLUDED.path, component = EXCLUDED.component, menu_type = EXCLUDED.menu_type, visible = EXCLUDED.visible,
+  status = EXCLUDED.status, update_time = CURRENT_TIMESTAMP, remark = EXCLUDED.remark;
+UPDATE public.sys_menu SET parent_id = 12070, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (100, 101, 102, 103, 104, 105, 106, 118, 123);
+UPDATE public.sys_menu SET parent_id = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (500, 501, 109, 113, 117, 120, 12010, 12001);
+UPDATE public.sys_menu SET parent_id = 9180, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9150, 9160, 9170);
+UPDATE public.sys_menu SET parent_id = 12071, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (121, 122, 9060, 9069, 11940);
+UPDATE public.sys_menu SET parent_id = 12072, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9067, 9066, 9068, 9096);
+UPDATE public.sys_menu SET parent_id = 12000, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (11979, 11980, 11981);
+UPDATE public.sys_menu SET visible = '1', update_time = CURRENT_TIMESTAMP WHERE menu_id IN (108, 12018);
+-- 分组/祖先授权不在这里做：本文件先于 04_role_menu.sql 执行，此时 sys_role_menu 里还没有
+-- 04 写入的角色授权行，按子项派生会全部落空（2026-12-11 回归席 P1）。派生语句放在
+-- 04_role_menu.sql 末尾——新建库按 01→07 顺序也能拿到完整菜单树。
+-- 排序去撞号（审查 P2）：同父同 order_num 没有 tie-breaker，隐藏项可能抢到目录 redirect 首项
+UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12070;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 2;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9180;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 107;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 133;
+UPDATE public.sys_menu SET order_num = 90, update_time = CURRENT_TIMESTAMP WHERE menu_id = 108;
+UPDATE public.sys_menu SET order_num = 91, update_time = CURRENT_TIMESTAMP WHERE menu_id = 131;
+UPDATE public.sys_menu SET order_num = 92, update_time = CURRENT_TIMESTAMP WHERE menu_id = 130;
+UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 500;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 501;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 109;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12010;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 113;
+UPDATE public.sys_menu SET order_num = 6, update_time = CURRENT_TIMESTAMP WHERE menu_id = 117;
+UPDATE public.sys_menu SET order_num = 7, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12001;
+UPDATE public.sys_menu SET order_num = 8, update_time = CURRENT_TIMESTAMP WHERE menu_id = 120;
+-- /insight 目录落点固定：11986 数据分析 1、9070 用户画像 2，11979-81 顺延 3/4/5。
+-- 迁移后 11979-81 挂到 12000，与 11986 同 order=1、11979 与 9070 同 order=2 时，目录 redirect
+-- 首项与相邻项顺序由数据库返回顺序决定（回归席 P2）——所有同父项 order 必须唯一。
+UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11986;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9070;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11979;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11980;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11981;
 

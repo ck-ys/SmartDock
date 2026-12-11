@@ -124,7 +124,8 @@ public class AssistantWorkspaceFileController {
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/restore")
     public ResponseEntity<R<WorkspaceFileContentVo>> restore(@RequestBody WorkspaceFileRestoreBo bo) {
-        return json(R.ok(service.restore(tenantId(), userId(), bo.getThreadId(), bo.getPath(), bo.getVersion())));
+        return json(R.ok(service.restore(tenantId(), userId(), bo.getThreadId(), bo.getPath(), bo.getVersion(),
+            bo.getExpectedVersion())));
     }
 
     /**

@@ -394,7 +394,7 @@
               <span class="cap-bar-cnt">{{ capAvailCount }} 项<template v-if="capHighCount"> · {{ capHighCount }} 项高危</template></span>
               <span
                 class="cap-tip"
-                title="查任务、查待办、待审列表、建任务等业务工具由角色菜单权限控制，见「系统管理 → 角色管理」"
+                title="查任务、查待办、待审列表、建任务等业务工具由角色菜单权限控制，见「系统 → 后台管理 → 角色管理」"
               >业务工具另由角色菜单控制</span>
             </div>
             <div class="cap-bar-tools">
@@ -575,8 +575,8 @@
             <span class="sp" />
             <!-- 低频编辑区不再各占一段：出口与页脚同一行，点开在下方展开 -->
             <span class="cap-more-links">
-              <button type="button" @click="openCapMore('skill')">技能库 <b>{{ skillRows.length }}</b></button>
-              <button type="button" @click="openCapMore('pano')">行为总纲 <b>{{ panoSegments.length }} 段</b></button>
+              <button type="button" @click="goSkillCaps">技能库 →</button>
+              <button type="button" @click="openCapMore()">行为总纲 <b>{{ panoSegments.length }} 段</b></button>
             </span>
             <el-button v-if="capOvSavedCount" link size="small" class="cap-reset" @click="resetAllOverrides">恢复全部跟随平台</el-button>
           </div>
@@ -626,139 +626,6 @@
           </div>
         </section>
 
-
-        <!-- ============ 5b 批：技能库（低频编辑区，默认收起，标题即出口） ============ -->
-        <section class="adm-sec cap-fold cap-more cap-more-skill" :class="{ open: skillOpen }">
-          <div class="sec-head cap-fold-head" @click="skillOpen = !skillOpen">
-            <span class="fold-arr">▶</span>
-            <div class="sec-ttl">
-              <b>技能库</b>
-              <span class="sec-cnt">{{ skillRows.length }} 个</span>
-              <span class="sec-note">助手按需取用的操作手册；展开可改说明与正文</span>
-            </div>
-            <div class="sec-acts" @click.stop>
-              <el-button v-hasPermi="['smartdock:assistant:skill:edit']" size="small" @click="confirmNewSkill(); skillOpen = true">
-                新增技能
-              </el-button>
-            </div>
-          </div>
-          <div v-show="skillOpen" class="cap-fold-body">
-          <div class="cap-note">技能是助手按需取用的「操作手册」：目录里只放一句话说明，正文用到才读。改完保存立即生效（下一轮新会话起）；「一句话说明」是助手判断什么时候用这个技能的唯一依据。</div>
-          <div class="pd-wrap" v-loading="skillLoading">
-            <nav class="pd-toc">
-              <button
-                v-for="row in skillRows"
-                :key="row.skillId"
-                type="button"
-                :class="{ on: !skillNewMode && activeSkillId === row.skillId }"
-                @click="confirmOpenSkill(row)"
-              >
-                <i class="ski">{{ (row.displayName || row.skillId).slice(0, 1) }}</i>
-                <span class="pt">{{ row.displayName || row.skillId }}</span>
-                <span class="pf">{{ SKILL_SOURCE_TXT[row.source] || row.source }} · {{ SKILL_ROLE_TXT[row.minRole] }}</span>
-                <!-- 题2 案3：技能取用统计（用次 / 最近一次，两列键值；无记录=0/从未） -->
-                <span
-                  class="pu"
-                  :class="{ 'pu-zero': !row.useCount && !row.lastUsedAt }"
-                  :title="`本租户累计取用 ${row.useCount ?? 0} 次；最近一次 ${row.lastUsedAt ? row.lastUsedAt : '从未使用'}`"
-                >
-                  <span class="pu-k">用次</span>
-                  <span class="pu-v">{{ row.useCount ?? 0 }}</span>
-                  <span class="pu-k">最近一次</span>
-                  <span class="pu-v">{{ skillLastUsedText(row.lastUsedAt) }}</span>
-                </span>
-              </button>
-              <button v-if="skillNewMode" type="button" class="on">
-                <i>＋</i>
-                <span class="pt">新技能（未保存）</span>
-                <span class="pf">在线新增</span>
-              </button>
-              <div v-if="!skillRows.length && !skillLoading" class="pf faint">技能加载失败或为空——切换页签重试</div>
-            </nav>
-            <article v-if="skillNewMode || activeSkillRow" class="pd-body sk-edit">
-              <div class="pd-meta">
-                <b>{{ skillNewMode ? '新增技能' : activeSkillRow?.displayName || activeSkillRow?.skillId }}</b>
-                <el-tag v-if="!skillNewMode" size="small" effect="plain" :type="activeSourceKey.startsWith('online') ? 'success' : 'info'">
-                  {{ SKILL_SOURCE_TXT[activeSourceKey] || activeSourceKey }}
-                </el-tag>
-                <span v-if="!skillNewMode" class="pd-file">{{ activeSkillRow?.skillId }}</span>
-                <span class="sp" />
-                <el-button
-                  v-if="!skillNewMode && hasOnlineRow"
-                  v-hasPermi="['smartdock:assistant:skill:edit']"
-                  link
-                  type="danger"
-                  size="small"
-                  @click="onRestoreSkill"
-                >
-                  {{ isBuiltinRow ? '恢复内置原文' : '删除这个技能' }}
-                </el-button>
-                <el-button v-if="skillNewMode" link type="info" size="small" @click="cancelNewSkill">取消新增</el-button>
-              </div>
-              <div class="sk-field">
-                <label>技能名</label>
-                <el-input v-model="skillForm.displayName" maxlength="32" placeholder="给管理员看的名字，如「催办话术」" />
-              </div>
-              <div class="sk-field sk-id" v-if="skillNewMode">
-                <label>技能标识</label>
-                <el-input v-model="skillForm.skillId" placeholder="英文小写/数字/中划线，如 weekly-report；保存后不可改" />
-              </div>
-              <div class="sk-field">
-                <label>谁能用</label>
-                <el-select v-model="skillForm.minRole" style="width: 220px">
-                  <el-option
-                    v-for="opt in SKILL_ROLE_OPTS"
-                    :key="opt.v"
-                    :value="opt.v"
-                    :label="opt.label"
-                    :disabled="!skillNewMode && isBuiltinRow && opt.level < builtinRoleLevel"
-                  />
-                </el-select>
-                <span v-if="!skillNewMode && isBuiltinRow" class="sk-hint">内置档「{{ SKILL_ROLE_TXT[activeSkillRow?.builtinMinRole ?? ''] || activeSkillRow?.builtinMinRole }}」起，只能升不能降</span>
-              </div>
-              <div class="sk-field">
-                <label>一句话说明</label>
-                <el-input
-                  v-model="skillForm.description"
-                  type="textarea"
-                  :rows="2"
-                  maxlength="1024"
-                  show-word-limit
-                  placeholder="什么时候用这个技能、用完产出什么——助手只看这句决定要不要用它"
-                />
-                <span class="sk-hint">⬆ 助手判断什么时候用这个技能的唯一依据，写给助手看，不写给管理员看</span>
-              </div>
-              <div class="sk-field">
-                <label>正文（详细做法）</label>
-                <el-input v-model="skillForm.body" type="textarea" :rows="12" maxlength="20000" show-word-limit class="sk-body" />
-                <span class="sk-hint">只在助手决定用这个技能时才整篇读入，平时不占上下文</span>
-              </div>
-              <div class="sk-acts">
-                <el-button
-                  v-hasPermi="['smartdock:assistant:skill:edit']"
-                  type="primary"
-                  size="small"
-                  :loading="skillSaving"
-                  @click="onSaveSkill()"
-                >
-                  {{ skillForm.disabled ? '保存（仍停用）' : '保存并生效' }}
-                </el-button>
-                <el-button
-                  v-if="!skillNewMode"
-                  v-hasPermi="['smartdock:assistant:skill:edit']"
-                  size="small"
-                  :loading="skillSaving"
-                  @click="skillForm.disabled ? enableSkill() : disableSkill()"
-                >
-                  {{ skillForm.disabled ? '重新启用' : '停用（藏起来）' }}
-                </el-button>
-                <span class="sk-saved">保存后立即生效：下一轮新会话起，助手目录就换成新内容</span>
-              </div>
-            </article>
-            <el-empty v-else description="技能加载失败或为空" :image-size="56" />
-          </div>
-          </div>
-        </section>
 
         <section class="adm-sec cap-fold cap-more cap-more-pano" :class="{ open: panoOpen }">
           <div class="sec-head cap-fold-head" @click="panoOpen = !panoOpen">
@@ -1519,7 +1386,7 @@
         <section v-if="canConfig" class="adm-sec">
           <div class="sec-head">
             <div class="sec-ttl">
-              <b>调用审计</b>
+              <b>工具调用日志</b>
               <span class="sec-cnt">{{ auditStats.real }} 条真实调用</span>
             </div>
             <div class="sec-acts">
@@ -2167,7 +2034,7 @@
  * 权限=smartdock:assistant:config（菜单 11927 同源）。
  */
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { onBeforeRouteLeave, useRouter } from 'vue-router';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { checkPermi } from '@/utils/permission';
 import {
@@ -2181,10 +2048,6 @@ import {
   pageAssistantMcpCallLog,
   type AssistantMcpServerRow,
   type AssistantMcpCallLog,
-  listAssistantSkillsAdmin,
-  saveAssistantSkillAdmin,
-  deleteAssistantSkillAdmin,
-  type AssistantSkillAdminRow,
   listActionLog,
   listFeedback,
   getFeedbackStats,
@@ -2234,7 +2097,6 @@ import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { ACT, LOG_ST, logSt } from '@/components/Assistant/useAssistant';
 import { fmtIsoTime } from '@/components/Assistant/util';
 import { applyAssistantName } from '@/components/Assistant/nameState';
-import { skillLastUsedText } from './skillUsageText';
 import { SCENES as TS_SCENES, fetchToolScene, sceneRows, type SceneKey, type ToolSceneRow } from './toolScene';
 // 额度三级管控批（Q21=1）：档位现算抽成纯函数，按 0/1/20 人三规模单测（creditTier.test.ts）
 import { computeCreditTiers, creditTierFormulaText } from './creditTier';
@@ -2249,7 +2111,22 @@ const router = useRouter();
 const isNarrow = useMediaQuery('(max-width: 760px)');
 
 /** 四段导航：总览 / 能力 / 规则 / 运营（原 8 个平铺页签，同类项合一）；文件=写文件批加的会话文件页 */
-const tab = ref('overview');
+const route = useRoute();
+const TAB_KEYS = ['overview', 'caps', 'rules', 'files', 'runtime', 'ops'] as const;
+const qTab = String(route.query.tab ?? '');
+const tab = ref((TAB_KEYS as readonly string[]).includes(qTab) ? qTab : 'overview');
+// 2026-12-11 审查 P2-8：同页内改 ?tab=（能力中心「去管理台调开关」等）也要切页签，
+// 不能只在 setup 读一次地址。
+watch(
+  () => route.query.tab,
+  (v) => {
+    const k = String(v ?? '');
+    if ((TAB_KEYS as readonly string[]).includes(k) && k !== tab.value) {
+      tab.value = k;
+      onTabChange(k);
+    }
+  }
+);
 /** 写文件 Q8：管理页「会话文件」页签（五行全部来自后端现算） */
 const wsInfo = ref<WorkspaceAdminInfoVo | null>(null);
 const wsLoading = ref(false);
@@ -2758,7 +2635,7 @@ const logRange = ref<[string, string] | null>(null);
 /** 题4：空态要分「首次进入」和「查过没结果」两种说法，别一进来就预设用户查过 */
 const logSearched = ref(false);
 // logSt/LOG_ST 批I 收口到 useAssistant 与会话页账本共用（单一真源）
-let logSeq = 0; // 回修：与调用审计同款请求序号——翻页/筛选连点时先发后到的旧响应直接丢弃
+let logSeq = 0; // 回修：与工具调用日志同款请求序号——翻页/筛选连点时先发后到的旧响应直接丢弃
 let logRenderedPage = 1; // 回修：最后一次成功渲染的页码——v-model 翻页先改页码再请求，失败回到这里
 async function loadActionLog() {
   const seq = ++logSeq;
@@ -3655,14 +3532,14 @@ const attentionItems = computed(() => {
     }
     const offMcp = mcpRows.value.filter((s) => s.enabled !== '1');
     if (offMcp.length) {
-      // 三审 P2：MCP 已搬去 /agent/settings?s=mcp——能力段只剩工具闸，跳 caps 等于给了个改不了的入口
+      // 三审 P2：MCP 已搬去 /ai/assistant-caps?s=mcp——能力段只剩工具闸，跳 caps 等于给了个改不了的入口
       out.push({
         level: 'info',
         title: `${offMcp.length} 个外部服务已停用`,
         desc: '对应的能力当前不会出现在会话里。',
         action: '去看看',
         tab: 'caps',
-        route: '/agent/settings?s=mcp'
+        route: '/ai/assistant-caps?s=mcp'
       });
     }
   }
@@ -3710,9 +3587,8 @@ const CAP_LENS = [
   { v: '1', label: '发布人' },
   { v: '2', label: '管理员' }
 ] as const;
-/** 折叠组开合（默认收起）：当前不会出现 / 技能库 / 行为总纲 */
+/** 折叠组开合（默认收起）：技能库已改为能力中心出口按钮，这里只剩行为总纲 */
 const capNaOpen = ref(false);
-const skillOpen = ref(false);
 const panoOpen = ref(false);
 /** 一键推荐浮层（原「按行微调 / 一键推荐」模式切换已废——切换会把清单整个换掉） */
 const presetOpen = ref(false);
@@ -3899,13 +3775,16 @@ function onCapRowKey(e: KeyboardEvent, row: TgRowUi) {
   const i = rows.indexOf(e.currentTarget as HTMLElement);
   rows[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
 }
-/** 底部出口：打开对应折叠区并滚过去（都是同一个页面里的低频编辑区） */
-function openCapMore(kind: 'skill' | 'pano') {
-  if (kind === 'skill') skillOpen.value = true;
-  else panoOpen.value = true;
+/** 底部出口：打开行为总纲折叠区并滚过去；技能库已搬能力中心 */
+function openCapMore() {
+  panoOpen.value = true;
   void nextTick(() => {
-    document.querySelector(`.cap-more-${kind}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.querySelector('.cap-more-pano')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
+}
+/** 技能正文只在能力中心维护（单一入口，避免两处都能改） */
+function goSkillCaps() {
+  void router.push('/ai/assistant-caps?s=skills');
 }
 const CAP_GROUP_HINT: Record<string, string> = {
   平台工具: '会话里随时可用',
@@ -4265,7 +4144,7 @@ async function onSaveToolGate(): Promise<boolean> {
   }
 }
 
-/* ===== 外部工具页签（批2 Q2=A）：MCP 试点服务注册 + 调用审计 ===== */
+/* ===== 外部工具页签（批2 Q2=A）：MCP 试点服务注册 + 工具调用日志 ===== */
 const mcpLoading = ref(false);
 const mcpRows = ref<AssistantMcpServerRow[]>([]);
 const mcpLogRows = ref<AssistantMcpCallLog[]>([]);
@@ -4349,222 +4228,26 @@ function formatMcpTime(t: string): string {
   return isNaN(d.getTime()) ? t : d.toLocaleString('zh-CN', { hour12: false });
 }
 
-/* ===== 5b 批：技能库在线编辑（能力段；与总纲同构的目录+正文，但可编辑） ===== */
-const SKILL_SOURCE_TXT: Record<string, string> = {
-  builtin: '随版内置',
-  'online-overwrite': '在线覆写',
-  'online-new': '在线新增',
-  'builtin-disabled': '内置·已停用',
-  'online-disabled': '新增·已停用'
-};
-const SKILL_ROLE_TXT: Record<string, string> = { member: '成员及以上', publisher: '发布人及以上', admin: '仅管理员' };
-const SKILL_ROLE_LEVEL: Record<string, number> = { member: 0, publisher: 1, admin: 2 };
-
-const SKILL_ROLE_OPTS = [
-  { v: 'member', label: '成员及以上', level: 0 },
-  { v: 'publisher', label: '发布人及以上', level: 1 },
-  { v: 'admin', label: '仅管理员', level: 2 }
-] as const;
-
-const skillLoading = ref(false);
-const skillSaving = ref(false);
-const skillRows = ref<AssistantSkillAdminRow[]>([]);
-const activeSkillId = ref('');
-const skillNewMode = ref(false);
-const skillForm = reactive({
-  skillId: '',
-  displayName: '',
-  description: '',
-  minRole: 'member' as 'member' | 'publisher' | 'admin',
-  body: '',
-  disabled: false
-});
-const activeSkillRow = computed(() => skillRows.value.find((r) => r.skillId === activeSkillId.value) ?? null);
-const activeSourceKey = computed(() => activeSkillRow.value?.source ?? 'online-new');
-/** 在线行存在=可恢复内置/删除；内置基线存在=「谁能用」只升不降约束生效 */
-const hasOnlineRow = computed(() => !!activeSkillRow.value && activeSkillRow.value.source !== 'builtin');
-const isBuiltinRow = computed(() => !!activeSkillRow.value && !!activeSkillRow.value.builtinMinRole);
-const builtinRoleLevel = computed(() => SKILL_ROLE_LEVEL[activeSkillRow.value?.builtinMinRole ?? 'member'] ?? 0);
-
-/* ===== 脏检查（5b 清尾·件3）：技能改一半切走不再静默丢——切技能/新增/离能力段先确认 ===== */
-// 基线取初始快照而不是空串：没进过能力页签时 snapshotSkill() 也不等于 ''，空串会让路由守卫对没碰过表单的人误弹「未保存」
-const skillBaseline = ref(snapshotSkill());
-function snapshotSkill(): string {
-  return JSON.stringify([
-    skillForm.skillId.trim(), skillForm.displayName.trim(), skillForm.description.trim(),
-    skillForm.minRole, skillForm.body, skillForm.disabled
-  ]);
+/* ===== 能力段脏检查：技能库已搬「智能体能力」页，这里只剩能力权限草稿 ===== */
+function confirmLeaveIfDirty(): Promise<boolean> {
+  if (!tgDirty.value) return Promise.resolve(true);
+  return ElMessageBox.confirm('能力权限改动还没保存，离开会丢掉这些改动。', '有未保存的改动',
+    { type: 'warning', confirmButtonText: '离开并丢弃', cancelButtonText: '继续编辑' })
+    .then(() => true)
+    .catch(() => false);
 }
-const skillDirty = computed(() => snapshotSkill() !== skillBaseline.value);
-function markSkillClean() {
-  skillBaseline.value = snapshotSkill();
-}
-/** 未保存时确认离开：真离开返回 true，用户留下返回 false。
- *  page 模式把「能力权限草稿」也算进来（批量勾几行很容易攒下一堆没保存的改动）。 */
-async function confirmLeaveIfDirty(mode: 'skill' | 'page' = 'skill'): Promise<boolean> {
-  const dirty = mode === 'page' ? skillDirty.value || tgDirty.value : skillDirty.value;
-  if (!dirty) return true;
-  const what = skillDirty.value && tgDirty.value ? '技能编辑和能力权限改动都' : skillDirty.value ? '编辑内容还' : '能力权限改动还';
-  try {
-    await ElMessageBox.confirm(`${what}没保存，离开会丢掉这些改动。`, '有未保存的改动',
-      { type: 'warning', confirmButtonText: '离开并丢弃', cancelButtonText: '继续编辑' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function confirmOpenSkill(row: AssistantSkillAdminRow) {
-  if (!(await confirmLeaveIfDirty())) return;
-  openSkill(row);
-}
-/** 题5：整页路由离开也要拦——原来只有页内切技能/切段有确认，点侧边菜单走人时正文（最多 2 万字）直接丢。
- *  只在真有未保存改动时弹，保存后放行；复用同一句确认文案。 */
-onBeforeRouteLeave(async () => {
-  if (!skillDirty.value && !tgDirty.value) return true;
-  return await confirmLeaveIfDirty('page');
-});
-/** 回修：F5/关标签页不走 vue-router，脏状态下同样要拦——浏览器原生提示，文案无法自定义 */
+/** 题5：整页路由离开也要拦——批量勾几行很容易攒下一堆没保存的改动。 */
+onBeforeRouteLeave(async () => (tgDirty.value ? await confirmLeaveIfDirty() : true));
+/** 回修：F5/关标签页不走 vue-router，脏状态下同样要拦 */
 onMounted(() => {
   const onUnload = (e: BeforeUnloadEvent) => {
-    if (!skillDirty.value && !tgDirty.value) return;
+    if (!tgDirty.value) return;
     e.preventDefault();
     e.returnValue = '';
   };
   window.addEventListener('beforeunload', onUnload);
   onUnmounted(() => window.removeEventListener('beforeunload', onUnload));
 });
-async function confirmNewSkill() {
-  if (!(await confirmLeaveIfDirty())) return;
-  newSkill();
-}
-
-async function loadSkillAdmin() {
-  skillLoading.value = true;
-  try {
-    const res = (await listAssistantSkillsAdmin()) as unknown as { data?: AssistantSkillAdminRow[] };
-    skillRows.value = res?.data ?? [];
-    if (!skillNewMode.value) {
-      if (skillRows.value.length && !skillRows.value.some((r) => r.skillId === activeSkillId.value)) {
-        openSkill(skillRows.value[0]);
-      }
-    }
-  } catch {
-    skillRows.value = [];
-  } finally {
-    skillLoading.value = false;
-  }
-}
-
-/** 选中某技能：表单回填当前生效内容（在此之上改动保存=生成在线覆写行） */
-function openSkill(row: AssistantSkillAdminRow) {
-  skillNewMode.value = false;
-  activeSkillId.value = row.skillId;
-  skillForm.skillId = row.skillId;
-  skillForm.displayName = row.displayName || row.skillId;
-  skillForm.description = row.description || '';
-  skillForm.minRole = row.minRole === 'admin' ? 'admin' : row.minRole === 'publisher' ? 'publisher' : 'member';
-  skillForm.body = row.body || '';
-  skillForm.disabled = row.source === 'builtin-disabled' || row.source === 'online-disabled';
-  markSkillClean();
-}
-
-function newSkill() {
-  skillNewMode.value = true;
-  activeSkillId.value = '';
-  skillForm.skillId = '';
-  skillForm.displayName = '';
-  skillForm.description = '';
-  skillForm.minRole = 'member';
-  skillForm.body = '';
-  skillForm.disabled = false;
-  markSkillClean();
-}
-async function cancelNewSkill() {
-  // F2（2026-10-31 深审回修）：新增模式里打了一半的正文（上限 2 万字）也是「未保存的改动」，
-  // 取消新增和切技能/路由离开同口径，先问再丢。
-  if (!(await confirmLeaveIfDirty())) return;
-  skillNewMode.value = false;
-  if (skillRows.value.length) {
-    openSkill(skillRows.value[0]);
-  }
-}
-
-/** 保存（新增/覆写/停用一体，题3=乙写后即时广播生效）；错误人话已由 request 层弹出 */
-async function persistSkill(disabled: boolean) {
-  skillSaving.value = true;
-  try {
-    await saveAssistantSkillAdmin({
-      skillId: skillForm.skillId.trim(),
-      displayName: skillForm.displayName.trim(),
-      description: skillForm.description.trim(),
-      minRole: skillForm.minRole,
-      body: skillForm.body,
-      disabled: disabled ? 1 : 0
-    });
-    skillForm.disabled = disabled;
-    skillNewMode.value = false;
-    ElMessage.success(disabled ? '已保存（仍停用）' : '已保存并生效——下一轮新会话起助手就用新内容');
-    activeSkillId.value = skillForm.skillId.trim();
-    // F7（2026-10-31 复审回修）：保存一成功立刻清脏——列表刷新是网络往返，期间走人会被守卫误弹「未保存」
-    markSkillClean();
-    await loadSkillAdmin();
-  } catch {
-    /* 校验人话报错已由 request 层弹出 */
-  } finally {
-    skillSaving.value = false;
-  }
-}
-function onSaveSkill() {
-  void persistSkill(skillForm.disabled);
-}
-function disableSkill() {
-  ElMessageBox.confirm(
-    `停用后「${skillForm.displayName || skillForm.skillId}」对本租户全员藏起（下一轮新会话起），随时可重新启用。继续？`,
-    '停用技能',
-    { type: 'warning', confirmButtonText: '停用', cancelButtonText: '再想想' }
-  )
-    .then(() => void persistSkill(true))
-    .catch(() => undefined);
-}
-function enableSkill() {
-  void persistSkill(false);
-}
-/** 恢复内置原文（有内置基线）/ 彻底删除（纯在线新增）——都走删本租户在线行 */
-async function onRestoreSkill() {
-  const row = activeSkillRow.value;
-  if (!row) {
-    return;
-  }
-  // F2（2026-10-31 深审回修）：恢复/删除都会整份重灌表单，未保存编辑会静默丢——
-  // 与切技能/新增/路由离开同一条脏检查，先问再动。
-  if (!(await confirmLeaveIfDirty())) return;
-  const restoreBuiltin = !!row.builtinMinRole;
-  ElMessageBox.confirm(
-    restoreBuiltin
-      ? `删掉本租户对「${row.displayName || row.skillId}」的在线改动，恢复出厂内置原文（下一轮新会话起）。继续？`
-      : `「${row.displayName || row.skillId}」是纯在线新增，删除后彻底消失（没有内置原文可恢复）。继续？`,
-    restoreBuiltin ? '恢复内置原文' : '删除在线技能',
-    { type: 'warning', confirmButtonText: restoreBuiltin ? '恢复内置' : '彻底删除', cancelButtonText: '再想想' }
-  )
-    .then(async () => {
-      skillSaving.value = true;
-      try {
-        await deleteAssistantSkillAdmin(row.skillId);
-        ElMessage.success(restoreBuiltin ? '已恢复内置原文' : '已删除');
-        await loadSkillAdmin();
-        // 恢复内置后该技能仍在列表（内置层露出）——重开表单刷掉残留的已删在线行内容
-        const fresh = skillRows.value.find((r) => r.skillId === row.skillId);
-        if (fresh) {
-          openSkill(fresh);
-        }
-      } catch {
-        /* 人话报错已由 request 层弹出 */
-      } finally {
-        skillSaving.value = false;
-      }
-    })
-    .catch(() => undefined);
-}
 
 /** 四段导航的懒加载（总览首屏已带齐数字/健康/能力快照，其余段进到才拉）。
  *  三审 P1：按各段权限分别收口——单一权限角色进段不该对无权端点连发请求（每条 403 都会弹通知）。 */
@@ -4579,7 +4262,6 @@ function onTabChange(name: string | number) {
     if (tgRows.value.length === 0 && !tgLoading.value) void loadToolGate();
     if (panoSegments.value.length === 0 && !panoLoading.value) void loadPanorama();
     if (mcpRows.value.length === 0 && !mcpLoading.value) void loadMcpServers();
-    if (skillRows.value.length === 0 && !skillLoading.value) void loadSkillAdmin();
   }
   if (name === 'rules' && canConfig.value && quotaRows.value.length === 0 && !quotaLoading.value) {
     void loadQuotaPage();
@@ -5000,6 +4682,8 @@ onMounted(() => {
     // 额度三级管控批（Q21=1）：档位按钮的「周池 ÷ 7 ÷ 在册人数」需要一个数据底座
     void loadCreditTierBasis();
   }
+  // 深链 ?tab=ops（Q7 能力中心「打开完整日志」）：首屏加载后补一次该段的懒加载
+  if (tab.value !== 'overview') onTabChange(tab.value);
 });
 </script>
 
@@ -7025,7 +6709,7 @@ onMounted(() => {
       margin-left: 0;
     }
   }
-  /* 低频编辑区（技能库/行为总纲）：标题本身就是出口，默认收起 */
+  /* 低频编辑区（行为总纲）：标题本身就是出口，默认收起 */
   .cap-fold .cap-fold-head {
     align-items: center;
     justify-content: flex-start;

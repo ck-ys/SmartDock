@@ -306,6 +306,7 @@
         :sending="state.sending"
         :blocked="!!pendingAsk"
         :draft-scope="draftScope"
+        :col-max="variant === 'agent' ? 672 : undefined"
         @draft-change="draftText = $event"
         @send="onSend"
         @stop="onStop"
@@ -859,7 +860,16 @@ onBeforeUnmount(() => {
   mqFpWide.removeEventListener('change', syncFpWide);
 });
 
-watch(() => state.threadId, (id) => filePanel.setThread(id), { immediate: true });
+// 草稿会话的 threadId 是客户端先铸的，会话行还没落库——此时拉文件清单必 404（新会话/刷新后每次访问都报）。
+// 以 draftMode 为准映射成 null；第一句发出去 draftMode 翻 false 后，同一个 threadId 才真正挂上。
+// 但 draftMode 翻 false 发生在请求发出时、后端 ensureConversation 落库之前，仍会 404——所以发送中只挂
+// threadId 不拉清单，等 sending 结束再补（2026-12-11 批2 审查 P2-1；发送中打开文件栏时由 openList 拉，
+// 那时会话已落库）。watch 的 sending 依赖就是为这次补拉。
+watch(
+  () => [state.draftMode ? '' : state.threadId, state.sending] as const,
+  ([id, sending]) => filePanel.setThread(id, { eagerList: !sending }),
+  { immediate: true }
+);
 
 /** 会写文件的工具：写 / 改 + 文档工具箱（写文件总板 v1.2 Q6-1：另存的新文件同样要进清单和右栏） */
 function isFileWriteStep(name: string | undefined): boolean {
@@ -1648,6 +1658,10 @@ async function restoreSession(threadId: string, draft?: string, title?: string) 
 defineExpose({
   newSession: onNewSession,
   openConversation,
+  /** Q5-1 手机档：顶栏「历史会话」按钮打开左栏抽屉（≤992 时 .side 变 mobile-open 抽屉） */
+  openSide: () => {
+    sideOpen.value = true;
+  },
   restoreSession,
   /** 当前会话 threadId（设置页往返时记快照用；空态=空串） */
   currentThreadId: computed(() => state.threadId || ''),
@@ -1912,6 +1926,33 @@ defineExpose({
       padding: 0 8px 10px;
     }
   }
+
+  /* Q5-1（2026-12-11）：工作台独立壳——整页平铺，左栏贴窗口边、主区不再套一张带边框的白卡。
+     只挂在 .ws-in-agent 上，业务会话页（/ai/assistant）仍用原来的 12px 呼吸位 + 白卡。
+     侧栏底色用 --el-fill-color：亮色正好 #f0f0f0，深色各皮肤自动跟（T7 #1a1a1a / 深色 #2b2b2b），
+     不写死 #f0f0f0 是为了不把深色档刷成浅色板。字号 14 是 Q5 基准（13 只留给元信息）。 */
+  &.ws-in-agent {
+    padding: 0;
+    gap: 0;
+
+    .side {
+      margin: 0;
+      background: var(--el-fill-color);
+      font-size: 14px;
+    }
+    .main {
+      border: 0;
+      /* 圆角不再显式清零：底色透明 + 无边框后圆角不可见，
+         留着还会多一条档外字面量（令牌门禁抓的就是这种） */
+      background: transparent;
+    }
+    .ag-nav > a,
+    .ag-nav > span,
+    .ag-nav > button,
+    .ag-new {
+      font-size: 14px;
+    }
+  }
   /* R4 二改：分组头=小字+计数徽标（孤零零灰字升级，计数一眼读出每组几条） */
   .grp {
     display: flex;
@@ -2155,6 +2196,15 @@ defineExpose({
 
     .main-hd {
       display: none;
+    }
+    /* Q5-1（2026-12-11）：.chat-stage 是 .dcs-flow 外层的伸缩宿主（下方 .main :deep(.chat-stage)
+       给了 flex:1）。只把内层 .dcs-flow 压成 0 高，外层仍吃满余高——空态就留着 300+px 空白，
+       整组被顶到上半屏。两层一起塌掉，标题/输入框/chips 才作为一组真正居中。 */
+    :deep(.chat-stage) {
+      flex: 0 0 0;
+      min-height: 0;
+      height: 0;
+      overflow: hidden;
     }
     /* 会话区是 MsgFlow 的根节点，用 :deep 穿透（同下方 992 断点的写法）。
        visibility:hidden 是兜底：万一哪天 height:0 被别的规则盖掉，里面的按钮也不会被 Tab 到 */
@@ -2529,7 +2579,8 @@ html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
       padding-right: 0;
 
       /* 批3.6：手机档空态不能沿用桌面的「居中 + 收起标题条」——
-         ① 标题条里的「历史会话」是手机唯一能打开抽屉的入口，收掉就没路了；
+         ① 会话页 variant 里标题条的「历史会话」是手机主要打开抽屉的入口；
+            /agent 工作台另有顶栏入口（batch2 已加），两者都别把入口藏没；
          ② 三张技能卡竖排比一屏高，居中会被 .main 的 overflow:hidden 切掉。
          所以手机档改成从顶部顺排 + 整列可滚：输入框仍在首屏，卡片往下滚就能看全。 */
       &.ag-empty {
@@ -2540,21 +2591,11 @@ html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
            空态面板是隐藏的，两边一起清干净，否则内容列会被整体右推 */
         padding-left: 0;
 
-        /* DOM 里标题槽位在标题条之前（桌面档标题条是收起的，看不出来）；
-           手机档标题条要显示，必须用 order 提回最顶，否则「历史会话」入口会掉到标题下面。
-           但标题条里的「新会话」四个字与下面的 h1 重复，空态只留按钮不留字。
-           sticky 是必须的：这张条是手机上唯一能打开会话抽屉的入口，往下滚看技能卡时不能滚丢。 */
+        /* Q5-1（2026-12-11）：手机档顶栏已有常驻「历史会话」按钮（agent/index.vue），
+           空态标题条不再承担入口职责——旧口径（2026-11-09）留它是因为它是手机唯一入口，
+           现在入口搬到顶栏，这条重复的「历史会话」行收掉（板 图 Q5-2 只有顶栏一个入口）。 */
         .main-hd {
-          display: flex;
-          order: -1;
-          position: sticky;
-          top: 0;
-          z-index: 3;
-          padding: 8px 12px;
-
-          > span {
-            display: none;
-          }
+          display: none;
         }
       }
 

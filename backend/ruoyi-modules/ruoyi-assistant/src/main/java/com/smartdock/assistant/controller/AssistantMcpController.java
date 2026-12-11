@@ -8,6 +8,8 @@ import com.smartdock.assistant.domain.model.McpServer;
 import com.smartdock.assistant.mapper.McpCallLogMapper;
 import com.smartdock.assistant.service.McpServerConfigService;
 import org.dromara.common.core.domain.R;
+import org.dromara.common.core.utils.StringUtils;
+import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -59,8 +61,8 @@ public class AssistantMcpController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/member-list")
     public R<java.util.List<McpMemberRow>> memberList() {
-        String dynamic = org.dromara.common.tenant.helper.TenantHelper.getTenantId();
-        String tenantId = org.dromara.common.core.utils.StringUtils.isNotBlank(dynamic)
+        String dynamic = TenantHelper.getTenantId();
+        String tenantId = StringUtils.isNotBlank(dynamic)
             ? dynamic : LoginHelper.getTenantId();
         var cfg = assistantConfigService.effective(tenantId);
         java.util.Map<String, String> gate = cfg.toolGate();
@@ -97,7 +99,7 @@ public class AssistantMcpController extends BaseController {
                 .warn("[MCP] 成员工具名读取失败，本次只回服务清单", e);
         }
         java.util.List<McpMemberRow> rows = new java.util.ArrayList<>();
-        for (McpServer s : org.dromara.common.tenant.helper.TenantHelper.ignore(mcpServerConfigService::listAll)) {
+        for (McpServer s : TenantHelper.ignore(mcpServerConfigService::listAll)) {
             if (!"1".equals(s.getEnabled())) {
                 continue;
             }
@@ -105,8 +107,8 @@ public class AssistantMcpController extends BaseController {
             // 「租户管理员」，这个端点会跟着对他开放。listAll() 是 TenantHelper.ignore 下的
             // 全平台行，原样返回等于把别家的 MCP 服务名 / 命令 / 参数 / 地址 / 请求头键名全露出去。
             // 写操作本来就有 requireSuperAdmin 挡着，读面在这里按租户收窄：非超管只看本租户的行。
-            // tenant_id 为空的历史行按「平台级」处理，只给超管看
-            if (!LoginHelper.isSuperAdmin() && !tenantId.equals(s.getTenantId())) {
+            // tenant_id 为空的历史行按「平台级」处理，只给超管看；非超管在拿不到租户时也不能放行 null 行
+            if (!LoginHelper.isSuperAdmin() && (tenantId == null || !tenantId.equals(s.getTenantId()))) {
                 continue;
             }
             String override = gate == null ? null : gate.get("mcp:" + s.getServerName());
@@ -143,8 +145,15 @@ public class AssistantMcpController extends BaseController {
     public R<List<McpServerRow>> list() {
         // 三审 P2：平台级配置的取数口径与 member-list 统一——save() 恒写 000000 租户，
         // 超管切到别家租户后若不 ignore，管理清单会空而成员清单照旧有行，自相矛盾
-        List<McpServerRow> rows = org.dromara.common.tenant.helper.TenantHelper
-            .ignore(mcpServerConfigService::listAll).stream().map(s -> new McpServerRow(
+        // 2026-12-11 批 3 审查 P1：只有 config 的非超管（如租户管理员）也会调本端点，
+        // 全平台行不能给他；与 member-list 同口径，非超管只看本租户的行。
+        String dynamic = TenantHelper.getTenantId();
+        String tenantId = StringUtils.isNotBlank(dynamic)
+            ? dynamic : LoginHelper.getTenantId();
+        List<McpServerRow> rows = TenantHelper
+            .ignore(mcpServerConfigService::listAll).stream()
+            .filter(s -> LoginHelper.isSuperAdmin() || (tenantId != null && tenantId.equals(s.getTenantId())))
+            .map(s -> new McpServerRow(
             s.getId(), s.getServerName(), s.getDisplayName(), s.getTransportType(),
             s.getCommand(), s.getArgs(), s.getUrl(),
             // G4-#1：落库是 ENC_ 密文——先解密再取键名（service 内同款显式解密，与挂载链路一致）

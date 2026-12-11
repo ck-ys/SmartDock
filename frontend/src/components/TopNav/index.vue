@@ -65,19 +65,23 @@ const topMenus = computed(() => {
 const childrenMenus = computed(() => {
   const childrenMenus: RouteRecordRaw[] = [];
   routers.value.map((router) => {
-    router.children?.forEach((item) => {
-      if (item.parentPath === undefined) {
-        if (router.path === '/') {
-          item.path = '/' + item.path;
-        } else {
-          if (!isHttp(item.path)) {
-            item.path = router.path + '/' + item.path;
+        router.children?.forEach((item) => {
+          if (item.parentPath === undefined) {
+            if (item.path === '#') {
+              // 分组标题节点（path='#'）不参与 URL 拼接：拼成 /system/# 后 SidebarItem 的
+              // `item.path === '#'` 分支失效，子项会算成 /system/#/user/user，点谁都是静默跳错页
+              // （2026-12-11 回归席 P1）。parentPath 记住顶级路径，供侧栏算子项绝对地址。
+            } else if (router.path === '/') {
+              item.path = '/' + item.path;
+            } else {
+              if (!isHttp(item.path)) {
+                item.path = router.path + '/' + item.path;
+              }
+            }
+            item.parentPath = router.path;
           }
-        }
-        item.parentPath = router.path;
-      }
-      childrenMenus.push(item);
-    });
+          childrenMenus.push(item);
+        });
   });
   return constantRoutes.concat(childrenMenus);
 });

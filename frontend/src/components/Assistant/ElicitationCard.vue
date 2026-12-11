@@ -1,8 +1,9 @@
 <template>
+  <CardShell>
   <div ref="rootEl" class="dcs-elicit" tabindex="-1" role="dialog" :aria-label="`外部工具反问（${card.serverName || '未知服务'}）`">
     <div class="ch">
       <span class="ch-ic"><IconSpan name="help" /></span>
-      <b>外部工具反问</b>
+      <b class="card-title">外部工具反问</b>
       <span class="ch-srv">{{ card.serverName }}</span>
       <span class="ch-ttl" :class="{ urgent: remainMs < 60_000 }" title="超时未作答将自动关闭（该工具收不到答案）">{{
         remainText
@@ -70,6 +71,7 @@
     </div>
     <p v-if="errText" class="ew foot">{{ errText }}</p>
   </div>
+  </CardShell>
 </template>
 
 <script setup lang="ts">
@@ -92,6 +94,7 @@
 import type { AssistantElicitationCard } from '@/api/smartdock/assistant';
 import { answerElicitation } from '@/api/smartdock/assistant';
 import IconSpan from './IconSpan.vue';
+import CardShell from './CardShell.vue';
 
 const props = defineProps<{ card: AssistantElicitationCard; threadId: string }>();
 const emit = defineEmits<{ done: [id: string] }>();
@@ -264,9 +267,6 @@ async function submit(action: 'accept' | 'decline' | 'cancel') {
 <style lang="scss" scoped>
 /* 视觉语言对齐 ConfirmCard（dcs-confirm 家族）：同卡头/按钮/字段行基调 */
 .dcs-elicit {
-  border: 1px solid var(--app-border);
-  border-radius: 10px;
-  background: var(--app-surface);
   padding: 10px 14px;
   display: flex;
   flex-direction: column;

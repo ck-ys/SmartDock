@@ -32,7 +32,7 @@
       <AccessGuideCard class="empty-guide__card" variant="onboard" />
       <div class="empty-guide__foot">
         <el-button :loading="!sourcesReady" @click="reloadAll">重新检测</el-button>
-        <span v-if="!canTestSend" class="empty-guide__hint">数据接入由管理员在「引擎与运维」里配置</span>
+        <span v-if="!canTestSend" class="empty-guide__hint">数据接入由管理员在「系统 → 运行监控 → 引擎运维」里配置</span>
       </div>
     </el-card>
 
@@ -62,11 +62,12 @@
         </div>
       </div>
 
+      <ListState :loading="loading && !rows.length" :error="listError" :empty="false" @retry="loadList">
       <el-table v-loading="loading" class="ui-table dcs-table-only" :data="rows" row-key="subjectId">
         <template #empty>
           <div class="ui-empty">
             <p class="ui-empty__title">{{ identity === 'user' ? '本单位还没有用户' : '这个身份下还没有数据' }}</p>
-            <p class="ui-empty__hint">{{ identity === 'user' ? '请先在系统管理里创建用户' : '接入对应身份的业务事件后，出现在这里' }}</p>
+            <p class="ui-empty__hint">{{ identity === 'user' ? '请先在「系统 → 后台管理 → 用户管理」里创建用户' : '接入对应身份的业务事件后，出现在这里' }}</p>
           </div>
         </template>
         <el-table-column label="用户" min-width="200">
@@ -151,6 +152,7 @@
           <el-button v-else size="small" @click="openGuide(row)">引导</el-button>
         </template>
       </mobile-row-list>
+      </ListState>
       <pagination v-show="total > 0" v-model:page="query.pageNum" v-model:limit="query.pageSize" :total="total" @pagination="loadList" />
     </el-card>
 
@@ -248,6 +250,7 @@ import { useSourceEmpty, invalidateSources, ensureSources } from '@/composables/
 import ReviewPanel from './review/ReviewPanel.vue';
 import AccessGuideCard from './AccessGuideCard.vue';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import ListState from '@/components/ListState/index.vue';
 import TableColumnSettings from '@/components/TableColumnSettings/index.vue';
 import { readHiddenColumns, type TableColumnOption } from '@/components/TableColumnSettings/table-columns';
 
@@ -370,10 +373,12 @@ const loadOverview = async () => {
   overview.value = await getOverview('dcs', identity.value);
 };
 let listSeq = 0;
+const listError = ref(false);
 const loadList = async () => {
   // 三审 dspro P2: 请求栅栏——身份快速来回切时, 后到的旧身份响应不得覆盖新身份的列表
   const seq = ++listSeq;
   loading.value = true;
+  listError.value = false;
   try {
     const res = await pageSubjectMainView({
       subjectType: identity.value,
@@ -384,6 +389,12 @@ const loadList = async () => {
     if (seq !== listSeq) return;
     rows.value = res.rows;
     total.value = res.total;
+  } catch (e) {
+    if (seq !== listSeq) return;
+    console.warn('[profile] 画像列表加载失败:', e);
+    listError.value = true;
+    rows.value = [];
+    total.value = 0;
   } finally {
     if (seq === listSeq) loading.value = false;
   }
@@ -403,7 +414,7 @@ const resetQuery = () => {
   loadList();
 };
 const goDetail = (row: ProfileMainViewRow) =>
-  router.push(`/insight/profile-detail/${row.subjectId}?subjectType=${encodeURIComponent(row.subjectType || 'user')}`);
+  router.push(`/insight/profile-detail/dcs/${row.subjectId}?subjectType=${encodeURIComponent(row.subjectType || 'user')}`);
 
 // ---------------------------------------------------------------- 查看依据
 const basisVisible = ref(false);

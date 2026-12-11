@@ -85,6 +85,8 @@
         :show-think="state.showThink"
         :active-plan-id="activePlanId"
         :plan-busy="planBusy"
+        :auto-load-diffs="false"
+        :thread-busy="state.sending"
         @plan-confirm="(id) => emit('plan-confirm', id)"
         @plan-adjust="(id, text) => emit('plan-adjust', id, text)"
         @plan-cancel="(id) => emit('plan-cancel', id)"

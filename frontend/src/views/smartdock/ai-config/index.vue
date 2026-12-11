@@ -69,7 +69,8 @@
           >
           AI 助手对话默认在「AI 助手管理」设；后台 AI 默认（画像/诊断/评分/字段生成）已搬到「用户画像 → 画像设置」里设；本页卡的 ★ 只作接口回退兜底
         </el-alert>
-        <div v-loading="loading" class="vendor-center">
+        <ListState v-if="loadError" :error="true" @retry="getList" />
+        <div v-else v-loading="loading" class="vendor-center">
           <aside class="vc-nav">
             <div class="vc-nav-head">
               <span>厂商</span>
@@ -921,7 +922,7 @@
                       <div class="field-hint" style="margin: 0">
                         改到「积分套餐 → 模型倍率」统一调了——那里按官方价自动带出相对价，手工系数也只有一个入口。
                       </div>
-                      <el-button link type="primary" size="small" @click="router.push('/ai-credit')">去调 →</el-button>
+                      <el-button link type="primary" size="small" @click="router.push('/tenant/ai-credit')">去调 →</el-button>
                     </el-form-item>
                   </el-col>
                 </el-row>
@@ -1360,6 +1361,7 @@
 import { InfoFilled, Loading, Plus } from '@element-plus/icons-vue';
 import { isBusinessErrorCode } from '@/utils/businessError';
 import ProviderLogo from './ProviderLogo.vue';
+import ListState from '@/components/ListState/index.vue';
 import DocDomainPanel from './DocDomainPanel.vue';
 import {
   addAiConfig,
@@ -1436,6 +1438,7 @@ import { useUserStore } from '@/store/modules/user';
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 
 const loading = ref(true);
+const loadError = ref(false);
 const buttonLoading = ref(false);
 const showSearch = ref(true);
 const total = ref(0);
@@ -2716,6 +2719,7 @@ const remoteTenantSearch = async (query: string) => {
 
 const getList = async () => {
   loading.value = true;
+  loadError.value = false;
   try {
     const res = (await listAiConfig(queryParams.value)) as any;
     configList.value = res.rows || [];
@@ -2727,6 +2731,11 @@ const getList = async () => {
     // 8+=B(2026-10-15 拍板)：钥匙入口角标——不点开管理钥匙也能扫一眼每家厂商钥匙健康
     void loadKeyBadges(vendorGroups.value);
     await refreshBalances();
+  } catch (e) {
+    console.warn('[ai-config] 模型与钥匙列表加载失败:', e);
+    loadError.value = true;
+    configList.value = [];
+    total.value = 0;
   } finally {
     loading.value = false;
   }

@@ -19,7 +19,12 @@
           @pointerdown.capture="armMenuTouch"
           @keydown.capture="(e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && armMenuTouch()"
         >
-          <sidebar-item v-for="(r, index) in sidebarRouters" :key="r.path + index" :item="r" :base-path="r.path" />
+          <sidebar-item
+            v-for="(r, index) in sidebarRouters"
+            :key="r.path + index"
+            :item="r"
+            :base-path="r.path === '#' ? (r as any).parentPath || '' : r.path"
+          />
         </el-menu>
       </transition>
     </el-scrollbar>

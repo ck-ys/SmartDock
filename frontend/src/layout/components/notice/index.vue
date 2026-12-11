@@ -42,7 +42,7 @@ const announcementUnread = computed(() => announcementStore.state.unreadCount);
 
 const goAnnouncement = () => {
   announcementStore.refreshUnreadCount();
-  router.push('/support/announcement');
+  router.push('/system/announcement');
 };
 
 const isRead = (item: NoticeItem) => !isNoticeUnread(item);
@@ -59,7 +59,7 @@ const onNewsClick = async (item: NoticeItem) => {
 };
 
 const goNoticeCenter = () => {
-  router.push('/notice');
+  router.push('/smartdock/notice');
 };
 
 onMounted(() => {

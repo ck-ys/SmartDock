@@ -81,9 +81,11 @@ const generateRoutes = (routes: RouteRecordRaw[], basePath = '', prefixTitle: st
   routes.forEach((r) => {
     // skip hidden router
     if (!r.hidden) {
-      const p = r.path.length > 0 && r.path[0] === '/' ? r.path : '/' + r.path;
+      // '#' 分组标题不占 URL 段（UI 批 1）：子项仍挂在上一级路径下，别拼成 /system/#/user
+      const isGroup = r.path === '#';
+      const p = !isGroup && r.path.length > 0 && r.path[0] === '/' ? r.path : '/' + r.path;
       const data: any = {
-        path: !isHttp(r.path) ? getNormalPath(basePath + p) : r.path,
+        path: isGroup ? basePath : !isHttp(r.path) ? getNormalPath(basePath + p) : r.path,
         icon: r.meta?.icon,
         title: [...prefixTitle]
       };
