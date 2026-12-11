@@ -1,0 +1,27 @@
+%% 智能体运行时：一次请求的完整链路（接入 → ReAct → 工具 → 输出）
+flowchart TB
+  A1["Composer（Vue）<br/>输入 · @任务 · 附件"]
+  A2["鉴权闸 + 16K 输入闸<br/>未登录 → 真实 401"]
+  A3["POST /agui/run/{agentId}<br/>内置 smartdock-assistant"]
+  B1["Model 调用（单步推理）"]
+  B2["Model 装饰器链<br/>思考档 · 技能 · 日期 · 记忆 · PII · 计费"]
+  B3["工具决策<br/>tool_calls 或 finish"]
+  C1["权限与门控<br/>roleLevel · 权限三态 · 配置开关"]
+  C2["平台工具（6）<br/>search · attachment · plan<br/>todo · memory · skill"]
+  C3["业务工具 SPI（demo 4）<br/>tasks · todos · submissions · create"]
+  C4["HITL 写操作确认<br/>确认后执行"]:::accent
+  C5["结果净化<br/>PII 脱敏 · 注入打标"]
+  D1["AGUI 事件流（28 类）<br/>TEXT / TOOL_CALL / CUSTOM"]
+  D2["SSE 增量渲染 · 首帧即时到达"]
+  D3["前端状态机<br/>消息 · 计划卡 · TODO · 数据卡"]
+  D4["持久化与审计<br/>会话 · 用量 · 工具留痕 · 计费"]
+  A1 --> A2 --> A3 --> B1 --> B2 --> B3
+  B3 --> C1 --> C2
+  C1 --> C3
+  C2 --> C4
+  C3 --> C4
+  C4 --> C5 --> B1
+  B3 -->|"最终回答"| D1
+  D1 --> D2 --> D3
+  D1 --> D4
+  classDef accent fill:#e5533d,stroke:#e5533d,color:#ffffff;

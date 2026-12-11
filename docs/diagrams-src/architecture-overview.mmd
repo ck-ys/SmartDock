@@ -1,0 +1,30 @@
+%% 技术架构简版：两个可独立复用的引擎 + 一个内置 demo；平台能力是底座，不是胶水
+flowchart TB
+  C["客户端 · Vue 3.5 SPA<br/>画像 · 助手 · 任务 · 文件安全 · 系统管理"]
+  C -->|"REST / SSE · JSON"| S
+  subgraph S["后端 · Spring Boot 3.5 · ruoyi-admin（Java 21）· 单体多模块 · 同进程"]
+    direction LR
+    subgraph P["用户画像 · 可独立复用"]
+      direction TB
+      P1["事件入口<br/>ProfileEventPublisher"] --> P2["维度计算<br/>6 算子 · 时间窗"] --> P3["快照与重算<br/>版本化 · 可回放"]
+    end
+    subgraph D["内置 demo · 示例 + 事件源"]
+      direction TB
+      D1["任务与字段<br/>发布 → 填报 → 审核"] --> D2["状态机<br/>DRAFT / COLLECTING / CLOSED"] --> D3["事件适配器<br/>业务动作 → 画像事件"]
+    end
+    subgraph A["智能体运行时 · 可独立复用"]
+      direction TB
+      A1["按 agentId 注册<br/>工厂路由 · 租户隔离"] --> A2["ReAct 工具循环<br/>6 工具 + 业务 SPI"] --> A3["AGUI 流式输出<br/>28 类事件 · SSE"]
+    end
+    P ~~~ D
+    D ~~~ A
+  end
+  S --> B["平台基线：多租户 · 权限 · 计费 · 文件安全 · 风控 · 调度 · 监控 · 对象存储"]
+  B --> DATA
+  subgraph DATA["数据与外部服务"]
+    direction LR
+    DS1[("PostgreSQL 17<br/>业务 · 画像 · 计费账本")]
+    DS2[("Redis 7<br/>会话 · 缓存 · 锁 · 限流")]
+    DS3[("MinIO / S3<br/>附件对象存储")]
+    DS4["模型供应商<br/>OpenAI 兼容 · 19 预置 + 自定义"]
+  end

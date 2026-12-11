@@ -1,0 +1,39 @@
+%% 技术架构（代码视角）：模块分层与依赖方向；跨模块协作经 admin 组合根收口
+flowchart TB
+  subgraph FE["前端 · Vue 3.5 + Element Plus"]
+    direction LR
+    F1["views/smartdock/*<br/>mission · todo · audit · notice · dashboard · profile"]
+    F2["api/smartdock/core/*<br/>契约层 · 与后端端点一一对应"]
+  end
+  subgraph ADMIN["ruoyi-admin · 组合根"]
+    direction LR
+    AD1["web/adapter/*<br/>跨模块端口适配<br/>通知桥 · 审核探针"]
+  end
+  subgraph MOD["ruoyi-modules"]
+    direction LR
+    M1["ruoyi-mission<br/>微核心 · 不依赖兄弟模块<br/>任务 / 提交 / 审核 / 通知"]
+    M2["ruoyi-profile-engine<br/>事件 · 维度 · 快照"]
+    M3["ruoyi-file-security<br/>端口依赖 system + risk"]
+    M4["ruoyi-assistant<br/>ReActAgent · 工具 · AGUI"]
+    M5["ruoyi-risk · ai-billing · job<br/>风控 · 计费 · 调度"]
+  end
+  subgraph COMMON["ruoyi-common/*"]
+    direction LR
+    CM1["mybatis · satoken · redis · oss<br/>excel · log · web · core"]
+  end
+  subgraph DATA["数据与外部服务"]
+    direction LR
+    D1[("PostgreSQL 17")]
+    D2[("Redis 7")]
+    D3[("MinIO / S3")]
+    D4["模型供应商<br/>OpenAI 兼容"]
+  end
+  FE -->|"REST / SSE"| ADMIN
+  ADMIN --> M1
+  ADMIN --> M2
+  ADMIN --> M4
+  MOD --> COMMON
+  COMMON --> DATA
+  R["依赖铁律<br/>微核心不 import 任何兄弟模块<br/>跨模块 = 端口接口在消费方<br/>实现落在 admin 组合根"]:::rule
+  COMMON -.-> R
+  classDef rule fill:none,stroke:#e5533d,stroke-width:1.6px,color:#b45309;

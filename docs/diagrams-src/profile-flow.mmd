@@ -1,0 +1,14 @@
+%% 用户画像：事件 → 指标 → 快照（业务动作只负责发事件）
+flowchart LR
+  A["业务动作<br/>task.published 等"] --> P["ProfileEventPublisher<br/>统一事件门面"]
+  P --> E[("profile_event<br/>追加写入 · JSONB<br/>eventUid 幂等")]
+  E --> R["维度取数 + 打分<br/>按主体 · 窗口 · 算子"]
+  R --> S[("profile_score_snapshot<br/>写快照 · 画像页与助手数据卡读取")]:::accent
+  subgraph RULE["规则模型（calc_config）"]
+    direction TB
+    R1["算子 6 种<br/>COUNT · DISTINCT<br/>SUM · AVG · RATE"]
+    R2["窗口 · 打分 · 缺失<br/>all / rolling-Nd<br/>linear / bucket"]
+    R1 --> R2
+  end
+  RULE -.-> R
+  classDef accent fill:#e5533d,stroke:#e5533d,color:#ffffff;

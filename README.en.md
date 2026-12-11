@@ -19,6 +19,17 @@ Under the hood, agents are registered by `agentId` and run a ReAct tool loop. Bu
 
 > This is a summary. The full documentation, screenshots, and operational details are in Chinese: **[README.md](README.md)**.
 
+## Architecture at a glance
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panorama-dark.svg">
+    <img src="docs/images/panorama.svg" alt="SmartDock product panorama: workbench, admin console and business systems; the AI assistant engine and the user-profile engine run in one process and stay independent; the platform baseline sits underneath; tool SPI and business events are the two connecting lines." width="100%">
+  </picture>
+</p>
+
+Two independently reusable engines run in the same process: business systems feed events to the profile engine, business capabilities plug into the assistant through the tool SPI, and neither engine depends on the other. Details: [architecture.md](docs/architecture.md) (Chinese).
+
 ## What you get
 
 **Agent workbench**
@@ -34,6 +45,23 @@ Under the hood, agents are registered by `agentId` and run a ReAct tool loop. Bu
 - **User profiles**: events → dimensions → scoring → segments → review; replayable snapshots
 - **Analytics**: session reconstruction, funnels, retention, CSV backfill
 - **Platform baseline**: multi-tenancy, permissions, billing, audit, file security, scheduling, monitoring
+
+## Three key flows
+
+- **Human-in-the-loop writes**: read-only tools run directly; writes stop at an approval card and only execute after confirmation — [hitl-flow.svg](docs/images/hitl-flow.svg)
+- **Sandbox (off by default)**: scripts run in a one-shot, non-root container with a read-only root, allow-listed commands, and time/memory limits — [sandbox-flow.svg](docs/images/sandbox-flow.svg)
+- **Deployment topology**: browser → frontend → backend → PostgreSQL / Redis / MinIO; the model provider is called after PII redaction; the sandbox is optional — [deploy-topology.svg](docs/images/deploy-topology.svg)
+
+## How it compares
+
+| Project | Focus | How SmartDock differs |
+|---------|-------|-----------------------|
+| Dify | LLM app platform | Your business stays in your own system; capabilities plug in through a tool SPI |
+| n8n | Workflow automation | Conversation + workspace first; no flow canvas |
+| LibreChat | Multi-user AI chat | Real business tools, write approval and a profile engine |
+| Open WebUI | Local model frontend | Built for business-system integration, not model management |
+
+> Positioning only — no ranking and no feature-count comparison. Verified 2026-12.
 
 ## Quick start
 

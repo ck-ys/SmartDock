@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" width="1280" height="520" role="img" aria-label="SmartDock 产品全景：智能体工作台、管理台与业务系统三个入口；AI 助手引擎与用户画像引擎在同一进程内互不依赖；平台底座承托；工具 SPI 与业务事件是两条连接线">
+  <defs>
+    <marker id="pa-ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#111827"/></marker>
+    <marker id="pa-ar-c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#e5533d"/></marker>
+  </defs>
+  <rect width="1280" height="520" fill="#ffffff"/>
+
+  <rect x="48" y="28" width="300" height="62" rx="10" fill="#111827"/>
+  <text x="198" y="66" text-anchor="middle" font-size="22" font-weight="600" fill="#ffffff" font-family="Segoe UI,Microsoft YaHei">智能体工作台</text>
+
+  <rect x="372" y="28" width="210" height="62" rx="10" fill="#ffffff" stroke="#111827" stroke-width="2.2"/>
+  <text x="477" y="66" text-anchor="middle" font-size="22" fill="#111827" font-family="Segoe UI,Microsoft YaHei">管理台</text>
+
+  <rect x="906" y="28" width="326" height="62" rx="10" fill="#ffffff" stroke="#111827" stroke-width="2.2"/>
+  <text x="1069" y="66" text-anchor="middle" font-size="22" fill="#111827" font-family="Segoe UI,Microsoft YaHei">业务系统</text>
+
+  <rect x="48" y="168" width="500" height="150" rx="12" fill="#ffffff" stroke="#111827" stroke-width="2.6"/>
+  <text x="76" y="208" font-size="24" font-weight="700" fill="#111827" font-family="Segoe UI,Microsoft YaHei">AI 助手引擎</text>
+  <text x="76" y="242" font-size="18" fill="#6b7280" font-family="Segoe UI,Microsoft YaHei">AgentScope · ReAct 工具循环 · 技能三层装载</text>
+  <text x="76" y="272" font-size="18" fill="#6b7280" font-family="Segoe UI,Microsoft YaHei">工具 SPI 接入业务能力 · 写操作先确认再执行</text>
+
+  <rect x="590" y="168" width="642" height="150" rx="12" fill="#ffffff" stroke="#111827" stroke-width="2.6"/>
+  <text x="618" y="208" font-size="24" font-weight="700" fill="#111827" font-family="Segoe UI,Microsoft YaHei">用户画像引擎</text>
+  <text x="618" y="242" font-size="18" fill="#6b7280" font-family="Segoe UI,Microsoft YaHei">通用事件协议 · 身份图谱 · 评分模型 / RFM / 分群</text>
+  <text x="618" y="272" font-size="18" fill="#6b7280" font-family="Segoe UI,Microsoft YaHei">会话重建 · 日汇总 · 快照链可追溯</text>
+
+  <rect x="48" y="396" width="1184" height="66" rx="10" fill="#111827"/>
+  <text x="640" y="437" text-anchor="middle" font-size="19" fill="#ffffff" font-family="Segoe UI,Microsoft YaHei">平台底座：多租户 · 权限 · 计费 · 审计 · 文件安全 · 调度 · 监控</text>
+
+  <line x1="198" y1="90" x2="198" y2="162" stroke="#111827" stroke-width="2.4" marker-end="url(#pa-ar)"/>
+  <text x="212" y="134" font-size="16" fill="#6b7280" font-family="Segoe UI,Microsoft YaHei">REST / SSE 会话与工作区</text>
+
+  <line x1="477" y1="90" x2="477" y2="162" stroke="#111827" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#pa-ar)"/>
+  <text x="470" y="118" text-anchor="end" font-size="16" fill="#6b7280" font-family="Segoe UI,Microsoft YaHei">配置技能 / 模型 / 权限</text>
+
+  <path d="M548 236 L568 236 L568 108 L1069 108 L1069 90" fill="none" stroke="#e5533d" stroke-width="3" marker-end="url(#pa-ar-c)"/>
+  <text x="700" y="98" font-size="17" font-weight="600" fill="#e5533d" font-family="Segoe UI,Microsoft YaHei">工具 SPI：把业务能力接进来</text>
+
+  <line x1="1069" y1="90" x2="1069" y2="162" stroke="#111827" stroke-width="2.4" marker-end="url(#pa-ar)"/>
+  <text x="1083" y="134" font-size="16" fill="#6b7280" font-family="Segoe UI,Microsoft YaHei">业务事件</text>
+
+  <text x="48" y="344" font-size="16" fill="#6b7280" font-family="Segoe UI,Microsoft YaHei">同一进程、同一套权限与租户；两套引擎互不依赖，靠业务事件连接。</text>
+  <text x="48" y="496" font-size="15" fill="#9ca3af" font-family="Segoe UI,Microsoft YaHei">图例：实线 = 请求 / 事件；虚线 = 配置；珊瑚 = 扩展点。点开看分层与判定顺序 → docs/architecture.md</text>
+</svg>
