@@ -1,0 +1,21 @@
+{
+  "theme": "base",
+  "themeVariables": {
+    "fontFamily": "Segoe UI, Microsoft YaHei, sans-serif",
+    "fontSize": "16px",
+    "primaryColor": "#111827",
+    "primaryBorderColor": "#475569",
+    "primaryTextColor": "#e2e8f0",
+    "lineColor": "#94a3b8",
+    "edgeLabelBackground": "#0b1220",
+    "clusterBkg": "#0b1220",
+    "clusterBorder": "#334155",
+    "titleColor": "#f8fafc",
+    "textColor": "#e2e8f0"
+  },
+  "flowchart": {
+    "curve": "linear",
+    "htmlLabels": true,
+    "wrappingWidth": 300
+  }
+}

@@ -34,17 +34,43 @@ cd frontend && npm ci && npm run dev   # http://localhost:5188
 > 需先备好 PostgreSQL 17 / Redis 7；起后端前设好两把加密密钥（见下方「10 分钟跑起来」的「方式一」第 2 步），否则会拒绝启动。Windows 走 WSL2 + Docker Desktop，或原生后端 8090；差异见 [10 分钟跑起来](#10-分钟跑起来)。
 
 <p align="center">
+  <a href="#一张图看懂-smartdock">一张图看懂</a> ｜
   <a href="#能做什么">能做什么</a> ｜
+  <a href="#三条关键流程">三条关键流程</a> ｜
   <a href="#10-分钟跑起来">10 分钟跑起来</a> ｜
   <a href="#智能体工作台">智能体工作台</a> ｜
   <a href="#运行环境沙箱可选">运行环境</a> ｜
   <a href="#把自己的业务接进来">业务接入</a> ｜
   <a href="#技术架构">技术架构</a> ｜
-  <a href="#扩展指南">扩展指南</a> ｜
+  <a href="docs/diagrams.html">架构图册</a> ｜
   <a href="docs/architecture.md">分层与判定序</a>
 </p>
 
+## 一张图看懂 SmartDock
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panorama-dark.svg">
+    <img src="docs/images/panorama.svg" alt="SmartDock 产品全景：智能体工作台、管理台与业务系统三个入口；AI 助手引擎与用户画像引擎同进程、互不依赖；平台底座承托；工具 SPI 与业务事件是两条连接线" width="100%">
+  </picture>
+</p>
+
+两套可独立复用的引擎跑在同一个进程里：业务系统把事件喂给画像引擎，业务能力通过工具 SPI 接进助手引擎，两者互不依赖。点开看分层与判定顺序 → [docs/architecture.md](docs/architecture.md)
+
 ## 能做什么
+
+底座是两套可独立复用的引擎：**AI 助手引擎**（按 `agentId` 注册、走 ReAct 工具循环，业务能力通过「工具 SPI」接入）和**用户画像引擎**（事件 → 指标 → 快照），两者互不依赖。界面左侧是会话、右侧是工作区。
+
+| 能力 | 一句话 | 细节 |
+|------|--------|------|
+| 智能体会话 | ReAct 工具循环、AGUI/SSE 28 类事件、多会话历史；`@` 带文件、`/` 调技能 | [agent-engine.md](docs/agent-engine.md) |
+| 技能 + 工具 SPI | `SKILL.md` 三层装载、角色与租户双闸；一个 `BizToolProvider` Bean 接一套工具，写操作先确认 | [agent-engine.md](docs/agent-engine.md) |
+| 自动化 + 沙箱 | 一句话 + 一个时间，到点只读跑一轮；脚本在一次性沙箱里跑，默认关闭 | [sandbox.md](docs/sandbox.md) |
+| 用户画像与行为分析 | 事件 → 维度 → 评分 → 分群 → 复核；会话重建、漏斗、留存、CSV 补录，快照可回放 | [profile-engine.md](docs/profile-engine.md) |
+| 平台基线 | 多租户、权限、计费、审计、文件安全、调度、监控 | [architecture.md](docs/architecture.md) |
+
+<details>
+<summary><b>展开 7 条能力细节</b></summary>
 
 SmartDock 的底座是两套可独立复用的引擎：**AI 助手引擎**（按 `agentId` 注册多智能体、走 ReAct 工具循环，业务能力通过「工具 SPI」接入）和**用户画像引擎**（事件 → 指标 → 快照），画像不依赖助手，助手也不依赖画像。界面左侧是会话、右侧是工作区：技能点一下就能开工，工具调用全程可见，写操作先确认再执行。
 
@@ -61,6 +87,8 @@ SmartDock 的底座是两套可独立复用的引擎：**AI 助手引擎**（按
 - **用户画像与行为分析**：事件 → 维度 → 评分 → 分群 → 复核；会话重建、漏斗、留存、CSV 补录，快照可回放、可对账
 - **平台基线**：多租户、权限、计费、审计、文件安全、调度、监控
 
+</details>
+
 > 深入看：[智能体引擎](docs/agent-engine.md) ｜ [用户画像引擎](docs/profile-engine.md) ｜ [架构与分层](docs/architecture.md)
 
 <p align="center">
@@ -68,6 +96,54 @@ SmartDock 的底座是两套可独立复用的引擎：**AI 助手引擎**（按
 </p>
 
 > 为什么这样分层、为什么不做多 agent 自主编排 → [docs/design-decisions.md](docs/design-decisions.md) ｜ 安全边界 → [安全与上线前检查](#安全与上线前检查)
+
+## 三条关键流程
+
+三条最容易讲错的流程各配一张图；源文件在 [`docs/diagrams-src/`](docs/diagrams-src/)，明暗两版都入仓。
+
+### 写操作先确认（HITL）
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hitl-flow-dark.svg">
+    <img src="docs/images/hitl-flow.svg" alt="写操作确认流程：模型选工具 → 风险闸 → 只读直接执行 / 写操作出确认卡 → 确认后落库或取消 → 审计留痕" width="100%">
+  </picture>
+</p>
+
+只读工具直接执行；写操作在落库前停下来出确认卡，写明将改什么；确认才执行，取消则草稿保留；每次调用都留审计。
+
+### 沙箱执行（默认关闭）
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/sandbox-flow-dark.svg">
+    <img src="docs/images/sandbox-flow.svg" alt="沙箱执行：助手请求执行脚本 → 一次性容器（非 root、只挂本会话文件）→ 只读根与命令白名单、限时限内存 → 结果回传 → 容器销毁" width="100%">
+  </picture>
+</p>
+
+打开开关后，脚本在一次性容器里跑：非 root、只挂本会话的文件、只读根 + 命令白名单、限时 / 限内存，跑完即拆。未打开时明确拒绝，不会静默降级。
+
+### 部署拓扑
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/deploy-topology-dark.svg">
+    <img src="docs/images/deploy-topology.svg" alt="部署拓扑：浏览器 → 前端 → 后端 8090 → PostgreSQL / Redis / MinIO；后端在 PII 脱敏后访问模型供应商；沙箱为可选独立容器" width="100%">
+  </picture>
+</p>
+
+浏览器只连前端；后端连数据面与模型供应商（PII 脱敏后出网）；沙箱是独立容器、可选。完整步骤见 [docs/deploy.md](docs/deploy.md)。
+
+## 它和同类项目有什么不同
+
+| 项目 | 主要定位 | SmartDock 的差异 |
+|------|----------|------------------|
+| Dify | LLM 应用开发平台 | 不要求把业务搬进平台；业务能力通过工具 SPI 接进来 |
+| n8n | 工作流自动化 | 以会话和工作区为主，不画流程画布 |
+| LibreChat | 多用户 AI 聊天 | 带真实业务工具、写操作确认与画像引擎 |
+| Open WebUI | 本地模型前端 | 面向业务系统接入，不是模型管理面板 |
+
+> 只比定位与边界，不比功能数量，也不评价谁更好；信息核对于 2026-12。适合谁 / 不适合谁见 [使用边界与适合谁](#使用边界与适合谁)。
 
 ## 10 分钟跑起来
 
@@ -85,6 +161,9 @@ SmartDock 的底座是两套可独立复用的引擎：**AI 助手引擎**（按
 - PostgreSQL 17、Redis 7
 - 本机演示建议可用内存 ≥ 4G；浏览器需支持 ES2020
 - 可选：MinIO（附件存储）
+
+<details>
+<summary><b>Linux：本机开发 / Docker Compose（命令、配置与运维要点）</b></summary>
 
 ### Linux
 
@@ -220,6 +299,11 @@ docker compose ps        # 五个服务应为 running / healthy
 - **HTTPS**：compose 只监听 80，生产建议在前面加 Nginx/Caddy 终止 TLS，再反代到 `HTTP_PORT`。
 - 裸机部署、健康检查与更多细节见 [docs/deploy.md](docs/deploy.md)。
 
+</details>
+
+<details>
+<summary><b>Windows：WSL2 + Docker Desktop / 原生后端</b></summary>
+
 ### Windows
 
 推荐 **WSL2 + Docker Desktop（Linux 容器）**：在 WSL2 终端里按上面的 Linux 方式一或方式二执行。
@@ -239,6 +323,8 @@ cd smart-dock
 > WSL2 路径尚未在本机逐条复跑；端口或路径有差异时，以 [docs/deploy.md](docs/deploy.md) 为准。
 
 原生 Windows（不装 WSL2）也能跑：用 Docker Desktop 起 PostgreSQL/Redis，后端按上面的方式一原生启动（`--server.port=8090`），前端 `npm run dev`。沙箱在 Windows 原生后端下需要额外两步——`deploy/opensandbox/config.toml` 加 `eip = "127.0.0.1"`，并用防火墙挡掉 8080 的局域网入站；完整命令与原因见 [docs/sandbox.md](docs/sandbox.md)。该沙箱路径已于 2026-12-10 实测，其余 Windows 原生步骤未逐条复跑。
+
+</details>
 
 ## 智能体工作台
 
@@ -284,6 +370,9 @@ minRole: member
 </tr>
 </table>
 
+<details>
+<summary><b>自动化：到点自己跑一轮（截图 + 说明）</b></summary>
+
 ### 自动化：到点自己跑一轮
 
 <p align="center">
@@ -299,6 +388,11 @@ minRole: member
 </tr>
 </table>
 
+</details>
+
+<details>
+<summary><b>设置与能力开关（截图 + 说明）</b></summary>
+
 ### 设置与能力开关
 
 <p align="center">
@@ -307,6 +401,8 @@ minRole: member
 </p>
 
 技能与工具是只读的——能力和权限在「AI 助手管理」里配，工作台只负责让你看清「我现在能用什么」。这条边界是有意为之：使用者不该在会话页里改权限。
+
+</details>
 
 ## 运行环境（沙箱，可选）
 
@@ -375,7 +471,10 @@ public class OrderToolProvider implements BizToolProvider {
 画像引擎只认一种东西：**事件**。业务动作 → 事件 → 指标 → 快照，接入只需三步。
 
 <p align="center">
-  <img src="docs/images/profile-flow.svg" alt="画像事件流水线：业务动作 → 事件 → 指标 → 快照" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/profile-flow-dark.svg">
+    <img src="docs/images/profile-flow.svg" alt="画像事件流水线：业务动作 → 事件 → 指标 → 快照" width="100%">
+  </picture>
 </p>
 
 **第 1 步：在业务代码里发一条事件**
@@ -420,7 +519,10 @@ public class BizEventReporter {
 ## 一次请求怎么跑
 
 <p align="center">
-  <img src="docs/images/ai-flow.svg" alt="智能体运行时：一次请求的完整链路" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-flow-dark.svg">
+    <img src="docs/images/ai-flow.svg" alt="智能体运行时：一次请求的完整链路" width="100%">
+  </picture>
 </p>
 
 接入 → ReAct 推理循环 → 工具行动 → AGUI 流式输出；模型装饰器链与权限闸贯穿同一次请求。分层细节、模块边界与判定顺序见 [docs/architecture.md](docs/architecture.md)；逐层代码地图看 [后端架构详解](docs/backend-architecture.md) 与 [前端架构详解](docs/frontend-architecture.md)；带流程图与清单的网页版是 [后端开发手册](docs/backend-dev-manual.html) 和 [前端开发手册](docs/frontend-dev-manual.html)。
@@ -428,12 +530,18 @@ public class BizEventReporter {
 ## 技术架构
 
 <p align="center">
-  <img src="docs/images/architecture-overview.svg" alt="SmartDock 技术架构" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-overview-dark.svg">
+    <img src="docs/images/architecture-overview.svg" alt="SmartDock 技术架构" width="100%">
+  </picture>
 </p>
 
 客户端只调 REST/SSE；智能体引擎与画像引擎同进程、互不依赖——智能体通过「工具 SPI」接业务能力，画像通过「业务事件」收业务动作；平台能力（多租户、权限、计费、文件安全、风控、调度、监控、对象存储）全部来自底座。
 
 ## 核心能力
+
+<details>
+<summary><b>核心能力详版：智能体引擎 / 用户画像引擎 / 平台基线</b></summary>
 
 ### 🧩 智能体引擎（主打）
 
@@ -456,6 +564,8 @@ public class BizEventReporter {
 ### 🏢 平台基线
 
 继承 RuoYi-Vue-Plus 5.6.1，多租户、权限、字典、OSS、文件安全、风控、调度、监控一应俱全。
+
+</details>
 
 ## 核心模块
 
@@ -480,6 +590,9 @@ public class BizEventReporter {
 - **自动化**：写一句要它做什么、选个时间，到点只读跑一轮
 - **设置**：常规手感、技能与工具清单、MCP 服务、审计与用量
 
+<details>
+<summary><b>抽屉模式 · 写操作确认截图 · 内置 Demo 状态机</b></summary>
+
 ### 抽屉模式
 
 不想离开当前页面？业务页右侧的悬浮球打开助手抽屉，能力与工作台一致，只是收在一侧。
@@ -503,14 +616,25 @@ public class BizEventReporter {
 - 助手可查询任务、待办、提交，甚至创建草稿任务
 
 <p align="center">
-  <img src="docs/images/business-flow.svg" alt="内置 demo：任务与提交状态机" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/business-flow-dark.svg">
+    <img src="docs/images/business-flow.svg" alt="内置 demo：任务与提交状态机" width="100%">
+  </picture>
 </p>
 
 执行基线 `05_demo_data.optional.sql` 后可直接看到一条演示任务；跳过时 Demo 页为空，可自行创建任务体验。
 
+</details>
+
 ## 更多界面
 
 管理端负责「配能力、定门槛、看账」，和工作台是分开的两件事：
+
+<details>
+<summary><b>管理端 6 张截图</b>（技能库 / 工具矩阵 / 总览 / 额度 / 能力全景 / MCP）</summary>
+
+<details>
+<summary><b>核心模块表</b>（8 个 Maven 模块的职责）</summary>
 
 <table>
 <tr>
@@ -527,7 +651,14 @@ public class BizEventReporter {
 </tr>
 </table>
 
+</details>
+
+</details>
+
 ## 扩展指南
+
+<details>
+<summary><b>扩展指南：新增业务工具 / 智能体 / 技能 / 画像维度（含代码）</b></summary>
 
 ### 新增业务工具
 
@@ -560,6 +691,8 @@ public AguiAgentRegistryCustomizer myAgentCustomizer() {
   "missing": "neutral"
 }
 ```
+
+</details>
 
 ## 技术栈
 
@@ -604,6 +737,8 @@ cd frontend && npm test && npm run build:prod
 
 测试覆盖权限矩阵、状态机、PII 脱敏、注入打标、HITL、AGUI 协议与计费。最近一次完整验证：2026-12-10（后端 local 组 0 失败；前端 0 失败；红队用例需完整 PostgreSQL/Redis，单独跑）。测试数会随批次变化，以当次命令输出为准。`RedteamCore8Test` 需要完整 PostgreSQL/Redis 才能启动 Spring 上下文，纯本地环境跑会报 context 加载错误，属预期。
 
+README 的插图与锚点有独立门禁：`node scripts/check-readme-visuals.mjs`（图存在、明暗两版齐全、alt 非空、锚点可达）；流程图源文件在 `docs/diagrams-src/`，改图后先 `node docs/diagrams-src/build.mjs` 再跑门禁。
+
 README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆盖 01–12（1440×900、亮色、同一套演示数据）；06a 与 13–29 为手工截取或早期录屏。改版后先重跑脚本 01–12，再逐张核对未覆盖的图。
 
 ## 内置账号
@@ -644,11 +779,16 @@ README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆�
 
 > 感谢以下优秀的开源项目为本项目提供支持：
 
+<details>
+<summary><b>特别鸣谢名单</b></summary>
+
 - [AgentScope（Java）](https://github.com/agentscope-ai/agentscope-java) — 智能体运行时框架：ReActAgent 工具循环、权限上下文与 AGUI 事件协议
 - [RuoYi-Vue-Plus](https://gitee.com/dromara/RuoYi-Vue-Plus) — 成熟的企业级快速开发框架：多租户、权限与平台基座
 - [Spring AI](https://spring.io/projects/spring-ai) — Spring 生态的模型访问网关与抽象
 - [Vue 3](https://github.com/vuejs/core) & [Element Plus](https://github.com/element-plus/element-plus) — 现代化的前端框架与组件库
 - [Sa-Token](https://sa-token.cc) / [MyBatis-Plus](https://baomidou.com) / [Redisson](https://redisson.org) / [Hutool](https://hutool.cn) — 认证鉴权、ORM、分布式协调与工具库
+
+</details>
 
 ---
 

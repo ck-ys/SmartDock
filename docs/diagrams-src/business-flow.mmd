@@ -1,0 +1,24 @@
+%% 内置 demo：任务与提交状态机（同时给画像供事件、给助手供工具）
+flowchart TB
+  subgraph T["任务生命周期（发布人）"]
+    direction LR
+    T1["DRAFT<br/>草稿 · 动态字段"] -->|"发布"| T2["COLLECTING<br/>收集中 · 接受提交"]
+    T2 -->|"关闭<br/>校验无在途待审"| T3["CLOSED<br/>只读 · 历史保留"]
+    T1 -.->|"可直接关闭"| T3
+  end
+  subgraph S["提交生命周期（成员）"]
+    direction LR
+    S0["未提交<br/>按字段定义渲染表单"] -->|"提交 v1"| S1["PENDING_AUDIT<br/>等待审核"]
+    S1 -->|"审核通过"| S2["APPROVED<br/>归档 · 计入完成率"]
+    S1 -->|"退回 · 必填理由"| S3["REJECTED<br/>保留退回意见"]
+    S3 -->|"修订重提<br/>version + 1"| S1
+  end
+  subgraph X["每次迁移的副作用"]
+    direction TB
+    X1["站内通知<br/>dedup_key 幂等"]
+    X2["画像事件<br/>task.published / task.closed<br/>data.submitted / data.audit_passed / data.audit_rejected"]
+    X3["助手工具可查询<br/>全程操作留痕"]
+    X4["版本历史全保留<br/>重提生成新版本，不覆盖旧记录"]
+  end
+  T2 -.-> X
+  S1 -.-> X

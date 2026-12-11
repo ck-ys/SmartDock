@@ -1,0 +1,10 @@
+%% 部署拓扑：浏览器只连前端；后端连数据面与模型供应商；沙箱独立容器、默认关闭
+flowchart LR
+  B["浏览器"] --> F["前端 Vue 3.5 SPA<br/>开发 5188 · 容器 80"]
+  F -->|"REST / SSE"| S["后端 8090<br/>Spring Boot 3.5"]
+  S --> P[("PostgreSQL 17<br/>业务 · 画像 · 计费")]
+  S --> R[("Redis 7<br/>会话 · 缓存 · 锁")]
+  S --> M[("MinIO / S3<br/>附件对象存储")]
+  S -->|"PII 脱敏后出网"| L["模型供应商<br/>OpenAI 兼容"]
+  S -.->|"可选 · 默认关闭"| X["沙箱容器<br/>一次性 · 非 root"]:::dash
+  classDef dash fill:none,stroke:#6b7280,stroke-width:1.5px,stroke-dasharray:5 4;

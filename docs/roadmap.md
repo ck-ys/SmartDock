@@ -1,6 +1,6 @@
 # 路线图
 
-> 最后更新：2026-12-10
+> 最后更新：2026-12-11
 >
 > **这不是承诺书。** 「在讨论」一档随时可能被否掉；只有「已完成」是既成事实。
 > 想知道每个关键口径**为什么**定成现在这样，看 [设计取舍](design-decisions.md)。
@@ -31,6 +31,7 @@
 
 | 批次 | 内容 |
 |---|---|
+| 介绍页视觉增强（2026-12-11）| 10 题全按推荐落地：README 新增「一张图看懂」产品全景、三条关键流程（HITL / 沙箱 / 部署拓扑）与同类项目对照表；能力长清单折进 11 处 `details`（一条没删）；5 张旧图重画 + 4 张新增，共 9 张图 18 个明暗 SVG（源 `docs/diagrams-src/`，`node docs/diagrams-src/build.mjs` 可重建）；`docs/diagrams.html` 4→9 卡，每卡加「看什么」与「回章节」；`README.en.md` 同步首屏三节；新增 `scripts/check-readme-visuals.mjs`（图片存在 / 明暗成对 / alt / 锚点 / 折叠成对，已做 3 次变红）。可见 658→454 行（非空 478→328），首图按行 57.5%→6.1%（按渲染像素 48.0%→7.1%），860/1012 亮暗四档 0 溢出、0 console error。**已实现（短命分支，未合并；合并由用户决定）** |
 | README 介绍重写（2026-12-10）| 8 题回执全按推荐落地：首屏改「智能体工作台优先」（能力分组 + hero + 最短路径 + 状态条）、目录重排（快速开始提到第 2 节）、快速开始拆 Linux / Windows、沙箱只留速览并链 `docs/sandbox.md`、测试数改为命令 + 最近验证日期；新增 `README.en.md`（105 行）与顶部语言切换；4 张 SVG 的 AgentScope `2.0.4`→`2.1.0-ckys3`、PostgreSQL `14+`→`17`；Gitee 与 GitHub 两个仓库简介同步改为工作台口径。门禁：60 个本地链接全通、11 个锚点全中、1440/390 零溢出、23 张本地图全载、0 console error。**已实现（未提交，等提交令）。** |
 | 本机沙箱部署 + 开源文档（2026-12-10）| Q1–Q7 按推荐落地：OpenSandbox server `release-1.1.0` 跑在本机 Docker 默认 bridge、发布 `0.0.0.0:8080`（Windows 防火墙只挡局域网入站），后端仍原生 8090、PG/Redis 继续用 131；宿主目录 `E:\smartdock-sandbox` 三处对齐；execd `release-1.3.0`、tools `smartdock-tools:1.0` 按本机 digest 钉死；活体验收三步体检全绿 + echo / 文件往返 / 六道墙（断网 ✗、只读根 ✗ 如实保留），与 12 测试机形态对照。Q7 文档：新增 `docs/sandbox.md`（Windows/Linux 双栏、`eip`、防火墙、升级卸载、排错、验收清单）、README「运行环境（沙箱）」速览、`docs/deploy.md` / `docs/usage.md` / `deploy/opensandbox/README.md` 回链；默认 compose 的 internal `tools_net` 口径改为「未按新口径验证」，文档改走 bridge override。**已完成（已合并 `04601be`）**；S1–S3（正式库迁移 / 「不联网」文案 / 强拆活体证据）在下一行波 C 收口 |
 | 沙箱欠账波 C + S1–S3（2026-12-10）| 波 C 6 件：**13** `.ppt` 进上传/落盘白名单（后端 + 前端 accept + 白名单守卫），真机上传 `.ppt` → LibreOffice 转 PDF 成功；**31** 清 `deploy/` 旧内网路径与旧代号（剩余命中 0，白名单除外）；**32** 菜单排序撞号改 baseline（11996→7、11997→4）＋ 可重复迁移，正式库备份后执行、撞号查询 0；**33** 仓根新增 `verify.ps1`（后端 local → 前端 vitest 串行 → vite build → converter unittest，首个失败即停），阳性对照 exit 1；**6/7** 预览页翻页/缩放/版本按钮全部 44px，到头直接写「已在首页 / 已在末页 / 最早 / 最新」＋ `aria-disabled`，1440/390 双档、PDF 1/10 页、CSV 5 页、版本 2 份实测，前后对比页在 `.workshop/plans/20261210-preview-controls-compare.html`。同批收口 S1 正式库 `assistant_script_job` 增量迁移（18 列/4 索引/0 行）、S2「不联网」文案改为「断网 / 只读根看部署」、S3 强拆活体证据（timeout=5 真杀、120s 转后台、`job_output` 取回）。门禁：后端 local 1211/0（641＋498＋72，跳过 5）、前端 662/662、`vite build` 过、converter 61 OK（跳过 1）；更新日志 v1.11.6 草稿 3 条未发布。**已完成（合并 `6f5f579`，已推送 master）**；挂起：1 五处展示差异、28 同名方法、17/18 多实例、takeShots、Q3 真实模型、p0probe 47、R17 |

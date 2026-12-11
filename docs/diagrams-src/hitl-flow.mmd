@@ -1,0 +1,18 @@
+%% 写操作确认（HITL）：只读工具直接执行；写工具在落库前停下来出确认卡
+flowchart LR
+  M["模型选工具"]
+  R{"风险闸"}
+  Q["直接执行"]
+  C["确认卡<br/>写明将改什么"]:::accent
+  X["确认后落库"]
+  N["不执行<br/>草稿保留"]:::dash
+  A["审计留痕"]
+  M --> R
+  R -->|"只读"| Q
+  R -->|"写操作"| C
+  C -->|"确认执行"| X
+  C -->|"取消"| N
+  X --> A
+  Q --> A
+  classDef accent fill:#e5533d,stroke:#e5533d,color:#ffffff;
+  classDef dash fill:none,stroke:#6b7280,stroke-width:1.5px,stroke-dasharray:5 4;

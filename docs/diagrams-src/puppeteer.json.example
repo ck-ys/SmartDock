@@ -1,0 +1,4 @@
+{
+  "executablePath": "/path/to/chrome-or-chromium",
+  "args": ["--no-sandbox"]
+}
