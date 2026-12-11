@@ -105,8 +105,6 @@
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantMcpController.java|java.util.List|10",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantMcpController.java|java.util.Map|7",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantMcpController.java|org.dromara.common.core.exception.ServiceException|1",
-    "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantMcpController.java|org.dromara.common.core.utils.StringUtils|1",
-    "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantMcpController.java|org.dromara.common.tenant.helper.TenantHelper|3",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantModelSettingController.java|java.util.Set|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantModelSettingController.java|org.dromara.common.core.exception.ServiceException|3",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantSkillAdminController.java|com.smartdock.assistant.service.AssistantSkillUsageService|1",
