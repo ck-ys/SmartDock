@@ -234,10 +234,72 @@ const turnSteps: AssistantStep[] = [
     name: 'write_file',
     verb: '写文件',
     argsText: '{"path":"notes/weekly-report.md"}',
-    brief: '写入 42 行',
+    brief: '写入 40 行',
     status: 'ok',
     durMs: 220,
-    seq: 6
+    seq: 6,
+    resultFull: JSON.stringify({
+      ok: true,
+      path: 'notes/weekly-report.md',
+      name: 'weekly-report.md',
+      bytes: 1180,
+      lines: 40,
+      version: 2,
+      modifiedAt: stampMs,
+      message: '已写入 notes/weekly-report.md（第 2 版）'
+    })
+  }),
+  mkStep({
+    id: 's-5b',
+    name: 'write_file',
+    verb: '写文件',
+    argsText: '{"path":"notes/meeting.md"}',
+    brief: '写入 3 行',
+    status: 'ok',
+    durMs: 120,
+    seq: 6.1,
+    resultFull: JSON.stringify({
+      ok: true,
+      path: 'notes/meeting.md',
+      name: 'meeting.md',
+      bytes: 48,
+      lines: 3,
+      version: 1,
+      modifiedAt: stampMs,
+      message: '已写入 notes/meeting.md（第 1 版）'
+    })
+  }),
+  mkStep({
+    id: 's-5c',
+    name: 'edit_file',
+    verb: '改文件',
+    argsText: '{"path":"notes/weekly-report.md","old_text":"风险：无","new_text":"风险：数据库迁移待复核"}',
+    brief: '替换 1 处',
+    status: 'ok',
+    durMs: 160,
+    seq: 6.2,
+    resultFull: JSON.stringify({
+      ok: true,
+      path: 'notes/weekly-report.md',
+      name: 'weekly-report.md',
+      bytes: 1260,
+      lines: 42,
+      version: 3,
+      backup: true,
+      modifiedAt: stampMs,
+      message: '已改好 notes/weekly-report.md（第 3 版，替换 1 处）'
+    })
+  }),
+  mkStep({
+    id: 's-5d',
+    name: 'write_file',
+    verb: '写文件',
+    argsText: '{"path":"notes/archive.md"}',
+    brief: '',
+    status: 'err',
+    durMs: 90,
+    seq: 6.3,
+    resultFull: JSON.stringify({ ok: false, message: '磁盘配额已满，这份没有写成' })
   }),
   mkStep({
     id: 's-6',

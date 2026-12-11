@@ -298,24 +298,82 @@
       <div v-if="turn.interrupted" class="cut-mark">回答被中断 · 以上是已生成的部分，内容可能不完整</div>
     </div>
 
-    <!-- 写文件 Q9（2026-12-04）：本轮写出的文件卡。数据全部来自工具返回（路径 / 行数 / 字节 /
-         第几版 / 修改时间），不编数字；同一文件一轮里写多次只留最后一版。
-         预览 / 下载显式带「这条对话自己的会话号」（多审二轮第 2 席 S2-1）：壳层抽屉里没人同步
-         filePanel 的会话号，去读它会读到空的或上一个会话的 -->
-    <div v-if="fileCards.length" class="turn-files">
-      <div v-if="fileCards.length > 1" class="turn-files-h">本轮写入 {{ fileCards.length }} 个文件</div>
-      <FileCard
-        v-for="f in fileCards"
-        :key="f.path"
-        :path="f.path"
-        :version="f.version ?? 1"
-        :lines="f.lines ?? 0"
-        :bytes="f.bytes ?? 0"
-        :written-at="f.modifiedAt"
-        @preview="previewSessionFile(props.threadId, f.path, undefined, fpHosted())"
-        @versions="versionsSessionFile(f.path, fpHosted())"
-        @download="downloadSessionFile(props.threadId, f.path)"
-      />
+    <!-- 本轮改动摘要（2026-12-11 文件改动摘要拍板 Q1-1 / Q2-1 / Q3-1 / Q4-1）：
+         回答下方一条，默认收起；每完成一个写文件步骤就更新；数字来自版本接口，
+         取不到 / 文件太大就显示「—」，不编数字。点文件名在右栏预览（含历史版本与下载） -->
+    <div v-if="tfEntries.length || turnFileInfo.failed" class="tfc">
+      <button type="button" class="tfc-head" :aria-expanded="tfOpen" @click="tfOpen = !tfOpen">
+        <span class="tfc-ic"><IconSpan name="file" :size="15" /></span>
+        <span class="tfc-title">
+          本轮改动 <b>{{ tfEntries.length }}</b> 个文件
+          <span v-if="turnFileInfo.failed" class="tfc-fail">· {{ turnFileInfo.failed }} 个写入失败</span>
+          <span v-if="tfLive" class="tfc-live">写入中…</span>
+          <span v-else-if="tfRolledBack.size" class="tfc-live">· 已回滚 {{ tfRolledBack.size }} 个</span>
+        </span>
+        <span v-if="tfDiffKnown" class="tfc-num">
+          <b class="tfc-add">+{{ tfTotals.added }}</b>
+          <b class="tfc-del">−{{ tfTotals.removed }}</b>
+          <span v-if="tfDiffLoading" class="tfc-wait" title="还有文件在算行差">…</span>
+          <span v-if="tfTotals.unknown" class="tfc-more" :title="`${tfTotals.unknown} 个文件没有逐行比：文档、超大文件，或取不到上一版`">
+            · {{ tfTotals.unknown }} 个未比
+          </span>
+        </span>
+        <span v-else-if="tfDiffLoading" class="tfc-num is-wait">算行差…</span>
+        <span v-else-if="tfDiffAttempted" class="tfc-num is-wait" title="没有可用的行差，点开看每个文件的原因">—</span>
+        <span class="tfc-toggle"><span class="tfc-toggle-t">{{ tfOpen ? '收起' : '展开' }}</span><IconSpan :name="tfOpen ? 'chevron-up' : 'chevron-down'" :size="13" /></span>
+      </button>
+
+      <div v-if="tfOpen" class="tfc-list">
+        <div v-if="!tfEntries.length" class="tfc-empty">本轮没有写入成功的文件</div>
+        <div v-for="f in tfEntries" :key="f.path" class="tfc-row">
+          <span class="tfc-badge">{{ fileBadge(extOf(f.path)) || 'FILE' }}</span>
+          <button type="button" class="tfc-name" :title="`${f.path}（点击在右栏预览，含历史版本与下载）`" @click="openTurnFile(f.path)">
+            {{ f.path }}
+          </button>
+          <span v-if="f.created === true" class="tfc-tag is-new" title="本轮新建；系统还没有删除文件的能力，需要手动删除">新建 · 需手动删除</span>
+          <span v-else-if="f.writes > 1" class="tfc-tag">写入 {{ f.writes }} 次</span>
+          <span v-if="tfRolledBack.has(f.path)" class="tfc-tag is-done">已回滚</span>
+          <span class="tfc-diff" :title="tfDiffTitle(f.path)">
+            <template v-if="tfDiffs[f.path]?.status === 'loading'"><i class="tfc-dot" />…</template>
+            <template v-else-if="tfDiffs[f.path]?.status === 'ok'">
+              <b class="tfc-add">+{{ tfDiffs[f.path]!.diff!.added }}</b>
+              <b class="tfc-del">−{{ tfDiffs[f.path]!.diff!.removed }}</b>
+            </template>
+            <template v-else>—</template>
+          </span>
+          <span class="tfc-acts">
+            <button type="button" title="在右栏预览" @click="openTurnFile(f.path)">打开</button>
+            <button type="button" title="下载当前版本" @click="downloadSessionFile(props.threadId, f.path)">下载</button>
+          </span>
+        </div>
+        <div v-if="tfEntries.length" class="tfc-foot">
+          <span v-if="tfCreated.length" class="tfc-hint">
+            新建的 {{ tfCreated.length }} 个文件不会随回滚删除，需要手动删除
+          </span>
+          <span v-if="tfExisting.length && !tfRollbackTargets.length" class="tfc-hint">
+            本轮改过的旧文件都已回滚
+          </span>
+          <span v-if="tfVersionUnknown.length" class="tfc-hint">
+            另有 {{ tfVersionUnknown.length }} 个文件版本未知，无法回滚
+          </span>
+          <button
+            v-if="tfRollbackTargets.length"
+            type="button"
+            class="tfc-rollback"
+            :disabled="tfRollbackBusy || !tfTerminal || props.threadBusy"
+            :title="
+              !tfTerminal
+                ? '这一轮还没结束，等它结束再回滚'
+                : props.threadBusy
+                  ? '对话还在运行，等它停下来再回滚'
+                  : '只还原本轮改过的文件到本轮开始前的版本'
+            "
+            @click="rollbackTurnFiles"
+          >
+            {{ tfRollbackBusy ? '回滚中…' : `回滚本轮改过的 ${tfRollbackTargets.length} 个文件` }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- Q11-3：正文里的文件引用 → 终态预览卡（只列本会话文件清单里真实存在的，最多 10 张；
@@ -636,11 +694,13 @@ import ConfirmCard from './ConfirmCard.vue';
 import DataCard from './DataCard.vue';
 import FormCard from './FormCard.vue';
 import TemplateCard from './TemplateCard.vue';
-import FileCard from './FileCard.vue';
-import { formatBytes, parseFileResult, type FileResult } from './fileCard';
+import { formatBytes, extOf, fileBadge, isDocPath } from './fileCard';
+import { collectTurnFiles, DIFF_MAX_LINES, lineDiff, sumDiffs, toDiffView, type LineDiff, type TurnFileEntry } from './turnFiles';
 import type { WorkspaceFileVo } from '@/api/smartdock/assistant/workspaceFile';
+import { getWorkspaceFileContent, listWorkspaceFileVersions, restoreWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { autoDoneView } from './autoDoneCard';
-import { downloadSessionFile, previewSessionFile, versionsSessionFile } from './fileActions';
+import { downloadSessionFile, previewSessionFile } from './fileActions';
 import { FILE_PANEL_HOST, filePanel } from './filePanel';
 import PlanCard from './PlanCard.vue';
 import PlanFormCard from './PlanFormCard.vue';
@@ -664,17 +724,25 @@ import { findVisibleHitlDock } from './util';
 // 不随抽屉 chunk 人人必载；createVNode 支持异步组件，加载完成自动填充 host
 const ChartBlock = defineAsyncComponent(() => import('./ChartBlock.vue'));
 
-const props = defineProps<{
-  turn: AssistantTurn;
-  turnIndex?: number;
-  now: number;
-  threadId?: string;
-  showThink?: boolean;
-  /** 题四甲：当前可操作的计划卡 id（宿主算好传进来；空串=没有可操作的卡） */
-  activePlanId?: string;
-  /** 计划决策请求在飞（锁卡防重复提交） */
-  planBusy?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    turn: AssistantTurn;
+    turnIndex?: number;
+    now: number;
+    threadId?: string;
+    showThink?: boolean;
+    /** 题四甲：当前可操作的计划卡 id（宿主算好传进来；空串=没有可操作的卡） */
+    activePlanId?: string;
+    /** 计划决策请求在飞（锁卡防重复提交） */
+    planBusy?: boolean;
+    /** 挂载时是否自动算「本轮改动」的行差：最新回合 true；历史回合传 false，展开时再取，
+     *  免得一打开长会话就对每个历史回合打一串版本接口（本会话亲眼看过的活跃回合不受它限制） */
+    autoLoadDiffs?: boolean;
+    /** 这条会话有运行中的回合（HITL 续跑可能正在写同一文件）：回滚按钮先禁用，避免与进行中的写入抢 */
+    threadBusy?: boolean;
+  }>(),
+  { autoLoadDiffs: true, threadBusy: false }
+);
 const userStore = useUserStore();
 const prefs = getAgentPrefs(userStore.userId);
 /* Q10（2026-12-11 批 3）：MCP 服务名目录——工具事件只带工具名，服务名来自真实调用账本。
@@ -1240,20 +1308,305 @@ const hotRef = ref(0);
 /** 正文 [n] 变成可点的 .refn（只处理正文，代码块里原样保留） */
 const answerHtmlRefs = computed(() => linkRefs(props.turn.answerHtml, sourceItems.value.length));
 
-/** 本轮写文件结果（write_file / edit_file 成功行）；同一路径只留最后一次写入的版本 */
-const fileCards = computed<FileResult[]>(() => {
-  const byPath = new Map<string, FileResult>();
-  for (const step of props.turn.steps ?? []) {
-    if (step.status !== 'ok' || (step.name !== 'write_file' && step.name !== 'edit_file')) {
-      continue;
+/** 本轮写文件结果（write_file / edit_file / doc_toolbox 成功行），按路径归组。
+ *  收集规则与行差算法在 turnFiles.ts（纯函数有单测），这里只负责显示与按需取数 */
+const turnFileInfo = computed(() => collectTurnFiles(props.turn.steps ?? []));
+const tfEntries = computed(() => turnFileInfo.value.files);
+const tfExisting = computed(() => tfEntries.value.filter((f) => f.created === false));
+const tfCreated = computed(() => tfEntries.value.filter((f) => f.created === true));
+/** 还没回滚的旧文件：按钮计数与确认范围都用这一份，避免「全部回滚后按钮还在、点了没反应」 */
+const tfRollbackTargets = computed(() =>
+  tfExisting.value.filter(
+    (f) => typeof f.first.version === 'number' && f.first.version > 1 && !tfRolledBack.has(f.path)
+  )
+);
+/** 版本号缺失的文件：不能回滚，但要在列表底部说清楚 */
+const tfVersionUnknown = computed(() => tfEntries.value.filter((f) => f.created === null));
+
+interface TfDiffState {
+  status: 'loading' | 'ok' | 'na';
+  diff?: LineDiff;
+  note?: string;
+}
+
+const tfOpen = ref(false);
+const tfDiffs = reactive<Record<string, TfDiffState>>({});
+/** 已回滚的路径：行差归零（文件已经回到本轮基线），旁边标「已回滚」说明 */
+const tfRolledBack = reactive(new Set<string>());
+const tfRollbackBusy = ref(false);
+/** 每个路径最近一次取数用的「版本指纹」；步骤里版本变了才重新取（流式期间每写完一个文件就更新） */
+const tfKeys: Record<string, string> = {};
+const tfSeq = new Map<string, number>();
+let tfAlive = true;
+onBeforeUnmount(() => {
+  tfAlive = false;
+});
+/** 一轮写太多文件时自动取数封顶：展开后再按需取，避免一次打几十个请求 */
+const TF_AUTO_DIFF_MAX = 12;
+/** 本会话里亲眼见过的活跃回合才自动取行差；打开历史会话时先不批量打版本接口，展开再取 */
+const TF_TERMINAL_PHASES = ['done', 'stopped', 'error'];
+let tfSeenLive = !TF_TERMINAL_PHASES.includes(props.turn.phase);
+watch(
+  () => props.turn.phase,
+  (phase) => {
+    if (!TF_TERMINAL_PHASES.includes(phase)) {
+      tfSeenLive = true;
     }
-    const parsed = parseFileResult(step.resultFull || step.brief);
-    if (parsed) {
-      byPath.set(parsed.path, parsed);
+  },
+  { immediate: true }
+);
+const tfLive = computed(() => ['thinking', 'acting', 'writing'].includes(props.turn.phase));
+const tfTerminal = computed(() => TF_TERMINAL_PHASES.includes(props.turn.phase));
+const tfDiffKnown = computed(() => tfEntries.value.some((f) => tfDiffs[f.path]?.status === 'ok'));
+const tfDiffLoading = computed(() => tfEntries.value.some((f) => tfDiffs[f.path]?.status === 'loading'));
+/** 是否真的取过数：历史回合默认不自动取，抬头不能写「取不到」——那是还没取 */
+const tfDiffAttempted = computed(() =>
+  tfEntries.value.some((f) => !!tfDiffs[f.path] && tfDiffs[f.path].status !== 'loading')
+);
+const tfTotals = computed(() =>
+  sumDiffs(
+    tfEntries.value.map((f) => {
+      const d = tfDiffs[f.path];
+      return d?.status === 'ok' && d.diff ? d.diff : { added: null, removed: null };
+    })
+  )
+);
+
+function tfVersionKey(f: TurnFileEntry): string {
+  return `${f.first.version ?? '-'}/${f.last.version ?? '-'}/${f.last.bytes ?? '-'}`;
+}
+
+function tfDiffTitle(path: string): string {
+  const d = tfDiffs[path];
+  const f = tfEntries.value.find((e) => e.path === path);
+  if (!d) {
+    return '还没算行差';
+  }
+  if (d.status === 'loading') {
+    return '正在取上一版内容…';
+  }
+  if (d.status === 'na') {
+    return d.note || '未逐行比较';
+  }
+  const base = f && f.created === false && typeof f.first.version === 'number' ? `对比第 ${f.first.version - 1} 版` : '本轮新建，按全文算';
+  return `${base}：新增 ${d.diff?.added ?? 0} 行，删除 ${d.diff?.removed ?? 0} 行`;
+}
+
+/** 行差取数并发上限：一次展开几十个文件时不把浏览器连接和主线程打满 */
+const TF_DIFF_CONCURRENCY = 3;
+let tfDiffActive = 0;
+const tfDiffQueue: Array<() => void> = [];
+function tfQueueDiff(task: () => Promise<void>): void {
+  const start = () => {
+    tfDiffActive++;
+    void task().finally(() => {
+      tfDiffActive--;
+      const next = tfDiffQueue.shift();
+      if (next) {
+        next();
+      }
+    });
+  };
+  if (tfDiffActive < TF_DIFF_CONCURRENCY) {
+    start();
+  } else {
+    tfDiffQueue.push(start);
+  }
+}
+
+/** 取一个文件的上一版与当前版算行差；失败 / 太大 / 版本未知都给「—」和一句原因，不编数字 */
+async function loadTurnFileDiff(entry: TurnFileEntry, key: string): Promise<void> {
+  const seq = (tfSeq.get(entry.path) ?? 0) + 1;
+  tfSeq.set(entry.path, seq);
+  const stillMine = () => tfAlive && tfSeq.get(entry.path) === seq && tfKeys[entry.path] === key;
+
+  if (isDocPath(entry.path)) {
+    tfDiffs[entry.path] = { status: 'na', note: '文档不逐行比，点开可以看内容和历史版本' };
+    return;
+  }
+  if (entry.created === null) {
+    tfDiffs[entry.path] = { status: 'na', note: '工具结果没有版本号，算不出行差' };
+    return;
+  }
+  // 本轮新建：没有上一版，增行就是全文行数（工具返回的总行数，不截断）
+  if (entry.created === true && typeof entry.last.lines === 'number') {
+    if (entry.last.lines > DIFF_MAX_LINES) {
+      tfDiffs[entry.path] = { status: 'na', note: '大文件（超过 3000 行），未逐行比' };
+      return;
+    }
+    tfDiffs[entry.path] = { status: 'ok', diff: { added: entry.last.lines, removed: 0, capped: false } };
+    return;
+  }
+  if (!props.threadId) {
+    tfDiffs[entry.path] = { status: 'na', note: '没有会话号，取不到上一版' };
+    return;
+  }
+
+  tfDiffs[entry.path] = { status: 'loading' };
+  try {
+    if (entry.created === true) {
+      const current = await getWorkspaceFileContent(props.threadId, entry.path, entry.last.version ?? null);
+      if (!stillMine()) {
+        return;
+      }
+      if (current?.truncated) {
+        tfDiffs[entry.path] = { status: 'na', note: '文件较大，只取到前一段，未逐行比' };
+        return;
+      }
+      if ((current?.lines ?? 0) > DIFF_MAX_LINES) {
+        tfDiffs[entry.path] = { status: 'na', note: '大文件（超过 3000 行），未逐行比' };
+        return;
+      }
+      tfDiffs[entry.path] = toDiffView(lineDiff('', current?.content ?? ''));
+      return;
+    }
+    const baseVersion = (entry.first.version as number) - 1;
+    if (baseVersion < 1) {
+      tfDiffs[entry.path] = { status: 'na', note: '版本号异常，算不出上一版' };
+      return;
+    }
+    const [previous, current] = await Promise.all([
+      getWorkspaceFileContent(props.threadId, entry.path, baseVersion),
+      getWorkspaceFileContent(props.threadId, entry.path, entry.last.version ?? null)
+    ]);
+    if (!stillMine()) {
+      return;
+    }
+    if (previous?.truncated || current?.truncated) {
+      tfDiffs[entry.path] = { status: 'na', note: '文件较大，只取到前一段，未逐行比' };
+      return;
+    }
+    if ((previous?.lines ?? 0) > DIFF_MAX_LINES || (current?.lines ?? 0) > DIFF_MAX_LINES) {
+      tfDiffs[entry.path] = { status: 'na', note: '大文件（超过 3000 行），未逐行比' };
+      return;
+    }
+    tfDiffs[entry.path] = toDiffView(lineDiff(previous?.content ?? '', current?.content ?? ''));
+  } catch {
+    if (stillMine()) {
+      tfDiffs[entry.path] = { status: 'na', note: '取不到上一版（可能已被清理），未逐行比' };
     }
   }
-  return [...byPath.values()];
-});
+}
+
+/** 步骤变化 / 展开时补取：每个版本指纹只取一次；展开后不再受自动取数上限约束 */
+function ensureTurnFileDiffs(): void {
+  const autoLoad = tfSeenLive || props.autoLoadDiffs !== false;
+  tfEntries.value.forEach((entry, index) => {
+    if (!tfOpen.value && (!autoLoad || index >= TF_AUTO_DIFF_MAX)) {
+      if (autoLoad && !tfDiffs[entry.path]) {
+        tfDiffs[entry.path] = { status: 'na', note: '文件较多：展开后再按需取数' };
+      }
+      return;
+    }
+    const key = tfVersionKey(entry);
+    if (tfKeys[entry.path] === key) {
+      return;
+    }
+    // 回滚后又写了一次同一文件：旧「已回滚」标不再代表当前状态
+    if (tfKeys[entry.path] && tfKeys[entry.path] !== key) {
+      tfRolledBack.delete(entry.path);
+    }
+    tfKeys[entry.path] = key;
+    tfDiffs[entry.path] = { status: 'loading' };
+    tfQueueDiff(() => {
+      if (tfKeys[entry.path] !== key) {
+        return Promise.resolve();
+      }
+      return loadTurnFileDiff(entry, key);
+    });
+  });
+}
+
+watch(
+  () => [turnFileInfo.value, tfOpen.value] as const,
+  () => ensureTurnFileDiffs(),
+  { immediate: true }
+);
+
+function openTurnFile(path: string): void {
+  previewSessionFile(props.threadId, path, undefined, fpHosted());
+}
+
+/** 整轮回滚（Q3-1）：只还原已有文件到本轮开始前那一版；新建文件没有删除接口，明确说明需手动删除 */
+async function rollbackTurnFiles(): Promise<void> {
+  const threadId = props.threadId;
+  if (tfRollbackBusy.value || !tfTerminal.value || props.threadBusy || !threadId) {
+    return;
+  }
+  const targets = tfRollbackTargets.value;
+  if (!targets.length) {
+    return;
+  }
+  const createdCount = tfCreated.value.length;
+  const createdLine = createdCount
+    ? `本轮新建的 ${createdCount} 个文件不会删除（系统还没有删除文件的能力），需要你手动删除。`
+    : '';
+  try {
+    await ElMessageBox.confirm(
+      `只还原本轮改过的 ${targets.length} 个文件到本轮开始前的那一版。${createdLine}`,
+      '回滚本轮改动',
+      { confirmButtonText: '回滚', cancelButtonText: '取消', type: 'warning' }
+    );
+  } catch {
+    return;
+  }
+  tfRollbackBusy.value = true;
+  const okPaths: string[] = [];
+  const badDetails: string[] = [];
+  try {
+    for (const f of targets) {
+      // 先核当前版本与基线是否还在：本轮之后又被改过 / 查不到版本 / 基线被清理，都不回滚
+      let versions: Array<{ version: number }> | null = null;
+      try {
+        versions = await listWorkspaceFileVersions(threadId, f.path);
+      } catch {
+        versions = null;
+      }
+      if (!versions) {
+        badDetails.push(`${f.path}（查不到当前版本）`);
+        continue;
+      }
+      const latest = versions.reduce((max, v) => Math.max(max, Number(v.version) || 0), 0) || null;
+      if (typeof f.last.version !== 'number') {
+        badDetails.push(`${f.path}（本轮结果没有版本号）`);
+        continue;
+      }
+      if (latest !== f.last.version) {
+        badDetails.push(`${f.path}（本轮之后又被改过）`);
+        continue;
+      }
+      const baseVersion = (f.first.version as number) - 1;
+      if (!versions.some((v) => Number(v.version) === baseVersion)) {
+        badDetails.push(`${f.path}（本轮开始前的版本已被清理，只保留最近 5 版）`);
+        continue;
+      }
+      try {
+        await restoreWorkspaceFile(threadId, f.path, baseVersion, f.last.version);
+        okPaths.push(f.path);
+        tfRolledBack.add(f.path);
+        // 回滚前可能还有一次行差请求在飞：作废它，别让旧结果把「已回滚 +0 −0」盖回去
+        tfSeq.set(f.path, (tfSeq.get(f.path) ?? 0) + 1);
+        tfDiffs[f.path] = { ...(tfDiffs[f.path] ?? { status: 'na' }), status: 'ok', diff: { added: 0, removed: 0, capped: false } };
+      } catch (e) {
+        // 后端 400 的原话在 response.data.msg（axios 的 message 只有「Request failed with status code 400」）
+        const err = e as { message?: string; response?: { data?: { msg?: string } } } | null;
+        const reason = err?.response?.data?.msg || err?.message || '';
+        badDetails.push(`${f.path}（${reason && reason.length <= 80 ? reason : '恢复请求失败'}）`);
+      }
+    }
+    if (filePanel.state.threadId === threadId) {
+      await Promise.all(okPaths.map((p) => filePanel.onFileUndone(p)));
+    }
+  } finally {
+    tfRollbackBusy.value = false;
+  }
+  if (okPaths.length) {
+    ElMessage.success(`已回滚 ${okPaths.length} 个文件`);
+  }
+  if (badDetails.length) {
+    ElMessage.error(`有 ${badDetails.length} 个文件没回滚：${badDetails.join('、')}。可以到右栏历史版本里确认后再恢复`);
+  }
+}
 
 /** Q11-3 FileRef：正文里的 data-file-ref → 只保留本会话清单里真实存在的（最多 10 张）；
  *  清单没加载出来时不画卡（宁缺毋滥），正文链接保持中性，不冒充死链 */
@@ -3339,6 +3692,273 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
 .turn-files-h {
   font-size: 12px;
   color: var(--dcs-text-secondary);
+}
+
+/* 本轮改动摘要（2026-12-11 文件改动摘要拍板 Q1-1/Q2-1/Q3-1/Q4-1） */
+.tfc {
+  margin-top: 8px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: 12px;
+  background: var(--el-bg-color);
+  overflow: hidden;
+}
+.tfc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--app-text, #181818);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--el-fill-color-lighter);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: -2px;
+  }
+}
+.tfc-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+  color: var(--dcs-text-secondary);
+}
+.tfc-title {
+  min-width: 0;
+  font-size: 13px;
+
+  b {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+}
+.tfc-fail {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--dcs-color-danger);
+}
+.tfc-live {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--dcs-text-secondary);
+}
+.tfc-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+
+  &.is-wait {
+    color: var(--dcs-text-secondary);
+  }
+}
+.tfc-add {
+  color: var(--dcs-color-success);
+  font-weight: 600;
+}
+.tfc-del {
+  color: var(--dcs-color-danger);
+  font-weight: 600;
+}
+.tfc-more {
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+}
+.tfc-wait {
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+}
+.tfc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--el-color-primary);
+}
+.tfc-list {
+  border-top: 1px solid var(--dcs-border-color-light);
+  padding: 4px 8px 8px;
+}
+.tfc-empty {
+  padding: 8px 4px;
+  font-size: 12px;
+  color: var(--dcs-text-secondary);
+}
+.tfc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px;
+  border-radius: 8px;
+
+  &:hover {
+    background: var(--el-fill-color-lighter);
+  }
+}
+.tfc-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 34px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.tfc-name {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-text, #181818);
+  font-size: 13px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--el-color-primary);
+    text-decoration: underline;
+  }
+}
+.tfc-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+
+  &.is-new {
+    background: var(--el-color-warning-light-9);
+    color: var(--el-color-warning-dark-2);
+  }
+  &.is-done {
+    background: var(--el-color-success-light-9);
+    color: var(--el-color-success-dark-2);
+  }
+}
+.tfc-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dcs-text-secondary);
+}
+.tfc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dcs-text-secondary);
+  animation: tfc-pulse 1s ease-in-out infinite;
+}
+@keyframes tfc-pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.tfc-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+
+  button {
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--dcs-text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--el-color-primary);
+      background: var(--el-fill-color-light);
+    }
+  }
+}
+.tfc-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 4px 0;
+  border-top: 1px dashed var(--dcs-border-color-light);
+  margin-top: 4px;
+}
+.tfc-hint {
+  font-size: 12px;
+  color: var(--dcs-text-secondary);
+}
+.tfc-rollback {
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--el-color-danger-light-5);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dcs-color-danger);
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--el-color-danger-light-9);
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+@media (max-width: 480px) {
+  .tfc-title {
+    font-size: 12px;
+  }
+  .tfc-toggle {
+    display: none;
+  }
+  .tfc-row {
+    flex-wrap: wrap;
+  }
+  .tfc-name {
+    flex: 1 1 auto;
+  }
+  .tfc-diff {
+    margin-left: 0;
+  }
+  .tfc-acts button {
+    padding: 2px 4px;
+  }
 }
 .fr-grid {
   display: flex;

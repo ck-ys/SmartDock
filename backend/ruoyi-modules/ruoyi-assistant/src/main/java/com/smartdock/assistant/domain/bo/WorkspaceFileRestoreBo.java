@@ -22,4 +22,10 @@ public class WorkspaceFileRestoreBo implements Serializable {
     private String path;
 
     private String version;
+
+    /**
+     * 期望的当前版本（可选，整轮回滚用，2026-12-11）：传了就在会话写锁内核对，
+     * 对不上（已被别的客户端改过）就 400，不覆盖后面的改动；不传保持旧行为。
+     */
+    private String expectedVersion;
 }

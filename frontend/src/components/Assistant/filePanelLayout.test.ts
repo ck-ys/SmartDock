@@ -114,10 +114,12 @@ describe('文件栏宿主接线（多审回修）：调用点都在', () => {
     expect(turn).toContain('inject(FILE_PANEL_HOST, undefined)');
   });
 
-  it('文件卡的预览 / 下载用「这条对话自己的会话号」（多审二轮第 2 席 S2-1：抽屉里没人同步 filePanel 的会话号）', () => {
+  it('本轮改动摘要的预览 / 下载用「这条对话自己的会话号」（多审二轮第 2 席 S2-1：抽屉里没人同步 filePanel 的会话号）', () => {
     const turn = fs.readFileSync(path.resolve(HERE, 'TurnBlock.vue'), 'utf8');
-    expect(turn).toContain('@preview="previewSessionFile(props.threadId, f.path, undefined, fpHosted())"');
-    expect(turn).toContain('@download="downloadSessionFile(props.threadId, f.path)"');
+    // 2026-12-11 文件改动摘要：文件卡换成摘要条后，预览入口是 openTurnFile(path)，仍显式带 props.threadId
+    expect(turn).toContain('@click="openTurnFile(f.path)"');
+    expect(turn).toContain('previewSessionFile(props.threadId, path, undefined, fpHosted())');
+    expect(turn).toContain('downloadSessionFile(props.threadId, f.path)');
     // 工作台右栏的下载：状态机里的会话号就是这条对话的（宿主自己同步的）
     expect(SRC).toContain('downloadSessionFile(s.threadId, s.path, s.version)');
   });

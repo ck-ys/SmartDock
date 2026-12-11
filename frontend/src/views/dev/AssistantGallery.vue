@@ -106,7 +106,7 @@
 
       <div class="gal-item gal-narrow" data-case="turn">
         <span class="gal-cap">TurnBlock · 完成回合（点上方状态条展开轨迹）</span>
-        <TurnBlock v-if="mounted" :turn="turnFixture" :now="now" thread-id="gallery-thread" />
+        <TurnBlock v-if="mounted" :turn="historyTurn" :now="now" thread-id="gallery-thread" :auto-load-diffs="!historyMode" />
       </div>
     </section>
   </div>
@@ -150,6 +150,18 @@ import {
 } from './galleryFixtures';
 
 const now = Date.now();
+/** `?history=1`：模拟打开历史会话（不自动批量取版本，展开摘要才取）——用于拦住「一开长会话打一串接口」 */
+const historyMode = new URLSearchParams(window.location.search).get('history') === '1';
+/** `?history=1` 按真实历史回放的口径裁剪夹具：后端只存 brief 前 120 字、resultFull 为空——摘要条仍要认得出文件 */
+const historyTurn = historyMode
+  ? {
+      ...turnFixture,
+      steps: turnFixture.steps.map((s) => {
+        const raw = s.resultFull || s.brief;
+        return { ...s, resultFull: '', brief: raw.slice(0, 120) };
+      })
+    }
+  : turnFixture;
 const mounted = ref(false);
 onMounted(() => {
   // 文件引用预览卡只认本会话清单里真实存在的文件；画廊用固定清单当替身
