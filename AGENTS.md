@@ -145,8 +145,8 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 | `profile/query/ProfileQueryController / ProfileDimensionController` | `profile/{index,studio,detail}.vue` + `core/profile.ts` |
 | `profile/query/ProfileScoreModelController` | `profile/rfm.vue` |
 | `profile/query/ProfileSegmentController` | `profile/segments.vue` |
-| `profile/query/ProfileReviewController` | `profile/review.vue` |
-| `profile/protocol/ProfileProtocol|SchemaController` | 画像管理页「协议与 Schema」页签（`profile/admin.vue`） |
+| `profile/query/ProfileReviewController` | `profile/review/ReviewPanel.vue` |
+| `profile/protocol/ProfileProtocol|SchemaController` | 画像管理页「协议与 Schema」页签（`profile/ops/AdminPane.vue`） |
 | 采集 demo 任务 Controller（demo 模块内） | `mission/todo` 页 + `core/task.ts` |
 
 ---
@@ -265,7 +265,7 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 
 - **样式改动必须视觉验收**：改 CSS/样式/图表/颜色/布局，写完后走 DOM 断言（`getComputedStyle` 实际值，attribute 值≠渲染值）→ 截图 → **当前模型直接用 Read 打开图片目检**（模型支持图片输入时不调视觉 MCP）→ 至少 2 个不同数据规模回归，缺一不可。仅当模型不支持图片输入或用户明确要求时才降级到视觉 MCP。SVG 样式一律 `:style` CSS 对象（见 frontend/AGENTS.md 铁律）
 - **防重复验收 / 双视角矩阵**：凡写进交付验收清单的步骤（哪个账号→哪个页面→点什么→应看到什么），交付前必须自己按**完全相同的步骤**走一遍，每个"应看到"亲眼确认；涉及权限/可见性/状态的改动至少验两个视角（超管 + 普通用户），只测超管等于只测一半；**首次路径**（清缓存冷启动）也要走
-- **界面变了顺带刷 README 截图**：动了用户看得见的界面（壳层/首页/画像/分析/助手），收口前跑 `cd frontend && node scripts/readme-screenshots.mjs` 重拍六张（1440×900 亮色）并更新图注版本号；演示库用 `backend/script/demo/seed-internal-ops-demo.js --days 30` + 「数据分析→重建汇总」刷新（内部协作故事，uid 前缀 demo-io-），跨天/换参重播前先按 `demo-io-` 前缀清旧数据，口径回到新基线（见「领域概念速查·演示基线」行）。旧 seed-analytics-demo.js 是退役的访客故事版，仅留档不再作为基线
+- **界面变了顺带刷 README 截图**：动了用户看得见的界面（壳层/首页/画像/分析/助手），收口前跑 `cd frontend && node scripts/readme-screenshots.mjs` 重拍 12 张（1440×900 亮色）并更新图注版本号；演示库用 `backend/script/demo/seed-internal-ops-demo.js --days 30` + 「数据分析→重建汇总」刷新（内部协作故事，uid 前缀 demo-io-），跨天/换参重播前先按 `demo-io-` 前缀清旧数据，口径回到新基线（见「领域概念速查·演示基线」行）。旧 seed-analytics-demo.js 是退役的访客故事版，仅留档不再作为基线
 - **替换已用顺手的界面须满足五条**：零操作默认价值 / 旧能力不倒退 / 核心路径 ≤2 次点击 / 真人可用 / 并行灰度过渡——不满足就别替换
 - 修复类提交必须在更新日志页补人话条目（≤3 条，类型=新增/优化/修复）并验收首位徽标；2026-10-23 起日志改为数据库驱动（`dcs_changelog`，草稿→发布→通知），操作口径见 `frontend/AGENTS.md`「更新日志铁律」
 - 人话日志追加 `.workshop/logs/`；选择题一律做 HTML 拍板页（归档 `.workshop/plans/`，不写会话目录），**答案唯一通道 = 用户在对话里明说**
@@ -307,7 +307,7 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 
 **踩坑登记与防再犯：**
 - 每个坑（遗漏/假绿灯/静默失败/文档停更）登记人话日志「坑位」节，必须写**机制级防法**（硬门禁/断言/checklist 项），不接受"下次小心"。
-- 已固化教训示例：总账停更→收口 checklist 加「回刷总计划」；单案题/缺 mock→本节硬规矩 1/4；收口承诺的交付物（如 PR 链接）逐条对照子计划勾销，防口头漏给；测试数字双计数（478）→一律以去重后真数（239）为准勿引旧数；vitest 时长突变=死循环探测器；五审漏对比页→收口 checklist 加「前后对比页」；**`@Tag("p0probe")` 探针组不在任何常规门禁里**（`backend/pom.xml` 两个 profile 的默认组只有 `local` / `dev`，必须显式 `-Dsurefire.groups=p0probe` 才跑）→ 探针测试可以红很久没人发现（批 10 实测：`Au03ThinkingTierTest` 3 条红从 init `2f1e616` 起就在，是双层能力目录引入后没跟着改的过期断言）；收口时若碰过与探针组相关的代码，**必须单独跑一遍 `p0probe` 组**并写明结果，不许只看 `local` / `dev` 绿就宣布收口。
+- 已固化教训示例：总账停更→收口 checklist 加「回刷总计划」；单案题/缺 mock→本节硬规矩 1/4；收口承诺的交付物（如 PR 链接）逐条对照子计划勾销，防口头漏给；测试数字双计数（478）→一律以去重后真数（239）为准勿引旧数；vitest 时长突变=死循环探测器；五审漏对比页→收口 checklist 加「前后对比页」；**`@Tag("p0probe")` 探针组不在任何常规门禁里**（`backend/pom.xml` 两个 profile 的默认组只有 `local` / `dev`，必须显式 `-Dsurefire.groups=p0probe` 才跑）→ 探针测试可以红很久没人发现（批 10 实测的 `Au03ThinkingTierTest` 3 条过期断言已于 `c310075` 修复，2026-12-11 复跑 6/6 绿，不再算现行缺陷）；**每批收口都必须显式跑一遍 `p0probe` 组**，跑完把失败清单与 `.workshop/plans/20261212-p0probe-known-red.md`（47 条按原因分类的环境性已知红基线）diff——新增红必须逐条解释，不许只看 `local` / `dev` 绿就宣布收口。
 
 ---
 
@@ -369,7 +369,7 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 
 > 位置：`D:\Git\git-github\`。这是本机参照环境，不是构建依赖——目录不存在就跳过，不要写进 CI / 脚本 / pom。
 > 用途：改 AI 助手、智能体引擎、会话 UI 前，先到对应上游真源码看成熟做法，再动手。
-> 三条纪律：① **只读**——不改上游仓、不把上游代码复制进本仓；② **许可证分层**——Apache-2.0 / MIT 可读可借鉴，**AGPL-3.0（cherry-studio）、GPL-3.0（AIClient-2-API）、Open WebUI 自定义许可只读，严禁把代码转录进本仓**（本仓 Apache-2.0）；③ **版本只作对照**——API 以本仓实际依赖为准，尤其 AgentScope：本地源码 HEAD 是 `2.1.0-SNAPSHOT`，本仓 `backend/pom.xml` 钉的是 `agentscope-bom` **2.0.4**。
+> 三条纪律：① **只读**——不改上游仓、不把上游代码复制进本仓；② **许可证分层**——Apache-2.0 / MIT 可读可借鉴，**AGPL-3.0（cherry-studio）、GPL-3.0（AIClient-2-API）、Open WebUI 自定义许可只读，严禁把代码转录进本仓**（本仓 Apache-2.0）；③ **版本只作对照**——API 以本仓实际依赖为准，尤其 AgentScope：本地源码 HEAD 是 `2.1.0-SNAPSHOT`，本仓 `backend/pom.xml` 钉的是 `agentscope-bom` **2.1.0-ckys3**。
 
 | 目录 | 是什么 | 版本锚点 | 本仓对应位置（改这里先看那里） |
 |------|--------|---------|------------------------------|
