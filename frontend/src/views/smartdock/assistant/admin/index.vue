@@ -126,31 +126,37 @@
       <!-- 会话文件（写文件 Q8，2026-12-04）：五行——存储位置 / 保留期限 / 容量上限 / 留底份数 / 当前占用。
            数字全部来自 /assistant/admin/workspace 现算，不写死。 -->
       <div v-show="tab === 'files'" v-if="canConfig" class="adm-pane">
-        <section class="adm-sec">
-          <div class="sec-head">
-            <div class="sec-ttl">
-              <b>会话文件</b>
-              <span class="sec-note">助手写出来的文件存在服务器本地盘；这里只看现状，不改任何东西</span>
-            </div>
+        <SectionCard title="会话文件" note="助手写出来的文件存在服务器本地盘；这里只看现状，不改任何东西">
+          <template #actions>
             <el-button link type="primary" size="small" :loading="wsLoading" @click="loadWorkspaceInfo">刷新</el-button>
-          </div>
-          <el-descriptions v-loading="wsLoading" :column="1" border size="small">
-            <el-descriptions-item label="存储位置">{{ wsInfo?.basePath ?? '—' }}</el-descriptions-item>
-            <el-descriptions-item label="保留期限">超过 {{ wsInfo?.retentionDays ?? '—' }} 天没访问自动清理（每天 03:40）</el-descriptions-item>
+          </template>
+          <div v-loading="wsLoading">
+            <SettingRow title="存储位置" desc="服务器本地盘">
+              <span class="sadm-val">{{ wsInfo?.basePath ?? '—' }}</span>
+            </SettingRow>
+            <SettingRow title="保留期限" desc="没访问多久自动清理">
+              <span class="sadm-val">超过 {{ wsInfo?.retentionDays ?? '—' }} 天没访问自动清理（每天 03:40）</span>
+            </SettingRow>
             <!-- 多审二轮第 4 席 P2-3：上限的三句话口径要写全——会话额不含留底和归档、每人额含留底不含归档、
                  而「当前占用」是盘上实际（含归档），所以可能大于上限；原先只写「含留底」，两行数字并排看会打架 -->
-            <el-descriptions-item label="容量上限">
-              每个会话 {{ wsInfo?.sessionQuotaMb ?? '—' }} MB（只算当前文件，不含留底与系统归档）·
-              每人 {{ wsInfo?.userQuotaMb ?? '—' }} MB（含留底，不含系统归档）
-            </el-descriptions-item>
-            <el-descriptions-item label="留底份数">每个文件保留最近 {{ wsInfo?.backupVersions ?? '—' }} 版，可恢复</el-descriptions-item>
-            <el-descriptions-item label="当前占用">
-              {{ formatBytes(wsInfo?.usedBytes ?? 0) }} · {{ wsInfo?.sessionDirs ?? 0 }} 个会话文件夹
-              <span class="cell-note">（盘上实际占用，含留底与系统归档，所以可能大于上面的上限）</span>
-              <span v-if="wsOldestText" class="cell-note"> · 最久没动的是 {{ wsOldestText }}</span>
-            </el-descriptions-item>
-          </el-descriptions>
-        </section>
+            <SettingRow title="容量上限" desc="每个会话 / 每人">
+              <span class="sadm-val">
+                每个会话 {{ wsInfo?.sessionQuotaMb ?? '—' }} MB（只算当前文件，不含留底与系统归档）·
+                每人 {{ wsInfo?.userQuotaMb ?? '—' }} MB（含留底，不含系统归档）
+              </span>
+            </SettingRow>
+            <SettingRow title="留底份数" desc="可恢复的历史版本">
+              <span class="sadm-val">每个文件保留最近 {{ wsInfo?.backupVersions ?? '—' }} 版，可恢复</span>
+            </SettingRow>
+            <SettingRow title="当前占用" desc="盘上实际占用（含留底与系统归档）">
+              <span class="sadm-val">
+                {{ formatBytes(wsInfo?.usedBytes ?? 0) }} · {{ wsInfo?.sessionDirs ?? 0 }} 个会话文件夹
+                <span class="cell-note">（盘上实际占用，含留底与系统归档，所以可能大于上面的上限）</span>
+                <span v-if="wsOldestText" class="cell-note"> · 最久没动的是 {{ wsOldestText }}</span>
+              </span>
+            </SettingRow>
+          </div>
+        </SectionCard>
       </div>
 
       <!-- ============ 运行环境（第二道门，Q4-1 / Q5-1 / Q15-1；只授超管） ============ -->
@@ -2104,6 +2110,8 @@ import { computeCreditTiers, creditTierFormulaText } from './creditTier';
 import { runtimeHintCopy } from './runtimeHint';
 // 运行环境页两种布局共用的纯函数（路线判定 / 行首字形 / 加固三态 / 三句话案）：逐字钉单测（runtimePane.test.ts）
 import { hardeningGlyph, isStaleResult, paneHardeningSub, paneHeadNote, paneMode, paneSwitchNote, rowGlyph } from './runtimePane';
+import SectionCard from './components/SectionCard.vue';
+import SettingRow from './components/SettingRow.vue';
 
 const userStore = useUserStore();
 const router = useRouter();
@@ -4688,6 +4696,15 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
+/* 批 0：设置行右值（文件节先用；值允许换行，窄屏不撑破） */
+.sadm-val {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--dcs-text-secondary);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
 /* AI 缺口批 Q11：公告发布行——单行排布（标题/样式/正文/发布钮），窄屏自然换行 */
 .ann-form {
   display: flex;
