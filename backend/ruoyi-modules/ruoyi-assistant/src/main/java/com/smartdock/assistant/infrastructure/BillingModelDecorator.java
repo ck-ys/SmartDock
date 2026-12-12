@@ -654,7 +654,10 @@ public class BillingModelDecorator implements Model {
         if (error == null) {
             return 30;
         }
-        Pattern after = Pattern.compile("(?i)retry[-_ ]?after[^0-9]{0,16}(\\d{1,4})");
+        Pattern after = Pattern.compile("(?i)retry[-_ ]?after\\s*[:=]?\\s*([^\\s,;]+)");
+        Pattern afterDate = Pattern.compile(
+            "(?i)retry[-_ ]?after\\s*[:=]?\\s*(?:[a-z]{3,9},?\\s*)?\\d{1,2}\\s+"
+                + "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s+\\d{4}");
         Pattern seconds = Pattern.compile("(?i)(\\d{1,4})\\s*(?:seconds?|secs?|秒)");
         Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         ArrayDeque<Throwable> queue = new ArrayDeque<>();
@@ -665,20 +668,18 @@ public class BillingModelDecorator implements Model {
                 continue;
             }
             String msg = cur.getMessage();
-            if (msg != null) {
-                Matcher m = after.matcher(msg);
-                if (!m.find()) {
-                    m = seconds.matcher(msg);
-                    if (!m.find()) {
-                        m = null;
+            if (msg != null && !afterDate.matcher(msg).find()) {
+                Matcher afterM = after.matcher(msg);
+                if (afterM.find()) {
+                    // 只认纯数字秒；HTTP-date / 负数等无效形式回落默认，不从日期里抠数字
+                    String token = afterM.group(1);
+                    if (token.matches("\\d{1,4}")) {
+                        return Math.max(1, Math.min(300, Integer.parseInt(token)));
                     }
-                }
-                if (m != null) {
-                    try {
-                        int n = Integer.parseInt(m.group(1));
-                        return Math.max(1, Math.min(300, n));
-                    } catch (NumberFormatException ignored) {
-                        // 落到默认值
+                } else {
+                    Matcher sec = seconds.matcher(msg);
+                    if (sec.find()) {
+                        return Math.max(1, Math.min(300, Integer.parseInt(sec.group(1))));
                     }
                 }
             }

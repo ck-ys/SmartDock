@@ -83,4 +83,14 @@ class BillingModelDecoratorQuotaMapTest {
         assertThat(BillingModelDecorator.retryAfterSeconds(
             new IllegalStateException("Retries exhausted: 2/2", root))).isEqualTo(9);
     }
+
+    @Test
+    void retryAfterSeconds_httpDateAndNegativeFallBackToDefault() {
+        assertThat(BillingModelDecorator.retryAfterSeconds(
+            new RuntimeException("429 Too Many Requests, Retry-After: Wed, 21 Oct 2015 07:28:00 GMT")))
+            .isEqualTo(30);
+        assertThat(BillingModelDecorator.retryAfterSeconds(
+            new RuntimeException("429 Too Many Requests, Retry-After: -5")))
+            .isEqualTo(30);
+    }
 }
