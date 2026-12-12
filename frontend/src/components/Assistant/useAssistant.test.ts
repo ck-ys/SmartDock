@@ -198,6 +198,9 @@ describe('AGUI 事件桥', () => {
     expect(turn.rateLockedUntil).toBeGreaterThan(Date.now());
     expect(a.state.rateLockedUntil).toBe(turn.rateLockedUntil);
     expect(turn.errorMsg).toContain('12 秒');
+    // 已自动重发过（本用例预先置位）→ 不得再承诺「自动重试」；卡片同理看 rateAutoPlanned
+    expect(turn.rateAutoPlanned).toBe(false);
+    expect(turn.errorMsg).not.toContain('自动重试');
 
     // 日额度虽然也是 429，但到明天才恢复——不能给 30 秒倒计时和自动重发
     const { a: a2 } = setup();
@@ -212,6 +215,64 @@ describe('AGUI 事件桥', () => {
     expect(turn2.rateLockedUntil).toBeUndefined();
     expect(a2.state.rateLockedUntil).toBe(0);
     expect(turn2.errorMsg).toContain('今日对话额度');
+  });
+
+  it('批12 D6-Q2：切会话/新会话时清掉全站限流锁，避免新会话被静默锁住', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('先问一个');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    turn.rateAutoRetried = true; // 本用例不跑 30 秒定时器
+    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 8 秒后再试）', '429');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(a.state.rateLockedUntil).toBeGreaterThan(0);
+
+    a.newSession();
+
+    expect(a.state.rateLockedUntil).toBe(0);
+    expect(a.state.turns).toHaveLength(0);
+
+    // 打开/切换历史会话走 rebuildFromHistory，同一个 reset 路径也必须清锁
+    const { a: a2 } = setup();
+    a2.state.gateDone = true;
+    a2.send('再问一个');
+    await Promise.resolve();
+    const t2 = a2.cur()!;
+    t2.rateAutoRetried = true;
+    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 6 秒后再试）', '429');
+    finishTurn();
+    await vi.waitFor(() => expect(a2.state.sending).toBe(false));
+    expect(a2.state.rateLockedUntil).toBeGreaterThan(0);
+    a2.rebuildFromHistory([]);
+    expect(a2.state.rateLockedUntil).toBe(0);
+  });
+
+  it('批12 D6-Q2：限流冷却到期会唤醒排队消息，不靠用户再点一次', async () => {
+    vi.useFakeTimers();
+    try {
+      const { a } = setup();
+      a.state.gateDone = true;
+      a.send('第一问');
+      await vi.advanceTimersByTimeAsync(0);
+      a.send('排队问');
+      expect(a.state.queue.map((q) => q.text)).toEqual(['排队问']);
+      const turn = a.cur()!;
+      turn.rateAutoRetried = true; // 不排自动重发，只测队列唤醒
+      liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 12 秒后再试）', '429');
+      finishTurn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.state.sending).toBe(false);
+      expect(a.state.rateLockedUntil).toBeGreaterThan(0);
+      expect(a.state.queue).toHaveLength(1);
+      // 冷却到期 → 一次性定时器唤醒 consumeQueue → 200ms 后发出队首
+      await vi.advanceTimersByTimeAsync(12_600);
+      expect(a.state.queue).toHaveLength(0);
+      expect(a.cur()!.question).toBe('排队问');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('批12 D6-Q2：限流文案解析（有真值用真值，硬额度/停用不认）', () => {

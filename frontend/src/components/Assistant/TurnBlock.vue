@@ -459,7 +459,7 @@
           class="ec-recover"
           @click="emit('resend-run', turn.question)"
         >↻ 重新问一次</button>
-        <span v-if="issueAction === 'wait' && rateLocked" class="ec-note">约 {{ rateLeftSec }} 秒后可重试，到点自动重发</span>
+        <span v-if="issueAction === 'wait' && rateLocked" class="ec-note">约 {{ rateLeftSec }} 秒后可重试{{ turn.rateAutoPlanned ? '，到点自动重发' : '' }}</span>
         <span v-else-if="issueAction === 'wait'" class="ec-note">现在可以重试</span>
         <span v-else-if="issueAction === 'admin'" class="ec-note">请联系管理员更换钥匙</span>
       </template>
@@ -484,7 +484,7 @@
         <button class="ec-escape" @click="emit('new-session')">新建会话</button>
       </template>
       <!-- 业务批10 #4：非中断类失败（模型无应答/网络断等）给一键重试——原问题原样重发，不改会话历史 -->
-      <span v-if="rateLocked" class="ec-note">约 {{ rateLeftSec }} 秒后可重试，到点自动重发</span>
+      <span v-if="rateLocked" class="ec-note">约 {{ rateLeftSec }} 秒后可重试{{ turn.rateAutoPlanned ? '，到点自动重发' : '' }}</span>
       <button v-else-if="turn.question" class="ec-recover" @click="emit('resend-run', turn.question)">↻ 重试</button>
     </div>
 

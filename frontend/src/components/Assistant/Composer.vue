@@ -2191,7 +2191,7 @@ const sendTitle = computed(() =>
   props.sending
     ? '排队——答完自动发出'
     : rateLocked.value
-      ? `限流冷却中，约 ${rateLeftSec.value} 秒后可发送（到点自动重发上一条）`
+      ? `限流冷却中，约 ${rateLeftSec.value} 秒后可发送`
       : canSend.value
         ? `发送（${prefs.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter'}）`
         : '先输入内容'

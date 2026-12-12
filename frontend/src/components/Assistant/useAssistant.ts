@@ -288,6 +288,8 @@ export interface AssistantTurn {
   rateLockedUntil?: number;
   /** 限流自动重发已调度（防同一轮重复排程） */
   rateAutoRetried?: boolean;
+  /** 是否真的排定了到点自动重发——卡片文案只在为 true 时承诺「自动重发」 */
+  rateAutoPlanned?: boolean;
   /** 本轮 runId（排错/续看用；自动重试会换新 runId，靠 resumeRound 防重复落用户消息） */
   runId?: string;
   /** 2026-11-11 拍板 Q3-2：「这轮为什么没回答」原因码（empty/rate/quota/timeout/auth/other）；
@@ -557,6 +559,7 @@ function resetTurnForRetry(turn: AssistantTurn) {
   turn.retryAfterSec = undefined;
   turn.rateLockedUntil = undefined;
   turn.rateAutoRetried = keepRateAuto;
+  turn.rateAutoPlanned = undefined;
 }
 
 /**
@@ -654,6 +657,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
    *  不能 stop 后立刻 runTurn——sending 还没落，硬发会把状态机搅乱） */
   let preemptText: string | null = null;
   let qDrained = 0;
+  /** 限流冷却到期后唤醒队列的一次性定时器（D6-Q2 审查回修：冷却时 consumeQueue 直接 return，
+   *  过去若队列里已排了消息，到点后没人再叫它，消息会一直躺到用户下一次操作） */
+  let rateQueueTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingIdSeq = 1;
   let stopTicker: (() => void) | null = null;
   // 会话代数（批H P1-3）：newSession/rebuildFromHistory 时递增。在途回合收尾发现代数
@@ -1351,6 +1357,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       onRunError: (msg, code) => {
         // 批12 D6-Q2：先判限流——429 要走倒计时+到点自动重发，不能再进 800ms 通用重试
         const rateSec = rateLimitedSeconds(msg, code);
+        // 是否真会排自动重发（错误文案与卡片承诺都用它，声明在分支外供后面统一使用）
+        let canAutoRate = false;
         // 二站 T4：契约错误=thread 悬挂 interrupt 未被 resume 覆盖（后端入口自动解锁的
         // 残余窗口，预期极少）——按结构化 code 精确识别（T0 实测帧字段），禁止文本匹配；
         // 人话指路「再发一遍」（拍板 Q3=A），重发时后端自动解锁接管
@@ -1373,7 +1381,14 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           turn.retryAfterSec = rateSec;
           turn.rateLockedUntil = Date.now() + rateSec * 1000;
           state.rateLockedUntil = Math.max(state.rateLockedUntil, turn.rateLockedUntil);
-          turn.errorMsg = `请求太频繁，被限流了，约 ${rateSec} 秒后自动重试`;
+          // 只有真会排自动重发时才承诺「自动重发」：已自动重发过一次 / 用户关了自动重试 /
+          // 已流出半截回答时，只倒计时，文案改成「可重试」
+          const zeroOutput = !turn.bufText && !turn.answerHtml && turn.toolCalls === 0;
+          canAutoRate = !!prefs.autoRetry && !!turn.retryPayload && zeroOutput && !turn.rateAutoRetried;
+          turn.rateAutoPlanned = false;
+          turn.errorMsg = canAutoRate
+            ? `请求太频繁，被限流了，约 ${rateSec} 秒后自动重试`
+            : `请求太频繁，被限流了，约 ${rateSec} 秒后可重试`;
           turn.errorDetail = '';
         } else {
           // 业务批(1015) Q9：AgentScope/Reactor 库层超时与内部错误原文（英文长串）不再直出吓
@@ -1409,9 +1424,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           // 批12 D6-Q2：限流走倒计时重发（只自动一次）——同一回合、同一问题，预拒绝复用 runId；
           // 零正文才自动重发，避免把已经流出一半的回答再生成一遍。
           const payload = turn.retryPayload;
-          const zeroOutput = !turn.bufText && !turn.answerHtml && turn.toolCalls === 0;
-          if (prefs.autoRetry && payload && zeroOutput && !turn.rateAutoRetried) {
+          if (canAutoRate && payload) {
             turn.rateAutoRetried = true;
+            turn.rateAutoPlanned = true;
             const reuseRunId = serverAccepted ? undefined : turn.runId;
             const retryFwd = serverAccepted ? { ...payload.fwd, resumeRound: true } : payload.fwd;
             const fireAt = turn.rateLockedUntil ?? Date.now();
@@ -1428,6 +1443,10 @@ export function useAssistant(options: UseAssistantOptions = {}) {
               if (state.sending) {
                 setTimeout(go, 300);
                 return;
+              }
+              if (rateQueueTimer) {
+                clearTimeout(rateQueueTimer);
+                rateQueueTimer = null;
               }
               state.rateLockedUntil = 0;
               void runTurn(payload.q, payload.stamp, retryFwd, 1, turn, reuseRunId);
@@ -1823,7 +1842,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     // 批12 D6-Q2：限流倒计时内新请求一律拦住（自动重发带 reuse=原回合，不受此闸影响）
     if (!reuse && state.rateLockedUntil > Date.now()) {
       const left = Math.ceil((state.rateLockedUntil - Date.now()) / 1000);
-      toast(`限流冷却中，约 ${left} 秒后再试（到点会自动重发上一条）`, 'info');
+      toast(`限流冷却中，约 ${left} 秒后再试`, 'info');
       return;
     }
     // 三审 P1：自动重试复用原回合（不新增气泡/不重推 history/不换 runId）
@@ -2043,8 +2062,16 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     if (hasPendingHitl()) {
       return;
     }
-    // 批12 D6-Q2：限流冷却中不消费队列——shift 后再被 runTurn 拦住会把排队消息吞掉
+    // 批12 D6-Q2：限流冷却中不消费队列——shift 后再被 runTurn 拦住会把排队消息吞掉；
+    // 但要排一个到期唤醒，否则冷却结束后队列不会被自动消费（D6-Q2 审查回修）
     if (state.rateLockedUntil > Date.now()) {
+      if (!rateQueueTimer) {
+        const wait = Math.max(100, state.rateLockedUntil - Date.now() + 250);
+        rateQueueTimer = setTimeout(() => {
+          rateQueueTimer = null;
+          consumeQueue(false);
+        }, wait);
+      }
       return;
     }
     // 抢占补发优先：用户点了「立即」，这条必须抢在所有排队项前面
@@ -2127,7 +2154,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     // 批12 D6-Q2：冷却期间新消息直接退回（调用方草稿仍在）——让用户看到还要等几秒
     if (state.rateLockedUntil > Date.now()) {
       const left = Math.ceil((state.rateLockedUntil - Date.now()) / 1000);
-      toast(`限流冷却中，约 ${left} 秒后再试（到点会自动重发上一条）`, 'info');
+      toast(`限流冷却中，约 ${left} 秒后再试`, 'info');
       return;
     }
     if (state.sending) {
@@ -2548,6 +2575,13 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     stop(false);
     // 旧回合收尾已被代数守卫拦下（不再复位 sending）——重置即复位，UI 不停留发送态
     state.sending = false;
+    // 批12 D6-Q2 审查回修：限流锁随会话重置——旧会话的自动重发已被代数守卫作废，
+    // 锁若留着会让新会话被静默锁住、还承诺「到点自动重发上一条」
+    if (rateQueueTimer) {
+      clearTimeout(rateQueueTimer);
+      rateQueueTimer = null;
+    }
+    state.rateLockedUntil = 0;
     state.curConvArchived = false;
     state.draftMode = true;
   }
