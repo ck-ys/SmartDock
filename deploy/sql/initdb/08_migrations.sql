@@ -4114,12 +4114,22 @@ SET menu_ids = (
 WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['11920', '11927'];
 
 COMMIT;
-
 -- ===================== 2026-12-12_magpie_config_provider_unify.sql =====================
--- Q4-1：把「Magpie 本地网关」的配置从 CUSTOM 统一迁到正式厂商 MAGPIE。
--- 只改 provider 代码，不动地址/钥匙/模型名；只动带 magpie 标记的 CUSTOM 行，可重复执行。
-
-BEGIN;
+-- 2026-12-12 Q4-1：把「Magpie 本地网关」的配置从 CUSTOM 统一迁到正式厂商 MAGPIE
+--
+-- 背景：拍板 20261212-q12-closeout-board.html Q4-1。2026-12-09 已把 Magpie 做成正式枚举
+--       （AiProvider.MAGPIE + 字典 ai_provider/MAGPIE），但历史配置仍以 provider='CUSTOM'
+--       保存，于是「AI 模型配置」左栏把它聚合到「自定义」，「AI 助手管理」按模型带出同一条，
+--       看起来像 Magpie 一页有一页没有。本迁移只改 provider 代码，不动地址/钥匙/模型名。
+--
+-- 匹配规则：只动 CUSTOM 且标签或备注里带 magpie 的行；不写死任何内网地址、租户或主键，
+--           可重复执行（第二次跑影响 0 行）。
+--
+-- 回滚（如需）：
+--   UPDATE public.ai_provider_access SET provider='CUSTOM'
+--    WHERE provider='MAGPIE' AND (lower(label) LIKE '%magpie%' OR lower(remark) LIKE '%magpie%');
+--   UPDATE public.ai_config SET provider='CUSTOM'
+--    WHERE provider='MAGPIE' AND (lower(remark) LIKE '%magpie%' OR lower(model_name) LIKE '%magpie%');
 
 UPDATE public.ai_provider_access
    SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
@@ -4130,5 +4140,28 @@ UPDATE public.ai_config
    SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
  WHERE provider = 'CUSTOM'
    AND (lower(remark) LIKE '%magpie%' OR lower(model_name) LIKE '%magpie%');
+-- ===================== 2026-12-13_agentscope_item_key_2048.sql =====================
+-- 2026-12-13：agentscope_store.item_key 由 varchar(255) 加宽到 varchar(2048)
+--
+-- 背景：AgentScope 的 PostgresDialect 建表字面量是 VARCHAR(2048)（上游 #3464 / 7d84cff0，
+--       2026-11-09；ckys3 与官方 2.1.0-beta2 都是），框架只校验列名、从不 ALTER 已有表。
+--       本仓 baseline 与正式库一直是 255。当前 WorkspaceManager 走 LocalFilesystem、
+--       agentscope_store 0 行，所以没炸；将来启用 JDBC 远端工作区 / harness JDBC 会话日志时，
+--       超过 255 字符的 key 会报 value too long for type character varying(255)。
+--
+-- 幂等：表或列不存在时跳过；列已是 2048 时 ALTER 为同类型空操作，可重复执行。
+-- 回滚（仅当没有超过 255 字符的 key 时可行；否则回滚会因截断失败，须先清理超长行）：
+--   ALTER TABLE agentscope.agentscope_store ALTER COLUMN item_key TYPE varchar(255);
 
-COMMIT;
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+          FROM information_schema.columns
+         WHERE table_schema = 'agentscope'
+           AND table_name = 'agentscope_store'
+           AND column_name = 'item_key'
+    ) THEN
+        ALTER TABLE agentscope.agentscope_store ALTER COLUMN item_key TYPE varchar(2048);
+    END IF;
+END $$;

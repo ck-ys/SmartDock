@@ -1,6 +1,6 @@
 # 路线图
 
-> 最后更新：2026-12-12
+> 最后更新：2026-12-13
 >
 > **这不是承诺书。** 「在讨论」一档随时可能被否掉；只有「已完成」是既成事实。
 > 想知道每个关键口径**为什么**定成现在这样，看 [设计取舍](design-decisions.md)。
@@ -31,6 +31,7 @@
 
 | 批次 | 内容 |
 |---|---|
+| AgentScope 存储列宽补齐（2026-12-13）| `agentscope_store.item_key` 由 `varchar(255)` 加宽到 `varchar(2048)`，对齐框架 `PostgresDialect` 的建表口径（上游 #3464 起就是 2048，框架只校验列名、从不 ALTER 已有表）。当前工作区走本地文件系统、该表 0 行，所以一直没触发；启用 JDBC 工作区 / 会话日志后超过 255 字符的 key 会报 `value too long`。baseline 01 与部署副本同步、新增可重复迁移（表/列不存在跳过，已是 2048 空操作）、`08_migrations.sql` 按门禁口径整体重建（同时修正上一批 Magpie 段与迁移原文不一致）。`DeploySqlSyncTest` 加列宽守护：修前 2 红（列宽 + Magpie 段）→ 修后 4/4 绿；`smartdock_scratch` 事务内实测 255→2048、二次执行 no-op、300 字符 key 可写入。**已完成（已合并本地 master，未推送）；正式库未执行该迁移（表未启用，待确认）。** |
 | AgentScope 升级 + Magpie 厂商统一（2026-12-12）| 框架从自发布 `io.github.ck-ys.agentscope:2.1.0-ckys3` 切官方 `io.agentscope:2.1.0-beta2`（BOM + 6 个依赖）。beta2 删掉了「只取本轮新消息」的裁剪，而前端每轮（含 HITL 补跑）全量重传历史，直接在 `AssistantAgentFactory` 注册 `InputMessageDeduplicationMiddleware` 去重——真机红绿：同一 6 轮操作 `state_data` 32 条消息 / 16 唯一 id / 241 KB → 13 条 / 13 唯一 id / 39 KB，零重复。门禁：后端 local 1499/0/5、dev 574/0、p0probe 47 个失败点与基线逐个相同（md5 一致）、前端 `vite build` + 串行 vitest 715/715；真机五步（简单回答 / 工具 / HITL 确认 / 停止 / 继续）全过。同批 Q4-1：Magpie 配置从 `CUSTOM` 统一迁到正式厂商 `MAGPIE`（增量迁移可重复执行，两个管理页厂商集合一致）。**已完成（已合并 `1aeaf11`，未推送）。** |
 | 介绍页视觉增强（2026-12-11）| 10 题全按推荐落地：README 新增「一张图看懂」产品全景、三条关键流程（HITL / 沙箱 / 部署拓扑）与同类项目对照表；能力长清单折进 11 处 `details`（一条没删）；5 张旧图重画 + 4 张新增，共 9 张图 18 个明暗 SVG（源 `docs/diagrams-src/`，`node docs/diagrams-src/build.mjs` 可重建）；`docs/diagrams.html` 4→9 卡，每卡加「看什么」与「回章节」；`README.en.md` 同步首屏三节；新增 `scripts/check-readme-visuals.mjs`（图片存在 / 明暗成对 / alt / 锚点 / 折叠成对，已做 3 次变红）。可见 658→454 行（非空 478→328），首图按行 57.5%→6.1%（按渲染像素 48.0%→7.1%），860/1012 亮暗四档 0 溢出、0 console error。**已完成（已合并 `68ae6bf`，随 `df342ac` 推送）** |
 | README 介绍重写（2026-12-10）| 8 题回执全按推荐落地：首屏改「智能体工作台优先」（能力分组 + hero + 最短路径 + 状态条）、目录重排（快速开始提到第 2 节）、快速开始拆 Linux / Windows、沙箱只留速览并链 `docs/sandbox.md`、测试数改为命令 + 最近验证日期；新增 `README.en.md`（105 行）与顶部语言切换；4 张 SVG 的 AgentScope `2.0.4`→`2.1.0-ckys3`、PostgreSQL `14+`→`17`；Gitee 与 GitHub 两个仓库简介同步改为工作台口径。门禁：60 个本地链接全通、11 个锚点全中、1440/390 零溢出、23 张本地图全载、0 console error。**已完成（已合并 `37f831e`，已推送）。** |
