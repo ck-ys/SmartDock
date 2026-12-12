@@ -108,53 +108,59 @@ describe('isStaleResult 旧结论判定', () => {
 });
 
 /** 页面接线（照 runtimeHint.test.ts 的做法直接读 index.vue 钉结构） */
-describe('index.vue 运行环境页签的接线', () => {
-  it('本地路线的原句还在模板里原样硬编码（布局原样保留的锚点）', () => {
-    expect(SRC).toContain('跑脚本关在一个隔离的小房间里：不联网、非 root、只挂本会话的文件、限时限内存。默认关，只有超级管理员能开');
-    expect(SRC).toContain('打开时先做三步检测，<b>三步全过才真的打开</b>；之后每天凌晨复检，每次使用前再探一次（3 秒）。');
-    // 「五条保险，一眼看完」不许再出现：清单现在是 10 行；两套布局的副标题都走 rtHardSub（同一句）
-    expect(SRC).not.toContain('五条保险');
-    expect(SRC.match(/\{\{ rtHardSub \}\}/g)).toHaveLength(2);
-  });
-
-  it('两套布局按后端下发的 route 分流：sandbox 新布局 + legacy（拿到数据才画）+ 等待态', () => {
+describe('index.vue 运行与存储页签的接线（板 B2/B4，2026-12-12）', () => {
+  it('两套路线按后端下发的 route 分流：sandbox 两栏卡 / legacy 三步卡', () => {
     expect(SRC).toContain("import { hardeningGlyph, isStaleResult, paneHardeningSub, paneHeadNote, paneMode, paneSwitchNote, rowGlyph } from './runtimePane';");
-    expect(SRC).toContain(`<section v-if="rtPane === 'sandbox'" class="adm-sec rt-sec" v-loading="rtLoading">`);
-    // 数据没到之前不画本地路线那一整套（否则遮罩底下会闪一帧旧布局）：legacy 必须 v-else-if="rt"
-    expect(SRC).toContain(`<section v-else-if="rt" class="adm-sec rt-sec" v-loading="rtLoading">`);
-    expect(SRC).not.toContain(`<section v-else class="adm-sec rt-sec" v-loading="rtLoading">`);
-    const wait = SRC.match(/<section v-else class="adm-sec rt-sec rt-wait" v-loading="rtLoading">[\s\S]*?<\/section>/);
-    expect(wait).not.toBeNull();
-    // 等待态里不许出现开关、三步、加固清单、没装 Docker——这些都要等数据
-    expect(wait![0]).not.toContain('rt-switch');
-    expect(wait![0]).not.toContain('rt-steps');
-    expect(wait![0]).not.toContain('rt-hard');
-    expect(wait![0]).not.toContain('rt-install');
-    expect(wait![0]).toContain('重新检测');
+    expect(SRC).toContain(`<SectionCard v-if="rtPane === 'sandbox'" title="检测结果" :note="rtHeadNote">`);
+    expect(SRC).toContain(`<SectionCard v-else title="三步检测" :note="rtHeadNote">`);
   });
 
-  it('sandbox 布局里「怎么接上」紧跟两栏、排在开关和加固清单前面（卡在哪 → 怎么办，首屏看得到）', () => {
-    const sandbox = SRC.slice(SRC.indexOf(`<section v-if="rtPane === 'sandbox'"`), SRC.indexOf(`<section v-else-if="rt"`));
-    expect(sandbox.length).toBeGreaterThan(200);
-    const cols = sandbox.indexOf('class="rt-cols"');
-    const hint = sandbox.indexOf('class="rt-hint"');
-    const sw = sandbox.indexOf('class="rt-switch"');
-    const hard = sandbox.indexOf('class="rt-hard"');
-    expect(cols).toBeGreaterThan(-1);
-    expect(hint).toBeGreaterThan(cols);
-    expect(sw).toBeGreaterThan(hint);
-    expect(hard).toBeGreaterThan(sw);
+  it('健康优先顺序：状态头 → 总开关 → 检测卡 → 修复卡 → 加固分组 → 存储 → 折叠日志', () => {
+    const order = [
+      'class="rt-top"',
+      'title="总开关"',
+      'class="rt-cols"',
+      'title="怎么接上"',
+      'title="加固清单"',
+      'id="adm-storage"',
+      'title="检测日志"'
+    ];
+    const idx = order.map((s) => SRC.indexOf(s));
+    expect(idx.every((i) => i > -1)).toBe(true);
+    expect([...idx].sort((a, b) => a - b)).toEqual(idx);
+    // 本地路线的三步卡也在修复卡之前
+    expect(SRC.indexOf('class="rt-detect-grid"')).toBeLessThan(SRC.indexOf('title="怎么接上"'));
   });
 
-  it('「没装 Docker？」只在本地路线出现（整页恰好一处 rt-install）', () => {
-    expect(SRC.match(/class="rt-install"/g)?.length).toBe(1);
+  it('六态都有落点：检测中 / 读取失败 / 还没检测过 / 旧结论 / 未打开 / 可用 / 不可用', () => {
+    expect(SRC).toContain("import { hardeningGroups, runtimeCountsText, runtimeStateView } from './runtimeState';");
+    expect(SRC).toContain('runtimeStateView(rt.value');
+    expect(SRC).toContain('title="读取失败"');
+    expect(SRC).toContain('title="正在检测"');
+    expect(SRC).toContain('title="还没检测过"');
+    expect(SRC).toContain('v-if="canRuntime && rtStale && rt"');
   });
 
-  it('缺件卡与「已经能用的」卡、字形 / 加固三态都接上了', () => {
+  it('失败卡里才展开原始原因（<details>）', () => {
+    expect(SRC).toContain('<summary>查看原始原因</summary>');
+    expect(SRC.match(/class="rt-reason"/g)?.length).toBe(1);
+  });
+
+  it('加固清单按三态分组渲染；没测的不冒充通过（rtHardGroups 纯函数在 runtimeState.ts）', () => {
+    expect(SRC).toContain('v-for="g in rtHardGroups"');
+    expect(SRC).toContain(':note="rtHardSub"');
+    expect(SRC.match(/\{\{ hardeningGlyph\(h\) \}\}/g)?.length).toBe(1);
+  });
+
+  it('「没装 Docker？」只在本地路线出现（整页恰好一处 rt-inst-row 循环）', () => {
+    expect(SRC).toContain(`v-if="rtPane !== 'sandbox' && !rtAllOk && (rt?.installs?.length ?? 0) > 0"`);
+    expect(SRC.match(/class="rt-inst-row"/g)?.length).toBe(1);
+  });
+
+  it('缺件卡与「已经能用的」卡、字形三态都接上了', () => {
     expect(SRC).toContain('v-if="rtMissing"');
     expect(SRC).toContain('rtMissing.command');
-    expect(SRC.match(/\{\{ rowGlyph\(/g)?.length).toBe(3);
-    expect(SRC.match(/\{\{ hardeningGlyph\(h\) \}\}/g)?.length).toBe(2);
+    expect(SRC.match(/\{\{ rowGlyph\(/g)?.length).toBe(4);
   });
 
   /**
