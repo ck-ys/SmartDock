@@ -152,6 +152,28 @@ class DeploySqlSyncTest {
         return "第 " + ((int) have.substring(0, k).lines().count() + 1) + " 行起：" + snippet;
     }
 
+    /**
+     * 2026-12-13：agentscope_store.item_key 必须和框架 PostgresDialect 的建表字面量一致（2048）。
+     * 框架只校验列名、从不 ALTER 已有表；基线退回 255 时，启用 JDBC 工作区/会话日志后
+     * 超过 255 字符的 key 会在运行期报 value too long for type character varying(255)。
+     */
+    @Test
+    void agentscopeStoreItemKeyMustMatchFrameworkWidth() throws IOException {
+        Path repo = repoRoot();
+        String schema = norm(repo.resolve("backend/script/sql/baseline/01_schema.sql"));
+        Matcher t = Pattern.compile(
+                "CREATE TABLE agentscope\\.agentscope_store \\(.*?\\);", Pattern.CASE_INSENSITIVE | Pattern.DOTALL)
+            .matcher(schema);
+        assertTrue(t.find(), "基线里没找到 agentscope.agentscope_store 建表语句");
+        assertTrue(Pattern.compile("item_key character varying\\(2048\\)", Pattern.CASE_INSENSITIVE)
+            .matcher(t.group()).find(), "baseline 01 的 item_key 必须加宽到 varchar(2048)（框架口径）");
+
+        Path migration = repo.resolve("backend/script/sql/migration/2026-12-13_agentscope_item_key_2048.sql");
+        assertTrue(Files.exists(migration), "缺 item_key 加宽迁移，存量库升不上来");
+        assertTrue(norm(migration).replaceAll("\\s+", " ")
+            .contains("ALTER COLUMN item_key TYPE varchar(2048)"), "迁移里必须真的把 item_key 改成 varchar(2048)");
+    }
+
     @Test
     void theSchemaSelfCheckListsEveryTableTheBaselineCreates() throws IOException {
         Path repo = repoRoot();

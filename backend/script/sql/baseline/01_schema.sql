@@ -4094,7 +4094,7 @@ CREATE TABLE agentscope.agentscope_snapshots (
 
 CREATE TABLE agentscope.agentscope_store (
     namespace_path character varying(2048) NOT NULL,
-    item_key character varying(255) NOT NULL,
+    item_key character varying(2048) NOT NULL,
     value_json text NOT NULL,
     version bigint NOT NULL,
     updated_at bigint NOT NULL
