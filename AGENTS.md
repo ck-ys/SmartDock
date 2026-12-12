@@ -332,6 +332,8 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 > Playwright 用 `page.goto('file:///...')`；此类服务既违反端口铁律，也会留孤儿进程。
 > 高频入口：`.workshop/tmp/package-backend.ps1`（mvn 打包，内部已带本地仓+JDK21）、
 > `.workshop/tmp/start-backend-8090.ps1`、前端 `npx vite --port 5188 --host` 直起。
+> 文档一致性门禁：改过本文件 / README 截图口径后跑 `cd frontend && npm run check:agents`
+> （机械核对 AgentScope 版本锚点、截图张数、文档里的文件路径是否真实存在；红=有过期描述）。
 > 工具降级（默认无 MCP/skill）：数据库 node+pg 或 psql（`PGCLIENTENCODING=UTF8`）、HTTP curl/node fetch、
 > 浏览器优先 playwright MCP 否则 .workshop/tmp 自建、调研 fetch 官方文档站；选型结论写人话日志。
 > **读图铁律**：当前模型支持图片输入时，截图核验直接用 `Read` 打开 PNG/JPG，禁止默认绕道视觉 MCP；仅当模型不支持图片或用户明确要求时才调用视觉 MCP。

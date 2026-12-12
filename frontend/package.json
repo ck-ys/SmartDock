@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check:components": "node scripts/check-unresolved-components.mjs",
+    "check:agents": "node scripts/check-agents-paths.mjs",
     "lint:eslint": "eslint",
     "lint:eslint:fix": "eslint --fix",
     "prettier": "prettier --write .",
