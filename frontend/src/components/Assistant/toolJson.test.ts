@@ -46,6 +46,9 @@ describe('summarizeArgs 批I 零技术词', () => {
   it('已知键映射中文：mission_id→任务', () => {
     expect(summarizeArgs('{"mission_id":2092652290059091970,"page":1}')).toBe('任务 2092652290059091970，页码 1');
   });
+  it('联网搜索入参中文化：query→搜索词', () => {
+    expect(summarizeArgs('{"query":"北京天气","count":5}')).toBe('搜索词 北京天气，条数 5');
+  });
   it('未知键保留原名，值超 18 字截断', () => {
     const out = summarizeArgs('{"custom_key":"012345678901234567890123456789"}');
     expect(out).toBe('custom_key 012345678901234567890123…');

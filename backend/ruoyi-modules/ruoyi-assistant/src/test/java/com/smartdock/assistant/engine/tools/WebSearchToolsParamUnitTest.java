@@ -3,6 +3,9 @@ package com.smartdock.assistant.engine.tools;
 import com.smartdock.assistant.infrastructure.AssistantWebSearchQuota;
 import com.smartdock.assistant.support.AssistantPiiFilter;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.tool.ToolEmitter;
 import org.dromara.common.core.service.ConfigService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -171,5 +174,24 @@ class WebSearchToolsParamUnitTest {
         String json = call("长".repeat(101), null, null);
         assertThat(json).contains("\"status\":\"BAD_REQUEST\"");
         verify(webSearchQuota, org.mockito.Mockito.never()).trySearch(anyString(), anyLong(), anyInt());
+    }
+
+    @Test
+    void 进度帧_按开始到结束顺序发出_且帧失败不影响执行() {
+        java.util.List<String> frames = new java.util.ArrayList<>();
+        ToolEmitter emitter = new ToolEmitter() {
+            @Override
+            public void emit(ToolResultBlock chunk) {
+                frames.add(((TextBlock) chunk.getOutput().get(0)).getText());
+            }
+        };
+        WebSearchTools.emitProgress(emitter, "正在搜索「北京天气」");
+        WebSearchTools.emitProgress(emitter, "已找到 3 条结果");
+        assertThat(frames).containsExactly("正在搜索「北京天气」", "已找到 3 条结果");
+
+        ToolEmitter broken = chunk -> {
+            throw new IllegalStateException("sink closed");
+        };
+        WebSearchTools.emitProgress(broken, "不会把调用带崩");
     }
 }

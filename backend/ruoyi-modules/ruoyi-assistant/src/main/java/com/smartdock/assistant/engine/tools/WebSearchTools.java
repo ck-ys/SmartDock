@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.Tool;
+import io.agentscope.core.tool.ToolEmitter;
 import io.agentscope.core.tool.ToolParam;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.infrastructure.AssistantWebSearchQuota;
@@ -225,12 +227,20 @@ public class WebSearchTools {
         this.timeoutMs = timeoutMs;
     }
 
+    /**
+     * 无 emitter 的兼容入口（单测直入 / 旧调用）：行为与带进度版本完全一致，只是不发帧。
+     */
+    public String webSearch(String query, Integer count, String freshness, String include, String exclude) {
+        return webSearch(null, query, count, freshness, include, exclude);
+    }
+
     @Tool(name = "web_search",
         description = "联网搜索公开网络信息（博查搜索引擎）。适用于系统内没有的实时或外部知识："
             + "新闻、天气、政策、公开资料、常识等。返回网页列表（标题/来源/日期/摘要/链接）。"
             + "任务/待办/催办等系统内数据禁止用本工具，请用对应查询工具。",
         readOnly = true)
     public String webSearch(
+        ToolEmitter emitter,
         @ToolParam(name = "query", description = "搜索关键词，1~100 字")
         String query,
         @ToolParam(name = "count", required = false, description = "返回条数 1-" + MAX_COUNT + "，缺省 " + DEFAULT_COUNT)
@@ -321,6 +331,10 @@ public class WebSearchTools {
             body.put("freshness", range);
             body.put("summary", true);
 
+            // D6 Q3：同步请求最长 10 秒，先告诉用户“在搜什么”；结果出来再报条数。
+            // 只发开始/结束两帧，不是周期刷屏，无需额外节流；帧失败不影响搜索。
+            emitProgress(emitter, "正在搜索「" + abbreviate(q, 40) + "」");
+
             String resp;
             try (HttpResponse hr = HttpRequest.post(ENDPOINT)
                 .header("Authorization", "Bearer " + keyTrim)
@@ -392,6 +406,7 @@ public class WebSearchTools {
             out.put("total", added);
             out.put("filteredOut", filteredOut);
             out.put("truncated", pages.size() > added + filteredOut);
+            emitProgress(emitter, "已找到 " + added + " 条结果");
             return ToolSupport.secureJson(out, identity);
         } catch (Exception e) {
             // 批I 零技术词：异常类名只进日志（排错），喂模型/用户的 message 换人话；
@@ -421,7 +436,29 @@ public class WebSearchTools {
     }
 
     /**
-     * 站点列表解析（Q8A）：管道分隔纯域名，忽略空段；返回 null=格式非法（非域名 token/
+     * 进度帧统一出口：emitter 可空（单测兼容）；断连/回放后下游 sink 已关时
+     * 进度失败绝不影响搜索本身。
+     */
+    static void emitProgress(ToolEmitter emitter, String text) {
+        if (emitter == null || text == null || text.isBlank()) {
+            return;
+        }
+        try {
+            emitter.emit(ToolResultBlock.text(text));
+        } catch (Exception ignored) {
+            // 进度只是锦上添花，不能把工具执行带崩
+        }
+    }
+
+    private static String abbreviate(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() <= max ? text : text.substring(0, max) + "…";
+    }
+
+    /**
+     * 站点列表解析：管道分隔纯域名，忽略空段；返回 null=格式非法（非域名 token/
      * 超 100 个）。域名允许子域（a.b.com），不允许 scheme/路径/通配/IP 简化处理（保持
      * 校验严格——非法输入宁可拒绝也不带病出网）。
      */
