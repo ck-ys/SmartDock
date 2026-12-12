@@ -2137,7 +2137,36 @@ onBeforeUnmount(() => {
 /** BN-1 原型口径反转：欢迎卡在场时隐藏，开聊后显示（原实现空会话显示=反了） */
 const chipsVisible = computed(() => props.state.turns.length > 0 || props.state.queue.length > 0);
 const showChips = computed(() => chipsVisible.value);
-const canSend = computed(() => !props.blocked && draft.value.trim().length > 0);
+/** 批12 D6-Q2：限流冷却倒计时——发送禁用，按钮 title 说清还要等几秒。 */
+const rateNow = ref(Date.now());
+let rateTimer: ReturnType<typeof setInterval> | null = null;
+const rateLeftSec = computed(() =>
+  Math.max(0, Math.ceil(((props.state.rateLockedUntil || 0) - rateNow.value) / 1000))
+);
+const rateLocked = computed(() => rateLeftSec.value > 0);
+watch(
+  rateLocked,
+  (on) => {
+    if (on && !rateTimer) {
+      rateNow.value = Date.now();
+      rateTimer = setInterval(() => {
+        rateNow.value = Date.now();
+      }, 500);
+    } else if (!on && rateTimer) {
+      clearInterval(rateTimer);
+      rateTimer = null;
+    }
+  },
+  { immediate: true }
+);
+onBeforeUnmount(() => {
+  if (rateTimer) {
+    clearInterval(rateTimer);
+    rateTimer = null;
+  }
+});
+
+const canSend = computed(() => !props.blocked && !rateLocked.value && draft.value.trim().length > 0);
 /** Q14 单按钮：生成中且没在打字才显示「停止」；一打字立刻变回排队——不然想排队却把回答停了 */
 const stopMode = computed(() => props.sending && draft.value.trim() === '');
 const phPool = computed(() => PHINT[roleKey.value] ?? PHINT.teacher);
@@ -2158,7 +2187,15 @@ function setGhostText(t: string | null) {
 }
 // 原型 syncThinkBtn：title=思考程度：{档名}（换 THINK 副句后保持按钮 title 口径不变）
 const thinkTitle = computed(() => `思考程度：${THINK[thinkLevel.value].label}`);
-const sendTitle = computed(() => (props.sending ? '排队——答完自动发出' : canSend.value ? `发送（${prefs.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter'}）` : '先输入内容'));
+const sendTitle = computed(() =>
+  props.sending
+    ? '排队——答完自动发出'
+    : rateLocked.value
+      ? `限流冷却中，约 ${rateLeftSec.value} 秒后可发送（到点自动重发上一条）`
+      : canSend.value
+        ? `发送（${prefs.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter'}）`
+        : '先输入内容'
+);
 
 function pickChip(p: string) {
   draft.value = p;
@@ -2694,6 +2731,10 @@ function modelPriceLine(o: {
   return '';
 }
 function onSend() {
+  // 批12 D6-Q2：倒计时内发送禁用（按钮变暗之外，键盘/快捷键也拦住）
+  if (rateLocked.value) {
+    return;
+  }
   const q = draft.value.trim();
   if (!q) {
     // BN-9 原型口径：空点发送键=续发暂停的队列（键永不 disabled）

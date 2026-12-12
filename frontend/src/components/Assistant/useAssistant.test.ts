@@ -54,7 +54,7 @@ vi.mock('@/api/smartdock/assistant', () => ({
   }
 }));
 
-import { useAssistant } from './useAssistant';
+import { useAssistant, parseRetryAfterSec, rateLimitedSeconds } from './useAssistant';
 import { filePanel } from './filePanel';
 import { autoDoneView } from './autoDoneCard';
 
@@ -181,6 +181,49 @@ describe('AGUI 事件桥', () => {
     expect(turn.phase).toBe('error');
     // 常规「失败自动重试」默认开：首轮失败会标注，再以新回合重跑一次（最多 1 次）
     expect(turn.errorMsg).toBe('查询超时了（已自动重试一次）');
+  });
+
+  it('批12 D6-Q2：429 → 倒计时字段 + 全站发送闸；日额度 429 不进倒计时', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('介绍一下平台');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    turn.rateAutoRetried = true; // 本用例不跑 30 秒定时器
+    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 12 秒后再试）', '429');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(turn.issueCode).toBe('rate');
+    expect(turn.retryAfterSec).toBe(12);
+    expect(turn.rateLockedUntil).toBeGreaterThan(Date.now());
+    expect(a.state.rateLockedUntil).toBe(turn.rateLockedUntil);
+    expect(turn.errorMsg).toContain('12 秒');
+
+    // 日额度虽然也是 429，但到明天才恢复——不能给 30 秒倒计时和自动重发
+    const { a: a2 } = setup();
+    a2.state.gateDone = true;
+    a2.send('再问一个');
+    await Promise.resolve();
+    const turn2 = a2.cur()!;
+    liveHandlers!.onRunError?.('今日对话额度已用完（每人每日 20 回合），明日 0 点自动恢复', '429');
+    finishTurn();
+    await vi.waitFor(() => expect(a2.state.sending).toBe(false));
+    expect(turn2.issueCode).toBeUndefined();
+    expect(turn2.rateLockedUntil).toBeUndefined();
+    expect(a2.state.rateLockedUntil).toBe(0);
+    expect(turn2.errorMsg).toContain('今日对话额度');
+  });
+
+  it('批12 D6-Q2：限流文案解析（有真值用真值，硬额度/停用不认）', () => {
+    expect(parseRetryAfterSec('约 12 秒后再试')).toBe(12);
+    expect(parseRetryAfterSec('模型额度或频率已到上限（服务商回了 429），约 45 秒后可再试')).toBe(45);
+    expect(parseRetryAfterSec('没有秒数')).toBe(30);
+    expect(parseRetryAfterSec('Retry-After: 9')).toBe(30); // 前端只读中文「N 秒」，英文原文进详情
+    expect(rateLimitedSeconds('当前使用人数较多，请稍后再试（约 30 秒后再试）', '429')).toBe(30);
+    expect(rateLimitedSeconds('模型额度或频率已到上限（服务商回了 429），约 8 秒后可再试', '429')).toBe(8);
+    expect(rateLimitedSeconds('今日对话额度已用完（每人每日 20 回合），明日 0 点自动恢复', '429')).toBeNull();
+    expect(rateLimitedSeconds('管理员已暂停你的 AI 助手使用，如有疑问请联系管理员', '429')).toBeNull();
+    expect(rateLimitedSeconds('查询超时了', 'TIMEOUT')).toBeNull();
   });
 
   it('二站 T4：契约错误按 code 精确识别 → 人话 toast 指路重发（禁止文本匹配）', async () => {

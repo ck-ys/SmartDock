@@ -58,4 +58,29 @@ class BillingModelDecoratorQuotaMapTest {
         a.initCause(b);
         assertThat(BillingModelDecorator.isQuotaLike(b)).isFalse();
     }
+
+    @Test
+    void retryAfterSeconds_usesVendorValueWhenPresent() {
+        assertThat(BillingModelDecorator.retryAfterSeconds(
+            new RuntimeException("429 Too Many Requests, Retry-After: 12"))).isEqualTo(12);
+        assertThat(BillingModelDecorator.retryAfterSeconds(
+            new RuntimeException("retry after 7 seconds"))).isEqualTo(7);
+        assertThat(BillingModelDecorator.retryAfterSeconds(
+            new RuntimeException("请 5 秒后再试"))).isEqualTo(5);
+    }
+
+    @Test
+    void retryAfterSeconds_defaultsTo30AndClamps() {
+        assertThat(BillingModelDecorator.retryAfterSeconds(new RuntimeException("429"))).isEqualTo(30);
+        assertThat(BillingModelDecorator.retryAfterSeconds(null)).isEqualTo(30);
+        assertThat(BillingModelDecorator.retryAfterSeconds(
+            new RuntimeException("Retry-After: 3600"))).isEqualTo(300);
+    }
+
+    @Test
+    void retryAfterSeconds_scansCauseChain() {
+        RuntimeException root = new RuntimeException("Retry-After: 9");
+        assertThat(BillingModelDecorator.retryAfterSeconds(
+            new IllegalStateException("Retries exhausted: 2/2", root))).isEqualTo(9);
+    }
 }
