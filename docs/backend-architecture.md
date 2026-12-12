@@ -761,7 +761,7 @@ SysTenantServiceImpl.insertByBo
 
 | 能力 | 归属 | 具体位置 |
 |---|---|---|
-| `POST /agui/run/{agentId}` 端点 | **框架 jar** | `io.github.ck-ys.agentscope:agentscope-agui-spring-boot-starter:2.1.0-ckys3` 里的 `io.agentscope.spring.boot.agui.mvc.AguiRestController` |
+| `POST /agui/run/{agentId}` 端点 | **框架 jar** | `io.agentscope:agentscope-agui-spring-boot-starter:2.1.0-beta2` 里的 `io.agentscope.spring.boot.agui.mvc.AguiRestController` |
 | SSE 传输、SseEmitter、超时 | **框架 jar** | `AguiMvcController` |
 | AGUI 协议编排（解析 context/agent/adapter） | **框架 jar** | `AguiRequestProcessor` |
 | Agent 注册表、线程会话缓存 | **框架 jar** | `AguiAgentRegistry` / `ThreadSessionManager` / `DefaultAgentResolver` |
@@ -1179,7 +1179,7 @@ sequenceDiagram
 
 ### 5.12 AGUI 事件协议：28 类标准 + 11 种自定义帧
 
-#### 5.12.1 标准事件（AgentScope 2.1.0-ckys3，共 28 类）
+#### 5.12.1 标准事件（AgentScope 2.1.0-beta2，共 28 类）
 
 | 分组 | 事件 |
 |---|---|
@@ -1670,7 +1670,7 @@ AutomationRunner.run
 | 3 | `docs/agent-engine.md` L112-113：内置 4 个技能 | 过时 | 现有 10 个（见 5.9） |
 | 4 | `docs/agent-engine.md` L129：压缩阈值 60000 / 保留 1/10 | 过时 | 触发线 = `max(4000, 窗口 − min(输出,21000) − 13000)`；尾窗保留最后 1 轮 |
 | 5 | `docs/agent-engine.md` L130：可手动触发压缩 | 过时 | 未找到手动触发端点；管理页只展示压缩账单 |
-| 6 | `docs/agent-engine.md` L140：AgentScope 2.0.3 | 过时 | 实际 `io.github.ck-ys.agentscope:agentscope-bom:2.1.0-ckys3` |
+| 6 | `docs/agent-engine.md` L140：AgentScope 2.0.3 | 过时 | 实际 `io.agentscope:agentscope-bom:2.1.0-beta2`（28 类事件不变） |
 | 7 | `docs/agent-engine.md` L152-159：CUSTOM 帧 3 种 | 过时 | 实际 9 种 + 心跳 + 续看截断（见 5.12.2） |
 | 8 | `docs/agent-engine.md` L171：`AssistantHitlController` 承接放行/中止 | 错误 | 它只有 `GET /pending`；放行/中止走下一次 `/agui/run` 的 `resume` |
 | 9 | `docs/architecture.md` L114：前端 SSE 用 `utils/sse.ts` | 归属错误 | AGUI 对话走 `frontend/src/api/smartdock/assistant/aguiClient.ts`（fetch + ReadableStream）；`utils/sse.ts` 是通知推送的 EventSource |
