@@ -7543,7 +7543,17 @@ onMounted(() => {
     grid-template-columns: 1fr;
   }
   /* 板 B6：390 只横滑表格，不把四列挤成一行字——表格自身横向滚动，页面不撑破 */
+  .dcs-as-admin .adm-body,
+  .dcs-as-admin .adm-pane,
+  .dcs-as-admin .adm-sec,
+  .dcs-as-admin .sadm-card {
+    min-width: 0;
+    max-width: 100%;
+  }
   .dcs-as-admin .cap-tbl {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     overflow-x: auto;
     padding-bottom: 6px;
   }

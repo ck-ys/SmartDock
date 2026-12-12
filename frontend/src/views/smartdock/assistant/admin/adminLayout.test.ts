@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.resolve(HERE, 'index.vue'), 'utf8');
+const SHELL = fs.readFileSync(path.resolve(HERE, 'components/AdminShell.vue'), 'utf8');
 
 /**
  * 管理页 1C 版式接线（板 B3/B5/B6/B7，2026-12-12）。
@@ -46,7 +47,7 @@ describe('能力页：可搜索的分组表（板 B6）', () => {
 
   it('390 只横滑表格：表格自身 overflow-x，页宽不被撑破', () => {
     expect(SRC).toMatch(/@media \(max-width: 760px\)/);
-    expect(SRC).toMatch(/\.dcs-as-admin \.cap-tbl\s*\{\s*overflow-x:\s*auto;/);
+    expect(SRC).toMatch(/\.dcs-as-admin \.cap-tbl\s*\{[^}]*overflow-x:\s*auto;/);
   });
 });
 
@@ -74,5 +75,16 @@ describe('运营页：页内四子标签（板 B7）', () => {
     expect(SRC).toContain(`v-if="canFeedback && opsTab === 'feedback'"`);
     expect(SRC).toContain(`v-if="canConfig && opsTab === 'log'"`);
     expect(SRC).toContain(`v-if="canConfig && opsTab === 'ann'"`);
+  });
+});
+
+describe('390 不裁切（2026-12-12 视觉复查回归）', () => {
+  it('壳层纵向时主区拉满容器，不按内容最大宽度撑开', () => {
+    expect(SHELL).toMatch(/@media \(max-width: 992px\)[\s\S]*?\.sadm-shell\s*\{[^}]*align-items:\s*stretch;/);
+    expect(SHELL).toMatch(/@media \(max-width: 992px\)[\s\S]*?\.sadm-shell-main\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;/);
+  });
+
+  it('能力表滚动容器自身限宽（否则整块面板被撑到 600+）', () => {
+    expect(SRC).toMatch(/\.dcs-as-admin \.cap-tbl\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;[^}]*min-width:\s*0;/);
   });
 });

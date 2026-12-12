@@ -95,12 +95,17 @@ defineProps<{
 @media (max-width: 992px) {
   .sadm-shell {
     flex-direction: column;
+    align-items: stretch;
     gap: var(--dcs-space-md);
   }
   .sadm-shell-rail {
     position: static;
     width: 100%;
     flex-basis: auto;
+  }
+  .sadm-shell-main {
+    width: 100%;
+    max-width: 100%;
   }
   .sadm-shell-brand {
     display: none;
