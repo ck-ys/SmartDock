@@ -119,60 +119,58 @@
       </div>
 
       <!-- ============ 能力：一条控制台（工具栏 + 表格 + 行内改档 + 勾选批量 + 底部出口） ============ -->
-      <!-- 会话文件（写文件 Q8，2026-12-04）：五行——存储位置 / 保留期限 / 容量上限 / 留底份数 / 当前占用。
-           数字全部来自 /assistant/admin/workspace 现算，不写死。 -->
-      <div v-show="tab === 'files'" v-if="canConfig" class="adm-pane">
-        <SectionCard title="会话文件" note="助手写出来的文件存在服务器本地盘；这里只看现状，不改任何东西">
-          <template #actions>
-            <el-button link type="primary" size="small" :loading="wsLoading" @click="loadWorkspaceInfo">刷新</el-button>
-          </template>
-          <div v-loading="wsLoading">
-            <SettingRow title="存储位置" desc="服务器本地盘">
-              <span class="sadm-val">{{ wsInfo?.basePath ?? '—' }}</span>
-            </SettingRow>
-            <SettingRow title="保留期限" desc="没访问多久自动清理">
-              <span class="sadm-val">超过 {{ wsInfo?.retentionDays ?? '—' }} 天没访问自动清理（每天 03:40）</span>
-            </SettingRow>
-            <!-- 多审二轮第 4 席 P2-3：上限的三句话口径要写全——会话额不含留底和归档、每人额含留底不含归档、
-                 而「当前占用」是盘上实际（含归档），所以可能大于上限；原先只写「含留底」，两行数字并排看会打架 -->
-            <SettingRow title="容量上限" desc="每个会话 / 每人">
-              <span class="sadm-val">
-                每个会话 {{ wsInfo?.sessionQuotaMb ?? '—' }} MB（只算当前文件，不含留底与系统归档）·
-                每人 {{ wsInfo?.userQuotaMb ?? '—' }} MB（含留底，不含系统归档）
-              </span>
-            </SettingRow>
-            <SettingRow title="留底份数" desc="可恢复的历史版本">
-              <span class="sadm-val">每个文件保留最近 {{ wsInfo?.backupVersions ?? '—' }} 版，可恢复</span>
-            </SettingRow>
-            <SettingRow title="当前占用" desc="盘上实际占用（含留底与系统归档）">
-              <span class="sadm-val">
-                {{ formatBytes(wsInfo?.usedBytes ?? 0) }} · {{ wsInfo?.sessionDirs ?? 0 }} 个会话文件夹
-                <span class="cell-note">（盘上实际占用，含留底与系统归档，所以可能大于上面的上限）</span>
-                <span v-if="wsOldestText" class="cell-note"> · 最久没动的是 {{ wsOldestText }}</span>
-              </span>
-            </SettingRow>
+      <!-- 会话文件已并入「运行与存储」页（板 B4，2026-12-12）：旧 ?tab=files 由 tabAlias 转到 runtime 并滚到存储节 -->
+
+      <!-- ============ 运行与存储（第二道门 + 会话文件；板 B2/B4：健康优先，文件并入） ============ -->
+      <div v-show="tab === 'runtime'" v-if="canRuntime || canConfig" class="adm-pane rt-pane">
+        <!-- 状态头：一句话说能不能跑 + 计数；失败卡里才展开原始原因 -->
+        <div class="rt-top">
+          <div class="rt-top-tx">
+            <h2>运行与存储</h2>
+            <p class="rt-top-note">{{ rtTopNote }}</p>
+            <p v-if="canRuntime && rt" class="rt-top-counts">{{ rtCountsText }}</p>
           </div>
+          <div v-if="canRuntime" class="rt-top-right">
+            <StatusPill :tone="rtState.tone" :text="rtState.text" />
+            <el-button size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
+          </div>
+        </div>
+
+        <div v-if="canRuntime && rtStale && rt" class="rt-stale">
+          <i>!</i>
+          <div><b>这不是刚测的。</b>下面看到的是上次检测的结果（{{ rtLastCheckText || '时间未知' }}），不是这一趟刚测的。点「重新检测」再确认。</div>
+        </div>
+
+        <SectionCard v-if="!canRuntime" title="运行检测" note="只对超级管理员开放">
+          <p class="rt-noperm">你不是超级管理员：运行检测、修复命令和加固清单在这里不显示；下面的「会话文件」仍是你可查看的存储现状。</p>
         </SectionCard>
-      </div>
 
-      <!-- ============ 运行环境（第二道门，Q4-1 / Q5-1 / Q15-1；只授超管） ============ -->
-      <div v-show="tab === 'runtime'" v-if="canRuntime" class="adm-pane">
-        <!-- 沙箱服务（OpenSandbox）路线：两栏布局，照模拟界面 m1a / m9a（20261208-runenv 施工计划 4.4 / 裁定 11；20261209 STEP 3 换沙箱）。
-             布局由后端下发的 route 决定，前端不在本地猜；两栏与缺件卡的文字全部用后端下发的字符串，前端只负责摆 -->
-        <section v-if="rtPane === 'sandbox'" class="adm-sec rt-sec" v-loading="rtLoading">
-          <div class="sec-head">
-            <div class="sec-ttl"><b>运行环境</b></div>
-            <div class="rt-head-right">
-              <el-tag :type="rtTone" size="small" effect="light">{{ rtStale ? `上次检测于 ${rtLastCheckShort}` : (rt?.statusText ?? '—') }}</el-tag>
-              <el-button link type="primary" size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
-            </div>
-          </div>
-          <p class="rt-head-note">{{ rtHeadNote }}</p>
+        <template v-else>
+          <SectionCard v-if="rtError && !rt" title="读取失败" note="没拿到检测结果">
+            <SettingRow title="这次没读到" desc="后端可能刚重启或网络中断；上一次的结果不能当成刚测的。">
+              <el-button size="small" type="primary" @click="loadRuntime(false)">重试</el-button>
+            </SettingRow>
+          </SectionCard>
 
-          <div v-if="rtStale" class="rt-stale">
-            <i>!</i>
-            <div><b>这不是刚测的。</b>下面看到的是上次检测的结果（{{ rtLastCheckText || '时间未知' }}），不是这一趟刚测的。点「重新检测」再确认。</div>
-          </div>
+          <SectionCard v-else-if="rtLoading && !rt" title="正在检测" note="第一次读取会慢几秒">
+            <p class="rt-wait-txt">正在读取检测结果…</p>
+          </SectionCard>
+
+          <SectionCard v-else-if="!rt" title="还没检测过" note="点右上角「重新检测」再试一次">
+            <p class="rt-wait-txt">还没拿到运行环境的检测结果。</p>
+          </SectionCard>
+
+          <template v-else>
+            <!-- 总开关 -->
+            <SectionCard title="总开关">
+              <SettingRow title="允许助手跑脚本" :desc="rtSwitchNote">
+                <el-switch v-model="rtOn" :loading="rtSaving" active-text="开" inactive-text="关" @change="onRuntimeToggle" />
+              </SettingRow>
+              <p v-if="rtLastCheckText" class="rt-last-check">最近一次检测：{{ rtLastCheckText }}</p>
+            </SectionCard>
+
+            <!-- 检测卡：沙箱路线保留两栏（缺件 + 这台机器 / 这个服务进程）；本地路线三步各一张卡 -->
+            <SectionCard v-if="rtPane === 'sandbox'" title="检测结果" :note="rtHeadNote">
 
           <!-- 缺件（R9，缺 ≥1 样才出现）：页头说明已换成缺件那句；缺件卡＋「已经能用的」卡照 m9a，摆在两栏上面 -->
           <div v-if="rtMissing" class="rt-miss">
@@ -240,151 +238,128 @@
             </div>
           </div>
 
-          <!-- 「怎么接上」：与本地路线同一套（runtimeHint.ts 的文案；方框和「复制」给的都是后端下发的 hintLines）。
-               摆在两栏正下方——两栏里刚说了「卡在哪」，紧接着就是「怎么办」，不用翻过整张加固清单才找到
-               （主审视觉验收：放在最底下时 1440 档首屏完全看不到，2026-12-08） -->
-          <div v-if="rt?.hint" class="rt-hint">
-            <div class="rt-hint-top">
-              <p>
-                <b>{{ rtHintCopy.label }}</b>
-                <template v-for="(seg, i) in rtHintCopy.lead" :key="i">
-                  <code v-if="typeof seg === 'object'">{{ seg.code }}</code>
-                  <template v-else>{{ seg }}</template>
+            </SectionCard>
+
+            <!-- 本地路线（后端自己直连 Docker）：三步各一张检测卡；失败卡里才展开原始原因 -->
+            <SectionCard v-else title="三步检测" :note="rtHeadNote">
+              <div v-if="!rt?.steps?.length" class="rt-wait-txt">还没检测过——点右上角「重新检测」跑一次。</div>
+              <div class="rt-detect-grid">
+                <div v-for="(s, i) in rt?.steps ?? []" :key="s.key" class="rt-detect-card" :class="s.ok ? 'ok' : 'bad'">
+                  <div class="rt-detect-head">
+                    <span class="rt-glyph" :class="`rt-glyph-${s.ok ? 'pass' : 'fail'}`">{{ rowGlyph(s.ok ? 'pass' : 'fail') }}</span>
+                    <b>{{ i + 1 }}. {{ s.label }}</b>
+                    <StatusPill :tone="s.ok ? 'ok' : 'bad'" :text="s.ok ? '通过' : '没过'" />
+                  </div>
+                  <p class="rt-detect-detail">{{ s.detail }}</p>
+                  <details v-if="s.reason" class="rt-reason">
+                    <summary>查看原始原因</summary>
+                    <pre>{{ s.reason }}</pre>
+                  </details>
+                </div>
+              </div>
+            </SectionCard>
+
+            <!-- 修复卡：卡在哪 → 怎么办（两路线同一套；复制内容只含要加的那几行） -->
+            <SectionCard v-if="rt?.hint" title="怎么接上" note="照着改，再点「重新检测」">
+              <div class="rt-hint">
+                <div class="rt-hint-top">
+                  <p>
+                    <b>{{ rtHintCopy.label }}</b>
+                    <template v-for="(seg, i) in rtHintCopy.lead" :key="i">
+                      <code v-if="typeof seg === 'object'">{{ seg.code }}</code>
+                      <template v-else>{{ seg }}</template>
+                    </template>
+                  </p>
+                  <el-button size="small" @click="copyText(rtHintLines, rtHintCopy.copied)">{{ rtHintCopy.button }}</el-button>
+                </div>
+                <pre>{{ rtHintLines }}</pre>
+                <div class="rt-hint-note">{{ rtHintCopy.note }}</div>
+              </div>
+              <div v-if="rt?.hint && rtHintCopy.cost" class="rt-warn">
+                <i>!</i>
+                <div><b>{{ rtHintCopy.cost.head }}</b>{{ rtHintCopy.cost.text }}</div>
+              </div>
+            </SectionCard>
+
+            <!-- 加固清单：按三态分组（没过 / 没测 / 已通过），没测的不冒充通过 -->
+            <SectionCard title="加固清单" :note="rtHardSub">
+              <p v-if="!rt?.hardening?.length" class="rt-wait-txt">这次没有加固项。</p>
+              <div v-for="g in rtHardGroups" :key="g.key" class="rt-hard-group">
+                <template v-if="g.rows.length">
+                  <div class="rt-sub-ttl"><b>{{ g.label }}</b><span class="cell-note">{{ g.rows.length }} 条</span></div>
+                  <div
+                    v-for="h in g.rows"
+                    :key="h.key"
+                    class="rt-step rt-hard-row"
+                    :class="{ ok: h.ok && h.measured !== false, none: h.measured === false }"
+                  >
+                    <span class="rt-dot">{{ hardeningGlyph(h) }}</span>
+                    <span class="rt-step-txt">
+                      <b>{{ h.label }}</b>
+                      <i>{{ h.detail }}</i>
+                    </span>
+                  </div>
                 </template>
-              </p>
-              <el-button size="small" @click="copyText(rtHintLines, rtHintCopy.copied)">{{ rtHintCopy.button }}</el-button>
-            </div>
-            <pre>{{ rtHintLines }}</pre>
-            <div class="rt-hint-note">{{ rtHintCopy.note }}</div>
-          </div>
-          <div v-if="rt?.hint && rtHintCopy.cost" class="rt-warn">
-            <i>!</i>
-            <div><b>{{ rtHintCopy.cost.head }}</b>{{ rtHintCopy.cost.text }}</div>
-          </div>
+              </div>
+            </SectionCard>
 
-          <div class="rt-switch">
-            <div class="rt-switch-txt">
-              <b>允许助手跑脚本</b>
-              <p>{{ rtSwitchNote }}</p>
-            </div>
-            <el-switch v-model="rtOn" :loading="rtSaving" active-text="开" inactive-text="关" @change="onRuntimeToggle" />
-          </div>
+            <!-- 没装 Docker？（仅本地路线且三步没全过） -->
+            <SectionCard
+              v-if="rtPane !== 'sandbox' && !rtAllOk && (rt?.installs?.length ?? 0) > 0"
+              title="没装 Docker？"
+              note="这里只提醒、给命令——服务端不替管理员改系统（没有「安装」按钮）"
+            >
+              <div v-for="it in rt?.installs ?? []" :key="it.os" class="rt-inst-row">
+                <span class="rt-os">{{ it.os }}</span>
+                <code>{{ it.command }}</code>
+                <el-button link type="primary" size="small" @click="copyText(it.command, '已复制安装命令')">复制</el-button>
+              </div>
+              <div class="rt-docs">
+                <span>部署文档：{{ rt?.docsHint ?? 'docs/deploy.md（仓库根目录）' }}</span>
+                <el-button link type="primary" size="small" @click="openDeployDoc">打开文档</el-button>
+              </div>
+            </SectionCard>
+          </template>
+        </template>
 
-          <div class="rt-hard">
-            <div class="rt-sub-ttl"><b>加固清单</b><span class="cell-note">{{ rtHardSub }}</span></div>
-            <div v-for="h in rt?.hardening ?? []" :key="h.key" class="rt-step rt-hard-row" :class="{ ok: h.ok && h.measured !== false, none: h.measured === false }">
-              <span class="rt-dot">{{ hardeningGlyph(h) }}</span>
-              <span class="rt-step-txt">
-                <b>{{ h.label }}</b>
-                <i>{{ h.detail }}</i>
+        <!-- 存储：会话文件（板 B4 并入；只读，不改任何东西） -->
+        <SectionCard v-if="canConfig" id="adm-storage" title="会话文件" note="助手写出来的文件存在服务器本地盘；这里只看现状，不改任何东西">
+          <template #actions>
+            <el-button link type="primary" size="small" :loading="wsLoading" @click="loadWorkspaceInfo">刷新</el-button>
+          </template>
+          <div v-loading="wsLoading">
+            <SettingRow title="存储位置" desc="服务器本地盘">
+              <span class="sadm-val">{{ wsInfo?.basePath ?? '—' }}</span>
+            </SettingRow>
+            <SettingRow title="保留期限" desc="没访问多久自动清理">
+              <span class="sadm-val">超过 {{ wsInfo?.retentionDays ?? '—' }} 天没访问自动清理（每天 03:40）</span>
+            </SettingRow>
+            <SettingRow title="容量上限" desc="每个会话 / 每人">
+              <span class="sadm-val">
+                每个会话 {{ wsInfo?.sessionQuotaMb ?? '—' }} MB（只算当前文件，不含留底与系统归档）·
+                每人 {{ wsInfo?.userQuotaMb ?? '—' }} MB（含留底，不含系统归档）
               </span>
-            </div>
-          </div>
-        </section>
-
-        <!-- 本地路线（后端自己直连 Docker）：现有布局原样保留（20261208-runenv 裁定 11）；「没装 Docker？」只在这条路线出现。
-             v-else-if="rt"：拿到检测结果才画——数据没到之前先画下面那一小块等待态，别在遮罩底下闪一帧旧布局 -->
-        <section v-else-if="rt" class="adm-sec rt-sec" v-loading="rtLoading">
-          <div class="sec-head">
-            <div class="sec-ttl">
-              <b>运行环境</b>
-              <span class="sec-note">跑脚本关在一个隔离的小房间里：不联网、非 root、只挂本会话的文件、限时限内存。默认关，只有超级管理员能开</span>
-            </div>
-            <div class="rt-head-right">
-              <el-tag :type="rtTone" size="small" effect="light">{{ rtStale ? `上次检测于 ${rtLastCheckShort}` : (rt?.statusText ?? '—') }}</el-tag>
-              <el-button link type="primary" size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
-            </div>
-          </div>
-
-          <div class="rt-switch">
-            <div class="rt-switch-txt">
-              <b>允许助手跑脚本</b>
-              <p>打开时先做三步检测，<b>三步全过才真的打开</b>；之后每天凌晨复检，每次使用前再探一次（3 秒）。</p>
-              <p v-if="rtLastCheckText" class="cell-note">最近一次检测：{{ rtLastCheckText }}</p>
-            </div>
-            <el-switch v-model="rtOn" :loading="rtSaving" active-text="开" inactive-text="关" @change="onRuntimeToggle" />
-          </div>
-
-          <div v-if="rtStale" class="rt-stale">
-            <i>!</i>
-            <div><b>这不是刚测的。</b>下面看到的是上次检测的结果（{{ rtLastCheckText || '时间未知' }}），不是这一趟刚测的。点「重新检测」再确认。</div>
-          </div>
-
-          <div class="rt-steps">
-            <div v-for="(s, i) in rt?.steps ?? []" :key="s.key" class="rt-step" :class="{ ok: s.ok }">
-              <span class="rt-dot">{{ s.ok ? '✓' : '✗' }}</span>
-              <span class="rt-step-txt">
-                <b>{{ i + 1 }}. {{ s.label }}</b>
-                <i>{{ s.detail }}</i>
-                <details v-if="s.reason" class="rt-reason">
-                  <summary>查看原因</summary>
-                  <pre>{{ s.reason }}</pre>
-                </details>
+            </SettingRow>
+            <SettingRow title="留底份数" desc="可恢复的历史版本">
+              <span class="sadm-val">每个文件保留最近 {{ wsInfo?.backupVersions ?? '—' }} 版，可恢复</span>
+            </SettingRow>
+            <SettingRow title="当前占用" desc="盘上实际占用（含留底与系统归档）">
+              <span class="sadm-val">
+                {{ formatBytes(wsInfo?.usedBytes ?? 0) }} · {{ wsInfo?.sessionDirs ?? 0 }} 个会话文件夹
+                <span class="cell-note">（盘上实际占用，含留底与系统归档，所以可能大于上面的上限）</span>
+                <span v-if="wsOldestText" class="cell-note"> · 最久没动的是 {{ wsOldestText }}</span>
               </span>
-            </div>
+            </SettingRow>
           </div>
+        </SectionCard>
 
-          <!-- 「怎么接上」（拍板示意图 12-2）：一句话 → 方框里只有要加的那几行 → 一句说明；代价单独一条，紧跟在下面。
-               方框和「复制」给的都是后端单独下发的 hintLines——以前放的是整段说明，点「复制这两行」复制进去 5 行说明文字（2026-12-06 自抓） -->
-          <div v-if="rt?.hint" class="rt-hint">
-            <div class="rt-hint-top">
-              <p>
-                <b>{{ rtHintCopy.label }}</b>
-                <template v-for="(seg, i) in rtHintCopy.lead" :key="i">
-                  <code v-if="typeof seg === 'object'">{{ seg.code }}</code>
-                  <template v-else>{{ seg }}</template>
-                </template>
-              </p>
-              <el-button size="small" @click="copyText(rtHintLines, rtHintCopy.copied)">{{ rtHintCopy.button }}</el-button>
-            </div>
-            <pre>{{ rtHintLines }}</pre>
-            <div class="rt-hint-note">{{ rtHintCopy.note }}</div>
-          </div>
-          <div v-if="rt?.hint && rtHintCopy.cost" class="rt-warn">
-            <i>!</i>
-            <div><b>{{ rtHintCopy.cost.head }}</b>{{ rtHintCopy.cost.text }}</div>
-          </div>
-
-          <div class="rt-hard">
-            <div class="rt-sub-ttl"><b>加固清单</b><span class="cell-note">{{ rtHardSub }}</span></div>
-            <div v-for="h in rt?.hardening ?? []" :key="h.key" class="rt-step rt-hard-row" :class="{ ok: h.ok && h.measured !== false, none: h.measured === false }">
-              <span class="rt-dot">{{ hardeningGlyph(h) }}</span>
-              <span class="rt-step-txt">
-                <b>{{ h.label }}</b>
-                <i>{{ h.detail }}</i>
-              </span>
-            </div>
-          </div>
-
-          <div v-if="!rtAllOk" class="rt-install">
-            <div class="rt-sub-ttl">
-              <b>没装 Docker？</b>
-              <span class="cell-note">这里只提醒、给命令——服务端不替管理员改系统（没有「安装」按钮）</span>
-            </div>
-            <div v-for="it in rt?.installs ?? []" :key="it.os" class="rt-inst-row">
-              <span class="rt-os">{{ it.os }}</span>
-              <code>{{ it.command }}</code>
-              <el-button link type="primary" size="small" @click="copyText(it.command, '已复制安装命令')">复制</el-button>
-            </div>
-            <div class="rt-docs">
-              <span>部署文档：{{ rt?.docsHint ?? 'docs/deploy.md（仓库根目录）' }}</span>
-              <el-button link type="primary" size="small" @click="openDeployDoc">打开文档</el-button>
-            </div>
-          </div>
-        </section>
-
-        <!-- 还没拿到检测结果（第一次读、或读失败）：只画标题和一行话。以前这里先画本地路线那一整套、
-             数据到了再换成沙箱两栏——加载遮罩底下会闪一帧旧布局（主审视觉验收抓到，2026-12-08） -->
-        <section v-else class="adm-sec rt-sec rt-wait" v-loading="rtLoading">
-          <div class="sec-head">
-            <div class="sec-ttl"><b>运行环境</b></div>
-            <div class="rt-head-right">
-              <el-tag type="info" size="small" effect="light">—</el-tag>
-              <el-button link type="primary" size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
-            </div>
-          </div>
-          <p class="rt-head-note">{{ rtLoading ? '正在读取检测结果…' : '还没拿到运行环境的检测结果——点右上角「重新检测」再试一次。' }}</p>
-        </section>
+        <!-- 折叠日志：原始检测返回默认收起，排障时才展开（板 B2） -->
+        <SectionCard v-if="canRuntime && rt" title="检测日志" note="原始返回，排障用；平时不用看">
+          <details class="rt-log">
+            <summary>展开原始检测返回</summary>
+            <pre>{{ rtRawJson }}</pre>
+          </details>
+        </SectionCard>
       </div>
 
       <div v-show="tab === 'caps'" v-if="canConfig" class="adm-pane">
@@ -2112,27 +2087,34 @@ import SettingRow from './components/SettingRow.vue';
 import AdminShell from './components/AdminShell.vue';
 import AdminNav, { type AdminNavItem } from './components/AdminNav.vue';
 import StatusPill from './components/StatusPill.vue';
+import { hardeningGroups, runtimeCountsText, runtimeStateView } from './runtimeState';
+import { resolveAdminTab } from './tabAlias';
 
 const userStore = useUserStore();
 const router = useRouter();
 /** 题2：窄屏收起低价值列/放开内层限高都用它（760 是拍板口径，与壳层 992 断点各管一段） */
 const isNarrow = useMediaQuery('(max-width: 760px)');
 
-/** 四段导航：总览 / 能力 / 规则 / 运营（原 8 个平铺页签，同类项合一）；文件=写文件批加的会话文件页 */
+/** 五项导航：总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计（板 B1/B8） */
 const route = useRoute();
-const TAB_KEYS = ['overview', 'caps', 'rules', 'files', 'runtime', 'ops'] as const;
-const qTab = String(route.query.tab ?? '');
-const tab = ref((TAB_KEYS as readonly string[]).includes(qTab) ? qTab : 'overview');
+/** 旧 ?tab=files 仍可用：转到「运行与存储」并滚到「会话文件」一节（板 B4，见 tabAlias.ts） */
+const initialTarget = resolveAdminTab(route.query.tab);
+const tab = ref<string>(initialTarget.tab);
+if (initialTarget.section === 'storage') setTimeout(scrollToStorage, 800);
+function scrollToStorage() {
+  document.getElementById('adm-storage')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
 // 2026-12-11 审查 P2-8：同页内改 ?tab=（能力中心「去管理台调开关」等）也要切页签，
 // 不能只在 setup 读一次地址。
 watch(
   () => route.query.tab,
   (v) => {
-    const k = String(v ?? '');
-    if ((TAB_KEYS as readonly string[]).includes(k) && k !== tab.value) {
-      tab.value = k;
-      onTabChange(k);
+    const target = resolveAdminTab(v);
+    if (target.tab !== tab.value) {
+      tab.value = target.tab;
+      onTabChange(target.tab);
     }
+    if (target.section === 'storage') setTimeout(scrollToStorage, 300);
   }
 );
 /** 写文件 Q8：管理页「会话文件」页签（五行全部来自后端现算） */
@@ -2166,7 +2148,8 @@ const navItems = computed<AdminNavItem[]>(() => {
     items.push({ key: 'caps', label: '能力与权限', desc: '会什么、谁能用', group: '配置' });
     items.push({ key: 'rules', label: '规则与预算', desc: '开关、费用、额度', group: '配置' });
   }
-  if (canRuntime.value) {
+  // 运行与存储：超管看检测 + 存储；只有配置权的人也能看存储（板 B4 并入时的权限口径）
+  if (canRuntime.value || canConfig.value) {
     items.push({ key: 'runtime', label: '运行与存储', desc: '检测、修复、文件', group: '配置' });
   }
   if (canConfig.value || canFeedback.value) {
@@ -3437,6 +3420,8 @@ const rtLastCheckShort = computed(() => {
  * 不能当成刚测的——标签改标「上次检测于 …」，下面加一条说明。
  */
 const rtStale = ref(false);
+/** 读失败（板 B2 六态之一）：后端停了 / 网络断了要单独出「读取失败」卡，不能拿旧结果冒充 */
+const rtError = ref(false);
 /** 三步全过：全过时「没装 Docker？」整块收起（波 A 第 10 件） */
 const rtAllOk = computed(() => !!rt.value && rt.value.steps.length === 3 && rt.value.steps.every((s) => s.ok));
 /**
@@ -3446,11 +3431,25 @@ const rtAllOk = computed(() => !!rt.value && rt.value.steps.length === 3 && rt.v
 const rtHintCopy = computed(() => runtimeHintCopy(rt.value?.hintKind));
 /** 方框里和「复制」给的内容：后端单独下发的要加的那几行。只有旧后端（没这个字段）才退回整段说明——新前端配旧后端的过渡 */
 const rtHintLines = computed(() => rt.value?.hintLines || rt.value?.hint || '');
-const rtTone = computed(() => {
-  if (!rt.value || rtStale.value) return 'info';
-  if (rt.value.ready) return 'success';
-  return rt.value.status === 'UNAVAILABLE' ? 'danger' : 'info';
+/** 六态映射（板 B2）：没数据 / 检测中 / 可用 / 不可用 / 旧结论 / 读取失败 */
+const rtState = computed(() =>
+  runtimeStateView(rt.value, {
+    loading: rtLoading.value,
+    error: rtError.value,
+    stale: rtStale.value,
+    lastCheckShort: rtLastCheckShort.value
+  })
+);
+/** 状态头一句话：有结果就用路线页头说明；没结果时说在读 / 读失败 */
+const rtTopNote = computed(() => {
+  if (rt.value) return rtHeadNote.value;
+  return rtError.value ? '读取失败——点「重新检测」再试一次。' : '正在读取检测结果…';
 });
+const rtCountsText = computed(() => runtimeCountsText(rt.value, rtPane.value === 'sandbox' ? 'sandbox' : 'legacy'));
+/** 加固清单按三态分组（没过 / 没测 / 已通过），没测的不冒充通过 */
+const rtHardGroups = computed(() => hardeningGroups(rt.value?.hardening));
+/** 折叠日志里的原始返回：排障时展开看，不默认占首屏 */
+const rtRawJson = computed(() => (rt.value ? JSON.stringify(rt.value, null, 2) : ''));
 /**
  * 两种布局由后端下发的 route 决定（20261208-runenv 裁定 11）：sandbox = 两栏新布局（照 m1a / m9a），
  * local / 旧后端没这个字段 = 现有布局，前端不在本地猜。
@@ -3478,6 +3477,7 @@ async function loadRuntime(recheck = false) {
   try {
     rt.value = recheck ? await checkRuntime() : await getRuntime();
     rtOn.value = rt.value.enabled;
+    rtError.value = false;
     // 本进程测过（runId 非空）才是刚测的；后端重启后还没测过 → 标「上次检测于 …」
     rtStale.value = isStaleResult(rt.value);
     if (recheck) {
@@ -3486,6 +3486,7 @@ async function loadRuntime(recheck = false) {
   } catch {
     // 读不到就留着上一次的结果，页面不弹红条（管理页自处理）——
     // 但必须标成「不是刚测的」：后端停了还显示上一次的「全过」，用户会按错信息操作（波 A 第 36 件）
+    rtError.value = true;
     rtStale.value = true;
   } finally {
     rtLoading.value = false;
@@ -4275,11 +4276,10 @@ onMounted(() => {
 /** 四段导航的懒加载（总览首屏已带齐数字/健康/能力快照，其余段进到才拉）。
  *  三审 P1：按各段权限分别收口——单一权限角色进段不该对无权端点连发请求（每条 403 都会弹通知）。 */
 function onTabChange(name: string | number) {
-  if (name === 'files') {
-    if (!wsInfo.value) void loadWorkspaceInfo();
-  }
-  if (name === 'runtime' && canRuntime.value && !rt.value) {
-    void loadRuntime();
+  if (name === 'runtime') {
+    // 存储节对所有配置管理员都出；检测只给超管（板 B4）
+    if (canConfig.value && !wsInfo.value) void loadWorkspaceInfo();
+    if (canRuntime.value && !rt.value) void loadRuntime();
   }
   if (name === 'caps' && canConfig.value) {
     if (tgRows.value.length === 0 && !tgLoading.value) void loadToolGate();
@@ -7889,6 +7889,134 @@ onMounted(() => {
   margin-top: 6px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+/* ===== 运行与存储（板 B2/B4，2026-12-12）：状态头 / 检测卡 / 存储 / 折叠日志 ===== */
+.rt-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--dcs-space-lg);
+  flex-wrap: wrap;
+  padding: 0 0 var(--dcs-space-md);
+}
+.rt-top-tx {
+  min-width: 0;
+}
+.rt-top-tx h2 {
+  margin: 0;
+  font-size: var(--dcs-font-2xl);
+  font-weight: 600;
+  color: var(--dcs-text-primary);
+}
+.rt-top-note {
+  margin: 6px 0 0;
+  font-size: var(--dcs-font-base);
+  line-height: 1.6;
+  color: var(--dcs-text-secondary);
+  overflow-wrap: anywhere;
+}
+.rt-top-counts {
+  margin: 6px 0 0;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.rt-top-right {
+  display: flex;
+  align-items: center;
+  gap: var(--dcs-space-sm);
+  flex-wrap: wrap;
+}
+.rt-noperm {
+  margin: 0;
+  padding: var(--dcs-space-md) 0;
+  font-size: var(--dcs-font-base);
+  line-height: 1.7;
+  color: var(--dcs-text-secondary);
+}
+.rt-wait-txt {
+  margin: 0;
+  padding: 14px 0;
+  font-size: var(--dcs-font-base);
+  color: var(--dcs-text-secondary);
+}
+.rt-last-check {
+  margin: 8px 0 0;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-placeholder);
+}
+.rt-detect-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--dcs-space-md);
+  padding: 14px 0;
+}
+.rt-detect-card {
+  min-width: 0;
+  padding: var(--dcs-space-md);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--dcs-radius-md);
+  background: var(--el-fill-color-lighter);
+}
+.rt-detect-card.ok {
+  border-color: var(--el-color-success-light-5);
+}
+.rt-detect-card.bad {
+  border-color: var(--el-color-danger-light-5);
+  background: var(--el-color-danger-light-9);
+}
+.rt-detect-head {
+  display: flex;
+  align-items: center;
+  gap: var(--dcs-space-sm);
+  flex-wrap: wrap;
+  font-size: var(--dcs-font-base);
+}
+.rt-detect-head b {
+  font-weight: 600;
+  color: var(--dcs-text-primary);
+  overflow-wrap: anywhere;
+}
+.rt-detect-detail {
+  margin: 6px 0 0;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.6;
+  color: var(--dcs-text-secondary);
+  overflow-wrap: anywhere;
+}
+.rt-hard-group + .rt-hard-group {
+  margin-top: var(--dcs-space-md);
+  padding-top: var(--dcs-space-md);
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.rt-log {
+  padding: 13px 0;
+  font-size: var(--dcs-font-xs);
+}
+.rt-log summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--dcs-text-secondary);
+  user-select: none;
+}
+.rt-log pre {
+  max-height: 260px;
+  margin: 10px 0 0;
+  padding: 10px;
+  overflow: auto;
+  background: var(--el-fill-color-light);
+  border-radius: var(--dcs-radius-sm);
+  font-size: var(--dcs-font-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .rt-top {
+    flex-direction: column;
+  }
+  .rt-detect-grid {
+    grid-template-columns: 1fr;
+  }
 }
 /* ===== 沙箱路线两栏布局（20261208-runenv 施工计划 4.4，照模拟界面 m1a / m9a）：安静边框、小标签，不用渐变辉光 ===== */
 /* 页头说明独占一行（m1a：标题行下面一句） */
