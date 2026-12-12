@@ -4114,3 +4114,21 @@ SET menu_ids = (
 WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['11920', '11927'];
 
 COMMIT;
+
+-- ===================== 2026-12-12_magpie_config_provider_unify.sql =====================
+-- Q4-1：把「Magpie 本地网关」的配置从 CUSTOM 统一迁到正式厂商 MAGPIE。
+-- 只改 provider 代码，不动地址/钥匙/模型名；只动带 magpie 标记的 CUSTOM 行，可重复执行。
+
+BEGIN;
+
+UPDATE public.ai_provider_access
+   SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
+ WHERE provider = 'CUSTOM'
+   AND (lower(label) LIKE '%magpie%' OR lower(remark) LIKE '%magpie%');
+
+UPDATE public.ai_config
+   SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
+ WHERE provider = 'CUSTOM'
+   AND (lower(remark) LIKE '%magpie%' OR lower(model_name) LIKE '%magpie%');
+
+COMMIT;
