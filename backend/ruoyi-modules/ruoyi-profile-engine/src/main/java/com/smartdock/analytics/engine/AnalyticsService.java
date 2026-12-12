@@ -97,8 +97,9 @@ public class AnalyticsService {
     @org.springframework.beans.factory.annotation.Value("${profile.event.retention-days:730}")
     private int defaultEventRetentionDays;
 
-    /** 报表级 CSV 导出行数上限(学 Mixpanel 限流姿态; 原始事件全量导出走异步任务候补) */
-    private static final int EXPORT_MAX_ROWS = 50_000;
+    /** 报表级 CSV 导出行数上限(学 Mixpanel 限流姿态; 原始事件全量导出走异步任务候补)。
+     *  分群成员导出复用同一口径(批12 D6-Q5)，避免两处上限打架。 */
+    public static final int EXPORT_MAX_ROWS = 50_000;
 
     /**
      * 事务模板: 锁必须包住事务的提交边界。@Transactional 代理是"先开事务再进方法体拿锁",
