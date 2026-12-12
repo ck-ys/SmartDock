@@ -1,23 +1,19 @@
 <template>
   <div class="app-container dcs-as-admin">
-    <!-- 页头与四段导航同一行：首屏内容不再被标题和页签各吃一行（本批：起点 501px → ~130px） -->
-    <div class="adm-bar">
-      <div class="adm-title">
-        <b>AI 助手管理</b>
-        <el-tag v-if="cfg.enabled" type="success" size="small" effect="light">已开通</el-tag>
-        <el-tag v-else type="info" size="small" effect="light">未开通</el-tag>
-        <el-tag type="warning" size="small" effect="plain">试点期</el-tag>
-      </div>
-      <nav class="adm-seg">
-        <button type="button" :class="{ on: tab === 'overview' }" @click="jumpTo('overview')">总览</button>
-        <button v-if="canConfig" type="button" :class="{ on: tab === 'caps' }" @click="jumpTo('caps')">能力</button>
-        <button v-if="canConfig" type="button" :class="{ on: tab === 'rules' }" @click="jumpTo('rules')">规则</button>
-        <button v-if="canConfig" type="button" :class="{ on: tab === 'files' }" title="会话文件" @click="jumpTo('files')">文件</button>
-        <button v-if="canRuntime" type="button" :class="{ on: tab === 'runtime' }" @click="jumpTo('runtime')">运行环境<span class="adm-new">新</span></button>
-        <button v-if="canConfig || canFeedback" type="button" :class="{ on: tab === 'ops' }" @click="jumpTo('ops')">运营</button>
-      </nav>
-      <span class="adm-sub">总览看现状 · 能力看它会什么、谁能用 · 规则定租户的规矩 · 运营看出过什么事</span>
-    </div>
+    <!-- 批 1A：页头 + 五项左导轨（概览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计）。
+         tab 值仍沿用旧 key（overview/caps/rules/files/runtime/ops），地址参数与权限分支不变。 -->
+    <AdminShell
+      title="AI 助手管理"
+      desc="总览看现状 · 能力看它会什么、谁能用 · 规则定租户的规矩 · 运行与存储看接没接上、文件放哪 · 运营看出过什么事"
+    >
+      <template #badges>
+        <StatusPill v-if="cfg.enabled" tone="ok" text="已开通" />
+        <StatusPill v-else tone="muted" text="未开通" />
+        <StatusPill tone="info" text="试点期" />
+      </template>
+      <template #nav>
+        <AdminNav :items="navItems" :model-value="tab" @select="jumpTo" />
+      </template>
 
     <div class="adm-body">
       <!-- ============ 总览：数字 + 健康 + 需要处理 ============ -->
@@ -1652,6 +1648,7 @@
         </section>
       </div>
     </div>
+    </AdminShell>
 
     <!-- ===== 能力抽屉：一行的全部信息 + 唯一的改档入口（技术名只在这里出现） ===== -->
     <el-drawer v-model="capDetailOpen" size="480px" append-to-body class="cap-detail-drawer" :with-header="false">
@@ -2112,6 +2109,9 @@ import { runtimeHintCopy } from './runtimeHint';
 import { hardeningGlyph, isStaleResult, paneHardeningSub, paneHeadNote, paneMode, paneSwitchNote, rowGlyph } from './runtimePane';
 import SectionCard from './components/SectionCard.vue';
 import SettingRow from './components/SettingRow.vue';
+import AdminShell from './components/AdminShell.vue';
+import AdminNav, { type AdminNavItem } from './components/AdminNav.vue';
+import StatusPill from './components/StatusPill.vue';
 
 const userStore = useUserStore();
 const router = useRouter();
@@ -2159,6 +2159,21 @@ const canConfig = computed(() => checkPermi(['smartdock:assistant:config']));
 const canFeedback = computed(() => checkPermi(['smartdock:assistant:feedback:query']));
 /** 运行环境页签只授超级管理员（菜单 11996 只给角色 1；租户管理员既看不到也调不通） */
 const canRuntime = computed(() => checkPermi(['smartdock:assistant:runtime']));
+/** 批 1A：左导轨 5 项（板 B1）；tab 仍用旧 key，可见性与旧页签权限分支一一对应 */
+const navItems = computed<AdminNavItem[]>(() => {
+  const items: AdminNavItem[] = [{ key: 'overview', label: '概览', desc: '现状、健康、需要处理', group: '概览' }];
+  if (canConfig.value) {
+    items.push({ key: 'caps', label: '能力与权限', desc: '会什么、谁能用', group: '配置' });
+    items.push({ key: 'rules', label: '规则与预算', desc: '开关、费用、额度', group: '配置' });
+  }
+  if (canRuntime.value) {
+    items.push({ key: 'runtime', label: '运行与存储', desc: '检测、修复、文件', group: '配置' });
+  }
+  if (canConfig.value || canFeedback.value) {
+    items.push({ key: 'ops', label: '运营与审计', desc: '调用、反馈、记录', group: '审计' });
+  }
+  return items;
+});
 const loading = ref(false);
 const saving = ref(false);
 const cfg = ref<AssistantEffectiveConfig>({
@@ -5713,81 +5728,8 @@ onMounted(() => {
 
 /* ===== 四段重构（2026-10-27）：总览 / 能力 / 规则 / 运营 ===== */
 .dcs-as-admin {
-  /* 页头与四段导航同一行——首屏内容起点从 501px 收到 ~130px 以内 */
   padding-top: 10px;
 
-  .adm-bar {
-    display: flex;
-    align-items: center;
-    gap: 20px;
-    flex-wrap: wrap;
-    margin-bottom: 12px;
-    border-bottom: 1px solid var(--el-border-color-light);
-  }
-  .adm-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-
-    b {
-      font-size: 18px;
-      font-weight: 600;
-      color: var(--dcs-text-primary);
-    }
-  }
-  .adm-seg {
-    display: flex;
-    gap: 22px;
-
-    button {
-      position: relative;
-      padding: 6px 0 11px;
-      border: none;
-      background: transparent;
-      font-size: 14px;
-      color: var(--dcs-text-secondary);
-      cursor: pointer;
-
-      &::after {
-        content: '';
-        position: absolute;
-        right: 0;
-        bottom: -1px;
-        left: 0;
-        height: 2px;
-        border-radius: 2px;
-        background: transparent;
-      }
-      &:hover {
-        color: var(--dcs-text-primary);
-      }
-      &.on {
-        color: var(--dcs-text-primary);
-        font-weight: 600;
-
-        &::after {
-          background: var(--el-color-primary);
-        }
-      }
-      /* 波 A 第 2 件（09C）：新页签带「新」小标（11 节展示细节表写了要带） */
-      .adm-new {
-        display: inline-block;
-        margin-left: 5px;
-        padding: 1px 5px;
-        border-radius: 999px;
-        background: var(--el-color-primary-light-9);
-        color: var(--el-color-primary);
-        font-size: 12px;
-        line-height: 1.5;
-        vertical-align: 2px;
-      }
-    }
-  }
-  .adm-sub {
-    margin-left: auto;
-    font-size: 12px;
-    color: var(--dcs-text-secondary);
-  }
   /* 段内小节：不再套第二层页签，用标题把内容分开 */
   .adm-sec {
     margin-bottom: 22px;
@@ -7525,17 +7467,6 @@ onMounted(() => {
     flex: 1 1 100% !important;
     width: 100% !important;
   }
-  .dcs-as-admin .adm-bar {
-    gap: 8px;
-  }
-  .dcs-as-admin .adm-sub {
-    display: none;
-  }
-  .dcs-as-admin .adm-seg {
-    width: 100%;
-    gap: 16px;
-    overflow-x: auto;
-  }
   .dcs-as-admin .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
@@ -7697,13 +7628,6 @@ onMounted(() => {
   .dcs-as-admin .log-pager :deep(.el-pagination__total),
   .dcs-as-admin .log-pager :deep(.el-pagination__jump) {
     display: none;
-  }
-  /* 页签按钮 28×36 → 44 高（窄屏是手指在点） */
-  .dcs-as-admin .adm-seg button {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    padding: 0 2px;
   }
   /* 反馈统计条：横排三块挤压、标题断行 → 纵向三段 */
   .dcs-as-admin .fb-stats {
