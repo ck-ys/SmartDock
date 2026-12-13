@@ -1,6 +1,7 @@
 package com.smartdock.profile;
 
 import com.smartdock.profile.event.ProfileEventBo;
+import com.smartdock.profile.event.ProfilePublishOutcome;
 
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,14 @@ public interface ProfileEventPublisher {
      * @return true = 新写入/已受理; false = 重复(event_uid 已存在)或自监控关闭, 幂等跳过
      */
     boolean publish(ProfileEventBo event);
+
+    /**
+     * 单条发布并区分「已受理 / 幂等重复 / 模块关闭」。
+     *
+     * <p>与 {@link #publish} 共用同一段发布逻辑；{@code publish} 返回 false 的两种原因在这里可分辨。
+     * 模块关闭时不写任何表、不注册 afterCommit。</p>
+     */
+    ProfilePublishOutcome publishWithOutcome(ProfileEventBo event);
 
     /**
      * 静默发布(自监控口径, 单源重构 C 片): 只写事件账本与主体登记, 不触发自动重算与分析汇总——

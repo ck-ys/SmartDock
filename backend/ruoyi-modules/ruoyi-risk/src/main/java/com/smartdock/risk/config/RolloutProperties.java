@@ -5,11 +5,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * Runtime rollout switches for security risk controls and profile scoring.
+ * Runtime rollout switches for security risk controls and task content moderation.
  *
- * <p>All switches default to enabled so rolling upgrades preserve the existing
- * behavior. Operations can disable one stage independently through environment
- * variables and restart the application.</p>
+ * <p>These are deployment-level emergency brakes (restart to take effect), not product
+ * switches — the tenant-level module gate lives in {@code sys_module}. A switch that no
+ * code reads is not kept here: either it has a real consumer or it does not exist.</p>
  */
 @Data
 @Component
@@ -22,14 +22,6 @@ public class RolloutProperties {
     private boolean l2EnforcementEnabled = true;
     /** 是否启用 L3/L4 高风险校验(滑块/OTP), 默认 true */
     private boolean l34EnforcementEnabled = true;
-    /** 是否启用用户画像评分, 默认 true */
-    private boolean profileScoringEnabled = true;
-    /** 是否启用 AI 自动调分(画像/规则), 默认 true */
-    private boolean aiAdjustmentEnabled = true;
-    /** 是否启用画像重算 Worker, 默认 true */
-    private boolean recalculationWorkersEnabled = true;
-    /** 是否启用已发布任务快照严格校验, 默认 true */
-    private boolean strictPublishedSnapshotsEnabled = true;
     /**
      * 是否启用任务填写内容机审(风控2.0, 2026-09-22), 默认 false——新增行为默认关, 保持既有行为不变。
      * 开启后表单/追加/在线批量/Excel 四入口对文本字段做 FORM 场景词库匹配并记 TASK_CONTENT_RISK 事件。

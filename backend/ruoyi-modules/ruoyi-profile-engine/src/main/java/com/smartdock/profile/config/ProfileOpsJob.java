@@ -11,6 +11,10 @@ import com.smartdock.profile.engine.ProfileSegmentService;
 import com.smartdock.profile.mapper.ProfileEngineConfigMapper;
 import com.smartdock.profile.mapper.ProfileReviewQueueMapper;
 import com.smartdock.profile.mapper.ProfileSegmentMapper;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -20,8 +24,10 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -51,13 +57,26 @@ public class ProfileOpsJob {
     private final ProfileReachService reachService;
     private final com.smartdock.profile.mapper.ProfileEventMapper eventMapper;
     private final com.smartdock.analytics.engine.AnalyticsHealthService healthService;
+    private final ModuleGate moduleGate;
 
     private final AtomicBoolean refreshing = new AtomicBoolean(false);
     private final AtomicBoolean slaScanning = new AtomicBoolean(false);
     private final AtomicBoolean healthScanning = new AtomicBoolean(false);
 
     @Scheduled(cron = "0 5 * * * ?")
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void refreshSegments() {
+        Set<String> open;
+        try {
+            open = new HashSet<>(moduleGate.openTenantIds(ModuleKeys.PROFILE));
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] segment refresh skipped: module state unavailable", e);
+            return;
+        }
+        if (open.isEmpty()) {
+            log.info("[MODULE_SKIP] segment refresh skipped: no tenant has profile enabled");
+            return;
+        }
         if (!refreshing.compareAndSet(false, true)) {
             return;
         }
@@ -70,6 +89,9 @@ public class ProfileOpsJob {
             long now = System.currentTimeMillis();
             int done = 0;
             for (ProfileSegment segment : due) {
+                if (!open.contains(segment.getTenantId())) {
+                    continue;
+                }
                 try {
                     long window = "HOURLY".equalsIgnoreCase(segment.getRefreshMode()) ? HOURLY_MS : DAILY_MS;
                     Long last = segment.getLastEvalTime() == null ? null : segment.getLastEvalTime().getTime();
@@ -96,7 +118,19 @@ public class ProfileOpsJob {
     }
 
     @Scheduled(cron = "0 10 9 * * ?")
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void scanReviewSla() {
+        Set<String> open;
+        try {
+            open = new HashSet<>(moduleGate.openTenantIds(ModuleKeys.PROFILE));
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] review SLA scan skipped: module state unavailable", e);
+            return;
+        }
+        if (open.isEmpty()) {
+            log.info("[MODULE_SKIP] review SLA scan skipped: no tenant has profile enabled");
+            return;
+        }
         if (!slaScanning.compareAndSet(false, true)) {
             return;
         }
@@ -107,6 +141,9 @@ public class ProfileOpsJob {
             Date now = new Date();
             String day = LocalDate.now(ZoneId.of("GMT+8")).toString().replace("-", "");
             for (ProfileEngineConfig config : configs) {
+                if (!open.contains(config.getTenantId())) {
+                    continue;
+                }
                 try {
                     int slaDays = config.getReviewSlaDays() == null ? 7 : config.getReviewSlaDays();
                     Date cutoff = new Date(now.getTime() - slaDays * 86_400_000L);
@@ -167,7 +204,19 @@ public class ProfileOpsJob {
      * 越线给租户管理员发站内告警(dedupKey=health:{source}:{day}:{metric}, 每源每天每指标一次)。
      */
     @Scheduled(cron = "0 15 * * * ?")
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void scanHealth() {
+        Set<String> open;
+        try {
+            open = new HashSet<>(moduleGate.openTenantIds(ModuleKeys.PROFILE));
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] health scan skipped: module state unavailable", e);
+            return;
+        }
+        if (open.isEmpty()) {
+            log.info("[MODULE_SKIP] health scan skipped: no tenant has profile enabled");
+            return;
+        }
         if (!healthScanning.compareAndSet(false, true)) {
             return;
         }
@@ -179,6 +228,9 @@ public class ProfileOpsJob {
             for (Map<String, Object> pair : sources) {
                 String tenantId = String.valueOf(pair.get("tenantId"));
                 String source = String.valueOf(pair.get("source"));
+                if (!open.contains(tenantId)) {
+                    continue;
+                }
                 try {
                     Map<String, Object> health = healthService.health(tenantId, source);
                     @SuppressWarnings("unchecked")

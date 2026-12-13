@@ -1,9 +1,12 @@
 package com.smartdock.analytics.config;
 
 import com.smartdock.analytics.engine.AnalyticsService;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.anyString;
@@ -28,7 +31,7 @@ class AnalyticsDailyBackfillJobTest {
             .thenReturn(Map.of("sessions", 1))
             .thenReturn(Map.of("sessions", 1));
 
-        AnalyticsDailyBackfillJob job = new AnalyticsDailyBackfillJob(analyticsService);
+        AnalyticsDailyBackfillJob job = new AnalyticsDailyBackfillJob(analyticsService, openProfileGate());
         setEnabled(job, true);
 
         job.backfillRecentDays();
@@ -40,12 +43,18 @@ class AnalyticsDailyBackfillJobTest {
     @Test
     void disabledSwitchSkipsWork() {
         AnalyticsService analyticsService = mock(AnalyticsService.class);
-        AnalyticsDailyBackfillJob job = new AnalyticsDailyBackfillJob(analyticsService);
+        AnalyticsDailyBackfillJob job = new AnalyticsDailyBackfillJob(analyticsService, openProfileGate());
         setEnabled(job, false);
 
         job.backfillRecentDays();
 
         verify(analyticsService, times(0)).backfillDaily(anyString());
+    }
+
+    private static ModuleGate openProfileGate() {
+        ModuleGate gate = mock(ModuleGate.class);
+        when(gate.openTenantIds(ModuleKeys.PROFILE)).thenReturn(List.of("000000"));
+        return gate;
     }
 
     /** 纯单测没有 spring-test, 反射直接改 @Value 注入的开关 */
