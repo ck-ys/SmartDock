@@ -1784,8 +1784,9 @@
       </template>
     </el-dialog>
 
-    <!-- 批6(Q13): 能力覆盖弹窗——三模板(三档可调/仅开·关/不支持), 只影响本租户, 官方 seed 升级不冲掉 -->
-    <el-dialog v-model="ovDialog" title="覆盖该模型的能力映射" width="640px" append-to-body class="ov-dialog">
+    <!-- 批6(Q13): 能力覆盖弹窗——三模板(三档可调/仅开·关/不支持), 只影响本租户, 官方 seed 升级不冲掉
+         2026-12-12：宽度 640→760（全站在用的宽档）——补丁预览的 JSON 一行放得下，不用横向滚 -->
+    <el-dialog v-model="ovDialog" title="覆盖该模型的能力映射" width="760px" append-to-body class="ov-dialog">
       <el-alert type="info" :closable="false" show-icon class="ov-alert">
         <template #title>只影响本租户；「恢复官方」可随时回到官方目录。覆盖的是模型事实（有哪些档），用户选哪档仍由聊天输入条决定。</template>
       </el-alert>
@@ -1825,6 +1826,43 @@
           </div>
           <div class="field-hint">用户看到的「快速 / 平衡 / 深入」分别落到哪个原生档；留空=输入条不显示该档</div>
         </el-form-item>
+        <!-- 2026-12-12 option-map 补丁（照 ZCode reasoningLevel.map）：默认折叠，留空=按能力类型自动合成 -->
+        <div v-if="ovForm.tierKind !== 'NONE'" class="om-block">
+          <el-collapse v-model="ovPatchOpen" class="om-collapse">
+            <el-collapse-item name="patch">
+              <template #title>
+                <span class="om-title">请求体补丁（高级）</span>
+                <span class="om-title-note">留空 = 自动合成</span>
+              </template>
+              <el-input
+                v-model="ovForm.optionMap"
+                type="textarea"
+                :rows="2"
+                class="om-input"
+                placeholder='例：reasoningLevel == "disabled" ? {"thinking":{"type":"disabled"}} : {"thinking":{"type":"enabled"},"reasoning_effort":reasoningLevel}'
+              />
+              <div class="field-hint">
+                变量只有 <code>reasoningLevel</code>（该模型当前档的原生值）。可用：字符串 / 数字 / true·false / 对象·数组，以及
+                == != ! &amp;&amp; || ? : 和括号。留空按能力类型自动合成（三档可调→<code>reasoning_effort</code>；仅开·关→<code>thinking.type</code>）。预览只作参考，保存时服务端会再校验一次。
+              </div>
+              <div class="om-actions">
+                <el-button size="small" :loading="ovPreviewLoading" @click="onPreviewPatch">预览三档</el-button>
+                <span v-if="ovPatchPreview && !ovPatchPreview.ok" class="om-error">
+                  表达式不合法<template v-if="ovPatchPreview.errorOffset != null"
+                    >（第 {{ ovPatchPreview.errorOffset + 1 }} 个字符起）</template
+                  >：{{ ovPatchPreview.error }}
+                </span>
+              </div>
+              <div v-if="ovPatchPreview && ovPatchPreview.ok" class="om-preview">
+                <div v-for="t in SEM_KEYS" :key="t.key" class="om-line">
+                  <span class="om-tier">{{ t.label }}</span>
+                  <span class="om-native">→ {{ ovForm.semanticMap[t.key] || '未映射' }}</span>
+                  <code class="om-json">{{ fmtPatch(ovPatchPreview.previews[t.key]) }}</code>
+                </div>
+              </div>
+            </el-collapse-item>
+          </el-collapse>
+        </div>
         <!-- 业务批3-①(Q2A)：支持输入三勾选框——文本恒支持固定展示不可取消（ZCode 高级设置同款口径） -->
         <el-form-item label="支持输入">
           <div class="supports-row">
@@ -2034,6 +2072,7 @@ import {
   getAiConfig,
   matchAiCapability,
   overrideAiCapability,
+  previewAiOptionMap,
   resetAiCapability,
   saveAssistantModelSettingPost,
   testAiConfig,
@@ -2673,6 +2712,8 @@ interface CapVo {
   tierKind: 'TIERS' | 'SWITCH' | 'NONE';
   tierValues: string[];
   semanticMap: Record<string, string>;
+  /** 2026-12-12 补丁表达式（照 ZCode reasoningLevel.map）；空=后端按能力类型自动合成 */
+  optionMap?: string | null;
   contextWindow: number | null;
   /** 批C C2：最大输出 + 输入类型（目录透出） */
   maxOutputTokens?: number | null;
@@ -2797,11 +2838,66 @@ const ovForm = reactive({
   tierKind: 'SWITCH' as 'TIERS' | 'SWITCH' | 'NONE',
   tierValues: [] as string[],
   semanticMap: {} as Record<string, string | undefined>,
+  /** 2026-12-12 补丁表达式；留空=后端从该模型 SEED 行继承，继承不到按能力类型自动合成 */
+  optionMap: '',
   contextWindow: undefined as number | undefined,
   maxOutputTokens: undefined as number | undefined,
   /** 业务批3-①(Q2A)：支持输入三勾选（回显当前生效值，保存时恒定提交——见下方 P1 回修注释） */
   supports: { image: false, video: false, audio: false }
 });
+
+/* ===== 2026-12-12 option-map：折叠区默认收起 + 保存前三档预览 ===== */
+interface OvPatchPreview {
+  ok: boolean;
+  error?: string | null;
+  errorOffset?: number | null;
+  previews: Record<string, Record<string, unknown>>;
+}
+const ovPatchOpen = ref<string[]>([]);
+const ovPreviewLoading = ref(false);
+const ovPatchPreview = ref<OvPatchPreview | null>(null);
+/** 预览结果对应哪段表达式文本：保存时只拦"当前文本确实算过且不合法"，不拿旧结果误伤 */
+const ovPreviewFor = ref('');
+
+/** 预览行显示：算不出补丁（该档未映射）时说清楚，别显示成空对象 */
+function fmtPatch(p?: Record<string, unknown>) {
+  return p ? JSON.stringify(p) : '该档未映射（不发参数）';
+}
+
+/** 弹窗里当前有效的语义映射（去空值；保存与预览共用同一份） */
+function ovSemanticMap(): Record<string, string> {
+  const sem: Record<string, string> = {};
+  for (const s of SEM_KEYS) {
+    const v = ovForm.semanticMap[s.key];
+    if (v) sem[s.key] = v;
+  }
+  return sem;
+}
+
+async function onPreviewPatch() {
+  const sem = ovSemanticMap();
+  if (!Object.keys(sem).length) {
+    ElMessage.info('先在上面填「语义档映射」，再预览');
+    return;
+  }
+  const text = ovForm.optionMap.trim();
+  ovPreviewLoading.value = true;
+  try {
+    const res = (await previewAiOptionMap({
+      tierKind: ovForm.tierKind,
+      semanticMap: sem,
+      optionMap: text
+    })) as unknown as { data?: OvPatchPreview };
+    ovPatchPreview.value = res?.data ?? { ok: false, error: '服务端没有返回预览结果', previews: {} };
+    ovPreviewFor.value = text;
+  } catch (e) {
+    ovPatchPreview.value = { ok: false, error: (e as { msg?: string })?.msg || '预览请求失败', previews: {} };
+    ovPreviewFor.value = text;
+  } finally {
+    ovPreviewLoading.value = false;
+  }
+}
+
 /** 三席审查 P1 回修（2026-10-12）：支持输入三勾选恒定提交当前回显值——回显=当前生效值
  *  （MANUAL 优先、无 MANUAL 时=SEED 值），所见即所存；不再做"未碰勾选=不发字段"的条件提交，
  *  否则租户显式覆盖会在下一次只改其它字段的保存中被 SEED 值静默重算 */
@@ -3122,9 +3218,14 @@ function openOverride() {
   ovForm.tierKind = cap.tierKind;
   ovForm.tierValues = [...(cap.tierValues ?? [])];
   ovForm.semanticMap = { ...(cap.semanticMap ?? {}) };
+  ovForm.optionMap = cap.optionMap ?? '';
   ovForm.contextWindow = cap.contextWindow ?? undefined;
   ovForm.maxOutputTokens = cap.maxOutputTokens ?? undefined;
   ovForm.supports = { image: !!cap.supportsImage, video: !!cap.supportsVideo, audio: !!cap.supportsAudio };
+  // 补丁区每次打开都收起 + 清掉上次预览（避免旧结果配新映射误导）
+  ovPatchOpen.value = [];
+  ovPatchPreview.value = null;
+  ovPreviewFor.value = '';
   resetSemBase();
   ovDialog.value = true;
 }
@@ -3142,6 +3243,8 @@ function onTemplateChange(kind: 'TIERS' | 'SWITCH' | 'NONE') {
     ovForm.semanticMap = {};
   }
   // 模板自带整套合法映射，属程序性改动——抑制一次联动提示并重置基准
+  ovPatchPreview.value = null;
+  ovPreviewFor.value = '';
   resetSemBase();
 }
 
@@ -3150,19 +3253,23 @@ async function onSaveOverride() {
     ElMessage.warning('请先填原生档位（或选择「不支持思考」）');
     return;
   }
+  const patchText = ovForm.optionMap.trim();
+  // 只拦"当前这段文本确实预览过且不合法"；没预览过的交给服务端校验（服务端错误带字符位置）
+  if (patchText && ovPatchPreview.value && !ovPatchPreview.value.ok && ovPreviewFor.value === patchText) {
+    ElMessage.warning('补丁表达式不合法，按「预览三档」里的提示改掉再保存');
+    return;
+  }
   savingModel.value = true;
   try {
-    const sem: Record<string, string> = {};
-    for (const s of SEM_KEYS) {
-      const v = ovForm.semanticMap[s.key];
-      if (v) sem[s.key] = v;
-    }
+    const sem = ovSemanticMap();
     await overrideAiCapability({
       provider: ovForm.provider,
       modelName: ovForm.modelName,
       tierKind: ovForm.tierKind,
       tierValues: ovForm.tierKind === 'NONE' ? [] : ovForm.tierValues,
       semanticMap: ovForm.tierKind === 'NONE' ? {} : sem,
+      // 留空 = 后端从 SEED 行继承；NONE 行没有思考参数，不发表达式
+      optionMap: ovForm.tierKind === 'NONE' ? '' : patchText,
       contextWindow: ovForm.contextWindow ?? null,
       maxOutputTokens: ovForm.maxOutputTokens ?? null,
       // P1 回修：三列恒定提交回显值（回显=当前生效值），不再条件展开
@@ -5311,6 +5418,70 @@ onMounted(() => {
   }
   .ov-alert {
     margin-bottom: 12px;
+  }
+  /* 2026-12-12 请求体补丁（默认折叠）：标题两段 + 等宽输入 + 三档预览 */
+  .om-block {
+    margin-bottom: 14px;
+
+    .om-collapse {
+      border: none;
+      --el-collapse-header-bg-color: var(--el-fill-color-lighter);
+    }
+    .om-title {
+      font-size: 14px;
+      color: var(--dcs-text-primary);
+    }
+    .om-title-note {
+      margin-left: 8px;
+      font-size: 12px;
+      color: var(--dcs-text-placeholder);
+    }
+    .om-input :deep(.el-textarea__inner) {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+    .om-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .om-error {
+      font-size: 12px;
+      color: var(--el-color-danger);
+    }
+    /* 补丁 JSON 是机器格式，折行会把 effort 劈成 "effor/t"；宁可整块横向滚动，也不拆词 */
+    .om-preview {
+      margin-top: 8px;
+      padding: 8px 10px;
+      background: var(--el-fill-color-lighter);
+      border-radius: 8px;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+    .om-line {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 12px;
+      line-height: 1.9;
+      white-space: nowrap;
+    }
+    .om-tier {
+      width: 28px;
+      flex: none;
+      color: var(--dcs-text-regular);
+    }
+    .om-native {
+      flex: none;
+      color: var(--dcs-text-secondary);
+    }
+    .om-json {
+      flex: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+    }
   }
 }
 
