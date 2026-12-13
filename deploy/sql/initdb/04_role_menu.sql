@@ -251,7 +251,7 @@ FROM (VALUES (6), (9067), (9068), (11940), (11941)) AS m(menu_id)
 WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 6 AND x.menu_id = m.menu_id);
 
 -- 2026-11-26 额度三级管控批 Q19=案1：租户管理员补授「企业自己管额度」闭环的 4 项
--- 11927 AI助手管理（页面，perms=smartdock:assistant:config）+ 11935 额度操作（该页里的按钮，
+-- 11927 管理（页面，perms=smartdock:assistant:config）+ 11935 额度操作（该页里的按钮，
 -- perms=smartdock:assistant:quota:edit）+ 9060 AI 模型与钥匙（perms=smartdock:ai:list，只授看）
 -- + 11940 积分套餐（已在上一段授过，此处幂等重列）。
 -- 页面和页里的按钮一起授——只授按钮会造出「能改额度、看不见页面」的半授权。
@@ -286,7 +286,7 @@ INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 
 -- ============================================================
 -- 2026-12-11 UI 批 3 · Q7 能力中心授权（与 migration/2026-12-11_ui_batch3_caps_menu.sql 同步）
 -- ============================================================
-INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12063 FROM public.sys_role_menu rm WHERE rm.menu_id IN (11920, 11927) ON CONFLICT DO NOTHING;
 INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 11920 FROM public.sys_role_menu rm WHERE rm.menu_id = 12063 ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12063 FROM public.sys_role_menu rm WHERE rm.menu_id IN (11920, 11927, 11936) ON CONFLICT DO NOTHING;
 INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 11930 FROM public.sys_role_menu rm WHERE rm.menu_id = 12063 ON CONFLICT DO NOTHING;
 INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT r.role_id, m.menu_id FROM public.sys_role r CROSS JOIN (VALUES (12040), (11936)) AS m(menu_id) WHERE r.role_key = 'tenant_admin' AND r.del_flag = '0' AND r.status = '0' AND EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = 11927) ON CONFLICT DO NOTHING;
