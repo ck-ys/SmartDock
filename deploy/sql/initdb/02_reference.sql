@@ -1019,7 +1019,11 @@ UPDATE public.sys_menu SET parent_id = 12070, update_time = CURRENT_TIMESTAMP WH
 UPDATE public.sys_menu SET parent_id = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (500, 501, 109, 113, 117, 120, 12010, 12001);
 UPDATE public.sys_menu SET parent_id = 9180, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9150, 9160, 9170);
 UPDATE public.sys_menu SET parent_id = 12071, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (121, 122, 9060, 9069, 11940);
-UPDATE public.sys_menu SET parent_id = 12072, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9067, 9066, 9068, 9096);
+UPDATE public.sys_menu SET parent_id = 12072, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9067, 9068, 9096);
+-- 「AI用量明细」(9066) 是核心页（AI 基础设施留核心，计费关闭时用量照记），不跟着计费目录走：
+-- 放在核心目录「平台设置」下、排在「AI 模型与钥匙」后面。与 migration/2026-12-14_platform_pivot_module_gate.sql 同步；
+-- 两个目录的 path 都是 #、同在「平台运营」下，路由仍是 /tenant/ai-usage。
+UPDATE public.sys_menu SET parent_id = 12071, order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9066;
 UPDATE public.sys_menu SET parent_id = 12000, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (11979, 11980, 11981);
 UPDATE public.sys_menu SET visible = '1', update_time = CURRENT_TIMESTAMP WHERE menu_id IN (108, 12018);
 -- 分组/祖先授权不在这里做：本文件先于 04_role_menu.sql 执行，此时 sys_role_menu 里还没有

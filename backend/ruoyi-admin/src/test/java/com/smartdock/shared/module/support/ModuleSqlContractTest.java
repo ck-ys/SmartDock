@@ -58,6 +58,17 @@ class ModuleSqlContractTest {
 
     private static final String MIGRATION = "2026-12-14_platform_pivot_module_gate.sql";
 
+    /** 把某个菜单挪到某个父目录的 UPDATE（SET 与 WHERE 之间可以夹 order_num / update_time） */
+    private static final Pattern MENU_MOVE = Pattern.compile(
+        "UPDATE\\s+(?:public\\.)?sys_menu\\s+SET\\s+parent_id\\s*=\\s*(\\d+),[^;]*?WHERE\\s+menu_id\\s*=\\s*(\\d+)\\b",
+        Pattern.CASE_INSENSITIVE);
+    /** 「拿过这些子菜单的角色，补授某个父目录」的派生语句 */
+    private static final Pattern PARENT_GRANT = Pattern.compile(
+        "SELECT\\s+DISTINCT\\s+rm\\.role_id\\s*,\\s*(\\d+)\\s+FROM\\s+(?:public\\.)?sys_role_menu\\s+rm\\s+WHERE\\s+rm\\.menu_id\\s+IN\\s*\\(([^)]*)\\)",
+        Pattern.CASE_INSENSITIVE);
+    /** 行首的 -- 注释（文件头的回滚示例也写成 UPDATE，不能当成真的语句去匹配） */
+    private static final Pattern LINE_COMMENT = Pattern.compile("(?m)^[ \\t]*--[^\\n]*");
+
     @Test
     void 菜单归属值域_基线与迁移都是核心加五个模块() throws IOException {
         Set<String> expected = new TreeSet<>(ModuleRegistry.moduleKeys());
@@ -150,6 +161,57 @@ class ModuleSqlContractTest {
         assertTrue(read("migration/" + MIGRATION).contains("'platform_admin'"), "老库升级也要补平台管理员角色");
         assertTrue(read("migration/" + MIGRATION).contains("path = 'my-notice'"), "迁移要把「我的消息」挪出任务中心");
         assertTrue(read("baseline/02_reference.sql").contains("'my-notice'"), "基线里「我的消息」直接落在系统目录下");
+    }
+
+    @Test
+    void 核心页AI用量明细_不挂在计费目录下() throws IOException {
+        // 「AI用量明细」(9066) 是核心页（AI 基础设施留核心，计费关闭时用量照记），却挂在计费模块的目录
+        // 「租户账单与用量」(12072) 下：计费一关，它跟着目录一起从菜单里消失（2026-12-14 活体实测，主审回修）；
+        // 而「AI 模型与钥匙」页头的「用量明细」按钮写死跳 /tenant/ai-usage，点了落到空页。
+        // 处理与「我的消息」同一类：挪到核心目录「平台设置」(12071)。两个目录路径都是 #、同在「平台运营」下，路由不变。
+        long usage = 9066L;
+        long billingDir = 12072L;
+        long settingsDir = 12071L;
+        String migration = read("migration/" + MIGRATION);
+        String baseline = read("baseline/02_reference.sql");
+        String grants = read("baseline/04_role_menu.sql");
+        for (Map.Entry<String, String> sql : Map.of("迁移", migration, "基线 02", baseline).entrySet()) {
+            assertTrue(movedTo(sql.getValue(), usage, settingsDir), sql.getKey() + "：要把「AI用量明细」挪到「平台设置」下");
+            assertTrue(!movedTo(sql.getValue(), usage, billingDir), sql.getKey() + "：「AI用量明细」不能再被挪进「租户账单与用量」");
+        }
+        assertTrue(!moduleKeyByMenuId(withoutComments(migration)).containsKey(usage), "「AI用量明细」是核心页，不该出现在任何模块的回填清单里");
+        // 拿过这一页的角色要跟着拿到新父目录：菜单树只下发「父亲也在授权里」的节点
+        assertTrue(parentGrantCovers(grants, settingsDir, usage), "基线 04：授过「AI用量明细」的角色要补授「平台设置」");
+        assertTrue(parentGrantCovers(migration, settingsDir, usage), "迁移：授过「AI用量明细」的角色要补授「平台设置」");
+    }
+
+    private static String withoutComments(String sql) {
+        return LINE_COMMENT.matcher(sql).replaceAll("");
+    }
+
+    private static boolean movedTo(String sql, long menuId, long parentId) {
+        Matcher m = MENU_MOVE.matcher(withoutComments(sql));
+        while (m.find()) {
+            if (Long.parseLong(m.group(1)) == parentId && Long.parseLong(m.group(2)) == menuId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean parentGrantCovers(String sql, long parentMenuId, long childMenuId) {
+        Matcher m = PARENT_GRANT.matcher(withoutComments(sql));
+        while (m.find()) {
+            if (Long.parseLong(m.group(1)) != parentMenuId) {
+                continue;
+            }
+            for (String id : m.group(2).split(",")) {
+                if (Long.parseLong(id.trim()) == childMenuId) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static String read(String relative) throws IOException {

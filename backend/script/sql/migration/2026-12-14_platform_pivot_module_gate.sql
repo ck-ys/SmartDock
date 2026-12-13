@@ -8,7 +8,8 @@
 --
 -- 老库升级口径（不替用户做减法）：
 --   1) 菜单先全部落 core（DDL 默认值），再按业务菜单 ID 回填五个模块；
---      「我的消息」(9020) 挪到「系统」(1) 下（它是核心页，不能随任务模块的目录一起消失）；
+--      「我的消息」(9020) 挪到「系统」(1) 下、「AI用量明细」(9066) 挪到「平台设置」(12071) 下
+--      （两个都是核心页，不能跟着业务模块的目录一起消失）；
 --   2) 每个租户补五行；status 按「本租户角色已获授的业务菜单」还原——有超管用户的租户全开，
 --      只授过部分业务菜单的租户只开对应模块，刻意去掉过某模块菜单的租户不会被重新打开；
 --   3) 存量「任务开但画像关 / 文件安全开但风控关」补开被依赖模块，写 migration_dependency_repair 审计；
@@ -19,6 +20,7 @@
 --   DROP TABLE IF EXISTS public.sys_module_audit, public.sys_module, public.sys_deployment;
 --   ALTER TABLE public.sys_menu DROP COLUMN IF EXISTS module_key;  DELETE FROM public.sys_menu WHERE menu_id = 12073;
 --   UPDATE public.sys_menu SET parent_id = 9000, order_num = 3, path = 'notice' WHERE menu_id = 9020;  -- 我的消息挪回任务中心
+--   UPDATE public.sys_menu SET parent_id = 12072, order_num = 5 WHERE menu_id = 9066;  -- AI用量明细挪回租户账单与用量
 --   （前端链接同步改回 /smartdock/notice）
 -- 回退旧包（无模块闸）等于五个模块对所有人重新可用——回退前先导出开关状态：
 --   SELECT tenant_id, module_key, status FROM public.sys_module ORDER BY 1, 2;
@@ -132,6 +134,18 @@ UPDATE public.sys_menu SET module_key = 'mission' WHERE menu_id IN (9000, 9001, 
 UPDATE public.sys_menu
 SET parent_id = 1, order_num = 1, path = 'my-notice', update_time = CURRENT_TIMESTAMP
 WHERE menu_id = 9020 AND (parent_id <> 1 OR path <> 'my-notice');
+
+-- 「AI用量明细」(9066) 挪出「租户账单与用量」(12072)，与上面「我的消息」同一类：它是核心页（AI 基础设施留核心，
+-- 计费关闭时用量照记，见 2026-12-14_pivot_b3_usage_billing_state.sql），却挂在计费模块的目录下——计费一关，
+-- 它跟着目录一起从菜单里消失（2026-12-14 活体实测），而「AI 模型与钥匙」页头的「用量明细」按钮写死跳 /tenant/ai-usage。
+-- 挪到核心目录「平台设置」(12071)、排在「AI 模型与钥匙」后面；两个目录的 path 都是 #、同在「平台运营」下，路由不变。
+UPDATE public.sys_menu
+SET parent_id = 12071, order_num = 5, update_time = CURRENT_TIMESTAMP
+WHERE menu_id = 9066 AND parent_id <> 12071;
+
+-- 拿过这一页的角色补授新父目录（菜单树只下发「父亲也在授权里」的节点）
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 12071 FROM public.sys_role_menu rm WHERE rm.menu_id IN (9066) ON CONFLICT DO NOTHING;
 
 -- ============================================================
 -- 4) 模块开关权限按钮行（smartdock:module:edit），挂「平台设置」(12071) 下

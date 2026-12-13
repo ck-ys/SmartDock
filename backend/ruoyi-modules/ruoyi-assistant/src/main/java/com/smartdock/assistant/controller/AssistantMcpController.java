@@ -108,9 +108,12 @@ public class AssistantMcpController extends BaseController {
             // 额度三级管控批（2026-11-26 / Q19 前置②）：本批把 11927（管理）授给内置
             // 「租户管理员」，这个端点会跟着对他开放。listAll() 是 TenantHelper.ignore 下的
             // 全平台行，原样返回等于把别家的 MCP 服务名 / 命令 / 参数 / 地址 / 请求头键名全露出去。
-            // 写操作本来就有 requireSuperAdmin 挡着，读面在这里按租户收窄：非超管只看本租户的行。
-            // tenant_id 为空的历史行按「平台级」处理，只给超管看；非超管在拿不到租户时也不能放行 null 行
-            if (!LoginHelper.isSuperAdmin() && (tenantId == null || !tenantId.equals(s.getTenantId()))) {
+            // 写操作本来就有 requireSuperAdmin 挡着，读面在这里收窄：别家租户自己的行不给非超管看。
+            // （2026-12-14 主审回修：原先连平台级的行也不给看，与挂载处对不上，口径见 listedFor）
+            // 显示 = 挂载（平台转向主审回修，2026-12-14）：挂载处用的是「全平台启用的行」按本租户的档位判
+            // （McpPilotService.attachEnabled），清单如果比它窄，就会出现「对话里挂着、清单里没有」。
+            // 外部服务恒存在平台租户（000000）名下，所以平台级的行每个租户都要列；别家租户自己的行照旧不露。
+            if (!listedFor(s, tenantId, LoginHelper.isSuperAdmin())) {
                 continue;
             }
             String override = gate == null ? null : gate.get("mcp:" + s.getServerName());
@@ -140,6 +143,29 @@ public class AssistantMcpController extends BaseController {
                 toolsByServer.getOrDefault(s.getServerName(), java.util.List.of())));
         }
         return R.ok(rows);
+    }
+
+    /**
+     * 这个服务行要不要出现在成员可见清单里——口径是「挂载处会考虑的行，这里就列」。
+     *
+     * <ul>
+     *   <li>超管：全部行；</li>
+     *   <li>其他人：本租户自己的行 + 平台级的行（租户 = 000000，或没写租户的历史行）；别家租户自己的行不露；</li>
+     *   <li>拿不到登录租户：除超管外什么都不放行（算不出这个租户的档位）。</li>
+     * </ul>
+     * 清单行只带服务名 / 显示名 / 传输类型 / 谁能用，不带地址、命令、请求头。
+     */
+    static boolean listedFor(McpServer s, String tenantId, boolean superAdmin) {
+        if (superAdmin) {
+            return true;
+        }
+        if (tenantId == null || tenantId.isBlank()) {
+            return false;
+        }
+        String owner = s.getTenantId();
+        return owner == null || owner.isBlank()
+            || McpServerConfigService.PLATFORM_TENANT.equals(owner)
+            || tenantId.equals(owner);
     }
 
     @SaCheckPermission("smartdock:assistant:config")

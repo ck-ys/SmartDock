@@ -31,7 +31,6 @@ import org.dromara.system.domain.bo.SysTenantBo;
 import org.dromara.system.domain.vo.SysTenantVo;
 import org.dromara.system.mapper.*;
 import org.dromara.system.service.ISysTenantService;
-import org.dromara.system.service.TenantProvisioningHandler;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
@@ -59,7 +58,6 @@ public class SysTenantServiceImpl implements ISysTenantService {
     private final SysDictTypeMapper dictTypeMapper;
     private final SysDictDataMapper dictDataMapper;
     private final SysConfigMapper configMapper;
-    private final List<TenantProvisioningHandler> tenantProvisioningHandlers;
     private final TenantCoreProvisioners tenantCoreProvisioners;
     private final DeploymentService deploymentService;
 
@@ -220,8 +218,9 @@ public class SysTenantServiceImpl implements ISysTenantService {
         }
         configMapper.insertBatch(sysConfigList);
 
-        tenantProvisioningHandlers.forEach(handler -> handler.provision(tenantId));
-
+        // 平台转向（2026-12-14 主审回修）：这里不再跑业务模块的种子钩子。新租户五个模块全关，
+        // 风控规则这类数据等模块第一次被打开时由 ModuleSwitchService 调 ModuleProvisioningHandler 补。
+        // 以前无条件跑：模块关着也先把规则灌进去；默认租户没有规则时钩子抛异常，整个建租户跟着回滚。
         return true;
     }
 
