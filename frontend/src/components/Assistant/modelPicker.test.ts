@@ -14,13 +14,14 @@ const rows = [
   { provider: 'DEEPSEEK', modelName: 'glm-5.3-flash' }
 ];
 
-describe('filterPickerModels（2026-12-09 Q2-1 模型选择器）', () => {
+describe('filterPickerModels（2026-12-09 Q2-1，Q3 改只搜当前厂商）', () => {
   it('空搜索只显示当前厂商', () => {
     expect(filterPickerModels(rows, '', 'DEEPSEEK').map((r) => r.modelName)).toEqual(['deepseek-chat', 'glm-5.3-flash']);
   });
 
-  it('有搜索跨厂商平铺且忽略大小写', () => {
-    expect(filterPickerModels(rows, 'GLM', 'DEEPSEEK').map((r) => r.modelName)).toEqual(['GLM-5.4', 'glm-5.3-flash']);
+  it('有搜索只在当前厂商内匹配且忽略大小写', () => {
+    expect(filterPickerModels(rows, 'GLM', 'DEEPSEEK').map((r) => r.modelName)).toEqual(['glm-5.3-flash']);
+    expect(filterPickerModels(rows, 'glm', 'OPENROUTER').map((r) => r.modelName)).toEqual(['GLM-5.4']);
   });
 
   it('搜索无命中返回空（前端显示「未找到匹配模型」）', () => {
@@ -28,7 +29,7 @@ describe('filterPickerModels（2026-12-09 Q2-1 模型选择器）', () => {
   });
 
   it('搜索词去首尾空格', () => {
-    expect(filterPickerModels(rows, '  chat  ', 'OPENROUTER').map((r) => r.modelName)).toEqual(['deepseek-chat']);
+    expect(filterPickerModels(rows, '  chat  ', 'DEEPSEEK').map((r) => r.modelName)).toEqual(['deepseek-chat']);
   });
 });
 

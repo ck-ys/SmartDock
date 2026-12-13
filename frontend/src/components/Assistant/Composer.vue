@@ -379,11 +379,12 @@
 
         <!-- 批 A Q9（2026-11-14 拍板案1）+ 2026-12-09 Q2-1（ZCode 源码同构）：
              入口 pill 关闭=模型名·档位，打开=居中「选择模型」（源码 ModelConfigSelect:117-138）；
-             面板 288px：厂商行＋子菜单（底部管理模型，仅管理员）→「模型」＋搜索 → 连接胶囊（多钥匙）
-             → 模型列表（视觉徽标/✓，240px）→ 思考强度滑杆 →「过程显示」（本仓保留，ZCode 无）。
-             自选关=模型段退只读组头（不放假选项），模型名/告警文案全部沿用原口径 -->
+             面板 288px：厂商行＋子菜单（底部管理模型，仅管理员）→「模型」＋搜索（只搜当前厂商）
+             → 模型列表（视觉徽标/✓，最高 300px）→ 思考强度滑杆 →「过程显示」（本仓保留，ZCode 无）。
+             自选关=模型段退只读组头（不渲染模型行），模型名/告警文案全部沿用原口径 -->
         <button
           v-if="comboShow"
+          ref="comboTriggerRef"
           class="btool bpill combo-pill mpill"
           :class="{ 'mpill-warn': choiceOn && defaultMissing, below: comboBelow, 'picker-open': comboPopOpen }"
           :title="comboTitle"
@@ -394,69 +395,106 @@
           <i v-if="thinkSupported && !comboPopOpen" class="tprog"><i class="tfill" :style="{ height: ((thinkLevel + 1) / 3) * 100 + '%' }" /></i>
           <span class="tlabel">{{ pickerTriggerLabel(comboPopOpen, comboLabel) }}</span>
           <IconSpan name="chevron-down" :size="13" class="bchev" />
-          <div v-if="comboPopOpen" class="autopop tpop mpop zpicker" role="dialog" aria-label="模型选择器" @click.stop>
-            <!-- ① 厂商行：点开子菜单（源码 ComposerProviderMenu；本仓徽标位显示主钥标签） -->
-            <button class="zprov" type="button" @click.stop="toggleProviderMenu()">
-              <span class="plogo">{{ initialOf(viewProviderLabel) }}</span>
-              <span class="pname">{{ viewProviderLabel || '厂商' }}</span>
-              <span v-if="viewProviderBadge" class="pbadge">{{ viewProviderBadge }}</span>
-              <IconSpan name="chevron-down" :size="13" class="pchev" />
+          <div
+            v-if="comboPopOpen"
+            ref="pickerRef"
+            class="autopop tpop mpop zpicker"
+            role="dialog"
+            aria-label="模型选择器"
+            @click.stop
+            @keydown.esc.stop.prevent="closeComboPop"
+            @keydown.down.stop.prevent="moveModel(1)"
+            @keydown.up.stop.prevent="moveModel(-1)"
+          >
+            <!-- ① 厂商行：hover/点击打开右栏供应商子栏（源码 ComposerProviderMenu；Q3 已拍 ZCode 同款） -->
+            <button
+              class="zprov"
+              type="button"
+              aria-haspopup="menu"
+              :aria-expanded="providerMenuOpen"
+              @click.stop="toggleProviderMenu()"
+              @mouseenter="openProviderMenuOnHover"
+              @keydown.right.stop.prevent="openProviderMenuFromKeyboard"
+            >
+              <span class="plogo" :style="{ background: providerColor(viewProviderLabel) }">{{ initialOf(viewProviderLabel) }}</span>
+              <span class="pname" :title="viewProviderLabel">{{ viewProviderLabel || '厂商' }}</span>
+              <span v-if="viewProviderBadge" class="pbadge" :class="'b-' + viewProviderTone">{{ viewProviderBadge }}</span>
+              <span v-if="choiceLoading" class="zspin" aria-label="模型列表加载中" />
+              <IconSpan v-else name="chevron-down" :size="13" class="pchev" />
             </button>
             <div class="zsep" />
 
-            <!-- ②「模型」标题 + 搜索框（源码 ComposerModelMenu:197-264，空态「未找到匹配模型」） -->
+            <!-- ②「模型」标题 + 搜索框（只搜当前厂商；空态「未找到匹配模型」） -->
             <div class="zsrow">
-              <span class="sh">模型</span>
               <div class="sbox">
                 <IconSpan name="search" :size="13" class="sicon" />
-                <input v-model="pickerQuery" type="text" placeholder="搜索模型..." aria-label="搜索模型" />
+                <input
+                  ref="pickerSearchRef"
+                  v-model="pickerQuery"
+                  type="text"
+                  placeholder="搜索模型..."
+                  aria-label="搜索当前厂商的模型"
+                  @keydown.down.stop.prevent="focusFirstModel"
+                  @keydown.esc.stop.prevent="closeComboPop"
+                />
                 <button v-if="pickerQuery" type="button" class="sclr" aria-label="清除搜索" @click.stop="pickerQuery = ''">
                   <IconSpan name="x" :size="10" />
                 </button>
               </div>
             </div>
 
-            <!-- ③ 连接胶囊：同一厂商多把钥匙时才出现；只读展示主钥（本仓钥匙自动轮询，不做会话内切钥匙） -->
-            <div v-if="connKeyLine" class="zconn" :title="connKeyTitle">{{ connKeyLine }}</div>
+            <!-- ③ 列表加载失败：红条 + 重试（不把整颗选择器藏掉，保留上次列表） -->
+            <div v-if="choiceError" class="zalert" role="alert">
+              <span>模型列表没拉到</span>
+              <button type="button" @click.stop="retryChoice">重试</button>
+            </div>
 
-            <!-- ④ 模型列表（最高 240px；搜索态跨厂商平铺，行尾带厂商名） -->
-            <div class="zmlist" role="listbox" aria-label="模型列表">
+            <!-- ④ 模型列表（最高 300px；搜索只筛当前厂商，行尾不再常驻单价） -->
+            <div class="zmlist" role="listbox" aria-label="模型列表" :aria-busy="choiceLoading">
               <!-- 自选关：模型段退一行只读组头（原 mlock 徽标口径，title 走 defaultBadgeTitle 四态文案） -->
               <div v-if="!choiceOn && defaultBadgeOn" class="zro">默认模型 · {{ defaultBadgeLabel }}</div>
-              <button
-                v-if="!pickerQuery && choiceOn"
-                type="button"
-                class="zmrow"
-                :class="{ on: !modelPin }"
-                @click.stop="pickModel(null)"
-              >
-                <span class="apic"><IconSpan name="star" :size="14" /></span>
-                <span class="mn">跟随默认</span>
-                <span class="msub">{{ defaultModelLabel }}</span>
-                <span v-if="!modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
-              </button>
-              <button
-                v-for="o in pickerModels"
-                :key="String(o.configId)"
-                type="button"
-                class="zmrow"
-                :class="{ on: String(o.configId) === modelPin }"
-                role="option"
-                :aria-selected="String(o.configId) === modelPin"
-                @click.stop="pickModel(String(o.configId))"
-              >
-                <span class="mn">{{ o.modelName }}</span>
-                <span v-if="pickerQuery" class="mprov">{{ o.providerName || o.provider }}</span>
-                <span v-if="visionOn(o)" class="vb">视觉</span>
-                <span v-if="modelPriceLine(o)" class="mprice">{{ modelPriceLine(o) }}</span>
-                <span v-if="String(o.configId) === modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
-              </button>
-              <div v-if="!pickerModels.length" class="zempty">未找到匹配模型</div>
+              <template v-if="choiceOn">
+                <button
+                  v-if="!pickerQuery"
+                  type="button"
+                  class="zmrow"
+                  :class="{ on: !modelPin }"
+                  tabindex="-1"
+                  data-model-row
+                  @click.stop="pickModel(null)"
+                >
+                  <span class="apic"><IconSpan name="star" :size="14" /></span>
+                  <span class="mn">跟随默认</span>
+                  <span class="msub">{{ defaultModelLabel }}</span>
+                  <span v-if="!modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
+                </button>
+                <button
+                  v-for="o in pickerModels"
+                  :key="String(o.configId)"
+                  type="button"
+                  class="zmrow"
+                  :class="{ on: String(o.configId) === modelPin }"
+                  role="option"
+                  :aria-selected="String(o.configId) === modelPin"
+                  tabindex="-1"
+                  data-model-row
+                  @click.stop="pickModel(String(o.configId))"
+                >
+                  <span class="mn" :title="o.modelName">{{ o.modelName }}</span>
+                  <span v-if="visionOn(o)" class="vb">视觉</span>
+                  <span v-if="String(o.configId) === modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
+                </button>
+              </template>
+              <div v-if="choiceOn && choiceLoading && !modelOptions.length" class="zempty">正在加载模型...</div>
+              <div v-else-if="choiceOn && !pickerModels.length" class="zempty">
+                <span>{{ pickerQuery ? '未找到匹配模型' : '这个供应商还没有可用模型' }}</span>
+                <button v-if="pickerQuery" type="button" @click.stop="pickerQuery = ''">清除搜索</button>
+              </div>
             </div>
 
             <div class="zsep" />
 
-            <!-- ⑤ 思考强度：标题＋当前档＋分段滑杆（三档=三个圆点；最高档蓝绿渐变）。
+            <!-- ⑤ 思考强度：标题＋当前档＋分段滑杆（本仓三档=三个圆点；ZCode 第 4 档在本仓无独立语义，不造假档）。
                  ZCode 的 Ctrl+T 键帽在浏览器里会被标签页占用，本仓不画不可用的快捷键。 -->
             <div v-if="thinkSupported" class="zeff">
               <div class="eh"><span>思考强度</span><b>{{ THINK[thinkLevel].label }}</b></div>
@@ -470,6 +508,10 @@
                 :aria-valuenow="thinkLevel + 1"
                 :aria-valuetext="THINK[thinkLevel].label"
                 @pointerdown="onEffortPointer"
+                @pointermove="onEffortHover"
+                @pointerup="effortHover = -1"
+                @pointercancel="effortHover = -1"
+                @pointerleave="effortHover = -1"
                 @keydown.left.prevent="setThinkLevel(Math.max(0, thinkLevel - 1))"
                 @keydown.right.prevent="setThinkLevel(Math.min(THINK.length - 1, thinkLevel + 1))"
               >
@@ -477,7 +519,8 @@
                 <div class="stops">
                   <span v-for="(t, i) in THINK" :key="t.tier" class="stop" :class="{ on: i <= thinkLevel }" />
                 </div>
-                <div class="thumb" :style="{ left: `calc((100% - 28px) * ${thinkLevel / (THINK.length - 1)})` }" />
+                <div class="thumb" :style="{ left: `calc(14px + (100% - 28px) * ${thinkLevel / (THINK.length - 1)})` }" />
+                <div v-if="effortHover >= 0" class="zhint" :style="{ left: effortHintLeft }">{{ THINK[effortHover].label }}</div>
               </div>
             </div>
 
@@ -496,21 +539,33 @@
               <span class="apsw" :class="{ on: state.showThink }"><i /></span>
             </button>
 
-            <!-- 厂商子菜单（源码 side=right / collisionPadding=12；窄屏变成面板内二级页，顶部「‹ 返回」） -->
-            <div v-if="providerMenuOpen" class="zsub">
-              <button type="button" class="zback" @click.stop="providerMenuOpen = false">‹ 返回</button>
-              <div class="zsep" />
+            <!-- 供应商子栏（源码 side=right / collisionPadding=12；空间不够翻左侧；窄屏变成面板内二级页，顶部「‹ 返回」） -->
+            <div
+              v-if="providerMenuOpen"
+              class="zsub"
+              :class="providerSide === 'left' ? 'side-left' : 'side-right'"
+              role="menu"
+              aria-label="供应商列表"
+              @keydown.down.stop.prevent="moveProvider(1)"
+              @keydown.up.stop.prevent="moveProvider(-1)"
+              @keydown.left.stop.prevent="closeProviderMenu(true)"
+              @keydown.esc.stop.prevent="closeProviderMenu(true)"
+            >
+              <button type="button" class="zback" @click.stop="closeProviderMenu(true)">‹ 返回</button>
+              <div class="zsep zback-sep" />
               <button
                 v-for="g in groupedModelOptions"
                 :key="g.provider"
                 type="button"
                 class="zprovrow"
                 :class="{ on: g.provider === viewProvider }"
+                tabindex="-1"
+                data-provider-row
                 @click.stop="selectProviderView(g.provider)"
               >
-                <span class="plogo">{{ initialOf(g.label) }}</span>
-                <span class="pn">{{ g.label }}</span>
-                <span v-if="keyBadgeOf(g.provider)" class="pbadge">{{ keyBadgeOf(g.provider) }}</span>
+                <span class="plogo" :style="{ background: providerColor(g.label) }">{{ initialOf(g.label) }}</span>
+                <span class="pn" :title="g.label">{{ g.label }}</span>
+                <span v-if="providerBadgeOf(g.provider)" class="pbadge" :class="'b-' + providerToneOf(g.provider)">{{ providerBadgeOf(g.provider) }}</span>
                 <span class="pcount">{{ g.options.length }}</span>
                 <span v-if="g.provider === viewProvider" class="ck2"><IconSpan name="check" :size="13" /></span>
               </button>
@@ -677,7 +732,7 @@ import { useMutationObserver } from '@vueuse/core';
 import { checkPermi } from '@/utils/permission';
 import { readWebOn, writeWebOn, webOnKey } from './webOnState';
 import { skillCatalog, applyRemoteCatalog, readSkillId, writeSkillId, isSkillKey } from './skillState';
-import { matchAiCapability, listAiProviderAccessKeys } from '@/api/smartdock/ai';
+import { matchAiCapability } from '@/api/smartdock/ai';
 import { mentionTasks } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
 import { roleOf } from './assistantCtx';
@@ -2263,55 +2318,62 @@ const groupedModelOptions = computed(() => {
   return groups;
 });
 
-/* ---- 2026-12-09 Q2-1（ZCode 源码同构）：厂商行/子菜单 + 模型搜索 + 视觉徽标 + 连接胶囊 ----
+/* ---- 2026-12-09 Q2-1（ZCode 源码同构）：厂商行/子菜单 + 模型搜索 + 视觉徽标 ----
    面板顺序与词条照源码 ModelConfigSelect / ComposerProviderMenu / ComposerModelMenu；
-   本仓差异：① 无 Ctrl+T（浏览器保留键，不画假快捷键）；② 无倍率（源码证伪，保留价格行）；
-   ③「过程显示」为本仓既有项，保留；④ 钥匙只读展示（运行时自动轮询，无会话内切钥匙后端）。 */
+   本仓差异：① 无 Ctrl+T（浏览器保留键，不画假快捷键）；② 不显示单价/钥匙轮播（后端不再下发价格行，
+   连接钥匙由运行时自己轮询）；③「过程显示」为本仓既有项，保留。 */
 const pickerQuery = ref('');
 const providerMenuOpen = ref(false);
 const viewProvider = ref('');
+const pickerRef = ref<HTMLElement | null>(null);
+const pickerSearchRef = ref<HTMLInputElement | null>(null);
+const comboTriggerRef = ref<HTMLElement | null>(null);
+const providerSide = ref<'right' | 'left'>('right');
+const effortHover = ref(-1);
+const choiceLoading = ref(false);
+const choiceError = ref(false);
+let providerHoverOpened = false;
 const viewProviderLabel = computed(
   () => groupedModelOptions.value.find((g) => g.provider === viewProvider.value)?.label || ''
 );
-/** 当前视图厂商的模型；搜索态跨厂商平铺（源码同款），空态文案「未找到匹配模型」 */
+/** 当前视图厂商的模型；搜索只筛当前厂商（Q3 拍板「只搜当前供应商」），空态「未找到匹配模型」 */
 const pickerModels = computed(() => filterPickerModels(modelOptions.value, pickerQuery.value, viewProvider.value));
-/** 钥匙名徽标（ZCode 的账号类型位 → 本仓显示主钥标签；无权限/未接入=不显示） */
-interface ProviderKeyInfo {
-  label: string;
-  count: number;
-}
-const keyInfoByProvider = ref<Record<string, ProviderKeyInfo>>({});
-const canReadAccessKeys = checkPermi(['smartdock:ai:query']);
-function keyBadgeOf(provider: string): string {
-  return keyInfoByProvider.value[provider]?.label || '';
-}
-const viewProviderBadge = computed(() => keyBadgeOf(viewProvider.value));
-/** 连接胶囊：同一厂商多把钥匙才出现（主钥 = enabled 按 id 升序第一行，与后端同口径） */
-const connKeyLine = computed(() => {
-  const k = keyInfoByProvider.value[viewProvider.value];
-  return k && k.count > 1 ? `当前钥匙：${k.label}（共 ${k.count} 把，自动轮询）` : '';
-});
-const connKeyTitle = '同一厂商可挂多把钥匙：调用时自动轮询、失败冷却，无需也不支持会话内手动切换';
-async function ensureProviderKeys(provider: string) {
-  if (!canReadAccessKeys || !provider || keyInfoByProvider.value[provider]) {
-    return;
+/** 供应商访问徽标（ZCode 的账号类型位 → 本仓可读口径：免费 / 按量 / 按次；不暴露钥匙名） */
+type ProviderTone = 'free' | 'paid';
+function providerBadgeOf(provider: string): string {
+  const opts = modelOptions.value.filter((o) => String(o.provider) === String(provider));
+  if (!opts.length) {
+    return '';
   }
-  const tenantId = String(userStore.tenantId || '');
-  if (!tenantId) {
-    return;
+  const paid = opts.some(
+    (o) =>
+      Number(o.unitPricePerCall ?? 0) > 0 ||
+      Number(o.inputPricePerMillion ?? 0) > 0 ||
+      Number(o.outputPricePerMillion ?? 0) > 0
+  );
+  if (!paid) {
+    return '免费';
   }
-  // 占位防重复请求；失败保持空徽标（不显示比显示错的强）
-  keyInfoByProvider.value = { ...keyInfoByProvider.value, [provider]: { label: '', count: 0 } };
-  try {
-    const res: any = await listAiProviderAccessKeys({ tenantId, provider });
-    const rows: any[] = (res?.data ?? res) ?? [];
-    const primary = rows.find((r) => r.primary) ?? rows[0];
-    const label = primary?.label ? String(primary.label) : rows.length ? `钥匙 ${rows.length}` : '';
-    keyInfoByProvider.value = { ...keyInfoByProvider.value, [provider]: { label, count: rows.length } };
-  } catch {
-    /* 无权限/网络失败=不显示钥匙徽标 */
+  if (opts.some((o) => o.billingMode === 'FIXED_PER_CALL')) {
+    return '按次';
   }
+  return '按量';
 }
+function providerToneOf(provider: string): ProviderTone {
+  return providerBadgeOf(provider) === '免费' ? 'free' : 'paid';
+}
+/** 厂商 logo 底色（ZCode 每家一色；本仓按名称稳定取色，同一厂商永远同色，不引入配置） */
+const PROVIDER_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6', '#f97316'];
+function providerColor(name: string): string {
+  const s = String(name || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) {
+    h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  }
+  return PROVIDER_COLORS[h % PROVIDER_COLORS.length];
+}
+const viewProviderBadge = computed(() => providerBadgeOf(viewProvider.value));
+const viewProviderTone = computed<ProviderTone>(() => providerToneOf(viewProvider.value));
 /** 视觉徽标：只认能力目录（match 接口 supportsImage），目录没数据/失败一律不显示（不猜） */
 const visionMap = reactive<Record<string, 'yes' | 'no'>>({});
 function visionKeyOf(o: { provider?: unknown; modelName?: unknown }): string {
@@ -2348,13 +2410,76 @@ watch(
   },
   { immediate: false }
 );
+/** 子栏优先开右侧；右侧不足 276px（256 栏 + 8 间距 + 12 边距）翻左侧 */
+function positionProviderMenu() {
+  const rect = pickerRef.value?.getBoundingClientRect();
+  const spaceRight = rect ? window.innerWidth - rect.right : window.innerWidth;
+  providerSide.value = spaceRight >= 276 ? 'right' : 'left';
+}
+function focusProviderHeader() {
+  pickerRef.value?.querySelector<HTMLElement>('.zprov')?.focus();
+}
+function providerRows(): HTMLElement[] {
+  return Array.from(pickerRef.value?.querySelectorAll<HTMLElement>('[data-provider-row]') ?? []);
+}
+function focusFirstProvider() {
+  providerRows()[0]?.focus();
+}
+function moveProvider(delta: number) {
+  const rows = providerRows();
+  if (!rows.length) {
+    return;
+  }
+  const idx = rows.indexOf(document.activeElement as HTMLElement);
+  rows[Math.min(rows.length - 1, Math.max(0, idx + delta))]?.focus();
+}
+function closeProviderMenu(restoreFocus = false) {
+  providerMenuOpen.value = false;
+  providerHoverOpened = false;
+  if (restoreFocus) {
+    focusProviderHeader();
+  }
+}
+function openProviderMenuOnHover() {
+  if (providerMenuOpen.value || choiceLoading.value || !groupedModelOptions.value.length) {
+    return;
+  }
+  positionProviderMenu();
+  providerMenuOpen.value = true;
+  providerHoverOpened = true;
+}
 function toggleProviderMenu() {
-  providerMenuOpen.value = !providerMenuOpen.value;
+  if (providerMenuOpen.value) {
+    // hover 已开时点击=把焦点送进列表，不再把用户刚看到的子栏关掉
+    if (providerHoverOpened) {
+      providerHoverOpened = false;
+      focusFirstProvider();
+      return;
+    }
+    closeProviderMenu(true);
+    return;
+  }
+  positionProviderMenu();
+  providerMenuOpen.value = true;
+  providerHoverOpened = false;
+  void nextTick(() => focusFirstProvider());
+}
+function openProviderMenuFromKeyboard() {
+  if (!groupedModelOptions.value.length) {
+    return;
+  }
+  if (!providerMenuOpen.value) {
+    positionProviderMenu();
+    providerMenuOpen.value = true;
+  }
+  void nextTick(() => focusFirstProvider());
 }
 function selectProviderView(provider: string) {
   viewProvider.value = provider;
   providerMenuOpen.value = false;
-  void ensureProviderKeys(provider);
+  providerHoverOpened = false;
+  pickerQuery.value = '';
+  focusProviderHeader();
 }
 const canManageModels = checkPermi(['smartdock:ai:add']);
 function goManageModels() {
@@ -2366,6 +2491,19 @@ function onEffortPointer(e: PointerEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
   setThinkLevel(effortIndexFromPointer(e.clientX, rect.left, rect.width, THINK.length));
 }
+/** 悬停高亮档位 + 档位气泡（ZCode stop-tip 同款；触摸拖动不显示悬停气泡） */
+function onEffortHover(e: PointerEvent) {
+  if (e.pointerType === 'touch') {
+    return;
+  }
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  effortHover.value = effortIndexFromPointer(e.clientX, rect.left, rect.width, THINK.length);
+}
+const effortHintLeft = computed(() => {
+  const n = Math.max(1, THINK.length - 1);
+  const ratio = effortHover.value < 0 ? 0 : effortHover.value / n;
+  return `calc(14px + (100% - 28px) * ${ratio})`;
+});
 /** 会话级 pin（Q12-④）：localStorage 按 userId+threadId 分键，各会话互不干扰 */
 const modelPin = ref<string | null>(null);
 function modelPinKey(tid: string): string {
@@ -2395,6 +2533,10 @@ function readPin() {
   }
 }
 function pickModel(cid: string | null) {
+  // 管理员关掉自选后列表是只读组头；这里再挡一道，避免旧渲染/键盘路径写 pin 和假切换提示
+  if (!choiceOn.value) {
+    return;
+  }
   modelPin.value = cid;
   try {
     const tid = props.state.threadId;
@@ -2411,6 +2553,9 @@ function pickModel(cid: string | null) {
   const hit = cid ? modelOptions.value.find((o) => String(o.configId) === cid) : null;
   pushToast(hit ? `本会话已切换：${hit.modelName}` : '本会话已恢复跟随默认模型', 'ok');
   comboPopOpen.value = false;
+  providerMenuOpen.value = false;
+  providerHoverOpened = false;
+  comboTriggerRef.value?.focus();
   void refreshCapability();
 }
 /** 输入条弹层互斥（视觉席实证：档位弹层与＋面板能同时展开、叠层露半截） */
@@ -2451,7 +2596,7 @@ function toggleAutoPop() {
 const comboBelow = ref(false);
 /** 弹层约 520px 高：上方空间不够就向下弹（进门页输入框居中、上方只有 400 来像素） */
 function syncComboDir() {
-  const pill = document.querySelector('.combo-pill');
+  const pill = comboTriggerRef.value;
   if (!pill) return;
   comboBelow.value = pill.getBoundingClientRect().top < 560;
 }
@@ -2464,19 +2609,52 @@ function openComboPop() {
   }
   pickerQuery.value = '';
   providerMenuOpen.value = false;
+  providerHoverOpened = false;
   comboPopOpen.value = true;
   closePops('combo');
-  void ensureProviderKeys(viewProvider.value);
+  // ZCode 打开即把焦点送进搜索框；关闭回入口 pill
+  window.setTimeout(() => pickerSearchRef.value?.focus(), 0);
   for (const o of pickerModels.value.slice(0, 40)) {
     void ensureVision(o);
   }
 }
+function closeComboPop() {
+  if (!comboPopOpen.value) {
+    return;
+  }
+  comboPopOpen.value = false;
+  providerMenuOpen.value = false;
+  providerHoverOpened = false;
+  comboTriggerRef.value?.focus();
+}
 function toggleComboPop() {
   if (comboPopOpen.value) {
-    comboPopOpen.value = false;
+    closeComboPop();
     return;
   }
   openComboPop();
+}
+/** 模型行方向键（roving focus）：↑↓ 在「跟随默认 + 模型」之间移动，搜索框 ↓ 进第一行 */
+function modelRows(): HTMLElement[] {
+  return Array.from(pickerRef.value?.querySelectorAll<HTMLElement>('[data-model-row]') ?? []);
+}
+function focusFirstModel() {
+  modelRows()[0]?.focus();
+}
+function moveModel(delta: number) {
+  if (!comboPopOpen.value) {
+    return;
+  }
+  const rows = modelRows();
+  if (!rows.length) {
+    return;
+  }
+  const idx = rows.indexOf(document.activeElement as HTMLElement);
+  if (idx === -1) {
+    rows[delta > 0 ? 0 : rows.length - 1]?.focus();
+    return;
+  }
+  rows[Math.min(rows.length - 1, Math.max(0, idx + delta))]?.focus();
 }
 /** 当前生效模型行（思考能力判定用）：用户 pin > 助手默认 > ★接口默认（options[0]）。
  *  业务批5 Q3-A ③：末段 opts[0] 回退只是能力判定/环分母的近似兜底，显示层见 defaultMissing——
@@ -2554,6 +2732,8 @@ async function refreshChoice() {
     return;
   }
   const seq = ++choiceSeq;
+  choiceLoading.value = true;
+  choiceError.value = false;
   try {
     const d = unwrap<AssistantModelChoice>((await getAssistantModelChoice()) as any);
     if (seq !== choiceSeq) {
@@ -2588,8 +2768,19 @@ async function refreshChoice() {
     void refreshCapability();
   } catch {
     /* 拉不到=不显示选择器，维持现状（思考档保显示）；失败不清旧值但也不新写——
-       下次触发（重开抽屉/答完/切线程）自愈，避免无限期把过期名字当事实展示 */
+       下次触发（重开抽屉/答完/切线程）自愈，避免无限期把过期名字当事实展示。
+       Q3：同时点亮面板内「模型列表没拉到 + 重试」，用户不必猜为什么列表空 */
+    if (seq === choiceSeq) {
+      choiceError.value = true;
+    }
+  } finally {
+    if (seq === choiceSeq) {
+      choiceLoading.value = false;
+    }
   }
+}
+function retryChoice() {
+  void refreshChoice();
 }
 watch(
   () => props.state.threadId,
@@ -2666,33 +2857,6 @@ const defaultModelLabel = computed(() => {
   const hit = defId != null ? modelOptions.value.find((o) => String(o.configId) === String(defId)) : null;
   return hit?.modelName ?? modelChoice.value?.defaultModelName ?? effectiveRow.value?.modelName ?? '管理员设置的默认模型';
 });
-/** 弹层行单价副句（FIXED=元/次；TOKEN=输入单价/百万；未配置=空串） */
-function modelPriceLine(o: {
-  billingMode?: string;
-  unitPricePerCall?: number | null;
-  inputPricePerMillion?: number | null;
-  currency?: string;
-}): string {
-  // 单价去尾零（¥2.000000→¥2；¥0.5→¥0.5）——E2E 实证原样透 6 位小数太机器人；
-  // 符号跟币种（选项已过 CNY 闸恒 ¥，此处按数据渲染防将来口径再漂移）
-  const sym = o.currency === 'USD' ? '$' : '¥';
-  const fmt = (v: number) => Number(v).toString();
-  // 业务批4 Q4-A：官方价＋服务费=双段（官方按量价＋每次服务费）；单位统一「/百万」
-  // （m3 P1-2 回修：原「/百万字」与 ai-config/admin 两处「/百万」漂移，用户疑数据不一致）
-  if (o.billingMode === 'OFFICIAL_PLUS_FEE') {
-    const fee = o.unitPricePerCall != null ? `${sym}${fmt(o.unitPricePerCall)}/次服务费` : '';
-    const base = o.inputPricePerMillion != null ? `${sym}${fmt(o.inputPricePerMillion)}/百万` : '';
-    if (base && fee) return `${base}＋${fee}`;
-    return fee || base;
-  }
-  if (o.billingMode === 'FIXED_PER_CALL' && o.unitPricePerCall != null) {
-    return `${sym}${fmt(o.unitPricePerCall)}/次`;
-  }
-  if (o.inputPricePerMillion != null) {
-    return `${sym}${fmt(o.inputPricePerMillion)}/百万字起`;
-  }
-  return '';
-}
 function onSend() {
   const q = draft.value.trim();
   if (!q) {
@@ -3625,7 +3789,7 @@ html.dark .brow .btool.bicon.wbtn.on {
       }
     }
   }
-  /* 批7 模型选择 pill：模型名截断防撑爆输入条（弹层里有全名+单价） */
+  /* 批7 模型选择 pill：模型名截断防撑爆输入条（弹层里有全名） */
   .bpill.mpill .tlabel {
     max-width: 96px;
     overflow: hidden;
@@ -4144,7 +4308,7 @@ html.dark .brow .btool.bicon.wbtn.on {
     right: 0;
     transform-origin: bottom right;
   }
-  /* 批7 模型弹层：右锚已由 tpop 提供，这里只放宽行高容纳双行（模型名+单价副句） */
+  /* 批7 模型弹层：右锚已由 tpop 提供，这里只放宽行高容纳双行（模型名+厂商/徽标副句） */
   &.mpop {
     .apopt .aptx {
       b {
@@ -4215,53 +4379,74 @@ html.dark .brow .btool.bicon.wbtn.on {
       color: var(--el-color-primary);
     }
   }
-  /* ===== 2026-12-09 Q2-1：ZCode 同构选择器（面板 288px；厂商行/搜索/模型行/强度条/子菜单） ===== */
+  /* ===== Q2-1 + Q3（2026-12-13 拍板）：ZCode 同构选择器（288px 模型栏；右开 256px 供应商子栏） ===== */
   &.zpicker {
     width: min(288px, 92cqw);
-    padding: 4px;
+    padding: 6px;
   }
   .zprov {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     width: 100%;
-    height: 32px;
-    padding: 0 8px;
+    min-height: 30px;
+    padding: 4px 6px;
     border: none;
     border-radius: var(--dcs-radius-md);
-    background: var(--el-fill-color-light);
+    background: transparent;
     color: var(--dcs-text-regular);
     font: inherit;
+    text-align: left;
     cursor: pointer;
+
+    &:hover,
+    &[aria-expanded='true'] {
+      background: var(--el-fill-color-light);
+    }
+    &:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+    }
   }
   .plogo {
     flex: none;
     width: 16px;
     height: 16px;
     border-radius: var(--dcs-radius-sm);
-    background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
+    background: var(--el-color-primary);
+    color: #fff;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: var(--dcs-font-xs);
+    font-size: 12px;
     font-weight: 700;
+    line-height: 1;
   }
   .zprov .pname {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 14px;
+    font-size: 12px;
+    font-weight: 600;
   }
   .pbadge {
     flex: none;
-    font-size: var(--dcs-font-xs);
-    line-height: 16px;
+    font-size: 12px;
+    line-height: 14px;
     padding: 0 5px;
     border-radius: 999px;
     background: var(--el-fill-color);
     color: var(--dcs-text-secondary);
+
+    &.b-free {
+      background: var(--el-color-success-light-9);
+      color: var(--el-color-success-dark-2);
+    }
+    &.b-paid {
+      background: var(--el-color-warning-light-9);
+      color: var(--el-color-warning-dark-2);
+    }
   }
   .zprov .pchev {
     margin-left: auto;
@@ -4269,21 +4454,30 @@ html.dark .brow .btool.bicon.wbtn.on {
     color: var(--dcs-text-placeholder);
     transform: rotate(-90deg);
   }
+  .zspin {
+    margin-left: auto;
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--el-border-color-lighter);
+    border-top-color: var(--dcs-text-secondary);
+    border-radius: var(--el-border-radius-circle);
+    animation: zspin 0.7s linear infinite;
+  }
+  @keyframes zspin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
   .zsep {
     height: 1px;
     background: var(--dcs-border-color-light-7, #e4e7ed);
-    margin: 4px -4px;
+    margin: 4px -6px;
   }
   .zsrow {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 4px 0 4px 8px;
-  }
-  .zsrow .sh {
-    flex: none;
-    font-size: 12px;
-    color: var(--dcs-text-secondary);
+    margin: 6px 2px 4px;
   }
   .zsrow .sbox {
     position: relative;
@@ -4300,54 +4494,52 @@ html.dark .brow .btool.bicon.wbtn.on {
   }
   .zsrow input {
     width: 100%;
-    height: 28px;
-    border: 1px solid transparent;
-    border-radius: 999px;
-    background: transparent;
+    height: 30px;
+    border: 1px solid var(--dcs-border-color-light);
+    border-radius: var(--dcs-radius-md);
+    background: var(--el-bg-color);
     padding: 0 28px;
     font: inherit;
     font-size: 12px;
     color: var(--dcs-text-primary);
     outline: none;
+    box-sizing: border-box;
+  }
+  .zsrow .sbox:focus-within input {
+    border-color: var(--el-color-primary-light-5);
+    box-shadow: 0 0 0 2px var(--el-color-primary-light-9);
   }
   .zsrow input::placeholder {
     color: var(--dcs-text-placeholder);
   }
   .zsrow .sclr {
     position: absolute;
-    right: 6px;
+    right: 7px;
     width: 16px;
     height: 16px;
     padding: 0;
     border: none;
     border-radius: var(--el-border-radius-circle);
-    background: var(--dcs-text-placeholder);
-    color: var(--el-bg-color);
+    background: var(--el-fill-color-dark);
+    color: var(--dcs-text-secondary);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
   }
-  .zconn {
-    display: flex;
-    align-items: center;
-    min-height: 26px;
-    padding: 2px 8px;
-    font-size: 12px;
-    color: var(--dcs-text-placeholder);
-  }
   .zmlist {
-    max-height: 240px;
+    max-height: 300px;
     overflow-y: auto;
     overscroll-behavior: contain;
+    padding: 2px;
   }
   .zmrow {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     width: 100%;
-    min-height: 32px;
-    padding: 6px 8px;
+    min-height: 30px;
+    padding: 4px 7px;
     border: none;
     border-radius: var(--dcs-radius-md);
     background: transparent;
@@ -4359,47 +4551,65 @@ html.dark .brow .btool.bicon.wbtn.on {
     &:hover {
       background: var(--el-fill-color-light);
     }
+    &.on {
+      background: var(--el-fill-color);
+    }
+    &:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+    }
+    .apic {
+      flex: none;
+      display: flex;
+      color: var(--dcs-text-placeholder);
+    }
     .mn {
+      flex: 1;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: 13px;
+      font-size: 12px;
     }
-    .msub,
-    .mprov {
+    .msub {
       flex: none;
-      font-size: var(--dcs-font-xs);
-      color: var(--dcs-text-placeholder);
-    }
-    .mprice {
-      margin-left: auto;
-      flex: none;
-      font-size: var(--dcs-font-xs);
+      font-size: 12px;
       color: var(--dcs-text-placeholder);
     }
     .vb {
       flex: none;
-      border: 1px solid var(--dcs-border-color-light);
+      border: none;
       border-radius: 999px;
-      font-size: var(--dcs-font-xs);
+      font-size: 12px;
       line-height: 14px;
-      padding: 0 4px;
-      color: var(--dcs-text-secondary);
+      padding: 0 5px;
+      background: var(--el-color-primary-light-9);
+      color: var(--el-color-primary);
     }
     .ck2 {
       flex: none;
       display: flex;
       color: var(--el-color-primary);
+      visibility: hidden;
     }
-    &.on .mn {
-      color: var(--el-color-primary);
+    &.on .ck2 {
+      visibility: visible;
     }
   }
   .zempty {
-    padding: 12px 8px;
+    padding: 18px 8px;
+    text-align: center;
     font-size: 12px;
     color: var(--dcs-text-placeholder);
+
+    button {
+      margin-top: 6px;
+      border: none;
+      background: transparent;
+      color: var(--el-color-primary);
+      font-size: 12px;
+      cursor: pointer;
+    }
   }
   .zro {
     padding: 6px 8px;
@@ -4407,25 +4617,29 @@ html.dark .brow .btool.bicon.wbtn.on {
     color: var(--dcs-text-secondary);
   }
   .zeff {
-    padding: 6px 8px 8px;
+    border-top: 1px solid var(--dcs-border-color-light-7, #e4e7ed);
+    margin-top: 4px;
+    padding: 7px 6px 4px;
 
     .eh {
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 8px;
-      margin-bottom: 6px;
       font-size: 12px;
       color: var(--dcs-text-secondary);
 
       b {
-        font-weight: 500;
+        font-size: 12px;
+        font-weight: 600;
         color: var(--dcs-text-primary);
       }
     }
   }
   .zslider {
     position: relative;
-    height: 32px;
+    height: 30px;
+    margin-top: 4px;
     cursor: pointer;
     outline: none;
 
@@ -4438,8 +4652,8 @@ html.dark .brow .btool.bicon.wbtn.on {
       position: absolute;
       left: 0;
       right: 0;
-      top: 4px;
-      height: 24px;
+      top: 5px;
+      height: 20px;
       border-radius: 999px;
       background: var(--el-fill-color);
       overflow: hidden;
@@ -4448,8 +4662,8 @@ html.dark .brow .btool.bicon.wbtn.on {
       position: absolute;
       inset: 0 auto 0 0;
       border-radius: 999px;
-      background: #10a86a;
-      transition: width 0.15s ease;
+      background: linear-gradient(90deg, #86efac, #22c55e);
+      transition: width 0.16s ease;
 
       &.g1 {
         width: 14px;
@@ -4459,7 +4673,6 @@ html.dark .brow .btool.bicon.wbtn.on {
       }
       &.g3 {
         width: 100%;
-        background: linear-gradient(270deg, #3b82f6 0%, #10a86a 100%);
       }
     }
     .stops {
@@ -4477,36 +4690,87 @@ html.dark .brow .btool.bicon.wbtn.on {
         width: 4px;
         height: 4px;
         border-radius: var(--el-border-radius-circle);
-        background: var(--dcs-text-placeholder);
+        background: #fff;
+        opacity: 0.7;
 
         &.on {
-          background: #fff;
-          opacity: 0.5;
+          opacity: 1;
         }
       }
     }
     .thumb {
       position: absolute;
-      top: 2px;
+      top: 1px;
       width: 28px;
       height: 28px;
+      box-sizing: border-box;
       border-radius: var(--el-border-radius-circle);
       background: #fff;
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+      border: 1px solid #cfd6df;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18);
+      transform: translateX(-50%);
       pointer-events: none;
-      transition: left 0.15s ease;
+      transition: left 0.16s ease;
+    }
+    .zhint {
+      position: absolute;
+      bottom: calc(100% + 2px);
+      transform: translateX(-50%);
+      background: #111827;
+      color: #fff;
+      font-size: 12px;
+      line-height: 1.4;
+      padding: 2px 5px;
+      border-radius: var(--dcs-radius-sm);
+      white-space: nowrap;
+      pointer-events: none;
+    }
+  }
+  .zalert {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 2px;
+    padding: 5px 7px;
+    border-radius: var(--dcs-radius-md);
+    background: var(--el-color-danger-light-9);
+    color: var(--el-color-danger-dark-2);
+    font-size: 12px;
+    line-height: 1.4;
+
+    button {
+      margin-left: auto;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: inherit;
+      font-size: 12px;
+      text-decoration: underline;
+      cursor: pointer;
     }
   }
   .zsub {
     position: absolute;
     top: 0;
-    right: calc(100% + 8px);
-    width: 208px;
-    padding: 4px;
+    width: 256px;
+    max-height: 430px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 6px;
     background: var(--el-bg-color);
     border: 1px solid var(--dcs-border-color-light);
-    border-radius: 12px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+    border-radius: var(--dcs-radius-lg);
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16);
+    z-index: 2;
+
+    &.side-right {
+      left: calc(100% + 8px);
+      right: auto;
+    }
+    &.side-left {
+      right: calc(100% + 8px);
+      left: auto;
+    }
   }
   .zsub .zback {
     display: none;
@@ -4514,10 +4778,10 @@ html.dark .brow .btool.bicon.wbtn.on {
   .zprovrow {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     width: 100%;
-    min-height: 32px;
-    padding: 6px 8px;
+    min-height: 30px;
+    padding: 4px 6px;
     border: none;
     border-radius: var(--dcs-radius-md);
     background: transparent;
@@ -4529,48 +4793,62 @@ html.dark .brow .btool.bicon.wbtn.on {
     &:hover {
       background: var(--el-fill-color-light);
     }
+    &.on {
+      background: var(--el-fill-color);
+    }
+    &:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+    }
     .pn {
       flex: 1;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: 13px;
+      font-size: 12px;
     }
     .pcount {
       flex: none;
-      font-size: var(--dcs-font-xs);
+      font-size: 12px;
       color: var(--dcs-text-placeholder);
     }
     .ck2 {
       flex: none;
       display: flex;
       color: var(--el-color-primary);
+      visibility: hidden;
+    }
+    &.on .ck2 {
+      visibility: visible;
     }
   }
   .zmng {
     display: block;
     width: 100%;
-    padding: 7px 8px;
+    min-height: 28px;
+    padding: 4px 7px;
     border: none;
     border-radius: var(--dcs-radius-md);
     background: transparent;
     text-align: left;
     font: inherit;
-    font-size: 13px;
-    color: var(--dcs-text-secondary);
+    font-size: 12px;
+    color: var(--el-color-primary);
     cursor: pointer;
 
     &:hover {
       background: var(--el-fill-color-light);
     }
   }
-  /* 窄屏（源码 <640px 两级导航）：子菜单变成面板内二级页，顶部「‹ 返回」 */
+  /* 窄屏（ZCode <640px 两级导航）：子菜单变成面板内二级页，顶部「‹ 返回」 */
   @media (max-width: 640px) {
-    .zsub {
+    .zsub.side-right,
+    .zsub.side-left {
       position: absolute;
       inset: 0;
       width: auto;
+      max-height: none;
       border: none;
       box-shadow: none;
       background: var(--el-bg-color);
@@ -4579,13 +4857,13 @@ html.dark .brow .btool.bicon.wbtn.on {
     .zsub .zback {
       display: block;
       width: 100%;
-      padding: 6px 8px;
+      padding: 6px;
       border: none;
       background: transparent;
       text-align: left;
       font: inherit;
-      font-size: 13px;
-      color: var(--dcs-text-secondary);
+      font-size: 12px;
+      color: var(--el-color-primary);
       cursor: pointer;
     }
   }

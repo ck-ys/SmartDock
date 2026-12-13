@@ -1,7 +1,7 @@
 /**
  * 模型选择器纯逻辑（2026-12-09 Q2-1，ZCode 同构）。
  *
- * <p>从 Composer.vue 抽出便于单测的五件：模型过滤（空搜索=当前厂商，有搜索=跨厂商平铺）、
+ * <p>从 Composer.vue 抽出便于单测的五件：模型过滤（Q3 拍板后只搜当前厂商，与 ZCode 同款）、
  * 强度滑杆按 x 取档、厂商首字母标、入口文案（关闭=模型·档位，打开=选择模型）、视觉徽标只认 yes。</p>
  *
  * @author smartdock
@@ -12,13 +12,15 @@ export interface PickerOptionLike {
   modelName?: unknown;
 }
 
-/** 模型过滤：搜索态跨厂商（名称包含，忽略大小写）；非搜索态只看当前视图厂商 */
+/** 模型过滤：只搜当前视图厂商（Q3 已拍「只搜当前供应商」）；名称包含，忽略大小写 */
 export function filterPickerModels<T extends PickerOptionLike>(options: T[], query: string, viewProvider: string): T[] {
   const q = String(query || '').trim().toLowerCase();
-  if (q) {
-    return options.filter((o) => String(o.modelName ?? '').toLowerCase().includes(q));
+  const provider = String(viewProvider ?? '');
+  const scoped = options.filter((o) => String(o.provider ?? '') === provider);
+  if (!q) {
+    return scoped;
   }
-  return options.filter((o) => String(o.provider ?? '') === String(viewProvider ?? ''));
+  return scoped.filter((o) => String(o.modelName ?? '').toLowerCase().includes(q));
 }
 
 /**
