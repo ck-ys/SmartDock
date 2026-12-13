@@ -66,12 +66,32 @@ export const overrideAiCapability = (data: {
   tierKind: 'TIERS' | 'SWITCH' | 'NONE';
   tierValues?: string[];
   semanticMap?: Record<string, string>;
+  /** 补丁表达式（照 ZCode reasoningLevel.map）；空=后端从该模型 SEED 行继承，继承不到按能力类型自动合成 */
+  optionMap?: string;
   contextWindow?: number | null;
   maxOutputTokens?: number | null;
   supportsImage?: boolean;
   supportsVideo?: boolean;
   supportsAudio?: boolean;
 }): AxiosPromise<any> => request({ url: '/ai/capability/override', method: 'post', data });
+
+/** 保存前的三档预览（2026-12-12 option-map）：用弹窗里当前语义映射，把 FAST/BALANCED/DEEP
+ *  各算一次"会发出去的补丁"；表达式为空时预览自动合成结果，让运营看得出留空与填了的差别 */
+export interface AiOptionMapPreviewVo {
+  ok: boolean;
+  /** 不合法时的原因（带中文说明） */
+  error?: string | null;
+  /** 出错字符下标（0 起；无位置为 null） */
+  errorOffset?: number | null;
+  /** FAST/BALANCED/DEEP → 补丁对象（缺映射的档不出现） */
+  previews: Record<string, Record<string, unknown>>;
+}
+export const previewAiOptionMap = (data: {
+  tierKind: 'TIERS' | 'SWITCH' | 'NONE';
+  semanticMap: Record<string, string>;
+  optionMap?: string;
+}): AxiosPromise<AiOptionMapPreviewVo> =>
+  request({ url: '/ai/capability/option-map/preview', method: 'post', data });
 
 /** 恢复官方映射(批6/Q13): 删本租户 MANUAL 行回退 SEED */
 export const resetAiCapability = (params: { provider: string; model: string }): AxiosPromise<void> =>

@@ -11,104 +11,109 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 语义档→原生参数映射单测（批2，2026-10-09）。四家按官方核实值断言；
- * Review Focus ①：GLM5.3 任何语义档都不得产出 disabled（官方传 disabled 直接 400）。
+ * 语义档→请求体补丁单测（批2，2026-10-09；2026-12-12 改为 Map 补丁契约）。
+ *
+ * <p>两条路径都要测实：①能力行带 option_map 表达式 → 求值出任意键；
+ * ②表达式留空 → 按 tier_kind 自动合成（等价旧两通道：TIERS→reasoning_effort、
+ * SWITCH→thinking.type、NONE→不发）。收口红线：GLM5.3 任何档都不得产出
+ * {@code disabled}（官方传 disabled 直接 400）。</p>
  */
 @Tag("dev")
 class SemanticThinkingParamsTest {
 
     private static CapabilityVo vo(String kind, List<String> values, Map<String, String> map) {
+        return vo(kind, values, map, null);
+    }
+
+    private static CapabilityVo vo(String kind, List<String> values, Map<String, String> map, String optionMap) {
         CapabilityVo v = new CapabilityVo();
         v.setTierKind(kind);
         v.setTierValues(values);
         v.setSemanticMap(map);
+        v.setOptionMap(optionMap);
         return v;
     }
 
-    /** GLM5.3（seed 同值）：TIERS low/high/max，FAST→low——结构上无 disabled */
+    private static Map<String, String> semantic(String fast, String balanced, String deep) {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("FAST", fast);
+        m.put("BALANCED", balanced);
+        m.put("DEEP", deep);
+        return m;
+    }
+
+    private static final String DEEPSEEK_EXPR =
+        "reasoningLevel == \"disabled\" ? {\"thinking\": {\"type\": \"disabled\"}}"
+            + " : {\"thinking\": {\"type\": \"enabled\"}, \"reasoning_effort\": reasoningLevel}";
+    private static final String QWEN_EXPR = "{\"enable_thinking\": reasoningLevel == \"enabled\"}";
+    private static final String STEP_EXPR = "{\"output_config\": {\"effort\": reasoningLevel}}";
+    private static final String MINIMAX_EXPR =
+        "{\"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": reasoningLevel}}";
+    private static final String OPENROUTER_EXPR =
+        "reasoningLevel == \"disabled\" ? {\"reasoning\": {\"enabled\": false}}"
+            + " : {\"reasoning\": {\"effort\": reasoningLevel}}";
+
+    /** GLM5.3（seed 同值，无表达式）：TIERS low/high/max，FAST→low——结构上无 disabled */
     private static CapabilityVo glm() {
-        Map<String, String> map = new LinkedHashMap<>();
-        map.put("FAST", "low");
-        map.put("BALANCED", "high");
-        map.put("DEEP", "max");
-        return vo("TIERS", List.of("low", "high", "max"), map);
+        return vo("TIERS", List.of("low", "high", "max"), semantic("low", "high", "max"));
     }
 
-    /** DeepSeek v4（seed 同值）：TIERS 含 disabled 原生档（语义表不映射它=逃生口留给直传） */
+    /** DeepSeek v4（seed 带表达式）：原生档含 disabled，表达式按档换形状 */
     private static CapabilityVo deepseek() {
-        Map<String, String> map = new LinkedHashMap<>();
-        map.put("FAST", "low");
-        map.put("BALANCED", "high");
-        map.put("DEEP", "max");
-        return vo("TIERS", List.of("disabled", "low", "high", "max"), map);
+        return vo("TIERS", List.of("disabled", "low", "high", "max"),
+            semantic("low", "high", "max"), DEEPSEEK_EXPR);
     }
 
-    /** MiniMax M3（seed 同值）：SWITCH adaptive/disabled */
-    private static CapabilityVo m3() {
-        Map<String, String> map = new LinkedHashMap<>();
-        map.put("FAST", "disabled");
-        map.put("BALANCED", "adaptive");
-        map.put("DEEP", "adaptive");
-        return vo("SWITCH", List.of("adaptive", "disabled"), map);
+    /** Qwen（seed 带表达式）：只发布尔 enable_thinking */
+    private static CapabilityVo qwen() {
+        return vo("SWITCH", List.of("enabled", "disabled"),
+            semantic("disabled", "enabled", "enabled"), QWEN_EXPR);
     }
 
-    /** LongCat（seed 同值）：SWITCH enabled/disabled */
-    private static CapabilityVo longcat() {
-        Map<String, String> map = new LinkedHashMap<>();
-        map.put("FAST", "disabled");
-        map.put("BALANCED", "enabled");
-        map.put("DEEP", "enabled");
-        return vo("SWITCH", List.of("enabled", "disabled"), map);
+    /** Step（seed 带表达式）：effort 嵌在 output_config 下 */
+    private static CapabilityVo step() {
+        return vo("TIERS", List.of("low", "medium", "high"),
+            semantic("low", "medium", "high"), STEP_EXPR);
     }
 
-    /** RF①：GLM5.3 三档全断言——FAST→low（不是 disabled），DEEP→max */
+    /** MiniMax M3（seed 带表达式）：thinking adaptive + output_config.effort 两个键 */
+    private static CapabilityVo minimax() {
+        return vo("SWITCH", List.of("adaptive", "max", "disabled"),
+            semantic("adaptive", "adaptive", "max"), MINIMAX_EXPR);
+    }
+
+    /** OpenRouter（seed 带表达式）：reasoning 对象 */
+    private static CapabilityVo openrouter() {
+        return vo("TIERS", List.of("low", "high", "max"),
+            semantic("low", "high", "max"), OPENROUTER_EXPR);
+    }
+
+    // ---- 路径 ②：留空 → 自动合成（旧行为必须一比一不变）----
+
+    /** RF①：GLM5.3 留空时按 TIERS 发 reasoning_effort，且永不出 disabled */
     @Test
     void glmNeverEmitsDisabled() {
-        assertEquals("low", SemanticThinkingParams.build(glm(), "fast").reasoningEffort());
-        assertEquals("max", SemanticThinkingParams.build(glm(), "deep").reasoningEffort());
-        assertNull(SemanticThinkingParams.build(glm(), "fast").thinkingType());
+        assertEquals(Map.of("reasoning_effort", "low"), SemanticThinkingParams.build(glm(), "fast"));
+        assertEquals(Map.of("reasoning_effort", "max"), SemanticThinkingParams.build(glm(), "deep"));
         for (String tier : new String[]{"fast", "balanced", "deep"}) {
-            SemanticThinkingParams.Params p = SemanticThinkingParams.build(glm(), tier);
-            assertNull(p.thinkingType());
-            if (p.reasoningEffort() != null) {
-                org.junit.jupiter.api.Assertions.assertNotEquals("disabled", p.reasoningEffort());
-            }
+            Map<String, Object> patch = SemanticThinkingParams.build(glm(), tier);
+            assertFalse(patch.containsValue("disabled"), tier);
+            assertFalse(patch.containsKey("thinking"), "GLM 没有 SWITCH 语义");
         }
     }
 
-    /** DS v4：TIERS 走 reasoning_effort 通道 */
     @Test
-    void deepseekTiersChannel() {
-        assertEquals("low", SemanticThinkingParams.build(deepseek(), "fast").reasoningEffort());
-        assertEquals("max", SemanticThinkingParams.build(deepseek(), "deep").reasoningEffort());
-        assertNull(SemanticThinkingParams.build(deepseek(), "fast").thinkingType());
-    }
-
-    /** M3：SWITCH 走 thinking.type 通道（FAST=关思考，DEEP=adaptive） */
-    @Test
-    void m3SwitchChannel() {
-        assertEquals("disabled", SemanticThinkingParams.build(m3(), "fast").thinkingType());
-        assertEquals("adaptive", SemanticThinkingParams.build(m3(), "deep").thinkingType());
-        assertNull(SemanticThinkingParams.build(m3(), "deep").reasoningEffort());
-    }
-
-    /** LongCat：FAST=关、DEEP=enabled（官方 enabled/disabled 词表） */
-    @Test
-    void longcatSwitchVocabulary() {
-        assertEquals("disabled", SemanticThinkingParams.build(longcat(), "fast").thinkingType());
-        assertEquals("enabled", SemanticThinkingParams.build(longcat(), "deep").thinkingType());
-    }
-
-    /** BALANCED 恒不注入（服务端默认档；与既有 balanced=不追加口径一致） */
-    @Test
-    void balancedNeverInjects() {
-        for (CapabilityVo c : new CapabilityVo[]{glm(), deepseek(), m3(), longcat()}) {
-            assertTrue(SemanticThinkingParams.build(c, "balanced").isEmpty(), c.getTierKind());
-        }
+    void minimaxWithoutExpressionAutoComposesSwitchChannel() {
+        CapabilityVo bare = vo("SWITCH", List.of("adaptive", "disabled"),
+            semantic("disabled", "adaptive", "adaptive"));
+        assertEquals(Map.of("thinking", Map.of("type", "disabled")),
+            SemanticThinkingParams.build(bare, "fast"));
+        assertEquals(Map.of("thinking", Map.of("type", "adaptive")),
+            SemanticThinkingParams.build(bare, "deep"));
     }
 
     /** NONE（M2.x 强制开不可关）：任何档都不发参数 */
@@ -127,6 +132,84 @@ class SemanticThinkingParamsTest {
         CapabilityVo missing = vo("TIERS", List.of("low", "high"), Map.of());
         assertTrue(SemanticThinkingParams.build(missing, "fast").isEmpty());
         assertTrue(SemanticThinkingParams.build(missing, "deep").isEmpty());
+    }
+
+    // ---- 路径 ①：有表达式 → 任意键补丁 ----
+
+    @Test
+    void deepseekExpressionEmitsThinkingEnabledAndEffort() {
+        assertEquals(Map.of("thinking", Map.of("type", "enabled"), "reasoning_effort", "low"),
+            SemanticThinkingParams.build(deepseek(), "fast"));
+        assertEquals(Map.of("thinking", Map.of("type", "enabled"), "reasoning_effort", "max"),
+            SemanticThinkingParams.build(deepseek(), "deep"));
+    }
+
+    /** 表达式里 disabled 分支：语义表把 FAST 映射成 disabled 时必须换形状 */
+    @Test
+    void deepseekExpressionDisabledBranch() {
+        CapabilityVo c = vo("TIERS", List.of("disabled", "low", "high", "max"),
+            semantic("disabled", "high", "max"), DEEPSEEK_EXPR);
+        assertEquals(Map.of("thinking", Map.of("type", "disabled")),
+            SemanticThinkingParams.build(c, "fast"));
+    }
+
+    @Test
+    void qwenExpressionEmitsBooleanOnly() {
+        assertEquals(Map.of("enable_thinking", Boolean.FALSE),
+            SemanticThinkingParams.build(qwen(), "fast"));
+        assertEquals(Map.of("enable_thinking", Boolean.TRUE),
+            SemanticThinkingParams.build(qwen(), "deep"));
+    }
+
+    @Test
+    void stepExpressionNestsEffortUnderOutputConfig() {
+        assertEquals(Map.of("output_config", Map.of("effort", "high")),
+            SemanticThinkingParams.build(step(), "deep"));
+        assertEquals(Map.of("output_config", Map.of("effort", "low")),
+            SemanticThinkingParams.build(step(), "fast"));
+    }
+
+    @Test
+    void minimaxExpressionEmitsBothKeys() {
+        assertEquals(Map.of("thinking", Map.of("type", "adaptive"),
+                "output_config", Map.of("effort", "max")),
+            SemanticThinkingParams.build(minimax(), "deep"));
+    }
+
+    @Test
+    void openrouterExpressionUsesReasoningObject() {
+        assertEquals(Map.of("reasoning", Map.of("effort", "max")),
+            SemanticThinkingParams.build(openrouter(), "deep"));
+    }
+
+    /**
+     * 拍板 Q3-1：BALANCED 不再"什么都不发"——语义表里有就照发。
+     * 这里是本批 behavior change 的唯一断言点，改回去必红。
+     */
+    @Test
+    void balancedNowSendsItsMappedValue() {
+        assertEquals(Map.of("reasoning_effort", "high"), SemanticThinkingParams.build(glm(), "balanced"));
+        assertEquals(Map.of("thinking", Map.of("type", "enabled"), "reasoning_effort", "high"),
+            SemanticThinkingParams.build(deepseek(), "balanced"));
+        assertEquals(Map.of("enable_thinking", Boolean.TRUE),
+            SemanticThinkingParams.build(qwen(), "balanced"));
+    }
+
+    /** 坏表达式不许打断对话：WARN 后按 tier_kind 自动合成 */
+    @Test
+    void brokenExpressionFallsBackToAutoCompose() {
+        CapabilityVo broken = vo("TIERS", List.of("low", "high", "max"),
+            semantic("low", "high", "max"), "{\"a\": reasoningLevel + 1}");
+        assertEquals(Map.of("reasoning_effort", "low"), SemanticThinkingParams.build(broken, "fast"));
+    }
+
+    @Test
+    void autoComposeIsWrittenDownAndTestable() {
+        assertEquals(Map.of("reasoning_effort", "high"), SemanticThinkingParams.autoCompose("TIERS", "high"));
+        assertEquals(Map.of("thinking", Map.of("type", "enabled")),
+            SemanticThinkingParams.autoCompose("SWITCH", "enabled"));
+        assertTrue(SemanticThinkingParams.autoCompose("NONE", "whatever").isEmpty());
+        assertTrue(SemanticThinkingParams.autoCompose(null, "high").isEmpty());
     }
 
     /** 语义键归一：holder fast/balanced/deep → FAST/BALANCED/DEEP；未知值按 BALANCED */

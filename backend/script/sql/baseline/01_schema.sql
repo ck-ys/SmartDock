@@ -157,6 +157,7 @@ CREATE TABLE public.ai_model_capability (
     tier_kind character varying(10) NOT NULL,
     tier_values text,
     semantic_map text,
+    option_map text,
     context_window bigint,
     source character varying(10) DEFAULT 'SEED'::character varying NOT NULL,
     rule_order integer DEFAULT 100 NOT NULL,
