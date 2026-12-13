@@ -154,9 +154,11 @@ export const constantRoutes: RouteRecordRaw[] = [
     ]
   },
   {
+    // 这里不写 redirect（2026-12-14 平台转向）：路由器对 redirect 的改道发生在守卫之前，
+    // 写了 redirect: '/index'，permission.ts 里「根路径按能不能进智能体落地」就永远轮不到，
+    // 登录后人人落在旧后台首页（活体实测）。根路径一律交给守卫判；守卫对有登录态的人一定会改道。
     path: '',
     component: Layout,
-    redirect: '/index',
     children: [
       {
         path: '/index',

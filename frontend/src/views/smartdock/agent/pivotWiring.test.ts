@@ -89,3 +89,26 @@ describe('403 页「返回首页」去哪', () => {
     expect(landingPath(['smartdock:task:list'])).toBe(BACKEND_HOME_PATH);
   });
 });
+
+describe('根路径 = 默认首页：路由表与旧后台里的「回首页」要配合', () => {
+  const SRC = path.join(HERE, '..', '..', '..');
+  const read = (rel: string) => fs.readFileSync(path.join(SRC, rel), 'utf8');
+
+  it('根路由记录不写 redirect：路由器的改道发生在守卫之前，写了「根路径落地」规则就不生效', () => {
+    const source = read('router/index.ts').replace(/^\s*\/\/.*$/gm, ''); // 注释里会提到 redirect，先去掉
+    const rootRecord = /path: '',\s*component: Layout,[\s\S]{0,400}?path: '\/index',/.exec(source);
+    expect(rootRecord, '没找到根路由记录（path: "" + Layout + 子路由 /index）').toBeDefined();
+    expect(rootRecord![0]).not.toMatch(/\bredirect\b/);
+  });
+
+  // 这三处以前靠「根路径自动改道到 /index」回本后台首页；根路径现在按人落地，必须写明去 /index
+  it.each([
+    ['切换单位后', 'composables/useTenantSwitch.ts'],
+    ['页签全部关掉后', 'layout/components/TagsView/index.vue'],
+    ['关闭当前页签后没有可回的页签', 'plugins/tab.ts']
+  ])('%s：去本后台首页 /index，不走根路径', (_scene, rel) => {
+    const source = read(rel);
+    expect(source).toContain('router.push(BACKEND_HOME_PATH)');
+    expect(source).not.toMatch(/router\.push\((['"])\/\1\)/);
+  });
+});

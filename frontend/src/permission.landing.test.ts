@@ -1,0 +1,132 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * 登录后落在哪个首页——用真路由表 + 真守卫验，不手拼 to 对象。
+ *
+ * permission.test.ts 把路由器换成假的、把 `/` 直接塞给守卫，测不到路由器自己的行为：
+ * 根路由记录曾经自带 redirect: '/index'，路由器会在守卫运行之前先改道，守卫拿到的是 /index，
+ * 那句「根路径按能不能进智能体落地」永远轮不到。2026-12-14 活体实测：超管和普通成员登录后
+ * 都落在旧后台首页，而当时的单测是绿的。
+ *
+ * 这里只把两样东西换成替身：浏览器历史（内存历史）与壳层 / 首页 / 工作台三个页面组件（空壳）。
+ */
+
+// node 环境没有 sessionStorage（守卫在首屏分支里读「401 重登留下的 redirect 归属章」）
+const memoryStorage = () => {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key: string) => (data.has(key) ? data.get(key)! : null),
+    setItem: (key: string, value: string) => void data.set(key, String(value)),
+    removeItem: (key: string) => void data.delete(key),
+    clear: () => data.clear()
+  };
+};
+vi.stubGlobal('sessionStorage', memoryStorage());
+
+const mocks = vi.hoisted(() => ({
+  getToken: vi.fn(),
+  userStore: {
+    roles: [] as string[],
+    permissions: [] as string[],
+    userId: '1',
+    tenantId: '000000',
+    getInfo: vi.fn(),
+    logout: vi.fn()
+  },
+  settingsStore: { setTitle: vi.fn() },
+  permissionStore: { generateRoutes: vi.fn() },
+  moduleStore: { reset: vi.fn(), fetch: vi.fn(), loaded: false, isEnabled: vi.fn(), onChange: vi.fn() },
+  deploymentStore: { reset: vi.fn() },
+  tagsViewStore: { getVisitedViews: vi.fn(() => []), delView: vi.fn() }
+}));
+
+vi.mock('vue-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-router')>();
+  return { ...actual, createWebHistory: () => actual.createMemoryHistory() };
+});
+vi.mock('@/layout/index.vue', () => ({ default: { name: 'Layout', render: () => null } }));
+vi.mock('@/views/index.vue', () => ({ default: { name: 'Index', render: () => null } }));
+vi.mock('@/views/smartdock/agent/index.vue', () => ({ default: { name: 'AgentWorkspace', render: () => null } }));
+vi.mock('nprogress', () => ({ default: { configure: vi.fn(), start: vi.fn(), done: vi.fn() } }));
+vi.mock('nprogress/nprogress.css', () => ({}));
+vi.mock('@/utils/auth', () => ({ getToken: mocks.getToken }));
+vi.mock('@/utils/request', () => ({ isRelogin: { show: false } }));
+vi.mock('@/store/modules/user', () => ({ useUserStore: () => mocks.userStore }));
+vi.mock('@/store/modules/settings', () => ({ useSettingsStore: () => mocks.settingsStore }));
+vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => mocks.permissionStore }));
+vi.mock('@/store/modules/module', () => ({ useModuleStore: () => mocks.moduleStore }));
+vi.mock('@/store/modules/deployment', () => ({ useDeploymentStore: () => mocks.deploymentStore }));
+vi.mock('@/store/modules/tagsView', () => ({ useTagsViewStore: () => mocks.tagsViewStore }));
+vi.mock('@/composables/tenantMirror', () => ({ restoreDynamicTenant: vi.fn(async () => {}) }));
+vi.mock('element-plus/es', () => ({ ElMessage: { error: vi.fn() } }));
+
+import router from '@/router';
+import '@/permission';
+
+const AGENT_PERMISSION = 'agentws:workspace:use';
+
+/** 已登录、用户信息已在内存里（不是刚登录那一跳） */
+const signedInAs = (permissions: string[]) => {
+  mocks.getToken.mockReturnValue('token');
+  mocks.userStore.roles = ['common'];
+  mocks.userStore.permissions = [...permissions];
+};
+
+/** 刚登录那一跳：角色还没加载，守卫要先拉用户信息 */
+const justLoggedInAs = (permissions: string[]) => {
+  mocks.getToken.mockReturnValue('token');
+  mocks.userStore.roles = [];
+  mocks.userStore.permissions = [];
+  mocks.userStore.getInfo.mockImplementation(async () => {
+    mocks.userStore.roles = ['member'];
+    mocks.userStore.permissions = [...permissions];
+  });
+};
+
+beforeEach(() => {
+  mocks.getToken.mockReset();
+  mocks.userStore.getInfo.mockReset();
+  mocks.userStore.logout.mockReset();
+  mocks.permissionStore.generateRoutes.mockResolvedValue([]);
+  mocks.moduleStore.fetch.mockResolvedValue(undefined);
+  mocks.moduleStore.loaded = false;
+  mocks.moduleStore.isEnabled.mockReturnValue(false);
+});
+
+describe('根路径落到哪个首页（真路由表 + 真守卫）', () => {
+  it('刚登录、能进智能体 → 智能体工作台', async () => {
+    justLoggedInAs([AGENT_PERMISSION]);
+    await router.push('/');
+    expect(router.currentRoute.value.path).toBe('/agent');
+  });
+
+  it('已登录状态下再进根路径（点 logo / 登录表单的默认去向）→ 智能体工作台', async () => {
+    signedInAs([AGENT_PERMISSION]);
+    await router.push('/');
+    expect(router.currentRoute.value.path).toBe('/agent');
+  });
+
+  it('超管（*:*:*）→ 智能体工作台', async () => {
+    justLoggedInAs(['*:*:*']);
+    await router.push('/');
+    expect(router.currentRoute.value.path).toBe('/agent');
+  });
+
+  it('带着登录态打开 /login：守卫先送去根路径，最终仍落到智能体工作台', async () => {
+    signedInAs([AGENT_PERMISSION]);
+    await router.push('/login');
+    expect(router.currentRoute.value.path).toBe('/agent');
+  });
+
+  it('没有工作台权限的人 → 旧后台首页', async () => {
+    justLoggedInAs(['smartdock:task:list']);
+    await router.push('/');
+    expect(router.currentRoute.value.path).toBe('/index');
+  });
+
+  it('直接打开旧后台首页 /index 的人不被改道（书签、页签里的「首页」照常）', async () => {
+    signedInAs([AGENT_PERMISSION]);
+    await router.push('/index');
+    expect(router.currentRoute.value.path).toBe('/index');
+  });
+});

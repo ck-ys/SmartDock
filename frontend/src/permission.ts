@@ -134,7 +134,8 @@ router.beforeEach(async (to) => {
           }
         }
         // hack方法 确保addRoutes已完成：以 replace 重放当前导航
-        // 平台转向（Q12）：根路径按「能不能进智能体」落地——能进进智能体（新默认首页），否则旧后台首页
+        // 平台转向（Q12）：根路径按「能不能进智能体」落地——能进进智能体（新默认首页），否则旧后台首页。
+        // 根路由记录不能再写 redirect（路由器会在守卫之前先改道，这条规则就死了，见 router/index.ts）
         if (to.path === '/') {
           return { path: landingPath(useUserStore().permissions), replace: true };
         }
