@@ -48,7 +48,7 @@
     <text x="382" y="415"><tspan fill="#FF5A3C">✓</tspan> 写操作先确认</text>
   </g>
 
-  <text x="64" y="600" font-family="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace" font-size="11.5" fill="#64748B">Java 21 · Spring Boot 3.5.14 · AgentScope 2.1.0-ckys3 · Vue 3.5</text>
+  <text x="64" y="600" font-family="'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace" font-size="11.5" fill="#64748B">Java 21 · Spring Boot 3.5.14 · AgentScope 2.1.0-beta2 · Vue 3.5</text>
 
   <g filter="url(#winShadow)">
     <rect x="584" y="56" width="632" height="500" rx="14" fill="#0B1220" stroke="#243044"/>

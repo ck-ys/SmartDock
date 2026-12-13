@@ -97,7 +97,7 @@ public class AssistantModelFactory {
 
     /** 稳流① Q8③：轻快侧车思考可关判定（能力目录查询） */
     private final com.smartdock.assistant.service.CapabilityService capabilityService;
-    /** 批3 Q11：助手默认槽（AI 助手管理页设置，优先于接口默认星标） */
+    /** 批3 Q11：助手默认槽（管理页设置，优先于接口默认星标） */
     private final com.smartdock.assistant.service.AssistantModelSettingService modelSettingService;
     /** 题5 案1（2026-10-31）：自选模型回退默认链时给对话落一条提示（不再静默换模型） */
     private final com.smartdock.assistant.engine.core.AssistantModelDegradeSignal degradeSignal;

@@ -761,7 +761,7 @@ SysTenantServiceImpl.insertByBo
 
 | 能力 | 归属 | 具体位置 |
 |---|---|---|
-| `POST /agui/run/{agentId}` 端点 | **框架 jar** | `io.github.ck-ys.agentscope:agentscope-agui-spring-boot-starter:2.1.0-ckys3` 里的 `io.agentscope.spring.boot.agui.mvc.AguiRestController` |
+| `POST /agui/run/{agentId}` 端点 | **框架 jar** | `io.agentscope:agentscope-agui-spring-boot-starter:2.1.0-beta2` 里的 `io.agentscope.spring.boot.agui.mvc.AguiRestController` |
 | SSE 传输、SseEmitter、超时 | **框架 jar** | `AguiMvcController` |
 | AGUI 协议编排（解析 context/agent/adapter） | **框架 jar** | `AguiRequestProcessor` |
 | Agent 注册表、线程会话缓存 | **框架 jar** | `AguiAgentRegistry` / `ThreadSessionManager` / `DefaultAgentResolver` |
@@ -1030,7 +1030,7 @@ flowchart LR
 |---|---|---:|---|
 | classpath | `resources/skills/<名>/SKILL.md` | 最低 | 随包发布 |
 | 部署目录 | `config/skills/<名>/SKILL.md` | 中 | 改文件后重启 |
-| 数据库 | `assistant_skill` | 最高 | 管理台保存后 Redis 广播即时失效 + 30 秒兜底 |
+| 数据库 | `assistant_skill` | 最高 | 能力中心保存后 Redis 广播即时失效 + 30 秒兜底 |
 
 单技能正文上限 **20000 字符**，超了保存直接被拒。内置 10 个技能：`create-mission`、`create-template`、`data-analysis`、`data-reading`、`draft-notice`、`feedback-summary`、`meeting-minutes`、`ppt-outline`、`urge-wording`、`weekly-report`。
 
@@ -1179,7 +1179,7 @@ sequenceDiagram
 
 ### 5.12 AGUI 事件协议：28 类标准 + 11 种自定义帧
 
-#### 5.12.1 标准事件（AgentScope 2.1.0-ckys3，共 28 类）
+#### 5.12.1 标准事件（AgentScope 2.1.0-beta2，共 28 类）
 
 | 分组 | 事件 |
 |---|---|
@@ -1260,7 +1260,7 @@ AutomationRunner.run
 9. **MCP**：server 是否启用、`mcp:<server>` 闸是否放行、挂载是否失败（失败只 warn，不阻断会话）。
 10. **缓存**：改了模型/工具闸/技能后，下一请求生效；技能正文和思考档是逐请求读取，不用等缓存。
 
-管理台有一个专门诊断接口：`GET /assistant/capability/panorama`（`AssistantCapabilityPanoramaController`），输出当前租户可用的模型/工具/开关面。
+管理页有一个专门诊断接口：`GET /assistant/capability/panorama`（`AssistantCapabilityPanoramaController`），输出当前租户可用的模型/工具/开关面。
 
 ### 5.16 核心类 / 核心方法总表（最常查的三张表）
 
@@ -1314,7 +1314,7 @@ AutomationRunner.run
 | `AssistantAskUserController` | `controller/AssistantAskUserController.java:49` | 反问作答 | `answer` / `snooze` | 独立端点作答，run 保持 RUNNING | 反问卡无法提交 |
 | `AssistantStateStoreConfig` | `engine/config/AssistantStateStoreConfig.java:39` | Agent 状态存储 | `assistantStateStore` | 包装 DataSource，`search_path=agentscope,public` | 跨请求状态丢失 |
 | `AssistantSkillSource` | `engine/core/AssistantSkillSource.java:88` | 技能三层仓 | `repositories` / `all` | classpath → config → DB 合并 | 技能只剩内置 |
-| `DatabaseSkillRepository` | `engine/core/DatabaseSkillRepository.java:55` | 技能在线层 | `getAllSkills` / `disabledIds` | 读租户技能行；30s TTL；坏行跳过 | 管理台改技能不生效 |
+| `DatabaseSkillRepository` | `engine/core/DatabaseSkillRepository.java:55` | 技能在线层 | `getAllSkills` / `disabledIds` | 读租户技能行；30s TTL；坏行跳过 | 能力中心改技能不生效 |
 | `AiBillingService` | `../ruoyi-ai-billing/.../AiBillingService.java:156` | 计费落账 | `recordTransactional` / `recordTransactionalCredits` | 幂等 → 算价 → 扣钱包/积分 → 插 usage | 不落账 |
 | `AutomationRunner` | `service/AutomationRunner.java:210` | 无人值守执行 | `run` | 只读装配 + `agent.call().block()`，不走 AGUI | 自动化不执行 |
 
@@ -1670,7 +1670,7 @@ AutomationRunner.run
 | 3 | `docs/agent-engine.md` L112-113：内置 4 个技能 | 过时 | 现有 10 个（见 5.9） |
 | 4 | `docs/agent-engine.md` L129：压缩阈值 60000 / 保留 1/10 | 过时 | 触发线 = `max(4000, 窗口 − min(输出,21000) − 13000)`；尾窗保留最后 1 轮 |
 | 5 | `docs/agent-engine.md` L130：可手动触发压缩 | 过时 | 未找到手动触发端点；管理页只展示压缩账单 |
-| 6 | `docs/agent-engine.md` L140：AgentScope 2.0.3 | 过时 | 实际 `io.github.ck-ys.agentscope:agentscope-bom:2.1.0-ckys3` |
+| 6 | `docs/agent-engine.md` L140：AgentScope 2.0.3 | 过时 | 实际 `io.agentscope:agentscope-bom:2.1.0-beta2`（28 类事件不变） |
 | 7 | `docs/agent-engine.md` L152-159：CUSTOM 帧 3 种 | 过时 | 实际 9 种 + 心跳 + 续看截断（见 5.12.2） |
 | 8 | `docs/agent-engine.md` L171：`AssistantHitlController` 承接放行/中止 | 错误 | 它只有 `GET /pending`；放行/中止走下一次 `/agui/run` 的 `resume` |
 | 9 | `docs/architecture.md` L114：前端 SSE 用 `utils/sse.ts` | 归属错误 | AGUI 对话走 `frontend/src/api/smartdock/assistant/aguiClient.ts`（fetch + ReadableStream）；`utils/sse.ts` 是通知推送的 EventSource |

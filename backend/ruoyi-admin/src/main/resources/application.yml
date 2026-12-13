@@ -404,7 +404,9 @@ schedule:
 # AgentScope AGUI 助手配置（批A A3 定版，2026-10-03；四拍板+思考三层设计的 yml 层）
 agentscope:
   agui:
-    # 记忆由服务端按 threadId 管理（前端不回传历史，防伪造+减载荷）
+    # 记忆由服务端按 threadId 管理；前端每轮仍会重传完整历史（Q12 实测），
+    # 由 AssistantAgentFactory 注册的 InputMessageDeduplicationMiddleware 按已有 state 去重，
+    # 防止重复历史累积进上下文（2026-12-12 beta2 升级回修）
     server-side-memory: true
     # 思考数据放行到服务端（三层第一层恒开）；内容帧由 AssistantEventEnricher 按闸过滤（第二层）
     enable-reasoning: true

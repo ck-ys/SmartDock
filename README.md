@@ -14,7 +14,7 @@
   <img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square">
   <img alt="Java" src="https://img.shields.io/badge/Java-21-orange?style=flat-square&logo=openjdk&logoColor=white">
   <img alt="Spring Boot" src="https://img.shields.io/badge/Spring_Boot-3.5.14-6DB33F?style=flat-square&logo=springboot&logoColor=white">
-  <img alt="AgentScope" src="https://img.shields.io/badge/AgentScope-2.1.0--ckys3-0F766E?style=flat-square">
+  <img alt="AgentScope" src="https://img.shields.io/badge/AgentScope-2.1.0--beta2-0F766E?style=flat-square">
   <img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-42B883?style=flat-square&logo=vuedotjs&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/static/v1?label=PostgreSQL&message=17&color=4169E1&style=flat-square&logo=postgresql&logoColor=white">
 </p>
@@ -77,7 +77,7 @@ SmartDock 的底座是两套可独立复用的引擎：**AI 助手引擎**（按
 **智能体工作台**
 
 - **智能体会话**：ReAct 工具循环、AGUI/SSE 28 类事件、多会话历史；`@` 带文件、`/` 调技能与命令
-- **技能**：Markdown `SKILL.md`，三层装载，按角色与租户双重闸；管理台改完下一轮生效
+- **技能**：Markdown `SKILL.md`，三层装载，按角色与租户双重闸；能力中心改完下一轮生效
 - **工具 SPI**：一个 `BizToolProvider` Bean 接一套业务工具，写操作自动进 HITL 确认
 - **自动化**：一句话 + 一个时间，到点用只读工具跑一轮，结果进通知和会话
 - **运行环境（沙箱）**：助手可在一次性沙箱里跑脚本，默认关闭；Windows / Linux 教程见 [docs/sandbox.md](docs/sandbox.md)
@@ -184,7 +184,7 @@ psql -U postgres -d smartdock -f backend/script/sql/baseline/05_demo_data.option
 psql -U postgres -d smartdock -f backend/script/sql/baseline/06_profile_protocol.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/07_analytics.sql
 # 增量迁移：baseline 之后必须按文件名顺序补跑；每份都可重复执行
-for f in backend/script/sql/migration/*.sql; do psql -U postgres -d smartdock -f "$f"; done
+for f in backend/script/sql/migration/*.sql; do psql -v ON_ERROR_STOP=1 -U postgres -d smartdock -f "$f" || break; done
 ```
 
 Windows CMD 用 `set PGCLIENTENCODING=UTF8`，PowerShell 用 `$env:PGCLIENTENCODING='UTF8'`。
@@ -288,7 +288,7 @@ docker compose ps        # 五个服务应为 running / healthy
 **4. 访问与首启配置**
 
 浏览器打开 `http://<服务器IP>/`，用 `admin / admin123` 登录并**立即改密**；
-再到「AI 模型配置」录入供应商 Key 与 CNY 价格行，在「AI 助手管理」设为默认模型
+再到「AI 模型配置」录入供应商 Key 与 CNY 价格行，在「管理 → 规则与预算 → 模型选择」设为默认模型
 （基线不含任何 Key，未配置时助手会明确提示）。
 
 **5. Linux 运维要点**
@@ -344,7 +344,7 @@ cd smart-dock
   <br><sub>点技能卡 → 输入框自动填好完整问法（不是替你发送，你可以先改）</sub>
 </p>
 
-技能是一个 Markdown 文件（官方 SKILL.md 格式，YAML frontmatter + 正文），业务和运维同学可以直接在管理台改，不用发版。本仓内置 10 个，成员默认能用 7 个：
+技能是一个 Markdown 文件（官方 SKILL.md 格式，YAML frontmatter + 正文），业务和运维同学可以直接在能力中心改，不用发版。本仓内置 10 个，成员默认能用 7 个：
 
 ```markdown
 ---
@@ -361,14 +361,14 @@ minRole: member
 ```
 
 - **渐进披露**：只有 `description` 常驻技能目录（模型靠它判断何时调用），正文默认不占上下文、用到才读——单技能正文上限 20000 字符
-- **三层装载**：内置 classpath → `config/skills/` 部署期覆写 → 管理台在线编辑（优先级最高，下一轮会话生效）
+- **三层装载**：内置 classpath → `config/skills/` 部署期覆写 → 能力中心在线编辑（优先级最高，下一轮会话生效）
 - **权限双重闸**：`minRole` 控制谁能用，租户工具开关矩阵控制是否启用（停用后对所有角色整技能遮罩，超管也看不见）
-- **可度量**：每个技能的使用次数与最近使用时间都落在管理台
+- **可度量**：每个技能的使用次数与最近使用时间都落在能力中心
 
 <table>
 <tr>
 <td width="50%"><img src="docs/images/screenshots/22-workspace-skills.png" alt="技能库"><br><sub>能力中心 · 技能：左边目录只放一句话说明，右边是完整步骤、谁能用、怎么用，还能「试一句」直接填进输入框</sub></td>
-<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>能力中心 · 工具：17 个工具，按查询 / 交互 / 写操作 / 执行分类，标注风险与「谁能用」；要停用去「AI 助手管理 › 能力」</sub></td>
+<td width="50%"><img src="docs/images/screenshots/23-workspace-tools.png" alt="工具清单"><br><sub>能力中心 · 工具：17 个工具，按查询 / 交互 / 写操作 / 执行分类，标注风险与「谁能用」；要停用去「管理 › 能力与权限」</sub></td>
 </tr>
 </table>
 
@@ -402,7 +402,7 @@ minRole: member
   <br><sub>设置页：常规手感（发送键、流式、动效、字号）自己调；技能与工具只读看清单；MCP 服务平台级注册</sub>
 </p>
 
-技能与工具是只读的——能力和权限在「AI 助手管理」里配，工作台只负责让你看清「我现在能用什么」。这条边界是有意为之：使用者不该在会话页里改权限。
+技能与工具是只读的——能力和权限在「管理 → 能力与权限」里配，工作台只负责让你看清「我现在能用什么」。这条边界是有意为之：使用者不该在会话页里改权限。
 
 </details>
 
@@ -423,7 +423,7 @@ minRole: member
    docker compose --profile tools -f docker-compose.yml -f docker-compose.local-sandbox.yml up -d opensandbox
    ```
 
-4. 「AI 助手管理 → 运行环境」点「重新检测」，三步全绿后打开开关。
+4. 「管理 → 运行与存储」点「重新检测」，三步全绿后打开开关。
 
 > Windows 本机（Docker Desktop + 原生 8090）多两步：`config.toml` 加 `eip = "127.0.0.1"`，
 > 并用防火墙挡掉 8080 的局域网入站。命令与原因见 [docs/sandbox.md](docs/sandbox.md)。
@@ -633,7 +633,7 @@ public class BizEventReporter {
 管理端负责「配能力、定门槛、看账」，和工作台是分开的两件事：
 
 <details>
-<summary><b>管理端 6 张截图</b>（技能库 / 工具矩阵 / 总览 / 额度 / 能力全景 / MCP）</summary>
+<summary><b>管理端与能力中心 6 张截图</b>（技能库 / 能力与权限 / 总览 / 额度 / 工具清单 / MCP）</summary>
 
 <details>
 <summary><b>核心模块表</b>（8 个 Maven 模块的职责）</summary>
@@ -641,15 +641,15 @@ public class BizEventReporter {
 <table>
 <tr>
 <td width="50%"><img src="docs/images/screenshots/15-assistant-skill.png" alt="能力中心：技能库"><br><sub>技能库（能力中心）：编辑 SKILL.md 正文、指定最低角色、看使用统计</sub></td>
-<td width="50%"><img src="docs/images/screenshots/14-assistant-toolgate.png" alt="工具与技能开关矩阵"><br><sub>工具开关矩阵：平台工具、MCP 外部工具、技能统一按角色与租户分档</sub></td>
+<td width="50%"><img src="docs/images/screenshots/14-assistant-toolgate.png" alt="能力与权限：工具与技能开关"><br><sub>能力与权限：平台工具、MCP 外部工具、技能统一按角色分档；1 项高危对全员开放会在顶部点出</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/screenshots/12-assistant-admin.png" alt="AI 助手管理端"><br><sub>管理端总览：会话 / 消息 / 动作执行 / 反馈 / 本月费用五张数字卡、运行健康、「需要处理」与「这一页管什么」；开关、每日回合上限、联网次数与租户日预算都在「规则」页签（图为 12 测试库示例，13 个会话）</sub></td>
+<td width="50%"><img src="docs/images/screenshots/12-assistant-admin.png" alt="管理端"><br><sub>管理端总览：会话 / 消息 / 动作执行 / 反馈 / 本月费用五张数字卡、运行健康、「需要处理」与「最近在发生什么」；开关、每日回合上限、联网次数与租户日预算都在「规则与预算」页签（图为 12 测试库示例，21 个会话）</sub></td>
 <td width="50%"><img src="docs/images/screenshots/19-assistant-quota.png" alt="每人每天额度"><br><sub>每人每天额度：企业设默认，再按人覆盖回合 / 联网 / 积分三项；今日用量、本月费用、谁能用一目了然</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/screenshots/17-assistant-panorama.png" alt="能力全景"><br><sub>能力全景：助手会用哪些工具、怎么执行、什么门槛、本租户是否生效</sub></td>
-<td width="50%"><img src="docs/images/screenshots/18-assistant-mcp.png" alt="外部工具 MCP"><br><sub>外部工具：MCP 服务挂载与工具调用日志——每次挂载、每次调用都落账</sub></td>
+<td width="50%"><img src="docs/images/screenshots/17-assistant-panorama.png" alt="能力中心：工具清单"><br><sub>工具清单：助手会用哪些工具、能不能用、谁能用；开关统一回「管理」调</sub></td>
+<td width="50%"><img src="docs/images/screenshots/18-assistant-mcp.png" alt="能力中心：MCP 服务"><br><sub>MCP 服务：平台级注册、启停、请求头令牌加密存储；工具调用日志在「能力中心 → 审计」</sub></td>
 </tr>
 </table>
 
@@ -679,7 +679,7 @@ public AguiAgentRegistryCustomizer myAgentCustomizer() {
 
 ### 新增技能
 
-在能力中心「智能体能力 → 技能」新建（`/ai/assistant-caps?s=skills`），或往 `config/skills/<技能名>/SKILL.md` 放一个文件：YAML frontmatter 写 `name/description/displayName/minRole`，正文写操作步骤。`description` 决定模型何时调用它，正文只在用到时进上下文。
+在能力中心「技能」新建（`/ai/assistant-caps?s=skills`），或往 `config/skills/<技能名>/SKILL.md` 放一个文件：YAML frontmatter 写 `name/description/displayName/minRole`，正文写操作步骤。`description` 决定模型何时调用它，正文只在用到时进上下文。
 
 ### 新增画像维度（配套）
 
@@ -700,7 +700,7 @@ public AguiAgentRegistryCustomizer myAgentCustomizer() {
 
 | 类别 | 组件 |
 |------|------|
-| 后端 | Java 21、Spring Boot 3.5.14、Spring AI 1.1.5、AgentScope 2.1.0-ckys3（自发布构建）|
+| 后端 | Java 21、Spring Boot 3.5.14、Spring AI 1.1.5、AgentScope 2.1.0-beta2（官方 BOM）|
 | 框架 | Sa-Token、MyBatis-Plus、Redisson、Hutool、SnailJob |
 | 前端 | Vue 3.5、TypeScript、Element Plus、Vite、Pinia、ECharts |
 | 数据库 | PostgreSQL 17、Redis 7、MinIO |
@@ -775,7 +775,7 @@ README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆�
 
 本项目使用 Apache License 2.0，详见 [LICENSE](LICENSE)。
 
-基础框架来自 [RuoYi-Vue-Plus](https://gitee.com/dromara/RuoYi-Vue-Plus) 5.6.1 (MIT)，AI 运行时基于 [AgentScope (Java)](https://github.com/agentscope-ai/agentscope-java) 2.1.0-ckys3（非官方自发布构建 [io.github.ck-ys.agentscope](https://central.sonatype.com/namespace/io.github.ck-ys.agentscope)，基于上游 main），模型访问基于 [Spring AI](https://spring.io/projects/spring-ai) 1.1.5。
+基础框架来自 [RuoYi-Vue-Plus](https://gitee.com/dromara/RuoYi-Vue-Plus) 5.6.1 (MIT)，AI 运行时基于 [AgentScope (Java)](https://github.com/agentscope-ai/agentscope-java) 2.1.0-beta2（官方 [io.agentscope](https://central.sonatype.com/namespace/io.agentscope) 坐标），模型访问基于 [Spring AI](https://spring.io/projects/spring-ai) 1.1.5。
 
 ## 🙏 特别鸣谢
 
