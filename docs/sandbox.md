@@ -188,7 +188,7 @@ ASSISTANT_COMPACTION_WORKSPACE_DIR=E:\smartdock-sandbox
 3. server 的 `allowed_host_paths`。
 
 后两个还必须**字符串一致**（`HOST_WORKSPACE` 与 `allowed_host_paths` 的条目）。启动后端后打开
-「AI 助手管理 → 运行环境」，点「重新检测」：
+「管理 → 运行与存储」，点「重新检测」：
 
 - 第 1 步：连得上沙箱服务；
 - 第 2 步：能按固定镜像起房；
@@ -279,7 +279,7 @@ SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE=/srv/smartdock/assistant-workspace
 ASSISTANT_COMPACTION_WORKSPACE_DIR=/srv/smartdock/assistant-workspace
 ```
 
-然后 `docker compose up -d backend`，到「AI 助手管理 → 运行环境」点「重新检测」。
+然后 `docker compose up -d backend`，到「管理 → 运行与存储」点「重新检测」。
 
 ### 3.2 Linux 特有的三件事
 

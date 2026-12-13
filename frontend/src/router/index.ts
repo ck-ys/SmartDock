@@ -20,7 +20,7 @@ import Layout from '@/layout/index.vue';
  */
 
 // 助手菜单路由常量（批一 P0-1：路径从菜单里取，不手写——对应 sys_menu 11930「AI 助手」path=ai
-// 下 11927「AI助手管理」path=assistant-admin；菜单挂载位置若调整，只改这里）
+// 下 11927「管理」path=assistant-admin；菜单挂载位置若调整，只改这里）
 export const ASSISTANT_ADMIN_PATH = '/ai/assistant-admin';
 
 // 404 兜底路由 path（批一 P0-3：permission.ts 守卫按它识别「未命中任何路由」，

@@ -103,7 +103,7 @@ public class AssistantMcpController extends BaseController {
             if (!"1".equals(s.getEnabled())) {
                 continue;
             }
-            // 额度三级管控批（2026-11-26 / Q19 前置②）：本批把 11927（AI 助手管理）授给内置
+            // 额度三级管控批（2026-11-26 / Q19 前置②）：本批把 11927（管理）授给内置
             // 「租户管理员」，这个端点会跟着对他开放。listAll() 是 TenantHelper.ignore 下的
             // 全平台行，原样返回等于把别家的 MCP 服务名 / 命令 / 参数 / 地址 / 请求头键名全露出去。
             // 写操作本来就有 requireSuperAdmin 挡着，读面在这里按租户收窄：非超管只看本租户的行。

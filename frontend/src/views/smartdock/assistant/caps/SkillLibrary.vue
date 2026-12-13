@@ -128,7 +128,7 @@
 
 <script setup lang="ts">
 /**
- * 技能库编辑器（2026-12-11 Q7 能力中心）：从管理台「能力」页原样搬出，
+ * 技能库编辑器（2026-12-11 Q7 能力中心）：从管理页「能力」页原样搬出，
  * 只换外层容器与标题；脏检查、保存、恢复/删除逻辑全部保留，避免两处实现漂移。
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';

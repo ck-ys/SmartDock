@@ -19,10 +19,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * AI 助手模型设置端点（批3，2026-10-09，Q5）：AI 助手管理页「模型选择卡」的数据源。
+ * AI 助手模型设置端点（批3，2026-10-09，Q5）：管理页「模型选择卡」的数据源。
  * 权限随管理页租户配置族（smartdock:assistant:config）。
  */
-@Tag(name = "助手模型设置", description = "AI 助手管理页「模型选择卡」的数据源")
+@Tag(name = "助手模型设置", description = "管理页「模型选择卡」的数据源")
 @RestController
 @RequestMapping("/assistant/model-setting")
 @RequiredArgsConstructor

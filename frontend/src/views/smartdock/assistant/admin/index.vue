@@ -1,9 +1,9 @@
 <template>
   <div class="app-container dcs-as-admin">
-    <!-- 批 1A：页头 + 五项左导轨（概览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计）。
-         tab 值仍沿用旧 key（overview/caps/rules/files/runtime/ops），地址参数与权限分支不变。 -->
+    <!-- Q2-1（2026-12-13）：页头 + 顶部五项页签（总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计）。
+         tab 值仍沿用旧 key（overview/caps/rules/runtime/ops），地址参数与权限分支不变。 -->
     <AdminShell
-      title="AI 助手管理"
+      title="管理"
       desc="总览看现状 · 能力看它会什么、谁能用 · 规则定租户的规矩 · 运行与存储看接没接上、文件放哪 · 运营看出过什么事"
     >
       <template #badges>
@@ -310,6 +310,34 @@
             </SectionCard>
           </template>
         </template>
+
+        <!-- 板 Q1 配套（2026-12-13）：文档转换收进「管理 → 运行与存储」；原页面/路由/权限都不动 -->
+        <SectionCard
+          v-if="canConversion"
+          id="adm-conversion"
+          title="文档转换"
+          note="PPT/PPTX → PDF 的转换工人池；用户仍在聊天里发起转换，这里只看看跑得怎么样"
+        >
+          <template #actions>
+            <el-button link type="primary" size="small" :loading="cvLoading" @click="loadConversionOverview">刷新</el-button>
+            <el-button link type="primary" size="small" @click="openConversionPage">打开转换任务页 →</el-button>
+          </template>
+          <div v-loading="cvLoading" class="rt-conv-wrap">
+            <p v-if="cvError" class="rt-noperm">{{ cvError }}</p>
+            <template v-else-if="cvOv">
+              <div class="rt-conv">
+                <StatusPill :tone="cvTone" :text="cvOv.statusText" />
+                <span>在线工人 <b>{{ cvOv.workers.length }}</b> / 2</span>
+                <span>排队 <b>{{ cvOv.queued }}</b></span>
+                <span>今日完成 <b>{{ cvOv.doneToday }}</b></span>
+                <span :class="{ 'rt-conv-bad': cvOv.failedToday > 0 }">失败 <b>{{ cvOv.failedToday }}</b></span>
+              </div>
+              <p v-if="!cvOv.enabled" class="rt-noperm">当前未启用文档转换（assistant.conversion.enabled 关闭），工人池为空是正常的。</p>
+              <p v-else-if="!cvOv.queueHealthy" class="rt-noperm">队列通道不健康，工人已退回数据库轮询。</p>
+            </template>
+            <p v-else class="rt-noperm">还没读取转换池，点右上「刷新」。</p>
+          </div>
+        </SectionCard>
 
         <!-- 存储：会话文件（板 B4 并入；只读，不改任何东西） -->
         <SectionCard v-if="canConfig" id="adm-storage" title="会话文件" note="助手写出来的文件存在服务器本地盘；这里只看现状，不改任何东西">
@@ -716,7 +744,7 @@
                 <span class="hint-dot">ⓘ</span>
               </el-tooltip>
             </SettingRow>
-            <SettingRow title="长期记忆" desc="开启后用户偏好跨会话生效；各人可在「AI 助手记忆」页查看和删除自己的记忆">
+            <SettingRow title="长期记忆" desc="开启后用户偏好跨会话生效；各人可在「记忆」页查看和删除自己的记忆">
               <el-switch v-model="memoryOn" :loading="saving" @change="onMemoryToggle" />
               <span class="sadm-val">{{ memoryOn ? '已开启' : '未开启' }}</span>
             </SettingRow>
@@ -2058,6 +2086,8 @@ import {
   type AssistantHealthReport
 } from '@/api/smartdock/assistant';
 import { getWorkspaceAdminInfo, type WorkspaceAdminInfoVo } from '@/api/smartdock/assistant/workspaceFile';
+// 板 Q1 配套：文档转换从侧栏移进「管理 → 运行与存储」，这里只读摘要 + 跳原页面（权限 smartdock:conversion:view）
+import { getConversionOverview, type ConversionAdminVo } from '@/api/smartdock/assistant/conversion';
 import { checkRuntime, getRuntime, toggleRuntime, type RuntimeVo } from '@/api/smartdock/assistant/runtime';
 import { formatBytes } from '@/components/Assistant/fileCard';
 import { listTenantWallet } from '@/api/smartdock/tenant-wallet';
@@ -2113,7 +2143,7 @@ if (initialTarget.section === 'storage') setTimeout(scrollToStorage, 800);
 function scrollToStorage() {
   document.getElementById('adm-storage')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
-// 2026-12-11 审查 P2-8：同页内改 ?tab=（能力中心「去管理台调开关」等）也要切页签，
+// 2026-12-11 审查 P2-8：同页内改 ?tab=（能力中心「去「管理」调开关」等）也要切页签，
 // 不能只在 setup 读一次地址。
 watch(
   () => route.query.tab,
@@ -2145,24 +2175,62 @@ async function loadWorkspaceInfo() {
     wsLoading.value = false;
   }
 }
+/** 板 Q1 配套：文档转换摘要（菜单 11997 已隐藏，权限仍只授超管；页面/路由不动） */
+const canConversion = computed(() => checkPermi(['smartdock:conversion:view']));
+const cvOv = ref<ConversionAdminVo | null>(null);
+const cvLoading = ref(false);
+const cvError = ref('');
+const cvTone = computed<'ok' | 'warn' | 'bad' | 'muted' | 'info'>(() => {
+  const s = cvOv.value?.status;
+  if (s === 'RUNNING') return 'ok';
+  if (s === 'PAUSED' || s === 'SLOW' || s === 'NO_WORKER') return 'warn';
+  if (s === 'DISABLED') return 'muted';
+  return 'info';
+});
+async function loadConversionOverview() {
+  if (!canConversion.value || cvLoading.value) {
+    return;
+  }
+  cvLoading.value = true;
+  cvError.value = '';
+  try {
+    cvOv.value = await getConversionOverview();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '';
+    cvError.value = `转换池没读到${msg ? `：${msg}` : ''}`;
+  } finally {
+    cvLoading.value = false;
+  }
+}
+function openConversionPage() {
+  void router.push('/ai/assistant-conversion');
+}
+// 只在真正切到「运行与存储」时拉一次；?tab=runtime 直达也覆盖（immediate）
+watch(
+  () => tab.value,
+  (t) => {
+    if (t === 'runtime' && canConversion.value) void loadConversionOverview();
+  },
+  { immediate: true }
+);
 /** 权限闸（模板里多处复用，集中成 computed 避免逐处 checkPermi） */
 const canConfig = computed(() => checkPermi(['smartdock:assistant:config']));
 const canFeedback = computed(() => checkPermi(['smartdock:assistant:feedback:query']));
 /** 运行环境页签只授超级管理员（菜单 11996 只给角色 1；租户管理员既看不到也调不通） */
 const canRuntime = computed(() => checkPermi(['smartdock:assistant:runtime']));
-/** 批 1A：左导轨 5 项（板 B1）；tab 仍用旧 key，可见性与旧页签权限分支一一对应 */
+/** 批 1A：五项页签（板 B1）；Q2-1 从左导轨改到顶栏，tab 仍用旧 key，可见性与旧页签权限分支一一对应 */
 const navItems = computed<AdminNavItem[]>(() => {
-  const items: AdminNavItem[] = [{ key: 'overview', label: '概览', desc: '现状、健康、需要处理', group: '概览' }];
+  const items: AdminNavItem[] = [{ key: 'overview', label: '总览' }];
   if (canConfig.value) {
-    items.push({ key: 'caps', label: '能力与权限', desc: '会什么、谁能用', group: '配置' });
-    items.push({ key: 'rules', label: '规则与预算', desc: '开关、费用、额度', group: '配置' });
+    items.push({ key: 'caps', label: '能力与权限' });
+    items.push({ key: 'rules', label: '规则与预算' });
   }
   // 运行与存储：超管看检测 + 存储；只有配置权的人也能看存储（板 B4 并入时的权限口径）
   if (canRuntime.value || canConfig.value) {
-    items.push({ key: 'runtime', label: '运行与存储', desc: '检测、修复、文件', group: '配置' });
+    items.push({ key: 'runtime', label: '运行与存储' });
   }
   if (canConfig.value || canFeedback.value) {
-    items.push({ key: 'ops', label: '运营与审计', desc: '调用、反馈、记录', group: '审计' });
+    items.push({ key: 'ops', label: '运营与审计' });
   }
   return items;
 });
@@ -4183,7 +4251,7 @@ const CAP_DESC: Record<string, string> = {
   read_attachment: '读当前会话里用户上传的附件内容（只读自己会话的文件）。',
   submit_plan: '把要做的事列成一张计划卡给用户确认，没有副作用。',
   todo_write: '维护本次会话的任务清单（整表替换式），用户在侧栏能看到进度。',
-  save_memory: '把用户偏好写成长期记忆，跨会话保留；用户可在「AI 助手记忆」页删除。',
+  save_memory: '把用户偏好写成长期记忆，跨会话保留；用户可在「记忆」页删除。',
   ask_user: '拿不准需求时弹一张选择题卡（最多 4 题、每题 2-4 个选项），用户选完再继续，不写入任何数据。',
   // 写文件总板 v1.2（2026-12-05）Q3-2：读三件是官方底座上的薄壳，read_file 不再只是「回读归档」
   read_file: '读本会话文件夹里的文本文件（自己写的文件和被归档的超长结果都用它），只读，长文件可以分段读。',
@@ -4753,7 +4821,7 @@ async function upsertSysConfig(configKey: string, configValue: string, configNam
   if (row) {
     await updateConfig({ ...row, configValue });
   } else {
-    await addConfig({ configName, configKey, configValue, configType: 'Y', remark: 'AI 助手管理页写入' } as never);
+    await addConfig({ configName, configKey, configValue, configType: 'Y', remark: '管理页写入' } as never);
   }
 }
 
@@ -8175,6 +8243,24 @@ onMounted(() => {
   font-size: var(--dcs-font-xs);
   color: var(--dcs-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+/* 板 Q1 配套：运行与存储里的文档转换摘要（只读；原页面/路由不动） */
+.rt-conv {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--dcs-font-base);
+  color: var(--dcs-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.rt-conv b {
+  color: var(--dcs-text-primary);
+  font-weight: 600;
+}
+.rt-conv-bad,
+.rt-conv-bad b {
+  color: var(--el-color-danger);
 }
 .rt-top-right {
   display: flex;

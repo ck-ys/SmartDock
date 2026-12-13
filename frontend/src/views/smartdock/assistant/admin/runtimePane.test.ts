@@ -208,3 +208,23 @@ describe('index.vue 运行与存储页签的接线（板 B2/B4，2026-12-12）',
     expect(SRC).toContain('rtStale.value = true;');
   });
 });
+
+/**
+ * 板 Q1 配套（2026-12-13）：文档转换从侧栏收进「管理 → 运行与存储」。
+ * 拍板页承诺「加一块『转换任务』+『打开转换任务页』」，权限 smartdock:conversion:view；
+ * 这里钉接线，真实数据与跳转在活体验收里验。
+ */
+describe('运行与存储：文档转换入口（板 Q1 配套）', () => {
+  it('只在有 conversion:view 时出现，摘要来自 overview，按钮跳原页面（路由不动）', () => {
+    expect(SRC).toContain("checkPermi(['smartdock:conversion:view'])");
+    expect(SRC).toContain('id="adm-conversion"');
+    expect(SRC).toContain('getConversionOverview()');
+    expect(SRC).toContain("router.push('/ai/assistant-conversion')");
+    expect(SRC).toContain('在线工人');
+    expect(SRC).toContain('排队');
+    expect(SRC).toContain('今日完成');
+    expect(SRC).toContain('失败');
+    // 切到运行与存储才拉，不在总览白调一次
+    expect(SRC).toMatch(/if \(t === 'runtime' && canConversion\.value\) void loadConversionOverview\(\);/);
+  });
+});
