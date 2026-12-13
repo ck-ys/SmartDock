@@ -52,8 +52,44 @@ public interface IAiCreditService {
      * 「只看我的/消耗人列/按人筛选」三件套的数据源；自定义 @Insert 不吃 MP 自动填充，
      * 必须显式传。存量历史 DEDUCT 行无 create_by（无法回填，usage 侧无关联键），
      * 展示为「--」如实保留。
+     *
+     * <p>两层账本批（2026-12-11）起本方法只做「预付层」扣减；完整顺序
+     * （周池 → 加油包 → 余额兜底 → 拦）由 {@link #deductTwoLayer} 编排。</p>
      */
     void deduct(String tenantId, long credits, String scene, String idempotencyKey, Long operatorId);
+
+    /**
+     * 两层账本批（Q2=1 / Q14=1）：预付层扣减并返回拆分——周池 / 加油包 / 缺口。
+     * 缺口由调用方（{@code AiBillingResolver}）按钱包兜底开关决定是否扣现金。
+     *
+     * <p>与 {@link #deduct} 的差异：返回拆分结果而不是 void；{@code requestId} 写进
+     * 流水，同一轮若再扣钱包，两本账用同一个请求号关联。重放（ON CONFLICT 吸收）
+     * 返回 {@code replayed=true}，调用方<b>不得</b>再扣钱包。</p>
+     *
+     * <p>无生效订阅时返回 {@code fromWeekly=0/fromTank=0/gap=credits}，不落积分流水
+     * （纯钱包租户由钱包路径整笔结算），由调用方继续按钱包口径处理。</p>
+     */
+    CreditDeduction deductTwoLayer(String tenantId, long credits, String scene, String idempotencyKey,
+                                   Long operatorId, String modelName, java.math.BigDecimal multiplier,
+                                   java.math.BigDecimal unitPrice, String requestId, Long automationRunId);
+
+    /**
+     * 租户钱包余额兜底开关（Q14=1）：无行 / NULL 一律 false。
+     * 只控制「预付层用完后是否允许动现金」，不影响纯钱包租户的既有消费。
+     */
+    boolean walletFallbackEnabled(String tenantId);
+
+    /**
+     * 平台级余额兜底总闸（Q14 案 1）：默认开；sys_config 配 false/0/off 时全平台一律
+     * 按「关」处理，供事故一键止损。租户开关不能覆盖总闸。
+     */
+    boolean walletFallbackGloballyEnabled();
+
+    /**
+     * 改租户钱包余额兜底开关（租户管理员自助；平台超管只能强制关不能强制开，
+     * Controller 侧校验）。变更写一条 ADJUST 审计流水（谁 / 旧值 / 新值）。
+     */
+    void setWalletFallback(String tenantId, boolean enabled, Long operatorId);
 
     /**
      * 额度三级管控批（Q17=1）：带<b>快照</b>的落账重载——modelName / multiplier / unitPrice
@@ -66,9 +102,21 @@ public interface IAiCreditService {
     /**
      * 管理端订阅/续订某档位（旧生效行翻 0，新行 start=now，end=now+duration 周）。
      * 业务批8 Q4：grant=false 从租户钱包扣款（余额不足 409 人话整笔回滚）；grant=true
-     * 赠送开通不扣钱（仅超管可用，Controller 侧拦截）。订阅成功自动把消费方式切 CREDIT。
+     * 赠送开通不扣钱（仅超管可用，Controller 侧拦截）。
+     *
+     * <p>两层账本批（2026-12-11）：订阅只负责「有没有预付层」，<b>不再</b>自动把
+     * {@code consume_mode} 切成 CREDIT——两层并存后不存在消费方式二选一。</p>
      */
     AiCreditSubscription subscribe(String tenantId, String planCode, Long operatorId, boolean grant);
+
+    /**
+     * 两层账本批 Q13=1：套餐升配（即时生效，按剩余周期补差价）。
+     *
+     * <p>规则：旧套餐剩余价值 = 旧价 × 剩余时长 ÷ 总时长；补差价 = 新价 − 剩余价值，
+     * 最低 0。新套餐沿用原订阅的到期时间（不重开完整周期）。降配（新价低于旧价）
+     * 直接 409：当前周期继续用原套餐，到期后再重新选低档，本批不做预约降配。</p>
+     */
+    AiCreditSubscription changePlan(String tenantId, String newPlanCode, Long operatorId, boolean grant);
 
     /** 管理端购买加油包（BOOST 档，credits 入余额）；grant 口径同 subscribe */
     void boost(String tenantId, String planCode, Long operatorId, boolean grant);
@@ -128,16 +176,23 @@ public interface IAiCreditService {
     List<AiCreditLedger> recent(String tenantId, int limit);
 
     /**
-     * 租户消费方式（业务批8 Q7 丁）：WALLET=钱包按量（无行默认）/ CREDIT=积分订阅。
-     * 派发口径：行=CREDIT 但生效订阅已到期时，本调用顺手回写 WALLET 并返回 WALLET
-     * （订阅到期自动切回）——返回 CREDIT 即保证有生效订阅，调用方可据此省一次订阅查询。
+     * 租户消费方式（兼容旧调用方；<b>不再参与计费</b>）。
+     * 两层账本批起派生自「有没有生效订阅」：有=CREDIT、无=WALLET。新代码请直接查
+     * {@link #activeSubscription} / {@link #walletFallbackEnabled}，不要再拿这个字符串
+     * 决定走哪条扣费路径。
+     *
+     * @deprecated 2026-12-11 两层账本批：消费方式二选一已取消，保留仅为旧调用方编译兼容。
      */
+    @Deprecated
     String consumeMode(String tenantId);
 
     /**
-     * 显式切换消费方式：CREDIT 前置校验有生效订阅（否则 409 人话）；WALLET 直切。
-     * 订阅成功路径由 subscribe() 内部自动切 CREDIT，不走本方法。
+     * 显式切换消费方式（<b>已停用</b>）。两层账本并存后不再需要二选一，
+     * 调用直接返回 410 人话，防止旧界面静默改坏计费口径。
+     *
+     * @deprecated 2026-12-11 两层账本批：请改用订阅 / 钱包兜底开关。
      */
+    @Deprecated
     void setConsumeMode(String tenantId, String mode, Long operatorId);
 
     /** 各档位当前生效订阅租户数（管理页改价影响提示：planCode → count） */
@@ -159,6 +214,16 @@ public interface IAiCreditService {
             return Math.max(0, weeklyCap - weeklyUsed);
         }
 
+        /**
+         * 预付层当前可动用积分（两层账本批 Q2）：周池受 5 小时窗口约束，
+         * 窗口顶格时周池不可用；加油包不受窗口限制。两者相加即「不碰钱包能扣多少」。
+         */
+        public long prepaidRoom() {
+            long windowRoom = Math.max(0, windowCap - windowUsed);
+            long weeklyUsable = Math.min(weeklyRemaining(), windowRoom);
+            return weeklyUsable + Math.max(0, tankBalance);
+        }
+
         /** 业务反馈批1015b Q12：整周期总额剩余（先软后硬——只展示/预警，不参与扣费闸） */
         public long totalRemaining() {
             return Math.max(0, totalQuota - termUsed);
@@ -169,6 +234,21 @@ public interface IAiCreditService {
 
         public static GateResult pass() {
             return new GateResult(false, null);
+        }
+    }
+
+    /**
+     * 预付层扣减拆分（两层账本批）。
+     *
+     * @param fromWeekly 周池扣减
+     * @param fromTank   加油包扣减
+     * @param gap        预付层没盖住的缺口（积分；1 积分=1 分钱）
+     * @param replayed   幂等键重放（已落过账，调用方不得再扣钱包）
+     */
+    record CreditDeduction(long fromWeekly, long fromTank, long gap, boolean replayed) {
+
+        public static CreditDeduction none(long gap) {
+            return new CreditDeduction(0, 0, gap, false);
         }
     }
 }

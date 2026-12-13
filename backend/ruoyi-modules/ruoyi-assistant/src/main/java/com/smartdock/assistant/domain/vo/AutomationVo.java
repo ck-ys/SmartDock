@@ -31,6 +31,15 @@ public class AutomationVo {
     private String lastStatus;
     private Integer consecutiveFailures;
 
+    /** 计费批 Q8=1：周预算 / 单次预算（积分）；null=不限 */
+    private Integer budgetWeeklyCredits;
+    private Integer budgetPerRunCredits;
+    /** 计费批 Q8=1：超预算审批人用户 ID 与展示名（null=不审批） */
+    private Long approverUserId;
+    private String approverName;
+    /** 计费批 Q8=1：本周已用积分（预付层 + 钱包兜底折算；只用于展示/预算，不改余额） */
+    private Long weeklyUsedCredits;
+
     /** 已跑次数 / 成功次数（卡片「已跑 N 次」） */
     private int runCount;
     private int successCount;

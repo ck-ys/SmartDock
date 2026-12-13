@@ -55,10 +55,14 @@ public class AiCreditController extends BaseController {
         boolean superAdmin = LoginHelper.isSuperAdmin();
         List<AiCreditPlan> plans = superAdmin ? creditService.plansAll() : creditService.plans();
         IAiCreditService.CreditSummary summary = creditService.summary(tenantId);
+        java.util.Optional<AiCreditSubscription> active = creditService.activeSubscription(tenantId);
         data.put("plans", plans);
         data.put("summary", summary);
-        data.put("activeSubscription", creditService.activeSubscription(tenantId).orElse(null));
-        data.put("consumeMode", creditService.consumeMode(tenantId));
+        data.put("activeSubscription", active.orElse(null));
+        // 两层账本批（Q14=1）：余额兜底开关（无行=关）+ 平台总闸状态；旧 consumeMode 不再下发
+        data.put("walletFallbackEnabled", creditService.walletFallbackEnabled(tenantId));
+        data.put("walletFallbackGlobalEnabled", creditService.walletFallbackGloballyEnabled());
+        data.put("hasSubscription", active.isPresent());
         // dspro P2-3：跨租户在订计数只给超管（普通租管无权看全网档位热度）
         data.put("planActiveCounts", superAdmin ? creditService.activeTenantCountByPlan() : java.util.Map.of());
         return R.ok(data);
@@ -95,25 +99,48 @@ public class AiCreditController extends BaseController {
     }
 
     /**
-     * 消费方式开关（业务批8 Q7 丁）：WALLET=钱包按量（默认）/ CREDIT=积分订阅。
-     * 切 CREDIT 前置校验有生效订阅（409 人话）。
+     * 两层账本批 Q13=1：套餐升配（即时生效，按剩余周期补差价）。降配 409——
+     * 当前周期继续用原套餐，到期后重新选低档；已购套餐不按比例退款。
      */
-    @SaCheckPermission("smartdock:aicredit:list")
-    @GetMapping("/billing-mode")
-    public R<Map<String, Object>> billingMode() {
+    @SaCheckPermission("smartdock:aicredit:subscribe")
+    @Log(title = "AI积分-套餐升配", businessType = BusinessType.UPDATE)
+    @RepeatSubmit
+    @PostMapping("/change-plan")
+    public R<AiCreditSubscription> changePlan(
+            @RequestParam @jakarta.validation.constraints.NotBlank(message = "套餐编码不能为空") String planCode,
+            @RequestParam(required = false, defaultValue = "false") boolean grant) {
+        requireSuperAdminForGrant(grant, "赠送升配");
+        return R.ok(creditService.changePlan(LoginHelper.getTenantId(), planCode, LoginHelper.getUserId(), grant));
+    }
+
+    /**
+     * 两层账本批 Q14=1：钱包余额兜底开关状态（无行=关；平台总闸关时一律按关处理）。
+     */
+    @SaCheckPermission("smartdock:wallet:fallback")
+    @GetMapping("/wallet-fallback")
+    public R<Map<String, Object>> walletFallback() {
         String tenantId = LoginHelper.getTenantId();
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("mode", creditService.consumeMode(tenantId));
-        data.put("subscribed", creditService.activeSubscription(tenantId).isPresent());
+        data.put("enabled", creditService.walletFallbackEnabled(tenantId));
+        data.put("globalEnabled", creditService.walletFallbackGloballyEnabled());
+        data.put("hasSubscription", creditService.activeSubscription(tenantId).isPresent());
         return R.ok(data);
     }
 
-    @SaCheckPermission("smartdock:aicredit:subscribe")
-    @Log(title = "AI积分-切换消费方式", businessType = BusinessType.UPDATE)
+    /**
+     * 两层账本批 Q14=1：开/关钱包余额兜底。租户管理员自助；平台超管只能强制关，
+     * 不能强制开（不替租户花钱）。变更写 ADJUST 审计流水。
+     */
+    @SaCheckPermission("smartdock:wallet:fallback")
+    @Log(title = "AI积分-余额兜底开关", businessType = BusinessType.UPDATE)
     @RepeatSubmit
-    @PostMapping("/billing-mode")
-    public R<Void> setBillingMode(@RequestParam String mode) {
-        creditService.setConsumeMode(LoginHelper.getTenantId(), mode, LoginHelper.getUserId());
+    @PostMapping("/wallet-fallback")
+    public R<Void> setWalletFallback(@RequestParam boolean enabled) {
+        if (enabled && LoginHelper.isSuperAdmin()) {
+            throw new org.dromara.common.core.exception.ServiceException(
+                "平台超级管理员只能强制关闭余额兜底，不能替租户开启；请用租户管理员账号开启。", 403);
+        }
+        creditService.setWalletFallback(LoginHelper.getTenantId(), enabled, LoginHelper.getUserId());
         return R.ok();
     }
 

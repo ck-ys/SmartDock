@@ -44,6 +44,12 @@ public class AiCreditLedger implements Serializable {
     /** 幂等键（唯一索引防重放双扣） */
     private String idempotencyKey;
 
+    /** 一次调用的统一请求号；跨积分/钱包两层扣时两本账同值（历史行 NULL） */
+    private String requestId;
+
+    /** 自动化运行 id（automation_run.id）；非自动化调用 NULL，预算汇总/运行导出按此列聚合 */
+    private Long automationRunId;
+
     private String remark;
 
     private Long createBy;

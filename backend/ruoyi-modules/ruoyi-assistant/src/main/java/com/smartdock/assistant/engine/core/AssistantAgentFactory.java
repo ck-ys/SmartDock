@@ -74,6 +74,8 @@ public class AssistantAgentFactory {
     private final AiBillingService aiBillingService;
     /** 五需求批 R5：积分套餐服务(订阅租户对话走积分池, 未订阅零变化) */
     private final com.smartdock.service.IAiCreditService creditService;
+    /** 两层账本批（2026-12-11）：预付层/余额兜底统一判定 */
+    private final com.smartdock.service.support.AiBillingResolver billingResolver;
     /** AI 缺口批 Q8：厂商钥匙池（主对话失败冷却/成功清冷却上报） */
     private final com.smartdock.service.support.ProviderKeyPool providerKeyPool;
     /** 钱包余额查询(批D D1: 装饰器前置余额闸) */
@@ -238,6 +240,9 @@ public class AssistantAgentFactory {
             // （装饰器包住整个 model，侧车调用与正文共用一条计费链），旧注释"侧车不注入"
             // 与实际不符——侧车小额消耗同样走积分，与钱包口径行为一致
             .creditService(creditService)
+            // 两层账本批（2026-12-11）：预付层优先 + 余额兜底开关；钱包层不再靠
+            // consumeMode 二选一，预付费额度用完是否动现金由租户开关决定
+            .billingResolver(billingResolver)
             // 额度三级管控批（2026-11-26 / Q9=2）：个人积分上限闸——每次调模型前直查账本，
             // 挂在企业池 preGate 之前。侧车走同一个装饰器，被拦时只是这次不生成标题/追问，
             // 对话本身不受影响（那两处的异常本来就全吞）

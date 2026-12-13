@@ -67,6 +67,15 @@ public class Automation implements Serializable {
     /** 连续失败次数（达到 3 自动停用，题6 甲） */
     private Integer consecutiveFailures;
 
+    /** 计费批 Q8=1：该自动化每周最多消耗积分；NULL=不限（仍受租户总池约束） */
+    private Integer budgetWeeklyCredits;
+
+    /** 计费批 Q8=1：该自动化单次运行最多消耗积分；NULL=不限 */
+    private Integer budgetPerRunCredits;
+
+    /** 计费批 Q8=1：超预算时的审批人用户 ID；NULL=不审批，直接按预算拦截 */
+    private Long approverUserId;
+
     /** 下次计划时刻；扫描器认领时先推进此列再执行 */
     private LocalDateTime nextRunAt;
 

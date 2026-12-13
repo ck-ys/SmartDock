@@ -28,6 +28,18 @@ public interface TenantBillingModeMapper extends BaseMapperPlus<TenantBillingMod
     int upsertMode(@Param("tenantId") String tenantId, @Param("mode") String mode,
                    @Param("updateBy") Long updateBy, @Param("updateTime") java.util.Date updateTime);
 
+    /** 读钱包兜底开关；无行/NULL 一律按 false（关）——缺行不能默认扣钱 */
+    @Select("SELECT COALESCE((SELECT wallet_fallback_enabled FROM tenant_billing_mode WHERE tenant_id = #{tenantId}), false)")
+    boolean selectWalletFallbackEnabled(@Param("tenantId") String tenantId);
+
+    /** upsert 钱包兜底开关：只改这一列，不动 consume_mode（历史兼容列） */
+    @Insert("INSERT INTO tenant_billing_mode (tenant_id, consume_mode, wallet_fallback_enabled, update_by, update_time)"
+        + " VALUES (#{tenantId}, 'WALLET', #{enabled}, #{updateBy}, #{updateTime})"
+        + " ON CONFLICT (tenant_id) DO UPDATE SET wallet_fallback_enabled = EXCLUDED.wallet_fallback_enabled,"
+        + " update_by = EXCLUDED.update_by, update_time = EXCLUDED.update_time")
+    int upsertWalletFallback(@Param("tenantId") String tenantId, @Param("enabled") boolean enabled,
+                             @Param("updateBy") Long updateBy, @Param("updateTime") java.util.Date updateTime);
+
     /**
      * dspro P1-2 回修：订阅到期自动回写 WALLET 改<b>条件写</b>——判定下沉到同一语句，
      * 消灭「读到过期 → 并发 subscribe 刚提交 CREDIT → 盲写覆盖回 WALLET 且不再自愈」

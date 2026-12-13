@@ -217,6 +217,9 @@ public class AutomationRunner {
         java.util.Set<String> mountedMcp = new java.util.HashSet<>();
         ReActAgent agent = null;
         String answer;
+        // 计费批 Q8/Q9：本次运行内所有模型调用落账时带 automation_run_id，
+        // 预算汇总与运行导出按 run 聚合；线程池复用，必须 finally 清。
+        AutomationBillingContext.set(runId);
         try {
             agent = agentGateway.createReadOnly(user, threadId, mcpSel, mountedMcp);
             // sessionId 必须显式给：AGUI 链路由框架按 threadId 注入，这里直调不会自动带；
@@ -262,6 +265,8 @@ public class AutomationRunner {
             }
             fail(tenantId, runId, conversationId, reason, countFailure);
             return;
+        } finally {
+            AutomationBillingContext.clear();
         }
 
         try {

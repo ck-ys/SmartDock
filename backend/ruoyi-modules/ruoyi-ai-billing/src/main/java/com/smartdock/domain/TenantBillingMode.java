@@ -29,6 +29,9 @@ public class TenantBillingMode implements Serializable {
     /** WALLET=钱包按量 / CREDIT=积分订阅 */
     private String consumeMode;
 
+    /** 钱包余额兜底开关：true=预付费额度用完后自动扣钱包；false=直接拦。默认 false */
+    private Boolean walletFallbackEnabled;
+
     private Long updateBy;
 
     private Date updateTime;

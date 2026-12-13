@@ -56,6 +56,15 @@ public class AutomationRun implements Serializable {
 
     private LocalDateTime createTime;
 
+    /** 计费批 Q8=1：超预算审批人（status=PENDING_APPROVAL 时为空，审批后写入） */
+    private Long approvedBy;
+
+    /** 计费批 Q8=1：审批时间 */
+    private LocalDateTime approvedAt;
+
+    /** 计费批 Q8=1：审批意见（通过/驳回原因） */
+    private String approvalNote;
+
     /** 连表展示用（最近运行列表带自动化标题），非表列 */
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private String automationTitle;

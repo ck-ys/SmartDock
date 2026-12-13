@@ -13,7 +13,6 @@ import com.smartdock.domain.AiCreditLedger;
 import com.smartdock.domain.AiCreditPlan;
 import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.domain.AiModelPrice;
-import com.smartdock.domain.TenantBillingMode;
 import com.smartdock.domain.bo.AiCreditPlanBo;
 import com.smartdock.mapper.AiCreditLedgerMapper;
 import com.smartdock.mapper.AiConfigMapper;
@@ -66,6 +65,9 @@ public class AiCreditServiceImpl implements IAiCreditService {
     /** Q22=1：平台加价系数键——扣分 = 一轮成本 × 100 × 平台系数 × 手工系数；缺省 1.0 */
     public static final String PLATFORM_FACTOR_KEY = "ai.credit.platform-factor";
 
+    /** 两层账本批 Q14=1：余额兜底平台级总闸（默认开；false/0/off=全平台强制关） */
+    public static final String WALLET_FALLBACK_GLOBAL_KEY = "ai.billing.wallet-fallback-global-enabled";
+
     @Override
     public List<AiCreditPlan> plans() {
         return TenantHelper.ignore(() -> planMapper.selectList(
@@ -103,7 +105,9 @@ public class AiCreditServiceImpl implements IAiCreditService {
         Optional<AiCreditSubscription> subOpt = activeSubscription(tenantId);
         // 业务批8 Q3：流水汇总条数据源——本周/本月消耗（DEDUCT 周池+加油包合计），
         // 未订阅也给值（订阅到期后的历史消耗仍要对账），与三本账同源现算
-        Date weekStart = weekStart();
+        // 两层账本批（Q6=1）：周池按「订阅开始时刻起算的滚动 7 天」切周期，
+        // 不再按自然周（周一 0 点）——新订阅从周三开始就周三换池，避免首周被截短。
+        Date weekStart = subOpt.map(s -> weekStartOf(s.getStartTime())).orElseGet(AiCreditServiceImpl::weekStart);
         Map<String, Object> weekSum = ledgerMapper.sumDeductSince(tenantId, weekStart);
         Map<String, Object> monthSum = ledgerMapper.sumDeductSince(tenantId, monthStart());
         long weekSpent = toLong(weekSum.get("weekly")) + toLong(weekSum.get("tank"));
@@ -148,10 +152,13 @@ public class AiCreditServiceImpl implements IAiCreditService {
         }
         if (!weeklyUsable && s.tankBalance() < estimateCredits) {
             if (weeklyRemaining <= 0) {
-                long days = Math.max(1, Duration.between(LocalDateTime.now(), nextWeekStartLdt()).toDays() + 1);
-                return new GateResult(true, "本周积分已用完（" + s.weeklyCap() + " 积分/周，约 "
-                    + days + " 天后恢复）。两个立即可用的出口：管理员在「积分套餐」页购买加油包，"
-                    + "或把消费方式切回钱包按量。");
+                // 两层账本批（Q6=1）：周期从订阅开始时刻滚动 7 天，恢复时长按当前周期起点算
+                Date nextCycle = Date.from(s.weekStart().toInstant().plus(7, java.time.temporal.ChronoUnit.DAYS));
+                long days = Math.max(1, Duration.between(LocalDateTime.now(),
+                    LocalDateTime.ofInstant(nextCycle.toInstant(), ZoneId.systemDefault())).toDays() + 1);
+                return new GateResult(true, "本周期积分已用完（" + s.weeklyCap() + " 积分/周，约 "
+                    + days + " 天后恢复）。三个立即可用的出口：购买加油包、开启余额兜底（开启后才扣钱包），"
+                    + "或联系管理员充值。");
             }
             // 三审回修（dspro P1-2）：恢复时长=窗口内最早一笔扣减老化出窗的时刻——
             // 原 minutesIntoWindow(now-windowStart) 恒等 windowHours*60，话术永远"约 5 分"
@@ -168,24 +175,32 @@ public class AiCreditServiceImpl implements IAiCreditService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deduct(String tenantId, long credits, String scene, String idempotencyKey, Long operatorId) {
-        deduct(tenantId, credits, scene, idempotencyKey, operatorId, null, null, null);
+        deductTwoLayer(tenantId, credits, scene, idempotencyKey, operatorId, null, null, null, null, null);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deduct(String tenantId, long credits, String scene, String idempotencyKey, Long operatorId,
                        String modelName, BigDecimal multiplier, BigDecimal unitPrice) {
+        deductTwoLayer(tenantId, credits, scene, idempotencyKey, operatorId, modelName, multiplier, unitPrice, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public CreditDeduction deductTwoLayer(String tenantId, long credits, String scene, String idempotencyKey,
+                                          Long operatorId, String modelName, BigDecimal multiplier,
+                                          BigDecimal unitPrice, String requestId, Long automationRunId) {
         if (credits <= 0 || tenantId == null) {
-            return;
+            return CreditDeduction.none(0);
         }
         CreditSummary s = summary(tenantId);
         if (!s.subscribed()) {
             // 六审回修（dspro P0-1/k3 P1-2）：闸时订阅、落账时已失效/被退订——usage 单据按
             // credits 口径照记（钱包不动账），本笔两不扣。留 WARN 供对账巡检（登记权衡：
             // 不追补扣钱包，避免同笔双路径计费）
-            log.warn("[AiCredit] 落账时订阅已失效, 本笔零计费留痕: tenant={} credits={} key={}",
+            log.warn("[AiCredit] 落账时订阅已失效, 预付层不扣: tenant={} credits={} key={}",
                 tenantId, credits, idempotencyKey);
-            return;
+            return CreditDeduction.none(credits);
         }
         long weeklyRoom = Math.min(s.weeklyRemaining(), Math.max(0, s.windowCap() - s.windowUsed()));
         long fromWeekly = Math.min(credits, Math.max(0, weeklyRoom));
@@ -200,8 +215,9 @@ public class AiCreditServiceImpl implements IAiCreditService {
         row.setScene(scene);
         // 六审回修（dspro P1-1/k3 P1-1）：余量不足被夹逼时差额此前静默免单——remark 留缺口
         // 供管理页/对账巡检（无行锁权衡下并发窗口也会放大缺口，至少可见）
-        if (fromWeekly + fromTank < credits) {
-            row.setRemark("缺口 " + (credits - fromWeekly - fromTank) + " 积分（请求 " + credits + "，余量仅 "
+        long gap = Math.max(0, credits - fromWeekly - fromTank);
+        if (gap > 0) {
+            row.setRemark("缺口 " + gap + " 积分（请求 " + credits + "，余量仅 "
                 + (fromWeekly + fromTank) + "）");
             log.warn("[AiCredit] 积分余量不足部分扣减: tenant={} 请求={} 实扣={} key={}",
                 tenantId, credits, fromWeekly + fromTank, idempotencyKey);
@@ -219,13 +235,19 @@ public class AiCreditServiceImpl implements IAiCreditService {
         row.setModelName(modelName);
         row.setCreditMultiplier(multiplier);
         row.setUnitPrice(unitPrice);
+        // 两层账本批：同一轮若再扣钱包，两本账用同一个 request_id（历史行 NULL）
+        row.setRequestId(requestId);
+        // 自动化预算/导出：同一轮自动化多次模型调用共享 run_id（非自动化 NULL）
+        row.setAutomationRunId(automationRunId);
         // 六审回修（dspro P0-1 方案A）：本方法已并入 usage 落账同一事务（经 AiBillingService
         // recordTransactionalCredits 调入），插入改 ON CONFLICT 消化重放——同事务内再
         // catch(DuplicateKeyException) 会把 PG 事务置 aborted 连累 usage 一起回滚
         int inserted = TenantHelper.ignore(() -> ledgerMapper.insertIgnoreIdem(row));
         if (inserted == 0) {
             log.info("[AiCredit] 幂等键重放跳过(ON CONFLICT 吸收): key={}", idempotencyKey);
+            return new CreditDeduction(0, 0, 0, true);
         }
+        return new CreditDeduction(fromWeekly, fromTank, gap, false);
     }
 
     @Override
@@ -263,7 +285,8 @@ public class AiCreditServiceImpl implements IAiCreditService {
         // 业务批8 Q7 丁：先切积分开关再扣款（m3 P1-3 回修）——续订与到期回写并发时，
         // 若扣款后才 upsert，中间窗口装饰器可能读到 WALLET 走钱包路径扣钱；同事务内
         // 顺序对调后任一并发时刻读到的开关都与最终态一致，扣款失败整体回滚无副作用
-        billingModeMapper.upsertMode(tenantId, "CREDIT", operatorId, new Date());
+        // 两层账本批（2026-12-11）：<b>删除</b> upsertMode(CREDIT)——订阅只增加预付层，
+        // 不再把租户锁进「积分/钱包二选一」；钱包兜底由 wallet_fallback_enabled 单独控制
         // 业务批8 Q4：订阅从租户钱包扣款（grant=true 赠送开通不扣，仅超管可用——Controller 侧拦）
         if (grant) {
             log.info("[AiCredit] 赠送开通(不扣钱包): tenant={} plan={} operator={}", tenantId, planCode, operatorId);
@@ -273,6 +296,64 @@ public class AiCreditServiceImpl implements IAiCreditService {
         ledgerRow(tenantId, "SUBSCRIBE", 0, "订阅 " + plan.getPlanName()
             + "（" + plan.getWeeklyCredits() + " 积分/周 × " + weeks + " 周）"
             + (grant ? "【赠送开通】" : "【已扣钱包 " + plan.getPriceYuan().stripTrailingZeros().toPlainString() + " 元】"), operatorId);
+        return sub;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AiCreditSubscription changePlan(String tenantId, String newPlanCode, Long operatorId, boolean grant) {
+        AiCreditSubscription current = activeSubscription(tenantId)
+            .orElseThrow(() -> new ServiceException("当前没有生效的套餐，请先订阅；降配/新购请走订阅入口。", 409));
+        AiCreditPlan newPlan = requirePlan(newPlanCode, "SUBSCRIBE");
+        AiCreditPlan oldPlan = TenantHelper.ignore(() -> planMapper.selectById(current.getPlanId()));
+        BigDecimal oldPrice = oldPlan == null || oldPlan.getPriceYuan() == null
+            ? BigDecimal.ZERO : oldPlan.getPriceYuan();
+        BigDecimal newPrice = newPlan.getPriceYuan() == null ? BigDecimal.ZERO : newPlan.getPriceYuan();
+        if (newPrice.compareTo(oldPrice) < 0) {
+            throw new ServiceException("降配不能即时生效：当前周期（到期 "
+                + new java.text.SimpleDateFormat("yyyy-MM-dd").format(current.getEndTime())
+                + "）继续用原套餐，到期后重新选择低档即可。已购套餐不按比例退款。", 409);
+        }
+        Date now = new Date();
+        long totalMs = Math.max(1L, current.getEndTime().getTime() - current.getStartTime().getTime());
+        long remainMs = Math.max(0L, current.getEndTime().getTime() - now.getTime());
+        // Q13：旧套餐剩余价值 = 旧价 × 剩余时长 ÷ 总时长；补差价 = 新价 − 剩余价值（最低 0）
+        BigDecimal remainingValue = oldPrice.multiply(BigDecimal.valueOf(remainMs))
+            .divide(BigDecimal.valueOf(totalMs), 4, RoundingMode.HALF_UP);
+        BigDecimal difference = newPrice.subtract(remainingValue).max(BigDecimal.ZERO)
+            .setScale(4, RoundingMode.HALF_UP);
+        // 切订阅：旧生效行翻 0，新行沿用原到期时间（升配即时生效，不重开完整周期）
+        TenantHelper.ignore(() -> subscriptionMapper.update(null,
+            new LambdaUpdateWrapper<AiCreditSubscription>()
+                .eq(AiCreditSubscription::getTenantId, tenantId)
+                .eq(AiCreditSubscription::getStatus, "1")
+                .set(AiCreditSubscription::getStatus, "0")));
+        AiCreditSubscription sub = new AiCreditSubscription();
+        sub.setId(IdWorker.getId());
+        sub.setTenantId(tenantId);
+        sub.setPlanId(newPlan.getId());
+        sub.setPlanCode(newPlan.getPlanCode());
+        sub.setPlanName(newPlan.getPlanName());
+        sub.setStartTime(now);
+        sub.setEndTime(current.getEndTime());
+        sub.setStatus("1");
+        sub.setCreateBy(operatorId);
+        sub.setCreateTime(now);
+        try {
+            TenantHelper.ignore(() -> subscriptionMapper.insert(sub));
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw new ServiceException("套餐刚刚被其他管理员改动，请刷新后重试。", 409);
+        }
+        if (grant) {
+            log.info("[AiCredit] 赠送升配(不扣钱包): tenant={} {} -> {} operator={}",
+                tenantId, current.getPlanCode(), newPlanCode, operatorId);
+        } else if (difference.signum() > 0) {
+            chargeWalletAmount(tenantId, difference, "AI_CREDIT_UPGRADE", sub.getId(),
+                "升配 " + current.getPlanName() + " → " + newPlan.getPlanName());
+        }
+        ledgerRow(tenantId, "ADJUST", 0, "套餐升配 " + current.getPlanName() + " → " + newPlan.getPlanName()
+            + "（剩余价值 " + remainingValue.toPlainString() + " 元，补差价 " + difference.toPlainString() + " 元"
+            + (grant ? "，赠送升配" : "") + "）", operatorId);
         return sub;
     }
 
@@ -301,7 +382,12 @@ public class AiCreditServiceImpl implements IAiCreditService {
     /** 订阅/加油包购买扣款（业务批8 Q4）：同事务条件扣减，余额不足整笔回滚 + 人话 409 */
     private void chargeWallet(String tenantId, AiCreditPlan plan, String serviceCode, Long bizId, String action) {
         BigDecimal price = plan.getPriceYuan() == null ? BigDecimal.ZERO : plan.getPriceYuan();
-        if (price.compareTo(BigDecimal.ZERO) <= 0) {
+        chargeWalletAmount(tenantId, price, serviceCode, bizId, action);
+    }
+
+    /** 任意金额扣钱包（升配补差价与整笔购买共用同一事务/话术/幂等口径） */
+    private void chargeWalletAmount(String tenantId, BigDecimal price, String serviceCode, Long bizId, String action) {
+        if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
             return;
         }
         try {
@@ -310,8 +396,8 @@ public class AiCreditServiceImpl implements IAiCreditService {
         } catch (ServiceException e) {
             BigDecimal avail = tenantWalletService.availableBalanceOf(tenantId);
             // m3 P2-3 回修：warn 带原异常栈（底层条件扣减路径可追溯），用户侧只看人话 409
-            log.warn("[AiCredit] 钱包余额不足: tenant={} plan={} need={} avail={}",
-                tenantId, plan.getPlanCode(), price, avail, e);
+            log.warn("[AiCredit] 钱包余额不足: tenant={} service={} need={} avail={}",
+                tenantId, serviceCode, price, avail, e);
             throw new ServiceException(action + "需 " + price.stripTrailingZeros().toPlainString()
                 + " 元，租户钱包当前可用 " + avail + " 元——请先充值，或由超级管理员赠送开通。", 409);
         }
@@ -662,44 +748,81 @@ public class AiCreditServiceImpl implements IAiCreditService {
         return ledgerMapper.recentOf(tenantId, Math.min(Math.max(limit, 1), 50));
     }
 
+    /**
+     * 兼容旧调用方：两层账本批起派生自「有没有生效订阅」，不再读（也不再回写）
+     * tenant_billing_mode.consume_mode。计费路径已全部改走订阅 + 兜底开关。
+     */
     @Override
+    @Deprecated
     public String consumeMode(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
             return "WALLET";
         }
-        TenantBillingMode row = billingModeMapper.selectByTenant(tenantId);
-        if (row == null || !"CREDIT".equals(row.getConsumeMode())) {
-            return "WALLET";
+        return activeSubscription(tenantId).isPresent() ? "CREDIT" : "WALLET";
+    }
+
+    /**
+     * 已停用：两层并存后不存在 WALLET / CREDIT 二选一。保留方法签名只为旧调用方编译兼容，
+     * 调用直接 410，防止旧界面静默把计费口径改坏。
+     */
+    @Override
+    @Deprecated
+    public void setConsumeMode(String tenantId, String mode, Long operatorId) {
+        throw new ServiceException("消费方式二选一已取消：套餐额度与钱包余额分层并存，"
+            + "请用「余额兜底开关」控制预付费额度用完后是否扣钱包。", 410);
+    }
+
+    @Override
+    public boolean walletFallbackGloballyEnabled() {
+        try {
+            String raw = TenantHelper.ignore(() -> configService.getConfigValue(WALLET_FALLBACK_GLOBAL_KEY));
+            return parseGlobalSwitch(raw);
+        } catch (Exception e) {
+            // 读不到配置按开处理：全局总闸是事故止损用的，缺配置不能把正常兜底全关掉
+            log.warn("[AiCredit] 余额兜底全局开关读取失败，按开启兜底", e);
+            return true;
         }
-        if (activeSubscription(tenantId).isEmpty()) {
-            // 业务批8 Q7 丁：订阅到期自动切回钱包按量。dspro P1-2 回修：判定下沉到
-            // revertToWalletIfStillExpired 条件写（NOT EXISTS 生效订阅才回写）——消灭
-            // 「读到过期→并发 subscribe 刚提交 CREDIT→盲写覆盖回 WALLET 且不再自愈」竞态；
-            // affected=0（续订已抢跑）时保留 CREDIT 且照常返回积分模式，两种交错都收敛
-            int reverted = billingModeMapper.revertToWalletIfStillExpired(tenantId, new Date());
-            if (reverted > 0) {
-                // m3 P2-2 回修：自动切换与手动切换同样落 ADJUST 流水（审计对称，操作人=系统）
-                ledgerRow(tenantId, "ADJUST", 0, "订阅到期，消费方式自动切回钱包按量", null);
-                log.info("[AiCredit] 订阅到期, 消费方式自动切回钱包按量: tenant={}", tenantId);
-                return "WALLET";
-            }
-            // 条件写 0 行=并发续订已生效：按积分模式走（下回合读到 CREDIT+新订阅）
-            return "CREDIT";
+    }
+
+    @Override
+    public boolean walletFallbackEnabled(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return false;
         }
-        return "CREDIT";
+        if (!walletFallbackGloballyEnabled()) {
+            return false;
+        }
+        return billingModeMapper.selectWalletFallbackEnabled(tenantId);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void setConsumeMode(String tenantId, String mode, Long operatorId) {
-        if (!"WALLET".equals(mode) && !"CREDIT".equals(mode)) {
-            throw new ServiceException("消费方式只能是 WALLET（钱包按量）或 CREDIT（积分订阅）", 400);
+    public void setWalletFallback(String tenantId, boolean enabled, Long operatorId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw new ServiceException("租户不能为空", 400);
         }
-        if ("CREDIT".equals(mode) && activeSubscription(tenantId).isEmpty()) {
-            throw new ServiceException("当前没有生效的积分订阅，不能切到积分消费——请先在「积分套餐」页订阅。", 409);
+        if (enabled && !walletFallbackGloballyEnabled()) {
+            throw new ServiceException("平台已全局关闭余额兜底，暂时不能开启；请联系平台管理员。", 409);
         }
-        billingModeMapper.upsertMode(tenantId, mode, operatorId, new Date());
-        ledgerRow(tenantId, "ADJUST", 0, "消费方式切换为 " + ("CREDIT".equals(mode) ? "积分订阅" : "钱包按量"), operatorId);
+        boolean old = billingModeMapper.selectWalletFallbackEnabled(tenantId);
+        if (old == enabled) {
+            // 幂等：重复点击不写重复审计（板上验收：重复点击只生效一次）
+            return;
+        }
+        billingModeMapper.upsertWalletFallback(tenantId, enabled, operatorId, new Date());
+        ledgerRow(tenantId, "ADJUST", 0,
+            "余额兜底开关 " + (old ? "开" : "关") + " → " + (enabled ? "开" : "关"), operatorId);
+        log.info("[AiCredit] 余额兜底开关变更: tenant={} {} -> {} operator={}",
+            tenantId, old, enabled, operatorId);
+    }
+
+    /** 全局总闸解析（纯函数，单测直调）：空/缺省=开；false/0/off=关 */
+    static boolean parseGlobalSwitch(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return true;
+        }
+        String v = raw.trim();
+        return !("false".equalsIgnoreCase(v) || "0".equals(v) || "off".equalsIgnoreCase(v));
     }
 
     @Override
@@ -845,7 +968,22 @@ public class AiCreditServiceImpl implements IAiCreditService {
         return Math.max(0, Duration.between(from.toInstant(), java.time.Instant.now()).toMinutes());
     }
 
-    /** 本周一 00:00 */
+    /**
+     * 订阅起算的滚动 7 天周期起点（Q6=1）：从订阅开始那一刻起每 7 天一个周期。
+     * 例：周三 14:30 订阅 → 本周周期起点=周三 14:30，下周同一时刻换池；
+     * 不再按自然周（周一 0 点）切，避免首周只剩 1 天。
+     */
+    static Date weekStartOf(Date subscriptionStart) {
+        if (subscriptionStart == null) {
+            return weekStart();
+        }
+        long elapsedDays = Duration.between(subscriptionStart.toInstant(), java.time.Instant.now()).toDays();
+        long cycles = Math.floorDiv(elapsedDays, 7);
+        return Date.from(subscriptionStart.toInstant()
+            .plus(cycles * 7L, java.time.temporal.ChronoUnit.DAYS));
+    }
+
+    /** 自然周周一 00:00（未订阅租户的展示口径兜底；计费周期以订阅起点为准） */
     static Date weekStart() {
         LocalDateTime now = LocalDateTime.now();
         return Date.from(now.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))

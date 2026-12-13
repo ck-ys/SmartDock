@@ -57,10 +57,10 @@ public interface AiCreditLedgerMapper extends BaseMapperPlus<AiCreditLedger, AiC
      * <b>显式列 INSERT，不许改成 INSERT ... SELECT *</b>——列序一变就静默错位。</p>
      */
     @Insert("INSERT INTO ai_credit_ledger (id, tenant_id, biz_type, credits, weekly_credits, tank_credits,"
-        + " scene, remark, idempotency_key, create_by, create_time,"
+        + " scene, remark, idempotency_key, request_id, automation_run_id, create_by, create_time,"
         + " model_name, credit_multiplier, unit_price)"
         + " VALUES (#{id}, #{tenantId}, #{bizType}, #{credits}, #{weeklyCredits}, #{tankCredits},"
-        + " #{scene}, #{remark}, #{idempotencyKey}, #{createBy}, #{createTime},"
+        + " #{scene}, #{remark}, #{idempotencyKey}, #{requestId}, #{automationRunId}, #{createBy}, #{createTime},"
         + " #{modelName}, #{creditMultiplier}, #{unitPrice})"
         + " ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING")
     int insertIgnoreIdem(AiCreditLedger row);

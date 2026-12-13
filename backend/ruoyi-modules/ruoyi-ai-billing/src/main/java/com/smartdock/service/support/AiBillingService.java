@@ -51,6 +51,8 @@ public class AiBillingService {
     private final AiCreditLedgerMapper creditLedgerMapper;
     /** 积分服务(六审回修 dspro P0-1 方案A: 积分扣减并入 usage 同事务, 杜绝"单据在流水无"的静默免单) */
     private final com.smartdock.service.IAiCreditService creditService;
+    /** 两层账本解析器（2026-12-11）：预付层 / 余额兜底开关的统一判定 */
+    private final AiBillingResolver billingResolver;
     /** 计费计算器(内部构造,按 token/单价算金额) */
     private final AiBillingCalculator billingCalculator = new AiBillingCalculator();
 
@@ -108,22 +110,25 @@ public class AiBillingService {
             if (StrUtil.isNotBlank(errorMsg)) {
                 usage.setErrorMsg(StrUtil.maxLength(errorMsg, 480));
             }
-            // 成功调用才扣钱包; 失败不扣
+            // 成功调用才结算; 失败不扣。两层账本批（2026-12-11）：
+            // 有生效订阅→先扣周池/加油包，缺口且开关开着才扣钱包；无订阅→钱包整笔扣。
             if (success && billing.costAmount() != null && billing.costAmount().compareTo(BigDecimal.ZERO) > 0) {
-                try {
-                    // 幂等键绑定本次用量单据: 原 System.currentTimeMillis() 同毫秒并发会撞 ledger 唯一索引(q5 拍板A);
-                    // usageId 为本次调用预生成雪花号——同一次调用内的重复扣减可幂等, 业务层重试=新调用新单据(glm53 P2 口径收窄, 2026-09-24)
-                    String idempotencyKey = "ai-usage:" + config.getTenantId() + ":" + config.getConfigId() + ":" + usage.getUsageId();
-                    Long walletLedgerId = tenantWalletService.deductForAiUsage(
-                        config.getTenantId(), billing.costAmount(), mapCallerToServiceCode(caller),
-                        usage.getUsageId(), idempotencyKey);
-                    if (walletLedgerId != null) {
-                        usage.setWalletLedgerId(walletLedgerId);
-                    }
-                } catch (Exception we) {
-                    // 扣费失败不阻塞记录, 只记日志(usage 仍写, wallet_deducted 为空)
-                    log.warn("[AiBilling] 钱包扣费失败 config={} caller={}: {}", config.getConfigId(), caller, we.getMessage());
+                // 幂等键绑定本次用量单据: 原 System.currentTimeMillis() 同毫秒并发会撞 ledger 唯一索引(q5 拍板A);
+                // usageId 为本次调用预生成雪花号——同一次调用内的重复扣减可幂等, 业务层重试=新调用新单据(glm53 P2 口径收窄, 2026-09-24)
+                String idempotencyKey = "ai-usage:" + config.getTenantId() + ":" + config.getConfigId() + ":" + usage.getUsageId();
+                // 两层账本：同一轮两层流水共用一个请求号（usageId 天然唯一）
+                String requestId = "req-" + usage.getUsageId();
+                boolean prepaid = billingResolver.hasPrepaidLayer(config.getTenantId());
+                ChargeOutcome outcome = settleLayers(config, usage, billing, idempotencyKey, requestId,
+                    effectiveMultiplier(config), prepaid, billing.costAmount(), null);
+                if (outcome.replayed()) {
+                    log.info("[AiBilling] 两层账本幂等重放短路, 不再插 usage: key={}", idempotencyKey);
+                    return;
                 }
+                if (outcome.walletLedgerId() != null) {
+                    usage.setWalletLedgerId(outcome.walletLedgerId());
+                }
+                applyChargeFlags(usage, outcome);
             }
             usageMapper.insert(usage);
         } catch (Exception e) {
@@ -131,6 +136,108 @@ public class AiBillingService {
             log.warn("[AiBilling] 记录消耗失败 config={} caller={}: {}", config.getConfigId(), caller, e.getMessage());
         }
     }
+
+    /** 两层账本（Q2/Q4）：同一轮预付层与钱包层共用一个乘法口径——平台系数 × 手工系数 */
+    private BigDecimal effectiveMultiplier(AiConfig config) {
+        BigDecimal model = config.getCreditMultiplier();
+        BigDecimal manual = (model == null || model.signum() <= 0) ? BigDecimal.ONE : model;
+        try {
+            return creditService.platformFactor().multiply(manual);
+        } catch (Exception e) {
+            log.warn("[AiBilling] 平台系数读取失败, 按 1.0 × 手工系数结算: config={}", config.getConfigId());
+            return manual;
+        }
+    }
+
+    /** 元值 × 100 × 倍率 → 积分（1 积分=1 分钱；付费调用最低 1 积分，与装饰器最终扣费同口径） */
+    private long creditsOf(BigDecimal costAmount, BigDecimal multiplier) {
+        if (costAmount == null || costAmount.signum() <= 0) {
+            return 0;
+        }
+        BigDecimal m = multiplier == null || multiplier.signum() <= 0 ? BigDecimal.ONE : multiplier;
+        return Math.max(1, costAmount.movePointRight(2).multiply(m)
+            .setScale(0, RoundingMode.HALF_UP).longValue());
+    }
+
+    /**
+     * 两层结算（Q2=1 / Q14=1）：预付层优先；缺口在开关开着时扣钱包；开关关着只留痕。
+     * 钱包扣减失败不抛穿——usage 照记，snapshot 打免扣标记（与既有余额不足口径一致）。
+     */
+    private ChargeOutcome settleLayers(AiConfig config, AiUsage usage, AiBillingCalculator.Result billing,
+                                       String idempotencyKey, String requestId, BigDecimal multiplier,
+                                       boolean prepaid, BigDecimal unitPriceSnapshot, Long automationRunId) {
+        if (!"CNY".equalsIgnoreCase(billing.currency())) {
+            // 钱包单币种 CNY: 美元价直接扣=把美元当人民币花, 只记单据打免扣标记, 人工汇率结算
+            log.warn("[AiBilling] 非本币计费不入钱包(仅记 usage): tenant={} model={} currency={} cost={}",
+                config.getTenantId(), config.getModelName(), billing.currency(), billing.costAmount());
+            return new ChargeOutcome(null, "currency:" + billing.currency(), false, false);
+        }
+        if (prepaid) {
+            long credits = creditsOf(billing.costAmount(), multiplier);
+            com.smartdock.service.IAiCreditService.CreditDeduction deduction = creditService.deductTwoLayer(
+                config.getTenantId(), credits, usage.getScene(), idempotencyKey + ":credit",
+                usage.getOperatorId(), config.getModelName(), multiplier, unitPriceSnapshot, requestId,
+                automationRunId);
+            if (deduction.replayed()) {
+                return new ChargeOutcome(null, null, false, true);
+            }
+            if (deduction.gap() <= 0) {
+                return new ChargeOutcome(null, "credits", false, false);
+            }
+            if (!billingResolver.walletFallbackEnabled(config.getTenantId())) {
+                return new ChargeOutcome(null, "fallback_off", false, false);
+            }
+            // 缺口按 1 积分=1 分钱折现金；与预付层同一价格口径，避免倍率被绕过
+            BigDecimal amount = BigDecimal.valueOf(deduction.gap()).movePointLeft(2)
+                .setScale(4, RoundingMode.HALF_UP);
+            try {
+                Long walletLedgerId = tenantWalletService.deductForAiUsageJoinTx(config.getTenantId(), amount,
+                    mapCallerToServiceCode(usage.getCaller()), usage.getUsageId(),
+                    idempotencyKey + ":wallet", requestId, automationRunId);
+                return new ChargeOutcome(walletLedgerId, null, true, false);
+            } catch (ServiceException insufficient) {
+                log.warn("[AiBilling] 余额兜底扣费不足 tenant={}: {}", config.getTenantId(), insufficient.getMessage());
+                return new ChargeOutcome(null, "insufficient", false, false);
+            }
+        }
+        // 纯钱包租户：整笔按实价扣（不乘积分倍率，维持既有口径）
+        BigDecimal amount = billing.costAmount().setScale(4, RoundingMode.HALF_UP);
+        try {
+            Long walletLedgerId = tenantWalletService.deductForAiUsageJoinTx(config.getTenantId(), amount,
+                mapCallerToServiceCode(usage.getCaller()), usage.getUsageId(), idempotencyKey, requestId,
+                automationRunId);
+            return new ChargeOutcome(walletLedgerId, null, false, false);
+        } catch (ServiceException insufficient) {
+            log.warn("[AiBilling] 钱包扣费不足 tenant={}: {}", config.getTenantId(), insufficient.getMessage());
+            return new ChargeOutcome(null, "insufficient", false, false);
+        }
+    }
+
+    /** 把结算结果写进 usage 快照：免扣标记 / 兜底标记 */
+    private void applyChargeFlags(AiUsage usage, ChargeOutcome outcome) {
+        String snapshot = usage.getPricingSnapshot();
+        if (outcome.falseReason() != null) {
+            snapshot = mergeSnapshotFlag(snapshot, "walletDeducted", false, outcome.falseReason());
+        }
+        if (outcome.fallbackWallet()) {
+            snapshot = mergeSnapshotFlag(snapshot, "walletFallback", true, "prepaid_exhausted");
+        }
+        usage.setPricingSnapshot(snapshot);
+    }
+
+    /**
+     * 两层结算结果。
+     *
+     * @param walletLedgerId 成功扣钱包的流水 id（null=没扣钱包）
+     * @param falseReason    非空=写 walletDeducted:false + 原因
+     * @param fallbackWallet 是否走了第四层（余额兜底）
+     * @param replayed       幂等重放（调用方不得再插 usage）
+     */
+    private record ChargeOutcome(Long walletLedgerId, String falseReason, boolean fallbackWallet, boolean replayed) {
+    }
+
+    /** 落账结算模式：纯钱包 / 预付层优先 / 只记 usage（旧积分重载在事务外自行扣） */
+    private enum ChargeMode { WALLET_ONLY, PREPAID, NONE }
 
     /**
      * 记录一次 AI 调用消耗(事务化+幂等键参数化)——批D D1-② 助手会话计费专属路径(S-07 红条兑现)。
@@ -157,7 +264,28 @@ public class AiBillingService {
                                     long latencyMs, boolean success, String errorMsg,
                                     Long operatorId, String idempotencyKey) {
         return doRecordTransactional(config, caller, scene, usageSnapshot, latencyMs, success, errorMsg,
-            operatorId, idempotencyKey, true);
+            operatorId, idempotencyKey, ChargeMode.WALLET_ONLY, null, null, null, null);
+    }
+
+    /**
+     * 两层账本批（2026-12-11）：助手主链统一落账——有生效订阅则先扣周池/加油包，
+     * 缺口且余额兜底开关开着才扣钱包；纯钱包租户照旧整笔扣钱包。usage 与两层流水
+     * 仍在同一事务内（重放/异常口径与既有 {@link #recordTransactional} 一致）。
+     *
+     * @param multiplier  进门预检时取好的倍率快照（平台系数 × 手工系数），两处共用
+     * @param prepaidMode 进门时是否有预付层（true=按积分口径结算；false=纯钱包）
+     * @param requestId   本轮统一请求号，预付层与钱包层流水同值
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long recordTransactionalUnified(AiConfig config, String caller, String scene,
+                                           AiTokenUsageSnapshot usageSnapshot, long latencyMs,
+                                           boolean success, String errorMsg, Long operatorId,
+                                           String idempotencyKey, BigDecimal multiplier,
+                                           boolean prepaidMode, String requestId,
+                                           BigDecimal unitPriceSnapshot, Long automationRunId) {
+        return doRecordTransactional(config, caller, scene, usageSnapshot, latencyMs, success, errorMsg,
+            operatorId, idempotencyKey, prepaidMode ? ChargeMode.PREPAID : ChargeMode.WALLET_ONLY,
+            multiplier, requestId, unitPriceSnapshot, automationRunId);
     }
 
     /**
@@ -194,7 +322,7 @@ public class AiBillingService {
                                            String modelName, java.math.BigDecimal multiplier,
                                            java.math.BigDecimal unitPrice) {
         Long usageId = doRecordTransactional(config, caller, scene, usageSnapshot, latencyMs, success, errorMsg,
-            operatorId, idempotencyKey, false);
+            operatorId, idempotencyKey, ChargeMode.NONE, null, null, null, null);
         if (creditsToCharge != null && usageId != null) {
             // 同事务扣积分: deduct 内部已按订阅态/余量夹逼, 失效留 WARN、缺口进 remark;
             // operatorId=会话用户(dspro P1-1: DEDUCT 行 create_by 数据源, 双视角流水三件套)
@@ -206,16 +334,19 @@ public class AiBillingService {
 
     private Long doRecordTransactional(AiConfig config, String caller, String scene, AiTokenUsageSnapshot usageSnapshot,
                                        long latencyMs, boolean success, String errorMsg,
-                                       Long operatorId, String idempotencyKey, boolean chargeWallet) {
+                                       Long operatorId, String idempotencyKey, ChargeMode mode,
+                                       BigDecimal multiplier, String requestId, BigDecimal unitPriceSnapshot,
+                                       Long automationRunId) {
         // 重放短路: 同键已落过账(usage+ledger 同事务成功)则直接返回原 usageId——
         // 否则顺序重放会再插一条 usage 挂同一 ledger, 对账④金额不平(2026-10-05 设计期发现)
+        // 两层账本批：三种键都要查——纯钱包键 / 余额兜底钱包键 / 预付层积分键
         Long replayed = tenantWalletService.deductedBizIdByIdempotency(idempotencyKey);
-        if (replayed == null && !chargeWallet) {
-            // 积分模式: 钱包流水不含该键属常态, 改查积分流水(装饰器落账键=同键+":credit")
-            if (creditLedgerMapper.existsByIdempotencyKey(idempotencyKey + ":credit") > 0) {
-                log.info("[AiBilling] 积分模式幂等键重放短路: key={}", idempotencyKey);
-                return null;
-            }
+        if (replayed == null) {
+            replayed = tenantWalletService.deductedBizIdByIdempotency(idempotencyKey + ":wallet");
+        }
+        if (replayed == null && creditLedgerMapper.existsByIdempotencyKey(idempotencyKey + ":credit") > 0) {
+            log.info("[AiBilling] 积分/预付层幂等键重放短路: key={}", idempotencyKey);
+            return null;
         }
         if (replayed != null) {
             log.info("[AiBilling] 幂等键重放短路, 沿用原单据: key={} usageId={}", idempotencyKey, replayed);
@@ -255,29 +386,24 @@ public class AiBillingService {
         }
         String snapshot = billing.pricingSnapshot();
         if (success && billing.costAmount() != null && billing.costAmount().compareTo(BigDecimal.ZERO) > 0) {
-            if (!chargeWallet) {
-                // R5 积分模式: 只记单据不动钱包(扣的是积分池), 标记口径与 USD 分支区分
+            if (mode == ChargeMode.NONE) {
+                // R5 旧积分重载: 只记单据不动钱包(事务外由调用方扣积分), 标记口径与 USD 分支区分
                 snapshot = mergeSnapshotFlag(snapshot, "walletDeducted", false, "credits");
-            } else if (!"CNY".equalsIgnoreCase(billing.currency())) {
-                // 钱包单币种 CNY: 美元价直接扣=把美元当人民币花, 只记单据打免扣标记, 人工汇率结算
-                log.warn("[AiBilling] 非本币计费不入钱包(仅记 usage): tenant={} model={} currency={} cost={}",
-                    config.getTenantId(), config.getModelName(), billing.currency(), billing.costAmount());
-                snapshot = mergeSnapshotFlag(snapshot, "walletDeducted", false, "currency:" + billing.currency());
             } else {
-                try {
-                    // 坑68 同精度: 计算在 scale-8, 入钱包/流水前四舍五入一次到 scale-4,
-                    // 之后 wallet 扣减与 ledger 金额共用这一个值——两侧各自舍入会差尾数断链
-                    BigDecimal walletAmount = billing.costAmount().setScale(4, RoundingMode.HALF_UP);
-                    Long walletLedgerId = tenantWalletService.deductForAiUsageJoinTx(
-                        config.getTenantId(), walletAmount, mapCallerToServiceCode(caller),
-                        usage.getUsageId(), idempotencyKey);
-                    if (walletLedgerId != null) {
-                        usage.setWalletLedgerId(walletLedgerId);
-                    }
-                } catch (ServiceException insufficient) {
-                    // 余额不足: usage 照记(消费事实), 打免扣标记(对账不误报), 前置闸下轮拦
-                    log.warn("[AiBilling] 助手扣费余额不足 tenant={}: {}", config.getTenantId(), insufficient.getMessage());
-                    snapshot = mergeSnapshotFlag(snapshot, "walletDeducted", false, "insufficient");
+                ChargeOutcome outcome = settleLayers(config, usage, billing, idempotencyKey,
+                    requestId, multiplier, mode == ChargeMode.PREPAID, unitPriceSnapshot, automationRunId);
+                if (outcome.replayed()) {
+                    // 同事务内重放：不插 usage、不再扣钱包（ON CONFLICT 已吸收）
+                    return null;
+                }
+                if (outcome.walletLedgerId() != null) {
+                    usage.setWalletLedgerId(outcome.walletLedgerId());
+                }
+                if (outcome.falseReason() != null) {
+                    snapshot = mergeSnapshotFlag(snapshot, "walletDeducted", false, outcome.falseReason());
+                }
+                if (outcome.fallbackWallet()) {
+                    snapshot = mergeSnapshotFlag(snapshot, "walletFallback", true, "prepaid_exhausted");
                 }
             }
         }
