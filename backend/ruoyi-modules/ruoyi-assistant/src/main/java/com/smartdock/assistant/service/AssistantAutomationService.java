@@ -46,6 +46,8 @@ public class AssistantAutomationService {
     private final AutomationRunner runner;
     private final AutomationNotifier notifier;
     private final AutomationFailurePolicy failurePolicy;
+    /** 平台转向 B2：自动化引用了已关模块 → 暂停一次，不按失败计数 */
+    private final AutomationModuleGuard moduleGuard;
 
     // ---------------------------------------------------------------- 查询
 
@@ -178,6 +180,24 @@ public class AssistantAutomationService {
         if (runMapper.countRunning(tenantId, a.getId()) > 0) {
             throw new ServiceException("这条自动化正在运行，稍等它跑完", 409);
         }
+        // 平台转向 B2：引用了已关模块的自动化不许手动硬跑（执行面会把工具全拒掉，跑了也是白烧钱）。
+        // 还没被扫描器标暂停的，这里顺手标上并通知一次；模块已恢复但扫描还没轮到的，清暂停继续。
+        String closedModule = moduleGuard.firstClosedModule(tenantId, a.getUsedModules());
+        if (closedModule != null) {
+            if (!closedModule.equals(a.getPausedByModule())) {
+                LocalDateTime next = AutomationSchedule.next(now(), a.getScheduleType(),
+                    a.getScheduleTime(), a.getWeekdays());
+                if (automationMapper.markPaused(tenantId, a.getId(), closedModule, next) > 0) {
+                    notifier.modulePaused(a, closedModule);
+                }
+            }
+            throw new ServiceException(AutomationModuleGuard.pausedMessage(closedModule), 400);
+        }
+        if (a.getPausedByModule() != null) {
+            automationMapper.clearPaused(tenantId, a.getId(),
+                AutomationSchedule.next(now(), a.getScheduleType(), a.getScheduleTime(), a.getWeekdays()));
+            notifier.moduleResumed(a, a.getPausedByModule());
+        }
         LocalDateTime now = now();
         AutomationRun run = newRun(a, "MANUAL", now, now);
         if (runMapper.insertIgnore(run) == 0) {
@@ -227,6 +247,19 @@ public class AssistantAutomationService {
             LocalDateTime base = slot.isBefore(now.minus(AutomationSchedule.CATCH_UP_WINDOW)) ? now : slot;
             LocalDateTime next = AutomationSchedule.next(base, a.getScheduleType(),
                 a.getScheduleTime(), a.getWeekdays());
+            // 平台转向 B2（门禁 #26）：引用了已关模块 → 暂停一次，不执行、不计失败、不生成失败记录。
+            // markPaused 条件更新返回 1 才通知——同一次暂停在多实例/多轮扫描里只发一条。
+            String closedModule = moduleGuard.firstClosedModule(a.getTenantId(), a.getUsedModules());
+            if (closedModule != null) {
+                if (automationMapper.markPaused(a.getTenantId(), a.getId(), closedModule, next) > 0) {
+                    notifier.modulePaused(a, closedModule);
+                    log.info("[Automation] 模块 {} 已关闭，自动化 {} 暂停（不计失败）",
+                        closedModule, a.getId());
+                } else {
+                    automationMapper.advanceNextRun(a.getTenantId(), a.getId(), next);
+                }
+                continue;
+            }
             automationMapper.advanceNextRun(a.getTenantId(), a.getId(), next);
 
             boolean tooLate = slot.plus(AutomationSchedule.CATCH_UP_WINDOW).isBefore(now);
@@ -248,6 +281,29 @@ public class AssistantAutomationService {
             }
         }
         return out;
+    }
+
+    /**
+     * 模块恢复轮询（平台转向 B2）：每轮扫描把仍暂停的自建项再判一次，引用的模块全开了 →
+     * 清空 paused_by_module、按原开关重算下次、通知 owner 一次。{@code enabled} 保持用户原设置。
+     *
+     * @return 本轮恢复条数
+     */
+    public int resumeModules() {
+        int resumed = 0;
+        for (Automation a : automationMapper.selectPaused()) {
+            if (moduleGuard.firstClosedModule(a.getTenantId(), a.getUsedModules()) != null) {
+                continue;
+            }
+            LocalDateTime next = AutomationSchedule.next(now(), a.getScheduleType(),
+                a.getScheduleTime(), a.getWeekdays());
+            if (automationMapper.clearPaused(a.getTenantId(), a.getId(), next) > 0) {
+                notifier.moduleResumed(a, a.getPausedByModule());
+                resumed++;
+                log.info("[Automation] 模块已恢复，自动化 {} 恢复排程", a.getId());
+            }
+        }
+        return resumed;
     }
 
     /** 悬挂 RUNNING 收口：进程崩溃/超时，超过 15 分钟未结束记 FAILED 并计失败次数 */
@@ -406,6 +462,9 @@ public class AssistantAutomationService {
         vo.setScheduleTime(a.getScheduleTime());
         vo.setWeekdays(a.getWeekdays());
         vo.setMcpServers(a.getMcpServers());
+        // 平台转向 B2：前端据此显示「已暂停：模块未开启」
+        vo.setUsedModules(AutomationModuleGuard.parse(a.getUsedModules()));
+        vo.setPausedByModule(a.getPausedByModule());
         vo.setScheduleText(AutomationSchedule.describe(a.getScheduleType(), a.getScheduleTime(), a.getWeekdays()));
         boolean builtin = "1".equals(a.getBuiltin());
         // 内置项状态以租户配置为准（管理员在管理页改过也同步）

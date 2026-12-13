@@ -4337,6 +4337,54 @@ SET menu_ids = (
 WHERE regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*') && ARRAY['11920', '11927', '11936'];
 
 COMMIT;
+-- ===================== 2026-12-14_pivot_b2_automation_pause.sql =====================
+-- 2026-12-14 平台转向 B2 · 自动化引用了已关模块时暂停（工单 B2 §3，门禁 #26）
+--
+-- used_modules：这条自动化实际用过的业务模块（逗号分隔；NULL=还没用过）。
+-- paused_by_module：因为哪个模块关闭而暂停（NULL=没有暂停）；模块重开后由扫描器自动清空。
+-- 与 baseline/01_schema.sql 同步；可重复执行（ADD COLUMN IF NOT EXISTS）。
+--
+-- 回滚（按需）：ALTER TABLE public.automation DROP COLUMN IF EXISTS used_modules;
+--              ALTER TABLE public.automation DROP COLUMN IF EXISTS paused_by_module;
+
+BEGIN;
+
+ALTER TABLE public.automation ADD COLUMN IF NOT EXISTS used_modules character varying(120);
+ALTER TABLE public.automation ADD COLUMN IF NOT EXISTS paused_by_module character varying(32);
+
+COMMENT ON COLUMN public.automation.used_modules IS '实际用过的业务模块（逗号分隔；空=还没用过）';
+COMMENT ON COLUMN public.automation.paused_by_module IS '因该业务模块关闭而暂停（空=未暂停）';
+
+COMMIT;
+-- ===================== 2026-12-14_pivot_b2_skill_module.sql =====================
+-- 2026-12-14 平台转向 B2 · 技能跟模块开关（工单 B2 §5）
+--
+-- assistant_skill 增加 module_key：core=核心恒可见；mission 等五个业务模块关着时，
+-- 该技能不列出、不注入、不能自取（工具体执行面另有模块闸，技能不绕过工具闸）。
+-- 与 baseline/01_schema.sql 同步；可重复执行（列 IF NOT EXISTS，约束按名判存在）。
+--
+-- 回滚（按需）：ALTER TABLE public.assistant_skill DROP CONSTRAINT IF EXISTS ck_assistant_skill_module_key;
+--              ALTER TABLE public.assistant_skill DROP COLUMN IF EXISTS module_key;
+
+BEGIN;
+
+ALTER TABLE public.assistant_skill
+    ADD COLUMN IF NOT EXISTS module_key character varying(32) DEFAULT 'core'::character varying NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ck_assistant_skill_module_key'
+          AND conrelid = 'public.assistant_skill'::regclass
+    ) THEN
+        ALTER TABLE public.assistant_skill
+            ADD CONSTRAINT ck_assistant_skill_module_key
+            CHECK (module_key IN ('core', 'profile', 'billing', 'risk', 'mission', 'file_security'));
+    END IF;
+END $$;
+
+COMMIT;
 -- ===================== 2026-12-14_platform_pivot_module_gate.sql =====================
 -- 2026-12-14 平台转向 · 业务模块开关 + 部署形态（拍板板 v3.10.1 · STEP 0 状态与契约）
 --

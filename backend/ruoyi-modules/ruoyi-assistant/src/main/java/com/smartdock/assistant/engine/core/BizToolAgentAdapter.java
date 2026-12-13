@@ -4,9 +4,11 @@ import com.smartdock.assistant.spi.BizToolCall;
 import com.smartdock.assistant.spi.BizToolProvider;
 import com.smartdock.assistant.spi.BizToolResult;
 import com.smartdock.assistant.spi.BizToolSpec;
+import com.smartdock.shared.module.domain.ModuleGate;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.ToolBase;
 import io.agentscope.core.tool.ToolCallParam;
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.json.utils.JsonUtils;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import reactor.core.publisher.Mono;
@@ -29,6 +31,7 @@ import java.util.Set;
  *
  * @author smartdock
  */
+@Slf4j
 public class BizToolAgentAdapter extends ToolBase {
 
     /** JSON 序列化出口(默认框架 JsonUtils; 单测可替换——JsonUtils 静态依赖 Spring 上下文)。
@@ -42,9 +45,21 @@ public class BizToolAgentAdapter extends ToolBase {
     private final String threadId;
     /** 三批③：写操作审计挂钩（可空——null 时执行行为与无审计完全一致） */
     private final AssistantActionLedgerHook actionLedger;
+    /** 平台转向（2026-12-14）：模块闸；null=仅测试/旧路径（永远放行） */
+    private final ModuleGate moduleGate;
 
+    /**
+     * 旧 5 参构造：<b>仅测试 / 旧路径</b>——内部用「永远放行」的闸。
+     * 生产注册链（{@link ProviderToolRegistry}）一律走带 {@link ModuleGate} 的构造器。
+     */
     public BizToolAgentAdapter(BizToolProvider provider, BizToolSpec spec, ToolIdentity identity, String threadId,
                                AssistantActionLedgerHook actionLedger) {
+        this(provider, spec, identity, threadId, actionLedger, null);
+    }
+
+    /** 生产构造器：执行前按 provider 的模块归属再判一次（覆盖在途会话 / HITL 恢复 / 已确认未执行） */
+    public BizToolAgentAdapter(BizToolProvider provider, BizToolSpec spec, ToolIdentity identity, String threadId,
+                               AssistantActionLedgerHook actionLedger, ModuleGate moduleGate) {
         // ToolBase 9 参序: (name, description, inputSchema, readOnly, concurrencySafe, mcp, mcpName, externalTool, stateInjected)
         // 三审回修：description 空兜底""（ToolBase 对三参 requireNonNull，provider 漏配会让工具静默消失）；
         // concurrencySafe=false=有意从框架裸 AgentTool 默认并行收紧为串行（写类+HITL 天然逐个）
@@ -55,6 +70,7 @@ public class BizToolAgentAdapter extends ToolBase {
         this.identity = identity;
         this.threadId = threadId;
         this.actionLedger = actionLedger;
+        this.moduleGate = moduleGate;
     }
 
     @Override
@@ -100,6 +116,19 @@ public class BizToolAgentAdapter extends ToolBase {
      * {@link AssistantToolProgressConverter} 出网；取消与异常全兜底，进度失败不影响执行。
      */
     public ToolResultBlock doExecute(Map<String, Object> input, io.agentscope.core.tool.ToolEmitter emitter) {
+        // 平台转向（2026-12-14 · 计划 §3.4.3 第二层）：执行前再判一次模块状态。
+        // 这是唯一覆盖「在途会话 / HITL 恢复后真正执行 / 已确认未执行 / 模型硬调」的落点：
+        // 装配时模块还开着、执行前被关，provider.execute 一次都不调。
+        String moduleKey = provider.moduleKey() == null ? "" : provider.moduleKey().trim();
+        if (!moduleAllowed(moduleKey)) {
+            log.warn("[MODULE_TOOL_DENY] tenant={} user={} tool={} module={}",
+                identity.getTenantId(), identity.getUserId(), spec.getName(), moduleKey);
+            return ToolResultBlock.error(getName(), "该功能所属模块已关闭（模块：" + moduleKey + "）");
+        }
+        if (!moduleKey.isEmpty()) {
+            // 自动化运行（threadId=auto-*）记录「这条自动化实际用过哪个业务模块」，运行结束时落库
+            ModuleToolUsage.record(threadId, moduleKey);
+        }
         Long auditRow = (actionLedger == null || spec.isReadOnly()) ? null
             : actionLedger.open(spec.getName(), argsJsonOf(input));
         // 三审席1 P2：节拍器启动收进 try——池拒绝（理论窗口）也走错误块，审计行不留 EXECUTING 悬挂
@@ -182,6 +211,23 @@ public class BizToolAgentAdapter extends ToolBase {
     private static void stopProgressTicker(java.util.concurrent.ScheduledFuture<?> ticker) {
         if (ticker != null) {
             ticker.cancel(false);
+        }
+    }
+
+    /** 模块闸判定（空 key=核心恒放行；租户为空/状态读不出来=按关，fail-closed） */
+    private boolean moduleAllowed(String moduleKey) {
+        if (moduleKey.isEmpty() || moduleGate == null) {
+            return true;
+        }
+        if (identity.getTenantId() == null || identity.getTenantId().isBlank()) {
+            return false;
+        }
+        try {
+            return moduleGate.isEnabled(identity.getTenantId(), moduleKey);
+        } catch (Exception e) {
+            log.warn("[Assistant] 模块状态读取失败，工具执行按关闭处理 tenant={} tool={} module={}: {}",
+                identity.getTenantId(), spec.getName(), moduleKey, e.getMessage());
+            return false;
         }
     }
 

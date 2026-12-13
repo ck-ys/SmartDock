@@ -618,6 +618,7 @@ CREATE TABLE public.assistant_skill (
     min_role character varying(16) DEFAULT 'member'::character varying NOT NULL,
     body text NOT NULL,
     disabled smallint DEFAULT 0 NOT NULL,
+    module_key character varying(32) DEFAULT 'core'::character varying NOT NULL,
     create_by bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     update_by bigint,
@@ -638,6 +639,14 @@ ALTER TABLE ONLY public.assistant_skill
 --
 
 CREATE UNIQUE INDEX uk_assistant_skill_tenant ON public.assistant_skill (tenant_id, skill_id);
+
+--
+-- Name: ck_assistant_skill_module_key; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+-- 平台转向 B2（2026-12-14）：技能的所属业务模块，值域 = core + 五个模块 key。
+--
+
+ALTER TABLE ONLY public.assistant_skill
+    ADD CONSTRAINT ck_assistant_skill_module_key CHECK (((module_key)::text = ANY ((ARRAY['core'::character varying, 'profile'::character varying, 'billing'::character varying, 'risk'::character varying, 'mission'::character varying, 'file_security'::character varying])::text[])));
 
 
 --
@@ -793,6 +802,8 @@ CREATE TABLE public.automation (
     schedule_time character varying(5),
     weekdays character varying(20),
     mcp_servers character varying(500),
+    used_modules character varying(120),
+    paused_by_module character varying(32),
     time_zone character varying(40) DEFAULT 'Asia/Shanghai'::character varying NOT NULL,
     enabled character(1) DEFAULT '1'::bpchar NOT NULL,
     builtin character(1) DEFAULT '0'::bpchar NOT NULL,

@@ -89,6 +89,12 @@ public class ProfileToolProvider implements BizToolProvider {
         return "profile";
     }
 
+    /** 平台转向：画像域工具，画像模块关闭时整组不可见 / 不可执行 */
+    @Override
+    public String moduleKey() {
+        return "profile";
+    }
+
     @Override
     public List<BizToolSpec> tools() {
         BizToolSpec query = BizToolSpec.readOnly(TOOL_QUERY_SUBJECT, "查画像",

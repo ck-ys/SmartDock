@@ -73,6 +73,12 @@ public class AnalyticsToolProvider implements BizToolProvider {
         return "analytics";
     }
 
+    /** 平台转向：分析中心与画像同属 profile 模块，模块关闭时整组不可见 / 不可执行 */
+    @Override
+    public String moduleKey() {
+        return "profile";
+    }
+
     @Override
     public List<BizToolSpec> tools() {
         List<BizToolSpec> out = new ArrayList<>();

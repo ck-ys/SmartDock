@@ -80,6 +80,12 @@ public class AssistantAutonomySharedState {
         }
 
         @Override
+        public void invalidateApprovals(String threadId) {
+            shared.delete(approvedKey(threadId));
+            shared.increment(genKey(threadId), TTL);
+        }
+
+        @Override
         public void markRuleInstallPending(String threadId) {
             shared.setFlag(ruleKey(threadId), true, TTL);
         }

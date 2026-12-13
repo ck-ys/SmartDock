@@ -6,7 +6,9 @@ import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.domain.model.McpCallLog;
 import com.smartdock.assistant.domain.model.McpServer;
 import com.smartdock.assistant.mapper.McpCallLogMapper;
+import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.service.McpServerConfigService;
+import com.smartdock.assistant.support.McpGateTiers;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.utils.StringUtils;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -112,9 +114,9 @@ public class AssistantMcpController extends BaseController {
                 continue;
             }
             String override = gate == null ? null : gate.get("mcp:" + s.getServerName());
-            int effective = "off".equals(override) ? -1
-                : "admin".equals(override) ? com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_ADMIN
-                : com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_MEMBER;
+            // 平台转向 B2（2026-12-14）：未配默认档 = admin（外部服务高风险，owner-only），
+            // 与挂载处 / 矩阵页同一函数（McpGateTiers），不许再各写各的字面量
+            int effective = McpGateTiers.minRole(override);
             if (poisoned) {
                 effective = -1;
             }
@@ -123,7 +125,7 @@ public class AssistantMcpController extends BaseController {
             if (effective < 0) {
                 status = "off";
                 statusText = "已停用";
-            } else if (effective >= com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_ADMIN) {
+            } else if (effective >= ToolIdentity.LEVEL_ADMIN) {
                 status = "admin";
                 statusText = "管理员限定";
             } else {
@@ -131,7 +133,7 @@ public class AssistantMcpController extends BaseController {
                 statusText = "可用";
             }
             String who = effective < 0 ? "—"
-                : effective >= com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_ADMIN ? "管理员" : "成员";
+                : effective >= ToolIdentity.LEVEL_ADMIN ? "管理员" : "成员";
             rows.add(new McpMemberRow(s.getServerName(),
                 s.getDisplayName() == null || s.getDisplayName().isBlank() ? s.getServerName() : s.getDisplayName(),
                 s.getTransportType(), s.getReadOnly(), status, statusText, who,
