@@ -416,7 +416,7 @@
               @mouseenter="openProviderMenuOnHover"
               @keydown.right.stop.prevent="openProviderMenuFromKeyboard"
             >
-              <span class="plogo" :style="{ background: providerColor(viewProviderLabel) }">{{ initialOf(viewProviderLabel) }}</span>
+              <ProviderLogo :provider="viewProvider || viewProviderLabel" :size="16" />
               <span class="pname" :title="viewProviderLabel">{{ viewProviderLabel || '厂商' }}</span>
               <span v-if="viewProviderBadge" class="pbadge" :class="'b-' + viewProviderTone">{{ viewProviderBadge }}</span>
               <span v-if="choiceLoading" class="zspin" aria-label="模型列表加载中" />
@@ -563,7 +563,7 @@
                 data-provider-row
                 @click.stop="selectProviderView(g.provider)"
               >
-                <span class="plogo" :style="{ background: providerColor(g.label) }">{{ initialOf(g.label) }}</span>
+                <ProviderLogo :provider="g.provider" :size="16" />
                 <span class="pn" :title="g.label">{{ g.label }}</span>
                 <span v-if="providerBadgeOf(g.provider)" class="pbadge" :class="'b-' + providerToneOf(g.provider)">{{ providerBadgeOf(g.provider) }}</span>
                 <span class="pcount">{{ g.options.length }}</span>
@@ -744,7 +744,8 @@ import StatusCapsule from './StatusCapsule.vue';
 import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
-import { effortIndexFromPointer, filterPickerModels, initialOf, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
+import { effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
+import ProviderLogo from '@/components/ProviderLogo.vue';
 import { getAgentPrefs } from './prefsStore';
 import { globalHeaders } from '@/utils/request';
 import { listAssistantAttachments, registerAssistantAttachment, removeAssistantAttachment, type AssistantAttachmentItem } from '@/api/smartdock/assistant';
@@ -2361,16 +2362,6 @@ function providerBadgeOf(provider: string): string {
 }
 function providerToneOf(provider: string): ProviderTone {
   return providerBadgeOf(provider) === '免费' ? 'free' : 'paid';
-}
-/** 厂商 logo 底色（ZCode 每家一色；本仓按名称稳定取色，同一厂商永远同色，不引入配置） */
-const PROVIDER_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6', '#f97316'];
-function providerColor(name: string): string {
-  const s = String(name || '');
-  let h = 0;
-  for (let i = 0; i < s.length; i++) {
-    h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  }
-  return PROVIDER_COLORS[h % PROVIDER_COLORS.length];
 }
 const viewProviderBadge = computed(() => providerBadgeOf(viewProvider.value));
 const viewProviderTone = computed<ProviderTone>(() => providerToneOf(viewProvider.value));
@@ -4407,20 +4398,6 @@ html.dark .brow .btool.bicon.wbtn.on {
       outline: none;
       box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
     }
-  }
-  .plogo {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    border-radius: var(--dcs-radius-sm);
-    background: var(--el-color-primary);
-    color: #fff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 12px;
-    font-weight: 700;
-    line-height: 1;
   }
   .zprov .pname {
     min-width: 0;

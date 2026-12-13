@@ -4151,6 +4151,8 @@ UPDATE public.sys_menu SET menu_name = '写操作审计', order_num = 6 WHERE me
 --    WHERE provider='MAGPIE' AND (lower(label) LIKE '%magpie%' OR lower(remark) LIKE '%magpie%');
 --   UPDATE public.ai_config SET provider='CUSTOM'
 --    WHERE provider='MAGPIE' AND (lower(remark) LIKE '%magpie%' OR lower(model_name) LIKE '%magpie%');
+--   UPDATE public.ai_model_health h SET provider='CUSTOM' FROM public.ai_config c
+--    WHERE h.config_id=c.config_id AND c.provider='CUSTOM' AND h.provider='MAGPIE';
 
 UPDATE public.ai_provider_access
    SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
@@ -4161,6 +4163,15 @@ UPDATE public.ai_config
    SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
  WHERE provider = 'CUSTOM'
    AND (lower(remark) LIKE '%magpie%' OR lower(model_name) LIKE '%magpie%');
+
+-- 2026-12-13 补：健康巡检行冗余存 provider，配置迁完后同步，避免同一模型
+-- 在「连通状态」处仍被当成 CUSTOM。按 config_id 对齐，幂等。
+UPDATE public.ai_model_health h
+   SET provider = 'MAGPIE'
+  FROM public.ai_config c
+ WHERE h.config_id = c.config_id
+   AND h.provider = 'CUSTOM'
+   AND c.provider = 'MAGPIE';
 -- ===================== 2026-12-12_thinking_option_map.sql =====================
 -- 2026-12-12 思考参数 option-map：能力目录新增 option_map 列 + 9 行种子补表达式
 --
