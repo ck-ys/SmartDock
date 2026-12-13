@@ -45,6 +45,9 @@ public class AiModelCapability implements Serializable {
     /** 语义档→原生档 JSON 对象字符串，键 QUICK/BALANCED/DEEP */
     private String semanticMap;
 
+    /** 补丁表达式（照 ZCode optionSpecs.reasoningLevel.map；空=按 tier_kind+semantic_map 自动合成） */
+    private String optionMap;
+
     /** 上下文窗口（token；未核实可空，前端展示"目录带出"） */
     private Long contextWindow;
 

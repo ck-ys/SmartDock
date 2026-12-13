@@ -16,6 +16,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
@@ -126,11 +128,12 @@ class AiGatewayFacadeUnitTest {
         when(aiConfigService.resolveBackendConfig()).thenReturn(cfg);
         when(backendDefaultMapper.findBackendCallParams("000000"))
             .thenReturn(new AssistantBackendDefaultMapper.BackendCallParams(42L, "FAST", 2048));
-        AiCapabilityPort port = (t, p, m, tier) -> "FAST".equals(tier) ? "low" : null;
+        AiCapabilityPort port = (t, p, m, tier) ->
+            "FAST".equals(tier) ? Map.of("reasoning_effort", "low") : Map.of();
         when(capabilityPort.getIfAvailable()).thenReturn(port);
         when(factory.call(org.mockito.ArgumentMatchers.eq(cfg), org.mockito.ArgumentMatchers.eq("诊断"),
             org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq("PROFILE_DIAGNOSE"),
-            org.mockito.ArgumentMatchers.eq(new CallOverrides(2048, "low")))).thenReturn("诊断结果");
+            org.mockito.ArgumentMatchers.eq(new CallOverrides(2048, "low", null)))).thenReturn("诊断结果");
 
         AiChatResult result = gateway().chat(new AiChatCommand("诊断", false, Caller.PROFILE_DIAGNOSE));
 

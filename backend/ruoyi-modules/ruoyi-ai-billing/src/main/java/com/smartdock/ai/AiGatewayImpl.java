@@ -11,6 +11,9 @@ import com.smartdock.service.support.AiChatClientFactory.CallOverrides;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * AI 服务门面实现（2026-09-24 拍板 Q3:B；J 批一期 2026-10-08 两路解析统一走单点解析器）。
  *
@@ -105,18 +108,26 @@ public class AiGatewayImpl implements AiGateway {
                 return null;
             }
             String reasoningEffort = null;
+            Map<String, Object> extraBody = null;
             if (tierEnabled) {
                 AiCapabilityPort port = capabilityPort.getIfAvailable();
                 if (port != null) {
-                    // null=该档不注入(BALANCED/NONE/SWITCH 无通道)——空串显式清空,
-                    // 覆盖 ai_config 行可能配置的 reasoning_effort(槽语义优先)
-                    String resolved = port.resolveBackendReasoningEffort(
+                    // 2026-12-12 起端口返回完整补丁(option_map 表达式可写任意键);
+                    // 槽已选档时空补丁=显式清空行配置的 reasoning_effort(槽语义优先),
+                    // 其余键(thinking/enable_thinking/output_config…)走 extraBody
+                    Map<String, Object> patch = port.resolveBackendThinkingPatch(
                         config.getTenantId(), config.getProvider(), config.getModelName(),
                         params.thinkingTier());
-                    reasoningEffort = resolved == null ? "" : resolved;
+                    Object effort = patch == null ? null : patch.get("reasoning_effort");
+                    reasoningEffort = effort == null ? "" : String.valueOf(effort);
+                    if (patch != null && !patch.isEmpty()) {
+                        Map<String, Object> rest = new LinkedHashMap<>(patch);
+                        rest.remove("reasoning_effort");
+                        extraBody = rest.isEmpty() ? null : rest;
+                    }
                 }
             }
-            return new CallOverrides(params.maxTokens(), reasoningEffort);
+            return new CallOverrides(params.maxTokens(), reasoningEffort, extraBody);
         } catch (Exception e) {
             log.warn("[AiGateway] 后台槽参数解析失败按不覆盖处理 tenant={}: {}",
                 config.getTenantId(), e.getMessage());
