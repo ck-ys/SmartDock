@@ -1,6 +1,7 @@
 package com.smartdock.assistant.controller;
 
 import com.smartdock.assistant.service.AssistantUserQuotaService;
+import com.smartdock.aibilling.service.BillingGate;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.dev33.satoken.annotation.SaCheckPermission;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -56,6 +58,8 @@ public class AssistantStatusController extends BaseController {
 
     private final AssistantConfigService configService;
     private final AssistantDailyQuota dailyQuota;
+    /** 平台转向 §3.4.5：计费模块闸——关着时状态页给缺省值（额度不生效）并下发 billingEnabled=false */
+    private final BillingGate billingGate;
     /** 7C-1：会话与消息只读（按 thread 取会话 / 最新上下文 tokens / 压缩账单 7C-2 并入） */
     private final ConversationQueryService conversationQueryService;
     private final AssistantUserQuotaService quotaService;
@@ -189,6 +193,9 @@ public class AssistantStatusController extends BaseController {
     public R<Map<String, Object>> status(@RequestParam(required = false) String threadId) {
         String tenantId = LoginHelper.getTenantId();
         Long userId = LoginHelper.getUserId();
+        // 计费模块关着 = 限额明确旁路（plan §3.4.4）：状态页必须让前端能显示
+        // 「计费已关闭：用量照记，不扣费，限额不生效」，而不是继续报一套不生效的额度
+        boolean billingOpen = billingGate.isOpen(tenantId);
         AssistantConfigService.EffectiveConfig cfg = configService.effective(tenantId);
         // 业务批7 Q1：计费感知限额——订阅租户回合=UNLIMITED_ROUNDS、联网=套餐档位
         AssistantUserQuotaService.BillingAwareLimits limits =
@@ -199,16 +206,19 @@ public class AssistantStatusController extends BaseController {
         out.put("enabled", cfg.enabled());
         out.put("modelConfigured", cfg.enabled() && configService.modelConfigured(tenantId));
         out.put("degraded", configService.degraded());
+        out.put("billingEnabled", billingOpen);
         out.put("billingMode", limits.creditsMode() ? "credits" : "wallet");
         // glm53 P2-3 回修：积分三本账快照字段全删——前端实际数据源=my-summary（有完整
         // windowCap/Used/tankBalance），此处字段零消费纯属死数据；billingMode 保留（前端消费）。
-        out.put("dailyRoundLimitPerUser", limits.roundLimit());
-        out.put("dailyBudgetAmount", cfg.dailyBudgetAmount());
+        // 计费关 → 额度不生效：回合上限按「不限」下发，日预算缺省 0
+        int roundLimit = billingOpen ? limits.roundLimit() : AssistantUserQuotaService.UNLIMITED_ROUNDS;
+        out.put("dailyRoundLimitPerUser", roundLimit);
+        out.put("dailyBudgetAmount", billingOpen ? cfg.dailyBudgetAmount() : BigDecimal.ZERO);
         // 二站④ AU-53：记忆页按此判断空态（开=拉真数据，关=引导文案）
         out.put("memoryEnabled", "1".equals(cfg.memoryEnabled()));
         long used = dailyQuota.turnsUsed(tenantId, userId);
         out.put("turnsUsedToday", used);
-        out.put("remainingTurnsToday", Math.max(0, limits.roundLimit() - used));
+        out.put("remainingTurnsToday", Math.max(0, roundLimit - used));
         // 业务批3-③(#16)：禁用用户前端显示横幅/提示
         // 业务批3-④(#17)：联网已用/上限真值（Redis 计数 + 三层合成上限），前端状态弹窗联网行
         out.put("quotaDisabled", limits.disabled());
@@ -217,7 +227,7 @@ public class AssistantStatusController extends BaseController {
         // 额度三级管控批（2026-11-26 / Q8=3）：个人今日积分额度 + 上限是哪来的。
         // 只在积分模式下发（钱包模式没这个概念，下发会让状态卡凭空多一行）；
         // creditLimitSource 供前端写「个人设置 / 企业默认 / 套餐建议值 / 平台兜底」
-        if (limits.creditsMode()) {
+        if (billingOpen && limits.creditsMode()) {
             AssistantUserQuotaService.CreditLimit cl =
                 quotaService.creditLimit(tenantId, userId);
             out.put("creditLimit", cl.value());

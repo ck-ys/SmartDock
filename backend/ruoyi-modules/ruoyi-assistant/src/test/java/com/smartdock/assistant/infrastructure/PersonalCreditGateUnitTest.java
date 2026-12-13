@@ -1,6 +1,8 @@
 package com.smartdock.assistant.infrastructure;
 
+import com.smartdock.aibilling.service.BillingGate;
 import org.dromara.common.core.exception.ServiceException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,9 +42,18 @@ class PersonalCreditGateUnitTest {
 
     @Mock
     private JdbcTemplate jdbcTemplate;
+    /** 平台转向 §3.4.4：计费闸——本文件只测「计费开着」的既有口径，统一 stub 成开；
+     *  关闭旁路见 ruoyi-admin 的 B3 单测。 */
+    @Mock
+    private BillingGate billingGate;
+
+    @BeforeEach
+    void billingOpen() {
+        when(billingGate.isOpen(anyString())).thenReturn(true);
+    }
 
     private AssistantDailyQuota quota() {
-        return new AssistantDailyQuota(jdbcTemplate);
+        return new AssistantDailyQuota(jdbcTemplate, billingGate);
     }
 
     @Test

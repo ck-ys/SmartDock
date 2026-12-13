@@ -48,9 +48,10 @@ class ModuleEntryGuardTest {
     /** 扫描范围：这两个包前缀下的生产类是业务入口的候选。 */
     private static final List<String> SCAN_PACKAGE_PREFIXES = List.of("com.smartdock.", "org.dromara.web.");
 
-    /** 入口注解：方法级。 */
+    /** 入口注解：方法级。{@code TransactionalEventListener} 也算（事务提交后才触发的监听同样是后台入口；
+     *  主审 2026-12-14 补——原正则只认前缀完全相等的名字，这类监听以前扫不到）。 */
     private static final Pattern ENTRY_ANNOTATION = Pattern.compile(
-        "@(Scheduled|EventListener|Async|PostConstruct|JobExecutor)\\b");
+        "@(Scheduled|TransactionalEventListener|EventListener|Async|PostConstruct|JobExecutor)\\b");
 
     /** {@code @ModuleEntry} 的两种写法：ModuleKeys 常量或字符串字面量。 */
     private static final Pattern MODULE_ENTRY = Pattern.compile(
@@ -69,7 +70,8 @@ class ModuleEntryGuardTest {
 
     // ---------------------------------------------------------------- 三类名单
 
-    /** 已接闸：本单接的 11 条（@ModuleEntry(key) + 方法体真调 ModuleGate）。 */
+    /** 已接闸：17 条（@ModuleEntry(key) + 方法体真调 ModuleGate）——B1 接的 11 条画像 / 分析 / 任务摘要 /
+     *  风控事件入口，加 B3 接的 6 条计费入口（主审合并时从待接闸名单挪过来）。 */
     private static final Set<String> GATED_ENTRIES = Set.of(
         "com.smartdock.analytics.config.AnalyticsDailyBackfillJob#backfillRecentDays",
         "com.smartdock.analytics.engine.AnalyticsRollupTrigger#onEvent",
@@ -81,19 +83,19 @@ class ModuleEntryGuardTest {
         "com.smartdock.profile.engine.ProfileRecalcTrigger#onEvent",
         "com.smartdock.profile.monitor.ProfileSelfMonitorListener#onLogin",
         "com.smartdock.risk.service.RiskEventCollector#record",
-        "com.smartdock.assistant.service.AssistantDailyDigestJob#push");
-
-    /**
-     * 待接闸：本单不管、由 B3（计费 6 条）/ B4（文件安全 1 条）接。
-     * 这里的入口不许带 {@code @ModuleEntry}——接了闸必须从本名单删掉。
-     */
-    private static final Set<String> PENDING_ENTRIES = Set.of(
+        "com.smartdock.assistant.service.AssistantDailyDigestJob#push",
         "com.smartdock.service.support.CreditAlertScheduler#scanCreditState",
         "com.smartdock.service.support.CreditAlertScheduler#catchUpOnStartup",
         "com.smartdock.service.support.WalletAlertScheduler#scanLowBalance",
         "com.smartdock.service.support.WalletAlertScheduler#catchUpOnStartup",
         "com.smartdock.service.support.WalletReconcileJob#reconcile",
-        "org.dromara.web.adapter.WalletAlertNoticeAdapter#onWalletAlert",
+        "org.dromara.web.adapter.WalletAlertNoticeAdapter#onWalletAlert");
+
+    /**
+     * 待接闸：只剩文件安全 1 条，由 B4 接。
+     * 这里的入口不许带 {@code @ModuleEntry}——接了闸必须从本名单删掉（只减不增）。
+     */
+    private static final Set<String> PENDING_ENTRIES = Set.of(
         "org.dromara.web.adapter.FileReviewNoticeAdapter#onFileReviewRejected");
 
     /**
@@ -198,11 +200,11 @@ class ModuleEntryGuardTest {
         assertTrue(problems.isEmpty(),
             "这些后台入口没有登记（或登记方式不对）——要么补 @ModuleEntry + ModuleGate，要么进核心白名单，"
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
-        assertEquals(11, counts.getOrDefault(Verdict.GATED.name(), 0), "本单接闸入口数变了");
-        assertEquals(7, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
+        assertEquals(17, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
+        assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
         assertEquals(38, counts.getOrDefault(Verdict.CORE.name(), 0),
-            "核心入口数变了（B1 的熔断启动监听落地后应为 38）");
-        assertEquals(11 + 7 + 38, entries.size(), "扫描范围内的后台入口总数变了");
+            "核心入口数变了");
+        assertEquals(17 + 1 + 38, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test

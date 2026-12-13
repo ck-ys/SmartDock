@@ -83,6 +83,11 @@ public class BillingModelDecorator implements Model {
     private final TenantWalletService walletService;
     /** 模型价格服务(前置闸动态门槛: 按当前价估算本回合成本) */
     private final IAiModelPriceService priceService;
+    /**
+     * 平台转向 §3.4.4：实例创建时取一次的计费模块状态快照——本 run 的全部用量都按它记账，
+     * run 中途关模块不改变本次 run 的计费语义，也不会去碰空账本报错。
+     */
+    private final boolean billingOpenAtStart;
     /** 装饰器实例雪花号(每会话 agent 一个): 幂等键的实例段——seq 只在本实例内递增,
      * 没有实例段时新会话首笔(seq=1)会撞历史会话同键被重放短路=免费(坑73, E2E 实证) */
     private final long instanceId = com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
@@ -170,6 +175,8 @@ public class BillingModelDecorator implements Model {
         this.priceService = priceService;
         this.costLedger = costLedger;
         this.threadKey = threadKey;
+        // 平台转向：计费闸只在这里读一次（主链/侧车同一口径；侧车也在实例创建时定快照）
+        this.billingOpenAtStart = billingService.isBillingOpen(config.getTenantId());
     }
 
     /**
@@ -231,9 +238,11 @@ public class BillingModelDecorator implements Model {
 
     private Flux<ChatResponse> doStream(List<Msg> messages, List<ToolSchema> toolSchemas, GenerateOptions options) {
         int promptChars = countPromptChars(messages);
+        // 平台转向 §3.4.4：计费关 = 额度不生效（租户自带 Key），钱包/积分门槛整段不算；
+        // 用量照记（落 PAUSED），快照语义见 billingOpenAtStart
         // 三元门槛: 静态最低 0.01 + 欠费地板价 + 本回合估算成本(glm53 P2-2: 低余额免费敞口闭环)
-        BigDecimal turnFloor = currentFloor();
-        BigDecimal estimate = estimateTurnCost(promptChars);
+        BigDecimal turnFloor = billingOpenAtStart ? currentFloor() : BigDecimal.ZERO;
+        BigDecimal estimate = billingOpenAtStart ? estimateTurnCost(promptChars) : BigDecimal.ZERO;
         // 免费档(dspro 三审 P2): 无价行且按次单价 0(如 OPENCODE free 模型)——实扣恒 0 元,
         // 0.01 静态门槛会把零余额租户挡在免费模型外且话术误导「额度不足」; 欠费地板价同理不惩罚
         boolean zeroCostTier = estimate.signum() == 0;
@@ -242,7 +251,7 @@ public class BillingModelDecorator implements Model {
         // 业务批8 Q7 丁（2026-10-14）：判定锚点从"有无生效订阅"改为租户显式消费方式开关
         // consumeMode——返回 CREDIT 即保证有生效订阅（无订阅的 CREDIT 行会被派发口径
         // 自动回写 WALLET），钱包/积分双轨由租户自己掌握，订阅成功自动切积分、到期自动切回
-        boolean creditsMode = !zeroCostTier && creditService != null
+        boolean creditsMode = billingOpenAtStart && !zeroCostTier && creditService != null
             && "CREDIT".equals(creditService.consumeMode(config.getTenantId()));
         /**
          * 额度三级管控批（Q17=1）：<b>进门预检这一刻</b>就把倍率快照取好——结算写快照值。
@@ -260,7 +269,11 @@ public class BillingModelDecorator implements Model {
         }
         // lambda 里只能引 effectively-final——这里定成常量
         final java.math.BigDecimal multiplierSnapshot = snap;
-        if (!zeroCostTier) {
+        if (!billingOpenAtStart) {
+            // 计费模块关闭：不是「余额检查失败」，是限额明确旁路（plan §3.4.4）
+            log.info("[BILLING_BYPASS] tenant={} user={} reason=module_disabled",
+                config.getTenantId(), userId);
+        } else if (!zeroCostTier) {
             if (creditsMode) {
                 // 额度三级管控批（Q9=2）：调模型前再直查一次个人额度（进门那次可能已过很久，
                 // 或这一轮多调几次模型）。放在企业池 preGate 之前——先判「这个人」，再判「公司池」
@@ -443,14 +456,16 @@ public class BillingModelDecorator implements Model {
                     // 额度三级管控批（Q17=1）：把进门预检时取好的快照一并写进流水三列
                     billingService.recordTransactionalCredits(config, CALLER, scene, snapshot,
                         latencyMs, !failed, failed ? "model stream error" : null, userId, idempotencyKey,
-                        creditsToCharge, config.getModelName(), effectiveMultiplier, priceOf(snapshot));
+                        creditsToCharge, config.getModelName(), effectiveMultiplier, priceOf(snapshot),
+                        billingOpenAtStart);
                 } else {
                     billingService.recordTransactional(config, CALLER, scene, snapshot,
-                        latencyMs, !failed, failed ? "model stream error" : null, userId, idempotencyKey);
+                        latencyMs, !failed, failed ? "model stream error" : null, userId, idempotencyKey,
+                        billingOpenAtStart);
                 }
                 return null;
             });
-            if (!creditsMode && !failed && estimateTurnCost(promptChars).signum() != 0) {
+            if (billingOpenAtStart && !creditsMode && !failed && estimateTurnCost(promptChars).signum() != 0) {
                 // AU-04: 地板价只针对「正常完成但没扣到钱」(真欠费/非本币)——上游故障
                 // (timeout/5xx/流中断, failed=true)同样无 ledger, 但不是租户欠钱,
                 // 抬门槛=一次模型商故障惩罚全租户 7 天(话术还会误导「额度不足」);

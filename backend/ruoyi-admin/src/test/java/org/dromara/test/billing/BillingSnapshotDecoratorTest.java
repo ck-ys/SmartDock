@@ -1,0 +1,123 @@
+package org.dromara.test.billing;
+
+import com.smartdock.assistant.infrastructure.BillingModelDecorator;
+import com.smartdock.assistant.service.AssistantCostLedger;
+import com.smartdock.domain.AiConfig;
+import com.smartdock.service.IAiModelPriceService;
+import com.smartdock.service.support.AiBillingService;
+import com.smartdock.service.support.TenantWalletService;
+import io.agentscope.core.model.Model;
+import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.utils.SpringUtils;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+
+import java.math.BigDecimal;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * 平台转向 §3.4.4 / 工单 B3 §7-3：装饰器的「起点快照」语义。
+ *
+ * <p>钉三件事：① 创建时计费已关 → 钱包前置检查被跳过、落账开关传 false（PAUSED）；
+ * ② 创建时计费开、run 中途关 → 本 run 仍按 true（BILLED）落账；③ 计费开且余额不足 →
+ * 前置拦截照旧（旁路只针对「计费关」，不是把余额闸整个拆掉）。</p>
+ *
+ * @author smartdock
+ */
+@Tag("local")
+class BillingSnapshotDecoratorTest {
+
+    private static final String TENANT = "000000";
+    private static final long USER = 9100000001L;
+
+    private final AiBillingService billingService = mock(AiBillingService.class);
+    private final TenantWalletService walletService = mock(TenantWalletService.class);
+    private final IAiModelPriceService priceService = mock(IAiModelPriceService.class);
+    private final AssistantCostLedger costLedger = mock(AssistantCostLedger.class);
+    private final Model delegate = mock(Model.class);
+
+    @BeforeAll
+    static void seedTenantHelperContext() {
+        // 落账在 TenantHelper.dynamic 内执行，无 Spring 环境时动态租户读开关会炸；给最小环境
+        org.springframework.context.ConfigurableApplicationContext ctx =
+            org.mockito.Mockito.mock(org.springframework.context.ConfigurableApplicationContext.class);
+        org.springframework.core.env.ConfigurableEnvironment env =
+            org.mockito.Mockito.mock(org.springframework.core.env.ConfigurableEnvironment.class);
+        org.mockito.Mockito.when(env.getProperty("tenant.enable")).thenReturn("true");
+        org.mockito.Mockito.when(ctx.getEnvironment()).thenReturn(env);
+        org.mockito.Mockito.when(ctx.getBean(org.springframework.core.env.Environment.class)).thenReturn(env);
+        new SpringUtils().setApplicationContext(ctx);
+    }
+
+    private static AiConfig config() {
+        AiConfig config = new AiConfig();
+        config.setConfigId(7L);
+        config.setTenantId(TENANT);
+        config.setProvider("provider-a");
+        config.setModelName("model-a");
+        config.setBillingMode("FIXED_PER_CALL");
+        config.setUnitPricePerCall(new BigDecimal("0.02"));
+        return config;
+    }
+
+    private BillingModelDecorator decorator() {
+        return new BillingModelDecorator(delegate, config(), USER, billingService, walletService,
+            priceService, costLedger);
+    }
+
+    @Test
+    void 创建时计费已关_跳过余额检查并记PAUSED() {
+        when(billingService.isBillingOpen(TENANT)).thenReturn(false);
+        // 余额 0：若前置检查没被旁路，这里必然 Flux.error
+        when(walletService.availableBalanceOf(TENANT)).thenReturn(BigDecimal.ZERO);
+        when(delegate.stream(any(), any(), any())).thenReturn(Flux.empty());
+
+        decorator().stream(null, null, null).blockLast();
+
+        verify(billingService).recordTransactional(any(AiConfig.class), eq("ASSISTANT_CHAT"), anyString(),
+            any(), anyLong(), eq(true), isNull(), eq(USER), anyString(), eq(false));
+        verifyNoInteractions(walletService, priceService);
+    }
+
+    @Test
+    void 创建时计费开中途关闭_本run仍按BILLED落账() {
+        when(billingService.isBillingOpen(TENANT)).thenReturn(true);
+        when(walletService.availableBalanceOf(TENANT)).thenReturn(new BigDecimal("10.00"));
+        when(walletService.deductedBizIdByIdempotency(anyString())).thenReturn(null);
+        when(delegate.stream(any(), any(), any())).thenReturn(Flux.empty());
+        BillingModelDecorator decorator = decorator();
+        // 构造之后模块被关：起点快照已固定，本 run 语义不变
+        when(billingService.isBillingOpen(TENANT)).thenReturn(false);
+
+        decorator.stream(null, null, null).blockLast();
+
+        verify(billingService).recordTransactional(any(AiConfig.class), eq("ASSISTANT_CHAT"), anyString(),
+            any(), anyLong(), eq(true), isNull(), eq(USER), anyString(), eq(true));
+    }
+
+    @Test
+    void 创建时计费开且余额不足_前置检查照旧拦截() {
+        when(billingService.isBillingOpen(TENANT)).thenReturn(true);
+        when(walletService.availableBalanceOf(TENANT)).thenReturn(BigDecimal.ZERO);
+
+        assertThatThrownBy(() -> decorator().stream(null, null, null).blockLast())
+            .isInstanceOf(ServiceException.class)
+            .hasMessageContaining("额度不足");
+        verify(billingService, never()).recordTransactional(any(), anyString(), anyString(), any(),
+            anyLong(), anyBoolean(), any(), anyLong(), anyString(), anyBoolean());
+    }
+}

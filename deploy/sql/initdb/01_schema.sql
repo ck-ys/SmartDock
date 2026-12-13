@@ -328,7 +328,8 @@ CREATE TABLE public.ai_usage (
     pricing_snapshot text,
     cached_prompt_tokens integer,
     wallet_id bigint,
-    wallet_ledger_id bigint
+    wallet_ledger_id bigint,
+    billing_state character varying(16) DEFAULT 'BILLED'::character varying NOT NULL
 );
 
 
@@ -2799,6 +2800,13 @@ ALTER TABLE ONLY public.ai_provider_access
 ALTER TABLE ONLY public.ai_usage
     ADD CONSTRAINT pk_ai_usage PRIMARY KEY (usage_id);
 
+--
+-- Name: ai_usage ck_ai_usage_billing_state; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_usage
+    ADD CONSTRAINT ck_ai_usage_billing_state CHECK (billing_state IN ('BILLED', 'PAUSED', 'FREE'));
+
 
 --
 -- Name: assistant_announcement pk_assistant_announcement; Type: CONSTRAINT; Schema: public; Owner: -
@@ -3359,6 +3367,13 @@ CREATE INDEX idx_ai_model_price_source ON public.ai_model_price USING btree (ten
 --
 
 CREATE INDEX idx_ai_provider_access_tp ON public.ai_provider_access USING btree (tenant_id, provider) WHERE (del_flag = '0'::bpchar);
+
+
+--
+-- Name: idx_ai_usage_billing_state; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_ai_usage_billing_state ON public.ai_usage USING btree (billing_state, caller, tenant_id);
 
 
 --

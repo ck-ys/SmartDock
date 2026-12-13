@@ -3,6 +3,9 @@ package com.smartdock.service.support;
 import cn.hutool.core.util.StrUtil;
 import io.micrometer.observation.ObservationRegistry;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import com.smartdock.aibilling.service.BillingGate;
+import com.smartdock.aibilling.service.UsageRecorder;
 import org.dromara.common.core.exception.ServiceException;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.domain.vo.FallbackDecision;
@@ -37,6 +40,7 @@ import java.util.Map;
  *
  * @author smartdock
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class AiChatClientFactory {
@@ -49,8 +53,10 @@ public class AiChatClientFactory {
 
     /** Spring Retry 模板(模型调用重试) */
     private final RetryTemplate retryTemplate;
-    /** AI 计费服务(记录每次调用消耗) */
-    private final AiBillingService billingService;
+    /** 用量记账唯一门面(写 ai_usage; 计费模块关闭时落 PAUSED、不扣费) */
+    private final UsageRecorder usageRecorder;
+    /** 计费模块闸(关着时钱包预检与扣费整段旁路) */
+    private final BillingGate billingGate;
     /** 租户钱包服务(余额预检与扣费) */
     private final TenantWalletService tenantWalletService;
 
@@ -102,8 +108,13 @@ public class AiChatClientFactory {
                 + com.smartdock.enums.AiApiFormat.of(config.getApiFormat()).getLabel()
                 + "，对话主链仅支持 Chat Completions；请改用兼容端点，或仅用该格式做连通测试");
         }
-        // 钱包余额预检: 管理探测类调用跳过(不应被钱包阻塞)
-        if (!isWalletExempt(caller)) {
+        // 钱包余额预检: 管理探测类调用跳过(不应被钱包阻塞);
+        // 平台转向 §3.4.4: 计费模块关闭 = 不限额（租户自带 Key、平台不承担费用），整段旁路
+        boolean billingOpen = billingGate.isOpen(config.getTenantId());
+        if (!billingOpen) {
+            log.info("[BILLING_BYPASS] tenant={} caller={} reason=module_disabled", config.getTenantId(), caller);
+        }
+        if (billingOpen && !isWalletExempt(caller)) {
             String serviceCode = mapCallerToServiceCode(caller);
             FallbackDecision decision = tenantWalletService.checkSufficientOrFallback(
                 config.getTenantId(), serviceCode, null);
@@ -180,19 +191,19 @@ public class AiChatClientFactory {
             AiTokenUsageSnapshot usage = extractUsage(response);
             if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
                 if (bill) {
-                    billingService.record(config, caller, null, usage, latency, false, "AI模型未返回内容");
+                    usageRecorder.record(config, caller, null, usage, latency, false, "AI模型未返回内容");
                 }
                 throw new ServiceException("AI模型未返回内容");
             }
             String content = response.getResult().getOutput().getText();
             if (StrUtil.isBlank(content)) {
                 if (bill) {
-                    billingService.record(config, caller, null, usage, latency, false, "AI模型返回内容为空");
+                    usageRecorder.record(config, caller, null, usage, latency, false, "AI模型返回内容为空");
                 }
                 throw new ServiceException("AI模型返回内容为空");
             }
             if (bill) {
-                billingService.record(config, caller, null, usage, latency, true, null);
+                usageRecorder.record(config, caller, null, usage, latency, true, null);
             }
             return content;
         } catch (ServiceException e) {
@@ -200,7 +211,7 @@ public class AiChatClientFactory {
         } catch (Exception e) {
             long latency = System.currentTimeMillis() - start;
             if (bill) {
-                billingService.record(config, caller, null, latency, false, e.getMessage());
+                usageRecorder.record(config, caller, null, latency, false, e.getMessage());
             }
             throw new ServiceException("AI调用失败: " + e.getMessage());
         }
@@ -347,24 +358,24 @@ public class AiChatClientFactory {
             float[] vector = model.embed(new Document(text));
             long latency = System.currentTimeMillis() - start;
             if (vector == null || vector.length == 0) {
-                billingService.record(config, caller, null, null, latency, false, "Embedding模型未返回内容");
+                usageRecorder.record(config, caller, null, null, latency, false, "Embedding模型未返回内容");
                 throw new ServiceException("Embedding模型未返回内容");
             }
             // 维度校验: 防止 dimensions 参数未生效导致与 DDL 不符
             if (dimensions != null && dimensions > 0 && vector.length != dimensions) {
-                billingService.record(config, caller, null, null, latency, false,
+                usageRecorder.record(config, caller, null, null, latency, false,
                     "Embedding维度不匹配: 期望=" + dimensions + " 实际=" + vector.length);
                 throw new ServiceException("Embedding维度不匹配: 期望 " + dimensions + " 实际 " + vector.length
                     + "(检查模型是否支持该 dimensions 参数)");
             }
             // embedding 计费: 用法暂记 null (embed(Document) 不返回 token metadata, Phase 4 可优化查 ai_usage)
-            billingService.record(config, caller, null, null, latency, true, null);
+            usageRecorder.record(config, caller, null, null, latency, true, null);
             return vector;
         } catch (ServiceException e) {
             throw e;
         } catch (Exception e) {
             long latency = System.currentTimeMillis() - start;
-            billingService.record(config, caller, null, null, latency, false, e.getMessage());
+            usageRecorder.record(config, caller, null, null, latency, false, e.getMessage());
             throw new ServiceException("Embedding调用失败: " + e.getMessage());
         }
     }

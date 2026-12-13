@@ -61,7 +61,6 @@
     "ruoyi-modules/ruoyi-ai-billing/src/main/java/com/smartdock/service/impl/AiCreditServiceImpl.java|org.dromara.common.mybatis.core.page.TableDataInfo|2",
     "ruoyi-modules/ruoyi-ai-billing/src/main/java/com/smartdock/service/impl/AiModelPriceServiceImpl.java|org.dromara.common.core.utils.SpringUtils|1",
     "ruoyi-modules/ruoyi-ai-billing/src/main/java/com/smartdock/service/impl/AiProviderAccessServiceImpl.java|com.smartdock.enums.AiApiFormat|8",
-    "ruoyi-modules/ruoyi-ai-billing/src/main/java/com/smartdock/service/support/AiBillingService.java|com.smartdock.service.IAiCreditService|1",
     "ruoyi-modules/ruoyi-ai-billing/src/main/java/com/smartdock/service/support/AiBillingService.java|java.util.Date|5",
     "ruoyi-modules/ruoyi-ai-billing/src/main/java/com/smartdock/service/support/AiBillingService.java|java.util.List|2",
     "ruoyi-modules/ruoyi-ai-billing/src/main/java/com/smartdock/service/support/AiBillingService.java|java.util.Objects|1",
