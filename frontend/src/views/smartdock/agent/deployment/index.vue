@@ -21,9 +21,10 @@
 
         <div class="dep-banner">
           <IconSpan name="info" :size="14" />
-          <span
+          <span v-if="canChange"
             ><b>切换规则：</b>升级随时可做；降级只在还没有多成员 / 第二租户 / owner 之外角色时可用。降级只改显示，不删数据；不满足时按钮置灰并写明原因。</span
           >
+          <span v-else>形态由 owner 或平台超管调整；你能看到哪些管理入口，以当前形态为准。</span>
         </div>
 
         <div class="dep-grid">
@@ -59,7 +60,9 @@
           </article>
         </div>
 
-        <section class="dep-check" aria-label="降级检查">
+        <!-- 降级检查只给能改形态的人看：检查项里有「当前有几个租户」这类数字，成员改不了也不必看到
+             （2026-12-14 读图审查） -->
+        <section v-if="canChange" class="dep-check" aria-label="降级检查">
           <h2>降级检查</h2>
           <p class="dep-check-sub">降级只改显示，不删数据；以下条件全满足才可用。</p>
 
@@ -87,9 +90,8 @@
             </button>
             <p v-else-if="canChange" class="dep-check-reason">还不满足，先处理上面标红的项。</p>
           </template>
-
-          <p v-if="!canChange" class="dep-check-reason">只有 owner 或平台超管能改部署形态。</p>
         </section>
+        <p v-else class="dep-ro-note"><IconSpan name="lock" :size="14" /> 只有 owner 或平台超管能改部署形态。</p>
       </template>
     </main>
   </div>
@@ -520,6 +522,15 @@ html.dark .dep-ws {
 }
 .dep-check-reason {
   margin: 12px 0 0;
+  color: var(--mut);
+  font-size: 13px;
+}
+/* 成员（改不了形态）的一句话说明：没有检查面板时它单独占一行 */
+.dep-ro-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
   color: var(--mut);
   font-size: 13px;
 }

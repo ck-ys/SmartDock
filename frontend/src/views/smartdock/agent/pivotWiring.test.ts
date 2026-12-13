@@ -112,3 +112,58 @@ describe('根路径 = 默认首页：路由表与旧后台里的「回首页」�
     expect(source).not.toMatch(/router\.push\((['"])\/\1\)/);
   });
 });
+
+/**
+ * 读图审查回修（2026-12-14 第二轮）：三处「成员看到的比该看的多 / 主操作被顶到屏幕外」。
+ * 都是模板里的 v-if 与窄屏样式，纯函数够不着，读源码钉住；真机截图在 .workshop/evidence 里。
+ */
+describe('读图审查回修：只读视角与窄屏', () => {
+  const SRC = path.join(HERE, '..', '..', '..');
+  const read = (rel: string) => fs.readFileSync(path.join(SRC, rel), 'utf8');
+  const stripComments = (s: string) => s.replace(/<!--[\s\S]*?-->/g, '');
+
+  it('模块页（成员）：「复制申请话术」只给没开启的模块，状态格不再重复一遍徽章', () => {
+    const tpl = stripComments(read('views/smartdock/agent/modules/index.vue')).split('<style')[0];
+    // 状态格 = 「开关（能改的人）/ 只读分支」二选一的那一格；只读分支从它自己的 <template v-else> 起
+    const memberCell = /<div class="mod-cell mod-state-cell"[\s\S]*?<template v-else>([\s\S]*?)<\/template>/.exec(tpl);
+    expect(memberCell, '没找到成员视角的状态格').toBeDefined();
+    expect(memberCell![1]).toMatch(/<button v-if="!m\.enabled" class="mod-btn small"[^>]*>复制申请话术<\/button>/);
+    expect(memberCell![1]).not.toMatch(/mod-badge/);
+  });
+
+  it('模块页：「关闭全部业务」只有能开关的人才看得到（成员留着一行灰按钮没有意义）', () => {
+    const tpl = stripComments(read('views/smartdock/agent/modules/index.vue')).split('<style')[0];
+    const bulk = /<button[^>]*@click="onCloseAll"[^>]*>/.exec(tpl);
+    expect(bulk, '没找到「关闭全部业务」按钮').toBeDefined();
+    expect(bulk![0]).toMatch(/v-if="canEdit"/);
+    // 顶部提示条里「想一次关完，点『关闭全部业务』」是操作提示：按钮都不给看，提示也不该出现
+    const tip = /<template v-if="canEdit">([^<]*关闭全部业务[^<]*)<\/template>/.exec(tpl);
+    expect(tip, '提示条里没有包在 v-if="canEdit" 里的「关闭全部业务」那句').toBeDefined();
+  });
+
+  it('部署形态页（成员）：「降级检查」面板只给能改形态的人看——检查项里有租户数这类数字', () => {
+    const tpl = stripComments(read('views/smartdock/agent/deployment/index.vue')).split('<style')[0];
+    const section = /<section[^>]*class="dep-check"[^>]*>/.exec(tpl);
+    expect(section, '没找到降级检查面板').toBeDefined();
+    expect(section![0]).toMatch(/v-if="canChange"/);
+    expect(tpl).toMatch(/<p v-else class="dep-ro-note">/);
+  });
+
+  it('首启向导窄屏：当前形态那张卡排最前（它的按钮就是主操作「保持不变，继续」）', () => {
+    const style = read('components/SetupWizard/index.vue').split('<style')[1];
+    const narrow = style.slice(style.indexOf('@media (max-width: 900px)'));
+    expect(narrow, '没找到窄屏样式块').not.toBe('');
+    const rule = /\.setup-opt\.is-current\s*\{[^}]*\}/.exec(narrow);
+    expect(rule, '窄屏块里没有 .setup-opt.is-current 规则').toBeDefined();
+    expect(rule![0]).toMatch(/order:\s*-1/);
+  });
+
+  it('关闭弹窗写明「关了会发生什么」，并提示原因已预填（预填的那句是真实值，不是占位符）', () => {
+    const tpl = stripComments(read('views/smartdock/agent/modules/ReasonDialog.vue')).split('<style')[0];
+    const impact = /<p v-if="!open" class="mod-reason-impact">([\s\S]*?)<\/p>/.exec(tpl);
+    expect(impact, '没找到关闭后果说明').toBeDefined();
+    expect(impact![1]).toMatch(/数据不删/);
+    expect(impact![1]).toMatch(/重新打开/);
+    expect(tpl).toMatch(/已替你填了一句原因/);
+  });
+});

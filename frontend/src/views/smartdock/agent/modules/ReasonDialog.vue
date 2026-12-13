@@ -8,7 +8,12 @@
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
     <div class="mod-reason">
-      <p class="mod-reason-tip">写一句原因，会记进开关记录（2–64 个字）。</p>
+      <!-- 关闭前把后果说清楚（2026-12-14 读图审查）：只写「写一句原因」，用户不知道关了会发生什么 -->
+      <p v-if="!open" class="mod-reason-impact">
+        关闭后：相关的页面、菜单和助手工具会隐藏，数据不删、授权不取消。
+        <br />重新打开就恢复。
+      </p>
+      <p class="mod-reason-tip">已替你填了一句原因，可以直接改；会记进开关记录（2–64 个字）。</p>
       <el-input v-model="reason" maxlength="64" show-word-limit placeholder="例如：这个月先用起来" @keyup.enter="onConfirm" />
       <div class="mod-reason-quick">
         <button v-for="q in quick" :key="q" class="mod-reason-chip" type="button" @click="reason = q">
@@ -78,6 +83,13 @@ function onConfirm() {
   margin: 0;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+
+.mod-reason-impact {
+  margin: 0;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .mod-reason-quick {

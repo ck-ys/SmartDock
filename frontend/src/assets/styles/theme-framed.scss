@@ -1210,6 +1210,12 @@ html.dark .el-year-table td.current:not(.disabled) .el-date-table-cell__text {
   max-width: calc(100vw - 24px);
 }
 
+/* 深色：阴影令牌是 none，弹窗面（--app-surface）又与压暗后的页面几乎同色（2026-12-14 实测 1.14:1），
+   弹窗边界全靠猜。按卡片同一套发丝边描一圈（读图审查；全站弹窗通病，浅色不受影响） */
+html.dark .el-dialog {
+  border: var(--app-card-border);
+}
+
 .el-dialog__header {
   margin: 0;
   padding: 18px 24px 14px;

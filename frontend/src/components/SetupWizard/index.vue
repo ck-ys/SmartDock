@@ -382,6 +382,12 @@ html.dark .setup-mask {
   .setup-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* 窄屏三张卡竖排：把「当前形态」那张排到最前——它的按钮就是主操作「保持不变，继续」。
+     以前按 Solo / Shared / Org 的顺序排，当前是 Org 时主操作被顶到第三张卡，得先滚过两张
+     才能确认（2026-12-14 真机目检，390 宽） */
+  .setup-opt.is-current {
+    order: -1;
+  }
   .setup-opt {
     padding: 14px;
   }

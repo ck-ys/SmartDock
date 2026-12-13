@@ -16,13 +16,8 @@
               </el-dropdown-menu>
             </template>
           </el-dropdown>
-          <button
-            class="mod-btn"
-            type="button"
-            :disabled="!canEdit || enabledCount === 0"
-            :title="canEdit ? undefined : '只有 owner 或平台管理员能关闭'"
-            @click="onCloseAll"
-          >
+          <!-- 只有能开关的人才看得到这枚按钮；成员留着一行灰按钮没有意义（2026-12-14 读图审查） -->
+          <button v-if="canEdit" class="mod-btn" type="button" :disabled="enabledCount === 0" @click="onCloseAll">
             <IconSpan name="check" :size="13" /> 关闭全部业务
           </button>
           <button v-if="marketExists" class="mod-btn dark" type="button" @click="goMarket"><IconSpan name="plug" :size="13" /> 去扩展市场</button>
@@ -52,7 +47,9 @@
       <div class="mod-banner">
         <IconSpan name="info" :size="14" />
         <span>
-          开关即时生效，不需要重启。关闭模块不删表、不删授权；画像保留期清理在关闭期间暂停，重开后按保留期继续（到期历史会被清理）。老库升级后默认全部开着；想一次关完，点「关闭全部业务」，系统会按依赖顺序关、不留下起不来的组合。
+          开关即时生效，不需要重启。关闭模块不删表、不删授权；画像保留期清理在关闭期间暂停，重开后按保留期继续（到期历史会被清理）。
+          <!-- 后半句是给能开关的人看的操作提示（成员页上没有「关闭全部业务」按钮，2026-12-14 真机目检） -->
+          <template v-if="canEdit">老库升级后默认全部开着；想一次关完，点「关闭全部业务」，系统会按依赖顺序关、不留下起不来的组合。</template>
         </span>
       </div>
 
@@ -116,13 +113,17 @@
                 />
               </template>
               <template v-else>
-                <span class="mod-badge" :class="badgeClass(m)">{{ badgeOf(m) }}</span>
-                <button class="mod-link" type="button" @click="copyRequest(m)">复制申请话术</button>
+                <!-- 成员只读：只有没开启的模块才需要「申请」。开着的模块状态已经写在模块名旁的徽章上，
+                     这里不再重复一遍（2026-12-14 读图审查：同一行两个「已开启」、五个全开时还挂着「申请」按钮） -->
+                <button v-if="!m.enabled" class="mod-btn small" type="button" @click="copyRequest(m)">复制申请话术</button>
+                <span v-else class="mod-dash" aria-hidden="true">—</span>
               </template>
             </div>
 
             <div class="mod-cell mod-desc" role="cell">
               <span>{{ descOf(m) }}</span>
+              <!-- 已关闭的模块这里留空：状态已在模块名旁的徽章上；文件安全的徽章是「管理页关 · 审查开」，
+                   再补一句「已关闭」反而自相矛盾（2026-12-14 真机目检） -->
               <button v-if="m.enabled" class="mod-btn primary small" type="button" @click.stop="goUse(m)">去使用</button>
             </div>
           </div>
@@ -137,7 +138,7 @@
         </p>
         <p v-if="!canEdit" class="mod-note">
           <IconSpan name="info" :size="14" />
-          <span> 成员视角：{{ catalog?.editHint || '开关只读，由 owner 或平台管理员开启' }}。v1 不做审批流，复制申请话术发给 owner 即可。 </span>
+          <span> 成员视角：{{ catalog?.editHint || '开关只读，由 owner 或平台管理员开启' }}。v1 不做审批流：想用哪个没开的模块，点那一行的「复制申请话术」发给 owner 即可。 </span>
         </p>
 
         <section v-if="canAudit" class="mod-audit">
@@ -996,6 +997,13 @@ html.dark .mod-banner {
 }
 .mod-desc > span {
   min-width: 0;
+}
+/* 只读占位：成员视角下已开启模块的状态格（状态看模块名旁的徽章） */
+.mod-dash {
+  flex: none;
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .mod-note {
