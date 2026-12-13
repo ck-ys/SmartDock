@@ -4114,3 +4114,215 @@ SET menu_ids = (
 WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['11920', '11927'];
 
 COMMIT;
+-- ===================== 2026-12-12_b8_assistant_menu_reorder.sql =====================
+-- 2026-12-12 板 B8-1：AI 助手左侧菜单重排 + 统一命名（只改 menu_name / order_num）
+--
+-- 使用类在前（会话 / 记忆 / 文档）→ 配置类居中（能力 / 管理）→ 审计最后。
+-- 不动 path / component / perms / parent_id：路由与权限串保持原样，旧链接照旧可访问。
+-- 可重复执行（只按 menu_id 覆盖这两列）。
+--
+-- 回滚 SQL（原值反向更新；在同一个库执行即可恢复）：
+-- UPDATE public.sys_menu SET menu_name = 'AI助手会话', order_num = 1 WHERE menu_id = 11920;
+-- UPDATE public.sys_menu SET menu_name = '智能体能力', order_num = 2 WHERE menu_id = 12063;
+-- UPDATE public.sys_menu SET menu_name = '写操作审计', order_num = 3 WHERE menu_id = 11936;
+-- UPDATE public.sys_menu SET menu_name = '文档转换',   order_num = 4 WHERE menu_id = 11997;
+-- UPDATE public.sys_menu SET menu_name = 'AI助手管理', order_num = 5 WHERE menu_id = 11927;
+-- UPDATE public.sys_menu SET menu_name = 'AI助手记忆', order_num = 102 WHERE menu_id = 11928;
+
+UPDATE public.sys_menu SET menu_name = 'AI 助手会话', order_num = 1 WHERE menu_id = 11920;
+UPDATE public.sys_menu SET menu_name = 'AI 助手记忆', order_num = 2 WHERE menu_id = 11928;
+UPDATE public.sys_menu SET menu_name = '文档转换', order_num = 3 WHERE menu_id = 11997;
+UPDATE public.sys_menu SET menu_name = '智能体能力', order_num = 4 WHERE menu_id = 12063;
+UPDATE public.sys_menu SET menu_name = 'AI 助手管理', order_num = 5 WHERE menu_id = 11927;
+UPDATE public.sys_menu SET menu_name = '写操作审计', order_num = 6 WHERE menu_id = 11936;
+-- ===================== 2026-12-12_magpie_config_provider_unify.sql =====================
+-- 2026-12-12 Q4-1：把「Magpie 本地网关」的配置从 CUSTOM 统一迁到正式厂商 MAGPIE
+--
+-- 背景：拍板 20261212-q12-closeout-board.html Q4-1。2026-12-09 已把 Magpie 做成正式枚举
+--       （AiProvider.MAGPIE + 字典 ai_provider/MAGPIE），但历史配置仍以 provider='CUSTOM'
+--       保存，于是「AI 模型配置」左栏把它聚合到「自定义」，「AI 助手管理」按模型带出同一条，
+--       看起来像 Magpie 一页有一页没有。本迁移只改 provider 代码，不动地址/钥匙/模型名。
+--
+-- 匹配规则：只动 CUSTOM 且标签或备注里带 magpie 的行；不写死任何内网地址、租户或主键，
+--           可重复执行（第二次跑影响 0 行）。
+--
+-- 回滚（如需）：
+--   UPDATE public.ai_provider_access SET provider='CUSTOM'
+--    WHERE provider='MAGPIE' AND (lower(label) LIKE '%magpie%' OR lower(remark) LIKE '%magpie%');
+--   UPDATE public.ai_config SET provider='CUSTOM'
+--    WHERE provider='MAGPIE' AND (lower(remark) LIKE '%magpie%' OR lower(model_name) LIKE '%magpie%');
+
+UPDATE public.ai_provider_access
+   SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
+ WHERE provider = 'CUSTOM'
+   AND (lower(label) LIKE '%magpie%' OR lower(remark) LIKE '%magpie%');
+
+UPDATE public.ai_config
+   SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
+ WHERE provider = 'CUSTOM'
+   AND (lower(remark) LIKE '%magpie%' OR lower(model_name) LIKE '%magpie%');
+-- ===================== 2026-12-12_thinking_option_map.sql =====================
+-- 2026-12-12 思考参数 option-map：能力目录新增 option_map 列 + 9 行种子补表达式
+--
+-- 背景：拍板页 .workshop/plans/20261212-thinking-option-map-board.html（v2）Q1-1/Q5-1/Q8-1。
+--       原翻译层只有两条硬编码通道（TIERS→reasoning_effort / SWITCH→thinking.type），
+--       qwen 的 enable_thinking、step-5 的 output_config.effort、MiniMax 的
+--       thinking.type=adaptive 等都发不出去；平衡档还直接跳过。
+--       本批照本地 ZCode 的 optionSpecs.reasoningLevel.map：每行一段受限表达式，
+--       以原生档为唯一变量求值成任意 JSON 补丁。
+--
+-- 改动：① ai_model_capability 加可空列 option_map（空 = 由 tier_kind + semantic_map
+--         自动合成，等价旧行为，零行为变化）；
+--       ② 只给 6 种形状 / 9 行 SEED 写表达式：deepseek-v4 系（DEEPSEEK/OPENCODE）、
+--          qwen3.7 系（含 ^qwen.*$ 宽兜底）、step-5 系（STEPFUN/OPENCODE）、
+--          MiniMax-M3.1-Flash、OPENROUTER 的 ^deepseek/.*$。
+--
+-- 口径：只 UPDATE source='SEED' AND tenant_id='000000' 的固定 id 行；
+--       MANUAL 行（租户覆盖）一律不碰——它们留空时按自身 tier_kind+semantic_map
+--       自动合成（与今天行为一致），要改形状由租户在覆盖弹窗里填。
+--
+-- 可重复执行：ADD COLUMN IF NOT EXISTS + 按主键 UPDATE 同值（重复跑无副作用）。
+-- 注意：本文件只改结构与本批种子；新表的建表语句见 baseline/01_schema.sql。
+
+ALTER TABLE public.ai_model_capability
+    ADD COLUMN IF NOT EXISTS option_map text;
+
+-- DEEPSEEK ^deepseek-v4.*$：关思考只发 thinking.type=disabled；其余档同时发开关与档位
+UPDATE public.ai_model_capability SET option_map = 'reasoningLevel == "disabled" ? {"thinking":{"type":"disabled"}} : {"thinking":{"type":"enabled"},"reasoning_effort":reasoningLevel}'
+WHERE id = 2026100900000000101 AND source = 'SEED' AND tenant_id = '000000';
+
+-- DEEPSEEK ^deepseek.*$（宽兜底，同形状）
+UPDATE public.ai_model_capability SET option_map = 'reasoningLevel == "disabled" ? {"thinking":{"type":"disabled"}} : {"thinking":{"type":"enabled"},"reasoning_effort":reasoningLevel}'
+WHERE id = 2026100900000000102 AND source = 'SEED' AND tenant_id = '000000';
+
+-- OPENCODE ^deepseek-v4.*$（同形状）
+UPDATE public.ai_model_capability SET option_map = 'reasoningLevel == "disabled" ? {"thinking":{"type":"disabled"}} : {"thinking":{"type":"enabled"},"reasoning_effort":reasoningLevel}'
+WHERE id = 2026101200000000153 AND source = 'SEED' AND tenant_id = '000000';
+
+-- QWEN ^qwen3.7.*$：千问认 enable_thinking（布尔），不认 OpenAI 的 thinking.type
+UPDATE public.ai_model_capability SET option_map = '{"enable_thinking": reasoningLevel == "enabled"}'
+WHERE id = 2026100900000000141 AND source = 'SEED' AND tenant_id = '000000';
+
+-- QWEN ^qwen.*$（宽兜底，同形状）
+UPDATE public.ai_model_capability SET option_map = '{"enable_thinking": reasoningLevel == "enabled"}'
+WHERE id = 2026100900000000142 AND source = 'SEED' AND tenant_id = '000000';
+
+-- STEPFUN ^step-5.*$：档位藏在 output_config.effort 里
+UPDATE public.ai_model_capability SET option_map = '{"output_config": {"effort": reasoningLevel}}'
+WHERE id = 2026101200000000151 AND source = 'SEED' AND tenant_id = '000000';
+
+-- OPENCODE ^step-5.*$（同形状）
+UPDATE public.ai_model_capability SET option_map = '{"output_config": {"effort": reasoningLevel}}'
+WHERE id = 2026101200000000152 AND source = 'SEED' AND tenant_id = '000000';
+
+-- MINIMAX ^MiniMax-M3.1-Flash.*$：adaptive 开思考 + output_config.effort 定档
+UPDATE public.ai_model_capability SET option_map = '{"thinking": {"type": "adaptive"}, "output_config": {"effort": reasoningLevel}}'
+WHERE id = 2026100900000000121 AND source = 'SEED' AND tenant_id = '000000';
+
+-- OPENROUTER ^deepseek/.*$：关思考发 reasoning.enabled=false，其余发 reasoning.effort
+UPDATE public.ai_model_capability SET option_map = 'reasoningLevel == "disabled" ? {"reasoning":{"enabled":false}} : {"reasoning":{"effort":reasoningLevel}}'
+WHERE id = 2026101200000000161 AND source = 'SEED' AND tenant_id = '000000';
+-- ===================== 2026-12-13_agentscope_item_key_2048.sql =====================
+-- 2026-12-13：agentscope_store.item_key 由 varchar(255) 加宽到 varchar(2048)
+--
+-- 背景：AgentScope 的 PostgresDialect 建表字面量是 VARCHAR(2048)（上游 #3464 / 7d84cff0，
+--       2026-11-09；ckys3 与官方 2.1.0-beta2 都是），框架只校验列名、从不 ALTER 已有表。
+--       本仓 baseline 与正式库一直是 255。当前 WorkspaceManager 走 LocalFilesystem、
+--       agentscope_store 0 行，所以没炸；将来启用 JDBC 远端工作区 / harness JDBC 会话日志时，
+--       超过 255 字符的 key 会报 value too long for type character varying(255)。
+--
+-- 幂等：表或列不存在时跳过；列已是 2048 时 ALTER 为同类型空操作，可重复执行。
+-- 回滚（仅当没有超过 255 字符的 key 时可行；否则回滚会因截断失败，须先清理超长行）：
+--   ALTER TABLE agentscope.agentscope_store ALTER COLUMN item_key TYPE varchar(255);
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+          FROM information_schema.columns
+         WHERE table_schema = 'agentscope'
+           AND table_name = 'agentscope_store'
+           AND column_name = 'item_key'
+    ) THEN
+        ALTER TABLE agentscope.agentscope_store ALTER COLUMN item_key TYPE varchar(2048);
+    END IF;
+END $$;
+-- ===================== 2026-12-13_q1_assistant_menu_finalize.sql =====================
+-- 2026-12-13 板 Q1：AI 助手左侧菜单最终口径（四项短名 + 隐藏文档转换/审计）
+--
+-- 目标（拍板页 Q1-1）：
+--   会话 1 / 记忆 2 / 能力中心 4 / 管理 5；文档转换(11997) 与写操作审计(11936) 设 visible='1'（侧栏不显示，
+--   页面/路由/权限不动，直接链接照旧可用；文档转换从「管理 → 运行与存储」进入，审计从「能力中心 → 审计」进入）。
+--   只勾了 11936 的自定义角色/套餐也补 12063（否则审计入口随 11936 一起失联），但不连带补 11920（不白送 use 权限）；
+--   只勾 11997 的角色仍需另勾 11927「管理」才能从界面打开转换页（11997 只授超管，正常不会出现）。
+--   12 库当前缺 12063（智能体能力/能力中心），本迁移补齐菜单行 + role_menu + 11930 祖先 + 套餐 menu_ids。
+--
+-- 顺序：必须排在 2026-12-12_b8_assistant_menu_reorder.sql 之后（B8 只改名称/排序，本迁移覆盖为最终值）。
+-- 幂等：固定 menu_id + ON CONFLICT / 只按 menu_id 更新；可重复执行。
+--
+-- 回滚（按需，非自动）：
+--   UPDATE public.sys_menu SET menu_name='AI 助手会话', order_num=1 WHERE menu_id=11920;
+--   UPDATE public.sys_menu SET menu_name='AI 助手记忆', order_num=2 WHERE menu_id=11928;
+--   UPDATE public.sys_menu SET menu_name='智能体能力', order_num=4 WHERE menu_id=12063;
+--   UPDATE public.sys_menu SET menu_name='AI 助手管理', order_num=5 WHERE menu_id=11927;
+--   UPDATE public.sys_menu SET visible='0' WHERE menu_id IN (11997,11936);
+--   仅对「原本没有 12063」的库（如 12 测试栈）：DELETE FROM public.sys_role_menu WHERE menu_id=12063;
+--                                                         DELETE FROM public.sys_menu WHERE menu_id=12063;
+--   套餐 menu_ids 与 11920/11930 回填不自动回滚（只增不删，保留入口更安全；要撤需按执行前备份还原）。
+
+BEGIN;
+
+-- 1) 能力中心菜单行（12 缺；新基线/存量库已有 12063 时只覆盖名称/排序/更新时间，不动 path/component/perms 等列）
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES
+  (12063, '能力中心', 11930, 4, 'assistant-caps', 'smartdock/assistant/caps/index', NULL, '1', '0', 'C', '0', '0', 'smartdock:assistant:caps', 'component', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'Q1 能力中心：技能/工具/MCP/记忆/审计/自动化六节，?s= 直达')
+ON CONFLICT (menu_id) DO UPDATE SET
+  menu_name = EXCLUDED.menu_name,
+  order_num = EXCLUDED.order_num,
+  update_time = CURRENT_TIMESTAMP;
+
+-- 2) 四项短名 + 最终排序（B8 的「AI 助手…」前缀在这里去掉；11997/11936 保留 order，只隐藏）
+UPDATE public.sys_menu SET menu_name = '会话', order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11920;
+UPDATE public.sys_menu SET menu_name = '记忆', order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11928;
+UPDATE public.sys_menu SET menu_name = '管理', order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11927;
+UPDATE public.sys_menu SET visible = '1', update_time = CURRENT_TIMESTAMP WHERE menu_id IN (11997, 11936);
+
+-- 3) 授权链：先给「已有能力中心」的角色补会话入口（存量 12063 缺 11920 的库），
+--    再按 11920/11927/11936 补能力中心，最后补 11930 祖先。
+--    顺序不能反：若先补 12063，只勾 11936 的角色会被下面的 11920 反向补链白送 use 权限。
+--    （补链顺序与 2026-12-11_ui_batch3_caps_menu.sql 一致；本迁移多补 11936 分支与 11920 反向顺序；
+--    getRouters 从 parent_id=0 建树，缺 11930 整块会被丢弃）
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 11920
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 12063
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 12063
+FROM public.sys_role_menu rm
+WHERE rm.menu_id IN (11920, 11927, 11936)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 11930
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 12063
+ON CONFLICT DO NOTHING;
+
+-- 4) 租户套餐补链：新建租户/同步套餐按 menu_ids 原样复制，缺 12063/11930 会把上面授的权限整片丢掉。
+--    只含 11936 的套餐补 12063/11930（审计入口），不补 11920；11920 仍只跟随 11927（管理）出现。
+UPDATE public.sys_tenant_package p
+SET menu_ids = (
+  SELECT string_agg(DISTINCT x, ',')
+  FROM (
+    SELECT trim(unnest(regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*'))) AS x
+    UNION ALL SELECT '11930' WHERE regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*') && ARRAY['11920', '11927', '11936']
+    UNION ALL SELECT '12063' WHERE regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*') && ARRAY['11920', '11927', '11936']
+    UNION ALL SELECT '11920' WHERE regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*') && ARRAY['11927']
+  ) u
+  WHERE x <> ''
+)
+WHERE regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*') && ARRAY['11920', '11927', '11936'];
+
+COMMIT;

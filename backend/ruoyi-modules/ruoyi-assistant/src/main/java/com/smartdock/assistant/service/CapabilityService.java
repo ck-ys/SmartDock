@@ -5,6 +5,9 @@ import cn.hutool.json.JSONUtil;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.domain.model.AiModelCapability;
+import com.smartdock.assistant.engine.core.SemanticThinkingParams;
+import com.smartdock.assistant.engine.core.optionmap.OptionMap;
+import com.smartdock.assistant.engine.core.optionmap.OptionMapException;
 import com.smartdock.assistant.mapper.AiModelCapabilityMapper;
 import org.dromara.common.core.exception.ServiceException;
 import org.springframework.stereotype.Service;
@@ -41,6 +44,8 @@ public class CapabilityService {
         private List<String> tierValues = List.of();
         /** 语义档→原生档（FAST/BALANCED/DEEP；NONE=空） */
         private Map<String, String> semanticMap = Map.of();
+        /** 补丁表达式（照 ZCode reasoningLevel.map；空=按 tierKind+semanticMap 自动合成） */
+        private String optionMap;
         /** 上下文窗口（未核实=null，前端标"目录带出"） */
         private Long contextWindow;
         /** 单次回答最大输出 tokens（批C C2；未核实=null） */
@@ -67,6 +72,8 @@ public class CapabilityService {
         private List<String> tierValues;
         /** 键限定 FAST/BALANCED/DEEP，值须在 tierValues 内（服务层校验） */
         private Map<String, String> semanticMap;
+        /** 补丁表达式（可空）：空=从该模型的 SEED 行继承（继承不到则按能力类型自动合成） */
+        private String optionMap;
         private Long contextWindow;
         /** 单次回答最大输出 tokens（批C C2）。注意：null 落 MANUAL 行后会在 resolve 时
          *  遮蔽 SEED 目录值（MANUAL 整行替换语义，非逐列合并）——效果=不再限制/按模型默认 */
@@ -79,6 +86,55 @@ public class CapabilityService {
         private Boolean supportsVideo;
         /** 支持音频输入：语义同 {@link #supportsImage} */
         private Boolean supportsAudio;
+    }
+
+    /** 补丁表达式预览请求（覆盖弹窗的"三档预览"，保存前先看会发出什么） */
+    @Data
+    public static class OptionMapPreviewBo {
+        /** TIERS / SWITCH / NONE（表达式为空时按它自动合成预览） */
+        private String tierKind;
+        /** 与覆盖弹窗当前填的语义映射一致 */
+        private Map<String, String> semanticMap;
+        /** 表达式原文；空=预览自动合成结果 */
+        private String optionMap;
+    }
+
+    /** 预览结果：三档各自会发出去的补丁；不合法时 ok=false 并带字符位置 */
+    @Data
+    public static class OptionMapPreviewVo {
+        private boolean ok = true;
+        private String error;
+        /** 出错字符下标（0 起；无错为 null） */
+        private Integer errorOffset;
+        /** FAST/BALANCED/DEEP → 补丁对象（缺映射的档不出现） */
+        private Map<String, Map<String, Object>> previews = new LinkedHashMap<>();
+    }
+
+    /**
+     * 保存前三档预览（Q7-1）：用弹窗里当前的语义映射，把三个档各算一次"会发出去什么"。
+     * 表达式为空时预览自动合成结果——让运营看得出"留空"和"填了"的差别。
+     */
+    public OptionMapPreviewVo previewOptionMap(OptionMapPreviewBo bo) {
+        OptionMapPreviewVo vo = new OptionMapPreviewVo();
+        Map<String, String> map = bo.getSemanticMap() == null ? Map.of() : bo.getSemanticMap();
+        String expression = bo.getOptionMap();
+        for (String key : List.of("FAST", "BALANCED", "DEEP")) {
+            String nativeValue = map.get(key);
+            if (nativeValue == null || nativeValue.isBlank()) {
+                continue;
+            }
+            try {
+                vo.getPreviews().put(key, expression == null || expression.isBlank()
+                    ? SemanticThinkingParams.autoCompose(bo.getTierKind(), nativeValue)
+                    : OptionMap.evaluate(expression, nativeValue));
+            } catch (OptionMapException e) {
+                vo.setOk(false);
+                vo.setError(e.getMessage());
+                vo.setErrorOffset(e.getOffset() < 0 ? null : e.getOffset());
+                break;
+            }
+        }
+        return vo;
     }
 
     private static CapabilityVo buildFallback() {
@@ -120,6 +176,11 @@ public class CapabilityService {
         row.setTierKind(bo.getTierKind());
         row.setTierValues(bo.getTierValues() == null ? "[]" : JSONUtil.toJsonStr(bo.getTierValues()));
         row.setSemanticMap(bo.getSemanticMap() == null ? "{}" : JSONUtil.toJsonStr(bo.getSemanticMap()));
+        // 补丁表达式：显式填了用填的；留空则从 SEED 最优行继承——覆盖"maxTokens/上下文"这类
+        // 属性时不该把官方修好的思考形状悄悄退回自动合成（语义同 supports_* 的继承口径）
+        String inheritedOptionMap = seedBest == null ? null : seedBest.getOptionMap();
+        row.setOptionMap(bo.getOptionMap() == null || bo.getOptionMap().isBlank()
+            ? inheritedOptionMap : bo.getOptionMap().trim());
         row.setContextWindow(bo.getContextWindow());
         row.setMaxOutputTokens(bo.getMaxOutputTokens());
         // 业务批3-①（Q2A 2026-10-12）：supports_* 由弹窗三勾选框显式覆盖；未采集（null）
@@ -200,6 +261,16 @@ public class CapabilityService {
                 }
             }
         }
+        // 补丁表达式：保存前编译一次，语法/非法变量当场拒绝（Q7-1），错误带字符位置
+        if (bo.getOptionMap() != null && !bo.getOptionMap().isBlank()) {
+            try {
+                OptionMap.validate(bo.getOptionMap());
+            } catch (OptionMapException e) {
+                // 语法错带字符位置；"整条不是对象"这类没有具体位置，别硬编个"第 0 个字符"
+                String where = e.getOffset() < 0 ? "" : "（第 " + (e.getOffset() + 1) + " 个字符起）";
+                throw new ServiceException("补丁表达式不合法" + where + "：" + e.getMessage());
+            }
+        }
     }
 
     /** 纯解析逻辑（静态可单测）：候选行 → 最优命中 → VO；无命中回 FALLBACK */
@@ -212,6 +283,7 @@ public class CapabilityService {
         vo.setTierKind(best.getTierKind());
         vo.setTierValues(parseArray(best.getTierValues()));
         vo.setSemanticMap(parseMap(best.getSemanticMap()));
+        vo.setOptionMap(best.getOptionMap());
         vo.setContextWindow(best.getContextWindow());
         vo.setMaxOutputTokens(best.getMaxOutputTokens());
         vo.setSupportsImage(Boolean.TRUE.equals(best.getSupportsImage()));

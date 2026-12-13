@@ -2,7 +2,7 @@
   <div v-if="allowed" class="caps">
     <header class="caps-h">
       <div class="caps-ht">
-        <h1>智能体能力</h1>
+        <h1>能力中心</h1>
         <p>技能、工具、MCP、记忆、审计、自动化——一个地址六件事；改完对下一轮新会话生效。</p>
       </div>
       <span class="caps-scope">{{ scopeText }}</span>
@@ -123,7 +123,7 @@
               {{ f.label }}
             </button>
             <span class="sp" />
-            <el-button v-if="canConfig" size="small" @click="goAdminCaps">去管理台调开关</el-button>
+            <el-button v-if="canConfig" size="small" @click="goAdminCaps">去「管理」调开关</el-button>
           </div>
           <div v-if="toolsLoading" class="sec-note">正在读取工具清单…</div>
           <div v-else-if="toolsFailed" class="sec-note">工具清单没读出来——刷新页面再试。</div>
@@ -264,9 +264,9 @@
 
 <script setup lang="ts">
 /**
- * 智能体能力中心（2026-12-11 Q7 案 1）：/ai/assistant-caps?s=skills|tools|mcp|memory|audit|automation
- * 左栏六节；技能节在具备配置权时复用原管理台技能库编辑器（SkillLibrary），
- * 其余分节只做清单/入口，开关仍回管理台，避免两处都能改。
+ * 能力中心（2026-12-11 Q7 案 1；2026-12-13 Q1 改名）：/ai/assistant-caps?s=skills|tools|mcp|memory|audit|automation
+ * 左栏六节；技能节在具备配置权时复用原管理页技能库编辑器（SkillLibrary），
+ * 其余分节只做清单/入口，开关仍回「管理」，避免两处都能改。
  */
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';

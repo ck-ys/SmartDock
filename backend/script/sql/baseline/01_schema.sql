@@ -159,6 +159,7 @@ CREATE TABLE public.ai_model_capability (
     tier_kind character varying(10) NOT NULL,
     tier_values text,
     semantic_map text,
+    option_map text,
     context_window bigint,
     source character varying(10) DEFAULT 'SEED'::character varying NOT NULL,
     rule_order integer DEFAULT 100 NOT NULL,
@@ -4105,7 +4106,7 @@ CREATE TABLE agentscope.agentscope_snapshots (
 
 CREATE TABLE agentscope.agentscope_store (
     namespace_path character varying(2048) NOT NULL,
-    item_key character varying(255) NOT NULL,
+    item_key character varying(2048) NOT NULL,
     value_json text NOT NULL,
     version bigint NOT NULL,
     updated_at bigint NOT NULL

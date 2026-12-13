@@ -367,6 +367,13 @@ public class AssistantAgentFactory {
             // 官方预留通道：dynamicSkillsEnabled(false)=由我们子类接管技能动态段
             // （builder.skillRepository 自动装的是基类，读不到矩阵）
             .dynamicSkillsEnabled(false)
+            // Q12 升级回修（2026-12-12）：2.1.0-beta2 的 AGUI 处理器不再裁剪“本轮新消息”，
+            // 而前端每轮（含 HITL 补跑）都全量重传 [...history]；不注册这个框架中间件时，
+            // 请求里的历史会被 ReActAgent 整体 addAll 进 AgentState.context，第二轮起近似
+            // O(N²) 重复累积（实测 6 轮会话 state_data 241KB、首条用户消息重复 16 次）。
+            // 该中间件按 state 已有消息做指纹去重，只把新增消息交给 agent（ORDER=1000，
+            // 框架提供但 starter 不自动注册）。只在服务端持有会话的 agent 上注册。
+            .middleware(new io.agentscope.core.agui.middleware.InputMessageDeduplicationMiddleware())
             .middleware(new AssistantPlanGateMiddleware(planSignal,
                 name -> {
                     io.agentscope.core.tool.AgentTool t = toolkit.getTool(name);

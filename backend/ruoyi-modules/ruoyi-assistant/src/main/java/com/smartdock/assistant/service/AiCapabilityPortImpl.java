@@ -6,15 +6,17 @@ import com.smartdock.assistant.engine.core.SemanticThinkingParams;
 import com.smartdock.ai.AiCapabilityPort;
 import org.springframework.stereotype.Service;
 
+import java.util.Map;
+
 /**
- * {@link AiCapabilityPort} 实现（业务反馈 #14 追加 Q6-A，2026-10-16）：
- * 复用助手侧能力目录 + 语义档翻译，为 ai-billing 后台链提供 reasoning_effort 解析。
+ * {@link AiCapabilityPort} 实现（业务反馈 #14 追加 Q6-A，2026-10-16；2026-12-12 改补丁）。
+ * 复用助手侧能力目录 + 语义档翻译，为 ai-billing 后台链产出完整的请求体补丁。
  *
- * <p><b>SWITCH 模型诚实边界</b>：SemanticThinkingParams 对仅开关模型产出
- * thinking.type 通道（additionalBodyParam），而后台链是 Spring AI OpenAiChatOptions
- * （1.1.5 无 extra body/thinking 通道）——注入不进去。故本端口对 SWITCH 一律返回
- * null（不注入=沿用服务端默认），画像设置弹窗已注明"仅开关模型的思考参数暂不生效"。
- * TIERS 走 reasoning_effort 全支持；NONE 永不注入。</p>
+ * <p>2026-12-12 前的注释写着"后台链是 Spring AI OpenAiChatOptions，1.1.5 无 extra body，
+ * 故 SWITCH 一律返回 null"——这个结论已被 jar 实测推翻：{@code OpenAiChatOptions} 有
+ * {@code getExtraBody/setExtraBody}，{@code ChatCompletionRequest} 末尾的 extraBody 带
+ * {@code @JsonAnyGetter} 会展平进请求体。本实现因此不再对 SWITCH 截断，直接返回整个补丁。
+ * TIERS/SWITCH/NONE 的差异全部收敛在 {@link SemanticThinkingParams} 一处。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -23,8 +25,8 @@ public class AiCapabilityPortImpl implements AiCapabilityPort {
     private final CapabilityService capabilityService;
 
     @Override
-    public String resolveBackendReasoningEffort(String tenantId, String provider, String modelName,
-                                                String semanticTier) {
+    public Map<String, Object> resolveBackendThinkingPatch(String tenantId, String provider,
+                                                           String modelName, String semanticTier) {
         if (semanticTier == null || semanticTier.isBlank()) {
             return null;
         }
@@ -35,8 +37,6 @@ public class AiCapabilityPortImpl implements AiCapabilityPort {
             case "DEEP" -> AssistantThinkingTierHolder.TIER_DEEP;
             default -> AssistantThinkingTierHolder.TIER_BALANCED;
         };
-        SemanticThinkingParams.Params params = SemanticThinkingParams.build(cap, tier);
-        // Params.thinkingType=SWITCH 通道, 后台链无通道注入不了——只回 reasoningEffort
-        return params.reasoningEffort();
+        return SemanticThinkingParams.build(cap, tier);
     }
 }
