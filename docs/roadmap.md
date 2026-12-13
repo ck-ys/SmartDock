@@ -1,6 +1,6 @@
 # 路线图
 
-> 最后更新：2026-12-11
+> 最后更新：2026-12-13
 >
 > **这不是承诺书。** 「在讨论」一档随时可能被否掉；只有「已完成」是既成事实。
 > 想知道每个关键口径**为什么**定成现在这样，看 [设计取舍](design-decisions.md)。
@@ -31,6 +31,7 @@
 
 | 批次 | 内容 |
 |---|---|
+| 思考参数映射 option-map（2026-12-12）| 移植 ZCode 的「原生档值 → 请求体补丁」：能力表加 `option_map` 表达式列（9 行种子 = 5 段表达式，其余留空自动合成）；**BALANCED 从此显式下发**语义值（行为变更，测试钉住）；助手链与后台链都按补丁拆「原生字段 + 其余键」注入；前端覆盖弹窗加「请求体补丁（高级）」折叠区与三档预览、错误带字符位置。门禁：后端 local 521（红队 8 条环境依赖另跑绿）/ dev 146 / p0probe Au03 9 条 / 架构 17，前端 715 + build；活体已验（正式库备份后执行迁移，验完复原）。**已实现（分支 `feat/thinking-option-map` 已推送，等合并；合并发布时需执行增量迁移）** |
 | 介绍页视觉增强（2026-12-11）| 10 题全按推荐落地：README 新增「一张图看懂」产品全景、三条关键流程（HITL / 沙箱 / 部署拓扑）与同类项目对照表；能力长清单折进 11 处 `details`（一条没删）；5 张旧图重画 + 4 张新增，共 9 张图 18 个明暗 SVG（源 `docs/diagrams-src/`，`node docs/diagrams-src/build.mjs` 可重建）；`docs/diagrams.html` 4→9 卡，每卡加「看什么」与「回章节」；`README.en.md` 同步首屏三节；新增 `scripts/check-readme-visuals.mjs`（图片存在 / 明暗成对 / alt / 锚点 / 折叠成对，已做 3 次变红）。可见 658→454 行（非空 478→328），首图按行 57.5%→6.1%（按渲染像素 48.0%→7.1%），860/1012 亮暗四档 0 溢出、0 console error。**已完成（已合并 `68ae6bf`，随 `df342ac` 推送）** |
 | README 介绍重写（2026-12-10）| 8 题回执全按推荐落地：首屏改「智能体工作台优先」（能力分组 + hero + 最短路径 + 状态条）、目录重排（快速开始提到第 2 节）、快速开始拆 Linux / Windows、沙箱只留速览并链 `docs/sandbox.md`、测试数改为命令 + 最近验证日期；新增 `README.en.md`（105 行）与顶部语言切换；4 张 SVG 的 AgentScope `2.0.4`→`2.1.0-ckys3`、PostgreSQL `14+`→`17`；Gitee 与 GitHub 两个仓库简介同步改为工作台口径。门禁：60 个本地链接全通、11 个锚点全中、1440/390 零溢出、23 张本地图全载、0 console error。**已完成（已合并 `37f831e`，已推送）。** |
 | 本机沙箱部署 + 开源文档（2026-12-10）| Q1–Q7 按推荐落地：OpenSandbox server `release-1.1.0` 跑在本机 Docker 默认 bridge、发布 `0.0.0.0:8080`（Windows 防火墙只挡局域网入站），后端仍原生 8090、PG/Redis 继续用 131；宿主目录 `E:\smartdock-sandbox` 三处对齐；execd `release-1.3.0`、tools `smartdock-tools:1.0` 按本机 digest 钉死；活体验收三步体检全绿 + echo / 文件往返 / 六道墙（断网 ✗、只读根 ✗ 如实保留），与 12 测试机形态对照。Q7 文档：新增 `docs/sandbox.md`（Windows/Linux 双栏、`eip`、防火墙、升级卸载、排错、验收清单）、README「运行环境（沙箱）」速览、`docs/deploy.md` / `docs/usage.md` / `deploy/opensandbox/README.md` 回链；默认 compose 的 internal `tools_net` 口径改为「未按新口径验证」，文档改走 bridge override。**已完成（已合并 `04601be`）**；S1–S3（正式库迁移 / 「不联网」文案 / 强拆活体证据）在下一行波 C 收口 |
