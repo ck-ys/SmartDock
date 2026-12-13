@@ -9,6 +9,7 @@ import com.smartdock.service.support.TenantWalletService;
 import io.agentscope.core.model.Model;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.utils.SpringUtils;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -51,7 +52,7 @@ class BillingSnapshotDecoratorTest {
     private final Model delegate = mock(Model.class);
 
     @BeforeAll
-    static void seedTenantHelperContext() {
+    static void seedTenantHelperContext() throws Exception {
         // 落账在 TenantHelper.dynamic 内执行，无 Spring 环境时动态租户读开关会炸；给最小环境
         org.springframework.context.ConfigurableApplicationContext ctx =
             org.mockito.Mockito.mock(org.springframework.context.ConfigurableApplicationContext.class);
@@ -61,6 +62,39 @@ class BillingSnapshotDecoratorTest {
         org.mockito.Mockito.when(ctx.getEnvironment()).thenReturn(env);
         org.mockito.Mockito.when(ctx.getBean(org.springframework.core.env.Environment.class)).thenReturn(env);
         new SpringUtils().setApplicationContext(ctx);
+        // 同一个 JVM 里先跑过 @SpringBootTest（没连上库、容器起了一半）时，hutool 的静态 Bean 工厂还指着那个残缺容器，
+        // 而且它比上面这份 applicationContext 优先：RedisUtils 静态初始化去里面拿 RedissonClient 会抛
+        // ExceptionInInitializerError——是 Error，生产代码里的 catch (Exception) 接不住。
+        // 本类单独跑绿、跟着红队测试跑就红（2026-12-14 主审全量门禁实测）。测试期间把它清掉，走完再还回去
+        factoryBefore = FACTORY_FIELD.get(null);
+        FACTORY_FIELD.set(null, null);
+        Class.forName("org.dromara.common.redis.utils.RedisUtils");
+    }
+
+    @AfterAll
+    static void restoreBeanFactory() throws Exception {
+        FACTORY_FIELD.set(null, factoryBefore);
+    }
+
+    /** hutool SpringUtil 里那个静态 Bean 工厂：测试前来的是什么、走的时候还回去（同一个 JVM 里别的测试可能正用着） */
+    private static final java.lang.reflect.Field FACTORY_FIELD = factoryField();
+
+    private static Object factoryBefore;
+
+    static {
+        if (FACTORY_FIELD == null) {
+            throw new IllegalStateException("找不到 hutool SpringUtil.beanFactory：升级 hutool 后要跟着改这个测试");
+        }
+    }
+
+    private static java.lang.reflect.Field factoryField() {
+        try {
+            java.lang.reflect.Field f = cn.hutool.extra.spring.SpringUtil.class.getDeclaredField("beanFactory");
+            f.setAccessible(true);
+            return f;
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
     }
 
     private static AiConfig config() {
