@@ -9,6 +9,8 @@ import cn.hutool.crypto.digest.BCrypt;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.module.service.TenantCoreProvisioners;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.constant.CacheNames;
 import org.dromara.common.core.constant.Constants;
@@ -58,6 +60,8 @@ public class SysTenantServiceImpl implements ISysTenantService {
     private final SysDictDataMapper dictDataMapper;
     private final SysConfigMapper configMapper;
     private final List<TenantProvisioningHandler> tenantProvisioningHandlers;
+    private final TenantCoreProvisioners tenantCoreProvisioners;
+    private final DeploymentService deploymentService;
 
     /**
      * 查询租户
@@ -119,6 +123,8 @@ public class SysTenantServiceImpl implements ISysTenantService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Boolean insertByBo(SysTenantBo bo) {
+        // 与「改部署形态」互斥：改形态时数的租户数，不能被同时建的租户穿过去（形态锁，事务结束自动放开）
+        deploymentService.lockMode();
         SysTenant add = MapstructUtils.convert(bo, SysTenant.class);
 
         // 获取所有租户编号
@@ -133,6 +139,9 @@ public class SysTenantServiceImpl implements ISysTenantService {
             throw new ServiceException("创建租户失败");
         }
         bo.setId(add.getId());
+
+        // 核心数据先行：模块开关五行（全关）这一类不随业务模块开关走的初始化；业务模块自己的种子走下面的业务钩子
+        tenantCoreProvisioners.runAll(tenantId);
 
         // 根据套餐创建角色
         Long roleId = createTenantRole(tenantId, bo.getPackageId());

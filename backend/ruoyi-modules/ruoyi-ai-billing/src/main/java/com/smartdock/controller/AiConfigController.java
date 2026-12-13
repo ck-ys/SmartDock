@@ -34,6 +34,7 @@ import com.smartdock.service.IAiConfigService;
 import com.smartdock.service.IAiProviderAccessService;
 import com.smartdock.service.support.AiPriceAutoDetectService;
 import com.smartdock.domain.vo.AiPriceDetectResult;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.dromara.system.domain.bo.SysDictDataBo;
 import org.dromara.system.domain.vo.SysDictDataVo;
 import org.dromara.system.service.ISysDictDataService;
@@ -61,6 +62,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/ai-config")
+@ModuleEndpoint("core")
 public class AiConfigController extends BaseController {
 
     private final IAiConfigService aiConfigService;

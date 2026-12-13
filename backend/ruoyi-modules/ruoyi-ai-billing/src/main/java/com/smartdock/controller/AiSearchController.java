@@ -21,6 +21,7 @@ import com.smartdock.domain.vo.AiSearchBalanceVo;
 import com.smartdock.domain.vo.AiSearchProviderVo;
 import com.smartdock.domain.vo.AiSearchServiceVo;
 import com.smartdock.service.IAiSearchService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 
 import java.util.List;
 
@@ -37,6 +38,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/ai-search")
+@ModuleEndpoint("core")
 public class AiSearchController extends BaseController {
 
     private final IAiSearchService searchService;

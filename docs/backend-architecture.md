@@ -1332,16 +1332,16 @@ AutomationRunner.run
 | 风控 risk | `risk_event`、`risk_rule`、`risk_whitelist`、`risk_action`、`profile_review`、`captcha_log`、`sensitive_word`、`word_fp_feedback` | 全部带 `tenant_id` |
 | 计费 ai-billing | `ai_config`、`ai_model_price`、`ai_usage`、`ai_provider_access`、`ai_model_health`、`tenant_wallet`、`tenant_wallet_ledger`、`tenant_billing_mode`、`ai_credit_*`、`service_charge_rule`、`wallet_payment_order`、`wallet_alert_state`、`ai_doc_domain` | `ai_credit_plan` 是全局套餐表 |
 | 文件安全 file-security | `file_review`、`file_review_config`、`file_guard_log` | 全部带 `tenant_id` |
-| 系统 system | `sys_user`、`sys_role`、`sys_dept`、`sys_post`、`sys_config`、`sys_dict_*`、`sys_notice`、`sys_oss`、`sys_social`、`sys_logininfor`、`sys_oper_log` | `sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、关联表是全局表 |
+| 系统 system | `sys_user`、`sys_role`、`sys_dept`、`sys_post`、`sys_config`、`sys_dict_*`、`sys_notice`、`sys_oss`、`sys_social`、`sys_logininfor`、`sys_oper_log`、`sys_module`、`sys_module_audit` | `sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_deployment`（部署形态，全局单行）、关联表是全局表 |
 | 助手 assistant | `assistant_conversation`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log` | 另有 `agentscope.*` 三张状态表 |
 | Agent 状态 | `agentscope.agentscope_sessions`、`agentscope.agentscope_snapshots`、`agentscope.agentscope_store` | 独立 schema，AgentScope 框架读写 |
 
-> 规模口径：`backend/script/sql/baseline/` 下有 112 条 `CREATE TABLE`（`01_schema.sql` 105 + `07_analytics.sql` 7）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
+> 规模口径：`backend/script/sql/baseline/` 下有 129 条 `CREATE TABLE`（`01_schema.sql` 122 + `07_analytics.sql` 7）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
 
 ### 6.2 租户隔离的三条规则
 
 1. **业务表带 `tenant_id`**：MyBatis-Plus 的 `TenantLineInnerInterceptor` 自动注入条件。
-2. **全局表在 `tenant.excludes` 里显式排除**：`sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_role_menu`、`sys_user_role`、`dcs_changelog` 等。新加全局表必须同步这个列表，否则会被插件当成业务表加条件，报"列不存在"。
+2. **全局表在 `tenant.excludes` 里显式排除**：`sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_role_menu`、`sys_user_role`、`sys_deployment`、`dcs_changelog` 等。新加全局表必须同步这个列表，否则会被插件当成业务表加条件，报"列不存在"。
 3. **手写 SQL 被插件注入报错时**：加 `@InterceptorIgnore(tenantLine = "true")`，并在 SQL 里自己写租户条件。不要为了绕过报错把表加进 excludes。
 
 ### 6.3 PostgreSQL 方言红线

@@ -4,6 +4,7 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.smartdock.mission.domain.Changelog;
 import com.smartdock.mission.domain.bo.ChangelogBo;
 import com.smartdock.mission.service.ChangelogService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
@@ -31,6 +32,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/changelog")
 @RequiredArgsConstructor
+@ModuleEndpoint("core")
 public class ChangelogController extends BaseController {
 
     private final ChangelogService changelogService;

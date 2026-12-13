@@ -2165,13 +2165,101 @@ CREATE TABLE public.sys_menu (
     status character(1) DEFAULT '0'::bpchar,
     perms character varying(100) DEFAULT NULL::character varying,
     icon character varying(100) DEFAULT '#'::character varying,
+    module_key character varying(32) DEFAULT 'core'::character varying NOT NULL,
     create_dept bigint,
     create_by bigint,
     create_time timestamp(6) without time zone,
     update_by bigint,
     update_time timestamp(6) without time zone,
-    remark character varying(500) DEFAULT ''::character varying
+    remark character varying(500) DEFAULT ''::character varying,
+    CONSTRAINT ck_sys_menu_module_key CHECK (module_key IN ('core', 'profile', 'billing', 'risk', 'mission', 'file_security'))
 );
+
+COMMENT ON COLUMN public.sys_menu.module_key IS '所属模块：core=核心(不随业务模块开关) / profile 画像 / billing 计费 / risk 风控 / mission 任务 / file_security 文件安全；模块关闭时该菜单不进路由';
+
+-- ===== 平台转向（2026-12-14）：业务模块开关 + 部署形态 =====
+-- 一个安装包，五个业务模块全部编在包里、默认全关；开关只改 sys_module.status，不删数据、不装卸 jar。
+-- 状态读取按请求直读数据库（不做本地缓存），多实例天然一致：A 节点关，B 节点下一次请求就拒绝。
+
+--
+-- Name: sys_module; Type: TABLE; Schema: public
+-- 每个租户固定五行（profile / billing / risk / mission / file_security）；缺行按「关」处理（fail-closed）。
+-- status 沿用 RuoYi 习惯：0 开 1 关。version 是本行每次变更 +1 的版本号，写进审计便于对账。
+--
+
+CREATE TABLE public.sys_module (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    module_key character varying(32) NOT NULL,
+    status character(1) DEFAULT '1'::bpchar NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    updated_by bigint,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT pk_sys_module PRIMARY KEY (id)
+);
+
+ALTER TABLE ONLY public.sys_module
+    ADD CONSTRAINT uk_sys_module_tenant_key UNIQUE (tenant_id, module_key);
+ALTER TABLE ONLY public.sys_module
+    ADD CONSTRAINT ck_sys_module_key CHECK (module_key IN ('profile', 'billing', 'risk', 'mission', 'file_security'));
+ALTER TABLE ONLY public.sys_module
+    ADD CONSTRAINT ck_sys_module_status CHECK (status IN ('0', '1'));
+
+COMMENT ON TABLE public.sys_module IS '业务模块开关（每租户五行，缺行按关处理）：status 0=开 1=关';
+COMMENT ON COLUMN public.sys_module.module_key IS 'profile 画像 / billing 计费 / risk 风控 / mission 任务 / file_security 文件安全';
+
+--
+-- Name: sys_module_audit; Type: TABLE; Schema: public
+-- 每次开关一行，与状态写入同一事务（审计写失败则开关不生效）；只增不删。
+-- batch_id 把「关闭全部业务」的五行审计串成一批，供「恢复上次组合」读取。
+--
+
+CREATE TABLE public.sys_module_audit (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    module_key character varying(32) NOT NULL,
+    action character varying(16) NOT NULL,
+    before_status character(1) NOT NULL,
+    after_status character(1) NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    batch_id character varying(64),
+    actor_user_id bigint,
+    actor_ip character varying(64),
+    reason character varying(64) NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT pk_sys_module_audit PRIMARY KEY (id)
+);
+
+CREATE INDEX idx_sys_module_audit_batch ON public.sys_module_audit USING btree (tenant_id, batch_id);
+CREATE INDEX idx_sys_module_audit_time ON public.sys_module_audit USING btree (tenant_id, created_at);
+
+COMMENT ON TABLE public.sys_module_audit IS '业务模块开关审计（与状态同事务，只增不删）';
+COMMENT ON COLUMN public.sys_module_audit.action IS 'ENABLE 打开 / DISABLE 关闭';
+COMMENT ON COLUMN public.sys_module_audit.reason IS '开关原因；系统动作用固定值 close_all / restore_last / apply_recommended:<preset> / migration_dependency_repair';
+
+--
+-- Name: sys_deployment; Type: TABLE; Schema: public
+-- 部署形态单行表（id 固定 1）：solo 单人 / shared 小团队 / org 组织。全局表，没有 tenant_id，
+-- 已加进 tenant.excludes，Mapper 另带 @InterceptorIgnore(tenantLine) 并显式 id = 1。
+-- 不放 sys_config：那张表按租户分行、新建租户会整行复制，Org 下每个租户会各有一份形态互相打架。
+--
+
+CREATE TABLE public.sys_deployment (
+    id bigint NOT NULL,
+    mode character varying(16) NOT NULL,
+    owner_user_id bigint,
+    version bigint DEFAULT 0 NOT NULL,
+    confirmed_at timestamp(6),
+    updated_by bigint,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT pk_sys_deployment PRIMARY KEY (id),
+    CONSTRAINT ck_sys_deployment_single_row CHECK (id = 1),
+    CONSTRAINT ck_sys_deployment_mode CHECK (mode IN ('solo', 'shared', 'org'))
+);
+
+COMMENT ON TABLE public.sys_deployment IS '部署形态（全局单行 id=1）：solo 单人 / shared 小团队 / org 组织；version 乐观锁';
+COMMENT ON COLUMN public.sys_deployment.owner_user_id IS '平台 owner（solo / shared 必有；第一个账号）；org 可空';
+COMMENT ON COLUMN public.sys_deployment.confirmed_at IS 'owner 确认过形态的时间；空 = 还没确认过（新装首启 / 老库升级后），前端弹一次形态向导';
 
 
 --

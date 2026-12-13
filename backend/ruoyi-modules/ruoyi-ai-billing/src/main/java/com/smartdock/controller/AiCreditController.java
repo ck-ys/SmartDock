@@ -13,6 +13,7 @@ import com.smartdock.domain.AiCreditPlan;
 import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.domain.bo.AiCreditPlanBo;
 import com.smartdock.service.IAiCreditService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -38,6 +39,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/ai-credit")
+@ModuleEndpoint("billing")
 public class AiCreditController extends BaseController {
 
     private final IAiCreditService creditService;

@@ -9,6 +9,7 @@ import org.dromara.common.web.core.BaseController;
 import com.smartdock.domain.vo.TenantWalletLedgerVo;
 import com.smartdock.domain.vo.WalletLedgerSummaryVo;
 import com.smartdock.service.support.TenantWalletLedgerService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/tenant-wallet-ledger")
+@ModuleEndpoint("billing")
 public class TenantWalletLedgerController extends BaseController {
 
     private final TenantWalletLedgerService ledgerService;

@@ -11,6 +11,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.smartdock.shared.deployment.service.DeploymentService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.constant.CacheNames;
@@ -59,6 +60,7 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     private final SysPostMapper postMapper;
     private final SysUserRoleMapper userRoleMapper;
     private final SysUserPostMapper userPostMapper;
+    private final DeploymentService deploymentService;
 
     @Override
     public TableDataInfo<SysUserVo> selectPageUserList(SysUserBo user, PageQuery pageQuery) {
@@ -355,6 +357,8 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int insertUser(SysUserBo user) {
+        // 与「改部署形态」互斥：改形态时数的成员数，不能被同时加的成员穿过去（形态锁，事务结束自动放开）
+        deploymentService.lockMode();
         // 深挖审核 Q5 口径收口（三审 P2-3/P3-1/dsflash 三席共识）：管理端 add/edit/导入此前
         // 原样大小写落库，与绑定/注册通道的小写归一不一致——统一在两个写入口 trim+小写，
         // 与 uk_sys_user_tenant_email_ci 索引及 checkEmailUnique lower() 口径拉齐
@@ -425,6 +429,8 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void insertUserAuth(Long userId, Long[] roleIds) {
+        // 同上：回退条件里有「owner 之外的角色 = 0」，分配角色与改形态排队执行
+        deploymentService.lockMode();
         insertUserRole(userId, roleIds, true);
     }
 

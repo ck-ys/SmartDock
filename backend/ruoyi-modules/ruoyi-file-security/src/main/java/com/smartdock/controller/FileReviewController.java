@@ -21,6 +21,7 @@ import com.smartdock.domain.vo.GuardStatsVo;
 import com.smartdock.service.IFileReviewConfigService;
 import com.smartdock.service.IFileReviewService;
 import com.smartdock.service.IFileGuardLogService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -43,6 +44,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/fileReview")
+@ModuleEndpoint("file_security")
 public class FileReviewController extends BaseController {
 
     private final IFileReviewService reviewService;
@@ -53,6 +55,7 @@ public class FileReviewController extends BaseController {
      * 审核单分页列表（待审/已审页签共用，status 必传）
      */
     @SaCheckPermission("smartdock:fileReview:list")
+    @ModuleEndpoint("core")
     @GetMapping("/list")
     public TableDataInfo<FileReviewVo> list(FileReviewQueryBo bo, PageQuery pageQuery) {
         return reviewService.queryList(bo, pageQuery);
@@ -62,6 +65,7 @@ public class FileReviewController extends BaseController {
      * 待审单数（侧边栏徽标 / 页签计数 / 设置页警告共用数据源）
      */
     @SaCheckPermission("smartdock:fileReview:list")
+    @ModuleEndpoint("core")
     @GetMapping("/pendingCount")
     public R<Long> pendingCount() {
         return R.ok(reviewService.pendingCount());
@@ -91,6 +95,7 @@ public class FileReviewController extends BaseController {
      * @param reviewId 审核单ID
      */
     @SaCheckPermission("smartdock:fileReview:query")
+    @ModuleEndpoint("core")
     @GetMapping("/{reviewId}")
     public R<FileReviewVo> getInfo(@PathVariable Long reviewId) {
         return R.ok(reviewService.queryById(reviewId));
@@ -104,6 +109,7 @@ public class FileReviewController extends BaseController {
     @SaCheckPermission("smartdock:fileReview:approve")
     @Log(title = "文件审核-通过", businessType = BusinessType.UPDATE)
     @RepeatSubmit
+    @ModuleEndpoint("core")
     @PostMapping("/approve")
     public R<IFileReviewService.ApproveResult> approve(@NotEmpty(message = "请选择要通过的文件")
                                                           @RequestBody List<Long> reviewIds) {
@@ -116,6 +122,7 @@ public class FileReviewController extends BaseController {
     @SaCheckPermission("smartdock:fileReview:reject")
     @Log(title = "文件审核-驳回", businessType = BusinessType.UPDATE)
     @RepeatSubmit
+    @ModuleEndpoint("core")
     @PostMapping("/reject")
     public R<Void> reject(@Valid @RequestBody FileReviewDecisionBo bo) {
         reviewService.reject(bo.getReviewId(), bo.getReason());

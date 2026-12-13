@@ -157,6 +157,7 @@ tenant:
     - sys_user_role
     - sys_client
     - sys_oss_config
+    - sys_deployment
     - mission_type
     - dcs_changelog
 
