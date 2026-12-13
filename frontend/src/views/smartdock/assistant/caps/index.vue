@@ -1,5 +1,5 @@
 <template>
-  <div v-if="allowed" class="caps">
+  <div v-if="allowed" class="caps" :class="{ 'caps--embedded': embedded }">
     <header class="caps-h">
       <div class="caps-ht">
         <h1>能力中心</h1>
@@ -264,9 +264,13 @@
 
 <script setup lang="ts">
 /**
- * 能力中心（2026-12-11 Q7 案 1；2026-12-13 Q1 改名）：/ai/assistant-caps?s=skills|tools|mcp|memory|audit|automation
+ * 能力中心（2026-12-11 Q7 案 1；2026-12-13 Q1 改名）：/ai/assistant-caps?s=skills|tools|memory|mcp|audit|automation
  * 左栏六节；技能节在具备配置权时复用原管理页技能库编辑器（SkillLibrary），
  * 其余分节只做清单/入口，开关仍回「管理」，避免两处都能改。
+ *
+ * 平台转向 Q12（2026-12-14）：同一份页面挂两个地址——旧后台 /ai/assistant-caps（原样）与
+ * 智能体工作台子路由 /agent/caps（路由 meta.agentChild=true，就地换工作台主区）。
+ * 换分节时只改 query、路径取当前地址（route.path），在哪个产品里就留在哪个产品里。
  */
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -305,6 +309,8 @@ import { auditCardCount, normalizeCapSection, shouldPrefetchSkillCount, type Cap
 
 const route = useRoute();
 const router = useRouter();
+/** 在智能体工作台主区里渲染（/agent/caps）：高度跟主区走、自己滚动，不再按「整页减去壳层」算最小高 */
+const embedded = computed(() => route.meta.agentChild === true);
 const userStore = useUserStore();
 const perms = computed(() => userStore.permissions);
 const can = (p: string) => perms.value.includes('*:*:*') || perms.value.includes(p);
@@ -405,7 +411,7 @@ async function goSection(key: SecKey) {
   if (section.value === key) return;
   if (!(await canLeaveSkills())) return;
   section.value = key;
-  router.replace({ path: '/ai/assistant-caps', query: { s: key } });
+  router.replace({ path: route.path, query: { s: key } });
   void ensureLoaded(key);
 }
 watch(
@@ -414,7 +420,7 @@ watch(
     const next = normalizeSec(v);
     if (next && next !== section.value) {
       if (!(await canLeaveSkills())) {
-        void router.replace({ path: '/ai/assistant-caps', query: { s: section.value } });
+        void router.replace({ path: route.path, query: { s: section.value } });
         return;
       }
       section.value = next;
@@ -635,7 +641,7 @@ onMounted(async () => {
     void ensureLoaded(first);
   } else if (route.query.s) {
     // 无权限的旧深链（如成员带 ?s=audit）清掉地址，避免地址和内容打架
-    void router.replace({ path: '/ai/assistant-caps', query: { s: section.value } });
+    void router.replace({ path: route.path, query: { s: section.value } });
   }
 });
 </script>
@@ -647,6 +653,12 @@ onMounted(async () => {
   padding: 20px 24px 48px;
   color: var(--dcs-text-primary, var(--el-text-color-primary));
   font-size: 14px;
+}
+/* 智能体工作台主区里（/agent/caps）：主区是固定高的一块，页面自己滚 */
+.caps--embedded {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
 }
 .caps-h {
   display: flex;

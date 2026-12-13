@@ -1,0 +1,548 @@
+<template>
+  <div class="dep-ws">
+    <main class="dep-main">
+      <div v-if="!vo && loading" class="dep-empty">正在读取部署形态…</div>
+      <div v-else-if="!vo && error" class="dep-empty">
+        <b>部署形态没读出来</b>
+        <p>{{ error }}</p>
+        <button class="dep-btn dep-btn--primary" type="button" @click="reload">重试</button>
+      </div>
+
+      <template v-else-if="vo">
+        <div class="dep-head">
+          <div class="dep-head-main">
+            <h1>部署形态</h1>
+            <p>
+              当前：{{ currentCard.title }}（{{ currentCard.shortLabel }}）。形态只决定显示哪些管理入口，不换代码、不换表、不迁移数据。
+            </p>
+          </div>
+          <span class="dep-badge dep-badge--current">当前 · {{ currentCard.shortLabel }}</span>
+        </div>
+
+        <div class="dep-banner">
+          <IconSpan name="info" :size="14" />
+          <span
+            ><b>切换规则：</b>升级随时可做；降级只在还没有多成员 / 第二租户 / owner 之外角色时可用。降级只改显示，不删数据；不满足时按钮置灰并写明原因。</span
+          >
+        </div>
+
+        <div class="dep-grid">
+          <article v-for="card in cards" :key="card.mode" class="dep-card" :class="{ 'is-current': card.mode === vo.mode }">
+            <div class="dep-card-head">
+              <span class="dep-badge" :class="badgeClass(card.mode)">{{ badgeOf(card.mode) }}</span>
+            </div>
+            <h2>{{ card.title }}</h2>
+            <p class="dep-human">{{ card.human }}</p>
+            <p class="dep-note">{{ noteOf(card.mode) }}</p>
+
+            <div v-if="canChange && card.mode !== vo.mode" class="dep-card-foot">
+              <button
+                v-if="isUpgradeTarget(card.mode)"
+                class="dep-btn dep-btn--primary"
+                type="button"
+                :disabled="busy"
+                @click="onUpgrade(card.mode)"
+              >
+                升级到 {{ card.shortLabel }}
+              </button>
+              <button
+                v-else
+                class="dep-btn"
+                type="button"
+                :disabled="busy || !canDowngradeTo(card.mode)"
+                :title="downgradeTitle(card.mode)"
+                @click="onDowngrade(card.mode)"
+              >
+                降级到 {{ card.shortLabel }}
+              </button>
+            </div>
+          </article>
+        </div>
+
+        <section class="dep-check" aria-label="降级检查">
+          <h2>降级检查</h2>
+          <p class="dep-check-sub">降级只改显示，不删数据；以下条件全满足才可用。</p>
+
+          <div v-if="checks.length" class="dep-check-grid">
+            <div v-for="c in checks" :key="c.key" class="dep-check-cell">
+              <span class="dep-check-label">{{ c.label }}</span>
+              <div class="dep-check-value">
+                <b>{{ c.value }}</b>
+                <span class="dep-badge" :class="c.ok ? 'is-ok' : 'is-bad'">{{ c.ok ? '满足' : '不满足' }}</span>
+              </div>
+              <p v-if="!c.ok && c.hint" class="dep-check-hint">{{ c.hint }}</p>
+            </div>
+          </div>
+
+          <p v-if="vo.mode === 'solo'" class="dep-check-reason">当前已是最低一级，没有可降级的目标。</p>
+          <template v-else-if="checks.length">
+            <button
+              v-if="canChange && allChecksOk && vo.downgrade.target"
+              class="dep-btn dep-btn--primary dep-check-act"
+              type="button"
+              :disabled="busy"
+              @click="onDowngrade(vo.downgrade.target)"
+            >
+              降级到 {{ targetShortLabel }}
+            </button>
+            <p v-else-if="canChange" class="dep-check-reason">还不满足，先处理上面标红的项。</p>
+          </template>
+
+          <p v-if="!canChange" class="dep-check-reason">只有 owner 或平台超管能改部署形态。</p>
+        </section>
+      </template>
+    </main>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 部署形态页（工单 F2 §3.2）：渲染在工作台主区槽内（/agent/deployment 子路由）。
+ * 三张卡 = Solo / Shared / Org；当前黑边，升级按钮常在，降级只在一级内且检查全绿时可用。
+ * 形态只改显示，不换代码、不换表、不迁数据。
+ */
+import { computed, onMounted, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import IconSpan from '@/components/Assistant/IconSpan.vue';
+import { useDeploymentStore } from '@/store/modules/deployment';
+import { changeDeploymentMode, type DeploymentVo, type DeployMode } from '@/api/smartdock/deployment';
+import { MODE_CARDS, MODE_ORDER } from './modeCards';
+
+const store = useDeploymentStore();
+const busy = ref(false);
+
+const vo = computed(() => store.vo);
+const loading = computed(() => store.loading);
+const error = computed(() => store.error);
+const canChange = computed(() => vo.value?.canChange === true);
+const checks = computed(() => vo.value?.downgrade?.checks ?? []);
+const allChecksOk = computed(() => checks.value.length > 0 && checks.value.every((c) => c.ok));
+const cards = MODE_ORDER.map((mode) => MODE_CARDS[mode]);
+const currentCard = computed(() => (vo.value ? MODE_CARDS[vo.value.mode] : MODE_CARDS.solo));
+const targetShortLabel = computed(() => {
+  const target = vo.value?.downgrade?.target;
+  return target ? MODE_CARDS[target].shortLabel : '';
+});
+
+function modeIndex(mode: DeployMode): number {
+  return MODE_ORDER.indexOf(mode);
+}
+
+function isUpgradeTarget(mode: DeployMode): boolean {
+  if (!vo.value) return false;
+  return modeIndex(mode) > modeIndex(vo.value.mode);
+}
+
+function badgeOf(mode: DeployMode): string {
+  if (!vo.value) return '';
+  if (mode === vo.value.mode) return '当前状态';
+  if (isUpgradeTarget(mode)) return '可升级';
+  return vo.value.downgrade.allowed && vo.value.downgrade.target === mode ? '可降级' : '不可降级';
+}
+
+function badgeClass(mode: DeployMode): string {
+  if (!vo.value) return '';
+  if (mode === vo.value.mode) return 'is-current';
+  if (isUpgradeTarget(mode)) return 'is-up';
+  return vo.value.downgrade.allowed && vo.value.downgrade.target === mode ? 'is-down' : 'is-blocked';
+}
+
+function noteOf(mode: DeployMode): string {
+  if (!vo.value) return '';
+  const card = MODE_CARDS[mode];
+  if (mode === vo.value.mode) return card.init;
+  return isUpgradeTarget(mode) ? card.upgradeNote : card.downgradeNote;
+}
+
+function canDowngradeTo(mode: DeployMode): boolean {
+  return vo.value?.downgrade?.allowed === true && vo.value?.downgrade?.target === mode;
+}
+
+function downgradeTitle(mode: DeployMode): string {
+  if (!vo.value) return '';
+  const target = vo.value.downgrade.target;
+  if (target && target !== mode) {
+    return `一次只能降一级，先降到 ${MODE_CARDS[target].shortLabel}`;
+  }
+  if (!vo.value.downgrade.allowed) {
+    return '还不满足降级条件，先在下面处理标红的项';
+  }
+  return '降级只改显示、不删数据';
+}
+
+function reload() {
+  void store.fetch(true);
+}
+
+async function applyMode(target: DeployMode) {
+  if (busy.value || !vo.value) return;
+  busy.value = true;
+  try {
+    const res = await changeDeploymentMode({ mode: target, expectedVersion: vo.value.version });
+    const next = (res as unknown as { data?: DeploymentVo })?.data;
+    if (next) store.apply(next);
+    ElMessage.success(`已切换到 ${MODE_CARDS[target].shortLabel}`);
+  } catch (e: any) {
+    ElMessage.error(e?.message || '切换失败，请稍后再试');
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onUpgrade(target: DeployMode) {
+  const card = MODE_CARDS[target];
+  try {
+    await ElMessageBox.confirm(`升级到 ${card.shortLabel}？只改显示、不删数据，升级后相关管理入口会出现。`, '切换部署形态', {
+      confirmButtonText: '升级',
+      cancelButtonText: '取消',
+      type: 'warning'
+    });
+  } catch {
+    return;
+  }
+  await applyMode(target);
+}
+
+async function onDowngrade(target: DeployMode | null) {
+  if (!target || !vo.value || !canDowngradeTo(target)) return;
+  const card = MODE_CARDS[target];
+  try {
+    await ElMessageBox.confirm(`降级到 ${card.shortLabel}？只改显示、不删数据；相关管理入口会隐藏，数据仍保留。`, '切换部署形态', {
+      confirmButtonText: '降级',
+      cancelButtonText: '取消',
+      type: 'warning'
+    });
+  } catch {
+    return;
+  }
+  await applyMode(target);
+}
+
+onMounted(() => {
+  void store.fetch();
+});
+</script>
+
+<style lang="scss" scoped>
+.dep-ws {
+  --bd: #e6e8ec;
+  --bd-soft: #eef0f3;
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1f2328;
+  --text-2: #3f4248;
+  --mut: #6b7078;
+  --faint: #9aa0a8;
+  --acc: #1f2328;
+  --acc-txt: #ffffff;
+  --ok: #265b19;
+  --ok-bg: #e9f1dc;
+  --bad: #7f2c28;
+  --bad-bg: #f7ecec;
+  --warn-bg: #fcf8ec;
+  --warn-bd: #e4d3a9;
+  --warn-text: #6b5a2a;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+html.dark .dep-ws {
+  --bd: #2b2d31;
+  --bd-soft: #26282c;
+  --bg: #0f1113;
+  --panel: #191b1e;
+  --text: #e9ebee;
+  --text-2: #c7cbd1;
+  --mut: #9ba1a9;
+  --faint: #7c828a;
+  --acc: #e9ebee;
+  --acc-txt: #17191c;
+  --ok: #8fbe7a;
+  --ok-bg: #24301d;
+  --bad: #e0a4a0;
+  --bad-bg: #392220;
+  --warn-bg: #34291a;
+  --warn-bd: #6b5a2a;
+  --warn-text: #d1a041;
+}
+.dep-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 32px 48px;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+.dep-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 48px 8px;
+  color: var(--mut);
+  font-size: 13px;
+}
+.dep-empty b {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+.dep-empty p {
+  margin: 0;
+}
+.dep-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.dep-head-main {
+  min-width: 0;
+}
+.dep-head h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+.dep-head p {
+  margin: 6px 0 0;
+  color: var(--mut);
+  font-size: 13px;
+}
+.dep-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  color: var(--text-2);
+  background: var(--panel);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dep-head > .dep-badge {
+  margin-left: auto;
+  flex: none;
+}
+.dep-badge--current {
+  border-color: transparent;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.dep-badge.is-current {
+  border-color: transparent;
+  background: var(--bd-soft);
+  color: var(--text);
+}
+.dep-badge.is-up {
+  border-color: var(--bd);
+  color: var(--text-2);
+}
+.dep-badge.is-down {
+  border-color: transparent;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.dep-badge.is-blocked {
+  border-color: var(--bd-soft);
+  color: var(--faint);
+}
+.dep-badge.is-ok {
+  border-color: transparent;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.dep-badge.is-bad {
+  border-color: transparent;
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.dep-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 16px 0 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-bd);
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.dep-banner b {
+  font-weight: 600;
+}
+.dep-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.dep-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+  padding: 16px;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  background: var(--panel);
+  box-sizing: border-box;
+}
+.dep-card.is-current {
+  border: 2px solid var(--text);
+  padding: 15px;
+}
+.dep-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+.dep-card h2 {
+  margin: 10px 0 0;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.dep-human {
+  margin: 8px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.dep-note {
+  margin: 8px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.dep-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 14px;
+}
+.dep-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.dep-btn:hover:not(:disabled) {
+  border-color: var(--text-2);
+  color: var(--text);
+}
+.dep-btn--primary {
+  border-color: var(--acc);
+  background: var(--acc);
+  color: var(--acc-txt);
+}
+.dep-btn--primary:hover:not(:disabled) {
+  border-color: var(--acc);
+  color: var(--acc-txt);
+  filter: brightness(1.12);
+}
+.dep-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.dep-btn:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+.dep-check {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.dep-check h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.dep-check-sub {
+  margin: 6px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+.dep-check-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.dep-check-cell {
+  padding: 10px 12px;
+  border: 1px solid var(--bd-soft);
+  border-radius: 8px;
+}
+.dep-check-label {
+  color: var(--mut);
+  font-size: 12px;
+}
+.dep-check-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.dep-check-value b {
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dep-check-hint {
+  margin: 8px 0 0;
+  color: var(--bad);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dep-check-reason {
+  margin: 12px 0 0;
+  color: var(--mut);
+  font-size: 13px;
+}
+.dep-check-act {
+  margin-top: 12px;
+}
+@media (max-width: 900px) {
+  .dep-main {
+    padding: 16px 16px 40px;
+  }
+  .dep-head {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .dep-head > .dep-badge {
+    margin-left: 0;
+  }
+  .dep-grid,
+  .dep-check-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dep-card {
+    min-height: 0;
+  }
+}
+</style>

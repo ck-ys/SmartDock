@@ -1,14 +1,29 @@
 <template>
-  <div class="agent-ws" :class="{ 'has-alert': !!deepLinkError }">
+  <div class="agent-ws" :class="{ 'has-alert': !!deepLinkError, 'has-pwd': pwdNotice }">
     <!-- 批3.6：工作台壳只剩一条顶栏——会话区整体复用 AssistantWorkspace 积木（本页对话，不再跳转） -->
     <header class="ag-top">
-      <span class="brand"><BrandMark :size="22" /> 智能体工作台</span>
+      <!-- 平台转向 Q12（2026-12-14）：进了子页（业务模块 / 部署形态 / 能力中心 / 自动化）品牌后面跟「/ 子页名」，
+           照板图 mock-manage-go 的「工作台 / 业务模块」——左栏不动，靠这里知道自己在哪一页 -->
+      <span class="brand">
+        <BrandMark :size="22" /> 智能体工作台
+        <template v-if="subViewName">
+          <span class="crumb-sep" aria-hidden="true">/</span>
+          <span class="crumb-cur" aria-current="page">{{ subViewName }}</span>
+        </template>
+      </span>
       <span class="sp"></span>
       <!-- Q5-1 手机档（板 图 Q5-2）：≤992 左栏变抽屉，顶栏必须留一个常驻「历史会话」入口 -->
       <button class="tb-btn hist-btn" type="button" @click="wsRef?.openSide()"><IconSpan name="history" :size="13" /> 历史会话</button>
-      <button v-if="canAudit" class="tb-btn" type="button" @click="go('/ai/assistant-caps?s=audit')"><IconSpan name="clipboard" :size="13" /> 审计</button>
-      <button class="tb-btn back-btn" type="button" title="返回业务系统" aria-label="返回业务系统" @click="go('/index')"><IconSpan name="arrow-up-right" :size="13" /><span class="tb-tx">返回业务系统</span></button>
+      <button v-if="canAudit" class="tb-btn" type="button" @click="go('/agent/caps?s=audit')"><IconSpan name="clipboard" :size="13" /> 审计</button>
+      <!-- 平台转向 Q12（2026-12-14）：两个完整产品、一个登录——这里只叫「进入企业后台」，回到上次在后台停留的页面；
+           按旧后台菜单权限显示，一个后台菜单都没有的人看不到。 -->
+      <button v-if="canEnterBackend" class="tb-btn back-btn" type="button" title="进入企业后台" aria-label="进入企业后台" @click="goBackend">
+        <IconSpan name="arrow-up-right" :size="13" /><span class="tb-tx">进入企业后台</span><span class="tb-tx-m">企业后台</span>
+      </button>
     </header>
+
+    <!-- 平台转向 B5（2026-12-14）：账号还在用出厂默认密码时的软提示条（可关、不拦路）；旧后台同一条挂在 AppMain -->
+    <DefaultPwdNotice />
 
     <div v-if="deepLinkError" class="ag-alert" role="alert">
       <span>{{ deepLinkError }}</span>
@@ -49,7 +64,7 @@
             </p>
             <p class="ag-chips-meta">
               技能库 · {{ catalog.length }} 个技能 ·
-              <button type="button" class="ag-chips-more" @click="go('/ai/assistant-caps?s=skills')">全部技能 →</button>
+              <button type="button" class="ag-chips-more" @click="go('/agent/caps?s=skills')">全部技能 →</button>
             </p>
           </section>
         </div>
@@ -65,12 +80,12 @@
 
 <script setup lang="ts">
 /**
- * 智能体工作台（批3.6 主题化）：壳=顶栏（品牌/审计/返回业务系统）+ 会话工作区公共积木。
+ * 智能体工作台（批3.6 主题化）：壳=顶栏（品牌/审计/进入企业后台）+ 会话工作区公共积木。
  * 批3 的进门页（静态三卡/额度卡/跨页交接）已退役；批3.6 再把「能做什么」从 6 张收到 3 张，
  * 版式对齐原型 D3：标题 + 一句话 → 输入框 → 技能条（3 张卡，289×153）。
  * - 对话在本页进行，会话区 100% 复用 AssistantWorkspace——有什么能力两边同源；
  * - 三张卡两路真实取数：/skills/recent（你最近用过）∪ /skills（技能库），每卡标出处；
- * - 技能/工具/自动化/审计四项功能未建，左栏导航先置灰（积木内），这里不再放任何「即将上线」入口；
+ * - 左栏四组导航（能力 / 业务 / 扩展 / 管理）在 AgentSideNav，这里不再放任何「即将上线」入口；
  * - 权限自检沿用批3（agentws:workspace:use）。
  */
 import { computed, onMounted, ref, watch } from 'vue';
@@ -79,9 +94,15 @@ import BrandMark from '@/components/BrandMark.vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import AssistantWorkspace from '@/components/Assistant/AssistantWorkspace.vue';
 import AssistantToasts from '@/components/Assistant/AssistantToasts.vue';
+import DefaultPwdNotice from '@/components/PwdChangeGate/DefaultPwdNotice.vue';
+import { showDefaultPwdNotice } from '@/components/PwdChangeGate/pwdChangeFlag';
 import { useUserStore } from '@/store/modules/user';
+import { usePermissionStore } from '@/store/modules/permission';
+import { NOT_FOUND_ROUTE_PATH } from '@/router';
+import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
 import { getAssistantSkillCatalog, getAssistantSkillFailures, getAssistantRecentSkills, getConversationByThread } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
+import { agentSubviewLabel } from './agentNav';
 import { setWorkspaceSnapshot, takePendingSkill, takeWorkspaceSnapshot } from './bridge';
 
 interface CatalogRow {
@@ -112,6 +133,16 @@ const skillFailed = ref(0);
 
 const canAudit = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('smartdock:assistant:audit:query'));
 const allowed = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('agentws:workspace:use'));
+/**
+ * Q12：「进入企业后台」按旧后台菜单权限显示——一个后台菜单都没有的人看不到这个按钮。
+ * 取 topbar 路由（后端按权限下发的菜单树）。不能取 defaultRoutes：那一份是「常量路由 + 菜单」拼起来的，
+ * 永远带着首页 / 个人中心这些前端写死的路由，拿它判就人人可见。
+ */
+const canEnterBackend = computed(() => hasBackendMenus(usePermissionStore().getTopbarRoutes()));
+/** 平台转向 Q12：顶栏面包屑的子页名（/agent 本身为空串，不显示「/」） */
+const subViewName = computed(() => agentSubviewLabel(route.path));
+/** 平台转向 B5：默认密码软提示条现在占不占位——与组件同一个判断，占位时下面会话区要少 34px */
+const pwdNotice = computed(() => showDefaultPwdNotice(userStore));
 
 /** 两路合并：最近用过的排前（技能已下架/提权不可见的丢弃），技能库补足到 3 张 */
 const cando = computed<CandoRow[]>(() => {
@@ -187,6 +218,24 @@ function pick(s: CandoRow) {
 
 function go(path: string) {
   router.push(path);
+}
+
+/** 进企业后台：回上次停留的页面（页面已经不在了——模块关了 / 没权限 / 是外链——就回工作台首页） */
+function goBackend() {
+  const last = readBackendPath();
+  let target = BACKEND_HOME_PATH;
+  if (last && !last.startsWith('http')) {
+    try {
+      const resolved = router.resolve(last);
+      const leaf = resolved.matched[resolved.matched.length - 1];
+      if (leaf && leaf.path !== NOT_FOUND_ROUTE_PATH && !resolved.name?.toString().startsWith('NotFound')) {
+        target = last;
+      }
+    } catch {
+      /* 解析不了就回首页 */
+    }
+  }
+  router.push(target);
 }
 
 /** 去设置页时记下当前会话与草稿（2026-11-05 A3）：回来能接上，不用网址参数。
@@ -387,6 +436,16 @@ html.dark .agent-ws {
 .sp {
   flex: 1;
 }
+/* 平台转向 Q12：品牌后面的「/ 子页名」——分隔符压暗、子页名转正（板图 mock-manage-go 的「工作台 / 业务模块」） */
+.crumb-sep {
+  margin: 0 2px 0 0;
+  color: var(--faint);
+  font-weight: 400;
+}
+.crumb-cur {
+  color: var(--text);
+  font-weight: 500;
+}
 .tb-btn {
   display: inline-flex;
   align-items: center;
@@ -405,11 +464,14 @@ html.dark .agent-ws {
   color: var(--text);
   border-color: var(--text);
 }
-/* 手机档顶栏只留「品牌 + 历史会话 + 返回业务系统(图标)」（板 图 Q5-2）：桌面档左栏常驻，
+/* 手机档顶栏只留「品牌 + 历史会话 + 企业后台」（板 图 Q5-2）：桌面档左栏常驻，
    不需要历史按钮；≤992 左栏变抽屉后它是打开抽屉的入口。审计等次要按钮让位（390 放不下四个），
-   但返回业务系统不能整块消失（移动端没有第二个显式出口）：2026-12-11 批2 审查 P1 起改成
-   图标钮常驻，文字收进 .tb-tx；审计仍从设置页分节进。 */
+   但进企业后台的出口不能整块消失（移动端没有第二个显式出口）：2026-12-11 批2 审查 P1 起改成
+   图标钮常驻；2026-12-14 平台转向起文字换成短标签「企业后台」（光一个箭头看不出是去哪），审计仍从设置页分节进。 */
 .hist-btn {
+  display: none;
+}
+.tb-tx-m {
   display: none;
 }
 @media (max-width: 992px) {
@@ -421,6 +483,9 @@ html.dark .agent-ws {
   }
   .ag-top .back-btn .tb-tx {
     display: none;
+  }
+  .ag-top .back-btn .tb-tx-m {
+    display: inline;
   }
   /* 非空会话的标题条里还有一个「历史会话」，与顶栏重复——agent 壳只留顶栏那个 */
   .agent-ws :deep(.main-hd .side-toggle) {
@@ -466,6 +531,15 @@ html.dark .agent-ws {
 .agent-ws.has-alert :deep(.dcs-as-session) {
   height: calc(100vh - 48px - 34px);
   height: calc(100dvh - 48px - 34px);
+}
+/* 平台转向 B5：默认密码软提示条同高 34px；两条同时在就扣 68px */
+.agent-ws.has-pwd :deep(.dcs-as-session) {
+  height: calc(100vh - 48px - 34px);
+  height: calc(100dvh - 48px - 34px);
+}
+.agent-ws.has-alert.has-pwd :deep(.dcs-as-session) {
+  height: calc(100vh - 48px - 68px);
+  height: calc(100dvh - 48px - 68px);
 }
 
 /* 进门内容：与输入框同一条列几何。Q5-1 给工作台固定 672（Composer 的 col-max 属性写宿主变量），

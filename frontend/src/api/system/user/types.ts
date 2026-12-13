@@ -9,6 +9,10 @@ export interface UserInfo {
   roles: string[];
   permissions: string[];
   avatarOssId?: string | number;
+  /** 平台转向（2026-12-14）：true = 必须先改密码才能用（首装 owner 首登 / 管理员建的成员 / 重置过）；旧版后端不下发 */
+  pwdChangeRequired?: boolean;
+  /** 账号还在用出厂默认密码：只提示不拦人；旧版后端不下发 */
+  defaultPwdPrompt?: boolean;
 }
 
 export interface AvatarUploadVO {

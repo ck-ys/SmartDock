@@ -12,20 +12,14 @@
       :aria-hidden="isMobile && !sideOpen ? 'true' : undefined"
       :inert="(isMobile && !sideOpen) || undefined"
     >
-      <!-- 批3.6：agent 壳左栏 = 新任务 + 导航 + 搜索（四项待建，置灰不可点）；会话页走下面旧分支，一行不变 -->
+      <!-- 批3.6：agent 壳左栏 = 新任务 + 搜索；会话与导航都在下面 .side-body 里，会话页走下面旧分支，一行不变。
+           平台转向 Q12（2026-12-14，板图 mock-home）：.side-body 自上而下 = 会话（默认最近 3 条）→
+           能力 / 业务 / 扩展 / 管理四组（AgentSideNav）。原「自动化 / 设置」两颗按钮并入「能力」「管理」组。 -->
       <template v-if="variant === 'agent'">
         <div class="ag-side-hd">
           <button class="ag-new" type="button" @click="onNewSession"><IconSpan name="plus" :size="14" /> 新任务</button>
           <button class="side-close" type="button" aria-label="关闭会话列表" @click="sideOpen = false"><IconSpan name="x" /></button>
         </div>
-        <nav class="ag-nav" aria-label="工作台导航">
-          <!-- 2026-11-14 批 A Q1：删掉「会话」死项（ZCode 左栏没有这一项；原先它是不可点的
-               当前位置标记）。左栏高亮改由「当前视图」接管：进入自动化视图时「自动化」点亮（Q3）。 -->
-          <!-- 2026-11-05 自动化批（拍板 题7 乙）：左栏「自动化」点亮成真入口——一级页
-               （卡片列表 + 整页新建/编辑），结果进通知和会话。 -->
-          <button type="button" :class="{ on: autoMode }" title="自动化：到点跑一轮，结果进通知和会话" @click="goAutomation"><IconSpan name="timer" :size="15" /> 自动化</button>
-          <button type="button" title="设置：技能、工具、审计（整页跳转）" @click="goWorkspaceSettings"><IconSpan name="settings" :size="15" /> 设置</button>
-        </nav>
         <el-input v-model="kw" class="ag-side-search" placeholder="搜索会话标题" aria-label="搜索会话标题" clearable :prefix-icon="SearchIcon" />
       </template>
 
@@ -47,10 +41,28 @@
           :description="kw.trim() ? `没有匹配「${kw.trim()}」的会话` : variant === 'agent' ? '还没有会话——点上面「新任务」开始' : '还没有会话——点「新会话」开始'"
           :image-size="64"
         />
+        <!-- 平台转向 Q5（2026-12-14）：agent 壳的会话默认只列最近 3 条、不分今天昨天（板图 mock-home 的「会话」一组）；
+             点「全部会话」才展开成下面的分组全量。搜索时直接按全量匹配走（compactSessions 已含「有关键字就不收起」）。
+             只有确实还有没列出来的会话才给「全部会话」这半句，三条以内不摆一个点了没反应的开关。 -->
+        <button
+          v-if="variant === 'agent' && grouped.length > 0"
+          type="button"
+          class="sess-toggle"
+          :aria-expanded="compactSessions ? 'false' : 'true'"
+          :title="compactSessions ? `展开全部会话（还有 ${hiddenSessionCount} 条没列出）` : '收起，只看最近几条'"
+          @click="toggleSessionsCompact"
+        >
+          <span>会话</span>
+          <span class="g-badge">{{ convTotal || realCount }}</span>
+          <template v-if="compactSessions ? hiddenSessionCount > 0 : true">
+            <span class="sess-act">{{ compactSessions ? '全部会话' : '收起' }}</span>
+            <IconSpan :name="compactSessions ? 'chevron-down' : 'chevron-up'" :size="12" />
+          </template>
+        </button>
         <!-- R4 二改(2026-10-10)：分组头带计数徽标（置顶组配 pin 图标）；「更早」收成折叠条
              （长列表不淹今天/昨天，计数可见），搜索/选中命中更早时自动展开 -->
-        <template v-for="g in groupedTop" :key="g.key">
-          <div v-if="g.key" class="grp">
+        <template v-for="g in shownGroups" :key="g.key">
+          <div v-if="g.key && !compactSessions" class="grp">
             <IconSpan v-if="g.key === '已置顶'" name="map-pin" :size="11" />
             <span>{{ g.key }}</span>
             <span class="g-badge">{{ g.items.length }}</span>
@@ -98,9 +110,9 @@
           </div>
         </template>
 
-        <!-- 更早折叠条（与「已归档」同款交互；默认收起） -->
+        <!-- 更早折叠条（与「已归档」同款交互；默认收起；收起态只列最近几条时整条不出现） -->
         <div
-          v-if="olderGroup"
+          v-if="olderGroup && !compactSessions"
           class="grp-fold"
           role="button"
           :tabindex="0"
@@ -112,7 +124,7 @@
           <IconSpan name="history" :size="13" /> 更早 ({{ olderGroup.items.length }})
           <IconSpan :name="olderOpen ? 'chevron-up' : 'chevron-down'" :size="12" />
         </div>
-        <template v-if="olderOpen && olderGroup">
+        <template v-if="olderOpen && olderGroup && !compactSessions">
           <div
             v-for="c in olderGroup.items"
             :key="c.id"
@@ -158,7 +170,7 @@
 
         <!-- 已归档折叠条 -->
         <div
-          v-if="archived.length > 0"
+          v-if="archived.length > 0 && !compactSessions"
           class="arch-fold"
           role="button"
           :tabindex="0"
@@ -192,7 +204,7 @@
 
         <!-- AU-19：超 50 条的旧会话靠这里继续翻页（后端单页 clamp 100） -->
         <div
-          v-if="realCount < convTotal"
+          v-if="realCount < convTotal && !compactSessions"
           class="load-more"
           :class="{ loading: loadingMore }"
           role="button"
@@ -202,6 +214,9 @@
         >
           {{ loadingMore ? '加载中…' : `加载更多（已显示 ${realCount}/${convTotal}）` }}
         </div>
+
+        <!-- 平台转向 Q12：会话下面接四组导航（能力 / 业务 / 扩展 / 管理）；会话页（variant=session）不渲染 -->
+        <AgentSideNav v-if="variant === 'agent'" @navigate="sideOpen = false" />
       </div>
 
       <!-- 批3.6：agent 壳左栏底部=当前用户（首字圆标 + 昵称 + 身份）；会话页不加这一块 -->
@@ -219,9 +234,12 @@
     <!-- 右：对话区（单例 store 接管——与抽屉/全屏同一状态机，可继续对话） -->
     <!-- Q8/Q9/三反馈②：廊位由 StatPanel 解算写 --sp-strip 变量（面板贴内容列右缘），
          本层只消费变量——消息列与输入框同让同回，浮层面板不吃 padding -->
-    <!-- 批 A Q3：自动化视图 = 主区就地换（不跳页）——会话状态单例不动，回来接着聊 -->
-    <section v-if="autoMode" class="main auto-host" aria-label="自动化">
+    <!-- 批 A Q3：自动化视图 = 主区就地换（不跳转）——会话状态单例不动，回来接着聊。
+         平台转向 Q12：业务模块 / 部署形态 / 能力中心也是同一块主区（/agent/<子路由> 都走这里） -->
+    <section v-if="subView" class="main auto-host" :aria-label="subViewLabel">
       <router-view />
+      <!-- 已关闭模块的内联空态（接口回 MODULE_DISABLED 时淡入）：铺满主区，不遮顶栏与左栏 -->
+      <ModuleDisabledHost variant="agent" />
     </section>
     <section v-else ref="mainRef" class="main" :style="fpVars" :class="{ 'ag-empty': agEmpty, 'has-fp': filePanel.state.open && fpWide, 'fp-resizing': filePanel.state.resizing }">
       <!-- 批3.5·题1/题5：agent 壳进门内容（hero + 能做什么）——空态渲染在会话区顶部，会话开始即让位。
@@ -479,6 +497,9 @@ import { latestPendingPlan } from '@/components/Assistant/planDock';
 import { convPins, initConvPins, toggleConvPin } from '@/components/Assistant/conversationPins';
 import { startTour } from '@/components/Assistant/useTour';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import AgentSideNav from '@/views/smartdock/agent/AgentSideNav.vue';
+import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';
+import { agentSubviewLabel, isAgentSubview } from '@/views/smartdock/agent/agentNav';
 import AskUserCard from '@/components/Assistant/AskUserCard.vue';
 import Composer from '@/components/Assistant/Composer.vue';
 import GateCard from '@/components/Assistant/GateCard.vue';
@@ -507,9 +528,11 @@ const props = withDefaults(defineProps<{ variant?: 'session' | 'agent' }>(), { v
 const router = useRouter();
 const route = useRoute();
 const userStore = useUserStore();
-/** 批 A Q3（2026-11-14 拍板案1）：自动化视图开关——/agent/automation* 时主区换成 router-view
- *  （ZCode 交互：左栏/顶栏原地不动、不出面包屑），左栏「自动化」项随之点亮。 */
-const autoMode = computed(() => props.variant === 'agent' && route.path.startsWith('/agent/automation'));
+/** 批 A Q3（2026-11-14 拍板案1）：主区换子页开关——左栏/顶栏原地不动、不出面包屑（ZCode 交互）。
+ *  平台转向 Q12（2026-12-14）：从「只有自动化」放宽到 /agent 下全部子路由
+ *  （自动化 / 业务模块 / 部署形态 / 能力中心）；设置页是另一个顶层页面，走不到这里。 */
+const subView = computed(() => props.variant === 'agent' && isAgentSubview(route.path));
+const subViewLabel = computed(() => agentSubviewLabel(route.path) || '工作台子页');
 // E-10（2026-11-06）：置顶键按登录用户分开（换账号不串别人会话）
 initConvPins(userStore.userId);
 const prefs = getAgentPrefs(userStore.userId);
@@ -675,6 +698,29 @@ watch(kw, (k) => {
   // 搜索时展开「更早」；清空关键字回到默认收起
   olderOpen.value = k.trim() ? true : false;
 });
+
+/** 平台转向 Q5（2026-12-14）：agent 壳左栏的会话默认只列最近 3 条、不分今天昨天（板图 mock-home 的「会话」一组）。
+ *  `sessionsCompact` 是用户的意图（默认收起）；真正收不收起还看三件事——是不是 agent 壳、
+ *  有没有搜索关键字（有就按全量匹配走）、当前选中的会话在不在最近几条里（不在就自动展开，
+ *  否则左栏找不到「我在哪」）。用户在这种时候仍点了「收起」，就照他的意思收到底（collapsePinned）。 */
+const RECENT_SESSIONS = 3;
+const sessionsCompact = ref(true);
+let collapsePinned = false;
+const recentRows = computed(() => grouped.value.flatMap((g) => g.items).slice(0, RECENT_SESSIONS));
+const compactSessions = computed(() => {
+  if (props.variant !== 'agent' || !sessionsCompact.value || kw.value.trim()) return false;
+  return collapsePinned || !selectedId.value || recentRows.value.some((c) => c.id === selectedId.value);
+});
+const shownGroups = computed(() => {
+  if (!compactSessions.value) return groupedTop.value;
+  return recentRows.value.length ? [{ key: '', items: recentRows.value }] : [];
+});
+/** 收起时没列出来的会话数（总数以服务端 convTotal 为准，没拿到就用已加载条数） */
+const hiddenSessionCount = computed(() => Math.max(0, (convTotal.value || realCount.value) - recentRows.value.length));
+function toggleSessionsCompact() {
+  sessionsCompact.value = !sessionsCompact.value;
+  collapsePinned = sessionsCompact.value;
+}
 // 只在「命中从无变有」时展开：旧写法盯 olderGroup 对象引用，每次列表重算都会重开，
 // 用户手动收起后一刷新又弹开
 watch(
@@ -1027,10 +1073,6 @@ function openSettings() {
 function goWorkspaceSettings() {
   router.push('/agent/settings');
 }
-/** 左栏「自动化」= 一级页（2026-11-05 拍板 题7 乙） */
-function goAutomation() {
-  router.push('/agent/automation');
-}
 /** 停靠区数据源（与抽屉同口径）：最近一张 pending 卡 */
 const pendingTurn = computed(() => [...state.turns].reverse().find((t) => t.hitl?.cardState === 'pending') ?? null);
 const pendingAsk = computed(() => pendingTurn.value?.hitl ?? null);
@@ -1259,7 +1301,7 @@ function onPlanCancel(planId?: string) {
 }
 
 function onNewSession() {
-  if (autoMode.value) router.push('/agent'); // 批A三审 P1：同 openConversation
+  if (subView.value) router.push('/agent'); // 批A三审 P1：同 openConversation
   // 手机上点「新会话」后收起历史抽屉，新对话区直接可见
   sideOpen.value = false;
   if (state.sending) {
@@ -1332,9 +1374,9 @@ async function doLoadConversations(silent: boolean) {
         state.draftMode = false;
         // 题5 甲根因（2026-11-07）：刷新后左栏/顶栏已指向这个会话，正文却还是欢迎页（0 条消息）。
         // 标题、正文、读数必须同源——没有在飞回合时把历史拉回来；发送后的静默补刷 turns 非空，不会再拉。
-        // 2026-11-15 批A Q3 补正：自动化视图（autoMode）里不自动重开——直开/刷新 /agent/automation
+        // 2026-11-15 批A Q3 补正：子页视图（subView，原只有自动化）里不自动重开——直开/刷新 /agent/automation
         // 时单例还记着上次会话，这里一开就走 openConversation 的「回 /agent」守卫，页面被弹回工作台。
-        if (!autoMode.value && state.turns.length === 0 && !state.sending) {
+        if (!subView.value && state.turns.length === 0 && !state.sending) {
           await openConversation(cur);
         }
       }
@@ -1397,9 +1439,9 @@ async function loadMoreConversations() {
 let openSeq = 0;
 
 async function openConversation(c: AssistantConversation) {
-  // 批A三审 P1：自动化视图里主区显示的是路由子页——点会话先回 /agent，
-  // 否则状态悄悄换了、在途回答被掐、画面却还停在自动化页
-  if (autoMode.value) router.push('/agent');
+  // 批A三审 P1：子页视图里主区显示的是路由子页——点会话先回 /agent，
+  // 否则状态悄悄换了、在途回答被掐、画面却还停在子页
+  if (subView.value) router.push('/agent');
   // 手机端选完会话即收起历史抽屉，主对话区全宽
   sideOpen.value = false;
   // 自查回修(dspro P2)：临时行=当前正在用的会话本身，点它只对齐选中态即可——
@@ -1779,78 +1821,6 @@ defineExpose({
         outline-offset: 2px;
       }
     }
-    .ag-nav {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      padding: 0 12px 8px;
-
-      > a,
-      > span,
-      > button {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        width: 100%;
-        height: 32px;
-        padding: 0 8px;
-        border: 0;
-        border-radius: 8px;
-        background: none;
-        font-family: inherit;
-        font-size: 13px;
-        font-weight: 400;
-        text-align: left;
-        color: var(--dcs-text-secondary);
-        text-decoration: none;
-        user-select: none;
-      }
-      > a {
-        cursor: pointer;
-
-        &:hover {
-          background: var(--el-fill-color-light);
-          color: var(--dcs-text-primary);
-        }
-        &:focus-visible {
-          outline: 2px solid var(--el-color-primary);
-          outline-offset: 2px;
-        }
-      }
-      /* 可点去处（设置）：和链接同一套悬停/焦点反馈；置灰项走下面的 .off */
-      > button:not(.off) {
-        cursor: pointer;
-
-        /* 2026-11-15 批 A Q2 补正：本主题 --el-fill-color-light = #f5f5f5，与左栏同色。
-           原来鼠标停在「当前所在项」上时，hover 会把 #e4e4e6 盖回 #f5f5f5——点一下自己
-           高亮就消失（真机取证正好撞上）。选中项不给 hover 覆盖。 */
-        &:hover:not(.on) {
-          background: var(--el-fill-color-light);
-          color: var(--dcs-text-primary);
-        }
-        &:focus-visible {
-          outline: 2px solid var(--el-color-primary);
-          outline-offset: 2px;
-        }
-      }
-      /* 当前所在视图：不可点或为当前入口，所以不给 hover/焦点，只给选中态。
-         2026-11-13 视觉批 F1（回执 Q13 参考 ZCode）：选中不用主题蓝底 + 蓝字——那会把
-         「当前位置」画成一颗可点的主按钮，且蓝底和业务壳撞色。改中性底一档 + 文字转正，
-         不加竖条（F1 撤回的就是竖条）。
-         2026-11-14 批 A Q2：底色从 var(--el-fill-color)（#f0f0f0，与侧栏 #f5f5f5 只差 5 级）
-         加深到 #e4e4e6（差 17 级）——ZCode 选中底差 11 级，我们底更浅所以加深一档才够分辨。 */
-      > .on {
-        background: #e4e4e6;
-        color: var(--dcs-text-primary);
-        font-weight: 500;
-      }
-      /* 置灰：功能本体还没建，留入口但不假装能用——disabled 按钮不进 Tab、不响应点击，
-         title 在鼠标悬停时说明原因 */
-      > .off {
-        color: var(--dcs-text-placeholder);
-        cursor: default;
-      }
-    }
     .ag-side-search {
       margin: 0 12px 8px;
       width: calc(100% - 24px);
@@ -1946,9 +1916,7 @@ defineExpose({
          留着还会多一条档外字面量（令牌门禁抓的就是这种） */
       background: transparent;
     }
-    .ag-nav > a,
-    .ag-nav > span,
-    .ag-nav > button,
+    /* 四组导航（AgentSideNav）自带 14px，这里只剩「新任务」按钮 */
     .ag-new {
       font-size: 14px;
     }
@@ -1968,6 +1936,44 @@ defineExpose({
       border-radius: var(--app-card-radius);
       background: var(--el-fill-color);
       color: var(--dcs-text-secondary);
+    }
+  }
+  /* 平台转向 Q5（2026-12-14）：agent 壳「会话」组头 = 可点的收起/展开条，外观与 .grp 分组头同一档
+     （小字 + 计数徽标），只在右端多一句「全部会话 / 收起」；会话页 variant=session 不渲染这一条 */
+  .sess-toggle {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    padding: 10px 6px 4px;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    font-size: 12px;
+    text-align: left;
+    color: var(--dcs-text-placeholder);
+    cursor: pointer;
+    user-select: none;
+
+    .g-badge {
+      font-size: var(--dcs-font-xs);
+      line-height: 1;
+      padding: 2px 6px;
+      border-radius: var(--app-card-radius);
+      background: var(--el-fill-color);
+      color: var(--dcs-text-secondary);
+    }
+    .sess-act {
+      margin-left: auto;
+      color: var(--dcs-text-secondary);
+    }
+    &:hover .sess-act {
+      color: var(--dcs-text-primary);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--el-color-primary);
+      outline-offset: 2px;
+      border-radius: 8px;
     }
   }
   /* 更早折叠条（与已归档同款交互骨架，视觉稍重提示可点开长列表）；chevron 右推行尾（视觉席统一批注） */

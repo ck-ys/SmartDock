@@ -6,6 +6,11 @@
         <component :is="Component" />
       </transition>
     </router-view>
+    <!-- 平台转向（2026-12-14）两个全局覆盖层：首启形态向导（owner 还没确认过形态时弹一次）、
+         强制改密门（首装 owner 首登 / 管理员建的成员 / 重置过密码：不改密码进不了工作台）。
+         两个组件都自己读 store 决定显隐，登录页 / 首启页上不出现。 -->
+    <SetupWizard />
+    <PwdChangeGate />
   </el-config-provider>
 </template>
 
@@ -13,6 +18,8 @@
 import { useSettingsStore } from '@/store/modules/settings';
 import { applyThemeMode } from '@/utils/theme';
 import { useAppStore } from '@/store/modules/app';
+import SetupWizard from '@/components/SetupWizard/index.vue';
+import PwdChangeGate from '@/components/PwdChangeGate/index.vue';
 
 const appStore = useAppStore();
 

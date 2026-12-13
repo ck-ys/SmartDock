@@ -19,6 +19,7 @@
 <script setup lang="ts">
 import { updateUserPwd } from '@/api/system/user';
 import type { ResetPwdForm } from '@/api/system/user/types';
+import { useUserStore } from '@/store/modules/user';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const pwdRef = ref<ElFormInstance>();
@@ -62,6 +63,8 @@ const submit = () => {
   pwdRef.value?.validate(async (valid: boolean) => {
     if (valid) {
       await updateUserPwd(user.value.oldPassword, user.value.newPassword);
+      // 平台转向 B5（2026-12-14）：改完密码，「还在用默认密码」的软提示条当场收起
+      useUserStore().defaultPwdPrompt = false;
       proxy?.$modal.msgSuccess('修改成功');
     }
   });

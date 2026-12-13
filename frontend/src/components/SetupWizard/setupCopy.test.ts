@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { SETUP_COPY, SETUP_MODES, setupModeCopy, setupTitle } from './setupCopy';
+
+describe('首启向导文案', () => {
+  it('三种形态各一张卡，顺序为 Solo / Shared / Org', () => {
+    expect(SETUP_MODES.map((c) => c.mode)).toEqual(['solo', 'shared', 'org']);
+    expect(SETUP_MODES.map((c) => c.shortLabel)).toEqual(['Solo', 'Shared', 'Org']);
+  });
+
+  it('每张卡都有标题 / 标签 / 说明 / 初始化说明 / 按钮文字，且没有空串', () => {
+    for (const card of SETUP_MODES) {
+      const fields = [card.title, card.tag, card.desc, card.init, card.keepBadge, card.keepText, card.switchText, card.successText];
+      for (const value of fields) {
+        expect(value.trim().length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('标题随形态变，使用设计稿的「使用规模：已选 X」句式', () => {
+    expect(setupTitle('solo')).toBe('使用规模：已选 Solo');
+    expect(setupTitle('shared')).toBe('使用规模：已选 Shared');
+    expect(setupTitle('org')).toBe('使用规模：已选 Org');
+  });
+
+  it('按形态取卡：未知形态回落 Solo，不抛错', () => {
+    expect(setupModeCopy('shared').title).toBe('一个团队一起用');
+    expect(setupModeCopy('nope' as any).mode).toBe('solo');
+  });
+
+  it('底部两段小字与三步行都不为空', () => {
+    expect(SETUP_COPY.kicker.trim().length).toBeGreaterThan(0);
+    expect(SETUP_COPY.lede.trim().length).toBeGreaterThan(0);
+    expect(SETUP_COPY.hint.trim().length).toBeGreaterThan(0);
+    expect(SETUP_COPY.footerNote.trim().length).toBeGreaterThan(0);
+    expect(SETUP_COPY.steps).toHaveLength(3);
+    expect(SETUP_COPY.steps.every((s) => s.trim().length > 0)).toBe(true);
+    expect(SETUP_COPY.stepsHint.trim().length).toBeGreaterThan(0);
+  });
+});

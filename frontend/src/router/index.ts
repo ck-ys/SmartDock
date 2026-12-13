@@ -91,8 +91,37 @@ export const constantRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/smartdock/agent/automation/edit.vue'),
         hidden: true,
         meta: { title: '自动化 · 编辑', noCache: true }
+      },
+      // 平台转向（2026-12-14，Q3 / Q12）：业务模块目录与部署形态也是工作台主区子路由——
+      // 左栏「业务模块 N / 5」「系统设置 → 部署形态」进入；旧后台只负责业务页与系统页，不在这里渲染业务页
+      {
+        path: 'modules',
+        component: () => import('@/views/smartdock/agent/modules/index.vue'),
+        hidden: true,
+        meta: { title: '业务模块', noCache: true }
+      },
+      {
+        path: 'deployment',
+        component: () => import('@/views/smartdock/agent/deployment/index.vue'),
+        hidden: true,
+        meta: { title: '部署形态', noCache: true }
+      },
+      // 平台转向 Q12：能力中心同一份页面挂第二个地址——左栏「技能 / 工具 / MCP / 审计」就地换主区，
+      // 不跳回旧后台；旧后台的 /ai/assistant-caps（菜单动态路由）原样不动。meta.agentChild 让页面按主区高度自滚
+      {
+        path: 'caps',
+        component: () => import('@/views/smartdock/assistant/caps/index.vue'),
+        hidden: true,
+        meta: { title: '能力中心', noCache: true, agentChild: true }
       }
     ]
+  },
+  // 首启建 owner（平台转向 §4.6.1）：空库第一个账号，未登录可达；登录页发现「还没负责人」时引导过来
+  {
+    path: '/bootstrap',
+    component: () => import('@/views/bootstrap/index.vue'),
+    hidden: true,
+    meta: { title: '首次启动' }
   },
   // 工作台设置（2026-11-05 拍板 A3）：左栏点「设置」整页跳到这里（真路由：地址变、
   // 浏览器返回可用），技能/工具/审计都收在这一页；不套业务壳、不新增业务菜单。
@@ -188,7 +217,10 @@ export const constantRoutes: RouteRecordRaw[] = [
   // （对端批 8 E2E 若仍用旧地址也不会 404）
   { path: '/profile', redirect: '/insight/profile', hidden: true },
   // 2026-12-10 UI 批 1：旧直达地址兜底（消息/审核在「任务中心」下、积分套餐在「平台运营」下）
-  { path: '/notice', redirect: '/smartdock/notice', hidden: true },
+  // 2026-12-14 平台转向：「我的消息」是核心菜单（任务模块关了也要能看历史通知），随迁移从任务中心
+  // 搬到「系统管理」下（sys_menu 9020 path=my-notice）；旧址与通知里的 refUrl 仍可能指向老地址，兜底到新址
+  { path: '/notice', redirect: '/system/my-notice', hidden: true },
+  { path: '/smartdock/notice', redirect: '/system/my-notice', hidden: true },
   { path: '/audit', redirect: '/smartdock/audit', hidden: true },
   { path: '/ai-credit', redirect: '/tenant/ai-credit', hidden: true },
   // 2026-12-11 批 1 审查：原「系统支持」一级路径 /support/* 并入「系统 → 支持与反馈」；

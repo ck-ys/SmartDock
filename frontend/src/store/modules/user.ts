@@ -9,6 +9,16 @@ import { previewUrl } from '@/api/system/oss';
 import { resolveOssResourceUrl } from '@/utils/ossResource';
 import { clearTenantMirror } from '@/composables/tenantMirror';
 
+/** 默认密码软提示的「不再提醒」记在这个键下，值是点过的那个用户 id（只认本人、只到浏览器会话结束） */
+const PWD_PROMPT_DISMISSED_KEY = 'smartdock:pwd-prompt-dismissed';
+function readPwdPromptDismissed(): string {
+  try {
+    return sessionStorage.getItem(PWD_PROMPT_DISMISSED_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export const useUserStore = defineStore('user', () => {
   const token = ref(getToken());
   const name = ref('');
@@ -19,6 +29,13 @@ export const useUserStore = defineStore('user', () => {
   const avatar = ref('');
   const roles = ref<Array<string>>([]); // 用户角色编码集合 → 判断路由权限
   const permissions = ref<Array<string>>([]); // 用户权限编码集合 → 判断按钮权限
+  /** 平台转向：true = 必须先改密码才能用（首装 owner 首登 / 管理员建的成员 / 重置过），改完前其它接口都被后端拦 */
+  const pwdChangeRequired = ref(false);
+  /** 账号还是出厂默认密码：只提示不挡人（老库升级不锁人） */
+  const defaultPwdPrompt = ref(false);
+  /** 本次登录已点过「不再提醒」（记在 sessionStorage，下次登录还会再提）；强制改密门开着时软提示不出现。
+   *  存的值是「点过的那个用户 id」，拿到用户信息后按「是不是本人」换算（见 getInfo） */
+  const defaultPwdDismissed = ref(false);
 
   /**
    * 登录
@@ -57,6 +74,11 @@ export const useUserStore = defineStore('user', () => {
       avatar.value = profile;
       userId.value = user.userId;
       tenantId.value = user.tenantId;
+      // 后端没给这两个字段时按 false（旧版后端 / 字段还没上），门不生效
+      pwdChangeRequired.value = data.pwdChangeRequired === true;
+      defaultPwdPrompt.value = data.defaultPwdPrompt === true;
+      // 「不再提醒」按人记：换了账号就不算数
+      defaultPwdDismissed.value = readPwdPromptDismissed() === String(user.userId ?? '');
       return Promise.resolve();
     }
     return Promise.reject(err);
@@ -70,7 +92,20 @@ export const useUserStore = defineStore('user', () => {
     token.value = '';
     roles.value = [];
     permissions.value = [];
+    pwdChangeRequired.value = false;
+    defaultPwdPrompt.value = false;
+    defaultPwdDismissed.value = false;
     removeToken();
+  };
+
+  /** 默认密码软提示：点「不再提醒」只对本次登录的这个人生效 */
+  const dismissDefaultPwdPrompt = () => {
+    defaultPwdDismissed.value = true;
+    try {
+      sessionStorage.setItem(PWD_PROMPT_DISMISSED_KEY, String(userId.value ?? ''));
+    } catch {
+      /* 隐私模式下写不了：至少本次页面内不再显示 */
+    }
   };
 
   const setAvatar = (value: string) => {
@@ -87,6 +122,10 @@ export const useUserStore = defineStore('user', () => {
     avatar,
     roles,
     permissions,
+    pwdChangeRequired,
+    defaultPwdPrompt,
+    defaultPwdDismissed,
+    dismissDefaultPwdPrompt,
     login,
     getInfo,
     logout,

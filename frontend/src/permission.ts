@@ -8,16 +8,87 @@ import { isRelogin } from '@/utils/request';
 import { useUserStore } from '@/store/modules/user';
 import { useSettingsStore } from '@/store/modules/settings';
 import { usePermissionStore } from '@/store/modules/permission';
+import { useModuleStore } from '@/store/modules/module';
+import { useDeploymentStore } from '@/store/modules/deployment';
+import { useTagsViewStore } from '@/store/modules/tagsView';
 import { restoreDynamicTenant } from '@/composables/tenantMirror';
 import { ElMessage } from 'element-plus/es';
+import { isAgentPath, landingPath, moduleOfPath, rememberBackendPath } from '@/utils/workspaceNav';
 
 NProgress.configure({ showSpinner: false });
 // /agreement/*: 用户协议/隐私政策页(2026-09-07 合规批)——必须免登录可达(未登录可读是合规红线)
-const whiteList = ['/login', '/register', '/social-callback', '/register*', '/register/*', '/agreement', '/agreement/*'];
+// /bootstrap: 首启建 owner(2026-12-14 平台转向)——空库还没有账号，本来就没法登录
+const whiteList = ['/login', '/register', '/social-callback', '/register*', '/register/*', '/agreement', '/agreement/*', '/bootstrap'];
 
 const isWhiteList = (path: string) => {
   return whiteList.some((pattern) => isPathMatch(pattern, path));
 };
+
+/** 本次登录加进路由表的动态路由的撤销函数；模块开关后要全部撤掉再按新菜单重加 */
+let dynamicRouteRemovers: Array<() => void> = [];
+let moduleWatcherInstalled = false;
+
+/**
+ * 这个地址是不是「已经关闭的业务模块」的页面（含前端写死的画像详情 / 任务详情 / 审核事项）。
+ * 模块关了菜单就没了，但用户手里可能还有旧地址、旧书签、通知里的链接——
+ * 与其落一句「可能不存在也可能无权」，不如明说「功能未开启」并给开启入口。
+ * 目录读不到时不下结论（按原流程走）。
+ */
+async function closedModuleOf(path: string): Promise<string | null> {
+  const key = moduleOfPath(path);
+  if (!key) return null;
+  const moduleStore = useModuleStore();
+  await moduleStore.fetch();
+  return moduleStore.loaded && !moduleStore.isEnabled(key) ? key : null;
+}
+
+/**
+ * 模块开关之后刷新菜单（计划 STEP 2「模块变更后 reset 路由并广播其他标签页」）：
+ * 后端 getRouters 已按模块状态过滤，这里撤掉旧的动态路由、重新拉、重新加；
+ * 关掉的模块的页签一并收起；人正停在刚被关掉的页面上就带到「功能未开启」说明页。
+ */
+async function refreshRoutesForModules(): Promise<void> {
+  const moduleStore = useModuleStore();
+  const currentKey = moduleOfPath(router.currentRoute.value.path);
+  const currentClosed = !!currentKey && !moduleStore.isEnabled(currentKey);
+  const accessRoutes = await usePermissionStore().generateRoutes();
+  dynamicRouteRemovers.forEach((remove) => remove());
+  dynamicRouteRemovers = [];
+  accessRoutes.forEach((route) => {
+    if (!isHttp(route.path)) {
+      dynamicRouteRemovers.push(router.addRoute(route));
+    }
+  });
+  const tagsView = useTagsViewStore();
+  // 先 filter 出一份新数组再逐个删：delView 会就地改 visitedViews，边遍历边删会跳项
+  tagsView
+    .getVisitedViews()
+    .filter((view) => {
+      const key = moduleOfPath(view.path);
+      return !!key && !moduleStore.isEnabled(key);
+    })
+    .forEach((view) => {
+      void tagsView.delView(view);
+    });
+  if (currentClosed) {
+    await router.replace({ path: '/403', query: { module: currentKey } });
+  }
+}
+
+/** 换人登录后重新读一遍（监听器不重复挂；上一个账号的模块 / 形态状态不留给下一个人） */
+function prepareModuleStateForLogin(): void {
+  const moduleStore = useModuleStore();
+  moduleStore.reset();
+  useDeploymentStore().reset();
+  void moduleStore.fetch();
+  if (moduleWatcherInstalled) return;
+  moduleWatcherInstalled = true;
+  moduleStore.onChange(() => {
+    void refreshRoutesForModules().catch(() => {
+      /* 菜单刷新失败不打断当前操作：下一次导航守卫还会按最新目录再判一次 */
+    });
+  });
+}
 
 router.beforeEach(async (to) => {
   NProgress.start();
@@ -43,11 +114,13 @@ router.beforeEach(async (to) => {
         // 后端 getInfo 会清掉超管的动态租户：若本地记着切换过的单位，先重新下发给服务端再放行路由，
         // 否则壳层显示切换单位、首屏数据却回到默认单位（2026-10-24 三审 P0 回修）
         await restoreDynamicTenant(String(useUserStore().userId || ''), String(useUserStore().tenantId || ''));
+        // 平台转向（2026-12-14）：模块目录 / 部署形态按人走，换人登录重读；同时挂上「模块开关 → 刷新菜单」
+        prepareModuleStateForLogin();
         const accessRoutes = await usePermissionStore().generateRoutes();
-        // 根据roles权限生成可访问的路由表
+        // 根据roles权限生成可访问的路由表（记下撤销函数，模块开关后整批撤掉重加）
         accessRoutes.forEach((route) => {
           if (!isHttp(route.path)) {
-            router.addRoute(route); // 动态添加可访问的路由表
+            dynamicRouteRemovers.push(router.addRoute(route)); // 动态添加可访问的路由表
           }
         });
         // 换账号弹回无权页面修复(2026-09-29): 消费 401 重登留下的 redirect 归属章——登录者与章主人
@@ -61,8 +134,21 @@ router.beforeEach(async (to) => {
           }
         }
         // hack方法 确保addRoutes已完成：以 replace 重放当前导航
+        // 平台转向（Q12）：根路径按「能不能进智能体」落地——能进进智能体（新默认首页），否则旧后台首页
+        if (to.path === '/') {
+          return { path: landingPath(useUserStore().permissions), replace: true };
+        }
         return { path: to.path, replace: true, params: to.params, query: to.query, hash: to.hash, name: to.name as string };
       } else {
+        if (to.path === '/') {
+          return { path: landingPath(useUserStore().permissions), replace: true };
+        }
+        // 平台转向：旧地址指向已关闭的业务模块 → 落「功能未开启」说明页（403 页按 query.module 换文案与入口）
+        const closedModule = await closedModuleOf(to.path);
+        if (closedModule) {
+          NProgress.done();
+          return { path: '/403', query: { module: closedModule }, replace: true };
+        }
         // 批3.5 · 题3（2026-11-03 拍板撤改道）：菜单「AI 助手会话」恢复直达会话页；
         // 进工作台唯一路径 = 顶栏右上「工作台 ▾」下拉。原批3 的 /ai/assistant→/agent 劫持删除。
         // 批一 P0-3：有登录但导航只命中 404 兜底通配（NOT_FOUND_ROUTE_PATH，与 router/index.ts
@@ -80,7 +166,10 @@ router.beforeEach(async (to) => {
       }
     }
   } else {
-    // 没有token
+    // 没有token：模块目录 / 部署形态是按人走的状态，退出登录后清掉——
+    // 否则上一个账号的「待确认形态」会盖在登录页上（向导组件挂在应用根部）
+    useModuleStore().reset();
+    useDeploymentStore().reset();
     if (isWhiteList(to.path)) {
       // 在免登录白名单，直接进入
       return true;
@@ -93,6 +182,10 @@ router.beforeEach(async (to) => {
   }
 });
 
-router.afterEach(() => {
+router.afterEach((to) => {
   NProgress.done();
+  // 平台转向（Q12）：记下最后一次在旧后台停留的页面——从智能体点「进入企业后台」回到这里
+  if (getToken() && !isAgentPath(to.path)) {
+    rememberBackendPath(to.fullPath);
+  }
 });

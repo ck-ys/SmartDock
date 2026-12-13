@@ -252,7 +252,8 @@
  * 工作台设置页（2026-12-11 Q7 收口版）。
  *
  * - 真路由：/agent/settings（左栏点「设置」整页跳；地址变、浏览器返回可用）；
- * - 只保留个人「常规 / 记忆」；技能 / 工具 / MCP / 审计四项跳 /ai/assistant-caps 对应分节，
+ * - 只保留个人「常规 / 记忆」；技能 / 工具 / MCP / 审计四项跳能力中心对应分节
+ *   （平台转向 Q12，2026-12-14：改跳工作台自己的 /agent/caps，不出智能体工作台；旧后台那一份地址不变），
  *   避免两套页面各自维护、入口漂移；
  * - 旧深链 ?s=skills|tools|mcp|audit 兼容：进入即转到能力中心同分节。
  */
@@ -309,11 +310,11 @@ interface NavItem {
   to?: string;
 }
 const CAP_LINKS: NavItem[] = [
-  { key: 'skills', label: '技能', icon: 'sparkles', ready: true, to: '/ai/assistant-caps?s=skills' },
-  { key: 'tools', label: '工具', icon: 'wrench', ready: true, to: '/ai/assistant-caps?s=tools' },
-  { key: 'mcp', label: 'MCP 服务', icon: 'globe', ready: true, to: '/ai/assistant-caps?s=mcp' },
+  { key: 'skills', label: '技能', icon: 'sparkles', ready: true, to: '/agent/caps?s=skills' },
+  { key: 'tools', label: '工具', icon: 'wrench', ready: true, to: '/agent/caps?s=tools' },
+  { key: 'mcp', label: 'MCP 服务', icon: 'globe', ready: true, to: '/agent/caps?s=mcp' },
   ...(canAudit.value
-    ? [{ key: 'audit', label: '审计', icon: 'clipboard', ready: true, to: '/ai/assistant-caps?s=audit' } as NavItem]
+    ? [{ key: 'audit', label: '审计', icon: 'clipboard', ready: true, to: '/agent/caps?s=audit' } as NavItem]
     : [])
 ];
 const navGroups = computed(() => {
@@ -333,7 +334,7 @@ watch(
   (v) => {
     const legacy = legacyCapsSection(v);
     if (legacy) {
-      void router.replace(`/ai/assistant-caps?s=${legacy}`);
+      void router.replace(`/agent/caps?s=${legacy}`);
       return;
     }
     const next: SectionKey = v === 'memory' ? 'memory' : 'general';
