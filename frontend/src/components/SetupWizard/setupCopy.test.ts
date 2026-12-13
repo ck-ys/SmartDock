@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { IC } from '@/components/Assistant/icons';
 import { SETUP_COPY, SETUP_MODES, setupModeCopy, setupTitle } from './setupCopy';
 
 describe('首启向导文案', () => {
+  it('三张卡的卡头图标都是图标字典里有的名字（名字写错页面上就是一块空白，构建和别的测试都不报）', () => {
+    expect(SETUP_MODES.map((c) => c.icon)).toEqual(['user', 'briefcase', 'layers']);
+    for (const card of SETUP_MODES) {
+      expect(Object.hasOwn(IC, card.icon)).toBe(true);
+    }
+  });
   it('三种形态各一张卡，顺序为 Solo / Shared / Org', () => {
     expect(SETUP_MODES.map((c) => c.mode)).toEqual(['solo', 'shared', 'org']);
     expect(SETUP_MODES.map((c) => c.shortLabel)).toEqual(['Solo', 'Shared', 'Org']);

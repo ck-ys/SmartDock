@@ -18,7 +18,7 @@
           @click="selected = card.mode"
         >
           <div class="setup-opt-title">
-            <span class="setup-glyph" aria-hidden="true">{{ card.glyph }}</span>
+            <IconSpan class="setup-glyph" :name="card.icon" :size="16" />
             <b>{{ card.title }}</b>
           </div>
           <span class="setup-tag">{{ card.tag }}</span>
@@ -243,10 +243,9 @@ html.dark .setup-mask {
   line-height: 1.35;
 }
 .setup-glyph {
+  flex: none;
   width: 18px;
-  font-size: 15px;
-  line-height: 1;
-  text-align: center;
+  color: var(--text-2);
 }
 .setup-tag {
   align-self: flex-start;

@@ -81,6 +81,9 @@ async function copyRequest() {
   border-radius: 8px;
   background: var(--mds-bg);
   color: var(--mds-text);
+  /* 图标、标题、说明、动作一律左对齐：403 页容器是居中排版，不写死会被带成「字居中、图标和按钮靠左」
+     （2026-12-14 真机目检） */
+  text-align: left;
   font-size: 13px;
   line-height: 1.5;
 }

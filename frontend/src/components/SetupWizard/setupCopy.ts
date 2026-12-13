@@ -7,8 +7,9 @@ import type { DeployMode } from '@/api/smartdock/deployment';
 export interface SetupModeCopy {
   mode: DeployMode;
   shortLabel: 'Solo' | 'Shared' | 'Org';
-  /** 卡头装饰符（设计稿的 ◐ / ◑ / ◕） */
-  glyph: string;
+  /** 卡头图标（Lucide 线性图标名，走 IconSpan）。设计稿画的是 ◐ / ◑ / ◕ 三个文字符号，
+   *  不同系统的字体把它们画得大小不一（2026-12-14 真机目检），换成与工作台其余图标同一套线框 */
+  icon: string;
   title: string;
   tag: string;
   desc: string;
@@ -36,7 +37,7 @@ export const SETUP_MODES: SetupModeCopy[] = [
   {
     mode: 'solo',
     shortLabel: 'Solo',
-    glyph: '◐',
+    icon: 'user',
     title: '就我一个人用',
     tag: 'Solo · 一个人 · 建议先用',
     desc: '一个工作空间、一个账号；不用配角色和权限，打开就能用。',
@@ -49,7 +50,7 @@ export const SETUP_MODES: SetupModeCopy[] = [
   {
     mode: 'shared',
     shortLabel: 'Shared',
-    glyph: '◑',
+    icon: 'briefcase',
     title: '一个团队一起用',
     tag: 'Shared · 小团队',
     desc: '一个工作空间、多人；只分负责人和成员；成员直接用，负责人管配置。',
@@ -62,7 +63,7 @@ export const SETUP_MODES: SetupModeCopy[] = [
   {
     mode: 'org',
     shortLabel: 'Org',
-    glyph: '◕',
+    icon: 'layers',
     title: '多个团队或客户',
     tag: 'Org · 多组织',
     desc: '多个工作空间、完整角色与权限；每个客户的数据互相隔离。',

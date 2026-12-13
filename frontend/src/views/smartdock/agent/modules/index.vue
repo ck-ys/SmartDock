@@ -741,6 +741,9 @@ html.dark .mod-ws {
 .mod-btn {
   height: 32px;
   padding: 0 12px;
+  /* 说明文字长的时候不挤压按钮、按钮文字不折成两行（2026-12-14 真机目检：「去使用」被折成「去使 / 用」） */
+  flex-shrink: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;

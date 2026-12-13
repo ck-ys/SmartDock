@@ -179,8 +179,10 @@ function go(row: AgentNavRow) {
     outline-offset: 2px;
   }
   &.on {
-    background: #e4e4e6;
-    color: var(--dcs-text-primary);
+    /* 选中底跟着明暗走：亮档是文字色压 10% 在面板上（≈ #e4e4e6），暗档自动变成浅灰压深底。
+       以前写死 #e4e4e6：暗色下成了「浅底 + 浅字」，选中项的标签看不见（2026-12-14 真机目检） */
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+    color: var(--text);
     font-weight: 500;
   }
 }

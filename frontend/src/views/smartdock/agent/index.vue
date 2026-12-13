@@ -432,6 +432,7 @@ html.dark .agent-ws {
   gap: 8px;
   font-size: 14px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .sp {
   flex: 1;
@@ -458,11 +459,21 @@ html.dark .agent-ws {
   color: var(--mut);
   font-family: inherit;
   font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 .tb-btn:hover {
   color: var(--text);
   border-color: var(--text);
+}
+/* ≤480：品牌 + 「历史会话」+「企业后台」已经占满一行，子页名让位（页面自己有大标题）；
+   2026-12-14 真机 390 目检：品牌折成「智能体工作 / 台」、按钮文字折成两行 */
+@media (max-width: 480px) {
+  .ag-top .crumb-sep,
+  .ag-top .crumb-cur {
+    display: none;
+  }
 }
 /* 手机档顶栏只留「品牌 + 历史会话 + 企业后台」（板 图 Q5-2）：桌面档左栏常驻，
    不需要历史按钮；≤992 左栏变抽屉后它是打开抽屉的入口。审计等次要按钮让位（390 放不下四个），
