@@ -1,21 +1,16 @@
 <template>
   <div class="sadm-shell">
-    <aside class="sadm-shell-rail">
-      <div class="sadm-shell-brand">
-        <span class="sadm-shell-kicker">AI 助手</span>
-        <b>管理台</b>
+    <header class="sadm-shell-head">
+      <div class="sadm-shell-title">
+        <h1>{{ title }}</h1>
+        <slot name="badges" />
       </div>
-      <slot name="nav" />
-    </aside>
+      <p v-if="desc" class="sadm-shell-desc">{{ desc }}</p>
+      <div v-if="$slots.actions" class="sadm-shell-actions"><slot name="actions" /></div>
+      <!-- Q2-1（2026-12-13）：左导轨换成顶部页签；内容分区与旧 tab key 一个不动 -->
+      <div class="sadm-shell-tabs"><slot name="nav" /></div>
+    </header>
     <main class="sadm-shell-main">
-      <header class="sadm-shell-head">
-        <div class="sadm-shell-title">
-          <h1>{{ title }}</h1>
-          <slot name="badges" />
-        </div>
-        <p v-if="desc" class="sadm-shell-desc">{{ desc }}</p>
-        <div v-if="$slots.actions" class="sadm-shell-actions"><slot name="actions" /></div>
-      </header>
       <slot />
     </main>
   </div>
@@ -30,38 +25,8 @@ defineProps<{
 
 <style scoped>
 .sadm-shell {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--dcs-space-xl);
-  padding-top: var(--dcs-space-sm);
-}
-.sadm-shell-rail {
-  position: sticky;
-  top: var(--dcs-space-sm);
-  flex: 0 0 216px;
-  width: 216px;
-  min-width: 0;
-}
-.sadm-shell-brand {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px 10px 14px;
-}
-.sadm-shell-kicker {
-  font-size: var(--dcs-font-xs);
-  color: var(--dcs-text-secondary);
-  letter-spacing: 0.08em;
-}
-.sadm-shell-brand b {
-  font-size: var(--dcs-font-2xl);
-  font-weight: 600;
-  color: var(--dcs-text-primary);
-}
-.sadm-shell-main {
-  flex: 1 1 auto;
-  min-width: 0;
   max-width: 1120px;
+  padding-top: var(--dcs-space-sm);
 }
 .sadm-shell-head {
   padding: 0 0 var(--dcs-space-lg);
@@ -92,23 +57,11 @@ defineProps<{
   margin-top: var(--dcs-space-md);
   flex-wrap: wrap;
 }
-@media (max-width: 992px) {
-  .sadm-shell {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--dcs-space-md);
-  }
-  .sadm-shell-rail {
-    position: static;
-    width: 100%;
-    flex-basis: auto;
-  }
-  .sadm-shell-main {
-    width: 100%;
-    max-width: 100%;
-  }
-  .sadm-shell-brand {
-    display: none;
-  }
+.sadm-shell-tabs {
+  margin-top: var(--dcs-space-md);
+  border-bottom: 1px solid var(--dcs-border-color-light);
+}
+.sadm-shell-main {
+  min-width: 0;
 }
 </style>
