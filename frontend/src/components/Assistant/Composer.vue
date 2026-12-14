@@ -762,7 +762,7 @@ import StatusCapsule from './StatusCapsule.vue';
 import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
-import { effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
+import { defaultOutsideScopeName, effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
 import ProviderLogo from '@/components/ProviderLogo.vue';
 import { BILLING_CLOSED_HINT } from '@/components/BillingClosedNotice/billingNotice';
 import { ctxPopShift } from './ctxPopGeometry';
@@ -2831,6 +2831,17 @@ watch(
     }
   }
 );
+/** 默认行被裁出自选白名单但调用链仍直通（switch_scope 不含默认 id）：药丸必须写默认真名，
+ *  否则 effectiveRow 落到首行/上次，显示与实际调用的不是同一个模型（WP4 活体发现） */
+const outsideScopeName = computed(() =>
+  defaultOutsideScopeName({
+    hasPin: !!modelPin.value,
+    defId: modelChoice.value?.assistantDefaultConfigId ? String(modelChoice.value.assistantDefaultConfigId) : null,
+    optionIds: modelOptions.value.map((o) => String(o.configId)),
+    defaultSelectable: modelChoice.value?.defaultSelectable,
+    defaultModelName: modelChoice.value?.defaultModelName ?? ''
+  })
+);
 const modelBtnLabel = computed(() => {
   const hit = modelPin.value ? modelOptions.value.find((o) => String(o.configId) === modelPin.value) : null;
   // 批8-3 回修（k3 P2-5）：跟随默认时实指默认模型名（前缀「默认·」区分自选态），
@@ -2841,6 +2852,9 @@ const modelBtnLabel = computed(() => {
   }
   if (defaultMissing.value) {
     return '默认模型不可用';
+  }
+  if (outsideScopeName.value) {
+    return `默认·${outsideScopeName.value}`;
   }
   if (effectiveIsLastUsed.value && effectiveRow.value) {
     return `上次·${effectiveRow.value.modelName}`;
@@ -2856,6 +2870,9 @@ const comboModelLabel = computed(() => {
   if (choiceOn.value) {
     if (defaultMissing.value) {
       return '默认模型不可用';
+    }
+    if (outsideScopeName.value) {
+      return outsideScopeName.value;
     }
     return effectiveRow.value ? effectiveRow.value.modelName : '请先选一个模型';
   }
