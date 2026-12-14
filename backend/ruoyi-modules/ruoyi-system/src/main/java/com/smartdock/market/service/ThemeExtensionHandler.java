@@ -14,8 +14,11 @@ import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.redis.utils.CacheUtils;
 import org.dromara.system.domain.SysConfig;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Date;
+import java.util.function.BiConsumer;
 
 /**
  * 主题扩展处理器（平台转向 B6，2026-12-14）：装 / 启停 / 卸载都是对租户
@@ -34,6 +37,9 @@ import java.util.Date;
 @Component
 @RequiredArgsConstructor
 public class ThemeExtensionHandler implements ExtensionKindHandler {
+
+    /** 缓存清理钩子（空则走 CacheUtils；单测可替换，避免未起 Spring 时初始化 CacheUtils 静态缓存管理器） */
+    static volatile BiConsumer<String, String> configEvictor;
 
     private final ThemeConfigMapper themeConfigMapper;
 
@@ -73,12 +79,34 @@ public class ThemeExtensionHandler implements ExtensionKindHandler {
         } else {
             themeConfigMapper.updateTenantConfigValue(palette, tenantId, ThemePalettes.TENANT_CONFIG_KEY, now);
         }
-        CacheUtils.evict(CacheNames.SYS_CONFIG, ThemePalettes.TENANT_CONFIG_KEY);
+        evictConfigAfterCommit();
     }
 
     private void removePalette(String tenantId) {
         themeConfigMapper.deleteTenantConfig(tenantId, ThemePalettes.TENANT_CONFIG_KEY);
-        CacheUtils.evict(CacheNames.SYS_CONFIG, ThemePalettes.TENANT_CONFIG_KEY);
+        evictConfigAfterCommit();
+    }
+
+    /** 市场写路径在事务内：提交前清缓存会被别的读请求用旧行重新灌满（终审 hy4fh P2） */
+    private void evictConfigAfterCommit() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evictConfig();
+                }
+            });
+        } else {
+            evictConfig();
+        }
+    }
+
+    private void evictConfig() {
+        if (configEvictor != null) {
+            configEvictor.accept(CacheNames.SYS_CONFIG, ThemePalettes.TENANT_CONFIG_KEY);
+        } else {
+            CacheUtils.evict(CacheNames.SYS_CONFIG, ThemePalettes.TENANT_CONFIG_KEY);
+        }
     }
 
     private static String readPalette(SysExtension ext) {

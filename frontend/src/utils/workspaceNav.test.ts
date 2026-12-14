@@ -82,6 +82,11 @@ describe('moduleOfPath', () => {
     expect(moduleOfPath('/smartdock/mission')).toBe('mission');
     expect(moduleOfPath('/smartdock/mission/detail/1')).toBe('mission');
     expect(moduleOfPath('/review-task')).toBe('mission');
+    // 画像运维 / 合规中心：旧 /monitor 与现 /system 路径都归 profile（菜单 12001/12010 的 module_key）
+    expect(moduleOfPath('/monitor/profile-ops')).toBe('profile');
+    expect(moduleOfPath('/monitor/compliance?tab=deletion')).toBe('profile');
+    expect(moduleOfPath('/system/profile-ops')).toBe('profile');
+    expect(moduleOfPath('/system/compliance')).toBe('profile');
   });
 
   it('文件安全挂在风控目录下，要先认成文件安全而不是风控', () => {

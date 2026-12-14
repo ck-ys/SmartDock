@@ -33,6 +33,7 @@ class DeploymentLockWiringTest {
     private static final String CORE = "com/smartdock/shared/module/service/TenantCoreProvisioners.runAll";
     private static final String TENANT_IMPL = "org/dromara/system/service/impl/SysTenantServiceImpl";
     private static final String USER_IMPL = "org/dromara/system/service/impl/SysUserServiceImpl";
+    private static final String ROLE_IMPL = "org/dromara/system/service/impl/SysRoleServiceImpl";
     private static final String DEPLOYMENT = "com/smartdock/shared/deployment/service/DeploymentService";
 
     @Test
@@ -48,6 +49,9 @@ class DeploymentLockWiringTest {
     void 加成员和分配角色_第一条调用就是拿形态锁() throws IOException {
         assertEquals(LOCK, calls(USER_IMPL, "insertUser").get(0), "加成员");
         assertEquals(LOCK, calls(USER_IMPL, "insertUserAuth").get(0), "分配角色");
+        assertEquals(LOCK, calls(USER_IMPL, "updateUser").get(0), "编辑用户（可能同时改角色）");
+        assertEquals(LOCK, calls(USER_IMPL, "updateUserStatus").get(0), "停用 / 启用用户（改启用账号数）");
+        assertEquals(LOCK, calls(ROLE_IMPL, "insertAuthUsers").get(0), "按角色批量授权用户");
     }
 
     @Test
@@ -69,6 +73,9 @@ class DeploymentLockWiringTest {
         assertTrue(methodExists(TENANT_IMPL, "insertByBo"));
         assertTrue(methodExists(USER_IMPL, "insertUser"));
         assertTrue(methodExists(USER_IMPL, "insertUserAuth"));
+        assertTrue(methodExists(USER_IMPL, "updateUser"));
+        assertTrue(methodExists(USER_IMPL, "updateUserStatus"));
+        assertTrue(methodExists(ROLE_IMPL, "insertAuthUsers"));
         assertTrue(methodExists(DEPLOYMENT, "changeMode"));
     }
 

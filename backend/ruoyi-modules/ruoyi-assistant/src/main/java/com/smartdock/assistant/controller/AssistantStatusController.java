@@ -12,6 +12,7 @@ import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.query.AssistantStatusContextService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
+import com.smartdock.assistant.support.PlatformAdminResolver;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.vo.WorkspaceAdminInfoVo;
 import com.smartdock.assistant.engine.workspace.WorkspaceJanitor;
@@ -84,6 +85,8 @@ public class AssistantStatusController extends BaseController {
     private final AssistantStatusContextService statusContextService;
     /** 写文件 Q8（2026-12-04）：/admin/workspace 的存储位置与占用（会话文件夹根） */
     private final io.agentscope.harness.agent.workspace.WorkspaceManager assistantWorkspaceManager;
+    /** 平台管理员判据（账号 1 或部署 owner，与权限/菜单下发同源） */
+    private final PlatformAdminResolver platformAdminResolver;
 
     /**
      * 批3.5·题5（2026-11-03 拍板）：当前登录人最近用过的技能（真值来自 assistant_skill_usage
@@ -367,7 +370,7 @@ public class AssistantStatusController extends BaseController {
 
     /** 是不是超级管理员（测试覆写） */
     protected boolean superAdmin() {
-        return LoginHelper.isSuperAdmin();
+        return platformAdminResolver.isPlatformAdmin(LoginHelper.getUserId());
     }
 
     // ---------------------------------------------------------------- 工具面按场景裁剪（R4-1）

@@ -144,7 +144,7 @@ async function submit(mode: DeployMode) {
   --clay: #c15f3c;
   position: fixed;
   inset: 0;
-  z-index: 3000;
+  z-index: 1990;
   display: flex;
   align-items: center;
   justify-content: center;

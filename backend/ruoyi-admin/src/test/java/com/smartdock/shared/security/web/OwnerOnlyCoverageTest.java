@@ -6,6 +6,10 @@ import com.smartdock.assistant.controller.AssistantStatusController;
 import com.smartdock.assistant.controller.AssistantToolGateController;
 import com.smartdock.controller.AiConfigController;
 import com.smartdock.shared.deployment.domain.OwnerOnly;
+import org.dromara.system.controller.system.SysConfigController;
+import org.dromara.system.controller.system.SysMenuController;
+import org.dromara.system.controller.system.SysRoleController;
+import org.dromara.system.controller.system.SysTenantController;
 import org.dromara.system.controller.system.SysUserController;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -58,6 +62,10 @@ class OwnerOnlyCoverageTest {
         AssistantToolGateController.class,
         AssistantStatusController.class,
         AssistantModelSettingController.class,
+        SysRoleController.class,
+        SysConfigController.class,
+        SysMenuController.class,
+        SysTenantController.class,
         SysUserController.class);
 
     /**
@@ -94,7 +102,13 @@ class OwnerOnlyCoverageTest {
         Map.entry(key(SysUserController.class, "export"),
             "导出用户列表（只读下载，POST 只是下载表单的形状）"),
         Map.entry(key(SysUserController.class, "importTemplate"),
-            "下载导入模板（只读）"));
+            "下载导入模板（只读）"),
+        Map.entry(key(SysRoleController.class, "export"),
+            "导出角色列表（只读下载，POST 只是下载表单的形状）"),
+        Map.entry(key(SysConfigController.class, "export"),
+            "导出参数列表（只读下载，POST 只是下载表单的形状）"),
+        Map.entry(key(SysTenantController.class, "export"),
+            "导出租户列表（只读下载，POST 只是下载表单的形状）"));
 
     @Test
     void 清单里的Controller_每个非GET接口都带OwnerOnly_例外逐条登记() {

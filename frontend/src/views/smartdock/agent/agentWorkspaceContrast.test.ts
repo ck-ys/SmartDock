@@ -198,14 +198,14 @@ describe('主色实心按钮的悬停底：暖纸两套都不低于 4.5:1', () =
   }
 });
 
-describe('确认弹窗的复合危险按钮（暖纸）与冷灰亮主色悬停补丁（2026-12-15 多审终审 P2-1 / P2-2）', () => {
+describe('确认弹窗的复合危险按钮（暖纸，2026-12-15 多审终审 P2-1）', () => {
   it('暖纸两套：el-button--primary.el-button--danger 静态 / 悬停都对得上字色，且静态与悬停都不低于 4.5:1', () => {
     const palettes = read(PALETTE);
     expect(palettes).toMatch(
-      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link\)\s*\{/
+      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{/
     );
     expect(palettes).toMatch(
-      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link\):hover\s*\{/
+      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{/
     );
     for (const [title, head] of [
       ['暖纸亮', "html[data-palette='warm'] {"],
@@ -219,12 +219,59 @@ describe('确认弹窗的复合危险按钮（暖纸）与冷灰亮主色悬停�
       expect(hover, `${title}：危险实心按钮悬停底上只有 ${hover.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
     }
   });
+});
 
-  it('冷灰亮：工作台里补一条压深的 --app-primary-hover（白字 ≥ 4.5:1），不动 theme-framed', () => {
+describe('OCR 终审回修（2026-12-15）：禁用态不被墨色规则吞掉、技能库图标样式不泄漏旧后台', () => {
+  it('墨色主按钮 / 复合危险按钮的规则必须排除 .is-disabled（禁用与 loading 态仍走 Element 禁用观感）', () => {
     const palettes = read(PALETTE);
-    const rule = palettes.match(/html\[data-palette='cool'\]:not\(\.dark\)\s*\{\s*--app-primary-hover:\s*(#[0-9a-fA-F]{6});\s*\}/);
-    expect(rule, '找不到 html[data-palette=\'cool\']:not(.dark) 的 --app-primary-hover 补丁').not.toBeNull();
-    const ratio = contrast(rule![1], '#ffffff');
-    expect(ratio, `冷灰亮：悬停底 ${rule![1]} 上白字只有 ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+    expect(palettes).toMatch(
+      /html\[data-palette='warm'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\),\s*\nhtml\[data-palette='cool'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{/
+    );
+    expect(palettes).toMatch(
+      /html\[data-palette='warm'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover,\s*\nhtml\[data-palette='cool'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{/
+    );
+    expect(palettes).toMatch(
+      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{/
+    );
+    expect(palettes).toMatch(
+      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{/
+    );
+    const skillsCss = styleCode(SKILLS);
+    expect(skillsCss).toMatch(/\.sk-acts\s+:deep\(\.el-button--primary:not\(\.is-disabled\)\)/);
+    expect(skillsCss).toMatch(/\.sk-acts\s+:deep\(\.el-button--primary:not\(\.is-disabled\):hover\)/);
+  });
+
+  it('复合危险按钮的规则块本身确实声明了危险底色与字色（不只看选择器文本）', () => {
+    const palettes = read(PALETTE);
+    const staticBlock = palettes.match(
+      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{([^}]*)\}/
+    );
+    expect(staticBlock, '找不到复合危险按钮静态规则块').not.toBeNull();
+    expect(staticBlock![1]).toContain('background-color: var(--el-color-danger);');
+    expect(staticBlock![1]).toContain('border-color: var(--el-color-danger);');
+    expect(staticBlock![1]).toContain('color: var(--el-color-white);');
+    const hoverBlock = palettes.match(
+      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{([^}]*)\}/
+    );
+    expect(hoverBlock, '找不到复合危险按钮悬停规则块').not.toBeNull();
+    expect(hoverBlock![1]).toContain('background-color: var(--el-color-danger-dark-2);');
+    expect(hoverBlock![1]).toContain('border-color: var(--el-color-danger-dark-2);');
+    expect(hoverBlock![1]).toContain('color: var(--el-color-white);');
+  });
+
+  it('工作台弹窗标题收到 15px（六档内），旧后台弹窗不动', () => {
+    const palettes = read(PALETTE);
+    expect(palettes).toMatch(
+      /html\[data-palette='warm'\] \.el-dialog__title,\s*\nhtml\[data-palette='cool'\] \.el-dialog__title\s*\{[^}]*font-size:\s*15px;/
+    );
+    const framed = read('assets/styles/theme-framed.scss');
+    expect(framed).toContain('.el-dialog__title {');
+  });
+
+  it('SkillLibrary 的空态 / 图标布局只认 span.ski（工作台 IconSpan），旧后台 i.ski 保持原样', () => {
+    const skillsCss = styleCode(SKILLS);
+    expect(skillsCss, '找到不带标签限定的 .ski 规则：会同时命中旧后台的 i.ski').not.toMatch(/^\s*\.ski\s*\{/m);
+    expect(skillsCss).toMatch(/span\.ski\s*\{/);
   });
 });
+

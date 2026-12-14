@@ -710,8 +710,11 @@ sys_menu 表
 ```text
 SysTenantServiceImpl.insertByBo
   → 创建租户 + 套餐/菜单/角色/字典初始化
-  → TenantProvisioningHandler.provision(tenantId)
-      风控模块在这里复制默认规则（RiskTenantProvisioningHandler）
+  → TenantCoreProvisioners.runAll(tenantId)
+      → ModuleTenantProvisioningHandler（order=0）补五个模块开关行（默认全关）
+      → AssistantCoreProvisioner 补助手默认配置行
+      → BillingCoreProvisioner / FileReviewConfigProvisioner 补计费 / 文件审核默认行
+      （风控的 RiskTenantProvisioningHandler 仍走模块自有 provisioning 钩子，按需补规则）
 ```
 
 **核心类**：
@@ -1364,7 +1367,7 @@ AutomationRunner.run
 | 助手 assistant | `assistant_conversation`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log` | 另有 `agentscope.*` 三张状态表 |
 | Agent 状态 | `agentscope.agentscope_sessions`、`agentscope.agentscope_snapshots`、`agentscope.agentscope_store` | 独立 schema，AgentScope 框架读写 |
 
-> 规模口径：`backend/script/sql/baseline/` 下有 129 条 `CREATE TABLE`（`01_schema.sql` 122 + `07_analytics.sql` 7）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
+> 规模口径：`backend/script/sql/baseline/` 下有 132 条 `CREATE TABLE`（`01_schema.sql` 125 + `07_analytics.sql` 7；其中 public 124 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
 
 ### 6.2 租户隔离的三条规则
 

@@ -50,7 +50,20 @@ const MODULE_PATH_PREFIXES: ReadonlyArray<readonly [ModuleKey, ReadonlyArray<str
   ['mission', ['/smartdock/mission', '/smartdock/todo', '/smartdock/dashboard', '/smartdock/audit', '/review-task']],
   [
     'profile',
-    ['/insight/', '/profile-analytics', '/profile-studio', '/profile-rfm', '/profile-segments', '/profile-review', '/profile-ops', '/profile-detail/']
+    [
+      '/insight/',
+      '/profile-analytics',
+      '/profile-studio',
+      '/profile-rfm',
+      '/profile-segments',
+      '/profile-review',
+      '/profile-ops',
+      '/profile-detail/',
+      '/system/profile-ops',
+      '/system/compliance',
+      '/monitor/profile-ops',
+      '/monitor/compliance'
+    ]
   ],
   [
     'billing',

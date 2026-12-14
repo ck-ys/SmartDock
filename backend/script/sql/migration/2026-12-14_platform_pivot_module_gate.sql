@@ -249,7 +249,7 @@ SELECT 1,
             FROM public.sys_user_role ur
             JOIN public.sys_role r ON r.role_id = ur.role_id AND r.role_key = 'superadmin' AND r.del_flag = '0'
             JOIN public.sys_user u ON u.user_id = ur.user_id AND u.del_flag = '0' AND u.status = '0'),
-           (SELECT min(u.user_id) FROM public.sys_user u WHERE u.del_flag = '0')
+           (SELECT min(u.user_id) FROM public.sys_user u WHERE u.del_flag = '0' AND u.status = '0')
        ),
        0, 1, now()
 WHERE NOT EXISTS (SELECT 1 FROM public.sys_deployment WHERE id = 1);

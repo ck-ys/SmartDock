@@ -9,6 +9,7 @@ import com.smartdock.assistant.mapper.McpCallLogMapper;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.service.McpServerConfigService;
 import com.smartdock.assistant.support.McpGateTiers;
+import com.smartdock.assistant.support.PlatformAdminResolver;
 import com.smartdock.shared.deployment.domain.OwnerOnly;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.utils.StringUtils;
@@ -40,6 +41,12 @@ public class AssistantMcpController extends BaseController {
     private final McpServerConfigService mcpServerConfigService;
     private final McpCallLogMapper callLogMapper;
     private final com.smartdock.assistant.service.AssistantConfigService assistantConfigService;
+    private final PlatformAdminResolver platformAdminResolver;
+
+    /** 平台管理员 = 账号 1 或部署 owner（与 SysPermissionServiceImpl 的 *:*:* 下发同一判据） */
+    private boolean platformAdmin() {
+        return platformAdminResolver.isPlatformAdmin(LoginHelper.getUserId());
+    }
 
     /** 服务行 VO：headers 只回键名不回值（免密钥试点仍防误回显） */
     public record McpServerRow(Long id, String serverName, String displayName, String transportType,
@@ -102,6 +109,7 @@ public class AssistantMcpController extends BaseController {
                 .warn("[MCP] 成员工具名读取失败，本次只回服务清单", e);
         }
         java.util.List<McpMemberRow> rows = new java.util.ArrayList<>();
+        boolean platformAdmin = platformAdmin();
         for (McpServer s : TenantHelper.ignore(mcpServerConfigService::listAll)) {
             if (!"1".equals(s.getEnabled())) {
                 continue;
@@ -114,7 +122,7 @@ public class AssistantMcpController extends BaseController {
             // 显示 = 挂载（平台转向主审回修，2026-12-14）：挂载处用的是「全平台启用的行」按本租户的档位判
             // （McpPilotService.attachEnabled），清单如果比它窄，就会出现「对话里挂着、清单里没有」。
             // 外部服务恒存在平台租户（000000）名下，所以平台级的行每个租户都要列；别家租户自己的行照旧不露。
-            if (!listedFor(s, tenantId, LoginHelper.isSuperAdmin())) {
+            if (!listedFor(s, tenantId, platformAdmin)) {
                 continue;
             }
             String override = gate == null ? null : gate.get("mcp:" + s.getServerName());
@@ -179,9 +187,10 @@ public class AssistantMcpController extends BaseController {
         String dynamic = TenantHelper.getTenantId();
         String tenantId = StringUtils.isNotBlank(dynamic)
             ? dynamic : LoginHelper.getTenantId();
+        boolean platformAdmin = platformAdmin();
         List<McpServerRow> rows = TenantHelper
             .ignore(mcpServerConfigService::listAll).stream()
-            .filter(s -> LoginHelper.isSuperAdmin() || (tenantId != null && tenantId.equals(s.getTenantId())))
+            .filter(s -> platformAdmin || (tenantId != null && tenantId.equals(s.getTenantId())))
             .map(s -> new McpServerRow(
             s.getId(), s.getServerName(), s.getDisplayName(), s.getTransportType(),
             s.getCommand(), s.getArgs(), s.getUrl(),
@@ -191,10 +200,12 @@ public class AssistantMcpController extends BaseController {
         return R.ok(rows);
     }
 
-    /** 三审回修（dspro P1-3）：平台级配置仅超管可管理（当前权限本就只授超管，此处补结构性闸） */
+    /**
+     * 平台级配置仅平台管理员可管理（账号 1 或部署 owner；首启 owner 是雪花 ID，不能只认账号 1）。
+     */
     private void requireSuperAdmin() {
-        if (!LoginHelper.isSuperAdmin()) {
-            throw new org.dromara.common.core.exception.ServiceException("外部工具为平台级配置，仅超级管理员可管理");
+        if (!platformAdmin()) {
+            throw new org.dromara.common.core.exception.ServiceException("外部工具为平台级配置，仅平台管理员可管理");
         }
     }
 
@@ -235,7 +246,7 @@ public class AssistantMcpController extends BaseController {
                                                     PageQuery pageQuery) {
         // 三审回修（dspro P1-4）：非超管只看本租户审计（超管全量）；pageSize 兜 cap 防
         // PageQuery 缺省 MAX_VALUE 全表扫（dsflash P2）
-        boolean superAdmin = LoginHelper.isSuperAdmin();
+        boolean superAdmin = platformAdmin();
         pageQuery.setPageSize(Math.min(pageQuery.getPageSize() == null || pageQuery.getPageSize() > 200 ? 20 : pageQuery.getPageSize(), 200));
         LambdaQueryWrapper<McpCallLog> q = new LambdaQueryWrapper<McpCallLog>()
             .eq(!superAdmin, McpCallLog::getTenantId, LoginHelper.getTenantId())

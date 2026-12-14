@@ -105,7 +105,7 @@ class BillingAggregateDefaultsTest {
             mock(AssistantSkillUsageService.class), mock(AssistantSkillVisibilityService.class),
             webSearchQuota, aiBillingService, mock(ConfigService.class), mock(AssistantRunRecorder.class),
             mock(AssistantFollowupService.class), modelFactory, mock(AssistantStatusContextService.class),
-            mock(WorkspaceManager.class));
+            mock(WorkspaceManager.class), mock(com.smartdock.assistant.support.PlatformAdminResolver.class));
 
         R<Map<String, Object>> result;
         try (MockedStatic<LoginHelper> loginHelper = Mockito.mockStatic(LoginHelper.class)) {

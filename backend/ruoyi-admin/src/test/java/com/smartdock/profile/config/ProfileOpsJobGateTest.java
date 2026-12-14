@@ -13,6 +13,8 @@ import com.smartdock.profile.mapper.ProfileSegmentMapper;
 import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.shared.module.domain.ModuleGateException;
 import com.smartdock.shared.module.domain.ModuleKeys;
+import com.smartdock.shared.deployment.domain.SysDeployment;
+import com.smartdock.shared.deployment.service.DeploymentService;
 import org.dromara.common.core.utils.SpringUtils;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.junit.jupiter.api.AfterEach;
@@ -82,6 +84,9 @@ class ProfileOpsJobGateTest {
 
     @Mock
     private ModuleGate moduleGate;
+
+    @Mock
+    private DeploymentService deploymentService;
 
     @InjectMocks
     private ProfileOpsJob job;
@@ -171,6 +176,20 @@ class ProfileOpsJobGateTest {
         job.scanReviewSla();
 
         assertEquals(List.of(A), seenTenants);
+    }
+
+    @Test
+    void 复核SLA默认租户发给部署owner而不是固定的1号账号() {
+        when(moduleGate.openTenantIds(ModuleKeys.PROFILE)).thenReturn(List.of(A));
+        when(configMapper.selectList(any())).thenReturn(List.of(config(A)));
+        when(reviewMapper.selectCount(any())).thenReturn(1L);
+        SysDeployment row = new SysDeployment();
+        row.setOwnerUserId(777L);
+        when(deploymentService.row()).thenReturn(row);
+
+        job.scanReviewSla();
+
+        verify(reachService).sendToUser(eq(777L), anyString(), anyString(), anyString());
     }
 
     @Test

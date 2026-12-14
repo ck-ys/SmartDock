@@ -1,5 +1,6 @@
 package org.dromara.system.controller.system;
 
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaCheckRole;
 import com.baomidou.lock.annotation.Lock4j;
@@ -83,6 +84,7 @@ public class SysTenantController extends BaseController {
      * 新增租户
      */
     @ApiEncrypt
+    @OwnerOnly
     @SaCheckRole(TenantConstants.SUPER_ADMIN_ROLE_KEY)
     @SaCheckPermission("system:tenant:add")
     @Log(title = "租户管理", businessType = BusinessType.INSERT)
@@ -99,6 +101,7 @@ public class SysTenantController extends BaseController {
     /**
      * 修改租户
      */
+    @OwnerOnly
     @SaCheckRole(TenantConstants.SUPER_ADMIN_ROLE_KEY)
     @SaCheckPermission("system:tenant:edit")
     @Log(title = "租户管理", businessType = BusinessType.UPDATE)
@@ -115,6 +118,7 @@ public class SysTenantController extends BaseController {
     /**
      * 状态修改
      */
+    @OwnerOnly
     @SaCheckRole(TenantConstants.SUPER_ADMIN_ROLE_KEY)
     @SaCheckPermission("system:tenant:edit")
     @Log(title = "租户管理", businessType = BusinessType.UPDATE)
@@ -130,6 +134,7 @@ public class SysTenantController extends BaseController {
      *
      * @param ids 主键串
      */
+    @OwnerOnly
     @SaCheckRole(TenantConstants.SUPER_ADMIN_ROLE_KEY)
     @SaCheckPermission("system:tenant:remove")
     @Log(title = "租户管理", businessType = BusinessType.DELETE)

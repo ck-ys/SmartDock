@@ -1,5 +1,6 @@
 package org.dromara.system.controller.system;
 
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.hutool.core.lang.tree.Tree;
 import jakarta.servlet.http.HttpServletResponse;
@@ -76,6 +77,7 @@ public class SysRoleController extends BaseController {
     /**
      * 新增角色
      */
+    @OwnerOnly
     @SaCheckPermission("system:role:add")
     @Log(title = "角色管理", businessType = BusinessType.INSERT)
     @RepeatSubmit()
@@ -94,6 +96,7 @@ public class SysRoleController extends BaseController {
     /**
      * 修改保存角色
      */
+    @OwnerOnly
     @SaCheckPermission("system:role:edit")
     @Log(title = "角色管理", businessType = BusinessType.UPDATE)
     @RepeatSubmit()
@@ -117,6 +120,7 @@ public class SysRoleController extends BaseController {
     /**
      * 修改保存数据权限
      */
+    @OwnerOnly
     @SaCheckPermission("system:role:edit")
     @Log(title = "角色管理", businessType = BusinessType.UPDATE)
     @RepeatSubmit()
@@ -130,6 +134,7 @@ public class SysRoleController extends BaseController {
     /**
      * 状态修改
      */
+    @OwnerOnly
     @SaCheckPermission("system:role:edit")
     @Log(title = "角色管理", businessType = BusinessType.UPDATE)
     @RepeatSubmit()
@@ -145,6 +150,7 @@ public class SysRoleController extends BaseController {
      *
      * @param roleIds 角色ID串
      */
+    @OwnerOnly
     @SaCheckPermission("system:role:remove")
     @Log(title = "角色管理", businessType = BusinessType.DELETE)
     @DeleteMapping("/{roleIds}")
@@ -184,6 +190,7 @@ public class SysRoleController extends BaseController {
     /**
      * 取消授权用户
      */
+    @OwnerOnly
     @SaCheckPermission("system:role:edit")
     @Log(title = "角色管理", businessType = BusinessType.GRANT)
     @RepeatSubmit()
@@ -198,6 +205,7 @@ public class SysRoleController extends BaseController {
      * @param roleId  角色ID
      * @param userIds 用户ID串
      */
+    @OwnerOnly
     @SaCheckPermission("system:role:edit")
     @Log(title = "角色管理", businessType = BusinessType.GRANT)
     @RepeatSubmit()
@@ -212,6 +220,7 @@ public class SysRoleController extends BaseController {
      * @param roleId  角色ID
      * @param userIds 用户ID串
      */
+    @OwnerOnly
     @SaCheckPermission("system:role:edit")
     @Log(title = "角色管理", businessType = BusinessType.GRANT)
     @RepeatSubmit()

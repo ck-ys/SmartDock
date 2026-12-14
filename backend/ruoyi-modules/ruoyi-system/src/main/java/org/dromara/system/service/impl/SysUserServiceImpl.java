@@ -326,8 +326,14 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
      */
     @Override
     public void checkUserAllowed(Long userId) {
-        if (ObjectUtil.isNotNull(userId) && LoginHelper.isSuperAdmin(userId)) {
+        if (ObjectUtil.isNull(userId)) {
+            return;
+        }
+        if (LoginHelper.isSuperAdmin(userId)) {
             throw new ServiceException("不允许操作超级管理员用户");
+        }
+        if (deploymentService.isDeploymentOwner(userId)) {
+            throw new ServiceException("不允许操作部署 owner 用户");
         }
     }
 
@@ -406,6 +412,8 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     @CacheEvict(cacheNames = {CacheNames.SYS_NICKNAME, CacheNames.SYS_USER_NAME}, key = "#user.userId")
     @Transactional(rollbackFor = Exception.class)
     public int updateUser(SysUserBo user) {
+        // 与改形态互斥：编辑可能改角色，先把形态锁拿住（对齐 insertUser / insertUserAuth）
+        deploymentService.lockMode();
         // 深挖审核 Q5 口径收口（三审 P2-3）：同 insertUser，管理端编辑/导入更新分支统一 trim+小写
         if (StringUtils.isNotBlank(user.getEmail())) {
             user.setEmail(user.getEmail().trim().toLowerCase());
@@ -445,7 +453,10 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
      * @return 结果
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public int updateUserStatus(Long userId, String status) {
+        // 停用/启用会改变降级检查数出来的启用账号数：与改形态互斥
+        deploymentService.lockMode();
         return baseMapper.update(null,
             new LambdaUpdateWrapper<SysUser>()
                 .set(SysUser::getStatus, status)

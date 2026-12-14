@@ -27,7 +27,8 @@ public class SysPermissionServiceImpl implements ISysPermissionService, Permissi
     private final DeploymentService deploymentService;
 
     /** 平台管理员 = 账号 1（老超管）或部署 owner（Solo / Shared 的老板，自动按管理员下发权限） */
-    private boolean platformAdmin(Long userId) {
+    @Override
+    public boolean isPlatformAdmin(Long userId) {
         return LoginHelper.isSuperAdmin(userId) || deploymentService.isDeploymentOwner(userId);
     }
 
@@ -41,7 +42,7 @@ public class SysPermissionServiceImpl implements ISysPermissionService, Permissi
     public Set<String> getRolePermission(Long userId) {
         Set<String> roles = new HashSet<>();
         // 管理员拥有所有权限
-        if (platformAdmin(userId)) {
+        if (isPlatformAdmin(userId)) {
             roles.add(TenantConstants.SUPER_ADMIN_ROLE_KEY);
         } else {
             roles.addAll(roleService.selectRolePermissionByUserId(userId));
@@ -59,7 +60,7 @@ public class SysPermissionServiceImpl implements ISysPermissionService, Permissi
     public Set<String> getMenuPermission(Long userId) {
         Set<String> perms = new HashSet<>();
         // 管理员拥有所有权限
-        if (platformAdmin(userId)) {
+        if (isPlatformAdmin(userId)) {
             perms.add("*:*:*");
         } else {
             perms.addAll(menuService.selectMenuPermsByUserId(userId));

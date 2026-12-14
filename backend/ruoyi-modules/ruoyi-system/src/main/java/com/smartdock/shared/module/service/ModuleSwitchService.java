@@ -140,6 +140,8 @@ public class ModuleSwitchService {
     /** 审计流水（只有能改开关的人能看） */
     public TableDataInfo<ModuleAuditVo> audit(Operator operator, String moduleKey, PageQuery pageQuery) {
         deploymentService.assertCanManageModules(operator.userId());
+        // 审计流水只给翻页看：页大小封顶 100，防止 pageSize=999999 一次把全表拉出来
+        pageQuery.setPageSize(Math.min(pageQuery.getPageSize() == null ? 10 : pageQuery.getPageSize(), 100));
         Page<ModuleAuditVo> page = moduleMapper.selectAuditPage(pageQuery.build(), operator.tenantId(), moduleKey);
         return TableDataInfo.build(page);
     }

@@ -120,14 +120,15 @@ public class BizToolAgentAdapter extends ToolBase {
         // 这是唯一覆盖「在途会话 / HITL 恢复后真正执行 / 已确认未执行 / 模型硬调」的落点：
         // 装配时模块还开着、执行前被关，provider.execute 一次都不调。
         String moduleKey = provider.moduleKey() == null ? "" : provider.moduleKey().trim();
+        if (!moduleKey.isEmpty()) {
+            // 自动化运行（threadId=auto-*）记录「这条自动化实际用过哪个业务模块」，运行结束时落库；
+            // 被模块闸拒绝也要记：否则 AutomationModuleGuard 永远学不到它依赖该模块，关掉后照日程打模型
+            ModuleToolUsage.record(threadId, moduleKey);
+        }
         if (!moduleAllowed(moduleKey)) {
             log.warn("[MODULE_TOOL_DENY] tenant={} user={} tool={} module={}",
                 identity.getTenantId(), identity.getUserId(), spec.getName(), moduleKey);
             return ToolResultBlock.error(getName(), "该功能所属模块已关闭（模块：" + moduleKey + "）");
-        }
-        if (!moduleKey.isEmpty()) {
-            // 自动化运行（threadId=auto-*）记录「这条自动化实际用过哪个业务模块」，运行结束时落库
-            ModuleToolUsage.record(threadId, moduleKey);
         }
         Long auditRow = (actionLedger == null || spec.isReadOnly()) ? null
             : actionLedger.open(spec.getName(), argsJsonOf(input));

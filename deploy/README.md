@@ -11,7 +11,7 @@ deploy/
 ├── .env.example                # 复制成 .env 后填
 ├── sql/
 │   ├── initdb/                 # 首启自动执行：00 扩展 + 01..04 基线 + 06/07 + 08 迁移合并版（05 演示数据不自动执行）
-│   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的 125 张表齐全）
+│   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的 132 张表齐全）
 ├── scripts/
 │   ├── package.sh              # 打交付包（jar + dist + 配方 → release/*.tar.gz）
 │   ├── deploy.sh               # 一键起（首次自动建库）
@@ -70,9 +70,9 @@ vi .env          # 改 POSTGRES_PASSWORD / REDIS_PASSWORD / 两把 SMARTDOCK_* �
 
 > 基线已是全量结构，`08` 在全新库上预期全部无事可做；留着它是为了增量留档和重放核对。
 > **✅ 已活体验证（2026-12-06，官方 PostgreSQL 17 镜像全新库）**：`00..08` 按序执行全部成功；
-> **2026-12-14 平台转向起 05 不再自动执行**，默认首装为「00–04 + 06/07 + 08」，迁移预演
-> （`.workshop/tmp/platform-pivot/test-migration.sh fresh`）同口径全 PASS；
-> `verify-schema.sql` 输出 0 行缺失；public 118 + agentscope 8 张表（比清单多的 1 张是迁移自建的备份表）。
+> **2026-12-14 平台转向起 05 不再自动执行**，默认首装为「00–04 + 06/07 + 08」，已按该口径在
+> 全新 PostgreSQL 17 库预演全 PASS（00..08 按序执行、迁移重放幂等）；
+> `verify-schema.sql` 清单 132 张（public 124 + agentscope 8）；实际会多 1 张迁移自建的备份表。
 > 起来以后执行 `./scripts/verify-schema.sh` 复核即可。
 >
 > 这个目录和 `backend/script/sql/` 对不对得上，由后端测试 `DeploySqlSyncTest` 钉着——它红了说明部署包

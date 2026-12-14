@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 建表自检：sql/verify-schema.sql 清单上的表（126 张，含 agentscope 8 张；实际会多 1 张迁移自建的备份表）都建出来了没有
+# 建表自检：sql/verify-schema.sql 清单上的表（132 张，public 124 + agentscope 8；实际会多 1 张迁移自建的备份表）都建出来了没有
 # 用法：./scripts/verify-schema.sh           # 跑 compose 里的 postgres（云交付栈）
 #      COMPOSE_FILE=docker-compose.dev.yml ./scripts/verify-schema.sh   # 本机开发依赖容器（Q7-1）
 #      ./scripts/verify-schema.sh <dump容器外的连接>   # 暂不支持，跨机请手动 psql -f ../sql/verify-schema.sql

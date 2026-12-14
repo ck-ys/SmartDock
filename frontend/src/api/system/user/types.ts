@@ -86,6 +86,8 @@ export interface UserForm {
   remark?: string;
   postIds: string[];
   roleIds: string[];
+  /** 平台转向 B5：新增成员要求首次登录改密（创建页默认置 true） */
+  pwdChangeRequired?: boolean;
 }
 
 export interface UserInfoVO {

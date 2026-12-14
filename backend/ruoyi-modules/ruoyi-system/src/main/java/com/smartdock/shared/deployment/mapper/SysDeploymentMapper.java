@@ -66,6 +66,11 @@ public interface SysDeploymentMapper extends BaseMapper<SysDeployment> {
     @InterceptorIgnore(tenantLine = "true")
     long countTenants();
 
+    /** 某个账号是否启用且未删除（改形态时校验带过去的 owner 还有效） */
+    @Select("select count(*) from sys_user where user_id = #{userId} and del_flag = '0' and status = '0'")
+    @InterceptorIgnore(tenantLine = "true")
+    long countActiveUser(@Param("userId") Long userId);
+
     /** 启用且未删除的账号数（全平台） */
     @Select("select count(*) from sys_user where del_flag = '0' and status = '0'")
     @InterceptorIgnore(tenantLine = "true")

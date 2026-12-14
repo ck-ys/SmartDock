@@ -3,6 +3,7 @@ package com.smartdock.assistant.controller;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.smartdock.assistant.engine.conversion.ConversionException;
 import com.smartdock.assistant.service.AssistantConversionService;
+import com.smartdock.assistant.support.PlatformAdminResolver;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.constant.HttpStatus;
@@ -35,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AssistantConversionAdminController extends BaseController {
 
     private final AssistantConversionService service;
+    private final PlatformAdminResolver platformAdminResolver;
 
     @SaCheckPermission("smartdock:conversion:view")
     @GetMapping("/overview")
@@ -43,9 +45,9 @@ public class AssistantConversionAdminController extends BaseController {
         return R.ok(service.adminView());
     }
 
-    /** 是不是超级管理员（测试覆写） */
+    /** 是不是平台管理员（账号 1 或部署 owner；测试覆写） */
     protected boolean superAdmin() {
-        return LoginHelper.isSuperAdmin();
+        return platformAdminResolver.isPlatformAdmin(LoginHelper.getUserId());
     }
 
     /** 不是超级管理员就拒（403）。在 service 之前、在动任何东西之前 */

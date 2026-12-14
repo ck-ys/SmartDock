@@ -1,7 +1,8 @@
 package com.smartdock.market.support;
 
 import cn.dev33.satoken.stp.StpUtil;
-import org.dromara.common.satoken.utils.LoginHelper;
+import lombok.RequiredArgsConstructor;
+import org.dromara.common.core.service.PermissionService;
 import org.springframework.stereotype.Component;
 
 /**
@@ -10,7 +11,10 @@ import org.springframework.stereotype.Component;
  * @author smartdock
  */
 @Component
+@RequiredArgsConstructor
 public class SatokenMarketAccessChecker implements MarketAccessChecker {
+
+    private final PermissionService permissionService;
 
     /** 技能在线层的编辑权限（管理台保存 / 市场装技能包与主题共用） */
     static final String SKILL_EDIT_PERM = "smartdock:assistant:skill:edit";
@@ -28,8 +32,9 @@ public class SatokenMarketAccessChecker implements MarketAccessChecker {
         return StpUtil.hasPermission(MCP_CONFIG_PERM);
     }
 
+    /** 平台管理员（账号 1 或部署 owner）：方法名沿用旧称，口径与菜单/权限下发统一 */
     @Override
     public boolean isSuperAdmin(Long userId) {
-        return LoginHelper.isSuperAdmin(userId);
+        return permissionService.isPlatformAdmin(userId);
     }
 }

@@ -133,7 +133,7 @@ public class DeploymentService {
         if (DeploymentModes.isOwnerOnly(row.getMode())) {
             return userId.equals(row.getOwnerUserId());
         }
-        return LoginHelper.isSuperAdmin(userId)
+        return isDeploymentOwner(userId) || LoginHelper.isSuperAdmin(userId)
             || deploymentMapper.selectRoleKeys(userId).contains(DeploymentModes.PLATFORM_ADMIN_ROLE);
     }
 
@@ -187,6 +187,10 @@ public class DeploymentService {
         }
         // Solo / Shared 必须有 owner；Org 可以没有
         Long nextOwner = row.getOwnerUserId() != null ? row.getOwnerUserId() : operatorId;
+        // Solo / Shared 的配置权只在这个账号手里：带过去的 owner 已停用/删除时不能切过去，否则权限锁死
+        if (!DeploymentModes.ORG.equals(target) && (nextOwner == null || deploymentMapper.countActiveUser(nextOwner) == 0)) {
+            throw new ServiceException("部署 owner 账号已停用或不存在，请先恢复该账号，或先改为组织形态");
+        }
         int updated = deploymentMapper.switchMode(target, nextOwner, row.getVersion(), operatorId);
         if (updated != 1) {
             throw new ServiceException("部署形态被并发修改，请刷新页面后重试");

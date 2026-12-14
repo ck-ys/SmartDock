@@ -23,7 +23,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * 更新日志（N3 2026-10-23）：读接口对租户管理员开放，写接口仅超管。
+ * 更新日志（N3 2026-10-23）：读接口对租户管理员开放，写接口仅平台管理员（账号 1 或部署 owner）。
  *
  * <p>写操作统一 POST（WAF 只放行 GET/POST）。</p>
  *

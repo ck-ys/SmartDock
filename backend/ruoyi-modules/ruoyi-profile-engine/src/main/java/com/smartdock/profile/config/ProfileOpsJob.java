@@ -15,6 +15,9 @@ import com.smartdock.shared.module.domain.ModuleEntry;
 import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.shared.module.domain.ModuleGateException;
 import com.smartdock.shared.module.domain.ModuleKeys;
+import com.smartdock.shared.deployment.domain.SysDeployment;
+import com.smartdock.shared.deployment.service.DeploymentService;
+import org.dromara.common.core.constant.TenantConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -58,6 +61,7 @@ public class ProfileOpsJob {
     private final com.smartdock.profile.mapper.ProfileEventMapper eventMapper;
     private final com.smartdock.analytics.engine.AnalyticsHealthService healthService;
     private final ModuleGate moduleGate;
+    private final DeploymentService deploymentService;
 
     private final AtomicBoolean refreshing = new AtomicBoolean(false);
     private final AtomicBoolean slaScanning = new AtomicBoolean(false);
@@ -162,8 +166,8 @@ public class ProfileOpsJob {
                         reviewMapper.selectList(overdueWhere.orderByAsc(ProfileReviewQueue::getCreateTime)
                             .last("LIMIT 1")));
                     Date firstIn = earliest.isEmpty() ? null : earliest.get(0).getCreateTime();
-                    // 提醒复核负责人: 当前实现发给租户管理员(userId=1); 多级升级链留批 10/12
-                    Long adminUserId = 1L;
+                    // 提醒复核负责人：默认租户优先发给部署 owner（首启 owner 是雪花 ID，不是 1）；其它租户沿用 1 号
+                    Long adminUserId = adminRecipient(config.getTenantId());
                     String title = "低分复核超时提醒";
                     String content = slaReminderContent(config.getSource(), overdueCount, slaDays, firstIn);
                     TenantHelper.dynamic(config.getTenantId(), () ->
@@ -193,6 +197,17 @@ public class ProfileOpsJob {
     static String slaReminderContent(String source, long overdueCount, int slaDays, Date earliest) {
         String head = "业务源 " + source + " 有 " + overdueCount + " 条复核已超过 SLA " + slaDays + " 天未处理，请尽快处理。";
         return earliest == null ? head : head + "最早一条入队于 " + HumanText.dateTime(earliest) + "。";
+    }
+
+    /** 复核 / 健康告警收件人：默认租户有部署 owner 时发给 owner，否则沿用 1 号账号 */
+    private Long adminRecipient(String tenantId) {
+        if (TenantConstants.DEFAULT_TENANT_ID.equals(tenantId) && deploymentService != null) {
+            SysDeployment row = deploymentService.row();
+            if (row != null && row.getOwnerUserId() != null) {
+                return row.getOwnerUserId();
+            }
+        }
+        return 1L;
     }
 
     private static long nz(Long value) {
@@ -241,7 +256,7 @@ public class ProfileOpsJob {
                     for (Map<String, Object> alert : alerts) {
                         String metric = String.valueOf(alert.get("metric"));
                         TenantHelper.dynamic(tenantId, () ->
-                            reachService.sendToUser(1L, "引擎健康告警",
+                            reachService.sendToUser(adminRecipient(tenantId), "引擎健康告警",
                                 "业务源 " + source + " " + alert.get("message"),
                                 "health:" + source + ":" + day + ":" + metric));
                     }

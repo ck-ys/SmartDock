@@ -438,7 +438,7 @@ void load();
       i {
         color: var(--el-text-color-secondary);
       }
-      .ski {
+      span.ski {
         color: var(--el-text-color-secondary);
       }
     }
@@ -454,7 +454,8 @@ void load();
     i.ski {
       grid-row: span 3;
     }
-    .ski {
+    /* 只认 span.ski（工作台 IconSpan）：旧后台同组件仍渲染 <i class="ski">，不能把 flex 对齐漏进旧后台（OCR 终审 M2） */
+    span.ski {
       grid-row: span 3;
       display: inline-flex;
       align-items: center;
@@ -577,7 +578,7 @@ void load();
 }
 /* ── 智能体工作台专属观感（.cap-skill--ws，只在 /agent/caps 生效；旧后台 /ai/assistant-caps 原样）──
    工作台口径：动作色 = 墨色（--app-text，Q13），主区里的次级列表不再套框（ZCode 裸列） */
-.cap-skill--ws .sk-acts :deep(.el-button--primary) {
+.cap-skill--ws .sk-acts :deep(.el-button--primary:not(.is-disabled)) {
   --el-button-bg-color: var(--app-text);
   --el-button-border-color: var(--app-text);
   --el-button-hover-bg-color: var(--app-text);
@@ -588,7 +589,7 @@ void load();
   --el-button-text-color: var(--app-surface);
   --el-button-hover-text-color: var(--app-surface);
 }
-.cap-skill--ws .sk-acts :deep(.el-button--primary:hover) {
+.cap-skill--ws .sk-acts :deep(.el-button--primary:not(.is-disabled):hover) {
   opacity: 0.9; /* 与工作台自绘墨色按钮同一悬停手法 */
 }
 .cap-skill--ws .pd-toc {

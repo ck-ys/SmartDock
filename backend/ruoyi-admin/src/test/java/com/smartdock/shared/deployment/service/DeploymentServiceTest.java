@@ -8,6 +8,7 @@ import com.smartdock.shared.deployment.domain.vo.DeploymentDowngradeVo;
 import com.smartdock.shared.deployment.domain.vo.DeploymentVo;
 import com.smartdock.shared.deployment.mapper.SysDeploymentMapper;
 import org.dromara.common.core.exception.ServiceException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -51,6 +52,11 @@ class DeploymentServiceTest {
 
     private final SysDeploymentMapper mapper = mock(SysDeploymentMapper.class);
     private final DeploymentService service = new DeploymentService(mapper);
+
+    @BeforeEach
+    void stubActiveOwner() {
+        when(mapper.countActiveUser(anyLong())).thenReturn(1L);
+    }
 
     private static SysDeployment row(String mode, Long owner, long version) {
         return row(mode, owner, version, new Date());
@@ -118,6 +124,14 @@ class DeploymentServiceTest {
 
         ServiceException ex = assertThrows(ServiceException.class, () -> service.assertCanManageModules(5L));
         assertTrue(ex.getMessage().contains("只有平台 owner 或平台管理员"), ex.getMessage());
+    }
+
+    @Test
+    void 组织形态_部署owner仍按平台管理员放行() {
+        when(mapper.selectRow()).thenReturn(row(DeploymentModes.ORG, 7L, 0L));
+        when(mapper.selectRoleKeys(7L)).thenReturn(List.of("member"));
+
+        assertTrue(service.canManageModules(7L), "Org 形态下部署 owner 仍是平台管理员，不能因为没挂 platform_admin 角色被挡");
     }
 
     @Test
@@ -323,6 +337,20 @@ class DeploymentServiceTest {
         service.changeMode(modeBo(DeploymentModes.SOLO, 0L), 7L);
 
         verify(mapper).switchMode(eq(DeploymentModes.SOLO), eq(7L), eq(0L), eq(7L));
+    }
+
+    @Test
+    void 改形态_带到小团队的owner账号已停用_拒绝且不写() {
+        when(mapper.selectRowForUpdate()).thenReturn(row(DeploymentModes.ORG, 8L, 0L));
+        when(mapper.countTenants()).thenReturn(1L);
+        when(mapper.selectRolesBeyondOwner(8L)).thenReturn(List.of());
+        when(mapper.countActiveUser(8L)).thenReturn(0L);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+            () -> service.changeMode(modeBo(DeploymentModes.SHARED, 0L), SUPER_ADMIN));
+
+        assertTrue(ex.getMessage().contains("owner 账号已停用"), ex.getMessage());
+        verifyNothingWritten();
     }
 
     @Test

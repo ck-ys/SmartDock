@@ -4,11 +4,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.dromara.common.web.filter.RepeatedlyRequestWrapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.nio.charset.StandardCharsets;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -20,6 +24,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Tag("local")
 class PlusWebInvokeTimeInterceptorJsonTest {
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void bootstrapTokenMustNotBeLoggedInPlaintext(CapturedOutput output) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/auth/bootstrap");
+        request.setContentType("application/json");
+        request.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        request.setContent(("{\"token\":\"once-secret-token-123456\",\"username\":\"owner\",\"password\":\"pw\"}")
+            .getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        RepeatedlyRequestWrapper wrapper = new RepeatedlyRequestWrapper(request, response);
+
+        new PlusWebInvokeTimeInterceptor(new ObjectMapper()).preHandle(wrapper, response, new Object());
+
+        assertFalse(output.getOut().contains("once-secret-token-123456"),
+            "首启口令明文进了请求日志（/auth/bootstrap 的 token 字段必须脱敏）：" + output.getOut());
+    }
 
     @Test
     void malformedJsonDoesNotThrowBeforeController() throws Exception {
