@@ -76,9 +76,9 @@ export const useUserStore = defineStore('user', () => {
       userId.value = user.userId;
       tenantId.value = user.tenantId;
       // 平台转向 Q4：服务端偏好（用户选择 → 租户默认 → 包默认暖纸）覆盖本机缓存；
-      // 旧版后端两个字段都不下发时保持本机选择不动
-      if (user.themePalette !== undefined || data.themePaletteDefault !== undefined) {
-        useSettingsStore().applyServerPalette(user.themePalette, data.themePaletteDefault);
+      // 两个字段都在 getInfo 顶层下发（本人偏好不再挂在 user 上，多审回修 2026-12-14）
+      if (data.themePalette !== undefined || data.themePaletteDefault !== undefined) {
+        useSettingsStore().applyServerPalette(data.themePalette, data.themePaletteDefault);
       }
       // 后端没给这两个字段时按 false（旧版后端 / 字段还没上），门不生效
       pwdChangeRequired.value = data.pwdChangeRequired === true;

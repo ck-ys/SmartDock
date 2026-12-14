@@ -31,6 +31,12 @@ public class UserInfoVo {
     private Set<String> roles;
 
     /**
+     * 本人外观色板偏好（平台转向 Q4）：warm / cool；空 = 跟随租户默认。
+     * 只随「当前登录人信息」下发，不进管理侧通用用户 VO（数据最小化，多审回修 2026-12-14）
+     */
+    private String themePalette;
+
+    /**
      * 租户默认外观色板（平台转向 Q4）：warm / cool；没配为 null，前端回落到包默认暖纸
      */
     private String themePaletteDefault;

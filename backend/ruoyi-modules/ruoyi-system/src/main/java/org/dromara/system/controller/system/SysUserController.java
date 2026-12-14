@@ -124,6 +124,8 @@ public class SysUserController extends BaseController {
             return R.fail("没有权限访问用户数据!");
         }
         userInfoVo.setUser(user);
+        // 平台转向 Q4：本人色板偏好只随登录人信息下发，管理侧用户 VO 不再携带他人偏好（多审回修 2026-12-14）
+        userInfoVo.setThemePalette(DataPermissionHelper.ignore(() -> userService.selectUserThemePalette(loginUser.getUserId())));
         userInfoVo.setAvatarOssId(user.getAvatar());
         userInfoVo.setPermissions(loginUser.getMenuPermission());
         userInfoVo.setRoles(loginUser.getRolePermission());

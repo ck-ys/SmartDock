@@ -81,11 +81,6 @@ public class SysUserVo implements Serializable {
     private String userLevel;
 
     /**
-     * 外观色板偏好（平台转向 Q4）：warm / cool，空 = 跟随租户默认
-     */
-    private String themePalette;
-
-    /**
      * 头像地址
      */
     @Translation(type = TransConstant.OSS_ID_TO_URL)

@@ -197,6 +197,14 @@ public interface ISysUserService {
     boolean updateUserAvatar(Long userId, Long avatar);
 
     /**
+     * 读外观色板偏好（平台转向 Q4）：只供「当前登录人信息」下发，管理列表不带他人偏好。
+     *
+     * @param userId 用户ID
+     * @return warm / cool；没选为 null
+     */
+    String selectUserThemePalette(Long userId);
+
+    /**
      * 保存外观色板偏好（平台转向 Q4）：只动 theme_palette 一列。
      *
      * @param userId  用户ID

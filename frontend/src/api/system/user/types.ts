@@ -13,6 +13,8 @@ export interface UserInfo {
   pwdChangeRequired?: boolean;
   /** 账号还在用出厂默认密码：只提示不拦人；旧版后端不下发 */
   defaultPwdPrompt?: boolean;
+  /** 平台转向 Q4：本人外观色板偏好（warm / cool），空 = 跟随租户默认；只随 getInfo 下发 */
+  themePalette?: string;
   /** 平台转向 Q4：租户默认外观色板（warm / cool）；没配或旧版后端不下发 */
   themePaletteDefault?: string;
 }
@@ -50,8 +52,6 @@ export interface UserVO extends BaseEntity {
   phonenumber: string;
   sex: string;
   userLevel: string;
-  /** 平台转向 Q4：外观色板偏好（warm / cool），空 = 跟随租户默认 */
-  themePalette?: string;
   avatar: string;
   status: string;
   delFlag: string;

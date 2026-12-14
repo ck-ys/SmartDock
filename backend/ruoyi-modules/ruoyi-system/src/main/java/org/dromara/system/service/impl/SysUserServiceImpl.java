@@ -487,6 +487,18 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     }
 
     /**
+     * 读外观色板偏好（平台转向 Q4）：只选 theme_palette 一列，供 getInfo 下发本人偏好；
+     * 管理侧列表走 {@link SysUserVo}，不再携带这个字段（数据最小化，多审回修 2026-12-14）
+     */
+    @Override
+    public String selectUserThemePalette(Long userId) {
+        SysUser user = baseMapper.selectOne(new LambdaQueryWrapper<SysUser>()
+            .select(SysUser::getThemePalette)
+            .eq(SysUser::getUserId, userId));
+        return user == null ? null : user.getThemePalette();
+    }
+
+    /**
      * 保存外观色板偏好（平台转向 Q4）：只动 theme_palette 一列，
      * 传 null 表示清掉个人选择、回到「跟随租户默认」
      */

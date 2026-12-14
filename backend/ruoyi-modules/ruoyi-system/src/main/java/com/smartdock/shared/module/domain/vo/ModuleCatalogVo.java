@@ -20,7 +20,7 @@ public class ModuleCatalogVo implements Serializable {
 
     private List<ModuleVo> modules = new ArrayList<>();
 
-    /** 当前登录者能不能改开关（owner / 平台管理员） */
+    /** 当前登录者能不能改开关（owner / 平台管理员，且带 smartdock:module:edit 权限点） */
     private Boolean canEdit;
 
     /** 当前登录者有没有 smartdock:module:edit 权限点（能不能进设置页操作） */

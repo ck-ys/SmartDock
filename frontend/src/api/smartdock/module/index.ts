@@ -51,7 +51,7 @@ export interface ModuleRestorePoint {
 export interface ModuleCatalog {
   /** 固定 5 个、顺序 profile,billing,risk,mission,file_security */
   modules: ModuleVo[];
-  /** 当前登录者能不能改开关（owner / 平台管理员，服务端判） */
+  /** 当前登录者能不能改开关（owner / 平台管理员，且带 smartdock:module:edit 权限点，服务端判） */
   canEdit: boolean;
   /** 有没有 smartdock:module:edit 权限点（能不能看审计） */
   hasEditPermission: boolean;

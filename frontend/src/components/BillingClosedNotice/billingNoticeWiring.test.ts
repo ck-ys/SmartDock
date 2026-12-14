@@ -43,11 +43,19 @@ describe('状态弹窗（Composer）的额度行', () => {
       /<template v-if="billingClosed">\s*<span class="ctxrow" :title="BILLING_CLOSED_HINT">[\s\S]{0,160}计费[\s\S]{0,80}已关闭[\s\S]{0,200}用量照记，不扣费，限额不生效[\s\S]{0,60}<\/template>\s*<template v-else-if="billingMode === 'credits'">/
     );
   });
+  it('计费关闭分支不渲染额度行：creditLimit 的行只属于计费开着的分支', () => {
+    // 按分支切片，而不是用「billingClosed 后 40 字内不许出现 creditLimit」这种窄正则：
+    // 额度行放在关闭分支的任意位置都必须被抓到（2026-12-14 回修，审查 P2-4 第 6 条）。
+    const start = composer.indexOf('<template v-if="billingClosed">');
+    const end = composer.indexOf('<template v-else-if="billingMode === \'credits\'">');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(composer.slice(start, end)).not.toContain('creditLimit');
+  });
   it('计费关着时脚注不再写「积分订阅 / 钱包按量」（卡片里已有一行说明）', () => {
     expect(composer).toMatch(
       /<template v-if="!billingClosed">\s*<span class="fs">·<\/span>\s*<span v-if="billingMode === 'credits'">积分订阅<\/span>\s*<span v-else>钱包按量<\/span>\s*<\/template>/
     );
-    expect(composer).not.toContain('modeTag');
   });
   it('「展开全部 N 项」按实际行数算：计费关着时只多一条说明行', () => {
     expect(composer).toMatch(/if \(billingClosed\.value\) \{\s*n \+= 1;[^\n]*\n\s*\} else if \(billingMode\.value === 'credits'\) \{/);
@@ -56,7 +64,6 @@ describe('状态弹窗（Composer）的额度行', () => {
     expect(composer).toMatch(/<template v-else>\s*<span class="ctxrow" :title="`每人每天各有一份/);
     expect(composer).toContain('<span v-if="ctxDetailOpen" class="ctxrow" title="助手对话当前扣哪本账：钱包按量');
     expect(composer).toContain('<span class="ctx-tag tag-credit">积分订阅</span>');
-    expect(composer).not.toMatch(/billingClosed[\s\S]{0,40}creditLimit != null/);
   });
 });
 

@@ -72,7 +72,9 @@ public class ModuleCatalogService {
             vo.getModules().add(module);
         }
         String mode = deploymentService.row().getMode();
-        boolean canEdit = deploymentService.canManageModules(userId);
+        // 能管的身份（owner / 平台管理员）不够：写接口还要 smartdock:module:edit 权限点，
+        // 两个条件都满足才下发「能改」，否则前端按钮点下去只会 403（多审回修 2026-12-14）
+        boolean canEdit = deploymentService.canManageModules(userId) && hasEditPermission;
         vo.setCanEdit(canEdit);
         vo.setHasEditPermission(hasEditPermission);
         vo.setDeploymentMode(mode);

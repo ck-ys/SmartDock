@@ -187,6 +187,42 @@ class ModuleCatalogServiceTest {
         assertEquals(DeploymentModes.SHARED, vo.getDeploymentMode());
     }
 
+    @Test
+    void 能改开关要同时满足能管模块与带权限点_四种组合() {
+        when(gate.statusByModule(T)).thenReturn(ModuleSwitchPlanner.allClosed());
+        when(mapper.selectByTenant(T)).thenReturn(List.of());
+        when(deploymentService.row()).thenReturn(row(DeploymentModes.ORG));
+        ModuleRestorePointVo point = new ModuleRestorePointVo();
+        point.setBatchId("1900000000000000001");
+        when(switchService.restorePoint(T)).thenReturn(point);
+
+        // 都能：能改，恢复点照发
+        when(deploymentService.canManageModules(7L)).thenReturn(true);
+        ModuleCatalogVo both = service.catalog(7L, T, true);
+        assertTrue(both.getCanEdit(), "owner / 平台管理员且带 smartdock:module:edit → 能改");
+        assertTrue(both.getHasEditPermission());
+        assertEquals("", both.getEditHint());
+        assertSame(point, both.getRestorePoint());
+
+        // 只能管、角色没带权限点：接口会 403，不算能改
+        ModuleCatalogVo manageOnly = service.catalog(7L, T, false);
+        assertFalse(manageOnly.getCanEdit(), "能管模块但没 smartdock:module:edit → 页面不能给开关按钮");
+        assertFalse(manageOnly.getHasEditPermission());
+        assertNull(manageOnly.getRestorePoint(), "不能改就不下发恢复点");
+
+        // 只有权限点、不是 owner / 平台管理员：服务层会拒，同样不算能改
+        when(deploymentService.canManageModules(8L)).thenReturn(false);
+        ModuleCatalogVo permissionOnly = service.catalog(8L, T, true);
+        assertFalse(permissionOnly.getCanEdit(), "有权限点但过不了服务层 owner 判定 → 不能改");
+        assertTrue(permissionOnly.getHasEditPermission(), "权限点本身照实下发（审计入口看它）");
+        assertNull(permissionOnly.getRestorePoint());
+
+        // 都不能
+        ModuleCatalogVo neither = service.catalog(8L, T, false);
+        assertFalse(neither.getCanEdit());
+        assertNull(neither.getRestorePoint());
+    }
+
     private static Map<String, Boolean> state(String... openKeys) {
         Map<String, Boolean> state = ModuleSwitchPlanner.allClosed();
         for (String key : openKeys) {

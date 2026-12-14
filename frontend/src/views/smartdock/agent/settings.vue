@@ -219,7 +219,7 @@
         <section v-else-if="section === 'appearance'" class="set-sheet general" aria-label="外观">
           <div class="gen-head">
             <h1>外观</h1>
-            <p>色板和明暗只管智能体工作台；旧企业后台、登录页保持它们原来的样子，不跟着变。改完立即生效，不用保存。</p>
+            <p>色板（暖纸 / 冷灰）只管智能体工作台；明暗是整站共用的开关。旧企业后台、登录页不跟色板。</p>
           </div>
 
           <div class="gen-scroll">
@@ -250,6 +250,25 @@
                   <span class="ap-desc">{{ item.desc }}</span>
                 </span>
               </button>
+            </div>
+
+            <div class="gen-row">
+              <div class="gen-main">
+                <b>跟随单位默认</b>
+                <small>
+                  跟着单位配置走（当前单位默认：{{ tenantPaletteLabel }}）。点这里会清掉你自己的色板选择；单位以后改默认，你这边自动跟。
+                </small>
+              </div>
+              <div class="gen-ctl">
+                <el-button
+                  size="small"
+                  :type="settingsStore.paletteFollowsTenant ? 'primary' : 'default'"
+                  :plain="!settingsStore.paletteFollowsTenant"
+                  @click="applyFollowTenant"
+                >
+                  {{ settingsStore.paletteFollowsTenant ? '当前跟随' : '跟随单位默认' }}
+                </el-button>
+              </div>
             </div>
 
             <div class="gen-grp">明暗</div>
@@ -467,14 +486,22 @@ watch(
 /* ---------- 外观（平台转向 Q4 修订，2026-12-14）：色板三预设 + 明暗，只管智能体工作台 ---------- */
 const settingsStore = useSettingsStore();
 const dark = computed(() => settingsStore.dark);
-/** 当前命中的预设；用「明暗」手动组合出来的冷灰暗不标「当前」（它不在三预设里） */
-const activePreset = computed(() => presetOf(settingsStore.palette, settingsStore.dark));
+const tenantPaletteLabel = computed(() => (settingsStore.tenantPalette === 'warm' ? '暖纸' : '冷灰'));
+/** 当前命中的预设；跟随单位默认时三张卡都不标「当前」；用「明暗」手动组合出来的冷灰暗也不标（不在三预设里） */
+const activePreset = computed(() => (settingsStore.paletteFollowsTenant ? '' : presetOf(settingsStore.palette, settingsStore.dark)));
 function applyPreset(preset: PalettePreset) {
-  settingsStore.setPalette(presetToPalette(preset));
+  settingsStore.setPaletteChoice(presetToPalette(preset));
   settingsStore.setDark(presetIsDark(preset));
   // 色板同步到账号（换设备、清缓存后仍在）；同步失败不挡人，只提醒本次有效
   updateThemePalette(settingsStore.palette).catch(() => {
     ElMessage.warning('外观已切换，但没同步到账号——下次登录可能回到租户默认');
+  });
+}
+/** 跟随单位默认：服务端传空串清掉个人选择（后端归一成 null），本地回填单位默认并清掉本机缓存 */
+function applyFollowTenant() {
+  settingsStore.followTenantPalette();
+  updateThemePalette('').catch(() => {
+    ElMessage.warning('已在本机跟随单位默认，但没同步到账号——下次登录可能还是你上次选的色板');
   });
 }
 function setDark(next: boolean) {

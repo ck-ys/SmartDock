@@ -1,10 +1,40 @@
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PRESET_OPTIONS, presetIsDark, presetOf, presetToPalette } from './appearancePresets';
 
 /**
  * 色板三预设 ↔（色板, 明暗）的映射（平台转向 Q4，2026-12-14 修订后从旧后台外观抽屉搬进智能体设置页）。
  * 预设 = 色板 × 明暗 的组合：点一张卡同时定两样；v1 只开三个，冷灰暗令牌齐全但不上预设。
  */
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const FRONTEND_SRC = path.join(HERE, '..', '..', '..');
+const read = (rel: string) => fs.readFileSync(path.join(FRONTEND_SRC, rel), 'utf8');
+
+/** 取一个 scss 选择器块的正文；块内再有花括号（@media 等）也能配对到正确的闭合位置 */
+function selectorBlock(src: string, selector: string): string {
+  const at = src.indexOf(selector);
+  if (at < 0) throw new Error(`找不到选择器 ${selector}`);
+  const open = src.indexOf('{', at);
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth += 1;
+    else if (src[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return src.slice(open + 1, i);
+    }
+  }
+  throw new Error(`选择器 ${selector} 的花括号没有闭合`);
+}
+
+/** 取块内一个十六进制令牌值 */
+function token(block: string, name: string): string {
+  const m = new RegExp(`(?:^|\\n)\\s*${name}\\s*:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(block);
+  if (!m) throw new Error(`缺少令牌 ${name}`);
+  return m[1].toLowerCase();
+}
+
 describe('三预设清单', () => {
   it('v1 只开三个，顺序固定：暖纸亮 / 暖纸暗 / 冷灰亮', () => {
     expect(PRESET_OPTIONS.map((p) => p.value)).toEqual(['warm-light', 'warm-dark', 'cool-light']);
@@ -19,12 +49,20 @@ describe('三预设清单', () => {
     }
   });
 
-  it('暖纸两档的缩略图色值与样式表令牌对得上（抄自 theme-palettes.scss）', () => {
+  it('三张卡的缩略图色值与样式表令牌逐个对账（不是手抄一份自己跟自己比）', () => {
+    const palettes = read('assets/styles/theme-palettes.scss');
+    const framed = read('assets/styles/theme-framed.scss');
+    const warmLight = selectorBlock(palettes, "\nhtml[data-palette='warm'] {");
+    const warmDark = selectorBlock(palettes, "\nhtml[data-palette='warm'].dark {");
+    const coolLight = selectorBlock(framed, '\n:root {');
+    const expected = {
+      'warm-light': { shell: token(warmLight, '--app-shell'), bg: token(warmLight, '--app-frame'), accent: token(warmLight, '--app-primary') },
+      'warm-dark': { shell: token(warmDark, '--app-shell'), bg: token(warmDark, '--app-frame'), accent: token(warmDark, '--app-primary') },
+      // 冷灰亮 = 升级前那一套：深蓝侧栏 + 近白画布 + 蓝主色（theme-framed.scss :root）
+      'cool-light': { shell: token(coolLight, '--app-shell'), bg: token(coolLight, '--app-frame'), accent: token(coolLight, '--app-primary') }
+    };
     const byValue = Object.fromEntries(PRESET_OPTIONS.map((p) => [p.value, p.preview]));
-    expect(byValue['warm-light']).toEqual({ shell: '#faf9f5', bg: '#f5f4ed', accent: '#b5552f' });
-    expect(byValue['warm-dark']).toEqual({ shell: '#1c1c1a', bg: '#141413', accent: '#d97757' });
-    // 冷灰亮 = 升级前那一套：深蓝侧栏 + 近白画布 + 蓝主色（theme-framed.scss :root）
-    expect(byValue['cool-light']).toEqual({ shell: '#1e2a38', bg: '#fafafa', accent: '#2f6feb' });
+    expect(byValue).toEqual(expected);
   });
 });
 

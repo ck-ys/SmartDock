@@ -1,5 +1,5 @@
 <template>
-  <div class="agent-ws" :class="{ 'has-alert': !!deepLinkError, 'has-pwd': pwdNotice }" :style="{ '--notice-h': noticeHeight }">
+  <div class="agent-ws" :style="{ '--notice-h': noticeHeight }">
     <!-- 批3.6：工作台壳只剩一条顶栏——会话区整体复用 AssistantWorkspace 积木（本页对话，不再跳转） -->
     <header class="ag-top">
       <!-- 平台转向 Q12（2026-12-14）：进了子页（业务模块 / 部署形态 / 能力中心 / 自动化）品牌后面跟「/ 子页名」，

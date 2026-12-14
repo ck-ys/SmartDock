@@ -67,6 +67,11 @@ describe('新页面进场前：App.vue 的过渡钩子把跨产品那一次落�
   });
 });
 
+/**
+ * 不变量守卫（审查 P2-4 第 1-3 条）：下面三组断言在 88e5de1f 之前就已成立，不是这次修复的检出器。
+ * 它们防的是后人删掉共享接线、改坏服务端偏好优先级、或新增第二个写 data-palette 的地方——
+ * 改坏必红，但对「这次改漏了」零检出；别把它们当成修复证据。
+ */
 describe('换色板：store 仍走 applyPalette，偏好照旧存服务端', () => {
   it('setPalette 里 applyPalette(value) 还在（人不在工作台时它只记偏好、不写属性）', () => {
     const setAt = settingsStore.indexOf('const setPalette = ');
@@ -74,8 +79,9 @@ describe('换色板：store 仍走 applyPalette，偏好照旧存服务端', () 
   });
 
   it('登录后按服务端偏好定色板的那段没动（用户选择 → 租户默认 → 包默认）', () => {
-    expect(settingsStore).toContain("setPalette(pick(userPalette) ?? pick(tenantDefault) ?? 'warm')");
-    expect(userStore).toContain('useSettingsStore().applyServerPalette(user.themePalette, data.themePaletteDefault)');
+    expect(settingsStore).toContain('resolvePalettePreference(userPalette, tenantDefault)');
+    expect(settingsStore).toContain('setPalette(resolved.palette)');
+    expect(userStore).toContain('useSettingsStore().applyServerPalette(data.themePalette, data.themePaletteDefault)');
   });
 });
 
@@ -119,12 +125,26 @@ describe('色板选择器只在智能体设置页', () => {
     expect(agentSettings).toContain("type SectionKey = 'general' | 'appearance' | 'memory'");
   });
 
-  it('设置页写明色板只管智能体工作台（免得有人在后台找这个开关）', () => {
-    expect(agentSettings).toContain('只管智能体工作台');
-    expect(agentSettings).toContain('不跟着变');
+  it('设置页写明色板只管智能体工作台、明暗整站共用（免得有人在后台找这个开关）', () => {
+    expect(agentSettings).toContain('色板（暖纸 / 冷灰）只管智能体工作台');
+    expect(agentSettings).toContain('明暗是整站共用的开关');
+    expect(agentSettings).toContain('旧企业后台、登录页不跟色板');
+  });
+
+  it('设置页给「跟随单位默认」留了入口：清服务端个人选择，本地也回到跟随', () => {
+    expect(agentSettings).toContain('跟随单位默认');
+    expect(agentSettings).toContain("updateThemePalette('')");
+    expect(agentSettings).toContain('followTenantPalette');
+    expect(settingsStore).toContain('const followTenantPalette');
+    expect(settingsStore).toContain('paletteFollowsTenant');
   });
 });
 
+/**
+ * 不变量守卫（审查 P2-4 第 4 条）：只扫 theme-palettes.scss、只认以暖纸根选择器起头的顶层规则。
+ * 改前改后都绿——它防的是后人新增不带 html[data-palette='warm'] 前缀的暖纸规则（会把工作台以外染暖），
+ * 不是本次修复的检出器；把规则挪出本文件或写 @media 包一层它都抓不到（已知边界）。
+ */
 describe('样式表：暖纸令牌全部挂在 html[data-palette=warm] 之下', () => {
   it('顶层选择器都以 html[data-palette=warm] 起头——工作台以外的页面没有这个属性，整套暖纸令牌一条都不生效', () => {
     const selectorLines = paletteScss.split(/\r?\n/).filter((ln) => /^[^\s/*][^{]*\{\s*$/.test(ln));
