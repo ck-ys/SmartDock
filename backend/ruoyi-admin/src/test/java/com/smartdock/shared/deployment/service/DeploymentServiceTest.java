@@ -500,4 +500,18 @@ class DeploymentServiceTest {
         verifyNothingWritten();
         verify(mapper, never()).insert(any(SysDeployment.class));
     }
+
+    @Test
+    void 部署owner判据_与形态无关_只认那一列() {
+        when(mapper.selectRow()).thenReturn(row(DeploymentModes.SHARED, 7L, 0L));
+        assertTrue(service.isDeploymentOwner(7L), "owner 本人应为真");
+        assertFalse(service.isDeploymentOwner(9L), "非 owner 应为假");
+        assertFalse(service.isDeploymentOwner(null), "空用户应为假");
+
+        when(mapper.selectRow()).thenReturn(null);
+        assertFalse(service.isDeploymentOwner(7L), "行缺失时不许当成 owner（fail-closed）");
+
+        when(mapper.selectRow()).thenReturn(row(DeploymentModes.ORG, null, 0L));
+        assertFalse(service.isDeploymentOwner(7L), "Org 不设 owner 时走角色权限");
+    }
 }
