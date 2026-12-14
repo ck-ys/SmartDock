@@ -40,7 +40,7 @@ docker compose up -d --build
 
 | 服务 | 镜像 | 说明 |
 |---|---|---|
-| postgres | postgres:17-alpine | 数据目录为空时首次启动自动执行 `deploy/sql/initdb/`：00 扩展 + 01..07（基线原文，含 05 演示数据；不需要演示数据时在首次启动前移出该文件）+ 08（全部增量迁移合并）。起来以后跑一次 `./scripts/verify-schema.sh`，表齐不齐以它为准 |
+| postgres | postgres:17-alpine | 数据目录为空时首次启动自动执行挂进 initdb 的基线：00 扩展 + 01..04（基线原文）+ 06/07 + 08（全部增量迁移合并）。**05 演示数据默认不执行**（要演示时手工 `psql -f`，见 `deploy/README.md`）。起来以后跑一次 `./scripts/verify-schema.sh`，表齐不齐以它为准 |
 | redis | redis:7-alpine | 会话/幂等/限流，AOF 开启（AOF：Redis 的追加式持久化文件，重启不丢已写入数据）|
 | minio | quay.io/minio（钉版）| 附件对象存储；9000 API / 9001 管理台（仅本机回环）|
 | backend | 自建（JDK21）| 8080；数据源/Redis 全走环境变量注入 |
@@ -63,7 +63,9 @@ docker compose up -d
 
 ## 4. 首启后的一次性配置
 
-1. 登录 `http://<host>/`（admin / admin123，**立即改密**）；
+1. **建第一个负责人**：全新库不预置任何账号。浏览器打开 `http://<host>/bootstrap`，
+   用 `.env` 里的 `SMARTDOCK_BOOTSTRAP_TOKEN`（`openssl rand -hex 16`，≥16 位）创建 owner；
+   首登会强制改密。老库升级（已有账号）跳过这一步，直接登录；
 2. 「AI 模型配置」录入供应商 API Key（基线刻意不带任何密钥）；
 3. 附件直连：若浏览器经宿主机访问 MinIO，把 `sys_oss_config` 中 minio 行的
    `endpoint` 改为宿主机可达地址（如 `192.168.x.x:9000`）并在 MinIO 控制台为

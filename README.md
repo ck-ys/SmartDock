@@ -226,7 +226,10 @@ npm ci
 npm run dev
 ```
 
-访问 http://localhost:5188，使用 `admin / admin123` 登录。端口冲突时，前端改 `frontend/.env.development` 的 `VITE_APP_PORT`，后端用 `--server.port=` 覆盖。
+访问 http://localhost:5188：**全新库第一次打开会进「首次启动」页**，用环境变量
+`SMARTDOCK_BOOTSTRAP_TOKEN`（≥16 位）建第一个负责人即可。想要 `admin / admin123` 这组演示账号，
+先在库里手工执行 `deploy/sql/initdb/05_demo_data.optional.sql`（默认不自动加载）。
+端口冲突时，前端改 `frontend/.env.development` 的 `VITE_APP_PORT`，后端用 `--server.port=` 覆盖。
 
 > 需要浏览器里的 Vue 调试面板时（默认关闭，避免向页面注入调试浮层）：`VITE_DEVTOOLS=1 npm run dev`（Windows PowerShell：`$env:VITE_DEVTOOLS='1'; npm run dev`）。
 
@@ -287,9 +290,10 @@ docker compose ps        # 五个服务应为 running / healthy
 
 **4. 访问与首启配置**
 
-浏览器打开 `http://<服务器IP>/`，用 `admin / admin123` 登录并**立即改密**；
-再到「AI 模型配置」录入供应商 Key 与 CNY 价格行，在「管理 → 规则与预算 → 模型选择」设为默认模型
-（基线不含任何 Key，未配置时助手会明确提示）。
+全新库不预置任何账号：浏览器打开 `http://<服务器IP>/bootstrap`，用 `.env` 里的
+`SMARTDOCK_BOOTSTRAP_TOKEN`（`openssl rand -hex 16`，≥16 位）建第一个负责人（owner），
+首登强制改密。再到「AI 模型配置」录入供应商 Key 与 CNY 价格行，在「管理 → 规则与预算 → 模型选择」设为默认模型
+（基线不含任何 Key，未配置时助手会明确提示）。老库升级（已有账号）跳过首启页直接登录。
 
 **5. Linux 运维要点**
 
@@ -723,7 +727,8 @@ public AguiAgentRegistryCustomizer myAgentCustomizer() {
 - 基线**不包含任何真实 AI Key**；`assistant.websearch.key` 默认留空（联网搜索未启用）。
 - **加密密钥只走环境变量**：`SMARTDOCK_AI_CONFIG_KEY`（保护 AI 厂商 Key）与 `SMARTDOCK_MCP_HEADERS_KEY`（保护 MCP 请求头令牌），两把必须不同、16/24/32 位；未配置/长度错/仍用旧版内置钥匙会**拒绝启动**。轮换后请同时到厂商后台更换对应 Key/令牌——旧钥匙一旦公开，换锁不能撤回已泄露的凭证。
 - `application.yml` 的 `jwt-secret-key`、RSA/AES 密钥以及数据库/Redis/MinIO 默认口令均为演示值，**上线前必须全部替换**。
-- 默认账号仅用于本地演示；生产环境请删除或改密，并按组织要求配置密码策略。
+- **生产基线不预置任何账号**：全新库由「首次启动」页 + `SMARTDOCK_BOOTSTRAP_TOKEN` 建第一个负责人；
+  下文的演示账号只在手工加载 `05_demo_data.optional.sql` 后存在。
 - AI 只负责起草与建议：所有写操作都经过 HITL 确认，但模型输出不保证正确，关键结论请保留证据链。
 - 仓库提供的是技术实现，不构成等保、隐私或行业合规的认证或法律意见。
 
@@ -752,7 +757,8 @@ README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆�
 | user002 | admin123 | 成员 |
 | user003 | admin123 | 成员 |
 
-> 演示账号仅用于本地开发，首次登录请立即修改密码。
+> 这组演示账号**不在生产基线里**：只有手工加载 `deploy/sql/initdb/05_demo_data.optional.sql`
+> （或跑演示种子脚本）后才会出现。生产首装用「首次启动」页建 owner。
 
 ## 文档导航
 

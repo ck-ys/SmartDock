@@ -7,7 +7,7 @@
 | `00_extensions.sql` | 新写 | `pg_trgm` |
 | `01_schema.sql` | `backend/script/sql/baseline/` 原文 | 业务表 + `agentscope` schema |
 | `02..04` | 同上 | 参考数据 / 身份块 / 角色菜单 |
-| `05_demo_data.optional.sql` | 同上 | 可选演示数据：四个演示账号（含默认口令）与一条演示任务；生产不要就删掉本文件（首启前） |
+| `05_demo_data.optional.sql` | 同上 | 可选演示数据：四个演示账号（含默认口令）与一条演示任务；**默认不挂进 initdb**（compose 只把它挂到 `/opt/smartdock/demo/`），要演示时手工 `psql -f` |
 | `06/07` | 同上 | 画像协议 / 分析中心 |
 | `08_migrations.sql` | `backend/script/sql/migration/*.sql` 按文件名序合并（每份前面一行分隔线） | **必跑** |
 

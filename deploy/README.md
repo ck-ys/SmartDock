@@ -10,7 +10,7 @@ deploy/
 ├── docker-compose.yml          # postgres / redis / minio / backend / frontend
 ├── .env.example                # 复制成 .env 后填
 ├── sql/
-│   ├── initdb/                 # 首启自动执行：00 扩展 + 01..07 基线 + 08 迁移合并版
+│   ├── initdb/                 # 首启自动执行：00 扩展 + 01..04 基线 + 06/07 + 08 迁移合并版（05 演示数据不自动执行）
 │   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的 125 张表齐全）
 ├── scripts/
 │   ├── package.sh              # 打交付包（jar + dist + 配方 → release/*.tar.gz）
@@ -37,23 +37,33 @@ tar -xzf smartdock-<日期>.tar.gz && cd smartdock-<日期>/deploy
 # 2) 配置
 cp .env.example .env
 vi .env          # 改 POSTGRES_PASSWORD / REDIS_PASSWORD / 两把 SMARTDOCK_* 钥匙
+                 # 全新库另填 SMARTDOCK_BOOTSTRAP_TOKEN（openssl rand -hex 16）：首启建 owner 用
 
 # 3) 起服务
 ./scripts/deploy.sh
+
+# 4) 建第一个负责人：浏览器打开 http://<服务器IP>/bootstrap，
+#    用 .env 里的 SMARTDOCK_BOOTSTRAP_TOKEN + 自定的账号密码创建 owner（首登强制改密）
 ```
 
-首次启动 postgres 会自动执行 `sql/initdb/` 下全部 SQL（按文件名序）：
+> 生产基线**不预置任何演示账号**（没有 admin/admin123）。老库升级（已有账号）不需要第 4 步，
+> 也不需要填首启口令。要演示数据时，首启后手工执行：
+> `docker compose exec -T postgres psql -U postgres -d smartdock -f /opt/smartdock/demo/05_demo_data.optional.sql`
+
+首次启动 postgres 会自动执行挂进 initdb 的 SQL（按文件名序）：
 
 | 文件 | 内容 |
 |------|------|
 | `00_extensions.sql` | `pg_trgm` |
 | `01..04` | 业务表 + agentscope schema、菜单/字典/模型目录、租户/部门/用户、角色菜单 |
-| `05_demo_data.optional.sql` | 可选：一条开箱演示任务（生产不要就首启前移走） |
+| `05_demo_data.optional.sql` | **默认不执行**：4 个演示账号 + 一条开箱演示任务；要演示时手工 `psql -f`（命令见上） |
 | `06/07` | 画像接入协议、分析中心 |
 | `08_migrations.sql` | **`backend/script/sql/migration/` 全部脚本按文件名序合并**（每份前面一行分隔线） |
 
 > 基线已是全量结构，`08` 在全新库上预期全部无事可做；留着它是为了增量留档和重放核对。
 > **✅ 已活体验证（2026-12-06，官方 PostgreSQL 17 镜像全新库）**：`00..08` 按序执行全部成功；
+> **2026-12-14 平台转向起 05 不再自动执行**，默认首装为「00–04 + 06/07 + 08」，迁移预演
+> （`.workshop/tmp/platform-pivot/test-migration.sh fresh`）同口径全 PASS；
 > `verify-schema.sql` 输出 0 行缺失；public 118 + agentscope 8 张表（比清单多的 1 张是迁移自建的备份表）。
 > 起来以后执行 `./scripts/verify-schema.sh` 复核即可。
 >
