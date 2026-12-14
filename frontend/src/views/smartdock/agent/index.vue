@@ -100,36 +100,22 @@ import { useUserStore } from '@/store/modules/user';
 import { usePermissionStore } from '@/store/modules/permission';
 import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
-import { getAssistantSkillCatalog, getAssistantSkillFailures, getAssistantRecentSkills, getConversationByThread } from '@/api/smartdock/assistant';
+import { getConversationByThread } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
 import { agentSubviewLabel } from './agentNav';
 import { setWorkspaceSnapshot, takePendingSkill, takeWorkspaceSnapshot } from './bridge';
-
-interface CatalogRow {
-  id: string;
-  name: string;
-  desc: string;
-  minRole: 'member' | 'publisher' | 'admin';
-}
-interface CandoRow extends CatalogRow {
-  source: 'recent' | 'catalog';
-  count: number;
-}
+import { useSkillStrip, type SkillCandoRow } from './skillStrip';
 
 const router = useRouter();
 const route = useRoute();
 const userStore = useUserStore();
 const wsRef = ref<InstanceType<typeof AssistantWorkspace>>();
 
-const catalog = ref<CatalogRow[]>([]);
-const recent = ref<Array<{ skillId: string; useCount: number }>>([]);
-const loading = ref(true);
-/** 目录没读出来时不能只说「技能库是空的」——那是两件事，说错了会让人去翻数据库 */
-const failed = ref(false);
+/** 技能条（Q5）：三路取数、合并、空态文案都在 useSkillStrip；模块开关后自动重读 */
+const { cando, stripEmptyText, skillFailed, catalog, load: loadSkillStrip, followModuleChanges } = useSkillStrip();
+followModuleChanges();
 /** 通知深链落地失败（会话被归档/清理）：页内常驻提示，不靠一闪而过的 toast */
 const deepLinkError = ref('');
-/** 2026-11-10 Q3=乙：技能库里坏掉被跳过的条数（0=全部正常，不显示任何提示） */
-const skillFailed = ref(0);
 
 const canAudit = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('smartdock:assistant:audit:query'));
 const allowed = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('agentws:workspace:use'));
@@ -144,35 +130,6 @@ const subViewName = computed(() => agentSubviewLabel(route.path));
 /** 平台转向 B5：默认密码软提示条现在占不占位——与组件同一个判断，占位时下面会话区要少 34px */
 const pwdNotice = computed(() => showDefaultPwdNotice(userStore));
 
-/** 两路合并：最近用过的排前（技能已下架/提权不可见的丢弃），技能库补足到 3 张 */
-const cando = computed<CandoRow[]>(() => {
-  const byId = new Map(catalog.value.map((s) => [s.id, s]));
-  const out: CandoRow[] = [];
-  const seen = new Set<string>();
-  for (const r of recent.value) {
-    const hit = byId.get(r.skillId);
-    if (hit && !seen.has(hit.id)) {
-      seen.add(hit.id);
-      out.push({ ...hit, source: 'recent', count: r.useCount });
-    }
-  }
-  for (const s of catalog.value) {
-    if (out.length >= 4) break;
-    if (!seen.has(s.id)) {
-      seen.add(s.id);
-      out.push({ ...s, source: 'catalog', count: 0 });
-    }
-  }
-  return out.slice(0, 4);
-});
-
-/** 空态文案分三种：还在读 / 读失败 / 真的没有——三件事不能混成一句「技能库是空的」 */
-const stripEmptyText = computed(() => {
-  if (loading.value) return '正在读取能力…';
-  if (failed.value) return '能力清单没读出来——刷新页面再试；还是空的话找管理员看技能库。';
-  return '技能库还是空的——管理员上架技能后，这里会自动出现。';
-});
-
 /**
  * 悬停预填（拍板 2026-11-04 题一甲 / 题二甲 / 题四甲；同日用户反馈改灰色半透明幽灵字）：
  * - 句子 = 「用「技能名」帮我：」+ 技能自己的描述（题二甲：不吃第二份手写文案）
@@ -183,7 +140,7 @@ const stripEmptyText = computed(() => {
  */
 const hoverFrom = ref<string | null>(null);
 
-function sentenceOf(s: CandoRow): string {
+function sentenceOf(s: SkillCandoRow): string {
   return buildSkillDraft(s.name, s.desc);
 }
 function canHoverPrefill(): boolean {
@@ -193,7 +150,7 @@ function draftNow(): string {
   return wsRef.value?.draftText ?? '';
 }
 
-function onCardEnter(s: CandoRow) {
+function onCardEnter(s: SkillCandoRow) {
   if (!canHoverPrefill()) return;
   // 框里有用户打的字 → 只高亮卡片，灰字层也不换（占位层反正不显示，判空只为干净）
   if (!shouldGhostOnHover(draftNow())) return;
@@ -201,7 +158,7 @@ function onCardEnter(s: CandoRow) {
   wsRef.value?.setGhostText(sentenceOf(s));
 }
 
-function onCardLeave(s: CandoRow) {
+function onCardLeave(s: SkillCandoRow) {
   if (!canHoverPrefill()) return;
   // 从 A 卡滑到 B 卡时，A 的 leave 可能晚于 B 的 enter——只撤自己那张卡的灰字
   if (hoverFrom.value !== s.id) return;
@@ -209,7 +166,7 @@ function onCardLeave(s: CandoRow) {
   hoverFrom.value = null;
 }
 
-function pick(s: CandoRow) {
+function pick(s: SkillCandoRow) {
   wsRef.value?.setGhostText(null);
   hoverFrom.value = null;
   wsRef.value?.setDraft(sentenceOf(s));
@@ -298,20 +255,8 @@ onMounted(async () => {
   const handoff = applyHandoff().catch(() => {});
   // 深链取会话也提前发出去（不等技能目录）：慢网时三件事并行，不串成一条长队
   const deep = fetchDeepLink().catch(() => null);
-  const [catRes, recRes, failRes] = await Promise.allSettled([
-    getAssistantSkillCatalog(),
-    getAssistantRecentSkills(),
-    getAssistantSkillFailures()
-  ]);
-  catalog.value = catRes.status === 'fulfilled' ? ((catRes.value as unknown as { data?: CatalogRow[] })?.data ?? []) : [];
-  recent.value =
-    recRes.status === 'fulfilled' ? ((recRes.value as unknown as { data?: Array<{ skillId: string; useCount: number }> })?.data ?? []) : [];
-  failed.value = catRes.status === 'rejected';
-  // 2026-11-10 Q3=乙：读到了但有 N 条坏数据被跳过——不静默少几条，黄条说清楚。
-  // 这个端点自己挂了不算「技能加载失败」，按 0 处理（目录那边已经有 failed 态兜底）。
-  skillFailed.value =
-    failRes.status === 'fulfilled' ? Number((failRes.value as unknown as { data?: { failed?: number } })?.data?.failed ?? 0) || 0 : 0;
-  loading.value = false;
+  // 技能条三路请求由 useSkillStrip 发出（它自己处理失败态，不抛）
+  void loadSkillStrip();
   await handoff;
   // 自动化通知深链 /agent?thread=…：最后应用，覆盖交接恢复的会话
   await applyDeepLink(await deep);

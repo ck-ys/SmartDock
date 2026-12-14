@@ -101,6 +101,8 @@ html[data-palette='warm'].dark {
   --app-text: #faf9f5;
   --app-muted: #c2c0b6;
   --app-faint: #9c9a92;
+  /* 品牌标反白用暖白，不用冷灰暗那条 #f8fafc（暖纸暗的纸是暖的） */
+  --brand-ink: #f0efe9;
 
   /* 深色下陶土提亮；主按钮是「陶土底 + 墨字」（白字压陶土只有 3.1:1） */
   --app-accent: #d97757;

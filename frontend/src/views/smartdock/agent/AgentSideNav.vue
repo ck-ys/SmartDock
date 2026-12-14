@@ -38,6 +38,7 @@ import { useModuleStore } from '@/store/modules/module';
 import { useDeploymentStore } from '@/store/modules/deployment';
 import { getAssistantSkillCatalog, getAssistantToolCatalog, listAssistantMcpMembers, listAssistantMcpServers } from '@/api/smartdock/assistant';
 import { listAutomations } from '@/api/smartdock/assistant/automation';
+import { useOnModuleChange } from '@/composables/useModuleChange';
 import { activeNavKey, buildAgentNav, canSeeCaps, isAgentNavTarget, type AgentNavGroups, type AgentNavRow, type CapKey } from './agentNav';
 
 const emit = defineEmits<{ navigate: [] }>();
@@ -126,6 +127,9 @@ async function loadCounts() {
   }
 }
 onMounted(loadCounts);
+// 模块开关后重读计数（Q5）：关闭模块的技能由后端 /assistant/skills 过滤，
+// 左栏原来只在挂载时读一次——别的标签页关了模块，「技能 N」要刷新才变
+useOnModuleChange(loadCounts);
 
 function go(row: AgentNavRow) {
   emit('navigate');
