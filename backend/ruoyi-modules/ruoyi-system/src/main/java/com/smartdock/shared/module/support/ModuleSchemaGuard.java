@@ -115,11 +115,13 @@ public class ModuleSchemaGuard implements ApplicationRunner {
         if ((deployments == null || deployments == 0) && users != null && users > 0) {
             problems.add("sys_deployment 缺 id = 1 那一行（已有账号的库必须有）");
         }
+        // owner 为 NULL = 还没走首启向导（空库 / 演示库都这样），放行；只拦「指向已失效账号」的悬空 owner
         addIfPositive(problems, jdbcTemplate.queryForObject(
             "select count(*) from sys_deployment d where d.id = 1 and d.mode in ('solo','shared') "
+                + "and d.owner_user_id is not null "
                 + "and not exists (select 1 from sys_user u where u.user_id = d.owner_user_id "
                 + "and u.del_flag = '0' and u.status = '0')", Long.class),
-            "有 {} 个单人 / 小团队部署的 owner 不存在或已停用");
+            "有 {} 个单人 / 小团队部署的 owner 账号不存在或已停用");
         return problems;
     }
 

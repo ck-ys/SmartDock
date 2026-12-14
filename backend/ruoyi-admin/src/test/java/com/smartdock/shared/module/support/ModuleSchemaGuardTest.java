@@ -112,7 +112,7 @@ class ModuleSchemaGuardTest {
                 "有 1 个启用租户的模块开关行不是 5 行",
                 "sys_module 有 3 组（租户, 模块）重复",
                 "有 5 处「任务开着但画像关着 / 文件安全开着但风控关着」的依赖违例",
-                "有 1 个单人 / 小团队部署的 owner 不存在或已停用"),
+                "有 1 个单人 / 小团队部署的 owner 账号不存在或已停用"),
             new ModuleSchemaGuard(jdbc, "strict").inspect());
     }
 
@@ -139,6 +139,17 @@ class ModuleSchemaGuardTest {
         answers.put("userCount", 0L);
         answers.put("badOwners", 0L);
         assertEquals(List.of(), new ModuleSchemaGuard(new FakeJdbc(answers), "strict").inspect(), "全新空库允许没有这一行（首启向导来建）");
+    }
+
+    @Test
+    void owner检查_允许首启前owner为空_只报指向失效账号的() {
+        // 首启向导建 owner 之前 owner_user_id 是 NULL：这时拒绝启动会让空库永远打不开首启页
+        Map<String, Long> answers = healthy();
+        answers.put("userCount", 0L);
+        FakeJdbc jdbc = new FakeJdbc(answers);
+        assertEquals(List.of(), new ModuleSchemaGuard(jdbc, "strict").inspect());
+        String sql = jdbc.sqlOf("badOwners");
+        assertTrue(sql.contains("d.owner_user_id is not null"), "owner 为 NULL（未认领）不能算违例：" + sql);
     }
 
     @Test
@@ -187,9 +198,14 @@ class ModuleSchemaGuardTest {
 
         private final Map<String, Long> answers;
         final List<String> asked = new ArrayList<>();
+        private final Map<String, String> sqlByKey = new HashMap<>();
 
         FakeJdbc(Map<String, Long> answers) {
             this.answers = answers;
+        }
+
+        String sqlOf(String key) {
+            return sqlByKey.get(key);
         }
 
         @Override
@@ -205,6 +221,7 @@ class ModuleSchemaGuardTest {
         Object answer(String sql, Object[] args) {
             String key = key(sql, args);
             asked.add(key);
+            sqlByKey.put(key, sql);
             if (!answers.containsKey(key)) {
                 throw new AssertionError("测试桩没准备这一问：key=" + key + " SQL=" + sql);
             }
