@@ -101,8 +101,10 @@
 
           <div class="ac-meta">
             <span class="ac-pill">{{ row.scheduleText }}</span>
-            <span v-if="row.enabled === '1' && row.nextRunAt" class="ac-last">下次 {{ row.nextRunAt }}</span>
-            <span v-else-if="row.enabled !== '1'" class="ac-last">已暂停</span>
+            <!-- 平台转向 STEP 3：因模块关闭被系统暂停的，这一行改说「哪个模块没开」——照写「下次 …」是在骗人 -->
+            <span v-if="lineOf(row).text" class="ac-last" :class="{ bad: lineOf(row).warn }" :title="lineOf(row).title || undefined">
+              {{ lineOf(row).text }}
+            </span>
           </div>
 
           <div class="ac-foot">
@@ -110,7 +112,13 @@
             <span v-if="row.runCount > 0" class="ac-last">已跑 {{ row.runCount }} 次</span>
             <span v-if="row.consecutiveFailures > 0" class="ac-last bad" title="连续 3 次失败会自动停用">已连败 {{ row.consecutiveFailures }} 次</span>
             <div v-if="row.canEdit" class="ac-ops" @click.stop>
-              <button class="ac-op" type="button" :disabled="runningId === row.id" @click="onRun(row)">
+              <button
+                class="ac-op"
+                type="button"
+                :disabled="runningId === row.id || !runGate(row).ok"
+                :title="runGate(row).reason || undefined"
+                @click="onRun(row)"
+              >
                 {{ runningId === row.id ? '已提交…' : '立即运行' }}
               </button>
               <button class="ac-op" type="button" @click="openCard(row)">编辑</button>
@@ -159,7 +167,17 @@ import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useUserStore } from '@/store/modules/user';
+import { useModuleStore } from '@/store/modules/module';
+import type { ModuleKey } from '@/api/smartdock/module';
+import { useOnModuleChange } from '@/composables/useModuleChange';
 import { AUTOMATION_TEMPLATES, type AutomationTemplate } from './templates';
+import {
+  badgeOf as badgeStateOf,
+  canRunNow,
+  matchesAutomationFilter,
+  resumePending,
+  scheduleLine
+} from './pauseState';
 import {
   deleteAutomation,
   listAutomations,
@@ -171,6 +189,7 @@ import {
 
 const router = useRouter();
 const userStore = useUserStore();
+const moduleStore = useModuleStore();
 
 const MAX_PER_USER = 5;
 
@@ -202,28 +221,33 @@ const ownCount = computed(() => rows.value.filter((r) => r.builtin !== '1').leng
 const maxPerUser = MAX_PER_USER;
 const shown = computed(() => rows.value.filter((r) => matches(r, filter.value)));
 
-/** 状态徽标（板上三态=已完成/进行中/失败；保留我们真实存在的已暂停/错过/运行中态） */
-function badgeOf(r: AutomationRow): { text: string; cls: string } {
-  if (r.builtin !== '1' && r.enabled !== '1') {
-    return { text: '已暂停', cls: 'st-paused' };
-  }
-  if (r.lastStatus === 'SUCCESS') return { text: '已完成', cls: 'st-ok' };
-  if (r.lastStatus === 'FAILED') return { text: '失败', cls: 'st-bad' };
-  if (r.lastStatus === 'RUNNING') return { text: '运行中', cls: 'st-live' };
-  if (r.lastStatus === 'MISSED') return { text: '错过', cls: 'st-warn' };
-  return { text: '还没跑过', cls: 'st-none' };
+/** 模块现在开没开：按模块目录现判（别的标签页刚开了模块，卡片不用等列表刷新就跟着变） */
+function moduleOpen(key: string): boolean {
+  return moduleStore.isEnabled(key as ModuleKey);
 }
 
-/** 按 VO 的 enabled 判（内置项的真值来自租户配置，表里的 enabled 列只是占位） */
+/** 「下次」那一行 */
+function lineOf(r: AutomationRow) {
+  return scheduleLine(r, moduleOpen);
+}
+
+/** 「立即运行」的前置闸（模块还关着就禁用，title 写明去哪开） */
+function runGate(r: AutomationRow) {
+  return canRunNow(r, moduleOpen);
+}
+
+/** 状态徽标 */
+function badgeOf(r: AutomationRow): { text: string; cls: string } {
+  return badgeStateOf(r, moduleOpen);
+}
+
+/** 五筛选：口径与计数都在 pauseState（被模块挡住的算「已暂停」不算「进行中」） */
 function matches(r: AutomationRow, key: string): boolean {
-  // 批A三审 P1：四个状态档与后端 filter 同口径=只筛自建项（mapper 四档都带 builtin='0'），
-  // 内置项只在「全部」里出现——否则「已完成 N」的 N 与后端 filter=SUCCESS 的条数对不上
-  if (key !== 'ALL' && r.builtin === '1') return false;
-  if (key === 'ENABLED') return r.enabled === '1';
-  if (key === 'SUCCESS') return r.lastStatus === 'SUCCESS';
-  if (key === 'PAUSED') return r.enabled !== '1';
-  if (key === 'FAILED') return r.lastStatus === 'FAILED';
-  return true;
+  return matchesAutomationFilter(
+    r,
+    key as 'ALL' | 'ENABLED' | 'SUCCESS' | 'PAUSED' | 'FAILED',
+    moduleOpen
+  );
 }
 
 function countOf(key: string): number {
@@ -330,6 +354,12 @@ async function onToggle(row: AutomationRow, enabled: boolean) {
 }
 
 async function onRun(row: AutomationRow) {
+  // 平台转向 STEP 3：引用的模块还关着——按钮已禁用，这里是键盘 / 脚本触发的兜底
+  const gate = runGate(row);
+  if (!gate.ok) {
+    ElMessage.warning(gate.reason);
+    return;
+  }
   if (runningId.value != null) return;
   runningId.value = row.id;
   try {
@@ -364,13 +394,17 @@ async function onDelete(row: AutomationRow) {
 }
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+/** 模块刚重开、后端每分钟一次的扫描还没清掉暂停标记：这段时间继续静默刷，直到卡片恢复「下次 …」 */
+function waitingResume(): boolean {
+  return rows.value.some((r) => resumePending(r, moduleOpen));
+}
 function startPoll() {
   if (pollTimer) return;
   pollTimer = setInterval(async () => {
     // 静默刷：先刷再判，跑完的那一 tick 也要把状态与次数带回来，
     // 但不要把卡片区整块换成「正在读取自动化…」（否则按钮每 10 秒消失一次）
     await load(true);
-    if (!rows.value.some((r) => r.lastStatus === 'RUNNING')) stopPoll();
+    if (!rows.value.some((r) => r.lastStatus === 'RUNNING') && !waitingResume()) stopPoll();
   }, 10000);
 }
 function stopPoll() {
@@ -380,6 +414,11 @@ function stopPoll() {
   }
 }
 
+// 平台转向 STEP 3：模块开关后重读列表（哪个模块开没开会改变卡片的暂停说明与筛选归档）
+useOnModuleChange(() => {
+  void load(true);
+});
+
 onMounted(async () => {
   document.addEventListener('click', onDocClick);
   if (!allowed.value) {
@@ -387,6 +426,7 @@ onMounted(async () => {
     return;
   }
   await load();
+  // 有「模块已重开、等扫描清暂停」的行时持续静默刷；否则只刷一轮（与原行为一致）
   startPoll();
 });
 

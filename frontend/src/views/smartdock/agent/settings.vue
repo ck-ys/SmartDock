@@ -18,6 +18,10 @@
       <span class="set-scope">{{ scopeText }}</span>
     </header>
 
+    <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时顶栏下多一条「用量照记，不扣费，限额不生效」；
+         .set-ws 是纵向 flex、.set-body 吃余高，所以这一条不用手算高度 -->
+    <BillingClosedNotice />
+
     <div class="set-body">
       <!-- 264px 子导航：只列真入口；没建的分节保留「待做」，不做假开关 -->
       <aside class="set-nav" aria-label="设置分节">
@@ -321,6 +325,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es';
 import BrandMark from '@/components/BrandMark.vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
 import { useUserStore } from '@/store/modules/user';
 import { useSettingsStore } from '@/store/modules/settings';
 import {

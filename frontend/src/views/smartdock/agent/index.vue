@@ -1,5 +1,5 @@
 <template>
-  <div class="agent-ws" :class="{ 'has-alert': !!deepLinkError, 'has-pwd': pwdNotice }">
+  <div class="agent-ws" :class="{ 'has-alert': !!deepLinkError, 'has-pwd': pwdNotice }" :style="{ '--notice-h': noticeHeight }">
     <!-- 批3.6：工作台壳只剩一条顶栏——会话区整体复用 AssistantWorkspace 积木（本页对话，不再跳转） -->
     <header class="ag-top">
       <!-- 平台转向 Q12（2026-12-14）：进了子页（业务模块 / 部署形态 / 能力中心 / 自动化）品牌后面跟「/ 子页名」，
@@ -24,24 +24,35 @@
 
     <!-- 平台转向 B5（2026-12-14）：账号还在用出厂默认密码时的软提示条（可关、不拦路）；旧后台同一条挂在 AppMain -->
     <DefaultPwdNotice />
+    <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时的提示条——「用量照记，不扣费，限额不生效」；
+         设置页与用量页同一条。三条提示条的高度由 --notice-h 统一扣（见下方 .dcs-as-session） -->
+    <BillingClosedNotice />
 
     <div v-if="deepLinkError" class="ag-alert" role="alert">
       <span>{{ deepLinkError }}</span>
       <button class="ag-alert-x" type="button" aria-label="关闭提示" @click="deepLinkError = ''">×</button>
     </div>
 
-    <AssistantWorkspace ref="wsRef" variant="agent">
+    <AssistantWorkspace ref="wsRef" variant="agent" :no-model="noModel">
       <!-- 进门内容分两段：标题在输入框上方、技能条在输入框下方（原型 D3 的顺序）。
            两段都只在空态渲染（积木 agEmpty 判据），会话一开始就整块让位。 -->
       <template #intro>
-        <div class="ag-dcol">
+        <!-- 平台转向 STEP 3：没接入模型（新单位的常态）——换成引导，不留一个发不出去的空输入框 -->
+        <NoModelGuide v-if="noModel" :can-configure="canConfigureModel" :can-enter-backend="canEnterBackend" @configure="goConfigureModel" @backend="goBackend" @refresh="refreshModelGate" />
+        <div v-else class="ag-dcol">
           <h1 class="ag-h1">今天帮你做点什么</h1>
           <p class="ag-sub">问数据、写周报、盯自动化；@ 带上文件，/ 调技能与指令</p>
         </div>
       </template>
 
+      <!-- 打开着旧会话时没模型：输入框原位换一条说明（紧凑版引导），不留一个没有解释的空底栏 -->
+      <template #no-model>
+        <NoModelGuide v-if="noModel" compact :can-configure="canConfigureModel" :can-enter-backend="canEnterBackend" @configure="goConfigureModel" @backend="goBackend" @refresh="refreshModelGate" />
+      </template>
+
       <template #intro-foot>
-        <div class="ag-dcol">
+        <!-- 没模型时技能条不渲染：点 chips 只会往一个收起的输入框里填字 -->
+        <div v-if="!noModel" class="ag-dcol">
           <section class="ag-chips-wrap" aria-label="建议任务">
             <div v-if="cando.length" class="ag-chips">
               <button
@@ -96,19 +107,27 @@ import AssistantWorkspace from '@/components/Assistant/AssistantWorkspace.vue';
 import AssistantToasts from '@/components/Assistant/AssistantToasts.vue';
 import DefaultPwdNotice from '@/components/PwdChangeGate/DefaultPwdNotice.vue';
 import { showDefaultPwdNotice } from '@/components/PwdChangeGate/pwdChangeFlag';
+import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
+import { shouldShowBillingNotice } from '@/components/BillingClosedNotice/billingNotice';
 import { useUserStore } from '@/store/modules/user';
 import { usePermissionStore } from '@/store/modules/permission';
+import { useModuleStore } from '@/store/modules/module';
 import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
-import { getConversationByThread } from '@/api/smartdock/assistant';
+import { getConversationByThread, getAssistantStatus } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
-import { agentSubviewLabel } from './agentNav';
+import { agentSubviewLabel, isAgentNavTarget } from './agentNav';
+import { modelGateOf, routeReachable } from './modelGate';
+import NoModelGuide from './NoModelGuide.vue';
+import { visibleManage } from './navByMode';
+import { useDeploymentStore } from '@/store/modules/deployment';
 import { setWorkspaceSnapshot, takePendingSkill, takeWorkspaceSnapshot } from './bridge';
 import { useSkillStrip, type SkillCandoRow } from './skillStrip';
 
 const router = useRouter();
 const route = useRoute();
 const userStore = useUserStore();
+const moduleStore = useModuleStore();
 const wsRef = ref<InstanceType<typeof AssistantWorkspace>>();
 
 /** 技能条（Q5）：三路取数、合并、空态文案都在 useSkillStrip；模块开关后自动重读 */
@@ -127,8 +146,51 @@ const allowed = computed(() => userStore.permissions.includes('*:*:*') || userSt
 const canEnterBackend = computed(() => hasBackendMenus(usePermissionStore().getTopbarRoutes()));
 /** 平台转向 Q12：顶栏面包屑的子页名（/agent 本身为空串，不显示「/」） */
 const subViewName = computed(() => agentSubviewLabel(route.path));
-/** 平台转向 B5：默认密码软提示条现在占不占位——与组件同一个判断，占位时下面会话区要少 34px */
+/** 平台转向 B5：默认密码软提示条现在占不占位——与组件同一个判断 */
 const pwdNotice = computed(() => showDefaultPwdNotice(userStore));
+/** 平台转向 §3.4.5：计费模块关着时的提示条占不占位——与组件同一个判断（纯函数），这里只用来扣高度 */
+const billingNotice = computed(() =>
+  shouldShowBillingNotice({ loaded: moduleStore.loaded, billingEnabled: moduleStore.isEnabled('billing') })
+);
+/** 顶栏下面的提示条一共多高（每条 34px）：深链落地失败 / 默认密码 / 计费关闭，三条可叠加 */
+const noticeHeight = computed(
+  () => `${((deepLinkError.value ? 1 : 0) + (pwdNotice.value ? 1 : 0) + (billingNotice.value ? 1 : 0)) * 34}px`
+);
+
+/**
+ * 平台转向 STEP 3（2026-12-14）：没接入模型时进门页换成引导。
+ * 新单位建出来就是没模型的；此前本页不看 modelConfigured，给的是一个发不出去的空输入框。
+ * 只认 enabled && !modelConfigured 这一种（助手被管理员整体关掉是另一回事，沿用原有提示）。
+ */
+const modelGate = ref<ReturnType<typeof modelGateOf>>('unknown');
+const noModel = computed(() => modelGate.value === 'no-model');
+async function refreshModelGate() {
+  try {
+    const res = (await getAssistantStatus()) as unknown as { data?: { enabled?: boolean; modelConfigured?: boolean } };
+    modelGate.value = modelGateOf(res?.data);
+  } catch {
+    // 状态读不出来保持 unknown（按原样显示），不能把「不知道」说成「没模型」
+  }
+}
+/** 这个人到不到得了这个地址（与左栏「管理」组同一口径）；工作台自己的地址不用问菜单权限 */
+function reach(to: string): boolean {
+  if (isAgentNavTarget(to)) return true;
+  try {
+    return routeReachable(router.resolve(to), NOT_FOUND_ROUTE_PATH);
+  } catch {
+    return false;
+  }
+}
+/** 能不能自己接模型：管理组里有「模型与钥匙」这一行（按部署形态收放）且那个页面到得了 */
+const canConfigureModel = computed(() => {
+  const deploymentStore = useDeploymentStore();
+  const mode = deploymentStore.mode ?? 'solo';
+  const ctx = { isOwner: deploymentStore.vo?.owner === true, isSuperAdmin: userStore.permissions.includes('*:*:*') };
+  return visibleManage(mode, ctx).includes('models') && reach('/tenant/ai-config');
+});
+function goConfigureModel() {
+  void router.push('/tenant/ai-config');
+}
 
 /**
  * 悬停预填（拍板 2026-11-04 题一甲 / 题二甲 / 题四甲；同日用户反馈改灰色半透明幽灵字）：
@@ -257,6 +319,8 @@ onMounted(async () => {
   const deep = fetchDeepLink().catch(() => null);
   // 技能条三路请求由 useSkillStrip 发出（它自己处理失败态，不抛）
   void loadSkillStrip();
+  // 没接入模型时进门页要换成引导（平台转向 STEP 3）：同样并行，不用等
+  void refreshModelGate();
   await handoff;
   // 自动化通知深链 /agent?thread=…：最后应用，覆盖交接恢复的会话
   await applyDeepLink(await deep);
@@ -478,24 +542,12 @@ html.dark .agent-ws {
   color: var(--text);
 }
 
-/* 积木占满余高（扣顶栏）；.ws-in-agent 钩子留给积木内后续微调 */
+/* 积木占满余高（扣顶栏）。提示条的高度不再按组合写死（原来 has-alert / has-pwd / 两条同时 三种）——
+   平台转向 §3.4.5 起顶栏下最多三条（深链失败 / 默认密码 / 计费关闭），统一由 --notice-h 扣：
+   页面按「几条 × 34px」算好写在这个变量里，加第四条时只改页面那一处 */
 .agent-ws :deep(.dcs-as-session) {
-  height: calc(100vh - 48px);
-  height: calc(100dvh - 48px);
-}
-/* 有提示条时再扣 34px，否则会话区会被顶出视口底 */
-.agent-ws.has-alert :deep(.dcs-as-session) {
-  height: calc(100vh - 48px - 34px);
-  height: calc(100dvh - 48px - 34px);
-}
-/* 平台转向 B5：默认密码软提示条同高 34px；两条同时在就扣 68px */
-.agent-ws.has-pwd :deep(.dcs-as-session) {
-  height: calc(100vh - 48px - 34px);
-  height: calc(100dvh - 48px - 34px);
-}
-.agent-ws.has-alert.has-pwd :deep(.dcs-as-session) {
-  height: calc(100vh - 48px - 68px);
-  height: calc(100dvh - 48px - 68px);
+  height: calc(100vh - 48px - var(--notice-h, 0px));
+  height: calc(100dvh - 48px - var(--notice-h, 0px));
 }
 
 /* 进门内容：与输入框同一条列几何。Q5-1 给工作台固定 672（Composer 的 col-max 属性写宿主变量），

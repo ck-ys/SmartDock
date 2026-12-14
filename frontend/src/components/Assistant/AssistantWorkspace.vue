@@ -315,8 +315,9 @@
       <!-- v-show 而不是 v-if：草稿/队列/附件/--dcs-col-max 都要保活（宽度不跳、状态不丢） -->
       <!-- 题8 甲（2026-11-06 对齐线）：反问/确认卡出现时输入框 display:none 但保留挂载
            （ZCode ConversationComposer.tsx:2708-2723 同款）；草稿与编辑器状态不丢，作答完原地回来 -->
+      <!-- 平台转向 STEP 3（2026-12-14）：没接入模型时收起输入框——进门页换成引导，不留一个发不出去的空框 -->
       <composer
-        v-show="!askCard && !pendingAsk && (!planCardShown || planCollapsed || draftText.trim() !== '')"
+        v-show="!props.noModel && !askCard && !pendingAsk && (!planCardShown || planCollapsed || draftText.trim() !== '')"
         ref="composerRef"
         full
         active
@@ -338,6 +339,10 @@
         @new-session="onNewSession"
         @compacted="onCompacted"
       />
+
+      <!-- 平台转向 STEP 3（2026-12-14）：会话页没接入模型——输入框已收起，这里由宿主在原位放一条说明
+           （空态走 intro 槽、换整块引导）；不传该槽位的宿主什么都不渲染 -->
+      <div v-if="props.noModel && !agEmpty" class="no-model-host"><slot name="no-model" /></div>
 
       <!-- 批3.6：agent 空态第二段进门内容（技能条）——必须落在输入框之后，
            与原型 D3 同序（标题 → 输入框 → 技能卡）；会话页不传该槽位，什么都不渲染 -->
@@ -523,7 +528,10 @@ import type { AssistantTurn } from '@/components/Assistant/useAssistant';
 
 /** 批3.5·题2（★案甲：整页公共积木）：宿主只有两个——会话页(默认)与 /agent 工作台。
  *  差异面刻意收到最小：variant 只控制 intro 槽位与少量样式钩子；能力零裁剪。 */
-const props = withDefaults(defineProps<{ variant?: 'session' | 'agent' }>(), { variant: 'session' as const });
+const props = withDefaults(defineProps<{ variant?: 'session' | 'agent'; noModel?: boolean }>(), {
+  variant: 'session' as const,
+  noModel: false
+});
 
 const router = useRouter();
 const route = useRoute();
@@ -1173,6 +1181,11 @@ function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}) {
   // curConvArchived=单例闸（AU-36：抽屉打开的归档会话切到本页也拦）
   if (state.curConvArchived || selected.value?.status === 'ARCHIVED') {
     ElMessage.warning('该会话已归档（只读回放），请先在左侧「已归档」里恢复再发消息');
+    return;
+  }
+  // 平台转向 STEP 3：没接入模型——输入框已收起，这里是历史会话里的「重发 / 追问」等旁路的兜底
+  if (props.noModel) {
+    ElMessage.warning('还没接入模型，接好之后才能对话');
     return;
   }
   follow.value = true;

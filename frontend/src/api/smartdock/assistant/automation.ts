@@ -15,6 +15,10 @@ export interface AutomationRow {
   mcpServers?: string | null;
   /** 人话日程：每天 09:00 / 每周一、三 09:00 */
   scheduleText: string;
+  /** 实际用过的业务模块（空=还没用过）——平台转向 B2 */
+  usedModules?: string[];
+  /** 因哪个模块关闭被系统暂停（null=没暂停；此时 enabled 仍是用户的原设置）——平台转向 B2 */
+  pausedByModule?: string | null;
   /** '1'=开 '0'=停 */
   enabled: string;
   /** '1'=系统内置（只读卡片） */

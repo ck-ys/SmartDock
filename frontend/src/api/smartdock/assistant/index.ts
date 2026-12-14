@@ -13,6 +13,10 @@ export interface AssistantStatus {
   enabled: boolean;
   modelConfigured: boolean;
   degraded: boolean;
+  /** 平台转向 §3.4.5：账户与账单模块关着 = false（用量照记、不扣费、限额不生效；旧后端不下发按开着算） */
+  billingEnabled?: boolean;
+  /** credits=积分订阅 / wallet=钱包按量（计费关闭时后端仍按 wallet 下发，显示要先看 billingEnabled） */
+  billingMode?: 'credits' | 'wallet';
   dailyRoundLimitPerUser: number;
   dailyBudgetAmount: string;
   turnsUsedToday: number;

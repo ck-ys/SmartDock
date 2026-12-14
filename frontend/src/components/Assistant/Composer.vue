@@ -224,7 +224,12 @@
                下半=余额（说「剩」、三行统一低饱和绿、重置时间挪进行内）+ 缓存（≥78% 才显）。
                2026-11-15 用户两条反馈：逐段子列表整块不要（ZCode/WorkBuddy 都只有桶行）；
                配色照参照改成彩色分类点 + 同色分段条，不再用灰墨。 -->
-          <span ref="ctxPopEl" class="ctxpop" :class="{ up: ctxPopUp }">
+          <span
+            ref="ctxPopEl"
+            class="ctxpop"
+            :class="{ up: ctxPopUp }"
+            :style="ctxPopShiftX ? { transform: 'translateX(' + ctxPopShiftX + 'px)' } : undefined"
+          >
             <span class="ctx-top">
               <b>上下文</b>
               <span class="ctx-cap" :title="ctxHeroTitle">
@@ -258,7 +263,17 @@
             </template>
             <span v-else-if="ctxDetailOpen" class="ctxsub">{{ ctxEmptyHint }}</span>
             <span class="ctxdiv" />
-            <template v-if="billingMode === 'credits'">
+            <!-- 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着——后端把回合上限下发成
+                 1000000（=不限）、也不再下发 creditLimit，照画进度条会显示「0 / 1000000」。
+                 两种计费模式下都在这一行改说「计费 已关闭」，不再报一套不生效的额度 -->
+            <template v-if="billingClosed">
+              <span class="ctxrow" :title="BILLING_CLOSED_HINT">
+                <span class="cl">计费</span>
+                <span class="ctx-tag tag-closed">已关闭</span>
+              </span>
+              <span v-if="ctxDetailOpen" class="ctxsub">用量照记，不扣费，限额不生效</span>
+            </template>
+            <template v-else-if="billingMode === 'credits'">
               <!-- 额度三级管控批（Q8=3）：我的今日额度——成员也看得到（Q11=1：公司池那两行只给管理员）
                    Q15=1：这条是首屏两行之一（常看），所以永远显示；「消费方式」等收进展开层 -->
               <span
@@ -366,9 +381,12 @@
                 <span class="fs">·</span>
                 <span title="缓存命中：模型不用重读前文的重复部分，直接用缓存结果——更快更省。这里显示今日平均（样本不足时退回本会话值），≥78% 才显示，低于门槛不占位。">缓存 {{ ctxCachePct }}%</span>
               </template>
-              <span class="fs">·</span>
-              <span v-if="billingMode === 'credits'">积分订阅</span>
-              <span v-else>钱包按量</span>
+              <!-- 平台转向 §3.4.5：计费关着时没有「消费方式」——卡片里已用「计费 已关闭」一行说明，脚注不再重复 -->
+              <template v-if="!billingClosed">
+                <span class="fs">·</span>
+                <span v-if="billingMode === 'credits'">积分订阅</span>
+                <span v-else>钱包按量</span>
+              </template>
               <span class="fs">·</span>
               <span title="段内字符数占比（本地口径，非账单真值）——只回答「这轮大概花在哪」，不与账单对账">段内字符数 · 占比为估算</span>
             </span>
@@ -746,6 +764,8 @@ import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
 import { effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
 import ProviderLogo from '@/components/ProviderLogo.vue';
+import { BILLING_CLOSED_HINT } from '@/components/BillingClosedNotice/billingNotice';
+import { ctxPopShift } from './ctxPopGeometry';
 import { getAgentPrefs } from './prefsStore';
 import { globalHeaders } from '@/utils/request';
 import { listAssistantAttachments, registerAssistantAttachment, removeAssistantAttachment, type AssistantAttachmentItem } from '@/api/smartdock/assistant';
@@ -1484,13 +1504,19 @@ const ringCardOpen = ref(false);
  * 否则上一次点开过的明细会在下一次悬停时又冒出来，「首屏两行」就名存实亡。
  */
 const ctxDetailOpen = ref(false);
+/** 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着 = true——用量照记、不扣费、限额不生效。
+ *  只认后端 billingEnabled === false（旧后端不下发按开着算）；关着时后端仍按租户配置下发 billingMode，
+ *  所以状态卡先看它、再看模式 */
+const billingClosed = ref(false);
 /** 「展开全部 N 项」的 N：按实际会渲染的行数算（卡上显示行数随租户配置变，不能写死） */
 const ctxDetailCount = computed(() => {
   let n = 0;
   if (ctxShown.value) n += 1; // 上下文容量行（首屏已显示，这里只数明细层能多出来的）
   if (ctxShown.value && ctxWindowUnknown.value) n += 1; // 窗口分母说明
   if ((ctxBreakdown.value?.buckets?.length ?? 0) > 0) n += ctxBreakdown.value!.buckets.length;
-  if (billingMode.value === 'credits') {
+  if (billingClosed.value) {
+    n += 1; // 「用量照记，不扣费，限额不生效」说明行——计费关着时消费方式与公司池行都不出现
+  } else if (billingMode.value === 'credits') {
     n += 1; // 消费方式
     if (creditSummary.value && canSeeCompanyPool.value) {
       n += 2; // 5小时窗 + 周池
@@ -1562,6 +1588,8 @@ const ctxCachePct = computed<number | null>(() => {
    会话页输入框沉底，向下弹 84% 掉出屏幕（修后取证 top845/bottom1162@900 视口）——
    而会话页没有 H1 可压，向上弹正合适。谁够用用谁，都不够选宽的一侧。 */
 const ctxPopUp = ref(false);
+/** 状态浮层的横向位移（px）；0 = 不动。手机档圆环贴近屏幕左缘时右移，见 syncCtxPopDir */
+const ctxPopShiftX = ref(0);
 function syncCtxPopDir() {
   // 2026-11-15 实测坐实：原写法从弹层 ref 往上找按钮，弹层没打开时 ref 为 null →
   // 方向永远沿用上一次的值（进门页也会向上弹）。改成直接量按钮自身。
@@ -1574,6 +1602,9 @@ function syncCtxPopDir() {
   const above = r.top - 8;
   const need = 390; // 实测满配 339px（七段+记忆单列后最多再加一行 ≈363），留余量
   ctxPopUp.value = below >= need ? false : above >= need ? true : above > below;
+  // 手机档圆环贴近屏幕左缘：卡片右缘锚在圆环上、宽 300，左半截会探出屏幕被裁掉——
+  // 整体右移到离左缘 12px（390 真机修前 x=-130；纯函数在 ctxPopGeometry）
+  ctxPopShiftX.value = ctxPopShift(r.right);
 }
 /* 悬停也开浮层（纯 CSS），mouseenter 先行拉数；点击常开态再触发也无妨（有缓存守卫） */
 const ctxPrimeLoading = ref(false);
@@ -1928,6 +1959,7 @@ async function refreshStatus() {
         contextTokens?: number | null;
         compactionTriggerTokens?: number | null;
         quotaDisabled?: boolean;
+        billingEnabled?: boolean;
         billingMode?: 'credits' | 'wallet';
         sessionCacheHitRate?: number | null;
         sessionCacheHitRequests?: number;
@@ -1942,6 +1974,8 @@ async function refreshStatus() {
       return;
     }
     const d = unwrap<Record<string, unknown>>(res);
+    // 平台转向 §3.4.5：计费模块关着（缺字段 = 旧后端 / 开着）
+    billingClosed.value = d?.billingEnabled === false;
     // 业务批7 Q1：计费模式；Q9：缓存命中只显本会话（今日口径字段后端仍下发，仅排错参考不进 UI）
     billingMode.value = d?.billingMode === 'credits' ? 'credits' : 'wallet';
     sessionCacheHitRate.value = typeof d?.sessionCacheHitRate === 'number' ? d.sessionCacheHitRate : null;
@@ -3835,7 +3869,10 @@ html.dark .brow .btool.bicon.wbtn.on {
     padding: 3px 7px;
     border-radius: 8px;
 
-    &:hover {
+    /* 悬停变淡只落在环图标上——.ctxpop 是本按钮的子节点，按钮自身 opacity<1 会把整张悬停弹层
+       一起变透明（2026-12-14 平台转向活体取证：悬停态有效不透明度 0.8，页面标题从弹层里透出来；
+       下面的 .ctx-open 守卫只管点击常开态，管不到纯 CSS 的悬停展开态） */
+    &:hover .ringwrap {
       opacity: 0.8;
     }
     /* 弹层展开时必须不透明——ctxpop 是本按钮子节点，按钮透明会连带弹层透底（视觉审查 2026-10-15 实锤） */
@@ -3848,6 +3885,7 @@ html.dark .brow .btool.bicon.wbtn.on {
       display: block;
       width: 14px;
       height: 14px;
+      transition: opacity 0.15s;
     }
     .cring {
       width: 14px;
@@ -4035,6 +4073,12 @@ html.dark .brow .btool.bicon.wbtn.on {
             background: var(--el-color-primary-light-9, #ecf5ff);
             border: 1px solid var(--el-color-primary-light-5, #a0cfff);
             color: var(--el-color-primary, #409eff);
+          }
+          /* 平台转向 §3.4.5：计费已关闭——中性灰，不是告警色（很多单位长期就这么用） */
+          &.tag-closed {
+            background: var(--el-fill-color-light);
+            border: 1px solid var(--el-border-color);
+            color: var(--el-text-color-secondary);
           }
         }
         .cbar {
