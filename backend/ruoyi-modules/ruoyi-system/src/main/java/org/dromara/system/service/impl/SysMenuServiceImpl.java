@@ -5,6 +5,7 @@ import cn.hutool.core.convert.Convert;
 import cn.hutool.core.lang.tree.Tree;
 import cn.hutool.core.util.ObjectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.smartdock.shared.deployment.service.DeploymentService;
 import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.shared.module.domain.ModuleGateException;
 import com.smartdock.shared.module.domain.ModuleRegistry;
@@ -56,6 +57,12 @@ public class SysMenuServiceImpl implements ISysMenuService {
     private final SysRoleMenuMapper roleMenuMapper;
     private final SysTenantPackageMapper tenantPackageMapper;
     private final ModuleGate moduleGate;
+    private final DeploymentService deploymentService;
+
+    /** 管理员（账号 1 或部署 owner）看全部菜单；部署 owner 在 Solo / Shared 下就是平台管理员 */
+    private boolean seesAllMenus(Long userId) {
+        return LoginHelper.isSuperAdmin(userId) || deploymentService.isDeploymentOwner(userId);
+    }
 
     /**
      * 根据用户查询系统菜单列表
@@ -79,7 +86,7 @@ public class SysMenuServiceImpl implements ISysMenuService {
         List<SysMenuVo> menuList;
         LambdaQueryWrapper<SysMenu> wrapper = new LambdaQueryWrapper<>();
         // 管理员显示所有菜单信息 不是管理员 按用户id过滤菜单
-        if (!LoginHelper.isSuperAdmin(userId)) {
+        if (!seesAllMenus(userId)) {
             // 通过用户id获取角色id 通过角色id获取菜单id 然后in菜单
             wrapper.inSql(SysMenu::getMenuId, baseMapper.buildMenuByUserSql(userId));
         }
@@ -125,7 +132,7 @@ public class SysMenuServiceImpl implements ISysMenuService {
     @Override
     public List<SysMenu> selectMenuTreeByUserId(Long userId) {
         List<SysMenu> menus;
-        if (LoginHelper.isSuperAdmin(userId)) {
+        if (seesAllMenus(userId)) {
             menus = baseMapper.selectMenuTreeAll();
         } else {
             LambdaQueryWrapper<SysMenu> wrapper = new LambdaQueryWrapper<>();

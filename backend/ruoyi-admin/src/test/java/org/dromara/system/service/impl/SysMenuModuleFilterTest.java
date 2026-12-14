@@ -1,5 +1,6 @@
 package org.dromara.system.service.impl;
 
+import com.smartdock.shared.deployment.service.DeploymentService;
 import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.shared.module.domain.ModuleGateException;
 import com.smartdock.shared.module.domain.ModuleKeys;
@@ -49,8 +50,10 @@ class SysMenuModuleFilterTest {
 
     private final SysMenuMapper baseMapper = mock(SysMenuMapper.class);
     private final ModuleGate gate = mock(ModuleGate.class);
+    // owner 判据在菜单过滤里只影响「看全部菜单」，本测试的用户不是部署 owner（默认 false）
     private final SysMenuServiceImpl service = new SysMenuServiceImpl(baseMapper, mock(SysRoleMapper.class),
-        mock(SysRoleMenuMapper.class), mock(SysTenantPackageMapper.class), gate);
+        mock(SysRoleMenuMapper.class), mock(SysTenantPackageMapper.class), gate,
+        mock(DeploymentService.class));
 
     /** 一份缩小的菜单表：系统（核心）、画像与分析目录（画像）、任务中心（任务）、钱包（计费）；
      *  另有两处「核心目录里只装业务页面」：账户 → 钱包页（计费）、系统管理 → 报表子目录 → 报表页（画像） */

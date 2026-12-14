@@ -26,6 +26,7 @@ import com.smartdock.assistant.engine.tools.WebSearchTools;
 import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.engine.core.ToolScenePolicy;
 import com.smartdock.assistant.query.ConversationQueryService;
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -476,6 +477,7 @@ public class AssistantStatusController extends BaseController {
     }
 
     /** 租户配置写（upsert；超管写任意租户须走跨租户端点=P2 登记项）；铁律#21：PUT→POST /config/edit（2026-10-16 批17 Q4，前端已同步） */
+    @OwnerOnly
     @SaCheckPermission("smartdock:assistant:config")
     @Log(title = "AI助手-租户配置", businessType = BusinessType.UPDATE)
     @PostMapping("/config/edit")

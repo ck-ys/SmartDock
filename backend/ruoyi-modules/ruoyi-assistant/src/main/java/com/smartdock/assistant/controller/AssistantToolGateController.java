@@ -7,6 +7,7 @@ import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
 import com.smartdock.assistant.support.McpGateTiers;
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -99,6 +100,7 @@ public class AssistantToolGateController extends BaseController {
         return R.ok(rows);
     }
 
+    @OwnerOnly
     @SaCheckPermission("smartdock:assistant:config")
     @Log(title = "AI助手-工具开关", businessType = BusinessType.UPDATE)
     @PostMapping

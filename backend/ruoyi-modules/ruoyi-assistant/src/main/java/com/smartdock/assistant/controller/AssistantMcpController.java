@@ -9,6 +9,7 @@ import com.smartdock.assistant.mapper.McpCallLogMapper;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.service.McpServerConfigService;
 import com.smartdock.assistant.support.McpGateTiers;
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.utils.StringUtils;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -197,6 +198,7 @@ public class AssistantMcpController extends BaseController {
         }
     }
 
+    @OwnerOnly
     @SaCheckPermission("smartdock:assistant:config")
     @Log(title = "AI助手-外部工具", businessType = BusinessType.INSERT, isSaveRequestData = false)
     @PostMapping("/save")
@@ -206,6 +208,7 @@ public class AssistantMcpController extends BaseController {
         return R.ok();
     }
 
+    @OwnerOnly
     @SaCheckPermission("smartdock:assistant:config")
     @Log(title = "AI助手-外部工具", businessType = BusinessType.UPDATE)
     @PostMapping("/toggle")
@@ -215,6 +218,7 @@ public class AssistantMcpController extends BaseController {
         return R.ok();
     }
 
+    @OwnerOnly
     @SaCheckPermission("smartdock:assistant:config")
     @Log(title = "AI助手-外部工具", businessType = BusinessType.DELETE)
     @PostMapping("/delete")

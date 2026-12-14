@@ -87,6 +87,41 @@ public class DeploymentService {
     }
 
     /**
+     * B5 §5：owner 专属接口的放行判定。
+     *
+     * <p>Solo / Shared 下只认 {@code sys_deployment.owner_user_id}（超管身份不豁免）；
+     * Org 形态不在这里拦，交给角色权限。形态读不出来（行缺失 / mode 不认识）一律拒绝——
+     * fail-closed，不许退回 {@link #row()} 的 org 兜底。</p>
+     *
+     * @param userId 当前登录人；为空直接拒绝
+     * @return true = 放行
+     */
+    public boolean passesOwnerOnlyGate(Long userId) {
+        SysDeployment row = deploymentMapper.selectRow();
+        if (row == null || !DeploymentModes.isKnown(row.getMode())) {
+            return false;
+        }
+        if (!DeploymentModes.isOwnerOnly(row.getMode())) {
+            return true;
+        }
+        return userId != null && userId.equals(row.getOwnerUserId());
+    }
+
+    /**
+     * 部署 owner 判据（与形态无关）：Solo / Shared 下 owner 就是平台管理员，
+     * 权限点与菜单按管理员下发（平台转向计划 §3.7：新 owner 自动获得平台配置权限，不靠手工补角色）。
+     *
+     * <p>空库 / 还没走首启向导时 owner 为 NULL → false；Org 不设 owner 时也 false，走角色权限。</p>
+     */
+    public boolean isDeploymentOwner(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        SysDeployment row = deploymentMapper.selectRow();
+        return row != null && userId.equals(row.getOwnerUserId());
+    }
+
+    /**
      * 能不能改平台配置（业务模块开关等）。
      * Solo / Shared：只看是不是 owner；Org：平台超管或 platform_admin 角色。租户管理员在这里被挡住。
      */

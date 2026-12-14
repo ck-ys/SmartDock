@@ -34,6 +34,7 @@ import com.smartdock.service.IAiConfigService;
 import com.smartdock.service.IAiProviderAccessService;
 import com.smartdock.service.support.AiPriceAutoDetectService;
 import com.smartdock.domain.vo.AiPriceDetectResult;
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.dromara.system.domain.bo.SysDictDataBo;
 import org.dromara.system.domain.vo.SysDictDataVo;
@@ -162,6 +163,7 @@ public class AiConfigController extends BaseController {
      * @param bo AI 配置业务对象
      * @return 新建记录的ID
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:add")
     @Log(title = "SmartDock AI配置", businessType = BusinessType.INSERT, excludeParamNames = "apiKey")
     @RepeatSubmit
@@ -176,6 +178,7 @@ public class AiConfigController extends BaseController {
      * @param bo AI 配置业务对象
      * @return 操作结果
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置", businessType = BusinessType.UPDATE, excludeParamNames = "apiKey")
     @RepeatSubmit
@@ -298,6 +301,7 @@ public class AiConfigController extends BaseController {
      * @param configId AI 配置ID
      * @return 操作结果
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-切换活跃", businessType = BusinessType.UPDATE)
     @PostMapping("/{configId:\\d+}/activate")
@@ -359,6 +363,7 @@ public class AiConfigController extends BaseController {
      * @param bo 接入业务对象
      * @return 更新后的接入（掩码出参）
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-厂商接入", businessType = BusinessType.UPDATE, excludeParamNames = "apiKey")
     @RepeatSubmit
@@ -381,6 +386,7 @@ public class AiConfigController extends BaseController {
      * Q8 补遗（2026-10-15）：显式新增一把钥匙。PUT /access 的「无 id=编辑主钥匙」批B 兼容
      * 语义让 UI「添加新钥匙」永远编辑首行插不进第二把——新增语义独立成端（POST，铁律#21）。
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-钥匙新增", businessType = BusinessType.INSERT, excludeParamNames = "apiKey")
     @RepeatSubmit
@@ -390,6 +396,7 @@ public class AiConfigController extends BaseController {
     }
 
     /** Q8：钥匙启停（不能停最后一把启用中的钥匙）。 */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-钥匙启停", businessType = BusinessType.UPDATE)
     @PostMapping("/access/change-status")
@@ -399,6 +406,7 @@ public class AiConfigController extends BaseController {
     }
 
     /** Q8：删除钥匙（软删，不能删最后一把启用中的钥匙）。 */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:remove")
     @Log(title = "SmartDock AI配置-钥匙删除", businessType = BusinessType.DELETE)
     @PostMapping("/access/delete")
@@ -412,6 +420,7 @@ public class AiConfigController extends BaseController {
      * dryRun=true 只回影响面与拦阻原因（助手/后台默认模型指向待删模型时拦阻）。
      * 2026-12-09 审查回修：默认 dryRun=true（漏传参数不会真删）；@RepeatSubmit 防双击双删。
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:remove")
     @Log(title = "SmartDock AI配置-厂商删除", businessType = BusinessType.DELETE)
     @RepeatSubmit
@@ -445,6 +454,7 @@ public class AiConfigController extends BaseController {
      * @param configIds AI 配置ID数组
      * @return 操作结果
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:remove")
     @Log(title = "SmartDock AI配置", businessType = BusinessType.DELETE)
     // 2026-10-16 PUT/DELETE→POST（铁律#21：WAF 只放行 GET/POST）

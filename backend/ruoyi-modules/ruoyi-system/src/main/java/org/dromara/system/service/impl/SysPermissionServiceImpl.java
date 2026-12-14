@@ -1,6 +1,7 @@
 package org.dromara.system.service.impl;
 
 import lombok.RequiredArgsConstructor;
+import com.smartdock.shared.deployment.service.DeploymentService;
 import org.dromara.common.core.constant.TenantConstants;
 import org.dromara.common.core.service.PermissionService;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -23,6 +24,12 @@ public class SysPermissionServiceImpl implements ISysPermissionService, Permissi
 
     private final ISysRoleService roleService;
     private final ISysMenuService menuService;
+    private final DeploymentService deploymentService;
+
+    /** 平台管理员 = 账号 1（老超管）或部署 owner（Solo / Shared 的老板，自动按管理员下发权限） */
+    private boolean platformAdmin(Long userId) {
+        return LoginHelper.isSuperAdmin(userId) || deploymentService.isDeploymentOwner(userId);
+    }
 
     /**
      * 获取角色数据权限
@@ -34,7 +41,7 @@ public class SysPermissionServiceImpl implements ISysPermissionService, Permissi
     public Set<String> getRolePermission(Long userId) {
         Set<String> roles = new HashSet<>();
         // 管理员拥有所有权限
-        if (LoginHelper.isSuperAdmin(userId)) {
+        if (platformAdmin(userId)) {
             roles.add(TenantConstants.SUPER_ADMIN_ROLE_KEY);
         } else {
             roles.addAll(roleService.selectRolePermissionByUserId(userId));
@@ -52,7 +59,7 @@ public class SysPermissionServiceImpl implements ISysPermissionService, Permissi
     public Set<String> getMenuPermission(Long userId) {
         Set<String> perms = new HashSet<>();
         // 管理员拥有所有权限
-        if (LoginHelper.isSuperAdmin(userId)) {
+        if (platformAdmin(userId)) {
             perms.add("*:*:*");
         } else {
             perms.addAll(menuService.selectMenuPermsByUserId(userId));

@@ -9,6 +9,7 @@ import cn.hutool.crypto.digest.BCrypt;
 import com.smartdock.shared.security.domain.DefaultPasswordDetector;
 import com.smartdock.shared.security.domain.PwdChangeFlags;
 import com.smartdock.shared.security.service.PwdChangeFlagService;
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import com.smartdock.shared.ui.service.ThemePaletteService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.NotNull;
@@ -94,6 +95,7 @@ public class SysUserController extends BaseController {
      * @param file          导入文件
      * @param updateSupport 是否更新已存在数据
      */
+    @OwnerOnly
     @Log(title = "用户管理", businessType = BusinessType.IMPORT)
     @SaCheckPermission("system:user:import")
     @PostMapping(value = "/importData", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -174,6 +176,7 @@ public class SysUserController extends BaseController {
     /**
      * 新增用户
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:add")
     @Log(title = "用户管理", businessType = BusinessType.INSERT)
     @RepeatSubmit()
@@ -199,6 +202,7 @@ public class SysUserController extends BaseController {
     /**
      * 修改用户
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:edit")
     @Log(title = "用户管理", businessType = BusinessType.UPDATE)
     @RepeatSubmit()
@@ -240,6 +244,7 @@ public class SysUserController extends BaseController {
      *
      * @param userIds 角色ID串
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:remove")
     @Log(title = "用户管理", businessType = BusinessType.DELETE)
     @DeleteMapping("/{userIds}")
@@ -266,6 +271,7 @@ public class SysUserController extends BaseController {
     /**
      * 重置密码
      */
+    @OwnerOnly
     @ApiEncrypt
     @SaCheckPermission("system:user:resetPwd")
     @Log(title = "用户管理", businessType = BusinessType.UPDATE)
@@ -294,6 +300,7 @@ public class SysUserController extends BaseController {
     /**
      * 状态修改
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:edit")
     @Log(title = "用户管理", businessType = BusinessType.UPDATE)
     @RepeatSubmit()
@@ -327,6 +334,7 @@ public class SysUserController extends BaseController {
      * @param userId  用户Id
      * @param roleIds 角色ID串
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:edit")
     @Log(title = "用户管理", businessType = BusinessType.GRANT)
     @RepeatSubmit()
