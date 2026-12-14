@@ -15,6 +15,7 @@ import { restoreDynamicTenant } from '@/composables/tenantMirror';
 import { ElMessage } from 'element-plus/es';
 import { isAgentPath, landingPath, moduleOfPath, rememberBackendPath } from '@/utils/workspaceNav';
 import { requestRoutePalette } from '@/utils/theme';
+import { BusinessError } from '@/utils/businessError';
 
 NProgress.configure({ showSpinner: false });
 // /agreement/*: 用户协议/隐私政策页(2026-09-07 合规批)——必须免登录可达(未登录可读是合规红线)
@@ -117,7 +118,22 @@ router.beforeEach(async (to) => {
         await restoreDynamicTenant(String(useUserStore().userId || ''), String(useUserStore().tenantId || ''));
         // 平台转向（2026-12-14）：模块目录 / 部署形态按人走，换人登录重读；同时挂上「模块开关 → 刷新菜单」
         prepareModuleStateForLogin();
-        const accessRoutes = await usePermissionStore().generateRoutes();
+        let accessRoutes;
+        try {
+          accessRoutes = await usePermissionStore().generateRoutes();
+        } catch (e) {
+          // 平台转向（2026-12-14）：首登被强制改密挡住时 getRouters 会回 403 + PWD_CHANGE_REQUIRED。
+          // 这不是错误——改密门（App.vue 根挂载）已经接手，导航停在原地即可；
+          // 继续往上抛会变成未处理的 BusinessError（登录按钮一直转圈 + 控制台红字）。
+          const bizCode = e instanceof BusinessError && e.data && typeof e.data === 'object'
+            ? (e.data as { errorCode?: string }).errorCode
+            : undefined;
+          if (e instanceof BusinessError && e.code === 403 && bizCode === 'PWD_CHANGE_REQUIRED') {
+            NProgress.done();
+            return false;
+          }
+          throw e;
+        }
         // 根据roles权限生成可访问的路由表（记下撤销函数，模块开关后整批撤掉重加）
         accessRoutes.forEach((route) => {
           if (!isHttp(route.path)) {
