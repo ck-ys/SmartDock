@@ -14,6 +14,7 @@ import { useTagsViewStore } from '@/store/modules/tagsView';
 import { restoreDynamicTenant } from '@/composables/tenantMirror';
 import { ElMessage } from 'element-plus/es';
 import { isAgentPath, landingPath, moduleOfPath, rememberBackendPath } from '@/utils/workspaceNav';
+import { requestRoutePalette } from '@/utils/theme';
 
 NProgress.configure({ showSpinner: false });
 // /agreement/*: 用户协议/隐私政策页(2026-09-07 合规批)——必须免登录可达(未登录可读是合规红线)
@@ -183,8 +184,14 @@ router.beforeEach(async (to) => {
   }
 });
 
-router.afterEach((to) => {
+router.afterEach((to, _from, failure) => {
   NProgress.done();
+  // 平台转向 Q4 修订（2026-12-14）：色板只属于智能体工作台——每次导航后按「去的是不是工作台」发起同步
+  //（跨产品那一次等新页面进场前才落地，免得正在淡出的旧页面先变一次色，见 requestRoutePalette）。
+  // 没走完的导航（被取消 / 重复 / 被改道）不动：改道后的那次导航自己会同步
+  if (!failure) {
+    requestRoutePalette(to.path, useSettingsStore().palette);
+  }
   // 平台转向（Q12）：记下最后一次在旧后台停留的页面——从智能体点「进入企业后台」回到这里
   if (getToken() && !isAgentPath(to.path)) {
     rememberBackendPath(to.fullPath);

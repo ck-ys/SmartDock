@@ -3,8 +3,13 @@
  *
  * 暖纸亮（默认）/ 暖纸暗 / 冷灰亮；冷灰暗令牌齐全但不上预设。
  * 这里的 warm 两组只覆盖「颜色与标题字体」——结构尺寸（留白、行高、侧栏宽）一律沿用 theme-framed.scss 的 :root。
- * cool = 原有 T1 的两组（不另写覆盖块）：未挂 data-palette 或 data-palette='cool' 时按原样渲染，
- * 所以企业客户切到「冷灰亮」看到的就是升级前的那一套。
+ * cool = 原有 T1 的两组（不另写覆盖块）：未挂 data-palette 或 data-palette='cool' 时按原样渲染。
+ *
+ * 作用范围（2026-12-14 修订）：色板只属于智能体工作台——html[data-palette] 只在 /agent 及其子路由上挂
+ * （utils/theme.ts 的 paletteAttrFor），旧企业后台、登录页等其它页面不挂属性 = 升级前原样。
+ * 本文件每条规则的根选择器都带 html[data-palette='warm']（themePaletteScope.test.ts 钉住），
+ * 所以工作台以外的页面整套暖纸令牌一条都不生效。下面「常亮页 / 登录页场景」那几段同理当前不会命中——
+ * 留着是因为令牌整套不拆；以后要给登录页跟色板，先出板问过用户，不要顺着旧口径直接放开。
  *
  * 组合规则（特异性从低到高）：:root → html.dark → html[data-palette='warm'] → html[data-palette='warm'].dark。
  * 色值取自拍板页目标态 mock（mocks/claude-ui.html）的 paper / surface / ink / clay 一族；

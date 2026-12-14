@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * 平台转向 Q4 修订（2026-12-14）：色板只属于智能体工作台——接线守卫。
+ *
+ * 现象（用户实测）：一进管理后台，画布 / 侧栏 / 主按钮全成了暖纸色。
+ * 根因：色板挂在整站根节点 html[data-palette]，默认预设又是暖纸，Q4 施工把它做成了全站生效。
+ * 口径：配色只优化智能体工作台，其它页面不动。
+ *
+ * 五个接点，断的都是「谁在什么时候调它」，纯函数单测够不着，这里读源码钉住：
+ *   1. 首帧前（main.ts）：按当前地址判一次——冷启动直达后台页 / 登录页不会先按暖纸画一帧；
+ *   2. 每次导航后（permission.ts afterEach）：发起同步；
+ *   3. 新页面进场前（App.vue before-enter）：跨产品那一次在这里落地；
+ *   4. 换色板（settings store）：仍走 applyPalette——人不在工作台时只记偏好不落页面；
+ *   5. 色板选择器只在智能体设置页；旧后台「外观」抽屉恢复转向前原样（没有色板节）。
+ */
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SRC = path.join(HERE, '..');
+const read = (rel: string) => fs.readFileSync(path.join(SRC, rel), 'utf8');
+
+const mainTs = read('main.ts');
+const appVue = read('App.vue');
+const permissionTs = read('permission.ts');
+const settingsStore = read('store/modules/settings.ts');
+const userStore = read('store/modules/user.ts');
+const drawer = read('components/AppearanceDrawer/index.vue');
+const agentSettings = read('views/smartdock/agent/settings.vue');
+const paletteScss = read('assets/styles/theme-palettes.scss');
+
+describe('首帧前：main.ts 按当前地址判一次', () => {
+  it('挂载前同步一次，地址取自地址栏并去掉部署前缀', () => {
+    const syncAt = mainTs.indexOf(
+      'syncRoutePalette(pathWithinBase(window.location.pathname, router.options.history.base), readStoredPalette())'
+    );
+    const mountAt = mainTs.indexOf("app.mount('#app')");
+    expect(syncAt).toBeGreaterThan(-1);
+    expect(mountAt).toBeGreaterThan(syncAt);
+  });
+
+  it('不再有「不看地址、直接按本机色板挂上」的旧写法（它会让冷启动的后台页先暖一帧）', () => {
+    expect(mainTs).not.toContain('applyInitialPalette');
+    expect(read('utils/theme.ts')).not.toContain('applyInitialPalette');
+  });
+});
+
+describe('每次导航后：permission.ts 的 afterEach 发起同步', () => {
+  const hookAt = permissionTs.indexOf('router.afterEach(');
+  const hook = permissionTs.slice(hookAt);
+
+  it('按「去的是不是工作台地址」+ 当前色板偏好发起', () => {
+    expect(hookAt).toBeGreaterThan(-1);
+    expect(hook).toMatch(/requestRoutePalette\(to\.path,\s*useSettingsStore\(\)\.palette\)/);
+  });
+
+  it('导航没走完（被取消 / 重复 / 被改道）不动——改道后的那次导航自己会同步', () => {
+    expect(hook).toMatch(/if \(!failure\)\s*\{\s*requestRoutePalette\(/);
+  });
+});
+
+describe('新页面进场前：App.vue 的过渡钩子把跨产品那一次落地', () => {
+  it('顶层过渡挂了 before-enter，处理函数把当前色板偏好交给 flushRoutePalette', () => {
+    expect(appVue).toMatch(/<transition name="shell-fade" mode="out-in" @before-enter="flushPalette">/);
+    expect(appVue).toMatch(/function flushPalette\(\)\s*\{\s*flushRoutePalette\(settingsStore\.palette\);/);
+  });
+});
+
+describe('换色板：store 仍走 applyPalette，偏好照旧存服务端', () => {
+  it('setPalette 里 applyPalette(value) 还在（人不在工作台时它只记偏好、不写属性）', () => {
+    const setAt = settingsStore.indexOf('const setPalette = ');
+    expect(settingsStore.slice(setAt, setAt + 600)).toContain('applyPalette(value)');
+  });
+
+  it('登录后按服务端偏好定色板的那段没动（用户选择 → 租户默认 → 包默认）', () => {
+    expect(settingsStore).toContain("setPalette(pick(userPalette) ?? pick(tenantDefault) ?? 'warm')");
+    expect(userStore).toContain('useSettingsStore().applyServerPalette(user.themePalette, data.themePaletteDefault)');
+  });
+});
+
+describe('写 data-palette 的地方只有一处', () => {
+  it('全前端源码里 setAttribute(\'data-palette\') 只出现在 utils/theme.ts——别处不许自己往根节点挂', () => {
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|vue|js|mjs)$/.test(entry.name) && !/\.test\.(ts|js|mjs)$/.test(entry.name)) {
+          if (fs.readFileSync(full, 'utf8').includes("setAttribute('data-palette'")) hits.push(path.relative(SRC, full).replace(/\\/g, '/'));
+        }
+      }
+    };
+    walk(SRC);
+    expect(hits).toEqual(['utils/theme.ts']);
+  });
+});
+
+describe('色板选择器只在智能体设置页', () => {
+  it('旧后台「外观」抽屉：没有色板节，也不再往账号写色板（与转向前同一份内容）', () => {
+    expect(drawer).not.toContain('dcs-appearance-palette');
+    expect(drawer).not.toContain('色板');
+    expect(drawer).not.toContain('updateThemePalette');
+    expect(drawer).not.toContain('setPalette(');
+    // 转向前那两句原文还在
+    expect(drawer).toContain('浅色看表省力，深色夜间护眼；只换明暗，不动皮肤。');
+    expect(drawer).toContain('选择会保存在本机浏览器，下次打开自动生效。');
+  });
+
+  it('智能体设置页：左栏有「外观」行，主区有对应分节，用的是同一份三预设', () => {
+    expect(agentSettings).toMatch(/\{ key: 'appearance', label: '外观', icon: '[a-z-]+', ready: true \}/);
+    expect(agentSettings).toContain(`v-else-if="section === 'appearance'"`);
+    expect(agentSettings).toContain('aria-label="外观"');
+    expect(agentSettings).toContain("from './appearancePresets'");
+    expect(agentSettings).toContain('PRESET_OPTIONS');
+    // 地址栏 ?s=appearance 直达这一节，面包屑报得出它的名字
+    expect(agentSettings).toContain("appearance: '外观'");
+    expect(agentSettings).toContain("type SectionKey = 'general' | 'appearance' | 'memory'");
+  });
+
+  it('设置页写明色板只管智能体工作台（免得有人在后台找这个开关）', () => {
+    expect(agentSettings).toContain('只管智能体工作台');
+    expect(agentSettings).toContain('不跟着变');
+  });
+});
+
+describe('样式表：暖纸令牌全部挂在 html[data-palette=warm] 之下', () => {
+  it('顶层选择器都以 html[data-palette=warm] 起头——工作台以外的页面没有这个属性，整套暖纸令牌一条都不生效', () => {
+    const selectorLines = paletteScss.split(/\r?\n/).filter((ln) => /^[^\s/*][^{]*\{\s*$/.test(ln));
+    expect(selectorLines.length).toBeGreaterThan(8);
+    const stray = selectorLines.filter((ln) => !ln.startsWith("html[data-palette='warm']"));
+    expect(stray).toEqual([]);
+  });
+});

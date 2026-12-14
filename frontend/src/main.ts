@@ -11,10 +11,9 @@ import router from './router';
 
 // 皮肤（U-24 双主题）：样式表按 html[data-skin] 选 4 套令牌之一。
 // 必须在 createApp/mount 之前、首帧之前同步执行——晚了会先按默认 T1 渲染再跳所选皮肤（闪变）
-import { applyInitialPalette, applyInitialSkin } from '@/utils/theme';
+import { applyInitialSkin, readStoredPalette, syncRoutePalette } from '@/utils/theme';
+import { pathWithinBase } from '@/utils/workspaceNav';
 applyInitialSkin();
-// 平台转向 Q4：色板轴（暖纸 / 冷灰）同样要在首帧前挂上 html[data-palette]，避免先暖后冷的闪变
-applyInitialPalette();
 
 // 自定义指令
 import directive from './directive';
@@ -50,6 +49,11 @@ import { ElDialog } from 'element-plus';
 ElDialog.props.closeOnClickModal.default = false;
 
 const app = createApp(App);
+
+// 平台转向 Q4 修订（2026-12-14）：色板只属于智能体工作台，其它页面（旧企业后台、登录页等）一律保持升级前的原样。
+// 首帧前按当前地址同步一次——冷启动直达后台页 / 登录页不会先按暖纸画一帧；
+// 之后每次导航由 permission.ts 的 afterEach 发起、App.vue 在新页面进场前落地
+syncRoutePalette(pathWithinBase(window.location.pathname, router.options.history.base), readStoredPalette());
 
 app.use(HighLight);
 app.use(ElementIcons);

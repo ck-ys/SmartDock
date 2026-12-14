@@ -8,6 +8,7 @@ import {
   isAgentPath,
   landingPath,
   moduleOfPath,
+  pathWithinBase,
   readBackendPath,
   rememberBackendPath
 } from './workspaceNav';
@@ -31,8 +32,41 @@ describe('canUseAgentWorkspace / landingPath', () => {
     expect(isAgentPath('/agent')).toBe(true);
     expect(isAgentPath('/agent/modules')).toBe(true);
     expect(isAgentPath('/agent/settings')).toBe(true);
+    expect(isAgentPath('/agent/caps?s=skills'.split('?')[0])).toBe(true);
     expect(isAgentPath('/agent-foo')).toBe(false);
     expect(isAgentPath('/index')).toBe(false);
+  });
+
+  it('智能体以外的页面一个都不算（配色只优化智能体工作台，其余页面不动——色板就按这条判）', () => {
+    // 旧企业后台（常量路由与菜单页）
+    expect(isAgentPath('/index')).toBe(false);
+    expect(isAgentPath('/tenant/ai-config')).toBe(false);
+    expect(isAgentPath('/system/user')).toBe(false);
+    expect(isAgentPath('/403')).toBe(false);
+    expect(isAgentPath('/user/profile')).toBe(false);
+    // 登录家族与整屏页
+    expect(isAgentPath('/login')).toBe(false);
+    expect(isAgentPath('/register')).toBe(false);
+    expect(isAgentPath('/bootstrap')).toBe(false);
+    expect(isAgentPath('/agreement/user')).toBe(false);
+    expect(isAgentPath('/401')).toBe(false);
+    expect(isAgentPath('/404')).toBe(false);
+    expect(isAgentPath('/')).toBe(false);
+    expect(isAgentPath('')).toBe(false);
+    // 旧后台里的 AI 助手页不是工作台
+    expect(isAgentPath('/ai/assistant')).toBe(false);
+  });
+
+  it('首帧前只有地址栏：去掉部署前缀再判（本仓前缀是 /，等于不裁）', () => {
+    expect(pathWithinBase('/agent', '/')).toBe('/agent');
+    expect(pathWithinBase('/tenant/ai-config', '/')).toBe('/tenant/ai-config');
+    expect(pathWithinBase('/', '/')).toBe('/');
+    expect(pathWithinBase('/app/agent/settings', '/app/')).toBe('/agent/settings');
+    expect(pathWithinBase('/app', '/app/')).toBe('/');
+    expect(pathWithinBase('/app', '/app')).toBe('/');
+    // 地址不在前缀底下：原样交回，交给 isAgentPath 判成「不是工作台」
+    expect(pathWithinBase('/agent', '/app/')).toBe('/agent');
+    expect(pathWithinBase('', '/')).toBe('/');
   });
 });
 

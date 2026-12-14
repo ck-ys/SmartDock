@@ -55,7 +55,7 @@
         </template>
 
         <div class="set-navfoot">
-          技能、工具、MCP、审计都收进了「能力中心」页；这里只保留你的常规与记忆。
+          技能、工具、MCP、审计都收进了「能力中心」页；这里只保留你的常规、外观与记忆。
         </div>
       </aside>
 
@@ -211,6 +211,63 @@
           </div>
         </section>
 
+        <!-- ============ 外观：色板三预设 + 明暗（平台转向 Q4 修订，2026-12-14：从旧后台「外观」抽屉搬来这里） ============ -->
+        <section v-else-if="section === 'appearance'" class="set-sheet general" aria-label="外观">
+          <div class="gen-head">
+            <h1>外观</h1>
+            <p>色板和明暗只管智能体工作台；旧企业后台、登录页保持它们原来的样子，不跟着变。改完立即生效，不用保存。</p>
+          </div>
+
+          <div class="gen-scroll">
+            <div class="gen-grp">色板</div>
+            <div class="ap-cards" role="radiogroup" aria-label="色板">
+              <button
+                v-for="item in PRESET_OPTIONS"
+                :key="item.value"
+                type="button"
+                role="radio"
+                class="ap-card"
+                :class="{ on: activePreset === item.value }"
+                :aria-checked="activePreset === item.value"
+                @click="applyPreset(item.value)"
+              >
+                <span
+                  class="ap-pv"
+                  :style="{ '--pv-shell': item.preview.shell, '--pv-bg': item.preview.bg, '--pv-acc': item.preview.accent }"
+                  aria-hidden="true"
+                >
+                  <i class="bar"></i><i class="body"></i>
+                </span>
+                <span class="ap-text">
+                  <span class="ap-name">
+                    {{ item.label }}
+                    <span v-if="activePreset === item.value" class="ap-cur">当前</span>
+                  </span>
+                  <span class="ap-desc">{{ item.desc }}</span>
+                </span>
+              </button>
+            </div>
+
+            <div class="gen-grp">明暗</div>
+            <div class="gen-row">
+              <div class="gen-main">
+                <b>浅色 / 深色</b>
+                <small>明暗是整站共用的开关（企业后台的深色模式也是它）；只换明暗，不动色板。</small>
+              </div>
+              <div class="gen-seg" role="radiogroup" aria-label="明暗">
+                <button type="button" role="radio" :aria-checked="!dark" :class="{ on: !dark }" @click="setDark(false)">
+                  浅色
+                </button>
+                <button type="button" role="radio" :aria-checked="dark" :class="{ on: dark }" @click="setDark(true)">
+                  深色
+                </button>
+              </div>
+            </div>
+
+            <p class="gen-foot">色板会同步到你的账号（换设备登录仍生效）；明暗只保存在本机浏览器。</p>
+          </div>
+        </section>
+
         <!-- ============ 记忆：开关 + 条数 + 入口 ============ -->
         <section v-else-if="section === 'memory'" class="set-sheet memory" aria-label="记忆">
           <div class="gen-head">
@@ -252,23 +309,29 @@
  * 工作台设置页（2026-12-11 Q7 收口版）。
  *
  * - 真路由：/agent/settings（左栏点「设置」整页跳；地址变、浏览器返回可用）；
- * - 只保留个人「常规 / 记忆」；技能 / 工具 / MCP / 审计四项跳能力中心对应分节
+ * - 只保留个人「常规 / 外观 / 记忆」；技能 / 工具 / MCP / 审计四项跳能力中心对应分节
  *   （平台转向 Q12，2026-12-14：改跳工作台自己的 /agent/caps，不出智能体工作台；旧后台那一份地址不变），
  *   避免两套页面各自维护、入口漂移；
+ * - 外观（平台转向 Q4 修订，2026-12-14）：色板三预设 + 明暗。色板只管智能体工作台，
+ *   旧企业后台与登录页不跟——所以选择器从旧后台的「外观」抽屉搬到这里；
  * - 旧深链 ?s=skills|tools|mcp|audit 兼容：进入即转到能力中心同分节。
  */
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { ElMessage } from 'element-plus/es';
 import BrandMark from '@/components/BrandMark.vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useUserStore } from '@/store/modules/user';
+import { useSettingsStore } from '@/store/modules/settings';
 import {
   getAssistantMemoryUsage,
   getAssistantMemoryPref,
   setAssistantMemoryPref,
 } from '@/api/smartdock/assistant';
+import { updateThemePalette } from '@/api/system/user';
 import { getAgentPrefs } from '@/components/Assistant/prefsStore';
 import { legacyCapsSection } from '@/views/smartdock/assistant/caps/capsSections';
+import { PRESET_OPTIONS, presetIsDark, presetOf, presetToPalette, type PalettePreset } from './appearancePresets';
 
 defineOptions({ name: 'AgentWorkspaceSettings' });
 
@@ -300,8 +363,9 @@ const scopeText = computed(() => {
   return nick && nick !== role ? `${role} · ${nick}` : role;
 });
 
-/* ---------- 分节导航（只留个人常规/记忆；能力四项跳能力中心） ---------- */
-type SectionKey = 'general' | 'memory';
+/* ---------- 分节导航（只留个人常规/外观/记忆；能力四项跳能力中心） ---------- */
+type SectionKey = 'general' | 'appearance' | 'memory';
+const SECTION_KEYS: readonly SectionKey[] = ['general', 'appearance', 'memory'];
 interface NavItem {
   key: string;
   label: string;
@@ -319,14 +383,15 @@ const CAP_LINKS: NavItem[] = [
 ];
 const navGroups = computed(() => {
   const generalRow = { key: 'general', label: '常规', icon: 'settings', ready: true } as NavItem;
+  const appearanceRow = { key: 'appearance', label: '外观', icon: 'layers', ready: true } as NavItem;
   const memoryRow = { key: 'memory', label: '记忆', icon: 'brain', ready: true } as NavItem;
   return [
-    { label: '工作台', items: [generalRow, memoryRow] },
+    { label: '工作台', items: [generalRow, appearanceRow, memoryRow] },
     { label: 'Agent 能力', items: CAP_LINKS }
   ];
 });
-const SECTION_LABEL: Record<SectionKey, string> = { general: '常规', memory: '记忆' };
-/** 分节状态跟地址：?s=memory 直达；旧 s=skills/tools/mcp/audit 统一跳能力中心 */
+const SECTION_LABEL: Record<SectionKey, string> = { general: '常规', appearance: '外观', memory: '记忆' };
+/** 分节状态跟地址：?s=memory / ?s=appearance 直达；旧 s=skills/tools/mcp/audit 统一跳能力中心 */
 const section = ref<SectionKey>('general');
 const currentLabel = computed(() => SECTION_LABEL[section.value]);
 watch(
@@ -337,7 +402,7 @@ watch(
       void router.replace(`/agent/caps?s=${legacy}`);
       return;
     }
-    const next: SectionKey = v === 'memory' ? 'memory' : 'general';
+    const next: SectionKey = (SECTION_KEYS as readonly string[]).includes(v as string) ? (v as SectionKey) : 'general';
     if (next !== section.value) {
       section.value = next;
     }
@@ -394,10 +459,27 @@ watch(
   { immediate: true }
 );
 
+/* ---------- 外观（平台转向 Q4 修订，2026-12-14）：色板三预设 + 明暗，只管智能体工作台 ---------- */
+const settingsStore = useSettingsStore();
+const dark = computed(() => settingsStore.dark);
+/** 当前命中的预设；用「明暗」手动组合出来的冷灰暗不标「当前」（它不在三预设里） */
+const activePreset = computed(() => presetOf(settingsStore.palette, settingsStore.dark));
+function applyPreset(preset: PalettePreset) {
+  settingsStore.setPalette(presetToPalette(preset));
+  settingsStore.setDark(presetIsDark(preset));
+  // 色板同步到账号（换设备、清缓存后仍在）；同步失败不挡人，只提醒本次有效
+  updateThemePalette(settingsStore.palette).catch(() => {
+    ElMessage.warning('外观已切换，但没同步到账号——下次登录可能回到租户默认');
+  });
+}
+function setDark(next: boolean) {
+  settingsStore.setDark(next);
+}
+
 function goSection(key: string) {
-  if (key !== 'general' && key !== 'memory') return;
+  if (!(SECTION_KEYS as readonly string[]).includes(key)) return;
   if (key === section.value) return;
-  section.value = key;
+  section.value = key as SectionKey;
   // replace：切分节不堆历史，浏览器返回=离开设置页回工作台
   router.replace({ path: '/agent/settings', query: key === 'general' ? {} : { s: key } });
 }
@@ -862,6 +944,107 @@ html.dark .set-ws {
   line-height: 1.6;
   color: var(--mut);
 }
+/* ---- 外观：色板三预设卡（2026-12-14 从旧后台「外观」抽屉搬来）。
+   缩略图 = 侧栏条 + 画布 + 右下角一粒强调色；色值只做展示（appearancePresets.ts）。 ---- */
+.ap-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 600px;
+  margin-top: 8px;
+}
+.ap-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mut);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+
+  &:hover {
+    border-color: var(--text-2);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+  &.on {
+    border-color: var(--acc);
+    background: var(--fill);
+  }
+}
+.ap-pv {
+  display: flex;
+  width: 100%;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid var(--bd-soft);
+  border-radius: 4px;
+
+  i {
+    display: block;
+    height: 100%;
+  }
+  .bar {
+    flex: 0 0 28%;
+    background: var(--pv-shell);
+  }
+  .body {
+    position: relative;
+    flex: 1;
+    background: var(--pv-bg);
+
+    &::after {
+      content: '';
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      background: var(--pv-acc);
+    }
+  }
+}
+.ap-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ap-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--text);
+}
+.ap-cur {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--mut);
+}
+.ap-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--mut);
+}
 @media (max-width: 720px) {
   .gen-row {
     flex-direction: column;
@@ -872,6 +1055,19 @@ html.dark .set-ws {
   .gen-ctl {
     margin-left: 0;
     align-self: flex-start;
+  }
+  /* 窄屏三张卡竖排：缩略图在左、名字与说明在右（横排会把「暖纸亮 + 当前」挤破） */
+  .ap-cards {
+    grid-template-columns: 1fr;
+  }
+  .ap-card {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+  }
+  .ap-pv {
+    flex: none;
+    width: 96px;
   }
 }
 

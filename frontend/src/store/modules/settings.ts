@@ -76,7 +76,10 @@ export const useSettingsStore = defineStore('setting', () => {
     accent.value = value || DEFAULT_ACCENT;
   };
 
-  /** 切换色板（唯一入口：外观抽屉三预设）；令牌在 theme-palettes.scss，写 data-palette 即全站换色 */
+  /**
+   * 切换色板（唯一入口：智能体设置页「外观」的三预设）。
+   * 令牌在 theme-palettes.scss；只作用于智能体工作台——人在别的页面时这里只记偏好、不往页面上写（见 utils/theme.ts）。
+   */
   const setPalette = (value: AppPalette) => {
     palette.value = value;
     applyPalette(value);

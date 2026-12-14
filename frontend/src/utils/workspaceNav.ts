@@ -29,6 +29,17 @@ export function isAgentPath(path: string): boolean {
 }
 
 /**
+ * 去掉部署前缀，得到路由器眼里的页面路径（首帧前路由还没跑起来，只能从地址栏判）。
+ * 本仓的 VITE_APP_CONTEXT_PATH 是 '/'（等于没有前缀）；留着这段是换部署路径时不用回来找。
+ */
+export function pathWithinBase(pathname: string, base: string): string {
+  const prefix = String(base || '').replace(/\/+$/, '');
+  if (!prefix) return pathname || '/';
+  if (pathname === prefix || pathname.startsWith(prefix + '/')) return pathname.slice(prefix.length) || '/';
+  return pathname || '/';
+}
+
+/**
  * 业务模块 → 企业后台路径前缀。
  * 用来认出「用户输了一个已经关闭的模块的旧地址」：菜单没了不等于页面不能输 URL。
  * 顺序有意义——文件安全的页面挂在风控目录下面（`/risk/file-review`），要先于风控匹配。
