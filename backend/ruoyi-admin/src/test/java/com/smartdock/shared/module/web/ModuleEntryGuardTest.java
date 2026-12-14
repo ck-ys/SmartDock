@@ -178,7 +178,9 @@ class ModuleEntryGuardTest {
         // 记忆栅栏启动自检：助手记忆域
         "com.smartdock.assistant.support.AssistantMemoryFenceStartupCheck#check",
         // 部署级熔断启动播报：核心自检，不随业务模块开关
-        "com.smartdock.risk.config.RolloutBreakerStartupListener#logClosedBreakers");
+        "com.smartdock.risk.config.RolloutBreakerStartupListener#logClosedBreakers",
+        // 扩展市场官方清单灌种：启动期把 classpath 的官方目录幂等写库；市场是核心页，不属于五个业务模块
+        "com.smartdock.market.support.ExtensionCatalogSeeder#<runner>");
 
     // ---------------------------------------------------------------- 断言
 
@@ -202,9 +204,9 @@ class ModuleEntryGuardTest {
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
         assertEquals(17, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(38, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(39, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(17 + 1 + 38, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(17 + 1 + 39, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test
