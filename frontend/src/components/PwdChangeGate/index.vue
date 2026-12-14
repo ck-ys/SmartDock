@@ -38,6 +38,7 @@
  * 校验规则与 `views/system/user/profile/resetPwd.vue` 保持一致。
  */
 import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { updateUserPwd } from '@/api/system/user';
@@ -49,6 +50,7 @@ type PwdUserStore = ReturnType<typeof useUserStore> & PwdFlagTarget;
 const emit = defineEmits<{ (e: 'done'): void }>();
 
 const userStore = useUserStore() as PwdUserStore;
+const router = useRouter();
 const required = computed(() => userStore.pwdChangeRequired === true);
 
 const formRef = ref<ElFormInstance>();
@@ -87,8 +89,12 @@ async function submit() {
     applyPwdFlag(userStore, false);
     // 主审接线：密码已换，「还在用默认密码」的软提示也不再需要
     userStore.defaultPwdPrompt = false;
-    ElMessage.success('密码已更新');
+    // 改密成功后服务端会踢掉该账号全部会话（含当前），本地登录态必须一起清掉：
+    // 不发登出请求（会话已死，调了会先撞 401 弹「登录状态已过期」框），只清本地。
+    userStore.clearSession();
+    ElMessage.success('密码已更新，请用新密码登录');
     emit('done');
+    await router.replace('/login');
   } catch (e: any) {
     ElMessage.error(e?.message || '密码没改成，请稍后再试');
   } finally {

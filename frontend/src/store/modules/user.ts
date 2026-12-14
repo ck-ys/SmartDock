@@ -90,9 +90,9 @@ export const useUserStore = defineStore('user', () => {
     return Promise.reject(err);
   };
 
-  // 注销
-  const logout = async (): Promise<void> => {
-    await logoutApi();
+  /** 只清本地登录态，不发登出请求。会话已被服务端踢掉时用（改密成功 / 顶号）：
+   *  此时再调登出接口会先撞 401，触发全局「登录状态已过期」确认框。 */
+  const clearSession = (): void => {
     // 服务端登出会清动态租户，本地镜像在这统一清（覆盖 401 自动登出等所有退出路径）
     clearTenantMirror(String(userId.value || ''));
     token.value = '';
@@ -102,6 +102,16 @@ export const useUserStore = defineStore('user', () => {
     defaultPwdPrompt.value = false;
     defaultPwdDismissed.value = false;
     removeToken();
+  };
+
+  // 注销
+  const logout = async (): Promise<void> => {
+    try {
+      await logoutApi();
+    } catch {
+      // 会话已被服务端踢掉时登出接口会报错：本地清理照做，服务端那条会话反正已经不在了。
+    }
+    clearSession();
   };
 
   /** 默认密码软提示：点「不再提醒」只对本次登录的这个人生效 */
@@ -135,6 +145,7 @@ export const useUserStore = defineStore('user', () => {
     login,
     getInfo,
     logout,
+    clearSession,
     setAvatar
   };
 });
