@@ -72,7 +72,7 @@ const nav = computed<AgentNavGroups>(() =>
     counts,
     openModules: moduleStore.loaded ? moduleStore.enabledCount : null,
     totalModules: moduleStore.modules.length,
-    marketReady: false,
+    marketReady: true,
     reach
   })
 );

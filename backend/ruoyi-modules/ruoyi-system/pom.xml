@@ -106,6 +106,13 @@
             <artifactId>ruoyi-common-sse</artifactId>
         </dependency>
 
+        <!-- 单测: 扩展市场(平台转向 B6)的纯函数/Mockito 单测，与 ruoyi-assistant 同款 test 域依赖 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
     </dependencies>
 
 </project>

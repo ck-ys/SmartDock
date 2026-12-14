@@ -8,6 +8,7 @@ import {
   CAPS_PATH,
   MODULES_PATH,
   MARKET_PATH,
+  INBOX_PATH,
   type AgentNavInput
 } from './agentNav';
 
@@ -63,10 +64,19 @@ describe('buildAgentNav · 能力组', () => {
 describe('buildAgentNav · 业务与扩展组', () => {
   it('「业务模块」永远在，计数写成「已开 / 总数」', () => {
     const nav = buildAgentNav(input());
-    expect(keys(nav.business)).toEqual(['modules']);
+    expect(keys(nav.business)).toEqual(['modules', 'inbox']);
     expect(nav.business[0].to).toBe(MODULES_PATH);
     expect(nav.business[0].count).toBe('1 / 5');
     expect(nav.business[0].title).toBe('1 / 5 个已打开');
+  });
+
+  it('待审收件箱入口按 fileReview:list 权限点显隐（超管恒有），模块开关不影响入口', () => {
+    const superNav = buildAgentNav(input());
+    expect(superNav.business[1]).toMatchObject({ key: 'inbox', label: '待审文件', to: INBOX_PATH, count: null });
+    const reviewer = buildAgentNav(input({ permissions: ['agentws:workspace:use', 'smartdock:fileReview:list'] }));
+    expect(keys(reviewer.business)).toEqual(['modules', 'inbox']);
+    const plain = buildAgentNav(input({ permissions: ['agentws:workspace:use'] }));
+    expect(keys(plain.business)).toEqual(['modules']);
   });
 
   it('模块目录没读出来：不带数，标题退回一句话', () => {

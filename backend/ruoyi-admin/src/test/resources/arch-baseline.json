@@ -106,7 +106,6 @@
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantModelSettingController.java|java.util.Set|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantModelSettingController.java|org.dromara.common.core.exception.ServiceException|3",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantSkillAdminController.java|com.smartdock.assistant.service.AssistantSkillUsageService|1",
-    "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantSkillAdminController.java|java.util.Date|2",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantSkillAdminController.java|java.util.HashSet|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantSkillAdminController.java|java.util.Set|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantSkillAdminController.java|org.dromara.common.tenant.helper.TenantHelper|1",

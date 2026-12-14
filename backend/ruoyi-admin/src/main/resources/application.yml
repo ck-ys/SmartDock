@@ -158,6 +158,8 @@ tenant:
     - sys_client
     - sys_oss_config
     - sys_deployment
+    - sys_extension_source
+    - sys_extension
     - mission_type
     - dcs_changelog
 
@@ -201,6 +203,10 @@ mybatis-encryptor:
 # 未配置/长度不对/仍用旧版内置钥匙 → 服务拒绝启动（EncryptKeyStartupRunner），
 # 绝不静默回退明文（2026-10-22 首版 14 位密钥事故教训）。
 smartdock:
+  market:
+    # 扩展市场做兼容性判断用的当前应用版本（semver；升级后端时同步改这里）
+    app-version: 1.12.0
+
   encrypt:
     # 保护 ai_config.api_key / ai_provider_access.api_key
     ai-config-key: ${SMARTDOCK_AI_CONFIG_KEY:}

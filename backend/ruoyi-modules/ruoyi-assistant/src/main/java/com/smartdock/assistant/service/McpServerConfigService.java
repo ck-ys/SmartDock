@@ -64,6 +64,23 @@ public class McpServerConfigService {
             .orderByDesc(McpServer::getUpdateTime));
     }
 
+    /** 按服务名取平台里的服务行（市场装连接器前查重，避免跨单位撞 uk_mcp_server_name）；没有返回 null */
+    public McpServer findByServerName(String serverName) {
+        if (serverName == null || serverName.isBlank()) {
+            return null;
+        }
+        return serverMapper.selectOne(new LambdaQueryWrapper<McpServer>()
+            .eq(McpServer::getServerName, serverName));
+    }
+
+    /** 按 id 取服务行（市场判断连接器当前启停用）；没有返回 null */
+    public McpServer findById(Long id) {
+        if (id == null) {
+            return null;
+        }
+        return serverMapper.selectById(id);
+    }
+
     /** G4-#4：全部服务名（工具闸 mcp: 键校验用；平台级表，跨租户读） */
     public Set<String> allServerNames() {
         return TenantHelper.ignore(() -> serverMapper.selectList(

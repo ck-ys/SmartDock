@@ -10,6 +10,8 @@ import { visibleManage, type ManageKey, type NavContext } from './navByMode';
 export const CAPS_PATH = '/agent/caps';
 export const MODULES_PATH = '/agent/modules';
 export const MARKET_PATH = '/agent/market';
+/** 待审收件箱（文件安全模块关着也保留的最小页，F4） */
+export const INBOX_PATH = '/agent/review-inbox';
 
 export type CapKey = 'skills' | 'tools' | 'mcp' | 'automation';
 
@@ -43,7 +45,7 @@ export interface AgentNavInput {
   /** 已打开的模块数；目录没读出来传 null（只显示「业务模块」不带数） */
   openModules: number | null;
   totalModules: number;
-  /** 扩展市场页建好之后置 true（第二波 STEP 3） */
+  /** 市场页已建好（STEP 3），恒 true；回滚时置 false 即隐藏入口 */
   marketReady: boolean;
   /** 旧后台页面这个人到不到（按菜单权限）；/agent/* 由本函数自己放行 */
   reach: (to: string) => boolean;
@@ -79,6 +81,11 @@ export function canSeeCaps(permissions: readonly string[]): boolean {
   return permissions.includes('*:*:*') || permissions.includes('smartdock:assistant:caps');
 }
 
+/** 待审收件箱入口：与收件箱页 allowed 同一口径（超管或有文件审核列表权限点） */
+export function canSeeInbox(permissions: readonly string[]): boolean {
+  return permissions.includes('*:*:*') || permissions.includes('smartdock:fileReview:list');
+}
+
 /** 工作台自己的地址（子路由 + 顶层设置页），不用问菜单权限 */
 export function isAgentNavTarget(to: string): boolean {
   return to === '/agent' || to.startsWith('/agent/');
@@ -107,6 +114,17 @@ export function buildAgentNav(input: AgentNavInput): AgentNavGroups {
       title: input.openModules === null ? '五个业务模块开没开' : `${input.openModules} / ${input.totalModules} 个已打开`
     }
   ];
+  if (canSeeInbox(input.permissions)) {
+    // 文件安全模块关着也留这一行：被拦下的上传要有出口（B4 / F4）
+    business.push({
+      key: 'inbox',
+      label: '待审文件',
+      icon: 'clipboard',
+      to: INBOX_PATH,
+      count: null,
+      title: '文件安全关闭期间的待审收件箱：列表 / 通过 / 驳回'
+    });
+  }
 
   const extension: AgentNavRow[] = input.marketReady
     ? [{ key: 'market', label: '扩展市场', icon: 'package', to: MARKET_PATH, count: null, title: '技能、连接器、外部能力的安装与来源' }]
@@ -130,6 +148,8 @@ export function agentSubviewLabel(path: string): string {
   if (path.startsWith('/agent/automation')) return '自动化';
   if (path.startsWith(MODULES_PATH)) return '业务模块';
   if (path.startsWith('/agent/deployment')) return '部署形态';
+  if (path.startsWith(MARKET_PATH)) return '扩展市场';
+  if (path.startsWith(INBOX_PATH)) return '待审文件';
   if (path.startsWith(CAPS_PATH)) return '能力中心';
   return '';
 }
@@ -143,6 +163,7 @@ export function activeNavKey(path: string, section: unknown): string {
   }
   if (path.startsWith(MODULES_PATH)) return 'modules';
   if (path.startsWith(MARKET_PATH)) return 'market';
+  if (path.startsWith(INBOX_PATH)) return 'inbox';
   if (path === '/agent/settings') return 'settings';
   return '';
 }
