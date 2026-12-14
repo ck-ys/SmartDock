@@ -7,9 +7,9 @@ import { blankOut, colorOf, contrast, decl, luminance, mediaBlock, ruleBlock, st
 /**
  * 平台转向 WP3（2026-12-14）：工作台子页跟色板——静态守卫。
  *
- * 这 8 个文件（7 个子页 + 自动化页共享样式）里，除 McpPanel 只有 var(--app-*, 兜底值) 写法外，其余原来
- * 各自写了一份冷灰本地色块（--bd / --bg / --panel… 加 html.dark 覆盖），切暖纸后子页还是冷灰。
- * FILES 只列这 8 个「带本地色块」的文件；主页 index.vue / 左栏 AgentSideNav / 令牌文件不在这个清单里，
+ * 这 11 个文件（7 个子页 + 自动化页共享样式 + 能力中心 / 技能库 / 待审收件箱）里，除 McpPanel 只有
+ * var(--app-*, 兜底值) 写法外，其余原来各自写了一份冷灰本地色块（--bd / --bg / --panel… 加 html.dark 覆盖），切暖纸后子页还是冷灰。
+ * FILES 只列这 11 个「带本地色块」的文件；主页 index.vue / 左栏 AgentSideNav / 令牌文件不在这个清单里，
  * 其中色板令牌的口径在文末的色阶守卫里单独钉（node 环境没有浏览器对象，只读源码）。本测试钉这些事：
  *   1. 文件里不再出现字面色值（settings.vue 外观预览卡区段除外——三张缩略图要固定显示各自色板，
  *      色值来源是 appearancePresets.ts，不跟当前色板走）；
