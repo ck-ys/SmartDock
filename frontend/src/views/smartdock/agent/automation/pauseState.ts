@@ -24,9 +24,16 @@ export interface ScheduleLine {
 /** 某个模块现在开没开（页面传模块目录的现判，别的标签页刚改过也跟得上） */
 export type ModuleOpen = (moduleKey: string) => boolean;
 
-/** 后端已经标了「因模块关闭暂停」（用户自己关的不算——那种 enabled 就是 0） */
-export function isModulePaused(row: Pick<AutomationRow, 'pausedByModule'>): boolean {
-  return !!row.pausedByModule;
+/**
+ * 把模块目录的 store 包成「某个模块现在开没开」的现判函数。
+ *
+ * 目录还没读到时（首屏、或接口失败），store 里一条模块都没有，isEnabled 对谁都是 false——
+ * 照它判就等于把所有用到模块的自动化都写成「已暂停」、还把「立即运行」禁掉。
+ * 「不知道模块开没开」不等于「模块关着」：没读到之前一律按开着算，读到以后按目录现判
+ * （真关着的，后端到点照样不跑，目录读到后卡片也会跟着改口）。
+ */
+export function moduleOpenOf(store: { loaded: boolean; isEnabled: (moduleKey: string) => boolean }): ModuleOpen {
+  return (key) => store.loaded !== true || store.isEnabled(key);
 }
 
 /**
@@ -108,4 +115,23 @@ export function canRunNow(row: AutomationRow, moduleOpen: ModuleOpen): { ok: boo
     return { ok: false, reason: `「${labelOf(blocked)}」模块未开启，打开后才能运行` };
   }
   return { ok: true, reason: '' };
+}
+
+/**
+ * 下面两个给能力中心「自动化」节用：那边是清单不是卡片，徽标只分开着 / 停着。
+ * 同一批数据的第二个出口——卡片说「已暂停 · X未开启」、这里还写「开着 · 下次 …」就是在骗人。
+ */
+export function capsBadgeOf(
+  row: Pick<AutomationRow, 'enabled' | 'pausedByModule' | 'usedModules'>,
+  moduleOpen: ModuleOpen
+): { text: string; cls: 'on' | 'off' } {
+  if (blockedModule(row, moduleOpen)) return { text: '已暂停', cls: 'off' };
+  return row.enabled === '1' ? { text: '开着', cls: 'on' } : { text: '停着', cls: 'off' };
+}
+
+/** 那一行「下次」：口径同 scheduleLine；卡片留空的情况这里回退到清单原来的「内置任务 / 未排期」 */
+export function capsNextOf(row: AutomationRow, moduleOpen: ModuleOpen): ScheduleLine {
+  const line = scheduleLine(row, moduleOpen);
+  if (line.text) return line;
+  return { text: row.builtin === '1' ? '内置任务' : '未排期', title: '', warn: false };
 }

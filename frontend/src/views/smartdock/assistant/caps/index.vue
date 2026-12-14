@@ -252,8 +252,13 @@
                 <b>{{ a.title }}</b>
                 <span class="auto-sched">{{ a.scheduleText }}</span>
               </div>
-              <span class="auto-badge" :class="a.enabled === '1' ? 'on' : 'off'">{{ a.enabled === '1' ? '开着' : '停着' }}</span>
-              <span class="auto-next">{{ a.nextRunAt ? `下次 ${a.nextRunAt}` : a.builtin === '1' ? '内置任务' : '未排期' }}</span>
+              <span class="auto-badge" :class="capsBadgeOf(a, moduleOpen).cls">{{ capsBadgeOf(a, moduleOpen).text }}</span>
+              <span
+                class="auto-next"
+                :class="{ warn: capsNextOf(a, moduleOpen).warn }"
+                :title="capsNextOf(a, moduleOpen).title || undefined"
+                >{{ capsNextOf(a, moduleOpen).text }}</span
+              >
             </div>
           </div>
         </section>
@@ -279,10 +284,12 @@ import IconSpan from '@/components/Assistant/IconSpan.vue';
 import SkillLibrary from './SkillLibrary.vue';
 import McpPanel from '@/views/smartdock/agent/mcp/McpPanel.vue';
 import { useUserStore } from '@/store/modules/user';
+import { useModuleStore } from '@/store/modules/module';
 import { fmtIsoTime } from '@/components/Assistant/util';
 import { logSt } from '@/components/Assistant/useAssistant';
 import { buildSkillDraft, guideSteps, triggerPhrases } from '@/views/smartdock/agent/prefill';
 import { setPendingSkill } from '@/views/smartdock/agent/bridge';
+import { capsBadgeOf, capsNextOf, moduleOpenOf } from '@/views/smartdock/agent/automation/pauseState';
 import {
   getAssistantMemoryPref,
   getAssistantMemoryUsage,
@@ -344,6 +351,9 @@ const callRows = ref<AssistantMcpCallLog[]>([]);
 const callLoading = ref(false);
 const autoRows = ref<AutomationRow[]>([]);
 const autoLoading = ref(false);
+/** 自动化那一行靠模块目录现判「有没有被关着的模块挡住」；目录没读到时按开着算（口径与工作台「自动化」页一致） */
+const moduleStore = useModuleStore();
+const moduleOpen = moduleOpenOf(moduleStore);
 
 const readSkills = ref<Array<{ id: string; name: string; desc: string; minRole: string }>>([]);
 const readSkillsLoading = ref(false);
@@ -608,6 +618,7 @@ async function loadAudit() {
 
 async function loadAutomation() {
   autoLoading.value = true;
+  if (!moduleStore.loaded) void moduleStore.fetch();
   try {
     const res = (await listAutomations()) as unknown as { data?: AutomationRow[] };
     autoRows.value = res?.data ?? [];
@@ -1234,7 +1245,13 @@ onMounted(async () => {
 .auto-next {
   font-size: 12px;
   color: var(--el-text-color-placeholder);
-  white-space: nowrap;
+  text-align: right;
+  overflow-wrap: anywhere;
+
+  /* 被关着的模块挡住：与工作台「自动化」页一样提醒注意 */
+  &.warn {
+    color: var(--el-color-warning);
+  }
 }
 
 @media (max-width: 900px) {

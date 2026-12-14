@@ -11,8 +11,10 @@ import {
   badgeOf,
   blockedModule,
   canRunNow,
-  isModulePaused,
+  capsBadgeOf,
+  capsNextOf,
   matchesAutomationFilter,
+  moduleOpenOf,
   resumePending,
   scheduleLine
 } from './pauseState';
@@ -45,12 +47,7 @@ const missionClosed = (key: string) => key !== 'mission';
 const allOpen = () => true;
 const allClosed = () => false;
 
-describe('isModulePaused / blockedModule', () => {
-  it('isModulePaused 只认后端的标记', () => {
-    expect(isModulePaused(row({ pausedByModule: 'mission' }))).toBe(true);
-    expect(isModulePaused(row())).toBe(false);
-    expect(isModulePaused(row({ enabled: '0' }))).toBe(false);
-  });
+describe('blockedModule', () => {
   it('后端标了、模块还关着：就是那个模块', () => {
     expect(blockedModule(row({ pausedByModule: 'mission', usedModules: ['mission', 'profile'] }), missionClosed)).toBe('mission');
   });
@@ -156,5 +153,72 @@ describe('canRunNow · 「立即运行」要不要拦', () => {
   });
   it('没被模块挡住的：照常', () => {
     expect(canRunNow(row(), allClosed).ok).toBe(true);
+  });
+});
+
+describe('moduleOpenOf · 模块目录没读到时不等于「模块全关」', () => {
+  /** 目录读到了的样子：列出的 key 开着，其余关着 */
+  const loadedStore = (openKeys: string[]) => ({ loaded: true, isEnabled: (k: string) => openKeys.includes(k) });
+  it('目录没读到（首屏 / 接口失败）：不知道模块开没开，一律按开着算', () => {
+    const notLoaded = { loaded: false, isEnabled: () => false };
+    expect(moduleOpenOf(notLoaded)('mission')).toBe(true);
+    expect(moduleOpenOf(notLoaded)('something_new')).toBe(true);
+  });
+  it('目录读到了：按目录现判（目录里没有的 key 还是算关着）', () => {
+    const open = moduleOpenOf(loadedStore(['profile']));
+    expect(open('profile')).toBe(true);
+    expect(open('mission')).toBe(false);
+  });
+  it('端到端：目录没读到时，用到模块的自动化照写「下次」、「立即运行」不拦、仍算进行中', () => {
+    const derived = row({ usedModules: ['mission'] });
+    const open = moduleOpenOf({ loaded: false, isEnabled: () => false });
+    expect(scheduleLine(derived, open)).toEqual({ text: '下次 2026-12-15 09:00', title: '', warn: false });
+    expect(canRunNow(derived, open).ok).toBe(true);
+    expect(matchesAutomationFilter(derived, 'ENABLED', open)).toBe(true);
+    expect(badgeOf(derived, open).text).not.toBe('已暂停');
+  });
+  it('同一个目录从没读到变成读到、模块确实关着：结论跟着变', () => {
+    const store = { loaded: false, isEnabled: (k: string) => k === 'profile' };
+    const open = moduleOpenOf(store);
+    const derived = row({ usedModules: ['mission'] });
+    expect(scheduleLine(derived, open).warn).toBe(false);
+    store.loaded = true;
+    expect(scheduleLine(derived, open)).toEqual({
+      text: '已暂停 · 任务中心未开启',
+      title: '下次到点不会运行；在「业务模块」里打开「任务中心」后自动恢复',
+      warn: true
+    });
+    expect(canRunNow(derived, open).ok).toBe(false);
+  });
+});
+
+describe('capsBadgeOf / capsNextOf · 能力中心「自动化」节的那一行', () => {
+  const next = '2026-12-21 09:00';
+  it('被模块挡住：徽标写「已暂停」，那一行说清哪个模块没开、要提醒注意', () => {
+    const derived = row({ usedModules: ['mission'], nextRunAt: next });
+    expect(capsBadgeOf(derived, missionClosed)).toEqual({ text: '已暂停', cls: 'off' });
+    expect(capsNextOf(derived, missionClosed)).toEqual({
+      text: '已暂停 · 任务中心未开启',
+      title: '下次到点不会运行；在「业务模块」里打开「任务中心」后自动恢复',
+      warn: true
+    });
+  });
+  it('没被挡住：照旧「开着 · 下次 …」', () => {
+    expect(capsBadgeOf(row({ nextRunAt: next }), missionClosed)).toEqual({ text: '开着', cls: 'on' });
+    expect(capsNextOf(row({ nextRunAt: next }), missionClosed)).toEqual({ text: `下次 ${next}`, title: '', warn: false });
+  });
+  it('用户自己停的：徽标「停着」，那一行不再写「未排期」', () => {
+    expect(capsBadgeOf(row({ enabled: '0', nextRunAt: null }), allOpen)).toEqual({ text: '停着', cls: 'off' });
+    expect(capsNextOf(row({ enabled: '0', nextRunAt: null }), allOpen).text).toBe('已暂停');
+  });
+  it('开着但没排期文案：内置项写「内置任务」、其余写「未排期」', () => {
+    expect(capsNextOf(row({ builtin: '1', nextRunAt: null }), allOpen).text).toBe('内置任务');
+    expect(capsNextOf(row({ nextRunAt: null }), allOpen).text).toBe('未排期');
+  });
+  it('目录没读到：按没被挡住显示', () => {
+    const open = moduleOpenOf({ loaded: false, isEnabled: () => false });
+    const derived = row({ usedModules: ['mission'], nextRunAt: next });
+    expect(capsBadgeOf(derived, open)).toEqual({ text: '开着', cls: 'on' });
+    expect(capsNextOf(derived, open).warn).toBe(false);
   });
 });

@@ -168,13 +168,13 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useUserStore } from '@/store/modules/user';
 import { useModuleStore } from '@/store/modules/module';
-import type { ModuleKey } from '@/api/smartdock/module';
 import { useOnModuleChange } from '@/composables/useModuleChange';
 import { AUTOMATION_TEMPLATES, type AutomationTemplate } from './templates';
 import {
   badgeOf as badgeStateOf,
   canRunNow,
   matchesAutomationFilter,
+  moduleOpenOf,
   resumePending,
   scheduleLine
 } from './pauseState';
@@ -221,10 +221,8 @@ const ownCount = computed(() => rows.value.filter((r) => r.builtin !== '1').leng
 const maxPerUser = MAX_PER_USER;
 const shown = computed(() => rows.value.filter((r) => matches(r, filter.value)));
 
-/** 模块现在开没开：按模块目录现判（别的标签页刚开了模块，卡片不用等列表刷新就跟着变） */
-function moduleOpen(key: string): boolean {
-  return moduleStore.isEnabled(key as ModuleKey);
-}
+/** 模块现在开没开：按模块目录现判（别的标签页刚开了模块，卡片不用等列表刷新就跟着变）；目录没读到时按开着算 */
+const moduleOpen = moduleOpenOf(moduleStore);
 
 /** 「下次」那一行 */
 function lineOf(r: AutomationRow) {
@@ -425,6 +423,8 @@ onMounted(async () => {
     router.replace('/403');
     return;
   }
+  // 卡片的暂停说明靠模块目录现判；进页面时目录还没读到（接口慢 / 失败过）就再拉一次，读到后卡片自动改口
+  if (!moduleStore.loaded) void moduleStore.fetch();
   await load();
   // 有「模块已重开、等扫描清暂停」的行时持续静默刷；否则只刷一轮（与原行为一致）
   startPoll();
