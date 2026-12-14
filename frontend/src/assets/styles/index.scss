@@ -15,6 +15,8 @@
 @use 'element-plus/dist/index.css';
 /* 框架纸 / 纯黑夜：最后加载，压过上面各文件的默认外观 */
 @use './theme-framed.scss';
+/* 色板轴（平台转向 Q4）：必须排在 theme-framed 之后（覆盖其 --app-* / EP 令牌）、dcs-ui-kit 之前 */
+@use './theme-palettes.scss';
 @use './dcs-ui-kit.scss';
 @use './dcs-motion.scss';
 

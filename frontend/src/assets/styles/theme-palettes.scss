@@ -1,0 +1,307 @@
+/**
+ * 色板轴（平台转向 Q4，2026-12-14）：暖纸 warm / 冷灰 cool × 明/暗 = 4 组令牌，v1 开放 3 个预设
+ *
+ * 暖纸亮（默认）/ 暖纸暗 / 冷灰亮；冷灰暗令牌齐全但不上预设。
+ * 这里的 warm 两组只覆盖「颜色与标题字体」——结构尺寸（留白、行高、侧栏宽）一律沿用 theme-framed.scss 的 :root。
+ * cool = 原有 T1 的两组（不另写覆盖块）：未挂 data-palette 或 data-palette='cool' 时按原样渲染，
+ * 所以企业客户切到「冷灰亮」看到的就是升级前的那一套。
+ *
+ * 组合规则（特异性从低到高）：:root → html.dark → html[data-palette='warm'] → html[data-palette='warm'].dark。
+ * 色值取自拍板页目标态 mock（mocks/claude-ui.html）的 paper / surface / ink / clay 一族；
+ * 主按钮底与「当文字用的强调色」比 mock 的 clay 各压深一档，白字 / 纸底都过 4.5:1。
+ * 本文件在 index.scss 里排在 theme-framed.scss 之后、dcs-ui-kit.scss 之前。
+ */
+
+/* ============================ 暖纸 · 浅色（默认预设） ============================ */
+html[data-palette='warm'] {
+  color-scheme: light;
+  --app-frame: #f5f4ed; /* 纸：画布底 */
+  --app-sheet-bg: #ffffff;
+  --app-ground: #f5f4ed;
+  --app-surface: #ffffff;
+  --app-raised: #f0efe9;
+  --app-active: #f4e7e1; /* 陶土软底 = 内容面选中底 */
+  --app-border: rgba(20, 20, 19, 0.14);
+  --app-rule: rgba(20, 20, 19, 0.14);
+  --app-table-rule: rgba(20, 20, 19, 0.08);
+  --app-control: rgba(20, 20, 19, 0.18);
+  --app-text: #141413; /* 墨 */
+  --app-muted: #3d3d3a;
+  --app-faint: #5f5e58;
+
+  /* 陶土 clay：当文字用的强调色（纸底 5.3:1）与主按钮底（白字 4.9:1）分两档 */
+  --app-accent: #a8502f;
+  --app-accent-soft: #f4e7e1;
+  --app-primary: #b5552f;
+  --app-primary-ink: #ffffff;
+  --app-primary-hover: #c4603a;
+  --app-primary-active: #9a4827;
+
+  --app-chart-1: #c15f3c;
+  --app-chart-2: #8a857b;
+  --app-chart-3: #c9c4b8;
+  --app-fab: #141413;
+  --app-fab-fg: #faf9f5;
+  --app-fab-border: transparent;
+
+  /* 侧栏是浅色的（纸二档）：与冷灰的深色导航不同，文字跟着换深 */
+  --app-shell: #faf9f5;
+  --app-side-text: #3d3d3a;
+  --app-side-faint: #6b6a64;
+  --app-side-hover: #f0efe9;
+  --app-side-active-bg: #f4e7e1;
+  --app-side-active-text: #141413;
+  --app-side-active-bar: #c15f3c;
+
+  --app-mark-bg: #141413;
+  --app-mark-fg: #faf9f5;
+  --app-ava: #a8a29a;
+
+  /* 标题字体：暖纸两组用衬线（正文仍是 --el-font-family）；使用点见文件末尾 */
+  --app-font-display: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+
+  /* Element Plus 映射 */
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-muted);
+  --el-text-color-secondary: var(--app-faint);
+  --el-text-color-placeholder: #6b6a64;
+  --el-border-color: var(--app-border);
+  --el-border-color-light: var(--app-border);
+  --el-border-color-lighter: var(--app-rule);
+  --el-border-color-extra-light: var(--app-rule);
+  --el-fill-color: #f0efe9;
+  --el-fill-color-light: var(--app-raised);
+  --el-fill-color-lighter: #faf9f5;
+  --el-color-success: #265b19;
+  --el-color-warning: #5a4815;
+  --el-color-danger: #7f2c28;
+  --el-color-info: #5f5e58;
+  --el-color-primary: #b5552f;
+  --el-color-primary-light-3: #cb886d;
+  --el-color-primary-light-5: #daaa97;
+  --el-color-primary-light-7: #e9ccc1;
+  --el-color-primary-light-8: #f1ddd7;
+  --el-color-primary-light-9: #f8eeec;
+  --el-color-primary-dark-2: #914426;
+}
+
+/* ============================ 暖纸 · 深色 ============================ */
+html[data-palette='warm'].dark {
+  color-scheme: dark;
+  --app-frame: #141413;
+  --app-sheet-bg: #1c1c1a;
+  --app-ground: #141413;
+  --app-surface: #262624;
+  --app-raised: #30302e;
+  --app-active: #3a2a22;
+  --app-border: #3d3c39;
+  --app-rule: #3d3c39;
+  --app-table-rule: #2e2e2b;
+  --app-control: #55534e;
+  --app-text: #faf9f5;
+  --app-muted: #c2c0b6;
+  --app-faint: #9c9a92;
+
+  /* 深色下陶土提亮；主按钮是「陶土底 + 墨字」（白字压陶土只有 3.1:1） */
+  --app-accent: #d97757;
+  --app-accent-soft: #3a2a22;
+  --app-primary: #d97757;
+  --app-primary-ink: #141413;
+  --app-primary-hover: #e28a6d;
+  --app-primary-active: #c4674a;
+
+  --app-chart-1: #d97757;
+  --app-chart-2: #a39f95;
+  --app-chart-3: #5c5a54;
+  --app-fab: #f0efe9;
+  --app-fab-fg: #141413;
+  --app-fab-border: transparent;
+
+  --app-shell: #1c1c1a;
+  --app-side-text: #c2c0b6;
+  --app-side-faint: #9c9a92;
+  --app-side-hover: #262624;
+  --app-side-active-bg: #30302e;
+  --app-side-active-text: #faf9f5;
+  --app-side-active-bar: #d97757;
+
+  --app-mark-bg: #f0efe9;
+  --app-mark-fg: #141413;
+  --app-ava: #73726c;
+
+  --app-font-display: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+
+  /* EP 主色阶梯向墨色压（light-8/9 用陶土软底做暗底选中面） */
+  --el-color-primary: #d97757;
+  --el-color-white: var(--app-primary-ink);
+  --el-color-primary-light-3: #9e5841;
+  --el-color-primary-light-5: #764332;
+  --el-color-primary-light-7: #4e2d23;
+  --el-color-primary-light-8: #3a231d;
+  --el-color-primary-light-9: #3a2a22;
+  --el-color-primary-dark-2: #f19679;
+  --el-color-success: #8fbf7f;
+  --el-color-success-light-9: #1f2a1a;
+  --el-color-warning: #e0b85c;
+  --el-color-warning-light-9: #2e2616;
+  --el-color-danger: #e57368;
+  --el-color-danger-light-9: #351c1a;
+  --el-color-info: #9c9a92;
+  --el-bg-color-page: var(--app-ground);
+  --el-bg-color: #1c1c1a;
+  --el-bg-color-overlay: #262624;
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-muted);
+  --el-text-color-secondary: var(--app-faint);
+  --el-text-color-placeholder: #8a887f;
+  --el-border-color: #3a3936;
+  --el-border-color-light: #3a3936;
+  --el-border-color-lighter: #30302e;
+  --el-border-color-extra-light: #30302e;
+  --el-fill-color: #262624;
+  --el-fill-color-light: #30302e;
+  --el-fill-color-lighter: #1c1c1a;
+  --el-fill-color-blank: #1c1c1a;
+  --el-mask-color: rgba(0, 0, 0, 0.72);
+  --el-table-row-hover-bg-color: #30302e;
+}
+
+/* ============================ 常亮页（登录 / 注册 / 协议 / 助手抽屉）跟着色板 ============================
+   theme-framed.scss 把这几处的令牌钉在元素自己身上，继承不进来，必须按同样的选择器整套覆盖；
+   特异性 (0,2,1) 高于 T7 皮肤那条同特异性的规则，且本文件在后声明。深色开关照旧不影响它们 */
+html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs-dw, .forgot-pwd, .login-tenant-popper, .tenant-picker) {
+  --app-frame: #f5f4ed;
+  --app-sheet-bg: #ffffff;
+  --app-ground: #f5f4ed;
+  --app-surface: #ffffff;
+  --app-raised: #f0efe9;
+  --app-active: #f4e7e1;
+  --app-border: rgba(20, 20, 19, 0.14);
+  --app-rule: rgba(20, 20, 19, 0.14);
+  --app-table-rule: rgba(20, 20, 19, 0.08);
+  --app-control: rgba(20, 20, 19, 0.18);
+  --app-text: #141413;
+  --app-muted: #3d3d3a;
+  --app-faint: #5f5e58;
+  --app-accent: #a8502f;
+  --app-accent-soft: #f4e7e1;
+  --app-primary: #b5552f;
+  --app-primary-ink: #ffffff;
+  --app-primary-hover: #c4603a;
+  --app-primary-active: #9a4827;
+  --app-mark-bg: #141413;
+  --app-mark-fg: #faf9f5;
+  --app-font-display: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+  --el-text-color-primary: #141413;
+  --el-text-color-regular: #3d3d3a;
+  --el-text-color-secondary: #5f5e58;
+  --el-text-color-placeholder: #6b6a64;
+  --el-bg-color: #ffffff;
+  --el-fill-color: #f0efe9;
+  --el-fill-color-light: #f0efe9;
+  --el-fill-color-lighter: #faf9f5;
+  --el-border-color: rgba(20, 20, 19, 0.14);
+  --el-border-color-light: rgba(20, 20, 19, 0.14);
+  --el-border-color-lighter: rgba(20, 20, 19, 0.08);
+  --el-border-color-extra-light: rgba(20, 20, 19, 0.08);
+  --dcs-text-primary: #141413;
+  --dcs-text-regular: #3d3d3a;
+  --dcs-text-secondary: #5f5e58;
+  --dcs-text-placeholder: #6b6a64;
+  --dcs-bg-page: #f5f4ed;
+  --dcs-bg-card: #ffffff;
+  --dcs-bg-fill-light: #f0efe9;
+  --dcs-bg-fill-lighter: #faf9f5;
+  --dcs-border-color: rgba(20, 20, 19, 0.14);
+  --dcs-border-color-light: rgba(20, 20, 19, 0.14);
+  --dcs-border-color-lighter: rgba(20, 20, 19, 0.08);
+  --dcs-color-success: #265b19;
+  --dcs-color-warning: #5a4815;
+  --dcs-color-danger: #7f2c28;
+  --dcs-color-info: #5f5e58;
+  --el-color-success: #265b19;
+  --el-color-warning: #5a4815;
+  --el-color-danger: #7f2c28;
+  --el-color-info: #5f5e58;
+  --dcs-color-success-light-9: #e9f1dc;
+  --dcs-color-warning-light-9: #f6eedf;
+  --dcs-color-danger-light-9: #f7ecec;
+  --dcs-color-info-light-9: #f0efe9;
+  --el-color-success-light-3: #5a8a4f;
+  --el-color-warning-light-3: #8f7a4a;
+  --el-color-danger-light-3: #ab6461;
+  --el-color-success-light-9: #e9f1dc;
+  --el-color-warning-light-9: #f6eedf;
+  --el-color-danger-light-9: #f7ecec;
+  --el-color-info-light-9: #f0efe9;
+  --el-color-primary: #b5552f;
+  --el-color-primary-light-3: #cb886d;
+  --el-color-primary-light-5: #daaa97;
+  --el-color-primary-light-7: #e9ccc1;
+  --el-color-primary-light-8: #f1ddd7;
+  --el-color-primary-light-9: #f8eeec;
+  --el-color-primary-dark-2: #914426;
+}
+
+/* 登录家族的弹窗被 teleport 到 body，脱离登录页作用域，主色阶梯单独钉 */
+html[data-palette='warm'] :is(.forgot-pwd, .login-tenant-popper, .tenant-picker) {
+  --el-color-primary: #b5552f;
+  --el-color-primary-light-3: #cb886d;
+  --el-color-primary-light-5: #daaa97;
+  --el-color-primary-light-9: #f8eeec;
+  --el-color-primary-dark-2: #914426;
+}
+
+/* 暖纸登录页：左场景换成暖墨——场景底色/光晕/点阵都写在 LoginScene.vue 的 scoped 样式里，
+   只改 --login-scene 够不着（会被组件自己的渐变盖住，2026-12-14 真机截图实测），这里整套覆盖。
+   选择器多带 html[data-palette] 一层（0,2,1），压过组件的 .login-scene[data-v]（0,2,0）。 */
+html[data-palette='warm'] .login-page {
+  --login-scene: #141413;
+}
+
+html[data-palette='warm'] .login-scene {
+  background:
+    radial-gradient(70% 55% at 18% 8%, rgba(217, 119, 87, 0.2), transparent 62%),
+    radial-gradient(55% 45% at 92% 92%, rgba(233, 204, 193, 0.08), transparent 62%),
+    linear-gradient(158deg, #121110, #171512 55%, #201b16);
+}
+
+html[data-palette='warm'] .scene-glow {
+  background: radial-gradient(circle, rgba(217, 119, 87, 0.24), transparent 66%);
+}
+
+html[data-palette='warm'] .scene-grid {
+  background-image: radial-gradient(rgba(217, 180, 160, 0.12) 1px, transparent 1px);
+}
+
+/* 标题字体只给「展示级标题」：工作台进门大标题、首启向导标题；副标题 / 卡片标题 / 表格 / 正文不动 */
+html[data-palette='warm'] :is(.ag-h1, .setup-head h1) {
+  font-family: var(--app-font-display);
+}
+
+/* 智能体工作台自带一套局部色槽（--bg / --panel / --text / --acc…），不读 --app-*：
+   暖纸两组必须整套覆盖，否则切了色板只有工作台还是冷灰（2026-12-14 读图实测）。
+   选择器多带一层 body，压过页面 scoped 样式与 T7 深色那条同权重规则。 */
+html[data-palette='warm'] body .agent-ws {
+  --bd: rgba(20, 20, 19, 0.14);
+  --bg: #f5f4ed;
+  --panel: #ffffff;
+  --text: #141413;
+  --mut: #3d3d3a;
+  --faint: #5f5e58;
+  --acc: #141413;
+  --acc-txt: #faf9f5;
+  --warn: #9a6700;
+}
+
+html[data-palette='warm'].dark body .agent-ws {
+  --bd: #3d3c39;
+  --bg: #141413;
+  --panel: #1c1c1a;
+  --text: #faf9f5;
+  --mut: #c2c0b6;
+  --faint: #9c9a92;
+  --acc: #f0efe9;
+  --acc-txt: #141413;
+  --warn: #d4a72c;
+}

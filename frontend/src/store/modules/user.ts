@@ -8,6 +8,7 @@ import { ref } from 'vue';
 import { previewUrl } from '@/api/system/oss';
 import { resolveOssResourceUrl } from '@/utils/ossResource';
 import { clearTenantMirror } from '@/composables/tenantMirror';
+import { useSettingsStore } from '@/store/modules/settings';
 
 /** 默认密码软提示的「不再提醒」记在这个键下，值是点过的那个用户 id（只认本人、只到浏览器会话结束） */
 const PWD_PROMPT_DISMISSED_KEY = 'smartdock:pwd-prompt-dismissed';
@@ -74,6 +75,11 @@ export const useUserStore = defineStore('user', () => {
       avatar.value = profile;
       userId.value = user.userId;
       tenantId.value = user.tenantId;
+      // 平台转向 Q4：服务端偏好（用户选择 → 租户默认 → 包默认暖纸）覆盖本机缓存；
+      // 旧版后端两个字段都不下发时保持本机选择不动
+      if (user.themePalette !== undefined || data.themePaletteDefault !== undefined) {
+        useSettingsStore().applyServerPalette(user.themePalette, data.themePaletteDefault);
+      }
       // 后端没给这两个字段时按 false（旧版后端 / 字段还没上），门不生效
       pwdChangeRequired.value = data.pwdChangeRequired === true;
       defaultPwdPrompt.value = data.defaultPwdPrompt === true;

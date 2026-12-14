@@ -30,4 +30,9 @@ public class UserInfoVo {
      */
     private Set<String> roles;
 
+    /**
+     * 租户默认外观色板（平台转向 Q4）：warm / cool；没配为 null，前端回落到包默认暖纸
+     */
+    private String themePaletteDefault;
+
 }

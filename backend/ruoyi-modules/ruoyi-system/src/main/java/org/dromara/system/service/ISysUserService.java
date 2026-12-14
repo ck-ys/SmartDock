@@ -197,6 +197,15 @@ public interface ISysUserService {
     boolean updateUserAvatar(Long userId, Long avatar);
 
     /**
+     * 保存外观色板偏好（平台转向 Q4）：只动 theme_palette 一列。
+     *
+     * @param userId  用户ID
+     * @param palette warm / cool；null = 清掉个人选择、跟随租户默认
+     * @return 结果
+     */
+    int updateUserThemePalette(Long userId, String palette);
+
+    /**
      * 定向修改用户邮箱（批B 邮箱自助绑定专用）：只更新 email 一列。
      * 不能走 updateUserProfile——其 LambdaUpdateWrapper 对 phonenumber/sex 无条件 set，
      * 传 null 会把无关字段清库（E2E 实证）。

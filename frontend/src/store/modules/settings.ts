@@ -5,7 +5,7 @@ import { useStorage } from '@vueuse/core';
 import { ref } from 'vue';
 import { NavTypeEnum } from '@/enums/NavTypeEnum';
 import { SideThemeEnum } from '@/enums/SideThemeEnum';
-import { applyThemeMode, applySkin, DARK_STORAGE_KEY, DEFAULT_ACCENT, readStoredSkin, SKIN_STORAGE_KEY, type AppSkin } from '@/utils/theme';
+import { applyThemeMode, applySkin, applyPalette, DARK_STORAGE_KEY, DEFAULT_ACCENT, PALETTE_STORAGE_KEY, readStoredPalette, readStoredSkin, SKIN_STORAGE_KEY, type AppPalette, type AppSkin } from '@/utils/theme';
 
 export const useSettingsStore = defineStore('setting', () => {
   const storageSetting = useStorage<LayoutSetting>('layout-setting', {
@@ -35,6 +35,8 @@ export const useSettingsStore = defineStore('setting', () => {
   const dark = ref<boolean>(readInitialDark());
   // 皮肤（U-24 双主题）：html[data-skin] 与 localStorage 都由 setSkin 同步；boot 时 main.ts 已先行应用过
   const skin = ref<AppSkin>(readStoredSkin());
+  // 色板（平台转向 Q4）：html[data-palette] 与 localStorage 都由 setPalette 同步；boot 时 main.ts 已先行应用过
+  const palette = ref<AppPalette>(readStoredPalette());
   const navType = ref<NavTypeEnum>(storageSetting.value.navType || NavTypeEnum.LEFT);
   const radiusBase = ref<number>(storageSetting.value.radiusBase ?? defaultSettings.radiusBase);
 
@@ -74,6 +76,26 @@ export const useSettingsStore = defineStore('setting', () => {
     accent.value = value || DEFAULT_ACCENT;
   };
 
+  /** 切换色板（唯一入口：外观抽屉三预设）；令牌在 theme-palettes.scss，写 data-palette 即全站换色 */
+  const setPalette = (value: AppPalette) => {
+    palette.value = value;
+    applyPalette(value);
+    try {
+      localStorage.setItem(PALETTE_STORAGE_KEY, value);
+    } catch {
+      // 隐私模式下 localStorage 可能不可写，不阻断换色板
+    }
+  };
+
+  /**
+   * 登录后按服务端偏好定色板（平台转向 Q4）：用户选择 → 租户默认 → 包默认暖纸。
+   * 只在服务端确实下发了字段时调用；认不出的值当没配。
+   */
+  const applyServerPalette = (userPalette?: string | null, tenantDefault?: string | null) => {
+    const pick = (value?: string | null): AppPalette | null => (value === 'warm' || value === 'cool' ? value : null);
+    setPalette(pick(userPalette) ?? pick(tenantDefault) ?? 'warm');
+  };
+
   return {
     title,
     theme,
@@ -88,11 +110,14 @@ export const useSettingsStore = defineStore('setting', () => {
     dark,
     accent,
     skin,
+    palette,
     navType,
     radiusBase,
     setTitle,
     setDark,
     setSkin,
+    setPalette,
+    applyServerPalette,
     setAccent
   };
 });

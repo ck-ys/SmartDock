@@ -68,6 +68,11 @@ public class SysUser extends TenantEntity {
     private String userLevel;
 
     /**
+     * 外观色板偏好（平台转向 Q4）：warm / cool，空 = 跟随租户默认
+     */
+    private String themePalette;
+
+    /**
      * 用户头像
      */
     private Long avatar;

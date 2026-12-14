@@ -2550,7 +2550,8 @@ CREATE TABLE public.sys_user (
     update_by bigint,
     update_time timestamp(6) without time zone,
     remark character varying(500) DEFAULT NULL::character varying,
-    user_level character varying(10) DEFAULT NULL::character varying
+    user_level character varying(10) DEFAULT NULL::character varying,
+    theme_palette character varying(16) DEFAULT NULL::character varying
 );
 
 

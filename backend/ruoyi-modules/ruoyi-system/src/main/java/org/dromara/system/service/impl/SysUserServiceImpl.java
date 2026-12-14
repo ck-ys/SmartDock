@@ -487,6 +487,18 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     }
 
     /**
+     * 保存外观色板偏好（平台转向 Q4）：只动 theme_palette 一列，
+     * 传 null 表示清掉个人选择、回到「跟随租户默认」
+     */
+    @Override
+    public int updateUserThemePalette(Long userId, String palette) {
+        return baseMapper.update(null,
+            new LambdaUpdateWrapper<SysUser>()
+                .set(SysUser::getThemePalette, palette)
+                .eq(SysUser::getUserId, userId));
+    }
+
+    /**
      * 定向修改用户邮箱（批B 邮箱自助绑定专用）：只动 email 一列，其余字段不参与——
      * 不能走 updateUserProfile，其 LambdaUpdateWrapper 对 phonenumber/sex 无条件 set，
      * 传 null 会连带清库（E2E 实证）

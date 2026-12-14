@@ -6,6 +6,7 @@ import cn.hutool.core.lang.tree.Tree;
 import cn.hutool.core.util.ArrayUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.crypto.digest.BCrypt;
+import com.smartdock.shared.ui.service.ThemePaletteService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
@@ -60,6 +61,7 @@ public class SysUserController extends BaseController {
     private final ISysPostService postService;
     private final ISysDeptService deptService;
     private final ISysTenantService tenantService;
+    private final ThemePaletteService themePaletteService;
 
     /**
      * 获取用户列表
@@ -125,6 +127,8 @@ public class SysUserController extends BaseController {
         userInfoVo.setAvatarOssId(user.getAvatar());
         userInfoVo.setPermissions(loginUser.getMenuPermission());
         userInfoVo.setRoles(loginUser.getRolePermission());
+        // 平台转向 Q4：前端按「用户选择 → 租户默认 → 包默认暖纸」算出生效色板
+        userInfoVo.setThemePaletteDefault(themePaletteService.tenantDefault());
         return R.ok(userInfoVo);
     }
 

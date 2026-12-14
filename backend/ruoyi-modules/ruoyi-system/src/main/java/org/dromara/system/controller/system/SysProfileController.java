@@ -5,6 +5,8 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.crypto.digest.BCrypt;
+import com.smartdock.shared.ui.ThemePalettes;
+import com.smartdock.shared.ui.domain.bo.UserThemePaletteBo;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.utils.StringUtils;
@@ -107,6 +109,23 @@ public class SysProfileController extends BaseController {
             return R.ok();
         }
         return R.fail("修改个人信息异常，请联系管理员");
+    }
+
+    /**
+     * 保存外观色板偏好（平台转向 Q4：用户选择 > 租户默认 > 包默认）。
+     * 不加 @RepeatSubmit：在三个预设之间来回点是正常操作，重复提交闸会把它当误触拦掉。
+     */
+    @Log(title = "个人信息", businessType = BusinessType.UPDATE)
+    @PutMapping("/theme")
+    public R<Void> updateThemePalette(@Validated @RequestBody UserThemePaletteBo bo) {
+        String raw = bo.getThemePalette();
+        String palette = ThemePalettes.normalize(raw);
+        if (StringUtils.isNotBlank(raw) && palette == null) {
+            return R.fail("不认识的色板：" + raw);
+        }
+        // 空 = 清掉个人选择，回到「跟随租户默认」
+        int rows = DataPermissionHelper.ignore(() -> userService.updateUserThemePalette(LoginHelper.getUserId(), palette));
+        return rows > 0 ? R.ok() : R.fail("保存外观偏好失败，请稍后再试");
     }
 
     /**

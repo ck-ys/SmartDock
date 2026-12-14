@@ -7,7 +7,10 @@
 export const DEFAULT_ACCENT = '#2f6feb';
 export const DARK_STORAGE_KEY = 'useDarkKey';
 export const SKIN_STORAGE_KEY = 'app-skin';
+export const PALETTE_STORAGE_KEY = 'app-palette';
 export type AppSkin = 't1' | 't7';
+/** 色板轴（平台转向 Q4）：暖纸 warm / 冷灰 cool × 明暗 → 4 组令牌；v1 开放三个预设，默认暖纸亮 */
+export type AppPalette = 'warm' | 'cool';
 
 export const normalizeSkin = (v: unknown): AppSkin => (v === 't7' ? 't7' : 't1');
 
@@ -18,6 +21,27 @@ export const readStoredSkin = (): AppSkin => {
   } catch {
     return 't1';
   }
+};
+
+/** 读写色板（缺失或非法一律回 warm＝暖纸亮，新默认） */
+export const normalizePalette = (v: unknown): AppPalette => (v === 'cool' ? 'cool' : 'warm');
+
+export const readStoredPalette = (): AppPalette => {
+  try {
+    return normalizePalette(localStorage.getItem(PALETTE_STORAGE_KEY));
+  } catch {
+    return 'warm';
+  }
+};
+
+/** 应用色板：html[data-palette]（warm 有覆盖块；cool 沿用 theme-framed 的原令牌 = 升级前的那一套） */
+export const applyPalette = (palette: AppPalette) => {
+  document.documentElement.setAttribute('data-palette', palette);
+};
+
+/** boot 早期应用色板：main.ts 模块求值阶段同步调用，赶在首帧前挂上属性，避免先暖后冷的闪变 */
+export const applyInitialPalette = () => {
+  applyPalette(readStoredPalette());
 };
 
 /** 应用皮肤：html[data-skin]（样式表据此选 4 套令牌之一；写属性即生效，无需算色阶） */
