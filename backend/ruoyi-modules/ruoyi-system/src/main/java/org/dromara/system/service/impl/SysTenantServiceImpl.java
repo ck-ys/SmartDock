@@ -10,6 +10,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.security.domain.PwdChangeFlags;
 import com.smartdock.shared.module.service.TenantCoreProvisioners;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.constant.CacheNames;
@@ -166,6 +167,8 @@ public class SysTenantServiceImpl implements ISysTenantService {
         user.setNickName(bo.getUsername());
         user.setPassword(BCrypt.hashpw(bo.getPassword()));
         user.setDeptId(deptId);
+        // 平台转向 B5：建租户时自动建的租户管理员，首次登录必须先改掉初始密码
+        user.setPwdChangeRequired(PwdChangeFlags.REQUIRED);
         userMapper.insert(user);
         //新增系统用户后，默认当前用户为部门的负责人
         SysDept sd = new SysDept();

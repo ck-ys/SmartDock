@@ -2551,7 +2551,9 @@ CREATE TABLE public.sys_user (
     update_time timestamp(6) without time zone,
     remark character varying(500) DEFAULT NULL::character varying,
     user_level character varying(10) DEFAULT NULL::character varying,
-    theme_palette character varying(16) DEFAULT NULL::character varying
+    theme_palette character varying(16) DEFAULT NULL::character varying,
+    pwd_change_required character(1) DEFAULT '0'::bpchar NOT NULL,
+    CONSTRAINT ck_sys_user_pwd_change_required CHECK (pwd_change_required IN ('0'::bpchar, '1'::bpchar))
 );
 
 

@@ -86,6 +86,24 @@ public interface SysDeploymentMapper extends BaseMapper<SysDeployment> {
     @InterceptorIgnore(tenantLine = "true")
     List<String> selectRolesBeyondOwner(@Param("ownerUserId") Long ownerUserId);
 
+    /**
+     * 某租户下「启用、未删除、挂着 superadmin 角色」的账号数（首启判据：0 = 还没有负责人）。
+     * 显式写租户条件并忽略租户插件——首启请求没有登录态，不能让插件把条件拼歪。
+     */
+    @Select("select count(*) from sys_user u "
+        + "join sys_user_role ur on ur.user_id = u.user_id "
+        + "join sys_role r on r.role_id = ur.role_id "
+        + "where u.del_flag = '0' and u.status = '0' and u.tenant_id = #{tenantId} "
+        + "and r.del_flag = '0' and r.status = '0' and r.tenant_id = #{tenantId} and r.role_key = 'superadmin'")
+    @InterceptorIgnore(tenantLine = "true")
+    long countEnabledSuperAdmins(@Param("tenantId") String tenantId);
+
+    /** 某租户的超管角色 id（首启建 owner 时绑定用） */
+    @Select("select role_id from sys_role where tenant_id = #{tenantId} and role_key = 'superadmin' "
+        + "and del_flag = '0' and status = '0' order by role_id limit 1")
+    @InterceptorIgnore(tenantLine = "true")
+    Long selectSuperAdminRoleId(@Param("tenantId") String tenantId);
+
     /** 某账号当前生效的角色 key（平台管理员判据用；不走角色服务，避免租户上下文把结果裁掉） */
     @Select("select r.role_key from sys_role r join sys_user_role ur on ur.role_id = r.role_id "
         + "where ur.user_id = #{userId} and r.del_flag = '0' and r.status = '0'")

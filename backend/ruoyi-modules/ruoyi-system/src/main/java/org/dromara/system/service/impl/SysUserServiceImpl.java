@@ -12,6 +12,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.security.domain.PwdChangeFlags;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.constant.CacheNames;
@@ -366,6 +367,8 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
             user.setEmail(user.getEmail().trim().toLowerCase());
         }
         SysUser sysUser = MapstructUtils.convert(user, SysUser.class);
+        // 平台转向 B5：布尔入参显式转库值 '1'/'0'（对象映射里已忽略该字段，避免出现 "true"/"false"）
+        sysUser.setPwdChangeRequired(PwdChangeFlags.of(user.getPwdChangeRequired()));
         // 新增用户信息
         int rows = baseMapper.insert(sysUser);
         user.setUserId(sysUser.getUserId());

@@ -1086,7 +1086,7 @@ INSERT INTO sys_module (id, tenant_id, module_key, status, version, updated_by, 
   (1912000000000000004, '000000', 'mission',      '1', 0, 1, now()),
   (1912000000000000005, '000000', 'file_security', '1', 0, 1, now());
 
--- 4) 部署形态：新装预选 solo（首启向导可改）；owner = 第一个账号
+-- 4) 部署形态：新装预选 solo（首启向导可改）；owner 由首启页创建（建号前为 NULL）
 INSERT INTO sys_deployment (id, mode, owner_user_id, version, updated_by, updated_at)
-VALUES (1, 'solo', 1, 0, 1, now());
+VALUES (1, 'solo', NULL, 0, 1, now());
 

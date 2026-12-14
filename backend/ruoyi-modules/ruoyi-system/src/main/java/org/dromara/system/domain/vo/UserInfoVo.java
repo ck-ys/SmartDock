@@ -21,6 +21,16 @@ public class UserInfoVo {
     private Long avatarOssId;
 
     /**
+     * true = 必须先修改密码才能用（首装 owner 首登 / 管理员建的成员 / 重置过的账号）
+     */
+    private boolean pwdChangeRequired;
+
+    /**
+     * true = 这个账号的密码还是仓里出厂的默认密码（只软提示，不挡人）
+     */
+    private boolean defaultPwdPrompt;
+
+    /**
      * 菜单权限
      */
     private Set<String> permissions;

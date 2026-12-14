@@ -88,6 +88,11 @@ public class SysUser extends TenantEntity {
     private String password;
 
     /**
+     * 是否必须先改密码（1是 0否；平台转向 B5：首启 owner / 管理员新建或重置的账号置一）
+     */
+    private String pwdChangeRequired;
+
+    /**
      * 账号状态（0正常 1停用）
      */
     private String status;
