@@ -1466,14 +1466,14 @@ AutomationRunner.run
 
 | 模块 | 测试文件数 | 代表性测试 |
 |---|---:|---|
-| `ruoyi-admin` | 203 | `LayeringTest`、`PackageHygieneTest`、`P06AguiSseTest`、`D1BillingTest` |
+| `ruoyi-admin` | 204 | `LayeringTest`、`PackageHygieneTest`、`P06AguiSseTest`、`D1BillingTest` |
 | `ruoyi-profile-engine` | 48 | `AnalyticsSessionizerTest`、`ProfileRuleWeightsTest`、`ProfilePiiMaskerTest` |
 | `ruoyi-assistant` | 103 | `AssistantTenantScopeTest`、`AssistantMcpEndpointContractTest`、`BillingModelDecoratorQuotaMapTest` |
 | `ruoyi-ai-billing` | 26 | `AiBillingCalculatorUnitTest`、`ProviderKeyPoolUnitTest` |
 | `ruoyi-risk` | 19 | `RiskScoreServiceUnitTest`、`CaptchaServiceUnitTest` |
 | `ruoyi-file-security` | 13 | `FileGuardDecisionUnitTest`、`PdfJsScannerUnitTest` |
 | `ruoyi-mission` | 4 | `StateMachineTest`、`FieldValidatorTest` |
-| `ruoyi-system` | 7 | 扩展市场：清单校验 / 安装事务 / 更新 / 来源 |
+| `ruoyi-system` | 8 | 扩展市场：清单校验 / 安装事务 / 安装态 / 更新 / 来源 |
 | `ruoyi-job` / `ruoyi-assistant-spi` | 0 | 无 `src/test` |
 
 > 测试文件数统计于 2026-12-14，按各模块 `src/test/**/*.java` 计；用例数会随批次变化，以当次命令输出为准。
