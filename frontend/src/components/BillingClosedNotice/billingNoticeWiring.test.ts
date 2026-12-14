@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const read = (rel: string) => readFileSync(resolve(__dirname, rel), 'utf8');
+const notice = read('index.vue');
 const agentPage = read('../../views/smartdock/agent/index.vue');
 const settingsPage = read('../../views/smartdock/agent/settings.vue');
 const usagePage = read('../../views/smartdock/ai-usage/index.vue');
@@ -31,6 +32,14 @@ describe('「计费已关闭」提示的挂载点', () => {
     expect(usagePage).toContain('<BillingClosedNotice />');
     expect(usagePage).toContain("import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue'");
   });
+  it('模块目录里没有 billing 键时不显示（旧后端不能误报「计费已关闭」）', () => {
+    expect(notice).toContain('moduleKeys: moduleStore.modules.map');
+    expect(agentPage).toContain('moduleKeys: moduleStore.modules.map');
+  });
+  it('「去开启」先判工作台权限：进不了工作台的人只给文字，不给走不到的链接', () => {
+    expect(notice).toContain("checkPermi(['agentws:workspace:use'])");
+    expect(notice).toContain('canEnterWorkspace: canEnterWorkspace.value');
+  });
 });
 
 describe('状态弹窗（Composer）的额度行', () => {
@@ -40,7 +49,7 @@ describe('状态弹窗（Composer）的额度行', () => {
   });
   it('计费关闭时两种模式都改说「计费 已关闭」，排在两种模式分支之前', () => {
     expect(composer).toMatch(
-      /<template v-if="billingClosed">\s*<span class="ctxrow" :title="BILLING_CLOSED_HINT">[\s\S]{0,160}计费[\s\S]{0,80}已关闭[\s\S]{0,200}用量照记，不扣费，限额不生效[\s\S]{0,60}<\/template>\s*<template v-else-if="billingMode === 'credits'">/
+      /<template v-if="billingClosed">\s*<span class="ctxrow" :title="BILLING_CLOSED_HINT">[\s\S]{0,160}计费[\s\S]{0,80}已关闭[\s\S]{0,200}用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效[\s\S]{0,60}<\/template>\s*<template v-else-if="billingMode === 'credits'">/
     );
   });
   it('计费关闭分支不渲染额度行：creditLimit 的行只属于计费开着的分支', () => {

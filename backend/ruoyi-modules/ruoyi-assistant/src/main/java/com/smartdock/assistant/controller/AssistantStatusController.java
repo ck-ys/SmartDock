@@ -204,7 +204,9 @@ public class AssistantStatusController extends BaseController {
         // 快刀批 Q6：助手称呼（租户可改，读侧两级默认合并后必有值）——前端 nameState 全局态数据源
         out.put("name", cfg.assistantName());
         out.put("enabled", cfg.enabled());
-        out.put("modelConfigured", cfg.enabled() && configService.modelConfigured(tenantId));
+        // F2 多审回修：探测三态透传——助手整体关着=false；开着时 true/false/null（null=查询失败，前端归 unknown）
+        Boolean modelConfigured = cfg.enabled() ? configService.modelConfigured(tenantId) : Boolean.FALSE;
+        out.put("modelConfigured", modelConfigured);
         out.put("degraded", configService.degraded());
         out.put("billingEnabled", billingOpen);
         out.put("billingMode", limits.creditsMode() ? "credits" : "wallet");

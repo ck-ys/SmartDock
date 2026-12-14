@@ -11,9 +11,10 @@ export interface AssistantStatus {
   /** 快刀批 Q6：助手对外称呼（租户可改；后端两级默认合并后必有值）——nameState 全局态数据源 */
   name?: string;
   enabled: boolean;
-  modelConfigured: boolean;
+  /** 有启用 CHAT 模型=true / 确实没有=false / 后端探测失败=null（前端归 unknown，不冒充「没模型」） */
+  modelConfigured?: boolean | null;
   degraded: boolean;
-  /** 平台转向 §3.4.5：账户与账单模块关着 = false（用量照记、不扣费、限额不生效；旧后端不下发按开着算） */
+  /** 平台转向 §3.4.5：账户与账单模块关着 = false（用量照记、不扣费；计费类限额不生效，联网日限额仍生效；旧后端不下发按开着算） */
   billingEnabled?: boolean;
   /** credits=积分订阅 / wallet=钱包按量（计费关闭时后端仍按 wallet 下发，显示要先看 billingEnabled） */
   billingMode?: 'credits' | 'wallet';

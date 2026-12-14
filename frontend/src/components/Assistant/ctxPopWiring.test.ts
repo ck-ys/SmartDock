@@ -22,4 +22,8 @@ describe('状态浮层横向位移的接线', () => {
       `:style="ctxPopShiftX ? { transform: 'translateX(' + ctxPopShiftX + 'px)' } : undefined"`
     );
   });
+  it('点击后的边缘补偿也走 ctxPopShiftX，不再直接写 el.style.transform（两处写同一内联属性会互相覆盖）', () => {
+    expect(composer).not.toMatch(/el\.style\.transform\s*=/);
+    expect(composer).toContain('ctxPopShiftX.value = Math.round(ctxPopShiftX.value + dx)');
+  });
 });

@@ -8,17 +8,28 @@ export const NO_MODEL_TITLE = '还没接入模型';
 export const NO_MODEL_SUB = '接一个模型就能开始对话：填厂商的钥匙，或者一个兼容 OpenAI 的地址。';
 /** 打开着旧会话时的说明（输入框原位那条）：先说清现在不能聊、记录还在，再指路接入 */
 export const NO_MODEL_THREAD_SUB = '接好之后才能继续对话；之前的记录照常可看。';
-/** 与落地页同一句三步：① 建 owner → ② 接一个模型（可跳过）→ ③ 开始对话 */
+/** 与落地页同一顺序的三步（落地页措辞：建 owner · 强制改密 / 接一个模型（可跳过）/ 开始对话） */
 export const NO_MODEL_STEPS = ['负责人建好账号', '接一个模型', '回来开始对话'];
 
 export type ModelGate = 'ready' | 'no-model' | 'assistant-off' | 'unknown';
 
-/** /assistant/status 的两个布尔怎么归类。状态读不出来时是 unknown——不能把「不知道」说成「没模型」 */
-export function modelGateOf(status: { enabled?: boolean; modelConfigured?: boolean } | null | undefined): ModelGate {
+/** /assistant/status 的两个布尔怎么归类。任一字段不是布尔（缺失 / null）= 读不出来 = unknown——
+ *  不能把「不知道」说成「没模型」 */
+export function modelGateOf(status: { enabled?: boolean; modelConfigured?: boolean | null } | null | undefined): ModelGate {
   if (!status || typeof status.enabled !== 'boolean') return 'unknown';
   if (!status.enabled) return 'assistant-off';
+  if (typeof status.modelConfigured !== 'boolean') return 'unknown';
   if (!status.modelConfigured) return 'no-model';
   return 'ready';
+}
+
+/**
+ * 能不能自己接模型：与后端写接口同一判据（AiConfigController 的 add/edit 权限点），
+ * 不是部署形态 owner。add=新建模型；edit=改已有/启用已停用的模型，两者都能让「没模型」变「有」。
+ */
+export function canConfigureModels(permissions: readonly string[] | null | undefined): boolean {
+  const list = permissions ?? [];
+  return list.includes('*:*:*') || list.includes('smartdock:ai:add') || list.includes('smartdock:ai:edit');
 }
 
 export interface NoModelActions {

@@ -271,7 +271,7 @@
                 <span class="cl">计费</span>
                 <span class="ctx-tag tag-closed">已关闭</span>
               </span>
-              <span v-if="ctxDetailOpen" class="ctxsub">用量照记，不扣费，限额不生效</span>
+              <span v-if="ctxDetailOpen" class="ctxsub">用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效</span>
             </template>
             <template v-else-if="billingMode === 'credits'">
               <!-- 额度三级管控批（Q8=3）：我的今日额度——成员也看得到（Q11=1：公司池那两行只给管理员）
@@ -1504,7 +1504,8 @@ const ringCardOpen = ref(false);
  * 否则上一次点开过的明细会在下一次悬停时又冒出来，「首屏两行」就名存实亡。
  */
 const ctxDetailOpen = ref(false);
-/** 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着 = true——用量照记、不扣费、限额不生效。
+/** 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着 = true——用量照记、不扣费；
+ *  计费类限额（回合/日预算/积分）不生效，联网搜索每日限额仍生效。
  *  只认后端 billingEnabled === false（旧后端不下发按开着算）；关着时后端仍按租户配置下发 billingMode，
  *  所以状态卡先看它、再看模式 */
 const billingClosed = ref(false);
@@ -1515,7 +1516,7 @@ const ctxDetailCount = computed(() => {
   if (ctxShown.value && ctxWindowUnknown.value) n += 1; // 窗口分母说明
   if ((ctxBreakdown.value?.buckets?.length ?? 0) > 0) n += ctxBreakdown.value!.buckets.length;
   if (billingClosed.value) {
-    n += 1; // 「用量照记，不扣费，限额不生效」说明行——计费关着时消费方式与公司池行都不出现
+    n += 1; // 计费关闭说明行（哪些限额不生效、联网每日限额仍生效）——消费方式与公司池行都不出现
   } else if (billingMode.value === 'credits') {
     n += 1; // 消费方式
     if (creditSummary.value && canSeeCompanyPool.value) {
@@ -1681,10 +1682,11 @@ function toggleRingCard() {
     // 2026-12-11 批2 二轮活体复核：业务抽屉 .dcs-dw 自身 overflow:visible（不裁切），
     // 300px 卡完整可见；这里仍按「最近一个会裁切的祖先」夹紧，遇到真正裁切的窄容器
     // （消息列 / 未来加的 overflow:hidden 壳）不会把卡推到裁切边界外。
+    // 2026-12-14 F2：补偿量统一并进 ctxPopShiftX（模板 :style 的唯一来源），不再直接写
+    // el.style.transform——两处写同一个内联属性会互相覆盖（点击后 12px 被压回 8px，重渲染又跳回）。
     nextTick(() => {
       const el = ctxPopEl.value;
       if (!el) return;
-      el.style.transform = '';
       const r = el.getBoundingClientRect();
       const clip = nearestClipBox(el);
       let dx = 0;
@@ -1693,7 +1695,7 @@ function toggleRingCard() {
       } else if (r.right > clip.right - 8) {
         dx = clip.right - 8 - r.right;
       }
-      if (dx) el.style.transform = `translateX(${Math.round(dx)}px)`;
+      if (dx) ctxPopShiftX.value = Math.round(ctxPopShiftX.value + dx);
     });
   }
 }

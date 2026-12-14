@@ -24,6 +24,14 @@ describe('工作台进门页按模型状态换内容', () => {
     expect(page).toContain('getAssistantStatus(');
     expect(page).toContain('modelGateOf(');
   });
+  it('/assistant/status 用全仓统一的 unwrap 解包（R 包装与裸 payload 都认，形状变化不静默退化为 unknown）', () => {
+    expect(page).toContain('unwrap<{ enabled?: boolean; modelConfigured?: boolean | null }>(await getAssistantStatus())');
+  });
+  it('「去接入模型」按模型写权限判，不再按部署形态 owner / 左栏管理组猜', () => {
+    expect(page).toContain('canConfigureModels(userStore.permissions)');
+    expect(page).not.toContain("visibleManage(mode, ctx).includes('models')");
+    expect(page).not.toContain('useDeploymentStore');
+  });
   it('noModel 传给工作区积木', () => {
     expect(page).toContain(':no-model="noModel"');
   });

@@ -11,24 +11,34 @@
 /**
  * 「计费已关闭」提示条（平台转向 §3.4.5，STEP 3 壳层联动，2026-12-14）。
  *
- * 账户与账单模块关着时，对话照常、用量照记、不扣费、限额不生效——这句话必须在首屏、
- * 设置页、用量页说清楚，否则用户看到「今日额度 0 / 1000000」只会以为是数字坏了。
+ * 账户与账单模块关着时，对话照常、用量照记、不扣费；回合/日预算/积分限额不生效，联网搜索日限额仍生效——
+ * 这句话必须在首屏、设置页、用量页说清楚，否则用户看到「今日额度 0 / 1000000」只会以为是数字坏了。
  * 显隐按模块目录现判（跟 DefaultPwdNotice 一样：组件自己判，宿主用同一个纯函数扣高度）；
+ * 目录里没有 billing 这个键（旧后端）时不说「已关闭」——没有这个模块 ≠ 模块被关掉。
  * 样式只用 Element 令牌，智能体工作台与旧后台两边都跟主题。
  */
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useModuleStore } from '@/store/modules/module';
+import { checkPermi } from '@/utils/permission';
 import { BILLING_CLOSED_HINT, BILLING_CLOSED_TEXT, billingNoticeAction, shouldShowBillingNotice } from './billingNotice';
 
 const router = useRouter();
 const moduleStore = useModuleStore();
 
 const visible = computed(() =>
-  shouldShowBillingNotice({ loaded: moduleStore.loaded, billingEnabled: moduleStore.isEnabled('billing') })
+  shouldShowBillingNotice({
+    loaded: moduleStore.loaded,
+    moduleKeys: moduleStore.modules.map((m) => m.moduleKey),
+    billingEnabled: moduleStore.isEnabled('billing')
+  })
 );
-const action = computed(() => billingNoticeAction(moduleStore.canEdit));
+/** 「去开启」落在工作台 /agent/modules；没有工作台权限的人点了只会被送到 /403，只写文字 */
+const canEnterWorkspace = computed(() => checkPermi(['agentws:workspace:use']));
+const action = computed(() =>
+  billingNoticeAction({ canEdit: moduleStore.canEdit, canEnterWorkspace: canEnterWorkspace.value })
+);
 
 function goModules() {
   void router.push('/agent/modules');

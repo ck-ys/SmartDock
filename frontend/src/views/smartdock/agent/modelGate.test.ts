@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  canConfigureModels,
   modelGateOf,
   noModelActions,
   NO_MODEL_STEPS,
@@ -34,6 +35,10 @@ describe('modelGateOf · 状态怎么归类', () => {
   it('助手开着但没配模型 = no-model（新单位的常态）', () => {
     expect(modelGateOf({ enabled: true, modelConfigured: false })).toBe('no-model');
   });
+  it('enabled 在、modelConfigured 缺失或非布尔 = unknown（探测失败不能冒充「没模型」）', () => {
+    expect(modelGateOf({ enabled: true })).toBe('unknown');
+    expect(modelGateOf({ enabled: true, modelConfigured: null })).toBe('unknown');
+  });
   it('助手被管理员整体关了 = assistant-off（那是另一回事，不是「没模型」）', () => {
     expect(modelGateOf({ enabled: false, modelConfigured: false })).toBe('assistant-off');
   });
@@ -48,8 +53,7 @@ describe('noModelActions · 引导页给谁什么按钮', () => {
       primary: 'configure',
       hint: '大约两分钟：选厂商 → 填钥匙 → 设为默认模型。'
     });
-  });
-  it('成员进不了配置页、但能进企业后台：主按钮换成进后台', () => {
+  });  it('成员进不了配置页、但能进企业后台：主按钮换成进后台', () => {
     expect(noModelActions({ canConfigure: false, canEnterBackend: true })).toEqual({
       primary: 'backend',
       hint: '由 owner 在「模型与钥匙」里接入模型；接好后点「我已配好」。'
@@ -60,6 +64,20 @@ describe('noModelActions · 引导页给谁什么按钮', () => {
       primary: null,
       hint: '由 owner 在「模型与钥匙」里接入模型；接好后点「我已配好」。'
     });
+  });
+});
+
+describe('canConfigureModels · 能不能自己接模型（与后端写权限同判据）', () => {
+  it('超管通配 / 模型新增 / 模型编辑，任一即可', () => {
+    expect(canConfigureModels(['*:*:*'])).toBe(true);
+    expect(canConfigureModels(['smartdock:ai:add'])).toBe(true);
+    expect(canConfigureModels(['smartdock:ai:edit'])).toBe(true);
+  });
+  it('只读 / 无关权限 / 空表都不行（引导页只给只读说明，不摆点了 403 的按钮）', () => {
+    expect(canConfigureModels(['smartdock:ai:list'])).toBe(false);
+    expect(canConfigureModels(['agentws:workspace:use'])).toBe(false);
+    expect(canConfigureModels([])).toBe(false);
+    expect(canConfigureModels(null)).toBe(false);
   });
 });
 

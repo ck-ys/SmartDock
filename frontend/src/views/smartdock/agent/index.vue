@@ -24,7 +24,7 @@
 
     <!-- 平台转向 B5（2026-12-14）：账号还在用出厂默认密码时的软提示条（可关、不拦路）；旧后台同一条挂在 AppMain -->
     <DefaultPwdNotice />
-    <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时的提示条——「用量照记，不扣费，限额不生效」；
+    <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时的提示条（计费类限额不生效、联网日限额仍生效）；
          设置页与用量页同一条。三条提示条的高度由 --notice-h 统一扣（见下方 .dcs-as-session） -->
     <BillingClosedNotice />
 
@@ -117,12 +117,11 @@ import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/wor
 import { getConversationByThread, getAssistantStatus } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
 import { agentSubviewLabel, isAgentNavTarget } from './agentNav';
-import { modelGateOf, routeReachable } from './modelGate';
+import { canConfigureModels, modelGateOf, routeReachable } from './modelGate';
 import NoModelGuide from './NoModelGuide.vue';
-import { visibleManage } from './navByMode';
-import { useDeploymentStore } from '@/store/modules/deployment';
 import { setWorkspaceSnapshot, takePendingSkill, takeWorkspaceSnapshot } from './bridge';
 import { useSkillStrip, type SkillCandoRow } from './skillStrip';
+import { unwrap } from '@/components/Assistant/util';
 
 const router = useRouter();
 const route = useRoute();
@@ -150,7 +149,11 @@ const subViewName = computed(() => agentSubviewLabel(route.path));
 const pwdNotice = computed(() => showDefaultPwdNotice(userStore));
 /** 平台转向 §3.4.5：计费模块关着时的提示条占不占位——与组件同一个判断（纯函数），这里只用来扣高度 */
 const billingNotice = computed(() =>
-  shouldShowBillingNotice({ loaded: moduleStore.loaded, billingEnabled: moduleStore.isEnabled('billing') })
+  shouldShowBillingNotice({
+    loaded: moduleStore.loaded,
+    moduleKeys: moduleStore.modules.map((m) => m.moduleKey),
+    billingEnabled: moduleStore.isEnabled('billing')
+  })
 );
 /** 顶栏下面的提示条一共多高（每条 34px）：深链落地失败 / 默认密码 / 计费关闭，三条可叠加 */
 const noticeHeight = computed(
@@ -166,10 +169,10 @@ const modelGate = ref<ReturnType<typeof modelGateOf>>('unknown');
 const noModel = computed(() => modelGate.value === 'no-model');
 async function refreshModelGate() {
   try {
-    const res = (await getAssistantStatus()) as unknown as { data?: { enabled?: boolean; modelConfigured?: boolean } };
-    modelGate.value = modelGateOf(res?.data);
+    const status = unwrap<{ enabled?: boolean; modelConfigured?: boolean | null }>(await getAssistantStatus());
+    modelGate.value = modelGateOf(status);
   } catch {
-    // 状态读不出来保持 unknown（按原样显示），不能把「不知道」说成「没模型」
+    // 状态读不出来保留上一次状态（从未读到过时才是 unknown）；不能把「不知道」说成「没模型」
   }
 }
 /** 这个人到不到得了这个地址（与左栏「管理」组同一口径）；工作台自己的地址不用问菜单权限 */
@@ -181,13 +184,12 @@ function reach(to: string): boolean {
     return false;
   }
 }
-/** 能不能自己接模型：管理组里有「模型与钥匙」这一行（按部署形态收放）且那个页面到得了 */
-const canConfigureModel = computed(() => {
-  const deploymentStore = useDeploymentStore();
-  const mode = deploymentStore.mode ?? 'solo';
-  const ctx = { isOwner: deploymentStore.vo?.owner === true, isSuperAdmin: userStore.permissions.includes('*:*:*') };
-  return visibleManage(mode, ctx).includes('models') && reach('/tenant/ai-config');
-});
+/**
+ * 能不能自己接模型：后端写接口按权限点放行（smartdock:ai:add / edit），这里问同一套权限——
+ * 不再按部署形态 owner 猜（升级兜底库里 owner 未必有写权限，会造出点了 403 的死按钮）；
+ * 页面本身到不了时也不摆按钮。
+ */
+const canConfigureModel = computed(() => canConfigureModels(userStore.permissions) && reach('/tenant/ai-config'));
 function goConfigureModel() {
   void router.push('/tenant/ai-config');
 }
