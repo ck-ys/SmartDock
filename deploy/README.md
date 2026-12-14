@@ -50,6 +50,14 @@ vi .env          # 改 POSTGRES_PASSWORD / REDIS_PASSWORD / 两把 SMARTDOCK_* �
 > 也不需要填首启口令。要演示数据时，首启后手工执行：
 > `docker compose exec -T postgres psql -U postgres -d smartdock -f /opt/smartdock/demo/05_demo_data.optional.sql`
 
+三条路的差别：
+
+| 目标 | 初始化 SQL | 第一个账号 |
+|---|---|---|
+| 生产首装（全新库） | 默认的 00–04、06/07、08；05 不执行 | `/bootstrap` + `SMARTDOCK_BOOTSTRAP_TOKEN` 建 owner，首登强制改密 |
+| 演示 / 试用库 | 同上，起栈后手工执行 05（命令见上） | `admin / admin123`（05 里的演示账号） |
+| 老库升级（已有账号） | 不重建；按 `backend/script/sql/migration/` 文件名序增量执行 | 原账号直接登录，不走 `/bootstrap` |
+
 首次启动 postgres 会自动执行挂进 initdb 的 SQL（按文件名序）：
 
 | 文件 | 内容 |
@@ -124,6 +132,10 @@ cp -r <新包>/frontend/dist/* ../frontend/dist/
 docker compose up -d --build backend frontend
 ```
 数据库增量脚本在 `backend/script/sql/migration/`，按文件名日期序在库上执行（全部幂等）。
+
+> 老库升级（已有账号）**不走 `/bootstrap`**，也不用填 `SMARTDOCK_BOOTSTRAP_TOKEN`：模块开关与部署形态
+> 由迁移按现有授权与账号回填（owner 取第一个启用超管，没有则取最小 user_id），升级后到「业务模块 / 部署形态」页复核一次。
+> `05_demo_data.optional.sql` 仍默认不执行，要演示时按上面的 `psql -f` 命令手工加载。
 
 ## 排错
 

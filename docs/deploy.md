@@ -66,13 +66,17 @@ docker compose up -d
 1. **建第一个负责人**：全新库不预置任何账号。浏览器打开 `http://<host>/bootstrap`，
    用 `.env` 里的 `SMARTDOCK_BOOTSTRAP_TOKEN`（`openssl rand -hex 16`，≥16 位）创建 owner；
    首登会强制改密。老库升级（已有账号）跳过这一步，直接登录；
-2. 「AI 模型配置」录入供应商 API Key（基线刻意不带任何密钥）；
-3. 附件直连：若浏览器经宿主机访问 MinIO，把 `sys_oss_config` 中 minio 行的
+2. **确认部署形态并开启业务模块**：首启向导让 owner 选 Solo（单人）/ Shared（小团队）/ Org（组织），
+   只决定展示哪些管理入口，不换代码、不迁数据；之后可在工作台「部署形态」调整，回退逐级检查。
+   新装五个业务模块默认全关、只留核心，在「智能体工作台 → 业务模块」按需打开，开关即时生效；
+   老库升级按现有授权回填；
+3. 「AI 模型配置」录入供应商 API Key（基线刻意不带任何密钥）；
+4. 附件直连：若浏览器经宿主机访问 MinIO，把 `sys_oss_config` 中 minio 行的
    `endpoint` 改为宿主机可达地址（如 `192.168.x.x:9000`）并在 MinIO 控制台为
    后端机器创建桶策略（演示口径 minioadmin/minioadmin，生产必改）；
-4. 上生产前必改三处口令：compose 的 `POSTGRES_PASSWORD/REDIS_PASSWORD/MINIO_PASSWORD`
+5. 上生产前必改三处口令：compose 的 `POSTGRES_PASSWORD/REDIS_PASSWORD/MINIO_PASSWORD`
    与 `backend/.../application.yml` 的 `jwt-secret-key`、`api-decrypt`（仓库内是可公开的演示默认值）；
-5. （可选）调低 JVM：编辑 compose 的 `JAVA_OPTS`。
+6. （可选）调低 JVM：编辑 compose 的 `JAVA_OPTS`。
 
 ### 运行环境（跑脚本，可选）
 
@@ -326,7 +330,7 @@ locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工�
 
 ## 6. 裸机部署（不用 Docker）
 
-1. PostgreSQL 17：建空库后按序执行 `backend/script/sql/baseline/` 的七个 SQL（01→07；05 为可选演示数据，不需要时移出该目录）；
+1. PostgreSQL 17：建空库后按序执行 `backend/script/sql/baseline/` 的七个 SQL（01→07；05 为可选演示数据，默认不加载，要演示时再手工执行）；
 2. Redis 7：设置 requirepass；
 3. 启动：
    ```bash
@@ -345,6 +349,8 @@ locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工�
 - 后端：重新 `mvn package` 后 `docker compose up -d --build backend`；
 - 前端：重新 `npm run build:prod` 后 `docker compose up -d --build frontend`（`dist/` 是打进镜像的，见 `deploy/frontend/Dockerfile`）；
 - 数据库：本基线之后的结构变更一律新增 `NNN_*.sql` 增量脚本，按序执行；
+- 老库升级（已有账号）：跳过 `/bootstrap`，也不用配 `SMARTDOCK_BOOTSTRAP_TOKEN`；模块开关与部署形态由 `2026-12-14_platform_pivot_module_gate.sql` 按现有授权与账号回填（owner 取第一个启用超管，没有则取最小 user_id），升级后到「业务模块 / 部署形态」页复核一次；
+- 演示数据：`05_demo_data.optional.sql` 默认不自动加载，新库老库同口径；要演示时手工 `psql -f`（命令见 `deploy/README.md`）；
 - 回滚：镜像钉版 + 数据卷常驻，`docker compose down`（不加 `-v`）可安全回退。
 
 **前端静态文件改用「绑定挂载」时的两个坑**（绑定挂载：把宿主机的 `dist/` 目录直接挂进 nginx 容器，容器读的就是宿主那份文件。一键起栈不是这种方式，以上一条为准）：

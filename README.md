@@ -31,7 +31,10 @@ java -Duser.timezone=GMT+8 -jar backend/ruoyi-admin/target/ruoyi-admin.jar --ser
 cd frontend && npm ci && npm run dev   # http://localhost:5188
 ```
 
-> 需先备好 PostgreSQL 17 / Redis 7；起后端前设好两把加密密钥（见下方「10 分钟跑起来」的「方式一」第 2 步），否则会拒绝启动。Windows 走 WSL2 + Docker Desktop，或原生后端 8090；差异见 [10 分钟跑起来](#10-分钟跑起来)。
+> 需先备好 PostgreSQL 17 / Redis 7；起后端前设好两把加密密钥（见下方「10 分钟跑起来」的「方式一」第 2 步），否则会拒绝启动。
+> 访问 http://localhost:5188 后，全新库先走 `/bootstrap`，用环境变量 `SMARTDOCK_BOOTSTRAP_TOKEN`（≥16 位）建第一个负责人；
+> 生产基线不预置演示账号，要演示数据需手工加载 `05_demo_data.optional.sql`。
+> Windows 走 WSL2 + Docker Desktop，或原生后端 8090；差异见 [10 分钟跑起来](#10-分钟跑起来)。
 
 <p align="center">
   <a href="#一张图看懂-smartdock">一张图看懂</a> ｜
@@ -59,14 +62,16 @@ cd frontend && npm ci && npm run dev   # http://localhost:5188
 
 ## 能做什么
 
-底座是两套可独立复用的引擎：**AI 助手引擎**（按 `agentId` 注册、走 ReAct 工具循环，业务能力通过「工具 SPI」接入）和**用户画像引擎**（事件 → 指标 → 快照），两者互不依赖。界面左侧是会话、右侧是工作区。
+底座是两套可独立复用的引擎：**AI 助手引擎**（按 `agentId` 注册、走 ReAct 工具循环，业务能力通过「工具 SPI」接入）和**用户画像引擎**（事件 → 指标 → 快照），两者互不依赖。有工作台权限的账号登录后默认落在智能体工作台（`/agent`），没有的落企业后台；企业后台整套保留，两边右上角一键互切。
 
 | 能力 | 一句话 | 细节 |
 |------|--------|------|
 | 智能体会话 | ReAct 工具循环、AGUI/SSE 28 类事件、多会话历史；`@` 带文件、`/` 调技能 | [agent-engine.md](docs/agent-engine.md) |
 | 技能 + 工具 SPI | `SKILL.md` 三层装载、角色与租户双闸；一个 `BizToolProvider` Bean 接一套工具，写操作先确认 | [agent-engine.md](docs/agent-engine.md) |
 | 自动化 + 沙箱 | 一句话 + 一个时间，到点只读跑一轮；脚本在一次性沙箱里跑，默认关闭 | [sandbox.md](docs/sandbox.md) |
+| 扩展市场 | 技能包 / 连接器 / 主题三类扩展；技能包与主题按租户安装，连接器是平台级、只由超管安装；卸载保留数据 | [architecture.md](docs/architecture.md) |
 | 用户画像与行为分析 | 事件 → 维度 → 评分 → 分群 → 复核；会话重建、漏斗、留存、CSV 补录，快照可回放 | [profile-engine.md](docs/profile-engine.md) |
+| 平台形态与模块开关 | 一个安装包，五种业务模块按开关启用（新装默认全关，只留核心）；Solo / Shared / Org 三种部署形态 | [architecture.md](docs/architecture.md) |
 | 平台基线 | 多租户、权限、计费、审计、文件安全、调度、监控 | [architecture.md](docs/architecture.md) |
 
 <details>
@@ -147,9 +152,11 @@ SmartDock 的底座是两套可独立复用的引擎：**AI 助手引擎**（按
 
 ## 10 分钟跑起来
 
-> **只想最快看到效果？** 按「方式一」起好后端与前端（约 3 分钟），用内置演示账号登录，进「智能体工作台」——
+> **只想最快看到效果？** 按「方式一」起好后端与前端（约 3 分钟），全新库先打开 `/bootstrap`，
+> 用部署时配的 `SMARTDOCK_BOOTSTRAP_TOKEN` 建第一个负责人（首登强制改密），随后进「智能体工作台」——
 > 先在「AI 模型配置」录入一个供应商 Key，就能在工作台里对话、点技能卡、看工具调用链。
-> 画像侧想看满数据，再跑一次造数脚本、点一次「重建汇总」（约 292 事件 / 81 会话 / 4 位同事的合成演示口径；
+> 想用 `admin / admin123` 这组演示账号，先手工加载 `05_demo_data.optional.sql`（生产基线不预置）。
+> 画像侧想看满数据，再跑一次造数脚本、点一次「重建汇总」（4 位同事 30 天的合成演示口径；具体事件与会话数以当次造数与重建结果为准；
 > 实时看板只统计最近 5 分钟，演示种子是历史数据、显示为空属正常）。画像 Java 接入 10 分钟指南见
 > [docs/profile-integration.md](docs/profile-integration.md)，协议字段表见
 > [docs/profile-engine.md](docs/profile-engine.md#2-通用接入协议)。
@@ -179,7 +186,7 @@ psql -U postgres -d smartdock -f backend/script/sql/baseline/01_schema.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/02_reference.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/03_identity.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/04_role_menu.sql
-# 可选：一条演示任务；跳过即为干净空库
+# 可选：演示账号 + 一条演示任务（生产首装跳过；跳过即为干净空库）
 psql -U postgres -d smartdock -f backend/script/sql/baseline/05_demo_data.optional.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/06_profile_protocol.sql
 psql -U postgres -d smartdock -f backend/script/sql/baseline/07_analytics.sql
@@ -226,22 +233,22 @@ npm ci
 npm run dev
 ```
 
-访问 http://localhost:5188：**全新库第一次打开会进「首次启动」页**，用环境变量
+访问 http://localhost:5188：**全新库第一次打开会引导到「首次启动」页**（没配口令时登录页会给出部署说明），用环境变量
 `SMARTDOCK_BOOTSTRAP_TOKEN`（≥16 位）建第一个负责人即可。想要 `admin / admin123` 这组演示账号，
-先在库里手工执行 `deploy/sql/initdb/05_demo_data.optional.sql`（默认不自动加载）。
+先在库里手工执行 `backend/script/sql/baseline/05_demo_data.optional.sql`（默认不自动加载）。
 端口冲突时，前端改 `frontend/.env.development` 的 `VITE_APP_PORT`，后端用 `--server.port=` 覆盖。
 
 > 需要浏览器里的 Vue 调试面板时（默认关闭，避免向页面注入调试浮层）：`VITE_DEVTOOLS=1 npm run dev`（Windows PowerShell：`$env:VITE_DEVTOOLS='1'; npm run dev`）。
 
 **4. 造一份演示数据（可选）**
 
-空库也能跑，但界面没数据。想快速看到截图里的效果：
+空库也能跑，但界面没数据。想快速看到截图里的效果（脚本默认用 `admin / admin123` 登录，先手工加载 05 演示数据，或用 `--username/--password` 指定已有管理员）：
 
 ```bash
 node backend/script/demo/seed-internal-ops-demo.js --base http://localhost:8090 --days 30
 ```
 
-脚本走管理员登录 + CSV 导入端点写入合成事件（4 位同事 30 天的登录/发布/提交/审核/关闭，约 292 条），再到「数据分析 → 重建汇总」跑一次重建，即可得到约 81 会话 / 4 位同事的内部协作演示口径。同一天重复执行幂等；跨天重播请先清掉旧的 `demo-io-` 前缀数据，否则会叠加。
+脚本走管理员登录 + CSV 导入端点写入合成事件（4 位同事 30 天的登录/发布/提交/审核/关闭），再到「数据分析 → 重建汇总」跑一次重建，即可得到内部协作演示口径（事件与会话数以当次造数与重建结果为准）。同一天重复执行幂等；跨天重播请先清掉旧的 `demo-io-` 前缀数据，否则会叠加。
 
 #### 方式二：Docker Compose（Linux 服务器推荐）
 
@@ -301,7 +308,7 @@ docker compose ps        # 五个服务应为 running / healthy
 - **防火墙**：只放行 80/443 与 9000；不要暴露 9001 与数据库/Redis 端口。
 - **数据**：持久化在 `deploy/data/{postgres,redis,minio}`，日志在 `deploy/logs/`；备份直接打包 `deploy/data`。
 - **升级/回滚**：重新构建产物后 `docker compose up -d --build`；`docker compose down`（不加 `-v`）保留数据，可回退镜像。
-- **初始化 SQL**：首次启动自动执行 `deploy/sql/initdb/` 的 00→08：00 扩展、01→07 基线（含 05 演示数据）、08 为 `backend/script/sql/migration/` 全部迁移按文件名序合并。不需要演示数据时，在**首次启动前**把 `05_demo_data.optional.sql` 移出该目录。修改 SQL 后需清空 `deploy/data/postgres` 才会重放。
+- **初始化 SQL**：首次启动自动执行 `deploy/sql/initdb/` 的 00→08：00 扩展、01..04 + 06/07 基线、08 为 `backend/script/sql/migration/` 全部迁移按文件名序合并；**05 演示数据默认不执行**（compose 只把它挂到容器的 `/opt/smartdock/demo/`），要演示时手工 `docker compose exec -T postgres psql -U postgres -d smartdock -f /opt/smartdock/demo/05_demo_data.optional.sql`。修改 SQL 后需清空 `deploy/data/postgres` 才会重放。
 - **HTTPS**：compose 只监听 80，生产建议在前面加 Nginx/Caddy 终止 TLS，再反代到 `HTTP_PORT`。
 - 裸机部署、健康检查与更多细节见 [docs/deploy.md](docs/deploy.md)。
 
@@ -577,24 +584,35 @@ public class BizEventReporter {
 
 | 模块 | 职责 |
 |------|------|
-| `ruoyi-admin` | 启动模块，聚合全部运行时 |
-| `ruoyi-assistant` | 智能体运行时：ReActAgent、工具注册、AGUI 事件 |
+| `ruoyi-admin` | 启动模块，聚合全部运行时；首启建 owner（`/auth/bootstrap`） |
+| `ruoyi-assistant` | 智能体运行时：ReActAgent、工具注册、AGUI 事件；市场里的技能包 / 连接器处理器 |
 | `ruoyi-assistant-spi` | 业务工具 SPI 契约 |
 | `ruoyi-ai-billing` | AI 计费：供应商配置、钱包、积分、价格 |
 | `ruoyi-profile-engine` | 画像引擎（配套）：事件源、维度计算、快照版本化 |
 | `ruoyi-mission` | 内置 Demo：任务/提交/审核/通知/画像事件 |
-| `ruoyi-system` | 平台基座：用户/租户/部门/角色/菜单/字典 |
+| `ruoyi-system` | 平台基座：用户/租户/部门/角色/菜单/字典；平台转向共享件（模块闸、部署形态、强制改密）+ 扩展市场 |
 | `ruoyi-file-security` / `ruoyi-risk` / `ruoyi-job` | 文件安全、风控、调度 |
+
+## 平台形态与模块开关
+
+一个安装包，两种产品并存：
+
+- **业务模块按开关启用**：画像 / 计费 / 风控 / 任务 / 文件安全五块都编在同一个包里，新装默认全关、只留核心；在「智能体工作台 → 业务模块」按需打开。关掉的模块连超管也进不去（接口直接拒绝，`body.code=403`、`errorCode=MODULE_DISABLED`；菜单不进路由），开关即时生效、不重启、不删数据；每次开关有审计，可恢复到上次「全部关闭」之前的组合（之后再改过就需手动重开）。老库升级按现有授权回填开关状态。
+- **三种部署形态**：Solo（单人）/ Shared（小团队）/ Org（组织），只决定展示哪些管理入口，不换代码、不迁数据。新装预选 Solo，由首启向导确认；升级随时可做，回退逐级检查（成员数、租户数、owner 之外的角色，按目标形态该查的都满足才放行）。
+- **两个完整产品并存**：智能体工作台是默认首页（`/agent`），企业后台整套保留，两边右上角一键互切。
 
 ## 使用说明
 
 ### 工作台入口
 
-登录后从左侧「AI 助手」进入，或用 `/agent` 直达。工作台有三个一级入口：
+登录后，有工作台权限的账号默认落在智能体工作台（`/agent`），其余账号落企业后台；企业后台整套保留，从右上角切换。工作台左栏除会话列表外有四组入口：
 
-- **会话**：多会话历史、上下文用量、工具调用明细；`@` 带文件、`/` 调技能与命令
-- **自动化**：写一句要它做什么、选个时间，到点只读跑一轮
-- **设置**：常规手感、技能与工具清单、MCP 服务、审计与用量
+- **能力**：技能 / 工具 / MCP / 自动化；前三个就地打开能力中心分节
+- **业务**：业务模块（`N / 5`）；开关只对 owner 或平台管理员开放，成员只读并可复制申请话术。待审文件入口按文件审核权限出现，文件安全模块关着也保留
+- **扩展**：扩展市场（技能包 / 连接器 / 主题；连接器只由超管安装）；卸载保留数据
+- **管理**：模型与钥匙 / 用量与限额 / 系统设置；成员、租户、套餐、权限矩阵、审计按部署形态与身份收放
+
+工作台设置页的「外观」节可选色板（暖纸亮 / 暖纸暗 / 冷灰亮）；**色板只作用于智能体工作台**，企业后台与登录页保持原样。浅色 / 深色仍是全站共用的开关。
 
 <details>
 <summary><b>抽屉模式 · 写操作确认截图 · 内置 Demo 状态机</b></summary>
@@ -628,13 +646,13 @@ public class BizEventReporter {
   </picture>
 </p>
 
-执行基线 `05_demo_data.optional.sql` 后可直接看到一条演示任务；跳过时 Demo 页为空，可自行创建任务体验。
+手工加载可选演示数据 `05_demo_data.optional.sql` 后可直接看到一条演示任务；跳过时 Demo 页为空，可自行创建任务体验。
 
 </details>
 
 ## 更多界面
 
-管理端负责「配能力、定门槛、看账」，和工作台是分开的两件事：
+管理端负责「配能力、定门槛、看账」，和工作台是分开的两件事。更新日志由数据库驱动：超管先存草稿，发布后目标租户的管理员收到通知；普通角色只读「已发布且推送名单含本租户」的版本。
 
 <details>
 <summary><b>管理端与能力中心 6 张截图</b>（技能库 / 能力与权限 / 总览 / 额度 / 工具清单 / MCP）</summary>
@@ -748,7 +766,7 @@ README 的插图与锚点有独立门禁：`node scripts/check-readme-visuals.mj
 
 README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆盖 01–12（1440×900、亮色、同一套演示数据）；06a 与 13–29 为手工截取或早期录屏。改版后先重跑脚本 01–12，再逐张核对未覆盖的图。
 
-## 内置账号
+## 演示账号（仅演示库）
 
 | 账号 | 密码 | 角色 |
 |------|------|------|
@@ -757,8 +775,8 @@ README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆�
 | user002 | admin123 | 成员 |
 | user003 | admin123 | 成员 |
 
-> 这组演示账号**不在生产基线里**：只有手工加载 `deploy/sql/initdb/05_demo_data.optional.sql`
-> （或跑演示种子脚本）后才会出现。生产首装用「首次启动」页建 owner。
+> 这组演示账号**不在生产基线里**：只有手工加载 `backend/script/sql/baseline/05_demo_data.optional.sql`
+> （Docker 部署用 `deploy/sql/initdb/05_demo_data.optional.sql`）后才会出现。生产首装用「首次启动」页建 owner。
 
 ## 文档导航
 
