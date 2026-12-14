@@ -2,6 +2,7 @@ package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
+import com.smartdock.assistant.domain.model.McpServer;
 import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
@@ -141,7 +142,7 @@ public class AssistantToolGateController extends BaseController {
      * 以前这里自己写「没配 = 成员」，B2 把没配收紧成仅管理员后矩阵页没跟——活体实测同一个外部服务，
      * 成员清单写「管理员限定」、矩阵页写「成员及以上」，顶部还提示「高危能力对全员开放」。</p>
      */
-    static ToolGateRow mcpRow(com.smartdock.assistant.domain.model.McpServer s, Map<String, String> gate) {
+    static ToolGateRow mcpRow(McpServer s, Map<String, String> gate) {
         String key = "mcp:" + s.getServerName();
         String override = gate == null ? null : gate.get(key);
         return new ToolGateRow(

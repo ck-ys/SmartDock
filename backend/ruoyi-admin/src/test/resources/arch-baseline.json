@@ -135,7 +135,7 @@
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantToolGateController.java|com.smartdock.assistant.engine.core.AssistantSkillGateMiddleware|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantToolGateController.java|com.smartdock.assistant.engine.core.DatabaseSkillRepository|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantToolGateController.java|com.smartdock.assistant.engine.core.SkillAssets|4",
-    "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantToolGateController.java|com.smartdock.assistant.engine.tools.ToolIdentity|6",
+    "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantToolGateController.java|com.smartdock.assistant.engine.tools.ToolIdentity|3",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantToolGateController.java|com.smartdock.assistant.service.McpServerConfigService|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantToolGateController.java|java.util.HashMap|1",
     "ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantToolGateController.java|java.util.stream.Collectors|1",
