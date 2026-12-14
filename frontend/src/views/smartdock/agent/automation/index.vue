@@ -49,7 +49,7 @@
           :aria-pressed="filter === f.key"
           @click="filter = f.key"
         >
-          {{ f.label }}<template v-if="f.key !== 'ALL'"> {{ countOf(f.key) }}</template>
+          {{ f.label }}<span v-if="f.key !== 'ALL'" class="chip-n">{{ countOf(f.key) }}</span>
         </button>
         <span class="auto-quota">共 {{ ownCount }} / {{ maxPerUser }} 条自建</span>
       </div>
@@ -136,7 +136,7 @@
         </div>
         <div class="tpl-grid">
           <button v-for="t in templates" :key="t.key" class="tpl-card" type="button" @click="goTemplate(t.key)">
-            <span class="tpl-tile" aria-hidden="true">{{ t.title.slice(0, 1) }}</span>
+            <span class="tpl-tile" aria-hidden="true"><IconSpan :name="tplIcon(t.key)" :size="15" /></span>
             <span class="tpl-body">
               <b>{{ t.title }}</b>
               <span class="tpl-desc">{{ t.desc }}</span>
@@ -272,6 +272,12 @@ function onDocClick(e: MouseEvent) {
   if (!(e.target as HTMLElement).closest?.('.create-drop')) {
     createOpen.value = false;
   }
+}
+
+/** 模板卡图标（ZCode 口径：单色线性图标，不再拿标题首字当图标） */
+const TPL_ICON: Record<string, string> = { weekly: 'file', overdue: 'alarm', digest: 'clipboard', docsync: 'repeat' };
+function tplIcon(key: string): string {
+  return TPL_ICON[key] ?? 'file';
 }
 
 function templateTimeText(t: AutomationTemplate): string {

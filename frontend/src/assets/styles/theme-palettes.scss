@@ -399,7 +399,7 @@ html[data-palette='warm'] .scene-grid {
 }
 
 /* 标题字体只给「展示级标题」：工作台进门大标题、首启向导标题；副标题 / 卡片标题 / 表格 / 正文不动 */
-html[data-palette='warm'] :is(.ag-h1, .setup-head h1) {
+html[data-palette='warm'] :is(.ag-h1, .setup-head h1, .nmg-h1) {
   font-family: var(--app-font-display);
 }
 
@@ -449,6 +449,58 @@ body .agent-ws .dpn-act {
 html[data-palette='warm'] .el-button--danger:not(.is-plain, .is-text, .is-link) {
   --el-button-hover-bg-color: var(--el-color-danger-dark-2);
   --el-button-hover-border-color: var(--el-color-danger-dark-2);
+}
+
+/* 工作台动作色 = 文字色（Q13 / ZCode 口径）：/agent 路径上的 Element 主按钮（含挂到 body 的确认弹窗）
+   统一墨色实心，与自绘 .btn-primary 同一副面孔；只认 html[data-palette]（只在 /agent 挂），旧后台不挂、原样。
+   theme-framed.scss 的 .el-button--primary:hover 直接写死 background-color: var(--app-primary-hover)，
+   只改变量够不着，所以这里直接给属性；悬停用 opacity 0.9 与自绘墨色按钮一致。 */
+html[data-palette='warm'] .el-button--primary:not(.is-plain, .is-text, .is-link),
+html[data-palette='cool'] .el-button--primary:not(.is-plain, .is-text, .is-link) {
+  --el-button-bg-color: var(--app-text);
+  --el-button-border-color: var(--app-text);
+  --el-button-hover-bg-color: var(--app-text);
+  --el-button-hover-border-color: var(--app-text);
+  --el-button-active-bg-color: var(--app-text);
+  --el-button-active-border-color: var(--app-text);
+  --el-button-text-color: var(--app-surface);
+  --el-button-hover-text-color: var(--app-surface);
+  --el-button-active-text-color: var(--app-surface);
+  background-color: var(--app-text);
+  border-color: var(--app-text);
+  color: var(--app-surface);
+}
+html[data-palette='warm'] .el-button--primary:not(.is-plain, .is-text, .is-link):hover,
+html[data-palette='cool'] .el-button--primary:not(.is-plain, .is-text, .is-link):hover {
+  background-color: var(--app-text);
+  border-color: var(--app-text);
+  color: var(--app-surface);
+  opacity: 0.9;
+}
+/* 确认弹窗里的危险动作（扩展卸载 / 来源删除）：Element 给按钮挂的是 el-button--primary 再追加 el-button--danger，
+   上一条变量规则够不着；这里把暖纸两套改成真正的危险色（静态 9.16 / 6.13、悬停 11.50 / 8.46 均 ≥ 4.5:1）。
+   冷灰沿用既有口令并保留已知限制，不在这里改。 */
+html[data-palette='warm'] .el-button--primary.el-button--danger:not(.is-plain, .is-text, .is-link) {
+  --el-button-bg-color: var(--el-color-danger);
+  --el-button-border-color: var(--el-color-danger);
+  --el-button-text-color: var(--el-color-white);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-active-text-color: var(--el-color-white);
+  background-color: var(--el-color-danger);
+  border-color: var(--el-color-danger);
+  color: var(--el-color-white);
+}
+html[data-palette='warm'] .el-button--primary.el-button--danger:not(.is-plain, .is-text, .is-link):hover {
+  background-color: var(--el-color-danger-dark-2);
+  border-color: var(--el-color-danger-dark-2);
+  color: var(--el-color-white);
+  opacity: 1;
+}
+
+/* 冷灰亮下工作台主色悬停底：theme-framed 的 #4983ed 比基色 #2f6feb 还亮（白字 3.65:1，多审终审 P2-2）。
+   只在工作台里补一条压深的：#2d6be0 白字 4.89:1，仍在基色 4.57 与按下 5.42 之间；theme-framed 与旧后台不动。 */
+html[data-palette='cool']:not(.dark) {
+  --app-primary-hover: #2d6be0;
 }
 
 /* 冷灰亮下工作台左栏的分组名与计数：最淡档 #667085 压在侧栏的凸起底 #f0f0f0 上只有 4.37:1（多审读图量测，2026-12-14）。

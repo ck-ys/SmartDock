@@ -319,9 +319,10 @@ onMounted(() => {
   flex: none;
 }
 .dep-badge--current {
+  /* 「当前 · Solo」页头徽章与卡内 is-current 同一副面孔：中性选中底，绿色留给真正的成功语义 */
   border-color: transparent;
-  background: var(--ok-bg);
-  color: var(--ok);
+  background: var(--app-active);
+  color: var(--text);
 }
 .dep-badge.is-current {
   border-color: transparent;
@@ -357,10 +358,11 @@ onMounted(() => {
   gap: 8px;
   margin: 16px 0 18px;
   padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--el-color-warning) 35%, transparent);
+  /* 静态规则说明走中性凸起底（ZCode 红线：语义色不做非语义装饰），警告色只留给真正的警告与徽标 */
+  border: 1px solid var(--bd);
   border-radius: 8px;
-  background: var(--warn-bg);
-  color: var(--warn-text);
+  background: var(--app-raised);
+  color: var(--text-2);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -383,7 +385,8 @@ onMounted(() => {
   box-sizing: border-box;
 }
 .dep-card.is-current {
-  border: 2px solid var(--app-accent);
+  /* 当前卡用墨色描边强调（ZCode 选中 = 黑边，不拿色板主色画框）；工作台动作色 = 文字色（Q13） */
+  border: 2px solid var(--acc);
   padding: 15px;
 }
 .dep-card-head {
@@ -442,7 +445,8 @@ onMounted(() => {
 .dep-btn--primary:hover:not(:disabled) {
   border-color: var(--acc);
   color: var(--acc-txt);
-  filter: brightness(1.12);
+  /* 悬停与 modules / market 的墨色主按钮同一手法（opacity 0.9），不再用 filter 提亮 */
+  opacity: 0.9;
 }
 .dep-btn:disabled {
   opacity: 0.45;

@@ -36,9 +36,18 @@
       </template>
 
       <div class="side-body">
+        <!-- 工作台空态（ZCode 口径）：一枚线性图标 + 一句说明，不用 Element 默认 3D 纸盒；
+             会话页（variant=session）仍走原 el-empty，双宿主互不影响 -->
+        <div
+          v-if="variant === 'agent' && !loading && grouped.length === 0 && archived.length === 0"
+          class="ag-side-empty"
+        >
+          <IconSpan name="message" :size="18" />
+          <p>{{ kw.trim() ? `没有匹配「${kw.trim()}」的会话` : '还没有会话——点上面「新任务」开始' }}</p>
+        </div>
         <el-empty
-          v-if="!loading && grouped.length === 0 && archived.length === 0"
-          :description="kw.trim() ? `没有匹配「${kw.trim()}」的会话` : variant === 'agent' ? '还没有会话——点上面「新任务」开始' : '还没有会话——点「新会话」开始'"
+          v-else-if="!loading && grouped.length === 0 && archived.length === 0"
+          :description="kw.trim() ? `没有匹配「${kw.trim()}」的会话` : '还没有会话——点「新会话」开始'"
           :image-size="64"
         />
         <!-- 平台转向 Q5（2026-12-14）：agent 壳的会话默认只列最近 3 条、不分今天昨天（板图 mock-home 的「会话」一组）；
@@ -1908,6 +1917,21 @@ defineExpose({
       overflow-y: auto;
       padding: 0 8px 10px;
     }
+    /* 工作台空的会话列表（ZCode 口径：线性图标 + 一行字，不加插画不加底色） */
+    .ag-side-empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 26px 12px 14px;
+      color: var(--dcs-text-placeholder);
+      font-size: 12px;
+      text-align: center;
+
+      p {
+        margin: 0;
+      }
+    }
   }
 
   /* Q5-1（2026-12-11）：工作台独立壳——整页平铺，左栏贴窗口边、主区不再套一张带边框的白卡。
@@ -1958,7 +1982,7 @@ defineExpose({
     align-items: center;
     gap: 5px;
     width: 100%;
-    padding: 10px 6px 4px;
+    padding: 10px 8px 4px;
     border: 0;
     background: none;
     font-family: inherit;

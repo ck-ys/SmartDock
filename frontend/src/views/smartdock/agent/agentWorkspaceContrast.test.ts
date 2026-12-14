@@ -197,3 +197,34 @@ describe('主色实心按钮的悬停底：暖纸两套都不低于 4.5:1', () =
     });
   }
 });
+
+describe('确认弹窗的复合危险按钮（暖纸）与冷灰亮主色悬停补丁（2026-12-15 多审终审 P2-1 / P2-2）', () => {
+  it('暖纸两套：el-button--primary.el-button--danger 静态 / 悬停都对得上字色，且静态与悬停都不低于 4.5:1', () => {
+    const palettes = read(PALETTE);
+    expect(palettes).toMatch(
+      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link\)\s*\{/
+    );
+    expect(palettes).toMatch(
+      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link\):hover\s*\{/
+    );
+    for (const [title, head] of [
+      ['暖纸亮', "html[data-palette='warm'] {"],
+      ['暖纸暗', "html[data-palette='warm'].dark {"]
+    ] as Array<[string, string]>) {
+      const css = ruleBlock(palettes, head);
+      const white = /(?:^|\s)--el-color-white\s*:/.test(css) ? themeColor(css, '--el-color-white') : '#ffffff';
+      const danger = contrast(themeColor(css, '--el-color-danger'), white);
+      expect(danger, `${title}：危险实心按钮静止底上只有 ${danger.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+      const hover = contrast(themeColor(css, '--el-color-danger-dark-2'), white);
+      expect(hover, `${title}：危险实心按钮悬停底上只有 ${hover.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('冷灰亮：工作台里补一条压深的 --app-primary-hover（白字 ≥ 4.5:1），不动 theme-framed', () => {
+    const palettes = read(PALETTE);
+    const rule = palettes.match(/html\[data-palette='cool'\]:not\(\.dark\)\s*\{\s*--app-primary-hover:\s*(#[0-9a-fA-F]{6});\s*\}/);
+    expect(rule, '找不到 html[data-palette=\'cool\']:not(.dark) 的 --app-primary-hover 补丁').not.toBeNull();
+    const ratio = contrast(rule![1], '#ffffff');
+    expect(ratio, `冷灰亮：悬停底 ${rule![1]} 上白字只有 ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+  });
+});

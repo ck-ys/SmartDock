@@ -821,10 +821,11 @@ onMounted(async () => {
   gap: 8px;
   margin-top: 14px;
   padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--el-color-warning) 35%, transparent);
+  /* 静态说明条走中性凸起底（ZCode 红线：语义色不做非语义装饰），警告色只留给真正的警告与徽标 */
+  border: 1px solid var(--bd);
   border-radius: 8px;
-  background: var(--el-color-warning-light-9);
-  color: var(--el-color-warning);
+  background: var(--well);
+  color: var(--text-2);
   font-size: 12px;
 }
 
@@ -874,7 +875,7 @@ onMounted(async () => {
 }
 .mod-thead {
   padding: 10px 14px;
-  background: var(--well);
+  /* 表头裸行化：一条细分隔线就够（ZCode 表格克制，不铺灰底） */
   border-bottom: 1px solid var(--bd-soft);
   color: var(--mut);
   font-size: 12px;
@@ -1044,13 +1045,6 @@ onMounted(async () => {
 .mod-audit-table th {
   color: var(--mut);
   font-weight: 500;
-  background: var(--well);
-}
-
-.mod-audit-table th {
-  color: var(--mut);
-  font-weight: 500;
-  background: var(--well);
 }
 
 /* 确认框内容（弹窗 slot 内容编译在本组件作用域，scoped 样式生效；

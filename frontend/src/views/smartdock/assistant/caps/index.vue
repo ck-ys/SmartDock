@@ -755,6 +755,12 @@ onMounted(async () => {
     font-variant-numeric: tabular-nums;
   }
 }
+/* 智能体工作台主区里（.caps--embedded）：分类导航裸列化——去外框去底色，
+   悬停 / 选中底保留（ZCode 左栏克制、工具行裸行）；旧后台 /ai/assistant-caps 不受影响 */
+.caps--embedded .caps-nav {
+  border-color: transparent;
+  background: transparent;
+}
 .caps-main {
   min-width: 0;
 }

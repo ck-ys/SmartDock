@@ -458,15 +458,16 @@ html.dark .agent-ws {
   color: var(--text);
   font-weight: 500;
 }
+/* 顶栏按钮 ZCode 口径：ghost（无边框、28px 高、hover 才浮一层底），降低顶栏描边密度 */
 .tb-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--bd);
-  border-radius: 8px;
-  background: var(--panel);
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--dcs-radius-md);
+  background: transparent;
   color: var(--mut);
   font-family: inherit;
   font-size: 12px;
@@ -475,8 +476,8 @@ html.dark .agent-ws {
   cursor: pointer;
 }
 .tb-btn:hover {
+  background: var(--app-raised);
   color: var(--text);
-  border-color: var(--text);
 }
 /* ≤480：品牌 + 「历史会话」+「企业后台」已经占满一行，子页名让位（页面自己有大标题）；
    2026-12-14 真机 390 目检：品牌折成「智能体工作 / 台」、按钮文字折成两行 */

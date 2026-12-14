@@ -139,7 +139,7 @@ function go(row: AgentNavRow) {
 
 <style lang="scss" scoped>
 /* 圆角 8、14px 沿用积木里原 .ag-nav（工作台 Q5 基准）；行高 30px、选中底与左条走色板令牌（见 .asn-row.on）。
-   组头与积木的 .grp 分组头同一档（小字、左缩进 6），所以组头比下面的图标略靠左——板图 mock-home 就是这样。 */
+   组头与行同一条左对齐线（8px，ZCode 侧栏统一 px-2），不再比下面的图标靠左。 */
 .asn {
   display: flex;
   flex-direction: column;
@@ -148,7 +148,7 @@ function go(row: AgentNavRow) {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 10px 6px 4px;
+  padding: 10px 8px 4px;
   font-size: 12px;
   color: var(--dcs-text-placeholder);
   user-select: none;

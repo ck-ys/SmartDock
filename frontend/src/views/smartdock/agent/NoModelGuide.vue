@@ -111,11 +111,11 @@ const buttons = computed(() => {
 }
 .nmg-h1 {
   margin: 0;
-  /* 页面级标题 26px（本仓字号六档里的最大一档，与原进门标题同档） */
-  font-size: 26px;
-  line-height: 32px;
+  /* 与工作台进门主标题同档（34px 展示级；暖纸两套由 theme-palettes 挂衬线，冷灰保持无衬线） */
+  font-size: var(--dcs-font-display);
+  line-height: 44px;
   font-weight: 500;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.02em;
 }
 .nmg-sub {
   margin: 8px 0 0;
@@ -143,7 +143,8 @@ const buttons = computed(() => {
     height: 32px;
     padding: 0 12px 0 6px;
     border: 1px solid var(--bd);
-    border-radius: 999px;
+    /* 与同页技能 chip 同一圆角档（8px），不再和 999px 胶囊混用 */
+    border-radius: 8px;
     background: var(--panel);
 
     &.cur {
@@ -257,6 +258,12 @@ const buttons = computed(() => {
 .nmg-btn.sm {
   height: 32px;
   padding: 0 12px;
+}
+@media (max-width: 992px) {
+  .nmg-h1 {
+    font-size: 20px;
+    line-height: 26px;
+  }
 }
 @media (max-width: 600px) {
   .nmg-c-bar {

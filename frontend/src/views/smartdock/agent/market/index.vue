@@ -97,7 +97,9 @@
             <p class="mkt-card-sum">{{ it.summary }}</p>
             <div class="mkt-tags">
               <span class="mkt-tag kind">{{ kindLabel(it.kind) }}</span>
-              <span v-for="tg in it.tags" :key="tg" class="mkt-tag">{{ tg }}</span>
+              <!-- 目录数据里连接器 / 主题的第一个 tag 就是类型词（official-catalog.json），
+                   类型徽章旁边再渲染一遍就成「连接器 连接器 …」，展示层过滤掉与类型同名的 tag -->
+              <span v-for="tg in cardTags(it)" :key="tg" class="mkt-tag">{{ tg }}</span>
             </div>
             <p v-if="actionOf(it).note" class="mkt-note">{{ actionOf(it).note }}</p>
             <div class="mkt-foot">
@@ -238,6 +240,12 @@ const busyKey = ref<string>('');
 
 function actionOf(item: MarketItem) {
   return cardAction(item);
+}
+
+/** 卡片标签行：类型已单独有徽章，tags 里与类型同名的词不再重复一遍（纯展示过滤，不动数据） */
+function cardTags(item: MarketItem): string[] {
+  const kind = kindLabel(item.kind);
+  return item.tags.filter((t) => t !== kind);
 }
 
 /** 状态徽标的色调：启用绿、可更新 / 不兼容 / 来源已删警示、停用中性灰 */

@@ -424,6 +424,15 @@
   color: var(--text);
   font-weight: 600;
 }
+.chip-n {
+  margin-left: 5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+  font-weight: 400;
+}
+.chip.on .chip-n {
+  color: var(--mut);
+}
 .auto-quota {
   margin-left: auto;
   font-size: 12px;

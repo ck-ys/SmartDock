@@ -35,7 +35,9 @@
         <button class="rvi-btn" type="button" @click="reload">重试</button>
       </div>
 
-      <div v-else-if="rows.length === 0" class="rvi-state">
+      <!-- 空态比错误态更轻：虚线框 + 一枚收件箱图标（ZCode 空态克制，不加图不加底色） -->
+      <div v-else-if="rows.length === 0" class="rvi-state rvi-state--empty">
+        <IconSpan name="inbox" :size="18" class="rvi-state-ico" />
         <b>没有待审的文件</b>
         <p>{{ EMPTY_HINT }}</p>
       </div>
@@ -500,6 +502,16 @@ html.dark .rvi-ws {
   color: var(--dcs-text-secondary);
   font-size: var(--dcs-font-base);
 }
+/* 空的收件箱是好事，视觉降一级：虚线框、更大的留白、图标淡灰居中 */
+.rvi-state--empty {
+  padding: 44px 24px;
+  border-style: dashed;
+}
+.rvi-state-ico {
+  display: inline-flex;
+  margin-bottom: 10px;
+  color: var(--dcs-text-placeholder);
+}
 .rvi-state .rvi-btn {
   margin-top: 12px;
 }
@@ -520,7 +532,7 @@ html.dark .rvi-ws {
 }
 .rvi-thead {
   padding: 10px 14px;
-  background: var(--dcs-bg-fill-light);
+  /* 表头裸行化：一条细分隔线就够（与业务模块表同口径，ZCode 表格克制） */
   border-bottom: 1px solid var(--dcs-border-color-lighter);
   color: var(--dcs-text-secondary);
   font-size: var(--dcs-font-xs);

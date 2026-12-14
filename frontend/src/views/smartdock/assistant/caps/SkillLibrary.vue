@@ -1,5 +1,5 @@
 <template>
-  <div class="cap-skill">
+  <div class="cap-skill" :class="{ 'cap-skill--ws': inWorkspace }">
     <div class="sk-head">
       <div class="sk-ttl">
         <b>技能库</b>
@@ -20,7 +20,9 @@
           :class="{ on: !newMode && activeId === row.skillId }"
           @click="confirmOpenSkill(row)"
         >
-          <i class="ski">{{ (row.displayName || row.skillId).slice(0, 1) }}</i>
+          <!-- 工作台用线性图标；旧后台 /ai/assistant-caps 保持原样（首字方块），双宿主隔离不串 -->
+          <IconSpan v-if="inWorkspace" name="book" :size="13" class="ski" />
+          <i v-else class="ski">{{ (row.displayName || row.skillId).slice(0, 1) }}</i>
           <span class="pt">{{ row.displayName || row.skillId }}</span>
           <span class="pf">{{ SOURCE_TXT[row.source] || row.source }} · {{ ROLE_TXT[row.minRole] }}</span>
           <span
@@ -35,7 +37,8 @@
           </span>
         </button>
         <button v-if="newMode" type="button" class="on">
-          <i>＋</i>
+          <IconSpan v-if="inWorkspace" name="plus" :size="13" class="ski-new" />
+          <i v-else>＋</i>
           <span class="pt">新技能（未保存）</span>
           <span class="pf">在线新增</span>
         </button>
@@ -132,8 +135,9 @@
  * 只换外层容器与标题；脏检查、保存、恢复/删除逻辑全部保留，避免两处实现漂移。
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
-import { onBeforeRouteLeave } from 'vue-router';
+import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import IconSpan from '@/components/Assistant/IconSpan.vue';
 import {
   deleteAssistantSkillAdmin,
   listAssistantSkillsAdmin,
@@ -143,6 +147,11 @@ import {
 import { skillLastUsedText } from '../admin/skillUsageText';
 
 const emit = defineEmits<{ (e: 'count', n: number): void }>();
+
+/** 挂在智能体工作台（/agent/caps，meta.agentChild）还是旧后台（/ai/assistant-caps）：
+    工作台专属的观感（墨色主按钮、裸列技能表）只在 .cap-skill--ws 作用域下生效，旧后台原样 */
+const route = useRoute();
+const inWorkspace = computed(() => route.meta.agentChild === true);
 
 const SOURCE_TXT: Record<string, string> = {
   builtin: '随版内置',
@@ -429,7 +438,11 @@ void load();
       i {
         color: var(--el-text-color-secondary);
       }
+      .ski {
+        color: var(--el-text-color-secondary);
+      }
     }
+    /* 旧后台的图标列保持原样（首字方块跨 3 行）；工作台的 book 图标另见 .ski */
     i {
       grid-row: span 2;
       font-style: normal;
@@ -440,6 +453,20 @@ void load();
     }
     i.ski {
       grid-row: span 3;
+    }
+    .ski {
+      grid-row: span 3;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--el-text-color-placeholder);
+    }
+    .ski-new {
+      grid-row: span 2;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--el-text-color-placeholder);
     }
     .pt {
       font-size: 13px;
@@ -548,6 +575,28 @@ void load();
     color: var(--el-text-color-placeholder);
   }
 }
+/* ── 智能体工作台专属观感（.cap-skill--ws，只在 /agent/caps 生效；旧后台 /ai/assistant-caps 原样）──
+   工作台口径：动作色 = 墨色（--app-text，Q13），主区里的次级列表不再套框（ZCode 裸列） */
+.cap-skill--ws .sk-acts :deep(.el-button--primary) {
+  --el-button-bg-color: var(--app-text);
+  --el-button-border-color: var(--app-text);
+  --el-button-hover-bg-color: var(--app-text);
+  --el-button-hover-border-color: var(--app-text);
+  --el-button-active-bg-color: var(--app-text);
+  --el-button-active-border-color: var(--app-text);
+  /* 暖纸暗下 --el-color-white 是墨色，墨底必须显式给纸色字，不能靠默认白 */
+  --el-button-text-color: var(--app-surface);
+  --el-button-hover-text-color: var(--app-surface);
+}
+.cap-skill--ws .sk-acts :deep(.el-button--primary:hover) {
+  opacity: 0.9; /* 与工作台自绘墨色按钮同一悬停手法 */
+}
+.cap-skill--ws .pd-toc {
+  /* 技能目录裸列化：去外框去底色，悬停 / 选中底保留（ZCode 左栏克制） */
+  border-color: transparent;
+  background: transparent;
+}
+
 @media (max-width: 900px) {
   .pd-wrap {
     grid-template-columns: 1fr;
