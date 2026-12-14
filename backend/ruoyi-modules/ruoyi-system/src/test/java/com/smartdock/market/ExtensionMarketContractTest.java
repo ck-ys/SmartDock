@@ -32,6 +32,10 @@ class ExtensionMarketContractTest {
         ExtensionToggleBo bo = MAPPER.readValue(
             "{\"extKey\":\"meeting-notes-pack\",\"enabled\":true}", ExtensionToggleBo.class);
         assertEquals(Boolean.TRUE, bo.getEnabled(), "前端发布尔，后端要按布尔收");
+
+        ExtensionToggleBo off = MAPPER.readValue(
+            "{\"extKey\":\"meeting-notes-pack\",\"enabled\":false}", ExtensionToggleBo.class);
+        assertEquals(Boolean.FALSE, off.getEnabled(), "停用发 false，也必须按布尔收（不能丢成 null / 字符串）");
     }
 
     @Test

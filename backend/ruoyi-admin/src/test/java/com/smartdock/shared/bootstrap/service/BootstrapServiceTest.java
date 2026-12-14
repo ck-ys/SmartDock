@@ -211,6 +211,92 @@ class BootstrapServiceTest {
         verify(userMapper, never()).insert(any(SysUser.class));
     }
 
+    @Test
+    void 账号长度边界_2位通过1位拒绝() {
+        ServiceException tooShort = assertThrows(ServiceException.class,
+            () -> service(TOKEN).bootstrap(bo(TOKEN, "a", "owner-pass-123")));
+        assertTrue(tooShort.getMessage().contains("2 到 30"), tooShort.getMessage());
+
+        stubSuccessPath();
+        assertEquals(200, service(TOKEN).bootstrap(bo(TOKEN, "ab", "owner-pass-123")).code(),
+            "2 位是最短合法账号，必须能建号");
+    }
+
+    @Test
+    void 账号长度边界_30位通过31位拒绝() {
+        ServiceException tooLong = assertThrows(ServiceException.class,
+            () -> service(TOKEN).bootstrap(bo(TOKEN, "a".repeat(31), "owner-pass-123")));
+        assertTrue(tooLong.getMessage().contains("2 到 30"), tooLong.getMessage());
+
+        stubSuccessPath();
+        assertEquals(200, service(TOKEN).bootstrap(bo(TOKEN, "a".repeat(30), "owner-pass-123")).code(),
+            "30 位是最长合法账号，必须能建号");
+    }
+
+    @Test
+    void 口令长度边界_8位通过7位拒绝() {
+        ServiceException tooShort = assertThrows(ServiceException.class,
+            () -> service(TOKEN).bootstrap(bo(TOKEN, "owner", "1234567")));
+        assertTrue(tooShort.getMessage().contains("8 到 30"), tooShort.getMessage());
+
+        stubSuccessPath();
+        assertEquals(200, service(TOKEN).bootstrap(bo(TOKEN, "owner", "12345678")).code(),
+            "8 位是最短合法口令，必须能建号");
+    }
+
+    @Test
+    void 口令长度边界_30位通过31位拒绝() {
+        ServiceException tooLong = assertThrows(ServiceException.class,
+            () -> service(TOKEN).bootstrap(bo(TOKEN, "owner", "p".repeat(31))));
+        assertTrue(tooLong.getMessage().contains("8 到 30"), tooLong.getMessage());
+
+        stubSuccessPath();
+        assertEquals(200, service(TOKEN).bootstrap(bo(TOKEN, "owner", "p".repeat(30))).code(),
+            "30 位是最长合法口令，必须能建号");
+    }
+
+    @Test
+    void 口令含非法字符_拒绝且不写库() {
+        ServiceException ex = assertThrows(ServiceException.class,
+            () -> service(TOKEN).bootstrap(bo(TOKEN, "owner", "owner<pass>123")));
+        assertTrue(ex.getMessage().contains("非法字符"), ex.getMessage());
+        verifyNoInteractions(userMapper);
+    }
+
+    @Test
+    void 部署行未初始化_可读报错而不是空指针() {
+        when(deploymentMapper.selectRowForUpdate()).thenReturn(null);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+            () -> service(TOKEN).bootstrap(bo(TOKEN, "owner", "owner-pass-123")));
+
+        assertTrue(ex.getMessage().contains("部署形态"), "必须说清部署形态还没初始化：" + ex.getMessage());
+        verify(userMapper, never()).insert(any(SysUser.class));
+    }
+
+    @Test
+    void 建号写库失败_可读报错且不绑角色() {
+        stubSuccessPath();
+        when(userMapper.insert(any(SysUser.class))).thenReturn(0);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+            () -> service(TOKEN).bootstrap(bo(TOKEN, "owner", "owner-pass-123")));
+
+        assertTrue(ex.getMessage().contains("创建负责人失败"), ex.getMessage());
+        verify(userRoleMapper, never()).insert(any(SysUserRole.class));
+    }
+
+    @Test
+    void 部署版本被并发修改_可读报错() {
+        stubSuccessPath();
+        when(deploymentMapper.updateMode("solo", 42L, 0L, 42L)).thenReturn(0);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+            () -> service(TOKEN).bootstrap(bo(TOKEN, "owner", "owner-pass-123")));
+
+        assertTrue(ex.getMessage().contains("并发修改"), ex.getMessage());
+    }
+
     private void stubSuccessPath() {
         when(deploymentMapper.selectRowForUpdate()).thenReturn(deploymentRow());
         when(deploymentMapper.countEnabledSuperAdmins(TENANT)).thenReturn(0L);

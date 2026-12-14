@@ -105,6 +105,22 @@ class PwdChangeRequiredInterceptorHttpTest {
     }
 
     @Test
+    void 放行清单按路径与方法配对_同路径换动词仍被拦() throws Exception {
+        when(flagService.isRequired(7L)).thenReturn(true);
+        try (MockedStatic<LoginHelper> login = Mockito.mockStatic(LoginHelper.class)) {
+            login.when(LoginHelper::isLogin).thenReturn(true);
+            login.when(LoginHelper::getUserId).thenReturn(7L);
+
+            // /auth/login 只放 POST；同一个路径换成 GET 不能借道
+            mvc.perform(get("/auth/login"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(403))
+                .andExpect(jsonPath("$.data.errorCode").value("PWD_CHANGE_REQUIRED"));
+        }
+        verify(flagService).isRequired(7L);
+    }
+
+    @Test
     void 非接口处理器直接放行() {
         PwdChangeRequiredInterceptor interceptor = new PwdChangeRequiredInterceptor(flagService);
         boolean pass = interceptor.preHandle(
@@ -145,6 +161,12 @@ class PwdChangeRequiredInterceptorHttpTest {
 
         @PostMapping("/auth/login")
         public R<Void> login() {
+            return R.ok();
+        }
+
+        /** 同一路径的 GET 样本：用来证明放行清单按「路径 + 方法」配对，换动词不能借道。 */
+        @GetMapping("/auth/login")
+        public R<Void> loginGet() {
             return R.ok();
         }
 

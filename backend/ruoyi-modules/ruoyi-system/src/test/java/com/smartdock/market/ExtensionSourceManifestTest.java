@@ -196,10 +196,12 @@ class ExtensionSourceManifestTest {
 
     @Test
     void 清单里写请求头_拒绝() {
+        String secret = "Bearer fake-r1b1";
         ServiceException e = assertThrows(ServiceException.class,
             () -> ExtensionManifestValidator.parseManifest(connectorManifest(
-                "https://mcp.example.com/mcp", ",\"headers\":{\"Authorization\":\"Bearer fake-r1b1\"}")));
+                "https://mcp.example.com/mcp", ",\"headers\":{\"Authorization\":\"" + secret + "\"}")));
         assertTrue(e.getMessage().contains("请求头"), e.getMessage());
+        assertFalse(e.getMessage().contains(secret), "报错信息不能回显清单里的请求头密钥：" + e.getMessage());
     }
 
     @Test

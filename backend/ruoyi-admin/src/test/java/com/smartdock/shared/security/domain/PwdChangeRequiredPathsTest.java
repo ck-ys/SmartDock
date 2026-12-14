@@ -56,4 +56,19 @@ class PwdChangeRequiredPathsTest {
         assertFalse(PwdChangeRequiredPaths.isExempt("GET", "/auth/login"));
         assertFalse(PwdChangeRequiredPaths.isExempt("GET", "/fixture/business"));
     }
+
+    @Test
+    void 路径与方法要配对_同路径换动词不能借道() {
+        assertFalse(PwdChangeRequiredPaths.isExempt("GET", "/system/user/profile/updatePwd"));
+        assertFalse(PwdChangeRequiredPaths.isExempt("POST", "/system/user/profile/updatePwd"));
+        assertFalse(PwdChangeRequiredPaths.isExempt("PUT", "/auth/login"));
+        assertFalse(PwdChangeRequiredPaths.isExempt("DELETE", "/auth/tenant/list"));
+    }
+
+    @Test
+    void 空方法或空路径一律拒绝() {
+        assertFalse(PwdChangeRequiredPaths.isExempt(null, "/auth/login"));
+        assertFalse(PwdChangeRequiredPaths.isExempt("POST", null));
+        assertFalse(PwdChangeRequiredPaths.isExempt(null, null));
+    }
 }

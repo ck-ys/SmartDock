@@ -53,6 +53,9 @@ describe('F-2 / F-5 前后端契约对齐（读源码断言）', () => {
     expect(source).not.toContain('demo.weekly');
     expect(source).toContain('未装为 null / undefined');
     expect(source).toMatch(/builtin: boolean/);
+    // 启停契约是布尔（true=启用 / false=停用），不能再退回 "0"/"1" 字符串
+    expect(source).toMatch(/enabled\?: boolean/);
+    expect(source).toContain('true 启用 / false 停用');
   });
 
   it('F-5 连接器详情把「地址」改叫「服务主机」，值只给协议 + 主机', () => {

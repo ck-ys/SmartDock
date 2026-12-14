@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FILE_REVIEW_PAGE_PATH } from './reviewInboxActions';
+import { INBOX_PATH } from '../agentNav';
 
 /**
  * F-6 接线守卫（读源码断言；node 环境没有 DOM，.vue 里的接线测不了行为）。
@@ -26,5 +27,19 @@ describe('F-6 去完整页面接线', () => {
     const page = fs.readFileSync(path.join(HERE, 'index.vue'), 'utf8');
     expect(page).toContain('record.path === FILE_REVIEW_PAGE_PATH');
     expect(page).not.toContain("'/fileReview'");
+  });
+});
+
+describe('F4 收件箱路由接线', () => {
+  it('/agent 的子路由里有 review-inbox，且指向收件箱页组件', () => {
+    const routerSource = fs.readFileSync(path.join(SRC, 'router/index.ts'), 'utf8');
+    expect(routerSource).toContain("path: 'review-inbox'");
+    expect(routerSource).toContain('@/views/smartdock/agent/reviewInbox/index.vue');
+  });
+
+  it('左栏入口常量与路由地址一致：/agent/review-inbox', () => {
+    expect(INBOX_PATH).toBe('/agent/review-inbox');
+    const routePath = INBOX_PATH.replace('/agent/', '');
+    expect(routePath).toBe('review-inbox');
   });
 });

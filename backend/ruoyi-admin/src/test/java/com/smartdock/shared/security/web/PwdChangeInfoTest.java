@@ -74,6 +74,7 @@ class PwdChangeInfoTest {
             assertFlags("1", CHANGED_HASH, true, false, "管理员刚重置过：要改密，但密码已不是出厂值");
             assertFlags("0", DEFAULT_HASH, false, true, "老库演示账号：只软提示");
             assertFlags("0", CHANGED_HASH, false, false, "普通已改密账号：两个都不出现");
+            assertFlags(null, CHANGED_HASH, false, false, "旧库标记为空：不能当 1 处理，只按放行");
         }
     }
 

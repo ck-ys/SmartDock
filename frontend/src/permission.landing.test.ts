@@ -62,6 +62,7 @@ vi.mock('element-plus/es', () => ({ ElMessage: { error: vi.fn() } }));
 
 import router from '@/router';
 import '@/permission';
+import { BusinessError } from '@/utils/businessError';
 
 const AGENT_PERMISSION = 'agentws:workspace:use';
 
@@ -128,5 +129,36 @@ describe('根路径落到哪个首页（真路由表 + 真守卫）', () => {
     signedInAs([AGENT_PERMISSION]);
     await router.push('/index');
     expect(router.currentRoute.value.path).toBe('/index');
+  });
+});
+
+describe('首登被强制改密挡住时的路由守卫（平台转向 2026-12-14）', () => {
+  it('getRouters 回 403 + PWD_CHANGE_REQUIRED → 导航取消，不抛未处理异常', async () => {
+    justLoggedInAs([AGENT_PERMISSION]);
+    mocks.permissionStore.generateRoutes.mockRejectedValueOnce(
+      new BusinessError(403, '请先修改密码后再继续', { errorCode: 'PWD_CHANGE_REQUIRED' })
+    );
+    const before = router.currentRoute.value.fullPath;
+
+    const failure = await router.push('/agent');
+
+    expect(failure).toBeTruthy();
+    expect(router.currentRoute.value.fullPath).toBe(before);
+  });
+
+  it('同样是 403，但 errorCode 不是 PWD_CHANGE_REQUIRED → 仍然向上抛，不吞别的错误', async () => {
+    justLoggedInAs([AGENT_PERMISSION]);
+    mocks.permissionStore.generateRoutes.mockRejectedValueOnce(
+      new BusinessError(403, '没有菜单权限', { errorCode: 'FORBIDDEN' })
+    );
+
+    await expect(router.push('/agent')).rejects.toThrow('没有菜单权限');
+  });
+
+  it('普通异常（网络 / 后端 500）→ 仍然向上抛', async () => {
+    justLoggedInAs([AGENT_PERMISSION]);
+    mocks.permissionStore.generateRoutes.mockRejectedValueOnce(new Error('getRouters 炸了'));
+
+    await expect(router.push('/agent')).rejects.toThrow('getRouters 炸了');
   });
 });
