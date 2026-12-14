@@ -550,19 +550,22 @@ onMounted(() => {
 /* 与工作台同一套令牌：中性灰底、白面板、1px 边、圆角 8/10、无阴影。
    尺寸照板里已过审的 A3 1:1 模拟：顶栏 48 / 子导航 264 / 列表 360 / 行 50 / 字号 11-20。 */
 .set-ws {
-  --bd: #e6e8ec;
-  --bd-soft: #eef0f3;
-  --bg: #f6f7f9;
-  --panel: #ffffff;
-  --text: #1f2328;
-  --text-2: #3f4248;
-  --mut: #6b7078;
-  --faint: #9aa0a8;
-  --fill: #e9ebef;
-  --hover: #f2f3f5;
-  --well: #fafbfc;
-  --acc: #1f2328;
-  --acc-txt: #ffffff;
+  /* 本地色槽只做语义别名：值全部指向全局令牌，暖纸 / 冷灰 × 明暗自动跟。
+     文字三档：--text-2 次级 / --mut 说明 / --faint 最淡（占位级，纸底与面板底都 ≥ 4.5:1）。
+     动作色 --acc 是墨色不是色板主色：工作台动作色 = 文字色（Q13），蓝 / 陶土留给选中态与链接。 */
+  --bd: var(--app-border);
+  --bd-soft: var(--app-rule);
+  --bg: var(--app-ground);
+  --panel: var(--app-surface);
+  --text: var(--app-text);
+  --text-2: var(--app-muted);
+  --mut: var(--app-faint);
+  --faint: var(--el-text-color-placeholder);
+  --fill: var(--app-raised);
+  --hover: var(--app-raised);
+  --well: var(--app-raised);
+  --acc: var(--app-text);
+  --acc-txt: var(--app-surface);
   --app-chrome: 0px;
   height: 100vh;
   height: 100dvh;
@@ -573,24 +576,9 @@ onMounted(() => {
   font-size: 13px;
   line-height: 1.45;
 }
-html.dark .set-ws {
-  --bd: #2b2d31;
-  --bd-soft: #26282c;
-  --bg: #0f1113;
-  --panel: #191b1e;
-  --text: #e9ebee;
-  --text-2: #c7cbd1;
-  --mut: #9ba1a9;
-  --faint: #7c828a;
-  --fill: #2a2d31;
-  --hover: #22252a;
-  --well: #1e2125;
-  --acc: #e9ebee;
-  --acc-txt: #17191c;
-}
 
-/* Q5-1（2026-12-11）：本页唯一一个 EP 主按钮（记忆节的「去记忆页」）跟随本页黑主色，
-   不再露 Element 主题蓝；其余控件不动（本批只跟令牌，不改布局）。
+/* Q5-1（2026-12-11）：本页唯一一个 EP 主按钮（记忆节的「去记忆页」）跟随本页墨色主色
+   （--acc，令牌随色板与明暗走），不再露 Element 默认蓝；其余控件不动（本批只跟令牌，不改布局）。
    只覆盖 CSS 变量不够：theme-framed.scss 的 `.el-button--primary.is-plain` 直接写
    color / border-color，优先级压过变量继承——这里直接给属性和 hover 态，且选择器多一层
    `.set-ws` 作用域，稳定压住全局规则（批2 审查 P1-1）。 */
@@ -756,7 +744,7 @@ html.dark .set-ws {
     outline-offset: 2px;
   }
   &.on {
-    background: var(--fill);
+    background: var(--app-active);
     color: var(--text);
     font-weight: 500;
   }
@@ -960,7 +948,7 @@ html.dark .set-ws {
     &.on {
       background: var(--panel);
       color: var(--text);
-      box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+      box-shadow: 0 1px 2px color-mix(in srgb, var(--app-text) 8%, transparent);
     }
     &:focus-visible {
       outline: 2px solid var(--text);
@@ -976,8 +964,10 @@ html.dark .set-ws {
   line-height: 1.6;
   color: var(--mut);
 }
+/* palette-preview:fixed-begin */
 /* ---- 外观：色板三预设卡（2026-12-14 从旧后台「外观」抽屉搬来）。
-   缩略图 = 侧栏条 + 画布 + 右下角一粒强调色；色值只做展示（appearancePresets.ts）。 ---- */
+   缩略图 = 侧栏条 + 画布 + 右下角一粒强调色；预览卡固定色，不跟当前色板——
+   三张卡分别示意暖纸 / 冷灰各自的样子，色值来自 appearancePresets.ts，本区段保留字面色值。 ---- */
 .ap-cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1011,7 +1001,7 @@ html.dark .set-ws {
   }
   &.on {
     border-color: var(--acc);
-    background: var(--fill);
+    background: var(--app-active);
   }
 }
 .ap-pv {
@@ -1077,6 +1067,7 @@ html.dark .set-ws {
   line-height: 1.5;
   color: var(--mut);
 }
+/* palette-preview:fixed-end */
 @media (max-width: 720px) {
   .gen-row {
     flex-direction: column;
@@ -1184,7 +1175,7 @@ html.dark .set-ws {
     outline-offset: -2px;
   }
   &.on {
-    background: var(--bd-soft);
+    background: var(--app-active);
   }
 }
 .set-ic {
@@ -1219,14 +1210,11 @@ html.dark .set-ws {
   padding: 0 5px;
   border-radius: 4px;
   background: var(--hover);
-  color: #5f6368;
+  color: var(--app-muted);
   font-size: 11px;
   font-weight: 400;
   line-height: 16px;
   white-space: nowrap;
-}
-html.dark .set-tag {
-  color: var(--mut);
 }
 .set-ds {
   display: block;
@@ -1310,13 +1298,10 @@ html.dark .set-tag {
     padding: 1px 4px;
     border-radius: 4px;
     background: var(--hover);
-    color: #5f6368;
+    color: var(--app-muted);
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
     font-size: 10px;
   }
-}
-html.dark .set-meta code {
-  color: var(--mut);
 }
 .set-desc {
   margin: 12px 0 0;
@@ -1556,7 +1541,7 @@ html.dark .set-meta code {
   color: var(--mut);
 
   &.r-high {
-    color: #831c1e;
+    color: var(--el-color-danger);
     font-weight: 500;
   }
   &.r-mid {
@@ -1595,16 +1580,16 @@ html.dark .set-meta code {
     flex: none;
 
     &.d-ready {
-      background: #247b50;
+      background: var(--el-color-success);
     }
     &.d-waiting {
-      background: #b45309;
+      background: var(--el-color-warning);
     }
     &.d-admin {
-      background: #1f2328;
+      background: var(--app-text);
     }
     &.d-off {
-      background: #9aa0a8;
+      background: var(--app-faint);
     }
   }
 }
@@ -1618,23 +1603,6 @@ html.dark .set-meta code {
     margin-left: 4px;
   }
 }
-html.dark .risk.r-high {
-  color: #e5566f;
-}
-html.dark .tool-st .dot.d-ready {
-  background: #3fc07a;
-}
-html.dark .tool-st .dot.d-admin {
-  background: #e9ebee;
-}
-/* 暗色下「等开启」和「已停用」也要有可读的亮度差，否则两颗点都糊成深灰 */
-html.dark .tool-st .dot.d-waiting {
-  background: #e0a45c;
-}
-html.dark .tool-st .dot.d-off {
-  background: #6b727c;
-}
-
 /* 手机档（992 断点，全仓统一）：子导航变横条；列表/详情单列切换，无横向溢出 */
 @media (max-width: 992px) {
   .set-top {
@@ -1714,7 +1682,7 @@ html.dark .tool-st .dot.d-off {
 /* 批 A Q5（2026-11-14）：开关打开色从业务蓝收中性深墨——工作台动作色 = 文字色（Q13 拍），
    蓝（含业务蓝）留给业务壳主操作；语义绿/红不动。「去记忆页」是主操作，保留品牌色。 */
 :deep(.el-switch.is-checked .el-switch__core) {
-  background-color: #17181a;
-  border-color: #17181a;
+  background-color: var(--app-text);
+  border-color: var(--app-text);
 }
 </style>

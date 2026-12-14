@@ -227,23 +227,25 @@ onMounted(() => {
 
 <style lang="scss" scoped>
 .dep-ws {
-  --bd: #e6e8ec;
-  --bd-soft: #eef0f3;
-  --bg: #f6f7f9;
-  --panel: #ffffff;
-  --text: #1f2328;
-  --text-2: #3f4248;
-  --mut: #6b7078;
-  --faint: #9aa0a8;
-  --acc: #1f2328;
-  --acc-txt: #ffffff;
-  --ok: #265b19;
-  --ok-bg: #e9f1dc;
-  --bad: #7f2c28;
-  --bad-bg: #f7ecec;
-  --warn-bg: #fcf8ec;
-  --warn-bd: #e4d3a9;
-  --warn-text: #6b5a2a;
+  /* 本地色槽只做语义别名：值全部指向全局令牌，暖纸 / 冷灰 × 明暗自动跟。
+     文字三档：--text-2 次级 / --mut 说明 / --faint 最淡（占位级，纸底与面板底都 ≥ 4.5:1）。
+     动作色 --acc 是墨色不是色板主色：工作台动作色 = 文字色（Q13），蓝 / 陶土留给选中态与链接。 */
+  --bd: var(--app-border);
+  --bd-soft: var(--app-rule);
+  --bg: var(--app-ground);
+  --panel: var(--app-surface);
+  --text: var(--app-text);
+  --text-2: var(--app-muted);
+  --mut: var(--app-faint);
+  --faint: var(--el-text-color-placeholder);
+  --acc: var(--app-text);
+  --acc-txt: var(--app-surface);
+  --ok: var(--el-color-success);
+  --ok-bg: var(--el-color-success-light-9);
+  --bad: var(--el-color-danger);
+  --bad-bg: var(--el-color-danger-light-9);
+  --warn-bg: var(--el-color-warning-light-9);
+  --warn-text: var(--el-color-warning);
   height: 100%;
   min-height: 0;
   display: flex;
@@ -253,25 +255,6 @@ onMounted(() => {
   color: var(--text);
   font-size: 13px;
   line-height: 1.5;
-}
-html.dark .dep-ws {
-  --bd: #2b2d31;
-  --bd-soft: #26282c;
-  --bg: #0f1113;
-  --panel: #191b1e;
-  --text: #e9ebee;
-  --text-2: #c7cbd1;
-  --mut: #9ba1a9;
-  --faint: #7c828a;
-  --acc: #e9ebee;
-  --acc-txt: #17191c;
-  --ok: #8fbe7a;
-  --ok-bg: #24301d;
-  --bad: #e0a4a0;
-  --bad-bg: #392220;
-  --warn-bg: #34291a;
-  --warn-bd: #6b5a2a;
-  --warn-text: #d1a041;
 }
 .dep-main {
   flex: 1;
@@ -342,7 +325,7 @@ html.dark .dep-ws {
 }
 .dep-badge.is-current {
   border-color: transparent;
-  background: var(--bd-soft);
+  background: var(--app-active);
   color: var(--text);
 }
 .dep-badge.is-up {
@@ -374,7 +357,7 @@ html.dark .dep-ws {
   gap: 8px;
   margin: 16px 0 18px;
   padding: 10px 12px;
-  border: 1px solid var(--warn-bd);
+  border: 1px solid color-mix(in srgb, var(--el-color-warning) 35%, transparent);
   border-radius: 8px;
   background: var(--warn-bg);
   color: var(--warn-text);
@@ -400,7 +383,7 @@ html.dark .dep-ws {
   box-sizing: border-box;
 }
 .dep-card.is-current {
-  border: 2px solid var(--text);
+  border: 2px solid var(--app-accent);
   padding: 15px;
 }
 .dep-card-head {

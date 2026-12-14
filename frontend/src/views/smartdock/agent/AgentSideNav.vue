@@ -138,7 +138,7 @@ function go(row: AgentNavRow) {
 </script>
 
 <style lang="scss" scoped>
-/* 与积木里原 .ag-nav 同一套尺寸：行高 32、圆角 8、14px（工作台 Q5 基准）；选中底沿用 .ag-nav > .on 的 #e4e4e6。
+/* 圆角 8、14px 沿用积木里原 .ag-nav（工作台 Q5 基准）；行高 30、选中底与左条走色板令牌（见 .asn-row.on）。
    组头与积木的 .grp 分组头同一档（小字、左缩进 6），所以组头比下面的图标略靠左——板图 mock-home 就是这样。 */
 .asn {
   display: flex;
@@ -158,7 +158,7 @@ function go(row: AgentNavRow) {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 32px;
+  height: 30px;
   padding: 0 8px;
   border: 0;
   border-radius: 8px;
@@ -183,11 +183,22 @@ function go(row: AgentNavRow) {
     outline-offset: 2px;
   }
   &.on {
-    /* 选中底跟着明暗走：亮档是文字色压 10% 在面板上（≈ #e4e4e6），暗档自动变成浅灰压深底。
-       以前写死 #e4e4e6：暗色下成了「浅底 + 浅字」，选中项的标签看不见（2026-12-14 真机目检） */
-    background: color-mix(in srgb, var(--text) 10%, transparent);
+    /* 平台转向 Q1 暖纸精修：选中 = 陶土左条 + 软底（令牌随色板 / 明暗走，不写死颜色）。
+       左条贴到左栏面板边缘：.side-body 左右内距 8px，所以左移 8。 */
+    position: relative;
+    background: var(--app-active);
     color: var(--text);
     font-weight: 500;
+  }
+  &.on::before {
+    content: '';
+    position: absolute;
+    left: -8px;
+    top: 6px;
+    bottom: 6px;
+    width: 2.5px;
+    border-radius: 2px;
+    background: var(--app-accent);
   }
 }
 .asn-label {

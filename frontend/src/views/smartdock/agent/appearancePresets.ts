@@ -23,7 +23,7 @@ export const PRESET_OPTIONS: readonly PresetOption[] = [
     value: 'warm-light',
     label: '暖纸亮',
     desc: '默认；纸底墨字',
-    preview: { shell: '#faf9f5', bg: '#f5f4ed', accent: '#b5552f' }
+    preview: { shell: '#faf9f5', bg: '#f6f4ee', accent: '#b5552f' }
   },
   {
     value: 'warm-dark',

@@ -563,12 +563,13 @@ html.dark .agent-ws {
 }
 .ag-h1 {
   margin: 0;
-  /* Q5-1 参考值是 30px；本仓字号令牌只有六档（12/13/14/15/20/26），
-     取页面级 26px 保持「两套壳共享令牌」，不引第七档 */
-  font-size: 26px;
-  line-height: 32px;
+  /* 平台转向 Q1 暖纸精修（2026-12-14 视觉板按推荐落地）：进门主标题 26 → 34px，字距收紧一档
+     （-0.02em），行高按 1.3 倍跟到 44。34px 是登记在 dcs-tokens.scss 的展示级令牌（专用，不是第七档）；
+     手机档在文件末尾的媒体查询里回落到 20px。 */
+  font-size: var(--dcs-font-display);
+  line-height: 44px;
   font-weight: 500;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.02em;
   text-align: center;
 }
 .ag-sub {

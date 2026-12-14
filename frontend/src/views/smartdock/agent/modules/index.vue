@@ -654,23 +654,26 @@ onMounted(async () => {
 
 <style lang="scss" scoped>
 .mod-ws {
-  --bd: #e6e8ec;
-  --bd-soft: #eef0f3;
-  --bg: #f6f7f9;
-  --well: #fafbfc;
-  --panel: #ffffff;
-  --text: #1f2328;
-  --text-2: #3f4248;
-  --mut: #6b7078;
-  --faint: #9aa0a8;
-  --fill: #e9ebef;
-  --hover: #f2f3f5;
-  --acc: #1f2328;
-  --acc-txt: #ffffff;
-  --ok-bg: #e6f4ea;
-  --ok-tx: #1a7f37;
-  --warn-bg: #fdf3e1;
-  --warn-tx: #8a5a00;
+  /* 本地色槽只做语义别名：值全部指向全局令牌，暖纸 / 冷灰 × 明暗自动跟。
+     文字三档：--text-2 次级 / --mut 说明 / --faint 最淡（占位级，纸底与面板底都 ≥ 4.5:1）。
+     动作色 --acc 是墨色不是色板主色：工作台动作色 = 文字色（Q13），蓝 / 陶土留给选中态与链接。 */
+  --bd: var(--app-border);
+  --bd-soft: var(--app-rule);
+  --bg: var(--app-ground);
+  --well: var(--app-raised);
+  --panel: var(--app-surface);
+  --text: var(--app-text);
+  --text-2: var(--app-muted);
+  --mut: var(--app-faint);
+  --faint: var(--el-text-color-placeholder);
+  --fill: var(--app-raised);
+  --hover: var(--app-raised);
+  --acc: var(--app-text);
+  --acc-txt: var(--app-surface);
+  --ok-bg: var(--el-color-success-light-9);
+  --ok-tx: var(--el-color-success);
+  --warn-bg: var(--el-color-warning-light-9);
+  --warn-tx: var(--el-color-warning);
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -680,25 +683,6 @@ onMounted(async () => {
   color: var(--text);
   font-size: 13px;
   line-height: 1.45;
-}
-html.dark .mod-ws {
-  --bd: #2b2d31;
-  --bd-soft: #26282c;
-  --bg: #0f1113;
-  --well: #1e2125;
-  --panel: #191b1e;
-  --text: #e9ebee;
-  --text-2: #c7cbd1;
-  --mut: #9ba1a9;
-  --faint: #7c828a;
-  --fill: #2a2d31;
-  --hover: #22252a;
-  --acc: #e9ebee;
-  --acc-txt: #17191c;
-  --ok-bg: #1d3325;
-  --ok-tx: #57ab5a;
-  --warn-bg: #332a15;
-  --warn-tx: #d4a72c;
 }
 
 .mod-main {
@@ -837,16 +821,11 @@ html.dark .mod-ws {
   gap: 8px;
   margin-top: 14px;
   padding: 12px 14px;
-  border: 1px solid #ecd9a8;
+  border: 1px solid color-mix(in srgb, var(--el-color-warning) 35%, transparent);
   border-radius: 8px;
-  background: #fdf8e8;
-  color: #6b5b23;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
   font-size: 12px;
-}
-html.dark .mod-banner {
-  border-color: #4a3d1d;
-  background: #2a2414;
-  color: #d8c48a;
 }
 
 .mod-skeleton-wrap {

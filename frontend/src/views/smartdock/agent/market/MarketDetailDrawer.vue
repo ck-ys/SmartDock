@@ -180,40 +180,27 @@ function close() {
 </script>
 
 <style lang="scss" scoped>
-/* 调色板沿用目录页一家（抽屉 teleport 到 body，取不到 .mkt-ws 的变量，这里自带一份） */
+/* 调色板沿用目录页一家（抽屉 teleport 到 body，自带一份语义别名；值全部指向全局令牌）。
+   --app-* 挂在 html 上，teleport 到 body 也继承得到。文字三档与动作色口径同 modules/index.vue。 */
 .mkt-detail {
-  --d-bd: #e6e8ec;
-  --d-bd-soft: #eef0f3;
-  --d-bg: #f6f7f9;
-  --d-panel: #ffffff;
-  --d-fg: #1f2328;
-  --d-mut: #6b7078;
-  --d-faint: #9aa0a8;
-  --d-fill: #e9ebef;
-  --d-ok-bg: #e6f4ea;
-  --d-ok-tx: #1a7f37;
-  --d-warn-bg: #fdf3e1;
-  --d-warn-tx: #8a5a00;
+  --d-bd: var(--app-border);
+  --d-bd-soft: var(--app-rule);
+  --d-bg: var(--app-ground);
+  --d-panel: var(--app-surface);
+  --d-fg: var(--app-text);
+  --d-mut: var(--app-faint);
+  --d-faint: var(--el-text-color-placeholder);
+  --d-fill: var(--app-raised);
+  --d-ok-bg: var(--el-color-success-light-9);
+  --d-ok-tx: var(--el-color-success);
+  --d-warn-bg: var(--el-color-warning-light-9);
+  --d-warn-tx: var(--el-color-warning);
   display: flex;
   flex-direction: column;
   min-height: 100%;
   color: var(--d-fg);
   font-size: 13px;
   line-height: 1.5;
-}
-html.dark .mkt-detail {
-  --d-bd: #2b2d31;
-  --d-bd-soft: #26282c;
-  --d-bg: #0f1113;
-  --d-panel: #191b1e;
-  --d-fg: #e9ebee;
-  --d-mut: #9ba1a9;
-  --d-faint: #7c828a;
-  --d-fill: #2a2d31;
-  --d-ok-bg: #1d3325;
-  --d-ok-tx: #57ab5a;
-  --d-warn-bg: #332a15;
-  --d-warn-tx: #d4a72c;
 }
 
 .mkt-detail-head {
@@ -330,13 +317,13 @@ html.dark .mkt-detail {
   cursor: not-allowed;
 }
 .mkt-detail-btn.primary {
-  border-color: var(--d-fg);
-  background: var(--d-fg);
-  color: var(--d-panel);
+  border-color: var(--app-text);
+  background: var(--app-text);
+  color: var(--app-surface);
 }
 .mkt-detail-btn.primary:hover {
   opacity: 0.9;
-  background: var(--d-fg);
+  background: var(--app-text);
 }
 .mkt-detail-btn.primary.disabled {
   border-color: var(--d-bd);

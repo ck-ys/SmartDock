@@ -20,9 +20,9 @@
 /* ============================ 暖纸 · 浅色（默认预设） ============================ */
 html[data-palette='warm'] {
   color-scheme: light;
-  --app-frame: #f5f4ed; /* 纸：画布底 */
+  --app-frame: #f6f4ee; /* 纸：画布底 */
   --app-sheet-bg: #ffffff;
-  --app-ground: #f5f4ed;
+  --app-ground: #f6f4ee;
   --app-surface: #ffffff;
   --app-raised: #f0efe9;
   --app-active: #f4e7e1; /* 陶土软底 = 内容面选中底 */
@@ -69,7 +69,10 @@ html[data-palette='warm'] {
   --el-text-color-primary: var(--app-text);
   --el-text-color-regular: var(--app-muted);
   --el-text-color-secondary: var(--app-faint);
-  --el-text-color-placeholder: #6b6a64;
+  /* 最淡一档（占位 / 版本号 / 时间 / 说明）。比原值 #6b6a64 压深一档：原值在选中底（陶土软底）上 4.49:1，
+     差一线不到 4.5（WP3 主审量测，2026-12-14）；现值 卡片底 5.51 · 凸起底 4.78 · 选中底 4.55。
+     两套暖纸的三档文字都要在卡片底 / 凸起底 / 选中底上 ≥ 4.5:1，agentSubpagePalette.test.ts 钉住。 */
+  --el-text-color-placeholder: #6a6963;
   --el-border-color: var(--app-border);
   --el-border-color-light: var(--app-border);
   --el-border-color-lighter: var(--app-rule);
@@ -81,6 +84,33 @@ html[data-palette='warm'] {
   --el-color-warning: #5a4815;
   --el-color-danger: #7f2c28;
   --el-color-info: #5f5e58;
+  /* 成功 / 警告 / 危险 / 信息的浅色阶梯（WP3 主审补，2026-12-14）：暗色块早就写了，亮色块漏了——
+     不写就落回 Element 自带的偏冷浅底（#f0f9eb / #fdf6ec / #fef0f0），暖纸下标签与提示块发冷。
+     light-9 取暖纸调（米绿 / 米黄 / 米红），中间档向各自基色等距过渡；深档 dark-2 向黑压 20%。 */
+  --el-color-success-light-3: #9bc474;
+  --el-color-success-light-5: #b5d197;
+  --el-color-success-light-7: #cfe1ba;
+  --el-color-success-light-8: #dce9cb;
+  --el-color-success-light-9: #e9f1dc;
+  --el-color-success-dark-2: #1e4914;
+  --el-color-warning-light-3: #d1ac67;
+  --el-color-warning-light-5: #dcc28f;
+  --el-color-warning-light-7: #e8d8b7;
+  --el-color-warning-light-8: #efe3cb;
+  --el-color-warning-light-9: #f6eedf;
+  --el-color-warning-dark-2: #483a11;
+  --el-color-danger-light-3: #cb7f7b;
+  --el-color-danger-light-5: #d9a3a0;
+  --el-color-danger-light-7: #e7c7c5;
+  --el-color-danger-light-8: #efd9d8;
+  --el-color-danger-light-9: #f7ecec;
+  --el-color-danger-dark-2: #662320;
+  --el-color-info-light-3: #ada89b;
+  --el-color-info-light-5: #c2beb3;
+  --el-color-info-light-7: #d7d4cc;
+  --el-color-info-light-8: #e3e1db;
+  --el-color-info-light-9: #efeeea;
+  --el-color-info-dark-2: #4c4b46;
   --el-color-primary: #b5552f;
   --el-color-primary-light-3: #cb886d;
   --el-color-primary-light-5: #daaa97;
@@ -105,7 +135,9 @@ html[data-palette='warm'].dark {
   --app-control: #55534e;
   --app-text: #faf9f5;
   --app-muted: #c2c0b6;
-  --app-faint: #9c9a92;
+  /* 说明档：原值 #9c9a92 在凸起底上 4.69:1，但最淡档要过线就得提亮，两档会贴在一起——所以本档同步提亮一档，
+     拉开与最淡档的间距（WP3 主审量测，2026-12-14） */
+  --app-faint: #a6a49c;
   /* 品牌标反白用暖白，不用冷灰暗那条 #f8fafc（暖纸暗的纸是暖的） */
   --brand-ink: #f0efe9;
 
@@ -160,7 +192,9 @@ html[data-palette='warm'].dark {
   --el-text-color-primary: var(--app-text);
   --el-text-color-regular: var(--app-muted);
   --el-text-color-secondary: var(--app-faint);
-  --el-text-color-placeholder: #8a887f;
+  /* 最淡一档（占位 / 版本号 / 时间 / 说明）。原值 #8a887f 在卡片底上只有 4.27:1（WP3 主审量测，2026-12-14）；
+     现值 卡片底 5.18 · 凸起底 4.52 · 选中底 4.68；色相不变，与说明档 #a6a49c 仍差一档。 */
+  --el-text-color-placeholder: #99978f;
   --el-border-color: #3a3936;
   --el-border-color-light: #3a3936;
   --el-border-color-lighter: #30302e;
@@ -177,9 +211,9 @@ html[data-palette='warm'].dark {
    theme-framed.scss 把这几处的令牌钉在元素自己身上，继承不进来，必须按同样的选择器整套覆盖；
    特异性 (0,2,1) 高于 T7 皮肤那条同特异性的规则，且本文件在后声明。深色开关照旧不影响它们 */
 html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs-dw, .forgot-pwd, .login-tenant-popper, .tenant-picker) {
-  --app-frame: #f5f4ed;
+  --app-frame: #f6f4ee;
   --app-sheet-bg: #ffffff;
-  --app-ground: #f5f4ed;
+  --app-ground: #f6f4ee;
   --app-surface: #ffffff;
   --app-raised: #f0efe9;
   --app-active: #f4e7e1;
@@ -215,7 +249,7 @@ html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs
   --dcs-text-regular: #3d3d3a;
   --dcs-text-secondary: #5f5e58;
   --dcs-text-placeholder: #6b6a64;
-  --dcs-bg-page: #f5f4ed;
+  --dcs-bg-page: #f6f4ee;
   --dcs-bg-card: #ffffff;
   --dcs-bg-fill-light: #f0efe9;
   --dcs-bg-fill-lighter: #faf9f5;
@@ -230,6 +264,33 @@ html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs
   --el-color-warning: #5a4815;
   --el-color-danger: #7f2c28;
   --el-color-info: #5f5e58;
+  /* 成功 / 警告 / 危险 / 信息的浅色阶梯（WP3 主审补，2026-12-14）：暗色块早就写了，亮色块漏了——
+     不写就落回 Element 自带的偏冷浅底（#f0f9eb / #fdf6ec / #fef0f0），暖纸下标签与提示块发冷。
+     light-9 取暖纸调（米绿 / 米黄 / 米红），中间档向各自基色等距过渡；深档 dark-2 向黑压 20%。 */
+  --el-color-success-light-3: #9bc474;
+  --el-color-success-light-5: #b5d197;
+  --el-color-success-light-7: #cfe1ba;
+  --el-color-success-light-8: #dce9cb;
+  --el-color-success-light-9: #e9f1dc;
+  --el-color-success-dark-2: #1e4914;
+  --el-color-warning-light-3: #d1ac67;
+  --el-color-warning-light-5: #dcc28f;
+  --el-color-warning-light-7: #e8d8b7;
+  --el-color-warning-light-8: #efe3cb;
+  --el-color-warning-light-9: #f6eedf;
+  --el-color-warning-dark-2: #483a11;
+  --el-color-danger-light-3: #cb7f7b;
+  --el-color-danger-light-5: #d9a3a0;
+  --el-color-danger-light-7: #e7c7c5;
+  --el-color-danger-light-8: #efd9d8;
+  --el-color-danger-light-9: #f7ecec;
+  --el-color-danger-dark-2: #662320;
+  --el-color-info-light-3: #ada89b;
+  --el-color-info-light-5: #c2beb3;
+  --el-color-info-light-7: #d7d4cc;
+  --el-color-info-light-8: #e3e1db;
+  --el-color-info-light-9: #efeeea;
+  --el-color-info-dark-2: #4c4b46;
   --dcs-color-success-light-9: #e9f1dc;
   --dcs-color-warning-light-9: #f6eedf;
   --dcs-color-danger-light-9: #f7ecec;
@@ -291,7 +352,7 @@ html[data-palette='warm'] :is(.ag-h1, .setup-head h1) {
    选择器多带一层 body，压过页面 scoped 样式与 T7 深色那条同权重规则。 */
 html[data-palette='warm'] body .agent-ws {
   --bd: rgba(20, 20, 19, 0.14);
-  --bg: #f5f4ed;
+  --bg: #f6f4ee;
   --panel: #ffffff;
   --text: #141413;
   --mut: #3d3d3a;
@@ -307,7 +368,8 @@ html[data-palette='warm'].dark body .agent-ws {
   --panel: #1c1c1a;
   --text: #faf9f5;
   --mut: #c2c0b6;
-  --faint: #9c9a92;
+  /* 与暖纸暗的 --app-faint 同值（说明档），子页经令牌取到的就是这个 */
+  --faint: #a6a49c;
   --acc: #f0efe9;
   --acc-txt: #141413;
   --warn: #d4a72c;

@@ -46,7 +46,7 @@
               <!-- 官方源随版本走，不给删：一句人话说明原因，不摆一枚永远点不了的灰按钮 -->
               <template v-if="s.kind === 'OFFICIAL'">
                 <span class="mkt-src-badge builtin">内置</span>
-                <span class="mkt-src-why" title="官方源随版本更新，不能删除">官方源随版本更新，不能删除</span>
+                <span class="mkt-src-why" title="官方源随版本更新，不能删除">官方源随版本更新，<br class="mkt-src-br" />不能删除</span>
               </template>
             </td>
             <td data-label="扩展数">{{ s.extensionCount }}</td>
@@ -269,38 +269,25 @@ async function onAdd() {
 </script>
 
 <style lang="scss" scoped>
-/* 调色板沿用目录页一家（面板 teleport 到 body，自带一份变量） */
+/* 调色板沿用目录页一家（面板 teleport 到 body，自带一份语义别名；值全部指向全局令牌）。
+   文字三档与动作色口径同 modules/index.vue。 */
 .mkt-src {
-  --s-bd: #e6e8ec;
-  --s-bd-soft: #eef0f3;
-  --s-bg: #f6f7f9;
-  --s-panel: #ffffff;
-  --s-text: #1f2328;
-  --s-mut: #6b7078;
-  --s-faint: #9aa0a8;
-  --s-fill: #e9ebef;
-  --s-acc: #1f2328;
-  --s-acc-txt: #ffffff;
-  --s-warn-tx: #8a5a00;
+  --s-bd: var(--app-border);
+  --s-bd-soft: var(--app-rule);
+  --s-bg: var(--app-ground);
+  --s-panel: var(--app-surface);
+  --s-text: var(--app-text);
+  --s-mut: var(--app-faint);
+  --s-faint: var(--el-text-color-placeholder);
+  --s-fill: var(--app-raised);
+  --s-acc: var(--app-text);
+  --s-acc-txt: var(--app-surface);
   display: flex;
   flex-direction: column;
   min-height: 100%;
   color: var(--s-text);
   font-size: 13px;
   line-height: 1.5;
-}
-html.dark .mkt-src {
-  --s-bd: #2b2d31;
-  --s-bd-soft: #26282c;
-  --s-bg: #0f1113;
-  --s-panel: #191b1e;
-  --s-text: #e9ebee;
-  --s-mut: #9ba1a9;
-  --s-faint: #7c828a;
-  --s-fill: #2a2d31;
-  --s-acc: #e9ebee;
-  --s-acc-txt: #17191c;
-  --s-warn-tx: #d4a72c;
 }
 
 .mkt-src-head {
@@ -341,7 +328,7 @@ html.dark .mkt-src {
   color: var(--s-acc-txt);
 }
 .mkt-src-btn.danger {
-  color: var(--s-warn-tx);
+  color: var(--el-color-danger);
 }
 .mkt-src-x {
   margin-left: auto;
@@ -404,7 +391,7 @@ html.dark .mkt-src {
 }
 .mkt-src-table th,
 .mkt-src-table td {
-  padding: 8px 10px;
+  padding: 8px;
   border-bottom: 1px solid var(--s-bd-soft);
   text-align: left;
   vertical-align: top;
@@ -412,7 +399,17 @@ html.dark .mkt-src {
 .mkt-src-table th {
   color: var(--s-mut);
   font-weight: 500;
-  background: var(--s-bg);
+  background: var(--app-raised);
+  /* 抽屉只有 520px，五列表头一折行就成「扩展 / 数」「操 / 作」（2026-12-14 真机读图）；表头与短值列一律单行，
+     可折的空间全让给名称与类型两列 */
+  white-space: nowrap;
+}
+.mkt-src-table th:first-child {
+  min-width: 96px;
+}
+.mkt-src-table td:nth-child(3),
+.mkt-src-table td:nth-child(5) {
+  white-space: nowrap;
 }
 .mkt-src-badge {
   display: inline-flex;
@@ -506,6 +503,10 @@ html.dark .mkt-src {
 }
 
 @media (max-width: 768px) {
+  /* 手机档整行摊开，说明句不用在逗号处断行 */
+  .mkt-src-br {
+    display: none;
+  }
   .mkt-src-table thead {
     display: none;
   }

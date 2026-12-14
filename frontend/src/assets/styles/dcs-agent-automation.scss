@@ -2,22 +2,25 @@
  * 观感口径 = design-taste-frontend app-screens：安静边框 / 小标签 / 近黑主按钮 /
  * 彩色只给数据状态；静止态无投影，1px 描边成形。 */
 .auto-ws {
-  --bd: #e6e8ec;
-  --bd-soft: #eef0f3;
-  --bg: #f6f7f9;
-  --panel: #ffffff;
-  --text: #1f2328;
-  --text-2: #3f4248;
-  --mut: #6b7078;
-  --faint: #9aa0a8;
-  --fill: #e9ebef;
-  --hover: #f2f3f5;
-  --well: #fafbfc;
-  --acc: #1f2328;
-  --acc-txt: #ffffff;
-  --ok: #1a7f37;
-  --bad: #b42318;
-  --warn: #9a6700;
+  /* 本地色槽只做语义别名：值全部指向全局令牌，暖纸 / 冷灰 × 明暗自动跟（平台转向 WP3，2026-12-14）。
+     文字三档：--text-2 次级 / --mut 说明 / --faint 最淡（占位级，纸底与面板底都 ≥ 4.5:1）。
+     动作色 --acc 是墨色不是色板主色：工作台动作色 = 文字色（Q13），蓝 / 陶土留给选中态与链接。 */
+  --bd: var(--app-border);
+  --bd-soft: var(--app-rule);
+  --bg: var(--app-ground);
+  --panel: var(--app-surface);
+  --text: var(--app-text);
+  --text-2: var(--app-muted);
+  --mut: var(--app-faint);
+  --faint: var(--el-text-color-placeholder);
+  --fill: var(--app-raised);
+  --hover: var(--app-raised);
+  --well: var(--app-raised);
+  --acc: var(--app-text);
+  --acc-txt: var(--app-surface);
+  --ok: var(--el-color-success);
+  --bad: var(--el-color-danger);
+  --warn: var(--el-color-warning);
   --app-chrome: 0px;
   /* 批 A Q3：本页从整页路由改为渲染在工作台主区槽内（AssistantWorkspace .main.auto-host）——
      高度撑满槽位、自身不滚（.auto-main 滚），不再 100vh */
@@ -30,25 +33,6 @@
   color: var(--text);
   font-size: 13px;
   line-height: 1.45;
-}
-
-html.dark .auto-ws {
-  --bd: #2b2d31;
-  --bd-soft: #26282c;
-  --bg: #0f1113;
-  --panel: #191b1e;
-  --text: #e9ebee;
-  --text-2: #c7cbd1;
-  --mut: #9ba1a9;
-  --faint: #7c828a;
-  --fill: #2a2d31;
-  --hover: #22252a;
-  --well: #1e2125;
-  --acc: #e9ebee;
-  --acc-txt: #17191c;
-  --ok: #57ab5a;
-  --bad: #f97066;
-  --warn: #d4a72c;
 }
 
 .auto-main {
@@ -1013,6 +997,6 @@ html.dark .auto-ws {
 /* 修正：ac-switch 类挂在 el-switch 根元素上（不是祖先），须用顶层 :deep 自外向内选，
    同 settings.vue 写法；index.vue / edit.vue 都 @use 本文件，两页同享。 */
 :deep(.el-switch.is-checked .el-switch__core) {
-  background-color: #17181a;
-  border-color: #17181a;
+  background-color: var(--acc);
+  border-color: var(--acc);
 }
