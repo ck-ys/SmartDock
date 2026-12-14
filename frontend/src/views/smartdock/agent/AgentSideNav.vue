@@ -138,7 +138,7 @@ function go(row: AgentNavRow) {
 </script>
 
 <style lang="scss" scoped>
-/* 圆角 8、14px 沿用积木里原 .ag-nav（工作台 Q5 基准）；行高 30、选中底与左条走色板令牌（见 .asn-row.on）。
+/* 圆角 8、14px 沿用积木里原 .ag-nav（工作台 Q5 基准）；行高 30px、选中底与左条走色板令牌（见 .asn-row.on）。
    组头与积木的 .grp 分组头同一档（小字、左缩进 6），所以组头比下面的图标略靠左——板图 mock-home 就是这样。 */
 .asn {
   display: flex;

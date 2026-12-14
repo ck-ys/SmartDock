@@ -1,5 +1,5 @@
 /* 自动化页共享样式（2026-11-05 拍板 题7 乙：一级页 + 卡片列表 + 整页新建/编辑）
- * 观感口径 = design-taste-frontend app-screens：安静边框 / 小标签 / 近黑主按钮 /
+ * 观感口径 = design-taste-frontend app-screens：安静边框 / 小标签 / 墨色主按钮（亮色下近黑、暗色下近白）/
  * 彩色只给数据状态；静止态无投影，1px 描边成形。 */
 .auto-ws {
   /* 本地色槽只做语义别名：值全部指向全局令牌，暖纸 / 冷灰 × 明暗自动跟（平台转向 WP3，2026-12-14）。
@@ -249,6 +249,13 @@
     color: var(--mut);
     background: var(--fill);
   }
+}
+/* 内置卡的卡底读 --well，和徽标底的 --fill 现在是同一个令牌（凸起底）——不换底的话中性徽标只剩一行字、
+   看不出是一枚徽标（多审读图，2026-12-14）。换成卡片底色 + 一圈描边，与同卡里的时间胶囊 .ac-pill 一致；
+   彩色徽标是透明底叠在卡底上的，不受影响。 */
+.auto-card.builtin .ac-badge-st:not(.st-ok, .st-bad, .st-warn) {
+  border: 1px solid var(--bd);
+  background: var(--panel);
 }
 
 /* 行7：模板四卡（图标+标题+说明+时间），点一下预填新建页 */
@@ -724,13 +731,14 @@
   font-size: 12px;
   color: var(--faint);
 }
-/* 三审 P2：清单加载失败时的就地重试（与正文同字号，不做成按钮块） */
+/* 三审 P2：清单加载失败时的就地重试（与正文同字号，不做成按钮块）。
+   字色读动作色 --acc（墨色）：原先读的 --brand 全仓没有定义，这一处一直落回继承色（多审回归扫描，2026-12-14） */
 .mcp-retry {
   padding: 0;
   border: 0;
   background: none;
   font: inherit;
-  color: var(--brand);
+  color: var(--acc);
   cursor: pointer;
   text-decoration: underline;
 }

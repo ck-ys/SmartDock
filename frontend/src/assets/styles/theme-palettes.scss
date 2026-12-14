@@ -7,8 +7,9 @@
  *
  * 作用范围（2026-12-14 修订）：色板只属于智能体工作台——html[data-palette] 只在 /agent 及其子路由上挂
  * （utils/theme.ts 的 paletteAttrFor），旧企业后台、登录页等其它页面不挂属性 = 升级前原样。
- * 本文件每条规则的根选择器都带 html[data-palette='warm']（themePaletteScope.test.ts 钉住），
- * 所以工作台以外的页面整套暖纸令牌一条都不生效。下面「常亮页 / 登录页场景」那几段同理当前不会命中——
+ * 本文件顶层规则只有三种合法护栏（themePaletteScope.test.ts 钉住）：html[data-palette='warm']…（暖纸令牌与修补）、
+ * html[data-palette='cool']…（冷灰专属修补）、body .agent-ws …（与色板无关但只在工作台根节点内生效的修补）。
+ * 工作台以外的页面既没有 data-palette、也没有 .agent-ws，所以这些规则一条都不生效。下面「常亮页 / 登录页场景」那几段同理当前不会命中——
  * 留着是因为令牌整套不拆；以后要给登录页跟色板，先出板问过用户，不要顺着旧口径直接放开。
  *
  * 组合规则（特异性从低到高）：:root → html.dark → html[data-palette='warm'] → html[data-palette='warm'].dark。
@@ -39,7 +40,9 @@ html[data-palette='warm'] {
   --app-accent-soft: #f4e7e1;
   --app-primary: #b5552f;
   --app-primary-ink: #ffffff;
-  --app-primary-hover: #c4603a;
+  /* 悬停底比基色压深一档（原 #c4603a 是提亮，白字只有 4.13:1——主审复算 + 前端深审 P2-5 同类，2026-12-14）。
+     现 #a64d2a 白字 5.65:1，仍在基色与按下档 #9a4827 之间，悬停 / 按下看得出层次 */
+  --app-primary-hover: #a64d2a;
   --app-primary-active: #9a4827;
 
   --app-chart-1: #c15f3c;
@@ -111,6 +114,16 @@ html[data-palette='warm'] {
   --el-color-info-light-8: #e3e1db;
   --el-color-info-light-9: #efeeea;
   --el-color-info-dark-2: #4c4b46;
+  /* 错误提示（Element 的 message / alert / result 读 --el-color-error，不是 danger）整套转发到危险阶梯
+     （多审回修第三批，2026-12-14，前端深审 P2-4）：不转发就落回 Element 的 #f56c6c 压 #fef0f0，亮色 2.61:1，
+     暖纸下那抹亮粉红也与陶土 / 米色体系冲突。转发后 7.92:1（暖纸亮）。 */
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
   --el-color-primary: #b5552f;
   --el-color-primary-light-3: #cb886d;
   --el-color-primary-light-5: #daaa97;
@@ -179,13 +192,48 @@ html[data-palette='warm'].dark {
   --el-color-primary-light-8: #3a231d;
   --el-color-primary-light-9: #3a2a22;
   --el-color-primary-dark-2: #f19679;
+  /* 成功 / 警告 / 危险 / 信息四组阶梯，暗色下整套自己写（多审回修，2026-12-14）。
+     自定义属性挂在同一个 html 上：亮块写了、暗块没写的档位，暗色下照样生效——WP3 给暖纸亮补的深档 dark-2
+     （给亮底用的深色）就这样漏进了暖纸暗，成了「深底配深字」：价格徽标 1.34:1、状态标签 1.37:1、
+     默认密码提示条的「去修改」1.54:1（回归半径席源码追踪 + 主审真机量测）。
+     方向与上面的主色阶梯一致：浅档 light-3 → light-9 向墨色逐档压暗（暗底上的描边与浅底），
+     深档 dark-2 比基色亮一档（实心按钮悬停底，也是暗底上的字色）。agentSubpagePalette.test.ts 逐档钉住。 */
   --el-color-success: #8fbf7f;
+  --el-color-success-light-3: #6a8c5f;
+  --el-color-success-light-5: #526a49;
+  --el-color-success-light-7: #394733;
+  --el-color-success-light-8: #2d3629;
   --el-color-success-light-9: #1f2a1a;
+  --el-color-success-dark-2: #afd0a2;
   --el-color-warning: #e0b85c;
+  --el-color-warning-light-3: #a38746;
+  --el-color-warning-light-5: #7a6638;
+  --el-color-warning-light-7: #514529;
+  --el-color-warning-light-8: #3d3522;
   --el-color-warning-light-9: #2e2616;
+  --el-color-warning-dark-2: #e8cc8a;
   --el-color-danger: #e57368;
+  --el-color-danger-light-3: #a6564e;
+  --el-color-danger-light-5: #7c443e;
+  --el-color-danger-light-7: #53312c;
+  --el-color-danger-light-8: #3e2724;
   --el-color-danger-light-9: #351c1a;
+  --el-color-danger-dark-2: #eb9b92;
   --el-color-info: #9c9a92;
+  --el-color-info-light-3: #73726c;
+  --el-color-info-light-5: #585752;
+  --el-color-info-light-7: #3d3c39;
+  --el-color-info-light-8: #2f2f2c;
+  --el-color-info-light-9: #20201e;
+  --el-color-info-dark-2: #b8b6b0;
+  /* 错误提示整套转发到危险阶梯（同亮色块说明）：暖纸暗下 #e57368 压 #351c1a = 5.24:1 */
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
   --el-bg-color-page: var(--app-ground);
   --el-bg-color: #1c1c1a;
   --el-bg-color-overlay: #262624;
@@ -209,7 +257,7 @@ html[data-palette='warm'].dark {
 
 /* ============================ 常亮页（登录 / 注册 / 协议 / 助手抽屉）跟着色板 ============================
    theme-framed.scss 把这几处的令牌钉在元素自己身上，继承不进来，必须按同样的选择器整套覆盖；
-   特异性 (0,2,1) 高于 T7 皮肤那条同特异性的规则，且本文件在后声明。深色开关照旧不影响它们 */
+   与 T7 皮肤那条规则同特异性 (0,2,1)，靠本文件在后声明压过它。深色开关照旧不影响它们 */
 html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs-dw, .forgot-pwd, .login-tenant-popper, .tenant-picker) {
   --app-frame: #f6f4ee;
   --app-sheet-bg: #ffffff;
@@ -228,7 +276,9 @@ html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs
   --app-accent-soft: #f4e7e1;
   --app-primary: #b5552f;
   --app-primary-ink: #ffffff;
-  --app-primary-hover: #c4603a;
+  /* 悬停底比基色压深一档（原 #c4603a 是提亮，白字只有 4.13:1——主审复算 + 前端深审 P2-5 同类，2026-12-14）。
+     现 #a64d2a 白字 5.65:1，仍在基色与按下档 #9a4827 之间，悬停 / 按下看得出层次 */
+  --app-primary-hover: #a64d2a;
   --app-primary-active: #9a4827;
   --app-mark-bg: #141413;
   --app-mark-fg: #faf9f5;
@@ -236,7 +286,8 @@ html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs
   --el-text-color-primary: #141413;
   --el-text-color-regular: #3d3d3a;
   --el-text-color-secondary: #5f5e58;
-  --el-text-color-placeholder: #6b6a64;
+  /* 最淡一档与暖纸亮主块同值（主块 2026-12-14 从 #6b6a64 压深到 #6a6963，这里跟着对齐） */
+  --el-text-color-placeholder: #6a6963;
   --el-bg-color: #ffffff;
   --el-fill-color: #f0efe9;
   --el-fill-color-light: #f0efe9;
@@ -248,7 +299,7 @@ html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs
   --dcs-text-primary: #141413;
   --dcs-text-regular: #3d3d3a;
   --dcs-text-secondary: #5f5e58;
-  --dcs-text-placeholder: #6b6a64;
+  --dcs-text-placeholder: #6a6963;
   --dcs-bg-page: #f6f4ee;
   --dcs-bg-card: #ffffff;
   --dcs-bg-fill-light: #f0efe9;
@@ -264,22 +315,24 @@ html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs
   --el-color-warning: #5a4815;
   --el-color-danger: #7f2c28;
   --el-color-info: #5f5e58;
-  /* 成功 / 警告 / 危险 / 信息的浅色阶梯（WP3 主审补，2026-12-14）：暗色块早就写了，亮色块漏了——
+  /* 成功 / 警告 / 危险 / 信息的浅色阶梯（WP3 主审补，2026-12-14）：暗色块原本就有各自的浅底（light-9），亮色块没有——
      不写就落回 Element 自带的偏冷浅底（#f0f9eb / #fdf6ec / #fef0f0），暖纸下标签与提示块发冷。
-     light-9 取暖纸调（米绿 / 米黄 / 米红），中间档向各自基色等距过渡；深档 dark-2 向黑压 20%。 */
-  --el-color-success-light-3: #9bc474;
+     light-9 取暖纸调（米绿 / 米黄 / 米红），中间档向各自基色等距过渡；深档 dark-2 向黑压 20%。
+     light-3 在这几页里还兼作实心按钮的悬停底（白字），所以取压深值（≥4.5:1），不取向浅色过渡的中间值。
+     注意：这些声明在暗色下同样生效，暖纸暗块必须整套覆盖（见该块）。 */
+  --el-color-success-light-3: #5a8a4f;
   --el-color-success-light-5: #b5d197;
   --el-color-success-light-7: #cfe1ba;
   --el-color-success-light-8: #dce9cb;
   --el-color-success-light-9: #e9f1dc;
   --el-color-success-dark-2: #1e4914;
-  --el-color-warning-light-3: #d1ac67;
+  --el-color-warning-light-3: #8f7a4a;
   --el-color-warning-light-5: #dcc28f;
   --el-color-warning-light-7: #e8d8b7;
   --el-color-warning-light-8: #efe3cb;
   --el-color-warning-light-9: #f6eedf;
   --el-color-warning-dark-2: #483a11;
-  --el-color-danger-light-3: #cb7f7b;
+  --el-color-danger-light-3: #ab6461;
   --el-color-danger-light-5: #d9a3a0;
   --el-color-danger-light-7: #e7c7c5;
   --el-color-danger-light-8: #efd9d8;
@@ -291,17 +344,20 @@ html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs
   --el-color-info-light-8: #e3e1db;
   --el-color-info-light-9: #efeeea;
   --el-color-info-dark-2: #4c4b46;
+  /* 错误提示转发到危险阶梯（同暖纸主块说明）：这几个值在暗色下同样生效，暖纸暗块已整套覆盖 */
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
+  /* 这四个转发值在 dcs-tokens.scss 里写的是 var(--el-color-*-light-9)，挂在 html 上、按 html 的明暗算好了再继承下来；
+     常亮页要在深色开关下也保持亮色，所以在这里按亮色的值重新钉一遍 */
   --dcs-color-success-light-9: #e9f1dc;
   --dcs-color-warning-light-9: #f6eedf;
   --dcs-color-danger-light-9: #f7ecec;
   --dcs-color-info-light-9: #f0efe9;
-  --el-color-success-light-3: #5a8a4f;
-  --el-color-warning-light-3: #8f7a4a;
-  --el-color-danger-light-3: #ab6461;
-  --el-color-success-light-9: #e9f1dc;
-  --el-color-warning-light-9: #f6eedf;
-  --el-color-danger-light-9: #f7ecec;
-  --el-color-info-light-9: #f0efe9;
   --el-color-primary: #b5552f;
   --el-color-primary-light-3: #cb886d;
   --el-color-primary-light-5: #daaa97;
@@ -373,4 +429,31 @@ html[data-palette='warm'].dark body .agent-ws {
   --acc: #f0efe9;
   --acc-txt: #141413;
   --warn: #d4a72c;
+}
+
+/* 默认密码软提示条的「去修改」（components/PwdChangeGate/DefaultPwdNotice.vue 同时挂在旧后台顶上，那边这次不动）：
+   组件里字色读的是 warning-dark-2——那是给亮底用的深档，冷灰亮下只有 3.35:1（Element 默认值），暖纸暗下则取到
+   暖纸亮那档的深棕，压在深按钮底上只有 1.54:1（主审真机量测，2026-12-14）。工作台里改读警告基色。
+   只认工作台根节点 .agent-ws：这条与选哪套色板无关，三套预设都要生效；选择器多带一层 body，
+   压过组件自己的 .dpn-act[data-v]（0,2,0）。四套主题的对比度由 agentSubpagePalette.test.ts 钉住。 */
+body .agent-ws .dpn-act {
+  color: var(--el-color-warning);
+}
+
+/* 危险实心按钮的悬停底（多审回修第三批，2026-12-14，前端深审 P2-5）：
+   Element 默认悬停底是 light-3、字色是 --el-color-white——暖纸亮白字压 #cb7f7b 只有 3.06:1；暖纸暗的字色是墨色，
+   补全暗阶梯后墨字压 #a6564e 只有 3.58:1（HEAD 时 6.02 是靠亮块漏值碰巧过的，不是设计出来的）。
+   只在暖纸下覆盖（html[data-palette] 只挂在 /agent，旧后台不挂），悬停底走各自方向的深档：亮色更深、暗色更亮，
+   白 / 墨字都 ≥ 8:1。:not(...) 排除 plain / text / link 三种变体——它们自己的浅底悬停不该被实心底盖掉。
+   冷灰两套沿用 theme-framed（与旧后台共用，这次不动）；agentWorkspaceContrast.test.ts 钉住暖纸两套。 */
+html[data-palette='warm'] .el-button--danger:not(.is-plain, .is-text, .is-link) {
+  --el-button-hover-bg-color: var(--el-color-danger-dark-2);
+  --el-button-hover-border-color: var(--el-color-danger-dark-2);
+}
+
+/* 冷灰亮下工作台左栏的分组名与计数：最淡档 #667085 压在侧栏的凸起底 #f0f0f0 上只有 4.37:1（多审读图量测，2026-12-14）。
+   冷灰那套令牌在 theme-framed.scss 里、与旧后台共用，不在那边动；只在工作台里、只在浅色下补一条更深的。
+   暖纸两套本来够（4.78 / 5.18），冷灰暗也够（5.04）。agentWorkspaceContrast.test.ts 钉住。 */
+html[data-palette='cool']:not(.dark) body .agent-ws :is(.asn-grp, .asn-count) {
+  color: #5b6478;
 }

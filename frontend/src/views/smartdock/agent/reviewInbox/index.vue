@@ -671,7 +671,9 @@ html.dark .rvi-ws {
 .rvi-quick-btn.active {
   border-color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
+  /* 主色字压主色浅底只有 4.0~4.4:1，往正文色压 18%（与能力中心选中行同口径，2026-12-14 多审回修第三批） */
+  color: var(--el-text-color-primary); /* 没 color-mix 的老浏览器（browserslist Chrome 87）退回正文色 */
+  color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
 }
 .rvi-dialog-foot {
   display: flex;

@@ -141,15 +141,23 @@ describe('色板选择器只在智能体设置页', () => {
 });
 
 /**
- * 不变量守卫（审查 P2-4 第 4 条）：只扫 theme-palettes.scss、只认以暖纸根选择器起头的顶层规则。
- * 改前改后都绿——它防的是后人新增不带 html[data-palette='warm'] 前缀的暖纸规则（会把工作台以外染暖），
- * 不是本次修复的检出器；把规则挪出本文件或写 @media 包一层它都抓不到（已知边界）。
+ * 不变量守卫（审查 P2-4 第 4 条）：只扫 theme-palettes.scss 的顶层规则。
+ * 护栏只有三种合法起头，其余一律算「可能染到工作台以外」：
+ *   - html[data-palette='warm']…：暖纸令牌与暖纸专属修补（旧后台没有这个属性）；
+ *   - html[data-palette='cool']…：冷灰专属修补（同理）；
+ *   - body .agent-ws …：与选哪套色板无关、但只在工作台根节点里生效的修补（旧后台没有 .agent-ws）。
+ * 改前改后都绿——它防的是后人新增无护栏的顶层规则，不是本次修复的检出器；
+ * 把规则挪出本文件或写 @media 包一层它都抓不到（已知边界）。
  */
-describe('样式表：暖纸令牌全部挂在 html[data-palette=warm] 之下', () => {
-  it('顶层选择器都以 html[data-palette=warm] 起头——工作台以外的页面没有这个属性，整套暖纸令牌一条都不生效', () => {
+describe('样式表：顶层规则要么挂在色板属性下、要么只作用在工作台根节点', () => {
+  it('没有无护栏的顶层选择器——工作台以外的页面既没有 data-palette、也没有 .agent-ws，一条都不生效', () => {
     const selectorLines = paletteScss.split(/\r?\n/).filter((ln) => /^[^\s/*][^{]*\{\s*$/.test(ln));
     expect(selectorLines.length).toBeGreaterThan(8);
-    const stray = selectorLines.filter((ln) => !ln.startsWith("html[data-palette='warm']"));
+    const guarded = (ln: string) =>
+      ln.startsWith("html[data-palette='warm']") ||
+      ln.startsWith("html[data-palette='cool']") ||
+      ln.startsWith('body .agent-ws ');
+    const stray = selectorLines.filter((ln) => !guarded(ln));
     expect(stray).toEqual([]);
   });
 });

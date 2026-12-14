@@ -417,9 +417,17 @@ void load();
     &.on {
       background: var(--el-color-primary-light-9);
 
+      /* 选中行的标题 = 主色向正文色压 18%（主色直接压在主色浅底上只有 4.0 ~ 4.4:1，多审读图量测 2026-12-14）；
+         选中底比卡片底暗一档，最淡档的小字压上去差一线（冷灰亮 4.35:1）——选中行里的说明 / 次数 / 序号抬到说明档 */
       .pt {
-        color: var(--el-color-primary);
+        color: var(--el-text-color-primary); /* 没 color-mix 的老浏览器（browserslist Chrome 87）退回正文色 */
+        color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
         font-weight: 600;
+      }
+      .pf,
+      .pu.pu-zero .pu-v,
+      i {
+        color: var(--el-text-color-secondary);
       }
     }
     i {

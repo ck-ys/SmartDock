@@ -316,14 +316,15 @@ function close() {
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* 主按钮是墨底（--d-fg = 文字色，不是色板主色），字色取面板底；本文件里一律经 --d-* 别名取色，不直写 --app-* */
 .mkt-detail-btn.primary {
-  border-color: var(--app-text);
-  background: var(--app-text);
-  color: var(--app-surface);
+  border-color: var(--d-fg);
+  background: var(--d-fg);
+  color: var(--d-panel);
 }
 .mkt-detail-btn.primary:hover {
   opacity: 0.9;
-  background: var(--app-text);
+  background: var(--d-fg);
 }
 .mkt-detail-btn.primary.disabled {
   border-color: var(--d-bd);

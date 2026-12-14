@@ -735,8 +735,16 @@ onMounted(async () => {
   }
   &.on {
     background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
+    /* 选中行的字色 = 主色向正文色压 18%：主色直接压在主色浅底上只有 4.0 ~ 4.4:1（多审读图量测，2026-12-14）。
+       往正文色压——亮色下更深、暗色下更亮，四套主题都在 5:1 以上；agentWorkspaceContrast.test.ts 钉住 */
+    color: var(--el-text-color-primary); /* 没 color-mix 的老浏览器（browserslist Chrome 87）退回正文色 */
+    color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
     font-weight: 600;
+
+    /* 选中底比卡片底暗一档，最淡档的小字压上去差一线（冷灰亮 4.35:1）：选中行里的计数抬到说明档 */
+    .cn-count {
+      color: var(--el-text-color-secondary);
+    }
   }
   .cn-label {
     flex: 1;
@@ -821,7 +829,9 @@ onMounted(async () => {
   &.on {
     border-color: var(--el-color-primary);
     background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
+    /* 与分类导航同口径：主色字压主色浅底只有 4.0~4.4:1，往正文色压 18%（多审回修第三批，2026-12-14） */
+    color: var(--el-text-color-primary); /* 没 color-mix 的老浏览器（browserslist Chrome 87）退回正文色 */
+    color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
   }
 }
 .skill-list {
@@ -927,7 +937,9 @@ onMounted(async () => {
     height: 18px;
     border-radius: 999px;
     background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
+    /* 同口径：12px 序号压在浅底上，主色直压只有 4.0~4.4:1（多审回修第三批，2026-12-14） */
+    color: var(--el-text-color-primary); /* 没 color-mix 的老浏览器（browserslist Chrome 87）退回正文色 */
+    color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
     font-size: 12px;
     line-height: 18px;
     text-align: center;

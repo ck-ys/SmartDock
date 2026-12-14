@@ -270,8 +270,13 @@ async function onAdd() {
 
 <style lang="scss" scoped>
 /* 调色板沿用目录页一家（面板 teleport 到 body，自带一份语义别名；值全部指向全局令牌）。
-   文字三档与动作色口径同 modules/index.vue。 */
-.mkt-src {
+   文字分档与动作色口径同 modules/index.vue。
+   「添加来源」弹窗也是 append-to-body：表单与 footer 不在 .mkt-src 里面，别名必须同时钉在它们自己的根上
+   （2026-12-14 多审回归扫描 + 真机确认：取不到别名时 border: 1px solid var(--s-bd) 整条声明失效，
+   输入框连边框和底色都没有，只剩占位文字）。 */
+.mkt-src,
+.mkt-src-form,
+.mkt-src-foot {
   --s-bd: var(--app-border);
   --s-bd-soft: var(--app-rule);
   --s-bg: var(--app-ground);
@@ -282,6 +287,8 @@ async function onAdd() {
   --s-fill: var(--app-raised);
   --s-acc: var(--app-text);
   --s-acc-txt: var(--app-surface);
+}
+.mkt-src {
   display: flex;
   flex-direction: column;
   min-height: 100%;
@@ -399,7 +406,7 @@ async function onAdd() {
 .mkt-src-table th {
   color: var(--s-mut);
   font-weight: 500;
-  background: var(--app-raised);
+  background: var(--s-fill);
   /* 抽屉只有 520px，五列表头一折行就成「扩展 / 数」「操 / 作」（2026-12-14 真机读图）；表头与短值列一律单行，
      可折的空间全让给名称与类型两列 */
   white-space: nowrap;
@@ -410,6 +417,11 @@ async function onAdd() {
 .mkt-src-table td:nth-child(3),
 .mkt-src-table td:nth-child(5) {
   white-space: nowrap;
+}
+/* 名称上限 64 字、不限制字符：粘一个无空格的 URL / 哈希是合法输入。表格不会断词，520px 抽屉会被撑出
+   横向滚动、第 5 列「操作」初始在视口外（多审回修第三批，2026-12-14）。只给名称列放开断词。 */
+.mkt-src-table td:first-child {
+  overflow-wrap: anywhere;
 }
 .mkt-src-badge {
   display: inline-flex;
@@ -485,21 +497,10 @@ async function onAdd() {
   display: none;
 }
 
-/* 弹窗 footer 在 body 上，取不到 .mkt-src 的变量，用 Element 全局变量兜底 */
 .mkt-src-foot {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-}
-.mkt-src-foot .mkt-src-btn {
-  border: 1px solid var(--el-border-color);
-  background: transparent;
-  color: var(--el-text-color-primary);
-}
-.mkt-src-foot .mkt-src-btn.dark {
-  border: 1px solid var(--el-text-color-primary);
-  background: var(--el-text-color-primary);
-  color: var(--el-bg-color);
 }
 
 @media (max-width: 768px) {
