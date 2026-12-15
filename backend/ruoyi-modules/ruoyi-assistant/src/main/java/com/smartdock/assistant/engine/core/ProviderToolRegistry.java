@@ -2,6 +2,7 @@ package com.smartdock.assistant.engine.core;
 
 import com.smartdock.assistant.spi.BizToolProvider;
 import com.smartdock.assistant.spi.BizToolSpec;
+import com.smartdock.shared.module.domain.ModuleGate;
 import io.agentscope.core.permission.PermissionBehavior;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionRule;
@@ -9,6 +10,7 @@ import io.agentscope.core.tool.Toolkit;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -22,7 +24,9 @@ import java.util.function.Predicate;
  *
  * <p>注册与权限规则同循环生成(沿袭 ToolRegistry S-3 单点化纪律——规则键=工具名
  * 精确匹配, 禁通配)。门控三道: 角色档 / 权限串 / 撞名让位(内置优先, provider
- * 名字撞车只 warn 不炸)。</p>
+ * 名字撞车只 warn 不炸)。平台转向（2026-12-14）再加一道模块闸: provider 声明的
+ * 业务模块关闭时整组工具不注册, 并对关闭模块的工具名登记最高优先级 DENY
+ * （防止旧会话残留权限上下文让模型硬调）。</p>
  *
  * <p>无任何 provider Bean 时构造成立(空列表)——助手无业务模块也能起。</p>
  *
@@ -33,10 +37,22 @@ import java.util.function.Predicate;
 public class ProviderToolRegistry {
 
     private final List<BizToolProvider> providers;
+    /** 模块闸; null=仅测试/旧路径（永远放行, 不登记 DENY）。生产由 Spring 注入真实闸 */
+    private final ModuleGate moduleGate;
 
     public ProviderToolRegistry(ObjectProvider<BizToolProvider> providerProvider) {
+        this(providerProvider, null);
+    }
+
+    /**
+     * 生产构造器：模块状态按请求直读库。多构造器必须显式标 {@link Autowired}，
+     * 否则 Spring 无法在「真实闸」与「测试用无闸」之间选择。
+     */
+    @Autowired
+    public ProviderToolRegistry(ObjectProvider<BizToolProvider> providerProvider, ModuleGate moduleGate) {
         // ObjectProvider.stream(): 零 provider Bean 时得空流——"无业务模块也能起"的启动语义
         this.providers = List.copyOf(providerProvider.stream().toList());
+        this.moduleGate = moduleGate;
     }
 
     public List<BizToolProvider> providers() {
@@ -125,12 +141,14 @@ public class ProviderToolRegistry {
                                          Predicate<String> autoAllow,
                                          AssistantActionLedgerHook actionLedger) {
         Set<String> registered = new LinkedHashSet<>();
-        for (Eligible e : eligibleSpecs(identity)) {
+        Scan scan = scanProviders(identity);
+        for (Eligible e : scan.eligible()) {
             BizToolProvider provider = e.provider();
             BizToolSpec spec = e.spec();
             String name = spec.getName();
             try {
-                toolkit.registerAgentTool(new BizToolAgentAdapter(provider, spec, identity, threadId, actionLedger));
+                toolkit.registerAgentTool(new BizToolAgentAdapter(provider, spec, identity, threadId, actionLedger,
+                    moduleGate));
                 // 题9 案1：只读恒放行；写类按自主权档位决定放行/弹卡（审计在 run 记录与日志留痕）
                 boolean auto = !spec.isReadOnly() && autoAllow != null && autoAllow.test(name);
                 PermissionBehavior behavior = spec.isReadOnly() || auto
@@ -151,6 +169,21 @@ public class ProviderToolRegistry {
                 log.warn("[Assistant] provider tool {} register failed: {}", name, ex.getMessage());
             }
         }
+        // 平台转向（2026-12-14 · 计划 §3.4.3 第一层）：关闭模块的工具名登记最高优先级 DENY。
+        // 关闭模块不注册工具只能约束「新建装配」；旧会话持久化的权限上下文仍可能放行模型硬调，
+        // DENY 规则会随重建装回旧 state（AssistantAutonomyHolder.markRuleInstallPending 链）。
+        if (pb != null) {
+            for (ClosedTool closed : scan.closed()) {
+                if (registered.contains(closed.name())) {
+                    continue;
+                }
+                PermissionRule deny = new PermissionRule(closed.name(), "", PermissionBehavior.DENY,
+                    "module-closed:" + closed.moduleKey());
+                pb.addDenyRule(closed.name(), deny);
+                log.info("[Assistant] 模块关闭，登记 DENY 规则 tenant={} tool={} module={}",
+                    identity.getTenantId(), closed.name(), closed.moduleKey());
+            }
+        }
         return registered;
     }
 
@@ -158,15 +191,34 @@ public class ProviderToolRegistry {
     private record Eligible(BizToolProvider provider, BizToolSpec spec) {
     }
 
+    /** 关闭模块的工具名（只用于登记 DENY；不进入注册面与审计快照） */
+    private record ClosedTool(String name, String moduleKey) {
+    }
+
+    /** 一次扫描的结果：可注册工具 + 关闭模块的工具 */
+    private record Scan(List<Eligible> eligible, List<ClosedTool> closed) {
+    }
+
     /**
      * 达标工具全集（注册与 auditScope 共用的同一条过滤链）：
-     * 非 blank / 不撞内置名 / provider 间撞名先到先得 / minRole / 权限串。
+     * 非 blank / 不撞内置名 / provider 间撞名先到先得 / 模块闸 / minRole / 权限串。
+     *
+     * <p>模块闸口径（平台转向 2026-12-14）：provider 的 {@code moduleKey()} 非空且该租户
+     * 对应模块没开 → 整个 provider 跳过；租户为空按「关」；状态读不出来按「关」（fail-closed）。
+     * 工具面只覆盖画像 / 任务——计费 / 风控 / 文件安全没有 BizToolProvider，靠执行闸与监听器。</p>
      */
     private List<Eligible> eligibleSpecs(ToolIdentity identity) {
-        List<Eligible> out = new ArrayList<>();
+        return scanProviders(identity).eligible();
+    }
+
+    private Scan scanProviders(ToolIdentity identity) {
+        List<Eligible> eligible = new ArrayList<>();
+        List<ClosedTool> closed = new ArrayList<>();
         Set<String> builtinNames = com.smartdock.assistant.engine.core.ToolRegistry.allToolNames();
         Set<String> seen = new LinkedHashSet<>();
         for (BizToolProvider provider : providers) {
+            String moduleKey = provider.moduleKey() == null ? "" : provider.moduleKey().trim();
+            boolean moduleOpen = moduleOpen(identity.getTenantId(), moduleKey);
             List<BizToolSpec> specs;
             try {
                 specs = provider.tools();
@@ -192,16 +244,49 @@ public class ProviderToolRegistry {
                     log.warn("[Assistant] provider tool {} duplicated across providers, first wins", name);
                     continue;
                 }
+                if (!moduleOpen) {
+                    closed.add(new ClosedTool(name, moduleKey));
+                    continue;
+                }
                 if (identity.getRoleLevel() < spec.getMinRoleLevel()) {
                     continue;
                 }
                 if (!permissionSatisfied(spec.getRequiredPermission(), identity)) {
                     continue;
                 }
-                out.add(new Eligible(provider, spec));
+                eligible.add(new Eligible(provider, spec));
             }
         }
-        return out;
+        return new Scan(eligible, closed);
+    }
+
+    /**
+     * provider 所属模块是否打开（空 key=核心，恒开）。
+     * 工具面 fail-closed：读不出来 = 当作关闭，不注册、不执行；租户为空也按关。
+     */
+    private boolean moduleOpen(String tenantId, String moduleKey) {
+        if (moduleKey.isEmpty()) {
+            return true;
+        }
+        if (moduleGate == null) {
+            // 仅测试/旧路径：无闸=放行（生产构造器恒注入真实闸）
+            return true;
+        }
+        if (tenantId == null || tenantId.isBlank()) {
+            log.info("[Assistant] 租户为空，模块工具按关闭处理 module={}", moduleKey);
+            return false;
+        }
+        try {
+            boolean open = moduleGate.isEnabled(tenantId, moduleKey);
+            if (!open) {
+                log.info("[Assistant] 模块关闭，provider 工具整组跳过 tenant={} module={}", tenantId, moduleKey);
+            }
+            return open;
+        } catch (Exception e) {
+            log.warn("[Assistant] 模块状态读取失败，按关闭处理 tenant={} module={}: {}",
+                tenantId, moduleKey, e.getMessage());
+            return false;
+        }
     }
 
     /**

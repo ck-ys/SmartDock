@@ -11,6 +11,7 @@ import com.smartdock.assistant.domain.model.McpCallLog;
 import com.smartdock.assistant.domain.model.McpServer;
 import com.smartdock.assistant.mapper.McpCallLogMapper;
 import com.smartdock.assistant.mapper.McpServerMapper;
+import com.smartdock.assistant.support.McpGateTiers;
 import com.smartdock.assistant.support.McpHeaderCipher;
 import com.smartdock.assistant.support.McpToolFacts;
 import org.dromara.common.core.exception.ServiceException;
@@ -181,7 +182,8 @@ public class McpPilotService {
             }
             // G4-#4：MCP 纳入工具闸（server 粒度键 mcp:<server>，与平台工具同份 tool_gate JSON，
             // 生效时机同款=下一轮建会话）。off=整租户关闭（跳过挂载）；admin=仅管理员角色；
-            // member/未配=全员（MCP 内置档=member）。工具级粒度需挂载后才知工具名，本期不做。
+            // 平台转向 B2（2026-12-14）：未配默认档改为 admin（外部服务高风险，owner-only；
+            // 成员要用由 owner 显式配 member）。判定与清单/矩阵页共用 McpGateTiers，不写字面量。
             // G4 三审回修（dsflash P2-4）：tool_gate JSON 被污染时 fail-closed——哨兵键在即
             // 全部跳过（否则 mcp: 键不在坏配置兜底表里，已关服务会静默复活）
             String g = toolGate == null ? null : toolGate.get("mcp:" + row.getServerName());
@@ -189,12 +191,8 @@ public class McpPilotService {
                 log.warn("[McpPilot] 租户 {} tool_gate 配置损坏，本轮跳过全部 MCP 挂载（fail-closed）", tenantId);
                 return added;
             }
-            if ("off".equals(g)) {
-                log.info("[McpPilot] {} 被租户 {} 工具闸关闭，跳过挂载", row.getServerName(), tenantId);
-                continue;
-            }
-            if ("admin".equals(g) && roleLevel < com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_ADMIN) {
-                log.info("[McpPilot] {} 对租户 {} 配置为仅管理员，当前用户角色不足，跳过挂载",
+            if (!McpGateTiers.allows(roleLevel, g)) {
+                log.info("[McpPilot] {} 对租户 {} 当前生效档不允许该角色（off/未配仅管理员），跳过挂载",
                     row.getServerName(), tenantId);
                 continue;
             }

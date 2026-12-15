@@ -13,7 +13,7 @@
         <el-radio-button value="1">已发布</el-radio-button>
         <el-radio-button value="0">草稿</el-radio-button>
       </el-radio-group>
-      <span class="cl-admin-tip">草稿只有超级管理员可见；发布后按推送名单通知各单位管理员。</span>
+      <span class="cl-admin-tip">草稿只有平台管理员可见；发布后按推送名单通知各单位管理员。</span>
     </div>
 
     <ListState :loading="loading && !entries.length" :error="loadError" :empty="false" @retry="load">

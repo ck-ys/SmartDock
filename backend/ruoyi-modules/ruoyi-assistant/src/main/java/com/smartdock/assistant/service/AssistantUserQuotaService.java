@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.domain.model.AssistantUserQuota;
 import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.mapper.AssistantUserQuotaMapper;
+import com.smartdock.service.support.AiBillingResolver;
 import org.dromara.common.core.exception.ServiceException;
 import org.springframework.stereotype.Service;
 
@@ -35,6 +36,8 @@ public class AssistantUserQuotaService {
     private final AssistantWebSearchQuota webSearchQuota;
     /** 业务批7 Q1：订阅态判定+套餐联网档位（积分服务在 billing 模块，跨模块 DI 与 BillingModelDecorator 同源） */
     private final com.smartdock.service.IAiCreditService creditService;
+    /** 两层账本批：积分订阅是否开了余额兜底（决定日预算闸跳不跳，见 dailyBudgetApplies） */
+    private final AiBillingResolver billingResolver;
 
     /** 单人生效限额（展示+拦截共用；disabled=true 时 limits 仍返回供前端展示） */
     public record UserLimits(int roundLimit, int websearchLimit, boolean disabled) {
@@ -47,7 +50,19 @@ public class AssistantUserQuotaService {
      * 套餐未配联网档位（0/NULL）时沿用租户默认联网上限。
      */
     public record BillingAwareLimits(int roundLimit, int websearchLimit, boolean disabled,
-                                     boolean creditsMode, String planCode) {
+                                     boolean creditsMode, String planCode, boolean walletFallback) {
+    }
+
+    /**
+     * 租户日预算闸是否该跑（2026-12-13 二轮回归席移交项）。
+     *
+     * <p>积分订阅原本整段跳过日预算，前提是「钱包不动账，SUM 恒不增长」；两层账本允许
+     * 套餐用完后扣钱包（wallet_fallback_enabled），这条前提不再成立——此时钱包会真出钱，
+     * 日预算闸必须继续跑，否则开了兜底的订阅租户可以绕过租户日预算静默花钱包。
+     * 纯钱包租户照旧要跑；订阅且兜底关（用完后直接拦）才跳过。</p>
+     */
+    public static boolean dailyBudgetApplies(BillingAwareLimits limits) {
+        return !limits.creditsMode() || limits.walletFallback();
     }
 
     /** 订阅期回合上限哨兵（tryTurn/remaining 均按此放行；前端 credits 模式隐藏该行） */
@@ -144,15 +159,15 @@ public class AssistantUserQuotaService {
             // BillingModelDecorator 对齐——读租户显式消费方式开关 consumeMode（返回
             // CREDIT 即保证有生效订阅），消灭「手动切回钱包仍按积分限回合/联网档」分叉
             if (!"CREDIT".equals(creditService.consumeMode(tenantId))) {
-                return new BillingAwareLimits(ul.roundLimit(), ul.websearchLimit(), ul.disabled(), false, null);
+                return new BillingAwareLimits(ul.roundLimit(), ul.websearchLimit(), ul.disabled(), false, null, false);
             }
             sub = creditService.activeSubscription(tenantId);
         } catch (Exception e) {
             log.warn("[AssistantQuota] 积分订阅查询闪断，按钱包模式放行 tenant={}", tenantId, e);
-            return new BillingAwareLimits(ul.roundLimit(), ul.websearchLimit(), ul.disabled(), false, null);
+            return new BillingAwareLimits(ul.roundLimit(), ul.websearchLimit(), ul.disabled(), false, null, false);
         }
         if (sub.isEmpty()) {
-            return new BillingAwareLimits(ul.roundLimit(), ul.websearchLimit(), ul.disabled(), false, null);
+            return new BillingAwareLimits(ul.roundLimit(), ul.websearchLimit(), ul.disabled(), false, null, false);
         }
         int round = ul.roundLimit() > 0 ? UNLIMITED_ROUNDS : ul.roundLimit();
         // 额度三级管控批（Q20=1）：联网次数改成「个人设的 ＞ 企业默认 ＞ 套餐档兜底」。
@@ -170,7 +185,15 @@ public class AssistantUserQuotaService {
                 log.warn("[AssistantQuota] 套餐联网档位查询闪断，沿用平台默认 tenant={}", tenantId, e);
             }
         }
-        return new BillingAwareLimits(round, web, ul.disabled(), true, sub.get().getPlanCode());
+        // 两层账本批：订阅 + 开了余额兜底时，套餐用完后会真扣钱包——日预算闸不能再跳过。
+        // 读开关闪断按「未开启」处理（与上面 fail-open 一致；日预算本身读失败也放行）。
+        boolean walletFallback = false;
+        try {
+            walletFallback = billingResolver.walletFallbackEnabled(tenantId);
+        } catch (Exception e) {
+            log.warn("[AssistantQuota] 余额兜底开关查询闪断，按未开启处理 tenant={}", tenantId, e);
+        }
+        return new BillingAwareLimits(round, web, ul.disabled(), true, sub.get().getPlanCode(), walletFallback);
     }
 
     /**

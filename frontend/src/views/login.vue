@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { useAppStore } from '@/store/modules/app';
+import { getBootstrapStatus } from '@/api/system/auth/bootstrap';
 import LoginScene from './login/components/LoginScene.vue';
 import LoginForm from './login/components/LoginForm.vue';
 
@@ -16,6 +17,25 @@ const handleLanguageChange = (language: string) => {
 
 // 协议页新标签打开(2026-09-07 合规批): 原生 a+target=_blank 键盘可达, 同窗跳转回退后登录表单会重新初始化
 const agreementHref = (path: string) => router.resolve(path).href;
+
+/** 平台转向 §4.6.1（2026-12-14）：空库首启——系统里还没有任何超管账号时，登录表单填了也进不去。
+ *  能建第一个负责人（部署时配了初始化口令）就直接引到「首次启动」页；
+ *  没配口令就留一行说明，告诉部署人员该配什么。已有超管的系统这里什么都不做。 */
+const bootstrapBlocked = ref(false);
+onMounted(async () => {
+  try {
+    const res = (await getBootstrapStatus()) as unknown as { data?: { needed?: boolean; configured?: boolean } };
+    const status = res?.data;
+    if (!status?.needed) return;
+    if (status.configured) {
+      void router.replace('/bootstrap');
+    } else {
+      bootstrapBlocked.value = true;
+    }
+  } catch {
+    // 状态读不到（老版本后端没有这个接口 / 网络抖动）：按普通登录页走，不打扰
+  }
+});
 </script>
 
 <template>
@@ -45,6 +65,9 @@ const agreementHref = (path: string) => router.resolve(path).href;
             <div class="login-panel__logo" aria-hidden="true">SmartDock</div>
             <h1 id="login-title" class="login-panel__title">{{ t('login.welcome') }}</h1>
           </header>
+          <p v-if="bootstrapBlocked" class="login-panel__bootstrap" role="status">
+            这套系统还没初始化（还没有任何管理员账号）。请联系部署人员配置初始化口令（环境变量 SMARTDOCK_BOOTSTRAP_TOKEN，至少 16 位），配好后刷新本页即可创建第一个管理员。
+          </p>
           <LoginForm />
         </div>
       </div>
@@ -203,6 +226,19 @@ const agreementHref = (path: string) => router.resolve(path).href;
   line-height: 1.35;
   letter-spacing: 0;
   text-align: center;
+}
+/* 平台转向 §4.6.1：空库且没配初始化口令时的一行说明（安静提示条，不抢标题） */
+.login-panel__bootstrap {
+  margin: -8px 0 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-color-warning-light-7);
+  border-radius: var(--app-control-radius);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .login-panel__footer {
   flex-shrink: 0;

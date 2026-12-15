@@ -4,6 +4,7 @@ description: 用户说「分析数据/看看这组数据的趋势/有什么异�
 version: "1.0.0"
 displayName: 分析数据
 minRole: member
+moduleKey: profile
 ---
 你正在使用「分析数据」技能。这是一个引导技能：你自己的分析能力就是按下面的规程调用「问数据」工具取真数、再把数字讲成人话——不是凭空算命。
 

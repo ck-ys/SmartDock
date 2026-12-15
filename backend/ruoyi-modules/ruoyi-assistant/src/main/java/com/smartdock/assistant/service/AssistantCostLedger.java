@@ -23,6 +23,9 @@ public class AssistantCostLedger {
     /** runId → [0]=累计 tokens, [1]=累计金额(微元,避免浮点) */
     private final Map<String, long[]> runs;
 
+    /** 计费批 Q5：runId → [0]=预付层积分, [1]=钱包金额(微元) —— 扣费来源明细 */
+    private final Map<String, long[]> layers;
+
     /** runId → 末次模型调用的 input(+cached)+output tokens（批B B1：上下文环数据源）。
      *  覆写式（last-wins）——与累计账本刻意不同口径：上下文占用=最后一次调用重发全量历史，
      *  多子调用求和会虚高（cline 同款公式）。peek 取值不清除：TEXT_MESSAGE_END 与 RUN_FINISHED
@@ -50,6 +53,12 @@ public class AssistantCostLedger {
         this.lastUsages = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, false) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+                return size() > MAX_ENTRIES;
+            }
+        });
+        this.layers = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, false) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, long[]> eldest) {
                 return size() > MAX_ENTRIES;
             }
         });
@@ -109,7 +118,7 @@ public class AssistantCostLedger {
             return null;
         }
         long[] acc = runs.remove(runId);
-        if (acc == null || acc[0] <= 0) {
+        if (acc == null || (acc[0] <= 0 && acc[1] <= 0)) {
             return null;
         }
         return new Cost(acc[0], BigDecimal.valueOf(acc[1], 6));
@@ -117,6 +126,37 @@ public class AssistantCostLedger {
 
     /** 一回合成本快照（tokens + 元） */
     public record Cost(long tokens, BigDecimal yuan) {
+    }
+
+    /** 计费批 Q5：一回合的两层扣费明细（积分 + 钱包元） */
+    public record Layer(long credits, BigDecimal walletYuan) {
+    }
+
+    /** 计费批 Q5：累计本回合从预付层/钱包各扣了多少（账本流水仍是唯一真源） */
+    public void accumulateLayers(String runId, long credits, BigDecimal walletYuan) {
+        if (runId == null || runId.isBlank() || (credits <= 0 && walletYuan == null)) {
+            return;
+        }
+        layers.computeIfAbsent(runId, k -> new long[2]);
+        layers.computeIfPresent(runId, (k, acc) -> {
+            acc[0] += Math.max(0, credits);
+            acc[1] += walletYuan == null ? 0 : walletYuan.movePointRight(6).longValue();
+            return acc;
+        });
+    }
+
+    /** 取走并清除两层明细（与 {@link #take} 同生命周期）；钱包没扣过返回 null（不是 0 元） */
+    public Layer takeLayers(String runId) {
+        if (runId == null || runId.isBlank()) {
+            return null;
+        }
+        long[] acc = layers.remove(runId);
+        if (acc == null) {
+            return null;
+        }
+        // dsflash P1 回修：wallet 恒非 null 会把纯积分回合判成 PREPAID+WALLET（0 元≠没扣钱包）
+        BigDecimal wallet = acc[1] == 0 ? null : BigDecimal.valueOf(acc[1], 6);
+        return new Layer(acc[0], wallet);
     }
 
     /**

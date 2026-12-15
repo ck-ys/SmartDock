@@ -1,5 +1,6 @@
 package org.dromara.system.controller.system;
 
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaCheckRole;
 import cn.dev33.satoken.annotation.SaMode;
@@ -134,6 +135,7 @@ public class SysMenuController extends BaseController {
     /**
      * 新增菜单
      */
+    @OwnerOnly
     @SaCheckRole(TenantConstants.SUPER_ADMIN_ROLE_KEY)
     @SaCheckPermission("system:menu:add")
     @Log(title = "菜单管理", businessType = BusinessType.INSERT)
@@ -153,6 +155,7 @@ public class SysMenuController extends BaseController {
     /**
      * 修改菜单
      */
+    @OwnerOnly
     @SaCheckRole(TenantConstants.SUPER_ADMIN_ROLE_KEY)
     @SaCheckPermission("system:menu:edit")
     @Log(title = "菜单管理", businessType = BusinessType.UPDATE)
@@ -176,6 +179,7 @@ public class SysMenuController extends BaseController {
      *
      * @param menuId 菜单ID
      */
+    @OwnerOnly
     @SaCheckRole(TenantConstants.SUPER_ADMIN_ROLE_KEY)
     @SaCheckPermission("system:menu:remove")
     @Log(title = "菜单管理", businessType = BusinessType.DELETE)
@@ -204,6 +208,7 @@ public class SysMenuController extends BaseController {
      *
      * @param menuIds 菜单ID串
      */
+    @OwnerOnly
     @SaCheckRole(TenantConstants.SUPER_ADMIN_ROLE_KEY)
     @SaCheckPermission("system:menu:remove")
     @Log(title = "菜单管理", businessType = BusinessType.DELETE)

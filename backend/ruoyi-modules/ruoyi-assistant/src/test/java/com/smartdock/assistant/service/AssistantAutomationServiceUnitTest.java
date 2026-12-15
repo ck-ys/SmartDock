@@ -4,6 +4,7 @@ import com.smartdock.assistant.domain.bo.AutomationBo;
 import com.smartdock.assistant.domain.gateway.TenantConfigGateway;
 import com.smartdock.assistant.domain.model.Automation;
 import com.smartdock.assistant.domain.model.AutomationRun;
+import com.smartdock.assistant.domain.vo.AutomationBudgetPreviewVo;
 import com.smartdock.assistant.domain.vo.AutomationVo;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
@@ -54,10 +55,19 @@ class AssistantAutomationServiceUnitTest {
     private final AutomationRunner runner = mock(AutomationRunner.class);
     private final AutomationNotifier notifier = mock(AutomationNotifier.class);
     private final AutomationFailurePolicy failurePolicy = mock(AutomationFailurePolicy.class);
+    private final AutomationBudgetGuard budgetGuard = mock(AutomationBudgetGuard.class);
+    private final org.dromara.system.service.ISysUserService userService =
+        mock(org.dromara.system.service.ISysUserService.class);
+    private final com.smartdock.mapper.AiCreditLedgerMapper creditLedgerMapper =
+        mock(com.smartdock.mapper.AiCreditLedgerMapper.class);
+    private final com.smartdock.mapper.TenantWalletLedgerMapper walletLedgerMapper =
+        mock(com.smartdock.mapper.TenantWalletLedgerMapper.class);
+    private final AutomationModuleGuard moduleGuard = mock(AutomationModuleGuard.class);
 
     private AssistantAutomationService svc() {
         return new AssistantAutomationService(automationMapper, runMapper, tenantConfig, runner,
-            notifier, failurePolicy);
+            notifier, failurePolicy, budgetGuard, userService, creditLedgerMapper, walletLedgerMapper,
+            moduleGuard);
     }
 
     // ══════════════════════════════════════════════════════════════════
@@ -292,9 +302,122 @@ class AssistantAutomationServiceUnitTest {
     }
 
     // ══════════════════════════════════════════════════════════════════
-    // ⑤ 悬挂收口
+    // ④b 模块关闭暂停 / 恢复（平台转向 B2）
     // ══════════════════════════════════════════════════════════════════
 
+    @Test
+    void 认领_引用模块关闭则暂停一次不执行不计失败() {
+        LocalDateTime now = LocalDateTime.now(AssistantAutomationService.ZONE);
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("mission");
+        a.setNextRunAt(now.minus(Duration.ofMinutes(10)));
+        when(automationMapper.claimDue(any(), eq(50))).thenReturn(List.of(a));
+        when(moduleGuard.firstClosedModule(TENANT, "mission")).thenReturn("mission");
+        when(automationMapper.markPaused(eq(TENANT), eq(1L), eq("mission"), any())).thenReturn(1);
+
+        assertTrue(svc().claimDue().isEmpty(), "模块关着不许执行");
+
+        verify(automationMapper).markPaused(eq(TENANT), eq(1L), eq("mission"), any());
+        verify(notifier).modulePaused(a, "mission");
+        verify(runMapper, never()).insertIgnore(any(AutomationRun.class));
+        verify(failurePolicy, never()).record(anyString(), anyLong());
+    }
+
+    @Test
+    void 认领_已暂停的行条件更新返回0时不再重复通知() {
+        LocalDateTime now = LocalDateTime.now(AssistantAutomationService.ZONE);
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("profile,mission");
+        a.setNextRunAt(now.minus(Duration.ofMinutes(10)));
+        when(automationMapper.claimDue(any(), eq(50))).thenReturn(List.of(a));
+        when(moduleGuard.firstClosedModule(TENANT, "profile,mission")).thenReturn("profile");
+        // 另一个实例/上一轮已写过 paused_by_module
+        when(automationMapper.markPaused(eq(TENANT), eq(1L), eq("profile"), any())).thenReturn(0);
+
+        assertTrue(svc().claimDue().isEmpty());
+        verify(notifier, never()).modulePaused(any(), anyString());
+        verify(runMapper, never()).insertIgnore(any(AutomationRun.class));
+    }
+
+    @Test
+    void 恢复_引用模块全开则清暂停并通知且不碰enabled() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("mission");
+        a.setPausedByModule("mission");
+        when(automationMapper.selectPaused()).thenReturn(List.of(a));
+        when(moduleGuard.firstClosedModule(TENANT, "mission")).thenReturn(null);
+        when(automationMapper.clearPaused(eq(TENANT), eq(1L), any())).thenReturn(1);
+
+        assertEquals(1, svc().resumeModules());
+
+        verify(automationMapper).clearPaused(eq(TENANT), eq(1L), any());
+        verify(notifier).moduleResumed(a, "mission");
+        verify(automationMapper, never()).toggleOwn(anyString(), anyLong(), anyLong(), anyString(), any());
+        assertEquals("1", a.getEnabled(), "恢复只清暂停，不改用户原来的开关");
+    }
+
+    @Test
+    void 恢复_仍有模块关着则继续暂停() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("profile,mission");
+        a.setPausedByModule("mission");
+        when(automationMapper.selectPaused()).thenReturn(List.of(a));
+        when(moduleGuard.firstClosedModule(TENANT, "profile,mission")).thenReturn("profile");
+
+        assertEquals(0, svc().resumeModules());
+        verify(automationMapper, never()).clearPaused(anyString(), anyLong(), any());
+        verify(notifier, never()).moduleResumed(any(), anyString());
+    }
+
+    @Test
+    void 立即运行_因模块暂停时报可读错误且不插运行记录() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("mission");
+        a.setPausedByModule("mission");
+        when(automationMapper.selectOne(TENANT, 1L)).thenReturn(a);
+        when(moduleGuard.firstClosedModule(TENANT, "mission")).thenReturn("mission");
+
+        ServiceException ex = assertThrows(ServiceException.class, () -> svc().runNow(TENANT, USER, 1L));
+        assertEquals(Integer.valueOf(400), ex.getCode(), "不许 500");
+        assertTrue(ex.getMessage().contains("任务"), "文案要说清是哪个模块关了");
+        assertTrue(ex.getMessage().contains("已暂停"), "文案要说清当前状态");
+        verify(runMapper, never()).insertIgnore(any(AutomationRun.class));
+        verify(runner, never()).submit(anyString(), anyLong());
+    }
+
+    @Test
+    void 立即运行_引用模块已关但尚未被扫描标暂停时先标暂停再拒绝() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("profile");
+        when(automationMapper.selectOne(TENANT, 1L)).thenReturn(a);
+        when(moduleGuard.firstClosedModule(TENANT, "profile")).thenReturn("profile");
+        when(automationMapper.markPaused(eq(TENANT), eq(1L), eq("profile"), any())).thenReturn(1);
+
+        assertThrows(ServiceException.class, () -> svc().runNow(TENANT, USER, 1L));
+
+        verify(automationMapper).markPaused(eq(TENANT), eq(1L), eq("profile"), any());
+        verify(notifier).modulePaused(a, "profile");
+        verify(runMapper, never()).insertIgnore(any(AutomationRun.class));
+    }
+
+    @Test
+    void 列表_透出usedModules与pausedByModule() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("profile,mission");
+        a.setPausedByModule("mission");
+        when(automationMapper.selectBuiltin(TENANT)).thenReturn(auto(9L, 0L, "1"));
+        when(automationMapper.selectVisible(TENANT, USER, "ALL")).thenReturn(List.of(a));
+        when(runMapper.countByAutomation(TENANT, 1L)).thenReturn(0);
+        when(runMapper.countSuccess(TENANT, 1L)).thenReturn(0);
+
+        AutomationVo vo = svc().list(TENANT, USER, "ALL", false).get(0);
+        assertEquals(List.of("profile", "mission"), vo.getUsedModules());
+        assertEquals("mission", vo.getPausedByModule());
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // ⑤ 悬挂收口
+    // ══════════════════════════════════════════════════════════════════
     @Test
     void 悬挂收口_迁移成功才计失败并通知_已终态行跳过() {
         AutomationRun stale = new AutomationRun();
@@ -402,8 +525,65 @@ class AssistantAutomationServiceUnitTest {
     }
 
     // ══════════════════════════════════════════════════════════════════
+    // ⑦ 计费批 Q8：审批人候选搜索
+    // ══════════════════════════════════════════════════════════════════
+
+    @Test
+    void 审批人候选_按昵称或账号都能搜到() {
+        org.dromara.system.domain.vo.SysUserVo li = new org.dromara.system.domain.vo.SysUserVo();
+        li.setUserId(11L);
+        li.setNickName("李四");
+        li.setUserName("user002");
+        when(userService.selectPageUserList(any(), any())).thenAnswer(inv -> {
+            org.dromara.system.domain.bo.SysUserBo b = inv.getArgument(0);
+            boolean hit = "李四".equals(b.getNickName()) || "user002".equals(b.getUserName());
+            return new org.dromara.common.mybatis.core.page.TableDataInfo<>(
+                hit ? List.of(li) : List.of(), hit ? 1 : 0);
+        });
+
+        // 界面显示的是昵称「李四」，输入昵称必须能搜到（只按账号搜=用户看不懂为什么搜不到）
+        assertEquals(1, svc().approvers("李四").size(), "按昵称搜不到=审批人选不了人");
+        assertEquals(1, svc().approvers("user002").size(), "按账号也要能搜到");
+        assertEquals(0, svc().approvers("王五").size());
+    }
+
+    // ══════════════════════════════════════════════════════════════════
     // 夹具
     // ══════════════════════════════════════════════════════════════════
+
+    // ══════════════════════════════════════════════════════════════════
+    // ①B 试运行预演（计费运营闭环 Q1，2026-12-13 多审补服务入口）
+    // ══════════════════════════════════════════════════════════════════
+
+    @Test
+    void 试运行_无预算也读真实消耗_不再写约0积分() {
+        Automation a = auto(7L, USER, "0");
+        when(automationMapper.selectOne(TENANT, 7L)).thenReturn(a);
+        when(runMapper.lastSuccessRunId(TENANT, 7L)).thenReturn(99L);
+        // 旧 state() 无预算快返回全 0；试运行必须另读 weeklyUsed/estimateOfRun
+        when(budgetGuard.state(TENANT, a)).thenReturn(new AutomationBudgetGuard.State(0, 0, 0, 0));
+        when(budgetGuard.weeklyUsed(TENANT, 7L)).thenReturn(37L);
+        when(budgetGuard.estimateOfRun(TENANT, 99L)).thenReturn(37L);
+
+        AutomationBudgetPreviewVo vo = svc().previewBudget(TENANT, USER, 7L);
+
+        assertEquals(37L, vo.getWeeklyUsed(), "无预算也要显示本周真实消耗");
+        assertEquals(37L, vo.getEstimatedCredits(), "无预算也要按上次实际消耗估本次");
+        assertEquals(99L, vo.getBasedOnRunId());
+        assertTrue(vo.isHasHistory());
+        assertFalse(vo.isWouldBlock(), "没设预算不应假报会拦");
+    }
+
+    @Test
+    void 试运行_他人自建项403_不存在404() {
+        when(automationMapper.selectOne(TENANT, 2L)).thenReturn(auto(2L, OTHER, "0"));
+        assertEquals(Integer.valueOf(403), assertThrows(ServiceException.class,
+            () -> svc().previewBudget(TENANT, USER, 2L)).getCode(),
+            "别人的自动化不能预览预算");
+        when(automationMapper.selectOne(TENANT, 3L)).thenReturn(null);
+        assertEquals(Integer.valueOf(404), assertThrows(ServiceException.class,
+            () -> svc().previewBudget(TENANT, USER, 3L)).getCode());
+    }
 
     private static Automation auto(Long id, Long userId, String builtin) {
         Automation a = new Automation();

@@ -8,6 +8,7 @@ import com.smartdock.assistant.engine.core.SkillCacheBroadcaster;
 import com.smartdock.assistant.engine.core.SkillAssets;
 import com.smartdock.assistant.domain.model.AssistantSkill;
 import com.smartdock.assistant.mapper.AssistantSkillMapper;
+import com.smartdock.assistant.service.AssistantSkillAdminService;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
@@ -41,14 +42,11 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AssistantSkillAdminController extends BaseController {
 
-    /** 题5 防呆③上限：正文（字）与一句话说明（字，对齐 DDL varchar(1024)）与技能名（DDL varchar(64)） */
-    static final int BODY_MAX = 20_000;
-    static final int DESC_MAX = 1024;
-    static final int NAME_MAX = 64;
-
     private final AssistantSkillMapper skillMapper;
     /** 题2 案3（2026-10-31）：技能使用统计（用次 + 最近一次），管理列表只读展示 */
     private final com.smartdock.assistant.service.AssistantSkillUsageService skillUsageService;
+    /** 平台转向 B6（2026-12-14）：保存用例抽到服务（市场技能包处理器与管理台同走一套防呆） */
+    private final AssistantSkillAdminService skillAdminService;
 
     /**
      * 当前租户口径（三审 dspro P1-5）：动态租户优先（超管切单位看/改谁家就是谁家），
@@ -158,82 +156,14 @@ public class AssistantSkillAdminController extends BaseController {
     }
 
     /**
-     * 保存（新增/覆写/停用一体）：写本租户行 → 即时失效＋广播。
-     * 只升不降对内置校验；名称唯一（同租户）校验；长度上限校验。
+     * 保存（新增/覆写/停用一体）：校验 + upsert + 失效广播在 {@link AssistantSkillAdminService}
+     * （平台转向 B6 抽出——扩展市场技能包处理器与管理台同走一套防呆，对外行为一字不变）。
      */
     @Log(title = "助手技能", businessType = BusinessType.UPDATE)
     @PostMapping("/save")
     @SaCheckPermission("smartdock:assistant:skill:edit")
     public R<Void> save(@RequestBody AssistantSkill body) {
-        String tenantId = currentTenant();
-        Long userId = LoginHelper.getUserId();
-        String skillId = body.getSkillId() == null ? null : body.getSkillId().trim();
-        if (skillId == null || skillId.isBlank() || !skillId.matches("[a-z0-9][a-z0-9-]{0,63}")) {
-            return R.fail("技能标识只能是英文小写/数字/中划线（≤64 位），用于目录与工具调用");
-        }
-        if (body.getDescription() == null || body.getDescription().isBlank()) {
-            return R.fail("一句话说明不能为空——它是助手判断什么时候用这个技能的唯一依据");
-        }
-        if (body.getDescription().length() > DESC_MAX) {
-            return R.fail("一句话说明超长（" + body.getDescription().length() + " > " + DESC_MAX
-                + "）——它是每轮都进目录的文本，写太长会吃掉提示词预算");
-        }
-        if (body.getBody() == null || body.getBody().isBlank()) {
-            return R.fail("正文不能为空");
-        }
-        if (body.getBody().length() > BODY_MAX) {
-            return R.fail("正文超长（" + body.getBody().length() + " > " + BODY_MAX + " 字上限）");
-        }
-        // 三审回修（dsflash P2-7）：技能名长度——DDL varchar(64)，前端只挡 32，直调 API 须人话报错
-        if (body.getDisplayName() != null && body.getDisplayName().length() > NAME_MAX) {
-            return R.fail("技能名超长（" + body.getDisplayName().length() + " > " + NAME_MAX + " 字上限）");
-        }
-        // 三审回修（dsflash P2-7）：minRole 非法值不得静默降档为 member（fail-open）
-        String rawRole = body.getMinRole();
-        if (rawRole != null && !rawRole.isBlank()
-            && !rawRole.matches("member|publisher|admin|0|1|2")) {
-            return R.fail("谁能用只能是 member/publisher/admin（收到：" + rawRole + "）");
-        }
-        int minRole = DatabaseSkillRepository.minRoleOf(rawRole);
-        // 题5 防呆①：对内置技能覆写只升不降（SkillAssets.SKILLS=内置零漂移对照源）
-        for (SkillAssets.Skill builtin : SkillAssets.SKILLS) {
-            if (builtin.id().equals(skillId) && minRole < builtin.minRole()) {
-                return R.fail("内置技能的最低角色只能升不能降（内置档 "
-                    + DatabaseSkillRepository.minRoleName(builtin.minRole()) + " 起）");
-            }
-        }
-        // 同租户唯一（覆写同名内置=允许——覆写正是本表主路径；同租户撞已有在线行已被 exists 判定接走）
-        AssistantSkill exists = skillMapper.selectOne(new LambdaQueryWrapper<AssistantSkill>()
-            .eq(AssistantSkill::getTenantId, tenantId).eq(AssistantSkill::getSkillId, skillId));
-        boolean isNew = exists == null;
-        AssistantSkill row = isNew ? new AssistantSkill() : exists;
-        row.setTenantId(tenantId);
-        row.setSkillId(skillId);
-        row.setDisplayName(body.getDisplayName());
-        row.setDescription(body.getDescription());
-        row.setMinRole(DatabaseSkillRepository.minRoleName(minRole));
-        row.setBody(body.getBody());
-        // 三审回修（dsflash P2-7）：disabled 缺省沿用原值（未传≠启用），新行默认启用
-        if (body.getDisabled() != null) {
-            row.setDisabled(body.getDisabled() == 1 ? 1 : 0);
-        } else if (isNew) {
-            row.setDisabled(0);
-        }
-        row.setUpdateBy(userId);
-        if (isNew) {
-            row.setCreateBy(userId);
-            row.setCreateTime(new java.util.Date());
-            skillMapper.insert(row);
-        } else {
-            row.setUpdateTime(new java.util.Date());
-            // 三审回修（dspro P2-1）：并发删除（恢复内置）后 update 0 行=保存静默丢失，人话拒绝
-            if (skillMapper.updateById(row) == 0) {
-                return R.fail("这条在线版本刚被别人删除（恢复内置），请刷新列表后重试");
-            }
-        }
-        // 题3=乙：本机即时失效＋全机广播（广播丢失 30 秒兜底）
-        SkillCacheBroadcaster.publishReload(tenantId);
-        return R.ok(isNew ? "已新增并生效（下一轮新会话起）" : "已保存并生效（下一轮新会话起）");
+        return skillAdminService.save(currentTenant(), LoginHelper.getUserId(), body);
     }
 
     /** 删除在线行：内置技能=恢复出厂原文；在线新增技能=彻底删除（铁律#21：DELETE→POST） */

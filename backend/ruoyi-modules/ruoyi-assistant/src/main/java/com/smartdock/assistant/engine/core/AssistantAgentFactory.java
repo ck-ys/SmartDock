@@ -24,9 +24,11 @@ import org.dromara.common.core.domain.model.LoginUser;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.service.IAiModelPriceService;
 import com.smartdock.service.IAiSearchService;
+import com.smartdock.service.support.AiBillingResolver;
 import com.smartdock.service.support.AiBillingService;
 import com.smartdock.service.support.TenantWalletService;
 import com.smartdock.assistant.service.MessageWriteService;
+import com.smartdock.assistant.service.AutomationBillingContext;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
@@ -34,6 +36,7 @@ import com.smartdock.assistant.engine.workspace.WorkspaceFile;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
+import com.smartdock.shared.module.domain.ModuleGate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -74,6 +77,8 @@ public class AssistantAgentFactory {
     private final AiBillingService aiBillingService;
     /** 五需求批 R5：积分套餐服务(订阅租户对话走积分池, 未订阅零变化) */
     private final com.smartdock.service.IAiCreditService creditService;
+    /** 两层账本批（2026-12-11）：预付层/余额兜底统一判定 */
+    private final AiBillingResolver billingResolver;
     /** AI 缺口批 Q8：厂商钥匙池（主对话失败冷却/成功清冷却上报） */
     private final com.smartdock.service.support.ProviderKeyPool providerKeyPool;
     /** 钱包余额查询(批D D1: 装饰器前置余额闸) */
@@ -125,6 +130,8 @@ public class AssistantAgentFactory {
     private final com.smartdock.assistant.engine.core.AssistantAskUserBridge askUserBridge;
     /** 压缩工作区(批17 Q2: 中间件卸载归档用, AssistantWorkspaceConfig 装配) */
     private final io.agentscope.harness.agent.workspace.WorkspaceManager workspaceManager;
+    /** 平台转向（2026-12-14）：模块版本进装配指纹——开关一次，旧会话下一请求即重建 */
+    private final ModuleGate moduleGate;
 
     /**
      * 按显式登录用户建 agent（单测/内部调用入口，不依赖请求线程上下文）。
@@ -201,11 +208,15 @@ public class AssistantAgentFactory {
             assistantConfigService.effective(user.getTenantId());
         // G1 遗留#3：租户装配面指纹（toolGate/memory/compaction）入链——改工具开关后
         // 该租户全部缓存会话下一请求即失效重建，不再吃 60 分钟会话超时
+        // 平台转向（2026-12-14）：+ 模块版本——五个模块任一开关都会改变工具面，旧会话必须重建
+        long moduleVersion = moduleVersion(user.getTenantId());
         com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.markConfigBuilt(aguiThreadId,
             com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.assemblyFingerprint(tenantCfg,
                 AssistantCompactionPolicy.deriveTriggerTokens(cfg.getContextWindow(), cfg.getMaxTokens()),
                 webSearchOn && com.smartdock.assistant.engine.tools.WebSearchTools
-                    .hasUsableTenantKey(configService, user.getTenantId())));
+                    .hasUsableTenantKey(configService, user.getTenantId()),
+                moduleVersion));
+        AssistantModelChoiceHolder.markModuleVersion(aguiThreadId, moduleVersion);
         boolean memoryOn = "1".equals(tenantCfg.memoryEnabled());
         // AU-03(Q3=C)→批2 双层档位: 最内层套思考档装饰器——按会话读 thinkTier 经能力目录
         // 翻译原生参数(TIERS→reasoning_effort / SWITCH→thinking.type)；装配期解析能力一次注入。
@@ -228,16 +239,23 @@ public class AssistantAgentFactory {
             innermost = new MemoryInjectModelDecorator(innermost, memoryService, memoryTurnService,
                 user.getTenantId(), user.getUserId(), aguiThreadId);
         }
+        Long automationRunId = readOnly ? AutomationBillingContext.currentRunId() : null;
         Model model = new BillingModelDecorator(
             new com.smartdock.assistant.engine.security.AssistantPiiModelDecorator(
                 innermost, piiFilter, user.getTenantId()),
             cfg, user.getUserId(), aiBillingService, tenantWalletService,
             modelPriceService, costLedger, aguiThreadId)
+            // 两层账本批 glm54 P1：运行号建 agent 时带入实例——后续模型调用在
+            // boundedElastic 订阅，run 线程 ThreadLocal 读不到，预算/导出会漏算
+            .automationRunId(automationRunId)
             // 五需求批 R5：注入积分服务——订阅租户对话走积分池（周池+5h 窗+加油包），
             // 未订阅零行为变化。六审勘误（longcat P2）：侧车（标题/追问）同样走本装饰器
             // （装饰器包住整个 model，侧车调用与正文共用一条计费链），旧注释"侧车不注入"
             // 与实际不符——侧车小额消耗同样走积分，与钱包口径行为一致
             .creditService(creditService)
+            // 两层账本批（2026-12-11）：预付层优先 + 余额兜底开关；钱包层不再靠
+            // consumeMode 二选一，预付费额度用完是否动现金由租户开关决定
+            .billingResolver(billingResolver)
             // 额度三级管控批（2026-11-26 / Q9=2）：个人积分上限闸——每次调模型前直查账本，
             // 挂在企业池 preGate 之前。侧车走同一个装饰器，被拦时只是这次不生成标题/追问，
             // 对话本身不受影响（那两处的异常本来就全吞）
@@ -362,6 +380,13 @@ public class AssistantAgentFactory {
             // 官方预留通道：dynamicSkillsEnabled(false)=由我们子类接管技能动态段
             // （builder.skillRepository 自动装的是基类，读不到矩阵）
             .dynamicSkillsEnabled(false)
+            // Q12 升级回修（2026-12-12）：2.1.0-beta2 的 AGUI 处理器不再裁剪“本轮新消息”，
+            // 而前端每轮（含 HITL 补跑）都全量重传 [...history]；不注册这个框架中间件时，
+            // 请求里的历史会被 ReActAgent 整体 addAll 进 AgentState.context，第二轮起近似
+            // O(N²) 重复累积（实测 6 轮会话 state_data 241KB、首条用户消息重复 16 次）。
+            // 该中间件按 state 已有消息做指纹去重，只把新增消息交给 agent（ORDER=1000，
+            // 框架提供但 starter 不自动注册）。只在服务端持有会话的 agent 上注册。
+            .middleware(new io.agentscope.core.agui.middleware.InputMessageDeduplicationMiddleware())
             .middleware(new AssistantPlanGateMiddleware(planSignal,
                 name -> {
                     io.agentscope.core.tool.AgentTool t = toolkit.getTool(name);
@@ -526,6 +551,20 @@ public class AssistantAgentFactory {
      *  （写文件批 2026-12-04：写工具与读工具、文件接口必须同一套净化口径——两套迟早漂移） */
     private static String safeSegment(String raw) {
         return WorkspacePaths.safeSegment(raw);
+    }
+
+    /**
+     * 模块版本（装配指纹段）：读不出来按 -1 记并 warn——指纹变化会触发一次重建，
+     * 工具面本身由 {@link ProviderToolRegistry} / {@link BizToolAgentAdapter} 的模块闸 fail-closed 兜住。
+     */
+    private long moduleVersion(String tenantId) {
+        try {
+            return moduleGate.version(tenantId);
+        } catch (Exception e) {
+            log.warn("[AgentFactory] 模块状态版本读取失败，装配指纹按 -1 处理 tenant={}: {}",
+                tenantId, e.getMessage());
+            return -1L;
+        }
     }
 
     /**

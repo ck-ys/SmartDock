@@ -3835,6 +3835,119 @@ UPDATE public.sys_menu
 UPDATE public.sys_menu
    SET order_num = 4, update_time = CURRENT_TIMESTAMP
  WHERE menu_id = 11997 AND parent_id = 11930 AND order_num = 3;
+-- ===================== 2026-12-11_billing_two_layer.sql =====================
+-- 2026-12-11 计费两层账本（v1.3 拍板回执）
+--
+-- 背景：把「钱包 / 积分二选一」改成「钱包 = 现金层 + 积分套餐 = 预付费层」两层账本；
+-- 扣减顺序：免费额度（本批不做，留位）→ 订阅周池 → 加油包 → 钱包余额（需开启兜底）→ 拦。
+-- 本迁移只加存储位与权限，不改存量资金流水；钱包余额不结转、不迁移。
+--
+-- 可重复执行：
+--   * 加列一律 IF NOT EXISTS；
+--   * wallet_fallback_enabled 的存量回填只在「首次加列」的 DO 块里执行一次——
+--     重跑不会覆盖租户后来自己改的开关值；
+--   * 权限用 WHERE NOT EXISTS 幂等插入。
+
+-- ── 1. 两层流水统一关联：两本账加 request_id ──
+-- 同一次模型调用如果跨「积分 + 钱包」两层扣，两条流水写同一个 request_id；
+-- 对账 job 按 request_id 聚合即可还原一笔调用的完整扣费链。
+ALTER TABLE public.ai_credit_ledger
+    ADD COLUMN IF NOT EXISTS request_id character varying(128);
+ALTER TABLE public.tenant_wallet_ledger
+    ADD COLUMN IF NOT EXISTS request_id character varying(128);
+-- 自动化运行关联（Q8/Q9）：同一轮自动化可能连续调多次模型，每次调用都有独立
+-- request_id；要按「哪条自动化 / 哪次运行」汇总预算与导出，必须再挂一个运行号。
+ALTER TABLE public.ai_credit_ledger
+    ADD COLUMN IF NOT EXISTS automation_run_id bigint;
+ALTER TABLE public.tenant_wallet_ledger
+    ADD COLUMN IF NOT EXISTS automation_run_id bigint;
+
+COMMENT ON COLUMN public.ai_credit_ledger.request_id IS
+    '一次调用的统一请求号；同一次调用跨积分/钱包两层扣时两本账同值。历史行 NULL=未关联';
+COMMENT ON COLUMN public.tenant_wallet_ledger.request_id IS
+    '一次调用的统一请求号；与 ai_credit_ledger.request_id 同值即可还原整笔扣费链。历史行 NULL=未关联';
+COMMENT ON COLUMN public.ai_credit_ledger.automation_run_id IS
+    '自动化运行 id（automation_run.id）；非自动化调用为 NULL。预算汇总/运行导出按此列聚合';
+COMMENT ON COLUMN public.tenant_wallet_ledger.automation_run_id IS
+    '自动化运行 id；与 ai_credit_ledger.automation_run_id 同值，用于导出「扣费来源」与周预算';
+
+-- ── 2. 钱包兜底开关（Q14=1）：默认关，存量 WALLET 迁移为开 ──
+-- 腾讯云口径：资源包耗尽后默认不自动转后付费，必须去控制台主动开通。
+-- 本仓同样：新租户默认关；关着时预付费额度用完就拦，不动钱包余额。
+-- 存量迁移：consume_mode=WALLET 的租户原本就靠钱包消费，迁为开；
+--           CREDIT 租户默认关，避免买套餐的租户被悄悄扣现金。
+-- 回填只在首次加列时执行（DO 块内判断列不存在），之后重跑不覆盖租户改过的值。
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'tenant_billing_mode'
+          AND column_name = 'wallet_fallback_enabled'
+    ) THEN
+        ALTER TABLE public.tenant_billing_mode
+            ADD COLUMN wallet_fallback_enabled boolean NOT NULL DEFAULT false;
+        UPDATE public.tenant_billing_mode
+           SET wallet_fallback_enabled = true
+         WHERE consume_mode = 'WALLET';
+    END IF;
+END $$;
+
+COMMENT ON COLUMN public.tenant_billing_mode.wallet_fallback_enabled IS
+    '钱包余额兜底开关：true=预付费额度用完后自动扣钱包；false=直接拦。默认 false，存量 WALLET 租户迁移为 true';
+
+-- ── 3. 自动化子预算 + 审批人（Q8=1）──
+ALTER TABLE public.automation
+    ADD COLUMN IF NOT EXISTS budget_weekly_credits integer;
+ALTER TABLE public.automation
+    ADD COLUMN IF NOT EXISTS budget_per_run_credits integer;
+ALTER TABLE public.automation
+    ADD COLUMN IF NOT EXISTS approver_user_id bigint;
+
+COMMENT ON COLUMN public.automation.budget_weekly_credits IS
+    '该自动化每周最多消耗积分；NULL=不限（但仍受租户总池约束）';
+COMMENT ON COLUMN public.automation.budget_per_run_credits IS
+    '该自动化单次运行最多消耗积分；NULL=不限';
+COMMENT ON COLUMN public.automation.approver_user_id IS
+    '超预算时的审批人用户 ID；NULL=不审批，直接按预算拦截';
+
+-- 审批留痕：超预算不执行，落一行 PENDING_APPROVAL 的运行记录；
+-- 审批通过后改回 RUNNING，驳回改 REJECTED。运行记录本身仍是一行一次执行。
+ALTER TABLE public.automation_run
+    ADD COLUMN IF NOT EXISTS approved_by bigint;
+ALTER TABLE public.automation_run
+    ADD COLUMN IF NOT EXISTS approved_at timestamp without time zone;
+ALTER TABLE public.automation_run
+    ADD COLUMN IF NOT EXISTS approval_note character varying(300);
+
+COMMENT ON COLUMN public.automation_run.approved_by IS
+    '审批人；status=PENDING_APPROVAL 时为空，审批后写入';
+COMMENT ON COLUMN public.automation_run.approval_note IS
+    '审批意见（通过/驳回原因）';
+
+-- ── 4. 加油包价格 ¥99 → ¥50（Q11=1）──
+-- 只改 BOOST99 这一行；订阅三档已签合同不动。只改仍为 99 的行，重跑不覆盖运营后来改的价。
+UPDATE public.ai_credit_plan
+   SET price_yuan = 50.00
+ WHERE plan_code = 'BOOST99'
+   AND price_yuan = 99.00;
+
+-- ── 5. 钱包兜底开关按钮 + 充值/兜底权限授予租户管理员（Q7=1 / Q14=1）──
+-- 9097 充值：2026-11-25 曾有意不授（直接加余额=平台的钱）；本批拍板改为「租户管理员可给自己充值」，
+--   服务端已按登录租户绑定 + 幂等键防重（TenantWalletService#loadAndCheck 归属校验）。
+-- 9105 兜底开关：新增按钮权限 smartdock:wallet:fallback，只授租户管理员与平台管理员。
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark)
+SELECT 9105, '余额兜底开关', 9067, 4, '', '', '', '1', '0', 'F', '0', '0', 'smartdock:wallet:fallback', '#', 103, 1, '2026-12-11 10:00:00', NULL, NULL, '租户级钱包余额兜底开关（默认关）'
+WHERE NOT EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 9105);
+
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, m.menu_id
+FROM public.sys_role r
+CROSS JOIN (VALUES (9097), (9105)) AS m(menu_id)
+WHERE r.role_key IN ('admin', 'tenant_admin')
+  AND r.del_flag = '0'
+  AND r.status = '0'
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id);
 -- ===================== 2026-12-11_ui_batch1_menu_ia.sql =====================
 -- 2026-12-11 UI 批 1 · Q1 菜单 IA「三系统合一」
 -- 目标：8 个顶级模块 → 6 个；49 个可见叶子一个不丢；旧的三套「系统」合并为一套，
@@ -4114,3 +4227,755 @@ SET menu_ids = (
 WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['11920', '11927'];
 
 COMMIT;
+-- ===================== 2026-12-12_b8_assistant_menu_reorder.sql =====================
+-- 2026-12-12 板 B8-1：AI 助手左侧菜单重排 + 统一命名（只改 menu_name / order_num）
+--
+-- 使用类在前（会话 / 记忆 / 文档）→ 配置类居中（能力 / 管理）→ 审计最后。
+-- 不动 path / component / perms / parent_id：路由与权限串保持原样，旧链接照旧可访问。
+-- 可重复执行（只按 menu_id 覆盖这两列）。
+--
+-- 回滚 SQL（原值反向更新；在同一个库执行即可恢复）：
+-- UPDATE public.sys_menu SET menu_name = 'AI助手会话', order_num = 1 WHERE menu_id = 11920;
+-- UPDATE public.sys_menu SET menu_name = '智能体能力', order_num = 2 WHERE menu_id = 12063;
+-- UPDATE public.sys_menu SET menu_name = '写操作审计', order_num = 3 WHERE menu_id = 11936;
+-- UPDATE public.sys_menu SET menu_name = '文档转换',   order_num = 4 WHERE menu_id = 11997;
+-- UPDATE public.sys_menu SET menu_name = 'AI助手管理', order_num = 5 WHERE menu_id = 11927;
+-- UPDATE public.sys_menu SET menu_name = 'AI助手记忆', order_num = 102 WHERE menu_id = 11928;
+
+UPDATE public.sys_menu SET menu_name = 'AI 助手会话', order_num = 1 WHERE menu_id = 11920;
+UPDATE public.sys_menu SET menu_name = 'AI 助手记忆', order_num = 2 WHERE menu_id = 11928;
+UPDATE public.sys_menu SET menu_name = '文档转换', order_num = 3 WHERE menu_id = 11997;
+UPDATE public.sys_menu SET menu_name = '智能体能力', order_num = 4 WHERE menu_id = 12063;
+UPDATE public.sys_menu SET menu_name = 'AI 助手管理', order_num = 5 WHERE menu_id = 11927;
+UPDATE public.sys_menu SET menu_name = '写操作审计', order_num = 6 WHERE menu_id = 11936;
+-- ===================== 2026-12-12_magpie_config_provider_unify.sql =====================
+-- 2026-12-12 Q4-1：把「Magpie 本地网关」的配置从 CUSTOM 统一迁到正式厂商 MAGPIE
+--
+-- 背景：拍板 20261212-q12-closeout-board.html Q4-1。2026-12-09 已把 Magpie 做成正式枚举
+--       （AiProvider.MAGPIE + 字典 ai_provider/MAGPIE），但历史配置仍以 provider='CUSTOM'
+--       保存，于是「AI 模型配置」左栏把它聚合到「自定义」，「AI 助手管理」按模型带出同一条，
+--       看起来像 Magpie 一页有一页没有。本迁移只改 provider 代码，不动地址/钥匙/模型名。
+--
+-- 匹配规则：只动 CUSTOM 且标签或备注里带 magpie 的行；不写死任何内网地址、租户或主键，
+--           可重复执行（第二次跑影响 0 行）。
+--
+-- 回滚（如需）：
+--   UPDATE public.ai_provider_access SET provider='CUSTOM'
+--    WHERE provider='MAGPIE' AND (lower(label) LIKE '%magpie%' OR lower(remark) LIKE '%magpie%');
+--   UPDATE public.ai_config SET provider='CUSTOM'
+--    WHERE provider='MAGPIE' AND (lower(remark) LIKE '%magpie%' OR lower(model_name) LIKE '%magpie%');
+--   UPDATE public.ai_model_health h SET provider='CUSTOM' FROM public.ai_config c
+--    WHERE h.config_id=c.config_id AND c.provider='CUSTOM' AND h.provider='MAGPIE';
+
+UPDATE public.ai_provider_access
+   SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
+ WHERE provider = 'CUSTOM'
+   AND (lower(label) LIKE '%magpie%' OR lower(remark) LIKE '%magpie%');
+
+UPDATE public.ai_config
+   SET provider = 'MAGPIE', update_time = CURRENT_TIMESTAMP
+ WHERE provider = 'CUSTOM'
+   AND (lower(remark) LIKE '%magpie%' OR lower(model_name) LIKE '%magpie%');
+
+-- 2026-12-13 补：健康巡检行冗余存 provider，配置迁完后同步，避免同一模型
+-- 在「连通状态」处仍被当成 CUSTOM。按 config_id 对齐，幂等。
+UPDATE public.ai_model_health h
+   SET provider = 'MAGPIE'
+  FROM public.ai_config c
+ WHERE h.config_id = c.config_id
+   AND h.provider = 'CUSTOM'
+   AND c.provider = 'MAGPIE';
+-- ===================== 2026-12-12_thinking_option_map.sql =====================
+-- 2026-12-12 思考参数 option-map：能力目录新增 option_map 列 + 9 行种子补表达式
+--
+-- 背景：拍板页 .workshop/plans/20261212-thinking-option-map-board.html（v2）Q1-1/Q5-1/Q8-1。
+--       原翻译层只有两条硬编码通道（TIERS→reasoning_effort / SWITCH→thinking.type），
+--       qwen 的 enable_thinking、step-5 的 output_config.effort、MiniMax 的
+--       thinking.type=adaptive 等都发不出去；平衡档还直接跳过。
+--       本批照本地 ZCode 的 optionSpecs.reasoningLevel.map：每行一段受限表达式，
+--       以原生档为唯一变量求值成任意 JSON 补丁。
+--
+-- 改动：① ai_model_capability 加可空列 option_map（空 = 由 tier_kind + semantic_map
+--         自动合成，等价旧行为，零行为变化）；
+--       ② 只给 6 种形状 / 9 行 SEED 写表达式：deepseek-v4 系（DEEPSEEK/OPENCODE）、
+--          qwen3.7 系（含 ^qwen.*$ 宽兜底）、step-5 系（STEPFUN/OPENCODE）、
+--          MiniMax-M3.1-Flash、OPENROUTER 的 ^deepseek/.*$。
+--
+-- 口径：只 UPDATE source='SEED' AND tenant_id='000000' 的固定 id 行；
+--       MANUAL 行（租户覆盖）一律不碰——它们留空时按自身 tier_kind+semantic_map
+--       自动合成（与今天行为一致），要改形状由租户在覆盖弹窗里填。
+--
+-- 可重复执行：ADD COLUMN IF NOT EXISTS + 按主键 UPDATE 同值（重复跑无副作用）。
+-- 注意：本文件只改结构与本批种子；新表的建表语句见 baseline/01_schema.sql。
+
+ALTER TABLE public.ai_model_capability
+    ADD COLUMN IF NOT EXISTS option_map text;
+
+-- DEEPSEEK ^deepseek-v4.*$：关思考只发 thinking.type=disabled；其余档同时发开关与档位
+UPDATE public.ai_model_capability SET option_map = 'reasoningLevel == "disabled" ? {"thinking":{"type":"disabled"}} : {"thinking":{"type":"enabled"},"reasoning_effort":reasoningLevel}'
+WHERE id = 2026100900000000101 AND source = 'SEED' AND tenant_id = '000000';
+
+-- DEEPSEEK ^deepseek.*$（宽兜底，同形状）
+UPDATE public.ai_model_capability SET option_map = 'reasoningLevel == "disabled" ? {"thinking":{"type":"disabled"}} : {"thinking":{"type":"enabled"},"reasoning_effort":reasoningLevel}'
+WHERE id = 2026100900000000102 AND source = 'SEED' AND tenant_id = '000000';
+
+-- OPENCODE ^deepseek-v4.*$（同形状）
+UPDATE public.ai_model_capability SET option_map = 'reasoningLevel == "disabled" ? {"thinking":{"type":"disabled"}} : {"thinking":{"type":"enabled"},"reasoning_effort":reasoningLevel}'
+WHERE id = 2026101200000000153 AND source = 'SEED' AND tenant_id = '000000';
+
+-- QWEN ^qwen3.7.*$：千问认 enable_thinking（布尔），不认 OpenAI 的 thinking.type
+UPDATE public.ai_model_capability SET option_map = '{"enable_thinking": reasoningLevel == "enabled"}'
+WHERE id = 2026100900000000141 AND source = 'SEED' AND tenant_id = '000000';
+
+-- QWEN ^qwen.*$（宽兜底，同形状）
+UPDATE public.ai_model_capability SET option_map = '{"enable_thinking": reasoningLevel == "enabled"}'
+WHERE id = 2026100900000000142 AND source = 'SEED' AND tenant_id = '000000';
+
+-- STEPFUN ^step-5.*$：档位藏在 output_config.effort 里
+UPDATE public.ai_model_capability SET option_map = '{"output_config": {"effort": reasoningLevel}}'
+WHERE id = 2026101200000000151 AND source = 'SEED' AND tenant_id = '000000';
+
+-- OPENCODE ^step-5.*$（同形状）
+UPDATE public.ai_model_capability SET option_map = '{"output_config": {"effort": reasoningLevel}}'
+WHERE id = 2026101200000000152 AND source = 'SEED' AND tenant_id = '000000';
+
+-- MINIMAX ^MiniMax-M3.1-Flash.*$：adaptive 开思考 + output_config.effort 定档
+UPDATE public.ai_model_capability SET option_map = '{"thinking": {"type": "adaptive"}, "output_config": {"effort": reasoningLevel}}'
+WHERE id = 2026100900000000121 AND source = 'SEED' AND tenant_id = '000000';
+
+-- OPENROUTER ^deepseek/.*$：关思考发 reasoning.enabled=false，其余发 reasoning.effort
+UPDATE public.ai_model_capability SET option_map = 'reasoningLevel == "disabled" ? {"reasoning":{"enabled":false}} : {"reasoning":{"effort":reasoningLevel}}'
+WHERE id = 2026101200000000161 AND source = 'SEED' AND tenant_id = '000000';
+-- ===================== 2026-12-13_agentscope_item_key_2048.sql =====================
+-- 2026-12-13：agentscope_store.item_key 由 varchar(255) 加宽到 varchar(2048)
+--
+-- 背景：AgentScope 的 PostgresDialect 建表字面量是 VARCHAR(2048)（上游 #3464 / 7d84cff0，
+--       2026-11-09；ckys3 与官方 2.1.0-beta2 都是），框架只校验列名、从不 ALTER 已有表。
+--       本仓 baseline 与正式库一直是 255。当前 WorkspaceManager 走 LocalFilesystem、
+--       agentscope_store 0 行，所以没炸；将来启用 JDBC 远端工作区 / harness JDBC 会话日志时，
+--       超过 255 字符的 key 会报 value too long for type character varying(255)。
+--
+-- 幂等：表或列不存在时跳过；列已是 2048 时 ALTER 为同类型空操作，可重复执行。
+-- 回滚（仅当没有超过 255 字符的 key 时可行；否则回滚会因截断失败，须先清理超长行）：
+--   ALTER TABLE agentscope.agentscope_store ALTER COLUMN item_key TYPE varchar(255);
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+          FROM information_schema.columns
+         WHERE table_schema = 'agentscope'
+           AND table_name = 'agentscope_store'
+           AND column_name = 'item_key'
+    ) THEN
+        ALTER TABLE agentscope.agentscope_store ALTER COLUMN item_key TYPE varchar(2048);
+    END IF;
+END $$;
+-- ===================== 2026-12-13_q1_assistant_menu_finalize.sql =====================
+-- 2026-12-13 板 Q1：AI 助手左侧菜单最终口径（四项短名 + 隐藏文档转换/审计）
+--
+-- 目标（拍板页 Q1-1）：
+--   会话 1 / 记忆 2 / 能力中心 4 / 管理 5；文档转换(11997) 与写操作审计(11936) 设 visible='1'（侧栏不显示，
+--   页面/路由/权限不动，直接链接照旧可用；文档转换从「管理 → 运行与存储」进入，审计从「能力中心 → 审计」进入）。
+--   只勾了 11936 的自定义角色/套餐也补 12063（否则审计入口随 11936 一起失联），但不连带补 11920（不白送 use 权限）；
+--   只勾 11997 的角色仍需另勾 11927「管理」才能从界面打开转换页（11997 只授超管，正常不会出现）。
+--   12 库当前缺 12063（智能体能力/能力中心），本迁移补齐菜单行 + role_menu + 11930 祖先 + 套餐 menu_ids。
+--
+-- 顺序：必须排在 2026-12-12_b8_assistant_menu_reorder.sql 之后（B8 只改名称/排序，本迁移覆盖为最终值）。
+-- 幂等：固定 menu_id + ON CONFLICT / 只按 menu_id 更新；可重复执行。
+--
+-- 回滚（按需，非自动）：
+--   UPDATE public.sys_menu SET menu_name='AI 助手会话', order_num=1 WHERE menu_id=11920;
+--   UPDATE public.sys_menu SET menu_name='AI 助手记忆', order_num=2 WHERE menu_id=11928;
+--   UPDATE public.sys_menu SET menu_name='智能体能力', order_num=4 WHERE menu_id=12063;
+--   UPDATE public.sys_menu SET menu_name='AI 助手管理', order_num=5 WHERE menu_id=11927;
+--   UPDATE public.sys_menu SET visible='0' WHERE menu_id IN (11997,11936);
+--   仅对「原本没有 12063」的库（如 12 测试栈）：DELETE FROM public.sys_role_menu WHERE menu_id=12063;
+--                                                         DELETE FROM public.sys_menu WHERE menu_id=12063;
+--   套餐 menu_ids 与 11920/11930 回填不自动回滚（只增不删，保留入口更安全；要撤需按执行前备份还原）。
+
+BEGIN;
+
+-- 1) 能力中心菜单行（12 缺；新基线/存量库已有 12063 时只覆盖名称/排序/更新时间，不动 path/component/perms 等列）
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES
+  (12063, '能力中心', 11930, 4, 'assistant-caps', 'smartdock/assistant/caps/index', NULL, '1', '0', 'C', '0', '0', 'smartdock:assistant:caps', 'component', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'Q1 能力中心：技能/工具/MCP/记忆/审计/自动化六节，?s= 直达')
+ON CONFLICT (menu_id) DO UPDATE SET
+  menu_name = EXCLUDED.menu_name,
+  order_num = EXCLUDED.order_num,
+  update_time = CURRENT_TIMESTAMP;
+
+-- 2) 四项短名 + 最终排序（B8 的「AI 助手…」前缀在这里去掉；11997/11936 保留 order，只隐藏）
+UPDATE public.sys_menu SET menu_name = '会话', order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11920;
+UPDATE public.sys_menu SET menu_name = '记忆', order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11928;
+UPDATE public.sys_menu SET menu_name = '管理', order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11927;
+UPDATE public.sys_menu SET visible = '1', update_time = CURRENT_TIMESTAMP WHERE menu_id IN (11997, 11936);
+
+-- 3) 授权链：先给「已有能力中心」的角色补会话入口（存量 12063 缺 11920 的库），
+--    再按 11920/11927/11936 补能力中心，最后补 11930 祖先。
+--    顺序不能反：若先补 12063，只勾 11936 的角色会被下面的 11920 反向补链白送 use 权限。
+--    （补链顺序与 2026-12-11_ui_batch3_caps_menu.sql 一致；本迁移多补 11936 分支与 11920 反向顺序；
+--    getRouters 从 parent_id=0 建树，缺 11930 整块会被丢弃）
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 11920
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 12063
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 12063
+FROM public.sys_role_menu rm
+WHERE rm.menu_id IN (11920, 11927, 11936)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 11930
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 12063
+ON CONFLICT DO NOTHING;
+
+-- 4) 租户套餐补链：新建租户/同步套餐按 menu_ids 原样复制，缺 12063/11930 会把上面授的权限整片丢掉。
+--    只含 11936 的套餐补 12063/11930（审计入口），不补 11920；11920 仍只跟随 11927（管理）出现。
+UPDATE public.sys_tenant_package p
+SET menu_ids = (
+  SELECT string_agg(DISTINCT x, ',')
+  FROM (
+    SELECT trim(unnest(regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*'))) AS x
+    UNION ALL SELECT '11930' WHERE regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*') && ARRAY['11920', '11927', '11936']
+    UNION ALL SELECT '12063' WHERE regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*') && ARRAY['11920', '11927', '11936']
+    UNION ALL SELECT '11920' WHERE regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*') && ARRAY['11927']
+  ) u
+  WHERE x <> ''
+)
+WHERE regexp_split_to_array(COALESCE(p.menu_ids, ''), '\s*,\s*') && ARRAY['11920', '11927', '11936'];
+
+COMMIT;
+-- ===================== 2026-12-14_extension_market.sql =====================
+-- 2026-12-14 平台转向 B6 · 扩展市场（工单 B6 §2）
+--
+-- 三张表：
+--   sys_extension_source  扩展来源（官方源固定 official + 超管自定义源）——平台级，进 tenant.excludes；
+--   sys_extension         来源目录里的扩展条目（技能包 / 连接器 / 主题三类，业务模块永不入市场）——平台级，进 tenant.excludes；
+--   sys_extension_install 按租户的安装态（连接器的 ref_id 指向 mcp_server 行）——租户级，走租户插件。
+--
+-- 与 baseline/01_schema.sql 同步；可重复执行（表 IF NOT EXISTS、索引 IF NOT EXISTS、约束按名判存在）。
+--
+-- 回滚（按需，会连安装态一起丢，慎用）：
+--   DROP TABLE IF EXISTS public.sys_extension_install;
+--   DROP TABLE IF EXISTS public.sys_extension;
+--   DROP TABLE IF EXISTS public.sys_extension_source;
+
+BEGIN;
+
+-- 扩展来源：官方源启动时幂等灌入（builtin=1 不可删）；自定义源 = 超管粘贴清单 JSON，不做服务端 URL 抓取（零 SSRF 面）
+CREATE TABLE IF NOT EXISTS public.sys_extension_source (
+    id bigint NOT NULL,
+    source_key character varying(32) NOT NULL,
+    name character varying(64) NOT NULL,
+    kind character varying(16) DEFAULT 'CUSTOM'::character varying NOT NULL,
+    builtin character(1) DEFAULT '0'::bpchar NOT NULL,
+    manifest_hash character varying(64),
+    create_by bigint,
+    create_time timestamp(6) without time zone,
+    update_by bigint,
+    update_time timestamp(6) without time zone,
+    CONSTRAINT pk_sys_extension_source PRIMARY KEY (id),
+    CONSTRAINT ck_sys_extension_source_kind CHECK (kind IN ('OFFICIAL', 'CUSTOM')),
+    CONSTRAINT ck_sys_extension_source_builtin CHECK (builtin IN ('0', '1'))
+);
+COMMENT ON TABLE public.sys_extension_source IS '扩展市场来源：官方源 source_key=official（builtin=1 不可删）；自定义源由超管粘贴清单 JSON 新增';
+COMMENT ON COLUMN public.sys_extension_source.source_key IS '来源标识（官方固定 official；自定义源随机生成 custom-xxxx），目录条目经它归属';
+COMMENT ON COLUMN public.sys_extension_source.manifest_hash IS '清单内容 sha-256 十六进制（64 位）；官方源启动重灌时相同则跳过';
+COMMENT ON COLUMN public.sys_extension_source.builtin IS '1=内置官方源，接口拒绝删除';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_sys_extension_source_key ON public.sys_extension_source USING btree (source_key);
+
+-- 扩展目录条目：市场只卖技能包 / 连接器 / 主题三类；业务模块（画像/计费/风控/任务/文件安全）走「业务模块」页开关，永不在市场
+CREATE TABLE IF NOT EXISTS public.sys_extension (
+    id bigint NOT NULL,
+    source_id bigint NOT NULL,
+    ext_key character varying(64) NOT NULL,
+    kind character varying(16) NOT NULL,
+    name character varying(64) NOT NULL,
+    summary character varying(200),
+    description text,
+    version character varying(32) NOT NULL,
+    min_app_version character varying(32),
+    payload jsonb,
+    tags character varying(200),
+    changelog text,
+    enabled character(1) DEFAULT '0'::bpchar NOT NULL,
+    create_time timestamp(6) without time zone,
+    update_time timestamp(6) without time zone,
+    CONSTRAINT pk_sys_extension PRIMARY KEY (id),
+    CONSTRAINT ck_sys_extension_kind CHECK (kind IN ('SKILL_PACK', 'CONNECTOR', 'THEME')),
+    CONSTRAINT ck_sys_extension_enabled CHECK (enabled IN ('0', '1'))
+);
+COMMENT ON TABLE public.sys_extension IS '扩展市场目录条目（按来源聚合）；payload 按类别装技能清单 / 连接器参数 / 色板名';
+COMMENT ON COLUMN public.sys_extension.enabled IS '0=可用（市场里可见可装）；1=下架（目录不列，已装不受影响）';
+COMMENT ON COLUMN public.sys_extension.tags IS '逗号分隔标签，目录搜索命中面';
+
+CREATE INDEX IF NOT EXISTS idx_sys_extension_source ON public.sys_extension USING btree (source_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_sys_extension_key ON public.sys_extension USING btree (ext_key);
+
+-- 按租户的安装态：装了什么版本、启没启用；UNIQUE (tenant_id, ext_key) 让重复点安装天然幂等
+CREATE TABLE IF NOT EXISTS public.sys_extension_install (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    ext_key character varying(64) NOT NULL,
+    kind character varying(16) NOT NULL,
+    version character varying(32),
+    enabled character(1) DEFAULT '0'::bpchar NOT NULL,
+    ref_id bigint,
+    installed_by bigint,
+    installed_at timestamp(6) without time zone,
+    update_time timestamp(6) without time zone,
+    CONSTRAINT pk_sys_extension_install PRIMARY KEY (id),
+    CONSTRAINT ck_sys_extension_install_kind CHECK (kind IN ('SKILL_PACK', 'CONNECTOR', 'THEME')),
+    CONSTRAINT ck_sys_extension_install_enabled CHECK (enabled IN ('0', '1'))
+);
+COMMENT ON TABLE public.sys_extension_install IS '扩展安装态（按租户）：连接器 ref_id=mcp_server 行 id；主题/技能包 ref_id 为空';
+COMMENT ON COLUMN public.sys_extension_install.enabled IS '0=启用；1=停用（停用是处理器级动作：技能行 disabled=1 / MCP 行 enabled=0 / 色板行删除；连接器装完默认停用）';
+COMMENT ON COLUMN public.sys_extension_install.ref_id IS '连接器指向的 mcp_server 行 id；其余类别为空';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_sys_extension_install_tenant ON public.sys_extension_install USING btree (tenant_id, ext_key);
+
+COMMIT;
+-- ===================== 2026-12-14_pivot_b2_automation_pause.sql =====================
+-- 2026-12-14 平台转向 B2 · 自动化引用了已关模块时暂停（工单 B2 §3，门禁 #26）
+--
+-- used_modules：这条自动化实际用过的业务模块（逗号分隔；NULL=还没用过）。
+-- paused_by_module：因为哪个模块关闭而暂停（NULL=没有暂停）；模块重开后由扫描器自动清空。
+-- 与 baseline/01_schema.sql 同步；可重复执行（ADD COLUMN IF NOT EXISTS）。
+--
+-- 回滚（按需）：ALTER TABLE public.automation DROP COLUMN IF EXISTS used_modules;
+--              ALTER TABLE public.automation DROP COLUMN IF EXISTS paused_by_module;
+
+BEGIN;
+
+ALTER TABLE public.automation ADD COLUMN IF NOT EXISTS used_modules character varying(120);
+ALTER TABLE public.automation ADD COLUMN IF NOT EXISTS paused_by_module character varying(32);
+
+COMMENT ON COLUMN public.automation.used_modules IS '实际用过的业务模块（逗号分隔；空=还没用过）';
+COMMENT ON COLUMN public.automation.paused_by_module IS '因该业务模块关闭而暂停（空=未暂停）';
+
+COMMIT;
+-- ===================== 2026-12-14_pivot_b2_skill_module.sql =====================
+-- 2026-12-14 平台转向 B2 · 技能跟模块开关（工单 B2 §5）
+--
+-- assistant_skill 增加 module_key：core=核心恒可见；mission 等五个业务模块关着时，
+-- 该技能不列出、不注入、不能自取（工具体执行面另有模块闸，技能不绕过工具闸）。
+-- 与 baseline/01_schema.sql 同步；可重复执行（列 IF NOT EXISTS，约束按名判存在）。
+--
+-- 回滚（按需）：ALTER TABLE public.assistant_skill DROP CONSTRAINT IF EXISTS ck_assistant_skill_module_key;
+--              ALTER TABLE public.assistant_skill DROP COLUMN IF EXISTS module_key;
+
+BEGIN;
+
+ALTER TABLE public.assistant_skill
+    ADD COLUMN IF NOT EXISTS module_key character varying(32) DEFAULT 'core'::character varying NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ck_assistant_skill_module_key'
+          AND conrelid = 'public.assistant_skill'::regclass
+    ) THEN
+        ALTER TABLE public.assistant_skill
+            ADD CONSTRAINT ck_assistant_skill_module_key
+            CHECK (module_key IN ('core', 'profile', 'billing', 'risk', 'mission', 'file_security'));
+    END IF;
+END $$;
+
+COMMIT;
+-- ===================== 2026-12-14_pivot_b3_usage_billing_state.sql =====================
+-- 2026-12-14 平台转向 · B3 计费用量状态（plan §3.4.4「No-Op 不是不记账」）
+--
+-- 计费模块关着时，用量照记、但不算钱：ai_usage 每行标一个计费状态。
+--   BILLED = 计费模块开着，正常扣钱包 / 积分并写流水。存量行默认 BILLED——它们当时是真扣过费的。
+--   PAUSED = 计费模块关着，只记用量，不写 tenant_wallet_ledger / ai_credit_ledger。
+--   FREE   = 调用方显式声明的免费调用（预留值，v1 没有产生它的路径）。
+-- 钱包对账（WalletReconcileJob 检查④）只对 BILLED 行查漏扣：PAUSED 永远不算欠费，
+-- 否则计费重开后每晚都会为关闭期间的用量重复告警。
+--
+-- 与 baseline/01_schema.sql 同步。可重复执行：列 IF NOT EXISTS、约束按名幂等、索引 IF NOT EXISTS。
+
+BEGIN;
+
+ALTER TABLE public.ai_usage
+    ADD COLUMN IF NOT EXISTS billing_state character varying(16) DEFAULT 'BILLED'::character varying NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.ai_usage'::regclass AND conname = 'ck_ai_usage_billing_state') THEN
+        ALTER TABLE ONLY public.ai_usage
+            ADD CONSTRAINT ck_ai_usage_billing_state CHECK (billing_state IN ('BILLED', 'PAUSED', 'FREE'));
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_billing_state ON public.ai_usage USING btree (billing_state, caller, tenant_id);
+
+COMMENT ON COLUMN public.ai_usage.billing_state IS '计费状态：BILLED 正常扣费 / PAUSED 计费模块关闭（用量照记不扣费） / FREE 显式免费';
+
+COMMIT;
+-- ===================== 2026-12-14_pivot_b5_pwd_change_required.sql =====================
+-- 2026-12-14 平台转向 B5 · 强制改密标记（工单 §2）
+--
+-- sys_user.pwd_change_required：'1' = 下次登录必须先改密码（首启 owner / 管理员新建或重置的账号），
+-- '0' = 正常。老库升级默认 '0'，不锁任何存量账号；出厂默认密码只在登录后软提示（DefaultPasswordDetector）。
+-- 与 baseline/01_schema.sql 同步；可重复执行（ADD COLUMN IF NOT EXISTS + 约束按名幂等）。
+--
+-- 回滚（按需）：ALTER TABLE public.sys_user DROP CONSTRAINT IF EXISTS ck_sys_user_pwd_change_required;
+--              ALTER TABLE public.sys_user DROP COLUMN IF EXISTS pwd_change_required;
+
+BEGIN;
+
+ALTER TABLE public.sys_user ADD COLUMN IF NOT EXISTS pwd_change_required character(1) DEFAULT '0'::bpchar NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.sys_user'::regclass AND conname = 'ck_sys_user_pwd_change_required') THEN
+        ALTER TABLE ONLY public.sys_user ADD CONSTRAINT ck_sys_user_pwd_change_required
+            CHECK (pwd_change_required IN ('0'::bpchar, '1'::bpchar));
+    END IF;
+END $$;
+
+COMMENT ON COLUMN public.sys_user.pwd_change_required IS '是否必须先改密码：1=首启 owner / 管理员新建或重置的账号，0=正常';
+
+COMMIT;
+-- ===================== 2026-12-14_platform_pivot_module_gate.sql =====================
+-- 2026-12-14 平台转向 · 业务模块开关 + 部署形态（拍板板 v3.10.1 · STEP 0 状态与契约）
+--
+-- 一个安装包，五个业务模块（画像 / 计费 / 风控 / 任务 / 文件安全）全部编在包里，默认全关；
+-- 开关只改 sys_module.status，不删数据、不装卸 jar。状态按请求直读数据库，不做本地缓存，多实例天然一致。
+--
+-- 与 baseline/01_schema.sql、02_reference.sql、07_analytics.sql 同步。可重复执行：
+--   建表 IF NOT EXISTS；约束按名幂等；列 ADD COLUMN IF NOT EXISTS；行 ON CONFLICT / NOT EXISTS。
+--
+-- 老库升级口径（不替用户做减法）：
+--   1) 菜单先全部落 core（DDL 默认值），再按业务菜单 ID 回填五个模块；
+--      「我的消息」(9020) 挪到「系统」(1) 下、「AI用量明细」(9066) 挪到「平台设置」(12071) 下
+--      （两个都是核心页，不能跟着业务模块的目录一起消失）；
+--   2) 每个租户补五行；status 按「本租户角色已获授的业务菜单」还原——有超管用户的租户全开，
+--      只授过部分业务菜单的租户只开对应模块，刻意去掉过某模块菜单的租户不会被重新打开；
+--   3) 存量「任务开但画像关 / 文件安全开但风控关」补开被依赖模块，写 migration_dependency_repair 审计；
+--   4) sys_deployment 缺行时补一行：多租户或多用户按 org（最保守，不隐藏任何管理页），否则 solo；
+--   5) 缺 file_review_config 的租户补一行（enabled=1 / guard_mode=OBSERVE），输出补行计数。
+--
+-- 回滚（按需）：本迁移不删不改任何存量业务表。回退 = 停服后
+--   DROP TABLE IF EXISTS public.sys_module_audit, public.sys_module, public.sys_deployment;
+--   ALTER TABLE public.sys_menu DROP COLUMN IF EXISTS module_key;  DELETE FROM public.sys_menu WHERE menu_id = 12073;
+--   UPDATE public.sys_menu SET parent_id = 9000, order_num = 3, path = 'notice' WHERE menu_id = 9020;  -- 我的消息挪回任务中心
+--   UPDATE public.sys_menu SET parent_id = 12072, order_num = 5 WHERE menu_id = 9066;  -- AI用量明细挪回租户账单与用量
+--   （前端链接同步改回 /smartdock/notice）
+-- 回退旧包（无模块闸）等于五个模块对所有人重新可用——回退前先导出开关状态：
+--   SELECT tenant_id, module_key, status FROM public.sys_module ORDER BY 1, 2;
+
+BEGIN;
+
+-- ============================================================
+-- 1) 三张新表
+-- ============================================================
+CREATE TABLE IF NOT EXISTS public.sys_module (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    module_key character varying(32) NOT NULL,
+    status character(1) DEFAULT '1'::bpchar NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    updated_by bigint,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT pk_sys_module PRIMARY KEY (id)
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.sys_module'::regclass AND conname = 'uk_sys_module_tenant_key') THEN
+        ALTER TABLE ONLY public.sys_module ADD CONSTRAINT uk_sys_module_tenant_key UNIQUE (tenant_id, module_key);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.sys_module'::regclass AND conname = 'ck_sys_module_status') THEN
+        ALTER TABLE ONLY public.sys_module ADD CONSTRAINT ck_sys_module_status CHECK (status IN ('0', '1'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.sys_module'::regclass AND conname = 'ck_sys_module_key') THEN
+        ALTER TABLE ONLY public.sys_module
+            ADD CONSTRAINT ck_sys_module_key CHECK (module_key IN ('profile', 'billing', 'risk', 'mission', 'file_security'));
+    END IF;
+END $$;
+
+COMMENT ON TABLE public.sys_module IS '业务模块开关（每租户五行，缺行按关处理）：status 0=开 1=关';
+COMMENT ON COLUMN public.sys_module.module_key IS 'profile 画像 / billing 计费 / risk 风控 / mission 任务 / file_security 文件安全';
+
+CREATE TABLE IF NOT EXISTS public.sys_module_audit (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    module_key character varying(32) NOT NULL,
+    action character varying(16) NOT NULL,
+    before_status character(1) NOT NULL,
+    after_status character(1) NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    batch_id character varying(64),
+    actor_user_id bigint,
+    actor_ip character varying(64),
+    reason character varying(64) NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT pk_sys_module_audit PRIMARY KEY (id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sys_module_audit_batch ON public.sys_module_audit USING btree (tenant_id, batch_id);
+CREATE INDEX IF NOT EXISTS idx_sys_module_audit_time ON public.sys_module_audit USING btree (tenant_id, created_at);
+
+COMMENT ON TABLE public.sys_module_audit IS '业务模块开关审计（与状态同事务，只增不删）';
+COMMENT ON COLUMN public.sys_module_audit.action IS 'ENABLE 打开 / DISABLE 关闭';
+COMMENT ON COLUMN public.sys_module_audit.reason IS '开关原因；系统动作用固定值 close_all / restore_last / apply_recommended:<preset> / migration_dependency_repair';
+
+CREATE TABLE IF NOT EXISTS public.sys_deployment (
+    id bigint NOT NULL,
+    mode character varying(16) NOT NULL,
+    owner_user_id bigint,
+    version bigint DEFAULT 0 NOT NULL,
+    confirmed_at timestamp(6),
+    updated_by bigint,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT pk_sys_deployment PRIMARY KEY (id),
+    CONSTRAINT ck_sys_deployment_single_row CHECK (id = 1),
+    CONSTRAINT ck_sys_deployment_mode CHECK (mode IN ('solo', 'shared', 'org'))
+);
+-- 已经建过这张表的库（本迁移早期版本跑过）：补 confirmed_at 列；新库由上面的建表语句直接带上
+ALTER TABLE public.sys_deployment ADD COLUMN IF NOT EXISTS confirmed_at timestamp(6);
+
+COMMENT ON TABLE public.sys_deployment IS '部署形态（全局单行 id=1）：solo 单人 / shared 小团队 / org 组织；version 乐观锁';
+COMMENT ON COLUMN public.sys_deployment.owner_user_id IS '平台 owner（solo / shared 必有；第一个账号）；org 可空';
+COMMENT ON COLUMN public.sys_deployment.confirmed_at IS 'owner 确认过形态的时间；空 = 还没确认过（新装首启 / 老库升级后），前端弹一次形态向导';
+
+-- ============================================================
+-- 2) sys_menu.module_key：NOT NULL DEFAULT 'core'，值域 = core + 五个模块 key
+-- ============================================================
+ALTER TABLE public.sys_menu ADD COLUMN IF NOT EXISTS module_key character varying(32) DEFAULT 'core'::character varying NOT NULL;
+
+UPDATE public.sys_menu SET module_key = 'core' WHERE module_key IS NULL OR module_key = '';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.sys_menu'::regclass AND conname = 'ck_sys_menu_module_key') THEN
+        ALTER TABLE public.sys_menu
+            ADD CONSTRAINT ck_sys_menu_module_key CHECK (module_key IN ('core', 'profile', 'billing', 'risk', 'mission', 'file_security'));
+    END IF;
+END $$;
+
+COMMENT ON COLUMN public.sys_menu.module_key IS '所属模块：core=核心(不随业务模块开关) / profile 画像 / billing 计费 / risk 风控 / mission 任务 / file_security 文件安全；模块关闭时该菜单不进路由';
+
+-- ============================================================
+-- 3) 菜单归属回填（按 ID，与 baseline/02_reference.sql、07_analytics.sql 同一份清单）
+-- ============================================================
+UPDATE public.sys_menu SET module_key = 'core' WHERE module_key NOT IN ('core', 'profile', 'billing', 'risk', 'mission', 'file_security');
+
+UPDATE public.sys_menu SET module_key = 'profile' WHERE menu_id IN (9070, 11901, 11971, 11972, 11973, 11974, 11975, 11976, 11977, 11978, 11979, 11980, 11981, 11982, 11983, 11984, 11985, 11986, 11987, 11988, 11989, 11990, 11991, 11992, 11993, 11994, 11995, 12000, 12001, 12002, 12003, 12004, 12005, 12006, 12010, 12011, 12012, 12013, 12014, 12015, 12016, 12017, 12018, 12020, 12021);
+UPDATE public.sys_menu SET module_key = 'billing' WHERE menu_id IN (9067, 9068, 9069, 9096, 9097, 9098, 9099, 9105, 9143, 9144, 9145, 11940, 11941, 11942, 12072);
+UPDATE public.sys_menu SET module_key = 'risk' WHERE menu_id IN (9080, 9081, 9082, 9085, 9086, 9091, 9092, 9093, 9094, 9095, 11900, 11902, 11903, 11904, 11905, 11906, 11907, 11908, 11909, 11910, 11911);
+UPDATE public.sys_menu SET module_key = 'file_security' WHERE menu_id IN (9007, 9101, 9102, 9103, 9104);
+UPDATE public.sys_menu SET module_key = 'mission' WHERE menu_id IN (9000, 9001, 9005, 9030, 9040, 11960, 11962, 11963, 11964, 11965, 11966, 11970);
+
+-- 「我的消息」(9020) 挪出「任务中心」：notice 表由助手日报、自动化、更新日志发布、钱包告警等核心功能共写，
+-- 页面是核心页；留在任务模块的目录下会随模块关闭一起消失。挪到「系统」(1) 下，path 改 my-notice
+-- （「系统」下已有 path = notice 的「通知公告」(107)，不能撞路由）。父目录 1 各角色本来就已获授，不用补授权行。
+UPDATE public.sys_menu
+SET parent_id = 1, order_num = 1, path = 'my-notice', update_time = CURRENT_TIMESTAMP
+WHERE menu_id = 9020 AND (parent_id <> 1 OR path <> 'my-notice');
+
+-- 「AI用量明细」(9066) 挪出「租户账单与用量」(12072)，与上面「我的消息」同一类：它是核心页（AI 基础设施留核心，
+-- 计费关闭时用量照记，见 2026-12-14_pivot_b3_usage_billing_state.sql），却挂在计费模块的目录下——计费一关，
+-- 它跟着目录一起从菜单里消失（2026-12-14 活体实测），而「AI 模型与钥匙」页头的「用量明细」按钮写死跳 /tenant/ai-usage。
+-- 挪到核心目录「平台设置」(12071)、排在「AI 模型与钥匙」后面；两个目录的 path 都是 #、同在「平台运营」下，路由不变。
+UPDATE public.sys_menu
+SET parent_id = 12071, order_num = 5, update_time = CURRENT_TIMESTAMP
+WHERE menu_id = 9066 AND parent_id <> 12071;
+
+-- 拿过这一页的角色补授新父目录（菜单树只下发「父亲也在授权里」的节点）
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 12071 FROM public.sys_role_menu rm WHERE rm.menu_id IN (9066) ON CONFLICT DO NOTHING;
+
+-- ============================================================
+-- 4) 模块开关权限按钮行（smartdock:module:edit），挂「平台设置」(12071) 下
+--    只授平台超管与 Org 平台管理员：租户角色（member / tenant_admin / file_reviewer）一律不授
+-- ============================================================
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES (12073, '业务模块开关', 12071, 99, '', '', '', '1', '0', 'F', '0', '0', 'smartdock:module:edit', '#', 'core', 103, 1, now(), NULL, NULL, '平台转向：打开/关闭业务模块、套用组合、恢复上次组合')
+ON CONFLICT (menu_id) DO UPDATE SET
+    menu_name = EXCLUDED.menu_name,
+    parent_id = EXCLUDED.parent_id,
+    perms = EXCLUDED.perms,
+    module_key = 'core',
+    status = '0',
+    update_time = CURRENT_TIMESTAMP;
+
+-- 超管角色(1) 补绑定（没有这一行时）：超管本来 *:*:* 全放行，补上只为角色页/菜单树里看得到这个权限点
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, 12073
+FROM public.sys_role r
+WHERE r.role_id = 1 AND r.role_key = 'superadmin' AND r.del_flag = '0'
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = 12073);
+
+-- 平台转向（2026-12-14）：组织形态（Org）下的「平台管理员」角色——账号 1 之外的平台管理员。
+-- 菜单授权照抄超级管理员角色此刻的授权（含 smartdock:module:edit），拿到角色就能进模块设置。
+-- 没有任何账号默认带这个角色：要谁当平台管理员，由超管在角色管理里分配。
+INSERT INTO public.sys_role (role_id, tenant_id, role_name, role_key, role_sort, data_scope, menu_check_strictly, dept_check_strictly, status, del_flag, create_dept, create_by, create_time, update_by, update_time, remark)
+SELECT 8, '000000', '平台管理员', 'platform_admin', 2, '1', false, false, '0', '0', 103, 1, now(), NULL, NULL,
+       '平台管理员（组织形态）：可改各租户的业务模块开关与平台配置'
+WHERE NOT EXISTS (SELECT 1 FROM public.sys_role WHERE role_id = 8 OR role_key = 'platform_admin');
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, x.menu_id
+FROM public.sys_role r CROSS JOIN (SELECT DISTINCT menu_id FROM public.sys_role_menu WHERE role_id = 1) x
+WHERE r.role_key = 'platform_admin' AND r.del_flag = '0'
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu y WHERE y.role_id = r.role_id AND y.menu_id = x.menu_id);
+
+-- ============================================================
+-- 5) 每个租户五行（含停用租户；已有行不动）
+--    status：本租户有启用超管用户 → 开；否则本租户任一角色获授过该模块的菜单 → 开；否则关
+--    id 用「毫秒时间戳 ×1000 + 行号」：每次执行都不同，重跑或以后补行不会撞主键
+-- ============================================================
+INSERT INTO public.sys_module (id, tenant_id, module_key, status, version, updated_by, updated_at)
+SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint * 1000 + row_number() OVER (),
+       t.tenant_id,
+       m.module_key,
+       CASE WHEN EXISTS (
+                SELECT 1
+                FROM public.sys_user_role ur
+                JOIN public.sys_role r ON r.role_id = ur.role_id AND r.tenant_id = t.tenant_id
+                                       AND r.role_key = 'superadmin' AND r.del_flag = '0' AND r.status = '0'
+                JOIN public.sys_user u ON u.user_id = ur.user_id AND u.del_flag = '0' AND u.status = '0'
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM public.sys_role r
+                JOIN public.sys_role_menu x ON x.role_id = r.role_id
+                JOIN public.sys_menu mn ON mn.menu_id = x.menu_id AND mn.module_key = m.module_key
+                WHERE r.tenant_id = t.tenant_id AND r.del_flag = '0'
+            )
+            THEN '0' ELSE '1' END,
+       0, 1, now()
+FROM public.sys_tenant t
+CROSS JOIN (VALUES ('profile'), ('billing'), ('risk'), ('mission'), ('file_security')) AS m(module_key)
+WHERE NOT EXISTS (
+    SELECT 1 FROM public.sys_module s WHERE s.tenant_id = t.tenant_id AND s.module_key = m.module_key
+);
+
+-- ============================================================
+-- 6) 存量硬依赖违例修复：任务→画像、文件安全→风控
+--    依赖者开着而被依赖模块关着 → 补开被依赖模块并写审计；两者都关的保持关闭，不补
+-- ============================================================
+WITH repaired AS (
+    UPDATE public.sys_module m
+    SET status = '0', version = m.version + 1, updated_by = 1, updated_at = CURRENT_TIMESTAMP
+    WHERE m.status = '1'
+      AND (
+            (m.module_key = 'profile' AND EXISTS (
+                SELECT 1 FROM public.sys_module d
+                WHERE d.tenant_id = m.tenant_id AND d.module_key = 'mission' AND d.status = '0'))
+         OR (m.module_key = 'risk' AND EXISTS (
+                SELECT 1 FROM public.sys_module d
+                WHERE d.tenant_id = m.tenant_id AND d.module_key = 'file_security' AND d.status = '0'))
+      )
+    RETURNING m.tenant_id, m.module_key, m.version
+)
+INSERT INTO public.sys_module_audit (id, tenant_id, module_key, action, before_status, after_status, version, batch_id, actor_user_id, actor_ip, reason, created_at)
+SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint * 1000 + 500 + row_number() OVER (),
+       tenant_id, module_key, 'ENABLE', '1', '0', version, NULL, 1, NULL, 'migration_dependency_repair', now()
+FROM repaired;
+
+-- ============================================================
+-- 7) 部署形态：缺行才补。多租户或多用户 → org（最保守，不隐藏任何管理页，由 owner 在设置页确认）；
+--    单用户单租户 → solo。owner = 第一个启用超管账号，没有就取最小 user_id
+-- ============================================================
+INSERT INTO public.sys_deployment (id, mode, owner_user_id, version, updated_by, updated_at)
+SELECT 1,
+       CASE WHEN (SELECT count(*) FROM public.sys_tenant WHERE del_flag = '0') > 1
+              OR (SELECT count(*) FROM public.sys_user WHERE del_flag = '0' AND status = '0') > 1
+            THEN 'org' ELSE 'solo' END,
+       COALESCE(
+           (SELECT min(ur.user_id)
+            FROM public.sys_user_role ur
+            JOIN public.sys_role r ON r.role_id = ur.role_id AND r.role_key = 'superadmin' AND r.del_flag = '0'
+            JOIN public.sys_user u ON u.user_id = ur.user_id AND u.del_flag = '0' AND u.status = '0'),
+           (SELECT min(u.user_id) FROM public.sys_user u WHERE u.del_flag = '0' AND u.status = '0')
+       ),
+       0, 1, now()
+WHERE NOT EXISTS (SELECT 1 FROM public.sys_deployment WHERE id = 1);
+
+-- ============================================================
+-- 8) 文件安全：缺 file_review_config 的租户补默认行（检测并记录、不阻断）
+--    没有这一行时 FileReviewConfigService.getEffective() 返回 enabled=0，审查闸会直接放行
+-- ============================================================
+INSERT INTO public.file_review_config (config_id, tenant_id, enabled, categories, create_dept, create_by, create_time, update_by, update_time, guard_mode, guard_whitelist, guard_deep_scan_max_mb)
+SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint * 1000 + 800 + row_number() OVER (),
+       t.tenant_id, '1', 'DOCUMENT,IMAGE', 103, 1, now(), NULL, NULL, 'OBSERVE', NULL, 50
+FROM public.sys_tenant t
+WHERE NOT EXISTS (SELECT 1 FROM public.file_review_config c WHERE c.tenant_id = t.tenant_id);
+
+COMMIT;
+
+-- 迁移后对账（手工执行，非必须）：
+--   SELECT 'rows_per_tenant', count(*) FROM public.sys_module;              -- 应 = 租户数 × 5
+--   SELECT tenant_id, status, count(*) FROM public.sys_module GROUP BY 1, 2 ORDER BY 1, 2;
+--   SELECT 'bad_menu_keys', count(*) FROM public.sys_menu WHERE module_key IS NULL
+--        OR module_key NOT IN ('core','profile','billing','risk','mission','file_security');   -- 应 = 0
+--   SELECT 'repair_rows', count(*) FROM public.sys_module_audit WHERE reason = 'migration_dependency_repair';
+--   SELECT 'deployment', mode, owner_user_id FROM public.sys_deployment;      -- 应恰好 1 行
+-- ===================== 2026-12-14_ui_theme_palette.sql =====================
+-- 平台转向 Q4（2026-12-14）：外观色板用户偏好
+--
+-- 优先级：包默认（暖纸 warm）→ 租户默认（sys_config 参数键 ui.theme.palette）→ 用户选择（本列）。
+-- 空 = 跟随租户默认；取值只有 warm / cool，认不出的值按「没选」处理。
+-- 可重复执行：ADD COLUMN IF NOT EXISTS。
+ALTER TABLE public.sys_user
+    ADD COLUMN IF NOT EXISTS theme_palette character varying(16) DEFAULT NULL::character varying;
+
+COMMENT ON COLUMN public.sys_user.theme_palette IS '外观色板偏好：warm/cool，空=跟随租户默认';
+-- ===================== 2026-12-15_business_module_menu.sql =====================
+-- ============================================================
+-- 2026-12-15 用户纠偏：智能体工作台左栏对齐 ZCode 极简
+-- 业务模块开关页从工作台左栏移到企业后台「平台运营 / 平台设置 / 业务模块」。
+-- 只新增菜单行与授权，不改旧表、不删数据；可重复执行。
+-- ============================================================
+
+INSERT INTO public.sys_menu (
+    menu_id, menu_name, parent_id, order_num, path, component, query_param,
+    is_frame, is_cache, menu_type, visible, status, perms, icon, module_key,
+    create_dept, create_by, create_time, update_by, update_time, remark
+)
+VALUES (
+    12074, '业务模块', 12071, 3, 'business-modules', 'smartdock/agent/modules/index', NULL,
+    '1', '0', 'C', '0', '0', 'smartdock:module:edit', 'layout', 'core',
+    103, 1, now(), NULL, NULL, '业务模块开关页：从工作台左栏移到企业后台「平台设置」'
+)
+ON CONFLICT (menu_id) DO UPDATE SET
+    menu_name = EXCLUDED.menu_name,
+    parent_id = EXCLUDED.parent_id,
+    order_num = EXCLUDED.order_num,
+    path = EXCLUDED.path,
+    component = EXCLUDED.component,
+    perms = EXCLUDED.perms,
+    icon = EXCLUDED.icon,
+    module_key = 'core',
+    status = '0',
+    update_time = CURRENT_TIMESTAMP;
+
+-- 超管角色(1)补绑定；平台管理员等拿过 12073 权限点的角色一并补页面授权
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, 12074
+FROM public.sys_role r
+WHERE r.role_id = 1 AND r.role_key = 'superadmin' AND r.del_flag = '0'
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = 12074);
+
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 12074
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 12073
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12074);
+
+-- 菜单树只下发「父亲也在授权里」的节点：给拿到业务模块页的角色补齐父目录与祖先
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, p.menu_id
+FROM public.sys_role_menu rm
+CROSS JOIN (VALUES (12071), (6), (1)) AS p(menu_id)
+WHERE rm.menu_id = 12074
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = p.menu_id);

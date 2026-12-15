@@ -104,6 +104,11 @@ public class SysMenuVo implements Serializable {
     private String remark;
 
     /**
+     * 所属模块：core=核心 / profile 画像 / billing 计费 / risk 风控 / mission 任务 / file_security 文件安全
+     */
+    private String moduleKey;
+
+    /**
      * 创建时间
      */
     private Date createTime;

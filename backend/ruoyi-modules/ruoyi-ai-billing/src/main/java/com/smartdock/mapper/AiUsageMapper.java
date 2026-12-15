@@ -7,6 +7,8 @@ import org.dromara.common.mybatis.core.mapper.BaseMapperPlus;
 import com.smartdock.domain.AiUsage;
 import com.smartdock.domain.vo.AiUsageVo;
 
+import java.util.Date;
+
 /**
  * AI 调用消耗台账 Mapper。
  *
@@ -32,4 +34,10 @@ public interface AiUsageMapper extends BaseMapperPlus<AiUsage, AiUsageVo> {
          LIMIT 1
         """)
     Long latestUsedConfigId(@Param("tenantId") String tenantId);
+
+    /** 本周成功调用次数（排除 PATROL 巡检行；计费运营闭环 Q2 四张卡之一）。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT COUNT(*) FROM ai_usage WHERE tenant_id = #{tenantId}"
+        + " AND success = '1' AND caller <> 'PATROL' AND create_time >= #{since}")
+    long countSuccessSince(@Param("tenantId") String tenantId, @Param("since") Date since);
 }

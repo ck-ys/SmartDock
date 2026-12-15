@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SRC = fs.readFileSync(path.resolve(HERE, 'index.vue'), 'utf8');
+const SHELL = fs.readFileSync(path.resolve(HERE, 'components/AdminShell.vue'), 'utf8');
+const NAV = fs.readFileSync(path.resolve(HERE, 'components/AdminNav.vue'), 'utf8');
+
+/**
+ * 管理页 1C 版式接线（板 B3/B5/B6/B7，2026-12-12；Q2-1 页签化，2026-12-13）。
+ * 纯读源码钉结构：页面真实观感在真机截图里验，这里防「后来又把顺序/列头/子标签/导航壳改回去」。
+ */
+
+describe('导航：五项顶部页签，不再是左导轨（Q2-1）', () => {
+  it('壳层没有左导轨/品牌块，页签插槽在页头', () => {
+    expect(SHELL).not.toContain('sadm-shell-rail');
+    expect(SHELL).not.toContain('sadm-shell-brand');
+    expect(SHELL).toContain('<div class="sadm-shell-tabs"><slot name="nav" /></div>');
+    expect(SHELL).toMatch(/\.sadm-shell-tabs\s*\{[^}]*border-bottom:\s*1px solid var\(--dcs-border-color-light\);/);
+  });
+
+  it('五项标签与旧 tab key 一一对应（key 不换）', () => {
+    for (const s of ["key: 'overview', label: '总览'", "key: 'caps', label: '能力与权限'", "key: 'rules', label: '规则与预算'", "key: 'runtime', label: '运行与存储'", "key: 'ops', label: '运营与审计'"]) {
+      expect(SRC).toContain(s);
+    }
+    const nav = SRC.slice(SRC.indexOf('const navItems = computed'), SRC.indexOf('/** 运营页内子标签'));
+    expect([...nav.matchAll(/key: '(\w+)'/g)].map((m) => m[1])).toEqual(['overview', 'caps', 'rules', 'runtime', 'ops']);
+  });
+
+  it('页签真的接到 AdminNav 与 jumpTo（接线断了要红）', () => {
+    expect(SRC).toContain('<AdminNav :items="navItems" :model-value="tab" @select="jumpTo" />');
+    const jump = SRC.slice(SRC.indexOf('async function jumpTo('), SRC.indexOf('/* ===== 能力清单'));
+    expect(jump).toContain('tab.value = name;');
+    expect(jump).toContain('onTabChange(name);');
+  });
+
+  it('页签横排、选中项用底边高亮，不再画组标题/两行说明', () => {
+    expect(NAV).toMatch(/\.sadm-nav\s*\{[^}]*display:\s*flex;[^}]*overflow-x:\s*auto;/);
+    expect(NAV).toMatch(/\.sadm-nav-item\.on::after\s*\{[^}]*left:\s*0;[^}]*right:\s*0;[^}]*height:\s*2px;[^}]*background:\s*var\(--el-color-primary\);/);
+    expect(NAV).not.toContain('sadm-nav-group');
+    expect(NAV).not.toContain('sadm-nav-tx');
+  });
+});
+
+describe('总览：告警优先（板 B5）', () => {
+  it('顺序是 需要处理 → 最近在发生什么 → 运行健康 / 常用入口', () => {
+    const order = ['title="需要处理"', 'title="最近在发生什么"', 'title="运行健康"', 'title="常用入口"'];
+    const idx = order.map((s) => SRC.indexOf(s));
+    expect(idx.every((i) => i > -1)).toBe(true);
+    expect([...idx].sort((a, b) => a - b)).toEqual(idx);
+  });
+
+  it('5 个数字改用 StatTile（卡片网格语义），费用仍按 ¥ 显示', () => {
+    expect(SRC.match(/<StatTile /g)?.length).toBe(5);
+    expect(SRC).toContain(`'¥' + Number(stats.monthCost ?? 0).toFixed(2)`);
+  });
+});
+
+describe('能力页：可搜索的分组表（板 B6）', () => {
+  it('列头三列：能力 / 可用范围 / 风险', () => {
+    expect(SRC).toContain('class="cap-colhead"');
+    for (const t of ['>能力<', '>可用范围<', '>风险<']) expect(SRC).toContain(t);
+  });
+
+  it('行是四列网格（勾选 / 能力 / 可用范围 / 风险），行高 54', () => {
+    expect(SRC).toContain('grid-template-columns: 22px minmax(0, 1fr) auto 56px;');
+    expect(SRC).toMatch(/\.cap-row\s*\{[^}]*min-height:\s*54px;/);
+    expect(SRC).toContain('class="cap-risk"');
+  });
+
+  it('工具条吸顶、批量条仍吸底（勾选/未保存都在）', () => {
+    expect(SRC).toMatch(/\.cap-bar\s*\{[^}]*position:\s*sticky;/);
+    expect(SRC).toContain('class="cap-dock"');
+    expect(SRC).toContain('class="cap-batch"');
+    expect(SRC).toContain('class="cap-save"');
+  });
+
+  it('390 只横滑表格：表格自身 overflow-x，页宽不被撑破', () => {
+    expect(SRC).toMatch(/@media \(max-width: 760px\)/);
+    expect(SRC).toMatch(/\.dcs-as-admin \.cap-tbl\s*\{[^}]*overflow-x:\s*auto;/);
+  });
+});
+
+describe('规则页：分组卡 + 设置行（板 B3）', () => {
+  it('租户设置是 SectionCard + SettingRow，危险操作单独一行', () => {
+    expect(SRC).toContain('title="租户设置"');
+    expect(SRC).toContain('<SettingRow danger title="停用助手"');
+    // 危险动作不再和总开关并排（旧 descriptions 的第二行已移除）
+    expect(SRC).not.toContain('<el-descriptions-item label="停用助手">');
+  });
+});
+
+describe('运营页：页内四子标签（板 B7）', () => {
+  it('四个子标签 + 计数来源', () => {
+    expect(SRC).toContain('v-for="t in opsTabs"');
+    for (const k of ["key: 'audit'", "key: 'feedback'", "key: 'log'", "key: 'ann'"]) expect(SRC).toContain(k);
+    expect(SRC).toContain('auditStats.value.real');
+    expect(SRC).toContain('fbTotal.value');
+    expect(SRC).toContain('logTotal.value');
+    expect(SRC).toContain('annRows.value.length');
+  });
+
+  it('每张表只在对应子标签下渲染（一次只看一张）', () => {
+    expect(SRC).toContain(`v-if="canConfig && opsTab === 'audit'"`);
+    expect(SRC).toContain(`v-if="canFeedback && opsTab === 'feedback'"`);
+    expect(SRC).toContain(`v-if="canConfig && opsTab === 'log'"`);
+    expect(SRC).toContain(`v-if="canConfig && opsTab === 'ann'"`);
+  });
+});
+
+describe('390 不裁切（2026-12-12 视觉复查 + 2026-12-13 页签化回归）', () => {
+  it('壳层不再左右分栏，主区只受容器最大宽度约束', () => {
+    expect(SHELL).toMatch(/\.sadm-shell\s*\{[^}]*max-width:\s*1120px;/);
+    expect(SHELL).toMatch(/\.sadm-shell-main\s*\{[^}]*min-width:\s*0;/);
+    expect(SHELL).not.toMatch(/@media \(max-width: 992px\)/);
+  });
+
+  it('页签自身横滑，390 不把页面撑宽', () => {
+    expect(NAV).toMatch(/\.sadm-nav\s*\{[^}]*overflow-x:\s*auto;/);
+    expect(NAV).toMatch(/\.sadm-nav-item\s*\{[^}]*flex:\s*none;/);
+    expect(NAV).toMatch(/\.sadm-nav-item b\s*\{[^}]*white-space:\s*nowrap;/);
+  });
+
+  it('能力表滚动容器自身限宽（否则整块面板被撑到 600+）', () => {
+    expect(SRC).toMatch(/\.dcs-as-admin \.cap-tbl\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;[^}]*min-width:\s*0;/);
+  });
+});

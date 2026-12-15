@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -36,8 +37,10 @@ public final class AssistantSkillSource {
     /** 部署期覆写目录（相对进程工作目录，与旧 config/prompts 同级约定） */
     static final Path EXTERNAL_DIR = Path.of("config", "skills");
 
-    /** 目录端点/装饰器/工具共用的技能视图（元数据已归一为强类型；5b 题7 甲起无触发词） */
-    public record SkillView(String id, String displayName, String description, int minRole, String body) {
+    /** 目录端点/装饰器/工具共用的技能视图（元数据已归一为强类型；5b 题7 甲起无触发词）。
+     *  平台转向 B2（2026-12-14）：{@code moduleKey} = 所属业务模块（空=核心技能，不随模块开关）。 */
+    public record SkillView(String id, String displayName, String description, int minRole, String body,
+                            String moduleKey) {
     }
 
     private static volatile List<AgentSkillRepository> stack;
@@ -133,6 +136,29 @@ public final class AssistantSkillSource {
     public static List<SkillView> all(String tenantId) {
         String key = tenantId == null || tenantId.isBlank()
             ? DatabaseSkillRepository.GLOBAL_TENANT : tenantId;
+        List<SkillView> base = baseViews(key);
+        // 平台转向 B2（2026-12-14）：技能跟随模块开关——所属模块在该租户关着 → 不列出 / 不注入。
+        // 过滤放在缓存之后：模块开关立即生效（不必等 30s 技能缓存过期）；判定只读一次模块状态。
+        Set<String> closed = SkillModuleGate.closedModules(key);
+        return closed.isEmpty() ? base : filterByModule(base, closed);
+    }
+
+    /** 模块过滤纯函数（可测缝）：moduleKey 属于关闭集 → 剔除；空 moduleKey = 核心技能恒保留 */
+    public static List<SkillView> filterByModule(List<SkillView> views, Set<String> closedModules) {
+        if (views == null || views.isEmpty() || closedModules == null || closedModules.isEmpty()) {
+            return views == null ? List.of() : views;
+        }
+        List<SkillView> out = new ArrayList<>(views.size());
+        for (SkillView v : views) {
+            if (SkillModuleGate.visible(v.moduleKey(), closedModules)) {
+                out.add(v);
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /** 缓存层：三层合并视图 － 本租户停用遮罩（不做模块过滤，模块过滤走 {@link #all} 读时判定） */
+    private static List<SkillView> baseViews(String key) {
         TenantCache snap = MERGED_BY_TENANT.get(key);
         long now = System.currentTimeMillis();
         if (snap != null && now - snap.at() < DatabaseSkillRepository.TTL_MS) {
@@ -142,7 +168,7 @@ public final class AssistantSkillSource {
         // 本次视图已旧，不回写缓存（旧值复活最多 30s 的竞态窗口闭合）
         long gen = DatabaseSkillRepository.GEN.get();
         List<SkillView> merged = mergeAll(repositories(key));
-        java.util.Set<String> masked = DatabaseSkillRepository.disabledIds(key);
+        Set<String> masked = DatabaseSkillRepository.disabledIds(key);
         List<SkillView> views = masked.isEmpty() ? merged : merged.stream()
             .filter(v -> !masked.contains(v.id())).toList();
         if (DatabaseSkillRepository.GEN.get() == gen) {
@@ -167,6 +193,15 @@ public final class AssistantSkillSource {
     static String displayNameOf(AgentSkill skill) {
         Object v = skill.getMetadata().get("displayName");
         return v == null || String.valueOf(v).isBlank() ? skill.getName() : String.valueOf(v);
+    }
+
+    /** 所属业务模块（平台转向 B2）：frontmatter / DB 行 metadata 的 moduleKey；空=核心技能 */
+    public static String moduleKeyOf(AgentSkill skill) {
+        if (skill == null || skill.getMetadata() == null) {
+            return "";
+        }
+        Object v = skill.getMetadata().get("moduleKey");
+        return v == null ? "" : String.valueOf(v).trim();
     }
 
     private static List<AgentSkillRepository> buildStack() {
@@ -236,7 +271,7 @@ public final class AssistantSkillSource {
         List<SkillView> out = new ArrayList<>(byName.size());
         for (AgentSkill s : byName.values()) {
             out.add(new SkillView(s.getName(), displayNameOf(s), s.getDescription(),
-                effectiveMinRole(s, byName), s.getSkillContent().strip()));
+                effectiveMinRole(s, byName), s.getSkillContent().strip(), moduleKeyOf(s)));
         }
         return List.copyOf(out);
     }

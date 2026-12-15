@@ -5,7 +5,21 @@ import { useStorage } from '@vueuse/core';
 import { ref } from 'vue';
 import { NavTypeEnum } from '@/enums/NavTypeEnum';
 import { SideThemeEnum } from '@/enums/SideThemeEnum';
-import { applyThemeMode, applySkin, DARK_STORAGE_KEY, DEFAULT_ACCENT, readStoredSkin, SKIN_STORAGE_KEY, type AppSkin } from '@/utils/theme';
+import { applyThemeMode, applySkin, applyPalette, DARK_STORAGE_KEY, DEFAULT_ACCENT, PALETTE_STORAGE_KEY, readStoredPalette, readStoredSkin, SKIN_STORAGE_KEY, type AppPalette, type AppSkin } from '@/utils/theme';
+
+/**
+ * 服务端色板偏好的口径（平台转向 Q4）：用户选择 → 单位默认 → 包默认暖纸。
+ * 空 / 认不出的用户选择算「没选过」，此时 followsTenant = true（设置页的「跟随单位默认」据此标当前）。
+ */
+export function resolvePalettePreference(
+  userPalette?: string | null,
+  tenantDefault?: string | null
+): { palette: AppPalette; tenantPalette: AppPalette; followsTenant: boolean } {
+  const pick = (value?: string | null): AppPalette | null => (value === 'warm' || value === 'cool' ? value : null);
+  const tenantPalette = pick(tenantDefault) ?? 'warm';
+  const user = pick(userPalette);
+  return { palette: user ?? tenantPalette, tenantPalette, followsTenant: user === null };
+}
 
 export const useSettingsStore = defineStore('setting', () => {
   const storageSetting = useStorage<LayoutSetting>('layout-setting', {
@@ -35,6 +49,13 @@ export const useSettingsStore = defineStore('setting', () => {
   const dark = ref<boolean>(readInitialDark());
   // 皮肤（U-24 双主题）：html[data-skin] 与 localStorage 都由 setSkin 同步；boot 时 main.ts 已先行应用过
   const skin = ref<AppSkin>(readStoredSkin());
+  // 色板（平台转向 Q4）：localStorage 由 setPalette 写入（跟随单位默认时清掉）；html[data-palette] 只在智能体工作台里写，
+  // 由 utils/theme.ts 的 applyPalette 按当前路由判断；boot 时 main.ts 先按地址同步一次
+  const palette = ref<AppPalette>(readStoredPalette());
+  /** 单位默认色板（登录时由服务端下发；「跟随单位默认」用它回填本机） */
+  const tenantPalette = ref<AppPalette>('warm');
+  /** 当前色板是不是「跟随单位默认」（false = 用户显式选过预设） */
+  const paletteFollowsTenant = ref<boolean>(true);
   const navType = ref<NavTypeEnum>(storageSetting.value.navType || NavTypeEnum.LEFT);
   const radiusBase = ref<number>(storageSetting.value.radiusBase ?? defaultSettings.radiusBase);
 
@@ -74,6 +95,60 @@ export const useSettingsStore = defineStore('setting', () => {
     accent.value = value || DEFAULT_ACCENT;
   };
 
+  /**
+   * 切换色板（底层写入：预设卡、服务端偏好、跟随默认都走它）。
+   * 令牌在 theme-palettes.scss；只作用于智能体工作台——人在别的页面时这里只记偏好、不往页面上写（见 utils/theme.ts）。
+   */
+  const setPalette = (value: AppPalette) => {
+    palette.value = value;
+    applyPalette(value);
+    try {
+      localStorage.setItem(PALETTE_STORAGE_KEY, value);
+    } catch {
+      // 隐私模式下 localStorage 可能不可写，不阻断换色板
+    }
+  };
+
+  /** 清掉本机缓存的色板偏好：下次冷启动按包默认画，登录后仍由服务端偏好覆盖 */
+  const clearStoredPalette = () => {
+    try {
+      localStorage.removeItem(PALETTE_STORAGE_KEY);
+    } catch {
+      // 隐私模式下 localStorage 可能不可写，不阻断
+    }
+  };
+
+  /** 显式选预设（设置页三张卡）：从此不再跟随单位默认 */
+  const setPaletteChoice = (value: AppPalette) => {
+    paletteFollowsTenant.value = false;
+    setPalette(value);
+  };
+
+  /**
+   * 跟随单位默认：本地回到单位默认并清掉本机缓存。
+   * 服务端清空个人选择由调用方发 updateThemePalette('')（后端把空串归一成 null）。
+   */
+  const followTenantPalette = () => {
+    paletteFollowsTenant.value = true;
+    setPalette(tenantPalette.value);
+    clearStoredPalette();
+  };
+
+  /**
+   * 登录后按服务端偏好定色板（平台转向 Q4）：用户选择 → 租户默认 → 包默认暖纸。
+   * 只在服务端确实下发了字段时调用；认不出的值当没配。
+   */
+  const applyServerPalette = (userPalette?: string | null, tenantDefault?: string | null) => {
+    const resolved = resolvePalettePreference(userPalette, tenantDefault);
+    tenantPalette.value = resolved.tenantPalette;
+    paletteFollowsTenant.value = resolved.followsTenant;
+    setPalette(resolved.palette);
+    if (resolved.followsTenant) {
+      // 跟随单位默认：本机不缓存一份「看起来选过」的色板
+      clearStoredPalette();
+    }
+  };
+
   return {
     title,
     theme,
@@ -88,11 +163,18 @@ export const useSettingsStore = defineStore('setting', () => {
     dark,
     accent,
     skin,
+    palette,
+    tenantPalette,
+    paletteFollowsTenant,
     navType,
     radiusBase,
     setTitle,
     setDark,
     setSkin,
+    setPalette,
+    setPaletteChoice,
+    followTenantPalette,
+    applyServerPalette,
     setAccent
   };
 });

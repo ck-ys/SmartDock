@@ -4,7 +4,7 @@
  * RUN_ERROR；停止幂等；断线指数退避重试与放弃。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createAguiClient, frameToData, parseEventFrame, parseSseFrames } from './aguiClient';
+import { createAguiClient, frameToData, parseEventFrame, parseRetryAfter, parseSseFrames } from './aguiClient';
 import { AGUI_EVENT, type AguiHandlers } from './types';
 
 vi.mock('@/utils/auth', () => ({ getToken: () => 'test-token' }));
@@ -152,6 +152,35 @@ describe('createAguiClient', () => {
     const handle = client.startTurn({ runId: 'r1', threadId: 't1', messages: [] }, recorder());
     await expect(handle.done).resolves.toBe('error');
     expect(authFail).toHaveBeenCalledWith('body code 401');
+  });
+
+  it('Q7-B：Retry-After 解析秒数与 HTTP-date，非法值返回 undefined', () => {
+    const withHeader = (v: string) => new Response('', { status: 429, headers: { 'Retry-After': v } });
+    expect(parseRetryAfter(withHeader('12'))).toBe(12);
+    expect(parseRetryAfter(withHeader('1.2'))).toBe(2);
+    expect(parseRetryAfter(withHeader('nonsense'))).toBeUndefined();
+    expect(parseRetryAfter(new Response('', { status: 429 }))).toBeUndefined();
+    const future = new Date(Date.now() + 5000).toUTCString();
+    const sec = parseRetryAfter(withHeader(future));
+    expect(sec).toBeGreaterThanOrEqual(3);
+    expect(sec).toBeLessThanOrEqual(5);
+  });
+
+  it('Q7-B：非 2xx 429 带 Retry-After → onRunError 收到 retryAfter/status', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ code: 429, msg: '请求太频繁' }), {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'Retry-After': '12' }
+      })
+    );
+    const got: unknown[] = [];
+    const client = createAguiClient({ ...immediate });
+    const handle = client.startTurn(
+      { runId: 'r1', threadId: 't1', messages: [] },
+      { onRunError: (msg, code, meta) => got.push([msg, code, meta]) } as AguiHandlers
+    );
+    await expect(handle.done).resolves.toBe('error');
+    expect(got[0]).toEqual(['请求太频繁', '429', { retryAfter: 12, status: 429 }]);
   });
 
   it('RUN_ERROR→onRunError 人话话术+终态 error', async () => {

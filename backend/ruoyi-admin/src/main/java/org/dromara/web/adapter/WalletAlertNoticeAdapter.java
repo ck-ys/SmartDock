@@ -4,6 +4,9 @@ import com.smartdock.mission.service.NoticeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.service.support.WalletAlertEvent;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +26,10 @@ import org.springframework.stereotype.Component;
  * notifyIdem——积分告警族（周/月/一次频次）与对账告警无状态表，键就是唯一节流器，
  * 丢弃即日轰。低余额链键为 null，走源侧 wallet_alert_state 日历天判重，不受影响。</p>
  *
+ * <p><b>平台转向（2026-12-14）</b>：本入口属计费模块——计费关着时跳过并 warn（钱包页本身不可见，
+ * 发了也只会把人引到一个 403 的页面）；翻译失败只 warn、<b>不向上抛</b>——告警是可选集成，
+ * 通知管道坏了不该让钱包侧调度事务回滚。</p>
+ *
  * <p>字段口径：noticeType/title/content 逐字透传；refUrl/extra 丢弃（微核心通知模型极简，
  * 无跳转列，登记批5 通知中心接线时评估）。</p>
  */
@@ -32,12 +39,20 @@ import org.springframework.stereotype.Component;
 public class WalletAlertNoticeAdapter {
 
     private final NoticeService noticeService;
+    /** 业务模块闸：计费关着时不发钱包页相关通知（平台转向 §4） */
+    private final ModuleGate moduleGate;
 
     @EventListener
+    @ModuleEntry("billing")
     public void onWalletAlert(WalletAlertEvent event) {
         if (event.getTenantId() == null || event.getTenantId().isBlank()) {
             log.warn("[WalletAlertNotice] 无租户上下文的告警被丢弃 type={} title={}",
                 event.getNoticeType(), event.getTitle());
+            return;
+        }
+        if (!moduleGate.isEnabled(event.getTenantId(), ModuleKeys.BILLING)) {
+            log.warn("[WalletAlertNotice] 计费模块关闭，跳过通知 tenant={} type={}",
+                event.getTenantId(), event.getNoticeType());
             return;
         }
         if (event.getRecipientUserIds() == null || event.getRecipientUserIds().isEmpty()) {
@@ -46,18 +61,24 @@ public class WalletAlertNoticeAdapter {
             return;
         }
         int delivered = 0;
-        for (Long userId : event.getRecipientUserIds()) {
-            if (userId == null) {
-                continue;
+        try {
+            for (Long userId : event.getRecipientUserIds()) {
+                if (userId == null) {
+                    continue;
+                }
+                boolean inserted = TenantScopes.callInTenant(event.getTenantId(), () ->
+                    noticeService.notifyIdem(userId, event.getNoticeType(), event.getTitle(),
+                        event.getContent(), null, event.getBusinessDedupKey()));
+                if (inserted) {
+                    delivered++;
+                }
             }
-            boolean inserted = TenantScopes.callInTenant(event.getTenantId(), () ->
-                noticeService.notifyIdem(userId, event.getNoticeType(), event.getTitle(),
-                    event.getContent(), null, event.getBusinessDedupKey()));
-            if (inserted) {
-                delivered++;
-            }
+            log.info("[WalletAlertNotice] tenant={} type={} 收件 {} 人, 本次新落通知 {} 条(其余为幂等键跳过)",
+                event.getTenantId(), event.getNoticeType(), event.getRecipientUserIds().size(), delivered);
+        } catch (Exception e) {
+            // 平台转向：可选集成失败只 warn，不把钱包侧调度事务拖下水
+            log.warn("[WalletAlertNotice] 通知写入失败(不向上抛) tenant={} type={}",
+                event.getTenantId(), event.getNoticeType(), e);
         }
-        log.info("[WalletAlertNotice] tenant={} type={} 收件 {} 人, 本次新落通知 {} 条(其余为幂等键跳过)",
-            event.getTenantId(), event.getNoticeType(), event.getRecipientUserIds().size(), delivered);
     }
 }

@@ -54,10 +54,12 @@ public interface AutomationMapper extends BaseMapper<Automation> {
     String lockUserSlot(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
     @Insert("INSERT INTO automation (id, tenant_id, user_id, title, prompt, schedule_type, schedule_time,"
-        + " weekdays, time_zone, enabled, builtin, consecutive_failures, next_run_at, create_by, create_time, del_flag)"
+        + " weekdays, mcp_servers, time_zone, enabled, builtin, consecutive_failures, next_run_at,"
+        + " budget_weekly_credits, budget_per_run_credits, approver_user_id, create_by, create_time, del_flag)"
         + " VALUES (#{a.id}, #{a.tenantId}, #{a.userId}, #{a.title}, #{a.prompt}, #{a.scheduleType},"
-        + " #{a.scheduleTime}, #{a.weekdays}, #{a.timeZone}, #{a.enabled}, #{a.builtin}, 0,"
-        + " #{a.nextRunAt}, #{a.createBy}, CURRENT_TIMESTAMP, '0')")
+        + " #{a.scheduleTime}, #{a.weekdays}, #{a.mcpServers}, #{a.timeZone}, #{a.enabled}, #{a.builtin}, 0,"
+        + " #{a.nextRunAt}, #{a.budgetWeeklyCredits}, #{a.budgetPerRunCredits}, #{a.approverUserId},"
+        + " #{a.createBy}, CURRENT_TIMESTAMP, '0')")
     int insertOne(@Param("a") Automation automation);
 
     /** 内置项懒建（每租户一条；唯一索引 uk_automation_builtin 吸收并发） */
@@ -70,7 +72,10 @@ public interface AutomationMapper extends BaseMapper<Automation> {
 
     /** 编辑（仅本人自建项；builtin 不可编辑） */
     @Update("UPDATE automation SET title=#{a.title}, prompt=#{a.prompt}, schedule_type=#{a.scheduleType},"
-        + " schedule_time=#{a.scheduleTime}, weekdays=#{a.weekdays}, enabled=#{a.enabled},"
+        + " schedule_time=#{a.scheduleTime}, weekdays=#{a.weekdays}, mcp_servers=#{a.mcpServers},"
+        + " enabled=#{a.enabled},"
+        + " budget_weekly_credits=#{a.budgetWeeklyCredits}, budget_per_run_credits=#{a.budgetPerRunCredits},"
+        + " approver_user_id=#{a.approverUserId},"
         + " next_run_at=#{a.nextRunAt}, consecutive_failures=0, update_by=#{a.updateBy}, update_time=CURRENT_TIMESTAMP"
         + " WHERE id=#{a.id} AND tenant_id=#{a.tenantId} AND user_id=#{a.userId} AND builtin='0' AND del_flag='0'")
     int updateOwn(@Param("a") Automation automation);
@@ -98,9 +103,34 @@ public interface AutomationMapper extends BaseMapper<Automation> {
      * 必须在事务内调用；拿到行后先推进 next_run_at 再执行（open-webui 同款）。
      */
     @Select("SELECT * FROM automation WHERE del_flag='0' AND enabled='1' AND builtin='0'"
+        + " AND paused_by_module IS NULL"
         + " AND next_run_at IS NOT NULL AND next_run_at <= #{now}"
         + " ORDER BY next_run_at ASC LIMIT #{limit} FOR UPDATE SKIP LOCKED")
     List<Automation> claimDue(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
+    /** 暂停在已关模块上（平台转向 B2）：条件更新——返回 1 = 本次首次暂停（据此只通知一次） */
+    @Update("UPDATE automation SET paused_by_module=#{moduleKey}, next_run_at=#{nextRunAt},"
+        + " update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND paused_by_module IS NULL")
+    int markPaused(@Param("tenantId") String tenantId, @Param("id") Long id,
+                   @Param("moduleKey") String moduleKey, @Param("nextRunAt") LocalDateTime nextRunAt);
+
+    /** 模块恢复：清暂停并重算下次（返回 1 = 本次真的从暂停态恢复） */
+    @Update("UPDATE automation SET paused_by_module=NULL, next_run_at=#{nextRunAt},"
+        + " update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND paused_by_module IS NOT NULL")
+    int clearPaused(@Param("tenantId") String tenantId, @Param("id") Long id,
+                    @Param("nextRunAt") LocalDateTime nextRunAt);
+
+    /** 扫描器恢复轮询：所有仍处暂停态的自建项（跨租户，无登录上下文） */
+    @Select("SELECT * FROM automation WHERE paused_by_module IS NOT NULL AND builtin='0' AND del_flag='0'")
+    List<Automation> selectPaused();
+
+    /** 运行结束落一次实际用过的模块（逗号分隔；平台转向 B2） */
+    @Update("UPDATE automation SET used_modules=#{usedModules}, update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId}")
+    int updateUsedModules(@Param("tenantId") String tenantId, @Param("id") Long id,
+                          @Param("usedModules") String usedModules);
 
     @Update("UPDATE automation SET next_run_at=#{nextRunAt} WHERE id=#{id} AND tenant_id=#{tenantId}")
     int advanceNextRun(@Param("tenantId") String tenantId, @Param("id") Long id,

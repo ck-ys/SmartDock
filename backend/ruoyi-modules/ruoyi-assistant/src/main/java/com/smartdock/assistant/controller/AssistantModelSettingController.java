@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.service.AssistantModelSettingService;
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.web.core.BaseController;
@@ -19,10 +20,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * AI 助手模型设置端点（批3，2026-10-09，Q5）：AI 助手管理页「模型选择卡」的数据源。
+ * AI 助手模型设置端点（批3，2026-10-09，Q5）：管理页「模型选择卡」的数据源。
  * 权限随管理页租户配置族（smartdock:assistant:config）。
  */
-@Tag(name = "助手模型设置", description = "AI 助手管理页「模型选择卡」的数据源")
+@Tag(name = "助手模型设置", description = "管理页「模型选择卡」的数据源")
 @RestController
 @RequestMapping("/assistant/model-setting")
 @RequiredArgsConstructor
@@ -119,6 +120,7 @@ public class AssistantModelSettingController extends BaseController {
      * 同方法挂 POST 根路径 + POST /edit 双通道（前端 api/smartdock/ai:40 已改 /edit），
      * 旧 PUT 撤除（与批17 全站 DELETE/PUT 清零口径一致）。
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:assistant:config")
     @PostMapping({"", "/edit"})
     public R<AssistantModelSettingService.SettingView> save(@RequestBody Map<String, Object> body) {

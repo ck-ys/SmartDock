@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.service.PermissionService;
 import org.dromara.common.core.utils.MapstructUtils;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
@@ -83,6 +84,8 @@ public class AiConfigServiceImpl implements IAiConfigService {
     private final AiModelHealthMapper healthMapper;
     /** 用量台账（Q3-A：解析「上次使用」的模型，供默认缺失时兜底） */
     private final AiUsageMapper usageMapper;
+    /** 平台管理员统一判据（账号 1 / 部署 owner / Org platform_admin） */
+    private final PermissionService permissionService;
 
     /**
      * 分页查询 AI 配置(忽略租户隔离, 列表自动 mask API Key)。
@@ -95,7 +98,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
      */
     @Override
     public TableDataInfo<AiConfigVo> queryPageList(AiConfigBo bo, PageQuery pageQuery) {
-        if (!LoginHelper.isSuperAdmin()) {
+        if (!permissionService.isPlatformAdmin(LoginHelper.getUserId())) {
             // 非超管一律按自己的租户查；覆盖调用方传进来的任何 tenantId（防枚举别家）
             bo.setTenantId(LoginHelper.getTenantId());
         }
@@ -115,7 +118,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
             throw new ServiceException("AI配置不存在");
         }
         // F9: 校验当前用户能否访问该 config(防跨租户枚举读)
-        ensureCanAccessAiConfig(LoginHelper.getTenantId(), vo.getTenantId(), LoginHelper.isSuperAdmin());
+        ensureCanAccessAiConfig(LoginHelper.getTenantId(), vo.getTenantId(), permissionService.isPlatformAdmin(LoginHelper.getUserId()));
         enrichWithPrice(java.util.List.of(vo));
         hydrateVo(java.util.List.of(vo));
         mask(vo);
@@ -216,7 +219,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
             }
         }
         // 批B 三审 P0：新增入口补租户守卫（同 updateByBo 口径），防非超管携带他人 tenantId 建行
-        ensureCanAccessAiConfig(LoginHelper.getTenantId(), bo.getTenantId(), LoginHelper.isSuperAdmin());
+        ensureCanAccessAiConfig(LoginHelper.getTenantId(), bo.getTenantId(), permissionService.isPlatformAdmin(LoginHelper.getUserId()));
         TenantHelper.ignore(() -> {
             // 同厂多模型已解禁(uk 换 (tenant,provider,model_name)); 钥匙路由到接入层:
             // 填了新钥匙→upsert 接入行; 没填→该厂商必须已有接入(首次配置由「管理钥匙」或本表单给钥匙)
@@ -250,7 +253,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
             }
             // glm53 七审 P2-2：编辑入口补租户访问校验（同 queryById/testConnection 的 F9 口径，
             // 防越权编辑叠加守卫停用别租户的活跃行）
-            ensureCanAccessAiConfig(LoginHelper.getTenantId(), origin.getTenantId(), LoginHelper.isSuperAdmin());
+            ensureCanAccessAiConfig(LoginHelper.getTenantId(), origin.getTenantId(), permissionService.isPlatformAdmin(LoginHelper.getUserId()));
             // 批B 三审 P0：tenantId 不可改——表单租户与行租户不一致直接拒，且 patch 剥离租户列防行被搬走
             if (StrUtil.isNotBlank(bo.getTenantId()) && !StrUtil.equals(bo.getTenantId(), origin.getTenantId())) {
                 throw new ServiceException("不允许修改配置所属租户");
@@ -442,7 +445,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
             throw new ServiceException("AI配置不存在");
         }
         // F9: 校验当前用户能否访问该 config(testConnection 会消耗他人 quota)
-        ensureCanAccessAiConfig(LoginHelper.getTenantId(), config.getTenantId(), LoginHelper.isSuperAdmin());
+        ensureCanAccessAiConfig(LoginHelper.getTenantId(), config.getTenantId(), permissionService.isPlatformAdmin(LoginHelper.getUserId()));
         hydrate(config);
         AiTestResultVo result;
         try {
@@ -544,7 +547,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
             return;
         }
         // 批B 三审 P0：补钥前校验当前用户对该租户的访问权（防携带他人 tenantId 免钥读余额/模型清单）
-        ensureCanAccessAiConfig(LoginHelper.getTenantId(), bo.getTenantId(), LoginHelper.isSuperAdmin());
+        ensureCanAccessAiConfig(LoginHelper.getTenantId(), bo.getTenantId(), permissionService.isPlatformAdmin(LoginHelper.getUserId()));
         // Q8：探测类端点固定主钥匙（enabled 按 id 升序第一行）——语义稳定可解释
         AiProviderAccess access = TenantHelper.ignore(() ->
             keyPool.primaryKey(bo.getTenantId(), bo.getProvider()));
@@ -891,7 +894,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 // m3 七审 P1-7：去 TenantHelper 匹配（超管动态租户下 getTenantId 与行租户错位
                 // =「配置不存在或租户不匹配」409 死按钮），改按行租户访问校验
                 // （同 testConnection/updateByBo 的 ensureCanAccessAiConfig 口径：本租户或超管放行）
-                ensureCanAccessAiConfig(LoginHelper.getTenantId(), target.getTenantId(), LoginHelper.isSuperAdmin());
+                ensureCanAccessAiConfig(LoginHelper.getTenantId(), target.getTenantId(), permissionService.isPlatformAdmin(LoginHelper.getUserId()));
                 // 星标只指可用行（Review Focus ⑤）：停用行点星=「默认指向一个调不动的模型」，
                 // 语义矛盾；resolver 虽有回退兜底，入口直接拒绝防呆
                 if (!ENABLED.equals(target.getEnabled())) {
@@ -1200,7 +1203,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
         if (config == null) {
             throw new ServiceException("AI配置不存在");
         }
-        ensureCanAccessAiConfig(LoginHelper.getTenantId(), config.getTenantId(), LoginHelper.isSuperAdmin());
+        ensureCanAccessAiConfig(LoginHelper.getTenantId(), config.getTenantId(), permissionService.isPlatformAdmin(LoginHelper.getUserId()));
         hydrate(config);
         return config;
     }

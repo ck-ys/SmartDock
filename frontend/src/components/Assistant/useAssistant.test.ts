@@ -54,7 +54,7 @@ vi.mock('@/api/smartdock/assistant', () => ({
   }
 }));
 
-import { useAssistant, parseRetryAfterSec, rateLimitedSeconds } from './useAssistant';
+import { useAssistant, retryAfterFromMessage } from './useAssistant';
 import { filePanel } from './filePanel';
 import { autoDoneView } from './autoDoneCard';
 
@@ -183,110 +183,6 @@ describe('AGUI 事件桥', () => {
     expect(turn.errorMsg).toBe('查询超时了（已自动重试一次）');
   });
 
-  it('批12 D6-Q2：429 → 倒计时字段 + 全站发送闸；日额度 429 不进倒计时', async () => {
-    const { a } = setup();
-    a.state.gateDone = true;
-    a.send('介绍一下平台');
-    await Promise.resolve();
-    const turn = a.cur()!;
-    turn.rateAutoRetried = true; // 本用例不跑 30 秒定时器
-    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 12 秒后再试）', '429');
-    finishTurn();
-    await vi.waitFor(() => expect(a.state.sending).toBe(false));
-    expect(turn.issueCode).toBe('rate');
-    expect(turn.retryAfterSec).toBe(12);
-    expect(turn.rateLockedUntil).toBeGreaterThan(Date.now());
-    expect(a.state.rateLockedUntil).toBe(turn.rateLockedUntil);
-    expect(turn.errorMsg).toContain('12 秒');
-    // 已自动重发过（本用例预先置位）→ 不得再承诺「自动重试」；卡片同理看 rateAutoPlanned
-    expect(turn.rateAutoPlanned).toBe(false);
-    expect(turn.errorMsg).not.toContain('自动重试');
-
-    // 日额度虽然也是 429，但到明天才恢复——不能给 30 秒倒计时和自动重发
-    const { a: a2 } = setup();
-    a2.state.gateDone = true;
-    a2.send('再问一个');
-    await Promise.resolve();
-    const turn2 = a2.cur()!;
-    liveHandlers!.onRunError?.('今日对话额度已用完（每人每日 20 回合），明日 0 点自动恢复', '429');
-    finishTurn();
-    await vi.waitFor(() => expect(a2.state.sending).toBe(false));
-    expect(turn2.issueCode).toBeUndefined();
-    expect(turn2.rateLockedUntil).toBeUndefined();
-    expect(a2.state.rateLockedUntil).toBe(0);
-    expect(turn2.errorMsg).toContain('今日对话额度');
-  });
-
-  it('批12 D6-Q2：切会话/新会话时清掉全站限流锁，避免新会话被静默锁住', async () => {
-    const { a } = setup();
-    a.state.gateDone = true;
-    a.send('先问一个');
-    await Promise.resolve();
-    const turn = a.cur()!;
-    turn.rateAutoRetried = true; // 本用例不跑 30 秒定时器
-    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 8 秒后再试）', '429');
-    finishTurn();
-    await vi.waitFor(() => expect(a.state.sending).toBe(false));
-    expect(a.state.rateLockedUntil).toBeGreaterThan(0);
-
-    a.newSession();
-
-    expect(a.state.rateLockedUntil).toBe(0);
-    expect(a.state.turns).toHaveLength(0);
-
-    // 打开/切换历史会话走 rebuildFromHistory，同一个 reset 路径也必须清锁
-    const { a: a2 } = setup();
-    a2.state.gateDone = true;
-    a2.send('再问一个');
-    await Promise.resolve();
-    const t2 = a2.cur()!;
-    t2.rateAutoRetried = true;
-    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 6 秒后再试）', '429');
-    finishTurn();
-    await vi.waitFor(() => expect(a2.state.sending).toBe(false));
-    expect(a2.state.rateLockedUntil).toBeGreaterThan(0);
-    a2.rebuildFromHistory([]);
-    expect(a2.state.rateLockedUntil).toBe(0);
-  });
-
-  it('批12 D6-Q2：限流冷却到期会唤醒排队消息，不靠用户再点一次', async () => {
-    vi.useFakeTimers();
-    try {
-      const { a } = setup();
-      a.state.gateDone = true;
-      a.send('第一问');
-      await vi.advanceTimersByTimeAsync(0);
-      a.send('排队问');
-      expect(a.state.queue.map((q) => q.text)).toEqual(['排队问']);
-      const turn = a.cur()!;
-      turn.rateAutoRetried = true; // 不排自动重发，只测队列唤醒
-      liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 12 秒后再试）', '429');
-      finishTurn();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(a.state.sending).toBe(false);
-      expect(a.state.rateLockedUntil).toBeGreaterThan(0);
-      expect(a.state.queue).toHaveLength(1);
-      // 冷却到期 → 一次性定时器唤醒 consumeQueue → 200ms 后发出队首
-      await vi.advanceTimersByTimeAsync(12_600);
-      expect(a.state.queue).toHaveLength(0);
-      expect(a.cur()!.question).toBe('排队问');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('批12 D6-Q2：限流文案解析（有真值用真值，硬额度/停用不认）', () => {
-    expect(parseRetryAfterSec('约 12 秒后再试')).toBe(12);
-    expect(parseRetryAfterSec('模型额度或频率已到上限（服务商回了 429），约 45 秒后可再试')).toBe(45);
-    expect(parseRetryAfterSec('没有秒数')).toBe(30);
-    expect(parseRetryAfterSec('Retry-After: 9')).toBe(30); // 前端只读中文「N 秒」，英文原文进详情
-    expect(rateLimitedSeconds('当前使用人数较多，请稍后再试（约 30 秒后再试）', '429')).toBe(30);
-    expect(rateLimitedSeconds('模型额度或频率已到上限（服务商回了 429），约 8 秒后可再试', '429')).toBe(8);
-    expect(rateLimitedSeconds('今日对话额度已用完（每人每日 20 回合），明日 0 点自动恢复', '429')).toBeNull();
-    expect(rateLimitedSeconds('管理员已暂停你的 AI 助手使用，如有疑问请联系管理员', '429')).toBeNull();
-    expect(rateLimitedSeconds('查询超时了', 'TIMEOUT')).toBeNull();
-  });
-
   it('二站 T4：契约错误按 code 精确识别 → 人话 toast 指路重发（禁止文本匹配）', async () => {
     const { a, toasts } = setup();
     a.state.gateDone = true;
@@ -338,6 +234,93 @@ describe('AGUI 事件桥', () => {
     resolveDone?.('error');
     await vi.waitFor(() => expect(a3.state.sending).toBe(false));
     expect(turn3.errorMsg).toContain('maintenance window');
+  });
+
+  it('Q7-B：429 限流写入 retryAfterAt 与倒计时起点，不自动重试', async () => {
+    const { a, toasts } = setup();
+    a.state.gateDone = true;
+    a.send('再问一次');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onRunError?.('请求太频繁', '429', { retryAfter: 12, status: 429 });
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(turn.phase).toBe('error');
+    expect(turn.errorCode).toBe('429');
+    expect(turn.errorMsg).toBe('请求太频繁，被限流了');
+    expect(turn.retryAfterAt).toBeTruthy();
+    const left = (turn.retryAfterAt as number) - Date.now();
+    expect(left).toBeGreaterThan(9000);
+    expect(left).toBeLessThanOrEqual(12000);
+    expect(toasts).toContain('请求太频繁，被限流了');
+    expect(a.state.turns).toHaveLength(1);
+  });
+
+  it('Q7-B 回修：每日额度/管理员暂停的 429 保留原文、不设倒计时、不标限流', async () => {
+    const cases = [
+      '今日对话额度已用完（每人每日 20 回合），明日 0 点自动恢复',
+      '本租户今日 AI 助手预算已用完，明日 0 点自动恢复',
+      '管理员已暂停你的 AI 助手使用，如有疑问请联系管理员',
+      '今天的个人积分已用完了（100 积分），明日 0 点恢复。'
+    ];
+    for (const msg of cases) {
+      const { a } = setup();
+      a.state.gateDone = true;
+      a.send('再问一次');
+      await Promise.resolve();
+      const turn = a.cur()!;
+      liveHandlers!.onRunError?.(msg, '429');
+      finishTurn();
+      await vi.waitFor(() => expect(a.state.sending).toBe(false));
+      expect(turn.phase).toBe('error');
+      expect(turn.errorMsg).toBe(msg);
+      expect(turn.rateLimited).toBe(false);
+      expect(turn.retryAfterAt).toBeUndefined();
+    }
+  });
+
+  it('Q7-B 回修：服务商频率上限的 429 仍按限流处理（带 429 字样不误判为额度拦截）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('再问一次');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onRunError?.('模型额度或频率已到上限（服务商回了 429）。可以在输入框敲「/模型」换一个模型，或稍后再试', '429');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(turn.rateLimited).toBe(true);
+    expect(turn.errorMsg).toBe('请求太频繁，被限流了');
+    expect(turn.retryAfterAt).toBeTruthy();
+  });
+
+  it('D6 合并：无 Retry-After 响应头时读文案里的「约 N 秒」，响应头优先', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('再问一次');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 8 秒后再试）', '429');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(turn.rateLimited).toBe(true);
+    const left = (turn.retryAfterAt as number) - Date.now();
+    expect(left).toBeGreaterThan(6000);
+    expect(left).toBeLessThanOrEqual(8000);
+
+    expect(retryAfterFromMessage('模型额度或频率已到上限（服务商回了 429），约 12 秒后可再试')).toBe(12);
+    expect(retryAfterFromMessage('没有秒数')).toBeUndefined();
+
+    const { a: a2 } = setup();
+    a2.state.gateDone = true;
+    a2.send('再问一次');
+    await Promise.resolve();
+    const turn2 = a2.cur()!;
+    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 30 秒后再试）', '429', { retryAfter: 5, status: 429 });
+    finishTurn();
+    await vi.waitFor(() => expect(a2.state.sending).toBe(false));
+    const left2 = (turn2.retryAfterAt as number) - Date.now();
+    expect(left2).toBeGreaterThan(3000);
+    expect(left2).toBeLessThanOrEqual(5000);
   });
 
   it('HITL interrupt：RUN_FINISHED 真实形态 interrupts[].id → waiting + 确认卡数据', async () => {

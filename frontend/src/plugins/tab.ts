@@ -1,6 +1,7 @@
 import router from '@/router';
 import { RouteLocationMatched, RouteLocationNormalized, RouteLocationRaw } from 'vue-router';
 import { useTagsViewStore } from '@/store/modules/tagsView';
+import { BACKEND_HOME_PATH } from '@/utils/workspaceNav';
 
 export default {
   /**
@@ -56,7 +57,8 @@ export default {
       if (latestView) {
         return router.push(latestView.fullPath);
       }
-      return router.push('/');
+      // 没页签可回就去本后台的首页；不走根路径（那是默认首页，能进智能体的人会被带去工作台）
+      return router.push(BACKEND_HOME_PATH);
     }
     return useTagsViewStore().delView(obj);
   },

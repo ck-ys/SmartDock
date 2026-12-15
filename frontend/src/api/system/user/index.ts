@@ -133,6 +133,17 @@ export const updateUserProfile = (data: UserForm) => {
 };
 
 /**
+ * 保存外观色板偏好（平台转向 Q4）：warm / cool，空串 = 清掉个人选择、跟随租户默认
+ */
+export const updateThemePalette = (themePalette: string) => {
+  return request({
+    url: '/system/user/profile/theme',
+    method: 'put',
+    data: { themePalette }
+  });
+};
+
+/**
  * 发送邮箱绑定验证码（个人信息页绑定/更换邮箱，验证新邮箱所有权）
  * @param email 目标邮箱
  */

@@ -20,7 +20,7 @@ import Layout from '@/layout/index.vue';
  */
 
 // 助手菜单路由常量（批一 P0-1：路径从菜单里取，不手写——对应 sys_menu 11930「AI 助手」path=ai
-// 下 11927「AI助手管理」path=assistant-admin；菜单挂载位置若调整，只改这里）
+// 下 11927「管理」path=assistant-admin；菜单挂载位置若调整，只改这里）
 export const ASSISTANT_ADMIN_PATH = '/ai/assistant-admin';
 
 // 404 兜底路由 path（批一 P0-3：permission.ts 守卫按它识别「未命中任何路由」，
@@ -91,8 +91,51 @@ export const constantRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/smartdock/agent/automation/edit.vue'),
         hidden: true,
         meta: { title: '自动化 · 编辑', noCache: true }
+      },
+      // 平台转向（2026-12-14，Q3 / Q12）：业务模块目录与部署形态也是工作台主区子路由——
+      // 业务模块 / 部署形态仍在工作台主区渲染；2026-12-15 左栏极简化后业务模块入口回企业后台，部署形态仍在设置页
+      {
+        path: 'modules',
+        component: () => import('@/views/smartdock/agent/modules/index.vue'),
+        hidden: true,
+        meta: { title: '业务模块', noCache: true }
+      },
+      {
+        path: 'deployment',
+        component: () => import('@/views/smartdock/agent/deployment/index.vue'),
+        hidden: true,
+        meta: { title: '部署形态', noCache: true }
+      },
+      // 平台转向 STEP 3：扩展市场
+      {
+        path: 'market',
+        component: () => import('@/views/smartdock/agent/market/index.vue'),
+        hidden: true,
+        meta: { title: '扩展市场', noCache: true }
+      },
+      // 平台转向 B4/F4：待审收件箱（文件安全模块关着也保留；入口按 fileReview:list 权限显隐）
+      {
+        path: 'review-inbox',
+        component: () => import('@/views/smartdock/agent/reviewInbox/index.vue'),
+        hidden: true,
+        meta: { title: '待审文件', noCache: true }
+      },
+      // 平台转向 Q12：能力中心同一份页面挂第二个地址——左栏「技能 / 工具 / MCP / 审计」就地换主区，
+      // 不跳回旧后台；旧后台的 /ai/assistant-caps（菜单动态路由）原样不动。meta.agentChild 让页面按主区高度自滚
+      {
+        path: 'caps',
+        component: () => import('@/views/smartdock/assistant/caps/index.vue'),
+        hidden: true,
+        meta: { title: '能力中心', noCache: true, agentChild: true }
       }
     ]
+  },
+  // 首启建 owner（平台转向 §4.6.1）：空库第一个账号，未登录可达；登录页发现「还没负责人」时引导过来
+  {
+    path: '/bootstrap',
+    component: () => import('@/views/bootstrap/index.vue'),
+    hidden: true,
+    meta: { title: '首次启动' }
   },
   // 工作台设置（2026-11-05 拍板 A3）：左栏点「设置」整页跳到这里（真路由：地址变、
   // 浏览器返回可用），技能/工具/审计都收在这一页；不套业务壳、不新增业务菜单。
@@ -125,9 +168,11 @@ export const constantRoutes: RouteRecordRaw[] = [
     ]
   },
   {
+    // 这里不写 redirect（2026-12-14 平台转向）：路由器对 redirect 的改道发生在守卫之前，
+    // 写了 redirect: '/index'，permission.ts 里「根路径按能不能进智能体落地」就永远轮不到，
+    // 登录后人人落在旧后台首页（活体实测）。根路径一律交给守卫判；守卫对有登录态的人一定会改道。
     path: '',
     component: Layout,
-    redirect: '/index',
     children: [
       {
         path: '/index',
@@ -188,7 +233,10 @@ export const constantRoutes: RouteRecordRaw[] = [
   // （对端批 8 E2E 若仍用旧地址也不会 404）
   { path: '/profile', redirect: '/insight/profile', hidden: true },
   // 2026-12-10 UI 批 1：旧直达地址兜底（消息/审核在「任务中心」下、积分套餐在「平台运营」下）
-  { path: '/notice', redirect: '/smartdock/notice', hidden: true },
+  // 2026-12-14 平台转向：「我的消息」是核心菜单（任务模块关了也要能看历史通知），随迁移从任务中心
+  // 搬到「系统管理」下（sys_menu 9020 path=my-notice）；旧址与通知里的 refUrl 仍可能指向老地址，兜底到新址
+  { path: '/notice', redirect: '/system/my-notice', hidden: true },
+  { path: '/smartdock/notice', redirect: '/system/my-notice', hidden: true },
   { path: '/audit', redirect: '/smartdock/audit', hidden: true },
   { path: '/ai-credit', redirect: '/tenant/ai-credit', hidden: true },
   // 2026-12-11 批 1 审查：原「系统支持」一级路径 /support/* 并入「系统 → 支持与反馈」；

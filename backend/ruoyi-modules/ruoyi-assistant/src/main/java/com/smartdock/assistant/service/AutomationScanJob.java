@@ -29,6 +29,15 @@ public class AutomationScanJob {
     @Scheduled(fixedDelay = 60000, initialDelay = 20000)
     public void scan() {
         try {
+            // 平台转向 B2：先做恢复轮询（模块重开的自动化清暂停、继续排程），再认领到期任务
+            int resumed = automationService.resumeModules();
+            if (resumed > 0) {
+                log.info("[Automation] 模块恢复，本轮恢复 {} 条自动化", resumed);
+            }
+        } catch (Exception e) {
+            log.error("[Automation] 模块恢复轮询失败（本轮跳过，下一轮再试）", e);
+        }
+        try {
             int swept = automationService.sweepStale();
             if (swept > 0) {
                 log.warn("[Automation] 收口超时运行 {} 条", swept);

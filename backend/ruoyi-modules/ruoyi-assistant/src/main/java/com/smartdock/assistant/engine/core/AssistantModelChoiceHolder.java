@@ -142,15 +142,19 @@ public final class AssistantModelChoiceHolder {
     // ===== G1 遗留#3：租户装配面指纹（toolGate/memoryEnabled/compaction） =====
     // 此前三者均不参与任何指纹——管理员改工具开关后旧 agent 会话缓存不失效，最长
     // 60 分钟才随会话超时重建。指纹入链后：改完下一请求即 removeSession 重建。
-    private static final java.util.Map<String, String> CONFIG_FINGERPRINTS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, String> CONFIG_FINGERPRINTS = new ConcurrentHashMap<>();
 
     /** 装配面指纹：只取影响 agent 装配的租户配置段（TreeMap 序稳定防误判）；
      *  批A-1：压缩触发线改为按模型窗口派生，纳入指纹——改窗口/输出额度后下一请求即重建；
-     *  N3：本租户搜索 Key 可用性纳入——管理员刚配好 Key 时缓存会话下一请求即重建，立即生效 */
+     *  N3：本租户搜索 Key 可用性纳入——管理员刚配好 Key 时缓存会话下一请求即重建，立即生效；
+     *  平台转向（2026-12-14）：模块版本纳入——模块一开关，旧会话的下一请求即重建，工具面跟着变；
+     *  读不出模块版本时调用方传 -1（fail-closed 口径由工具闸自己保证）。 */
     public static String assemblyFingerprint(com.smartdock.assistant.service.AssistantConfigService.EffectiveConfig cfg,
-                                             int compactionTriggerTokens, boolean webSearchKeyUsable) {
+                                             int compactionTriggerTokens, boolean webSearchKeyUsable,
+                                             long moduleVersion) {
         return (cfg.toolGate() == null ? "" : new java.util.TreeMap<>(cfg.toolGate()).toString())
-            + "|" + cfg.memoryEnabled() + "|" + compactionTriggerTokens + "|" + webSearchKeyUsable;
+            + "|" + cfg.memoryEnabled() + "|" + compactionTriggerTokens + "|" + webSearchKeyUsable
+            + "|" + moduleVersion;
     }
 
     public static void markConfigBuilt(String threadId, String fingerprint) {
@@ -170,6 +174,31 @@ public final class AssistantModelChoiceHolder {
         }
         String built = CONFIG_FINGERPRINTS.get(threadId);
         return built != null && !built.equals(fingerprint);
+    }
+
+    // ===== 平台转向（2026-12-14）：模块版本基准（批准代次作废用） =====
+    // 指纹已带模块版本（配置面变化→重建）；本表额外记住「建 agent 时的模块版本」，
+    // resolver 据 moduleVersionChanged 判定要不要作废本会话的「始终允许」批准：
+    // 模块状态变化后，旧的批准不应跨越一次开/关继续生效（计划 §3.4.3「批准代次失效」）。
+    private static final java.util.Map<String, Long> MODULE_VERSIONS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 建 agent 后回写本次模块版本基准（与 markConfigBuilt 同刻调用） */
+    public static void markModuleVersion(String threadId, long moduleVersion) {
+        if (MODULE_VERSIONS.size() > CAP) {
+            MODULE_VERSIONS.clear();
+        }
+        if (threadId != null) {
+            MODULE_VERSIONS.put(threadId, moduleVersion);
+        }
+    }
+
+    /** 从未建过（无基准）=false（首建不触发作废）；与建时版本不同=true */
+    public static boolean moduleVersionChanged(String threadId, long moduleVersion) {
+        if (threadId == null) {
+            return false;
+        }
+        Long built = MODULE_VERSIONS.get(threadId);
+        return built != null && built != moduleVersion;
     }
 
     private static Long parse(Object raw) {

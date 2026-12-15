@@ -5,6 +5,10 @@ import com.smartdock.domain.WalletAlertState;
 import com.smartdock.mapper.TenantWalletMapper;
 import com.smartdock.mapper.WalletAlertStateMapper;
 import com.smartdock.mapper.WalletAlertRecipientMapper;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleKeys;
+import org.dromara.common.core.utils.SpringUtils;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -55,6 +59,27 @@ class WalletAlertLifecycleUnitTest {
     private TenantWalletMapper walletMapper;
     @Mock
     private WalletAlertService walletAlertService;
+    /** 计费批 Q10：活跃订阅 + 兜底开关决定钱包余额是否参与扣费 */
+    @Mock
+    private com.smartdock.mapper.AiCreditSubscriptionMapper subscriptionMapper;
+    @Mock
+    private AiBillingResolver billingResolver;
+    /** 平台转向 §4：扫描入口先取「计费开着的租户」名单，钱包按名单过滤 */
+    @Mock
+    private ModuleGate moduleGate;
+
+    @BeforeAll
+    static void seedTenantHelperContext() {
+        // TenantHelper.dynamic 要 tenant.enable 上下文才生效（无 Spring 环境下会抛 NPE 被吞）
+        org.springframework.context.ConfigurableApplicationContext ctx =
+            org.mockito.Mockito.mock(org.springframework.context.ConfigurableApplicationContext.class);
+        org.springframework.core.env.ConfigurableEnvironment env =
+            org.mockito.Mockito.mock(org.springframework.core.env.ConfigurableEnvironment.class);
+        org.mockito.Mockito.when(env.getProperty("tenant.enable")).thenReturn("true");
+        org.mockito.Mockito.when(ctx.getEnvironment()).thenReturn(env);
+        org.mockito.Mockito.when(ctx.getBean(org.springframework.core.env.Environment.class)).thenReturn(env);
+        new SpringUtils().setApplicationContext(ctx);
+    }
 
     private WalletAlertService service() {
         return new WalletAlertService(alertStateMapper, eventPublisher, recipientMapper);
@@ -166,13 +191,40 @@ class WalletAlertLifecycleUnitTest {
         TenantWallet second = wallet();
         second.setWalletId(2087093116495503362L);
         when(walletMapper.selectList(any())).thenReturn(List.of(first, second));
+        // Q10：无生效订阅 = 纯钱包租户，余额照扫
+        when(subscriptionMapper.selectCount(any())).thenReturn(0L);
+        when(moduleGate.openTenantIds(ModuleKeys.BILLING)).thenReturn(List.of("000000"));
         org.mockito.Mockito.when(walletAlertService.tryAlert(any(), anyString(), any()))
             .thenThrow(new RuntimeException("wallet 1 down"))
             .thenReturn(true);
 
-        WalletAlertScheduler scheduler = new WalletAlertScheduler(walletMapper, walletAlertService);
+        WalletAlertScheduler scheduler = new WalletAlertScheduler(
+            walletMapper, walletAlertService, subscriptionMapper, billingResolver, moduleGate);
         scheduler.scanLowBalance();
 
         verify(walletAlertService, org.mockito.Mockito.times(2)).tryAlert(any(), anyString(), any());
+    }
+
+    @Test
+    @Tag("dev")
+    void 有生效订阅且兜底关_钱包低余额跳过_开了照告() {
+        // Q10：订阅租户关着兜底 → 余额不会被扣，钱包低余额提醒跳过（套餐侧另有提醒）
+        TenantWallet w = wallet();
+        when(walletMapper.selectList(any())).thenReturn(List.of(w));
+        when(subscriptionMapper.selectCount(any())).thenReturn(1L);
+        when(billingResolver.walletFallbackEnabled("000000")).thenReturn(false);
+        when(moduleGate.openTenantIds(ModuleKeys.BILLING)).thenReturn(List.of("000000"));
+
+        new WalletAlertScheduler(walletMapper, walletAlertService, subscriptionMapper, billingResolver, moduleGate)
+            .scanLowBalance();
+
+        verify(walletAlertService, never()).tryAlert(any(), anyString(), any());
+
+        // 兜底开 → 余额参与扣费，照告
+        when(billingResolver.walletFallbackEnabled("000000")).thenReturn(true);
+        when(walletAlertService.tryAlert(any(), anyString(), any())).thenReturn(true);
+        new WalletAlertScheduler(walletMapper, walletAlertService, subscriptionMapper, billingResolver, moduleGate)
+            .scanLowBalance();
+        verify(walletAlertService).tryAlert(any(), anyString(), any());
     }
 }

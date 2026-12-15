@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Select;
 import org.dromara.common.mybatis.core.mapper.BaseMapperPlus;
 import com.smartdock.domain.AiCreditLedger;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -41,6 +42,14 @@ public interface AiCreditLedgerMapper extends BaseMapperPlus<AiCreditLedger, AiC
     @Select("SELECT COUNT(*) FROM ai_credit_ledger WHERE idempotency_key = #{key}")
     int existsByIdempotencyKey(@Param("key") String key);
 
+    /**
+     * 同租户积分结算串行化（两层账本批 dspro P1-1）：周池/加油包余量是
+     * 「先读 summary 再插入 DEDUCT」的 check-then-act，无锁并发会各自读到同一余量、
+     * 双双全额扣成功（超扣后账本显示已超上限）。事务级 advisory 锁，随事务提交释放。
+     */
+    @Select("SELECT pg_advisory_xact_lock(hashtextextended('ai-credit:' || #{tenantId}, 0))")
+    String lockTenantCredit(@Param("tenantId") String tenantId);
+
     /** 近 N 条流水（用户侧明细弹层）。
      *  六审回修（glm53flash 视觉）：create_time 与雪花 id 在补数据/时钟修正场景可能脱序，
      *  对账视图按业务时间排——id 仅作次序稳定器 */
@@ -57,10 +66,10 @@ public interface AiCreditLedgerMapper extends BaseMapperPlus<AiCreditLedger, AiC
      * <b>显式列 INSERT，不许改成 INSERT ... SELECT *</b>——列序一变就静默错位。</p>
      */
     @Insert("INSERT INTO ai_credit_ledger (id, tenant_id, biz_type, credits, weekly_credits, tank_credits,"
-        + " scene, remark, idempotency_key, create_by, create_time,"
+        + " scene, remark, idempotency_key, request_id, automation_run_id, create_by, create_time,"
         + " model_name, credit_multiplier, unit_price)"
         + " VALUES (#{id}, #{tenantId}, #{bizType}, #{credits}, #{weeklyCredits}, #{tankCredits},"
-        + " #{scene}, #{remark}, #{idempotencyKey}, #{createBy}, #{createTime},"
+        + " #{scene}, #{remark}, #{idempotencyKey}, #{requestId}, #{automationRunId}, #{createBy}, #{createTime},"
         + " #{modelName}, #{creditMultiplier}, #{unitPrice})"
         + " ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING")
     int insertIgnoreIdem(AiCreditLedger row);
@@ -74,11 +83,34 @@ public interface AiCreditLedgerMapper extends BaseMapperPlus<AiCreditLedger, AiC
      */
     @Select("<script>SELECT user_id AS \"userId\", nick_name AS \"nickName\" FROM sys_user"
         + " WHERE user_id IN <foreach collection='ids' item='i' open='(' separator=',' close=')'>#{i}</foreach></script>")
-    List<Map<String, Object>> selectNickNames(@Param("ids") java.util.Collection<Long> ids);
+    List<Map<String, Object>> selectNickNames(@Param("ids") Collection<Long> ids);
 
     /** 业务批8 Q6：近 since 起该租户有流水的操作人（按人筛选下拉数据源；dspro P2-6 上限防大租户全量） */
     @Select("SELECT DISTINCT l.create_by FROM ai_credit_ledger l"
         + " WHERE l.tenant_id = #{tenantId} AND l.create_by IS NOT NULL AND l.create_time >= #{since}"
         + " LIMIT 200")
     List<Long> distinctOperators(@Param("tenantId") String tenantId, @Param("since") java.util.Date since);
+
+    // ---------------------------------------------------------------- 计费批 Q8/Q9：自动化预算与导出
+
+    /** 某条自动化（按运行号集合）在窗口内已扣积分合计（周池+加油包） */
+    @Select("<script>SELECT COALESCE(SUM(credits), 0) FROM ai_credit_ledger"
+        + " WHERE tenant_id = #{tenantId} AND biz_type = 'DEDUCT'"
+        + " AND automation_run_id IN <foreach collection='runIds' item='i' open='(' separator=',' close=')'>#{i}</foreach>"
+        + "</script>")
+    long sumCreditsByRunIds(@Param("tenantId") String tenantId,
+                            @Param("runIds") Collection<Long> runIds);
+
+    /** 单次运行实际扣了多少积分（预付层口径；纯钱包租户为 0） */
+    @Select("SELECT COALESCE(SUM(credits), 0) FROM ai_credit_ledger"
+        + " WHERE tenant_id = #{tenantId} AND biz_type = 'DEDUCT' AND automation_run_id = #{runId}")
+    long sumCreditsByRunId(@Param("tenantId") String tenantId, @Param("runId") Long runId);
+
+    /** 导出用：按运行号分组给每行「套餐积分」 */
+    @Select("<script>SELECT automation_run_id AS \"runId\", COALESCE(SUM(credits), 0) AS credits"
+        + " FROM ai_credit_ledger WHERE tenant_id = #{tenantId} AND biz_type = 'DEDUCT'"
+        + " AND automation_run_id IN <foreach collection='runIds' item='i' open='(' separator=',' close=')'>#{i}</foreach>"
+        + " GROUP BY automation_run_id</script>")
+    List<Map<String, Object>> sumGroupedByRunIds(@Param("tenantId") String tenantId,
+                                                 @Param("runIds") Collection<Long> runIds);
 }

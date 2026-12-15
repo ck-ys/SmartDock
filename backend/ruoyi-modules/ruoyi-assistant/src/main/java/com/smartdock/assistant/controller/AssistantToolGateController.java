@@ -2,9 +2,12 @@ package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
+import com.smartdock.assistant.domain.model.McpServer;
 import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
+import com.smartdock.assistant.support.McpGateTiers;
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,7 +40,7 @@ public class AssistantToolGateController extends BaseController {
     private final AssistantSkillVisibilityService skillVisibility;
 
     /** 工具行（合并视图）：spec 粒度一行，toolNames 逗连便于前端展示与批量操作。
-     *  G4-#4：MCP 服务以 server 粒度并入同一视图（键 mcp:<server>，内置档=member，
+     *  G4-#4：MCP 服务以 server 粒度并入同一视图（键 mcp:<server>，内置档没配过时按「仅管理员」，见 McpGateTiers；
      *  off=跳过挂载、admin=仅管理员角色；askConfirm=服务含写类工具（read_only='0'）） */
     public record ToolGateRow(List<String> toolNames, String displayName, String category,
                               String gateDesc, int builtinLevel, String override, int effective,
@@ -71,22 +74,11 @@ public class AssistantToolGateController extends BaseController {
                 spec.behavior() == io.agentscope.core.permission.PermissionBehavior.ASK,
                 meta != null ? meta.riskLevel() : "mid"));
         }
-        // G4-#4：MCP 外部服务并入闸矩阵视图（每服务一行；effective：off=-1/其余取覆盖或 member）。
+        // G4-#4：MCP 外部服务并入闸矩阵视图（每服务一行；档位口径见 mcpRow）。
         // 平台级表（tenant 恒 000000）——ignore 跨租户读，非 000000 租户管理员同样看得到全名单
         for (com.smartdock.assistant.domain.model.McpServer s :
             org.dromara.common.tenant.helper.TenantHelper.ignore(mcpServerConfigService::listAll)) {
-            String key = "mcp:" + s.getServerName();
-            String override = gate.get(key);
-            int effective = "off".equals(override) ? -1
-                : "admin".equals(override) ? com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_ADMIN
-                : com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_MEMBER;
-            rows.add(new ToolGateRow(
-                List.of(key),
-                s.getDisplayName() != null && !s.getDisplayName().isBlank() ? s.getDisplayName() : s.getServerName(),
-                "外部工具",
-                "外部服务（" + s.getTransportType() + "）；off=本租户不挂载，admin=仅管理员可用",
-                com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_MEMBER,
-                override, effective, false, "0".equals(s.getReadOnly()), "high"));
+            rows.add(mcpRow(s, gate));
         }
         // B 批题4（2026-10-27）：技能并入同一矩阵（每技能一行，键 skill:<name>）——
         // 行数据经 AssistantSkillSource 官方仓视图；effective 与工具行共用单键档位核心
@@ -108,6 +100,7 @@ public class AssistantToolGateController extends BaseController {
         return R.ok(rows);
     }
 
+    @OwnerOnly
     @SaCheckPermission("smartdock:assistant:config")
     @Log(title = "AI助手-工具开关", businessType = BusinessType.UPDATE)
     @PostMapping
@@ -142,6 +135,26 @@ public class AssistantToolGateController extends BaseController {
             gate, configService.effective(tenant).toolGate(),
             com.smartdock.assistant.engine.core.DatabaseSkillRepository.disabledIds(tenant)));
         return R.ok();
+    }
+
+    /**
+     * MCP 外部服务在矩阵视图里的一行（键 mcp:&lt;server&gt;；askConfirm=服务含写类工具，read_only='0'）。
+     *
+     * <p>内置档 / 生效档一律走 {@link McpGateTiers}，与挂载处、成员清单同一把尺子（平台转向主审回修，2026-12-14）：
+     * 以前这里自己写「没配 = 成员」，B2 把没配收紧成仅管理员后矩阵页没跟——活体实测同一个外部服务，
+     * 成员清单写「管理员限定」、矩阵页写「成员及以上」，顶部还提示「高危能力对全员开放」。</p>
+     */
+    static ToolGateRow mcpRow(McpServer s, Map<String, String> gate) {
+        String key = "mcp:" + s.getServerName();
+        String override = gate == null ? null : gate.get(key);
+        return new ToolGateRow(
+            List.of(key),
+            s.getDisplayName() != null && !s.getDisplayName().isBlank() ? s.getDisplayName() : s.getServerName(),
+            "外部工具",
+            "外部服务（" + s.getTransportType() + "）；off=本租户不挂载，admin=仅管理员可用，member=成员也能用；"
+                + "没单独设过按「仅管理员」",
+            McpGateTiers.minRole(null),
+            override, McpGateTiers.minRole(override), false, "0".equals(s.getReadOnly()), "high");
     }
 
     /**

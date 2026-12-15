@@ -60,6 +60,11 @@
             </template>
           </el-table-column>
           <el-table-column prop="orderNum" label="排序" width="60" align="right" class-name="ui-num"></el-table-column>
+          <el-table-column prop="moduleKey" label="所属" width="100">
+            <template #default="scope">
+              {{ moduleKeyLabel(scope.row.moduleKey) }}
+            </template>
+          </el-table-column>
           <el-table-column prop="perms" label="权限标识" :show-overflow-tooltip="true"></el-table-column>
           <el-table-column prop="component" label="组件路径" :show-overflow-tooltip="true"></el-table-column>
           <el-table-column prop="status" label="状态" width="80">
@@ -244,6 +249,14 @@
               </el-radio-group>
             </el-form-item>
           </el-col>
+          <el-col v-if="form.menuType !== 'F'" :span="12">
+            <el-form-item label="所属模块">
+              <el-select v-model="form.moduleKey" placeholder="选择所属模块">
+                <el-option v-for="item in MODULE_KEY_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+              <p class="menu-module-hint">模块关闭时这个菜单不进侧边栏；系统类菜单选核心</p>
+            </el-form-item>
+          </el-col>
           <el-col :span="12">
             <el-form-item>
               <template #label>
@@ -313,6 +326,7 @@
 <script setup name="Menu" lang="ts">
 import { addMenu, cascadeDelMenu, delMenu, getMenu, listMenu, updateMenu } from '@/api/system/menu';
 import { MenuForm, MenuQuery, MenuVO } from '@/api/system/menu/types';
+import { MODULE_KEY_OPTIONS, moduleKeyLabel } from './moduleOptions';
 import { MenuTypeEnum } from '@/enums/MenuTypeEnum';
 
 interface MenuOptionsType {
@@ -349,7 +363,8 @@ const initFormData = {
   isFrame: '1',
   isCache: '0',
   visible: '0',
-  status: '0'
+  status: '0',
+  moduleKey: 'core'
 };
 const data = reactive<PageData<MenuForm, MenuQuery>>({
   form: { ...initFormData },
@@ -586,6 +601,13 @@ onMounted(() => {
 
 .dcs-ops-table-wrap :deep(.el-table) {
   min-width: 860px;
+}
+
+.menu-module-hint {
+  margin: 4px 0 0;
+  color: var(--dcs-text-faint, #909399);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 /* 字典状态标签统一成药丸形（共用 DictTag 渲染的 el-tag 只调形状，不换组件） */

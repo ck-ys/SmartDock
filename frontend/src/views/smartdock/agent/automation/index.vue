@@ -49,13 +49,38 @@
           :aria-pressed="filter === f.key"
           @click="filter = f.key"
         >
-          {{ f.label }}<template v-if="f.key !== 'ALL'"> {{ countOf(f.key) }}</template>
+          {{ f.label }}<span v-if="f.key !== 'ALL'" class="chip-n">{{ countOf(f.key) }}</span>
         </button>
         <span class="auto-quota">共 {{ ownCount }} / {{ maxPerUser }} 条自建</span>
       </div>
 
       <!-- 行5：提示行（纯文字，无开关——网页没有「保持唤醒」这能力，画个开关是骗人） -->
       <p class="tip-line">到点跑一轮，结果进通知和会话</p>
+
+      <!-- 计费批 Q8=1：待我审批——超预算的这次先停住，指定审批人通过后才跑 -->
+      <section v-if="pending.length" class="approval-sec" aria-label="待审批">
+        <div class="tpl-hd">
+          <b>等你审批（{{ pending.length }}）</b>
+          <span>超预算的自动化这次先停住；通过后按原任务继续跑，拒绝则这次不跑</span>
+        </div>
+        <article v-for="r in pending" :key="r.id" class="approval-card">
+          <div class="ap-main">
+            <b>{{ r.automationTitle || '自动化' }}</b>
+            <span class="ap-reason">{{ r.error || '本轮超出预算' }}</span>
+          </div>
+          <div class="ap-meta">
+            <span>计划 {{ r.scheduledFor || '—' }}</span>
+            <span>触发 {{ r.triggerType === 'MANUAL' ? '手动' : '定时' }}</span>
+          </div>
+          <div class="ap-ops">
+            <input v-model="approvalNotes[String(r.id)]" class="ap-note" maxlength="200" placeholder="审批意见（可选）" />
+            <button class="ac-op" type="button" :disabled="approvalBusy === r.id" @click="onApprove(r)">
+              {{ approvalBusy === r.id ? '处理中…' : '通过并运行' }}
+            </button>
+            <button class="ac-op warn" type="button" :disabled="approvalBusy === r.id" @click="onReject(r)">拒绝</button>
+          </div>
+        </article>
+      </section>
 
       <div v-if="loading" class="auto-empty">正在读取自动化…</div>
       <div v-else-if="failed" class="auto-empty">
@@ -101,8 +126,18 @@
 
           <div class="ac-meta">
             <span class="ac-pill">{{ row.scheduleText }}</span>
-            <span v-if="row.enabled === '1' && row.nextRunAt" class="ac-last">下次 {{ row.nextRunAt }}</span>
-            <span v-else-if="row.enabled !== '1'" class="ac-last">已暂停</span>
+            <!-- 平台转向 STEP 3：因模块关闭被系统暂停的，这一行改说「哪个模块没开」——照写「下次 …」是在骗人 -->
+            <span v-if="lineOf(row).text" class="ac-last" :class="{ bad: lineOf(row).warn }" :title="lineOf(row).title || undefined">
+              {{ lineOf(row).text }}
+            </span>
+          </div>
+          <!-- 计费批 Q8=1：子预算与审批人（没设预算的行不占位） -->
+          <div v-if="row.budgetWeeklyCredits || row.budgetPerRunCredits || row.approverName" class="ac-budget">
+            <span v-if="row.budgetWeeklyCredits" class="ac-last">
+              本周预算 {{ row.budgetWeeklyCredits }} 积分 · 已用 {{ row.weeklyUsedCredits ?? 0 }}
+            </span>
+            <span v-if="row.budgetPerRunCredits" class="ac-last">单次上限 {{ row.budgetPerRunCredits }} 积分</span>
+            <span v-if="row.approverName" class="ac-last">审批人 {{ row.approverName }}</span>
           </div>
 
           <div class="ac-foot">
@@ -110,7 +145,17 @@
             <span v-if="row.runCount > 0" class="ac-last">已跑 {{ row.runCount }} 次</span>
             <span v-if="row.consecutiveFailures > 0" class="ac-last bad" title="连续 3 次失败会自动停用">已连败 {{ row.consecutiveFailures }} 次</span>
             <div v-if="row.canEdit" class="ac-ops" @click.stop>
-              <button class="ac-op" type="button" :disabled="runningId === row.id" @click="onRun(row)">
+              <!-- 计费运营闭环 Q1：只读预演，先看这次大概花多少，再决定跑不跑 -->
+              <button class="ac-op" type="button" :disabled="previewBusy === row.id" @click="onPreview(row)">
+                {{ previewBusy === row.id ? '估算中…' : '试运行' }}
+              </button>
+              <button
+                class="ac-op"
+                type="button"
+                :disabled="runningId === row.id || !runGate(row).ok"
+                :title="runGate(row).reason || undefined"
+                @click="onRun(row)"
+              >
                 {{ runningId === row.id ? '已提交…' : '立即运行' }}
               </button>
               <button class="ac-op" type="button" @click="openCard(row)">编辑</button>
@@ -128,7 +173,7 @@
         </div>
         <div class="tpl-grid">
           <button v-for="t in templates" :key="t.key" class="tpl-card" type="button" @click="goTemplate(t.key)">
-            <span class="tpl-tile" aria-hidden="true">{{ t.title.slice(0, 1) }}</span>
+            <span class="tpl-tile" aria-hidden="true"><IconSpan :name="tplIcon(t.key)" :size="15" /></span>
             <span class="tpl-body">
               <b>{{ t.title }}</b>
               <span class="tpl-desc">{{ t.desc }}</span>
@@ -138,6 +183,14 @@
         </div>
       </section>
     </main>
+
+    <!-- 计费运营闭环 Q1：试运行结果弹窗（列表行与详情页共用组件） -->
+    <BudgetPreviewDialog
+      v-model="previewDialog.visible"
+      :loading="previewDialog.loading"
+      :failed="previewDialog.failed"
+      :data="previewDialog.data"
+    />
   </div>
   <div v-else class="auto-blocked" aria-hidden="true">
     <!-- 未授权时只留这个真实元素兜底：注释不能和元素做根节点的兄弟——那会编译成 Fragment，
@@ -154,23 +207,41 @@
  * 「已完成」筛选=最近一次运行 SUCCESS（后端 filter 同步补了 SUCCESS 档）。
  * 「最近运行」表已并入编辑页「历史」页签（Q4），本页不再重复。
  */
-import { computed, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useUserStore } from '@/store/modules/user';
+import { useModuleStore } from '@/store/modules/module';
+import { useOnModuleChange } from '@/composables/useModuleChange';
 import { AUTOMATION_TEMPLATES, type AutomationTemplate } from './templates';
+import BudgetPreviewDialog from './BudgetPreviewDialog.vue';
+import {
+  badgeOf as badgeStateOf,
+  canRunNow,
+  matchesAutomationFilter,
+  moduleOpenOf,
+  resumePending,
+  scheduleLine
+} from './pauseState';
 import {
   deleteAutomation,
   listAutomations,
+  listPendingApprovals,
+  approveAutomationRun,
+  rejectAutomationRun,
   runAutomation,
   toggleAutomation,
   toggleBuiltinAutomation,
-  type AutomationRow
+  previewAutomationBudget,
+  type AutomationRow,
+  type AutomationRunRow,
+  type AutomationBudgetPreview
 } from '@/api/smartdock/assistant/automation';
 
 const router = useRouter();
 const userStore = useUserStore();
+const moduleStore = useModuleStore();
 
 const MAX_PER_USER = 5;
 
@@ -184,6 +255,18 @@ const templates = AUTOMATION_TEMPLATES;
 const toggling = ref<number | string | null>(null);
 /** 单行「立即运行」的提交闸：请求在途时按钮不能再点（连点会排出两条运行记录） */
 const runningId = ref<number | string | null>(null);
+/** 计费批 Q8=1：待我审批 + 每行审批意见/在途闸 */
+const pending = ref<AutomationRunRow[]>([]);
+const approvalNotes = reactive<Record<string, string>>({});
+const approvalBusy = ref<number | string | null>(null);
+/** 计费运营闭环 Q1：试运行（只读预估）在途闸 + 结果弹窗 */
+const previewBusy = ref<number | string | null>(null);
+const previewDialog = reactive({
+  visible: false,
+  loading: false,
+  failed: false,
+  data: null as AutomationBudgetPreview | null
+});
 
 const filters = [
   { key: 'ALL' as const, label: '全部' },
@@ -202,28 +285,31 @@ const ownCount = computed(() => rows.value.filter((r) => r.builtin !== '1').leng
 const maxPerUser = MAX_PER_USER;
 const shown = computed(() => rows.value.filter((r) => matches(r, filter.value)));
 
-/** 状态徽标（板上三态=已完成/进行中/失败；保留我们真实存在的已暂停/错过/运行中态） */
-function badgeOf(r: AutomationRow): { text: string; cls: string } {
-  if (r.builtin !== '1' && r.enabled !== '1') {
-    return { text: '已暂停', cls: 'st-paused' };
-  }
-  if (r.lastStatus === 'SUCCESS') return { text: '已完成', cls: 'st-ok' };
-  if (r.lastStatus === 'FAILED') return { text: '失败', cls: 'st-bad' };
-  if (r.lastStatus === 'RUNNING') return { text: '运行中', cls: 'st-live' };
-  if (r.lastStatus === 'MISSED') return { text: '错过', cls: 'st-warn' };
-  return { text: '还没跑过', cls: 'st-none' };
+/** 模块现在开没开：按模块目录现判（别的标签页刚开了模块，卡片不用等列表刷新就跟着变）；目录没读到时按开着算 */
+const moduleOpen = moduleOpenOf(moduleStore);
+
+/** 「下次」那一行 */
+function lineOf(r: AutomationRow) {
+  return scheduleLine(r, moduleOpen);
 }
 
-/** 按 VO 的 enabled 判（内置项的真值来自租户配置，表里的 enabled 列只是占位） */
+/** 「立即运行」的前置闸（模块还关着就禁用，title 写明去哪开） */
+function runGate(r: AutomationRow) {
+  return canRunNow(r, moduleOpen);
+}
+
+/** 状态徽标 */
+function badgeOf(r: AutomationRow): { text: string; cls: string } {
+  return badgeStateOf(r, moduleOpen);
+}
+
+/** 五筛选：口径与计数都在 pauseState（被模块挡住的算「已暂停」不算「进行中」） */
 function matches(r: AutomationRow, key: string): boolean {
-  // 批A三审 P1：四个状态档与后端 filter 同口径=只筛自建项（mapper 四档都带 builtin='0'），
-  // 内置项只在「全部」里出现——否则「已完成 N」的 N 与后端 filter=SUCCESS 的条数对不上
-  if (key !== 'ALL' && r.builtin === '1') return false;
-  if (key === 'ENABLED') return r.enabled === '1';
-  if (key === 'SUCCESS') return r.lastStatus === 'SUCCESS';
-  if (key === 'PAUSED') return r.enabled !== '1';
-  if (key === 'FAILED') return r.lastStatus === 'FAILED';
-  return true;
+  return matchesAutomationFilter(
+    r,
+    key as 'ALL' | 'ENABLED' | 'SUCCESS' | 'PAUSED' | 'FAILED',
+    moduleOpen
+  );
 }
 
 function countOf(key: string): number {
@@ -250,6 +336,12 @@ function onDocClick(e: MouseEvent) {
   if (!(e.target as HTMLElement).closest?.('.create-drop')) {
     createOpen.value = false;
   }
+}
+
+/** 模板卡图标（ZCode 口径：单色线性图标，不再拿标题首字当图标） */
+const TPL_ICON: Record<string, string> = { weekly: 'file', overdue: 'alarm', digest: 'clipboard', docsync: 'repeat' };
+function tplIcon(key: string): string {
+  return TPL_ICON[key] ?? 'file';
 }
 
 function templateTimeText(t: AutomationTemplate): string {
@@ -290,9 +382,12 @@ async function load(silent = false) {
     loading.value = true;
     failed.value = false;
   }
-  const listRes = await Promise.allSettled([listAutomations()]);
+  const listRes = await Promise.allSettled([listAutomations(), listPendingApprovals()]);
   // 批A三审 P2：开关/立即跑在途时丢弃本帧快照——10s 轮询的旧响应晚落地会把刚点的新状态盖回去
-  const busy = toggling.value != null || runningId.value != null;
+  const busy = toggling.value != null || runningId.value != null || approvalBusy.value != null;
+  if (listRes[1].status === 'fulfilled') {
+    pending.value = (((listRes[1].value as unknown as { data?: AutomationRunRow[] })?.data ?? []) as AutomationRunRow[]);
+  }
   if (listRes[0].status === 'fulfilled' && !busy) {
     rows.value = ((listRes[0].value as unknown as { data?: AutomationRow[] })?.data ?? []) as AutomationRow[];
   } else if (listRes[0].status === 'fulfilled' && busy && !silent) {
@@ -329,7 +424,33 @@ async function onToggle(row: AutomationRow, enabled: boolean) {
   }
 }
 
+/** 计费运营闭环 Q1：试运行——只读预算预演，不调用模型、不扣费、不写运行记录 */
+async function onPreview(row: AutomationRow) {
+  if (previewBusy.value != null) return;
+  previewBusy.value = row.id;
+  previewDialog.visible = true;
+  previewDialog.loading = true;
+  previewDialog.failed = false;
+  previewDialog.data = null;
+  try {
+    const res = await previewAutomationBudget(row.id);
+    previewDialog.data = (res as unknown as { data?: AutomationBudgetPreview })?.data ?? null;
+    if (!previewDialog.data) previewDialog.failed = true;
+  } catch {
+    previewDialog.failed = true;
+  } finally {
+    previewDialog.loading = false;
+    previewBusy.value = null;
+  }
+}
+
 async function onRun(row: AutomationRow) {
+  // 平台转向 STEP 3：引用的模块还关着——按钮已禁用，这里是键盘 / 脚本触发的兜底
+  const gate = runGate(row);
+  if (!gate.ok) {
+    ElMessage.warning(gate.reason);
+    return;
+  }
   if (runningId.value != null) return;
   runningId.value = row.id;
   try {
@@ -363,14 +484,49 @@ async function onDelete(row: AutomationRow) {
   }
 }
 
+/** 计费批 Q8=1：审批通过——后端重新提交执行（这一次跳过预算闸） */
+async function onApprove(r: AutomationRunRow) {
+  if (approvalBusy.value != null) return;
+  approvalBusy.value = r.id;
+  try {
+    await approveAutomationRun(r.id, approvalNotes[String(r.id)] || undefined);
+    ElMessage.success('已通过，这次运行已重新提交');
+    await load(true);
+    startPoll();
+  } catch {
+    // 409/403 由拦截器统一提示
+  } finally {
+    approvalBusy.value = null;
+  }
+}
+
+/** 计费批 Q8=1：审批拒绝——这次不跑（不扣费） */
+async function onReject(r: AutomationRunRow) {
+  if (approvalBusy.value != null) return;
+  approvalBusy.value = r.id;
+  try {
+    await rejectAutomationRun(r.id, approvalNotes[String(r.id)] || undefined);
+    ElMessage.success('已拒绝，这次不会运行');
+    await load(true);
+  } catch {
+    // 拦截器统一提示
+  } finally {
+    approvalBusy.value = null;
+  }
+}
+
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+/** 模块刚重开、后端每分钟一次的扫描还没清掉暂停标记：这段时间继续静默刷，直到卡片恢复「下次 …」 */
+function waitingResume(): boolean {
+  return rows.value.some((r) => resumePending(r, moduleOpen));
+}
 function startPoll() {
   if (pollTimer) return;
   pollTimer = setInterval(async () => {
     // 静默刷：先刷再判，跑完的那一 tick 也要把状态与次数带回来，
     // 但不要把卡片区整块换成「正在读取自动化…」（否则按钮每 10 秒消失一次）
     await load(true);
-    if (!rows.value.some((r) => r.lastStatus === 'RUNNING')) stopPoll();
+    if (!rows.value.some((r) => r.lastStatus === 'RUNNING') && !waitingResume()) stopPoll();
   }, 10000);
 }
 function stopPoll() {
@@ -380,13 +536,21 @@ function stopPoll() {
   }
 }
 
+// 平台转向 STEP 3：模块开关后重读列表（哪个模块开没开会改变卡片的暂停说明与筛选归档）
+useOnModuleChange(() => {
+  void load(true);
+});
+
 onMounted(async () => {
   document.addEventListener('click', onDocClick);
   if (!allowed.value) {
     router.replace('/403');
     return;
   }
+  // 卡片的暂停说明靠模块目录现判；进页面时目录还没读到（接口慢 / 失败过）就再拉一次，读到后卡片自动改口
+  if (!moduleStore.loaded) void moduleStore.fetch();
   await load();
+  // 有「模块已重开、等扫描清暂停」的行时持续静默刷；否则只刷一轮（与原行为一致）
   startPoll();
 });
 

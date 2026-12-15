@@ -1,5 +1,9 @@
 package com.smartdock.profile.engine;
 
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.utils.StringUtils;
@@ -34,13 +38,25 @@ public class ProfileRecalcTrigger {
     private final ProfileScoreEngine scoreEngine;
     private final ProfileScoreModelService modelService;
     private final org.redisson.api.RedissonClient redisson;
+    private final ModuleGate moduleGate;
 
     private final Map<String, AtomicBoolean> dirty = new ConcurrentHashMap<>();
     private final Map<String, Boolean> running = new ConcurrentHashMap<>();
 
     @Async
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void onEvent(String tenantId, String source, String subjectType, String subjectId) {
         if (StringUtils.isBlank(tenantId) || StringUtils.isBlank(source) || StringUtils.isBlank(subjectId)) {
+            return;
+        }
+        try {
+            if (!moduleGate.isEnabled(tenantId, ModuleKeys.PROFILE)) {
+                log.info("[MODULE_SKIP] auto recalc skipped tenant={} source={} module=profile", tenantId, source);
+                return;
+            }
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] auto recalc skipped tenant={} source={} module=profile state unavailable",
+                tenantId, source, e);
             return;
         }
         if (!configService.autoRecalc(tenantId, source)) {

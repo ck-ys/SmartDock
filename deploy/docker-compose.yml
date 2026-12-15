@@ -2,10 +2,12 @@ name: smartdock
 
 # SmartDock 一键部署（教科书口径）：postgres + redis + minio + backend + frontend
 # 首次启动前：先构建产物（backend: mvn package；frontend: npm run build:prod），
-# PostgreSQL 首次初始化会自动按文件名序执行 sql/initdb/：00 扩展 + 01..07 基线 + 08 迁移
-# （08 是把 backend/script/sql/migration/ 全部脚本拼成的一份。基线已是全量结构，在新库上 08 预期全部
-#   无事可做，留着做增量留档和重放核对。含 05 演示数据，不要演示数据时首次启动前移出该文件。
-#   起来以后跑一次 scripts/verify-schema.sh：表齐不齐它说了算，别靠肉眼翻页面）。
+# PostgreSQL 首次初始化自动按文件名序执行挂进 /docker-entrypoint-initdb.d 的基线：
+# 00 扩展 + 01..04 基线 + 06/07 业务表 + 08 迁移合并版。
+# 05 演示数据（admin/admin123 等）**默认不挂进 initdb**：生产首装用「首次启动」页 +
+# SMARTDOCK_BOOTSTRAP_TOKEN 建第一个负责人（owner）；要演示数据时手工执行
+#   docker compose exec -T postgres psql -U postgres -d smartdock -f /opt/smartdock/demo/05_demo_data.optional.sql
+# 起来以后跑一次 scripts/verify-schema.sh：表齐不齐它说了算，别靠肉眼翻页面）。
 
 services:
   postgres:
@@ -19,7 +21,17 @@ services:
       PGTZ: Asia/Shanghai
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
-      - ./sql/initdb:/docker-entrypoint-initdb.d:ro
+      # 逐文件挂载（不用整目录）：05 演示数据不挂进 initdb，默认生产首装不建任何演示账号
+      - ./sql/initdb/00_extensions.sql:/docker-entrypoint-initdb.d/00_extensions.sql:ro
+      - ./sql/initdb/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./sql/initdb/02_reference.sql:/docker-entrypoint-initdb.d/02_reference.sql:ro
+      - ./sql/initdb/03_identity.sql:/docker-entrypoint-initdb.d/03_identity.sql:ro
+      - ./sql/initdb/04_role_menu.sql:/docker-entrypoint-initdb.d/04_role_menu.sql:ro
+      - ./sql/initdb/06_profile_protocol.sql:/docker-entrypoint-initdb.d/06_profile_protocol.sql:ro
+      - ./sql/initdb/07_analytics.sql:/docker-entrypoint-initdb.d/07_analytics.sql:ro
+      - ./sql/initdb/08_migrations.sql:/docker-entrypoint-initdb.d/08_migrations.sql:ro
+      # 演示数据留一份在容器里，要演示时手工 psql -f（见文件头注释）
+      - ./sql/initdb/05_demo_data.optional.sql:/opt/smartdock/demo/05_demo_data.optional.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d smartdock"]
       interval: 10s
@@ -98,6 +110,9 @@ services:
       # 生成：openssl rand -base64 24（各生成一次，两把必须不同）
       SMARTDOCK_AI_CONFIG_KEY: ${SMARTDOCK_AI_CONFIG_KEY:?请设置 SMARTDOCK_AI_CONFIG_KEY（openssl rand -base64 24）}
       SMARTDOCK_MCP_HEADERS_KEY: ${SMARTDOCK_MCP_HEADERS_KEY:?请设置 SMARTDOCK_MCP_HEADERS_KEY（openssl rand -base64 24）}
+      # 首启建 owner 的初始化口令（可选；不配时首启页显示 configured=false）。
+      # 生成：openssl rand -base64 24；只在首次建号时用，建完可以从 .env 删掉。
+      SMARTDOCK_BOOTSTRAP_TOKEN: ${SMARTDOCK_BOOTSTRAP_TOKEN:-}
       # 批 10（2026-11-22）多审契约席 P1：Compose 只对这里显式引用的变量做插值，写进 .env
       # 但没在此列出的键进不了容器 —— docs/deploy.md 第 5 节教的这三个多实例开关原先就落不了地。
       # 只放文档承诺的三个（其余开关如需环境变量控制，按同样写法自行加）。

@@ -13,9 +13,11 @@ import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.engine.security.AssistantInputGuard;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantModelSettingService;
+import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.domain.model.AssistantRun;
+import com.smartdock.shared.module.domain.ModuleGate;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.domain.model.LoginUser;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -52,7 +54,7 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
     private final RunLedgerService runLedgerService;
     /** 7C-1：会话只读（首轮判定按 thread 取会话） */
     private final ConversationQueryService conversationQueryService;
-    private final com.smartdock.assistant.service.AssistantUserQuotaService quotaService;
+    private final AssistantUserQuotaService quotaService;
     /** ZCode 对齐 Q1（批A 2026-10-10）：首条消息后异步起标题的侧车 */
     private final com.smartdock.assistant.service.AssistantTitleService titleService;
     /** 批7 Q12-④: 模型切换失效缓存 agent（agent 按 (user,thread) 缓存且模型建时固化） */
@@ -68,6 +70,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
     private final AssistantPlanSignal planSignal;
     /** 题2 案3（收口回修）：技能取用统计——手动胶囊选中也要记（原先只统计模型自取会漏主路径） */
     private final com.smartdock.assistant.service.AssistantSkillUsageService skillUsageService;
+    /** 平台转向（2026-12-14）：模块版本进装配指纹 + 状态变化作废本会话批准代次 */
+    private final ModuleGate moduleGate;
 
     @Override
     public RuntimeContext resolve(AguiRuntimeContextRequest<?> request) {
@@ -113,10 +117,12 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
 
         // ③G5 日限额（回合计数在此发生后，后续任一环拒绝都要补偿——被拒的回合不算数）；
         // 限额取单人生效值（覆盖行 > 租户默认，业务批3-③）
-        // 业务批7 Q1：计费感知限额——积分订阅租户回合不限次（套餐积分即消耗闸）+日预算闸
-        // 跳过（积分模式钱包不动账，SUM 恒不增长=空转）；回合急停(配0)仍拦截不被套餐绕过
+        // 业务批7 Q1：计费感知限额——积分订阅租户回合不限次（套餐积分即消耗闸）；
+        // 日预算闸默认跳过，但「订阅 + 余额兜底开」时钱包会真扣钱、必须继续跑
+        // （两层账本批后「钱包不动账」的前提已不成立，见 dailyBudgetApplies）；
+        // 回合急停(配0)仍拦截不被套餐绕过
         AssistantConfigService.EffectiveConfig cfg = configService.effective(tenantId);
-        com.smartdock.assistant.service.AssistantUserQuotaService.BillingAwareLimits limits =
+        AssistantUserQuotaService.BillingAwareLimits limits =
             quotaService.billingAwareLimits(tenantId, userId);
         // glm53 终审 P1-1 回修：订阅租户的回合急停(配0)必须仍走 tryTurn——credits 分支
         // 跳过 tryTurn 会连"limit<=0 抛 503 急停"一起跳过，刹车失效；UNLIMITED_ROUNDS
@@ -131,8 +137,9 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             quotaService.assertPersonalCredits(tenantId, userId, "进门");
         }
         try {
-            if (!limits.creditsMode()) {
-                // ④G5 租户日预算（账本真值直查）
+            // ④G5 租户日预算（账本真值直查）。订阅 + 余额兜底时钱包会真扣钱，闸不能跳
+            // （两层账本批后「钱包不动账」的前提已不成立，见 dailyBudgetApplies）
+            if (AssistantUserQuotaService.dailyBudgetApplies(limits)) {
                 dailyQuota.checkBudget(tenantId, cfg.dailyBudgetAmount());
             }
             // ⑤D2 准入闸（在册成员续期, 新成员判限才入册）
@@ -257,18 +264,29 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         // 三审回修（dspro P1-5）：比对侧必须用 Factory 落标同款租户源（user 登录快照）——
         // 原用 resolveTenantId 的动态租户，超管切租户且两租户配置有差时每请求恒失配=空转重建。
         // 工具闸也改权限面（off 工具的 ALLOW/ASK 规则随指纹重算），同列「权限面变化」
+        // 平台转向（2026-12-14）：模块版本同入指纹（与 Factory 同源），开关一次下一请求即按新工具面重建
+        long moduleVersion = moduleVersion(user.getTenantId());
         boolean configChanged = AssistantModelChoiceHolder.needsConfigRebuild(aguiThreadId,
             AssistantModelChoiceHolder.assemblyFingerprint(assistantConfigService.effective(user.getTenantId()),
                 derivedTriggerTokens(user.getTenantId(), aguiThreadId),
                 AssistantWebSearchHolder.isOn(aguiThreadId)
                     && com.smartdock.assistant.engine.tools.WebSearchTools
-                        .hasUsableTenantKey(sysConfigService, user.getTenantId())));
+                        .hasUsableTenantKey(sysConfigService, user.getTenantId()),
+                moduleVersion));
+        boolean moduleVersionChanged = AssistantModelChoiceHolder.moduleVersionChanged(aguiThreadId, moduleVersion);
         boolean rebuildNeeded = AssistantModelChoiceHolder.needsRebuild(aguiThreadId)
             || AssistantWebSearchHolder.needsRebuild(aguiThreadId)
             || autonomyChanged
             || AssistantModelChoiceHolder.needsScopeRebuild(aguiThreadId,
                 AssistantModelChoiceHolder.defaultAwareFingerprint(sd.scopeIds(), sd.defaultConfigId(), sd.usableSignature()))
             || configChanged;
+        if (moduleVersionChanged) {
+            // 计划 §3.4.3「批准代次失效」：模块开/关后，本会话旧的「始终允许」批准立即作废，
+            // 重开模块也要重新确认一次（批准代次变化同时令缓存 agent 重建，规则按新工具面重算）
+            AssistantAutonomyHolder.invalidateApprovals(aguiThreadId);
+            log.info("[AgentRebuild] 模块状态变化，本会话批准代次已作废 thread={} moduleVersion={}",
+                aguiThreadId, moduleVersion);
+        }
         if (aguiThreadId != null && rebuildNeeded) {
             boolean removed = threadSessionManager.removeSession("t:" + tenantId + ":" + userId, aguiThreadId);
             if (removed) {
@@ -278,7 +296,7 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             }
             // P1 修复配套：权限面变化的重建置「待装规则」标记，AgentFactory 建完 agent
             // 消费并调 replacePermissionContext 把新规则装进旧会话 state
-            if (autonomyChanged || configChanged) {
+            if (autonomyChanged || configChanged || moduleVersionChanged) {
                 AssistantAutonomyHolder.markRuleInstallPending(aguiThreadId);
             }
         }
@@ -294,6 +312,17 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             return AssistantCompactionPolicy.deriveTriggerTokens(cfg.getContextWindow(), cfg.getMaxTokens());
         } catch (Exception e) {
             return AssistantCompactionPolicy.deriveTriggerTokens(null, null);
+        }
+    }
+
+    /** 与 AssistantAgentFactory 建侧同源的模块版本（读不出来按 -1；工具面由模块闸 fail-closed 兜住） */
+    private long moduleVersion(String tenantId) {
+        try {
+            return moduleGate.version(tenantId);
+        } catch (Exception e) {
+            log.warn("[AgentRebuild] 模块状态版本读取失败，装配指纹按 -1 处理 tenant={}: {}",
+                tenantId, e.getMessage());
+            return -1L;
         }
     }
 

@@ -1,0 +1,89 @@
+<template>
+  <nav class="sadm-nav" aria-label="管理导航">
+    <button
+      v-for="it in items"
+      :key="it.key"
+      type="button"
+      class="sadm-nav-item"
+      :class="{ on: it.key === modelValue }"
+      :aria-current="it.key === modelValue ? 'page' : undefined"
+      @click="$emit('select', it.key)"
+    >
+      <b>{{ it.label }}</b>
+    </button>
+  </nav>
+</template>
+
+<script setup lang="ts">
+export interface AdminNavItem {
+  key: string;
+  label: string;
+}
+
+defineProps<{
+  items: AdminNavItem[];
+  modelValue: string;
+}>();
+
+defineEmits<{ (e: 'select', key: string): void }>();
+</script>
+
+<style scoped>
+.sadm-nav {
+  display: flex;
+  align-items: center;
+  gap: 30px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sadm-nav::-webkit-scrollbar {
+  display: none;
+}
+.sadm-nav-item {
+  position: relative;
+  flex: none;
+  padding: 9px 0 12px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: var(--dcs-font-xl);
+  line-height: 1.4;
+  color: var(--dcs-text-secondary);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.sadm-nav-item:hover {
+  color: var(--dcs-text-primary);
+}
+.sadm-nav-item.on {
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+.sadm-nav-item.on::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--el-color-primary);
+}
+.sadm-nav-item:focus-visible {
+  outline: 2px solid var(--el-color-primary-light-5);
+  outline-offset: 2px;
+  border-radius: var(--dcs-radius-sm);
+}
+.sadm-nav-item b {
+  font-weight: inherit;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .sadm-nav {
+    gap: 22px;
+  }
+  .sadm-nav-item {
+    font-size: var(--dcs-font-base);
+  }
+}
+</style>

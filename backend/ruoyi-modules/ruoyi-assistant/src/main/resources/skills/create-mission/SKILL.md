@@ -4,6 +4,7 @@ description: 用户说「帮我建任务/建个任务/新建任务」时，把�
 version: "1.0.0"
 displayName: 创建任务
 minRole: publisher
+moduleKey: mission
 ---
 你正在使用「创建任务」技能。目标：把用户模糊的建任务意愿引导成一张可直接发布的任务草稿。
 

@@ -132,7 +132,7 @@ public class AssistantFollowupService {
     /** goal 加固 H4：日预算金额来源（与主链 resolver 同源配置） */
     private final com.smartdock.assistant.service.AssistantConfigService configService;
     /** 业务批7：credits 订阅判定（预算闸与主链同口径跳过） */
-    private final com.smartdock.assistant.service.AssistantUserQuotaService quotaService;
+    private final AssistantUserQuotaService quotaService;
     private final ThreadPoolExecutor executor;
 
     public AssistantFollowupService(AssistantModelFactory modelFactory, AssistantPiiFilter piiFilter,
@@ -204,12 +204,15 @@ public class AssistantFollowupService {
                 try {
                     // goal 加固 H4：侧车同过日预算闸——追问是锦上添花，超预算直接哑火（异常走
                     // 下方 catch 记日志，不影响对话主链），不再绕过三道限额击穿租户日预算。
-                    // dspro 附带回修：credits 订阅模式跳过（预算闸只统计钱包流水，积分模式
-                    // SUM 恒不增长——订阅租户当天有较大钱包消费时侧车会静默哑火，与主链口径不一致）
+                    // dspro 附带回修：纯积分订阅（兜底关）跳过（预算闸只统计钱包流水，此时 SUM
+                    // 恒不增长——订阅租户当天有较大钱包消费时侧车会静默哑火，与主链口径不一致）；
+                    // 两层账本批：订阅 + 余额兜底开时钱包会真扣钱，闸必须继续跑（见 dailyBudgetApplies）
                     // 稳流② Q8②：预算拦下单独记账（budget-gated）后即哑火——不 rethrow，
                     // 免得外层大 catch 再记一次 other（双记）
                     try {
-                        if (!quotaService.billingAwareLimits(tenantId, userId).creditsMode()) {
+                        // 订阅 + 余额兜底时侧车也会扣钱包，日预算闸同样要跑（见 dailyBudgetApplies）
+                        if (AssistantUserQuotaService.dailyBudgetApplies(
+                                quotaService.billingAwareLimits(tenantId, userId))) {
                             dailyQuota.checkBudget(tenantId, configService.effective(tenantId).dailyBudgetAmount());
                         }
                     } catch (org.dromara.common.core.exception.ServiceException be) {

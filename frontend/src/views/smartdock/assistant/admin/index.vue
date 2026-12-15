@@ -1,176 +1,165 @@
 <template>
   <div class="app-container dcs-as-admin">
-    <!-- 页头与四段导航同一行：首屏内容不再被标题和页签各吃一行（本批：起点 501px → ~130px） -->
-    <div class="adm-bar">
-      <div class="adm-title">
-        <b>AI 助手管理</b>
-        <el-tag v-if="cfg.enabled" type="success" size="small" effect="light">已开通</el-tag>
-        <el-tag v-else type="info" size="small" effect="light">未开通</el-tag>
-        <el-tag type="warning" size="small" effect="plain">试点期</el-tag>
-      </div>
-      <nav class="adm-seg">
-        <button type="button" :class="{ on: tab === 'overview' }" @click="jumpTo('overview')">总览</button>
-        <button v-if="canConfig" type="button" :class="{ on: tab === 'caps' }" @click="jumpTo('caps')">能力</button>
-        <button v-if="canConfig" type="button" :class="{ on: tab === 'rules' }" @click="jumpTo('rules')">规则</button>
-        <button v-if="canConfig" type="button" :class="{ on: tab === 'files' }" title="会话文件" @click="jumpTo('files')">文件</button>
-        <button v-if="canRuntime" type="button" :class="{ on: tab === 'runtime' }" @click="jumpTo('runtime')">运行环境<span class="adm-new">新</span></button>
-        <button v-if="canConfig || canFeedback" type="button" :class="{ on: tab === 'ops' }" @click="jumpTo('ops')">运营</button>
-      </nav>
-      <span class="adm-sub">总览看现状 · 能力看它会什么、谁能用 · 规则定租户的规矩 · 运营看出过什么事</span>
-    </div>
+    <!-- Q2-1（2026-12-13）：页头 + 顶部五项页签（总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计）。
+         tab 值仍沿用旧 key（overview/caps/rules/runtime/ops），地址参数与权限分支不变。 -->
+    <AdminShell
+      title="管理"
+      desc="总览看现状 · 能力看它会什么、谁能用 · 规则定租户的规矩 · 运行与存储看接没接上、文件放哪 · 运营看出过什么事"
+    >
+      <template #badges>
+        <StatusPill v-if="cfg.enabled" tone="ok" text="已开通" />
+        <StatusPill v-else tone="muted" text="未开通" />
+        <StatusPill tone="info" text="试点期" />
+      </template>
+      <template #nav>
+        <AdminNav :items="navItems" :model-value="tab" @select="jumpTo" />
+      </template>
 
     <div class="adm-body">
-      <!-- ============ 总览：数字 + 健康 + 需要处理 ============ -->
+      <!-- ============ 总览：告警优先 → 数字 → 健康与入口（板 B5，2026-12-12） ============ -->
       <div v-show="tab === 'overview'" class="adm-pane">
-    <!-- 统计条（方案A重构 2026-10-11）：白底描边统计卡 + 数字统一主蓝（费用不再用橙色——EP 只认四级语义色），hover 边框亮起 -->
-    <div v-if="checkPermi(['smartdock:assistant:config'])" class="stat-grid" v-loading="statsLoading">
-      <div class="stat-card">
-        <div class="num">{{ stats?.conversations ?? '—' }}</div>
-        <div class="lbl">会话</div>
-      </div>
-      <div class="stat-card">
-        <div class="num">{{ stats?.messages ?? '—' }}</div>
-        <div class="lbl">消息</div>
-      </div>
-      <div class="stat-card">
-        <div class="num">{{ stats?.actions ?? '—' }}</div>
-        <div class="lbl">动作执行</div>
-      </div>
-      <div class="stat-card">
-        <div class="num">{{ stats?.feedbacks ?? '—' }}</div>
-        <div class="lbl">反馈</div>
-      </div>
-      <div class="stat-card">
-        <div class="num">{{ stats ? '¥' + Number(stats.monthCost ?? 0).toFixed(2) : '—' }}</div>
-        <div class="lbl">本月费用</div>
-      </div>
-    </div>
-    <!-- 稳流② Q8②：运行健康（run 终态分布 + 追问失败分类；进程内累计=重启归零，够看趋势） -->
-    <el-card v-if="checkPermi(['smartdock:assistant:config'])" shadow="never" class="adm-card health-card" v-loading="healthLoading">
-      <template #header>
-        <div class="health-head">
-          <b>运行健康</b>
-          <span class="cell-note">自本次启动累计（{{ healthSince }} 起）· 服务重启后重新计数</span>
-        </div>
-      </template>
-      <div class="health-grid">
-        <div>
-          <div class="health-sub">回答轮次收尾方式</div>
-          <div class="health-chips">
-            <span v-for="(v, k) in health.runOutcomes" :key="k" class="hchip" :class="runTone(String(k))">
-              <i>{{ v }}</i>{{ runLabel(String(k)) }}
-            </span>
-            <span v-if="!Object.keys(health.runOutcomes).length" class="cell-note">暂无数据</span>
-          </div>
-        </div>
-        <div>
-          <div class="health-sub">追问建议去向</div>
-          <div class="health-chips">
-            <span v-for="(v, k) in health.followupOutcomes" :key="k" class="hchip" :class="fuTone(String(k))">
-              <i>{{ v }}</i>{{ fuLabel(String(k)) }}
-            </span>
-            <span v-if="!Object.keys(health.followupOutcomes).length" class="cell-note">暂无数据</span>
-          </div>
-        </div>
-      </div>
-      <div class="field-hint">回答太短不发追问、超预算不发追问都属正常节流；「生成超时/解析失败」占比持续偏高时再去查模型侧配置。</div>
-    </el-card>
-        <div class="ov-grid">
-          <section class="adm-sec ov-panel">
-            <div class="sec-head">
-              <div class="sec-ttl">
-                <b>需要处理</b>
-                <span class="sec-cnt">{{ attentionItems.length }} 项</span>
+        <!-- 第一块：今天要不要动手 -->
+        <SectionCard label="概览" title="需要处理" :note="`只列真的会影响用户的事 · 共 ${attentionItems.length} 项`">
+          <ul class="att-list">
+            <li v-for="(it, i) in attentionItems" :key="i">
+              <span class="att-dot" :class="it.level"></span>
+              <div class="att-tx">
+                <b>{{ it.title }}</b>
+                <p>{{ it.desc }}</p>
               </div>
-              <span class="sec-note">只列真的会影响用户的事</span>
-            </div>
-            <ul class="att-list">
-              <li v-for="(it, i) in attentionItems" :key="i">
-                <span class="att-dot" :class="it.level"></span>
-                <div class="att-tx">
-                  <b>{{ it.title }}</b>
-                  <p>{{ it.desc }}</p>
-                </div>
-                <el-button link type="primary" size="small" @click="it.route ? router.push(it.route) : jumpTo(it.tab)">{{ it.action }} →</el-button>
-              </li>
-              <li v-if="!attentionItems.length" class="att-ok">
-                <span class="att-dot ok"></span>
-                <div class="att-tx"><b>都正常</b><p>没有发现会影响用户的问题。</p></div>
-              </li>
-            </ul>
-          </section>
+              <el-button link type="primary" size="small" @click="it.route ? router.push(it.route) : jumpTo(it.tab)">{{ it.action }} →</el-button>
+            </li>
+            <li v-if="!attentionItems.length" class="att-ok">
+              <span class="att-dot ok"></span>
+              <div class="att-tx"><b>都正常</b><p>没有发现会影响用户的问题。</p></div>
+            </li>
+          </ul>
+        </SectionCard>
 
-          <section class="adm-sec ov-panel">
-            <div class="sec-head">
-              <div class="sec-ttl"><b>这一页管什么</b></div>
+        <!-- 第二块：数字是背景（有权限才看得到用量） -->
+        <SectionCard
+          v-if="checkPermi(['smartdock:assistant:config'])"
+          title="最近在发生什么"
+          note="数字是背景：先确认有没有要处理的，再看量级"
+        >
+          <div class="stat-grid" v-loading="statsLoading">
+            <div class="stat-card"><StatTile :value="stats?.conversations ?? '—'" label="会话" /></div>
+            <div class="stat-card"><StatTile :value="stats?.messages ?? '—'" label="消息" /></div>
+            <div class="stat-card"><StatTile :value="stats?.actions ?? '—'" label="动作执行" /></div>
+            <div class="stat-card"><StatTile :value="stats?.feedbacks ?? '—'" label="反馈" /></div>
+            <div class="stat-card">
+              <StatTile :value="stats ? '¥' + Number(stats.monthCost ?? 0).toFixed(2) : '—'" label="本月费用" />
             </div>
+          </div>
+        </SectionCard>
+
+        <!-- 第三块：运行健康摘要 + 常用入口 -->
+        <div class="ov-grid">
+          <SectionCard
+            v-if="checkPermi(['smartdock:assistant:config'])"
+            class="health-card"
+            title="运行健康"
+            :note="`自本次启动累计（${healthSince} 起）· 服务重启后重新计数`"
+          >
+            <div class="health-grid" v-loading="healthLoading">
+              <div>
+                <div class="health-sub">回答轮次收尾方式</div>
+                <div class="health-chips">
+                  <span v-for="(v, k) in health.runOutcomes" :key="k" class="hchip" :class="runTone(String(k))">
+                    <i>{{ v }}</i>{{ runLabel(String(k)) }}
+                  </span>
+                  <span v-if="!Object.keys(health.runOutcomes).length" class="cell-note">暂无数据</span>
+                </div>
+              </div>
+              <div>
+                <div class="health-sub">追问建议去向</div>
+                <div class="health-chips">
+                  <span v-for="(v, k) in health.followupOutcomes" :key="k" class="hchip" :class="fuTone(String(k))">
+                    <i>{{ v }}</i>{{ fuLabel(String(k)) }}
+                  </span>
+                  <span v-if="!Object.keys(health.followupOutcomes).length" class="cell-note">暂无数据</span>
+                </div>
+              </div>
+            </div>
+            <div class="field-hint">回答太短不发追问、超预算不发追问都属正常节流；「生成超时/解析失败」占比持续偏高时再去查模型侧配置。</div>
+          </SectionCard>
+
+          <SectionCard title="常用入口">
             <ul class="guide-list">
               <li v-if="canConfig">
-                <div class="gl-tx"><b>能力</b><span>助手会什么、谁能用、哪项危险</span></div>
+                <div class="gl-tx"><b>能力与权限</b><span>助手会什么、谁能用、哪项危险</span></div>
                 <el-button link type="primary" size="small" @click="jumpTo('caps')">打开 →</el-button>
               </li>
               <li v-if="canConfig">
-                <div class="gl-tx"><b>规则</b><span>租户开关、模型与费用、每人每天额度</span></div>
+                <div class="gl-tx"><b>规则与预算</b><span>租户开关、模型与费用、每人每天额度</span></div>
                 <el-button link type="primary" size="small" @click="jumpTo('rules')">打开 →</el-button>
               </li>
+              <li v-if="canRuntime || canConfig">
+                <div class="gl-tx"><b>运行与存储</b><span>能不能跑、卡在哪、文件放哪</span></div>
+                <el-button link type="primary" size="small" @click="jumpTo('runtime')">打开 →</el-button>
+              </li>
               <li v-if="canConfig || canFeedback">
-                <div class="gl-tx"><b>运营</b><span>真实调用与失败、错答反馈、运行记录、公告</span></div>
+                <div class="gl-tx"><b>运营与审计</b><span>真实调用与失败、错答反馈、运行记录、公告</span></div>
                 <el-button link type="primary" size="small" @click="jumpTo('ops')">打开 →</el-button>
               </li>
             </ul>
-          </section>
+          </SectionCard>
         </div>
       </div>
 
       <!-- ============ 能力：一条控制台（工具栏 + 表格 + 行内改档 + 勾选批量 + 底部出口） ============ -->
-      <!-- 会话文件（写文件 Q8，2026-12-04）：五行——存储位置 / 保留期限 / 容量上限 / 留底份数 / 当前占用。
-           数字全部来自 /assistant/admin/workspace 现算，不写死。 -->
-      <div v-show="tab === 'files'" v-if="canConfig" class="adm-pane">
-        <section class="adm-sec">
-          <div class="sec-head">
-            <div class="sec-ttl">
-              <b>会话文件</b>
-              <span class="sec-note">助手写出来的文件存在服务器本地盘；这里只看现状，不改任何东西</span>
-            </div>
-            <el-button link type="primary" size="small" :loading="wsLoading" @click="loadWorkspaceInfo">刷新</el-button>
-          </div>
-          <el-descriptions v-loading="wsLoading" :column="1" border size="small">
-            <el-descriptions-item label="存储位置">{{ wsInfo?.basePath ?? '—' }}</el-descriptions-item>
-            <el-descriptions-item label="保留期限">超过 {{ wsInfo?.retentionDays ?? '—' }} 天没访问自动清理（每天 03:40）</el-descriptions-item>
-            <!-- 多审二轮第 4 席 P2-3：上限的三句话口径要写全——会话额不含留底和归档、每人额含留底不含归档、
-                 而「当前占用」是盘上实际（含归档），所以可能大于上限；原先只写「含留底」，两行数字并排看会打架 -->
-            <el-descriptions-item label="容量上限">
-              每个会话 {{ wsInfo?.sessionQuotaMb ?? '—' }} MB（只算当前文件，不含留底与系统归档）·
-              每人 {{ wsInfo?.userQuotaMb ?? '—' }} MB（含留底，不含系统归档）
-            </el-descriptions-item>
-            <el-descriptions-item label="留底份数">每个文件保留最近 {{ wsInfo?.backupVersions ?? '—' }} 版，可恢复</el-descriptions-item>
-            <el-descriptions-item label="当前占用">
-              {{ formatBytes(wsInfo?.usedBytes ?? 0) }} · {{ wsInfo?.sessionDirs ?? 0 }} 个会话文件夹
-              <span class="cell-note">（盘上实际占用，含留底与系统归档，所以可能大于上面的上限）</span>
-              <span v-if="wsOldestText" class="cell-note"> · 最久没动的是 {{ wsOldestText }}</span>
-            </el-descriptions-item>
-          </el-descriptions>
-        </section>
-      </div>
+      <!-- 会话文件已并入「运行与存储」页（板 B4，2026-12-12）：旧 ?tab=files 由 tabAlias 转到 runtime 并滚到存储节 -->
 
-      <!-- ============ 运行环境（第二道门，Q4-1 / Q5-1 / Q15-1；只授超管） ============ -->
-      <div v-show="tab === 'runtime'" v-if="canRuntime" class="adm-pane">
-        <!-- 沙箱服务（OpenSandbox）路线：两栏布局，照模拟界面 m1a / m9a（20261208-runenv 施工计划 4.4 / 裁定 11；20261209 STEP 3 换沙箱）。
-             布局由后端下发的 route 决定，前端不在本地猜；两栏与缺件卡的文字全部用后端下发的字符串，前端只负责摆 -->
-        <section v-if="rtPane === 'sandbox'" class="adm-sec rt-sec" v-loading="rtLoading">
-          <div class="sec-head">
-            <div class="sec-ttl"><b>运行环境</b></div>
-            <div class="rt-head-right">
-              <el-tag :type="rtTone" size="small" effect="light">{{ rtStale ? `上次检测于 ${rtLastCheckShort}` : (rt?.statusText ?? '—') }}</el-tag>
-              <el-button link type="primary" size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
-            </div>
+      <!-- ============ 运行与存储（第二道门 + 会话文件；板 B2/B4：健康优先，文件并入） ============ -->
+      <div v-show="tab === 'runtime'" v-if="canRuntime || canConfig" class="adm-pane rt-pane">
+        <!-- 状态头：一句话说能不能跑 + 计数；失败卡里才展开原始原因 -->
+        <div class="rt-top">
+          <div class="rt-top-tx">
+            <h2>运行与存储</h2>
+            <p class="rt-top-note">{{ rtTopNote }}</p>
+            <p v-if="canRuntime && rt" class="rt-top-counts">{{ rtCountsText }}</p>
           </div>
-          <p class="rt-head-note">{{ rtHeadNote }}</p>
+          <div v-if="canRuntime" class="rt-top-right">
+            <StatusPill :tone="rtState.tone" :text="rtState.text" />
+            <el-button size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
+          </div>
+        </div>
 
-          <div v-if="rtStale" class="rt-stale">
-            <i>!</i>
-            <div><b>这不是刚测的。</b>下面看到的是上次检测的结果（{{ rtLastCheckText || '时间未知' }}），不是这一趟刚测的。点「重新检测」再确认。</div>
-          </div>
+        <div v-if="canRuntime && rtStale && rt" class="rt-stale">
+          <i>!</i>
+          <div><b>这不是刚测的。</b>下面看到的是上次检测的结果（{{ rtLastCheckText || '时间未知' }}），不是这一趟刚测的。点「重新检测」再确认。</div>
+        </div>
+
+        <SectionCard v-if="!canRuntime" title="运行检测" note="只对超级管理员开放">
+          <p class="rt-noperm">你不是超级管理员：运行检测、修复命令和加固清单在这里不显示；下面的「会话文件」仍是你可查看的存储现状。</p>
+        </SectionCard>
+
+        <template v-else>
+          <SectionCard v-if="rtError && !rt" title="读取失败" note="没拿到检测结果">
+            <SettingRow title="这次没读到" desc="后端可能刚重启或网络中断；上一次的结果不能当成刚测的。">
+              <el-button size="small" type="primary" @click="loadRuntime(false)">重试</el-button>
+            </SettingRow>
+          </SectionCard>
+
+          <SectionCard v-else-if="rtLoading && !rt" title="正在检测" note="第一次读取会慢几秒">
+            <p class="rt-wait-txt">正在读取检测结果…</p>
+          </SectionCard>
+
+          <SectionCard v-else-if="!rt" title="还没检测过" note="点右上角「重新检测」再试一次">
+            <p class="rt-wait-txt">还没拿到运行环境的检测结果。</p>
+          </SectionCard>
+
+          <template v-else>
+            <!-- 总开关 -->
+            <SectionCard title="总开关">
+              <SettingRow title="允许助手跑脚本" :desc="rtSwitchNote">
+                <el-switch v-model="rtOn" :loading="rtSaving" active-text="开" inactive-text="关" @change="onRuntimeToggle" />
+              </SettingRow>
+              <p v-if="rtLastCheckText" class="rt-last-check">最近一次检测：{{ rtLastCheckText }}</p>
+            </SectionCard>
+
+            <!-- 检测卡：沙箱路线保留两栏（缺件 + 这台机器 / 这个服务进程）；本地路线三步各一张卡 -->
+            <SectionCard v-if="rtPane === 'sandbox'" title="检测结果" :note="rtHeadNote">
 
           <!-- 缺件（R9，缺 ≥1 样才出现）：页头说明已换成缺件那句；缺件卡＋「已经能用的」卡照 m9a，摆在两栏上面 -->
           <div v-if="rtMissing" class="rt-miss">
@@ -238,151 +227,156 @@
             </div>
           </div>
 
-          <!-- 「怎么接上」：与本地路线同一套（runtimeHint.ts 的文案；方框和「复制」给的都是后端下发的 hintLines）。
-               摆在两栏正下方——两栏里刚说了「卡在哪」，紧接着就是「怎么办」，不用翻过整张加固清单才找到
-               （主审视觉验收：放在最底下时 1440 档首屏完全看不到，2026-12-08） -->
-          <div v-if="rt?.hint" class="rt-hint">
-            <div class="rt-hint-top">
-              <p>
-                <b>{{ rtHintCopy.label }}</b>
-                <template v-for="(seg, i) in rtHintCopy.lead" :key="i">
-                  <code v-if="typeof seg === 'object'">{{ seg.code }}</code>
-                  <template v-else>{{ seg }}</template>
+            </SectionCard>
+
+            <!-- 本地路线（后端自己直连 Docker）：三步各一张检测卡；失败卡里才展开原始原因 -->
+            <SectionCard v-else title="三步检测" :note="rtHeadNote">
+              <div v-if="!rt?.steps?.length" class="rt-wait-txt">还没检测过——点右上角「重新检测」跑一次。</div>
+              <div class="rt-detect-grid">
+                <div v-for="(s, i) in rt?.steps ?? []" :key="s.key" class="rt-detect-card" :class="s.ok ? 'ok' : 'bad'">
+                  <div class="rt-detect-head">
+                    <span class="rt-glyph" :class="`rt-glyph-${s.ok ? 'pass' : 'fail'}`">{{ rowGlyph(s.ok ? 'pass' : 'fail') }}</span>
+                    <b>{{ i + 1 }}. {{ s.label }}</b>
+                    <StatusPill :tone="s.ok ? 'ok' : 'bad'" :text="s.ok ? '通过' : '没过'" />
+                  </div>
+                  <p class="rt-detect-detail">{{ s.detail }}</p>
+                  <details v-if="s.reason" class="rt-reason">
+                    <summary>查看原始原因</summary>
+                    <pre>{{ s.reason }}</pre>
+                  </details>
+                </div>
+              </div>
+            </SectionCard>
+
+            <!-- 修复卡：卡在哪 → 怎么办（两路线同一套；复制内容只含要加的那几行） -->
+            <SectionCard v-if="rt?.hint" title="怎么接上" note="照着改，再点「重新检测」">
+              <div class="rt-hint">
+                <div class="rt-hint-top">
+                  <p>
+                    <b>{{ rtHintCopy.label }}</b>
+                    <template v-for="(seg, i) in rtHintCopy.lead" :key="i">
+                      <code v-if="typeof seg === 'object'">{{ seg.code }}</code>
+                      <template v-else>{{ seg }}</template>
+                    </template>
+                  </p>
+                  <el-button size="small" @click="copyText(rtHintLines, rtHintCopy.copied)">{{ rtHintCopy.button }}</el-button>
+                </div>
+                <pre>{{ rtHintLines }}</pre>
+                <div class="rt-hint-note">{{ rtHintCopy.note }}</div>
+              </div>
+              <div v-if="rt?.hint && rtHintCopy.cost" class="rt-warn">
+                <i>!</i>
+                <div><b>{{ rtHintCopy.cost.head }}</b>{{ rtHintCopy.cost.text }}</div>
+              </div>
+            </SectionCard>
+
+            <!-- 加固清单：按三态分组（没过 / 没测 / 已通过），没测的不冒充通过 -->
+            <SectionCard title="加固清单" :note="rtHardSub">
+              <p v-if="!rt?.hardening?.length" class="rt-wait-txt">这次没有加固项。</p>
+              <div v-for="g in rtHardGroups" :key="g.key" class="rt-hard-group">
+                <template v-if="g.rows.length">
+                  <div class="rt-sub-ttl"><b>{{ g.label }}</b><span class="cell-note">{{ g.rows.length }} 条</span></div>
+                  <div
+                    v-for="h in g.rows"
+                    :key="h.key"
+                    class="rt-step rt-hard-row"
+                    :class="{ ok: h.ok && h.measured !== false, none: h.measured === false }"
+                  >
+                    <span class="rt-dot">{{ hardeningGlyph(h) }}</span>
+                    <span class="rt-step-txt">
+                      <b>{{ h.label }}</b>
+                      <i>{{ h.detail }}</i>
+                    </span>
+                  </div>
                 </template>
-              </p>
-              <el-button size="small" @click="copyText(rtHintLines, rtHintCopy.copied)">{{ rtHintCopy.button }}</el-button>
-            </div>
-            <pre>{{ rtHintLines }}</pre>
-            <div class="rt-hint-note">{{ rtHintCopy.note }}</div>
-          </div>
-          <div v-if="rt?.hint && rtHintCopy.cost" class="rt-warn">
-            <i>!</i>
-            <div><b>{{ rtHintCopy.cost.head }}</b>{{ rtHintCopy.cost.text }}</div>
-          </div>
+              </div>
+            </SectionCard>
 
-          <div class="rt-switch">
-            <div class="rt-switch-txt">
-              <b>允许助手跑脚本</b>
-              <p>{{ rtSwitchNote }}</p>
-            </div>
-            <el-switch v-model="rtOn" :loading="rtSaving" active-text="开" inactive-text="关" @change="onRuntimeToggle" />
-          </div>
+            <!-- 没装 Docker？（仅本地路线且三步没全过） -->
+            <SectionCard
+              v-if="rtPane !== 'sandbox' && !rtAllOk && (rt?.installs?.length ?? 0) > 0"
+              title="没装 Docker？"
+              note="这里只提醒、给命令——服务端不替管理员改系统（没有「安装」按钮）"
+            >
+              <div v-for="it in rt?.installs ?? []" :key="it.os" class="rt-inst-row">
+                <span class="rt-os">{{ it.os }}</span>
+                <code>{{ it.command }}</code>
+                <el-button link type="primary" size="small" @click="copyText(it.command, '已复制安装命令')">复制</el-button>
+              </div>
+              <div class="rt-docs">
+                <span>部署文档：{{ rt?.docsHint ?? 'docs/deploy.md（仓库根目录）' }}</span>
+                <el-button link type="primary" size="small" @click="openDeployDoc">打开文档</el-button>
+              </div>
+            </SectionCard>
+          </template>
+        </template>
 
-          <div class="rt-hard">
-            <div class="rt-sub-ttl"><b>加固清单</b><span class="cell-note">{{ rtHardSub }}</span></div>
-            <div v-for="h in rt?.hardening ?? []" :key="h.key" class="rt-step rt-hard-row" :class="{ ok: h.ok && h.measured !== false, none: h.measured === false }">
-              <span class="rt-dot">{{ hardeningGlyph(h) }}</span>
-              <span class="rt-step-txt">
-                <b>{{ h.label }}</b>
-                <i>{{ h.detail }}</i>
+        <!-- 板 Q1 配套（2026-12-13）：文档转换收进「管理 → 运行与存储」；原页面/路由/权限都不动 -->
+        <SectionCard
+          v-if="canConversion"
+          id="adm-conversion"
+          title="文档转换"
+          note="PPT/PPTX → PDF 的转换工人池；用户仍在聊天里发起转换，这里只看看跑得怎么样"
+        >
+          <template #actions>
+            <el-button link type="primary" size="small" :loading="cvLoading" @click="loadConversionOverview">刷新</el-button>
+            <el-button link type="primary" size="small" @click="openConversionPage">打开转换任务页 →</el-button>
+          </template>
+          <div v-loading="cvLoading" class="rt-conv-wrap">
+            <p v-if="cvError" class="rt-noperm">{{ cvError }}</p>
+            <template v-else-if="cvOv">
+              <div class="rt-conv">
+                <StatusPill :tone="cvTone" :text="cvOv.statusText" />
+                <span>在线工人 <b>{{ cvOv.workers.length }}</b> / 2</span>
+                <span>排队 <b>{{ cvOv.queued }}</b></span>
+                <span>今日完成 <b>{{ cvOv.doneToday }}</b></span>
+                <span :class="{ 'rt-conv-bad': cvOv.failedToday > 0 }">失败 <b>{{ cvOv.failedToday }}</b></span>
+              </div>
+              <p v-if="!cvOv.enabled" class="rt-noperm">当前未启用文档转换（assistant.conversion.enabled 关闭），工人池为空是正常的。</p>
+              <p v-else-if="!cvOv.queueHealthy" class="rt-noperm">队列通道不健康，工人已退回数据库轮询。</p>
+            </template>
+            <p v-else class="rt-noperm">还没读取转换池，点右上「刷新」。</p>
+          </div>
+        </SectionCard>
+
+        <!-- 存储：会话文件（板 B4 并入；只读，不改任何东西） -->
+        <SectionCard v-if="canConfig" id="adm-storage" title="会话文件" note="助手写出来的文件存在服务器本地盘；这里只看现状，不改任何东西">
+          <template #actions>
+            <el-button link type="primary" size="small" :loading="wsLoading" @click="loadWorkspaceInfo">刷新</el-button>
+          </template>
+          <div v-loading="wsLoading">
+            <SettingRow title="存储位置" desc="服务器本地盘">
+              <span class="sadm-val">{{ wsInfo?.basePath ?? '—' }}</span>
+            </SettingRow>
+            <SettingRow title="保留期限" desc="没访问多久自动清理">
+              <span class="sadm-val">超过 {{ wsInfo?.retentionDays ?? '—' }} 天没访问自动清理（每天 03:40）</span>
+            </SettingRow>
+            <SettingRow title="容量上限" desc="每个会话 / 每人">
+              <span class="sadm-val">
+                每个会话 {{ wsInfo?.sessionQuotaMb ?? '—' }} MB（只算当前文件，不含留底与系统归档）·
+                每人 {{ wsInfo?.userQuotaMb ?? '—' }} MB（含留底，不含系统归档）
               </span>
-            </div>
-          </div>
-        </section>
-
-        <!-- 本地路线（后端自己直连 Docker）：现有布局原样保留（20261208-runenv 裁定 11）；「没装 Docker？」只在这条路线出现。
-             v-else-if="rt"：拿到检测结果才画——数据没到之前先画下面那一小块等待态，别在遮罩底下闪一帧旧布局 -->
-        <section v-else-if="rt" class="adm-sec rt-sec" v-loading="rtLoading">
-          <div class="sec-head">
-            <div class="sec-ttl">
-              <b>运行环境</b>
-              <span class="sec-note">跑脚本关在一个隔离的小房间里：不联网、非 root、只挂本会话的文件、限时限内存。默认关，只有超级管理员能开</span>
-            </div>
-            <div class="rt-head-right">
-              <el-tag :type="rtTone" size="small" effect="light">{{ rtStale ? `上次检测于 ${rtLastCheckShort}` : (rt?.statusText ?? '—') }}</el-tag>
-              <el-button link type="primary" size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
-            </div>
-          </div>
-
-          <div class="rt-switch">
-            <div class="rt-switch-txt">
-              <b>允许助手跑脚本</b>
-              <p>打开时先做三步检测，<b>三步全过才真的打开</b>；之后每天凌晨复检，每次使用前再探一次（3 秒）。</p>
-              <p v-if="rtLastCheckText" class="cell-note">最近一次检测：{{ rtLastCheckText }}</p>
-            </div>
-            <el-switch v-model="rtOn" :loading="rtSaving" active-text="开" inactive-text="关" @change="onRuntimeToggle" />
-          </div>
-
-          <div v-if="rtStale" class="rt-stale">
-            <i>!</i>
-            <div><b>这不是刚测的。</b>下面看到的是上次检测的结果（{{ rtLastCheckText || '时间未知' }}），不是这一趟刚测的。点「重新检测」再确认。</div>
-          </div>
-
-          <div class="rt-steps">
-            <div v-for="(s, i) in rt?.steps ?? []" :key="s.key" class="rt-step" :class="{ ok: s.ok }">
-              <span class="rt-dot">{{ s.ok ? '✓' : '✗' }}</span>
-              <span class="rt-step-txt">
-                <b>{{ i + 1 }}. {{ s.label }}</b>
-                <i>{{ s.detail }}</i>
-                <details v-if="s.reason" class="rt-reason">
-                  <summary>查看原因</summary>
-                  <pre>{{ s.reason }}</pre>
-                </details>
+            </SettingRow>
+            <SettingRow title="留底份数" desc="可恢复的历史版本">
+              <span class="sadm-val">每个文件保留最近 {{ wsInfo?.backupVersions ?? '—' }} 版，可恢复</span>
+            </SettingRow>
+            <SettingRow title="当前占用" desc="盘上实际占用（含留底与系统归档）">
+              <span class="sadm-val">
+                {{ formatBytes(wsInfo?.usedBytes ?? 0) }} · {{ wsInfo?.sessionDirs ?? 0 }} 个会话文件夹
+                <span class="cell-note">（盘上实际占用，含留底与系统归档，所以可能大于上面的上限）</span>
+                <span v-if="wsOldestText" class="cell-note"> · 最久没动的是 {{ wsOldestText }}</span>
               </span>
-            </div>
+            </SettingRow>
           </div>
+        </SectionCard>
 
-          <!-- 「怎么接上」（拍板示意图 12-2）：一句话 → 方框里只有要加的那几行 → 一句说明；代价单独一条，紧跟在下面。
-               方框和「复制」给的都是后端单独下发的 hintLines——以前放的是整段说明，点「复制这两行」复制进去 5 行说明文字（2026-12-06 自抓） -->
-          <div v-if="rt?.hint" class="rt-hint">
-            <div class="rt-hint-top">
-              <p>
-                <b>{{ rtHintCopy.label }}</b>
-                <template v-for="(seg, i) in rtHintCopy.lead" :key="i">
-                  <code v-if="typeof seg === 'object'">{{ seg.code }}</code>
-                  <template v-else>{{ seg }}</template>
-                </template>
-              </p>
-              <el-button size="small" @click="copyText(rtHintLines, rtHintCopy.copied)">{{ rtHintCopy.button }}</el-button>
-            </div>
-            <pre>{{ rtHintLines }}</pre>
-            <div class="rt-hint-note">{{ rtHintCopy.note }}</div>
-          </div>
-          <div v-if="rt?.hint && rtHintCopy.cost" class="rt-warn">
-            <i>!</i>
-            <div><b>{{ rtHintCopy.cost.head }}</b>{{ rtHintCopy.cost.text }}</div>
-          </div>
-
-          <div class="rt-hard">
-            <div class="rt-sub-ttl"><b>加固清单</b><span class="cell-note">{{ rtHardSub }}</span></div>
-            <div v-for="h in rt?.hardening ?? []" :key="h.key" class="rt-step rt-hard-row" :class="{ ok: h.ok && h.measured !== false, none: h.measured === false }">
-              <span class="rt-dot">{{ hardeningGlyph(h) }}</span>
-              <span class="rt-step-txt">
-                <b>{{ h.label }}</b>
-                <i>{{ h.detail }}</i>
-              </span>
-            </div>
-          </div>
-
-          <div v-if="!rtAllOk" class="rt-install">
-            <div class="rt-sub-ttl">
-              <b>没装 Docker？</b>
-              <span class="cell-note">这里只提醒、给命令——服务端不替管理员改系统（没有「安装」按钮）</span>
-            </div>
-            <div v-for="it in rt?.installs ?? []" :key="it.os" class="rt-inst-row">
-              <span class="rt-os">{{ it.os }}</span>
-              <code>{{ it.command }}</code>
-              <el-button link type="primary" size="small" @click="copyText(it.command, '已复制安装命令')">复制</el-button>
-            </div>
-            <div class="rt-docs">
-              <span>部署文档：{{ rt?.docsHint ?? 'docs/deploy.md（仓库根目录）' }}</span>
-              <el-button link type="primary" size="small" @click="openDeployDoc">打开文档</el-button>
-            </div>
-          </div>
-        </section>
-
-        <!-- 还没拿到检测结果（第一次读、或读失败）：只画标题和一行话。以前这里先画本地路线那一整套、
-             数据到了再换成沙箱两栏——加载遮罩底下会闪一帧旧布局（主审视觉验收抓到，2026-12-08） -->
-        <section v-else class="adm-sec rt-sec rt-wait" v-loading="rtLoading">
-          <div class="sec-head">
-            <div class="sec-ttl"><b>运行环境</b></div>
-            <div class="rt-head-right">
-              <el-tag type="info" size="small" effect="light">—</el-tag>
-              <el-button link type="primary" size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
-            </div>
-          </div>
-          <p class="rt-head-note">{{ rtLoading ? '正在读取检测结果…' : '还没拿到运行环境的检测结果——点右上角「重新检测」再试一次。' }}</p>
-        </section>
+        <!-- 折叠日志：原始检测返回默认收起，排障时才展开（板 B2） -->
+        <SectionCard v-if="canRuntime && rt" title="检测日志" note="原始返回，排障用；平时不用看">
+          <details class="rt-log">
+            <summary>展开原始检测返回</summary>
+            <pre>{{ rtRawJson }}</pre>
+          </details>
+        </SectionCard>
       </div>
 
       <div v-show="tab === 'caps'" v-if="canConfig" class="adm-pane">
@@ -459,6 +453,12 @@
           <div v-if="!tgLoading && tgRows.length === 0" class="cap-empty">能力清单加载失败——切换页签重试</div>
 
           <div v-if="capGroups.length" class="cap-tbl">
+            <!-- 板 B6：可扫的分组表——列头（能力 / 可用范围 / 风险），行高 54，工具条吸顶 -->
+            <div class="cap-colhead" aria-hidden="true">
+              <span class="cch-name">能力</span>
+              <span class="cch-gate">可用范围</span>
+              <span class="cch-risk">风险</span>
+            </div>
             <template v-for="(g, gi) in capGroups" :key="g.name">
               <div class="cap-ghead" :class="{ first: gi === 0 }">
                 <b>{{ g.name }}</b>
@@ -484,10 +484,6 @@
                     <div class="cap-main">
                       <div class="cap-line">
                         <b class="cap-nm">{{ row.displayName }}</b>
-                        <span v-if="row.riskLevel !== 'low'" class="risk-badge" :class="row.riskLevel">
-                          {{ RISK_LABEL[row.riskLevel] }}
-                        </span>
-                        <span v-else class="lowdot" role="img" aria-label="低危" title="低危" />
                         <span v-if="capCondition(row)" class="cap-when" :title="capCondition(row)">· {{ capCondition(row) }}</span>
                       </div>
                       <div class="cap-sub" :title="capDesc(row)">
@@ -513,6 +509,11 @@
                         <path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </div>
+                    <!-- 板 B6：风险独立成列，便于纵向扫；低危保留圆点（不造词） -->
+                    <span class="cap-risk">
+                      <span v-if="row.riskLevel !== 'low'" class="risk-badge" :class="row.riskLevel">{{ RISK_LABEL[row.riskLevel] }}</span>
+                      <span v-else class="lowdot" role="img" aria-label="低危" title="低危" />
+                    </span>
                   </div>
                   <div v-if="capOpenGate === row.key" class="cap-x">
                     <span class="lbl">改成</span>
@@ -677,149 +678,106 @@
 
       <!-- ============ 规则：租户开关 + 模型 + 额度 ============ -->
       <div v-show="tab === 'rules'" v-if="canConfig" class="adm-pane">
-        <section class="adm-sec">
-          <div class="sec-head">
-            <div class="sec-ttl"><b>租户设置</b></div>
-            <span class="sec-note">本租户的总开关与默认值；改完立即生效，影响本租户全部用户</span>
-          </div>
-        <el-card shadow="never" class="adm-card" v-loading="loading">
-          <el-descriptions :column="1" border class="adm-desc">
-            <el-descriptions-item label="AI 助手开关">
-              <div class="cell-flex">
-                <el-switch v-model="cfg.enabled" :loading="saving" :before-change="beforeToggle" @change="onToggle" />
-                <span class="cell-note">{{ cfg.enabled ? '已开通，立即生效' : '已停用，所有用户不可见' }}</span>
-                <span class="sp" />
-                <el-tooltip
-                  placement="top"
-                  :content="
-                    cfg.enabled
-                      ? '发布人与管理员可见悬浮球；停用后立即拒绝新请求，已批代办按账本处理（未执行取消 / 已执行保留记录 / 结果未知先核查）'
-                      : '本租户所有用户看不到悬浮球，AI 请求直接拒绝'
-                  "
-                >
-                  <span class="hint-dot">ⓘ</span>
-                </el-tooltip>
-              </div>
-            </el-descriptions-item>
-            <el-descriptions-item label="停用助手">
-              <div class="cell-flex">
-                <el-button type="danger" plain size="small" :disabled="!cfg.enabled" @click="openDisable">立即停用</el-button>
-                <span class="cell-note">停用前会再弹一次确认</span>
-              </div>
-            </el-descriptions-item>
+        <SectionCard label="配置" title="租户设置" note="本租户的总开关与默认值；改完立即生效，影响本租户全部用户">
+          <div v-loading="loading">
+            <SettingRow title="AI 助手开关" desc="停用后本租户所有用户看不到悬浮球，AI 请求直接拒绝">
+              <el-switch v-model="cfg.enabled" :loading="saving" :before-change="beforeToggle" @change="onToggle" />
+              <span class="sadm-val">{{ cfg.enabled ? '已开通，立即生效' : '已停用，所有用户不可见' }}</span>
+              <el-tooltip
+                placement="top"
+                :content="
+                  cfg.enabled
+                    ? '发布人与管理员可见悬浮球；停用后立即拒绝新请求，已批代办按账本处理（未执行取消 / 已执行保留记录 / 结果未知先核查）'
+                    : '本租户所有用户看不到悬浮球，AI 请求直接拒绝'
+                "
+              >
+                <span class="hint-dot">ⓘ</span>
+              </el-tooltip>
+            </SettingRow>
             <!-- 快刀批 Q6：助手对外称呼——用户端欢迎语/帮助弹窗/引导等 8 处随此变；清空=恢复平台默认 -->
-            <el-descriptions-item label="助手称呼">
-              <div class="cell-flex">
-                <el-input
-                  v-model="nameEdit"
-                  size="small"
-                  maxlength="50"
-                  placeholder="默认 SmartDock 小助手"
-                  style="width: 180px"
-                  @change="onNameSave"
-                />
-                <span class="cell-note">用户端下次进入页面生效 · 清空=恢复默认</span>
-              </div>
-            </el-descriptions-item>
-            <el-descriptions-item label="每日回合上限">
-              <template v-if="subActive">
-                <template v-if="cfg.dailyRoundLimitPerUser > 0"
-                  >每人 <b>不限</b> 回合 <span class="cell-note">积分消费按积分扣；只有配 0 才是急停</span></template
-                >
-                <template v-else>每人 <b class="q-stopped">已停用</b> <span class="cell-note">租户默认 0 = 急停</span></template>
-              </template>
-              <template v-else>每人 {{ cfg.dailyRoundLimitPerUser }} 回合 · 明早 0 点恢复</template>
-            </el-descriptions-item>
+            <SettingRow title="助手称呼" desc="用户端下次进入页面生效 · 清空=恢复默认">
+              <el-input v-model="nameEdit" size="small" maxlength="50" placeholder="默认 SmartDock 小助手" style="width: 180px" @change="onNameSave" />
+            </SettingRow>
+            <SettingRow title="每日回合上限" desc="积分消费按积分扣；只有配 0 才是急停">
+              <span class="sadm-val">
+                <template v-if="subActive">
+                  <template v-if="cfg.dailyRoundLimitPerUser > 0">每人 <b>不限</b> 回合</template>
+                  <template v-else>每人 <b class="q-stopped">已停用</b>（租户默认 0 = 急停）</template>
+                </template>
+                <template v-else>每人 {{ cfg.dailyRoundLimitPerUser }} 回合 · 明早 0 点恢复</template>
+              </span>
+            </SettingRow>
             <!-- 业务批3-④：租户联网默认（每人每日免费次数；0=全租户关停，-1=不限）
                  额度三级管控批 Q20=1：积分模式下企业填的正数**已生效**（旧口径被套餐档盖掉），
                  只有企业没配过这一行时才用套餐档兜底 -->
-            <el-descriptions-item label="每日联网次数">
-              <template v-if="subActive">
-                <template v-if="(cfg.websearchLimitPerUser ?? 20) === -1">每人 <b>不限</b></template>
-                <template v-else-if="(cfg.websearchLimitPerUser ?? 20) === 0">每人 <b class="q-stopped">已关停</b></template>
-                <template v-else>每人 {{ cfg.websearchLimitPerUser ?? 20 }} 次<span class="cell-note">企业默认，已生效</span></template>
-              </template>
-              <template v-else>
-                <template v-if="(cfg.websearchLimitPerUser ?? 20) === -1">每人 <b>不限</b></template>
-                <template v-else-if="(cfg.websearchLimitPerUser ?? 20) === 0">每人 <b class="q-stopped">已关停</b></template>
-                <template v-else>每人 {{ cfg.websearchLimitPerUser ?? 20 }} 次</template>
-              </template>
-            </el-descriptions-item>
+            <SettingRow title="每日联网次数" desc="企业默认，已生效">
+              <span class="sadm-val">
+                <template v-if="subActive">
+                  <template v-if="(cfg.websearchLimitPerUser ?? 20) === -1">每人 <b>不限</b></template>
+                  <template v-else-if="(cfg.websearchLimitPerUser ?? 20) === 0">每人 <b class="q-stopped">已关停</b></template>
+                  <template v-else>每人 {{ cfg.websearchLimitPerUser ?? 20 }} 次</template>
+                </template>
+                <template v-else>
+                  <template v-if="(cfg.websearchLimitPerUser ?? 20) === -1">每人 <b>不限</b></template>
+                  <template v-else-if="(cfg.websearchLimitPerUser ?? 20) === 0">每人 <b class="q-stopped">已关停</b></template>
+                  <template v-else>每人 {{ cfg.websearchLimitPerUser ?? 20 }} 次</template>
+                </template>
+              </span>
+            </SettingRow>
             <!-- 题3：人民币符号紧贴数字（本页原「¥ 50.00 / ¥1.02」两套写法并存） -->
-            <el-descriptions-item label="租户日预算">¥{{ Number(cfg.dailyBudgetAmount).toFixed(2) }} / 天</el-descriptions-item>
+            <SettingRow title="租户日预算" desc="超过后当天不再放行新的对话">
+              <span class="sadm-val">¥{{ Number(cfg.dailyBudgetAmount).toFixed(2) }} / 天</span>
+            </SettingRow>
             <!-- 批A-1（2026-10-22 拍板 Q1/Q3）：自动压缩阈值改为只读派生值——按默认模型
                  上下文窗口自动算（窗口 − 输出预留 − 缓冲），管理页不再手改；用户侧也无手动入口 -->
-            <el-descriptions-item label="自动压缩">
-              <div class="cell-flex">
-                <span class="cell-note">
-                  到 {{ fmtK(compactionPolicy.triggerTokens) }} tokens 自动打包前文（按默认模型窗口
-                  {{ fmtK(compactionPolicy.contextWindow) }} 自动算<template v-if="!compactionPolicy.derived">
-                    · 未解析到模型，按 20 万兜底</template>）
-                </span>
-                <span class="sp" />
-                <el-tooltip
-                  placement="top"
-                  content="触发线 = 模型上下文窗口 − 模型输出额度（最多留 2.1 万）− 1.3 万缓冲。换个上下文更大的模型，触发线自动跟着变；对用户完全自动，无需手动操作。"
-                >
-                  <span class="hint-dot">ⓘ</span>
-                </el-tooltip>
-              </div>
-            </el-descriptions-item>
-            <el-descriptions-item label="长期记忆">
-              <!-- 二站④ AU-53：开关真打通——save_memory 工具+逐轮注入+记忆页真数据同此开关 -->
-              <div class="cell-flex">
-                <el-switch v-model="memoryOn" :loading="saving" @change="onMemoryToggle" />
-                <span class="cell-note">{{ memoryOn ? '已开启，用户偏好跨会话生效' : '未开启' }}</span>
-                <span class="sp" />
-                <el-tooltip placement="top" content="开启后用户偏好跨会话生效；各人可在「AI 助手记忆」页查看和删除自己的记忆。">
-                  <span class="hint-dot">ⓘ</span>
-                </el-tooltip>
-              </div>
-            </el-descriptions-item>
+            <SettingRow title="自动压缩" desc="按默认模型窗口自动算，对用户完全自动">
+              <span class="sadm-val rt-inline-text">
+                到 {{ fmtK(compactionPolicy.triggerTokens) }} tokens 自动打包前文（窗口 {{ fmtK(compactionPolicy.contextWindow) }}<template
+                  v-if="!compactionPolicy.derived"
+                  > · 未解析到模型，按 20 万兜底</template
+                >）
+              </span>
+              <el-tooltip
+                placement="top"
+                content="触发线 = 模型上下文窗口 − 模型输出额度（最多留 2.1 万）− 1.3 万缓冲。换个上下文更大的模型，触发线自动跟着变；对用户完全自动，无需手动操作。"
+              >
+                <span class="hint-dot">ⓘ</span>
+              </el-tooltip>
+            </SettingRow>
+            <SettingRow title="长期记忆" desc="开启后用户偏好跨会话生效；各人可在「记忆」页查看和删除自己的记忆">
+              <el-switch v-model="memoryOn" :loading="saving" @change="onMemoryToggle" />
+              <span class="sadm-val">{{ memoryOn ? '已开启' : '未开启' }}</span>
+            </SettingRow>
             <!-- 五需求批 R4b / Q7-C：每日摘要——08:00 给发布人推未交摘要通知（复用站内通知+SSE） -->
-            <el-descriptions-item label="每日摘要">
-              <div class="cell-flex">
-                <el-switch v-model="digestOn" :loading="saving" @change="onDigestToggle" />
-                <span class="cell-note">{{ digestOn ? '每天 08:00 给发布人推送未交摘要' : '未开启' }}</span>
-                <span class="sp" />
-                <el-tooltip
-                  placement="top"
-                  content="开启后每天早上 8 点给有进行中任务的发布人发一条站内摘要（谁还没交、离截止还有多久），安静日不打扰；可在通知中心查看。"
-                >
-                  <span class="hint-dot">ⓘ</span>
-                </el-tooltip>
-              </div>
-            </el-descriptions-item>
-            <el-descriptions-item label="钱包余额">{{ walletTxt }}</el-descriptions-item>
+            <SettingRow title="每日摘要" desc="每天 08:00 给有进行中任务的发布人推送未交摘要；安静日不打扰">
+              <el-switch v-model="digestOn" :loading="saving" @change="onDigestToggle" />
+              <span class="sadm-val">{{ digestOn ? '已开启' : '未开启' }}</span>
+            </SettingRow>
+            <SettingRow title="钱包余额" desc="本租户当前可用余额">
+              <span class="sadm-val">{{ walletTxt }}</span>
+            </SettingRow>
             <!-- N3 2026-10-23：每租户只认自己的搜索密钥；未配置=本租户联网搜索不可用（平台兜底已删） -->
-            <el-descriptions-item label="联网搜索">
-              <div class="cell-flex">
-                <el-tag size="small" :type="wsState.configured ? 'success' : 'info'">
-                  {{ wsState.configured ? '● 已启用' : '○ 未配置' }}
-                </el-tag>
-                <span class="cell-note ws-key">{{ wsState.configured ? wsState.maskedKey : '本租户未配置搜索密钥，联网搜索不可用' }}</span>
-                <el-button link type="primary" size="small" :loading="wsTesting" :disabled="!wsState.configured" @click="onWsTest">测试连通</el-button>
-                <el-button v-hasPermi="['system:config:edit']" link type="primary" size="small" @click="wsReplace.open = true">替换密钥</el-button>
-                <span v-if="wsTestMsg" class="cell-note" :class="{ 'ws-fail': !wsTestOk }">{{ wsTestMsg }}</span>
-              </div>
-              <div class="cell-flex" style="margin-top: 4px">
-                <span class="cell-note">每个租户使用自己的博查密钥；未配置时该租户的联网搜索工具不可用，也不会计费。</span>
-              </div>
-            </el-descriptions-item>
-            <el-descriptions-item label="消费方式">
-              <!-- 用户反馈(1014)：原「服务码价目」是死文案不随消费方式开关变——复用 getAssistantStatus.billingMode 动态显示当前租户是哪种 -->
-              <div class="cell-flex">
-                <el-tag size="small" :type="billingMode === 'credits' ? 'primary' : 'info'">
-                  {{ billingMode === 'credits' ? '积分订阅' : '钱包按量' }}
-                </el-tag>
-                <span class="cell-note"
-                  >{{ billingMode === 'credits' ? '对话扣积分不扣钱包' : '对话按实际用量扣钱包（元）' }} · 切换与明细见计费中心</span
-                >
-              </div>
-            </el-descriptions-item>
-          </el-descriptions>
-        </el-card>
-        </section>
+            <SettingRow title="联网搜索" desc="每个租户使用自己的博查密钥；未配置时该租户的联网搜索工具不可用，也不会计费">
+              <el-tag size="small" :type="wsState.configured ? 'success' : 'info'">
+                {{ wsState.configured ? '● 已启用' : '○ 未配置' }}
+              </el-tag>
+              <span class="cell-note ws-key">{{ wsState.configured ? wsState.maskedKey : '本租户未配置搜索密钥' }}</span>
+              <el-button link type="primary" size="small" :loading="wsTesting" :disabled="!wsState.configured" @click="onWsTest">测试连通</el-button>
+              <el-button v-hasPermi="['system:config:edit']" link type="primary" size="small" @click="wsReplace.open = true">替换密钥</el-button>
+              <span v-if="wsTestMsg" class="cell-note" :class="{ 'ws-fail': !wsTestOk }">{{ wsTestMsg }}</span>
+            </SettingRow>
+            <SettingRow title="消费方式" desc="切换与明细见计费中心">
+              <el-tag size="small" :type="billingMode === 'credits' ? 'primary' : 'info'">
+                {{ billingMode === 'credits' ? '积分订阅' : '钱包按量' }}
+              </el-tag>
+              <span class="sadm-val">{{ billingMode === 'credits' ? '对话扣积分不扣钱包' : '对话按实际用量扣钱包（元）' }}</span>
+            </SettingRow>
+            <!-- 板 B3：危险操作单独一行，不和开关并排 -->
+            <SettingRow danger title="停用助手" desc="停用前会再弹一次确认；停用后所有用户立刻不可用">
+              <el-button type="danger" plain size="small" :disabled="!cfg.enabled" @click="openDisable">立即停用</el-button>
+            </SettingRow>
+          </div>
+        </SectionCard>
 
         <section class="adm-sec">
           <div class="sec-head">
@@ -1381,9 +1339,25 @@
         </section>
       </div>
 
-      <!-- ============ 运营：审计 + 反馈 + 运行记录 + 公告 ============ -->
+      <!-- ============ 运营：四张表一次看一张（板 B7：页内子标签 + 计数） ============ -->
       <div v-show="tab === 'ops'" v-if="canConfig || canFeedback" class="adm-pane">
-        <section v-if="canConfig" class="adm-sec">
+        <div class="ops-tabs" role="tablist" aria-label="运营与审计子页">
+          <button
+            v-for="t in opsTabs"
+            :key="t.key"
+            type="button"
+            role="tab"
+            class="ops-tab"
+            :class="{ on: opsTab === t.key }"
+            :aria-selected="opsTab === t.key"
+            @click="opsTab = t.key"
+          >
+            {{ t.label }}
+            <span v-if="t.count > 0 || opsTab === t.key" class="ops-tab-cnt">{{ t.count }}</span>
+          </button>
+        </div>
+
+        <section v-if="canConfig && opsTab === 'audit'" class="adm-sec">
           <div class="sec-head">
             <div class="sec-ttl">
               <b>工具调用日志</b>
@@ -1444,7 +1418,7 @@
           </el-card>
         </section>
 
-        <section v-if="canFeedback" class="adm-sec">
+        <section v-if="canFeedback && opsTab === 'feedback'" class="adm-sec">
           <div class="sec-head">
             <div class="sec-ttl">
               <b>错答反馈</b>
@@ -1515,7 +1489,7 @@
         </el-card>
         </section>
 
-        <section v-if="canConfig" class="adm-sec">
+        <section v-if="canConfig && opsTab === 'log'" class="adm-sec">
           <div class="sec-head">
             <div class="sec-ttl"><b>运行记录</b></div>
             <span class="sec-note">AI 替用户执行过的动作账本（只读）</span>
@@ -1592,7 +1566,7 @@
         </el-card>
         </section>
 
-        <section v-if="canConfig" class="adm-sec">
+        <section v-if="canConfig && opsTab === 'ann'" class="adm-sec">
           <div class="sec-head">
             <div class="sec-ttl"><b>助手公告</b></div>
             <span class="sec-note">发布后用户打开助手即见顶部横幅；同一时刻只显示最新一条</span>
@@ -1646,6 +1620,7 @@
         </section>
       </div>
     </div>
+    </AdminShell>
 
     <!-- ===== 能力抽屉：一行的全部信息 + 唯一的改档入口（技术名只在这里出现） ===== -->
     <el-drawer v-model="capDetailOpen" size="480px" append-to-body class="cap-detail-drawer" :with-header="false">
@@ -1837,8 +1812,9 @@
       </template>
     </el-dialog>
 
-    <!-- 批6(Q13): 能力覆盖弹窗——三模板(三档可调/仅开·关/不支持), 只影响本租户, 官方 seed 升级不冲掉 -->
-    <el-dialog v-model="ovDialog" title="覆盖该模型的能力映射" width="640px" append-to-body class="ov-dialog">
+    <!-- 批6(Q13): 能力覆盖弹窗——三模板(三档可调/仅开·关/不支持), 只影响本租户, 官方 seed 升级不冲掉
+         2026-12-12：宽度 640→760（全站在用的宽档）——补丁预览的 JSON 一行放得下，不用横向滚 -->
+    <el-dialog v-model="ovDialog" title="覆盖该模型的能力映射" width="760px" append-to-body class="ov-dialog">
       <el-alert type="info" :closable="false" show-icon class="ov-alert">
         <template #title>只影响本租户；「恢复官方」可随时回到官方目录。覆盖的是模型事实（有哪些档），用户选哪档仍由聊天输入条决定。</template>
       </el-alert>
@@ -1878,6 +1854,43 @@
           </div>
           <div class="field-hint">用户看到的「快速 / 平衡 / 深入」分别落到哪个原生档；留空=输入条不显示该档</div>
         </el-form-item>
+        <!-- 2026-12-12 option-map 补丁（照 ZCode reasoningLevel.map）：默认折叠，留空=按能力类型自动合成 -->
+        <div v-if="ovForm.tierKind !== 'NONE'" class="om-block">
+          <el-collapse v-model="ovPatchOpen" class="om-collapse">
+            <el-collapse-item name="patch">
+              <template #title>
+                <span class="om-title">请求体补丁（高级）</span>
+                <span class="om-title-note">留空 = 自动合成</span>
+              </template>
+              <el-input
+                v-model="ovForm.optionMap"
+                type="textarea"
+                :rows="2"
+                class="om-input"
+                placeholder='例：reasoningLevel == "disabled" ? {"thinking":{"type":"disabled"}} : {"thinking":{"type":"enabled"},"reasoning_effort":reasoningLevel}'
+              />
+              <div class="field-hint">
+                变量只有 <code>reasoningLevel</code>（该模型当前档的原生值）。可用：字符串 / 数字 / true·false / 对象·数组，以及
+                == != ! &amp;&amp; || ? : 和括号。留空按能力类型自动合成（三档可调→<code>reasoning_effort</code>；仅开·关→<code>thinking.type</code>）。预览只作参考，保存时服务端会再校验一次。
+              </div>
+              <div class="om-actions">
+                <el-button size="small" :loading="ovPreviewLoading" @click="onPreviewPatch">预览三档</el-button>
+                <span v-if="ovPatchPreview && !ovPatchPreview.ok" class="om-error">
+                  表达式不合法<template v-if="ovPatchPreview.errorOffset != null"
+                    >（第 {{ ovPatchPreview.errorOffset + 1 }} 个字符起）</template
+                  >：{{ ovPatchPreview.error }}
+                </span>
+              </div>
+              <div v-if="ovPatchPreview && ovPatchPreview.ok" class="om-preview">
+                <div v-for="t in SEM_KEYS" :key="t.key" class="om-line">
+                  <span class="om-tier">{{ t.label }}</span>
+                  <span class="om-native">→ {{ ovForm.semanticMap[t.key] || '未映射' }}</span>
+                  <code class="om-json">{{ fmtPatch(ovPatchPreview.previews[t.key]) }}</code>
+                </div>
+              </div>
+            </el-collapse-item>
+          </el-collapse>
+        </div>
         <!-- 业务批3-①(Q2A)：支持输入三勾选框——文本恒支持固定展示不可取消（ZCode 高级设置同款口径） -->
         <el-form-item label="支持输入">
           <div class="supports-row">
@@ -2073,6 +2086,8 @@ import {
   type AssistantHealthReport
 } from '@/api/smartdock/assistant';
 import { getWorkspaceAdminInfo, type WorkspaceAdminInfoVo } from '@/api/smartdock/assistant/workspaceFile';
+// 板 Q1 配套：文档转换从侧栏移进「管理 → 运行与存储」，这里只读摘要 + 跳原页面（权限 smartdock:conversion:view）
+import { getConversionOverview, type ConversionAdminVo } from '@/api/smartdock/assistant/conversion';
 import { checkRuntime, getRuntime, toggleRuntime, type RuntimeVo } from '@/api/smartdock/assistant/runtime';
 import { formatBytes } from '@/components/Assistant/fileCard';
 import { listTenantWallet } from '@/api/smartdock/tenant-wallet';
@@ -2087,6 +2102,7 @@ import {
   getAiConfig,
   matchAiCapability,
   overrideAiCapability,
+  previewAiOptionMap,
   resetAiCapability,
   saveAssistantModelSettingPost,
   testAiConfig,
@@ -2104,27 +2120,40 @@ import { computeCreditTiers, creditTierFormulaText } from './creditTier';
 import { runtimeHintCopy } from './runtimeHint';
 // 运行环境页两种布局共用的纯函数（路线判定 / 行首字形 / 加固三态 / 三句话案）：逐字钉单测（runtimePane.test.ts）
 import { hardeningGlyph, isStaleResult, paneHardeningSub, paneHeadNote, paneMode, paneSwitchNote, rowGlyph } from './runtimePane';
+import SectionCard from './components/SectionCard.vue';
+import SettingRow from './components/SettingRow.vue';
+import AdminShell from './components/AdminShell.vue';
+import AdminNav, { type AdminNavItem } from './components/AdminNav.vue';
+import StatusPill from './components/StatusPill.vue';
+import StatTile from './components/StatTile.vue';
+import { hardeningGroups, runtimeCountsText, runtimeStateView } from './runtimeState';
+import { resolveAdminTab } from './tabAlias';
 
 const userStore = useUserStore();
 const router = useRouter();
 /** 题2：窄屏收起低价值列/放开内层限高都用它（760 是拍板口径，与壳层 992 断点各管一段） */
 const isNarrow = useMediaQuery('(max-width: 760px)');
 
-/** 四段导航：总览 / 能力 / 规则 / 运营（原 8 个平铺页签，同类项合一）；文件=写文件批加的会话文件页 */
+/** 五项导航：总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计（板 B1/B8） */
 const route = useRoute();
-const TAB_KEYS = ['overview', 'caps', 'rules', 'files', 'runtime', 'ops'] as const;
-const qTab = String(route.query.tab ?? '');
-const tab = ref((TAB_KEYS as readonly string[]).includes(qTab) ? qTab : 'overview');
-// 2026-12-11 审查 P2-8：同页内改 ?tab=（能力中心「去管理台调开关」等）也要切页签，
+/** 旧 ?tab=files 仍可用：转到「运行与存储」并滚到「会话文件」一节（板 B4，见 tabAlias.ts） */
+const initialTarget = resolveAdminTab(route.query.tab);
+const tab = ref<string>(initialTarget.tab);
+if (initialTarget.section === 'storage') setTimeout(scrollToStorage, 800);
+function scrollToStorage() {
+  document.getElementById('adm-storage')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+// 2026-12-11 审查 P2-8：同页内改 ?tab=（能力中心「去「管理」调开关」等）也要切页签，
 // 不能只在 setup 读一次地址。
 watch(
   () => route.query.tab,
   (v) => {
-    const k = String(v ?? '');
-    if ((TAB_KEYS as readonly string[]).includes(k) && k !== tab.value) {
-      tab.value = k;
-      onTabChange(k);
+    const target = resolveAdminTab(v);
+    if (target.tab !== tab.value) {
+      tab.value = target.tab;
+      onTabChange(target.tab);
     }
+    if (target.section === 'storage') setTimeout(scrollToStorage, 300);
   }
 );
 /** 写文件 Q8：管理页「会话文件」页签（五行全部来自后端现算） */
@@ -2146,11 +2175,76 @@ async function loadWorkspaceInfo() {
     wsLoading.value = false;
   }
 }
+/** 板 Q1 配套：文档转换摘要（菜单 11997 已隐藏，权限仍只授超管；页面/路由不动） */
+const canConversion = computed(() => checkPermi(['smartdock:conversion:view']));
+const cvOv = ref<ConversionAdminVo | null>(null);
+const cvLoading = ref(false);
+const cvError = ref('');
+const cvTone = computed<'ok' | 'warn' | 'bad' | 'muted' | 'info'>(() => {
+  const s = cvOv.value?.status;
+  if (s === 'RUNNING') return 'ok';
+  if (s === 'PAUSED' || s === 'SLOW' || s === 'NO_WORKER') return 'warn';
+  if (s === 'DISABLED') return 'muted';
+  return 'info';
+});
+async function loadConversionOverview() {
+  if (!canConversion.value || cvLoading.value) {
+    return;
+  }
+  cvLoading.value = true;
+  cvError.value = '';
+  try {
+    cvOv.value = await getConversionOverview();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '';
+    cvError.value = `转换池没读到${msg ? `：${msg}` : ''}`;
+  } finally {
+    cvLoading.value = false;
+  }
+}
+function openConversionPage() {
+  void router.push('/ai/assistant-conversion');
+}
+// 只在真正切到「运行与存储」时拉一次；?tab=runtime 直达也覆盖（immediate）
+watch(
+  () => tab.value,
+  (t) => {
+    if (t === 'runtime' && canConversion.value) void loadConversionOverview();
+  },
+  { immediate: true }
+);
 /** 权限闸（模板里多处复用，集中成 computed 避免逐处 checkPermi） */
 const canConfig = computed(() => checkPermi(['smartdock:assistant:config']));
 const canFeedback = computed(() => checkPermi(['smartdock:assistant:feedback:query']));
 /** 运行环境页签只授超级管理员（菜单 11996 只给角色 1；租户管理员既看不到也调不通） */
 const canRuntime = computed(() => checkPermi(['smartdock:assistant:runtime']));
+/** 批 1A：五项页签（板 B1）；Q2-1 从左导轨改到顶栏，tab 仍用旧 key，可见性与旧页签权限分支一一对应 */
+const navItems = computed<AdminNavItem[]>(() => {
+  const items: AdminNavItem[] = [{ key: 'overview', label: '总览' }];
+  if (canConfig.value) {
+    items.push({ key: 'caps', label: '能力与权限' });
+    items.push({ key: 'rules', label: '规则与预算' });
+  }
+  // 运行与存储：超管看检测 + 存储；只有配置权的人也能看存储（板 B4 并入时的权限口径）
+  if (canRuntime.value || canConfig.value) {
+    items.push({ key: 'runtime', label: '运行与存储' });
+  }
+  if (canConfig.value || canFeedback.value) {
+    items.push({ key: 'ops', label: '运营与审计' });
+  }
+  return items;
+});
+/** 运营页内子标签（板 B7）：四张表一次只看一张，标签上带计数 */
+type OpsTabKey = 'audit' | 'feedback' | 'log' | 'ann';
+const opsTab = ref<OpsTabKey>(canConfig.value ? 'audit' : 'feedback');
+const opsTabs = computed<Array<{ key: OpsTabKey; label: string; count: number }>>(() => {
+  const out: Array<{ key: OpsTabKey; label: string; count: number }> = [];
+  if (canConfig.value) out.push({ key: 'audit', label: '工具调用', count: auditStats.value.real });
+  if (canFeedback.value) out.push({ key: 'feedback', label: '错答反馈', count: fbTotal.value });
+  if (canConfig.value) out.push({ key: 'log', label: '运行记录', count: logTotal.value });
+  if (canConfig.value) out.push({ key: 'ann', label: '助手公告', count: annRows.value.length });
+  return out;
+});
 const loading = ref(false);
 const saving = ref(false);
 const cfg = ref<AssistantEffectiveConfig>({
@@ -2686,6 +2780,8 @@ interface CapVo {
   tierKind: 'TIERS' | 'SWITCH' | 'NONE';
   tierValues: string[];
   semanticMap: Record<string, string>;
+  /** 2026-12-12 补丁表达式（照 ZCode reasoningLevel.map）；空=后端按能力类型自动合成 */
+  optionMap?: string | null;
   contextWindow: number | null;
   /** 批C C2：最大输出 + 输入类型（目录透出） */
   maxOutputTokens?: number | null;
@@ -2810,11 +2906,66 @@ const ovForm = reactive({
   tierKind: 'SWITCH' as 'TIERS' | 'SWITCH' | 'NONE',
   tierValues: [] as string[],
   semanticMap: {} as Record<string, string | undefined>,
+  /** 2026-12-12 补丁表达式；留空=后端从该模型 SEED 行继承，继承不到按能力类型自动合成 */
+  optionMap: '',
   contextWindow: undefined as number | undefined,
   maxOutputTokens: undefined as number | undefined,
   /** 业务批3-①(Q2A)：支持输入三勾选（回显当前生效值，保存时恒定提交——见下方 P1 回修注释） */
   supports: { image: false, video: false, audio: false }
 });
+
+/* ===== 2026-12-12 option-map：折叠区默认收起 + 保存前三档预览 ===== */
+interface OvPatchPreview {
+  ok: boolean;
+  error?: string | null;
+  errorOffset?: number | null;
+  previews: Record<string, Record<string, unknown>>;
+}
+const ovPatchOpen = ref<string[]>([]);
+const ovPreviewLoading = ref(false);
+const ovPatchPreview = ref<OvPatchPreview | null>(null);
+/** 预览结果对应哪段表达式文本：保存时只拦"当前文本确实算过且不合法"，不拿旧结果误伤 */
+const ovPreviewFor = ref('');
+
+/** 预览行显示：算不出补丁（该档未映射）时说清楚，别显示成空对象 */
+function fmtPatch(p?: Record<string, unknown>) {
+  return p ? JSON.stringify(p) : '该档未映射（不发参数）';
+}
+
+/** 弹窗里当前有效的语义映射（去空值；保存与预览共用同一份） */
+function ovSemanticMap(): Record<string, string> {
+  const sem: Record<string, string> = {};
+  for (const s of SEM_KEYS) {
+    const v = ovForm.semanticMap[s.key];
+    if (v) sem[s.key] = v;
+  }
+  return sem;
+}
+
+async function onPreviewPatch() {
+  const sem = ovSemanticMap();
+  if (!Object.keys(sem).length) {
+    ElMessage.info('先在上面填「语义档映射」，再预览');
+    return;
+  }
+  const text = ovForm.optionMap.trim();
+  ovPreviewLoading.value = true;
+  try {
+    const res = (await previewAiOptionMap({
+      tierKind: ovForm.tierKind,
+      semanticMap: sem,
+      optionMap: text
+    })) as unknown as { data?: OvPatchPreview };
+    ovPatchPreview.value = res?.data ?? { ok: false, error: '服务端没有返回预览结果', previews: {} };
+    ovPreviewFor.value = text;
+  } catch (e) {
+    ovPatchPreview.value = { ok: false, error: (e as { msg?: string })?.msg || '预览请求失败', previews: {} };
+    ovPreviewFor.value = text;
+  } finally {
+    ovPreviewLoading.value = false;
+  }
+}
+
 /** 三席审查 P1 回修（2026-10-12）：支持输入三勾选恒定提交当前回显值——回显=当前生效值
  *  （MANUAL 优先、无 MANUAL 时=SEED 值），所见即所存；不再做"未碰勾选=不发字段"的条件提交，
  *  否则租户显式覆盖会在下一次只改其它字段的保存中被 SEED 值静默重算 */
@@ -3135,9 +3286,14 @@ function openOverride() {
   ovForm.tierKind = cap.tierKind;
   ovForm.tierValues = [...(cap.tierValues ?? [])];
   ovForm.semanticMap = { ...(cap.semanticMap ?? {}) };
+  ovForm.optionMap = cap.optionMap ?? '';
   ovForm.contextWindow = cap.contextWindow ?? undefined;
   ovForm.maxOutputTokens = cap.maxOutputTokens ?? undefined;
   ovForm.supports = { image: !!cap.supportsImage, video: !!cap.supportsVideo, audio: !!cap.supportsAudio };
+  // 补丁区每次打开都收起 + 清掉上次预览（避免旧结果配新映射误导）
+  ovPatchOpen.value = [];
+  ovPatchPreview.value = null;
+  ovPreviewFor.value = '';
   resetSemBase();
   ovDialog.value = true;
 }
@@ -3155,6 +3311,8 @@ function onTemplateChange(kind: 'TIERS' | 'SWITCH' | 'NONE') {
     ovForm.semanticMap = {};
   }
   // 模板自带整套合法映射，属程序性改动——抑制一次联动提示并重置基准
+  ovPatchPreview.value = null;
+  ovPreviewFor.value = '';
   resetSemBase();
 }
 
@@ -3163,19 +3321,23 @@ async function onSaveOverride() {
     ElMessage.warning('请先填原生档位（或选择「不支持思考」）');
     return;
   }
+  const patchText = ovForm.optionMap.trim();
+  // 只拦"当前这段文本确实预览过且不合法"；没预览过的交给服务端校验（服务端错误带字符位置）
+  if (patchText && ovPatchPreview.value && !ovPatchPreview.value.ok && ovPreviewFor.value === patchText) {
+    ElMessage.warning('补丁表达式不合法，按「预览三档」里的提示改掉再保存');
+    return;
+  }
   savingModel.value = true;
   try {
-    const sem: Record<string, string> = {};
-    for (const s of SEM_KEYS) {
-      const v = ovForm.semanticMap[s.key];
-      if (v) sem[s.key] = v;
-    }
+    const sem = ovSemanticMap();
     await overrideAiCapability({
       provider: ovForm.provider,
       modelName: ovForm.modelName,
       tierKind: ovForm.tierKind,
       tierValues: ovForm.tierKind === 'NONE' ? [] : ovForm.tierValues,
       semanticMap: ovForm.tierKind === 'NONE' ? {} : sem,
+      // 留空 = 后端从 SEED 行继承；NONE 行没有思考参数，不发表达式
+      optionMap: ovForm.tierKind === 'NONE' ? '' : patchText,
       contextWindow: ovForm.contextWindow ?? null,
       maxOutputTokens: ovForm.maxOutputTokens ?? null,
       // P1 回修：三列恒定提交回显值（回显=当前生效值），不再条件展开
@@ -3414,6 +3576,8 @@ const rtLastCheckShort = computed(() => {
  * 不能当成刚测的——标签改标「上次检测于 …」，下面加一条说明。
  */
 const rtStale = ref(false);
+/** 读失败（板 B2 六态之一）：后端停了 / 网络断了要单独出「读取失败」卡，不能拿旧结果冒充 */
+const rtError = ref(false);
 /** 三步全过：全过时「没装 Docker？」整块收起（波 A 第 10 件） */
 const rtAllOk = computed(() => !!rt.value && rt.value.steps.length === 3 && rt.value.steps.every((s) => s.ok));
 /**
@@ -3423,11 +3587,25 @@ const rtAllOk = computed(() => !!rt.value && rt.value.steps.length === 3 && rt.v
 const rtHintCopy = computed(() => runtimeHintCopy(rt.value?.hintKind));
 /** 方框里和「复制」给的内容：后端单独下发的要加的那几行。只有旧后端（没这个字段）才退回整段说明——新前端配旧后端的过渡 */
 const rtHintLines = computed(() => rt.value?.hintLines || rt.value?.hint || '');
-const rtTone = computed(() => {
-  if (!rt.value || rtStale.value) return 'info';
-  if (rt.value.ready) return 'success';
-  return rt.value.status === 'UNAVAILABLE' ? 'danger' : 'info';
+/** 六态映射（板 B2）：没数据 / 检测中 / 可用 / 不可用 / 旧结论 / 读取失败 */
+const rtState = computed(() =>
+  runtimeStateView(rt.value, {
+    loading: rtLoading.value,
+    error: rtError.value,
+    stale: rtStale.value,
+    lastCheckShort: rtLastCheckShort.value
+  })
+);
+/** 状态头一句话：有结果就用路线页头说明；没结果时说在读 / 读失败 */
+const rtTopNote = computed(() => {
+  if (rt.value) return rtHeadNote.value;
+  return rtError.value ? '读取失败——点「重新检测」再试一次。' : '正在读取检测结果…';
 });
+const rtCountsText = computed(() => runtimeCountsText(rt.value, rtPane.value === 'sandbox' ? 'sandbox' : 'legacy'));
+/** 加固清单按三态分组（没过 / 没测 / 已通过），没测的不冒充通过 */
+const rtHardGroups = computed(() => hardeningGroups(rt.value?.hardening));
+/** 折叠日志里的原始返回：排障时展开看，不默认占首屏 */
+const rtRawJson = computed(() => (rt.value ? JSON.stringify(rt.value, null, 2) : ''));
 /**
  * 两种布局由后端下发的 route 决定（20261208-runenv 裁定 11）：sandbox = 两栏新布局（照 m1a / m9a），
  * local / 旧后端没这个字段 = 现有布局，前端不在本地猜。
@@ -3455,6 +3633,7 @@ async function loadRuntime(recheck = false) {
   try {
     rt.value = recheck ? await checkRuntime() : await getRuntime();
     rtOn.value = rt.value.enabled;
+    rtError.value = false;
     // 本进程测过（runId 非空）才是刚测的；后端重启后还没测过 → 标「上次检测于 …」
     rtStale.value = isStaleResult(rt.value);
     if (recheck) {
@@ -3463,6 +3642,7 @@ async function loadRuntime(recheck = false) {
   } catch {
     // 读不到就留着上一次的结果，页面不弹红条（管理页自处理）——
     // 但必须标成「不是刚测的」：后端停了还显示上一次的「全过」，用户会按错信息操作（波 A 第 36 件）
+    rtError.value = true;
     rtStale.value = true;
   } finally {
     rtLoading.value = false;
@@ -4071,7 +4251,7 @@ const CAP_DESC: Record<string, string> = {
   read_attachment: '读当前会话里用户上传的附件内容（只读自己会话的文件）。',
   submit_plan: '把要做的事列成一张计划卡给用户确认，没有副作用。',
   todo_write: '维护本次会话的任务清单（整表替换式），用户在侧栏能看到进度。',
-  save_memory: '把用户偏好写成长期记忆，跨会话保留；用户可在「AI 助手记忆」页删除。',
+  save_memory: '把用户偏好写成长期记忆，跨会话保留；用户可在「记忆」页删除。',
   ask_user: '拿不准需求时弹一张选择题卡（最多 4 题、每题 2-4 个选项），用户选完再继续，不写入任何数据。',
   // 写文件总板 v1.2（2026-12-05）Q3-2：读三件是官方底座上的薄壳，read_file 不再只是「回读归档」
   read_file: '读本会话文件夹里的文本文件（自己写的文件和被归档的超长结果都用它），只读，长文件可以分段读。',
@@ -4252,11 +4432,10 @@ onMounted(() => {
 /** 四段导航的懒加载（总览首屏已带齐数字/健康/能力快照，其余段进到才拉）。
  *  三审 P1：按各段权限分别收口——单一权限角色进段不该对无权端点连发请求（每条 403 都会弹通知）。 */
 function onTabChange(name: string | number) {
-  if (name === 'files') {
-    if (!wsInfo.value) void loadWorkspaceInfo();
-  }
-  if (name === 'runtime' && canRuntime.value && !rt.value) {
-    void loadRuntime();
+  if (name === 'runtime') {
+    // 存储节对所有配置管理员都出；检测只给超管（板 B4）
+    if (canConfig.value && !wsInfo.value) void loadWorkspaceInfo();
+    if (canRuntime.value && !rt.value) void loadRuntime();
   }
   if (name === 'caps' && canConfig.value) {
     if (tgRows.value.length === 0 && !tgLoading.value) void loadToolGate();
@@ -4642,7 +4821,7 @@ async function upsertSysConfig(configKey: string, configValue: string, configNam
   if (row) {
     await updateConfig({ ...row, configValue });
   } else {
-    await addConfig({ configName, configKey, configValue, configType: 'Y', remark: 'AI 助手管理页写入' } as never);
+    await addConfig({ configName, configKey, configValue, configType: 'Y', remark: '管理页写入' } as never);
   }
 }
 
@@ -4688,6 +4867,15 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
+/* 批 0：设置行右值（文件节先用；值允许换行，窄屏不撑破） */
+.sadm-val {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--dcs-text-secondary);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
 /* AI 缺口批 Q11：公告发布行——单行排布（标题/样式/正文/发布钮），窄屏自然换行 */
 .ann-form {
   display: flex;
@@ -5299,6 +5487,70 @@ onMounted(() => {
   .ov-alert {
     margin-bottom: 12px;
   }
+  /* 2026-12-12 请求体补丁（默认折叠）：标题两段 + 等宽输入 + 三档预览 */
+  .om-block {
+    margin-bottom: 14px;
+
+    .om-collapse {
+      border: none;
+      --el-collapse-header-bg-color: var(--el-fill-color-lighter);
+    }
+    .om-title {
+      font-size: 14px;
+      color: var(--dcs-text-primary);
+    }
+    .om-title-note {
+      margin-left: 8px;
+      font-size: 12px;
+      color: var(--dcs-text-placeholder);
+    }
+    .om-input :deep(.el-textarea__inner) {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+    .om-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .om-error {
+      font-size: 12px;
+      color: var(--el-color-danger);
+    }
+    /* 补丁 JSON 是机器格式，折行会把 effort 劈成 "effor/t"；宁可整块横向滚动，也不拆词 */
+    .om-preview {
+      margin-top: 8px;
+      padding: 8px 10px;
+      background: var(--el-fill-color-lighter);
+      border-radius: 8px;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+    .om-line {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 12px;
+      line-height: 1.9;
+      white-space: nowrap;
+    }
+    .om-tier {
+      width: 28px;
+      flex: none;
+      color: var(--dcs-text-regular);
+    }
+    .om-native {
+      flex: none;
+      color: var(--dcs-text-secondary);
+    }
+    .om-json {
+      flex: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+    }
+  }
 }
 
 /* 业务批3-③(#16)：用户额度页签——账号副字/单人覆盖角标/用满标红；限额弹窗同 .ov-dialog 口径 */
@@ -5696,81 +5948,8 @@ onMounted(() => {
 
 /* ===== 四段重构（2026-10-27）：总览 / 能力 / 规则 / 运营 ===== */
 .dcs-as-admin {
-  /* 页头与四段导航同一行——首屏内容起点从 501px 收到 ~130px 以内 */
   padding-top: 10px;
 
-  .adm-bar {
-    display: flex;
-    align-items: center;
-    gap: 20px;
-    flex-wrap: wrap;
-    margin-bottom: 12px;
-    border-bottom: 1px solid var(--el-border-color-light);
-  }
-  .adm-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-
-    b {
-      font-size: 18px;
-      font-weight: 600;
-      color: var(--dcs-text-primary);
-    }
-  }
-  .adm-seg {
-    display: flex;
-    gap: 22px;
-
-    button {
-      position: relative;
-      padding: 6px 0 11px;
-      border: none;
-      background: transparent;
-      font-size: 14px;
-      color: var(--dcs-text-secondary);
-      cursor: pointer;
-
-      &::after {
-        content: '';
-        position: absolute;
-        right: 0;
-        bottom: -1px;
-        left: 0;
-        height: 2px;
-        border-radius: 2px;
-        background: transparent;
-      }
-      &:hover {
-        color: var(--dcs-text-primary);
-      }
-      &.on {
-        color: var(--dcs-text-primary);
-        font-weight: 600;
-
-        &::after {
-          background: var(--el-color-primary);
-        }
-      }
-      /* 波 A 第 2 件（09C）：新页签带「新」小标（11 节展示细节表写了要带） */
-      .adm-new {
-        display: inline-block;
-        margin-left: 5px;
-        padding: 1px 5px;
-        border-radius: 999px;
-        background: var(--el-color-primary-light-9);
-        color: var(--el-color-primary);
-        font-size: 12px;
-        line-height: 1.5;
-        vertical-align: 2px;
-      }
-    }
-  }
-  .adm-sub {
-    margin-left: auto;
-    font-size: 12px;
-    color: var(--dcs-text-secondary);
-  }
   /* 段内小节：不再套第二层页签，用标题把内容分开 */
   .adm-sec {
     margin-bottom: 22px;
@@ -6252,12 +6431,18 @@ onMounted(() => {
   }
   /* 工具栏（丁案）：卡片第一行，位置永远固定 */
   .cap-bar {
+    position: sticky;
+    top: 0;
+    z-index: 4;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-    padding-bottom: 8px;
+    margin: 0 -4px;
+    padding: 8px 4px;
+    background: var(--el-bg-color-overlay);
+    box-shadow: 0 1px 0 var(--el-border-color-lighter);
   }
   .cap-bar-ttl {
     display: flex;
@@ -6293,11 +6478,30 @@ onMounted(() => {
     width: 168px;
   }
 
-  /* 能力清单（2026-11-01 二稿）：两行式设置清单，不做表格——
-     一行只有「勾选 / 名字+条件 / 档位」三块：没有表头、没有风险列、没有详情列、没有本租户列。
-     分组靠留白分，不靠色带；行间不画满宽横线，靠两行文字自己的节奏分条（悬停才给浅底）。 */
+  /* 能力清单（2026-12-12 板 B6）：可搜索的分组表——列头 + 行高 54 + 风险列；
+     扫 25 项、找高危、批量收紧都靠列对齐，卡片网格会丢掉批量与纵向比较。 */
   .cap-tbl {
     margin-top: 2px;
+  }
+  /* 列头：四列与行内一一对应（勾选位留空 / 能力 / 可用范围 / 风险） */
+  .cap-colhead {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) auto 56px;
+    column-gap: 10px;
+    align-items: center;
+    padding: 4px 6px 8px;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+    font-size: 12px;
+    color: var(--dcs-text-secondary);
+  }
+  .cap-colhead .cch-name {
+    grid-column: 2;
+  }
+  .cap-colhead .cch-gate {
+    justify-self: end;
+  }
+  .cap-colhead .cch-risk {
+    justify-self: end;
   }
   /* 2026-11-01 三稿：宽屏两列。分组标题横跨两列，每条「行 + 行内改档」留在自己那一列，
      不用再靠居中留白撑版面；1440 及以下保持单列（二稿版式）。 */
@@ -6309,6 +6513,9 @@ onMounted(() => {
       align-items: start;
     }
     .cap-ghead {
+      grid-column: 1 / -1;
+    }
+    .cap-colhead {
       grid-column: 1 / -1;
     }
     /* 两列后单行只剩 ~620px，长说明允许折两行——宁可行高不均，也不把说明截成半句。
@@ -6351,12 +6558,12 @@ onMounted(() => {
   }
   .cap-row {
     display: grid;
-    grid-template-columns: 22px minmax(0, 1fr) auto;
+    grid-template-columns: 22px minmax(0, 1fr) auto 56px;
     column-gap: 10px;
     align-items: center;
-    min-height: 52px;
+    min-height: 54px;
     margin: 0;
-    padding: 8px 6px;
+    padding: 6px;
     border-radius: 6px;
     cursor: pointer;
     outline: none;
@@ -6461,6 +6668,13 @@ onMounted(() => {
     gap: 2px;
     margin-left: 8px;
     font-variant-numeric: tabular-nums;
+  }
+  /* 风险列（板 B6）：徽章 / 低危圆点，右对齐成一列 */
+  .cap-risk {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
   }
   .gate-btn {
     display: inline-flex;
@@ -7006,6 +7220,50 @@ onMounted(() => {
     border-radius: var(--app-control-radius);
   }
 
+  /* 运营页内子标签（板 B7）：4 张表一次只看一张；计数让「有没有数据」点击前就知道 */
+  .ops-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    padding: 2px 0 10px;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+  .ops-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 1px solid transparent;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    font-size: var(--dcs-font-base);
+    color: var(--dcs-text-secondary);
+    cursor: pointer;
+  }
+  .ops-tab:hover {
+    color: var(--dcs-text-primary);
+    background: var(--el-fill-color-light);
+  }
+  .ops-tab.on {
+    border-color: var(--el-color-primary-light-7);
+    background: var(--el-color-primary-light-9);
+    color: var(--el-color-primary);
+    font-weight: 600;
+  }
+  .ops-tab-cnt {
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--el-fill-color-light);
+    font-size: var(--dcs-font-xs);
+    font-weight: 500;
+    color: var(--dcs-text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .ops-tab.on .ops-tab-cnt {
+    background: var(--el-color-primary-light-8);
+    color: var(--el-color-primary);
+  }
   /* ---- 运营：审计摘要 ---- */
   .audit-sum {
     display: flex;
@@ -7508,17 +7766,6 @@ onMounted(() => {
     flex: 1 1 100% !important;
     width: 100% !important;
   }
-  .dcs-as-admin .adm-bar {
-    gap: 8px;
-  }
-  .dcs-as-admin .adm-sub {
-    display: none;
-  }
-  .dcs-as-admin .adm-seg {
-    width: 100%;
-    gap: 16px;
-    overflow-x: auto;
-  }
   .dcs-as-admin .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
@@ -7534,8 +7781,32 @@ onMounted(() => {
   .dcs-as-admin .pol-grid {
     grid-template-columns: 1fr;
   }
+  /* 板 B6：390 只横滑表格，不把四列挤成一行字——表格自身横向滚动，页面不撑破 */
+  .dcs-as-admin .adm-body,
+  .dcs-as-admin .adm-pane,
+  .dcs-as-admin .adm-sec,
+  .dcs-as-admin .sadm-card {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .dcs-as-admin .cap-tbl {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+  .dcs-as-admin .cap-colhead,
+  .dcs-as-admin .cap-ghead,
+  .dcs-as-admin .cap-item {
+    min-width: 600px;
+  }
+  .dcs-as-admin .cap-colhead {
+    grid-template-columns: 20px minmax(0, 1fr) auto 40px;
+    column-gap: 8px;
+  }
   .dcs-as-admin .cap-row {
-    grid-template-columns: 20px minmax(0, 1fr) auto;
+    grid-template-columns: 20px minmax(0, 1fr) auto 40px;
     column-gap: 8px;
     padding: 10px 8px;
 
@@ -7680,13 +7951,6 @@ onMounted(() => {
   .dcs-as-admin .log-pager :deep(.el-pagination__total),
   .dcs-as-admin .log-pager :deep(.el-pagination__jump) {
     display: none;
-  }
-  /* 页签按钮 28×36 → 44 高（窄屏是手指在点） */
-  .dcs-as-admin .adm-seg button {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    padding: 0 2px;
   }
   /* 反馈统计条：横排三块挤压、标题断行 → 纵向三段 */
   .dcs-as-admin .fb-stats {
@@ -7948,6 +8212,152 @@ onMounted(() => {
   margin-top: 6px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+/* ===== 运行与存储（板 B2/B4，2026-12-12）：状态头 / 检测卡 / 存储 / 折叠日志 ===== */
+.rt-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--dcs-space-lg);
+  flex-wrap: wrap;
+  padding: 0 0 var(--dcs-space-md);
+}
+.rt-top-tx {
+  min-width: 0;
+}
+.rt-top-tx h2 {
+  margin: 0;
+  font-size: var(--dcs-font-2xl);
+  font-weight: 600;
+  color: var(--dcs-text-primary);
+}
+.rt-top-note {
+  margin: 6px 0 0;
+  font-size: var(--dcs-font-base);
+  line-height: 1.6;
+  color: var(--dcs-text-secondary);
+  overflow-wrap: anywhere;
+}
+.rt-top-counts {
+  margin: 6px 0 0;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+/* 板 Q1 配套：运行与存储里的文档转换摘要（只读；原页面/路由不动） */
+.rt-conv {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--dcs-font-base);
+  color: var(--dcs-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.rt-conv b {
+  color: var(--dcs-text-primary);
+  font-weight: 600;
+}
+.rt-conv-bad,
+.rt-conv-bad b {
+  color: var(--el-color-danger);
+}
+.rt-top-right {
+  display: flex;
+  align-items: center;
+  gap: var(--dcs-space-sm);
+  flex-wrap: wrap;
+}
+.rt-noperm {
+  margin: 0;
+  padding: var(--dcs-space-md) 0;
+  font-size: var(--dcs-font-base);
+  line-height: 1.7;
+  color: var(--dcs-text-secondary);
+}
+.rt-wait-txt {
+  margin: 0;
+  padding: 14px 0;
+  font-size: var(--dcs-font-base);
+  color: var(--dcs-text-secondary);
+}
+.rt-last-check {
+  margin: 8px 0 0;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-placeholder);
+}
+.rt-detect-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--dcs-space-md);
+  padding: 14px 0;
+}
+.rt-detect-card {
+  min-width: 0;
+  padding: var(--dcs-space-md);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--dcs-radius-md);
+  background: var(--el-fill-color-lighter);
+}
+.rt-detect-card.ok {
+  border-color: var(--el-color-success-light-5);
+}
+.rt-detect-card.bad {
+  border-color: var(--el-color-danger-light-5);
+  background: var(--el-color-danger-light-9);
+}
+.rt-detect-head {
+  display: flex;
+  align-items: center;
+  gap: var(--dcs-space-sm);
+  flex-wrap: wrap;
+  font-size: var(--dcs-font-base);
+}
+.rt-detect-head b {
+  font-weight: 600;
+  color: var(--dcs-text-primary);
+  overflow-wrap: anywhere;
+}
+.rt-detect-detail {
+  margin: 6px 0 0;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.6;
+  color: var(--dcs-text-secondary);
+  overflow-wrap: anywhere;
+}
+.rt-hard-group + .rt-hard-group {
+  margin-top: var(--dcs-space-md);
+  padding-top: var(--dcs-space-md);
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.rt-log {
+  padding: 13px 0;
+  font-size: var(--dcs-font-xs);
+}
+.rt-log summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--dcs-text-secondary);
+  user-select: none;
+}
+.rt-log pre {
+  max-height: 260px;
+  margin: 10px 0 0;
+  padding: 10px;
+  overflow: auto;
+  background: var(--el-fill-color-light);
+  border-radius: var(--dcs-radius-sm);
+  font-size: var(--dcs-font-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .rt-top {
+    flex-direction: column;
+  }
+  .rt-detect-grid {
+    grid-template-columns: 1fr;
+  }
 }
 /* ===== 沙箱路线两栏布局（20261208-runenv 施工计划 4.4，照模拟界面 m1a / m9a）：安静边框、小标签，不用渐变辉光 ===== */
 /* 页头说明独占一行（m1a：标题行下面一句） */

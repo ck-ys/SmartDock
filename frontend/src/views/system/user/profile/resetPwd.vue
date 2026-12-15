@@ -19,8 +19,10 @@
 <script setup lang="ts">
 import { updateUserPwd } from '@/api/system/user';
 import type { ResetPwdForm } from '@/api/system/user/types';
+import { useUserStore } from '@/store/modules/user';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
+const router = useRouter();
 const pwdRef = ref<ElFormInstance>();
 const user = ref<ResetPwdForm>({
   oldPassword: '',
@@ -62,7 +64,14 @@ const submit = () => {
   pwdRef.value?.validate(async (valid: boolean) => {
     if (valid) {
       await updateUserPwd(user.value.oldPassword, user.value.newPassword);
-      proxy?.$modal.msgSuccess('修改成功');
+      // 平台转向 B5（2026-12-14）：改完密码，「还在用默认密码」的软提示条当场收起
+      const userStore = useUserStore();
+      userStore.defaultPwdPrompt = false;
+      // 改密成功后服务端踢掉该账号全部会话（含当前）：只清本地登录态再回登录页
+      // （不发登出请求：会话已死，调了会先撞 401 弹「登录状态已过期」框）。
+      userStore.clearSession();
+      proxy?.$modal.msgSuccess('密码已更新，请用新密码登录');
+      await router.replace('/login');
     }
   });
 };

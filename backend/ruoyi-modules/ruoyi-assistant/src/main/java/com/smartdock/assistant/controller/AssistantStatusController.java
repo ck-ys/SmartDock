@@ -1,6 +1,7 @@
 package com.smartdock.assistant.controller;
 
 import com.smartdock.assistant.service.AssistantUserQuotaService;
+import com.smartdock.aibilling.service.BillingGate;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.dev33.satoken.annotation.SaCheckPermission;
@@ -11,6 +12,7 @@ import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.query.AssistantStatusContextService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
+import com.smartdock.assistant.support.PlatformAdminResolver;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.vo.WorkspaceAdminInfoVo;
 import com.smartdock.assistant.engine.workspace.WorkspaceJanitor;
@@ -25,6 +27,7 @@ import com.smartdock.assistant.engine.tools.WebSearchTools;
 import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.engine.core.ToolScenePolicy;
 import com.smartdock.assistant.query.ConversationQueryService;
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,6 +37,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -56,6 +60,8 @@ public class AssistantStatusController extends BaseController {
 
     private final AssistantConfigService configService;
     private final AssistantDailyQuota dailyQuota;
+    /** 平台转向 §3.4.5：计费模块闸——关着时状态页给缺省值（额度不生效）并下发 billingEnabled=false */
+    private final BillingGate billingGate;
     /** 7C-1：会话与消息只读（按 thread 取会话 / 最新上下文 tokens / 压缩账单 7C-2 并入） */
     private final ConversationQueryService conversationQueryService;
     private final AssistantUserQuotaService quotaService;
@@ -79,6 +85,8 @@ public class AssistantStatusController extends BaseController {
     private final AssistantStatusContextService statusContextService;
     /** 写文件 Q8（2026-12-04）：/admin/workspace 的存储位置与占用（会话文件夹根） */
     private final io.agentscope.harness.agent.workspace.WorkspaceManager assistantWorkspaceManager;
+    /** 平台管理员判据（账号 1 或部署 owner，与权限/菜单下发同源） */
+    private final PlatformAdminResolver platformAdminResolver;
 
     /**
      * 批3.5·题5（2026-11-03 拍板）：当前登录人最近用过的技能（真值来自 assistant_skill_usage
@@ -189,6 +197,9 @@ public class AssistantStatusController extends BaseController {
     public R<Map<String, Object>> status(@RequestParam(required = false) String threadId) {
         String tenantId = LoginHelper.getTenantId();
         Long userId = LoginHelper.getUserId();
+        // 计费模块关着 = 限额明确旁路（plan §3.4.4）：状态页必须让前端能显示
+        // 「计费已关闭：用量照记，不扣费，限额不生效」，而不是继续报一套不生效的额度
+        boolean billingOpen = billingGate.isOpen(tenantId);
         AssistantConfigService.EffectiveConfig cfg = configService.effective(tenantId);
         // 业务批7 Q1：计费感知限额——订阅租户回合=UNLIMITED_ROUNDS、联网=套餐档位
         AssistantUserQuotaService.BillingAwareLimits limits =
@@ -197,18 +208,23 @@ public class AssistantStatusController extends BaseController {
         // 快刀批 Q6：助手称呼（租户可改，读侧两级默认合并后必有值）——前端 nameState 全局态数据源
         out.put("name", cfg.assistantName());
         out.put("enabled", cfg.enabled());
-        out.put("modelConfigured", cfg.enabled() && configService.modelConfigured(tenantId));
+        // F2 多审回修：探测三态透传——助手整体关着=false；开着时 true/false/null（null=查询失败，前端归 unknown）
+        Boolean modelConfigured = cfg.enabled() ? configService.modelConfigured(tenantId) : Boolean.FALSE;
+        out.put("modelConfigured", modelConfigured);
         out.put("degraded", configService.degraded());
+        out.put("billingEnabled", billingOpen);
         out.put("billingMode", limits.creditsMode() ? "credits" : "wallet");
         // glm53 P2-3 回修：积分三本账快照字段全删——前端实际数据源=my-summary（有完整
         // windowCap/Used/tankBalance），此处字段零消费纯属死数据；billingMode 保留（前端消费）。
-        out.put("dailyRoundLimitPerUser", limits.roundLimit());
-        out.put("dailyBudgetAmount", cfg.dailyBudgetAmount());
+        // 计费关 → 额度不生效：回合上限按「不限」下发，日预算缺省 0
+        int roundLimit = billingOpen ? limits.roundLimit() : AssistantUserQuotaService.UNLIMITED_ROUNDS;
+        out.put("dailyRoundLimitPerUser", roundLimit);
+        out.put("dailyBudgetAmount", billingOpen ? cfg.dailyBudgetAmount() : BigDecimal.ZERO);
         // 二站④ AU-53：记忆页按此判断空态（开=拉真数据，关=引导文案）
         out.put("memoryEnabled", "1".equals(cfg.memoryEnabled()));
         long used = dailyQuota.turnsUsed(tenantId, userId);
         out.put("turnsUsedToday", used);
-        out.put("remainingTurnsToday", Math.max(0, limits.roundLimit() - used));
+        out.put("remainingTurnsToday", Math.max(0, roundLimit - used));
         // 业务批3-③(#16)：禁用用户前端显示横幅/提示
         // 业务批3-④(#17)：联网已用/上限真值（Redis 计数 + 三层合成上限），前端状态弹窗联网行
         out.put("quotaDisabled", limits.disabled());
@@ -217,7 +233,7 @@ public class AssistantStatusController extends BaseController {
         // 额度三级管控批（2026-11-26 / Q8=3）：个人今日积分额度 + 上限是哪来的。
         // 只在积分模式下发（钱包模式没这个概念，下发会让状态卡凭空多一行）；
         // creditLimitSource 供前端写「个人设置 / 企业默认 / 套餐建议值 / 平台兜底」
-        if (limits.creditsMode()) {
+        if (billingOpen && limits.creditsMode()) {
             AssistantUserQuotaService.CreditLimit cl =
                 quotaService.creditLimit(tenantId, userId);
             out.put("creditLimit", cl.value());
@@ -354,7 +370,7 @@ public class AssistantStatusController extends BaseController {
 
     /** 是不是超级管理员（测试覆写） */
     protected boolean superAdmin() {
-        return LoginHelper.isSuperAdmin();
+        return platformAdminResolver.isPlatformAdmin(LoginHelper.getUserId());
     }
 
     // ---------------------------------------------------------------- 工具面按场景裁剪（R4-1）
@@ -464,6 +480,7 @@ public class AssistantStatusController extends BaseController {
     }
 
     /** 租户配置写（upsert；超管写任意租户须走跨租户端点=P2 登记项）；铁律#21：PUT→POST /config/edit（2026-10-16 批17 Q4，前端已同步） */
+    @OwnerOnly
     @SaCheckPermission("smartdock:assistant:config")
     @Log(title = "AI助手-租户配置", businessType = BusinessType.UPDATE)
     @PostMapping("/config/edit")

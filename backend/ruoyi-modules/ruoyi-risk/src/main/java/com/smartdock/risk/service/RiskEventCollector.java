@@ -14,6 +14,10 @@ import com.smartdock.risk.mapper.RiskEventMapper;
 import com.smartdock.risk.mapper.RiskRuleMapper;
 import com.smartdock.risk.mapper.RiskWhitelistMapper;
 import com.smartdock.risk.support.RiskBehaviorSink;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -45,6 +49,8 @@ public class RiskEventCollector {
     private final RiskWhitelistMapper whitelistMapper;
     /** 行为埋点：风控事件落库后同步写一条 RISK 行为到 RFM 流水 */
     private final RiskBehaviorSink behaviorEventService;
+    /** 业务模块闸：风控关闭的租户不写 risk_event */
+    private final ModuleGate moduleGate;
 
     @Autowired(required = false)
     private RolloutProperties rolloutProperties;
@@ -54,7 +60,18 @@ public class RiskEventCollector {
      * @param command 风险事件命令(tenantId 由源线程捕获, 此处用 TenantHelper.dynamic 恢复)
      */
     @Async
+    @ModuleEntry(ModuleKeys.RISK)
     public void record(RiskEventCommand command) {
+        try {
+            if (!moduleGate.isEnabled(command.tenantId(), ModuleKeys.RISK)) {
+                log.info("[MODULE_SKIP] risk_event skipped tenant={} module=risk", command.tenantId());
+                return;
+            }
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] risk_event skipped tenant={} module=risk state unavailable",
+                command.tenantId(), e);
+            return;
+        }
         if (rolloutProperties != null && !rolloutProperties.isEventCollectionEnabled()) {
             log.info("[RiskEvent] collection disabled tenant={} type={} source={} ref={}",
                 command.tenantId(), command.eventType(), command.source(), command.refId());

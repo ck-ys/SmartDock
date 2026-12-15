@@ -6,7 +6,7 @@
   <img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square">
   <img alt="Java" src="https://img.shields.io/badge/Java-21-orange?style=flat-square&logo=openjdk&logoColor=white">
   <img alt="Spring Boot" src="https://img.shields.io/badge/Spring_Boot-3.5.14-6DB33F?style=flat-square&logo=springboot&logoColor=white">
-  <img alt="AgentScope" src="https://img.shields.io/badge/AgentScope-2.1.0--ckys3-0F766E?style=flat-square">
+  <img alt="AgentScope" src="https://img.shields.io/badge/AgentScope-2.1.0--beta2-0F766E?style=flat-square">
   <img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-42B883?style=flat-square&logo=vuedotjs&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/static/v1?label=PostgreSQL&message=17&color=4169E1&style=flat-square&logo=postgresql&logoColor=white">
 </p>
@@ -101,7 +101,7 @@ The “run scripts” capability is off by default. When enabled, the assistant 
 
 ## Tech stack
 
-Java 21 · Spring Boot 3.5.14 · Spring AI 1.1.5 · AgentScope 2.1.0-ckys3 (non-official build) · Vue 3.5 · Element Plus · Vite · PostgreSQL 17 · Redis 7 · MinIO · RuoYi-Vue-Plus 5.6.1
+Java 21 · Spring Boot 3.5.14 · Spring AI 1.1.5 · AgentScope 2.1.0-beta2 (official BOM) · Vue 3.5 · Element Plus · Vite · PostgreSQL 17 · Redis 7 · MinIO · RuoYi-Vue-Plus 5.6.1
 
 ## Project status
 
@@ -124,7 +124,7 @@ All documents above are in Chinese.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE). Built on RuoYi-Vue-Plus 5.6.1 (MIT), AgentScope (Java) 2.1.0-ckys3 (non-official build), and Spring AI 1.1.5.
+Apache License 2.0. See [LICENSE](LICENSE). Built on RuoYi-Vue-Plus 5.6.1 (MIT), AgentScope (Java) 2.1.0-beta2 (official BOM), and Spring AI 1.1.5.
 
 ---
 

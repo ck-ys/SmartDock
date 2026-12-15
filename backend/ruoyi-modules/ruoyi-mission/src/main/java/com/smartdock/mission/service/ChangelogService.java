@@ -13,6 +13,7 @@ import com.smartdock.mission.mapper.UserLookupMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.service.PermissionService;
 import org.dromara.common.json.utils.JsonUtils;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
@@ -31,7 +32,7 @@ import java.util.Set;
 /**
  * 更新日志服务（N3 2026-10-23）。
  *
- * <p>超管可写；其他角色只读「已发布 + 推送名单含本租户」的版本。
+ * <p>平台管理员（账号 1 或部署 owner）可写；其他角色只读「已发布 + 推送名单含本租户」的版本。
  * 发布时通知目标租户的管理员，已发布版本再编辑只补发新增租户，不重复打扰。</p>
  *
  * @author smartdock
@@ -48,13 +49,14 @@ public class ChangelogService {
     private final ChangelogMapper changelogMapper;
     private final UserLookupMapper userLookupMapper;
     private final NoticeService noticeService;
+    private final PermissionService permissionService;
 
-    /** 列表：超管看全部；其他角色只看已发布且名单含本租户。 */
+    /** 列表：平台管理员看全部；其他角色只看已发布且名单含本租户。 */
     public TableDataInfo<Changelog> list(ChangelogBo bo, PageQuery pq) {
-        boolean superAdmin = LoginHelper.isSuperAdmin();
+        boolean platformAdmin = permissionService.isPlatformAdmin(LoginHelper.getUserId());
         QueryWrapper<Changelog> w = new QueryWrapper<>();
         w.eq("del_flag", "0");
-        if (!superAdmin) {
+        if (!platformAdmin) {
             w.eq("status", "1");
             w.like("target_tenants", "\"" + LoginHelper.getTenantId() + "\"");
         } else if (bo.getStatus() != null && !bo.getStatus().isBlank()) {
@@ -68,7 +70,7 @@ public class ChangelogService {
         return TableDataInfo.build(page);
     }
 
-    /** 详情：非超管必须已发布且名单含本租户。 */
+    /** 详情：非平台管理员必须已发布且名单含本租户。 */
     public Changelog getById(Long logId) {
         Changelog c = changelogMapper.selectOne(new LambdaQueryWrapper<Changelog>()
             .eq(Changelog::getLogId, logId)
@@ -77,7 +79,7 @@ public class ChangelogService {
             throw new ServiceException("更新日志不存在");
         }
         parse(c);
-        boolean visible = LoginHelper.isSuperAdmin()
+        boolean visible = permissionService.isPlatformAdmin(LoginHelper.getUserId())
             || ("1".equals(c.getStatus()) && c.getTargetTenantList().contains(LoginHelper.getTenantId()));
         if (!visible) {
             throw new ServiceException("更新日志不存在或未发布");
@@ -88,7 +90,7 @@ public class ChangelogService {
     /** 新增（只能存草稿）。 */
     @Transactional(rollbackFor = Exception.class)
     public Long add(ChangelogBo bo) {
-        assertSuperAdmin();
+        assertPlatformAdmin();
         List<ChangelogItem> items = validateItems(bo.getItemList());
         List<String> targets = normalizeTenants(bo.getTargetTenantList());
         Changelog c = new Changelog();
@@ -112,7 +114,7 @@ public class ChangelogService {
     /** 编辑 / 发布。 */
     @Transactional(rollbackFor = Exception.class)
     public void edit(ChangelogBo bo) {
-        assertSuperAdmin();
+        assertPlatformAdmin();
         Changelog old = changelogMapper.selectForUpdate(bo.getLogId());
         if (old == null) {
             throw new ServiceException("更新日志不存在");
@@ -165,7 +167,7 @@ public class ChangelogService {
     /** 逻辑删除。 */
     @Transactional(rollbackFor = Exception.class)
     public void delete(List<Long> logIds) {
-        assertSuperAdmin();
+        assertPlatformAdmin();
         for (Long id : logIds) {
             Changelog c = new Changelog();
             c.setLogId(id);
@@ -265,9 +267,9 @@ public class ChangelogService {
         }
     }
 
-    private void assertSuperAdmin() {
-        if (!LoginHelper.isSuperAdmin()) {
-            throw new ServiceException("只有超级管理员可以维护更新日志");
+    private void assertPlatformAdmin() {
+        if (!permissionService.isPlatformAdmin(LoginHelper.getUserId())) {
+            throw new ServiceException("只有平台管理员可以维护更新日志");
         }
     }
 }

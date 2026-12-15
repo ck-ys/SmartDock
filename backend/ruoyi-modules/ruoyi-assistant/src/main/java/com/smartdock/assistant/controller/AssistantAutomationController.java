@@ -2,13 +2,17 @@ package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.domain.bo.AutomationBo;
+import com.smartdock.assistant.domain.vo.AutomationApproverVo;
+import com.smartdock.assistant.domain.vo.AutomationBudgetPreviewVo;
 import com.smartdock.assistant.domain.vo.AutomationRunVo;
 import com.smartdock.assistant.domain.vo.AutomationVo;
 import com.smartdock.assistant.service.AssistantAutomationService;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.domain.model.LoginUser;
+import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -21,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
@@ -68,6 +73,13 @@ public class AssistantAutomationController extends BaseController {
             id, canManageBuiltin()));
     }
 
+    /** 试运行只读预估（计费运营闭环 Q1）：不调用模型、不扣费、不写运行记录 */
+    @SaCheckPermission("smartdock:assistant:automation")
+    @GetMapping("/{id}/budget-preview")
+    public R<AutomationBudgetPreviewVo> budgetPreview(@PathVariable Long id) {
+        return R.ok(automationService.previewBudget(LoginHelper.getTenantId(), LoginHelper.getUserId(), id));
+    }
+
     @SaCheckPermission("smartdock:assistant:automation")
     @GetMapping("/{id}/runs")
     public R<List<AutomationRunVo>> runs(@PathVariable Long id,
@@ -112,6 +124,69 @@ public class AssistantAutomationController extends BaseController {
     public R<Map<String, Object>> run(@PathVariable Long id) {
         Long runId = automationService.runNow(LoginHelper.getTenantId(), LoginHelper.getUserId(), id);
         return R.ok(Map.of("runId", runId));
+    }
+
+    /** 计费批 Q8：审批人候选（本租户同事，最多 20 个；关键字可为空） */
+    @SaCheckPermission("smartdock:assistant:automation")
+    @GetMapping("/approvers")
+    public R<List<AutomationApproverVo>> approvers(@RequestParam(required = false) String keyword) {
+        return R.ok(automationService.approvers(keyword));
+    }
+
+    /** 计费批 Q8：待我审批（指定审批人；管理员看全部） */
+    @SaCheckPermission("smartdock:assistant:automation")
+    @GetMapping("/runs/approvals")
+    public R<List<AutomationRunVo>> pendingApprovals() {
+        return R.ok(automationService.pendingApprovals(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+            canManageBuiltin()));
+    }
+
+    /** 计费批 Q8：审批通过 → 重新提交执行（这一次跳过预算闸） */
+    @SaCheckPermission("smartdock:assistant:automation")
+    @Log(title = "AI助手-自动化审批", businessType = BusinessType.UPDATE)
+    @PostMapping("/runs/{runId}/approve")
+    public R<AutomationRunVo> approve(@PathVariable Long runId,
+                                      @RequestBody(required = false) Map<String, Object> body) {
+        String note = noteOf(body);
+        return R.ok(automationService.approve(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+            runId, note, canManageBuiltin()));
+    }
+
+    /** 计费批 Q8：审批驳回 → 这次不执行 */
+    @SaCheckPermission("smartdock:assistant:automation")
+    @Log(title = "AI助手-自动化审批", businessType = BusinessType.UPDATE)
+    @PostMapping("/runs/{runId}/reject")
+    public R<AutomationRunVo> reject(@PathVariable Long runId,
+                                     @RequestBody(required = false) Map<String, Object> body) {
+        String note = noteOf(body);
+        return R.ok(automationService.reject(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+            runId, note, canManageBuiltin()));
+    }
+
+    /** 审批意见取值：字段缺失或 JSON null 都按「没填」处理（String.valueOf(null) 会变成字面 "null"） */
+    private static String noteOf(Map<String, Object> body) {
+        Object v = body == null ? null : body.get("note");
+        return v == null ? null : String.valueOf(v);
+    }
+
+    /**
+     * 计费批 Q9：运行记录导出 CSV（最多 5,000 行，超出报错引导缩小筛选）。
+     * 审计：{@code @Log(businessType=EXPORT)} 记谁在什么时候导了哪条自动化。
+     */
+    @SaCheckPermission("smartdock:assistant:automation")
+    @Log(title = "AI助手-自动化运行导出", businessType = BusinessType.EXPORT)
+    @RepeatSubmit
+    @PostMapping("/{id}/runs/export")
+    public void exportRuns(@PathVariable Long id,
+                           @RequestParam(required = false) String status,
+                           HttpServletResponse response) throws IOException {
+        byte[] csv = automationService.exportRunsCsv(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+            id, status);
+        response.setContentType("text/csv;charset=UTF-8");
+        response.setHeader("Content-Disposition",
+            "attachment; filename=automation-runs-" + id + "-" + System.currentTimeMillis() + ".csv");
+        response.getOutputStream().write(csv);
+        response.getOutputStream().flush();
     }
 
     /** 内置每日摘要开关（写租户 digest_enabled） */

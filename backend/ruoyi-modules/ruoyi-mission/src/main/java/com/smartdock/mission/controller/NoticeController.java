@@ -4,6 +4,7 @@ import org.dromara.common.satoken.utils.LoginHelper;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.smartdock.mission.domain.Notice;
 import com.smartdock.mission.service.NoticeService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.mybatis.core.page.PageQuery;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/notice")
 @RequiredArgsConstructor
+@ModuleEndpoint("core")
 public class NoticeController extends BaseController {
 
     private final NoticeService noticeService;

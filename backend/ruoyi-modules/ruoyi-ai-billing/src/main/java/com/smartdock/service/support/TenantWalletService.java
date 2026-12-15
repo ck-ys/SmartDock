@@ -14,6 +14,7 @@ import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.system.domain.SysTenant;
 import org.dromara.system.mapper.SysTenantMapper;
+import com.smartdock.aibilling.service.BillingGate;
 import com.smartdock.domain.ServiceChargeRule;
 import com.smartdock.domain.TenantWallet;
 import com.smartdock.domain.TenantWalletLedger;
@@ -71,6 +72,8 @@ public class TenantWalletService {
     private final WalletAlertStateMapper alertStateMapper;
     /** 租户 Mapper(只用于把 tenantId 补成单位名称, 见 fillTenantNames) */
     private final SysTenantMapper tenantMapper;
+    /** 计费模块闸（平台转向：关着时汇总端点给缺省值，不抛异常） */
+    private final BillingGate billingGate;
 
     // ========== 查询 ==========
 
@@ -127,19 +130,18 @@ public class TenantWalletService {
      */
     public Map<String, Object> walletSummary(String tenantId) {
         String scopeTenantId = scopeTenantId(tenantId);
+        // 平台转向 §3.4.5：计费模块关着 → 钱包汇总给缺省值（余额 0），不抛异常。
+        // 平台级口径（超管不传租户 = 跨租户混合）无法按单个租户判断，保持现状。
+        if (StrUtil.isNotBlank(scopeTenantId) && !billingGate.isOpen(scopeTenantId)) {
+            return emptyWalletSummary();
+        }
         LambdaQueryWrapper<TenantWallet> wrapper = new LambdaQueryWrapper<>();
         if (StrUtil.isNotBlank(scopeTenantId)) {
             wrapper.eq(TenantWallet::getTenantId, scopeTenantId);
         } else if (!LoginHelper.isSuperAdmin()) {
             // 深扫回修(P1-3 fail-closed): 非超管且登录上下文取不到租户ID(异常路径)时,
             // 禁止退化为全平台聚合——返回空汇总而非放大权限
-            Map<String, Object> empty = new HashMap<>();
-            empty.put("walletCount", 0);
-            empty.put("totalBalance", BigDecimal.ZERO);
-            empty.put("totalFrozen", BigDecimal.ZERO);
-            empty.put("belowThreshold", 0L);
-            empty.put("abnormal", 0L);
-            return empty;
+            return emptyWalletSummary();
         }
         List<TenantWallet> all = walletMapper.selectList(wrapper);
         BigDecimal balance = BigDecimal.ZERO;
@@ -166,6 +168,19 @@ public class TenantWalletService {
         summary.put("belowThreshold", belowThreshold);
         summary.put("abnormal", abnormal);
         return summary;
+    }
+
+    /**
+     * 钱包汇总的缺省值（权限收窄 / 计费模块关闭两种 fail-closed 路径共用）。
+     */
+    private Map<String, Object> emptyWalletSummary() {
+        Map<String, Object> empty = new HashMap<>();
+        empty.put("walletCount", 0);
+        empty.put("totalBalance", BigDecimal.ZERO);
+        empty.put("totalFrozen", BigDecimal.ZERO);
+        empty.put("belowThreshold", 0L);
+        empty.put("abnormal", 0L);
+        return empty;
     }
 
     /**
@@ -240,7 +255,11 @@ public class TenantWalletService {
      */
     @Transactional(rollbackFor = Exception.class)
     public TenantWalletVo initMainWallet(String tenantId) {
-        TenantWallet wallet = getOrCreateMainWallet(tenantId);
+        // dsflash P1 回修：租户管理员可传任意 tenantId 跨租户建钱包/读余额——
+        // 与充值/扣减同口径收窄（超管可指定，非超管只认登录租户），再按归属校验 fail-closed
+        String resolved = scopeTenantId(tenantId);
+        assertTenantScope(resolved);
+        TenantWallet wallet = getOrCreateMainWallet(resolved);
         TenantWalletVo vo = MapstructUtils.convert(wallet, TenantWalletVo.class);
         fillAvailable(vo);
         return vo;
@@ -366,7 +385,40 @@ public class TenantWalletService {
             }
             return existing.getLedgerId();
         }
-        doDeductConditional(wallet, amount, bizId, serviceCode, idempotencyKey);
+        doDeductConditional(wallet, amount, bizId, serviceCode, idempotencyKey, null, null);
+        TenantWalletLedger ledger = findLedgerByIdempotency(idempotencyKey);
+        return ledger == null ? null : ledger.getLedgerId();
+    }
+
+    /**
+     * 两层账本专用重载：在原有事务化扣减上多带一个 {@code request_id}——
+     * 同一次调用跨「积分 + 钱包」两层扣时，两本账写同一个请求号，对账可还原整笔链。
+     */
+    @Transactional(rollbackFor = Exception.class, noRollbackFor = ServiceException.class)
+    public Long deductForAiUsageJoinTx(String tenantId, BigDecimal amount, String serviceCode,
+                                       Long bizId, String idempotencyKey, String requestId) {
+        return deductForAiUsageJoinTx(tenantId, amount, serviceCode, bizId, idempotencyKey, requestId, null);
+    }
+
+    /**
+     * 自动化预算/导出专用重载：再带一个 {@code automation_run_id}——同一轮自动化里
+     * 每次模型调用都有自己的 request_id，但 run_id 相同，预算与导出按 run 聚合。
+     */
+    @Transactional(rollbackFor = Exception.class, noRollbackFor = ServiceException.class)
+    public Long deductForAiUsageJoinTx(String tenantId, BigDecimal amount, String serviceCode,
+                                       Long bizId, String idempotencyKey, String requestId, Long automationRunId) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return null;
+        }
+        TenantWallet wallet = getOrCreateMainWallet(tenantId);
+        TenantWalletLedger existing = findLedgerByIdempotency(idempotencyKey);
+        if (existing != null) {
+            if (bizId == null || !bizId.equals(existing.getBizId())) {
+                throw new ServiceException("钱包扣费幂等键已被其它单据占用: " + idempotencyKey);
+            }
+            return existing.getLedgerId();
+        }
+        doDeductConditional(wallet, amount, bizId, serviceCode, idempotencyKey, requestId, automationRunId);
         TenantWalletLedger ledger = findLedgerByIdempotency(idempotencyKey);
         return ledger == null ? null : ledger.getLedgerId();
     }
@@ -425,6 +477,15 @@ public class TenantWalletService {
         // 余额不足（金额走人话格式化：4 位小数原样外露读起来像机器码）
         String msg = "AI额度不足，当前可用余额 " + HumanText.money(available) + " 元";
         return decideByRule(rule, msg);
+    }
+
+    /**
+     * 两层账本批 Q3/Q14：只看该服务的兜底策略，不读钱包余额。
+     * 预付费额度用完且余额兜底开关关着时，后台调用按这个策略处理——
+     * 不能因为钱包里有钱就放行（那等于绕过租户开关偷偷扣现金）。
+     */
+    public FallbackDecision fallbackPolicyDecision(String tenantId, String serviceCode, String reason) {
+        return decideByRule(findRule(tenantId, serviceCode), reason);
     }
 
     /**
@@ -589,7 +650,8 @@ public class TenantWalletService {
      * (after + amount)——行锁未释放前的回读必为本事务结果, 链式流水天然连续。</p>
      */
     private void doDeductConditional(TenantWallet wallet, BigDecimal amount, Long bizId,
-                                     String serviceCode, String idempotencyKey) {
+                                     String serviceCode, String idempotencyKey, String requestId,
+                                     Long automationRunId) {
         int affected = walletMapper.conditionalDeduct(wallet.getWalletId(), amount);
         if (affected == 0) {
             BigDecimal available = availableBalanceOf(wallet.getTenantId());
@@ -600,15 +662,24 @@ public class TenantWalletService {
         BigDecimal after = fresh.getBalanceAmount().setScale(4, RoundingMode.HALF_UP);
         BigDecimal before = after.add(amount);
         insertLedger(wallet, "DEDUCT", bizId, serviceCode, DIRECTION_OUT, amount,
-            before, after, idempotencyKey, safeOperatorId(), "AI助手调用扣费");
+            before, after, idempotencyKey, safeOperatorId(), "AI助手调用扣费", requestId, automationRunId);
     }
 
-    /**
-     * 组装并写入一条钱包流水(reason 写入 extraJson)。
-     */
     private void insertLedger(TenantWallet wallet, String bizType, Long bizId, String serviceCode,
                               String direction, BigDecimal amount, BigDecimal before, BigDecimal after,
                               String idempotencyKey, Long operatorId, String reason) {
+        insertLedger(wallet, bizType, bizId, serviceCode, direction, amount, before, after,
+            idempotencyKey, operatorId, reason, null, null);
+    }
+
+    /**
+     * 组装并写入一条钱包流水(reason 写入 extraJson)；requestId 为两层账本统一请求号，
+     * automationRunId 为自动化运行号（非自动化 NULL）。
+     */
+    private void insertLedger(TenantWallet wallet, String bizType, Long bizId, String serviceCode,
+                              String direction, BigDecimal amount, BigDecimal before, BigDecimal after,
+                              String idempotencyKey, Long operatorId, String reason, String requestId,
+                              Long automationRunId) {
         TenantWalletLedger ledger = new TenantWalletLedger();
         ledger.setTenantId(wallet.getTenantId());
         ledger.setWalletId(wallet.getWalletId());
@@ -621,6 +692,8 @@ public class TenantWalletService {
         ledger.setBalanceBefore(before);
         ledger.setBalanceAfter(after);
         ledger.setIdempotencyKey(idempotencyKey);
+        ledger.setRequestId(requestId);
+        ledger.setAutomationRunId(automationRunId);
         ledger.setOperatorId(operatorId);
         if (StrUtil.isNotBlank(reason)) {
             ledger.setExtraJson("{\"reason\":\"" + reason.replace("\"", "\\\"") + "\"}");

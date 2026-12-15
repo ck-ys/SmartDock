@@ -15,7 +15,6 @@
  */
 import { reactive } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { readWebOn } from './webOnState';
 import { readSkillId } from './skillState';
 import { autoResolveAllowed } from './hitlAuto';
 import { getAgentPrefs, lastUseKey } from './prefsStore';
@@ -62,27 +61,41 @@ export const ASSISTANT_ISSUE_COPY: Record<string, { text: string; action: 'retry
   other: { text: '这次没有返回内容，原因未识别', action: 'retry' }
 };
 
-/** 批12 D6-Q2：从错误文案里取「约 N 秒」——后端有 Retry-After 用真值，没有写默认 30；
- *  前端只负责读，不自己编更长的等待。上限 300 秒与后端一致。 */
-export function parseRetryAfterSec(msg?: string): number {
-  const m = /(?:约\s*)?(\d{1,4})\s*秒/.exec(msg || '');
-  const n = m ? Number(m[1]) : NaN;
-  return Number.isFinite(n) && n > 0 ? Math.min(n, 300) : 30;
+/**
+ * Q7-B：429 不全是限流。后端每日额度 / 企业预算 / 个人积分 / 管理员暂停也回 429，
+ * 但它们是不同的人话与下一步（没有 Retry-After、不能倒计时重试）；只有真正的限流
+ * 或服务商频率上限才走等待横幅。判定顺序：先排除前置拦截原文，再认限流语义。
+ */
+export function isRateLimitError(
+  msg: string | undefined,
+  code: string | undefined,
+  status?: number | string
+): boolean {
+  const c = String(code ?? '');
+  const text = msg || '';
+  if (c === 'rate') {
+    return true;
+  }
+  if (/管理员已暂停|今日对话额度已用完|预算已用完|个人积分|积分不足|余额不足/.test(text)) {
+    return false;
+  }
+  if (/限流|太频繁|too many requests|rate ?limit|请求频率/i.test(text)) {
+    return true;
+  }
+  return c === '429' || String(status ?? '') === '429';
 }
 
-/** 批12 D6-Q2：是不是「等一会儿就能再试」的 429。
- *  日额度/日预算/个人积分/管理员停用虽然也带 429，但它们到明天才恢复或要找管理员，
- *  不能进倒计时+自动重发——先按这些硬额度话术排除，再认 429/限流特征。 */
-export function rateLimitedSeconds(msg?: string, code?: string): number | null {
-  const text = msg || '';
-  if (/今日对话额度|今日 AI 助手预算|明日 0 点|个人积分.*用完|管理员已暂停|管理员已临时停用/.test(text)) {
-    return null;
+/**
+ * D6 合并（2026-12-15）：后端 429 文案带「约 N 秒后再试」时作为 Retry-After 的兜底。
+ * RuoYi 全局异常走 HTTP 200 + body.code，前端拿不到响应头；没有秒数再由调用方回落 60 秒。
+ */
+export function retryAfterFromMessage(msg?: string): number | undefined {
+  const m = /(?:约\s*)?(\d{1,4})\s*秒/.exec(msg || '');
+  if (!m) {
+    return undefined;
   }
-  const all = `${code || ''} ${text}`;
-  const hit =
-    String(code || '') === '429' ||
-    /429|rate\s*limit|too\s*many\s*requests|限流|请求过于频繁|当前使用人数较多|模型额度或频率/i.test(all);
-  return hit ? parseRetryAfterSec(text) : null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 300) : undefined;
 }
 
 /** 计划停靠区「开始执行」发的固定文案（后端只认 planDecision+planId，文案给人看） */
@@ -282,14 +295,10 @@ export interface AssistantTurn {
   retryDepth?: number;
   /** 已自动重试过（防同一轮重复调度） */
   autoRetried?: boolean;
-  /** 批12 D6-Q2：限流等待秒数（有 429 时写入，卡片显示倒计时） */
-  retryAfterSec?: number;
-  /** 批12 D6-Q2：限流截止时间戳（倒计时结束前发送禁用，到点自动重发同一条） */
-  rateLockedUntil?: number;
-  /** 限流自动重发已调度（防同一轮重复排程） */
-  rateAutoRetried?: boolean;
-  /** 是否真的排定了到点自动重发——卡片文案只在为 true 时承诺「自动重发」 */
-  rateAutoPlanned?: boolean;
+  /** Q7-B：429 限流——Retry-After 倒计时截止时刻（毫秒）；倒计时结束前禁用重试，且不自动重发 */
+  retryAfterAt?: number;
+  /** Q7-B：是否真·限流（与每日额度/管理员暂停/个人积分等 429 前置拦截区分） */
+  rateLimited?: boolean;
   /** 本轮 runId（排错/续看用；自动重试会换新 runId，靠 resumeRound 防重复落用户消息） */
   runId?: string;
   /** 2026-11-11 拍板 Q3-2：「这轮为什么没回答」原因码（empty/rate/quota/timeout/auth/other）；
@@ -299,6 +308,10 @@ export interface AssistantTurn {
   issueDetail?: string | null;
   costYuan: number | null;
   tokens: number | null;
+  /** 计费批 Q5：本轮扣费来源明细（后端 cost_meta 下发；1 积分 = 1 分钱） */
+  costSource: '' | 'WALLET' | 'PREPAID' | 'PREPAID+WALLET' | 'NONE';
+  costCredits: number;
+  costWalletYuan: number | null;
   /** ckys3 解锁板题9（2026-11-12）：本轮注入了几条记忆/多少字（CUSTOM memory_turn）；
    *  null=没命中或拿不到 run 上下文→不显示（不猜、不硬凑） */
   memInjected: { count: number; chars: number } | null;
@@ -391,8 +404,6 @@ export interface AssistantState {
   lastCompaction?: { beforeTokens?: number | null; afterTokens?: number | null } | null;
   /** 批A 回修（三审 P1）：尾部悬挂的「自动压缩已暂停」标记（同 lastCompaction 机制） */
   lastCompactionBlocked?: { reason?: string } | null;
-  /** 批12 D6-Q2：全站级限流截止时间戳——倒计时结束前新发送一律禁用（自动重发走原回合不受限） */
-  rateLockedUntil: number;
 }
 
 export interface UseAssistantOptions extends AguiClientOptions {
@@ -519,8 +530,13 @@ function emptyTurn(question: string): AssistantTurn {
     errorMsg: '',
     errorCode: '',
     errorDetail: '',
+    rateLimited: false,
+    retryAfterAt: undefined,
     costYuan: null,
     tokens: null,
+    costSource: '',
+    costCredits: 0,
+    costWalletYuan: null,
     memInjected: null,
     memUpdated: [],
     stamp: '',
@@ -545,21 +561,12 @@ function emptyTurn(question: string): AssistantTurn {
 function resetTurnForRetry(turn: AssistantTurn) {
   const keepId = turn.id;
   const keepPayload = turn.retryPayload;
-  // 限流自动重发最多一次：重试轮保留这个标记，再次 429 只出倒计时，不无限自动循环
-  const keepRateAuto = turn.rateAutoRetried;
   Object.assign(turn, emptyTurn(turn.question), {
     id: keepId,
     retryPayload: keepPayload,
     retryDepth: 1,
     autoRetried: true
   });
-  // Object.assign 只覆盖骨架里存在的键：判因码/限流截止不显式清，会跟着重试轮一起活下来
-  turn.issueCode = undefined;
-  turn.issueDetail = null;
-  turn.retryAfterSec = undefined;
-  turn.rateLockedUntil = undefined;
-  turn.rateAutoRetried = keepRateAuto;
-  turn.rateAutoPlanned = undefined;
 }
 
 /**
@@ -639,8 +646,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     showThink: (() => (persistKey ? safeGet(persistKey.replace(':thread:', ':thinkShow:')) === '1' : false))(),
     // ZCode 对齐 Q2（批B）：会话 TODO 清单（todo CUSTOM 帧/打开会话恢复写）
     todoItems: [],
-    curConvArchived: false,
-    rateLockedUntil: 0
+    curConvArchived: false
   });
   if (persistKey) {
     try {
@@ -657,9 +663,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
    *  不能 stop 后立刻 runTurn——sending 还没落，硬发会把状态机搅乱） */
   let preemptText: string | null = null;
   let qDrained = 0;
-  /** 限流冷却到期后唤醒队列的一次性定时器（D6-Q2 审查回修：冷却时 consumeQueue 直接 return，
-   *  过去若队列里已排了消息，到点后没人再叫它，消息会一直躺到用户下一次操作） */
-  let rateQueueTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingIdSeq = 1;
   let stopTicker: (() => void) | null = null;
   // 会话代数（批H P1-3）：newSession/rebuildFromHistory 时递增。在途回合收尾发现代数
@@ -1035,9 +1038,21 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       },
       onCustom: (name, value) => {
         if (name === 'cost_meta' && value && typeof value === 'object') {
-          const v = value as { yuan?: number; tokens?: number };
+          const v = value as {
+            yuan?: number;
+            tokens?: number;
+            credits?: number;
+            walletYuan?: number;
+            source?: string;
+          };
           turn.costYuan = v.yuan ?? null;
           turn.tokens = v.tokens ?? null;
+          turn.costCredits = typeof v.credits === 'number' ? v.credits : 0;
+          turn.costWalletYuan = typeof v.walletYuan === 'number' ? v.walletYuan : null;
+          turn.costSource =
+            v.source === 'WALLET' || v.source === 'PREPAID' || v.source === 'PREPAID+WALLET' || v.source === 'NONE'
+              ? v.source
+              : '';
         } else if (name === 'memory_turn' && value && typeof value === 'object') {
           // ckys3 解锁板题8/题9：本轮记忆可见（注入条数/字数 + 同主题覆盖的 旧→新）
           const v = value as {
@@ -1354,15 +1369,23 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         }
         ensureTypingLoop();
       },
-      onRunError: (msg, code) => {
-        // 批12 D6-Q2：先判限流——429 要走倒计时+到点自动重发，不能再进 800ms 通用重试
-        const rateSec = rateLimitedSeconds(msg, code);
-        // 是否真会排自动重发（错误文案与卡片承诺都用它，声明在分支外供后面统一使用）
-        let canAutoRate = false;
+      onRunError: (msg, code, meta) => {
+        const codeStr0 = String(code ?? '');
+        const isRate = isRateLimitError(msg, code, meta?.status);
         // 二站 T4：契约错误=thread 悬挂 interrupt 未被 resume 覆盖（后端入口自动解锁的
         // 残余窗口，预期极少）——按结构化 code 精确识别（T0 实测帧字段），禁止文本匹配；
         // 人话指路「再发一遍」（拍板 Q3=A），重发时后端自动解锁接管
-        if (code === 'AGUI_INTERRUPT_CONTRACT_ERROR') {
+        if (isRate) {
+          // Q7-B：限流独立收口——解析 Retry-After（无头时读文案里的「约 N 秒」，再不行按 60 秒），
+          // 不倒计时自动重发，倒计时结束由用户主动点重试；避免撞 429 继续烧配额
+          const hint = meta?.retryAfter ?? retryAfterFromMessage(msg) ?? 60;
+          const waitSec = Math.max(1, Math.min(3600, Math.round(hint)));
+          turn.retryAfterAt = Date.now() + waitSec * 1000;
+          turn.rateLimited = true;
+          turn.errorMsg = ASSISTANT_ISSUE_COPY.rate.text;
+          turn.errorDetail = msg || '';
+          toast(ASSISTANT_ISSUE_COPY.rate.text, 'err');
+        } else if (codeStr0 === 'AGUI_INTERRUPT_CONTRACT_ERROR') {
           toast('上一次的确认已失效，再发一遍就好', 'err');
           turn.errorMsg = '上一次的确认已失效，再发一遍就好';
           // H3：契约失效=服务端已不认旧卡，本轮之外挂着的 pending 卡一并收掉（含 resume 轮
@@ -1375,21 +1398,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           toast('上一步的确认卡住了，再发一遍就好', 'err');
           turn.errorMsg = '上一步的确认卡住了，再发一遍就好';
           sweepStaleHitlCards(turn);
-        } else if (rateSec !== null) {
-          // 限流：人话原因 + 倒计时截止；错误卡按 issueCode=rate 渲染倒计时，发送闸看 state
-          turn.issueCode = 'rate';
-          turn.retryAfterSec = rateSec;
-          turn.rateLockedUntil = Date.now() + rateSec * 1000;
-          state.rateLockedUntil = Math.max(state.rateLockedUntil, turn.rateLockedUntil);
-          // 只有真会排自动重发时才承诺「自动重发」：已自动重发过一次 / 用户关了自动重试 /
-          // 已流出半截回答时，只倒计时，文案改成「可重试」
-          const zeroOutput = !turn.bufText && !turn.answerHtml && turn.toolCalls === 0;
-          canAutoRate = !!prefs.autoRetry && !!turn.retryPayload && zeroOutput && !turn.rateAutoRetried;
-          turn.rateAutoPlanned = false;
-          turn.errorMsg = canAutoRate
-            ? `请求太频繁，被限流了，约 ${rateSec} 秒后自动重试`
-            : `请求太频繁，被限流了，约 ${rateSec} 秒后可重试`;
-          turn.errorDetail = '';
         } else {
           // 业务批(1015) Q9：AgentScope/Reactor 库层超时与内部错误原文（英文长串）不再直出吓
           // 用户；业务反馈批1015c Q9 收敛为全站公共映射 humanizeAiError（聊天错误卡与 AI
@@ -1398,9 +1406,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           turn.errorMsg = h.chat;
           turn.errorDetail = h.detail;
         }
-        turn.errorCode = code || '';
-        turn.phase = 'error';
-        // G6（2026-12-01 查漏板）：计划确认随这条消息上行。服务端没收到时卡片不能停在「已确认」。
+        turn.errorCode = isRate ? '429' : code || '';
+        turn.phase = 'error';        // G6（2026-12-01 查漏板）：计划确认随这条消息上行。服务端没收到时卡片不能停在「已确认」。
         // 2026-12-02 多审回修：
         // ① 旧回合的晚归错误不得把决策挂回已切走的新会话（代数不符直接不碰共享决策位）；
         // ② 数字 code 只证明「本次没进 resolver」，不证明「计划状态没变」（取消端点/另一标签页
@@ -1415,45 +1422,13 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         // AU-23: 错误轮同样收尾——否则打字机光标永久闪烁、部分文本永不渲染 md、ticker 不停
         turn.streamDone = true;
         ensureTypingLoop();
-        // 常规 · 失败自动重试（最多 1 次）：契约/暂停/鉴权类不重试，避免把不可恢复错误再打一遍
+        // 常规 · 失败自动重试（最多 1 次）：契约/暂停/鉴权/限流类不重试，避免把不可恢复错误再打一遍
         const retryable =
+          !isRate &&
           code !== 'AGUI_INTERRUPT_CONTRACT_ERROR' &&
           !(msg && msg.startsWith('Agent is paused for human-in-the-loop')) &&
-          !['401', '403', '409'].includes(String(code || ''));
-        if (rateSec !== null) {
-          // 批12 D6-Q2：限流走倒计时重发（只自动一次）——同一回合、同一问题，预拒绝复用 runId；
-          // 零正文才自动重发，避免把已经流出一半的回答再生成一遍。
-          const payload = turn.retryPayload;
-          if (canAutoRate && payload) {
-            turn.rateAutoRetried = true;
-            turn.rateAutoPlanned = true;
-            const reuseRunId = serverAccepted ? undefined : turn.runId;
-            const retryFwd = serverAccepted ? { ...payload.fwd, resumeRound: true } : payload.fwd;
-            const fireAt = turn.rateLockedUntil ?? Date.now();
-            const go = () => {
-              // 回合已不在当前会话 / 用户已手动重发 / 又出了新错 → 旧定时器作废
-              if (!state.turns.includes(turn) || turn.phase !== 'error' || turn.rateLockedUntil !== fireAt) {
-                return;
-              }
-              const left = state.rateLockedUntil - Date.now();
-              if (left > 0) {
-                setTimeout(go, Math.min(left + 50, 3000));
-                return;
-              }
-              if (state.sending) {
-                setTimeout(go, 300);
-                return;
-              }
-              if (rateQueueTimer) {
-                clearTimeout(rateQueueTimer);
-                rateQueueTimer = null;
-              }
-              state.rateLockedUntil = 0;
-              void runTurn(payload.q, payload.stamp, retryFwd, 1, turn, reuseRunId);
-            };
-            setTimeout(go, Math.max(0, fireAt - Date.now()) + 50);
-          }
-        } else if (prefs.autoRetry && retryable && (turn.retryDepth ?? 0) < 1 && turn.retryPayload && !turn.autoRetried) {
+          !['401', '403', '409', '429'].includes(String(code || ''));
+        if (prefs.autoRetry && retryable && (turn.retryDepth ?? 0) < 1 && turn.retryPayload && !turn.autoRetried) {
           const payload = turn.retryPayload;
           turn.autoRetried = true;
           turn.errorMsg = `${turn.errorMsg || '连接断开'}（已自动重试一次）`;
@@ -1568,19 +1543,11 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   }
 
   /**
-   * 联网开关单一真源注入——Composer 开关行写
-   * assistant:webOn:{userId}:{threadId}（webOnState 模块），快捷提问/须知门放行/
-   * 队列补发等内部路径不走 Composer，统一在 runTurn 出口注入（currentModelPin 同坑同修）。
-   *
-   * 题10 案1（2026-10-31）：默认自动（模型判断搜不搜），只有用户显式停用才是 false；
-   * 无 persistKey 也用默认 true——「有开关才联网」的旧口径已废。
+   * Q5-B：联网搜索入口已从聊天框移除（由模型/提示词自动触发），前端不再提供停用开关。
+   * 旧 localStorage 里残留的 assistant:webOn:*='0' 不再生效——否则用户被历史停用态锁死且无入口恢复。
    */
   function currentWebOn(): boolean {
-    if (!persistKey) {
-      return true;
-    }
-    const uid = persistKey.split(':').pop() ?? '';
-    return readWebOn(uid, state.threadId, localStorage);
+    return true;
   }
 
   /**
@@ -1825,24 +1792,10 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       });
   }
 
-  /** 发起一轮（runTurn；history 镜像同步 user 消息）。fwd=请求级标记（思考档位等，AGUI forwardedProps 通道）。
-   *  runIdOverride 仅给限流预拒绝的自动重发用：请求根本没登记，复用同一 runId 才是真·同一请求。 */
-  async function runTurn(
-    q: string,
-    stamp = '',
-    fwd: Record<string, unknown> = {},
-    retryDepth = 0,
-    reuse?: AssistantTurn,
-    runIdOverride = ''
-  ) {
+  /** 发起一轮（runTurn；history 镜像同步 user 消息）。fwd=请求级标记（思考档位等，AGUI forwardedProps 通道） */
+  async function runTurn(q: string, stamp = '', fwd: Record<string, unknown> = {}, retryDepth = 0, reuse?: AssistantTurn) {
     // R1：禁用统一闸（队列续发/立即发送/继续说完/须知门均汇入此处，见 assertUsable）
     if (!assertUsable()) {
-      return;
-    }
-    // 批12 D6-Q2：限流倒计时内新请求一律拦住（自动重发带 reuse=原回合，不受此闸影响）
-    if (!reuse && state.rateLockedUntil > Date.now()) {
-      const left = Math.ceil((state.rateLockedUntil - Date.now()) / 1000);
-      toast(`限流冷却中，约 ${left} 秒后再试`, 'info');
       return;
     }
     // 三审 P1：自动重试复用原回合（不新增气泡/不重推 history/不换 runId）
@@ -1904,9 +1857,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
 
     const input: AguiRunInput = {
-      // 重试轮换新 runId（旧 run 已登记，复用必 409）；限流预拒绝复用原 runId（服务端没登记过）；
-      // 重复落库由 resumeRound 挡
-      runId: runIdOverride || uuid(),
+      // 重试轮换新 runId（旧 run 已登记，复用必 409）；重复落库由 resumeRound 挡
+      runId: uuid(),
       threadId: state.threadId,
       messages: [...history],
       state: {},
@@ -2062,18 +2014,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     if (hasPendingHitl()) {
       return;
     }
-    // 批12 D6-Q2：限流冷却中不消费队列——shift 后再被 runTurn 拦住会把排队消息吞掉；
-    // 但要排一个到期唤醒，否则冷却结束后队列不会被自动消费（D6-Q2 审查回修）
-    if (state.rateLockedUntil > Date.now()) {
-      if (!rateQueueTimer) {
-        const wait = Math.max(100, state.rateLockedUntil - Date.now() + 250);
-        rateQueueTimer = setTimeout(() => {
-          rateQueueTimer = null;
-          consumeQueue(false);
-        }, wait);
-      }
-      return;
-    }
     // 抢占补发优先：用户点了「立即」，这条必须抢在所有排队项前面
     if (preemptText) {
       const text = preemptText;
@@ -2150,12 +2090,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       } catch {
         /* 存储不可用忽略 */
       }
-    }
-    // 批12 D6-Q2：冷却期间新消息直接退回（调用方草稿仍在）——让用户看到还要等几秒
-    if (state.rateLockedUntil > Date.now()) {
-      const left = Math.ceil((state.rateLockedUntil - Date.now()) / 1000);
-      toast(`限流冷却中，约 ${left} 秒后再试`, 'info');
-      return;
     }
     if (state.sending) {
       state.queue.push({ text: q, pendingId: pendingIdSeq++ });
@@ -2575,13 +2509,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     stop(false);
     // 旧回合收尾已被代数守卫拦下（不再复位 sending）——重置即复位，UI 不停留发送态
     state.sending = false;
-    // 批12 D6-Q2 审查回修：限流锁随会话重置——旧会话的自动重发已被代数守卫作废，
-    // 锁若留着会让新会话被静默锁住、还承诺「到点自动重发上一条」
-    if (rateQueueTimer) {
-      clearTimeout(rateQueueTimer);
-      rateQueueTimer = null;
-    }
-    state.rateLockedUntil = 0;
     state.curConvArchived = false;
     state.draftMode = true;
   }

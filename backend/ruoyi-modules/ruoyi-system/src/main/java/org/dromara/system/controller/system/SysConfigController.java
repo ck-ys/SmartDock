@@ -1,5 +1,6 @@
 package org.dromara.system.controller.system;
 
+import com.smartdock.shared.deployment.domain.OwnerOnly;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -77,6 +78,7 @@ public class SysConfigController extends BaseController {
     /**
      * 新增参数配置
      */
+    @OwnerOnly
     @SaCheckPermission("system:config:add")
     @Log(title = "参数管理", businessType = BusinessType.INSERT)
     @RepeatSubmit()
@@ -92,6 +94,7 @@ public class SysConfigController extends BaseController {
     /**
      * 修改参数配置
      */
+    @OwnerOnly
     @SaCheckPermission("system:config:edit")
     @Log(title = "参数管理", businessType = BusinessType.UPDATE)
     @RepeatSubmit()
@@ -107,6 +110,7 @@ public class SysConfigController extends BaseController {
     /**
      * 根据参数键名修改参数配置
      */
+    @OwnerOnly
     @SaCheckPermission("system:config:edit")
     @Log(title = "参数管理", businessType = BusinessType.UPDATE)
     @RepeatSubmit()
@@ -121,6 +125,7 @@ public class SysConfigController extends BaseController {
      *
      * @param configIds 参数ID串
      */
+    @OwnerOnly
     @SaCheckPermission("system:config:remove")
     @Log(title = "参数管理", businessType = BusinessType.DELETE)
     @DeleteMapping("/{configIds}")
@@ -132,6 +137,7 @@ public class SysConfigController extends BaseController {
     /**
      * 刷新参数缓存
      */
+    @OwnerOnly
     @SaCheckPermission("system:config:remove")
     @Log(title = "参数管理", businessType = BusinessType.CLEAN)
     @DeleteMapping("/refreshCache")

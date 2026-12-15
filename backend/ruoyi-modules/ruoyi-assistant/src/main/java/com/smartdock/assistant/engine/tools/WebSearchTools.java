@@ -306,7 +306,7 @@ public class WebSearchTools {
             // 到这里仍报未开放）。计数交给下面那道三态闸统一做——在这里先计一次会重复计。
             if (limit <= 0 && limit != AssistantWebSearchQuota.UNLIMITED_WEBSEARCH) {
                 out.put("status", "DISABLED");
-                out.put("message", "联网搜索当前未开放（额度为 0），请联系管理员在「AI 助手管理」调整后再试。请转告用户。");
+                out.put("message", "联网搜索当前未开放（额度为 0），请联系管理员在「管理 → 规则与预算」调整后再试。请转告用户。");
                 return ToolSupport.secureJson(out, identity);
             }
             // 三态闸（dspro P2-1 回修）：COUNTED=已计数可补偿退款；PASSED_UNCOUNTED=fail-open
@@ -316,7 +316,7 @@ public class WebSearchTools {
             if (gate == AssistantWebSearchQuota.Gate.DENIED) {
                 out.put("status", "LIMIT");
                 out.put("message", "今日联网搜索次数已用完（每人每天 " + limit
-                    + " 次），明日 0 点自动恢复；如需提前恢复请联系管理员在「AI 助手管理-用户额度」重置。请转告用户，不要重试。");
+                    + " 次），明日 0 点自动恢复；如需提前恢复请联系管理员在「管理 → 规则与预算 → 每人每天额度」重置。请转告用户，不要重试。");
                 return ToolSupport.secureJson(out, identity);
             }
             counted = gate == AssistantWebSearchQuota.Gate.COUNTED;

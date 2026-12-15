@@ -2,37 +2,9 @@
   <div ref="rootEl" class="dcs-comp" :class="{ full, blocked: !!blocked }" :aria-hidden="blocked || undefined" :inert="blocked || undefined">
     <!-- Q11-3 状态胶囊：只画有真实数据源的那一颗（会话 TODO）；Git/后台活动当前没有数据源，
          按口径整颗不画，也不画 0。胶囊是信息条，不假装可点。 -->
-    <div v-if="todoCapsule" class="status-caps" aria-live="polite">
+    <div v-if="!hideCaps && todoCapsule" class="status-caps" aria-live="polite">
       <StatusCapsule :done="todoCapsule.done" :total="todoCapsule.total" :current="todoCapsule.current" />
     </div>
-    <!-- 队列条（v3.18 四件套展示位；aria-live 播报）。R1 回修：被禁态隐藏——
-         活的"立即发送/继续发送"按钮与禁用横幅自相矛盾（dspro P1-3 配套） -->
-    <div v-if="(state.queue.length > 0 || state.queuePaused) && !disabled" class="queue-bar" aria-live="polite">
-      <div class="qb-hd">
-        <!-- BN-18 原型口径：头部带操作图例；「立即」= 不排队，停当前轮马上发（对齐 ZCode） -->
-        <span>排队 {{ state.queue.length }} 条 · 答完自动逐条发送</span>
-        <span class="qb-tip">✎ 改 · 立即 插队 · ✕ 移除</span>
-        <button v-if="state.queuePaused" class="qb-go" @click="emit('queue-resume')">继续发送</button>
-      </div>
-      <div v-if="state.queuePaused" class="qb-p">你中断了本轮回答，队列已暂停</div>
-      <div v-for="(q, i) in state.queue" :key="q.pendingId" class="qb-it">
-        <span class="q-n">{{ QN[i] ?? i + 1 }}</span>
-        <!-- AU-33: 截 18 字必带 :title 全文（长问句悬停可读全文） -->
-        <span class="q-t" :title="q.text">{{ q.text.length > 18 ? q.text.slice(0, 18) + '…' : q.text }}</span>
-        <span class="q-ops">
-          <button title="撤回修改" @click="emit('queue-edit', i)">✎</button>
-          <button
-            class="q-now"
-            :title="sending ? '立即：停掉当前回答，马上发这条' : '立即发送'"
-            @click="emit('queue-go', i)"
-          >
-            立即
-          </button>
-          <button title="移除" @click="emit('queue-drop', i)"><IconSpan name="x" /></button>
-        </span>
-      </div>
-    </div>
-
     <!-- 建议芯片（身份化；开聊隐藏、空会话恢复；点选回填聚焦） -->
     <div v-if="showChips" class="chips" :class="{ used: !chipsVisible }">
       <button v-for="c in roleChips" :key="c.label" class="chip" @click="pickChip(c.prompt)">{{ c.label }}</button>
@@ -58,6 +30,33 @@
         ><button class="att-x" title="移除附件" :aria-label="'移除附件 ' + a.fileName" @click="removeAttachment(a)">
           <IconSpan name="x" :size="10" /></button
       ></span>
+    </div>
+
+    <!-- Q5-B：队列面板贴在输入壳上沿（上圆角 + 负底边重叠，视觉上长在输入框上） -->
+    <div v-if="(state.queue.length > 0 || state.queuePaused) && !disabled" class="queue-bar" aria-live="polite">
+      <div class="qb-hd">
+        <!-- BN-18 原型口径：头部带操作图例；「立即」= 不排队，停当前轮马上发（对齐 ZCode） -->
+        <span>排队 {{ state.queue.length }} 条 · 答完自动逐条发送</span>
+        <span class="qb-tip">✎ 改 · 立即 插队 · ✕ 移除</span>
+        <button v-if="state.queuePaused" class="qb-go" @click="emit('queue-resume')">继续发送</button>
+      </div>
+      <div v-if="state.queuePaused" class="qb-p">你中断了本轮回答，队列已暂停</div>
+      <div v-for="(q, i) in state.queue" :key="q.pendingId" class="qb-it">
+        <span class="q-n">{{ QN[i] ?? i + 1 }}</span>
+        <!-- AU-33: 截 18 字必带 :title 全文（长问句悬停可读全文） -->
+        <span class="q-t" :title="q.text">{{ q.text.length > 18 ? q.text.slice(0, 18) + '…' : q.text }}</span>
+        <span class="q-ops">
+          <button title="撤回修改" @click="emit('queue-edit', i)">✎</button>
+          <button
+            class="q-now"
+            :title="sending ? '立即：停掉当前回答，马上发这条' : '立即发送'"
+            @click="emit('queue-go', i)"
+          >
+            立即
+          </button>
+          <button title="移除" @click="emit('queue-drop', i)"><IconSpan name="x" /></button>
+        </span>
+      </div>
     </div>
 
     <div
@@ -156,20 +155,7 @@
           </div>
         </span>
 
-        <!-- R1 联网一步钮（题10 案1 2026-10-31 反转：默认自动，点一下=停用/恢复）：
-             常驻灰图标，开态（自动）钮变蓝；已停用=灰。语义分支（未开放/用完）见 title 与 toast -->
-        <button
-          class="btool bicon wbtn"
-          :class="{ on: webOn && !webDisabled }"
-          role="switch"
-          :aria-checked="webOn && !webDisabled"
-          :aria-disabled="webDisabled || undefined"
-          :aria-label="`联网搜索（${webOn && !webDisabled ? '自动' : '已停用'}）`"
-          :title="wbtnTitle"
-          @click="toggleWeb(!webOn)"
-        >
-          <IconSpan name="globe" :size="15" />
-        </button>
+        <!-- Q5-B：聊天框工具栏不放联网搜索按钮（ZCode 无搜索 UI，联网由模型/提示词自动触发） -->
 
         <!-- 业务批7 Q3：技能胶囊挪到联网开关旁（会话级开关联动族：➕ 选完=本会话增强，
              与联网同侧语义一致；小屏 <560px 沿用 bpill 图标化规则不挤爆）。
@@ -224,13 +210,18 @@
                下半=余额（说「剩」、三行统一低饱和绿、重置时间挪进行内）+ 缓存（≥78% 才显）。
                2026-11-15 用户两条反馈：逐段子列表整块不要（ZCode/WorkBuddy 都只有桶行）；
                配色照参照改成彩色分类点 + 同色分段条，不再用灰墨。 -->
-          <span ref="ctxPopEl" class="ctxpop" :class="{ up: ctxPopUp }">
+          <span
+            ref="ctxPopEl"
+            class="ctxpop"
+            :class="{ up: ctxPopUp }"
+            :style="ctxPopShiftX ? { transform: 'translateX(' + ctxPopShiftX + 'px)' } : undefined"
+          >
             <span class="ctx-top">
-              <b>上下文</b>
+              <b>上下文容量</b>
               <span class="ctx-cap" :title="ctxHeroTitle">
                 <template v-if="ctxShown"
-                  >{{ ctxIsEstimate ? '约 ' : '' }}{{ fmtNum(ctxShownTokens) }} / {{ fmtNum(ctxWindowDisplay) }} ·
-                  {{ Math.round(ctxPct * 100) }}%</template
+                  >{{ ctxIsEstimate ? '约 ' : '' }}{{ fmtNum(ctxShownTokens) }} / {{ fmtNum(ctxWindowDisplay) }}
+                  ({{ ctxPctText }}%)</template
                 >
                 <template v-else>待测</template>
               </span>
@@ -240,11 +231,12 @@
                  不跟容量行挤（300px 卡片里容量行已经快满）。
                  额度三级管控批 Q15=1：这句收进「展开全部」——它是管理员一次性问题，用户天天看到 -->
             <span v-if="ctxDetailOpen && ctxShown && ctxWindowUnknown" class="ctx-fb">模型窗口未配置，分母按 20 万算</span>
-            <span v-if="ctxShown && ctxStackSegments.length" class="cstack" aria-hidden="true" :title="`整条=上下文窗口 · 填充=已用（${Math.round(ctxPct * 100)}%）· 填充里的色块=构成（估算）`">
+            <span v-if="ctxHasUsage && ctxStackSegments.length" class="cstack" aria-hidden="true" :title="`整条=上下文窗口 · 填充=已用（${ctxPctText}%）· 填充里的色块=构成（估算）`">
               <i v-for="(s, i) in ctxStackSegments" :key="i" :style="s" />
             </span>
-            <!-- Q15=1：七段构成是排查用的，平时没人看——收进「展开全部」 -->
-            <template v-if="ctxDetailOpen && (ctxBreakdown?.buckets?.length ?? 0) > 0">
+            <!-- Q8-B：构成行常显（消息/其他/系统工具/技能/MCP 工具/系统提示词），估算值保留「约」；
+                 used=0 时整段隐藏，不铺 0% 假数据 -->
+            <template v-if="ctxHasUsage && (ctxBreakdown?.buckets?.length ?? 0) > 0">
               <span
                 v-for="(b, i) in ctxBreakdown!.buckets"
                 :key="b.key"
@@ -256,9 +248,19 @@
                 <span class="bp">约 {{ b.pct }}%</span>
               </span>
             </template>
-            <span v-else-if="ctxDetailOpen" class="ctxsub">{{ ctxEmptyHint }}</span>
+            <span v-else-if="ctxDetailOpen && ctxHasUsage" class="ctxsub">{{ ctxEmptyHint }}</span>
             <span class="ctxdiv" />
-            <template v-if="billingMode === 'credits'">
+            <!-- 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着——后端把回合上限下发成
+                 1000000（=不限）、也不再下发 creditLimit，照画进度条会显示「0 / 1000000」。
+                 两种计费模式下都在这一行改说「计费 已关闭」，不再报一套不生效的额度 -->
+            <template v-if="billingClosed">
+              <span class="ctxrow" :title="BILLING_CLOSED_HINT">
+                <span class="cl">计费</span>
+                <span class="ctx-tag tag-closed">已关闭</span>
+              </span>
+              <span v-if="ctxDetailOpen" class="ctxsub">用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效</span>
+            </template>
+            <template v-else-if="billingMode === 'credits'">
               <!-- 额度三级管控批（Q8=3）：我的今日额度——成员也看得到（Q11=1：公司池那两行只给管理员）
                    Q15=1：这条是首屏两行之一（常看），所以永远显示；「消费方式」等收进展开层 -->
               <span
@@ -288,7 +290,7 @@
               <!-- Q15=1：消费方式 / 公司池三行 / 三本账说明全收进「展开全部」 -->
               <template v-if="ctxDetailOpen">
                 <!-- 业务批(1015) Q8：常显消费方式徽标——演示/实测"池子不动"的困惑根因=不知这轮扣哪本账 -->
-                <span class="ctxrow" title="助手对话当前扣哪本账：积分订阅=扣周池/加油包（钱包不动）；在「租户管理 → 积分套餐」可切换">
+                <span class="ctxrow" title="助手对话当前扣哪本账：有生效订阅=先扣周池/加油包，余额兜底开关开时缺口继续扣钱包；无订阅=扣钱包">
                   <span class="cl">消费方式</span>
                   <span class="ctx-tag tag-credit">积分订阅</span>
                 </span>
@@ -347,28 +349,17 @@
               <span class="ctx-more-arrow" :class="{ open: ctxDetailOpen }">▸</span>
             </button>
             <span class="ctxdiv" />
-            <!-- Q6 案1 底部小字：联网 · 缓存（≥78% 才显，ZCode 同款门槛） · 消费方式 · 「占比为估算」常驻 -->
+            <!-- Q8-B：平均缓存命中率（≥78% 才显，低于门槛不占位） -->
             <span class="ctxfoot">
-              <span
-                :class="{ 'web-out': webOn && !webDisabled && !webUnlimited && webLeft <= 0 }"
-                :title="
-                  webUnlimited
-                    ? `不限次数 · 今天已搜 ${webUsed} 次`
-                    : webDisabled
-                      ? '管理员未开放联网（额度为 0）'
-                      : `每天 ${webLimit} 次 · 明早 0 点恢复`
-                "
-              >
-                <template v-if="webUnlimited">联网 {{ webUsed }}/不限</template>
-                <template v-else>联网 {{ webUsed }}/{{ webLimit }}{{ webDisabled ? '（未开放）' : '' }}</template>
-              </span>
               <template v-if="ctxCachePct !== null">
-                <span class="fs">·</span>
-                <span title="缓存命中：模型不用重读前文的重复部分，直接用缓存结果——更快更省。这里显示今日平均（样本不足时退回本会话值），≥78% 才显示，低于门槛不占位。">缓存 {{ ctxCachePct }}%</span>
+                <span class="ctx-cache" title="缓存命中：模型不用重读前文的重复部分，直接用缓存结果——更快更省。这里显示今日平均（样本不足时退回本会话值），≥78% 才显示，低于门槛不占位。">平均缓存命中率 {{ ctxCachePct }}%</span>
               </template>
-              <span class="fs">·</span>
-              <span v-if="billingMode === 'credits'">积分订阅</span>
-              <span v-else>钱包按量</span>
+              <!-- 平台转向 §3.4.5：计费关着时没有「消费方式」——卡片里已用「计费 已关闭」一行说明，脚注不再重复 -->
+              <template v-if="!billingClosed">
+                <span v-if="ctxCachePct !== null" class="fs">·</span>
+                <span v-if="billingMode === 'credits'">积分订阅</span>
+                <span v-else>钱包按量</span>
+              </template>
               <span class="fs">·</span>
               <span title="段内字符数占比（本地口径，非账单真值）——只回答「这轮大概花在哪」，不与账单对账">段内字符数 · 占比为估算</span>
             </span>
@@ -379,11 +370,12 @@
 
         <!-- 批 A Q9（2026-11-14 拍板案1）+ 2026-12-09 Q2-1（ZCode 源码同构）：
              入口 pill 关闭=模型名·档位，打开=居中「选择模型」（源码 ModelConfigSelect:117-138）；
-             面板 288px：厂商行＋子菜单（底部管理模型，仅管理员）→「模型」＋搜索 → 连接胶囊（多钥匙）
-             → 模型列表（视觉徽标/✓，240px）→ 思考强度滑杆 →「过程显示」（本仓保留，ZCode 无）。
-             自选关=模型段退只读组头（不放假选项），模型名/告警文案全部沿用原口径 -->
+             面板 288px：厂商行＋子菜单（底部管理模型，仅管理员）→「模型」＋搜索（只搜当前厂商）
+             → 模型列表（视觉徽标/✓，最高 300px）→ 思考强度滑杆 →「过程显示」（本仓保留，ZCode 无）。
+             自选关=模型段退只读组头（不渲染模型行），模型名/告警文案全部沿用原口径 -->
         <button
           v-if="comboShow"
+          ref="comboTriggerRef"
           class="btool bpill combo-pill mpill"
           :class="{ 'mpill-warn': choiceOn && defaultMissing, below: comboBelow, 'picker-open': comboPopOpen }"
           :title="comboTitle"
@@ -394,69 +386,106 @@
           <i v-if="thinkSupported && !comboPopOpen" class="tprog"><i class="tfill" :style="{ height: ((thinkLevel + 1) / 3) * 100 + '%' }" /></i>
           <span class="tlabel">{{ pickerTriggerLabel(comboPopOpen, comboLabel) }}</span>
           <IconSpan name="chevron-down" :size="13" class="bchev" />
-          <div v-if="comboPopOpen" class="autopop tpop mpop zpicker" role="dialog" aria-label="模型选择器" @click.stop>
-            <!-- ① 厂商行：点开子菜单（源码 ComposerProviderMenu；本仓徽标位显示主钥标签） -->
-            <button class="zprov" type="button" @click.stop="toggleProviderMenu()">
-              <span class="plogo">{{ initialOf(viewProviderLabel) }}</span>
-              <span class="pname">{{ viewProviderLabel || '厂商' }}</span>
-              <span v-if="viewProviderBadge" class="pbadge">{{ viewProviderBadge }}</span>
-              <IconSpan name="chevron-down" :size="13" class="pchev" />
+          <div
+            v-if="comboPopOpen"
+            ref="pickerRef"
+            class="autopop tpop mpop zpicker"
+            role="dialog"
+            aria-label="模型选择器"
+            @click.stop
+            @keydown.esc.stop.prevent="closeComboPop"
+            @keydown.down.stop.prevent="moveModel(1)"
+            @keydown.up.stop.prevent="moveModel(-1)"
+          >
+            <!-- ① 厂商行：hover/点击打开右栏供应商子栏（源码 ComposerProviderMenu；Q3 已拍 ZCode 同款） -->
+            <button
+              class="zprov"
+              type="button"
+              aria-haspopup="menu"
+              :aria-expanded="providerMenuOpen"
+              @click.stop="toggleProviderMenu()"
+              @mouseenter="openProviderMenuOnHover"
+              @keydown.right.stop.prevent="openProviderMenuFromKeyboard"
+            >
+              <ProviderLogo :provider="viewProvider || viewProviderLabel" :size="16" />
+              <span class="pname" :title="viewProviderLabel">{{ viewProviderLabel || '厂商' }}</span>
+              <span v-if="viewProviderBadge" class="pbadge" :class="'b-' + viewProviderTone">{{ viewProviderBadge }}</span>
+              <span v-if="choiceLoading" class="zspin" aria-label="模型列表加载中" />
+              <IconSpan v-else name="chevron-down" :size="13" class="pchev" />
             </button>
             <div class="zsep" />
 
-            <!-- ②「模型」标题 + 搜索框（源码 ComposerModelMenu:197-264，空态「未找到匹配模型」） -->
+            <!-- ②「模型」标题 + 搜索框（只搜当前厂商；空态「未找到匹配模型」） -->
             <div class="zsrow">
-              <span class="sh">模型</span>
               <div class="sbox">
                 <IconSpan name="search" :size="13" class="sicon" />
-                <input v-model="pickerQuery" type="text" placeholder="搜索模型..." aria-label="搜索模型" />
+                <input
+                  ref="pickerSearchRef"
+                  v-model="pickerQuery"
+                  type="text"
+                  placeholder="搜索模型..."
+                  aria-label="搜索当前厂商的模型"
+                  @keydown.down.stop.prevent="focusFirstModel"
+                  @keydown.esc.stop.prevent="closeComboPop"
+                />
                 <button v-if="pickerQuery" type="button" class="sclr" aria-label="清除搜索" @click.stop="pickerQuery = ''">
                   <IconSpan name="x" :size="10" />
                 </button>
               </div>
             </div>
 
-            <!-- ③ 连接胶囊：同一厂商多把钥匙时才出现；只读展示主钥（本仓钥匙自动轮询，不做会话内切钥匙） -->
-            <div v-if="connKeyLine" class="zconn" :title="connKeyTitle">{{ connKeyLine }}</div>
+            <!-- ③ 列表加载失败：红条 + 重试（不把整颗选择器藏掉，保留上次列表） -->
+            <div v-if="choiceError" class="zalert" role="alert">
+              <span>模型列表没拉到</span>
+              <button type="button" @click.stop="retryChoice">重试</button>
+            </div>
 
-            <!-- ④ 模型列表（最高 240px；搜索态跨厂商平铺，行尾带厂商名） -->
-            <div class="zmlist" role="listbox" aria-label="模型列表">
+            <!-- ④ 模型列表（最高 300px；搜索只筛当前厂商，行尾不再常驻单价） -->
+            <div class="zmlist" role="listbox" aria-label="模型列表" :aria-busy="choiceLoading">
               <!-- 自选关：模型段退一行只读组头（原 mlock 徽标口径，title 走 defaultBadgeTitle 四态文案） -->
               <div v-if="!choiceOn && defaultBadgeOn" class="zro">默认模型 · {{ defaultBadgeLabel }}</div>
-              <button
-                v-if="!pickerQuery && choiceOn"
-                type="button"
-                class="zmrow"
-                :class="{ on: !modelPin }"
-                @click.stop="pickModel(null)"
-              >
-                <span class="apic"><IconSpan name="star" :size="14" /></span>
-                <span class="mn">跟随默认</span>
-                <span class="msub">{{ defaultModelLabel }}</span>
-                <span v-if="!modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
-              </button>
-              <button
-                v-for="o in pickerModels"
-                :key="String(o.configId)"
-                type="button"
-                class="zmrow"
-                :class="{ on: String(o.configId) === modelPin }"
-                role="option"
-                :aria-selected="String(o.configId) === modelPin"
-                @click.stop="pickModel(String(o.configId))"
-              >
-                <span class="mn">{{ o.modelName }}</span>
-                <span v-if="pickerQuery" class="mprov">{{ o.providerName || o.provider }}</span>
-                <span v-if="visionOn(o)" class="vb">视觉</span>
-                <span v-if="modelPriceLine(o)" class="mprice">{{ modelPriceLine(o) }}</span>
-                <span v-if="String(o.configId) === modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
-              </button>
-              <div v-if="!pickerModels.length" class="zempty">未找到匹配模型</div>
+              <template v-if="choiceOn">
+                <button
+                  v-if="!pickerQuery"
+                  type="button"
+                  class="zmrow"
+                  :class="{ on: !modelPin }"
+                  tabindex="-1"
+                  data-model-row
+                  @click.stop="pickModel(null)"
+                >
+                  <span class="apic"><IconSpan name="star" :size="14" /></span>
+                  <span class="mn">跟随默认</span>
+                  <span class="msub">{{ defaultModelLabel }}</span>
+                  <span v-if="!modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
+                </button>
+                <button
+                  v-for="o in pickerModels"
+                  :key="String(o.configId)"
+                  type="button"
+                  class="zmrow"
+                  :class="{ on: String(o.configId) === modelPin }"
+                  role="option"
+                  :aria-selected="String(o.configId) === modelPin"
+                  tabindex="-1"
+                  data-model-row
+                  @click.stop="pickModel(String(o.configId))"
+                >
+                  <span class="mn" :title="o.modelName">{{ o.modelName }}</span>
+                  <span v-if="visionOn(o)" class="vb">视觉</span>
+                  <span v-if="String(o.configId) === modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
+                </button>
+              </template>
+              <div v-if="choiceOn && choiceLoading && !modelOptions.length" class="zempty">正在加载模型...</div>
+              <div v-else-if="choiceOn && !pickerModels.length" class="zempty">
+                <span>{{ pickerQuery ? '未找到匹配模型' : '这个供应商还没有可用模型' }}</span>
+                <button v-if="pickerQuery" type="button" @click.stop="pickerQuery = ''">清除搜索</button>
+              </div>
             </div>
 
             <div class="zsep" />
 
-            <!-- ⑤ 思考强度：标题＋当前档＋分段滑杆（三档=三个圆点；最高档蓝绿渐变）。
+            <!-- ⑤ 思考强度：标题＋当前档＋分段滑杆（本仓三档=三个圆点；ZCode 第 4 档在本仓无独立语义，不造假档）。
                  ZCode 的 Ctrl+T 键帽在浏览器里会被标签页占用，本仓不画不可用的快捷键。 -->
             <div v-if="thinkSupported" class="zeff">
               <div class="eh"><span>思考强度</span><b>{{ THINK[thinkLevel].label }}</b></div>
@@ -470,6 +499,10 @@
                 :aria-valuenow="thinkLevel + 1"
                 :aria-valuetext="THINK[thinkLevel].label"
                 @pointerdown="onEffortPointer"
+                @pointermove="onEffortHover"
+                @pointerup="effortHover = -1"
+                @pointercancel="effortHover = -1"
+                @pointerleave="effortHover = -1"
                 @keydown.left.prevent="setThinkLevel(Math.max(0, thinkLevel - 1))"
                 @keydown.right.prevent="setThinkLevel(Math.min(THINK.length - 1, thinkLevel + 1))"
               >
@@ -477,7 +510,8 @@
                 <div class="stops">
                   <span v-for="(t, i) in THINK" :key="t.tier" class="stop" :class="{ on: i <= thinkLevel }" />
                 </div>
-                <div class="thumb" :style="{ left: `calc((100% - 28px) * ${thinkLevel / (THINK.length - 1)})` }" />
+                <div class="thumb" :style="{ left: `calc(14px + (100% - 28px) * ${thinkLevel / (THINK.length - 1)})` }" />
+                <div v-if="effortHover >= 0" class="zhint" :style="{ left: effortHintLeft }">{{ THINK[effortHover].label }}</div>
               </div>
             </div>
 
@@ -496,21 +530,33 @@
               <span class="apsw" :class="{ on: state.showThink }"><i /></span>
             </button>
 
-            <!-- 厂商子菜单（源码 side=right / collisionPadding=12；窄屏变成面板内二级页，顶部「‹ 返回」） -->
-            <div v-if="providerMenuOpen" class="zsub">
-              <button type="button" class="zback" @click.stop="providerMenuOpen = false">‹ 返回</button>
-              <div class="zsep" />
+            <!-- 供应商子栏（源码 side=right / collisionPadding=12；空间不够翻左侧；窄屏变成面板内二级页，顶部「‹ 返回」） -->
+            <div
+              v-if="providerMenuOpen"
+              class="zsub"
+              :class="providerSide === 'left' ? 'side-left' : 'side-right'"
+              role="menu"
+              aria-label="供应商列表"
+              @keydown.down.stop.prevent="moveProvider(1)"
+              @keydown.up.stop.prevent="moveProvider(-1)"
+              @keydown.left.stop.prevent="closeProviderMenu(true)"
+              @keydown.esc.stop.prevent="closeProviderMenu(true)"
+            >
+              <button type="button" class="zback" @click.stop="closeProviderMenu(true)">‹ 返回</button>
+              <div class="zsep zback-sep" />
               <button
                 v-for="g in groupedModelOptions"
                 :key="g.provider"
                 type="button"
                 class="zprovrow"
                 :class="{ on: g.provider === viewProvider }"
+                tabindex="-1"
+                data-provider-row
                 @click.stop="selectProviderView(g.provider)"
               >
-                <span class="plogo">{{ initialOf(g.label) }}</span>
-                <span class="pn">{{ g.label }}</span>
-                <span v-if="keyBadgeOf(g.provider)" class="pbadge">{{ keyBadgeOf(g.provider) }}</span>
+                <ProviderLogo :provider="g.provider" :size="16" />
+                <span class="pn" :title="g.label">{{ g.label }}</span>
+                <span v-if="providerBadgeOf(g.provider)" class="pbadge" :class="'b-' + providerToneOf(g.provider)">{{ providerBadgeOf(g.provider) }}</span>
                 <span class="pcount">{{ g.options.length }}</span>
                 <span v-if="g.provider === viewProvider" class="ck2"><IconSpan name="check" :size="13" /></span>
               </button>
@@ -560,29 +606,7 @@
           <!-- F-D2（2026-10-06）：联网/查库已真实上线，摘「即将上线」占位——
                联网=问外部知识自动启用（管理员未配 key 时助手会明说不可用）；
                查库=AI 默认查库回答，二者无前端开关，点击给说明而非死行 -->
-          <!-- 题10 案1（2026-10-31）：联网从「默认关的手动开关」改为「模型判断 + 可停用」；
-               文案只剩两态——自动 / 已停用。状态存
-               smartdock:assistant:webOn:{userId}:{threadId}（webOnState 单一真源，runTurn 出口注入） -->
-          <div
-            class="arow webrow"
-            :title="
-              webUnlimited
-                ? `联网不限次数（今天已搜 ${webUsed} 次，问了外部知识才消耗）· 点击停用`
-                : webDisabled
-                  ? '联网搜索未开放（额度为 0），请联系管理员'
-                  : webOn
-                    ? `联网自动 · 今天还能搜 ${webLeft} 次（问了外部知识才消耗）· 点击停用`
-                    : '已停用：本会话不再搜网页（站内数据问答不受影响）· 点击恢复自动'
-            "
-          >
-            <IconSpan name="globe" /><b>联网搜索</b>
-            <span class="tagline" :class="{ on: webOn && !webDisabled }">{{
-              webDisabled ? '未开放' : webOn ? '自动' : '已停用'
-            }}</span>
-            <button class="wsw" :class="{ on: webOn }" role="switch" :aria-checked="webOn" aria-label="联网搜索开关" @click="toggleWeb(!webOn)">
-              <i />
-            </button>
-          </div>
+          <!-- Q5-B：联网搜索入口已按 ZCode 口径从聊天框移除（由模型/提示词自动触发；旧 localStorage 停用态不再生效） -->
           <button class="arow" type="button" @click="pushToast('查库已内置：待办、任务、提交状态等直接问，AI 自动查你有权限的数据')">
             <IconSpan name="database" /><b>查库</b><span>权限内数据直接问</span><span class="tagline on">已内置</span>
           </button>
@@ -675,9 +699,8 @@ import {
 import { getMyCreditSummary, type CreditSummaryVO } from '@/api/smartdock/ai-credit';
 import { useMutationObserver } from '@vueuse/core';
 import { checkPermi } from '@/utils/permission';
-import { readWebOn, writeWebOn, webOnKey } from './webOnState';
 import { skillCatalog, applyRemoteCatalog, readSkillId, writeSkillId, isSkillKey } from './skillState';
-import { matchAiCapability, listAiProviderAccessKeys } from '@/api/smartdock/ai';
+import { matchAiCapability } from '@/api/smartdock/ai';
 import { mentionTasks } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
 import { roleOf } from './assistantCtx';
@@ -689,7 +712,10 @@ import StatusCapsule from './StatusCapsule.vue';
 import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
-import { effortIndexFromPointer, filterPickerModels, initialOf, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
+import { defaultOutsideScopeName, effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
+import ProviderLogo from '@/components/ProviderLogo.vue';
+import { BILLING_CLOSED_HINT } from '@/components/BillingClosedNotice/billingNotice';
+import { ctxPopShift } from './ctxPopGeometry';
 import { getAgentPrefs } from './prefsStore';
 import { globalHeaders } from '@/utils/request';
 import { listAssistantAttachments, registerAssistantAttachment, removeAssistantAttachment, type AssistantAttachmentItem } from '@/api/smartdock/assistant';
@@ -708,6 +734,8 @@ const props = defineProps<{
   sending: boolean;
   active?: boolean;
   full?: boolean;
+  /** 宿主（/agent 工作台）已在上方渲染完整状态胶囊行时，隐藏这里旧的单颗待办胶囊，避免重复 */
+  hideCaps?: boolean;
   /** 有待确认操作时收起输入框（保持挂载，草稿不丢）——对齐母仓 Q21-A / ZCode 口径 */
   blocked?: boolean;
   /** 草稿作用域：草稿态传 'draft'，真实会话传 threadId；缺省用 state.threadId */
@@ -1348,6 +1376,10 @@ const ctxShown = computed(() => ctxKnown.value || ctxIsEstimate.value);
 const ctxPct = computed(() =>
   ctxShown.value ? Math.min(1, (ctxShownTokens.value as number) / (ctxWindow.value as number)) : 0
 );
+/** Q8-B：used=0 时不铺进度条/构成行（不显示 0% 假数据） */
+const ctxHasUsage = computed(() => ctxShown.value && (ctxShownTokens.value ?? 0) > 0);
+/** 容量占比保留 1 位小数（ZCode 口径：30.4万 / 35万 (86.8%)） */
+const ctxPctText = computed(() => ctxShown.value ? (ctxPct.value * 100).toFixed(1) : '0.0');
 /** 自动压缩触发线（批A-1 水位三值）：与后端 AssistantCompactionPolicy 同公式——
  *  窗口 − min(模型输出额度, 21000) − 13000，下限 4000。后端按会话生效模型实算并随
  *  /status 下发（compactionTriggerTokens），前端优先采信后端实算值；拿不到时才按
@@ -1428,13 +1460,19 @@ const ringCardOpen = ref(false);
  * 否则上一次点开过的明细会在下一次悬停时又冒出来，「首屏两行」就名存实亡。
  */
 const ctxDetailOpen = ref(false);
+/** 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着 = true——用量照记、不扣费；
+ *  计费类限额（回合/日预算/积分）不生效，联网搜索每日限额仍生效。
+ *  只认后端 billingEnabled === false（旧后端不下发按开着算）；关着时后端仍按租户配置下发 billingMode，
+ *  所以状态卡先看它、再看模式 */
+const billingClosed = ref(false);
 /** 「展开全部 N 项」的 N：按实际会渲染的行数算（卡上显示行数随租户配置变，不能写死） */
 const ctxDetailCount = computed(() => {
   let n = 0;
   if (ctxShown.value) n += 1; // 上下文容量行（首屏已显示，这里只数明细层能多出来的）
   if (ctxShown.value && ctxWindowUnknown.value) n += 1; // 窗口分母说明
-  if ((ctxBreakdown.value?.buckets?.length ?? 0) > 0) n += ctxBreakdown.value!.buckets.length;
-  if (billingMode.value === 'credits') {
+  if (billingClosed.value) {
+    n += 1; // 计费关闭说明行（哪些限额不生效、联网每日限额仍生效）——消费方式与公司池行都不出现
+  } else if (billingMode.value === 'credits') {
     n += 1; // 消费方式
     if (creditSummary.value && canSeeCompanyPool.value) {
       n += 2; // 5小时窗 + 周池
@@ -1506,6 +1544,8 @@ const ctxCachePct = computed<number | null>(() => {
    会话页输入框沉底，向下弹 84% 掉出屏幕（修后取证 top845/bottom1162@900 视口）——
    而会话页没有 H1 可压，向上弹正合适。谁够用用谁，都不够选宽的一侧。 */
 const ctxPopUp = ref(false);
+/** 状态浮层的横向位移（px）；0 = 不动。手机档圆环贴近屏幕左缘时右移，见 syncCtxPopDir */
+const ctxPopShiftX = ref(0);
 function syncCtxPopDir() {
   // 2026-11-15 实测坐实：原写法从弹层 ref 往上找按钮，弹层没打开时 ref 为 null →
   // 方向永远沿用上一次的值（进门页也会向上弹）。改成直接量按钮自身。
@@ -1518,6 +1558,9 @@ function syncCtxPopDir() {
   const above = r.top - 8;
   const need = 390; // 实测满配 339px（七段+记忆单列后最多再加一行 ≈363），留余量
   ctxPopUp.value = below >= need ? false : above >= need ? true : above > below;
+  // 手机档圆环贴近屏幕左缘：卡片右缘锚在圆环上、宽 300，左半截会探出屏幕被裁掉——
+  // 整体右移到离左缘 12px（390 真机修前 x=-130；纯函数在 ctxPopGeometry）
+  ctxPopShiftX.value = ctxPopShift(r.right, window.innerWidth);
 }
 /* 悬停也开浮层（纯 CSS），mouseenter 先行拉数；点击常开态再触发也无妨（有缓存守卫） */
 const ctxPrimeLoading = ref(false);
@@ -1594,10 +1637,11 @@ function toggleRingCard() {
     // 2026-12-11 批2 二轮活体复核：业务抽屉 .dcs-dw 自身 overflow:visible（不裁切），
     // 300px 卡完整可见；这里仍按「最近一个会裁切的祖先」夹紧，遇到真正裁切的窄容器
     // （消息列 / 未来加的 overflow:hidden 壳）不会把卡推到裁切边界外。
+    // 2026-12-14 F2：补偿量统一并进 ctxPopShiftX（模板 :style 的唯一来源），不再直接写
+    // el.style.transform——两处写同一个内联属性会互相覆盖（点击后 12px 被压回 8px，重渲染又跳回）。
     nextTick(() => {
       const el = ctxPopEl.value;
       if (!el) return;
-      el.style.transform = '';
       const r = el.getBoundingClientRect();
       const clip = nearestClipBox(el);
       let dx = 0;
@@ -1606,7 +1650,7 @@ function toggleRingCard() {
       } else if (r.right > clip.right - 8) {
         dx = clip.right - 8 - r.right;
       }
-      if (dx) el.style.transform = `translateX(${Math.round(dx)}px)`;
+      if (dx) ctxPopShiftX.value = Math.round(ctxPopShiftX.value + dx);
     });
   }
 }
@@ -1645,11 +1689,6 @@ const ctxHeroTitle = computed(() => {
   return `${head} · 环变橙=接近压缩线 · 变红=即将压缩`;
 });
 
-/* ---- 题10 案1（2026-10-31）：联网搜索默认自动（模型判断搜不搜）+ 可停用 + 配额展示 ---- */
-const webOn = ref(true);
-const webUsed = ref(0);
-const webLimit = ref(20);
-
 /* ---- 业务批7 Q1/Q7：计费模式（订阅=credits）；Q9 缓存命中（status 返回） ---- */
 const billingMode = ref<'credits' | 'wallet'>('wallet');
 /** Q9（2026-10-15 拍板A）：本会话缓存命中（运行时逐回合累计，换会话即重置）——
@@ -1662,53 +1701,14 @@ const sessionCacheHitRate = ref<number | null>(null);
 const sessionCacheHitRequests = ref(0);
 /** 业务反馈批1015b Q11：今日平均缓存命中率（后端 LiteLLM 口径，样本<3 为 null） */
 const cacheHitRateToday = ref<number | null>(null);
-const webLeft = computed(() => Math.max(0, webLimit.value - webUsed.value));
-/** 额度三级管控批（Q12=1）：-1 = 不限。**必须先于 webDisabled 判**——否则「界面写不限、实际按钮置灰」 */
-const webUnlimited = computed(() => webLimit.value === -1);
-/** 租户把联网额度关到 0（m3 二轮 P1）：「未开放」≠「当日用完」——文案/红色状态条都不得承诺明早恢复 */
-const webDisabled = computed(() => !webUnlimited.value && webLimit.value <= 0);
 /** R1：用户级禁用闸（抽屉 banner='disabled' 传导）——输入只读+置灰，发送在 onSend 拦截 */
 const disabled = computed(() => props.state.banner === 'disabled');
-/** 联网钮两态 title（自动/已停用，未开放见第一分支；语义与面板行/状态弹窗一致） */
-const wbtnTitle = computed(() =>
-  webUnlimited.value
-    ? webOn.value
-      ? `联网自动 · 不限次数（今天已搜 ${webUsed.value} 次）· 点击停用`
-      : '联网搜索已停用 · 点击恢复自动（不限次数，问了外部知识才消耗）'
-    : webDisabled.value
-      ? '联网搜索未开放（额度为 0）'
-      : webOn.value
-        ? `联网自动 · 今天还能搜 ${webLeft.value} 次 · 点击停用`
-        : `联网搜索已停用 · 点击恢复自动（每天 ${webLimit.value} 次免费，问了外部知识才消耗）`
-);
-/** R1 跨 tab 同步：localStorage 'storage' 事件只在其它 tab 修改时触发本 tab（浏览器语义，
- *  本 tab 写不回环）；最新写入胜出=登记不修口径，同一会话两个 tab 开关态实时一致。
- *  题10 起只有 '0'=停用，删键/其它值都算自动。 */
-function onWebOnStorage(e: StorageEvent) {
-  if (e.key === webOnKey(userStore.userId, props.state.threadId)) {
-    webOn.value = e.newValue !== '0';
-  } else if (isSkillKey(e.key ?? '')) {
+/** R1 跨 tab 同步技能选择（联网搜索入口 Q5-B 已移除，不再读写 webOn 键） */
+function onStorageSync(e: StorageEvent) {
+  if (isSkillKey(e.key ?? '')) {
     // R1 技能跨 tab 同步：整键重读真源（另一 tab 勾选/取消即对齐）
     readSkillSync();
   }
-}
-/** 会话切换按 localStorage 重建开关态（webOnState 单一真源；新会话无键=默认自动） */
-function readWebOnSync() {
-  webOn.value = readWebOn(userStore.userId, props.state.threadId, localStorage);
-}
-function toggleWeb(on: boolean) {
-  webOn.value = on;
-  writeWebOn(userStore.userId, props.state.threadId, on, localStorage);
-  pushToast(
-    on
-      ? webUnlimited.value
-        ? `联网已自动：外部知识问题由模型判断是否搜网，出答案会带来源（不限次数，今天已搜 ${webUsed.value} 次）`
-        : webDisabled.value
-          ? '联网已恢复自动，但本租户未开放联网搜索（额度为 0），暂时搜不了外部资料'
-          : `联网已自动：外部知识问题由模型判断是否搜网，出答案会带来源（今天剩 ${webLeft.value} 次）`
-      : '联网已停用：本会话不再搜网页，站内数据问答不受影响',
-    'ok'
-  );
 }
 
 /* ---- 五需求批 R1：技能会话级选择（➕面板技能组勾选；skillState 单一真源，runTurn 出口注入） ---- */
@@ -1847,7 +1847,7 @@ function scheduleCreditRefetch() {
   }
   creditRefetchTimer = setTimeout(() => {
     creditRefetchTimer = null;
-    if (amActive() && creditSub.value) {
+    if (amActive() && !billingClosed.value && creditSub.value) {
       void refreshCredit();
     }
   }, 5500);
@@ -1860,8 +1860,6 @@ async function refreshStatus() {
   const seq = ++statusSeq;
   const threadAtCall = props.state.threadId;
   try {
-    // R5：积分快照与状态同轮拉取（未订阅静默隐藏 pill；失败不影响环）
-    if (amActive()) void refreshCredit();
     const res = (await getAssistantStatus(threadAtCall || undefined)) as unknown as {
       data?: {
         dailyRoundLimitPerUser?: number;
@@ -1872,6 +1870,7 @@ async function refreshStatus() {
         contextTokens?: number | null;
         compactionTriggerTokens?: number | null;
         quotaDisabled?: boolean;
+        billingEnabled?: boolean;
         billingMode?: 'credits' | 'wallet';
         sessionCacheHitRate?: number | null;
         sessionCacheHitRequests?: number;
@@ -1886,6 +1885,11 @@ async function refreshStatus() {
       return;
     }
     const d = unwrap<Record<string, unknown>>(res);
+    // 平台转向 §3.4.5：计费模块关着（缺字段 = 旧后端 / 开着）
+    billingClosed.value = d?.billingEnabled === false;
+    // R5：积分快照与状态同轮拉取（未订阅静默隐藏 pill；失败不影响环）。
+    // 平台转向：计费关着时不发 /ai-credit/my-summary（billing 模块接口会回 403，被全局空态误盖）
+    if (amActive() && !billingClosed.value) void refreshCredit();
     // 业务批7 Q1：计费模式；Q9：缓存命中只显本会话（今日口径字段后端仍下发，仅排错参考不进 UI）
     billingMode.value = d?.billingMode === 'credits' ? 'credits' : 'wallet';
     sessionCacheHitRate.value = typeof d?.sessionCacheHitRate === 'number' ? d.sessionCacheHitRate : null;
@@ -1915,11 +1919,6 @@ async function refreshStatus() {
         && prevCtx - ctxTokens.value > 4000 && ctxTokens.value < prevCtx * 0.7) {
       emit('compacted');
     }
-    // 业务批3-④：联网配额展示（限值缺失保守 20 平台默认；0=租户整体关停，如实显示不能当缺失回退 20——dspro P2-2）
-    if (typeof d?.websearchLimit === 'number') {
-      webLimit.value = d.websearchLimit;
-    }
-    webUsed.value = typeof d?.websearchUsedToday === 'number' ? d.websearchUsedToday : 0;
     // R1（回修 P1-2/dsflash P2）：禁用态在此统一置/清——refreshStatus 在抽屉/全屏/会话页
     // 三宿主的挂载、active 激活、发送收尾三时机都会跑，管理员恢复后 banner 能被真正清掉。
     // state 是 getAssistant() 池化的共享响应式单例（有意架构，抽屉/会话页同源），定点豁免
@@ -1941,10 +1940,9 @@ async function refreshStatus() {
  * 前端只读展示「已用 / 窗口」两个数（2026-11-09 Q4 甲：自动压缩位置只在条上给一道刻度），
  * 压缩后由上下文回落自动感知。 */
 onMounted(() => {
-  readWebOnSync();
   readSkillSync();
   if (amActive()) void refreshStatus();
-  window.addEventListener('storage', onWebOnStorage);
+  window.addEventListener('storage', onStorageSync);
   // 能力① Q4：目录动态化——编译期兜底之上按后端 /skills 刷新（失败静默保持兜底）
   getAssistantSkillCatalog()
     .then((res) => {
@@ -1958,7 +1956,7 @@ onMounted(() => {
     });
 });
 onBeforeUnmount(() => {
-  window.removeEventListener('storage', onWebOnStorage);
+  window.removeEventListener('storage', onStorageSync);
 });
 /** step5 P1-2：1.8s 补刷定时器须存句柄+卸载清理——不清理时登出后回调仍发请求，
  *  命中 request.ts 401 全局处理弹「登录状态已过期」幽灵确认框 */
@@ -1997,7 +1995,6 @@ watch(
   () => {
     ctxTokens.value = null;
     serverTriggerTokens.value = null; // 批A-1 回修：旧会话的后端触发线不带入新会话（响应回来前的窗口也不闪旧线）
-    readWebOnSync();
     readSkillSync();
     // 业务批7 Q10：切会话/新会话重拉模型选择——新开对话显示的默认模型不再停留旧快照
     void refreshChoice();
@@ -2007,13 +2004,11 @@ watch(
   }
 );
 // H9：隐身抽屉转可见（打开/转全屏）补拉一次余量+附件，打开即见最新态；
-// R1（回修 dspro P2-3）：storage 事件不跨同文档双宿主（抽屉/会话页各持一个本组件），
-// 激活即重读 webOn 真源对齐，防「UI 显关、实际已开消耗额度」
+// 激活即重读技能选择，防另一 tab 勾选/取消后本宿主不同步
 watch(
   () => props.active,
   (v) => {
     if (v !== false) {
-      readWebOnSync();
       readSkillSync();
       void refreshStatus();
       void refreshAttachments();
@@ -2135,38 +2130,10 @@ onBeforeUnmount(() => {
 });
 
 /** BN-1 原型口径反转：欢迎卡在场时隐藏，开聊后显示（原实现空会话显示=反了） */
-const chipsVisible = computed(() => props.state.turns.length > 0 || props.state.queue.length > 0);
+/** Q5-B：建议 chips 只在空会话出现；一开聊（有轮次或队列）就隐藏，不常驻占位 */
+const chipsVisible = computed(() => props.state.turns.length === 0 && props.state.queue.length === 0);
 const showChips = computed(() => chipsVisible.value);
-/** 批12 D6-Q2：限流冷却倒计时——发送禁用，按钮 title 说清还要等几秒。 */
-const rateNow = ref(Date.now());
-let rateTimer: ReturnType<typeof setInterval> | null = null;
-const rateLeftSec = computed(() =>
-  Math.max(0, Math.ceil(((props.state.rateLockedUntil || 0) - rateNow.value) / 1000))
-);
-const rateLocked = computed(() => rateLeftSec.value > 0);
-watch(
-  rateLocked,
-  (on) => {
-    if (on && !rateTimer) {
-      rateNow.value = Date.now();
-      rateTimer = setInterval(() => {
-        rateNow.value = Date.now();
-      }, 500);
-    } else if (!on && rateTimer) {
-      clearInterval(rateTimer);
-      rateTimer = null;
-    }
-  },
-  { immediate: true }
-);
-onBeforeUnmount(() => {
-  if (rateTimer) {
-    clearInterval(rateTimer);
-    rateTimer = null;
-  }
-});
-
-const canSend = computed(() => !props.blocked && !rateLocked.value && draft.value.trim().length > 0);
+const canSend = computed(() => !props.blocked && draft.value.trim().length > 0);
 /** Q14 单按钮：生成中且没在打字才显示「停止」；一打字立刻变回排队——不然想排队却把回答停了 */
 const stopMode = computed(() => props.sending && draft.value.trim() === '');
 const phPool = computed(() => PHINT[roleKey.value] ?? PHINT.teacher);
@@ -2187,15 +2154,7 @@ function setGhostText(t: string | null) {
 }
 // 原型 syncThinkBtn：title=思考程度：{档名}（换 THINK 副句后保持按钮 title 口径不变）
 const thinkTitle = computed(() => `思考程度：${THINK[thinkLevel.value].label}`);
-const sendTitle = computed(() =>
-  props.sending
-    ? '排队——答完自动发出'
-    : rateLocked.value
-      ? `限流冷却中，约 ${rateLeftSec.value} 秒后可发送`
-      : canSend.value
-        ? `发送（${prefs.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter'}）`
-        : '先输入内容'
-);
+const sendTitle = computed(() => (props.sending ? '排队——答完自动发出' : canSend.value ? `发送（${prefs.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter'}）` : '先输入内容'));
 
 function pickChip(p: string) {
   draft.value = p;
@@ -2300,55 +2259,52 @@ const groupedModelOptions = computed(() => {
   return groups;
 });
 
-/* ---- 2026-12-09 Q2-1（ZCode 源码同构）：厂商行/子菜单 + 模型搜索 + 视觉徽标 + 连接胶囊 ----
+/* ---- 2026-12-09 Q2-1（ZCode 源码同构）：厂商行/子菜单 + 模型搜索 + 视觉徽标 ----
    面板顺序与词条照源码 ModelConfigSelect / ComposerProviderMenu / ComposerModelMenu；
-   本仓差异：① 无 Ctrl+T（浏览器保留键，不画假快捷键）；② 无倍率（源码证伪，保留价格行）；
-   ③「过程显示」为本仓既有项，保留；④ 钥匙只读展示（运行时自动轮询，无会话内切钥匙后端）。 */
+   本仓差异：① 无 Ctrl+T（浏览器保留键，不画假快捷键）；② 不显示单价/钥匙轮播（后端不再下发价格行，
+   连接钥匙由运行时自己轮询）；③「过程显示」为本仓既有项，保留。 */
 const pickerQuery = ref('');
 const providerMenuOpen = ref(false);
 const viewProvider = ref('');
+const pickerRef = ref<HTMLElement | null>(null);
+const pickerSearchRef = ref<HTMLInputElement | null>(null);
+const comboTriggerRef = ref<HTMLElement | null>(null);
+const providerSide = ref<'right' | 'left'>('right');
+const effortHover = ref(-1);
+const choiceLoading = ref(false);
+const choiceError = ref(false);
+let providerHoverOpened = false;
 const viewProviderLabel = computed(
   () => groupedModelOptions.value.find((g) => g.provider === viewProvider.value)?.label || ''
 );
-/** 当前视图厂商的模型；搜索态跨厂商平铺（源码同款），空态文案「未找到匹配模型」 */
+/** 当前视图厂商的模型；搜索只筛当前厂商（Q3 拍板「只搜当前供应商」），空态「未找到匹配模型」 */
 const pickerModels = computed(() => filterPickerModels(modelOptions.value, pickerQuery.value, viewProvider.value));
-/** 钥匙名徽标（ZCode 的账号类型位 → 本仓显示主钥标签；无权限/未接入=不显示） */
-interface ProviderKeyInfo {
-  label: string;
-  count: number;
-}
-const keyInfoByProvider = ref<Record<string, ProviderKeyInfo>>({});
-const canReadAccessKeys = checkPermi(['smartdock:ai:query']);
-function keyBadgeOf(provider: string): string {
-  return keyInfoByProvider.value[provider]?.label || '';
-}
-const viewProviderBadge = computed(() => keyBadgeOf(viewProvider.value));
-/** 连接胶囊：同一厂商多把钥匙才出现（主钥 = enabled 按 id 升序第一行，与后端同口径） */
-const connKeyLine = computed(() => {
-  const k = keyInfoByProvider.value[viewProvider.value];
-  return k && k.count > 1 ? `当前钥匙：${k.label}（共 ${k.count} 把，自动轮询）` : '';
-});
-const connKeyTitle = '同一厂商可挂多把钥匙：调用时自动轮询、失败冷却，无需也不支持会话内手动切换';
-async function ensureProviderKeys(provider: string) {
-  if (!canReadAccessKeys || !provider || keyInfoByProvider.value[provider]) {
-    return;
+/** 供应商访问徽标（ZCode 的账号类型位 → 本仓可读口径：免费 / 按量 / 按次；不暴露钥匙名） */
+type ProviderTone = 'free' | 'paid';
+function providerBadgeOf(provider: string): string {
+  const opts = modelOptions.value.filter((o) => String(o.provider) === String(provider));
+  if (!opts.length) {
+    return '';
   }
-  const tenantId = String(userStore.tenantId || '');
-  if (!tenantId) {
-    return;
+  const paid = opts.some(
+    (o) =>
+      Number(o.unitPricePerCall ?? 0) > 0 ||
+      Number(o.inputPricePerMillion ?? 0) > 0 ||
+      Number(o.outputPricePerMillion ?? 0) > 0
+  );
+  if (!paid) {
+    return '免费';
   }
-  // 占位防重复请求；失败保持空徽标（不显示比显示错的强）
-  keyInfoByProvider.value = { ...keyInfoByProvider.value, [provider]: { label: '', count: 0 } };
-  try {
-    const res: any = await listAiProviderAccessKeys({ tenantId, provider });
-    const rows: any[] = (res?.data ?? res) ?? [];
-    const primary = rows.find((r) => r.primary) ?? rows[0];
-    const label = primary?.label ? String(primary.label) : rows.length ? `钥匙 ${rows.length}` : '';
-    keyInfoByProvider.value = { ...keyInfoByProvider.value, [provider]: { label, count: rows.length } };
-  } catch {
-    /* 无权限/网络失败=不显示钥匙徽标 */
+  if (opts.some((o) => o.billingMode === 'FIXED_PER_CALL')) {
+    return '按次';
   }
+  return '按量';
 }
+function providerToneOf(provider: string): ProviderTone {
+  return providerBadgeOf(provider) === '免费' ? 'free' : 'paid';
+}
+const viewProviderBadge = computed(() => providerBadgeOf(viewProvider.value));
+const viewProviderTone = computed<ProviderTone>(() => providerToneOf(viewProvider.value));
 /** 视觉徽标：只认能力目录（match 接口 supportsImage），目录没数据/失败一律不显示（不猜） */
 const visionMap = reactive<Record<string, 'yes' | 'no'>>({});
 function visionKeyOf(o: { provider?: unknown; modelName?: unknown }): string {
@@ -2385,13 +2341,76 @@ watch(
   },
   { immediate: false }
 );
+/** 子栏优先开右侧；右侧不足 276px（256 栏 + 8 间距 + 12 边距）翻左侧 */
+function positionProviderMenu() {
+  const rect = pickerRef.value?.getBoundingClientRect();
+  const spaceRight = rect ? window.innerWidth - rect.right : window.innerWidth;
+  providerSide.value = spaceRight >= 276 ? 'right' : 'left';
+}
+function focusProviderHeader() {
+  pickerRef.value?.querySelector<HTMLElement>('.zprov')?.focus();
+}
+function providerRows(): HTMLElement[] {
+  return Array.from(pickerRef.value?.querySelectorAll<HTMLElement>('[data-provider-row]') ?? []);
+}
+function focusFirstProvider() {
+  providerRows()[0]?.focus();
+}
+function moveProvider(delta: number) {
+  const rows = providerRows();
+  if (!rows.length) {
+    return;
+  }
+  const idx = rows.indexOf(document.activeElement as HTMLElement);
+  rows[Math.min(rows.length - 1, Math.max(0, idx + delta))]?.focus();
+}
+function closeProviderMenu(restoreFocus = false) {
+  providerMenuOpen.value = false;
+  providerHoverOpened = false;
+  if (restoreFocus) {
+    focusProviderHeader();
+  }
+}
+function openProviderMenuOnHover() {
+  if (providerMenuOpen.value || choiceLoading.value || !groupedModelOptions.value.length) {
+    return;
+  }
+  positionProviderMenu();
+  providerMenuOpen.value = true;
+  providerHoverOpened = true;
+}
 function toggleProviderMenu() {
-  providerMenuOpen.value = !providerMenuOpen.value;
+  if (providerMenuOpen.value) {
+    // hover 已开时点击=把焦点送进列表，不再把用户刚看到的子栏关掉
+    if (providerHoverOpened) {
+      providerHoverOpened = false;
+      focusFirstProvider();
+      return;
+    }
+    closeProviderMenu(true);
+    return;
+  }
+  positionProviderMenu();
+  providerMenuOpen.value = true;
+  providerHoverOpened = false;
+  void nextTick(() => focusFirstProvider());
+}
+function openProviderMenuFromKeyboard() {
+  if (!groupedModelOptions.value.length) {
+    return;
+  }
+  if (!providerMenuOpen.value) {
+    positionProviderMenu();
+    providerMenuOpen.value = true;
+  }
+  void nextTick(() => focusFirstProvider());
 }
 function selectProviderView(provider: string) {
   viewProvider.value = provider;
   providerMenuOpen.value = false;
-  void ensureProviderKeys(provider);
+  providerHoverOpened = false;
+  pickerQuery.value = '';
+  focusProviderHeader();
 }
 const canManageModels = checkPermi(['smartdock:ai:add']);
 function goManageModels() {
@@ -2403,6 +2422,19 @@ function onEffortPointer(e: PointerEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
   setThinkLevel(effortIndexFromPointer(e.clientX, rect.left, rect.width, THINK.length));
 }
+/** 悬停高亮档位 + 档位气泡（ZCode stop-tip 同款；触摸拖动不显示悬停气泡） */
+function onEffortHover(e: PointerEvent) {
+  if (e.pointerType === 'touch') {
+    return;
+  }
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  effortHover.value = effortIndexFromPointer(e.clientX, rect.left, rect.width, THINK.length);
+}
+const effortHintLeft = computed(() => {
+  const n = Math.max(1, THINK.length - 1);
+  const ratio = effortHover.value < 0 ? 0 : effortHover.value / n;
+  return `calc(14px + (100% - 28px) * ${ratio})`;
+});
 /** 会话级 pin（Q12-④）：localStorage 按 userId+threadId 分键，各会话互不干扰 */
 const modelPin = ref<string | null>(null);
 function modelPinKey(tid: string): string {
@@ -2432,6 +2464,10 @@ function readPin() {
   }
 }
 function pickModel(cid: string | null) {
+  // 管理员关掉自选后列表是只读组头；这里再挡一道，避免旧渲染/键盘路径写 pin 和假切换提示
+  if (!choiceOn.value) {
+    return;
+  }
   modelPin.value = cid;
   try {
     const tid = props.state.threadId;
@@ -2448,6 +2484,9 @@ function pickModel(cid: string | null) {
   const hit = cid ? modelOptions.value.find((o) => String(o.configId) === cid) : null;
   pushToast(hit ? `本会话已切换：${hit.modelName}` : '本会话已恢复跟随默认模型', 'ok');
   comboPopOpen.value = false;
+  providerMenuOpen.value = false;
+  providerHoverOpened = false;
+  comboTriggerRef.value?.focus();
   void refreshCapability();
 }
 /** 输入条弹层互斥（视觉席实证：档位弹层与＋面板能同时展开、叠层露半截） */
@@ -2488,7 +2527,7 @@ function toggleAutoPop() {
 const comboBelow = ref(false);
 /** 弹层约 520px 高：上方空间不够就向下弹（进门页输入框居中、上方只有 400 来像素） */
 function syncComboDir() {
-  const pill = document.querySelector('.combo-pill');
+  const pill = comboTriggerRef.value;
   if (!pill) return;
   comboBelow.value = pill.getBoundingClientRect().top < 560;
 }
@@ -2501,19 +2540,52 @@ function openComboPop() {
   }
   pickerQuery.value = '';
   providerMenuOpen.value = false;
+  providerHoverOpened = false;
   comboPopOpen.value = true;
   closePops('combo');
-  void ensureProviderKeys(viewProvider.value);
+  // ZCode 打开即把焦点送进搜索框；关闭回入口 pill
+  window.setTimeout(() => pickerSearchRef.value?.focus(), 0);
   for (const o of pickerModels.value.slice(0, 40)) {
     void ensureVision(o);
   }
 }
+function closeComboPop() {
+  if (!comboPopOpen.value) {
+    return;
+  }
+  comboPopOpen.value = false;
+  providerMenuOpen.value = false;
+  providerHoverOpened = false;
+  comboTriggerRef.value?.focus();
+}
 function toggleComboPop() {
   if (comboPopOpen.value) {
-    comboPopOpen.value = false;
+    closeComboPop();
     return;
   }
   openComboPop();
+}
+/** 模型行方向键（roving focus）：↑↓ 在「跟随默认 + 模型」之间移动，搜索框 ↓ 进第一行 */
+function modelRows(): HTMLElement[] {
+  return Array.from(pickerRef.value?.querySelectorAll<HTMLElement>('[data-model-row]') ?? []);
+}
+function focusFirstModel() {
+  modelRows()[0]?.focus();
+}
+function moveModel(delta: number) {
+  if (!comboPopOpen.value) {
+    return;
+  }
+  const rows = modelRows();
+  if (!rows.length) {
+    return;
+  }
+  const idx = rows.indexOf(document.activeElement as HTMLElement);
+  if (idx === -1) {
+    rows[delta > 0 ? 0 : rows.length - 1]?.focus();
+    return;
+  }
+  rows[Math.min(rows.length - 1, Math.max(0, idx + delta))]?.focus();
 }
 /** 当前生效模型行（思考能力判定用）：用户 pin > 助手默认 > ★接口默认（options[0]）。
  *  业务批5 Q3-A ③：末段 opts[0] 回退只是能力判定/环分母的近似兜底，显示层见 defaultMissing——
@@ -2591,6 +2663,8 @@ async function refreshChoice() {
     return;
   }
   const seq = ++choiceSeq;
+  choiceLoading.value = true;
+  choiceError.value = false;
   try {
     const d = unwrap<AssistantModelChoice>((await getAssistantModelChoice()) as any);
     if (seq !== choiceSeq) {
@@ -2625,8 +2699,19 @@ async function refreshChoice() {
     void refreshCapability();
   } catch {
     /* 拉不到=不显示选择器，维持现状（思考档保显示）；失败不清旧值但也不新写——
-       下次触发（重开抽屉/答完/切线程）自愈，避免无限期把过期名字当事实展示 */
+       下次触发（重开抽屉/答完/切线程）自愈，避免无限期把过期名字当事实展示。
+       Q3：同时点亮面板内「模型列表没拉到 + 重试」，用户不必猜为什么列表空 */
+    if (seq === choiceSeq) {
+      choiceError.value = true;
+    }
+  } finally {
+    if (seq === choiceSeq) {
+      choiceLoading.value = false;
+    }
   }
+}
+function retryChoice() {
+  void refreshChoice();
 }
 watch(
   () => props.state.threadId,
@@ -2650,6 +2735,17 @@ watch(
     }
   }
 );
+/** 默认行被裁出自选白名单但调用链仍直通（switch_scope 不含默认 id）：药丸必须写默认真名，
+ *  否则 effectiveRow 落到首行/上次，显示与实际调用的不是同一个模型（WP4 活体发现） */
+const outsideScopeName = computed(() =>
+  defaultOutsideScopeName({
+    hasPin: !!modelPin.value,
+    defId: modelChoice.value?.assistantDefaultConfigId ? String(modelChoice.value.assistantDefaultConfigId) : null,
+    optionIds: modelOptions.value.map((o) => String(o.configId)),
+    defaultSelectable: modelChoice.value?.defaultSelectable,
+    defaultModelName: modelChoice.value?.defaultModelName ?? ''
+  })
+);
 const modelBtnLabel = computed(() => {
   const hit = modelPin.value ? modelOptions.value.find((o) => String(o.configId) === modelPin.value) : null;
   // 批8-3 回修（k3 P2-5）：跟随默认时实指默认模型名（前缀「默认·」区分自选态），
@@ -2660,6 +2756,9 @@ const modelBtnLabel = computed(() => {
   }
   if (defaultMissing.value) {
     return '默认模型不可用';
+  }
+  if (outsideScopeName.value) {
+    return `默认·${outsideScopeName.value}`;
   }
   if (effectiveIsLastUsed.value && effectiveRow.value) {
     return `上次·${effectiveRow.value.modelName}`;
@@ -2675,6 +2774,9 @@ const comboModelLabel = computed(() => {
   if (choiceOn.value) {
     if (defaultMissing.value) {
       return '默认模型不可用';
+    }
+    if (outsideScopeName.value) {
+      return outsideScopeName.value;
     }
     return effectiveRow.value ? effectiveRow.value.modelName : '请先选一个模型';
   }
@@ -2703,38 +2805,7 @@ const defaultModelLabel = computed(() => {
   const hit = defId != null ? modelOptions.value.find((o) => String(o.configId) === String(defId)) : null;
   return hit?.modelName ?? modelChoice.value?.defaultModelName ?? effectiveRow.value?.modelName ?? '管理员设置的默认模型';
 });
-/** 弹层行单价副句（FIXED=元/次；TOKEN=输入单价/百万；未配置=空串） */
-function modelPriceLine(o: {
-  billingMode?: string;
-  unitPricePerCall?: number | null;
-  inputPricePerMillion?: number | null;
-  currency?: string;
-}): string {
-  // 单价去尾零（¥2.000000→¥2；¥0.5→¥0.5）——E2E 实证原样透 6 位小数太机器人；
-  // 符号跟币种（选项已过 CNY 闸恒 ¥，此处按数据渲染防将来口径再漂移）
-  const sym = o.currency === 'USD' ? '$' : '¥';
-  const fmt = (v: number) => Number(v).toString();
-  // 业务批4 Q4-A：官方价＋服务费=双段（官方按量价＋每次服务费）；单位统一「/百万」
-  // （m3 P1-2 回修：原「/百万字」与 ai-config/admin 两处「/百万」漂移，用户疑数据不一致）
-  if (o.billingMode === 'OFFICIAL_PLUS_FEE') {
-    const fee = o.unitPricePerCall != null ? `${sym}${fmt(o.unitPricePerCall)}/次服务费` : '';
-    const base = o.inputPricePerMillion != null ? `${sym}${fmt(o.inputPricePerMillion)}/百万` : '';
-    if (base && fee) return `${base}＋${fee}`;
-    return fee || base;
-  }
-  if (o.billingMode === 'FIXED_PER_CALL' && o.unitPricePerCall != null) {
-    return `${sym}${fmt(o.unitPricePerCall)}/次`;
-  }
-  if (o.inputPricePerMillion != null) {
-    return `${sym}${fmt(o.inputPricePerMillion)}/百万字起`;
-  }
-  return '';
-}
 function onSend() {
-  // 批12 D6-Q2：倒计时内发送禁用（按钮变暗之外，键盘/快捷键也拦住）
-  if (rateLocked.value) {
-    return;
-  }
   const q = draft.value.trim();
   if (!q) {
     // BN-9 原型口径：空点发送键=续发暂停的队列（键永不 disabled）
@@ -3147,6 +3218,8 @@ defineExpose({
     .box {
       max-width: var(--dcs-col-max, 900px);
       margin: 0 auto;
+      position: relative;
+      z-index: 1;
     }
 
     /* Q6（用户反馈「卡片挤在左侧不与聊天框齐头」，2026-10-10）：chips/常用/附件条
@@ -3158,10 +3231,15 @@ defineExpose({
        上沿（实测 DOM 间隙 0）；改三值简写保留 8px 底距，四行与输入卡恢复呼吸 */
     .chips,
     .favbar,
-    .attbar,
-    .queue-bar {
+    .attbar {
       max-width: var(--dcs-col-max, 900px);
       margin: 0 auto 8px;
+    }
+    /* Q5-B：队列与输入壳粘成一块（上圆角 + 负底边 28px 被输入壳压住） */
+    .queue-bar {
+      max-width: var(--dcs-col-max, 900px);
+      margin: 0 auto -28px;
+      padding-bottom: 28px;
     }
   }
 }
@@ -3303,11 +3381,16 @@ defineExpose({
   margin-bottom: 6px;
 }
 .queue-bar {
-  border: 1px solid var(--dcs-border-color-light);
-  border-radius: 12px;
-  padding: 8px 10px;
-  margin-bottom: 8px;
-  background: var(--el-fill-color-extra-light);
+  /* Q5-B（ZCode ConversationQueuePanel）：上圆角面板贴在输入壳上沿，底边被输入壳压住 28px */
+  position: relative;
+  z-index: 0;
+  border: 0.5px solid var(--dcs-border-color-light);
+  border-bottom: 0;
+  border-top-left-radius: var(--dcs-radius-squircle);
+  border-top-right-radius: var(--dcs-radius-squircle);
+  padding: 4px 6px 28px;
+  margin-bottom: -28px;
+  background: var(--el-bg-color);
   font-size: 12px;
 
   .qb-hd {
@@ -3666,7 +3749,7 @@ html.dark .brow .btool.bicon.wbtn.on {
       }
     }
   }
-  /* 批7 模型选择 pill：模型名截断防撑爆输入条（弹层里有全名+单价） */
+  /* 批7 模型选择 pill：模型名截断防撑爆输入条（弹层里有全名） */
   .bpill.mpill .tlabel {
     max-width: 96px;
     overflow: hidden;
@@ -3721,7 +3804,10 @@ html.dark .brow .btool.bicon.wbtn.on {
     padding: 3px 7px;
     border-radius: 8px;
 
-    &:hover {
+    /* 悬停变淡只落在环图标上——.ctxpop 是本按钮的子节点，按钮自身 opacity<1 会把整张悬停弹层
+       一起变透明（2026-12-14 平台转向活体取证：悬停态有效不透明度 0.8，页面标题从弹层里透出来；
+       下面的 .ctx-open 守卫只管点击常开态，管不到纯 CSS 的悬停展开态） */
+    &:hover .ringwrap {
       opacity: 0.8;
     }
     /* 弹层展开时必须不透明——ctxpop 是本按钮子节点，按钮透明会连带弹层透底（视觉审查 2026-10-15 实锤） */
@@ -3734,6 +3820,7 @@ html.dark .brow .btool.bicon.wbtn.on {
       display: block;
       width: 14px;
       height: 14px;
+      transition: opacity 0.15s;
     }
     .cring {
       width: 14px;
@@ -3780,10 +3867,10 @@ html.dark .brow .btool.bicon.wbtn.on {
     .ctxpop {
       display: none;
       position: absolute;
-      /* 批A Q6：改向下弹（旧向上弹压标题行，修前取证 intersectsH1=true）+ 300px 放七行构成 */
+      /* Q8-B：浮层宽 320px（ZCode 手机档同款 320 容量面板） */
       top: calc(100% + 8px);
       right: 0;
-      width: 300px;
+      width: 320px;
       /* 批A Q6 方向自适应：会话页输入框沉底、下方放不下时向上弹（会话页无 H1 可压） */
       &.up {
         top: auto;
@@ -3921,6 +4008,12 @@ html.dark .brow .btool.bicon.wbtn.on {
             background: var(--el-color-primary-light-9, #ecf5ff);
             border: 1px solid var(--el-color-primary-light-5, #a0cfff);
             color: var(--el-color-primary, #409eff);
+          }
+          /* 平台转向 §3.4.5：计费已关闭——中性灰，不是告警色（很多单位长期就这么用） */
+          &.tag-closed {
+            background: var(--el-fill-color-light);
+            border: 1px solid var(--el-border-color);
+            color: var(--el-text-color-secondary);
           }
         }
         .cbar {
@@ -4185,7 +4278,7 @@ html.dark .brow .btool.bicon.wbtn.on {
     right: 0;
     transform-origin: bottom right;
   }
-  /* 批7 模型弹层：右锚已由 tpop 提供，这里只放宽行高容纳双行（模型名+单价副句） */
+  /* 批7 模型弹层：右锚已由 tpop 提供，这里只放宽行高容纳双行（模型名+厂商/徽标副句） */
   &.mpop {
     .apopt .aptx {
       b {
@@ -4256,53 +4349,60 @@ html.dark .brow .btool.bicon.wbtn.on {
       color: var(--el-color-primary);
     }
   }
-  /* ===== 2026-12-09 Q2-1：ZCode 同构选择器（面板 288px；厂商行/搜索/模型行/强度条/子菜单） ===== */
+  /* ===== Q2-1 + Q3（2026-12-13 拍板）：ZCode 同构选择器（288px 模型栏；右开 256px 供应商子栏） ===== */
   &.zpicker {
     width: min(288px, 92cqw);
-    padding: 4px;
+    padding: 6px;
   }
   .zprov {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     width: 100%;
-    height: 32px;
-    padding: 0 8px;
+    min-height: 30px;
+    padding: 4px 6px;
     border: none;
     border-radius: var(--dcs-radius-md);
-    background: var(--el-fill-color-light);
+    background: transparent;
     color: var(--dcs-text-regular);
     font: inherit;
+    text-align: left;
     cursor: pointer;
-  }
-  .plogo {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    border-radius: var(--dcs-radius-sm);
-    background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--dcs-font-xs);
-    font-weight: 700;
+
+    &:hover,
+    &[aria-expanded='true'] {
+      background: var(--el-fill-color-light);
+    }
+    &:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+    }
   }
   .zprov .pname {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 14px;
+    font-size: 12px;
+    font-weight: 600;
   }
   .pbadge {
     flex: none;
-    font-size: var(--dcs-font-xs);
-    line-height: 16px;
+    font-size: 12px;
+    line-height: 14px;
     padding: 0 5px;
     border-radius: 999px;
     background: var(--el-fill-color);
     color: var(--dcs-text-secondary);
+
+    &.b-free {
+      background: var(--el-color-success-light-9);
+      color: var(--el-color-success-dark-2);
+    }
+    &.b-paid {
+      background: var(--el-color-warning-light-9);
+      color: var(--el-color-warning-dark-2);
+    }
   }
   .zprov .pchev {
     margin-left: auto;
@@ -4310,21 +4410,30 @@ html.dark .brow .btool.bicon.wbtn.on {
     color: var(--dcs-text-placeholder);
     transform: rotate(-90deg);
   }
+  .zspin {
+    margin-left: auto;
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--el-border-color-lighter);
+    border-top-color: var(--dcs-text-secondary);
+    border-radius: var(--el-border-radius-circle);
+    animation: zspin 0.7s linear infinite;
+  }
+  @keyframes zspin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
   .zsep {
     height: 1px;
     background: var(--dcs-border-color-light-7, #e4e7ed);
-    margin: 4px -4px;
+    margin: 4px -6px;
   }
   .zsrow {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 4px 0 4px 8px;
-  }
-  .zsrow .sh {
-    flex: none;
-    font-size: 12px;
-    color: var(--dcs-text-secondary);
+    margin: 6px 2px 4px;
   }
   .zsrow .sbox {
     position: relative;
@@ -4341,54 +4450,52 @@ html.dark .brow .btool.bicon.wbtn.on {
   }
   .zsrow input {
     width: 100%;
-    height: 28px;
-    border: 1px solid transparent;
-    border-radius: 999px;
-    background: transparent;
+    height: 30px;
+    border: 1px solid var(--dcs-border-color-light);
+    border-radius: var(--dcs-radius-md);
+    background: var(--el-bg-color);
     padding: 0 28px;
     font: inherit;
     font-size: 12px;
     color: var(--dcs-text-primary);
     outline: none;
+    box-sizing: border-box;
+  }
+  .zsrow .sbox:focus-within input {
+    border-color: var(--el-color-primary-light-5);
+    box-shadow: 0 0 0 2px var(--el-color-primary-light-9);
   }
   .zsrow input::placeholder {
     color: var(--dcs-text-placeholder);
   }
   .zsrow .sclr {
     position: absolute;
-    right: 6px;
+    right: 7px;
     width: 16px;
     height: 16px;
     padding: 0;
     border: none;
     border-radius: var(--el-border-radius-circle);
-    background: var(--dcs-text-placeholder);
-    color: var(--el-bg-color);
+    background: var(--el-fill-color-dark);
+    color: var(--dcs-text-secondary);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
   }
-  .zconn {
-    display: flex;
-    align-items: center;
-    min-height: 26px;
-    padding: 2px 8px;
-    font-size: 12px;
-    color: var(--dcs-text-placeholder);
-  }
   .zmlist {
-    max-height: 240px;
+    max-height: 300px;
     overflow-y: auto;
     overscroll-behavior: contain;
+    padding: 2px;
   }
   .zmrow {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     width: 100%;
-    min-height: 32px;
-    padding: 6px 8px;
+    min-height: 30px;
+    padding: 4px 7px;
     border: none;
     border-radius: var(--dcs-radius-md);
     background: transparent;
@@ -4400,47 +4507,65 @@ html.dark .brow .btool.bicon.wbtn.on {
     &:hover {
       background: var(--el-fill-color-light);
     }
+    &.on {
+      background: var(--el-fill-color);
+    }
+    &:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+    }
+    .apic {
+      flex: none;
+      display: flex;
+      color: var(--dcs-text-placeholder);
+    }
     .mn {
+      flex: 1;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: 13px;
+      font-size: 12px;
     }
-    .msub,
-    .mprov {
+    .msub {
       flex: none;
-      font-size: var(--dcs-font-xs);
-      color: var(--dcs-text-placeholder);
-    }
-    .mprice {
-      margin-left: auto;
-      flex: none;
-      font-size: var(--dcs-font-xs);
+      font-size: 12px;
       color: var(--dcs-text-placeholder);
     }
     .vb {
       flex: none;
-      border: 1px solid var(--dcs-border-color-light);
+      border: none;
       border-radius: 999px;
-      font-size: var(--dcs-font-xs);
+      font-size: 12px;
       line-height: 14px;
-      padding: 0 4px;
-      color: var(--dcs-text-secondary);
+      padding: 0 5px;
+      background: var(--el-color-primary-light-9);
+      color: var(--el-color-primary);
     }
     .ck2 {
       flex: none;
       display: flex;
       color: var(--el-color-primary);
+      visibility: hidden;
     }
-    &.on .mn {
-      color: var(--el-color-primary);
+    &.on .ck2 {
+      visibility: visible;
     }
   }
   .zempty {
-    padding: 12px 8px;
+    padding: 18px 8px;
+    text-align: center;
     font-size: 12px;
     color: var(--dcs-text-placeholder);
+
+    button {
+      margin-top: 6px;
+      border: none;
+      background: transparent;
+      color: var(--el-color-primary);
+      font-size: 12px;
+      cursor: pointer;
+    }
   }
   .zro {
     padding: 6px 8px;
@@ -4448,25 +4573,29 @@ html.dark .brow .btool.bicon.wbtn.on {
     color: var(--dcs-text-secondary);
   }
   .zeff {
-    padding: 6px 8px 8px;
+    border-top: 1px solid var(--dcs-border-color-light-7, #e4e7ed);
+    margin-top: 4px;
+    padding: 7px 6px 4px;
 
     .eh {
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 8px;
-      margin-bottom: 6px;
       font-size: 12px;
       color: var(--dcs-text-secondary);
 
       b {
-        font-weight: 500;
+        font-size: 12px;
+        font-weight: 600;
         color: var(--dcs-text-primary);
       }
     }
   }
   .zslider {
     position: relative;
-    height: 32px;
+    height: 30px;
+    margin-top: 4px;
     cursor: pointer;
     outline: none;
 
@@ -4479,8 +4608,8 @@ html.dark .brow .btool.bicon.wbtn.on {
       position: absolute;
       left: 0;
       right: 0;
-      top: 4px;
-      height: 24px;
+      top: 5px;
+      height: 20px;
       border-radius: 999px;
       background: var(--el-fill-color);
       overflow: hidden;
@@ -4489,8 +4618,8 @@ html.dark .brow .btool.bicon.wbtn.on {
       position: absolute;
       inset: 0 auto 0 0;
       border-radius: 999px;
-      background: #10a86a;
-      transition: width 0.15s ease;
+      background: linear-gradient(90deg, #86efac, #22c55e);
+      transition: width 0.16s ease;
 
       &.g1 {
         width: 14px;
@@ -4500,7 +4629,6 @@ html.dark .brow .btool.bicon.wbtn.on {
       }
       &.g3 {
         width: 100%;
-        background: linear-gradient(270deg, #3b82f6 0%, #10a86a 100%);
       }
     }
     .stops {
@@ -4518,36 +4646,87 @@ html.dark .brow .btool.bicon.wbtn.on {
         width: 4px;
         height: 4px;
         border-radius: var(--el-border-radius-circle);
-        background: var(--dcs-text-placeholder);
+        background: #fff;
+        opacity: 0.7;
 
         &.on {
-          background: #fff;
-          opacity: 0.5;
+          opacity: 1;
         }
       }
     }
     .thumb {
       position: absolute;
-      top: 2px;
+      top: 1px;
       width: 28px;
       height: 28px;
+      box-sizing: border-box;
       border-radius: var(--el-border-radius-circle);
       background: #fff;
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+      border: 1px solid #cfd6df;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18);
+      transform: translateX(-50%);
       pointer-events: none;
-      transition: left 0.15s ease;
+      transition: left 0.16s ease;
+    }
+    .zhint {
+      position: absolute;
+      bottom: calc(100% + 2px);
+      transform: translateX(-50%);
+      background: #111827;
+      color: #fff;
+      font-size: 12px;
+      line-height: 1.4;
+      padding: 2px 5px;
+      border-radius: var(--dcs-radius-sm);
+      white-space: nowrap;
+      pointer-events: none;
+    }
+  }
+  .zalert {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 2px;
+    padding: 5px 7px;
+    border-radius: var(--dcs-radius-md);
+    background: var(--el-color-danger-light-9);
+    color: var(--el-color-danger-dark-2);
+    font-size: 12px;
+    line-height: 1.4;
+
+    button {
+      margin-left: auto;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: inherit;
+      font-size: 12px;
+      text-decoration: underline;
+      cursor: pointer;
     }
   }
   .zsub {
     position: absolute;
     top: 0;
-    right: calc(100% + 8px);
-    width: 208px;
-    padding: 4px;
+    width: 256px;
+    max-height: 430px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 6px;
     background: var(--el-bg-color);
     border: 1px solid var(--dcs-border-color-light);
-    border-radius: 12px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+    border-radius: var(--dcs-radius-lg);
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16);
+    z-index: 2;
+
+    &.side-right {
+      left: calc(100% + 8px);
+      right: auto;
+    }
+    &.side-left {
+      right: calc(100% + 8px);
+      left: auto;
+    }
   }
   .zsub .zback {
     display: none;
@@ -4555,10 +4734,10 @@ html.dark .brow .btool.bicon.wbtn.on {
   .zprovrow {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     width: 100%;
-    min-height: 32px;
-    padding: 6px 8px;
+    min-height: 30px;
+    padding: 4px 6px;
     border: none;
     border-radius: var(--dcs-radius-md);
     background: transparent;
@@ -4570,48 +4749,62 @@ html.dark .brow .btool.bicon.wbtn.on {
     &:hover {
       background: var(--el-fill-color-light);
     }
+    &.on {
+      background: var(--el-fill-color);
+    }
+    &:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+    }
     .pn {
       flex: 1;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: 13px;
+      font-size: 12px;
     }
     .pcount {
       flex: none;
-      font-size: var(--dcs-font-xs);
+      font-size: 12px;
       color: var(--dcs-text-placeholder);
     }
     .ck2 {
       flex: none;
       display: flex;
       color: var(--el-color-primary);
+      visibility: hidden;
+    }
+    &.on .ck2 {
+      visibility: visible;
     }
   }
   .zmng {
     display: block;
     width: 100%;
-    padding: 7px 8px;
+    min-height: 28px;
+    padding: 4px 7px;
     border: none;
     border-radius: var(--dcs-radius-md);
     background: transparent;
     text-align: left;
     font: inherit;
-    font-size: 13px;
-    color: var(--dcs-text-secondary);
+    font-size: 12px;
+    color: var(--el-color-primary);
     cursor: pointer;
 
     &:hover {
       background: var(--el-fill-color-light);
     }
   }
-  /* 窄屏（源码 <640px 两级导航）：子菜单变成面板内二级页，顶部「‹ 返回」 */
+  /* 窄屏（ZCode <640px 两级导航）：子菜单变成面板内二级页，顶部「‹ 返回」 */
   @media (max-width: 640px) {
-    .zsub {
+    .zsub.side-right,
+    .zsub.side-left {
       position: absolute;
       inset: 0;
       width: auto;
+      max-height: none;
       border: none;
       box-shadow: none;
       background: var(--el-bg-color);
@@ -4620,13 +4813,13 @@ html.dark .brow .btool.bicon.wbtn.on {
     .zsub .zback {
       display: block;
       width: 100%;
-      padding: 6px 8px;
+      padding: 6px;
       border: none;
       background: transparent;
       text-align: left;
       font: inherit;
-      font-size: 13px;
-      color: var(--dcs-text-secondary);
+      font-size: 12px;
+      color: var(--el-color-primary);
       cursor: pointer;
     }
   }

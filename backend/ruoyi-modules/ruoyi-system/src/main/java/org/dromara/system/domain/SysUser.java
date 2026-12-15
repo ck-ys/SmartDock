@@ -68,6 +68,11 @@ public class SysUser extends TenantEntity {
     private String userLevel;
 
     /**
+     * 外观色板偏好（平台转向 Q4）：warm / cool，空 = 跟随租户默认
+     */
+    private String themePalette;
+
+    /**
      * 用户头像
      */
     private Long avatar;
@@ -81,6 +86,11 @@ public class SysUser extends TenantEntity {
         whereStrategy = FieldStrategy.NOT_EMPTY
     )
     private String password;
+
+    /**
+     * 是否必须先改密码（1是 0否；平台转向 B5：首启 owner / 管理员新建或重置的账号置一）
+     */
+    private String pwdChangeRequired;
 
     /**
      * 账号状态（0正常 1停用）

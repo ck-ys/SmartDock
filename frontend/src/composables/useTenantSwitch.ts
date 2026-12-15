@@ -8,6 +8,7 @@ import { useUserStore } from '@/store/modules/user';
 import { useWorkspace } from '@/composables/useWorkspace';
 import { clearTenantMirror, readTenantMirror, writeTenantMirror } from '@/composables/tenantMirror';
 import { invalidateSources } from '@/composables/useProfileSources';
+import { BACKEND_HOME_PATH } from '@/utils/workspaceNav';
 
 /**
  * 超管切换租户：左上品牌行、左下账号菜单共用这一份状态。
@@ -173,7 +174,9 @@ export const useTenantSwitch = () => {
     // 题3-⑤ 广播切换单位：侧栏待审徽标等立即拉新单位数据（原来最长等 60s 轮询）
     window.dispatchEvent(new Event('tenant-changed'));
     try {
-      await router.push('/');
+      // 回的是「本后台的首页」而不是根路径：根路径现在是默认首页（能进智能体的人会被带去工作台），
+      // 在后台里切单位不该把人带出后台（2026-12-14 平台转向）
+      await router.push(BACKEND_HOME_PATH);
       await proxy?.$tab.closeAllPage();
       await proxy?.$tab.refreshPage();
       ElMessage.success(tenantId === '__default' ? '已回到默认单位' : `已切换到「${currentTenant.value?.companyName || target}」，数据加载中`);

@@ -49,4 +49,12 @@ public class CapabilityController extends BaseController {
         capabilityService.resetToSeed(LoginHelper.getTenantId(), provider, model);
         return R.ok();
     }
+
+    /** 保存前预览补丁表达式三个档位各会发什么（Q7-1；语法错当场返回偏移） */
+    @SaCheckPermission("smartdock:ai:edit")
+    @PostMapping("/option-map/preview")
+    public R<CapabilityService.OptionMapPreviewVo> previewOptionMap(
+            @RequestBody CapabilityService.OptionMapPreviewBo bo) {
+        return R.ok(capabilityService.previewOptionMap(bo));
+    }
 }

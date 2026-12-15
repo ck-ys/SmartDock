@@ -1,6 +1,7 @@
 package org.dromara.system.domain.bo;
 
 import io.github.linpeilie.annotations.AutoMapper;
+import io.github.linpeilie.annotations.AutoMapping;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -81,6 +82,13 @@ public class SysUserBo extends BaseEntity {
      * 密码
      */
     private String password;
+
+    /**
+     * 新增用户时是否要求首次登录改密；不传 = 不要求（平台转向 B5）。
+     * 布尔到库值（'1'/'0'）的换算在 Service 里显式做，不让对象映射自动转成 "true"/"false"。
+     */
+    @AutoMapping(target = "pwdChangeRequired", ignore = true)
+    private Boolean pwdChangeRequired;
 
     /**
      * 账号状态（0正常 1停用）

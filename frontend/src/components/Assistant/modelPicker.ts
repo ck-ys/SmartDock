@@ -1,7 +1,7 @@
 /**
  * 模型选择器纯逻辑（2026-12-09 Q2-1，ZCode 同构）。
  *
- * <p>从 Composer.vue 抽出便于单测的五件：模型过滤（空搜索=当前厂商，有搜索=跨厂商平铺）、
+ * <p>从 Composer.vue 抽出便于单测的五件：模型过滤（Q3 拍板后只搜当前厂商，与 ZCode 同款）、
  * 强度滑杆按 x 取档、厂商首字母标、入口文案（关闭=模型·档位，打开=选择模型）、视觉徽标只认 yes。</p>
  *
  * @author smartdock
@@ -12,13 +12,15 @@ export interface PickerOptionLike {
   modelName?: unknown;
 }
 
-/** 模型过滤：搜索态跨厂商（名称包含，忽略大小写）；非搜索态只看当前视图厂商 */
+/** 模型过滤：只搜当前视图厂商（Q3 已拍「只搜当前供应商」）；名称包含，忽略大小写 */
 export function filterPickerModels<T extends PickerOptionLike>(options: T[], query: string, viewProvider: string): T[] {
   const q = String(query || '').trim().toLowerCase();
-  if (q) {
-    return options.filter((o) => String(o.modelName ?? '').toLowerCase().includes(q));
+  const provider = String(viewProvider ?? '');
+  const scoped = options.filter((o) => String(o.provider ?? '') === provider);
+  if (!q) {
+    return scoped;
   }
-  return options.filter((o) => String(o.provider ?? '') === String(viewProvider ?? ''));
+  return scoped.filter((o) => String(o.modelName ?? '').toLowerCase().includes(q));
 }
 
 /**
@@ -46,4 +48,35 @@ export function pickerTriggerLabel(open: boolean, comboLabel: string): string {
 /** 视觉徽标只在能力目录明确 supportsImage=true 时显示（未知/失败一律不显示，不猜） */
 export function visionBadgeOn(state: 'yes' | 'no' | undefined): boolean {
   return state === 'yes';
+}
+
+export interface DefaultOutsideScopeInput {
+  /** 本会话是否钉了具体模型 */
+  hasPin: boolean;
+  /** 租户默认模型 config_id（model-choice.assistantDefaultConfigId） */
+  defId: string | null;
+  /** 当前选项清单里的 config_id（已按自选范围过滤） */
+  optionIds: readonly string[];
+  /** model-choice.defaultSelectable：默认行按【未过滤】可用池判真伪 */
+  defaultSelectable: boolean | undefined;
+  /** model-choice.defaultModelName：默认行真名（options 不含它时仍下发） */
+  defaultModelName: string;
+}
+
+/**
+ * 药丸显示名兜底：管理员把默认行裁出自选白名单（switch_scope 不含它）但调用链仍直通时，
+ * effectiveRow 会落到「上次/首行」——药丸必须写默认真名，否则显示与实际调用的不是同一个模型。
+ * 其余情形返回 null，调用方保持原回退链（pin → 默认 → 上次 → 首行）。
+ */
+export function defaultOutsideScopeName(input: DefaultOutsideScopeInput): string | null {
+  if (input.hasPin || !input.defId) {
+    return null;
+  }
+  if (input.optionIds.includes(String(input.defId))) {
+    return null;
+  }
+  if (input.defaultSelectable === false) {
+    return null; // 真不可用走「默认模型不可用」
+  }
+  return input.defaultModelName || null;
 }

@@ -6,6 +6,7 @@ import org.dromara.common.ratelimiter.annotation.RateLimiter;
 import org.dromara.common.ratelimiter.enums.LimitType;
 import org.dromara.common.web.core.BaseController;
 import com.smartdock.service.support.FaviconProxyService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +28,7 @@ import java.net.URLConnection;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/ai/favicon")
+@ModuleEndpoint("core")
 public class AiFaviconController extends BaseController {
 
     private final FaviconProxyService faviconProxyService;

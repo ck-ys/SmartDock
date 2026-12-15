@@ -26,6 +26,9 @@ import com.smartdock.profile.engine.ProfileScaleGuard;
 import com.smartdock.profile.event.ProfileEventBo;
 import com.smartdock.profile.mapper.ProfileEngineConfigMapper;
 import com.smartdock.profile.mapper.ProfileExportLogMapper;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
@@ -46,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -92,6 +96,9 @@ public class AnalyticsService {
     private final ProfileEngineConfigMapper engineConfigMapper;
     /** R2-5 项10: 导出审计(复用画像侧 profile_export_log) */
     private final ProfileExportLogMapper exportLogMapper;
+
+    /** 画像模块闸: 跨租户补数只重算「画像开着」的租户(手工触发与凌晨兜底同一口径) */
+    private final ModuleGate moduleGate;
 
     /** 事件保留期全局默认(R2-5 项11 水位口径, 与 ProfileRetentionJob 同键; 0=不清理无水位) */
     @org.springframework.beans.factory.annotation.Value("${profile.event.retention-days:730}")
@@ -193,6 +200,17 @@ public class AnalyticsService {
      */
     public Map<String, Object> backfillDaily(String day) {
         LocalDate target = parseBackfillDay(day);
+        Set<String> open;
+        try {
+            open = new HashSet<>(moduleGate.openTenantIds(ModuleKeys.PROFILE));
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] daily backfill skipped: module state unavailable", e);
+            return backfillSkipped(target);
+        }
+        if (open.isEmpty()) {
+            log.info("[MODULE_SKIP] daily backfill skipped: no tenant has profile enabled");
+            return backfillSkipped(target);
+        }
         Date from = Date.from(target.atStartOfDay(ZoneId.systemDefault()).toInstant());
         // 三审 P1-2 回修: 右界多放宽一天(封顶明天零点)——只到 D+1 零点会读不到跨零点会话
         // 落在次日的事件, 重插的会话行被截断、昨天的 PV/跳出/时长跟着改坏; 放宽后与
@@ -202,8 +220,14 @@ public class AnalyticsService {
         Date to = twoDaysLater.after(tomorrow) ? tomorrow : twoDaysLater;
         // 候选(租户,源): 目标日前一天起有事件——与 rebuildRecent"最近两天"口径一致
         Date pairsSince = new Date(from.getTime() - 24L * 3600_000L);
-        List<Map<String, Object>> pairs = TenantHelper.ignore(() ->
+        List<Map<String, Object>> allPairs = TenantHelper.ignore(() ->
             eventMapper.selectActivePairsSince(pairsSince));
+        List<Map<String, Object>> pairs = new ArrayList<>();
+        for (Map<String, Object> pair : allPairs) {
+            if (open.contains(String.valueOf(pair.get("tenantId")))) {
+                pairs.add(pair);
+            }
+        }
         // 手工触发可能来自已切换租户的超管线程: dynamic 尾部 clearDynamic 会删全局切换态, 先存后还
         String prevDynamic = TenantHelper.getDynamic();
         int ok = 0;
@@ -255,6 +279,16 @@ public class AnalyticsService {
             }
         }
         return target;
+    }
+
+    /** 模块关 / 状态读不出来时的补数结果：结构与正常返回一致，只是没有任何租户被处理。 */
+    private Map<String, Object> backfillSkipped(LocalDate target) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("day", target.toString());
+        out.put("pairs", 0);
+        out.put("ok", 0);
+        out.put("failed", List.of());
+        return out;
     }
 
     private void writeRebuildLog(String tenantId, String source, String kind, long durationMs, int sessions,

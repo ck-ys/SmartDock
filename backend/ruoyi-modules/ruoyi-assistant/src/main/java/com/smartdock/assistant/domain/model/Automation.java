@@ -49,6 +49,12 @@ public class Automation implements Serializable {
      *  只允许 read_only='1' 的服务——可写服务无论怎么勾都不会挂（挂载面二次过滤）。 */
     private String mcpServers;
 
+    /** 实际用过的业务模块（平台转向 B2，2026-12-14）：逗号分隔；NULL=还没用过 */
+    private String usedModules;
+
+    /** 因哪个业务模块关闭而暂停（平台转向 B2）：NULL=未暂停；模块重开后扫描器自动清空 */
+    private String pausedByModule;
+
     private String timeZone;
 
     /** 1=开 0=停 */
@@ -66,6 +72,15 @@ public class Automation implements Serializable {
 
     /** 连续失败次数（达到 3 自动停用，题6 甲） */
     private Integer consecutiveFailures;
+
+    /** 计费批 Q8=1：该自动化每周最多消耗积分；NULL=不限（仍受租户总池约束） */
+    private Integer budgetWeeklyCredits;
+
+    /** 计费批 Q8=1：该自动化单次运行最多消耗积分；NULL=不限 */
+    private Integer budgetPerRunCredits;
+
+    /** 计费批 Q8=1：超预算时的审批人用户 ID；NULL=不审批，直接按预算拦截 */
+    private Long approverUserId;
 
     /** 下次计划时刻；扫描器认领时先推进此列再执行 */
     private LocalDateTime nextRunAt;

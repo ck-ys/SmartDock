@@ -1,0 +1,507 @@
+/**
+ * 色板轴（平台转向 Q4，2026-12-14）：暖纸 warm / 冷灰 cool × 明/暗 = 4 组令牌，v1 开放 3 个预设
+ *
+ * 暖纸亮（默认）/ 暖纸暗 / 冷灰亮；冷灰暗令牌齐全但不上预设。
+ * 这里的 warm 两组只覆盖「颜色与标题字体」——结构尺寸（留白、行高、侧栏宽）一律沿用 theme-framed.scss 的 :root。
+ * cool = 原有 T1 的两组（不另写覆盖块）：未挂 data-palette 或 data-palette='cool' 时按原样渲染。
+ *
+ * 作用范围（2026-12-14 修订）：色板只属于智能体工作台——html[data-palette] 只在 /agent 及其子路由上挂
+ * （utils/theme.ts 的 paletteAttrFor），旧企业后台、登录页等其它页面不挂属性 = 升级前原样。
+ * 本文件顶层规则只有三种合法护栏（themePaletteScope.test.ts 钉住）：html[data-palette='warm']…（暖纸令牌与修补）、
+ * html[data-palette='cool']…（冷灰专属修补）、body .agent-ws …（与色板无关但只在工作台根节点内生效的修补）。
+ * 工作台以外的页面既没有 data-palette、也没有 .agent-ws，所以这些规则一条都不生效。下面「常亮页 / 登录页场景」那几段同理当前不会命中——
+ * 留着是因为令牌整套不拆；以后要给登录页跟色板，先出板问过用户，不要顺着旧口径直接放开。
+ *
+ * 组合规则（特异性从低到高）：:root → html.dark → html[data-palette='warm'] → html[data-palette='warm'].dark。
+ * 色值取自拍板页目标态 mock（mocks/claude-ui.html）的 paper / surface / ink / clay 一族；
+ * 主按钮底与「当文字用的强调色」比 mock 的 clay 各压深一档，白字 / 纸底都过 4.5:1。
+ * 本文件在 index.scss 里排在 theme-framed.scss 之后、dcs-ui-kit.scss 之前。
+ */
+
+/* ============================ 暖纸 · 浅色（默认预设） ============================ */
+html[data-palette='warm'] {
+  color-scheme: light;
+  --app-frame: #f6f4ee; /* 纸：画布底 */
+  --app-sheet-bg: #ffffff;
+  --app-ground: #f6f4ee;
+  --app-surface: #ffffff;
+  --app-raised: #f0efe9;
+  --app-active: #f4e7e1; /* 陶土软底 = 内容面选中底 */
+  --app-border: rgba(20, 20, 19, 0.14);
+  --app-rule: rgba(20, 20, 19, 0.14);
+  --app-table-rule: rgba(20, 20, 19, 0.08);
+  --app-control: rgba(20, 20, 19, 0.18);
+  --app-text: #141413; /* 墨 */
+  --app-muted: #3d3d3a;
+  --app-faint: #5f5e58;
+
+  /* 陶土 clay：当文字用的强调色（纸底 4.9:1）与主按钮底（白字 4.9:1）分两档 */
+  --app-accent: #a8502f;
+  --app-accent-soft: #f4e7e1;
+  --app-primary: #b5552f;
+  --app-primary-ink: #ffffff;
+  /* 悬停底比基色压深一档（原 #c4603a 是提亮，白字只有 4.13:1——主审复算 + 前端深审 P2-5 同类，2026-12-14）。
+     现 #a64d2a 白字 5.65:1，仍在基色与按下档 #9a4827 之间，悬停 / 按下看得出层次 */
+  --app-primary-hover: #a64d2a;
+  --app-primary-active: #9a4827;
+
+  --app-chart-1: #c15f3c;
+  --app-chart-2: #8a857b;
+  --app-chart-3: #c9c4b8;
+  --app-fab: #141413;
+  --app-fab-fg: #faf9f5;
+  --app-fab-border: transparent;
+
+  /* 侧栏是浅色的（纸二档）：与冷灰的深色导航不同，文字跟着换深 */
+  --app-shell: #faf9f5;
+  --app-side-text: #3d3d3a;
+  --app-side-faint: #6b6a64;
+  --app-side-hover: #f0efe9;
+  --app-side-active-bg: #f4e7e1;
+  --app-side-active-text: #141413;
+  --app-side-active-bar: #c15f3c;
+
+  --app-mark-bg: #141413;
+  --app-mark-fg: #faf9f5;
+  --app-ava: #a8a29a;
+
+  /* 标题字体：暖纸两组用衬线（正文仍是 --el-font-family）；使用点见文件末尾 */
+  --app-font-display: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+
+  /* Element Plus 映射 */
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-muted);
+  --el-text-color-secondary: var(--app-faint);
+  /* 最淡一档（占位 / 版本号 / 时间 / 说明）。比原值 #6b6a64 压深一档：原值在选中底（陶土软底）上 4.49:1，
+     差一线不到 4.5（WP3 主审量测，2026-12-14）；现值 卡片底 5.51 · 凸起底 4.78 · 选中底 4.55。
+     两套暖纸的三档文字都要在卡片底 / 凸起底 / 选中底上 ≥ 4.5:1，agentSubpagePalette.test.ts 钉住。 */
+  --el-text-color-placeholder: #6a6963;
+  --el-border-color: var(--app-border);
+  --el-border-color-light: var(--app-border);
+  --el-border-color-lighter: var(--app-rule);
+  --el-border-color-extra-light: var(--app-rule);
+  --el-fill-color: #f0efe9;
+  --el-fill-color-light: var(--app-raised);
+  --el-fill-color-lighter: #faf9f5;
+  --el-color-success: #265b19;
+  --el-color-warning: #5a4815;
+  --el-color-danger: #7f2c28;
+  --el-color-info: #5f5e58;
+  /* 成功 / 警告 / 危险 / 信息的浅色阶梯（WP3 主审补，2026-12-14）：暗色块早就写了，亮色块漏了——
+     不写就落回 Element 自带的偏冷浅底（#f0f9eb / #fdf6ec / #fef0f0），暖纸下标签与提示块发冷。
+     light-9 取暖纸调（米绿 / 米黄 / 米红），中间档向各自基色等距过渡；深档 dark-2 向黑压 20%。 */
+  --el-color-success-light-3: #9bc474;
+  --el-color-success-light-5: #b5d197;
+  --el-color-success-light-7: #cfe1ba;
+  --el-color-success-light-8: #dce9cb;
+  --el-color-success-light-9: #e9f1dc;
+  --el-color-success-dark-2: #1e4914;
+  --el-color-warning-light-3: #d1ac67;
+  --el-color-warning-light-5: #dcc28f;
+  --el-color-warning-light-7: #e8d8b7;
+  --el-color-warning-light-8: #efe3cb;
+  --el-color-warning-light-9: #f6eedf;
+  --el-color-warning-dark-2: #483a11;
+  --el-color-danger-light-3: #cb7f7b;
+  --el-color-danger-light-5: #d9a3a0;
+  --el-color-danger-light-7: #e7c7c5;
+  --el-color-danger-light-8: #efd9d8;
+  --el-color-danger-light-9: #f7ecec;
+  --el-color-danger-dark-2: #662320;
+  --el-color-info-light-3: #ada89b;
+  --el-color-info-light-5: #c2beb3;
+  --el-color-info-light-7: #d7d4cc;
+  --el-color-info-light-8: #e3e1db;
+  --el-color-info-light-9: #efeeea;
+  --el-color-info-dark-2: #4c4b46;
+  /* 错误提示（Element 的 message / alert / result 读 --el-color-error，不是 danger）整套转发到危险阶梯
+     （多审回修第三批，2026-12-14，前端深审 P2-4）：不转发就落回 Element 的 #f56c6c 压 #fef0f0，亮色 2.61:1，
+     暖纸下那抹亮粉红也与陶土 / 米色体系冲突。转发后 7.92:1（暖纸亮）。 */
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
+  --el-color-primary: #b5552f;
+  --el-color-primary-light-3: #cb886d;
+  --el-color-primary-light-5: #daaa97;
+  --el-color-primary-light-7: #e9ccc1;
+  --el-color-primary-light-8: #f1ddd7;
+  --el-color-primary-light-9: #f8eeec;
+  --el-color-primary-dark-2: #914426;
+}
+
+/* ============================ 暖纸 · 深色 ============================ */
+html[data-palette='warm'].dark {
+  color-scheme: dark;
+  --app-frame: #141413;
+  --app-sheet-bg: #1c1c1a;
+  --app-ground: #141413;
+  --app-surface: #262624;
+  --app-raised: #30302e;
+  --app-active: #3a2a22;
+  --app-border: #3d3c39;
+  --app-rule: #3d3c39;
+  --app-table-rule: #2e2e2b;
+  --app-control: #55534e;
+  --app-text: #faf9f5;
+  --app-muted: #c2c0b6;
+  /* 说明档：原值 #9c9a92 在凸起底上 4.69:1，但最淡档要过线就得提亮，两档会贴在一起——所以本档同步提亮一档，
+     拉开与最淡档的间距（WP3 主审量测，2026-12-14） */
+  --app-faint: #a6a49c;
+  /* 品牌标反白用暖白，不用冷灰暗那条 #f8fafc（暖纸暗的纸是暖的） */
+  --brand-ink: #f0efe9;
+
+  /* 深色下陶土提亮；主按钮是「陶土底 + 墨字」（白字压陶土只有 3.1:1） */
+  --app-accent: #d97757;
+  --app-accent-soft: #3a2a22;
+  --app-primary: #d97757;
+  --app-primary-ink: #141413;
+  --app-primary-hover: #e28a6d;
+  --app-primary-active: #c4674a;
+
+  --app-chart-1: #d97757;
+  --app-chart-2: #a39f95;
+  --app-chart-3: #5c5a54;
+  --app-fab: #f0efe9;
+  --app-fab-fg: #141413;
+  --app-fab-border: transparent;
+
+  --app-shell: #1c1c1a;
+  --app-side-text: #c2c0b6;
+  --app-side-faint: #9c9a92;
+  --app-side-hover: #262624;
+  --app-side-active-bg: #30302e;
+  --app-side-active-text: #faf9f5;
+  --app-side-active-bar: #d97757;
+
+  --app-mark-bg: #f0efe9;
+  --app-mark-fg: #141413;
+  --app-ava: #73726c;
+
+  --app-font-display: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+
+  /* EP 主色阶梯向墨色压（light-8/9 用陶土软底做暗底选中面） */
+  --el-color-primary: #d97757;
+  --el-color-white: var(--app-primary-ink);
+  --el-color-primary-light-3: #9e5841;
+  --el-color-primary-light-5: #764332;
+  --el-color-primary-light-7: #4e2d23;
+  --el-color-primary-light-8: #3a231d;
+  --el-color-primary-light-9: #3a2a22;
+  --el-color-primary-dark-2: #f19679;
+  /* 成功 / 警告 / 危险 / 信息四组阶梯，暗色下整套自己写（多审回修，2026-12-14）。
+     自定义属性挂在同一个 html 上：亮块写了、暗块没写的档位，暗色下照样生效——WP3 给暖纸亮补的深档 dark-2
+     （给亮底用的深色）就这样漏进了暖纸暗，成了「深底配深字」：价格徽标 1.34:1、状态标签 1.37:1、
+     默认密码提示条的「去修改」1.54:1（回归半径席源码追踪 + 主审真机量测）。
+     方向与上面的主色阶梯一致：浅档 light-3 → light-9 向墨色逐档压暗（暗底上的描边与浅底），
+     深档 dark-2 比基色亮一档（实心按钮悬停底，也是暗底上的字色）。agentSubpagePalette.test.ts 逐档钉住。 */
+  --el-color-success: #8fbf7f;
+  --el-color-success-light-3: #6a8c5f;
+  --el-color-success-light-5: #526a49;
+  --el-color-success-light-7: #394733;
+  --el-color-success-light-8: #2d3629;
+  --el-color-success-light-9: #1f2a1a;
+  --el-color-success-dark-2: #afd0a2;
+  --el-color-warning: #e0b85c;
+  --el-color-warning-light-3: #a38746;
+  --el-color-warning-light-5: #7a6638;
+  --el-color-warning-light-7: #514529;
+  --el-color-warning-light-8: #3d3522;
+  --el-color-warning-light-9: #2e2616;
+  --el-color-warning-dark-2: #e8cc8a;
+  --el-color-danger: #e57368;
+  --el-color-danger-light-3: #a6564e;
+  --el-color-danger-light-5: #7c443e;
+  --el-color-danger-light-7: #53312c;
+  --el-color-danger-light-8: #3e2724;
+  --el-color-danger-light-9: #351c1a;
+  --el-color-danger-dark-2: #eb9b92;
+  --el-color-info: #9c9a92;
+  --el-color-info-light-3: #73726c;
+  --el-color-info-light-5: #585752;
+  --el-color-info-light-7: #3d3c39;
+  --el-color-info-light-8: #2f2f2c;
+  --el-color-info-light-9: #20201e;
+  --el-color-info-dark-2: #b8b6b0;
+  /* 错误提示整套转发到危险阶梯（同亮色块说明）：暖纸暗下 #e57368 压 #351c1a = 5.24:1 */
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
+  --el-bg-color-page: var(--app-ground);
+  --el-bg-color: #1c1c1a;
+  --el-bg-color-overlay: #262624;
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-muted);
+  --el-text-color-secondary: var(--app-faint);
+  /* 最淡一档（占位 / 版本号 / 时间 / 说明）。原值 #8a887f 在卡片底上只有 4.27:1（WP3 主审量测，2026-12-14）；
+     现值 卡片底 5.18 · 凸起底 4.52 · 选中底 4.68；色相不变，与说明档 #a6a49c 仍差一档。 */
+  --el-text-color-placeholder: #99978f;
+  --el-border-color: #3a3936;
+  --el-border-color-light: #3a3936;
+  --el-border-color-lighter: #30302e;
+  --el-border-color-extra-light: #30302e;
+  --el-fill-color: #262624;
+  --el-fill-color-light: #30302e;
+  --el-fill-color-lighter: #1c1c1a;
+  --el-fill-color-blank: #1c1c1a;
+  --el-mask-color: rgba(0, 0, 0, 0.72);
+  --el-table-row-hover-bg-color: #30302e;
+}
+
+/* ============================ 常亮页（登录 / 注册 / 协议 / 助手抽屉）跟着色板 ============================
+   theme-framed.scss 把这几处的令牌钉在元素自己身上，继承不进来，必须按同样的选择器整套覆盖；
+   与 T7 皮肤那条规则同特异性 (0,2,1)，靠本文件在后声明压过它。深色开关照旧不影响它们 */
+html[data-palette='warm'] :is(.login-page, .register-page, .agreement-page, .dcs-dw, .forgot-pwd, .login-tenant-popper, .tenant-picker) {
+  --app-frame: #f6f4ee;
+  --app-sheet-bg: #ffffff;
+  --app-ground: #f6f4ee;
+  --app-surface: #ffffff;
+  --app-raised: #f0efe9;
+  --app-active: #f4e7e1;
+  --app-border: rgba(20, 20, 19, 0.14);
+  --app-rule: rgba(20, 20, 19, 0.14);
+  --app-table-rule: rgba(20, 20, 19, 0.08);
+  --app-control: rgba(20, 20, 19, 0.18);
+  --app-text: #141413;
+  --app-muted: #3d3d3a;
+  --app-faint: #5f5e58;
+  --app-accent: #a8502f;
+  --app-accent-soft: #f4e7e1;
+  --app-primary: #b5552f;
+  --app-primary-ink: #ffffff;
+  /* 悬停底比基色压深一档（原 #c4603a 是提亮，白字只有 4.13:1——主审复算 + 前端深审 P2-5 同类，2026-12-14）。
+     现 #a64d2a 白字 5.65:1，仍在基色与按下档 #9a4827 之间，悬停 / 按下看得出层次 */
+  --app-primary-hover: #a64d2a;
+  --app-primary-active: #9a4827;
+  --app-mark-bg: #141413;
+  --app-mark-fg: #faf9f5;
+  --app-font-display: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+  --el-text-color-primary: #141413;
+  --el-text-color-regular: #3d3d3a;
+  --el-text-color-secondary: #5f5e58;
+  /* 最淡一档与暖纸亮主块同值（主块 2026-12-14 从 #6b6a64 压深到 #6a6963，这里跟着对齐） */
+  --el-text-color-placeholder: #6a6963;
+  --el-bg-color: #ffffff;
+  --el-fill-color: #f0efe9;
+  --el-fill-color-light: #f0efe9;
+  --el-fill-color-lighter: #faf9f5;
+  --el-border-color: rgba(20, 20, 19, 0.14);
+  --el-border-color-light: rgba(20, 20, 19, 0.14);
+  --el-border-color-lighter: rgba(20, 20, 19, 0.08);
+  --el-border-color-extra-light: rgba(20, 20, 19, 0.08);
+  --dcs-text-primary: #141413;
+  --dcs-text-regular: #3d3d3a;
+  --dcs-text-secondary: #5f5e58;
+  --dcs-text-placeholder: #6a6963;
+  --dcs-bg-page: #f6f4ee;
+  --dcs-bg-card: #ffffff;
+  --dcs-bg-fill-light: #f0efe9;
+  --dcs-bg-fill-lighter: #faf9f5;
+  --dcs-border-color: rgba(20, 20, 19, 0.14);
+  --dcs-border-color-light: rgba(20, 20, 19, 0.14);
+  --dcs-border-color-lighter: rgba(20, 20, 19, 0.08);
+  --dcs-color-success: #265b19;
+  --dcs-color-warning: #5a4815;
+  --dcs-color-danger: #7f2c28;
+  --dcs-color-info: #5f5e58;
+  --el-color-success: #265b19;
+  --el-color-warning: #5a4815;
+  --el-color-danger: #7f2c28;
+  --el-color-info: #5f5e58;
+  /* 成功 / 警告 / 危险 / 信息的浅色阶梯（WP3 主审补，2026-12-14）：暗色块原本就有各自的浅底（light-9），亮色块没有——
+     不写就落回 Element 自带的偏冷浅底（#f0f9eb / #fdf6ec / #fef0f0），暖纸下标签与提示块发冷。
+     light-9 取暖纸调（米绿 / 米黄 / 米红），中间档向各自基色等距过渡；深档 dark-2 向黑压 20%。
+     light-3 在这几页里还兼作实心按钮的悬停底（白字），所以取压深值（≥4.5:1），不取向浅色过渡的中间值。
+     注意：这些声明在暗色下同样生效，暖纸暗块必须整套覆盖（见该块）。 */
+  --el-color-success-light-3: #5a8a4f;
+  --el-color-success-light-5: #b5d197;
+  --el-color-success-light-7: #cfe1ba;
+  --el-color-success-light-8: #dce9cb;
+  --el-color-success-light-9: #e9f1dc;
+  --el-color-success-dark-2: #1e4914;
+  --el-color-warning-light-3: #8f7a4a;
+  --el-color-warning-light-5: #dcc28f;
+  --el-color-warning-light-7: #e8d8b7;
+  --el-color-warning-light-8: #efe3cb;
+  --el-color-warning-light-9: #f6eedf;
+  --el-color-warning-dark-2: #483a11;
+  --el-color-danger-light-3: #ab6461;
+  --el-color-danger-light-5: #d9a3a0;
+  --el-color-danger-light-7: #e7c7c5;
+  --el-color-danger-light-8: #efd9d8;
+  --el-color-danger-light-9: #f7ecec;
+  --el-color-danger-dark-2: #662320;
+  --el-color-info-light-3: #ada89b;
+  --el-color-info-light-5: #c2beb3;
+  --el-color-info-light-7: #d7d4cc;
+  --el-color-info-light-8: #e3e1db;
+  --el-color-info-light-9: #efeeea;
+  --el-color-info-dark-2: #4c4b46;
+  /* 错误提示转发到危险阶梯（同暖纸主块说明）：这几个值在暗色下同样生效，暖纸暗块已整套覆盖 */
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
+  /* 这四个转发值在 dcs-tokens.scss 里写的是 var(--el-color-*-light-9)，挂在 html 上、按 html 的明暗算好了再继承下来；
+     常亮页要在深色开关下也保持亮色，所以在这里按亮色的值重新钉一遍 */
+  --dcs-color-success-light-9: #e9f1dc;
+  --dcs-color-warning-light-9: #f6eedf;
+  --dcs-color-danger-light-9: #f7ecec;
+  --dcs-color-info-light-9: #f0efe9;
+  --el-color-primary: #b5552f;
+  --el-color-primary-light-3: #cb886d;
+  --el-color-primary-light-5: #daaa97;
+  --el-color-primary-light-7: #e9ccc1;
+  --el-color-primary-light-8: #f1ddd7;
+  --el-color-primary-light-9: #f8eeec;
+  --el-color-primary-dark-2: #914426;
+}
+
+/* 登录家族的弹窗被 teleport 到 body，脱离登录页作用域，主色阶梯单独钉 */
+html[data-palette='warm'] :is(.forgot-pwd, .login-tenant-popper, .tenant-picker) {
+  --el-color-primary: #b5552f;
+  --el-color-primary-light-3: #cb886d;
+  --el-color-primary-light-5: #daaa97;
+  --el-color-primary-light-9: #f8eeec;
+  --el-color-primary-dark-2: #914426;
+}
+
+/* 暖纸登录页：左场景换成暖墨——场景底色/光晕/点阵都写在 LoginScene.vue 的 scoped 样式里，
+   只改 --login-scene 够不着（会被组件自己的渐变盖住，2026-12-14 真机截图实测），这里整套覆盖。
+   选择器多带 html[data-palette] 一层（0,2,1），压过组件的 .login-scene[data-v]（0,2,0）。 */
+html[data-palette='warm'] .login-page {
+  --login-scene: #141413;
+}
+
+html[data-palette='warm'] .login-scene {
+  background:
+    radial-gradient(70% 55% at 18% 8%, rgba(217, 119, 87, 0.2), transparent 62%),
+    radial-gradient(55% 45% at 92% 92%, rgba(233, 204, 193, 0.08), transparent 62%),
+    linear-gradient(158deg, #121110, #171512 55%, #201b16);
+}
+
+html[data-palette='warm'] .scene-glow {
+  background: radial-gradient(circle, rgba(217, 119, 87, 0.24), transparent 66%);
+}
+
+html[data-palette='warm'] .scene-grid {
+  background-image: radial-gradient(rgba(217, 180, 160, 0.12) 1px, transparent 1px);
+}
+
+/* 标题字体只给「展示级标题」：工作台进门大标题、首启向导标题；副标题 / 卡片标题 / 表格 / 正文不动 */
+html[data-palette='warm'] :is(.ag-h1, .setup-head h1, .nmg-h1) {
+  font-family: var(--app-font-display);
+}
+
+/* 智能体工作台自带一套局部色槽（--bg / --panel / --text / --acc…），不读 --app-*：
+   暖纸两组必须整套覆盖，否则切了色板只有工作台还是冷灰（2026-12-14 读图实测）。
+   选择器多带一层 body，压过页面 scoped 样式与 T7 深色那条同权重规则。 */
+html[data-palette='warm'] body .agent-ws {
+  --bd: rgba(20, 20, 19, 0.14);
+  --bg: #f6f4ee;
+  --panel: #ffffff;
+  --text: #141413;
+  --mut: #3d3d3a;
+  --faint: #5f5e58;
+  --acc: #141413;
+  --acc-txt: #faf9f5;
+  --warn: #9a6700;
+}
+
+html[data-palette='warm'].dark body .agent-ws {
+  --bd: #3d3c39;
+  --bg: #141413;
+  --panel: #1c1c1a;
+  --text: #faf9f5;
+  --mut: #c2c0b6;
+  /* 与暖纸暗的 --app-faint 同值（说明档），子页经令牌取到的就是这个 */
+  --faint: #a6a49c;
+  --acc: #f0efe9;
+  --acc-txt: #141413;
+  --warn: #d4a72c;
+}
+
+/* 默认密码软提示条的「去修改」（components/PwdChangeGate/DefaultPwdNotice.vue 同时挂在旧后台顶上，那边这次不动）：
+   组件里字色读的是 warning-dark-2——那是给亮底用的深档，冷灰亮下只有 3.35:1（Element 默认值），暖纸暗下则取到
+   暖纸亮那档的深棕，压在深按钮底上只有 1.54:1（主审真机量测，2026-12-14）。工作台里改读警告基色。
+   只认工作台根节点 .agent-ws：这条与选哪套色板无关，三套预设都要生效；选择器多带一层 body，
+   压过组件自己的 .dpn-act[data-v]（0,2,0）。四套主题的对比度由 agentSubpagePalette.test.ts 钉住。 */
+body .agent-ws .dpn-act {
+  color: var(--el-color-warning);
+}
+
+/* 危险实心按钮的悬停底（多审回修第三批，2026-12-14，前端深审 P2-5）：
+   Element 默认悬停底是 light-3、字色是 --el-color-white——暖纸亮白字压 #cb7f7b 只有 3.06:1；暖纸暗的字色是墨色，
+   补全暗阶梯后墨字压 #a6564e 只有 3.58:1（HEAD 时 6.02 是靠亮块漏值碰巧过的，不是设计出来的）。
+   只在暖纸下覆盖（html[data-palette] 只挂在 /agent，旧后台不挂），悬停底走各自方向的深档：亮色更深、暗色更亮，
+   白 / 墨字都 ≥ 8:1。:not(...) 排除 plain / text / link 三种变体——它们自己的浅底悬停不该被实心底盖掉。
+   冷灰两套沿用 theme-framed（与旧后台共用，这次不动）；agentWorkspaceContrast.test.ts 钉住暖纸两套。 */
+html[data-palette='warm'] .el-button--danger:not(.is-plain, .is-text, .is-link) {
+  --el-button-hover-bg-color: var(--el-color-danger-dark-2);
+  --el-button-hover-border-color: var(--el-color-danger-dark-2);
+}
+
+/* 工作台动作色 = 文字色（Q13 / ZCode 口径）：/agent 路径上的 Element 主按钮（含挂到 body 的确认弹窗）
+   统一墨色实心，与自绘 .btn-primary 同一副面孔；只认 html[data-palette]（只在 /agent 挂），旧后台不挂、原样。
+   theme-framed.scss 的 .el-button--primary:hover 直接写死 background-color: var(--app-primary-hover)，
+   只改变量够不着，所以这里直接给属性；悬停用 opacity 0.9 与自绘墨色按钮一致。
+   :not(.is-disabled) 不能省：loading / 禁用按钮也带这个类，漏掉会把禁用态也画成可用墨色（OCR 终审 M1）。 */
+html[data-palette='warm'] .el-button--primary:not(.is-plain, .is-text, .is-link, .is-disabled),
+html[data-palette='cool'] .el-button--primary:not(.is-plain, .is-text, .is-link, .is-disabled) {
+  --el-button-bg-color: var(--app-text);
+  --el-button-border-color: var(--app-text);
+  --el-button-hover-bg-color: var(--app-text);
+  --el-button-hover-border-color: var(--app-text);
+  --el-button-active-bg-color: var(--app-text);
+  --el-button-active-border-color: var(--app-text);
+  --el-button-text-color: var(--app-surface);
+  --el-button-hover-text-color: var(--app-surface);
+  --el-button-active-text-color: var(--app-surface);
+  background-color: var(--app-text);
+  border-color: var(--app-text);
+  color: var(--app-surface);
+}
+html[data-palette='warm'] .el-button--primary:not(.is-plain, .is-text, .is-link, .is-disabled):hover,
+html[data-palette='cool'] .el-button--primary:not(.is-plain, .is-text, .is-link, .is-disabled):hover {
+  background-color: var(--app-text);
+  border-color: var(--app-text);
+  color: var(--app-surface);
+  opacity: 0.9;
+}
+/* 确认弹窗里的危险动作（扩展卸载 / 来源删除）：Element 给按钮挂的是 el-button--primary 再追加 el-button--danger，
+   上一条变量规则够不着；这里把暖纸两套改成真正的危险色（静态 9.16 / 6.13、悬停 11.50 / 8.46 均 ≥ 4.5:1）。
+   冷灰沿用既有口令并保留已知限制，不在这里改。:not(.is-disabled) 让禁用 / loading 态仍走 Element 原禁用观感
+   （OCR 终审 M1 实测：不收口时禁用主按钮与可用主按钮同底色，hover 还会叠 opacity .9）。 */
+html[data-palette='warm'] .el-button--primary.el-button--danger:not(.is-plain, .is-text, .is-link, .is-disabled) {
+  --el-button-bg-color: var(--el-color-danger);
+  --el-button-border-color: var(--el-color-danger);
+  --el-button-text-color: var(--el-color-white);
+  --el-button-hover-text-color: var(--el-color-white);
+  --el-button-active-text-color: var(--el-color-white);
+  background-color: var(--el-color-danger);
+  border-color: var(--el-color-danger);
+  color: var(--el-color-white);
+}
+html[data-palette='warm'] .el-button--primary.el-button--danger:not(.is-plain, .is-text, .is-link, .is-disabled):hover {
+  background-color: var(--el-color-danger-dark-2);
+  border-color: var(--el-color-danger-dark-2);
+  color: var(--el-color-white);
+  opacity: 1;
+}
+
+/* 工作台内弹窗标题：theme-framed.scss 给旧后台写死 16px（不在六档白名单内，存量豁免）。
+   只在挂了色板的工作台生效，收到最近一档 15px；旧后台弹窗保持原样（2026-12-15 视觉子席 P2）。 */
+html[data-palette='warm'] .el-dialog__title,
+html[data-palette='cool'] .el-dialog__title {
+  font-size: 15px;
+}

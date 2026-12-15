@@ -59,15 +59,15 @@
              旧表格能力全数迁移：新增/一键预设/修改/删除(含勾选批量)/启停/★默认/连通测试/批量健康
              检查/参数——不倒退 -->
         <!-- 业务批(1015) Q1 拆星 + 批1015c Q1 入口收敛：本页只回答"有哪些模型、各自多少钱、
-             钥匙健不健康"；换默认入口分家（批2 Q4 搬家，2026-10-16）：助手对话默认=「AI 助手管理」
+             钥匙健不健康"；换默认入口分家（批2 Q4 搬家，2026-10-16）：助手对话默认=「管理」
              页模型选择卡，后台 AI 默认=「用户画像 → 画像设置」弹窗。
              接口默认★仅作回退兜底（卡行新增可标，解析链兼容存量不动） -->
         <el-alert type="info" :closable="false" show-icon class="mb-2 vc-prio-banner">
           <template #title
-            >本页只管：厂商 · 模型 · 价格 · 钥匙。要换默认模型？助手对话去「AI 助手管理 → 模型选择」，画像/评分等后台 AI 去「用户画像 →
+            >本页只管：厂商 · 模型 · 价格 · 钥匙。要换默认模型？助手对话去「管理 → 规则与预算 → 模型选择」，画像/评分等后台 AI 去「用户画像 →
             画像设置」</template
           >
-          AI 助手对话默认在「AI 助手管理」设；后台 AI 默认（画像/诊断/评分/字段生成）已搬到「用户画像 → 画像设置」里设；本页卡的 ★ 只作接口回退兜底
+          AI 助手对话默认在「管理 → 规则与预算 → 模型选择」设；后台 AI 默认（画像/诊断/评分/字段生成）已搬到「用户画像 → 画像设置」里设；本页卡的 ★ 只作接口回退兜底
         </el-alert>
         <ListState v-if="loadError" :error="true" @retry="getList" />
         <div v-else v-loading="loading" class="vendor-center">
@@ -312,7 +312,7 @@
       </el-tab-pane>
 
       <!-- 批5(Q7) 三页签 → 业务反馈批1015c Q1(拍板A) 两页签：「默认模型」页签撤下——
-           换默认入口分家：助手对话默认在「AI 助手管理」页模型选择卡；后台 AI 默认（画像/
+           换默认入口分家：助手对话默认在「管理 → 规则与预算 → 模型选择」卡；后台 AI 默认（画像/
            评分等）已整体搬进「用户画像 → 画像设置」（批2 Q4 搬家，2026-10-16）；
            本页接口默认★只作回退兜底（卡行新增时
            仍可标★，解析链 is_default→update_time 兼容存量不动） -->
@@ -922,7 +922,8 @@
                       <div class="field-hint" style="margin: 0">
                         改到「积分套餐 → 模型倍率」统一调了——那里按官方价自动带出相对价，手工系数也只有一个入口。
                       </div>
-                      <el-button link type="primary" size="small" @click="router.push('/tenant/ai-credit')">去调 →</el-button>
+                      <el-button v-if="billingOn" link type="primary" size="small" @click="router.push('/tenant/ai-credit')">去调 →</el-button>
+                      <span v-else class="field-hint" style="margin: 0">计费模块未开启，开启后可进积分套餐调倍率。</span>
                     </el-form-item>
                   </el-col>
                 </el-row>
@@ -1048,7 +1049,7 @@
                 <el-radio label="0">停用</el-radio>
               </el-radio-group>
               <div class="field-hint">
-                新增时即可标为默认★（接口回退兜底）；助手对话默认在「AI 助手管理 → 模型选择」设，后台 AI 默认在「用户画像 → 画像设置」设
+                新增时即可标为默认★（接口回退兜底）；助手对话默认在「管理 → 规则与预算 → 模型选择」设，后台 AI 默认在「用户画像 → 画像设置」设
               </div>
             </el-form-item>
           </el-col>
@@ -1434,10 +1435,13 @@ import { listTenant } from '@/api/system/tenant';
 import { TenantVO } from '@/api/system/tenant/types';
 import { tenantLabel } from '@/utils/tenantLabel';
 import { useUserStore } from '@/store/modules/user';
+import { useModuleStore } from '@/store/modules/module';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 
 const loading = ref(true);
+const moduleStore = useModuleStore();
+const billingOn = computed(() => moduleStore.loaded && moduleStore.isEnabled('billing'));
 const loadError = ref(false);
 const buttonLoading = ref(false);
 const showSearch = ref(true);
@@ -2418,7 +2422,7 @@ const keyPillClass = (level: 'none' | 'ok' | 'warn' | 'bad'): string =>
 
 // 业务批(1015) Q1 拆星 + 批1015c Q1 入口收敛：defaultStarTip/handleSetDefaultForRow/
 // 「默认模型」页签（defaultGroups/handleSetDefault/助手默认只读卡/PROVIDER_SHORT 徽章族）
-// 一并下线——换默认入口分家（批2 Q4 搬家）：助手对话=「AI 助手管理 → 模型选择」，
+// 一并下线——换默认入口分家（批2 Q4 搬家）：助手对话=「管理 → 规则与预算 → 模型选择」，
 // 后台 AI（画像/诊断/评分/字段生成）=「用户画像 → 画像设置」
 
 const providerTagType = (p: string): 'primary' | 'success' | 'warning' | 'danger' | 'info' => {
@@ -2604,7 +2608,7 @@ const autoMatchCapability = async () => {
 
 // 业务批(1015) Q1 拆星 + 批1015c Q1 入口收敛：行内★换默认与「默认模型」页签的
 // defaultGroups/handleSetDefault/助手默认只读卡一并下线——换默认入口分家（批2 Q4 搬家）：
-// 助手对话=「AI 助手管理 → 模型选择」，后台 AI=「用户画像 → 画像设置」
+// 助手对话=「管理 → 规则与预算 → 模型选择」，后台 AI=「用户画像 → 画像设置」
 
 const modalFeedback = async (msg: string) => {
   proxy?.$modal.msgSuccess(msg);
@@ -2988,7 +2992,7 @@ interface VendorGroup {
   balanceRow?: AiConfigVO;
 }
 /* 业务批(1015) Q1 拆星：hasDefault/defaultSlots 字段与 slotShortLabel/slotFullLabel
-   随主页面星标展示一起下线（批1015c Q1 起默认视图归「AI 助手管理」页模型选择卡） */
+   随主页面星标展示一起下线（批1015c Q1 起默认视图归「管理 → 规则与预算 → 模型选择」卡） */
 /** 左栏厂商列表=只列已接入（数据里出现过配置行）的厂商（对齐 Cherry Studio 侧栏口径：预设
  *  目录不铺侧栏，全部收进「+ 新增厂商」下拉）；同厂多租户行都归堆到一家（钥匙按 租户×厂商
  *  分层，卡行自带租户标签） */

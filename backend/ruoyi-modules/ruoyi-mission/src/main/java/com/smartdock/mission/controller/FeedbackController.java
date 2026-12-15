@@ -6,6 +6,7 @@ import com.smartdock.mission.domain.Feedback;
 import com.smartdock.mission.domain.bo.FeedbackBo;
 import com.smartdock.mission.domain.bo.FeedbackHandleBo;
 import com.smartdock.mission.service.FeedbackService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
@@ -34,6 +35,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/mission/feedback")
 @RequiredArgsConstructor
+@ModuleEndpoint("core")
 public class FeedbackController extends BaseController {
 
     private final FeedbackService feedbackService;

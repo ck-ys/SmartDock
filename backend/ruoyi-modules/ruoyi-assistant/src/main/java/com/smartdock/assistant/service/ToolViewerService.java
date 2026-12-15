@@ -1,6 +1,7 @@
 package com.smartdock.assistant.service;
 
 import com.smartdock.assistant.domain.gateway.ToolCatalogGateway;
+import com.smartdock.assistant.support.McpGateTiers;
 import com.smartdock.assistant.domain.gateway.ToolCatalogGateway.McpServerView;
 import com.smartdock.assistant.domain.gateway.ToolCatalogGateway.PlatformTool;
 import com.smartdock.assistant.domain.gateway.ToolCatalogGateway.TenantGate;
@@ -21,7 +22,7 @@ import java.util.Map;
  * 调用次数都归这里。返回的仍是展示所需字段，<b>不回 tool_gate 覆盖键、不回内部枚举/密钥/请求头</b>。</p>
  *
  * <p><b>调用次数</b>：只有外部服务（MCP）有真实账本（{@code mcp_call_log}）。
- * 计数与「AI 助手管理 → 能力 → 调用日志」的“真实调用”同一口径：排除每次建会话都会
+ * 计数与「管理 → 运营与审计 → 工具调用」的“真实调用”同一口径：排除每次建会话都会
  * 写的 MOUNT_OK/MOUNT_ERROR 挂载记录（2026-11-05 实测：weather_demo 共 223 行里
  * 218 行是挂载记录，真实调用只有 5 次）。平台工具没有账本，一律不显示次数。</p>
  */
@@ -148,9 +149,8 @@ public class ToolViewerService {
                            boolean gatePoisoned, Map<String, Long> callCounts) {
         String key = "mcp:" + s.serverName();
         String override = gate.get(key);
-        int effective = "off".equals(override) ? -1
-            : "admin".equals(override) ? ToolCatalogGateway.LEVEL_ADMIN
-            : ToolCatalogGateway.LEVEL_MEMBER;
+        // 平台转向 B2（2026-12-14）：未配默认档 = admin（外部服务高风险），与挂载/清单同函数
+        int effective = McpGateTiers.minRole(override);
         if (!"1".equals(s.enabled()) || gatePoisoned) {
             effective = -1;
         }

@@ -460,7 +460,7 @@ public class RuntimeExecTool extends ToolBase {
             ObjectNode out = baseJson(false, 1, false, ms, command, timeoutSeconds, false, true);
             out.put("errorType", "MOUNT");
             out.put("message", "小房间没起来：后端的会话文件夹目录"
-                + RuntimeProbe.PATH_MARK + "，这一趟没跑、文件没改。请管理员到「AI 助手管理 → 运行环境」"
+                + RuntimeProbe.PATH_MARK + "，这一趟没跑、文件没改。请管理员到「管理 → 运行与存储 → 运行环境」"
                 + "点「重新检测」，按页面提示补上目录挂载");
             out.put("stderr", truncate(r.stderr()));
             return out.toString();
@@ -535,7 +535,7 @@ public class RuntimeExecTool extends ToolBase {
             case "HOST_WORKSPACE_UNSET", "HOST_PATH", "HOST_PATH_NOT_ALLOWED" -> {
                 errorType = "MOUNT";
                 message = "这一趟的文件夹没挂进沙箱：" + words
-                    + "。请管理员到「AI 助手管理 → 运行环境」点「重新检测」，按页面提示处理——这一趟没跑，文件没改";
+                    + "。请管理员到「管理 → 运行与存储 → 运行环境」点「重新检测」，按页面提示处理——这一趟没跑，文件没改";
             }
             case "UNAUTHORIZED" -> {
                 errorType = "RUNTIME";

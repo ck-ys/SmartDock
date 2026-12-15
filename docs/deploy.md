@@ -40,7 +40,7 @@ docker compose up -d --build
 
 | 服务 | 镜像 | 说明 |
 |---|---|---|
-| postgres | postgres:17-alpine | 数据目录为空时首次启动自动执行 `deploy/sql/initdb/`：00 扩展 + 01..07（基线原文，含 05 演示数据；不需要演示数据时在首次启动前移出该文件）+ 08（全部增量迁移合并）。起来以后跑一次 `./scripts/verify-schema.sh`，表齐不齐以它为准 |
+| postgres | postgres:17-alpine | 数据目录为空时首次启动自动执行挂进 initdb 的基线：00 扩展 + 01..04（基线原文）+ 06/07 + 08（全部增量迁移合并）。**05 演示数据默认不执行**（要演示时手工 `psql -f`，见 `deploy/README.md`）。起来以后跑一次 `./scripts/verify-schema.sh`，表齐不齐以它为准 |
 | redis | redis:7-alpine | 会话/幂等/限流，AOF 开启（AOF：Redis 的追加式持久化文件，重启不丢已写入数据）|
 | minio | quay.io/minio（钉版）| 附件对象存储；9000 API / 9001 管理台（仅本机回环）|
 | backend | 自建（JDK21）| 8080；数据源/Redis 全走环境变量注入 |
@@ -63,14 +63,20 @@ docker compose up -d
 
 ## 4. 首启后的一次性配置
 
-1. 登录 `http://<host>/`（admin / admin123，**立即改密**）；
-2. 「AI 模型配置」录入供应商 API Key（基线刻意不带任何密钥）；
-3. 附件直连：若浏览器经宿主机访问 MinIO，把 `sys_oss_config` 中 minio 行的
+1. **建第一个负责人**：全新库不预置任何账号。浏览器打开 `http://<host>/bootstrap`，
+   用 `.env` 里的 `SMARTDOCK_BOOTSTRAP_TOKEN`（`openssl rand -hex 16`，≥16 位）创建 owner；
+   首登会强制改密。老库升级（已有账号）跳过这一步，直接登录；
+2. **确认部署形态并开启业务模块**：首启向导让 owner 选 Solo（单人）/ Shared（小团队）/ Org（组织），
+   只决定展示哪些管理入口，不换代码、不迁数据；之后可在工作台「部署形态」调整，回退逐级检查。
+   新装五个业务模块默认全关、只留核心，在「智能体工作台 → 业务模块」按需打开，开关即时生效；
+   老库升级按现有授权回填；
+3. 「AI 模型配置」录入供应商 API Key（基线刻意不带任何密钥）；
+4. 附件直连：若浏览器经宿主机访问 MinIO，把 `sys_oss_config` 中 minio 行的
    `endpoint` 改为宿主机可达地址（如 `192.168.x.x:9000`）并在 MinIO 控制台为
    后端机器创建桶策略（演示口径 minioadmin/minioadmin，生产必改）；
-4. 上生产前必改三处口令：compose 的 `POSTGRES_PASSWORD/REDIS_PASSWORD/MINIO_PASSWORD`
+5. 上生产前必改三处口令：compose 的 `POSTGRES_PASSWORD/REDIS_PASSWORD/MINIO_PASSWORD`
    与 `backend/.../application.yml` 的 `jwt-secret-key`、`api-decrypt`（仓库内是可公开的演示默认值）；
-5. （可选）调低 JVM：编辑 compose 的 `JAVA_OPTS`。
+6. （可选）调低 JVM：编辑 compose 的 `JAVA_OPTS`。
 
 ### 运行环境（跑脚本，可选）
 
@@ -153,7 +159,7 @@ docker compose up -d
    这条路用不上后端镜像里的 docker 客户端，可以在 `.env` 里设 `INSTALL_DOCKER_CLI=false` 再 `--build`
    （后端镜像里不再有 docker 命令）。
 
-4. 到「AI 助手管理 → 运行环境」点「重新检测」，三步全绿后打开「允许助手跑脚本」。
+4. 到「管理 → 运行与存储」点「重新检测」，三步全绿后打开「允许助手跑脚本」。
 
 打开后每次使用前都会探一次沙箱服务（3 秒）；探不通就把这一趟判为没跑，不会降级到本机执行。开关开着而状态
 不是「可用」时，每 60 秒自动复检一次，三步又全绿就自动恢复（等不及可以点「重新检测」）。
@@ -204,7 +210,7 @@ docker compose up -d
    > 第二行接上 = 后端容器能控制宿主机的 Docker，等于整台机器的最高权限，请自行决定。
    > 没接上时只有「跑脚本」用不了，表格 / 文档照常能改。
 
-打开位置：「AI 助手管理 → 运行环境」，三步检测（找得到 docker 命令 / 连得上服务 / 跑得起加固过的
+打开位置：「管理 → 运行与存储」，三步检测（找得到 docker 命令 / 连得上服务 / 跑得起加固过的
 测试小房间）全绿才算打开；之后每天凌晨复检，每次使用前再探 3 秒。第 3 步会真挂一个会话文件夹目录
 验「文件进得去出得来」，没过时页面写明缺哪一行。这条路线的体检只验「小房间跑得起来」，不逐项量墙，
 所以加固清单里小房间那几行写「没测」。没装 Docker 的机器只给安装命令和文档位置——没有「安装」按钮，
@@ -236,7 +242,7 @@ docker compose up -d
    docker compose --profile conversion up -d --build --scale converter=2
    ```
 
-3. 登录 admin 打开「AI 助手管理 → 文档转换」，看到「运行中」和 2 个在线工人即可用。
+3. 登录 admin 打开「管理 → 运行与存储」，在「文档转换」块点「打开转换任务页」，看到「运行中」和 2 个在线工人即可用。
 
 工人口径（与设计页一致）：
 
@@ -324,7 +330,7 @@ locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工�
 
 ## 6. 裸机部署（不用 Docker）
 
-1. PostgreSQL 17：建空库后按序执行 `backend/script/sql/baseline/` 的七个 SQL（01→07；05 为可选演示数据，不需要时移出该目录）；
+1. PostgreSQL 17：建空库后按序执行 `backend/script/sql/baseline/` 的七个 SQL（01→07；05 为可选演示数据，默认不加载，要演示时再手工执行）；
 2. Redis 7：设置 requirepass；
 3. 启动：
    ```bash
@@ -343,6 +349,8 @@ locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工�
 - 后端：重新 `mvn package` 后 `docker compose up -d --build backend`；
 - 前端：重新 `npm run build:prod` 后 `docker compose up -d --build frontend`（`dist/` 是打进镜像的，见 `deploy/frontend/Dockerfile`）；
 - 数据库：本基线之后的结构变更一律新增 `NNN_*.sql` 增量脚本，按序执行；
+- 老库升级（已有账号）：跳过 `/bootstrap`，也不用配 `SMARTDOCK_BOOTSTRAP_TOKEN`；模块开关与部署形态由 `2026-12-14_platform_pivot_module_gate.sql` 按现有授权与账号回填（owner 取第一个启用超管，没有则取最小 user_id），升级后到「业务模块 / 部署形态」页复核一次；
+- 演示数据：`05_demo_data.optional.sql` 默认不自动加载，新库老库同口径；要演示时手工 `psql -f`（命令见 `deploy/README.md`）；
 - 回滚：镜像钉版 + 数据卷常驻，`docker compose down`（不加 `-v`）可安全回退。
 
 **前端静态文件改用「绑定挂载」时的两个坑**（绑定挂载：把宿主机的 `dist/` 目录直接挂进 nginx 容器，容器读的就是宿主那份文件。一键起栈不是这种方式，以上一条为准）：
