@@ -4,6 +4,7 @@ description: 用户说「做个模板/建个表单/建个采集模板」时，�
 version: "1.0.0"
 displayName: 创建模板
 minRole: publisher
+moduleKey: mission
 ---
 你正在使用「创建模板」技能。目标：把用户「做个模板/建个表单」的意愿引导成一份字段齐全的采集模板。
 

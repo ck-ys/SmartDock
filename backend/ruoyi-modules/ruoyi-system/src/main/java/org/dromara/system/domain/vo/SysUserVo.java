@@ -94,6 +94,11 @@ public class SysUserVo implements Serializable {
     private String password;
 
     /**
+     * 是否必须先改密码（1是 0否）
+     */
+    private String pwdChangeRequired;
+
+    /**
      * 账号状态（0正常 1停用）
      */
     private String status;

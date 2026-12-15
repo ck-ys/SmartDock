@@ -369,7 +369,7 @@
           </li>
           <li>回答中打字会自动排队，答完逐条发出，字不丢；空输入框点发送键=续发暂停的队列</li>
           <li>输入条「＋」旁的小按钮 = 自主权三档（每次都问 / 同类只问一次 / 全自动），点一下切换</li>
-          <li>联网搜索默认「自动」：外部知识问题由模型自己判断搜不搜；想彻底不联网就在「＋」面板里点「已停用」</li>
+          <li>联网搜索由模型按问题自动判断，遇到外部知识会自动搜，不需要手动开关</li>
           <li>输入 @ 引用任务、/ 唤出命令</li>
         </ul>
         <h4>两种身份</h4>
@@ -411,6 +411,7 @@ import {
   type AssistantRunIssue
 } from '@/api/smartdock/assistant';
 import { getTask, statsOverview } from '@/api/smartdock/core/task';
+import { useModuleStore } from '@/store/modules/module';
 import { useUserStore } from '@/store/modules/user';
 import { getAgentPrefs, lastUseKey, motionReduced } from './prefsStore';
 import { getAssistant, tryAcquireRemoteWatch, releaseRemoteWatch, PLAN_CONFIRM_TEXT } from './useAssistant';
@@ -1044,6 +1045,13 @@ async function loadSnap() {
   }
   const last = lastRaw ? new Date(lastRaw) : null;
   const lastTxt = last && !Number.isNaN(last.getTime()) ? last.toTimeString().slice(0, 5) : '—';
+  // 平台转向：任务模块关着时不发 /mission/stats/overview（否则 403 MODULE_DISABLED 覆盖当前页）
+  const moduleStore = useModuleStore();
+  await moduleStore.fetch();
+  if (!moduleStore.loaded || !moduleStore.isEnabled('mission')) {
+    snapItems.value = [];
+    return;
+  }
   try {
     // 批5 契约迁移: 旧 todo 摘要退役, 改用微核心双视角统计
     const s = await statsOverview().catch(() => null);

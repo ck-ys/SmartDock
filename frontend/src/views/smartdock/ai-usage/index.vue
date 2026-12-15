@@ -11,6 +11,10 @@
       </template>
     </OperationsPageHeader>
 
+    <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时，这页的金额只是「记下来的用量」、不会真扣——
+         页头下面说清楚，免得用户对着成本数字以为在被扣费 -->
+    <BillingClosedNotice />
+
     <!-- AI 缺口批 Q5（2026-10-14）：明细 / 用量分析 双页签 -->
     <el-tabs v-model="activeTab" class="usage-tabs" @tab-change="onTabChange">
       <el-tab-pane label="明细" name="detail">
@@ -302,6 +306,7 @@ import * as echarts from 'echarts';
 import { Search, Refresh, RefreshLeft, Download } from '@element-plus/icons-vue';
 import { humanizeAiError } from '@/utils/aiErrorText';
 import { useChartTokens } from '@/utils/chart-theme';
+import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
 import { listAiUsage, getAiUsageSummary, getAiUsageAnalysis } from '@/api/smartdock/ai';
 import { AiUsageVO } from '@/api/smartdock/ai/types';
 

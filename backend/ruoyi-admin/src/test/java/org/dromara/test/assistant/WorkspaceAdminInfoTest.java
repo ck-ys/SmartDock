@@ -47,7 +47,7 @@ class WorkspaceAdminInfoTest {
     private static AssistantStatusController controller(Path base, boolean superAdmin, String tenant) throws Exception {
         WorkspaceManager m = manager(base);
         return new AssistantStatusController(null, null, null, null, null, null, null, null,
-            null, null, null, null, null, m) {
+            null, null, null, null, null, null, m, null) {
             @Override
             protected boolean superAdmin() {
                 return superAdmin;
@@ -117,7 +117,7 @@ class WorkspaceAdminInfoTest {
         try (MockedStatic<TenantHelper> tenantHelper = Mockito.mockStatic(TenantHelper.class)) {
             tenantHelper.when(TenantHelper::getTenantId).thenReturn("000002");
             AssistantStatusController real = new AssistantStatusController(null, null, null, null, null, null, null, null,
-                null, null, null, null, null, manager(base)) {
+                null, null, null, null, null, null, manager(base), null) {
                 @Override
                 protected boolean superAdmin() {
                     return false;

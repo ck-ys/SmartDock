@@ -5,6 +5,11 @@ import cn.hutool.core.convert.Convert;
 import cn.hutool.core.lang.tree.Tree;
 import cn.hutool.core.util.ObjectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleRegistry;
+import com.smartdock.shared.module.support.ModuleMenuTree;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.constant.Constants;
@@ -14,6 +19,7 @@ import org.dromara.common.core.utils.StreamUtils;
 import org.dromara.common.core.utils.StringUtils;
 import org.dromara.common.core.utils.TreeBuildUtils;
 import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.system.domain.SysMenu;
 import org.dromara.system.domain.SysRole;
 import org.dromara.system.domain.SysRoleMenu;
@@ -31,6 +37,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
@@ -49,6 +56,13 @@ public class SysMenuServiceImpl implements ISysMenuService {
     private final SysRoleMapper roleMapper;
     private final SysRoleMenuMapper roleMenuMapper;
     private final SysTenantPackageMapper tenantPackageMapper;
+    private final ModuleGate moduleGate;
+    private final DeploymentService deploymentService;
+
+    /** 管理员（账号 1 或部署 owner）看全部菜单；部署 owner 在 Solo / Shared 下就是平台管理员 */
+    private boolean seesAllMenus(Long userId) {
+        return LoginHelper.isSuperAdmin(userId) || deploymentService.isDeploymentOwner(userId);
+    }
 
     /**
      * 根据用户查询系统菜单列表
@@ -72,7 +86,7 @@ public class SysMenuServiceImpl implements ISysMenuService {
         List<SysMenuVo> menuList;
         LambdaQueryWrapper<SysMenu> wrapper = new LambdaQueryWrapper<>();
         // 管理员显示所有菜单信息 不是管理员 按用户id过滤菜单
-        if (!LoginHelper.isSuperAdmin(userId)) {
+        if (!seesAllMenus(userId)) {
             // 通过用户id获取角色id 通过角色id获取菜单id 然后in菜单
             wrapper.inSql(SysMenu::getMenuId, baseMapper.buildMenuByUserSql(userId));
         }
@@ -118,7 +132,7 @@ public class SysMenuServiceImpl implements ISysMenuService {
     @Override
     public List<SysMenu> selectMenuTreeByUserId(Long userId) {
         List<SysMenu> menus;
-        if (LoginHelper.isSuperAdmin(userId)) {
+        if (seesAllMenus(userId)) {
             menus = baseMapper.selectMenuTreeAll();
         } else {
             LambdaQueryWrapper<SysMenu> wrapper = new LambdaQueryWrapper<>();
@@ -129,7 +143,24 @@ public class SysMenuServiceImpl implements ISysMenuService {
                     .orderByAsc(SysMenu::getParentId)
                     .orderByAsc(SysMenu::getOrderNum));
         }
-        return getChildPerms(menus, Constants.TOP_PARENT_ID);
+        // 平台转向（2026-12-14）：关着的业务模块，菜单不进路由。只在这一处过滤——
+        // 菜单管理 / 角色授权 / 套餐编辑仍看全量，否则模块关着时保存一次角色，授权就被删了
+        menus = ModuleMenuTree.dropClosed(menus, closedModuleKeys());
+        List<SysMenu> tree = getChildPerms(menus, Constants.TOP_PARENT_ID);
+        ModuleMenuTree.dropEmptyDirectories(tree);
+        return tree;
+    }
+
+    /**
+     * 当前租户关着的业务模块。状态读不出来时按全部关闭处理（fail-closed）：核心菜单照常出来，业务菜单先不露。
+     */
+    private Set<String> closedModuleKeys() {
+        try {
+            return moduleGate.closedModuleKeys(TenantHelper.getTenantId());
+        } catch (ModuleGateException e) {
+            log.error("读取业务模块状态失败，本次按全部关闭生成菜单", e);
+            return new HashSet<>(ModuleRegistry.moduleKeys());
+        }
     }
 
     /**

@@ -16,6 +16,7 @@ import com.smartdock.assistant.service.AssistantModelSettingService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.domain.model.AssistantRun;
+import com.smartdock.shared.module.domain.ModuleGate;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.domain.model.LoginUser;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -68,6 +69,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
     private final AssistantPlanSignal planSignal;
     /** 题2 案3（收口回修）：技能取用统计——手动胶囊选中也要记（原先只统计模型自取会漏主路径） */
     private final com.smartdock.assistant.service.AssistantSkillUsageService skillUsageService;
+    /** 平台转向（2026-12-14）：模块版本进装配指纹 + 状态变化作废本会话批准代次 */
+    private final ModuleGate moduleGate;
 
     @Override
     public RuntimeContext resolve(AguiRuntimeContextRequest<?> request) {
@@ -257,18 +260,29 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         // 三审回修（dspro P1-5）：比对侧必须用 Factory 落标同款租户源（user 登录快照）——
         // 原用 resolveTenantId 的动态租户，超管切租户且两租户配置有差时每请求恒失配=空转重建。
         // 工具闸也改权限面（off 工具的 ALLOW/ASK 规则随指纹重算），同列「权限面变化」
+        // 平台转向（2026-12-14）：模块版本同入指纹（与 Factory 同源），开关一次下一请求即按新工具面重建
+        long moduleVersion = moduleVersion(user.getTenantId());
         boolean configChanged = AssistantModelChoiceHolder.needsConfigRebuild(aguiThreadId,
             AssistantModelChoiceHolder.assemblyFingerprint(assistantConfigService.effective(user.getTenantId()),
                 derivedTriggerTokens(user.getTenantId(), aguiThreadId),
                 AssistantWebSearchHolder.isOn(aguiThreadId)
                     && com.smartdock.assistant.engine.tools.WebSearchTools
-                        .hasUsableTenantKey(sysConfigService, user.getTenantId())));
+                        .hasUsableTenantKey(sysConfigService, user.getTenantId()),
+                moduleVersion));
+        boolean moduleVersionChanged = AssistantModelChoiceHolder.moduleVersionChanged(aguiThreadId, moduleVersion);
         boolean rebuildNeeded = AssistantModelChoiceHolder.needsRebuild(aguiThreadId)
             || AssistantWebSearchHolder.needsRebuild(aguiThreadId)
             || autonomyChanged
             || AssistantModelChoiceHolder.needsScopeRebuild(aguiThreadId,
                 AssistantModelChoiceHolder.defaultAwareFingerprint(sd.scopeIds(), sd.defaultConfigId(), sd.usableSignature()))
             || configChanged;
+        if (moduleVersionChanged) {
+            // 计划 §3.4.3「批准代次失效」：模块开/关后，本会话旧的「始终允许」批准立即作废，
+            // 重开模块也要重新确认一次（批准代次变化同时令缓存 agent 重建，规则按新工具面重算）
+            AssistantAutonomyHolder.invalidateApprovals(aguiThreadId);
+            log.info("[AgentRebuild] 模块状态变化，本会话批准代次已作废 thread={} moduleVersion={}",
+                aguiThreadId, moduleVersion);
+        }
         if (aguiThreadId != null && rebuildNeeded) {
             boolean removed = threadSessionManager.removeSession("t:" + tenantId + ":" + userId, aguiThreadId);
             if (removed) {
@@ -278,7 +292,7 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             }
             // P1 修复配套：权限面变化的重建置「待装规则」标记，AgentFactory 建完 agent
             // 消费并调 replacePermissionContext 把新规则装进旧会话 state
-            if (autonomyChanged || configChanged) {
+            if (autonomyChanged || configChanged || moduleVersionChanged) {
                 AssistantAutonomyHolder.markRuleInstallPending(aguiThreadId);
             }
         }
@@ -294,6 +308,17 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             return AssistantCompactionPolicy.deriveTriggerTokens(cfg.getContextWindow(), cfg.getMaxTokens());
         } catch (Exception e) {
             return AssistantCompactionPolicy.deriveTriggerTokens(null, null);
+        }
+    }
+
+    /** 与 AssistantAgentFactory 建侧同源的模块版本（读不出来按 -1；工具面由模块闸 fail-closed 兜住） */
+    private long moduleVersion(String tenantId) {
+        try {
+            return moduleGate.version(tenantId);
+        } catch (Exception e) {
+            log.warn("[AgentRebuild] 模块状态版本读取失败，装配指纹按 -1 处理 tenant={}: {}",
+                tenantId, e.getMessage());
+            return -1L;
         }
     }
 

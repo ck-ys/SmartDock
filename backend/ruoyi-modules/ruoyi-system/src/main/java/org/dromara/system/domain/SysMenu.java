@@ -96,6 +96,12 @@ public class SysMenu extends BaseEntity {
     private String icon;
 
     /**
+     * 所属模块：core=核心(不随业务模块开关) / profile 画像 / billing 计费 / risk 风控 / mission 任务 / file_security 文件安全。
+     * 模块关闭时该菜单不进路由。
+     */
+    private String moduleKey;
+
+    /**
      * 备注
      */
     private String remark;

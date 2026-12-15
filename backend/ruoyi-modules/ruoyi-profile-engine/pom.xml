@@ -65,6 +65,12 @@
             <groupId>org.dromara</groupId>
             <artifactId>ruoyi-assistant-spi</artifactId>
         </dependency>
+        <!-- 平台转向(2026-12-14): 接口归属注解 @ModuleEndpoint 在 ruoyi-system 的 com.smartdock.shared.module.web；
+             ruoyi-mission 经本模块传递拿到 -->
+        <dependency>
+            <groupId>org.dromara</groupId>
+            <artifactId>ruoyi-system</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.mockito</groupId>
             <artifactId>mockito-core</artifactId>

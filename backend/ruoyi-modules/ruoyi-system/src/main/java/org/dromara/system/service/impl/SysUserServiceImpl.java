@@ -11,6 +11,8 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.security.domain.PwdChangeFlags;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.constant.CacheNames;
@@ -59,6 +61,7 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     private final SysPostMapper postMapper;
     private final SysUserRoleMapper userRoleMapper;
     private final SysUserPostMapper userPostMapper;
+    private final DeploymentService deploymentService;
 
     @Override
     public TableDataInfo<SysUserVo> selectPageUserList(SysUserBo user, PageQuery pageQuery) {
@@ -323,8 +326,14 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
      */
     @Override
     public void checkUserAllowed(Long userId) {
-        if (ObjectUtil.isNotNull(userId) && LoginHelper.isSuperAdmin(userId)) {
+        if (ObjectUtil.isNull(userId)) {
+            return;
+        }
+        if (LoginHelper.isSuperAdmin(userId)) {
             throw new ServiceException("不允许操作超级管理员用户");
+        }
+        if (deploymentService.isDeploymentOwner(userId)) {
+            throw new ServiceException("不允许操作部署 owner 用户");
         }
     }
 
@@ -355,6 +364,8 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int insertUser(SysUserBo user) {
+        // 与「改部署形态」互斥：改形态时数的成员数，不能被同时加的成员穿过去（形态锁，事务结束自动放开）
+        deploymentService.lockMode();
         // 深挖审核 Q5 口径收口（三审 P2-3/P3-1/dsflash 三席共识）：管理端 add/edit/导入此前
         // 原样大小写落库，与绑定/注册通道的小写归一不一致——统一在两个写入口 trim+小写，
         // 与 uk_sys_user_tenant_email_ci 索引及 checkEmailUnique lower() 口径拉齐
@@ -362,6 +373,8 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
             user.setEmail(user.getEmail().trim().toLowerCase());
         }
         SysUser sysUser = MapstructUtils.convert(user, SysUser.class);
+        // 平台转向 B5：布尔入参显式转库值 '1'/'0'（对象映射里已忽略该字段，避免出现 "true"/"false"）
+        sysUser.setPwdChangeRequired(PwdChangeFlags.of(user.getPwdChangeRequired()));
         // 新增用户信息
         int rows = baseMapper.insert(sysUser);
         user.setUserId(sysUser.getUserId());
@@ -399,6 +412,8 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     @CacheEvict(cacheNames = {CacheNames.SYS_NICKNAME, CacheNames.SYS_USER_NAME}, key = "#user.userId")
     @Transactional(rollbackFor = Exception.class)
     public int updateUser(SysUserBo user) {
+        // 与改形态互斥：编辑可能改角色，先把形态锁拿住（对齐 insertUser / insertUserAuth）
+        deploymentService.lockMode();
         // 深挖审核 Q5 口径收口（三审 P2-3）：同 insertUser，管理端编辑/导入更新分支统一 trim+小写
         if (StringUtils.isNotBlank(user.getEmail())) {
             user.setEmail(user.getEmail().trim().toLowerCase());
@@ -425,6 +440,8 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void insertUserAuth(Long userId, Long[] roleIds) {
+        // 同上：回退条件里有「owner 之外的角色 = 0」，分配角色与改形态排队执行
+        deploymentService.lockMode();
         insertUserRole(userId, roleIds, true);
     }
 
@@ -436,7 +453,10 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
      * @return 结果
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public int updateUserStatus(Long userId, String status) {
+        // 停用/启用会改变降级检查数出来的启用账号数：与改形态互斥
+        deploymentService.lockMode();
         return baseMapper.update(null,
             new LambdaUpdateWrapper<SysUser>()
                 .set(SysUser::getStatus, status)
@@ -478,6 +498,30 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
             new LambdaUpdateWrapper<SysUser>()
                 .set(SysUser::getAvatar, avatar)
                 .eq(SysUser::getUserId, userId)) > 0;
+    }
+
+    /**
+     * 读外观色板偏好（平台转向 Q4）：只选 theme_palette 一列，供 getInfo 下发本人偏好；
+     * 管理侧列表走 {@link SysUserVo}，不再携带这个字段（数据最小化，多审回修 2026-12-14）
+     */
+    @Override
+    public String selectUserThemePalette(Long userId) {
+        SysUser user = baseMapper.selectOne(new LambdaQueryWrapper<SysUser>()
+            .select(SysUser::getThemePalette)
+            .eq(SysUser::getUserId, userId));
+        return user == null ? null : user.getThemePalette();
+    }
+
+    /**
+     * 保存外观色板偏好（平台转向 Q4）：只动 theme_palette 一列，
+     * 传 null 表示清掉个人选择、回到「跟随租户默认」
+     */
+    @Override
+    public int updateUserThemePalette(Long userId, String palette) {
+        return baseMapper.update(null,
+            new LambdaUpdateWrapper<SysUser>()
+                .set(SysUser::getThemePalette, palette)
+                .eq(SysUser::getUserId, userId));
     }
 
     /**

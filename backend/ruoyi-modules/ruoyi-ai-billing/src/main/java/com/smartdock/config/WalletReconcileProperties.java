@@ -35,4 +35,10 @@ public class WalletReconcileProperties {
 
     /** DEDUCT 空 biz_id 计数基线(租户→条数): 与基线一致静默, 增减都算新异常; 基线租户从结果集消失=一次性清零反向兜底 */
     private Map<String, Long> deductNullBaseline = new LinkedHashMap<>();
+
+    /**
+     * 助手计费对账（检查④）的日期窗口（天）：只看最近 N 天，用量与流水两个子查询共用同一个起点。
+     * 默认 7——一周内足以发现漏扣，又不会把半年前的存量差异每晚重复告警。
+     */
+    private int windowDays = 7;
 }

@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.dromara.common.mybatis.core.mapper.BaseMapperPlus;
 
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -71,10 +72,15 @@ public interface AnalyticsRebuildLogMapper extends BaseMapperPlus<AnalyticsRebui
         """)
     Date selectLastReadWatermark(@Param("tenantId") String tenantId, @Param("source") String source);
 
+    /** 只清指定租户的重建留痕——画像关闭的租户在关闭期间不许被删任何数据。 */
     @InterceptorIgnore(tenantLine = "true")
     @Delete("""
+        <script>
         DELETE FROM analytics_rebuild_log
-        WHERE finished_at < #{before}
+        WHERE finished_at &lt; #{before}
+          AND tenant_id IN
+          <foreach collection="tenantIds" item="tenantId" open="(" separator="," close=")">#{tenantId}</foreach>
+        </script>
         """)
-    int deleteBefore(@Param("before") Date before);
+    int deleteBefore(@Param("before") Date before, @Param("tenantIds") Collection<String> tenantIds);
 }

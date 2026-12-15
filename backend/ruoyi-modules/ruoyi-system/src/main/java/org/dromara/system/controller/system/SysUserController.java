@@ -6,6 +6,11 @@ import cn.hutool.core.lang.tree.Tree;
 import cn.hutool.core.util.ArrayUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.crypto.digest.BCrypt;
+import com.smartdock.shared.security.domain.DefaultPasswordDetector;
+import com.smartdock.shared.security.domain.PwdChangeFlags;
+import com.smartdock.shared.security.service.PwdChangeFlagService;
+import com.smartdock.shared.deployment.domain.OwnerOnly;
+import com.smartdock.shared.ui.service.ThemePaletteService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
@@ -60,6 +65,9 @@ public class SysUserController extends BaseController {
     private final ISysPostService postService;
     private final ISysDeptService deptService;
     private final ISysTenantService tenantService;
+    private final ThemePaletteService themePaletteService;
+    private final PwdChangeFlagService pwdChangeFlagService;
+    private final DefaultPasswordDetector defaultPasswordDetector;
 
     /**
      * 获取用户列表
@@ -87,6 +95,7 @@ public class SysUserController extends BaseController {
      * @param file          导入文件
      * @param updateSupport 是否更新已存在数据
      */
+    @OwnerOnly
     @Log(title = "用户管理", businessType = BusinessType.IMPORT)
     @SaCheckPermission("system:user:import")
     @PostMapping(value = "/importData", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -122,9 +131,16 @@ public class SysUserController extends BaseController {
             return R.fail("没有权限访问用户数据!");
         }
         userInfoVo.setUser(user);
+        // 平台转向 B5：强制改密（硬闸）与出厂默认密码（软提示）两个布尔只随登录人信息下发
+        userInfoVo.setPwdChangeRequired(PwdChangeFlags.isRequired(user.getPwdChangeRequired()));
+        userInfoVo.setDefaultPwdPrompt(defaultPasswordDetector.isDefault(user.getPassword()));
+        // 平台转向 Q4：本人色板偏好只随登录人信息下发，管理侧用户 VO 不再携带他人偏好（多审回修 2026-12-14）
+        userInfoVo.setThemePalette(DataPermissionHelper.ignore(() -> userService.selectUserThemePalette(loginUser.getUserId())));
         userInfoVo.setAvatarOssId(user.getAvatar());
         userInfoVo.setPermissions(loginUser.getMenuPermission());
         userInfoVo.setRoles(loginUser.getRolePermission());
+        // 平台转向 Q4：前端按「用户选择 → 租户默认 → 包默认暖纸」算出生效色板
+        userInfoVo.setThemePaletteDefault(themePaletteService.tenantDefault());
         return R.ok(userInfoVo);
     }
 
@@ -160,6 +176,7 @@ public class SysUserController extends BaseController {
     /**
      * 新增用户
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:add")
     @Log(title = "用户管理", businessType = BusinessType.INSERT)
     @RepeatSubmit()
@@ -185,6 +202,7 @@ public class SysUserController extends BaseController {
     /**
      * 修改用户
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:edit")
     @Log(title = "用户管理", businessType = BusinessType.UPDATE)
     @RepeatSubmit()
@@ -226,6 +244,7 @@ public class SysUserController extends BaseController {
      *
      * @param userIds 角色ID串
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:remove")
     @Log(title = "用户管理", businessType = BusinessType.DELETE)
     @DeleteMapping("/{userIds}")
@@ -252,6 +271,7 @@ public class SysUserController extends BaseController {
     /**
      * 重置密码
      */
+    @OwnerOnly
     @ApiEncrypt
     @SaCheckPermission("system:user:resetPwd")
     @Log(title = "用户管理", businessType = BusinessType.UPDATE)
@@ -263,6 +283,8 @@ public class SysUserController extends BaseController {
         user.setPassword(BCrypt.hashpw(user.getPassword()));
         int rows = userService.resetUserPwd(user.getUserId(), user.getPassword());
         if (rows > 0) {
+            // 平台转向 B5：管理员重置后强制下次登录改密（旧会话本来就要踢，标记对重新登录同样生效）
+            pwdChangeFlagService.mark(user.getUserId());
             // 深挖审核登记项补修（2026-09-29 用户拍板）：管理员重置是盗号处置动作，旧会话不踢
             // 则攻击者凭旧 token 最长续到过期（sa-token 默认 30 天）——与「忘记密码」「自己改密」
             // 两扇门同口径（SysPwdResetService P1-2 / SysProfileController.updatePwd Q8②）
@@ -278,6 +300,7 @@ public class SysUserController extends BaseController {
     /**
      * 状态修改
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:edit")
     @Log(title = "用户管理", businessType = BusinessType.UPDATE)
     @RepeatSubmit()
@@ -311,6 +334,7 @@ public class SysUserController extends BaseController {
      * @param userId  用户Id
      * @param roleIds 角色ID串
      */
+    @OwnerOnly
     @SaCheckPermission("system:user:edit")
     @Log(title = "用户管理", businessType = BusinessType.GRANT)
     @RepeatSubmit()

@@ -16,6 +16,7 @@ import com.smartdock.domain.bo.AiModelPriceBo;
 import com.smartdock.domain.bo.AiModelPriceQueryBo;
 import com.smartdock.domain.vo.AiModelPriceVo;
 import com.smartdock.service.IAiModelPriceService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,6 +36,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/ai-model-price")
+@ModuleEndpoint("core")
 public class AiModelPriceController extends BaseController {
 
     private final IAiModelPriceService priceService;

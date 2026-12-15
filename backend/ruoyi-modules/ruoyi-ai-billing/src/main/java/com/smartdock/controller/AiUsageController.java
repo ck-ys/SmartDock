@@ -14,6 +14,7 @@ import com.smartdock.domain.vo.AiUsageExportVo;
 import com.smartdock.domain.vo.AiUsageVo;
 import com.smartdock.service.support.AiBillingService;
 import com.smartdock.service.support.AiUsageAnalysisService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -39,6 +40,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/ai-usage")
+@ModuleEndpoint("core")
 public class AiUsageController extends BaseController {
 
     private final AiBillingService billingService;

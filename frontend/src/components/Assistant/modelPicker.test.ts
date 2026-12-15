@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  defaultOutsideScopeName,
   effortIndexFromPointer,
   filterPickerModels,
   initialOf,
@@ -67,5 +68,30 @@ describe('initialOf / pickerTriggerLabel / visionBadgeOn', () => {
     expect(visionBadgeOn('yes')).toBe(true);
     expect(visionBadgeOn('no')).toBe(false);
     expect(visionBadgeOn(undefined)).toBe(false);
+  });
+});
+
+describe('defaultOutsideScopeName（默认行被裁出自选白名单时的药丸真名）', () => {
+  const base = {
+    hasPin: false,
+    defId: '900',
+    optionIds: ['100', '200'],
+    defaultSelectable: true,
+    defaultModelName: 'auto/hy4flash-free'
+  };
+
+  it('默认行不在选项里但调用链可用 → 返回默认真名（药丸不落到首行）', () => {
+    expect(defaultOutsideScopeName(base)).toBe('auto/hy4flash-free');
+  });
+
+  it('默认行在选项里 / 有 pin / 真不可用 → null（保持原回退链）', () => {
+    expect(defaultOutsideScopeName({ ...base, optionIds: ['100', '900'] })).toBeNull();
+    expect(defaultOutsideScopeName({ ...base, hasPin: true })).toBeNull();
+    expect(defaultOutsideScopeName({ ...base, defaultSelectable: false })).toBeNull();
+  });
+
+  it('没有默认 id 或没有默认真名 → null', () => {
+    expect(defaultOutsideScopeName({ ...base, defId: null })).toBeNull();
+    expect(defaultOutsideScopeName({ ...base, defaultModelName: '' })).toBeNull();
   });
 });

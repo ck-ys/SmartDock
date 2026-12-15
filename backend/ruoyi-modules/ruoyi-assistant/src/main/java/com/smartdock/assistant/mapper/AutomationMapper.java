@@ -98,9 +98,34 @@ public interface AutomationMapper extends BaseMapper<Automation> {
      * 必须在事务内调用；拿到行后先推进 next_run_at 再执行（open-webui 同款）。
      */
     @Select("SELECT * FROM automation WHERE del_flag='0' AND enabled='1' AND builtin='0'"
+        + " AND paused_by_module IS NULL"
         + " AND next_run_at IS NOT NULL AND next_run_at <= #{now}"
         + " ORDER BY next_run_at ASC LIMIT #{limit} FOR UPDATE SKIP LOCKED")
     List<Automation> claimDue(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
+    /** 暂停在已关模块上（平台转向 B2）：条件更新——返回 1 = 本次首次暂停（据此只通知一次） */
+    @Update("UPDATE automation SET paused_by_module=#{moduleKey}, next_run_at=#{nextRunAt},"
+        + " update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND paused_by_module IS NULL")
+    int markPaused(@Param("tenantId") String tenantId, @Param("id") Long id,
+                   @Param("moduleKey") String moduleKey, @Param("nextRunAt") LocalDateTime nextRunAt);
+
+    /** 模块恢复：清暂停并重算下次（返回 1 = 本次真的从暂停态恢复） */
+    @Update("UPDATE automation SET paused_by_module=NULL, next_run_at=#{nextRunAt},"
+        + " update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND paused_by_module IS NOT NULL")
+    int clearPaused(@Param("tenantId") String tenantId, @Param("id") Long id,
+                    @Param("nextRunAt") LocalDateTime nextRunAt);
+
+    /** 扫描器恢复轮询：所有仍处暂停态的自建项（跨租户，无登录上下文） */
+    @Select("SELECT * FROM automation WHERE paused_by_module IS NOT NULL AND builtin='0' AND del_flag='0'")
+    List<Automation> selectPaused();
+
+    /** 运行结束落一次实际用过的模块（逗号分隔；平台转向 B2） */
+    @Update("UPDATE automation SET used_modules=#{usedModules}, update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId}")
+    int updateUsedModules(@Param("tenantId") String tenantId, @Param("id") Long id,
+                          @Param("usedModules") String usedModules);
 
     @Update("UPDATE automation SET next_run_at=#{nextRunAt} WHERE id=#{id} AND tenant_id=#{tenantId}")
     int advanceNextRun(@Param("tenantId") String tenantId, @Param("id") Long id,

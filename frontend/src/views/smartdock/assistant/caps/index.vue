@@ -1,5 +1,5 @@
 <template>
-  <div v-if="allowed" class="caps">
+  <div v-if="allowed" class="caps" :class="{ 'caps--embedded': embedded }">
     <header class="caps-h">
       <div class="caps-ht">
         <h1>能力中心</h1>
@@ -252,8 +252,13 @@
                 <b>{{ a.title }}</b>
                 <span class="auto-sched">{{ a.scheduleText }}</span>
               </div>
-              <span class="auto-badge" :class="a.enabled === '1' ? 'on' : 'off'">{{ a.enabled === '1' ? '开着' : '停着' }}</span>
-              <span class="auto-next">{{ a.nextRunAt ? `下次 ${a.nextRunAt}` : a.builtin === '1' ? '内置任务' : '未排期' }}</span>
+              <span class="auto-badge" :class="capsBadgeOf(a, moduleOpen).cls">{{ capsBadgeOf(a, moduleOpen).text }}</span>
+              <span
+                class="auto-next"
+                :class="{ warn: capsNextOf(a, moduleOpen).warn }"
+                :title="capsNextOf(a, moduleOpen).title || undefined"
+                >{{ capsNextOf(a, moduleOpen).text }}</span
+              >
             </div>
           </div>
         </section>
@@ -264,9 +269,13 @@
 
 <script setup lang="ts">
 /**
- * 能力中心（2026-12-11 Q7 案 1；2026-12-13 Q1 改名）：/ai/assistant-caps?s=skills|tools|mcp|memory|audit|automation
+ * 能力中心（2026-12-11 Q7 案 1；2026-12-13 Q1 改名）：/ai/assistant-caps?s=skills|tools|memory|mcp|audit|automation
  * 左栏六节；技能节在具备配置权时复用原管理页技能库编辑器（SkillLibrary），
  * 其余分节只做清单/入口，开关仍回「管理」，避免两处都能改。
+ *
+ * 平台转向 Q12（2026-12-14）：同一份页面挂两个地址——旧后台 /ai/assistant-caps（原样）与
+ * 智能体工作台子路由 /agent/caps（路由 meta.agentChild=true，就地换工作台主区）。
+ * 换分节时只改 query、路径取当前地址（route.path），在哪个产品里就留在哪个产品里。
  */
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -275,10 +284,12 @@ import IconSpan from '@/components/Assistant/IconSpan.vue';
 import SkillLibrary from './SkillLibrary.vue';
 import McpPanel from '@/views/smartdock/agent/mcp/McpPanel.vue';
 import { useUserStore } from '@/store/modules/user';
+import { useModuleStore } from '@/store/modules/module';
 import { fmtIsoTime } from '@/components/Assistant/util';
 import { logSt } from '@/components/Assistant/useAssistant';
 import { buildSkillDraft, guideSteps, triggerPhrases } from '@/views/smartdock/agent/prefill';
 import { setPendingSkill } from '@/views/smartdock/agent/bridge';
+import { capsBadgeOf, capsNextOf, moduleOpenOf } from '@/views/smartdock/agent/automation/pauseState';
 import {
   getAssistantMemoryPref,
   getAssistantMemoryUsage,
@@ -305,6 +316,8 @@ import { auditCardCount, normalizeCapSection, shouldPrefetchSkillCount, type Cap
 
 const route = useRoute();
 const router = useRouter();
+/** 在智能体工作台主区里渲染（/agent/caps）：高度跟主区走、自己滚动，不再按「整页减去壳层」算最小高 */
+const embedded = computed(() => route.meta.agentChild === true);
 const userStore = useUserStore();
 const perms = computed(() => userStore.permissions);
 const can = (p: string) => perms.value.includes('*:*:*') || perms.value.includes(p);
@@ -338,6 +351,9 @@ const callRows = ref<AssistantMcpCallLog[]>([]);
 const callLoading = ref(false);
 const autoRows = ref<AutomationRow[]>([]);
 const autoLoading = ref(false);
+/** 自动化那一行靠模块目录现判「有没有被关着的模块挡住」；目录没读到时按开着算（口径与工作台「自动化」页一致） */
+const moduleStore = useModuleStore();
+const moduleOpen = moduleOpenOf(moduleStore);
 
 const readSkills = ref<Array<{ id: string; name: string; desc: string; minRole: string }>>([]);
 const readSkillsLoading = ref(false);
@@ -405,7 +421,7 @@ async function goSection(key: SecKey) {
   if (section.value === key) return;
   if (!(await canLeaveSkills())) return;
   section.value = key;
-  router.replace({ path: '/ai/assistant-caps', query: { s: key } });
+  router.replace({ path: route.path, query: { s: key } });
   void ensureLoaded(key);
 }
 watch(
@@ -414,7 +430,7 @@ watch(
     const next = normalizeSec(v);
     if (next && next !== section.value) {
       if (!(await canLeaveSkills())) {
-        void router.replace({ path: '/ai/assistant-caps', query: { s: section.value } });
+        void router.replace({ path: route.path, query: { s: section.value } });
         return;
       }
       section.value = next;
@@ -602,6 +618,7 @@ async function loadAudit() {
 
 async function loadAutomation() {
   autoLoading.value = true;
+  if (!moduleStore.loaded) void moduleStore.fetch();
   try {
     const res = (await listAutomations()) as unknown as { data?: AutomationRow[] };
     autoRows.value = res?.data ?? [];
@@ -635,7 +652,7 @@ onMounted(async () => {
     void ensureLoaded(first);
   } else if (route.query.s) {
     // 无权限的旧深链（如成员带 ?s=audit）清掉地址，避免地址和内容打架
-    void router.replace({ path: '/ai/assistant-caps', query: { s: section.value } });
+    void router.replace({ path: route.path, query: { s: section.value } });
   }
 });
 </script>
@@ -647,6 +664,12 @@ onMounted(async () => {
   padding: 20px 24px 48px;
   color: var(--dcs-text-primary, var(--el-text-color-primary));
   font-size: 14px;
+}
+/* 智能体工作台主区里（/agent/caps）：主区是固定高的一块，页面自己滚 */
+.caps--embedded {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
 }
 .caps-h {
   display: flex;
@@ -712,8 +735,16 @@ onMounted(async () => {
   }
   &.on {
     background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
+    /* 选中行的字色 = 主色向正文色压 18%：主色直接压在主色浅底上只有 4.0 ~ 4.4:1（多审读图量测，2026-12-14）。
+       往正文色压——亮色下更深、暗色下更亮，四套主题都在 5:1 以上；agentWorkspaceContrast.test.ts 钉住 */
+    color: var(--el-text-color-primary); /* 没 color-mix 的老浏览器（browserslist Chrome 87）退回正文色 */
+    color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
     font-weight: 600;
+
+    /* 选中底比卡片底暗一档，最淡档的小字压上去差一线（冷灰亮 4.35:1）：选中行里的计数抬到说明档 */
+    .cn-count {
+      color: var(--el-text-color-secondary);
+    }
   }
   .cn-label {
     flex: 1;
@@ -723,6 +754,12 @@ onMounted(async () => {
     color: var(--el-text-color-placeholder);
     font-variant-numeric: tabular-nums;
   }
+}
+/* 智能体工作台主区里（.caps--embedded）：分类导航裸列化——去外框去底色，
+   悬停 / 选中底保留（ZCode 左栏克制、工具行裸行）；旧后台 /ai/assistant-caps 不受影响 */
+.caps--embedded .caps-nav {
+  border-color: transparent;
+  background: transparent;
 }
 .caps-main {
   min-width: 0;
@@ -798,7 +835,9 @@ onMounted(async () => {
   &.on {
     border-color: var(--el-color-primary);
     background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
+    /* 与分类导航同口径：主色字压主色浅底只有 4.0~4.4:1，往正文色压 18%（多审回修第三批，2026-12-14） */
+    color: var(--el-text-color-primary); /* 没 color-mix 的老浏览器（browserslist Chrome 87）退回正文色 */
+    color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
   }
 }
 .skill-list {
@@ -904,7 +943,9 @@ onMounted(async () => {
     height: 18px;
     border-radius: 999px;
     background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
+    /* 同口径：12px 序号压在浅底上，主色直压只有 4.0~4.4:1（多审回修第三批，2026-12-14） */
+    color: var(--el-text-color-primary); /* 没 color-mix 的老浏览器（browserslist Chrome 87）退回正文色 */
+    color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
     font-size: 12px;
     line-height: 18px;
     text-align: center;
@@ -1222,7 +1263,13 @@ onMounted(async () => {
 .auto-next {
   font-size: 12px;
   color: var(--el-text-color-placeholder);
-  white-space: nowrap;
+  text-align: right;
+  overflow-wrap: anywhere;
+
+  /* 被关着的模块挡住：与工作台「自动化」页一样提醒注意 */
+  &.warn {
+    color: var(--el-color-warning);
+  }
 }
 
 @media (max-width: 900px) {

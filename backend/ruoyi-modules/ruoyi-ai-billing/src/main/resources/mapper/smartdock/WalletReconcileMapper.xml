@@ -52,7 +52,9 @@
          COALESCE 兜 NULL 快照——NULL NOT LIKE 结果为 NULL 被 FILTER 吞=真漏扣反向漏判);
          non_cny_exempt = 非本币有意免扣单独立计数(免费敞口可见, 不混入漏扣也不静默);
          金额口径 = usage.cost 四舍五入到 4 位(与扣款同精度, 坑68), 与流水合计比对;
-         ai_usage 无 del_flag 列(2026-10-05 核实), 不做软删过滤 -->
+         ai_usage 无 del_flag 列(2026-10-05 核实), 不做软删过滤;
+         平台转向 §5: 只统计 billing_state='BILLED' 的用量——PAUSED(计费关闭期间的免费用量)永远不算漏扣,
+         否则计费重开后每晚重复告警; 用量与流水子查询共用同一个日期窗口起点(#{beginTime})。 -->
     <select id="selectAssistantUsageLedgerDiff" resultType="com.smartdock.domain.vo.WalletReconcileAssistantVo">
         SELECT u.tenant_id,
                COUNT(*) AS usage_count,
@@ -65,10 +67,13 @@
                COALESCE((SELECT SUM(l.amount) FROM tenant_wallet_ledger l
                           WHERE l.del_flag = &apos;0&apos;
                             AND l.service_code = &apos;AI_ASSISTANT_CHAT&apos;
-                            AND l.tenant_id = u.tenant_id), 0) AS ledger_sum
+                            AND l.tenant_id = u.tenant_id
+                            AND l.create_time &gt;= #{beginTime}), 0) AS ledger_sum
           FROM ai_usage u
          WHERE u.caller = &apos;ASSISTANT_CHAT&apos;
            AND u.success = &apos;1&apos;
+           AND u.billing_state = &apos;BILLED&apos;
+           AND u.create_time &gt;= #{beginTime}
          GROUP BY u.tenant_id
     </select>
 </mapper>

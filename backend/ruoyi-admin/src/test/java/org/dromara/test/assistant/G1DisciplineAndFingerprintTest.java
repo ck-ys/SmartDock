@@ -101,27 +101,51 @@ class G1DisciplineAndFingerprintTest {
         b.put("y", "member");
         b.put("x", "off");
         int trigger = com.smartdock.assistant.engine.core.AssistantCompactionPolicy.deriveTriggerTokens(128_000, 32_000);
-        assertEquals(AssistantModelChoiceHolder.assemblyFingerprint(cfg(a, "1", 60000), trigger, true),
-            AssistantModelChoiceHolder.assemblyFingerprint(cfg(b, "1", 60000), trigger, true),
+        assertEquals(AssistantModelChoiceHolder.assemblyFingerprint(cfg(a, "1", 60000), trigger, true, 0L),
+            AssistantModelChoiceHolder.assemblyFingerprint(cfg(b, "1", 60000), trigger, true, 0L),
             "toolGate 键序不得影响指纹（HashMap 序不定）");
     }
 
     @Test
     void configRebuildTriggersOnlyOnChange() {
         int trigger = com.smartdock.assistant.engine.core.AssistantCompactionPolicy.deriveTriggerTokens(128_000, 32_000);
-        String f1 = AssistantModelChoiceHolder.assemblyFingerprint(cfg(Map.of("t", "off"), "1", 60000), trigger, true);
+        String f1 = AssistantModelChoiceHolder.assemblyFingerprint(cfg(Map.of("t", "off"), "1", 60000), trigger, true, 0L);
         AssistantModelChoiceHolder.markConfigBuilt("g1-test-thread", f1);
         assertFalse(AssistantModelChoiceHolder.needsConfigRebuild("g1-test-thread", f1), "同指纹不重建");
-        String f2 = AssistantModelChoiceHolder.assemblyFingerprint(cfg(Map.of("t", "member"), "1", 60000), trigger, true);
+        String f2 = AssistantModelChoiceHolder.assemblyFingerprint(cfg(Map.of("t", "member"), "1", 60000), trigger, true, 0L);
         assertTrue(AssistantModelChoiceHolder.needsConfigRebuild("g1-test-thread", f2), "改档位即重建");
         // 批A-1：压缩触发线改按模型窗口派生——换模型导致触发线变，同样必须重建
-        String f3 = AssistantModelChoiceHolder.assemblyFingerprint(cfg(Map.of("t", "off"), "1", 60000), 90_000, true);
+        String f3 = AssistantModelChoiceHolder.assemblyFingerprint(cfg(Map.of("t", "off"), "1", 60000), 90_000, true, 0L);
         assertTrue(AssistantModelChoiceHolder.needsConfigRebuild("g1-test-thread", f3), "触发线变化即重建");
         // N3：本租户搜索 Key 从无到有 → 装配面变化，缓存会话必须重建才能挂上 web_search
-        String f4 = AssistantModelChoiceHolder.assemblyFingerprint(cfg(Map.of("t", "off"), "1", 60000), trigger, false);
+        String f4 = AssistantModelChoiceHolder.assemblyFingerprint(cfg(Map.of("t", "off"), "1", 60000), trigger, false, 0L);
         assertTrue(AssistantModelChoiceHolder.needsConfigRebuild("g1-test-thread", f4), "搜索 Key 可用性变化即重建");
         assertFalse(AssistantModelChoiceHolder.needsConfigRebuild("g1-other-thread", f1), "未建线程不算失效");
         assertFalse(AssistantModelChoiceHolder.needsConfigRebuild(null, f1), "null 线程安全返回 false");
+    }
+
+    /** 平台转向（2026-12-14）：模块版本进装配指纹——任一模块开关都令旧会话下一请求重建 */
+    @Test
+    void moduleVersionChangeTriggersConfigRebuild() {
+        int trigger = com.smartdock.assistant.engine.core.AssistantCompactionPolicy.deriveTriggerTokens(128_000, 32_000);
+        String sameVersion = AssistantModelChoiceHolder.assemblyFingerprint(
+            cfg(Map.of("t", "off"), "1", 60000), trigger, true, 5L);
+        String nextVersion = AssistantModelChoiceHolder.assemblyFingerprint(
+            cfg(Map.of("t", "off"), "1", 60000), trigger, true, 6L);
+        AssistantModelChoiceHolder.markConfigBuilt("g1-module-version-thread", sameVersion);
+        assertFalse(AssistantModelChoiceHolder.needsConfigRebuild("g1-module-version-thread", sameVersion),
+            "版本不变不重建");
+        assertTrue(AssistantModelChoiceHolder.needsConfigRebuild("g1-module-version-thread", nextVersion),
+            "模块版本变化即重建");
+        // 版本基准（批准代次作废用）：首建无基准=false；同值=false；变化=true
+        assertFalse(AssistantModelChoiceHolder.moduleVersionChanged("g1-module-baseline-thread", 7L),
+            "未建过基线不算变化");
+        AssistantModelChoiceHolder.markModuleVersion("g1-module-baseline-thread", 7L);
+        assertFalse(AssistantModelChoiceHolder.moduleVersionChanged("g1-module-baseline-thread", 7L),
+            "版本相同不算变化");
+        assertTrue(AssistantModelChoiceHolder.moduleVersionChanged("g1-module-baseline-thread", 8L),
+            "版本不同=变化");
+        assertFalse(AssistantModelChoiceHolder.moduleVersionChanged(null, 8L), "null 线程安全返回 false");
     }
 
     /** G2 三审回修（dspro P1-2）：可用行签名段——星标切换/行停用必须令指纹失配（看 A 跑 B 修复） */

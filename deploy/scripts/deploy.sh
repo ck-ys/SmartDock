@@ -21,6 +21,14 @@ if [ "$SMARTDOCK_AI_CONFIG_KEY" = "$SMARTDOCK_MCP_HEADERS_KEY" ]; then
   echo "✗ 两把钥匙不能相同" >&2
   exit 1
 fi
+# 首启口令：全新库建第一个负责人要用；老库升级（已有账号）留空不影响启动
+if [ -z "${SMARTDOCK_BOOTSTRAP_TOKEN:-}" ]; then
+  echo "⚠ 未设置 SMARTDOCK_BOOTSTRAP_TOKEN：全新库将无法创建第一个负责人（老库已有账号可忽略）" >&2
+  echo "  生成：openssl rand -hex 16，填进 .env 后重跑本脚本" >&2
+elif [ "${#SMARTDOCK_BOOTSTRAP_TOKEN}" -lt 16 ]; then
+  echo "✗ SMARTDOCK_BOOTSTRAP_TOKEN 至少 16 位（生成：openssl rand -hex 16）" >&2
+  exit 1
+fi
 
 command -v docker >/dev/null || { echo "✗ 未安装 docker（见 INSTALL.md 第一步）" >&2; exit 1; }
 docker compose version >/dev/null 2>&1 || { echo "✗ 缺少 docker compose 插件（docker-compose-plugin）" >&2; exit 1; }
@@ -59,5 +67,6 @@ PORT="$(grep -E '^HTTP_PORT=' .env | cut -d= -f2)"
 PORT="${PORT:-80}"
 echo
 echo "✓ 完成。访问 http://<服务器IP>:${PORT}/"
-echo "  默认账号见 backend/script/sql/baseline/03_identity.sql（首次登录后请立即改密）"
+echo "  首次安装（全新库）：打开 http://<服务器IP>:${PORT}/bootstrap，用 .env 里的 SMARTDOCK_BOOTSTRAP_TOKEN 建第一个负责人（owner）"
+echo "  老库升级（已有账号）：直接登录；需要演示数据时见 docker-compose.yml 文件头的手工加载命令"
 echo "  日志：docker compose logs -f backend / frontend"

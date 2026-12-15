@@ -17,6 +17,7 @@ import org.dromara.common.web.core.BaseController;
 import com.smartdock.domain.AiDocDomain;
 import com.smartdock.domain.vo.AiDocDomainVo;
 import com.smartdock.mapper.AiDocDomainMapper;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,6 +41,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/ai-doc-domain")
+@ModuleEndpoint("core")
 public class AiDocDomainController extends BaseController {
 
     private final AiDocDomainMapper domainMapper;

@@ -1,6 +1,10 @@
 package com.smartdock.analytics.config;
 
 import com.smartdock.analytics.engine.AnalyticsService;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -9,8 +13,10 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 批5B 日汇总兜底: 每晚补 D-1..D-3 的会话+日汇总行(小修包件9 起三天窗口)。
@@ -36,6 +42,7 @@ import java.util.Map;
 public class AnalyticsDailyBackfillJob {
 
     private final AnalyticsService analyticsService;
+    private final ModuleGate moduleGate;
 
     /** 兜底开关; false = 关闭凌晨自动补行(手工触发不受影响) */
     @Value("${analytics.daily-backfill-enabled:true}")
@@ -45,8 +52,20 @@ public class AnalyticsDailyBackfillJob {
         new java.util.concurrent.atomic.AtomicBoolean(false);
 
     @Scheduled(cron = "0 20 0 * * ?")
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void backfillRecentDays() {
         if (!enabled) {
+            return;
+        }
+        Set<String> open;
+        try {
+            open = new HashSet<>(moduleGate.openTenantIds(ModuleKeys.PROFILE));
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] analytics backfill skipped: module state unavailable", e);
+            return;
+        }
+        if (open.isEmpty()) {
+            log.info("[MODULE_SKIP] analytics backfill skipped: no tenant has profile enabled");
             return;
         }
         if (!running.compareAndSet(false, true)) {

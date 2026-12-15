@@ -87,7 +87,11 @@ import { getUserProfile } from '@/api/system/user';
 import { getOnline } from '@/api/monitor/online';
 import { UserVO } from '@/api/system/user/types';
 
-const activeTab = ref('userinfo');
+/** 平台转向 B5（2026-12-14）：允许 /user/profile?tab=resetPwd 直达「修改密码」——
+ *  默认密码软提示条的「去修改」走这里；别的值（或没带）一律回基本资料，不让地址栏乱点页签 */
+const PROFILE_TABS: ReadonlyArray<string> = ['userinfo', 'resetPwd', 'thirdParty', 'onlineDevice'];
+const requestedTab = useRoute().query.tab;
+const activeTab = ref(typeof requestedTab === 'string' && PROFILE_TABS.includes(requestedTab) ? requestedTab : 'userinfo');
 const emailDlgVisible = ref(false);
 interface State {
   user: Partial<UserVO>;

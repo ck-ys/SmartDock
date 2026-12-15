@@ -52,6 +52,9 @@ public final class ToolIdentity {
         int level;
         if (org.dromara.common.satoken.utils.LoginHelper.isSuperAdmin(user.getUserId())) {
             level = LEVEL_ADMIN;
+        } else if (user.getMenuPermission() != null && user.getMenuPermission().contains("*:*:*")) {
+            // 平台转向：首启部署 owner 不是账号 1，权限集下发为 *:*:*（SysPermissionServiceImpl）
+            level = LEVEL_ADMIN;
         } else if (user.getRolePermission() != null
             && user.getRolePermission().contains("admin")) {
             level = LEVEL_ADMIN;

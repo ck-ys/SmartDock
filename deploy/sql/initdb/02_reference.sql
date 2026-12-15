@@ -496,7 +496,7 @@ INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, com
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (9064, 'AI配置删除', 9060, 4, '', '', '', '1', '0', 'F', '0', '0', 'smartdock:ai:remove', '#', 103, 1, '2026-06-17 15:31:42.591798', NULL, NULL, '');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (9065, 'AI字段生成', 9060, 5, '', '', '', '1', '0', 'F', '0', '0', 'smartdock:ai:generate', '#', 103, 1, '2026-06-17 15:31:42.591798', NULL, NULL, '');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (9030, '定时扫描触发', 9001, 20, '', '', '', '1', '0', 'F', '0', '0', 'smartdock:schedule:trigger', '#', 103, 1, '2026-06-18 00:00:42.748846', NULL, NULL, 'C2 定时扫描手动触发（运维/验收）');
-INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (9020, '我的消息', 9000, 3, 'notice', 'smartdock/notice/index', '', '1', '0', 'C', '0', '0', 'smartdock:notice:list', 'email', 103, 1, '2026-06-17 00:18:47.474122', NULL, '2026-10-16 13:04:19.491949', '系统消息中心');
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (9020, '我的消息', 1, 1, 'my-notice', 'smartdock/notice/index', '', '1', '0', 'C', '0', '0', 'smartdock:notice:list', 'email', 103, 1, '2026-06-17 00:18:47.474122', NULL, '2026-10-16 13:04:19.491949', '系统消息中心');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (12000, '画像与分析', 0, 79, 'insight', NULL, NULL, '1', '0', 'M', '0', '0', '', 'peoples', 103, 1, '2026-10-20 00:00:00', NULL, NULL, '双引擎之一：画像/分群/复核/分析中心');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (12018, '引擎与运维', 12000, 3, 'engine-ops', NULL, NULL, '1', '0', 'M', '0', '0', '', 'setting', 103, 1, '2026-10-27 00:00:00', NULL, NULL, '画像方向重构: 工作室/RFM/分群/合规/引擎运维收纳为折叠组');
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (9000, '任务中心', 0, 80, 'smartdock', NULL, NULL, '1', '0', 'M', '0', '0', '', 'documentation', NULL, NULL, '2026-05-13 15:17:12', 1, '2026-08-13 06:14:53.19', '');
@@ -1019,7 +1019,11 @@ UPDATE public.sys_menu SET parent_id = 12070, update_time = CURRENT_TIMESTAMP WH
 UPDATE public.sys_menu SET parent_id = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (500, 501, 109, 113, 117, 120, 12010, 12001);
 UPDATE public.sys_menu SET parent_id = 9180, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9150, 9160, 9170);
 UPDATE public.sys_menu SET parent_id = 12071, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (121, 122, 9060, 9069, 11940);
-UPDATE public.sys_menu SET parent_id = 12072, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9067, 9066, 9068, 9096);
+UPDATE public.sys_menu SET parent_id = 12072, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9067, 9068, 9096);
+-- 「AI用量明细」(9066) 是核心页（AI 基础设施留核心，计费关闭时用量照记），不跟着计费目录走：
+-- 放在核心目录「平台设置」下、排在「AI 模型与钥匙」后面。与 migration/2026-12-14_platform_pivot_module_gate.sql 同步；
+-- 两个目录的 path 都是 #、同在「平台运营」下，路由仍是 /tenant/ai-usage。
+UPDATE public.sys_menu SET parent_id = 12071, order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9066;
 UPDATE public.sys_menu SET parent_id = 12000, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (11979, 11980, 11981);
 UPDATE public.sys_menu SET visible = '1', update_time = CURRENT_TIMESTAMP WHERE menu_id IN (108, 12018);
 -- 分组/祖先授权不在这里做：本文件先于 04_role_menu.sql 执行，此时 sys_role_menu 里还没有
@@ -1050,4 +1054,39 @@ UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE 
 UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11979;
 UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11980;
 UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11981;
+
+-- ============================================================
+-- 2026-12-14 平台转向 · 业务模块开关种子
+-- 与 migration/2026-12-14_platform_pivot_module_gate.sql 同步；全部可重复执行
+-- ============================================================
+-- 1) 菜单归属回填：DDL 默认 core，这里按业务菜单 ID 回填五个模块（模块关闭时该菜单不进路由）。
+--    profile = 「画像与分析」整棵 + 系统管理下「引擎运维」「合规中心」两棵（权限串都是 profile:*）
+UPDATE public.sys_menu SET module_key = 'profile' WHERE menu_id IN (9070, 11901, 11971, 11972, 11973, 11974, 11975, 11976, 11977, 11978, 11979, 11980, 11981, 11982, 11983, 11984, 11985, 11986, 11987, 11988, 11989, 11990, 11991, 11992, 11993, 11994, 11995, 12000, 12001, 12002, 12003, 12004, 12005, 12006, 12010, 12011, 12012, 12013, 12014, 12015, 12016, 12017, 12018, 12020, 12021);
+--    billing = 平台运营下 账户与账单 / 钱包流水 / 充值订单 / 积分套餐 / 余额兜底策略 + 「租户账单与用量」按钮组
+UPDATE public.sys_menu SET module_key = 'billing' WHERE menu_id IN (9067, 9068, 9069, 9096, 9097, 9098, 9099, 9105, 9143, 9144, 9145, 11940, 11941, 11942, 12072);
+--    risk = 「风控中心」整棵，但「文件审核」归文件安全
+UPDATE public.sys_menu SET module_key = 'risk' WHERE menu_id IN (9080, 9081, 9082, 9085, 9086, 9091, 9092, 9093, 9094, 9095, 11900, 11902, 11903, 11904, 11905, 11906, 11907, 11908, 11909, 11910, 11911);
+UPDATE public.sys_menu SET module_key = 'file_security' WHERE menu_id IN (9007, 9101, 9102, 9103, 9104);
+--    mission = 「任务中心」整棵。「我的消息」(9020) 不在其中：notice 表由助手日报、自动化、更新日志发布、
+--    钱包告警等核心功能共写，页面是核心页，已挪到「系统」下（path = my-notice，路由 /system/my-notice），
+--    任务模块关闭后收件箱照常可读
+UPDATE public.sys_menu SET module_key = 'mission' WHERE menu_id IN (9000, 9001, 9005, 9030, 9040, 11960, 11962, 11963, 11964, 11965, 11966, 11970);
+--    其余（系统 / 监控 / 平台设置 / AI 模型与钥匙 / AI 用量 / AI 助手 / 通知 / 更新日志 / 反馈）保持 core
+
+-- 2) 模块开关权限按钮行：挂在「平台设置」(12071) 下。只授给平台超管与 Org 平台管理员——
+--    租户角色一律不授（门禁 #32：租户管理员不能自助开模块），服务端另有 owner / 平台管理员判据
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES (12073, '业务模块开关', 12071, 99, '', '', '', '1', '0', 'F', '0', '0', 'smartdock:module:edit', '#', 'core', 103, 1, now(), NULL, NULL, '平台转向：打开/关闭业务模块、套用组合、恢复上次组合');
+
+-- 3) 新装默认 0 / 5：默认租户五行全关（老库升级由迁移按现有授权还原，不替用户做减法）
+INSERT INTO sys_module (id, tenant_id, module_key, status, version, updated_by, updated_at) VALUES
+  (1912000000000000001, '000000', 'profile',      '1', 0, 1, now()),
+  (1912000000000000002, '000000', 'billing',      '1', 0, 1, now()),
+  (1912000000000000003, '000000', 'risk',         '1', 0, 1, now()),
+  (1912000000000000004, '000000', 'mission',      '1', 0, 1, now()),
+  (1912000000000000005, '000000', 'file_security', '1', 0, 1, now());
+
+-- 4) 部署形态：新装预选 solo（首启向导可改）；owner 由首启页创建（建号前为 NULL）
+INSERT INTO sys_deployment (id, mode, owner_user_id, version, updated_by, updated_at)
+VALUES (1, 'solo', NULL, 0, 1, now());
 

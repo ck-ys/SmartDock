@@ -3,6 +3,7 @@ package com.smartdock.risk;
 import com.smartdock.risk.domain.RiskRule;
 import com.smartdock.risk.mapper.RiskRuleMapper;
 import com.smartdock.risk.service.RiskTenantProvisioningHandler;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -13,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -20,8 +22,9 @@ import static org.mockito.Mockito.when;
 class RiskTenantProvisioningHandlerUnitTest {
 
     @Test
-    void shouldCloneDefaultTenantRulesForNewTenant() {
+    void shouldCloneDefaultTenantRulesTheFirstTimeTheRiskModuleOpens() {
         RiskRuleMapper mapper = mock(RiskRuleMapper.class);
+        when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.selectList(any())).thenReturn(List.of(
             rule(101L, "SENSITIVE_WORD", "EVENT", 2, 60),
             rule(102L, "REPORTED", "EVENT", 5, 1440),
@@ -63,6 +66,7 @@ class RiskTenantProvisioningHandlerUnitTest {
     @Test
     void shouldFailClosedWhenDefaultTenantHasNoRiskBaseline() {
         RiskRuleMapper mapper = mock(RiskRuleMapper.class);
+        when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.selectList(any())).thenReturn(List.of());
 
         assertThatThrownBy(() -> new RiskTenantProvisioningHandler(mapper).provision("613419"))
@@ -70,15 +74,34 @@ class RiskTenantProvisioningHandlerUnitTest {
     }
 
     @Test
-    void shouldFailTenantCreationWhenRiskBaselineCannotBeInserted() {
+    void shouldFailTheModuleOpenWhenRiskBaselineCannotBeInserted() {
         RiskRuleMapper mapper = mock(RiskRuleMapper.class);
+        when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.selectList(any())).thenReturn(List.of(
             rule(106L, "GLOBAL", "GLOBAL", 0, 60)
         ));
         when(mapper.insertBatch(any())).thenReturn(false);
 
         assertThatThrownBy(() -> new RiskTenantProvisioningHandler(mapper).provision("613419"))
-            .hasMessageContaining("新租户风控规则初始化失败");
+            .hasMessageContaining("这次没有打开风控");
+    }
+
+    /** 关了再开不会补第二遍，也不会盖掉租户自己改过的规则 */
+    @Test
+    void shouldDoNothingWhenTheTenantAlreadyHasRules() {
+        RiskRuleMapper mapper = mock(RiskRuleMapper.class);
+        when(mapper.selectCount(any())).thenReturn(3L);
+
+        new RiskTenantProvisioningHandler(mapper).provision("613419");
+
+        verify(mapper, never()).selectList(any());
+        verify(mapper, never()).insertBatch(any());
+    }
+
+    @Test
+    void shouldBeBoundToTheRiskModule() {
+        assertThat(new RiskTenantProvisioningHandler(mock(RiskRuleMapper.class)).moduleKey())
+            .isEqualTo(ModuleKeys.RISK);
     }
 
     private RiskRule rule(Long id, String eventType, String scope, int weight, int windowMinutes) {

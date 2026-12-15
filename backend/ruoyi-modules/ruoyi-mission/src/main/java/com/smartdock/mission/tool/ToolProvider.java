@@ -53,6 +53,12 @@ public class ToolProvider implements BizToolProvider {
         return "dcs";
     }
 
+    /** 平台转向：任务域工具，任务模块关闭时整组不可见 / 不可执行 */
+    @Override
+    public String moduleKey() {
+        return "mission";
+    }
+
     @Override
     public List<BizToolSpec> tools() {
         List<BizToolSpec> out = new ArrayList<>();

@@ -125,7 +125,7 @@ public class AssistantInstanceContext {
                 + "（同一时刻全集群必须唯一；请改 assistant.instance.id 或先停旧进程）");
         }
         heartbeat();
-        // 四审回修（dspro-P1-3）：心跳不再挂 @Scheduled。全应用 24 个定时任务共用
+        // 四审回修（dspro-P1-3）：心跳不再挂 @Scheduled。全应用 28 个定时任务共用
         // spring.task.scheduling.pool.size=2，夜间清理/全表扫描任一超过 45s 就会让心跳
         // 停摆，别机据此把本机正在跑的 run 收尸/停止——用户看到“回答被中断”，模型却还在
         // 出字计费。独立单线程守护进程与业务调度池彻底隔离。

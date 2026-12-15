@@ -141,7 +141,8 @@ class WebSearchToolsParamUnitTest {
         assertThat(json).contains("今日联网搜索次数已用完");
         assertThat(json).contains("每人每天 20 次");
         assertThat(json).contains("明日 0 点自动恢复");
-        assertThat(json).contains("用户额度");
+        // 文案在 e14efc19 跟着导航改名：管理端入口现在是「管理 → 规则与预算 → 每人每天额度」
+        assertThat(json).contains("每人每天额度");
     }
 
     @Test

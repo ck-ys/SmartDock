@@ -342,6 +342,9 @@ html.dark {
   /* ============================ T1 · 深色 ============================ */
   /* 让原生滚动条 / 日期选择 / 下拉框跟随深色，否则深底上挂一条浅灰滚动条 */
   color-scheme: dark;
+  /* 品牌标在深底上反白：BrandMark 主形写的是 var(--brand-ink, #111827)，石墨压在近黑画布上
+     只剩右上角那粒珊瑚点看得见（2026-12-14 Q5 读图实测，3 倍放大左上角） */
+  --brand-ink: #f8fafc;
   /* 2026-11-04 题六甲：画布 #0a0a0a / 卡 #1b1b1b / raised #242424 / 线 #2f2f2f（全部去蓝）
      （画布↔卡 1.15、卡↔raised 1.11、卡↔线 1.29） */
   --app-frame: #0a0a0a;
@@ -1208,6 +1211,12 @@ html.dark .el-year-table td.current:not(.disabled) .el-date-table-cell__text {
   /* 2026-11-01 Q5=乙：窄屏左右各留 12px（弹窗自带 margin:auto，clamp 后自然居中）。
      桌面端三档宽 480/640/760 都小于视口，这条不生效。 */
   max-width: calc(100vw - 24px);
+}
+
+/* 深色：阴影令牌是 none，弹窗面（--app-surface）又与压暗后的页面几乎同色（2026-12-14 实测 1.14:1），
+   弹窗边界全靠猜。按卡片同一套发丝边描一圈（读图审查；全站弹窗通病，浅色不受影响） */
+html.dark .el-dialog {
+  border: var(--app-card-border);
 }
 
 .el-dialog__header {

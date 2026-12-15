@@ -3,6 +3,9 @@ package com.smartdock.service.support;
 import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import com.smartdock.service.IAiCreditService;
+import com.smartdock.shared.module.domain.ModuleGate;
+import org.dromara.common.core.utils.SpringUtils;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,9 +47,30 @@ class CreditAlertSchedulerUnitTest {
     private IAiCreditService creditService;
     @Mock
     private WalletAlertService walletAlertService;
+    /** 平台转向 §4：入口层用 openTenantIds 取「计费开着的租户」；本文件直接喂名单，不经过入口 */
+    @Mock
+    private ModuleGate moduleGate;
+
+    @BeforeAll
+    static void seedTenantHelperContext() {
+        // TenantHelper.dynamic 要 tenant.enable 上下文才生效（无 Spring 环境下会抛 NPE 被吞）
+        org.springframework.context.ConfigurableApplicationContext ctx =
+            org.mockito.Mockito.mock(org.springframework.context.ConfigurableApplicationContext.class);
+        org.springframework.core.env.ConfigurableEnvironment env =
+            org.mockito.Mockito.mock(org.springframework.core.env.ConfigurableEnvironment.class);
+        org.mockito.Mockito.when(env.getProperty("tenant.enable")).thenReturn("true");
+        org.mockito.Mockito.when(ctx.getEnvironment()).thenReturn(env);
+        org.mockito.Mockito.when(ctx.getBean(org.springframework.core.env.Environment.class)).thenReturn(env);
+        new SpringUtils().setApplicationContext(ctx);
+    }
 
     private CreditAlertScheduler scheduler() {
-        return new CreditAlertScheduler(subscriptionMapper, creditService, walletAlertService);
+        return new CreditAlertScheduler(subscriptionMapper, creditService, walletAlertService, moduleGate);
+    }
+
+    /** 直接喂「计费开着的租户」名单（入口层的 openTenantIds 过滤由 ruoyi-admin 的 B3 单测覆盖）。 */
+    private void scan(String... openTenants) {
+        scheduler().scanNow(List.of(openTenants), "test");
     }
 
     private static Date atDate(LocalDate d) {
@@ -91,7 +115,7 @@ class CreditAlertSchedulerUnitTest {
         when(subscriptionMapper.selectList(any()))
             .thenReturn(List.of(s))
             .thenReturn(Collections.emptyList()); // 第二次查询(活跃池扫描)为空
-        scheduler().scanNow("test");
+        scan("T1");
         verify(walletAlertService).publishCreditAlert(eq("T1"), eq("CREDIT_SUBSCRIPTION_EXPIRING"),
             eq("AI 积分套餐即将到期"), anyString(), eq("/tenant/ai-credit"), any(),
             eq("creditSubExpiring:123"));
@@ -104,7 +128,7 @@ class CreditAlertSchedulerUnitTest {
         when(subscriptionMapper.selectList(any()))
             .thenReturn(List.of(today))
             .thenReturn(Collections.emptyList());
-        scheduler().scanNow("test");
+        scan("T1");
         verify(walletAlertService).publishCreditAlert(eq("T1"), eq("CREDIT_SUBSCRIPTION_EXPIRING"),
             eq("AI 积分套餐今日到期"), anyString(), anyString(), any(), eq("creditSubExpired:200"));
 
@@ -113,7 +137,7 @@ class CreditAlertSchedulerUnitTest {
         when(subscriptionMapper.selectList(any()))
             .thenReturn(List.of(past))
             .thenReturn(Collections.emptyList());
-        scheduler().scanNow("test");
+        scan("T1");
         verify(walletAlertService).publishCreditAlert(eq("T1"), eq("CREDIT_SUBSCRIPTION_EXPIRING"),
             eq("AI 积分套餐已到期"), anyString(), anyString(), any(), eq("creditSubExpired:201"));
     }
@@ -128,7 +152,7 @@ class CreditAlertSchedulerUnitTest {
             .thenReturn(List.of(s));
         when(creditService.consumeMode("T9")).thenReturn("CREDIT");
         when(creditService.summary("T9")).thenReturn(summary(500, 500, 0, atDate(weekStart)));
-        scheduler().scanNow("test");
+        scan("T9");
         String weekKey = weekStart.format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         verify(walletAlertService).publishCreditAlert(eq("T9"), eq("CREDIT_WEEK_EXHAUSTED"),
             eq("AI 周池积分已用完"), anyString(), anyString(), any(),
@@ -143,7 +167,7 @@ class CreditAlertSchedulerUnitTest {
             .thenReturn(Collections.emptyList())
             .thenReturn(List.of(s));
         when(creditService.consumeMode("T9")).thenReturn("WALLET");
-        scheduler().scanNow("test");
+        scan("T9");
         verifyNoInteractions(walletAlertService);
     }
 
@@ -156,7 +180,7 @@ class CreditAlertSchedulerUnitTest {
             .thenReturn(List.of(s));
         when(creditService.consumeMode("T9")).thenReturn("CREDIT");
         when(creditService.summary("T9")).thenReturn(summary(100, 500, 5, atDate(LocalDate.now(BEIJING))));
-        scheduler().scanNow("test");
+        scan("T9");
         String monthKey = LocalDate.now(BEIJING).format(DateTimeFormatter.ofPattern("yyyyMM"));
         verify(walletAlertService).publishCreditAlert(eq("T9"), eq("CREDIT_TANK_LOW"),
             eq("AI 加油包余额将罄"), anyString(), anyString(), any(),
@@ -165,7 +189,7 @@ class CreditAlertSchedulerUnitTest {
         // 健康(周池有余额+加油包充足)→零告警
         org.mockito.Mockito.clearInvocations(walletAlertService);
         when(creditService.summary("T9")).thenReturn(summary(100, 500, 300, atDate(LocalDate.now(BEIJING))));
-        scheduler().scanNow("test");
+        scan("T9");
         verify(walletAlertService, never()).publishCreditAlert(anyString(), anyString(), anyString(),
             anyString(), anyString(), any(), anyString());
     }
@@ -182,7 +206,7 @@ class CreditAlertSchedulerUnitTest {
         when(creditService.consumeMode("T_OK")).thenReturn("CREDIT");
         LocalDate ws = LocalDate.now(BEIJING);
         when(creditService.summary("T_OK")).thenReturn(summary(999, 999, 0, atDate(ws)));
-        scheduler().scanNow("test");
+        scan("T_BAD", "T_OK");
         verify(walletAlertService).publishCreditAlert(eq("T_OK"), eq("CREDIT_WEEK_EXHAUSTED"),
             anyString(), anyString(), anyString(), any(), anyString());
     }

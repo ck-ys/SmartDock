@@ -9,6 +9,14 @@ export interface UserInfo {
   roles: string[];
   permissions: string[];
   avatarOssId?: string | number;
+  /** 平台转向（2026-12-14）：true = 必须先改密码才能用（首装 owner 首登 / 管理员建的成员 / 重置过）；旧版后端不下发 */
+  pwdChangeRequired?: boolean;
+  /** 账号还在用出厂默认密码：只提示不拦人；旧版后端不下发 */
+  defaultPwdPrompt?: boolean;
+  /** 平台转向 Q4：本人外观色板偏好（warm / cool），空 = 跟随租户默认；只随 getInfo 下发 */
+  themePalette?: string;
+  /** 平台转向 Q4：租户默认外观色板（warm / cool）；没配或旧版后端不下发 */
+  themePaletteDefault?: string;
 }
 
 export interface AvatarUploadVO {
@@ -78,6 +86,8 @@ export interface UserForm {
   remark?: string;
   postIds: string[];
   roleIds: string[];
+  /** 平台转向 B5：新增成员要求首次登录改密（创建页默认置 true） */
+  pwdChangeRequired?: boolean;
 }
 
 export interface UserInfoVO {

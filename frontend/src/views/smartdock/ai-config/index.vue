@@ -922,7 +922,8 @@
                       <div class="field-hint" style="margin: 0">
                         改到「积分套餐 → 模型倍率」统一调了——那里按官方价自动带出相对价，手工系数也只有一个入口。
                       </div>
-                      <el-button link type="primary" size="small" @click="router.push('/tenant/ai-credit')">去调 →</el-button>
+                      <el-button v-if="billingOn" link type="primary" size="small" @click="router.push('/tenant/ai-credit')">去调 →</el-button>
+                      <span v-else class="field-hint" style="margin: 0">计费模块未开启，开启后可进积分套餐调倍率。</span>
                     </el-form-item>
                   </el-col>
                 </el-row>
@@ -1434,10 +1435,13 @@ import { listTenant } from '@/api/system/tenant';
 import { TenantVO } from '@/api/system/tenant/types';
 import { tenantLabel } from '@/utils/tenantLabel';
 import { useUserStore } from '@/store/modules/user';
+import { useModuleStore } from '@/store/modules/module';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 
 const loading = ref(true);
+const moduleStore = useModuleStore();
+const billingOn = computed(() => moduleStore.loaded && moduleStore.isEnabled('billing'));
 const loadError = ref(false);
 const buttonLoading = ref(false);
 const showSearch = ref(true);

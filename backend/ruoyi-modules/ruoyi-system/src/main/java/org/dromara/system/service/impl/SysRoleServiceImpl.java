@@ -13,6 +13,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.constant.CacheNames;
 import org.dromara.common.core.constant.SystemConstants;
+import com.smartdock.shared.deployment.service.DeploymentService;
 import org.dromara.common.core.constant.TenantConstants;
 import org.dromara.common.core.domain.model.LoginUser;
 import org.dromara.common.core.exception.ServiceException;
@@ -56,6 +57,7 @@ public class SysRoleServiceImpl implements ISysRoleService, RoleService {
     private final SysRoleMenuMapper roleMenuMapper;
     private final SysUserRoleMapper userRoleMapper;
     private final SysRoleDeptMapper roleDeptMapper;
+    private final DeploymentService deploymentService;
 
     /**
      * 分页查询角色列表
@@ -497,7 +499,10 @@ public class SysRoleServiceImpl implements ISysRoleService, RoleService {
      * @return 结果
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public int insertAuthUsers(Long roleId, Long[] userIds) {
+        // 与改形态互斥：回退检查里有「owner 之外的角色 = 0」，批量授权与改形态排队执行
+        deploymentService.lockMode();
         // 新增用户与角色管理
         int rows = 1;
         List<Long> ids = List.of(userIds);

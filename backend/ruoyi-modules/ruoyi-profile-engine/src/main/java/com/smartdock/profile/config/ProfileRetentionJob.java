@@ -5,6 +5,10 @@ import com.smartdock.analytics.mapper.AnalyticsRebuildLogMapper;
 import com.smartdock.profile.domain.ProfileEngineConfig;
 import com.smartdock.profile.mapper.ProfileEngineConfigMapper;
 import com.smartdock.profile.mapper.ProfileEventMapper;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -13,8 +17,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -46,6 +52,7 @@ public class ProfileRetentionJob {
     private final ProfileEngineConfigMapper configMapper;
     private final com.smartdock.analytics.mapper.AnalyticsSessionMapper sessionMapper;
     private final com.smartdock.analytics.mapper.AnalyticsDailyMapper dailyMapper;
+    private final ModuleGate moduleGate;
 
     /** 保留天数; 0 = 关闭清理 */
     @Value("${profile.event.retention-days:730}")
@@ -58,8 +65,20 @@ public class ProfileRetentionJob {
      * cron 按容器时区(GMT+8 铁律)。
      */
     @Scheduled(cron = "0 30 3 * * ?")
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void cleanup() {
         if (retentionDays <= 0) {
+            return;
+        }
+        Set<String> open;
+        try {
+            open = new HashSet<>(moduleGate.openTenantIds(ModuleKeys.PROFILE));
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] retention cleanup skipped: module state unavailable", e);
+            return;
+        }
+        if (open.isEmpty()) {
+            log.info("[MODULE_SKIP] retention cleanup skipped: no tenant has profile enabled");
             return;
         }
         if (!running.compareAndSet(false, true)) {
@@ -72,6 +91,9 @@ public class ProfileRetentionJob {
                 eventMapper.selectSourcesWithOldEvents(retentionDays));
             long totalDeleted = 0;
             for (Map<String, Object> pair : pairs) {
+                if (!open.contains(String.valueOf(pair.get("tenantId")))) {
+                    continue;
+                }
                 try {
                     totalDeleted += cleanSource(String.valueOf(pair.get("tenantId")),
                         String.valueOf(pair.get("source")), now);
@@ -81,7 +103,7 @@ public class ProfileRetentionJob {
                 }
             }
             TenantHelper.ignore(() -> rebuildLogMapper.deleteBefore(
-                new Date(now.getTime() - TimeUnit.DAYS.toMillis(REBUILD_LOG_RETENTION_DAYS))));
+                new Date(now.getTime() - TimeUnit.DAYS.toMillis(REBUILD_LOG_RETENTION_DAYS)), open));
             if (totalDeleted > 0) {
                 log.info("[Profile] retention cleanup archived/deleted {} events across {} sources",
                     totalDeleted, pairs.size());

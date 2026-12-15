@@ -70,6 +70,9 @@ public class AiUsage extends BaseEntity {
     /** 计费模式 */
     private String billingMode;
 
+    /** 计费状态: BILLED 正常扣费 / PAUSED 计费模块关闭(用量照记不扣费) / FREE 显式免费 */
+    private String billingState;
+
     /** 定价快照 */
     private String pricingSnapshot;
 

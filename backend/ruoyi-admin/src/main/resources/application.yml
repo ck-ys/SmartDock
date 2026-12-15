@@ -157,6 +157,9 @@ tenant:
     - sys_user_role
     - sys_client
     - sys_oss_config
+    - sys_deployment
+    - sys_extension_source
+    - sys_extension
     - mission_type
     - dcs_changelog
 
@@ -200,6 +203,10 @@ mybatis-encryptor:
 # 未配置/长度不对/仍用旧版内置钥匙 → 服务拒绝启动（EncryptKeyStartupRunner），
 # 绝不静默回退明文（2026-10-22 首版 14 位密钥事故教训）。
 smartdock:
+  market:
+    # 扩展市场做兼容性判断用的当前应用版本（semver；升级后端时同步改这里）
+    app-version: 1.12.0
+
   encrypt:
     # 保护 ai_config.api_key / ai_provider_access.api_key
     ai-config-key: ${SMARTDOCK_AI_CONFIG_KEY:}
@@ -311,16 +318,11 @@ dashboard:
   # 模块内的缓存都是进程内 ConcurrentHashMap 且 TTL 写死在代码里。改注释不改行为，别再被它误导。
   cache-ttl-seconds: ${SMARTDOCK_DASHBOARD_CACHE_TTL_SECONDS:${DCS_DASHBOARD_CACHE_TTL_SECONDS:180}}
 rollout:
-  # Security/profile rollout switches. Override with environment variables and restart.
+  # 部署级熔断（运维应急、重启生效）；产品开关在 sys_module（租户级、即时生效），两者分列保存。
   event-collection-enabled: ${SMARTDOCK_EVENT_COLLECTION_ENABLED:${DCS_EVENT_COLLECTION_ENABLED:true}}
   l2-enforcement-enabled: ${SMARTDOCK_L2_ENFORCEMENT_ENABLED:${DCS_L2_ENFORCEMENT_ENABLED:true}}
   l34-enforcement-enabled: ${SMARTDOCK_L34_ENFORCEMENT_ENABLED:${DCS_L34_ENFORCEMENT_ENABLED:true}}
-  profile-scoring-enabled: ${SMARTDOCK_PROFILE_SCORING_ENABLED:${DCS_PROFILE_SCORING_ENABLED:true}}
-  ai-adjustment-enabled: ${SMARTDOCK_AI_ADJUSTMENT_ENABLED:${DCS_AI_ADJUSTMENT_ENABLED:true}}
-  recalculation-workers-enabled: ${SMARTDOCK_RECALCULATION_WORKERS_ENABLED:${DCS_RECALCULATION_WORKERS_ENABLED:true}}
-  # 迁移窗口可临时设为 false；稳定运行必须保持 true，禁止回退到可变维度目录。
-  strict-published-snapshots-enabled: ${SMARTDOCK_ROLLOUT_STRICT_PUBLISHED_SNAPSHOTS_ENABLED:${DCS_ROLLOUT_STRICT_PUBLISHED_SNAPSHOTS_ENABLED:true}}
-  # 风控2.0 内容机审(2026-09-22): 总开关默认 false(新增行为默认关); 开启=四入口机审+记 TASK_CONTENT_RISK 事件
+  # 风控2.0 内容机审(2026-09-22): 总开关默认 false(新增行为默认关)
   content-moderation-enabled: ${SMARTDOCK_CONTENT_MODERATION_ENABLED:${DCS_CONTENT_MODERATION_ENABLED:false}}
   # BLOCK 拦截开关恒默认 false=观察模式(只记事件不拒绝提交); 业务确认误伤率后另行开启
   content-block-enabled: ${SMARTDOCK_CONTENT_BLOCK_ENABLED:${DCS_CONTENT_BLOCK_ENABLED:false}}

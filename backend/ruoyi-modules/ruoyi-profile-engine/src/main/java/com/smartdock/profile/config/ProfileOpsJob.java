@@ -11,6 +11,13 @@ import com.smartdock.profile.engine.ProfileSegmentService;
 import com.smartdock.profile.mapper.ProfileEngineConfigMapper;
 import com.smartdock.profile.mapper.ProfileReviewQueueMapper;
 import com.smartdock.profile.mapper.ProfileSegmentMapper;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
+import com.smartdock.shared.deployment.domain.SysDeployment;
+import com.smartdock.shared.deployment.service.DeploymentService;
+import org.dromara.common.core.constant.TenantConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -20,8 +27,10 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -51,13 +60,27 @@ public class ProfileOpsJob {
     private final ProfileReachService reachService;
     private final com.smartdock.profile.mapper.ProfileEventMapper eventMapper;
     private final com.smartdock.analytics.engine.AnalyticsHealthService healthService;
+    private final ModuleGate moduleGate;
+    private final DeploymentService deploymentService;
 
     private final AtomicBoolean refreshing = new AtomicBoolean(false);
     private final AtomicBoolean slaScanning = new AtomicBoolean(false);
     private final AtomicBoolean healthScanning = new AtomicBoolean(false);
 
     @Scheduled(cron = "0 5 * * * ?")
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void refreshSegments() {
+        Set<String> open;
+        try {
+            open = new HashSet<>(moduleGate.openTenantIds(ModuleKeys.PROFILE));
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] segment refresh skipped: module state unavailable", e);
+            return;
+        }
+        if (open.isEmpty()) {
+            log.info("[MODULE_SKIP] segment refresh skipped: no tenant has profile enabled");
+            return;
+        }
         if (!refreshing.compareAndSet(false, true)) {
             return;
         }
@@ -70,6 +93,9 @@ public class ProfileOpsJob {
             long now = System.currentTimeMillis();
             int done = 0;
             for (ProfileSegment segment : due) {
+                if (!open.contains(segment.getTenantId())) {
+                    continue;
+                }
                 try {
                     long window = "HOURLY".equalsIgnoreCase(segment.getRefreshMode()) ? HOURLY_MS : DAILY_MS;
                     Long last = segment.getLastEvalTime() == null ? null : segment.getLastEvalTime().getTime();
@@ -96,7 +122,19 @@ public class ProfileOpsJob {
     }
 
     @Scheduled(cron = "0 10 9 * * ?")
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void scanReviewSla() {
+        Set<String> open;
+        try {
+            open = new HashSet<>(moduleGate.openTenantIds(ModuleKeys.PROFILE));
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] review SLA scan skipped: module state unavailable", e);
+            return;
+        }
+        if (open.isEmpty()) {
+            log.info("[MODULE_SKIP] review SLA scan skipped: no tenant has profile enabled");
+            return;
+        }
         if (!slaScanning.compareAndSet(false, true)) {
             return;
         }
@@ -107,6 +145,9 @@ public class ProfileOpsJob {
             Date now = new Date();
             String day = LocalDate.now(ZoneId.of("GMT+8")).toString().replace("-", "");
             for (ProfileEngineConfig config : configs) {
+                if (!open.contains(config.getTenantId())) {
+                    continue;
+                }
                 try {
                     int slaDays = config.getReviewSlaDays() == null ? 7 : config.getReviewSlaDays();
                     Date cutoff = new Date(now.getTime() - slaDays * 86_400_000L);
@@ -125,8 +166,8 @@ public class ProfileOpsJob {
                         reviewMapper.selectList(overdueWhere.orderByAsc(ProfileReviewQueue::getCreateTime)
                             .last("LIMIT 1")));
                     Date firstIn = earliest.isEmpty() ? null : earliest.get(0).getCreateTime();
-                    // 提醒复核负责人: 当前实现发给租户管理员(userId=1); 多级升级链留批 10/12
-                    Long adminUserId = 1L;
+                    // 提醒复核负责人：默认租户优先发给部署 owner（首启 owner 是雪花 ID，不是 1）；其它租户沿用 1 号
+                    Long adminUserId = adminRecipient(config.getTenantId());
                     String title = "低分复核超时提醒";
                     String content = slaReminderContent(config.getSource(), overdueCount, slaDays, firstIn);
                     TenantHelper.dynamic(config.getTenantId(), () ->
@@ -158,6 +199,17 @@ public class ProfileOpsJob {
         return earliest == null ? head : head + "最早一条入队于 " + HumanText.dateTime(earliest) + "。";
     }
 
+    /** 复核 / 健康告警收件人：默认租户有部署 owner 时发给 owner，否则沿用 1 号账号 */
+    private Long adminRecipient(String tenantId) {
+        if (TenantConstants.DEFAULT_TENANT_ID.equals(tenantId) && deploymentService != null) {
+            SysDeployment row = deploymentService.row();
+            if (row != null && row.getOwnerUserId() != null) {
+                return row.getOwnerUserId();
+            }
+        }
+        return 1L;
+    }
+
     private static long nz(Long value) {
         return value == null ? 0L : value;
     }
@@ -167,7 +219,19 @@ public class ProfileOpsJob {
      * 越线给租户管理员发站内告警(dedupKey=health:{source}:{day}:{metric}, 每源每天每指标一次)。
      */
     @Scheduled(cron = "0 15 * * * ?")
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void scanHealth() {
+        Set<String> open;
+        try {
+            open = new HashSet<>(moduleGate.openTenantIds(ModuleKeys.PROFILE));
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] health scan skipped: module state unavailable", e);
+            return;
+        }
+        if (open.isEmpty()) {
+            log.info("[MODULE_SKIP] health scan skipped: no tenant has profile enabled");
+            return;
+        }
         if (!healthScanning.compareAndSet(false, true)) {
             return;
         }
@@ -179,6 +243,9 @@ public class ProfileOpsJob {
             for (Map<String, Object> pair : sources) {
                 String tenantId = String.valueOf(pair.get("tenantId"));
                 String source = String.valueOf(pair.get("source"));
+                if (!open.contains(tenantId)) {
+                    continue;
+                }
                 try {
                     Map<String, Object> health = healthService.health(tenantId, source);
                     @SuppressWarnings("unchecked")
@@ -189,7 +256,7 @@ public class ProfileOpsJob {
                     for (Map<String, Object> alert : alerts) {
                         String metric = String.valueOf(alert.get("metric"));
                         TenantHelper.dynamic(tenantId, () ->
-                            reachService.sendToUser(1L, "引擎健康告警",
+                            reachService.sendToUser(adminRecipient(tenantId), "引擎健康告警",
                                 "业务源 " + source + " " + alert.get("message"),
                                 "health:" + source + ":" + day + ":" + metric));
                     }

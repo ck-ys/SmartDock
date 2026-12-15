@@ -15,6 +15,7 @@ import com.smartdock.domain.bo.WalletOperationBo;
 import com.smartdock.domain.bo.WalletThresholdBo;
 import com.smartdock.domain.vo.TenantWalletVo;
 import com.smartdock.service.support.TenantWalletService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -36,6 +37,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/tenant-wallet")
+@ModuleEndpoint("billing")
 public class TenantWalletController extends BaseController {
 
     private final TenantWalletService walletService;

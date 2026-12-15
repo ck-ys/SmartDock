@@ -8,6 +8,9 @@ import com.smartdock.profile.identity.ProfileIdentityService;
 import com.smartdock.profile.monitor.SelfMonitorEvents;
 import com.smartdock.profile.mapper.ProfileEventMapper;
 import com.smartdock.profile.protocol.ProfileSchemaService;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.utils.StringUtils;
@@ -55,6 +58,7 @@ public class ProfileEventServiceImpl implements ProfileEventPublisher {
     private final ProfileRecalcTrigger recalcTrigger;
     private final AnalyticsRollupTrigger analyticsRollupTrigger;
     private final com.smartdock.analytics.mapper.AnalyticsVisitorFirstSeenMapper firstSeenMapper;
+    private final ModuleGate moduleGate;
     private final TransactionTemplate requiresNew;
 
     public ProfileEventServiceImpl(ProfileEventMapper eventMapper,
@@ -64,6 +68,7 @@ public class ProfileEventServiceImpl implements ProfileEventPublisher {
                                    ProfileRecalcTrigger recalcTrigger,
                                    AnalyticsRollupTrigger analyticsRollupTrigger,
                                    com.smartdock.analytics.mapper.AnalyticsVisitorFirstSeenMapper firstSeenMapper,
+                                   ModuleGate moduleGate,
                                    PlatformTransactionManager transactionManager) {
         this.eventMapper = eventMapper;
         this.configService = configService;
@@ -72,12 +77,18 @@ public class ProfileEventServiceImpl implements ProfileEventPublisher {
         this.recalcTrigger = recalcTrigger;
         this.analyticsRollupTrigger = analyticsRollupTrigger;
         this.firstSeenMapper = firstSeenMapper;
+        this.moduleGate = moduleGate;
         this.requiresNew = new TransactionTemplate(transactionManager);
         this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Override
     public boolean publish(ProfileEventBo bo) {
+        return publishWithOutcome(bo) == ProfilePublishOutcome.ACCEPTED;
+    }
+
+    @Override
+    public ProfilePublishOutcome publishWithOutcome(ProfileEventBo bo) {
         return publishInternal(bo, false);
     }
 
@@ -95,7 +106,7 @@ public class ProfileEventServiceImpl implements ProfileEventPublisher {
             && !configService.selfMonitorEnabled(currentTenant(), ProfileSources.UNIFIED)) {
             return false;
         }
-        return publishInternal(bo, true);
+        return publishInternal(bo, true) == ProfilePublishOutcome.ACCEPTED;
     }
 
     /**
@@ -112,7 +123,19 @@ public class ProfileEventServiceImpl implements ProfileEventPublisher {
      * 事务上下文 true=已受理(外层提交后写入, 重复也在提交后才判——调用方拿到的 false 只代表
      * "已判定重复"的老口径), 无效事件(缺字段/超长/Schema 不过)在调用线程同步抛错。</p>
      */
-    private boolean publishInternal(ProfileEventBo bo, boolean quiet) {
+    private ProfilePublishOutcome publishInternal(ProfileEventBo bo, boolean quiet) {
+        String tenant = currentTenant();
+        try {
+            if (!moduleGate.isEnabled(tenant, ModuleKeys.PROFILE)) {
+                log.warn("[MODULE_SKIP] profile_event tenant={} module=profile uid={}", tenant, bo.getEventUid());
+                return ProfilePublishOutcome.MODULE_DISABLED;
+            }
+        } catch (ModuleGateException e) {
+            // 读不到模块状态 fail-closed：不写画像数据，但绝不阻断业务主流程
+            log.warn("[MODULE_SKIP] profile_event tenant={} module=profile uid={} state unavailable",
+                tenant, bo.getEventUid(), e);
+            return ProfilePublishOutcome.MODULE_DISABLED;
+        }
         PreparedEvent prepared = prepare(bo);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -130,9 +153,10 @@ public class ProfileEventServiceImpl implements ProfileEventPublisher {
                     }
                 }
             });
-            return true;
+            return ProfilePublishOutcome.ACCEPTED;
         }
-        return quiet ? writeQuiet(prepared) : write(prepared);
+        return (quiet ? writeQuiet(prepared) : write(prepared))
+            ? ProfilePublishOutcome.ACCEPTED : ProfilePublishOutcome.DUPLICATE;
     }
 
     private boolean write(PreparedEvent prepared) {

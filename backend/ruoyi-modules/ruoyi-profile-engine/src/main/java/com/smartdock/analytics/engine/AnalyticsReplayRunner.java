@@ -8,6 +8,10 @@ import com.smartdock.profile.domain.ProfileScoreModel;
 import com.smartdock.profile.engine.ProfileLocks;
 import com.smartdock.profile.engine.ProfileScoreModelService;
 import com.smartdock.profile.mapper.ProfileScoreModelMapper;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.utils.StringUtils;
@@ -43,11 +47,29 @@ public class AnalyticsReplayRunner {
     private final ProfileScoreModelMapper modelMapper;
     private final ProfileScoreModelService modelService;
     private final org.redisson.api.RedissonClient redisson;
+    private final ModuleGate moduleGate;
 
     @Async
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void execute(Long replayId) {
         AnalyticsReplayTask task = taskMapper.selectById(replayId);
         if (task == null || !"RUNNING".equals(task.getStatus())) {
+            return;
+        }
+        try {
+            if (!moduleGate.isEnabled(task.getTenantId(), ModuleKeys.PROFILE)) {
+                log.info("[MODULE_SKIP] replay id={} tenant={} module=profile", replayId, task.getTenantId());
+                taskMapper.markPaused(task.getTenantId(), replayId);
+                return;
+            }
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] replay id={} tenant={} module=profile state unavailable",
+                replayId, task.getTenantId(), e);
+            try {
+                taskMapper.markPaused(task.getTenantId(), replayId);
+            } catch (Exception persistError) {
+                log.warn("[Analytics] replay {} mark paused failed: {}", replayId, persistError.getMessage());
+            }
             return;
         }
         TenantHelper.dynamic(task.getTenantId(), () -> {

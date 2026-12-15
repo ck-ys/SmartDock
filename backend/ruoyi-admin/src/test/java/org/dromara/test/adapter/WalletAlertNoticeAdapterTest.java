@@ -3,7 +3,10 @@ package org.dromara.test.adapter;
 import com.smartdock.mission.service.NoticeService;
 import org.dromara.common.tenant.helper.TenantHelper;
 import com.smartdock.service.support.WalletAlertEvent;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.dromara.web.adapter.WalletAlertNoticeAdapter;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
@@ -21,6 +24,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * 钱包告警通知适配器单测（批4 端口补齐，2026-10-18）。
@@ -32,7 +36,13 @@ import static org.mockito.Mockito.verify;
 class WalletAlertNoticeAdapterTest {
 
     private final NoticeService noticeService = mock(NoticeService.class);
-    private final WalletAlertNoticeAdapter adapter = new WalletAlertNoticeAdapter(noticeService);
+    private final ModuleGate moduleGate = mock(ModuleGate.class);
+    private final WalletAlertNoticeAdapter adapter = new WalletAlertNoticeAdapter(noticeService, moduleGate);
+
+    @BeforeEach
+    void openBillingByDefault() {
+        when(moduleGate.isEnabled(anyString(), eq(ModuleKeys.BILLING))).thenReturn(true);
+    }
 
     private static MockedStatic<TenantHelper> tenantPassThrough() {
         MockedStatic<TenantHelper> t = mockStatic(TenantHelper.class);
@@ -80,6 +90,17 @@ class WalletAlertNoticeAdapterTest {
             adapter.onWalletAlert(event("000000", java.util.Arrays.asList(1L, null, 3L)));
         }
         verify(noticeService, times(2)).notifyIdem(anyLong(), anyString(), anyString(), anyString(),
+            any(), any());
+    }
+
+    @Test
+    void billingClosedSkipsNotifyWithoutThrowing() {
+        // 平台转向 §4：计费关着时钱包页不可见，通知不再发送（跳过而非抛错）
+        when(moduleGate.isEnabled(eq("000000"), eq(ModuleKeys.BILLING))).thenReturn(false);
+
+        adapter.onWalletAlert(event("000000", List.of(1L)));
+
+        verify(noticeService, never()).notifyIdem(anyLong(), anyString(), anyString(), anyString(),
             any(), any());
     }
 

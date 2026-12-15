@@ -2,6 +2,7 @@ package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.smartdock.assistant.service.AssistantRuntimeService;
+import com.smartdock.assistant.support.PlatformAdminResolver;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.constant.HttpStatus;
 import org.dromara.common.core.domain.R;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AssistantRuntimeController extends BaseController {
 
     private final AssistantRuntimeService runtimeService;
+    private final PlatformAdminResolver platformAdminResolver;
 
     /** 页面数据：开关 ＋ 最近一次体检（不重跑三步） */
     @SaCheckPermission("smartdock:assistant:runtime")
@@ -40,9 +42,9 @@ public class AssistantRuntimeController extends BaseController {
         return R.ok(runtimeService.view());
     }
 
-    /** 是不是超级管理员（测试覆写） */
+    /** 是不是平台管理员（账号 1 或部署 owner；测试覆写） */
     protected boolean superAdmin() {
-        return LoginHelper.isSuperAdmin();
+        return platformAdminResolver.isPlatformAdmin(LoginHelper.getUserId());
     }
 
     /** 不是超级管理员就拒（403）。在 service 之前、在跑任何命令之前 */

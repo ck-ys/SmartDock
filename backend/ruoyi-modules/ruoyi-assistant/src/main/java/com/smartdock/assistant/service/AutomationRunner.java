@@ -8,6 +8,7 @@ import com.smartdock.assistant.domain.gateway.ReadOnlyAgentGateway;
 import com.smartdock.assistant.domain.gateway.TenantConfigGateway;
 import com.smartdock.assistant.domain.model.Automation;
 import com.smartdock.assistant.domain.model.AutomationRun;
+import com.smartdock.assistant.engine.core.ModuleToolUsage;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
 import com.smartdock.assistant.infrastructure.AssistantAdmissionGate;
@@ -67,6 +68,8 @@ public class AutomationRunner {
     private final AssistantAdmissionGate admissionGate;
     private final AutomationNotifier notifier;
     private final AutomationFailurePolicy failurePolicy;
+    /** 平台转向 B2：执行前再判模块（认领后到开跑之间被关的竞态窗口）＋运行结束落 used_modules */
+    private final AutomationModuleGuard moduleGuard;
     private final ISysUserService userService;
     private final ISysPermissionService permissionService;
     private final Executor executor;
@@ -82,6 +85,7 @@ public class AutomationRunner {
                             AssistantAdmissionGate admissionGate,
                             AutomationNotifier notifier,
                             AutomationFailurePolicy failurePolicy,
+                            AutomationModuleGuard moduleGuard,
                             ISysUserService userService,
                             ISysPermissionService permissionService,
                             @Qualifier("automationExecutor") Executor executor) {
@@ -96,6 +100,7 @@ public class AutomationRunner {
         this.admissionGate = admissionGate;
         this.notifier = notifier;
         this.failurePolicy = failurePolicy;
+        this.moduleGuard = moduleGuard;
         this.userService = userService;
         this.permissionService = permissionService;
         this.executor = executor;
@@ -144,6 +149,16 @@ public class AutomationRunner {
         Automation automation = automationMapper.selectOne(tenantId, run.getAutomationId());
         if (automation == null || "1".equals(automation.getDelFlag())) {
             fail(tenantId, runId, null, "这条自动化已被删除", true);
+            return;
+        }
+        // 平台转向 B2（门禁 #26）：认领到开跑之间模块被关的竞态——不执行、不计连续失败。
+        // 正常路径由 claimDue / runNow 提前拦下并写 paused_by_module；这里只收口已有 run 行。
+        String closedModule = moduleGuard.firstClosedModule(tenantId, automation.getUsedModules());
+        if (closedModule != null) {
+            runMapper.finish(tenantId, runId, "FAILED", null,
+                AutomationModuleGuard.pausedMessage(closedModule), 0, null, run.getThreadId());
+            automationMapper.markRun(tenantId, automation.getId(), "FAILED", runId, now());
+            log.info("[Automation] 模块 {} 已关闭，run {} 不执行（不计失败）", closedModule, runId);
             return;
         }
 
@@ -262,6 +277,9 @@ public class AutomationRunner {
             }
             fail(tenantId, runId, conversationId, reason, countFailure);
             return;
+        } finally {
+            // 平台转向 B2：无论成功失败，运行结束时把本次实际用过的业务模块并入库一次
+            persistUsedModules(tenantId, automation.getId(), threadId);
         }
 
         try {
@@ -312,6 +330,30 @@ public class AutomationRunner {
     }
 
     // ---------------------------------------------------------------- 身份与工具
+
+    /**
+     * 运行结束把本次实际用过的业务模块并入 {@code automation.used_modules}（平台转向 B2）。
+     * 失败只告警——记录「用过什么」是为了下次模块关闭时能暂停，不能反过来影响运行结果。
+     */
+    private void persistUsedModules(String tenantId, Long automationId, String threadId) {
+        try {
+            Set<String> used = ModuleToolUsage.drain(threadId);
+            if (used.isEmpty()) {
+                return;
+            }
+            Automation fresh = automationMapper.selectOne(tenantId, automationId);
+            if (fresh == null) {
+                return;
+            }
+            String merged = AutomationModuleGuard.merge(fresh.getUsedModules(), used);
+            if (merged != null && !merged.equals(fresh.getUsedModules())) {
+                automationMapper.updateUsedModules(tenantId, automationId, merged);
+            }
+        } catch (Exception e) {
+            log.warn("[Automation] used_modules 落库失败（不影响运行结果） automation={}: {}",
+                automationId, e.toString());
+        }
+    }
 
     /**
      * 按创建人账号重建登录快照。触发时重查（题3 甲）：账号删除/停用/换租户、助手权限被收回，

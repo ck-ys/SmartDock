@@ -1,6 +1,7 @@
 package com.smartdock.assistant.service;
 
 import com.smartdock.assistant.domain.gateway.ToolCatalogGateway;
+import com.smartdock.assistant.support.McpGateTiers;
 import com.smartdock.assistant.domain.gateway.ToolCatalogGateway.McpServerView;
 import com.smartdock.assistant.domain.gateway.ToolCatalogGateway.PlatformTool;
 import com.smartdock.assistant.domain.gateway.ToolCatalogGateway.TenantGate;
@@ -148,9 +149,8 @@ public class ToolViewerService {
                            boolean gatePoisoned, Map<String, Long> callCounts) {
         String key = "mcp:" + s.serverName();
         String override = gate.get(key);
-        int effective = "off".equals(override) ? -1
-            : "admin".equals(override) ? ToolCatalogGateway.LEVEL_ADMIN
-            : ToolCatalogGateway.LEVEL_MEMBER;
+        // 平台转向 B2（2026-12-14）：未配默认档 = admin（外部服务高风险），与挂载/清单同函数
+        int effective = McpGateTiers.minRole(override);
         if (!"1".equals(s.enabled()) || gatePoisoned) {
             effective = -1;
         }

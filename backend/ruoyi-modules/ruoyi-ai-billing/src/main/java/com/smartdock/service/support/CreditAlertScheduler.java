@@ -7,6 +7,11 @@ import lombok.extern.slf4j.Slf4j;
 import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import com.smartdock.service.IAiCreditService;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
+import org.dromara.common.tenant.helper.TenantHelper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Lazy;
@@ -42,6 +47,9 @@ import java.util.Map;
  *
  * <p>启动补跑复用钱包侧 shouldCatchUpNow 纯函数（同包）；per-订阅/per-租户异常只记堆栈
  * 不断当日扫描。@Lock4j 与启动补跑同键跨节点互斥。</p>
+ *
+ * <p><b>平台转向（2026-12-14）</b>：本入口属计费模块——只扫「计费开着」的租户
+ * （{@link ModuleGate#openTenantIds}）；调度线程进租户上下文用 {@link TenantHelper#dynamic}。</p>
  */
 @Slf4j
 @Component
@@ -67,41 +75,67 @@ public class CreditAlertScheduler {
     private final AiCreditSubscriptionMapper subscriptionMapper;
     private final IAiCreditService creditService;
     private final WalletAlertService walletAlertService;
+    /** 业务模块闸：只扫「计费开着」的租户（平台转向 §4） */
+    private final ModuleGate moduleGate;
 
     /** 自身代理(@Lazy 破循环依赖)：启动补跑与 09:10 tick 共用同一把 @Lock4j，与钱包侧同配方 */
     @Lazy
     @Autowired(required = false)
     private CreditAlertScheduler self;
 
-    /** 每日 09:10 扫描(与钱包 09:00 错峰) */
+    /** 每日 09:10 扫描(与钱包 09:00 错峰)；只扫计费模块开着的租户 */
     @Scheduled(cron = "0 10 9 * * ?")
     @Lock4j(keys = {"'credit-alert-daily-scan'"})
+    @ModuleEntry("billing")
     public void scanCreditState() {
-        scanAll("每日定时");
+        List<String> openTenants;
+        try {
+            openTenants = moduleGate.openTenantIds(ModuleKeys.BILLING);
+        } catch (ModuleGateException e) {
+            // 状态读不出来：本轮跳过（fail-soft），不中断主流程
+            log.warn("[CreditAlert] 计费模块状态读取失败，跳过本轮(每日定时): {}", e.getMessage());
+            return;
+        }
+        if (openTenants.isEmpty()) {
+            log.info("[CreditAlert] 计费模块全关，跳过本轮(每日定时)");
+            return;
+        }
+        scanAll(openTenants, "每日定时");
     }
 
-    /** 启动补跑：已过扫描时刻则补扫一次(键幂等，与当日 tick 重叠不双发) */
+    /** 启动补跑：已过扫描时刻则补扫一次(键幂等，与当日 tick 重叠不双发)；同样只扫计费开着的租户 */
     @EventListener(ApplicationReadyEvent.class)
+    @ModuleEntry("billing")
     public void catchUpOnStartup() {
         if (!WalletAlertScheduler.shouldCatchUpNow(LocalDateTime.now(BEIJING))) {
             return;
         }
+        List<String> openTenants;
+        try {
+            openTenants = moduleGate.openTenantIds(ModuleKeys.BILLING);
+        } catch (ModuleGateException e) {
+            log.warn("[CreditAlert] 计费模块状态读取失败，跳过本轮(启动补跑): {}", e.getMessage());
+            return;
+        }
+        if (openTenants.isEmpty()) {
+            return;
+        }
         if (self != null) {
-            self.scanNow("启动补跑");
+            self.scanNow(openTenants, "启动补跑");
         } else {
-            scanAll("启动补跑");
+            scanAll(openTenants, "启动补跑");
         }
     }
 
     /** 扫描入口：与 09:10 tick 同键 @Lock4j 互斥 */
     @Lock4j(keys = {"'credit-alert-daily-scan'"})
-    public void scanNow(String trigger) {
-        scanAll(trigger);
+    public void scanNow(List<String> openTenants, String trigger) {
+        scanAll(openTenants, trigger);
     }
 
-    private void scanAll(String trigger) {
-        int alerted = alertExpiringSubscriptions();
-        alerted += alertCreditPools();
+    private void scanAll(List<String> openTenants, String trigger) {
+        int alerted = alertExpiringSubscriptions(openTenants);
+        alerted += alertCreditPools(openTenants);
         if (alerted > 0) {
             log.info("[CreditAlert] 扫描完成({}), 发送 {} 条积分侧告警", trigger, alerted);
         }
@@ -111,7 +145,7 @@ public class CreditAlertScheduler {
      * Q1 到期提醒：status=1 且 end_date 在窗口内(剩余 ≤3 天或已过期未切换)。
      * 订阅成功/续订翻旧行为 status=0，故 status=1 且过期 = 尚无人触发懒切换，照告(兜底)。
      */
-    private int alertExpiringSubscriptions() {
+    private int alertExpiringSubscriptions(List<String> openTenants) {
         // 窗口上界多留 1 天余量(按日历天判 daysLeft, 时间部分不参与)
         Date windowEnd = Date.from(LocalDate.now(BEIJING).plusDays(EXPIRING_WINDOW_DAYS + 1)
             .atStartOfDay(BEIJING).toInstant());
@@ -122,6 +156,9 @@ public class CreditAlertScheduler {
         int alerted = 0;
         LocalDate today = LocalDate.now(BEIJING);
         for (AiCreditSubscription sub : subs) {
+            if (!openTenants.contains(sub.getTenantId())) {
+                continue;
+            }
             try {
                 LocalDate endDate = LocalDate.ofInstant(sub.getEndTime().toInstant(), BEIJING);
                 long daysLeft = java.time.temporal.ChronoUnit.DAYS.between(today, endDate);
@@ -129,7 +166,8 @@ public class CreditAlertScheduler {
                 if (phase == null) {
                     continue;
                 }
-                publishExpiryAlert(sub, phase, daysLeft, endDate);
+                // 调度线程无登录态：显式落到订阅所属租户（通知收件人 / 租户名查询同口径）
+                TenantHelper.dynamic(sub.getTenantId(), () -> publishExpiryAlert(sub, phase, daysLeft, endDate));
                 alerted++;
             } catch (Exception e) {
                 log.error("[CreditAlert] 订阅 {} 到期告警处理失败, 跳过继续", sub.getId(), e);
@@ -182,7 +220,7 @@ public class CreditAlertScheduler {
      * Q2 周池/加油包余量预警：仅扫活跃订阅(未到期)租户，且消费方式=CREDIT
      * (钱包模式下积分未被消耗，余量状态对用户无操作意义，不告)。
      */
-    private int alertCreditPools() {
+    private int alertCreditPools(List<String> openTenants) {
         Date now = new Date();
         List<AiCreditSubscription> active = subscriptionMapper.selectList(
             new LambdaQueryWrapper<AiCreditSubscription>()
@@ -191,45 +229,61 @@ public class CreditAlertScheduler {
         int alerted = 0;
         for (AiCreditSubscription sub : active) {
             String tenantId = sub.getTenantId();
+            if (!openTenants.contains(tenantId)) {
+                continue;
+            }
             try {
-                if (!"CREDIT".equals(creditService.consumeMode(tenantId))) {
-                    continue;
-                }
-                IAiCreditService.CreditSummary s = creditService.summary(tenantId);
-                if (s == null || !s.subscribed()) {
-                    continue;
-                }
-                // 周池用完：真用过(weeklyUsed>0)且余 0 —— 每周一告(键含 weekStart)
-                if (s.weeklyRemaining() <= 0 && s.weeklyUsed() > 0) {
-                    String weekKey = LocalDate.ofInstant(s.weekStart().toInstant(), BEIJING).format(DAY_KEY);
-                    Map<String, Object> extra = new LinkedHashMap<>();
-                    extra.put("weeklyUsed", s.weeklyUsed());
-                    extra.put("weeklyCap", s.weeklyCap());
-                    extra.put("tankBalance", s.tankBalance());
-                    walletAlertService.publishCreditAlert(tenantId, "CREDIT_WEEK_EXHAUSTED",
-                        "AI 周池积分已用完",
-                        "本周积分周池已用完（已用 " + s.weeklyUsed() + " / 上限 " + s.weeklyCap()
-                            + "），加油包余额不受窗口限制仍可继续使用；周池将于下周一 0 点自动恢复。",
-                        REF_URL, extra, "creditWeekExhausted:" + tenantId + ":" + weekKey);
-                    alerted++;
-                }
-                // 加油包将罄：0 < 余额 < 阈值 —— 每月一告(键含月份)
-                if (s.tankBalance() > 0 && s.tankBalance() < TANK_LOW_THRESHOLD) {
-                    String monthKey = LocalDate.now(BEIJING).format(MONTH_KEY);
-                    Map<String, Object> extra = new LinkedHashMap<>();
-                    extra.put("tankBalance", s.tankBalance());
-                    extra.put("threshold", TANK_LOW_THRESHOLD);
-                    walletAlertService.publishCreditAlert(tenantId, "CREDIT_TANK_LOW",
-                        "AI 加油包余额将罄",
-                        "加油包余额仅剩 " + s.tankBalance() + " 积分，用完后积分模式下的对话将被暂时拦截，"
-                            + "请及时补充加油包或切换为钱包按量计费。",
-                        REF_URL, extra, "creditTankLow:" + tenantId + ":" + monthKey);
-                    alerted++;
-                }
+                // 调度线程无登录态：显式落到租户上下文（ledger 现算 / 收件人解析同口径）
+                Integer count = TenantHelper.dynamic(tenantId, () -> collectPoolAlert(tenantId));
+                alerted += count == null ? 0 : count;
             } catch (Exception e) {
                 // per-tenant 兜底：summary 走 ledger 现算，单租户失败(如库抖动)不拦其余租户
                 log.error("[CreditAlert] 租户 {} 积分余量告警处理失败, 跳过继续", tenantId, e);
             }
+        }
+        return alerted;
+    }
+
+    /**
+     * 单租户的周池/加油包余量判定与告警（在租户上下文里执行；每租户最多一条）。
+     *
+     * @return 本次发出的告警条数
+     */
+    private int collectPoolAlert(String tenantId) {
+        if (!"CREDIT".equals(creditService.consumeMode(tenantId))) {
+            return 0;
+        }
+        IAiCreditService.CreditSummary s = creditService.summary(tenantId);
+        if (s == null || !s.subscribed()) {
+            return 0;
+        }
+        int alerted = 0;
+        // 周池用完：真用过(weeklyUsed>0)且余 0 —— 每周一告(键含 weekStart)
+        if (s.weeklyRemaining() <= 0 && s.weeklyUsed() > 0) {
+            String weekKey = LocalDate.ofInstant(s.weekStart().toInstant(), BEIJING).format(DAY_KEY);
+            Map<String, Object> extra = new LinkedHashMap<>();
+            extra.put("weeklyUsed", s.weeklyUsed());
+            extra.put("weeklyCap", s.weeklyCap());
+            extra.put("tankBalance", s.tankBalance());
+            walletAlertService.publishCreditAlert(tenantId, "CREDIT_WEEK_EXHAUSTED",
+                "AI 周池积分已用完",
+                "本周积分周池已用完（已用 " + s.weeklyUsed() + " / 上限 " + s.weeklyCap()
+                    + "），加油包余额不受窗口限制仍可继续使用；周池将于下周一 0 点自动恢复。",
+                REF_URL, extra, "creditWeekExhausted:" + tenantId + ":" + weekKey);
+            alerted++;
+        }
+        // 加油包将罄：0 < 余额 < 阈值 —— 每月一告(键含月份)
+        if (s.tankBalance() > 0 && s.tankBalance() < TANK_LOW_THRESHOLD) {
+            String monthKey = LocalDate.now(BEIJING).format(MONTH_KEY);
+            Map<String, Object> extra = new LinkedHashMap<>();
+            extra.put("tankBalance", s.tankBalance());
+            extra.put("threshold", TANK_LOW_THRESHOLD);
+            walletAlertService.publishCreditAlert(tenantId, "CREDIT_TANK_LOW",
+                "AI 加油包余额将罄",
+                "加油包余额仅剩 " + s.tankBalance() + " 积分，用完后积分模式下的对话将被暂时拦截，"
+                    + "请及时补充加油包或切换为钱包按量计费。",
+                REF_URL, extra, "creditTankLow:" + tenantId + ":" + monthKey);
+            alerted++;
         }
         return alerted;
     }

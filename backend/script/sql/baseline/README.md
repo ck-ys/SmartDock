@@ -13,7 +13,7 @@ psql -d smartdock -f 01_schema.sql      # 业务表 + agentscope 独立 schema
 psql -d smartdock -f 02_reference.sql   # 框架与领域参考数据（菜单/字典/模型目录/画像维度/风控规则…）
 psql -d smartdock -f 03_identity.sql    # 合成身份块（租户/部门/用户/角色/OSS/钱包）
 psql -d smartdock -f 04_role_menu.sql   # 角色菜单绑定
-psql -d smartdock -f 05_demo_data.optional.sql   # （可选）一条开箱演示任务；跳过即为干净空库
+psql -d smartdock -f 05_demo_data.optional.sql   # （可选）四个演示账号 + 一条开箱演示任务；生产跳过
 psql -d smartdock -f 06_profile_protocol.sql     # 画像接入协议与内置事件 Schema（可重复执行）
 psql -d smartdock -f 07_analytics.sql            # 分析中心：会话/日汇总/漏斗（可重复执行）
 ```
@@ -24,7 +24,7 @@ psql -d smartdock -f 07_analytics.sql            # 分析中心：会话/日汇�
 > `profile_event_archive`（代码里有 Mapper，缺表会报「relation does not exist」）。
 > 这 4 张只存在 `../migration/2026-10-20_batch10_lifecycle.sql` 里。
 > 合并版见 `deploy/sql/initdb/08_migrations.sql`（本目录 01..07 + 全部迁移拼成一份，可直接 `psql -f`）；
-> 装完跑 `deploy/sql/verify-schema.sql` 自检：输出 0 行 = 117 张表齐全。
+> 装完跑 `deploy/sql/verify-schema.sql` 自检：输出 0 行 = 清单上的表全部齐全（张数以那份清单为准，文档不写死）。
 
 ## 已有库升级
 
@@ -50,12 +50,14 @@ done
 - `2026-10-30_assistant_title_fragment_cleanup.sql` 会把 AI 会话标题里的 JSON 残片置 NULL
   （执行前会先把命中行整表备份到 `dcs_assistant_conversation_title_bak_20261030`）。
 
-## 内置账号（口令均为 `admin123`）
+## 首装账号
 
-| 账号    | 角色         | 用途                     |
-|---------|--------------|--------------------------|
-| admin   | 超级管理员   | 全功能                   |
-| user001~user003 | 成员   | 填报/消息/看板 + AI 助手 |
+生产基线**不预置任何账号**。空库装完打开 `/bootstrap`（首次访问登录页会自动跳过去），
+用环境变量 `SMARTDOCK_BOOTSTRAP_TOKEN`（长度 ≥ 16）里的初始化口令创建第一个负责人；
+该账号被强制在首次登录时改密。
+
+演示账号（`admin` / `user001~user003`，默认口令 `admin123`）在 `05_demo_data.optional.sql` 里，
+默认不加载；演示种子脚本依赖这四个账号。
 
 ## 角色集
 

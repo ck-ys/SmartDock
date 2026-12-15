@@ -93,7 +93,7 @@ public interface SystemConstants {
      * 的联系人手机号明文进请求日志，属强 PII。</p>
      */
     String[] EXCLUDE_PROPERTIES = { "password", "oldPassword", "newPassword", "confirmPassword",
-        "configValue", "secret", "accessToken", "refreshToken", "contactPhone" };
+        "configValue", "secret", "token", "accessToken", "refreshToken", "contactPhone" };
 
 
 }

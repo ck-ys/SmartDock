@@ -12,6 +12,7 @@ import { encryptBase64, encryptWithAes, generateAesKey, decryptWithAes, decryptB
 import { encrypt, decrypt } from '@/utils/jsencrypt';
 import router from '@/router';
 import { BusinessError, CAPTCHA_CHALLENGE_REQUIRED_CODE } from '@/utils/businessError';
+import { emitModuleDisabled } from '@/components/ModuleDisabledState/moduleDisabledBus';
 
 const encryptHeader = 'encrypt-key';
 let downloadLoadingInstance: LoadingInstance;
@@ -196,6 +197,24 @@ service.interceptors.response.use(
       }
       return Promise.reject(new BusinessError(code, msg, res.data.data));
     } else if (code !== HttpStatus.SUCCESS) {
+      // 平台转向（2026-12-14）：有两种 code=403 不是「出错」，不弹通用错误，交给专门的界面接手——
+      // ① MODULE_DISABLED：业务模块关着。广播给内联空态（ModuleDisabledState/Host.vue），owner 给「去业务模块开启」；
+      // ② PWD_CHANGE_REQUIRED：这个账号必须先改密码。点亮改密门（PwdChangeGate）。
+      const bizData = res.data?.data;
+      const bizErrorCode = bizData && typeof bizData === 'object' ? bizData.errorCode : undefined;
+      if (code === 403 && bizErrorCode === 'MODULE_DISABLED') {
+        // page = 出错时所在的页面：内联空态一换路由就收起，去重必须按「模块 + 页面」算，否则换页后的失败会被吞掉
+        emitModuleDisabled({
+          moduleKey: String(bizData.moduleKey ?? ''),
+          path: String((res.config as any)?.url ?? ''),
+          page: String(router.currentRoute.value?.fullPath ?? '')
+        });
+        return Promise.reject(new BusinessError(code, msg, bizData));
+      }
+      if (code === 403 && bizErrorCode === 'PWD_CHANGE_REQUIRED') {
+        useUserStore().pwdChangeRequired = true;
+        return Promise.reject(new BusinessError(code, msg, bizData));
+      }
       if (code !== CAPTCHA_CHALLENGE_REQUIRED_CODE && !silent) {
         ElNotification.error({ title: msg });
       }

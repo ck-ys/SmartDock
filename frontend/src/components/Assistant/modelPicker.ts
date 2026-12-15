@@ -49,3 +49,34 @@ export function pickerTriggerLabel(open: boolean, comboLabel: string): string {
 export function visionBadgeOn(state: 'yes' | 'no' | undefined): boolean {
   return state === 'yes';
 }
+
+export interface DefaultOutsideScopeInput {
+  /** 本会话是否钉了具体模型 */
+  hasPin: boolean;
+  /** 租户默认模型 config_id（model-choice.assistantDefaultConfigId） */
+  defId: string | null;
+  /** 当前选项清单里的 config_id（已按自选范围过滤） */
+  optionIds: readonly string[];
+  /** model-choice.defaultSelectable：默认行按【未过滤】可用池判真伪 */
+  defaultSelectable: boolean | undefined;
+  /** model-choice.defaultModelName：默认行真名（options 不含它时仍下发） */
+  defaultModelName: string;
+}
+
+/**
+ * 药丸显示名兜底：管理员把默认行裁出自选白名单（switch_scope 不含它）但调用链仍直通时，
+ * effectiveRow 会落到「上次/首行」——药丸必须写默认真名，否则显示与实际调用的不是同一个模型。
+ * 其余情形返回 null，调用方保持原回退链（pin → 默认 → 上次 → 首行）。
+ */
+export function defaultOutsideScopeName(input: DefaultOutsideScopeInput): string | null {
+  if (input.hasPin || !input.defId) {
+    return null;
+  }
+  if (input.optionIds.includes(String(input.defId))) {
+    return null;
+  }
+  if (input.defaultSelectable === false) {
+    return null; // 真不可用走「默认模型不可用」
+  }
+  return input.defaultModelName || null;
+}

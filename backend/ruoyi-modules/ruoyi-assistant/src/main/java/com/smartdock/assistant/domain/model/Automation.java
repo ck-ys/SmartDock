@@ -49,6 +49,12 @@ public class Automation implements Serializable {
      *  只允许 read_only='1' 的服务——可写服务无论怎么勾都不会挂（挂载面二次过滤）。 */
     private String mcpServers;
 
+    /** 实际用过的业务模块（平台转向 B2，2026-12-14）：逗号分隔；NULL=还没用过 */
+    private String usedModules;
+
+    /** 因哪个业务模块关闭而暂停（平台转向 B2）：NULL=未暂停；模块重开后扫描器自动清空 */
+    private String pausedByModule;
+
     private String timeZone;
 
     /** 1=开 0=停 */
