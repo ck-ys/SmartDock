@@ -54,7 +54,7 @@ vi.mock('@/api/smartdock/assistant', () => ({
   }
 }));
 
-import { useAssistant } from './useAssistant';
+import { useAssistant, retryAfterFromMessage } from './useAssistant';
 import { filePanel } from './filePanel';
 import { autoDoneView } from './autoDoneCard';
 
@@ -291,6 +291,36 @@ describe('AGUI 事件桥', () => {
     expect(turn.rateLimited).toBe(true);
     expect(turn.errorMsg).toBe('请求太频繁，被限流了');
     expect(turn.retryAfterAt).toBeTruthy();
+  });
+
+  it('D6 合并：无 Retry-After 响应头时读文案里的「约 N 秒」，响应头优先', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('再问一次');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 8 秒后再试）', '429');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(turn.rateLimited).toBe(true);
+    const left = (turn.retryAfterAt as number) - Date.now();
+    expect(left).toBeGreaterThan(6000);
+    expect(left).toBeLessThanOrEqual(8000);
+
+    expect(retryAfterFromMessage('模型额度或频率已到上限（服务商回了 429），约 12 秒后可再试')).toBe(12);
+    expect(retryAfterFromMessage('没有秒数')).toBeUndefined();
+
+    const { a: a2 } = setup();
+    a2.state.gateDone = true;
+    a2.send('再问一次');
+    await Promise.resolve();
+    const turn2 = a2.cur()!;
+    liveHandlers!.onRunError?.('当前使用人数较多，请稍后再试（约 30 秒后再试）', '429', { retryAfter: 5, status: 429 });
+    finishTurn();
+    await vi.waitFor(() => expect(a2.state.sending).toBe(false));
+    const left2 = (turn2.retryAfterAt as number) - Date.now();
+    expect(left2).toBeGreaterThan(3000);
+    expect(left2).toBeLessThanOrEqual(5000);
   });
 
   it('HITL interrupt：RUN_FINISHED 真实形态 interrupts[].id → waiting + 确认卡数据', async () => {

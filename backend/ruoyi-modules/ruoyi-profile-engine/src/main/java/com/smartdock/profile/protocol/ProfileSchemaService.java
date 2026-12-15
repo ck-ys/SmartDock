@@ -29,6 +29,10 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ProfileSchemaService {
 
+    /** 当前系统承诺支持的字段类型；超集（如 oneOf/format）不在此列。 */
+    private static final List<String> SUPPORTED_TYPES =
+        List.of("string", "number", "integer", "boolean", "object", "array", "null");
+
     private final ProfileSchemaRegistryMapper schemaMapper;
 
     public List<ProfileSchemaRegistry> list(String source) {
@@ -48,9 +52,9 @@ public class ProfileSchemaService {
         if (bo.getSchema() == null || bo.getSchema().isEmpty()) {
             throw new ServiceException("schema 不能为空");
         }
-        Object rootType = bo.getSchema().get("type");
-        if (rootType != null && !"object".equals(String.valueOf(rootType))) {
-            throw new ServiceException("schema.type 必须是 object");
+        List<String> definitionErrors = validateDefinition(bo.getSchema());
+        if (!definitionErrors.isEmpty()) {
+            throw new ServiceException(String.join("；", definitionErrors));
         }
         String version = StringUtils.isBlank(bo.getSchemaVersion()) ? "1-0-0" : bo.getSchemaVersion().trim();
         if (bo.getEventName().trim().length() > 64) {
@@ -72,6 +76,81 @@ public class ProfileSchemaService {
         ProfileSchemaRegistry saved = schemaMapper.selectActive(entity.getTenantId(), source,
             entity.getEventName(), version);
         return saved != null ? saved : entity;
+    }
+
+    /**
+     * 校验“输入框里的这段 schema 定义”，与保存前的检查同源。
+     *
+     * <p>只覆盖系统当前承诺的子集：根类型 object；required / requiredContext /
+     * requiredTraits 必须是字符串数组；properties / contextProperties / traitsProperties
+     * 必须是对象；字段 type 在白名单内。未注册不再算通过——校验对象是这段定义本身。</p>
+     */
+    public List<String> validateDefinition(Map<String, Object> schema) {
+        List<String> errors = new ArrayList<>();
+        if (schema == null || schema.isEmpty()) {
+            errors.add("schema 不能为空");
+            return errors;
+        }
+        Object rootType = schema.get("type");
+        if (rootType == null || !"object".equals(String.valueOf(rootType))) {
+            errors.add("schema.type 必须是 object");
+        }
+        checkStringArray(schema, "required", errors);
+        checkStringArray(schema, "requiredContext", errors);
+        checkStringArray(schema, "requiredTraits", errors);
+        checkProperties(schema, "properties", errors);
+        checkProperties(schema, "contextProperties", errors);
+        checkProperties(schema, "traitsProperties", errors);
+        return errors;
+    }
+
+    private void checkStringArray(Map<String, Object> schema, String key, List<String> errors) {
+        Object raw = schema.get(key);
+        if (raw == null) {
+            return;
+        }
+        if (!(raw instanceof List<?> list)) {
+            errors.add("schema." + key + " 必须是字符串数组");
+            return;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            Object item = list.get(i);
+            if (!(item instanceof String text) || text.isBlank()) {
+                errors.add("schema." + key + " 第 " + (i + 1) + " 项必须是非空字符串");
+            }
+        }
+    }
+
+    private void checkProperties(Map<String, Object> schema, String key, List<String> errors) {
+        Object raw = schema.get(key);
+        if (raw == null) {
+            return;
+        }
+        if (!(raw instanceof Map<?, ?> definitions)) {
+            errors.add("schema." + key + " 必须是对象");
+            return;
+        }
+        for (Map.Entry<?, ?> entry : definitions.entrySet()) {
+            String field = String.valueOf(entry.getKey());
+            if (field.isBlank()) {
+                errors.add("schema." + key + " 的字段名不能为空");
+                continue;
+            }
+            if (!(entry.getValue() instanceof Map<?, ?> spec)) {
+                errors.add("schema." + key + "." + field + " 必须是对象");
+                continue;
+            }
+            Object type = spec.get("type");
+            if (type == null) {
+                continue;
+            }
+            if (!(type instanceof String typeText)) {
+                errors.add("schema." + key + "." + field + ".type 必须是字符串");
+            } else if (!SUPPORTED_TYPES.contains(typeText)) {
+                errors.add("schema." + key + "." + field + ".type 不支持: " + typeText
+                    + "（支持 " + String.join("/", SUPPORTED_TYPES) + "）");
+            }
+        }
     }
 
     /**

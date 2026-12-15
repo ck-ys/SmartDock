@@ -160,6 +160,13 @@ public class ProfileSegmentController {
         return R.ok(reachService.items(reachId, limit));
     }
 
+    /** 导出前预览行数：前端展示真实计数，超限直接禁用导出(批12 D6-Q5)。 */
+    @SaCheckPermission("profile:reach:edit")
+    @GetMapping("/{segmentId}/export/count")
+    public R<ProfileSegmentExportCountVo> exportCount(@PathVariable Long segmentId) {
+        return R.ok(reachService.exportCount(segmentId));
+    }
+
     /** 成员导出 CSV: 默认脱敏; 明文导出需编辑权限(审计行 channel=export)。 */
     @SaCheckPermission("profile:reach:edit")
     @Log(title = "画像分群导出", businessType = BusinessType.EXPORT)

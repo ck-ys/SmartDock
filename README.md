@@ -764,7 +764,7 @@ cd frontend && npm test && npm run build:prod
 
 README 的插图与锚点有独立门禁：`node scripts/check-readme-visuals.mjs`（图存在、明暗两版齐全、alt 非空、锚点可达）；流程图源文件在 `docs/diagrams-src/`（构建步骤见该目录 README；导出后会去掉 SVG 里的 `<style>`，否则 Gitee 会把图当纯文本、显示灰色占位图），改完再跑门禁。
 
-README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆盖 01–12（1440×900、亮色、同一套演示数据）；06a 与 13–29 为手工截取或早期录屏。改版后先重跑脚本 01–12，再逐张核对未覆盖的图。
+README 引用的界面截图里，`frontend/scripts/readme-screenshots.mjs` 覆盖 12 张：11/12/14/15/17/18/19/22/23/24/25/26（1440×900、亮色、同一套演示数据）；02 是退役访客故事版的存档图，须 `SHOTS_LEGACY=02` 单独跑；06a 与 13、16、20、21、27–29 为手工截取或早期录屏。改版后先重跑这 12 张，再逐张核对未覆盖的图。
 
 ## 演示账号（仅演示库）
 

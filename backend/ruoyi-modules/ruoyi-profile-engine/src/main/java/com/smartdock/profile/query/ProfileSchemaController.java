@@ -1,6 +1,7 @@
 package com.smartdock.profile.query;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.smartdock.profile.event.ProfileSources;
 import com.smartdock.profile.protocol.ProfileSchemaBo;
 import com.smartdock.profile.protocol.ProfileSchemaRegistry;
 import com.smartdock.profile.protocol.ProfileSchemaService;
@@ -8,8 +9,6 @@ import com.smartdock.profile.protocol.ProfileSchemaValidateBo;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.satoken.utils.LoginHelper;
-import org.dromara.common.tenant.helper.TenantHelper;
-import org.dromara.common.core.utils.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -42,23 +41,21 @@ public class ProfileSchemaController {
     @SaCheckPermission("profile:schema:query")
     @GetMapping("/{source}")
     public R<List<ProfileSchemaRegistry>> list(@PathVariable String source) {
-        return R.ok(schemaService.list(com.smartdock.profile.event.ProfileSources.UNIFIED));
+        return R.ok(schemaService.list(ProfileSources.UNIFIED));
     }
 
     @SaCheckPermission("profile:schema:edit")
     @PostMapping("/{source}")
     public R<ProfileSchemaRegistry> register(@PathVariable String source,
                                              @RequestBody ProfileSchemaBo bo) {
-        return R.ok(schemaService.register(com.smartdock.profile.event.ProfileSources.UNIFIED, bo, currentUserId()));
+        return R.ok(schemaService.register(ProfileSources.UNIFIED, bo, currentUserId()));
     }
 
     @SaCheckPermission("profile:schema:query")
     @PostMapping("/{source}/validate")
     public R<Map<String, Object>> validate(@PathVariable String source,
                                            @RequestBody ProfileSchemaValidateBo bo) {
-        List<String> errors = schemaService.validate(currentTenant(),
-            com.smartdock.profile.event.ProfileSources.UNIFIED, bo.getEventName(),
-            bo.getSchemaVersion(), bo.getProps(), bo.getContext(), bo.getTraits());
+        List<String> errors = schemaService.validateDefinition(bo.getSchema());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("valid", errors.isEmpty());
         out.put("errors", errors);
@@ -71,17 +68,5 @@ public class ProfileSchemaController {
         } catch (Exception e) {
             return null;
         }
-    }
-
-    private String currentTenant() {
-        try {
-            String t = TenantHelper.getTenantId();
-            if (StringUtils.isNotBlank(t)) {
-                return t;
-            }
-        } catch (Exception ignored) {
-            // 无租户上下文
-        }
-        return com.smartdock.profile.engine.ProfileTenantContext.require();
     }
 }

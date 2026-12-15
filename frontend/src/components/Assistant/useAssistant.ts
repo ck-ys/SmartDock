@@ -85,6 +85,19 @@ export function isRateLimitError(
   return c === '429' || String(status ?? '') === '429';
 }
 
+/**
+ * D6 合并（2026-12-15）：后端 429 文案带「约 N 秒后再试」时作为 Retry-After 的兜底。
+ * RuoYi 全局异常走 HTTP 200 + body.code，前端拿不到响应头；没有秒数再由调用方回落 60 秒。
+ */
+export function retryAfterFromMessage(msg?: string): number | undefined {
+  const m = /(?:约\s*)?(\d{1,4})\s*秒/.exec(msg || '');
+  if (!m) {
+    return undefined;
+  }
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 300) : undefined;
+}
+
 /** 计划停靠区「开始执行」发的固定文案（后端只认 planDecision+planId，文案给人看） */
 export const PLAN_CONFIRM_TEXT = '按刚才的计划开始执行';
 
@@ -1363,9 +1376,10 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         // 残余窗口，预期极少）——按结构化 code 精确识别（T0 实测帧字段），禁止文本匹配；
         // 人话指路「再发一遍」（拍板 Q3=A），重发时后端自动解锁接管
         if (isRate) {
-          // Q7-B：限流独立收口——解析 Retry-After（无头按 60 秒），不倒计时自动重发，
-          // 倒计时结束由用户主动点重试；避免撞 429 继续烧配额
-          const waitSec = Math.max(1, Math.min(3600, Math.round(meta?.retryAfter ?? 60)));
+          // Q7-B：限流独立收口——解析 Retry-After（无头时读文案里的「约 N 秒」，再不行按 60 秒），
+          // 不倒计时自动重发，倒计时结束由用户主动点重试；避免撞 429 继续烧配额
+          const hint = meta?.retryAfter ?? retryAfterFromMessage(msg) ?? 60;
+          const waitSec = Math.max(1, Math.min(3600, Math.round(hint)));
           turn.retryAfterAt = Date.now() + waitSec * 1000;
           turn.rateLimited = true;
           turn.errorMsg = ASSISTANT_ISSUE_COPY.rate.text;

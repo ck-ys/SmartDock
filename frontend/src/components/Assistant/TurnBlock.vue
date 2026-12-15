@@ -116,8 +116,9 @@
         </div>
 
         <!-- 工具行（Q10：单步耗时；Q12-③ 中段折叠>5 步首尾保留；Q6 甲：终态点开=三段式详情）
-             Q6 甲（2026-11-07 拍板，照 ZCode）：连续同类工具收成一组，组头给次数/合计耗时/失败数；
-             命中即建组（gsize≥2），单次调用仍是原来那一行。组内跑着时强制展开，别把进度藏起来。 -->
+             Q6 甲（2026-11-07 拍板，照 ZCode）：连续工具收成一组，组头给次数/合计耗时/失败数；
+             命中即建组（gsize≥2），单次调用仍是原来那一行。
+             批12（2026-12-12 折叠案1）：运行中也能收起；收起只留组头，组头改说「正在做什么」。 -->
         <template v-else>
           <!-- Q10（2026-12-11 批 3）：待办与 MCP 各有自己的轨迹行，不进普通工具组 -->
           <todo-trace
@@ -150,8 +151,8 @@
             @click="toggleGroup(it.gid)"
           >
             <IconSpan :name="it.gsize > 1 && groupCatCount(it.gid) > 1 ? 'layers' : groupIcon(it.step.name)" :size="16" />
-            <span class="tgh-n">{{ groupCatText(it.gid) }}</span>
-            <span class="tgh-m">
+            <span class="tgh-n">{{ groupHeadText(it.gid) }}</span>
+            <span v-if="!groupHeadBusy(it.gid)" class="tgh-m">
               · {{ it.gsize }} 项 · 合计 {{ groupDurText(it.gid) }}<template v-if="groupFailCount(it.gid)"> · {{ groupFailCount(it.gid) }} 失败</template>
             </span>
             <span class="tgh-c"
@@ -159,7 +160,7 @@
             /></span>
           </button>
           <div
-            v-if="!it.gid || it.gpos === 0 || groupIsOpen(it.gid)"
+            v-if="!it.gid || groupIsOpen(it.gid)"
             class="tool"
             :class="['st-' + it.step.status, { 'in-grp': !!it.gid && it.gpos > 0 }]"
             :data-step-id="it.step.id"
@@ -2162,7 +2163,7 @@ function toggleStep(id: string) {
 
 /* ---- Q6 甲（2026-11-07 拍板，照 ZCode）：工具分组 + 三段式详情 ---- */
 
-/** 组默认收起；组里还有步骤在跑时强制展开——进度不能藏起来 */
+/** 组默认收起（运行中也不自动展开）；批12 折叠案1：运行中可点开/收起，进度看组头当前步骤 */
 const openGroups = ref(new Set<string>());
 const groupSteps = computed(() => {
   const m = new Map<string, AssistantStep[]>();
@@ -2179,17 +2180,9 @@ const groupSteps = computed(() => {
   return m;
 });
 function groupIsOpen(gid: string): boolean {
-  if (openGroups.value.has(gid)) {
-    return true;
-  }
-  return (groupSteps.value.get(gid) ?? []).some((s) => s.status === 'run');
+  return openGroups.value.has(gid);
 }
 function toggleGroup(gid: string) {
-  // 代码席 P1（2026-11-09）：组内有在跑的步骤时恒展开，点击不写状态——
-  // 否则用户点「收起」会被记成 add(展开)，视觉没变但意图记反，跑完后组仍开着
-  if ((groupSteps.value.get(gid) ?? []).some((s) => s.status === 'run')) {
-    return;
-  }
   const s = new Set(openGroups.value);
   if (s.has(gid)) {
     s.delete(gid);
@@ -2197,6 +2190,24 @@ function toggleGroup(gid: string) {
     s.add(gid);
   }
   openGroups.value = s;
+}
+/** 收起且组内还有步骤在跑：组头改说「正在 <当前步骤> · N 项」，不让进度消失 */
+function groupRunningStep(gid: string): AssistantStep | undefined {
+  return (groupSteps.value.get(gid) ?? []).find((s) => s.status === 'run');
+}
+function groupHeadBusy(gid: string): boolean {
+  return !groupIsOpen(gid) && !!groupRunningStep(gid);
+}
+function groupHeadText(gid: string): string {
+  const steps = groupSteps.value.get(gid) ?? [];
+  if (!groupIsOpen(gid)) {
+    const running = steps.find((s) => s.status === 'run');
+    if (running) {
+      const brief = shortArgs(running);
+      return `正在 ${running.verb}${brief ? ' · ' + brief : ''} · ${steps.length} 项`;
+    }
+  }
+  return groupCatText(gid);
 }
 function groupFailCount(gid: string): number {
   return (groupSteps.value.get(gid) ?? []).filter((s) => s.status === 'err').length;

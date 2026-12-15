@@ -108,7 +108,7 @@
             <div class="filter-bar">
               <el-input v-model="schemaForm.eventName" placeholder="事件名，如 task_submit" style="width: 200px" />
               <el-input v-model="schemaForm.schemaVersion" placeholder="版本，如 1-0-0" style="width: 140px" />
-              <el-button v-hasPermi="['profile:schema:query']" :loading="schemaValidating" @click="validateSchema">校验</el-button>
+              <el-button v-hasPermi="['profile:schema:query']" :loading="schemaValidating" @click="validateSchema">校验这段 Schema</el-button>
               <el-button v-hasPermi="['profile:schema:edit']" type="primary" :loading="schemaSaving" @click="saveSchema">保存</el-button>
             </div>
             <el-input
@@ -119,12 +119,17 @@
               spellcheck="false"
               placeholder='Schema JSON，如 {"type":"object","required":["title"],"properties":{...}}'
             />
+            <p class="muted schema-hint">
+              支持范围：根 type 必须是 object；required / requiredContext / requiredTraits 必须是字符串数组；
+              properties / contextProperties / traitsProperties 必须是对象；字段 type 仅支持
+              string / number / integer / boolean / object / array / null。
+            </p>
             <el-alert
               v-if="schemaValidateResult"
               :type="schemaValidateResult.valid ? 'success' : 'error'"
               :closable="false"
               show-icon
-              :title="schemaValidateResult.valid ? '校验通过' : '校验未通过'"
+              :title="schemaValidateResult.valid ? '这段 Schema 校验通过' : '这段 Schema 校验未通过'"
               :description="schemaValidateResult.errors?.join('；') || ''"
               style="margin-top: 8px"
             />
@@ -511,6 +516,11 @@ onBeforeUnmount(stopPoll);
 }
 .schema-form .filter-bar {
   margin-bottom: 8px;
+}
+.schema-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
 }
 .mono {
   font-family: var(--el-font-family-mono, 'JetBrains Mono', Consolas, monospace);

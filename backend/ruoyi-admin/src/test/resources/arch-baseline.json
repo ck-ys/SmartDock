@@ -502,8 +502,6 @@
     "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/profile/query/ProfileQueryController.java|java.util.List|4",
     "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/profile/query/ProfileQueryController.java|java.util.Map|2",
     "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/profile/query/ProfileQueryController.java|org.dromara.common.tenant.helper.TenantHelper|1",
-    "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/profile/query/ProfileSchemaController.java|com.smartdock.profile.engine.ProfileTenantContext|1",
-    "ruoyi-modules/ruoyi-profile-engine/src/main/java/com/smartdock/profile/query/ProfileSchemaController.java|com.smartdock.profile.event.ProfileSources|3",
     "ruoyi-modules/ruoyi-risk/src/main/java/com/smartdock/risk/controller/RiskDashboardController.java|com.smartdock.risk.mapper.WordFpFeedbackMapper|1",
     "ruoyi-modules/ruoyi-risk/src/main/java/com/smartdock/risk/controller/RiskDashboardController.java|java.util.HashMap|1",
     "ruoyi-modules/ruoyi-risk/src/main/java/com/smartdock/risk/controller/RiskDashboardController.java|java.util.List|1",

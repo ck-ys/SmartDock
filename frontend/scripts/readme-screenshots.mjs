@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 /*
- * README 六张真机截图：统一 1440×900 / 亮色 / 同一套演示数据。
+ * README 12 张真机截图：统一 1440×900 / 亮色 / 同一套演示数据。
  *
  * 前置
  *   1. 后端 8090、前端 5188 已启动（端口铁律，勿改）。
- *   2. 演示库已播合成数据：
- *        node backend/script/demo/seed-analytics-demo.js --base http://localhost:8090 --days 30 --visitors 40
- *      并在「数据分析 → 重建汇总」跑一次全量重建（或直接 POST /analytics/rebuild?source=web&days=45）。
- *   3. 助手那张依赖可用的模型 Key；模型不可用时仍会出图，但画面停在提问气泡上。
+ *   2. 演示库已播内部协作故事（uid 前缀 demo-io-）：
+ *        node backend/script/demo/seed-internal-ops-demo.js --days 30
+ *      并在「数据分析 → 重建汇总」跑一次全量重建（或直接 POST /analytics/rebuild?source=dcs&days=45）。
+ *   3. 助手相关几张依赖可用的模型 Key；模型不可用时仍会出图，但画面停在提问气泡上。
  *
  * 用法
  *   cd frontend && node scripts/readme-screenshots.mjs
- *   产物覆盖 ../docs/images/screenshots/01..06-*.png
+ *   产物覆盖 ../docs/images/screenshots/ 的 12 个文件：
+ *   11/12（助手）、14/15/17/18/19（管理端）、22/23/24（能力中心）、25/26（自动化）。
  *
  * 注意
  *   Sa-Token 同账号重复登录会顶掉旧 token：拍图期间别用同一账号跑别的脚本，
@@ -35,7 +36,7 @@ const HITL_ASK =
   '帮我建一个任务草稿：任务名「演示文稿评审」，填给 stu001，截止日期 2026-11-05，类型填表，说明：演示用';
 /** 首次使用「三条承诺」须知门按用户持久化；演示超管 admin 的 userId 固定为 1。 */
 const GATE_UIDS = (process.env.SHOTS_GATE_UIDS || '1').split(',').map((s) => s.trim()).filter(Boolean);
-/** SHOTS_ONLY=05 只重拍某几张（改版后补拍用），不填=全拍。 */
+/** SHOTS_ONLY=25 只重拍某几张（改版后补拍用），不填=全拍。 */
 const ONLY = (process.env.SHOTS_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const want = (code) => ONLY.length === 0 || ONLY.includes(code);
 
@@ -85,6 +86,18 @@ async function goto(page, path, waitText, settleMs = 1200) {
   await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
   if (waitText) await page.getByText(waitText, { exact: false }).first().waitFor({ timeout: 30000 });
   await settle(page, settleMs);
+}
+
+/** 同一页多段内容：按可见文字把目标段滚进视口，找不到只警告不中断（页面重构后仍能出图）。 */
+async function focusText(page, text) {
+  const el = page.getByText(text, { exact: false }).first();
+  try {
+    await el.waitFor({ state: 'visible', timeout: 8000 });
+    await el.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(900);
+  } catch {
+    log('warn: 页面里没找到「' + text + '」，按当前画面出图');
+  }
 }
 
 async function openAssistant(page) {
@@ -169,84 +182,65 @@ const main = async () => {
   try {
     await login(page);
 
-    if (want('01')) {
-      await goto(page, '/index', '总览', 1500);
-      await shot(page, '01-overview.png');
+    if (want('14')) {
+      // 工具开关矩阵：管理端「能力」段（技能库已搬到智能体能力中心）
+      await goto(page, '/ai/assistant-admin?tab=caps', 'AI 助手管理', 2400);
+      await focusText(page, '能力');
+      await shot(page, '14-assistant-toolgate.png');
     }
 
-    if (want('02')) {
-      // 三审 dsflash P1: 演示数据灌在 web 源, 不带 source 默认 dcs → 全 0 空态
-      await goto(page, '/insight/profile-analytics?source=web', '数据分析中心', 2000);
-      await shot(page, '02-analytics.png');
+    if (want('15')) {
+      // 技能库：智能体能力中心 · 技能（编辑区）
+      await goto(page, '/ai/assistant-caps?s=skills', '智能体能力', 2200);
+      await focusText(page, '技能');
+      await shot(page, '15-assistant-skill.png');
     }
 
-    if (want('03')) {
-      await goto(page, '/insight/profile-detail/dcs/9100000002', '维度雷达', 1500);
-      await shot(page, '03-profile-detail.png');
+    if (want('17')) {
+      // 能力全景：管理端「能力」段底部的行为总纲
+      await goto(page, '/ai/assistant-admin?tab=caps', 'AI 助手管理', 2400);
+      await focusText(page, '行为总纲');
+      await shot(page, '17-assistant-panorama.png');
     }
 
-    if (want('04')) {
-      await goto(page, '/insight/profile-studio', '画像工作室', 1500);
-      await shot(page, '04-profile-studio.png');
+    if (want('18')) {
+      // 外部工具 MCP：智能体能力中心 · MCP（服务挂载 + 调用日志）
+      await goto(page, '/ai/assistant-caps?s=mcp', '智能体能力', 2200);
+      await focusText(page, 'MCP');
+      await shot(page, '18-assistant-mcp.png');
     }
 
-    if (want('05')) {
-      await goto(page, '/tenant/ai-config', 'AI 模型配置', 1200);
-      // 默认停在 DeepSeek（演示库那把钥匙是失效的），切到可用的厂商再拍
-      const vendor = process.env.SHOTS_VENDOR || 'OpenRouter';
-      const card = page.getByRole('button', { name: new RegExp(vendor, 'i') }).first();
-      if (await card.count()) {
-        await card.click();
-        await page.waitForTimeout(1000);
-        // 点卡片会把它滚进视口，标题与四张统计卡被顶出画面——拍照前回到顶部
-        await page.evaluate(() => {
-          window.scrollTo(0, 0);
-          document.querySelectorAll('.app-main, .el-scrollbar__wrap').forEach((el) => { el.scrollTop = 0; });
-        });
-        await page.waitForTimeout(600);
-      } else {
-        log('warn: 未找到厂商卡片', vendor);
-      }
-      await shot(page, '05-model-config.png');
+    if (want('19')) {
+      // 每人每天额度：管理端「规则」段
+      await goto(page, '/ai/assistant-admin?tab=rules', 'AI 助手管理', 2400);
+      await focusText(page, '每人每天额度');
+      await shot(page, '19-assistant-quota.png');
     }
 
-    if (want('06')) {
-      await goto(page, '/index', '总览', 1200);
-      await openAssistant(page);
-      await askNewSession(page, ASK);
-      await waitAnswer(page);
-      await shot(page, '06-assistant.png');
+    if (want('22')) {
+      await goto(page, '/ai/assistant-caps?s=skills', '智能体能力', 2200);
+      await shot(page, '22-workspace-skills.png');
     }
 
-    if (want('07')) {
-      await goto(page, '/insight/profile-analytics', '数据分析中心', 1500);
-      const funnelTab = page.locator('.el-tabs__item', { hasText: '转化漏斗' }).first();
-      if (await funnelTab.count()) {
-        await funnelTab.click();
-        await page.waitForTimeout(2200);
-      } else {
-        log('warn: 未找到「转化漏斗」页签');
-      }
-      await shot(page, '07-analytics-funnel.png');
+    if (want('23')) {
+      await goto(page, '/ai/assistant-caps?s=tools', '智能体能力', 2200);
+      await shot(page, '23-workspace-tools.png');
     }
 
-    if (want('08')) {
-      await goto(page, '/insight/profile-segments', '标签分群', 1600);
-      await shot(page, '08-profile-segments.png');
+    if (want('24')) {
+      await goto(page, '/ai/assistant-caps?s=mcp', '智能体能力', 2200);
+      await shot(page, '24-workspace-mcp.png');
     }
 
-    if (want('09')) {
-      // 低分复核已并入画像页抽屉(2026-10-27 第一批): ?review=1 深链自动打开;
-      // 多等 3 秒让限流 toast 自然消失(三审 dsflash P2: 上一版带红色报错进图)
-      await goto(page, '/insight/profile?review=1', '低分复核', 1600);
-      await page.waitForTimeout(3600);
-      await shot(page, '09-profile-review.png');
+    if (want('25')) {
+      await goto(page, '/agent/automation', '自动化', 2000);
+      await shot(page, '25-workspace-automation.png');
     }
 
-    if (want('10')) {
-      // 2026-12-11 UI 批 1：合规中心随运行监控并入 /system/compliance, waitText 用页面正文独有文案
-      await goto(page, '/system/compliance', 'PII 字段清单', 1600);
-      await shot(page, '10-compliance.png');
+    if (want('26')) {
+      // 新建自动化：同一路由的 new 形态（左栏/顶栏原地不动）
+      await goto(page, '/agent/automation/new', '新建自动化', 2000);
+      await shot(page, '26-workspace-automation-new.png');
     }
 
     if (want('11')) {
@@ -265,6 +259,13 @@ const main = async () => {
       }
       await goto(page, '/ai/assistant-admin', 'AI 助手管理', 2400);
       await shot(page, '12-assistant-admin.png');
+    }
+
+    // 历史存档：01–10 已不被 README 引用，默认不拍（旧文件留在 docs/images/screenshots 作历史）。
+    // 需要补旧版数据分析图时显式 SHOTS_LEGACY=02；源口径已改成新演示种子使用的 dcs。
+    if (process.env.SHOTS_LEGACY === '02') {
+      await goto(page, '/insight/profile-analytics?source=dcs', '数据分析中心', 2000);
+      await shot(page, '02-analytics.png');
     }
 
     log('done ->', OUT);

@@ -436,6 +436,36 @@
         </el-form-item>
       </el-form>
       <el-alert
+        v-if="exportCountLoading"
+        class="export-count-alert"
+        type="info"
+        :closable="false"
+        show-icon
+        title="正在读取本次导出行数…"
+      />
+      <el-alert
+        v-else-if="exportCount"
+        class="export-count-alert"
+        :type="exportOverLimit ? 'error' : 'info'"
+        :closable="false"
+        show-icon
+        :title="`本次将导出 ${formatCount(exportCount.count)} 行 / 上限 ${formatCount(exportCount.limit)} 行`"
+        :description="
+          exportOverLimit
+            ? '超过上限：请收紧分群条件，或联系管理员走离线导出。'
+            : '超过上限时后端会直接拒绝，不会生成半截文件。'
+        "
+      />
+      <el-alert
+        v-else-if="exportCountError"
+        class="export-count-alert"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="行数读取失败"
+        description="导出时后端会再校验一次上限；如果超限会直接拒绝。"
+      />
+      <el-alert
         :type="exportForm.masked ? 'info' : 'warning'"
         :closable="false"
         show-icon
@@ -443,7 +473,13 @@
       />
       <template #footer>
         <el-button @click="exportVisible = false">取消</el-button>
-        <el-button v-hasPermi="['profile:reach:edit']" type="primary" :loading="exporting" @click="doExport">导出 CSV</el-button>
+        <el-button
+          v-hasPermi="['profile:reach:edit']"
+          type="primary"
+          :loading="exporting"
+          :disabled="exportCountLoading || exportOverLimit"
+          @click="doExport"
+        >导出 CSV</el-button>
       </template>
     </el-dialog>
   </div>
@@ -463,6 +499,7 @@ import {
   createSegment,
   deleteSegment,
   evaluateSegment,
+  getSegmentExportCount,
   importSegmentMembers,
   listDimensions,
   listSegmentRuns,
@@ -480,6 +517,7 @@ import {
   type ProfileReachItem,
   type ProfileReachPreview,
   type ProfileSegment,
+  type ProfileSegmentExportCount,
   type ProfileSegmentMemberRow,
   type ProfileSegmentPreview,
   type ProfileSegmentRun
@@ -978,14 +1016,34 @@ const retryReach = async (row: ProfileReachBatch) => {
 const exportVisible = ref(false);
 const exporting = ref(false);
 const exportForm = reactive({ masked: true });
+/** 批12 D6-Q5：导出前真实计数与上限，超限直接禁用(计数来自后端，不用列表里的旧 memberCount 猜)。 */
+const exportCount = ref<ProfileSegmentExportCount | null>(null);
+const exportCountLoading = ref(false);
+const exportCountError = ref(false);
+const exportOverLimit = computed(() => !!exportCount.value?.overLimit);
+const formatCount = (n: number) => Number(n || 0).toLocaleString('zh-CN');
+let exportCountSeq = 0;
 
-const openExport = (segment: ProfileSegment) => {
+const openExport = async (segment: ProfileSegment) => {
   activeSegment.value = segment;
   exportForm.masked = true;
+  exportCount.value = null;
+  exportCountError.value = false;
+  exportCountLoading.value = true;
   exportVisible.value = true;
+  const seq = ++exportCountSeq;
+  try {
+    const count = await getSegmentExportCount(segment.segmentId);
+    if (seq === exportCountSeq) exportCount.value = count;
+  } catch {
+    if (seq === exportCountSeq) exportCountError.value = true;
+  } finally {
+    if (seq === exportCountSeq) exportCountLoading.value = false;
+  }
 };
 const doExport = async () => {
   if (!activeSegment.value) return;
+  if (exportCountLoading.value || exportOverLimit.value) return;
   exporting.value = true;
   try {
     const seg = activeSegment.value;
@@ -1256,6 +1314,9 @@ onMounted(async () => {
   font-size: 12px;
   color: var(--el-text-color-secondary);
   line-height: 1.35;
+}
+.export-count-alert {
+  margin-bottom: 10px;
 }
 /* U-08：断点收敛 992（原 900 自定档） */
 @media (max-width: 992px) {
