@@ -8,6 +8,8 @@ import com.smartdock.profile.engine.ProfileRecalcTrigger;
 import com.smartdock.profile.identity.ProfileIdentityService;
 import com.smartdock.profile.mapper.ProfileEventMapper;
 import com.smartdock.profile.protocol.ProfileSchemaService;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.dromara.common.core.utils.SpringUtils;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.junit.jupiter.api.AfterEach;
@@ -28,6 +30,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -70,13 +73,15 @@ class ProfileEventAfterCommitDeferralTest {
         ProfileSchemaService schemaService = Mockito.mock(ProfileSchemaService.class);
         AnalyticsRollupTrigger rollupTrigger = Mockito.mock(AnalyticsRollupTrigger.class);
         AnalyticsVisitorFirstSeenMapper firstSeenMapper = Mockito.mock(AnalyticsVisitorFirstSeenMapper.class);
+        ModuleGate moduleGate = Mockito.mock(ModuleGate.class);
+        Mockito.when(moduleGate.isEnabled(any(), eq(ModuleKeys.PROFILE))).thenReturn(true);
         Mockito.when(schemaService.validate(any(), any(), any(), any(), any(), any(), any()))
             .thenReturn(List.of());
         Mockito.when(identityService.resolveAndLink(any(), any(), any(), any(), any())).thenReturn("u-1");
         Mockito.when(eventMapper.insertIgnore(any(ProfileEvent.class))).thenReturn(1);
         Mockito.when(configService.selfMonitorEnabled(any(), any())).thenReturn(true);
         service = new ProfileEventServiceImpl(eventMapper, configService, schemaService, identityService,
-            recalcTrigger, rollupTrigger, firstSeenMapper, noOpTransactionManager());
+            recalcTrigger, rollupTrigger, firstSeenMapper, moduleGate, noOpTransactionManager());
         TenantHelper.setDynamic("000000");
     }
 

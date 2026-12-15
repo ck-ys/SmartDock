@@ -23,11 +23,13 @@
 │    api/smartdock/core/*                                            ← 契约层（与后端端点一一对应）
 ├─ ruoyi-admin（组合根）
 │    web/adapter/*    ← 跨模块端口适配（通知桥/审核探针），依赖方向在此收口
+│    com.smartdock.shared.bootstrap  ← 首启建 owner（空库第一个账号，口令走环境变量）
 ├─ ruoyi-modules
 │    ruoyi-mission            微核心（不依赖任何业务模块）
 │    ruoyi-profile-engine 画像引擎（只依赖公共件）
 │    ruoyi-file-security  文件安全（依赖 ruoyi-system 的端口接口与 ruoyi-risk 上报，不依赖实现）
 │    ruoyi-risk / ruoyi-ai-billing / ruoyi-assistant
+│    ruoyi-system          平台基座 + 平台转向共享件（模块闸 / 部署形态 / 强制改密）+ 扩展市场
 └─ ruoyi-common/*     RuoYi 框架公共件（mybatis/satoken/redis/oss/...）
 ```
 
@@ -127,7 +129,24 @@ OSS 上传事件 → `OssUploadedEventListener` 建单，判定序（顺序不�
 - 包结构：新代码只进 `com.smartdock.assistant.<层>`，四层各放什么——
   controller 只做门卫（权限/参数/返回包装）、service 编排用例、
   domain 放实体（`model/`）与跨层接口（`gateway/`）、infrastructure 放 gateway 实现；
-  `com.smartdock.assistant.legacy` 是 legacy 根（2026-11-19 批 2 整棵改名而来），只许改、不许新增文件（详见 `backend/AGENTS.md` 门禁节）。
+  `com.smartdock.assistant.legacy` 已在批 9（2026-11-21）整树清零，目录不再存在，不要再建 legacy 目录（详见 `backend/AGENTS.md` 门禁节）。
+
+### 5.1 平台转向的共享件与扩展市场（2026-12-14）
+
+平台转向新增的代码没有另开 Maven 模块，按域落在既有三个模块里：
+
+| 包 | 所在模块 | 职责 | 关键类 |
+|---|---|---|---|
+| `com.smartdock.shared.module` | `ruoyi-system` | 业务模块闸与开关：HTTP 接口按 `@ModuleEndpoint` 归属拦截；后台任务用 `@ModuleEntry` + `ModuleGate`；开关写入口、依赖闭包、审计与恢复点 | `ModuleGateImpl`、`ModuleGateInterceptor`、`ModuleEndpointRegistry`、`ModuleSwitchService`、`ModuleCatalogService` |
+| `com.smartdock.shared.deployment` | `ruoyi-system` | 部署形态（`solo` / `shared` / `org`）与 owner：形态切换、回退检查、模块管理身份判据 | `DeploymentService`、`DeploymentModes`、`DeploymentController` |
+| `com.smartdock.shared.security` | `ruoyi-system` | 强制改密：标记读取、硬闸拦截、放行清单与异常渲染 | `PwdChangeRequiredInterceptor`、`PwdChangeRequiredPaths`、`PwdChangeFlagService` |
+| `com.smartdock.shared.bootstrap` | `ruoyi-admin` | 首启建 owner：`/auth/bootstrap` 状态与创建，口令只从环境变量读 | `BootstrapController`、`BootstrapService`、`BootstrapTokens` |
+| `com.smartdock.market` | `ruoyi-system` | 扩展市场：目录 / 详情 / 安装 / 启停 / 更新 / 卸载 / 来源管理，清单校验与统一响应 | `ExtensionMarketController`、`ExtensionMarketService`、`ExtensionManifestValidator`、`ThemeExtensionHandler` |
+| `com.smartdock.assistant.market` | `ruoyi-assistant` | 市场里技能包与连接器两类扩展的落库处理器 | `SkillPackExtensionHandler`、`ConnectorExtensionHandler` |
+
+> 模块闸与开关的判定口径见 [设计取舍](design-decisions.md) 第 26 条；三种部署形态与两个产品见第 27 条；首装建 owner 见第 28 条；扩展市场只发清单不带凭据见第 29 条；Solo / Shared 的敏感写接口只认 owner 见第 30 条。
+>
+> 官方扩展清单的灌种在 `ruoyi-admin` 的 `com.smartdock.market.support.ExtensionCatalogSeeder`，清单文件是 `backend/ruoyi-admin/src/main/resources/market/official-catalog.json`。
 
 ## 6. 前端契约层
 
@@ -140,4 +159,4 @@ core 层内统一解包，页面只消费业务形状。
 - 微核心状态机/三方鉴权：`ruoyi-mission` 模块测试
 - 引擎评分/重算：`ruoyi-profile-engine`
 - 适配器桥接（租户穿越/幂等）：`ruoyi-admin/src/test/.../adapter`
-- 前端：vitest 34 个测试文件、275 条用例（AGUI 帧解析/助手状态迁移/令牌门禁等；没有 jsdom 组件挂载测试，也没有 E2E）
+- 前端：vitest 122 个测试文件（AGUI 帧解析/助手状态迁移/令牌门禁等；`environment` 仍是 `node`，没有 jsdom 组件挂载测试，也没有 E2E）；用例数以当次 `npm test` 输出为准

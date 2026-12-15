@@ -5,6 +5,9 @@ import com.smartdock.profile.engine.ProfileEngineConfigService;
 import com.smartdock.profile.event.ProfileEventBo;
 import com.smartdock.profile.event.ProfileSources;
 import com.smartdock.profile.mapper.ProfileSubjectMapper;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.constant.Constants;
@@ -37,15 +40,21 @@ public class ProfileSelfMonitorListener {
     private final ProfileEventPublisher eventPublisher;
     private final ProfileEngineConfigService configService;
     private final ProfileSubjectMapper subjectMapper;
+    private final ModuleGate moduleGate;
 
     @Order(Ordered.LOWEST_PRECEDENCE)
     @EventListener
+    @ModuleEntry(ModuleKeys.PROFILE)
     public void onLogin(LogininforEvent event) {
         try {
             if (event == null || !Constants.LOGIN_SUCCESS.equals(event.getStatus())) {
                 return;
             }
             if (StringUtils.isBlank(event.getTenantId()) || StringUtils.isBlank(event.getUsername())) {
+                return;
+            }
+            if (!moduleGate.isEnabled(event.getTenantId(), ModuleKeys.PROFILE)) {
+                log.info("[MODULE_SKIP] self-monitor login skipped tenant={} module=profile", event.getTenantId());
                 return;
             }
             String userName = event.getUsername().trim();

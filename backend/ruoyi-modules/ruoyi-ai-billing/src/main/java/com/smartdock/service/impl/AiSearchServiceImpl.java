@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.service.PermissionService;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.springframework.stereotype.Service;
@@ -46,6 +47,8 @@ public class AiSearchServiceImpl implements IAiSearchService {
 
     /** 搜索钥匙池（多把轮询 + 冷却 + 零余额跳过；Q3=1）。@Nullable 便于纯单测不启 Spring */
     private final SearchKeyPool searchKeyPool;
+    /** 平台管理员统一判据（账号 1 / 部署 owner / Org platform_admin） */
+    private final PermissionService permissionService;
 
     @Override
     public List<AiSearchServiceVo> list(String tenantId) {
@@ -128,7 +131,7 @@ public class AiSearchServiceImpl implements IAiSearchService {
             }
             // 更新：key 留空=不改（与钥匙管理的「留空不覆盖」同口径）
             // 越权守卫：id 命中别的租户的行时不许改（超管可跨租户，与 requireOwned 同口径）
-            if (!existing.getTenantId().equals(tenantId) && !LoginHelper.isSuperAdmin()) {
+            if (!existing.getTenantId().equals(tenantId) && !permissionService.isPlatformAdmin(LoginHelper.getUserId())) {
                 throw new ServiceException("无权操作其他租户的搜索服务", 403);
             }
             existing.setLabel(bo.getLabel());
@@ -364,7 +367,7 @@ public class AiSearchServiceImpl implements IAiSearchService {
         if (row == null || !"0".equals(row.getDelFlag())) {
             throw new ServiceException("搜索服务行不存在或已删除", 404);
         }
-        if (!LoginHelper.isSuperAdmin() && !row.getTenantId().equals(tenantId)) {
+        if (!permissionService.isPlatformAdmin(LoginHelper.getUserId()) && !row.getTenantId().equals(tenantId)) {
             throw new ServiceException("无权操作其他租户的搜索服务", 403);
         }
         return row;

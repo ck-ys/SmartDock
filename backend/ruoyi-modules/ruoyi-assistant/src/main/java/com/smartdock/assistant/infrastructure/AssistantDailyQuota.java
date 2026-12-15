@@ -2,6 +2,7 @@ package com.smartdock.assistant.infrastructure;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.smartdock.aibilling.service.BillingGate;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.redis.utils.RedisUtils;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -62,6 +63,9 @@ public class AssistantDailyQuota {
     /** 预算真值源查询（ledger 直查，见 checkBudget javadoc） */
     private final JdbcTemplate jdbcTemplate;
 
+    /** 计费模块闸：关着时限额明确旁路（plan §3.4.4——这不是「读失败」，是口限额不生效） */
+    private final BillingGate billingGate;
+
     /** 今日已用回合数（status 端点展示用；Redis 故障=0 只读降级） */
     public long turnsUsed(String tenantId, Long userId) {
         try {
@@ -90,7 +94,13 @@ public class AssistantDailyQuota {
     public void tryTurn(String tenantId, Long userId, int limit) {
         if (limit <= 0) {
             // 0=租户侧急停（区别于平台急停 sys_config）：当日全部拒绝
+            // （急停是管理员显式动作，不属于计费限额——计费关也照拦）
             throw new ServiceException("管理员已临时停用 AI 助手对话，请联系管理员", 503);
+        }
+        if (!billingGate.isOpen(tenantId)) {
+            // 计费模块关闭 = 租户自带 Key，平台不承担费用：日回合上限明确旁路（plan §3.4.4「不限额」）
+            log.info("[BILLING_BYPASS] tenant={} user={} scene=daily_round reason=module_disabled", tenantId, userId);
+            return;
         }
         String key = trendKey(tenantId, userId);
         Long ok;
@@ -153,6 +163,11 @@ public class AssistantDailyQuota {
      * 省掉每回合的全表 SUM；预算打满后每 30s 复核一次，充值即自然恢复。</p>
      */
     public void checkBudget(String tenantId, BigDecimal dailyBudget) {
+        if (!billingGate.isOpen(tenantId)) {
+            // 计费模块关闭 = 租户自带 Key、平台不承担费用：日预算明确旁路，用量照记（PAUSED）
+            log.info("[BILLING_BYPASS] tenant={} scene=daily_budget reason=module_disabled", tenantId);
+            return;
+        }
         if (dailyBudget == null || dailyBudget.compareTo(BigDecimal.ZERO) <= 0) {
             return;
         }
@@ -238,6 +253,12 @@ public class AssistantDailyQuota {
      * @param scene 用于告警区分「进门」还是「调模型前」
      */
     public void checkPersonalCredits(String tenantId, Long userId, int limit, String scene) {
+        if (!billingGate.isOpen(tenantId)) {
+            // 计费模块关闭：个人积分上限读的是积分账本，关闭期间没有新行——限额明确旁路
+            log.info("[BILLING_BYPASS] tenant={} user={} scene={} reason=module_disabled",
+                tenantId, userId, scene);
+            return;
+        }
         if (limit <= 0) {
             return;
         }

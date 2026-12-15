@@ -15,7 +15,6 @@
  */
 import { reactive } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { readWebOn } from './webOnState';
 import { readSkillId } from './skillState';
 import { autoResolveAllowed } from './hitlAuto';
 import { getAgentPrefs, lastUseKey } from './prefsStore';
@@ -61,6 +60,30 @@ export const ASSISTANT_ISSUE_COPY: Record<string, { text: string; action: 'retry
   auth: { text: '模型的钥匙无效或已过期', action: 'admin' },
   other: { text: '这次没有返回内容，原因未识别', action: 'retry' }
 };
+
+/**
+ * Q7-B：429 不全是限流。后端每日额度 / 企业预算 / 个人积分 / 管理员暂停也回 429，
+ * 但它们是不同的人话与下一步（没有 Retry-After、不能倒计时重试）；只有真正的限流
+ * 或服务商频率上限才走等待横幅。判定顺序：先排除前置拦截原文，再认限流语义。
+ */
+export function isRateLimitError(
+  msg: string | undefined,
+  code: string | undefined,
+  status?: number | string
+): boolean {
+  const c = String(code ?? '');
+  const text = msg || '';
+  if (c === 'rate') {
+    return true;
+  }
+  if (/管理员已暂停|今日对话额度已用完|预算已用完|个人积分|积分不足|余额不足/.test(text)) {
+    return false;
+  }
+  if (/限流|太频繁|too many requests|rate ?limit|请求频率/i.test(text)) {
+    return true;
+  }
+  return c === '429' || String(status ?? '') === '429';
+}
 
 /** 计划停靠区「开始执行」发的固定文案（后端只认 planDecision+planId，文案给人看） */
 export const PLAN_CONFIRM_TEXT = '按刚才的计划开始执行';
@@ -259,6 +282,10 @@ export interface AssistantTurn {
   retryDepth?: number;
   /** 已自动重试过（防同一轮重复调度） */
   autoRetried?: boolean;
+  /** Q7-B：429 限流——Retry-After 倒计时截止时刻（毫秒）；倒计时结束前禁用重试，且不自动重发 */
+  retryAfterAt?: number;
+  /** Q7-B：是否真·限流（与每日额度/管理员暂停/个人积分等 429 前置拦截区分） */
+  rateLimited?: boolean;
   /** 本轮 runId（排错/续看用；自动重试会换新 runId，靠 resumeRound 防重复落用户消息） */
   runId?: string;
   /** 2026-11-11 拍板 Q3-2：「这轮为什么没回答」原因码（empty/rate/quota/timeout/auth/other）；
@@ -490,6 +517,8 @@ function emptyTurn(question: string): AssistantTurn {
     errorMsg: '',
     errorCode: '',
     errorDetail: '',
+    rateLimited: false,
+    retryAfterAt: undefined,
     costYuan: null,
     tokens: null,
     costSource: '',
@@ -1327,11 +1356,22 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         }
         ensureTypingLoop();
       },
-      onRunError: (msg, code) => {
+      onRunError: (msg, code, meta) => {
+        const codeStr0 = String(code ?? '');
+        const isRate = isRateLimitError(msg, code, meta?.status);
         // 二站 T4：契约错误=thread 悬挂 interrupt 未被 resume 覆盖（后端入口自动解锁的
         // 残余窗口，预期极少）——按结构化 code 精确识别（T0 实测帧字段），禁止文本匹配；
         // 人话指路「再发一遍」（拍板 Q3=A），重发时后端自动解锁接管
-        if (code === 'AGUI_INTERRUPT_CONTRACT_ERROR') {
+        if (isRate) {
+          // Q7-B：限流独立收口——解析 Retry-After（无头按 60 秒），不倒计时自动重发，
+          // 倒计时结束由用户主动点重试；避免撞 429 继续烧配额
+          const waitSec = Math.max(1, Math.min(3600, Math.round(meta?.retryAfter ?? 60)));
+          turn.retryAfterAt = Date.now() + waitSec * 1000;
+          turn.rateLimited = true;
+          turn.errorMsg = ASSISTANT_ISSUE_COPY.rate.text;
+          turn.errorDetail = msg || '';
+          toast(ASSISTANT_ISSUE_COPY.rate.text, 'err');
+        } else if (codeStr0 === 'AGUI_INTERRUPT_CONTRACT_ERROR') {
           toast('上一次的确认已失效，再发一遍就好', 'err');
           turn.errorMsg = '上一次的确认已失效，再发一遍就好';
           // H3：契约失效=服务端已不认旧卡，本轮之外挂着的 pending 卡一并收掉（含 resume 轮
@@ -1352,9 +1392,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           turn.errorMsg = h.chat;
           turn.errorDetail = h.detail;
         }
-        turn.errorCode = code || '';
-        turn.phase = 'error';
-        // G6（2026-12-01 查漏板）：计划确认随这条消息上行。服务端没收到时卡片不能停在「已确认」。
+        turn.errorCode = isRate ? '429' : code || '';
+        turn.phase = 'error';        // G6（2026-12-01 查漏板）：计划确认随这条消息上行。服务端没收到时卡片不能停在「已确认」。
         // 2026-12-02 多审回修：
         // ① 旧回合的晚归错误不得把决策挂回已切走的新会话（代数不符直接不碰共享决策位）；
         // ② 数字 code 只证明「本次没进 resolver」，不证明「计划状态没变」（取消端点/另一标签页
@@ -1369,11 +1408,12 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         // AU-23: 错误轮同样收尾——否则打字机光标永久闪烁、部分文本永不渲染 md、ticker 不停
         turn.streamDone = true;
         ensureTypingLoop();
-        // 常规 · 失败自动重试（最多 1 次）：契约/暂停/鉴权类不重试，避免把不可恢复错误再打一遍
+        // 常规 · 失败自动重试（最多 1 次）：契约/暂停/鉴权/限流类不重试，避免把不可恢复错误再打一遍
         const retryable =
+          !isRate &&
           code !== 'AGUI_INTERRUPT_CONTRACT_ERROR' &&
           !(msg && msg.startsWith('Agent is paused for human-in-the-loop')) &&
-          !['401', '403', '409'].includes(String(code || ''));
+          !['401', '403', '409', '429'].includes(String(code || ''));
         if (prefs.autoRetry && retryable && (turn.retryDepth ?? 0) < 1 && turn.retryPayload && !turn.autoRetried) {
           const payload = turn.retryPayload;
           turn.autoRetried = true;
@@ -1489,19 +1529,11 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   }
 
   /**
-   * 联网开关单一真源注入——Composer 开关行写
-   * assistant:webOn:{userId}:{threadId}（webOnState 模块），快捷提问/须知门放行/
-   * 队列补发等内部路径不走 Composer，统一在 runTurn 出口注入（currentModelPin 同坑同修）。
-   *
-   * 题10 案1（2026-10-31）：默认自动（模型判断搜不搜），只有用户显式停用才是 false；
-   * 无 persistKey 也用默认 true——「有开关才联网」的旧口径已废。
+   * Q5-B：联网搜索入口已从聊天框移除（由模型/提示词自动触发），前端不再提供停用开关。
+   * 旧 localStorage 里残留的 assistant:webOn:*='0' 不再生效——否则用户被历史停用态锁死且无入口恢复。
    */
   function currentWebOn(): boolean {
-    if (!persistKey) {
-      return true;
-    }
-    const uid = persistKey.split(':').pop() ?? '';
-    return readWebOn(uid, state.threadId, localStorage);
+    return true;
   }
 
   /**

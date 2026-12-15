@@ -62,10 +62,12 @@ class AssistantAutomationServiceUnitTest {
         mock(com.smartdock.mapper.AiCreditLedgerMapper.class);
     private final com.smartdock.mapper.TenantWalletLedgerMapper walletLedgerMapper =
         mock(com.smartdock.mapper.TenantWalletLedgerMapper.class);
+    private final AutomationModuleGuard moduleGuard = mock(AutomationModuleGuard.class);
 
     private AssistantAutomationService svc() {
         return new AssistantAutomationService(automationMapper, runMapper, tenantConfig, runner,
-            notifier, failurePolicy, budgetGuard, userService, creditLedgerMapper, walletLedgerMapper);
+            notifier, failurePolicy, budgetGuard, userService, creditLedgerMapper, walletLedgerMapper,
+            moduleGuard);
     }
 
     // ══════════════════════════════════════════════════════════════════
@@ -300,9 +302,122 @@ class AssistantAutomationServiceUnitTest {
     }
 
     // ══════════════════════════════════════════════════════════════════
-    // ⑤ 悬挂收口
+    // ④b 模块关闭暂停 / 恢复（平台转向 B2）
     // ══════════════════════════════════════════════════════════════════
 
+    @Test
+    void 认领_引用模块关闭则暂停一次不执行不计失败() {
+        LocalDateTime now = LocalDateTime.now(AssistantAutomationService.ZONE);
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("mission");
+        a.setNextRunAt(now.minus(Duration.ofMinutes(10)));
+        when(automationMapper.claimDue(any(), eq(50))).thenReturn(List.of(a));
+        when(moduleGuard.firstClosedModule(TENANT, "mission")).thenReturn("mission");
+        when(automationMapper.markPaused(eq(TENANT), eq(1L), eq("mission"), any())).thenReturn(1);
+
+        assertTrue(svc().claimDue().isEmpty(), "模块关着不许执行");
+
+        verify(automationMapper).markPaused(eq(TENANT), eq(1L), eq("mission"), any());
+        verify(notifier).modulePaused(a, "mission");
+        verify(runMapper, never()).insertIgnore(any(AutomationRun.class));
+        verify(failurePolicy, never()).record(anyString(), anyLong());
+    }
+
+    @Test
+    void 认领_已暂停的行条件更新返回0时不再重复通知() {
+        LocalDateTime now = LocalDateTime.now(AssistantAutomationService.ZONE);
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("profile,mission");
+        a.setNextRunAt(now.minus(Duration.ofMinutes(10)));
+        when(automationMapper.claimDue(any(), eq(50))).thenReturn(List.of(a));
+        when(moduleGuard.firstClosedModule(TENANT, "profile,mission")).thenReturn("profile");
+        // 另一个实例/上一轮已写过 paused_by_module
+        when(automationMapper.markPaused(eq(TENANT), eq(1L), eq("profile"), any())).thenReturn(0);
+
+        assertTrue(svc().claimDue().isEmpty());
+        verify(notifier, never()).modulePaused(any(), anyString());
+        verify(runMapper, never()).insertIgnore(any(AutomationRun.class));
+    }
+
+    @Test
+    void 恢复_引用模块全开则清暂停并通知且不碰enabled() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("mission");
+        a.setPausedByModule("mission");
+        when(automationMapper.selectPaused()).thenReturn(List.of(a));
+        when(moduleGuard.firstClosedModule(TENANT, "mission")).thenReturn(null);
+        when(automationMapper.clearPaused(eq(TENANT), eq(1L), any())).thenReturn(1);
+
+        assertEquals(1, svc().resumeModules());
+
+        verify(automationMapper).clearPaused(eq(TENANT), eq(1L), any());
+        verify(notifier).moduleResumed(a, "mission");
+        verify(automationMapper, never()).toggleOwn(anyString(), anyLong(), anyLong(), anyString(), any());
+        assertEquals("1", a.getEnabled(), "恢复只清暂停，不改用户原来的开关");
+    }
+
+    @Test
+    void 恢复_仍有模块关着则继续暂停() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("profile,mission");
+        a.setPausedByModule("mission");
+        when(automationMapper.selectPaused()).thenReturn(List.of(a));
+        when(moduleGuard.firstClosedModule(TENANT, "profile,mission")).thenReturn("profile");
+
+        assertEquals(0, svc().resumeModules());
+        verify(automationMapper, never()).clearPaused(anyString(), anyLong(), any());
+        verify(notifier, never()).moduleResumed(any(), anyString());
+    }
+
+    @Test
+    void 立即运行_因模块暂停时报可读错误且不插运行记录() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("mission");
+        a.setPausedByModule("mission");
+        when(automationMapper.selectOne(TENANT, 1L)).thenReturn(a);
+        when(moduleGuard.firstClosedModule(TENANT, "mission")).thenReturn("mission");
+
+        ServiceException ex = assertThrows(ServiceException.class, () -> svc().runNow(TENANT, USER, 1L));
+        assertEquals(Integer.valueOf(400), ex.getCode(), "不许 500");
+        assertTrue(ex.getMessage().contains("任务"), "文案要说清是哪个模块关了");
+        assertTrue(ex.getMessage().contains("已暂停"), "文案要说清当前状态");
+        verify(runMapper, never()).insertIgnore(any(AutomationRun.class));
+        verify(runner, never()).submit(anyString(), anyLong());
+    }
+
+    @Test
+    void 立即运行_引用模块已关但尚未被扫描标暂停时先标暂停再拒绝() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("profile");
+        when(automationMapper.selectOne(TENANT, 1L)).thenReturn(a);
+        when(moduleGuard.firstClosedModule(TENANT, "profile")).thenReturn("profile");
+        when(automationMapper.markPaused(eq(TENANT), eq(1L), eq("profile"), any())).thenReturn(1);
+
+        assertThrows(ServiceException.class, () -> svc().runNow(TENANT, USER, 1L));
+
+        verify(automationMapper).markPaused(eq(TENANT), eq(1L), eq("profile"), any());
+        verify(notifier).modulePaused(a, "profile");
+        verify(runMapper, never()).insertIgnore(any(AutomationRun.class));
+    }
+
+    @Test
+    void 列表_透出usedModules与pausedByModule() {
+        Automation a = auto(1L, USER, "0");
+        a.setUsedModules("profile,mission");
+        a.setPausedByModule("mission");
+        when(automationMapper.selectBuiltin(TENANT)).thenReturn(auto(9L, 0L, "1"));
+        when(automationMapper.selectVisible(TENANT, USER, "ALL")).thenReturn(List.of(a));
+        when(runMapper.countByAutomation(TENANT, 1L)).thenReturn(0);
+        when(runMapper.countSuccess(TENANT, 1L)).thenReturn(0);
+
+        AutomationVo vo = svc().list(TENANT, USER, "ALL", false).get(0);
+        assertEquals(List.of("profile", "mission"), vo.getUsedModules());
+        assertEquals("mission", vo.getPausedByModule());
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // ⑤ 悬挂收口
+    // ══════════════════════════════════════════════════════════════════
     @Test
     void 悬挂收口_迁移成功才计失败并通知_已终态行跳过() {
         AutomationRun stale = new AutomationRun();

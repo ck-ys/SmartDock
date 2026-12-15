@@ -7,6 +7,8 @@ import com.smartdock.profile.event.ProfileEventBo;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.dromara.common.core.utils.SpringUtils;
 import com.smartdock.profile.mapper.ProfileSubjectMapper;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.dromara.common.core.constant.Constants;
 import org.dromara.common.log.event.LogininforEvent;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -24,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -41,6 +44,7 @@ class ProfileSelfMonitorListenerTest {
     private ProfileEventPublisher eventPublisher;
     private ProfileEngineConfigService configService;
     private ProfileSubjectMapper subjectMapper;
+    private ModuleGate moduleGate;
     private ProfileSelfMonitorListener listener;
 
     @BeforeAll
@@ -62,7 +66,9 @@ class ProfileSelfMonitorListenerTest {
         eventPublisher = Mockito.mock(ProfileEventPublisher.class);
         configService = Mockito.mock(ProfileEngineConfigService.class);
         subjectMapper = Mockito.mock(ProfileSubjectMapper.class);
-        listener = new ProfileSelfMonitorListener(eventPublisher, configService, subjectMapper);
+        moduleGate = Mockito.mock(ModuleGate.class);
+        Mockito.when(moduleGate.isEnabled(anyString(), eq(ModuleKeys.PROFILE))).thenReturn(true);
+        listener = new ProfileSelfMonitorListener(eventPublisher, configService, subjectMapper, moduleGate);
         TenantHelper.setDynamic("000000");
         selfMonitorEnabled("1");
     }

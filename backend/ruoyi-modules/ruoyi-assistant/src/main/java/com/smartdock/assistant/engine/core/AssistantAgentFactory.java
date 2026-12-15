@@ -36,6 +36,7 @@ import com.smartdock.assistant.engine.workspace.WorkspaceFile;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
+import com.smartdock.shared.module.domain.ModuleGate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -129,6 +130,8 @@ public class AssistantAgentFactory {
     private final com.smartdock.assistant.engine.core.AssistantAskUserBridge askUserBridge;
     /** 压缩工作区(批17 Q2: 中间件卸载归档用, AssistantWorkspaceConfig 装配) */
     private final io.agentscope.harness.agent.workspace.WorkspaceManager workspaceManager;
+    /** 平台转向（2026-12-14）：模块版本进装配指纹——开关一次，旧会话下一请求即重建 */
+    private final ModuleGate moduleGate;
 
     /**
      * 按显式登录用户建 agent（单测/内部调用入口，不依赖请求线程上下文）。
@@ -205,11 +208,15 @@ public class AssistantAgentFactory {
             assistantConfigService.effective(user.getTenantId());
         // G1 遗留#3：租户装配面指纹（toolGate/memory/compaction）入链——改工具开关后
         // 该租户全部缓存会话下一请求即失效重建，不再吃 60 分钟会话超时
+        // 平台转向（2026-12-14）：+ 模块版本——五个模块任一开关都会改变工具面，旧会话必须重建
+        long moduleVersion = moduleVersion(user.getTenantId());
         com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.markConfigBuilt(aguiThreadId,
             com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.assemblyFingerprint(tenantCfg,
                 AssistantCompactionPolicy.deriveTriggerTokens(cfg.getContextWindow(), cfg.getMaxTokens()),
                 webSearchOn && com.smartdock.assistant.engine.tools.WebSearchTools
-                    .hasUsableTenantKey(configService, user.getTenantId())));
+                    .hasUsableTenantKey(configService, user.getTenantId()),
+                moduleVersion));
+        AssistantModelChoiceHolder.markModuleVersion(aguiThreadId, moduleVersion);
         boolean memoryOn = "1".equals(tenantCfg.memoryEnabled());
         // AU-03(Q3=C)→批2 双层档位: 最内层套思考档装饰器——按会话读 thinkTier 经能力目录
         // 翻译原生参数(TIERS→reasoning_effort / SWITCH→thinking.type)；装配期解析能力一次注入。
@@ -544,6 +551,20 @@ public class AssistantAgentFactory {
      *  （写文件批 2026-12-04：写工具与读工具、文件接口必须同一套净化口径——两套迟早漂移） */
     private static String safeSegment(String raw) {
         return WorkspacePaths.safeSegment(raw);
+    }
+
+    /**
+     * 模块版本（装配指纹段）：读不出来按 -1 记并 warn——指纹变化会触发一次重建，
+     * 工具面本身由 {@link ProviderToolRegistry} / {@link BizToolAgentAdapter} 的模块闸 fail-closed 兜住。
+     */
+    private long moduleVersion(String tenantId) {
+        try {
+            return moduleGate.version(tenantId);
+        } catch (Exception e) {
+            log.warn("[AgentFactory] 模块状态版本读取失败，装配指纹按 -1 处理 tenant={}: {}",
+                tenantId, e.getMessage());
+            return -1L;
+        }
     }
 
     /**

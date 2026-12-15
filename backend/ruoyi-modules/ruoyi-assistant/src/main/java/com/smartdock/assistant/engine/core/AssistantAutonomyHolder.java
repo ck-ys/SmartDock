@@ -84,6 +84,9 @@ public final class AssistantAutonomyHolder {
 
         void approve(String threadId, String toolName);
 
+        /** 作废本会话全部「已批准」并自增代次（模块状态 / 工具面变化时调用） */
+        void invalidateApprovals(String threadId);
+
         void markRuleInstallPending(String threadId);
 
         boolean consumeRuleInstallPending(String threadId);
@@ -184,6 +187,32 @@ public final class AssistantAutonomyHolder {
         }
         Set<String> set = APPROVED.get(threadId);
         return set != null && set.contains(toolName);
+    }
+
+    /**
+     * 作废本会话全部「已批准」并自增批准代次（平台转向 2026-12-14，计划 §3.4.3「批准代次失效」）。
+     *
+     * <p>模块状态变化（任一模块开/关）后调用：旧的「本会话始终允许」不再跨过一次开关继续生效，
+     * 重开模块也要重新确认一次。代次变化同时让 {@link #needsRebuild} 为真，下一次请求重建
+     * 缓存 agent 并按新工具面重算权限规则。</p>
+     */
+    public static void invalidateApprovals(String threadId) {
+        if (threadId == null || threadId.isBlank()) {
+            return;
+        }
+        evictIfCrowded();
+        APPROVED.remove(threadId);
+        APPROVED_GEN.merge(threadId, 1, Integer::sum);
+        SharedBackend backend = shared();
+        if (backend != null) {
+            try {
+                backend.invalidateApprovals(threadId);
+            } catch (Exception e) {
+                // 共享作废失败：本机已作废；redis 模式下次读共享批准可能又问一次，但不 fail-open
+                org.slf4j.LoggerFactory.getLogger(AssistantAutonomyHolder.class)
+                    .warn("[autonomy] 共享批准作废失败 thread={}: {}", threadId, e.getMessage());
+            }
+        }
     }
 
     /**

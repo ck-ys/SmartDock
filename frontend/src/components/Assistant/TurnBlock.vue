@@ -17,13 +17,6 @@
       <IconSpan v-else-if="emptyFail" name="circle-x" cls="fail-ic" />
       <IconSpan v-else-if="turn.phase === 'stopped'" name="square" />
       <IconSpan v-else-if="turn.phase !== 'waiting'" name="check-circle" cls="ok-ic" />
-      <!-- 原型 ts-ics（L317-322）：acting 期文案左侧堆叠已调用工具图标，live 脉冲、完成清空 -->
-      <span v-if="live && turn.toolCalls > 0" class="ts-ics" :class="{ live: turn.phase === 'acting' }">
-        <IconSpan v-for="icn in toolIcons" :key="icn" :name="icn" />
-      </span>
-      <!-- Q16 状态词不再走 <Transition mode="out-in">：out-in 要先等旧词 180ms 退场再让新词进场，
-           阶段切换（思考→执行→撰写）时胶囊里会出现约 180ms 的「只剩 · N 秒」空档。
-           直接换文本，字永远在。 -->
       <span v-if="turn.phase === 'waiting'" :key="statText" class="ts-w8" v-html="emoToSvgHtml(statText)"></span>
       <span
         v-else
@@ -34,7 +27,7 @@
       ></span>
       <span v-if="failCount > 0" class="ts-f"><IconSpan name="ban" :size="12" /> ×{{ failCount }}</span>
       <span v-if="turn.toolCalls > 0 && live" class="ts-x">×{{ turn.toolCalls }}</span>
-      <span v-if="durText" class="ts-d">· {{ durText }}</span>
+      <span v-if="durText" class="ts-d">{{ durText }}</span>
       <span class="ts-fold"><IconSpan name="chevron-down" :size="12" /></span>
     </button>
 
@@ -49,9 +42,22 @@
          R3(2026-10-10 拍板A)：思考分段与工具行按事件到达序交错成统一时间线（ZCode 同构）——
          思考段就位在它发生的时刻（think①→工具①→think②），不再全文拼成一坨置顶；
          旧数据（thinkSegs 空/thinkText 有值、回放 steps 无 seq）兜底=合成单段置顶=旧行为 -->
+    <!-- Q6-B：统计行（铅笔图标=有文件修改；没有数据不显示）；折叠时也保留摘要行 -->
+    <button
+      v-if="procStats.hasData"
+      type="button"
+      class="proc-stats"
+      :title="folded ? '展开过程明细' : '收起过程明细'"
+      @click="toggleFold"
+    >
+      <IconSpan :name="procStats.hasEdit ? 'pencil' : 'terminal'" :size="14" />
+      <span>{{ procStatsText }}</span>
+      <IconSpan class="ps-fold" :name="folded ? 'chevron-down' : 'chevron-up'" :size="12" />
+    </button>
     <!-- 题7 甲（2026-11-06）：折叠/展开 300ms 高度过渡（grid 0fr↔1fr，内容保持挂载——
          v-show 的 display:none 没法做高度动画，且卸载会丢内部滚动位置） -->
     <div class="proc-wrap" :class="{ open: !folded, animating: foldAnimating }">
+    <div class="proc-clip">
     <div class="proc" :class="{ 'proc-empty': !timeline.length }">
       <template v-for="it in timeline" :key="it.kind === 'think' ? 'th-' + it.seg.id : it.step.id">
         <button
@@ -74,7 +80,6 @@
             @keydown.enter="onSegToggle(it.seg)"
             @keydown.space.prevent="onSegToggle(it.seg)"
           >
-            <span class="tk-i"><IconSpan name="brain" :size="14" /></span>
             <span class="tk-t" :class="{ run: !it.seg.done, cut: segCut(it.seg) }">{{ segLabel(it.seg) }}</span>
             <!-- Q16：右侧一组（剩余量提示 + 开合箭头）整体靠右，箭头不再被提示挤走 -->
             <span class="tk-r">
@@ -167,32 +172,46 @@
             @click="toggleStep(it.step.id)"
             @keydown.enter="toggleStep(it.step.id)"
           >
-            <IconSpan v-if="it.step.status === 'run'" name="loader-circle" cls="spin mini" :size="16" />
-            <IconSpan v-else-if="it.step.status === 'ok'" name="check-circle" cls="ok-ic" :size="16" />
-            <IconSpan v-else name="circle-x" cls="fail-ic" :size="16" />
-            <span v-if="toolCategory(it.step.name) !== 'other'" class="s-cat">{{ categoryLabel(toolCategory(it.step.name)) }}</span>
-            <span class="s-verb">{{ it.step.name === 'ask_user' ? '已询问' : it.step.verb }}</span>
-            <span v-if="it.step.name === 'ask_user' && askedCount(it.step)" class="s-dur">· {{ askedCount(it.step) }} 个问题</span>
-            <span v-if="stepDur(it.step)" class="s-dur">· {{ stepDur(it.step) }}</span>
-            <!-- TW-1 原型口径：失败词下划虚线=点击复制错误信息 -->
-            <span
-              v-if="it.step.status === 'err' && it.step.name === 'ask_user'"
-              class="failword"
-              :title="askFailReason(it.step) || '执行失败'"
-              @click.stop="copyAskFail(it.step)"
-              @keydown.enter.stop="copyAskFail(it.step)"
-              >执行失败</span
-            >
-            <span
-              v-if="it.step.status === 'err' && it.step.name !== 'ask_user'"
-              class="failword"
-              :title="stepErrReason(it.step)"
-              role="button"
-              tabindex="0"
-              @click.stop="copyFail(it.step)"
-              @keydown.enter.stop="copyFail(it.step)"
-              >失败</span
-            >
+            <template v-if="isFileRow(it.step)">
+              <IconSpan v-if="isFileWriteRow(it.step)" name="pencil" :size="14" />
+              <img class="ficon" :src="fileIconUrl(filePathOfStep(it.step))" alt="" aria-hidden="true" />
+              <span class="s-verb">{{ fileRowVerb(it.step) }}</span>
+              <span class="s-file">{{ leafName(filePathOfStep(it.step)) }}</span>
+              <span v-if="fileRowDiff(it.step)" class="s-diff">
+                <b class="add">+{{ fileRowDiff(it.step)?.added }}</b>
+                <b class="del">-{{ fileRowDiff(it.step)?.removed }}</b>
+              </span>
+              <span v-if="it.step.status === 'err'" class="failword" :title="stepErrReason(it.step)" role="button" tabindex="0" @click.stop="copyFail(it.step)" @keydown.enter.stop="copyFail(it.step)">失败</span>
+            </template>
+            <template v-else>
+              <IconSpan v-if="it.step.status === 'run'" name="loader-circle" cls="spin mini" :size="16" />
+              <IconSpan v-else-if="it.step.status === 'ok' && toolCategory(it.step.name) === 'exec'" name="terminal" :size="16" />
+              <IconSpan v-else-if="it.step.status === 'ok'" name="check-circle" cls="ok-ic" :size="16" />
+              <IconSpan v-else name="circle-x" cls="fail-ic" :size="16" />
+              <span v-if="toolCategory(it.step.name) !== 'other'" class="s-cat">{{ rowCategoryLabel(it.step) }}</span>
+              <span class="s-verb">{{ it.step.name === 'ask_user' ? '已询问' : it.step.verb }}</span>
+              <span v-if="it.step.name === 'ask_user' && askedCount(it.step)" class="s-dur">· {{ askedCount(it.step) }} 个问题</span>
+              <span v-if="stepDur(it.step)" class="s-dur">· {{ stepDur(it.step) }}</span>
+              <!-- TW-1 原型口径：失败词下划虚线=点击复制错误信息 -->
+              <span
+                v-if="it.step.status === 'err' && it.step.name === 'ask_user'"
+                class="failword"
+                :title="askFailReason(it.step) || '执行失败'"
+                @click.stop="copyAskFail(it.step)"
+                @keydown.enter.stop="copyAskFail(it.step)"
+                >执行失败</span
+              >
+              <span
+                v-if="it.step.status === 'err' && it.step.name !== 'ask_user'"
+                class="failword"
+                :title="stepErrReason(it.step)"
+                role="button"
+                tabindex="0"
+                @click.stop="copyFail(it.step)"
+                @keydown.enter.stop="copyFail(it.step)"
+                >失败</span
+              >
+            </template>
             <span v-if="it.step.status === 'err'" class="s-why" :title="stepErrReason(it.step)">{{
               shortErrReason(it.step)
             }}</span>
@@ -201,7 +220,7 @@
             /></span>
           </span>
           <!-- 题8：反问的原始参数不摆给用户看（ZCode 那行 <pre> 也是注释掉的）；要排错点详情/看返回 -->
-          <span v-if="it.step.argsText && it.step.name !== 'ask_user'" class="args">{{ shortArgs(it.step) }}</span>
+          <span v-if="it.step.argsText && it.step.name !== 'ask_user' && !isFileRow(it.step)" class="args"><template v-if="toolCategory(it.step.name) === 'exec'">$ </template>{{ shortArgs(it.step) }}</span>
           <!-- ckys3 题1 案1：慢工具执行中的真实进度小字（后端 tool_progress 帧；只报真实
                经过时间不编步骤；终态定格时该行随 status!=='run' 条件自然消失，不留残影） -->
           <div v-if="it.step.status === 'run' && it.step.progress" class="tprog">{{ it.step.progress }}</div>
@@ -235,6 +254,9 @@
           </template>
         </template>
       </template>
+    </div>
+      <!-- Q6-B：运行中过程区底部「工作中 N 分 N 秒」（沿用同一计时口径，不另起计时器） -->
+      <div v-if="live" class="proc-live">工作中 {{ durText }}</div>
     </div>
     </div>
 
@@ -437,7 +459,7 @@
          原来只写「卡住或中断」会在这种情形下误导；顺带指出去哪查余额/可用性 -->
     <!-- 2026-11-11 拍板 Q3-2/Q4-2：有原因码（服务端判因、刷新不丢）按码出人话+下一步；
          无码（拉取未到/历史旧行）回退通用文案。原文仅管理员可展开（Q2-2 脱敏后落库） -->
-    <div v-if="emptyFail" class="ecard">
+    <div v-if="emptyFail && !hideErrorCard" class="ecard">
       <!-- Q11（2026-11-25 钱包批=案1）：额度用尽三行说清三件事——原因 / 找谁 / 出路。
            原版只有一句「请联系管理员充值或换模型」，成员看完不知道该找谁、还能不能继续。 -->
       <div v-if="issueAction === 'quota'" class="ec-quota">
@@ -465,7 +487,7 @@
     <!-- 错误卡（AU-35 1008拍板A：挂起中断类=恢复优先双按钮——code+框架文案双保险判定，
          不再只匹配英文文案；「恢复挂起的确认」调 /hitl/pending 重建确认卡，会话不废）。
          2026-11-11：emptyFail（判因卡）接管时不叠旧错误文案——判因说得清就不重复报忧 -->
-    <div v-if="turn.errorMsg && !emptyFail" class="ecard">
+    <div v-if="turn.errorMsg && !emptyFail && !hideErrorCard" class="ecard">
       {{ turn.errorMsg }}
       <!-- 业务批(1015) Q9：人话化映射后的原始报错收进折叠——用户不慌，排错有现场 -->
       <details v-if="turn.errorDetail" class="ec-detail">
@@ -482,7 +504,7 @@
 
     <!-- 停止便条（v3.18⑤：继续说完=按原问题重新请求；Q10 预期管理：说明会整段重生成，不是接着写；
          Q1-1·35 文案：停止是「请求停下」，正在跑的脚本可能继续跑完，不再承诺立刻停） -->
-    <div v-if="turn.phase === 'stopped'" class="stop-note">
+    <div v-if="turn.phase === 'stopped' && !hideErrorCard" class="stop-note">
       已请求停止——正在跑的脚本可能继续跑完、结果稍后回；上面是已生成的部分。<button class="sn-go" @click="emit('resume')"><IconSpan name="play-circle" /> 继续说完</button
       ><span class="sn-hint">（按原问题重新生成完整回答，不是从断处接着写）</span>
     </div>
@@ -674,6 +696,7 @@ ${it.url}`"
       <span v-if="turn.memInjected" class="fua-mem" :title="`已参考你的 ${turn.memInjected.count} 条记忆，约 ${turn.memInjected.chars} 字（没命中时不显示）`"
         ><IconSpan name="brain" /> 参考 {{ turn.memInjected.count }} 条记忆 · 约 {{ turn.memInjected.chars }} 字</span
       >
+      <span v-if="turn.startedAt" class="fua-time" :title="new Date(turn.startedAt).toLocaleString()">{{ fmtTurnTime(turn.startedAt) }}</span>
     </div>
 
     <!-- Q11-3 表格放大：只读预览，Esc / 点遮罩关闭；内容与正文同一张表 -->
@@ -729,7 +752,7 @@ import DataCard from './DataCard.vue';
 import FormCard from './FormCard.vue';
 import TemplateCard from './TemplateCard.vue';
 import { formatBytes, extOf, fileBadge, isDocPath } from './fileCard';
-import { collectTurnFiles, DIFF_MAX_LINES, lineDiff, sumDiffs, toDiffView, type LineDiff, type TurnFileEntry } from './turnFiles';
+import { collectTurnFiles, DIFF_MAX_LINES, isDocToolboxReadAction, isTurnFileWriteStep, lineDiff, sumDiffs, toDiffView, type LineDiff, type TurnFileEntry } from './turnFiles';
 import type { WorkspaceFileVo } from '@/api/smartdock/assistant/workspaceFile';
 import { getWorkspaceFileContent, listWorkspaceFileVersions, restoreWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -743,6 +766,8 @@ import IconSpan from './IconSpan.vue';
 import TodoTrace from './TodoTrace.vue';
 import McpTrace from './McpTrace.vue';
 import { categoryLabel, categorySummary, toolCategory } from './trace';
+import { buildTurnStats, formatTurnStats, stepFilePath } from './turnStats';
+import { fileIconUrl, fileLeafName } from './fileIcon';
 import { ensureMcpCatalog, mcpServerOf } from './mcpCatalog';
 import { emoToSvgHtml } from './icons';
 import { turnStateWord } from './assistantCtx';
@@ -774,6 +799,8 @@ const props = withDefaults(
     autoLoadDiffs?: boolean;
     /** 这条会话有运行中的回合（HITL 续跑可能正在写同一文件）：回滚按钮先禁用，避免与进行中的写入抢 */
     threadBusy?: boolean;
+    /** Q7-B：错误/限流横幅已停在输入框上方，不再在消息流里重复铺一块错误卡 */
+    hideErrorCard?: boolean;
   }>(),
   { autoLoadDiffs: true, threadBusy: false }
 );
@@ -1724,7 +1751,7 @@ watch(() => filePanel.state.listLoaded, () => nextTick(syncFileRefs));
 
 /** 文件类工具的参数里 content/old_text 可能是几百 KB——摘要/原文区只给路径，别把正文铺出来 */
 function isFileWriteStep(step: AssistantStep): boolean {
-  return step.name === 'write_file' || step.name === 'edit_file';
+  return isTurnFileWriteStep(step);
 }
 
 function fileArgPath(argsText: string): string {
@@ -1734,6 +1761,41 @@ function fileArgPath(argsText: string): string {
   } catch {
     return '';
   }
+}
+
+/** Q6-B：文件类步骤（读取/写入/编辑）在过程区用 ZCode 原版文件图标 + 文件名 + 行差 */
+function isFileRow(step: AssistantStep): boolean {
+  return step.name === 'read_file' || isFileWriteStep(step) || isDocToolboxReadAction(step);
+}
+function isFileWriteRow(step: AssistantStep): boolean {
+  return isFileWriteStep(step);
+}
+function filePathOfStep(step: AssistantStep): string {
+  return stepFilePath(step);
+}
+function leafName(path: string): string {
+  return fileLeafName(path);
+}
+function fileRowVerb(step: AssistantStep): string {
+  if (step.name === 'read_file' || isDocToolboxReadAction(step)) {
+    return '读取';
+  }
+  return step.name === 'edit_file' ? '编辑' : '写入';
+}
+function fileRowDiff(step: AssistantStep): { added: number; removed: number } | null {
+  const p = stepFilePath(step);
+  const d = p ? tfDiffs[p] : undefined;
+  return d?.status === 'ok' && d.diff ? d.diff : null;
+}
+function rowCategoryLabel(step: AssistantStep): string {
+  return categoryLabel(toolCategory(step.name));
+}
+function fmtTurnTime(ms: number): string {
+  if (!ms) {
+    return '';
+  }
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 const mdEl = ref<HTMLElement | null>(null);
 /** 悬停来源 → 反过来高亮正文里所有同号 [n]（v-html 里的节点只能直接操作类名） */
@@ -2057,10 +2119,14 @@ function segLabel(seg: ThinkSeg): string {
     const ms =
       seg.durMs > 0 ? seg.durMs : seg.startedAt > 0 ? Date.now() - seg.startedAt : t.durMs > 0 ? Math.min(t.durMs, Date.now() - t.startedAt) : 0;
     const sec = Math.max(1, Math.round(ms / 1000));
-    return `思考 · ${sec} 秒`;
+    return `思考 持续了 ${sec} 秒`;
   }
   return '正在思考…';
 }
+
+/** Q6-B：过程区统计行（已查阅 N 项，已执行 N 命令，已修改 N 文件）；没有数据不渲染 */
+const procStats = computed(() => buildTurnStats(props.turn.steps));
+const procStatsText = computed(() => formatTurnStats(procStats.value));
 
 /** Q9 思考中断灰态（逐段判定：cut 类=去呼吸动画、灰字） */
 function segCut(seg: ThinkSeg): boolean {
@@ -2895,19 +2961,19 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   }
 }
 .tstat {
-  /* UI 专项批1（5.3fh 审查「全宽横条语义模糊像禁用 select」）：瘦身行内胶囊——
-     auto 宽随内容收窄，灰底浮于消息区，既是回合身份行（动词+耗时）也是折叠开关 */
-  display: inline-flex;
+  /* Q4-B（照 ZCode）：回合状态行=全宽底部分隔条（「已工作 3.2 秒」+ 折叠箭头），
+     不再做灰底胶囊；正文直接接在下面，不再套白卡片 */
+  display: flex;
   align-items: center;
   gap: 7px;
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
-  padding: 2px 8px 2px 7px;
-  margin-bottom: 8px;
-  border: 1px solid var(--dcs-border-color-lighter);
-  border-radius: 999px;
-  background: var(--el-bg-color);
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  padding: 4px 0 9px;
+  margin-bottom: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--dcs-border-color-lighter);
+  background: transparent;
+  box-shadow: none;
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -2915,21 +2981,27 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   color: var(--dcs-text-secondary);
   user-select: none;
   font-variant-numeric: tabular-nums;
-  align-self: flex-start;
+  align-self: stretch;
 
   &:hover {
     color: var(--dcs-text-regular);
-    border-color: var(--dcs-border-color-light);
+    border-bottom-color: var(--dcs-border-color);
   }
 
   .ts-fold {
     margin-left: auto;
     flex: none;
     color: var(--dcs-text-placeholder);
+    opacity: 0.55;
+    transition: opacity 0.15s;
 
     .iswap {
       transition: transform 0.15s;
     }
+  }
+  &:hover .ts-fold,
+  &:focus-visible .ts-fold {
+    opacity: 1;
   }
 
   /* Q1 甲（参数照 ZCode chat-loading.tsx / styles.css）：3×3 共 9 格，总 13px，
@@ -3033,14 +3105,13 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     color: var(--dcs-text-placeholder);
   }
 }
-/* 原型 L353：展开态长过程滚动时状态条钉顶——胶囊化后保留白底即可浮于灰消息区 */
+/* 展开态长过程滚动时状态条钉顶——Q4-B 全宽分隔条，白底盖住下面过程行 */
 .dcs-turn:not([data-folded='1']) .tstat {
   position: sticky;
   top: -6px;
   z-index: 6;
   background: var(--el-bg-color);
-  border-radius: 999px;
-  box-shadow: 0 1px 0 var(--dcs-border-color-lighter);
+  box-shadow: none;
 }
 /* 原型 L374：折叠时 chevron 旋 -90° 指右；UI 专项批1：展开态旋 180° 指上（暗示「点击收起」，
    视觉评审 ui3 实锤：展开仍朝下读作「还有下文」） */
@@ -3250,15 +3321,15 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     grid-template-rows: 1fr;
   }
   /* 收起时裁掉溢出才能让 0fr 真正变 0；展开态还原可见，别把内部滚动/吸附一起废掉 */
-  > .proc {
+  > .proc-clip {
     min-height: 0;
     overflow: hidden;
   }
-  &.open > .proc {
+  &.open > .proc-clip {
     overflow: visible;
   }
   /* 动画这 300ms 内一律裁掉：展开/收起的中间态不能让明细压到答案上（动画结束还原 visible） */
-  &.animating > .proc {
+  &.animating > .proc-clip {
     overflow: hidden;
   }
 }
@@ -3267,9 +3338,46 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     transition: none;
   }
 }
+/* Q6-B：过程区统计行（ZCode：已查阅 N 项，已执行 N 命令，已修改 N 文件） */
+.proc-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 0 7px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dcs-text-secondary);
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    color: var(--dcs-text-primary);
+  }
+  .ps-fold {
+    margin-left: auto;
+    color: var(--dcs-text-placeholder);
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  &:hover .ps-fold,
+  &:focus-visible .ps-fold {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .ps-fold {
+      opacity: 0.35;
+    }
+  }
+}
+/* Q6-B：透明过程区 + 1px 左导线（去掉原圆点时间线与白卡片） */
 .proc {
   position: relative;
-  padding-left: 14px;
+  margin-left: 4px;
+  padding-left: 12px;
+  border-left: 1px solid var(--dcs-border-color-lighter);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3277,7 +3385,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   &::after {
     content: '';
     border-top: 1px solid var(--dcs-border-color-lighter);
-    margin: 12px 0 0 -14px;
+    margin: 12px 0 0 -12px;
   }
   /* Q17：一条过程行都没有时不画收尾线——空窗期凭空一条横线更像「内容丢了」 */
   &.proc-empty::after {
@@ -3289,7 +3397,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     border: none;
     background: none;
     padding: 3px 6px;
-    margin-left: 14px;
+    margin-left: 0;
     font-size: 12px;
     color: var(--dcs-text-placeholder);
     cursor: pointer;
@@ -3300,36 +3408,12 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
       background: var(--el-fill-color-light);
     }
   }
-  .think::before,
-  .tool::before {
-    content: '';
-    position: absolute;
-    left: 1px;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--el-bg-color);
-    border: 1px solid var(--dcs-border-color);
-    margin-top: 6px;
-  }
-  .tool.st-run::before {
-    background: var(--el-color-primary);
-    border-color: var(--el-color-primary);
-    animation: dcs-pp 1s ease infinite;
-  }
-  .tool.st-ok::before {
-    background: #10b981;
-    border-color: #10b981;
-  }
-  .tool.st-err::before {
-    background: var(--dcs-color-danger);
-    border-color: var(--dcs-color-danger);
-  }
 }
-@keyframes dcs-pp {
-  50% {
-    box-shadow: 0 0 0 4px rgba(64, 158, 255, 0.12);
-  }
+.proc-live {
+  padding: 8px 0 0;
+  font-size: 12px;
+  color: var(--dcs-text-placeholder);
+  font-variant-numeric: tabular-nums;
 }
 .think {
   margin: 1px 0 7px;
@@ -3589,6 +3673,40 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   }
   .s-verb {
     font-weight: 500;
+  }
+  /* Q6-B：文件行（ZCode 原版 SVG 文件图标 + 文件名 + 行差） */
+  .ficon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    display: block;
+  }
+  .s-file {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--dcs-text-regular);
+    font-size: 13px;
+  }
+  .s-diff {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    flex: none;
+
+    .add {
+      color: #16a34a;
+      font-weight: 500;
+    }
+    .del {
+      color: var(--dcs-color-danger);
+      font-weight: 500;
+      margin-left: 2px;
+    }
   }
   /* Q10 失败原因：虚线下划线的「失败」后面跟一句真实原因，不静默变完成 */
   .s-why {
@@ -4547,9 +4665,10 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   color: var(--dcs-text-secondary, #909399);
 }
 .ecard {
-  border: 1px solid var(--dcs-color-danger-light-7, #fbc4c4);
-  background: var(--dcs-color-danger-light-9, #fef0f0);
-  color: var(--dcs-color-danger);
+  /* Q7-B：硬错误不再铺整块红底——中性底 + 0.5px 浅红边 + 中性正文，红色只留描边/图标 */
+  border: 0.5px solid var(--dcs-color-danger-light-5, #f89898);
+  background: var(--el-bg-color);
+  color: var(--dcs-text-regular);
   border-radius: 10px;
   padding: 9px 12px;
   font-size: 13px;
@@ -4665,6 +4784,13 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+.fua-time {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--dcs-text-placeholder);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
 }
 /* ckys3 解锁板题8：记忆已更新小卡（安静边框、淡底，不抢回答正文） */
 .memcard {

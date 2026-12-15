@@ -92,6 +92,8 @@ public class SysUserImportListener extends AnalysisEventListener<SysUserImportVo
                 ValidatorUtils.validate(user);
                 user.setPassword(password);
                 user.setCreateBy(operUserId);
+                // 平台转向 B5：管理员导入的新成员也要首次登录改密（种子脚本不走此导入通道）
+                user.setPwdChangeRequired(true);
                 userService.insertUser(user);
                 successNum++;
                 successMsg.append("<br/>").append(successNum).append("、账号 ").append(user.getUserName()).append(" 导入成功");

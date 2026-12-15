@@ -22,6 +22,23 @@ import { AGUI_EVENT, type AguiEventFrame, type AguiHandlers, type AguiRunInput }
 import { getToken } from '@/utils/auth';
 import { threadHeaders } from './threadHeaders';
 
+/** Q7-B：解析 Retry-After（秒数或 HTTP-date）→ 秒；解析不出返回 undefined */
+export function parseRetryAfter(response: Response): number | undefined {
+  const raw = response.headers.get('Retry-After');
+  if (!raw) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    return Math.max(0, Math.ceil(Number(trimmed)));
+  }
+  const at = Date.parse(trimmed);
+  if (!Number.isNaN(at)) {
+    return Math.max(0, Math.ceil((at - Date.now()) / 1000));
+  }
+  return undefined;
+}
+
 export interface AguiClientOptions {
   /** 完整端点；默认 import.meta.env.VITE_APP_BASE_API + '/agui/run/smartdock-assistant' */
   url?: string;
@@ -203,9 +220,13 @@ export function createAguiClient(options: AguiClientOptions = {}) {
         terminal = 'finished';
         h.onFinished?.(o);
       },
-      onRunError: (m, c) => {
+      onRunError: (m, c, meta) => {
         terminal = 'error';
-        h.onRunError?.(m, c);
+        if (meta) {
+          h.onRunError?.(m, c, meta);
+        } else {
+          h.onRunError?.(m, c);
+        }
       }
     };
     // 稳流① Q1：pending read 跨停滞窗口复用——用户裁决「继续等」后与同一 promise 续竞速
@@ -327,7 +348,12 @@ export function createAguiClient(options: AguiClientOptions = {}) {
           if (body.code === 401) {
             options.onAuthFailure?.('body code 401');
           } else {
-            h.onRunError?.(body.msg ?? '请求失败', String(body.code));
+            const retryAfter = parseRetryAfter(response);
+            if (retryAfter !== undefined) {
+              h.onRunError?.(body.msg ?? '请求失败', String(body.code), { retryAfter, status: response.status });
+            } else {
+              h.onRunError?.(body.msg ?? '请求失败', String(body.code));
+            }
           }
           return 'error';
         }
@@ -371,6 +397,7 @@ export function createAguiClient(options: AguiClientOptions = {}) {
     // agentscope starter 的 SSE 响应 content-type=application/json（E2E 网络面板实证）——
     // 不按头做硬门槛：HTTP 200 一律按 SSE 流读；非流/错误 JSON 由帧解析容错（非 data: 帧忽略）
     if (!response.ok) {
+      const meta = { retryAfter: parseRetryAfter(response), status: response.status };
       const text = await response.text().catch(() => '');
       try {
         const body = JSON.parse(text);
@@ -378,9 +405,9 @@ export function createAguiClient(options: AguiClientOptions = {}) {
           options.onAuthFailure?.('body code 401');
           return 'error';
         }
-        h.onRunError?.(body.msg ?? '请求失败', String(body.code ?? ''));
+        h.onRunError?.(body.msg ?? '请求失败', String(body.code ?? response.status), meta);
       } catch {
-        h.onRunError?.(`请求失败（HTTP ${response.status}）`);
+        h.onRunError?.(`请求失败（HTTP ${response.status}）`, String(response.status), meta);
       }
       return 'error';
     }

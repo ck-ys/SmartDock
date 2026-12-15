@@ -10,7 +10,7 @@
 3. `git log --oneline -10` 对齐最近锚点——完成度一律以 git log 为准，禁止凭旧文档/旧快照推断当前状态
 4. 读 `.workshop/logs/phase2-profile-analytics.md` 尾部两节（最近做了什么 / 下一步）
 5. grep 验证当前阶段要动的方法 / 文件确实存在
-6. 若本次是新需求/新批次：确认**拍板 HTML 已出并过自检**（§6 前置铁律：每题多方案+推荐、流程节+可点击问题清单、涉前端带模拟 UI、零黑话）——**没板不开工**
+6. 若本次是新需求/新批次：确认**拍板 HTML 已出并过自检**（口径见 §6 前置铁律与三道内容关）——**没板不开工**；板还没出就先出板
 7. 报告："已读完 X，准备做 Y，已确认 Z 存在"
 
 ---
@@ -298,9 +298,32 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 7. **选项编号一律用阿拉伯数字 1 / 2 / 3（2026-11-10 用户改规）**：不用甲乙丙——对话里念得出、回执写得清（`Q1-3`、`Q2 改成 2`）。已拍板/弃用这类状态用文字徽章（`已拍 · 专家`、`弃`），不占用编号。
 8. **每个选项都要有自己的真界面（2026-11-10 用户改规）**：不许只给推荐那一案画图、其他案只写文字。同一题的各案用同一套数据、同一尺寸（1440×900），并排比得出"哪种看着舒服"；正文里说清差在哪几行，别让读者自己找。至少含一个「现状/原样」对照案时，明确标"不是推荐"。
 9. **会话内浮层类方案要证明数量够了**：列表类入口不能只摆 3-4 条演示——按真实数据量摆满（本仓演示基线 8 位专家 + 通用），并给搜索/分组；截图里数得出条数。
-10. **板 HTML 常见写法（骨架照抄即可）**：`<header class="top">` 放 kick（版本/日期/未开工）+ h1 + lede + badges → 01 看它到底改了什么（前后两列）→ 02 两种世界/差异表 → 03 明确不做清单 → 04 可点问题清单（`#q0..#qN` 锚点 + 卡片）→ 05 逐题（每题：`.qsub` 导读 + 每案 `.opt`/`.oth`+`.tag`+`.why`+`.risk` + 该案截图）→ 06 执行流程（STEP，每步带验法）→ 07 工程拆解表 → 08 参照仓对照表 → 09 本仓源码依据 → 10 修订记录 → `<footer>` 回执串。图一律 `<a class="shot" href="assets-…/x.png" target="_blank"><img …></a>`（可点开原图），图注写"编号 · 名称｜差在哪"。
+10. **板 HTML 骨架照 `docs/agents/board-skeleton.md` 写**（header / 01 前后对照 / … / 10 修订记录 / footer 回执串，图片一律可点开原图）；图用真图形库（规矩 12），门禁必过（规矩 11）。
 11. **出板门禁（每次必跑，脚本留 `.workshop/tmp/`）**：1440 与 390 双档 `scrollWidth == innerWidth`、逐元素 right 扫描 `bad=[]`、`#q0..#qN` + `#qlist` 锚点全存在、所有 `<img>` `naturalWidth>0`、`pageerror`/console error 为空；再对改动节做分区截图，**模型原生 Read 读图**过一遍。门禁全绿后才发板；文件**只落 `.workshop/plans/`**（不写会话 viz 目录、不做双写、不校 md5 副本）；旧板顶部加"已被 vX 取代"横幅，只留档不收新回执。
 12. **流程图必须用真图形库画，不许用文字节点凑（2026-11-19 用户加规）**：本地已装 `drawio-skill`（另有 mermaid 可用）；每批证据节的执行流程图、调用链图一律导出 SVG 嵌板（`<img>` 指向 `.workshop/plans/assets-*/x.svg`），画完**原生 Read 打开 SVG/PNG 目检**一遍；用 `<div class="fnode">` 堆箭头只算草稿，不算交付。
+
+**新需求三道内容关（2026-12-14 加；实测四个产品类技能后提炼）：**
+
+> **为什么只钉产出**：2026-12-14 拿一份真实需求的七题板实测 `before-you-build` / `opportunity-solution-tree` / `write-spec` / `strategy-red-team`（单一模型、单一需求）——照技能**没有多找出问题**，多给的只有下面三样板面原本缺的东西。所以表里钉的是产出，技能只是照着做的范本：技能没装、调不动，照「必须产出」那一列做即可。这三关只管出板、发板、写子计划，写代码 / 审查 / 验收用不上；很小的修补照前置铁律豁免。验过有效：同一做法在那份旧板上跑一次，17 处读原文就能定的问题查出 14 处——这类问题版面门禁一样也查不出来。
+
+| 时刻 | 必须产出 | 照哪个技能做 |
+|------|---------|-------------|
+| **出板时** | ① 板头加一小节**「怎么算做成了」**：1-3 个量得出来的数（现在多少 → 目标多少 → 多久后量）；实在量不出来就写明为什么，换一个量得出来的。② 每题 ★ 案的 `.risk` 下加三句：**最可能先垮的一个假设**、**最便宜的验法**（半天内能做：读代码 / 跑探针 / 查数据）、**到什么程度就不做或换案** | `write-spec`（①）；`strategy-red-team`（②）；`before-you-build` 是红队的子集，不单独用 |
+| **发板前**（先挑刺改板，改完再过硬规矩 11 的版面门禁——门禁认的是改完后的板） | 对全板 ★ 案**挑刺一轮**：先替推荐案把它说到最强（不许歪曲它），再写清「什么情况下它会垮」。查三类：板上前后打架、该写没写（权限 / 租户 / 并发 / 花费 / 清理 / 和 `docs/roadmap.md` 的「明确不做」对账）、和代码事实或 git log 打架。读原文能定的当场改板；要跑一次才知道的进问题清单并标「待实测」；改了什么记进板尾修订记录 | `strategy-red-team`，调用时**明说「全文中文大白话」**——它的模板带英文标签，会原样漏进产出，违反硬规矩 2 |
+| **回执后写子计划** | 三节带齐：**成功指标**（板头那组数抄下来）、**不做清单**（板上「明确不做」+ 回执时新砍的）、**待答问题**（每条写谁来答、挡不挡开工）。成功指标同步抄进 `acceptance-prompt-*.md`，收口时逐条对数，还没到该量的时候，写明哪天量。不要整份照搬成需求文档——其余几节和子计划 / 工程拆解 / 验收提示词重复 | `write-spec`；它会让你「对话式追问用户」，追问一律并进板的待答问题，不单独弹问 |
+
+题是「值不值得做 / 先做哪块」这一类时，出板时再加两样：一个可衡量的结果（现在多少 → 想到多少）、一个事先说好「指标到多少算成」的小实验（`opportunity-solution-tree`）；手里没有使用数据或访谈，就标明「这是假设」。
+
+三道关的产出照这个填空（每项一行，缺项算没做）：
+
+```
+出板时，板头写：
+现在：〈指标〉 = 〈现值〉 ｜ 目标：上线后 〈N〉 天到 〈X〉 ｜ 量法：〈哪张表 / 哪个页面 / 哪条 SQL〉
+★ 案补三句：
+最可能垮的假设：〈一句〉 ｜ 最便宜的验法：〈半天内能做的一件具体事〉 ｜ 放弃标准：〈出现什么就不再推它〉
+发板前挑刺，逐项打勾：
+□ 板内前后打架　□ 该写没写（权限/租户/并发/花费/清理/roadmap 对账）　□ 与代码事实或 git log 打架
+```
 
 **前端修复全流程可见（三步缺一不可，收口硬门禁）：**
 ①拍板/计划阶段给修复前后**模拟 UI** 对比 → ②动手前先截**真机修复前**截图存 `.workshop/evidence/` → ③修完截**真机修复后**截图，出**前后对比 HTML**（落 `.workshop/plans/`）+ 人话描述改了什么。**修复收口 checklist 必含「对比页已出」一项**——2026-10-27 五审批漏过对比页被用户点名补拍，教训在案；纯后端修复无界面变化的，以单测/活体断言锚点在对比页中说明。
@@ -348,6 +371,9 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 | Vue 代码质量 | `vue-best-practices` `vue-pinia-best-practices` `vue-router-best-practices` | 改 store/路由/组件前扫一眼，少走弯路 |
 | 调 Vue 疑难 | `vue-debug-guides` | 响应性/生命周期类怪象先查这里再动手 |
 | ★ 出拍板页前头脑风暴 | `brainstorming` | 每题 2-3 案的素材来源；配合 §6 出板规范 |
+| ★ 新需求出板 / 发板前挑刺 | `strategy-red-team`（`before-you-build` 是它的子集，不单独用） | 做法与必须产出见 §6「新需求三道内容关」；调用时明说「全文中文大白话」，它的模板带英文标签 |
+| ★ 回执后写子计划 | `write-spec` | 只借三节（成功指标 / 不做清单 / 待答问题谁来答）；它的追问并进板的待答问题，不单独弹问 |
+| 值不值得做 / 先做哪块的题 | `opportunity-solution-tree` | 可衡量的结果 + 一个事先说好「到多少算成」的小实验；没有使用数据就标明是假设 |
 | ★ 自我 grill / 审查自己 | `grill-me` `grilling` `grill-with-docs` | 收口前拿这三把刀拷问自己的方案与 diff（用户点名要求） |
 | 代码审查协作 | `requesting-code-review` `receiving-code-review` `review-agent` | 派审查席/接审查报告时的姿势（报告是线索不是结论） |
 | E2E / 活体验证 | `webapp-testing` | Playwright 走查、断言、截图的套路 |
@@ -367,27 +393,9 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 
 ## 外部智能体源码参照库（本机只读）
 
-> 位置：`D:\Git\git-github\`。这是本机参照环境，不是构建依赖——目录不存在就跳过，不要写进 CI / 脚本 / pom。
-> 用途：改 AI 助手、智能体引擎、会话 UI 前，先到对应上游真源码看成熟做法，再动手。
-> 三条纪律：① **只读**——不改上游仓、不把上游代码复制进本仓；② **许可证分层**——Apache-2.0 / MIT 可读可借鉴，**AGPL-3.0（cherry-studio）、GPL-3.0（AIClient-2-API）、Open WebUI 自定义许可只读，严禁把代码转录进本仓**（本仓 Apache-2.0）；③ **版本只作对照**——API 以本仓实际依赖为准，尤其 AgentScope：本地源码 HEAD 是 `2.1.0-SNAPSHOT`，本仓 `backend/pom.xml` 钉的是官方 `io.agentscope:agentscope-bom` **2.1.0-beta2**（2026-12-12 从自发布 ckys3 切回）。
-
-| 目录 | 是什么 | 版本锚点 | 本仓对应位置（改这里先看那里） |
-|------|--------|---------|------------------------------|
-| `agentscope-java` | 本仓助手实际依赖的 Java 智能体框架 | HEAD `997c60ac`（revision `2.1.0-SNAPSHOT`，最近 tag `v2.0.2`） | 后端：`backend/ruoyi-modules/ruoyi-assistant` 的 `core`（Agent 工厂、中间件、工具、技能、压缩、HITL）与 `ruoyi-assistant-spi`（`BizToolProvider`）。改实现前先读 `agentscope-core` 的 `agent` / `tool` / `permission` / `skill` / `memory` / `session` / `interruption` / `middleware` 子包 |
-| `ZCode` | ZCode 客户端与 CLI 真源码（TS monorepo） | `v3.17.1` / `a60ba6a7` | 前端会话：`frontend/src/components/Assistant`（Composer、TurnBlock、MsgFlow、PlanDock、HitlDock）；后端压缩与会话：`com.smartdock.assistant.engine.core` 的 `AssistantCompactionPolicy`、`AssistantCompactionMiddleware`（批 9 前位于 legacy 根）。读 `packages/services/src/{zcode-agent,zcode-session,subagents,skills}`、`packages/ui/src/lib/contextCompactionRuntime.ts`、`apps/zcode-cli/docs/design/v2/compact/` |
-| `LibreChat` | 多用户聊天平台，含 Agents SDK 4.2.1 / MCP / HITL / 权限 | `v0.8.9-rc1` / `f4154b649` | 后端 Agent 控制链与 HITL：`ruoyi-assistant` 的 `controller`、`core`（AGUI 流、run 状态、审批闸）。行为规格优先读 `api/server/controllers/agents/__tests__`（askUserQuestion、hitlCheckpoint、resumeMetadata、eventActorPause、memory），实现读 `api/server/controllers/agents`、`routes/agents`、`packages/chat` |
-| `assistant-ui` | 聊天 UI 基元库（React / Vue 绑定） | HEAD `e8ec559d8`，`@assistant-ui/vue` `0.0.7` | 前端 `frontend/src/components/Assistant` 的流式消息、输入框、工具卡片结构。Vue 绑定看 `packages/vue`，状态机看 `packages/core/src/{runtime,store}`，交互范式看 `packages/react/src/primitives`；只参照结构，不引入依赖 |
-| `open-webui` | FastAPI + Svelte 的 AI 平台 | `v0.12.5` / `f7ac7ee10` | 后端会话、压缩、追问、权限中间件：`ruoyi-assistant` 的 `core` 与 `controller`。读 `backend/open_webui/utils/{context_compaction,ask_user,asgi_middleware}.py`、`routers/{groups,chats,folders}.py`、`utils/access_control`；前端 Svelte 会话只作结构参照（`src/lib/components/chat`） |
-| `cherry-studio` | Electron 桌面 AI 客户端（AGPL-3.0） | `2.1.10` / `8e13399fa2` | 工具审批、技能、MCP、提示注入防护：`src/main/ai/{toolApproval,skills,mcp,agentSession}`、`untrustedContent.ts`、`steerReminder.ts`；对应本仓 `AssistantSkillGateMiddleware`、`AssistantPlanGateMiddleware`、MCP 注册与工具开关。**只读，禁转录** |
-| `cline` | 编码智能体（VS Code / CLI / SDK，Apache-2.0） | HEAD `a6507a62a`（本地 git 索引为空，直接读工作区文件） | 工具循环、计划-执行模式、检查点与回滚：`sdk/packages/{core,agents,llms}`、`apps/vscode/src/core`；对应本仓 PlanGate、计划/待办信号、工具审批与运行恢复 |
-| `NextChat` | 轻量 Next.js 聊天前端（MIT） | `v2.16.1` / `1d3dc331` | 多模型提供商适配：`app/client/platforms/*`（deepseek、glm、siliconflow 等）、`app/mcp`、`app/store`；对应本仓模型配置页与 provider 选择逻辑 |
-| `AIClient-2-API` | 订阅账号转 OpenAI 兼容 API 的网关（GPL-3.0） | `v2.13.7` / `d511ba1` | 渠道池、OAuth 凭据、模型路由与降级：`src/providers/*`、`provider-pool-manager.js`；对应本仓模型密钥与渠道路由（选路逻辑）。**只读，禁转录** |
-| `cc-haha` | 中文桌面端 Claude Code / AI Agent 工作台（Electron + React，15k★）：多 agent 协作、Git Worktree、**技能市场** | `9800f4b5`（2026-11-10，depth 1 克隆） | 改「专家 / 技能市场」类界面前先看：`desktop/src/components/market/`（MarketHome + CategoryBar + FilterBar + 详情含安全报告 + 安装确认对话框）、`desktop/src/types/market.ts` 的 `NormalizedSkill` 卡片模型（name/summary/author/stats/tags/category/securityStatus/featured）、`desktop/src/components/agentTeams/`。**许可 = cc-haha Community Source License 1.0（非 OSI）：只读参照，严禁转录代码** |
-| `agency-agents` | 专家人格内容库（167k★，MIT）：数百个「专家」各一个 md | `8ae6164`（2026-11-08，depth 1 克隆） | 改「专家卡 / 分类」文案前先看：每个专家 md 头部 `name / description / color / emoji / vibe`（一句话人设），目录即分类（division），`divisions.json` 定每个分类的显示名 + Lucide 图标 + 品牌色（CI 校验）。MIT 可借鉴结构，文案要自己写 |
-
-**按任务速查**：改会话界面 → `assistant-ui` + `ZCode/packages/ui` + `open-webui` 聊天组件；改 Agent 主链 / 工具 / 技能 → `agentscope-java` + `LibreChat` 的 agents 控制器；改压缩 / 记忆 → `ZCode` 的 compact 设计文档 + `open-webui` 的 `context_compaction.py`；改审批 / HITL → `LibreChat` 的 hitlCheckpoint + `cherry-studio` 的 toolApproval；改模型 / 渠道 → `NextChat` 的 platforms + `AIClient-2-API` 的 providers；改「专家 / 技能市场 / 专家卡」→ `cc-haha` 的 market 组件 + `agency-agents` 的分类与人设写法（+ WorkBuddy 实拍截图在 `.workshop/`）。
-
-**不纳入本库**：`glm-coding-grabber` 是油猴抢购脚本，不是智能体源码；`shadcn-admin` / `vue-pure-admin` 是 UI 观感参照（已登记在 `frontend/AGENTS.md`）；其余目录（SpringBoot-Labs、mall-cloud-alibaba、yudao-cloud、newbee-mall-cloud、dddsample-core、pg_jieba、rocketmq-dashboard 等）与智能体无关。
+> 已移到 `docs/agents/external-code-references.md`：本机 `D:\Git\git-github\` 的 11 个参照仓、版本锚点、各自对应本仓哪里、按任务速查与「不纳入」清单，全在这一页。
+> 三条纪律（**只读**、**许可证分层**、**版本只作对照**）随页搬走，口径不变：AGPL-3.0 / GPL-3.0 / Open WebUI 自定义许可的仓只读，**严禁把代码转录进本仓**（本仓 Apache-2.0）。
+> 改 AI 助手、智能体引擎、会话 UI、模型渠道之前先看这一页；目录不存在就跳过，不写进 CI / 脚本 / pom。
 
 ---
 
@@ -396,7 +404,7 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 - 唯一工作区：`D:\Git\git-gitee\smart-dock`；默认开发分支：`master`；维护者可直接提交，AI 代理走短命分支/草稿、合并由用户决定（见「分支与提交策略」）
 - 二期计划入口：`.workshop/plans/phase2-development-plan.html`（批 7-12 + 一期遗留清零表）
 - 最近发生了什么：`git log --oneline -10` + `.workshop/logs/phase2-profile-analytics.md` 尾部
-- 每批开工前先出拍板页（选择题进 HTML，不弹问答、不臆测；**出板规范见「AI 协作规则 §6」**）；批 7-12：采集质量 → 分析深度 → 画像运营化 → 多实例 → 安全合规 → 体验交付
+- 每批开工前先出拍板页（选择题进 HTML，不弹问答、不臆测；出板规范与三道内容关见 §6）；批 7-12：采集质量 → 分析深度 → 画像运营化 → 多实例 → 安全合规 → 体验交付
 
 ---
 

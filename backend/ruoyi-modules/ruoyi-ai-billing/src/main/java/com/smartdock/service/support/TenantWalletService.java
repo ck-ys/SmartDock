@@ -14,6 +14,7 @@ import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.system.domain.SysTenant;
 import org.dromara.system.mapper.SysTenantMapper;
+import com.smartdock.aibilling.service.BillingGate;
 import com.smartdock.domain.ServiceChargeRule;
 import com.smartdock.domain.TenantWallet;
 import com.smartdock.domain.TenantWalletLedger;
@@ -71,6 +72,8 @@ public class TenantWalletService {
     private final WalletAlertStateMapper alertStateMapper;
     /** 租户 Mapper(只用于把 tenantId 补成单位名称, 见 fillTenantNames) */
     private final SysTenantMapper tenantMapper;
+    /** 计费模块闸（平台转向：关着时汇总端点给缺省值，不抛异常） */
+    private final BillingGate billingGate;
 
     // ========== 查询 ==========
 
@@ -127,19 +130,18 @@ public class TenantWalletService {
      */
     public Map<String, Object> walletSummary(String tenantId) {
         String scopeTenantId = scopeTenantId(tenantId);
+        // 平台转向 §3.4.5：计费模块关着 → 钱包汇总给缺省值（余额 0），不抛异常。
+        // 平台级口径（超管不传租户 = 跨租户混合）无法按单个租户判断，保持现状。
+        if (StrUtil.isNotBlank(scopeTenantId) && !billingGate.isOpen(scopeTenantId)) {
+            return emptyWalletSummary();
+        }
         LambdaQueryWrapper<TenantWallet> wrapper = new LambdaQueryWrapper<>();
         if (StrUtil.isNotBlank(scopeTenantId)) {
             wrapper.eq(TenantWallet::getTenantId, scopeTenantId);
         } else if (!LoginHelper.isSuperAdmin()) {
             // 深扫回修(P1-3 fail-closed): 非超管且登录上下文取不到租户ID(异常路径)时,
             // 禁止退化为全平台聚合——返回空汇总而非放大权限
-            Map<String, Object> empty = new HashMap<>();
-            empty.put("walletCount", 0);
-            empty.put("totalBalance", BigDecimal.ZERO);
-            empty.put("totalFrozen", BigDecimal.ZERO);
-            empty.put("belowThreshold", 0L);
-            empty.put("abnormal", 0L);
-            return empty;
+            return emptyWalletSummary();
         }
         List<TenantWallet> all = walletMapper.selectList(wrapper);
         BigDecimal balance = BigDecimal.ZERO;
@@ -166,6 +168,19 @@ public class TenantWalletService {
         summary.put("belowThreshold", belowThreshold);
         summary.put("abnormal", abnormal);
         return summary;
+    }
+
+    /**
+     * 钱包汇总的缺省值（权限收窄 / 计费模块关闭两种 fail-closed 路径共用）。
+     */
+    private Map<String, Object> emptyWalletSummary() {
+        Map<String, Object> empty = new HashMap<>();
+        empty.put("walletCount", 0);
+        empty.put("totalBalance", BigDecimal.ZERO);
+        empty.put("totalFrozen", BigDecimal.ZERO);
+        empty.put("belowThreshold", 0L);
+        empty.put("abnormal", 0L);
+        return empty;
     }
 
     /**

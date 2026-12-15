@@ -51,6 +51,9 @@ public class AssistantSkill implements Serializable {
     /** 停用：1=本行存在但不参与装载（内置技能「彻底不要」的形态） */
     private Integer disabled;
 
+    /** 所属业务模块（平台转向 B2，2026-12-14）：core=核心恒可见；其余跟随模块开关（空读作 core） */
+    private String moduleKey;
+
     /** 创建人（userId） */
     private Long createBy;
 

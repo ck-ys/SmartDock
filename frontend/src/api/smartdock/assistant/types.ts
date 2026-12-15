@@ -85,6 +85,14 @@ export interface AguiResume {
   payload?: Record<string, unknown>;
 }
 
+/** Q7-B：错误元信息（HTTP 非 2xx 才有；SSE RUN_ERROR 事件没有） */
+export interface AguiErrorMeta {
+  /** 429 等服务端给的 Retry-After（秒；HTTP-date 也换算成秒） */
+  retryAfter?: number;
+  /** 原始 HTTP 状态码 */
+  status?: number;
+}
+
 /** 事件处理器（E2 组件按需挂；全量帧走 onEvent 兜底） */
 export interface AguiHandlers {
   onEvent?: (ev: AguiEventFrame) => void;
@@ -104,8 +112,8 @@ export interface AguiHandlers {
   onStepFinished?: (stepName?: string) => void;
   /** RUN_FINISHED（outcome.type=interrupt 为 HITL 暂停——确认卡数据源） */
   onFinished?: (outcome?: AguiEventFrame['outcome']) => void;
-  /** RUN_ERROR（服务端话术已人话化） */
-  onRunError?: (message: string, code?: string) => void;
+  /** RUN_ERROR（服务端话术已人话化）/ HTTP 非 2xx 前置拒绝 */
+  onRunError?: (message: string, code?: string, meta?: AguiErrorMeta) => void;
   onCustom?: (name: string, value: unknown) => void;
   /**
    * 稳流① Q1（2026-10-20 拍板 A②）：停滞超窗（默认 600s 无任何字节）裁决——

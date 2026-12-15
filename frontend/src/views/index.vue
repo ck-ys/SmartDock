@@ -17,6 +17,16 @@
       </div>
     </header>
 
+    <!-- 平台转向（2026-12-14）：五个业务模块都关着时，这里是「系统管理」那一半——说清楚另一半在哪，
+         别让人对着几块「未开启」猜。开任何一个模块后这条就不出现 -->
+    <section v-if="allClosed" class="ov-panel ov-closed" role="status">
+      <div class="ov-closed__txt">
+        <b>业务模块都还没开</b>
+        <p>日常问答、写文档、盯自动化在智能体工作台；要用画像、任务、账单这些业务功能，到企业后台「平台设置 → 业务模块」里打开，这里会跟着出现。</p>
+      </div>
+      <el-button type="primary" @click="go('/agent')">去智能体工作台</el-button>
+    </section>
+
     <!-- KPI 条：一个容器按 1px 分隔，数字右对齐等宽，不给每格配彩色条 -->
     <!-- 上限按格数算：只有 1-2 个指标时整条不会拉成一张铺满全宽的空卡（低权限账号见过单格撑满） -->
     <section
@@ -77,7 +87,12 @@
             <span class="k">AI 助手</span>
             <span class="v" :class="{ 'is-warn': !assistantReady }">{{ assistantError ? '状态未知' : assistantReady ? '就绪' : '待配置' }}</span>
           </li>
-          <li>
+          <!-- 平台转向：画像模块关着就不发画像 / 分析接口（后端回 403 MODULE_DISABLED），这行直接说「未开启」 -->
+          <li v-if="!profileOn">
+            <span class="k">画像引擎</span>
+            <span class="v">未开启</span>
+          </li>
+          <li v-else>
             <span class="k">画像引擎</span>
             <span class="v" :class="{ 'is-warn': profileError }">{{
               profileError
@@ -89,14 +104,14 @@
                     : '暂无数据'
             }}</span>
           </li>
-          <li>
+          <li v-if="profileOn">
             <span class="k">数据源</span>
             <span class="v">{{ pulseSourceLabel || noSourceText(eventSourcesEmpty) }}</span>
           </li>
         </ul>
-        <footer class="ov-panel__foot">
-          <button type="button" class="ov-link" @click="go('/insight/profile')">用户画像 →</button>
-          <button type="button" class="ov-link" @click="go('/smartdock/todo')">任务中心 →</button>
+        <footer v-if="profileOn || missionOn" class="ov-panel__foot">
+          <button v-if="profileOn" type="button" class="ov-link" @click="go('/insight/profile')">用户画像 →</button>
+          <button v-if="missionOn" type="button" class="ov-link" @click="go('/smartdock/todo')">任务中心 →</button>
         </footer>
       </section>
     </div>
@@ -121,18 +136,23 @@
         <header class="ov-panel__head">
           <h2>任务采集<span>内置示例</span></h2>
         </header>
+        <!-- 平台转向：任务模块关着时不发任务接口，两个任务数字位改说一句「未开启」；
+             未读消息属于核心页，任务模块关着也照常显示（取通知接口的未读数） -->
+        <p v-if="!missionOn" class="ov-empty">任务中心还没开启——到企业后台「平台设置 → 业务模块」里可以打开。</p>
         <ul class="ov-rows">
-          <li>
-            <button type="button" class="k" @click="go('/smartdock/todo')">待我完成</button>
-            <span class="v">{{ statNum('todo') }}</span>
-          </li>
-          <li>
-            <button type="button" class="k" @click="go('/smartdock/todo')">已提交待审</button>
-            <span class="v">{{ statNum('pendingAudit') }}</span>
-          </li>
+          <template v-if="missionOn">
+            <li>
+              <button type="button" class="k" @click="go('/smartdock/todo')">待我完成</button>
+              <span class="v">{{ statNum('todo') }}</span>
+            </li>
+            <li>
+              <button type="button" class="k" @click="go('/smartdock/todo')">已提交待审</button>
+              <span class="v">{{ statNum('pendingAudit') }}</span>
+            </li>
+          </template>
           <li>
             <button type="button" class="k" @click="go('/smartdock/notice')">未读消息</button>
-            <span class="v">{{ statNum('unreadNotices') }}</span>
+            <span class="v">{{ unreadNoticeText }}</span>
           </li>
         </ul>
       </section>
@@ -164,18 +184,26 @@ import { Refresh } from '@element-plus/icons-vue';
 import { getAnalyticsOverview, getAnalyticsTrend, type AnalyticsOverview, type AnalyticsTrendPoint } from '@/api/smartdock/core/analytics';
 import { getOverview, type ProfileOverview } from '@/api/smartdock/core/profile';
 import { statsOverview, type StatsOverview } from '@/api/smartdock/core/task';
+import { myNotices } from '@/api/smartdock/core/notice';
 import { getAssistantStatus } from '@/api/smartdock/assistant';
 import { listChangelog } from '@/api/smartdock/changelog';
 import type { ChangelogRow } from '@/api/smartdock/changelog/types';
 import { checkPermi } from '@/utils/permission';
 import { autoPickSource, useSourceEmpty, useSourceOptions } from '@/composables/useProfileSources';
 import { useWindowSize } from '@vueuse/core';
+import { useModuleStore } from '@/store/modules/module';
 
 const router = useRouter();
 const { width: viewportWidth } = useWindowSize();
 
 const stats = ref<StatsOverview | null>(null);
 const statsError = ref(false);
+/** 未读消息数独立于任务模块（通知接口是核心端点），任务关闭时仍要显示 */
+const unreadNoticeCount = ref<number | null>(null);
+const unreadNoticeError = ref(false);
+const unreadNoticeText = computed(() =>
+  unreadNoticeError.value ? '—' : String(unreadNoticeCount.value ?? 0)
+);
 const profile = ref<ProfileOverview | null>(null);
 const profileError = ref(false);
 const pulse = ref<AnalyticsOverview['current'] | null>(null);
@@ -202,11 +230,22 @@ const askText = ref('');
 const refreshing = ref(false);
 const updatedAt = ref('');
 
-const canProfile = computed(() => checkPermi(['profile:score:query']));
-const canAnalytics = computed(() => checkPermi(['analytics:center:query']));
-const canReview = computed(() => checkPermi(['profile:review:query']));
+const canProfileBase = computed(() => checkPermi(['profile:score:query']));
+const canAnalyticsBase = computed(() => checkPermi(['analytics:center:query']));
+const canReviewBase = computed(() => checkPermi(['profile:review:query']));
 /** 首页直问是发 window 事件给壳层助手抽屉；没这个权限抽屉不会接，卡片摆出来就是死按钮 */
 const canAsk = computed(() => checkPermi(['smartdock:assistant:use']));
+
+/** 平台转向（2026-12-14）：首页三块业务数据按模块开关取——关着的模块不发请求（后端会回
+ *  403 MODULE_DISABLED，把首页盖成「功能未开启」空态），对应面板改说「未开启」。
+ *  模块目录没读出来时也先不发：读不到状态就不猜，刷新会重新读目录。 */
+const moduleStore = useModuleStore();
+const profileOn = computed(() => moduleStore.loaded && moduleStore.isEnabled('profile'));
+const missionOn = computed(() => moduleStore.loaded && moduleStore.isEnabled('mission'));
+const allClosed = computed(() => moduleStore.loaded && moduleStore.isAllClosed);
+const canProfile = computed(() => canProfileBase.value && profileOn.value);
+const canAnalytics = computed(() => canAnalyticsBase.value && profileOn.value);
+const canReview = computed(() => canReviewBase.value && profileOn.value);
 // 2026-10-30 题1：按钮数字跟复核队列走（抽屉里排几条就显示几），不再拿低分人数冒充
 const reviewCount = computed(() => Number(profile.value?.pendingReviewCount ?? 0));
 
@@ -384,11 +423,30 @@ async function loadAssistant() {
 }
 
 async function loadStats() {
+  if (!missionOn.value) {
+    stats.value = null;
+    statsError.value = false;
+    // 任务关闭时不能调 /mission/stats/overview；未读消息走核心通知接口单独取
+    try {
+      const res = (await myNotices({ pageNum: 1, pageSize: 1, readFlag: '0' } as Record<string, unknown>)) as unknown as { total?: number };
+      unreadNoticeCount.value = Number(res?.total ?? 0);
+      unreadNoticeError.value = false;
+    } catch {
+      unreadNoticeCount.value = null;
+      unreadNoticeError.value = true;
+    }
+    return;
+  }
   try {
-    stats.value = await statsOverview();
+    const s = await statsOverview();
+    stats.value = s;
+    unreadNoticeCount.value = Number(s?.member?.unreadNotices ?? 0);
+    unreadNoticeError.value = false;
     statsError.value = false;
   } catch {
     stats.value = null;
+    unreadNoticeCount.value = null;
+    unreadNoticeError.value = true;
     statsError.value = true;
   }
 }
@@ -440,6 +498,9 @@ async function loadPulse() {
 
 /** 数据源从后端真实清单里挑（只有一个真实源时自动选中）；拉不到清单就保持空，页面走「未接入」空态 */
 async function resolveSources() {
+  if (!profileOn.value) {
+    return;
+  }
   await Promise.all([eventSources.ensureSources(), subjectSources.ensureSources()]);
   autoPickSource(eventSources.list, pulseSource);
   autoPickSource(subjectSources.list, profileSource);
@@ -463,6 +524,8 @@ async function loadAll() {
   refreshing.value = true;
   const started = Date.now();
   try {
+    // 平台转向：先读模块目录（开关可能在别的标签页刚改过），再决定哪些业务接口能发
+    await moduleStore.fetch();
     // 先定源再取数：源清单没回来就发请求，等于拿空源去查（必然 0 条）
     await resolveSources();
     await Promise.all([loadAssistant(), loadStats(), loadProfile(), loadPulse(), loadLogs()]);
@@ -666,6 +729,30 @@ onMounted(loadAll);
   color: var(--app-faint);
   &.is-error {
     color: var(--el-color-warning);
+  }
+}
+
+/* 平台转向：五个业务模块全关时的一句指引——安静面板，不做警示色（这不是错误，是一种正常用法） */
+.ov-closed {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.ov-closed__txt {
+  flex: 1;
+  min-width: 260px;
+
+  b {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--app-text);
+  }
+  p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--app-muted);
   }
 }
 

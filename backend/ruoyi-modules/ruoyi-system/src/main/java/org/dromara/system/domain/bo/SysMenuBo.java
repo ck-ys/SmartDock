@@ -106,6 +106,15 @@ public class SysMenuBo extends BaseEntity {
     private String icon;
 
     /**
+     * 所属模块：不填按 core；模块关闭时该菜单不进路由
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Size(min = 0, max = 32, message = "所属模块长度不能超过{max}个字符")
+    @Pattern(regexp = "core|profile|billing|risk|mission|file_security",
+        message = "所属模块只能是 core / profile / billing / risk / mission / file_security")
+    private String moduleKey;
+
+    /**
      * 备注
      */
     private String remark;

@@ -7,7 +7,7 @@
 | `00_extensions.sql` | 新写 | `pg_trgm` |
 | `01_schema.sql` | `backend/script/sql/baseline/` 原文 | 业务表 + `agentscope` schema |
 | `02..04` | 同上 | 参考数据 / 身份块 / 角色菜单 |
-| `05_demo_data.optional.sql` | 同上 | 可选演示任务；生产不要就删掉本文件（首启前） |
+| `05_demo_data.optional.sql` | 同上 | 可选演示数据：四个演示账号（含默认口令）与一条演示任务；**默认不挂进 initdb**（compose 只把它挂到 `/opt/smartdock/demo/`），要演示时手工 `psql -f` |
 | `06/07` | 同上 | 画像协议 / 分析中心 |
 | `08_migrations.sql` | `backend/script/sql/migration/*.sql` 按文件名序合并（每份前面一行分隔线） | **必跑** |
 
@@ -44,7 +44,7 @@ git 历史），保证「新 baseline + 本文件」重放自洽；存量旧库�
 docker compose exec -T postgres psql -U postgres -d smartdock -f - < ../sql/verify-schema.sql
 ```
 
-`verify-schema.sql` 输出 0 行 = 清单上的表（agentscope 8 + public 117，共 125 张）齐全。
+`verify-schema.sql` 输出 0 行 = 清单上的表全部齐全（张数以 `verify-schema.sql` 的清单为准，文档不写死）。
 实际表数会比清单多：迁移里自建的备份表不在清单上。
 
 ## ✅ 实测记录（2026-12-06，官方 PostgreSQL 17 镜像全新库）

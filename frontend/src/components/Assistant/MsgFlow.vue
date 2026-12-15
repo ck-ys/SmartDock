@@ -61,10 +61,8 @@
         <IconSpan name="warn" :size="13" />
         {{ blockedText(turn.compactionBlockedBefore) }}
       </div>
-      <!-- 用户气泡（Q4A 纯文本；Q5A >270px 折叠 260px；Q3A hover 时间戳；BN-16 对齐原型=纯气泡无 hover 操作键；
-           批J-2 补原型 .avatar：行右端 30px 首字圆标（row-reverse 下 DOM 首位=视觉最右） -->
-      <div class="mrow-me">
-        <span class="avatar" aria-hidden="true">{{ who }}</span>
+      <!-- Q4-B：用户气泡右对齐、无头像；气泡 hover/focus 出复制/编辑（照 ZCode 阅读节奏） -->
+      <div class="mrow-me" :class="{ first: ti === 0 }">
         <div class="me-wrap">
           <div class="bub" :data-tid="turn.id" :class="{ clamp: clampAble.has(turn.id) && !expandSet.has(turn.id) }">
             {{ turn.question }}
@@ -73,6 +71,14 @@
             {{ expandSet.has(turn.id) ? '收起' : '展开全文' }}
           </button>
           <span class="ts">{{ fmtTime(turn.startedAt) }}</span>
+          <div class="me-ops">
+            <button type="button" class="me-op" :title="copiedId === turn.id ? '已复制' : '复制问题'" :aria-label="copiedId === turn.id ? '已复制' : '复制问题'" @click="copyQuestion(turn)">
+              <IconSpan :name="copiedId === turn.id ? 'check' : 'clipboard'" :size="13" />
+            </button>
+            <button type="button" class="me-op" title="填入输入框编辑" aria-label="编辑问题" @click="editQuestion(turn)">
+              <IconSpan name="pencil" :size="13" />
+            </button>
+          </div>
         </div>
       </div>
       <!-- H10：秒针只发给在途回合（sending 时末轮；单飞行回合设计）——历史回合传 0，
@@ -87,6 +93,7 @@
         :plan-busy="planBusy"
         :auto-load-diffs="false"
         :thread-busy="state.sending"
+        :hide-error-card="!!hideLastError && ti === state.turns.length - 1"
         @plan-confirm="(id) => emit('plan-confirm', id)"
         @plan-adjust="(id, text) => emit('plan-adjust', id, text)"
         @plan-cancel="(id) => emit('plan-cancel', id)"
@@ -193,7 +200,6 @@ import type { AssistantState, AssistantTurn, HitlEdits } from './useAssistant';
 import HeroWelcome, { type SnapItem } from './HeroWelcome.vue';
 import TurnBlock from './TurnBlock.vue';
 import IconSpan from './IconSpan.vue';
-import { useUserStore } from '@/store/modules/user';
 import { findVisibleHitlDock } from './util';
 import { turnStateWord } from './assistantCtx';
 
@@ -215,13 +221,11 @@ const props = defineProps<{
   hasEarlier?: boolean;
   /** G11：更早一页在途 */
   earlierBusy?: boolean;
+  /** Q7-B：最新错误轮已有停靠横幅，流内不再重复铺错误卡 */
+  hideLastError?: boolean;
 }>();
 
 /** 原型 .avatar：用户气泡右端首字圆标（昵称>账号兜底） */
-const who = computed(() => {
-  const u = useUserStore();
-  return (u.nickname || u.name || '我').trim().charAt(0) || '我';
-});
 const emit = defineEmits<{
   pick: [prompt: string];
   resume: [];
@@ -262,6 +266,54 @@ const emit = defineEmits<{
 const flowRef = ref<HTMLElement>();
 const expandSet = ref(new Set<string>());
 const now = ref(Date.now());
+const copiedId = ref('');
+let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Q4-B：气泡 hover 复制（2 秒后复位对勾）；局域网 http 没有 Clipboard API，降级到 execCommand */
+async function copyQuestion(turn: AssistantTurn) {
+  let ok = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(turn.question);
+      ok = true;
+    }
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = turn.question;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    } finally {
+      ta.remove();
+    }
+  }
+  if (!ok) {
+    return; // 剪贴板不可用时不假装复制成功
+  }
+  copiedId.value = turn.id;
+  if (copiedTimer) {
+    clearTimeout(copiedTimer);
+  }
+  copiedTimer = setTimeout(() => {
+    copiedId.value = '';
+  }, 2000);
+}
+/** Q4-B：气泡 hover 编辑——把原问题填回输入框（覆盖草稿，不发请求） */
+function editQuestion(turn: AssistantTurn) {
+  emit('draft-set', turn.question, false);
+}
+onBeforeUnmount(() => {
+  if (copiedTimer) {
+    clearTimeout(copiedTimer);
+  }
+});
 
 /** 回底钮显隐（48px 容差+内容超一屏；与 Drawer followTail 同口径但独立本地态） */
 const showBack = ref(false);
@@ -1063,8 +1115,9 @@ defineExpose({ jumpToStep, jumpToConfirm });
       max-width: var(--dcs-col-max, 900px);
       align-self: center;
     }
+  /* Q4-B：用户气泡宽上限 576px（含 24px 内边距的内容列口径），窄屏自动收边 */
     .mrow-me .me-wrap {
-      max-width: 76%;
+      max-width: min(576px, 82%);
     }
   }
 
@@ -1085,36 +1138,20 @@ defineExpose({ jumpToStep, jumpToConfirm });
   }
 }
 .mrow-me {
+  /* Q4-B（照 ZCode）：用户气泡右对齐、无头像；首轮上留 56px，问答组内 20px 节奏 */
   display: flex;
-  flex-direction: row-reverse;
+  justify-content: flex-end;
   align-items: flex-end;
-  gap: 9px;
-  /* UI 专项批1：34px→24px——问答组内收紧，组间节奏交给 dcs-turn 的上边距，8pt 节奏 */
-  margin-top: 24px;
+  margin-top: 20px;
   animation: dcs-min 0.25s ease;
 
-  &:first-of-type {
-    margin-top: 0;
-  }
-  /* 原型 .avatar（L177）：30px 首字圆标（主色浅底+主色字） */
-  .avatar {
-    flex: none;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    background: var(--el-color-primary-light-9);
-    border: 1px solid var(--el-color-primary-light-7);
-    color: var(--el-color-primary);
-    font-size: 13px;
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    user-select: none;
+  &:first-of-type,
+  &.first {
+    margin-top: 56px;
   }
   .me-wrap {
     position: relative;
-    max-width: 94%;
+    max-width: min(576px, 88%);
     display: flex;
     flex-direction: column;
     align-items: flex-end;
@@ -1153,6 +1190,45 @@ defineExpose({ jumpToStep, jumpToConfirm });
   .me-wrap:hover .ts,
   .me-wrap:focus-within .ts {
     opacity: 1;
+  }
+  /* Q4-B：气泡 hover/focus 操作（复制 / 编辑），不常驻 */
+  .me-ops {
+    position: absolute;
+    top: -23px;
+    right: 40px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 0.15s;
+    pointer-events: none;
+
+    .me-op {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 20px;
+      border: 0;
+      border-radius: 4px;
+      background: none;
+      color: var(--dcs-text-placeholder);
+      cursor: pointer;
+
+      &:hover {
+        color: var(--el-color-primary);
+        background: var(--el-fill-color-light);
+      }
+      &:focus-visible {
+        outline: 2px solid var(--el-color-primary-light-5);
+        opacity: 1;
+      }
+    }
+  }
+  .me-wrap:hover .me-ops,
+  .me-wrap:focus-within .me-ops {
+    opacity: 1;
+    pointer-events: auto;
   }
   .bexp {
     /* 业务批4 Q8（ZCode 口径）：居中胶囊钮叠在渐隐末端（原右下 ⋯ 圆钮易被当气泡装饰） */

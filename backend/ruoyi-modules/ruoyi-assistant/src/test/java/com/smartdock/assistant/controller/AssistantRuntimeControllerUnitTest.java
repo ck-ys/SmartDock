@@ -1,6 +1,7 @@
 package com.smartdock.assistant.controller;
 
 import com.smartdock.assistant.service.AssistantRuntimeService;
+import com.smartdock.assistant.support.PlatformAdminResolver;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.junit.jupiter.api.Tag;
@@ -30,7 +31,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @Tag("local")
 class AssistantRuntimeControllerUnitTest {
 
+    private static final long USER_ID = 7L;
     private final AssistantRuntimeService service = mock(AssistantRuntimeService.class);
+    private final PlatformAdminResolver platformAdminResolver = mock(PlatformAdminResolver.class);
 
     /** 三个口各调一次（名字 → 怎么调） */
     private static Map<String, Runnable> calls(AssistantRuntimeController controller) {
@@ -42,18 +45,19 @@ class AssistantRuntimeControllerUnitTest {
     }
 
     @Test
-    void theRuntimeEndpointsOnlyAnswerTheSuperAdmin() {
-        AssistantRuntimeController controller = new AssistantRuntimeController(service);
+    void theRuntimeEndpointsOnlyAnswerThePlatformAdmin() {
+        AssistantRuntimeController controller = new AssistantRuntimeController(service, platformAdminResolver);
         try (MockedStatic<LoginHelper> login = Mockito.mockStatic(LoginHelper.class)) {
-            login.when(LoginHelper::isSuperAdmin).thenReturn(false);
+            login.when(LoginHelper::getUserId).thenReturn(USER_ID);
+            org.mockito.Mockito.when(platformAdminResolver.isPlatformAdmin(USER_ID)).thenReturn(false);
             for (Map.Entry<String, Runnable> call : calls(controller).entrySet()) {
                 ServiceException refused = assertThrows(ServiceException.class, call.getValue()::run,
-                    "不是超管就得拒：" + call.getKey());
+                    "不是平台管理员就得拒：" + call.getKey());
                 assertEquals(403, refused.getCode(), "回 403（越权），不是 500：" + call.getKey());
             }
             verifyNoInteractions(service);
 
-            login.when(LoginHelper::isSuperAdmin).thenReturn(true);
+            org.mockito.Mockito.when(platformAdminResolver.isPlatformAdmin(USER_ID)).thenReturn(true);
             controller.view();
 
             verify(service).view();

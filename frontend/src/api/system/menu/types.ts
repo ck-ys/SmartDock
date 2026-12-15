@@ -45,6 +45,7 @@ export interface MenuVO extends BaseEntity {
   status: string;
   icon: string;
   remark: string;
+  moduleKey?: string;
 }
 
 export interface MenuForm {
@@ -66,4 +67,5 @@ export interface MenuForm {
   remark?: string;
   query?: string;
   perms?: string;
+  moduleKey?: string;
 }

@@ -123,6 +123,9 @@ INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, com
 (11988, '数据分析导出', 11986, 15, '', NULL, NULL, '1', '0', 'F', '1', '0', 'analytics:center:export', '#', 103, 1, '2026-10-25 00:00:00', NULL, NULL, '访问明细/自定义分析 CSV 导出')
 ON CONFLICT DO NOTHING;
 
+-- 平台转向（2026-12-14）：分析中心三行属于「画像」业务模块（02_reference 的回填块跑在本文件之前，这里补一次）
+UPDATE public.sys_menu SET module_key = 'profile' WHERE menu_id IN (11986, 11987, 11988);
+
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT 1, 11986 WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu WHERE role_id = 1 AND menu_id = 11986);
 INSERT INTO public.sys_role_menu (role_id, menu_id)

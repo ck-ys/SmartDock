@@ -5,6 +5,9 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.crypto.digest.BCrypt;
+import com.smartdock.shared.security.service.PwdChangeFlagService;
+import com.smartdock.shared.ui.ThemePalettes;
+import com.smartdock.shared.ui.domain.bo.UserThemePaletteBo;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.utils.StringUtils;
@@ -47,6 +50,7 @@ public class SysProfileController extends BaseController {
     private final ISysUserService userService;
     private final ISysOssService ossService;
     private final ISysDeptService deptService;
+    private final PwdChangeFlagService pwdChangeFlagService;
 
     /**
      * 个人信息
@@ -110,6 +114,23 @@ public class SysProfileController extends BaseController {
     }
 
     /**
+     * 保存外观色板偏好（平台转向 Q4：用户选择 > 租户默认 > 包默认）。
+     * 不加 @RepeatSubmit：在三个预设之间来回点是正常操作，重复提交闸会把它当误触拦掉。
+     */
+    @Log(title = "个人信息", businessType = BusinessType.UPDATE)
+    @PutMapping("/theme")
+    public R<Void> updateThemePalette(@Validated @RequestBody UserThemePaletteBo bo) {
+        String raw = bo.getThemePalette();
+        String palette = ThemePalettes.normalize(raw);
+        if (StringUtils.isNotBlank(raw) && palette == null) {
+            return R.fail("不认识的色板：" + raw);
+        }
+        // 空 = 清掉个人选择，回到「跟随租户默认」
+        int rows = DataPermissionHelper.ignore(() -> userService.updateUserThemePalette(LoginHelper.getUserId(), palette));
+        return rows > 0 ? R.ok() : R.fail("保存外观偏好失败，请稍后再试");
+    }
+
+    /**
      * 重置密码
      *
      * @param bo 新旧密码
@@ -129,6 +150,8 @@ public class SysProfileController extends BaseController {
         }
         int rows = DataPermissionHelper.ignore(() -> userService.resetUserPwd(user.getUserId(), BCrypt.hashpw(bo.getNewPassword())));
         if (rows > 0) {
+            // 平台转向 B5：已经自己改掉密码，硬闸标记清零（下一步就是重新登录）
+            pwdChangeFlagService.clear(user.getUserId());
             // 深挖审核 Q8②：登录态改密成功踢掉该账号全部会话（含当前）——与匿名重置的 kickout
             // 同口径（SysPwdResetService P1-2）。改密码是"失窃自救"动作，不踢会话则攻击者凭
             // 旧 token 最长仍有效 30 天；前端下一次请求 401 自动跳回登录页

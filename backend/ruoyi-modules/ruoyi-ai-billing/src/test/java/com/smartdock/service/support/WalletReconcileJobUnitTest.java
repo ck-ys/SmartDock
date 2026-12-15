@@ -8,6 +8,8 @@ import com.smartdock.mapper.WalletReconcileMapper;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -54,13 +56,17 @@ class WalletReconcileJobUnitTest {
     private WalletReconcileMapper reconcileMapper;
     @Mock
     private WalletAlertService walletAlertService;
+    /** 平台转向 §4：对账只处理「计费开着」的租户（编排用例统一 stub 两个租户都开着） */
+    @Mock
+    private ModuleGate moduleGate;
 
     private WalletReconcileJob job() {
         WalletReconcileProperties props = new WalletReconcileProperties();
         props.setBalanceDiffs(new java.util.LinkedHashMap<>(DEV_BALANCE_DIFFS));
         props.setChainBreakLedgerIds(new java.util.LinkedHashSet<>(DEV_CHAIN_BREAK_IDS));
         props.setDeductNullBaseline(new java.util.LinkedHashMap<>(DEV_DEDUCT_BASELINE));
-        return new WalletReconcileJob(reconcileMapper, walletAlertService, props);
+        when(moduleGate.openTenantIds(ModuleKeys.BILLING)).thenReturn(List.of("000000", "900001"));
+        return new WalletReconcileJob(reconcileMapper, walletAlertService, props, moduleGate);
     }
 
     private WalletReconcileNetVo net(long walletId, String tenantId, String balance, String netSum) {
@@ -144,6 +150,8 @@ class WalletReconcileJobUnitTest {
             net(SEED_WALLET, "000000", "0.3201", "0.3200")));
         when(reconcileMapper.selectChainBreaks()).thenReturn(List.of());
         when(reconcileMapper.selectDeductNullByTenant()).thenReturn(List.of(deduct("000000", 1306L)));
+        when(reconcileMapper.selectAssistantUsageLedgerDiff(org.mockito.ArgumentMatchers.any()))
+            .thenReturn(List.of());
 
         job().reconcile();
 
@@ -158,6 +166,8 @@ class WalletReconcileJobUnitTest {
         when(reconcileMapper.selectChainBreaks()).thenReturn(List.of(
             breakRow(2088000000000000001L)));                    // 新断裂(900001)
         when(reconcileMapper.selectDeductNullByTenant()).thenReturn(List.of(deduct("000000", 1306L)));
+        when(reconcileMapper.selectAssistantUsageLedgerDiff(org.mockito.ArgumentMatchers.any()))
+            .thenReturn(List.of());
 
         job().reconcile();
 

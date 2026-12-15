@@ -42,8 +42,13 @@ public interface WalletReconcileMapper {
     /**
      * 检查④(批D D1-⑤): 助手会话计费对账——ASSISTANT_CHAT 成功单 vs AI_ASSISTANT_CHAT 流水
      * (漏扣异常数 + 双方金额合计, 金额按坑68 同精度四舍五入到 4 位比对)。
+     *
+     * <p>平台转向 §5：只统计 {@code billing_state='BILLED'} 的用量（PAUSED 永远不算漏扣），
+     * 用量与流水子查询共用同一个日期窗口起点。</p>
+     *
+     * @param beginTime 日期窗口起点（用量 create_time 与流水 create_time 都按它过滤）
      */
-    List<WalletReconcileAssistantVo> selectAssistantUsageLedgerDiff();
+    List<WalletReconcileAssistantVo> selectAssistantUsageLedgerDiff(@Param("beginTime") Date beginTime);
 
     /**
      * 两层账本起点（计费运营闭环 Q4）：两张账本最早一条能对上 usage 的流水时间

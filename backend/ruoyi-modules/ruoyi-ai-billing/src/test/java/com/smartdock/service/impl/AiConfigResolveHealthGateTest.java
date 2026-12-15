@@ -47,11 +47,12 @@ class AiConfigResolveHealthGateTest {
     @Mock private AssistantBackendDefaultMapper backendDefaultMapper;
     @Mock private AiModelHealthMapper healthMapper;
     @Mock private AiUsageMapper usageMapper;
+    @Mock private org.dromara.common.core.service.PermissionService permissionService;
 
     private AiConfigServiceImpl newService() {
         return new AiConfigServiceImpl(aiConfigMapper, accessMapper, chatClientFactory,
             providerProbeClient, modelPriceService, keyPool, backendDefaultMapper,
-            healthMapper, usageMapper);
+            healthMapper, usageMapper, permissionService);
     }
 
     @BeforeAll

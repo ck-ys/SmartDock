@@ -10,6 +10,7 @@ import org.dromara.common.web.core.BaseController;
 import com.smartdock.domain.AiModelPrice;
 import com.smartdock.domain.vo.AiModelPriceVo;
 import com.smartdock.service.IAiModelPriceService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/ai-price")
+@ModuleEndpoint("core")
 public class AiPriceController extends BaseController {
 
     private final IAiModelPriceService modelPriceService;

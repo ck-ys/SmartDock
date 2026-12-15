@@ -391,17 +391,20 @@ class AssistantConversionControllersUnitTest {
      */
     @Test
     void theAdminEndpointsOnlyAnswerTheSuperAdmin() {
-        AssistantConversionAdminController admin = new AssistantConversionAdminController(service);
+        com.smartdock.assistant.support.PlatformAdminResolver platformAdminResolver =
+            mock(com.smartdock.assistant.support.PlatformAdminResolver.class);
+        AssistantConversionAdminController admin = new AssistantConversionAdminController(service, platformAdminResolver);
         try (MockedStatic<LoginHelper> login = Mockito.mockStatic(LoginHelper.class)) {
-            login.when(LoginHelper::isSuperAdmin).thenReturn(false);
+            login.when(LoginHelper::getUserId).thenReturn(7L);
+            when(platformAdminResolver.isPlatformAdmin(7L)).thenReturn(false);
             for (Map.Entry<String, Runnable> call : adminCalls(admin).entrySet()) {
                 ServiceException refused = assertThrows(ServiceException.class, call.getValue()::run,
-                    "不是超管就得拒：" + call.getKey());
+                    "不是平台管理员就得拒：" + call.getKey());
                 assertEquals(403, refused.getCode(), "回 403（越权），不是 500：" + call.getKey());
             }
             verifyNoInteractions(service);
 
-            login.when(LoginHelper::isSuperAdmin).thenReturn(true);
+            when(platformAdminResolver.isPlatformAdmin(7L)).thenReturn(true);
             admin.overview();
 
             verify(service).adminView();

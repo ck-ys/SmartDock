@@ -107,7 +107,7 @@
           <ListState :loading="loading && !userList.length" :error="listError" :empty="false" @retry="getList">
           <div class="dcs-ops-table-wrap">
             <el-table v-loading="loading" class="ui-table dcs-table-only" :data="userList" @selection-change="handleSelectionChange">
-              <el-table-column type="selection" width="50" align="center" />
+              <el-table-column type="selection" width="50" align="center" :selectable="(row: UserVO) => !isProtectedUser(row)" />
               <el-table-column v-if="columns[0].visible" key="userId" label="用户编号" align="center" prop="userId" />
               <el-table-column
                 v-if="columns[1].visible"
@@ -151,7 +151,7 @@
               </el-table-column>
               <el-table-column v-if="columns[6].visible" key="status" label="状态" align="center">
                 <template #default="scope">
-                  <el-switch v-model="scope.row.status" active-value="0" inactive-value="1" @change="handleStatusChange(scope.row)"></el-switch>
+                  <el-switch v-model="scope.row.status" active-value="0" inactive-value="1" :disabled="isProtectedUser(scope.row)" @change="handleStatusChange(scope.row)"></el-switch>
                 </template>
               </el-table-column>
 
@@ -163,18 +163,18 @@
 
               <el-table-column label="操作" fixed="right" width="150" class-name="small-padding fixed-width">
                 <template #default="scope">
-                  <el-tooltip v-if="scope.row.userId !== 1" content="修改" placement="top">
+                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="修改" placement="top">
                     <el-button v-hasPermi="['system:user:edit']" link type="primary" icon="Edit" @click="handleUpdate(scope.row)"></el-button>
                   </el-tooltip>
-                  <el-tooltip v-if="scope.row.userId !== 1" content="删除" placement="top">
+                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="删除" placement="top">
                     <el-button v-hasPermi="['system:user:remove']" link type="primary" icon="Delete" @click="handleDelete(scope.row)"></el-button>
                   </el-tooltip>
 
-                  <el-tooltip v-if="scope.row.userId !== 1" content="重置密码" placement="top">
+                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="重置密码" placement="top">
                     <el-button v-hasPermi="['system:user:resetPwd']" link type="primary" icon="Key" @click="handleResetPwd(scope.row)"></el-button>
                   </el-tooltip>
 
-                  <el-tooltip v-if="scope.row.userId !== 1" content="分配角色" placement="top">
+                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="分配角色" placement="top">
                     <el-button
                       v-hasPermi="['system:user:edit']"
                       link
@@ -198,7 +198,7 @@
                   v-model="row.status"
                   active-value="0"
                   inactive-value="1"
-                  :disabled="row.userId === 1"
+                  :disabled="isProtectedUser(row)"
                   @change="handleStatusChange(row)"
                 />
               </template>
@@ -209,8 +209,8 @@
               </template>
               <template #foot="{ row }">{{ row.createTime }}</template>
               <template #actions="{ row }">
-                <el-button v-if="row.userId !== 1" v-hasPermi="['system:user:edit']" size="small" @click="handleUpdate(row)">编辑</el-button>
-                <el-button v-if="row.userId !== 1" v-hasPermi="['system:user:remove']" size="small" type="danger" plain @click="handleDelete(row)">删除</el-button>
+                <el-button v-if="!isProtectedUser(row)" v-hasPermi="['system:user:edit']" size="small" @click="handleUpdate(row)">编辑</el-button>
+                <el-button v-if="!isProtectedUser(row)" v-hasPermi="['system:user:remove']" size="small" type="danger" plain @click="handleDelete(row)">删除</el-button>
               </template>
             </mobile-row-list>
           </div>
@@ -389,6 +389,7 @@ import { globalHeaders } from '@/utils/request';
 import { to } from 'await-to-js';
 import { optionselect } from '@/api/system/post';
 import { checkPermi } from '@/utils/permission';
+import { getDeployment } from '@/api/smartdock/deployment';
 import { useUserStore } from '@/store/modules/user';
 import MobileRowList from '@/components/MobileRowList/index.vue';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
@@ -399,6 +400,10 @@ const router = useRouter();
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_normal_disable, sys_user_sex, sys_user_level } = toRefs<any>(proxy?.useDict('sys_normal_disable', 'sys_user_sex', 'sys_user_level'));
 const userList = ref<UserVO[]>([]);
+/** 平台转向：部署 owner（与账号 1 一样不可停用/删除/重置/改角色，后端同样拦） */
+const ownerUserId = ref<number | string | null>(null);
+const isProtectedUser = (row: { userId?: string | number | null }) =>
+  row.userId === 1 || (ownerUserId.value != null && String(row.userId) === String(ownerUserId.value));
 const loading = ref(true);
 // 2026-11-01 Q3=乙：手机档默认收起筛选区（否则表格/行卡要滚过一整屏表单才看得到）
 const showSearch = ref(!window.matchMedia('(max-width: 992px)').matches);
@@ -754,6 +759,7 @@ const handleAdd = async () => {
   postOptions.value = data.posts;
   roleOptions.value = data.roles;
   form.value.password = initPassword.value.toString();
+  form.value.pwdChangeRequired = true;
 };
 
 /** 修改按钮操作 */
@@ -819,6 +825,9 @@ const resetForm = () => {
   form.value.status = '1';
 };
 onMounted(() => {
+  getDeployment().then(({ data }) => {
+    ownerUserId.value = data?.ownerUserId ?? null;
+  }).catch(() => {});
   getDeptTree(); // 初始化部门数据
   getList(); // 初始化列表数据
   proxy?.getConfigKey('sys.user.initPassword').then((response) => {

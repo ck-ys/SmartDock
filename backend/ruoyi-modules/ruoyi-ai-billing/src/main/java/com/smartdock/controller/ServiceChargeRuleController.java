@@ -14,6 +14,7 @@ import org.dromara.common.web.core.BaseController;
 import com.smartdock.domain.ServiceChargeRule;
 import com.smartdock.domain.vo.ServiceChargeRuleVo;
 import com.smartdock.service.support.TenantWalletService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,6 +35,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/service-charge-rule")
+@ModuleEndpoint("billing")
 public class ServiceChargeRuleController extends BaseController {
 
     private final TenantWalletService walletService;

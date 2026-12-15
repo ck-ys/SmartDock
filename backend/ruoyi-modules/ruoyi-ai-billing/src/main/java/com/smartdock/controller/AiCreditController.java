@@ -4,6 +4,7 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.service.PermissionService;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
@@ -16,6 +17,7 @@ import com.smartdock.domain.bo.AiCreditPlanBo;
 import com.smartdock.aibilling.domain.vo.AiOverviewMetricsVo;
 import com.smartdock.aibilling.service.BillingMetricsService;
 import com.smartdock.service.IAiCreditService;
+import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -42,10 +44,12 @@ import java.util.Optional;
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/ai-credit")
+@ModuleEndpoint("billing")
 public class AiCreditController extends BaseController {
 
     private final IAiCreditService creditService;
     private final BillingMetricsService metricsService;
+    private final PermissionService permissionService;
 
     /**
      * 账户总览四张本周卡（计费运营闭环 Q2）：套餐消耗 / 钱包兜底 / 充值 / 调用。
@@ -67,7 +71,7 @@ public class AiCreditController extends BaseController {
         String tenantId = LoginHelper.getTenantId();
         Map<String, Object> data = new LinkedHashMap<>();
         // step5 P2-5：超管看全量（含下架行，弹窗可再上架）；租户管理员只见在售
-        boolean superAdmin = LoginHelper.isSuperAdmin();
+        boolean superAdmin = permissionService.isPlatformAdmin(LoginHelper.getUserId());
         List<AiCreditPlan> plans = superAdmin ? creditService.plansAll() : creditService.plans();
         IAiCreditService.CreditSummary summary = creditService.summary(tenantId);
         Optional<AiCreditSubscription> active = creditService.activeSubscription(tenantId);
@@ -152,7 +156,7 @@ public class AiCreditController extends BaseController {
     @RepeatSubmit
     @PostMapping("/wallet-fallback")
     public R<Void> setWalletFallback(@RequestParam boolean enabled) {
-        if (enabled && LoginHelper.isSuperAdmin()) {
+        if (enabled && permissionService.isPlatformAdmin(LoginHelper.getUserId())) {
             throw new ServiceException(
                 "平台超级管理员只能强制关闭余额兜底，不能替租户开启；请用租户管理员账号开启。", 403);
         }
@@ -182,7 +186,7 @@ public class AiCreditController extends BaseController {
 
     /** grant=true 只放超级管理员（赠送=免费开通，租户管理员自赠=资损） */
     private void requireSuperAdminForGrant(boolean grant, String action) {
-        if (grant && !LoginHelper.isSuperAdmin()) {
+        if (grant && !permissionService.isPlatformAdmin(LoginHelper.getUserId())) {
             throw new ServiceException(
                 action + "仅超级管理员可用，租户管理员请走正常购买（扣租户钱包）。", 403);
         }

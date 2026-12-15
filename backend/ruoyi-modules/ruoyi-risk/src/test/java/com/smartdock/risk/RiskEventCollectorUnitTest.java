@@ -7,6 +7,9 @@ import com.smartdock.risk.mapper.RiskEventMapper;
 import com.smartdock.risk.mapper.RiskRuleMapper;
 import com.smartdock.risk.mapper.RiskWhitelistMapper;
 import com.smartdock.risk.service.RiskEventCollector;
+import com.smartdock.risk.support.RiskBehaviorSink;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -16,6 +19,8 @@ import java.util.Date;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -35,7 +40,7 @@ class RiskEventCollectorUnitTest {
         when(whitelistMapper.selectCount(any())).thenReturn(0L);
         when(eventMapper.selectCount(any())).thenReturn(0L);
 
-        RiskEventCollector collector = new RiskEventCollector(eventMapper, ruleMapper, whitelistMapper, mock(com.smartdock.risk.support.RiskBehaviorSink.class));
+        RiskEventCollector collector = collector(eventMapper, ruleMapper, whitelistMapper);
         Date occurredTime = new Date();
 
         collector.record(new RiskEventCommand(
@@ -68,7 +73,7 @@ class RiskEventCollectorUnitTest {
         rule.setWeight(2);
         when(ruleMapper.selectOne(any())).thenReturn(rule);
         when(whitelistMapper.selectCount(any())).thenReturn(0L);
-        RiskEventCollector collector = new RiskEventCollector(eventMapper, ruleMapper, whitelistMapper, mock(com.smartdock.risk.support.RiskBehaviorSink.class));
+        RiskEventCollector collector = collector(eventMapper, ruleMapper, whitelistMapper);
 
         collector.record(new RiskEventCommand(
             "200001",
@@ -132,7 +137,7 @@ class RiskEventCollectorUnitTest {
         RiskWhitelistMapper whitelistMapper = mock(RiskWhitelistMapper.class);
         when(whitelistMapper.selectCount(any())).thenReturn(0L);
         when(eventMapper.selectCount(any())).thenReturn(1L);
-        RiskEventCollector collector = new RiskEventCollector(eventMapper, ruleMapper, whitelistMapper, mock(com.smartdock.risk.support.RiskBehaviorSink.class));
+        RiskEventCollector collector = collector(eventMapper, ruleMapper, whitelistMapper);
 
         collector.record(new RiskEventCommand(
             "200001",
@@ -150,5 +155,14 @@ class RiskEventCollectorUnitTest {
 
         verify(eventMapper, never()).insert(any(RiskEvent.class));
         verify(ruleMapper, never()).selectOne(any());
+    }
+
+    /** 本类只测采集器原有口径：风控模块保持开着，闸的行为由 RiskEventCollectorGateTest 钉住。 */
+    private static RiskEventCollector collector(RiskEventMapper eventMapper, RiskRuleMapper ruleMapper,
+                                                RiskWhitelistMapper whitelistMapper) {
+        ModuleGate moduleGate = mock(ModuleGate.class);
+        when(moduleGate.isEnabled(anyString(), eq(ModuleKeys.RISK))).thenReturn(true);
+        return new RiskEventCollector(eventMapper, ruleMapper, whitelistMapper,
+            mock(RiskBehaviorSink.class), moduleGate);
     }
 }

@@ -2,7 +2,7 @@
 
 > **这份文档解决什么问题**：你看得懂每个文件夹是干什么的、一次请求从浏览器到数据库经过谁、智能体（Agent）从一句话到流式回答到底经过哪些类和方法。
 >
-> **基准**：`master` @ `0a5a11a`（2026-11-20）。文中的类名、路径、行号都按这个提交核对过；代码继续演进后，行号可能小幅漂移，**类名和方法名是稳定锚点**。
+> **基准**：2026-12-15 当前工作树；平台转向相关包与统计数字按当次代码核对。历史链路里的行号可能随代码演进漂移，**类名和方法名是稳定锚点**。
 >
 > **怎么读**：第一次读先看第 0、2、3 章，建立"模块—分层—请求"的整体图；想查某个业务域直接跳第 4 章；只想搞懂 Agent 就跳第 5 章（本篇最重的一章）；排查问题看 5.14 和 9 章。
 >
@@ -110,18 +110,18 @@ ruoyi-vue-plus（根 pom，packaging=pom）
 
 | 模块 | main Java | Controller | 一句话职责 | 关键依赖 |
 |---|---:|---:|---|---|
-| `ruoyi-admin` | 30 | 4 | 启动类、登录认证、跨模块适配器（`web/adapter`）、启动 Runner | 依赖下面所有业务模块 |
-| `ruoyi-system` | 159 | 21 | 用户/角色/菜单/部门/字典/参数/租户/OSS/通知/监控 | 只依赖 common |
+| `ruoyi-admin` | 37 | 5 | 启动类、登录认证、跨模块适配器（`web/adapter`）、启动 Runner、首启建 owner（`shared.bootstrap`） | 依赖下面所有业务模块 |
+| `ruoyi-system` | 248 | 25 | 用户/角色/菜单/部门/字典/参数/租户/OSS/通知/监控；平台转向共享件（`shared.module` / `shared.deployment` / `shared.security`）与扩展市场（`market`） | 只依赖 common |
 | `ruoyi-mission` | 43 | 7 | 内置采集 demo：任务 → 填报 → 提交 → 审核 → 通知 | profile-engine、assistant-spi |
-| `ruoyi-profile-engine` | 188 | 18 | 画像引擎 + 行为分析中心（两块包：`com.smartdock.profile` / `com.smartdock.analytics`） | assistant-spi |
-| `ruoyi-assistant` | 326 | 28 | AI 助手：AGUI、会话、记忆、技能、MCP、HITL、自动化、计费装饰器 | mission、system、ai-billing、assistant-spi |
+| `ruoyi-profile-engine` | 189 | 18 | 画像引擎 + 行为分析中心（两块包：`com.smartdock.profile` / `com.smartdock.analytics`） | assistant-spi |
+| `ruoyi-assistant` | 335 | 28 | AI 助手：AGUI、会话、记忆、技能、MCP、HITL、自动化、计费装饰器；市场处理器（`assistant.market`） | mission、system、ai-billing、assistant-spi |
 | `ruoyi-assistant-spi` | 5 | 0 | 业务工具 SPI 契约（纯 JDK + Lombok，零业务依赖） | 无 |
-| `ruoyi-ai-billing` | 131 | 12 | AI 模型配置、价格、用量、钱包、积分、服务费、对账 | system |
-| `ruoyi-risk` | 65 | 8 | 风控：风险事件、评分、处置、验证码、敏感词、内容机审 | system |
-| `ruoyi-file-security` | 34 | 1 | 文件安全检测（fileguard）+ 文件人工审核（file-review） | risk、system |
+| `ruoyi-ai-billing` | 134 | 12 | AI 模型配置、价格、用量、钱包、积分、服务费、对账 | system |
+| `ruoyi-risk` | 67 | 8 | 风控：风险事件、评分、处置、验证码、敏感词、内容机审 | system |
+| `ruoyi-file-security` | 35 | 1 | 文件安全检测（fileguard）+ 文件人工审核（file-review） | risk、system |
 | `ruoyi-job` | 11 | 0 | SnailJob 执行器示例（账单 DAG 等），无业务表 | common-job |
 
-> 口径说明：main Java 文件数按 `src/main/java/**/*.java` 统计；Controller 数按 `*Controller.java` 统计。`ruoyi-extend` 下的监控端和 SnailJob 服务端是独立进程，不算业务模块。
+> 口径说明：main Java 文件数按 `src/main/java/**/*.java` 统计；Controller 数按 `*Controller.java` 统计；数字统计于 2026-12-15。`ruoyi-extend` 下的监控端和 SnailJob 服务端是独立进程，不算业务模块。
 
 ### 2.3 模块依赖图（谁可以调谁）
 
@@ -194,7 +194,20 @@ com.smartdock.<域>.<层>
 | `infrastructure` | Gateway 实现、外部服务客户端、模型/计费实现 | 业务用例编排 |
 | `mapper` | MyBatis-Plus Mapper 接口 + XML | 业务规则 |
 
-**`legacy` 是什么**：`com.smartdock.assistant.legacy` 是 2026-11-19 批 2 由旧根整棵改名而来的"老城区"，里面有 143 个文件（截至本提交）。规则是**只许改、不许新增文件**；新功能只能进 `com.smartdock.assistant.<层>`。当前新根 70 个文件、legacy 143 个文件，搬迁还在进行（批 4–7 已搬技能线、MCP 线、记忆线等）。
+平台转向（2026-12-14）新增的包也按这个形状落位，没有另开 Maven 模块：
+
+```text
+com.smartdock.shared.module      → ruoyi-system   业务模块闸、开关、审计与恢复点
+com.smartdock.shared.deployment  → ruoyi-system   部署形态（solo / shared / org）与 owner
+com.smartdock.shared.security    → ruoyi-system   强制改密标记与硬闸
+com.smartdock.market             → ruoyi-system   扩展市场目录 / 安装 / 来源管理
+com.smartdock.shared.bootstrap   → ruoyi-admin    首启建 owner（/auth/bootstrap）
+com.smartdock.assistant.market   → ruoyi-assistant 技能包 / 连接器两类市场处理器
+```
+
+> 每个包的职责与关键类见 [架构讲解](architecture.md) 的 §5.1。
+
+**`legacy` 现在是什么**：`com.smartdock.assistant.legacy` 已在批 9（2026-11-21）整树清零，目录不再存在；规则保持：新功能只进 `com.smartdock.assistant.<层>`，不要再建 legacy 目录。当前 `assistant` 根下 335 个 main Java 文件（2026-12-15 统计）。
 
 ### 2.5 命令与入口速查
 
@@ -290,7 +303,7 @@ public R<Void> publish(@PathVariable Long taskId) {
 
 这一章按域讲：**这个域是干什么的 → 代码在哪 → 有哪些接口 → 核心类和方法 → 一条主流程 → 关键点**。
 
-> 接口口径：全仓 `ruoyi-modules` 下共 89 个 Controller、526 个 `@*Mapping` 方法（含 assistant 的 23 个）。本章不逐条抄 526 个方法，而是按"控制器 + 主流程"给地图；要查某个具体端点，按表里的 Controller 类名全局搜索即可。
+> 接口口径：全仓 `ruoyi-modules` 下共 99 个 Controller、588 个 `@*Mapping` 方法（含 assistant 的 28 个 Controller、132 个方法，2026-12-15 统计）。本章不逐条抄 588 个方法，而是按"控制器 + 主流程"给地图；要查某个具体端点，按表里的 Controller 类名全局搜索即可。
 
 ### 4.1 画像引擎（profile）
 
@@ -697,8 +710,11 @@ sys_menu 表
 ```text
 SysTenantServiceImpl.insertByBo
   → 创建租户 + 套餐/菜单/角色/字典初始化
-  → TenantProvisioningHandler.provision(tenantId)
-      风控模块在这里复制默认规则（RiskTenantProvisioningHandler）
+  → TenantCoreProvisioners.runAll(tenantId)
+      → ModuleTenantProvisioningHandler（order=0）补五个模块开关行（默认全关）
+      → AssistantCoreProvisioner 补助手默认配置行
+      → BillingCoreProvisioner / FileReviewConfigProvisioner 补计费 / 文件审核默认行
+      （风控的 RiskTenantProvisioningHandler 仍走模块自有 provisioning 钩子，按需补规则）
 ```
 
 **核心类**：
@@ -710,6 +726,21 @@ SysTenantServiceImpl.insertByBo
 | `SysTenantServiceImpl` | `insertByBo` | 建租户 + 套餐/菜单/角色/字典 + 领域初始化钩子 |
 | `SysMenuServiceImpl` | `selectMenuTreeByUserId` / `buildMenus` | 菜单树 + RouterVo 转换 |
 | `SysPermissionServiceImpl` | `getMenuPermission` | 聚合角色权限 + 菜单权限，供 Sa-Token 判定 |
+
+#### 4.7.3 平台转向共享件与扩展市场（2026-12-14）
+
+平台转向的代码没有另开 Maven 模块，按域落在 `ruoyi-system`、`ruoyi-admin` 与 `ruoyi-assistant`：
+
+| 包 | 入口 / 关键类 | 说明 |
+|---|---|---|
+| `shared.module` | `ModuleController` / `ModuleGateInterceptor` / `ModuleSwitchService` | `/smartdock/module/list`、`/switch`、`/preset`、`/restore-last`；状态在 `sys_module`，审计在 `sys_module_audit` |
+| `shared.deployment` | `DeploymentController` / `DeploymentService` | `/smartdock/deployment`、`PUT /mode`；全局单行 `sys_deployment`（`mode` + `owner_user_id`） |
+| `shared.security` | `PwdChangeRequiredInterceptor` / `PwdChangeFlagService` | 强制改密硬闸；放行清单在 `PwdChangeRequiredPaths`，标记按请求直读库 |
+| `market` | `ExtensionMarketController` / `ExtensionMarketService` / `ExtensionManifestValidator` | `/smartdock/market/*`；目录在 `sys_extension`、来源在 `sys_extension_source`、安装在 `sys_extension_install` |
+| `shared.bootstrap`（admin） | `BootstrapController` / `BootstrapService` | `/auth/bootstrap` 与 `/auth/bootstrap/status`；只在默认租户没有启用超管时建 owner |
+| `assistant.market` | `SkillPackExtensionHandler` / `ConnectorExtensionHandler` | 技能包 / 连接器安装到技能库与 MCP 服务表的副作用 |
+
+> HTTP 接口的模块归属由 `ModuleEndpointRegistry` 在启动时逐条登记：业务包按包名归属，`com.smartdock.controller.*` 这类层优先老包必须显式标 `@ModuleEndpoint`，标不出来服务启动失败。
 
 ### 4.8 定时任务（job）
 
@@ -1334,16 +1365,16 @@ AutomationRunner.run
 | 风控 risk | `risk_event`、`risk_rule`、`risk_whitelist`、`risk_action`、`profile_review`、`captcha_log`、`sensitive_word`、`word_fp_feedback` | 全部带 `tenant_id` |
 | 计费 ai-billing | `ai_config`、`ai_model_price`、`ai_usage`、`ai_provider_access`、`ai_model_health`、`tenant_wallet`、`tenant_wallet_ledger`、`tenant_billing_mode`、`ai_credit_*`、`service_charge_rule`、`wallet_payment_order`、`wallet_alert_state`、`ai_doc_domain` | `ai_credit_plan` 是全局套餐表 |
 | 文件安全 file-security | `file_review`、`file_review_config`、`file_guard_log` | 全部带 `tenant_id` |
-| 系统 system | `sys_user`、`sys_role`、`sys_dept`、`sys_post`、`sys_config`、`sys_dict_*`、`sys_notice`、`sys_oss`、`sys_social`、`sys_logininfor`、`sys_oper_log` | `sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、关联表是全局表 |
+| 系统 system | `sys_user`、`sys_role`、`sys_dept`、`sys_post`、`sys_config`、`sys_dict_*`、`sys_notice`、`sys_oss`、`sys_social`、`sys_logininfor`、`sys_oper_log`、`sys_module`、`sys_module_audit` | `sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_deployment`（部署形态，全局单行）、关联表是全局表 |
 | 助手 assistant | `assistant_conversation`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log` | 另有 `agentscope.*` 三张状态表 |
 | Agent 状态 | `agentscope.agentscope_sessions`、`agentscope.agentscope_snapshots`、`agentscope.agentscope_store` | 独立 schema，AgentScope 框架读写 |
 
-> 规模口径：`backend/script/sql/baseline/` 下有 112 条 `CREATE TABLE`（`01_schema.sql` 105 + `07_analytics.sql` 7）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
+> 规模口径：`backend/script/sql/baseline/` 下有 132 条 `CREATE TABLE`（`01_schema.sql` 125 + `07_analytics.sql` 7；其中 public 124 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
 
 ### 6.2 租户隔离的三条规则
 
 1. **业务表带 `tenant_id`**：MyBatis-Plus 的 `TenantLineInnerInterceptor` 自动注入条件。
-2. **全局表在 `tenant.excludes` 里显式排除**：`sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_role_menu`、`sys_user_role`、`dcs_changelog` 等。新加全局表必须同步这个列表，否则会被插件当成业务表加条件，报"列不存在"。
+2. **全局表在 `tenant.excludes` 里显式排除**：`sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_role_menu`、`sys_user_role`、`sys_deployment`、`dcs_changelog` 等。新加全局表必须同步这个列表，否则会被插件当成业务表加条件，报"列不存在"。
 3. **手写 SQL 被插件注入报错时**：加 `@InterceptorIgnore(tenantLine = "true")`，并在 SQL 里自己写租户条件。不要为了绕过报错把表加进 excludes。
 
 ### 6.3 PostgreSQL 方言红线
@@ -1431,7 +1462,7 @@ AutomationRunner.run
 | 测试 | 路径 | 抓什么 |
 |---|---|---|
 | `LayeringTest` | `ruoyi-admin/src/test/java/org/dromara/test/arch/LayeringTest.java` | Controller 不直接依赖 Mapper、不借用其他模块 Service |
-| `PackageHygieneTest` | 同上目录 | 新代码包名/分层是否合规；legacy 文件数只减不增 |
+| `PackageHygieneTest` | 同上目录 | 新代码包名/分层是否合规；`assistant.legacy` 主/测试树必须 0 个 `.java`（批 9 起） |
 | `PackageMigrationGuardTest` | 同上目录 | 搬迁进度守卫；基线只减不增 |
 
 基线文件：`ruoyi-admin/src/test/resources/arch-baseline.json`。**残留行会被测试抓出来**，所以修掉一处要删一行，不能只加不减。
@@ -1440,14 +1471,17 @@ AutomationRunner.run
 
 | 模块 | 测试文件数 | 代表性测试 |
 |---|---:|---|
-| `ruoyi-admin` | 100 | `LayeringTest`、`PackageHygieneTest`、`P06AguiSseTest`、`D1BillingTest` |
+| `ruoyi-admin` | 209 | `LayeringTest`、`PackageHygieneTest`、`P06AguiSseTest`、`D1BillingTest` |
 | `ruoyi-profile-engine` | 48 | `AnalyticsSessionizerTest`、`ProfileRuleWeightsTest`、`ProfilePiiMaskerTest` |
-| `ruoyi-assistant` | 40 | `AssistantTenantScopeTest`、`AssistantMcpEndpointContractTest`、`BillingModelDecoratorQuotaMapTest` |
-| `ruoyi-ai-billing` | 19 | `AiBillingCalculatorUnitTest`、`ProviderKeyPoolUnitTest` |
+| `ruoyi-assistant` | 108 | `AssistantTenantScopeTest`、`AssistantMcpEndpointContractTest`、`BillingModelDecoratorQuotaMapTest` |
+| `ruoyi-ai-billing` | 31 | `AiBillingCalculatorUnitTest`、`ProviderKeyPoolUnitTest` |
 | `ruoyi-risk` | 19 | `RiskScoreServiceUnitTest`、`CaptchaServiceUnitTest` |
-| `ruoyi-file-security` | 12 | `FileGuardDecisionUnitTest`、`PdfJsScannerUnitTest` |
+| `ruoyi-file-security` | 13 | `FileGuardDecisionUnitTest`、`PdfJsScannerUnitTest` |
 | `ruoyi-mission` | 4 | `StateMachineTest`、`FieldValidatorTest` |
-| `ruoyi-system` / `ruoyi-job` / `ruoyi-assistant-spi` | 0 | 无 `src/test` |
+| `ruoyi-system` | 8 | 扩展市场：清单校验 / 安装事务 / 安装态 / 更新 / 来源 |
+| `ruoyi-job` / `ruoyi-assistant-spi` | 0 | 无 `src/test` |
+
+> 测试文件数统计于 2026-12-15，按各模块 `src/test/**/*.java` 计；用例数会随批次变化，以当次命令输出为准。
 
 ### 8.3 跑测试的两个坑
 
@@ -1491,7 +1525,7 @@ AutomationRunner.run
 
 ## 附录 A：Controller 全量清单（按域）
 
-> 口径：`ruoyi-modules` 下 89 个 Controller；方法数为该 Controller 内 `@*Mapping` 的粗略计数。
+> 口径：`ruoyi-modules` 下 99 个 Controller（2026-12-14 统计）；方法数为该 Controller 内 `@*Mapping` 的粗略计数。
 
 ### A.1 画像 profile（15 个，`com.smartdock.profile.query`）
 
@@ -1546,7 +1580,7 @@ AutomationRunner.run
 | `SensitiveWordController` | `/sensitive-word` | 8 |
 | `RiskCaptchaController` | `/captcha` | 4 |
 
-### A.5 计费 ai-billing（11 个）
+### A.5 计费 ai-billing（12 个）
 
 | Controller | 基础路径 | 方法数 |
 |---|---|---:|
@@ -1561,6 +1595,7 @@ AutomationRunner.run
 | `ServiceChargeRuleController` | `/service-charge-rule` | 5 |
 | `AiDocDomainController` | `/ai-doc-domain` | 5 |
 | `AiFaviconController` | `/ai/favicon` | 1 |
+| `AiSearchController` | `/ai-search` | 6 |
 
 ### A.6 文件安全 file-security（1 个）
 
@@ -1568,7 +1603,7 @@ AutomationRunner.run
 |---|---|---:|
 | `FileReviewController` | `/fileReview` | 9 |
 
-### A.7 系统管理 system（21 个）
+### A.7 系统管理 system（25 个）
 
 | Controller | 基础路径 | 方法数 |
 |---|---|---:|
@@ -1593,8 +1628,12 @@ AutomationRunner.run
 | `SysLogininforController` | `/monitor/logininfor` | 5 |
 | `SysOperLogController` | `/monitor/operlog` | 4 |
 | `SysUserOnlineController` | `/monitor/online` | 4 |
+| `ModuleController` | `/smartdock/module` | 4 |
+| `ModuleAuditController` | `/smartdock/module` | 1 |
+| `DeploymentController` | `/smartdock/deployment` | 2 |
+| `ExtensionMarketController` | `/smartdock/market` | 10 |
 
-### A.8 助手 assistant（23 个：新根 10 + legacy 13）
+### A.8 助手 assistant（28 个）
 
 | Controller | 基础路径 | 方法数 |
 |---|---|---:|
@@ -1620,13 +1659,19 @@ AutomationRunner.run
 | `AssistantReportController` | `/assistant/report` | 1 |
 | `AssistantStatusController` | `/assistant` | 13 |
 | `AssistantToolViewerController` | `/assistant/tools` | 1 |
+| `AssistantConversionController` | `/assistant/conversion` | 4 |
+| `AssistantConversionAdminController` | `/assistant/conversion/admin` | 4 |
+| `AssistantConversionInternalController` | `/assistant/conversion/internal` | 5 |
+| `AssistantRuntimeController` | `/assistant/admin/runtime` | 3 |
+| `AssistantWorkspaceFileController` | `/assistant/workspace/file` | 8 |
 | `CapabilityController` | `/ai/capability` | 3 |
 
-### A.9 admin 自身（4 个）
+### A.9 admin 自身（5 个）
 
 | Controller | 基础路径 |
 |---|---|
 | `AuthController` | `/auth` |
+| `BootstrapController` | `/auth/bootstrap` |
 | `SysProfileEmailController` | `/system/user/profile/email` |
 | `CaptchaController` | 无类级路径 |
 | `IndexController` | 无类级路径 |

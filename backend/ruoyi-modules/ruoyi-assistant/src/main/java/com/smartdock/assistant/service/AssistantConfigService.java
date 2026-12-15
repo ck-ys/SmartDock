@@ -179,8 +179,13 @@ public class AssistantConfigService {
         }
     }
 
-    /** 该租户是否已配启用 CHAT 模型行（灰球判定；与 AssistantModelFactory 同口径但轻量不建模型） */
-    public boolean modelConfigured(String tenantId) {
+    /**
+     * 该租户是否已配启用 CHAT 模型行（灰球判定；与 AssistantModelFactory 同口径但轻量不建模型）。
+     *
+     * @return true=有；false=确实没有；null=探测失败（不知道）——查询故障不能冒充「没模型」，
+     *         状态端点据此把前端归到 unknown，而不是收起输入框说「还没接入模型」
+     */
+    public Boolean modelConfigured(String tenantId) {
         try {
             Long n = TenantHelper.ignore(() -> aiConfigMapper.selectCount(
                 new LambdaQueryWrapper<AiConfig>()
@@ -190,7 +195,7 @@ public class AssistantConfigService {
             return n != null && n > 0;
         } catch (Exception e) {
             log.warn("[AssistantConfig] 模型配置探测失败 tenant={}: {}", tenantId, e.getMessage());
-            return false;
+            return null;
         }
     }
 

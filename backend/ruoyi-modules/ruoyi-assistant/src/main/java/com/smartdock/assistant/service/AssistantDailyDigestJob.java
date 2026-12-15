@@ -11,6 +11,10 @@ import com.smartdock.mission.service.SubmissionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.domain.gateway.TenantConfigGateway;
+import com.smartdock.shared.module.domain.ModuleEntry;
+import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.shared.module.domain.ModuleGateException;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -50,6 +54,7 @@ public class AssistantDailyDigestJob {
 
     /** 批 8B 红桥：摘要开关租户清单只拿 ID，legacy 配置行不进门 */
     private final TenantConfigGateway tenantConfig;
+    private final ModuleGate moduleGate;
     private final AssistantAutomationService automationService;
     private final TaskMapper taskMapper;
     private final SubmissionService submissionService;
@@ -58,13 +63,29 @@ public class AssistantDailyDigestJob {
 
     @Lock4j(keys = {"'assistant-daily-digest'"})
     @Scheduled(cron = "0 0 8 * * ?")
+    @ModuleEntry(ModuleKeys.MISSION)
     public void push() {
         List<String> tenants = tenantConfig.digestEnabledTenantIds();
         if (tenants.isEmpty()) {
             return;
         }
+        List<String> missionTenants = new ArrayList<>();
+        try {
+            for (String tenantId : tenants) {
+                if (moduleGate.isEnabled(tenantId, ModuleKeys.MISSION)) {
+                    missionTenants.add(tenantId);
+                }
+            }
+        } catch (ModuleGateException e) {
+            log.warn("[MODULE_SKIP] daily digest skipped: module state unavailable", e);
+            return;
+        }
+        if (missionTenants.isEmpty()) {
+            log.info("[MODULE_SKIP] daily digest skipped: no tenant has mission enabled");
+            return;
+        }
         int sent = 0;
-        for (String tenantId : tenants) {
+        for (String tenantId : missionTenants) {
             try {
                 int tenantSent = TenantHelper.dynamic(tenantId, () -> pushTenant(tenantId));
                 sent += tenantSent;
@@ -75,7 +96,7 @@ public class AssistantDailyDigestJob {
             }
         }
         if (sent > 0) {
-            log.info("[DailyDigest] done, tenants={} notices={}", tenants.size(), sent);
+            log.info("[DailyDigest] done, tenants={} notices={}", missionTenants.size(), sent);
         }
     }
 

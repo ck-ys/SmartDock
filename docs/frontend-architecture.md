@@ -2,7 +2,7 @@
 
 > **这份文档解决什么问题**：你看得懂 `frontend/src` 每个目录是干什么的、打开一个页面时路由和权限怎么工作、一次请求怎么从页面走到后端、AI 助手那张对话框从"发一句话"到"逐字出答案"中间经过了哪些组件和状态。
 >
-> **基准**：`master` @ `0a5a11a`（2026-11-20）。规模：171 个 `.vue`、214 个 `.ts`、99 个页面文件、74 个 API 文件、34 个测试文件。
+> **基准**：2026-12-14 当前工作树。规模：212 个 `.vue`、359 个 `.ts`、121 个页面文件、91 个 API 文件、122 个测试文件。
 >
 > **网页版**：同一份内容的开发手册形态（17 张流程图 + 清单 + 排障树）见 [frontend-dev-manual.html](frontend-dev-manual.html)。
 >
@@ -168,7 +168,7 @@ sequenceDiagram
 
 | 页面族 | 作用 |
 |---|---|
-| `agent` | 智能体工作台（`index.vue`）、工作台设置（`settings.vue`）、自动化（`automation/`）、MCP（`mcp/`）、深链辅助（`bridge.ts`/`prefill.ts`） |
+| `agent` | 智能体工作台（`index.vue`）、工作台设置（`settings.vue`）、自动化（`automation/`）、业务模块（`modules/`）、部署形态（`deployment/`）、扩展市场（`market/`）、待审收件箱（`reviewInbox/`）、MCP（`mcp/`）、深链辅助（`bridge.ts`/`prefill.ts`） |
 | `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页、`caps` 能力中心（技能/工具/MCP/记忆/审计/自动化六节） |
 | `profile` | 用户画像：首页、详情、分析、RFM、分群、工作室、合规、运维、审核 |
 | `mission` / `todo` / `audit` / `notice` / `dashboard` | 采集 demo：任务、待办、审核、通知、统计 |
@@ -197,6 +197,10 @@ sequenceDiagram
 | `api/mission/feedback/*` | `/mission/feedback/*` | `FeedbackController` |
 | `api/smartdock/announcement/*` | `/announcement/*` | `SysNoticePortalController` |
 | `api/smartdock/changelog/*` | `/changelog/*` | `ChangelogController` |
+| `api/smartdock/market/*` | `/smartdock/market/*` | `ExtensionMarketController` |
+| `api/smartdock/module/*` | `/smartdock/module/*` | `ModuleController` |
+| `api/smartdock/deployment/*` | `/smartdock/deployment` | `DeploymentController` |
+| `api/system/auth/bootstrap.ts` | `/auth/bootstrap`、`/auth/bootstrap/status` | `BootstrapController` |
 | `api/smartdock/account-billing/*` | `/tenant-wallet/summary` + 旧三组 re-export | `TenantWalletController` 等 |
 
 `api/smartdock/core/` 是 smartdock 微核心的"契约层"：与后端端点一一对应，页面只消费业务形状，不直接拼 URL。它里面的 `r<T>()` 取 `R<T>.data`，`table<T>()` 返回完整 `TableDataInfo<T>`。
@@ -217,13 +221,18 @@ sequenceDiagram
 | 路由 | 说明 |
 |---|---|
 | `/agent` | 智能体工作台，`views/smartdock/agent/index.vue`，`hidden: true`，**不套业务 Layout**（独立全屏） |
+| `/agent/modules` / `/agent/deployment` / `/agent/market` / `/agent/review-inbox` | 工作台主区子路由（`hidden: true`），分别从「业务 / 扩展」左栏进入 |
 | `/agent/settings` | 工作台设置，顶层全屏路由 |
+| `/bootstrap` | 首启建 owner，未登录可达；空库还没有账号时由登录页引导过来 |
+| 根路径 | 不写 `redirect`，由守卫按 `landingPath` 落 `/agent` 或企业后台 `/index` |
 | `/mission/detail/:id` | 任务详情，`hidden: true` |
 | `/insight/profile-detail/:source/:subjectId` | 画像详情，`hidden: true` |
 | `/review-task` | 审核事项，`hidden: true` |
 | 多条 legacy redirect | `/profile` → `/insight/profile`、`/tenant/tenant-wallet*` → `/tenant/account-billing?tab=...` |
 
 > 注意：静态隐藏路由上虽然写了 `permissions` 字段，但 `permission.ts` 的全局守卫**没有消费它**。实际访问控制靠页面自检 + 后端接口权限。这是代码事实，不是缺陷判断。
+>
+> 平台转向（2026-12-14）：动态路由生成前，后端会剔除本租户关闭的业务模块菜单；用户手里还留着旧地址时，守卫按路径前缀认出所属模块，落到 `/403?module=...` 的「功能未开启」说明页。
 
 ### 4.2 全局守卫流程
 
@@ -769,8 +778,8 @@ type-check vue-tsc --noEmit
 | 项 | 事实 |
 |---|---|
 | 测试框架 | Vitest，`environment: 'node'` |
-| 测试文件 | 34 个（`src/**/*.test.ts` / `*.spec.ts`） |
-| 用例声明 | 275 个 `it/test` |
+| 测试文件 | 122 个（`src/**/*.test.ts` / `*.spec.ts`） |
+| 用例声明 | 1126 个 `it/test`（声明数，实际执行数以当次 `npm test` 为准） |
 | 覆盖重点 | 纯函数与状态逻辑：`aguiClient` 帧解析、`useAssistant` 状态迁移、`toolJson`、`md`、`planDock`、`prefsStore`、令牌门禁 |
 | **没覆盖的** | 没有 jsdom 组件挂载测试；没有 Playwright/Cypress E2E；交互回归靠人工/活体验证 |
 

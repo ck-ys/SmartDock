@@ -75,14 +75,15 @@ export function readChartTokens(): ChartTokens {
   };
 }
 
-/** 主题/皮肤切换后自动失效的取色器 */
+/** 主题/皮肤/色板切换后自动失效的取色器 */
 export function useChartTokens() {
   const settings = useSettingsStore();
   return computed<ChartTokens>(() => {
-    // 显式依赖明暗与皮肤：html.dark / html[data-skin] 的类与属性切换完成后让 computed 重算；
+    // 显式依赖明暗、皮肤与色板：html.dark / html[data-skin] / html[data-palette] 切换完成后让 computed 重算；
     // 页面里的 option 引用本 computed，vue-echarts 监听 option 变化自动 setOption 换色
     void settings.dark;
     void settings.skin;
+    void settings.palette;
     return readChartTokens();
   });
 }

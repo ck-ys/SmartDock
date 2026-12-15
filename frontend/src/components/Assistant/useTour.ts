@@ -24,13 +24,6 @@ export function startTour() {
       }
     },
     {
-      element: '.brow .wbtn',
-      popover: {
-        title: '联网搜索',
-        description: '默认「自动」：外部知识问题由模型自己判断搜不搜；想彻底不联网，到「＋」面板把「联网搜索」关掉（变成「已停用」）。'
-      }
-    },
-    {
       element: '.brow .ring-btn',
       popover: {
         title: '会话状态环',

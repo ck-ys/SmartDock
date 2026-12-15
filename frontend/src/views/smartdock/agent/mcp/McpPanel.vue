@@ -296,13 +296,13 @@ onMounted(load);
     margin: 0;
     font-size: 20px;
     font-weight: 600;
-    color: var(--app-text, #181818);
+    color: var(--app-text);
   }
   p {
     margin: 6px 0 0;
     font-size: 12px;
     line-height: 1.6;
-    color: var(--app-muted, #666);
+    color: var(--app-muted);
   }
 }
 .mcp-bar {
@@ -313,7 +313,7 @@ onMounted(load);
 }
 .mcp-hint {
   font-size: 12px;
-  color: var(--app-faint, #8a8a8a);
+  color: var(--app-faint);
 }
 .mcp-link {
   margin-left: auto;
@@ -326,9 +326,9 @@ onMounted(load);
 .mcp-list {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--app-border, rgba(13, 13, 13, 0.1));
+  border: 1px solid var(--app-border);
   border-radius: 12px;
-  background: var(--app-surface, #fff);
+  background: var(--app-surface);
   overflow: hidden;
   min-height: 120px;
 }
@@ -337,7 +337,7 @@ onMounted(load);
   align-items: flex-start;
   gap: 12px;
   padding: 12px 14px;
-  border-top: 1px solid var(--app-border, rgba(13, 13, 13, 0.08));
+  border-top: 1px solid var(--app-rule);
   &:first-child {
     border-top: 0;
   }
@@ -360,19 +360,19 @@ onMounted(load);
   }
   code {
     font-size: 11px;
-    color: var(--app-muted, #666);
-    background: color-mix(in srgb, var(--app-text, #181818) 5%, transparent);
+    color: var(--app-muted);
+    background: var(--app-raised);
     border-radius: 5px;
     padding: 1px 6px;
   }
 }
 .mcp-meta {
   font-size: 12px;
-  color: var(--app-faint, #8a8a8a);
+  color: var(--app-faint);
 }
 .mcp-cmd {
   font-size: 11px;
-  color: var(--app-faint, #8a8a8a);
+  color: var(--app-faint);
   max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -383,23 +383,23 @@ onMounted(load);
   line-height: 16px;
   padding: 0 6px;
   border-radius: 999px;
-  border: 1px solid var(--app-border, rgba(13, 13, 13, 0.12));
-  color: var(--app-muted, #666);
+  border: 1px solid var(--app-border);
+  color: var(--app-muted);
   &.ready {
-    color: #1f7a3f;
-    border-color: color-mix(in srgb, #1f7a3f 35%, transparent);
+    color: var(--el-color-success);
+    border-color: color-mix(in srgb, var(--el-color-success) 35%, transparent);
   }
   &.admin,
   &.waiting {
-    color: #8a6a00;
-    border-color: color-mix(in srgb, #8a6a00 30%, transparent);
+    color: var(--el-color-warning);
+    border-color: color-mix(in srgb, var(--el-color-warning) 30%, transparent);
   }
   &.off {
-    color: var(--app-faint, #8a8a8a);
+    color: var(--app-faint);
   }
   &.warn {
-    color: #a33;
-    border-color: color-mix(in srgb, #a33 30%, transparent);
+    color: var(--el-color-danger);
+    border-color: color-mix(in srgb, var(--el-color-danger) 30%, transparent);
   }
 }
 .mcp-acts {
@@ -418,27 +418,27 @@ onMounted(load);
 }
 .mcp-tools-l {
   font-size: 11px;
-  color: var(--app-faint, #8a8a8a);
+  color: var(--app-faint);
 }
 .mcp-tool {
   font-size: 11px;
   line-height: 18px;
   padding: 0 7px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--app-text, #181818) 5%, transparent);
-  color: var(--app-muted, #666);
+  background: var(--app-raised);
+  color: var(--app-muted);
 }
 .mcp-empty {
   padding: 28px 16px;
   text-align: center;
   font-size: 12px;
-  color: var(--app-faint, #8a8a8a);
+  color: var(--app-faint);
 }
 .mcp-foot {
   margin: 0;
   font-size: 11px;
   line-height: 1.6;
-  color: var(--app-faint, #8a8a8a);
+  color: var(--app-faint);
 }
 @media (max-width: 720px) {
   .mcp-row {

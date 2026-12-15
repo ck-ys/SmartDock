@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.domain.model.AssistantSkill;
 import com.smartdock.assistant.mapper.AssistantSkillMapper;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
+import com.smartdock.shared.module.domain.ModuleKeys;
 import org.dromara.common.core.utils.SpringUtils;
 
 import java.util.ArrayList;
@@ -265,6 +266,10 @@ public final class DatabaseSkillRepository implements AgentSkillRepository {
                 row.getDisplayName() == null || row.getDisplayName().isBlank()
                     ? row.getSkillId() : row.getDisplayName())
             .putMetadata("minRole", String.valueOf(minRoleOf(row.getMinRole())))
+            // 平台转向 B2（2026-12-14）：所属业务模块跟随模块开关；空=core（恒可见）
+            .putMetadata("moduleKey",
+                row.getModuleKey() == null || row.getModuleKey().isBlank()
+                    ? ModuleKeys.CORE : row.getModuleKey())
             .putMetadata("origin", "database")
             .source("database")
             .build();

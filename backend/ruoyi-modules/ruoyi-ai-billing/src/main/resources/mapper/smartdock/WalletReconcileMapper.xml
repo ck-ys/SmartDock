@@ -56,7 +56,9 @@
          必然不平——这类行从本检查的金额口径整体剔除(按「挂在它上面的 usage 快照 walletFallback:true」判定),
          存在性由检查⑤覆盖; 但「有流水、压根没有成功单据」的孤儿行必须继续计入流水合计
          （不能用 JOIN 过滤，否则这类漏单会从本检查里消失——2026-12-13 二轮终审 P1）；
-         ai_usage 无 del_flag 列(2026-10-05 核实), 不做软删过滤 -->
+         ai_usage 无 del_flag 列(2026-10-05 核实), 不做软删过滤;
+         平台转向 §5: 只统计 billing_state='BILLED' 的用量——PAUSED(计费关闭期间的免费用量)永远不算漏扣,
+         否则计费重开后每晚重复告警; 用量与流水子查询共用同一个日期窗口起点(#{beginTime})。 -->
     <select id="selectAssistantUsageLedgerDiff" resultType="com.smartdock.domain.vo.WalletReconcileAssistantVo">
         SELECT u.tenant_id,
                COUNT(*) AS usage_count,
@@ -71,6 +73,7 @@
                           WHERE l.del_flag = &apos;0&apos;
                             AND l.service_code = &apos;AI_ASSISTANT_CHAT&apos;
                             AND l.tenant_id = u.tenant_id
+                            AND l.create_time &gt;= #{beginTime}
                             AND NOT EXISTS (SELECT 1 FROM ai_usage u2
                                              WHERE u2.wallet_ledger_id = l.ledger_id
                                                AND u2.tenant_id = l.tenant_id
@@ -80,6 +83,8 @@
           FROM ai_usage u
          WHERE u.caller = &apos;ASSISTANT_CHAT&apos;
            AND u.success = &apos;1&apos;
+           AND u.billing_state = &apos;BILLED&apos;
+           AND u.create_time &gt;= #{beginTime}
          GROUP BY u.tenant_id
     </select>
 
@@ -119,6 +124,7 @@
           FROM ai_usage u
           LEFT JOIN charged ch ON ch.request_id = &apos;req-&apos; || u.usage_id
          WHERE u.success = &apos;1&apos;
+           AND u.billing_state = &apos;BILLED&apos;
            AND u.currency = &apos;CNY&apos;
            AND ROUND(u.cost_amount, 4) &gt; 0
            AND u.create_time &gt;= #{since}

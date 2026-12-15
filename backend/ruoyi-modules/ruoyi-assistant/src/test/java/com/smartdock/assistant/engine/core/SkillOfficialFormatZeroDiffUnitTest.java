@@ -87,6 +87,9 @@ class SkillOfficialFormatZeroDiffUnitTest {
                     .isEqualTo(src.name());
                 assertThat(ROLE_LEVELS.get(meta.get("minRole"))).as("技能 %s minRole 档位", src.id())
                     .isEqualTo(src.minRole());
+                // 平台转向 B2：所属业务模块也走零漂移护栏（缺失=核心技能空串）
+                assertThat(String.valueOf(meta.getOrDefault("moduleKey", "")))
+                    .as("技能 %s moduleKey", src.id()).isEqualTo(src.moduleKey());
                 assertThat(s.getSkillContent().strip()).as("技能 %s 正文与内嵌表零漂移", src.id())
                     .isEqualTo(src.embeddedBody().strip());
             }

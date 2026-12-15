@@ -1,5 +1,7 @@
 package com.smartdock.service.support;
 
+import com.smartdock.aibilling.service.BillingGate;
+import com.smartdock.aibilling.service.UsageRecorder;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.domain.AiUsage;
 import com.smartdock.mapper.AiCreditLedgerMapper;
@@ -31,17 +33,19 @@ import static org.mockito.Mockito.when;
  */
 class AiBillingSettlementLayersUnitTest {
 
+    private final AiUsageMapper usageMapper = mock(AiUsageMapper.class);
+    private final IAiModelPriceService priceService = mock(IAiModelPriceService.class);
+    private final AiCreditLedgerMapper creditLedgerMapper = mock(AiCreditLedgerMapper.class);
+    private final BillingGate billingGate = mock(BillingGate.class);
+
     private AiBillingService service(IAiCreditService creditService, AiBillingResolver resolver,
                                      TenantWalletService walletService) {
         // Mockito 对 Long 的默认返回是 0（不是 null）——不显式置空会被当成「幂等键已落账」短路
         when(walletService.deductedBizIdByIdempotency(anyString())).thenReturn(null);
-        return new AiBillingService(
-            mock(AiUsageMapper.class),
-            mock(IAiModelPriceService.class),
-            walletService,
-            mock(AiCreditLedgerMapper.class),
-            creditService,
-            resolver);
+        when(billingGate.isOpen("t1")).thenReturn(true);
+        UsageRecorder recorder = new UsageRecorder(usageMapper, priceService, walletService,
+            creditLedgerMapper, creditService, billingGate, resolver);
+        return new AiBillingService(usageMapper, recorder, billingGate);
     }
 
     private AiConfig config() {
@@ -105,11 +109,7 @@ class AiBillingSettlementLayersUnitTest {
         // 计费运营闭环 Q4：助手链不传请求号时，两层流水必须落「req-<usageId>」，
         // 否则覆盖巡检把预扣行全报成「两边都没扣」（2026-12-13 实证：装饰器原用独立雪花号）。
         IAiCreditService creditService = creditService(new IAiCreditService.CreditDeduction(5, 0, 0, false));
-        AiUsageMapper usageMapper = mock(AiUsageMapper.class);
-        TenantWalletService walletService = mock(TenantWalletService.class);
-        when(walletService.deductedBizIdByIdempotency(anyString())).thenReturn(null);
-        AiBillingService service = new AiBillingService(usageMapper, mock(IAiModelPriceService.class),
-            walletService, mock(AiCreditLedgerMapper.class), creditService, mock(AiBillingResolver.class));
+        AiBillingService service = service(creditService, mock(AiBillingResolver.class), mock(TenantWalletService.class));
 
         service.recordTransactionalUnifiedDetail(config(), "ASSISTANT_CHAT", "scene", null, 10, true, null,
             1L, "idem-req", BigDecimal.ONE, true, null, BigDecimal.ONE, null);

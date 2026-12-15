@@ -29,6 +29,17 @@ public interface BizToolProvider {
     String namespace();
 
     /**
+     * 工具所属业务模块(平台转向 2026-12-14): 五个模块 key 之一, 空串=核心工具(不随模块开关)。
+     *
+     * <p>模块关闭时助手不注册该 provider 的工具、执行前再判一次。SPI 不依赖任何业务模块,
+     * 所以这里只放字符串, 不放 {@code ModuleKeys} 常量; 实现类必须显式 override,
+     * {@code BizToolModuleOwnershipGuardTest} 会拦「漏标」。</p>
+     */
+    default String moduleKey() {
+        return "";
+    }
+
+    /**
      * 工具声明清单(每次会话注册时读取)。
      */
     List<BizToolSpec> tools();

@@ -37,6 +37,7 @@ import { useSettingsStore } from '@/store/modules/settings';
 import { usePermissionStore } from '@/store/modules/permission';
 import { useTagsViewStore } from '@/store/modules/tagsView';
 import { RouteRecordRaw, RouteLocationNormalized } from 'vue-router';
+import { BACKEND_HOME_PATH } from '@/utils/workspaceNav';
 
 const visible = ref(false);
 const top = ref(0);
@@ -204,7 +205,8 @@ const toLastView = (visitedViews: RouteLocationNormalized[], view?: RouteLocatio
       // to reload home page
       router.replace({ path: '/redirect' + view?.fullPath });
     } else {
-      router.push('/');
+      // 没页签可回就去本后台的首页；不走根路径（那是默认首页，能进智能体的人会被带去工作台）
+      router.push(BACKEND_HOME_PATH);
     }
   }
 };

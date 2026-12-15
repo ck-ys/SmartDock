@@ -7,6 +7,7 @@ import io.agentscope.core.skill.DynamicSkillMiddleware;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * B 批翻译层（2026-10-27 拍板 题3=甲·官方考证吻合）：官方技能动态中间件的我们侧子类——
@@ -29,7 +30,9 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
     private final Map<String, String> toolGate;
     private final String tenantId;
     /** 5b 批：本租户停用遮罩集（构造时取——停用行把内置/目录层同名技能一并藏起） */
-    private final java.util.Set<String> disabledIds;
+    private final Set<String> disabledIds;
+    /** 平台转向 B2：本租户关闭的业务模块集（构造时取——模块关着的技能不进模型目录） */
+    private final Set<String> closedModules;
 
     /**
      * 仓分层栈取 {@link AssistantSkillSource}（前两层进程级共享，FileSystem 记忆化才生效；
@@ -49,11 +52,13 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
         this.tenantId = tenantId == null || tenantId.isBlank()
             ? DatabaseSkillRepository.GLOBAL_TENANT : tenantId;
         this.disabledIds = DatabaseSkillRepository.disabledIds(this.tenantId);
+        // 构造路径做模块判定（filterVisible 禁 IO；见 filterVisibleImpl 护栏注释）
+        this.closedModules = SkillModuleGate.closedModules(this.tenantId);
     }
 
     @Override
     protected List<AgentSkill> filterVisible(List<AgentSkill> raw, RuntimeContext ctx) {
-        return filterVisibleImpl(raw, roleLevel, toolGate, disabledIds);
+        return filterVisibleImpl(raw, roleLevel, toolGate, disabledIds, closedModules);
     }
 
     /**
@@ -73,13 +78,27 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
     /** 5b 批：带停用遮罩集的判定（null/空=无停用行）；停用=整技能剔除，优先于档位判定 */
     static List<AgentSkill> filterVisibleImpl(List<AgentSkill> raw, int roleLevel,
                                               Map<String, String> toolGate,
-                                              java.util.Set<String> disabledIds) {
+                                              Set<String> disabledIds) {
+        return filterVisibleImpl(raw, roleLevel, toolGate, disabledIds, null);
+    }
+
+    /**
+     * 平台转向 B2：带模块关闭集的判定（null/空=全部模块可用）。模块关着的技能等同停用
+     * （整技能剔除），先于档位判定；模块集在构造路径取得，本方法仍保持纯内存计算。
+     */
+    static List<AgentSkill> filterVisibleImpl(List<AgentSkill> raw, int roleLevel,
+                                              Map<String, String> toolGate,
+                                              Set<String> disabledIds,
+                                              Set<String> closedModules) {
         List<AgentSkill> out = new ArrayList<>(raw.size());
         for (AgentSkill s : raw) {
             if (s == null || s.getName() == null) {
                 continue;
             }
             if (disabledIds != null && disabledIds.contains(s.getName())) {
+                continue;
+            }
+            if (!SkillModuleGate.visible(AssistantSkillSource.moduleKeyOf(s), closedModules)) {
                 continue;
             }
             int builtin = AssistantSkillSource.minRoleOf(s);

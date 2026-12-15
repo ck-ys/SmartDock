@@ -18,10 +18,8 @@ class RolloutPropertiesUnitTest {
         assertThat(properties.isChallengeEnabled(2)).isTrue();
         assertThat(properties.isChallengeEnabled(3)).isTrue();
         assertThat(properties.isChallengeEnabled(4)).isTrue();
-        assertThat(properties.isProfileScoringEnabled()).isTrue();
-        assertThat(properties.isAiAdjustmentEnabled()).isTrue();
-        assertThat(properties.isRecalculationWorkersEnabled()).isTrue();
-        assertThat(properties.isStrictPublishedSnapshotsEnabled()).isTrue();
+        assertThat(properties.isContentModerationEnabled()).isFalse();
+        assertThat(properties.isContentBlockEnabled()).isFalse();
     }
 
     @Test

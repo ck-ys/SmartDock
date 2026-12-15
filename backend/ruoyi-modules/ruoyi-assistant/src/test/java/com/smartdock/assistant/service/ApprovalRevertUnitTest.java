@@ -42,10 +42,11 @@ class ApprovalRevertUnitTest {
     private final ISysUserService userService = mock(ISysUserService.class);
     private final AiCreditLedgerMapper creditLedgerMapper = mock(AiCreditLedgerMapper.class);
     private final TenantWalletLedgerMapper walletLedgerMapper = mock(TenantWalletLedgerMapper.class);
+    private final AutomationModuleGuard moduleGuard = mock(AutomationModuleGuard.class);
 
     private AssistantAutomationService service() {
         return new AssistantAutomationService(automationMapper, runMapper, tenantConfig, runner, notifier,
-            failurePolicy, budgetGuard, userService, creditLedgerMapper, walletLedgerMapper);
+            failurePolicy, budgetGuard, userService, creditLedgerMapper, walletLedgerMapper, moduleGuard);
     }
 
     @Test

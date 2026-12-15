@@ -2,37 +2,9 @@
   <div ref="rootEl" class="dcs-comp" :class="{ full, blocked: !!blocked }" :aria-hidden="blocked || undefined" :inert="blocked || undefined">
     <!-- Q11-3 状态胶囊：只画有真实数据源的那一颗（会话 TODO）；Git/后台活动当前没有数据源，
          按口径整颗不画，也不画 0。胶囊是信息条，不假装可点。 -->
-    <div v-if="todoCapsule" class="status-caps" aria-live="polite">
+    <div v-if="!hideCaps && todoCapsule" class="status-caps" aria-live="polite">
       <StatusCapsule :done="todoCapsule.done" :total="todoCapsule.total" :current="todoCapsule.current" />
     </div>
-    <!-- 队列条（v3.18 四件套展示位；aria-live 播报）。R1 回修：被禁态隐藏——
-         活的"立即发送/继续发送"按钮与禁用横幅自相矛盾（dspro P1-3 配套） -->
-    <div v-if="(state.queue.length > 0 || state.queuePaused) && !disabled" class="queue-bar" aria-live="polite">
-      <div class="qb-hd">
-        <!-- BN-18 原型口径：头部带操作图例；「立即」= 不排队，停当前轮马上发（对齐 ZCode） -->
-        <span>排队 {{ state.queue.length }} 条 · 答完自动逐条发送</span>
-        <span class="qb-tip">✎ 改 · 立即 插队 · ✕ 移除</span>
-        <button v-if="state.queuePaused" class="qb-go" @click="emit('queue-resume')">继续发送</button>
-      </div>
-      <div v-if="state.queuePaused" class="qb-p">你中断了本轮回答，队列已暂停</div>
-      <div v-for="(q, i) in state.queue" :key="q.pendingId" class="qb-it">
-        <span class="q-n">{{ QN[i] ?? i + 1 }}</span>
-        <!-- AU-33: 截 18 字必带 :title 全文（长问句悬停可读全文） -->
-        <span class="q-t" :title="q.text">{{ q.text.length > 18 ? q.text.slice(0, 18) + '…' : q.text }}</span>
-        <span class="q-ops">
-          <button title="撤回修改" @click="emit('queue-edit', i)">✎</button>
-          <button
-            class="q-now"
-            :title="sending ? '立即：停掉当前回答，马上发这条' : '立即发送'"
-            @click="emit('queue-go', i)"
-          >
-            立即
-          </button>
-          <button title="移除" @click="emit('queue-drop', i)"><IconSpan name="x" /></button>
-        </span>
-      </div>
-    </div>
-
     <!-- 建议芯片（身份化；开聊隐藏、空会话恢复；点选回填聚焦） -->
     <div v-if="showChips" class="chips" :class="{ used: !chipsVisible }">
       <button v-for="c in roleChips" :key="c.label" class="chip" @click="pickChip(c.prompt)">{{ c.label }}</button>
@@ -58,6 +30,33 @@
         ><button class="att-x" title="移除附件" :aria-label="'移除附件 ' + a.fileName" @click="removeAttachment(a)">
           <IconSpan name="x" :size="10" /></button
       ></span>
+    </div>
+
+    <!-- Q5-B：队列面板贴在输入壳上沿（上圆角 + 负底边重叠，视觉上长在输入框上） -->
+    <div v-if="(state.queue.length > 0 || state.queuePaused) && !disabled" class="queue-bar" aria-live="polite">
+      <div class="qb-hd">
+        <!-- BN-18 原型口径：头部带操作图例；「立即」= 不排队，停当前轮马上发（对齐 ZCode） -->
+        <span>排队 {{ state.queue.length }} 条 · 答完自动逐条发送</span>
+        <span class="qb-tip">✎ 改 · 立即 插队 · ✕ 移除</span>
+        <button v-if="state.queuePaused" class="qb-go" @click="emit('queue-resume')">继续发送</button>
+      </div>
+      <div v-if="state.queuePaused" class="qb-p">你中断了本轮回答，队列已暂停</div>
+      <div v-for="(q, i) in state.queue" :key="q.pendingId" class="qb-it">
+        <span class="q-n">{{ QN[i] ?? i + 1 }}</span>
+        <!-- AU-33: 截 18 字必带 :title 全文（长问句悬停可读全文） -->
+        <span class="q-t" :title="q.text">{{ q.text.length > 18 ? q.text.slice(0, 18) + '…' : q.text }}</span>
+        <span class="q-ops">
+          <button title="撤回修改" @click="emit('queue-edit', i)">✎</button>
+          <button
+            class="q-now"
+            :title="sending ? '立即：停掉当前回答，马上发这条' : '立即发送'"
+            @click="emit('queue-go', i)"
+          >
+            立即
+          </button>
+          <button title="移除" @click="emit('queue-drop', i)"><IconSpan name="x" /></button>
+        </span>
+      </div>
     </div>
 
     <div
@@ -156,20 +155,7 @@
           </div>
         </span>
 
-        <!-- R1 联网一步钮（题10 案1 2026-10-31 反转：默认自动，点一下=停用/恢复）：
-             常驻灰图标，开态（自动）钮变蓝；已停用=灰。语义分支（未开放/用完）见 title 与 toast -->
-        <button
-          class="btool bicon wbtn"
-          :class="{ on: webOn && !webDisabled }"
-          role="switch"
-          :aria-checked="webOn && !webDisabled"
-          :aria-disabled="webDisabled || undefined"
-          :aria-label="`联网搜索（${webOn && !webDisabled ? '自动' : '已停用'}）`"
-          :title="wbtnTitle"
-          @click="toggleWeb(!webOn)"
-        >
-          <IconSpan name="globe" :size="15" />
-        </button>
+        <!-- Q5-B：聊天框工具栏不放联网搜索按钮（ZCode 无搜索 UI，联网由模型/提示词自动触发） -->
 
         <!-- 业务批7 Q3：技能胶囊挪到联网开关旁（会话级开关联动族：➕ 选完=本会话增强，
              与联网同侧语义一致；小屏 <560px 沿用 bpill 图标化规则不挤爆）。
@@ -224,13 +210,18 @@
                下半=余额（说「剩」、三行统一低饱和绿、重置时间挪进行内）+ 缓存（≥78% 才显）。
                2026-11-15 用户两条反馈：逐段子列表整块不要（ZCode/WorkBuddy 都只有桶行）；
                配色照参照改成彩色分类点 + 同色分段条，不再用灰墨。 -->
-          <span ref="ctxPopEl" class="ctxpop" :class="{ up: ctxPopUp }">
+          <span
+            ref="ctxPopEl"
+            class="ctxpop"
+            :class="{ up: ctxPopUp }"
+            :style="ctxPopShiftX ? { transform: 'translateX(' + ctxPopShiftX + 'px)' } : undefined"
+          >
             <span class="ctx-top">
-              <b>上下文</b>
+              <b>上下文容量</b>
               <span class="ctx-cap" :title="ctxHeroTitle">
                 <template v-if="ctxShown"
-                  >{{ ctxIsEstimate ? '约 ' : '' }}{{ fmtNum(ctxShownTokens) }} / {{ fmtNum(ctxWindowDisplay) }} ·
-                  {{ Math.round(ctxPct * 100) }}%</template
+                  >{{ ctxIsEstimate ? '约 ' : '' }}{{ fmtNum(ctxShownTokens) }} / {{ fmtNum(ctxWindowDisplay) }}
+                  ({{ ctxPctText }}%)</template
                 >
                 <template v-else>待测</template>
               </span>
@@ -240,11 +231,12 @@
                  不跟容量行挤（300px 卡片里容量行已经快满）。
                  额度三级管控批 Q15=1：这句收进「展开全部」——它是管理员一次性问题，用户天天看到 -->
             <span v-if="ctxDetailOpen && ctxShown && ctxWindowUnknown" class="ctx-fb">模型窗口未配置，分母按 20 万算</span>
-            <span v-if="ctxShown && ctxStackSegments.length" class="cstack" aria-hidden="true" :title="`整条=上下文窗口 · 填充=已用（${Math.round(ctxPct * 100)}%）· 填充里的色块=构成（估算）`">
+            <span v-if="ctxHasUsage && ctxStackSegments.length" class="cstack" aria-hidden="true" :title="`整条=上下文窗口 · 填充=已用（${ctxPctText}%）· 填充里的色块=构成（估算）`">
               <i v-for="(s, i) in ctxStackSegments" :key="i" :style="s" />
             </span>
-            <!-- Q15=1：七段构成是排查用的，平时没人看——收进「展开全部」 -->
-            <template v-if="ctxDetailOpen && (ctxBreakdown?.buckets?.length ?? 0) > 0">
+            <!-- Q8-B：构成行常显（消息/其他/系统工具/技能/MCP 工具/系统提示词），估算值保留「约」；
+                 used=0 时整段隐藏，不铺 0% 假数据 -->
+            <template v-if="ctxHasUsage && (ctxBreakdown?.buckets?.length ?? 0) > 0">
               <span
                 v-for="(b, i) in ctxBreakdown!.buckets"
                 :key="b.key"
@@ -256,9 +248,19 @@
                 <span class="bp">约 {{ b.pct }}%</span>
               </span>
             </template>
-            <span v-else-if="ctxDetailOpen" class="ctxsub">{{ ctxEmptyHint }}</span>
+            <span v-else-if="ctxDetailOpen && ctxHasUsage" class="ctxsub">{{ ctxEmptyHint }}</span>
             <span class="ctxdiv" />
-            <template v-if="billingMode === 'credits'">
+            <!-- 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着——后端把回合上限下发成
+                 1000000（=不限）、也不再下发 creditLimit，照画进度条会显示「0 / 1000000」。
+                 两种计费模式下都在这一行改说「计费 已关闭」，不再报一套不生效的额度 -->
+            <template v-if="billingClosed">
+              <span class="ctxrow" :title="BILLING_CLOSED_HINT">
+                <span class="cl">计费</span>
+                <span class="ctx-tag tag-closed">已关闭</span>
+              </span>
+              <span v-if="ctxDetailOpen" class="ctxsub">用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效</span>
+            </template>
+            <template v-else-if="billingMode === 'credits'">
               <!-- 额度三级管控批（Q8=3）：我的今日额度——成员也看得到（Q11=1：公司池那两行只给管理员）
                    Q15=1：这条是首屏两行之一（常看），所以永远显示；「消费方式」等收进展开层 -->
               <span
@@ -347,28 +349,17 @@
               <span class="ctx-more-arrow" :class="{ open: ctxDetailOpen }">▸</span>
             </button>
             <span class="ctxdiv" />
-            <!-- Q6 案1 底部小字：联网 · 缓存（≥78% 才显，ZCode 同款门槛） · 消费方式 · 「占比为估算」常驻 -->
+            <!-- Q8-B：平均缓存命中率（≥78% 才显，低于门槛不占位） -->
             <span class="ctxfoot">
-              <span
-                :class="{ 'web-out': webOn && !webDisabled && !webUnlimited && webLeft <= 0 }"
-                :title="
-                  webUnlimited
-                    ? `不限次数 · 今天已搜 ${webUsed} 次`
-                    : webDisabled
-                      ? '管理员未开放联网（额度为 0）'
-                      : `每天 ${webLimit} 次 · 明早 0 点恢复`
-                "
-              >
-                <template v-if="webUnlimited">联网 {{ webUsed }}/不限</template>
-                <template v-else>联网 {{ webUsed }}/{{ webLimit }}{{ webDisabled ? '（未开放）' : '' }}</template>
-              </span>
               <template v-if="ctxCachePct !== null">
-                <span class="fs">·</span>
-                <span title="缓存命中：模型不用重读前文的重复部分，直接用缓存结果——更快更省。这里显示今日平均（样本不足时退回本会话值），≥78% 才显示，低于门槛不占位。">缓存 {{ ctxCachePct }}%</span>
+                <span class="ctx-cache" title="缓存命中：模型不用重读前文的重复部分，直接用缓存结果——更快更省。这里显示今日平均（样本不足时退回本会话值），≥78% 才显示，低于门槛不占位。">平均缓存命中率 {{ ctxCachePct }}%</span>
               </template>
-              <span class="fs">·</span>
-              <span v-if="billingMode === 'credits'">积分订阅</span>
-              <span v-else>钱包按量</span>
+              <!-- 平台转向 §3.4.5：计费关着时没有「消费方式」——卡片里已用「计费 已关闭」一行说明，脚注不再重复 -->
+              <template v-if="!billingClosed">
+                <span v-if="ctxCachePct !== null" class="fs">·</span>
+                <span v-if="billingMode === 'credits'">积分订阅</span>
+                <span v-else>钱包按量</span>
+              </template>
               <span class="fs">·</span>
               <span title="段内字符数占比（本地口径，非账单真值）——只回答「这轮大概花在哪」，不与账单对账">段内字符数 · 占比为估算</span>
             </span>
@@ -416,7 +407,7 @@
               @mouseenter="openProviderMenuOnHover"
               @keydown.right.stop.prevent="openProviderMenuFromKeyboard"
             >
-              <span class="plogo" :style="{ background: providerColor(viewProviderLabel) }">{{ initialOf(viewProviderLabel) }}</span>
+              <ProviderLogo :provider="viewProvider || viewProviderLabel" :size="16" />
               <span class="pname" :title="viewProviderLabel">{{ viewProviderLabel || '厂商' }}</span>
               <span v-if="viewProviderBadge" class="pbadge" :class="'b-' + viewProviderTone">{{ viewProviderBadge }}</span>
               <span v-if="choiceLoading" class="zspin" aria-label="模型列表加载中" />
@@ -563,7 +554,7 @@
                 data-provider-row
                 @click.stop="selectProviderView(g.provider)"
               >
-                <span class="plogo" :style="{ background: providerColor(g.label) }">{{ initialOf(g.label) }}</span>
+                <ProviderLogo :provider="g.provider" :size="16" />
                 <span class="pn" :title="g.label">{{ g.label }}</span>
                 <span v-if="providerBadgeOf(g.provider)" class="pbadge" :class="'b-' + providerToneOf(g.provider)">{{ providerBadgeOf(g.provider) }}</span>
                 <span class="pcount">{{ g.options.length }}</span>
@@ -615,29 +606,7 @@
           <!-- F-D2（2026-10-06）：联网/查库已真实上线，摘「即将上线」占位——
                联网=问外部知识自动启用（管理员未配 key 时助手会明说不可用）；
                查库=AI 默认查库回答，二者无前端开关，点击给说明而非死行 -->
-          <!-- 题10 案1（2026-10-31）：联网从「默认关的手动开关」改为「模型判断 + 可停用」；
-               文案只剩两态——自动 / 已停用。状态存
-               smartdock:assistant:webOn:{userId}:{threadId}（webOnState 单一真源，runTurn 出口注入） -->
-          <div
-            class="arow webrow"
-            :title="
-              webUnlimited
-                ? `联网不限次数（今天已搜 ${webUsed} 次，问了外部知识才消耗）· 点击停用`
-                : webDisabled
-                  ? '联网搜索未开放（额度为 0），请联系管理员'
-                  : webOn
-                    ? `联网自动 · 今天还能搜 ${webLeft} 次（问了外部知识才消耗）· 点击停用`
-                    : '已停用：本会话不再搜网页（站内数据问答不受影响）· 点击恢复自动'
-            "
-          >
-            <IconSpan name="globe" /><b>联网搜索</b>
-            <span class="tagline" :class="{ on: webOn && !webDisabled }">{{
-              webDisabled ? '未开放' : webOn ? '自动' : '已停用'
-            }}</span>
-            <button class="wsw" :class="{ on: webOn }" role="switch" :aria-checked="webOn" aria-label="联网搜索开关" @click="toggleWeb(!webOn)">
-              <i />
-            </button>
-          </div>
+          <!-- Q5-B：联网搜索入口已按 ZCode 口径从聊天框移除（由模型/提示词自动触发；旧 localStorage 停用态不再生效） -->
           <button class="arow" type="button" @click="pushToast('查库已内置：待办、任务、提交状态等直接问，AI 自动查你有权限的数据')">
             <IconSpan name="database" /><b>查库</b><span>权限内数据直接问</span><span class="tagline on">已内置</span>
           </button>
@@ -730,7 +699,6 @@ import {
 import { getMyCreditSummary, type CreditSummaryVO } from '@/api/smartdock/ai-credit';
 import { useMutationObserver } from '@vueuse/core';
 import { checkPermi } from '@/utils/permission';
-import { readWebOn, writeWebOn, webOnKey } from './webOnState';
 import { skillCatalog, applyRemoteCatalog, readSkillId, writeSkillId, isSkillKey } from './skillState';
 import { matchAiCapability } from '@/api/smartdock/ai';
 import { mentionTasks } from '@/api/smartdock/assistant';
@@ -744,7 +712,10 @@ import StatusCapsule from './StatusCapsule.vue';
 import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
-import { effortIndexFromPointer, filterPickerModels, initialOf, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
+import { defaultOutsideScopeName, effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
+import ProviderLogo from '@/components/ProviderLogo.vue';
+import { BILLING_CLOSED_HINT } from '@/components/BillingClosedNotice/billingNotice';
+import { ctxPopShift } from './ctxPopGeometry';
 import { getAgentPrefs } from './prefsStore';
 import { globalHeaders } from '@/utils/request';
 import { listAssistantAttachments, registerAssistantAttachment, removeAssistantAttachment, type AssistantAttachmentItem } from '@/api/smartdock/assistant';
@@ -763,6 +734,8 @@ const props = defineProps<{
   sending: boolean;
   active?: boolean;
   full?: boolean;
+  /** 宿主（/agent 工作台）已在上方渲染完整状态胶囊行时，隐藏这里旧的单颗待办胶囊，避免重复 */
+  hideCaps?: boolean;
   /** 有待确认操作时收起输入框（保持挂载，草稿不丢）——对齐母仓 Q21-A / ZCode 口径 */
   blocked?: boolean;
   /** 草稿作用域：草稿态传 'draft'，真实会话传 threadId；缺省用 state.threadId */
@@ -1403,6 +1376,10 @@ const ctxShown = computed(() => ctxKnown.value || ctxIsEstimate.value);
 const ctxPct = computed(() =>
   ctxShown.value ? Math.min(1, (ctxShownTokens.value as number) / (ctxWindow.value as number)) : 0
 );
+/** Q8-B：used=0 时不铺进度条/构成行（不显示 0% 假数据） */
+const ctxHasUsage = computed(() => ctxShown.value && (ctxShownTokens.value ?? 0) > 0);
+/** 容量占比保留 1 位小数（ZCode 口径：30.4万 / 35万 (86.8%)） */
+const ctxPctText = computed(() => ctxShown.value ? (ctxPct.value * 100).toFixed(1) : '0.0');
 /** 自动压缩触发线（批A-1 水位三值）：与后端 AssistantCompactionPolicy 同公式——
  *  窗口 − min(模型输出额度, 21000) − 13000，下限 4000。后端按会话生效模型实算并随
  *  /status 下发（compactionTriggerTokens），前端优先采信后端实算值；拿不到时才按
@@ -1483,13 +1460,19 @@ const ringCardOpen = ref(false);
  * 否则上一次点开过的明细会在下一次悬停时又冒出来，「首屏两行」就名存实亡。
  */
 const ctxDetailOpen = ref(false);
+/** 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着 = true——用量照记、不扣费；
+ *  计费类限额（回合/日预算/积分）不生效，联网搜索每日限额仍生效。
+ *  只认后端 billingEnabled === false（旧后端不下发按开着算）；关着时后端仍按租户配置下发 billingMode，
+ *  所以状态卡先看它、再看模式 */
+const billingClosed = ref(false);
 /** 「展开全部 N 项」的 N：按实际会渲染的行数算（卡上显示行数随租户配置变，不能写死） */
 const ctxDetailCount = computed(() => {
   let n = 0;
   if (ctxShown.value) n += 1; // 上下文容量行（首屏已显示，这里只数明细层能多出来的）
   if (ctxShown.value && ctxWindowUnknown.value) n += 1; // 窗口分母说明
-  if ((ctxBreakdown.value?.buckets?.length ?? 0) > 0) n += ctxBreakdown.value!.buckets.length;
-  if (billingMode.value === 'credits') {
+  if (billingClosed.value) {
+    n += 1; // 计费关闭说明行（哪些限额不生效、联网每日限额仍生效）——消费方式与公司池行都不出现
+  } else if (billingMode.value === 'credits') {
     n += 1; // 消费方式
     if (creditSummary.value && canSeeCompanyPool.value) {
       n += 2; // 5小时窗 + 周池
@@ -1561,6 +1544,8 @@ const ctxCachePct = computed<number | null>(() => {
    会话页输入框沉底，向下弹 84% 掉出屏幕（修后取证 top845/bottom1162@900 视口）——
    而会话页没有 H1 可压，向上弹正合适。谁够用用谁，都不够选宽的一侧。 */
 const ctxPopUp = ref(false);
+/** 状态浮层的横向位移（px）；0 = 不动。手机档圆环贴近屏幕左缘时右移，见 syncCtxPopDir */
+const ctxPopShiftX = ref(0);
 function syncCtxPopDir() {
   // 2026-11-15 实测坐实：原写法从弹层 ref 往上找按钮，弹层没打开时 ref 为 null →
   // 方向永远沿用上一次的值（进门页也会向上弹）。改成直接量按钮自身。
@@ -1573,6 +1558,9 @@ function syncCtxPopDir() {
   const above = r.top - 8;
   const need = 390; // 实测满配 339px（七段+记忆单列后最多再加一行 ≈363），留余量
   ctxPopUp.value = below >= need ? false : above >= need ? true : above > below;
+  // 手机档圆环贴近屏幕左缘：卡片右缘锚在圆环上、宽 300，左半截会探出屏幕被裁掉——
+  // 整体右移到离左缘 12px（390 真机修前 x=-130；纯函数在 ctxPopGeometry）
+  ctxPopShiftX.value = ctxPopShift(r.right, window.innerWidth);
 }
 /* 悬停也开浮层（纯 CSS），mouseenter 先行拉数；点击常开态再触发也无妨（有缓存守卫） */
 const ctxPrimeLoading = ref(false);
@@ -1649,10 +1637,11 @@ function toggleRingCard() {
     // 2026-12-11 批2 二轮活体复核：业务抽屉 .dcs-dw 自身 overflow:visible（不裁切），
     // 300px 卡完整可见；这里仍按「最近一个会裁切的祖先」夹紧，遇到真正裁切的窄容器
     // （消息列 / 未来加的 overflow:hidden 壳）不会把卡推到裁切边界外。
+    // 2026-12-14 F2：补偿量统一并进 ctxPopShiftX（模板 :style 的唯一来源），不再直接写
+    // el.style.transform——两处写同一个内联属性会互相覆盖（点击后 12px 被压回 8px，重渲染又跳回）。
     nextTick(() => {
       const el = ctxPopEl.value;
       if (!el) return;
-      el.style.transform = '';
       const r = el.getBoundingClientRect();
       const clip = nearestClipBox(el);
       let dx = 0;
@@ -1661,7 +1650,7 @@ function toggleRingCard() {
       } else if (r.right > clip.right - 8) {
         dx = clip.right - 8 - r.right;
       }
-      if (dx) el.style.transform = `translateX(${Math.round(dx)}px)`;
+      if (dx) ctxPopShiftX.value = Math.round(ctxPopShiftX.value + dx);
     });
   }
 }
@@ -1700,11 +1689,6 @@ const ctxHeroTitle = computed(() => {
   return `${head} · 环变橙=接近压缩线 · 变红=即将压缩`;
 });
 
-/* ---- 题10 案1（2026-10-31）：联网搜索默认自动（模型判断搜不搜）+ 可停用 + 配额展示 ---- */
-const webOn = ref(true);
-const webUsed = ref(0);
-const webLimit = ref(20);
-
 /* ---- 业务批7 Q1/Q7：计费模式（订阅=credits）；Q9 缓存命中（status 返回） ---- */
 const billingMode = ref<'credits' | 'wallet'>('wallet');
 /** Q9（2026-10-15 拍板A）：本会话缓存命中（运行时逐回合累计，换会话即重置）——
@@ -1717,53 +1701,14 @@ const sessionCacheHitRate = ref<number | null>(null);
 const sessionCacheHitRequests = ref(0);
 /** 业务反馈批1015b Q11：今日平均缓存命中率（后端 LiteLLM 口径，样本<3 为 null） */
 const cacheHitRateToday = ref<number | null>(null);
-const webLeft = computed(() => Math.max(0, webLimit.value - webUsed.value));
-/** 额度三级管控批（Q12=1）：-1 = 不限。**必须先于 webDisabled 判**——否则「界面写不限、实际按钮置灰」 */
-const webUnlimited = computed(() => webLimit.value === -1);
-/** 租户把联网额度关到 0（m3 二轮 P1）：「未开放」≠「当日用完」——文案/红色状态条都不得承诺明早恢复 */
-const webDisabled = computed(() => !webUnlimited.value && webLimit.value <= 0);
 /** R1：用户级禁用闸（抽屉 banner='disabled' 传导）——输入只读+置灰，发送在 onSend 拦截 */
 const disabled = computed(() => props.state.banner === 'disabled');
-/** 联网钮两态 title（自动/已停用，未开放见第一分支；语义与面板行/状态弹窗一致） */
-const wbtnTitle = computed(() =>
-  webUnlimited.value
-    ? webOn.value
-      ? `联网自动 · 不限次数（今天已搜 ${webUsed.value} 次）· 点击停用`
-      : '联网搜索已停用 · 点击恢复自动（不限次数，问了外部知识才消耗）'
-    : webDisabled.value
-      ? '联网搜索未开放（额度为 0）'
-      : webOn.value
-        ? `联网自动 · 今天还能搜 ${webLeft.value} 次 · 点击停用`
-        : `联网搜索已停用 · 点击恢复自动（每天 ${webLimit.value} 次免费，问了外部知识才消耗）`
-);
-/** R1 跨 tab 同步：localStorage 'storage' 事件只在其它 tab 修改时触发本 tab（浏览器语义，
- *  本 tab 写不回环）；最新写入胜出=登记不修口径，同一会话两个 tab 开关态实时一致。
- *  题10 起只有 '0'=停用，删键/其它值都算自动。 */
-function onWebOnStorage(e: StorageEvent) {
-  if (e.key === webOnKey(userStore.userId, props.state.threadId)) {
-    webOn.value = e.newValue !== '0';
-  } else if (isSkillKey(e.key ?? '')) {
+/** R1 跨 tab 同步技能选择（联网搜索入口 Q5-B 已移除，不再读写 webOn 键） */
+function onStorageSync(e: StorageEvent) {
+  if (isSkillKey(e.key ?? '')) {
     // R1 技能跨 tab 同步：整键重读真源（另一 tab 勾选/取消即对齐）
     readSkillSync();
   }
-}
-/** 会话切换按 localStorage 重建开关态（webOnState 单一真源；新会话无键=默认自动） */
-function readWebOnSync() {
-  webOn.value = readWebOn(userStore.userId, props.state.threadId, localStorage);
-}
-function toggleWeb(on: boolean) {
-  webOn.value = on;
-  writeWebOn(userStore.userId, props.state.threadId, on, localStorage);
-  pushToast(
-    on
-      ? webUnlimited.value
-        ? `联网已自动：外部知识问题由模型判断是否搜网，出答案会带来源（不限次数，今天已搜 ${webUsed.value} 次）`
-        : webDisabled.value
-          ? '联网已恢复自动，但本租户未开放联网搜索（额度为 0），暂时搜不了外部资料'
-          : `联网已自动：外部知识问题由模型判断是否搜网，出答案会带来源（今天剩 ${webLeft.value} 次）`
-      : '联网已停用：本会话不再搜网页，站内数据问答不受影响',
-    'ok'
-  );
 }
 
 /* ---- 五需求批 R1：技能会话级选择（➕面板技能组勾选；skillState 单一真源，runTurn 出口注入） ---- */
@@ -1902,7 +1847,7 @@ function scheduleCreditRefetch() {
   }
   creditRefetchTimer = setTimeout(() => {
     creditRefetchTimer = null;
-    if (amActive() && creditSub.value) {
+    if (amActive() && !billingClosed.value && creditSub.value) {
       void refreshCredit();
     }
   }, 5500);
@@ -1915,8 +1860,6 @@ async function refreshStatus() {
   const seq = ++statusSeq;
   const threadAtCall = props.state.threadId;
   try {
-    // R5：积分快照与状态同轮拉取（未订阅静默隐藏 pill；失败不影响环）
-    if (amActive()) void refreshCredit();
     const res = (await getAssistantStatus(threadAtCall || undefined)) as unknown as {
       data?: {
         dailyRoundLimitPerUser?: number;
@@ -1927,6 +1870,7 @@ async function refreshStatus() {
         contextTokens?: number | null;
         compactionTriggerTokens?: number | null;
         quotaDisabled?: boolean;
+        billingEnabled?: boolean;
         billingMode?: 'credits' | 'wallet';
         sessionCacheHitRate?: number | null;
         sessionCacheHitRequests?: number;
@@ -1941,6 +1885,11 @@ async function refreshStatus() {
       return;
     }
     const d = unwrap<Record<string, unknown>>(res);
+    // 平台转向 §3.4.5：计费模块关着（缺字段 = 旧后端 / 开着）
+    billingClosed.value = d?.billingEnabled === false;
+    // R5：积分快照与状态同轮拉取（未订阅静默隐藏 pill；失败不影响环）。
+    // 平台转向：计费关着时不发 /ai-credit/my-summary（billing 模块接口会回 403，被全局空态误盖）
+    if (amActive() && !billingClosed.value) void refreshCredit();
     // 业务批7 Q1：计费模式；Q9：缓存命中只显本会话（今日口径字段后端仍下发，仅排错参考不进 UI）
     billingMode.value = d?.billingMode === 'credits' ? 'credits' : 'wallet';
     sessionCacheHitRate.value = typeof d?.sessionCacheHitRate === 'number' ? d.sessionCacheHitRate : null;
@@ -1970,11 +1919,6 @@ async function refreshStatus() {
         && prevCtx - ctxTokens.value > 4000 && ctxTokens.value < prevCtx * 0.7) {
       emit('compacted');
     }
-    // 业务批3-④：联网配额展示（限值缺失保守 20 平台默认；0=租户整体关停，如实显示不能当缺失回退 20——dspro P2-2）
-    if (typeof d?.websearchLimit === 'number') {
-      webLimit.value = d.websearchLimit;
-    }
-    webUsed.value = typeof d?.websearchUsedToday === 'number' ? d.websearchUsedToday : 0;
     // R1（回修 P1-2/dsflash P2）：禁用态在此统一置/清——refreshStatus 在抽屉/全屏/会话页
     // 三宿主的挂载、active 激活、发送收尾三时机都会跑，管理员恢复后 banner 能被真正清掉。
     // state 是 getAssistant() 池化的共享响应式单例（有意架构，抽屉/会话页同源），定点豁免
@@ -1996,10 +1940,9 @@ async function refreshStatus() {
  * 前端只读展示「已用 / 窗口」两个数（2026-11-09 Q4 甲：自动压缩位置只在条上给一道刻度），
  * 压缩后由上下文回落自动感知。 */
 onMounted(() => {
-  readWebOnSync();
   readSkillSync();
   if (amActive()) void refreshStatus();
-  window.addEventListener('storage', onWebOnStorage);
+  window.addEventListener('storage', onStorageSync);
   // 能力① Q4：目录动态化——编译期兜底之上按后端 /skills 刷新（失败静默保持兜底）
   getAssistantSkillCatalog()
     .then((res) => {
@@ -2013,7 +1956,7 @@ onMounted(() => {
     });
 });
 onBeforeUnmount(() => {
-  window.removeEventListener('storage', onWebOnStorage);
+  window.removeEventListener('storage', onStorageSync);
 });
 /** step5 P1-2：1.8s 补刷定时器须存句柄+卸载清理——不清理时登出后回调仍发请求，
  *  命中 request.ts 401 全局处理弹「登录状态已过期」幽灵确认框 */
@@ -2052,7 +1995,6 @@ watch(
   () => {
     ctxTokens.value = null;
     serverTriggerTokens.value = null; // 批A-1 回修：旧会话的后端触发线不带入新会话（响应回来前的窗口也不闪旧线）
-    readWebOnSync();
     readSkillSync();
     // 业务批7 Q10：切会话/新会话重拉模型选择——新开对话显示的默认模型不再停留旧快照
     void refreshChoice();
@@ -2062,13 +2004,11 @@ watch(
   }
 );
 // H9：隐身抽屉转可见（打开/转全屏）补拉一次余量+附件，打开即见最新态；
-// R1（回修 dspro P2-3）：storage 事件不跨同文档双宿主（抽屉/会话页各持一个本组件），
-// 激活即重读 webOn 真源对齐，防「UI 显关、实际已开消耗额度」
+// 激活即重读技能选择，防另一 tab 勾选/取消后本宿主不同步
 watch(
   () => props.active,
   (v) => {
     if (v !== false) {
-      readWebOnSync();
       readSkillSync();
       void refreshStatus();
       void refreshAttachments();
@@ -2190,7 +2130,8 @@ onBeforeUnmount(() => {
 });
 
 /** BN-1 原型口径反转：欢迎卡在场时隐藏，开聊后显示（原实现空会话显示=反了） */
-const chipsVisible = computed(() => props.state.turns.length > 0 || props.state.queue.length > 0);
+/** Q5-B：建议 chips 只在空会话出现；一开聊（有轮次或队列）就隐藏，不常驻占位 */
+const chipsVisible = computed(() => props.state.turns.length === 0 && props.state.queue.length === 0);
 const showChips = computed(() => chipsVisible.value);
 const canSend = computed(() => !props.blocked && draft.value.trim().length > 0);
 /** Q14 单按钮：生成中且没在打字才显示「停止」；一打字立刻变回排队——不然想排队却把回答停了 */
@@ -2361,16 +2302,6 @@ function providerBadgeOf(provider: string): string {
 }
 function providerToneOf(provider: string): ProviderTone {
   return providerBadgeOf(provider) === '免费' ? 'free' : 'paid';
-}
-/** 厂商 logo 底色（ZCode 每家一色；本仓按名称稳定取色，同一厂商永远同色，不引入配置） */
-const PROVIDER_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6', '#f97316'];
-function providerColor(name: string): string {
-  const s = String(name || '');
-  let h = 0;
-  for (let i = 0; i < s.length; i++) {
-    h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  }
-  return PROVIDER_COLORS[h % PROVIDER_COLORS.length];
 }
 const viewProviderBadge = computed(() => providerBadgeOf(viewProvider.value));
 const viewProviderTone = computed<ProviderTone>(() => providerToneOf(viewProvider.value));
@@ -2804,6 +2735,17 @@ watch(
     }
   }
 );
+/** 默认行被裁出自选白名单但调用链仍直通（switch_scope 不含默认 id）：药丸必须写默认真名，
+ *  否则 effectiveRow 落到首行/上次，显示与实际调用的不是同一个模型（WP4 活体发现） */
+const outsideScopeName = computed(() =>
+  defaultOutsideScopeName({
+    hasPin: !!modelPin.value,
+    defId: modelChoice.value?.assistantDefaultConfigId ? String(modelChoice.value.assistantDefaultConfigId) : null,
+    optionIds: modelOptions.value.map((o) => String(o.configId)),
+    defaultSelectable: modelChoice.value?.defaultSelectable,
+    defaultModelName: modelChoice.value?.defaultModelName ?? ''
+  })
+);
 const modelBtnLabel = computed(() => {
   const hit = modelPin.value ? modelOptions.value.find((o) => String(o.configId) === modelPin.value) : null;
   // 批8-3 回修（k3 P2-5）：跟随默认时实指默认模型名（前缀「默认·」区分自选态），
@@ -2814,6 +2756,9 @@ const modelBtnLabel = computed(() => {
   }
   if (defaultMissing.value) {
     return '默认模型不可用';
+  }
+  if (outsideScopeName.value) {
+    return `默认·${outsideScopeName.value}`;
   }
   if (effectiveIsLastUsed.value && effectiveRow.value) {
     return `上次·${effectiveRow.value.modelName}`;
@@ -2829,6 +2774,9 @@ const comboModelLabel = computed(() => {
   if (choiceOn.value) {
     if (defaultMissing.value) {
       return '默认模型不可用';
+    }
+    if (outsideScopeName.value) {
+      return outsideScopeName.value;
     }
     return effectiveRow.value ? effectiveRow.value.modelName : '请先选一个模型';
   }
@@ -3270,6 +3218,8 @@ defineExpose({
     .box {
       max-width: var(--dcs-col-max, 900px);
       margin: 0 auto;
+      position: relative;
+      z-index: 1;
     }
 
     /* Q6（用户反馈「卡片挤在左侧不与聊天框齐头」，2026-10-10）：chips/常用/附件条
@@ -3281,10 +3231,15 @@ defineExpose({
        上沿（实测 DOM 间隙 0）；改三值简写保留 8px 底距，四行与输入卡恢复呼吸 */
     .chips,
     .favbar,
-    .attbar,
-    .queue-bar {
+    .attbar {
       max-width: var(--dcs-col-max, 900px);
       margin: 0 auto 8px;
+    }
+    /* Q5-B：队列与输入壳粘成一块（上圆角 + 负底边 28px 被输入壳压住） */
+    .queue-bar {
+      max-width: var(--dcs-col-max, 900px);
+      margin: 0 auto -28px;
+      padding-bottom: 28px;
     }
   }
 }
@@ -3426,11 +3381,16 @@ defineExpose({
   margin-bottom: 6px;
 }
 .queue-bar {
-  border: 1px solid var(--dcs-border-color-light);
-  border-radius: 12px;
-  padding: 8px 10px;
-  margin-bottom: 8px;
-  background: var(--el-fill-color-extra-light);
+  /* Q5-B（ZCode ConversationQueuePanel）：上圆角面板贴在输入壳上沿，底边被输入壳压住 28px */
+  position: relative;
+  z-index: 0;
+  border: 0.5px solid var(--dcs-border-color-light);
+  border-bottom: 0;
+  border-top-left-radius: var(--dcs-radius-squircle);
+  border-top-right-radius: var(--dcs-radius-squircle);
+  padding: 4px 6px 28px;
+  margin-bottom: -28px;
+  background: var(--el-bg-color);
   font-size: 12px;
 
   .qb-hd {
@@ -3844,7 +3804,10 @@ html.dark .brow .btool.bicon.wbtn.on {
     padding: 3px 7px;
     border-radius: 8px;
 
-    &:hover {
+    /* 悬停变淡只落在环图标上——.ctxpop 是本按钮的子节点，按钮自身 opacity<1 会把整张悬停弹层
+       一起变透明（2026-12-14 平台转向活体取证：悬停态有效不透明度 0.8，页面标题从弹层里透出来；
+       下面的 .ctx-open 守卫只管点击常开态，管不到纯 CSS 的悬停展开态） */
+    &:hover .ringwrap {
       opacity: 0.8;
     }
     /* 弹层展开时必须不透明——ctxpop 是本按钮子节点，按钮透明会连带弹层透底（视觉审查 2026-10-15 实锤） */
@@ -3857,6 +3820,7 @@ html.dark .brow .btool.bicon.wbtn.on {
       display: block;
       width: 14px;
       height: 14px;
+      transition: opacity 0.15s;
     }
     .cring {
       width: 14px;
@@ -3903,10 +3867,10 @@ html.dark .brow .btool.bicon.wbtn.on {
     .ctxpop {
       display: none;
       position: absolute;
-      /* 批A Q6：改向下弹（旧向上弹压标题行，修前取证 intersectsH1=true）+ 300px 放七行构成 */
+      /* Q8-B：浮层宽 320px（ZCode 手机档同款 320 容量面板） */
       top: calc(100% + 8px);
       right: 0;
-      width: 300px;
+      width: 320px;
       /* 批A Q6 方向自适应：会话页输入框沉底、下方放不下时向上弹（会话页无 H1 可压） */
       &.up {
         top: auto;
@@ -4044,6 +4008,12 @@ html.dark .brow .btool.bicon.wbtn.on {
             background: var(--el-color-primary-light-9, #ecf5ff);
             border: 1px solid var(--el-color-primary-light-5, #a0cfff);
             color: var(--el-color-primary, #409eff);
+          }
+          /* 平台转向 §3.4.5：计费已关闭——中性灰，不是告警色（很多单位长期就这么用） */
+          &.tag-closed {
+            background: var(--el-fill-color-light);
+            border: 1px solid var(--el-border-color);
+            color: var(--el-text-color-secondary);
           }
         }
         .cbar {
@@ -4407,20 +4377,6 @@ html.dark .brow .btool.bicon.wbtn.on {
       outline: none;
       box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
     }
-  }
-  .plogo {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    border-radius: var(--dcs-radius-sm);
-    background: var(--el-color-primary);
-    color: #fff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 12px;
-    font-weight: 700;
-    line-height: 1;
   }
   .zprov .pname {
     min-width: 0;
