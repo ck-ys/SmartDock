@@ -4,7 +4,9 @@ import com.baomidou.lock.annotation.Lock4j;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.domain.TenantWallet;
+import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import com.smartdock.mapper.TenantWalletMapper;
 import com.smartdock.shared.module.domain.ModuleEntry;
 import com.smartdock.shared.module.domain.ModuleGate;
@@ -21,6 +23,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -58,6 +61,9 @@ public class WalletAlertScheduler {
     private final TenantWalletMapper walletMapper;
     /** 钱包告警业务服务（发送低余额告警，按日历天判重） */
     private final WalletAlertService walletAlertService;
+    /** 计费批 Q10：活跃订阅租户 + 兜底开关决定钱包余额是否参与扣费 */
+    private final AiCreditSubscriptionMapper subscriptionMapper;
+    private final AiBillingResolver billingResolver;
     /** 业务模块闸：只扫「计费开着」的租户（平台转向 §4） */
     private final ModuleGate moduleGate;
 
@@ -134,6 +140,22 @@ public class WalletAlertScheduler {
     }
 
     /**
+     * 计费批 Q10=1：钱包余额对租户是否有操作意义。
+     * 无生效订阅=纯钱包租户（余额是唯一弹药）→ 要提醒；
+     * 有生效订阅 → 只有余额兜底开着才会扣余额，关着不提醒（套餐侧另有低额度提醒）。
+     */
+    boolean walletMatters(String tenantId) {
+        Long active = subscriptionMapper.selectCount(new LambdaQueryWrapper<AiCreditSubscription>()
+            .eq(AiCreditSubscription::getTenantId, tenantId)
+            .eq(AiCreditSubscription::getStatus, "1")
+            .gt(AiCreditSubscription::getEndTime, new Date()));
+        if (active == null || active == 0) {
+            return true;
+        }
+        return billingResolver.walletFallbackEnabled(tenantId);
+    }
+
+    /**
      * 扫描计费开着的活跃钱包: 低于阈值即告警; 单钱包失败只记堆栈, 不中断其余钱包。
      */
     private void scanActiveWallets(List<String> openTenants, String trigger) {
@@ -146,6 +168,11 @@ public class WalletAlertScheduler {
                 continue;
             }
             try {
+                // 计费批 Q10=1：有生效订阅且余额兜底关着 → 钱包余额不会被扣，
+                // 「余额低」提醒对这类租户没有操作意义（套餐侧有独立低额度/停用提醒）
+                if (!walletMatters(wallet.getTenantId())) {
+                    continue;
+                }
                 BigDecimal available = wallet.getBalanceAmount().subtract(
                     wallet.getFrozenAmount() == null ? BigDecimal.ZERO : wallet.getFrozenAmount());
                 BigDecimal threshold = wallet.getLowBalanceThreshold() == null

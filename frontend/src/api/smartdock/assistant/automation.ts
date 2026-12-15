@@ -2,7 +2,7 @@
  * AI 助手自动化 REST 封装（2026-11-05 自动化批·题7 乙）。
  * 全部走 utils/request.ts（鉴权/错误 toast 统一）；请求返回 R<T>，调用方取 res.data。
  */
-import request from '@/utils/request';
+import request, { download } from '@/utils/request';
 
 export interface AutomationRow {
   id: number | string;
@@ -29,6 +29,14 @@ export interface AutomationRow {
   consecutiveFailures: number;
   runCount: number;
   successCount: number;
+  /** 计费批 Q8=1：周预算 / 单次预算（积分）；null=不限 */
+  budgetWeeklyCredits?: number | null;
+  budgetPerRunCredits?: number | null;
+  /** 计费批 Q8=1：超预算审批人（null=不审批，直接拦） */
+  approverUserId?: number | string | null;
+  approverName?: string | null;
+  /** 计费批 Q8=1：本周已用积分（预付层 + 钱包折算；只展示） */
+  weeklyUsedCredits?: number;
   canEdit: boolean;
   canToggle: boolean;
 }
@@ -37,7 +45,7 @@ export interface AutomationRunRow {
   id: number | string;
   automationId: number | string;
   automationTitle: string | null;
-  /** RUNNING / SUCCESS / FAILED / MISSED */
+  /** RUNNING / SUCCESS / FAILED / MISSED / PENDING_APPROVAL / REJECTED */
   status: string;
   /** SCHEDULE / MANUAL */
   triggerType: string;
@@ -50,6 +58,10 @@ export interface AutomationRunRow {
   threadId: string | null;
   summary: string | null;
   error: string | null;
+  /** 计费批 Q8=1：审批留痕 */
+  approvedBy?: number | string | null;
+  approvedAt?: string | null;
+  approvalNote?: string | null;
 }
 
 export interface AutomationPayload {
@@ -60,6 +72,10 @@ export interface AutomationPayload {
   weekdays?: string;
   /** 只读外部服务白名单（逗号分隔，后端 AutomationBo.mcpServers 同名字段） */
   mcpServers?: string;
+  /** 计费批 Q8=1：每周 / 单次积分预算（null/0=不限）与超预算审批人 */
+  budgetWeeklyCredits?: number | null;
+  budgetPerRunCredits?: number | null;
+  approverUserId?: number | string | null;
 }
 
 const BASE = '/assistant/automations';
@@ -100,10 +116,70 @@ export function listAutomationRuns(id: number | string, limit = 10) {
   return request({ url: `${BASE}/${id}/runs`, method: 'get', params: { limit } });
 }
 
+/* ============ 计费运营闭环 Q1：试运行（只读预算预演，不调用模型不扣费） ============ */
+
+export interface AutomationBudgetPreview {
+  automationId: number | string;
+  title: string;
+  /** 估算依据：最近一次成功运行的运行 ID；null=没有历史 */
+  basedOnRunId: number | string | null;
+  /** 本次预估积分（有历史=上次实际消耗；无历史=0） */
+  estimatedCredits: number;
+  weeklyUsed: number;
+  weeklyBudget: number;
+  perRunBudget: number;
+  overWeekly: boolean;
+  overPerRun: boolean;
+  /** true=按现行规则会转审批或被拦（不会直接跑） */
+  wouldBlock: boolean;
+  /** 超预算时：true=会转审批；false=没设审批人，会直接拦截 */
+  approvalRequired: boolean;
+  hasHistory: boolean;
+  /** 人话结论（后端拼好，前端直接显示） */
+  reasonText: string;
+}
+
+export function previewAutomationBudget(id: number | string) {
+  return request({ url: `${BASE}/${id}/budget-preview`, method: 'get' });
+}
+
 export function listRecentAutomationRuns(limit = 5) {
   return request({ url: `${BASE}/runs/recent`, method: 'get', params: { limit } });
 }
 
 export function toggleBuiltinAutomation(enabled: boolean) {
   return request({ url: `${BASE}/builtin/toggle`, method: 'post', data: { enabled } });
+}
+
+/* ============ 计费批 Q8=1：超预算审批 ============ */
+
+/** 待我审批（指定审批人；管理员看全部） */
+export function listPendingApprovals() {
+  return request({ url: `${BASE}/runs/approvals`, method: 'get' });
+}
+
+/** 审批人候选（本租户同事，最多 20 个；keyword 可为空） */
+export interface AutomationApprover {
+  userId: number | string;
+  nickName: string;
+  userName: string;
+}
+
+export function listAutomationApprovers(keyword?: string) {
+  return request({ url: `${BASE}/approvers`, method: 'get', params: keyword ? { keyword } : {} });
+}
+
+export function approveAutomationRun(runId: number | string, note?: string) {
+  return request({ url: `${BASE}/runs/${runId}/approve`, method: 'post', data: { note } });
+}
+
+export function rejectAutomationRun(runId: number | string, note?: string) {
+  return request({ url: `${BASE}/runs/${runId}/reject`, method: 'post', data: { note } });
+}
+
+/* ============ 计费批 Q9=1：运行记录导出（最多 5,000 行，带扣费来源） ============ */
+
+export function exportAutomationRuns(id: number | string, status?: string) {
+  const day = new Date().toISOString().slice(0, 10);
+  return download(`${BASE}/${id}/runs/export`, status ? { status } : {}, `自动化运行记录-${day}.csv`);
 }

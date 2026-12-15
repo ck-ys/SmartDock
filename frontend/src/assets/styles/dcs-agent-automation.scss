@@ -1017,3 +1017,116 @@
   background-color: var(--acc);
   border-color: var(--acc);
 }
+
+/* 计费批 Q8=1：待审批卡（列表页顶部；超预算的这次先停住，指定审批人处理） */
+.approval-sec {
+  margin: 4px 0 18px;
+
+  .tpl-hd {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 10px;
+
+    b {
+      font-size: 14px;
+      font-weight: 600;
+    }
+    span {
+      font-size: 12px;
+      color: var(--faint);
+    }
+  }
+}
+.approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--warn, var(--bd));
+  border-left-width: 2px;
+  border-radius: 12px;
+  background: var(--panel);
+  margin-bottom: 8px;
+}
+.ap-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  b {
+    font-size: 13px;
+  }
+  .ap-reason {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--mut);
+  }
+}
+.ap-meta {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--mut);
+}
+.ap-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ap-note {
+  flex: 1 1 240px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-2);
+  background: transparent;
+  outline: none;
+
+  &:focus {
+    border-color: var(--mut);
+  }
+}
+/* 卡片上的子预算行（预算 / 审批人） */
+.ac-budget {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 计费批 Q8=1：预算与审批人（设置页） */
+.budget-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.budget-k {
+  min-width: 84px;
+  font-size: 12px;
+  color: var(--mut);
+}
+.budget-u {
+  font-size: 12px;
+  color: var(--faint);
+}
+.budget-warn {
+  color: var(--warn);
+}
+/* 计费批 Q9=1：历史页导出条 */
+.hist-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}

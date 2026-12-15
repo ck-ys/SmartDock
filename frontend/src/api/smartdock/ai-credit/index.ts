@@ -81,8 +81,10 @@ export interface CreditPlansData {
   plans: CreditPlanVO[];
   summary: CreditSummaryVO;
   activeSubscription: CreditSubscriptionVO | null;
-  /** 业务批8 Q7 丁：当前消费方式 WALLET=钱包按量 / CREDIT=积分订阅 */
-  consumeMode?: 'WALLET' | 'CREDIT';
+  /** 计费批 Q14=1：余额兜底开关（无行=关；平台总闸关闭时也按关下发） */
+  walletFallbackEnabled?: boolean;
+  walletFallbackGlobalEnabled?: boolean;
+  hasSubscription?: boolean;
   /** 业务批8 Q4：各档位当前生效订阅租户数（planCode → count，改价影响提示） */
   planActiveCounts?: Record<string, number>;
 }
@@ -112,17 +114,43 @@ export interface CreditPlanSaveBO {
 
 export const getCreditPlans = (): AxiosPromise<CreditPlansData> => request({ url: `${BASE}/plans`, method: 'get' });
 
+/** 计费运营闭环 Q2：账户总览「本周钱花在哪」四张卡（自然周，周一 00:00 GMT+8 起） */
+export interface AiOverviewMetrics {
+  /** 本周起点 yyyy-MM-dd */
+  weekStart: string;
+  weekCreditsUsed: number;
+  weekWalletFallbackYuan: number;
+  weekWalletFallbackCount: number;
+  weekRechargeYuan: number;
+  weekRechargeCount: number;
+  weekCalls: number;
+}
+
+export const getOverviewMetrics = (): AxiosPromise<AiOverviewMetrics> =>
+  request({ url: `${BASE}/overview-metrics`, method: 'get' });
+
 /** 业务批8 Q4：grant=true 赠送开通（不扣钱包），仅超管 */
 export const subscribeCreditPlan = (planCode: string, grant = false) =>
   request({ url: `${BASE}/subscribe`, method: 'post', params: { planCode, grant } });
 
 export const boostCreditPlan = (planCode: string, grant = false) => request({ url: `${BASE}/boost`, method: 'post', params: { planCode, grant } });
 
-/** 业务批8 Q7 丁：消费方式开关 */
-export const getBillingMode = (): AxiosPromise<{ mode: 'WALLET' | 'CREDIT'; subscribed: boolean }> =>
-  request({ url: `${BASE}/billing-mode`, method: 'get' });
+/** 计费批 Q13=1：套餐升配（即时生效，按剩余周期补差价）；降配被后端拒绝（到期后再选低档） */
+export const changeCreditPlan = (planCode: string, grant = false) =>
+  request({ url: `${BASE}/change-plan`, method: 'post', params: { planCode, grant } });
 
-export const setBillingMode = (mode: 'WALLET' | 'CREDIT') => request({ url: `${BASE}/billing-mode`, method: 'post', params: { mode } });
+/** 计费批 Q14=1：余额兜底开关（租户级；平台总闸关时一律按关处理） */
+export interface WalletFallbackState {
+  enabled: boolean;
+  globalEnabled: boolean;
+  hasSubscription: boolean;
+}
+
+export const getWalletFallback = (): AxiosPromise<WalletFallbackState> =>
+  request({ url: `${BASE}/wallet-fallback`, method: 'get' });
+
+export const setWalletFallback = (enabled: boolean) =>
+  request({ url: `${BASE}/wallet-fallback`, method: 'post', params: { enabled } });
 
 /** 业务批8 Q4：套餐新增/编辑（任何参数可改，仅超管权限） */
 export const saveCreditPlan = (data: CreditPlanSaveBO) => request({ url: `${BASE}/plan/save`, method: 'post', data });

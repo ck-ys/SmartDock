@@ -68,7 +68,7 @@ class WebSearchToolsParamUnitTest {
         lenient().when(piiFilter.mask(anyString(), anyString())).thenAnswer(inv -> inv.getArgument(0));
         // 业务批7 Q1：限额源切计费感知视图（订阅租户联网=套餐档位）
         lenient().when(quotaService.billingAwareLimits(anyString(), anyLong()))
-            .thenReturn(new AssistantUserQuotaService.BillingAwareLimits(50, 20, false, false, null));
+            .thenReturn(new AssistantUserQuotaService.BillingAwareLimits(50, 20, false, false, null, false));
     }
 
     @AfterEach
@@ -149,7 +149,7 @@ class WebSearchToolsParamUnitTest {
     void 额度为零_返回DISABLED_不触计数也不承诺明日恢复() {
         // dspro P2-2：0 的语义=「未开放」而非「当日用完」——须区别于 LIMIT 文案
         when(quotaService.billingAwareLimits(anyString(), anyLong()))
-            .thenReturn(new AssistantUserQuotaService.BillingAwareLimits(50, 0, false, false, null));
+            .thenReturn(new AssistantUserQuotaService.BillingAwareLimits(50, 0, false, false, null, false));
         String json = call("今天北京天气", null, null);
         assertThat(json).contains("\"status\":\"DISABLED\"");
         assertThat(json).contains("未开放");

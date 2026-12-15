@@ -57,6 +57,8 @@ class AssistantUserQuotaServiceUnitTest {
     private AssistantDailyQuota dailyQuota;
     @Mock
     private com.smartdock.assistant.infrastructure.AssistantWebSearchQuota webSearchQuota;
+    @Mock
+    private com.smartdock.service.support.AiBillingResolver billingResolver;
 
     @InjectMocks
     private AssistantUserQuotaService service;
@@ -385,6 +387,34 @@ class AssistantUserQuotaServiceUnitTest {
         AssistantUserQuotaService.BillingAwareLimits limits = service.billingAwareLimits(TENANT, USER);
         assertThat(limits.creditsMode()).isTrue();
         assertThat(limits.websearchLimit()).isEqualTo(150);
+    }
+
+    @Test
+    void 积分订阅开余额兜底_日预算闸必须继续跑() {
+        // 两层账本批回归（2026-12-13 二轮回归席移交）：订阅 + 兜底时钱包会真扣钱，
+        // 旧口径整段跳过日预算 = 可绕过租户日预算静默花钱包
+        AssistantUserQuotaService.BillingAwareLimits fallbackOn =
+            new AssistantUserQuotaService.BillingAwareLimits(
+                AssistantUserQuotaService.UNLIMITED_ROUNDS, 20, false, true, "P1", true);
+        AssistantUserQuotaService.BillingAwareLimits fallbackOff =
+            new AssistantUserQuotaService.BillingAwareLimits(
+                AssistantUserQuotaService.UNLIMITED_ROUNDS, 20, false, true, "P1", false);
+        AssistantUserQuotaService.BillingAwareLimits wallet =
+            new AssistantUserQuotaService.BillingAwareLimits(50, 20, false, false, null, false);
+        assertThat(AssistantUserQuotaService.dailyBudgetApplies(fallbackOn)).isTrue();
+        assertThat(AssistantUserQuotaService.dailyBudgetApplies(fallbackOff)).isFalse();
+        assertThat(AssistantUserQuotaService.dailyBudgetApplies(wallet)).isTrue();
+    }
+
+    @Test
+    void 订阅态限额视图_带出余额兜底开关() {
+        stubLimits(null);
+        when(creditService.consumeMode(TENANT)).thenReturn("CREDIT");
+        when(creditService.activeSubscription(TENANT)).thenReturn(java.util.Optional.of(sub(210002L)));
+        when(billingResolver.walletFallbackEnabled(TENANT)).thenReturn(true);
+        AssistantUserQuotaService.BillingAwareLimits limits = service.billingAwareLimits(TENANT, USER);
+        assertThat(limits.creditsMode()).isTrue();
+        assertThat(limits.walletFallback()).isTrue();
     }
 
     @Test

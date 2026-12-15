@@ -655,7 +655,41 @@ ${it.url}`"
       >
         <IconSpan name="star" />
       </button>
-      <span v-if="turn.tokens != null" class="fua-t" :title="turn.costYuan != null ? `本回合费用 ¥${turn.costYuan.toFixed(4)}` : '本回合用量'"
+      <!-- 计费批 Q5：本轮扣费来源可见（套餐积分 / 余额），点开看明细；账本流水为准 -->
+      <div v-if="hasCostMeta" class="cost-host">
+        <button
+          type="button"
+          class="fua-t fua-cost"
+          :aria-expanded="costOpen"
+          :title="'本轮扣费明细（账本流水为准）'"
+          @click="costOpen = !costOpen"
+        >
+          <IconSpan name="zap" /> {{ costLabel }}<span class="cc-caret" :class="{ up: costOpen }">⌄</span>
+        </button>
+        <div v-if="costOpen" class="costpop" role="dialog" aria-label="本轮扣费明细">
+          <b>本轮扣费明细</b>
+          <div class="cr">
+            <span>扣费来源</span><span>{{ costSourceLabel }}</span>
+          </div>
+          <div v-if="turn.costCredits > 0" class="cr">
+            <span>套餐积分</span><span>{{ turn.costCredits }} 积分</span>
+          </div>
+          <div v-if="turn.costWalletYuan != null && turn.costWalletYuan > 0" class="cr">
+            <span>钱包余额</span><span>¥{{ turn.costWalletYuan.toFixed(4) }}</span>
+          </div>
+          <div v-if="turn.tokens != null" class="cr">
+            <span>Tokens</span><span>{{ turn.tokens }}</span>
+          </div>
+          <div v-if="turn.costYuan != null" class="cr">
+            <span>折算金额</span><span>¥{{ turn.costYuan.toFixed(4) }}</span>
+          </div>
+          <p class="cn">套餐积分 1 积分 = 1 分钱；折算金额按模型原价显示，未乘积分倍率；扣费以账本流水为准。</p>
+        </div>
+      </div>
+      <span
+        v-else-if="turn.tokens != null"
+        class="fua-t"
+        :title="turn.costYuan != null ? `本回合费用 ¥${turn.costYuan.toFixed(4)}` : '本回合用量'"
         ><!-- 批I 零技术词：tok 英文单位去掉，纯数字+图标（换算成「字」会失真，不给伪精确单位） --><IconSpan name="zap" /> 用量
         {{ turn.tokens }}</span
       >
@@ -994,6 +1028,36 @@ const srcOpen = ref(false);
 const copied = ref(false);
 const voted = ref<'' | 'UP' | 'DOWN'>('');
 const fbOpen = ref(false);
+/** 计费批 Q5：本轮扣费明细弹层（来源 / 积分 / 钱包金额） */
+const costOpen = ref(false);
+const hasCostMeta = computed(
+  () => props.turn.tokens != null || props.turn.costCredits > 0 || (props.turn.costWalletYuan ?? 0) > 0
+);
+const costSourceLabel = computed(() => {
+  switch (props.turn.costSource) {
+    case 'PREPAID':
+      return '套餐积分（周池 / 加油包）';
+    case 'WALLET':
+      return '钱包余额';
+    case 'PREPAID+WALLET':
+      return '套餐积分 + 钱包余额兜底';
+    case 'NONE':
+      return '未扣费';
+    default:
+      if (props.turn.costCredits > 0) return '套餐积分（周池 / 加油包）';
+      return (props.turn.costWalletYuan ?? 0) > 0 ? '钱包余额' : '未扣费';
+  }
+});
+const costLabel = computed(() => {
+  if (props.turn.costCredits > 0) {
+    return `本轮消耗 ${props.turn.costCredits} 积分`;
+  }
+  const wallet = props.turn.costWalletYuan ?? 0;
+  if (wallet > 0) {
+    return `本轮扣余额 ¥${wallet.toFixed(4)}`;
+  }
+  return props.turn.tokens != null ? `用量 ${props.turn.tokens}` : '本轮明细';
+});
 /** BN-2 过程区折叠（原型 foldt）：答完 1s 自动收，用户手点过后不再自动。
  *  批2-1 Q4（拍板 2026-10-10）：历史回放初始值改为「回合进来时已是终态则折叠」——此前恒 false，
  *  刷新/重开会话时满屏过程明细铺开（三框架共识：cline/assistant-ui/open-webui 历史默认折叠）；
@@ -4664,6 +4728,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
 /* 尾部件（原型 fua：hover 显现操作行） */
 .foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
   padding: 1px 2px 0;
@@ -4675,7 +4740,8 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
 }
 .dcs-turn:hover .foot,
 .dcs-turn:focus-within .foot,
-.foot:has(.fbpop) {
+.foot:has(.fbpop),
+.foot:has(.costpop) {
   opacity: 1;
 }
 /* AU-24 触屏适配：无 hover 能力的设备（手机/平板）操作行常显——否则复制/重试/赞踩永不可达 */
@@ -4773,6 +4839,75 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   font-variant-numeric: tabular-nums;
   user-select: none;
   white-space: nowrap;
+}
+
+/* 计费批 Q5：扣费来源（默认收起，点开看明细） */
+.cost-host {
+  margin-left: auto;
+  position: relative;
+  display: flex;
+}
+.fua-cost {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dcs-text-placeholder);
+  font-variant-numeric: tabular-nums;
+
+  &:hover {
+    color: var(--el-color-primary);
+  }
+  .cc-caret {
+    font-size: 12px;
+    transition: transform 0.15s;
+
+    &.up {
+      transform: rotate(180deg);
+    }
+  }
+}
+.costpop {
+  position: absolute;
+  right: 0;
+  bottom: 22px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--dcs-border-color);
+  border-radius: var(--dcs-radius-md);
+  box-shadow: var(--el-box-shadow-light);
+  padding: 10px 12px;
+  width: 232px;
+  z-index: 35;
+  font-size: 12px;
+  color: var(--dcs-text-regular);
+
+  b {
+    font-size: 13px;
+    color: var(--dcs-text-primary);
+  }
+  .cr {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 0;
+    font-variant-numeric: tabular-nums;
+
+    span:first-child {
+      color: var(--dcs-text-secondary);
+    }
+  }
+  .cn {
+    margin: 6px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--dcs-text-placeholder);
+  }
 }
 
 /* 👎 问卷（原型 fbpop：236px，锚在踩钮上方） */

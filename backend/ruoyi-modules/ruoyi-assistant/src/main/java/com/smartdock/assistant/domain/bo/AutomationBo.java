@@ -27,4 +27,13 @@ public class AutomationBo {
 
     /** 只读外部服务：逗号分隔的 serverName；不传/空=不挂任何外部工具（默认关） */
     private String mcpServers;
+
+    /** 计费批 Q8=1：每周最多消耗积分；null/0=不限 */
+    private Integer budgetWeeklyCredits;
+
+    /** 计费批 Q8=1：单次运行最多消耗积分；null/0=不限 */
+    private Integer budgetPerRunCredits;
+
+    /** 计费批 Q8=1：超预算审批人用户 ID；null=不审批，直接拦截 */
+    private Long approverUserId;
 }

@@ -162,7 +162,7 @@ const demoBilling = ref<'credits' | 'wallet' | 'unknown' | null>(null);
 let demoBillingLoading = false;
 const demoBillText = computed(() =>
   demoBilling.value === 'credits'
-    ? '积分订阅（每轮按用量扣周池/加油包积分，钱包不动）'
+    ? '积分订阅（先扣周池/加油包积分，余额兜底开关开时缺口扣钱包）'
     : demoBilling.value === 'wallet'
       ? '钱包按量（每轮按实际用量扣租户钱包，单位元）'
       : demoBilling.value === 'unknown'

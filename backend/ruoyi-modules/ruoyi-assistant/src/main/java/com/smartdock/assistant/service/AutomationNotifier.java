@@ -48,6 +48,49 @@ public class AutomationNotifier {
         }
     }
 
+    /** 计费批 Q8：超预算转人工——通知指定审批人（ref_url 回列表页：审批卡在列表，编辑页没有审批动作） */
+    public void approvalRequested(Automation a, Long runId, String reason) {
+        if (a.getApproverUserId() == null) {
+            return;
+        }
+        String title = "自动化「" + truncate(a.getTitle(), TITLE_LIMIT) + "」等你确认预算";
+        String content = reason + "\n通过后这次运行才会继续；拒绝则这次不跑。";
+        try {
+            noticeService.notifyIdem(a.getTenantId(), a.getApproverUserId(), Notice.TYPE_AUTOMATION,
+                title, content, null, "automation-approval:" + runId, "/agent/automation");
+        } catch (Exception e) {
+            log.warn("[Automation] 审批通知发送失败 run={}: {}", runId, e.toString());
+        }
+    }
+
+    /** 计费批 Q8：审批结果通知创建人 */
+    public void approvalDecided(Automation a, Long runId, boolean approved, String note) {
+        String title = "自动化「" + truncate(a.getTitle(), TITLE_LIMIT) + "」"
+            + (approved ? "审批通过，继续运行" : "审批被拒绝，这次不跑");
+        String content = (note == null || note.isBlank() ? "" : "审批意见：" + truncate(note, EXCERPT_LIMIT) + "\n")
+            + (approved ? "已按审批结果继续执行。" : "可到自动化页调整预算或任务后再试。");
+        try {
+            noticeService.notifyIdem(a.getTenantId(), a.getUserId(), Notice.TYPE_AUTOMATION, title, content,
+                null, "automation-approval-decided:" + runId, "/agent/automation/" + a.getId());
+        } catch (Exception e) {
+            log.warn("[Automation] 审批结果通知发送失败 run={}: {}", runId, e.toString());
+        }
+    }
+
+    /** 计费运营闭环 Q3：审批通过但执行队列满——只发这一条，告诉审批人已退回、稍后重新审批 */
+    public void approvalReverted(Automation a, Long runId, String reason) {
+        Long target = a.getApproverUserId() == null ? a.getUserId() : a.getApproverUserId();
+        String title = "自动化「" + truncate(a.getTitle(), TITLE_LIMIT) + "」审批已退回";
+        String content = (reason == null || reason.isBlank() ? "执行队列已满。" : reason)
+            + "\n这次审批没有消耗，运行已退回待审批；稍后重新点通过即可。";
+        try {
+            noticeService.notifyIdem(a.getTenantId(), target, Notice.TYPE_AUTOMATION, title, content,
+                null, "automation-approval-reverted:" + runId, "/agent/automation");
+        } catch (Exception e) {
+            log.warn("[Automation] 审批退回通知发送失败 run={}: {}", runId, e.toString());
+        }
+    }
+
     /**
      * 因模块关闭暂停（平台转向 B2）：只在首次发现时发一次（调用方用 markPaused 的条件更新保证）。
      * dedup 键带毫秒时间戳——同一秒内的重复调用也不会被幂等表吞掉，而每个暂停周期只会调一次。

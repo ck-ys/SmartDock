@@ -5,6 +5,9 @@ import com.smartdock.domain.vo.WalletReconcileChainBreakVo;
 import com.smartdock.domain.vo.WalletReconcileDeductNullVo;
 import com.smartdock.domain.vo.WalletReconcileNetVo;
 import com.smartdock.mapper.WalletReconcileMapper;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.shared.module.domain.ModuleKeys;
 import org.junit.jupiter.api.Tag;
@@ -13,11 +16,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -174,6 +179,51 @@ class WalletReconcileJobUnitTest {
         // extra 计数按租户分桶(批2 拍板Q7-⑤): 000000 只带自己的 1 条余额差额, 不掺 900001 的断裂
         assertThat(extra.getValue()).containsEntry("balanceDiffs", 1).containsEntry("chainBreaks", 0);
         verify(walletAlertService).publishReconcileAlert(eq("900001"), anyString(), anyString(), anyMap());
+    }
+
+    @Test
+    @Tag("dev")
+    void 尚无请求号流水_日志必须说跳过不能说完整() {
+        // 2026-12-13 多审 P2：requestIdSince=null 时两项新检查根本没跑，旧日志却写「两层覆盖完整」
+        when(reconcileMapper.selectWalletNet()).thenReturn(List.of(
+            net(SEED_WALLET, "000000", "0.3201", "0.3200")));
+        when(reconcileMapper.selectChainBreaks()).thenReturn(List.of());
+        when(reconcileMapper.selectDeductNullByTenant()).thenReturn(List.of(deduct("000000", 1306L)));
+        when(reconcileMapper.selectRequestIdSince()).thenReturn(null);
+
+        List<String> logs = captureLogs(() -> job().reconcile());
+
+        assertThat(String.join("\n", logs)).contains("跳过").doesNotContain("两层覆盖完整");
+        verifyNoInteractions(walletAlertService);
+    }
+
+    @Test
+    @Tag("dev")
+    void 新检查SQL失败_旧告警照常发出() {
+        // 旧库没跑迁移/新 SQL 出错时，余额差额等既有告警不能被一起哑掉（2026-12-13 多审 P2）
+        when(reconcileMapper.selectWalletNet()).thenReturn(List.of(
+            net(SEED_WALLET, "000000", "0.3202", "0.3200")));
+        when(reconcileMapper.selectChainBreaks()).thenReturn(List.of());
+        when(reconcileMapper.selectDeductNullByTenant()).thenReturn(List.of(deduct("000000", 1306L)));
+        when(reconcileMapper.selectRequestIdSince())
+            .thenThrow(new RuntimeException("column request_id does not exist"));
+
+        job().reconcile();
+
+        verify(walletAlertService).publishReconcileAlert(eq("000000"), anyString(), anyString(), anyMap());
+    }
+
+    private static List<String> captureLogs(Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(WalletReconcileJob.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            action.run();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage).collect(Collectors.toList());
     }
 
     @Test

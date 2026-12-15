@@ -54,10 +54,12 @@ public interface AutomationMapper extends BaseMapper<Automation> {
     String lockUserSlot(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
     @Insert("INSERT INTO automation (id, tenant_id, user_id, title, prompt, schedule_type, schedule_time,"
-        + " weekdays, time_zone, enabled, builtin, consecutive_failures, next_run_at, create_by, create_time, del_flag)"
+        + " weekdays, mcp_servers, time_zone, enabled, builtin, consecutive_failures, next_run_at,"
+        + " budget_weekly_credits, budget_per_run_credits, approver_user_id, create_by, create_time, del_flag)"
         + " VALUES (#{a.id}, #{a.tenantId}, #{a.userId}, #{a.title}, #{a.prompt}, #{a.scheduleType},"
-        + " #{a.scheduleTime}, #{a.weekdays}, #{a.timeZone}, #{a.enabled}, #{a.builtin}, 0,"
-        + " #{a.nextRunAt}, #{a.createBy}, CURRENT_TIMESTAMP, '0')")
+        + " #{a.scheduleTime}, #{a.weekdays}, #{a.mcpServers}, #{a.timeZone}, #{a.enabled}, #{a.builtin}, 0,"
+        + " #{a.nextRunAt}, #{a.budgetWeeklyCredits}, #{a.budgetPerRunCredits}, #{a.approverUserId},"
+        + " #{a.createBy}, CURRENT_TIMESTAMP, '0')")
     int insertOne(@Param("a") Automation automation);
 
     /** 内置项懒建（每租户一条；唯一索引 uk_automation_builtin 吸收并发） */
@@ -70,7 +72,10 @@ public interface AutomationMapper extends BaseMapper<Automation> {
 
     /** 编辑（仅本人自建项；builtin 不可编辑） */
     @Update("UPDATE automation SET title=#{a.title}, prompt=#{a.prompt}, schedule_type=#{a.scheduleType},"
-        + " schedule_time=#{a.scheduleTime}, weekdays=#{a.weekdays}, enabled=#{a.enabled},"
+        + " schedule_time=#{a.scheduleTime}, weekdays=#{a.weekdays}, mcp_servers=#{a.mcpServers},"
+        + " enabled=#{a.enabled},"
+        + " budget_weekly_credits=#{a.budgetWeeklyCredits}, budget_per_run_credits=#{a.budgetPerRunCredits},"
+        + " approver_user_id=#{a.approverUserId},"
         + " next_run_at=#{a.nextRunAt}, consecutive_failures=0, update_by=#{a.updateBy}, update_time=CURRENT_TIMESTAMP"
         + " WHERE id=#{a.id} AND tenant_id=#{a.tenantId} AND user_id=#{a.userId} AND builtin='0' AND del_flag='0'")
     int updateOwn(@Param("a") Automation automation);

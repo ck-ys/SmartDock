@@ -13,6 +13,7 @@ import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.engine.security.AssistantInputGuard;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantModelSettingService;
+import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.domain.model.AssistantRun;
@@ -53,7 +54,7 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
     private final RunLedgerService runLedgerService;
     /** 7C-1：会话只读（首轮判定按 thread 取会话） */
     private final ConversationQueryService conversationQueryService;
-    private final com.smartdock.assistant.service.AssistantUserQuotaService quotaService;
+    private final AssistantUserQuotaService quotaService;
     /** ZCode 对齐 Q1（批A 2026-10-10）：首条消息后异步起标题的侧车 */
     private final com.smartdock.assistant.service.AssistantTitleService titleService;
     /** 批7 Q12-④: 模型切换失效缓存 agent（agent 按 (user,thread) 缓存且模型建时固化） */
@@ -116,10 +117,12 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
 
         // ③G5 日限额（回合计数在此发生后，后续任一环拒绝都要补偿——被拒的回合不算数）；
         // 限额取单人生效值（覆盖行 > 租户默认，业务批3-③）
-        // 业务批7 Q1：计费感知限额——积分订阅租户回合不限次（套餐积分即消耗闸）+日预算闸
-        // 跳过（积分模式钱包不动账，SUM 恒不增长=空转）；回合急停(配0)仍拦截不被套餐绕过
+        // 业务批7 Q1：计费感知限额——积分订阅租户回合不限次（套餐积分即消耗闸）；
+        // 日预算闸默认跳过，但「订阅 + 余额兜底开」时钱包会真扣钱、必须继续跑
+        // （两层账本批后「钱包不动账」的前提已不成立，见 dailyBudgetApplies）；
+        // 回合急停(配0)仍拦截不被套餐绕过
         AssistantConfigService.EffectiveConfig cfg = configService.effective(tenantId);
-        com.smartdock.assistant.service.AssistantUserQuotaService.BillingAwareLimits limits =
+        AssistantUserQuotaService.BillingAwareLimits limits =
             quotaService.billingAwareLimits(tenantId, userId);
         // glm53 终审 P1-1 回修：订阅租户的回合急停(配0)必须仍走 tryTurn——credits 分支
         // 跳过 tryTurn 会连"limit<=0 抛 503 急停"一起跳过，刹车失效；UNLIMITED_ROUNDS
@@ -134,8 +137,9 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             quotaService.assertPersonalCredits(tenantId, userId, "进门");
         }
         try {
-            if (!limits.creditsMode()) {
-                // ④G5 租户日预算（账本真值直查）
+            // ④G5 租户日预算（账本真值直查）。订阅 + 余额兜底时钱包会真扣钱，闸不能跳
+            // （两层账本批后「钱包不动账」的前提已不成立，见 dailyBudgetApplies）
+            if (AssistantUserQuotaService.dailyBudgetApplies(limits)) {
                 dailyQuota.checkBudget(tenantId, cfg.dailyBudgetAmount());
             }
             // ⑤D2 准入闸（在册成员续期, 新成员判限才入册）

@@ -2,7 +2,7 @@
 
 > **这份文档解决什么问题**：你看得懂每个文件夹是干什么的、一次请求从浏览器到数据库经过谁、智能体（Agent）从一句话到流式回答到底经过哪些类和方法。
 >
-> **基准**：2026-12-14 当前工作树；平台转向相关包与统计数字按当次代码核对。历史链路里的行号可能随代码演进漂移，**类名和方法名是稳定锚点**。
+> **基准**：2026-12-15 当前工作树；平台转向相关包与统计数字按当次代码核对。历史链路里的行号可能随代码演进漂移，**类名和方法名是稳定锚点**。
 >
 > **怎么读**：第一次读先看第 0、2、3 章，建立"模块—分层—请求"的整体图；想查某个业务域直接跳第 4 章；只想搞懂 Agent 就跳第 5 章（本篇最重的一章）；排查问题看 5.14 和 9 章。
 >
@@ -111,17 +111,17 @@ ruoyi-vue-plus（根 pom，packaging=pom）
 | 模块 | main Java | Controller | 一句话职责 | 关键依赖 |
 |---|---:|---:|---|---|
 | `ruoyi-admin` | 37 | 5 | 启动类、登录认证、跨模块适配器（`web/adapter`）、启动 Runner、首启建 owner（`shared.bootstrap`） | 依赖下面所有业务模块 |
-| `ruoyi-system` | 243 | 25 | 用户/角色/菜单/部门/字典/参数/租户/OSS/通知/监控；平台转向共享件（`shared.module` / `shared.deployment` / `shared.security`）与扩展市场（`market`） | 只依赖 common |
+| `ruoyi-system` | 248 | 25 | 用户/角色/菜单/部门/字典/参数/租户/OSS/通知/监控；平台转向共享件（`shared.module` / `shared.deployment` / `shared.security`）与扩展市场（`market`） | 只依赖 common |
 | `ruoyi-mission` | 43 | 7 | 内置采集 demo：任务 → 填报 → 提交 → 审核 → 通知 | profile-engine、assistant-spi |
 | `ruoyi-profile-engine` | 189 | 18 | 画像引擎 + 行为分析中心（两块包：`com.smartdock.profile` / `com.smartdock.analytics`） | assistant-spi |
-| `ruoyi-assistant` | 330 | 28 | AI 助手：AGUI、会话、记忆、技能、MCP、HITL、自动化、计费装饰器；市场处理器（`assistant.market`） | mission、system、ai-billing、assistant-spi |
+| `ruoyi-assistant` | 335 | 28 | AI 助手：AGUI、会话、记忆、技能、MCP、HITL、自动化、计费装饰器；市场处理器（`assistant.market`） | mission、system、ai-billing、assistant-spi |
 | `ruoyi-assistant-spi` | 5 | 0 | 业务工具 SPI 契约（纯 JDK + Lombok，零业务依赖） | 无 |
-| `ruoyi-ai-billing` | 129 | 12 | AI 模型配置、价格、用量、钱包、积分、服务费、对账 | system |
+| `ruoyi-ai-billing` | 134 | 12 | AI 模型配置、价格、用量、钱包、积分、服务费、对账 | system |
 | `ruoyi-risk` | 67 | 8 | 风控：风险事件、评分、处置、验证码、敏感词、内容机审 | system |
 | `ruoyi-file-security` | 35 | 1 | 文件安全检测（fileguard）+ 文件人工审核（file-review） | risk、system |
 | `ruoyi-job` | 11 | 0 | SnailJob 执行器示例（账单 DAG 等），无业务表 | common-job |
 
-> 口径说明：main Java 文件数按 `src/main/java/**/*.java` 统计；Controller 数按 `*Controller.java` 统计；数字统计于 2026-12-14。`ruoyi-extend` 下的监控端和 SnailJob 服务端是独立进程，不算业务模块。
+> 口径说明：main Java 文件数按 `src/main/java/**/*.java` 统计；Controller 数按 `*Controller.java` 统计；数字统计于 2026-12-15。`ruoyi-extend` 下的监控端和 SnailJob 服务端是独立进程，不算业务模块。
 
 ### 2.3 模块依赖图（谁可以调谁）
 
@@ -207,7 +207,7 @@ com.smartdock.assistant.market   → ruoyi-assistant 技能包 / 连接器两类
 
 > 每个包的职责与关键类见 [架构讲解](architecture.md) 的 §5.1。
 
-**`legacy` 现在是什么**：`com.smartdock.assistant.legacy` 已在批 9（2026-11-21）整树清零，目录不再存在；规则保持：新功能只进 `com.smartdock.assistant.<层>`，不要再建 legacy 目录。当前 `assistant` 根下 330 个 main Java 文件（2026-12-14 统计）。
+**`legacy` 现在是什么**：`com.smartdock.assistant.legacy` 已在批 9（2026-11-21）整树清零，目录不再存在；规则保持：新功能只进 `com.smartdock.assistant.<层>`，不要再建 legacy 目录。当前 `assistant` 根下 335 个 main Java 文件（2026-12-15 统计）。
 
 ### 2.5 命令与入口速查
 
@@ -303,7 +303,7 @@ public R<Void> publish(@PathVariable Long taskId) {
 
 这一章按域讲：**这个域是干什么的 → 代码在哪 → 有哪些接口 → 核心类和方法 → 一条主流程 → 关键点**。
 
-> 接口口径：全仓 `ruoyi-modules` 下共 89 个 Controller、526 个 `@*Mapping` 方法（含 assistant 的 23 个）。本章不逐条抄 526 个方法，而是按"控制器 + 主流程"给地图；要查某个具体端点，按表里的 Controller 类名全局搜索即可。
+> 接口口径：全仓 `ruoyi-modules` 下共 99 个 Controller、588 个 `@*Mapping` 方法（含 assistant 的 28 个 Controller、132 个方法，2026-12-15 统计）。本章不逐条抄 588 个方法，而是按"控制器 + 主流程"给地图；要查某个具体端点，按表里的 Controller 类名全局搜索即可。
 
 ### 4.1 画像引擎（profile）
 
@@ -601,14 +601,14 @@ sequenceDiagram
 
   M->>M: 前置余额闸 / 积分闸
   M->>M: 透传模型流，聚合 usage
-  M->>S: recordTransactional(...) 或 recordTransactionalCredits(...)
+  M->>S: recordTransactional(...) 或 recordTransactionalUnified(...)
   S->>S: 幂等键回查 + findEffectivePrice + 算价
-  alt 钱包模式
+  alt 纯钱包（无预付层）
     S->>W: deductForAiUsageJoinTx
     W->>DB: tenant_wallet + tenant_wallet_ledger
-  else 积分模式
-    S->>C: deduct
-    C->>DB: ai_credit_ledger
+  else 预付层优先（两层并存）
+    S->>C: deductTwoLayer
+    C->>DB: ai_credit_ledger（+ tenant_wallet_ledger 兜底缺口，仅开关开时）
   end
   S->>DB: ai_usage（一条用量单据）
 ```
@@ -618,11 +618,11 @@ sequenceDiagram
 | 类 | 核心方法 | 具体做什么 |
 |---|---|---|
 | `AiBillingService` | `recordTransactional` | 幂等回查 → 取生效价格 → 算价 → 同事务扣钱包 → 插 `ai_usage` |
-| 同上 | `recordTransactionalCredits` | 积分模式：同事务扣积分，钱包不动，快照标 `walletDeducted:false` |
+| 同上 | `recordTransactionalUnified` / `recordTransactionalUnifiedDetail` | 预付层优先：同事务扣积分；缺口在余额兜底开关开时扣钱包（快照 `walletFallback:true`），否则标 `fallback_off` / `insufficient`；没有预付层走纯钱包 |
 | `TenantWalletService` | `deductForAiUsageJoinTx` | 条件 UPDATE "足额才扣"，写流水；余额不足只留痕不阻断 |
 | `AiCreditServiceImpl` | `preGate` / `deduct` | 订阅/周池/加油包夹逼扣减（两个上限口径取更紧的那个，两头都够才扣）；幂等流水 |
 | `AiBillingCalculator` | `calculate` | 纯计算：token/次数计费、服务费、币种、账单快照 |
-| `WalletReconcileJob` | `reconcile` | 每晚 02:30 对账（余额 vs 流水净额、流水链、空 biz_id、助手计费），只告警不动账 |
+| `WalletReconcileJob` | `reconcile` | 每晚 02:30 对账（余额 vs 流水净额、流水链、空 biz_id、助手计费、两层覆盖、request_id 卫生），只告警不动账 |
 
 **关键点**：
 
@@ -881,14 +881,16 @@ URL path variable  >  X-Agent-Id header  >  forwardedProps.agentId  >  agentscop
 | 4 | 输入体积 | L100 `inputGuard.validate` | 最后一条 user 消息 > 16000 字符 | 400 |
 | 5 | 租户开关 | L103 `configService.assertOpen` | 租户是否开通助手 | 403；PG 异常 503 |
 | 6 | 用户禁用 | L107 `quotaService.assertEnabled` | 用户是否被单独暂停 | 403 |
-| 7 | 日回合限额 | L119-121 `dailyQuota.tryTurn` | 单人覆盖 > 租户默认；积分模式跳过（除非急停） | 429/503 |
-| 8 | 日预算 | L123-126 `dailyQuota.checkBudget` | 钱包模式才查；积分模式跳过 | 429 |
+| 7 | 日回合限额 | L127 `dailyQuota.tryTurn` | 单人覆盖 > 租户默认；积分模式跳过（除非急停） | 429/503 |
+| 8 | 日预算 | L138-139 `dailyQuota.checkBudget` | 纯钱包必查；有订阅时仅当余额兜底开关打开才查（兜底会动钱包） | 429 |
 | 9 | 准入闸 | L128 `admissionGate.admit` | Redis 滑窗：租户/全站活跃双限 | 429 |
 | 10 | 持久化 | L130 `persistUserSide` | thread 首绑 + run 登记 + user 消息落库 | 异主 403；PG 故障降级继续 |
 
 **为什么第 7 道要单独处理积分模式**：积分订阅租户的"回合数"不再是成本闸，套餐积分才是；但管理员把回合上限配成 0（急停）时仍要拦，所以条件写成 `!creditsMode || roundLimit <= 0`，不能简单跳过。
 
 **失败补偿**：第 7 道之后任何一道失败，`catch` 里会 `refundTurn` 把刚扣的回合退掉（积分模式不退，因为本来就没扣）。这个细节决定"被拒的请求不消耗额度"。
+
+**为什么第 8 道要看余额兜底开关**：积分订阅原本整段跳过日预算，前提是"钱包不动账、预算 SUM 恒不增长"；两层账本后兜底开关打开时缺口会扣钱包，这个前提不成立，所以条件改为 `dailyBudgetApplies(limits) = !creditsMode || walletFallback`（`AssistantUserQuotaService` 静态方法，主链/追问侧车/自动运行三处共用）。
 
 #### 5.4.2 十道闸之后的"副作用"
 
@@ -1261,7 +1263,7 @@ sequenceDiagram
 
 细节见 4.5。Agent 侧只多两件事：
 
-1. **前置闸**：钱包模式要求余额 ≥ `max(0.01, 门槛, 本回合估算)`；积分模式要求积分够。
+1. **前置闸**：纯钱包要求余额 ≥ `max(0.01, 门槛, 本回合估算)`；预付层要求积分够，缺口在余额兜底开关开时按钱包可用余额判（两层账本批后钱包可能真被扣）。
 2. **成本角标**：`AssistantCostLedger` 按 runId 累加，`cost_meta` 只用于展示，前端不自己算价。
 
 ### 5.14 自动化：不走 AGUI 的旁路
@@ -1346,7 +1348,7 @@ AutomationRunner.run
 | `AssistantStateStoreConfig` | `engine/config/AssistantStateStoreConfig.java:39` | Agent 状态存储 | `assistantStateStore` | 包装 DataSource，`search_path=agentscope,public` | 跨请求状态丢失 |
 | `AssistantSkillSource` | `engine/core/AssistantSkillSource.java:88` | 技能三层仓 | `repositories` / `all` | classpath → config → DB 合并 | 技能只剩内置 |
 | `DatabaseSkillRepository` | `engine/core/DatabaseSkillRepository.java:55` | 技能在线层 | `getAllSkills` / `disabledIds` | 读租户技能行；30s TTL；坏行跳过 | 能力中心改技能不生效 |
-| `AiBillingService` | `../ruoyi-ai-billing/.../AiBillingService.java:156` | 计费落账 | `recordTransactional` / `recordTransactionalCredits` | 幂等 → 算价 → 扣钱包/积分 → 插 usage | 不落账 |
+| `AiBillingService` | `../ruoyi-ai-billing/.../AiBillingService.java:156` | 计费落账 | `recordTransactionalUnified` / `recordTransactionalUnifiedDetail` | 幂等 → 算价 → 预付层/钱包两层扣 → 插 usage | 不落账 |
 | `AutomationRunner` | `service/AutomationRunner.java:210` | 无人值守执行 | `run` | 只读装配 + `agent.call().block()`，不走 AGUI | 自动化不执行 |
 
 ---
@@ -1469,17 +1471,17 @@ AutomationRunner.run
 
 | 模块 | 测试文件数 | 代表性测试 |
 |---|---:|---|
-| `ruoyi-admin` | 204 | `LayeringTest`、`PackageHygieneTest`、`P06AguiSseTest`、`D1BillingTest` |
+| `ruoyi-admin` | 209 | `LayeringTest`、`PackageHygieneTest`、`P06AguiSseTest`、`D1BillingTest` |
 | `ruoyi-profile-engine` | 48 | `AnalyticsSessionizerTest`、`ProfileRuleWeightsTest`、`ProfilePiiMaskerTest` |
-| `ruoyi-assistant` | 103 | `AssistantTenantScopeTest`、`AssistantMcpEndpointContractTest`、`BillingModelDecoratorQuotaMapTest` |
-| `ruoyi-ai-billing` | 26 | `AiBillingCalculatorUnitTest`、`ProviderKeyPoolUnitTest` |
+| `ruoyi-assistant` | 108 | `AssistantTenantScopeTest`、`AssistantMcpEndpointContractTest`、`BillingModelDecoratorQuotaMapTest` |
+| `ruoyi-ai-billing` | 31 | `AiBillingCalculatorUnitTest`、`ProviderKeyPoolUnitTest` |
 | `ruoyi-risk` | 19 | `RiskScoreServiceUnitTest`、`CaptchaServiceUnitTest` |
 | `ruoyi-file-security` | 13 | `FileGuardDecisionUnitTest`、`PdfJsScannerUnitTest` |
 | `ruoyi-mission` | 4 | `StateMachineTest`、`FieldValidatorTest` |
 | `ruoyi-system` | 8 | 扩展市场：清单校验 / 安装事务 / 安装态 / 更新 / 来源 |
 | `ruoyi-job` / `ruoyi-assistant-spi` | 0 | 无 `src/test` |
 
-> 测试文件数统计于 2026-12-14，按各模块 `src/test/**/*.java` 计；用例数会随批次变化，以当次命令输出为准。
+> 测试文件数统计于 2026-12-15，按各模块 `src/test/**/*.java` 计；用例数会随批次变化，以当次命令输出为准。
 
 ### 8.3 跑测试的两个坑
 

@@ -8,6 +8,7 @@ import com.smartdock.mapper.AiCreditLedgerMapper;
 import com.smartdock.mapper.AiUsageMapper;
 import com.smartdock.service.IAiCreditService;
 import com.smartdock.service.IAiModelPriceService;
+import com.smartdock.service.support.AiBillingResolver;
 import com.smartdock.service.support.TenantWalletService;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -45,10 +47,11 @@ class UsageRecorderBillingStateTest {
     private final AiCreditLedgerMapper creditLedgerMapper = mock(AiCreditLedgerMapper.class);
     private final IAiCreditService creditService = mock(IAiCreditService.class);
     private final BillingGate billingGate = mock(BillingGate.class);
+    private final AiBillingResolver billingResolver = mock(AiBillingResolver.class);
 
     private UsageRecorder recorder() {
         return new UsageRecorder(usageMapper, modelPriceService, tenantWalletService,
-            creditLedgerMapper, creditService, billingGate);
+            creditLedgerMapper, creditService, billingGate, billingResolver);
     }
 
     /** 按次计费配置：单价 0.02 元，成功调用。 */
@@ -84,11 +87,11 @@ class UsageRecorderBillingStateTest {
 
     @Test
     void 计费开启_落BILLED并按原金额扣钱包() {
+        // 三个重放键（纯钱包 / 余额兜底钱包 / 积分）都查——未打桩的 Long 返回 0 会被当成重放单据
         when(tenantWalletService.deductedBizIdByIdempotency(IDEM)).thenReturn(null);
+        when(tenantWalletService.deductedBizIdByIdempotency(IDEM + ":wallet")).thenReturn(null);
         // 纯单测无 MyBatis TableInfo 上下文，updateUsageMark 的 LambdaUpdateWrapper 跑不了；
         // 这里返回 null 只验「插入 + 扣款金额」，流水回写由活体/集成验证兜
-        when(tenantWalletService.deductForAiUsageJoinTx(eq(TENANT), eq(new BigDecimal("0.0200")),
-            eq("AI_ASSISTANT_CHAT"), anyLong(), eq(IDEM))).thenReturn(null);
 
         Long usageId = recorder().recordTransactional(config(), "ASSISTANT_CHAT", "assist:chat",
             null, 120L, true, null, 1L, IDEM, true);
@@ -99,9 +102,10 @@ class UsageRecorderBillingStateTest {
         assertThat(usageId).isEqualTo(usage.getUsageId());
         assertThat(usage.getBillingState()).isEqualTo(UsageRecorder.BILLED);
         assertThat(usage.getCostAmount()).isEqualByComparingTo("0.0200");
-        // 扣款金额口径不变：scale-4 后传给钱包（与原 recordTransactional 逐字一致）
+        // 扣款金额口径不变：scale-4 后传给钱包（两层账本：同事务重载带请求号 req-<usageId>）
         verify(tenantWalletService).deductForAiUsageJoinTx(eq(TENANT), eq(new BigDecimal("0.0200")),
-            eq("AI_ASSISTANT_CHAT"), eq(usage.getUsageId()), eq(IDEM));
+            eq("AI_ASSISTANT_CHAT"), eq(usage.getUsageId()), eq(IDEM),
+            eq("req-" + usage.getUsageId()), isNull());
         assertThat(usageId).isNotNull();
     }
 

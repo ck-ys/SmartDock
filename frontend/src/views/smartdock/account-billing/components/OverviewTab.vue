@@ -17,6 +17,76 @@
       </div>
     </div>
 
+    <!-- 计费运营闭环 Q2：本周钱花在哪（自然周，与套餐滚动 7 天口径不同，卡上写明） -->
+    <section v-if="!isSuperAdmin" class="week-strip" aria-label="本周概览">
+      <div class="week-card">
+        <span class="wk-k">本周套餐消耗</span>
+        <strong class="wk-v">{{ weekMetrics ? weekMetrics.weekCreditsUsed.toLocaleString('zh-CN') : '—' }}</strong>
+        <span class="wk-note">积分 · 自然周</span>
+      </div>
+      <div class="week-card">
+        <span class="wk-k">本周钱包兜底</span>
+        <strong class="wk-v">{{ weekMetrics ? money(weekMetrics.weekWalletFallbackYuan) : '—' }}</strong>
+        <span class="wk-note">{{ weekMetrics ? `${weekMetrics.weekWalletFallbackCount} 笔` : '—' }} · 自然周</span>
+      </div>
+      <div class="week-card">
+        <span class="wk-k">本周充值</span>
+        <strong class="wk-v">{{ weekMetrics ? money(weekMetrics.weekRechargeYuan) : '—' }}</strong>
+        <span class="wk-note">{{ weekMetrics ? `${weekMetrics.weekRechargeCount} 笔` : '—' }} · 自然周</span>
+      </div>
+      <div class="week-card">
+        <span class="wk-k">本周 AI 调用</span>
+        <strong class="wk-v">{{ weekMetrics ? weekMetrics.weekCalls.toLocaleString('zh-CN') : '—' }}</strong>
+        <span class="wk-note">次 · 自然周</span>
+      </div>
+      <p v-if="weekFailed" class="wk-fail">本周数据暂时读不到，点右上「刷新」重试；这不代表本周没花钱。</p>
+    </section>
+
+    <!-- 计费批 Q5/Q7/Q14：两层账本速览 —— 现金余额 / 套餐剩余 / 余额兜底开关（本单位视角） -->
+    <section v-if="!isSuperAdmin" class="layer-strip">
+      <div class="layer-card">
+        <span class="lc-k">现金余额</span>
+        <strong class="lc-v">{{ money(myCash) }}</strong>
+        <span class="lc-note">钱包余额：充值进来才能用；只有开启余额兜底后，套餐额度用完才会动它。</span>
+        <el-button
+          v-hasPermi="['smartdock:wallet:recharge']"
+          link
+          type="primary"
+          :disabled="!myWalletRow"
+          @click="myWalletRow && openRecharge(myWalletRow)"
+          >充值</el-button
+        >
+      </div>
+      <div class="layer-card">
+        <span class="lc-k">套餐剩余</span>
+        <template v-if="creditSummary?.subscribed">
+          <strong class="lc-v">{{ weeklyRemaining }} 积分</strong>
+          <span class="lc-note">
+            本周周池 {{ weeklyRemaining }} / {{ creditSummary.weeklyCap }}；加油包 {{ creditSummary.tankBalance }} 积分（1 积分 = 1 分钱）
+          </span>
+        </template>
+        <template v-else-if="creditFailed">
+          <strong class="lc-v">暂时读不到</strong>
+          <span class="lc-note">套餐状态接口没返回，不代表未订阅；刷新页面或稍后再看。</span>
+        </template>
+        <template v-else>
+          <strong class="lc-v">未订阅</strong>
+          <span class="lc-note">当前按钱包余额计费；订阅套餐后，对话先扣套餐积分，用完再按下面的开关决定是否扣余额。</span>
+        </template>
+        <el-button link type="primary" @click="goCredit">买套餐 / 看套餐</el-button>
+      </div>
+      <div v-if="permFallback" class="layer-card">
+        <span class="lc-k">余额兜底</span>
+        <el-switch
+          :model-value="fallbackEnabled"
+          :disabled="fallbackFailed || !fallbackGlobalEnabled || fallbackBusy || !creditSummary?.subscribed"
+          :loading="fallbackBusy"
+          @change="onFallbackChange"
+        />
+        <span class="lc-note">{{ fallbackText }}</span>
+      </div>
+    </section>
+
     <!-- Q4：单位卡片网格 —— 每家一张卡，余额是最大的字，卡上直接带入口 -->
     <div v-loading="loading" class="wallet-grid">
       <div v-if="walletList.length === 0" class="ui-empty">
@@ -155,6 +225,15 @@ import {
   type TenantWalletVO,
   type WalletOperationForm
 } from '@/api/smartdock/account-billing';
+import {
+  getCreditPlans,
+  getWalletFallback,
+  setWalletFallback,
+  getOverviewMetrics,
+  type CreditSummaryVO,
+  type AiOverviewMetrics
+} from '@/api/smartdock/ai-credit';
+import { useUserStore } from '@/store/modules/user';
 
 defineOptions({ name: 'AccountBillingOverviewTab' });
 
@@ -162,8 +241,124 @@ defineOptions({ name: 'AccountBillingOverviewTab' });
 const permRecharge = checkPermi(['smartdock:wallet:recharge']);
 const permDeduct = checkPermi(['smartdock:wallet:deduct']);
 const permStatus = checkPermi(['smartdock:wallet:status']);
+/** 计费批 Q14：余额兜底开关权限（租户管理员可改，平台超管仅可强制关） */
+const permFallback = checkPermi(['smartdock:wallet:fallback']);
+/** 套餐摘要权限（2026-12-13 多审：只有钱包查看权限的角色不该吃套餐接口的 403） */
+const permCredit = checkPermi(['smartdock:aicredit:list']);
 /** 「更多」下拉里只要有一项就不空转 */
 const canManage = computed(() => permDeduct || permStatus);
+
+// ---------------------------------------------------------------- 计费批 Q5/Q7/Q14
+const userStore = useUserStore();
+const isSuperAdmin = computed(() => userStore.roles.includes('superadmin'));
+const creditSummary = ref<CreditSummaryVO | null>(null);
+/** 订阅摘要没读出来：不能把「读不到」画成「未订阅」 */
+const creditFailed = ref(false);
+/** 当前角色没有套餐查看权限：说「看不到」而不是吃 403 红条 */
+const creditDenied = ref(false);
+const fallbackEnabled = ref(false);
+const fallbackGlobalEnabled = ref(true);
+const fallbackBusy = ref(false);
+/** 兜底开关状态没读出来：开关禁用 + 中性文案，不猜默认值 */
+const fallbackFailed = ref(false);
+/** 计费运营闭环 Q2：本周四张卡（自然周；读不到时显示「—」并留一句白话） */
+const weekMetrics = ref<AiOverviewMetrics | null>(null);
+const weekFailed = ref(false);
+/** 本单位钱包行（租户视角列表里只有自己这一行） */
+const myWalletRow = computed(() => walletList.value.find((r) => r.tenantId === userStore.tenantId) || null);
+const myCash = computed(() => Number(myWalletRow.value?.availableAmount ?? 0));
+const weeklyRemaining = computed(() => {
+  const s = creditSummary.value;
+  return s ? Math.max(0, Number(s.weeklyCap || 0) - Number(s.weeklyUsed || 0)) : 0;
+});
+const fallbackText = computed(() => {
+  if (fallbackFailed.value) {
+    return '余额兜底状态暂时读不到，刷新后再看；这不代表已关闭。';
+  }
+  if (!fallbackGlobalEnabled.value) {
+    return '平台已全局关闭余额兜底（事故止损中），租户开关暂不生效。';
+  }
+  if (creditDenied.value) {
+    return '当前角色没有套餐查看权限，看不到套餐状态；下方开关直接控制余额兜底。';
+  }
+  if (creditFailed.value) {
+    return '套餐状态暂时读不到，无法判断余额兜底是否生效；刷新后再看。';
+  }
+  if (!creditSummary.value?.subscribed) {
+    return '当前没有生效套餐，按钱包余额计费；余额是唯一扣费来源。';
+  }
+  return fallbackEnabled.value
+    ? '已开启：套餐用完后自动扣余额，余额不足再拦。'
+    : '未开启：套餐额度用完将暂停，不会自动扣余额。';
+});
+const goCredit = () => router.push('/tenant/ai-credit');
+
+const getCreditState = async () => {
+  if (isSuperAdmin.value) return;
+  if (!permCredit) {
+    // 没有套餐权限就不发请求：否则 axios 拦截器会弹一次 403 红条（Q5 同类问题，2026-12-13 多审）
+    creditSummary.value = null;
+    creditFailed.value = true;
+    creditDenied.value = true;
+  } else {
+    creditDenied.value = false;
+    try {
+      const res: any = await getCreditPlans();
+      creditSummary.value = res.data?.summary || null;
+      creditFailed.value = false;
+    } catch {
+      creditSummary.value = null;
+      creditFailed.value = true;
+    }
+  }
+  // 计费运营闭环 Q5：没有兜底权限就不发请求——自定义角色只给查看时不应吃 403 红条
+  if (!permFallback) return;
+  try {
+    const res: any = await getWalletFallback();
+    fallbackEnabled.value = !!res.data?.enabled;
+    fallbackGlobalEnabled.value = res.data?.globalEnabled !== false;
+    fallbackFailed.value = false;
+  } catch {
+    // 没权限/接口异常时不显示开关（权限串驱动的 v-if 已挡一层，这里只兜底）
+    fallbackGlobalEnabled.value = true;
+    fallbackFailed.value = true;
+  }
+};
+
+/** 计费运营闭环 Q2：本周四张卡（自然周，周一 00:00 GMT+8 起） */
+const getWeekMetrics = async () => {
+  if (isSuperAdmin.value) return;
+  try {
+    const res: any = await getOverviewMetrics();
+    weekMetrics.value = res.data || null;
+    weekFailed.value = !weekMetrics.value;
+  } catch {
+    weekMetrics.value = null;
+    weekFailed.value = true;
+  }
+};
+
+const onFallbackChange = async (val: string | number | boolean) => {
+  const next = Boolean(val);
+  const tip = next
+    ? '开启余额兜底后，套餐周池 / 加油包用完了会自动扣钱包余额。确认开启？'
+    : '关闭余额兜底后，套餐周池 / 加油包用完将暂停调用，不会动钱包余额。确认关闭？';
+  try {
+    await proxy?.$modal.confirm(tip);
+  } catch {
+    return; // 用户取消：ElMessageBox 以 reject 结束，不能当异常抛出去
+  }
+  fallbackBusy.value = true;
+  try {
+    await setWalletFallback(next);
+    fallbackEnabled.value = next;
+    proxy?.$modal.msgSuccess(next ? '余额兜底已开启' : '余额兜底已关闭');
+  } catch {
+    // 失败由拦截器统一 toast；开关保持原值（model-value 不落新值）
+  } finally {
+    fallbackBusy.value = false;
+  }
+};
 
 const emit = defineEmits<{ metrics: [m: OperationsMetric[]] }>();
 
@@ -263,6 +458,8 @@ const getList = async () => {
 const reloadAll = () => {
   getList();
   getSummary();
+  getCreditState();
+  getWeekMetrics();
 };
 
 const handleQuery = () => {
@@ -469,6 +666,83 @@ onMounted(reloadAll);
   justify-content: center;
   gap: 4px;
   flex-wrap: wrap;
+}
+/* ===== 计费运营闭环 Q2：本周四张卡（自然周） ===== */
+.week-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  padding: 4px 0 2px;
+}
+.week-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--app-rule);
+  border-radius: var(--app-card-radius);
+  background: var(--app-surface);
+
+  .wk-k {
+    color: var(--app-muted);
+    font-size: var(--dcs-font-xs);
+  }
+  .wk-v {
+    color: var(--app-text);
+    font-size: 20px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+  }
+  .wk-note {
+    color: var(--app-faint);
+    font-size: var(--dcs-font-xs);
+  }
+}
+.wk-fail {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--el-color-warning);
+  font-size: var(--dcs-font-xs);
+}
+/* ===== 计费批 Q5/Q7/Q14：两层账本速览（现金余额 / 套餐剩余 / 余额兜底） ===== */
+.layer-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  padding: 4px 0 14px;
+}
+.layer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--app-rule);
+  border-radius: var(--app-card-radius);
+  background: var(--app-surface);
+
+  .lc-k {
+    color: var(--app-muted);
+    font-size: var(--dcs-font-sm);
+  }
+  .lc-v {
+    color: var(--app-text);
+    font-size: 20px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+  }
+  .lc-note {
+    color: var(--app-faint);
+    font-size: var(--dcs-font-xs);
+    line-height: 1.5;
+  }
+  .el-button.is-link {
+    align-self: flex-start;
+    padding: 0;
+  }
 }
 /* ===== Q4：单位卡片网格 ===== */
 .wallet-grid {
