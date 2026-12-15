@@ -93,7 +93,7 @@ export const constantRoutes: RouteRecordRaw[] = [
         meta: { title: '自动化 · 编辑', noCache: true }
       },
       // 平台转向（2026-12-14，Q3 / Q12）：业务模块目录与部署形态也是工作台主区子路由——
-      // 左栏「业务模块 N / 5」「系统设置 → 部署形态」进入；旧后台只负责业务页与系统页，不在这里渲染业务页
+      // 业务模块 / 部署形态仍在工作台主区渲染；2026-12-15 左栏极简化后业务模块入口回企业后台，部署形态仍在设置页
       {
         path: 'modules',
         component: () => import('@/views/smartdock/agent/modules/index.vue'),

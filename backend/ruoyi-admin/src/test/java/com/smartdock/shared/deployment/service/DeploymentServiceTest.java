@@ -135,6 +135,32 @@ class DeploymentServiceTest {
     }
 
     @Test
+    void 组织形态_平台管理员角色与超管同判据_单人形态不认() {
+        when(mapper.selectRow()).thenReturn(row(DeploymentModes.ORG, SUPER_ADMIN, 0L));
+        when(mapper.selectRoleKeys(9L)).thenReturn(List.of(DeploymentModes.PLATFORM_ADMIN_ROLE));
+        assertTrue(service.hasPlatformAdminRole(9L), "Org 带 platform_admin 角色");
+
+        when(mapper.selectRow()).thenReturn(row(DeploymentModes.SHARED, 7L, 0L));
+        assertFalse(service.hasPlatformAdminRole(9L), "Solo / Shared 只认 owner，不认 platform_admin 角色");
+    }
+
+    @Test
+    void 当前形态_无权改形态的人不下发全平台计数与降级明细() {
+        when(mapper.selectRow()).thenReturn(row(DeploymentModes.ORG, 7L, 3L));
+        when(mapper.selectRoleKeys(5L)).thenReturn(List.of("member"));
+        when(mapper.countTenants()).thenReturn(2L);
+        when(mapper.countActiveUsers()).thenReturn(6L);
+
+        DeploymentVo vo = service.current(5L);
+        assertFalse(vo.getCanChange());
+        assertEquals(Long.valueOf(0L), vo.getTenantCount());
+        assertEquals(Long.valueOf(0L), vo.getUserCount());
+        assertNull(vo.getSuggestedMode());
+        assertTrue(vo.getDowngrade().getChecks().isEmpty());
+        assertFalse(vo.getDowngrade().isAllowed());
+    }
+
+    @Test
     void 组织形态_既不是超管也没有平台管理员角色的账号不能改() {
         when(mapper.selectRow()).thenReturn(row(DeploymentModes.ORG, SUPER_ADMIN, 0L));
         when(mapper.selectRoleKeys(5L)).thenReturn(List.of("member"));

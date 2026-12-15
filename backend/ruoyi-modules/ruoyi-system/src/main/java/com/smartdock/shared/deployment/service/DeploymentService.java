@@ -60,19 +60,30 @@ public class DeploymentService {
         boolean owner = userId != null && Objects.equals(userId, row.getOwnerUserId());
         long tenants = deploymentMapper.countTenants();
         long users = deploymentMapper.countActiveUsers();
+        boolean canChange = owner || LoginHelper.isSuperAdmin(userId) || hasPlatformAdminRole(userId);
         DeploymentVo vo = new DeploymentVo();
         vo.setMode(row.getMode());
         vo.setModeLabel(DeploymentModes.label(row.getMode()));
         vo.setOwnerUserId(row.getOwnerUserId());
         vo.setOwner(owner);
-        vo.setCanChange(owner || LoginHelper.isSuperAdmin(userId));
+        vo.setCanChange(canChange);
         vo.setVersion(row.getVersion());
         vo.setUpdatedAt(row.getUpdatedAt());
-        vo.setTenantCount(tenants);
-        vo.setUserCount(users);
         vo.setSetupPending(row.getConfirmedAt() == null);
-        vo.setSuggestedMode(DeploymentModes.suggest(tenants, users));
-        vo.setDowngrade(downgradeOf(row, tenants, users));
+        if (canChange) {
+            vo.setTenantCount(tenants);
+            vo.setUserCount(users);
+            vo.setSuggestedMode(DeploymentModes.suggest(tenants, users));
+            vo.setDowngrade(downgradeOf(row, tenants, users));
+        } else {
+            // 登录即可读此接口：无权改形态的人只拿形态与自身标志，不下发全平台计数 / 降级角色名
+            vo.setTenantCount(0L);
+            vo.setUserCount(0L);
+            DeploymentDowngradeVo empty = new DeploymentDowngradeVo();
+            empty.setAllowed(false);
+            empty.setChecks(List.of());
+            vo.setDowngrade(empty);
+        }
         return vo;
     }
 
@@ -122,6 +133,21 @@ public class DeploymentService {
     }
 
     /**
+     * Org 形态下是否带 platform_admin 角色。Solo / Shared 不认这个角色（只认 owner）。
+     * 与 {@link #canManageModules} / 权限下发 / 助手平台闸共用同一判据，避免「能改模块却切不了租户」。
+     */
+    public boolean hasPlatformAdminRole(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        SysDeployment row = row();
+        if (DeploymentModes.isOwnerOnly(row.getMode())) {
+            return false;
+        }
+        return deploymentMapper.selectRoleKeys(userId).contains(DeploymentModes.PLATFORM_ADMIN_ROLE);
+    }
+
+    /**
      * 能不能改平台配置（业务模块开关等）。
      * Solo / Shared：只看是不是 owner；Org：平台超管或 platform_admin 角色。租户管理员在这里被挡住。
      */
@@ -133,8 +159,7 @@ public class DeploymentService {
         if (DeploymentModes.isOwnerOnly(row.getMode())) {
             return userId.equals(row.getOwnerUserId());
         }
-        return isDeploymentOwner(userId) || LoginHelper.isSuperAdmin(userId)
-            || deploymentMapper.selectRoleKeys(userId).contains(DeploymentModes.PLATFORM_ADMIN_ROLE);
+        return isDeploymentOwner(userId) || LoginHelper.isSuperAdmin(userId) || hasPlatformAdminRole(userId);
     }
 
     /** 没权限就抛，消息给用户看 */
@@ -167,7 +192,7 @@ public class DeploymentService {
             throw new ServiceException("部署形态还没初始化，请先完成首次设置");
         }
         boolean owner = operatorId != null && operatorId.equals(row.getOwnerUserId());
-        if (!owner && !LoginHelper.isSuperAdmin(operatorId)) {
+        if (!owner && !LoginHelper.isSuperAdmin(operatorId) && !hasPlatformAdminRole(operatorId)) {
             throw new ServiceException("只有平台 owner 或平台超管能修改部署形态");
         }
         if (bo.getExpectedVersion() != null && !bo.getExpectedVersion().equals(row.getVersion())) {

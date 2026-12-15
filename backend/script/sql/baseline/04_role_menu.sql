@@ -291,6 +291,17 @@ INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 
 INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 11930 FROM public.sys_role_menu rm WHERE rm.menu_id = 12063 ON CONFLICT DO NOTHING;
 INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT r.role_id, m.menu_id FROM public.sys_role r CROSS JOIN (VALUES (12040), (11936)) AS m(menu_id) WHERE r.role_key = 'tenant_admin' AND r.del_flag = '0' AND r.status = '0' AND EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = 11927) ON CONFLICT DO NOTHING;
 
+-- 平台转向（2026-12-14）：模块开关权限点 12073 与迁移同口径，先补给超管角色(1)再让平台管理员照抄
+-- （超管本来 *:*:* 全放行，补这行只为角色页/菜单树可见；漏掉会让新装库 platform_admin 少 smartdock:module:edit）
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 1, 12073 WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu WHERE role_id = 1 AND menu_id = 12073);
+
+-- 2026-12-15 用户纠偏：业务模块页(12074)从工作台左栏移到企业后台「平台设置」；父目录与祖先一并补，
+-- 平台管理员照抄超管授权时才能把整条菜单树带过去。
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 1, m.menu_id FROM (VALUES (12074), (12071), (6), (1)) AS m(menu_id)
+WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 1 AND x.menu_id = m.menu_id);
+
 -- 平台转向（2026-12-14）：组织形态（Org）下的「平台管理员」角色——账号 1 之外的平台管理员。
 -- 菜单授权照抄超级管理员角色此刻的授权（含 smartdock:module:edit），拿到角色就能进模块设置。
 -- 没有任何账号默认带这个角色：要谁当平台管理员，由超管在角色管理里分配。

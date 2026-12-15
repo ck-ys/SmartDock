@@ -26,10 +26,12 @@ public class SysPermissionServiceImpl implements ISysPermissionService, Permissi
     private final ISysMenuService menuService;
     private final DeploymentService deploymentService;
 
-    /** 平台管理员 = 账号 1（老超管）或部署 owner（Solo / Shared 的老板，自动按管理员下发权限） */
+    /** 平台管理员 = 账号 1、部署 owner，或 Org 形态下带 platform_admin 角色的人 */
     @Override
     public boolean isPlatformAdmin(Long userId) {
-        return LoginHelper.isSuperAdmin(userId) || deploymentService.isDeploymentOwner(userId);
+        return LoginHelper.isSuperAdmin(userId)
+            || deploymentService.isDeploymentOwner(userId)
+            || deploymentService.hasPlatformAdminRole(userId);
     }
 
     /**

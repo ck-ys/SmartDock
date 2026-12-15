@@ -199,8 +199,8 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
   return { title: `卸载「${name}」？会从技能库里移除它的 ${skillN}；使用记录保留。`, danger: true };
 }
 
-/** 空态提示（§3.8）：有搜索词劝换词，没有劝换筛选；两句都把业务模块指回「业务模块」页 */
+/** 空态提示（§3.8）：有搜索词劝换词，没有劝换筛选；两句都把业务模块指回企业后台「平台设置 → 业务模块」 */
 export function emptyHint(q: string): string {
-  if (q && q.trim()) return '换个词试试；业务模块请到「业务模块」页';
-  return '换个分类或筛选试试；业务模块请到「业务模块」页';
+  if (q && q.trim()) return '换个词试试；业务模块请到企业后台「平台设置 → 业务模块」';
+  return '换个分类或筛选试试；业务模块请到企业后台「平台设置 → 业务模块」';
 }

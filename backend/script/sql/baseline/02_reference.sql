@@ -1078,6 +1078,10 @@ UPDATE public.sys_menu SET module_key = 'mission' WHERE menu_id IN (9000, 9001, 
 INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
 VALUES (12073, '业务模块开关', 12071, 99, '', '', '', '1', '0', 'F', '0', '0', 'smartdock:module:edit', '#', 'core', 103, 1, now(), NULL, NULL, '平台转向：打开/关闭业务模块、套用组合、恢复上次组合');
 
+-- 2026-12-15 用户纠偏：业务模块页从工作台左栏移到企业后台「平台运营 / 平台设置 / 业务模块」
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES (12074, '业务模块', 12071, 3, 'business-modules', 'smartdock/agent/modules/index', NULL, '1', '0', 'C', '0', '0', 'smartdock:module:edit', 'layout', 'core', 103, 1, now(), NULL, NULL, '业务模块开关页：从工作台左栏移到企业后台「平台设置」');
+
 -- 3) 新装默认 0 / 5：默认租户五行全关（老库升级由迁移按现有授权还原，不替用户做减法）
 INSERT INTO sys_module (id, tenant_id, module_key, status, version, updated_by, updated_at) VALUES
   (1912000000000000001, '000000', 'profile',      '1', 0, 1, now()),

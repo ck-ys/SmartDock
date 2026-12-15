@@ -33,6 +33,10 @@
           </span>
         </div>
 
+        <button type="button" class="set-search" aria-label="搜索设置" @click="openSearch">
+          <IconSpan name="search" :size="14" /><span class="set-search-tx">搜索设置</span><kbd>Ctrl K</kbd>
+        </button>
+
         <template v-for="g in navGroups" :key="g.label">
           <div class="set-grp">{{ g.label }}</div>
           <template v-for="it in g.items" :key="it.key">
@@ -73,7 +77,7 @@
 
           <div class="gen-scroll">
             <div class="gen-grp">输入</div>
-            <div class="gen-row">
+            <div class="gen-row" data-set-row="send-key">
               <div class="gen-main">
                 <b>发送键</b>
                 <small>按哪个键把消息发出去；另一种组合始终是换行（Shift+Enter 永远换行）。</small>
@@ -101,7 +105,7 @@
             </div>
 
             <div class="gen-grp">输出</div>
-            <div class="gen-row">
+            <div class="gen-row" data-set-row="stream-output">
               <div class="gen-main">
                 <b>流式输出</b>
                 <small>开着是边生成边出字；关掉先等这一轮跑完，再一次性显示（内容不变，只是不滚屏）。</small>
@@ -111,7 +115,7 @@
                 <span class="gen-state">{{ prefs.streamOutput ? '边生成边显示' : '跑完再显示' }}</span>
               </div>
             </div>
-            <div class="gen-row">
+            <div class="gen-row" data-set-row="tools-open">
               <div class="gen-main">
                 <b>工具调用默认展开</b>
                 <small>助手查数据、调工具的过程明细：开着默认摊开；关掉默认收起，点一下再看。</small>
@@ -121,7 +125,7 @@
                 <span class="gen-state">{{ prefs.toolsOpen ? '默认展开' : '默认收起' }}</span>
               </div>
             </div>
-            <div class="gen-row">
+            <div class="gen-row" data-set-row="auto-retry">
               <div class="gen-main">
                 <b>失败时自动重试</b>
                 <small>网络抖一下、服务临时 5xx：自动再试 1 次，不打断你。鉴权失败/额度用完这类不会硬试。</small>
@@ -133,7 +137,7 @@
             </div>
 
             <div class="gen-grp">显示</div>
-            <div class="gen-row">
+            <div class="gen-row" data-set-row="motion">
               <div class="gen-main">
                 <b>动效强度</b>
                 <small>折叠、滑入、扫光这些动画的强弱。跟随系统=听操作系统的「减少动态效果」开关。</small>
@@ -168,7 +172,7 @@
                 </button>
               </div>
             </div>
-            <div class="gen-row">
+            <div class="gen-row" data-set-row="answer-size">
               <div class="gen-main">
                 <b>回答字号</b>
                 <small>只放大助手的回答正文；你的消息、按钮和表格不跟着变。</small>
@@ -196,7 +200,7 @@
             </div>
 
             <div class="gen-grp">提问</div>
-            <div class="gen-row">
+            <div class="gen-row" data-set-row="ask-auto-continue">
               <div class="gen-main">
                 <b>提问自动继续</b>
                 <small>
@@ -224,7 +228,7 @@
 
           <div class="gen-scroll">
             <div class="gen-grp">色板</div>
-            <div class="ap-cards" role="radiogroup" aria-label="色板">
+            <div class="ap-cards" role="radiogroup" aria-label="色板" data-set-row="palette">
               <button
                 v-for="item in PRESET_OPTIONS"
                 :key="item.value"
@@ -252,7 +256,7 @@
               </button>
             </div>
 
-            <div class="gen-row">
+            <div class="gen-row" data-set-row="follow-tenant">
               <div class="gen-main">
                 <b>跟随单位默认</b>
                 <small>
@@ -272,7 +276,7 @@
             </div>
 
             <div class="gen-grp">明暗</div>
-            <div class="gen-row">
+            <div class="gen-row" data-set-row="dark-mode">
               <div class="gen-main">
                 <b>浅色 / 深色</b>
                 <small>明暗是整站共用的开关（企业后台的深色模式也是它）；只换明暗，不动色板。</small>
@@ -300,19 +304,27 @@
           <div class="gen-scroll">
             <div class="gen-grp">长期记忆</div>
             <div class="set-card">
-              <div class="set-line">
+              <div class="set-line" data-set-row="memory-enabled">
                 <div class="set-line-main">
                   <b>记住我的偏好</b>
                   <span class="set-line-sub">关掉后：不再把记忆发给模型，也不再保存新的；已经记下的不会删除。</span>
                 </div>
-                <el-switch v-model="memPrefOn" size="small" :loading="memPrefSaving" @change="onToggleMemPref" />
+                <el-switch
+                  v-model="memPrefOn"
+                  size="small"
+                  :loading="memPrefSaving"
+                  :disabled="!canManageMemory"
+                  :title="canManageMemory ? '' : '当前账号没有管理记忆的权限'"
+                  @change="onToggleMemPref"
+                />
               </div>
-              <div class="set-line">
+              <div class="set-line" data-set-row="memory-usage">
                 <div class="set-line-main">
                   <b>已记 {{ memCount }} / {{ memMax }} 条</b>
                   <span class="set-line-sub">条数越多，每轮对话越贵：记忆会和你的问题一起发给模型。</span>
                 </div>
-                <el-button size="small" type="primary" plain @click="goMemoryPage">去记忆页</el-button>
+                <el-button v-if="memoryPageReachable" size="small" type="primary" plain @click="goMemoryPage">去记忆页</el-button>
+                <span v-else class="set-line-sub">当前账号没有记忆页入口</span>
               </div>
             </div>
             <p class="mem-note">记忆会按当前问题挑相关的几条带给模型（不再固定拿最近 30 条），没问到的不会被硬塞。</p>
@@ -320,6 +332,47 @@
         </section>
 
       </main>
+    </div>
+
+    <!-- ZCode 参考模仿 Q3-1：搜索只定位、不改值；选中后跳分节、滚动到行并高亮约 2 秒 -->
+    <div v-if="searchOpen" class="ss-mask" role="presentation" @click.self="closeSearch">
+      <div class="ss-dialog" role="dialog" aria-modal="true" aria-label="搜索设置">
+        <div class="ss-bar">
+          <IconSpan name="search" :size="15" />
+          <input
+            ref="searchInputRef"
+            v-model="searchQuery"
+            class="ss-input"
+            type="text"
+            placeholder="搜索设置项…"
+            aria-label="搜索设置项"
+            autocomplete="off"
+            @keydown="onSearchKey"
+          />
+          <button type="button" class="ss-esc" @click="closeSearch">Esc</button>
+        </div>
+        <div class="ss-list" role="listbox" aria-label="设置搜索结果">
+          <button
+            v-for="(r, i) in searchResults"
+            :key="r.id"
+            type="button"
+            role="option"
+            class="ss-it"
+            :class="{ on: i === searchIdx }"
+            :aria-selected="i === searchIdx ? 'true' : 'false'"
+            @click="chooseSearch(r)"
+            @mousemove="searchIdx = i"
+          >
+            <span class="ss-it-top">
+              <b>{{ r.title }}</b>
+              <span class="ss-tag">{{ SETTINGS_SECTION_LABEL[r.section] }}</span>
+            </span>
+            <span class="ss-desc">{{ r.desc }}</span>
+          </button>
+          <p v-if="!searchResults.length" class="ss-empty">没有匹配「{{ searchQuery.trim() }}」的设置项</p>
+        </div>
+        <div class="ss-foot">↑↓ 选择 · Enter 打开 · Esc 关闭</div>
+      </div>
     </div>
   </div>
   <div v-else class="set-blocked" aria-hidden="true">
@@ -339,13 +392,14 @@
  *   旧企业后台与登录页不跟——所以选择器从旧后台的「外观」抽屉搬到这里；
  * - 旧深链 ?s=skills|tools|mcp|audit 兼容：进入即转到能力中心同分节。
  */
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es';
 import BrandMark from '@/components/BrandMark.vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
 import { useUserStore } from '@/store/modules/user';
+import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { useSettingsStore } from '@/store/modules/settings';
 import {
   getAssistantMemoryUsage,
@@ -356,6 +410,11 @@ import { updateThemePalette } from '@/api/system/user';
 import { getAgentPrefs } from '@/components/Assistant/prefsStore';
 import { legacyCapsSection } from '@/views/smartdock/assistant/caps/capsSections';
 import { PRESET_OPTIONS, presetIsDark, presetOf, presetToPalette, type PalettePreset } from './appearancePresets';
+import {
+  filterSettingsSearch,
+  SETTINGS_SECTION_LABEL,
+  type SettingsSearchEntry
+} from './settingsSearch';
 
 defineOptions({ name: 'AgentWorkspaceSettings' });
 
@@ -411,6 +470,11 @@ const navGroups = computed(() => {
   const memoryRow = { key: 'memory', label: '记忆', icon: 'brain', ready: true } as NavItem;
   return [
     { label: '工作台', items: [generalRow, appearanceRow, memoryRow] },
+    // 首启向导承诺「以后可在设置 → 部署形态升级」；路由已建，这里补回唯一入口
+    {
+      label: '部署',
+      items: [{ key: 'deployment', label: '部署形态', icon: 'layers', ready: true, to: '/agent/deployment' }]
+    },
     { label: 'Agent 能力', items: CAP_LINKS }
   ];
 });
@@ -435,6 +499,16 @@ watch(
 );
 // ===== ckys3 解锁板题7/题10：记忆分节（只做条数/开关/入口；编辑单点在记忆页） =====
 const MEMORY_PAGE_PATH = '/ai/memory';
+const canManageMemory = computed(() => perms.value.includes('*:*:*') || perms.value.includes('smartdock:assistant:memory:manage'));
+const memoryPageReachable = computed(() => {
+  try {
+    const resolved = router.resolve(MEMORY_PAGE_PATH);
+    const leaf = resolved.matched[resolved.matched.length - 1];
+    return !!leaf && leaf.path !== NOT_FOUND_ROUTE_PATH && !resolved.name?.toString().startsWith('NotFound');
+  } catch {
+    return false;
+  }
+});
 const memPrefOn = ref(true);
 const memPrefSaving = ref(false);
 const memCount = ref(0);
@@ -538,11 +612,90 @@ function backToWorkbench() {
 }
 
 
+/* ---------- 搜索设置（ZCode 参考模仿 Q3-1）：只定位不改值 ---------- */
+const searchOpen = ref(false);
+const searchQuery = ref('');
+const searchIdx = ref(0);
+const searchInputRef = ref<HTMLInputElement | null>(null);
+const searchResults = computed(() => filterSettingsSearch(searchQuery.value));
+let foundTimer: number | undefined;
+
+watch(searchQuery, () => {
+  searchIdx.value = 0;
+});
+
+function openSearch() {
+  if (!allowed.value) return;
+  searchOpen.value = true;
+  searchQuery.value = '';
+  searchIdx.value = 0;
+  void nextTick(() => searchInputRef.value?.focus());
+}
+function closeSearch() {
+  searchOpen.value = false;
+}
+function onSearchKey(e: KeyboardEvent) {
+  const list = searchResults.value;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSearch();
+    return;
+  }
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (list.length) searchIdx.value = (searchIdx.value + 1) % list.length;
+    return;
+  }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (list.length) searchIdx.value = (searchIdx.value - 1 + list.length) % list.length;
+    return;
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const hit = list[searchIdx.value];
+    if (hit) chooseSearch(hit);
+  }
+}
+function highlightRow(id: string) {
+  if (foundTimer) window.clearTimeout(foundTimer);
+  document.querySelectorAll('.set-found').forEach((el) => el.classList.remove('set-found'));
+  const el = document.querySelector(`[data-set-row="${id}"]`);
+  if (!el) return;
+  el.classList.add('set-found');
+  el.scrollIntoView({ block: 'center' });
+  foundTimer = window.setTimeout(() => el.classList.remove('set-found'), 2200);
+}
+function chooseSearch(r: SettingsSearchEntry) {
+  closeSearch();
+  if (r.to) {
+    void router.push(r.to);
+    return;
+  }
+  if (r.section === 'link') return;
+  goSection(r.section);
+  void nextTick(() => {
+    window.setTimeout(() => highlightRow(r.id), 30);
+  });
+}
+function onSearchHotkey(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (searchOpen.value) closeSearch();
+    else openSearch();
+  }
+}
+
 /* ---------- 挂载 ---------- */
 onMounted(() => {
   if (!allowed.value) {
     void router.replace('/403');
   }
+  document.addEventListener('keydown', onSearchHotkey);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onSearchHotkey);
+  if (foundTimer) window.clearTimeout(foundTimer);
 });
 </script>
 
@@ -1686,5 +1839,186 @@ onMounted(() => {
 :deep(.el-switch.is-checked .el-switch__core) {
   background-color: var(--app-text);
   border-color: var(--app-text);
+}
+
+/* ZCode 参考模仿 Q3-1：左侧「搜索设置」按钮 + 居中搜索弹层 + 目标行 2 秒高亮 */
+.set-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  margin: 0 0 6px;
+  padding: 0 9px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--mut);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--text-2);
+    color: var(--text);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+}
+.set-search-tx {
+  flex: 1;
+  min-width: 0;
+}
+.set-search kbd {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--bd);
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--mut);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+}
+.set-found {
+  position: relative;
+  border-radius: 8px;
+  background-color: var(--app-accent-soft, var(--app-active));
+  box-shadow: 0 0 0 2px var(--app-accent, var(--text));
+  transition:
+    box-shadow 0.2s,
+    background-color 0.2s;
+}
+.ss-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 18vh 12px 12px;
+  background: var(--el-mask-color);
+}
+.ss-dialog {
+  width: min(520px, 100%);
+  max-height: min(62dvh, 480px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--app-card-shadow);
+  color: var(--text);
+}
+.ss-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--bd-soft);
+  color: var(--mut);
+}
+.ss-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.ss-esc {
+  flex: none;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--bd);
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--mut);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ss-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+.ss-it {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ss-it.on {
+  background: var(--app-active, var(--hover));
+}
+.ss-it-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  font-size: 13px;
+
+  b {
+    font-weight: 600;
+  }
+}
+.ss-tag {
+  margin-left: auto;
+  flex: none;
+  color: var(--mut);
+  font-size: 12px;
+}
+.ss-desc {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+.ss-empty {
+  margin: 20px 10px;
+  color: var(--mut);
+  font-size: 13px;
+  text-align: center;
+}
+.ss-foot {
+  flex: none;
+  padding: 7px 12px;
+  border-top: 1px solid var(--bd-soft);
+  color: var(--mut);
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .set-search {
+    width: auto;
+    flex: none;
+    padding: 0 10px;
+    margin: 0;
+  }
+  .set-search-tx,
+  .set-search kbd {
+    display: none;
+  }
+  .ss-mask {
+    padding-top: 10vh;
+  }
 }
 </style>

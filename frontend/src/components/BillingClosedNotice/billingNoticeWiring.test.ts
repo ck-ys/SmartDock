@@ -62,8 +62,9 @@ describe('状态弹窗（Composer）的额度行', () => {
     expect(composer.slice(start, end)).not.toContain('creditLimit');
   });
   it('计费关着时脚注不再写「积分订阅 / 钱包按量」（卡片里已有一行说明）', () => {
+    // Q8-B 在脚注前插入了「平均缓存命中率」（可缺省），分隔点跟着改成条件渲染
     expect(composer).toMatch(
-      /<template v-if="!billingClosed">\s*<span class="fs">·<\/span>\s*<span v-if="billingMode === 'credits'">积分订阅<\/span>\s*<span v-else>钱包按量<\/span>\s*<\/template>/
+      /<template v-if="!billingClosed">\s*(?:<span v-if="ctxCachePct !== null" class="fs">·<\/span>\s*)?<span v-if="billingMode === 'credits'">积分订阅<\/span>\s*<span v-else>钱包按量<\/span>\s*<\/template>/
     );
   });
   it('「展开全部 N 项」按实际行数算：计费关着时只多一条说明行', () => {

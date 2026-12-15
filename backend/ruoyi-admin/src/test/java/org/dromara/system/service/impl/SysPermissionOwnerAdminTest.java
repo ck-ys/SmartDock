@@ -56,6 +56,18 @@ class SysPermissionOwnerAdminTest {
     }
 
     @Test
+    void Org平台管理员角色_与owner同判据下发全部权限与超管角色() {
+        long platformAdmin = 11L;
+        when(deploymentService.isDeploymentOwner(platformAdmin)).thenReturn(false);
+        when(deploymentService.hasPlatformAdminRole(platformAdmin)).thenReturn(true);
+
+        assertEquals(Set.of("*:*:*"), service.getMenuPermission(platformAdmin),
+            "Org 带 platform_admin 角色应拿到全部权限串（否则能改模块开关却切不了租户）");
+        assertTrue(service.getRolePermission(platformAdmin).contains(TenantConstants.SUPER_ADMIN_ROLE_KEY));
+        verifyNoInteractions(roleService, menuService);
+    }
+
+    @Test
     void 非owner_照旧走角色与菜单授权() {
         when(deploymentService.isDeploymentOwner(MEMBER)).thenReturn(false);
         when(roleService.selectRolePermissionByUserId(MEMBER)).thenReturn(Set.of("member"));

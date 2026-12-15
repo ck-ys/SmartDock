@@ -302,7 +302,7 @@ const enabledCount = computed(() => moduleStore.enabledCount);
 const restorePoint = computed(() => moduleStore.restorePoint);
 const showRestoreBar = computed(() => moduleStore.isAllClosed && !!restorePoint.value);
 const restoreCount = computed(() => restorePoint.value?.modules?.length ?? 0);
-const subtitle = computed(() => `${modules.value.length || 5} 个模块默认全部关闭；打开后菜单立即出现，关闭后立即隐藏。`);
+const subtitle = computed(() => `${modules.value.length || 5} 个业务模块；打开后菜单立即出现，关闭后立即隐藏。`);
 // 扩展市场页在后续批次才做：路由没注册就不渲染按钮（本仓有 404 兜底，不能用 resolve().matched 判）
 const marketExists = ref(false);
 

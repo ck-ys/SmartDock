@@ -82,7 +82,7 @@
           <el-table-column label="操作" width="160" fixed="right">
             <template #default="{ row }">
               <el-button link @click="openDetail(row)">查看详情</el-button>
-              <el-button v-if="row.userId" link @click="viewProfile(row.userId)">查看画像</el-button>
+              <el-button v-if="row.userId && profileOn" link @click="viewProfile(row.userId)">查看画像</el-button>
             </template>
           </el-table-column>
           <template #empty>
@@ -107,7 +107,7 @@
           <template #foot="{ row }">{{ formatTime(row.createdTime) }}</template>
           <template #actions="{ row }">
             <el-button size="small" @click="openDetail(row)">查看详情</el-button>
-            <el-button v-if="row.userId" size="small" @click="viewProfile(row.userId)">查看画像</el-button>
+            <el-button v-if="row.userId && profileOn" size="small" @click="viewProfile(row.userId)">查看画像</el-button>
           </template>
         </mobile-row-list>
       </div>
@@ -158,6 +158,7 @@
 import MobileRowList from '@/components/MobileRowList/index.vue';
 import { Refresh, RefreshLeft, Search } from '@element-plus/icons-vue';
 import { useRouter } from 'vue-router';
+import { useModuleStore } from '@/store/modules/module';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import { listEvents, getEventDetail, EVENT_TYPE_LABELS, EVENT_SOURCE_LABELS, type RiskEventVO } from '@/api/smartdock/risk';
 import { parseServerTime } from './riskDashboardPresentation';
@@ -250,6 +251,10 @@ const openDetail = async (row: RiskEventVO) => {
     // 详情接口失败时保留列表数据
   }
 };
+
+const moduleStore = useModuleStore();
+/** 画像关闭时画像详情路由会被守卫拦到 403，隐藏入口避免死按钮 */
+const profileOn = computed(() => moduleStore.loaded && moduleStore.isEnabled('profile'));
 
 const viewProfile = (userId: number | string) => {
   router.push(`/insight/profile-detail/risk/${userId}?subjectType=user`);

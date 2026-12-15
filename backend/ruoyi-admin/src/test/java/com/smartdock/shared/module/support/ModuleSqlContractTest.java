@@ -159,6 +159,14 @@ class ModuleSqlContractTest {
         }
         assertTrue(read("baseline/04_role_menu.sql").contains("'platform_admin'"), "基线要种平台管理员角色");
         assertTrue(read("migration/" + MIGRATION).contains("'platform_admin'"), "老库升级也要补平台管理员角色");
+        // 新装库不会跑迁移：基线必须先给 role1 补 12073，platform_admin 照抄时才拿得到 smartdock:module:edit
+        String baselineGrants = withoutComments(read("baseline/04_role_menu.sql"));
+        String migrationSql = withoutComments(read("migration/" + MIGRATION));
+        int baselineRole1 = baselineGrants.indexOf("SELECT 1, 12073");
+        int baselineCopy = baselineGrants.indexOf("'platform_admin'");
+        assertTrue(baselineRole1 >= 0 && baselineCopy > baselineRole1,
+            "基线 04：要在 platform_admin 照抄角色 1 授权之前，先给角色 1 补 12073");
+        assertTrue(migrationSql.contains("r.role_id, 12073"), "迁移：显式给超管角色补 12073");
         assertTrue(read("migration/" + MIGRATION).contains("path = 'my-notice'"), "迁移要把「我的消息」挪出任务中心");
         assertTrue(read("baseline/02_reference.sql").contains("'my-notice'"), "基线里「我的消息」直接落在系统目录下");
     }

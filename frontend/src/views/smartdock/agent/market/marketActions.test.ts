@@ -284,10 +284,10 @@ describe('F-4 确认文案按类别说话', () => {
 });
 
 describe('emptyHint 空态提示（§3.8）', () => {
-  it('有搜索词时劝换词，没有时劝换筛选；两句都把业务模块指回「业务模块」页', () => {
+  it('有搜索词时劝换词，没有时劝换筛选；两句都把业务模块指回企业后台「平台设置 → 业务模块」', () => {
     expect(emptyHint('画像')).toContain('换个词试试');
-    expect(emptyHint('画像')).toContain('业务模块请到「业务模块」页');
-    expect(emptyHint('')).toContain('业务模块请到「业务模块」页');
+    expect(emptyHint('画像')).toContain('业务模块请到企业后台「平台设置 → 业务模块」');
+    expect(emptyHint('')).toContain('业务模块请到企业后台「平台设置 → 业务模块」');
     expect(emptyHint('')).not.toBe(emptyHint('画像'));
   });
 });
