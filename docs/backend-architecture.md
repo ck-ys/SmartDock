@@ -114,9 +114,9 @@ ruoyi-vue-plus（根 pom，packaging=pom）
 | `ruoyi-system` | 159 | 21 | 用户/角色/菜单/部门/字典/参数/租户/OSS/通知/监控 | 只依赖 common |
 | `ruoyi-mission` | 43 | 7 | 内置采集 demo：任务 → 填报 → 提交 → 审核 → 通知 | profile-engine、assistant-spi |
 | `ruoyi-profile-engine` | 188 | 18 | 画像引擎 + 行为分析中心（两块包：`com.smartdock.profile` / `com.smartdock.analytics`） | assistant-spi |
-| `ruoyi-assistant` | 213 | 23 | AI 助手：AGUI、会话、记忆、技能、MCP、HITL、自动化、计费装饰器 | mission、system、ai-billing、assistant-spi |
+| `ruoyi-assistant` | 326 | 28 | AI 助手：AGUI、会话、记忆、技能、MCP、HITL、自动化、计费装饰器 | mission、system、ai-billing、assistant-spi |
 | `ruoyi-assistant-spi` | 5 | 0 | 业务工具 SPI 契约（纯 JDK + Lombok，零业务依赖） | 无 |
-| `ruoyi-ai-billing` | 114 | 11 | AI 模型配置、价格、用量、钱包、积分、服务费、对账 | system |
+| `ruoyi-ai-billing` | 131 | 12 | AI 模型配置、价格、用量、钱包、积分、服务费、对账 | system |
 | `ruoyi-risk` | 65 | 8 | 风控：风险事件、评分、处置、验证码、敏感词、内容机审 | system |
 | `ruoyi-file-security` | 34 | 1 | 文件安全检测（fileguard）+ 文件人工审核（file-review） | risk、system |
 | `ruoyi-job` | 11 | 0 | SnailJob 执行器示例（账单 DAG 等），无业务表 | common-job |
@@ -588,14 +588,14 @@ sequenceDiagram
 
   M->>M: 前置余额闸 / 积分闸
   M->>M: 透传模型流，聚合 usage
-  M->>S: recordTransactional(...) 或 recordTransactionalCredits(...)
+  M->>S: recordTransactional(...) 或 recordTransactionalUnified(...)
   S->>S: 幂等键回查 + findEffectivePrice + 算价
-  alt 钱包模式
+  alt 纯钱包（无预付层）
     S->>W: deductForAiUsageJoinTx
     W->>DB: tenant_wallet + tenant_wallet_ledger
-  else 积分模式
-    S->>C: deduct
-    C->>DB: ai_credit_ledger
+  else 预付层优先（两层并存）
+    S->>C: deductTwoLayer
+    C->>DB: ai_credit_ledger（+ tenant_wallet_ledger 兜底缺口，仅开关开时）
   end
   S->>DB: ai_usage（一条用量单据）
 ```
@@ -605,11 +605,11 @@ sequenceDiagram
 | 类 | 核心方法 | 具体做什么 |
 |---|---|---|
 | `AiBillingService` | `recordTransactional` | 幂等回查 → 取生效价格 → 算价 → 同事务扣钱包 → 插 `ai_usage` |
-| 同上 | `recordTransactionalCredits` | 积分模式：同事务扣积分，钱包不动，快照标 `walletDeducted:false` |
+| 同上 | `recordTransactionalUnified` / `recordTransactionalUnifiedDetail` | 预付层优先：同事务扣积分；缺口在余额兜底开关开时扣钱包（快照 `walletFallback:true`），否则标 `fallback_off` / `insufficient`；没有预付层走纯钱包 |
 | `TenantWalletService` | `deductForAiUsageJoinTx` | 条件 UPDATE "足额才扣"，写流水；余额不足只留痕不阻断 |
 | `AiCreditServiceImpl` | `preGate` / `deduct` | 订阅/周池/加油包夹逼扣减（两个上限口径取更紧的那个，两头都够才扣）；幂等流水 |
 | `AiBillingCalculator` | `calculate` | 纯计算：token/次数计费、服务费、币种、账单快照 |
-| `WalletReconcileJob` | `reconcile` | 每晚 02:30 对账（余额 vs 流水净额、流水链、空 biz_id、助手计费），只告警不动账 |
+| `WalletReconcileJob` | `reconcile` | 每晚 02:30 对账（余额 vs 流水净额、流水链、空 biz_id、助手计费、两层覆盖、request_id 卫生），只告警不动账 |
 
 **关键点**：
 
@@ -850,14 +850,16 @@ URL path variable  >  X-Agent-Id header  >  forwardedProps.agentId  >  agentscop
 | 4 | 输入体积 | L100 `inputGuard.validate` | 最后一条 user 消息 > 16000 字符 | 400 |
 | 5 | 租户开关 | L103 `configService.assertOpen` | 租户是否开通助手 | 403；PG 异常 503 |
 | 6 | 用户禁用 | L107 `quotaService.assertEnabled` | 用户是否被单独暂停 | 403 |
-| 7 | 日回合限额 | L119-121 `dailyQuota.tryTurn` | 单人覆盖 > 租户默认；积分模式跳过（除非急停） | 429/503 |
-| 8 | 日预算 | L123-126 `dailyQuota.checkBudget` | 钱包模式才查；积分模式跳过 | 429 |
+| 7 | 日回合限额 | L127 `dailyQuota.tryTurn` | 单人覆盖 > 租户默认；积分模式跳过（除非急停） | 429/503 |
+| 8 | 日预算 | L138-139 `dailyQuota.checkBudget` | 纯钱包必查；有订阅时仅当余额兜底开关打开才查（兜底会动钱包） | 429 |
 | 9 | 准入闸 | L128 `admissionGate.admit` | Redis 滑窗：租户/全站活跃双限 | 429 |
 | 10 | 持久化 | L130 `persistUserSide` | thread 首绑 + run 登记 + user 消息落库 | 异主 403；PG 故障降级继续 |
 
 **为什么第 7 道要单独处理积分模式**：积分订阅租户的"回合数"不再是成本闸，套餐积分才是；但管理员把回合上限配成 0（急停）时仍要拦，所以条件写成 `!creditsMode || roundLimit <= 0`，不能简单跳过。
 
 **失败补偿**：第 7 道之后任何一道失败，`catch` 里会 `refundTurn` 把刚扣的回合退掉（积分模式不退，因为本来就没扣）。这个细节决定"被拒的请求不消耗额度"。
+
+**为什么第 8 道要看余额兜底开关**：积分订阅原本整段跳过日预算，前提是"钱包不动账、预算 SUM 恒不增长"；两层账本后兜底开关打开时缺口会扣钱包，这个前提不成立，所以条件改为 `dailyBudgetApplies(limits) = !creditsMode || walletFallback`（`AssistantUserQuotaService` 静态方法，主链/追问侧车/自动运行三处共用）。
 
 #### 5.4.2 十道闸之后的"副作用"
 
@@ -1230,7 +1232,7 @@ sequenceDiagram
 
 细节见 4.5。Agent 侧只多两件事：
 
-1. **前置闸**：钱包模式要求余额 ≥ `max(0.01, 门槛, 本回合估算)`；积分模式要求积分够。
+1. **前置闸**：纯钱包要求余额 ≥ `max(0.01, 门槛, 本回合估算)`；预付层要求积分够，缺口在余额兜底开关开时按钱包可用余额判（两层账本批后钱包可能真被扣）。
 2. **成本角标**：`AssistantCostLedger` 按 runId 累加，`cost_meta` 只用于展示，前端不自己算价。
 
 ### 5.14 自动化：不走 AGUI 的旁路
@@ -1315,7 +1317,7 @@ AutomationRunner.run
 | `AssistantStateStoreConfig` | `engine/config/AssistantStateStoreConfig.java:39` | Agent 状态存储 | `assistantStateStore` | 包装 DataSource，`search_path=agentscope,public` | 跨请求状态丢失 |
 | `AssistantSkillSource` | `engine/core/AssistantSkillSource.java:88` | 技能三层仓 | `repositories` / `all` | classpath → config → DB 合并 | 技能只剩内置 |
 | `DatabaseSkillRepository` | `engine/core/DatabaseSkillRepository.java:55` | 技能在线层 | `getAllSkills` / `disabledIds` | 读租户技能行；30s TTL；坏行跳过 | 能力中心改技能不生效 |
-| `AiBillingService` | `../ruoyi-ai-billing/.../AiBillingService.java:156` | 计费落账 | `recordTransactional` / `recordTransactionalCredits` | 幂等 → 算价 → 扣钱包/积分 → 插 usage | 不落账 |
+| `AiBillingService` | `../ruoyi-ai-billing/.../AiBillingService.java:156` | 计费落账 | `recordTransactionalUnified` / `recordTransactionalUnifiedDetail` | 幂等 → 算价 → 预付层/钱包两层扣 → 插 usage | 不落账 |
 | `AutomationRunner` | `service/AutomationRunner.java:210` | 无人值守执行 | `run` | 只读装配 + `agent.call().block()`，不走 AGUI | 自动化不执行 |
 
 ---

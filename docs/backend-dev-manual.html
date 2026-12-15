@@ -1703,21 +1703,21 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
     <div class="fl-b"><b>幂等键回查 + findEffectivePrice + 算价</b><small>同一 usage 重复上报只记一次；价格取生效版本</small></div>
   </div>
   <div class="fl-forks">
-    <div class="fork"><b class="fk m">钱包模式</b><small>TenantWalletService.deductForAiUsageJoinTx<br/>写 tenant_wallet + tenant_wallet_ledger</small></div>
-    <div class="fork"><b class="fk m">积分模式</b><small>积分服务 deduct<br/>写 ai_credit_ledger</small></div>
+    <div class="fork"><b class="fk m">有生效订阅（预付层优先）</b><small>先扣周池/加油包（写 ai_credit_ledger）；<br/>缺口在余额兜底开关开时继续扣钱包</small></div>
+    <div class="fork"><b class="fk m">无订阅（纯钱包）</b><small>TenantWalletService.deductForAiUsageJoinTx<br/>整笔写 tenant_wallet + tenant_wallet_ledger</small></div>
   </div>
   <div class="fl-step">
     <span class="fl-n">6</span>
-    <div class="fl-b"><b>落一条 ai_usage 用量单据</b><small>两种模式共用同一张用量表：谁、哪个模型、多少 token、多少钱</small></div>
+    <div class="fl-b"><b>落一条 ai_usage 用量单据</b><small>预付层与钱包共用同一张用量表：谁、哪个模型、多少 token、多少钱</small></div>
   </div>
 </div>
-<div class="dgm-note">两种模式是租户级配置，不是每次调用临时选。排查「为什么没扣钱」先看租户配的是钱包还是积分，再看对应账本表，别在另一张表里空找。</div>
+<div class="dgm-note">有没有预付层由「生效订阅」决定（租户级配置，不是每次调用临时选）；缺口能不能动现金看租户的余额兜底开关。排查「为什么没扣钱」先看有没有生效订阅，再看对应账本表，别在另一张表里空找。</div>
 </div>
       
     </div>
     <div class="diagram-read">
       <p class="read-title">读图顺序</p>
-      <ol><li>从上往下：前置闸 → 透传并聚合 → 算价 → 两种扣费模式二选一 → 落用量单据。</li><li>前置闸不通过就不发起上游调用，避免「先花钱再发现没钱」。</li><li>钱包模式和积分模式走不同服务、不同账本表，但都落在同一条 ai_usage 上。</li><li>算价用的是「生效价」，不是配置里的现值；同一 usage（上游返回的用量：token 数）有幂等键，不会重复扣。</li></ol>
+      <ol><li>从上往下：前置闸 → 透传并聚合 → 算价 → 预付层优先、缺口按兜底开关决定是否扣钱包 → 落用量单据。</li><li>前置闸不通过就不发起上游调用，避免「先花钱再发现没钱」。</li><li>预付层与钱包走不同账本表，但都落在同一条 ai_usage 上（同一次调用两本账用同一个请求号关联）。</li><li>算价用的是「生效价」，不是配置里的现值；同一 usage（上游返回的用量：token 数）有幂等键，不会重复扣。</li></ol>
     </div>
   </div>
   <div class="diagram-links">
