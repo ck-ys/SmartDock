@@ -374,7 +374,7 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
-/* 调色板沿用 modules/index.vue 一家（暖纸 / 冷灰 × 明暗），本地色槽全部指向全局令牌。
+/* 调色板沿用 modules/index.vue 一家（ZCode × 明暗），本地色槽全部指向全局令牌。
    文字三档与动作色的口径同 modules/index.vue（见那边的注释）。 */
 .mkt-ws {
   --bd: var(--app-border);

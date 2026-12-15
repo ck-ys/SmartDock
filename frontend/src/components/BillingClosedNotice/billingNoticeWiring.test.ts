@@ -42,38 +42,43 @@ describe('「计费已关闭」提示的挂载点', () => {
   });
 });
 
-describe('状态弹窗（Composer）的额度行', () => {
+describe('状态弹窗（Composer）的额度行（Q4-1 新结构）', () => {
   it('读 billingEnabled === false', () => {
     expect(composer).toContain('billingEnabled?: boolean');
     expect(composer).toContain('billingClosed.value = d?.billingEnabled === false');
   });
-  it('计费关闭时两种模式都改说「计费 已关闭」，排在两种模式分支之前', () => {
+  it('计费关闭时只显示「计费 已关闭」，排在两种模式分支之前', () => {
     expect(composer).toMatch(
-      /<template v-if="billingClosed">\s*<span class="ctxrow" :title="BILLING_CLOSED_HINT">[\s\S]{0,160}计费[\s\S]{0,80}已关闭[\s\S]{0,200}用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效[\s\S]{0,60}<\/template>\s*<template v-else-if="billingMode === 'credits'">/
+      /<template v-if="billingClosed">\s*<span class="ctxsec-hd"><b>计费<\/b><span class="ctx-tag tag-closed">已关闭<\/span><\/span>[\s\S]{0,260}用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效[\s\S]{0,40}<\/template>\s*<template v-else-if="billingMode === 'credits'">/
     );
   });
   it('计费关闭分支不渲染额度行：creditLimit 的行只属于计费开着的分支', () => {
-    // 按分支切片，而不是用「billingClosed 后 40 字内不许出现 creditLimit」这种窄正则：
-    // 额度行放在关闭分支的任意位置都必须被抓到（2026-12-14 回修，审查 P2-4 第 6 条）。
     const start = composer.indexOf('<template v-if="billingClosed">');
-    const end = composer.indexOf('<template v-else-if="billingMode === \'credits\'">');
+    const end = composer.indexOf("<template v-else-if=\"billingMode === 'credits'\">");
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     expect(composer.slice(start, end)).not.toContain('creditLimit');
   });
-  it('计费关着时脚注不再写「积分订阅 / 钱包按量」（卡片里已有一行说明）', () => {
-    // Q8-B 在脚注前插入了「平均缓存命中率」（可缺省），分隔点跟着改成条件渲染
-    expect(composer).toMatch(
-      /<template v-if="!billingClosed">\s*(?:<span v-if="ctxCachePct !== null" class="fs">·<\/span>\s*)?<span v-if="billingMode === 'credits'">积分订阅<\/span>\s*<span v-else>钱包按量<\/span>\s*<\/template>/
-    );
+  it('Q4 工作台分支去掉了展开全部与底部重复脚注；旧页分支保留旧结构', () => {
+    const newStart = composer.indexOf('<template v-if="props.agentWorkspace">');
+    const m = composer.slice(newStart).match(/<template v-else>\r?\n\s*<span class="ctx-top">/);
+    expect(newStart).toBeGreaterThan(-1);
+    expect(m?.index ?? -1).toBeGreaterThan(-1);
+    const oldStart = newStart + (m?.index ?? 0);
+    const newBranch = composer.slice(newStart, oldStart);
+    const oldBranch = composer.slice(oldStart);
+    expect(newBranch).not.toContain('ctxDetailOpen');
+    expect(newBranch).not.toContain('展开全部');
+    expect(newBranch).not.toContain('class="ctxfoot"');
+    expect(oldBranch).toContain('ctxDetailOpen');
+    expect(oldBranch).toContain('展开全部');
+    expect(oldBranch).toContain('class="ctxfoot"');
   });
-  it('「展开全部 N 项」按实际行数算：计费关着时只多一条说明行', () => {
-    expect(composer).toMatch(/if \(billingClosed\.value\) \{\s*n \+= 1;[^\n]*\n\s*\} else if \(billingMode\.value === 'credits'\) \{/);
-  });
-  it('计费开着时两种模式的原行一个不少（今日额度 / 我的今日 / 消费方式）', () => {
-    expect(composer).toMatch(/<template v-else>\s*<span class="ctxrow" :title="`每人每天各有一份/);
-    expect(composer).toContain('<span v-if="ctxDetailOpen" class="ctxrow" title="助手对话当前扣哪本账：钱包按量');
-    expect(composer).toContain('<span class="ctx-tag tag-credit">积分订阅</span>');
+  it('计费开着时两种模式都有独立段标题：今日积分（积分订阅）/ 今日额度（钱包按量）', () => {
+    expect(composer).toContain('<b>今日积分</b><span class="ctx-tag tag-credit">积分订阅</span>');
+    expect(composer).toContain('<b>今日额度</b><span class="ctx-tag tag-wallet">钱包按量</span>');
+    expect(composer).toContain('<span class="cl">个人今日</span>');
+    expect(composer).toContain('creditUsedToday == null');
   });
 });
 

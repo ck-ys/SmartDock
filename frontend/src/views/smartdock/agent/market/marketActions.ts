@@ -157,7 +157,7 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
       };
     }
     if (item.kind === 'THEME') {
-      return { title: '把本单位智能体工作台的默认外观设为「暖纸 / 冷灰」？成员自己选过的色板不受影响；企业后台和登录页不变。' };
+      return { title: `安装主题「${name}」？主题会装到本单位；工作台当前固定 ZCode 配色，安装不会改变工作台、企业后台和登录页的外观。` };
     }
     return { title: `安装「${name}」？会往本单位的技能库里加 ${skillN}，装上即可用。` };
   }
@@ -174,7 +174,7 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
       };
     }
     if (item.kind === 'THEME') {
-      return { title: `停用主题「${name}」？本单位的智能体工作台回到默认外观。` };
+      return { title: `停用主题「${name}」？工作台当前固定 ZCode 配色，停用不会改变外观；只记录扩展已停用。` };
     }
     return { title: `停用「${name}」？技能库里的这些技能会隐藏，使用记录保留。` };
   }
@@ -185,7 +185,7 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
       };
     }
     if (item.kind === 'THEME') {
-      return { title: `启用主题「${name}」？本单位的智能体工作台默认外观变为它。` };
+      return { title: `启用主题「${name}」？工作台当前固定 ZCode 配色，启用不会改变外观；只记录扩展已启用。` };
     }
     return { title: `启用「${name}」？` };
   }
@@ -194,7 +194,7 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
     return { title: `卸载连接器「${name}」？会删除对应的 MCP 服务行；调用审计保留。`, danger: true };
   }
   if (item.kind === 'THEME') {
-    return { title: `卸载主题「${name}」？本单位智能体工作台回到默认外观。`, danger: true };
+    return { title: `卸载主题「${name}」？工作台仍固定 ZCode 配色；会移除这条主题扩展记录。`, danger: true };
   }
   return { title: `卸载「${name}」？会从技能库里移除它的 ${skillN}；使用记录保留。`, danger: true };
 }

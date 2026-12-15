@@ -6,13 +6,8 @@
          所以注释挪进 div，无权限时由下面的空 div 兜住根节点。 -->
     <!-- 顶栏（48px，与工作台同高）：返回工作台 / 面包屑 / 当前身份。真路由整页跳转，地址会变 -->
     <header class="set-top">
-      <button class="set-back" type="button" @click="backToWorkbench">
-        <IconSpan name="arrow-left" :size="13" /> 返回工作台
-      </button>
-      <span class="set-sep" aria-hidden="true"></span>
       <nav class="set-crumb" aria-label="当前位置">
-        <span>工作台</span><span class="sl" aria-hidden="true">/</span><span>设置</span><span class="sl" aria-hidden="true">/</span>
-        <b>{{ currentLabel }}</b>
+        <span>工作台</span><IconSpan name="chevron-right" :size="14" class="sl" /><span>设置</span><IconSpan name="chevron-right" :size="14" class="sl" /><b>{{ currentLabel }}</b>
       </nav>
       <span class="sp"></span>
       <span class="set-scope">{{ scopeText }}</span>
@@ -25,16 +20,12 @@
     <div class="set-body">
       <!-- 264px 子导航：只列真入口；没建的分节保留「待做」，不做假开关 -->
       <aside class="set-nav" aria-label="设置分节">
-        <div class="set-brand">
-          <span class="set-mark" aria-hidden="true"><BrandMark :size="16" /></span>
-          <span class="set-btxt">
-            <b>智能体工作台</b>
-            <small>设置</small>
-          </span>
-        </div>
+        <button class="set-back" type="button" @click="backToWorkbench">
+          <IconSpan name="arrow-left" :size="16" /> 返回工作台
+        </button>
 
         <button type="button" class="set-search" aria-label="搜索设置" @click="openSearch">
-          <IconSpan name="search" :size="14" /><span class="set-search-tx">搜索设置</span><kbd>Ctrl K</kbd>
+          <IconSpan name="search" :size="16" /><span class="set-search-tx">搜索设置</span><kbd>Ctrl K</kbd>
         </button>
 
         <template v-for="g in navGroups" :key="g.label">
@@ -48,15 +39,15 @@
               :aria-current="section === it.key ? 'page' : undefined"
               @click="it.to ? goCaps(it.to) : goSection(it.key)"
             >
-              <IconSpan :name="it.icon" :size="15" /><span>{{ it.label }}</span>
-              <span v-if="it.to" class="set-ext" aria-hidden="true">↗</span>
+              <IconSpan :name="it.icon" :size="16" /><span>{{ it.label }}</span>
+              <span v-if="it.to" class="set-ext" aria-hidden="true"><IconSpan name="arrow-up-right" :size="14" /></span>
             </button>
             <span
               v-else
               class="set-row soon"
               :title="`${it.label} · 待建设（下一批或它自己的板）`"
             >
-              <IconSpan :name="it.icon" :size="15" /><span>{{ it.label }}</span>
+              <IconSpan :name="it.icon" :size="16" /><span>{{ it.label }}</span>
               <span class="soon-tag">待做</span>
             </span>
           </template>
@@ -76,7 +67,8 @@
           </div>
 
           <div class="gen-scroll">
-            <div class="gen-grp">输入</div>
+            <div class="gen-card">
+<div class="gen-grp">输入</div>
             <div class="gen-row" data-set-row="send-key">
               <div class="gen-main">
                 <b>发送键</b>
@@ -104,7 +96,11 @@
               </div>
             </div>
 
-            <div class="gen-grp">输出</div>
+
+            </div>
+
+            <div class="gen-card">
+<div class="gen-grp">输出</div>
             <div class="gen-row" data-set-row="stream-output">
               <div class="gen-main">
                 <b>流式输出</b>
@@ -125,6 +121,16 @@
                 <span class="gen-state">{{ prefs.toolsOpen ? '默认展开' : '默认收起' }}</span>
               </div>
             </div>
+            <div class="gen-row" data-set-row="show-thinking">
+              <div class="gen-main">
+                <b>过程显示</b>
+                <small>展开每条回复的思考过程：开着默认展开；关掉默认收起，点哪条开哪条。</small>
+              </div>
+              <div class="gen-ctl">
+                <el-switch v-model="showThink" aria-label="过程显示" />
+                <span class="gen-state">{{ showThink ? '默认展开' : '默认收起' }}</span>
+              </div>
+            </div>
             <div class="gen-row" data-set-row="auto-retry">
               <div class="gen-main">
                 <b>失败时自动重试</b>
@@ -136,7 +142,11 @@
               </div>
             </div>
 
-            <div class="gen-grp">显示</div>
+
+            </div>
+
+            <div class="gen-card">
+<div class="gen-grp">显示</div>
             <div class="gen-row" data-set-row="motion">
               <div class="gen-main">
                 <b>动效强度</b>
@@ -199,7 +209,11 @@
               </div>
             </div>
 
-            <div class="gen-grp">提问</div>
+
+            </div>
+
+            <div class="gen-card">
+<div class="gen-grp">提问</div>
             <div class="gen-row" data-set-row="ask-auto-continue">
               <div class="gen-main">
                 <b>提问自动继续</b>
@@ -213,85 +227,46 @@
               </div>
             </div>
 
-            <p class="gen-foot">
+
+            </div>
+<p class="gen-foot">
               这些是聊天手感，不是平台策略——技能、工具谁能用、每日额度在「能力中心」与「管理」里配。
             </p>
+
           </div>
         </section>
 
-        <!-- ============ 外观：色板三预设 + 明暗（平台转向 Q4 修订，2026-12-14：从旧后台「外观」抽屉搬来这里） ============ -->
+        <!-- ============ 外观：固定 ZCode 色板 + 主题三选一（2026-12-15 ZCode 配色 Q3-1） ============ -->
         <section v-else-if="section === 'appearance'" class="set-sheet general" aria-label="外观">
           <div class="gen-head">
             <h1>外观</h1>
-            <p>色板（暖纸 / 冷灰）只管智能体工作台；明暗是整站共用的开关。旧企业后台、登录页不跟色板。</p>
+            <p>工作台固定 ZCode 配色（企业后台、登录页不跟 ZCode 色板）；主题可选跟随系统、浅色或深色，明暗为整站共用。</p>
           </div>
 
           <div class="gen-scroll">
-            <div class="gen-grp">色板</div>
-            <div class="ap-cards" role="radiogroup" aria-label="色板" data-set-row="palette">
-              <button
-                v-for="item in PRESET_OPTIONS"
-                :key="item.value"
-                type="button"
-                role="radio"
-                class="ap-card"
-                :class="{ on: activePreset === item.value }"
-                :aria-checked="activePreset === item.value"
-                @click="applyPreset(item.value)"
-              >
-                <span
-                  class="ap-pv"
-                  :style="{ '--pv-shell': item.preview.shell, '--pv-bg': item.preview.bg, '--pv-acc': item.preview.accent }"
-                  aria-hidden="true"
-                >
-                  <i class="bar"></i><i class="body"></i>
-                </span>
-                <span class="ap-text">
-                  <span class="ap-name">
+            <div class="gen-card">
+              <div class="gen-grp">主题</div>
+              <div class="gen-row" data-set-row="theme-mode">
+                <div class="gen-main">
+                  <b>主题</b>
+                  <small>跟随系统会随操作系统浅色 / 深色自动切换；只保存在本机浏览器。</small>
+                </div>
+                <div class="gen-seg theme-seg" role="radiogroup" aria-label="主题">
+                  <button
+                    v-for="item in THEME_MODE_OPTIONS"
+                    :key="item.value"
+                    type="button"
+                    role="radio"
+                    :aria-checked="themeMode === item.value"
+                    :class="{ on: themeMode === item.value }"
+                    @click="setThemeMode(item.value)"
+                  >
                     {{ item.label }}
-                    <span v-if="activePreset === item.value" class="ap-cur">当前</span>
-                  </span>
-                  <span class="ap-desc">{{ item.desc }}</span>
-                </span>
-              </button>
-            </div>
-
-            <div class="gen-row" data-set-row="follow-tenant">
-              <div class="gen-main">
-                <b>跟随单位默认</b>
-                <small>
-                  跟着单位配置走（当前单位默认：{{ tenantPaletteLabel }}）。点这里会清掉你自己的色板选择；单位以后改默认，你这边自动跟。
-                </small>
-              </div>
-              <div class="gen-ctl">
-                <el-button
-                  size="small"
-                  :type="settingsStore.paletteFollowsTenant ? 'primary' : 'default'"
-                  :plain="!settingsStore.paletteFollowsTenant"
-                  @click="applyFollowTenant"
-                >
-                  {{ settingsStore.paletteFollowsTenant ? '当前跟随' : '跟随单位默认' }}
-                </el-button>
+                  </button>
+                </div>
               </div>
             </div>
-
-            <div class="gen-grp">明暗</div>
-            <div class="gen-row" data-set-row="dark-mode">
-              <div class="gen-main">
-                <b>浅色 / 深色</b>
-                <small>明暗是整站共用的开关（企业后台的深色模式也是它）；只换明暗，不动色板。</small>
-              </div>
-              <div class="gen-seg" role="radiogroup" aria-label="明暗">
-                <button type="button" role="radio" :aria-checked="!dark" :class="{ on: !dark }" @click="setDark(false)">
-                  浅色
-                </button>
-                <button type="button" role="radio" :aria-checked="dark" :class="{ on: dark }" @click="setDark(true)">
-                  深色
-                </button>
-              </div>
-            </div>
-
-            <p class="gen-foot">色板会同步到你的账号（换设备登录仍生效）；明暗只保存在本机浏览器。</p>
+            <p class="gen-foot">工作台配色固定为 ZCode 中性色板；主题选择只影响本机，不写入账号。</p>
           </div>
         </section>
 
@@ -302,6 +277,7 @@
             <p>你告诉助手的偏好会沉淀下来，换会话也不会忘。这里只管开关和入口，搜索、改、看出处都在记忆页做。</p>
           </div>
           <div class="gen-scroll">
+            <div class="gen-card">
             <div class="gen-grp">长期记忆</div>
             <div class="set-card">
               <div class="set-line" data-set-row="memory-enabled">
@@ -327,7 +303,46 @@
                 <span v-else class="set-line-sub">当前账号没有记忆页入口</span>
               </div>
             </div>
+            </div>
             <p class="mem-note">记忆会按当前问题挑相关的几条带给模型（不再固定拿最近 30 条），没问到的不会被硬塞。</p>
+          </div>
+        </section>
+
+        <!-- ============ 账号与安全：Q9-1 默认密码提醒开关 + 修改密码入口 ============ -->
+        <section v-else-if="section === 'security'" class="set-sheet general" aria-label="账号与安全">
+          <div class="gen-head">
+            <h1>账号与安全</h1>
+            <p>管理登录密码与默认密码提醒。</p>
+          </div>
+          <div class="gen-scroll">
+            <div class="gen-card">
+              <div class="gen-grp">账号安全</div>
+              <div class="gen-row" data-set-row="default-pwd-reminder">
+                <div class="gen-main">
+                  <b>默认密码提醒</b>
+                  <small>关闭后每次登录都不再提示更换默认密码；本次登录点过 × 后也可在这里重新打开恢复提醒。</small>
+                </div>
+                <div class="gen-ctl">
+                  <el-switch
+                    :model-value="!userStore.defaultPwdDismissed"
+                    aria-label="默认密码提醒"
+                    @change="onToggleDefaultPwdReminder"
+                  />
+                  <span class="gen-state">
+                    {{ userStore.defaultPwdDismissed ? (userStore.defaultPwdPermanentlyDismissed ? '已关闭' : '本次登录已关闭') : '已开启' }}
+                  </span>
+                </div>
+              </div>
+              <div class="gen-row" data-set-row="change-password">
+                <div class="gen-main">
+                  <b>登录密码</b>
+                  <small>修改当前账号的登录密码。</small>
+                </div>
+                <div class="gen-ctl">
+                  <el-button size="small" @click="goChangePassword">去修改</el-button>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -388,14 +403,12 @@
  * - 只保留个人「常规 / 外观 / 记忆」；技能 / 工具 / MCP / 审计四项跳能力中心对应分节
  *   （平台转向 Q12，2026-12-14：改跳工作台自己的 /agent/caps，不出智能体工作台；旧后台那一份地址不变），
  *   避免两套页面各自维护、入口漂移；
- * - 外观（平台转向 Q4 修订，2026-12-14）：色板三预设 + 明暗。色板只管智能体工作台，
- *   旧企业后台与登录页不跟——所以选择器从旧后台的「外观」抽屉搬到这里；
+ * - 外观（2026-12-15 ZCode 配色 Q3-1）：工作台固定 ZCode 中性色板，只保留主题三选一；
+ *   企业后台与登录页不挂 data-palette，不跟 ZCode 色板；明暗仍是全站共用开关；
  * - 旧深链 ?s=skills|tools|mcp|audit 兼容：进入即转到能力中心同分节。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus/es';
-import BrandMark from '@/components/BrandMark.vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
 import { useUserStore } from '@/store/modules/user';
@@ -406,10 +419,11 @@ import {
   getAssistantMemoryPref,
   setAssistantMemoryPref,
 } from '@/api/smartdock/assistant';
-import { updateThemePalette } from '@/api/system/user';
 import { getAgentPrefs } from '@/components/Assistant/prefsStore';
+import { getAssistant } from '@/components/Assistant/useAssistant';
 import { legacyCapsSection } from '@/views/smartdock/assistant/caps/capsSections';
-import { PRESET_OPTIONS, presetIsDark, presetOf, presetToPalette, type PalettePreset } from './appearancePresets';
+import { THEME_MODE_OPTIONS } from './appearancePresets';
+import type { ThemeMode } from '@/utils/theme';
 import {
   filterSettingsSearch,
   SETTINGS_SECTION_LABEL,
@@ -421,8 +435,13 @@ defineOptions({ name: 'AgentWorkspaceSettings' });
 const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
-/** C 七行：按用户存的聊天偏好（localStorage），本页直接改，宿主页读同一份 reactive。 */
 const prefs = getAgentPrefs(userStore.userId);
+/** 过程显示（原模型弹层 T-2 开关）：与工作台共用同一个 assistant 单例，沿用既有 assistant:thinkShow:<userId> 持久化。 */
+const assistant = getAssistant(userStore.userId);
+const showThink = computed({
+  get: () => assistant.state.showThink,
+  set: (v: boolean) => assistant.setThinkShow(v)
+});
 
 /* ---------- 权限与身份 ---------- */
 const perms = computed(() => userStore.permissions);
@@ -447,8 +466,8 @@ const scopeText = computed(() => {
 });
 
 /* ---------- 分节导航（只留个人常规/外观/记忆；能力四项跳能力中心） ---------- */
-type SectionKey = 'general' | 'appearance' | 'memory';
-const SECTION_KEYS: readonly SectionKey[] = ['general', 'appearance', 'memory'];
+type SectionKey = 'general' | 'appearance' | 'memory' | 'security';
+const SECTION_KEYS: readonly SectionKey[] = ['general', 'appearance', 'memory', 'security'];
 interface NavItem {
   key: string;
   label: string;
@@ -468,8 +487,9 @@ const navGroups = computed(() => {
   const generalRow = { key: 'general', label: '常规', icon: 'settings', ready: true } as NavItem;
   const appearanceRow = { key: 'appearance', label: '外观', icon: 'layers', ready: true } as NavItem;
   const memoryRow = { key: 'memory', label: '记忆', icon: 'brain', ready: true } as NavItem;
+  const securityRow = { key: 'security', label: '账号与安全', icon: 'lock', ready: true } as NavItem;
   return [
-    { label: '工作台', items: [generalRow, appearanceRow, memoryRow] },
+    { label: '工作台', items: [generalRow, appearanceRow, memoryRow, securityRow] },
     // 首启向导承诺「以后可在设置 → 部署形态升级」；路由已建，这里补回唯一入口
     {
       label: '部署',
@@ -478,7 +498,7 @@ const navGroups = computed(() => {
     { label: 'Agent 能力', items: CAP_LINKS }
   ];
 });
-const SECTION_LABEL: Record<SectionKey, string> = { general: '常规', appearance: '外观', memory: '记忆' };
+const SECTION_LABEL: Record<SectionKey, string> = { general: '常规', appearance: '外观', memory: '记忆', security: '账号与安全' };
 /** 分节状态跟地址：?s=memory / ?s=appearance 直达；旧 s=skills/tools/mcp/audit 统一跳能力中心 */
 const section = ref<SectionKey>('general');
 const currentLabel = computed(() => SECTION_LABEL[section.value]);
@@ -557,29 +577,19 @@ watch(
   { immediate: true }
 );
 
-/* ---------- 外观（平台转向 Q4 修订，2026-12-14）：色板三预设 + 明暗，只管智能体工作台 ---------- */
+/* ---------- 外观（2026-12-15 ZCode 配色 Q3-1）：固定 ZCode，只留主题三选一 ---------- */
 const settingsStore = useSettingsStore();
-const dark = computed(() => settingsStore.dark);
-const tenantPaletteLabel = computed(() => (settingsStore.tenantPalette === 'warm' ? '暖纸' : '冷灰'));
-/** 当前命中的预设；跟随单位默认时三张卡都不标「当前」；用「明暗」手动组合出来的冷灰暗也不标（不在三预设里） */
-const activePreset = computed(() => (settingsStore.paletteFollowsTenant ? '' : presetOf(settingsStore.palette, settingsStore.dark)));
-function applyPreset(preset: PalettePreset) {
-  settingsStore.setPaletteChoice(presetToPalette(preset));
-  settingsStore.setDark(presetIsDark(preset));
-  // 色板同步到账号（换设备、清缓存后仍在）；同步失败不挡人，只提醒本次有效
-  updateThemePalette(settingsStore.palette).catch(() => {
-    ElMessage.warning('外观已切换，但没同步到账号——下次登录可能回到租户默认');
-  });
+const themeMode = computed(() => settingsStore.themeMode);
+function setThemeMode(mode: ThemeMode) {
+  settingsStore.setThemeMode(mode);
 }
-/** 跟随单位默认：服务端传空串清掉个人选择（后端归一成 null），本地回填单位默认并清掉本机缓存 */
-function applyFollowTenant() {
-  settingsStore.followTenantPalette();
-  updateThemePalette('').catch(() => {
-    ElMessage.warning('已在本机跟随单位默认，但没同步到账号——下次登录可能还是你上次选的色板');
-  });
+/** 默认密码提醒开关：打开恢复提醒，关闭永久不再提醒（只存本机） */
+function onToggleDefaultPwdReminder(val: boolean | string | number) {
+  if (val === true) userStore.restoreDefaultPwdPrompt();
+  else userStore.dismissDefaultPwdPromptForever();
 }
-function setDark(next: boolean) {
-  settingsStore.setDark(next);
+function goChangePassword() {
+  void router.push('/user/profile?tab=resetPwd');
 }
 
 function goSection(key: string) {
@@ -700,11 +710,11 @@ onBeforeUnmount(() => {
 </script>
 
 <style lang="scss" scoped>
-/* 与工作台同一套令牌：底色 / 面板 / 文字都走色板令牌（暖纸 / 冷灰 × 明暗自动跟），1px 边、圆角 8/10、无阴影。
+/* 与工作台同一套令牌：底色 / 面板 / 文字都走 ZCode 令牌（明暗自动跟），1px 边、圆角 8/10、无阴影。
    尺寸照板里已过审的 A3 1:1 模拟：顶栏 48 / 子导航 264 / 列表 360 / 行 50；字号走令牌档位，
    个别 10 / 11px 的小标签是改版前就有的，登记在令牌基线里。 */
 .set-ws {
-  /* 本地色槽只做语义别名：值全部指向全局令牌，暖纸 / 冷灰 × 明暗自动跟。
+  /* 本地色槽只做语义别名：值全部指向全局 ZCode 令牌，明暗自动跟。
      文字三档：--text-2 次级 / --mut 说明 / --faint 最淡（占位级，纸底与面板底都 ≥ 4.5:1）。
      动作色 --acc 是墨色不是色板主色：工作台动作色 = 文字色（Q13），蓝 / 陶土留给选中态与链接。 */
   --bd: var(--app-border);
@@ -833,40 +843,6 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
 }
-.set-brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 8px 12px;
-}
-.set-mark {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--fill);
-  display: grid;
-  place-items: center;
-  flex: none;
-}
-.set-btxt {
-  min-width: 0;
-
-  b {
-    display: block;
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1.2;
-  }
-  small {
-    display: block;
-    margin-top: 2px;
-    font-size: 11px;
-    color: var(--mut);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
 .set-grp {
   padding: 12px 10px 5px;
   font-size: 11px;
@@ -956,7 +932,7 @@ onBeforeUnmount(() => {
 
   h1 {
     margin: 0;
-    /* Q5-1（2026-12-11）：设置页各分节标题统一 20px（六档令牌的页面级档） */
+    /* 旧兜底 20px；工作台最终标题在 Q5-1 覆盖段：桌面 26px / 窄屏 20px */
     font-size: 20px;
     line-height: 28px;
     font-weight: 600;
@@ -1118,111 +1094,6 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   color: var(--mut);
 }
-/* palette-preview:fixed-begin */
-/* ---- 外观：色板三预设卡（2026-12-14 从旧后台「外观」抽屉搬来）。
-   缩略图 = 侧栏条 + 画布 + 右下角一粒强调色；预览卡固定色，不跟当前色板——
-   三张卡分别示意暖纸 / 冷灰各自的样子，色值来自 appearancePresets.ts，经 --pv-* 变量进来，
-   所以本区段现在不写字面色值。豁免标记留着：以后真要在这里写固定色，只许写在两个标记之间。 ---- */
-.ap-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  max-width: 600px;
-  margin-top: 8px;
-}
-.ap-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--bd);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--mut);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
-
-  &:hover {
-    border-color: var(--text-2);
-  }
-  &:focus-visible {
-    outline: 2px solid var(--text);
-    outline-offset: 2px;
-  }
-  &.on {
-    border-color: var(--acc);
-    background: var(--app-active);
-  }
-}
-.ap-pv {
-  display: flex;
-  width: 100%;
-  height: 44px;
-  overflow: hidden;
-  border: 1px solid var(--bd-soft);
-  border-radius: 4px;
-
-  i {
-    display: block;
-    height: 100%;
-  }
-  .bar {
-    flex: 0 0 28%;
-    background: var(--pv-shell);
-  }
-  .body {
-    position: relative;
-    flex: 1;
-    background: var(--pv-bg);
-
-    &::after {
-      content: '';
-      position: absolute;
-      right: 6px;
-      bottom: 6px;
-      width: 10px;
-      height: 10px;
-      border-radius: 2px;
-      background: var(--pv-acc);
-    }
-  }
-}
-.ap-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.ap-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-  color: var(--text);
-}
-.ap-cur {
-  flex: none;
-  padding: 0 6px;
-  border: 1px solid var(--bd);
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 16px;
-  color: var(--mut);
-}
-.ap-desc {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--mut);
-}
-/* palette-preview:fixed-end */
 @media (max-width: 720px) {
   .gen-row {
     flex-direction: column;
@@ -1233,19 +1104,6 @@ onBeforeUnmount(() => {
   .gen-ctl {
     margin-left: 0;
     align-self: flex-start;
-  }
-  /* 窄屏三张卡竖排：缩略图在左、名字与说明在右（横排会把「暖纸亮 + 当前」挤破） */
-  .ap-cards {
-    grid-template-columns: 1fr;
-  }
-  .ap-card {
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-  }
-  .ap-pv {
-    flex: none;
-    width: 96px;
   }
 }
 
@@ -1262,7 +1120,7 @@ onBeforeUnmount(() => {
 
   h1 {
     margin: 0;
-    /* Q5-1（2026-12-11）：设置页各分节标题统一 20px（六档令牌的页面级档） */
+    /* 旧兜底 20px；工作台最终标题在 Q5-1 覆盖段：桌面 26px / 窄屏 20px */
     font-size: 20px;
     line-height: 28px;
     font-weight: 600;
@@ -1613,7 +1471,7 @@ onBeforeUnmount(() => {
 
   h1 {
     margin: 0;
-    /* Q5-1（2026-12-11）：设置页各分节标题统一 20px（六档令牌的页面级档） */
+    /* 旧兜底 20px；工作台最终标题在 Q5-1 覆盖段：桌面 26px / 窄屏 20px */
     font-size: 20px;
     line-height: 28px;
     font-weight: 600;
@@ -1785,8 +1643,7 @@ onBeforeUnmount(() => {
     overflow: visible;
     border-bottom: 1px solid var(--bd);
   }
-  .set-brand,
-  .set-grp,
+    .set-grp,
   .set-navfoot {
     display: none;
   }
@@ -2019,6 +1876,282 @@ onBeforeUnmount(() => {
   }
   .ss-mask {
     padding-top: 10vh;
+  }
+}
+
+/* ============================================================
+   2026-12-15 ZCode 配色拍板 Q5-1 / Q3-1：设置页外框 + 内容面板 + 分组白卡
+   ============================================================ */
+.set-ws {
+  background: var(--app-frame);
+  color: var(--text);
+}
+.set-top {
+  height: 48px;
+  padding: 0 16px;
+  background: transparent;
+  border-bottom: 0;
+}
+.set-crumb {
+  gap: 6px;
+  font-size: 14px;
+  color: var(--mut);
+  .sl {
+    display: inline-flex;
+    color: var(--faint);
+  }
+  b {
+    font-weight: 500;
+    color: var(--text);
+  }
+}
+.set-scope {
+  font-size: 12px;
+  color: var(--mut);
+}
+.set-body {
+  padding: 0;
+  gap: 0;
+}
+.set-nav {
+  width: 264px;
+  padding: 12px 10px 10px;
+  background: transparent;
+  border: 0;
+}
+.set-nav .set-back {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  margin: 0 0 6px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-foreground-subtle, var(--app-muted));
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  &:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+}
+.set-search {
+  height: 32px;
+  margin: 0 0 6px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-foreground-subtle, var(--app-faint));
+  font-size: 12px;
+  &:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    border-color: var(--color-border-hover, var(--app-border));
+    color: var(--color-foreground, var(--app-text));
+  }
+}
+.set-search kbd {
+  border-color: var(--color-border, var(--app-border));
+  background: var(--color-surface, var(--app-raised));
+  color: var(--color-foreground-subtle, var(--app-faint));
+}
+.set-grp {
+  padding: 12px 10px 4px;
+  font-size: 12px;
+  color: var(--color-foreground-subtlest, var(--app-faint));
+}
+.set-row {
+  height: 32px;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--color-foreground-subtle, var(--app-muted));
+  font-size: 14px;
+  &:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  &.on {
+    background: var(--color-selected, var(--app-active));
+    color: var(--color-foreground, var(--app-text));
+    font-weight: 500;
+  }
+  .set-ext {
+    display: inline-flex;
+    align-items: center;
+    color: var(--color-foreground-subtlest, var(--app-faint));
+  }
+}
+.set-navfoot {
+  padding: 10px 10px 2px;
+  font-size: 12px;
+  color: var(--color-foreground-subtlest, var(--app-faint));
+}
+.set-main {
+  margin: 0 8px 8px 0;
+  padding: 0;
+  background: var(--color-background, var(--app-ground));
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: 12px;
+  overflow: hidden;
+}
+.set-sheet {
+  flex-direction: column;
+  background: transparent;
+  border: 0;
+  border-radius: var(--dcs-radius-xs);
+  overflow: hidden;
+}
+.gen-head {
+  padding: 20px 24px 8px;
+  border-bottom: 0;
+  h1 {
+    font-size: 26px;
+    line-height: 34px;
+    font-weight: 600;
+  }
+  p {
+    margin-top: 4px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-foreground-subtle, var(--app-faint));
+  }
+}
+.gen-scroll {
+  padding: 0 24px 24px;
+}
+.gen-card {
+  margin-top: 12px;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: 12px;
+  background: var(--color-card, var(--app-surface));
+  overflow: hidden;
+}
+.gen-card > .gen-grp {
+  margin: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border, var(--app-border));
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--color-foreground-subtle, var(--app-faint));
+}
+.gen-card > .gen-row {
+  margin: 0;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--color-border, var(--app-border));
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+.gen-main b,
+.set-line-main b {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--color-foreground, var(--app-text));
+}
+.gen-main small,
+.set-line-sub {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-foreground-subtle, var(--app-faint));
+}
+.gen-state {
+  font-size: 12px;
+  color: var(--color-foreground-subtle, var(--app-faint));
+}
+.gen-seg {
+  border-color: var(--color-border, var(--app-border));
+  background: var(--color-surface, var(--app-raised));
+  button {
+    font-size: 12px;
+    color: var(--color-foreground-subtle, var(--app-muted));
+    &:hover {
+      color: var(--color-foreground, var(--app-text));
+    }
+    &.on {
+      background: var(--color-card, var(--app-surface));
+      color: var(--color-foreground, var(--app-text));
+      box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+    }
+  }
+}
+.theme-seg {
+  flex-wrap: wrap;
+}
+.gen-foot {
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 0;
+  font-size: 12px;
+  color: var(--color-foreground-subtlest, var(--app-faint));
+}
+.set-card {
+  border: 0;
+  background: transparent;
+}
+.set-line {
+  padding: 14px 16px;
+  min-height: 0;
+  & + .set-line {
+    border-top: 1px solid var(--color-border, var(--app-border));
+  }
+}
+.mem-note {
+  margin: 12px 2px 0;
+  font-size: 12px;
+  color: var(--color-foreground-subtlest, var(--app-faint));
+}
+.set-ws :deep(.el-switch.is-checked .el-switch__core) {
+  background-color: var(--color-primary, var(--app-text));
+  border-color: var(--color-primary, var(--app-text));
+}
+@media (max-width: 992px) {
+  .set-body {
+    padding: 0;
+  }
+  .set-nav {
+    width: auto;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--color-border, var(--app-border));
+  }
+  .set-nav .set-back {
+    width: auto;
+    margin: 0;
+    padding: 0 10px;
+  }
+  .set-search {
+    margin: 0;
+  }
+  .set-main {
+    margin: 0;
+    border: 0;
+    border-radius: var(--dcs-radius-xs);
+  }
+  .gen-head {
+    padding: 16px 16px 6px;
+    h1 {
+      font-size: 20px;
+      line-height: 28px;
+    }
+  }
+  .gen-scroll {
+    padding: 0 12px 16px;
+  }
+  .gen-card > .gen-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .gen-card > .gen-row .gen-seg,
+  .gen-card > .gen-row .gen-ctl {
+    margin-left: 0;
+    align-self: flex-start;
   }
 }
 </style>

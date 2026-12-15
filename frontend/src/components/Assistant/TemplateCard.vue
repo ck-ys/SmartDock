@@ -486,7 +486,7 @@ function onRevise() {
   .k {
     flex: 0 0 64px;
     padding-top: 5px;
-    color: var(--app-warm-ink);
+    color: var(--color-foreground-subtle, var(--app-warm-ink));
     font-weight: 500;
   }
   .req {
@@ -714,17 +714,17 @@ function onRevise() {
   .cwhy {
     margin: 0 12px 8px;
     padding: 8px 10px;
-    background: #fdf6ec;
+    background: var(--color-warning-surface, #fdf6ec);
     border-radius: 6px;
-    color: #7a6a45;
+    color: var(--color-warning-surface-foreground, #7a6a45);
     font-size: 12px;
   }
   .cf {
     padding: 8px 12px 10px;
-    border-top: 1px solid #f3e3c3;
+    border-top: 1px solid var(--color-border, #f3e3c3);
   }
   .cwarn {
-    color: #e6a23c;
+    color: var(--color-warning, #e6a23c);
     font-size: 12px;
     margin-bottom: 6px;
   }

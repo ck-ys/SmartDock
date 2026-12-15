@@ -2,29 +2,28 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { blankOut, colorOf, contrast, decl, luminance, mediaBlock, ruleBlock, stripComments, walkRules } from './paletteTestHelpers';
+import { colorOf, contrast, decl, luminance, mediaBlock, ruleBlock, stripComments, walkRules } from './paletteTestHelpers';
 
 /**
  * 平台转向 WP3（2026-12-14）：工作台子页跟色板——静态守卫。
  *
  * 这 11 个文件（7 个子页 + 自动化页共享样式 + 能力中心 / 技能库 / 待审收件箱）里，除 McpPanel 只有
- * var(--app-*, 兜底值) 写法外，其余原来各自写了一份冷灰本地色块（--bd / --bg / --panel… 加 html.dark 覆盖），切暖纸后子页还是冷灰。
+ * var(--app-*, 兜底值) 写法外，其余原来各自写了一份旧后台本地色块（--bd / --bg / --panel… 加 html.dark 覆盖），切ZCode后子页还是旧后台。
  * FILES 只列这 11 个「带本地色块」的文件；主页 index.vue / 左栏 AgentSideNav / 令牌文件不在这个清单里，
  * 其中色板令牌的口径在文末的色阶守卫里单独钉（node 环境没有浏览器对象，只读源码）。本测试钉这些事：
- *   1. 文件里不再出现字面色值（settings.vue 外观预览卡区段除外——三张缩略图要固定显示各自色板，
- *      色值来源是 appearancePresets.ts，不跟当前色板走）；
+ *   1. 文件里不再出现字面色值（外观预览卡已随 Q3-1 固定 ZCode 移除）；
  *   2. 仍保留的本地颜色变量只能指向全局令牌（--app-* / --el-color-* / --el-text-color-*），不许再写字面 hex；
  *   3. 不再有只为本地颜色块存在的 html.dark 覆盖（令牌自己随明暗变）；
  *   4. 文字分档各指各的令牌（主审 2026-12-14 真机读图后定的口径：--mut 与 --faint 不能都压成
  *      --app-muted / --app-faint 的同一档——四个本地层级塌成两级后说明文字和标题一样重）。
  *      子页是次级 / 说明 / 最淡三档；两个抽屉与来源面板没有次级档，只钉说明 / 最淡两档；
  *   5. 动作色是墨色（--app-text）不是色板主色（--app-primary）：工作台动作色 = 文字色（批 A Q13），
- *      冷灰预设下 --app-primary 是蓝，指过去按钮会从墨色变蓝。「墨色」指 --app-text：亮色下近黑、暗色下近白；
- *   6. 两套暖纸的三档文字，在卡片底 / 凸起底 / 选中底上都不低于 4.5:1（主审真机量测：暖纸暗最淡档原值只有 4.27:1），
+ *      旧后台下 --app-primary 是蓝，指过去按钮会从墨色变蓝。「墨色」指 --app-text：亮色下近黑、暗色下近白；
+ *   6. ZCode 亮/暗两套的三档文字，在卡片底 / 凸起底 / 选中底上都不低于 4.5:1（主审真机量测：ZCode 深色最淡档原值只有 4.27:1），
  *      主页的说明档与令牌同值；
  *   7. 来源管理表的表头与短值列不折行（520px 宽的抽屉里五列表头曾折成「扩展 / 数」「操 / 作」）；
- *   8. 成功 / 警告 / 危险 / 信息四组语义色的阶梯，两套暖纸各自写全，且浅底上的字不低于 4.5:1
- *      （多审回修，2026-12-14：暖纸亮新加的深档 dark-2 漏进暖纸暗，标签文字掉到 1.34:1）；
+ *   8. 成功 / 警告 / 危险 / 信息四组语义色的阶梯，ZCode 亮/暗两套各自写全，且浅底上的字不低于 4.5:1
+ *      （多审回修，2026-12-14：ZCode 浅色新加的深档 dark-2 漏进ZCode 深色，标签文字掉到 1.34:1）；
  *   9. 自动化内置卡的中性状态徽标有一圈看得出的底色；默认密码提示条的「去修改」字色读基色。
  *
  * settings.vue 的豁免区段用注释标记圈定，标记之外的任何 hex 都会红。
@@ -49,9 +48,6 @@ const FILES = [
 ];
 
 const SETTINGS = 'views/smartdock/agent/settings.vue';
-const PREVIEW_BEGIN = '/* palette-preview:fixed-begin */';
-const PREVIEW_END = '/* palette-preview:fixed-end */';
-
 /** 本地颜色变量的定义（含 drawer / source 面板的 d- / s- 前缀）。 */
 const LOCAL_COLOR_VAR =
   /--(?:bd-soft|bd|bg|well|panel|text-2|text|mut|faint|fill|hover|acc-txt|acc|ok-bg|ok-tx|ok|bad-bg|bad|warn-bg|warn-bd|warn-text|warn-tx|warn|d-[a-z-]+|s-[a-z-]+)\s*:\s*([^;]+);/g;
@@ -67,18 +63,9 @@ function lineOf(text: string, idx: number): number {
   return n;
 }
 
-/** settings.vue 的外观预览卡区段是唯一豁免：缩略图固定显示暖纸 / 冷灰示意。 */
-function withoutPreviewSection(rel: string, text: string): string {
-  if (rel !== SETTINGS) return text;
-  const start = text.indexOf(PREVIEW_BEGIN);
-  const end = text.indexOf(PREVIEW_END);
-  if (start < 0 || end < start) return text;
-  return blankOut(text, start, end + PREVIEW_END.length);
-}
-
-/** 去掉注释、挖掉 settings.vue 豁免区段后的源码；与原文件等长，lineOf 报出来的是原文件行号。
+/** 去掉注释后的源码；与原文件等长，lineOf 报出来的是原文件行号。
  *  所有「文本里必须 / 不许有某条声明」的检查都读它：注释里留一条旧声明既不算数，也骗不过反向断言（多审回修，2026-12-14）。 */
-const code = (rel: string): string => stripComments(withoutPreviewSection(rel, read(rel)));
+const code = (rel: string): string => stripComments(read(rel));
 
 describe('工作台子页：字面色值已清零', () => {
   for (const rel of FILES) {
@@ -93,21 +80,17 @@ describe('工作台子页：字面色值已清零', () => {
     it(`${rel} 的 var(--x, 兜底色) 里没有字面兜底色`, () => {
       const text = code(rel);
       const bad = [...text.matchAll(/var\(--[a-zA-Z0-9-]+\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/g)].map((m) => `${rel}:${lineOf(text, m.index ?? 0)} ${m[0]}`);
-      // 兜底色是色板出现前的写法：令牌没接上时悄悄落回一个冷灰，出错也不红（McpPanel 2026-12-14 清掉的就是这类）
+      // 兜底色是色板出现前的写法：令牌没接上时悄悄落回一个旧后台，出错也不红（McpPanel 2026-12-14 清掉的就是这类）
       expect(bad, `令牌拿不到时会悄悄落回写死的颜色，去掉兜底：\n${bad.join('\n')}`).toEqual([]);
     });
   }
 
-  it('settings.vue 外观预览卡区段有固定色豁免标记，且缩略图仍从 --pv-* 取色', () => {
+  it('settings.vue 已移除旧外观预览卡（Q3-1 固定 ZCode），不再保留固定色豁免区段', () => {
     const text = read(SETTINGS);
-    const start = text.indexOf(PREVIEW_BEGIN);
-    const end = text.indexOf(PREVIEW_END);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const preview = text.slice(start, end + PREVIEW_END.length);
-    expect(preview).toContain('var(--pv-shell)');
-    expect(preview).toContain('var(--pv-bg)');
-    expect(preview).toContain('var(--pv-acc)');
+    expect(text).not.toContain('palette-preview:fixed-begin');
+    expect(text).not.toContain('palette-preview:fixed-end');
+    expect(text).not.toContain('.ap-card');
+    expect(text).not.toContain('var(--pv-shell)');
   });
 });
 
@@ -352,7 +335,7 @@ describe('工作台子页：文字分档各指各的令牌', () => {
       const text = styleCode(rel);
       if (second) expect(text).toContain(`${second}: var(--app-muted);`);
       expect(text).toContain(`${muted}: var(--app-faint);`);
-      // 最淡一级也要读得清：走占位档令牌——两套暖纸里它在卡片底 / 凸起底 / 选中底上都 ≥ 4.5:1（见文末色阶守卫；
+      // 最淡一级也要读得清：走占位档令牌——ZCode 亮/暗两套里它在卡片底 / 凸起底 / 选中底上都 ≥ 4.5:1（见文末色阶守卫；
       // 改前写死的 #9aa0a8 只有 2.6:1）
       expect(text).toContain(`${faint}: var(--el-text-color-placeholder);`);
       expect(text).not.toContain(`${muted}: var(--app-muted);`);
@@ -394,9 +377,9 @@ describe('工作台子页：动作色是墨色，不是色板主色', () => {
    取规则块 / 取变量值 / 算对比度的小工具在 ./paletteTestHelpers.ts（与 agentWorkspaceContrast.test.ts 共用） */
 const PALETTE = 'assets/styles/theme-palettes.scss';
 
-const WARM_BLOCKS: Array<[string, string]> = [
-  ['暖纸亮', "html[data-palette='warm'] {"],
-  ['暖纸暗', "html[data-palette='warm'].dark {"]
+const ZCODE_BLOCKS: Array<[string, string]> = [
+  ['ZCode 浅色', "html[data-palette='zcode'] {"],
+  ['ZCode 深色', "html[data-palette='zcode'].dark {"]
 ];
 const LEVELS: Array<[string, string]> = [
   ['次级文字', '--app-muted'],
@@ -409,9 +392,9 @@ const BACKGROUNDS: Array<[string, string]> = [
   ['选中底', '--app-active']
 ];
 
-describe('工作台文字色阶：两套暖纸的三档文字，在卡片底 / 凸起底 / 选中底上都不低于 4.5:1', () => {
+describe('工作台文字色阶：ZCode 亮/暗两套的三档文字，在卡片底 / 凸起底 / 选中底上都不低于 4.5:1', () => {
   const src = read(PALETTE);
-  for (const [title, head] of WARM_BLOCKS) {
+  for (const [title, head] of ZCODE_BLOCKS) {
     const css = ruleBlock(src, head);
     for (const [levelName, level] of LEVELS) {
       for (const [bgName, bg] of BACKGROUNDS) {
@@ -433,9 +416,9 @@ describe('工作台文字色阶：两套暖纸的三档文字，在卡片底 / �
 describe('工作台主页与子页：说明文字是同一档颜色', () => {
   const src = read(PALETTE);
   for (const dark of [false, true]) {
-    it(`${dark ? '暖纸暗' : '暖纸亮'}：主页的 --mut / --faint 与令牌 --app-muted / --app-faint 同值`, () => {
-      const home = ruleBlock(src, dark ? "html[data-palette='warm'].dark body .agent-ws {" : "html[data-palette='warm'] body .agent-ws {");
-      const tokens = ruleBlock(src, dark ? "html[data-palette='warm'].dark {" : "html[data-palette='warm'] {");
+    it(`${dark ? 'ZCode 深色' : 'ZCode 浅色'}：主页的 --mut / --faint 与令牌 --app-muted / --app-faint 同值`, () => {
+      const home = ruleBlock(src, dark ? "html[data-palette='zcode'].dark body .agent-ws {" : "html[data-palette='zcode'] body .agent-ws {");
+      const tokens = ruleBlock(src, dark ? "html[data-palette='zcode'].dark {" : "html[data-palette='zcode'] {");
       expect(decl(home, '--mut')).toBe(decl(tokens, '--app-muted'));
       expect(decl(home, '--faint')).toBe(decl(tokens, '--app-faint'));
     });
@@ -484,17 +467,17 @@ describe('来源管理表：表头与短值列不折行', () => {
 });
 
 /* ───────── 语义色阶梯（多审回修，2026-12-14）─────────
-   回归半径席源码追踪 + 主审真机量测：WP3 给暖纸亮补了成功 / 警告 / 危险 / 信息的深档（dark-2）与中间档，
-   暗色块没跟着补——同一个 html 元素上亮块的声明照样生效，暖纸暗下「深底配深字」：
+   回归半径席源码追踪 + 主审真机量测：WP3 给ZCode 浅色补了成功 / 警告 / 危险 / 信息的深档（dark-2）与中间档，
+   暗色块没跟着补——同一个 html 元素上亮块的声明照样生效，ZCode 深色下「深底配深字」：
    默认密码提示条的「去修改」1.54:1、价格徽标 1.34:1、状态标签 1.37:1。这里钉三件事：两套各自写全、
    方向对（亮色深档更暗 / 暗色深档更亮）、浅底上的字够读。 */
 const FRAMED = 'assets/styles/theme-framed.scss';
 const SEMANTIC = ['success', 'warning', 'danger', 'info'];
 const TINT_STEPS = ['light-3', 'light-5', 'light-7', 'light-8', 'light-9'];
 
-describe('工作台语义色阶梯：四组语义色的每一档，两套暖纸各自写全', () => {
+describe('工作台语义色阶梯：四组语义色的每一档，ZCode 亮/暗两套各自写全', () => {
   const src = read(PALETTE);
-  for (const [title, head] of WARM_BLOCKS) {
+  for (const [title, head] of ZCODE_BLOCKS) {
     const css = ruleBlock(src, head);
     for (const name of SEMANTIC) {
       for (const step of [...TINT_STEPS, 'dark-2']) {
@@ -509,8 +492,8 @@ describe('工作台语义色阶梯：四组语义色的每一档，两套暖纸�
 
 describe('工作台语义色阶梯：方向对——亮色深档更暗、浅档更亮；暗色深档更亮、浅档更暗', () => {
   const src = read(PALETTE);
-  for (const [title, head] of WARM_BLOCKS) {
-    const dark = title === '暖纸暗';
+  for (const [title, head] of ZCODE_BLOCKS) {
+    const dark = title === 'ZCode 深色';
     const css = ruleBlock(src, head);
     for (const name of SEMANTIC) {
       const varOf = (step: string) => decl(css, `--el-color-${name}${step}`);
@@ -531,9 +514,9 @@ describe('工作台语义色阶梯：方向对——亮色深档更暗、浅档�
   }
 });
 
-describe('工作台语义色：浅底（light-9）上的字，两套暖纸都不低于 4.5:1', () => {
+describe('工作台语义色：浅底（light-9）上的字，ZCode 亮/暗两套都不低于 4.5:1', () => {
   const src = read(PALETTE);
-  for (const [title, head] of WARM_BLOCKS) {
+  for (const [title, head] of ZCODE_BLOCKS) {
     const css = ruleBlock(src, head);
     for (const name of SEMANTIC) {
       // 取值放在 it 里面：缺档时只是一条用例红，而不是整个文件加载失败、一条都不跑
@@ -552,15 +535,15 @@ describe('工作台语义色：浅底（light-9）上的字，两套暖纸都不
 describe('默认密码提示条：「去修改」按钮的字色在工作台里读警告基色，四套主题都不低于 4.5:1', () => {
   const palettes = read(PALETTE);
   const framed = read(FRAMED);
-  // 冷灰预设沿用 theme-framed 的令牌（工作台里同样挂 data-palette='cool'），所以按 theme-framed 的两块量
+  // 旧后台沿用 theme-framed 的令牌（工作台里同样挂 data-palette='cool'），所以按 theme-framed 的两块量
   const themes: Array<[string, string]> = [
-    ['暖纸亮', ruleBlock(palettes, "html[data-palette='warm'] {")],
-    ['暖纸暗', ruleBlock(palettes, "html[data-palette='warm'].dark {")],
-    ['冷灰亮', ruleBlock(framed, ':root {')],
-    ['冷灰暗', ruleBlock(framed, 'html.dark {')]
+    ['ZCode 浅色', ruleBlock(palettes, "html[data-palette='zcode'] {")],
+    ['ZCode 深色', ruleBlock(palettes, "html[data-palette='zcode'].dark {")],
+    ['旧后台浅色', ruleBlock(framed, ':root {')],
+    ['旧后台深色', ruleBlock(framed, 'html.dark {')]
   ];
   it('theme-palettes.scss 里有一条只管工作台的覆盖：.agent-ws 下的 .dpn-act 字色读 --el-color-warning', () => {
-    // 组件自带的写法是 warning-dark-2：冷灰亮下是 3.35:1（Element 默认的深档），暖纸暗下曾经漏成 1.54:1。
+    // 组件自带的写法是 warning-dark-2：旧后台浅色下是 3.35:1（Element 默认的深档），ZCode 深色下曾经漏成 1.54:1。
     // 不改组件本身——它同时挂在旧后台顶上，那边这次不动。
     const block = palettes.match(/\.agent-ws\s+\.dpn-act\s*\{([^}]*)\}/);
     expect(block, '找不到 .agent-ws .dpn-act 规则').not.toBeNull();
@@ -599,14 +582,14 @@ describe('自动化内置卡：中性状态徽标（还没跑过 / 已暂停 / �
 });
 
 /* ───────── 错误提示条（多审回修第三批，2026-12-14）─────────
-   前端深审 P2-4：成功 / 警告 / 危险 / 信息四组都接了暖纸阶梯，唯独 error 没接——Element 的 message 用的是
-   --el-color-error（默认 #f56c6c 压 #fef0f0，亮色 2.61:1），暖纸下那抹亮粉红也与陶土 / 米色体系冲突。
+   前端深审 P2-4：成功 / 警告 / 危险 / 信息四组都接了ZCode阶梯，唯独 error 没接——Element 的 message 用的是
+   --el-color-error（默认 #f56c6c 压 #fef0f0，亮色 2.61:1），ZCode下那抹亮粉红也与陶土 / 米色体系冲突。
    danger 与 error 在 Element 里是同一语义的两套名字，整套转发即可。 */
 const ERROR_STEPS = ['', '-light-3', '-light-5', '-light-7', '-light-8', '-light-9', '-dark-2'];
 
-describe('错误提示：两套暖纸把 --el-color-error 整套转发到危险阶梯', () => {
+describe('错误提示：ZCode 亮/暗两套把 --el-color-error 整套转发到危险阶梯', () => {
   const src = read(PALETTE);
-  for (const [title, head] of WARM_BLOCKS) {
+  for (const [title, head] of ZCODE_BLOCKS) {
     const css = ruleBlock(src, head);
     for (const step of ERROR_STEPS) {
       it(`${title} · --el-color-error${step} 转发到 --el-color-danger${step}`, () => {
@@ -637,7 +620,7 @@ describe('工作台子页：颜色字面量不只查 hex', () => {
 
 describe('色板令牌块：同一块里不重复声明同一个令牌（浏览器取最后一条，重复会让前一条白写）', () => {
   const src = read(PALETTE);
-  for (const [title, head] of WARM_BLOCKS) {
+  for (const [title, head] of ZCODE_BLOCKS) {
     it(`${title} 块内没有重复令牌`, () => {
       const css = ruleBlock(src, head);
       const seen = new Map<string, number>();

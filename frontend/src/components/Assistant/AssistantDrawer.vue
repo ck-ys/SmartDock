@@ -294,8 +294,7 @@
             @queue-drop="onQueueDrop"
             @queue-resume="onQueueResume"
             @auto-level="setAutoLevel"
-            @think-show="setThinkShow"
-            @open-help="help.show()"
+                @open-help="help.show()"
             @new-session="startNewSession"
             @compacted="reloadCurrentConv"
           />
@@ -1101,7 +1100,6 @@ const {
   earliestHistoryId,
   prependEarlierHistory,
   recoverInterrupt,
-  setThinkShow,
   newSession,
   loadTodo,
   branchFrom

@@ -19,7 +19,9 @@ const sizeStyle = computed(() => {
     return undefined;
   }
   const v = typeof props.size === 'number' ? `${props.size}px` : props.size;
-  return { width: v, height: v } as Record<string, string>;
+  // 内部 svg 的 width/height 是 1em：必须把字号也设成目标尺寸，否则传 size=16 只改了包裹盒、图标仍是继承字号。
+  // 只通过 CSS 变量交给 ZCode 工作台作用域消费——旧后台 / 旧会话页的图标观感保持原样。
+  return { width: v, height: v, '--iswap-size': v } as Record<string, string>;
 });
 </script>
 
@@ -34,5 +36,8 @@ const sizeStyle = computed(() => {
   :deep(svg) {
     display: block;
   }
+}
+html[data-palette='zcode'] .iswap {
+  font-size: var(--iswap-size, inherit);
 }
 </style>

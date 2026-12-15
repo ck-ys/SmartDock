@@ -377,7 +377,7 @@ export interface AssistantState {
   /** 运行模式（Q3-1，2026-12-10 照 ZCode 四项）：ask=先问 / self=自主 / plan=计划 / full=完全访问 */
   autoLevel: 'ask' | 'self' | 'plan' | 'full';
   /** T-2(1008 拍板B)：思考过程总显示开关——false=每回合思考块默认收起（点哪条开哪条），
-   *  true=全部默认展开；按用户持久化，由 Composer 🧠 弹层「过程显示」行驱动 */
+   *  true=全部默认展开；按用户持久化，由设置页「过程显示」开关驱动 */
   showThink: boolean;
   /** 会话级 TODO 清单（ZCode 对齐 Q2，批B）：todo CUSTOM 帧实时更新 / 打开会话
    *  GET /conversation/todo 恢复；新会话清空。不随回合清——它跨回合存活直到整表替换 */

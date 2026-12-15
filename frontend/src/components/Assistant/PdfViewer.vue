@@ -178,7 +178,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 6px 2px 8px;
-  border-bottom: 1px solid var(--app-warm-rule);
+  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
   flex-wrap: wrap;
 }
 .pv-group {
@@ -187,7 +187,7 @@ onBeforeUnmount(() => {
   gap: 4px;
 }
 .pv-b {
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: 2px;
   background: none;
   padding: 2px 8px;
@@ -224,7 +224,7 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  background: var(--app-warm-bg-top);
+  background: var(--color-card, var(--app-warm-bg-top));
 }
 .pv-canvas {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);

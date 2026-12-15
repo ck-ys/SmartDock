@@ -1065,7 +1065,7 @@ defineExpose({ jumpToStep, jumpToConfirm });
   /* UI 专项批1（5.3fh 审查「什么都白」）：消息区铺第一层浅灰底，衬托用户气泡与 AI 卡片；
      2026-11-04 四档中性化后 --el-fill-color-lighter 已等于页面底 #fafafa，与白卡只差 1.04，
      统一改用 light 档 #f5f5f5（与 full 一致），保住三层背景 */
-  background: var(--el-fill-color-light, #f5f5f5);
+  background: var(--color-background, var(--el-fill-color-light, #f5f5f5));
 
   /* 原型 #msgFlow 细滚动条（L298-300）：6px/thumb 透明 hover 显 */
   scrollbar-width: thin;
@@ -1093,7 +1093,7 @@ defineExpose({ jumpToStep, jumpToConfirm });
   &.full {
     padding: 24px;
     align-items: center;
-    background: var(--el-fill-color-light, #f5f7fa);
+    background: var(--color-background, var(--el-fill-color-light, #f5f7fa));
 
     /* Q7（拍板 2026-10-10）：限宽只作用于内容块——tobot 圆钮保持 34px
        （session 页补 :full 后 >* 会把它撑成 900 宽的条，实测回归）
@@ -1159,13 +1159,13 @@ defineExpose({ jumpToStep, jumpToConfirm });
   .bub {
     /* UI 专项批1（5.3fh 审查「用户气泡无身份色」）：白底灰边→主色浅底身份气泡——
        与 AI 灰底卡片形成双向对比，扫一眼可辨谁说的（EP 体系非自定义色） */
-    background: var(--el-color-primary-light-9);
-    border: 1px solid var(--el-color-primary-light-7);
+    background: var(--color-user-message-bubble, var(--el-color-primary-light-9));
+    border: var(--user-bubble-border, 1px solid var(--el-color-primary-light-7));
     border-radius: 12px 4px 12px 12px;
     padding: 10px 13px;
     font-size: 14px;
     line-height: 1.65;
-    color: var(--dcs-text-primary);
+    color: var(--color-foreground, var(--dcs-text-primary));
     white-space: pre-wrap;
     word-break: break-word;
 
@@ -1237,9 +1237,9 @@ defineExpose({ jumpToStep, jumpToConfirm });
     left: 50%;
     transform: translateX(-50%);
     border-radius: 999px;
-    border: 1px solid var(--dcs-border-color-light);
-    background: var(--el-bg-color);
-    color: var(--dcs-text-regular);
+    border: 1px solid var(--color-border, var(--dcs-border-color-light));
+    background: var(--color-card, var(--el-bg-color));
+    color: var(--color-foreground-subtle, var(--dcs-text-regular));
     cursor: pointer;
     font-size: 12px;
     line-height: 1;
@@ -1331,11 +1331,11 @@ defineExpose({ jumpToStep, jumpToConfirm });
   gap: 10px;
   padding: 8px 14px;
   border-radius: 10px;
-  border: 1px solid var(--el-color-primary-light-7);
-  background: var(--el-bg-color);
-  box-shadow: var(--el-box-shadow-light);
+  border: 1px solid var(--color-border, var(--el-color-primary-light-7));
+  background: var(--color-card, var(--el-bg-color));
+  box-shadow: var(--shadow-status-panel, var(--el-box-shadow-light));
   font-size: 12px;
-  color: var(--dcs-text-regular);
+  color: var(--color-foreground-subtle, var(--dcs-text-regular));
 
   b {
     color: var(--el-color-primary);
@@ -1485,9 +1485,9 @@ defineExpose({ jumpToStep, jumpToConfirm });
   transform-origin: right center;
   transition: opacity 0.15s ease, transform 0.15s ease, background-color 0.15s ease;
   /* ZCode muted = foreground-subtlest：正文色 40% */
-  background: color-mix(in oklab, var(--dcs-text-primary) 40%, transparent);
+  background: color-mix(in oklab, var(--color-foreground, var(--dcs-text-primary)) 40%, transparent);
   &.t-peak {
-    background: var(--dcs-text-primary);
+    background: var(--color-foreground, var(--dcs-text-primary));
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1505,10 +1505,10 @@ defineExpose({ jumpToStep, jumpToConfirm });
   width: 320px;
   max-width: calc(100vw - 2rem);
   padding: 12px;
-  border: 1px solid var(--dcs-border-light, #e4e7ec);
+  border: 1px solid var(--color-border, var(--dcs-border-light, #e4e7ec));
   border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.12);
+  background: var(--color-popover, #fff);
+  box-shadow: var(--shadow-status-panel, 0 8px 24px rgb(16 24 40 / 12%));
   pointer-events: none;
   display: flex;
   flex-direction: column;
@@ -1561,10 +1561,10 @@ defineExpose({ jumpToStep, jumpToConfirm });
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 1px solid var(--dcs-border-color-light);
-  background: var(--el-bg-color);
-  box-shadow: 0 6px 20px rgba(16, 24, 40, 0.16);
-  color: var(--dcs-text-secondary);
+  border: 1px solid var(--color-border, var(--dcs-border-color-light));
+  background: var(--color-card, var(--el-bg-color));
+  box-shadow: var(--shadow-status-panel, 0 6px 20px rgb(16 24 40 / 16%));
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
@@ -1588,9 +1588,9 @@ defineExpose({ jumpToStep, jumpToConfirm });
   position: fixed;
   display: flex;
   gap: 2px;
-  background: #1f2937;
+  background: var(--color-foreground, #1f2937);
   border-radius: 999px;
-  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.3);
+  box-shadow: 0 4px 14px rgb(16 24 40 / 30%);
   padding: 3px;
   z-index: 40;
 
@@ -1601,15 +1601,17 @@ defineExpose({ jumpToStep, jumpToConfirm });
     border: none;
     background: none;
     font-size: 12px;
-    color: #d7dce3;
+    color: var(--color-background, #d7dce3);
     padding: 3px 10px;
     border-radius: 999px;
     cursor: pointer;
     white-space: nowrap;
 
     &:hover {
-      background: rgba(255, 255, 255, 0.16);
-      color: #fff;
+      /* 悬浮条是反色胶囊：底色=foreground、字=background；hover 用 background 混 16%，
+         字仍用 background，避免暗色/亮色下字和底同色不可读（活体审查 F4） */
+      background: color-mix(in srgb, var(--color-background, #fff) 16%, transparent);
+      color: var(--color-background, #fff);
     }
   }
 }

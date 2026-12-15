@@ -213,7 +213,7 @@ const buttons = computed(() => {
 /* ---- 会话页紧凑形态：坐在输入框原来的页脚带位置（同内边距、同列宽、同底色） ---- */
 .nmg-compact {
   padding: 8px 24px 12px;
-  background: var(--el-fill-color-light, #f5f7fa);
+  background: var(--el-fill-color-light, #f5f5f5);
 }
 .nmg-c-bar {
   max-width: var(--dcs-col-max, 672px);

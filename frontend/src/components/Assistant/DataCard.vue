@@ -794,10 +794,10 @@ tr.dr {
   .aggwarn {
     margin: 8px 10px 2px;
     padding: 5px 10px;
-    border: 1px solid #f5dab1;
+    border: 1px solid var(--color-border, #f5dab1);
     border-radius: 6px;
-    background: #fdf6ec;
-    color: #b88230;
+    background: var(--color-warning-surface, #fdf6ec);
+    color: var(--color-warning-surface-foreground, #b88230);
     font-size: 12px;
     line-height: 1.6;
   }

@@ -6,12 +6,12 @@ import { fileURLToPath } from 'node:url';
 /**
  * 平台转向 Q4 修订（2026-12-14）：色板只属于智能体工作台——接线守卫。
  *
- * 现象（用户实测）：一进管理后台，画布 / 侧栏 / 主按钮全成了暖纸色。
+ * 现象（用户实测）：一进管理后台，画布 / 侧栏 / 主按钮全成了旧色板色。
  * 根因：色板挂在整站根节点 html[data-palette]，默认预设又是暖纸，Q4 施工把它做成了全站生效。
  * 口径：配色只优化智能体工作台，其它页面不动。
  *
  * 五个接点，断的都是「谁在什么时候调它」，纯函数单测够不着，这里读源码钉住：
- *   1. 首帧前（main.ts）：按当前地址判一次——冷启动直达后台页 / 登录页不会先按暖纸画一帧；
+ *   1. 首帧前（main.ts）：按当前地址判一次——冷启动直达后台页 / 登录页不会先按旧色板画一帧；
  *   2. 每次导航后（permission.ts afterEach）：发起同步；
  *   3. 新页面进场前（App.vue before-enter）：跨产品那一次在这里落地；
  *   4. 换色板（settings store）：仍走 applyPalette——人不在工作台时只记偏好不落页面；
@@ -114,37 +114,40 @@ describe('色板选择器只在智能体设置页', () => {
     expect(drawer).toContain('选择会保存在本机浏览器，下次打开自动生效。');
   });
 
-  it('智能体设置页：左栏有「外观」行，主区有对应分节，用的是同一份三预设', () => {
+  it('智能体设置页：左栏有「外观」行，主区用主题三选一（跟随系统 / 浅色 / 深色）', () => {
     expect(agentSettings).toMatch(/\{ key: 'appearance', label: '外观', icon: '[a-z-]+', ready: true \}/);
     expect(agentSettings).toContain(`v-else-if="section === 'appearance'"`);
     expect(agentSettings).toContain('aria-label="外观"');
     expect(agentSettings).toContain("from './appearancePresets'");
-    expect(agentSettings).toContain('PRESET_OPTIONS');
-    // 地址栏 ?s=appearance 直达这一节，面包屑报得出它的名字
+    expect(agentSettings).toContain('THEME_MODE_OPTIONS');
+    expect(agentSettings).not.toContain('PRESET_OPTIONS');
+    expect(agentSettings).not.toContain('followTenantPalette');
+    expect(agentSettings).not.toContain('updateThemePalette');
     expect(agentSettings).toContain("appearance: '外观'");
-    expect(agentSettings).toContain("type SectionKey = 'general' | 'appearance' | 'memory'");
+    expect(agentSettings).toContain("type SectionKey = 'general' | 'appearance' | 'memory' | 'security'");
   });
 
-  it('设置页写明色板只管智能体工作台、明暗整站共用（免得有人在后台找这个开关）', () => {
-    expect(agentSettings).toContain('色板（暖纸 / 冷灰）只管智能体工作台');
-    expect(agentSettings).toContain('明暗是整站共用的开关');
-    expect(agentSettings).toContain('旧企业后台、登录页不跟色板');
+  it('设置页写明工作台固定 ZCode 配色、主题只影响本机，且不再有暖纸 / 冷灰预设与跟随单位行', () => {
+    expect(agentSettings).toContain('工作台固定 ZCode 配色');
+    expect(agentSettings).toContain('主题可选跟随系统、浅色或深色');
+    const noComments = agentSettings.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
+    expect(noComments).not.toContain('暖纸');
+    expect(noComments).not.toContain('冷灰');
+    expect(noComments).not.toContain('跟随单位默认');
   });
 
-  it('设置页给「跟随单位默认」留了入口：清服务端个人选择，本地也回到跟随', () => {
-    expect(agentSettings).toContain('跟随单位默认');
-    expect(agentSettings).toContain("updateThemePalette('')");
-    expect(agentSettings).toContain('followTenantPalette');
-    expect(settingsStore).toContain('const followTenantPalette');
-    expect(settingsStore).toContain('paletteFollowsTenant');
+  it('设置页有「账号与安全」分节：默认密码提醒开关与修改密码入口', () => {
+    expect(agentSettings).toContain("key: 'security', label: '账号与安全'");
+    expect(agentSettings).toContain('data-set-row="default-pwd-reminder"');
+    expect(agentSettings).toContain('restoreDefaultPwdPrompt');
+    expect(agentSettings).toContain('dismissDefaultPwdPromptForever');
   });
 });
 
 /**
  * 不变量守卫（审查 P2-4 第 4 条）：只扫 theme-palettes.scss 的顶层规则。
  * 护栏只有三种合法起头，其余一律算「可能染到工作台以外」：
- *   - html[data-palette='warm']…：暖纸令牌与暖纸专属修补（旧后台没有这个属性）；
- *   - html[data-palette='cool']…：冷灰专属修补（同理）；
+ *   - html[data-palette='zcode']…：ZCode 令牌与工作台专属修补（旧后台没有这个属性）；
  *   - body .agent-ws …：与选哪套色板无关、但只在工作台根节点里生效的修补（旧后台没有 .agent-ws）。
  * 改前改后都绿——它防的是后人新增无护栏的顶层规则，不是本次修复的检出器；
  * 把规则挪出本文件或写 @media 包一层它都抓不到（已知边界）。
@@ -154,8 +157,7 @@ describe('样式表：顶层规则要么挂在色板属性下、要么只作用�
     const selectorLines = paletteScss.split(/\r?\n/).filter((ln) => /^[^\s/*][^{]*\{\s*$/.test(ln));
     expect(selectorLines.length).toBeGreaterThan(8);
     const guarded = (ln: string) =>
-      ln.startsWith("html[data-palette='warm']") ||
-      ln.startsWith("html[data-palette='cool']") ||
+      ln.startsWith("html[data-palette='zcode']") ||
       ln.startsWith('body .agent-ws ');
     const stray = selectorLines.filter((ln) => !guarded(ln));
     expect(stray).toEqual([]);

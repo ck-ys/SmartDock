@@ -181,10 +181,10 @@ describe('confirmText 确认文案（§3.5，七种都带扩展名）', () => {
     expect(c.title).toContain('对所有单位生效');
   });
 
-  it('安装主题：写清改的是本单位默认外观，成员自选不受影响', () => {
+  it('安装主题：写清工作台固定 ZCode 配色，安装不改变外观', () => {
     const c = confirmText('install', itemOf({ kind: 'THEME', name: '暖纸主题' }));
-    expect(c.title).toContain('默认外观');
-    expect(c.title).toContain('成员自己选过的色板不受影响');
+    expect(c.title).toContain('ZCode 配色');
+    expect(c.title).toContain('安装不会改变工作台');
   });
 
   it('停用 / 启用：停用说明技能会隐藏、记录保留；启用只问一句', () => {
@@ -202,7 +202,7 @@ describe('confirmText 确认文案（§3.5，七种都带扩展名）', () => {
     expect(c.title).toContain('1.0.0 → 1.1.0');
   });
 
-  it('卸载按类型分三种：技能包写移除几个技能且记录保留；连接器写删 MCP 行；主题写回默认外观——确认按钮都标红', () => {
+  it('卸载按类型分三种：技能包写移除几个技能且记录保留；连接器写删 MCP 行；主题写固定 ZCode 不变——确认按钮都标红', () => {
     const skill = confirmText('uninstall', itemOf({ installed: true, enabled: true }), 3);
     expect(skill.title).toContain('卸载「周报生成」');
     expect(skill.title).toContain('3 个技能');
@@ -216,7 +216,7 @@ describe('confirmText 确认文案（§3.5，七种都带扩展名）', () => {
 
     const theme = confirmText('uninstall', itemOf({ kind: 'THEME', name: '暖纸主题', installed: true, enabled: true }));
     expect(theme.title).toContain('卸载主题「暖纸主题」');
-    expect(theme.title).toContain('默认外观');
+    expect(theme.title).toContain('仍固定 ZCode 配色');
     expect(theme.danger).toBe(true);
   });
 
@@ -236,11 +236,11 @@ describe('F-4 确认文案按类别说话', () => {
     expect(c.title).toContain('对所有单位生效');
   });
 
-  it('停用主题：本单位的智能体工作台回到默认外观', () => {
+  it('停用主题：固定 ZCode 配色，停用不改变外观', () => {
     const c = confirmText('toggle-off', itemOf({ kind: 'THEME', name: '暖纸主题', installed: true, enabled: true }));
     expect(c.title).toContain('停用主题「暖纸主题」');
-    expect(c.title).toContain('智能体工作台');
-    expect(c.title).toContain('默认外观');
+    expect(c.title).toContain('固定 ZCode 配色');
+    expect(c.title).toContain('停用不会改变外观');
   });
 
   it('启用连接器：挂进助手工具面、对所有单位生效、先到能力中心 MCP 配好', () => {
@@ -251,24 +251,25 @@ describe('F-4 确认文案按类别说话', () => {
     expect(c.title).toContain('能力中心 → MCP');
   });
 
-  it('启用主题：本单位的智能体工作台默认外观变为它', () => {
+  it('启用主题：固定 ZCode 配色，启用不改变外观', () => {
     const c = confirmText('toggle-on', itemOf({ kind: 'THEME', name: '暖纸主题', installed: true, enabled: false }));
     expect(c.title).toContain('启用主题「暖纸主题」');
-    expect(c.title).toContain('智能体工作台');
-    expect(c.title).toContain('默认外观变为它');
+    expect(c.title).toContain('固定 ZCode 配色');
+    expect(c.title).toContain('启用不会改变外观');
   });
 
-  it('安装主题：点明是智能体工作台的默认外观，企业后台和登录页不变', () => {
+  it('安装主题：点明工作台固定 ZCode 配色，企业后台和登录页不变', () => {
     const c = confirmText('install', itemOf({ kind: 'THEME', name: '暖纸主题' }));
-    expect(c.title).toContain('智能体工作台的默认外观');
-    expect(c.title).toContain('企业后台和登录页不变');
+    expect(c.title).toContain('工作台');
+    expect(c.title).toContain('ZCode 配色');
+    expect(c.title).toContain('企业后台和登录页');
   });
 
-  it('卸载主题：本单位的智能体工作台回到默认外观', () => {
+  it('卸载主题：固定 ZCode 配色不变，只移除扩展记录', () => {
     const c = confirmText('uninstall', itemOf({ kind: 'THEME', name: '暖纸主题', installed: true, enabled: true }));
     expect(c.title).toContain('卸载主题「暖纸主题」');
-    expect(c.title).toContain('智能体工作台');
-    expect(c.title).toContain('默认外观');
+    expect(c.title).toContain('固定 ZCode 配色');
+    expect(c.title).toContain('移除这条主题扩展记录');
     expect(c.danger).toBe(true);
   });
 

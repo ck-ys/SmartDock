@@ -101,6 +101,10 @@ onBeforeUnmount(() => {
 </script>
 
 <style lang="scss" scoped>
+html[data-palette='zcode'] .status-caps {
+  --cap-warn-border: color-mix(in srgb, var(--color-warning) 35%, transparent);
+  --cap-done-border: color-mix(in srgb, var(--color-success) 45%, transparent);
+}
 .status-caps {
   position: relative;
   display: flex;
@@ -118,10 +122,10 @@ onBeforeUnmount(() => {
   height: 32px;
   max-width: 100%;
   padding: 0 10px;
-  border: 1px solid var(--bd, rgba(13, 13, 13, 0.1));
+  border: 1px solid var(--color-border, var(--bd, rgba(13, 13, 13, 0.1)));
   border-radius: 999px;
-  background: var(--panel, #fff);
-  color: var(--mut, #52525b);
+  background: var(--color-card, var(--panel, #fff));
+  color: var(--color-foreground-subtle, var(--mut, #52525b));
   font-family: inherit;
   font-size: 14px;
   line-height: 1;
@@ -133,17 +137,17 @@ onBeforeUnmount(() => {
 }
 .cap:hover,
 .cap.open {
-  border-color: var(--text, #0d0d0d);
-  background: var(--bg, #f8f8f8);
-  color: var(--text, #0d0d0d);
+  border-color: var(--color-border-hover, var(--text, #0d0d0d));
+  background: var(--color-hover, var(--bg, #f8f8f8));
+  color: var(--color-foreground, var(--text, #0d0d0d));
 }
 .cap.ok {
-  color: var(--el-color-success);
+  color: var(--color-success, var(--el-color-success));
 }
 .cap.warn {
-  border-color: var(--el-color-warning-light-5);
-  background: var(--el-color-warning-light-9);
-  color: var(--el-color-warning-dark-2);
+  border-color: var(--cap-warn-border, var(--el-color-warning-light-5));
+  background: var(--color-warning-surface, var(--el-color-warning-light-9));
+  color: var(--color-warning-surface-foreground, var(--el-color-warning-dark-2));
 }
 .cap-ico {
   flex: none;
@@ -158,7 +162,7 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 14rem;
-  color: var(--text, #0d0d0d);
+  color: var(--color-foreground, var(--text, #0d0d0d));
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -171,11 +175,11 @@ onBeforeUnmount(() => {
   max-height: min(60dvh, calc(100dvh - 160px));
   overflow: auto;
   padding: 12px;
-  border: 1px solid var(--bd, rgba(13, 13, 13, 0.1));
+  border: 1px solid var(--color-border, var(--bd, rgba(13, 13, 13, 0.1)));
   border-radius: 12px;
-  background: var(--panel, #fff);
-  box-shadow: 0 8px 24px rgba(13, 13, 13, 0.12);
-  color: var(--text, #0d0d0d);
+  background: var(--color-popover, var(--panel, #fff));
+  box-shadow: var(--shadow-status-panel, 0 8px 24px rgba(13, 13, 13, 0.12));
+  color: var(--color-foreground, var(--text, #0d0d0d));
 }
 .cap-pop-hd {
   margin-bottom: 6px;
@@ -185,7 +189,7 @@ onBeforeUnmount(() => {
 }
 .cap-hint {
   margin: 0 0 8px;
-  color: var(--mut, #52525b);
+  color: var(--color-foreground-subtle, var(--mut, #52525b));
   font-size: 12px;
   line-height: 18px;
 }
@@ -199,7 +203,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 8px;
   padding: 5px 0;
-  border-top: 1px solid var(--el-border-color-extra-light, #f0efe9);
+  border-top: 1px solid var(--color-border, var(--el-border-color-extra-light, #f0efe9));
   font-size: 13px;
   line-height: 19px;
 }
@@ -214,9 +218,9 @@ onBeforeUnmount(() => {
   height: 14px;
   margin-top: 2px;
   flex: none;
-  border: 1px solid var(--bd, rgba(13, 13, 13, 0.2));
+  border: 1px solid var(--color-border-hover, var(--bd, rgba(13, 13, 13, 0.2)));
   border-radius: 999px;
-  color: var(--el-color-success);
+  color: var(--color-success, var(--el-color-success));
 }
 .cap-ficon {
   flex: none;
@@ -238,24 +242,24 @@ onBeforeUnmount(() => {
   margin-top: 8px;
   padding: 6px 0 2px;
   border: 0;
-  border-top: 1px solid var(--el-border-color-extra-light, #f0efe9);
+  border-top: 1px solid var(--color-border, var(--el-border-color-extra-light, #f0efe9));
   background: none;
-  color: var(--mut, #52525b);
+  color: var(--color-foreground-subtle, var(--mut, #52525b));
   font: inherit;
   font-size: 12px;
   text-align: left;
   cursor: pointer;
 }
 .cap-foot:hover {
-  color: var(--text, #0d0d0d);
+  color: var(--color-foreground, var(--text, #0d0d0d));
 }
 .cap-li.done .cap-dot {
-  border-color: var(--el-color-success-light-3);
-  background: var(--el-color-success-light-9);
+  border-color: var(--cap-done-border, var(--el-color-success-light-3));
+  background: var(--color-success-surface, var(--el-color-success-light-9));
 }
 .cap-li.active .cap-dot {
-  border-color: var(--el-color-primary);
-  box-shadow: inset 0 0 0 3px var(--el-color-primary-light-9);
+  border-color: var(--color-ask-foreground, var(--el-color-primary));
+  box-shadow: inset 0 0 0 3px var(--color-ask-surface, var(--el-color-primary-light-9));
 }
 .cap-dt {
   display: flex;
@@ -265,7 +269,7 @@ onBeforeUnmount(() => {
 .cap-dt b {
   font-size: 12px;
   font-weight: 600;
-  color: var(--mut, #52525b);
+  color: var(--color-foreground-subtle, var(--mut, #52525b));
 }
 .cap-dt span {
   overflow-wrap: anywhere;

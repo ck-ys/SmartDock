@@ -1,54 +1,41 @@
 /**
- * 色板三预设（平台转向 Q4；2026-12-14 修订后从旧后台「外观」抽屉搬进智能体设置页）。
+ * 工作台外观主题三选一（2026-12-15 ZCode 配色拍板 Q3-1）。
  *
- * 预设 = 色板 × 明暗 的组合：点一张卡同时定两样；v1 只开三个，冷灰暗令牌齐全但不上预设。
- * 色板只作用于智能体工作台——旧企业后台、登录页等其它页面保持升级前的原样（见 utils/theme.ts 的 paletteAttrFor）。
- * 这里只放数据与纯映射，设置页负责摆。
+ * 工作台固定 ZCode 中性令牌，不再提供暖纸 / 冷灰色板卡；外观只保留「跟随系统 / 浅色 / 深色」。
+ * 这里只放选项数据与文案，设置页负责摆。
  */
-import type { AppPalette } from '@/utils/theme';
+import type { ThemeMode } from '@/utils/theme';
 
-export type PalettePreset = 'warm-light' | 'warm-dark' | 'cool-light';
-
-export interface PresetOption {
-  value: PalettePreset;
+export interface ThemeModeOption {
+  value: ThemeMode;
   label: string;
   desc: string;
-  /** 缩略图三个色槽：侧栏 / 画布 / 强调色。只做展示，不参与渲染 */
-  preview: { shell: string; bg: string; accent: string };
+  /** 缩略色槽：外框 / 画布 / 卡片。只做展示，不参与渲染 */
+  preview: { shell: string; bg: string; card: string };
 }
 
-/** 顺序即卡片顺序；缩略图色值抄 theme-palettes.scss（暖纸两组）与 theme-framed.scss :root（冷灰亮） */
-export const PRESET_OPTIONS: readonly PresetOption[] = [
+/** 顺序即按钮顺序；色值抄 ZCode 亮 / 暗令牌（system 用亮色示意） */
+export const THEME_MODE_OPTIONS: readonly ThemeModeOption[] = [
   {
-    value: 'warm-light',
-    label: '暖纸亮',
-    desc: '默认；纸底墨字',
-    preview: { shell: '#faf9f5', bg: '#f6f4ee', accent: '#b5552f' }
+    value: 'system',
+    label: '跟随系统',
+    desc: '跟随系统外观自动切换浅色 / 深色',
+    preview: { shell: '#ececee', bg: '#f8f8f8', card: '#ffffff' }
   },
   {
-    value: 'warm-dark',
-    label: '暖纸暗',
-    desc: '夜间长看',
-    preview: { shell: '#1c1c1a', bg: '#141413', accent: '#d97757' }
+    value: 'light',
+    label: '浅色',
+    desc: '浅色：外框 #ececee / 画布 #f8f8f8 / 卡片 #ffffff',
+    preview: { shell: '#ececee', bg: '#f8f8f8', card: '#ffffff' }
   },
   {
-    value: 'cool-light',
-    label: '冷灰亮',
-    desc: '接近升级前的观感',
-    preview: { shell: '#1e2a38', bg: '#fafafa', accent: '#2f6feb' }
+    value: 'dark',
+    label: '深色',
+    desc: '深色：外框 #2b2b2b / 画布 #161616 / 卡片 #2b2b2b',
+    preview: { shell: '#2b2b2b', bg: '#161616', card: '#2b2b2b' }
   }
 ];
 
-/** 当前命中哪个预设；色板 × 明暗手动组合出来的「冷灰暗」不在三预设里，返回空串（不标「当前」） */
-export function presetOf(palette: AppPalette, dark: boolean): PalettePreset | '' {
-  if (palette === 'warm') return dark ? 'warm-dark' : 'warm-light';
-  return dark ? '' : 'cool-light';
-}
-
-export function presetToPalette(preset: PalettePreset): AppPalette {
-  return preset.startsWith('warm') ? 'warm' : 'cool';
-}
-
-export function presetIsDark(preset: PalettePreset): boolean {
-  return preset.endsWith('dark');
+export function themeModeOptionOf(mode: ThemeMode): ThemeModeOption {
+  return THEME_MODE_OPTIONS.find((o) => o.value === mode) ?? THEME_MODE_OPTIONS[1];
 }

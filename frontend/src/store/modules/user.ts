@@ -10,13 +10,28 @@ import { resolveOssResourceUrl } from '@/utils/ossResource';
 import { clearTenantMirror } from '@/composables/tenantMirror';
 import { useSettingsStore } from '@/store/modules/settings';
 
-/** 默认密码软提示的「不再提醒」记在这个键下，值是点过的那个用户 id（只认本人、只到浏览器会话结束） */
+/** 默认密码软提示：本次登录不再提醒（sessionStorage，值为用户 id）与以后不再提醒（localStorage，键带用户 id） */
 const PWD_PROMPT_DISMISSED_KEY = 'smartdock:pwd-prompt-dismissed';
+const PWD_PROMPT_NEVER_PREFIX = 'smartdock:pwd-prompt-never:';
+/** 旧版单槽键（值为用户 id）：只读兼容，恢复/写入时不再使用 */
+const PWD_PROMPT_NEVER_LEGACY_KEY = 'smartdock:pwd-prompt-never';
+function pwdPromptNeverKey(uid: string): string {
+  return `${PWD_PROMPT_NEVER_PREFIX}${uid}`;
+}
 function readPwdPromptDismissed(): string {
   try {
     return sessionStorage.getItem(PWD_PROMPT_DISMISSED_KEY) ?? '';
   } catch {
     return '';
+  }
+}
+function readPwdPromptNever(uid: string): boolean {
+  if (!uid) return false;
+  try {
+    if (localStorage.getItem(pwdPromptNeverKey(uid)) === '1') return true;
+    return localStorage.getItem(PWD_PROMPT_NEVER_LEGACY_KEY) === uid;
+  } catch {
+    return false;
   }
 }
 
@@ -34,9 +49,11 @@ export const useUserStore = defineStore('user', () => {
   const pwdChangeRequired = ref(false);
   /** 账号还是出厂默认密码：只提示不挡人（老库升级不锁人） */
   const defaultPwdPrompt = ref(false);
-  /** 本次登录已点过「不再提醒」（记在 sessionStorage，下次登录还会再提）；强制改密门开着时软提示不出现。
-   *  存的值是「点过的那个用户 id」，拿到用户信息后按「是不是本人」换算（见 getInfo） */
+  /** 本次登录已点过「不再提醒」（sessionStorage）或「以后不再提醒」（localStorage）；强制改密门开着时软提示不出现。
+   *  两个存储值都是「点过的那个用户 id」，拿到用户信息后按「是不是本人」换算（见 getInfo） */
   const defaultPwdDismissed = ref(false);
+  /** 是否勾过「以后不再提醒」（设置页「默认密码提醒」开关据此显示开 / 关） */
+  const defaultPwdPermanentlyDismissed = ref(false);
 
   /**
    * 登录
@@ -75,7 +92,7 @@ export const useUserStore = defineStore('user', () => {
       avatar.value = profile;
       userId.value = user.userId;
       tenantId.value = user.tenantId;
-      // 平台转向 Q4：服务端偏好（用户选择 → 租户默认 → 包默认暖纸）覆盖本机缓存；
+      // 平台转向 Q4：服务端偏好（用户选择 → 租户默认 → 固定 ZCode）覆盖本机缓存；
       // 两个字段都在 getInfo 顶层下发（本人偏好不再挂在 user 上，多审回修 2026-12-14）
       if (data.themePalette !== undefined || data.themePaletteDefault !== undefined) {
         useSettingsStore().applyServerPalette(data.themePalette, data.themePaletteDefault);
@@ -83,8 +100,10 @@ export const useUserStore = defineStore('user', () => {
       // 后端没给这两个字段时按 false（旧版后端 / 字段还没上），门不生效
       pwdChangeRequired.value = data.pwdChangeRequired === true;
       defaultPwdPrompt.value = data.defaultPwdPrompt === true;
-      // 「不再提醒」按人记：换了账号就不算数
-      defaultPwdDismissed.value = readPwdPromptDismissed() === String(user.userId ?? '');
+      // 「不再提醒」按人记：换了账号就不算数；本次登录与永久关闭分开存
+      const uid = String(user.userId ?? '');
+      defaultPwdPermanentlyDismissed.value = readPwdPromptNever(uid);
+      defaultPwdDismissed.value = defaultPwdPermanentlyDismissed.value || (!!uid && readPwdPromptDismissed() === uid);
       return Promise.resolve();
     }
     return Promise.reject(err);
@@ -101,6 +120,12 @@ export const useUserStore = defineStore('user', () => {
     pwdChangeRequired.value = false;
     defaultPwdPrompt.value = false;
     defaultPwdDismissed.value = false;
+    defaultPwdPermanentlyDismissed.value = false;
+    try {
+      sessionStorage.removeItem(PWD_PROMPT_DISMISSED_KEY);
+    } catch {
+      /* 隐私模式下写不了：不影响退出清理 */
+    }
     removeToken();
   };
 
@@ -114,13 +139,49 @@ export const useUserStore = defineStore('user', () => {
     clearSession();
   };
 
-  /** 默认密码软提示：点「不再提醒」只对本次登录的这个人生效 */
+  /** 默认密码软提示：点 × 后的默认结果——只对本次登录的这个人生效，下次登录仍提醒 */
   const dismissDefaultPwdPrompt = () => {
     defaultPwdDismissed.value = true;
+    const uid = String(userId.value ?? '');
+    if (!uid) return;
     try {
-      sessionStorage.setItem(PWD_PROMPT_DISMISSED_KEY, String(userId.value ?? ''));
+      sessionStorage.setItem(PWD_PROMPT_DISMISSED_KEY, uid);
     } catch {
       /* 隐私模式下写不了：至少本次页面内不再显示 */
+    }
+  };
+
+  /** 「以后不再提醒」：写入 localStorage，按用户 id 永久关闭；设置页可恢复 */
+  const dismissDefaultPwdPromptForever = () => {
+    defaultPwdDismissed.value = true;
+    defaultPwdPermanentlyDismissed.value = true;
+    const uid = String(userId.value ?? '');
+    if (!uid) return;
+    try {
+      localStorage.setItem(pwdPromptNeverKey(uid), '1');
+      if (localStorage.getItem(PWD_PROMPT_NEVER_LEGACY_KEY) === uid) {
+        localStorage.removeItem(PWD_PROMPT_NEVER_LEGACY_KEY);
+      }
+    } catch {
+      /* 隐私模式下写不了：至少本次页面内不再显示 */
+    }
+  };
+
+  /** 设置页「默认密码提醒」开关恢复：清掉本次登录与当前用户的永久关闭记录（不动其他用户） */
+  const restoreDefaultPwdPrompt = () => {
+    defaultPwdDismissed.value = false;
+    defaultPwdPermanentlyDismissed.value = false;
+    const uid = String(userId.value ?? '');
+    try {
+      sessionStorage.removeItem(PWD_PROMPT_DISMISSED_KEY);
+      if (uid) {
+        localStorage.removeItem(pwdPromptNeverKey(uid));
+        if (localStorage.getItem(PWD_PROMPT_NEVER_LEGACY_KEY) === uid) {
+          localStorage.removeItem(PWD_PROMPT_NEVER_LEGACY_KEY);
+        }
+      }
+    } catch {
+      /* 隐私模式下写不了：至少本次页面内恢复显示 */
     }
   };
 
@@ -141,7 +202,10 @@ export const useUserStore = defineStore('user', () => {
     pwdChangeRequired,
     defaultPwdPrompt,
     defaultPwdDismissed,
+    defaultPwdPermanentlyDismissed,
     dismissDefaultPwdPrompt,
+    dismissDefaultPwdPromptForever,
+    restoreDefaultPwdPrompt,
     login,
     getInfo,
     logout,
