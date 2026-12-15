@@ -122,8 +122,9 @@ class BillingSnapshotDecoratorTest {
 
         decorator().stream(null, null, null).blockLast();
 
-        verify(billingService).recordTransactional(any(AiConfig.class), eq("ASSISTANT_CHAT"), anyString(),
-            any(), anyLong(), eq(true), isNull(), eq(USER), anyString(), eq(false));
+        verify(billingService).recordTransactionalUnifiedDetail(any(AiConfig.class), eq("ASSISTANT_CHAT"),
+            anyString(), any(), anyLong(), eq(true), isNull(), eq(USER), anyString(), any(),
+            eq(false), isNull(), isNull(), isNull(), eq(false));
         verifyNoInteractions(walletService, priceService);
     }
 
@@ -139,8 +140,9 @@ class BillingSnapshotDecoratorTest {
 
         decorator.stream(null, null, null).blockLast();
 
-        verify(billingService).recordTransactional(any(AiConfig.class), eq("ASSISTANT_CHAT"), anyString(),
-            any(), anyLong(), eq(true), isNull(), eq(USER), anyString(), eq(true));
+        verify(billingService).recordTransactionalUnifiedDetail(any(AiConfig.class), eq("ASSISTANT_CHAT"),
+            anyString(), any(), anyLong(), eq(true), isNull(), eq(USER), anyString(), any(),
+            eq(false), isNull(), isNull(), isNull(), eq(true));
     }
 
     @Test
@@ -151,7 +153,8 @@ class BillingSnapshotDecoratorTest {
         assertThatThrownBy(() -> decorator().stream(null, null, null).blockLast())
             .isInstanceOf(ServiceException.class)
             .hasMessageContaining("额度不足");
-        verify(billingService, never()).recordTransactional(any(), anyString(), anyString(), any(),
-            anyLong(), anyBoolean(), any(), anyLong(), anyString(), anyBoolean());
+        verify(billingService, never()).recordTransactionalUnifiedDetail(any(), anyString(), anyString(), any(),
+            anyLong(), anyBoolean(), any(), any(), anyString(), any(), anyBoolean(), any(), any(), any(),
+            anyBoolean());
     }
 }

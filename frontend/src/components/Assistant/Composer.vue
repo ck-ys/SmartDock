@@ -403,7 +403,7 @@
                 <!-- Q15=1：消费方式 / 公司池三行 / 三本账说明全收进「展开全部」 -->
                 <template v-if="ctxDetailOpen">
                   <!-- 业务批(1015) Q8：常显消费方式徽标——演示/实测"池子不动"的困惑根因=不知这轮扣哪本账 -->
-                  <span class="ctxrow" title="助手对话当前扣哪本账：积分订阅=扣周池/加油包（钱包不动）；在「租户管理 → 积分套餐」可切换">
+                  <span class="ctxrow" title="助手对话当前扣哪本账：有生效订阅=先扣周池/加油包，余额兜底开关开时缺口继续扣钱包；无订阅=扣钱包">
                     <span class="cl">消费方式</span>
                     <span class="ctx-tag tag-credit">积分订阅</span>
                   </span>

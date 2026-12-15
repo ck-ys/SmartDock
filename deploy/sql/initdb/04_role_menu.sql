@@ -240,14 +240,17 @@ WHERE rm.menu_id = 11920
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12062);
 
 -- 2026-11-25 钱包/额度体验批 Q9=案1：租户管理员（role 6）授「本单位只读 + 充值/购买套餐」
--- 只授四项：账户与账单 9067 / 钱包流水 9068 / 积分套餐 11940 / 订阅与加油包 11941，
--- 外加平台运营目录 6（不授目录子菜单挂不上导航）。
--- 有意不授：9097 充值（直接改余额=平台的钱）、9098 扣减、9099 冻结、11942 改价与赠送。
+-- 2026-12-11 计费批 Q7=1 改口：充值 9097 也授租户管理员（服务端按登录租户绑定）；
+-- Q14=1 新增 9105 余额兜底开关（smartdock:wallet:fallback）。
+-- 只授六项：账户与账单 9067 / 钱包流水 9068 / 积分套餐 11940 / 订阅与加油包 11941 /
+-- 钱包充值 9097 / 余额兜底开关 9105，外加平台运营目录 6（不授目录子菜单挂不上导航）。
+-- 仍有意不授：9098 扣减、9099 冻结、11942 改价与赠送。
 -- 安全前提：后端已按登录租户强制收窄（TenantWalletLedgerService / TenantWalletService / AiCreditController）。
--- 对应迁移：migration/2026-11-25_wallet_ledger_date_index_and_tenant_admin.sql
+-- 对应迁移：migration/2026-11-25_wallet_ledger_date_index_and_tenant_admin.sql、
+--          migration/2026-12-11_billing_two_layer.sql
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT 6, m.menu_id
-FROM (VALUES (6), (9067), (9068), (11940), (11941)) AS m(menu_id)
+FROM (VALUES (6), (9067), (9068), (11940), (11941), (9097), (9105)) AS m(menu_id)
 WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 6 AND x.menu_id = m.menu_id);
 
 -- 2026-11-26 额度三级管控批 Q19=案1：租户管理员补授「企业自己管额度」闭环的 4 项
@@ -290,6 +293,17 @@ INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 
 INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 12063 FROM public.sys_role_menu rm WHERE rm.menu_id IN (11920, 11927, 11936) ON CONFLICT DO NOTHING;
 INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT DISTINCT rm.role_id, 11930 FROM public.sys_role_menu rm WHERE rm.menu_id = 12063 ON CONFLICT DO NOTHING;
 INSERT INTO public.sys_role_menu (role_id, menu_id) SELECT r.role_id, m.menu_id FROM public.sys_role r CROSS JOIN (VALUES (12040), (11936)) AS m(menu_id) WHERE r.role_key = 'tenant_admin' AND r.del_flag = '0' AND r.status = '0' AND EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = 11927) ON CONFLICT DO NOTHING;
+
+-- 平台转向（2026-12-14）：模块开关权限点 12073 与迁移同口径，先补给超管角色(1)再让平台管理员照抄
+-- （超管本来 *:*:* 全放行，补这行只为角色页/菜单树可见；漏掉会让新装库 platform_admin 少 smartdock:module:edit）
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 1, 12073 WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu WHERE role_id = 1 AND menu_id = 12073);
+
+-- 2026-12-15 用户纠偏：业务模块页(12074)从工作台左栏移到企业后台「平台设置」；父目录与祖先一并补，
+-- 平台管理员照抄超管授权时才能把整条菜单树带过去。
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 1, m.menu_id FROM (VALUES (12074), (12071), (6), (1)) AS m(menu_id)
+WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 1 AND x.menu_id = m.menu_id);
 
 -- 平台转向（2026-12-14）：组织形态（Org）下的「平台管理员」角色——账号 1 之外的平台管理员。
 -- 菜单授权照抄超级管理员角色此刻的授权（含 smartdock:module:edit），拿到角色就能进模块设置。

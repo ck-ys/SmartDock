@@ -295,6 +295,10 @@ export interface AssistantTurn {
   issueDetail?: string | null;
   costYuan: number | null;
   tokens: number | null;
+  /** 计费批 Q5：本轮扣费来源明细（后端 cost_meta 下发；1 积分 = 1 分钱） */
+  costSource: '' | 'WALLET' | 'PREPAID' | 'PREPAID+WALLET' | 'NONE';
+  costCredits: number;
+  costWalletYuan: number | null;
   /** ckys3 解锁板题9（2026-11-12）：本轮注入了几条记忆/多少字（CUSTOM memory_turn）；
    *  null=没命中或拿不到 run 上下文→不显示（不猜、不硬凑） */
   memInjected: { count: number; chars: number } | null;
@@ -517,6 +521,9 @@ function emptyTurn(question: string): AssistantTurn {
     retryAfterAt: undefined,
     costYuan: null,
     tokens: null,
+    costSource: '',
+    costCredits: 0,
+    costWalletYuan: null,
     memInjected: null,
     memUpdated: [],
     stamp: '',
@@ -1018,9 +1025,21 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       },
       onCustom: (name, value) => {
         if (name === 'cost_meta' && value && typeof value === 'object') {
-          const v = value as { yuan?: number; tokens?: number };
+          const v = value as {
+            yuan?: number;
+            tokens?: number;
+            credits?: number;
+            walletYuan?: number;
+            source?: string;
+          };
           turn.costYuan = v.yuan ?? null;
           turn.tokens = v.tokens ?? null;
+          turn.costCredits = typeof v.credits === 'number' ? v.credits : 0;
+          turn.costWalletYuan = typeof v.walletYuan === 'number' ? v.walletYuan : null;
+          turn.costSource =
+            v.source === 'WALLET' || v.source === 'PREPAID' || v.source === 'PREPAID+WALLET' || v.source === 'NONE'
+              ? v.source
+              : '';
         } else if (name === 'memory_turn' && value && typeof value === 'object') {
           // ckys3 解锁板题8/题9：本轮记忆可见（注入条数/字数 + 同主题覆盖的 旧→新）
           const v = value as {

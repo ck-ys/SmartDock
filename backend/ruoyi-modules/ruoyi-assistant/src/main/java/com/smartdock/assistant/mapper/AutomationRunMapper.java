@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Update;
 import com.smartdock.assistant.domain.model.AutomationRun;
 
 import java.time.LocalDateTime;
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -82,8 +83,84 @@ public interface AutomationRunMapper extends BaseMapper<AutomationRun> {
         + " WHERE id=#{id} AND status='RUNNING'")
     int failStale(@Param("id") Long id, @Param("now") LocalDateTime now, @Param("error") String error);
 
-    /** 同一自动化是否还有在跑（手动「立即运行」去重提示用） */
+    /** 同一自动化是否还有未完成的运行（手动「立即运行」去重提示用）。
+     *  两层账本批 dspro P2-2：待审批也算占用——否则审批通过改回 RUNNING 时
+     *  会与手动运行撞部分唯一索引 uk_automation_run_running，approve 返回 500。 */
     @Select("SELECT count(1) FROM automation_run WHERE tenant_id=#{tenantId}"
-        + " AND automation_id=#{automationId} AND status='RUNNING'")
+        + " AND automation_id=#{automationId} AND status IN ('RUNNING','PENDING_APPROVAL')")
     int countRunning(@Param("tenantId") String tenantId, @Param("automationId") Long automationId);
+
+    // ---------------------------------------------------------------- 计费批 Q8：超预算审批
+
+    /** 超预算转人工：RUNNING → PENDING_APPROVAL，原因写 error_message（待审批卡正文） */
+    @Update("UPDATE automation_run SET status='PENDING_APPROVAL', error_message=#{reason}, finished_at=NULL"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND status='RUNNING'")
+    int markPendingApproval(@Param("tenantId") String tenantId, @Param("id") Long id,
+                            @Param("reason") String reason);
+
+    /** 审批通过：PENDING_APPROVAL → RUNNING（随后由 runner 重新提交执行）。
+     *  两层账本批 dspro P1-2：审批等待可能很久，started_at 必须重置——否则刚通过的运行
+     *  会被 sweepStale 按「超过 15 分钟未结束」立刻判超时失败。 */
+    @Update("UPDATE automation_run SET status='RUNNING', approved_by=#{approverId},"
+        + " approved_at=CURRENT_TIMESTAMP, approval_note=#{note}, error_message=NULL,"
+        + " started_at=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND status='PENDING_APPROVAL'")
+    int approve(@Param("tenantId") String tenantId, @Param("id") Long id,
+                @Param("approverId") Long approverId, @Param("note") String note);
+
+    /** 审批通过但执行队列满：RUNNING → PENDING_APPROVAL，清审批字段与计时。
+     *  计费运营闭环 Q3（2026-12-13）：不再让这次审批落 FAILED 被消耗——同一行退回待审批，
+     *  审批人稍后重新点通过即可；started_at 清空，避免被 sweepStale 按超时误杀。
+     *  注意：{@link #approve} 会先把 error_message 清空，所以「为什么转审批」的原原因必须由
+     *  调用方在 approve 之前抓住、作为 reason 传入（AssistantAutomationService.approve 的
+     *  priorReason）；SQL 里的 COALESCE 只是兜底，不能指望它从已被清空的行上读到原值
+     *  （2026-12-13 二轮终审 P2 澄清）。 */
+    @Update("UPDATE automation_run SET status='PENDING_APPROVAL', approved_by=NULL,"
+        + " approved_at=NULL, approval_note=NULL, started_at=NULL, finished_at=NULL,"
+        + " error_message=COALESCE(NULLIF(error_message, ''), #{reason})"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND status='RUNNING'")
+    int revertPending(@Param("tenantId") String tenantId, @Param("id") Long id,
+                      @Param("reason") String reason);
+
+    /** 审批驳回：PENDING_APPROVAL → REJECTED */
+    @Update("UPDATE automation_run SET status='REJECTED', approved_by=#{approverId},"
+        + " approved_at=CURRENT_TIMESTAMP, approval_note=#{note}, finished_at=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND status='PENDING_APPROVAL'")
+    int reject(@Param("tenantId") String tenantId, @Param("id") Long id,
+               @Param("approverId") Long approverId, @Param("note") String note);
+
+    /** 待我审批的运行：指定审批人 + 平台/租户管理员（admin=true）都能看。
+     *  两层账本批 dspro P2-1：已删自动化不再出卡——否则该行永远悬挂，
+     *  点通过/驳回时 automationMapper 又按 del_flag 查不到，只能 404。 */
+    @Select("<script>SELECT r.*, a.title AS automation_title FROM automation_run r"
+        + " JOIN automation a ON a.id = r.automation_id AND a.tenant_id = r.tenant_id AND a.del_flag='0'"
+        + " WHERE r.tenant_id=#{tenantId} AND r.status='PENDING_APPROVAL'"
+        + " AND (a.approver_user_id = #{userId}<if test='admin'> OR 1=1</if>)"
+        + " ORDER BY r.create_time DESC, r.id DESC LIMIT 100</script>")
+    List<AutomationRun> selectPending(@Param("tenantId") String tenantId,
+                                      @Param("userId") Long userId,
+                                      @Param("admin") boolean admin);
+
+    /** 预算汇总用：某条自动化 since 之后有落账的运行 id。
+     *  两层账本批 dspro P2-3：按实际开始时间归属，跨周运行不漏算
+     *  （create_time 是「认领时刻」，周日 23:55 认领、周一才落账的消费此前会漏进下周口径）。 */
+    @Select("SELECT id FROM automation_run WHERE tenant_id=#{tenantId} AND automation_id=#{automationId}"
+        + " AND COALESCE(started_at, create_time) >= #{since}")
+    List<Long> selectIdsSince(@Param("tenantId") String tenantId,
+                              @Param("automationId") Long automationId,
+                              @Param("since") Date since);
+
+    /** 单次预算估算：最近一次成功运行（按本次实际消耗估下一次） */
+    @Select("SELECT id FROM automation_run WHERE tenant_id=#{tenantId} AND automation_id=#{automationId}"
+        + " AND status='SUCCESS' ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1")
+    Long lastSuccessRunId(@Param("tenantId") String tenantId, @Param("automationId") Long automationId);
+
+    /** 导出/列表用：某条自动化最近 limit 条运行（上限由 service 收口；status 可选=按状态筛） */
+    @Select("<script>SELECT * FROM automation_run WHERE tenant_id=#{tenantId} AND automation_id=#{automationId}"
+        + "<if test='status != null'> AND status=#{status}</if>"
+        + " ORDER BY scheduled_for DESC NULLS LAST, id DESC LIMIT #{limit}</script>")
+    List<AutomationRun> selectForExport(@Param("tenantId") String tenantId,
+                                        @Param("automationId") Long automationId,
+                                        @Param("status") String status,
+                                        @Param("limit") int limit);
 }

@@ -8,6 +8,7 @@ import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import com.smartdock.mapper.TenantWalletMapper;
 import com.smartdock.mapper.WalletReconcileMapper;
 import com.smartdock.service.IAiCreditService;
+import com.smartdock.service.support.AiBillingResolver;
 import com.smartdock.service.support.CreditAlertScheduler;
 import com.smartdock.service.support.WalletAlertScheduler;
 import com.smartdock.service.support.WalletAlertService;
@@ -101,7 +102,8 @@ class BillingEntryGateTest {
         TenantWalletMapper walletMapper = mock(TenantWalletMapper.class);
         WalletAlertService alertService = mock(WalletAlertService.class);
 
-        new WalletAlertScheduler(walletMapper, alertService, moduleGate).scanLowBalance();
+        new WalletAlertScheduler(walletMapper, alertService, mock(AiCreditSubscriptionMapper.class),
+            mock(AiBillingResolver.class), moduleGate).scanLowBalance();
 
         verifyNoInteractions(walletMapper, alertService);
     }
@@ -115,8 +117,11 @@ class BillingEntryGateTest {
         when(walletMapper.selectList(any())).thenReturn(List.of(open, closed));
         WalletAlertService alertService = mock(WalletAlertService.class);
         when(alertService.tryAlert(any(), anyString(), any())).thenReturn(true);
+        AiCreditSubscriptionMapper subscriptionMapper = mock(AiCreditSubscriptionMapper.class);
+        when(subscriptionMapper.selectCount(any())).thenReturn(0L);
 
-        new WalletAlertScheduler(walletMapper, alertService, moduleGate).scanLowBalance();
+        new WalletAlertScheduler(walletMapper, alertService, subscriptionMapper,
+            mock(AiBillingResolver.class), moduleGate).scanLowBalance();
 
         verify(alertService).tryAlert(same(open), anyString(), any());
         verify(alertService, never()).tryAlert(same(closed), anyString(), any());
@@ -129,7 +134,7 @@ class BillingEntryGateTest {
         WalletAlertService alertService = mock(WalletAlertService.class);
 
         new CreditAlertScheduler(subscriptionMapper, mock(IAiCreditService.class),
-            alertService, moduleGate).scanCreditState();
+            alertService, mock(AiBillingResolver.class), moduleGate).scanCreditState();
 
         verifyNoInteractions(subscriptionMapper, alertService);
     }
@@ -146,7 +151,7 @@ class BillingEntryGateTest {
         WalletAlertService alertService = mock(WalletAlertService.class);
 
         new CreditAlertScheduler(subscriptionMapper, mock(IAiCreditService.class),
-            alertService, moduleGate).scanCreditState();
+            alertService, mock(AiBillingResolver.class), moduleGate).scanCreditState();
 
         verify(alertService).publishCreditAlert(eq("A"), eq("CREDIT_SUBSCRIPTION_EXPIRING"),
             anyString(), anyString(), anyString(), any(), eq("creditSubExpiring:1"));

@@ -35,6 +35,11 @@ import java.util.Map;
  * 但落 {@code billing_state=PAUSED} 且不碰钱包 / 积分。本类保留签名（调用点零改动）
  * 与查询 / 统计读口。</p>
  *
+ * <p><b>两层账本批（2026-12-11）</b>：助手主链统一落账走
+ * {@link #recordTransactionalUnifiedDetail}——预付层（周池 → 加油包）优先，缺口是否扣钱包
+ * 由租户「余额兜底开关」决定；本类同时把实际扣费明细（来源 / 积分 / 钱包金额）回给装饰器
+ * 供回合角标展示。</p>
+ *
  * @author smartdock
  */
 @Slf4j
@@ -104,6 +109,86 @@ public class AiBillingService {
                                     Long operatorId, String idempotencyKey, boolean billingOpen) {
         return usageRecorder.recordTransactional(config, caller, scene, usageSnapshot, latencyMs, success, errorMsg,
             operatorId, idempotencyKey, billingOpen);
+    }
+
+    /**
+     * 两层账本批（2026-12-11）：助手主链统一落账——有生效订阅则先扣周池/加油包，
+     * 缺口且余额兜底开关开着才扣钱包；纯钱包租户照旧整笔扣钱包。usage 与两层流水
+     * 仍在同一事务内（重放/异常口径与既有 {@link #recordTransactional} 一致）。
+     *
+     * @param multiplier  进门预检时取好的倍率快照（平台系数 × 手工系数），两处共用
+     * @param prepaidMode 进门时是否有预付层（true=按积分口径结算；false=纯钱包）
+     * @param requestId   本轮关联请求号（<b>不是幂等键</b>：幂等仍由 idempotencyKey 决定）；
+     *                    空则由 usageId 派生 req-&lt;usageId&gt;，两层流水同值，供对账按单据回查
+     */
+    public Long recordTransactionalUnified(AiConfig config, String caller, String scene,
+                                           AiTokenUsageSnapshot usageSnapshot, long latencyMs,
+                                           boolean success, String errorMsg, Long operatorId,
+                                           String idempotencyKey, BigDecimal multiplier,
+                                           boolean prepaidMode, String requestId,
+                                           BigDecimal unitPriceSnapshot, Long automationRunId) {
+        return usageRecorder.recordTransactionalUnified(config, caller, scene, usageSnapshot, latencyMs, success,
+            errorMsg, operatorId, idempotencyKey, multiplier, prepaidMode, requestId, unitPriceSnapshot,
+            automationRunId);
+    }
+
+    /**
+     * 两层账本统一落账（计费状态用本 run 起点的闸快照）。
+     */
+    public Long recordTransactionalUnified(AiConfig config, String caller, String scene,
+                                           AiTokenUsageSnapshot usageSnapshot, long latencyMs,
+                                           boolean success, String errorMsg, Long operatorId,
+                                           String idempotencyKey, BigDecimal multiplier,
+                                           boolean prepaidMode, String requestId,
+                                           BigDecimal unitPriceSnapshot, Long automationRunId,
+                                           boolean billingOpen) {
+        return usageRecorder.recordTransactionalUnified(config, caller, scene, usageSnapshot, latencyMs, success,
+            errorMsg, operatorId, idempotencyKey, multiplier, prepaidMode, requestId, unitPriceSnapshot,
+            automationRunId, billingOpen);
+    }
+
+    /**
+     * 计费批 Q5=1：同 {@link #recordTransactionalUnified}，但把「这次实际从哪层扣了多少」
+     * 一并返回——回合角标用它展示扣费来源/积分/钱包金额（账本流水仍是唯一真源）。
+     */
+    public Settlement recordTransactionalUnifiedDetail(AiConfig config, String caller, String scene,
+                                                      AiTokenUsageSnapshot usageSnapshot, long latencyMs,
+                                                      boolean success, String errorMsg, Long operatorId,
+                                                      String idempotencyKey, BigDecimal multiplier,
+                                                      boolean prepaidMode, String requestId,
+                                                      BigDecimal unitPriceSnapshot, Long automationRunId) {
+        return mapSettlement(usageRecorder.recordTransactionalUnifiedDetail(config, caller, scene, usageSnapshot,
+            latencyMs, success, errorMsg, operatorId, idempotencyKey, multiplier, prepaidMode, requestId,
+            unitPriceSnapshot, automationRunId));
+    }
+
+    /**
+     * 两层账本统一落账 + 明细（计费状态用本 run 起点的闸快照）。
+     */
+    public Settlement recordTransactionalUnifiedDetail(AiConfig config, String caller, String scene,
+                                                      AiTokenUsageSnapshot usageSnapshot, long latencyMs,
+                                                      boolean success, String errorMsg, Long operatorId,
+                                                      String idempotencyKey, BigDecimal multiplier,
+                                                      boolean prepaidMode, String requestId,
+                                                      BigDecimal unitPriceSnapshot, Long automationRunId,
+                                                      boolean billingOpen) {
+        return mapSettlement(usageRecorder.recordTransactionalUnifiedDetail(config, caller, scene, usageSnapshot,
+            latencyMs, success, errorMsg, operatorId, idempotencyKey, multiplier, prepaidMode, requestId,
+            unitPriceSnapshot, automationRunId, billingOpen));
+    }
+
+    private static Settlement mapSettlement(UsageRecorder.SettlementResult r) {
+        if (r == null) {
+            return new Settlement(null, null, 0, null);
+        }
+        return new Settlement(r.usageId(), r.source(), r.credits(), r.walletYuan());
+    }
+
+    /**
+     * 计费批 Q5=1：一次落账的两层明细（供回合角标展示「扣费来源 / 积分 / 钱包金额」）。
+     * source=WALLET / PREPAID / PREPAID+WALLET / NONE。
+     */
+    public record Settlement(Long usageId, String source, long credits, BigDecimal walletYuan) {
     }
 
     /**

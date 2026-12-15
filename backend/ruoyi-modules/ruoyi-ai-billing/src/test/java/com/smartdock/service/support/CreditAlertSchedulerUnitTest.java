@@ -25,7 +25,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -47,6 +46,9 @@ class CreditAlertSchedulerUnitTest {
     private IAiCreditService creditService;
     @Mock
     private WalletAlertService walletAlertService;
+    /** 计费批 Q10：兜底开关决定「用完会不会扣余额」文案 */
+    @Mock
+    private AiBillingResolver billingResolver;
     /** 平台转向 §4：入口层用 openTenantIds 取「计费开着的租户」；本文件直接喂名单，不经过入口 */
     @Mock
     private ModuleGate moduleGate;
@@ -65,7 +67,7 @@ class CreditAlertSchedulerUnitTest {
     }
 
     private CreditAlertScheduler scheduler() {
-        return new CreditAlertScheduler(subscriptionMapper, creditService, walletAlertService, moduleGate);
+        return new CreditAlertScheduler(subscriptionMapper, creditService, walletAlertService, billingResolver, moduleGate);
     }
 
     /** 直接喂「计费开着的租户」名单（入口层的 openTenantIds 过滤由 ruoyi-admin 的 B3 单测覆盖）。 */
@@ -150,7 +152,7 @@ class CreditAlertSchedulerUnitTest {
         when(subscriptionMapper.selectList(any()))
             .thenReturn(Collections.emptyList()) // 到期扫描为空
             .thenReturn(List.of(s));
-        when(creditService.consumeMode("T9")).thenReturn("CREDIT");
+        when(billingResolver.walletFallbackEnabled("T9")).thenReturn(false);
         when(creditService.summary("T9")).thenReturn(summary(500, 500, 0, atDate(weekStart)));
         scan("T9");
         String weekKey = weekStart.format(DateTimeFormatter.ofPattern("yyyyMMdd"));
@@ -161,14 +163,23 @@ class CreditAlertSchedulerUnitTest {
 
     @Test
     @Tag("dev")
-    void 钱包模式跳过_积分余量不告() {
+    void 兜底关闭_用完文案写明不会自动扣余额_两层都空再告停用() {
         AiCreditSubscription s = sub(301L, "T9", LocalDate.now(BEIJING).plusDays(20));
         when(subscriptionMapper.selectList(any()))
             .thenReturn(Collections.emptyList())
             .thenReturn(List.of(s));
-        when(creditService.consumeMode("T9")).thenReturn("WALLET");
+        when(billingResolver.walletFallbackEnabled("T9")).thenReturn(false);
+        when(creditService.summary("T9")).thenReturn(summary(500, 500, 0, atDate(LocalDate.now(BEIJING))));
         scan("T9");
-        verifyNoInteractions(walletAlertService);
+        // 周池用完 + 两层都空：本周各一条
+        verify(walletAlertService, org.mockito.Mockito.times(1)).publishCreditAlert(eq("T9"),
+            eq("CREDIT_WEEK_EXHAUSTED"), eq("AI 周池积分已用完"),
+            org.mockito.ArgumentMatchers.contains("不会自动扣余额"), anyString(), any(), anyString());
+        verify(walletAlertService, org.mockito.Mockito.times(1)).publishCreditAlert(eq("T9"),
+            eq("CREDIT_BOTH_ZERO"), eq("AI 额度即将停用"),
+            org.mockito.ArgumentMatchers.contains("会被拦截"), anyString(), any(), anyString());
+        assertThat(CreditAlertScheduler.weeklyLowLine(500)).isEqualTo(1000);
+        assertThat(CreditAlertScheduler.weeklyLowLine(20000)).isEqualTo(2000);
     }
 
     @Test
@@ -178,7 +189,7 @@ class CreditAlertSchedulerUnitTest {
         when(subscriptionMapper.selectList(any()))
             .thenReturn(Collections.emptyList())
             .thenReturn(List.of(s));
-        when(creditService.consumeMode("T9")).thenReturn("CREDIT");
+        when(billingResolver.walletFallbackEnabled("T9")).thenReturn(false);
         when(creditService.summary("T9")).thenReturn(summary(100, 500, 5, atDate(LocalDate.now(BEIJING))));
         scan("T9");
         String monthKey = LocalDate.now(BEIJING).format(DateTimeFormatter.ofPattern("yyyyMM"));
@@ -186,9 +197,9 @@ class CreditAlertSchedulerUnitTest {
             eq("AI 加油包余额将罄"), anyString(), anyString(), any(),
             eq("creditTankLow:T9:" + monthKey));
 
-        // 健康(周池有余额+加油包充足)→零告警
+        // 健康(周池充足+加油包充足)→零告警
         org.mockito.Mockito.clearInvocations(walletAlertService);
-        when(creditService.summary("T9")).thenReturn(summary(100, 500, 300, atDate(LocalDate.now(BEIJING))));
+        when(creditService.summary("T9")).thenReturn(summary(0, 5000, 300, atDate(LocalDate.now(BEIJING))));
         scan("T9");
         verify(walletAlertService, never()).publishCreditAlert(anyString(), anyString(), anyString(),
             anyString(), anyString(), any(), anyString());
@@ -202,8 +213,8 @@ class CreditAlertSchedulerUnitTest {
         when(subscriptionMapper.selectList(any()))
             .thenReturn(Collections.emptyList())
             .thenReturn(List.of(bad, good));
-        when(creditService.consumeMode("T_BAD")).thenThrow(new RuntimeException("db down"));
-        when(creditService.consumeMode("T_OK")).thenReturn("CREDIT");
+        when(billingResolver.walletFallbackEnabled(anyString())).thenReturn(false);
+        when(creditService.summary("T_BAD")).thenThrow(new RuntimeException("db down"));
         LocalDate ws = LocalDate.now(BEIJING);
         when(creditService.summary("T_OK")).thenReturn(summary(999, 999, 0, atDate(ws)));
         scan("T_BAD", "T_OK");

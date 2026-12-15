@@ -3,7 +3,7 @@
     <OperationsPageHeader
       title="积分套餐"
       eyebrow="AI 配置与用量"
-      subtitle="AI 助手积分订阅：钱包是钱，套餐是优惠额度——订阅后对话扣积分不扣钱包，用完即停可随时切换回按量计费。"
+      subtitle="两层账本：套餐积分先用，用完是否扣钱包余额由「余额兜底」开关决定——不开就停，不会偷偷扣现金。"
       :metrics="headerMetrics"
     >
       <template #actions>
@@ -16,16 +16,7 @@
       <template #header>
         <div class="card-head">
           <span>本周额度</span>
-          <div class="mode-switch">
-            <span class="mode-label">消费方式</span>
-            <el-radio-group :model-value="consumeMode" @change="onSwitchMode">
-              <el-radio-button value="WALLET">钱包按量</el-radio-button>
-              <el-radio-button value="CREDIT" :disabled="!summary.subscribed">积分订阅</el-radio-button>
-            </el-radio-group>
-            <el-tooltip v-if="!summary.subscribed" content="先订阅套餐才能切到积分消费；订阅成功会自动切换，到期自动切回钱包按量" placement="top">
-              <el-icon class="mode-tip"><QuestionFilled /></el-icon>
-            </el-tooltip>
-          </div>
+          <span class="head-sub">扣减顺序：套餐周池 → 加油包 → 钱包余额（需开启余额兜底）</span>
         </div>
       </template>
 
@@ -36,7 +27,7 @@
           <strong class="credit-hero__value">{{ fmt(weeklyLeft) }}</strong>
           <span class="credit-hero__unit">积分<span v-if="weeklyLeft > 0" class="credit-hero__approx"> · 约 {{ fmt(roundsOf(weeklyLeft)) }} 轮对话</span></span>
           <span class="credit-hero__hint">
-            {{ summary.subscribed ? `周一 0 点恢复满额 ${fmt(summary.weeklyCap)}；本周已用 ${fmt(summary.weeklyUsed)}` : '当前按钱包计费，积分池不动；订阅套餐后对话改扣积分' }}
+            {{ summary.subscribed ? `下次恢复 ${nextWeekStartText}（从订阅开始每 7 天）；本周已用 ${fmt(summary.weeklyUsed)}` : '当前按钱包余额计费，积分池不动；订阅套餐后对话先扣套餐积分' }}
           </span>
         </div>
         <div class="credit-hero__side">
@@ -77,20 +68,20 @@
             </template>
             <div class="credit-tech__row">
               <span class="credit-tech__k">扣减顺序</span>
-              <span class="credit-tech__v">周池 → 加油包</span>
+              <span class="credit-tech__v">周池 → 加油包 → 余额（需开启兜底）</span>
             </div>
           </div>
         </el-collapse-item>
       </el-collapse>
 
-      <!-- 走钱包时积分池不动=预期，显式说真话并指路钱包流水 -->
+      <!-- 没订阅时积分池不动=预期，显式说真话并指路钱包流水 -->
       <el-alert
-        v-if="consumeMode !== 'CREDIT'"
+        v-if="!summary.subscribed"
         class="wallet-lead"
         type="info"
         :closable="false"
         show-icon
-        title="当前按钱包计费：助手对话的扣费记录在「钱包流水」页，本页积分池不会变动；订阅套餐后自动切换为积分消费"
+        title="当前按钱包余额计费：助手对话的扣费记录在「钱包流水」页，本页积分池不会变动；订阅套餐后对话会先扣套餐积分"
       />
     </el-card>
 
@@ -152,6 +143,17 @@
                       : `订阅 · 扣钱包 ¥${Number(p.priceYuan).toFixed(0)}`
                 }}
               </el-button>
+              <!-- 计费批 Q13=1：已订阅时，更高档可升配（按剩余周期补差价，不退款）；更低档到期后再选 -->
+              <el-button
+                v-if="canUpgrade(p)"
+                v-hasPermi="['smartdock:aicredit:subscribe']"
+                size="small"
+                text
+                type="warning"
+                :loading="busy === 'up:' + p.planCode"
+                @click="onUpgrade(p)"
+                >升配到本档</el-button
+              >
               <!-- 业务批8 Q4：赠送开通（不扣钱包，仅超管）与改价入口 -->
               <el-button v-hasPermi="['smartdock:aicredit:plan-edit']" size="small" text type="primary" @click="onSubscribe(p, true)">赠送</el-button>
               <el-button v-hasPermi="['smartdock:aicredit:plan-edit']" size="small" text @click="openPlanEdit(p)">改价</el-button>
@@ -528,7 +530,7 @@
 </template>
 
 <script setup lang="ts">
-import { QuestionFilled, Refresh, Download } from '@element-plus/icons-vue';
+import { Refresh, Download } from '@element-plus/icons-vue';
 // 业务批(1015) Q12：厂商分组卡复用 ai-config 的 logo 组件与 presets 中文名目录
 import ProviderLogo from '../ai-config/ProviderLogo.vue';
 import { listAiProviderPresets, type AiProviderPresetVO } from '@/api/smartdock/ai';
@@ -536,7 +538,7 @@ import {
   getCreditPlans,
   subscribeCreditPlan,
   boostCreditPlan,
-  setBillingMode,
+  changeCreditPlan,
   saveCreditPlan,
   changeCreditPlanStatus,
   listCreditLedger,
@@ -575,10 +577,10 @@ const summary = ref<CreditSummaryVO>({
   totalQuota: 0,
   termUsed: 0
 });
+/** 计费批 Q14：余额兜底开关（/plans 一并下发；决定套餐用完后会不会扣余额） */
+const fallbackEnabled = ref(false);
 /** 五审回修（step5 P2-1）：下单按钮防连点（确认弹窗取消会抛 rejection，须 finally 复位） */
 const busy = ref<string | null>(null);
-/** 业务批8 Q7 丁：消费方式开关（WALLET=钱包按量默认 / CREDIT=积分订阅） */
-const consumeMode = ref<'WALLET' | 'CREDIT'>('WALLET');
 /** 业务批8 Q4：各档在订租户数（超管改价影响提示） */
 const planActiveCounts = ref<Record<string, number>>({});
 /** Q8：技术参数折叠（5 小时窗口 / 整周期总额 / 扣减顺序）默认收起，不挡主路径 */
@@ -660,6 +662,17 @@ const totalUsedPct = computed(() =>
   summary.value.totalQuota > 0 ? Math.min(100, Math.round((summary.value.termUsed / summary.value.totalQuota) * 100)) : 0
 );
 const windowLeft = computed(() => Math.max(0, summary.value.windowCap - summary.value.windowUsed));
+/** 计费批 Q6=1：周池从订阅开始时刻滚动 7 天——下次恢复 = weekStart + 7 天 */
+const nextWeekStartText = computed(() => {
+  const raw = summary.value.weekStart;
+  if (!raw) return '--';
+  const d = new Date(String(raw).replace(' ', 'T'));
+  if (isNaN(d.getTime())) return '--';
+  d.setDate(d.getDate() + 7);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
+});
 
 const headerMetrics = computed(() => [
   {
@@ -669,10 +682,14 @@ const headerMetrics = computed(() => [
     tone: (summary.value.subscribed ? 'success' : 'neutral') as 'success' | 'neutral'
   },
   {
-    label: '消费方式',
-    value: consumeMode.value === 'CREDIT' ? '积分订阅' : '钱包按量',
-    hint: consumeMode.value === 'CREDIT' ? '对话扣积分不扣钱包' : '对话按实际用量扣钱包（元）',
-    tone: (consumeMode.value === 'CREDIT' ? 'primary' : 'neutral') as 'primary' | 'neutral'
+    label: '扣费方式',
+    value: summary.value.subscribed ? (fallbackEnabled.value ? '套餐 + 余额' : '套餐积分') : '钱包余额',
+    hint: summary.value.subscribed
+      ? fallbackEnabled.value
+        ? '套餐用完自动扣余额（余额兜底已开）'
+        : '套餐用完暂停，不扣余额（余额兜底未开）'
+      : '按实际用量扣钱包（元）',
+    tone: (summary.value.subscribed ? 'primary' : 'neutral') as 'primary' | 'neutral'
   }
   // 打分席位 P1 回修（2026-10-15）：头部原第三/四/五卡（周池剩余/窗口用量/加油包余额）与
   // 下方「当前状态」卡三本账完全同数重复，同屏两份数字违背工作面高密度原则——数字唯一权威归当前状态卡
@@ -700,7 +717,7 @@ const loadPlans = async () => {
     const res: any = await getCreditPlans();
     plans.value = res.data?.plans || [];
     summary.value = res.data?.summary || summary.value;
-    consumeMode.value = res.data?.consumeMode || 'WALLET';
+    fallbackEnabled.value = !!res.data?.walletFallbackEnabled;
     planActiveCounts.value = res.data?.planActiveCounts || {};
   } finally {
     loading.value = false;
@@ -920,28 +937,40 @@ watch(
   { immediate: true }
 );
 
-/** 业务批8 Q7 丁：消费方式切换——radio-group 的 change 直接换目标态再确认，取消则回显旧值 */
-const onSwitchMode = async (mode: 'WALLET' | 'CREDIT') => {
-  const from = consumeMode.value;
-  if (mode === from) return;
-  const effect =
-    mode === 'CREDIT'
-      ? '切换后助手对话消耗积分（周池/加油包），不再扣租户钱包。'
-      : '切换后助手对话按实际用量扣租户钱包（元），积分池暂停消耗、周池照常每周恢复。';
+/**
+ * 计费批 Q13=1：是否显示「升配到本档」——已订阅、不是当前档、价格高于当前档、在售。
+ * 降配不在这里出现（后端 409：当前周期继续用原套餐，到期后再选低档）。
+ */
+const canUpgrade = (p: CreditPlanVO) => {
+  const cur = plans.value.find((x) => x.planCode === summary.value.planCode);
+  return (
+    summary.value.subscribed &&
+    p.kind === 'SUBSCRIBE' &&
+    p.enabled !== '0' &&
+    p.planCode !== summary.value.planCode &&
+    !!cur &&
+    Number(p.priceYuan) > Number(cur.priceYuan)
+  );
+};
+
+/** 计费批 Q13=1：升配（即时生效，按剩余周期补差价；已购部分不退款） */
+const onUpgrade = async (p: CreditPlanVO) => {
   try {
     await proxy?.$modal.confirm(
-      `确认把消费方式从「${from === 'CREDIT' ? '积分订阅' : '钱包按量'}」切到「${mode === 'CREDIT' ? '积分订阅' : '钱包按量'}」？\n${effect}`
+      `确认升配到「${p.planName}」（¥${Number(p.priceYuan).toFixed(0)} / ${p.durationWeeks} 周）？\n` +
+        `· 即时生效：只补差价（新价格 − 原套餐剩余周期折算价值，最低 0）\n` +
+        `· 原套餐剩余周期按比例折算，不单独退款；费用从租户钱包扣除`
     );
   } catch {
-    return; // 取消：model-value 未绑定 v-model，回显不变
+    return;
   }
+  busy.value = 'up:' + p.planCode;
   try {
-    await setBillingMode(mode);
-    proxy?.$modal.msgSuccess(`消费方式已切换为${mode === 'CREDIT' ? '积分订阅' : '钱包按量'}`);
+    await changeCreditPlan(p.planCode, false);
+    proxy?.$modal.msgSuccess(`已升配到 ${p.planName}（钱包已扣差价）`);
+    reloadAll();
   } finally {
-    // dspro P2-7：失败（409 无订阅/网络抖动）也要回读服务端真值——EP radio 勾选态
-    // 停在被点击项会与服务端不一致，受控回显靠 loadPlans 刷新 consumeMode 纠偏
-    loadPlans();
+    busy.value = null;
   }
 };
 
@@ -952,7 +981,7 @@ const onSubscribe = async (p: CreditPlanVO, grant = false) => {
       await proxy?.$modal.confirm(`确认为当前租户赠送开通「${p.planName}」（不扣钱包，每周 ${fmt(p.weeklyCredits)} 积分）？`);
     } else {
       await proxy?.$modal.confirm(
-        `确认为当前租户订阅「${p.planName}」（¥${Number(p.priceYuan).toFixed(0)} / ${p.durationWeeks} 周，每周 ${fmt(p.weeklyCredits)} 积分）？\n· 费用将从租户钱包扣除 ¥${Number(p.priceYuan).toFixed(0)}（余额不足会提示，不会半单）\n· 订阅后助手对话自动切换为积分消费，可随时切回钱包按量`
+        `确认为当前租户订阅「${p.planName}」（¥${Number(p.priceYuan).toFixed(0)} / ${p.durationWeeks} 周，每周 ${fmt(p.weeklyCredits)} 积分）？\n· 费用将从租户钱包扣除 ¥${Number(p.priceYuan).toFixed(0)}（余额不足会提示，不会半单）\n· 订阅后助手对话先扣套餐积分；套餐用完是否扣余额由「余额兜底」开关决定`
       );
     }
   } catch {
@@ -974,10 +1003,10 @@ const onBoost = async (grant = false) => {
   try {
     if (grant) {
       await proxy?.$modal.confirm(`确认赠送「${p.planName}」（不扣钱包，一次性 +${fmt(p.weeklyCredits)} 积分）？`);
-    } else if (consumeMode.value !== 'CREDIT') {
-      // dspro P1-3：钱包按量下买加油包=积分不会被消耗——确认弹窗明示，防「¥99 买到不生效权益」
+    } else if (!summary.value.subscribed) {
+      // dspro P1-3：没有生效订阅时买加油包=积分不会被消耗——确认弹窗明示，防「¥50 买到不生效权益」
       await proxy?.$modal.confirm(
-        `当前消费方式是「钱包按量」，购买的 ${fmt(p.weeklyCredits)} 积分要等订阅套餐并切到积分消费后才会被使用。\n确认仍要购买「${p.planName}」（扣钱包 ¥${Number(p.priceYuan).toFixed(0)}）？`
+        `当前没有生效套餐，购买的 ${fmt(p.weeklyCredits)} 积分要等订阅套餐后才会被使用。\n确认仍要购买「${p.planName}」（扣钱包 ¥${Number(p.priceYuan).toFixed(0)}）？`
       );
     } else {
       await proxy?.$modal.confirm(
@@ -1053,28 +1082,14 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
 }
-/* 壳层留档批 题1A：手机档卡头竖排——横排时标题与「消费方式」开关抢宽，
-   「当前状态」「消费方式」双双断字成「当前状/态」「消费方/式」；竖排后标题一行读完、开关整行挪下 */
+/* 壳层留档批 题1A：手机档卡头竖排——横排时标题与右侧说明抢宽断字；
+   竖排后标题一行读完、说明整行挪下 */
 @media (max-width: 760px) {
   .card-head {
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
   }
-}
-/* 业务批8 Q7 丁：消费方式开关（radio 非受控回弹——取消确认时 model-value 未变自动回显旧档） */
-.mode-switch {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.mode-label {
-  font-size: 12px;
-  color: var(--app-muted);
-}
-.mode-tip {
-  color: var(--app-faint);
-  font-size: 14px;
 }
 .head-sub {
   font-size: 12px;

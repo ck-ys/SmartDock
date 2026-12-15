@@ -94,7 +94,7 @@ class BillingAggregateDefaultsTest {
         when(configService.effective(TENANT)).thenReturn(new AssistantConfigService.EffectiveConfig(
             false, true, 5, new BigDecimal("50.00"), "1", 1000, 10, "0", "小助手", Map.of(), null));
         when(quotaService.billingAwareLimits(TENANT, USER))
-            .thenReturn(new AssistantUserQuotaService.BillingAwareLimits(5, 0, false, false, "WALLET"));
+            .thenReturn(new AssistantUserQuotaService.BillingAwareLimits(5, 0, false, false, "WALLET", false));
         when(dailyQuota.turnsUsed(TENANT, USER)).thenReturn(3L);
         when(webSearchQuota.searchesUsed(TENANT, USER)).thenReturn(0L);
         when(aiBillingService.assistantCacheHitToday(TENANT, USER)).thenReturn(Map.of("samples", 0));

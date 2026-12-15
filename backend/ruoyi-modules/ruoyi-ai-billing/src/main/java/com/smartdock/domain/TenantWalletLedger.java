@@ -60,6 +60,12 @@ public class TenantWalletLedger extends BaseEntity {
     /** 幂等键 */
     private String idempotencyKey;
 
+    /** 一次调用的统一请求号；与 ai_credit_ledger.request_id 同值即整笔扣费链（历史行 NULL） */
+    private String requestId;
+
+    /** 自动化运行 id（automation_run.id）；非自动化调用 NULL，用于运行导出「扣费来源」 */
+    private Long automationRunId;
+
     /** 操作人ID */
     private Long operatorId;
 

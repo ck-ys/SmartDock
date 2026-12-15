@@ -57,8 +57,8 @@ public class AiChatClientFactory {
     private final UsageRecorder usageRecorder;
     /** 计费模块闸(关着时钱包预检与扣费整段旁路) */
     private final BillingGate billingGate;
-    /** 租户钱包服务(余额预检与扣费) */
-    private final TenantWalletService tenantWalletService;
+    /** 两层账本批（2026-12-11）：后台调用也走同一扣减顺序（预付层 → 余额兜底 → 策略） */
+    private final AiBillingResolver billingResolver;
 
     /**
      * 调用 AI 模型(强制 JSON 输出, 默认 caller=AI_CALL)。
@@ -108,7 +108,8 @@ public class AiChatClientFactory {
                 + com.smartdock.enums.AiApiFormat.of(config.getApiFormat()).getLabel()
                 + "，对话主链仅支持 Chat Completions；请改用兼容端点，或仅用该格式做连通测试");
         }
-        // 钱包余额预检: 管理探测类调用跳过(不应被钱包阻塞);
+        // 两层账本批（Q3=1）：预付费有额度直接放行；没有且余额兜底开着才看钱包；
+        // 兜底关着按该服务自己的策略处理——不放行后再偷偷扣现金。
         // 平台转向 §3.4.4: 计费模块关闭 = 不限额（租户自带 Key、平台不承担费用），整段旁路
         boolean billingOpen = billingGate.isOpen(config.getTenantId());
         if (!billingOpen) {
@@ -116,13 +117,16 @@ public class AiChatClientFactory {
         }
         if (billingOpen && !isWalletExempt(caller)) {
             String serviceCode = mapCallerToServiceCode(caller);
-            FallbackDecision decision = tenantWalletService.checkSufficientOrFallback(
+            AiBillingResolver.BackgroundGate gate = billingResolver.gateBackground(
                 config.getTenantId(), serviceCode, null);
-            if (decision.isAlgorithmFallback()) {
-                throw new AiWalletFallbackException(decision.getMessage());
-            }
-            if (decision.isBlock()) {
-                throw new ServiceException(decision.getMessage());
+            if (!gate.prepaid()) {
+                FallbackDecision decision = gate.walletDecision();
+                if (decision.isAlgorithmFallback()) {
+                    throw new AiWalletFallbackException(decision.getMessage());
+                }
+                if (decision.isBlock()) {
+                    throw new ServiceException(decision.getMessage());
+                }
             }
             // PASS / ALLOW_FREE → 继续
         }
@@ -330,15 +334,25 @@ public class AiChatClientFactory {
      * 调用 embedding 模型(显式 caller, 便于计费区分)。
      */
     public float[] callEmbedding(AiConfig config, String text, Integer dimensions, String caller) {
-        // 钱包余额预检(embedding 也计费, 不免检)
-        String serviceCode = mapCallerToServiceCode(caller);
-        FallbackDecision decision = tenantWalletService.checkSufficientOrFallback(
-            config.getTenantId(), serviceCode, null);
-        if (decision.isAlgorithmFallback()) {
-            throw new AiWalletFallbackException(decision.getMessage());
-        }
-        if (decision.isBlock()) {
-            throw new ServiceException(decision.getMessage());
+        // 两层账本批：embedding 也走同一顺序（预付费 → 兜底钱包 → 服务的兜底策略）
+        // 平台转向 §3.4.4: 计费模块关闭 = 不限额，整段旁路
+        boolean billingOpen = billingGate.isOpen(config.getTenantId());
+        if (!billingOpen) {
+            log.info("[BILLING_BYPASS] tenant={} caller={} reason=module_disabled(embedding)",
+                config.getTenantId(), caller);
+        } else {
+            String serviceCode = mapCallerToServiceCode(caller);
+            AiBillingResolver.BackgroundGate gate = billingResolver.gateBackground(
+                config.getTenantId(), serviceCode, null);
+            if (!gate.prepaid()) {
+                FallbackDecision decision = gate.walletDecision();
+                if (decision.isAlgorithmFallback()) {
+                    throw new AiWalletFallbackException(decision.getMessage());
+                }
+                if (decision.isBlock()) {
+                    throw new ServiceException(decision.getMessage());
+                }
+            }
         }
         // 构造 embedding 端点 (与 call 同理: OpenAiApi 默认会补 /v1, 这里用 /embeddings 避免 /v1/v1/embeddings)
         OpenAiApi api = apiBuilderWithGatewayHeaders(config)

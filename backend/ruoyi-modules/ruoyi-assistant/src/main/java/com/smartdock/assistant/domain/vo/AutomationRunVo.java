@@ -11,7 +11,7 @@ public class AutomationRunVo {
     private Long id;
     private Long automationId;
     private String automationTitle;
-    /** RUNNING / SUCCESS / FAILED / MISSED */
+    /** RUNNING / SUCCESS / FAILED / MISSED / PENDING_APPROVAL / REJECTED */
     private String status;
     /** SCHEDULE / MANUAL */
     private String triggerType;
@@ -25,4 +25,8 @@ public class AutomationRunVo {
     private String threadId;
     private String summary;
     private String error;
+    /** 计费批 Q8=1：审批留痕（未审批为 null） */
+    private Long approvedBy;
+    private String approvedAt;
+    private String approvalNote;
 }
