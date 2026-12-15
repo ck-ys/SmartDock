@@ -124,7 +124,7 @@ class AssistantConversationStopWiringTest {
         when(instanceContext.current()).thenReturn("inst-1");
         when(tsm.getSession(anyString(), anyString())).thenReturn(Optional.empty());
         when(quotaLookup.billingAwareLimits(anyString(), anyLong()))
-            .thenReturn(new AssistantUserQuotaService.BillingAwareLimits(10, 10, false, true, null));
+            .thenReturn(new AssistantUserQuotaService.BillingAwareLimits(10, 10, false, true, null, false));
         when(runLedgerService.finalizeStalledRun(anyString(), eq("run-new"))).thenReturn(List.of(run("run-new", "INTERRUPTED")));
 
         AssistantConversationController c = controller(tsm, runMapper, askUserBridge, runLedgerService,

@@ -7,19 +7,32 @@ import com.smartdock.assistant.domain.bo.AutomationBo;
 import com.smartdock.assistant.domain.gateway.TenantConfigGateway;
 import com.smartdock.assistant.domain.model.Automation;
 import com.smartdock.assistant.domain.model.AutomationRun;
+import com.smartdock.assistant.domain.vo.AutomationApproverVo;
+import com.smartdock.assistant.domain.vo.AutomationBudgetPreviewVo;
 import com.smartdock.assistant.domain.vo.AutomationRunVo;
 import com.smartdock.assistant.domain.vo.AutomationVo;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
+import com.smartdock.mapper.AiCreditLedgerMapper;
+import com.smartdock.mapper.TenantWalletLedgerMapper;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.mybatis.core.page.PageQuery;
+import org.dromara.common.mybatis.helper.DataPermissionHelper;
+import org.dromara.system.domain.bo.SysUserBo;
+import org.dromara.system.domain.vo.SysUserVo;
+import org.dromara.system.service.ISysUserService;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 自动化业务层（2026-11-05 拍板 题3 甲/题4 乙/题5 甲/题6 甲/题8 甲）。
@@ -46,6 +59,13 @@ public class AssistantAutomationService {
     private final AutomationRunner runner;
     private final AutomationNotifier notifier;
     private final AutomationFailurePolicy failurePolicy;
+    /** 计费批 Q8：子预算状态（本周已用/预算判定） */
+    private final AutomationBudgetGuard budgetGuard;
+    /** 计费批 Q8：审批人展示名 */
+    private final ISysUserService userService;
+    /** 计费批 Q9：运行导出「扣费来源」列 */
+    private final AiCreditLedgerMapper creditLedgerMapper;
+    private final TenantWalletLedgerMapper walletLedgerMapper;
 
     // ---------------------------------------------------------------- 查询
 
@@ -61,6 +81,61 @@ public class AssistantAutomationService {
 
     public AutomationVo detail(String tenantId, Long userId, Long id, boolean canManageBuiltin) {
         return toVo(requireVisible(tenantId, userId, id), canManageBuiltin);
+    }
+
+    /**
+     * 计费运营闭环 Q1（2026-12-13）：试运行只读预估。
+     *
+     * <p>复用 {@link AutomationBudgetGuard#state} 的口径（最近一次成功运行估本次 +
+     * 本周已用），只返回预估，不写库、不扣费、不调用模型。首次运行没有历史只估 0。</p>
+     */
+    public AutomationBudgetPreviewVo previewBudget(String tenantId, Long userId, Long id) {
+        Automation a = requireVisible(tenantId, userId, id);
+        Long lastRunId = runMapper.lastSuccessRunId(tenantId, a.getId());
+        AutomationBudgetGuard.State state = budgetGuard.state(tenantId, a);
+        // 无预算时 state() 走快返回（used/estimate 都是 0）；试运行弹窗仍要显示真实消耗，
+        // 否则有成功历史的行会写成「最近一次成功运行（约 0 积分）」（2026-12-13 自审）。
+        if (state.weeklyBudget() <= 0 && state.perRunBudget() <= 0) {
+            state = new AutomationBudgetGuard.State(0, 0,
+                budgetGuard.weeklyUsed(tenantId, a.getId()),
+                lastRunId == null ? 0 : budgetGuard.estimateOfRun(tenantId, lastRunId));
+        }
+        return previewOf(a, state, lastRunId);
+    }
+
+    /** 纯函数：预算状态 → 试运行预估 VO（单测直接打这里，不连库） */
+    static AutomationBudgetPreviewVo previewOf(Automation a, AutomationBudgetGuard.State s, Long lastRunId) {
+        AutomationBudgetPreviewVo vo = new AutomationBudgetPreviewVo();
+        vo.setAutomationId(a.getId());
+        vo.setTitle(a.getTitle());
+        vo.setBasedOnRunId(lastRunId);
+        vo.setHasHistory(lastRunId != null);
+        vo.setEstimatedCredits(s.estimatedCredits());
+        vo.setWeeklyUsed(s.usedCredits());
+        vo.setWeeklyBudget(s.weeklyBudget());
+        vo.setPerRunBudget(s.perRunBudget());
+        vo.setOverWeekly(s.overWeekly());
+        vo.setOverPerRun(s.overPerRun());
+        boolean overBudget = s.overBudget();
+        boolean hasApprover = a.getApproverUserId() != null;
+        vo.setWouldBlock(overBudget);
+        // Q1 板三态：预算内 / 会转审批 / 会被拦——超预算时是否有人可批，结论不同
+        vo.setApprovalRequired(overBudget && hasApprover);
+        if (s.weeklyBudget() <= 0 && s.perRunBudget() <= 0) {
+            vo.setReasonText("没有设置预算，不会因预算转审批；实际扣费以流水为准。");
+        } else if (overBudget) {
+            vo.setReasonText((hasApprover
+                ? "会转审批（已指定审批人）："
+                : "会被直接拦截（未指定审批人）：")
+                + s.reasonText()
+                + (hasApprover ? "" : " 请先指定审批人，或调高预算。"));
+        } else if (lastRunId == null) {
+            vo.setReasonText("没有历史运行，先按 0 积分估；跑完第一次后预估会更准。");
+        } else {
+            vo.setReasonText("预算内：本周已用 " + s.usedCredits() + " + 本次估 "
+                + s.estimatedCredits() + " 积分，未超过预算。");
+        }
+        return vo;
     }
 
     /** 未来 5 次预览（新建/编辑页日程卡） */
@@ -112,6 +187,7 @@ public class AssistantAutomationService {
         a.setWeekdays(AutomationSchedule.WEEKLY.equals(bo.getScheduleType())
             ? joinDays(bo.getWeekdays()) : null);
         a.setMcpServers(sanitizeMcpServers(bo.getMcpServers()));
+        applyBudget(a, bo);
         a.setTimeZone("Asia/Shanghai");
         a.setEnabled("1");
         a.setBuiltin("0");
@@ -132,6 +208,7 @@ public class AssistantAutomationService {
         a.setWeekdays(AutomationSchedule.WEEKLY.equals(bo.getScheduleType())
             ? joinDays(bo.getWeekdays()) : null);
         a.setMcpServers(sanitizeMcpServers(bo.getMcpServers()));
+        applyBudget(a, bo);
         a.setNextRunAt("1".equals(a.getEnabled())
             ? AutomationSchedule.next(now(), a.getScheduleType(), a.getScheduleTime(), a.getWeekdays())
             : null);
@@ -189,6 +266,253 @@ public class AssistantAutomationService {
             throw new ServiceException("系统繁忙：自动化排队已满，稍后再点一次", 409);
         }
         return run.getId();
+    }
+
+    // ---------------------------------------------------------------- 计费批 Q8：超预算审批
+
+    /**
+     * 计费批 Q8：审批人候选（本租户可用的同事，最多 20 个，按姓名关键字）。
+     * 只回 id/昵称/账号，不暴露手机号邮箱；租户隔离由 SysUser 表自身拦截器保证。
+     */
+    public List<AutomationApproverVo> approvers(String keyword) {
+        String kw = keyword == null ? null : keyword.trim();
+        // 界面显示昵称、账号也可能被输入：两路各查一次再按 userId 去重（SysUserBo 的用户名/昵称
+        // 谓词是 AND，单设两值会把「李四 + user002」拼成查不到；分开查才等价于 OR）
+        Map<Long, AutomationApproverVo> found = new LinkedHashMap<>();
+        if (kw == null || kw.isEmpty()) {
+            collectApprovers(found, new SysUserBo());
+        } else {
+            SysUserBo byAccount = new SysUserBo();
+            byAccount.setUserName(kw);
+            collectApprovers(found, byAccount);
+            if (found.size() < 20) {
+                SysUserBo byNick = new SysUserBo();
+                byNick.setNickName(kw);
+                collectApprovers(found, byNick);
+            }
+        }
+        return found.values().stream().limit(20).toList();
+    }
+
+    private void collectApprovers(Map<Long, AutomationApproverVo> out, SysUserBo bo) {
+        // 审批人候选是本租户同事，不该被「仅本人/本部门」数据权限裁掉：普通成员按数据权限
+        // 只能查到 create_by=自己 的人，候选列表会永远为空。只忽略数据权限，租户插件仍生效。
+        List<SysUserVo> rows = DataPermissionHelper.ignore(
+            () -> userService.selectPageUserList(bo, new PageQuery(20, 1)).getRows());
+        for (SysUserVo u : rows) {
+            out.putIfAbsent(u.getUserId(), new AutomationApproverVo(u.getUserId(),
+                u.getNickName() == null || u.getNickName().isBlank() ? u.getUserName() : u.getNickName(),
+                u.getUserName()));
+        }
+    }
+
+    /** 待我审批的运行（指定审批人；管理员看全部——审批人不在时的兜底） */
+    public List<AutomationRunVo> pendingApprovals(String tenantId, Long userId, boolean admin) {
+        return runMapper.selectPending(tenantId, userId, admin).stream()
+            .map(r -> toRunVo(r, r.getAutomationTitle())).toList();
+    }
+
+    /** 审批通过：PENDING_APPROVAL → RUNNING 并重新提交执行（这一次跳过预算闸） */
+    public AutomationRunVo approve(String tenantId, Long userId, Long runId, String note, boolean admin) {
+        AutomationRun run = requirePending(tenantId, runId);
+        Automation a = automationMapper.selectOne(tenantId, run.getAutomationId());
+        if (a == null) {
+            throw new ServiceException("自动化不存在", 404);
+        }
+        assertApprover(a, userId, admin);
+        // approve SQL 会把 error_message 清零；先把「为什么转审批」的原原因抓在手里，
+        // 队列满回退时才能还原给审批人（否则 revertPending 的 COALESCE 永远拿到空值）。
+        String priorReason = run.getErrorMessage();
+        try {
+            if (runMapper.approve(tenantId, runId, userId, trimNote(note)) == 0) {
+                throw new ServiceException("这条运行已被处理，刷新看看", 409);
+            }
+        } catch (DuplicateKeyException runningConflict) {
+            // dspro P2-2 兜底：并发窗口里仍有另一条 RUNNING（部分唯一索引冲突），
+            // 不能让审批人看到 500——UPDATE 未成功（pending 行保持原状），给可重试话术
+            throw new ServiceException("这条自动化还有一次运行在跑，等它结束后再审批", 409);
+        }
+        automationMapper.markRun(tenantId, a.getId(), "RUNNING", runId, now());
+        // 计费运营闭环 Q3：提交成功才发「审批通过」；队列满不落 FAILED、不发矛盾通知，
+        // 退回待审批并清审批字段，审批人稍后重新点通过即可。
+        if (!runner.submit(tenantId, runId, false)) {
+            // 接口 409 与站内通知同一句话；落库原因优先保留原超预算原因，空才写排队提示
+            // （2026-12-13 二轮多审 P2：approve 先清空 error_message，导致保留分支不可达）
+            String queueFullMsg = "排队已满，这次审批已退回待审批；稍后重新点通过即可";
+            int reverted = runMapper.revertPending(tenantId, runId,
+                priorReason != null && !priorReason.isBlank() ? priorReason : queueFullMsg);
+            if (reverted > 0) {
+                automationMapper.markRun(tenantId, a.getId(), "PENDING_APPROVAL", runId, now());
+                notifier.approvalReverted(a, runId, queueFullMsg);
+                throw new ServiceException(queueFullMsg, 409);
+            }
+            // 极端竞态：别的操作（取消/清理）已把状态改走，回退更新不到行；
+            // 此刻不能说「已退回待审批」，给可刷新的实话（2026-12-13 多审移交项）。
+            throw new ServiceException("排队已满，但这条运行状态已被其他操作改变；请刷新后确认", 409);
+        }
+        notifier.approvalDecided(a, runId, true, note);
+        return toRunVo(runMapper.selectOne(tenantId, runId), a.getTitle());
+    }
+
+    /** 审批驳回：PENDING_APPROVAL → REJECTED（这次不执行） */
+    public AutomationRunVo reject(String tenantId, Long userId, Long runId, String note, boolean admin) {
+        AutomationRun run = requirePending(tenantId, runId);
+        Automation a = automationMapper.selectOne(tenantId, run.getAutomationId());
+        if (a == null) {
+            throw new ServiceException("自动化不存在", 404);
+        }
+        assertApprover(a, userId, admin);
+        if (runMapper.reject(tenantId, runId, userId, trimNote(note)) == 0) {
+            throw new ServiceException("这条运行已被处理，刷新看看", 409);
+        }
+        automationMapper.markRun(tenantId, a.getId(), "REJECTED", runId, now());
+        notifier.approvalDecided(a, runId, false, note);
+        return toRunVo(runMapper.selectOne(tenantId, runId), a.getTitle());
+    }
+
+    // ---------------------------------------------------------------- 计费批 Q9：运行记录导出
+
+    /** 导出某条自动化的运行记录 CSV（最多 5,000 行；带扣费来源与审批列） */
+    public byte[] exportRunsCsv(String tenantId, Long userId, Long id, String status) {
+        Automation a = requireVisible(tenantId, userId, id);
+        List<AutomationRun> rows = runMapper.selectForExport(tenantId, a.getId(),
+            normalizeRunStatus(status), 5001);
+        if (rows.size() > 5000) {
+            throw new ServiceException("超过 5,000 行，请按状态筛选或分批导出", 400);
+        }
+        List<Long> runIds = rows.stream().map(AutomationRun::getId).toList();
+        Map<Long, Long> creditsByRun = new LinkedHashMap<>();
+        Map<Long, BigDecimal> walletByRun = new LinkedHashMap<>();
+        if (!runIds.isEmpty()) {
+            for (Map<String, Object> m : creditLedgerMapper.sumGroupedByRunIds(tenantId, runIds)) {
+                creditsByRun.put(asLong(m.get("runId")), asLong(m.get("credits")));
+            }
+            for (Map<String, Object> m : walletLedgerMapper.sumOutGroupedByRunIds(tenantId, runIds)) {
+                walletByRun.put(asLong(m.get("runId")), asDecimal(m.get("amount")));
+            }
+        }
+        StringBuilder sb = new StringBuilder(rows.size() * 160 + 256);
+        sb.append('\uFEFF');
+        sb.append("运行ID,自动化,触发方式,状态,计划时间,开始时间,结束时间,耗时毫秒,扣费来源,套餐积分,钱包金额(元),审批人ID,审批意见,结果摘要,错误信息\r\n");
+        for (AutomationRun r : rows) {
+            long credits = creditsByRun.getOrDefault(r.getId(), 0L);
+            BigDecimal wallet = walletByRun.getOrDefault(r.getId(), BigDecimal.ZERO);
+            String source = credits > 0 && wallet.signum() > 0 ? "套餐+钱包"
+                : credits > 0 ? "套餐" : wallet.signum() > 0 ? "钱包" : "无";
+            sb.append(csv(r.getId())).append(',')
+                .append(csv(a.getTitle())).append(',')
+                .append(csv(triggerText(r.getTriggerType()))).append(',')
+                .append(csv(r.getStatus())).append(',')
+                .append(csv(r.getScheduledFor())).append(',')
+                .append(csv(r.getStartedAt())).append(',')
+                .append(csv(r.getFinishedAt())).append(',')
+                .append(csv(r.getDurationMs())).append(',')
+                .append(csv(source)).append(',')
+                .append(credits).append(',')
+                .append(wallet.setScale(4, java.math.RoundingMode.HALF_UP).toPlainString()).append(',')
+                .append(csv(r.getApprovedBy())).append(',')
+                .append(csv(r.getApprovalNote())).append(',')
+                .append(csv(r.getResultSummary())).append(',')
+                .append(csv(r.getErrorMessage())).append("\r\n");
+        }
+        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static String triggerText(String trigger) {
+        if ("MANUAL".equals(trigger)) {
+            return "手动";
+        }
+        if ("SCHEDULE".equals(trigger)) {
+            return "定时";
+        }
+        return trigger == null ? "" : trigger;
+    }
+
+    /** 导出状态白名单（null/未知=不筛） */
+    private static String normalizeRunStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        String s = status.trim().toUpperCase();
+        return switch (s) {
+            case "SUCCESS", "FAILED", "RUNNING", "PENDING_APPROVAL", "REJECTED", "MISSED" -> s;
+            default -> null;
+        };
+    }
+
+    private static long asLong(Object v) {
+        if (v == null) {
+            return 0;
+        }
+        if (v instanceof Number n) {
+            return n.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(v));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static BigDecimal asDecimal(Object v) {
+        if (v == null) {
+            return BigDecimal.ZERO;
+        }
+        if (v instanceof BigDecimal b) {
+            return b;
+        }
+        if (v instanceof Number n) {
+            return BigDecimal.valueOf(n.doubleValue());
+        }
+        try {
+            return new BigDecimal(String.valueOf(v));
+        } catch (NumberFormatException e) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    /** CSV 转义：逗号/引号/换行加引号；以 =+-@ 或 Tab/CR 开头的值前缀单引号防表格公式注入
+     *  （OWASP CSV Injection 的六类危险首字符；只加引号挡不住公式求值，必须加前缀） */
+    static String csv(Object value) {
+        if (value == null) {
+            return "";
+        }
+        String s = String.valueOf(value);
+        if (!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0) {
+            s = "'" + s;
+        }
+        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {
+            return "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
+    }
+
+    private AutomationRun requirePending(String tenantId, Long runId) {
+        AutomationRun run = runMapper.selectOne(tenantId, runId);
+        if (run == null) {
+            throw new ServiceException("运行记录不存在", 404);
+        }
+        if (!"PENDING_APPROVAL".equals(run.getStatus())) {
+            throw new ServiceException("这条运行不在待审批状态，刷新看看", 409);
+        }
+        return run;
+    }
+
+    private void assertApprover(Automation a, Long userId, boolean admin) {
+        if (admin) {
+            return;
+        }
+        if (a.getApproverUserId() == null || !a.getApproverUserId().equals(userId)) {
+            throw new ServiceException("只有指定审批人或管理员能处理这条", 403);
+        }
+    }
+
+    private static String trimNote(String note) {
+        if (note == null) {
+            return null;
+        }
+        String s = note.trim();
+        return s.isEmpty() ? null : (s.length() > 200 ? s.substring(0, 200) : s);
     }
 
     // ---------------------------------------------------------------- 调度
@@ -315,6 +639,41 @@ public class AssistantAutomationService {
         return a;
     }
 
+    /**
+     * 计费批 Q8：预算与审批人。预算 null/0=不限；审批人必须在本租户且账号可用；
+     * 设了审批人却没设任何预算=无效配置，直接拒绝（否则审批永远不会被触发）。
+     */
+    private void applyBudget(Automation a, AutomationBo bo) {
+        Integer weekly = normalizeBudget(bo.getBudgetWeeklyCredits(), "每周预算");
+        Integer perRun = normalizeBudget(bo.getBudgetPerRunCredits(), "单次预算");
+        Long approverId = bo.getApproverUserId();
+        if (approverId != null) {
+            if (weekly == null && perRun == null) {
+                throw new ServiceException("设了审批人，就要至少设一个预算（每周 / 单次）", 400);
+            }
+            SysUserVo u = userService.selectUserById(approverId);
+            if (u == null || !a.getTenantId().equals(u.getTenantId())) {
+                throw new ServiceException("审批人不在本单位", 400);
+            }
+            if (!"0".equals(u.getStatus())) {
+                throw new ServiceException("审批人账号已停用", 400);
+            }
+        }
+        a.setBudgetWeeklyCredits(weekly);
+        a.setBudgetPerRunCredits(perRun);
+        a.setApproverUserId(approverId);
+    }
+
+    private static Integer normalizeBudget(Integer v, String label) {
+        if (v == null || v <= 0) {
+            return null;
+        }
+        if (v > 10_000_000) {
+            throw new ServiceException(label + "最多 1000 万积分", 400);
+        }
+        return v;
+    }
+
     private void validateBo(AutomationBo bo) {
         if (bo == null) {
             throw new ServiceException("提交内容为空", 400);
@@ -418,6 +777,17 @@ public class AssistantAutomationService {
         vo.setConsecutiveFailures(a.getConsecutiveFailures() == null ? 0 : a.getConsecutiveFailures());
         vo.setRunCount(runMapper.countByAutomation(a.getTenantId(), a.getId()));
         vo.setSuccessCount(runMapper.countSuccess(a.getTenantId(), a.getId()));
+        // 计费批 Q8：子预算卡（预算 / 审批人 / 本周已用）
+        vo.setBudgetWeeklyCredits(a.getBudgetWeeklyCredits());
+        vo.setBudgetPerRunCredits(a.getBudgetPerRunCredits());
+        vo.setApproverUserId(a.getApproverUserId());
+        if (a.getApproverUserId() != null) {
+            SysUserVo approver = userService.selectUserById(a.getApproverUserId());
+            if (approver != null && a.getTenantId().equals(approver.getTenantId())) {
+                vo.setApproverName(approver.getNickName());
+            }
+        }
+        vo.setWeeklyUsedCredits(budgetGuard.weeklyUsed(a.getTenantId(), a.getId()));
         vo.setCanEdit(!builtin);
         vo.setCanToggle(!builtin || canManageBuiltin);
         return vo;
@@ -438,6 +808,10 @@ public class AssistantAutomationService {
         vo.setThreadId(r.getThreadId());
         vo.setSummary(r.getResultSummary());
         vo.setError(r.getErrorMessage());
+        // dsflash P2 回修：审批留痕随运行记录下发（前端类型已声明，此前接口漏返回）
+        vo.setApprovedBy(r.getApprovedBy());
+        vo.setApprovedAt(fmt(r.getApprovedAt()));
+        vo.setApprovalNote(r.getApprovalNote());
         return vo;
     }
 

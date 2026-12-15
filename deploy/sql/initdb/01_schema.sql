@@ -75,6 +75,8 @@ CREATE TABLE public.ai_credit_ledger (
     tank_credits integer DEFAULT 0 NOT NULL,
     scene character varying(120),
     idempotency_key character varying(120),
+    request_id character varying(128),
+    automation_run_id bigint,
     remark character varying(300),
     create_by bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
@@ -801,6 +803,9 @@ CREATE TABLE public.automation (
     last_run_id bigint,
     consecutive_failures integer DEFAULT 0 NOT NULL,
     next_run_at timestamp without time zone,
+    budget_weekly_credits integer,
+    budget_per_run_credits integer,
+    approver_user_id bigint,
     create_by bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     update_by bigint,
@@ -832,6 +837,9 @@ CREATE TABLE public.automation_run (
     duration_ms integer,
     started_at timestamp without time zone,
     finished_at timestamp without time zone,
+    approved_by bigint,
+    approved_at timestamp without time zone,
+    approval_note character varying(300),
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -1208,6 +1216,7 @@ CREATE TABLE public.task_field (
 CREATE TABLE public.tenant_billing_mode (
     tenant_id character varying(20) NOT NULL,
     consume_mode character varying(10) DEFAULT 'WALLET'::character varying NOT NULL,
+    wallet_fallback_enabled boolean DEFAULT false NOT NULL,
     update_by bigint,
     update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT tenant_billing_mode_ck CHECK (((consume_mode)::text = ANY (ARRAY[('WALLET'::character varying)::text, ('CREDIT'::character varying)::text])))
@@ -1257,6 +1266,8 @@ CREATE TABLE public.tenant_wallet_ledger (
     balance_before numeric(14,4),
     balance_after numeric(14,4),
     idempotency_key character varying(128) NOT NULL,
+    request_id character varying(128),
+    automation_run_id bigint,
     operator_id bigint,
     extra_json text,
     create_dept bigint,

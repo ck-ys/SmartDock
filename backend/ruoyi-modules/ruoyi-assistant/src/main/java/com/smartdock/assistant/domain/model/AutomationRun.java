@@ -36,7 +36,7 @@ public class AutomationRun implements Serializable {
 
     private LocalDateTime scheduledFor;
 
-    /** RUNNING / SUCCESS / FAILED / MISSED */
+    /** RUNNING / SUCCESS / FAILED / MISSED / PENDING_APPROVAL / REJECTED */
     private String status;
 
     /** 本次运行落的会话 thread（前端打开会话用） */

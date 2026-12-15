@@ -9,11 +9,12 @@ import java.io.Serializable;
 import java.util.Date;
 
 /**
- * 租户 AI 消费方式开关（2026-10-14）：租户显式二选一——
- * WALLET=钱包按量（默认，无行视同 WALLET）/ CREDIT=积分订阅×加油包。
+ * 租户 AI 计费开关（2026-10-14 建；两层账本批 2026-12-11 起语义变更）。
  *
- * <p>联动口径：订阅成功自动切 CREDIT；订阅到期停用后首个读取请求自动回写 WALLET
- * （见 {@code AiCreditServiceImpl#consumeMode}）；切 CREDIT 前置校验有生效订阅。
+ * <p>两层账本并存后不再有「钱包 / 积分二选一」：预付层（周池/加油包）与钱包可以同时使用，
+ * 额度用完后是否回落到钱包由 {@link #walletFallbackEnabled} 决定（默认 false=直接拦）。
+ * 旧 {@code consume_mode} 列保留为历史兼容：读取按「有没有生效订阅」推导
+ * （见 {@code AiCreditServiceImpl#consumeMode}），订阅不再自动改写它。
  * 跨租户管理表（禁租户拦截），谓词显式 tenantId。</p>
  */
 @Data
@@ -26,7 +27,7 @@ public class TenantBillingMode implements Serializable {
     @TableId(value = "tenant_id")
     private String tenantId;
 
-    /** WALLET=钱包按量 / CREDIT=积分订阅 */
+    /** 历史兼容列：读取按有无生效订阅推导，两层并存后不再改写（见类注释） */
     private String consumeMode;
 
     /** 钱包余额兜底开关：true=预付费额度用完后自动扣钱包；false=直接拦。默认 false */

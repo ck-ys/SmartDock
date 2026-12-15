@@ -4,6 +4,7 @@ import com.smartdock.assistant.domain.bo.AutomationBo;
 import com.smartdock.assistant.domain.gateway.TenantConfigGateway;
 import com.smartdock.assistant.domain.model.Automation;
 import com.smartdock.assistant.domain.model.AutomationRun;
+import com.smartdock.assistant.domain.vo.AutomationBudgetPreviewVo;
 import com.smartdock.assistant.domain.vo.AutomationVo;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
@@ -54,10 +55,17 @@ class AssistantAutomationServiceUnitTest {
     private final AutomationRunner runner = mock(AutomationRunner.class);
     private final AutomationNotifier notifier = mock(AutomationNotifier.class);
     private final AutomationFailurePolicy failurePolicy = mock(AutomationFailurePolicy.class);
+    private final AutomationBudgetGuard budgetGuard = mock(AutomationBudgetGuard.class);
+    private final org.dromara.system.service.ISysUserService userService =
+        mock(org.dromara.system.service.ISysUserService.class);
+    private final com.smartdock.mapper.AiCreditLedgerMapper creditLedgerMapper =
+        mock(com.smartdock.mapper.AiCreditLedgerMapper.class);
+    private final com.smartdock.mapper.TenantWalletLedgerMapper walletLedgerMapper =
+        mock(com.smartdock.mapper.TenantWalletLedgerMapper.class);
 
     private AssistantAutomationService svc() {
         return new AssistantAutomationService(automationMapper, runMapper, tenantConfig, runner,
-            notifier, failurePolicy);
+            notifier, failurePolicy, budgetGuard, userService, creditLedgerMapper, walletLedgerMapper);
     }
 
     // ══════════════════════════════════════════════════════════════════
@@ -402,8 +410,65 @@ class AssistantAutomationServiceUnitTest {
     }
 
     // ══════════════════════════════════════════════════════════════════
+    // ⑦ 计费批 Q8：审批人候选搜索
+    // ══════════════════════════════════════════════════════════════════
+
+    @Test
+    void 审批人候选_按昵称或账号都能搜到() {
+        org.dromara.system.domain.vo.SysUserVo li = new org.dromara.system.domain.vo.SysUserVo();
+        li.setUserId(11L);
+        li.setNickName("李四");
+        li.setUserName("user002");
+        when(userService.selectPageUserList(any(), any())).thenAnswer(inv -> {
+            org.dromara.system.domain.bo.SysUserBo b = inv.getArgument(0);
+            boolean hit = "李四".equals(b.getNickName()) || "user002".equals(b.getUserName());
+            return new org.dromara.common.mybatis.core.page.TableDataInfo<>(
+                hit ? List.of(li) : List.of(), hit ? 1 : 0);
+        });
+
+        // 界面显示的是昵称「李四」，输入昵称必须能搜到（只按账号搜=用户看不懂为什么搜不到）
+        assertEquals(1, svc().approvers("李四").size(), "按昵称搜不到=审批人选不了人");
+        assertEquals(1, svc().approvers("user002").size(), "按账号也要能搜到");
+        assertEquals(0, svc().approvers("王五").size());
+    }
+
+    // ══════════════════════════════════════════════════════════════════
     // 夹具
     // ══════════════════════════════════════════════════════════════════
+
+    // ══════════════════════════════════════════════════════════════════
+    // ①B 试运行预演（计费运营闭环 Q1，2026-12-13 多审补服务入口）
+    // ══════════════════════════════════════════════════════════════════
+
+    @Test
+    void 试运行_无预算也读真实消耗_不再写约0积分() {
+        Automation a = auto(7L, USER, "0");
+        when(automationMapper.selectOne(TENANT, 7L)).thenReturn(a);
+        when(runMapper.lastSuccessRunId(TENANT, 7L)).thenReturn(99L);
+        // 旧 state() 无预算快返回全 0；试运行必须另读 weeklyUsed/estimateOfRun
+        when(budgetGuard.state(TENANT, a)).thenReturn(new AutomationBudgetGuard.State(0, 0, 0, 0));
+        when(budgetGuard.weeklyUsed(TENANT, 7L)).thenReturn(37L);
+        when(budgetGuard.estimateOfRun(TENANT, 99L)).thenReturn(37L);
+
+        AutomationBudgetPreviewVo vo = svc().previewBudget(TENANT, USER, 7L);
+
+        assertEquals(37L, vo.getWeeklyUsed(), "无预算也要显示本周真实消耗");
+        assertEquals(37L, vo.getEstimatedCredits(), "无预算也要按上次实际消耗估本次");
+        assertEquals(99L, vo.getBasedOnRunId());
+        assertTrue(vo.isHasHistory());
+        assertFalse(vo.isWouldBlock(), "没设预算不应假报会拦");
+    }
+
+    @Test
+    void 试运行_他人自建项403_不存在404() {
+        when(automationMapper.selectOne(TENANT, 2L)).thenReturn(auto(2L, OTHER, "0"));
+        assertEquals(Integer.valueOf(403), assertThrows(ServiceException.class,
+            () -> svc().previewBudget(TENANT, USER, 2L)).getCode(),
+            "别人的自动化不能预览预算");
+        when(automationMapper.selectOne(TENANT, 3L)).thenReturn(null);
+        assertEquals(Integer.valueOf(404), assertThrows(ServiceException.class,
+            () -> svc().previewBudget(TENANT, USER, 3L)).getCode());
+    }
 
     private static Automation auto(Long id, Long userId, String builtin) {
         Automation a = new Automation();

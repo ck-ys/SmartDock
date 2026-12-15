@@ -24,9 +24,11 @@ import org.dromara.common.core.domain.model.LoginUser;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.service.IAiModelPriceService;
 import com.smartdock.service.IAiSearchService;
+import com.smartdock.service.support.AiBillingResolver;
 import com.smartdock.service.support.AiBillingService;
 import com.smartdock.service.support.TenantWalletService;
 import com.smartdock.assistant.service.MessageWriteService;
+import com.smartdock.assistant.service.AutomationBillingContext;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
@@ -75,7 +77,7 @@ public class AssistantAgentFactory {
     /** 五需求批 R5：积分套餐服务(订阅租户对话走积分池, 未订阅零变化) */
     private final com.smartdock.service.IAiCreditService creditService;
     /** 两层账本批（2026-12-11）：预付层/余额兜底统一判定 */
-    private final com.smartdock.service.support.AiBillingResolver billingResolver;
+    private final AiBillingResolver billingResolver;
     /** AI 缺口批 Q8：厂商钥匙池（主对话失败冷却/成功清冷却上报） */
     private final com.smartdock.service.support.ProviderKeyPool providerKeyPool;
     /** 钱包余额查询(批D D1: 装饰器前置余额闸) */
@@ -230,11 +232,15 @@ public class AssistantAgentFactory {
             innermost = new MemoryInjectModelDecorator(innermost, memoryService, memoryTurnService,
                 user.getTenantId(), user.getUserId(), aguiThreadId);
         }
+        Long automationRunId = readOnly ? AutomationBillingContext.currentRunId() : null;
         Model model = new BillingModelDecorator(
             new com.smartdock.assistant.engine.security.AssistantPiiModelDecorator(
                 innermost, piiFilter, user.getTenantId()),
             cfg, user.getUserId(), aiBillingService, tenantWalletService,
             modelPriceService, costLedger, aguiThreadId)
+            // 两层账本批 glm54 P1：运行号建 agent 时带入实例——后续模型调用在
+            // boundedElastic 订阅，run 线程 ThreadLocal 读不到，预算/导出会漏算
+            .automationRunId(automationRunId)
             // 五需求批 R5：注入积分服务——订阅租户对话走积分池（周池+5h 窗+加油包），
             // 未订阅零行为变化。六审勘误（longcat P2）：侧车（标题/追问）同样走本装饰器
             // （装饰器包住整个 model，侧车调用与正文共用一条计费链），旧注释"侧车不注入"

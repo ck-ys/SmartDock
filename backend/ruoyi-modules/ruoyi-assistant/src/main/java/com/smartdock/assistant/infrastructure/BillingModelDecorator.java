@@ -1,6 +1,7 @@
 package com.smartdock.assistant.infrastructure;
 
 import com.smartdock.assistant.service.AssistantUserQuotaService;
+import com.smartdock.assistant.service.AutomationBillingContext;
 
 import com.smartdock.assistant.service.AssistantCostLedger;
 import io.agentscope.core.message.Msg;
@@ -18,6 +19,7 @@ import com.smartdock.domain.AiConfig;
 import com.smartdock.domain.AiModelPrice;
 import com.smartdock.service.IAiCreditService;
 import com.smartdock.service.IAiModelPriceService;
+import com.smartdock.service.support.AiBillingResolver;
 import com.smartdock.service.support.AiBillingService;
 import com.smartdock.service.support.AiTokenUsageSnapshot;
 import com.smartdock.service.support.TenantWalletService;
@@ -104,7 +106,7 @@ public class BillingModelDecorator implements Model {
     /**
      * 两层账本批（2026-12-11）：预付层 / 余额兜底解析器。null=旧钱包口径（侧车/单测零行为变化）。
      */
-    private com.smartdock.service.support.AiBillingResolver billingResolver;
+    private AiBillingResolver billingResolver;
 
     /**
      * 额度三级管控批（2026-11-26 / Q9=2）：个人积分上限闸。null=不判（侧车/单测零行为变化）。
@@ -115,6 +117,9 @@ public class BillingModelDecorator implements Model {
     /** 2026-11-11 Q2-2 补丁：模型失败侧落问题行用（null=侧车/单测，不落） */
     private RunLedgerService runLedgerService;
 
+    /** 两层账本批 glm54 P1：自动化运行号（构造时捕获；null=非自动化调用） */
+    private Long automationRunId;
+
     /** goal 加固 H5：链式设置场景后缀（构造器保持七参不动，主链调用零改动） */
     /**
      * AI 缺口批 Q8（2026-10-14）：注入厂商钥匙池——流失败按错误分类冷却「本回合用的那把
@@ -123,6 +128,14 @@ public class BillingModelDecorator implements Model {
      */
     public BillingModelDecorator keyPool(com.smartdock.service.support.ProviderKeyPool pool) {
         this.keyPool = pool;
+        return this;
+    }
+
+    /** 两层账本批 glm54 P1 回修：自动化运行号在「建 agent 那一刻」显式带入装饰器。
+     *  ThreadLocal 只在 run 线程有值，后续模型调用在 boundedElastic 订阅时读到 null，
+     *  预算/导出会少算自动化消耗；构造时捕获一次、每条流都用同一个值。 */
+    public BillingModelDecorator automationRunId(Long runId) {
+        this.automationRunId = runId;
         return this;
     }
 
@@ -138,7 +151,7 @@ public class BillingModelDecorator implements Model {
     }
 
     /** 两层账本批：链式注入统一解析器（主链注入；不传=旧钱包口径，零行为变化） */
-    public BillingModelDecorator billingResolver(com.smartdock.service.support.AiBillingResolver resolver) {
+    public BillingModelDecorator billingResolver(AiBillingResolver resolver) {
         this.billingResolver = resolver;
         return this;
     }
@@ -254,7 +267,11 @@ public class BillingModelDecorator implements Model {
         boolean prepaidMode = !zeroCostTier && billingResolver != null
             && billingResolver.hasPrepaidLayer(config.getTenantId());
         // 自动化运行号在订阅时刻捕获（doFinally 可能换线程，不能到落账时再读 ThreadLocal）
-        final Long automationRunId = com.smartdock.assistant.service.AutomationBillingContext.currentRunId();
+        // 两层账本批 glm54 P1：优先用建 agent 时带入的实例字段——第二次及以后的模型调用
+        // 在 boundedElastic 订阅，run 线程的 ThreadLocal 已读不到。
+        final Long automationRunId = this.automationRunId != null
+            ? this.automationRunId
+            : AutomationBillingContext.currentRunId();
         /**
          * 额度三级管控批（Q17=1）：<b>进门预检这一刻</b>就把倍率快照取好——结算写快照值。
          * 取的是「平台系数 × 手工系数」，与扣分公式同源；取不到（异常）就 null，
@@ -284,7 +301,7 @@ public class BillingModelDecorator implements Model {
                 long estCredits = Math.max(1, estimate.movePointRight(2)
                     .multiply(multiplierSnapshot != null ? multiplierSnapshot : creditMultiplier(config))
                     .setScale(0, RoundingMode.CEILING).longValue());
-                com.smartdock.service.support.AiBillingResolver.Gate gate =
+                AiBillingResolver.Gate gate =
                     billingResolver.gate(config.getTenantId(), estCredits);
                 if (gate.blocked()) {
                     log.warn("[AssistantBilling] 两层前置拦截: 租户 {} 估算 {} 积分 source={}",
@@ -431,23 +448,27 @@ public class BillingModelDecorator implements Model {
         // 业务批8 Q2 / Q22=1：乘「平台系数 × 手工系数」（进门预检取好的快照，与前置闸同源）
         final java.math.BigDecimal effectiveMultiplier = multiplierSnapshot != null
             ? multiplierSnapshot : creditMultiplier(config);
-        // 两层账本批：本轮统一请求号——预付层与钱包兜底两条流水同值，对账可还原整笔链
-        final String requestId = "req-" + com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
+        // 两层账本批：请求号交给计费服务在生成 usageId 后统一派生「req-<usageId>」——
+        // 预付层与钱包兜底两条流水同值，两层覆盖巡检才能把 usage 与流水对上
+        // （计费运营闭环 Q4，2026-12-13；此前独立雪花号永远对不上 usageId）
         // Q9（2026-10-15 拍板A，ZCode 同构）：主链真实回传才进会话级命中聚合——估算/侧车/
         // 失败行不计（与状态卡口径一致）；口径=缓存读÷总输入（input 已含 cached，不重复加）
         if (!estimated && !failed && threadKey != null && !threadKey.isBlank()) {
             com.smartdock.assistant.engine.core.AssistantCacheHitHolder.record(threadKey,
                 snapshot.promptTokens(), snapshot.cachedPromptTokens());
         }
+        final AiBillingService.Settlement[] settlementRef = new
+            AiBillingService.Settlement[1];
         try {
             // 租户上下文钉死(dspro P2-6): 落账跑在 boundedElastic 无请求上下文,
             // TenantLineHandler 在租户为空时整表放行——显式 dynamic 防未来新增查询静默跨租户
             org.dromara.common.tenant.helper.TenantHelper.dynamic(config.getTenantId(), () -> {
                 // 两层账本批：统一入口——预付层优先，缺口按兜底开关决定是否扣钱包；
                 // usage / 积分流水 / 钱包流水同一事务（失败整体回滚，不留单边账）
-                billingService.recordTransactionalUnified(config, CALLER, scene, snapshot,
+                // 计费批 Q5：拿回本次两层明细（积分/钱包），供回合角标展示扣费来源
+                settlementRef[0] = billingService.recordTransactionalUnifiedDetail(config, CALLER, scene, snapshot,
                     latencyMs, !failed, failed ? "model stream error" : null, userId, idempotencyKey,
-                    effectiveMultiplier, prepaidMode, requestId, priceOf(snapshot), automationRunId);
+                    effectiveMultiplier, prepaidMode, null, priceOf(snapshot), automationRunId);
                 return null;
             });
             if (!prepaidMode && !failed && estimateTurnCost(promptChars).signum() != 0) {
@@ -473,6 +494,11 @@ public class BillingModelDecorator implements Model {
             String runId = com.smartdock.assistant.engine.core.AssistantRunContext.currentRunId();
             if (runId != null && !runId.isBlank()) {
                 costLedger.accumulate(runId, snapshot.totalTokens(), priceOf(snapshot));
+                // 计费批 Q5：两层明细同回合累计（预付层积分 + 钱包金额）
+                if (settlementRef[0] != null) {
+                    costLedger.accumulateLayers(runId, settlementRef[0].credits(),
+                        settlementRef[0].walletYuan());
+                }
                 // 批B B1（glm53 P1-1 回修）：末次调用快照（覆写 last-wins）供消息表
                 // total_tokens——上下文占用=最后子调用 usage.totalTokens()=input+output。
                 // ⚠️ input(OpenAI prompt_tokens)已含 cached，再叠加会虚高近 2 倍；

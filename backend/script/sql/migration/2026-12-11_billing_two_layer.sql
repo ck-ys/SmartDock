@@ -74,7 +74,7 @@ COMMENT ON COLUMN public.automation.approver_user_id IS
     '超预算时的审批人用户 ID；NULL=不审批，直接按预算拦截';
 
 -- 审批留痕：超预算不执行，落一行 PENDING_APPROVAL 的运行记录；
--- 审批通过后改 APPROVED/QUEUED，驳回改 REJECTED。运行记录本身仍是一行一次执行。
+-- 审批通过后改回 RUNNING，驳回改 REJECTED。运行记录本身仍是一行一次执行。
 ALTER TABLE public.automation_run
     ADD COLUMN IF NOT EXISTS approved_by bigint;
 ALTER TABLE public.automation_run

@@ -34,7 +34,8 @@ import java.util.Map;
  *       creditSubExpiring:{subId}（每订阅一次）；到/过期 → 「今日/已到期」键
  *       creditSubExpired:{subId}（每订阅一次）——错过 3 天窗口补扫仍可达；</li>
  *   <li>周池用完（Q2）：键 creditWeekExhausted:{tenantId}:{weekStart} —— 每周最多一条，
- *       不逐日轰炸；仅 weeklyUsed&gt;0（真用过而非空池）且消费方式=CREDIT 才告；</li>
+ *       不逐日轰炸；仅 weeklyUsed&gt;0（真用过而非空池）才告（只看有无生效订阅，
+ *       不再看 consume_mode——两层并存后二选一已废）；</li>
  *   <li>加油包将罀（Q2）：键 creditTankLow:{tenantId}:{yyyyMM} —— 每月最多一条。
  *       加油包无总量分母，拍板页「&lt;10%」口径落地为绝对阈值 {@link #TANK_LOW_THRESHOLD}
  *       =10 积分（1 积分=1 分钱）。</li>
@@ -57,6 +58,9 @@ public class CreditAlertScheduler {
     /** 加油包将罄绝对阈值(积分)：无总量分母，10% 口径落地取 10 积分 */
     static final long TANK_LOW_THRESHOLD = 10L;
 
+    /** 套餐周池低额度提醒下限（Q10=1：默认 10% 或 1,000 积分取大者） */
+    static final long WEEKLY_LOW_FLOOR = 1000L;
+
     /** 积分套餐管理页(通知跳转) */
     private static final String REF_URL = "/tenant/ai-credit";
 
@@ -67,6 +71,8 @@ public class CreditAlertScheduler {
     private final AiCreditSubscriptionMapper subscriptionMapper;
     private final IAiCreditService creditService;
     private final WalletAlertService walletAlertService;
+    /** 计费批 Q10：余额兜底开关（决定低额度文案：会不会自动扣余额） */
+    private final AiBillingResolver billingResolver;
 
     /** 自身代理(@Lazy 破循环依赖)：启动补跑与 09:10 tick 共用同一把 @Lock4j，与钱包侧同配方 */
     @Lazy
@@ -149,6 +155,11 @@ public class CreditAlertScheduler {
         return null;
     }
 
+    /** 纯函数(可测)：周池低额度提醒线 = max(周上限 10%, 1,000 积分)（Q10=1 默认值） */
+    static long weeklyLowLine(long weeklyCap) {
+        return Math.max(WEEKLY_LOW_FLOOR, Math.max(0, weeklyCap) / 10);
+    }
+
     private void publishExpiryAlert(AiCreditSubscription sub, String phase, long daysLeft, LocalDate endDate) {
         String endCn = endDate.format(CN_DATE);
         String title;
@@ -179,8 +190,11 @@ public class CreditAlertScheduler {
     }
 
     /**
-     * Q2 周池/加油包余量预警：仅扫活跃订阅(未到期)租户，且消费方式=CREDIT
-     * (钱包模式下积分未被消耗，余量状态对用户无操作意义，不告)。
+     * Q2/Q10 周池/加油包余量预警：只扫活跃订阅租户。
+     *
+     * <p>计费批 Q10=1 起不再看 {@code consume_mode}（旧二选一已废，只看有没有生效订阅），
+     * 并按余额兜底开关分文案：开关关 = 用完后暂停、不动余额；开关开 = 自动扣余额。
+     * 四类告警：周池低额度（提前预警）/ 周池用完 / 加油包将罄 / 两层都空（即将停用）。</p>
      */
     private int alertCreditPools() {
         Date now = new Date();
@@ -192,24 +206,42 @@ public class CreditAlertScheduler {
         for (AiCreditSubscription sub : active) {
             String tenantId = sub.getTenantId();
             try {
-                if (!"CREDIT".equals(creditService.consumeMode(tenantId))) {
-                    continue;
-                }
                 IAiCreditService.CreditSummary s = creditService.summary(tenantId);
                 if (s == null || !s.subscribed()) {
                     continue;
                 }
+                boolean fallback = billingResolver.walletFallbackEnabled(tenantId);
+                String weekKey = LocalDate.ofInstant(s.weekStart().toInstant(), BEIJING).format(DAY_KEY);
+                String afterUse = fallback
+                    ? "用完后会自动扣钱包余额（余额兜底已开启）。"
+                    : "用完后将暂停调用，不会自动扣余额（余额兜底未开启）。";
+                // 周池低额度（Q10）：余量 >0 且 ≤ max(10%, 1,000) —— 提前预警，每周一条
+                long lowLine = weeklyLowLine(s.weeklyCap());
+                if (s.weeklyRemaining() > 0 && s.weeklyRemaining() <= lowLine) {
+                    Map<String, Object> extra = new LinkedHashMap<>();
+                    extra.put("weeklyRemaining", s.weeklyRemaining());
+                    extra.put("weeklyCap", s.weeklyCap());
+                    extra.put("threshold", lowLine);
+                    extra.put("walletFallback", fallback);
+                    walletAlertService.publishCreditAlert(tenantId, "CREDIT_WEEK_LOW",
+                        "AI 套餐周池快用完了",
+                        "本周周池还剩 " + s.weeklyRemaining() + " / 上限 " + s.weeklyCap() + " 积分（低于 "
+                            + lowLine + " 即提醒），" + afterUse,
+                        REF_URL, extra, "creditWeekLow:" + tenantId + ":" + weekKey);
+                    alerted++;
+                }
                 // 周池用完：真用过(weeklyUsed>0)且余 0 —— 每周一告(键含 weekStart)
                 if (s.weeklyRemaining() <= 0 && s.weeklyUsed() > 0) {
-                    String weekKey = LocalDate.ofInstant(s.weekStart().toInstant(), BEIJING).format(DAY_KEY);
                     Map<String, Object> extra = new LinkedHashMap<>();
                     extra.put("weeklyUsed", s.weeklyUsed());
                     extra.put("weeklyCap", s.weeklyCap());
                     extra.put("tankBalance", s.tankBalance());
+                    extra.put("walletFallback", fallback);
                     walletAlertService.publishCreditAlert(tenantId, "CREDIT_WEEK_EXHAUSTED",
                         "AI 周池积分已用完",
                         "本周积分周池已用完（已用 " + s.weeklyUsed() + " / 上限 " + s.weeklyCap()
-                            + "），加油包余额不受窗口限制仍可继续使用；周池将于下周一 0 点自动恢复。",
+                            + "）；加油包余额不受窗口限制仍可继续使用，周池将在本周期结束后自动恢复"
+                            + "（从订阅开始时刻起算，每 7 天一个周期）。" + afterUse,
                         REF_URL, extra, "creditWeekExhausted:" + tenantId + ":" + weekKey);
                     alerted++;
                 }
@@ -219,11 +251,25 @@ public class CreditAlertScheduler {
                     Map<String, Object> extra = new LinkedHashMap<>();
                     extra.put("tankBalance", s.tankBalance());
                     extra.put("threshold", TANK_LOW_THRESHOLD);
+                    extra.put("walletFallback", fallback);
                     walletAlertService.publishCreditAlert(tenantId, "CREDIT_TANK_LOW",
                         "AI 加油包余额将罄",
-                        "加油包余额仅剩 " + s.tankBalance() + " 积分，用完后积分模式下的对话将被暂时拦截，"
-                            + "请及时补充加油包或切换为钱包按量计费。",
+                        "加油包余额仅剩 " + s.tankBalance() + " 积分，" + afterUse
+                            + "请及时补充加油包。",
                         REF_URL, extra, "creditTankLow:" + tenantId + ":" + monthKey);
+                    alerted++;
+                }
+                // 两层都空（Q10）：即将停用——每周一条
+                if (s.weeklyRemaining() <= 0 && s.tankBalance() <= 0) {
+                    Map<String, Object> extra = new LinkedHashMap<>();
+                    extra.put("weeklyCap", s.weeklyCap());
+                    extra.put("walletFallback", fallback);
+                    walletAlertService.publishCreditAlert(tenantId, "CREDIT_BOTH_ZERO",
+                        "AI 额度即将停用",
+                        "套餐周池与加油包都用完了。" + (fallback
+                            ? "余额兜底已开启：接下来的对话会扣钱包余额，余额不足时会暂停。"
+                            : "余额兜底未开启：接下来的对话会被拦截。请补充加油包 / 续订套餐，或到账户页开启余额兜底。"),
+                        REF_URL, extra, "creditBothZero:" + tenantId + ":" + weekKey);
                     alerted++;
                 }
             } catch (Exception e) {

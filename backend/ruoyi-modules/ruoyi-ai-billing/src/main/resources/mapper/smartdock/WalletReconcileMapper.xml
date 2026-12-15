@@ -52,6 +52,10 @@
          COALESCE 兜 NULL 快照——NULL NOT LIKE 结果为 NULL 被 FILTER 吞=真漏扣反向漏判);
          non_cny_exempt = 非本币有意免扣单独立计数(免费敞口可见, 不混入漏扣也不静默);
          金额口径 = usage.cost 四舍五入到 4 位(与扣款同精度, 坑68), 与流水合计比对;
+         两层账本批回修(2026-12-13 多审): 钱包兜底行只落「缺口」, usage 记整笔成本, 单层金额比对
+         必然不平——这类行从本检查的金额口径整体剔除(按「挂在它上面的 usage 快照 walletFallback:true」判定),
+         存在性由检查⑤覆盖; 但「有流水、压根没有成功单据」的孤儿行必须继续计入流水合计
+         （不能用 JOIN 过滤，否则这类漏单会从本检查里消失——2026-12-13 二轮终审 P1）；
          ai_usage 无 del_flag 列(2026-10-05 核实), 不做软删过滤 -->
     <select id="selectAssistantUsageLedgerDiff" resultType="com.smartdock.domain.vo.WalletReconcileAssistantVo">
         SELECT u.tenant_id,
@@ -61,14 +65,149 @@
                                   AND ROUND(u.cost_amount, 4) &gt; 0) AS deduct_missing,
                COUNT(*) FILTER (WHERE u.wallet_ledger_id IS NULL
                                   AND u.pricing_snapshot LIKE &apos;%"reason":"currency:%&apos;) AS non_cny_exempt,
-               COALESCE(SUM(ROUND(u.cost_amount, 4)) FILTER (WHERE u.wallet_ledger_id IS NOT NULL), 0) AS usage_sum,
+               COALESCE(SUM(ROUND(u.cost_amount, 4)) FILTER (WHERE u.wallet_ledger_id IS NOT NULL
+                                  AND COALESCE(u.pricing_snapshot, '') NOT LIKE &apos;%"walletFallback":true%&apos;), 0) AS usage_sum,
                COALESCE((SELECT SUM(l.amount) FROM tenant_wallet_ledger l
                           WHERE l.del_flag = &apos;0&apos;
                             AND l.service_code = &apos;AI_ASSISTANT_CHAT&apos;
-                            AND l.tenant_id = u.tenant_id), 0) AS ledger_sum
+                            AND l.tenant_id = u.tenant_id
+                            AND NOT EXISTS (SELECT 1 FROM ai_usage u2
+                                             WHERE u2.wallet_ledger_id = l.ledger_id
+                                               AND u2.tenant_id = l.tenant_id
+                                               AND u2.caller = &apos;ASSISTANT_CHAT&apos;
+                                               AND u2.success = &apos;1&apos;
+                                               AND COALESCE(u2.pricing_snapshot, '') LIKE &apos;%"walletFallback":true%&apos;)), 0) AS ledger_sum
           FROM ai_usage u
          WHERE u.caller = &apos;ASSISTANT_CHAT&apos;
            AND u.success = &apos;1&apos;
          GROUP BY u.tenant_id
+    </select>
+
+    <!-- 检查⑤/⑥（计费运营闭环 Q4，2026-12-13）：两层账本覆盖与 request_id 卫生。
+         起点 = 两张账本最早一条「能对上 usage（req-<usageId>）」的流水；历史 NULL 行不追，
+         旧格式独立雪花号也不锚定起点（避免把对不上 usage 的旧流水当成上线时间）。 -->
+    <select id="selectRequestIdSince" resultType="java.util.Date">
+        SELECT MIN(t)
+          FROM (
+                SELECT MIN(l.create_time) AS t
+                  FROM ai_credit_ledger l
+                  JOIN ai_usage u ON l.request_id = &apos;req-&apos; || u.usage_id
+                 WHERE l.request_id IS NOT NULL
+                UNION ALL
+                SELECT MIN(l.create_time) AS t
+                  FROM tenant_wallet_ledger l
+                  JOIN ai_usage u ON l.request_id = &apos;req-&apos; || u.usage_id
+                 WHERE l.request_id IS NOT NULL AND l.del_flag = &apos;0&apos;
+               ) x
+    </select>
+
+    <!-- 检查⑤：成功 + CNY + 有成本 + 非有意免扣的调用，至少要在积分或钱包一本账里落过流水。
+         charged 先聚合后 LEFT JOIN（只扫两本账一次，避免对每条 usage 做两次 NOT EXISTS）；
+         免扣豁免必须收窄到「两层都确实没扣」的两类原因（walletDeducted:false/credits 是
+         预付层全额扣款，必须去积分账本核对，不能整类排除——2026-12-13 多审 P1 回修）；
+         非本币由 u.currency='CNY' 排除，无需再匹配 reason。 -->
+    <select id="selectCoverageMissing" resultType="com.smartdock.aibilling.domain.vo.WalletReconcileCoverageVo">
+        WITH charged AS (
+            SELECT request_id FROM ai_credit_ledger
+             WHERE request_id IS NOT NULL AND create_time &gt;= #{since}
+            UNION
+            SELECT request_id FROM tenant_wallet_ledger
+             WHERE request_id IS NOT NULL AND del_flag = &apos;0&apos; AND create_time &gt;= #{since}
+        )
+        SELECT u.tenant_id,
+               COUNT(*) AS missing_count
+          FROM ai_usage u
+          LEFT JOIN charged ch ON ch.request_id = &apos;req-&apos; || u.usage_id
+         WHERE u.success = &apos;1&apos;
+           AND u.currency = &apos;CNY&apos;
+           AND ROUND(u.cost_amount, 4) &gt; 0
+           AND u.create_time &gt;= #{since}
+           AND COALESCE(u.pricing_snapshot, &apos;&apos;) NOT LIKE &apos;%"reason":"insufficient"%&apos;
+           AND COALESCE(u.pricing_snapshot, &apos;&apos;) NOT LIKE &apos;%"reason":"fallback_off"%&apos;
+           AND ch.request_id IS NULL
+         GROUP BY u.tenant_id
+    </select>
+
+    <!-- 检查⑥：新 DEDUCT 流水缺 request_id / 同账重复 / 跨租户。
+         钱包 NULL_ID 只盯 AI 调用扣费：套餐购买/升配/加油包（AI_CREDIT_*）本来就没有请求号，
+         不能报成异常（2026-12-13 多审 P1 回修）；跨租户分支带 since 且各自 LIMIT 100
+         （旧写法把 LIMIT 挂在 UNION 外层=截断整个结果集，且跨租户只通知了积分侧租户）。 -->
+    <select id="selectRequestIdIssues" resultType="com.smartdock.aibilling.domain.vo.WalletReconcileRequestIdVo">
+        SELECT tenant_id, kind, detail, cnt
+          FROM (
+                SELECT tenant_id,
+                       'NULL_ID' AS kind,
+                       '积分 DEDUCT 流水缺 request_id' AS detail,
+                       COUNT(*) AS cnt
+                  FROM ai_credit_ledger
+                 WHERE biz_type = 'DEDUCT' AND request_id IS NULL AND create_time &gt;= #{since}
+                 GROUP BY tenant_id
+                UNION ALL
+                SELECT tenant_id,
+                       'NULL_ID',
+                       '钱包 DEDUCT 流水缺 request_id',
+                       COUNT(*)
+                  FROM tenant_wallet_ledger
+                 WHERE biz_type = 'DEDUCT' AND request_id IS NULL
+                   AND LEFT(COALESCE(service_code, ''), 10) &lt;&gt; 'AI_CREDIT_'
+                   AND del_flag = '0' AND create_time &gt;= #{since}
+                 GROUP BY tenant_id
+                UNION ALL
+                SELECT tenant_id,
+                       'DUP',
+                       '同一 request_id 在积分账本重复: ' || request_id,
+                       COUNT(*) - 1
+                  FROM ai_credit_ledger
+                 WHERE request_id IS NOT NULL AND create_time &gt;= #{since}
+                 GROUP BY tenant_id, request_id
+                HAVING COUNT(*) &gt; 1
+                UNION ALL
+                SELECT tenant_id,
+                       'DUP',
+                       '同一 request_id 在钱包账本重复: ' || request_id,
+                       COUNT(*) - 1
+                  FROM tenant_wallet_ledger
+                 WHERE request_id IS NOT NULL AND del_flag = '0' AND create_time &gt;= #{since}
+                 GROUP BY tenant_id, request_id
+                HAVING COUNT(*) &gt; 1
+                UNION ALL
+                (SELECT DISTINCT c.tenant_id,
+                       'CROSS_TENANT',
+                       'request_id ' || c.request_id || ' 跨租户: '
+                           || c.tenant_id || ' / ' || w.tenant_id,
+                       1
+                  FROM ai_credit_ledger c
+                  JOIN tenant_wallet_ledger w
+                    ON w.request_id = c.request_id AND w.del_flag = '0'
+                 WHERE c.request_id IS NOT NULL
+                   AND c.create_time &gt;= #{since}
+                   AND w.create_time &gt;= #{since}
+                   AND c.tenant_id &lt;&gt; w.tenant_id
+                 LIMIT 100)
+                UNION ALL
+                (SELECT DISTINCT l.tenant_id,
+                       'CROSS_TENANT',
+                       '同一 request_id 跨租户（积分账本）: ' || l.request_id,
+                       1
+                  FROM ai_credit_ledger l
+                 WHERE l.request_id IS NOT NULL AND l.create_time &gt;= #{since}
+                   AND EXISTS (SELECT 1 FROM ai_credit_ledger l2
+                                WHERE l2.request_id = l.request_id
+                                  AND l2.tenant_id &lt;&gt; l.tenant_id
+                                  AND l2.create_time &gt;= #{since})
+                 LIMIT 100)
+                UNION ALL
+                (SELECT DISTINCT l.tenant_id,
+                       'CROSS_TENANT',
+                       '同一 request_id 跨租户（钱包账本）: ' || l.request_id,
+                       1
+                  FROM tenant_wallet_ledger l
+                 WHERE l.request_id IS NOT NULL AND l.del_flag = '0' AND l.create_time &gt;= #{since}
+                   AND EXISTS (SELECT 1 FROM tenant_wallet_ledger l2
+                                WHERE l2.request_id = l.request_id AND l2.del_flag = '0'
+                                  AND l2.tenant_id &lt;&gt; l.tenant_id
+                                  AND l2.create_time &gt;= #{since})
+                 LIMIT 100)
+               ) x
     </select>
 </mapper>

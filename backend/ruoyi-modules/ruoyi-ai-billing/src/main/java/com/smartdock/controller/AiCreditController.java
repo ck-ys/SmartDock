@@ -3,6 +3,7 @@ package com.smartdock.controller;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
+import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
@@ -12,6 +13,8 @@ import com.smartdock.domain.AiCreditLedger;
 import com.smartdock.domain.AiCreditPlan;
 import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.domain.bo.AiCreditPlanBo;
+import com.smartdock.aibilling.domain.vo.AiOverviewMetricsVo;
+import com.smartdock.aibilling.service.BillingMetricsService;
 import com.smartdock.service.IAiCreditService;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,12 +27,13 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * AI 积分套餐 Controller（五需求批 R5，2026-10-13）。
  *
- * <p>管理端（aicredit:*）：档位列表/订阅/加油包/流水对账——作用于当前登录租户；
- * 用户端（smartdock:assistant:use）：助手输入框积分 pill 的余额快照与近十条消耗，
+ * <p>管理端：套餐页用 aicredit:*，账户总览的本周指标与钱包兜底开关用 smartdock:wallet:*；
+ * 均作用于当前登录租户。用户端（smartdock:assistant:use）：助手输入框积分 pill 的余额快照与近十条消耗，
  * 只回积分语言不回金额（产品口径：积分，1 积分=1 分钱）。</p>
  *
  * @author smartdock
@@ -41,6 +45,17 @@ import java.util.Map;
 public class AiCreditController extends BaseController {
 
     private final IAiCreditService creditService;
+    private final BillingMetricsService metricsService;
+
+    /**
+     * 账户总览四张本周卡（计费运营闭环 Q2）：套餐消耗 / 钱包兜底 / 充值 / 调用。
+     * 口径=自然周（周一 00:00 GMT+8），与套餐滚动 7 天不同；前端卡片标注「自然周」。
+     */
+    @SaCheckPermission("smartdock:wallet:list")
+    @GetMapping("/overview-metrics")
+    public R<AiOverviewMetricsVo> overviewMetrics() {
+        return R.ok(metricsService.overview(LoginHelper.getTenantId()));
+    }
 
     /**
      * 档位列表 + 当前租户订阅/用量概览（管理页首屏一次拿全）。
@@ -55,7 +70,7 @@ public class AiCreditController extends BaseController {
         boolean superAdmin = LoginHelper.isSuperAdmin();
         List<AiCreditPlan> plans = superAdmin ? creditService.plansAll() : creditService.plans();
         IAiCreditService.CreditSummary summary = creditService.summary(tenantId);
-        java.util.Optional<AiCreditSubscription> active = creditService.activeSubscription(tenantId);
+        Optional<AiCreditSubscription> active = creditService.activeSubscription(tenantId);
         data.put("plans", plans);
         data.put("summary", summary);
         data.put("activeSubscription", active.orElse(null));
@@ -70,7 +85,8 @@ public class AiCreditController extends BaseController {
 
     /**
      * 订阅/续订某档位（旧生效行翻 0）。业务批8 Q4：默认从租户钱包扣款（余额不足 409 人话）；
-     * grant=true 赠送开通不扣钱，仅超级管理员可用。订阅成功自动切积分消费。
+     * grant=true 赠送开通不扣钱，仅超级管理员可用。订阅生效即进入积分态（按有无生效订阅推导，
+     * 两层账本并存后不再二选一改写 consume_mode）。
      */
     @SaCheckPermission("smartdock:aicredit:subscribe")
     @Log(title = "AI积分-订阅档位", businessType = BusinessType.INSERT)
@@ -137,7 +153,7 @@ public class AiCreditController extends BaseController {
     @PostMapping("/wallet-fallback")
     public R<Void> setWalletFallback(@RequestParam boolean enabled) {
         if (enabled && LoginHelper.isSuperAdmin()) {
-            throw new org.dromara.common.core.exception.ServiceException(
+            throw new ServiceException(
                 "平台超级管理员只能强制关闭余额兜底，不能替租户开启；请用租户管理员账号开启。", 403);
         }
         creditService.setWalletFallback(LoginHelper.getTenantId(), enabled, LoginHelper.getUserId());
@@ -167,7 +183,7 @@ public class AiCreditController extends BaseController {
     /** grant=true 只放超级管理员（赠送=免费开通，租户管理员自赠=资损） */
     private void requireSuperAdminForGrant(boolean grant, String action) {
         if (grant && !LoginHelper.isSuperAdmin()) {
-            throw new org.dromara.common.core.exception.ServiceException(
+            throw new ServiceException(
                 action + "仅超级管理员可用，租户管理员请走正常购买（扣租户钱包）。", 403);
         }
     }

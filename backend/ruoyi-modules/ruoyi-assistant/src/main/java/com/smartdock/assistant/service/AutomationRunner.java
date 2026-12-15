@@ -62,11 +62,13 @@ public class AutomationRunner {
     /** 批 8B 红桥：租户助手配置（开关/日预算）经语义化桥面取用 */
     private final TenantConfigGateway tenantConfig;
     /** E-13（2026-11-06）：对话侧四道闸对无人值守同样生效——暂停用户 / 日预算 / 准入 / 回合上限 */
-    private final com.smartdock.assistant.service.AssistantUserQuotaService quotaService;
+    private final AssistantUserQuotaService quotaService;
     private final AssistantDailyQuota dailyQuota;
     private final AssistantAdmissionGate admissionGate;
     private final AutomationNotifier notifier;
     private final AutomationFailurePolicy failurePolicy;
+    /** 计费批 Q8：自动化子预算（周 / 单次，按积分） */
+    private final AutomationBudgetGuard budgetGuard;
     private final ISysUserService userService;
     private final ISysPermissionService permissionService;
     private final Executor executor;
@@ -77,11 +79,12 @@ public class AutomationRunner {
                             MessageWriteService messageWriteService,
                             ReadOnlyAgentGateway agentGateway,
                             TenantConfigGateway tenantConfig,
-                            com.smartdock.assistant.service.AssistantUserQuotaService quotaService,
+                            AssistantUserQuotaService quotaService,
                             AssistantDailyQuota dailyQuota,
                             AssistantAdmissionGate admissionGate,
                             AutomationNotifier notifier,
                             AutomationFailurePolicy failurePolicy,
+                            AutomationBudgetGuard budgetGuard,
                             ISysUserService userService,
                             ISysPermissionService permissionService,
                             @Qualifier("automationExecutor") Executor executor) {
@@ -96,6 +99,7 @@ public class AutomationRunner {
         this.admissionGate = admissionGate;
         this.notifier = notifier;
         this.failurePolicy = failurePolicy;
+        this.budgetGuard = budgetGuard;
         this.userService = userService;
         this.permissionService = permissionService;
         this.executor = executor;
@@ -108,6 +112,17 @@ public class AutomationRunner {
      *         不计入连续失败次数，否则会被挤到自动停用）
      */
     public boolean submit(String tenantId, Long runId) {
+        return submit(tenantId, runId, true);
+    }
+
+    /**
+     * 提交到自动化线程池（带队列满处理方式）。
+     *
+     * @param failOnQueueFull true=队列满按运行失败收口并通知（扫描器 / 手动运行）；
+     *                        false=调用方自己处理队列满（审批通过：退回待审批，不落 FAILED、
+     *                        不发失败通知——计费运营闭环 Q3，2026-12-13）
+     */
+    public boolean submit(String tenantId, Long runId, boolean failOnQueueFull) {
         try {
             executor.execute(() -> {
                 try {
@@ -124,7 +139,9 @@ public class AutomationRunner {
             return true;
         } catch (RejectedExecutionException e) {
             log.warn("[Automation] 执行队列已满 run={}", runId);
-            fail(tenantId, runId, null, "系统繁忙：自动化排队已满，请稍后手动重跑", false);
+            if (failOnQueueFull) {
+                fail(tenantId, runId, null, "系统繁忙：自动化排队已满，请稍后手动重跑", false);
+            }
             return false;
         }
     }
@@ -158,11 +175,32 @@ public class AutomationRunner {
             return;
         }
 
+        // 计费批 Q8=1：子预算闸。超预算且指定了审批人 → 转人工（PENDING_APPROVAL，不发车）；
+        // 没指定审批人 → 按预算直接拦（不计连续失败：预算配置问题，不是自动化本身坏了）。
+        // 审批通过的那次（approved_by 非空）跳过本闸跑一次——审批人已经为这笔超标买单。
+        if (run.getApprovedBy() == null) {
+            AutomationBudgetGuard.State budget = budgetGuard.state(tenantId, automation);
+            if (budget.overBudget()) {
+                String reason = budget.reasonText();
+                if (automation.getApproverUserId() != null) {
+                    if (runMapper.markPendingApproval(tenantId, runId, truncate(reason, 900)) > 0) {
+                        automationMapper.markRun(tenantId, automation.getId(), "PENDING_APPROVAL", runId, now());
+                        notifier.approvalRequested(automation, runId, reason);
+                        log.info("[Automation] 超预算转审批 automation={} run={}", automation.getId(), runId);
+                    }
+                } else {
+                    fail(tenantId, runId, null,
+                        reason + "未指定审批人，按预算拦截；可调高预算或指定审批人后再跑。", false);
+                }
+                return;
+            }
+        }
+
         // E-13（2026-11-06）：与对话侧同口径的四道闸——回合计数 → 日预算 → 准入。
         // 此前自动化只查租户开关，用户被暂停/预算用完/准入不过都照常扣费（14 条缺陷里唯一的钱相关 P1）。
         // 被后置闸拒绝时退回合（与 AssistantRuntimeContextResolver 的补偿口径一致）；
         // 模型调用本身失败不退——那一次确实跑过了（同对话侧"跑完即算"）。
-        com.smartdock.assistant.service.AssistantUserQuotaService.BillingAwareLimits limits = null;
+        AssistantUserQuotaService.BillingAwareLimits limits = null;
         try {
             limits = quotaService.billingAwareLimits(tenantId, automation.getUserId());
             if (!limits.creditsMode() || limits.roundLimit() <= 0) {
@@ -175,7 +213,8 @@ public class AutomationRunner {
                 quotaService.assertPersonalCredits(tenantId, automation.getUserId(), "自动化进门");
             }
             try {
-                if (!limits.creditsMode()) {
+                // 订阅 + 余额兜底时自动化也会扣钱包，日预算闸不能跳（见 dailyBudgetApplies）
+                if (AssistantUserQuotaService.dailyBudgetApplies(limits)) {
                     dailyQuota.checkBudget(tenantId, tenantConfig.dailyBudget(tenantId));
                 }
                 admissionGate.admit(tenantId, automation.getUserId());

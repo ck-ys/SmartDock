@@ -3,6 +3,8 @@ package com.smartdock.service.support;
 import com.baomidou.lock.annotation.Lock4j;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.smartdock.aibilling.domain.vo.WalletReconcileCoverageVo;
+import com.smartdock.aibilling.domain.vo.WalletReconcileRequestIdVo;
 import com.smartdock.config.WalletReconcileProperties;
 import com.smartdock.domain.vo.WalletReconcileAssistantVo;
 import com.smartdock.domain.vo.WalletReconcileChainBreakVo;
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,13 +27,15 @@ import java.util.Set;
 /**
  * 钱包对账巡检(批C 2026-09-24 上线, 拍板 Q2:A <b>只报警不动账</b>; 批1 2026-09-25 基线配置化)。
  *
- * <p>每晚 02:30(错开 09:00 低余额扫描)执行三项只读检查:</p>
+ * <p>每晚 02:30(错开 09:00 低余额扫描)执行六项只读检查:</p>
  * <ol>
  *   <li>逐钱包 余额 vs 流水净额(Σ IN - Σ OUT)——余额被绕过流水改动会在此暴露;</li>
  *   <li>流水链连续性(同钱包按 ledger_id 排序, 本笔 balance_before ≠ 前笔 balance_after);</li>
  *   <li>DEDUCT 空 biz_id 计数——biz_id 接线修复前的历史存量监控, 计数漂移即新异常;</li>
  *   <li>助手会话计费对账(批D D1-⑤ 检查④)——ASSISTANT_CHAT 成功单 vs AI_ASSISTANT_CHAT 流水,
- *       漏扣(无流水且无免扣标记)或金额不平即告警。</li>
+ *       漏扣(无流水且无免扣标记)或金额不平即告警;</li>
+ *   <li>两层覆盖(计费运营闭环 Q4)——成功 CNY 有成本调用至少要在积分或钱包一本账落过流水;</li>
+ *   <li>request_id 卫生(Q4)——新 DEDUCT 缺号 / 同账重复 / 跨租户。</li>
  * </ol>
  *
  * <p><b>基线环境化(批1)</b>: 三项白名单从代码常量改为 {@link WalletReconcileProperties} 配置注入——
@@ -48,7 +53,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class WalletReconcileJob {
 
-    /** 对账 Mapper(三项检查只读 SQL) */
+    /** 对账 Mapper(六项检查只读 SQL) */
     private final WalletReconcileMapper reconcileMapper;
     /** 钱包告警服务(事务内发布对账告警) */
     private final WalletAlertService walletAlertService;
@@ -74,9 +79,27 @@ public class WalletReconcileJob {
                 filterNewDeductNulls(reconcileMapper.selectDeductNullByTenant(), deductBaseline);
             List<WalletReconcileAssistantVo> assistantDiffs =
                 filterNewAssistantDiffs(reconcileMapper.selectAssistantUsageLedgerDiff());
+            // 计费运营闭环 Q4：两层覆盖 + request_id 卫生（只查两层账本起点之后的新数据）。
+            // 单独兜异常：旧库未迁移/新 SQL 失败不应让余额、链断裂等既有告警一起哑掉。
+            List<WalletReconcileCoverageVo> coverageDiffs = List.of();
+            List<WalletReconcileRequestIdVo> idIssues = List.of();
+            String requestIdCheckNote;
+            try {
+                Date requestIdSince = reconcileMapper.selectRequestIdSince();
+                if (requestIdSince == null) {
+                    requestIdCheckNote = "跳过（尚无带 request_id 且能对上用量单据的流水）";
+                } else {
+                    coverageDiffs = filterCoverage(reconcileMapper.selectCoverageMissing(requestIdSince));
+                    idIssues = filterRequestIdIssues(reconcileMapper.selectRequestIdIssues(requestIdSince));
+                    requestIdCheckNote = "通过";
+                }
+            } catch (Exception e) {
+                requestIdCheckNote = "不可用（见错误日志）";
+                log.error("[WalletReconcile] 两层覆盖/request_id 检查不可用，其它对账照常", e);
+            }
             if (newBalanceDiffs.isEmpty() && newBreaks.isEmpty() && newDeductNulls.isEmpty()
-                && assistantDiffs.isEmpty()) {
-                log.info("[WalletReconcile] 对账通过: 余额净额一致/链连续/DEDUCT空biz_id与基线一致");
+                && assistantDiffs.isEmpty() && coverageDiffs.isEmpty() && idIssues.isEmpty()) {
+                log.info("[WalletReconcile] 对账通过: 余额净额一致/链连续/DEDUCT空biz_id与基线一致/两层覆盖与 request_id 卫生: {}", requestIdCheckNote);
                 return;
             }
             // 按租户聚合差异明细与计数, 一租户一条告警(extra 计数同桶, 不掺别租户)
@@ -85,6 +108,8 @@ public class WalletReconcileJob {
             Map<String, Integer> tenantChainBreaks = new LinkedHashMap<>();
             Map<String, Integer> tenantDeductNulls = new LinkedHashMap<>();
             Map<String, Integer> tenantAssistantDiffs = new LinkedHashMap<>();
+            Map<String, Integer> tenantCoverageDiffs = new LinkedHashMap<>();
+            Map<String, Integer> tenantIdIssues = new LinkedHashMap<>();
             for (WalletReconcileNetVo row : newBalanceDiffs) {
                 BigDecimal diff = row.getBalanceAmount().subtract(row.getLedgerNet());
                 // 2026-10-30 题4：金额走人话格式化（10.0000 → 10.00；分以下差额保留位数，别报「差 0.00」）
@@ -110,15 +135,27 @@ public class WalletReconcileJob {
                     row.getNonCnyExempt() == null ? 0 : row.getNonCnyExempt(),
                     HumanText.money(row.getUsageSum()), HumanText.money(row.getLedgerSum())));
             }
+            for (WalletReconcileCoverageVo row : coverageDiffs) {
+                addFinding(tenantFindings, tenantCoverageDiffs, row.getTenantId(), String.format(
+                    "两层覆盖缺口：%d 笔成功调用在积分与钱包两本账都找不到流水（可能两边都没扣）",
+                    row.getMissingCount()));
+            }
+            for (WalletReconcileRequestIdVo row : idIssues) {
+                addFinding(tenantFindings, tenantIdIssues, row.getTenantId(),
+                    row.getDetail() + "：" + row.getCnt() + " 条");
+            }
             tenantFindings.keySet().forEach(tenantId -> walletAlertService.publishReconcileAlert(
                 tenantId, "钱包对账发现新差异",
                 "巡检发现以下白名单外差异(只报警不动账, 请核查):\n" + String.join("\n", tenantFindings.get(tenantId)),
                 Map.of("balanceDiffs", tenantBalanceDiffs.getOrDefault(tenantId, 0),
                     "chainBreaks", tenantChainBreaks.getOrDefault(tenantId, 0),
                     "deductNullTenants", tenantDeductNulls.getOrDefault(tenantId, 0),
-                    "assistantDiffs", tenantAssistantDiffs.getOrDefault(tenantId, 0))));
-            log.warn("[WalletReconcile] 对账发现白名单外差异: 余额差额钱包 {} 个/链断裂 {} 笔/DEDUCT空biz_id租户 {} 个/助手计费不平 {} 个, 已告警",
-                newBalanceDiffs.size(), newBreaks.size(), newDeductNulls.size(), assistantDiffs.size());
+                    "assistantDiffs", tenantAssistantDiffs.getOrDefault(tenantId, 0),
+                    "coverageDiffs", tenantCoverageDiffs.getOrDefault(tenantId, 0),
+                    "requestIdIssues", tenantIdIssues.getOrDefault(tenantId, 0))));
+            log.warn("[WalletReconcile] 对账发现白名单外差异: 余额差额钱包 {} 个/链断裂 {} 笔/DEDUCT空biz_id租户 {} 个/助手计费不平 {} 个/两层覆盖缺口 {} 个/request_id 异常 {} 条, 已告警",
+                newBalanceDiffs.size(), newBreaks.size(), newDeductNulls.size(), assistantDiffs.size(),
+                coverageDiffs.size(), idIssues.size());
         } catch (Exception e) {
             log.error("[WalletReconcile] 对账巡检执行失败", e);
         }
@@ -194,6 +231,26 @@ public class WalletReconcileJob {
             }
         }
         return findings;
+    }
+
+    /** Q4 检查⑤：SQL 已按 GROUP BY 出缺口租户；空/0 防御性过滤，保证 0 不告警。 */
+    static List<WalletReconcileCoverageVo> filterCoverage(List<WalletReconcileCoverageVo> rows) {
+        if (rows == null) {
+            return List.of();
+        }
+        return rows.stream()
+            .filter(row -> row.getMissingCount() != null && row.getMissingCount() > 0)
+            .toList();
+    }
+
+    /** Q4 检查⑥：null/0 防御性过滤；每条正数异常都要进告警正文。 */
+    static List<WalletReconcileRequestIdVo> filterRequestIdIssues(List<WalletReconcileRequestIdVo> rows) {
+        if (rows == null) {
+            return List.of();
+        }
+        return rows.stream()
+            .filter(row -> row.getCnt() != null && row.getCnt() > 0)
+            .toList();
     }
 
     private static void addFinding(Map<String, List<String>> tenantFindings, Map<String, Integer> counter,

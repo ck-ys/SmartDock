@@ -193,6 +193,9 @@ public class AiCreditServiceImpl implements IAiCreditService {
         if (credits <= 0 || tenantId == null) {
             return CreditDeduction.none(0);
         }
+        // 两层账本批 dspro P1-1：同租户结算串行化——余量读取与 DEDUCT 插入是
+        // check-then-act，并发窗口会各自全额扣成功（账本随后显示已超上限）
+        ledgerMapper.lockTenantCredit(tenantId);
         CreditSummary s = summary(tenantId);
         if (!s.subscribed()) {
             // 六审回修（dspro P0-1/k3 P1-2）：闸时订阅、落账时已失效/被退订——usage 单据按
@@ -253,6 +256,10 @@ public class AiCreditServiceImpl implements IAiCreditService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AiCreditSubscription subscribe(String tenantId, String planCode, Long operatorId, boolean grant) {
+        // 同租户订阅/升配/结算共用一把锁（2026-12-13 多审 P1 回修）：订阅也是
+        // 「翻旧 active → 插新 → 扣款」的 check-then-act，不拿锁会与 changePlan 交错，
+        // 出现两份套餐都付钱、后提交者把对方刚生效的套餐翻掉。
+        ledgerMapper.lockTenantCredit(tenantId);
         AiCreditPlan plan = requirePlan(planCode, "SUBSCRIBE");
         // 三审回修（m3 P0/dspro P1-1/glm53 P2 三席合议）：旧 active 行批量翻 0（UPDATE 而非
         // selectOne+updateById——双 active 残留时 selectOne 抛 TooManyResults 使订阅永久 500）；
@@ -302,6 +309,9 @@ public class AiCreditServiceImpl implements IAiCreditService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AiCreditSubscription changePlan(String tenantId, String newPlanCode, Long operatorId, boolean grant) {
+        // 同租户升配串行化：读当前订阅 → 翻旧 → 插新 → 扣差价是 check-then-act，
+        // 两个管理员并发升级会各扣一次差价、后提交者覆盖前者。与结算共用同一把租户锁。
+        ledgerMapper.lockTenantCredit(tenantId);
         AiCreditSubscription current = activeSubscription(tenantId)
             .orElseThrow(() -> new ServiceException("当前没有生效的套餐，请先订阅；降配/新购请走订阅入口。", 409));
         AiCreditPlan newPlan = requirePlan(newPlanCode, "SUBSCRIBE");
@@ -309,10 +319,15 @@ public class AiCreditServiceImpl implements IAiCreditService {
         BigDecimal oldPrice = oldPlan == null || oldPlan.getPriceYuan() == null
             ? BigDecimal.ZERO : oldPlan.getPriceYuan();
         BigDecimal newPrice = newPlan.getPriceYuan() == null ? BigDecimal.ZERO : newPlan.getPriceYuan();
-        if (newPrice.compareTo(oldPrice) < 0) {
-            throw new ServiceException("降配不能即时生效：当前周期（到期 "
-                + new java.text.SimpleDateFormat("yyyy-MM-dd").format(current.getEndTime())
-                + "）继续用原套餐，到期后重新选择低档即可。已购套餐不按比例退款。", 409);
+        // OCR 回修：同套餐 / 同价 / 降配都不是「升配」。周池按订阅开始时刻滚动 7 天，
+        // 同套餐调用会把 start_time 改成 now = 免费重置本周额度；必须在入口拒绝。
+        if (newPlan.getPlanCode().equals(current.getPlanCode())) {
+            throw new ServiceException("当前已在该套餐，无需升配；续订请走订阅入口（按完整周期收费）。", 409);
+        }
+        if (newPrice.compareTo(oldPrice) <= 0) {
+            throw new ServiceException("只能升配到更高档：目标套餐价格需高于当前套餐（同价不算升配）。"
+                + "当前周期（到期 " + new java.text.SimpleDateFormat("yyyy-MM-dd").format(current.getEndTime())
+                + "）继续用原套餐，到期后重新选择；已购套餐不按比例退款。", 409);
         }
         Date now = new Date();
         long totalMs = Math.max(1L, current.getEndTime().getTime() - current.getStartTime().getTime());
@@ -804,6 +819,9 @@ public class AiCreditServiceImpl implements IAiCreditService {
         if (enabled && !walletFallbackGloballyEnabled()) {
             throw new ServiceException("平台已全局关闭余额兜底，暂时不能开启；请联系平台管理员。", 409);
         }
+        // 读旧值→写新值→写审计是一条 check-then-act；与结算共用租户锁，防两个管理员并发切换
+        // 产生重复/丢失审计（2026-12-13 多审 P2 回修）。
+        ledgerMapper.lockTenantCredit(tenantId);
         boolean old = billingModeMapper.selectWalletFallbackEnabled(tenantId);
         if (old == enabled) {
             // 幂等：重复点击不写重复审计（板上验收：重复点击只生效一次）

@@ -240,7 +240,11 @@ public class TenantWalletService {
      */
     @Transactional(rollbackFor = Exception.class)
     public TenantWalletVo initMainWallet(String tenantId) {
-        TenantWallet wallet = getOrCreateMainWallet(tenantId);
+        // dsflash P1 回修：租户管理员可传任意 tenantId 跨租户建钱包/读余额——
+        // 与充值/扣减同口径收窄（超管可指定，非超管只认登录租户），再按归属校验 fail-closed
+        String resolved = scopeTenantId(tenantId);
+        assertTenantScope(resolved);
+        TenantWallet wallet = getOrCreateMainWallet(resolved);
         TenantWalletVo vo = MapstructUtils.convert(wallet, TenantWalletVo.class);
         fillAvailable(vo);
         return vo;

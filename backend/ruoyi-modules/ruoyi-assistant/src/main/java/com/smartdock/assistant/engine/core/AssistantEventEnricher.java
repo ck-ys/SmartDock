@@ -5,6 +5,7 @@ import com.smartdock.assistant.domain.model.AssistantAction;
 import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.assistant.engine.persist.AssistantRunRecorder;
 import com.smartdock.assistant.service.AssistantActionService;
+import com.smartdock.assistant.service.AssistantCostLedger;
 import io.agentscope.core.agui.adapter.strategy.AguiEventEnricher;
 import io.agentscope.core.agui.event.AguiEvent;
 import io.agentscope.core.agui.event.AguiEventType;
@@ -52,7 +53,7 @@ public class AssistantEventEnricher implements AguiEventEnricher {
     private final AssistantReasoningGate gate;
     private final AssistantRunRecorder recorder;
     /** 回合成本累加器(批E E4): RUN_FINISHED 前取走, 发 cost_meta CUSTOM 帧给前端角标 */
-    private final com.smartdock.assistant.service.AssistantCostLedger costLedger;
+    private final AssistantCostLedger costLedger;
     /** 计划卡信号仓(二站③ AU-51): submit_plan 工具落计划, 本件取走转发 plan CUSTOM 帧 */
     private final AssistantPlanSignal planSignal;
     /** TODO 清单信号仓(ZCode 对齐 Q2, 批A): todo_write 工具落清单, 本件取走转发 todo CUSTOM 帧 */
@@ -216,11 +217,23 @@ public class AssistantEventEnricher implements AguiEventEnricher {
         // （前端气泡角标「本次 ¥x.xxxx · N tokens」，后端元值——前端禁自算价格）
         if (costLedger != null && context != null && context.getRunId() != null
             && events.stream().anyMatch(e -> e.getType() == AguiEventType.RUN_FINISHED)) {
-            com.smartdock.assistant.service.AssistantCostLedger.Cost cost = costLedger.take(context.getRunId());
-            if (cost != null) {
-                java.util.Map<String, Object> value = java.util.Map.of(
-                    "yuan", cost.yuan(),
-                    "tokens", cost.tokens());
+            AssistantCostLedger.Cost cost = costLedger.take(context.getRunId());
+            // 计费批 Q5：两层明细（来源 / 套餐积分 / 钱包金额）随 cost_meta 一起下发
+            AssistantCostLedger.Layer layer =
+                costLedger.takeLayers(context.getRunId());
+            if (cost != null || layer != null) {
+                java.util.Map<String, Object> value = new LinkedHashMap<>();
+                value.put("yuan", cost == null ? java.math.BigDecimal.ZERO : cost.yuan());
+                value.put("tokens", cost == null ? 0L : cost.tokens());
+                long credits = layer == null ? 0 : layer.credits();
+                java.math.BigDecimal wallet = layer == null ? null : layer.walletYuan();
+                value.put("credits", credits);
+                if (wallet != null) {
+                    value.put("walletYuan", wallet);
+                }
+                value.put("source", credits > 0 && wallet != null ? "PREPAID+WALLET"
+                    : credits > 0 ? "PREPAID"
+                    : wallet != null ? "WALLET" : "NONE");
                 out = new java.util.ArrayList<>(out);
                 out.add(0, new AguiEvent.Custom(context.getThreadId(), context.getRunId(),
                     "cost_meta", value));
@@ -234,7 +247,7 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             && events.stream().anyMatch(e -> e.getType() == AguiEventType.RUN_FINISHED)) {
             AssistantMemoryTurnLedger.TurnMemory mem = memoryTurnLedger.take(context.getThreadId());
             if (mem != null) {
-                java.util.Map<String, Object> value = new java.util.LinkedHashMap<>();
+                java.util.Map<String, Object> value = new LinkedHashMap<>();
                 if (mem.injected() != null) {
                     value.put("injectedCount", mem.injected().count());
                     value.put("injectedChars", mem.injected().chars());
@@ -376,7 +389,7 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             return null;
         }
         try {
-            java.util.Map<String, Object> flat = new java.util.LinkedHashMap<>();
+            java.util.Map<String, Object> flat = new LinkedHashMap<>();
             Object ti = md.get("toolInput");
             if (ti instanceof java.util.Map<?, ?> m) {
                 for (java.util.Map.Entry<?, ?> en : m.entrySet()) {
