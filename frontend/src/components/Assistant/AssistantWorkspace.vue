@@ -12,15 +12,62 @@
       :aria-hidden="isMobile && !sideOpen ? 'true' : undefined"
       :inert="(isMobile && !sideOpen) || undefined"
     >
-      <!-- 批3.6：agent 壳左栏 = 新任务 + 搜索；会话与导航都在下面 .side-body 里，会话页走下面旧分支，一行不变。
-           平台转向 Q12（2026-12-14，板图 mock-home）：.side-body 自上而下 = 会话（默认最近 3 条）→
-           能力 / 业务 / 扩展 / 管理四组（AgentSideNav）。原「自动化 / 设置」两颗按钮并入「能力」「管理」组。 -->
+      <!-- 批3.6：agent 壳左栏 = 新任务 + 导航 + 搜索；会话页走下面旧分支，一行不变。
+           2026-12-15 左栏按 ZCode 极简重做：业务与后台管理入口回企业后台，左栏只留智能体自己的导航。 -->
       <template v-if="variant === 'agent'">
         <div class="ag-side-hd">
           <button class="ag-new" type="button" @click="onNewSession"><IconSpan name="plus" :size="14" /> 新任务</button>
           <button class="side-close" type="button" aria-label="关闭会话列表" @click="sideOpen = false"><IconSpan name="x" /></button>
         </div>
-        <el-input v-model="kw" class="ag-side-search" placeholder="搜索会话标题" aria-label="搜索会话标题" clearable :prefix-icon="SearchIcon" />
+        <AgentSideNav @navigate="sideOpen = false" />
+        <!-- Q9-A（照 ZCode）：任务列表头（14px/500 + 搜索/筛选图标） -->
+        <div class="ag-list-hd">
+          <span class="ag-list-title">任务列表</span>
+          <span class="sp" />
+          <button
+            type="button"
+            class="ag-list-ic"
+            :class="{ on: taskSearchOpen }"
+            title="搜索任务"
+            aria-label="搜索任务"
+            :aria-expanded="taskSearchOpen"
+            @click="taskSearchOpen = !taskSearchOpen"
+          >
+            <IconSpan name="search" :size="14" />
+          </button>
+          <div ref="filterWrapEl" class="ag-filter-wrap">
+            <button
+              type="button"
+              class="ag-list-ic"
+              :class="{ on: taskFilterOpen || taskFilter !== 'recent' }"
+              title="筛选视图"
+              aria-label="筛选视图"
+              aria-haspopup="menu"
+              :aria-expanded="taskFilterOpen"
+              @click.stop="taskFilterOpen = !taskFilterOpen"
+            >
+              <IconSpan name="filter" :size="14" />
+            </button>
+            <div v-if="taskFilterOpen" class="ag-filter-menu" role="menu" aria-label="任务视图" @click.stop>
+              <button
+                v-for="v in TASK_VIEWS"
+                :key="v.key"
+                type="button"
+                class="ag-filter-it"
+                :class="{ on: taskFilter === v.key }"
+                role="menuitemradio"
+                :aria-checked="taskFilter === v.key"
+                @click="pickTaskView(v.key)"
+              >
+                <span>{{ v.label }}</span>
+                <IconSpan v-if="taskFilter === v.key" name="check" :size="12" />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div v-if="taskSearchOpen" class="ag-search-row">
+          <el-input v-model="kw" class="ag-side-search" placeholder="搜索会话标题" aria-label="搜索会话标题" clearable :prefix-icon="SearchIcon" />
+        </div>
       </template>
 
       <template v-else>
@@ -39,42 +86,37 @@
         <!-- 工作台空态（ZCode 口径）：一枚线性图标 + 一句说明，不用 Element 默认 3D 纸盒；
              会话页（variant=session）仍走原 el-empty，双宿主互不影响 -->
         <div
-          v-if="variant === 'agent' && !loading && grouped.length === 0 && archived.length === 0"
+          v-if="variant === 'agent' && !loading && displayGroups.length === 0 && displayArchived.length === 0"
           class="ag-side-empty"
         >
           <IconSpan name="message" :size="18" />
-          <p>{{ kw.trim() ? `没有匹配「${kw.trim()}」的会话` : '还没有会话——点上面「新任务」开始' }}</p>
+          <p>{{ kw.trim() ? `没有匹配「${kw.trim()}」的会话` : taskFilter === 'archived' ? '还没有已归档的任务' : taskFilter === 'pinned' ? '还没有置顶任务' : taskFilter === 'running' ? '当前没有进行中的任务' : '还没有会话——点上面「新任务」开始' }}</p>
         </div>
         <el-empty
-          v-else-if="!loading && grouped.length === 0 && archived.length === 0"
+          v-else-if="!loading && displayGroups.length === 0 && displayArchived.length === 0"
           :description="kw.trim() ? `没有匹配「${kw.trim()}」的会话` : '还没有会话——点「新会话」开始'"
           :image-size="64"
         />
-        <!-- 平台转向 Q5（2026-12-14）：agent 壳的会话默认只列最近 3 条、不分今天昨天（板图 mock-home 的「会话」一组）；
-             点「全部会话」才展开成下面的分组全量。搜索时直接按全量匹配走（compactSessions 已含「有关键字就不收起」）。
-             只有确实还有没列出来的会话才给「全部会话」这半句，三条以内不摆一个点了没反应的开关。 -->
-        <button
-          v-if="variant === 'agent' && grouped.length > 0"
-          type="button"
-          class="sess-toggle"
-          :aria-expanded="compactSessions ? 'false' : 'true'"
-          :title="compactSessions ? `展开全部会话（还有 ${hiddenSessionCount} 条没列出）` : '收起，只看最近几条'"
-          @click="toggleSessionsCompact"
-        >
-          <span>会话</span>
-          <span class="g-badge">{{ convTotal || realCount }}</span>
-          <template v-if="compactSessions ? hiddenSessionCount > 0 : true">
-            <span class="sess-act">{{ compactSessions ? '全部会话' : '收起' }}</span>
-            <IconSpan :name="compactSessions ? 'chevron-down' : 'chevron-up'" :size="12" />
-          </template>
-        </button>
-        <!-- R4 二改(2026-10-10)：分组头带计数徽标（置顶组配 pin 图标）；「更早」收成折叠条
-             （长列表不淹今天/昨天，计数可见），搜索/选中命中更早时自动展开 -->
-        <template v-for="g in shownGroups" :key="g.key">
-          <div v-if="g.key && !compactSessions" class="grp">
-            <IconSpan v-if="g.key === '已置顶'" name="map-pin" :size="11" />
+        <!-- R4 二改(2026-10-10)：分组头带计数徽标（置顶组配 pin 图标）；2026-12-15 对齐 ZCode 时间线：
+             置顶 / 今天 / 昨天 / 更早全部直接列出，不再把「更早」藏进折叠条（真实库里旧会话会被整批藏掉） -->
+        <!-- Q9-A：可折叠「任务」分区 + 四视图（最近更新 / 已置顶 / 进行中 / 已归档），只认真实字段 -->
+        <div v-if="variant === 'agent'" class="ag-task-sec">
+          <button
+            type="button"
+            class="ag-task-sec-hd"
+            :aria-expanded="taskOpen"
+            @click="taskOpen = !taskOpen"
+          >
+            <IconSpan :name="taskOpen ? 'chevron-down' : 'chevron-right'" :size="12" />
+            <span>任务</span>
+            <span class="ag-task-count">{{ agentTaskCount }}</span>
+          </button>
+        </div>
+        <template v-if="variant !== 'agent' || taskOpen">
+        <template v-for="g in displayGroups" :key="g.key">
+          <div v-if="g.key" class="grp">
+            <IconSpan v-if="g.key === '已置顶'" name="map-pin" :size="12" />
             <span>{{ g.key }}</span>
-            <span class="g-badge">{{ g.items.length }}</span>
           </div>
           <div
             v-for="c in g.items"
@@ -87,11 +129,13 @@
             @keydown.space.prevent="openConversation(c)"
             @click="openConversation(c)"
           >
-            <span v-if="rowStatus(c) === 'error'" class="sdot sdot-err" title="最近一轮出错，可点重试" />
-            <span v-else-if="isActive(c)" class="sdot" title="最近活跃" />
+            <!-- Q9-A：左侧 16px 槽只放「置顶 / 运行 / 出错」 -->
+            <span v-if="pins.includes(String(c.id))" class="s-pin" title="已置顶"><IconSpan name="map-pin" :size="14" /></span>
+            <span v-else-if="rowStatus(c) === 'error'" class="sdot sdot-err" title="最近一轮出错，可点重试" />
+            <span v-else-if="rowStatus(c) === 'answering'" class="sspin" title="正在回答…"><IconSpan name="loader-circle" :size="14" /></span>
             <span v-else class="sslot" aria-hidden="true" />
             <div class="c-main">
-              <div class="c-title">
+              <div class="c-title" @dblclick.stop="startRename(c)">
                 <template v-if="renamingId === c.id">
                   <input
                     ref="renameRef"
@@ -106,80 +150,25 @@
                 <template v-else>{{ displayTitle(c) }}</template>
               </div>
             </div>
-            <!-- Q4 甲（照 ZCode）：转圈在行右元信息槽、14px；时间保留相对时间 -->
-            <span v-if="rowStatus(c) === 'answering'" class="sspin" title="正在回答…"><IconSpan name="loader-circle" :size="14" /></span>
             <span class="c-time">{{ dayTime(c.lastMessageTime) }}</span>
             <span v-if="renamingId !== c.id && c.id !== 'tmp'" class="c-ops">
-              <button title="重命名" @click.stop="startRename(c)"><IconSpan name="pencil" /></button>
-              <button :title="pins.includes(String(c.id)) ? '取消置顶' : '置顶'" @click.stop="togglePin(c)">
-                <IconSpan name="map-pin" />
+              <button title="重命名" aria-label="重命名" @click.stop="startRename(c)"><IconSpan name="pencil" :size="14" /></button>
+              <button
+                :title="pins.includes(String(c.id)) ? '取消置顶' : '置顶'"
+                :aria-label="pins.includes(String(c.id)) ? '取消置顶' : '置顶'"
+                @click.stop="togglePin(c)"
+              >
+                <IconSpan name="map-pin" :size="14" />
               </button>
-              <button title="归档" @click.stop="archiveConv(c)"><IconSpan name="database" /></button>
+              <button title="归档" aria-label="归档" @click.stop="archiveConv(c)"><IconSpan name="database" :size="14" /></button>
             </span>
           </div>
         </template>
-
-        <!-- 更早折叠条（与「已归档」同款交互；默认收起；收起态只列最近几条时整条不出现） -->
-        <div
-          v-if="olderGroup && !compactSessions"
-          class="grp-fold"
-          role="button"
-          :tabindex="0"
-          :aria-expanded="olderOpen ? 'true' : 'false'"
-          @click="olderOpen = !olderOpen"
-          @keydown.enter.prevent="olderOpen = !olderOpen"
-          @keydown.space.prevent="olderOpen = !olderOpen"
-        >
-          <IconSpan name="history" :size="13" /> 更早 ({{ olderGroup.items.length }})
-          <IconSpan :name="olderOpen ? 'chevron-up' : 'chevron-down'" :size="12" />
-        </div>
-        <template v-if="olderOpen && olderGroup && !compactSessions">
-          <div
-            v-for="c in olderGroup.items"
-            :key="c.id"
-            class="conv-item has-ops"
-            :class="{ on: c.id === selectedId, 'has-ops': renamingId !== c.id && c.id !== 'tmp' }"
-            :aria-current="c.id === selectedId ? 'true' : undefined"
-            :tabindex="0"
-            @keydown.enter.prevent="openConversation(c)"
-            @keydown.space.prevent="openConversation(c)"
-            @click="openConversation(c)"
-          >
-            <span v-if="rowStatus(c) === 'error'" class="sdot sdot-err" title="最近一轮出错，可点重试" />
-            <span v-else-if="isActive(c)" class="sdot" title="最近活跃" />
-            <span v-else class="sslot" aria-hidden="true" />
-            <div class="c-main">
-              <div class="c-title">
-                <template v-if="renamingId === c.id">
-                  <input
-                    ref="renameRef"
-                    v-model="renameVal"
-                    class="c-rename"
-                    maxlength="60"
-                    @keydown.enter="saveRename(c)"
-                    @keydown.esc.stop="renamingId = ''"
-                    @blur="saveRename(c)"
-                  />
-                </template>
-                <template v-else>{{ displayTitle(c) }}</template>
-              </div>
-            </div>
-            <!-- Q4 甲（照 ZCode）：转圈在行右元信息槽、14px；时间保留相对时间 -->
-            <span v-if="rowStatus(c) === 'answering'" class="sspin" title="正在回答…"><IconSpan name="loader-circle" :size="14" /></span>
-            <span class="c-time">{{ dayTime(c.lastMessageTime) }}</span>
-            <span v-if="renamingId !== c.id && c.id !== 'tmp'" class="c-ops">
-              <button title="重命名" @click.stop="startRename(c)"><IconSpan name="pencil" /></button>
-              <button :title="pins.includes(String(c.id)) ? '取消置顶' : '置顶'" @click.stop="togglePin(c)">
-                <IconSpan name="map-pin" />
-              </button>
-              <button title="归档" @click.stop="archiveConv(c)"><IconSpan name="database" /></button>
-            </span>
-          </div>
         </template>
 
-        <!-- 已归档折叠条 -->
+        <!-- 已归档：工作台走「已归档」筛选视图；会话页保留折叠条 -->
         <div
-          v-if="archived.length > 0 && !compactSessions"
+          v-if="variant !== 'agent' && archived.length > 0"
           class="arch-fold"
           role="button"
           :tabindex="0"
@@ -191,9 +180,9 @@
           <IconSpan name="database" /> 已归档 ({{ archived.length }})
           <IconSpan :name="archOpen ? 'chevron-up' : 'chevron-down'" :size="12" />
         </div>
-        <template v-if="archOpen">
+        <template v-if="(variant !== 'agent' || taskOpen) && displayArchived.length > 0">
           <div
-            v-for="c in archivedExpanded"
+            v-for="c in displayArchived"
             :key="c.id"
             class="conv-item archived has-ops"
             :class="{ on: c.id === selectedId }"
@@ -213,7 +202,7 @@
 
         <!-- AU-19：超 50 条的旧会话靠这里继续翻页（后端单页 clamp 100） -->
         <div
-          v-if="realCount < convTotal && !compactSessions"
+          v-if="realCount < convTotal"
           class="load-more"
           :class="{ loading: loadingMore }"
           role="button"
@@ -224,8 +213,6 @@
           {{ loadingMore ? '加载中…' : `加载更多（已显示 ${realCount}/${convTotal}）` }}
         </div>
 
-        <!-- 平台转向 Q12：会话下面接四组导航（能力 / 业务 / 扩展 / 管理）；会话页（variant=session）不渲染 -->
-        <AgentSideNav v-if="variant === 'agent'" @navigate="sideOpen = false" />
       </div>
 
       <!-- 批3.6：agent 壳左栏底部=当前用户（首字圆标 + 昵称 + 身份）；会话页不加这一块 -->
@@ -250,14 +237,13 @@
       <!-- 已关闭模块的内联空态（接口回 MODULE_DISABLED 时淡入）：铺满主区，不遮顶栏与左栏 -->
       <ModuleDisabledHost variant="agent" />
     </section>
-    <section v-else ref="mainRef" class="main" :style="fpVars" :class="{ 'ag-empty': agEmpty, 'has-fp': filePanel.state.open && fpWide, 'fp-resizing': filePanel.state.resizing }">
+    <section v-else ref="mainRef" class="main" :style="fpVars" :class="{ 'ag-empty': agEmpty, 'ag-has-turns': variant === 'agent' && state.turns.length > 0, 'has-fp': filePanel.state.open && fpWide, 'fp-resizing': filePanel.state.resizing }">
       <!-- 批3.5·题1/题5：agent 壳进门内容（hero + 能做什么）——空态渲染在会话区顶部，会话开始即让位。
            条件与 agEmpty 同一份（原来内联写了一遍，两处改一处忘一处就会「标题在、技能条不在」） -->
       <slot v-if="agEmpty" name="intro" />
       <div class="main-hd">
         <button class="side-toggle" type="button" @click="sideOpen = true"><IconSpan name="history" /> 历史会话</button>
         <span class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
-        <el-tag v-if="selected" size="small" type="info">thread {{ selected.threadId?.slice(0, 8) }}</el-tag>
         <!-- 右栏开关照 ZCode WorkspaceSidePaneToggleButton（预览页重做，2026-12-07）：
              开=PanelRightClose / 关=PanelRightOpen；开时带选中底，aria-pressed 跟着翻 -->
         <button
@@ -304,11 +290,37 @@
         @draft-set="onDraftSet"
         @elicit-done="removeElicitationCard"
         :active-plan-id="planCardActionable ? (activePlan?.planId ?? '') : ''"
+        :hide-last-error="!!dockSource"
         @plan-confirm="onPlanConfirm"
         @plan-adjust="onPlanAdjust"
         @plan-cancel="onPlanCancel"
         @plan-collapse="collapsePlanCard"
       />
+
+      <!-- ZCode 参考模仿 Q2-1：会话状态胶囊行（待办 / 待你确认 / 正在处理；目标模式暂未做，不显示目标）。
+           放在消息流与停靠区之间，HITL/反问出现时输入框收起、这一行仍保留待确认提示。 -->
+      <div v-if="capsuleItems.length" class="ws-caps">
+        <status-capsule-row :items="capsuleItems" />
+      </div>
+
+      <!-- Q7-B：错误/限流横幅停在输入框上方（中性表面 + 0.5px 边框；等待态才用琥珀色信息图标；
+           不盖住 HITL/反问卡——它们按正常文档流排在横幅之后） -->
+      <div v-if="dockError" class="ws-dock-banner" :class="{ rate: dockError.isRate }" role="alert">
+        <span class="wb-ic"><IconSpan :name="dockError.isRate ? 'info' : 'circle-x'" :size="16" /></span>
+        <span class="wb-txt">{{ dockError.text }}</span>
+        <span v-if="dockError.isRate && dockRetryLeft > 0" class="wb-wait">{{ dockRetryLeft }} 秒后可重试</span>
+        <button
+          v-for="a in dockError.actions"
+          :key="a.key"
+          type="button"
+          class="wb-retry"
+          :disabled="(a.key === 'retry' && dockRetryLeft > 0) || state.sending"
+          @click="runDockAction(a.key)"
+        >
+          {{ a.label }}
+        </button>
+        <button type="button" class="wb-x" aria-label="关闭提示" @click="dismissDockError"><IconSpan name="x" :size="14" /></button>
+      </div>
 
       <!-- 计划待确认（题四甲）：主体是消息流里的表单卡；确认期间输入框收起。
            用户「忽略」或输入框里有草稿时，才露出细条 + 输入框（草稿不能丢） -->
@@ -333,8 +345,9 @@
         :state="state"
         :sending="state.sending"
         :blocked="!!pendingAsk"
+        :hide-caps="variant === 'agent'"
         :draft-scope="draftScope"
-        :col-max="variant === 'agent' ? 672 : undefined"
+        :col-max="variant === 'agent' ? agentColMax : undefined"
         @draft-change="draftText = $event"
         @send="onSend"
         @stop="onStop"
@@ -359,9 +372,12 @@
 
       <gate-card v-if="showGate" @ok="onGateOk" />
 
-      <!-- 统计面板（DP-3：会话页=全屏形态，对齐原型 statdock 挂 fp-main 右上） -->
+      <!-- 统计面板（DP-3：会话页=全屏形态，对齐原型 statdock 挂 fp-main 右上）
+           Q10-1：工作台要 1:1 对齐 ZCode 聊天列宽（1152 / 输入 1136 / 正文 1104），
+           ZCode 没有右侧常驻统计条；工作台的待办/文件/活跃已由胶囊行承接，
+           这里在 agent 变体不挂统计面板，避免它写 --sp-strip 把列宽挤成 1024。 -->
       <stat-panel
-        v-if="state.turns.length > 0"
+        v-if="state.turns.length > 0 && variant !== 'agent'"
         :turn="cur()"
         :todo="state.todoItems"
         :todo-jump-id="todoJumpId"
@@ -496,10 +512,10 @@ import {
 } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
 import { getAgentPrefs, motionReduced } from '@/components/Assistant/prefsStore';
-import { getAssistant, ACT, logSt, tryAcquireRemoteWatch, releaseRemoteWatch, PLAN_CONFIRM_TEXT } from '@/components/Assistant/useAssistant';
+import { getAssistant, ACT, logSt, tryAcquireRemoteWatch, releaseRemoteWatch, PLAN_CONFIRM_TEXT, ASSISTANT_ISSUE_COPY } from '@/components/Assistant/useAssistant';
 import type { AssistantBindings } from '@/components/Assistant/useAssistant';
 import { useHelpModal } from '@/components/Assistant/helpModal';
-import { relTime, cnEpoch, cnDayDiff } from '@/components/Assistant/time';
+import { relTime, cnDayDiff } from '@/components/Assistant/time';
 import { displayTitle, renameSeed, shouldRename } from '@/utils/assistantTitle';
 import { pushToast } from '@/components/Assistant/toastStore';
 import { useEarlierMessages, type HistoryRow } from '@/components/Assistant/useEarlierMessages';
@@ -507,6 +523,9 @@ import { assistantName } from '@/components/Assistant/nameState';
 import MsgFlow from '@/components/Assistant/MsgFlow.vue';
 import HitlDock from '@/components/Assistant/HitlDock.vue';
 import PlanTip from '@/components/Assistant/PlanTip.vue';
+import StatusCapsuleRow from '@/components/Assistant/StatusCapsuleRow.vue';
+import { buildStatusCapsules } from '@/components/Assistant/statusCapsules';
+import { buildDockState, type DockActionKey } from '@/components/Assistant/workspaceDock';
 import { latestPendingPlan } from '@/components/Assistant/planDock';
 import { convPins, initConvPins, toggleConvPin } from '@/components/Assistant/conversationPins';
 import { startTour } from '@/components/Assistant/useTour';
@@ -707,51 +726,63 @@ const grouped = computed(() => {
   return g;
 });
 
-/** R4 二改：更早组收折叠条（置顶/今天/昨天常驻），搜索或选中命中更早时自动展开 */
-const groupedTop = computed(() => grouped.value.filter((g) => g.key !== '更早'));
-const olderGroup = computed(() => grouped.value.find((g) => g.key === '更早') ?? null);
-const olderOpen = ref(false);
-watch(kw, (k) => {
-  // 搜索时展开「更早」；清空关键字回到默认收起
-  olderOpen.value = k.trim() ? true : false;
-});
-
-/** 平台转向 Q5（2026-12-14）：agent 壳左栏的会话默认只列最近 3 条、不分今天昨天（板图 mock-home 的「会话」一组）。
- *  `sessionsCompact` 是用户的意图（默认收起）；真正收不收起还看三件事——是不是 agent 壳、
- *  有没有搜索关键字（有就按全量匹配走）、当前选中的会话在不在最近几条里（不在就自动展开，
- *  否则左栏找不到「我在哪」）。用户在这种时候仍点了「收起」，就照他的意思收到底（collapsePinned）。 */
-const RECENT_SESSIONS = 3;
-const sessionsCompact = ref(true);
-let collapsePinned = false;
-const recentRows = computed(() => grouped.value.flatMap((g) => g.items).slice(0, RECENT_SESSIONS));
-const compactSessions = computed(() => {
-  if (props.variant !== 'agent' || !sessionsCompact.value || kw.value.trim()) return false;
-  return collapsePinned || !selectedId.value || recentRows.value.some((c) => c.id === selectedId.value);
-});
-const shownGroups = computed(() => {
-  if (!compactSessions.value) return groupedTop.value;
-  return recentRows.value.length ? [{ key: '', items: recentRows.value }] : [];
-});
-/** 收起时没列出来的会话数（总数以服务端 convTotal 为准，没拿到就用已加载条数） */
-const hiddenSessionCount = computed(() => Math.max(0, (convTotal.value || realCount.value) - recentRows.value.length));
-function toggleSessionsCompact() {
-  sessionsCompact.value = !sessionsCompact.value;
-  collapsePinned = sessionsCompact.value;
-}
-// 只在「命中从无变有」时展开：旧写法盯 olderGroup 对象引用，每次列表重算都会重开，
-// 用户手动收起后一刷新又弹开
-watch(
-  () => !!olderGroup.value && olderGroup.value.items.some((c) => c.id === selectedId.value),
-  (hit) => {
-    if (hit) olderOpen.value = true;
-  }
-);
 // 搜到已归档的会话时自动展开归档组（否则正文空白，像搜漏了）
 watch(filtered, (list) => {
   if (kw.value.trim() && list.some((c) => c.status === 'ARCHIVED')) {
     archOpen.value = true;
   }
 });
+/** Q9-A：任务列表四视图——只认现有真实字段（更新时间 / 置顶 / 运行中 / 已归档），不造项目或未读 */
+type TaskView = 'recent' | 'pinned' | 'running' | 'archived';
+const TASK_VIEWS: Array<{ key: TaskView; label: string }> = [
+  { key: 'recent', label: '最近更新' },
+  { key: 'pinned', label: '已置顶' },
+  { key: 'running', label: '进行中' },
+  { key: 'archived', label: '已归档' }
+];
+const taskFilter = ref<TaskView>('recent');
+const taskFilterOpen = ref(false);
+const filterWrapEl = ref<HTMLElement | null>(null);
+const taskOpen = ref(true);
+const taskSearchOpen = ref(false);
+function pickTaskView(k: TaskView) {
+  taskFilter.value = k;
+  taskFilterOpen.value = false;
+}
+function onDocPointerDown(e: Event) {
+  if (!taskFilterOpen.value) {
+    return;
+  }
+  const wrap = filterWrapEl.value;
+  if (wrap && e.target instanceof Node && wrap.contains(e.target)) {
+    return;
+  }
+  taskFilterOpen.value = false;
+}
+const agentGroups = computed(() => {
+  if (taskFilter.value === 'archived') {
+    return [];
+  }
+  const act = filtered.value.filter((c) => c.status !== 'ARCHIVED');
+  if (taskFilter.value === 'pinned') {
+    const list = act.filter((c) => pins.value.includes(String(c.id)));
+    return list.length ? [{ key: '已置顶', items: list }] : [];
+  }
+  if (taskFilter.value === 'running') {
+    const list = act.filter((c) => rowStatus(c) === 'answering');
+    return list.length ? [{ key: '进行中', items: list }] : [];
+  }
+  return grouped.value;
+});
+const displayGroups = computed(() => (props.variant === 'agent' ? agentGroups.value : grouped.value));
+const displayArchived = computed(() =>
+  props.variant === 'agent' ? (taskFilter.value === 'archived' ? archived.value : []) : archivedExpanded.value
+);
+const agentTaskCount = computed(() =>
+  taskFilter.value === 'archived'
+    ? archived.value.length
+    : displayGroups.value.reduce((n, g) => n + g.items.length, 0)
+);
 /** 批A 审查回修 P1-2：分组日界改北京自然日（cnDayDiff=now−item 天数），与 relTime 的
  *  「今天/昨天」判定同一套口径——修前浏览器本地零点与北京零点在时差窗内错开，会出现
  *  「行内显示昨天 22:00 却挂在今天分组」的自相矛盾 */
@@ -776,16 +807,6 @@ function fmtTime(t?: string): string {
   }
   return String(t).replace('T', ' ').slice(0, 16);
 }
-/** 活动绿点：30 分钟内有消息（批A 审查回修 P1-1：共用 cnEpoch 北京墙钟解析，
- *  修非中国时区浏览器绿点误亮/永不亮） */
-function isActive(c: AssistantConversation): boolean {
-  if (!c.lastMessageTime) {
-    return false;
-  }
-  const ms = cnEpoch(c.lastMessageTime);
-  return ms !== null && Date.now() - ms < 30 * 60_000;
-}
-
 /** 批D Q11-A：侧栏行首状态槽（单槽互斥）。answering 只认生产相位
  *  （thinking/acting/writing）——done/error/waiting 时 sending 可能还没翻 false（收尾落账
  *  窗口），照转就是 lobehub masked-tail 教训的「内容停了圈还在转」；waiting=等用户确认卡不转。
@@ -1072,6 +1093,8 @@ async function onFpRestore() {
 const agEmpty = computed(
   () => props.variant === 'agent' && !selected.value && state.turns.length === 0 && !state.sending && state.queue.length === 0
 );
+/** Q10-1：工作台列宽照 ZCode——草稿/空态 672，进入会话（有轮次）1152；输入壳再内缩 8px 得 1136 */
+const agentColMax = computed(() => (state.turns.length > 0 ? 1152 : 672));
 /** 左栏底部当前用户：首字圆标（与聊天气泡同口径）+ 身份。
  *  角色只从真实角色码翻译（superadmin→管理员，其余→成员）；昵称本身就叫「管理员」时不再重复，
  *  退回账号名。这里刻意不取租户名——/agent 是独立分区，不经业务壳，tenantName 不会加载，
@@ -1093,6 +1116,89 @@ function goWorkspaceSettings() {
 /** 停靠区数据源（与抽屉同口径）：最近一张 pending 卡 */
 const pendingTurn = computed(() => [...state.turns].reverse().find((t) => t.hitl?.cardState === 'pending') ?? null);
 const pendingAsk = computed(() => pendingTurn.value?.hitl ?? null);
+/** ZCode 参考模仿 Q2-1（仅 /agent 工作台）：状态胶囊行数据；会话页沿用原单颗待办胶囊 */
+const capsuleItems = computed(() =>
+  props.variant === 'agent' && !agEmpty.value && !props.noModel
+    ? buildStatusCapsules({
+        turns: state.turns,
+        todoItems: state.todoItems,
+        sending: state.sending,
+        askPending: !!askCard.value
+      })
+    : []
+);
+/** Q7-B：错误/限流/空回答/停止横幅（停在输入框上方）——只对最新一轮生效；
+ *  用户关掉后不再弹同一条（同时旧的内联错误卡也不露出，避免「关了又冒出来」） */
+const dismissedDock = ref(new Set<string>());
+const dockNow = ref(Date.now());
+let dockTimer: ReturnType<typeof setInterval> | null = null;
+const dockSource = computed(() => buildDockState(state.turns[state.turns.length - 1], ASSISTANT_ISSUE_COPY));
+const dockError = computed(() => {
+  const s = dockSource.value;
+  return s && !dismissedDock.value.has(s.id) ? s : null;
+});
+const dockRetryLeft = computed(() => {
+  const at = dockSource.value?.retryAfterAt;
+  if (!at) {
+    return 0;
+  }
+  return Math.max(0, Math.ceil((at - dockNow.value) / 1000));
+});
+watch(
+  () => [dockSource.value?.id ?? '', dockSource.value?.retryAfterAt ?? 0] as const,
+  ([id, at]) => {
+    if (dockTimer) {
+      clearInterval(dockTimer);
+      dockTimer = null;
+    }
+    if (id && at) {
+      dockNow.value = Date.now();
+      dockTimer = setInterval(() => {
+        dockNow.value = Date.now();
+        if (dockRetryLeft.value <= 0 && dockTimer) {
+          clearInterval(dockTimer);
+          dockTimer = null;
+        }
+      }, 250);
+    }
+  },
+  { immediate: true }
+);
+onBeforeUnmount(() => {
+  if (dockTimer) {
+    clearInterval(dockTimer);
+    dockTimer = null;
+  }
+});
+function runDockAction(key: DockActionKey) {
+  const d = dockError.value;
+  if (!d) {
+    return;
+  }
+  if (key === 'retry') {
+    if (dockRetryLeft.value > 0 || state.sending) {
+      return;
+    }
+    onSend(d.question, '');
+    return;
+  }
+  if (key === 'resume') {
+    onResume();
+    return;
+  }
+  if (key === 'recover') {
+    recoverInterrupt();
+    return;
+  }
+  if (key === 'new-session') {
+    onNewSession();
+  }
+}
+function dismissDockError() {
+  if (dockError.value) {
+    dismissedDock.value = new Set([...dismissedDock.value, dockError.value.id]);
+  }
+}
 /** 最新一张待确认计划（Q5-A：旧卡只读，只有最新一张可操作） */
 const pendingPlan = computed(() => latestPendingPlan(state.turns));
 const activePlan = computed(() => pendingPlan.value?.plan ?? null);
@@ -1657,6 +1763,10 @@ function onPageEsc(e: KeyboardEvent) {
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
     return;
   }
+  if (taskFilterOpen.value) {
+    taskFilterOpen.value = false;
+    return;
+  }
   if (sideOpen.value) {
     sideOpen.value = false;
     return;
@@ -1673,10 +1783,12 @@ onMounted(() => {
     nowTick.value = Date.now();
   }, 60_000);
   document.addEventListener('keydown', onPageEsc);
+  document.addEventListener('pointerdown', onDocPointerDown);
   mqMobile.addEventListener('change', syncMobile);
 });
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onPageEsc);
+  document.removeEventListener('pointerdown', onDocPointerDown);
   mqMobile.removeEventListener('change', syncMobile);
 });
 // 路由离开弹栈归还绑定（批H P1-5）：抽屉 layout 常驻不重挂，不清会永久占用失效的 composerRef
@@ -1800,41 +1912,36 @@ defineExpose({
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 12px;
+      padding: 12px 8px 4px;
 
       .side-close {
         margin-left: auto;
       }
     }
+    /* ZCode 同款新任务行：ghost、32px、左对齐、14px、无边框；悬停只铺一层浅中性底 */
     .ag-new {
       flex: 1;
       display: flex;
       align-items: center;
-      justify-content: center;
+      justify-content: flex-start;
       gap: 8px;
       height: 32px;
-      padding: 0 12px;
-      border: 1px solid var(--dcs-border-color);
+      padding: 0 10px;
+      border: 0;
       border-radius: 8px;
-      background: var(--el-bg-color);
+      background: transparent;
       color: var(--dcs-text-primary);
       font-family: inherit;
-      font-size: 13px;
-      font-weight: 500;
+      font-size: 14px;
+      font-weight: 400;
       cursor: pointer;
-      transition:
-        background-color 0.16s,
-        border-color 0.16s,
-        color 0.16s;
+      transition: background-color 0.16s;
 
       &:hover {
-        border-color: var(--el-color-primary);
-        background: var(--el-color-primary-light-9);
-        color: var(--el-color-primary);
+        background: color-mix(in srgb, var(--app-text, #181818) 6%, transparent);
       }
-      /* 深色档 light-8 与 light-9 同值（都是 #16283f），按下去会没反馈，所以用 light-7 */
       &:active {
-        background: var(--el-color-primary-light-7);
+        background: color-mix(in srgb, var(--app-text, #181818) 10%, transparent);
       }
       /* 焦点环跟本组件自己的按钮走：宿主 index.vue 那条 :is(button,[role=button]) 是 scoped，
          穿不进这个文件，否则同屏会出现「2px 深色环 + 浏览器默认蓝环」两套 */
@@ -1844,8 +1951,123 @@ defineExpose({
       }
     }
     .ag-side-search {
-      margin: 0 12px 8px;
-      width: calc(100% - 24px);
+      margin: 2px 8px 4px;
+      width: calc(100% - 16px);
+    }
+    /* 会话列表头（ZCode 的列表标题行）：14px/500 弱色 + 搜索/筛选图标；顶部细分隔线 */
+    .ag-list-hd {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 8px;
+      padding: 10px 8px 4px 10px;
+      border-top: 1px solid var(--dcs-border-color-lighter);
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--dcs-text-secondary);
+      user-select: none;
+    }
+    .ag-list-title {
+      flex: 1;
+      min-width: 0;
+    }
+    .ag-list-ic {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border: 0;
+      border-radius: var(--dcs-radius-sm);
+      background: transparent;
+      color: var(--dcs-text-secondary);
+      cursor: pointer;
+
+      &:hover,
+      &.on {
+        background: color-mix(in srgb, var(--app-text, #181818) 6%, transparent);
+        color: var(--dcs-text-primary);
+      }
+      &:focus-visible {
+        outline: 2px solid var(--el-color-primary);
+        outline-offset: 1px;
+      }
+    }
+    .ag-filter-wrap {
+      position: relative;
+      flex: none;
+    }
+    .ag-filter-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      right: 0;
+      z-index: 20;
+      min-width: 128px;
+      padding: 4px;
+      border: 1px solid var(--dcs-border-color-light);
+      border-radius: 8px;
+      background: var(--el-bg-color);
+      box-shadow: 0 8px 24px rgba(16, 24, 40, 0.12);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .ag-filter-it {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      padding: 6px 8px;
+      border: 0;
+      border-radius: var(--dcs-radius-sm);
+      background: transparent;
+      color: var(--dcs-text-regular);
+      font-family: inherit;
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+
+      &:hover {
+        background: var(--el-fill-color-light);
+      }
+      &.on {
+        color: var(--dcs-text-primary);
+        font-weight: 500;
+        background: color-mix(in srgb, var(--app-text, #181818) 6%, transparent);
+      }
+    }
+    .ag-search-row {
+      padding: 0 8px 4px;
+    }
+    .ag-task-sec {
+      padding: 2px 0 2px;
+    }
+    .ag-task-sec-hd {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      width: 100%;
+      padding: 4px 10px;
+      border: 0;
+      background: transparent;
+      color: var(--dcs-text-placeholder);
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+
+      &:hover {
+        color: var(--dcs-text-secondary);
+      }
+      &:focus-visible {
+        outline: 2px solid var(--el-color-primary);
+        outline-offset: -2px;
+      }
+      .ag-task-count {
+        margin-left: auto;
+        font-variant-numeric: tabular-nums;
+      }
     }
     /* 底部当前用户（只在 agent 壳渲染）——把「我是谁」钉在左栏底，不再挤进顶栏。
        2026-11-13 视觉批 F5b：去掉上方那条 border-top——左栏本来就没有别处横线，
@@ -1953,91 +2175,44 @@ defineExpose({
          留着还会多一条档外字面量（令牌门禁抓的就是这种） */
       background: transparent;
     }
-    /* 四组导航（AgentSideNav）自带 14px，这里只剩「新任务」按钮 */
+    /* Q10-1（照 ZCode 几何）：输入 dock 左右只留 8px（会话列 1152 → 输入壳 1136）；
+       轮正文再内缩 24px（→ 1104）；空态草稿列 672 不变 */
+    :deep(.dcs-comp.full) {
+      padding: 8px 8px 16px;
+    }
+    .main.ag-has-turns :deep(.dcs-comp.full .box) {
+      max-width: calc(var(--dcs-col-max, 1152px) - 16px);
+    }
+    .main.ag-has-turns :deep(.dcs-comp.full .queue-bar) {
+      max-width: calc(var(--dcs-col-max, 1152px) - 16px);
+    }
+    :deep(.dcs-flow.full) {
+      padding: 24px 24px 16px;
+    }
+    .main.ag-has-turns :deep(.dcs-flow.full > *:not(.tobot):not(.rail)) {
+      max-width: calc(var(--dcs-col-max, 1152px) - 48px);
+    }
+    .ws-caps {
+      padding: 0 8px 8px;
+    }
+    /* 顶部导航（AgentSideNav）自带 14px，这里只剩「新任务」按钮 */
     .ag-new {
       font-size: 14px;
     }
   }
-  /* R4 二改：分组头=小字+计数徽标（孤零零灰字升级，计数一眼读出每组几条） */
+  /* 分组头对齐 ZCode 日期标题：14px/500 弱色，不重复挂计数徽标 */
   .grp {
     display: flex;
     align-items: center;
-    gap: 5px;
-    padding: 10px 6px 4px;
-    font-size: 12px;
-    color: var(--dcs-text-placeholder);
-    .g-badge {
-      font-size: var(--dcs-font-xs);
-      line-height: 1;
-      padding: 2px 6px;
-      border-radius: var(--app-card-radius);
-      background: var(--el-fill-color);
-      color: var(--dcs-text-secondary);
-    }
-  }
-  /* 平台转向 Q5（2026-12-14）：agent 壳「会话」组头 = 可点的收起/展开条，外观与 .grp 分组头同一档
-     （小字 + 计数徽标），只在右端多一句「全部会话 / 收起」；会话页 variant=session 不渲染这一条 */
-  .sess-toggle {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    width: 100%;
-    padding: 10px 8px 4px;
-    border: 0;
-    background: none;
-    font-family: inherit;
-    font-size: 12px;
-    text-align: left;
-    color: var(--dcs-text-placeholder);
-    cursor: pointer;
-    user-select: none;
-
-    .g-badge {
-      font-size: var(--dcs-font-xs);
-      line-height: 1;
-      padding: 2px 6px;
-      border-radius: var(--app-card-radius);
-      background: var(--el-fill-color);
-      color: var(--dcs-text-secondary);
-    }
-    .sess-act {
-      margin-left: auto;
-      color: var(--dcs-text-secondary);
-    }
-    &:hover .sess-act {
-      color: var(--dcs-text-primary);
-    }
-    &:focus-visible {
-      outline: 2px solid var(--el-color-primary);
-      outline-offset: 2px;
-      border-radius: 8px;
-    }
-  }
-  /* 更早折叠条（与已归档同款交互骨架，视觉稍重提示可点开长列表）；chevron 右推行尾（视觉席统一批注） */
-  .grp-fold {
-    display: flex;
-    align-items: center;
     gap: 6px;
-    margin-top: 6px;
-    padding: 7px 6px;
-    border-top: 1px dashed var(--dcs-border-color-lighter);
-    font-size: 12px;
+    padding: 10px 10px 4px;
+    font-size: 14px;
+    font-weight: 500;
     color: var(--dcs-text-secondary);
-    cursor: pointer;
-    user-select: none;
-
-    &:hover {
-      color: var(--el-color-primary);
-      background: color-mix(in srgb, var(--app-text, #181818) 6%, transparent);
-    }
-    > .iswap:last-child {
-      margin-left: auto;
-    }
   }
-  /* 2026-11-11：会话行与两条折叠条改成键盘可达（role=button + tabindex + Enter/Space），
+  /* 2026-11-11：会话行与归档折叠条改成键盘可达（role=button + tabindex + Enter/Space），
      焦点必须看得见——用内缩环，256px 窄栏里不会被裁掉；focus-within 只负责显示行内操作 */
   .conv-item:focus-visible,
-  .grp-fold:focus-visible,
   .arch-fold:focus-visible {
     outline: 2px solid var(--el-color-primary);
     outline-offset: -2px;
@@ -2049,7 +2224,7 @@ defineExpose({
     gap: 6px;
     min-height: 32px;
     padding: 0 8px;
-    border-radius: 6px;
+    border-radius: 8px;
     cursor: pointer;
     position: relative;
 
@@ -2078,6 +2253,15 @@ defineExpose({
       width: 16px;
       height: 16px;
       flex: none;
+    }
+    .s-pin {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--dcs-text-placeholder);
     }
     .sdot {
       /* 16px 状态槽：外槽定宽，圆点 7px 居中（与抽屉 sdot/统计面板 spdot 同 7px） */
@@ -2563,7 +2747,7 @@ html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
       bottom: 0;
       left: 0;
       z-index: 1201;
-      width: min(320px, 86vw);
+      width: min(28rem, 88vw);
       margin: 0;
       height: 100dvh;
       padding-top: var(--sp-top, 0px);
@@ -2621,13 +2805,11 @@ html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
       width: 100%;
       padding-right: 0;
 
-      /* 批3.6：手机档空态不能沿用桌面的「居中 + 收起标题条」——
-         ① 会话页 variant 里标题条的「历史会话」是手机主要打开抽屉的入口；
-            /agent 工作台另有顶栏入口（batch2 已加），两者都别把入口藏没；
-         ② 三张技能卡竖排比一屏高，居中会被 .main 的 overflow:hidden 切掉。
-         所以手机档改成从顶部顺排 + 整列可滚：输入框仍在首屏，卡片往下滚就能看全。 */
+      /* Q8-B（照 ZCode 手机 web）：手机档空态自然居中（safe center 溢出时退化为
+         flex-start + 可滚，不会把上下两端同时裁掉）；卡片已改 2 列，不再需要
+         旧口径「竖排比一屏高所以贴顶」 */
       &.ag-empty {
-        justify-content: flex-start;
+        justify-content: safe center;
         overflow-y: auto;
         overflow-x: hidden;
         /* 手机档 .main 只清了右内距，左内距还挂着 StatPanel 写的 --sp-strip-l；
@@ -2658,15 +2840,123 @@ html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
          这里把负边距收回去，否则滚动口会比卡片宽出一个 strip（被 overflow 裁掉、滚动条看不见） */
       :deep(.dcs-flow.full) {
         margin-right: 0;
-        padding-right: 24px;
+        padding: 16px 16px 16px;
       }
     }
 
-    .main .main-hd {
-      flex-wrap: wrap;
-      gap: 6px;
-      padding: 8px 12px;
+    /* 注意：这些规则在 .dcs-as-session 嵌套里，必须写 &.ws-in-agent，
+       写 .ws-in-agent 会被编译成 .dcs-as-session .ws-in-agent（同一元素永远不命中） */
+    &.ws-in-agent :deep(.dcs-flow.full) {
+      padding: 16px 16px 16px;
     }
+    &.ws-in-agent .main .main-hd {
+      height: 48px;
+      min-height: 48px;
+      padding: 0 12px;
+      box-sizing: border-box;
+    }
+    &.ws-in-agent .side-close {
+      width: 32px;
+      height: 32px;
+    }
+    &.ws-in-agent .ag-list-hd {
+      height: 28px;
+      margin-top: 0;
+      padding: 0 8px 0 10px;
+      box-sizing: border-box;
+    }
+    &.ws-in-agent .ag-task-sec-hd {
+      height: 28px;
+      padding: 0 10px;
+      box-sizing: border-box;
+    }
+  }
+}
+/* ZCode 参考模仿 Q2-1：状态胶囊行宿主（与 Composer 同一列几何与横向 padding） */
+.ws-caps {
+  flex: none;
+  position: relative;
+  z-index: 3;
+  padding: 0 24px 4px;
+}
+/* Q7-B：错误/限流横幅（中性表面，不铺红；等待态只有信息图标带琥珀色） */
+.ws-dock-banner {
+  flex: none;
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 16px);
+  max-width: calc(var(--dcs-col-max, 1152px) - 16px);
+  margin: 0 auto 8px;
+  padding: 9px 10px 9px 12px;
+  border: 0.5px solid var(--dcs-border-color-light);
+  border-radius: 12px;
+  background: var(--el-bg-color);
+  color: var(--dcs-text-regular);
+  font-size: 13px;
+  line-height: 1.5;
+
+  .wb-ic {
+    display: inline-flex;
+    flex: none;
+    color: var(--dcs-color-danger, #f56c6c);
+    opacity: 0.75;
+  }
+  &.rate .wb-ic {
+    color: var(--el-color-warning, #e6a23c);
+  }
+  .wb-txt {
+    min-width: 0;
+    flex: 1;
+  }
+  .wb-wait {
+    flex: none;
+    font-size: 12px;
+    color: var(--dcs-text-placeholder);
+    font-variant-numeric: tabular-nums;
+  }
+  .wb-retry {
+    flex: none;
+    border: 0;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    line-height: 18px;
+    cursor: pointer;
+    color: var(--el-bg-color);
+    background: var(--dcs-text-primary, #1f2328);
+
+    &:disabled {
+      cursor: not-allowed;
+      color: var(--dcs-text-placeholder);
+      background: var(--el-fill-color-light);
+    }
+  }
+  .wb-x {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: var(--dcs-radius-sm);
+    background: none;
+    color: var(--dcs-text-placeholder);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--dcs-text-regular);
+      background: var(--el-fill-color-light);
+    }
+  }
+}
+@media (max-width: 992px) {
+  .ws-dock-banner {
+    width: calc(100% - 16px);
+    margin-bottom: 6px;
   }
 }
 </style>

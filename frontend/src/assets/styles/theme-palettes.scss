@@ -499,13 +499,6 @@ html[data-palette='warm'] .el-button--primary.el-button--danger:not(.is-plain, .
   opacity: 1;
 }
 
-/* 冷灰亮下工作台左栏的分组名与计数：最淡档 #667085 压在侧栏的凸起底 #f0f0f0 上只有 4.37:1（多审读图量测，2026-12-14）。
-   冷灰那套令牌在 theme-framed.scss 里、与旧后台共用，不在那边动；只在工作台里、只在浅色下补一条更深的。
-   暖纸两套本来够（4.78 / 5.18），冷灰暗也够（5.04）。agentWorkspaceContrast.test.ts 钉住。 */
-html[data-palette='cool']:not(.dark) body .agent-ws :is(.asn-grp, .asn-count) {
-  color: #5b6478;
-}
-
 /* 工作台内弹窗标题：theme-framed.scss 给旧后台写死 16px（不在六档白名单内，存量豁免）。
    只在挂了色板的工作台生效，收到最近一档 15px；旧后台弹窗保持原样（2026-12-15 视觉子席 P2）。 */
 html[data-palette='warm'] .el-dialog__title,

@@ -31,6 +31,7 @@ export const IC: Record<string, string> = {
   'layers': '<polygon points="12 2 2 7 12 12 22 7 12 2" /> <polyline points="2 17 12 22 22 17" /> <polyline points="2 12 12 17 22 12" />',
   'chevron-down': '<path d="m6 9 6 6 6-6" />',
   'chevron-up': '<path d="m18 15-6-6-6 6" />',
+  'chevron-right': '<path d="m9 18 6-6-6-6" />',
   'circle-x': '<circle cx="12" cy="12" r="10" /> <path d="m15 9-6 6" /> <path d="m9 9 6 6" />',
   'clapperboard':
     '<path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z" /> <path d="m6.2 5.3 3.1 3.9" /> <path d="m12.4 3.4 3.1 4" /> <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />',
@@ -145,7 +146,13 @@ export const IC: Record<string, string> = {
   'x': '<path d="M18 6 6 18" /> <path d="m6 6 12 12" />',
   'zap':
     '<path d="M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9A1.5 1.5 0 005.5 14h4.002a.5.5 0 01.471.666L8.086 20a1.5 1.5 0 002.475 1.56l9-9A1.5 1.5 0 0018.5 10h-3.997a.5.5 0 01-.472-.667z" />',
-  'loader-circle': '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>'
+  'loader-circle': '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+  /* Q6-B：方形终端图标（ZCode execute.tsx SquareTerminalIcon 同构） */
+  'terminal': '<rect width="18" height="18" x="3" y="3" rx="2" /> <path d="m7 11 2-2-2-2" /> <path d="M11 13h4" />',
+  /* Q9-A：任务列表筛选（sliders-horizontal） */
+  'filter': '<path d="M3 6h18" /> <path d="M7 12h10" /> <path d="M11 18h2" />',
+  /* 报告导出按钮（Excel 明细） */
+  'grid': '<rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M3 9h18" /> <path d="M3 15h18" /> <path d="M9 3v18" /> <path d="M15 3v18" />'
 };
 
 /** 按名渲染单色线性 svg（原型 ic() 同款：尺寸默认 1em 随字号、stroke=currentColor、width 2） */

@@ -11,11 +11,11 @@ import { resolve } from 'node:path';
 const composer = readFileSync(resolve(__dirname, 'Composer.vue'), 'utf8');
 
 describe('状态浮层横向位移的接线', () => {
-  it('浮层宽度常量与样式同值（300px）', () => {
-    expect(composer).toMatch(/\.ctxpop \{[\s\S]{0,260}width: 300px;/);
+  it('浮层宽度常量与样式同值（320px）', () => {
+    expect(composer).toMatch(/\.ctxpop \{[\s\S]{0,260}width: 320px;/);
   });
-  it('同步弹层方向时一并算右移量', () => {
-    expect(composer).toContain('ctxPopShiftX.value = ctxPopShift(r.right)');
+  it('同步弹层方向时一并算右移量（手机档传视口宽，贴屏右 12px）', () => {
+    expect(composer).toContain('ctxPopShiftX.value = ctxPopShift(r.right, window.innerWidth)');
   });
   it('浮层节点挂上位移', () => {
     expect(composer).toContain(

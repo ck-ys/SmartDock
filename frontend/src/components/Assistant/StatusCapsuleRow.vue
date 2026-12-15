@@ -1,0 +1,292 @@
+<template>
+  <div v-if="items.length" ref="rootEl" class="status-caps" role="group" aria-label="会话状态">
+    <button
+      v-for="it in items"
+      :key="it.id"
+      type="button"
+      class="cap"
+      :class="[it.tone, { open: openId === it.id }]"
+      :aria-expanded="openId === it.id ? 'true' : 'false'"
+      :aria-controls="openId === it.id ? 'status-cap-pop' : undefined"
+      :title="it.title"
+      @click="toggle(it.id)"
+    >
+      <IconSpan class="cap-ico" :class="{ spin: it.id === 'activity' }" :name="iconOf(it.id)" :size="16" />
+      <span class="cap-lab">{{ it.label }}</span>
+      <span class="cap-sum">{{ it.summary }}</span>
+    </button>
+
+    <div v-if="openItem" id="status-cap-pop" class="cap-pop" role="dialog" :aria-label="`${openItem.label}详情`">
+      <div class="cap-pop-hd">{{ openItem.label }}</div>
+      <p v-if="openItem.hint" class="cap-hint">{{ openItem.hint }}</p>
+      <ul class="cap-list">
+        <li v-for="d in openItem.details" :key="d.key" class="cap-li" :class="d.state">
+          <img v-if="d.path" class="cap-ficon" :src="fileIconUrl(d.path)" alt="" aria-hidden="true" />
+          <span v-else class="cap-dot" aria-hidden="true">
+            <IconSpan v-if="d.state === 'done'" name="check" :size="11" />
+          </span>
+          <span class="cap-dt">
+            <b v-if="d.label">{{ d.label }}</b>
+            <span>{{ d.text }}</span>
+          </span>
+        </li>
+      </ul>
+      <button v-if="openItem.id === 'files'" type="button" class="cap-foot" @click="openAllFiles">查看全部文件</button>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 输入框上方状态胶囊行（ZCode 参考模仿 Q2-1）。
+ *
+ * 交互对齐 ZCode：固定顺序、有内容才显示、同一时间只开一个向上浮层；
+ * 点击同一颗 / 点外部 / Escape / 内容消失 / 切换为另一组 id 时关闭浮层。
+ * 胶囊只展示真实数据，不假装可执行（确认动作仍在下方确认卡）。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import IconSpan from './IconSpan.vue';
+import { fileIconUrl } from './fileIcon';
+import { filePanel } from './filePanel';
+import type { StatusCapsuleId, StatusCapsuleItem } from './statusCapsules';
+
+const props = defineProps<{ items: StatusCapsuleItem[] }>();
+
+const rootEl = ref<HTMLElement | null>(null);
+const openId = ref<StatusCapsuleId | ''>('');
+
+const openItem = computed(() => props.items.find((i) => i.id === openId.value) ?? null);
+
+const ICONS: Record<StatusCapsuleId, string> = {
+  todo: 'clipboard',
+  files: 'file',
+  hitl: 'warn',
+  activity: 'loader-circle'
+};
+function iconOf(id: StatusCapsuleId): string {
+  return ICONS[id] ?? 'circle';
+}
+function toggle(id: StatusCapsuleId) {
+  openId.value = openId.value === id ? '' : id;
+}
+function onDocPointer(e: Event) {
+  if (!openId.value) return;
+  const el = rootEl.value;
+  if (el && e.target instanceof Node && el.contains(e.target)) return;
+  openId.value = '';
+}
+function onDocKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !openId.value) return;
+  openId.value = '';
+}
+function closeIfGone() {
+  if (openId.value && !props.items.some((i) => i.id === openId.value)) {
+    openId.value = '';
+  }
+}
+function openAllFiles() {
+  openId.value = '';
+  filePanel.openList();
+}
+
+watch(() => props.items.map((i) => i.id).join(','), closeIfGone);
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocPointer);
+  document.addEventListener('keydown', onDocKey);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocPointer);
+  document.removeEventListener('keydown', onDocKey);
+});
+</script>
+
+<style lang="scss" scoped>
+.status-caps {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
+  max-width: calc(var(--dcs-col-max, 672px) - 16px);
+  margin: 0 auto;
+}
+.cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--bd, rgba(13, 13, 13, 0.1));
+  border-radius: 999px;
+  background: var(--panel, #fff);
+  color: var(--mut, #52525b);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 0.16s,
+    background-color 0.16s,
+    color 0.16s;
+}
+.cap:hover,
+.cap.open {
+  border-color: var(--text, #0d0d0d);
+  background: var(--bg, #f8f8f8);
+  color: var(--text, #0d0d0d);
+}
+.cap.ok {
+  color: var(--el-color-success);
+}
+.cap.warn {
+  border-color: var(--el-color-warning-light-5);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+}
+.cap-ico {
+  flex: none;
+}
+.cap-lab {
+  flex: none;
+  font-weight: 500;
+}
+.cap-sum {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 14rem;
+  color: var(--text, #0d0d0d);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cap-pop {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 6;
+  width: min(320px, 100%);
+  max-height: min(60dvh, calc(100dvh - 160px));
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--bd, rgba(13, 13, 13, 0.1));
+  border-radius: 12px;
+  background: var(--panel, #fff);
+  box-shadow: 0 8px 24px rgba(13, 13, 13, 0.12);
+  color: var(--text, #0d0d0d);
+}
+.cap-pop-hd {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.cap-hint {
+  margin: 0 0 8px;
+  color: var(--mut, #52525b);
+  font-size: 12px;
+  line-height: 18px;
+}
+.cap-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cap-li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--el-border-color-extra-light, #f0efe9);
+  font-size: 13px;
+  line-height: 19px;
+}
+.cap-li:first-child {
+  border-top: 0;
+}
+.cap-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex: none;
+  border: 1px solid var(--bd, rgba(13, 13, 13, 0.2));
+  border-radius: 999px;
+  color: var(--el-color-success);
+}
+.cap-ficon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+}
+.cap-dt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cap-dt > span {
+  overflow-wrap: anywhere;
+}
+.cap-foot {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 0 2px;
+  border: 0;
+  border-top: 1px solid var(--el-border-color-extra-light, #f0efe9);
+  background: none;
+  color: var(--mut, #52525b);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.cap-foot:hover {
+  color: var(--text, #0d0d0d);
+}
+.cap-li.done .cap-dot {
+  border-color: var(--el-color-success-light-3);
+  background: var(--el-color-success-light-9);
+}
+.cap-li.active .cap-dot {
+  border-color: var(--el-color-primary);
+  box-shadow: inset 0 0 0 3px var(--el-color-primary-light-9);
+}
+.cap-dt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cap-dt b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mut, #52525b);
+}
+.cap-dt span {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.spin {
+  animation: cap-spin 1s linear infinite;
+}
+@keyframes cap-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+@media (max-width: 560px) {
+  .cap-sum {
+    max-width: 9rem;
+  }
+}
+</style>

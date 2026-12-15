@@ -92,4 +92,25 @@ function goChange() {
     outline-offset: 2px;
   }
 }
+/* Q8-B 手机档：提示条固定 34px 一行（不再折成两行把会话区高度算错） */
+@media (max-width: 992px) {
+  .dpn {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+    gap: 6px;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .dpn-tx {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dpn-act {
+    height: 24px;
+    padding: 0 8px;
+  }
+}
 </style>

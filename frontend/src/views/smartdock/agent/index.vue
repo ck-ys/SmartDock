@@ -14,7 +14,6 @@
       <span class="sp"></span>
       <!-- Q5-1 手机档（板 图 Q5-2）：≤992 左栏变抽屉，顶栏必须留一个常驻「历史会话」入口 -->
       <button class="tb-btn hist-btn" type="button" @click="wsRef?.openSide()"><IconSpan name="history" :size="13" /> 历史会话</button>
-      <button v-if="canAudit" class="tb-btn" type="button" @click="go('/agent/caps?s=audit')"><IconSpan name="clipboard" :size="13" /> 审计</button>
       <!-- 平台转向 Q12（2026-12-14）：两个完整产品、一个登录——这里只叫「进入企业后台」，回到上次在后台停留的页面；
            按旧后台菜单权限显示，一个后台菜单都没有的人看不到。 -->
       <button v-if="canEnterBackend" class="tb-btn back-btn" type="button" title="进入企业后台" aria-label="进入企业后台" @click="goBackend">
@@ -41,7 +40,7 @@
         <NoModelGuide v-if="noModel" :can-configure="canConfigureModel" :can-enter-backend="canEnterBackend" @configure="goConfigureModel" @backend="goBackend" @refresh="refreshModelGate" />
         <div v-else class="ag-dcol">
           <h1 class="ag-h1">今天帮你做点什么</h1>
-          <p class="ag-sub">问数据、写周报、盯自动化；@ 带上文件，/ 调技能与指令</p>
+          <p class="ag-sub">选一张卡，或直接说要做的事；@ 带文件、/ 调技能。卡片只帮填进输入框，不会自动发送。</p>
         </div>
       </template>
 
@@ -54,18 +53,24 @@
         <!-- 没模型时技能条不渲染：点 chips 只会往一个收起的输入框里填字 -->
         <div v-if="!noModel" class="ag-dcol">
           <section class="ag-chips-wrap" aria-label="建议任务">
-            <div v-if="cando.length" class="ag-chips">
+            <div v-if="cando.length" class="ag-cards">
               <button
                 v-for="s in cando"
                 :key="s.id"
                 type="button"
-                class="ag-chip"
-                :aria-label="`用「${s.name}」开个头`"
+                class="ag-card"
+                :aria-label="`用「${s.name}」开个头：${s.desc}`"
+                :title="s.desc ? `${s.name}：${s.desc}` : s.name"
                 @click="pick(s)"
                 @mouseenter="onCardEnter(s)"
                 @mouseleave="onCardLeave(s)"
               >
-                {{ s.name }}
+                <span class="ag-card-ico" aria-hidden="true">{{ s.name.slice(0, 1) }}</span>
+                <span class="ag-card-main">
+                  <span class="ag-card-title">{{ s.name }}</span>
+                  <span v-if="s.desc" class="ag-card-desc">{{ s.desc }}</span>
+                </span>
+                <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
               </button>
             </div>
             <p v-else class="ag-strip-empty">{{ stripEmptyText }}</p>
@@ -96,7 +101,7 @@
  * 版式对齐原型 D3：标题 + 一句话 → 输入框 → 技能条（3 张卡，289×153）。
  * - 对话在本页进行，会话区 100% 复用 AssistantWorkspace——有什么能力两边同源；
  * - 三张卡两路真实取数：/skills/recent（你最近用过）∪ /skills（技能库），每卡标出处；
- * - 左栏四组导航（能力 / 业务 / 扩展 / 管理）在 AgentSideNav，这里不再放任何「即将上线」入口；
+ * - 左栏对齐 ZCode 极简（新任务 / 自动化 / 能力中心 / 扩展市场 / 会话时间线 / 用户设置），业务与后台管理入口回企业后台；
  * - 权限自检沿用批3（agentws:workspace:use）。
  */
 import { computed, onMounted, ref, watch } from 'vue';
@@ -135,7 +140,6 @@ followModuleChanges();
 /** 通知深链落地失败（会话被归档/清理）：页内常驻提示，不靠一闪而过的 toast */
 const deepLinkError = ref('');
 
-const canAudit = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('smartdock:assistant:audit:query'));
 const allowed = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('agentws:workspace:use'));
 /**
  * Q12：「进入企业后台」按旧后台菜单权限显示——一个后台菜单都没有的人看不到这个按钮。
@@ -175,7 +179,7 @@ async function refreshModelGate() {
     // 状态读不出来保留上一次状态（从未读到过时才是 unknown）；不能把「不知道」说成「没模型」
   }
 }
-/** 这个人到不到得了这个地址（与左栏「管理」组同一口径）；工作台自己的地址不用问菜单权限 */
+/** 这个人到不到得了这个地址（按后台菜单权限判）；工作台自己的地址不用问菜单权限 */
 function reach(to: string): boolean {
   if (isAgentNavTarget(to)) return true;
   try {
@@ -581,35 +585,92 @@ html.dark .agent-ws {
   text-align: center;
 }
 
-/* 建议 chips：ZCode 口径——输入框下方一行小按钮，不再占三张大卡 */
+/* 建议卡（ZCode 参考模仿 Q1-1）：四张等宽小卡，点一下只把话填进输入框、不自动发送。
+   暖纸底沿用工作台令牌：白卡面 + 1px 描边 + 陶土首字方块，悬停只提边框与底色，不加辉光。 */
 .ag-chips-wrap {
   margin-top: 16px;
 }
-.ag-chips {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
+.ag-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
 }
-.ag-chip {
-  height: 32px;
-  padding: 0 14px;
+.ag-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  min-height: 106px;
+  padding: 12px 12px 10px;
   border: 1px solid var(--bd);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--panel);
-  color: var(--mut);
+  color: var(--text);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  text-align: left;
   cursor: pointer;
   transition:
     border-color 0.16s,
-    color 0.16s,
     background-color 0.16s;
 }
-.ag-chip:hover {
+.ag-card:hover {
   border-color: var(--text);
+  background: var(--bg);
+}
+.ag-card-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--app-accent-soft, #f4e7e1);
+  color: var(--app-accent, #b5552f);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+html.dark .ag-card-ico {
+  background: var(--app-accent-soft, #3a2b25);
+  color: var(--app-accent, #e7b199);
+}
+.ag-card-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.ag-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-card-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--mut);
+  font-size: 12px;
+  line-height: 17px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.ag-card-go {
+  align-self: flex-end;
+  margin-top: auto;
+  color: var(--faint);
+  transition: transform 0.16s, color 0.16s;
+}
+.ag-card:hover .ag-card-go {
   color: var(--text);
-  background: var(--panel);
+  transform: translateX(2px);
 }
 .ag-chips-meta {
   margin: 10px 0 0;
@@ -646,14 +707,34 @@ html.dark .agent-ws {
 }
 
 @media (max-width: 992px) {
+  /* Q8-B（照 ZCode 手机网页）：顶栏 44，主区高度按 44 扣 */
+  .ag-top {
+    height: 44px;
+    padding: 0 10px;
+  }
+  .hist-btn,
+  .ag-top .back-btn {
+    min-height: 32px;
+    height: 32px;
+  }
+  .agent-ws :deep(.dcs-as-session) {
+    height: calc(100vh - 44px - var(--notice-h, 0px));
+    height: calc(100dvh - 44px - var(--notice-h, 0px));
+  }
   .ag-h1 {
     font-size: 20px;
     line-height: 26px;
   }
-  /* 手机档输入框自身左右各让 24px（实测 .box 距主区边 25px），标题和卡片跟上，
-     否则卡片比输入框宽出一圈，读起来是两套边 */
+  /* Q8-B/Q10-1：手机档正文列左右 16（390 → 358），对齐 ZCode；输入壳另由
+     Composer 给 8px（390 → 374），标题不再按旧的 24px 猜 */
   .ag-dcol {
-    padding: 0 24px;
+    padding: 0 16px;
+  }
+  .ag-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ag-card {
+    min-height: 98px;
   }
 }
 </style>

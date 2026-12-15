@@ -36,6 +36,7 @@
 import { checkPermi } from '@/utils/permission';
 import { getAssistantStatus } from '@/api/smartdock/assistant';
 import { myTasks } from '@/api/smartdock/core/task';
+import { useModuleStore } from '@/store/modules/module';
 import { useUserStore } from '@/store/modules/user';
 import { useRoute, useRouter } from 'vue-router';
 import { disposeAssistant, getAssistant } from './useAssistant';
@@ -130,6 +131,12 @@ function onProAi() {
 async function probeProactive() {
   try {
     if (!isHomePath(route.path) || localStorage.getItem(proKey()) === today()) {
+      return;
+    }
+    // 平台转向：任务模块关着时不发 /task/my（否则 403 MODULE_DISABLED 会触发全局「功能未开启」遮罩）
+    const moduleStore = useModuleStore();
+    await moduleStore.fetch();
+    if (!moduleStore.loaded || !moduleStore.isEnabled('mission')) {
       return;
     }
     // 批5 契约迁移: 旧 todo REVISE 端点退役; 回修A后 my 已回填 mySubmissionStatus, 不再逐任务 getTask

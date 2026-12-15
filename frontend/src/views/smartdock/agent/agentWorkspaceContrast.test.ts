@@ -95,17 +95,6 @@ describe('工作台选中态：标题 = 主色向正文色压一档，四套主�
   });
 });
 
-describe('工作台左栏：冷灰亮下分组名与计数有一圈更深的字色', () => {
-  it('theme-palettes.scss 里的补丁只认「冷灰 + 浅色」，且压在侧栏凸起底上不低于 4.5:1', () => {
-    const rule = read(PALETTE).match(/html\[data-palette='cool'\]:not\(\.dark\) body \.agent-ws :is\(\.asn-grp, \.asn-count\)\s*\{\s*color:\s*(#[0-9a-fA-F]{6});\s*\}/);
-    expect(rule, '找不到 html[data-palette=\'cool\']:not(.dark) body .agent-ws :is(.asn-grp, .asn-count) 规则').not.toBeNull();
-    // 侧栏底是 theme-framed 的 --el-fill-color（真机量得 #f0f0f0）
-    const side = decl(ruleBlock(read(FRAMED), ':root {'), '--el-fill-color');
-    const ratio = contrast(rule![1], side);
-    expect(ratio, `补丁色 ${rule![1]} 压在侧栏底 ${side} 上只有 ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
-  });
-});
-
 describe('来源管理「添加来源」弹窗：颜色别名同时钉在表单与 footer 自己的根上', () => {
   it('.mkt-src / .mkt-src-form / .mkt-src-foot 三个根上都定义了全套 --s-* 别名', () => {
     const text = styleCode(SOURCE);

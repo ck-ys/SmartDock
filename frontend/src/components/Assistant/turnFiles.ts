@@ -46,8 +46,21 @@ function isTurnFileTool(name: string | undefined): boolean {
 /** doc_toolbox 里只读的两个动作：它们失败不是「写入失败」 */
 const DOC_READ_ACTIONS = new Set(['inspect', 'read_text']);
 
-/** 这一步是不是真的写文件（失败计数用）：write/edit 一定是；doc_toolbox 看 action，解析不了按写文件保守计 */
-function isWriteAction(step: StepLike): boolean {
+/** doc_toolbox 的只读动作（看结构 / 读文字）：不是文件修改 */
+export function isDocToolboxReadAction(step: { name?: string; argsText?: string }): boolean {
+  if (step.name !== 'doc_toolbox') {
+    return false;
+  }
+  try {
+    const args = JSON.parse(step.argsText || '{}') as { action?: unknown };
+    return DOC_READ_ACTIONS.has(String(args.action ?? ''));
+  } catch {
+    return false;
+  }
+}
+
+/** 这一步是不是真的写文件：write/edit 一定是；doc_toolbox 看 action，解析不了按写文件保守计 */
+export function isTurnFileWriteStep(step: { name?: string; argsText?: string }): boolean {
   if (step.name === 'write_file' || step.name === 'edit_file') {
     return true;
   }
@@ -122,8 +135,12 @@ export function collectTurnFiles(steps: StepLike[] | null | undefined): CollectT
     if (!isTurnFileTool(step.name)) {
       continue;
     }
+    // doc_toolbox 的看结构 / 读文字只读动作：结果里也可能带 path，但不能算写入
+    if (isDocToolboxReadAction(step)) {
+      continue;
+    }
     if (step.status === 'err') {
-      if (isWriteAction(step)) {
+      if (isTurnFileWriteStep(step)) {
         failed++;
       }
       continue;

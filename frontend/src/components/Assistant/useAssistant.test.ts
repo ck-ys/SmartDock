@@ -236,6 +236,63 @@ describe('AGUI 事件桥', () => {
     expect(turn3.errorMsg).toContain('maintenance window');
   });
 
+  it('Q7-B：429 限流写入 retryAfterAt 与倒计时起点，不自动重试', async () => {
+    const { a, toasts } = setup();
+    a.state.gateDone = true;
+    a.send('再问一次');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onRunError?.('请求太频繁', '429', { retryAfter: 12, status: 429 });
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(turn.phase).toBe('error');
+    expect(turn.errorCode).toBe('429');
+    expect(turn.errorMsg).toBe('请求太频繁，被限流了');
+    expect(turn.retryAfterAt).toBeTruthy();
+    const left = (turn.retryAfterAt as number) - Date.now();
+    expect(left).toBeGreaterThan(9000);
+    expect(left).toBeLessThanOrEqual(12000);
+    expect(toasts).toContain('请求太频繁，被限流了');
+    expect(a.state.turns).toHaveLength(1);
+  });
+
+  it('Q7-B 回修：每日额度/管理员暂停的 429 保留原文、不设倒计时、不标限流', async () => {
+    const cases = [
+      '今日对话额度已用完（每人每日 20 回合），明日 0 点自动恢复',
+      '本租户今日 AI 助手预算已用完，明日 0 点自动恢复',
+      '管理员已暂停你的 AI 助手使用，如有疑问请联系管理员',
+      '今天的个人积分已用完了（100 积分），明日 0 点恢复。'
+    ];
+    for (const msg of cases) {
+      const { a } = setup();
+      a.state.gateDone = true;
+      a.send('再问一次');
+      await Promise.resolve();
+      const turn = a.cur()!;
+      liveHandlers!.onRunError?.(msg, '429');
+      finishTurn();
+      await vi.waitFor(() => expect(a.state.sending).toBe(false));
+      expect(turn.phase).toBe('error');
+      expect(turn.errorMsg).toBe(msg);
+      expect(turn.rateLimited).toBe(false);
+      expect(turn.retryAfterAt).toBeUndefined();
+    }
+  });
+
+  it('Q7-B 回修：服务商频率上限的 429 仍按限流处理（带 429 字样不误判为额度拦截）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('再问一次');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onRunError?.('模型额度或频率已到上限（服务商回了 429）。可以在输入框敲「/模型」换一个模型，或稍后再试', '429');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(turn.rateLimited).toBe(true);
+    expect(turn.errorMsg).toBe('请求太频繁，被限流了');
+    expect(turn.retryAfterAt).toBeTruthy();
+  });
+
   it('HITL interrupt：RUN_FINISHED 真实形态 interrupts[].id → waiting + 确认卡数据', async () => {
     const { a } = setup();
     a.state.gateDone = true;
