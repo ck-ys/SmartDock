@@ -135,6 +135,8 @@ const TYPE_LABEL: Record<string, string> = {
   WALLET_RECONCILE_MISMATCH: '[对账]',
   CREDIT_SUBSCRIPTION_EXPIRING: '[订阅]',
   CREDIT_WEEK_EXHAUSTED: '[额度]',
+  CREDIT_WEEK_LOW: '[额度]',
+  CREDIT_BOTH_ZERO: '[额度]',
   CREDIT_TANK_LOW: '[额度]',
   AUTOMATION: '[自动化]'
 };

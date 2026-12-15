@@ -134,12 +134,65 @@
           <p v-else class="field-hint">平台还没有开放只读外部服务。</p>
         </div>
 
+        <!-- 计费批 Q8=1：子预算 + 审批人（超预算不跑，等人确认） -->
+        <div class="field">
+          <label>预算与审批（可选）</label>
+          <p class="field-hint">
+            按积分计（1 积分 = 1 分钱）；钱包扣费按 1 元 = 100 积分折算进预算。不填 = 不限，但仍受租户总池约束。
+            超预算时这次运行先停住等审批人确认；没指定审批人则直接拦下这次运行。
+          </p>
+          <div class="budget-row">
+            <span class="budget-k">每周最多</span>
+            <el-input-number
+              v-model="form.budgetWeeklyCredits"
+              :min="0"
+              :step="100"
+              :precision="0"
+              controls-position="right"
+              placeholder="不限"
+              style="width: 150px"
+            />
+            <span class="budget-u">积分</span>
+            <span class="budget-k">单次最多</span>
+            <el-input-number
+              v-model="form.budgetPerRunCredits"
+              :min="0"
+              :step="100"
+              :precision="0"
+              controls-position="right"
+              placeholder="不限"
+              style="width: 150px"
+            />
+            <span class="budget-u">积分</span>
+          </div>
+          <div class="budget-row">
+            <span class="budget-k">超预算审批人</span>
+            <el-select
+              v-model="form.approverUserId"
+              filterable
+              remote
+              clearable
+              :remote-method="searchApprovers"
+              :loading="approverLoading"
+              placeholder="不指定 = 超预算直接拦"
+              style="width: 260px"
+            >
+              <el-option v-for="u in approverOptions" :key="u.userId" :label="u.nickName" :value="u.userId" />
+            </el-select>
+          </div>
+          <p v-if="budgetInvalidHint" class="field-hint budget-warn">{{ budgetInvalidHint }}</p>
+          <p v-if="row?.weeklyUsedCredits != null" class="field-hint">本周已用 {{ row.weeklyUsedCredits }} 积分（按实际扣费折算）</p>
+        </div>
+
         <div class="edit-actions">
           <button class="btn-primary" type="button" :disabled="saving || !valid" @click="save">
             {{ saving ? '保存中…' : isNew ? '创建' : '保存修改' }}
           </button>
           <!-- 按钮置灰时得说清缺什么，否则用户只看到一个点不动的按钮 -->
           <span v-if="invalidHint" class="edit-hint">{{ invalidHint }}</span>
+          <button v-if="!isNew" class="btn-ghost" type="button" :disabled="previewBusy" @click="onPreview">
+            {{ previewBusy ? '估算中…' : '试运行' }}
+          </button>
           <button v-if="!isNew" class="btn-ghost" type="button" :disabled="running" @click="runNow">
             {{ running ? '已提交…' : '立即运行一次' }}
           </button>
@@ -177,9 +230,21 @@
             </button>
           </div>
         </div>
-        <p class="edit-footnote">最多显示最近 20 次。</p>
+        <div class="hist-bar">
+          <span class="edit-hint">最多显示最近 20 次；导出最多 5,000 行（带扣费来源）</span>
+          <button class="btn-ghost" type="button" :disabled="exporting" @click="exportRuns">
+            {{ exporting ? '导出中…' : '导出 CSV' }}
+          </button>
+        </div>
       </section>
     </main>
+    <!-- 计费运营闭环 Q1：详情页也能试运行（只读预算预演，不执行） -->
+    <BudgetPreviewDialog
+      v-model="previewDialog.visible"
+      :loading="previewDialog.loading"
+      :failed="previewDialog.failed"
+      :data="previewDialog.data"
+    />
   </div>
   <div v-else class="auto-blocked" aria-hidden="true">
     <!-- 未授权时只留这个真实元素兜底：注释不能和元素做根节点的兄弟——那会编译成 Fragment，
@@ -203,17 +268,23 @@ import { getAssistantModelChoice } from '@/api/smartdock/assistant';
 import {
   createAutomation,
   deleteAutomation,
+  exportAutomationRuns,
   getAutomation,
+  listAutomationApprovers,
   listAutomationRuns,
   listAutomations,
+  previewAutomationBudget,
   previewSchedule,
   runAutomation,
   updateAutomation,
+  type AutomationApprover,
+  type AutomationBudgetPreview,
   type AutomationRow,
   type AutomationRunRow
 } from '@/api/smartdock/assistant/automation';
 import { listAssistantMcpMembers, type AssistantMcpMemberRow } from '@/api/smartdock/assistant';
 import { templateByKey } from './templates';
+import BudgetPreviewDialog from './BudgetPreviewDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -234,6 +305,14 @@ const week = [
 const id = computed(() => String(route.params.id ?? 'new'));
 const isNew = computed(() => id.value === 'new');
 const tab = ref<'set' | 'hist'>('set');
+/** Q1：试运行预演（与列表行共用弹窗组件） */
+const previewBusy = ref(false);
+const previewDialog = reactive({
+  visible: false,
+  loading: false,
+  failed: false,
+  data: null as AutomationBudgetPreview | null
+});
 
 const form = reactive({
   title: '',
@@ -242,8 +321,26 @@ const form = reactive({
   scheduleTime: '09:00',
   weekdays: [1] as number[],
   /** 只读外部服务白名单（默认空=一个不挂；题3 乙 三条硬规矩①） */
-  mcpServers: [] as string[]
+  mcpServers: [] as string[],
+  /** 计费批 Q8=1：子预算（积分；null=不限）与超预算审批人 */
+  budgetWeeklyCredits: null as number | null,
+  budgetPerRunCredits: null as number | null,
+  approverUserId: null as number | string | null
 });
+/** 计费批 Q8=1：审批人候选（本租户同事） */
+const approverOptions = ref<AutomationApprover[]>([]);
+const approverLoading = ref(false);
+async function searchApprovers(keyword: string) {
+  approverLoading.value = true;
+  try {
+    const res = (await listAutomationApprovers(keyword)) as unknown as { data?: AutomationApprover[] };
+    approverOptions.value = (res?.data ?? []) as AutomationApprover[];
+  } catch {
+    // 拉不到不影响保存（保存时后端校验审批人是否本单位）
+  } finally {
+    approverLoading.value = false;
+  }
+}
 const mcpOptions = ref<AssistantMcpMemberRow[]>([]);
 /** 三审 P2：清单加载失败不能伪装成「平台没有服务」——分开记，文案各说各的 */
 const mcpFailed = ref(false);
@@ -271,6 +368,8 @@ const loading = ref(false);
 const failed = ref(false);
 const saving = ref(false);
 const running = ref(false);
+/** 计费批 Q9：运行记录导出在途闸 */
+const exporting = ref(false);
 
 const perms = computed(() => userStore.permissions);
 /** 三审 P2：运行侧对「管理员限定」服务会直接跳过（McpPilotService 按角色闸），
@@ -296,6 +395,14 @@ const invalidHint = computed(() => {
   if (!form.prompt.trim()) return '写一句要它做什么';
   if (!form.scheduleTime) return '选一个运行时间';
   if (form.scheduleType === 'WEEKLY' && form.weekdays.length === 0) return '至少选一天';
+  if (budgetInvalidHint.value) return budgetInvalidHint.value;
+  return '';
+});
+/** 计费批 Q8=1：设了审批人却没预算 = 无效配置（审批永远不会触发） */
+const budgetInvalidHint = computed(() => {
+  if (form.approverUserId != null && !(Number(form.budgetWeeklyCredits ?? 0) > 0) && !(Number(form.budgetPerRunCredits ?? 0) > 0)) {
+    return '设了审批人，就要至少设一个预算（每周 / 单次）';
+  }
   return '';
 });
 
@@ -345,6 +452,8 @@ function statusText(s: string): string {
   if (s === 'FAILED') return '失败';
   if (s === 'MISSED') return '错过';
   if (s === 'RUNNING') return '运行中';
+  if (s === 'PENDING_APPROVAL') return '待审批';
+  if (s === 'REJECTED') return '已拒绝';
   return s;
 }
 function statusTone(s: string): string {
@@ -352,6 +461,8 @@ function statusTone(s: string): string {
   if (s === 'FAILED') return 'bad';
   if (s === 'MISSED') return 'warn';
   if (s === 'RUNNING') return 'live';
+  if (s === 'PENDING_APPROVAL') return 'warn';
+  if (s === 'REJECTED') return 'bad';
   return '';
 }
 function durationText(ms: number): string {
@@ -431,6 +542,14 @@ async function load() {
       .split(',')
       .map((v) => v.trim())
       .filter(Boolean);
+    form.budgetWeeklyCredits = data.budgetWeeklyCredits ?? null;
+    form.budgetPerRunCredits = data.budgetPerRunCredits ?? null;
+    form.approverUserId = data.approverUserId ?? null;
+    if (data.approverUserId != null && data.approverName) {
+      approverOptions.value = [
+        { userId: data.approverUserId, nickName: data.approverName, userName: '' }
+      ];
+    }
     if (form.weekdays.length === 0) form.weekdays = [1];
     await loadRuns();
   } catch {
@@ -473,7 +592,11 @@ async function save() {
     scheduleTime: form.scheduleTime,
     weekdays: form.scheduleType === 'WEEKLY' ? weekdayParam() : undefined,
     // 只读外部服务：没勾就传空串（后端清洗成 null，与默认不挂一致）
-    mcpServers: form.mcpServers.length ? form.mcpServers.join(',') : ''
+    mcpServers: form.mcpServers.length ? form.mcpServers.join(',') : '',
+    // 计费批 Q8=1：预算（null=不限）与审批人（null=不审批）
+    budgetWeeklyCredits: Number(form.budgetWeeklyCredits ?? 0) > 0 ? Number(form.budgetWeeklyCredits) : null,
+    budgetPerRunCredits: Number(form.budgetPerRunCredits ?? 0) > 0 ? Number(form.budgetPerRunCredits) : null,
+    approverUserId: form.approverUserId ?? null
   };
   try {
     const res = isNew.value ? await createAutomation(payload) : await updateAutomation(id.value, payload);
@@ -490,6 +613,26 @@ async function save() {
     // 拦截器统一提示
   } finally {
     saving.value = false;
+  }
+}
+
+/** Q1：只读预算预演——不调用模型、不扣费、不写运行记录 */
+async function onPreview() {
+  if (isNew.value || previewBusy.value) return;
+  previewBusy.value = true;
+  previewDialog.visible = true;
+  previewDialog.loading = true;
+  previewDialog.failed = false;
+  previewDialog.data = null;
+  try {
+    const res = await previewAutomationBudget(id.value);
+    previewDialog.data = (res as unknown as { data?: AutomationBudgetPreview })?.data ?? null;
+    if (!previewDialog.data) previewDialog.failed = true;
+  } catch {
+    previewDialog.failed = true;
+  } finally {
+    previewDialog.loading = false;
+    previewBusy.value = false;
   }
 }
 
@@ -570,13 +713,28 @@ async function remove() {
   }
 }
 
+/** 计费批 Q9=1：导出这条自动化的运行记录 CSV（最多 5,000 行，带扣费来源） */
+async function exportRuns() {
+  if (isNew.value || exporting.value) return;
+  exporting.value = true;
+  try {
+    await exportAutomationRuns(id.value);
+  } catch {
+    // 拦截器统一提示（超 5,000 行会返回 400 人话）
+  } finally {
+    exporting.value = false;
+  }
+}
+
 onMounted(async () => {
   void loadMcpOptions();
   void loadModelName();
   if (!allowed.value) {
+    // 先判权限再发请求：无权用户不该先吃一次审批人接口的 403（2026-12-13 多审 P2）
     router.replace('/403');
     return;
   }
+  void searchApprovers('');
   await load();
   // 进页面时若还有在跑的（刷新页面/从通知回来），继续追到结束
   if (runs.value.some((r) => r.status === 'RUNNING')) {
