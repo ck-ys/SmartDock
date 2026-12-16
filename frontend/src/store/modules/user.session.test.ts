@@ -18,7 +18,7 @@ vi.mock('@/api/system/oss', () => ({
   previewUrl: (ossId: string | number) => `preview:${ossId}`
 }));
 
-import { logout as logoutApi } from '@/api/login';
+import { getInfo as getInfoApi, logout as logoutApi } from '@/api/login';
 import { getToken, setToken } from '@/utils/auth';
 import { tenantMirrorKey } from '@/composables/tenantMirror';
 import { useUserStore } from './user';
@@ -105,5 +105,127 @@ describe('user store · logout 失败也照常清本地', () => {
 
     expectCleared(store);
     expect(logoutApi).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('user store · Q9 默认密码提醒：本次登录与永久关闭分开存', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.mocked(logoutApi).mockReset();
+    vi.mocked(getInfoApi).mockReset();
+  });
+
+  it('点 × 默认只关本次登录：写 sessionStorage、按用户 id 记，永久标记仍是 false', () => {
+    const store = useUserStore();
+    store.userId = '42';
+    store.dismissDefaultPwdPrompt();
+
+    expect(store.defaultPwdDismissed).toBe(true);
+    expect(store.defaultPwdPermanentlyDismissed).toBe(false);
+    expect(sessionStorage.length).toBe(1);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('以后不再提醒：写 localStorage 且永久标记为 true', () => {
+    const store = useUserStore();
+    store.userId = '42';
+    store.dismissDefaultPwdPromptForever();
+
+    expect(store.defaultPwdDismissed).toBe(true);
+    expect(store.defaultPwdPermanentlyDismissed).toBe(true);
+    expect(localStorage.length).toBe(1);
+  });
+
+  it('设置页重新打开提醒：清掉本次登录与永久关闭两处记录', () => {
+    const store = useUserStore();
+    store.userId = '42';
+    store.dismissDefaultPwdPromptForever();
+    store.dismissDefaultPwdPrompt();
+    store.restoreDefaultPwdPrompt();
+
+    expect(store.defaultPwdDismissed).toBe(false);
+    expect(store.defaultPwdPermanentlyDismissed).toBe(false);
+    expect(sessionStorage.length).toBe(0);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('getInfo 重载：sessionStorage 只算本次登录，localStorage 才算永久；换账号都不算数', async () => {
+    const payload = (userId: string) => ({
+      data: {
+        user: { userId, userName: 'u' + userId, nickName: 'n', avatar: '', tenantId: '1' },
+        roles: ['member'],
+        permissions: [],
+        defaultPwdPrompt: true
+      }
+    });
+    const first = useUserStore();
+    first.userId = '42';
+    first.dismissDefaultPwdPrompt();
+
+    // 重新建 store 模拟刷新 / 下次登录：sessionStorage 还在，只关本次登录
+    setActivePinia(createPinia());
+    vi.mocked(getInfoApi).mockResolvedValueOnce(payload('42') as never);
+    const reload = useUserStore();
+    await reload.getInfo();
+    expect(reload.defaultPwdDismissed).toBe(true);
+    expect(reload.defaultPwdPermanentlyDismissed).toBe(false);
+
+    // 换个人登录：上一个人的记录不算数
+    setActivePinia(createPinia());
+    vi.mocked(getInfoApi).mockResolvedValueOnce(payload('99') as never);
+    const other = useUserStore();
+    await other.getInfo();
+    expect(other.defaultPwdDismissed).toBe(false);
+
+    // 永久关闭：重新加载仍是关闭态
+    other.dismissDefaultPwdPromptForever();
+    setActivePinia(createPinia());
+    vi.mocked(getInfoApi).mockResolvedValueOnce(payload('99') as never);
+    const permanent = useUserStore();
+    await permanent.getInfo();
+    expect(permanent.defaultPwdDismissed).toBe(true);
+    expect(permanent.defaultPwdPermanentlyDismissed).toBe(true);
+  });
+
+  it('永久关闭按用户 id 分键：A 的偏好不被 B 写入或恢复覆盖；空 userId 不误判为已关闭', async () => {
+    const payload = (userId: string) => ({
+      data: {
+        user: { userId, userName: 'u' + userId, nickName: 'n', avatar: '', tenantId: '1' },
+        roles: ['member'],
+        permissions: [],
+        defaultPwdPrompt: true
+      }
+    });
+    setActivePinia(createPinia());
+    vi.mocked(getInfoApi).mockResolvedValueOnce(payload('42') as never);
+    const a = useUserStore();
+    await a.getInfo();
+    a.dismissDefaultPwdPromptForever();
+
+    setActivePinia(createPinia());
+    vi.mocked(getInfoApi).mockResolvedValueOnce(payload('99') as never);
+    const b = useUserStore();
+    await b.getInfo();
+    expect(b.defaultPwdPermanentlyDismissed).toBe(false);
+    b.dismissDefaultPwdPromptForever();
+    b.restoreDefaultPwdPrompt();
+
+    setActivePinia(createPinia());
+    vi.mocked(getInfoApi).mockResolvedValueOnce(payload('42') as never);
+    const aAgain = useUserStore();
+    await aAgain.getInfo();
+    expect(aAgain.defaultPwdPermanentlyDismissed).toBe(true);
+
+    setActivePinia(createPinia());
+    vi.mocked(getInfoApi).mockResolvedValueOnce(payload('') as never);
+    const empty = useUserStore();
+    await empty.getInfo();
+    expect(empty.defaultPwdDismissed).toBe(false);
+    expect(empty.defaultPwdPermanentlyDismissed).toBe(false);
+    const before = localStorage.length;
+    empty.dismissDefaultPwdPromptForever();
+    expect(localStorage.length).toBe(before);
   });
 });

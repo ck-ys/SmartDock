@@ -96,8 +96,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   max-height: min(70vh, 560px);
   display: flex;
   flex-direction: column;
-  background: var(--app-warm-bg-top, #fff);
-  border: 1px solid var(--app-warm-border);
+  background: var(--color-menu, var(--app-warm-bg-top));
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: 8px;
   box-shadow: 0 18px 50px rgba(20, 24, 35, 0.22);
   overflow: hidden;
@@ -107,7 +107,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   align-items: center;
   gap: 8px;
   padding: 12px 14px;
-  border-bottom: 1px solid var(--app-warm-rule);
+  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
 }
 .vm-title {
   font-size: 13px;
@@ -146,14 +146,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   align-items: center;
   gap: 8px;
   padding: 9px 14px;
-  border-bottom: 1px solid var(--app-warm-rule);
+  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
   font-size: 12px;
 
   &:last-child {
     border-bottom: none;
   }
   &.current {
-    background: var(--app-warm-bg);
+    background: var(--color-background, var(--app-warm-bg));
   }
 }
 .vm-v {
@@ -182,8 +182,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 }
 .vm-b {
   flex: none;
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg-top);
+  border: 1px solid var(--color-border, var(--app-warm-border));
+  background: var(--color-card, var(--app-warm-bg-top));
   color: var(--dcs-text-secondary);
   border-radius: 4px;
   padding: 2px 8px;

@@ -2628,6 +2628,9 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
 </script>
 
 <style lang="scss" scoped>
+html[data-palette='zcode'] .dcs-turn {
+  --turn-warn-border: color-mix(in srgb, var(--color-warning) 35%, transparent);
+}
 .dcs-turn {
   display: flex;
   flex-direction: column;
@@ -2650,8 +2653,8 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     font-size: 12px;
     line-height: 1.5;
     color: var(--dcs-text-secondary);
-    background: var(--el-fill-color-lighter, #f5f7fa);
-    border: 1px solid var(--el-border-color-lighter, #ebeef5);
+    background: var(--color-surface, var(--el-fill-color-lighter, #f5f5f5));
+    border: 1px solid var(--color-border, var(--el-border-color-lighter, #ebeef5));
     border-radius: 8px;
     cursor: pointer;
     text-align: left;
@@ -2702,8 +2705,8 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     flex-direction: column;
     gap: 4px;
     padding: 6px 10px;
-    background: var(--el-fill-color-lighter, #f5f7fa);
-    border: 1px solid var(--el-border-color-lighter, #ebeef5);
+    background: var(--color-surface, var(--el-fill-color-lighter, #f5f5f5));
+    border: 1px solid var(--color-border, var(--el-border-color-lighter, #ebeef5));
     border-radius: 8px;
 
     .ad-head {
@@ -2737,9 +2740,9 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     }
     .ad-revoke {
       flex: none;
-      border: 1px solid var(--dcs-border-color-light);
-      background: var(--el-bg-color);
-      color: var(--dcs-text-secondary);
+      border: 1px solid var(--color-border, var(--dcs-border-color-light));
+      background: var(--color-card, var(--el-bg-color));
+      color: var(--color-foreground-subtle, var(--dcs-text-secondary));
       border-radius: 4px;
       padding: 1px 8px;
       font-size: 11px;
@@ -2783,20 +2786,18 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     width: fit-content;
     max-width: 100%;
     margin: 6px 0;
-    border: 1px solid var(--dcs-border-color-light);
+    border: 1px solid var(--color-border, var(--dcs-border-color-light));
     border-radius: 8px;
     overflow: hidden;
-    /* 回修（dspro P2-5③）：撤 .bub 白卡后表格补自身白壳（灰底消息区上卡片感落在表格上，
-       cherry-studio 同款取向）——注释与代码对齐 */
-    background: var(--el-bg-color);
+    background: var(--color-card, var(--el-bg-color));
 
     .tbl-bar {
       display: flex;
       justify-content: space-between;
       align-items: center;
       padding: 3px 10px;
-      background: var(--el-fill-color-light);
-      color: var(--dcs-text-secondary);
+      background: var(--color-surface, var(--el-fill-color-light));
+      color: var(--color-foreground-subtle, var(--dcs-text-secondary));
       font-size: 11px;
 
       /* 业务批4 Q12 基线修：溢出表卡条给「横滑」提示（.can-scroll 由 mountCharts 实测溢出挂类；
@@ -2815,9 +2816,9 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     }
     .tbl-copy,
     .tbl-act {
-      border: 1px solid var(--dcs-border-color-light);
-      background: var(--el-bg-color);
-      color: var(--dcs-text-secondary);
+      border: 1px solid var(--color-border, var(--dcs-border-color-light));
+      background: var(--color-card, var(--el-bg-color));
+      color: var(--color-foreground-subtle, var(--dcs-text-secondary));
       border-radius: 4px;
       padding: 1px 8px;
       font-size: 11px;
@@ -2982,21 +2983,21 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   padding: 4px 0 9px;
   margin-bottom: 12px;
   border: 0;
-  border-bottom: 1px solid var(--dcs-border-color-lighter);
+  border-bottom: 1px solid var(--color-border, var(--dcs-border-color-lighter));
   background: transparent;
   box-shadow: none;
   font: inherit;
   text-align: left;
   cursor: pointer;
   font-size: 12px;
-  color: var(--dcs-text-secondary);
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
   user-select: none;
   font-variant-numeric: tabular-nums;
   align-self: stretch;
 
   &:hover {
-    color: var(--dcs-text-regular);
-    border-bottom-color: var(--dcs-border-color);
+    color: var(--color-foreground, var(--dcs-text-regular));
+    border-bottom-color: var(--color-border-hover, var(--dcs-border-color));
   }
 
   .ts-fold {
@@ -3059,7 +3060,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   }
   /* 完成态强化（原型 L324：t1 色+500） */
   &:not(.live) .ts-t {
-    color: var(--dcs-text-primary);
+    color: var(--color-foreground, var(--dcs-text-primary));
     font-weight: 500;
   }
   &.err .ts-t {
@@ -3074,9 +3075,9 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    background: var(--app-warm-bg);
-    color: var(--dcs-color-warning, #e6a23c);
-    border: 1px solid var(--app-warm-border);
+    background: var(--color-warning-surface, var(--app-warm-bg));
+    color: var(--color-warning-surface-foreground, var(--dcs-color-warning, #e6a23c));
+    border: 1px solid var(--turn-warn-border, var(--app-warm-border));
     border-radius: 999px;
     font-size: 11px;
     font-weight: 600;
@@ -3088,9 +3089,9 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    background: var(--dcs-color-danger-light-9);
-    color: var(--dcs-color-danger);
-    border: 1px solid color-mix(in srgb, var(--dcs-color-danger) 34%, transparent);
+    background: var(--color-destructive-surface, var(--dcs-color-danger-light-9));
+    color: var(--color-destructive, var(--dcs-color-danger));
+    border: 1px solid color-mix(in srgb, var(--color-destructive, var(--dcs-color-danger)) 34%, transparent);
     border-radius: 999px;
     font-size: 11px;
     padding: 0 7px;
@@ -3104,7 +3105,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
     color: var(--dcs-text-placeholder);
 
     &.live {
-      color: var(--el-color-primary);
+      color: var(--color-ask-foreground, var(--el-color-primary));
 
       .iswap {
         animation: dcs-istk 1.4s ease infinite;
@@ -3121,7 +3122,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   position: sticky;
   top: -6px;
   z-index: 6;
-  background: var(--el-bg-color);
+  background: var(--color-background, var(--el-bg-color));
   box-shadow: none;
 }
 /* 原型 L374：折叠时 chevron 旋 -90° 指右；UI 专项批1：展开态旋 180° 指上（暗示「点击收起」，
@@ -4332,7 +4333,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   padding: 10px;
   border: 1px solid var(--dcs-border-color-light);
   border-radius: 8px;
-  background: var(--el-bg-color);
+  background: var(--color-card, var(--el-bg-color));
   overflow-x: auto;
 
   svg {
@@ -4361,7 +4362,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
      视觉席意见。表格/代码卡自带白壳（局部卡片感保留，cherry-studio 同款取向） */
   font-size: var(--dcs-answer-size, 14px);
   line-height: 1.75;
-  color: var(--dcs-text-primary);
+  color: var(--color-foreground, var(--dcs-text-primary));
   min-height: 1.75em;
 
   /* 批6-#2：中断回答徽标——工作面克制风（灰底细字+橙点），不抢正文注意力 */
@@ -4401,10 +4402,10 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
       font-size: 12px;
       padding: 1px 4px;
       border-radius: 4px;
-      background: var(--el-fill-color-light, #f5f5f5);
+      background: var(--color-surface, var(--el-fill-color-light, #f5f5f5));
     }
     :deep(.dcs-link) {
-      color: var(--el-color-primary);
+      color: var(--color-ask-foreground, var(--el-color-primary));
       cursor: pointer;
       text-decoration: underline;
       text-underline-offset: 2px;
@@ -4931,8 +4932,8 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   right: 0;
   top: -6px;
   transform: translateY(-100%);
-  background: var(--el-bg-color);
-  border: 1px solid var(--dcs-border-color);
+  background: var(--color-card, var(--el-bg-color));
+  border: 1px solid var(--color-border, var(--dcs-border-color));
   border-radius: 10px;
   box-shadow: var(--el-box-shadow-light);
   padding: 10px 12px;
@@ -5010,7 +5011,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
   font-size: 12px;
   color: var(--dcs-text-secondary);
   border: 1px solid var(--dcs-border-color);
-  background: var(--el-bg-color);
+  background: var(--color-card, var(--el-bg-color));
   border-radius: 999px;
   padding: 2px 12px 2px 10px;
   cursor: pointer;
@@ -5200,7 +5201,7 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
       gap: 6px;
       width: 100%;
       border: 1px solid var(--el-border-color-lighter, #ebeef5);
-      background: var(--el-fill-color-light, #f5f7fa);
+      background: var(--color-surface, var(--el-fill-color-light, #f5f5f5));
       color: var(--el-text-color-regular, #606266);
       border-radius: 8px;
       padding: 6px 10px;

@@ -335,9 +335,9 @@ onBeforeUnmount(() => {
 .dp-note {
   margin: 0 0 8px;
   padding: 8px 10px;
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: var(--app-card-radius);
-  background: var(--app-warm-bg-top);
+  background: var(--color-card, var(--app-warm-bg-top));
   color: var(--dcs-text-secondary);
   font-size: 12px;
   line-height: 18px;
@@ -355,7 +355,7 @@ onBeforeUnmount(() => {
 }
 .dp-b {
   margin-left: 8px;
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: 2px;
   background: none;
   padding: 0 8px;
@@ -371,16 +371,16 @@ onBeforeUnmount(() => {
   align-items: center;
   margin: 0 0 8px;
   padding: 8px 10px;
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: var(--app-card-radius);
-  background: var(--app-warm-bg-top);
+  background: var(--color-card, var(--app-warm-bg-top));
   font-size: 12px;
   line-height: 18px;
   color: var(--dcs-text-secondary);
 }
 .dp-state {
   padding: 0 6px;
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: 2px;
 }
 .dp-state.queued {
@@ -395,8 +395,8 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  border: 1px solid var(--app-warm-rule);
-  background: var(--app-warm-bg-top);
+  border: 1px solid var(--color-border, var(--app-warm-rule));
+  background: var(--color-card, var(--app-warm-bg-top));
 }
 .dp-office.is-excel {
   background: #fff;

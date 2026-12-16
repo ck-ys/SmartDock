@@ -22,7 +22,8 @@ describe('设置页搜索索引', () => {
 
   it('按说明与关键词命中，且不区分大小写', () => {
     expect(filterSettingsSearch('动画').map((e) => e.id)).toContain('motion');
-    expect(filterSettingsSearch('DARK').map((e) => e.id)).toContain('dark-mode');
+    expect(filterSettingsSearch('DARK').map((e) => e.id)).toContain('theme-mode');
+    expect(filterSettingsSearch('默认密码').map((e) => e.id)).toContain('default-pwd-reminder');
     expect(filterSettingsSearch('mcp').map((e) => e.id)).toContain('cap-mcp');
     expect(filterSettingsSearch('记忆 条数').map((e) => e.id)).toContain('memory-usage');
   });
@@ -55,5 +56,15 @@ describe('设置页搜索索引', () => {
     expect(source).toContain('filterSettingsSearch(searchQuery.value)');
     expect(source).toContain('data-set-row');
     expect(source).toContain("classList.add('set-found')");
+  });
+
+  it('「过程显示」开关已从模型弹层移到设置页（与工作台共用 showThink 单例）', () => {
+    const settings = fs.readFileSync(path.join(HERE, 'settings.vue'), 'utf8');
+    expect(settings).toContain('data-set-row="show-thinking"');
+    expect(settings).toContain('assistant.setThinkShow(v)');
+    expect(filterSettingsSearch('思考').map((e) => e.id)).toContain('show-thinking');
+    const composer = fs.readFileSync(path.join(HERE, '../../../components/Assistant/Composer.vue'), 'utf8');
+    expect(composer).not.toContain('think-show');
+    expect(composer).not.toContain('class="apopt tshow"');
   });
 });

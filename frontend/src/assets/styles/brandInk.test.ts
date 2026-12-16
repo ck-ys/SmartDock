@@ -55,10 +55,10 @@ describe('品牌标深色反白', () => {
     expect(contrast(ink, frame)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('暖纸暗：html[data-palette=warm].dark 覆盖了 --brand-ink，且与画布底色对比度 ≥ 4.5', () => {
-    const warmDark = blockOf(read('./theme-palettes.scss'), "html[data-palette='warm'].dark {");
-    const ink = colorOf(warmDark, '--brand-ink');
-    const frame = colorOf(warmDark, '--app-frame');
+  it("ZCode 暗：html[data-palette='zcode'].dark 覆盖了 --brand-ink，且与画布底色对比度 ≥ 4.5", () => {
+    const zcodeDark = blockOf(read('./theme-palettes.scss'), "html[data-palette='zcode'].dark {");
+    const ink = colorOf(zcodeDark, '--brand-ink');
+    const frame = colorOf(zcodeDark, '--app-frame');
     expect(contrast(ink, frame)).toBeGreaterThanOrEqual(4.5);
   });
 

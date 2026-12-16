@@ -7,22 +7,32 @@
     <!-- 左：会话列表（搜索/新会话/置顶/时间分组/归档折叠）；≤992 变历史会话抽屉 -->
     <div v-if="sideOpen" class="side-mask" @click="sideOpen = false"></div>
     <aside
+      ref="sideEl"
       class="side"
       :class="{ 'mobile-open': sideOpen }"
+      aria-label="会话列表"
+      :role="isMobile && sideOpen ? 'dialog' : undefined"
+      :aria-modal="isMobile && sideOpen ? 'true' : undefined"
       :aria-hidden="isMobile && !sideOpen ? 'true' : undefined"
       :inert="(isMobile && !sideOpen) || undefined"
     >
       <!-- 批3.6：agent 壳左栏 = 新任务 + 导航 + 搜索；会话页走下面旧分支，一行不变。
            2026-12-15 左栏按 ZCode 极简重做：业务与后台管理入口回企业后台，左栏只留智能体自己的导航。 -->
       <template v-if="variant === 'agent'">
+        <!-- Q7-1（ZCode 同构）：品牌在侧栏顶部 48px；header 收进右侧会话面板内 -->
+        <div class="ag-brand">
+          <BrandMark :size="22" />
+          <span class="ag-brand-tx">智能体工作台</span>
+        </div>
         <div class="ag-side-hd">
-          <button class="ag-new" type="button" @click="onNewSession"><IconSpan name="plus" :size="14" /> 新任务</button>
+          <button class="ag-new" type="button" @click="onNewSession"><IconSpan name="message-circle-plus" :size="16" /> 新任务</button>
           <button class="side-close" type="button" aria-label="关闭会话列表" @click="sideOpen = false"><IconSpan name="x" /></button>
         </div>
         <AgentSideNav @navigate="sideOpen = false" />
-        <!-- Q9-A（照 ZCode）：任务列表头（14px/500 + 搜索/筛选图标） -->
+        <!-- Q6-1：任务列表头（14px/500 + 搜索/筛选图标）；任务计数并入这里，不再叠第二个「任务」折叠条 -->
         <div class="ag-list-hd">
           <span class="ag-list-title">任务列表</span>
+          <span class="ag-list-count">{{ agentTaskCount }}</span>
           <span class="sp" />
           <button
             type="button"
@@ -99,71 +109,66 @@
         />
         <!-- R4 二改(2026-10-10)：分组头带计数徽标（置顶组配 pin 图标）；2026-12-15 对齐 ZCode 时间线：
              置顶 / 今天 / 昨天 / 更早全部直接列出，不再把「更早」藏进折叠条（真实库里旧会话会被整批藏掉） -->
-        <!-- Q9-A：可折叠「任务」分区 + 四视图（最近更新 / 已置顶 / 进行中 / 已归档），只认真实字段 -->
-        <div v-if="variant === 'agent'" class="ag-task-sec">
-          <button
-            type="button"
-            class="ag-task-sec-hd"
-            :aria-expanded="taskOpen"
-            @click="taskOpen = !taskOpen"
-          >
-            <IconSpan :name="taskOpen ? 'chevron-down' : 'chevron-right'" :size="12" />
-            <span>任务</span>
-            <span class="ag-task-count">{{ agentTaskCount }}</span>
-          </button>
-        </div>
-        <template v-if="variant !== 'agent' || taskOpen">
         <template v-for="g in displayGroups" :key="g.key">
-          <div v-if="g.key" class="grp">
-            <IconSpan v-if="g.key === '已置顶'" name="map-pin" :size="12" />
-            <span>{{ g.key }}</span>
-          </div>
-          <div
-            v-for="c in g.items"
-            :key="c.id"
-            class="conv-item"
-            :class="{ on: c.id === selectedId, 'has-ops': renamingId !== c.id && c.id !== 'tmp' }"
-            :aria-current="c.id === selectedId ? 'true' : undefined"
-            :tabindex="0"
-            @keydown.enter.prevent="openConversation(c)"
-            @keydown.space.prevent="openConversation(c)"
-            @click="openConversation(c)"
-          >
-            <!-- Q9-A：左侧 16px 槽只放「置顶 / 运行 / 出错」 -->
-            <span v-if="pins.includes(String(c.id))" class="s-pin" title="已置顶"><IconSpan name="map-pin" :size="14" /></span>
-            <span v-else-if="rowStatus(c) === 'error'" class="sdot sdot-err" title="最近一轮出错，可点重试" />
-            <span v-else-if="rowStatus(c) === 'answering'" class="sspin" title="正在回答…"><IconSpan name="loader-circle" :size="14" /></span>
-            <span v-else class="sslot" aria-hidden="true" />
-            <div class="c-main">
-              <div class="c-title" @dblclick.stop="startRename(c)">
-                <template v-if="renamingId === c.id">
-                  <input
-                    ref="renameRef"
-                    v-model="renameVal"
-                    class="c-rename"
-                    maxlength="60"
-                    @keydown.enter="saveRename(c)"
-                    @keydown.esc.stop="renamingId = ''"
-                    @blur="saveRename(c)"
-                  />
-                </template>
-                <template v-else>{{ displayTitle(c) }}</template>
+          <div :class="{ 'grp-block': variant === 'agent' && g.key }">
+            <div v-if="g.key" class="grp">
+              <template v-if="variant === 'agent'">
+                <!-- 对齐 ZCode 时间线日期标题：纯文字 h3（无胶囊/边框/阴影/箭头/计数） -->
+                <span class="grp-name">{{ g.key }}</span>
+              </template>
+              <template v-else>
+                <IconSpan v-if="g.key === '已置顶'" name="map-pin" :size="12" />
+                <span>{{ g.key }}</span>
+              </template>
+            </div>
+            <div :class="{ 'grp-items': variant === 'agent' && g.key }">
+              <div
+                v-for="c in g.items"
+                :key="c.id"
+                class="conv-item"
+                :class="{ on: c.id === selectedId, 'has-ops': renamingId !== c.id && c.id !== 'tmp' }"
+                :aria-current="c.id === selectedId ? 'true' : undefined"
+                :tabindex="0"
+                @keydown.enter.prevent="openConversation(c)"
+                @keydown.space.prevent="openConversation(c)"
+                @click="openConversation(c)"
+              >
+                <!-- Q9-A：左侧 16px 槽只放「置顶 / 运行 / 出错」 -->
+                <span v-if="pins.includes(String(c.id))" class="s-pin" title="已置顶"><IconSpan name="map-pin" :size="14" /></span>
+                <span v-else-if="rowStatus(c) === 'error'" class="sdot sdot-err" title="最近一轮出错，可点重试" />
+                <span v-else-if="rowStatus(c) === 'answering'" class="sspin" title="正在回答…"><IconSpan name="loader-circle" :size="14" /></span>
+                <span v-else class="sslot" aria-hidden="true" />
+                <div class="c-main">
+                  <div class="c-title" @dblclick.stop="startRename(c)">
+                    <template v-if="renamingId === c.id">
+                      <input
+                        ref="renameRef"
+                        v-model="renameVal"
+                        class="c-rename"
+                        maxlength="60"
+                        @keydown.enter="saveRename(c)"
+                        @keydown.esc.stop="renamingId = ''"
+                        @blur="saveRename(c)"
+                      />
+                    </template>
+                    <template v-else>{{ displayTitle(c) }}</template>
+                  </div>
+                </div>
+                <span class="c-time">{{ dayTime(c.lastMessageTime) }}</span>
+                <span v-if="renamingId !== c.id && c.id !== 'tmp'" class="c-ops">
+                  <button title="重命名" aria-label="重命名" @click.stop="startRename(c)"><IconSpan name="pencil" :size="14" /></button>
+                  <button
+                    :title="pins.includes(String(c.id)) ? '取消置顶' : '置顶'"
+                    :aria-label="pins.includes(String(c.id)) ? '取消置顶' : '置顶'"
+                    @click.stop="togglePin(c)"
+                  >
+                    <IconSpan name="map-pin" :size="14" />
+                  </button>
+                  <button title="归档" aria-label="归档" @click.stop="archiveConv(c)"><IconSpan name="database" :size="14" /></button>
+                </span>
               </div>
             </div>
-            <span class="c-time">{{ dayTime(c.lastMessageTime) }}</span>
-            <span v-if="renamingId !== c.id && c.id !== 'tmp'" class="c-ops">
-              <button title="重命名" aria-label="重命名" @click.stop="startRename(c)"><IconSpan name="pencil" :size="14" /></button>
-              <button
-                :title="pins.includes(String(c.id)) ? '取消置顶' : '置顶'"
-                :aria-label="pins.includes(String(c.id)) ? '取消置顶' : '置顶'"
-                @click.stop="togglePin(c)"
-              >
-                <IconSpan name="map-pin" :size="14" />
-              </button>
-              <button title="归档" aria-label="归档" @click.stop="archiveConv(c)"><IconSpan name="database" :size="14" /></button>
-            </span>
           </div>
-        </template>
         </template>
 
         <!-- 已归档：工作台走「已归档」筛选视图；会话页保留折叠条 -->
@@ -180,7 +185,7 @@
           <IconSpan name="database" /> 已归档 ({{ archived.length }})
           <IconSpan :name="archOpen ? 'chevron-up' : 'chevron-down'" :size="12" />
         </div>
-        <template v-if="(variant !== 'agent' || taskOpen) && displayArchived.length > 0">
+        <template v-if="displayArchived.length > 0">
           <div
             v-for="c in displayArchived"
             :key="c.id"
@@ -222,7 +227,7 @@
           <b>{{ userStore.nickname || userStore.name || '当前用户' }}</b>
         </div>
         <button class="ag-uset" type="button" title="设置" aria-label="设置" @click="openSettings">
-          <IconSpan name="settings" />
+          <IconSpan name="settings" :size="16" />
         </button>
       </div>
     </aside>
@@ -232,16 +237,73 @@
          本层只消费变量——消息列与输入框同让同回，浮层面板不吃 padding -->
     <!-- 批 A Q3：自动化视图 = 主区就地换（不跳转）——会话状态单例不动，回来接着聊。
          平台转向 Q12：业务模块 / 部署形态 / 能力中心也是同一块主区（/agent/<子路由> 都走这里） -->
-    <section v-if="subView" class="main auto-host" :aria-label="subViewLabel">
+    <section v-if="subView" class="main auto-host" :aria-label="subViewLabel" :inert="(isMobile && sideOpen) || undefined">
+      <div v-if="variant === 'agent'" class="main-hd ag-main-hd is-sub">
+        <button class="side-toggle" type="button" @click="sideOpen = true"><IconSpan name="history" :size="16" /> 历史会话</button>
+        <IconSpan name="folder" :size="16" class="main-hd-ico" />
+        <span class="main-hd-title">{{ subViewLabel }}</span>
+        <span class="sp" />
+        <button v-if="props.canEnterBackend" class="hd-back" type="button" title="进入企业后台" aria-label="进入企业后台" @click="emit('enterBackend')">
+          <IconSpan name="arrow-up-right" :size="16" /><span class="hd-back-tx">进入企业后台</span><span class="hd-back-m">企业后台</span>
+        </button>
+      </div>
       <router-view />
       <!-- 已关闭模块的内联空态（接口回 MODULE_DISABLED 时淡入）：铺满主区，不遮顶栏与左栏 -->
       <ModuleDisabledHost variant="agent" />
     </section>
-    <section v-else ref="mainRef" class="main" :style="fpVars" :class="{ 'ag-empty': agEmpty, 'ag-has-turns': variant === 'agent' && state.turns.length > 0, 'has-fp': filePanel.state.open && fpWide, 'fp-resizing': filePanel.state.resizing }">
+    <section v-else ref="mainRef" class="main" :style="fpVars" :inert="(isMobile && sideOpen) || undefined" :class="{ 'ag-empty': agEmpty, 'ag-has-turns': variant === 'agent' && state.turns.length > 0, 'has-fp': filePanel.state.open && fpWide, 'fp-resizing': filePanel.state.resizing }">
+      <!-- Q7-1（ZCode 同构）：工作台 header 在会话面板内：文件夹图标 + 标题 + ⋯ 更多菜单 + 右侧动作；
+           draft/空态保留 48px 行放右侧动作，不渲染标题、无下边框 -->
+      <div v-if="variant === 'agent'" class="main-hd ag-main-hd" :class="{ 'is-draft': agEmpty }">
+        <button class="side-toggle" type="button" @click="sideOpen = true"><IconSpan name="history" :size="16" /> 历史会话</button>
+        <template v-if="!agEmpty">
+          <IconSpan name="folder" :size="16" class="main-hd-ico" />
+          <span class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
+          <div class="main-more-wrap">
+            <button
+              ref="moreBtnEl"
+              class="main-hd-more"
+              type="button"
+              title="更多"
+              aria-label="更多任务操作"
+              aria-haspopup="menu"
+              :aria-expanded="moreOpen"
+              @click.stop="moreOpen = !moreOpen"
+            >
+              <IconSpan name="ellipsis" :size="16" />
+            </button>
+            <div v-if="moreOpen" ref="moreMenuEl" class="main-more-menu" role="menu" @click.stop>
+              <button v-if="selected" type="button" role="menuitem" @click="moreRename">重命名</button>
+              <button v-if="selected" type="button" role="menuitem" @click="morePin">{{ pins.includes(String(selected.id)) ? '取消置顶' : '置顶' }}</button>
+              <button v-if="selected" type="button" role="menuitem" @click="moreArchive">归档</button>
+              <button type="button" role="menuitem" @click="moreNew">新任务</button>
+            </div>
+          </div>
+        </template>
+        <span class="sp" />
+        <el-tag v-if="selected?.status === 'ARCHIVED' && !agEmpty" size="small" type="warning">已归档（只读回放，发消息前先恢复）</el-tag>
+        <button v-if="props.canEnterBackend" class="hd-back" type="button" title="进入企业后台" aria-label="进入企业后台" @click="emit('enterBackend')">
+          <IconSpan name="arrow-up-right" :size="16" /><span class="hd-back-tx">进入企业后台</span><span class="hd-back-m">企业后台</span>
+        </button>
+        <!-- 右栏开关照 ZCode WorkspaceSidePaneToggleButton（预览页重做，2026-12-07）：
+             开=PanelRightClose / 关=PanelRightOpen；开时带选中底，aria-pressed 跟着翻 -->
+        <button
+          v-if="state.threadId"
+          type="button"
+          class="fp-toggle"
+          :class="{ on: filePanel.state.open }"
+          :aria-pressed="filePanel.state.open ? 'true' : 'false'"
+          :aria-label="filePanel.state.open ? '收起右侧面板' : '展开右侧面板'"
+          :title="filePanel.state.open ? '收起右侧面板' : '展开右侧面板'"
+          @click="onToggleFiles"
+        >
+          <IconSpan :name="filePanel.state.open ? 'panel-right-close' : 'panel-right-open'" :size="16" />
+        </button>
+      </div>
       <!-- 批3.5·题1/题5：agent 壳进门内容（hero + 能做什么）——空态渲染在会话区顶部，会话开始即让位。
            条件与 agEmpty 同一份（原来内联写了一遍，两处改一处忘一处就会「标题在、技能条不在」） -->
       <slot v-if="agEmpty" name="intro" />
-      <div class="main-hd">
+      <div v-if="variant !== 'agent'" class="main-hd">
         <button class="side-toggle" type="button" @click="sideOpen = true"><IconSpan name="history" /> 历史会话</button>
         <span class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
         <!-- 右栏开关照 ZCode WorkspaceSidePaneToggleButton（预览页重做，2026-12-07）：
@@ -346,6 +408,7 @@
         :sending="state.sending"
         :blocked="!!pendingAsk"
         :hide-caps="variant === 'agent'"
+        :agent-workspace="variant === 'agent'"
         :draft-scope="draftScope"
         :col-max="variant === 'agent' ? agentColMax : undefined"
         @draft-change="draftText = $event"
@@ -356,7 +419,6 @@
         @queue-drop="onQueueDrop"
         @queue-resume="onQueueResume"
         @auto-level="setAutoLevel"
-        @think-show="setThinkShow"
         @open-help="help.show()"
         @new-session="onNewSession"
         @compacted="onCompacted"
@@ -530,6 +592,7 @@ import { latestPendingPlan } from '@/components/Assistant/planDock';
 import { convPins, initConvPins, toggleConvPin } from '@/components/Assistant/conversationPins';
 import { startTour } from '@/components/Assistant/useTour';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import BrandMark from '@/components/BrandMark.vue';
 import AgentSideNav from '@/views/smartdock/agent/AgentSideNav.vue';
 import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';
 import { agentSubviewLabel, isAgentSubview } from '@/views/smartdock/agent/agentNav';
@@ -556,10 +619,12 @@ import type { AssistantTurn } from '@/components/Assistant/useAssistant';
 
 /** 批3.5·题2（★案甲：整页公共积木）：宿主只有两个——会话页(默认)与 /agent 工作台。
  *  差异面刻意收到最小：variant 只控制 intro 槽位与少量样式钩子；能力零裁剪。 */
-const props = withDefaults(defineProps<{ variant?: 'session' | 'agent'; noModel?: boolean }>(), {
+const props = withDefaults(defineProps<{ variant?: 'session' | 'agent'; noModel?: boolean; canEnterBackend?: boolean }>(), {
   variant: 'session' as const,
-  noModel: false
+  noModel: false,
+  canEnterBackend: false
 });
+const emit = defineEmits<{ enterBackend: [] }>();
 
 const router = useRouter();
 const route = useRoute();
@@ -590,6 +655,7 @@ const kw = ref('');
 const archOpen = ref(false);
 // ≤992 左侧会话栏改成「历史会话」抽屉
 const sideOpen = ref(false);
+const sideEl = ref<HTMLElement | null>(null);
 /** 壳层 992 断点判定（与 layout 的 width-1<992 同口径）：手机上抽屉关闭时从 Tab 序移除 */
 const mqMobile = window.matchMedia('(max-width: 992px)');
 const isMobile = ref(mqMobile.matches);
@@ -743,8 +809,31 @@ const TASK_VIEWS: Array<{ key: TaskView; label: string }> = [
 const taskFilter = ref<TaskView>('recent');
 const taskFilterOpen = ref(false);
 const filterWrapEl = ref<HTMLElement | null>(null);
-const taskOpen = ref(true);
 const taskSearchOpen = ref(false);
+const moreOpen = ref(false);
+const moreBtnEl = ref<HTMLButtonElement | null>(null);
+const moreMenuEl = ref<HTMLElement | null>(null);
+function moreRename() {
+  moreOpen.value = false;
+  if (selected.value) startRename(selected.value);
+}
+function morePin() {
+  moreOpen.value = false;
+  if (selected.value) togglePin(selected.value);
+}
+function moreArchive() {
+  moreOpen.value = false;
+  if (selected.value) void archiveConv(selected.value);
+}
+function moreNew() {
+  moreOpen.value = false;
+  onNewSession();
+}
+function onMoreDocClick(e: Event) {
+  if (!moreOpen.value) return;
+  if (e.target instanceof Element && e.target.closest('.main-more-wrap')) return;
+  moreOpen.value = false;
+}
 function pickTaskView(k: TaskView) {
   taskFilter.value = k;
   taskFilterOpen.value = false;
@@ -851,7 +940,6 @@ const {
   earliestHistoryId,
   prependEarlierHistory,
   recoverInterrupt,
-  setThinkShow,
   newSession,
   loadTodo,
   branchFrom
@@ -1767,6 +1855,11 @@ function onPageEsc(e: KeyboardEvent) {
     taskFilterOpen.value = false;
     return;
   }
+  if (moreOpen.value) {
+    moreOpen.value = false;
+    moreBtnEl.value?.focus();
+    return;
+  }
   if (sideOpen.value) {
     sideOpen.value = false;
     return;
@@ -1778,6 +1871,15 @@ function onPageEsc(e: KeyboardEvent) {
     stop();
   }
 }
+watch(sideOpen, async (open) => {
+  if (!isMobile.value) return;
+  await nextTick();
+  if (open) {
+    sideEl.value?.querySelector<HTMLElement>('.side-close')?.focus();
+  } else {
+    document.querySelector<HTMLElement>('.dcs-as-session .side-toggle')?.focus();
+  }
+});
 onMounted(() => {
   nowTimer = setInterval(() => {
     nowTick.value = Date.now();
@@ -1853,6 +1955,14 @@ defineExpose({
   setGhostText: (t: string | null) => composerRef.value?.setGhostText(t),
   focusComposer: () => composerRef.value?.focus()
 });
+
+watch(moreOpen, async (open) => {
+  if (!open) return;
+  await nextTick();
+  moreMenuEl.value?.querySelector<HTMLButtonElement>('button')?.focus();
+});
+onMounted(() => document.addEventListener('pointerdown', onMoreDocClick));
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick));
 </script>
 
 <style lang="scss" scoped>
@@ -2005,10 +2115,10 @@ defineExpose({
       z-index: 20;
       min-width: 128px;
       padding: 4px;
-      border: 1px solid var(--dcs-border-color-light);
+      border: 1px solid var(--color-border);
       border-radius: 8px;
-      background: var(--el-bg-color);
-      box-shadow: 0 8px 24px rgba(16, 24, 40, 0.12);
+      background: var(--color-menu);
+      box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
       display: flex;
       flex-direction: column;
       gap: 1px;
@@ -2412,7 +2522,7 @@ defineExpose({
     padding-top: calc(var(--ag-lift) * 2);
     /* 批4：输入框投影走令牌，深色只换值。原来深色另写一条选择器，两条类计数相同，
        是靠一个 html 类型选择器破平局——日后给亮色那条多挂一个类，深色就静默失效 */
-    --ag-box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 10px 28px -14px rgba(16, 24, 40, 0.16);
+    --ag-box-shadow: var(--shadow-composer-soft);
     justify-content: center;
     /* 视口一矮（1440×720、125% 缩放）整组就比可用高还高：flex 居中 + overflow:hidden
        会把上下两端同时裁掉且够不到。safe center 在溢出时自动退化成 flex-start，
@@ -2421,9 +2531,6 @@ defineExpose({
     overflow-y: auto;
     overflow-x: hidden;
 
-    .main-hd {
-      display: none;
-    }
     /* Q5-1（2026-12-11）：.chat-stage 是 .dcs-flow 外层的伸缩宿主（下方 .main :deep(.chat-stage)
        给了 flex:1）。只把内层 .dcs-flow 压成 0 高，外层仍吃满余高——空态就留着 300+px 空白，
        整组被顶到上半屏。两层一起塌掉，标题/输入框/chips 才作为一组真正居中。 */
@@ -2557,7 +2664,7 @@ defineExpose({
       position: absolute;
       inset: 0 0 0 auto;
       width: var(--sp-strip, 0px);
-      background: var(--el-fill-color-light, #f5f7fa);
+      background: var(--el-fill-color-light, #f5f5f5);
       pointer-events: none;
       transition: width 0.3s ease;
       /* Q36：滚动区（.dcs-flow）现在压进让位带里，得让它画在这条带之上——
@@ -2704,21 +2811,6 @@ defineExpose({
   padding: 0;
 }
 
-/* 深色档空态：.box 与 .main 同为 --el-bg-color，容器背景透明后只剩 1px 描边会糊在面板里，
-   这里给输入卡抬一档底色（html.dark 在组件根之外，只能写在顶层，靠 .main.ag-empty 限定作用域） */
-html.dark .main.ag-empty {
-  /* 深色下黑影看不见，只留落影；「亮环」不用 box-shadow 画——0 0 0 1px 画在 border-box
-     外面，输入框会比下方卡片行左右各宽 1px（实测亮色 x=1655 / 深色 x=1656），
-     改成同一条 border 上换色（见下一条） */
-  --ag-box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.6);
-}
-html.dark .main.ag-empty :deep(.dcs-comp .box) {
-  background: var(--el-fill-color-light);
-}
-html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
-  border-color: rgba(255, 255, 255, 0.14);
-}
-
 /* ≤992：左侧会话栏改历史抽屉，主对话区全宽 */
 .side-toggle,
 .side-close,
@@ -2816,12 +2908,6 @@ html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
            空态面板是隐藏的，两边一起清干净，否则内容列会被整体右推 */
         padding-left: 0;
 
-        /* Q5-1（2026-12-11）：手机档顶栏已有常驻「历史会话」按钮（agent/index.vue），
-           空态标题条不再承担入口职责——旧口径（2026-11-09）留它是因为它是手机唯一入口，
-           现在入口搬到顶栏，这条重复的「历史会话」行收掉（板 图 Q5-2 只有顶栏一个入口）。 */
-        .main-hd {
-          display: none;
-        }
       }
 
       /* 手机端不占对话宽度；进度信息在消息流里仍可见。
@@ -2891,21 +2977,21 @@ html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
   max-width: calc(var(--dcs-col-max, 1152px) - 16px);
   margin: 0 auto 8px;
   padding: 9px 10px 9px 12px;
-  border: 0.5px solid var(--dcs-border-color-light);
+  border: 0.5px solid var(--color-border, var(--dcs-border-color-light));
   border-radius: 12px;
-  background: var(--el-bg-color);
-  color: var(--dcs-text-regular);
+  background: var(--color-surface, var(--el-bg-color));
+  color: var(--color-foreground-subtle, var(--dcs-text-regular));
   font-size: 13px;
   line-height: 1.5;
 
   .wb-ic {
     display: inline-flex;
     flex: none;
-    color: var(--dcs-color-danger, #f56c6c);
+    color: var(--color-destructive, var(--dcs-color-danger, #f56c6c));
     opacity: 0.75;
   }
   &.rate .wb-ic {
-    color: var(--el-color-warning, #e6a23c);
+    color: var(--color-warning, var(--el-color-warning, #e6a23c));
   }
   .wb-txt {
     min-width: 0;
@@ -2925,13 +3011,13 @@ html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
     font-size: 12px;
     line-height: 18px;
     cursor: pointer;
-    color: var(--el-bg-color);
-    background: var(--dcs-text-primary, #1f2328);
+    color: var(--color-primary-foreground, var(--el-bg-color));
+    background: var(--color-primary, var(--dcs-text-primary, #1f2328));
 
     &:disabled {
       cursor: not-allowed;
-      color: var(--dcs-text-placeholder);
-      background: var(--el-fill-color-light);
+      color: var(--el-text-color-placeholder);
+      background: var(--color-surface, var(--el-fill-color-light));
     }
   }
   .wb-x {
@@ -2957,6 +3043,251 @@ html.dark .main.ag-empty :deep(.dcs-comp .box:not(.focus)) {
   .ws-dock-banner {
     width: calc(100% - 16px);
     margin-bottom: 6px;
+  }
+}
+
+/* ============================================================
+   2026-12-15 ZCode 配色拍板 Q6/Q7/Q8 工作台壳覆盖（仅 .ws-in-agent）
+   ============================================================ */
+.dcs-as-session.ws-in-agent {
+  padding: 8px 8px 8px 0;
+  gap: 0;
+  background: transparent;
+}
+.dcs-as-session.ws-in-agent .side {
+  margin: 0;
+  width: 264px;
+  background: transparent;
+  font-size: 14px;
+}
+.dcs-as-session.ws-in-agent .main {
+  border: 0.5px solid var(--app-border);
+  border-radius: 12px;
+  background: var(--app-ground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+.dcs-as-session.ws-in-agent .ag-brand {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px;
+  color: var(--color-foreground);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dcs-as-session.ws-in-agent .ag-brand-tx {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dcs-as-session.ws-in-agent .ag-side-hd {
+  padding: 4px 8px 4px;
+}
+.dcs-as-session.ws-in-agent .ag-new {
+  gap: 8px;
+  height: 32px;
+  font-size: 14px;
+  color: var(--color-foreground);
+}
+.dcs-as-session.ws-in-agent .ag-new:hover {
+  background: var(--color-hover);
+}
+.dcs-as-session.ws-in-agent .ag-new:active {
+  background: var(--color-selected);
+}
+.dcs-as-session.ws-in-agent .ag-list-count {
+  flex: none;
+  margin-right: 2px;
+  color: var(--app-faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dcs-as-session.ws-in-agent .ag-list-ic:hover,
+.dcs-as-session.ws-in-agent .ag-list-ic.on {
+  background: var(--color-surface-hover);
+  color: var(--color-foreground);
+}
+.dcs-as-session.ws-in-agent .ag-filter-menu {
+  background: var(--color-menu);
+  border-color: var(--color-border);
+}
+.dcs-as-session.ws-in-agent .ag-filter-it:hover {
+  background: var(--color-menu-hover);
+}
+.dcs-as-session.ws-in-agent .ag-filter-it.on {
+  background: var(--color-surface-hover);
+}
+/* ZCode ProjectTaskRows 日期标题：px-2.5 pt-2 pb-1 text-ui-base font-medium text-foreground-subtle；
+   纯文字，不画卡片/胶囊/阴影/箭头/计数，也没有左侧引导线 */
+.dcs-as-session.ws-in-agent .grp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 4px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-foreground-subtle);
+  font-size: 14px;
+  font-weight: 500;
+  user-select: none;
+}
+.dcs-as-session.ws-in-agent .conv-item:hover {
+  background: var(--color-surface-hover);
+}
+.dcs-as-session.ws-in-agent .conv-item.on {
+  background: var(--color-selected);
+}
+.dcs-as-session.ws-in-agent .conv-item .c-ops {
+  right: 4px;
+  gap: 0;
+}
+.dcs-as-session.ws-in-agent .conv-item .c-ops button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--dcs-radius-sm);
+}
+.dcs-as-session.ws-in-agent .conv-item .c-ops button:hover {
+  background: var(--color-hover);
+}
+.dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 12px;
+  margin-left: 0;
+  margin-right: 0;
+  box-sizing: border-box;
+  background: transparent;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-foreground) 5%, transparent);
+  color: var(--color-foreground);
+  font-size: 14px;
+  font-weight: 600;
+}
+.dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd.is-draft {
+  border-bottom-color: transparent;
+}
+.dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .main-hd-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .main-hd-ico {
+  flex: none;
+  color: var(--color-foreground-subtle);
+}
+.dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .sp {
+  flex: 1;
+}
+.dcs-as-session.ws-in-agent .main-hd-more {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--color-foreground-subtle);
+  cursor: pointer;
+}
+.dcs-as-session.ws-in-agent .main-hd-more:hover {
+  background: var(--color-hover);
+  color: var(--color-foreground);
+}
+.dcs-as-session.ws-in-agent .main-more-wrap {
+  position: relative;
+  flex: none;
+}
+.dcs-as-session.ws-in-agent .main-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 120px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-menu);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.dcs-as-session.ws-in-agent .main-more-menu button {
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--color-foreground);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.dcs-as-session.ws-in-agent .main-more-menu button:hover {
+  background: var(--color-menu-hover);
+}
+.dcs-as-session.ws-in-agent .hd-back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--color-foreground-subtle);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dcs-as-session.ws-in-agent .hd-back:hover {
+  background: var(--color-hover);
+  color: var(--color-foreground);
+}
+.dcs-as-session.ws-in-agent .hd-back-m {
+  display: none;
+}
+.dcs-as-session.ws-in-agent .main.ag-empty .main-hd.ag-main-hd {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+}
+@media (max-width: 992px) {
+  .dcs-as-session.ws-in-agent {
+    padding: 0;
+  }
+  .dcs-as-session.ws-in-agent .main.ag-empty {
+    padding-top: 48px;
+  }
+  .dcs-as-session.ws-in-agent .side {
+    background: var(--app-frame);
+  }
+  .dcs-as-session.ws-in-agent .main {
+    border: 0;
+    border-radius: var(--dcs-radius-xs);
+    box-shadow: none;
+  }
+  .dcs-as-session.ws-in-agent .hd-back-tx {
+    display: none;
+  }
+  .dcs-as-session.ws-in-agent .hd-back-m {
+    display: inline;
   }
 }
 </style>

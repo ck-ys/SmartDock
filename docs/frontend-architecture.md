@@ -415,7 +415,7 @@ sequenceDiagram
 | `app` | `store/modules/app.ts` | 壳层 UI | `sidebarStatus`、`sidebarOpenedMenus`、`size`、`language`、`device`、`locale`；`toggleSideBar`、`setOpenedMenus` |
 | `user` | `store/modules/user.ts` | 登录用户 | `token`、`name`、`userId`、`tenantId`、`avatar`、`roles`、`permissions`；`login`、`getInfo`、`logout` |
 | `permission` | `store/modules/permission.ts` | 动态路由/菜单 | `routes`、`addRoutes`、`defaultRoutes`、`topbarRouters`、`sidebarRouters`；`generateRoutes`、`filterAsyncRouter` |
-| `settings` | `store/modules/settings.ts` | 外观/布局 | `theme`、`sideTheme`、`dark`、`skin`、`navType`、`radiusBase`；`setDark`、`setSkin` |
+| `settings` | `store/modules/settings.ts` | 外观/布局 | `theme`、`themeMode`、`sideTheme`、`dark`、`skin`、`palette`、`tenantPalette`、`navType`、`radiusBase`；`setThemeMode`、`setDark`、`setSkin`、`setPalette`、`applyServerPalette` |
 | `tagsView` | `store/modules/tagsView.ts` | keep-alive 缓存 | `visitedViews`、`cachedViews`；`addView`、`delView` |
 | `dict` | `store/modules/dict.ts` | 字典缓存 | `Map<string, DictDataOption[]>` |
 | `notice` | `store/modules/notice.ts` | 通知中心 | `notices`、`unreadCount`；`refreshUnreadCount`、`addNotice`、`readAll` |
@@ -437,6 +437,10 @@ sequenceDiagram
 | 助手 | `smartdock-agent-prefs:v1:<userId>` | 七项偏好 |
 | 助手 | `smartdock-agent-drafts:v1:<userId>:<scope>` | 草稿 |
 | 助手 | `assistant:pins:<userId>` | 会话置顶 |
+| 外观 | `app-theme-mode` | 主题三选一：`system` / `light` / `dark`（默认浅色）；旧键 `useDarkKey` 只做迁移兼容 |
+| 外观 | `app-palette` | 色板偏好（固定 `zcode`；仅 `/agent*` 挂 `data-palette='zcode'`） |
+| 安全 | `smartdock:pwd-prompt-dismissed` | 默认密码提示条本次登录关闭（sessionStorage） |
+| 安全 | `smartdock:pwd-prompt-never:<userId>` | 默认密码提示条永久关闭（localStorage，按用户隔离；旧单槽键只读兼容） |
 | 登录 | `login-redirect-owner` | 401 重登 redirect 归属 |
 | 表格 | `table-columns:<storageKey>` | 列设置 |
 
@@ -727,7 +731,8 @@ flowchart TB
 | 文件 | 作用 |
 |---|---|
 | `assets/styles/dcs-tokens.scss` | **唯一令牌定义**：6 档字号 12/13/14/15/20/26；4 档圆角 2/4/8/12；胶囊 999px；间距/颜色/阴影变量 |
-| `assets/styles/theme-framed.scss` | T1/T7 两套皮肤 × 亮/暗，输出 `--app-*` 变量 |
+| `assets/styles/theme-framed.scss` | T1/T7 两套皮肤 × 亮/暗，输出 `--app-*` 变量（旧后台、登录页与旧会话页） |
+| `assets/styles/theme-palettes.scss` | 智能体工作台固定 ZCode 亮/暗令牌，只在 `html[data-palette='zcode']` 下生效 |
 | `assets/styles/dcs-ui-kit.scss` | 业务组件通用类（卡片、工具栏、空态） |
 | `assets/styles/dcs-responsive.scss` | 断点与移动端规则 |
 | `assets/styles/tokens.test.ts` | **门禁**：扫 `src/**/*.vue` 的 `<style>` 与 `*.scss`，出现档外字面量 px 就失败并报 `文件:行` |

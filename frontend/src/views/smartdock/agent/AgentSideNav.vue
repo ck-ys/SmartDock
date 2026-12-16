@@ -72,7 +72,7 @@ function go(row: AgentNavRow) {
   font-size: 14px;
   font-weight: 400;
   text-align: left;
-  color: var(--dcs-text-secondary);
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
   user-select: none;
   cursor: pointer;
   transition:
@@ -80,16 +80,16 @@ function go(row: AgentNavRow) {
     color 0.16s;
 
   &:hover:not(.on) {
-    background: color-mix(in srgb, var(--app-text, #181818) 6%, transparent);
-    color: var(--dcs-text-primary);
+    background: var(--color-surface-hover, color-mix(in srgb, var(--app-text, #181818) 6%, transparent));
+    color: var(--color-foreground, var(--dcs-text-primary));
   }
   &:focus-visible {
-    outline: 2px solid var(--el-color-primary);
+    outline: 2px solid var(--color-ask-foreground, var(--el-color-primary));
     outline-offset: 2px;
   }
   &.on {
-    background: var(--app-active);
-    color: var(--text);
+    background: var(--color-selected, var(--app-active));
+    color: var(--color-foreground, var(--text));
     font-weight: 500;
   }
 }

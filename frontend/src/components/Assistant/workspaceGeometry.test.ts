@@ -58,9 +58,12 @@ describe('Q10-1 桌面几何：草稿 672 / 会话 1152 / 输入 1136 / 正文 1
 });
 
 describe('Q8/Q10 手机档 390：顶栏 44 / 输入 374 / 正文 358 / 列表行 32 / 头部 28', () => {
-  it('顶栏 44 且主区高度按 44 扣', () => {
-    expect(agentPage).toMatch(/@media \(max-width: 992px\) \{[\s\S]{0,180}\.ag-top \{\s*height: 44px;/);
-    expect(agentPage).toContain('height: calc(100dvh - 44px - var(--notice-h, 0px));');
+  it('Q7-1 取消全宽顶栏：标题条在会话面板内 48px，主区高度只按提示条扣', () => {
+    expect(agentPage).not.toContain('class="ag-top"');
+    expect(agentPage).toContain('height: calc(100dvh - var(--notice-h, 0px));');
+    expect(agentPage).not.toMatch(/\.ag-top/);
+    expect(ws).toMatch(/\.main \.main-hd\.ag-main-hd \{[\s\S]{0,120}height: 48px;/);
+    expect(ws).toMatch(/\.main\.ag-empty \.main-hd\.ag-main-hd \{[^}]*position: absolute;/);
   });
   it('手机档主区输入/正文由 Workspace 按 8/16 接管，且选择器是 &.ws-in-agent（防同元素编译失效）', () => {
     expect(ws).toMatch(/&\.ws-in-agent :deep\(\.dcs-flow\.full\)\s*\{\s*padding:\s*16px 16px 16px;/);
@@ -109,5 +112,17 @@ describe('多轮审核回修守卫（2026-12-15）', () => {
   });
   it('顶栏不再显示调试用的 thread 编号标签', () => {
     expect(ws).not.toContain('thread {{ selected.threadId');
+  });
+  it('工作台日期分组标题对齐 ZCode：纯文字，不做胶囊/边框/阴影/箭头/计数/左侧引导线', () => {
+    const m = ws.match(/\.dcs-as-session\.ws-in-agent \.grp \{([\s\S]*?)\n\}/);
+    expect(m).toBeTruthy();
+    expect(m![1]).toContain('background: transparent;');
+    expect(m![1]).toContain('border: 0;');
+    expect(m![1]).toContain('box-shadow: none;');
+    expect(m![1]).not.toContain('border-left:');
+    expect(ws).not.toContain('.dcs-as-session.ws-in-agent .grp-count');
+    expect(ws).not.toContain('.dcs-as-session.ws-in-agent .grp-items');
+    const agentGroup = ws.match(/<template v-if="variant === 'agent'">\s*<!--[^>]*-->\s*<span class="grp-name">\{\{ g\.key \}\}<\/span>\s*<\/template>/);
+    expect(agentGroup, '工作台分组头应只剩 grp-name 纯文字').toBeTruthy();
   });
 });

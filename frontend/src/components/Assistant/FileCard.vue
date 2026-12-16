@@ -57,7 +57,7 @@ const subline = computed(() => fileSubline(props.version, props.lines, props.byt
   line-height: 1.4;
   padding: 1px 5px;
   border-radius: 4px;
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   color: var(--dcs-text-secondary);
   letter-spacing: 0.04em;
 }
@@ -82,8 +82,8 @@ const subline = computed(() => fileSubline(props.version, props.lines, props.byt
   flex: none;
 }
 .fcard-b {
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg-top);
+  border: 1px solid var(--color-border, var(--app-warm-border));
+  background: var(--color-card, var(--app-warm-bg-top));
   color: var(--dcs-text-secondary);
   border-radius: 4px;
   padding: 2px 8px;

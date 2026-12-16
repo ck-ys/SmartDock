@@ -1,28 +1,7 @@
 <template>
   <div class="agent-ws" :style="{ '--notice-h': noticeHeight }">
-    <!-- 批3.6：工作台壳只剩一条顶栏——会话区整体复用 AssistantWorkspace 积木（本页对话，不再跳转） -->
-    <header class="ag-top">
-      <!-- 平台转向 Q12（2026-12-14）：进了子页（业务模块 / 部署形态 / 能力中心 / 自动化）品牌后面跟「/ 子页名」，
-           照板图 mock-manage-go 的「工作台 / 业务模块」——左栏不动，靠这里知道自己在哪一页 -->
-      <span class="brand">
-        <BrandMark :size="22" /> 智能体工作台
-        <template v-if="subViewName">
-          <span class="crumb-sep" aria-hidden="true">/</span>
-          <span class="crumb-cur" aria-current="page">{{ subViewName }}</span>
-        </template>
-      </span>
-      <span class="sp"></span>
-      <!-- Q5-1 手机档（板 图 Q5-2）：≤992 左栏变抽屉，顶栏必须留一个常驻「历史会话」入口 -->
-      <button class="tb-btn hist-btn" type="button" @click="wsRef?.openSide()"><IconSpan name="history" :size="13" /> 历史会话</button>
-      <!-- 平台转向 Q12（2026-12-14）：两个完整产品、一个登录——这里只叫「进入企业后台」，回到上次在后台停留的页面；
-           按旧后台菜单权限显示，一个后台菜单都没有的人看不到。 -->
-      <button v-if="canEnterBackend" class="tb-btn back-btn" type="button" title="进入企业后台" aria-label="进入企业后台" @click="goBackend">
-        <IconSpan name="arrow-up-right" :size="13" /><span class="tb-tx">进入企业后台</span><span class="tb-tx-m">企业后台</span>
-      </button>
-    </header>
-
     <!-- 平台转向 B5（2026-12-14）：账号还在用出厂默认密码时的软提示条（可关、不拦路）；旧后台同一条挂在 AppMain -->
-    <DefaultPwdNotice />
+    <DefaultPwdNotice @confirming-change="pwdNoticeConfirming = $event" />
     <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时的提示条（计费类限额不生效、联网日限额仍生效）；
          设置页与用量页同一条。三条提示条的高度由 --notice-h 统一扣（见下方 .dcs-as-session） -->
     <BillingClosedNotice />
@@ -32,7 +11,7 @@
       <button class="ag-alert-x" type="button" aria-label="关闭提示" @click="deepLinkError = ''">×</button>
     </div>
 
-    <AssistantWorkspace ref="wsRef" variant="agent" :no-model="noModel">
+    <AssistantWorkspace ref="wsRef" variant="agent" :no-model="noModel" :can-enter-backend="canEnterBackend" @enter-backend="goBackend">
       <!-- 进门内容分两段：标题在输入框上方、技能条在输入框下方（原型 D3 的顺序）。
            两段都只在空态渲染（积木 agEmpty 判据），会话一开始就整块让位。 -->
       <template #intro>
@@ -106,7 +85,6 @@
  */
 import { computed, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
-import BrandMark from '@/components/BrandMark.vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import AssistantWorkspace from '@/components/Assistant/AssistantWorkspace.vue';
 import AssistantToasts from '@/components/Assistant/AssistantToasts.vue';
@@ -121,11 +99,12 @@ import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
 import { getConversationByThread, getAssistantStatus } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
-import { agentSubviewLabel, isAgentNavTarget } from './agentNav';
+import { isAgentNavTarget } from './agentNav';
 import { canConfigureModels, modelGateOf, routeReachable } from './modelGate';
 import NoModelGuide from './NoModelGuide.vue';
 import { setWorkspaceSnapshot, takePendingSkill, takeWorkspaceSnapshot } from './bridge';
 import { useSkillStrip, type SkillCandoRow } from './skillStrip';
+import { noticeHeightPx } from './noticeLayout';
 import { unwrap } from '@/components/Assistant/util';
 
 const router = useRouter();
@@ -147,10 +126,8 @@ const allowed = computed(() => userStore.permissions.includes('*:*:*') || userSt
  * 永远带着首页 / 个人中心这些前端写死的路由，拿它判就人人可见。
  */
 const canEnterBackend = computed(() => hasBackendMenus(usePermissionStore().getTopbarRoutes()));
-/** 平台转向 Q12：顶栏面包屑的子页名（/agent 本身为空串，不显示「/」） */
-const subViewName = computed(() => agentSubviewLabel(route.path));
-/** 平台转向 B5：默认密码软提示条现在占不占位——与组件同一个判断 */
-const pwdNotice = computed(() => showDefaultPwdNotice(userStore));
+/** Q9 确认态（点 × 后原地问下次登录是否还提醒）仍渲染提示条，也要占高度 */
+const pwdNoticeConfirming = ref(false);
 /** 平台转向 §3.4.5：计费模块关着时的提示条占不占位——与组件同一个判断（纯函数），这里只用来扣高度 */
 const billingNotice = computed(() =>
   shouldShowBillingNotice({
@@ -159,9 +136,14 @@ const billingNotice = computed(() =>
     billingEnabled: moduleStore.isEnabled('billing')
   })
 );
-/** 顶栏下面的提示条一共多高（每条 34px）：深链落地失败 / 默认密码 / 计费关闭，三条可叠加 */
-const noticeHeight = computed(
-  () => `${((deepLinkError.value ? 1 : 0) + (pwdNotice.value ? 1 : 0) + (billingNotice.value ? 1 : 0)) * 34}px`
+/** 顶栏下面的提示条一共多高（每条 34px）：深链落地失败 / 默认密码（含确认态）/ 计费关闭，三条可叠加 */
+const noticeHeight = computed(() =>
+  noticeHeightPx({
+    deepLinkError: !!deepLinkError.value,
+    pwdNotice: showDefaultPwdNotice(userStore),
+    pwdConfirming: pwdNoticeConfirming.value,
+    billingNotice: billingNotice.value
+  })
 );
 
 /**
@@ -388,140 +370,27 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 </script>
 
 <style lang="scss" scoped>
-/* 壳层口径：--app-chrome 归零（无业务壳页头），积木高度扣顶栏 48px；双肤沿用批3 令牌 */
+/* 工作台外框（Q8-1）：外框/侧栏 #ececee（暗 #2b2b2b），主区圆角面板在 AssistantWorkspace 内。
+   这里只负责根层、提示条与进门内容；顶栏已按 Q7-1 收进会话面板内。 */
 .agent-ws {
-  --bd: rgba(13, 13, 13, 0.1);
-  /* Q5-1（ZCode 口径）：主区 #f8f8f8 平铺，不再 #fafafa 的「白到看不出灰」 */
-  --bg: #f8f8f8;
-  --panel: #ffffff;
-  --text: #0d0d0d;
-  --mut: #52525b;
-  --faint: #6b6b6b;
-  --acc: #0d0d0d;
-  --acc-txt: #ffffff;
-  /* 提示条用的警示色（深度链落地失败）：亮档用深琥珀，深档换亮一档才读得清 */
-  --warn: #9a6700;
+  --bd: var(--app-border);
+  --bg: var(--app-ground);
+  --panel: var(--app-surface);
+  --text: var(--app-text);
+  --mut: var(--app-muted);
+  --faint: var(--app-faint);
+  --acc: var(--app-text);
+  --acc-txt: var(--app-surface);
+  --warn: var(--el-color-warning);
   --app-chrome: 0px;
-  /* Q5-1（板 图 Q5-1）：输入框 16px 圆角。只在本页覆盖——业务会话页仍用
-     2026-12-07 预览页 02B 拍的 32px squircle（ZCode 真源码值），两处各有各的依据 */
-  --dcs-radius-squircle: 16px;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--app-frame);
   color: var(--text);
-}
-/* T7 深色：跟 T7 深皮肤的面板/画布/描边（2026-11-04 三审 P2） */
-html[data-skin='t7'].dark .agent-ws {
-  --bd: #333333;
-  --bg: #101010;
-  --panel: #242424;
-}
-html.dark .agent-ws {
-  --bd: rgba(255, 255, 255, 0.12);
-  --bg: #0a0a0a;
-  --panel: #1b1b1b;
-  --text: #e9ebee;
-  --mut: #a8adb5;
-  --faint: #8d929a;
-  --acc: #e9ebee;
-  --acc-txt: #17191c;
-  --warn: #d4a72c;
 }
 
-/* 顶栏：字号 12/14、间距 4/8/12、圆角 4/8，全部对齐 dcs-tokens 六档（原 13.5px/650/6px/30px 在档外） */
-.ag-top {
-  flex: none;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--bd);
-  background: var(--bg);
-  font-size: 13px;
-}
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.sp {
-  flex: 1;
-}
-/* 平台转向 Q12：品牌后面的「/ 子页名」——分隔符压暗、子页名转正（板图 mock-manage-go 的「工作台 / 业务模块」） */
-.crumb-sep {
-  margin: 0 2px 0 0;
-  color: var(--faint);
-  font-weight: 400;
-}
-.crumb-cur {
-  color: var(--text);
-  font-weight: 500;
-}
-/* 顶栏按钮 ZCode 口径：ghost（无边框、28px 高、hover 才浮一层底），降低顶栏描边密度 */
-.tb-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: var(--dcs-radius-md);
-  background: transparent;
-  color: var(--mut);
-  font-family: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-}
-.tb-btn:hover {
-  background: var(--app-raised);
-  color: var(--text);
-}
-/* ≤480：品牌 + 「历史会话」+「企业后台」已经占满一行，子页名让位（页面自己有大标题）；
-   2026-12-14 真机 390 目检：品牌折成「智能体工作 / 台」、按钮文字折成两行 */
-@media (max-width: 480px) {
-  .ag-top .crumb-sep,
-  .ag-top .crumb-cur {
-    display: none;
-  }
-}
-/* 手机档顶栏只留「品牌 + 历史会话 + 企业后台」（板 图 Q5-2）：桌面档左栏常驻，
-   不需要历史按钮；≤992 左栏变抽屉后它是打开抽屉的入口。审计等次要按钮让位（390 放不下四个），
-   但进企业后台的出口不能整块消失（移动端没有第二个显式出口）：2026-12-11 批2 审查 P1 起改成
-   图标钮常驻；2026-12-14 平台转向起文字换成短标签「企业后台」（光一个箭头看不出是去哪），审计仍从设置页分节进。 */
-.hist-btn {
-  display: none;
-}
-.tb-tx-m {
-  display: none;
-}
-@media (max-width: 992px) {
-  .hist-btn {
-    display: inline-flex;
-  }
-  .ag-top .tb-btn:not(.hist-btn):not(.back-btn) {
-    display: none;
-  }
-  .ag-top .back-btn .tb-tx {
-    display: none;
-  }
-  .ag-top .back-btn .tb-tx-m {
-    display: inline;
-  }
-  /* 非空会话的标题条里还有一个「历史会话」，与顶栏重复——agent 壳只留顶栏那个 */
-  .agent-ws :deep(.main-hd .side-toggle) {
-    display: none;
-  }
-}
-
-/* 深链落地失败的页内提示：一条安静的通栏，不抢会话区的注意力。
-   高度固定 34px（文案压在一行内），会话区按 48+34 扣，和顶栏口径一致 */
+/* 深链落地失败的页内提示：一条安静的通栏，不抢会话区的注意力。高度固定 34px。 */
 .ag-alert {
   flex: none;
   height: 34px;
@@ -529,9 +398,9 @@ html.dark .agent-ws {
   align-items: center;
   gap: 8px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--bd);
-  background: var(--panel);
-  color: var(--warn, #9a6700);
+  border-bottom: 1px solid var(--app-border);
+  background: var(--color-warning-surface);
+  color: var(--color-warning-surface-foreground);
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
@@ -549,28 +418,21 @@ html.dark .agent-ws {
   color: var(--text);
 }
 
-/* 积木占满余高（扣顶栏）。提示条的高度不再按组合写死（原来 has-alert / has-pwd / 两条同时 三种）——
-   平台转向 §3.4.5 起顶栏下最多三条（深链失败 / 默认密码 / 计费关闭），统一由 --notice-h 扣：
-   页面按「几条 × 34px」算好写在这个变量里，加第四条时只改页面那一处 */
+/* 积木占满余高（只扣提示条，不再扣顶栏 48px）。提示条高度由 --notice-h 统一扣。 */
 .agent-ws :deep(.dcs-as-session) {
-  height: calc(100vh - 48px - var(--notice-h, 0px));
-  height: calc(100dvh - 48px - var(--notice-h, 0px));
+  height: calc(100vh - var(--notice-h, 0px));
+  height: calc(100dvh - var(--notice-h, 0px));
 }
 
-/* 进门内容：与输入框同一条列几何。Q5-1 给工作台固定 672（Composer 的 col-max 属性写宿主变量），
-   标题与 chips 同宽；业务会话页仍走原来的 900/1080 响应式档。 */
+/* 进门内容：与输入框同一条列几何。工作台固定 672。 */
 .ag-dcol {
   width: 100%;
   max-width: var(--dcs-col-max, 672px);
   margin-inline: auto;
-  /* Q5-1：工作台基准字号 14（13 只留给 chips 的元信息/次要说明） */
   font-size: 14px;
 }
 .ag-h1 {
   margin: 0;
-  /* 平台转向 Q1 暖纸精修（2026-12-14 视觉板按推荐落地）：进门主标题 26 → 34px，字距收紧一档
-     （-0.02em），行高按 1.3 倍跟到 44。34px 是登记在 dcs-tokens.scss 的展示级令牌（专用，不是第七档）；
-     手机档在文件末尾的媒体查询里回落到 20px。 */
   font-size: var(--dcs-font-display);
   line-height: 44px;
   font-weight: 500;
@@ -585,8 +447,7 @@ html.dark .agent-ws {
   text-align: center;
 }
 
-/* 建议卡（ZCode 参考模仿 Q1-1）：四张等宽小卡，点一下只把话填进输入框、不自动发送。
-   暖纸底沿用工作台令牌：白卡面 + 1px 描边 + 陶土首字方块，悬停只提边框与底色，不加辉光。 */
+/* 建议卡：白卡保留（ZCode 卡片本就白），图标去陶土，hover/边框走 ZCode 令牌。 */
 .ag-chips-wrap {
   margin-top: 16px;
 }
@@ -616,8 +477,8 @@ html.dark .agent-ws {
     background-color 0.16s;
 }
 .ag-card:hover {
-  border-color: var(--text);
-  background: var(--bg);
+  border-color: var(--color-border-hover);
+  background: var(--color-surface);
 }
 .ag-card-ico {
   display: inline-flex;
@@ -627,15 +488,11 @@ html.dark .agent-ws {
   height: 22px;
   flex: none;
   border-radius: 8px;
-  background: var(--app-accent-soft, #f4e7e1);
-  color: var(--app-accent, #b5552f);
+  background: var(--app-raised);
+  color: var(--app-muted);
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
-}
-html.dark .ag-card-ico {
-  background: var(--app-accent-soft, #3a2b25);
-  color: var(--app-accent, #e7b199);
 }
 .ag-card-main {
   display: flex;
@@ -689,7 +546,6 @@ html.dark .ag-card-ico {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-/* Q3=乙：安静一条横条，不抢输入框的视觉重心（底色/字号全走 .ui-error 共用口径） */
 .ag-strip-warn {
   margin-top: 12px;
   text-align: center;
@@ -707,26 +563,14 @@ html.dark .ag-card-ico {
 }
 
 @media (max-width: 992px) {
-  /* Q8-B（照 ZCode 手机网页）：顶栏 44，主区高度按 44 扣 */
-  .ag-top {
-    height: 44px;
-    padding: 0 10px;
-  }
-  .hist-btn,
-  .ag-top .back-btn {
-    min-height: 32px;
-    height: 32px;
-  }
   .agent-ws :deep(.dcs-as-session) {
-    height: calc(100vh - 44px - var(--notice-h, 0px));
-    height: calc(100dvh - 44px - var(--notice-h, 0px));
+    height: calc(100vh - var(--notice-h, 0px));
+    height: calc(100dvh - var(--notice-h, 0px));
   }
   .ag-h1 {
     font-size: 20px;
     line-height: 26px;
   }
-  /* Q8-B/Q10-1：手机档正文列左右 16（390 → 358），对齐 ZCode；输入壳另由
-     Composer 给 8px（390 → 374），标题不再按旧的 24px 猜 */
   .ag-dcol {
     padding: 0 16px;
   }

@@ -4,7 +4,7 @@
  * 只索引固定设置行（标题 + 说明 + 少量关键词），不索引动态资源、密钥或配置值。
  * 纯函数：空查询返回全部；命中不区分大小写；结果保持索引顺序。
  */
-export type SettingsSearchSection = 'general' | 'appearance' | 'memory' | 'deploy' | 'link';
+export type SettingsSearchSection = 'general' | 'appearance' | 'memory' | 'security' | 'deploy' | 'link';
 
 export interface SettingsSearchEntry {
   id: string;
@@ -20,6 +20,7 @@ export const SETTINGS_SECTION_LABEL: Record<SettingsSearchSection, string> = {
   general: '常规',
   appearance: '外观',
   memory: '记忆',
+  security: '账号与安全',
   deploy: '部署',
   link: '能力中心'
 };
@@ -45,6 +46,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     title: '工具调用默认展开',
     desc: '助手查数据、调工具的过程明细默认摊开或收起',
     keywords: 'tool 工具调用 展开 过程'
+  },
+  {
+    id: 'show-thinking',
+    section: 'general',
+    title: '过程显示',
+    desc: '展开每条回复的思考过程，或默认收起点哪条开哪条',
+    keywords: 'think 思考 过程 显示 展开 折叠 回复'
   },
   {
     id: 'auto-retry',
@@ -75,25 +83,11 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: 'ask 提问 自动继续 反问'
   },
   {
-    id: 'palette',
+    id: 'theme-mode',
     section: 'appearance',
-    title: '色板',
-    desc: '暖纸 / 冷灰 / 暖纸深色三张预设，只管智能体工作台',
-    keywords: 'palette 配色 颜色 暖纸 冷灰 主题'
-  },
-  {
-    id: 'follow-tenant',
-    section: 'appearance',
-    title: '跟随单位默认',
-    desc: '清掉个人色板选择，跟随单位默认配色',
-    keywords: 'tenant 单位 默认 跟随'
-  },
-  {
-    id: 'dark-mode',
-    section: 'appearance',
-    title: '浅色 / 深色',
-    desc: '整站共用的明暗开关，只换明暗不动色板',
-    keywords: 'dark 深色 浅色 明暗 夜间'
+    title: '主题',
+    desc: '跟随系统 / 浅色 / 深色，只影响本机；工作台固定 ZCode 色板',
+    keywords: 'theme 主题 外观 深色 浅色 跟随系统 dark light zcode'
   },
   {
     id: 'memory-enabled',
@@ -108,6 +102,20 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     title: '记忆条数',
     desc: '查看已记多少条，并跳到记忆页管理',
     keywords: 'memory 记忆 条数 上限'
+  },
+  {
+    id: 'default-pwd-reminder',
+    section: 'security',
+    title: '默认密码提醒',
+    desc: '关闭或恢复登录时对默认密码的提醒',
+    keywords: 'password 密码 默认密码 提醒 安全'
+  },
+  {
+    id: 'change-password',
+    section: 'security',
+    title: '登录密码',
+    desc: '修改当前账号的登录密码',
+    keywords: 'password 密码 修改 安全'
   },
   {
     id: 'deployment-mode',

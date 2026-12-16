@@ -171,10 +171,13 @@
   --el-color-primary-dark-2: #2558bc;
 }
 
-/* ============================ 常亮页：登录 / 注册 / 协议 / 助手抽屉 ============================ */
+/* ============================ 常亮页：登录 / 注册 / 协议 / 旧页助手抽屉 ============================ */
 /* 这几处自带一套浅色外观（登录页随肤：钉在皮肤的「浅色」口径上，深色开关不影响它们；
-   深色主题残留时，全局规则会把它们的输入框/卡片刷成深面，所以仍要整套钉回浅色值） */
-:is(.login-page, .register-page, .agreement-page, .dcs-dw, .forgot-pwd, .login-tenant-popper, .tenant-picker) {
+   深色主题残留时，全局规则会把它们的输入框/卡片刷成深面，所以仍要整套钉回浅色值）。
+   `.dcs-dw` 只在未挂 ZCode 色板的旧页常亮；工作台路由（html[data-palette='zcode']）
+   由 theme-palettes.scss 放开，抽屉跟随 ZCode 亮/暗主题。 */
+:is(.login-page, .register-page, .agreement-page, .forgot-pwd, .login-tenant-popper, .tenant-picker),
+:where(html:not([data-palette='zcode'])) .dcs-dw {
   color-scheme: light;
   --app-frame: #fafafa;
   --app-sheet-bg: #ffffff;
@@ -222,7 +225,8 @@
 }
 
 /* T7 皮肤下，常亮页整体换成 T7 浅色口径（含主色阶梯） */
-html[data-skin='t7'] :is(.login-page, .register-page, .agreement-page, .dcs-dw, .forgot-pwd, .login-tenant-popper, .tenant-picker) {
+html[data-skin='t7'] :is(.login-page, .register-page, .agreement-page, .forgot-pwd, .login-tenant-popper, .tenant-picker),
+html[data-skin='t7']:where(:not([data-palette='zcode'])) .dcs-dw {
   --app-frame: #fafafa;
   --app-sheet-bg: #ffffff;
   --app-ground: #fafafa;
@@ -267,7 +271,8 @@ html[data-skin='t7'] .login-page {
    只改 --el-* 传不进去，必须在这里整套重新声明，否则深色下白字压在灰画布上。
    忘记密码/多单位选择弹窗是 append-to-body，脱离登录页作用域，同样要把 EP 变量钉回浅色；
    登录/注册/协议页本身也常亮，--el-color-white 必须钉回白，否则深色下勾选框对勾是黑色 */
-:is(.login-page, .register-page, .agreement-page, .dcs-dw, .forgot-pwd, .login-tenant-popper, .tenant-picker) {
+:is(.login-page, .register-page, .agreement-page, .forgot-pwd, .login-tenant-popper, .tenant-picker),
+:where(html:not([data-palette='zcode'])) .dcs-dw {
   --el-text-color-primary: #131416;
   --el-text-color-regular: #5d5f60;
   --el-text-color-secondary: #6b6b6b;

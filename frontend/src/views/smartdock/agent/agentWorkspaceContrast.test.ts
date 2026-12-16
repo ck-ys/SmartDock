@@ -7,14 +7,14 @@ import { contrast, decl, findPrimaryOnTint, lineOf, ruleBlock, stripComments } f
 /**
  * 平台转向 WP3 多审回修（2026-12-14）：工作台里剩下的几处对比度旧账 + 来源弹窗取色——静态守卫。
  *
- * 多审读图席量出来、主审真机复量的四套主题（暖纸亮 / 暖纸暗 / 冷灰亮 / 冷灰暗）：
+ * 多审读图席量出来、主审真机复量的四套主题（ZCode 浅 / ZCode 深 / 旧后台浅 / 旧后台深）：
  *   - 能力中心选中行的标题（主色直接压在主色浅底上）：4.28 / 4.38 / 4.00 / 4.53；
  *   - 选中行里的说明小字（最淡档压浅底）：4.83 / 4.68 / 4.35 / 4.32；
  *   - 冷灰亮下左栏分组名与计数：4.37（暖纸 4.78 / 5.18，冷灰暗 5.04 本来够）。
  * 口径：
  *   - 选中行标题 = 主色向正文色压 18%（亮色下更深、暗色下更亮），不新增令牌；
  *   - 选中行里的说明小字抬到说明档（--el-text-color-secondary）；
- *   - 左栏分组名只在冷灰亮下补一条更深的——那套令牌与旧后台共用，不在 theme-framed.scss 里动。
+ *   - 左栏分组名只在旧后台浅色下补一条更深的——那套令牌与旧后台共用，不在 theme-framed.scss 里动。
  * 另钉「添加来源」弹窗的取色：弹窗挂在 body 上，别名要钉在它自己的根上，否则输入框连边框都没有。
  */
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -33,12 +33,12 @@ function styleCode(rel: string): string {
   return [...stripComments(read(rel)).matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n');
 }
 
-/** 四套主题各自的令牌块：暖纸两套在 theme-palettes.scss，冷灰两套沿用 theme-framed.scss。 */
+/** 四套主题各自的令牌块：ZCode 两套在 theme-palettes.scss，旧后台两套沿用 theme-framed.scss。 */
 const THEMES: Array<[string, string, string]> = [
-  ['暖纸亮', PALETTE, "html[data-palette='warm'] {"],
-  ['暖纸暗', PALETTE, "html[data-palette='warm'].dark {"],
-  ['冷灰亮', FRAMED, ':root {'],
-  ['冷灰暗', FRAMED, 'html.dark {']
+  ['ZCode 浅色', PALETTE, "html[data-palette='zcode'] {"],
+  ['ZCode 深色', PALETTE, "html[data-palette='zcode'].dark {"],
+  ['旧后台浅色', FRAMED, ':root {'],
+  ['旧后台深色', FRAMED, 'html.dark {']
 ];
 
 /** 选中行标题：主色保留的比例（其余换成正文色）。 */
@@ -148,36 +148,35 @@ describe('工作台里不再有「主色字直接压在主色浅底上」的组�
   });
 });
 
-describe('危险实心按钮的悬停底：暖纸两套都不低于 4.5:1', () => {
+describe('危险实心按钮的悬停底：ZCode 两套都不低于 4.5:1', () => {
   const palettes = read(PALETTE);
   const WARM: Array<[string, string]> = [
-    ['暖纸亮', "html[data-palette='warm'] {"],
-    ['暖纸暗', "html[data-palette='warm'].dark {"]
+    ['ZCode 浅色', "html[data-palette='zcode'] {"],
+    ['ZCode 深色', "html[data-palette='zcode'].dark {"]
   ];
 
-  it('theme-palettes.scss 里有一条只管暖纸的覆盖：悬停底 / 描边走危险深档', () => {
-    const block = palettes.match(/html\[data-palette='warm'\]\s+\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link\)\s*\{([^}]*)\}/);
-    expect(block, '找不到暖纸的危险按钮悬停覆盖：Element 默认用 light-3 做悬停底，白字压不住（3.06~3.84:1）').not.toBeNull();
+  it('theme-palettes.scss 里有一条只管工作台的覆盖：悬停底 / 描边走危险深档', () => {
+    const block = palettes.match(/html\[data-palette='zcode'\]\s+\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link\)\s*\{([^}]*)\}/);
+    expect(block, '找不到工作台的危险按钮悬停覆盖：Element 默认用 light-3 做悬停底，白字压不住').not.toBeNull();
     expect(block![1]).toContain('--el-button-hover-bg-color: var(--el-color-danger-dark-2);');
     expect(block![1]).toContain('--el-button-hover-border-color: var(--el-color-danger-dark-2);');
   });
 
   for (const [title, head] of WARM) {
-    it(`${title} · 悬停底上的字（实心按钮字色 = --el-color-white）`, () => {
+    it(`${title} · 悬停底上的字（实心按钮字色 = --color-destructive-foreground）`, () => {
       const css = ruleBlock(palettes, head);
-      // 暖纸暗把 --el-color-white 改成了墨色；暖纸亮没写，用 Element 默认的白
-      const white = /(?:^|\s)--el-color-white\s*:/.test(css) ? themeColor(css, '--el-color-white') : '#ffffff';
-      const ratio = contrast(themeColor(css, '--el-color-danger-dark-2'), white);
+      const ink = themeColor(css, '--color-destructive-foreground');
+      const ratio = contrast(themeColor(css, '--el-color-danger-dark-2'), ink);
       expect(ratio, `${title}：危险按钮悬停底上只有 ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
     });
   }
 });
 
-describe('主色实心按钮的悬停底：暖纸两套都不低于 4.5:1', () => {
+describe('主色实心按钮的悬停底：ZCode 两套都不低于 4.5:1', () => {
   const palettes = read(PALETTE);
   for (const [title, head] of [
-    ['暖纸亮', "html[data-palette='warm'] {"],
-    ['暖纸暗', "html[data-palette='warm'].dark {"]
+    ['ZCode 浅色', "html[data-palette='zcode'] {"],
+    ['ZCode 深色', "html[data-palette='zcode'].dark {"]
   ] as Array<[string, string]>) {
     it(`${title} · --app-primary-hover 上的 --app-primary-ink`, () => {
       const css = ruleBlock(palettes, head);
@@ -187,24 +186,24 @@ describe('主色实心按钮的悬停底：暖纸两套都不低于 4.5:1', () =
   }
 });
 
-describe('确认弹窗的复合危险按钮（暖纸，2026-12-15 多审终审 P2-1）', () => {
-  it('暖纸两套：el-button--primary.el-button--danger 静态 / 悬停都对得上字色，且静态与悬停都不低于 4.5:1', () => {
+describe('确认弹窗的复合危险按钮（ZCode，2026-12-15 多审终审 P2-1）', () => {
+  it('ZCode 两套：el-button--primary.el-button--danger 静态 / 悬停都对得上字色，且静态与悬停都不低于 4.5:1', () => {
     const palettes = read(PALETTE);
     expect(palettes).toMatch(
-      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{/
+      /html\[data-palette='zcode'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{/
     );
     expect(palettes).toMatch(
-      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{/
+      /html\[data-palette='zcode'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{/
     );
     for (const [title, head] of [
-      ['暖纸亮', "html[data-palette='warm'] {"],
-      ['暖纸暗', "html[data-palette='warm'].dark {"]
+      ['ZCode 浅色', "html[data-palette='zcode'] {"],
+      ['ZCode 深色', "html[data-palette='zcode'].dark {"]
     ] as Array<[string, string]>) {
       const css = ruleBlock(palettes, head);
-      const white = /(?:^|\s)--el-color-white\s*:/.test(css) ? themeColor(css, '--el-color-white') : '#ffffff';
-      const danger = contrast(themeColor(css, '--el-color-danger'), white);
+      const ink = themeColor(css, '--color-destructive-foreground');
+      const danger = contrast(themeColor(css, '--el-color-danger'), ink);
       expect(danger, `${title}：危险实心按钮静止底上只有 ${danger.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
-      const hover = contrast(themeColor(css, '--el-color-danger-dark-2'), white);
+      const hover = contrast(themeColor(css, '--el-color-danger-dark-2'), ink);
       expect(hover, `${title}：危险实心按钮悬停底上只有 ${hover.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
     }
   });
@@ -214,16 +213,16 @@ describe('OCR 终审回修（2026-12-15）：禁用态不被墨色规则吞掉�
   it('墨色主按钮 / 复合危险按钮的规则必须排除 .is-disabled（禁用与 loading 态仍走 Element 禁用观感）', () => {
     const palettes = read(PALETTE);
     expect(palettes).toMatch(
-      /html\[data-palette='warm'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\),\s*\nhtml\[data-palette='cool'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{/
+      /html\[data-palette='zcode'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{/
     );
     expect(palettes).toMatch(
-      /html\[data-palette='warm'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover,\s*\nhtml\[data-palette='cool'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{/
+      /html\[data-palette='zcode'\] \.el-button--primary:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{/
     );
     expect(palettes).toMatch(
-      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{/
+      /html\[data-palette='zcode'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{/
     );
     expect(palettes).toMatch(
-      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{/
+      /html\[data-palette='zcode'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{/
     );
     const skillsCss = styleCode(SKILLS);
     expect(skillsCss).toMatch(/\.sk-acts\s+:deep\(\.el-button--primary:not\(\.is-disabled\)\)/);
@@ -233,25 +232,25 @@ describe('OCR 终审回修（2026-12-15）：禁用态不被墨色规则吞掉�
   it('复合危险按钮的规则块本身确实声明了危险底色与字色（不只看选择器文本）', () => {
     const palettes = read(PALETTE);
     const staticBlock = palettes.match(
-      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{([^}]*)\}/
+      /html\[data-palette='zcode'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\)\s*\{([^}]*)\}/
     );
     expect(staticBlock, '找不到复合危险按钮静态规则块').not.toBeNull();
     expect(staticBlock![1]).toContain('background-color: var(--el-color-danger);');
     expect(staticBlock![1]).toContain('border-color: var(--el-color-danger);');
-    expect(staticBlock![1]).toContain('color: var(--el-color-white);');
+    expect(staticBlock![1]).toContain('color: var(--color-destructive-foreground);');
     const hoverBlock = palettes.match(
-      /html\[data-palette='warm'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{([^}]*)\}/
+      /html\[data-palette='zcode'\] \.el-button--primary\.el-button--danger:not\(\.is-plain, \.is-text, \.is-link, \.is-disabled\):hover\s*\{([^}]*)\}/
     );
     expect(hoverBlock, '找不到复合危险按钮悬停规则块').not.toBeNull();
     expect(hoverBlock![1]).toContain('background-color: var(--el-color-danger-dark-2);');
     expect(hoverBlock![1]).toContain('border-color: var(--el-color-danger-dark-2);');
-    expect(hoverBlock![1]).toContain('color: var(--el-color-white);');
+    expect(hoverBlock![1]).toContain('color: var(--color-destructive-foreground);');
   });
 
   it('工作台弹窗标题收到 15px（六档内），旧后台弹窗不动', () => {
     const palettes = read(PALETTE);
     expect(palettes).toMatch(
-      /html\[data-palette='warm'\] \.el-dialog__title,\s*\nhtml\[data-palette='cool'\] \.el-dialog__title\s*\{[^}]*font-size:\s*15px;/
+      /html\[data-palette='zcode'\] \.el-dialog__title\s*\{[^}]*font-size:\s*15px;/
     );
     const framed = read('assets/styles/theme-framed.scss');
     expect(framed).toContain('.el-dialog__title {');

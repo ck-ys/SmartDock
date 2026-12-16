@@ -83,6 +83,7 @@ import { useSettingsStore } from '@/store/modules/settings';
 import { usePermissionStore } from '@/store/modules/permission';
 import { NavTypeEnum } from '@/enums/NavTypeEnum';
 import defaultSettings from '@/settings';
+import { DARK_STORAGE_KEY, THEME_MODE_STORAGE_KEY } from '@/utils/theme';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const appStore = useAppStore();
@@ -153,7 +154,8 @@ const saveSetting = () => {
 const resetSetting = () => {
   proxy?.$modal.loading('正在清除设置缓存并刷新，请稍候...');
   useStorage<any>('layout-setting', null).value = null;
-  localStorage.removeItem('useDarkKey');
+  localStorage.removeItem(DARK_STORAGE_KEY);
+  localStorage.removeItem(THEME_MODE_STORAGE_KEY);
   setTimeout(() => window.location.reload(), 1000);
 };
 const openSetting = () => {

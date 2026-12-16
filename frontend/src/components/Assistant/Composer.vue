@@ -216,93 +216,84 @@
             :class="{ up: ctxPopUp }"
             :style="ctxPopShiftX ? { transform: 'translateX(' + ctxPopShiftX + 'px)' } : undefined"
           >
-            <span class="ctx-top">
-              <b>上下文容量</b>
-              <span class="ctx-cap" :title="ctxHeroTitle">
-                <template v-if="ctxShown"
-                  >{{ ctxIsEstimate ? '约 ' : '' }}{{ fmtNum(ctxShownTokens) }} / {{ fmtNum(ctxWindowDisplay) }}
-                  ({{ ctxPctText }}%)</template
-                >
-                <template v-else>待测</template>
-              </span>
-            </span>
-            <!-- 2026-11-15 三审席2 P1：分母兜底不能装成真值——窗口未配置时原先的
-                 「（未配置，按 20 万算）」被删，读者会把 20 万当管理员配置。恢复成独立一行，
-                 不跟容量行挤（300px 卡片里容量行已经快满）。
-                 额度三级管控批 Q15=1：这句收进「展开全部」——它是管理员一次性问题，用户天天看到 -->
-            <span v-if="ctxDetailOpen && ctxShown && ctxWindowUnknown" class="ctx-fb">模型窗口未配置，分母按 20 万算</span>
-            <span v-if="ctxHasUsage && ctxStackSegments.length" class="cstack" aria-hidden="true" :title="`整条=上下文窗口 · 填充=已用（${ctxPctText}%）· 填充里的色块=构成（估算）`">
-              <i v-for="(s, i) in ctxStackSegments" :key="i" :style="s" />
-            </span>
-            <!-- Q8-B：构成行常显（消息/其他/系统工具/技能/MCP 工具/系统提示词），估算值保留「约」；
-                 used=0 时整段隐藏，不铺 0% 假数据 -->
-            <template v-if="ctxHasUsage && (ctxBreakdown?.buckets?.length ?? 0) > 0">
-              <span
-                v-for="(b, i) in ctxBreakdown!.buckets"
-                :key="b.key"
-                class="ctx-bucket"
-                @click.stop
-              >
-                <i class="dot" :style="{ background: bucketColor(i) }" />
-                <span class="bn">{{ b.label }}</span>
-                <span class="bp">约 {{ b.pct }}%</span>
-              </span>
-            </template>
-            <span v-else-if="ctxDetailOpen && ctxHasUsage" class="ctxsub">{{ ctxEmptyHint }}</span>
-            <span class="ctxdiv" />
-            <!-- 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着——后端把回合上限下发成
-                 1000000（=不限）、也不再下发 creditLimit，照画进度条会显示「0 / 1000000」。
-                 两种计费模式下都在这一行改说「计费 已关闭」，不再报一套不生效的额度 -->
-            <template v-if="billingClosed">
-              <span class="ctxrow" :title="BILLING_CLOSED_HINT">
-                <span class="cl">计费</span>
-                <span class="ctx-tag tag-closed">已关闭</span>
-              </span>
-              <span v-if="ctxDetailOpen" class="ctxsub">用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效</span>
-            </template>
-            <template v-else-if="billingMode === 'credits'">
-              <!-- 额度三级管控批（Q8=3）：我的今日额度——成员也看得到（Q11=1：公司池那两行只给管理员）
-                   Q15=1：这条是首屏两行之一（常看），所以永远显示；「消费方式」等收进展开层 -->
-              <span
-                v-if="creditLimit != null"
-                class="ctxrow"
-                :title="
-                  creditUnlimited
-                    ? '今天不限积分（' + (creditSourceLabel || '个人设置') + '）；明早 0 点重置'
-                    : '今天已花 ' +
-                      fmtCredit(creditUsedToday ?? 0) +
-                      ' / ' +
-                      fmtCredit(creditLimit) +
-                      ' 积分（上限来自' +
-                      (creditSourceLabel || '平台兜底') +
-                      '）· 明早 0 点重置'
-                "
-              >
-                <span class="cl">我的今日</span>
-                <span class="cbar"><i :style="{ width: creditPersonalPct + '%' }" /></span>
-                <span v-if="creditUnlimited">不限</span>
-                <span v-else>剩 {{ fmtCredit(creditPersonalLeft ?? 0) }} / {{ fmtCredit(creditLimit) }}</span>
-              </span>
-              <!-- Q15=1：剩 ≤20% 才说恢复时间——平时不用占一行 -->
-              <span v-if="creditLimit != null && !creditUnlimited && creditPersonalPct >= 80" class="ctxsub">
-                我的今日明早 0 点恢复
-              </span>
-              <!-- Q15=1：消费方式 / 公司池三行 / 三本账说明全收进「展开全部」 -->
-              <template v-if="ctxDetailOpen">
-                <!-- 业务批(1015) Q8：常显消费方式徽标——演示/实测"池子不动"的困惑根因=不知这轮扣哪本账 -->
-                <span class="ctxrow" title="助手对话当前扣哪本账：有生效订阅=先扣周池/加油包，余额兜底开关开时缺口继续扣钱包；无订阅=扣钱包">
-                  <span class="cl">消费方式</span>
-                  <span class="ctx-tag tag-credit">积分订阅</span>
+            <template v-if="props.agentWorkspace">
+              <span class="ctx-top">
+                <b>上下文容量</b>
+                <span class="ctx-cap" :title="ctxHeroTitle">
+                  <template v-if="ctxShown"
+                    >{{ ctxIsEstimate ? '约 ' : '' }}{{ fmtNum(ctxShownTokens) }} / {{ fmtNum(ctxWindowDisplay) }}
+                    ({{ ctxPctText }}%)</template
+                  >
+                  <template v-else>待测</template>
                 </span>
-                <!-- Q6 案1（2026-11-14）：三行微条改「剩」口径——三行统一低饱和绿（告急转赭），
-                     重置时间从 hover 挪进行内（.mreset 一行说清两本账怎么回） -->
+              </span>
+              <span v-if="ctxShown && ctxWindowUnknown" class="ctx-fb">模型窗口未配置，分母按 20 万算</span>
+              <span v-if="ctxHasUsage && ctxStackSegments.length" class="cstack" aria-hidden="true" :title="`整条=上下文窗口 · 填充=已用（${ctxPctText}%）· 填充里的色块=构成（估算）`">
+                <i v-for="(s, i) in ctxStackSegments" :key="i" :style="s" />
+              </span>
+              <template v-if="ctxHasUsage && (ctxBreakdown?.buckets?.length ?? 0) > 0">
+                <span
+                  v-for="(b, i) in ctxBreakdown!.buckets"
+                  :key="b.key"
+                  class="ctx-bucket"
+                  @click.stop
+                >
+                  <i class="dot" :style="{ background: bucketColor(i) }" />
+                  <span class="bn">{{ b.label }}</span>
+                  <span class="bp">约 {{ b.pct }}%</span>
+                </span>
+              </template>
+              <span v-else-if="ctxHasUsage" class="ctxsub">{{ ctxEmptyHint }}</span>
+              <!-- 平均缓存命中率（≥78% 才显，低于门槛不占位）——属于上下文区 -->
+              <span
+                v-if="ctxCachePct !== null"
+                class="ctx-cache-row"
+                title="缓存命中：模型不用重读前文的重复部分，直接用缓存结果——更快更省。这里显示今日平均（样本不足时退回本会话值），≥78% 才显示，低于门槛不占位。"
+              >
+                <span class="cl">平均缓存命中率</span>
+                <span class="cv">{{ ctxCachePct }}%</span>
+              </span>
+              <span class="ctxdiv" />
+              <!-- 计费关闭：只显示「计费已关闭」说明，不渲染额度行 -->
+              <template v-if="billingClosed">
+                <span class="ctxsec-hd"><b>计费</b><span class="ctx-tag tag-closed">已关闭</span></span>
+                <span class="ctxsub" :title="BILLING_CLOSED_HINT">用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效</span>
+              </template>
+              <template v-else-if="billingMode === 'credits'">
+                <span class="ctxsec-hd"><b>今日积分</b><span class="ctx-tag tag-credit">积分订阅</span></span>
+                <span
+                  v-if="creditLimit != null"
+                  class="ctxrow"
+                  :title="
+                    creditUnlimited
+                      ? '今天不限积分（' + (creditSourceLabel || '个人设置') + '）；明早 0 点重置'
+                      : creditUsedToday == null
+                        ? '今日积分账本暂不可用'
+                        : '今天已花 ' +
+                          fmtCredit(creditUsedSafe) +
+                          ' / ' +
+                          fmtCredit(creditLimit) +
+                          ' 积分（上限来自' +
+                          (creditSourceLabel || '平台兜底') +
+                          '）· 明早 0 点重置'
+                  "
+                >
+                  <span class="cl">个人今日</span>
+                  <span class="cbar"><i :style="{ width: creditPersonalPct + '%' }" /></span>
+                  <span v-if="creditUnlimited" class="cv">不限</span>
+                  <span v-else-if="creditUsedToday == null" class="cv">--</span>
+                  <span v-else class="cv">剩 {{ fmtCredit(creditPersonalLeft ?? 0) }} / {{ fmtCredit(creditLimit) }} 积分</span>
+                </span>
+                <span v-if="creditLimit != null && !creditUnlimited && creditUsedToday != null && creditPersonalPct <= 20" class="ctxsub">
+                  今日积分明早 0 点恢复
+                </span>
                 <span v-if="creditSummary && canSeeCompanyPool" class="mbrows">
                   <span
                     class="mbrow"
                     :class="{ warn: creditWindowLeft > 0 && creditWindowLeftPct <= 20, empty: creditWindowLeft <= 0 }"
                     :title="`近 5 小时滑动窗口：剩 ${fmtCredit(creditWindowLeft)} / ${fmtCredit(creditSummary.windowCap)} · 早期消耗随时间移出窗口自动回额（防刷护栏）`"
                   >
-                    <span class="mn">5小时窗</span>
+                    <span class="mn">5 小时防刷额度</span>
                     <span class="mtrack"><i :style="{ width: creditWindowLeftPct + '%' }" /></span>
                     <span class="mv"><span class="ml">剩</span><span class="mvn">{{ creditWindowLeftPct }}%</span></span>
                   </span>
@@ -311,7 +302,7 @@
                     :class="{ warn: creditWeeklyLeft > 0 && creditWeeklyLeftPct <= 20, empty: creditWeeklyLeft <= 0 }"
                     :title="`本周积分池：剩 ${fmtCredit(creditWeeklyLeft)} / ${fmtCredit(creditSummary.weeklyCap)} · 每周一 0 点整池恢复 · 明细见「租户管理 → 积分套餐」`"
                   >
-                    <span class="mn">周池</span>
+                    <span class="mn">本周积分额度</span>
                     <span class="mtrack"><i :style="{ width: creditWeeklyLeftPct + '%' }" /></span>
                     <span class="mv"><span class="ml">剩</span><span class="mvn">{{ creditWeeklyLeftPct }}%</span></span>
                   </span>
@@ -326,43 +317,166 @@
                   </span>
                   <span class="mreset">5 小时窗滑动回额 · 周池每周一 0 点恢复</span>
                 </span>
-                <!-- dsflash P2-3：summary 未就绪时微条整组不渲染，避免 0 值误报「已用完」。
-                     额度三级管控批（Q11=1）：成员看不到公司池，此处不摆「待测」占位（那是在说公司池） -->
                 <span v-else-if="canSeeCompanyPool" class="ctxsub">三本账待测</span>
+              </template>
+              <template v-else>
+                <span class="ctxsec-hd"><b>今日额度</b><span class="ctx-tag tag-wallet">钱包按量</span></span>
+                <span class="ctxrow" :title="`每人每天各有一份，互不影响 · 还能聊 ${remain} 个来回 · 明早 0 点恢复`">
+                  <span class="cl">今日额度</span>
+                  <span class="cbar"><i :style="{ width: remainPct + '%' }" /></span>
+                  <span class="cv">剩 {{ remain }} / {{ limit }}</span>
+                </span>
               </template>
             </template>
             <template v-else>
-              <span class="ctxrow" :title="`每人每天各有一份，互不影响 · 还能聊 ${remain} 个来回 · 明早 0 点恢复`">
-                <span class="cl">今日额度</span>
-                <span class="cbar"><i :style="{ width: usedPct * 100 + '%' }" /></span>
-                <span>{{ used }} / {{ limit }}</span>
+              <span class="ctx-top">
+                <b>上下文容量</b>
+                <span class="ctx-cap" :title="ctxHeroTitle">
+                  <template v-if="ctxShown"
+                    >{{ ctxIsEstimate ? '约 ' : '' }}{{ fmtNum(ctxShownTokens) }} / {{ fmtNum(ctxWindowDisplay) }}
+                    ({{ ctxPctText }}%)</template
+                  >
+                  <template v-else>待测</template>
+                </span>
               </span>
-              <!-- Q15=1：钱包分支的「消费方式」同样收进展开层 -->
-              <span v-if="ctxDetailOpen" class="ctxrow" title="助手对话当前扣哪本账：钱包按量=按实际用量扣租户钱包（元）；订阅积分套餐后自动切换为扣积分">
-                <span class="cl">消费方式</span>
-                <span class="ctx-tag tag-wallet">钱包按量</span>
+              <!-- 2026-11-15 三审席2 P1：分母兜底不能装成真值——窗口未配置时原先的
+                   「（未配置，按 20 万算）」被删，读者会把 20 万当管理员配置。恢复成独立一行，
+                   不跟容量行挤（300px 卡片里容量行已经快满）。
+                   额度三级管控批 Q15=1：这句收进「展开全部」——它是管理员一次性问题，用户天天看到 -->
+              <span v-if="ctxDetailOpen && ctxShown && ctxWindowUnknown" class="ctx-fb">模型窗口未配置，分母按 20 万算</span>
+              <span v-if="ctxHasUsage && ctxStackSegments.length" class="cstack" aria-hidden="true" :title="`整条=上下文窗口 · 填充=已用（${ctxPctText}%）· 填充里的色块=构成（估算）`">
+                <i v-for="(s, i) in ctxStackSegments" :key="i" :style="s" />
+              </span>
+              <!-- Q8-B：构成行常显（消息/其他/系统工具/技能/MCP 工具/系统提示词），估算值保留「约」；
+                   used=0 时整段隐藏，不铺 0% 假数据 -->
+              <template v-if="ctxHasUsage && (ctxBreakdown?.buckets?.length ?? 0) > 0">
+                <span
+                  v-for="(b, i) in ctxBreakdown!.buckets"
+                  :key="b.key"
+                  class="ctx-bucket"
+                  @click.stop
+                >
+                  <i class="dot" :style="{ background: bucketColor(i) }" />
+                  <span class="bn">{{ b.label }}</span>
+                  <span class="bp">约 {{ b.pct }}%</span>
+                </span>
+              </template>
+              <span v-else-if="ctxDetailOpen && ctxHasUsage" class="ctxsub">{{ ctxEmptyHint }}</span>
+              <span class="ctxdiv" />
+              <!-- 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着——后端把回合上限下发成
+                   1000000（=不限）、也不再下发 creditLimit，照画进度条会显示「0 / 1000000」。
+                   两种计费模式下都在这一行改说「计费 已关闭」，不再报一套不生效的额度 -->
+              <template v-if="billingClosed">
+                <span class="ctxrow" :title="BILLING_CLOSED_HINT">
+                  <span class="cl">计费</span>
+                  <span class="ctx-tag tag-closed">已关闭</span>
+                </span>
+                <span v-if="ctxDetailOpen" class="ctxsub">用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效</span>
+              </template>
+              <template v-else-if="billingMode === 'credits'">
+                <!-- 额度三级管控批（Q8=3）：我的今日额度——成员也看得到（Q11=1：公司池那两行只给管理员）
+                     Q15=1：这条是首屏两行之一（常看），所以永远显示；「消费方式」等收进展开层 -->
+                <span
+                  v-if="creditLimit != null"
+                  class="ctxrow"
+                  :title="
+                    creditUnlimited
+                      ? '今天不限积分（' + (creditSourceLabel || '个人设置') + '）；明早 0 点重置'
+                      : '今天已花 ' +
+                        fmtCredit(creditUsedToday ?? 0) +
+                        ' / ' +
+                        fmtCredit(creditLimit) +
+                        ' 积分（上限来自' +
+                        (creditSourceLabel || '平台兜底') +
+                        '）· 明早 0 点重置'
+                  "
+                >
+                  <span class="cl">我的今日</span>
+                  <span class="cbar"><i :style="{ width: legacyCreditPersonalPct + '%' }" /></span>
+                  <span v-if="creditUnlimited">不限</span>
+                  <span v-else>剩 {{ fmtCredit(legacyCreditPersonalLeft ?? 0) }} / {{ fmtCredit(creditLimit) }}</span>
+                </span>
+                <!-- Q15=1：剩 ≤20% 才说恢复时间——平时不用占一行 -->
+                <span v-if="creditLimit != null && !creditUnlimited && legacyCreditPersonalPct >= 80" class="ctxsub">
+                  我的今日明早 0 点恢复
+                </span>
+                <!-- Q15=1：消费方式 / 公司池三行 / 三本账说明全收进「展开全部」 -->
+                <template v-if="ctxDetailOpen">
+                  <!-- 业务批(1015) Q8：常显消费方式徽标——演示/实测"池子不动"的困惑根因=不知这轮扣哪本账 -->
+                  <span class="ctxrow" title="助手对话当前扣哪本账：有生效订阅=先扣周池/加油包，余额兜底开关开时缺口继续扣钱包；无订阅=扣钱包">
+                    <span class="cl">消费方式</span>
+                    <span class="ctx-tag tag-credit">积分订阅</span>
+                  </span>
+                  <!-- Q6 案1（2026-11-14）：三行微条改「剩」口径——三行统一低饱和绿（告急转赭），
+                       重置时间从 hover 挪进行内（.mreset 一行说清两本账怎么回） -->
+                  <span v-if="creditSummary && canSeeCompanyPool" class="mbrows">
+                    <span
+                      class="mbrow"
+                      :class="{ warn: creditWindowLeft > 0 && creditWindowLeftPct <= 20, empty: creditWindowLeft <= 0 }"
+                      :title="`近 5 小时滑动窗口：剩 ${fmtCredit(creditWindowLeft)} / ${fmtCredit(creditSummary.windowCap)} · 早期消耗随时间移出窗口自动回额（防刷护栏）`"
+                    >
+                      <span class="mn">5小时窗</span>
+                      <span class="mtrack"><i :style="{ width: creditWindowLeftPct + '%' }" /></span>
+                      <span class="mv"><span class="ml">剩</span><span class="mvn">{{ creditWindowLeftPct }}%</span></span>
+                    </span>
+                    <span
+                      class="mbrow"
+                      :class="{ warn: creditWeeklyLeft > 0 && creditWeeklyLeftPct <= 20, empty: creditWeeklyLeft <= 0 }"
+                      :title="`本周积分池：剩 ${fmtCredit(creditWeeklyLeft)} / ${fmtCredit(creditSummary.weeklyCap)} · 每周一 0 点整池恢复 · 明细见「租户管理 → 积分套餐」`"
+                    >
+                      <span class="mn">周池</span>
+                      <span class="mtrack"><i :style="{ width: creditWeeklyLeftPct + '%' }" /></span>
+                      <span class="mv"><span class="ml">剩</span><span class="mvn">{{ creditWeeklyLeftPct }}%</span></span>
+                    </span>
+                    <span
+                      v-if="creditTankShow"
+                      class="mbrow"
+                      :title="`管理员追加的加油包余额：剩 ${fmtCredit(creditSummary?.tankBalance)} · 用完即止不恢复`"
+                    >
+                      <span class="mn">加油包</span>
+                      <span class="mtrack"><i style="width: 100%" /></span>
+                      <span class="mv">{{ fmtCredit(creditSummary?.tankBalance ?? 0) }}</span>
+                    </span>
+                    <span class="mreset">5 小时窗滑动回额 · 周池每周一 0 点恢复</span>
+                  </span>
+                  <!-- dsflash P2-3：summary 未就绪时微条整组不渲染，避免 0 值误报「已用完」。
+                       额度三级管控批（Q11=1）：成员看不到公司池，此处不摆「待测」占位（那是在说公司池） -->
+                  <span v-else-if="canSeeCompanyPool" class="ctxsub">三本账待测</span>
+                </template>
+              </template>
+              <template v-else>
+                <span class="ctxrow" :title="`每人每天各有一份，互不影响 · 还能聊 ${legacyRemain} 个来回 · 明早 0 点恢复`">
+                  <span class="cl">今日额度</span>
+                  <span class="cbar"><i :style="{ width: usedPct * 100 + '%' }" /></span>
+                  <span>{{ used }} / {{ limit }}</span>
+                </span>
+                <!-- Q15=1：钱包分支的「消费方式」同样收进展开层 -->
+                <span v-if="ctxDetailOpen" class="ctxrow" title="助手对话当前扣哪本账：钱包按量=按实际用量扣租户钱包（元）；订阅积分套餐后自动切换为扣积分">
+                  <span class="cl">消费方式</span>
+                  <span class="ctx-tag tag-wallet">钱包按量</span>
+                </span>
+              </template>
+              <!-- Q15=1：分层开关——默认只留常看的两行；这里一次点击看明细，信息量与字数解耦 -->
+              <button class="ctx-more" type="button" @click.stop="ctxDetailOpen = !ctxDetailOpen">
+                {{ ctxDetailOpen ? '收起明细' : `展开全部 ${ctxDetailCount} 项` }}
+                <span class="ctx-more-arrow" :class="{ open: ctxDetailOpen }">▸</span>
+              </button>
+              <span class="ctxdiv" />
+              <!-- Q8-B：平均缓存命中率（≥78% 才显，低于门槛不占位） -->
+              <span class="ctxfoot">
+                <template v-if="ctxCachePct !== null">
+                  <span class="ctx-cache" title="缓存命中：模型不用重读前文的重复部分，直接用缓存结果——更快更省。这里显示今日平均（样本不足时退回本会话值），≥78% 才显示，低于门槛不占位。">平均缓存命中率 {{ ctxCachePct }}%</span>
+                </template>
+                <!-- 平台转向 §3.4.5：计费关着时没有「消费方式」——卡片里已用「计费 已关闭」一行说明，脚注不再重复 -->
+                <template v-if="!billingClosed">
+                  <span v-if="ctxCachePct !== null" class="fs">·</span>
+                  <span v-if="billingMode === 'credits'">积分订阅</span>
+                  <span v-else>钱包按量</span>
+                </template>
+                <span class="fs">·</span>
+                <span title="段内字符数占比（本地口径，非账单真值）——只回答「这轮大概花在哪」，不与账单对账">段内字符数 · 占比为估算</span>
               </span>
             </template>
-            <!-- Q15=1：分层开关——默认只留常看的两行；这里一次点击看明细，信息量与字数解耦 -->
-            <button class="ctx-more" type="button" @click.stop="ctxDetailOpen = !ctxDetailOpen">
-              {{ ctxDetailOpen ? '收起明细' : `展开全部 ${ctxDetailCount} 项` }}
-              <span class="ctx-more-arrow" :class="{ open: ctxDetailOpen }">▸</span>
-            </button>
-            <span class="ctxdiv" />
-            <!-- Q8-B：平均缓存命中率（≥78% 才显，低于门槛不占位） -->
-            <span class="ctxfoot">
-              <template v-if="ctxCachePct !== null">
-                <span class="ctx-cache" title="缓存命中：模型不用重读前文的重复部分，直接用缓存结果——更快更省。这里显示今日平均（样本不足时退回本会话值），≥78% 才显示，低于门槛不占位。">平均缓存命中率 {{ ctxCachePct }}%</span>
-              </template>
-              <!-- 平台转向 §3.4.5：计费关着时没有「消费方式」——卡片里已用「计费 已关闭」一行说明，脚注不再重复 -->
-              <template v-if="!billingClosed">
-                <span v-if="ctxCachePct !== null" class="fs">·</span>
-                <span v-if="billingMode === 'credits'">积分订阅</span>
-                <span v-else>钱包按量</span>
-              </template>
-              <span class="fs">·</span>
-              <span title="段内字符数占比（本地口径，非账单真值）——只回答「这轮大概花在哪」，不与账单对账">段内字符数 · 占比为估算</span>
-            </span>
           </span>
         </button>
 
@@ -371,7 +485,7 @@
         <!-- 批 A Q9（2026-11-14 拍板案1）+ 2026-12-09 Q2-1（ZCode 源码同构）：
              入口 pill 关闭=模型名·档位，打开=居中「选择模型」（源码 ModelConfigSelect:117-138）；
              面板 288px：厂商行＋子菜单（底部管理模型，仅管理员）→「模型」＋搜索（只搜当前厂商）
-             → 模型列表（视觉徽标/✓，最高 300px）→ 思考强度滑杆 →「过程显示」（本仓保留，ZCode 无）。
+             → 模型列表（视觉徽标/✓，最高 300px）→ 思考强度滑杆。
              自选关=模型段退只读组头（不渲染模型行），模型名/告警文案全部沿用原口径 -->
         <button
           v-if="comboShow"
@@ -514,21 +628,6 @@
                 <div v-if="effortHover >= 0" class="zhint" :style="{ left: effortHintLeft }">{{ THINK[effortHover].label }}</div>
               </div>
             </div>
-
-            <!-- ⑥「过程显示」：本仓保留（ZCode 无此项），口径一个字段不动 -->
-            <button
-              v-if="thinkSupported"
-              type="button"
-              class="apopt tshow"
-              role="switch"
-              :aria-checked="state.showThink"
-              title="开=每条回复的思考过程默认展开；关=点哪条开哪条"
-              @click.stop="emit('think-show', !state.showThink)"
-            >
-              <span class="apic"><IconSpan name="eye" :size="15" /></span>
-              <span class="aptx"><b>过程显示</b><span>展开每条回复的思考过程</span></span>
-              <span class="apsw" :class="{ on: state.showThink }"><i /></span>
-            </button>
 
             <!-- 供应商子栏（源码 side=right / collisionPadding=12；空间不够翻左侧；窄屏变成面板内二级页，顶部「‹ 返回」） -->
             <div
@@ -743,6 +842,9 @@ const props = defineProps<{
   /** 宿主显式钉死内容列宽（px）。工作台 Q5-1 固定 672（ZCode 草稿列）；
    *  缺省沿用宿主宽档位（≥1380 → 1080，否则 900），业务会话页行为不变 */
   colMax?: number;
+  /** 是否智能体工作台宿主：Q4 上下文浮层新结构/文案/剩余条只给工作台；
+   *  旧 /ai/assistant 与旧后台抽屉保持原结构（默认 false） */
+  agentWorkspace?: boolean;
 }>();
 /** Q11-3 状态胶囊：只有会话 TODO 有真实数据源；没有条目时整颗不画（不画 0 充数） */
 const todoCapsule = computed(() => {
@@ -765,8 +867,6 @@ const emit = defineEmits<{
   'queue-resume': [];
   /** Q3-1（2026-12-10）四项照 ZCode：先问 / 自主 / 计划 / 完全访问 */
   'auto-level': [level: 'ask' | 'self' | 'plan' | 'full'];
-  /** T-2：思考过程总显示开关（弹层内「过程显示」行） */
-  'think-show': [v: boolean];
   'open-help': [];
   'new-session': [];
   /** 自动压缩被检测到（上下文占用大幅回落）——宿主重拉会话消息，
@@ -1307,7 +1407,10 @@ function confirmFull() {
 /** 余量环数据（status 实值；挂载+每轮答完刷新） */
 const limit = ref(50);
 const used = ref(0);
-const remain = computed(() => Math.max(0, limit.value - used.value));
+const remain = computed(() => (limit.value > 0 ? Math.min(limit.value, Math.max(0, limit.value - used.value)) : 0));
+const remainPct = computed(() => (limit.value > 0 ? Math.max(0, Math.min(100, Math.round((remain.value / limit.value) * 100))) : 0));
+/** 旧页兼容：保持「已用 / 上限」口径与不夹取的原 remain，旧宿主不因 Q4 改算法 */
+const legacyRemain = computed(() => Math.max(0, limit.value - used.value));
 const usedPct = computed(() => (limit.value > 0 ? Math.min(1, used.value / limit.value) : 0));
 
 /* ---- 批B B2 会话状态合并环（拍板 2026-10-11 Q1 定稿细则×4） ---- */
@@ -1454,35 +1557,34 @@ const ringAria = computed(() => {
 });
 /** 点击=悬停同款卡（细则④：触屏无 hover 也能看） */
 const ringCardOpen = ref(false);
-/**
- * 额度三级管控批（Q15=1）：状态卡分层开关。默认只留常看的两条（上下文占比 / 我的今日），
- * 窗口分母说明、七段构成、消费方式、公司池三行全收进来。**每次打开卡片重置为收起**——
- * 否则上一次点开过的明细会在下一次悬停时又冒出来，「首屏两行」就名存实亡。
- */
-const ctxDetailOpen = ref(false);
 /** 平台转向 §3.4.5（2026-12-14）：计费模块（账户与账单）关着 = true——用量照记、不扣费；
  *  计费类限额（回合/日预算/积分）不生效，联网搜索每日限额仍生效。
  *  只认后端 billingEnabled === false（旧后端不下发按开着算）；关着时后端仍按租户配置下发 billingMode，
  *  所以状态卡先看它、再看模式 */
 const billingClosed = ref(false);
-/** 「展开全部 N 项」的 N：按实际会渲染的行数算（卡上显示行数随租户配置变，不能写死） */
+/**
+ * 旧页（/ai/assistant、旧后台抽屉）的分层开关：Q4 只改工作台，旧页继续保留「展开全部 N 项」。
+ */
+const ctxDetailOpen = ref(false);
+/** 「展开全部 N 项」的 N（旧页口径，按实际会渲染的行数算） */
 const ctxDetailCount = computed(() => {
   let n = 0;
-  if (ctxShown.value) n += 1; // 上下文容量行（首屏已显示，这里只数明细层能多出来的）
-  if (ctxShown.value && ctxWindowUnknown.value) n += 1; // 窗口分母说明
+  if (ctxShown.value) n += 1;
+  if (ctxShown.value && ctxWindowUnknown.value) n += 1;
   if (billingClosed.value) {
-    n += 1; // 计费关闭说明行（哪些限额不生效、联网每日限额仍生效）——消费方式与公司池行都不出现
+    n += 1;
   } else if (billingMode.value === 'credits') {
-    n += 1; // 消费方式
+    n += 1;
     if (creditSummary.value && canSeeCompanyPool.value) {
-      n += 2; // 5小时窗 + 周池
-      if (creditTankShow.value) n += 1; // 加油包
+      n += 2;
+      if (creditTankShow.value) n += 1;
     }
   } else {
-    n += 1; // 消费方式（钱包）
+    n += 1;
   }
   return n;
 });
+
 
 /* ---- 批 A Q6（2026-11-14 拍板案1）：上下文构成——七桶占比全部为估算（行内「约」+脚注常驻），
        0 桶后端已剔除；2026-11-15 按用户对质参照删掉逐段子列表（ZCode/WorkBuddy 只有桶行），
@@ -1497,6 +1599,14 @@ const ctxBreakdownFailed = ref(false);
 const CTX_BUCKET_COLORS = ['#7c3aed', '#0f9d8a', '#d97706', '#3b82f6', '#db2777', '#65a30d', '#0891b2', '#64748b'];
 /** 暗底（#131416）上同色相提亮一档：对比 ≥6.7、两两差异 ≥24，明暗两档都能分清 */
 const CTX_BUCKET_COLORS_DARK = ['#a78bfa', '#2ec4b6', '#f4b545', '#6ea0ff', '#f472b6', '#a3c94a', '#38bdf8', '#94a3b8'];
+/** ZCode 工作台：上下文堆叠条/分项色点用同一色相（--color-usage-chart-1）的 5 档透明度，不沿用旧页 8 色相 */
+const ZCODE_CTX_TONES = [
+  'var(--color-usage-chart-1)',
+  'color-mix(in oklab, var(--color-usage-chart-1) 78%, var(--color-surface))',
+  'color-mix(in oklab, var(--color-usage-chart-1) 58%, var(--color-surface))',
+  'color-mix(in oklab, var(--color-usage-chart-1) 42%, var(--color-surface))',
+  'color-mix(in oklab, var(--color-usage-chart-1) 28%, var(--color-surface))'
+];
 const htmlDark = ref(typeof document !== 'undefined' && document.documentElement.classList.contains('dark'));
 if (typeof document !== 'undefined') {
   // html.dark 由 theme.ts 搬类名（不触发渲染）——挂成响应式，切明暗时构成条/色点即时换色板
@@ -1507,6 +1617,9 @@ if (typeof document !== 'undefined') {
   );
 }
 function bucketColor(i: number) {
+  if (props.agentWorkspace && typeof document !== 'undefined' && document.documentElement.getAttribute('data-palette') === 'zcode') {
+    return ZCODE_CTX_TONES[Math.min(i, ZCODE_CTX_TONES.length - 1)];
+  }
   const arr = htmlDark.value ? CTX_BUCKET_COLORS_DARK : CTX_BUCKET_COLORS;
   return arr[Math.min(i, arr.length - 1)];
 }
@@ -1630,7 +1743,7 @@ function nearestClipBox(el: HTMLElement): { left: number; right: number } {
 function toggleRingCard() {
   ringCardOpen.value = !ringCardOpen.value;
   if (ringCardOpen.value) {
-    // Q15=1：每次打开都从「首屏两行」起——上次展开过的明细不该自己又冒出来
+    // 旧页 Q15=1：每次打开都从「首屏两行」起——上次展开过的明细不该自己又冒出来
     ctxDetailOpen.value = false;
     // 手机档（2026-11-09 实拍）：250px 的卡右锚在圆环上，390 宽会把左半截顶出屏。
     // 打开后量一次，只往右推「超出量 + 8px 边距」，不猜容器宽度。
@@ -1686,7 +1799,8 @@ const ctxHeroTitle = computed(() => {
   const head = ctxIsEstimate.value
     ? `本会话上下文估算 ${fmtNum(ctxShownTokens.value)} / ${fmtNum(ctxWindowDisplay.value)} tokens（首轮还没落库，答完换真值）`
     : `本会话上下文占用 ${fmtNum(ctxShownTokens.value)} / ${fmtNum(ctxWindowDisplay.value)} tokens`;
-  return `${head} · 环变橙=接近压缩线 · 变红=即将压缩`;
+  const tail = props.agentWorkspace ? ' · 段内字符数 · 占比为估算' : '';
+  return `${head} · 环变橙=接近压缩线 · 变红=即将压缩${tail}`;
 });
 
 /* ---- 业务批7 Q1/Q7：计费模式（订阅=credits）；Q9 缓存命中（status 返回） ---- */
@@ -1784,11 +1898,24 @@ const creditLimitSource = ref<string | null>(null);
 const creditUsedToday = ref<number | null>(null);
 /** 今日积分上限是否「不限」 */
 const creditUnlimited = computed(() => (creditLimit.value ?? 0) < 0);
-/** 「我的今日 剩 X / 上限」——只剩百分比也行，但 Q8 明确要求写「剩多少」 */
-const creditPersonalLeft = computed(() => {
+/** 旧页「我的今日 剩 X / 上限」：保持旧口径，不被 Q4 夹取/剩余百分比影响 */
+const legacyCreditPersonalLeft = computed(() => {
   if (creditLimit.value == null || creditUsedToday.value == null) return null;
   if (creditUnlimited.value) return null;
   return Math.max(0, creditLimit.value - creditUsedToday.value);
+});
+/** 「我的今日 剩 X / 上限」——只剩百分比也行，但 Q8 明确要求写「剩多少」 */
+const creditUsedSafe = computed(() => {
+  const used = creditUsedToday.value;
+  const cap = creditLimit.value;
+  if (used == null || cap == null || creditUnlimited.value) return used;
+  // 账本异常（负数 / 超过上限）时只展示夹取后的值，避免「剩 110 / 100」「已花 -10」
+  return Math.min(cap, Math.max(0, used));
+});
+const creditPersonalLeft = computed(() => {
+  if (creditLimit.value == null || creditUsedToday.value == null) return null;
+  if (creditUnlimited.value) return null;
+  return Math.max(0, creditLimit.value - (creditUsedSafe.value ?? 0));
 });
 /** 上限哪来的（Q8 补条件：不写，管理员第一句就是「为什么他是 50，我设的是 100」） */
 const creditSourceLabel = computed(() => {
@@ -1805,11 +1932,20 @@ const creditSourceLabel = computed(() => {
       return '';
   }
 });
-/** 今日积分进度条百分比（不限时画 0——画满格会让人以为快用完了） */
-const creditPersonalPct = computed(() => {
+/** 旧页今日积分进度条百分比：保持「已用」口径（不限时 0） */
+const legacyCreditPersonalPct = computed(() => {
   const cap = creditLimit.value ?? 0;
   if (cap <= 0 || creditUsedToday.value == null) return 0;
   return Math.min(100, Math.round((creditUsedToday.value / cap) * 100));
+});
+/** 工作台今日积分进度条百分比：与公司池一致按「剩余」画（null 账本显示 --、条留空） */
+const creditPersonalPct = computed(() => {
+  if (creditUnlimited.value) return 100;
+  const cap = creditLimit.value ?? 0;
+  const used = creditUsedSafe.value;
+  if (cap <= 0 || used == null) return 0;
+  const left = Math.max(0, cap - used);
+  return Math.min(100, Math.max(0, Math.round((left / cap) * 100)));
 });
 /** 管理员才看得到公司池那两条（Q11=1）——成员只看得到自己的今日额度 */
 const canSeeCompanyPool = computed(() => checkPermi(['smartdock:aicredit:list']));
@@ -2262,7 +2398,7 @@ const groupedModelOptions = computed(() => {
 /* ---- 2026-12-09 Q2-1（ZCode 源码同构）：厂商行/子菜单 + 模型搜索 + 视觉徽标 ----
    面板顺序与词条照源码 ModelConfigSelect / ComposerProviderMenu / ComposerModelMenu；
    本仓差异：① 无 Ctrl+T（浏览器保留键，不画假快捷键）；② 不显示单价/钥匙轮播（后端不再下发价格行，
-   连接钥匙由运行时自己轮询）；③「过程显示」为本仓既有项，保留。 */
+   连接钥匙由运行时自己轮询）。 */
 const pickerQuery = ref('');
 const providerMenuOpen = ref(false);
 const viewProvider = ref('');
@@ -3179,7 +3315,38 @@ defineExpose({
 </script>
 
 <style lang="scss" scoped>
+/* Q2/Q4 的 ZCode 度量令牌：只在工作台色板下生效；旧页 /ai/assistant 走各属性的旧值回退，保持原样 */
+html[data-palette='zcode'] .dcs-comp {
+  --composer-send-radius: 999px;
+  --composer-send-hover-opacity: 0.9;
+  --composer-stop-border: none;
+  --composer-warn-hover-bg: color-mix(in srgb, var(--color-warning) 20%, transparent);
+  --composer-warn-border: color-mix(in srgb, var(--color-warning) 35%, transparent);
+  --composer-ask-hover-bg: color-mix(in srgb, var(--color-ask-foreground) 18%, transparent);
+  --composer-ask-hover-bg-strong: color-mix(in srgb, var(--color-ask-foreground) 14%, transparent);
+  --shadow-popover: var(--shadow-status-panel);
+  --ctxpop-pad: 12px 14px;
+  --ctxpop-radius: 12px;
+  --ctxpop-title-size: 14px;
+  --ctxpop-title-weight: 500;
+  --ctxpop-cap-size: 12px;
+  --ctxpop-fb-size: 12px;
+  --ctxpop-sub-size: 12px;
+  --ctxpop-sub-margin: 0 0 4px;
+  --ctxpop-mreset-size: 12px;
+  --ctxpop-mbrow-size: 12px;
+  --ctxpop-mn-width: 84px;
+  --ctxpop-cl-min: 56px;
+  --ctxpop-cl-w: auto;
+  --ctxpop-tag-pad: 1px 8px;
+  --ctxpop-tag-size: 12px;
+  --ctxpop-tag-credit-border: color-mix(in srgb, var(--color-success) 30%, transparent);
+  --ctxpop-tag-wallet-border: color-mix(in srgb, var(--color-ask-foreground) 30%, transparent);
+}
 .dcs-comp {
+  /* 旧页 /ai/assistant 的圆角默认值；工作台色板在文件顶部 html[data-palette='zcode'] .dcs-comp 覆盖 */
+  --composer-send-radius: 8px;
+  --ctxpop-radius: 10px;
   flex: none;
   /* Q37（2026-10-30 用户红圈：滚动到中间时「用量卡上半截不见了」）：
      输入区的弹层（用量 / 模型 / 思考档）是 `bottom: calc(100% + 8px)` 向上伸的，
@@ -3203,7 +3370,7 @@ defineExpose({
      full 态铺同款灰底与画布连成一体（原型 fp-foot bg2 同构） */
   &.full {
     padding: 8px 24px 12px;
-    background: var(--el-fill-color-light, #f5f7fa);
+    background: var(--color-background, var(--el-fill-color-light, #f5f7fa));
 
     /* Q5（ZCode 对齐，2026-10-10）：主列与消息列同一条几何；
        Q29（2026-10-30 对质 ZCode 源码）：由「贴左」改回**居中**——ZCode 的列容器是
@@ -3250,21 +3417,20 @@ defineExpose({
   flex-wrap: wrap;
 
   .chip {
-    /* 原型 .chip：26px 白底胶囊，hover 三项全变主色 */
     height: 26px;
     padding: 0 12px;
-    border: 1px solid var(--dcs-border-color-light);
-    background: var(--el-bg-color);
+    border: 1px solid var(--color-chip-border, var(--dcs-border-color-light));
+    background: var(--color-chip-bg, var(--el-bg-color));
     border-radius: 13px;
     font-size: 12px;
-    color: var(--dcs-text-regular);
+    color: var(--color-chip-fg, var(--dcs-text-regular));
     cursor: pointer;
     transition: all 0.15s;
 
     &:hover {
-      color: var(--el-color-primary);
-      border-color: var(--el-color-primary);
-      background: var(--el-color-primary-light-9);
+      color: var(--color-chip-hover-fg, var(--el-color-primary));
+      border-color: var(--color-chip-hover-border, var(--el-color-primary));
+      background: var(--color-chip-hover-bg, var(--el-color-primary-light-9));
     }
   }
 }
@@ -3283,19 +3449,19 @@ defineExpose({
     flex: none;
   }
   .fchip {
-    /* 原型 .fchip：11px/t3/白底/radius 10 */
-    border: 1px solid var(--dcs-border-color-light);
-    background: var(--el-bg-color);
+    border: 1px solid var(--color-fchip-border, var(--dcs-border-color-light));
+    background: var(--color-fchip-bg, var(--el-bg-color));
     border-radius: 10px;
     padding: 1px 8px;
     font-size: 11px;
-    color: var(--dcs-text-secondary);
+    color: var(--color-fchip-fg, var(--dcs-text-secondary));
     cursor: pointer;
     user-select: none;
 
     &:hover {
-      color: var(--el-color-primary);
-      border-color: var(--el-color-primary-light-5);
+      color: var(--color-fchip-hover-fg, var(--el-color-primary));
+      border-color: var(--color-fchip-hover-border, var(--el-color-primary-light-5));
+      background: var(--color-fchip-hover-bg, transparent);
     }
     u {
       margin-left: 5px;
@@ -3323,8 +3489,8 @@ defineExpose({
     flex: none;
   }
   .fchip {
-    border: 1px solid var(--dcs-border-color-light);
-    background: var(--el-bg-color);
+    border: 1px solid var(--color-fchip-border, var(--dcs-border-color-light));
+    background: var(--color-fchip-bg, var(--el-bg-color));
     border-radius: 10px;
     padding: 1px 8px;
     font-size: 11px;
@@ -3555,12 +3721,8 @@ defineExpose({
     text-align: center;
   }
 }
-/* 深色档：联网钮的浅蓝底 #e8f3ff 是亮色专用——在深色输入框 #1a2430 上它渲染成
-   全页最亮的白块（对面板 15.6:1），把「输入框是唯一被点亮的物件」抢走了。
-   换成主色暗底（dark 档 light-9 = #16283f / 主色 #4a8cf7）。
-   注意：这条必须写在 .brow 外面并带 .brow 前缀——写进 .brow 里 scss 会编成
-   「.brow 的后代 html.dark」，永不命中（本轮实测踩过） */
-html.dark .brow .btool.bicon.wbtn.on {
+/* 旧页深色档（未挂 ZCode 色板）联网钮维持原深色口径；工作台内走 ZCode 令牌 */
+html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary, #409eff);
 
@@ -3575,33 +3737,27 @@ html.dark .brow .btool.bicon.wbtn.on {
   flex-direction: column;
   gap: 12px;
   container-type: inline-size;
-  border: 1px solid var(--dcs-border-color-light);
-  background: var(--el-bg-color);
-  /* 2026-12-07（预览页重做 02B，照 ZCode 真值）：外壳 32px 连续圆角 ＋ squircle。
-     ZCode：ChatPromptEditor.tsx:424 `rounded-2xl` + styles.css:2435 的
-     `[data-composer-layout]`（corner-shape:squircle，半径 32px，Chromium 计算值
-     superellipse(2) / 32px）。旧值 16px 在 28px 控件旁边「半圆不够、方角不像」，
-     与 ZCode 观感差一档。令牌见 dcs-tokens.scss 的 --dcs-radius-squircle。 */
+  border: var(--composer-border-w, 1px) solid var(--color-border, var(--dcs-border-color-light));
+  background: var(--color-input, var(--el-bg-color));
+  /* Q2-1：ZCode 输入壳 32px squircle + 0.5px 边框 + 双层阴影（暗色无阴影） */
   border-radius: var(--dcs-radius-squircle);
   corner-shape: squircle;
   padding: 12px;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  box-shadow: var(--shadow-composer-soft, 0 1px 2px rgba(16, 24, 40, 0.04));
   transition:
     border-color 0.15s,
     box-shadow 0.15s,
     background 0.15s;
 
   &:hover {
-    border-color: var(--dcs-border-color);
+    border-color: var(--color-border-hover, var(--dcs-border-color));
   }
-  /* Q5 甲（2026-11-07 拍板，照 ZCode）：聚焦不再额外变色——与悬停同一档，不加深、不加外圈、
-     不换底色；点进去只有光标在动，框本身不变（ZCode 悬停/聚焦共用同一档灰）。 */
   &.focus {
-    border-color: var(--dcs-border-color);
+    border-color: var(--color-border-hover, var(--dcs-border-color));
   }
   &.dragover {
-    border: 1px dashed var(--el-color-primary);
-    background: var(--el-color-primary-light-9);
+    border: 1px dashed var(--color-ask-foreground, var(--el-color-primary));
+    background: var(--color-ask-surface, var(--el-color-primary-light-9));
   }
   textarea {
     width: 100%;
@@ -3658,8 +3814,8 @@ html.dark .brow .btool.bicon.wbtn.on {
     transition: all 0.15s;
 
     &:hover {
-      background: var(--el-fill-color-light);
-      color: var(--dcs-text-regular);
+      background: var(--color-hover, var(--el-fill-color-light));
+      color: var(--color-foreground, var(--dcs-text-regular));
       transform: translateY(-1px);
     }
     &:active {
@@ -3674,8 +3830,8 @@ html.dark .brow .btool.bicon.wbtn.on {
     justify-content: center;
 
     &:hover {
-      background: var(--el-fill-color-light);
-      color: var(--dcs-text-regular);
+      background: var(--color-hover, var(--el-fill-color-light));
+      color: var(--color-foreground, var(--dcs-text-regular));
     }
   }
   .bpill .tlabel {
@@ -3706,12 +3862,12 @@ html.dark .brow .btool.bicon.wbtn.on {
     }
     /* 全自动档=黄字警示（ZCode 对危险档同款），不是装饰 */
     &.warn {
-      background: #fff4e5;
-      color: #8a5a12;
+      background: var(--color-warning-surface, #fff4e5);
+      color: var(--color-warning-surface-foreground, #8a5a12);
 
       &:hover {
-        background: #ffefd9;
-        color: #74490c;
+        background: var(--composer-warn-hover-bg, #ffefd9);
+        color: var(--color-warning-surface-foreground, #74490c);
       }
     }
   }
@@ -3720,8 +3876,8 @@ html.dark .brow .btool.bicon.wbtn.on {
   }
   /* R1 技能胶囊：蓝底亮态=正在生效；× 内钮独立 hover（点主体开 ➕ 面板，点 × 停用） */
   .bpill.spill {
-    background: #e8f3ff;
-    color: var(--el-color-primary, #409eff);
+    background: var(--color-ask-surface, #e8f3ff);
+    color: var(--color-ask-foreground, var(--el-color-primary, #409eff));
     gap: 5px;
 
     .tlabel {
@@ -3745,7 +3901,7 @@ html.dark .brow .btool.bicon.wbtn.on {
       justify-content: center;
 
       &:hover {
-        background: rgba(64, 158, 255, 0.18);
+        background: var(--composer-ask-hover-bg, rgba(64, 158, 255, 0.18));
       }
     }
   }
@@ -3759,9 +3915,9 @@ html.dark .brow .btool.bicon.wbtn.on {
   /* 业务批5 Q3-A ③：默认行被滤（无价/停用）的警示态——暖橙底一眼可辨"默认出问题了"，
      与 title 的处理指引配套（点开弹层仍可手动选可用模型继续用） */
   .bpill.mpill.mpill-warn {
-    background: #fdf6ec;
-    border-color: #f3d19e;
-    color: #b88230;
+    background: var(--color-warning-surface, #fdf6ec);
+    border-color: var(--composer-warn-border, #f3d19e);
+    color: var(--color-warning-surface-foreground, #b88230);
   }
   /* G2 问题②：默认模型只读徽标——非交互态：去 hover 上浮、灰字弱化但可见。
      三审回修（dspro P1-1）：可收缩让位——带技能胶囊时窄屏行宽超内容盒，flex:none
@@ -3780,12 +3936,12 @@ html.dark .brow .btool.bicon.wbtn.on {
   /* ---- R1（2026-10-13）：联网一步钮（用户提议放 ➕ 旁）——开态蓝底即状态显示，
          原「联网 ✕」状态签(.wpill)同批撤并；未开放时维持灰态不给蓝（禁用语义不点亮） ---- */
   .btool.bicon.wbtn.on {
-    background: #e8f3ff;
-    color: var(--el-color-primary, #409eff);
+    background: var(--color-ask-surface, #e8f3ff);
+    color: var(--color-ask-foreground, var(--el-color-primary, #409eff));
 
     &:hover {
-      background: #d9ecff;
-      color: var(--el-color-primary, #409eff);
+      background: var(--composer-ask-hover-bg-strong, #d9ecff);
+      color: var(--color-ask-foreground, var(--el-color-primary, #409eff));
     }
   }
   /* 深色档：上面那块浅蓝是亮色专用（覆盖写在 .brow 外，见文件下方 —— 在 .brow 里写
@@ -3851,8 +4007,8 @@ html.dark .brow .btool.bicon.wbtn.on {
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      border: 1.5px solid var(--dcs-bg, #fff);
-      background: var(--dcs-bg, #fff);
+      border: 1.5px solid var(--color-background, var(--dcs-bg, #fff));
+      background: var(--color-background, var(--dcs-bg, #fff));
 
       &.orange {
         background: var(--el-color-warning);
@@ -3876,11 +4032,11 @@ html.dark .brow .btool.bicon.wbtn.on {
         top: auto;
         bottom: calc(100% + 8px);
       }
-      padding: 11px 13px;
-      border-radius: 10px;
-      background: var(--el-bg-color-overlay);
-      border: 1px solid var(--dcs-border-color-lighter);
-      box-shadow: 0 6px 24px rgb(16 24 40 / 10%);
+      padding: var(--ctxpop-pad, 11px 13px);
+      border-radius: var(--ctxpop-radius);
+      background: var(--color-popover, var(--el-bg-color-overlay, var(--el-bg-color)));
+      border: 1px solid var(--color-border, var(--dcs-border-color-lighter));
+      box-shadow: var(--shadow-status-panel, 0 6px 24px rgb(16 24 40 / 10%));
       flex-direction: column;
       gap: 5px;
       white-space: normal;
@@ -3892,9 +4048,9 @@ html.dark .brow .btool.bicon.wbtn.on {
       cursor: default;
 
       b {
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--dcs-text-primary);
+        font-size: var(--ctxpop-title-size, 12px);
+        font-weight: var(--ctxpop-title-weight, 600);
+        color: var(--color-foreground, var(--dcs-text-primary));
         margin-bottom: 0;
       }
       /* ---- 批 A Q6（2026-11-14 拍板案1）：上半=上下文构成 ---- */
@@ -3905,22 +4061,22 @@ html.dark .brow .btool.bicon.wbtn.on {
         gap: 8px;
 
         b {
-          font-size: 12px;
-          font-weight: 600;
-          color: var(--dcs-text-primary);
+          font-size: var(--ctxpop-title-size, 12px);
+          font-weight: var(--ctxpop-title-weight, 600);
+          color: var(--color-foreground, var(--dcs-text-primary));
         }
         .ctx-cap {
-          font-size: 11px;
-          color: var(--dcs-text-placeholder);
+          font-size: var(--ctxpop-cap-size, 11px);
+          color: var(--color-foreground-subtle, var(--dcs-text-placeholder));
           font-variant-numeric: tabular-nums;
           white-space: nowrap;
         }
       }
       /* 窗口未配置时的一行小字（兜底分母不能装成真值，见模板注释） */
       .ctx-fb {
-        font-size: 10px;
+        font-size: var(--ctxpop-fb-size, 10px);
         line-height: 1.5;
-        color: var(--dcs-text-placeholder);
+        color: var(--color-foreground-subtlest, var(--dcs-text-placeholder));
       }
       /* 堆叠条：整条=窗口（浅底）、填充=已用（分类色块依次铺开）、剩余=浅底。
          2026-11-15 微调：10px 太厚像药丸，收到 8px（参照 ZCode/WorkBuddy 的细条） */
@@ -3928,7 +4084,7 @@ html.dark .brow .btool.bicon.wbtn.on {
         display: flex;
         height: 8px;
         border-radius: 4px;
-        background: var(--el-fill-color-light);
+        background: var(--color-surface, var(--el-fill-color-light));
         overflow: hidden;
         margin-bottom: 2px;
 
@@ -3944,7 +4100,7 @@ html.dark .brow .btool.bicon.wbtn.on {
         gap: 6px;
         font-size: 12px;
         line-height: 1.6;
-        color: var(--dcs-text-primary);
+        color: var(--color-foreground, var(--dcs-text-primary));
 
         .dot {
           flex: none;
@@ -3958,26 +4114,30 @@ html.dark .brow .btool.bicon.wbtn.on {
         }
         .bp {
           flex: none;
-          color: var(--dcs-text-placeholder);
+          color: var(--color-foreground-subtle, var(--dcs-text-placeholder));
           font-variant-numeric: tabular-nums;
         }
       }
-      /* Q1 甲 第三层：联网/缓存合成一行小字（偶尔才看的数，不跟上下文抢份量）。
-         三审回修：加 wrap——账单段加入后固定 300px 弹层放不下三段，允许整段换行
-         （span 为最小单元，不会把「省75%」劈成两半） */
-      .ctxfoot {
+      .ctx-cache-row {
         display: flex;
-        flex-wrap: wrap;
         align-items: center;
-        gap: 4px 6px;
-        font-size: 11px;
-        color: var(--dcs-text-placeholder);
-
-        .fs {
-          opacity: 0.6;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--color-foreground-subtle, var(--dcs-text-regular));
+        .cv {
+          color: var(--color-foreground, var(--dcs-text-primary));
+          font-variant-numeric: tabular-nums;
         }
-        .web-out {
-          color: var(--el-color-danger);
+      }
+      .ctxsec-hd {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        b {
+          font-size: 14px;
+          font-weight: 500;
+          color: var(--color-foreground, var(--dcs-text-primary));
         }
       }
       .ctxrow {
@@ -3985,57 +4145,41 @@ html.dark .brow .btool.bicon.wbtn.on {
         align-items: center;
         gap: 7px;
         font-size: 12px;
-        color: var(--dcs-text-secondary);
+        color: var(--color-foreground-subtle, var(--dcs-text-secondary));
 
         .cl {
           flex: none;
-          width: 52px;
+          min-width: var(--ctxpop-cl-min, 0);
+          width: var(--ctxpop-cl-w, 52px);
+          color: var(--color-foreground-subtle, var(--dcs-text-secondary));
         }
-        /* 业务批(1015) Q8：消费方式徽标（积分订阅/钱包按量）——与积分套餐页同色系 */
-        .ctx-tag {
+        .cv {
           flex: none;
-          border-radius: 999px;
-          padding: 1px 9px;
-          font-size: 11px;
-          line-height: 1.6;
-
-          &.tag-credit {
-            background: var(--el-color-success-light-9, #f0f9eb);
-            border: 1px solid var(--el-color-success-light-5, #b3e19d);
-            color: var(--el-color-success, #67c23a);
-          }
-          &.tag-wallet {
-            background: var(--el-color-primary-light-9, #ecf5ff);
-            border: 1px solid var(--el-color-primary-light-5, #a0cfff);
-            color: var(--el-color-primary, #409eff);
-          }
-          /* 平台转向 §3.4.5：计费已关闭——中性灰，不是告警色（很多单位长期就这么用） */
-          &.tag-closed {
-            background: var(--el-fill-color-light);
-            border: 1px solid var(--el-border-color);
-            color: var(--el-text-color-secondary);
-          }
+          margin-left: auto;
+          color: var(--color-foreground, var(--dcs-text-primary));
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
         }
         .cbar {
           flex: 1;
           position: relative;
           height: 6px;
           border-radius: 3px;
-          background: var(--el-fill-color-light);
+          background: var(--color-surface, var(--el-fill-color-light));
           overflow: hidden;
 
           i {
             display: block;
             height: 100%;
-            background: var(--el-color-primary);
+            background: var(--color-success, var(--el-color-primary));
           }
         }
       }
       .ctxsub {
-        font-size: 11px;
-        color: var(--dcs-text-placeholder);
+        font-size: var(--ctxpop-sub-size, 11px);
+        color: var(--color-foreground-subtlest, var(--dcs-text-placeholder));
         line-height: 1.5;
-        margin: 0 0 5px 59px;
+        margin: var(--ctxpop-sub-margin, 0 0 5px 59px);
       }
       /* 业务批7 Q15 方案A（2026-10-14 拍板）：积分三池=三行微条（名字+6px条+%，对齐额度行列宽），
          恢复时间/精确值进 title hover；低于 20% 整行橙、耗尽红——替代 Q2 三迷你卡 */
@@ -4047,66 +4191,40 @@ html.dark .brow .btool.bicon.wbtn.on {
       }
       /* 批A Q6：恢复时间从 title 挪进行内——一行小字说清两本账怎么回 */
       .mreset {
-        font-size: 10px;
+        font-size: var(--ctxpop-mreset-size, 10px);
         line-height: 1.5;
-        color: var(--dcs-text-placeholder);
-      }
-      /* 额度三级管控批 Q15=1：分层开关——一行小按钮，不抢首屏视线（灰字 + 小三角） */
-      .ctx-more {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        align-self: flex-start;
-        margin: 2px 0 0;
-        padding: 2px 4px;
-        border: none;
-        background: none;
-        font-size: 11px;
-        line-height: 1.4;
-        color: var(--dcs-text-placeholder);
-        cursor: pointer;
-
-        &:hover {
-          color: var(--el-color-primary);
-        }
-      }
-      .ctx-more-arrow {
-        display: inline-block;
-        font-size: 10px;
-        transition: transform 0.15s;
-
-        &.open {
-          transform: rotate(90deg);
-        }
+        color: var(--color-foreground-subtlest, var(--dcs-text-placeholder));
       }
       .mbrow {
         display: flex;
         align-items: center;
         gap: 7px;
-        font-size: 11px;
-        color: var(--dcs-text-secondary);
+        font-size: var(--ctxpop-mbrow-size, 11px);
+        color: var(--color-foreground-subtle, var(--dcs-text-secondary));
 
         .mn {
           flex: none;
-          width: 52px;
-          color: var(--dcs-text-placeholder);
+          width: var(--ctxpop-mn-width, 52px);
+          color: var(--color-foreground-subtle, var(--dcs-text-placeholder));
         }
         .mtrack {
           flex: 1;
           height: 4px;
           border-radius: 2px;
-          background: var(--el-fill-color-light);
+          background: var(--color-surface, var(--el-fill-color-light));
           overflow: hidden;
 
           i {
             display: block;
             height: 100%;
-            /* 批A Q6：三行统一低饱和绿（板上定量 #2f7a55），不再按池配色 */
-            background: #2f7a55;
+            background: var(--color-success, #2f7a55);
           }
         }
         &.warn .mtrack i {
-          background: #a8453c;
+          background: var(--color-warning, #a8453c);
+        }
+        html[data-palette='zcode'] & .empty .mtrack i {
+          background: var(--color-destructive, var(--dcs-color-danger));
         }
         .mv {
           flex: none;
@@ -4119,9 +4237,8 @@ html.dark .brow .btool.bicon.wbtn.on {
           justify-content: flex-end;
           align-items: center;
           font-variant-numeric: tabular-nums;
-          /* 2026-11-15 微调：600 加粗压过了卡片里的标题级，降到 500；颜色仍用正文色 */
           font-weight: 500;
-          color: var(--dcs-text-primary);
+          color: var(--color-foreground, var(--dcs-text-primary));
 
           /* 「剩」固定宽、数字固定占满余量并右对齐——两行左端/右端同时对齐；
              不用 auto margin / flex:1（实测在该容器里都不吃剩余空间，仍会左右差几像素） */
@@ -4138,16 +4255,16 @@ html.dark .brow .btool.bicon.wbtn.on {
         }
         &.warn .mv,
         &.warn .mn {
-          color: var(--el-color-warning);
+          color: var(--color-warning-surface-foreground, var(--el-color-warning));
         }
         &.empty .mv,
         &.empty .mn {
-          color: var(--el-color-danger);
+          color: var(--color-destructive-surface-foreground, var(--el-color-danger));
         }
       }
       /* 明细入口（学 WorkBuddy）：直达「租户管理→积分套餐」流水页 */
       .qlink {
-        color: var(--el-color-primary);
+        color: var(--color-ask-foreground, var(--el-color-primary));
         cursor: pointer;
 
         &:hover {
@@ -4157,9 +4274,33 @@ html.dark .brow .btool.bicon.wbtn.on {
       /* 批B B2：上下文段与额度段的分隔线 */
       .ctxdiv {
         height: 1px;
-        background: var(--dcs-border-color-lighter);
+        background: var(--color-border, var(--dcs-border-color-lighter));
         margin: 4px 0;
       }
+    /* Q4-1：消费方式徽标（积分订阅/钱包按量/已关闭） */
+    .ctx-tag {
+      flex: none;
+      border-radius: 999px;
+      padding: var(--ctxpop-tag-pad, 1px 9px);
+      font-size: var(--ctxpop-tag-size, 11px);
+      line-height: 1.6;
+
+      &.tag-credit {
+        background: var(--color-success-surface, var(--el-color-success-light-9, #f0f9eb));
+        border: 1px solid var(--ctxpop-tag-credit-border, var(--el-color-success-light-5, #b3e19d));
+        color: var(--color-success-surface-foreground, var(--el-color-success, #67c23a));
+      }
+      &.tag-wallet {
+        background: var(--color-ask-surface, var(--el-color-primary-light-9, #ecf5ff));
+        border: 1px solid var(--ctxpop-tag-wallet-border, var(--el-color-primary-light-5, #a0cfff));
+        color: var(--color-ask-foreground, var(--el-color-primary, #409eff));
+      }
+      &.tag-closed {
+        background: var(--color-surface, var(--el-fill-color-light));
+        border: 1px solid var(--color-border, var(--el-border-color));
+        color: var(--color-foreground-subtle, var(--el-text-color-secondary));
+      }
+    }
     }
     &:hover .ctxpop,
     &:focus-visible .ctxpop,
@@ -4169,45 +4310,41 @@ html.dark .brow .btool.bicon.wbtn.on {
   }
   /* 发送/停止键族（原型 L255-256/672-673：8px 方圆角） */
   .round-btn {
-    /* 批 A Q9：32→28——ZCode size-7；整排工具条 h-7，32 在 28 的队伍里探出 4px */
     width: 28px;
     height: 28px;
     font-size: 13px;
-    border-radius: 8px;
+    border-radius: var(--composer-send-radius);
     border: none;
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    color: #fff;
-    background: #1f2937;
+    color: var(--color-primary-foreground, #fff);
+    background: var(--color-primary, #1f2937);
     flex: none;
     position: relative;
     transition: all 0.15s;
 
     &.send:hover {
-      background: #111827;
+      background: var(--color-primary, #111827);
+      opacity: var(--composer-send-hover-opacity, 1);
     }
     &.stop {
-      /* 原型 stopBtn：白底灰图标+bd2 描边，hover 变红 */
-      background: var(--el-bg-color);
-      color: var(--dcs-text-secondary);
-      border: 1px solid var(--dcs-border-color-light);
+      background: var(--color-secondary, var(--el-bg-color));
+      color: var(--color-foreground-subtle, var(--dcs-text-secondary));
+      border: var(--composer-stop-border, 1px solid var(--dcs-border-color-light));
       display: none;
 
       &.show {
         display: flex;
       }
       &:hover {
-        color: var(--dcs-color-danger);
-        border-color: var(--dcs-color-danger);
+        color: var(--color-destructive, var(--dcs-color-danger));
+        border-color: var(--color-destructive, var(--dcs-color-danger));
       }
     }
-    /* 2026-11-13 视觉批 F3：空态（还没打字）不再换一套灰底灰箭头——同一个键整体降到 45%，
-       形状/圆角/图标全一致，只表达「现在按不了」。灰底版会让空态看起来是另一个控件。
-       背景显式写回同色：`.send:hover` 在本块之前，空态悬停不该再变深（禁用件不给手势反馈）。 */
     &.send.dim {
-      background: #1f2937;
+      background: var(--color-primary, #1f2937);
       opacity: 0.45;
       cursor: default;
     }
@@ -4219,9 +4356,9 @@ html.dark .brow .btool.bicon.wbtn.on {
       width: 15px;
       height: 15px;
       border-radius: 50%;
-      background: var(--dcs-color-warning, #e6a23c);
-      border: 1.5px solid #fff;
-      color: #fff;
+      background: var(--color-warning, var(--dcs-color-warning, #e6a23c));
+      border: 1.5px solid var(--color-background, #fff);
+      color: var(--color-warning-foreground, #fff);
       font-size: 10px;
       font-weight: 700;
       line-height: 12px;
@@ -4258,10 +4395,10 @@ html.dark .brow .btool.bicon.wbtn.on {
   bottom: calc(100% + 8px);
   left: 0;
   width: min(268px, 92cqw);
-  background: var(--el-bg-color);
-  border: 1px solid var(--dcs-border-color-light);
+  background: var(--color-popover, var(--el-bg-color));
+  border: 1px solid var(--color-border, var(--dcs-border-color-light));
   border-radius: 12px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--shadow-popover, 0 10px 28px rgba(0, 0, 0, 0.14));
   padding: 4px 4px 6px;
   z-index: 40;
   animation: apopIn 0.12s cubic-bezier(0.2, 0.8, 0.3, 1);
@@ -4499,16 +4636,16 @@ html.dark .brow .btool.bicon.wbtn.on {
     border: none;
     border-radius: var(--dcs-radius-md);
     background: transparent;
-    color: var(--dcs-text-regular);
+    color: var(--color-foreground, var(--dcs-text-regular));
     font: inherit;
     text-align: left;
     cursor: pointer;
 
     &:hover {
-      background: var(--el-fill-color-light);
+      background: var(--color-menu-hover, var(--el-fill-color-light));
     }
     &.on {
-      background: var(--el-fill-color);
+      background: var(--color-surface-hover, var(--el-fill-color));
     }
     &:focus-visible {
       outline: none;
@@ -4573,7 +4710,7 @@ html.dark .brow .btool.bicon.wbtn.on {
     color: var(--dcs-text-secondary);
   }
   .zeff {
-    border-top: 1px solid var(--dcs-border-color-light-7, #e4e7ed);
+    border-top: 1px solid var(--color-border, var(--dcs-border-color-light-7, #e4e7ed));
     margin-top: 4px;
     padding: 7px 6px 4px;
 
@@ -4689,8 +4826,8 @@ html.dark .brow .btool.bicon.wbtn.on {
     margin: 4px 2px;
     padding: 5px 7px;
     border-radius: var(--dcs-radius-md);
-    background: var(--el-color-danger-light-9);
-    color: var(--el-color-danger-dark-2);
+    background: var(--color-destructive-surface, var(--el-color-danger-light-9));
+    color: var(--color-destructive-surface-foreground, var(--el-color-danger-dark-2));
     font-size: 12px;
     line-height: 1.4;
 
@@ -4713,10 +4850,10 @@ html.dark .brow .btool.bicon.wbtn.on {
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 6px;
-    background: var(--el-bg-color);
-    border: 1px solid var(--dcs-border-color-light);
+    background: var(--color-menu, var(--el-bg-color));
+    border: 1px solid var(--color-border, var(--dcs-border-color-light));
     border-radius: var(--dcs-radius-lg);
-    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16);
+    box-shadow: var(--shadow-popover, 0 16px 40px rgba(15, 23, 42, 0.16));
     z-index: 2;
 
     &.side-right {
@@ -4741,16 +4878,16 @@ html.dark .brow .btool.bicon.wbtn.on {
     border: none;
     border-radius: var(--dcs-radius-md);
     background: transparent;
-    color: var(--dcs-text-regular);
+    color: var(--color-foreground, var(--dcs-text-regular));
     font: inherit;
     text-align: left;
     cursor: pointer;
 
     &:hover {
-      background: var(--el-fill-color-light);
+      background: var(--color-menu-hover, var(--el-fill-color-light));
     }
     &.on {
-      background: var(--el-fill-color);
+      background: var(--color-surface-hover, var(--el-fill-color));
     }
     &:focus-visible {
       outline: none;
@@ -4767,7 +4904,7 @@ html.dark .brow .btool.bicon.wbtn.on {
     .pcount {
       flex: none;
       font-size: 12px;
-      color: var(--dcs-text-placeholder);
+      color: var(--color-foreground-subtlest, var(--dcs-text-placeholder));
     }
     .ck2 {
       flex: none;
@@ -4794,7 +4931,7 @@ html.dark .brow .btool.bicon.wbtn.on {
     cursor: pointer;
 
     &:hover {
-      background: var(--el-fill-color-light);
+      background: var(--color-menu-hover, var(--el-fill-color-light));
     }
   }
   /* 窄屏（ZCode <640px 两级导航）：子菜单变成面板内二级页，顶部「‹ 返回」 */
@@ -4807,7 +4944,7 @@ html.dark .brow .btool.bicon.wbtn.on {
       max-height: none;
       border: none;
       box-shadow: none;
-      background: var(--el-bg-color);
+      background: var(--color-menu, var(--el-bg-color));
       z-index: 2;
     }
     .zsub .zback {
@@ -4821,41 +4958,6 @@ html.dark .brow .btool.bicon.wbtn.on {
       font-size: 12px;
       color: var(--el-color-primary);
       cursor: pointer;
-    }
-  }
-  /* T-2(1008)：「过程显示」开关行——EP switch 视觉口径（28×16 滑轨+12 圆点，主蓝点亮） */
-  .apopt.tshow {
-    border-top: 1px solid var(--dcs-border-color-light-7, #e4e7ed);
-    margin-top: 2px;
-    padding-top: 6px;
-  }
-  .apsw {
-    flex: none;
-    width: 28px;
-    height: 16px;
-    border-radius: 8px;
-    background: rgb(0 0 0 / 15%);
-    position: relative;
-    transition: background 0.2s;
-
-    i {
-      position: absolute;
-      top: 2px;
-      left: 2px;
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: #fff;
-      transition: left 0.2s;
-      box-shadow: 0 0 2px rgb(0 0 0 / 20%);
-    }
-
-    &.on {
-      background: var(--el-color-primary, #409eff);
-
-      i {
-        left: 14px;
-      }
     }
   }
 }
@@ -4930,7 +5032,7 @@ html.dark .brow .btool.bicon.wbtn.on {
     font: inherit;
     font-size: 13px;
     line-height: 20px;
-    color: var(--dcs-text-primary);
+    color: var(--color-foreground, var(--dcs-text-primary));
 
     /* 图标容器（IconSpan 根）：绝不能吃 flex:1——旧版 span 通配误伤 iswap 撑到 287px 整行网格断裂（视觉塌样根因） */
     > .iswap {
@@ -4957,16 +5059,15 @@ html.dark .brow .btool.bicon.wbtn.on {
       gap: 2px;
       font-size: 11px;
       color: var(--dcs-text-secondary);
-      border: 1px solid var(--dcs-border-color-light);
+      border: 1px solid var(--color-border, var(--dcs-border-color-light));
       border-radius: 6px;
       padding: 1px 8px;
       line-height: 18px;
-      background: var(--el-bg-color);
+      background: var(--color-card, var(--el-bg-color));
       white-space: nowrap;
-      /* 档2「全自动」小签黄边提醒（原型 .mch.hot：wn 琥珀字） */
       &.hot {
-        color: var(--dcs-color-warning, #e6a23c);
-        border-color: #f3d19e;
+        color: var(--color-warning-surface-foreground, var(--dcs-color-warning, #e6a23c));
+        border-color: var(--composer-warn-border, #f3d19e);
       }
     }
     .tagline {
@@ -4974,14 +5075,13 @@ html.dark .brow .btool.bicon.wbtn.on {
       flex: none;
       font-size: 11px;
       color: var(--dcs-text-placeholder);
-      border: 1px solid var(--dcs-border-color-light);
+      border: 1px solid var(--color-border, var(--dcs-border-color-light));
       border-radius: 8px;
       padding: 0 6px;
       line-height: 16px;
-      /* F-D2：能力已上线的正状态徽标（区别于灰置灰的"即将上线"） */
       &.on {
-        color: var(--el-color-success, #67c23a);
-        border-color: var(--el-color-success-light-8, #b3e19d);
+        color: var(--color-success-surface-foreground, var(--el-color-success, #67c23a));
+        border-color: var(--ctxpop-tag-credit-border, var(--el-color-success-light-8, #b3e19d));
       }
     }
     &.soon {
@@ -4989,7 +5089,7 @@ html.dark .brow .btool.bicon.wbtn.on {
       opacity: 0.75;
     }
     &:not(.soon):hover {
-      background: var(--el-fill-color-light);
+      background: var(--color-menu-hover, var(--el-fill-color-light));
     }
   }
   .agrp {
@@ -5205,7 +5305,7 @@ textarea.ta-disabled {
   margin-left: auto;
   border: none;
   border-radius: 9px;
-  background: var(--dcs-fill, #dcdfe6);
+  background: var(--color-secondary, var(--dcs-fill, #dcdfe6));
   position: relative;
   transition: background 0.18s ease;
   cursor: pointer;
@@ -5222,7 +5322,7 @@ textarea.ta-disabled {
   transition: transform 0.18s ease;
 }
 .wsw.on {
-  background: var(--el-color-primary);
+  background: var(--color-primary, var(--el-color-primary));
 }
 .wsw.on i {
   transform: translateX(16px);
@@ -5248,9 +5348,9 @@ textarea.ta-disabled {
 .frbox {
   width: min(420px, 100%);
   padding: 18px 18px 14px;
-  border: 1px solid var(--dcs-border-color);
+  border: 1px solid var(--color-border, var(--dcs-border-color));
   border-radius: 12px;
-  background: var(--dcs-bg-card);
+  background: var(--color-card, var(--dcs-bg-card));
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
 }
 .frbox h4 {
@@ -5285,19 +5385,23 @@ textarea.ta-disabled {
 .frbtn {
   height: 30px;
   padding: 0 12px;
-  border: 1px solid var(--dcs-border-color);
+  border: 1px solid var(--color-border, var(--dcs-border-color));
   border-radius: var(--dcs-radius-sm);
-  background: var(--dcs-bg-card);
+  background: var(--color-card, var(--dcs-bg-card));
   font-size: var(--dcs-font-sm);
   cursor: pointer;
 }
 .frbtn.primary {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary);
-  color: #fff;
+  border-color: var(--color-primary, var(--el-color-primary));
+  background: var(--color-primary, var(--el-color-primary));
+  color: var(--color-primary-foreground, #fff);
 }
 .frbtn.primary:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+html[data-palette='zcode'] .ctx-bucket .dot {
+  border: 1px solid var(--color-border);
+  box-sizing: border-box;
 }
 </style>

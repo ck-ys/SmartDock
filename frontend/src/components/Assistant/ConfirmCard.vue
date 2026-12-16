@@ -989,11 +989,11 @@ watch(
     background: var(--el-color-primary-light-9);
   }
   &.done {
-    background: var(--app-warm-done-bg);
+    background: var(--color-success-surface, var(--app-warm-done-bg));
 
     /* 079：停止态去绿——结果未知不是成功，回中性琥珀底 */
     &.stopped {
-      background: var(--app-warm-bg);
+      background: var(--color-warning-surface, var(--app-warm-bg));
     }
   }
 }

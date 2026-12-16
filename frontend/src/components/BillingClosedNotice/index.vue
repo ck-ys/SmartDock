@@ -54,9 +54,9 @@ function goModules() {
   min-height: 34px;
   padding: 4px 12px;
   box-sizing: border-box;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-regular);
+  border-bottom: 1px solid var(--color-border, var(--el-border-color-lighter));
+  background: var(--color-surface, var(--el-fill-color-light));
+  color: var(--color-foreground-subtle, var(--el-text-color-regular));
   font-size: 13px;
   line-height: 1.4;
 }

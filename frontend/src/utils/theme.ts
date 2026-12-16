@@ -10,12 +10,16 @@ export const DEFAULT_ACCENT = '#2f6feb';
 export const DARK_STORAGE_KEY = 'useDarkKey';
 export const SKIN_STORAGE_KEY = 'app-skin';
 export const PALETTE_STORAGE_KEY = 'app-palette';
+export const THEME_MODE_STORAGE_KEY = 'app-theme-mode';
 export type AppSkin = 't1' | 't7';
 /**
- * 色板轴（平台转向 Q4）：暖纸 warm / 冷灰 cool × 明暗 → 4 组令牌；v1 开放三个预设，默认暖纸亮。
- * 只作用于智能体工作台（/agent 及其子路由）；其它页面不跟色板，见 paletteAttrFor。
+ * 色板轴（2026-12-15 ZCode 配色拍板 Q3-1）：工作台固定 ZCode 中性令牌，不再提供暖纸 / 冷灰切换。
+ * 类型保留单一值 'zcode'；后端旧 warm / cool 值统一归一化成它。
+ * 只作用于智能体工作台（/agent 及其子路由）；其它页面不挂 data-palette，见 paletteAttrFor。
  */
-export type AppPalette = 'warm' | 'cool';
+export type AppPalette = 'zcode';
+/** 工作台外观主题三选一：跟随系统 / 浅色 / 深色，默认浅色（有意不照搬 ZCode 默认深色）。 */
+export type ThemeMode = 'system' | 'light' | 'dark';
 
 export const normalizeSkin = (v: unknown): AppSkin => (v === 't7' ? 't7' : 't1');
 
@@ -28,22 +32,55 @@ export const readStoredSkin = (): AppSkin => {
   }
 };
 
-/** 读写色板（缺失或非法一律回 warm＝暖纸亮，新默认） */
-export const normalizePalette = (v: unknown): AppPalette => (v === 'cool' ? 'cool' : 'warm');
+/** 读写色板：所有历史值与非法值一律归一化为 ZCode 固定色板。 */
+export const normalizePalette = (_v?: unknown): AppPalette => 'zcode';
 
 export const readStoredPalette = (): AppPalette => {
   try {
     return normalizePalette(localStorage.getItem(PALETTE_STORAGE_KEY));
   } catch {
-    return 'warm';
+    return 'zcode';
   }
+};
+
+/** 读取本机主题偏好：新键优先；老用户只存过 useDarkKey 时按它迁移；都没有 = 浅色。 */
+export const readStoredThemeMode = (): ThemeMode => {
+  try {
+    const mode = localStorage.getItem(THEME_MODE_STORAGE_KEY);
+    if (mode === 'system' || mode === 'light' || mode === 'dark') return mode;
+    return localStorage.getItem(DARK_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+};
+
+/** 系统当前是否偏好深色（node 环境无 window 时按浅色处理）。 */
+export const systemPrefersDark = (): boolean => {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+};
+
+/** 把三选一偏好解析成实际明暗。 */
+export const resolveDarkForMode = (mode: ThemeMode): boolean =>
+  mode === 'dark' || (mode === 'system' && systemPrefersDark());
+
+/** 监听系统明暗变化；返回解绑函数。 */
+export const watchSystemTheme = (cb: (dark: boolean) => void): (() => void) => {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const handler = (e: MediaQueryListEvent) => cb(e.matches);
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }
+  return () => {};
 };
 
 /**
  * 色板只属于智能体工作台（平台转向 Q4 修订，2026-12-14）。
  *
  * 用户口径：配色只优化智能体工作台，其它页面（旧企业后台、登录页等）一律不动。
- * 暖纸令牌挂在 html[data-palette] 上——只有智能体路由才挂这个属性，其余页面不挂，
+ * ZCode 色板令牌挂在 html[data-palette] 上——只有智能体路由才挂这个属性，其余页面不挂，
  * 样式表就回到升级前那一套原样令牌（theme-framed.scss 的 :root / html.dark）。
  * 纯函数，判据给导航同步与测试用。
  *
@@ -51,7 +88,7 @@ export const readStoredPalette = (): AppPalette => {
  * @param preference 用户的色板偏好
  * @returns 该往 html 上挂的属性值；null = 不挂
  */
-export const paletteAttrFor = (path: string, preference: AppPalette): AppPalette | null => (isAgentPath(path) ? preference : null);
+export const paletteAttrFor = (path: string, _preference: AppPalette = 'zcode'): AppPalette | null => (isAgentPath(path) ? 'zcode' : null);
 
 /**
  * 跨产品那一次导航的兜底时长。新页面进场钩子每次顶层换页都会来（2026-12-14 真机逐页实测：
@@ -65,6 +102,7 @@ export const ROUTE_PALETTE_FALLBACK_MS = 2500;
 let routeOnAgent = false;
 /** 跨产品那次导航压着的同步请求：等旧页面淡出、新页面进场前再落地（见 requestRoutePalette） */
 let pendingRoute: { path: string; preference: AppPalette } | null = null;
+let routePaletteTimer: ReturnType<typeof setTimeout> | null = null;
 
 const writePaletteAttr = (attr: AppPalette | null) => {
   // 路由钩子每次导航都会走到这里；不起浏览器的环境（node 下拿真路由跑真守卫的用例）没有页面文档，
@@ -77,14 +115,17 @@ const writePaletteAttr = (attr: AppPalette | null) => {
   }
 };
 
-/** 应用色板：html[data-palette]（warm 有覆盖块；cool 沿用 theme-framed 的原令牌 = 升级前的那一套）。
- *  当前不在智能体工作台里就只记偏好、不写属性。 */
-export const applyPalette = (preference: AppPalette) => {
-  writePaletteAttr(routeOnAgent ? preference : null);
+/** 应用色板：工作台里挂 html[data-palette='zcode']；不在工作台里不写属性。 */
+export const applyPalette = (_preference: AppPalette = 'zcode') => {
+  writePaletteAttr(routeOnAgent ? 'zcode' : null);
 };
 
 /** 立刻同步：首帧前（main.ts）与新页面进场前（App.vue 的 before-enter）调用——记下在不在工作台里，并按色板偏好重写属性 */
 export const syncRoutePalette = (path: string, preference: AppPalette) => {
+  if (routePaletteTimer) {
+    clearTimeout(routePaletteTimer);
+    routePaletteTimer = null;
+  }
   pendingRoute = null;
   routeOnAgent = isAgentPath(path);
   writePaletteAttr(paletteAttrFor(path, preference));
@@ -103,9 +144,15 @@ export const requestRoutePalette = (path: string, preference: AppPalette) => {
     syncRoutePalette(path, preference);
     return;
   }
-  pendingRoute = { path, preference };
-  setTimeout(() => {
-    if (pendingRoute) syncRoutePalette(pendingRoute.path, pendingRoute.preference);
+  if (routePaletteTimer) {
+    clearTimeout(routePaletteTimer);
+    routePaletteTimer = null;
+  }
+  const req = { path, preference };
+  pendingRoute = req;
+  routePaletteTimer = setTimeout(() => {
+    routePaletteTimer = null;
+    if (pendingRoute === req) syncRoutePalette(req.path, req.preference);
   }, ROUTE_PALETTE_FALLBACK_MS);
 };
 
@@ -133,6 +180,7 @@ export const applyInitialSkin = () => {
  * 这里只搬类名与存储，不写任何内联颜色。
  */
 export const applyThemeMode = (dark: boolean) => {
+  if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.classList.toggle('dark', dark);
   // 清掉旧版本遗留的内联主色/强调色（若有）：它们会压过皮肤令牌

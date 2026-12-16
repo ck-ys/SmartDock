@@ -22,8 +22,8 @@ defineProps<{ done: number; total: number; current?: string }>();
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
-  background: var(--el-fill-color-light);
-  color: var(--dcs-text-secondary);
+  background: var(--color-surface, var(--el-fill-color-light));
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
   font-size: 12px;
   white-space: nowrap;
 }

@@ -51,7 +51,7 @@ ElDialog.props.closeOnClickModal.default = false;
 const app = createApp(App);
 
 // 平台转向 Q4 修订（2026-12-14）：色板只属于智能体工作台，其它页面（旧企业后台、登录页等）一律保持升级前的原样。
-// 首帧前按当前地址同步一次——冷启动直达后台页 / 登录页不会先按暖纸画一帧；
+// 首帧前按当前地址同步一次——冷启动直达后台页 / 登录页不会先按工作台 ZCode 色板画一帧；
 // 之后每次导航由 permission.ts 的 afterEach 发起、App.vue 在新页面进场前落地
 syncRoutePalette(pathWithinBase(window.location.pathname, router.options.history.base), readStoredPalette());
 

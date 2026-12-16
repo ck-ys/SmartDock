@@ -94,7 +94,7 @@ describe('模型选择器：左模型栏 + 右供应商子栏（Q3-1）', () => 
   it('徽标/失败条用 Element Plus 语义变量，深色主题不出现白底硬编码', () => {
     expect(SRC).toContain('background: var(--el-color-success-light-9);');
     expect(SRC).toContain('background: var(--el-color-warning-light-9);');
-    expect(SRC).toContain('background: var(--el-color-danger-light-9);');
+    expect(SRC).toContain('background: var(--color-destructive-surface');
     const badge = SRC.slice(SRC.indexOf('  .pbadge {'), SRC.indexOf('  .zprov .pchev {'));
     expect(badge.length).toBeGreaterThan(0);
     expect(badge).not.toContain('#e8f7ef');

@@ -5,44 +5,82 @@ import {
   normalizePalette,
   PALETTE_STORAGE_KEY,
   paletteAttrFor,
+  readStoredThemeMode,
   requestRoutePalette,
+  resolveDarkForMode,
   ROUTE_PALETTE_FALLBACK_MS,
   syncRoutePalette
 } from './theme';
 
 /**
- * 平台转向 Q4 修订（2026-12-14）：色板只属于智能体工作台。
- * 用户口径：「配色只优化智能体工作台的，其他的暂时不要动」「管理后台不变，只是切换位置」。
- * 暖纸令牌挂在 html[data-palette] 上——只有 /agent 及其子路由才挂这个属性，
- * 旧企业后台、登录页等其余页面不挂，样式表回到升级前那一套原样令牌。
+ * 2026-12-15 ZCode 配色 Q3-1：工作台固定 ZCode 色板，主题三选一（跟随系统 / 浅色 / 深色）。
+ * 色板只属于智能体工作台——/agent 及其子路由挂 data-palette='zcode'，其余页面不挂。
  */
 describe('paletteAttrFor：哪些页面挂色板', () => {
-  it('智能体工作台的页面：按色板偏好挂', () => {
-    expect(paletteAttrFor('/agent', 'warm')).toBe('warm');
-    expect(paletteAttrFor('/agent/settings', 'cool')).toBe('cool');
-    expect(paletteAttrFor('/agent/automation', 'warm')).toBe('warm');
-    expect(paletteAttrFor('/agent/caps', 'warm')).toBe('warm');
+  it('智能体工作台的页面：挂 zcode', () => {
+    expect(paletteAttrFor('/agent', 'zcode')).toBe('zcode');
+    expect(paletteAttrFor('/agent/settings', 'zcode')).toBe('zcode');
+    expect(paletteAttrFor('/agent/automation', 'zcode')).toBe('zcode');
+    expect(paletteAttrFor('/agent/caps', 'zcode')).toBe('zcode');
   });
 
-  it('旧企业后台的页面：不挂（暖纸、冷灰都不挂）——保持升级前原样', () => {
+  it('旧企业后台的页面：不挂——保持原样', () => {
     for (const p of ['/index', '/tenant/ai-config', '/system/user', '/403', '/user/profile', '/ai/assistant']) {
-      expect(paletteAttrFor(p, 'warm'), p).toBeNull();
-      expect(paletteAttrFor(p, 'cool'), p).toBeNull();
+      expect(paletteAttrFor(p, 'zcode'), p).toBeNull();
     }
   });
 
-  it('登录页与其它整屏页：不挂——「其他的暂时不要动」', () => {
+  it('登录页与其它整屏页：不挂', () => {
     for (const p of ['/login', '/register', '/bootstrap', '/agreement/user', '/401', '/404', '/', '']) {
-      expect(paletteAttrFor(p, 'warm'), p).toBeNull();
+      expect(paletteAttrFor(p, 'zcode'), p).toBeNull();
     }
   });
 
-  it('缺失或非法的色板一律回暖纸（默认预设）', () => {
-    expect(normalizePalette(undefined)).toBe('warm');
-    expect(normalizePalette(null)).toBe('warm');
-    expect(normalizePalette('warm')).toBe('warm');
-    expect(normalizePalette('cool')).toBe('cool');
-    expect(normalizePalette('navy')).toBe('warm');
+  it('旧值 warm / cool 与非法值一律归一化成 zcode', () => {
+    expect(normalizePalette(undefined)).toBe('zcode');
+    expect(normalizePalette(null)).toBe('zcode');
+    expect(normalizePalette('warm')).toBe('zcode');
+    expect(normalizePalette('cool')).toBe('zcode');
+    expect(normalizePalette('navy')).toBe('zcode');
+  });
+});
+
+describe('主题三选一纯函数', () => {
+  const mem = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, String(v)),
+    removeItem: (k: string) => void mem.delete(k),
+    clear: () => mem.clear()
+  };
+  beforeEach(() => {
+    mem.clear();
+    vi.stubGlobal('localStorage', storage);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('默认浅色；旧 useDarkKey=dark 迁移为深色', () => {
+    localStorage.clear();
+    expect(readStoredThemeMode()).toBe('light');
+    localStorage.setItem('useDarkKey', 'dark');
+    expect(readStoredThemeMode()).toBe('dark');
+  });
+
+  it('app-theme-mode 优先于旧键', () => {
+    localStorage.setItem('useDarkKey', 'dark');
+    localStorage.setItem('app-theme-mode', 'system');
+    expect(readStoredThemeMode()).toBe('system');
+  });
+
+  it('resolveDarkForMode：深色恒暗、浅色恒亮、跟随系统看系统偏好', () => {
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+    expect(resolveDarkForMode('light')).toBe(false);
+    expect(resolveDarkForMode('dark')).toBe(true);
+    expect(resolveDarkForMode('system')).toBe(true);
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+    expect(resolveDarkForMode('system')).toBe(false);
   });
 });
 
@@ -63,108 +101,115 @@ describe('syncRoutePalette / requestRoutePalette / applyPalette：真往 html �
     vi.unstubAllGlobals();
   });
 
-  /** 每条用例先把状态摆到「人在智能体工作台里、暖纸」，再往下演 */
   const startOnAgent = () => {
     vi.useFakeTimers();
-    syncRoutePalette('/agent', 'warm');
-    expect(attrs.get('data-palette')).toBe('warm');
+    syncRoutePalette('/agent', 'zcode');
+    expect(attrs.get('data-palette')).toBe('zcode');
   };
   const startOffAgent = () => {
     vi.useFakeTimers();
-    syncRoutePalette('/tenant/ai-config', 'warm');
+    syncRoutePalette('/tenant/ai-config', 'zcode');
     expect(attrs.has('data-palette')).toBe(false);
   };
 
   it('冷启动直达后台页 / 登录页：首帧前同步之后，html 上没有 data-palette', () => {
     startOffAgent();
-    syncRoutePalette('/login', 'warm');
+    syncRoutePalette('/login', 'zcode');
     expect(attrs.has('data-palette')).toBe(false);
   });
 
-  it('冷启动直达智能体：首帧前就按色板挂上', () => {
+  it('冷启动直达智能体：首帧前就挂上 zcode', () => {
     startOffAgent();
-    syncRoutePalette('/agent', 'warm');
-    expect(attrs.get('data-palette')).toBe('warm');
+    syncRoutePalette('/agent', 'zcode');
+    expect(attrs.get('data-palette')).toBe('zcode');
   });
 
   it('人在后台 / 登录页时换色板：只记下偏好，页面上不挂属性', () => {
     startOffAgent();
-    applyPalette('cool');
-    expect(attrs.has('data-palette')).toBe(false);
-    applyPalette('warm');
+    applyPalette('zcode');
     expect(attrs.has('data-palette')).toBe(false);
   });
 
-  it('人在智能体里换色板：属性立刻换', () => {
+  it('人在智能体里换色板：属性保持 zcode', () => {
     startOnAgent();
-    applyPalette('cool');
-    expect(attrs.get('data-palette')).toBe('cool');
+    applyPalette('zcode');
+    expect(attrs.get('data-palette')).toBe('zcode');
   });
 
-  it('同一个产品里换页：立刻同步（配色不变）', () => {
+  it('同一个产品里换页：立刻同步', () => {
     startOnAgent();
-    requestRoutePalette('/agent/settings', 'cool');
-    expect(attrs.get('data-palette')).toBe('cool');
+    requestRoutePalette('/agent/settings', 'zcode');
+    expect(attrs.get('data-palette')).toBe('zcode');
 
     startOffAgent();
-    requestRoutePalette('/system/user', 'warm');
+    requestRoutePalette('/system/user', 'zcode');
     expect(attrs.has('data-palette')).toBe(false);
   });
 
-  it('从智能体进后台：先不动（旧页面还要带着暖纸淡出），新页面进场前才摘掉', () => {
+  it('从智能体进后台：先不动（旧页面还要淡出），新页面进场前才摘掉', () => {
     startOnAgent();
-    requestRoutePalette('/tenant/ai-config', 'warm');
-    // 导航刚发生：属性还在
-    expect(attrs.get('data-palette')).toBe('warm');
-    // 新页面进场前
-    flushRoutePalette('warm');
+    requestRoutePalette('/tenant/ai-config', 'zcode');
+    expect(attrs.get('data-palette')).toBe('zcode');
+    flushRoutePalette('zcode');
     expect(attrs.has('data-palette')).toBe(false);
-    // 之后人在后台里换色板：只记偏好
-    applyPalette('cool');
+    applyPalette('zcode');
     expect(attrs.has('data-palette')).toBe(false);
   });
 
-  it('从后台回智能体：同样等新页面进场前才挂，挂的是当时的偏好', () => {
+  it('从后台回智能体：同样等新页面进场前才挂', () => {
     startOffAgent();
-    requestRoutePalette('/agent', 'warm');
+    requestRoutePalette('/agent', 'zcode');
     expect(attrs.has('data-palette')).toBe(false);
-    flushRoutePalette('cool');
-    expect(attrs.get('data-palette')).toBe('cool');
+    flushRoutePalette('zcode');
+    expect(attrs.get('data-palette')).toBe('zcode');
   });
 
   it('没有压着的同步时，进场钩子什么都不做', () => {
     startOnAgent();
-    flushRoutePalette('cool');
-    expect(attrs.get('data-palette')).toBe('warm');
+    flushRoutePalette('zcode');
+    expect(attrs.get('data-palette')).toBe('zcode');
   });
 
   it('进场钩子迟迟不来：过兜底时长自己落地，保证最终一定对', () => {
     startOnAgent();
-    requestRoutePalette('/tenant/ai-config', 'warm');
+    requestRoutePalette('/tenant/ai-config', 'zcode');
     vi.advanceTimersByTime(ROUTE_PALETTE_FALLBACK_MS - 1);
-    expect(attrs.get('data-palette')).toBe('warm');
+    expect(attrs.get('data-palette')).toBe('zcode');
     vi.advanceTimersByTime(1);
     expect(attrs.has('data-palette')).toBe(false);
   });
 
+  it('旧兜底定时器不提前落地后一次跨产品请求', () => {
+    startOnAgent();
+    requestRoutePalette('/tenant/ai-config', 'zcode');
+    vi.advanceTimersByTime(100);
+    flushRoutePalette('zcode');
+    requestRoutePalette('/agent', 'zcode');
+    vi.advanceTimersByTime(ROUTE_PALETTE_FALLBACK_MS - 101);
+    expect(attrs.has('data-palette')).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(attrs.has('data-palette')).toBe(false);
+    vi.advanceTimersByTime(100);
+    expect(attrs.get('data-palette')).toBe('zcode');
+  });
+
   it('压着的同步已经落地后，兜底定时器再响也不会把状态改回去', () => {
     startOnAgent();
-    requestRoutePalette('/tenant/ai-config', 'warm');
-    flushRoutePalette('warm');
-    // 落地之后用户又回了智能体
-    syncRoutePalette('/agent', 'warm');
+    requestRoutePalette('/tenant/ai-config', 'zcode');
+    flushRoutePalette('zcode');
+    syncRoutePalette('/agent', 'zcode');
     vi.advanceTimersByTime(ROUTE_PALETTE_FALLBACK_MS * 2);
-    expect(attrs.get('data-palette')).toBe('warm');
+    expect(attrs.get('data-palette')).toBe('zcode');
   });
 
   it('跨产品导航又马上折回：后一次是同一个产品，立刻同步，前一次压着的作废', () => {
     startOnAgent();
-    requestRoutePalette('/tenant/ai-config', 'warm'); // 压着
-    requestRoutePalette('/agent/settings', 'warm'); // 折回：立刻同步
-    expect(attrs.get('data-palette')).toBe('warm');
-    flushRoutePalette('warm');
+    requestRoutePalette('/tenant/ai-config', 'zcode');
+    requestRoutePalette('/agent/settings', 'zcode');
+    expect(attrs.get('data-palette')).toBe('zcode');
+    flushRoutePalette('zcode');
     vi.advanceTimersByTime(ROUTE_PALETTE_FALLBACK_MS * 2);
-    expect(attrs.get('data-palette')).toBe('warm');
+    expect(attrs.get('data-palette')).toBe('zcode');
   });
 
   it('存储键名没变：老用户本机存的 app-palette 照样认', () => {
@@ -172,18 +217,13 @@ describe('syncRoutePalette / requestRoutePalette / applyPalette：真往 html �
   });
 
   it('没有页面文档的环境（node 下拿真路由跑真守卫）：路由钩子里的同步不报错，人在哪一边照记', () => {
-    // permission.ts 的 afterEach 每次导航都会调 requestRoutePalette；
-    // permission.landing.test.ts 那种不起浏览器的用例里没有 document，不能因此把导航打断
     vi.useFakeTimers();
     vi.unstubAllGlobals();
     vi.stubGlobal('document', undefined);
-    // 先把状态摆到「人在后台」：写属性那一步静默跳过，不报错
-    expect(() => syncRoutePalette('/tenant/ai-config', 'warm')).not.toThrow();
-    expect(() => requestRoutePalette('/system/user', 'warm')).not.toThrow();
-    // 跨产品：压着的同步由兜底定时器落地，同样不报错
-    expect(() => requestRoutePalette('/agent', 'warm')).not.toThrow();
+    expect(() => syncRoutePalette('/tenant/ai-config', 'zcode')).not.toThrow();
+    expect(() => requestRoutePalette('/system/user', 'zcode')).not.toThrow();
+    expect(() => requestRoutePalette('/agent', 'zcode')).not.toThrow();
     vi.advanceTimersByTime(ROUTE_PALETTE_FALLBACK_MS);
-    // 回到有页面的环境：状态是「人在智能体」，之后换页照常落地
     vi.stubGlobal('document', {
       documentElement: {
         setAttribute: (k: string, v: unknown) => void attrs.set(k, String(v)),
@@ -191,10 +231,10 @@ describe('syncRoutePalette / requestRoutePalette / applyPalette：真往 html �
       }
     });
     attrs.set('data-palette', 'stale');
-    requestRoutePalette('/agent/settings', 'warm');
-    expect(attrs.get('data-palette')).toBe('warm');
-    requestRoutePalette('/system/user', 'warm');
-    flushRoutePalette('warm');
+    requestRoutePalette('/agent/settings', 'zcode');
+    expect(attrs.get('data-palette')).toBe('zcode');
+    requestRoutePalette('/system/user', 'zcode');
+    flushRoutePalette('zcode');
     expect(attrs.has('data-palette')).toBe(false);
   });
 });

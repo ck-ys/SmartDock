@@ -12,7 +12,18 @@
     <script>
       (function () {
         try {
-          if (localStorage.getItem('useDarkKey') === 'dark') {
+          // 与 src/utils/theme.ts 的 readStoredThemeMode/resolveDarkForMode 同口径：
+          // 新键 app-theme-mode 优先（system 看系统明暗），老用户只有 useDarkKey 时兼容旧键。
+          var mode = localStorage.getItem('app-theme-mode');
+          var dark;
+          if (mode === 'system') {
+            dark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          } else if (mode === 'light' || mode === 'dark') {
+            dark = mode === 'dark';
+          } else {
+            dark = localStorage.getItem('useDarkKey') === 'dark';
+          }
+          if (dark) {
             document.documentElement.classList.add('dark');
           }
         } catch (e) {

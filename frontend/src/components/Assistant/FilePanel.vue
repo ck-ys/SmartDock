@@ -952,8 +952,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  border-left: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg);
+  border-left: 1px solid var(--color-border, var(--app-warm-border));
+  background: var(--color-background, var(--app-warm-bg));
   font-size: 13px;
   /* Q9-1：拖宽把手贴左缘，绝对定位要它当参照 */
   position: relative;
@@ -994,8 +994,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--app-warm-rule);
-  background: linear-gradient(var(--app-warm-bg-top), var(--app-warm-bg));
+  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
+  background: linear-gradient(var(--color-card, var(--app-warm-bg-top)), var(--color-background, var(--app-warm-bg)));
 }
 .fp-ic {
   color: var(--dcs-text-secondary);
@@ -1016,7 +1016,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 
   &:hover {
-    background: var(--app-warm-hover, rgba(0, 0, 0, 0.05));
+    background: var(--color-hover, var(--app-warm-hover, rgba(0, 0, 0, 0.05)));
     color: var(--dcs-text-primary);
   }
 }
@@ -1029,9 +1029,9 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 0 8px;
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: var(--dcs-radius-sm);
-  background: var(--app-warm-bg-top);
+  background: var(--color-card, var(--app-warm-bg-top));
   color: var(--dcs-text-secondary);
   font-size: 12px;
   cursor: pointer;
@@ -1068,8 +1068,8 @@ onBeforeUnmount(() => {
 }
 .fp-close {
   margin-left: auto;
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg-top);
+  border: 1px solid var(--color-border, var(--app-warm-border));
+  background: var(--color-card, var(--app-warm-bg-top));
   color: var(--dcs-text-secondary);
   border-radius: 4px;
   padding: 2px 8px;
@@ -1085,7 +1085,7 @@ onBeforeUnmount(() => {
 .fp-status {
   padding: 6px 10px;
   font-size: 12px;
-  border-bottom: 1px solid var(--app-warm-rule);
+  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
 
   &.pending {
     color: var(--el-color-warning);
@@ -1098,7 +1098,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 8px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--app-warm-rule);
+  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
   font-size: 12px;
   color: var(--dcs-text-secondary);
 }
@@ -1106,8 +1106,8 @@ onBeforeUnmount(() => {
 .fp-vnext {
   min-width: 44px;
   height: 44px;
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg-top);
+  border: 1px solid var(--color-border, var(--app-warm-border));
+  background: var(--color-card, var(--app-warm-bg-top));
   border-radius: 4px;
   cursor: pointer;
   color: var(--dcs-text-secondary);
@@ -1145,8 +1145,8 @@ onBeforeUnmount(() => {
 
   &:hover,
   &[aria-expanded='true'] {
-    background: var(--app-warm-bg-top);
-    border-color: var(--app-warm-border);
+    background: var(--color-card, var(--app-warm-bg-top));
+    border-color: var(--color-border, var(--app-warm-border));
     color: var(--dcs-text-primary);
   }
 }
@@ -1161,8 +1161,8 @@ onBeforeUnmount(() => {
   z-index: 30;
   min-width: 132px;
   padding: 4px;
-  background: var(--app-warm-bg-top, #fff);
-  border: 1px solid var(--app-warm-border);
+  background: var(--color-menu, var(--app-warm-bg-top));
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: var(--dcs-radius-md);
   box-shadow: 0 8px 24px rgba(20, 24, 35, 0.14);
 }
@@ -1179,7 +1179,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    background: var(--app-warm-bg);
+    background: var(--color-background, var(--app-warm-bg));
   }
   &:disabled {
     color: var(--dcs-text-placeholder);
@@ -1189,7 +1189,7 @@ onBeforeUnmount(() => {
 /* 行内「⋯」：平时隐身，悬停该行或键盘聚焦时才显形（Q5-1） */
 .fp-row {
   position: relative;
-  border-bottom: 1px solid var(--app-warm-rule);
+  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
 
   &:hover .fp-row-more,
   &:focus-within .fp-row-more {
@@ -1218,14 +1218,14 @@ onBeforeUnmount(() => {
   width: 22px;
   height: 20px;
   border: 1px solid transparent;
-  background: var(--app-warm-bg-top);
+  background: var(--color-card, var(--app-warm-bg-top));
   border-radius: 4px;
   color: var(--dcs-text-secondary);
   cursor: pointer;
 
   &:hover,
   &[aria-expanded='true'] {
-    border-color: var(--app-warm-border);
+    border-color: var(--color-border, var(--app-warm-border));
     color: var(--dcs-text-primary);
   }
   &:focus-visible {
@@ -1252,7 +1252,7 @@ onBeforeUnmount(() => {
   padding: 10px;
   border-radius: 4px;
   cursor: zoom-in;
-  background-color: var(--app-warm-bg);
+  background-color: var(--color-background, var(--app-warm-bg));
   background-image:
     linear-gradient(45deg, rgba(20, 24, 35, 0.05) 25%, transparent 25%),
     linear-gradient(-45deg, rgba(20, 24, 35, 0.05) 25%, transparent 25%),
@@ -1337,8 +1337,8 @@ onBeforeUnmount(() => {
 }
 .fp-retry {
   margin-left: 6px;
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg-top);
+  border: 1px solid var(--color-border, var(--app-warm-border));
+  background: var(--color-card, var(--app-warm-bg-top));
   color: var(--el-color-primary);
   border-radius: 4px;
   padding: 1px 8px;
@@ -1364,13 +1364,13 @@ onBeforeUnmount(() => {
   }
   :deep(th),
   :deep(td) {
-    border: 1px solid var(--app-warm-border);
+    border: 1px solid var(--color-border, var(--app-warm-border));
     padding: 3px 6px;
     text-align: left;
   }
   :deep(pre) {
-    background: var(--app-warm-bg-top);
-    border: 1px solid var(--app-warm-rule);
+    background: var(--color-card, var(--app-warm-bg-top));
+    border: 1px solid var(--color-border, var(--app-warm-rule));
     border-radius: 4px;
     padding: 6px 8px;
     overflow: auto;
@@ -1390,7 +1390,7 @@ onBeforeUnmount(() => {
 }
 .fp-csv th,
 .fp-csv td {
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   padding: 3px 6px;
   text-align: left;
   white-space: nowrap;
@@ -1398,7 +1398,7 @@ onBeforeUnmount(() => {
 .fp-csv th {
   position: sticky;
   top: 0;
-  background: var(--app-warm-bg-top);
+  background: var(--color-card, var(--app-warm-bg-top));
   color: var(--dcs-text-secondary);
   font-weight: 500;
 }
@@ -1415,8 +1415,8 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .fp-pg {
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg-top);
+  border: 1px solid var(--color-border, var(--app-warm-border));
+  background: var(--color-card, var(--app-warm-bg-top));
   border-radius: 4px;
   padding: 0 12px;
   font-size: 12px;
@@ -1439,12 +1439,12 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border-top: 1px solid var(--app-warm-rule);
+  border-top: 1px solid var(--color-border, var(--app-warm-rule));
   flex-wrap: wrap;
 }
 .fp-b {
-  border: 1px solid var(--app-warm-border);
-  background: var(--app-warm-bg-top);
+  border: 1px solid var(--color-border, var(--app-warm-border));
+  background: var(--color-card, var(--app-warm-bg-top));
   color: var(--dcs-text-secondary);
   border-radius: 4px;
   padding: 3px 8px;
@@ -1500,7 +1500,7 @@ onBeforeUnmount(() => {
   line-height: 18px;
 
   &:hover {
-    background: var(--app-warm-bg-top);
+    background: var(--color-card, var(--app-warm-bg-top));
   }
 }
 .fp-item-name {
@@ -1531,7 +1531,7 @@ onBeforeUnmount(() => {
   font-size: var(--dcs-font-xs);
   line-height: 16px;
   padding: 0 5px;
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: 2px;
   color: var(--dcs-text-secondary);
 }
@@ -1605,7 +1605,7 @@ onBeforeUnmount(() => {
   flex: 1 1 100%;
 }
 .fp-conv-b {
-  border: 1px solid var(--app-warm-border);
+  border: 1px solid var(--color-border, var(--app-warm-border));
   border-radius: 2px;
   background: none;
   padding: 0 6px;
