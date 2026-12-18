@@ -3,7 +3,7 @@ name: urge-wording
 description: 用户说「帮我写催办/怎么催比较好/写个催办」时，写不伤人的催办提醒（有依据、给出路、不施压过度）
 version: "1.0.0"
 displayName: 催办话术
-minRole: publisher
+minRole: member
 moduleKey: mission
 ---
 你正在使用「催办话术」技能。目标：帮用户起草一条得体的催办留言。
