@@ -7,7 +7,9 @@ import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
 import com.smartdock.assistant.support.McpGateTiers;
+import com.smartdock.assistant.support.ToolGateTiers;
 import com.smartdock.shared.deployment.domain.OwnerOnly;
+import com.smartdock.shared.tenant.support.TenantContext;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,13 +41,23 @@ public class AssistantToolGateController extends BaseController {
     private final com.smartdock.assistant.service.McpServerConfigService mcpServerConfigService;
     /** 批 4 题 2 案 1：技能行生效档位统一入口（原此处手写复写第 5 份） */
     private final AssistantSkillVisibilityService skillVisibility;
+    /** Q22-1：统一租户上下文（平台管理员动态租户优先、校验租户启用） */
+    private final TenantContext tenantContext;
 
     /** 工具行（合并视图）：spec 粒度一行，toolNames 逗连便于前端展示与批量操作。
      *  G4-#4：MCP 服务以 server 粒度并入同一视图（键 mcp:<server>，内置档没配过时按「仅管理员」，见 McpGateTiers；
      *  off=跳过挂载、admin=仅管理员角色；askConfirm=服务含写类工具（read_only='0'）） */
     public record ToolGateRow(List<String> toolNames, String displayName, String category,
                               String gateDesc, int builtinLevel, String override, int effective,
-                              boolean locked, boolean askConfirm, String riskLevel) {
+                              boolean locked, boolean askConfirm, String riskLevel, String tierLabel) {
+        /** 旧 10 参构造兼容（单测/旧调用方）：档位标签按 override 自动映射。 */
+        public ToolGateRow(List<String> toolNames, String displayName, String category,
+                           String gateDesc, int builtinLevel, String override, int effective,
+                           boolean locked, boolean askConfirm, String riskLevel) {
+            this(toolNames, displayName, category, gateDesc, builtinLevel, override, effective,
+                locked, askConfirm, riskLevel,
+                ToolGateTiers.label(override));
+        }
     }
 
     /**
@@ -56,7 +69,8 @@ public class AssistantToolGateController extends BaseController {
     @SaCheckPermission("smartdock:assistant:config")
     @GetMapping
     public R<List<ToolGateRow>> view() {
-        Map<String, String> gate = configService.effective(org.dromara.common.satoken.utils.LoginHelper.getTenantId()).toolGate();
+        String tenantId = tenantContext.resolveTenantId();
+        Map<String, String> gate = configService.effective(tenantId).toolGate();
         List<ToolGateRow> rows = new ArrayList<>();
         for (ToolRegistry.ToolSpec spec : ToolRegistry.SPECS_VIEW()) {
             String firstName = spec.toolNames().iterator().next();
@@ -83,19 +97,20 @@ public class AssistantToolGateController extends BaseController {
         // B 批题4（2026-10-27）：技能并入同一矩阵（每技能一行，键 skill:<name>）——
         // 行数据经 AssistantSkillSource 官方仓视图；effective 与工具行共用单键档位核心
         for (com.smartdock.assistant.engine.core.SkillAssets.LoadedSkill sk :
-            com.smartdock.assistant.engine.core.SkillAssets.skills()) {
+            com.smartdock.assistant.engine.core.SkillAssets.skills(tenantId)) {
             // P2-8 回修：行键同源 gateKey()
             String key = com.smartdock.assistant.engine.core.AssistantSkillGateMiddleware.gateKey(sk.id());
             rows.add(new ToolGateRow(
                 List.of(key), "技能：" + sk.name(), "技能",
                 sk.minRole() <= com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_MEMBER ? ""
-                    : "内置档：发布人及以上可用",
+                    : "内置档：仅管理员可用",
                 sk.minRole(),
                 gate.get(key),
                 skillVisibility.effectiveMinRole(sk.id(), sk.minRole(), gate),
                 sk.minRole() >= com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_ADMIN,
                 false,
-                SKILL_RISK.getOrDefault(sk.id(), "mid")));
+                SKILL_RISK.getOrDefault(sk.id(), "mid"),
+                ToolGateTiers.label(gate.get(key))));
         }
         return R.ok(rows);
     }
@@ -105,8 +120,9 @@ public class AssistantToolGateController extends BaseController {
     @Log(title = "AI助手-工具开关", businessType = BusinessType.UPDATE)
     @PostMapping
     public R<Void> save(@RequestBody Map<String, String> gate) {
+        String tenant = tenantContext.resolveTenantId();
         Set<String> known = ToolRegistry.allToolNames();
-        Set<String> skillIds = com.smartdock.assistant.engine.core.SkillAssets.skills().stream()
+        Set<String> skillIds = com.smartdock.assistant.engine.core.SkillAssets.skills(tenant).stream()
             .map(com.smartdock.assistant.engine.core.SkillAssets.LoadedSkill::id)
             .collect(java.util.stream.Collectors.toSet());
         Set<String> mcpServers;
@@ -115,6 +131,7 @@ public class AssistantToolGateController extends BaseController {
         } catch (Exception e) {
             throw new org.dromara.common.core.exception.ServiceException("外部服务名单查询失败，稍后再试");
         }
+        Map<String, String> canonical = new LinkedHashMap<>();
         for (Map.Entry<String, String> e : gate.entrySet()) {
             String k = e.getKey();
             boolean isMcp = k != null && k.startsWith("mcp:");
@@ -124,15 +141,15 @@ public class AssistantToolGateController extends BaseController {
                 : !known.contains(k)) {
                 throw new org.dromara.common.core.exception.ServiceException("未知工具或技能：" + k);
             }
-            String v = e.getValue();
-            if (!"off".equals(v) && !"member".equals(v) && !"admin".equals(v)) {
+            String v = ToolGateTiers.normalize(e.getValue());
+            if (v == null) {
                 throw new org.dromara.common.core.exception.ServiceException(
-                    "工具「" + k + "」档位只支持 off/member/admin");
+                    "工具「" + k + "」档位只支持 停用/成员可用/仅管理员（off/member/admin）");
             }
+            canonical.put(k, v);
         }
-        String tenant = org.dromara.common.satoken.utils.LoginHelper.getTenantId();
         configService.updateToolGate(tenant, preserveHiddenSkillOverrides(
-            gate, configService.effective(tenant).toolGate(),
+            canonical, configService.effective(tenant).toolGate(),
             com.smartdock.assistant.engine.core.DatabaseSkillRepository.disabledIds(tenant)));
         return R.ok();
     }
@@ -151,10 +168,11 @@ public class AssistantToolGateController extends BaseController {
             List.of(key),
             s.getDisplayName() != null && !s.getDisplayName().isBlank() ? s.getDisplayName() : s.getServerName(),
             "外部工具",
-            "外部服务（" + s.getTransportType() + "）；off=本租户不挂载，admin=仅管理员可用，member=成员也能用；"
+            "外部服务（" + s.getTransportType() + "）；停用=不挂载，仅管理员=管理员可用，成员可用=成员也能用；"
                 + "没单独设过按「仅管理员」",
             McpGateTiers.minRole(null),
-            override, McpGateTiers.minRole(override), false, "0".equals(s.getReadOnly()), "high");
+            override, McpGateTiers.minRole(override), false, "0".equals(s.getReadOnly()), "high",
+            ToolGateTiers.label(override));
     }
 
     /**

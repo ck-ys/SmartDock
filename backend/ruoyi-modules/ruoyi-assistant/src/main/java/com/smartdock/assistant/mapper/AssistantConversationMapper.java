@@ -10,6 +10,7 @@ import org.apache.ibatis.annotations.Update;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 助手会话 Mapper（批G G2）。显式租户谓词红线同 {@code AssistantConfigMapper}。
@@ -26,6 +27,36 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
         + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, CURRENT_TIMESTAMP)"
         + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
     int insertIgnoreThread(@Param("c") AssistantConversation conversation);
+
+    /**
+     * 草稿会话首绑（Q13）：新会话首次上传自动建草稿（is_draft='1'，列表/统计/配额不出现）。
+     * 唯一键吸收并发；同 thread 异主由 service 回查后按不存在处理（防探测）。
+     */
+    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, is_draft, is_pinned, create_time)"
+        + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, '1', '0', CURRENT_TIMESTAMP)"
+        + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
+    int insertDraftIgnore(@Param("c") AssistantConversation conversation);
+
+    /**
+     * 文件夹任务首建（图标接线板 Q1补-1，2026-12-18）：左侧「文件夹」区选本地文件夹后建一条正式会话行
+     * （is_draft='0'、status='ACTIVE'、folder_task='1'、is_pinned='0'、del_flag='0'），文件随后传到该 threadId。
+     * 唯一键吸收并发连点；同 thread 异主由 service 回查后拒 403。
+     */
+    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, last_message_time, status,"
+        + " is_draft, is_pinned, folder_task, del_flag, create_time)"
+        + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, CURRENT_TIMESTAMP, 'ACTIVE',"
+        + " '0', '0', '1', '0', CURRENT_TIMESTAMP)"
+        + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
+    int insertFolderTaskIgnore(@Param("c") AssistantConversation conversation);
+
+    /** 首条消息发送事务转正（Q13）：草稿 → 正式会话，同时补标题/最后消息时间。 */
+    @Update("UPDATE assistant_conversation SET is_draft='0',"
+        + " title=COALESCE(NULLIF(title, ''), #{title}),"
+        + " last_message_time=CURRENT_TIMESTAMP, update_time=CURRENT_TIMESTAMP"
+        + " WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND thread_id=#{threadId}"
+        + " AND is_draft='1' AND del_flag='0'")
+    int promoteDraft(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                     @Param("threadId") String threadId, @Param("title") String title);
 
     /** 按 (tenant, thread) 取会话（显式谓词） */
     @Select("SELECT * FROM assistant_conversation WHERE tenant_id=#{tenantId} AND thread_id=#{threadId} AND del_flag='0'")
@@ -69,14 +100,57 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
     int updateTodo(@Param("tenantId") String tenantId, @Param("threadId") String threadId,
                    @Param("todoJson") String todoJson);
 
-    /** 保留期清理：按上限分批物理删（conversation>180 天） */
+    /** 保留期清理：按上限分批物理删（conversation 按最后活动 180 天；置顶豁免、草稿走 7 天专清） */
     @Delete("DELETE FROM assistant_conversation WHERE id IN (SELECT id FROM assistant_conversation"
-        + " WHERE COALESCE(last_message_time, create_time) < (CURRENT_TIMESTAMP - INTERVAL '180 days') LIMIT #{batch})")
+        + " WHERE COALESCE(last_message_time, create_time) < (CURRENT_TIMESTAMP - INTERVAL '180 days')"
+        + " AND is_pinned='0' AND is_draft='0' LIMIT #{batch})")
     int deleteExpired(@Param("batch") int batch);
+
+    /** 草稿 7 天清理候选：无消息、无附件记录、未置顶的草稿且建 > N 天（盘上文件由服务先核再删）。
+     *  按 id 游标分页（afterId 之后取下一批），避免首屏全是有文件的草稿时后面可删行永远饿死。 */
+    @Select("SELECT * FROM assistant_conversation c WHERE c.is_draft='1' AND c.del_flag='0' AND c.is_pinned='0'"
+        + " AND c.create_time < (CURRENT_TIMESTAMP - make_interval(days => #{days}))"
+        + " AND c.id > #{afterId}"
+        + " AND NOT EXISTS (SELECT 1 FROM assistant_message m WHERE m.conversation_id=c.id)"
+        + " AND NOT EXISTS (SELECT 1 FROM assistant_attachment a WHERE a.tenant_id=c.tenant_id"
+        + "   AND a.thread_id=c.thread_id AND a.del_flag='0')"
+        + " ORDER BY c.id ASC LIMIT #{batch}")
+    List<AssistantConversation> selectStaleDrafts(@Param("days") int days, @Param("batch") int batch,
+                                                  @Param("afterId") long afterId);
+
+    /** 草稿物理删除（仅 is_draft='1' 守卫，防误删已转正会话）。 */
+    @Delete("DELETE FROM assistant_conversation WHERE id=#{id} AND is_draft='1'")
+    int deleteDraft(@Param("id") Long id);
+
+    /** 置顶/取消置顶（本人会话；返回 0=不存在或异主）。 */
+    @Update("UPDATE assistant_conversation SET is_pinned=#{pinned}, update_time=CURRENT_TIMESTAMP"
+        + " WHERE tenant_id=#{tenantId} AND id=#{id} AND user_id=#{userId} AND del_flag='0'")
+    int updatePinned(@Param("tenantId") String tenantId, @Param("id") Long id,
+                     @Param("userId") Long userId, @Param("pinned") String pinned);
 
     /** 租户清除通道：按 (tenant,user) 物理删 */
     @Delete("DELETE FROM assistant_conversation WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
     int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
+    /** 保留期到期前 7 天提醒候选：最近活动落在 180 天窗口前 7 天内的非置顶正式会话。
+     *  按 (tenant_id, user_id) 游标分页稳定推进，窗口天数由保留期常量传入（不硬编码）。 */
+    @Select("<script>"
+        + "SELECT tenant_id, user_id, MIN(COALESCE(last_message_time, create_time)) AS expire_at"
+        + " FROM assistant_conversation WHERE del_flag='0' AND is_draft='0' AND is_pinned='0'"
+        + " AND COALESCE(last_message_time, create_time) &lt; (CURRENT_TIMESTAMP - make_interval(days =&gt; #{beforeDays}))"
+        + " AND COALESCE(last_message_time, create_time) &gt;= (CURRENT_TIMESTAMP - make_interval(days =&gt; #{retentionDays}))"
+        + "<if test='afterTenantId != null and afterUserId != null'>"
+        + " AND (tenant_id &gt; #{afterTenantId} OR (tenant_id = #{afterTenantId} AND user_id &gt; #{afterUserId}))"
+        + "</if>"
+        + " GROUP BY tenant_id, user_id ORDER BY tenant_id ASC, user_id ASC LIMIT #{batch}"
+        + "</script>")
+    List<Map<String, Object>> selectExpiringSoon(@Param("beforeDays") int beforeDays,
+        @Param("retentionDays") int retentionDays, @Param("batch") int batch,
+        @Param("afterTenantId") String afterTenantId, @Param("afterUserId") Long afterUserId);
+
+    /** 本人数据导出：本人全部会话（含草稿/归档，只读）。 */
+    @Select("SELECT * FROM assistant_conversation WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND del_flag='0' ORDER BY id ASC")
+    List<AssistantConversation> selectAllOwned(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
     /** 080/ISSUE-R13-3 修配套：清人前取该用户全部 thread（含已归档/软删行——悬挂缓存
      *  按_thread_键驻留，与行可见性无关）；purgeUser 删行后据此逐 thread 清内存缓存 */

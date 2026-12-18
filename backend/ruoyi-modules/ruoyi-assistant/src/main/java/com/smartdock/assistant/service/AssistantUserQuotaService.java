@@ -1,5 +1,6 @@
 package com.smartdock.assistant.service;
 
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.infrastructure.AssistantWebSearchQuota;
@@ -115,14 +116,10 @@ public class AssistantUserQuotaService {
      */
     public CreditLimit creditLimit(String tenantId, Long userId) {
         AssistantConfigService.EffectiveConfig cfg = configService.effective(tenantId);
-        AssistantUserQuota q = null;
-        try {
-            q = quotaMapper.selectOne(
-                new LambdaQueryWrapper<AssistantUserQuota>()
-                    .eq(AssistantUserQuota::getTenantId, tenantId)
-                    .eq(AssistantUserQuota::getUserId, userId));
-        } catch (Exception e) {
-            log.warn("[AssistantQuota] 积分覆盖行读取失败, 按企业默认降级 tenant={} user={}", tenantId, userId, e);
+        AssistantUserQuota q = readQuotaRow(tenantId, userId);
+        if (isUnlimitedFlag(q)) {
+            // Q21：显式「无限」只免按人每日积分上限，仍照常记账扣费/受租户钱闸约束
+            return new CreditLimit(UNLIMITED_CREDIT, "unlimited");
         }
         Integer planSuggested = null;
         try {
@@ -130,10 +127,24 @@ public class AssistantUserQuotaService {
         } catch (Exception e) {
             log.warn("[AssistantQuota] 套餐建议值查询闪断, 落到平台兜底 tenant={}", tenantId, e);
         }
-        return resolveCreditLimit(
-            q == null ? null : q.getCreditLimitOverride(),
-            cfg.dailyCreditLimitPerUser(),
-            planSuggested);
+        // Q21（2026-12-16）：存量个人积分覆盖行统一降级为跟随租户默认（不删除数据、读侧忽略旧覆盖）
+        return resolveCreditLimit(null, cfg.dailyCreditLimitPerUser(), planSuggested);
+    }
+
+    private AssistantUserQuota readQuotaRow(String tenantId, Long userId) {
+        try {
+            return quotaMapper.selectOne(
+                new LambdaQueryWrapper<AssistantUserQuota>()
+                    .eq(AssistantUserQuota::getTenantId, tenantId)
+                    .eq(AssistantUserQuota::getUserId, userId));
+        } catch (Exception e) {
+            log.warn("[AssistantQuota] 覆盖行读取失败, 按租户默认+未禁用降级 tenant={} user={}", tenantId, userId, e);
+            return null;
+        }
+    }
+
+    private static boolean isUnlimitedFlag(AssistantUserQuota q) {
+        return q != null && q.getUnlimited() != null && q.getUnlimited() == 1;
     }
 
     /**
@@ -204,20 +215,14 @@ public class AssistantUserQuotaService {
      */
     public UserLimits effectiveLimits(String tenantId, Long userId) {
         AssistantConfigService.EffectiveConfig cfg = configService.effective(tenantId);
-        AssistantUserQuota q = null;
-        try {
-            q = quotaMapper.selectOne(
-                new LambdaQueryWrapper<AssistantUserQuota>()
-                    .eq(AssistantUserQuota::getTenantId, tenantId)
-                    .eq(AssistantUserQuota::getUserId, userId));
-        } catch (Exception e) {
-            log.warn("[AssistantQuota] 覆盖行读取失败, 按租户默认+未禁用降级 tenant={} user={}", tenantId, userId, e);
-        }
-        int round = (q != null && q.getRoundLimitOverride() != null)
-            ? q.getRoundLimitOverride() : cfg.dailyRoundLimitPerUser();
-        // 联网列批④落地：单人覆盖 > 租户 assistant_config.websearch_limit_per_user（平台默认 20）
-        int websearch = (q != null && q.getWebsearchLimitOverride() != null)
-            ? q.getWebsearchLimitOverride() : cfg.websearchLimitPerUser();
+        AssistantUserQuota q = readQuotaRow(tenantId, userId);
+        int tenantRound = cfg.dailyRoundLimitPerUser();
+        // Q21：显式「无限」只免按人每日回合上限；租户急停（<=0）永远优先——急停刹车不能被无限绕过
+        int round = isUnlimitedFlag(q)
+            ? (tenantRound <= 0 ? tenantRound : UNLIMITED_ROUNDS)
+            : tenantRound;
+        // Q8/Q21：存量个人联网覆盖降级为跟随租户默认；联网限额属于安全底线，无限也不豁免
+        int websearch = cfg.websearchLimitPerUser();
         boolean disabled = q != null && "1".equals(q.getDisabled());
         return new UserLimits(round, websearch, disabled);
     }
@@ -267,6 +272,7 @@ public class AssistantUserQuotaService {
             quotaMapper.clearLimits(tenantId, userId);
         } else {
             AssistantUserQuota q = new AssistantUserQuota();
+            q.setId(IdWorker.getId());
             q.setTenantId(tenantId);
             q.setUserId(userId);
             q.setRoundLimitOverride(roundLimit);
@@ -283,6 +289,7 @@ public class AssistantUserQuotaService {
         // 不传（null）就不发这条语句，避免每次改回合/联网都白写一次积分列
         if (creditLimit != null) {
             AssistantUserQuota cq = new AssistantUserQuota();
+            cq.setId(IdWorker.getId());
             cq.setTenantId(tenantId);
             cq.setUserId(userId);
             cq.setCreditLimitOverride(creditLimit);
@@ -308,10 +315,44 @@ public class AssistantUserQuotaService {
     /** 禁用/启用（disabled='1'/'0'；upsert 兼首插） */
     public void setDisabled(String tenantId, Long userId, boolean disabled) {
         AssistantUserQuota q = new AssistantUserQuota();
+        q.setId(IdWorker.getId());
         q.setTenantId(tenantId);
         q.setUserId(userId);
         q.setDisabled(disabled ? "1" : "0");
         quotaMapper.upsert(q);
+    }
+
+    /**
+     * Q21（2026-12-16）：显式「无限」档写入/撤销。仅存租户级个人额度覆盖行，不新造第二套表；
+     * 开启记操作人与时间留痕；撤销置 0 并清空留痕列。权限（仅 owner/平台管理员）与二次确认
+     * 由调用端（Controller）负责，本方法做参数与事务保护，不触碰租户钱包/日预算/扣费逻辑。
+     */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public void setUnlimited(String tenantId, Long userId, boolean unlimited, Long operatorId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw new ServiceException("租户不能为空", 400);
+        }
+        if (userId == null) {
+            throw new ServiceException("请指定具体成员", 400);
+        }
+        if (unlimited && operatorId == null) {
+            throw new ServiceException("开启无限额度必须记录操作人", 400);
+        }
+        AssistantUserQuota q = new AssistantUserQuota();
+        q.setId(IdWorker.getId());
+        q.setTenantId(tenantId);
+        q.setUserId(userId);
+        q.setUnlimited(unlimited ? 1 : 0);
+        q.setUnlimitedBy(unlimited ? operatorId : null);
+        q.setUnlimitedAt(unlimited ? java.time.LocalDateTime.now() : null);
+        quotaMapper.upsertUnlimited(q);
+        log.info("[AssistantQuota] 无限额度{} tenant={} user={} operator={}",
+            unlimited ? "开启" : "撤销", tenantId, userId, operatorId);
+    }
+
+    /** Q21：是否显式「无限」（读侧；异常按未开启降级）。 */
+    public boolean isUnlimited(String tenantId, Long userId) {
+        return isUnlimitedFlag(readQuotaRow(tenantId, userId));
     }
 
     /**
@@ -353,7 +394,14 @@ public class AssistantUserQuotaService {
             Long uid = ((Number) r.get("userid")).longValue();
             long used = dailyQuota.turnsUsed(tenantId, uid);
             Object roundOverride = r.get("roundoverride");
-            int effectiveRound = roundOverride != null ? ((Number) roundOverride).intValue() : cfg.dailyRoundLimitPerUser();
+            Object unlimitedObj = r.get("unlimited");
+            boolean unlimited = unlimitedObj instanceof Number n ? n.intValue() == 1
+                : unlimitedObj != null && "1".equals(String.valueOf(unlimitedObj));
+            int tenantRound = cfg.dailyRoundLimitPerUser();
+            // Q21：存量覆盖行降级跟随租户默认；无限只免按人上限，租户急停仍优先
+            int effectiveRound = unlimited
+                ? (tenantRound <= 0 ? tenantRound : UNLIMITED_ROUNDS)
+                : tenantRound;
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("userId", uid);
             row.put("nickName", r.get("nickname"));
@@ -364,17 +412,18 @@ public class AssistantUserQuotaService {
             row.put("disabled", r.get("disabled"));
             row.put("turnsUsedToday", used);
             row.put("effectiveRoundLimit", effectiveRound);
+            row.put("unlimited", unlimited);
+            row.put("unlimitedBy", r.containsKey("unlimitedby") ? r.get("unlimitedby") : null);
+            row.put("unlimitedAt", r.containsKey("unlimitedat") ? r.get("unlimitedat") : null);
             row.put("monthCost", costMap.getOrDefault(uid, 0));
             // 额度三级管控批：三列——个人覆盖（null=跟随）、今天已花、生效上限 + 上限哪来的。
-            // 生效上限用 creditLimit() 逐行算（它内部会再读一次覆盖行，但这页 ≤50 行且
-            // 套餐建议值只查一次，代价可接受；换成批量查询反而要把四级链拆成两处，容易漂移）
+            // Q21：存量个人积分覆盖故意忽略，读侧统一按租户默认/套餐/平台链降级。
             Object creditOverride = r.get("creditoverride");
             row.put("creditLimitOverride", creditOverride);
             row.put("creditsUsedToday", creditsMap.getOrDefault(uid, 0));
-            CreditLimit cl = resolveCreditLimit(
-                creditOverride == null ? null : ((Number) creditOverride).intValue(),
-                cfg.dailyCreditLimitPerUser(),
-                planSuggested);
+            CreditLimit cl = unlimited
+                ? new CreditLimit(UNLIMITED_CREDIT, "unlimited")
+                : resolveCreditLimit(null, cfg.dailyCreditLimitPerUser(), planSuggested);
             row.put("effectiveCreditLimit", cl.value());
             row.put("creditLimitSource", cl.source());
             rows.add(row);

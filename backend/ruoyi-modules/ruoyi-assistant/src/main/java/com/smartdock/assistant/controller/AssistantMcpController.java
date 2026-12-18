@@ -9,14 +9,13 @@ import com.smartdock.assistant.mapper.McpCallLogMapper;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.service.McpServerConfigService;
 import com.smartdock.assistant.support.McpGateTiers;
-import com.smartdock.assistant.support.PlatformAdminResolver;
+import com.smartdock.assistant.support.ActiveScopeResolver;
 import com.smartdock.shared.deployment.domain.OwnerOnly;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.utils.StringUtils;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
-import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -41,12 +40,8 @@ public class AssistantMcpController extends BaseController {
     private final McpServerConfigService mcpServerConfigService;
     private final McpCallLogMapper callLogMapper;
     private final com.smartdock.assistant.service.AssistantConfigService assistantConfigService;
-    private final PlatformAdminResolver platformAdminResolver;
+    private final ActiveScopeResolver scopeResolver;
 
-    /** 平台管理员 = 账号 1 或部署 owner（与 SysPermissionServiceImpl 的 *:*:* 下发同一判据） */
-    private boolean platformAdmin() {
-        return platformAdminResolver.isPlatformAdmin(LoginHelper.getUserId());
-    }
 
     /** 服务行 VO：headers 只回键名不回值（免密钥试点仍防误回显） */
     public record McpServerRow(Long id, String serverName, String displayName, String transportType,
@@ -71,9 +66,8 @@ public class AssistantMcpController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/member-list")
     public R<java.util.List<McpMemberRow>> memberList() {
-        String dynamic = TenantHelper.getTenantId();
-        String tenantId = StringUtils.isNotBlank(dynamic)
-            ? dynamic : LoginHelper.getTenantId();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
         var cfg = assistantConfigService.effective(tenantId);
         java.util.Map<String, String> gate = cfg.toolGate();
         boolean poisoned = gate != null
@@ -109,7 +103,7 @@ public class AssistantMcpController extends BaseController {
                 .warn("[MCP] 成员工具名读取失败，本次只回服务清单", e);
         }
         java.util.List<McpMemberRow> rows = new java.util.ArrayList<>();
-        boolean platformAdmin = platformAdmin();
+        boolean platformAdmin = ctx.platformAdmin();
         for (McpServer s : TenantHelper.ignore(mcpServerConfigService::listAll)) {
             if (!"1".equals(s.getEnabled())) {
                 continue;
@@ -127,8 +121,10 @@ public class AssistantMcpController extends BaseController {
             }
             String override = gate == null ? null : gate.get("mcp:" + s.getServerName());
             // 平台转向 B2（2026-12-14）：未配默认档 = admin（外部服务高风险，owner-only），
-            // 与挂载处 / 矩阵页同一函数（McpGateTiers），不许再各写各的字面量
-            int effective = McpGateTiers.minRole(override);
+            // 与挂载处 / 矩阵页同一函数（McpGateTiers），不许再各写各的字面量；
+            // Q8/Q19（2026-12-17）：按当前 activeScope 判定——个人/团队·公司跳过默认角色档，
+            // 租户显式 off/admin 三作用域都仍是硬底线。
+            int effective = McpGateTiers.minRoleForScope(ctx.scope().wireValue(), override);
             if (poisoned) {
                 effective = -1;
             }
@@ -184,10 +180,9 @@ public class AssistantMcpController extends BaseController {
         // 超管切到别家租户后若不 ignore，管理清单会空而成员清单照旧有行，自相矛盾
         // 2026-12-11 批 3 审查 P1：只有 config 的非超管（如租户管理员）也会调本端点，
         // 全平台行不能给他；与 member-list 同口径，非超管只看本租户的行。
-        String dynamic = TenantHelper.getTenantId();
-        String tenantId = StringUtils.isNotBlank(dynamic)
-            ? dynamic : LoginHelper.getTenantId();
-        boolean platformAdmin = platformAdmin();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
+        boolean platformAdmin = ctx.platformAdmin();
         List<McpServerRow> rows = TenantHelper
             .ignore(mcpServerConfigService::listAll).stream()
             .filter(s -> platformAdmin || (tenantId != null && tenantId.equals(s.getTenantId())))
@@ -203,9 +198,9 @@ public class AssistantMcpController extends BaseController {
     /**
      * 平台级配置仅平台管理员可管理（账号 1 或部署 owner；首启 owner 是雪花 ID，不能只认账号 1）。
      */
-    private void requireSuperAdmin() {
-        if (!platformAdmin()) {
-            throw new org.dromara.common.core.exception.ServiceException("外部工具为平台级配置，仅平台管理员可管理");
+    private void requireSuperAdmin(ActiveScopeResolver.Context ctx) {
+        if (!ctx.platformAdmin()) {
+            throw new org.dromara.common.core.exception.ServiceException("外部工具为平台级配置，仅平台管理员可管理", 403);
         }
     }
 
@@ -214,7 +209,8 @@ public class AssistantMcpController extends BaseController {
     @Log(title = "AI助手-外部工具", businessType = BusinessType.INSERT, isSaveRequestData = false)
     @PostMapping("/save")
     public R<Void> save(@RequestBody McpServer row) {
-        requireSuperAdmin();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        requireSuperAdmin(ctx);
         mcpServerConfigService.save(row);
         return R.ok();
     }
@@ -224,7 +220,8 @@ public class AssistantMcpController extends BaseController {
     @Log(title = "AI助手-外部工具", businessType = BusinessType.UPDATE)
     @PostMapping("/toggle")
     public R<Void> toggle(@RequestParam Long id, @RequestParam String enabled) {
-        requireSuperAdmin();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        requireSuperAdmin(ctx);
         mcpServerConfigService.toggle(id, enabled);
         return R.ok();
     }
@@ -234,7 +231,8 @@ public class AssistantMcpController extends BaseController {
     @Log(title = "AI助手-外部工具", businessType = BusinessType.DELETE)
     @PostMapping("/delete")
     public R<Void> delete(@RequestParam Long id) {
-        requireSuperAdmin();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        requireSuperAdmin(ctx);
         mcpServerConfigService.delete(id);
         return R.ok();
     }
@@ -244,12 +242,13 @@ public class AssistantMcpController extends BaseController {
     public R<java.util.Map<String, Object>> callLog(@RequestParam(required = false) String serverName,
                                                     @RequestParam(required = false) Boolean realOnly,
                                                     PageQuery pageQuery) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         // 三审回修（dspro P1-4）：非超管只看本租户审计（超管全量）；pageSize 兜 cap 防
         // PageQuery 缺省 MAX_VALUE 全表扫（dsflash P2）
-        boolean superAdmin = platformAdmin();
+        boolean superAdmin = ctx.platformAdmin();
         pageQuery.setPageSize(Math.min(pageQuery.getPageSize() == null || pageQuery.getPageSize() > 200 ? 20 : pageQuery.getPageSize(), 200));
         LambdaQueryWrapper<McpCallLog> q = new LambdaQueryWrapper<McpCallLog>()
-            .eq(!superAdmin, McpCallLog::getTenantId, LoginHelper.getTenantId())
+            .eq(!superAdmin, McpCallLog::getTenantId, ctx.tenantId())
             .eq(serverName != null && !serverName.isBlank(), McpCallLog::getServerName, serverName)
             // 管理页默认只看真实调用与失败：挂载成功/失败是每次建会话的例行记录，
             // 混在调用里会把真正要看的一屏淹掉。realOnly=true 时排除两条 MOUNT_*。
@@ -258,10 +257,10 @@ public class AssistantMcpController extends BaseController {
         var page = callLogMapper.selectPage(pageQuery.build(), q);
         // 摘要三格：全部 / 挂载记录 / 真实调用——同 where 口径计数，前端不必自己猜占比
         long all = callLogMapper.selectCount(new LambdaQueryWrapper<McpCallLog>()
-            .eq(!superAdmin, McpCallLog::getTenantId, LoginHelper.getTenantId())
+            .eq(!superAdmin, McpCallLog::getTenantId, ctx.tenantId())
             .eq(serverName != null && !serverName.isBlank(), McpCallLog::getServerName, serverName));
         long mounts = callLogMapper.selectCount(new LambdaQueryWrapper<McpCallLog>()
-            .eq(!superAdmin, McpCallLog::getTenantId, LoginHelper.getTenantId())
+            .eq(!superAdmin, McpCallLog::getTenantId, ctx.tenantId())
             .eq(serverName != null && !serverName.isBlank(), McpCallLog::getServerName, serverName)
             .in(McpCallLog::getAction, java.util.List.of("MOUNT_OK", "MOUNT_ERROR")));
         // R.ok 统一包装（同 /list 口径）——TableDataInfo 顶层 rows 结构与前端 request 层解析不符（老坑）

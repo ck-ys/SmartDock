@@ -65,15 +65,18 @@ class ConversationLineServicePinUnitTest {
         assertEquals(403, catchServiceException(() -> svc.listMessagesTail(TENANT, OTHER_USER, CONV_ID, 10)).getCode());
     }
 
-    /** 归档 / 恢复：异主 → 403 */
+    /** 归档 / 重命名：异主 → 403；恢复（Q20-1 清理后恢复）：无行 → 410 明确提示「已按保留策略清理」 */
     @Test
-    void 元数据写异主一律403() {
+    void 元数据写异主_归档重命名403恢复410() {
         AssistantConversationMapper mapper = mock(AssistantConversationMapper.class);
         when(mapper.selectOwned(anyString(), anyLong(), anyLong())).thenReturn(null);
         ConversationMetaService svc = new ConversationMetaService(mapper);
 
         assertEquals(403, catchServiceException(() -> svc.archiveConversation(TENANT, OTHER_USER, CONV_ID)).getCode());
-        assertEquals(403, catchServiceException(() -> svc.restoreConversation(TENANT, OTHER_USER, CONV_ID)).getCode());
+        ServiceException restoreGone = catchServiceException(
+            () -> svc.restoreConversation(TENANT, OTHER_USER, CONV_ID));
+        assertEquals(410, restoreGone.getCode());
+        assertThat(restoreGone.getMessage()).contains("保留策略清理");
         assertEquals(403, catchServiceException(() -> svc.renameConversation(TENANT, OTHER_USER, CONV_ID, "新标题")).getCode());
     }
 

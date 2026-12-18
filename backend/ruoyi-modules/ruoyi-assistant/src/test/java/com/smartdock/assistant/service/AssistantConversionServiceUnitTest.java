@@ -154,21 +154,23 @@ class AssistantConversionServiceUnitTest {
         putPptx();
         when(workers.countAlive(any())).thenReturn(1L);
         when(tasks.selectByIdempotency(eq(TENANT), anyString())).thenReturn(null);
-        doAnswer(inv -> {
-            AssistantConversionTask t = inv.getArgument(0);
-            t.setId(42L);
-            return 1;
-        }).when(tasks).insertOne(any());
-        AssistantConversionTask saved = new AssistantConversionTask();
-        saved.setId(42L);
-        saved.setStatus(AssistantConversionTask.STATUS_QUEUED);
-        saved.setTenantId(TENANT);
-        when(tasks.selectOneIgnore(42L)).thenReturn(saved);
+        when(tasks.insertOne(any())).thenReturn(1);
+        when(tasks.selectOneIgnore(any())).thenAnswer(inv -> {
+            AssistantConversionTask saved = new AssistantConversionTask();
+            saved.setId(inv.getArgument(0));
+            saved.setStatus(AssistantConversionTask.STATUS_QUEUED);
+            saved.setTenantId(TENANT);
+            return saved;
+        });
 
         AssistantConversionService.SubmitResult r = service.submit(TENANT, USER, THREAD, "Q4-业务汇报.pptx", "PDF");
 
+        ArgumentCaptor<AssistantConversionTask> inserted = ArgumentCaptor.forClass(AssistantConversionTask.class);
+        verify(tasks).insertOne(inserted.capture());
+        assertNotNull(inserted.getValue().getId(), "自定义 @Insert 的 SQL 直接写 #{t.id}，服务端必须先 setId");
+        assertTrue(inserted.getValue().getId() > 0);
         assertFalse(r.reused());
-        assertEquals(42L, r.task().getId());
+        assertEquals(inserted.getValue().getId(), r.task().getId());
         verify(queue).publish(any());
     }
 

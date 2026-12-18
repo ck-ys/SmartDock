@@ -76,6 +76,21 @@ public interface AssistantUserQuotaMapper extends BaseMapper<AssistantUserQuota>
     int upsertCreditOnly(@Param("q") AssistantUserQuota quota);
 
     /**
+     * Q21（2026-12-16）：只写「无限」档三列（unlimited / unlimited_by / unlimited_at），
+     * 不碰存量回合/联网/积分覆盖列与 disabled。开启时写操作人与时间留痕；撤销时置 0 并清空
+     * 当前留痕列（历史操作由 @Log 审计与 unlimited 变更日志保留）。
+     */
+    @Insert("INSERT INTO assistant_user_quota (id, tenant_id, user_id, unlimited, unlimited_by, unlimited_at,"
+        + " disabled, create_time) VALUES (#{q.id}, #{q.tenantId}, #{q.userId}, #{q.unlimited, jdbcType=INTEGER},"
+        + " #{q.unlimitedBy, jdbcType=BIGINT}, #{q.unlimitedAt, jdbcType=TIMESTAMP}, '0', CURRENT_TIMESTAMP)"
+        + " ON CONFLICT (tenant_id, user_id) DO UPDATE SET"
+        + " unlimited = EXCLUDED.unlimited,"
+        + " unlimited_by = EXCLUDED.unlimited_by,"
+        + " unlimited_at = EXCLUDED.unlimited_at,"
+        + " update_time = CURRENT_TIMESTAMP")
+    int upsertUnlimited(@Param("q") AssistantUserQuota quota);
+
+    /**
      * 用户额度页（联表分页数据行）：sys_user 昵称/部门 + 覆盖行原文。
      * keyword 模糊匹配昵称或账号；按 user_id 稳定序。
      * 页数据（今日回合/本月费用）由 Service 层补——Redis 与账本不进本 SQL。
@@ -86,6 +101,9 @@ public interface AssistantUserQuotaMapper extends BaseMapper<AssistantUserQuota>
         + " q.round_limit_override AS roundoverride,"
         + " q.websearch_limit_override AS websearchoverride,"
         + " q.credit_limit_override AS creditoverride,"
+        + " COALESCE(q.unlimited, 0) AS unlimited,"
+        + " q.unlimited_by AS unlimitedby,"
+        + " q.unlimited_at AS unlimitedat,"
         + " COALESCE(q.disabled, '0') AS disabled"
         + " FROM sys_user u"
         + " LEFT JOIN sys_dept d ON d.dept_id = u.dept_id"

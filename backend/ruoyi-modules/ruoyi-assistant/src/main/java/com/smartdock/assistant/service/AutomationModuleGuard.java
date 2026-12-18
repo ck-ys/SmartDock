@@ -2,6 +2,7 @@ package com.smartdock.assistant.service;
 
 import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.shared.module.domain.ModuleKeys;
+import com.smartdock.shared.module.domain.ModuleRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -48,6 +50,30 @@ public class AutomationModuleGuard {
             }
         }
         return null;
+    }
+
+    /**
+     * 列表展示用：本租户当前关闭的业务模块 key 集合（平台转向 Q6-1，2026-12-15）。
+     *
+     * <p>失败口径与技能的可见性判定一致：这里只用于列表标灰/说明依赖，不是安全边界，
+     * 模块状态读失败时按全部可用放行并告警，避免一次 DB 抖动把模板全标灰。执行面仍由
+     * {@link #firstClosedModule} 按 fail-closed 拦截。</p>
+     */
+    public Set<String> closedModules(String tenantId) {
+        try {
+            Map<String, Boolean> status = moduleGate.statusByModule(tenantId);
+            Set<String> closed = new LinkedHashSet<>();
+            for (String key : ModuleRegistry.moduleKeys()) {
+                if (!Boolean.TRUE.equals(status == null ? null : status.get(key))) {
+                    closed.add(key);
+                }
+            }
+            return Set.copyOf(closed);
+        } catch (Exception e) {
+            log.warn("[Automation] 租户 {} 模块状态读取失败，模板可用性按全部可用（执行面仍拦）: {}",
+                tenantId, e.getMessage());
+            return Set.of();
+        }
     }
 
     /** 人话模块名（通知/报错用） */

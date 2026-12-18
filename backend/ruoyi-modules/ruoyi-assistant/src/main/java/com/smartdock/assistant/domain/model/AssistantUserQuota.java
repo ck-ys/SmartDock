@@ -46,4 +46,17 @@ public class AssistantUserQuota implements Serializable {
      * null=跟随企业默认；-2=显式「跟随」（写入归一成 NULL）；-1=不限；正数=上限。
      */
     private Integer creditLimitOverride;
+
+    /**
+     * Q21（2026-12-16）：显式「无限」档——仅 owner/平台管理员可开、二次确认、审计留痕、可撤销。
+     * 1=不限（只免按人每日回合/积分上限，仍照常记账扣费、不绕租户钱闸/钱包冻结/安全刹车）；
+     * 0/null=未开启（默认关闭）。存量覆盖行不迁移、不删除，读侧统一按租户默认降级。
+     */
+    private Integer unlimited;
+
+    /** 开启「无限」的操作人（留痕；撤销时清空列但操作日志保留） */
+    private Long unlimitedBy;
+
+    /** 开启「无限」的时间（留痕） */
+    private java.time.LocalDateTime unlimitedAt;
 }

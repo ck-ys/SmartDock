@@ -105,11 +105,46 @@ public final class WorkspaceDirs {
         if (!changed) {
             return;
         }
+        writeMeta(realSession, merged);
+    }
+
+    /**
+     * 目录被改名 / 移动后把记录里的路径前缀一起改掉（会话文件整理 Q1，2026-12-17）：不跟着改的话
+     * 「刚由助手新建」徽章会落到一个不存在的路径上，新路径反而显示成用户建的。只改记录里的字符串，
+     * 不创建目录、不碰盘；记录为空或没有命中的条目时什么都不写。
+     */
+    static void rewritePrefix(Path realSession, String oldPrefix, String newPrefix) throws IOException {
+        if (realSession == null || oldPrefix == null || oldPrefix.isEmpty()
+            || newPrefix == null || newPrefix.isEmpty() || oldPrefix.equals(newPrefix)) {
+            return;
+        }
+        List<MetaEntry> current = readMeta(realSession);
+        if (current.isEmpty()) {
+            return;
+        }
+        List<MetaEntry> out = new ArrayList<>(current.size());
+        boolean changed = false;
+        for (MetaEntry m : current) {
+            String p = m.path();
+            if (p.equals(oldPrefix) || p.startsWith(oldPrefix + "/")) {
+                out.add(new MetaEntry(newPrefix + p.substring(oldPrefix.length()), m.by(), m.at()));
+                changed = true;
+            } else {
+                out.add(m);
+            }
+        }
+        if (changed) {
+            writeMeta(realSession, out);
+        }
+    }
+
+    /** 记录整体原子换上位（临时文件 → move，盘上不会出现半份记录） */
+    private static void writeMeta(Path realSession, List<MetaEntry> entries) throws IOException {
         Path dir = realSession.resolve(META_DIR);
         WorkspaceStore.createInsideBase(realSession, dir);
         Path tmp = Files.createTempFile(dir, ".writing-", ".tmp");
         try {
-            JSON.writeValue(tmp.toFile(), merged);
+            JSON.writeValue(tmp.toFile(), entries);
             Path target = dir.resolve(META_FILE);
             try {
                 Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

@@ -19,17 +19,32 @@ class SkillAssetsZeroDiffUnitTest {
     @Test
     @Tag("dev")
     void facadeSkillsMatchEmbeddedTable() {
-        // 运行时门面（官方仓合并视图）与内嵌对照表逐字段一致——装载替换零行为变化的机器验收
+        // 运行时门面（官方仓合并视图）与内嵌对照表逐字段一致——装载替换零行为变化的机器验收。
+        // Q14 起 classpath 多出 4 个文档技能（无内嵌表对照，由 DocumentSkillCatalog 给显示名），
+        // 内嵌 10 条仍逐字段零漂移、文档 4 条单独核对显示名/档位/正文非空。
         List<SkillAssets.LoadedSkill> loaded = SkillAssets.skills();
+        java.util.Set<String> expectedIds = new java.util.LinkedHashSet<>(
+            SkillAssets.SKILLS.stream().map(SkillAssets.Skill::id).toList());
+        DocumentSkillCatalog.DOC_SKILLS.stream().map(DocumentSkillCatalog.DocSkill::id).forEach(expectedIds::add);
+        assertThat(loaded).hasSize(expectedIds.size());
         assertThat(loaded).extracting(SkillAssets.LoadedSkill::id)
-            .containsExactlyElementsOf(SkillAssets.SKILLS.stream().map(SkillAssets.Skill::id).toList());
+            .containsExactlyInAnyOrderElementsOf(expectedIds);
         for (SkillAssets.LoadedSkill ls : loaded) {
+            if (DocumentSkillCatalog.isDocSkill(ls.id())) {
+                assertThat(ls.name()).as("文档技能 %s 显示名", ls.id())
+                    .isEqualTo(DocumentSkillCatalog.displayNameOf(ls.id()));
+                assertThat(ls.minRole()).as("文档技能 %s 门槛", ls.id())
+                    .isEqualTo(ToolIdentity.LEVEL_MEMBER);
+                assertThat(ls.body()).as("文档技能 %s 正文非空", ls.id()).isNotBlank();
+                continue;
+            }
             SkillAssets.Skill src = SkillAssets.SKILLS.stream()
                 .filter(s -> s.id().equals(ls.id())).findFirst().orElseThrow();
             assertThat(ls.name()).as("技能 %s 名称", ls.id()).isEqualTo(src.name());
             assertThat(ls.description()).as("技能 %s 描述", ls.id()).isEqualTo(src.description());
             assertThat(ls.minRole()).as("技能 %s 门槛", ls.id()).isEqualTo(src.minRole());
-            assertThat(ls.body()).as("技能 %s 正文", ls.id()).isEqualTo(src.embeddedBody().strip());
+            assertThat(ls.body().replace("\r\n", "\n").strip()).as("技能 %s 正文", ls.id())
+                .isEqualTo(src.embeddedBody().replace("\r\n", "\n").strip());
         }
     }
 
@@ -37,8 +52,10 @@ class SkillAssetsZeroDiffUnitTest {
     @Tag("dev")
     void bodyRoleGateAndUnknownId() {
         assertThat(SkillAssets.body("data-reading", ToolIdentity.LEVEL_MEMBER)).startsWith("你正在使用「数据解读」");
-        // 成员档取发布人技能=null（目录侧同口径裁剪，正常不会出现——装饰器/工具兜底）
-        assertThat(SkillAssets.body("create-mission", ToolIdentity.LEVEL_MEMBER)).isNull();
+        // 任务技能已改为成员可用（minRole=member）；低于 member 的档位仍被门槛拦下
+        assertThat(SkillAssets.body("create-mission", ToolIdentity.LEVEL_MEMBER))
+            .startsWith("你正在使用「创建任务」");
+        assertThat(SkillAssets.body("data-reading", -1)).isNull();
         assertThat(SkillAssets.body("no-such-skill", ToolIdentity.LEVEL_ADMIN)).isNull();
         assertThat(SkillAssets.body(null, ToolIdentity.LEVEL_ADMIN)).isNull();
         assertThat(SkillAssets.body(" data-reading ", ToolIdentity.LEVEL_MEMBER)).isNotNull();

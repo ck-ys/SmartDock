@@ -46,6 +46,8 @@ public class AutomationVo {
     private String approverName;
     /** 计费批 Q8=1：本周已用积分（预付层 + 钱包兜底折算；只用于展示/预算，不改余额） */
     private Long weeklyUsedCredits;
+    /** Q4-1：本租户计费模块是否开启（真实布尔；前端据此隐藏预算数字，缺字段按开启兼容） */
+    private Boolean billingEnabled;
 
     /** 已跑次数 / 成功次数（卡片「已跑 N 次」） */
     private int runCount;

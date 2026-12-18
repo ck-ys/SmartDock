@@ -20,17 +20,23 @@ import java.util.List;
 public interface AssistantActionMapper extends BaseMapper<AssistantAction> {
 
     /** 账本落行（幂等键冲突=同键重试，DO NOTHING 后由 service 读回原行判定）；
-     *  三批③：多落 release_mode（confirm/once/auto/allow；历史/拒绝行为空） */
+     *  三批③：多落 release_mode（confirm/once/auto/allow；历史/拒绝行为空）；
+     *  Q22-1⑤：多落真实操作人/登录租户/目标租户/平台管理员标记（跨租户写操作留痕） */
     @Insert("INSERT INTO assistant_action (id, tenant_id, user_id, run_id, thread_id, tool_name, args_json,"
-        + " status, idempotency_key, release_mode, create_time) VALUES (#{a.id}, #{a.tenantId}, #{a.userId}, #{a.runId},"
-        + " #{a.threadId}, #{a.toolName}, #{a.argsJson}, #{a.status}, #{a.idempotencyKey}, #{a.releaseMode}, CURRENT_TIMESTAMP)"
+        + " status, idempotency_key, release_mode, operator_name, login_tenant_id, target_tenant_id,"
+        + " platform_admin, create_time) VALUES (#{a.id}, #{a.tenantId}, #{a.userId}, #{a.runId},"
+        + " #{a.threadId}, #{a.toolName}, #{a.argsJson}, #{a.status}, #{a.idempotencyKey}, #{a.releaseMode},"
+        + " #{a.operatorName}, #{a.loginTenantId}, #{a.targetTenantId}, #{a.platformAdmin}, CURRENT_TIMESTAMP)"
         + " ON CONFLICT (idempotency_key) DO NOTHING")
     int insertIgnoreKey(@Param("a") AssistantAction action);
 
-    /** 拒绝留痕行（G1 乙类#2）：多带 result_summary（拒绝原因）；幂等键=双发防线 */
+    /** 拒绝留痕行（G1 乙类#2）：多带 result_summary（拒绝原因）；幂等键=双发防线；
+     *  Q22-1⑤：同步落目标租户与可选留痕字段（旧调用方 trace 为空时落 null，查询侧回退） */
     @Insert("INSERT INTO assistant_action (id, tenant_id, user_id, run_id, thread_id, tool_name,"
-        + " status, result_summary, idempotency_key, create_time) VALUES (#{a.id}, #{a.tenantId}, #{a.userId},"
-        + " #{a.runId}, #{a.threadId}, #{a.toolName}, #{a.status}, #{a.resultSummary}, #{a.idempotencyKey}, CURRENT_TIMESTAMP)"
+        + " status, result_summary, idempotency_key, operator_name, login_tenant_id, target_tenant_id,"
+        + " platform_admin, create_time) VALUES (#{a.id}, #{a.tenantId}, #{a.userId}, #{a.runId},"
+        + " #{a.threadId}, #{a.toolName}, #{a.status}, #{a.resultSummary}, #{a.idempotencyKey},"
+        + " #{a.operatorName}, #{a.loginTenantId}, #{a.targetTenantId}, #{a.platformAdmin}, CURRENT_TIMESTAMP)"
         + " ON CONFLICT (idempotency_key) DO NOTHING")
     int insertRejected(@Param("a") AssistantAction action);
 
@@ -58,12 +64,23 @@ public interface AssistantActionMapper extends BaseMapper<AssistantAction> {
     /** 二站① AU-52：管理端运行记录——按租户倒序分页（操作人昵称左连；雪花 user_id 全局唯一）
      * 2026-10-11 日常查询：keyword 模糊命中 动作/结果摘要/操作人昵称 三列（ILIKE 免大小写）+ status 精确 + create_time 起闭区间 */
     @Select("<script>SELECT a.id, a.tool_name, a.status, a.result_summary, a.thread_id, a.create_time,"
-        + " COALESCE(u.nick_name, '') AS user_name FROM assistant_action a"
+        + " COALESCE(u.nick_name, '') AS user_name,"
+        + " COALESCE(NULLIF(a.operator_name, ''), u.nick_name, u.user_name, '') AS operator_name,"
+        + " COALESCE(NULLIF(a.login_tenant_id, ''), u.tenant_id, a.tenant_id) AS login_tenant_id,"
+        + " lt.company_name AS login_tenant_name,"
+        + " COALESCE(NULLIF(a.target_tenant_id, ''), a.tenant_id) AS target_tenant_id,"
+        + " tt.company_name AS target_tenant_name,"
+        + " COALESCE(a.platform_admin, '0') = '1' AS platform_admin"
+        + " FROM assistant_action a"
         + " LEFT JOIN sys_user u ON u.user_id = a.user_id"
+        + " LEFT JOIN sys_tenant lt ON lt.tenant_id ="
+        + " COALESCE(NULLIF(a.login_tenant_id, ''), u.tenant_id, a.tenant_id)"
+        + " LEFT JOIN sys_tenant tt ON tt.tenant_id = COALESCE(NULLIF(a.target_tenant_id, ''), a.tenant_id)"
         + " WHERE a.tenant_id = #{tenantId}"
         + " <if test='keyword != null and keyword != \"\"'>AND (a.tool_name ILIKE '%' || #{keyword} || '%'"
         + " OR a.result_summary ILIKE '%' || #{keyword} || '%'"
-        + " OR u.nick_name ILIKE '%' || #{keyword} || '%')</if>"
+        + " OR u.nick_name ILIKE '%' || #{keyword} || '%'"
+        + " OR a.operator_name ILIKE '%' || #{keyword} || '%')</if>"
         + " <if test='status != null and status != \"\"'>AND a.status = #{status}</if>"
         + " <if test='beginTime != null and beginTime != \"\"'>AND a.create_time &gt;= CAST(#{beginTime} AS timestamp)</if>"
         + " <if test='endTime != null and endTime != \"\"'>AND a.create_time &lt;= CAST(#{endTime} AS timestamp)</if>"
@@ -79,7 +96,8 @@ public interface AssistantActionMapper extends BaseMapper<AssistantAction> {
         + " WHERE a.tenant_id = #{tenantId}"
         + " <if test='keyword != null and keyword != \"\"'>AND (a.tool_name ILIKE '%' || #{keyword} || '%'"
         + " OR a.result_summary ILIKE '%' || #{keyword} || '%'"
-        + " OR u.nick_name ILIKE '%' || #{keyword} || '%')</if>"
+        + " OR u.nick_name ILIKE '%' || #{keyword} || '%'"
+        + " OR a.operator_name ILIKE '%' || #{keyword} || '%')</if>"
         + " <if test='status != null and status != \"\"'>AND a.status = #{status}</if>"
         + " <if test='beginTime != null and beginTime != \"\"'>AND a.create_time &gt;= CAST(#{beginTime} AS timestamp)</if>"
         + " <if test='endTime != null and endTime != \"\"'>AND a.create_time &lt;= CAST(#{endTime} AS timestamp)</if>"
@@ -91,13 +109,25 @@ public interface AssistantActionMapper extends BaseMapper<AssistantAction> {
     /** 三批③（2026-11-01）：写操作审计分页——四维筛选（keyword=成员昵称 ILIKE / toolName
      * 精确 / releaseMode 精确 / create_time 闭区间），ORDER BY id DESC；不选 args_json
      * （管理面只看动作与结果）。不复用 selectLogPage：维度不同（该查昵称/工具/放行方式），
-     * 且本组查询要 release_mode/user_id 出参。 */
+     * 且本组查询要 release_mode/user_id 出参。
+     * Q22-1⑤：补充真实操作人/登录租户/目标租户/平台管理员标记；行 tenant_id=目标租户，
+     * 被操作单位管理员按本租户查询即可见；旧行缺列时回退 sys_user/sys_tenant。 */
     @Select("<script>SELECT a.id, a.tool_name, a.status, a.result_summary, a.thread_id, a.create_time,"
-        + " a.release_mode, a.user_id, COALESCE(u.nick_name, '') AS user_name"
+        + " a.release_mode, a.user_id, COALESCE(u.nick_name, '') AS user_name,"
+        + " COALESCE(NULLIF(a.operator_name, ''), u.nick_name, u.user_name, '') AS operator_name,"
+        + " COALESCE(NULLIF(a.login_tenant_id, ''), u.tenant_id, a.tenant_id) AS login_tenant_id,"
+        + " lt.company_name AS login_tenant_name,"
+        + " COALESCE(NULLIF(a.target_tenant_id, ''), a.tenant_id) AS target_tenant_id,"
+        + " tt.company_name AS target_tenant_name,"
+        + " COALESCE(a.platform_admin, '0') = '1' AS platform_admin"
         + " FROM assistant_action a"
         + " LEFT JOIN sys_user u ON u.user_id = a.user_id"
+        + " LEFT JOIN sys_tenant lt ON lt.tenant_id ="
+        + " COALESCE(NULLIF(a.login_tenant_id, ''), u.tenant_id, a.tenant_id)"
+        + " LEFT JOIN sys_tenant tt ON tt.tenant_id = COALESCE(NULLIF(a.target_tenant_id, ''), a.tenant_id)"
         + " WHERE a.tenant_id = #{tenantId}"
-        + " <if test='keyword != null and keyword != \"\"'>AND u.nick_name ILIKE '%' || #{keyword} || '%'</if>"
+        + " <if test='keyword != null and keyword != \"\"'>AND (u.nick_name ILIKE '%' || #{keyword} || '%'"
+        + " OR a.operator_name ILIKE '%' || #{keyword} || '%')</if>"
         + " <if test='toolName != null and toolName != \"\"'>AND a.tool_name = #{toolName}</if>"
         + " <if test='releaseMode != null and releaseMode != \"\"'>AND a.release_mode = #{releaseMode}</if>"
         + " <if test='beginTime != null and beginTime != \"\"'>AND a.create_time &gt;= CAST(#{beginTime} AS timestamp)</if>"
@@ -113,7 +143,8 @@ public interface AssistantActionMapper extends BaseMapper<AssistantAction> {
     @Select("<script>SELECT COUNT(*) FROM assistant_action a"
         + " LEFT JOIN sys_user u ON u.user_id = a.user_id"
         + " WHERE a.tenant_id = #{tenantId}"
-        + " <if test='keyword != null and keyword != \"\"'>AND u.nick_name ILIKE '%' || #{keyword} || '%'</if>"
+        + " <if test='keyword != null and keyword != \"\"'>AND (u.nick_name ILIKE '%' || #{keyword} || '%'"
+        + " OR a.operator_name ILIKE '%' || #{keyword} || '%')</if>"
         + " <if test='toolName != null and toolName != \"\"'>AND a.tool_name = #{toolName}</if>"
         + " <if test='releaseMode != null and releaseMode != \"\"'>AND a.release_mode = #{releaseMode}</if>"
         + " <if test='beginTime != null and beginTime != \"\"'>AND a.create_time &gt;= CAST(#{beginTime} AS timestamp)</if>"
@@ -124,9 +155,15 @@ public interface AssistantActionMapper extends BaseMapper<AssistantAction> {
         @Param("releaseMode") String releaseMode,
         @Param("beginTime") String beginTime, @Param("endTime") String endTime);
 
-    /** 租户清除通道成员 */
-    @Delete("DELETE FROM assistant_action WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
-    int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+    /**
+     * 清除通道（Q20-1）：写操作审计默认保留并匿名化——不再删除审计行。
+     * 把个人标识与可能含 PII 的入参/摘要/会话标识匿名化，保留工具名、状态、时间供审计。
+     * Q22-1⑤：operator_name 也属个人标识，随匿名化清空；登录/目标租户与平台管理员标记属组织审计保留。
+     */
+    @Update("UPDATE assistant_action SET user_id=0, run_id='purged', thread_id=NULL, args_json=NULL,"
+        + " result_summary='[已匿名化]', operator_name=NULL, revoked_by=NULL, update_time=CURRENT_TIMESTAMP"
+        + " WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
+    int purgeUser(@Param("tenantId") String tenantId,@Param("userId") Long userId);
 
     /**
      * 撤回第一步：先把这一行改成「待撤回」（REVOKING），单独一条 UPDATE 立刻提交

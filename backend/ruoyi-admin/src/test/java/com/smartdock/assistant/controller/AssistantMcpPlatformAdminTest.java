@@ -4,7 +4,7 @@ import com.smartdock.assistant.domain.model.McpServer;
 import com.smartdock.assistant.mapper.McpCallLogMapper;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.McpServerConfigService;
-import com.smartdock.assistant.support.PlatformAdminResolver;
+import com.smartdock.assistant.support.ActiveScopeResolver;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.junit.jupiter.api.Tag;
@@ -35,12 +35,12 @@ class AssistantMcpPlatformAdminTest {
     private final McpServerConfigService mcpService = mock(McpServerConfigService.class);
     private final McpCallLogMapper callLogMapper = mock(McpCallLogMapper.class);
     private final AssistantConfigService configService = mock(AssistantConfigService.class);
-    private final PlatformAdminResolver platformAdminResolver = mock(PlatformAdminResolver.class);
-    private final AssistantMcpController controller = new AssistantMcpController(mcpService, callLogMapper, configService, platformAdminResolver);
+    private final ActiveScopeResolver scopeResolver = mock(ActiveScopeResolver.class);
+    private final AssistantMcpController controller = new AssistantMcpController(mcpService, callLogMapper, configService, scopeResolver);
 
     @Test
     void 部署owner_能保存外部服务() {
-        when(platformAdminResolver.isPlatformAdmin(OWNER)).thenReturn(true);
+        when(scopeResolver.resolve()).thenReturn(new ActiveScopeResolver.Context(ActiveScopeResolver.Scope.TENANT, "000000", OWNER, true, true));
         try (MockedStatic<LoginHelper> login = org.mockito.Mockito.mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getUserId).thenReturn(OWNER);
             login.when(LoginHelper::isSuperAdmin).thenReturn(false);
@@ -52,7 +52,7 @@ class AssistantMcpPlatformAdminTest {
 
     @Test
     void 普通成员_仍不能保存外部服务() {
-        when(platformAdminResolver.isPlatformAdmin(9L)).thenReturn(false);
+        when(scopeResolver.resolve()).thenReturn(new ActiveScopeResolver.Context(ActiveScopeResolver.Scope.TENANT, "000000", 9L, false, false));
         try (MockedStatic<LoginHelper> login = org.mockito.Mockito.mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getUserId).thenReturn(9L);
             login.when(LoginHelper::isSuperAdmin).thenReturn(false);

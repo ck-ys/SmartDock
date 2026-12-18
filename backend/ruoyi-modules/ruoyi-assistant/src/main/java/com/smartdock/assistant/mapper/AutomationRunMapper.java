@@ -2,6 +2,7 @@ package com.smartdock.assistant.mapper;
 
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -27,6 +28,16 @@ public interface AutomationRunMapper extends BaseMapper<AutomationRun> {
         + " #{r.scheduledFor}, #{r.status}, #{r.threadId}, #{r.startedAt}, CURRENT_TIMESTAMP)"
         + " ON CONFLICT DO NOTHING")
     int insertIgnore(@Param("r") AutomationRun run);
+
+    /** 个人数据清除：删本人自动化运行记录 */
+    @Delete("DELETE FROM automation_run WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
+    int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
+    /** 删号转交：待审批运行改归属接手人（结果会进接手人会话与收件箱） */
+    @Update("UPDATE automation_run SET user_id=#{toUserId} WHERE tenant_id=#{tenantId}"
+        + " AND user_id=#{fromUserId} AND status='PENDING_APPROVAL'")
+    int transferPendingOwner(@Param("tenantId") String tenantId, @Param("fromUserId") Long fromUserId,
+                             @Param("toUserId") Long toUserId);
 
     @Select("SELECT * FROM automation_run WHERE tenant_id=#{tenantId} AND id=#{id}")
     AutomationRun selectOne(@Param("tenantId") String tenantId, @Param("id") Long id);

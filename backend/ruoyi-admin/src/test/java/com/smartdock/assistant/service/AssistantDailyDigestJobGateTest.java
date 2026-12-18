@@ -8,6 +8,7 @@ import com.smartdock.mission.service.SubmissionService;
 import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.shared.module.domain.ModuleGateException;
 import com.smartdock.shared.module.domain.ModuleKeys;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,6 +22,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -59,8 +61,16 @@ class AssistantDailyDigestJobGateTest {
     @Mock
     private ModuleGate moduleGate;
 
+    @Mock
+    private TenantAvailabilityGate availabilityGate;
+
     @InjectMocks
     private AssistantDailyDigestJob job;
+
+    @BeforeEach
+    void gateAvailable() {
+        when(availabilityGate.isAvailable(anyString())).thenReturn(true);
+    }
 
     @Test
     void 任务模块全关时一条摘要都不扫() {
@@ -92,6 +102,48 @@ class AssistantDailyDigestJobGateTest {
             .thenThrow(new ModuleGateException("db down", null));
 
         assertDoesNotThrow(() -> job.push());
+        verify(taskMapper, never()).selectList(any());
+    }
+
+    @Test
+    void 租户已停用或到期时跳过摘要_不判模块不扫任务不记运行() {
+        when(tenantConfig.digestEnabledTenantIds()).thenReturn(List.of("A", "B"));
+        when(availabilityGate.isAvailable("A")).thenReturn(false);
+        when(availabilityGate.isAvailable("B")).thenReturn(false);
+
+        job.push();
+
+        verify(moduleGate, never()).isEnabled(anyString(), anyString());
+        verify(taskMapper, never()).selectList(any());
+        verify(automationService, never()).recordBuiltinRun(anyString(), any(), any());
+    }
+
+    @Test
+    void 可用性与模块闸叠加_只处理既可用又开任务模块的租户() {
+        when(tenantConfig.digestEnabledTenantIds()).thenReturn(List.of("A", "B", "C"));
+        when(availabilityGate.isAvailable("B")).thenReturn(false);
+        when(moduleGate.isEnabled("A", ModuleKeys.MISSION)).thenReturn(false);
+        when(moduleGate.isEnabled("C", ModuleKeys.MISSION)).thenReturn(true);
+        when(taskMapper.selectList(any())).thenThrow(new RuntimeException("no-tenant-context"));
+
+        try {
+            job.push();
+        } catch (RuntimeException ignore) {
+            // 单租户执行上下文缺失由外层 catch 吞掉，不影响「只扫了 C」的调用事实
+        }
+
+        verify(moduleGate, never()).isEnabled(eq("B"), anyString());
+        verify(taskMapper, times(1)).selectList(any());
+        verify(automationService, never()).recordBuiltinRun(eq("B"), any(), any());
+    }
+
+    @Test
+    void 单租户入口_租户不可用直接返回0不扫任务() {
+        when(availabilityGate.isAvailable("A")).thenReturn(false);
+
+        int sent = job.pushTenant("A");
+
+        org.junit.jupiter.api.Assertions.assertEquals(0, sent);
         verify(taskMapper, never()).selectList(any());
     }
 }

@@ -59,6 +59,18 @@ public class AssistantAction implements Serializable {
      */
     private String releaseMode;
 
+    /** Q22-1⑤：真实操作人显示名（跨租户写操作留痕；旧行空，查询侧回退 sys_user 昵称） */
+    private String operatorName;
+
+    /** Q22-1⑤：操作人登录租户（跨租户写操作留痕；旧行空，查询侧回退 sys_user 租户） */
+    private String loginTenantId;
+
+    /** Q22-1⑤：被操作的目标租户（跨租户写操作行与 tenant_id 同值） */
+    private String targetTenantId;
+
+    /** Q22-1⑤：平台管理员标记（1=是/0=否；列 char(1) 默认 '0'） */
+    private String platformAdmin;
+
     /**
      * 撤回人（三批④，2026-11-01）：status=REVOKED 时非空，与行 user_id 同源（本人撤自己的）。
      */

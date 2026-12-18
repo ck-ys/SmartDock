@@ -24,8 +24,10 @@ import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.satoken.utils.LoginHelper;
 import com.smartdock.assistant.engine.tools.WebSearchTools;
+import com.smartdock.assistant.engine.core.DocumentSkillCatalog;
 import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.engine.core.ToolScenePolicy;
+import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.shared.deployment.domain.OwnerOnly;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -132,7 +134,10 @@ public class AssistantStatusController extends BaseController {
         int level = identity.getRoleLevel();
         java.util.Map<String, String> gate = configService.effective(identity.getTenantId()).toolGate();
         java.util.List<Map<String, Object>> out = new java.util.ArrayList<>();
-        for (com.smartdock.assistant.engine.core.SkillAssets.LoadedSkill s : com.smartdock.assistant.engine.core.SkillAssets.skills()) {
+        // Q8（2026-12-17）：文档技能带脚本、必须靠运行环境执行——运行环境未就绪一律标灰
+        // 「需要运行环境」，就绪后按逐类冒烟结果（当前 4/4 通过）决定是否可用。
+        boolean runtimeReady = AssistantRuntimeGate.ready();
+        for (com.smartdock.assistant.engine.core.SkillAssets.CatalogSkill s : com.smartdock.assistant.engine.core.SkillAssets.catalogSkills()) {
             // 批 4 题 2 案 1：判定统一走 AssistantSkillVisibilityService（此处原为手写复写第 2 份）
             if (!skillVisibility.visible(s.id(), s.minRole(), level, gate)) {
                 continue;
@@ -143,6 +148,24 @@ public class AssistantStatusController extends BaseController {
             row.put("desc", s.description());
             // 三审回修 P2（dsflash）：admin 档如实透出（旧二元映射会把 admin 压成 publisher）
             row.put("minRole", s.minRole() == 0 ? "member" : s.minRole() == 2 ? "admin" : "publisher");
+            // 平台转向 Q6-1（2026-12-15）：模块未开不再隐藏，标灰并写明依赖；核心技能恒 available=true
+            // Q14（2026-12-16）/ Q8（2026-12-17）：文档技能标记 + 运行环境/冒烟可用性
+            boolean docSkill = DocumentSkillCatalog.isDocSkill(s.id());
+            DocumentSkillCatalog.Availability docAvail =
+                docSkill ? DocumentSkillCatalog.availability(s.id(), runtimeReady) : null;
+            boolean available = s.available() && (docAvail == null || docAvail.available());
+            String disabledReason = available ? ""
+                : (s.disabledReason() != null && !s.disabledReason().isBlank()
+                    ? s.disabledReason()
+                    : (docAvail == null ? "" : docAvail.disabledReason()));
+            row.put("available", available);
+            row.put("disabledReason", disabledReason);
+            row.put("moduleKey", s.moduleKey());
+            row.put("docSkill", docSkill);
+            row.put("hasScripts", docSkill);
+            row.put("requiresRuntime", docAvail != null && docAvail.requiresRuntime());
+            row.put("smokeStatus", docAvail == null ? "" : docAvail.smokeStatus());
+            row.put("enabled", available);
             out.add(row);
         }
         return R.ok(out);

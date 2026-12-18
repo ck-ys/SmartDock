@@ -104,6 +104,10 @@ public interface AssistantMemoryMapper extends BaseMapper<AssistantMemory> {
     @Delete("DELETE FROM assistant_memory WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
     int clearAllOwn(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
+    /** 清除通道：按 (tenant,user) 物理删全部记忆 */
+    @Delete("DELETE FROM assistant_memory WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
+    int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
     /** 本人删单条（属主+租户双谓词；物理删——记忆无审计追责诉求，量级小） */
     @Delete("DELETE FROM assistant_memory WHERE tenant_id=#{tenantId}"
         + " AND user_id=#{userId} AND id=#{id}")

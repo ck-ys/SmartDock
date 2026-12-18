@@ -75,7 +75,8 @@ class SkillOfficialFormatZeroDiffUnitTest {
         copySkillsTree(base);
         try (FileSystemSkillRepository repo = new FileSystemSkillRepository(base, false)) {
             List<AgentSkill> loaded = repo.getAllSkills();
-            assertThat(loaded).as("官方仓装载技能数").hasSameSizeAs(SkillAssets.SKILLS);
+            assertThat(loaded).as("官方仓装载技能数 = 内嵌表 10 条 + Q14 文档技能 4 条")
+                .hasSize(SkillAssets.SKILLS.size() + DocumentSkillCatalog.DOC_SKILLS.size());
             for (SkillAssets.Skill src : SkillAssets.SKILLS) {
                 AgentSkill s = repo.getSkill(src.id());
                 assertThat(s).as("官方仓能按名取技能 %s", src.id()).isNotNull();
@@ -90,12 +91,26 @@ class SkillOfficialFormatZeroDiffUnitTest {
                 // 平台转向 B2：所属业务模块也走零漂移护栏（缺失=核心技能空串）
                 assertThat(String.valueOf(meta.getOrDefault("moduleKey", "")))
                     .as("技能 %s moduleKey", src.id()).isEqualTo(src.moduleKey());
-                assertThat(s.getSkillContent().strip()).as("技能 %s 正文与内嵌表零漂移", src.id())
-                    .isEqualTo(src.embeddedBody().strip());
+                assertThat(norm(s.getSkillContent())).as("技能 %s 正文与内嵌表零漂移", src.id())
+                    .isEqualTo(norm(src.embeddedBody()));
+            }
+            // Q14 文档技能：走官方格式装载，不重复内嵌表（正文直接来自资源文件）
+            for (DocumentSkillCatalog.DocSkill doc : DocumentSkillCatalog.DOC_SKILLS) {
+                AgentSkill s = repo.getSkill(doc.id());
+                assertThat(s).as("官方仓能按名取文档技能 %s", doc.id()).isNotNull();
+                assertThat(s.getName()).isEqualTo(doc.id());
+                assertThat(s.getDescription()).as("文档技能 %s description", doc.id()).isNotBlank();
+                assertThat(s.getSkillContent()).as("文档技能 %s 正文", doc.id()).isNotBlank();
+                assertThat(String.valueOf(s.getMetadata().getOrDefault("moduleKey", "")))
+                    .as("文档技能 %s 为核心能力、不挂业务模块", doc.id()).isEmpty();
             }
         } finally {
             deleteRecursively(base);
         }
+    }
+
+    private static String norm(String text) {
+        return text == null ? null : text.replace("\r\n", "\n").strip();
     }
 
     /** frontmatter 逐行防错位（name 首行/版本号存在），生成侧护栏；
@@ -104,11 +119,17 @@ class SkillOfficialFormatZeroDiffUnitTest {
     @Tag("dev")
     void frontmatterShapePinned() throws IOException {
         for (SkillAssets.Skill s : SkillAssets.SKILLS) {
-            String md = skillText(s.id());
+            String md = skillText(s.id()).replace("\r\n", "\n");
             assertThat(md).startsWith("---\nname: " + s.id() + "\n");
             assertThat(md).contains("version: ");
             assertThat(md).contains("displayName: " + s.name() + "\n");
             assertThat(md).contains("minRole: ");
+            assertThat(md).doesNotContain("triggers:");
+        }
+        // Q14 文档技能保留源插件 frontmatter（仅钉 name 首行与触发词不得回流）
+        for (DocumentSkillCatalog.DocSkill doc : DocumentSkillCatalog.DOC_SKILLS) {
+            String md = skillText(doc.id()).replace("\r\n", "\n");
+            assertThat(md).startsWith("---\nname: " + doc.id() + "\n");
             assertThat(md).doesNotContain("triggers:");
         }
     }

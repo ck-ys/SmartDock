@@ -12,6 +12,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
+import java.util.Map;
+
 /**
  * B 批题5「续看」桥接工厂：adapter 事件流改经 {@link AssistantRunStreamHub#bridge} 转发——
  * 原链由汇自订阅驱动（HTTP 断连不再拆链杀死 agent），出网一律订汇热流（先重放后直播）。
@@ -48,6 +50,10 @@ public class AssistantRefreshGuardAdapterFactory implements AguiAgentAdapterFact
         return new AguiAgentAdapter(agent, config) {
             @Override
             public Flux<AguiEvent> run(RunAgentInput input, RuntimeContext runtimeContext) {
+                // Q15（2026-12-16）：每条消息入口按本条 forwardedProps 覆盖/清空技能 mention，
+                // 下一条消息不继承。不修改 resolver（BE-SCOPE 负责回执字段），旧 skillId 由
+                // resolver 写 holder 单值，这里只在缺省时保持“未携带 mention”状态供降级读取。
+                syncMentionedSkills(input, runtimeContext);
                 Flux<AguiEvent> original = super.run(input, runtimeContext);
                 String runId = input == null ? null : input.getRunId();
                 if (runId == null || runId.isBlank()) {
@@ -60,5 +66,67 @@ public class AssistantRefreshGuardAdapterFactory implements AguiAgentAdapterFact
                 return runStreamHub.bridge(runId, original);
             }
         };
+    }
+
+    /**
+     * Q15：把本条消息 forwardedProps.mentionedSkillIds 同步进 holder（纯副作用，不抛异常）。
+     * 字段缺失/为空一律清空本会话 mention → 下一条消息绝不继承；旧 skillId 单值由 resolver 写入。
+     */
+    static void syncMentionedSkills(RunAgentInput input, RuntimeContext runtimeContext) {
+        if (input == null) {
+            return;
+        }
+        String threadId = input.getThreadId();
+        if ((threadId == null || threadId.isBlank()) && runtimeContext != null) {
+            threadId = runtimeContext.getThreadId();
+        }
+        if (threadId == null || threadId.isBlank()) {
+            return;
+        }
+        String tenantId = tenantIdOf(runtimeContext);
+        MapView props = propsOf(input);
+        // Q8/Q19：作用域随本条 run 上行（personal/company/team/tenant）；缺省=tenant
+        // 前端可能用 activeScope / active_scope，统一按白名单归一，非法值回落 tenant。
+        Object rawScope = props.has("activeScope") ? props.get("activeScope")
+            : (props.has("active_scope") ? props.get("active_scope") : null);
+        AssistantSkillHolder.setScope(threadId, rawScope);
+        if (props.has("mentionedSkillIds")) {
+            AssistantSkillHolder.setMentioned(threadId, props.get("mentionedSkillIds"), tenantId);
+        } else if (props.has("mentioned_skill_ids")) {
+            AssistantSkillHolder.setMentioned(threadId, props.get("mentioned_skill_ids"), tenantId);
+        } else {
+            AssistantSkillHolder.clearMentioned(threadId);
+        }
+    }
+
+    /** 从 resolver 写入的 {@code t:<tenantId>:<userId>} 解析租户；不匹配时退回全局租户。 */
+    static String tenantIdOf(RuntimeContext runtimeContext) {
+        String uid = runtimeContext == null ? null : runtimeContext.getUserId();
+        if (uid != null && uid.startsWith("t:")) {
+            String[] parts = uid.split(":", 3);
+            if (parts.length >= 2 && !parts[1].isBlank()) {
+                return parts[1];
+            }
+        }
+        return DatabaseSkillRepository.GLOBAL_TENANT;
+    }
+
+    /** forwardedProps 空安全读取的小包装（RunAgentInput 的 map 不可变但可能为 null）。 */
+    private record MapView(Map<String, Object> map) {
+        boolean has(String key) {
+            return map != null && map.containsKey(key);
+        }
+
+        Object get(String key) {
+            return map == null ? null : map.get(key);
+        }
+    }
+
+    private static MapView propsOf(RunAgentInput input) {
+        try {
+            return new MapView(input.getForwardedProps());
+        } catch (Exception e) {
+            return new MapView(null);
+        }
     }
 }

@@ -64,7 +64,8 @@ public class RuntimeProbeFactory {
                 RuntimeConfig.sandboxApiKey(),
                 RuntimeConfig.sandboxImage(),
                 workspaceDir(),
-                RuntimeConfig.sandboxHostWorkspace());
+                RuntimeConfig.sandboxHostWorkspace(),
+                RuntimeConfig.sandboxNetworkPolicy());
         }
         return sandboxClient;
     }

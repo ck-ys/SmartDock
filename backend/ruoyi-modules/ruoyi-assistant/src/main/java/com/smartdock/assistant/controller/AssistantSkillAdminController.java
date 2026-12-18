@@ -1,15 +1,22 @@
 package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.stp.StpUtil;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.engine.core.DatabaseSkillRepository;
+import com.smartdock.assistant.engine.core.DocumentSkillCatalog;
 import com.smartdock.assistant.engine.core.SkillCacheBroadcaster;
 import com.smartdock.assistant.engine.core.SkillAssets;
+import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
+import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.domain.model.AssistantSkill;
+import com.smartdock.assistant.domain.vo.AssistantSkillLibraryVo;
 import com.smartdock.assistant.mapper.AssistantSkillMapper;
 import com.smartdock.assistant.service.AssistantSkillAdminService;
+import com.smartdock.assistant.service.AssistantSkillLibraryService;
 import org.dromara.common.core.domain.R;
+import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -47,6 +54,129 @@ public class AssistantSkillAdminController extends BaseController {
     private final com.smartdock.assistant.service.AssistantSkillUsageService skillUsageService;
     /** 平台转向 B6（2026-12-14）：保存用例抽到服务（市场技能包处理器与管理台同走一套防呆） */
     private final AssistantSkillAdminService skillAdminService;
+    /** Q16（2026-12-16）：成员自助安装技能库（来源白名单/审批/审计/租户隔离） */
+    private final AssistantSkillLibraryService skillLibraryService;
+
+    public record InstallBo(String skillId, String sourceId) {
+    }
+
+    public record ImportBo(String skillId, String name, String description, String content, String source) {
+    }
+
+    public record ApproveBo(String requestId, Boolean approve) {
+    }
+
+    public record SkillBo(String skillId) {
+    }
+
+    public record ToggleBo(String skillId, Boolean enabled) {
+    }
+
+    public record PolicyBo(Boolean allowSelfInstall, Boolean enabled, Boolean allowImport,
+                           Boolean disableExternalImport, List<String> allowedSourceIds) {
+    }
+
+    @SaCheckPermission("smartdock:assistant:use")
+    @GetMapping("/library/sources")
+    public R<List<AssistantSkillLibraryVo.SourceVo>> librarySources() {
+        return R.ok(skillLibraryService.listSources(currentTenant()));
+    }
+
+    @SaCheckPermission("smartdock:assistant:use")
+    @GetMapping("/library/available")
+    public R<AssistantSkillLibraryVo.AvailableListVo> libraryAvailable() {
+        return R.ok(skillLibraryService.listAvailableEnvelope(currentTenant(), canManageLibrary()));
+    }
+
+    private static boolean canManageLibrary() {
+        try {
+            // Q16：治理区（审批/策略/卸载/启停管理）统一按 skill:edit 权限，与批准/策略端点一致
+            return StpUtil.hasPermission("smartdock:assistant:skill:edit");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @SaCheckPermission("smartdock:assistant:use")
+    @Log(title = "助手技能库-安装", businessType = BusinessType.INSERT)
+    @PostMapping("/library/install")
+    public R<AssistantSkillLibraryVo.ActionResultVo> libraryInstall(
+        @RequestBody InstallBo bo) {
+        if (bo == null) {
+            throw new ServiceException("请求内容不能为空", 400);
+        }
+        return R.ok(skillLibraryService.install(currentTenant(), LoginHelper.getUserId(),
+            bo.skillId(), bo.sourceId(), canManageLibrary()));
+    }
+
+    @SaCheckPermission("smartdock:assistant:use")
+    @Log(title = "助手技能库-导入", businessType = BusinessType.INSERT)
+    @PostMapping("/library/import")
+    public R<AssistantSkillLibraryVo.ActionResultVo> libraryImport(
+        @RequestBody ImportBo bo) {
+        if (bo == null) {
+            throw new ServiceException("请求内容不能为空", 400);
+        }
+        return R.ok(skillLibraryService.importSkill(currentTenant(), LoginHelper.getUserId(),
+            bo.skillId(), bo.name(), bo.description(), bo.content(), bo.source(), canManageLibrary()));
+    }
+
+    @SaCheckPermission("smartdock:assistant:skill:edit")
+    @Log(title = "助手技能库-审批", businessType = BusinessType.UPDATE)
+    @PostMapping("/library/approve")
+    public R<AssistantSkillLibraryVo.ActionResultVo> libraryApprove(
+        @RequestBody ApproveBo bo) {
+        if (bo == null) {
+            throw new ServiceException("请求内容不能为空", 400);
+        }
+        return R.ok(skillLibraryService.approve(currentTenant(), LoginHelper.getUserId(),
+            bo.requestId(), bo.approve()));
+    }
+
+    @SaCheckPermission("smartdock:assistant:use")
+    @Log(title = "助手技能库-卸载", businessType = BusinessType.DELETE)
+    @PostMapping("/library/uninstall")
+    public R<AssistantSkillLibraryVo.ActionResultVo> libraryUninstall(
+        @RequestBody SkillBo bo) {
+        if (bo == null) {
+            throw new ServiceException("请求内容不能为空", 400);
+        }
+        return R.ok(skillLibraryService.uninstall(currentTenant(), LoginHelper.getUserId(), bo.skillId(),
+            canManageLibrary()));
+    }
+
+    @SaCheckPermission("smartdock:assistant:use")
+    @Log(title = "助手技能库-启停", businessType = BusinessType.UPDATE)
+    @PostMapping("/library/toggle")
+    public R<AssistantSkillLibraryVo.ActionResultVo> libraryToggle(
+        @RequestBody ToggleBo bo) {
+        if (bo == null) {
+            throw new ServiceException("请求内容不能为空", 400);
+        }
+        return R.ok(skillLibraryService.toggle(currentTenant(), LoginHelper.getUserId(),
+            bo.skillId(), bo.enabled(), canManageLibrary()));
+    }
+
+    @SaCheckPermission("smartdock:assistant:use")
+    @GetMapping("/library/self-install-policy")
+    public R<AssistantSkillLibraryVo.PolicyVo> libraryGetPolicy() {
+        return R.ok(skillLibraryService.getPolicy(currentTenant()));
+    }
+
+    @SaCheckPermission("smartdock:assistant:skill:edit")
+    @Log(title = "助手技能库-自助安装策略", businessType = BusinessType.UPDATE)
+    @PostMapping("/library/self-install-policy")
+    public R<AssistantSkillLibraryVo.PolicyVo> librarySavePolicy(
+        @RequestBody PolicyBo bo) {
+        if (bo == null) {
+            throw new ServiceException("请求内容不能为空", 400);
+        }
+        Boolean allowSelfInstall = bo.allowSelfInstall() != null ? bo.allowSelfInstall() : bo.enabled();
+        Boolean allowImport = bo.disableExternalImport() != null
+            ? !bo.disableExternalImport() : bo.allowImport();
+        return R.ok(skillLibraryService.updatePolicy(currentTenant(), LoginHelper.getUserId(),
+            allowSelfInstall, allowImport, bo.allowedSourceIds()));
+    }
 
     /**
      * 当前租户口径（三审 dspro P1-5）：动态租户优先（超管切单位看/改谁家就是谁家），
@@ -75,7 +205,7 @@ public class AssistantSkillAdminController extends BaseController {
         Map<String, Map<String, Object>> usage = skillUsageService.usageOf(tenantId);
         List<Map<String, Object>> out = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
-        for (SkillAssets.LoadedSkill s : SkillAssets.skills(tenantId)) {
+        for (SkillAssets.LoadedSkill s : SkillAssets.skillsForCatalog(tenantId)) {
             Map<String, Object> row = baseRow(s);
             AssistantSkill mine = rowFor(dbRows, tenantId, s.id());
             AssistantSkill global = rowFor(dbRows, DatabaseSkillRepository.GLOBAL_TENANT, s.id());
@@ -111,6 +241,8 @@ public class AssistantSkillAdminController extends BaseController {
             out.add(row);
             seen.add(r.getSkillId());
         }
+        // Q14/Q8（2026-12-17）：Claude 官方四技能无桌面查看器，原「未移植（缺宿主）」查看器条目已下线；
+        // 文档技能自身的运行环境标灰由 baseRow 里的 applyDocAvailability 统一处理。
         return R.ok(out);
     }
 
@@ -184,7 +316,7 @@ public class AssistantSkillAdminController extends BaseController {
     }
 
     private SkillAssets.LoadedSkill findEffective(String skillId, String tenantId) {
-        for (SkillAssets.LoadedSkill s : SkillAssets.skills(tenantId)) {
+        for (SkillAssets.LoadedSkill s : SkillAssets.skillsForCatalog(tenantId)) {
             if (s.id().equals(skillId)) {
                 return s;
             }
@@ -199,7 +331,25 @@ public class AssistantSkillAdminController extends BaseController {
         row.put("description", s.description());
         row.put("minRole", DatabaseSkillRepository.minRoleName(s.minRole()));
         row.put("body", s.body());
+        applyDocAvailability(row, s.id());
         return row;
+    }
+
+    /**
+     * Q8（2026-12-17）：文档技能可用性——运行环境未就绪标灰「需要运行环境」，
+     * 就绪后按逐类冒烟结果（当前 4/4 通过）决定可用；非文档技能不加这两个字段（保持旧契约）。
+     */
+    private static void applyDocAvailability(Map<String, Object> row, String skillId) {
+        if (!DocumentSkillCatalog.isDocSkill(skillId)) {
+            return;
+        }
+        DocumentSkillCatalog.Availability a = DocumentSkillCatalog.availability(skillId,
+            AssistantRuntimeGate.ready());
+        row.put("docSkill", true);
+        row.put("available", a.available());
+        row.put("disabledReason", a.disabledReason());
+        row.put("requiresRuntime", a.requiresRuntime());
+        row.put("smokeStatus", a.smokeStatus());
     }
 
     /**
@@ -219,6 +369,10 @@ public class AssistantSkillAdminController extends BaseController {
             if (builtin.id().equals(skillId)) {
                 return DatabaseSkillRepository.minRoleName(builtin.minRole());
             }
+        }
+        if (DocumentSkillCatalog.isDocSkill(skillId)) {
+            return DatabaseSkillRepository.minRoleName(
+                ToolIdentity.LEVEL_MEMBER);
         }
         return "";
     }

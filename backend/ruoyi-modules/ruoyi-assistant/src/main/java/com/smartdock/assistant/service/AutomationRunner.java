@@ -74,6 +74,8 @@ public class AutomationRunner {
     private final AutomationModuleGuard moduleGuard;
     private final ISysUserService userService;
     private final ISysPermissionService permissionService;
+    /** Q20-1：开跑前与失败收口前检查租户是否启用且未到期 */
+    private final TenantAvailabilityGate availabilityGate;
     private final Executor executor;
 
     public AutomationRunner(AutomationMapper automationMapper,
@@ -91,6 +93,7 @@ public class AutomationRunner {
                             AutomationModuleGuard moduleGuard,
                             ISysUserService userService,
                             ISysPermissionService permissionService,
+                            TenantAvailabilityGate availabilityGate,
                             @Qualifier("automationExecutor") Executor executor) {
         this.automationMapper = automationMapper;
         this.runMapper = runMapper;
@@ -107,6 +110,7 @@ public class AutomationRunner {
         this.moduleGuard = moduleGuard;
         this.userService = userService;
         this.permissionService = permissionService;
+        this.availabilityGate = availabilityGate;
         this.executor = executor;
     }
 
@@ -168,6 +172,16 @@ public class AutomationRunner {
             fail(tenantId, runId, null, "这条自动化已被删除", true);
             return;
         }
+        // Q20-1：认领到开跑之间租户被停用/到期，或自动化被生命周期暂停——不执行、不计失败、不发通知。
+        if (!availabilityGate.isAvailable(tenantId)) {
+            automationMapper.pauseOne(tenantId, automation.getId(), "TENANT_UNAVAILABLE");
+            finishSilently(tenantId, runId, run, automation, "租户已停用或已到期，本次不执行");
+            return;
+        }
+        if (automation.getPauseReason() != null) {
+            finishSilently(tenantId, runId, run, automation, "自动化已暂停，本次不执行");
+            return;
+        }
         // 平台转向 B2（门禁 #26）：认领到开跑之间模块被关的竞态——不执行、不计连续失败。
         // 正常路径由 claimDue / runNow 提前拦下并写 paused_by_module；这里只收口已有 run 行。
         String closedModule = moduleGuard.firstClosedModule(tenantId, automation.getUsedModules());
@@ -186,6 +200,17 @@ public class AutomationRunner {
             // E-13（2026-11-06）：被管理员暂停的账号不再烧模型
             quotaService.assertEnabled(tenantId, automation.getUserId());
         } catch (ServiceException e) {
+            if (!availabilityGate.isAvailable(tenantId)) {
+                automationMapper.pauseOne(tenantId, automation.getId(), "TENANT_UNAVAILABLE");
+                finishSilently(tenantId, runId, run, automation, "租户已停用或已到期，本次不执行");
+                return;
+            }
+            String msg = e.getMessage() == null ? "" : e.getMessage();
+            if (msg.contains("账号已停用") || msg.contains("账号不存在")
+                || msg.contains("已不在这个单位") || msg.contains("没有使用 AI 助手的权限")) {
+                finishSilently(tenantId, runId, run, automation, msg);
+                return;
+            }
             fail(tenantId, runId, null, e.getMessage(), true);
             return;
         }
@@ -240,6 +265,11 @@ public class AutomationRunner {
                 throw e;
             }
         } catch (RuntimeException e) {
+            if (!availabilityGate.isAvailable(tenantId)) {
+                automationMapper.pauseOne(tenantId, automation.getId(), "TENANT_UNAVAILABLE");
+                finishSilently(tenantId, runId, run, automation, "租户已停用或已到期，本次不执行");
+                return;
+            }
             // 三审 P2：被暂停/配额用完/准入不过都不是自动化本身坏了——不记连续失败，
             // 否则每天排一次即累计一次，第 3 天整条自动化被自动停用，用户恢复配额后还得手动重开
             fail(tenantId, runId, null, friendly(e), false);
@@ -347,6 +377,14 @@ public class AutomationRunner {
 
     // ---------------------------------------------------------------- 收口
 
+    /** 租户不可用/自动化暂停时静默收口：不计连续失败、不发通知。 */
+    private void finishSilently(String tenantId, Long runId, AutomationRun run, Automation automation, String reason) {
+        String safe = reason == null || reason.isBlank() ? "本次不执行" : reason;
+        runMapper.finish(tenantId, runId, "FAILED", null, truncate(safe, 900), 0, null, run.getThreadId());
+        automationMapper.markRun(tenantId, automation.getId(), "FAILED", runId, now());
+        log.info("[Automation] 静默收口 run={} automation={}: {}", runId, automation.getId(), safe);
+    }
+
     /**
      * 收口为失败。
      *
@@ -368,6 +406,15 @@ public class AutomationRunner {
             return;
         }
         automationMapper.markRun(tenantId, automation.getId(), "FAILED", runId, now());
+        if (!availabilityGate.isAvailable(tenantId)) {
+            automationMapper.pauseOne(tenantId, automation.getId(), "TENANT_UNAVAILABLE");
+            log.info("[Automation] 租户不可用，静默收口（不计失败、不发通知） run={}", runId);
+            return;
+        }
+        if (automation.getPauseReason() != null) {
+            log.info("[Automation] 自动化已暂停，静默收口（不计失败、不发通知） run={}", runId);
+            return;
+        }
         int failures = countFailure ? failurePolicy.record(tenantId, automation.getId()) : 0;
         notifier.failure(automation, runId, safe, failures >= AutomationSchedule.FAILURE_LIMIT);
     }

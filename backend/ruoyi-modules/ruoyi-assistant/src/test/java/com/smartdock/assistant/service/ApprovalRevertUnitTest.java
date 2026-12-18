@@ -1,5 +1,6 @@
 package com.smartdock.assistant.service;
 
+import com.smartdock.aibilling.service.BillingGate;
 import com.smartdock.assistant.domain.gateway.TenantConfigGateway;
 import com.smartdock.assistant.domain.model.Automation;
 import com.smartdock.assistant.domain.model.AutomationRun;
@@ -43,10 +44,14 @@ class ApprovalRevertUnitTest {
     private final AiCreditLedgerMapper creditLedgerMapper = mock(AiCreditLedgerMapper.class);
     private final TenantWalletLedgerMapper walletLedgerMapper = mock(TenantWalletLedgerMapper.class);
     private final AutomationModuleGuard moduleGuard = mock(AutomationModuleGuard.class);
+    private final BillingGate billingGate = mock(BillingGate.class);
+    private final TenantAvailabilityGate availabilityGate = mock(TenantAvailabilityGate.class);
 
     private AssistantAutomationService service() {
+        when(availabilityGate.isAvailable(anyString())).thenReturn(true);
         return new AssistantAutomationService(automationMapper, runMapper, tenantConfig, runner, notifier,
-            failurePolicy, budgetGuard, userService, creditLedgerMapper, walletLedgerMapper, moduleGuard);
+            failurePolicy, budgetGuard, userService, creditLedgerMapper, walletLedgerMapper, moduleGuard,
+            billingGate, availabilityGate);
     }
 
     @Test

@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -39,6 +41,9 @@ public class WorkspaceJanitor {
 
     /** 保留期：30 天没访问就清 */
     public static final long RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000;
+    /** 回收站保留天数（会话文件整理 Q1，2026-12-17）：与 {@link WorkspaceStore#TRASH_RETENTION_DAYS} 同口径 */
+    public static final int TRASH_RETENTION_DAYS = WorkspaceStore.TRASH_RETENTION_DAYS;
+    private static final ZoneId TRASH_ZONE = WorkspaceStore.TRASH_ZONE;
     /** 跑脚本的小房间（{@code tmp/exec-*}）和全文输出暂存（{@code tmp/output-*}）这么久没人动过就清：
      *  一趟脚本最长 4 小时，5 小时没动的不可能还在用 */
     public static final long SCRIPT_ROOM_IDLE_MILLIS = 5L * 60 * 60 * 1000;
@@ -48,9 +53,19 @@ public class WorkspaceJanitor {
     private static final List<String> SCRIPT_ROOM_PREFIXES = List.of("exec-", "output-");
 
     private final Path base;
+    private final WorkspaceTrashLedger trashLedger;
 
     public WorkspaceJanitor(Path base) {
+        this(base, null);
+    }
+
+    /**
+     * @param trashLedger 回收站台账（会话文件整理 Q1）：non-null 时 {@link #sweepExpired(int)} 顺带清一批
+     *                    过期回收站；null（旧调用 / 无 DB 的纯盘测试）时跳过回收站清理
+     */
+    public WorkspaceJanitor(Path base, WorkspaceTrashLedger trashLedger) {
         this.base = base.toAbsolutePath().normalize();
+        this.trashLedger = trashLedger;
     }
 
     /**
@@ -80,7 +95,89 @@ public class WorkspaceJanitor {
             }
         }
         sweepStaleScriptRooms();
+        if (trashLedger != null) {
+            sweepExpiredTrash(limit);
+        }
         return deleted;
+    }
+
+    /**
+     * 清掉一批已过期的回收站条目（会话文件整理 Q1，2026-12-17）：按台账 {@code expires_at <= now}
+     * （GMT+8 墙上时间）判过期，物理目录在 {@code trash/<租户>/<用户>/<会话>/<trashKey>}。
+     *
+     * <p>每个会话在 {@link WorkspaceStore#underSessionLock} 里判过期再删，与该会话的删除 / 恢复互斥；
+     * 幂等：目录已经不在也照样删台账行；台账删失败下次重试；物理目录删到一半失败也保留台账下次重试。
+     * 目录链被换成链接的不删（不顺着链接删别处的东西）。</p>
+     *
+     * @param batch 这一批最多清几条（&lt;=0 按 1 算）
+     * @return 实际清掉的条数（不足 batch 个 = 已经清完）
+     */
+    public int sweepExpiredTrash(int batch) {
+        if (trashLedger == null) {
+            return 0;
+        }
+        int limit = batch <= 0 ? 1 : batch;
+        LocalDateTime now = LocalDateTime.now(TRASH_ZONE);
+        List<WorkspaceTrashRecord> expired;
+        try {
+            expired = trashLedger.listExpired(now, limit);
+        } catch (RuntimeException e) {
+            log.warn("[WorkspaceJanitor] 列过期回收站台账失败: {}", e.toString());
+            return 0;
+        }
+        if (expired == null || expired.isEmpty()) {
+            return 0;
+        }
+        int deleted = 0;
+        for (WorkspaceTrashRecord r : expired) {
+            if (r == null) {
+                continue;
+            }
+            try {
+                Boolean gone = WorkspaceStore.underSessionLock(r.tenantId(), r.userId(), r.threadId(),
+                    () -> purgeTrashIfExpired(r, now));
+                if (Boolean.TRUE.equals(gone)) {
+                    deleted++;
+                    log.info("[WorkspaceJanitor] 清掉过期回收站条目: trash/{}/{}/{}/{}",
+                        WorkspacePaths.safeSegment(r.tenantId()), r.userId() == null ? 0L : r.userId(),
+                        WorkspacePaths.safeSegment(r.threadId()), WorkspacePaths.safeSegment(r.trashKey()));
+                }
+            } catch (IOException | RuntimeException e) {
+                log.warn("[WorkspaceJanitor] 回收站条目清理失败（下次重试）key={}: {}", r.trashKey(), e.toString());
+            }
+        }
+        return deleted;
+    }
+
+    /** 锁内跑：再判一次过期，删物理目录 → 删台账行（幂等） */
+    private boolean purgeTrashIfExpired(WorkspaceTrashRecord r, LocalDateTime now) throws IOException {
+        if (r.expiresAt() == null || r.expiresAt().isAfter(now)) {
+            return false;
+        }
+        Path itemDir = WorkspacePaths.trashItemDir(base, r.tenantId(), r.userId(), r.threadId(), r.trashKey()).normalize();
+        if (!itemDir.startsWith(base)) {
+            return false;
+        }
+        if (Files.exists(itemDir, LinkOption.NOFOLLOW_LINKS)) {
+            Path real = realOrNothing(itemDir);
+            if (real == null) {
+                // 目录链被换成链接（或已经不是目录）：不顺着删别处的东西，台账留着下次再判
+                log.warn("[WorkspaceJanitor] 回收站条目目录是链接或读不出，跳过清理 key={}", r.trashKey());
+                return false;
+            }
+            WorkspaceTree.deleteRecursively(real, this::deleteEntry);
+        }
+        try {
+            if (r.id() != null) {
+                trashLedger.deleteById(r.id());
+            } else {
+                trashLedger.delete(r.tenantId(), r.userId(), r.threadId(), r.trashKey());
+            }
+        } catch (RuntimeException e) {
+            log.warn("[WorkspaceJanitor] 回收站台账删不掉（下次重试）key={}: {}", r.trashKey(), e.toString());
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -172,6 +269,112 @@ public class WorkspaceJanitor {
             }
         }
         return new WorkspaceUsage(total, dirs, oldest);
+    }
+
+    /**
+     * 草稿会话是否有盘上文件（Q13）：会话文件夹或留底目录里只要还有普通文件就算有；
+     * 路径链接/不存在按无文件处理（清理沿 WorkspaceTree 的同套防越界）。
+     */
+    public boolean sessionHasFiles(String tenantId, Long userId, String threadId) {
+        Path session = WorkspacePaths.sessionDir(base, tenantId, userId, threadId);
+        Path backup = WorkspacePaths.backupDir(base, tenantId, userId, threadId);
+        return hasAnyFile(session) || hasAnyFile(backup);
+    }
+
+    private boolean hasAnyFile(Path dir) {
+        Path real = realOrNothing(dir);
+        if (real == null) {
+            return false;
+        }
+        try {
+            for (WorkspaceTree.Entry e : WorkspaceTree.walk(real, Integer.MAX_VALUE)) {
+                if (e.file()) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (IOException e) {
+            return true; // 读不出来时按「有文件」保守处理，不误删
+        }
+    }
+
+    /**
+     * 删除草稿会话的盘上目录（会话 + 留底 + 回收站）；只在确认无文件后调用。
+     *
+     * @return 三个根里是否至少删掉一个真实存在的目录层根（都不存在或全部删除失败为 false）
+     */
+    public boolean deleteDraftSessionDirs(String tenantId, Long userId, String threadId) {
+        Path session = WorkspacePaths.sessionDir(base, tenantId, userId, threadId);
+        Path backup = WorkspacePaths.backupDir(base, tenantId, userId, threadId);
+        Path trash = WorkspacePaths.trashDir(base, tenantId, userId, threadId);
+        boolean deleted = false;
+        boolean trashCleared = true;
+        for (Path raw : List.of(session, backup, trash)) {
+            Path real = realOrNothing(raw);
+            if (real == null) {
+                continue;
+            }
+            try {
+                WorkspaceTree.deleteRecursively(real, this::deleteEntry);
+                deleted = true;
+            } catch (IOException e) {
+                if (raw.equals(trash)) {
+                    trashCleared = false;
+                }
+                log.warn("[WorkspaceJanitor] 草稿会话目录删除失败 {}: {}", real, e.getMessage());
+            }
+        }
+        if (trashLedger != null && trashCleared) {
+            try {
+                trashLedger.deleteBySession(tenantId, userId, threadId);
+            } catch (RuntimeException e) {
+                log.warn("[WorkspaceJanitor] 草稿会话回收站台账删除失败 tenant={} user={} thread={}: {}",
+                    tenantId, userId, threadId, e.toString());
+            }
+        }
+        return deleted;
+    }
+
+    /**
+     * 个人数据清除（Q20-1）：删该用户全部会话文件夹、留底目录与回收站目录；回收站目录清成功时一并删
+     * 回收站台账行（删失败或台账删除异常时保留台账行，交过期清理 / 下次重试）。
+     * 返回遍历到的普通文件数（包含回收站物理文件与隐藏元数据 sidecar；某根删除失败时其中已计数文件不回减）。
+     * 不走链接、不出工作区根；根不存在返回 0。
+     */
+    public int purgeUserFiles(String tenantId, Long userId) {
+        int files = 0;
+        boolean trashCleared = true;
+        for (Path rootRaw : List.of(WorkspacePaths.userRoot(base, tenantId, userId),
+                WorkspacePaths.userBackupRoot(base, tenantId, userId),
+                WorkspacePaths.userTrashRoot(base, tenantId, userId))) {
+            Path real = realOrNothing(rootRaw);
+            if (real == null) {
+                continue;
+            }
+            try {
+                List<WorkspaceTree.Entry> entries = WorkspaceTree.walk(real, Integer.MAX_VALUE);
+                for (WorkspaceTree.Entry e : entries) {
+                    if (e.file()) {
+                        files++;
+                    }
+                }
+                WorkspaceTree.deleteRecursively(real, this::deleteEntry);
+            } catch (IOException e) {
+                if (rootRaw.equals(WorkspacePaths.userTrashRoot(base, tenantId, userId))) {
+                    trashCleared = false;
+                }
+                log.warn("[WorkspaceJanitor] 个人工作区目录删除失败 {}: {}", real, e.getMessage());
+            }
+        }
+        if (trashLedger != null && trashCleared) {
+            try {
+                trashLedger.deleteByUser(tenantId, userId);
+            } catch (RuntimeException e) {
+                log.warn("[WorkspaceJanitor] 个人数据清除回收站台账失败 tenant={} user={}: {}",
+                    tenantId, userId, e.toString());
+            }
+        }
+        return files;
     }
 
     // ---------------------------------------------------------------- 内部

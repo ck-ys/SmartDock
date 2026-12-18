@@ -5,8 +5,8 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.service.AssistantModelSettingService;
 import com.smartdock.shared.deployment.domain.OwnerOnly;
+import com.smartdock.shared.tenant.support.TenantContext;
 import org.dromara.common.core.domain.R;
-import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.web.core.BaseController;
 import com.smartdock.domain.vo.AiConfigVo;
 import com.smartdock.service.IAiConfigService;
@@ -31,19 +31,20 @@ public class AssistantModelSettingController extends BaseController {
 
     private final AssistantModelSettingService settingService;
     private final IAiConfigService aiConfigService;
+    private final TenantContext tenantContext;
 
     /** 读本租户助手模型设置（无行=默认视图：无默认指向/自选关/不限范围） */
     @SaCheckPermission("smartdock:assistant:config")
     @GetMapping
     public R<AssistantModelSettingService.SettingView> get() {
-        return R.ok(settingService.view(LoginHelper.getTenantId()));
+        return R.ok(settingService.view(tenantContext.resolveTenantId()));
     }
 
     /** 本租户可用 CHAT 行+单价（批4 Q5/Q6：选择卡下拉数据源，★默认行排最前） */
     @SaCheckPermission("smartdock:assistant:config")
     @GetMapping("/options")
     public R<List<AiConfigVo>> options() {
-        return R.ok(aiConfigService.listUsableWithPrice(LoginHelper.getTenantId(), "CHAT"));
+        return R.ok(aiConfigService.listUsableWithPrice(tenantContext.resolveTenantId(), "CHAT"));
     }
 
     /**
@@ -54,7 +55,7 @@ public class AssistantModelSettingController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/model-choice")
     public R<Map<String, Object>> modelChoice() {
-        String tenantId = LoginHelper.getTenantId();
+        String tenantId = tenantContext.resolveTenantId();
         AssistantModelSettingService.SettingView setting = settingService.view(tenantId);
         // 超级 E2E 2026-10-10 修复：选项过 CNY 闸（与工厂裁决同源）——USD/无价行不进
         // 用户选择器，防「选了 deepseek-chat 实际静默跑默认模型」的 pill 与计费不符。
@@ -152,7 +153,7 @@ public class AssistantModelSettingController extends BaseController {
             : String.valueOf(body.get("switchScope"));
         String tier = body.get("backendThinkingTier") == null ? null
             : String.valueOf(body.get("backendThinkingTier"));
-        return R.ok(settingService.update(LoginHelper.getTenantId(), configId, allowSwitch, scope,
+        return R.ok(settingService.update(tenantContext.resolveTenantId(), configId, allowSwitch, scope,
             backendDefaultConfigId, tier, backendMaxTokens));
     }
 }

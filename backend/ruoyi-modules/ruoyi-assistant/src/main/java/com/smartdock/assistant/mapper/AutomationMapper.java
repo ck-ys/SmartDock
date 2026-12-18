@@ -2,6 +2,7 @@ package com.smartdock.assistant.mapper;
 
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -82,6 +83,7 @@ public interface AutomationMapper extends BaseMapper<Automation> {
 
     /** 开关（自建项；开=重算下次，关=清空下次） */
     @Update("UPDATE automation SET enabled=#{enabled}, next_run_at=#{nextRunAt},"
+        + " pause_reason=CASE WHEN #{enabled}='1' THEN NULL ELSE pause_reason END,"
         + " consecutive_failures=CASE WHEN #{enabled}='1' THEN 0 ELSE consecutive_failures END,"
         + " update_by=#{userId}, update_time=CURRENT_TIMESTAMP"
         + " WHERE id=#{id} AND tenant_id=#{tenantId} AND user_id=#{userId} AND builtin='0' AND del_flag='0'")
@@ -103,7 +105,7 @@ public interface AutomationMapper extends BaseMapper<Automation> {
      * 必须在事务内调用；拿到行后先推进 next_run_at 再执行（open-webui 同款）。
      */
     @Select("SELECT * FROM automation WHERE del_flag='0' AND enabled='1' AND builtin='0'"
-        + " AND paused_by_module IS NULL"
+        + " AND paused_by_module IS NULL AND pause_reason IS NULL"
         + " AND next_run_at IS NOT NULL AND next_run_at <= #{now}"
         + " ORDER BY next_run_at ASC LIMIT #{limit} FOR UPDATE SKIP LOCKED")
     List<Automation> claimDue(@Param("now") LocalDateTime now, @Param("limit") int limit);
@@ -131,6 +133,64 @@ public interface AutomationMapper extends BaseMapper<Automation> {
         + " WHERE id=#{id} AND tenant_id=#{tenantId}")
     int updateUsedModules(@Param("tenantId") String tenantId, @Param("id") Long id,
                           @Param("usedModules") String usedModules);
+
+    /** 生命周期暂停：停用/删号/租户停用到期时置 enabled=0 + pause_reason；不计失败、不发通知 */
+    @Update("UPDATE automation SET enabled='0', next_run_at=NULL, pause_reason=#{reason},"
+        + " update_time=CURRENT_TIMESTAMP WHERE tenant_id=#{tenantId} AND user_id=#{userId}"
+        + " AND builtin='0' AND del_flag='0'")
+    int pauseByUser(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                    @Param("reason") String reason);
+
+    /** 单条暂停（执行前发现租户/所有者不可用时的兜底） */
+    @Update("UPDATE automation SET enabled='0', next_run_at=NULL, pause_reason=#{reason},"
+        + " update_time=CURRENT_TIMESTAMP WHERE tenant_id=#{tenantId} AND id=#{id}")
+    int pauseOne(@Param("tenantId") String tenantId, @Param("id") Long id, @Param("reason") String reason);
+
+    /** 租户级暂停 */
+    @Update("UPDATE automation SET enabled='0', next_run_at=NULL, pause_reason=#{reason},"
+        + " update_time=CURRENT_TIMESTAMP WHERE tenant_id=#{tenantId} AND builtin='0' AND del_flag='0'")
+    int pauseByTenant(@Param("tenantId") String tenantId, @Param("reason") String reason);
+
+    /** 删号转交：归属改为接手人、默认暂停待本人确认；满额用 TRANSFER_PENDING_QUOTA */
+    @Update("UPDATE automation SET user_id=#{toUserId}, enabled='0', next_run_at=NULL,"
+        + " pause_reason=#{reason}, update_by=#{toUserId}, update_time=CURRENT_TIMESTAMP"
+        + " WHERE tenant_id=#{tenantId} AND user_id=#{fromUserId} AND builtin='0' AND del_flag='0'")
+    int transferOwner(@Param("tenantId") String tenantId, @Param("fromUserId") Long fromUserId,
+                      @Param("toUserId") Long toUserId, @Param("reason") String reason);
+
+    /** 审批人离场同批改审批人（删号转交） */
+    @Update("UPDATE automation SET approver_user_id=#{toUserId}, update_time=CURRENT_TIMESTAMP"
+        + " WHERE tenant_id=#{tenantId} AND approver_user_id=#{fromUserId} AND builtin='0' AND del_flag='0'")
+    int transferApprover(@Param("tenantId") String tenantId, @Param("fromUserId") Long fromUserId,
+                         @Param("toUserId") Long toUserId);
+
+    /** 停用/删除审批人时暂停其可审批的自动化 */
+    @Update("UPDATE automation SET enabled='0', next_run_at=NULL, pause_reason=#{reason},"
+        + " update_time=CURRENT_TIMESTAMP WHERE tenant_id=#{tenantId} AND approver_user_id=#{userId}"
+        + " AND builtin='0' AND del_flag='0'")
+    int pauseByApprover(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                        @Param("reason") String reason);
+
+    /** 租户负责人确认恢复：取本租户因租户停用/到期而暂停的自建项 */
+    @Select("SELECT * FROM automation WHERE tenant_id=#{tenantId} AND builtin='0' AND del_flag='0'"
+        + " AND enabled='0' AND pause_reason IN ('TENANT_DISABLED','TENANT_EXPIRED','TENANT_UNAVAILABLE')")
+    List<Automation> selectTenantPaused(@Param("tenantId") String tenantId);
+
+    /** 租户负责人确认恢复单条（仅租户级暂停原因可恢复，转正后由调度器重新排期） */
+    @Update("UPDATE automation SET enabled='1', pause_reason=NULL, next_run_at=#{nextRunAt},"
+        + " consecutive_failures=0, update_by=#{actor}, update_time=CURRENT_TIMESTAMP"
+        + " WHERE id=#{id} AND tenant_id=#{tenantId} AND builtin='0' AND del_flag='0'"
+        + " AND pause_reason IN ('TENANT_DISABLED','TENANT_EXPIRED','TENANT_UNAVAILABLE')")
+    int resumeTenantPaused(@Param("tenantId") String tenantId, @Param("id") Long id,
+                            @Param("nextRunAt") LocalDateTime nextRunAt, @Param("actor") Long actor);
+
+    /** 本人数据导出：本人自建自动化（不含内置项）。 */
+    @Select("SELECT * FROM automation WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND builtin='0' AND del_flag='0' ORDER BY id ASC")
+    List<Automation> selectOwnedForExport(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
+    /** 个人数据清除：删本人自建自动化 */
+    @Delete("DELETE FROM automation WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND builtin='0'")
+    int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
     @Update("UPDATE automation SET next_run_at=#{nextRunAt} WHERE id=#{id} AND tenant_id=#{tenantId}")
     int advanceNextRun(@Param("tenantId") String tenantId, @Param("id") Long id,

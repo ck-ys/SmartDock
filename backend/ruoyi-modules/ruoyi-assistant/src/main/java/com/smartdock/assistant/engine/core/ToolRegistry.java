@@ -7,7 +7,9 @@ import com.smartdock.assistant.engine.runtime.ProcessCommandRunner;
 import com.smartdock.assistant.engine.runtime.RuntimeConfig;
 import com.smartdock.assistant.engine.tools.ConvertDocumentTool;
 import com.smartdock.assistant.engine.tools.JobOutputTool;
+import com.smartdock.assistant.engine.tools.ReportBlockedCapabilityTool;
 import com.smartdock.assistant.engine.tools.RuntimeExecTool;
+import com.smartdock.assistant.engine.tools.SkillLibrarySearchTool;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.engine.tools.WorkspaceDocTools;
 import com.smartdock.assistant.engine.tools.WorkspaceReadTools;
@@ -17,6 +19,7 @@ import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.service.IAiSearchService;
 import com.smartdock.assistant.service.MessageWriteService;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
+import com.smartdock.assistant.support.ToolGateTiers;
 import io.agentscope.core.permission.PermissionBehavior;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionRule;
@@ -223,6 +226,16 @@ public final class ToolRegistry {
                 RuntimeConfig.dockerBin()),
             d -> AssistantRuntimeGate.ready(),
             true),
+        // 登记用不了（三张板并行 Q6，2026-12-17）：只读当前运行环境状态并落一条被挡登记，
+        // 不执行任何脚本/文件操作；恒注册（没有运行环境时正好要登记），权限 ALLOW、不弹卡。
+        new ToolSpec(Set.of("report_blocked_capability"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new ReportBlockedCapabilityTool(id, d), null),
+        // 技能库只读查询（三张板并行 Q9，2026-12-17）：模型没有安装权限，只查不装；
+        // 安装必须由用户确认后、前端以当前用户身份调 Q16 服务端接口。只读 ALLOW 全角色。
+        new ToolSpec(Set.of("search_skill_library"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new SkillLibrarySearchTool(id), null),
         // 查后台脚本结果（运行环境与工具链板 v2.3「三层时钟」决定①，2026-12-09）：
         // execute 跑超过前台 120 秒会转后台返任务号，模型用本工具按任务号查进度 / 结果。
         // 只读、不弹卡；可用条件与 execute 同源（没有运行环境就没有后台任务可查）。
@@ -273,9 +286,20 @@ public final class ToolRegistry {
     public static Set<String> registerAll(Toolkit toolkit, ToolIdentity identity, ToolDeps deps,
                                           PermissionContextState.Builder pb,
                                           Map<String, String> toolGate) {
+        return registerAll(toolkit, identity, deps, pb, toolGate,
+            ToolGateTiers.SCOPE_TENANT);
+    }
+
+    /**
+     * 作用域版注册（Q8/Q19）：个人 / 团队·公司跳过角色档、平台内置全开；租户显式
+     * off/admin 仍硬底线，关闭模块与危险写确认不在本方法范围。
+     */
+    public static Set<String> registerAll(Toolkit toolkit, ToolIdentity identity, ToolDeps deps,
+                                          PermissionContextState.Builder pb,
+                                          Map<String, String> toolGate, String scope) {
         Set<String> registered = new LinkedHashSet<>();
         for (ToolSpec spec : SPECS) {
-            int minRole = effectiveMinRole(spec, toolGate);
+            int minRole = effectiveMinRoleForScope(spec, toolGate, scope);
             if (minRole < 0 || identity.getRoleLevel() < minRole) {
                 continue;
             }
@@ -326,49 +350,60 @@ public final class ToolRegistry {
      * 任一 off→整组关；否则取命中档位最高者——不再依赖 Set 迭代序的"先命中"。
      */
     public static int effectiveMinRole(ToolSpec spec, java.util.Map<String, String> toolGate) {
-        if (toolGate != null) {
-            boolean anyOff = false;
-            boolean anyHit = false;
-            int strictest = spec.minRoleLevel();
-            for (String name : spec.toolNames()) {
-                String v = toolGate.get(name);
-                if (v == null) {
-                    continue;
-                }
-                int single = effectiveMinRoleSingle(name, spec.minRoleLevel(), v);
-                if (single < 0) {
-                    anyOff = true;
-                } else {
-                    anyHit = true;
-                    strictest = Math.max(strictest, single);
-                }
-            }
-            if (anyOff) {
+        int strictest = ToolIdentity.LEVEL_MEMBER;
+        for (String name : spec.toolNames()) {
+            String v = toolGate == null ? null : toolGate.get(name);
+            int single = effectiveMinRoleSingle(name, spec.minRoleLevel(), v);
+            if (single < 0) {
                 return -1;
             }
-            if (anyHit) {
-                return strictest;
-            }
+            strictest = Math.max(strictest, single);
         }
-        return spec.minRoleLevel();
+        return strictest;
     }
 
     /**
      * 单键档位核心（B 批 2026-10-27 抽出）：off=-1；member/admin 与内置门槛取 max（只升不降）；
      * 未配置/非法值=内置门槛。工具（矩阵行）与技能（skill:&lt;name&gt; 行）共用此函数=
      * 两类对象的开关语义单一真相，演进只改这一处。
+     *
+     * <p>2026-12-16 一致性预审修正：TOOL_META.riskLevel=high 的工具在租户作用域未配置覆盖时
+     * 默认仅管理员（有效档=2），管理员显式保存 member 后降为成员可用；技能键不在 TOOL_META 中，
+     * 不受影响。</p>
      */
     public static int effectiveMinRoleSingle(String key, int builtinLevel, String override) {
-        if (override == null) {
-            return builtinLevel;
+        return ToolGateTiers.minRole(
+            ToolGateTiers.SCOPE_TENANT, builtinLevel, override,
+            highRisk(key));
+    }
+
+    /** 高危风险判定：只认元数据 riskLevel=high（web_search / execute），未登记工具按非高危保守。 */
+    static boolean highRisk(String toolName) {
+        ToolMeta meta = TOOL_META.get(toolName);
+        return meta != null && "high".equals(meta.riskLevel());
+    }
+
+    /**
+     * 带作用域的单键档位（2026-12-16 Q8/Q19）：个人 / 团队·公司跳过角色档、平台内置全开，
+     * 但租户显式「停用 / 仅管理员」仍是硬底线；租户作用域与 {@link #effectiveMinRoleSingle} 同口径。
+     */
+    public static int effectiveMinRoleSingleForScope(String scope, String key, int builtinLevel, String override) {
+        return ToolGateTiers.minRole(scope, builtinLevel, override,
+            highRisk(key));
+    }
+
+    /** 多工具 spec 聚合的作用域版（规则同 {@link #effectiveMinRole(ToolSpec, Map)}，角色档按作用域）。 */
+    public static int effectiveMinRoleForScope(ToolSpec spec, Map<String, String> toolGate, String scope) {
+        int strictest = ToolIdentity.LEVEL_MEMBER;
+        for (String name : spec.toolNames()) {
+            String v = toolGate == null ? null : toolGate.get(name);
+            int single = effectiveMinRoleSingleForScope(scope, name, spec.minRoleLevel(), v);
+            if (single < 0) {
+                return -1;
+            }
+            strictest = Math.max(strictest, single);
         }
-        return switch (override) {
-            case "off" -> -1;
-            case "member" -> Math.max(builtinLevel, ToolIdentity.LEVEL_MEMBER);
-            case "admin" -> Math.max(builtinLevel, ToolIdentity.LEVEL_ADMIN);
-            // 非法值忽略——配置面已限下拉，此处兜底不炸链
-            default -> builtinLevel;
-        };
+        return strictest;
     }
 
     /** 全量工具名（不分角色，守卫测试比对用）。 */
@@ -445,6 +480,10 @@ public final class ToolRegistry {
         Map.entry("execute", new ToolMeta("运行脚本", "执行", 1, "管理员打开运行环境、三步检测全过后才可用",
             "high", "隔离容器跑脚本（非 root；断网 / 只读根看部署；危险命令拒绝）")),
         Map.entry("job_output", new ToolMeta("查任务结果", "查询", 1, "只有跑脚本转到后台时才有任务可查",
-            "low", "查后台脚本跑到哪了、结果是什么"))
+            "low", "查后台脚本跑到哪了、结果是什么")),
+        Map.entry("report_blocked_capability", new ToolMeta("登记用不了", "交互", 2, "",
+            "low", "登记这次用不了的能力，给管理员一个信号（不执行任何操作）")),
+        Map.entry("search_skill_library", new ToolMeta("查询技能库", "查询", 1, "",
+            "low", "查技能库里有什么可装的技能（只看，不安装）"))
     );
 }

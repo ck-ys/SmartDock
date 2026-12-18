@@ -10,6 +10,7 @@ import com.smartdock.assistant.domain.vo.WorkspaceFileContentVo;
 import com.smartdock.assistant.domain.vo.WorkspaceFileListVo;
 import com.smartdock.assistant.domain.vo.WorkspaceFileVersionVo;
 import com.smartdock.assistant.domain.vo.WorkspaceFileVo;
+import com.smartdock.assistant.domain.vo.WorkspaceTrashItemVo;
 import com.smartdock.assistant.engine.core.AssistantDocWorkLimits;
 import com.smartdock.assistant.engine.doc.DocumentEngine;
 import com.smartdock.assistant.engine.doc.InspectResult;
@@ -22,7 +23,10 @@ import com.smartdock.assistant.engine.workspace.WorkspaceFile;
 import com.smartdock.assistant.engine.workspace.WorkspaceFileException;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
+import com.smartdock.assistant.engine.workspace.WorkspaceTrashLedger;
+import com.smartdock.assistant.engine.workspace.WorkspaceTrashRecord;
 import com.smartdock.assistant.engine.workspace.WorkspaceVersion;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +36,8 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -59,9 +65,13 @@ public class WorkspaceFileService {
     /** 版本号只收正整数（防线 ③）：1–999999999，别的一律 400 */
     private static final Pattern VERSION = Pattern.compile("^[1-9]\\d{0,8}$");
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** 时间存储 / 展示口径：后端固定 GMT+8 墙上时间（与数据库 timestamp without time zone 一致） */
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     private final AssistantConversationMapper conversationMapper;
     private final Path base;
+    /** 回收站台账（会话文件整理 Q1）：单测可不传（null）；Spring 里由 WorkspaceTrashLedgerAdapter 注入 */
+    private final WorkspaceTrashLedger trashLedger;
 
     /** 右栏文本预览上限：默认 1 MB，yml / 环境变量可调（2026-12-06 用户拍板），夹在 1 KB–8 MB 之间 */
     private static final int PREVIEW_LIMIT_MIN = 1024;
@@ -74,21 +84,79 @@ public class WorkspaceFileService {
         this.previewLimitBytes = Math.min(PREVIEW_LIMIT_MAX, Math.max(PREVIEW_LIMIT_MIN, previewLimitBytes));
     }
 
-    /** 单测 / 非 Spring 场景：直接给工作区根 */
+    /** 单测 / 非 Spring 场景：直接给工作区根（无回收站台账：旧测试的删除 / 回收站方法会报「回收站不可用」） */
     public WorkspaceFileService(AssistantConversationMapper conversationMapper, Path base) {
-        this.conversationMapper = conversationMapper;
-        this.base = base.toAbsolutePath().normalize();
+        this(conversationMapper, base, null);
     }
 
-    /** Spring：工作区根是进程级单例（与压缩归档 / 写工具同一棵树） */
+    /** 单测 / 非 Spring 场景，带台账（文件整理与回收站单测用） */
+    public WorkspaceFileService(AssistantConversationMapper conversationMapper, Path base,
+                                WorkspaceTrashLedger trashLedger) {
+        this.conversationMapper = conversationMapper;
+        this.base = base.toAbsolutePath().normalize();
+        this.trashLedger = trashLedger;
+    }
+
+    /** Spring：工作区根是进程级单例（与压缩归档 / 写工具同一棵树）；台账走 MyBatis-Plus 实现 */
     @Autowired
-    public WorkspaceFileService(AssistantConversationMapper conversationMapper, WorkspaceManager workspaceManager) {
-        this(conversationMapper, workspaceManager.getWorkspace());
+    public WorkspaceFileService(AssistantConversationMapper conversationMapper, WorkspaceManager workspaceManager,
+                                WorkspaceTrashLedger trashLedger) {
+        this(conversationMapper, workspaceManager.getWorkspace(), trashLedger);
     }
 
     /** 清单（R6-1 起 files ＋ dirs 两段；files 每行字段与老接口一个不少） */
     public WorkspaceFileListVo list(String tenantId, Long userId, String threadId) {
+        return listOf(storeFor(tenantId, userId, threadId));
+    }
+
+    /**
+     * 新建文件夹（会话文件整理 Q1）：归属校验后调存储层；返回刷新后的清单（与 {@link #list} 同形）。
+     */
+    public WorkspaceFileListVo mkdir(String tenantId, Long userId, String threadId, String path) {
         WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        store.mkdir(path);
+        return listOf(store);
+    }
+
+    /** 改名（Q1）：单段新名字、只改这一层；返回刷新后的清单 */
+    public WorkspaceFileListVo rename(String tenantId, Long userId, String threadId, String path, String newName) {
+        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        store.rename(path, newName);
+        return listOf(store);
+    }
+
+    /** 移动（Q1）：{@code targetDir} 为空串 = 会话根；返回刷新后的清单 */
+    public WorkspaceFileListVo move(String tenantId, Long userId, String threadId, String path, String targetDir) {
+        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        store.move(path, targetDir);
+        return listOf(store);
+    }
+
+    /** 软删除进回收站（Q1）：返回落库后的回收站条目（= 接口 TrashItemVo） */
+    public WorkspaceTrashItemVo delete(String tenantId, Long userId, String threadId, String path) {
+        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        return toTrashVo(store.delete(path));
+    }
+
+    /** 回收站列表（Q1）：按删除时间倒序；过期项不显示 */
+    public List<WorkspaceTrashItemVo> listTrash(String tenantId, Long userId, String threadId) {
+        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        List<WorkspaceTrashItemVo> out = new ArrayList<>();
+        for (WorkspaceTrashRecord r : store.listTrash()) {
+            out.add(toTrashVo(r));
+        }
+        return out;
+    }
+
+    /** 从回收站恢复（Q1）：放回原位置；返回刷新后的清单 */
+    public WorkspaceFileListVo restoreTrash(String tenantId, Long userId, String threadId, String trashId) {
+        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        store.restoreTrash(trashId);
+        return listOf(store);
+    }
+
+    /** list() 与整理接口返回值的共用装配：files ＋ dirs，读完 touch 会话文件夹（保留期按访问算） */
+    private WorkspaceFileListVo listOf(WorkspaceStore store) {
         List<WorkspaceFileVo> files = new ArrayList<>();
         for (WorkspaceFile f : store.list()) {
             files.add(toVo(f));
@@ -110,12 +178,28 @@ public class WorkspaceFileService {
         return out;
     }
 
+    private static WorkspaceTrashItemVo toTrashVo(WorkspaceTrashRecord r) {
+        WorkspaceTrashItemVo vo = new WorkspaceTrashItemVo();
+        vo.setTrashId(r.trashKey());
+        vo.setOriginalPath(r.originalPath());
+        vo.setName(r.name());
+        vo.setIsDir(r.isDir());
+        vo.setSizeBytes(r.sizeBytes());
+        vo.setDeletedAt(epochMillis(r.deletedAt()));
+        vo.setExpiresAt(epochMillis(r.expiresAt()));
+        return vo;
+    }
+
+    private static long epochMillis(LocalDateTime time) {
+        return time == null ? 0L : time.atZone(ZONE).toInstant().toEpochMilli();
+    }
+
     /**
      * 网页端把文件传进会话文件夹（写文件总板 v1.2 Q13-1，2026-12-06）：字节原样落盘、标成原件
      * （之后助手只读它、不改它，要改就另存新文件）。文件名的清理在 {@link WorkspacePaths#uploadName}。
      */
     public WorkspaceFileVo upload(String tenantId, Long userId, String threadId, String originalName, byte[] bytes) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForUpload(tenantId, userId, threadId);
         WorkspaceFile file = store.writeBytes(WorkspacePaths.uploadName(originalName), bytes, true);
         store.touch();
         return toVo(file);
@@ -335,6 +419,31 @@ public class WorkspaceFileService {
 
     // ---------------------------------------------------------------- 内部
 
+    /**
+     * 上传口径（Q13）：新会话首次上传自动建草稿会话；已存在会话仍严格校归属（异主按不存在 404 防探测）。
+     */
+    private WorkspaceStore storeForUpload(String tenantId, Long userId, String threadId) {
+        if (threadId == null || threadId.isBlank()) {
+            throw WorkspaceFileException.badRequest("会话编号不能为空");
+        }
+        AssistantConversation conv = conversationMapper.selectByThread(tenantId, threadId);
+        if (conv == null) {
+            AssistantConversation draft = new AssistantConversation();
+            draft.setId(IdWorker.getId());
+            draft.setTenantId(tenantId);
+            draft.setUserId(userId);
+            draft.setThreadId(threadId);
+            draft.setStatus("ACTIVE");
+            draft.setDelFlag("0");
+            conversationMapper.insertDraftIgnore(draft);
+            conv = conversationMapper.selectByThread(tenantId, threadId);
+        }
+        if (conv == null || !Objects.equals(conv.getUserId(), userId)) {
+            throw WorkspaceFileException.notFound("会话不存在或无权访问");
+        }
+        return newStore(tenantId, userId, threadId);
+    }
+
     /** 归属按 {@code tenantId} 查会话行，目录也按它拼：会话行在哪、文件就在哪 */
     private WorkspaceStore storeFor(String tenantId, Long userId, String threadId) {
         if (threadId == null || threadId.isBlank()) {
@@ -344,7 +453,12 @@ public class WorkspaceFileService {
         if (conv == null || !Objects.equals(conv.getUserId(), userId)) {
             throw WorkspaceFileException.notFound("会话不存在或无权访问");
         }
-        return new WorkspaceStore(base, tenantId, userId, threadId);
+        return newStore(tenantId, userId, threadId);
+    }
+
+    /** 每次请求一个 store（带同一份回收站台账），默认配额口径与旧构造一致 */
+    private WorkspaceStore newStore(String tenantId, Long userId, String threadId) {
+        return new WorkspaceStore(base, tenantId, userId, threadId, trashLedger);
     }
 
     /** 版本参数：不带=当前；带了就必须是正整数（空串 / 空格 / "1.5" 一律 400，不猜） */

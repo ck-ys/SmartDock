@@ -1,6 +1,7 @@
 package com.smartdock.assistant.service;
 
 import cn.hutool.crypto.digest.DigestUtil;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.model.AssistantConversionSetting;
 import com.smartdock.assistant.domain.model.AssistantConversionTask;
@@ -211,6 +212,8 @@ public class AssistantConversionService {
         }
 
         AssistantConversionTask task = new AssistantConversionTask();
+        // 自定义 @Insert 的 SQL 直接写 #{t.id}，MP 不会替它生成主键——必须在这里显式 setId
+        task.setId(IdWorker.getId());
         task.setTenantId(tenantId);
         task.setUserId(userId);
         task.setThreadId(threadId);

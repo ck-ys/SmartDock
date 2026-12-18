@@ -69,7 +69,18 @@ public class AssistantActionLedgerHook {
 
     public AssistantActionLedgerHook(AssistantActionService actionService, String tenantId, Long userId,
                                      String threadId, ProviderToolRegistry.AuditScope scope) {
-        this(new ServicePort(actionService), tenantId, userId, threadId, scope);
+        this(actionService, tenantId, userId, threadId, scope,
+            AssistantActionService.Trace.sameTenant(tenantId, null));
+    }
+
+    /**
+     * Q22-1⑤：带跨租户留痕的构造入口。tenantId 传被操作目标租户，trace 传真实操作人/登录租户/
+     * 平台管理员标记；旧 5 参构造按同租户补齐（行为不变）。
+     */
+    public AssistantActionLedgerHook(AssistantActionService actionService, String tenantId, Long userId,
+                                     String threadId, ProviderToolRegistry.AuditScope scope,
+                                     AssistantActionService.Trace trace) {
+        this(new ServicePort(actionService, trace), tenantId, userId, threadId, scope);
     }
 
     public AssistantActionLedgerHook(Port port, String tenantId, Long userId, String threadId,
@@ -191,13 +202,14 @@ public class AssistantActionLedgerHook {
     }
 
     /** AssistantActionService → Port 适配 */
-    private record ServicePort(AssistantActionService service) implements Port {
+    private record ServicePort(AssistantActionService service,
+                               AssistantActionService.Trace trace) implements Port {
 
         @Override
         public Long open(String tenantId, Long userId, String runId, String threadId, String toolName,
                          String argsJson, String idempotencyKey, String releaseMode) {
             AssistantActionService.OpenResult r = service.openExecution(
-                tenantId, userId, runId, threadId, toolName, argsJson, idempotencyKey, releaseMode);
+                tenantId, userId, runId, threadId, toolName, argsJson, idempotencyKey, releaseMode, trace);
             return r == null || r.row() == null ? null : r.row().getId();
         }
 

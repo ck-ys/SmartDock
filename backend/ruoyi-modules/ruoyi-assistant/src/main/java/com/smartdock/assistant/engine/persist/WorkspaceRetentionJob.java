@@ -2,6 +2,7 @@ package com.smartdock.assistant.engine.persist;
 
 import com.baomidou.lock.annotation.Lock4j;
 import com.smartdock.assistant.engine.workspace.WorkspaceJanitor;
+import com.smartdock.assistant.engine.workspace.WorkspaceTrashLedger;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +30,8 @@ public class WorkspaceRetentionJob {
     private static final int BATCH = 500;
 
     private final WorkspaceManager workspaceManager;
+    /** 回收站台账（会话文件整理 Q1，2026-12-17）：过期回收站的物理目录与台账行由同一趟保留期任务清 */
+    private final WorkspaceTrashLedger trashLedger;
 
     @Lock4j(keys = {"'assistant-workspace-retention-daily'"})
     @Scheduled(cron = "0 40 3 * * ?")
@@ -39,7 +42,7 @@ public class WorkspaceRetentionJob {
     /** 手动触发入口（测试 / 运维用）；返回这次一共删了几个会话 */
     public int sweepNow() {
         try {
-            WorkspaceJanitor janitor = new WorkspaceJanitor(workspaceManager.getWorkspace());
+            WorkspaceJanitor janitor = new WorkspaceJanitor(workspaceManager.getWorkspace(), trashLedger);
             int total = 0;
             int n;
             do {
@@ -48,6 +51,15 @@ public class WorkspaceRetentionJob {
             } while (n >= BATCH);
             if (total > 0) {
                 log.info("[WorkspaceRetention] 清理了 {} 个 30 天没访问的会话文件（含留底）", total);
+            }
+            int purgedTrash = 0;
+            int t;
+            do {
+                t = janitor.sweepExpiredTrash(BATCH);
+                purgedTrash += t;
+            } while (t >= BATCH);
+            if (purgedTrash > 0) {
+                log.info("[WorkspaceRetention] 清理了 {} 条过期回收站条目（30 天保留）", purgedTrash);
             }
             return total;
         } catch (Exception e) {

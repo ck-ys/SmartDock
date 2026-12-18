@@ -3,6 +3,10 @@ package com.smartdock.assistant.controller;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -59,6 +63,24 @@ class AssistantToolGateControllerMergeUnitTest {
         Map<String, String> merged = AssistantToolGateController.preserveHiddenSkillOverrides(
             incoming, Map.of("skill:any", "admin"), Set.of());
         assertThat(merged).containsExactlyInAnyOrderEntriesOf(incoming);
+    }
+
+    @Test
+    @Tag("local")
+    void 控制器租户取自统一TenantContext_禁止直接LoginHelper取登录租户() throws Exception {
+        Path p = Paths.get("").toAbsolutePath();
+        while (p != null) {
+            Path candidate = p.resolve("ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/controller/AssistantToolGateController.java");
+            if (Files.isRegularFile(candidate)) {
+                String src = Files.readString(candidate, StandardCharsets.UTF_8);
+                org.assertj.core.api.Assertions.assertThat(src)
+                    .contains("tenantContext.resolveTenantId()")
+                    .doesNotContain("LoginHelper.getTenantId()");
+                return;
+            }
+            p = p.getParent();
+        }
+        throw new IllegalStateException("AssistantToolGateController source not found");
     }
 
     @Test

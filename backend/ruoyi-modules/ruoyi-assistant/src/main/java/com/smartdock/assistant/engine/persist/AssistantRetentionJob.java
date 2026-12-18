@@ -7,6 +7,9 @@ import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.service.PurgeService;
 import com.smartdock.assistant.service.RunLedgerService;
+import com.smartdock.assistant.service.DraftCleanupService;
+import com.smartdock.assistant.service.RetentionPolicyService;
+import com.smartdock.assistant.service.TenantLifecycleService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -45,6 +48,11 @@ public class AssistantRetentionJob {
     private final AssistantStaleAskingRecovery staleAskingRecovery;
     /** 四审（dsflash-P2-7）：直接注入配额服务，退款口径与 stop/resolver 同源 */
     private final com.smartdock.assistant.service.AssistantUserQuotaService quotaLookup;
+    /** Q13：草稿会话 7 天清理 */
+    private final DraftCleanupService draftCleanupService;
+    /** Q20-1：保留到期前 7 天提醒 + 租户到期前提醒 */
+    private final RetentionPolicyService retentionPolicyService;
+    private final TenantLifecycleService tenantLifecycleService;
 
     @Lock4j(keys = {"'assistant-retention-daily'"})
     @Scheduled(cron = "0 40 3 * * ?")
@@ -53,6 +61,21 @@ public class AssistantRetentionJob {
             purgeService.retentionSweep(5000);
         } catch (Exception e) {
             log.error("[AssistantRetention] 保留期清理失败(次日重试, 幂等安全)", e);
+        }
+        try {
+            draftCleanupService.sweep();
+        } catch (Exception e) {
+            log.error("[AssistantRetention] 草稿清理失败(次日重试, 幂等安全)", e);
+        }
+        try {
+            retentionPolicyService.notifyExpiringSoon();
+        } catch (Exception e) {
+            log.error("[AssistantRetention] 会话到期提醒失败(次日重试, 幂等安全)", e);
+        }
+        try {
+            tenantLifecycleService.notifyExpiringTenants();
+        } catch (Exception e) {
+            log.error("[AssistantRetention] 租户到期提醒失败(次日重试, 幂等安全)", e);
         }
     }
 

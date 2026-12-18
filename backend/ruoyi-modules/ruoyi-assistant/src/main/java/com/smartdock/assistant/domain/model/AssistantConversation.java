@@ -61,6 +61,15 @@ public class AssistantConversation implements Serializable {
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private Boolean running;
 
+    /** 草稿会话标记（Q13：1=首次上传自动建、列表中不出现；首条消息事务转正） */
+    private String isDraft;
+
+    /** 置顶会话标记（Q20-1：1=置顶；保留期清理跳过置顶会话） */
+    private String isPinned;
+
     /** 删除标志（0=存在 1=删除；清理 job/purge 用） */
     private String delFlag;
+
+    /** 文件夹任务标记（图标接线板 Q1补-1，2026-12-18）：1=从左侧「文件夹」区上传文件夹建的任务，0=普通会话 */
+    private String folderTask;
 }

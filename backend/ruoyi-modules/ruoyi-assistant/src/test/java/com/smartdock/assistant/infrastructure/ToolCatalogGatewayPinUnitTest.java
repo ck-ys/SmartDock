@@ -6,6 +6,7 @@ import com.smartdock.assistant.domain.gateway.ToolCatalogGateway.PlatformTool;
 import com.smartdock.assistant.domain.gateway.ToolCatalogGateway.TenantGate;
 import com.smartdock.assistant.service.ToolViewerService;
 import com.smartdock.assistant.engine.core.ToolRegistry;
+import com.smartdock.assistant.engine.tools.ToolIdentity;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -23,8 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <ol>
  *   <li>{@code mcpCallCounts} 空租户短路：不碰账本直接回空 Map（null 依赖构造，
  *       实现若去查库会先 NPE——用 null 当探针）；</li>
- *   <li>{@code platformTools} 映射：与注册表一一对应、字段非空、空闸下生效档=内置门槛、
- *       租户闸 off 覆盖能穿透到 effective；</li>
+ *   <li>{@code platformTools} 映射：与注册表一一对应、字段非空、空闸下普通工具生效档=内置门槛
+ *       （高危工具按 2026-12-16 Q8/Q19 口径默认仅管理员）、租户闸 off 覆盖能穿透到 effective；</li>
  *   <li>外部服务行「次数」三态：有账本=真实次数 / 读失败=null→-1（前端显示「—」）/
  *       没调用过=0——经 {@link ToolViewerService#list} 公共入口用假 gateway 钉。</li>
  * </ol>
@@ -55,7 +56,14 @@ class ToolCatalogGatewayPinUnitTest {
         assertThat(out).hasSize(ToolRegistry.SPECS_VIEW().size());
         Map<String, Integer> expected = new HashMap<>();
         for (var spec : ToolRegistry.SPECS_VIEW()) {
-            expected.put(spec.toolNames().stream().sorted().findFirst().orElse(""), spec.minRoleLevel());
+            String firstName = spec.toolNames().stream().sorted().findFirst().orElse("");
+            int level = spec.minRoleLevel();
+            ToolRegistry.ToolMeta meta = ToolRegistry.TOOL_META.get(firstName);
+            // Q8/Q19（2026-12-16）：租户作用域未配置覆盖时，高危能力（web_search / execute）默认仅管理员
+            if (meta != null && "high".equals(meta.riskLevel())) {
+                level = Math.max(level, ToolIdentity.LEVEL_ADMIN);
+            }
+            expected.put(firstName, level);
         }
         for (PlatformTool t : out) {
             assertThat(t.key()).as("key 应为 spec 字典序首名").isIn(expected.keySet());
@@ -63,9 +71,11 @@ class ToolCatalogGatewayPinUnitTest {
             assertThat(t.userDesc()).isNotBlank();
             assertThat(t.category()).isNotBlank();
             assertThat(t.riskLevel()).isIn("low", "mid", "high");
-            // 空闸（没有任何覆盖）下生效档必须等于内置门槛
+            // 空闸（没有任何覆盖）下：普通工具=内置门槛，高危工具=仅管理员
             assertThat(t.effective()).as("工具 %s 空闸生效档", t.key()).isEqualTo(expected.get(t.key()));
         }
+        assertThat(out.stream().filter(t -> "web_search".equals(t.key())).findFirst().orElseThrow().effective())
+            .as("高危工具未覆盖默认仅管理员").isEqualTo(ToolIdentity.LEVEL_ADMIN);
     }
 
     @Test

@@ -7,12 +7,16 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileTime;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -22,6 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -56,6 +61,11 @@ public class WorkspaceStore {
     public static final int DEFAULT_READ_LIMIT = 256 * 1024;
     /** 每个文件最多留几份底 */
     public static final int MAX_BACKUPS = 5;
+    /** 回收站保留天数（Q1，2026-12-17）：{@code expiresAt = deletedAt + 30 天}，GMT+8 墙上时间 */
+    public static final int TRASH_RETENTION_DAYS = 30;
+    static final ZoneId TRASH_ZONE = ZoneId.of("Asia/Shanghai");
+    /** 回收站条目目录里记录「这一项原来是不是上传原件」的清单文件（恢复时还原 .originals） */
+    private static final String TRASH_ORIGINALS_FILE = ".originals.json";
 
     private static final Pattern BACKUP_NAME = Pattern.compile("^v(\\d+)-(\\d+)-(.+)$");
     /** 落盘过程中的临时文件（{@code .writing-*.tmp} 新内容 / {@code .backup-*.tmp} 留底）：不是用户的文件 */
@@ -82,16 +92,28 @@ public class WorkspaceStore {
     private final Path backupDir;
     private final Path userRoot;
     private final Path userBackupRoot;
+    private final Path trashDir;
+    private final WorkspaceTrashLedger trashLedger;
     private final long sessionLimit;
     private final long userLimit;
     private final long fileLimit;
 
     public WorkspaceStore(Path base, String tenantId, Long userId, String threadId) {
-        this(base, tenantId, userId, threadId, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT, DEFAULT_FILE_LIMIT);
+        this(base, tenantId, userId, threadId, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT, DEFAULT_FILE_LIMIT, null);
     }
 
     public WorkspaceStore(Path base, String tenantId, Long userId, String threadId,
                           long sessionLimit, long userLimit, long fileLimit) {
+        this(base, tenantId, userId, threadId, sessionLimit, userLimit, fileLimit, null);
+    }
+
+    /** 带回收站台账的构造（会话文件整理 Q1）：单测 / 非 Spring 场景直接传台账实现（可传 null = 回收站不可用） */
+    public WorkspaceStore(Path base, String tenantId, Long userId, String threadId, WorkspaceTrashLedger trashLedger) {
+        this(base, tenantId, userId, threadId, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT, DEFAULT_FILE_LIMIT, trashLedger);
+    }
+
+    public WorkspaceStore(Path base, String tenantId, Long userId, String threadId,
+                          long sessionLimit, long userLimit, long fileLimit, WorkspaceTrashLedger trashLedger) {
         this.base = base.toAbsolutePath().normalize();
         this.tenantId = tenantId;
         this.userId = userId;
@@ -100,6 +122,8 @@ public class WorkspaceStore {
         this.backupDir = WorkspacePaths.backupDir(this.base, tenantId, userId, threadId);
         this.userRoot = WorkspacePaths.userRoot(this.base, tenantId, userId);
         this.userBackupRoot = WorkspacePaths.userBackupRoot(this.base, tenantId, userId);
+        this.trashDir = WorkspacePaths.trashDir(this.base, tenantId, userId, threadId);
+        this.trashLedger = trashLedger;
         this.sessionLimit = sessionLimit;
         this.userLimit = userLimit;
         this.fileLimit = fileLimit;
@@ -854,6 +878,914 @@ public class WorkspaceStore {
         return new ToolTarget(realSession, target);
     }
 
+    // ---------------------------------------------------------------- 会话文件整理与回收站（Q1，2026-12-17）
+
+    /**
+     * 新建文件夹（会话文件整理 Q1）。目录最多 2 层、每会话最多 20 个（与 {@link WorkspaceDirs} 同一口径）；
+     * 用户自己建的目录不记「助手新建」徽章。同名已存在（不管文件还是文件夹）→ 400。
+     *
+     * @return 规范化后的相对路径（正斜杠）
+     */
+    public String mkdir(String rawPath) {
+        String path = WorkspacePaths.normalizeDirPath(rawPath);
+        lockWrite();
+        try {
+            Path realSession = realSessionDir(true);
+            String[] segs = path.split("/");
+            Path walk = realSession;
+            StringBuilder prefix = new StringBuilder();
+            List<String> missing = new ArrayList<>();
+            for (int i = 0; i < segs.length; i++) {
+                if (i > 0) {
+                    prefix.append('/');
+                }
+                prefix.append(segs[i]);
+                Path next = walk.resolve(segs[i]).normalize();
+                if (!next.startsWith(realSession)) {
+                    throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
+                }
+                if (Files.exists(next, LinkOption.NOFOLLOW_LINKS)) {
+                    if (Files.isSymbolicLink(next) || WorkspaceTree.redirected(next)) {
+                        throw WorkspaceFileException.badRequest("路径越出了本会话文件夹（不能经过链接）");
+                    }
+                    Path real = next.toRealPath();
+                    if (!real.startsWith(realSession)) {
+                        throw WorkspaceFileException.badRequest("路径越出了本会话文件夹（链接指向外面）");
+                    }
+                    if (i == segs.length - 1) {
+                        throw WorkspaceFileException.badRequest(Files.isDirectory(real, LinkOption.NOFOLLOW_LINKS)
+                            ? "同名的文件夹已存在：" + path : "同名的文件或文件夹已存在：" + path);
+                    }
+                    if (!Files.isDirectory(real, LinkOption.NOFOLLOW_LINKS)) {
+                        throw WorkspaceFileException.badRequest("路径里有一段不是文件夹：" + prefix);
+                    }
+                    walk = real;
+                } else {
+                    StringBuilder p = new StringBuilder(prefix);
+                    missing.add(p.toString());
+                    for (int j = i + 1; j < segs.length; j++) {
+                        p.append('/').append(segs[j]);
+                        missing.add(p.toString());
+                    }
+                    break;
+                }
+            }
+            if (!missing.isEmpty()) {
+                if (WorkspaceDirs.countVisible(realSession) + missing.size() > WorkspaceDirs.MAX_DIR_COUNT) {
+                    throw new WorkspaceFileException(422, WorkspaceDirs.DIR_LIMIT_MESSAGE);
+                }
+                Path target = realSession.resolve(path).normalize();
+                if (!target.startsWith(realSession)) {
+                    throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
+                }
+                createInsideBase(realSession, target);
+            }
+            return path;
+        } catch (IOException e) {
+            log.warn("[WorkspaceStore] 新建文件夹失败 path={} thread={}: {}", path, threadId, e.toString());
+            throw new WorkspaceFileException(500, "新建文件夹失败：盘上写不进去，请稍后再试");
+        } finally {
+            unlockWrite();
+        }
+    }
+
+    /**
+     * 改名（会话文件整理 Q1）：文件或目录都行，{@code newName} 只能是单段名字（不含 /、..）。
+     * 只改这一层名字、不换目录；目标已存在 → 400「同名文件或文件夹已存在」。
+     * 留底 / 上传原件登记 / 「助手新建」目录记录跟着改路径。
+     *
+     * @return 改名后的相对路径（正斜杠）
+     */
+    public String rename(String rawPath, String rawNewName) {
+        String path = WorkspacePaths.normalizeAnyPath(rawPath);
+        lockWrite();
+        try {
+            Located at = locate(path, false);
+            requireExistingObject(at, path);
+            Path realSession = at.realSession();
+            String key = at.key();
+            boolean isDir = Files.isDirectory(at.target(), LinkOption.NOFOLLOW_LINKS);
+            String newName = WorkspacePaths.normalizeRenameName(rawNewName, isDir);
+            String oldName = nameOf(key);
+            if (newName.equals(oldName)) {
+                return key;
+            }
+            String parent = parentOf(key);
+            String newPath = parent.isEmpty() ? newName : parent + "/" + newName;
+            Path newTarget = realSession.resolve(newPath).normalize();
+            if (!newTarget.startsWith(realSession)) {
+                throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
+            }
+            boolean caseOnly = newName.equalsIgnoreCase(oldName);
+            if (!caseOnly && Files.exists(newTarget, LinkOption.NOFOLLOW_LINKS)) {
+                throw WorkspaceFileException.badRequest("同名文件或文件夹已存在：" + newPath);
+            }
+            try {
+                if (caseOnly) {
+                    // 大小写不敏感的盘上 a.md → A.md：直接 move 会撞上自己，先改成临时名再改新名
+                    Path parentDir = realSession.resolve(parent).normalize();
+                    Path tmp = parentDir.resolve(".writing-rename-" + System.nanoTime() + ".tmp");
+                    Files.move(at.target(), tmp);
+                    try {
+                        Files.move(tmp, newTarget);
+                    } catch (IOException e) {
+                        try {
+                            Files.move(tmp, at.target());
+                        } catch (IOException ignore) {
+                            log.warn("[WorkspaceStore] 大小写改名回滚失败 path={} thread={}", path, threadId);
+                        }
+                        throw e;
+                    }
+                } else {
+                    Files.move(at.target(), newTarget);
+                }
+            } catch (FileAlreadyExistsException e) {
+                throw WorkspaceFileException.badRequest("同名文件或文件夹已存在：" + newPath);
+            }
+            migrateAfterPathChange(realSession, key, newPath, isDir);
+            return newPath;
+        } catch (IOException e) {
+            log.warn("[WorkspaceStore] 改名失败 path={} thread={}: {}", path, threadId, e.toString());
+            throw new WorkspaceFileException(500, "改名失败：盘上写不进去，请稍后再试");
+        } finally {
+            unlockWrite();
+        }
+    }
+
+    /**
+     * 移动（会话文件整理 Q1）：文件或目录都行，{@code targetDir} 为空串表示会话根，否则必须是会话里
+     * 已存在的文件夹（不能经过链接）。不能把文件夹移到它自己或它的子文件夹里；目标已存在同名 → 400；
+     * 文件移动后路径不能超过三层目录、目录不能超过两层。
+     *
+     * @return 移动后的相对路径（正斜杠）
+     */
+    public String move(String rawPath, String rawTargetDir) {
+        String path = WorkspacePaths.normalizeAnyPath(rawPath);
+        String targetDir = rawTargetDir == null || rawTargetDir.isBlank()
+            ? "" : WorkspacePaths.normalizeDirPath(rawTargetDir);
+        lockWrite();
+        try {
+            Located at = locate(path, false);
+            requireExistingObject(at, path);
+            Path realSession = at.realSession();
+            String key = at.key();
+            boolean isDir = Files.isDirectory(at.target(), LinkOption.NOFOLLOW_LINKS);
+            String targetRel = targetDir.isEmpty() ? "" : existingDirKey(realSession, targetDir);
+            String oldParent = parentOf(key);
+            if (targetRel.equals(oldParent)) {
+                return key;    // 本来就在这个文件夹里：什么都不动
+            }
+            if (isDir) {
+                String lowerKey = key.toLowerCase(Locale.ROOT);
+                String lowerTarget = targetRel.toLowerCase(Locale.ROOT);
+                if (lowerTarget.equals(lowerKey) || lowerTarget.startsWith(lowerKey + "/")) {
+                    throw WorkspaceFileException.badRequest("不能把文件夹移到它自己或它的子文件夹里");
+                }
+            }
+            String name = nameOf(key);
+            String newPath = targetRel.isEmpty() ? name : targetRel + "/" + name;
+            if (isDir) {
+                if (newPath.split("/").length > WorkspaceDirs.MAX_DIR_DEPTH) {
+                    throw new WorkspaceFileException(422, WorkspaceDirs.DIR_LIMIT_MESSAGE);
+                }
+                requireMovedDirTreeWithinLimits(at.target(), newPath);
+            } else {
+                WorkspacePaths.normalizeAnyPath(newPath);    // 只借它的三层上限与段校验
+            }
+            Path newTarget = realSession.resolve(newPath).normalize();
+            if (!newTarget.startsWith(realSession)) {
+                throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
+            }
+            if (Files.exists(newTarget, LinkOption.NOFOLLOW_LINKS)) {
+                throw WorkspaceFileException.badRequest("同名文件或文件夹已存在：" + newPath);
+            }
+            try {
+                Files.move(at.target(), newTarget);
+            } catch (FileAlreadyExistsException e) {
+                throw WorkspaceFileException.badRequest("同名文件或文件夹已存在：" + newPath);
+            }
+            migrateAfterPathChange(realSession, key, newPath, isDir);
+            return newPath;
+        } catch (IOException e) {
+            log.warn("[WorkspaceStore] 移动失败 path={} target={} thread={}: {}", path, targetDir, threadId, e.toString());
+            throw new WorkspaceFileException(500, "移动失败：盘上写不进去，请稍后再试");
+        } finally {
+            unlockWrite();
+        }
+    }
+
+    /**
+     * 移动整个目录前，按目标位置检查它里面的每一层子目录：目录最多 2 层。
+     * 只查顶层新路径不够——把带子目录的文件夹挪到第二层，子目录会沉到第三层，里面的文件变成四段路径读不到。
+     */
+    private static void requireMovedDirTreeWithinLimits(Path sourceDir, String newPath) throws IOException {
+        for (WorkspaceTree.Entry e : WorkspaceTree.walk(sourceDir, Integer.MAX_VALUE)) {
+            if (e.path().equals(sourceDir) || e.link() || !e.attrs().isDirectory()) {
+                continue;
+            }
+            String relInside = rel(sourceDir, e.path());
+            if ((newPath + "/" + relInside).split("/").length > WorkspaceDirs.MAX_DIR_DEPTH) {
+                throw new WorkspaceFileException(422, WorkspaceDirs.DIR_LIMIT_MESSAGE);
+            }
+        }
+    }
+
+    /**
+     * 软删除进回收站（会话文件整理 Q1）：文件或整棵目录移入 {@code trash/<租户>/<用户>/<会话>/<trashKey>/<name>}
+     * （会话可见目录之外，不在 /list 与 dirs 里，也不计入会话配额——删进回收站就把会话占用让出来了）。
+     *
+     * <p>落盘顺序：先把盘上对象移进回收站 → 再写台账 {@code assistant_workspace_trash}；台账写失败就把对象移回
+     * 原处并报错，正常情况下不会出现「台账有行、文件没了」或「台账没行、文件不在会话里」。若台账写失败且原位置
+     * 已被占用导致自动放回失败，则保留无台账行的回收站物理条目目录（不覆盖原位置，交后续人工 / 孤儿清理处理，
+     * 该条目不会出现在回收站列表、也无法凭 trashId 恢复）。原上传原件登记在回收站条目目录里留一份 sidecar，
+     * 恢复时还原。保留 30 天（{@code expiresAt = deletedAt + 30 天}，GMT+8）。</p>
+     *
+     * @return 落库后的回收站条目（{@code trashKey} 即接口的 {@code trashId}）
+     */
+    public WorkspaceTrashRecord delete(String rawPath) {
+        if (trashLedger == null) {
+            throw new WorkspaceFileException(500, "回收站暂时不可用，请稍后再试");
+        }
+        String path = WorkspacePaths.normalizeAnyPath(rawPath);
+        lockWrite();
+        try {
+            Located at = locate(path, false);
+            requireExistingObject(at, path);
+            Path realSession = at.realSession();
+            String key = at.key();
+            String name = nameOf(key);
+            boolean isDir = Files.isDirectory(at.target(), LinkOption.NOFOLLOW_LINKS);
+            long size = isDir
+                ? WorkspaceTree.sumBytes(WorkspaceTree.walk(at.target(), Integer.MAX_VALUE))
+                : Files.size(at.target());
+            LocalDateTime deletedAt = LocalDateTime.now(TRASH_ZONE).truncatedTo(ChronoUnit.MILLIS);
+            LocalDateTime expiresAt = deletedAt.plusDays(TRASH_RETENTION_DAYS);
+            String trashKey = UUID.randomUUID().toString();
+            Path itemDir = WorkspacePaths.trashItemDir(base, tenantId, userId, threadId, trashKey).normalize();
+            if (!itemDir.startsWith(base)) {
+                throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
+            }
+            createInsideBase(base, itemDir);
+            Path item = itemDir.resolve(name).normalize();
+            if (!item.startsWith(itemDir)) {
+                cleanupTrashItemDir(itemDir);
+                throw WorkspaceFileException.badRequest("文件名不合法：" + name);
+            }
+            Set<String> allOriginals = originalsOf(realSession);
+            Set<String> movingOriginals = new LinkedHashSet<>();
+            for (String k : allOriginals) {
+                if (isDir ? (k.equals(key) || k.startsWith(key + "/")) : k.equals(key)) {
+                    movingOriginals.add(k);
+                }
+            }
+            Set<String> remaining = new LinkedHashSet<>(allOriginals);
+            remaining.removeAll(movingOriginals);
+            try {
+                if (!movingOriginals.isEmpty()) {
+                    writeOriginalsSidecar(itemDir, movingOriginals);
+                }
+                Files.move(at.target(), item);
+            } catch (IOException e) {
+                if (!Files.exists(item, LinkOption.NOFOLLOW_LINKS)) {
+                    cleanupTrashItemDir(itemDir);
+                }
+                throw e;
+            }
+            try {
+                if (!movingOriginals.isEmpty()) {
+                    writeOriginals(realSession, remaining);
+                }
+                WorkspaceTrashRecord record = new WorkspaceTrashRecord(null, tenantId, userId, threadId, trashKey,
+                    key, name, isDir, size, deletedAt, expiresAt);
+                Long id;
+                try {
+                    id = trashLedger.insert(record);
+                } catch (RuntimeException insertError) {
+                    log.warn("[WorkspaceStore] 回收站台账写入失败，尝试放回原处 path={} thread={}: {}", path, threadId,
+                        insertError.toString());
+                    boolean restored = restoreAfterFailedDelete(at.target(), item, realSession, allOriginals, movingOriginals);
+                    if (restored) {
+                        cleanupTrashItemDir(itemDir);
+                    } else {
+                        log.error("[WorkspaceStore] 删除失败后回滚没能把文件放回原处，保留回收站条目目录 path={} thread={} itemDir={}",
+                            path, threadId, itemDir);
+                    }
+                    throw new WorkspaceFileException(500, restored
+                        ? "删除失败：回收站台账没记上，文件已放回原处，请稍后再试"
+                        : "删除失败：回收站台账没记上，文件没能自动放回原处（不会出现在回收站列表，也无法通过回收站恢复），请联系管理员处理");
+                }
+                return record.withId(id);
+            } catch (IOException e) {
+                boolean restored = restoreAfterFailedDelete(at.target(), item, realSession, allOriginals, movingOriginals);
+                if (restored) {
+                    cleanupTrashItemDir(itemDir);
+                } else {
+                    log.error("[WorkspaceStore] 删除失败后回滚没能把文件放回原处，保留回收站条目目录 path={} thread={} itemDir={}",
+                        path, threadId, itemDir);
+                    throw new WorkspaceFileException(500, "删除失败：盘上写不进去，文件没能自动放回原处（不会出现在回收站列表，也无法通过回收站恢复），请联系管理员处理");
+                }
+                throw e;
+            }
+        } catch (IOException e) {
+            log.warn("[WorkspaceStore] 删除进回收站失败 path={} thread={}: {}", path, threadId, e.toString());
+            throw new WorkspaceFileException(500, "删除失败：盘上写不进去，请稍后再试");
+        } finally {
+            unlockWrite();
+        }
+    }
+
+    /** 本会话的回收站条目（按删除时间倒序；已过期的（expiresAt &lt;= now）不再显示，等清理任务清掉） */
+    public List<WorkspaceTrashRecord> listTrash() {
+        if (trashLedger == null) {
+            return List.of();
+        }
+        lockRead();
+        try {
+            List<WorkspaceTrashRecord> rows = trashLedger.listBySession(tenantId, userId, threadId);
+            LocalDateTime now = LocalDateTime.now(TRASH_ZONE);
+            List<WorkspaceTrashRecord> out = new ArrayList<>();
+            if (rows != null) {
+                for (WorkspaceTrashRecord r : rows) {
+                    if (r == null || r.expiresAt() == null || !r.expiresAt().isAfter(now)) {
+                        continue;
+                    }
+                    out.add(r);
+                }
+            }
+            out.sort(Comparator
+                .comparing((WorkspaceTrashRecord r) -> r.deletedAt() == null ? LocalDateTime.MIN : r.deletedAt())
+                .reversed()
+                .thenComparing(r -> r.trashKey() == null ? "" : r.trashKey()));
+            return out;
+        } finally {
+            unlockRead();
+        }
+    }
+
+    /**
+     * 从回收站恢复（会话文件整理 Q1）：放回 {@code originalPath} 原位置（父目录不在会补建）。
+     * 恢复前显式复核会话 / 用户配额与 20 个可见目录上限；2 层目录深度依赖 {@code originalPath} 最多 3 段的
+     * 路径校验及既有建目录 / 移动门禁，不在此单独遍历子树复核。
+     * 原位置被占用 → 400「原位置已有同名文件，先改名或移走后再恢复」；过期项 → 400（回收站只留 30 天）。
+     * 顺序与删除相反：先移回原处 → 再删台账；台账删失败把文件移回回收站并报错，两侧状态保持一致。
+     *
+     * @return 恢复后的相对路径（正斜杠，= 原路径）
+     */
+    public String restoreTrash(String rawTrashId) {
+        if (trashLedger == null) {
+            throw new WorkspaceFileException(500, "回收站暂时不可用，请稍后再试");
+        }
+        String trashId = validateTrashId(rawTrashId);
+        lockWrite();
+        try {
+            WorkspaceTrashRecord rec = trashLedger.find(tenantId, userId, threadId, trashId);
+            if (rec == null) {
+                throw WorkspaceFileException.notFound("回收站里没有这一项（可能已经恢复或已过期清理）");
+            }
+            LocalDateTime now = LocalDateTime.now(TRASH_ZONE);
+            if (rec.expiresAt() == null || !rec.expiresAt().isAfter(now)) {
+                throw WorkspaceFileException.badRequest("这一项已过期（回收站只留 30 天），不能再恢复");
+            }
+            String originalPath = WorkspacePaths.normalizeAnyPath(rec.originalPath());
+            String name = rec.name();
+            if (name == null || name.isBlank() || name.contains("/") || name.contains("\\") || name.contains("..")) {
+                throw WorkspaceFileException.notFound("回收站里的文件已经不在了，无法恢复：" + rec.originalPath());
+            }
+            Path itemDir = WorkspacePaths.trashItemDir(base, tenantId, userId, threadId, rec.trashKey()).normalize();
+            if (!itemDir.startsWith(base) || !safeDirUnderBase(itemDir)) {
+                throw WorkspaceFileException.notFound("回收站里的文件已经不在了，无法恢复：" + name);
+            }
+            Path item = itemDir.resolve(name).normalize();
+            if (!item.startsWith(itemDir) || Files.isSymbolicLink(item) || WorkspaceTree.redirected(item)) {
+                throw WorkspaceFileException.notFound("回收站里的文件已经不在了，无法恢复：" + name);
+            }
+            boolean existsDir = Files.isDirectory(item, LinkOption.NOFOLLOW_LINKS);
+            boolean existsFile = Files.isRegularFile(item, LinkOption.NOFOLLOW_LINKS);
+            if ((!existsDir && !existsFile) || rec.isDir() != existsDir) {
+                throw WorkspaceFileException.notFound("回收站里的文件已经不在了，无法恢复：" + name);
+            }
+            Path realSession = realSessionDir(true);
+            Path target = realSession.resolve(originalPath).normalize();
+            if (!target.startsWith(realSession)) {
+                throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
+            }
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                throw WorkspaceFileException.badRequest("原位置已有同名文件，先改名或移走后再恢复");
+            }
+            ensureRestoreParents(realSession, originalPath);
+            ensureRestoreWithinQuota(realSession, originalPath, item, rec.isDir());
+            createInsideBase(realSession, target.getParent());
+            try {
+                Files.move(item, target);
+            } catch (FileAlreadyExistsException e) {
+                throw WorkspaceFileException.badRequest("原位置已有同名文件，先改名或移走后再恢复");
+            }
+            try {
+                trashLedger.delete(tenantId, userId, threadId, rec.trashKey());
+            } catch (RuntimeException deleteError) {
+                // 台账没删掉：把对象移回回收站，别让两处对不上
+                try {
+                    Files.move(target, item);
+                } catch (IOException rollbackError) {
+                    log.error("[WorkspaceStore] 恢复失败后移回回收站失败 trashId={} thread={}: {}",
+                        rec.trashKey(), threadId, rollbackError.toString());
+                }
+                log.warn("[WorkspaceStore] 恢复时回收站台账没删掉 trashId={} thread={}: {}",
+                    rec.trashKey(), threadId, deleteError.toString());
+                throw new WorkspaceFileException(500, "恢复失败：回收站台账没更新成功，请稍后再试");
+            }
+            restoreOriginalsFromSidecar(realSession, itemDir);
+            cleanupTrashItemDir(itemDir);
+            return originalPath;
+        } catch (IOException e) {
+            log.warn("[WorkspaceStore] 恢复回收站条目失败 trashId={} thread={}: {}", trashId, threadId, e.toString());
+            throw new WorkspaceFileException(500, "恢复失败：盘上写不进去，请稍后再试");
+        } finally {
+            unlockWrite();
+        }
+    }
+
+    /**
+     * 清理本会话已过期的回收站条目（物理目录 ＋ 台账行；幂等：目录已经不在也照样删台账）。
+     * 每日保留期任务走 {@link WorkspaceJanitor} 跨会话扫；这里是会话内的同一件事（单测 / 补偿用）。
+     *
+     * @param now   判定过期的时刻（null = 现在，GMT+8）
+     * @param limit 最多清几条（&lt;=0 按 1 算）
+     * @return 实际清掉的条数（物理删失败或台账删失败的下次重试，不计入）
+     */
+    public int purgeExpiredTrash(LocalDateTime now, int limit) {
+        if (trashLedger == null) {
+            return 0;
+        }
+        LocalDateTime at = now == null ? LocalDateTime.now(TRASH_ZONE) : now;
+        int max = limit <= 0 ? 1 : limit;
+        lockWrite();
+        try {
+            List<WorkspaceTrashRecord> rows;
+            try {
+                rows = trashLedger.listBySession(tenantId, userId, threadId);
+            } catch (RuntimeException e) {
+                log.warn("[WorkspaceStore] 列回收站台账失败 thread={}: {}", threadId, e.toString());
+                return 0;
+            }
+            if (rows == null) {
+                return 0;
+            }
+            int purged = 0;
+            for (WorkspaceTrashRecord r : rows) {
+                if (purged >= max) {
+                    break;
+                }
+                if (r == null || r.expiresAt() == null || r.expiresAt().isAfter(at)) {
+                    continue;
+                }
+                if (purgeTrashRecord(r)) {
+                    purged++;
+                }
+            }
+            return purged;
+        } finally {
+            unlockWrite();
+        }
+    }
+
+    /** 删一条回收站条目（目录已不在 = 已经清过，照样删台账；目录链被换链接或删失败则保留台账下次重试） */
+    private boolean purgeTrashRecord(WorkspaceTrashRecord r) {
+        String trashKey = r.trashKey();
+        if (trashKey == null || trashKey.isBlank()) {
+            return false;
+        }
+        Path itemDir = WorkspacePaths.trashItemDir(base, tenantId, userId, threadId, trashKey).normalize();
+        if (!itemDir.startsWith(trashDir) || !itemDir.startsWith(base)) {
+            log.warn("[WorkspaceStore] 回收站条目路径不合法，跳过清理 key={}", trashKey);
+            return false;
+        }
+        if (Files.exists(itemDir, LinkOption.NOFOLLOW_LINKS)) {
+            if (!safeDirUnderBase(itemDir)) {
+                log.warn("[WorkspaceStore] 回收站条目目录是链接或读不出，跳过清理: {}", itemDir);
+                return false;
+            }
+            try {
+                WorkspaceTree.deleteRecursively(itemDir, Files::deleteIfExists);
+            } catch (IOException e) {
+                log.warn("[WorkspaceStore] 回收站条目目录删不掉（下次清理再试）{}: {}", itemDir, e.toString());
+                return false;
+            }
+        }
+        try {
+            if (r.id() != null) {
+                trashLedger.deleteById(r.id());
+            } else {
+                trashLedger.delete(tenantId, userId, threadId, trashKey);
+            }
+        } catch (RuntimeException e) {
+            log.warn("[WorkspaceStore] 回收站台账删不掉（下次清理再试）key={}: {}", trashKey, e.toString());
+            return false;
+        }
+        return true;
+    }
+
+    /** 路径上的对象必须存在、不是链接、且字面路径与盘上真实拼写是同一个（只差大小写可以） */
+    private static void requireExistingObject(Located at, String path) {
+        if (at.realSession() == null) {
+            throw WorkspaceFileException.notFound("文件或文件夹不存在：" + path);
+        }
+        if (Files.isSymbolicLink(at.target())) {
+            throw WorkspaceFileException.badRequest("路径越出了本会话文件夹（不能经过符号链接）");
+        }
+        if (!Files.exists(at.target(), LinkOption.NOFOLLOW_LINKS)) {
+            throw WorkspaceFileException.notFound("文件或文件夹不存在：" + path);
+        }
+        boolean dir = Files.isDirectory(at.target(), LinkOption.NOFOLLOW_LINKS);
+        if (dir && WorkspaceTree.redirected(at.target())) {
+            throw WorkspaceFileException.badRequest("路径越出了本会话文件夹（不能经过目录链接）");
+        }
+        if (!dir && !Files.isRegularFile(at.target(), LinkOption.NOFOLLOW_LINKS)) {
+            throw WorkspaceFileException.notFound("文件或文件夹不存在：" + path);
+        }
+        if (!at.key().equalsIgnoreCase(path)) {
+            throw WorkspaceFileException.badRequest("路径越出了本会话文件夹（不能经过链接）");
+        }
+    }
+
+    /** 移动目标目录：必须是本会话里已存在的目录，不能是链接；返回按盘上真实拼写算的相对路径 */
+    private static String existingDirKey(Path realSession, String targetDir) throws IOException {
+        Path dir = realSession.resolve(targetDir).normalize();
+        if (!dir.startsWith(realSession)) {
+            throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
+        }
+        if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+            throw WorkspaceFileException.notFound("目标文件夹不存在：" + targetDir);
+        }
+        if (Files.isSymbolicLink(dir) || WorkspaceTree.redirected(dir)) {
+            throw WorkspaceFileException.badRequest("路径越出了本会话文件夹（不能经过链接）");
+        }
+        Path real = dir.toRealPath();
+        if (!real.startsWith(realSession) || !Files.isDirectory(real, LinkOption.NOFOLLOW_LINKS)) {
+            throw WorkspaceFileException.badRequest("目标不是本会话里的文件夹：" + targetDir);
+        }
+        String realKey = rel(realSession, real);
+        if (!realKey.equalsIgnoreCase(targetDir)) {
+            throw WorkspaceFileException.badRequest("路径越出了本会话文件夹（不能经过链接）");
+        }
+        return realKey;
+    }
+
+    /** 恢复的落点父目录逐段核：已存在的祖先必须是本会话里的文件夹、不是链接；缺的层数仍受 20 个上限约束 */
+    private static void ensureRestoreParents(Path realSession, String originalPath) throws IOException {
+        String[] segs = originalPath.split("/");
+        Path walk = realSession;
+        StringBuilder prefix = new StringBuilder();
+        for (int i = 0; i < segs.length - 1; i++) {
+            if (i > 0) {
+                prefix.append('/');
+            }
+            prefix.append(segs[i]);
+            Path next = walk.resolve(segs[i]).normalize();
+            if (!next.startsWith(realSession)) {
+                throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
+            }
+            if (!Files.exists(next, LinkOption.NOFOLLOW_LINKS)) {
+                int missing = (segs.length - 1) - i;
+                if (WorkspaceDirs.countVisible(realSession) + missing > WorkspaceDirs.MAX_DIR_COUNT) {
+                    throw new WorkspaceFileException(422, WorkspaceDirs.DIR_LIMIT_MESSAGE);
+                }
+                return;
+            }
+            if (Files.isSymbolicLink(next) || WorkspaceTree.redirected(next)) {
+                throw WorkspaceFileException.badRequest("路径越出了本会话文件夹（不能经过链接）");
+            }
+            Path real = next.toRealPath();
+            if (!real.startsWith(realSession)) {
+                throw WorkspaceFileException.badRequest("路径越出了本会话文件夹（链接指向外面）");
+            }
+            if (!Files.isDirectory(real, LinkOption.NOFOLLOW_LINKS)) {
+                throw WorkspaceFileException.badRequest("原位置中间有一段不是文件夹：" + prefix);
+            }
+            walk = real;
+        }
+    }
+
+    /**
+     * 恢复前复核配额（会话 50 MB / 用户 500 MB）与目录数（20 个）：回收站里的对象恢复后重新计入配额和可见目录数，
+     * 必须与写入同口径，不能靠反复「删除 → 恢复」绕过上限。
+     */
+    private void ensureRestoreWithinQuota(Path realSession, String originalPath, Path item, boolean isDir)
+        throws IOException {
+        long addBytes = 0L;
+        int addDirs = 0;
+        if (isDir) {
+            for (WorkspaceTree.Entry e : WorkspaceTree.walk(item, Integer.MAX_VALUE)) {
+                if (e.link()) {
+                    continue;
+                }
+                String relInside = rel(item, e.path());
+                String fullRel = relInside.isEmpty() ? originalPath : originalPath + "/" + relInside;
+                if (e.attrs().isDirectory()) {
+                    if (!WorkspaceDirs.isHiddenOrReserved(fullRel)) {
+                        addDirs++;
+                    }
+                } else if (e.file() && countedInQuota(fullRel, e.path())) {
+                    addBytes += e.attrs().size();
+                }
+            }
+        } else if (countedInQuota(originalPath, item)) {
+            addBytes = Files.size(item);
+        }
+        Usage usage = usageNow(realSession);
+        if (usage.session() + addBytes > sessionLimit) {
+            throw WorkspaceFileException.badRequest("恢复失败：这个会话的文件已经超过 " + mb(sessionLimit)
+                + " 上限，放不回去了（先删掉一些文件再恢复）");
+        }
+        if (usage.user() + addBytes > userLimit) {
+            throw WorkspaceFileException.badRequest("恢复失败：这个账号的文件已经超过 " + mb(userLimit)
+                + " 上限（含历史留底；先删掉一些文件再恢复）");
+        }
+        if (isDir) {
+            int missingParents = 0;
+            String[] segs = originalPath.split("/");
+            Path walk = realSession;
+            for (int i = 0; i < segs.length - 1; i++) {
+                Path next = walk.resolve(segs[i]).normalize();
+                if (Files.isDirectory(next, LinkOption.NOFOLLOW_LINKS)) {
+                    walk = next;
+                } else {
+                    missingParents++;
+                }
+            }
+            if (WorkspaceDirs.countVisible(realSession) + missingParents + addDirs > WorkspaceDirs.MAX_DIR_COUNT) {
+                throw new WorkspaceFileException(422, WorkspaceDirs.DIR_LIMIT_MESSAGE);
+            }
+        }
+    }
+
+    /** 恢复后这份文件会不会被 {@link #usageNow} 计入配额（与配额扫描同口径：跳过系统归档和写盘临时文件） */
+    private static boolean countedInQuota(String fullRel, Path file) {
+        String first = fullRel;
+        int slash = fullRel.indexOf('/');
+        if (slash >= 0) {
+            first = fullRel.substring(0, slash);
+        }
+        if (first.equalsIgnoreCase(WorkspacePaths.RESERVED_DIR)) {
+            return false;
+        }
+        Path fileName = file.getFileName();
+        return fileName == null || !TEMP_NAME.matcher(fileName.toString()).matches();
+    }
+
+    private static String validateTrashId(String rawTrashId) {
+        if (rawTrashId == null || rawTrashId.isBlank()) {
+            throw WorkspaceFileException.badRequest("回收站编号不能为空");
+        }
+        String s = rawTrashId.trim();
+        if (s.length() > 64 || s.contains("/") || s.contains("\\") || s.contains("..")) {
+            throw WorkspaceFileException.badRequest("回收站编号不合法");
+        }
+        return s;
+    }
+
+    /** 改名 / 移动之后把留底、上传原件登记、「助手新建」目录记录一起迁到新路径（失败只告警，不回滚改名本身） */
+    private void migrateAfterPathChange(Path realSession, String oldPath, String newPath, boolean isDir) {
+        try {
+            if (isDir) {
+                moveBackupTree(backupDir.resolve(oldPath).normalize(), backupDir.resolve(newPath).normalize());
+            } else {
+                moveFileBackups(oldPath, newPath);
+            }
+        } catch (IOException | RuntimeException e) {
+            log.warn("[WorkspaceStore] 改名/移动后留底没跟着搬 path={} -> {}: {}", oldPath, newPath, e.toString());
+        }
+        try {
+            migrateOriginals(realSession, oldPath, newPath, isDir);
+        } catch (IOException | RuntimeException e) {
+            log.warn("[WorkspaceStore] 改名/移动后原件登记没跟着改 path={} -> {}: {}", oldPath, newPath, e.toString());
+        }
+        if (isDir) {
+            try {
+                WorkspaceDirs.rewritePrefix(realSession, oldPath, newPath);
+            } catch (IOException | RuntimeException e) {
+                log.warn("[WorkspaceStore] 改名/移动后目录记录没跟着改 path={} -> {}: {}", oldPath, newPath, e.toString());
+            }
+        }
+    }
+
+    /** 目录改名 / 移动：把留底目录子树搬过去；目标已有留底树（同名旧文件留下的）时逐个文件并过去 */
+    private void moveBackupTree(Path from, Path to) throws IOException {
+        if (!Files.exists(from, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (Files.isRegularFile(from, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(from)) {
+            createInsideBase(base, to.getParent());
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING);
+            return;
+        }
+        if (!safeDirUnderBase(from)) {
+            log.warn("[WorkspaceStore] 留底子树是链接或读不出，跳过迁移: {}", from);
+            return;
+        }
+        if (!Files.exists(to, LinkOption.NOFOLLOW_LINKS)) {
+            createInsideBase(base, to.getParent());
+            Files.move(from, to);
+            return;
+        }
+        if (!safeDirUnderBase(to)) {
+            log.warn("[WorkspaceStore] 留底目标子树是链接或读不出，跳过迁移: {}", to);
+            return;
+        }
+        List<WorkspaceTree.Entry> entries = WorkspaceTree.walk(from, Integer.MAX_VALUE);
+        for (WorkspaceTree.Entry e : entries) {
+            if (e.path().equals(from) || e.link()) {
+                continue;
+            }
+            Path dst = to.resolve(from.relativize(e.path())).normalize();
+            if (!dst.startsWith(to)) {
+                continue;
+            }
+            if (e.attrs().isDirectory()) {
+                createInsideBase(base, dst);
+            } else if (e.attrs().isRegularFile()) {
+                createInsideBase(base, dst.getParent());
+                Files.move(e.path(), dst, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        WorkspaceTree.deleteRecursively(from, Files::deleteIfExists);
+    }
+
+    /** 文件改名 / 移动：把 {@code v<版本>-<时间>-<旧名>} 留底改到新父目录、新名字下（版本链不丢） */
+    private void moveFileBackups(String oldPath, String newPath) throws IOException {
+        String oldParent = parentOf(oldPath);
+        String newParent = parentOf(newPath);
+        String oldName = nameOf(oldPath);
+        String newName = nameOf(newPath);
+        if (oldParent.equals(newParent) && oldName.equals(newName)) {
+            return;
+        }
+        Path fromDir = backupDir.resolve(oldParent).normalize();
+        if (!Files.isDirectory(fromDir, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (!safeDirUnderBase(fromDir)) {
+            log.warn("[WorkspaceStore] 留底目录是链接或读不出，跳过迁移: {}", fromDir);
+            return;
+        }
+        Path toDir = backupDir.resolve(newParent).normalize();
+        if (!fromDir.equals(toDir)) {
+            createInsideBase(base, toDir);
+        }
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(fromDir)) {
+            for (Path p : ds) {
+                if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+                    continue;
+                }
+                Matcher m = BACKUP_NAME.matcher(p.getFileName().toString());
+                if (!m.matches() || !m.group(3).equals(oldName)) {
+                    continue;
+                }
+                String renamed = "v" + m.group(1) + "-" + m.group(2) + "-" + newName;
+                Files.move(p, toDir.resolve(renamed), StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
+
+    /** 上传原件登记跟着改名 / 移动改 key（文件改整条 key；目录改前缀） */
+    private void migrateOriginals(Path realSession, String oldPath, String newPath, boolean isDir) throws IOException {
+        Set<String> current = originalsOf(realSession);
+        if (current.isEmpty()) {
+            return;
+        }
+        Set<String> out = new LinkedHashSet<>();
+        boolean changed = false;
+        for (String key : current) {
+            String mapped = key;
+            if (isDir) {
+                if (key.equals(oldPath) || key.startsWith(oldPath + "/")) {
+                    mapped = newPath + key.substring(oldPath.length());
+                }
+            } else if (key.equals(oldPath)) {
+                mapped = newPath;
+            }
+            if (!mapped.equals(key)) {
+                changed = true;
+            }
+            out.add(mapped);
+        }
+        if (changed) {
+            writeOriginals(realSession, out);
+        }
+    }
+
+    /** 整体原子写 .originals 登记簿 */
+    private void writeOriginals(Path realSession, Set<String> names) throws IOException {
+        Path tmp = Files.createTempFile(realSession, ".writing-", ".tmp");
+        try {
+            ORIGINALS_JSON.writeValue(tmp.toFile(), names);
+            moveIntoPlace(tmp, realSession.resolve(ORIGINALS_FILE));
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    /** 回收站条目目录里的原件 sidecar（记录这一项原来是不是上传原件） */
+    private static void writeOriginalsSidecar(Path itemDir, Set<String> names) throws IOException {
+        Path sidecar = itemDir.resolve(TRASH_ORIGINALS_FILE);
+        Path tmp = Files.createTempFile(itemDir, ".writing-", ".tmp");
+        try {
+            ORIGINALS_JSON.writeValue(tmp.toFile(), names);
+            try {
+                Files.move(tmp, sidecar, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, sidecar, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    private static Set<String> readOriginalsSidecar(Path itemDir) {
+        Path sidecar = itemDir.resolve(TRASH_ORIGINALS_FILE);
+        if (!Files.isRegularFile(sidecar, LinkOption.NOFOLLOW_LINKS)) {
+            return Set.of();
+        }
+        try {
+            String[] names = ORIGINALS_JSON.readValue(sidecar.toFile(), String[].class);
+            Set<String> out = new LinkedHashSet<>();
+            if (names != null) {
+                for (String n : names) {
+                    if (n != null && !n.isBlank()) {
+                        out.add(n);
+                    }
+                }
+            }
+            return out;
+        } catch (IOException | RuntimeException e) {
+            return Set.of();
+        }
+    }
+
+    private void restoreOriginalsFromSidecar(Path realSession, Path itemDir) {
+        Set<String> side = readOriginalsSidecar(itemDir);
+        if (side.isEmpty()) {
+            return;
+        }
+        try {
+            Set<String> current = new LinkedHashSet<>(originalsOf(realSession));
+            current.addAll(side);
+            writeOriginals(realSession, current);
+        } catch (IOException | RuntimeException e) {
+            log.warn("[WorkspaceStore] 恢复上传原件登记失败 thread={}: {}", threadId, e.toString());
+        }
+    }
+
+    /** 删除失败回滚：把对象从回收站移回原处（原父目录还在），并把原件登记还原成删除前；返回这次是否真的把对象移回原处 */
+    private boolean restoreAfterFailedDelete(Path target, Path item, Path realSession, Set<String> allOriginals,
+                                             Set<String> movingOriginals) {
+        boolean fileBack = false;
+        try {
+            if (Files.exists(item, LinkOption.NOFOLLOW_LINKS) && !Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                Files.move(item, target);
+                fileBack = true;
+            } else if (Files.exists(item, LinkOption.NOFOLLOW_LINKS)) {
+                log.error("[WorkspaceStore] 删除失败后目标位置已被占用，文件仍在回收站 target={} item={}", target, item);
+            }
+        } catch (IOException e) {
+            log.error("[WorkspaceStore] 删除失败后放不回原处 target={}: {}", target, e.toString());
+        }
+        if (!movingOriginals.isEmpty()) {
+            try {
+                writeOriginals(realSession, allOriginals);
+            } catch (IOException | RuntimeException e) {
+                log.warn("[WorkspaceStore] 删除失败后原件登记还原失败 thread={}: {}", threadId, e.toString());
+            }
+        }
+        return fileBack;
+    }
+
+    /** 清掉回收站条目目录（sidecar ＋ 空目录；只删工作区里的真实目录，链接不碰） */
+    private void cleanupTrashItemDir(Path itemDir) {
+        try {
+            if (itemDir == null || !Files.exists(itemDir, LinkOption.NOFOLLOW_LINKS) || !safeDirUnderBase(itemDir)) {
+                return;
+            }
+            WorkspaceTree.deleteRecursively(itemDir.toRealPath(), Files::deleteIfExists);
+        } catch (IOException | RuntimeException e) {
+            log.warn("[WorkspaceStore] 回收站条目目录清理失败 {}: {}", itemDir, e.toString());
+        }
+    }
+
+    /** 工作区根下某个目录是真实目录、不是链接（链接指向别处一律不碰） */
+    private boolean safeDirUnderBase(Path dir) {
+        try {
+            if (dir == null || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) || WorkspaceTree.redirected(dir)) {
+                return false;
+            }
+            Path real = dir.toRealPath();
+            Path expected = baseReal(base).resolve(base.relativize(dir));
+            return real.equals(expected);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
     // ---------------------------------------------------------------- 内部
 
     private void lockRead() {
@@ -1318,13 +2250,7 @@ public class WorkspaceStore {
         }
         Set<String> names = new LinkedHashSet<>(originalsOf(realSession));
         names.add(key);
-        Path tmp = Files.createTempFile(realSession, ".writing-", ".tmp");
-        try {
-            ORIGINALS_JSON.writeValue(tmp.toFile(), names);
-            moveIntoPlace(tmp, realSession.resolve(ORIGINALS_FILE));
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
+        writeOriginals(realSession, names);
     }
 
     /** 原件对助手只读：写 / 改到这一步一律拒（上传的人自己重传、自己「恢复成这一版」不受限——那两条不是助手走的） */

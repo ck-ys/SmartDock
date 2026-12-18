@@ -20,6 +20,10 @@ import java.util.List;
 @InterceptorIgnore(tenantLine = "true")
 public interface AssistantMessageMapper extends BaseMapper<AssistantMessage> {
 
+    /** 本人数据导出：本人全部消息（按时间序）。 */
+    @Select("SELECT * FROM assistant_message WHERE tenant_id=#{tenantId} AND user_id=#{userId} ORDER BY id ASC")
+    List<AssistantMessage> selectAllOwned(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
     /** 历史消息分页读取（本人会话；id 升序=时间序） */
     @Select("SELECT * FROM assistant_message WHERE tenant_id=#{tenantId} AND conversation_id=#{conversationId}"
         + " AND user_id=#{userId} ORDER BY id ASC LIMIT #{limit} OFFSET #{offset}")

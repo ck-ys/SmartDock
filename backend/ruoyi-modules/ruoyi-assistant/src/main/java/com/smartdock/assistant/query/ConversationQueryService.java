@@ -220,7 +220,9 @@ public class ConversationQueryService {
             new LambdaQueryWrapper<AssistantConversation>()
                 .eq(AssistantConversation::getTenantId, tenantId)
                 .eq(AssistantConversation::getUserId, userId)
-                .eq(AssistantConversation::getDelFlag, "0");
+                .eq(AssistantConversation::getDelFlag, "0")
+                // Q13：草稿会话不进列表/统计/配额查询
+                .eq(AssistantConversation::getIsDraft, "0");
         if (!"ALL".equals(safe)) {
             // ALL 之外一律按单值精确过滤（含非法值兜底 ACTIVE，controller 侧已 clamp）
             q.eq(AssistantConversation::getStatus, "ARCHIVED".equals(safe) ? "ARCHIVED" : "ACTIVE");

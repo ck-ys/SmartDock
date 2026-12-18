@@ -27,6 +27,8 @@ public final class WorkspacePaths {
     public static final String SESSION_DIR = "s";
     /** 留底根（会话文件夹外的兄弟目录） */
     public static final String BACKUP_DIR = "backup";
+    /** 回收站根（会话文件整理 Q1，2026-12-17）：会话可见目录外的兄弟目录，不列、不计数、不算配额 */
+    public static final String TRASH_DIR = "trash";
     /** 框架驱逐中间件的落盘目录：属于系统，不列、不写、读接口也拒 */
     public static final String RESERVED_DIR = "large_tool_results";
     /** 能写 / 能读的纯文本类型（Q9 防线 ⑤；W3c 裁定 10 加 py：用户上传的脚本能存、能当文本读 / 写 / 改） */
@@ -113,6 +115,22 @@ public final class WorkspacePaths {
     /** 本用户全部留底的根（配额按用户统计用） */
     public static Path userBackupRoot(Path base, String tenantId, Long userId) {
         return base.resolve(BACKUP_DIR).resolve(safeSegment(tenantId)).resolve(String.valueOf(userId == null ? 0L : userId));
+    }
+
+    /** 会话回收站目录：{@code trash/<租户>/<用户>/<会话>}（会话可见目录之外） */
+    public static Path trashDir(Path base, String tenantId, Long userId, String threadId) {
+        return base.resolve(TRASH_DIR).resolve(safeSegment(tenantId))
+            .resolve(String.valueOf(userId == null ? 0L : userId)).resolve(safeSegment(threadId));
+    }
+
+    /** 回收站单条目录：{@code trash/<租户>/<用户>/<会话>/<trashKey>}（trashKey 是 UUID 字符串，净化后原样） */
+    public static Path trashItemDir(Path base, String tenantId, Long userId, String threadId, String trashKey) {
+        return trashDir(base, tenantId, userId, threadId).resolve(safeSegment(trashKey));
+    }
+
+    /** 本用户全部回收站的根（个人数据清除 / 统计按用户归并用） */
+    public static Path userTrashRoot(Path base, String tenantId, Long userId) {
+        return base.resolve(TRASH_DIR).resolve(safeSegment(tenantId)).resolve(String.valueOf(userId == null ? 0L : userId));
     }
 
     /**
@@ -246,6 +264,110 @@ public final class WorkspacePaths {
     public static String normalizeDocumentPath(String raw) {
         return normalize(raw, DOCUMENT_EXTENSIONS,
             "另存出来的必须是 " + String.join(" / ", sorted(DOCUMENT_EXTENSIONS)) + " 文档之一");
+    }
+
+    /**
+     * 文件或目录通用路径（会话文件整理 Q1，2026-12-17：改名 / 移动 / 删除的 {@code path} 入参）。
+     * 规则与读写同一套（相对路径、最多三层、拒绝 {@code ..} / 绝对路径 / 系统保留名 / 非法段），
+     * 但不查扩展名——目录没有扩展名；文件扩展名是否认得出由 {@code list()} 的白名单决定（改名时另校）。
+     */
+    public static String normalizeAnyPath(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw WorkspaceFileException.badRequest("文件路径不能为空");
+        }
+        String s = raw.trim().replace('\\', '/');
+        if (s.startsWith("/") || s.matches("^[A-Za-z]:.*")) {
+            throw WorkspaceFileException.badRequest("只能操作本会话文件夹里的文件，不能用绝对路径");
+        }
+        String[] parts = s.split("/", -1);
+        List<String> segments = new ArrayList<>();
+        for (String part : parts) {
+            if ("..".equals(part)) {
+                throw WorkspaceFileException.badRequest("路径里不能带 ..（不能跑到会话文件夹外面）");
+            }
+            segments.add(part);
+        }
+        if (segments.size() > MAX_DEPTH) {
+            throw WorkspaceFileException.badRequest("文件名不合法：最多三层目录（a/b/c.txt）");
+        }
+        String first = segments.get(0);
+        if (first.equalsIgnoreCase(RESERVED_DIR)) {
+            throw WorkspaceFileException.badRequest(RESERVED_DIR + " 是系统目录，不能操作，也不会出现在文件清单里");
+        }
+        for (String seg : segments) {
+            checkSegment(seg);
+        }
+        if (s.length() > MAX_TOTAL) {
+            throw WorkspaceFileException.badRequest("文件名不合法：整条路径超过 " + MAX_TOTAL + " 个字符");
+        }
+        return String.join("/", segments);
+    }
+
+    /**
+     * 目录路径（新建文件夹的 {@code path}、移动的 {@code targetDir}）：在通用规则上再限目录层数 ≤ 2
+     * （与 {@link WorkspaceDirs#MAX_DIR_DEPTH} 一致；超了回 422 {@link WorkspaceDirs#DIR_LIMIT_MESSAGE}，
+     * 不是路径拼法的 400——两层门说的是两件事）。
+     */
+    public static String normalizeDirPath(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw WorkspaceFileException.badRequest("文件夹路径不能为空");
+        }
+        String s = raw.trim().replace('\\', '/');
+        if (s.startsWith("/") || s.matches("^[A-Za-z]:.*")) {
+            throw WorkspaceFileException.badRequest("只能操作本会话文件夹里的文件，不能用绝对路径");
+        }
+        String[] parts = s.split("/", -1);
+        List<String> segments = new ArrayList<>();
+        for (String part : parts) {
+            if ("..".equals(part)) {
+                throw WorkspaceFileException.badRequest("路径里不能带 ..（不能跑到会话文件夹外面）");
+            }
+            segments.add(part);
+        }
+        if (segments.size() > WorkspaceDirs.MAX_DIR_DEPTH) {
+            throw new WorkspaceFileException(422, WorkspaceDirs.DIR_LIMIT_MESSAGE);
+        }
+        String first = segments.get(0);
+        if (first.equalsIgnoreCase(RESERVED_DIR)) {
+            throw WorkspaceFileException.badRequest(RESERVED_DIR + " 是系统目录，不能操作，也不会出现在文件清单里");
+        }
+        for (String seg : segments) {
+            checkSegment(seg);
+        }
+        if (s.length() > MAX_TOTAL) {
+            throw WorkspaceFileException.badRequest("文件名不合法：整条路径超过 " + MAX_TOTAL + " 个字符");
+        }
+        return String.join("/", segments);
+    }
+
+    /**
+     * 改名 / 移动后的新名字（单段，不带目录）：拒绝 {@code /}、{@code \}、{@code .}、{@code ..} 与系统保留名；
+     * 文件还得是会话认得的类型（否则改完在清单里看不见它了，等于弄丢）。
+     */
+    public static String normalizeRenameName(String raw, boolean isDir) {
+        if (raw == null || raw.isBlank()) {
+            throw WorkspaceFileException.badRequest("新名字不能为空");
+        }
+        String name = raw.trim();
+        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+            throw WorkspaceFileException.badRequest("新名字只能是一个名字，不能带目录（/ 或 \\）");
+        }
+        if (".".equals(name) || "..".equals(name) || name.contains("..")) {
+            throw WorkspaceFileException.badRequest("新名字不合法：不能带 ..");
+        }
+        if (isDir && name.equalsIgnoreCase(RESERVED_DIR)) {
+            throw WorkspaceFileException.badRequest(RESERVED_DIR + " 是系统目录，不能叫这个名字");
+        }
+        checkSegment(name);
+        if (!isDir) {
+            int dot = name.lastIndexOf('.');
+            String ext = dot <= 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+            if (ext.isEmpty() || !SERVED_EXTENSIONS.contains(ext)) {
+                throw WorkspaceFileException.badRequest("新名字" + SERVED_HINT
+                    + (ext.isEmpty() ? "（文件名要带扩展名）" : "，不能是 ." + ext));
+            }
+        }
+        return name;
     }
 
     /** 按扩展名认文档（纯路径判断，不碰盘） */

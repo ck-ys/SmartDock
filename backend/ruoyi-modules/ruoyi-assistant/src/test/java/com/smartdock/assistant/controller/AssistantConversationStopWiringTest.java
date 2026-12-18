@@ -14,6 +14,7 @@ import com.smartdock.assistant.service.ConversationMetaService;
 import com.smartdock.assistant.service.ConversationResumeService;
 import com.smartdock.assistant.service.PurgeService;
 import com.smartdock.assistant.service.RunLedgerService;
+import com.smartdock.assistant.support.ActiveScopeResolver;
 import io.agentscope.spring.boot.agui.common.ThreadSessionManager;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -64,6 +65,10 @@ class AssistantConversationStopWiringTest {
         ThreadSessionManager tsm, AssistantRunMapper runMapper, AssistantAskUserBridge askUserBridge,
         RunLedgerService runLedgerService, AssistantInstanceContext instanceContext,
         AssistantUserQuotaService quotaLookup, AssistantDailyQuota dailyQuota) {
+        ActiveScopeResolver scopeResolver = mock(ActiveScopeResolver.class);
+
+        when(scopeResolver.resolve()).thenReturn(
+            new ActiveScopeResolver.Context(ActiveScopeResolver.Scope.TENANT, "000000", 7L, false, false));
         return new AssistantConversationController(
             tsm,
             mock(PurgeService.class),
@@ -79,7 +84,9 @@ class AssistantConversationStopWiringTest {
             quotaLookup,
             mock(ConversationResumeService.class),
             mock(ConversationQueryService.class),
-            mock(ConversationMetaService.class)
+            mock(ConversationMetaService.class),
+            scopeResolver,
+            mock(com.smartdock.assistant.service.PersonalDataCleanupService.class)
         );
     }
 
