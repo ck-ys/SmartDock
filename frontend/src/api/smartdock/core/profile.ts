@@ -764,6 +764,16 @@ export interface ProfileReachItem {
   createTime?: string;
 }
 
+/** 分群成员导出行数预览(批12 D6-Q5)：前端展示真实计数并禁用超限导出。 */
+export interface ProfileSegmentExportCount {
+  count: number;
+  limit: number;
+  overLimit: boolean;
+}
+
+export const getSegmentExportCount = (segmentId: string): Promise<ProfileSegmentExportCount> =>
+  r<ProfileSegmentExportCount>({ url: `${BASE}/segment/${segmentId}/export/count`, method: 'get' });
+
 export interface ProfileReachPreview {
   segmentId: string;
   segmentName: string;

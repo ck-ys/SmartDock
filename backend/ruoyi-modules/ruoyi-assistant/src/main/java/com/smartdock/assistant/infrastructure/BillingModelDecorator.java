@@ -29,8 +29,14 @@ import reactor.core.publisher.Flux;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -404,7 +410,9 @@ public class BillingModelDecorator implements Model {
             .onErrorMap(
                 ex -> isQuotaLike(reactor.core.Exceptions.unwrap(ex)),
                 ex -> new ServiceException(
-                    "模型额度或频率已到上限（服务商回了 429）。可以在输入框敲「/模型」换一个模型，或稍后再试"))
+                    "模型额度或频率已到上限（服务商回了 429），约 "
+                        + retryAfterSeconds(reactor.core.Exceptions.unwrap(ex))
+                        + " 秒后可再试。也可以在输入框敲「/模型」换一个模型", 429))
             // 业务批7 Q13：agentscope 框架模型重试耗尽抛 RetryExhaustedException（英文
             // "Retries exhausted: 2/2" 原样直出界面）——此处统一映射人话；侧车链自身
             // 吞异常不受影响，正常失败原因（非重试耗尽）原样透传不遮蔽。
@@ -697,6 +705,53 @@ public class BillingModelDecorator implements Model {
      * 命中判定保守（只认明确的 429 / rate limit / quota / 用量上限），
      * 抓不到就不改文案——宁可泛泛而谈，也不要把网络故障误报成额度问题。</p>
      */
+    /**
+     * 从服务商错误链里找 Retry-After 秒数(批12 D6-Q2)：有真值用真值，找不到默认 30 秒；
+     * 夹到 1~300 秒——超过 5 分钟的重试窗口对聊天没有意义，到点再撞一次会比干等更诚实。
+     */
+    static int retryAfterSeconds(Throwable error) {
+        if (error == null) {
+            return 30;
+        }
+        Pattern after = Pattern.compile("(?i)retry[-_ ]?after\\s*[:=]?\\s*([^\\s,;]+)");
+        Pattern afterDate = Pattern.compile(
+            "(?i)retry[-_ ]?after\\s*[:=]?\\s*(?:[a-z]{3,9},?\\s*)?\\d{1,2}\\s+"
+                + "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s+\\d{4}");
+        Pattern seconds = Pattern.compile("(?i)(\\d{1,4})\\s*(?:seconds?|secs?|秒)");
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        ArrayDeque<Throwable> queue = new ArrayDeque<>();
+        queue.add(error);
+        while (!queue.isEmpty() && seen.size() < 16) {
+            Throwable cur = queue.poll();
+            if (cur == null || !seen.add(cur)) {
+                continue;
+            }
+            String msg = cur.getMessage();
+            if (msg != null && !afterDate.matcher(msg).find()) {
+                Matcher afterM = after.matcher(msg);
+                if (afterM.find()) {
+                    // 只认纯数字秒；HTTP-date / 负数等无效形式回落默认，不从日期里抠数字
+                    String token = afterM.group(1);
+                    if (token.matches("\\d{1,4}")) {
+                        return Math.max(1, Math.min(300, Integer.parseInt(token)));
+                    }
+                } else {
+                    Matcher sec = seconds.matcher(msg);
+                    if (sec.find()) {
+                        return Math.max(1, Math.min(300, Integer.parseInt(sec.group(1))));
+                    }
+                }
+            }
+            if (cur.getCause() != null && cur.getCause() != cur) {
+                queue.add(cur.getCause());
+            }
+            for (Throwable sup : cur.getSuppressed()) {
+                queue.add(sup);
+            }
+        }
+        return 30;
+    }
+
     static boolean isQuotaLike(Throwable error) {
         if (error == null) {
             return false;

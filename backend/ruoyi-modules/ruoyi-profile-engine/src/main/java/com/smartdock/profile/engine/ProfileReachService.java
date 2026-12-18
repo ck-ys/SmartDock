@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.smartdock.analytics.engine.AnalyticsService;
 import com.smartdock.profile.domain.ProfileExportLog;
 import com.smartdock.profile.domain.ProfileReachBatch;
 import com.smartdock.profile.domain.ProfileReachItem;
@@ -14,6 +15,7 @@ import com.smartdock.profile.mapper.ProfileReachItemMapper;
 import com.smartdock.profile.mapper.ProfileSegmentMapper;
 import com.smartdock.profile.mapper.ProfileSegmentMemberMapper;
 import com.smartdock.profile.query.ProfileReachSendBo;
+import com.smartdock.profile.query.ProfileSegmentExportCountVo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
@@ -187,6 +189,17 @@ public class ProfileReachService {
     }
 
     /**
+     * 导出前预览行数(批12 D6-Q5)：前端据此展示真实计数并禁用超限导出。
+     * 计数只算当前评估批次，与 {@link #export} 取数口径一致。
+     */
+    public ProfileSegmentExportCountVo exportCount(Long segmentId) {
+        ProfileSegment segment = segment(segmentId);
+        long count = currentMemberCount(segment);
+        return new ProfileSegmentExportCountVo(
+            count, AnalyticsService.EXPORT_MAX_ROWS, count > AnalyticsService.EXPORT_MAX_ROWS);
+    }
+
+    /**
      * 分群成员导出（批9 Q2-A）：默认脱敏列；明文导出需编辑权限（Controller 层校验）。
      * 审计与触达共表（channel=export），批11 导出审批直接挂接。
      */
@@ -196,7 +209,16 @@ public class ProfileReachService {
         if (segment.getLastRunId() == null) {
             throw new ServiceException("分群还没有评估记录, 请先刷新");
         }
+        // 批12 D6-Q5: 先按 count 拦，避免 5 万行以上先把整表读进内存再拒绝
+        long totalCount = currentMemberCount(segment);
+        if (totalCount > AnalyticsService.EXPORT_MAX_ROWS) {
+            throw new ServiceException(exportLimitMessage(totalCount));
+        }
         List<ProfileSegmentMember> members = currentMembers(segment);
+        // 计数与取数之间成员可能增长，落盘前再核一次
+        if (members.size() > AnalyticsService.EXPORT_MAX_ROWS) {
+            throw new ServiceException(exportLimitMessage(members.size()));
+        }
         StringBuilder csv = new StringBuilder();
         csv.append("\uFEFF"); // Excel 兼容 BOM
         csv.append("主体类型,主体ID,名称,入群原因\r\n");
@@ -346,10 +368,27 @@ public class ProfileReachService {
         if (segment.getLastRunId() == null) {
             return List.of();
         }
-        return memberMapper.selectList(new LambdaQueryWrapper<ProfileSegmentMember>()
+        return memberMapper.selectList(currentMemberQuery(segment));
+    }
+
+    private long currentMemberCount(ProfileSegment segment) {
+        if (segment.getLastRunId() == null) {
+            return 0L;
+        }
+        Long count = memberMapper.selectCount(currentMemberQuery(segment));
+        return count == null ? 0L : count;
+    }
+
+    private LambdaQueryWrapper<ProfileSegmentMember> currentMemberQuery(ProfileSegment segment) {
+        return new LambdaQueryWrapper<ProfileSegmentMember>()
             .eq(ProfileSegmentMember::getSegmentId, segment.getSegmentId())
             .eq(ProfileSegmentMember::getRunId, segment.getLastRunId())
-            .eq(ProfileSegmentMember::getTenantId, segment.getTenantId()));
+            .eq(ProfileSegmentMember::getTenantId, segment.getTenantId());
+    }
+
+    private String exportLimitMessage(long rows) {
+        return "分群成员 " + rows + " 行，超过单次导出上限 "
+            + AnalyticsService.EXPORT_MAX_ROWS + " 行；请收紧分群条件，或联系管理员走离线导出";
     }
 
     private ProfileSegment segment(Long segmentId) {

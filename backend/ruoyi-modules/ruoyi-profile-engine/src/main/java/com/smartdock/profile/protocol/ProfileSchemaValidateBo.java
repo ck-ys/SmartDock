@@ -22,6 +22,9 @@ public class ProfileSchemaValidateBo implements Serializable {
 
     private String schemaVersion;
 
+    /** 前端输入框里的这段 Schema 定义；校验对象就是它，不再拿空载荷去查旧注册表。 */
+    private Map<String, Object> schema = new LinkedHashMap<>();
+
     private Map<String, Object> props = new LinkedHashMap<>();
 
     private Map<String, Object> context = new LinkedHashMap<>();

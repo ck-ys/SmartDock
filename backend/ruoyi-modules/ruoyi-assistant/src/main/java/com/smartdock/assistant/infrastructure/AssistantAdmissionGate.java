@@ -24,8 +24,9 @@ import java.util.List;
  * assistant.max-sessions-global=200 / assistant.session-window-minutes=30;
  * 缺失走代码默认(与种子同值, 缓存空值陈旧也不改变行为)。</p>
  *
- * <p>超限话术统一「当前使用人数较多，请稍后再试」——按窗口自动释放, 不承诺
- * "明日恢复"之类系统做不到的时点(钱包欠费话术在计费装饰器, 语义分开)。</p>
+ * <p>超限话术统一「当前使用人数较多，请稍后再试」并带 429 与「约 30 秒后再试」——
+ * 前端据此起倒计时、暂时禁用发送，到点自动重发同一条问题（批12 D6-Q2）。窗口内是否
+ * 真正释放由活跃用户自然过期决定，30 秒只是重试节奏，不承诺精确恢复时点。</p>
  */
 @Slf4j
 @Component
@@ -92,11 +93,11 @@ public class AssistantAdmissionGate {
      * @throws ServiceException 超限时(租户级/全站级同一话术)
      */
     public void admit(String tenantId, Long userId, int tenantMax, int globalMax, long windowMs) {
-        // 0=运营急停(sys_config 可动态关停助手, 无需发版)
+        // 0=运营急停(sys_config 可动态关停助手, 无需发版)——重试无用, 用 503 且话术指路管理员
         if (tenantMax == 0 || globalMax == 0) {
             log.info("[AssistantAdmission] 急停拦截: 租户 {} 用户 {} (tenantMax={} globalMax={})",
                 tenantId, userId, tenantMax, globalMax);
-            throw new ServiceException(BUSY_MESSAGE);
+            throw new ServiceException("管理员已临时停用 AI 助手，请联系管理员", 503);
         }
         String member = tenantId + ":" + userId;
         String tenantKey = "smartdock:assistant:admit:tenant:" + tenantId;
@@ -117,7 +118,7 @@ public class AssistantAdmissionGate {
         if (v != 0) {
             log.info("[AssistantAdmission] 准入拦截: 租户 {} 用户 {} 命中{}上限",
                 tenantId, userId, v == 1 ? "租户级" : "全站级");
-            throw new ServiceException(BUSY_MESSAGE);
+            throw new ServiceException(BUSY_MESSAGE + "（约 30 秒后再试）", 429);
         }
     }
 
