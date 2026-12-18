@@ -15,7 +15,7 @@ mvn clean package -DskipTests
 
 # 前端：产出 frontend/dist/
 cd frontend
-npm ci && npm run build:prod
+npm install && npm run build:prod
 ```
 
 **后端镜像默认会装 docker 客户端**（只有旧路线「后端直连 Docker」要用，见第 4 节「运行环境」；只装客户端，
