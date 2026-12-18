@@ -206,7 +206,7 @@ describe('TurnBlock 工具时间线：被挡说明卡', () => {
   });
 
   it('字段缺失 / 坏 JSON 不渲染卡片、不崩，回退普通工具行', async () => {
-    // 两条都处于 run（普通工具组运行中强制展开，两行都可见），验证各自回退普通工具行
+    // 两条都处于 run（普通工具组默认收起；点组头展开后两行都可见），验证各自回退普通工具行
     const root = await mount(
       makeTurn([
         step({ id: 'blocked-bad', resultFull: '{"ok":true,"state":"A","title":"缺字段"}', status: 'run' }),
@@ -214,6 +214,8 @@ describe('TurnBlock 工具时间线：被挡说明卡', () => {
       ])
     );
     expect(root.querySelector('.bcap')).toBeNull();
+    (root.querySelector('.tgh') as HTMLElement).click();
+    await flush();
     expect(root.querySelector('.tool[data-step-id="blocked-bad"]')).toBeTruthy();
     expect(root.querySelector('.tool[data-step-id="blocked-raw"]')).toBeTruthy();
   });

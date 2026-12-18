@@ -35,8 +35,13 @@ vi.mock('@/api/smartdock/assistant', () => ({
   removeAssistantFavorite: vi.fn()
 }));
 vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ userId: 'u-test', roles: [] }) }));
-vi.mock('./mcpCatalog', () => ({ ensureMcpCatalog: vi.fn(), mcpServerOf: () => '' }));
-vi.mock('./favStore', () => ({ useFavs: () => ({ has: () => false, add: () => false, remove: () => false }) }));
+vi.mock('./mcpCatalog', () => ({ ensureMcpCatalog: vi.fn(), resetMcpCatalog: vi.fn(), mcpServerOf: () => '' }));
+vi.mock('./favStore', () => ({
+  initFavsStore: vi.fn(),
+  initFavsScope: vi.fn(),
+  reloadFavs: vi.fn(),
+  useFavs: () => ({ has: () => false, add: () => false, remove: () => false })
+}));
 
 function toolStep(
   id: string,
