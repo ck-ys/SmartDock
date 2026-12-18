@@ -33,4 +33,10 @@ public class AiUsageQueryBo implements Serializable {
 
     /** 调用时间止（含），格式 yyyy-MM-dd HH:mm:ss（2026-10-30 题15） */
     private String endTime;
+
+    /**
+     * Q22-1 平台管理员选中租户（仅随前端查询/表单提交传入，后端必须以 TenantContext
+     * 解析结果为准，本字段仅作绑定载体，不直接参与过滤）。
+     */
+    private String tenantId;
 }

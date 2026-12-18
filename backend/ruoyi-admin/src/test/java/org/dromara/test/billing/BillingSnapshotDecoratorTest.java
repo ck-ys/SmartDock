@@ -157,4 +157,21 @@ class BillingSnapshotDecoratorTest {
             anyLong(), anyBoolean(), any(), any(), anyString(), any(), anyBoolean(), any(), any(), any(),
             anyBoolean());
     }
+
+    @Test
+    void 计费关闭且每日调用上限已满_前置拦截且不调用模型不落账() {
+        when(billingService.isBillingOpen(TENANT)).thenReturn(false);
+        org.mockito.Mockito.doThrow(new ServiceException("本单位今日 AI 调用次数已达每日兜底上限（1 次），请明日再试", 429))
+            .when(billingService).assertClosedBillingCallAllowed(TENANT);
+
+        assertThatThrownBy(() -> decorator().stream(null, null, null).blockLast())
+            .isInstanceOf(ServiceException.class)
+            .hasMessageContaining("每日兜底上限")
+            .satisfies(e -> org.assertj.core.api.Assertions.assertThat(((ServiceException) e).getCode()).isEqualTo(429));
+
+        verifyNoInteractions(delegate);
+        verify(billingService, never()).recordTransactionalUnifiedDetail(any(), anyString(), anyString(), any(),
+            anyLong(), anyBoolean(), any(), any(), anyString(), any(), anyBoolean(), any(), any(), any(),
+            anyBoolean());
+    }
 }

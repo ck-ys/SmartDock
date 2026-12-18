@@ -5,12 +5,16 @@ import cn.hutool.core.util.StrUtil;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
+import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.service.PermissionService;
+import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.dromara.common.web.core.BaseController;
+import com.smartdock.aibilling.service.BillingGate;
 import com.smartdock.domain.bo.WalletOperationBo;
 import com.smartdock.domain.bo.WalletThresholdBo;
 import com.smartdock.domain.vo.TenantWalletVo;
@@ -41,6 +45,19 @@ import java.util.Map;
 public class TenantWalletController extends BaseController {
 
     private final TenantWalletService walletService;
+    private final PermissionService permissionService;
+    private final BillingGate billingGate;
+
+    /**
+     * Q4-1 商业化 P0-1：直接加钱/初始化钱包仅平台管理员或部署 owner 可执行。
+     * 即使租户管理员被误授 smartdock:wallet:recharge，这里也二次拦截。
+     */
+    private void requirePlatformAdmin() {
+        Long userId = LoginHelper.getUserId();
+        if (userId == null || !Boolean.TRUE.equals(permissionService.isPlatformAdmin(userId))) {
+            throw new ServiceException("仅平台管理员或部署负责人可以执行钱包管理操作", 403);
+        }
+    }
 
     /**
      * 分页查询
@@ -91,8 +108,8 @@ public class TenantWalletController extends BaseController {
     @RepeatSubmit
     @PostMapping("/init-main")
     public R<TenantWalletVo> initMain(@RequestParam(required = false) String tenantId) {
-        String resolved = StrUtil.blankToDefault(tenantId,
-            org.dromara.common.satoken.utils.LoginHelper.getTenantId());
+        requirePlatformAdmin();
+        String resolved = StrUtil.blankToDefault(tenantId, LoginHelper.getTenantId());
         return R.ok(walletService.initMainWallet(resolved));
     }
 
@@ -109,6 +126,7 @@ public class TenantWalletController extends BaseController {
     @PostMapping("/{walletId}/manual-recharge")
     public R<TenantWalletVo> manualRecharge(@PathVariable Long walletId,
                                                 @Valid @RequestBody WalletOperationBo bo) {
+        requirePlatformAdmin();
         return R.ok(walletService.manualRecharge(walletId, bo));
     }
 
@@ -125,6 +143,7 @@ public class TenantWalletController extends BaseController {
     @PostMapping("/{walletId}/manual-deduct")
     public R<TenantWalletVo> manualDeduct(@PathVariable Long walletId,
                                               @Valid @RequestBody WalletOperationBo bo) {
+        requirePlatformAdmin();
         return R.ok(walletService.manualDeduct(walletId, bo));
     }
 
@@ -141,6 +160,7 @@ public class TenantWalletController extends BaseController {
     @PostMapping("/{walletId}/threshold")
     public R<TenantWalletVo> updateThreshold(@PathVariable Long walletId,
                                                  @Valid @RequestBody WalletThresholdBo bo) {
+        requirePlatformAdmin();
         return R.ok(walletService.updateThreshold(walletId, bo.getLowBalanceThreshold()));
     }
 
@@ -157,6 +177,31 @@ public class TenantWalletController extends BaseController {
     @PostMapping("/{walletId}/status")
     public R<TenantWalletVo> updateStatus(@PathVariable Long walletId,
                                               @RequestParam String status) {
+        requirePlatformAdmin();
         return R.ok(walletService.updateStatus(walletId, status));
+    }
+
+    /**
+     * Q21：平台管理员设置/清除计费关闭单位的每日调用次数兜底上限（传空=不设上限）。
+     */
+    @SaCheckPermission("smartdock:wallet:status")
+    @Log(title = "计费模块-每日调用次数兜底上限", businessType = BusinessType.UPDATE)
+    @RepeatSubmit
+    @PostMapping("/closed-billing-call-cap")
+    public R<Void> updateClosedBillingCallCap(@RequestParam String tenantId,
+                                              @RequestParam(required = false) Integer dailyCallCap) {
+        requirePlatformAdmin();
+        billingGate.updateClosedCallCap(tenantId, dailyCallCap);
+        return R.ok();
+    }
+
+    /**
+     * Q21：平台管理员读取计费关闭单位的每日调用次数兜底上限（null=未配置）。
+     */
+    @SaCheckPermission("smartdock:wallet:status")
+    @GetMapping("/closed-billing-call-cap")
+    public R<Integer> getClosedBillingCallCap(@RequestParam String tenantId) {
+        requirePlatformAdmin();
+        return R.ok(billingGate.getClosedCallCap(tenantId));
     }
 }

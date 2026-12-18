@@ -145,6 +145,8 @@ class J1AiConfigResolverTest {
             // 批B 三审 P0：insertByBo 入口有租户守卫(同 updateByBo 口径), 测试无登录态→以超管身份放行
             login.when(LoginHelper::getTenantId).thenReturn("000000");
             login.when(LoginHelper::isSuperAdmin).thenReturn(true);
+            login.when(LoginHelper::getUserId).thenReturn(1L);
+            login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
             newId = aiConfigService.insertByBo(bo(T_GUARD, "OPENAI", "gpt-4.1-mini", null));
         }
         assertNotNull(newId);
@@ -179,6 +181,8 @@ class J1AiConfigResolverTest {
             // updateByBo 有租户访问校验(七审 P2-2), 测试无登录态→以超管身份放行
             login.when(LoginHelper::getTenantId).thenReturn("000000");
             login.when(LoginHelper::isSuperAdmin).thenReturn(true);
+            login.when(LoginHelper::getUserId).thenReturn(1L);
+            login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
             assertTrue(aiConfigService.updateByBo(patch));
         }
         assertEquals("1", enabledOf(9199100000000015L), "编辑置可用必须生效");
@@ -203,6 +207,8 @@ class J1AiConfigResolverTest {
         try (var login = mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getTenantId).thenReturn("000000");
             login.when(LoginHelper::isSuperAdmin).thenReturn(true);
+            login.when(LoginHelper::getUserId).thenReturn(1L);
+            login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
             assertTrue(aiConfigService.activate(9199100000000017L));
         }
         assertEquals("1", starOf(9199100000000017L), "目标行置星");
@@ -219,6 +225,8 @@ class J1AiConfigResolverTest {
         try (var login = mockStatic(LoginHelper.class)) {
             login.when(LoginHelper::getTenantId).thenReturn("000000");
             login.when(LoginHelper::isSuperAdmin).thenReturn(true);
+            login.when(LoginHelper::getUserId).thenReturn(1L);
+            login.when(() -> LoginHelper.isSuperAdmin(1L)).thenReturn(true);
             ServiceException ex = assertThrows(ServiceException.class,
                 () -> aiConfigService.activate(9199100000000018L));
             assertTrue(ex.getMessage().contains("停用"), "停用行点星必须 409 防呆: " + ex.getMessage());

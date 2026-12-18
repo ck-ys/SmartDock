@@ -27,7 +27,9 @@ public interface AiUsageAnalysisMapper {
     @Select("""
         SELECT to_char(create_time, 'YYYY-MM-DD') AS day,
                COUNT(*) AS calls,
-               COALESCE(SUM(cost_amount), 0) AS cost
+               COALESCE(SUM(cost_amount) FILTER (WHERE COALESCE(currency, 'CNY') = 'CNY'
+                          AND cost_amount IS NOT NULL
+                          AND COALESCE(pricing_snapshot, '') NOT LIKE '%"priceMissing":true%'), 0) AS cost
           FROM ai_usage
          WHERE tenant_id = #{tenantId}
            AND create_time >= #{begin}
@@ -41,7 +43,9 @@ public interface AiUsageAnalysisMapper {
     /** 模型占比（按消耗降序 Top20）：provider/model_name/calls/cost */
     @Select("""
         SELECT provider, model_name, COUNT(*) AS calls,
-               COALESCE(SUM(cost_amount), 0) AS cost
+               COALESCE(SUM(cost_amount) FILTER (WHERE COALESCE(currency, 'CNY') = 'CNY'
+                          AND cost_amount IS NOT NULL
+                          AND COALESCE(pricing_snapshot, '') NOT LIKE '%"priceMissing":true%'), 0) AS cost
           FROM ai_usage
          WHERE tenant_id = #{tenantId}
            AND create_time >= #{begin}
@@ -59,7 +63,9 @@ public interface AiUsageAnalysisMapper {
                COALESCE(s.nick_name, CASE WHEN u.operator_id IS NULL THEN '系统' ELSE '已注销用户' END) AS user_name,
                COALESCE(d.dept_name, '未分配部门') AS dept_name,
                COUNT(*) AS calls,
-               COALESCE(SUM(u.cost_amount), 0) AS cost
+               COALESCE(SUM(u.cost_amount) FILTER (WHERE COALESCE(u.currency, 'CNY') = 'CNY'
+                          AND u.cost_amount IS NOT NULL
+                          AND COALESCE(u.pricing_snapshot, '') NOT LIKE '%"priceMissing":true%'), 0) AS cost
           FROM ai_usage u
           LEFT JOIN sys_user s ON s.user_id = u.operator_id
           LEFT JOIN sys_dept d ON d.dept_id = s.dept_id
@@ -77,7 +83,9 @@ public interface AiUsageAnalysisMapper {
     @Select("""
         SELECT COALESCE(d.dept_name, '未分配部门') AS dept_name,
                COUNT(*) AS calls,
-               COALESCE(SUM(u.cost_amount), 0) AS cost
+               COALESCE(SUM(u.cost_amount) FILTER (WHERE COALESCE(u.currency, 'CNY') = 'CNY'
+                          AND u.cost_amount IS NOT NULL
+                          AND COALESCE(u.pricing_snapshot, '') NOT LIKE '%"priceMissing":true%'), 0) AS cost
           FROM ai_usage u
           LEFT JOIN sys_user s ON s.user_id = u.operator_id
           LEFT JOIN sys_dept d ON d.dept_id = s.dept_id
@@ -91,12 +99,17 @@ public interface AiUsageAnalysisMapper {
     List<Map<String, Object>> deptShare(@Param("tenantId") String tenantId,
                                         @Param("begin") Date begin, @Param("endExcl") Date endExcl);
 
-    /** 汇总单行：calls/success_calls/avg_latency_ms/cost */
+    /** 汇总单行：calls/success_calls/avg_latency_ms/cost(仅 CNY 已知)/unknown_count */
     @Select("""
         SELECT COUNT(*) AS calls,
                COUNT(*) FILTER (WHERE success = '1') AS success_calls,
                COALESCE(AVG(latency_ms), 0) AS avg_latency_ms,
-               COALESCE(SUM(cost_amount), 0) AS cost
+               COALESCE(SUM(cost_amount) FILTER (WHERE COALESCE(currency, 'CNY') = 'CNY'
+                          AND cost_amount IS NOT NULL
+                          AND COALESCE(pricing_snapshot, '') NOT LIKE '%"priceMissing":true%'), 0) AS cost,
+               COUNT(*) FILTER (WHERE COALESCE(currency, 'CNY') = 'CNY'
+                          AND (cost_amount IS NULL
+                               OR COALESCE(pricing_snapshot, '') LIKE '%"priceMissing":true%')) AS unknown_count
           FROM ai_usage
          WHERE tenant_id = #{tenantId}
            AND create_time >= #{begin}
@@ -105,14 +118,19 @@ public interface AiUsageAnalysisMapper {
     Map<String, Object> summaryRow(@Param("tenantId") String tenantId,
                                    @Param("begin") Date begin, @Param("endExcl") Date endExcl);
 
-    /** 分析报表导出：按日×模型聚合行（day/provider/model_name/calls/success_calls/avg_latency_ms/cost） */
+    /** 分析报表导出：按日×模型聚合行（day/provider/model_name/calls/success_calls/avg_latency_ms/cost(仅 CNY 已知)/unknown_count） */
     @Select("""
         SELECT to_char(create_time, 'YYYY-MM-DD') AS day,
                provider, model_name,
                COUNT(*) AS calls,
                COUNT(*) FILTER (WHERE success = '1') AS success_calls,
                COALESCE(AVG(latency_ms), 0) AS avg_latency_ms,
-               COALESCE(SUM(cost_amount), 0) AS cost
+               COALESCE(SUM(cost_amount) FILTER (WHERE COALESCE(currency, 'CNY') = 'CNY'
+                          AND cost_amount IS NOT NULL
+                          AND COALESCE(pricing_snapshot, '') NOT LIKE '%"priceMissing":true%'), 0) AS cost,
+               COUNT(*) FILTER (WHERE COALESCE(currency, 'CNY') = 'CNY'
+                          AND (cost_amount IS NULL
+                               OR COALESCE(pricing_snapshot, '') LIKE '%"priceMissing":true%')) AS unknown_count
           FROM ai_usage
          WHERE tenant_id = #{tenantId}
            AND create_time >= #{begin}
@@ -122,4 +140,85 @@ public interface AiUsageAnalysisMapper {
         """)
     List<Map<String, Object>> dailyModelRows(@Param("tenantId") String tenantId,
                                              @Param("begin") Date begin, @Param("endExcl") Date endExcl);
+
+    /**
+     * Q4-1 成本看板概览：今日 tokens/成本 + 本自然月成本。
+     * 缺模型价格行（pricing_snapshot 含 priceMissing:true 或金额为空）按「未知」计数，
+     * 有未知行时服务层返回金额 null + costKnown=false（前端显示 --）。
+     * operatorId 为 null 表示租户全体；非空表示只统计本人。
+     */
+    @Select("""
+        <script>
+        SELECT COALESCE(SUM(total_tokens) FILTER (WHERE create_time &gt;= #{todayBegin}
+                          AND create_time &lt; #{todayEnd}), 0) AS today_tokens,
+               COALESCE(SUM(cost_amount) FILTER (WHERE create_time &gt;= #{todayBegin}
+                          AND create_time &lt; #{todayEnd}
+                          AND COALESCE(currency, 'CNY') = 'CNY'
+                          AND cost_amount IS NOT NULL
+                          AND COALESCE(pricing_snapshot, '') NOT LIKE '%"priceMissing":true%'), 0) AS today_known_cost,
+               COUNT(*) FILTER (WHERE create_time &gt;= #{todayBegin}
+                          AND create_time &lt; #{todayEnd}
+                          AND COALESCE(currency, 'CNY') = 'CNY'
+                          AND (cost_amount IS NULL
+                               OR COALESCE(pricing_snapshot, '') LIKE '%"priceMissing":true%')) AS today_unknown_count,
+               COALESCE(SUM(cost_amount) FILTER (WHERE create_time &gt;= #{monthBegin}
+                          AND create_time &lt; #{monthEnd}
+                          AND COALESCE(currency, 'CNY') = 'CNY'
+                          AND cost_amount IS NOT NULL
+                          AND COALESCE(pricing_snapshot, '') NOT LIKE '%"priceMissing":true%'), 0) AS month_known_cost,
+               COUNT(*) FILTER (WHERE create_time &gt;= #{monthBegin}
+                          AND create_time &lt; #{monthEnd}
+                          AND COALESCE(currency, 'CNY') = 'CNY'
+                          AND (cost_amount IS NULL
+                               OR COALESCE(pricing_snapshot, '') LIKE '%"priceMissing":true%')) AS month_unknown_count
+          FROM ai_usage
+         WHERE tenant_id = #{tenantId}
+           AND create_time &gt;= #{monthBegin}
+           AND create_time &lt; #{monthEnd}
+           <if test="operatorId != null">
+             AND operator_id = #{operatorId}
+           </if>
+        </script>
+        """)
+    Map<String, Object> selectUsageOverview(@Param("tenantId") String tenantId,
+                                            @Param("operatorId") Long operatorId,
+                                            @Param("todayBegin") Date todayBegin,
+                                            @Param("todayEnd") Date todayEnd,
+                                            @Param("monthBegin") Date monthBegin,
+                                            @Param("monthEnd") Date monthEnd);
+
+    /**
+     * Q4-1 成本看板按人汇总：按 operator_id 分组（含 null=系统/未归属桶），
+     * 返回 calls/tokens/known_cost/unknown_count；operatorId 过滤可选（普通成员由服务层强制本人）。
+     */
+    @Select("""
+        <script>
+        SELECT u.operator_id,
+               COALESCE(NULLIF(TRIM(s.nick_name), ''),
+                        CASE WHEN u.operator_id IS NULL THEN '系统/未归属'
+                             ELSE '用户 ' || u.operator_id::text END) AS operator_name,
+               COUNT(*) AS calls,
+               COALESCE(SUM(u.total_tokens), 0) AS tokens,
+               COALESCE(SUM(u.cost_amount) FILTER (WHERE u.cost_amount IS NOT NULL
+                          AND COALESCE(u.currency, 'CNY') = 'CNY'
+                          AND COALESCE(u.pricing_snapshot, '') NOT LIKE '%"priceMissing":true%'), 0) AS known_cost,
+               COUNT(*) FILTER (WHERE COALESCE(u.currency, 'CNY') = 'CNY'
+                          AND (u.cost_amount IS NULL
+                               OR COALESCE(u.pricing_snapshot, '') LIKE '%"priceMissing":true%')) AS unknown_count
+          FROM ai_usage u
+          LEFT JOIN sys_user s ON s.user_id = u.operator_id
+         WHERE u.tenant_id = #{tenantId}
+           AND u.create_time &gt;= #{begin}
+           AND u.create_time &lt; #{endExcl}
+           <if test="operatorId != null">
+             AND u.operator_id = #{operatorId}
+           </if>
+         GROUP BY u.operator_id, s.nick_name
+         ORDER BY known_cost DESC, calls DESC, u.operator_id NULLS LAST
+        </script>
+        """)
+    List<Map<String, Object>> selectUsageByOperator(@Param("tenantId") String tenantId,
+                                                    @Param("operatorId") Long operatorId,
+                                                    @Param("begin") Date begin,
+                                                    @Param("endExcl") Date endExcl);
 }

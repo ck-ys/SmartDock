@@ -30,6 +30,8 @@ import com.smartdock.mapper.AiConfigMapper;
 import com.smartdock.mapper.AiModelHealthMapper;
 import com.smartdock.mapper.AiProviderAccessMapper;
 import com.smartdock.mapper.AiUsageMapper;
+import com.smartdock.aibilling.service.IAiModelRateService;
+import com.smartdock.aibilling.support.AiModelRateMath;
 import com.smartdock.service.IAiConfigService;
 import com.smartdock.service.IAiModelPriceService;
 import com.smartdock.domain.AiModelPrice;
@@ -86,6 +88,8 @@ public class AiConfigServiceImpl implements IAiConfigService {
     private final AiUsageMapper usageMapper;
     /** 平台管理员统一判据（账号 1 / 部署 owner / Org platform_admin） */
     private final PermissionService permissionService;
+    /** 模型倍率展示（2026-12-17 模型倍率板）：标准轮成本 + 厂商倍率 + 最终倍率 */
+    private final IAiModelRateService modelRateService;
 
     /**
      * 分页查询 AI 配置(忽略租户隔离, 列表自动 mask API Key)。
@@ -182,12 +186,27 @@ public class AiConfigServiceImpl implements IAiConfigService {
      *  （OPENCODE 订阅 0 元行：不回填时用户选择器显示「价格未配置」误导，实际 0 元可换）；
      *  目录无行（真按次计费商户）price=null 不动，unitPricePerCall 展示链照旧 */
     private void enrichWithPrice(List<AiConfigVo> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        BigDecimal standardRoundCost = AiModelRateMath.DEFAULT_STANDARD_ROUND_COST;
+        try {
+            BigDecimal loaded = modelRateService.standardRoundCost();
+            if (loaded != null) {
+                standardRoundCost = loaded;
+            }
+        } catch (Exception e) {
+            // 标准轮成本读失败按默认值兜底（倍率是展示增强，不阻断列表）
+            log.warn("[AiModelRate] 标准轮成本读取失败，按默认值 {} 兜底", standardRoundCost, e);
+        }
+        Map<String, Map<String, BigDecimal>> providerRatesByTenant = new LinkedHashMap<>();
         for (AiConfigVo vo : rows) {
             if (vo == null) {
                 continue;
             }
+            AiModelPrice price = null;
             try {
-                AiModelPrice price = TenantHelper.ignore(() -> modelPriceService.findEffectivePrice(
+                price = TenantHelper.ignore(() -> modelPriceService.findEffectivePrice(
                     vo.getTenantId(), vo.getProvider(), vo.getModelName()));
                 if (price != null) {
                     vo.setInputPricePerMillion(price.getInputPricePerMillion());
@@ -196,6 +215,41 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 }
             } catch (Exception e) {
                 // 价格目录读失败不阻断列表(单价是展示增强, 非可用性判据)
+            }
+            BigDecimal providerRate = AiModelRateMath.DEFAULT_PROVIDER_MULTIPLIER;
+            if (vo.getTenantId() != null) {
+                try {
+                    Map<String, BigDecimal> rates = providerRatesByTenant.get(vo.getTenantId());
+                    if (rates == null) {
+                        rates = modelRateService.providerMultipliers(vo.getTenantId());
+                        if (rates == null) {
+                            rates = Map.of();
+                        }
+                        providerRatesByTenant.put(vo.getTenantId(), rates);
+                    }
+                    String providerKey = AiModelRateMath.normalizeProviderKey(vo.getProvider());
+                    BigDecimal configured = providerKey == null ? null : rates.get(providerKey);
+                    if (configured != null) {
+                        providerRate = configured;
+                    }
+                } catch (Exception e) {
+                    // 厂商倍率读失败按 1.00 兜底，仍按价格目录算模型倍率
+                    log.warn("[AiModelRate] 厂商倍率补全失败 tenant={} provider={}，按 1.00 兜底",
+                        vo.getTenantId(), vo.getProvider(), e);
+                }
+            }
+            try {
+                modelRateService.fillRate(vo, price, standardRoundCost, providerRate);
+            } catch (Exception e) {
+                // 倍率展示读失败不阻断列表：厂商倍率按 1.00、价格按缺价兜底
+                log.warn("[AiModelRate] 模型倍率计算失败 configId={} tenant={} provider={}，按缺价显示",
+                    vo.getConfigId(), vo.getTenantId(), vo.getProvider(), e);
+                vo.setProviderMultiplier(AiModelRateMath.DEFAULT_PROVIDER_MULTIPLIER);
+                vo.setFree(AiModelRateMath.isFreeTier(vo.getBillingMode(), vo.getUnitPricePerCall()));
+                vo.setCostKnown(false);
+                vo.setModelMultiplier(null);
+                vo.setFinalMultiplier(null);
+                vo.setRateUnderflow(false);
             }
         }
     }
@@ -368,6 +422,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 new LambdaQueryWrapper<AiProviderAccess>()
                     .eq(AiProviderAccess::getTenantId, config.getTenantId())
                     .eq(AiProviderAccess::getProvider, config.getProvider())
+                    .and(w -> w.isNull(AiProviderAccess::getEnabled).or().eq(AiProviderAccess::getEnabled, "1"))
                     .orderByAsc(AiProviderAccess::getId)
                     .last("limit 1"));
         });
@@ -389,11 +444,9 @@ public class AiConfigServiceImpl implements IAiConfigService {
             }
             String key = vo.getTenantId() + '|' + vo.getProvider();
             if (!byKey.containsKey(key)) {
-                byKey.put(key, TenantHelper.ignore(() -> accessMapper.selectOne(
-                    new LambdaQueryWrapper<AiProviderAccess>()
-                        .eq(AiProviderAccess::getTenantId, vo.getTenantId())
-                        .eq(AiProviderAccess::getProvider, vo.getProvider())
-                        .last("limit 1"))));
+                // 2026-12-16（Q2 附 K-1）：展示用钥匙与「主钥匙」同口径——启用中 id 最小那把
+                // （旧写法 selectOne limit 1 未排序，多钥匙时会取到任意一把，掩码/地址漂移）
+                byKey.put(key, keyPool.primaryKey(vo.getTenantId(), vo.getProvider()));
             }
             AiProviderAccess access = byKey.get(key);
             if (access != null) {

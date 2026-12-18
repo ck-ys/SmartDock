@@ -47,6 +47,10 @@ public class AiBillingResolver {
      * 返回 {@code PREPAID}/{@code WALLET_FALLBACK} 即放行；{@code blocked=true} 带人话原因。</p>
      */
     public Gate gate(String tenantId, long estimateCredits) {
+        String blockedMessage = walletService.walletBlockedMessage(tenantId);
+        if (blockedMessage != null) {
+            return new Gate(true, blockedMessage, Gate.Source.WALLET_ONLY, 0, 0);
+        }
         if (!hasPrepaidLayer(tenantId)) {
             return new Gate(false, null, Gate.Source.WALLET_ONLY, 0, 0);
         }
@@ -78,6 +82,11 @@ public class AiBillingResolver {
      * 绝不放行后再偷偷扣现金。
      */
     public BackgroundGate gateBackground(String tenantId, String serviceCode, BigDecimal estimateCny) {
+        // 冻结/停用钱包直接拒绝：即使预付费周池还有额度，也不允许继续消费
+        String blockedMessage = walletService.walletBlockedMessage(tenantId);
+        if (blockedMessage != null) {
+            return BackgroundGate.wallet(FallbackDecision.block(blockedMessage));
+        }
         if (!hasPrepaidLayer(tenantId)) {
             return BackgroundGate.wallet(walletService.checkSufficientOrFallback(tenantId, serviceCode, estimateCny));
         }

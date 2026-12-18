@@ -33,6 +33,9 @@ public class TenantBillingMode implements Serializable {
     /** 钱包余额兜底开关：true=预付费额度用完后自动扣钱包；false=直接拦。默认 false */
     private Boolean walletFallbackEnabled;
 
+    /** Q21 计费模块关闭时的每日 AI 调用次数兜底上限；NULL=不设上限（仅平台管理员可配置） */
+    private Integer dailyCallCap;
+
     private Long updateBy;
 
     private Date updateTime;

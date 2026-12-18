@@ -28,16 +28,16 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AiUsageAnalysisService {
 
-    private static final ZoneId ZONE = ZoneId.systemDefault();
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     private final AiUsageAnalysisMapper analysisMapper;
 
     /** 解析后的分析窗口（begin 当日 00:00 起，endExcl 为 end 次日 00:00 半开上界） */
-    record Range(LocalDate begin, LocalDate end, Date beginAt, Date endExclAt) {
+    public record Range(LocalDate begin, LocalDate end, Date beginAt, Date endExclAt) {
     }
 
     /** 日期入参解析：非法/缺失回退默认近 30 天；begin&gt;end 时对调（容错不炸图） */
-    static Range parseRange(String beginDate, String endDate) {
+    public static Range parseRange(String beginDate, String endDate) {
         LocalDate begin = parseDay(beginDate);
         LocalDate end = parseDay(endDate);
         LocalDate today = LocalDate.now(ZONE);
@@ -88,8 +88,12 @@ public class AiUsageAnalysisService {
             : BigDecimal.valueOf(successCalls * 100.0 / calls).setScale(1, RoundingMode.HALF_UP));
         summary.put("avgLatencyMs", row == null ? 0
             : BigDecimal.valueOf(toLong(row.get("avg_latency_ms"))).longValue());
-        summary.put("totalCost", row == null ? BigDecimal.ZERO
-            : new BigDecimal(String.valueOf(row.get("cost"))).setScale(4, RoundingMode.HALF_UP));
+        boolean costKnown = row == null || toLong(row.get("unknown_count")) <= 0;
+        BigDecimal totalCost = row == null ? BigDecimal.ZERO
+            : new BigDecimal(String.valueOf(row.get("cost"))).setScale(4, RoundingMode.HALF_UP);
+        summary.put("totalCost", costKnown ? totalCost : null);
+        summary.put("currency", "CNY");
+        summary.put("costKnown", costKnown);
         out.put("summary", summary);
         return out;
     }

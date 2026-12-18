@@ -14,8 +14,11 @@ import com.smartdock.domain.AiCreditLedger;
 import com.smartdock.domain.AiCreditPlan;
 import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.domain.bo.AiCreditPlanBo;
+import com.smartdock.aibilling.domain.bo.StandardRoundCostBo;
 import com.smartdock.aibilling.domain.vo.AiOverviewMetricsVo;
+import com.smartdock.aibilling.domain.vo.StandardRoundCostVo;
 import com.smartdock.aibilling.service.BillingMetricsService;
+import com.smartdock.aibilling.service.IAiModelRateService;
 import com.smartdock.service.IAiCreditService;
 import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
@@ -50,6 +53,8 @@ public class AiCreditController extends BaseController {
     private final IAiCreditService creditService;
     private final BillingMetricsService metricsService;
     private final PermissionService permissionService;
+    /** 模型倍率展示（2026-12-17 模型倍率板 Q1-1）：平台标准轮成本 */
+    private final IAiModelRateService modelRateService;
 
     /**
      * 账户总览四张本周卡（计费运营闭环 Q2）：套餐消耗 / 钱包兜底 / 充值 / 调用。
@@ -278,7 +283,33 @@ public class AiCreditController extends BaseController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("rows", creditService.modelRates(LoginHelper.getTenantId()));
         data.put("platformFactor", creditService.platformFactor());
+        data.put("standardRoundCost", modelRateService.standardRoundCost());
         return R.ok(data);
+    }
+
+    /**
+     * 平台标准轮成本查询（2026-12-17 模型倍率板 Q1-1）：默认 0.05 元/轮，
+     * 一轮 = 输入 2 万 token + 输出 800 token（缓存折扣不计）。
+     */
+    @SaCheckPermission("smartdock:aicredit:list")
+    @GetMapping("/standard-round-cost")
+    public R<StandardRoundCostVo> standardRoundCost() {
+        return R.ok(modelRateService.standardRoundCostInfo());
+    }
+
+    /**
+     * 平台标准轮成本保存（2026-12-17 模型倍率板 Q1-1）：全平台一个值，仅超管可改。
+     */
+    @SaCheckPermission("smartdock:aicredit:plan-edit")
+    @Log(title = "AI积分-标准轮成本", businessType = BusinessType.UPDATE)
+    @RepeatSubmit
+    @PostMapping("/standard-round-cost")
+    public R<Void> updateStandardRoundCost(@RequestBody @jakarta.validation.Valid StandardRoundCostBo bo) {
+        if (!permissionService.isPlatformAdmin(LoginHelper.getUserId())) {
+            throw new ServiceException("标准轮成本为全平台配置，仅平台管理员可改。", 403);
+        }
+        modelRateService.updateStandardRoundCost(bo.getStandardRoundCost());
+        return R.ok();
     }
 
     /**

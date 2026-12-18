@@ -80,6 +80,28 @@ public final class AiProviderTemplates {
             t("xfyun-spark", "讯飞星火", "XFYUN_SPARK", "https://spark-api-open.xf-yun.com/v1",
                 "4.0Ultra", "https://console.xfyun.cn/services/bm4",
                 List.of("4.0Ultra", "generalv3.5", "generalv3"), null),
+            // 2026-12-16 照 ZCode 厂商目录补齐的 5 家（缺的 5 家：Anthropic / xAI / 火山方舟 / 小米 MiMo / 腾讯 TokenHub）
+            tf("anthropic", "Anthropic", "ANTHROPIC", "https://api.anthropic.com/v1",
+                "claude-sonnet-5-5", "https://console.anthropic.com/settings/keys",
+                List.of("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-sonnet-4-5"),
+                "Anthropic Messages 协议", AiApiFormat.ANTHROPIC_MESSAGES.name()),
+            tf("xai", "xAI（Grok）", "XAI", "https://api.x.ai/v1",
+                "grok-4.6", "https://console.x.ai",
+                List.of("grok-4.6", "grok-4.7", "grok-4.3"), "Responses 协议", AiApiFormat.RESPONSES.name()),
+            tf("volcengine-ark", "火山方舟", "VOLCENGINE", "https://ark.cn-beijing.volces.com/api/compatible",
+                "doubao-seed-2.1-pro", "https://ark.volcengine.com/region:cn-beijing/apikey",
+                List.of("doubao-seed-2.1-pro", "doubao-seed-2.1-lite", "doubao-seed-evolving"),
+                "火山方舟兼容端点", AiApiFormat.ANTHROPIC_MESSAGES.name()),
+            tf("xiaomi-mimo", "小米 MiMo", "XIAOMI_MIMO", "https://api.xiaomimimo.com/anthropic",
+                "mimo-v2.6-pro", "https://platform.xiaomimimo.com/",
+                List.of("mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.5-pro"),
+                "Anthropic 兼容端点", AiApiFormat.ANTHROPIC_MESSAGES.name()),
+            tf("tencent-tokenhub-cn", "腾讯 TokenHub（广州）", "TENCENT_TOKENHUB", "https://tokenhub.tencentmaas.com/v1",
+                "hy3", "https://console.cloud.tencent.com/tokenhub",
+                List.of("hy3", "hy4-preview"), null, CHAT),
+            tf("tencent-tokenhub-intl", "腾讯 TokenHub（新加坡）", "TENCENT_TOKENHUB", "https://tokenhub-intl.tencentmaas.com/v1",
+                "hy3", "https://console.cloud.tencent.com/tokenhub",
+                List.of("hy3", "hy4-preview"), "新加坡区域", CHAT),
             t("magpie", "Magpie（本地网关）", "MAGPIE", "",
                 "", null, List.of(), "本地 OpenAI 兼容网关，地址与模型名按部署填写"),
             t("custom", "自定义厂商", "CUSTOM", "",
@@ -90,7 +112,13 @@ public final class AiProviderTemplates {
     private static AiProviderTemplateVo t(String id, String label, String provider, String baseUrl,
                                              String defaultModel, String consoleUrl, List<String> models,
                                              String note) {
-        return new AiProviderTemplateVo(id, label, provider, CHAT, baseUrl, defaultModel,
+        return tf(id, label, provider, baseUrl, defaultModel, consoleUrl, models, note, CHAT);
+    }
+
+    private static AiProviderTemplateVo tf(String id, String label, String provider, String baseUrl,
+                                              String defaultModel, String consoleUrl, List<String> models,
+                                              String note, String apiFormat) {
+        return new AiProviderTemplateVo(id, label, provider, apiFormat, baseUrl, defaultModel,
             consoleUrl, models, note);
     }
 }

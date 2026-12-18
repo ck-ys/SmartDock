@@ -1,24 +1,18 @@
 package com.smartdock.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
-import cn.hutool.core.util.StrUtil;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
-import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
-import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.web.core.BaseController;
-import com.smartdock.domain.WalletPaymentOrder;
+import com.smartdock.aibilling.service.WalletPaymentOrderService;
+import com.smartdock.domain.bo.WalletPaymentOrderAddBo;
 import com.smartdock.domain.vo.WalletPaymentOrderVo;
-import com.smartdock.mapper.WalletPaymentOrderMapper;
-import com.smartdock.service.support.TenantWalletService;
-import com.smartdock.domain.bo.WalletOperationBo;
 import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,14 +23,17 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.math.BigDecimal;
-import java.util.Date;
-import java.util.UUID;
-
 /**
- * 钱包充值订单 Controller。
+ * 钱包充值订单 Controller（Q4-1 商业化 P0-1）。
  *
- * <p>第一批 MANUAL 渠道即调即充; WECHAT_PAY/ALIPAY 留接口待后续集成。</p>
+ * <p>流程改为「申请（金额+凭证）→ owner/平台管理员确认入账」：</p>
+ * <ul>
+ *   <li>{@code POST /add}：租户管理员/平台管理员提交 PENDING 申请，只落单不入账；</li>
+ *   <li>{@code POST /{orderId}/confirm}：仅 owner/平台管理员确认，PENDING→PAID 并幂等入账；</li>
+ *   <li>{@code GET /list}、{@code POST /{orderId}/close}：按角色收窄租户范围。</li>
+ * </ul>
+ *
+ * <p>旧即时入账 {@code /create} 已移除；服务端不再提供绕过确认直接加余额的入口。</p>
  *
  * @author smartdock
  */
@@ -47,79 +44,39 @@ import java.util.UUID;
 @ModuleEndpoint("billing")
 public class WalletPaymentOrderController extends BaseController {
 
-    private final WalletPaymentOrderMapper orderMapper;
-    private final TenantWalletService walletService;
+    private final WalletPaymentOrderService orderService;
 
     /**
-     * 分页查询
-     *
-     * @param pageQuery 分页参数
-     * @param tenantId 租户ID（可选）
-     * @param walletId 钱包ID（可选）
-     * @param status 订单状态（可选）
-     * @return 分页的钱包充值订单列表
+     * 分页查询（非平台管理员仅本租户；平台管理员可按 tenantId 过滤）。
      */
     @SaCheckPermission("smartdock:payment-order:list")
     @GetMapping("/list")
     public TableDataInfo<WalletPaymentOrderVo> list(PageQuery pageQuery,
-                                                        @RequestParam(required = false) String tenantId,
-                                                        @RequestParam(required = false) Long walletId,
-                                                        @RequestParam(required = false) String status) {
-        LambdaQueryWrapper<WalletPaymentOrder> wrapper = new LambdaQueryWrapper<>();
-        if (StrUtil.isNotBlank(tenantId)) {
-            wrapper.eq(WalletPaymentOrder::getTenantId, tenantId);
-        }
-        if (walletId != null) {
-            wrapper.eq(WalletPaymentOrder::getWalletId, walletId);
-        }
-        if (StrUtil.isNotBlank(status)) {
-            wrapper.eq(WalletPaymentOrder::getStatus, status);
-        }
-        wrapper.orderByDesc(WalletPaymentOrder::getCreateTime);
-        Page<WalletPaymentOrderVo> page = orderMapper.selectVoPage(pageQuery.build(), wrapper);
-        return TableDataInfo.build(page);
+                                                    @RequestParam(required = false) String tenantId,
+                                                    @RequestParam(required = false) Long walletId,
+                                                    @RequestParam(required = false) String status) {
+        return orderService.list(pageQuery, tenantId, walletId, status);
     }
 
     /**
-     * 创建充值订单。
-     * <p>MANUAL 渠道: 创建即支付完成, 立即充值钱包。
-     * WECHAT_PAY/ALIPAY/MOCK: 创建 PENDING 订单, 等待回调。</p>
-     *
-     * @param order 充值订单实体
-     * @return 创建后的充值订单业务数据
+     * 提交充值申请：创建 PENDING 订单，等待 owner/平台管理员确认入账。
      */
-    @SaCheckPermission("smartdock:payment-order:list")
-    @Log(title = "充值订单-创建", businessType = BusinessType.INSERT)
+    @SaCheckPermission("smartdock:payment-order:add")
+    @Log(title = "充值订单-申请", businessType = BusinessType.INSERT)
     @RepeatSubmit
-    @PostMapping("/create")
-    public R<WalletPaymentOrderVo> create(@RequestBody WalletPaymentOrder order) {
-        if (order.getAmount() == null || order.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new ServiceException("充值金额必须大于0");
-        }
-        String channel = StrUtil.blankToDefault(order.getChannel(), "MANUAL");
-        order.setOrderNo("WPO" + System.currentTimeMillis() + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
-        order.setChannel(channel);
-        order.setCurrency(StrUtil.blankToDefault(order.getCurrency(), "CNY"));
-        order.setIdempotencyKey(StrUtil.blankToDefault(order.getIdempotencyKey(), order.getOrderNo()));
-        order.setOperatorId(LoginHelper.getUserId());
+    @PostMapping("/add")
+    public R<WalletPaymentOrderVo> add(@Valid @RequestBody WalletPaymentOrderAddBo bo) {
+        return R.ok(orderService.add(bo));
+    }
 
-        if ("MANUAL".equals(channel)) {
-            // 手动充值: 直接完成
-            order.setStatus("PAID");
-            order.setPayTime(new Date());
-            orderMapper.insert(order);
-            // 立即充值到钱包
-            WalletOperationBo rechargeBo = new WalletOperationBo();
-            rechargeBo.setAmount(order.getAmount());
-            rechargeBo.setReason(StrUtil.blankToDefault(order.getRemark(), "手动充值订单"));
-            rechargeBo.setIdempotencyKey("order:" + order.getOrderId());
-            walletService.manualRecharge(order.getWalletId(), rechargeBo);
-        } else {
-            // 在线支付: 创建待支付订单
-            order.setStatus("PENDING");
-            orderMapper.insert(order);
-        }
-        return R.ok(orderMapper.selectVoById(order.getOrderId()));
+    /**
+     * 确认入账：仅平台管理员/owner（服务层双重校验+归属校验），PENDING→PAID 一次、幂等。
+     */
+    @SaCheckPermission("smartdock:payment-order:confirm")
+    @Log(title = "充值订单-确认入账", businessType = BusinessType.UPDATE)
+    @PostMapping("/{orderId}/confirm")
+    public R<WalletPaymentOrderVo> confirm(@PathVariable Long orderId) {
+        return R.ok(orderService.confirm(orderId));
     }
 
     /**
@@ -132,15 +89,7 @@ public class WalletPaymentOrderController extends BaseController {
     @Log(title = "充值订单-关闭", businessType = BusinessType.UPDATE)
     @PostMapping("/{orderId}/close")
     public R<Void> close(@PathVariable Long orderId) {
-        WalletPaymentOrder order = orderMapper.selectById(orderId);
-        if (order == null) {
-            throw new ServiceException("订单不存在");
-        }
-        if (!"PENDING".equals(order.getStatus())) {
-            throw new ServiceException("仅待支付订单可关闭");
-        }
-        order.setStatus("CLOSED");
-        orderMapper.updateById(order);
+        orderService.close(orderId);
         return R.ok();
     }
 }

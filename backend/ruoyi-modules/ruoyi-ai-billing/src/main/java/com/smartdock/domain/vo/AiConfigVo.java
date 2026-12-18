@@ -98,6 +98,24 @@ public class AiConfigVo implements Serializable {
      */
     private java.math.BigDecimal creditMultiplier;
 
+    /** 模型倍率展示（2026-12-17 模型倍率板 Q1-1 / Q2-1）：该厂商在本租户的厂商倍率（默认 1.00） */
+    private java.math.BigDecimal providerMultiplier;
+
+    /** 模型倍率展示：模型一轮成本 ÷ 平台标准轮成本（两位小数；免费 0.00；缺价 null） */
+    private java.math.BigDecimal modelMultiplier;
+
+    /** 模型倍率展示：最终倍率 = 厂商倍率 × 模型倍率（两位小数；缺价 null） */
+    private java.math.BigDecimal finalMultiplier;
+
+    /** 模型倍率展示：是否免费档（FIXED_PER_CALL 且单价 0） */
+    private Boolean free;
+
+    /** 模型倍率展示：是否知道 CNY 价目（false 时界面显示「—」） */
+    private Boolean costKnown;
+
+    /** 模型倍率展示：正成本舍入成 0.00 时为 true（界面显示「<0.01x」，与免费 0.00x 区分） */
+    private Boolean rateUnderflow;
+
     /** 思考模式强度(空=关闭/low/medium/high/max) */
     private String reasoningEffort;
 

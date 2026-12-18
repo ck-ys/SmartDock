@@ -58,9 +58,15 @@ public class TenantWalletService {
     private static final String GLOBAL_TENANT_ID = "000000";
     private static final String STATUS_ACTIVE = "ACTIVE";
     private static final String STATUS_FROZEN = "FROZEN";
+    private static final String STATUS_DISABLED = "DISABLED";
     private static final String DIRECTION_IN = "IN";
     private static final String DIRECTION_OUT = "OUT";
     private static final BigDecimal GIFT_AMOUNT = new BigDecimal("10.0000");
+
+    /** 余额不足专用错误码：只有它才允许 UsageRecorder 记为「余额不足免扣」 */
+    public static final int CODE_INSUFFICIENT_BALANCE = 402;
+    /** 钱包冻结/停用等状态异常专用错误码：绝不能混进余额不足免扣口径 */
+    public static final int CODE_WALLET_LOCKED = 423;
 
     /** 租户钱包账户 Mapper(余额/冻结) */
     private final TenantWalletMapper walletMapper;
@@ -280,6 +286,42 @@ public class TenantWalletService {
     }
 
     /**
+     * Q4-1 商业化 P0：充值订单确认入账（仅由平台管理员/owner 的确认流程调用）。
+     *
+     * <p>订单租户必须与目标钱包归属一致（fail-closed）；同一幂等键已入账则直接返回，
+     * 不重复加钱、不重复写流水。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void rechargeForConfirmedOrder(Long walletId, String expectedTenantId, BigDecimal amount,
+                                          String reason, String idempotencyKey, Long operatorId) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ServiceException("充值金额必须大于0", 400);
+        }
+        if (walletId == null) {
+            throw new ServiceException("充值订单缺少钱包归属", 400);
+        }
+        if (StrUtil.isBlank(expectedTenantId)) {
+            throw new ServiceException("充值订单缺少租户归属", 403);
+        }
+        TenantWallet wallet = walletMapper.selectById(walletId);
+        if (wallet == null || "1".equals(wallet.getDelFlag())) {
+            throw new ServiceException("钱包不存在", 404);
+        }
+        if (!expectedTenantId.equals(wallet.getTenantId())) {
+            throw new ServiceException("订单与钱包租户不一致，拒绝入账", 403);
+        }
+        if (StrUtil.isBlank(idempotencyKey)) {
+            throw new ServiceException("充值入账缺少幂等键", 400);
+        }
+        TenantWalletLedger existing = findLedgerByIdempotency(idempotencyKey);
+        if (existing != null) {
+            return;
+        }
+        doRecharge(wallet, amount, "RECHARGE", StrUtil.blankToDefault(reason, "充值订单入账"),
+            idempotencyKey, operatorId);
+    }
+
+    /**
      * 管理员手动扣减(ADJUST 类型, 幂等键缺省时按钱包+时间戳生成)。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -440,11 +482,34 @@ public class TenantWalletService {
      */
     public BigDecimal availableBalanceOf(String tenantId) {
         TenantWallet wallet = findMainWallet(StrUtil.blankToDefault(tenantId, GLOBAL_TENANT_ID));
-        if (wallet == null) {
+        if (wallet == null || !STATUS_ACTIVE.equals(wallet.getStatus())) {
             return BigDecimal.ZERO;
         }
+        BigDecimal balance = wallet.getBalanceAmount() == null ? BigDecimal.ZERO : wallet.getBalanceAmount();
         BigDecimal frozen = wallet.getFrozenAmount() == null ? BigDecimal.ZERO : wallet.getFrozenAmount();
-        return wallet.getBalanceAmount().subtract(frozen).setScale(4, RoundingMode.HALF_UP);
+        return balance.subtract(frozen).setScale(4, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * 钱包状态是否阻断 AI 调用/扣费：仅 ACTIVE 可继续。
+     * 返回 null 表示未阻断；否则返回给用户看的人话原因。
+     */
+    public String walletBlockedMessage(String tenantId) {
+        TenantWallet wallet = findMainWallet(StrUtil.blankToDefault(tenantId, GLOBAL_TENANT_ID));
+        if (wallet == null || STATUS_ACTIVE.equals(wallet.getStatus())) {
+            return null;
+        }
+        return walletStatusBlockedMessage(wallet.getStatus());
+    }
+
+    private static String walletStatusBlockedMessage(String status) {
+        if (STATUS_FROZEN.equals(status)) {
+            return "钱包已冻结，无法使用 AI 服务，请联系平台管理员处理";
+        }
+        if (STATUS_DISABLED.equals(status)) {
+            return "钱包已停用，无法使用 AI 服务，请联系平台管理员处理";
+        }
+        return "钱包状态异常（" + StrUtil.nullToEmpty(status) + "），无法使用 AI 服务";
     }
 
     // ========== 兜底决策 ==========
@@ -466,7 +531,8 @@ public class TenantWalletService {
             return decideByRule(rule, "钱包未初始化");
         }
         if (!STATUS_ACTIVE.equals(wallet.getStatus())) {
-            return decideByRule(rule, "钱包已" + (STATUS_FROZEN.equals(wallet.getStatus()) ? "冻结" : "停用"));
+            // 冻结/停用不是业务豁免：ALLOW_FREE / ADMIN_OVERRIDE 也不能把不可用钱包放行
+            return FallbackDecision.block(walletStatusBlockedMessage(wallet.getStatus()));
         }
         BigDecimal available = wallet.getBalanceAmount().subtract(
             wallet.getFrozenAmount() == null ? BigDecimal.ZERO : wallet.getFrozenAmount());
@@ -613,12 +679,17 @@ public class TenantWalletService {
      */
     private void doDeduct(TenantWallet wallet, BigDecimal amount, String bizType, Long bizId,
                           String serviceCode, String reason, String idempotencyKey, Long operatorId) {
+        if (!STATUS_ACTIVE.equals(wallet.getStatus())) {
+            throw new ServiceException(walletStatusBlockedMessage(wallet.getStatus()) + "，无法扣费",
+                CODE_WALLET_LOCKED);
+        }
         BigDecimal before = wallet.getBalanceAmount();
         BigDecimal frozen = wallet.getFrozenAmount() == null ? BigDecimal.ZERO : wallet.getFrozenAmount();
         BigDecimal available = before.subtract(frozen);
         boolean allowNegative = "1".equals(wallet.getNegativeAllowed());
         if (available.compareTo(amount) < 0 && !allowNegative) {
-            throw new ServiceException("钱包余额不足, 当前可用: " + available.setScale(4, RoundingMode.HALF_UP));
+            throw new ServiceException("钱包余额不足, 当前可用: " + available.setScale(4, RoundingMode.HALF_UP),
+                CODE_INSUFFICIENT_BALANCE);
         }
         BigDecimal after = before.subtract(amount);
         updateBalance(wallet, after);
@@ -654,9 +725,23 @@ public class TenantWalletService {
                                      Long automationRunId) {
         int affected = walletMapper.conditionalDeduct(wallet.getWalletId(), amount);
         if (affected == 0) {
-            BigDecimal available = availableBalanceOf(wallet.getTenantId());
-            throw new ServiceException("AI 助手额度不足，当前可用余额 " + HumanText.money(available)
-                + " 元，请联系管理员充值后再试");
+            // affected=0 既可能是冻结/停用，也可能是余额不足/并发抢先：回读区分，绝不统一话术
+            TenantWallet fresh = walletMapper.selectById(wallet.getWalletId());
+            if (fresh == null) {
+                throw new ServiceException("钱包不存在或已删除，无法扣费", 409);
+            }
+            if (!STATUS_ACTIVE.equals(fresh.getStatus())) {
+                throw new ServiceException(walletStatusBlockedMessage(fresh.getStatus()) + "，无法扣费",
+                    CODE_WALLET_LOCKED);
+            }
+            BigDecimal balance = fresh.getBalanceAmount() == null ? BigDecimal.ZERO : fresh.getBalanceAmount();
+            BigDecimal frozen = fresh.getFrozenAmount() == null ? BigDecimal.ZERO : fresh.getFrozenAmount();
+            BigDecimal available = balance.subtract(frozen);
+            if (!"1".equals(fresh.getNegativeAllowed()) && available.compareTo(amount) < 0) {
+                throw new ServiceException("AI 助手额度不足，当前可用余额 " + HumanText.money(available)
+                    + " 元，请联系管理员充值后再试", CODE_INSUFFICIENT_BALANCE);
+            }
+            throw new ServiceException("钱包扣费失败，请稍后重试", 500);
         }
         TenantWallet fresh = walletMapper.selectById(wallet.getWalletId());
         BigDecimal after = fresh.getBalanceAmount().setScale(4, RoundingMode.HALF_UP);

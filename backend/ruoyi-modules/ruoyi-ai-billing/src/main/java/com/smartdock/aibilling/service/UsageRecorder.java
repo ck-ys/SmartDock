@@ -3,6 +3,7 @@ package com.smartdock.aibilling.service;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.smartdock.aibilling.support.AiUsageCostSupport;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.domain.AiModelPrice;
 import com.smartdock.domain.AiUsage;
@@ -108,7 +109,7 @@ public class UsageRecorder {
             AiUsage usage = newUsage(config, caller, scene, billing, usageSnapshot, latencyMs,
                 safeOperatorId(), success, errorMsg);
             usage.setBillingState(billingOpen ? BILLED : PAUSED);
-            String snapshot = billing.pricingSnapshot();
+            String snapshot = snapshotWithPriceFlag(billing, config, price);
             usage.setPricingSnapshot(snapshot);
             usageMapper.insert(usage);
             if (!billingOpen) {
@@ -318,7 +319,7 @@ public class UsageRecorder {
             AiUsage usage = newUsage(config, caller, scene, billing, usageSnapshot, latencyMs,
                 operatorId, success, errorMsg);
             usage.setBillingState(PAUSED);
-            usage.setPricingSnapshot(billing.pricingSnapshot());
+            usage.setPricingSnapshot(snapshotWithPriceFlag(billing, config, price));
             usageMapper.insert(usage);
             log.info("[BILLING_PAUSED] tenant={} caller={} usageId={}",
                 config.getTenantId(), caller, usage.getUsageId());
@@ -345,7 +346,7 @@ public class UsageRecorder {
         AiUsage usage = newUsage(config, caller, scene, billing, usageSnapshot, latencyMs,
             operatorId, success, errorMsg);
         usage.setBillingState(BILLED);
-        String snapshot = billing.pricingSnapshot();
+        String snapshot = snapshotWithPriceFlag(billing, config, price);
         // 计费运营闭环 Q4（2026-12-13）：请求号必须绑定本次用量单据。助手链此前传的是
         // 另一个独立雪花号，「req-<usageId>」永远对不上，两层覆盖巡检会把助手预扣行全报成缺口。
         // 调用方不指定请求号时，在单据号生成后统一派生。
@@ -448,8 +449,11 @@ public class UsageRecorder {
                     mapCallerToServiceCode(usage.getCaller()), usage.getUsageId(),
                     idempotencyKey + ":wallet", requestId, automationRunId);
                 return new ChargeOutcome(walletLedgerId, null, true, false, prepaidDeducted, amount);
-            } catch (ServiceException insufficient) {
-                log.warn("[AiBilling] 余额兜底扣费不足 tenant={}: {}", config.getTenantId(), insufficient.getMessage());
+            } catch (ServiceException e) {
+                if (!isInsufficientBalance(e)) {
+                    throw e;
+                }
+                log.warn("[AiBilling] 余额兜底扣费不足 tenant={}: {}", config.getTenantId(), e.getMessage());
                 return new ChargeOutcome(null, "insufficient", false, false, prepaidDeducted, null);
             }
         }
@@ -460,10 +464,29 @@ public class UsageRecorder {
                 mapCallerToServiceCode(usage.getCaller()), usage.getUsageId(), idempotencyKey, requestId,
                 automationRunId);
             return new ChargeOutcome(walletLedgerId, null, false, false, 0, amount);
-        } catch (ServiceException insufficient) {
-            log.warn("[AiBilling] 钱包扣费不足 tenant={}: {}", config.getTenantId(), insufficient.getMessage());
+        } catch (ServiceException e) {
+            // 商业化 P0-2：只有真实的余额不足才是有意免扣留痕；冻结/停用/DB 失败必须上抛
+            if (!isInsufficientBalance(e)) {
+                throw e;
+            }
+            log.warn("[AiBilling] 钱包扣费不足 tenant={}: {}", config.getTenantId(), e.getMessage());
             return new ChargeOutcome(null, "insufficient", false, false, 0, null);
         }
+    }
+
+    /** 是否为真实的余额不足（钱包状态异常 / 系统失败不得落成免扣） */
+    private static boolean isInsufficientBalance(ServiceException e) {
+        return e.getCode() != null && e.getCode() == TenantWalletService.CODE_INSUFFICIENT_BALANCE;
+    }
+
+    /** 计费快照并入缺价格标记（成本看板据此显示未知金额 --） */
+    private static String snapshotWithPriceFlag(AiBillingCalculator.Result billing, AiConfig config,
+                                                AiModelPrice price) {
+        String snapshot = billing.pricingSnapshot();
+        if (AiUsageCostSupport.isPriceMissing(config, price)) {
+            snapshot = AiUsageCostSupport.markPriceMissing(snapshot);
+        }
+        return snapshot;
     }
 
     /** 把结算结果写进 usage 快照：免扣标记 / 兜底标记 */

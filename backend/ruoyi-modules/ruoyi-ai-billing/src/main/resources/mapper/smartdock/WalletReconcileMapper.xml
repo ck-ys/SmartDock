@@ -47,7 +47,9 @@
     </select>
 
     <!-- 检查④(批D D1-⑤): 助手会话计费对账——ASSISTANT_CHAT 成功单 vs AI_ASSISTANT_CHAT 流水。
-         漏扣异常 = 有成本(ROUND 后>0)+无流水+无免扣标记(walletDeducted:false 覆盖非本币/余额不足两类有意免扣;
+         漏扣异常 = 有成本(ROUND 后>0)+无流水+无「有意免扣」白名单原因（商业化 P0-2：不再整类豁免
+         walletDeducted:false；白名单只认真实业务原因——非本币 currency:%、余额不足 insufficient、
+         余额兜底关 fallback_off、积分已扣 credits；冻结/停用/DB 失败等无合法标记或未知原因一律计入异常）;
          匹配须 % 包裹——mergeSnapshotFlag 把标记拼在 JSON 内部, 裸串等值匹配恒不中=免扣行全误报, glm53 终审 P1 实锤;
          COALESCE 兜 NULL 快照——NULL NOT LIKE 结果为 NULL 被 FILTER 吞=真漏扣反向漏判);
          non_cny_exempt = 非本币有意免扣单独立计数(免费敞口可见, 不混入漏扣也不静默);
@@ -63,7 +65,10 @@
         SELECT u.tenant_id,
                COUNT(*) AS usage_count,
                COUNT(*) FILTER (WHERE u.wallet_ledger_id IS NULL
-                                  AND COALESCE(u.pricing_snapshot, '') NOT LIKE &apos;%"walletDeducted":false%&apos;
+                                  AND COALESCE(u.pricing_snapshot, &apos;&apos;) NOT LIKE &apos;%"reason":"currency:%&apos;
+                                  AND COALESCE(u.pricing_snapshot, &apos;&apos;) NOT LIKE &apos;%"reason":"insufficient"%&apos;
+                                  AND COALESCE(u.pricing_snapshot, &apos;&apos;) NOT LIKE &apos;%"reason":"fallback_off"%&apos;
+                                  AND COALESCE(u.pricing_snapshot, &apos;&apos;) NOT LIKE &apos;%"reason":"credits"%&apos;
                                   AND ROUND(u.cost_amount, 4) &gt; 0) AS deduct_missing,
                COUNT(*) FILTER (WHERE u.wallet_ledger_id IS NULL
                                   AND u.pricing_snapshot LIKE &apos;%"reason":"currency:%&apos;) AS non_cny_exempt,

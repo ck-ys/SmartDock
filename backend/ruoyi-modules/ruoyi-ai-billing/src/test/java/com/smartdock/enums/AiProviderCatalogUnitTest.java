@@ -54,4 +54,26 @@ class AiProviderCatalogUnitTest {
                 .isTrue();
         }
     }
+
+    /** 2026-12-16 Q2：照 ZCode 厂商目录补齐 5 家（Anthropic / xAI / 火山方舟 / 小米 MiMo / 腾讯 TokenHub） */
+    @Test
+    void zcodeFiveProvidersAreInEnumAndTemplates() {
+        for (String code : new String[] {"ANTHROPIC", "XAI", "VOLCENGINE", "XIAOMI_MIMO", "TENCENT_TOKENHUB"}) {
+            assertThat(AiProvider.supported(code)).as("枚举缺 %s", code).isTrue();
+            assertThat(AiProvider.presets().stream().anyMatch(p -> code.equals(p.getProvider())))
+                .as("预设下拉缺 %s", code).isTrue();
+        }
+        for (String id : new String[] {
+            "anthropic", "xai", "volcengine-ark", "xiaomi-mimo", "tencent-tokenhub-cn", "tencent-tokenhub-intl"
+        }) {
+            assertThat(AiProviderTemplates.list().stream().anyMatch(t -> id.equals(t.getTemplateId())))
+                .as("模板缺 %s", id).isTrue();
+        }
+        assertThat(AiProviderTemplates.list().stream()
+            .filter(t -> "anthropic".equals(t.getTemplateId())).findFirst().orElseThrow().getApiFormat())
+            .isEqualTo(AiApiFormat.ANTHROPIC_MESSAGES.name());
+        assertThat(AiProviderTemplates.list().stream()
+            .filter(t -> "xai".equals(t.getTemplateId())).findFirst().orElseThrow().getApiFormat())
+            .isEqualTo(AiApiFormat.RESPONSES.name());
+    }
 }

@@ -62,6 +62,13 @@ public class AiBillingService {
     }
 
     /**
+     * Q21：计费关闭租户的每日调用次数兜底拦截（调用方先确认计费关闭）。
+     */
+    public void assertClosedBillingCallAllowed(String tenantId) {
+        billingGate.assertClosedBillingCallAllowed(tenantId);
+    }
+
+    /**
      * 记录一次 AI 调用消耗。
      *
      * @param config    AI 配置(含单价)
