@@ -21,6 +21,23 @@
 import { AGUI_EVENT, type AguiEventFrame, type AguiHandlers, type AguiRunInput } from './types';
 import { getToken } from '@/utils/auth';
 import { threadHeaders } from './threadHeaders';
+import {
+  buildScopeHeaders,
+  getActiveIdentity,
+  getActiveScope,
+  readSelectedTenantMirror,
+  resolveActiveTenantForRequest
+} from '@/utils/scopeContext';
+
+/** 原始 fetch 不经 request.ts 拦截器：显式带当前作用域与当前租户头（选中租户镜像优先） */
+function scopeRequestHeaders(): Record<string, string> {
+  const identity = getActiveIdentity();
+  const tenantId = resolveActiveTenantForRequest({
+    defaultTenantId: identity.tenantId,
+    mirrorTenantId: readSelectedTenantMirror(identity.userId)
+  });
+  return buildScopeHeaders(getActiveScope(), tenantId);
+}
 
 /** Q7-B：解析 Retry-After（秒数或 HTTP-date）→ 秒；解析不出返回 undefined */
 export function parseRetryAfter(response: Response): number | undefined {
@@ -379,7 +396,8 @@ export function createAguiClient(options: AguiClientOptions = {}) {
           Accept: 'text/event-stream',
           Authorization: 'Bearer ' + getToken(),
           clientid: import.meta.env.VITE_APP_CLIENT_ID as string,
-          ...threadHeaders(input.threadId)
+          ...threadHeaders(input.threadId),
+          ...scopeRequestHeaders()
         },
         body: JSON.stringify(input),
         signal
@@ -515,7 +533,8 @@ export function createAguiClient(options: AguiClientOptions = {}) {
             Accept: 'text/event-stream',
             Authorization: 'Bearer ' + getToken(),
             clientid: import.meta.env.VITE_APP_CLIENT_ID as string,
-            ...threadHeaders(threadId)
+            ...threadHeaders(threadId),
+            ...scopeRequestHeaders()
           },
           signal: controller.signal
         });

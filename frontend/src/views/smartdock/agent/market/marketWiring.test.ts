@@ -44,6 +44,14 @@ describe('扩展市场接线', () => {
       expect(source).not.toContain(name);
     }
   });
+
+  it('声明式边界文案：市场只上架技能包/连接器/主题，不提供可执行或 UI 代码插件运行时', () => {
+    for (const rel of ['views/smartdock/agent/market/index.vue', 'views/smartdock/agent/market/MarketDetailDrawer.vue']) {
+      const source = read(rel);
+      expect(source, rel).toContain('声明式资产');
+      expect(source, rel).toContain('不提供可执行或 UI 代码插件运行时');
+    }
+  });
 });
 
 describe('F-2 / F-5 前后端契约对齐（读源码断言）', () => {

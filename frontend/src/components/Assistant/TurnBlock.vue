@@ -10,7 +10,17 @@
     <!-- Q2 批1审查 P1：MsgFlow.jumpToStep 目标落在中段折叠区时派发本事件先展开全部步骤 -->
     <!-- 回合状态条（tstat）：动词/终态/等你确认/耗时；可点折叠过程区（BN-2 原型 foldt，答完 1s 自动收）
          批J-2 补原型件：ts-ics 图标堆 / ts-f 失败计数 pill / ts-w8 等待 pill / tkl 换行滑动 / 终态去 ×N 双重计数 -->
-    <button class="tstat" :class="statCls" :aria-expanded="!folded" :title="folded ? '展开过程明细' : '收起过程明细'" @click="toggleFold">
+    <!-- Q9（2026-12-15 拍板 Q9-1）：只有真有过程（运行中或时间线非空）时状态条才是按钮；
+         空过程（快答无思考/无工具）降级为不可点的普通状态行，去掉箭头/aria/title/手型 -->
+    <component
+      :is="hasProcess ? 'button' : 'div'"
+      class="tstat"
+      :class="[statCls, { 'tstat-empty': !hasProcess }]"
+      :type="hasProcess ? 'button' : undefined"
+      :aria-expanded="hasProcess ? !folded : undefined"
+      :title="hasProcess ? (folded ? '展开过程明细' : '收起过程明细') : undefined"
+      @click="onStatClick"
+    >
       <!-- Q1 甲（照 ZCode）：3×3 像素轨道替代转圈——9 格 13px、环形依次亮，950ms 一圈 -->
       <span v-if="live" class="px" aria-hidden="true"><i v-for="n in 9" :key="n" /></span>
       <IconSpan v-else-if="turn.phase === 'error'" name="circle-x" cls="fail-ic" />
@@ -28,13 +38,13 @@
       <span v-if="failCount > 0" class="ts-f"><IconSpan name="ban" :size="12" /> ×{{ failCount }}</span>
       <span v-if="turn.toolCalls > 0 && live" class="ts-x">×{{ turn.toolCalls }}</span>
       <span v-if="durText" class="ts-d">{{ durText }}</span>
-      <span class="ts-fold"><IconSpan name="chevron-down" :size="12" /></span>
-    </button>
+      <span v-if="hasProcess" class="ts-fold"><IconSpan name="chevron-down" :size="12" /></span>
+    </component>
 
     <!-- 折叠态偷看行（原型 tpeek/fpeekrow L338-346）：思考摘要渐隐小窗 + 失败行点击展开定位；
          UI 专项批1：仅运行中保留（思考进行中瞄一眼），终态收起——英文 CoT 原文不再怼脸，想看完整思考点胶囊展开 -->
-    <div v-if="folded && turn.thinkText && live" ref="peekEl" class="tpeek" :class="{ 'fade-t': peekOver }" title="展开过程明细" @click="toggleFold">{{ tpeekText }}</div>
-    <div v-if="folded && failCount > 0" class="fpeekrow" @click="expandFail">
+    <div v-if="folded && turn.thinkText && live" ref="peekEl" class="tpeek" :class="{ 'fade-t': peekOver }" title="展开过程明细" role="button" tabindex="0" @click="toggleFold" @keydown.enter="toggleFold" @keydown.space.prevent="toggleFold">{{ tpeekText }}</div>
+    <div v-if="folded && failCount > 0" class="fpeekrow" role="button" tabindex="0" title="展开并定位失败步骤" @click="expandFail" @keydown.enter="expandFail" @keydown.space.prevent="expandFail">
       <IconSpan name="ban" :size="12" /> {{ firstFailVerb }} · 失败 <IconSpan name="chevron-right" :size="12" />
     </div>
 
@@ -54,9 +64,8 @@
       <span>{{ procStatsText }}</span>
       <IconSpan class="ps-fold" :name="folded ? 'chevron-down' : 'chevron-up'" :size="12" />
     </button>
-    <!-- 题7 甲（2026-11-06）：折叠/展开 300ms 高度过渡（grid 0fr↔1fr，内容保持挂载——
-         v-show 的 display:none 没法做高度动画，且卸载会丢内部滚动位置） -->
-    <div class="proc-wrap" :class="{ open: !folded, animating: foldAnimating }">
+    <!-- 展开/收起瞬时切换（不做 300ms 高度动画：长过程块逐帧重排会卡）；思考正文仍由用户单独点开 -->
+    <div class="proc-wrap" :class="{ open: !folded }">
     <div class="proc-clip">
     <div class="proc" :class="{ 'proc-empty': !timeline.length }">
       <template v-for="it in timeline" :key="it.kind === 'think' ? 'th-' + it.seg.id : it.step.id">
@@ -64,7 +73,8 @@
           v-if="it.kind === 'tool' && !stepsAll && it.sIdx === 1 && hiddenMid > 0"
           class="midfold"
           title="展开全部步骤"
-          @click="stepsAll = true"
+          type="button"
+          @click="expandMidfold"
         >
           ⋯ 另外 {{ hiddenMid }} 步
         </button>
@@ -81,10 +91,7 @@
             @keydown.space.prevent="onSegToggle(it.seg)"
           >
             <span class="tk-t" :class="{ run: !it.seg.done, cut: segCut(it.seg) }">{{ segLabel(it.seg) }}</span>
-            <!-- Q16：右侧一组（剩余量提示 + 开合箭头）整体靠右，箭头不再被提示挤走 -->
             <span class="tk-r">
-              <!-- Q16：展开态且没滚到底时给个明确余量，光靠底部渐隐看不清还剩多少 -->
-              <span v-if="segIsOpen(it.seg) && tkbRemain" class="tk-more">还有约 {{ tkbRemain }} 字</span>
               <!-- Q15：展开态常显上箭头（原来只绑 hover，点开后看不出「可收起」） -->
               <span class="tk-c" :class="{ on: segIsOpen(it.seg) }"><IconSpan :name="segIsOpen(it.seg) ? 'chevron-up' : 'chevron-down'" :size="12" /></span>
             </span>
@@ -126,6 +133,22 @@
             :data-step-id="it.step.id"
             :open="openSteps.has(it.step.id)"
             @toggle="toggleStep(it.step.id)"
+          />
+          <!-- 沙箱拍板 Q2 案 2：被挡说明卡（report_blocked_capability 的 A/B 状态）原地替换普通工具行；
+               C 状态 / 字段缺失 / 坏 JSON 由 blockedCardOf 返回 null，自然回退普通工具行 -->
+          <blocked-capability-card
+            v-else-if="blockedCardOf(it.step)"
+            :block="blockedCardOf(it.step)"
+            :thread-id="props.threadId ?? ''"
+            :need="blockedNeedOf(it.step)"
+          />
+          <!-- Q9（三张板并行 ★ 案 1）：search_skill_library 只读建议 → 聊天安装确认卡；
+               解析失败 / 非 ok / 空清单返回 null，自然回退普通工具行 -->
+          <skill-install-confirm-card
+            v-else-if="skillInstallCardOf(it.step)"
+            :card="skillInstallCardOf(it.step)"
+            :step-id="it.step.id"
+            :thread-id="props.threadId ?? ''"
           />
           <mcp-trace
             v-else-if="mcpServerFor(it.step)"
@@ -324,31 +347,34 @@
          回答下方一条，默认收起；每完成一个写文件步骤就更新；数字来自版本接口，
          取不到 / 文件太大就显示「—」，不编数字。点文件名在右栏预览（含历史版本与下载） -->
     <div v-if="tfEntries.length || turnFileInfo.failed" class="tfc">
-      <button type="button" class="tfc-head" :aria-expanded="tfOpen" @click="tfOpen = !tfOpen">
-        <span class="tfc-ic"><IconSpan name="file" :size="15" /></span>
-        <span class="tfc-title">
-          本轮改动 <b>{{ tfEntries.length }}</b> 个文件
-          <span v-if="turnFileInfo.failed" class="tfc-fail">· {{ turnFileInfo.failed }} 个写入失败</span>
-          <span v-if="tfLive" class="tfc-live">写入中…</span>
-          <span v-else-if="tfRolledBack.size" class="tfc-live">· 已回滚 {{ tfRolledBack.size }} 个</span>
-        </span>
-        <span v-if="tfDiffKnown" class="tfc-num">
-          <b class="tfc-add">+{{ tfTotals.added }}</b>
-          <b class="tfc-del">−{{ tfTotals.removed }}</b>
-          <span v-if="tfDiffLoading" class="tfc-wait" title="还有文件在算行差">…</span>
-          <span v-if="tfTotals.unknown" class="tfc-more" :title="`${tfTotals.unknown} 个文件没有逐行比：文档、超大文件，或取不到上一版`">
-            · {{ tfTotals.unknown }} 个未比
+      <div class="tfc-headbar">
+        <button type="button" class="tfc-head" :aria-expanded="tfOpen" @click="tfOpen = !tfOpen">
+          <span class="tfc-ic"><img :src="fileIconUrl('document')" alt="" aria-hidden="true" /></span>
+          <span class="tfc-title">
+            本轮改动 <b>{{ tfEntries.length }}</b> 个文件
+            <span v-if="turnFileInfo.failed" class="tfc-fail">· {{ turnFileInfo.failed }} 个写入失败</span>
+            <span v-if="tfLive" class="tfc-live">写入中…</span>
+            <span v-else-if="tfRolledBack.size" class="tfc-live">· 已回滚 {{ tfRolledBack.size }} 个</span>
           </span>
-        </span>
-        <span v-else-if="tfDiffLoading" class="tfc-num is-wait">算行差…</span>
-        <span v-else-if="tfDiffAttempted" class="tfc-num is-wait" title="没有可用的行差，点开看每个文件的原因">—</span>
-        <span class="tfc-toggle"><span class="tfc-toggle-t">{{ tfOpen ? '收起' : '展开' }}</span><IconSpan :name="tfOpen ? 'chevron-up' : 'chevron-down'" :size="13" /></span>
-      </button>
+          <span v-if="tfDiffKnown" class="tfc-num">
+            <b class="tfc-add">+{{ tfTotals.added }}</b>
+            <b class="tfc-del">−{{ tfTotals.removed }}</b>
+            <span v-if="tfDiffLoading" class="tfc-wait" title="还有文件在算行差">…</span>
+            <span v-if="tfTotals.unknown" class="tfc-more" :title="`${tfTotals.unknown} 个文件没有逐行比：文档、超大文件，或取不到上一版`">
+              · {{ tfTotals.unknown }} 个未比
+            </span>
+          </span>
+          <span v-else-if="tfDiffLoading" class="tfc-num is-wait">算行差…</span>
+          <span v-else-if="tfDiffAttempted" class="tfc-num is-wait" title="没有可用的行差，点开看每个文件的原因">—</span>
+          <span class="tfc-toggle"><span class="tfc-toggle-t">{{ tfOpen ? '收起' : '展开' }}</span><IconSpan :name="tfOpen ? 'chevron-up' : 'chevron-down'" :size="13" /></span>
+        </button>
+        <button type="button" class="tfc-review" title="在右栏打开审查页签" @click="openReviewPanel">审查</button>
+      </div>
 
       <div v-if="tfOpen" class="tfc-list">
         <div v-if="!tfEntries.length" class="tfc-empty">本轮没有写入成功的文件</div>
         <div v-for="f in tfEntries" :key="f.path" class="tfc-row">
-          <span class="tfc-badge">{{ fileBadge(extOf(f.path)) || 'FILE' }}</span>
+          <img class="tfc-icon" :src="fileIconUrl(f.path)" alt="" aria-hidden="true" />
           <button type="button" class="tfc-name" :title="`${f.path}（点击在右栏预览，含历史版本与下载）`" @click="openTurnFile(f.path)">
             {{ f.path }}
           </button>
@@ -398,6 +424,15 @@
       </div>
     </div>
 
+    <!-- Q4（三张板并行 ★ 案 1）：回滚先只读预检三组，再执行；不安全整批不写 -->
+    <rollback-precheck-dialog
+      v-model="tfPrecheckOpen"
+      :result="tfPrecheckResult"
+      :loading="tfPrecheckLoading"
+      @confirm="confirmRollbackFiles"
+      @cancel="onRollbackDialogCancel"
+    />
+
     <!-- Q11-3：正文里的文件引用 → 终态预览卡（只列本会话文件清单里真实存在的，最多 10 张；
          不在清单里的正文链接不冒充可点，点了给人话） -->
     <div v-if="fileRefCards.length" class="turn-files turn-filerefs">
@@ -411,7 +446,7 @@
           :title="f.path"
           @click="openFileRef(f.path)"
         >
-          <span class="fr-ic"><IconSpan name="file" :size="16" /></span>
+          <span class="fr-ic"><img :src="fileIconUrl(f.path)" alt="" aria-hidden="true" /></span>
           <span class="fr-main"><b>{{ f.name || f.path.split('/').pop() }}</b><span>{{ formatBytes(f.bytes) }}</span></span>
           <span class="fr-open">打开</span>
         </button>
@@ -467,14 +502,14 @@
         <p class="ec-quota__who">找谁：联系{{ issueAdmin ? '平台管理员' : '你们单位的管理员' }}充值</p>
         <p class="ec-quota__way">
           出路：可以先
-          <button v-if="turn.question" class="ec-recover ec-recover--inline" @click="emit('resend-run', turn.question)">重新问一次</button>
+          <button v-if="turn.question" class="ec-recover ec-recover--inline" title="按原问题重新生成这轮回答" aria-label="再问一次" @click="emit('resend-run', turn.question)">再问一次</button>
           <span v-else class="ec-note">稍后再试</span>
           ，或换一个免费模型继续。
         </p>
       </div>
       <template v-else>
         这轮没等到回答：{{ issueLine }}
-        <button v-if="turn.question && (issueAction === 'retry' || issueAction === null)" class="ec-recover" @click="emit('resend-run', turn.question)">↻ 重新问一次</button>
+        <button v-if="turn.question && (issueAction === 'retry' || issueAction === null)" class="ec-recover" title="按原问题重新生成这轮回答" aria-label="再问一次" @click="emit('resend-run', turn.question)">↻ 再问一次</button>
         <span v-if="issueAction === 'wait'" class="ec-note">等几秒再试就好</span>
         <span v-else-if="issueAction === 'admin'" class="ec-note">请联系管理员更换钥匙</span>
       </template>
@@ -498,8 +533,8 @@
         <button class="ec-recover" @click="emit('recover-interrupt')">↩ 恢复挂起的确认</button>
         <button class="ec-escape" @click="emit('new-session')">新建会话</button>
       </template>
-      <!-- 业务批10 #4：非中断类失败（模型无应答/网络断等）给一键重试——原问题原样重发，不改会话历史 -->
-      <button v-else-if="turn.question" class="ec-recover" @click="emit('resend-run', turn.question)">↻ 重试</button>
+      <!-- 业务批10 #4：非中断类失败（模型无应答/网络断等）给一键再问一次——按原问题重新生成这轮回答，不改会话历史 -->
+      <button v-else-if="turn.question" class="ec-recover" title="按原问题重新生成这轮回答" aria-label="再问一次" @click="emit('resend-run', turn.question)">↻ 再问一次</button>
     </div>
 
     <!-- 停止便条（v3.18⑤：继续说完=按原问题重新请求；Q10 预期管理：说明会整段重生成，不是接着写；
@@ -595,7 +630,7 @@ ${it.url}`"
       <button v-for="f in followups" :key="f" class="chip" :title="`${f}（点击填入输入框，可修改后发送）`" @click="emit('fill', f)">{{ f }}</button>
     </div>
 
-    <!-- 尾行（原型 fua）：hover 显现操作行——复制/重试/分支/赞/踩(问卷)/收藏 + AI 角标 + 用量 -->
+    <!-- 尾行（原型 fua）：hover 显现操作行——复制/再问一次/分支/赞/踩(问卷)/收藏 + AI 角标 + 用量 -->
     <!-- E4 纪律：成本只用后端元值（title 悬停），前端禁自算价格 -->
     <div v-if="hasFoot" class="foot">
       <button class="fua-b" :title="copied ? '已复制' : '复制这轮回答的全文'" :aria-label="copied ? '已复制' : '复制'" @click="onCopy">
@@ -616,7 +651,7 @@ ${it.url}`"
           <button class="rep-row" :disabled="repBusy" @click="exportReport('xlsx')"><IconSpan name="grid" /> Excel 明细（表格数据）</button>
         </div>
       </el-popover>
-      <button class="fua-b" title="重试：按原问题重新生成这轮回答" aria-label="重试" @click="emit('resend-run', turn.question)">
+      <button class="fua-b" title="按原问题重新生成这轮回答" aria-label="再问一次" @click="emit('resend-run', turn.question)">
         <IconSpan name="refresh" />
       </button>
       <button class="fua-b" title="分支：从这轮分叉，带着前文开新会话（原会话保留）" aria-label="分支" @click="onBranch">
@@ -751,11 +786,11 @@ import ConfirmCard from './ConfirmCard.vue';
 import DataCard from './DataCard.vue';
 import FormCard from './FormCard.vue';
 import TemplateCard from './TemplateCard.vue';
-import { formatBytes, extOf, fileBadge, isDocPath } from './fileCard';
+import { formatBytes, isDocPath } from './fileCard';
 import { collectTurnFiles, DIFF_MAX_LINES, isDocToolboxReadAction, isTurnFileWriteStep, lineDiff, sumDiffs, toDiffView, type LineDiff, type TurnFileEntry } from './turnFiles';
 import type { WorkspaceFileVo } from '@/api/smartdock/assistant/workspaceFile';
 import { getWorkspaceFileContent, listWorkspaceFileVersions, restoreWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { autoDoneView } from './autoDoneCard';
 import { downloadSessionFile, previewSessionFile } from './fileActions';
 import { FILE_PANEL_HOST, filePanel } from './filePanel';
@@ -765,10 +800,16 @@ import ElicitCard from './ElicitationCard.vue';
 import IconSpan from './IconSpan.vue';
 import TodoTrace from './TodoTrace.vue';
 import McpTrace from './McpTrace.vue';
+import BlockedCapabilityCard from './BlockedCapabilityCard.vue';
+import { blockedCardOfStep as blockedCardOf, blockedNeedOfStep as blockedNeedOf } from './blockedCapability';
+import { buildRollbackPrecheck, rollbackPrecheckNeedsVersions, type RollbackPrecheckResult } from './rollbackPrecheck';
+import RollbackPrecheckDialog from './RollbackPrecheckDialog.vue';
+import SkillInstallConfirmCard from './SkillInstallConfirmCard.vue';
+import { skillInstallCardOfStep as skillInstallCardOf } from './skillInstallCard';
 import { categoryLabel, categorySummary, toolCategory } from './trace';
 import { buildTurnStats, formatTurnStats, stepFilePath } from './turnStats';
 import { fileIconUrl, fileLeafName } from './fileIcon';
-import { ensureMcpCatalog, mcpServerOf } from './mcpCatalog';
+import { ensureMcpCatalog, mcpServerOf, resetMcpCatalog } from './mcpCatalog';
 import { emoToSvgHtml } from './icons';
 import { turnStateWord } from './assistantCtx';
 import { linkRefs, renderStream } from './md';
@@ -777,7 +818,9 @@ import { submitFeedback, listConversations, listMessages, exportAssistantReport 
 import { useUserStore } from '@/store/modules/user';
 import { getAgentPrefs } from './prefsStore';
 import { pushToast } from './toastStore';
-import { useFavs } from './favStore';
+import { useFavs, initFavsScope, reloadFavs } from './favStore';
+import { identityFromUser } from './assistantScope';
+import { getActiveScope, subscribeScopeChange } from '@/utils/scopeContext';
 import { findVisibleHitlDock } from './util';
 // 批4回修 P2（两席共识）：异步组件——echarts（gzip ~300KB）只在回答真出现图占位时才下载，
 // 不随抽屉 chunk 人人必载；createVNode 支持异步组件，加载完成自动填充 host
@@ -805,7 +848,12 @@ const props = withDefaults(
   { autoLoadDiffs: true, threadBusy: false }
 );
 const userStore = useUserStore();
-const prefs = getAgentPrefs(userStore.userId);
+const scopeTick = ref(0);
+const identity = computed(() => {
+  scopeTick.value;
+  return identityFromUser(userStore);
+});
+const prefs = computed(() => getAgentPrefs(identity.value, getActiveScope()));
 /* Q10（2026-12-11 批 3）：MCP 服务名目录——工具事件只带工具名，服务名来自真实调用账本。
    平台工具优先（filesystem 的 read_file 与平台同名时按平台渲染，绝不冒充 MCP） */
 onMounted(() => {
@@ -815,7 +863,8 @@ function mcpServerFor(s: AssistantStep): string {
   return ACT[s.name] ? '' : mcpServerOf(s.name);
 }
 function isSpecialTrace(s: AssistantStep): boolean {
-  return s.name === 'todo_write' || !!mcpServerFor(s);
+  // 被挡说明卡 / 技能安装确认卡独立渲染（有专门卡面），不并进普通工具组
+  return s.name === 'todo_write' || !!blockedCardOf(s) || !!skillInstallCardOf(s) || !!mcpServerFor(s);
 }
 const rootEl = ref<HTMLElement | null>(null);
 /** 这棵组件树里有没有文件栏宿主：工作台 provide(true) / 壳层抽屉 provide(false)；没人 provide 时看全局标记。
@@ -876,7 +925,7 @@ const emit = defineEmits<{
   /** AU-35：错误卡「恢复挂起的确认」——上浮到状态机 recoverInterrupt（peek 悬挂缓存重建卡） */
   'recover-interrupt': [];
   resend: [text: string];
-  /** BN-7 原型口径：重试=直接重发（resend=回填编辑，两者分离） */
+  /** BN-7 原型口径：再问一次=直接重发（resend=复制到输入框，两者分离） */
   'resend-run': [text: string];
   branch: [turn: AssistantTurn];
   ask: [text: string];
@@ -922,11 +971,7 @@ function onSegToggle(seg: ThinkSeg) {
   /* Q16：手动开合=用户已经在这块内容上交互过——答完 1s 的自动收起必须让位，
      否则刚点开想看，1 秒后整块又被收走（ZCode/assistant-ui 同口径：用户优先）。
      同时撤掉已经排上的收起定时器，避免点开后 200ms 又被收。 */
-  userFolded = true;
-  if (foldTimer) {
-    clearTimeout(foldTimer);
-    foldTimer = null;
-  }
+  pinUserFold();
   if (thinkOpenByThread.size > 100) {
     thinkOpenByThread.clear(); // 同页面生命周期内的会话数有限，兜底防无界
   }
@@ -985,44 +1030,32 @@ watch(
   }
 );
 
-/* Q16 点开态（.tk-b）同样用动态遮罩，并在标题行右侧给出剩余字数——306px 的窗口只装得下
-   15 行，光有遮罩看不出还剩多少；滚到底提示自动消失。 */
+/* 点开态（.tk-b）只做上下动态遮罩；不显示剩余字数统计（ZCode 没有这个提示，展开不靠字数猜）。 */
 const tkbEl = ref<HTMLElement | null>(null);
 const tkbAtTop = ref(true);
 const tkbAtBottom = ref(true);
-const tkbSeen = ref(1);
 function syncTkb() {
   const el = tkbEl.value;
   if (!el) return;
   const max = el.scrollHeight - el.clientHeight;
   tkbAtTop.value = el.scrollTop <= 2;
   tkbAtBottom.value = max - el.scrollTop <= 4;
-  tkbSeen.value = max <= 0 ? 1 : Math.min(1, Math.max(0, el.scrollTop / max));
 }
 function setTkB(el: unknown) {
   const node = (el as HTMLElement | null) ?? null;
-  /* 2026-10-31 卡死修复：函数 ref 在 Vue 里每次 patch 都会被调用（runtime-core setRef 对
-     函数 ref 没有同值短路），原实现无条件 `tkbSeen = 0`；而 syncTkb 会把滚动比例写回
-     tkbSeen，两者互相触发 → 无限更新循环，主线程被微任务吃满（实测展开思考块后一滚动
-     即卡死）。同一个节点必须直接返回，只有重新挂载才重置。 */
   if (node === tkbEl.value) return;
   tkbEl.value = node;
   if (!node) return;
-  tkbSeen.value = 0;
   nextTick(syncTkb);
 }
+let tkbScrollRaf = 0;
 function onTkBScroll() {
-  syncTkb();
+  if (tkbScrollRaf) return;
+  tkbScrollRaf = window.requestAnimationFrame(() => {
+    tkbScrollRaf = 0;
+    syncTkb();
+  });
 }
-const tkbRemain = computed(() => {
-  if (tkbAtBottom.value) return '';
-  const seg = thinkSegsView.value.find((s) => segIsOpen(s));
-  const total = seg?.text.length ?? 0;
-  if (!total) return '';
-  const left = Math.max(0, Math.round(total * (1 - tkbSeen.value)));
-  if (left < 60) return '';
-  return left >= 1000 ? (left / 1000).toFixed(1) + 'k' : String(left);
-});
 const openSteps = ref(new Set<string>());
 const srcOpen = ref(false);
 const copied = ref(false);
@@ -1063,35 +1096,32 @@ const costLabel = computed(() => {
  *  刷新/重开会话时满屏过程明细铺开（三框架共识：cline/assistant-ui/open-webui 历史默认折叠）；
  *  live 回合 phase 从 thinking 起、初始非终态不受影响 */
 const isTerminal = computed(() => ['done', 'stopped', 'error', 'waiting'].includes(props.turn.phase));
-const folded = ref(isTerminal.value && !prefs.toolsOpen);
+const folded = ref(isTerminal.value && !prefs.value.toolsOpen);
 let userFolded = false;
 let foldTimer: ReturnType<typeof setTimeout> | null = null;
-/** 折叠动画进行中：这 300ms 内强制裁掉溢出，否则 0fr→1fr 的中间态里明细会压到下面的答案上 */
-const foldAnimating = ref(false);
-let foldAnimTimer: ReturnType<typeof setTimeout> | null = null;
-
-function animateFold() {
-  foldAnimating.value = true;
-  if (foldAnimTimer) {
-    clearTimeout(foldAnimTimer);
+/** Q9：所有手动折叠入口统一走这里——标记用户已接管 + 撤掉 done 后 1s 自动收起的定时器 */
+function pinUserFold() {
+  userFolded = true;
+  if (foldTimer) {
+    clearTimeout(foldTimer);
+    foldTimer = null;
   }
-  foldAnimTimer = setTimeout(() => {
-    foldAnimating.value = false;
-    foldAnimTimer = null;
-  }, 320);
+}
+
+function onStatClick() {
+  if (!hasProcess.value) return;
+  toggleFold();
 }
 
 function toggleFold() {
   folded.value = !folded.value;
-  userFolded = true;
-  animateFold();
+  pinUserFold();
 }
 
 /** DP-3：统计面板跳步骤命中本回合但过程区已折叠（MsgFlow 派发）——展开并钉住（不再自动收） */
 function onExpandFold() {
   folded.value = false;
-  userFolded = true;
-  animateFold();
+  pinUserFold();
 }
 
 /** TW-1：失败词点击复制错误信息（原型 .failword 虚线下划 cursor:copy） */
@@ -1161,7 +1191,18 @@ function copyFail(s: { resultFull?: string; brief?: string; argsText?: string })
 const fbReason = ref(FB_REASONS[0]);
 const fbNote = ref('');
 
-const { has, add, remove } = useFavs();
+initFavsScope(identity.value, getActiveScope());
+const { has, add, remove } = useFavs(identity.value, getActiveScope());
+/** 作用域切换：清旧格收藏/偏好/MCP 映射并重读新格 */
+function handleScopeChange() {
+  scopeTick.value += 1;
+  const id = identityFromUser(userStore);
+  initFavsScope(id, getActiveScope());
+  reloadFavs();
+  resetMcpCatalog();
+  void ensureMcpCatalog(true);
+}
+const offScopeChange = subscribeScopeChange(handleScopeChange);
 const faved = computed(() => has(props.turn.question));
 
 const live = computed(() => ['thinking', 'acting', 'writing'].includes(props.turn.phase));
@@ -1197,18 +1238,22 @@ const streamHtml = computed(() => renderStream(props.turn.bufText.slice(0, props
 watch(
   () => props.turn.phase,
   (ph) => {
-    if (ph === 'done' && !userFolded && !prefs.toolsOpen) {
+    if (ph === 'done' && !userFolded && !prefs.value.toolsOpen) {
       if (foldTimer) clearTimeout(foldTimer);
       foldTimer = setTimeout(() => {
-        folded.value = true;
         foldTimer = null;
+        // Q9：1 秒窗口内用户可能已手动展开/收起，回调必须复查，不能把用户状态反收
+        if (!userFolded) {
+          folded.value = true;
+        }
       }, 1000);
     }
   }
 );
 onBeforeUnmount(() => {
+  offScopeChange();
   if (foldTimer) clearTimeout(foldTimer);
-  if (foldAnimTimer) clearTimeout(foldAnimTimer);
+  if (tkbScrollRaf) cancelAnimationFrame(tkbScrollRaf);
   tblRo?.disconnect();
   tblRo = null;
   document.removeEventListener('mousedown', onFbDocDown);
@@ -1348,7 +1393,9 @@ const hasFoot = computed(() => ['done', 'stopped', 'error'].includes(props.turn.
  *  判因码后也归入——判因卡比「连接已断开」说得清；无码 error 轮维持旧错误卡兜底 */
 const emptyFail = computed(() => {
   const t = props.turn;
-  const zeroContent = !t.bufText && !t.answerHtml && t.toolCalls === 0;
+  // Q9：只有思考段的回合不是空回答（过程区有正文可展开，不能标红「没等到回答」）
+  const hasThink = t.thinkSegs.some((s) => s.text || !s.done) || !!t.thinkText;
+  const zeroContent = !t.bufText && !t.answerHtml && t.toolCalls === 0 && !hasThink;
   if (!zeroContent) {
     return false;
   }
@@ -1425,6 +1472,12 @@ const tfDiffs = reactive<Record<string, TfDiffState>>({});
 /** 已回滚的路径：行差归零（文件已经回到本轮基线），旁边标「已回滚」说明 */
 const tfRolledBack = reactive(new Set<string>());
 const tfRollbackBusy = ref(false);
+/** Q4（三张板并行 ★ 案 1）：回滚预检弹窗状态；只读预检完成前 loading，确认按钮禁用 */
+const tfPrecheckOpen = ref(false);
+const tfPrecheckLoading = ref(false);
+const tfPrecheckResult = ref<RollbackPrecheckResult | null>(null);
+/** 预检/弹窗序号守卫：关闭弹窗或重新预检后，旧请求结果回来不覆盖 */
+let tfPrecheckSeq = 0;
 /** 每个路径最近一次取数用的「版本指纹」；步骤里版本变了才重新取（流式期间每写完一个文件就更新） */
 const tfKeys: Record<string, string> = {};
 const tfSeq = new Map<string, number>();
@@ -1618,71 +1671,112 @@ function openTurnFile(path: string): void {
   previewSessionFile(props.threadId, path, undefined, fpHosted());
 }
 
-/** 整轮回滚（Q3-1）：只还原已有文件到本轮开始前那一版；新建文件没有删除接口，明确说明需手动删除 */
+/** Q1（三张板并行 ★ 案 1）：回合卡片「审查」直达 → 右栏审查页签（openReview 由 FilePanel 提供，契约 §1.1）。
+ *  直接按 FilePanelApi 类型调用：接口改名时编译期就报错，不留「按钮点了没反应」的静默失效 */
+function openReviewPanel(): void {
+  filePanel.openReview();
+}
+
+/** 被整理过的原路径 → 原因（已改名为…/已移动到…/已删除（回收站），无法回滚）；文件整理操作写进 filePanel.state */
+function rollbackBlockedPaths(): Record<string, string> {
+  return filePanel.state.blockedPaths ?? {};
+}
+
+/** Q4（三张板并行 ★ 案 1 / 契约 §1.6）：点「回滚本轮改过的 N 个文件」先做只读预检，
+ *  只调 listWorkspaceFileVersions，不调 restoreWorkspaceFile；结果丢给预检弹窗分组展示。 */
 async function rollbackTurnFiles(): Promise<void> {
   const threadId = props.threadId;
   if (tfRollbackBusy.value || !tfTerminal.value || props.threadBusy || !threadId) {
     return;
   }
-  const targets = tfRollbackTargets.value;
-  if (!targets.length) {
+  if (!tfRollbackTargets.value.length) {
     return;
   }
-  const createdCount = tfCreated.value.length;
-  const createdLine = createdCount
-    ? `本轮新建的 ${createdCount} 个文件不会删除（系统还没有删除文件的能力），需要你手动删除。`
-    : '';
+  const seq = ++tfPrecheckSeq;
+  tfRollbackBusy.value = true;
+  tfPrecheckLoading.value = true;
+  tfPrecheckResult.value = null;
+  tfPrecheckOpen.value = true;
   try {
-    await ElMessageBox.confirm(
-      `只还原本轮改过的 ${targets.length} 个文件到本轮开始前的那一版。${createdLine}`,
-      '回滚本轮改动',
-      { confirmButtonText: '回滚', cancelButtonText: '取消', type: 'warning' }
-    );
+    const blocked = rollbackBlockedPaths();
+    const entries = tfEntries.value.filter((f) => !tfRolledBack.has(f.path));
+    const versionsByPath: Record<string, Array<{ version: number }> | null> = {};
+    for (const f of entries) {
+      if (!rollbackPrecheckNeedsVersions(f, blocked)) {
+        continue;
+      }
+      try {
+        versionsByPath[f.path] = await listWorkspaceFileVersions(threadId, f.path);
+      } catch {
+        versionsByPath[f.path] = null;
+      }
+      if (!tfAlive || seq !== tfPrecheckSeq || props.threadId !== threadId) {
+        return;
+      }
+    }
+    if (!tfAlive || seq !== tfPrecheckSeq || props.threadId !== threadId) {
+      return;
+    }
+    tfPrecheckResult.value = buildRollbackPrecheck({ entries, versionsByPath, blockedPaths: blocked });
   } catch {
+    if (tfAlive && seq === tfPrecheckSeq) {
+      const entries = tfEntries.value.filter((f) => !tfRolledBack.has(f.path));
+      tfPrecheckResult.value = buildRollbackPrecheck({ entries, versionsByPath: {}, blockedPaths: rollbackBlockedPaths() });
+    }
+  } finally {
+    if (seq === tfPrecheckSeq) {
+      tfPrecheckLoading.value = false;
+      tfRollbackBusy.value = false;
+    }
+  }
+}
+
+/** 弹窗取消 / 关闭 / Esc：不发任何写请求，明示整批取消 */
+function onRollbackDialogCancel(): void {
+  tfPrecheckSeq++;
+  tfPrecheckOpen.value = false;
+  tfPrecheckLoading.value = false;
+  tfPrecheckResult.value = null;
+  tfRollbackBusy.value = false;
+  ElMessage.info('已整批取消，未写入任何文件');
+}
+
+/** 预检弹窗点确认（只在全安全时可点）：只对安全组逐文件 restore，expectedVersion=f.last.version */
+async function confirmRollbackFiles(): Promise<void> {
+  const threadId = props.threadId;
+  const result = tfPrecheckResult.value;
+  if (tfRollbackBusy.value || !tfTerminal.value || props.threadBusy || !threadId) {
     return;
   }
+  if (!result || !result.canConfirm) {
+    return;
+  }
+  tfPrecheckOpen.value = false;
   tfRollbackBusy.value = true;
   const okPaths: string[] = [];
   const badDetails: string[] = [];
   try {
-    for (const f of targets) {
-      // 先核当前版本与基线是否还在：本轮之后又被改过 / 查不到版本 / 基线被清理，都不回滚
-      let versions: Array<{ version: number }> | null = null;
-      try {
-        versions = await listWorkspaceFileVersions(threadId, f.path);
-      } catch {
-        versions = null;
-      }
-      if (!versions) {
-        badDetails.push(`${f.path}（查不到当前版本）`);
-        continue;
-      }
-      const latest = versions.reduce((max, v) => Math.max(max, Number(v.version) || 0), 0) || null;
-      if (typeof f.last.version !== 'number') {
-        badDetails.push(`${f.path}（本轮结果没有版本号）`);
-        continue;
-      }
-      if (latest !== f.last.version) {
-        badDetails.push(`${f.path}（本轮之后又被改过）`);
-        continue;
-      }
-      const baseVersion = (f.first.version as number) - 1;
-      if (!versions.some((v) => Number(v.version) === baseVersion)) {
-        badDetails.push(`${f.path}（本轮开始前的版本已被清理，只保留最近 5 版）`);
+    for (const item of result.safe) {
+      if (item.baseVersion === null || item.lastVersion === null) {
+        badDetails.push(`${item.path}（版本信息不完整）`);
         continue;
       }
       try {
-        await restoreWorkspaceFile(threadId, f.path, baseVersion, f.last.version);
-        okPaths.push(f.path);
-        tfRolledBack.add(f.path);
+        await restoreWorkspaceFile(threadId, item.path, item.baseVersion, item.lastVersion);
+        okPaths.push(item.path);
+        tfRolledBack.add(item.path);
         // 回滚前可能还有一次行差请求在飞：作废它，别让旧结果把「已回滚 +0 −0」盖回去
-        tfSeq.set(f.path, (tfSeq.get(f.path) ?? 0) + 1);
-        tfDiffs[f.path] = { ...(tfDiffs[f.path] ?? { status: 'na' }), status: 'ok', diff: { added: 0, removed: 0, capped: false } };
+        tfSeq.set(item.path, (tfSeq.get(item.path) ?? 0) + 1);
+        tfDiffs[item.path] = {
+          ...(tfDiffs[item.path] ?? { status: 'na' }),
+          status: 'ok',
+          diff: { added: 0, removed: 0, capped: false }
+        };
       } catch (e) {
         // 后端 400 的原话在 response.data.msg（axios 的 message 只有「Request failed with status code 400」）
         const err = e as { message?: string; response?: { data?: { msg?: string } } } | null;
         const reason = err?.response?.data?.msg || err?.message || '';
-        badDetails.push(`${f.path}（${reason && reason.length <= 80 ? reason : '恢复请求失败'}）`);
+        badDetails.push(`${item.path}（${reason && reason.length <= 80 ? reason : '恢复请求失败'}）`);
       }
     }
     if (filePanel.state.threadId === threadId) {
@@ -1934,20 +2028,24 @@ function stepDur(s: { durMs?: number }): string {
 
 /** Q12-③ 中段折叠：步骤>5 首尾保留（首 1+尾 2），中段收「⋯ 另外 N 步」点击展开 */
 const PROC_KEEP = 5;
-const stepsAll = ref(prefs.toolsOpen);
+const stepsAll = ref(prefs.value.toolsOpen);
 watch(
   () => props.turn.id,
   () => {
-    stepsAll.value = prefs.toolsOpen;
+    stepsAll.value = prefs.value.toolsOpen;
   }
 );
 watch(
-  () => prefs.toolsOpen,
+  () => prefs.value.toolsOpen,
   (v) => {
     stepsAll.value = v;
     if (isTerminal.value) {
       folded.value = !v;
       userFolded = false;
+      if (foldTimer) {
+        clearTimeout(foldTimer);
+        foldTimer = null;
+      }
     }
   }
 );
@@ -1994,7 +2092,7 @@ const statText = computed(() => {
 /** 原型 fpeekrow：折叠态点失败行 → 展开并 flash 定位首个失败工具行 */
 function expandFail() {
   folded.value = false;
-  userFolded = true;
+  pinUserFold();
   nextTick(() => {
     const el = rootEl.value?.querySelector('.tool.st-err, .trow.st-err');
     el?.classList.add('flash');
@@ -2106,6 +2204,9 @@ const timeline = computed<TlItem[]>(() => {
 });
 
 
+/** Q9：过程区是否有真实内容——live 未完成也算（运行中要看进度），终态看时间线（含思考段） */
+const hasProcess = computed(() => live.value || timeline.value.length > 0);
+
 /* 题6 甲（2026-11-06）：思考段不再编号——序号只表示「第几段」，对用户无信息量，
    三个参照仓（ZCode/cline/assistant-ui）也都不编号。多段就是多行，按时间顺序排。 */
 function segLabel(seg: ThinkSeg): string {
@@ -2115,10 +2216,12 @@ function segLabel(seg: ThinkSeg): string {
     return '思考中断';
   }
   if (seg.done) {
-    // 批8-3 回修口径：优先纯思考段耗时；段无真值时退整轮口径
-    const ms =
-      seg.durMs > 0 ? seg.durMs : seg.startedAt > 0 ? Date.now() - seg.startedAt : t.durMs > 0 ? Math.min(t.durMs, Date.now() - t.startedAt) : 0;
-    const sec = Math.max(1, Math.round(ms / 1000));
+    // Q9（2026-12-15 拍板）：历史回放 durMs=0 没有真值，不再拿 startedAt/整轮耗时回填出假秒数；
+    // 只有本段真有耗时才显示「思考 持续了 N 秒」，否则只写「思考」
+    if (seg.durMs <= 0) {
+      return '思考';
+    }
+    const sec = Math.max(1, Math.round(seg.durMs / 1000));
     return `思考 持续了 ${sec} 秒`;
   }
   return '正在思考…';
@@ -2205,10 +2308,17 @@ function groupFailCount(gid: string): number {
  *  MsgFlow 只能展开中段折叠、查不到元素就静默返回。这里在展开步骤的同时把组也全打开，
  *  组身回到 DOM 后 MsgFlow 的 nextTick 重查才能命中。 */
 function expandAllSteps() {
+  pinUserFold();
+  folded.value = false;
   stepsAll.value = true;
   nextTick(() => {
     openGroups.value = new Set(groupSteps.value.keys());
   });
+}
+function expandMidfold() {
+  pinUserFold();
+  folded.value = false;
+  stepsAll.value = true;
 }
 function groupDurText(gid: string): string {
   const ms = (groupSteps.value.get(gid) ?? []).reduce((n, s) => n + (s.durMs || 0), 0);
@@ -2988,6 +3098,10 @@ html[data-palette='zcode'] .dcs-turn {
     color: var(--color-foreground, var(--dcs-text-regular));
     border-bottom-color: var(--color-border-hover, var(--dcs-border-color));
   }
+  &.tstat-empty {
+    cursor: default;
+    pointer-events: none;
+  }
 
   .ts-fold {
     margin-left: auto;
@@ -3312,31 +3426,16 @@ html[data-palette='zcode'] .dcs-turn {
     box-shadow: inset 0 0 0 1px #f19898;
   }
 }
-/* 过程区（原型 .proc L356-359）：左挂时间线圆点 + 末尾收尾线 */
+/* 过程区（原型 .proc L356-359）：左挂时间线圆点 + 末尾收尾线；瞬时开合，不做高度动画 */
 .proc-wrap {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.3s ease-in-out;
+  display: none;
 
   &.open {
-    grid-template-rows: 1fr;
+    display: block;
   }
-  /* 收起时裁掉溢出才能让 0fr 真正变 0；展开态还原可见，别把内部滚动/吸附一起废掉 */
   > .proc-clip {
     min-height: 0;
-    overflow: hidden;
-  }
-  &.open > .proc-clip {
     overflow: visible;
-  }
-  /* 动画这 300ms 内一律裁掉：展开/收起的中间态不能让明细压到答案上（动画结束还原 visible） */
-  &.animating > .proc-clip {
-    overflow: hidden;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .proc-wrap {
-    transition: none;
   }
 }
 /* Q6-B：过程区统计行（ZCode：已查阅 N 项，已执行 N 命令，已修改 N 文件） */
@@ -3454,12 +3553,6 @@ html[data-palette='zcode'] .dcs-turn {
       align-items: center;
       gap: 8px;
       flex: none;
-    }
-    .tk-more {
-      font-size: 11px;
-      color: var(--dcs-text-placeholder);
-      white-space: nowrap;
-      font-variant-numeric: tabular-nums;
     }
     .tk-c {
       font-size: 12px;
@@ -3885,11 +3978,20 @@ html[data-palette='zcode'] .dcs-turn {
   background: var(--el-bg-color);
   overflow: hidden;
 }
+.tfc-headbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 8px;
+}
 .tfc-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  width: auto;
   padding: 8px 12px;
   border: 0;
   background: transparent;
@@ -3905,6 +4007,26 @@ html[data-palette='zcode'] .dcs-turn {
     outline-offset: -2px;
   }
 }
+.tfc-review {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid var(--el-color-primary-light-5);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--el-color-primary-light-9);
+  color: var(--dcs-color-primary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--dcs-color-primary);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--el-color-primary-light-5);
+    outline-offset: 1px;
+  }
+}
 .tfc-ic {
   display: inline-flex;
   align-items: center;
@@ -3915,6 +4037,14 @@ html[data-palette='zcode'] .dcs-turn {
   border-radius: 8px;
   background: var(--el-fill-color-light);
   color: var(--dcs-text-secondary);
+
+  /* 图标接线板 Q6：标题前默认文稿图标（ZCode 同款，18px） */
+  img {
+    width: 18px;
+    height: 18px;
+    display: block;
+    object-fit: contain;
+  }
 }
 .tfc-title {
   min-width: 0;
@@ -3994,19 +4124,13 @@ html[data-palette='zcode'] .dcs-turn {
     background: var(--el-fill-color-lighter);
   }
 }
-.tfc-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+/* 图标接线板 Q6：字母方块 → 16px 文件类型图标（按后缀，不带字母） */
+.tfc-icon {
   flex: none;
-  min-width: 34px;
-  height: 20px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--el-fill-color-light);
-  color: var(--dcs-text-secondary);
-  font-size: 12px;
-  font-weight: 600;
+  width: 16px;
+  height: 16px;
+  display: block;
+  object-fit: contain;
 }
 .tfc-name {
   min-width: 0;
@@ -4176,6 +4300,14 @@ html[data-palette='zcode'] .dcs-turn {
   border-radius: 8px;
   background: var(--el-fill-color-light);
   color: var(--dcs-text-secondary);
+
+  /* 图标接线板 Q7：卡片左侧 44px 浅灰方块里按后缀显示文件类型图标（22px） */
+  img {
+    width: 22px;
+    height: 22px;
+    display: block;
+    object-fit: contain;
+  }
 }
 .fr-main {
   display: flex;
@@ -4745,7 +4877,7 @@ html[data-palette='zcode'] .dcs-turn {
 .foot:has(.costpop) {
   opacity: 1;
 }
-/* AU-24 触屏适配：无 hover 能力的设备（手机/平板）操作行常显——否则复制/重试/赞踩永不可达 */
+/* AU-24 触屏适配：无 hover 能力的设备（手机/平板）操作行常显——否则复制/再问一次/赞踩永不可达 */
 @media (hover: none) {
   .foot {
     opacity: 1;

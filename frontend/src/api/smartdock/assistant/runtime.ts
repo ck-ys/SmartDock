@@ -136,3 +136,166 @@ export function checkRuntime(): Promise<RuntimeVo> {
     custom: { silent: true }
   }).then((r: any) => r?.data as RuntimeVo);
 }
+
+/**
+ * Q17 设置页「环境与运行」沙箱参数与实时指标（固定后端契约）：
+ * - GET  /assistant/runtime/sandbox/config
+ * - POST /assistant/runtime/sandbox/config
+ * - GET  /assistant/runtime/sandbox/metrics
+ * 运维级接口：后端权限为准（平台超管 / Org 平台管理员可改；Solo / Shared owner 只读）。
+ */
+export interface SandboxConfigVo {
+  cpu: number;
+  memoryMiB: number;
+  diskWatchdogMiB: number;
+  /** 以下为后端 AssistantSandboxVo.ConfigVo 的其余只读字段（与 Java record 逐字一致，可缺省） */
+  diskSoftLimit?: boolean;
+  diskNote?: string;
+  appliesToNewSandboxesOnly?: boolean;
+  updatedBy?: number | null;
+  updatedAt?: string | number | null;
+}
+
+export interface SandboxMetricsVo {
+  cpuCount?: number;
+  cpuUsedPercentage?: number;
+  memoryTotalInMiB?: number;
+  memoryUsedInMiB?: number;
+  timestamp?: number | string;
+  diskUsedMiB?: number;
+  diskLimitMiB?: number;
+  diskSource?: string;
+  diskLimitNote?: string;
+  sandboxId?: string;
+  jobId?: string;
+  kind?: string;
+  id?: string;
+  /** 单台沙箱采样失败时的结构化人话原因 */
+  error?: string | null;
+}
+
+export interface SandboxMetricsEnvelope {
+  configured?: boolean;
+  available?: boolean;
+  items?: SandboxMetricsVo[];
+  sandboxes?: SandboxMetricsVo[];
+  sampledAt?: number | string | null;
+  /** 整体采样不可用 / 未配置沙箱服务时的结构化人话原因 */
+  error?: string | null;
+  data?: SandboxMetricsPayload;
+}
+
+export type SandboxMetricsPayload =
+  | SandboxMetricsVo
+  | SandboxMetricsVo[]
+  | SandboxMetricsEnvelope;
+
+export function getSandboxConfig(): Promise<SandboxConfigVo> {
+  return request({
+    url: '/assistant/runtime/sandbox/config',
+    method: 'get',
+    custom: { silent: true }
+  }).then((r: any) => (r?.data ?? r) as SandboxConfigVo);
+}
+
+export function saveSandboxConfig(data: SandboxConfigVo): Promise<SandboxConfigVo> {
+  return request({
+    url: '/assistant/runtime/sandbox/config',
+    method: 'post',
+    data,
+    custom: { silent: true }
+  }).then((r: any) => (r?.data ?? r) as SandboxConfigVo);
+}
+
+export function getSandboxMetrics(): Promise<SandboxMetricsPayload> {
+  return request({
+    url: '/assistant/runtime/sandbox/metrics',
+    method: 'get',
+    custom: { silent: true }
+  }).then((r: any) => (r?.data ?? r) as SandboxMetricsPayload);
+}
+
+/**
+ * 沙箱状态 / 非破坏性试跑（2026-12-17 三张板并行 · FE-SETTINGS 小样，契约 §1-A）。
+ * 字段与后端 AssistantSandboxVo 逐字一致；status 与 trial/recent 沿用
+ * smartdock:assistant:runtime + SandboxAccessResolver，member-status 走 smartdock:assistant:use。
+ */
+export type SandboxStatusState = 'NOT_CONFIGURED' | 'DISABLED' | 'IDLE' | 'RUNNING' | 'ABNORMAL';
+
+export type SandboxReasonCategory = 'NOT_CONFIGURED' | 'SWITCH_OFF' | 'CHECK_FAILED' | 'PROBE_FAILED' | 'NONE';
+
+export interface SandboxStatusVo {
+  state: SandboxStatusState;
+  stateText: string;
+  configured: boolean;
+  enabled: boolean;
+  ready: boolean;
+  lastCheckAt: number | null;
+  reasonCategory: SandboxReasonCategory;
+  reasonText: string;
+}
+
+export interface SandboxTrialRunVo {
+  trialId: string;
+  ok: boolean;
+  exitCode: number | null;
+  timedOut: boolean;
+  startedAt: number | null;
+  durationMs: number | null;
+  message: string;
+  error: string | null;
+  peakCpuPercent: number | null;
+  peakMemoryUsedInMiB: number | null;
+  diskUsedMiB: number | null;
+  diskLimitMiB: number | null;
+  route: string;
+  destroyed: boolean;
+}
+
+export type SandboxMemberState = 'NOT_READY' | 'READY' | 'ABNORMAL';
+
+/** 成员摘要的 reasonCategory 用 DISABLED（与 status 的 SWITCH_OFF 不同，逐字照契约 §1-A） */
+export type SandboxMemberReasonCategory = 'NOT_CONFIGURED' | 'DISABLED' | 'CHECK_FAILED' | 'PROBE_FAILED' | 'NONE';
+
+export interface SandboxMemberStatusVo {
+  state: SandboxMemberState;
+  canRunScripts: boolean;
+  reasonCategory: SandboxMemberReasonCategory;
+  title: string;
+  message: string;
+}
+
+export function getSandboxStatus(): Promise<SandboxStatusVo> {
+  return request({
+    url: '/assistant/runtime/sandbox/status',
+    method: 'get',
+    custom: { silent: true }
+  }).then((r: any) => (r?.data ?? r) as SandboxStatusVo);
+}
+
+export function runSandboxTrial(): Promise<SandboxTrialRunVo> {
+  return request({
+    url: '/assistant/runtime/sandbox/trial',
+    method: 'post',
+    data: {},
+    // 临时建沙箱 + 固定脚本约 5 秒 + 销毁；留足余量，失败由页面内联文案承接
+    timeout: 60000,
+    custom: { silent: true }
+  }).then((r: any) => (r?.data ?? r) as SandboxTrialRunVo);
+}
+
+export function getSandboxTrialRecent(): Promise<SandboxTrialRunVo[]> {
+  return request({
+    url: '/assistant/runtime/sandbox/trial/recent',
+    method: 'get',
+    custom: { silent: true }
+  }).then((r: any) => ((r?.data ?? r) as SandboxTrialRunVo[]) ?? []);
+}
+
+export function getSandboxMemberStatus(): Promise<SandboxMemberStatusVo> {
+  return request({
+    url: '/assistant/runtime/sandbox/member-status',
+    method: 'get',
+    custom: { silent: true }
+  }).then((r: any) => (r?.data ?? r) as SandboxMemberStatusVo);
+}

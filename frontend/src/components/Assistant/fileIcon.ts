@@ -137,6 +137,11 @@ export function fileIconUrl(filePath: string): string {
   return urlOf(resolveFileIconName(filePath));
 }
 
+/** 文件夹图标 URL（图标接线板 Q3 / Q5 / Q1补-1：ZCode 橙色文件夹；无扩展名路径一律回退文稿，故单独给入口） */
+export function folderIconUrl(): string {
+  return urlOf('folder');
+}
+
 /** 文件名（取路径末段，供行内展示） */
 export function fileLeafName(filePath: string): string {
   const normalized = (filePath || '').replace(/\\/g, '/');

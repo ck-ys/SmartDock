@@ -37,6 +37,8 @@ export interface AutomationRow {
   approverName?: string | null;
   /** 计费批 Q8=1：本周已用积分（预付层 + 钱包折算；只展示） */
   weeklyUsedCredits?: number;
+  /** Q4-1：计费模块是否开启；false=关闭时前端不展示已用/预算等估算数字（缺字段按开着算） */
+  billingEnabled?: boolean;
   canEdit: boolean;
   canToggle: boolean;
 }
@@ -78,7 +80,34 @@ export interface AutomationPayload {
   approverUserId?: number | string | null;
 }
 
+/** 平台转向 Q6-1：定时任务模板行（字段与后端 AutomationTemplateVo 逐字对齐） */
+export interface AutomationTemplateItem {
+  key: string;
+  title: string;
+  desc: string;
+  prompt: string;
+  /** DAILY / WEEKLY */
+  scheduleType: 'DAILY' | 'WEEKLY';
+  scheduleTime: string;
+  /** 1=周一 … 7=周日（仅 WEEKLY 用，空数组=不按周） */
+  weekdays: number[];
+  /** 依赖的业务模块 key（旧后端缺省，前端归一化为 []） */
+  requiredModules?: string[];
+  /** 依赖模块都开着=true；false=标灰并显示 disabledReason（旧后端缺省按可用） */
+  available?: boolean;
+  disabledReason?: string;
+}
+
 const BASE = '/assistant/automations';
+
+/** 定时任务模板列表（含模块可用性）；旧后端没有此端点时由页面回退静态目录，不弹全局错误通知 */
+export function listAutomationTemplates() {
+  return request<AutomationTemplateItem[]>({
+    url: `${BASE}/templates`,
+    method: 'get',
+    custom: { silent: true }
+  });
+}
 
 export function listAutomations(filter?: string) {
   return request({ url: BASE, method: 'get', params: filter && filter !== 'ALL' ? { filter } : {} });
@@ -137,6 +166,8 @@ export interface AutomationBudgetPreview {
   hasHistory: boolean;
   /** 人话结论（后端拼好，前端直接显示） */
   reasonText: string;
+  /** Q4-1：计费模块是否开启；false=关闭时不估算自动化预算（缺字段按开着算） */
+  billingEnabled?: boolean;
 }
 
 export function previewAutomationBudget(id: number | string) {

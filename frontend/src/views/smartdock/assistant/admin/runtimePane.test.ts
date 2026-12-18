@@ -66,11 +66,20 @@ describe('paneMode 路线判定', () => {
 /** 三句页面固定文案：sandbox 照施工计划 3.3 改写；本地沿用今天页面上的原句 */
 describe('三句话案（sandbox 照 3.3 改写 / 本地沿用今天原句）', () => {
   it('页头说明：sandbox 全绿句 / 缺件句（<n> 填后端下发的 count）/ 本地原句', () => {
-    expect(paneHeadNote('sandbox')).toBe('助手跑脚本时，每一趟起一个用完就删的小房间：非 root、只挂本会话的文件、限时限内存（断网与只读根由部署的沙箱服务决定，见下面加固清单）。');
+    expect(paneHeadNote('sandbox')).toBe('助手跑脚本时，每一趟起一个用完就删的小房间（默认 OpenSandbox 路线）：非 root、权限清零、内存与进程数有上限；当前不具备断网与只读根。各路线差异见 docs/sandbox.md。');
     expect(paneHeadNote('sandbox', 2)).toBe('跑脚本没问题；但有 2 样东西缺，遇到要用它们的任务会失败。');
     expect(paneHeadNote('sandbox', 0)).toBe(paneHeadNote('sandbox'));
-    expect(paneHeadNote('legacy')).toBe('跑脚本关在一个隔离的小房间里：不联网、非 root、只挂本会话的文件、限时限内存。默认关，只有超级管理员能开');
+    expect(paneHeadNote('legacy')).toBe('跑脚本关在本地 Docker 小房间：断网、根目录只读、非 root、只挂本会话的文件、限时、限内存与进程数。默认关，只有超级管理员能开（各路线差异见 docs/sandbox.md）。');
     expect(paneHeadNote('legacy', 3)).toBe(paneHeadNote('legacy'));
+    // 沙箱/HITL 对外安全口径（2026-12-16 首批止血）：两路线按实际能力写清，不互相冒充
+    expect(paneHeadNote('sandbox')).toContain('默认 OpenSandbox 路线');
+    expect(paneHeadNote('sandbox')).toContain('当前不具备断网与只读根');
+    expect(paneHeadNote('sandbox')).toContain('docs/sandbox.md');
+    expect(paneHeadNote('legacy')).toContain('本地 Docker');
+    expect(paneHeadNote('legacy')).toContain('断网');
+    expect(paneHeadNote('legacy')).toContain('根目录只读');
+    expect(paneHeadNote('legacy')).toContain('进程数');
+    expect(paneHeadNote('legacy')).toContain('docs/sandbox.md');
   });
 
   it('开关说明', () => {

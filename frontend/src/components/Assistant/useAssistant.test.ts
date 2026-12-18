@@ -13,6 +13,15 @@ let stopCalls = 0;
 let lastInput: { resume?: Array<{ interruptId: string; status: string }>; forwardedProps?: Record<string, unknown> } | null = null;
 /** G1（2026-12-01 查漏板）：停止请求上行的 [threadId, runId]——验「只停对得上的那一轮」 */
 const stopRunCalls: Array<[string, string | undefined]> = vi.hoisted(() => []);
+/** Q7 D3 回执签发次数：用于验证 30 分钟缓存复用，不强制每轮换票 */
+const ticketIssue = vi.hoisted(() => ({ calls: 0 }));
+vi.mock('@/api/smartdock/ai', () => ({
+  issueAssistantFullAccessTicket: async () => {
+    ticketIssue.calls += 1;
+    return { code: 200, data: { ticket: 'tk-test', expiresAt: Date.now() + 1_800_000, ttlSeconds: 1800 } };
+  }
+}));
+vi.mock('@/utils/auth', () => ({ getToken: () => 'test-token' }));
 vi.mock('@/api/smartdock/assistant/aguiClient', () => ({
   createAguiClient: (_opts: unknown) => ({
     startTurn: (_input: unknown, handlers: AguiHandlers) => {
@@ -34,7 +43,7 @@ vi.mock('@/api/smartdock/assistant/aguiClient', () => ({
 // （node 环境无 window，文件级导入失败=存量假红）——mock 掉恢复本文件可运行
 // 稳流① Q8①：追问拉取可控应答器（聚焦补拉用例）
 let todoResponder: (() => unknown) | null = null;
-let followupResponder: (() => unknown) | null = null;
+let followupResponder: ((threadId?: string) => unknown) | null = null;
 /** G6 多审回修：RAW 错误对账用的计划状态应答器 */
 let planStateResponder: (() => unknown) | null = null;
 /** 第四档收尾卡的撤回：记下撤回请求打到哪个账本行 */
@@ -42,7 +51,7 @@ const revokeCalls: string[] = vi.hoisted(() => []);
 vi.mock('@/api/smartdock/assistant', () => ({
   getPendingHitl: async () => ({ data: [] as unknown[] }),
   getConversationTodo: async () => (todoResponder ? todoResponder() : { code: 200, msg: 'ok', data: [] }),
-  getFollowups: async () => (followupResponder ? followupResponder() : { code: 200, msg: 'ok', data: {} }),
+  getFollowups: async (threadId?: string) => (followupResponder ? followupResponder(threadId) : { code: 200, msg: 'ok', data: {} }),
   getAssistantPlanState: async () =>
     planStateResponder ? planStateResponder() : { code: 200, msg: 'ok', data: { status: 'none' } },
   stopAssistantRun: async (threadId: string, runId?: string) => {
@@ -55,6 +64,7 @@ vi.mock('@/api/smartdock/assistant', () => ({
 }));
 
 import { useAssistant } from './useAssistant';
+import { clearFullAccessTicket } from './fullAccessTicket';
 import { filePanel } from './filePanel';
 import { autoDoneView } from './autoDoneCard';
 
@@ -79,6 +89,8 @@ function manualTicker() {
 }
 
 function setup() {
+  liveHandlers = null;
+  lastInput = null;
   const t = manualTicker();
   const toasts: string[] = [];
   let draft = '';
@@ -93,6 +105,10 @@ function setup() {
   return { a, toasts, drain: t.drain, setDraft: (s: string) => (draft = s) };
 }
 
+async function waitStart() {
+  await vi.waitFor(() => expect(liveHandlers).toBeTruthy());
+}
+
 function finishTurn() {
   resolveDone?.('finished');
 }
@@ -105,7 +121,7 @@ function stopTurn() {
 /** 批W2：非 act_ 的 ASK 工具帧（真实 metadata 形态，reason=tool_call）——自主权
  *  机器只对这类工具生效（act_* 写操作 SPEC §3.1' 一律强制确认，见下方专项用例）。
  *  写文件拍板板 Q7-1 的用例（文件末尾）也用它造 write_file / edit_file / list_files 的卡 */
-function interruptAskTool(toolName: string, callId: string) {
+function interruptAskTool(toolName: string, callId: string, effectiveAutoLevel = 'full') {
   liveHandlers!.onFinished?.({
     type: 'interrupt',
     interrupts: [
@@ -114,7 +130,7 @@ function interruptAskTool(toolName: string, callId: string) {
         toolCallId: callId,
         reason: 'tool_call',
         message: '确认执行',
-        metadata: { toolName, toolInput: {} }
+        metadata: { toolName, toolInput: {}, effectiveAutoLevel }
       }
     ]
   });
@@ -129,6 +145,8 @@ beforeEach(() => {
   resolveDone = null;
   stopCalls = 0;
   stopRunCalls.length = 0;
+  ticketIssue.calls = 0;
+  clearFullAccessTicket();
   vi.clearAllTimers();
 });
 
@@ -1085,7 +1103,7 @@ describe('运行模式（Q3-1 四项照 ZCode：ask/self/plan/full）', () => {
     a.state.gateDone = true;
     a.state.autoLevel = 'full';
     a.send('确认导出这份报表');
-    await Promise.resolve();
+    await waitStart();
     interruptAskTool('confirm_export', 'call_00_abc');
     finishTurn();
     // runTurn 尾部检测 autoOk → 自动 resolveHitl(true)：sending 回升（resume 轮启动）
@@ -1095,6 +1113,41 @@ describe('运行模式（Q3-1 四项照 ZCode：ask/self/plan/full）', () => {
     liveHandlers!.onFinished?.(undefined);
     finishTurn();
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
+  });
+
+  it('完全访问回执 30 分钟缓存复用：连续两轮发送只申请一次，不每轮强制换票', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.state.autoLevel = 'full';
+    a.send('第一轮');
+    await waitStart();
+    expect(lastInput?.forwardedProps?.fullAccessTicket).toBe('tk-test');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    a.send('第二轮');
+    await waitStart();
+    expect(lastInput?.forwardedProps?.fullAccessTicket).toBe('tk-test');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(ticketIssue.calls).toBe(1);
+  });
+
+  it('完全访问确认补跑复用同一回执：主发送与 resume 合计只申请一次', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.state.autoLevel = 'full';
+    a.send('确认导出这份报表');
+    await waitStart();
+    interruptAskTool('confirm_export', 'call_00_tkt');
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.turns[a.state.turns.length - 1].question).toContain('（确认执行）'));
+    await vi.waitFor(() => expect(lastInput?.resume).toEqual([{ interruptId: 'th-1:call_00_tkt', status: 'resolved', payload: { approved: true } }]));
+    expect(lastInput?.forwardedProps?.fullAccessTicket).toBe('tk-test');
+    expect(ticketIssue.calls).toBe(1);
+    liveHandlers!.onFinished?.(undefined);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    expect(ticketIssue.calls).toBe(1);
   });
 
   it('自主：同类确认过一次后，下一次 interrupt 自动放行（toolName=稳定同类键，批W2）', async () => {
@@ -1157,7 +1210,7 @@ describe('运行模式（Q3-1 四项照 ZCode：ask/self/plan/full）', () => {
     a.state.gateDone = true;
     a.state.autoLevel = 'full';
     a.send('帮我通过这条提交');
-    await Promise.resolve();
+    await waitStart();
     // metadata 形态（真实帧）：toolName=act_audit
     interruptAskTool('act_audit', 'call_00_aud');
     finishTurn();
@@ -1173,18 +1226,35 @@ describe('运行模式（Q3-1 四项照 ZCode：ask/self/plan/full）', () => {
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
   });
 
-  it('题9 案1：旧形态帧（reason=act_remind，无 metadata）在 auto 档同样直接放行', async () => {
+  it('题9 案1：旧形态帧缺后端生效档位：完全访问档不自动确认（fail-closed 等用户点）', async () => {
     const { a } = setup();
     a.state.gateDone = true;
     a.state.autoLevel = 'full';
     a.send('催一下 022 班');
-    await Promise.resolve();
+    await waitStart();
     interruptRemind();
     finishTurn();
-    await vi.waitFor(() => expect(lastInput?.resume?.length).toBe(1));
-    liveHandlers!.onFinished?.(undefined);
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(a.cur()!.phase).toBe('waiting');
+    expect(a.cur()!.hitl?.cardState).toBe('pending');
+    expect(lastInput?.resume).toBeUndefined();
+  });
+
+  it('后端降级为 ask：即使本地缓存回执还在，也不替用户自动确认', async () => {
+    const { a, toasts } = setup();
+    a.state.gateDone = true;
+    a.state.autoLevel = 'full';
+    a.send('确认导出这份报表');
+    await waitStart();
+    interruptAskTool('confirm_export', 'call_00_down', 'ask');
     finishTurn();
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(a.cur()!.phase).toBe('waiting');
+    expect(a.cur()!.hitl?.cardState).toBe('pending');
+    expect(lastInput?.resume).toBeUndefined();
+    expect(toasts.some((t) => t.includes('完全访问'))).toBe(false);
   });
 
   it('题9 案1：act_create_mission（表单卡）在 auto 档同样直接放行', async () => {
@@ -1192,7 +1262,7 @@ describe('运行模式（Q3-1 四项照 ZCode：ask/self/plan/full）', () => {
     a.state.gateDone = true;
     a.state.autoLevel = 'full';
     a.send('帮我建个任务');
-    await Promise.resolve();
+    await waitStart();
     interruptAskTool('act_create_mission', 'call_00_cre');
     finishTurn();
     await vi.waitFor(() =>
@@ -1298,7 +1368,9 @@ describe('运行模式刷新后不回退（Q3-1，2026-12-10：四项照 ZCode�
 describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q7-1，2026-12-04）', () => {
   /** 走完一张挂着的卡：同意 → resume 轮 → 收尾。用例之间不留下挂着的卡 */
   async function drain(a: ReturnType<typeof useAssistant>) {
+    liveHandlers = null;
     void a.resolveHitl(true);
+    await waitStart();
     liveHandlers!.onFinished?.(undefined);
     finishTurn();
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
@@ -1310,7 +1382,7 @@ describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q
       a.state.gateDone = true;
       a.state.autoLevel = 'full';
       a.send('把对比写成文件');
-      await Promise.resolve();
+      await waitStart();
       interruptAskTool(tool, `call_00_${tool}`);
       finishTurn();
       await vi.waitFor(() => expect(a.state.sending).toBe(false));
@@ -1329,7 +1401,7 @@ describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q
     a.state.gateDone = true;
     a.state.autoLevel = 'full';
     a.send('确认导出这份报表');
-    await Promise.resolve();
+    await waitStart();
     interruptAskTool('confirm_export', 'call_00_ctl');
     finishTurn();
     await vi.waitFor(() => expect(lastInput?.resume).toEqual([{ interruptId: 'th-1:call_00_ctl', status: 'resolved', payload: { approved: true } }]));
@@ -1343,8 +1415,8 @@ describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q
     a.state.gateDone = true;
     a.state.autoLevel = 'full';
     a.send('把对比写成文件');
-    await Promise.resolve();
-    liveHandlers!.onFinished?.({ type: 'interrupt', interrupts: [{ id: 'th-1:call_00_nn', toolCallId: 'call_00_nn', message: '确认执行' }] });
+    await waitStart();
+    liveHandlers!.onFinished?.({ type: 'interrupt', interrupts: [{ id: 'th-1:call_00_nn', toolCallId: 'call_00_nn', message: '确认执行', metadata: { effectiveAutoLevel: 'full' } }] });
     finishTurn();
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
     await new Promise((r) => setTimeout(r, 30));
@@ -1359,8 +1431,8 @@ describe('写文件永远弹卡：auto 档也不替你点（写文件拍板板 Q
     a.state.gateDone = true;
     a.state.autoLevel = 'full';
     a.send('把对比写成文件');
-    await Promise.resolve();
-    liveHandlers!.onFinished?.({ type: 'interrupt', interrupts: [{ id: 'th-1:call_00_rn', toolCallId: 'call_00_rn', reason: 'write_file', message: '确认执行' }] });
+    await waitStart();
+    liveHandlers!.onFinished?.({ type: 'interrupt', interrupts: [{ id: 'th-1:call_00_rn', toolCallId: 'call_00_rn', reason: 'write_file', message: '确认执行', metadata: { effectiveAutoLevel: 'full' } }] });
     finishTurn();
     await vi.waitFor(() => expect(a.state.sending).toBe(false));
     await new Promise((r) => setTimeout(r, 30));
@@ -1474,9 +1546,13 @@ describe('追问拉取（稳流① Q8①：90s 窗口 + 聚焦/回页补拉）',
     try {
       const { a } = setup();
       a.state.gateDone = true;
+      // 本用例专属 threadId：同文件更早的回合可能还挂着真实 3.5s 追问定时器，
+      // 它们打过来时 threadId 仍是 th-1；按 threadId 过滤，避免旧定时器污染 calls
+      a.state.threadId = 'th-focus-window-123456';
       // 场景=侧车已写完（库里已有数据），轮询 3.5s 间隔还没到点——用户回页面立刻可见
       let calls = 0;
-      followupResponder = () => {
+      followupResponder = (threadId) => {
+        if (threadId !== 'th-focus-window-123456') return { code: 200, msg: 'ok', data: {} };
         calls += 1;
         return { code: 200, msg: 'ok', data: { followups: ['查未交名单汇总', '怎么催信息部', '对比上周进度'] } };
       };

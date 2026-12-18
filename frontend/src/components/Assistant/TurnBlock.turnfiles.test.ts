@@ -38,8 +38,17 @@ vi.mock('@/api/smartdock/assistant', () => ({
   removeAssistantFavorite: vi.fn()
 }));
 vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ userId: 'u-test' }) }));
-vi.mock('./mcpCatalog', () => ({ ensureMcpCatalog: vi.fn(), mcpServerOf: () => '' }));
-vi.mock('./favStore', () => ({ useFavs: () => ({ has: () => false, add: () => false, remove: () => false }) }));
+// 回合块自 Q2/Q7 起订阅作用域变化（initFavsScope / reloadFavs / resetMcpCatalog 是作用域接线，不是这里测的行为）：给空实现，断言范围不变
+vi.mock('./mcpCatalog', () => ({
+  ensureMcpCatalog: vi.fn(),
+  resetMcpCatalog: vi.fn(),
+  mcpServerOf: () => ''
+}));
+vi.mock('./favStore', () => ({
+  initFavsScope: vi.fn(),
+  reloadFavs: vi.fn(),
+  useFavs: () => ({ has: () => false, add: () => false, remove: () => false })
+}));
 
 import { ElMessageBox } from 'element-plus';
 import { getWorkspaceFileContent, listWorkspaceFileVersions, restoreWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
@@ -190,6 +199,12 @@ describe('TurnBlock 本轮改动摘要条：接线行为', () => {
     expect(text(button)).toContain('1 个文件');
 
     button.click();
+    await flush(16);
+    // Q4 预检弹窗（三张板并行）：先只读预检，再点确认才写入
+    const confirm = document.querySelector('.rpd-confirm') as HTMLButtonElement;
+    expect(confirm).toBeTruthy();
+    expect(confirm.disabled).toBe(false);
+    confirm.click();
     await flush(16);
     expect(restoreMock).toHaveBeenCalledWith('t-cas', 'notes/weekly-report.md', 1, 3);
     expect(root.querySelector('.tfc-rollback')).toBeNull();

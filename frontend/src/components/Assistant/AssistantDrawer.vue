@@ -81,10 +81,10 @@
                 v-for="c in g.items"
                 :key="c.id"
                 class="fp-item"
-                :class="{ on: c.threadId === state.threadId, pin: pins.includes(String(c.id)) }"
+                :class="{ on: state.opening ? fpOpeningThread === c.threadId : c.threadId === state.threadId, pin: pins.includes(String(c.id)) }"
                 @click="onFpOpen(c)"
               >
-                <span v-if="fpRowStatus(c) === 'error'" class="sdot sdot-err" title="最近一轮出错，可点重试" />
+                <span v-if="fpRowStatus(c) === 'error'" class="sdot sdot-err" title="最近一轮出错，可点再问一次" />
                 <span v-else-if="fpActive(c)" class="sdot" title="最近活跃" />
                 <div class="fp-mid">
                   <div class="fp-t">
@@ -129,7 +129,7 @@
                 v-for="c in fpOlder.items"
                 :key="c.id"
                 class="fp-item"
-                :class="{ on: c.threadId === state.threadId, pin: pins.includes(String(c.id)) }"
+                :class="{ on: state.opening ? fpOpeningThread === c.threadId : c.threadId === state.threadId, pin: pins.includes(String(c.id)) }"
                 @click="onFpOpen(c)"
               >
                 <div class="fp-mid">
@@ -338,8 +338,8 @@
         </div>
         <h4>三步上手</h4>
         <ol class="help-steps">
-          <li>第一次打开先过「三条承诺」——只查权限内的数据、动真数据先确认、答不了明说</li>
-          <li>用大白话问（例：「我有哪些待办？」），它会自己查库，催办等写操作先弹确认卡</li>
+          <li>第一次打开先过「三条承诺」——只查权限内的数据、按运行模式档位确认、答不了明说</li>
+          <li>用大白话问（例：「我有哪些待办？」），它会自己查库；默认「先问」档弹确认卡，其它档按运行模式档位放行</li>
           <li>顺着每条回答底部的建议点下去，或照下面的词典自己打一句</li>
         </ol>
         <h4>照着打就行</h4>
@@ -395,7 +395,7 @@
  * 绑草稿/toast、页面感知头部、身份徽标、使用说明弹层、全屏形态。
  * Esc 优先级=帮助弹层&gt;须知门&gt;停止&gt;收起（原型分层语义）。
  */
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { useRoute, useRouter } from 'vue-router';
 import {
   getAssistantStatus,
@@ -419,10 +419,25 @@ import type { AssistantBindings, AssistantTurn } from './useAssistant';
 import { roleOf, roleLabelOf, pageNameOf, taskCtxOf, suggestionsFor } from './assistantCtx';
 import { useHelpModal } from './helpModal';
 import { pushToast } from './toastStore';
+import { createInterruptGuard } from './assistantAbort';
+import { OPENING_BLOCKED_MSG, createOpeningGuard, shouldBlockSendForOpening } from './assistantOpening';
+import { resolveEscAction } from './assistantEsc';
 import { useEarlierMessages, type HistoryRow } from './useEarlierMessages';
 import { displayTitle, renameSeed, shouldRename } from '@/utils/assistantTitle';
 import { assistantName } from './nameState';
 import { convPins, initConvPins, toggleConvPin } from './conversationPins';
+import { ensureAssistantScope, identityFromUser } from './assistantScope';
+import { initFavsScope } from './favStore';
+import { resetSkillCatalog } from './skillState';
+import { resetMcpCatalog } from './mcpCatalog';
+import {
+  currentScopeEpoch,
+  getActiveScope,
+  isScopeEpochCurrent,
+  registerInflight,
+  scopedAssistantKey,
+  subscribeScopeChange
+} from '@/utils/scopeContext';
 import MsgFlow from './MsgFlow.vue';
 import HitlDock from './HitlDock.vue';
 import PlanTip from './PlanTip.vue';
@@ -463,9 +478,15 @@ const full = ref(false);
 const taskMenuOpen = ref(false);
 
 const userStore = useUserStore();
-// E-10（2026-11-06）：置顶键按登录用户分开（换账号不串别人会话）
-initConvPins(userStore.userId);
-const prefs = getAgentPrefs(userStore.userId);
+const scopeTick = ref(0);
+const identity = computed(() => {
+  scopeTick.value;
+  return identityFromUser(userStore);
+});
+ensureAssistantScope(identity.value);
+// 作用域集成（Q2/Q3/Q7）：置顶/偏好按 tenantId:userId:scope 分格
+initConvPins(identity.value, getActiveScope());
+const prefs = computed(() => getAgentPrefs(identity.value, getActiveScope()));
 const route = useRoute();
 const router = useRouter();
 
@@ -629,6 +650,8 @@ const arcArmed = ref(false);
 const arcOpen = ref(false);
 const renamingId = ref<number | string | null>(null);
 const renameVal = ref('');
+/** B2：打开会话加载中乐观高亮的行（commit/fail 后清掉，回落到 state.threadId） */
+const fpOpeningThread = ref('');
 
 function openSessMenu(c: FpConv) {
   // 自查回修：临时行不可操作（假 ID 打真 API 弹假错误 + 僵尸置顶）
@@ -800,13 +823,25 @@ function ensureCurRow(list: FpConv[]): FpConv[] {
 }
 /** 真实会话数（不含临时行）：加载更多计数/可见性用它，防 +1 挤掉第 51 条 */
 const fpRealCount = computed(() => fpConvs.value.filter((c) => c.id !== 'tmp').length);
+let fpSeq = 0;
+let fpMoreSeq = 0;
 async function loadFpConvs(silent = false) {
+  const seq = ++fpSeq;
+  const epoch = currentScopeEpoch();
+  let cancelled = false;
+  const unregister = registerInflight(getActiveScope(), {
+    cancel: () => {
+      cancelled = true;
+    }
+  });
+  const stale = () => cancelled || seq !== fpSeq || !isScopeEpochCurrent(epoch);
   try {
     // DP-1 拉 ALL：活跃+归档一次到位（归档折叠条需要 ARCHIVED 行）
     const convs = (await listConversations({ pageNum: 1, pageSize: 50, status: 'ALL' })) as unknown as {
       rows?: FpConv[];
       total?: number;
     };
+    if (stale()) return;
     const head = ensureCurRow(convs?.rows ?? []);
     // F5/重进：持久化的 threadId 已是真实会话时，草稿态随真实行到达结束
     if (state.draftMode && (convs?.rows ?? []).some((c) => c.threadId === state.threadId)) {
@@ -827,15 +862,27 @@ async function loadFpConvs(silent = false) {
     }
   } catch {
     /* 列表拉不到不阻塞对话 */
+  } finally {
+    unregister();
   }
 }
 async function loadMoreFpConvs() {
   fpPageNum.value += 1;
+  const seq = ++fpMoreSeq;
+  const epoch = currentScopeEpoch();
+  let cancelled = false;
+  const unregister = registerInflight(getActiveScope(), {
+    cancel: () => {
+      cancelled = true;
+    }
+  });
+  const stale = () => cancelled || seq !== fpMoreSeq || !isScopeEpochCurrent(epoch);
   try {
     const convs = (await listConversations({ pageNum: fpPageNum.value, pageSize: 50, status: 'ALL' })) as unknown as {
       rows?: FpConv[];
       total?: number;
     };
+    if (stale()) return;
     const incoming = convs?.rows ?? [];
     // 自查回修(glm53 P2)：真实行到达时先剥掉同 threadId 的临时行，防同一会话双行
     const realThreads = new Set(incoming.map((c) => c.threadId));
@@ -849,33 +896,35 @@ async function loadMoreFpConvs() {
       fpTotal.value = convs.total;
     }
   } catch {
-    fpPageNum.value -= 1;
+    if (!stale()) fpPageNum.value -= 1;
+  } finally {
+    unregister();
   }
 }
-function onFpNewSession() {
-  if (state.sending) {
-    stop(true);
+/** B1/B2 统一的新会话入口：生成中先确认，确认后停一次并清 opening（不二次 stop） */
+async function guardedNewSession() {
+  if (!(await interruptGuard.proceed('new'))) {
+    return;
   }
-  newSession();
+  openingGuard.cancel();
+  newSession({ skipStop: true });
   resetEarlierState();
 }
-/** 连点序号守卫（k3 P2-2 回修，会话页批H openSeq 同款）：连点两个会话时
- *  双 listMessages 并发在途，晚 resolve 的旧会话不得覆盖先选中的新会话 */
-let fpOpenSeq = 0;
+function onFpNewSession() {
+  void guardedNewSession();
+}
 
 /* G11（2026-12-01 查漏板）：「加载更早的消息」的游标与守卫在 useEarlierMessages
  * （2026-12-03 合一：抽屉与全屏工作台原先各一份逐字相同的 82 行，回修要改两遍）。本文件只留宿主接线，
  * 见下方 getAssistant 解构之后。 */
 
-/** 新会话入口（Composer「新会话」命令）：先清状态再走单例 newSession */
+/** 新会话入口（Composer「新会话」命令） */
 function startNewSession() {
-  newSession();
-  resetEarlierState();
+  void guardedNewSession();
 }
 
 async function onFpOpen(c: { id: number | string; threadId: string; status?: string; running?: boolean }) {
-  // 自查回修：临时行=当前会话本身，点它无需加载（'tmp' 打 messages 接口必失败，
-  // 且下方 stop(true) 会白掐一次在途生成）
+  // 自查回修：临时行=当前会话本身，点它无需加载（'tmp' 打 messages 接口必失败）
   if (c.id === 'tmp') {
     return;
   }
@@ -884,10 +933,12 @@ async function onFpOpen(c: { id: number | string; threadId: string; status?: str
   if (state.sending && state.threadId === c.threadId) {
     return;
   }
-  if (state.sending) {
-    stop(true);
+  // B1：生成中切到别的会话先确认；取消则不改选中、不停流
+  if (!(await interruptGuard.proceed('switch', c.threadId))) {
+    return;
   }
-  const mySeq = ++fpOpenSeq;
+  // B2：确认之后才进入 opening；代数同时防连点旧响应覆盖新会话
+  const mySeq = openingGuard.begin(c.threadId, c.threadId);
   // 单例归档闸（AU-36）：归档行可点开回放，但发送被拦。注意 rebuildFromHistory 开头
   // resetForNewSession 会清位——必须在 rebuild 之后再置，否则闸永远失效（E2E 实锤）
   const archived = c.status === 'ARCHIVED';
@@ -898,7 +949,7 @@ async function onFpOpen(c: { id: number | string; threadId: string; status?: str
       listMessages(c.id, { limit: 100, tail: true }),
       listConversationIssues(c.id).catch(() => null)
     ] as const);
-    if (mySeq !== fpOpenSeq) {
+    if (openingGuard.seq !== mySeq) {
       return;
     }
     const list = (msgs as unknown as { data?: HistoryRow[] })?.data ?? [];
@@ -906,6 +957,8 @@ async function onFpOpen(c: { id: number | string; threadId: string; status?: str
     // 空会话也走 applyHistory：保 threadId（AU-16）且把「更早」游标复位
     applyHistory(list, c.threadId, issues, c.id);
     state.curConvArchived = archived;
+    // B2：历史落到单例后再撤 opening，之后发送才放行
+    openingGuard.commit(mySeq);
     // ZCode 对齐 Q2（批B）：恢复该会话的任务清单（StatPanel TODO 分区）
     loadTodo(c.threadId);
     // 业务批4 Q4：远端在途轮恢复——run 表 RUNNING 时尾部挂「生成中」占位（复用流式
@@ -914,7 +967,9 @@ async function onFpOpen(c: { id: number | string; threadId: string; status?: str
       watchRemoteRun(c);
     }
   } catch {
-    pushToast('会话加载失败，稍后再试', 'err');
+    if (openingGuard.fail(mySeq)) {
+      pushToast('会话加载失败，稍后再试', 'err');
+    }
   }
 }
 
@@ -922,7 +977,7 @@ async function onFpOpen(c: { id: number | string; threadId: string; status?: str
  * 业务批4 Q4：在途轮恢复轮询。占位=尾部 user 回合置 thinking 态（无文字）——
  * MsgFlow 渲染与真生成一致（转圈视觉；不真流式，数据仍由重放收敛）。
  * 收尾守卫三连：m3 P1-5=本地在飞不重建（擦在飞回合）；dspro P1=每个 await 之后
- * 复核代数（fpOpenSeq）+会话指针+占位回合仍是尾巴（切会话/发新问题后旧 tick 不得覆盖）。
+ * 复核代数（openingGuard.seq）+会话指针+占位回合仍是尾巴（切会话/发新问题后旧 tick 不得覆盖）。
  * 连 60 次（约 3 分钟）防真悬挂时无限轮询，超限把占位落回 done 给出路——后端
  * closeStuck job 每分钟扫描、15 分钟阈值兜底迁移，窗口内切走再切回即恢复。
  */
@@ -943,7 +998,7 @@ function watchRemoteRun(c: { id: number | string; threadId: string; status?: str
   // 题5 续看：尾回合换新空占位并挂真流（重放从零重建，含已分段落库的部分正文场景）；
   // 未命中/失败静默走下方 3s 轮询兜底，终态后重放一次把生成结果接上
   const placeholder = resumeStreamingPlaceholder();
-  const mySeq = fpOpenSeq;
+  const mySeq = openingGuard.seq;
   let ticks = 0;
   // step5 FE-5：慢网在途守卫——上一轮请求未 resolve 时本轮直接跳过（防重复并发+重复写
   // 侧栏 running；await 后已有身份/代数守卫，此处只堵重入）
@@ -1000,7 +1055,7 @@ function watchRemoteRun(c: { id: number | string; threadId: string; status?: str
         if (
           !placeholder ||
           state.turns[state.turns.length - 1] !== placeholder ||
-          mySeq !== fpOpenSeq ||
+          mySeq !== openingGuard.seq ||
           state.threadId !== c.threadId ||
           placeholder.phase !== 'thinking'
         ) {
@@ -1011,7 +1066,7 @@ function watchRemoteRun(c: { id: number | string; threadId: string; status?: str
           listConversationIssues(c.id).catch(() => null)
         ] as const);
         // await 之后环境可能又变，二次复核后才允许重建
-        if (mySeq !== fpOpenSeq || state.threadId !== c.threadId || state.turns[state.turns.length - 1] !== placeholder) {
+        if (mySeq !== openingGuard.seq || state.threadId !== c.threadId || state.turns[state.turns.length - 1] !== placeholder) {
           return;
         }
         const list = (msgs as unknown as { data?: HistoryRow[] })?.data ?? [];
@@ -1036,9 +1091,10 @@ function watchRemoteRun(c: { id: number | string; threadId: string; status?: str
 const snapItems = ref<SnapItem[]>([]);
 // E-10（2026-11-06）：「上次使用时间」按用户分键，且读取包 try（隐私模式 getItem 会抛）
 async function loadSnap() {
+  const epoch = currentScopeEpoch();
   let lastRaw: string | null = null;
   try {
-    lastRaw = localStorage.getItem(lastUseKey(userStore.userId));
+    lastRaw = localStorage.getItem(lastUseKey(identity.value, getActiveScope()));
   } catch {
     lastRaw = null;
   }
@@ -1047,6 +1103,7 @@ async function loadSnap() {
   // 平台转向：任务模块关着时不发 /mission/stats/overview（否则 403 MODULE_DISABLED 覆盖当前页）
   const moduleStore = useModuleStore();
   await moduleStore.fetch();
+  if (!isScopeEpochCurrent(epoch)) return;
   if (!moduleStore.loaded || !moduleStore.isEnabled('mission')) {
     snapItems.value = [];
     return;
@@ -1054,6 +1111,7 @@ async function loadSnap() {
   try {
     // 批5 契约迁移: 旧 todo 摘要退役, 改用微核心双视角统计
     const s = await statsOverview().catch(() => null);
+    if (!isScopeEpochCurrent(epoch)) return;
     const si = (s as any)?.student ?? {};
     const ss = {
       fillCount: si.todo ?? 0,
@@ -1113,6 +1171,31 @@ const { earlierBusy, hasEarlier, applyHistory, resetEarlierState, loadEarlier } 
   rebuildFromHistory,
   earliestHistoryId,
   prependEarlierHistory
+});
+/** B1（2026-12-16）：生成中切会话/新建先弹确认，确认后 stop 一次并给「已中断」回执 */
+const interruptGuard = createInterruptGuard({
+  getSending: () => state.sending,
+  getThreadId: () => state.threadId,
+  confirm: (opts) =>
+    ElMessageBox.confirm(opts.message, opts.title, {
+      confirmButtonText: opts.confirmButtonText,
+      cancelButtonText: opts.cancelButtonText,
+      type: opts.type
+    }),
+  stop: (pauseQueue) => stop(pauseQueue),
+  notify: (text, kind) => pushToast(text, kind)
+});
+/** B2（2026-12-16）：打开会话加载历史期间 opening=true；抽屉没有独立 selected 对象，高亮用 fpOpeningThread */
+const openingGuard = createOpeningGuard<string>({
+  setOpening: (o) => {
+    state.opening = o;
+    if (!o) {
+      fpOpeningThread.value = '';
+    }
+  },
+  setSelection: (_selected, selectedId) => {
+    fpOpeningThread.value = String(selectedId ?? '');
+  }
 });
 
 /** 停靠输入框上方的待确认卡——取最近一张 pending 卡（不要求 phase=waiting：
@@ -1278,7 +1361,7 @@ const quotaLimit = ref(50);
  *  三审回修两处：①键按用户隔离（机房共用浏览器 A 关 B 不受牵连，与 thinkLevel 键同惯例）；
  *  ②dismiss 记 `${id}|${publishTime}` 而非裸 id——管理端「编辑重发」刷 publishTime 后已关闭
  *  旧版的用户自然重见（与页面承诺一致；裸 id 会让最需要触达的维护更新人群永远看不到）。 */
-const annDismissKey = computed(() => `assistant:annDismissed:${userStore.userId}`);
+const annDismissKey = computed(() => scopedAssistantKey('annDismissed', identity.value, getActiveScope()));
 const ann = ref<{ token: string; title: string; content: string; style: string } | null>(null);
 const annDismissedToken = ref('');
 function dismissAnn() {
@@ -1306,17 +1389,15 @@ async function loadAnnouncement() {
   annDismissedToken.value = localStorage.getItem(annDismissKey.value) ?? '';
 }
 
-watch(modelValue, async (open) => {
-  if (!open) {
-    return;
-  }
-  // 打开移焦（原型 openDrawer ta.focus）：抽屉在场即落输入框
-  nextTick(() => composerRef.value?.focus());
-  loadAnnouncement();
+let drawerStatusSeq = 0;
+async function refreshDrawerStatus() {
+  const seq = ++drawerStatusSeq;
+  const epoch = currentScopeEpoch();
   try {
     const res = (await getAssistantStatus()) as unknown as {
       data?: { dailyRoundLimitPerUser?: number; turnsUsedToday?: number; degraded?: boolean; quotaDisabled?: boolean };
     };
+    if (seq !== drawerStatusSeq || !isScopeEpochCurrent(epoch)) return;
     const d = unwrap<Record<string, unknown>>(res);
     if (d?.dailyRoundLimitPerUser) {
       quotaLimit.value = Number(d.dailyRoundLimitPerUser);
@@ -1336,8 +1417,22 @@ watch(modelValue, async (open) => {
   } catch {
     /* 状态不可达不打扰 */
   }
+}
+watch(modelValue, async (open) => {
+  if (!open) {
+    return;
+  }
+  // 打开移焦（原型 openDrawer ta.focus）：抽屉在场即落输入框
+  nextTick(() => composerRef.value?.focus());
+  loadAnnouncement();
+  void refreshDrawerStatus();
 });
-function onSend(q: string, stamp: string, fwd: Record<string, unknown> = {}) {
+function onSend(q: string, stamp: string, fwd: Record<string, unknown> = {}, attachments?: Array<{ name: string; size?: number }>) {
+  // B2（2026-12-16）：会话历史还在加载时，发送入口一律拦下（不带旧 threadId 发出去）
+  if (shouldBlockSendForOpening(state.opening)) {
+    pushToast(OPENING_BLOCKED_MSG, 'info');
+    return;
+  }
   // 归档会话只读回放（AU-36 补齐会话页同款拦截；后端 ensureConversation 403 双保险）
   if (state.curConvArchived) {
     pushToast('该会话已归档（只读回放），请先在「已归档」里恢复再发消息', 'info');
@@ -1357,7 +1452,7 @@ function onSend(q: string, stamp: string, fwd: Record<string, unknown> = {}) {
     state.gatePendQ = q; // 须知门派生态：gatePendQ 非空即弹（AU-17）
     return;
   }
-  send(q, stamp, fwd);
+  send(q, stamp, fwd, attachments);
 }
 function onStop() {
   stop(true);
@@ -1514,7 +1609,7 @@ function onPlanCancel(planId?: string) {
     });
 }
 
-/** Esc 分层（原型语义）：帮助弹层→须知门→流式中停止（不关面板）→停后收起；Alt+N=新建会话 */
+/** Esc 分层（B3 统一纯函数）：重命名 → pendingAsk/help → 菜单/输入区弹层 → gate → 生成中停止 → 收起；Alt+N=新建会话 */
 function onKeydown(e: KeyboardEvent) {
   if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'n' || e.key === 'N')) {
     e.preventDefault();
@@ -1522,47 +1617,59 @@ function onKeydown(e: KeyboardEvent) {
       modelValue.value = true;
       return;
     }
-    newSession();
-    // G11（多审 P2）：Alt+N 开新会话——「更早」游标同样要复位
-    resetEarlierState();
+    void guardedNewSession();
     return;
   }
   if (e.key !== 'Escape' || (!modelValue.value && !full.value)) {
     return;
   }
-  // 批W2（SPEC §2.1 可达性）：Esc 链最前置=有 pending 确认卡——写操作未决时
-  // 不收面板不停止，先提示去处理（卡容器已 tabindex=-1 可被 Esc 聚焦链覆盖）
-  if (pendingAsk.value) {
-    // 已进入停靠区：Esc 不收面板/不停止，把焦点送到卡上（卡内 Esc 再按=取消本次操作）
-    const dock = findVisibleHitlDock();
-    dock?.focus({ preventScroll: true });
-    if (!dock) {
-      pushToast('还有一条确认未处理：请先在输入框上方选择确认或取消', 'info');
+  const action = resolveEscAction({
+    renaming: renamingId.value !== null,
+    pendingAsk: !!pendingAsk.value,
+    helpOpen: help.open.value,
+    taskMenuOpen: taskMenuOpen.value,
+    sessionMenuOpen: !!sessMenuId.value,
+    composerPopOpen: !!composerRef.value?.hasOpenPop?.(),
+    gateOpen: showGate.value,
+    sending: state.sending
+  });
+  switch (action) {
+    case 'cancel-rename':
+      renamingId.value = null;
+      return;
+    case 'pending-ask': {
+      // 批W2（SPEC §2.1 可达性）：已进入停靠区：Esc 不收面板/不停止，把焦点送到卡上
+      const dock = findVisibleHitlDock();
+      dock?.focus({ preventScroll: true });
+      if (!dock) {
+        pushToast('还有一条确认未处理：请先在输入框上方选择确认或取消', 'info');
+      }
+      return;
     }
-    return;
+    case 'help':
+      help.hide();
+      return;
+    case 'task-menu':
+      taskMenuOpen.value = false;
+      return;
+    case 'session-menu':
+      sessMenuId.value = null;
+      return;
+    case 'composer-pop':
+      composerRef.value?.escClosePop();
+      return;
+    case 'gate':
+      return;
+    case 'stop':
+      onStop();
+      return;
+    case 'task-filter':
+    case 'more-menu':
+    case 'side':
+    case 'none':
+      break;
   }
-  if (help.open.value) {
-    help.hide();
-    return;
-  }
-  // AU-29 Esc 链：任务 chip 菜单/会话 ⋯ 菜单 → 输入区三个弹层（➕/自主权/思考档）→ 须知门 → 停止 → 收起
-  if (taskMenuOpen.value) {
-    taskMenuOpen.value = false;
-    return;
-  }
-  if (sessMenuId.value) {
-    sessMenuId.value = null;
-    return;
-  }
-  if (composerRef.value?.escClosePop()) {
-    return;
-  }
-  if (showGate.value) {
-    return;
-  }
-  if (state.sending) {
-    onStop();
-  } else if (full.value) {
+  if (full.value) {
     full.value = false;
   } else {
     modelValue.value = false;
@@ -1576,10 +1683,12 @@ async function rebuildSession() {
     return;
   }
   rebuilt = true;
+  const epoch = currentScopeEpoch();
   try {
     const convs = (await listConversations({ pageNum: 1, pageSize: 50 })) as unknown as {
       rows?: Array<{ id: number | string; threadId: string; status?: string; running?: boolean }>;
     };
+    if (!isScopeEpochCurrent(epoch)) return;
     const conv = (convs?.rows ?? []).find((c) => c.threadId === state.threadId);
     if (!conv) {
       return;
@@ -1589,6 +1698,7 @@ async function rebuildSession() {
       listMessages(conv.id, { limit: 100, tail: true }),
       listConversationIssues(conv.id).catch(() => null)
     ] as const);
+    if (!isScopeEpochCurrent(epoch)) return;
     const list = (msgs as unknown as { data?: HistoryRow[] })?.data ?? [];
     const issues = ((issueRes as unknown as { data?: AssistantRunIssue[] } | null)?.data ?? []) as AssistantRunIssue[];
     if (list.length > 0) {
@@ -1617,6 +1727,50 @@ async function rebuildSession() {
     // 后端不可达等：静默走新会话（不打断首问）
   }
 }
+
+/** 作用域切换：清旧内存态/在途，按新格重载会话列表、状态与当前会话 */
+function handleScopeChange() {
+  scopeTick.value += 1;
+  const id = identityFromUser(userStore);
+  const nextScope = getActiveScope();
+  initConvPins(id, nextScope);
+  initFavsScope(id, nextScope);
+  resetMcpCatalog();
+  resetSkillCatalog();
+  fpSeq += 1;
+  fpMoreSeq += 1;
+  drawerStatusSeq += 1;
+  fpConvs.value = [];
+  fpTotal.value = 0;
+  fpPageNum.value = 1;
+  quotaLimit.value = 50;
+  state.banner = '';
+  remoteWatchers.forEach((t, tid) => {
+    globalThis.clearInterval(t);
+    releaseRemoteWatch(tid);
+  });
+  remoteWatchers.clear();
+  convRefreshTimers.forEach((t) => clearTimeout(t));
+  convRefreshTimers = [];
+  resetEarlierState();
+  rebuilt = false;
+  if (modelValue.value) {
+    loadAnnouncement();
+    void refreshDrawerStatus();
+    if (full.value) {
+      void loadFpConvs();
+      void loadSnap();
+    }
+  }
+  void rebuildSession();
+}
+function syncScopeFromStore() {
+  scopeTick.value += 1;
+  ensureAssistantScope(identityFromUser(userStore));
+}
+const offScopeChange = subscribeScopeChange(handleScopeChange);
+window.addEventListener('tenant-changed', syncScopeFromStore);
+watch(() => [userStore.tenantId, userStore.userId], syncScopeFromStore);
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);
@@ -1687,6 +1841,8 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  offScopeChange();
+  window.removeEventListener('tenant-changed', syncScopeFromStore);
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('tenant-changed', onTenantChanged);
   // dspro P2：远端轮询器随组件卸载回收（登出后带新 token 空跑+写孤儿状态的确定性泄漏）

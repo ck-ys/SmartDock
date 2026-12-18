@@ -9,9 +9,11 @@ import {
   FILE_MAX_BYTES,
   SERVED_HINT,
   SESSION_MAX_BYTES,
+  asFlatFile,
   flattenName,
   folderUploadSummary,
   planFolderUpload,
+  validateFolderUploadFile,
   type PickedEntry
 } from './sessionFolderUpload';
 
@@ -132,6 +134,34 @@ describe('planFolderUpload', () => {
     expect(text).toContain('跳过 2 个');
     expect(text).toContain('隐藏');
     expect(folderUploadSummary(planFolderUpload([]))).toBe('这个文件夹里没有可传的文件');
+  });
+
+  it('asFlatFile：目录选择的 File 带相对路径（multipart filename 会带目录 → 后端 400）时，包成只留文件名的新 File', async () => {
+    const raw = new File(['x'], 'notes.md', { type: 'text/markdown' });
+    Object.defineProperty(raw, 'webkitRelativePath', { value: '图标验收资料/notes.md' });
+    const flat = asFlatFile(raw, '图标验收资料/notes.md');
+    expect(flat).not.toBe(raw);
+    expect(flat.name).toBe('notes.md');
+    expect((flat as File & { webkitRelativePath?: string }).webkitRelativePath).toBeUndefined();
+    expect(flat.type).toBe('text/markdown');
+    expect(await flat.text()).toBe('x');
+
+    const plain = new File(['y'], 'a.md');
+    expect(asFlatFile(plain, 'a.md')).toBe(plain);
+    expect(asFlatFile(new File(['z'], 'x.md'), 'dir/sub/y.md').name).toBe('y.md');
+  });
+
+  it('validateFolderUploadFile：会话文件夹按 SERVED_EXT 收（md/csv/json/py/zip…），单个超 10 MB 拒', () => {
+    expect(validateFolderUploadFile({ name: 'notes.md', size: 10 })).toEqual({ ok: true });
+    expect(validateFolderUploadFile({ name: 'pack.zip', size: 10 }).ok).toBe(true);
+    const bad = validateFolderUploadFile({ name: 'tool.exe', size: 10 });
+    expect(bad.ok).toBe(false);
+    expect((bad as { message?: string }).message || '').toContain('.exe 不是会话文件夹收的类型');
+    expect(validateFolderUploadFile({ name: 'big.md', size: 10 * 1024 * 1024 + 1 })).toEqual({
+      ok: false,
+      kind: 'oversize',
+      message: '单个文件超过 10 MB'
+    });
   });
 
   it('W3c（裁定 10）：脚本 .py 和压缩包 .zip 收；.rar 拒且话术与后端 SERVED_HINT 逐字一致', () => {

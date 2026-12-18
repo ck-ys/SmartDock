@@ -32,14 +32,23 @@
         <!-- 没模型时技能条不渲染：点 chips 只会往一个收起的输入框里填字 -->
         <div v-if="!noModel" class="ag-dcol">
           <section class="ag-chips-wrap" aria-label="建议任务">
+            <ModuleEnableGuide
+              v-if="unavailableSkillCount > 0"
+              class="ag-enable-guide"
+              :count="unavailableSkillCount"
+              noun="技能"
+              @enabled="onSkillsEnabled"
+            />
             <div v-if="cando.length" class="ag-cards">
               <button
                 v-for="s in cando"
                 :key="s.id"
                 type="button"
                 class="ag-card"
-                :aria-label="`用「${s.name}」开个头：${s.desc}`"
-                :title="s.desc ? `${s.name}：${s.desc}` : s.name"
+                :class="{ 'is-unavailable': !s.available }"
+                :aria-disabled="!s.available"
+                :aria-label="s.available ? `用「${s.name}」开个头：${s.desc}` : `「${s.name}」暂不可用：${s.disabledReason}，点击查看详情`"
+                :title="s.available ? (s.desc ? `${s.name}：${s.desc}` : s.name) : `${s.name}：${s.disabledReason}`"
                 @click="pick(s)"
                 @mouseenter="onCardEnter(s)"
                 @mouseleave="onCardLeave(s)"
@@ -47,7 +56,8 @@
                 <span class="ag-card-ico" aria-hidden="true">{{ s.name.slice(0, 1) }}</span>
                 <span class="ag-card-main">
                   <span class="ag-card-title">{{ s.name }}</span>
-                  <span v-if="s.desc" class="ag-card-desc">{{ s.desc }}</span>
+                  <span v-if="!s.available" class="ag-card-reason">暂不可用 · {{ s.disabledReason }}</span>
+                  <span v-else-if="s.desc" class="ag-card-desc">{{ s.desc }}</span>
                 </span>
                 <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
               </button>
@@ -58,7 +68,7 @@
               技能库里有 {{ skillFailed }} 个加载失败，已按其余技能继续——多半是那条数据的「名称」或「说明」为空。
             </p>
             <p class="ag-chips-meta">
-              技能库 · {{ catalog.length }} 个技能 ·
+              技能库 · {{ catalog.length }} 个技能<template v-if="unavailableSkillCount > 0"> · {{ unavailableSkillCount }} 个暂不可用</template> ·
               <button type="button" class="ag-chips-more" @click="go('/agent/caps?s=skills')">全部技能 →</button>
             </p>
           </section>
@@ -102,6 +112,7 @@ import { buildSkillDraft, shouldGhostOnHover } from './prefill';
 import { isAgentNavTarget } from './agentNav';
 import { canConfigureModels, modelGateOf, routeReachable } from './modelGate';
 import NoModelGuide from './NoModelGuide.vue';
+import ModuleEnableGuide from './ModuleEnableGuide.vue';
 import { setWorkspaceSnapshot, takePendingSkill, takeWorkspaceSnapshot } from './bridge';
 import { useSkillStrip, type SkillCandoRow } from './skillStrip';
 import { noticeHeightPx } from './noticeLayout';
@@ -114,8 +125,13 @@ const moduleStore = useModuleStore();
 const wsRef = ref<InstanceType<typeof AssistantWorkspace>>();
 
 /** 技能条（Q5）：三路取数、合并、空态文案都在 useSkillStrip；模块开关后自动重读 */
-const { cando, stripEmptyText, skillFailed, catalog, load: loadSkillStrip, followModuleChanges } = useSkillStrip();
+const { cando, stripEmptyText, skillFailed, unavailableCount: unavailableSkillCount, catalog, load: loadSkillStrip, followModuleChanges } =
+  useSkillStrip();
 followModuleChanges();
+/** 一键开启模块后重读技能条（可见性来自后端最新状态） */
+function onSkillsEnabled() {
+  void loadSkillStrip();
+}
 /** 通知深链落地失败（会话被归档/清理）：页内常驻提示，不靠一闪而过的 toast */
 const deepLinkError = ref('');
 
@@ -172,10 +188,9 @@ function reach(to: string): boolean {
 }
 /**
  * 能不能自己接模型：后端写接口按权限点放行（smartdock:ai:add / edit），这里问同一套权限——
- * 不再按部署形态 owner 猜（升级兜底库里 owner 未必有写权限，会造出点了 403 的死按钮）；
- * 页面本身到不了时也不摆按钮。
+ * 不再按部署形态 owner 猜（升级兜底库里 owner 未必有写权限，会造出点了 403 的死按钮）。
  */
-const canConfigureModel = computed(() => canConfigureModels(userStore.permissions) && reach('/tenant/ai-config'));
+const canConfigureModel = computed(() => canConfigureModels(userStore.permissions));
 function goConfigureModel() {
   void router.push('/tenant/ai-config');
 }
@@ -201,6 +216,7 @@ function draftNow(): string {
 }
 
 function onCardEnter(s: SkillCandoRow) {
+  if (!s.available) return;
   if (!canHoverPrefill()) return;
   // 框里有用户打的字 → 只高亮卡片，灰字层也不换（占位层反正不显示，判空只为干净）
   if (!shouldGhostOnHover(draftNow())) return;
@@ -219,6 +235,11 @@ function onCardLeave(s: SkillCandoRow) {
 function pick(s: SkillCandoRow) {
   wsRef.value?.setGhostText(null);
   hoverFrom.value = null;
+  // 标灰技能不往输入框里填（填了也发不出去）：点开详情看原因与开启指引
+  if (!s.available) {
+    router.push({ path: '/agent/caps', query: { s: 'skills', skill: s.id } });
+    return;
+  }
   wsRef.value?.setDraft(sentenceOf(s));
   wsRef.value?.focusComposer();
 }
@@ -305,6 +326,8 @@ onMounted(async () => {
   const handoff = applyHandoff().catch(() => {});
   // 深链取会话也提前发出去（不等技能目录）：慢网时三件事并行，不串成一条长队
   const deep = fetchDeepLink().catch(() => null);
+  // 模块目录没读到时拉一次：技能区的开启引导要知道当前人能不能一键开启（canEdit）
+  if (!moduleStore.loaded) void moduleStore.fetch();
   // 技能条三路请求由 useSkillStrip 发出（它自己处理失败态，不抛）
   void loadSkillStrip();
   // 没接入模型时进门页要换成引导（平台转向 STEP 3）：同样并行，不用等
@@ -479,6 +502,25 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 .ag-card:hover {
   border-color: var(--color-border-hover);
   background: var(--color-surface);
+}
+.ag-enable-guide {
+  margin-bottom: 10px;
+}
+.ag-card.is-unavailable {
+  background: var(--app-raised);
+}
+.ag-card.is-unavailable:hover {
+  border-color: var(--bd);
+  background: var(--app-raised);
+}
+.ag-card.is-unavailable .ag-card-title,
+.ag-card.is-unavailable .ag-card-ico {
+  color: var(--mut);
+}
+.ag-card-reason {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--mut);
 }
 .ag-card-ico {
   display: inline-flex;

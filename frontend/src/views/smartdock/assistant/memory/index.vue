@@ -100,9 +100,11 @@
           </div>
         </div>
       </details>
-
-      <p class="mem-foot">每条记忆都能看来源、随时能删；删除后新对话立即不再引用。</p>
     </template>
+
+    <p class="mem-foot">
+      记忆与会话仅本人可见（管理员在租户作用域也只能看自己的）；团队·公司（公司共享层）只共享技能、工具、MCP、模型与配置，不共享会话、记忆或文件。每条记忆都能看来源、随时能删；删除后新对话立即不再引用。
+    </p>
   </div>
 </template>
 
@@ -114,7 +116,7 @@
  * ＋历史区（被同主题替代 / 90 天归档）。权限=smartdock:assistant:use（菜单 11928）+
  * memory 系列端点 smartdock:assistant:memory:manage（菜单 11922，全员分配——后端只操作本人数据）。</p>
  */
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ASSISTANT_ADMIN_PATH } from '@/router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -133,6 +135,7 @@ import {
   type AssistantMemoryRow
 } from '@/api/smartdock/assistant';
 import { unwrap, fmtIsoTime } from '@/components/Assistant/util';
+import { broadcastMemoryPref, subscribeMemoryPref } from '@/views/smartdock/assistant/memory/memoryPrefSync';
 
 const router = useRouter();
 /** 有 config 权限才给直达按钮；普通用户给联系管理员的文案（菜单 11927 perms=smartdock:assistant:config） */
@@ -163,6 +166,10 @@ const max = ref(50);
 
 const prefOn = ref(true);
 const prefSaving = ref(false);
+/** P2-08：设置壳上方概览卡里同一个开关保存成功时会广播，这里跟着变，两处显示一致 */
+const offMemPrefSync = subscribeMemoryPref((enabled) => {
+  prefOn.value = enabled;
+});
 
 const editingId = ref<number | string | null>(null);
 const editText = ref('');
@@ -249,6 +256,8 @@ async function onTogglePref(val: boolean | string | number) {
   try {
     const r = unwrap<{ enabled?: boolean }>(await setAssistantMemoryPref(want));
     prefOn.value = r?.enabled !== false;
+    // P2-08：设置壳上方概览卡也有同一个开关，保存成功就广播一次，两边显示一致
+    broadcastMemoryPref(prefOn.value);
     ElMessage.success(prefOn.value ? '已开启：之后会继续记住你的偏好' : '已关闭：之后不再注入、也不再保存新的');
   } catch {
     prefOn.value = !want;
@@ -355,6 +364,9 @@ function goAdmin() {
 }
 
 onMounted(load);
+onBeforeUnmount(() => {
+  offMemPrefSync();
+});
 </script>
 
 <style lang="scss" scoped>

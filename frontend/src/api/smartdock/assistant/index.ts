@@ -37,6 +37,8 @@ export interface AssistantConversation {
   status: string;
   /** Q4（业务批4）：后端瞬态回填——该会话有 RUNNING 中的 run（刷新后列表仍可标"正在回答…"） */
   running?: boolean;
+  /** 图标接线板 Q1补-1（2026-12-18）：'1'=左侧「文件夹」区上传文件夹建的文件夹任务，'0'/缺省=普通会话 */
+  folderTask?: string;
 }
 
 export interface AssistantMessage {
@@ -187,10 +189,25 @@ export function getAssistantHealth() {
 }
 
 /* ===== 能力① Q4：用户视角技能目录（5b 批题7甲：触发词已拆除，description=唯一触发面） ===== */
-export function getAssistantSkillCatalog() {
-  return request<Array<{ id: string; name: string; desc: string; minRole: 'member' | 'publisher' | 'admin' }>>({
+export interface AssistantSkillCatalogItem {
+  id: string;
+  name: string;
+  desc: string;
+  minRole: 'member' | 'publisher' | 'admin';
+  /** 平台转向 Q6-1：依赖模块未开时 false（不隐藏、前端标灰）；旧后端不下发，按可用处理 */
+  available?: boolean;
+  disabledReason?: string;
+  moduleKey?: string;
+  /** Q15：技能自身是否启用；旧后端不下发按启用处理 */
+  enabled?: boolean;
+}
+
+export function getAssistantSkillCatalog(opts?: { silent?: boolean }) {
+  return request<AssistantSkillCatalogItem[]>({
     url: '/assistant/skills',
-    method: 'get'
+    method: 'get',
+    // 管理员技能库只是顺带读可用性；没有该权限/失败时不弹全局错误，按可用兜底
+    custom: opts?.silent ? { silent: true } : undefined
   });
 }
 
@@ -220,6 +237,10 @@ export interface AssistantSkillDetailView {
   minRole: 'member' | 'publisher' | 'admin';
   /** 技能说明书原文（SKILL.md 正文）；页面只取第一条编号清单做「它会怎么带你做」 */
   body: string;
+  /** 平台转向 Q6-1：标灰技能同样可打开详情，带可用性 / 原因 / 所属模块（旧后端缺字段按可用） */
+  available?: boolean;
+  disabledReason?: string;
+  moduleKey?: string;
 }
 
 export function getAssistantSkillDetailView(skillId: string) {
@@ -397,6 +418,12 @@ export interface AssistantQuotaRow {
   effectiveCreditLimit?: number;
   /** 上限哪来的：personal / tenant / plan / platform */
   creditLimitSource?: string;
+  /** Q21：显式「无限」档（仅 owner/平台管理员可开；只免按人每日回合/积分上限，照常记账） */
+  unlimited?: boolean;
+  /** 开启操作人 ID（撤销后后端清空） */
+  unlimitedBy?: number | string | null;
+  /** 开启时间（撤销后后端清空） */
+  unlimitedAt?: string | null;
 }
 
 /** 用户额度分页（perm=smartdock:assistant:config） */
@@ -426,9 +453,43 @@ export function setAssistantQuotaDisabled(userId: number | string, disabled: boo
   return request({ url: `/assistant/quota/${disabled ? 'disable' : 'enable'}`, method: 'post', data: { userId } });
 }
 
+/** 显式「无限」开关（仅 owner/平台管理员可开；开启必须 confirm=true，撤销传 false） */
+export function setAssistantQuotaUnlimited(userId: number | string, unlimited: boolean, confirm: boolean) {
+  return request({ url: '/assistant/quota/unlimited', method: 'post', data: { userId, unlimited, confirm } });
+}
+
 /** status：ACTIVE=默认（抽屉/悬浮球兼容）；ARCHIVED=归档折叠条；ALL=会话页本地分组（批H P1-1） */
 export function listConversations(params: { pageNum?: number; pageSize?: number; status?: 'ACTIVE' | 'ARCHIVED' | 'ALL' }) {
   return request({ url: '/assistant/conversation/list', method: 'get', params });
+}
+
+/**
+ * Q13（2026-12-15 拍板）：新会话首次上传前先落一条草稿会话行，避免会话文件夹上传
+ * 走到 WorkspaceFileService「会话不存在或无权访问」404。
+ * 契约：POST /assistant/conversation/draft，data={threadId}（缺省回退 X-Thread-Id 头），
+ * 幂等返回该 threadId 的本人会话行（含 id/threadId/status）；首条消息发送时后端转正。
+ */
+export function createDraftConversation(threadId: string) {
+  return request<AssistantConversation>({
+    url: '/assistant/conversation/draft',
+    method: 'post',
+    headers: threadHeaders(threadId),
+    data: { threadId }
+  });
+}
+
+/**
+ * 图标接线板 Q1补-1（2026-12-18）：左侧「文件夹」区上传本地文件夹时先建一条「文件夹任务」
+ * （正式会话行，folder_task='1'、title=用户确认的名称）。契约：POST /assistant/conversation/folder-task，
+ * data={threadId, name}（threadId 缺省回退 X-Thread-Id 头）；幂等返回本人会话行。
+ */
+export function createFolderTask(threadId: string, name: string) {
+  return request<AssistantConversation>({
+    url: '/assistant/conversation/folder-task',
+    method: 'post',
+    headers: threadHeaders(threadId),
+    data: { threadId, name }
+  });
 }
 
 /** 按 threadId 取本人会话（2026-11-05 自动化通知深链：不在首屏 50 条里也能打开） */
@@ -667,6 +728,18 @@ export interface AssistantActionAuditRow extends AssistantActionLogRow {
   /** confirm=确认卡放行 / once=同类已确认 / auto=全自动 / allow=平台放行；REJECTED 行与历史行为空（页面显示「—」） */
   releaseMode?: string;
   userId?: number | string;
+  /** Q22 跨租户操作留痕（BE-CORE 契约，旧后端可能不下发 → 页面兼容显示占位）：真实操作人 */
+  operatorName?: string | null;
+  /** 登录租户（操作人当时所在租户） */
+  loginTenantId?: string | null;
+  loginTenantName?: string | null;
+  /** 目标租户（被操作的单位） */
+  targetTenantId?: string | null;
+  targetTenantName?: string | null;
+  /** 操作人是否平台管理员（页面显示「平台管理员」文字徽标） */
+  platformAdmin?: boolean | null;
+  operatorIsPlatformAdmin?: boolean | null;
+  operatorRole?: string | null;
 }
 
 /** 写操作审计分页（perm=smartdock:assistant:audit:query；keyword=成员昵称模糊，toolName/releaseMode 精确，时间闭区间） */
@@ -888,13 +961,17 @@ export interface PendingHitlItem {
   reason?: string;
 }
 
-/** 查询当前 thread 悬挂的 HITL 确认卡 */
+/** 查询当前 thread 悬挂的 HITL 确认卡。
+ *  只静默 403：无 run 的会话（新建 / 文件夹任务）后端按防探测返回 403，调用方按「无卡」继续回放，
+ *  不能弹红错 toast（图标接线板 Q1补-1 活体验收抓到）；多实例 409「确认卡不在当前服务上」、
+ *  401 / 500 / 网络错误必须照常提示（数据边界席 P1 回修）。 */
 export function getPendingHitl(threadId: string) {
   return request<PendingHitlItem[]>({
     url: '/assistant/hitl/pending',
     method: 'get',
     params: { threadId },
-    headers: threadHeaders(threadId)
+    headers: threadHeaders(threadId),
+    custom: { silentCodes: [403] }
   });
 }
 

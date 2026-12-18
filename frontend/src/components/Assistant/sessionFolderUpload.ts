@@ -49,6 +49,40 @@ export function flattenName(relPath: string): string {
 }
 
 /**
+ * 上传前把目录里挑出来的 File 包成「只有文件名」的新 File。
+ * Chromium 会把目录选择的相对路径（webkitRelativePath）当作 multipart 的 filename 发给后端，
+ * 后端 uploadName 拒带目录的名字（400「上传的文件名不能带目录（只传文件名，文件会落到本会话文件夹里）」）；新 File 不带相对路径，名字就是拍平后的文件名。
+ */
+export function asFlatFile(file: File, relPath?: string): File {
+  const name = flattenName(relPath || file.name);
+  const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+  if (file.name === name && !rel) {
+    return file;
+  }
+  return new File([file], name, { type: file.type, lastModified: file.lastModified });
+}
+
+/** 会话文件夹上传前的类型 / 大小校验（Composer 胶囊 kind=folder 用；附件仍走 attachmentQueue.validateAttachmentFile） */
+export function validateFolderUploadFile(file: { name: string; size: number }):
+  | { ok: true }
+  | { ok: false; kind: 'type' | 'oversize'; message: string } {
+  const name = flattenName(file.name || '');
+  const dot = name.lastIndexOf('.');
+  const ext = dot <= 0 ? '' : name.slice(dot + 1).toLowerCase();
+  if (!SERVED_EXT.includes(ext)) {
+    return {
+      ok: false,
+      kind: 'type',
+      message: ext ? `.${ext} 不是会话文件夹收的类型。${SERVED_HINT}` : '没有扩展名'
+    };
+  }
+  if (file.size > FILE_MAX_BYTES) {
+    return { ok: false, kind: 'oversize', message: '单个文件超过 10 MB' };
+  }
+  return { ok: true };
+}
+
+/**
  * 挑一遍：能传的进 {@link UploadPlan.files}，不传的带人话原因进 {@link UploadPlan.rejected}。
  * 顺序 = 隐藏 / 层级 / 类型 / 单个太大 / 拍平后同名 / 加起来超过会话配额；前面被拒的不会计入总量。
  */
