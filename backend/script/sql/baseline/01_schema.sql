@@ -297,6 +297,25 @@ CREATE TABLE public.ai_provider_access (
 
 
 --
+-- Name: ai_provider_rate; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ai_provider_rate (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    provider character varying(32) NOT NULL,
+    provider_multiplier numeric(8,4) DEFAULT 1.0000 NOT NULL,
+    create_dept bigint,
+    create_by bigint,
+    create_time timestamp without time zone,
+    update_by bigint,
+    update_time timestamp without time zone,
+    del_flag character(1) DEFAULT '0'::bpchar,
+    CONSTRAINT ck_ai_provider_rate_multiplier CHECK (((provider_multiplier >= 0.01) AND (provider_multiplier <= 100)))
+);
+
+
+--
 -- Name: ai_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -368,7 +387,11 @@ CREATE TABLE public.assistant_action (
     update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     release_mode character varying(16),
     revoked_by bigint,
-    revoked_at timestamp without time zone
+    revoked_at timestamp without time zone,
+    operator_name character varying(64),
+    login_tenant_id character varying(20),
+    target_tenant_id character varying(20),
+    platform_admin character(1) DEFAULT '0'::bpchar
 );
 
 
@@ -459,7 +482,10 @@ CREATE TABLE public.assistant_conversation (
     update_by bigint,
     update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     del_flag character(1) DEFAULT '0'::bpchar,
-    todo_items text
+    todo_items text,
+    is_draft character varying(1) DEFAULT '0'::character varying NOT NULL,
+    is_pinned character varying(1) DEFAULT '0'::character varying NOT NULL,
+    folder_task character varying(1) DEFAULT '0'::character varying NOT NULL
 );
 
 
@@ -622,6 +648,12 @@ CREATE TABLE public.assistant_skill (
     body text NOT NULL,
     disabled smallint DEFAULT 0 NOT NULL,
     module_key character varying(32) DEFAULT 'core'::character varying NOT NULL,
+    source character varying(64),
+    version character varying(32),
+    sha256 character varying(64),
+    installed_by bigint,
+    installed_at timestamp without time zone,
+    has_scripts smallint DEFAULT 0 NOT NULL,
     create_by bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     update_by bigint,
@@ -743,7 +775,10 @@ CREATE TABLE public.assistant_user_quota (
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     update_by bigint,
     update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
-    credit_limit_override integer
+    credit_limit_override integer,
+    unlimited smallint DEFAULT 0 NOT NULL,
+    unlimited_by bigint,
+    unlimited_at timestamp without time zone
 );
 
 
@@ -807,6 +842,7 @@ CREATE TABLE public.automation (
     mcp_servers character varying(500),
     used_modules character varying(120),
     paused_by_module character varying(32),
+    pause_reason character varying(255),
     time_zone character varying(40) DEFAULT 'Asia/Shanghai'::character varying NOT NULL,
     enabled character(1) DEFAULT '1'::bpchar NOT NULL,
     builtin character(1) DEFAULT '0'::bpchar NOT NULL,
@@ -1229,6 +1265,7 @@ CREATE TABLE public.tenant_billing_mode (
     tenant_id character varying(20) NOT NULL,
     consume_mode character varying(10) DEFAULT 'WALLET'::character varying NOT NULL,
     wallet_fallback_enabled boolean DEFAULT false NOT NULL,
+    daily_call_cap integer,
     update_by bigint,
     update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT tenant_billing_mode_ck CHECK (((consume_mode)::text = ANY (ARRAY[('WALLET'::character varying)::text, ('CREDIT'::character varying)::text])))
@@ -1328,6 +1365,7 @@ CREATE TABLE public.wallet_payment_order (
     notify_payload text,
     idempotency_key character varying(128),
     operator_id bigint,
+    voucher_no character varying(64),
     remark character varying(500),
     create_dept bigint,
     create_by bigint,
@@ -1336,6 +1374,9 @@ CREATE TABLE public.wallet_payment_order (
     update_time timestamp without time zone,
     del_flag character(1) DEFAULT '0'::bpchar NOT NULL
 );
+
+
+COMMENT ON COLUMN public.wallet_payment_order.voucher_no IS 'Q4-1：充值申请付款凭证号（转账回单号或流水号，最多 64 字）';
 
 
 --
@@ -2330,7 +2371,10 @@ CREATE TABLE public.sys_oper_log (
     status integer DEFAULT 0,
     error_msg character varying(4000) DEFAULT ''::character varying,
     oper_time timestamp(6) without time zone,
-    cost_time bigint DEFAULT 0
+    cost_time bigint DEFAULT 0,
+    real_oper_name character varying(50),
+    login_tenant_id character varying(20),
+    target_tenant_id character varying(20)
 );
 
 
@@ -2589,6 +2633,37 @@ CREATE TABLE public.sys_user_role (
 
 
 --
+-- Name: sys_user_invite; Type: TABLE; Schema: public
+-- 成员邀请（Q5-1）：只存令牌 SHA-256 hex，不存明文；24 小时过期；单次原子消费（used_at 条件更新）。
+--
+
+CREATE TABLE public.sys_user_invite (
+    id bigint NOT NULL,
+    tenant_id character varying(20) DEFAULT '000000'::character varying NOT NULL,
+    token_hash character(64) NOT NULL,
+    inviter_user_id bigint NOT NULL,
+    role_id bigint NOT NULL,
+    expire_at timestamp(6) without time zone NOT NULL,
+    used_at timestamp(6) without time zone,
+    used_by_user_id bigint,
+    revoked_at timestamp(6) without time zone,
+    create_dept bigint,
+    create_by bigint,
+    create_time timestamp(6) without time zone,
+    update_by bigint,
+    update_time timestamp(6) without time zone,
+    remark character varying(500) DEFAULT ''::character varying,
+    CONSTRAINT pk_sys_user_invite PRIMARY KEY (id)
+);
+
+COMMENT ON TABLE public.sys_user_invite IS '成员邀请（Q5-1）：token 只存 SHA-256 哈希，24 小时过期，原子消费一次';
+COMMENT ON COLUMN public.sys_user_invite.token_hash IS '邀请令牌的 SHA-256 hex（64 位），明文只在创建响应返回一次';
+COMMENT ON COLUMN public.sys_user_invite.expire_at IS '过期时间（DB 时钟 clock_timestamp() 为准）';
+COMMENT ON COLUMN public.sys_user_invite.used_at IS '被消费时间；非空后不可再用';
+COMMENT ON COLUMN public.sys_user_invite.revoked_at IS '撤销时间；仅未使用未过期的邀请可撤销';
+
+
+--
 -- Name: ai_config ai_config_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2805,6 +2880,14 @@ CREATE INDEX idx_ai_search_service_tp
 
 ALTER TABLE ONLY public.ai_provider_access
     ADD CONSTRAINT pk_ai_provider_access PRIMARY KEY (id);
+
+
+--
+-- Name: ai_provider_rate pk_ai_provider_rate; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_provider_rate
+    ADD CONSTRAINT pk_ai_provider_rate PRIMARY KEY (id);
 
 
 --
@@ -3384,6 +3467,13 @@ CREATE INDEX idx_ai_provider_access_tp ON public.ai_provider_access USING btree 
 
 
 --
+-- Name: uk_ai_provider_rate_tp; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_ai_provider_rate_tp ON public.ai_provider_rate USING btree (tenant_id, provider) WHERE (del_flag = '0'::bpchar);
+
+
+--
 -- Name: idx_ai_usage_billing_state; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3423,6 +3513,9 @@ CREATE INDEX idx_assist_ann_tenant_active ON public.assistant_announcement USING
 --
 
 CREATE INDEX idx_asst_act_run ON public.assistant_action USING btree (tenant_id, run_id);
+CREATE INDEX idx_asst_act_tenant_time ON public.assistant_action USING btree (tenant_id, create_time DESC);
+CREATE INDEX idx_asst_act_tenant_user ON public.assistant_action USING btree (tenant_id, user_id, id DESC);
+CREATE INDEX idx_asst_act_create_time ON public.assistant_action USING btree (create_time);
 
 
 --
@@ -3430,6 +3523,8 @@ CREATE INDEX idx_asst_act_run ON public.assistant_action USING btree (tenant_id,
 --
 
 CREATE INDEX idx_asst_conv_list ON public.assistant_conversation USING btree (tenant_id, user_id, last_message_time DESC);
+CREATE INDEX idx_asst_conv_active_list ON public.assistant_conversation USING btree (tenant_id, user_id, status, last_message_time DESC, id DESC) WHERE ((del_flag = '0'::bpchar) AND (is_draft = '0'::character varying));
+CREATE INDEX idx_asst_conv_draft_cleanup ON public.assistant_conversation USING btree (create_time) WHERE ((is_draft = '1'::character varying) AND (del_flag = '0'::bpchar) AND (is_pinned = '0'::character varying));
 
 
 --
@@ -4130,6 +4225,25 @@ CREATE UNIQUE INDEX uk_sys_user_tenant_name ON public.sys_user USING btree (tena
 
 
 --
+-- Name: uk_sys_user_invite_token_hash; Type: INDEX; Schema: public
+--
+
+CREATE UNIQUE INDEX uk_sys_user_invite_token_hash ON public.sys_user_invite USING btree (token_hash);
+
+--
+-- Name: idx_sys_user_invite_tenant_created; Type: INDEX; Schema: public
+--
+
+CREATE INDEX idx_sys_user_invite_tenant_created ON public.sys_user_invite USING btree (tenant_id, create_time);
+
+--
+-- Name: idx_sys_user_invite_expire_at; Type: INDEX; Schema: public
+--
+
+CREATE INDEX idx_sys_user_invite_expire_at ON public.sys_user_invite USING btree (expire_at);
+
+
+--
 -- Name: uk_tenant_wallet_main; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4155,6 +4269,13 @@ CREATE UNIQUE INDEX uk_wallet_ledger_idempotency ON public.tenant_wallet_ledger 
 --
 
 CREATE UNIQUE INDEX uk_wallet_payment_order_no ON public.wallet_payment_order USING btree (order_no) WHERE (del_flag = '0'::bpchar);
+
+--
+-- Name: uk_wallet_payment_order_tenant_voucher; Type: INDEX; Schema: public; Owner: -
+-- Q4-1 / 03C P0 #7：同一租户同一付款凭证号未删除订单唯一（并发双提由该索引兜底）
+--
+
+CREATE UNIQUE INDEX uk_wallet_payment_order_tenant_voucher ON public.wallet_payment_order USING btree (tenant_id, voucher_no) WHERE ((voucher_no IS NOT NULL) AND (del_flag = '0'::bpchar));
 
 
 --
@@ -4945,3 +5066,259 @@ CREATE UNIQUE INDEX uk_sys_extension_install_tenant ON public.sys_extension_inst
 COMMENT ON TABLE public.sys_extension_install IS '扩展安装态（按租户）：连接器 ref_id=mcp_server 行 id；主题/技能包 ref_id 为空';
 COMMENT ON COLUMN public.sys_extension_install.enabled IS '0=启用；1=停用（停用是处理器级动作：技能行 disabled=1 / MCP 行 enabled=0 / 色板行删除；连接器装完默认停用）';
 COMMENT ON COLUMN public.sys_extension_install.ref_id IS '连接器指向的 mcp_server 行 id；其余类别为空';
+
+--
+-- Q16/Q17 新表（2026-12-16 拍板；与 2026-12-17 迁移同步）
+--
+
+-- Name: assistant_skill_library_source; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_skill_library_source (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    source_id character varying(64) NOT NULL,
+    name character varying(64) NOT NULL,
+    description character varying(1024),
+    kind character varying(16) DEFAULT 'custom'::character varying NOT NULL,
+    enabled smallint DEFAULT 1 NOT NULL,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone
+);
+
+ALTER TABLE ONLY public.assistant_skill_library_source
+    ADD CONSTRAINT assistant_skill_library_source_pk PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_assistant_skill_library_source_tenant
+    ON public.assistant_skill_library_source (tenant_id, source_id);
+
+-- Name: assistant_skill_library_item; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_skill_library_item (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    source_id character varying(64) NOT NULL,
+    skill_id character varying(64) NOT NULL,
+    display_name character varying(64),
+    description character varying(1024),
+    content text NOT NULL,
+    version character varying(32),
+    sha256 character varying(64),
+    has_scripts smallint DEFAULT 0 NOT NULL,
+    requires_mcp smallint DEFAULT 0 NOT NULL,
+    enabled smallint DEFAULT 1 NOT NULL,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone
+);
+
+ALTER TABLE ONLY public.assistant_skill_library_item
+    ADD CONSTRAINT assistant_skill_library_item_pk PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_assistant_skill_library_item_key
+    ON public.assistant_skill_library_item (tenant_id, source_id, skill_id);
+
+-- Name: assistant_skill_self_install_policy; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_skill_self_install_policy (
+    tenant_id character varying(20) NOT NULL,
+    enabled smallint DEFAULT 1 NOT NULL,
+    allow_import smallint DEFAULT 1 NOT NULL,
+    allowed_source_ids character varying(1024),
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_skill_self_install_policy
+    ADD CONSTRAINT assistant_skill_self_install_policy_pk PRIMARY KEY (tenant_id);
+
+-- Name: assistant_skill_install_request; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_skill_install_request (
+    id bigint NOT NULL,
+    request_id character varying(64) NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    skill_id character varying(64) NOT NULL,
+    display_name character varying(64),
+    description character varying(1024),
+    content text NOT NULL,
+    source_id character varying(64),
+    source character varying(64),
+    version character varying(32),
+    sha256 character varying(64),
+    has_scripts smallint DEFAULT 0 NOT NULL,
+    requires_mcp smallint DEFAULT 0 NOT NULL,
+    status character varying(16) DEFAULT 'PENDING'::character varying NOT NULL,
+    requested_by bigint,
+    requested_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    reviewed_by bigint,
+    reviewed_at timestamp without time zone,
+    reject_reason character varying(512)
+);
+
+ALTER TABLE ONLY public.assistant_skill_install_request
+    ADD CONSTRAINT assistant_skill_install_request_pk PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_assistant_skill_install_request_tenant
+    ON public.assistant_skill_install_request (tenant_id, request_id);
+
+CREATE INDEX IF NOT EXISTS idx_asst_skill_install_req_tenant_status
+    ON public.assistant_skill_install_request (tenant_id, status, requested_at DESC);
+
+-- Name: assistant_skill_audit; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_skill_audit (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    skill_id character varying(64) NOT NULL,
+    action character varying(32) NOT NULL,
+    source character varying(64),
+    version character varying(32),
+    sha256 character varying(64),
+    operator_id bigint,
+    detail character varying(1024),
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_skill_audit
+    ADD CONSTRAINT assistant_skill_audit_pk PRIMARY KEY (id);
+
+CREATE INDEX idx_assistant_skill_audit_tenant_time
+    ON public.assistant_skill_audit (tenant_id, create_time);
+
+-- Name: assistant_sandbox_config; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_sandbox_config (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    cpu integer DEFAULT 1 NOT NULL,
+    memory_mib integer DEFAULT 512 NOT NULL,
+    disk_watchdog_mib integer DEFAULT 1024 NOT NULL,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_sandbox_config
+    ADD CONSTRAINT assistant_sandbox_config_pk PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_assistant_sandbox_config_tenant
+    ON public.assistant_sandbox_config (tenant_id);
+
+
+COMMENT ON TABLE public.assistant_skill_library_source IS 'Q16 技能库来源（租户级，显式 tenant_id 隔离）';
+COMMENT ON TABLE public.assistant_skill_library_item IS 'Q16 技能库条目（租户+来源+skill_id 唯一）';
+COMMENT ON TABLE public.assistant_skill_self_install_policy IS 'Q16 租户自助安装策略（每租户一行，tenant_id 主键）';
+COMMENT ON TABLE public.assistant_skill_install_request IS 'Q16 技能安装审批请求（租户内 request_id 唯一，PENDING→终态一次）';
+COMMENT ON TABLE public.assistant_skill_audit IS 'Q16 技能库操作审计（租户级）';
+COMMENT ON TABLE public.assistant_sandbox_config IS 'Q17 沙箱资源参数（平台级全局一行 tenant_id=000000）';
+COMMENT ON COLUMN public.assistant_sandbox_config.memory_mib IS '内存 MiB（128-65536；仅新建沙箱生效）';
+COMMENT ON COLUMN public.assistant_sandbox_config.disk_watchdog_mib IS '工作区磁盘 watchdog 软上限 MiB（128-1048576，非硬配额）';
+
+
+--
+-- Q20 数据保留 / 个人数据清理报告（2026-12-17 与 2026-12-17_settings_scope_lifecycle_scope_wallet.sql 同步）
+--
+
+-- Name: assistant_cleanup_report; Type: TABLE; Schema: public; Owner: -
+CREATE TABLE public.assistant_cleanup_report (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    user_id bigint,
+    requested_by bigint,
+    mode character varying(32),
+    table_counts text,
+    file_count integer DEFAULT 0,
+    transferred_automations integer DEFAULT 0,
+    cancelled_automations integer DEFAULT 0,
+    retention_until timestamp without time zone,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_cleanup_report
+    ADD CONSTRAINT assistant_cleanup_report_pk PRIMARY KEY (id);
+
+CREATE INDEX idx_asst_cleanup_report_tenant_time ON public.assistant_cleanup_report USING btree (tenant_id, create_time DESC, id DESC);
+CREATE INDEX idx_asst_cleanup_report_tenant_user_time ON public.assistant_cleanup_report USING btree (tenant_id, user_id, create_time DESC, id DESC);
+
+COMMENT ON TABLE public.assistant_cleanup_report IS 'Q20-1 个人数据清理报告：每次个人内容清除留一份可查/可导出的审计记录';
+COMMENT ON COLUMN public.assistant_cleanup_report.table_counts IS '各表清除计数 JSON（表名→行数）';
+COMMENT ON COLUMN public.assistant_cleanup_report.retention_until IS '财务/审计匿名化记录保留截止日';
+COMMENT ON COLUMN public.assistant_conversation.is_draft IS 'Q13 草稿会话标记：1=首建未发送草稿（列表/统计/配额不出现），0=正式会话';
+COMMENT ON COLUMN public.assistant_conversation.is_pinned IS 'Q13 置顶标记：1=置顶（保留期清理豁免），0=否';
+COMMENT ON COLUMN public.assistant_conversation.folder_task IS '图标接线板 Q1补-1 文件夹任务标记：1=左侧文件夹区上传文件夹建的任务，0=普通会话';
+COMMENT ON COLUMN public.assistant_action.operator_name IS 'Q22 真实操作人显示名（跨租户写操作留痕；旧行空，查询侧回退 sys_user 昵称）';
+COMMENT ON COLUMN public.assistant_action.login_tenant_id IS 'Q22 操作人登录租户（跨租户写操作留痕；旧行空，查询侧回退 sys_user 租户）';
+COMMENT ON COLUMN public.assistant_action.target_tenant_id IS 'Q22 被操作的目标租户（跨租户写操作行与 tenant_id 同值）';
+COMMENT ON COLUMN public.assistant_action.platform_admin IS 'Q22 平台管理员标记：1=是/0=否';
+COMMENT ON COLUMN public.automation.pause_reason IS '生命周期暂停原因（停用/删号/租户停用等；NULL=未因生命周期暂停）';
+COMMENT ON COLUMN public.tenant_billing_mode.daily_call_cap IS 'Q21 计费模块关闭时的每日 AI 调用次数兜底上限；NULL=不设上限';
+COMMENT ON COLUMN public.sys_oper_log.real_oper_name IS 'Q22 跨租户写操作真实操作人显示名';
+COMMENT ON COLUMN public.sys_oper_log.login_tenant_id IS 'Q22 跨租户写操作登录租户';
+COMMENT ON COLUMN public.sys_oper_log.target_tenant_id IS 'Q22 跨租户写操作目标租户';
+
+
+--
+-- 三张板并行·大批次 1（2026-12-17）：被挡能力登记 + 会话文件回收站（与 2026-12-17_three_boards_batch1.sql 同步）
+--
+
+-- Name: assistant_blocked_capability; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_blocked_capability (
+    id bigint NOT NULL,
+    tenant_id character varying(20) DEFAULT '000000'::character varying NOT NULL,
+    user_id bigint NOT NULL,
+    thread_id character varying(128),
+    need_text character varying(500) NOT NULL,
+    state character varying(8) NOT NULL,
+    source character varying(16) NOT NULL,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+ALTER TABLE ONLY public.assistant_blocked_capability
+    ADD CONSTRAINT assistant_blocked_capability_pk PRIMARY KEY (id);
+
+CREATE INDEX idx_asst_blocked_capability_tenant_time
+    ON public.assistant_blocked_capability USING btree (tenant_id, create_time);
+CREATE INDEX idx_asst_blocked_capability_user_time
+    ON public.assistant_blocked_capability USING btree (user_id, create_time);
+CREATE INDEX idx_asst_blocked_capability_thread_time
+    ON public.assistant_blocked_capability USING btree (thread_id, create_time);
+
+-- Name: assistant_workspace_trash; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_workspace_trash (
+    id bigint NOT NULL,
+    tenant_id character varying(20) DEFAULT '000000'::character varying NOT NULL,
+    user_id bigint NOT NULL,
+    thread_id character varying(128) NOT NULL,
+    trash_key character varying(64) NOT NULL,
+    original_path character varying(512) NOT NULL,
+    name character varying(255) NOT NULL,
+    is_dir boolean DEFAULT FALSE NOT NULL,
+    size_bytes bigint DEFAULT 0 NOT NULL,
+    deleted_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    expires_at timestamp without time zone NOT NULL
+);
+
+ALTER TABLE ONLY public.assistant_workspace_trash
+    ADD CONSTRAINT assistant_workspace_trash_pk PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_asst_workspace_trash_key
+    ON public.assistant_workspace_trash USING btree (trash_key);
+CREATE INDEX idx_asst_workspace_trash_owner
+    ON public.assistant_workspace_trash USING btree (tenant_id, user_id, thread_id);
+CREATE INDEX idx_asst_workspace_trash_expires
+    ON public.assistant_workspace_trash USING btree (expires_at);
+
+COMMENT ON TABLE public.assistant_blocked_capability IS '被挡能力登记：模型/用户登记「这项用不了」，供管理员按租户/日期统计';
+COMMENT ON COLUMN public.assistant_blocked_capability.need_text IS '用户想做的事一句话摘要（模型填写，工具侧限 200 字；列宽 500 留余量）';
+COMMENT ON COLUMN public.assistant_blocked_capability.state IS '挡在哪一档：A=运行环境未开启，B=已开启但检测未通过';
+COMMENT ON COLUMN public.assistant_blocked_capability.source IS '登记来源：tool=模型工具 report_blocked_capability，button=用户点「我需要这个能力」';
+COMMENT ON TABLE public.assistant_workspace_trash IS '会话文件回收站元数据：软删除台账，文件本体在会话可见目录之外的回收站目录；不计入会话配额';
+COMMENT ON COLUMN public.assistant_workspace_trash.trash_key IS '回收站条目键（UUID，接口 trashId），全局唯一';
+COMMENT ON COLUMN public.assistant_workspace_trash.original_path IS '删除前相对会话根目录的原始路径';
+COMMENT ON COLUMN public.assistant_workspace_trash.is_dir IS '是否目录：true=整棵目录进回收站';
+COMMENT ON COLUMN public.assistant_workspace_trash.size_bytes IS '文件/目录树字节数（展示用，不计入会话配额）';
+COMMENT ON COLUMN public.assistant_workspace_trash.expires_at IS '过期时间 = deleted_at + 30 天；过期后由 WorkspaceJanitor 清理且不可恢复';

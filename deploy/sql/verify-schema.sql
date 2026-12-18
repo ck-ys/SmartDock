@@ -1,6 +1,6 @@
 -- 建表自检：跑完 00..08 后执行，输出应为 0 行（没有 missing_table）
 -- 用法：psql -d smartdock -f deploy/sql/verify-schema.sql
--- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（132 张）。
+-- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（143 张）。
 -- 改了基线就按这两份重新列一遍（建表语句里的表名，一张一行）；后端测试 DeploySqlSyncTest 逐张核对，
 -- 改了 baseline 它会红。口径见 deploy/sql/initdb/README.md，别顺手手改这份清单。
 -- 排除迁移自建的备份表与白名单 dcs_changelog 之外无 dcs_ 名。
@@ -22,6 +22,7 @@ WITH expected(t) AS (VALUES
   ('public.ai_model_health'),
   ('public.ai_model_price'),
   ('public.ai_provider_access'),
+  ('public.ai_provider_rate'),
   ('public.ai_search_service'),
   ('public.ai_usage'),
   ('public.analytics_custom_report'),
@@ -34,6 +35,8 @@ WITH expected(t) AS (VALUES
   ('public.assistant_action'),
   ('public.assistant_announcement'),
   ('public.assistant_attachment'),
+  ('public.assistant_blocked_capability'),
+  ('public.assistant_cleanup_report'),
   ('public.assistant_compaction'),
   ('public.assistant_config'),
   ('public.assistant_conversation'),
@@ -49,11 +52,18 @@ WITH expected(t) AS (VALUES
   ('public.assistant_run'),
   ('public.assistant_run_issue'),
   ('public.assistant_runtime_setting'),
+  ('public.assistant_sandbox_config'),
   ('public.assistant_script_job'),
   ('public.assistant_skill'),
+  ('public.assistant_skill_audit'),
+  ('public.assistant_skill_install_request'),
+  ('public.assistant_skill_library_item'),
+  ('public.assistant_skill_library_source'),
+  ('public.assistant_skill_self_install_policy'),
   ('public.assistant_skill_usage'),
   ('public.assistant_user_pref'),
   ('public.assistant_user_quota'),
+  ('public.assistant_workspace_trash'),
   ('public.audit'),
   ('public.automation'),
   ('public.automation_run'),
@@ -127,6 +137,7 @@ WITH expected(t) AS (VALUES
   ('public.sys_tenant'),
   ('public.sys_tenant_package'),
   ('public.sys_user'),
+  ('public.sys_user_invite'),
   ('public.sys_user_post'),
   ('public.sys_user_role'),
   ('public.task'),
@@ -138,4 +149,5 @@ WITH expected(t) AS (VALUES
   ('public.wallet_payment_order'),
   ('public.word_fp_feedback')
 )
+
 SELECT t AS missing_table FROM expected WHERE to_regclass(t) IS NULL ORDER BY t;
