@@ -48,6 +48,12 @@ public interface SystemConstants {
     String TYPE_MENU = "C";
 
     /**
+     * 菜单类型（侧栏文字分隔，Q9-1 2026-12-16）：不可点、不展开、不占路由；
+     * 子页面直接挂同一父级目录，按 order 排在分隔标题之后。
+     */
+    String TYPE_LABEL = "L";
+
+    /**
      * 菜单类型（按钮）
      */
     String TYPE_BUTTON = "F";

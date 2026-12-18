@@ -180,7 +180,11 @@ class ModuleEntryGuardTest {
         // 部署级熔断启动播报：核心自检，不随业务模块开关
         "com.smartdock.risk.config.RolloutBreakerStartupListener#logClosedBreakers",
         // 扩展市场官方清单灌种：启动期把 classpath 的官方目录幂等写库；市场是核心页，不属于五个业务模块
-        "com.smartdock.market.support.ExtensionCatalogSeeder#<runner>");
+        "com.smartdock.market.support.ExtensionCatalogSeeder#<runner>",
+        // 邀请记录清理：租户成员管理是系统核心能力，不属于五个业务模块
+        "com.smartdock.shared.invite.service.UserInviteCleanupJob#cleanup",
+        // 沙箱资源参数启动加载：平台级全局配置（Q17），不属于五个业务模块
+        "com.smartdock.assistant.service.AssistantSandboxConfigService#loadOnStartup");
 
     // ---------------------------------------------------------------- 断言
 
@@ -204,9 +208,9 @@ class ModuleEntryGuardTest {
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
         assertEquals(17, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(39, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(41, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(17 + 1 + 39, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(17 + 1 + 41, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test

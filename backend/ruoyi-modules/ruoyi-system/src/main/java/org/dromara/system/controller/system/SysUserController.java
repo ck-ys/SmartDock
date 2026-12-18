@@ -10,6 +10,12 @@ import com.smartdock.shared.security.domain.DefaultPasswordDetector;
 import com.smartdock.shared.security.domain.PwdChangeFlags;
 import com.smartdock.shared.security.service.PwdChangeFlagService;
 import com.smartdock.shared.deployment.domain.OwnerOnly;
+import com.smartdock.shared.deployment.domain.bo.TransferOwnerBo;
+import com.smartdock.shared.deployment.domain.vo.TransferOwnerVo;
+import com.smartdock.shared.deployment.service.OwnerTransferService;
+import com.smartdock.shared.invite.domain.vo.InviteCreateVo;
+import com.smartdock.shared.invite.domain.vo.InviteListItemVo;
+import com.smartdock.shared.invite.service.UserInviteService;
 import com.smartdock.shared.ui.service.ThemePaletteService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.NotNull;
@@ -68,6 +74,8 @@ public class SysUserController extends BaseController {
     private final ThemePaletteService themePaletteService;
     private final PwdChangeFlagService pwdChangeFlagService;
     private final DefaultPasswordDetector defaultPasswordDetector;
+    private final UserInviteService userInviteService;
+    private final OwnerTransferService ownerTransferService;
 
     /**
      * 获取用户列表
@@ -248,11 +256,12 @@ public class SysUserController extends BaseController {
     @SaCheckPermission("system:user:remove")
     @Log(title = "用户管理", businessType = BusinessType.DELETE)
     @DeleteMapping("/{userIds}")
-    public R<Void> remove(@PathVariable Long[] userIds) {
+    public R<Void> remove(@PathVariable Long[] userIds,
+                          @RequestParam(value = "transferToUserId", required = false) Long transferToUserId) {
         if (ArrayUtil.contains(userIds, LoginHelper.getUserId())) {
             return R.fail("当前用户不能删除");
         }
-        return toAjax(userService.deleteUserByIds(userIds));
+        return toAjax(userService.deleteUserByIds(userIds, transferToUserId));
     }
 
     /**
@@ -361,6 +370,53 @@ public class SysUserController extends BaseController {
     @GetMapping("/list/dept/{deptId}")
     public R<List<SysUserVo>> listByDept(@PathVariable @NotNull Long deptId) {
         return R.ok(userService.selectUserListByDept(deptId));
+    }
+
+    /**
+     * 创建成员邀请（Q5-1）：明文 token 只在本次响应出现一次，库里只存哈希；
+     * 审计不保存请求/响应体，避免明文 token 进入 sys_oper_log。
+     */
+    @OwnerOnly
+    @SaCheckPermission("system:user:add")
+    @Log(title = "用户管理", businessType = BusinessType.INSERT,
+        isSaveRequestData = false, isSaveResponseData = false)
+    @RepeatSubmit()
+    @PostMapping("/invite")
+    public R<InviteCreateVo> createInvite() {
+        return R.ok(userInviteService.createInvite(LoginHelper.getUserId(), TenantHelper.getTenantId()));
+    }
+
+    /**
+     * 当前单位邀请记录列表（Q5-1）：响应不含 token/hash，状态按 DB 时钟推导。
+     */
+    @SaCheckPermission("system:user:list")
+    @GetMapping("/invite/list")
+    public TableDataInfo<InviteListItemVo> inviteList(PageQuery pageQuery) {
+        return userInviteService.listInvites(TenantHelper.getTenantId(), pageQuery);
+    }
+
+    /**
+     * 撤销邀请（Q5-1）：只允许撤销当前租户待使用（未使用、未撤销、未过期）的邀请。
+     */
+    @OwnerOnly
+    @SaCheckPermission("system:user:remove")
+    @Log(title = "用户管理", businessType = BusinessType.DELETE)
+    @DeleteMapping("/invite/{id}")
+    public R<Void> revokeInvite(@PathVariable Long id) {
+        userInviteService.revokeInvite(id, TenantHelper.getTenantId(), LoginHelper.getUserId());
+        return R.ok();
+    }
+
+    /**
+     * 转交负责人（Q5-1）：锁部署行 + 版本 CAS + 二次确认；成功后旧/新负责人会话在提交后踢下线。
+     */
+    @OwnerOnly
+    @SaCheckPermission("system:user:edit")
+    @Log(title = "转交负责人", businessType = BusinessType.GRANT)
+    @RepeatSubmit()
+    @PostMapping("/transferOwner")
+    public R<TransferOwnerVo> transferOwner(@Validated @RequestBody TransferOwnerBo bo) {
+        return R.ok(ownerTransferService.transferOwner(bo, LoginHelper.getUserId(), TenantHelper.getTenantId()));
     }
 
 }

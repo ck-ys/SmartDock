@@ -37,6 +37,11 @@ public class MetaVo {
      */
     private String activeMenu;
 
+    /**
+     * 菜单类型（M 目录 / C 页面 / L 侧栏文字分隔，Q9-1 2026-12-16：前端按类型渲染，不再靠 path='#' 猜）
+     */
+    private String menuType;
+
     public MetaVo(String title, String icon) {
         this.title = title;
         this.icon = icon;

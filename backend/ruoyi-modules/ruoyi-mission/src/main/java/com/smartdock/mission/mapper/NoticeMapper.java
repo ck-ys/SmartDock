@@ -1,7 +1,9 @@
 package com.smartdock.mission.mapper;
 
+import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.smartdock.mission.domain.Notice;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -29,4 +31,11 @@ public interface NoticeMapper extends BaseMapper<Notice> {
         ON CONFLICT (tenant_id, user_id, dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING
         """)
     int insertIgnoreDedup(@Param("n") Notice n);
+
+    /** 清除通道（Q20-1）：个人通知按 (tenant,user) 物理删除。
+     *  显式传租户跨租户清理（平台超管注销租户 X），方法级忽略租户插件防二次拼接当前会话租户；
+     *  其他通知读写仍保留插件租户过滤。 */
+    @InterceptorIgnore(tenantLine = "true")
+    @Delete("DELETE FROM notice WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
+    int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 }

@@ -126,6 +126,9 @@ public class SysOperLogServiceImpl implements ISysOperLogService {
             .eq(operLog.getStatus() != null,
                 SysOperLog::getStatus, operLog.getStatus())
             .like(StringUtils.isNotBlank(operLog.getOperName()), SysOperLog::getOperName, operLog.getOperName())
+            .like(StringUtils.isNotBlank(operLog.getRealOperName()), SysOperLog::getRealOperName, operLog.getRealOperName())
+            .eq(StringUtils.isNotBlank(operLog.getLoginTenantId()), SysOperLog::getLoginTenantId, operLog.getLoginTenantId())
+            .eq(StringUtils.isNotBlank(operLog.getTargetTenantId()), SysOperLog::getTargetTenantId, operLog.getTargetTenantId())
             .between(beginTime != null && endTime != null,
                 SysOperLog::getOperTime, beginTime, endTime);
     }

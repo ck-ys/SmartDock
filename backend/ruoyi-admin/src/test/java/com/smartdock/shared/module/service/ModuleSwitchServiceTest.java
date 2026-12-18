@@ -1,6 +1,7 @@
 package com.smartdock.shared.module.service;
 
 import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.module.domain.ModuleDisableGuard;
 import com.smartdock.shared.module.domain.ModuleKeys;
 import com.smartdock.shared.module.domain.ModuleProvisioningHandler;
 import com.smartdock.shared.module.domain.ModuleRegistry;
@@ -37,6 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -67,8 +69,11 @@ class ModuleSwitchServiceTest {
     private final DeploymentService deploymentService = mock(DeploymentService.class);
     @SuppressWarnings("unchecked")
     private final ObjectProvider<ModuleProvisioningHandler> handlers = mock(ObjectProvider.class);
+    @SuppressWarnings("unchecked")
+    private final ObjectProvider<ModuleDisableGuard> disableGuards = mock(ObjectProvider.class);
     private final ModuleProvisioningHandler riskHandler = mock(ModuleProvisioningHandler.class);
     private final ModuleProvisioningHandler profileHandler = mock(ModuleProvisioningHandler.class);
+    private final ModuleDisableGuard billingGuard = mock(ModuleDisableGuard.class);
 
     /** 内存里的状态表：id → 行 */
     private final Map<Long, SysModule> store = new LinkedHashMap<>();
@@ -361,13 +366,120 @@ class ModuleSwitchServiceTest {
         assertNull(service.restorePoint(T), "之后动过就不再给恢复点");
     }
 
+    @Test
+    void 关闭计费_校验失败_拒绝且不写库也不做初始化() {
+        seedClosed();
+        service.switchModule(switchBo(ModuleKeys.BILLING, "0", false, "开计费"), OP);
+        useBillingGuard();
+        doThrow(new ServiceException("本单位尚未配置可用的模型钥匙，不能关闭计费模块", 409))
+            .when(billingGuard).assertCanDisable(T);
+        clearInvocations(moduleMapper, auditMapper, riskHandler, profileHandler);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+            () -> service.switchModule(switchBo(ModuleKeys.BILLING, "1", false, "关计费"), OP));
+
+        assertEquals(409, ex.getCode().intValue());
+        verify(billingGuard).assertCanDisable(T);
+        verify(moduleMapper, never()).updateStatus(anyLong(), anyString(), any());
+        verify(moduleMapper, never()).insertRow(any());
+        verifyNoInteractions(auditMapper);
+        assertEquals("0", store.get(idOf(ModuleKeys.BILLING)).getStatus(), "拒绝后计费仍保持开着");
+        assertEquals(1, audits.size(), "只有准备阶段开计费的一条审计");
+        verifyNoInteractions(riskHandler, profileHandler);
+    }
+
+    @Test
+    void 关闭计费_校验通过_正常写状态与审计() {
+        seedClosed();
+        service.switchModule(switchBo(ModuleKeys.BILLING, "0", false, "开计费"), OP);
+        useBillingGuard();
+        int before = audits.size();
+
+        ModuleSwitchResultVo vo = service.switchModule(switchBo(ModuleKeys.BILLING, "1", false, "关计费"), OP);
+
+        verify(billingGuard).assertCanDisable(T);
+        assertEquals(1, vo.getChanged().size());
+        assertEquals(ModuleKeys.BILLING, vo.getChanged().get(0).getModuleKey());
+        assertEquals("DISABLE", audits.get(before).getAction());
+        assertEquals("1", store.get(idOf(ModuleKeys.BILLING)).getStatus());
+        assertEquals(Boolean.FALSE, vo.getAfter().get(ModuleKeys.BILLING));
+    }
+
+    @Test
+    void 关闭非计费模块_不触发计费关闭守卫() {
+        seedClosed();
+        useBillingGuard();
+        doThrow(new ServiceException("不该触发", 409)).when(billingGuard).assertCanDisable(anyString());
+        service.switchModule(switchBo(ModuleKeys.PROFILE, "0", false, "开画像"), OP);
+
+        ModuleSwitchResultVo vo = service.switchModule(switchBo(ModuleKeys.PROFILE, "1", false, "关画像"), OP);
+
+        assertEquals(Boolean.FALSE, vo.getAfter().get(ModuleKeys.PROFILE));
+        verify(billingGuard, never()).assertCanDisable(anyString());
+    }
+
+    @Test
+    void 套用组合_含关闭计费_校验失败拒绝_通过才落库() {
+        seedClosed();
+        service.switchModule(switchBo(ModuleKeys.BILLING, "0", false, "开计费"), OP);
+        useBillingGuard();
+        doThrow(new ServiceException("本单位尚未配置可用的模型钥匙，不能关闭计费模块", 409))
+            .when(billingGuard).assertCanDisable(T);
+        ModulePresetBo bo = new ModulePresetBo();
+        bo.setPreset("CLOSE_ALL");
+        int before = audits.size();
+        clearInvocations(moduleMapper);
+
+        ServiceException ex = assertThrows(ServiceException.class, () -> service.applyPreset(bo, OP));
+
+        assertEquals(409, ex.getCode().intValue());
+        verify(billingGuard).assertCanDisable(T);
+        verify(moduleMapper, never()).updateStatus(anyLong(), anyString(), any());
+        verify(moduleMapper, never()).insertRow(any());
+        assertEquals(before, audits.size(), "被拒的组合不写审计");
+        assertEquals("0", store.get(idOf(ModuleKeys.BILLING)).getStatus());
+
+        doNothing().when(billingGuard).assertCanDisable(T);
+        ModuleSwitchResultVo vo = service.applyPreset(bo, OP);
+
+        assertEquals(Boolean.FALSE, vo.getAfter().get(ModuleKeys.BILLING));
+        assertEquals("1", store.get(idOf(ModuleKeys.BILLING)).getStatus());
+    }
+
+    @Test
+    void 恢复全部关闭前组合_只打开计费不触发关闭守卫() {
+        seedClosed();
+        service.switchModule(switchBo(ModuleKeys.BILLING, "0", false, "开计费"), OP);
+        useBillingGuard();
+        ModulePresetBo close = new ModulePresetBo();
+        close.setPreset("CLOSE_ALL");
+        String closedBatch = service.applyPreset(close, OP).getBatchId();
+        verify(billingGuard).assertCanDisable(T);
+        clearInvocations(billingGuard);
+        doThrow(new ServiceException("不该触发", 409)).when(billingGuard).assertCanDisable(anyString());
+
+        ModuleRestoreBo restore = new ModuleRestoreBo();
+        restore.setBatchId(closedBatch);
+        ModuleSwitchResultVo vo = service.restoreLast(restore, OP);
+
+        assertEquals(Boolean.TRUE, vo.getAfter().get(ModuleKeys.BILLING));
+        assertEquals("0", store.get(idOf(ModuleKeys.BILLING)).getStatus());
+        verify(billingGuard, never()).assertCanDisable(anyString());
+    }
+
     // ------------------------------------------------------------------
     // 内存假件
     // ------------------------------------------------------------------
 
+    private void useBillingGuard() {
+        when(disableGuards.orderedStream()).thenAnswer(inv -> Stream.of(billingGuard));
+        when(billingGuard.moduleKey()).thenReturn(ModuleKeys.BILLING);
+    }
+
     private void seedClosed() {
-        service = new ModuleSwitchService(moduleMapper, auditMapper, deploymentService, handlers);
+        service = new ModuleSwitchService(moduleMapper, auditMapper, deploymentService, handlers, disableGuards);
         when(handlers.orderedStream()).thenAnswer(inv -> Stream.of(riskHandler, profileHandler));
+        when(disableGuards.orderedStream()).thenAnswer(inv -> Stream.empty());
         when(riskHandler.moduleKey()).thenReturn(ModuleKeys.RISK);
         when(profileHandler.moduleKey()).thenReturn(ModuleKeys.PROFILE);
         when(moduleMapper.selectByTenantForUpdate(anyString())).thenAnswer(inv -> store.values().stream()

@@ -124,4 +124,13 @@ public class SysOperLogBo {
      */
     private Map<String, Object> params = new HashMap<>();
 
+
+    /** Q20/03C P0 #17 真实操作人 */
+    private String realOperName;
+
+    /** Q20/03C P0 #17 登录租户 */
+    private String loginTenantId;
+
+    /** Q20/03C P0 #17 目标租户 */
+    private String targetTenantId;
 }

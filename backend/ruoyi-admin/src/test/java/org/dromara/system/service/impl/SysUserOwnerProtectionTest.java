@@ -1,7 +1,9 @@
 package org.dromara.system.service.impl;
 
 import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.deployment.service.OwnerSessionKicker;
 import org.dromara.common.core.exception.ServiceException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.dromara.system.mapper.SysDeptMapper;
 import org.dromara.system.mapper.SysPostMapper;
 import org.dromara.system.mapper.SysRoleMapper;
@@ -38,8 +40,10 @@ class SysUserOwnerProtectionTest {
     private final SysUserRoleMapper userRoleMapper = mock(SysUserRoleMapper.class);
     private final SysUserPostMapper userPostMapper = mock(SysUserPostMapper.class);
     private final DeploymentService deploymentService = mock(DeploymentService.class);
+    private final OwnerSessionKicker ownerSessionKicker = mock(OwnerSessionKicker.class);
+    private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final SysUserServiceImpl service = new SysUserServiceImpl(baseMapper, deptMapper, roleMapper,
-        postMapper, userRoleMapper, userPostMapper, deploymentService);
+        postMapper, userRoleMapper, userPostMapper, deploymentService, ownerSessionKicker, eventPublisher);
 
     @Test
     void 部署owner_不允许被停用删除或重置() {
