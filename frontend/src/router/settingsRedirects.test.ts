@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { legacySettingsRedirect } from './settingsRedirects';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+describe('设置旧地址兼容重定向（2026-12-18 大批次 2 Q8-1）', () => {
+  it('/agent/caps?s=skills|tools|mcp 重定向到设置页对应分节，并保留非敏感附加参数', () => {
+    expect(legacySettingsRedirect('/agent/caps', { s: 'skills' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'skills' }
+    });
+    expect(legacySettingsRedirect('/agent/caps', { s: 'tools' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'tools' }
+    });
+    expect(legacySettingsRedirect('/agent/caps', { s: 'mcp' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'mcp' }
+    });
+    expect(legacySettingsRedirect('/agent/caps', { s: 'skills', skill: 'sk-1' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'skills', skill: 'sk-1' }
+    });
+    // 尾斜杠与非字符串值也按同一路径处理，值归一成字符串
+    expect(legacySettingsRedirect('/agent/caps/', { s: 'tools', page: 2, flag: true })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'tools', page: '2', flag: 'true' }
+    });
+  });
+
+  it('重定向丢弃敏感参数（token / password / secret / cookie 等），不把隐私带到新地址', () => {
+    expect(
+      legacySettingsRedirect('/agent/caps', {
+        s: 'skills',
+        skill: 'sk-1',
+        token: 'abc',
+        access_token: 'xyz',
+        password: 'p',
+        secret: 's',
+        api_key: 'k',
+        cookie: 'c',
+        authorization: 'Bearer x'
+      })
+    ).toEqual({
+      path: '/agent/settings',
+      query: { s: 'skills', skill: 'sk-1' }
+    });
+  });
+
+  it('敏感参数判定不区分大小写；数组 query 取首个非空值、空数组丢弃', () => {
+    expect(
+      legacySettingsRedirect('/agent/caps', {
+        s: 'skills',
+        Token: 't',
+        API_KEY: 'k',
+        Cookie: 'c',
+        Password: 'p',
+        keep: ['x', 'y'],
+        drop: []
+      })
+    ).toEqual({ path: '/agent/settings', query: { s: 'skills', keep: 'x' } });
+  });
+
+  it('/agent/deployment 保持独立页，不重定向进设置页', () => {
+    expect(legacySettingsRedirect('/agent/deployment', { scope: 'tenant' })).toBeNull();
+  });
+
+  it('/agent/caps 的其它分节与空值不拦截（独立页原样承接，不 404）', () => {
+    expect(legacySettingsRedirect('/agent/caps', { s: 'audit' })).toBeNull();
+    expect(legacySettingsRedirect('/agent/caps', { s: 'memory' })).toBeNull();
+    expect(legacySettingsRedirect('/agent/caps', {})).toBeNull();
+    expect(legacySettingsRedirect('/agent/caps', { s: 'bogus' })).toBeNull();
+    expect(legacySettingsRedirect('/agent/caps', undefined)).toBeNull();
+    expect(legacySettingsRedirect('/agent/caps/', {})).toBeNull();
+  });
+
+  it('/agent/caps?s=automation 仍回工作台自动化页', () => {
+    expect(legacySettingsRedirect('/agent/caps', { s: 'automation' })).toEqual({ path: '/agent/automation' });
+    expect(legacySettingsRedirect('/agent/caps', { s: 'automation', token: 'x' })).toEqual({ path: '/agent/automation' });
+  });
+
+  it('保留 /ai/memory 与 /user/profile?tab=resetPwd 给其它入口，不拦截', () => {
+    expect(legacySettingsRedirect('/ai/memory', {})).toBeNull();
+    expect(legacySettingsRedirect('/user/profile', { tab: 'resetPwd' })).toBeNull();
+    expect(legacySettingsRedirect('/agent/automation', {})).toBeNull();
+    expect(legacySettingsRedirect('/agent/settings', { s: 'skills' })).toBeNull();
+  });
+
+  it('路由在 caps 路由上挂 beforeEnter 调旧地址重定向，旧能力中心组件与 deployment 独立路由都保留', () => {
+    const router = fs.readFileSync(path.join(HERE, 'index.ts'), 'utf8');
+    expect(router).toContain("import { legacySettingsRedirect } from './settingsRedirects'");
+    expect(router).toContain("beforeEnter: (to) => legacySettingsRedirect('/agent/caps', to.query) ?? true");
+    expect(router).toMatch(/path: 'deployment',\s*component: \(\) => import\('@\/views\/smartdock\/agent\/deployment\/index\.vue'\)/);
+    expect(router).toMatch(/path: 'caps',\s*component: \(\) => import\('@\/views\/smartdock\/assistant\/caps\/index\.vue'\)/);
+    expect(router).not.toMatch(/path: 'deployment',\s*redirect: \(to\) => legacySettingsRedirect/);
+    expect(router).not.toMatch(/path: 'caps',\s*redirect: \(to\) => legacySettingsRedirect/);
+  });
+});

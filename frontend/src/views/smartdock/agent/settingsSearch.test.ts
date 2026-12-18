@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { filterSettingsSearch, SETTINGS_SEARCH_INDEX } from './settingsSearch';
+import { filterSettingsSearch, SETTINGS_SECTION_LABEL, SETTINGS_SEARCH_INDEX } from './settingsSearch';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -26,34 +26,97 @@ describe('设置页搜索索引', () => {
     expect(filterSettingsSearch('默认密码').map((e) => e.id)).toContain('default-pwd-reminder');
     expect(filterSettingsSearch('mcp').map((e) => e.id)).toContain('cap-mcp');
     expect(filterSettingsSearch('记忆 条数').map((e) => e.id)).toContain('memory-usage');
+    expect(filterSettingsSearch('沙箱').map((e) => e.id)).toContain('cap-runtime');
   });
 
-  it('无匹配返回空数组；外链条目带 to', () => {
+  it('无匹配返回空数组；全部入口都在设置壳内分节，不再有离开设置壳的外链', () => {
     expect(filterSettingsSearch('不存在的设置xyz')).toEqual([]);
-    const links = SETTINGS_SEARCH_INDEX.filter((e) => e.section === 'link');
-    expect(links.length).toBeGreaterThan(0);
-    expect(links.every((e) => typeof e.to === 'string' && e.to.startsWith('/agent/caps'))).toBe(true);
-    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'deployment-mode')?.to).toBe('/agent/deployment');
+    expect(SETTINGS_SEARCH_INDEX.every((e) => !('to' in e))).toBe(true);
+    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'deployment-mode')?.section).toBe('deployment');
+    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-skills')?.section).toBe('skills');
+    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-tools')?.section).toBe('tools');
+    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-mcp')?.section).toBe('mcp');
+    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-audit')?.section).toBe('audit');
+    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-runtime')?.section).toBe('runtime');
   });
 
-  it('每个本页设置项在设置页里都有 data-set-row 锚点（搜索定位不许落空）', () => {
+  it('死 link 分节 / label / 外链字段已清理', () => {
+    const source = fs.readFileSync(path.join(HERE, 'settingsSearch.ts'), 'utf8');
+    expect(source).not.toContain("| 'link'");
+    expect(source).not.toContain("link: '能力中心'");
+    expect(source).not.toContain('to?: string');
+    expect(Object.keys(SETTINGS_SECTION_LABEL)).not.toContain('link');
+    expect(SETTINGS_SEARCH_INDEX.some((e) => (e.section as string) === 'link')).toBe(false);
+  });
+
+  it('设置壳只读技能分节支持 ?skill= 深链选中与详情', () => {
+    const cap = fs.readFileSync(path.join(HERE, 'SettingsCapabilityPanel.vue'), 'utf8');
+    expect(cap).toContain("import { useRoute } from 'vue-router'");
+    expect(cap).toContain('route.query.skill');
+    expect(cap).toContain('function deepSkillId()');
+    expect(cap).toContain('async function openReadSkill(');
+    expect(cap).toContain('getAssistantSkillDetailView(');
+    expect(cap).toContain('normalizeSkillDetail(');
+    expect(cap).toContain('const readSkillId = ref');
+    expect(cap).toContain('readSkillId === s.id');
+    expect(cap).toContain('v-if="readSkill"');
+    expect(cap).toContain('void openReadSkill(prefer)');
+  });
+
+  it('搜索按权限过滤：无审计权限不显示审计；环境页隐藏时不显示环境', () => {
+    const ids = filterSettingsSearch('', SETTINGS_SEARCH_INDEX, { canAudit: false, runtimeAccess: 'hidden' }).map((e) => e.id);
+    expect(ids).not.toContain('cap-audit');
+    expect(ids).not.toContain('cap-runtime');
+    expect(ids).toContain('deployment-mode');
+    const member = filterSettingsSearch('', SETTINGS_SEARCH_INDEX, { canAudit: true, runtimeAccess: 'readonly' }).map((e) => e.id);
+    expect(member).toContain('cap-audit');
+    expect(member).toContain('cap-runtime');
+  });
+
+  it('搜索按 canManageModels 过滤：普通成员搜不到模型设置假入口，管理员可见', () => {
+    const noModel = filterSettingsSearch('', SETTINGS_SEARCH_INDEX, { canManageModels: false });
+    expect(noModel.some((e) => e.id === 'model-settings' || e.section === 'model')).toBe(false);
+    expect(filterSettingsSearch('模型设置', SETTINGS_SEARCH_INDEX, { canManageModels: false }).map((e) => e.id)).not.toContain('model-settings');
+    expect(filterSettingsSearch('', SETTINGS_SEARCH_INDEX, { canManageModels: true }).map((e) => e.id)).toContain('model-settings');
+  });
+
+  it('每个本页设置项在设置页/内嵌能力面板里都有 data-set-row 锚点（搜索定位不许落空）', () => {
     const source = fs.readFileSync(path.join(HERE, 'settings.vue'), 'utf8');
-    const pageRows = SETTINGS_SEARCH_INDEX.filter((e) => !e.to);
-    const missing = pageRows.filter((e) => !source.includes(`data-set-row="${e.id}"`)).map((e) => e.id);
+    const capSource = fs.readFileSync(path.join(HERE, 'SettingsCapabilityPanel.vue'), 'utf8');
+    const hasAnchor = (id: string) => {
+      if (id === 'cap-skills' || id === 'cap-tools' || id === 'cap-mcp') {
+        // 智能体四项小样：技能 / 工具 / MCP 由设置页动态锚点定位（settings.vue 的 section 分支）
+        return source.includes(':data-set-row="`cap-${agentCapSection}`"');
+      }
+      if (id === 'cap-audit') {
+        return capSource.includes('const anchorId = computed(() => `cap-${props.section}`)') && capSource.includes(':data-set-row="anchorId"');
+      }
+      if (id === 'cap-runtime') return source.includes('data-set-row="cap-runtime"');
+      return source.includes(`data-set-row="${id}"`);
+    };
+    const missing = SETTINGS_SEARCH_INDEX.filter((e) => !hasAnchor(e.id)).map((e) => e.id);
     expect(missing).toEqual([]);
   });
 
-  it('部署形态在设置左栏有入口（首启向导承诺「设置 → 部署形态」）', () => {
+  it('部署形态不回设置左栏：左栏只分个人 / 智能体两组，旧管理分节不再进左栏', () => {
     const source = fs.readFileSync(path.join(HERE, 'settings.vue'), 'utf8');
-    expect(source).toContain("to: '/agent/deployment'");
-    expect(source).toContain("label: '部署形态'");
+    expect(source).not.toContain("section: 'deployment'");
+    expect(source).not.toContain("to: '/agent/deployment'");
+    expect(source).toContain('buildSettingsNavGroups(');
+    expect(source).toContain('v-for="g in navGroups"');
+    expect(source).toContain('const next = resolveSettingsRouteSection(rawS)');
   });
 
-  it('搜索入口与弹层已接线（按钮 + 弹层 + 定位高亮）', () => {
+  it('搜索入口与弹层已接线（按钮 + 弹层 + 定位高亮），并按权限过滤审计/环境/模型', () => {
     const source = fs.readFileSync(path.join(HERE, 'settings.vue'), 'utf8');
     expect(source).toContain('class="set-search"');
     expect(source).toContain('class="ss-dialog"');
-    expect(source).toContain('filterSettingsSearch(searchQuery.value)');
+    expect(source).toContain('filterSettingsSearch(searchQuery.value');
+    expect(source).toContain('canAudit: canAudit.value');
+    expect(source).toContain('runtimeAccess: effectiveRuntimeAccess.value');
+    expect(source).toMatch(
+      /filterSettingsSearch\(searchQuery\.value, SETTINGS_SEARCH_INDEX, \{\s*canAudit: canAudit\.value,\s*\/\/[^\n]*\n\s*runtimeAccess: effectiveRuntimeAccess\.value === 'hidden' \? 'readonly' : effectiveRuntimeAccess\.value,\s*canManageModels: canManageModels\.value\s*\}\)/
+    );
     expect(source).toContain('data-set-row');
     expect(source).toContain("classList.add('set-found')");
   });

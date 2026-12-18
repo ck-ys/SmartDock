@@ -105,3 +105,38 @@ export interface ResetPwdForm {
   newPassword: string;
   confirmPassword: string;
 }
+
+/** 邀请成员状态（与后端枚举逐字一致） */
+export type UserInviteStatus = 'PENDING' | 'USED' | 'EXPIRED' | 'REVOKED';
+
+/** 创建邀请返回：token 只展示一次 */
+export interface UserInviteCreateVO {
+  id: string | number;
+  token: string;
+  expireAt: string;
+  invitePath: string;
+}
+
+/** 邀请记录行 */
+export interface UserInviteRecordVO {
+  id: string | number;
+  inviterName: string;
+  roleName: string;
+  status: UserInviteStatus;
+  expireAt: string | null;
+  usedAt: string | null;
+  createdAt: string | null;
+}
+
+/** 邀请记录分页查询 */
+export interface UserInviteQuery extends PageQuery {
+  pageNum: number;
+  pageSize: number;
+}
+
+/** 转交负责人入参 */
+export interface TransferOwnerForm {
+  targetUserId: string | number;
+  expectedVersion: number;
+  confirmUserName: string;
+}

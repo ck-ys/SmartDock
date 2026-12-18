@@ -73,6 +73,9 @@
                 <el-button v-has-permi="['system:user:add']" type="primary" plain icon="Plus" @click="handleAdd()">新增</el-button>
               </el-col>
               <el-col :span="1.5">
+                <el-button v-has-permi="['system:user:add']" type="primary" plain icon="UserFilled" @click="openInviteDialog">邀请成员</el-button>
+              </el-col>
+              <el-col :span="1.5">
                 <el-button v-has-permi="['system:user:edit']" type="success" plain :disabled="single" icon="Edit" @click="handleUpdate()">
                   修改
                 </el-button>
@@ -161,7 +164,7 @@
                 </template>
               </el-table-column>
 
-              <el-table-column label="操作" fixed="right" width="150" class-name="small-padding fixed-width">
+              <el-table-column label="操作" fixed="right" width="190" class-name="small-padding fixed-width">
                 <template #default="scope">
                   <el-tooltip v-if="!isProtectedUser(scope.row)" content="修改" placement="top">
                     <el-button v-hasPermi="['system:user:edit']" link type="primary" icon="Edit" @click="handleUpdate(scope.row)"></el-button>
@@ -181,6 +184,20 @@
                       type="primary"
                       icon="CircleCheck"
                       @click="handleAuthRole(scope.row)"
+                    ></el-button>
+                  </el-tooltip>
+
+                  <el-tooltip v-if="canTransferRow(scope.row)" content="转交负责人" placement="top">
+                    <el-button v-hasPermi="['system:user:edit']" link type="warning" icon="Switch" @click="openTransferDialog()"></el-button>
+                  </el-tooltip>
+
+                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="离场清理" placement="top">
+                    <el-button
+                      v-hasPermi="['smartdock:assistant:session:manage']"
+                      link
+                      type="warning"
+                      icon="Warning"
+                      @click="openCleanupDialog(scope.row)"
                     ></el-button>
                   </el-tooltip>
                 </template>
@@ -211,6 +228,18 @@
               <template #actions="{ row }">
                 <el-button v-if="!isProtectedUser(row)" v-hasPermi="['system:user:edit']" size="small" @click="handleUpdate(row)">编辑</el-button>
                 <el-button v-if="!isProtectedUser(row)" v-hasPermi="['system:user:remove']" size="small" type="danger" plain @click="handleDelete(row)">删除</el-button>
+                <el-button v-if="canTransferRow(row)" v-hasPermi="['system:user:edit']" size="small" type="warning" plain @click="openTransferDialog()"
+                  >转交负责人</el-button
+                >
+                <el-button
+                  v-if="!isProtectedUser(row)"
+                  v-hasPermi="['smartdock:assistant:session:manage']"
+                  size="small"
+                  type="warning"
+                  plain
+                  @click="openCleanupDialog(row)"
+                  >离场清理</el-button
+                >
               </template>
             </mobile-row-list>
           </div>
@@ -343,6 +372,136 @@
       </template>
     </el-dialog>
 
+    <!-- 邀请成员对话框（业务走向板 Q5-1）：24 小时一次性链接 + 当前租户邀请记录 -->
+    <el-dialog v-model="inviteDialog.visible" title="邀请成员" width="min(760px, 92vw)" append-to-body @close="resetInviteDialog">
+      <div class="invite-dialog">
+        <p class="invite-dialog__notice">邀请链接 24 小时有效、仅可使用一次、注册后自动成为普通成员。</p>
+        <div class="invite-dialog__create">
+          <el-button v-hasPermi="['system:user:add']" type="primary" :loading="inviteDialog.creating" @click="handleCreateInvite">
+            生成邀请链接
+          </el-button>
+          <span class="invite-dialog__hint">链接只展示一次，请生成后及时复制发送给成员。</span>
+        </div>
+        <div v-if="inviteDialog.link" class="invite-dialog__link">
+          <el-input ref="inviteLinkInputRef" :model-value="inviteDialog.link" readonly @focus="selectInviteLink" />
+          <el-button type="primary" plain @click="copyInviteLink">复制链接</el-button>
+          <div v-if="inviteDialog.copyFailed" class="invite-dialog__copy-fallback">自动复制失败，请手动选中上方链接后复制。</div>
+        </div>
+        <p v-if="inviteDialog.linkExpireAt" class="invite-dialog__expire">有效期至：{{ inviteDialog.linkExpireAt }}</p>
+
+        <div class="invite-dialog__records">
+          <div class="invite-dialog__records-head">
+            <span>邀请记录</span>
+            <el-button link type="primary" :loading="inviteDialog.loading" @click="loadInviteList">刷新</el-button>
+          </div>
+          <ListState
+            :loading="inviteDialog.loading && !inviteDialog.records.length"
+            :error="inviteDialog.listError"
+            :empty="false"
+            @retry="loadInviteList"
+          >
+            <el-table v-loading="inviteDialog.loading" class="ui-table" :data="inviteDialog.records" size="small">
+              <el-table-column label="状态" width="90" align="center">
+                <template #default="scope">
+                  <el-tag :type="inviteStatusMeta(scope.row.status).tagType" effect="plain">{{ inviteStatusMeta(scope.row.status).label }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="inviterName" label="邀请人" min-width="100" align="center" :show-overflow-tooltip="true" />
+              <el-table-column prop="roleName" label="角色" min-width="90" align="center" :show-overflow-tooltip="true" />
+              <el-table-column prop="expireAt" label="过期时间" min-width="150" align="center" :show-overflow-tooltip="true">
+                <template #default="scope">{{ scope.row.expireAt || '—' }}</template>
+              </el-table-column>
+              <el-table-column prop="usedAt" label="使用时间" min-width="150" align="center" :show-overflow-tooltip="true">
+                <template #default="scope">{{ scope.row.usedAt || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="操作" width="80" align="center" fixed="right">
+                <template #default="scope">
+                  <el-button
+                    v-if="isInviteRevocable(scope.row.status)"
+                    v-hasPermi="['system:user:remove']"
+                    link
+                    type="danger"
+                    @click="handleRevokeInvite(scope.row)"
+                    >撤销</el-button
+                  >
+                  <span v-else>—</span>
+                </template>
+              </el-table-column>
+              <template #empty>
+                <div class="ui-empty">暂无邀请记录</div>
+              </template>
+            </el-table>
+          </ListState>
+          <pagination
+            v-show="inviteDialog.total > 0"
+            v-model:page="inviteDialog.pageNum"
+            v-model:limit="inviteDialog.pageSize"
+            :total="inviteDialog.total"
+            @pagination="loadInviteList"
+          />
+        </div>
+      </div>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button @click="inviteDialog.visible = false">关闭</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- 转交负责人对话框（业务走向板 Q5-1） -->
+    <el-dialog v-model="transferDialog.visible" title="转交负责人" width="min(560px, 92vw)" append-to-body @close="resetTransferDialog">
+      <div class="transfer-dialog">
+        <div class="transfer-dialog__notice">
+          <div class="transfer-dialog__notice-title">转交后会发生什么</div>
+          <ul>
+            <li>旧负责人立即失去 owner 配置权限，当前会话会被下线；</li>
+            <li>Org 形态下同时移除旧负责人的平台管理员角色；</li>
+            <li>新负责人需要重新登录才能拿到权限。</li>
+          </ul>
+        </div>
+        <el-form label-width="90px" class="dcs-form-narrow">
+          <el-form-item label="新负责人">
+            <el-select
+              v-model="transferDialog.targetUserId"
+              filterable
+              :loading="transferDialog.candidatesLoading"
+              placeholder="请选择启用成员"
+            >
+              <el-option
+                v-for="item in transferDialog.candidates"
+                :key="item.userId"
+                :label="`${item.nickName || item.userName}（${item.userName}）`"
+                :value="String(item.userId)"
+              />
+            </el-select>
+            <div class="transfer-dialog__hint">
+              仅列出当前租户已启用成员（不含本人与当前 owner）；候选来自用户列表，最多加载前 200 条{{
+                transferDialog.candidatesFallback ? '（本次加载失败，已回退为当前页列表）' : ''
+              }}。
+            </div>
+          </el-form-item>
+          <el-form-item label="确认账号">
+            <el-input
+              v-model="transferDialog.confirmUserName"
+              :disabled="!selectedTransferTarget"
+              :placeholder="selectedTransferTarget ? `请输入目标登录账号 ${selectedTransferTarget.userName}` : '请先选择新负责人'"
+            />
+            <div v-if="selectedTransferTarget && !transferConfirmMatched" class="transfer-dialog__hint">
+              请输入目标登录账号 {{ selectedTransferTarget.userName }} 以确认转交。
+            </div>
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button type="danger" :loading="transferDialog.submitting" :disabled="!transferConfirmMatched" @click="handleTransferOwner">
+            确认转交
+          </el-button>
+          <el-button @click="transferDialog.visible = false">取消</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
     <!-- 用户导入对话框 -->
     <el-dialog v-model="upload.open" :title="upload.title" width="480px" append-to-body>
       <el-upload
@@ -376,12 +535,35 @@
         </div>
       </template>
     </el-dialog>
+
+    <!-- Q20-1：成员离场清理（保留只读 / 导出 / 清除）+ 二次确认 + 审计提示 -->
+    <el-dialog v-model="cleanupDialog.visible" title="成员离场清理" width="min(580px, 92vw)" append-to-body @close="resetCleanupDialog">
+      <div class="cleanup-dialog">
+        <p class="cleanup-dialog__notice">
+          对成员「{{ cleanupDialog.userName || cleanupDialog.userId }}」选择离场处理方式。无论选择哪一项都会记入审计；清除后个人内容不可恢复，财务与审计记录匿名保留。
+        </p>
+        <el-radio-group v-model="cleanupDialog.choice" class="cleanup-dialog__choices">
+          <el-radio value="retain">
+            保留（只读）：保留会话、记忆与文件，不清理数据；停用账号即暂停自动化，重新启用需本人确认恢复
+          </el-radio>
+          <el-radio value="export">导出：导出该成员的清理报告与保留口径摘要（不含私聊正文），不删除数据</el-radio>
+          <el-radio value="clear">清除：按清理清单清除个人内容，不可恢复；财务与审计匿名保留</el-radio>
+        </el-radio-group>
+        <p class="cleanup-dialog__tip">确认前会再次弹出二次确认；导出仅 owner 或平台管理员可执行，需输入确认词「确认导出」，导出与清除由后端校验权限并写入审计。</p>
+      </div>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button @click="cleanupDialog.visible = false">取消</el-button>
+          <el-button type="primary" :loading="cleanupDialog.submitting" @click="confirmCleanup">确认执行</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup name="User" lang="ts">
 import api from '@/api/system/user';
-import { UserForm, UserQuery, UserVO } from '@/api/system/user/types';
+import { UserForm, UserQuery, UserVO, UserInviteRecordVO } from '@/api/system/user/types';
 import { DeptTreeVO, DeptVO } from '@/api/system/dept/types';
 import { RoleVO } from '@/api/system/role/types';
 import { PostVO } from '@/api/system/post/types';
@@ -390,11 +572,21 @@ import { to } from 'await-to-js';
 import { optionselect } from '@/api/system/post';
 import { checkPermi } from '@/utils/permission';
 import { getDeployment } from '@/api/smartdock/deployment';
+import type { DeploymentVo } from '@/api/smartdock/deployment';
 import { useUserStore } from '@/store/modules/user';
+import { exportAssistantMemberData, purgeAssistantMemberData } from '@/api/smartdock/assistant/retention';
 import MobileRowList from '@/components/MobileRowList/index.vue';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import ListState from '@/components/ListState/index.vue';
 import { buildLoginNameChangeConfirmMessage, shouldConfirmLoginNameChange } from './utils/userNameChangePolicy';
+import {
+  buildInviteLink,
+  canShowTransferOwner,
+  filterTransferCandidates,
+  inviteStatusMeta,
+  isInviteRevocable,
+  isTransferConfirmed
+} from './utils/invitePolicy';
 
 const router = useRouter();
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
@@ -402,8 +594,14 @@ const { sys_normal_disable, sys_user_sex, sys_user_level } = toRefs<any>(proxy?.
 const userList = ref<UserVO[]>([]);
 /** 平台转向：部署 owner（与账号 1 一样不可停用/删除/重置/改角色，后端同样拦） */
 const ownerUserId = ref<number | string | null>(null);
+/** 部署形态完整返回（owner 转交入口条件与 expectedVersion 来源，业务走向板 Q5-1） */
+const deployment = ref<DeploymentVo | null>(null);
 const isProtectedUser = (row: { userId?: string | number | null }) =>
   row.userId === 1 || (ownerUserId.value != null && String(row.userId) === String(ownerUserId.value));
+/** 仅当前部署 owner 在 owner 行看到「转交负责人」入口 */
+const canTransferRow = (row: { userId?: string | number | null }) => {
+  return canShowTransferOwner(row, deployment.value, useUserStore().userId);
+};
 const loading = ref(true);
 // 2026-11-01 Q3=乙：手机档默认收起筛选区（否则表格/行卡要滚过一整屏表单才看得到）
 const showSearch = ref(!window.matchMedia('(max-width: 992px)').matches);
@@ -458,6 +656,74 @@ const queryFormRef = ref<ElFormInstance>();
 const userFormRef = ref<ElFormInstance>();
 const uploadRef = ref<ElUploadInstance>();
 const formDialogRef = ref<ElDialogInstance>();
+const inviteLinkInputRef = ref<ElInputInstance>();
+
+interface InviteDialogState {
+  visible: boolean;
+  creating: boolean;
+  loading: boolean;
+  listError: boolean;
+  records: UserInviteRecordVO[];
+  total: number;
+  pageNum: number;
+  pageSize: number;
+  link: string;
+  linkExpireAt: string;
+  copyFailed: boolean;
+}
+const inviteDialog = reactive<InviteDialogState>({
+  visible: false,
+  creating: false,
+  loading: false,
+  listError: false,
+  records: [],
+  total: 0,
+  pageNum: 1,
+  pageSize: 10,
+  link: '',
+  linkExpireAt: '',
+  copyFailed: false
+});
+
+interface TransferDialogState {
+  visible: boolean;
+  submitting: boolean;
+  candidatesLoading: boolean;
+  candidatesFallback: boolean;
+  candidates: UserVO[];
+  targetUserId: string;
+  confirmUserName: string;
+}
+const transferDialog = reactive<TransferDialogState>({
+  visible: false,
+  submitting: false,
+  candidatesLoading: false,
+  candidatesFallback: false,
+  candidates: [],
+  targetUserId: '',
+  confirmUserName: ''
+});
+const selectedTransferTarget = computed(
+  () => transferDialog.candidates.find((item) => String(item.userId) === String(transferDialog.targetUserId)) ?? null
+);
+const transferConfirmMatched = computed(
+  () => !!selectedTransferTarget.value && isTransferConfirmed(transferDialog.confirmUserName, selectedTransferTarget.value.userName)
+);
+
+interface CleanupDialogState {
+  visible: boolean;
+  userId: string | number;
+  userName: string;
+  choice: 'retain' | 'export' | 'clear';
+  submitting: boolean;
+}
+const cleanupDialog = reactive<CleanupDialogState>({
+  visible: false,
+  userId: '',
+  userName: '',
+  choice: 'retain',
+  submitting: false
+});
 
 const dialog = reactive<DialogOption>({
   visible: false,
@@ -663,6 +929,72 @@ const handleStatusChange = async (row: UserVO) => {
     row.status = row.status === '0' ? '1' : '0';
   }
 };
+
+/** Q20-1：成员离场清理入口（保留只读 / 导出 / 清除） */
+const openCleanupDialog = (row: UserVO) => {
+  cleanupDialog.userId = row.userId ?? '';
+  cleanupDialog.userName = row.nickName || row.userName || '';
+  cleanupDialog.choice = 'retain';
+  cleanupDialog.submitting = false;
+  cleanupDialog.visible = true;
+};
+
+const resetCleanupDialog = () => {
+  cleanupDialog.submitting = false;
+};
+
+const confirmCleanup = async () => {
+  const userId = cleanupDialog.userId;
+  if (userId === '' || userId === null || userId === undefined) return;
+  const choice = cleanupDialog.choice;
+  const actionText =
+    choice === 'retain' ? '保留（只读）并停用账号' : choice === 'export' ? '导出该成员数据' : '按清理清单清除该成员个人内容（不可恢复）';
+  try {
+    await ElMessageBox.confirm(
+      `确认对成员「${cleanupDialog.userName || userId}」执行「${actionText}」？操作会记入审计。${
+        choice === 'clear' ? '清除后个人内容不可恢复，财务与审计记录匿名保留。' : ''
+      }`,
+      '二次确认',
+      { confirmButtonText: '确认执行', cancelButtonText: '取消', type: choice === 'clear' ? 'warning' : 'info' }
+    );
+  } catch {
+    return;
+  }
+  cleanupDialog.submitting = true;
+  try {
+    if (choice === 'retain') {
+      await api.changeUserStatus(userId, '1');
+      ElMessage.success('已保留数据并停用账号（只读），操作已记入审计');
+    } else if (choice === 'export') {
+      try {
+        await ElMessageBox.prompt(
+          `成员离场导出仅 owner 或平台管理员可执行，且导出的是清理报告与保留口径摘要（不含私聊正文）。请输入「确认导出」继续。`,
+          'owner 二次确认',
+          {
+            confirmButtonText: '确认导出',
+            cancelButtonText: '取消',
+            inputPlaceholder: '确认导出',
+            inputValidator: (v: string) => v === '确认导出' || '请输入「确认导出」'
+          }
+        );
+      } catch {
+        cleanupDialog.submitting = false;
+        return;
+      }
+      await exportAssistantMemberData(userId, true);
+      // 下载结果由 download() 自带提示（失败会显示错误），这里不抢先报成功
+    } else {
+      await purgeAssistantMemberData(userId);
+      ElMessage.success('已按清理清单清除成员个人内容，操作已记入审计');
+    }
+    cleanupDialog.visible = false;
+    await getList();
+  } catch {
+    ElMessage.error('离场清理失败，请稍后再试');
+  } finally {
+    cleanupDialog.submitting = false;
+  }
+};
 /** 跳转角色分配 */
 const handleAuthRole = (row: UserVO) => {
   const userId = row.userId;
@@ -824,10 +1156,166 @@ const resetForm = () => {
   form.value.id = undefined;
   form.value.status = '1';
 };
-onMounted(() => {
-  getDeployment().then(({ data }) => {
+const loadDeployment = () => {
+  return getDeployment().then(({ data }) => {
     ownerUserId.value = data?.ownerUserId ?? null;
+    deployment.value = data ?? null;
   }).catch(() => {});
+};
+
+/** 邀请成员弹窗：打开即拉当前租户邀请记录，链接只在生成后展示一次 */
+const openInviteDialog = () => {
+  inviteDialog.pageNum = 1;
+  inviteDialog.link = '';
+  inviteDialog.linkExpireAt = '';
+  inviteDialog.copyFailed = false;
+  inviteDialog.visible = true;
+  void loadInviteList();
+};
+
+const resetInviteDialog = () => {
+  inviteDialog.link = '';
+  inviteDialog.linkExpireAt = '';
+  inviteDialog.copyFailed = false;
+};
+
+const loadInviteList = async () => {
+  inviteDialog.loading = true;
+  inviteDialog.listError = false;
+  try {
+    const res = await api.listUserInvites({ pageNum: inviteDialog.pageNum, pageSize: inviteDialog.pageSize });
+    inviteDialog.records = res.rows ?? [];
+    inviteDialog.total = res.total ?? 0;
+  } catch (e) {
+    console.warn('[system/user] 邀请记录加载失败:', e);
+    inviteDialog.listError = true;
+    inviteDialog.records = [];
+    inviteDialog.total = 0;
+  } finally {
+    inviteDialog.loading = false;
+  }
+};
+
+const handleCreateInvite = async () => {
+  if (inviteDialog.creating) return;
+  inviteDialog.creating = true;
+  inviteDialog.copyFailed = false;
+  try {
+    const res = await api.createUserInvite();
+    const data = res.data;
+    inviteDialog.link = buildInviteLink(window.location.origin, data);
+    inviteDialog.linkExpireAt = data?.expireAt ?? '';
+    if (!inviteDialog.link) {
+      ElMessage.error('邀请链接生成失败，请重试');
+    } else {
+      ElMessage.success('邀请链接已生成，请复制后发送给成员');
+    }
+    await loadInviteList();
+  } catch {
+    // 请求封装已提示后端错误
+  } finally {
+    inviteDialog.creating = false;
+  }
+};
+
+const selectInviteLink = () => {
+  inviteLinkInputRef.value?.select?.();
+};
+
+const copyInviteLink = async () => {
+  const link = inviteDialog.link;
+  if (!link) return;
+  inviteDialog.copyFailed = false;
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+    await navigator.clipboard.writeText(link);
+    ElMessage.success('邀请链接已复制');
+  } catch {
+    inviteDialog.copyFailed = true;
+    ElMessage.warning('复制失败，请手动选中链接后复制');
+    await nextTick();
+    selectInviteLink();
+  }
+};
+
+const handleRevokeInvite = async (row: UserInviteRecordVO) => {
+  try {
+    await ElMessageBox.confirm('撤销后该邀请链接立即失效，确认撤销吗？', '撤销邀请', {
+      confirmButtonText: '撤销',
+      cancelButtonText: '取消',
+      type: 'warning'
+    });
+  } catch {
+    return;
+  }
+  try {
+    await api.revokeUserInvite(row.id);
+    ElMessage.success('邀请已撤销');
+    await loadInviteList();
+  } catch {
+    // 请求封装已提示后端错误
+  }
+};
+
+/** 转交负责人：候选仅当前租户用户列表里的启用成员，排除本人与当前 owner */
+const openTransferDialog = async () => {
+  transferDialog.visible = true;
+  transferDialog.targetUserId = '';
+  transferDialog.confirmUserName = '';
+  transferDialog.candidates = [];
+  transferDialog.candidatesFallback = false;
+  transferDialog.candidatesLoading = true;
+  const ownerId = deployment.value?.ownerUserId ?? ownerUserId.value;
+  const currentUserId = useUserStore().userId;
+  try {
+    const res = await api.listUser({ pageNum: 1, pageSize: 200, status: '0' });
+    transferDialog.candidates = filterTransferCandidates(res.rows ?? [], ownerId, currentUserId);
+  } catch (e) {
+    console.warn('[system/user] 转交候选成员加载失败，回退当前页列表:', e);
+    transferDialog.candidatesFallback = true;
+    transferDialog.candidates = filterTransferCandidates(userList.value, ownerId, currentUserId);
+  } finally {
+    transferDialog.candidatesLoading = false;
+  }
+};
+
+const resetTransferDialog = () => {
+  transferDialog.targetUserId = '';
+  transferDialog.confirmUserName = '';
+};
+
+const handleTransferOwner = async () => {
+  const target = selectedTransferTarget.value;
+  const version = deployment.value?.version;
+  if (!target || version == null) {
+    ElMessage.warning('请选择要转交的新负责人');
+    return;
+  }
+  if (!isTransferConfirmed(transferDialog.confirmUserName, target.userName)) {
+    ElMessage.warning(`请输入目标登录账号 ${target.userName} 以确认转交`);
+    return;
+  }
+  transferDialog.submitting = true;
+  try {
+    await api.transferOwner({
+      targetUserId: target.userId,
+      expectedVersion: version,
+      confirmUserName: transferDialog.confirmUserName.trim()
+    });
+    transferDialog.visible = false;
+    useUserStore().clearSession();
+    ElMessage.success('负责人已转交，请重新登录');
+    await router.push('/login');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '转交失败，请稍后再试');
+    await Promise.all([loadDeployment(), getList()]);
+  } finally {
+    transferDialog.submitting = false;
+  }
+};
+
+onMounted(() => {
+  loadDeployment();
   getDeptTree(); // 初始化部门数据
   getList(); // 初始化列表数据
   proxy?.getConfigKey('sys.user.initPassword').then((response) => {
@@ -874,5 +1362,106 @@ async function handleDeptChange(value: number | string) {
 
 :deep(.el-tag:not(.el-tag--plain)) {
   border-color: transparent;
+}
+
+.invite-dialog__notice {
+  margin: 0 0 var(--dcs-space-md);
+  color: var(--dcs-text-regular);
+  font-size: var(--dcs-font-base);
+  line-height: 1.6;
+}
+.invite-dialog__create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dcs-space-sm);
+}
+.invite-dialog__hint {
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+}
+.invite-dialog__link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dcs-space-sm);
+  margin-top: var(--dcs-space-md);
+}
+.invite-dialog__link :deep(.el-input) {
+  flex: 1;
+  min-width: 0;
+}
+.invite-dialog__copy-fallback {
+  width: 100%;
+  color: var(--dcs-color-warning);
+  font-size: var(--dcs-font-xs);
+}
+.invite-dialog__expire {
+  margin: var(--dcs-space-sm) 0 0;
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-xs);
+}
+.invite-dialog__records {
+  margin-top: var(--dcs-space-lg);
+}
+.invite-dialog__records-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--dcs-space-sm);
+  color: var(--dcs-text-primary);
+  font-size: var(--dcs-font-lg);
+  font-weight: 600;
+}
+
+.transfer-dialog__notice {
+  margin-bottom: var(--dcs-space-lg);
+  padding: var(--dcs-space-md);
+  border-radius: var(--dcs-radius-md);
+  background: var(--dcs-color-warning-light-9);
+  color: var(--dcs-text-regular);
+  font-size: var(--dcs-font-base);
+  line-height: 1.6;
+}
+.transfer-dialog__notice-title {
+  color: var(--dcs-text-primary);
+  font-weight: 600;
+}
+.transfer-dialog__notice ul {
+  margin: var(--dcs-space-sm) 0 0;
+  padding-left: 18px;
+}
+.transfer-dialog__hint {
+  width: 100%;
+  margin-top: var(--dcs-space-xs);
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+}
+
+.cleanup-dialog__notice {
+  margin: 0 0 var(--dcs-space-md);
+  color: var(--dcs-text-regular);
+  font-size: var(--dcs-font-base);
+  line-height: 1.6;
+}
+.cleanup-dialog__choices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dcs-space-sm);
+}
+.cleanup-dialog__choices :deep(.el-radio) {
+  height: auto;
+  margin-right: 0;
+  white-space: normal;
+  line-height: 1.6;
+}
+.cleanup-dialog__tip {
+  margin: var(--dcs-space-md) 0 0;
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
 }
 </style>

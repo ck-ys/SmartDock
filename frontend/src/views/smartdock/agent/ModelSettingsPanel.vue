@@ -1,0 +1,968 @@
+<template>
+  <section class="msp" aria-label="模型设置">
+    <div v-if="loading && !presets.length" class="msp-state">正在读取模型与厂商…</div>
+    <div v-else-if="loadError" class="msp-state msp-err">
+      <span>模型设置暂时打不开：{{ loadError }}</span>
+      <el-button size="small" @click="init">重试</el-button>
+    </div>
+    <div v-else class="msp-body">
+      <!-- 左栏：预置厂商 / 自定义供应商两组（带真标 + 绿点=已接入） -->
+      <aside class="msp-nav" aria-label="模型厂商">
+        <div class="msp-grp">预置厂商</div>
+        <button
+          v-for="p in groups.builtin"
+          :key="p.provider"
+          type="button"
+          class="msp-vendor"
+          :class="{ on: activeProvider === p.provider }"
+          :aria-current="activeProvider === p.provider ? 'true' : undefined"
+          @click="activeProvider = p.provider"
+        >
+          <ProviderLogo :provider="p.provider" :size="20" />
+          <span class="msp-vname">{{ p.providerName }}</span>
+          <span
+            class="msp-dot"
+            :class="{ on: isConfigured(p.provider) }"
+            :title="isConfigured(p.provider) ? '已接入' : '未接入'"
+            :aria-label="isConfigured(p.provider) ? '已接入' : '未接入'"
+          />
+        </button>
+        <div class="msp-grp">自定义供应商</div>
+        <button
+          v-for="p in groups.custom"
+          :key="p.provider"
+          type="button"
+          class="msp-vendor"
+          :class="{ on: activeProvider === p.provider }"
+          :aria-current="activeProvider === p.provider ? 'true' : undefined"
+          @click="activeProvider = p.provider"
+        >
+          <ProviderLogo :provider="p.provider" :size="20" />
+          <span class="msp-vname">{{ p.providerName }}</span>
+          <span class="msp-dot" :class="{ on: isConfigured(p.provider) }" :title="isConfigured(p.provider) ? '已接入' : '未接入'" />
+        </button>
+        <div v-if="!groups.custom.length" class="msp-nav-note">没有自定义供应商</div>
+      </aside>
+
+      <!-- 右栏：厂商详情 + 多钥匙列表卡（与后台共用） + 模型列表 -->
+      <div v-if="activePreset" class="msp-detail">
+        <div class="msp-head">
+          <ProviderLogo :provider="activeProvider" :size="40" />
+          <div class="msp-head-main">
+            <div class="msp-title">
+              <b>{{ activePreset.providerName }}</b>
+              <span class="msp-pill" :class="{ on: isConfigured(activeProvider) }">
+                {{ isConfigured(activeProvider) ? '已接入' : '未接入' }}
+              </span>
+            </div>
+            <div class="msp-url">{{ activeBaseUrl || '尚未设置接口地址' }}</div>
+          </div>
+        </div>
+
+        <p v-if="!canWrite" class="msp-ro-note">仅负责人（或平台管理员）可修改模型与钥匙；当前为只读视图。</p>
+
+        <ProviderKeysCard
+          :tenant-id="props.tenantId"
+          :provider="activeProvider"
+          compact
+          @loaded="onKeysLoaded"
+          @changed="onKeysChanged"
+        />
+
+        <div class="msp-models">
+          <div class="msp-models-head">
+            <div class="msp-models-title">
+              <b>模型</b>
+              <span class="msp-count">{{ activeModels.length }} 个</span>
+            </div>
+            <div class="msp-models-acts">
+              <el-tooltip :content="applyTip('从厂商接口拉回可用模型列表')" placement="top">
+                <span>
+                  <el-button size="small" :disabled="!canApplyModels" :loading="pull.loading" @click="openPull">拉取模型</el-button>
+                </span>
+              </el-tooltip>
+              <el-tooltip :content="applyTip('手动填一个模型名（可先拉取再选）')" placement="top">
+                <span>
+                  <el-button size="small" type="primary" plain :disabled="!canApplyModels" @click="openAddModel">添加模型</el-button>
+                </span>
+              </el-tooltip>
+            </div>
+          </div>
+
+          <div v-if="modelsLoading && !models.length" class="msp-empty">正在读取模型…</div>
+          <div v-else-if="!activeModels.length" class="msp-empty">
+            {{
+              activeEnabledKeys > 0
+                ? '还没有模型：点「拉取模型」从厂商取回可用列表，或「添加模型」手动填写。'
+                : '还没有模型：先在上方 API 钥匙卡里添加一把启用的钥匙，再拉取或添加模型。'
+            }}
+          </div>
+          <div v-else class="msp-list">
+            <div v-for="row in activeModels" :key="String(row.configId)" class="msp-row" :class="{ off: row.enabled !== '1' }">
+              <div class="msp-row-main">
+                <b class="msp-mname" :title="row.modelName">{{ row.modelName }}</b>
+                <span class="msp-pill muted">{{ useTypeText(row.useType) }}</span>
+                <span v-if="row.enabled !== '1'" class="msp-pill">已停用</span>
+              </div>
+              <span class="msp-ctx">{{ formatContextWindow(row.contextWindow) }}</span>
+              <div class="msp-row-acts">
+                <el-tooltip content="编辑模型" placement="top">
+                  <el-button link type="primary" icon="Edit" :disabled="!canWrite" :aria-label="`编辑 ${row.modelName}`" @click="openEditModel(row)" />
+                </el-tooltip>
+                <el-tooltip content="删除模型" placement="top">
+                  <el-button
+                    link
+                    type="danger"
+                    icon="Delete"
+                    :disabled="!canWrite || deletingId === row.configId"
+                    :aria-label="`删除 ${row.modelName}`"
+                    @click="onDeleteModel(row)"
+                  />
+                </el-tooltip>
+                <el-tooltip :content="canWrite ? (row.enabled === '1' ? '停用（立即不可调）' : '恢复可用') : '仅负责人可改'" placement="top">
+                  <span>
+                    <el-switch
+                      :model-value="row.enabled === '1'"
+                      size="small"
+                      :disabled="!canWrite || togglingId === row.configId"
+                      :aria-label="`${row.modelName} 启停开关`"
+                      @change="(v) => onToggleModel(row, v === true)"
+                    />
+                  </span>
+                </el-tooltip>
+              </div>
+            </div>
+          </div>
+
+          <p class="msp-foot">
+            模型与钥匙属于当前租户；保存即生效，不用重启。企业后台「AI 模型与钥匙」读写同一张表、同一组接口，两边刷新即一致。
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 添加 / 编辑模型 -->
+    <el-dialog
+      v-model="modelDialog.visible"
+      :title="modelDialog.mode === 'add' ? `添加模型 · ${activePreset?.providerName || ''}` : '编辑模型'"
+      width="520px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <el-form ref="modelFormRef" :model="modelForm" :rules="modelRules" label-position="top">
+        <el-form-item label="模型名称" prop="modelName">
+          <el-input v-model="modelForm.modelName" placeholder="如 deepseek-chat / claude-sonnet-5-5" maxlength="120" @blur="onModelNameBlur" />
+        </el-form-item>
+        <el-form-item label="使用类型">
+          <el-radio-group v-model="modelForm.useType">
+            <el-radio value="CHAT">AI 调用</el-radio>
+            <el-radio value="EMBEDDING">向量化</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="接口格式">
+          <el-select v-model="modelForm.apiFormat" style="width: 100%">
+            <el-option v-for="f in formats" :key="f.value" :label="f.label" :value="f.value" />
+          </el-select>
+        </el-form-item>
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="上下文窗口（tokens）">
+              <el-input-number v-model="modelForm.contextWindow" :min="0" :step="1024" controls-position="right" style="width: 100%" placeholder="可留空" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="最大输出 tokens（可选）">
+              <el-input-number v-model="modelForm.maxTokens" :min="0" :step="512" controls-position="right" style="width: 100%" placeholder="留空=模型默认" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <p class="msp-dialog-hint">钥匙与接口地址沿用上方 API 钥匙（{{ activeBaseUrl || '未设置' }}），不用在这里重填。</p>
+      </el-form>
+      <template #footer>
+        <el-button @click="modelDialog.visible = false">取 消</el-button>
+        <el-button type="primary" :loading="modelDialog.saving" @click="saveModel">保 存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 拉取模型 -->
+    <el-dialog v-model="pull.visible" :title="`拉取模型 · ${activePreset?.providerName || ''}`" width="560px" append-to-body>
+      <div v-if="pull.loading" class="msp-empty">正在向厂商获取模型列表…</div>
+      <div v-else-if="pull.error" class="msp-state msp-err">
+        <span>{{ pull.error }}</span>
+        <el-button size="small" @click="fetchPullModels">重试</el-button>
+      </div>
+      <template v-else>
+        <div class="msp-pull-bar">
+          <span>共 {{ pull.models.length }} 个，已添加 {{ existingModelNames.size }} 个；勾选要新增的模型</span>
+          <div>
+            <el-button link type="primary" :disabled="!selectablePull.length" @click="pull.selected = selectablePull.map((m) => m.modelId)">全选可添加</el-button>
+            <el-button link :disabled="!pull.selected.length" @click="pull.selected = []">清空</el-button>
+          </div>
+        </div>
+        <div v-if="!pull.models.length" class="msp-empty">厂商返回了空列表——确认钥匙有效，或手动「添加模型」。</div>
+        <div v-else class="msp-pull-list">
+          <label v-for="m in pull.models" :key="m.modelId" class="msp-pull-row" :class="{ added: existingModelNames.has(m.modelId) }">
+            <el-checkbox
+              :model-value="pull.selected.includes(m.modelId)"
+              :disabled="existingModelNames.has(m.modelId)"
+              @change="(v) => togglePull(m.modelId, v === true)"
+            />
+            <span class="msp-pull-name" :title="m.modelId">{{ m.modelId }}</span>
+            <span v-if="m.free === true" class="msp-pill pos">免费</span>
+            <span v-if="existingModelNames.has(m.modelId)" class="msp-pill">已添加</span>
+          </label>
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="pull.visible = false">取 消</el-button>
+        <el-button type="primary" :disabled="!pull.selected.length" :loading="pull.adding" @click="addPulledModels">
+          添加所选（{{ pull.selected.length }}）
+        </el-button>
+      </template>
+    </el-dialog>
+  </section>
+</template>
+
+<script setup lang="ts">
+/**
+ * 工作台设置壳「模型设置」分节内容（2026-12-16 业务走向板 Q2-1 / Q2 附 K-1）。
+ *
+ * - 左栏两组：预置厂商 / 自定义供应商；右栏厂商详情（与后台共用 ProviderKeysCard + 模型列表）。
+ * - 读写走现有 /ai-config 接口；写接口后端 @OwnerOnly + smartdock:ai:*，普通成员只读（ai-config:query）。
+ * - 模型列表四等分信息：名称/类型、上下文窗口、编辑/删除、启停开关；拉取与添加都复用现有探测/保存接口。
+ * - 保存即生效，不重启；每个失败都给明确回执，不谎报全成功。
+ */
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useUserStore } from '@/store/modules/user';
+import { useDeploymentStore } from '@/store/modules/deployment';
+import ProviderLogo from '@/components/ProviderLogo.vue';
+import ProviderKeysCard from '@/views/smartdock/ai-config/ProviderKeysCard.vue';
+import {
+  addAiConfig,
+  delAiConfig,
+  listAiApiFormats,
+  listAiConfig,
+  listAiProviderPresets,
+  matchAiCapability,
+  probeAiModels,
+  updateAiConfig
+} from '@/api/smartdock/ai';
+import type { AiConfigForm, AiConfigVO, AiModelVO, AiProviderAccessVO, AiProviderPresetVO } from '@/api/smartdock/ai/types';
+import {
+  formatContextWindow,
+  pickInitialProvider,
+  providerConfigured,
+  splitProviderGroups,
+  useTypeText
+} from './modelSettings';
+
+/** 为 UI 小弹窗留一份同库类型（AiApiFormatVO 未从 index 再导出时也不至于 any） */
+interface FormatOpt {
+  value: string;
+  label: string;
+}
+
+const props = defineProps<{ tenantId: string }>();
+const userStore = useUserStore();
+const deployStore = useDeploymentStore();
+// Q2：Solo/Shared 只有 owner 能写（@OwnerOnly，超管不豁免）；Org 走角色权限。
+const ownerGate = computed(() => deployStore.mode === 'org' || deployStore.vo?.owner === true);
+const canWrite = computed(() => {
+  if (!ownerGate.value) return false;
+  const p = userStore.permissions || [];
+  return p.includes('*:*:*') || p.includes('smartdock:ai:add') || p.includes('smartdock:ai:edit');
+});
+
+const loading = ref(false);
+const modelsLoading = ref(false);
+const loadError = ref('');
+let initSeq = 0;
+let modelsSeq = 0;
+const presets = ref<AiProviderPresetVO[]>([]);
+const models = ref<AiConfigVO[]>([]);
+const formats = ref<FormatOpt[]>([
+  { value: 'CHAT_COMPLETIONS', label: 'Chat Completions（OpenAI 兼容）' },
+  { value: 'ANTHROPIC_MESSAGES', label: 'Anthropic Messages（Claude 格式）' },
+  { value: 'RESPONSES', label: 'Responses（OpenAI 新版）' }
+]);
+const activeProvider = ref('');
+const enabledKeyCount = ref<Record<string, number>>({});
+const activeKeys = ref<AiProviderAccessVO[]>([]);
+
+const groups = computed(() => splitProviderGroups(presets.value));
+const activePreset = computed(() => presets.value.find((p) => p.provider === activeProvider.value) || null);
+const activeModels = computed(() => models.value.filter((m) => m.provider === activeProvider.value));
+const activeEnabledKeys = computed(() => activeKeys.value.filter((k) => k.enabled !== '0').length);
+const canApplyModels = computed(() => canWrite.value && activeEnabledKeys.value > 0);
+const activeBaseUrl = computed(() => {
+  const key = activeKeys.value.find((k) => k.enabled !== '0') || activeKeys.value[0];
+  return (
+    activePreset.value?.baseUrl ||
+    key?.baseUrl ||
+    activeModels.value.find((m) => m.baseUrl)?.baseUrl ||
+    ''
+  );
+});
+const activeApiFormat = computed(() => {
+  const key = activeKeys.value.find((k) => k.enabled !== '0') || activeKeys.value[0];
+  return key?.apiFormat || activePreset.value?.apiFormat || 'CHAT_COMPLETIONS';
+});
+
+function isConfigured(provider: string) {
+  return providerConfigured(provider, models.value, enabledKeyCount.value);
+}
+function applyTip(what: string): string {
+  if (!canWrite.value) return '仅负责人（或平台管理员）可改';
+  if (activeEnabledKeys.value <= 0) return '先在上方 API 钥匙卡里添加一把启用中的钥匙';
+  return what;
+}
+
+function onKeysLoaded(rows: AiProviderAccessVO[]) {
+  activeKeys.value = rows;
+  const enabled = rows.filter((k) => k.enabled !== '0').length;
+  enabledKeyCount.value = { ...enabledKeyCount.value, [activeProvider.value]: enabled };
+}
+async function onKeysChanged() {
+  /* 钥匙变更后模型行的接入态/地址可能变，刷新列表；KeysCard 自己也会重拉 */
+  await loadModels();
+}
+
+async function loadModels() {
+  if (!props.tenantId) return;
+  const my = ++modelsSeq;
+  const tenantId = props.tenantId;
+  modelsLoading.value = true;
+  try {
+    const res: any = await listAiConfig({ tenantId, pageNum: 1, pageSize: 200 });
+    if (my !== modelsSeq) return;
+    models.value = (res?.rows ?? res?.data?.rows ?? []) as AiConfigVO[];
+    // 兜底补全左栏绿点：有挂载模型且接入态/行内钥匙存在的厂商也算已接入
+    const counts = { ...enabledKeyCount.value };
+    for (const m of models.value) {
+      if (m.accessConfigured || m.apiKey === '****' || m.apiKeyMask) {
+        if (!counts[m.provider]) counts[m.provider] = 1;
+      }
+    }
+    enabledKeyCount.value = counts;
+  } catch (e: any) {
+    if (my !== modelsSeq) return;
+    models.value = [];
+    ElMessage.error(e?.message || '模型列表加载失败，请重试');
+  } finally {
+    if (my === modelsSeq) modelsLoading.value = false;
+  }
+}
+
+async function init() {
+  const my = ++initSeq;
+  loading.value = true;
+  loadError.value = '';
+  try {
+    if (!deployStore.loaded) await deployStore.fetch();
+    if (my !== initSeq) return;
+    const [presetRes, fmtRes]: any[] = await Promise.all([
+      listAiProviderPresets(),
+      listAiApiFormats().catch(() => null)
+    ]);
+    if (my !== initSeq) return;
+    presets.value = (presetRes?.data ?? []) as AiProviderPresetVO[];
+    if (fmtRes?.data?.length) {
+      formats.value = fmtRes.data.map((f: any) => ({ value: f.value, label: f.label }));
+    }
+    await loadModels();
+    if (my !== initSeq) return;
+    if (!presets.value.some((p) => p.provider === activeProvider.value)) {
+      activeProvider.value = pickInitialProvider(presets.value, models.value);
+    }
+    loadError.value = '';
+  } catch (e: any) {
+    if (my !== initSeq) return;
+    loadError.value = e?.message || '请求失败';
+  } finally {
+    if (my === initSeq) loading.value = false;
+  }
+}
+
+watch(activeProvider, () => {
+  activeKeys.value = [];
+  pull.visible = false;
+  modelDialog.visible = false;
+});
+
+/** 切换租户：清空上一租户现场并重载；initSeq/modelsSeq 递增让旧租户的迟到响应作废 */
+watch(
+  () => props.tenantId,
+  () => {
+    if (!props.tenantId) return;
+    modelsSeq += 1;
+    models.value = [];
+    activeKeys.value = [];
+    enabledKeyCount.value = {};
+    modelsLoading.value = false;
+    pull.visible = false;
+    modelDialog.visible = false;
+    void init();
+  }
+);
+
+/* ---------- 模型启停 / 删除 ---------- */
+const togglingId = ref<string | number | null>(null);
+const deletingId = ref<string | number | null>(null);
+
+async function onToggleModel(row: AiConfigVO, nextOn: boolean) {
+  if (!canWrite.value || togglingId.value !== null) return;
+  togglingId.value = row.configId;
+  try {
+    await updateAiConfig({
+      ...(row as any),
+      enabled: nextOn ? '1' : '0',
+      apiKey: '****'
+    } as AiConfigForm);
+    row.enabled = nextOn ? '1' : '0';
+    ElMessage.success(nextOn ? '已恢复可用' : '已停用（立即不可调）');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '启停失败，状态未改变');
+    await loadModels();
+  } finally {
+    togglingId.value = null;
+  }
+}
+
+async function onDeleteModel(row: AiConfigVO) {
+  if (!canWrite.value || deletingId.value !== null) return;
+  try {
+    await ElMessageBox.confirm(
+      `确认删除模型「${row.modelName}」？删除后该厂商下不再调用它，历史会话与用量不受影响。`,
+      '删除模型',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  deletingId.value = row.configId;
+  try {
+    await delAiConfig(row.configId);
+    ElMessage.success('模型已删除');
+    await loadModels();
+  } catch (e: any) {
+    ElMessage.error(e?.message || '删除失败');
+  } finally {
+    deletingId.value = null;
+  }
+}
+
+/* ---------- 添加 / 编辑模型 ---------- */
+const modelDialog = reactive({ visible: false, mode: 'add' as 'add' | 'edit', saving: false });
+const modelFormRef = ref<any>();
+const editingRow = ref<AiConfigVO | null>(null);
+const modelForm = reactive<{
+  modelName: string;
+  useType: 'CHAT' | 'EMBEDDING';
+  apiFormat: string;
+  contextWindow: number | undefined;
+  maxTokens: number | undefined;
+}>({
+  modelName: '',
+  useType: 'CHAT',
+  apiFormat: 'CHAT_COMPLETIONS',
+  contextWindow: undefined,
+  maxTokens: undefined
+});
+const modelRules = {
+  modelName: [{ required: true, message: '请填写模型名称', trigger: 'blur' }]
+};
+
+function openAddModel() {
+  editingRow.value = null;
+  modelForm.modelName = '';
+  modelForm.useType = 'CHAT';
+  modelForm.apiFormat = activeApiFormat.value;
+  modelForm.contextWindow = undefined;
+  modelForm.maxTokens = undefined;
+  modelDialog.mode = 'add';
+  modelDialog.visible = true;
+}
+function openEditModel(row: AiConfigVO) {
+  editingRow.value = row;
+  modelForm.modelName = row.modelName;
+  modelForm.useType = (row.useType === 'EMBEDDING' ? 'EMBEDDING' : 'CHAT') as 'CHAT' | 'EMBEDDING';
+  modelForm.apiFormat = row.apiFormat || activeApiFormat.value;
+  modelForm.contextWindow = row.contextWindow != null && Number(row.contextWindow) > 0 ? Number(row.contextWindow) : undefined;
+  modelForm.maxTokens = row.maxTokens != null && Number(row.maxTokens) > 0 ? Number(row.maxTokens) : undefined;
+  modelDialog.mode = 'edit';
+  modelDialog.visible = true;
+}
+
+async function onModelNameBlur() {
+  const name = modelForm.modelName.trim();
+  if (!name || !activeProvider.value) return;
+  if (modelDialog.mode === 'add' && !modelForm.apiFormat) modelForm.apiFormat = activeApiFormat.value;
+  try {
+    const res: any = await matchAiCapability({ provider: activeProvider.value, model: name });
+    if (res?.data?.contextWindow && !modelForm.contextWindow) {
+      modelForm.contextWindow = Number(res.data.contextWindow);
+    }
+  } catch {
+    /* 能力目录查不到不挡保存（上下文可手填） */
+  }
+}
+
+async function saveModel() {
+  if (modelDialog.saving) return;
+  try {
+    await modelFormRef.value?.validate();
+  } catch {
+    return;
+  }
+  const name = modelForm.modelName.trim();
+  if (!name) return;
+  modelDialog.saving = true;
+  try {
+    const ctx = modelForm.contextWindow && modelForm.contextWindow > 0 ? Number(modelForm.contextWindow) : undefined;
+    const maxTok = modelForm.maxTokens && modelForm.maxTokens > 0 ? Number(modelForm.maxTokens) : undefined;
+    if (modelDialog.mode === 'edit' && editingRow.value) {
+      const payload: any = {
+        ...editingRow.value,
+        modelName: name,
+        useType: modelForm.useType,
+        apiFormat: modelForm.apiFormat,
+        apiKey: '****',
+        clearMaxTokens: maxTok == null
+      };
+      if (ctx !== undefined) payload.contextWindow = ctx;
+      if (maxTok !== undefined) payload.maxTokens = maxTok;
+      await updateAiConfig(payload as AiConfigForm);
+      ElMessage.success('模型已保存');
+    } else {
+      const payload: AiConfigForm = {
+        tenantId: props.tenantId,
+        provider: activeProvider.value as any,
+        baseUrl: activeBaseUrl.value,
+        apiKey: '',
+        useType: modelForm.useType,
+        apiFormat: modelForm.apiFormat as any,
+        modelName: name,
+        contextWindow: ctx,
+        maxTokens: maxTok,
+        enabled: '1'
+      };
+      await addAiConfig(payload);
+      ElMessage.success('模型已添加，保存即生效');
+    }
+    modelDialog.visible = false;
+    await loadModels();
+  } catch (e: any) {
+    ElMessage.error(e?.message || '保存失败，模型未变更');
+  } finally {
+    modelDialog.saving = false;
+  }
+}
+
+/* ---------- 拉取模型 ---------- */
+const pull = reactive<{
+  visible: boolean;
+  loading: boolean;
+  adding: boolean;
+  error: string;
+  models: AiModelVO[];
+  selected: string[];
+}>({ visible: false, loading: false, adding: false, error: '', models: [], selected: [] });
+const existingModelNames = computed(() => new Set(activeModels.value.map((m) => m.modelName)));
+const selectablePull = computed(() => pull.models.filter((m) => !existingModelNames.value.has(m.modelId)));
+
+function openPull() {
+  pull.visible = true;
+  pull.models = [];
+  pull.selected = [];
+  pull.error = '';
+  void fetchPullModels();
+}
+async function fetchPullModels() {
+  pull.loading = true;
+  pull.error = '';
+  pull.selected = [];
+  try {
+    const res: any = await probeAiModels({
+      provider: activeProvider.value as any,
+      baseUrl: activeBaseUrl.value,
+      apiKey: '',
+      tenantId: props.tenantId,
+      apiFormat: activeApiFormat.value as any
+    });
+    pull.models = ((res?.data ?? []) as AiModelVO[]).slice().sort((a, b) => {
+      return Number(b.free === true) - Number(a.free === true);
+    });
+  } catch (e: any) {
+    pull.models = [];
+    pull.error = e?.message || '拉取模型失败，请检查钥匙与接口地址';
+  } finally {
+    pull.loading = false;
+  }
+}
+function togglePull(id: string, checked: boolean) {
+  if (existingModelNames.value.has(id)) return;
+  if (checked) {
+    if (!pull.selected.includes(id)) pull.selected.push(id);
+  } else {
+    pull.selected = pull.selected.filter((x) => x !== id);
+  }
+}
+async function addPulledModels() {
+  if (pull.adding || !pull.selected.length) return;
+  pull.adding = true;
+  let ok = 0;
+  const fails: string[] = [];
+  for (const id of [...pull.selected]) {
+    try {
+      await addAiConfig({
+        tenantId: props.tenantId,
+        provider: activeProvider.value as any,
+        baseUrl: activeBaseUrl.value,
+        apiKey: '',
+        useType: 'CHAT',
+        apiFormat: activeApiFormat.value as any,
+        modelName: id,
+        enabled: '1'
+      });
+      ok++;
+    } catch (e: any) {
+      fails.push(`${id}：${e?.message || '添加失败'}`);
+    }
+  }
+  pull.adding = false;
+  await loadModels();
+  pull.selected = pull.selected.filter((x) => !existingModelNames.value.has(x));
+  if (fails.length === 0) {
+    pull.visible = false;
+    ElMessage.success(`已添加 ${ok} 个模型，保存即生效`);
+  } else {
+    ElMessage.error(
+      ok > 0
+        ? `成功 ${ok} 个，失败 ${fails.length} 个：${fails.join('；')}`
+        : `添加失败：${fails.join('；')}`
+    );
+  }
+}
+
+onMounted(() => {
+  void init();
+});
+</script>
+
+<style scoped lang="scss">
+.msp {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.msp-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 24px;
+  color: var(--color-foreground-subtle, var(--app-faint));
+  font-size: 13px;
+}
+.msp-err {
+  color: var(--el-color-danger, #f56c6c);
+}
+.msp-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.msp-nav {
+  width: 208px;
+  flex: none;
+  margin: 14px 0 14px 14px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-md);
+  background: var(--color-card, var(--app-surface));
+}
+.msp-grp {
+  padding: 9px 8px 4px;
+  font-size: var(--dcs-font-xs);
+  color: var(--color-foreground-subtlest, var(--app-faint));
+}
+.msp-vendor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--dcs-radius-md);
+  background: transparent;
+  color: var(--color-foreground-subtle, var(--app-muted));
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  &:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  &.on {
+    background: var(--color-selected, var(--app-active));
+    color: var(--color-foreground, var(--app-text));
+    font-weight: 500;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-foreground, var(--app-text));
+    outline-offset: 1px;
+  }
+}
+.msp-vname {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msp-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--color-border, #d9d9d9);
+  &.on {
+    background: #3fb950;
+  }
+}
+.msp-nav-note {
+  padding: 6px 8px;
+  font-size: var(--dcs-font-xs);
+  color: var(--color-foreground-subtlest, var(--app-faint));
+}
+.msp-detail {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 18px 22px 24px;
+}
+.msp-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.msp-head-main {
+  min-width: 0;
+}
+.msp-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--dcs-font-2xl);
+  line-height: 24px;
+  color: var(--color-foreground, var(--app-text));
+  b {
+    font-weight: 600;
+  }
+}
+.msp-url {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--color-foreground-subtle, var(--app-faint));
+  word-break: break-all;
+}
+.msp-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border, var(--app-border));
+  font-size: var(--dcs-font-xs);
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--color-foreground-subtle, var(--app-faint));
+  white-space: nowrap;
+  &.on {
+    color: #2f855a;
+    border-color: #b7ebc8;
+    background: #f0fbf4;
+  }
+  &.pos {
+    color: #2f855a;
+    border-color: #b7ebc8;
+    background: #f0fbf4;
+  }
+  &.muted {
+    color: var(--color-foreground-subtle, var(--app-faint));
+  }
+}
+.msp-ro-note {
+  margin: 10px 0 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--color-surface, var(--app-raised));
+  color: var(--color-foreground-subtle, var(--app-faint));
+  font-size: 12px;
+}
+.msp-models {
+  margin-top: 16px;
+}
+.msp-models-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.msp-models-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-foreground, var(--app-text));
+  b {
+    font-weight: 600;
+  }
+}
+.msp-count {
+  font-size: var(--dcs-font-xs);
+  color: var(--color-foreground-subtle, var(--app-faint));
+}
+.msp-models-acts {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.msp-list {
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-md);
+  background: var(--color-card, var(--app-surface));
+  overflow: hidden;
+}
+.msp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  &:not(:last-child) {
+    border-bottom: 1px solid var(--color-border, var(--app-border));
+  }
+  &.off {
+    background: var(--color-surface, var(--app-raised));
+    .msp-mname,
+    .msp-ctx {
+      color: var(--color-foreground-subtle, var(--app-faint));
+    }
+  }
+}
+.msp-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.msp-mname {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-foreground, var(--app-text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msp-ctx {
+  width: 112px;
+  flex: none;
+  font-size: var(--dcs-font-xs);
+  color: var(--color-foreground-subtle, var(--app-faint));
+  text-align: right;
+  white-space: nowrap;
+}
+.msp-row-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100px;
+  justify-content: flex-end;
+  :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+}
+.msp-empty {
+  padding: 18px 12px;
+  border: 1px dashed var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-md);
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-foreground-subtle, var(--app-faint));
+}
+.msp-foot {
+  margin: 10px 0 0;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.6;
+  color: var(--color-foreground-subtlest, var(--app-faint));
+}
+.msp-dialog-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-foreground-subtle, var(--app-faint));
+}
+.msp-pull-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--color-foreground-subtle, var(--app-faint));
+}
+.msp-pull-list {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-radius: 8px;
+}
+.msp-pull-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  &:not(:last-child) {
+    border-bottom: 1px solid var(--el-border-color-extra-light, #f5f6f7);
+  }
+  &.added {
+    cursor: default;
+    background: var(--el-fill-color-lighter, #fafafa);
+  }
+}
+.msp-pull-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--dcs-font-md);
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--el-text-color-primary, #303133);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .msp-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .msp-nav {
+    width: auto;
+    margin: 10px 12px 0;
+    max-height: 168px;
+  }
+  .msp-detail {
+    overflow: visible;
+    padding: 14px 12px 20px;
+  }
+  .msp-ctx {
+    width: auto;
+  }
+}
+</style>

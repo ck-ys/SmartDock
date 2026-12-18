@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { visibleManage, showAdminEntry, type NavContext } from './navByMode';
+import { ENTERPRISE_USER_MANAGE_PATH, visibleManage, showAdminEntry, type NavContext } from './navByMode';
 
 /** 工单 F2 §7：三种形态 × {owner, 超管, 普通成员} 的输出 */
 const OWNER: NavContext = { isOwner: true, isSuperAdmin: false };
 const SUPER: NavContext = { isOwner: false, isSuperAdmin: true };
 const MEMBER: NavContext = { isOwner: false, isSuperAdmin: false };
 const BASE = ['models', 'usage', 'settings'];
-const ORG_ALL = ['members', 'tenants', 'packages', 'matrix', 'audit', 'models', 'usage', 'settings'];
+const ORG_ALL = ['users', 'tenants', 'packages', 'matrix', 'audit', 'models', 'usage', 'settings'];
 
 describe('navByMode 按形态收放管理组', () => {
   it('Solo：管理组只留模型与钥匙 / 用量 / 系统设置', () => {
@@ -14,8 +14,8 @@ describe('navByMode 按形态收放管理组', () => {
     expect(visibleManage('solo', SUPER)).toEqual(BASE);
   });
 
-  it('Shared：owner 多一个成员页；平台超管仍只有基础管理组', () => {
-    expect(visibleManage('shared', OWNER)).toEqual([...BASE, 'members']);
+  it('Shared：owner 多一个企业后台用户管理入口；平台超管仍只有基础管理组', () => {
+    expect(visibleManage('shared', OWNER)).toEqual([...BASE, 'users']);
     expect(visibleManage('shared', SUPER)).toEqual(BASE);
   });
 
@@ -40,7 +40,13 @@ describe('navByMode 按形态收放管理组', () => {
 
   it('返回的是新数组，调用方改动不会污染内部常量', () => {
     const list = visibleManage('solo', OWNER);
-    list.push('members');
+    list.push('users');
     expect(visibleManage('solo', OWNER)).toEqual(BASE);
+  });
+
+  it('用户管理入口指向真实的企业后台路由，不再留成员页死路由', () => {
+    expect(ENTERPRISE_USER_MANAGE_PATH).toBe('/system/user');
+    expect(visibleManage('shared', OWNER)).not.toContain('members');
+    expect(visibleManage('org', OWNER)).not.toContain('members');
   });
 });

@@ -1,10 +1,22 @@
 /**
- * 工作台设置页搜索索引（ZCode 参考模仿 Q3-1）。
+ * 工作台设置页搜索索引（ZCode 参考模仿 Q3-1；Q4-1 起全部条目留在设置壳内分节，不再有外链）。
  *
  * 只索引固定设置行（标题 + 说明 + 少量关键词），不索引动态资源、密钥或配置值。
  * 纯函数：空查询返回全部；命中不区分大小写；结果保持索引顺序。
  */
-export type SettingsSearchSection = 'general' | 'appearance' | 'memory' | 'security' | 'deploy' | 'link';
+export type SettingsSearchSection =
+  | 'general'
+  | 'model'
+  | 'appearance'
+  | 'memory'
+  | 'security'
+  | 'tenant'
+  | 'deployment'
+  | 'skills'
+  | 'tools'
+  | 'mcp'
+  | 'audit'
+  | 'runtime';
 
 export interface SettingsSearchEntry {
   id: string;
@@ -12,17 +24,30 @@ export interface SettingsSearchEntry {
   title: string;
   desc: string;
   keywords?: string;
-  /** section=link 时的去处（能力中心等） */
-  to?: string;
+}
+
+export interface SettingsSearchFilterOptions {
+  /** cap-audit 按 canAudit 过滤（无权限不显示） */
+  canAudit?: boolean;
+  /** 环境与运行：hidden 时从搜索隐藏（租户管理员 / 普通成员） */
+  runtimeAccess?: 'edit' | 'readonly' | 'hidden';
+  /** 模型设置：无模型管理权限时从搜索隐藏，避免普通成员搜到假入口 */
+  canManageModels?: boolean;
 }
 
 export const SETTINGS_SECTION_LABEL: Record<SettingsSearchSection, string> = {
   general: '常规',
+  model: '模型设置',
   appearance: '外观',
   memory: '记忆',
   security: '账号与安全',
-  deploy: '部署',
-  link: '能力中心'
+  tenant: '租户管理',
+  deployment: '部署',
+  skills: '技能',
+  tools: '工具',
+  mcp: 'MCP',
+  audit: '审计',
+  runtime: '沙箱环境'
 };
 
 export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
@@ -83,6 +108,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: 'ask 提问 自动继续 反问'
   },
   {
+    id: 'model-settings',
+    section: 'model',
+    title: '模型设置',
+    desc: '按厂商配 API 钥匙、拉取或添加模型、启停模型；保存即生效',
+    keywords: 'model provider api key 模型 厂商 钥匙 接入 上下文'
+  },
+  {
     id: 'theme-mode',
     section: 'appearance',
     title: '主题',
@@ -100,7 +132,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     id: 'memory-usage',
     section: 'memory',
     title: '记忆条数',
-    desc: '查看已记多少条，并跳到记忆页管理',
+    desc: '查看已记多少条，并在设置壳内管理记忆',
     keywords: 'memory 记忆 条数 上限'
   },
   {
@@ -114,56 +146,86 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     id: 'change-password',
     section: 'security',
     title: '登录密码',
-    desc: '修改当前账号的登录密码',
+    desc: '在账号与安全分节内修改当前账号的登录密码',
     keywords: 'password 密码 修改 安全'
   },
   {
+    id: 'data-retention',
+    section: 'security',
+    title: '我的数据保留多久',
+    desc: '消息、会话、写操作记录和工作区文件的保留期，以及导出或删除我的数据',
+    keywords: 'retention 保留 过期 清理 导出 删除 我的数据 安全 隐私'
+  },
+  {
+    id: 'tenant-admin-links',
+    section: 'tenant',
+    title: '租户管理',
+    desc: '租户模型与钥匙、成员与角色、额度设计、计费与钱包等管理入口',
+    keywords: 'tenant 租户 管理 成员 角色 额度 计费 钱包 模型 钥匙 平台'
+  },
+  {
     id: 'deployment-mode',
-    section: 'deploy',
+    section: 'deployment',
     title: '部署形态',
-    desc: '切换 Solo / Shared / Org，查看升级与降级条件',
-    keywords: 'deploy 部署 形态 solo shared org 升级 降级',
-    to: '/agent/deployment'
+    desc: '在设置壳内切换 Solo / Shared / Org，查看升级与降级条件',
+    keywords: 'deploy 部署 形态 solo shared org 升级 降级 平台级'
   },
   {
     id: 'cap-skills',
-    section: 'link',
+    section: 'skills',
     title: '技能',
-    desc: '助手按需取用的操作手册',
-    keywords: 'skill 技能 能力中心',
-    to: '/agent/caps?s=skills'
+    desc: '助手按需取用的操作手册；成员只读可见，管理员可搜索、启停、导入外部技能或新建',
+    keywords: 'skill 技能 技能库 导入 新建 启停 来源 只读'
   },
   {
     id: 'cap-tools',
-    section: 'link',
+    section: 'tools',
     title: '工具',
-    desc: '每一轮助手能拿到的工具与权限',
-    keywords: 'tool 工具 能力中心',
-    to: '/agent/caps?s=tools'
+    desc: '每一轮助手能拿到的工具与权限；不可单独启停，只受接口权限与租户开关控制',
+    keywords: 'tool 工具 风险 权限 只读 调用 能力中心'
   },
   {
     id: 'cap-mcp',
-    section: 'link',
-    title: 'MCP 服务',
-    desc: '外部服务挂了几个、谁能用',
-    keywords: 'mcp 外部 服务 能力中心',
-    to: '/agent/caps?s=mcp'
+    section: 'mcp',
+    title: 'MCP',
+    desc: '外部服务（MCP）给助手带来的额外能力；平台级配置，管理员可注册、启停与删除，成员只读可见',
+    keywords: 'mcp 外部 服务 注册 连接 平台级 只读 能力中心'
   },
   {
     id: 'cap-audit',
-    section: 'link',
+    section: 'audit',
     title: '审计',
     desc: '写操作审计与工具调用日志',
-    keywords: 'audit 审计 日志 能力中心',
-    to: '/agent/caps?s=audit'
+    keywords: 'audit 审计 日志 能力中心'
+  },
+  {
+    id: 'cap-runtime',
+    section: 'runtime',
+    title: '沙箱环境',
+    desc: '查看沙箱状态、试跑一次与最近结果；总开关与资源参数在企业后台配置',
+    keywords: 'runtime sandbox 环境 运行 沙箱 试跑 状态 监控 指标 cpu 内存 磁盘 软上限'
   }
 ];
 
-export function filterSettingsSearch(query: string, index: SettingsSearchEntry[] = SETTINGS_SEARCH_INDEX): SettingsSearchEntry[] {
+export function filterSettingsSearch(
+  query: string,
+  index: SettingsSearchEntry[] = SETTINGS_SEARCH_INDEX,
+  options: SettingsSearchFilterOptions = {}
+): SettingsSearchEntry[] {
+  let pool = index;
+  if (options.canAudit === false) {
+    pool = pool.filter((e) => e.section !== 'audit' && e.id !== 'cap-audit');
+  }
+  if (options.runtimeAccess === 'hidden') {
+    pool = pool.filter((e) => e.section !== 'runtime' && e.id !== 'cap-runtime');
+  }
+  if (options.canManageModels === false) {
+    pool = pool.filter((e) => e.section !== 'model' && e.id !== 'model-settings');
+  }
   const q = String(query ?? '').trim().toLowerCase();
-  if (!q) return [...index];
+  if (!q) return [...pool];
   const words = q.split(/\s+/).filter(Boolean);
-  return index.filter((e) => {
+  return pool.filter((e) => {
     const hay = `${e.title} ${e.desc} ${e.keywords ?? ''} ${SETTINGS_SECTION_LABEL[e.section]}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });

@@ -99,6 +99,15 @@ export const usePermissionStore = defineStore('permission', () => {
       if (type && route.children) {
         route.children = filterChildren(route.children, undefined);
       }
+      // Q9-1（2026-12-16）：侧栏文字分隔（menuType=L）只给侧边栏画标题，不进路由、不加载组件；
+      // 重写路由（type=true）里由 filterChildren 直接过滤掉，侧边栏路由保留给 SidebarItem 渲染。
+      if (route.meta?.menuType === 'L') {
+        if (type) return false;
+        delete route.component;
+        delete route.children;
+        delete route.redirect;
+        return true;
+      }
       // Layout ParentView 组件特殊处理
       if (route.component?.toString() === 'Layout') {
         route.component = Layout;
@@ -131,6 +140,8 @@ export const usePermissionStore = defineStore('permission', () => {
   const filterChildren = (childrenMap: RouteRecordRaw[], lastRouter?: RouteRecordRaw): RouteRecordRaw[] => {
     let children: RouteRecordRaw[] = [];
     childrenMap.forEach((el) => {
+      // Q9-1：文字分隔不是可点路由，重写路由里直接丢弃（侧边栏路由不走这里）
+      if (el.meta?.menuType === 'L') return;
       // '#' 是分组标题占位路径（UI 批 1）：它不参与 URL 拼接，子菜单仍挂在祖父路径下
       const base = lastRouter && lastRouter.path !== '#' ? String(lastRouter.path || '').replace(/\/+$/, '') : '';
       el.path = base ? `${base}/${el.path}` : el.path;

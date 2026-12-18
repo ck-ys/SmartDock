@@ -2,7 +2,17 @@ import { DeptTreeVO } from './../dept/types';
 import { RoleVO } from '@/api/system/role/types';
 import request from '@/utils/request';
 import { AxiosPromise } from 'axios';
-import { AvatarUploadVO, UserForm, UserQuery, UserVO, UserInfoVO } from './types';
+import {
+  AvatarUploadVO,
+  UserForm,
+  UserQuery,
+  UserVO,
+  UserInfoVO,
+  UserInviteCreateVO,
+  UserInviteQuery,
+  UserInviteRecordVO,
+  TransferOwnerForm
+} from './types';
 import { parseStrEmpty } from '@/utils/ruoyi';
 
 /**
@@ -244,6 +254,41 @@ export const deptTreeSelect = (): AxiosPromise<DeptTreeVO[]> => {
   });
 };
 
+/** 生成成员邀请链接（24 小时有效、仅可使用一次；token 只返回一次） */
+export const createUserInvite = (): AxiosPromise<UserInviteCreateVO> => {
+  return request({
+    url: '/system/user/invite',
+    method: 'post',
+    data: {}
+  });
+};
+
+/** 查询当前租户的邀请记录 */
+export const listUserInvites = (query: UserInviteQuery): AxiosPromise<UserInviteRecordVO[]> => {
+  return request({
+    url: '/system/user/invite/list',
+    method: 'get',
+    params: query
+  });
+};
+
+/** 撤销邀请 */
+export const revokeUserInvite = (id: string | number) => {
+  return request({
+    url: '/system/user/invite/' + id,
+    method: 'delete'
+  });
+};
+
+/** 转交负责人（带版本号防并发双转；成功后旧负责人会话由服务端失效） */
+export const transferOwner = (data: TransferOwnerForm) => {
+  return request({
+    url: '/system/user/transferOwner',
+    method: 'post',
+    data
+  });
+};
+
 export default {
   listUser,
   getUser,
@@ -260,5 +305,9 @@ export default {
   getAuthRole,
   updateAuthRole,
   deptTreeSelect,
-  listUserByDeptId
+  listUserByDeptId,
+  createUserInvite,
+  listUserInvites,
+  revokeUserInvite,
+  transferOwner
 };

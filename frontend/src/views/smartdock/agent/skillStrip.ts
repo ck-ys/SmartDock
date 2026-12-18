@@ -1,13 +1,16 @@
 import { computed, ref } from 'vue';
 import { getAssistantSkillCatalog, getAssistantSkillFailures, getAssistantRecentSkills } from '@/api/smartdock/assistant';
 import { useOnModuleChange } from '@/composables/useModuleChange';
+import { normalizeSkillCatalog } from './availability';
 
 /**
- * 智能体工作台进门页的技能条（平台转向 STEP 3 · Q5：技能 chips 随模块关闭隐藏，2026-12-14）。
+ * 智能体工作台进门页的技能条（平台转向 STEP 3 · Q5 / Q6：技能 chips 不随模块关闭隐藏，标灰给原因，2026-12-15）。
  *
  * - 三路真实取数：/skills（技能库）∪ /skills/recent（你最近用过），每卡标出处；
- * - 关闭模块的技能由后端 /assistant/skills 直接过滤，这里不自己判模块——只负责「模块开关后重读」；
+ * - 模块未开的技能由后端 /assistant/skills 以 available=false + disabledReason 下发（不隐藏），
+ *   这里只做归一化，不自己判模块、也不过滤不可用技能——只负责「模块开关后重读」刷新可用性；
  *   不然页面开着不动，别的标签页关了模块，这里的 chips 还是旧的（「关了还在」正是模块闸最忌讳的假象）；
+ * - 旧后端缺 available 字段按可用处理（不回归）；
  * - 目录读不出来 ≠ 技能库是空的：loading / failed / 真的没有，三件事三句话。
  */
 export interface SkillCatalogRow {
@@ -15,6 +18,10 @@ export interface SkillCatalogRow {
   name: string;
   desc: string;
   minRole: 'member' | 'publisher' | 'admin';
+  /** 依赖模块都开着=true；false 时卡片标灰并显示 disabledReason */
+  available: boolean;
+  disabledReason: string;
+  moduleKey: string;
 }
 
 export interface SkillCandoRow extends SkillCatalogRow {
@@ -30,6 +37,8 @@ export function useSkillStrip() {
   const failed = ref(false);
   /** 技能库里坏掉被跳过的条数（0 = 全部正常，不显示任何提示） */
   const skillFailed = ref(0);
+  /** 依赖模块没开、暂不可用的技能数（整份目录口径；>0 时页面显示开启引导） */
+  const unavailableCount = computed(() => catalog.value.filter((s) => !s.available).length);
   /** 连续两次读取交错时（快速连开连关两个模块），只认最后一次发起的那一次的结果 */
   let epoch = 0;
 
@@ -68,7 +77,7 @@ export function useSkillStrip() {
     const [catRes, recRes, failRes] = await Promise.allSettled([getAssistantSkillCatalog(), getAssistantRecentSkills(), getAssistantSkillFailures()]);
     // 后发先至：这次发起之后又读过一次，丢弃这次的结果，别把新目录盖回旧的
     if (my !== epoch) return;
-    catalog.value = catRes.status === 'fulfilled' ? ((catRes.value as unknown as { data?: SkillCatalogRow[] })?.data ?? []) : [];
+    catalog.value = catRes.status === 'fulfilled' ? normalizeSkillCatalog((catRes.value as unknown as { data?: unknown })?.data) : [];
     recent.value =
       recRes.status === 'fulfilled' ? ((recRes.value as unknown as { data?: Array<{ skillId: string; useCount: number }> })?.data ?? []) : [];
     failed.value = catRes.status === 'rejected';
@@ -84,5 +93,5 @@ export function useSkillStrip() {
     });
   }
 
-  return { catalog, recent, loading, failed, skillFailed, cando, stripEmptyText, load, followModuleChanges };
+  return { catalog, recent, loading, failed, skillFailed, unavailableCount, cando, stripEmptyText, load, followModuleChanges };
 }

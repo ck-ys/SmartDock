@@ -27,6 +27,24 @@
       <el-button type="primary" @click="go('/agent')">去智能体工作台</el-button>
     </section>
 
+    <!-- 业务走向板 Q3-1（2026-12-16）：新 owner 打开企业后台先看到「下一步做什么」；每步按真实菜单权限串收放 -->
+    <section class="ov-panel ov-start" aria-label="开始使用">
+      <header class="ov-panel__head">
+        <h2>开始使用<span>四步把系统跑起来</span></h2>
+      </header>
+      <ol class="ov-start__list">
+        <li v-for="(step, idx) in startSteps" :key="step.key">
+          <span class="ov-start__num" aria-hidden="true">{{ idx + 1 }}</span>
+          <div class="ov-start__main">
+            <b>{{ step.title }}</b>
+            <p>{{ step.desc }}</p>
+          </div>
+          <el-button v-if="step.allowed" size="small" @click="go(step.to)">{{ step.action }}</el-button>
+          <span v-else class="ov-start__lock">找管理员 / 联系 owner</span>
+        </li>
+      </ol>
+    </section>
+
     <!-- KPI 条：一个容器按 1px 分隔，数字右对齐等宽，不给每格配彩色条 -->
     <!-- 上限按格数算：只有 1-2 个指标时整条不会拉成一张铺满全宽的空卡（低权限账号见过单格撑满） -->
     <section
@@ -192,6 +210,8 @@ import { checkPermi } from '@/utils/permission';
 import { autoPickSource, useSourceEmpty, useSourceOptions } from '@/composables/useProfileSources';
 import { useWindowSize } from '@vueuse/core';
 import { useModuleStore } from '@/store/modules/module';
+import { useUserStore } from '@/store/modules/user';
+import { resolveStartGuide } from '@/views/smartdock/agent/startGuide';
 
 const router = useRouter();
 const { width: viewportWidth } = useWindowSize();
@@ -235,6 +255,9 @@ const canAnalyticsBase = computed(() => checkPermi(['analytics:center:query']));
 const canReviewBase = computed(() => checkPermi(['profile:review:query']));
 /** 首页直问是发 window 事件给壳层助手抽屉；没这个权限抽屉不会接，卡片摆出来就是死按钮 */
 const canAsk = computed(() => checkPermi(['smartdock:assistant:use']));
+/** 业务走向板 Q3-1：企业后台首页「开始使用」4 步，按真实权限串收放 */
+const userStore = useUserStore();
+const startSteps = computed(() => resolveStartGuide(userStore.permissions || []));
 
 /** 平台转向（2026-12-14）：首页三块业务数据按模块开关取——关着的模块不发请求（后端会回
  *  403 MODULE_DISABLED，把首页盖成「功能未开启」空态），对应面板改说「未开启」。
@@ -739,6 +762,61 @@ onMounted(loadAll);
   flex-wrap: wrap;
   gap: 16px;
 }
+
+/* 业务走向板 Q3-1：开始使用 4 步清单（人话步骤，安静边框，不用警示色） */
+.ov-start__list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  li {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--app-rule);
+    border-radius: var(--app-control-radius);
+    background: var(--app-surface);
+  }
+}
+.ov-start__num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--app-raised);
+  color: var(--app-muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.ov-start__main {
+  flex: 1;
+  min-width: 0;
+  b {
+    display: block;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--app-text);
+    line-height: 1.45;
+  }
+  p {
+    margin: 4px 0 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--app-faint);
+  }
+}
+.ov-start__lock {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--app-faint);
+}
 .ov-closed__txt {
   flex: 1;
   min-width: 260px;
@@ -875,9 +953,15 @@ onMounted(loadAll);
   .ov-log {
     grid-template-columns: minmax(0, 1fr);
   }
+  .ov-start__list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 768px) {
+  .ov-start__list {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .cockpit {
     gap: 16px;
   }

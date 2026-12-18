@@ -6,12 +6,13 @@ import { useModuleStore } from '@/store/modules/module';
 import { useSkillStrip } from './skillStrip';
 
 /**
- * 工作台技能条（Q5：技能 chips 随模块关闭隐藏，2026-12-14）。
+ * 工作台技能条（Q5 + Q6：模块未开的技能不隐藏，标灰并给原因，2026-12-15）。
  *
  * 三路取数与合并规则从 index.vue 搬到这里，才测得动：
  * - 两路合并：最近用过的排前（目录里已没有的丢弃），技能库补足到 4 张；
  * - 目录读不出来 ≠ 技能库是空的——三件事三句话；
- * - 模块开关后重读目录：关闭模块的技能由后端 /assistant/skills 过滤，这里只管「变了就重读」。
+ * - 可用性来自后端 /assistant/skills 的 available / disabledReason（旧后端缺字段按可用），
+ *   模块开关后重读目录刷新可用性，这里不自己判模块、也不隐藏不可用技能。
  */
 
 vi.mock('@/api/smartdock/assistant', () => ({
@@ -78,20 +79,55 @@ describe('useSkillStrip', () => {
     expect(strip.stripEmptyText.value).not.toContain('技能库还是空的');
   });
 
-  it('模块开关后自动重读目录（关闭模块的技能由后端过滤）', async () => {
+  it('接口返回不可用技能：不隐藏、保留原因与字段；旧数据缺 available 按可用处理', async () => {
+    catalogMock.mockResolvedValue({
+      data: [
+        skill('weekly-report'),
+        { ...skill('mission-daily'), available: false, disabledReason: '需开启任务模块（含画像）', moduleKey: 'mission' }
+      ]
+    } as never);
+    const strip = useSkillStrip();
+    await strip.load();
+    expect(strip.catalog.value.map((s) => s.id)).toEqual(['weekly-report', 'mission-daily']);
+    expect(strip.cando.value.find((s) => s.id === 'mission-daily')).toMatchObject({
+      available: false,
+      disabledReason: '需开启任务模块（含画像）',
+      moduleKey: 'mission'
+    });
+    expect(strip.cando.value.find((s) => s.id === 'weekly-report')).toMatchObject({
+      available: true,
+      disabledReason: '',
+      moduleKey: ''
+    });
+    expect(strip.unavailableCount.value).toBe(1);
+  });
+
+  it('模块开关后自动重读目录（不可用技能不隐藏，只刷新可用性）', async () => {
     const strip = useSkillStrip();
     await strip.load();
     expect(catalogMock).toHaveBeenCalledTimes(1);
-    expect(strip.cando.value.map((s) => s.id)).toContain('data-analysis');
+    expect(strip.cando.value.find((s) => s.id === 'data-analysis')?.available).toBe(true);
 
     strip.followModuleChanges();
-    // 关画像后后端不再下发「问数据」
-    catalogMock.mockResolvedValue({ data: ALL.filter((s) => s.id !== 'data-analysis') } as never);
+    // 关画像后后端仍下发「问数据」，但标灰并带原因
+    catalogMock.mockResolvedValue({
+      data: ALL.map((s) =>
+        s.id === 'data-analysis'
+          ? { ...s, available: false, disabledReason: '需开启任务模块（含画像）', moduleKey: 'profile' }
+          : s
+      )
+    } as never);
     useModuleStore().applyResult(result({ profile: false }));
 
-    await vi.waitFor(() => expect(strip.catalog.value.map((s) => s.id)).not.toContain('data-analysis'));
+    await vi.waitFor(() => expect(strip.catalog.value.find((s) => s.id === 'data-analysis')?.available).toBe(false));
     expect(catalogMock).toHaveBeenCalledTimes(2);
-    expect(strip.cando.value.map((s) => s.id)).not.toContain('data-analysis');
+    expect(strip.catalog.value.map((s) => s.id)).toContain('data-analysis');
+    expect(strip.cando.value.find((s) => s.id === 'data-analysis')).toMatchObject({
+      available: false,
+      disabledReason: '需开启任务模块（含画像）',
+      moduleKey: 'profile'
+    });
+    expect(strip.unavailableCount.value).toBe(1);
   });
 
   it('没登记跟随就不会多读（跟随是显式的，不给所有页面白加请求）', async () => {

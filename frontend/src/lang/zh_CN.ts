@@ -92,8 +92,10 @@ export default {
     // 批3 邀请注册（2026-09-26）：注册页只认有效邀请链接
     inviteOnly: '本系统仅支持邀请注册',
     inviteOnlyTip: '请向所在单位的管理员索取邀请链接，在电脑或手机浏览器中打开后即可注册。',
+    inviteInvalidTip: '邀请链接无效或已过期，请联系管理员重新邀请',
     joining: '邀请你加入',
     inviteRole: '注册后角色',
+    inviteExpire: '邀请有效期至',
     phonenumber: '手机号（登录账号）',
     nickName: '姓名',
     email: '邮箱（选填）',

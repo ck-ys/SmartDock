@@ -48,21 +48,21 @@ describe('modelGateOf · 状态怎么归类', () => {
 });
 
 describe('noModelActions · 引导页给谁什么按钮', () => {
-  it('能进「模型与钥匙」的人：主按钮去接入', () => {
+  it('能进「模型设置」的人：主按钮去接入（同壳模型设置节）', () => {
     expect(noModelActions({ canConfigure: true, canEnterBackend: false })).toEqual({
       primary: 'configure',
-      hint: '大约两分钟：选厂商 → 填钥匙 → 设为默认模型。'
+      hint: '大约两分钟：选厂商 → 填钥匙 → 拉取或添加模型。'
     });
   });  it('成员进不了配置页、但能进企业后台：主按钮换成进后台', () => {
     expect(noModelActions({ canConfigure: false, canEnterBackend: true })).toEqual({
       primary: 'backend',
-      hint: '由 owner 在「模型与钥匙」里接入模型；接好后点「我已配好」。'
+      hint: '由 owner 在「模型设置」里接入模型；接好后点「我已配好」。'
     });
   });
   it('两样都不行：没有主按钮，只留说明（不摆一个点不动的按钮）', () => {
     expect(noModelActions({ canConfigure: false, canEnterBackend: false })).toEqual({
       primary: null,
-      hint: '由 owner 在「模型与钥匙」里接入模型；接好后点「我已配好」。'
+      hint: '由 owner 在「模型设置」里接入模型；接好后点「我已配好」。'
     });
   });
 });

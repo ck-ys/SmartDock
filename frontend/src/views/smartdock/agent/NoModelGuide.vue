@@ -71,11 +71,11 @@ const emit = defineEmits<{ (e: 'configure' | 'backend' | 'refresh'): void }>();
 
 const actions = computed(() => noModelActions({ canConfigure: props.canConfigure, canEnterBackend: props.canEnterBackend }));
 
-/** 两种形态共用同一组按钮：主按钮（去接入 / 先进后台，看谁能接）+「我已配好，刷新」 */
+/** 两种形态共用同一组按钮：主按钮（选择模型 / 先进后台，看谁能接）+「我已配好，刷新」 */
 const buttons = computed(() => {
   const list: Array<{ key: 'configure' | 'backend' | 'refresh'; label: string; icon: string; dark: boolean }> = [];
   if (actions.value.primary === 'configure') {
-    list.push({ key: 'configure', label: '去接入模型', icon: 'zap', dark: true });
+    list.push({ key: 'configure', label: '选择模型', icon: 'zap', dark: true });
   } else if (actions.value.primary === 'backend') {
     list.push({ key: 'backend', label: '先进企业后台', icon: 'arrow-up-right', dark: true });
   }

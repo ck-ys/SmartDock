@@ -8,7 +8,7 @@ import AgreementPageLayout from './AgreementPageLayout.vue';
 </script>
 
 <template>
-  <AgreementPageLayout title="多任务智能转发系统用户服务协议" version="V1.0" effective-date="2026-09-07" owner="SmartDock 演示部署方">
+  <AgreementPageLayout title="多任务智能转发系统用户服务协议" version="V1.1" effective-date="2026-12-16" owner="SmartDock 演示部署方">
     <section>
       <h2>一、总则与协议的接受</h2>
       <p>
@@ -46,7 +46,7 @@ import AgreementPageLayout from './AgreementPageLayout.vue';
     <section>
       <h2>三、账号管理</h2>
       <ul>
-        <li>本系统不开放自助注册，用户账号由所在租户的管理员创建并分配；</li>
+        <li>本系统不开放无邀请的自助注册；用户账号由所在租户的管理员创建，或通过管理员发送的有效邀请链接注册；</li>
         <li>
           您应妥善保管账号与密码，不得出借、转让或与他人共用；<strong>使用您的账号和密码在系统内进行的操作均视为您本人行为</strong>，因保管不善造成的损失由您自行承担；
         </li>
