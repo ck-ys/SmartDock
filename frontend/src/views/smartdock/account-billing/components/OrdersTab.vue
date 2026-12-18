@@ -18,7 +18,7 @@
         </el-form-item>
       </el-form>
       <div class="ab-toolbar-actions">
-        <el-button type="primary" :icon="Plus" @click="openCreate">创建订单</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">申请充值</el-button>
         <el-button :icon="Refresh" @click="getList">刷新</el-button>
       </div>
     </div>
@@ -30,8 +30,8 @@
       :closable="false"
       show-icon
       class="ab-empty-strip"
-      title="尚未产生任何充值订单"
-      description="钱包初始化时系统会赠送体验金；日常给租户加钱在「账户总览」页签直接点「充值」，只有需要走订单留痕的充值才在这里创建。"
+      title="尚未产生任何充值申请"
+      description="点右上角「申请充值」填写金额与付款凭证号，提交后由负责人或平台管理员确认入账；确认前不会加钱。"
     />
 
     <div class="ui-table-wrap">
@@ -61,24 +61,34 @@
         <el-table-column label="支付时间" width="170">
           <template #default="{ row }">{{ row.payTime || '--' }}</template>
         </el-table-column>
+        <el-table-column label="凭证号" prop="voucherNo" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.voucherNo || '--' }}</template>
+        </el-table-column>
         <el-table-column label="创建时间" prop="createTime" width="170" />
         <el-table-column label="备注" prop="remark" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ row.remark || '--' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="100" align="center" fixed="right">
+        <el-table-column label="操作" width="160" align="center" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="row.status === 'PENDING'" v-hasPermi="['smartdock:payment-order:close']" link type="danger" @click="onClose(row)"
-              >关闭</el-button
-            >
+            <template v-if="row.status === 'PENDING'">
+              <el-button
+                v-hasPermi="['smartdock:payment-order:confirm']"
+                link
+                type="primary"
+                @click="onConfirm(row)"
+                >确认入账</el-button
+              >
+              <el-button v-hasPermi="['smartdock:payment-order:close']" link type="danger" @click="onClose(row)">关闭</el-button>
+            </template>
             <span v-else class="text-muted">--</span>
           </template>
         </el-table-column>
         <template #empty>
           <div class="ui-empty">
-            <p class="ui-empty__title">暂无充值订单</p>
-            <p class="ui-empty__hint">可先创建一笔手工充值订单，再在列表中跟踪支付状态。</p>
+            <p class="ui-empty__title">暂无充值申请</p>
+            <p class="ui-empty__hint">可先提交一笔充值申请，填写金额与付款凭证号，等待负责人或平台管理员确认入账。</p>
             <div class="ui-empty__actions">
-              <el-button :icon="Plus" @click="openCreate">创建首笔订单</el-button>
+              <el-button :icon="Plus" @click="openCreate">申请充值</el-button>
             </div>
           </div>
         </template>
@@ -88,10 +98,10 @@
     <!-- U-09：≤992 充值订单表格改卡片（9 列约 1370px） -->
     <div class="dcs-mobile-list">
       <div v-if="orderList.length === 0" class="ui-empty">
-        <p class="ui-empty__title">暂无充值订单</p>
-        <p class="ui-empty__hint">可先创建一笔手工充值订单，再在列表中跟踪支付状态。</p>
+        <p class="ui-empty__title">暂无充值申请</p>
+        <p class="ui-empty__hint">可先提交一笔充值申请，填写金额与付款凭证号，等待负责人或平台管理员确认入账。</p>
         <div class="ui-empty__actions">
-          <el-button :icon="Plus" @click="openCreate">创建首笔订单</el-button>
+          <el-button :icon="Plus" @click="openCreate">申请充值</el-button>
         </div>
       </div>
       <div v-for="row in orderList" :key="row.orderId" class="dcs-mobile-card">
@@ -107,8 +117,12 @@
           <span>租户 {{ row.tenantId }}</span>
         </div>
         <div class="dcs-card-foot">
-          <span class="dcs-card-time">创建 {{ row.createTime }} · 支付 {{ row.payTime || '—' }}<template v-if="row.remark"> · {{ row.remark }}</template></span>
+          <span class="dcs-card-time"
+            >创建 {{ row.createTime }} · 支付 {{ row.payTime || '—' }}<template v-if="row.voucherNo"> · 凭证号 {{ row.voucherNo }}</template
+            ><template v-if="row.remark"> · {{ row.remark }}</template></span
+          >
           <div v-if="row.status === 'PENDING'" class="dcs-card-actions">
+            <el-button v-hasPermi="['smartdock:payment-order:confirm']" link type="primary" @click="onConfirm(row)">确认入账</el-button>
             <el-button v-hasPermi="['smartdock:payment-order:close']" link type="danger" @click="onClose(row)">关闭</el-button>
           </div>
         </div>
@@ -117,11 +131,17 @@
 
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
 
-    <!-- 创建订单 -->
-    <el-dialog v-model="createDialog.visible" title="创建充值订单" width="640px" append-to-body>
+    <!-- 申请充值（Q4-1：创建 PENDING 订单，确认入账前不会加钱） -->
+    <el-dialog v-model="createDialog.visible" title="申请充值" width="640px" append-to-body>
+      <p class="form-hint">提交后订单为「待确认」，由负责人或平台管理员核对凭证后确认入账；确认前不会加钱。</p>
       <el-form ref="formRef" :model="createDialog.form" :rules="rules" label-width="90px">
         <el-form-item label="钱包ID" prop="walletId">
-          <el-input-number v-model="createDialog.form.walletId" :min="1" controls-position="right" style="width: 100%" placeholder="目标钱包ID" />
+          <el-input
+            v-model="createDialog.form.walletId"
+            maxlength="20"
+            clearable
+            placeholder="目标钱包ID（数字，可直接粘贴）"
+          />
         </el-form-item>
         <el-form-item label="金额" prop="amount">
           <el-input-number v-model="createDialog.form.amount" :min="0.01" :precision="2" :step="100" controls-position="right" style="width: 100%" />
@@ -131,13 +151,21 @@
             <el-option label="手工(MANUAL)" value="MANUAL" />
           </el-select>
         </el-form-item>
+        <el-form-item label="凭证号" prop="voucherNo">
+          <el-input
+            v-model="createDialog.form.voucherNo"
+            maxlength="64"
+            clearable
+            placeholder="转账回单号 / 流水号"
+          />
+        </el-form-item>
         <el-form-item label="备注" prop="remark">
-          <el-input v-model="createDialog.form.remark" type="textarea" :rows="2" maxlength="200" show-word-limit placeholder="可选" />
+          <el-input v-model="createDialog.form.remark" type="textarea" :rows="2" maxlength="200" show-word-limit placeholder="可选，例如付款账户或到账说明" />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="createDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="createDialog.submitting" @click="submitCreate">创建</el-button>
+        <el-button type="primary" :loading="createDialog.submitting" @click="submitCreate">提交申请</el-button>
       </template>
     </el-dialog>
   </el-card>
@@ -151,8 +179,15 @@
 import { Plus, Search, Refresh, RefreshLeft } from '@element-plus/icons-vue';
 import type { FormInstance, FormRules } from 'element-plus';
 import type { OperationsMetric } from '@/components/OperationsPageHeader/index.vue';
-import { listWalletPaymentOrder, createWalletPaymentOrder, closeWalletPaymentOrder, type WalletPaymentOrderVO } from '@/api/smartdock/account-billing';
+import {
+  listWalletPaymentOrder,
+  addWalletPaymentOrder,
+  confirmWalletPaymentOrder,
+  closeWalletPaymentOrder,
+  type WalletPaymentOrderVO
+} from '@/api/smartdock/account-billing';
 import { orderStatusPill, orderStatusText } from '@/utils/walletStatus';
+import { buildOrderApplyPayload, validateApplyAmount, validateRemark, validateVoucherNo, validateWalletId } from '../orderForm';
 
 defineOptions({ name: 'AccountBillingOrdersTab' });
 
@@ -239,26 +274,39 @@ const resetQuery = () => {
   getList();
 };
 
-// 创建订单
+// 申请充值（Q4-1：金额 + 凭证号 → PENDING 订单）
 const formRef = ref<FormInstance>();
 const createDialog = reactive({
   visible: false,
   submitting: false,
   form: {
-    walletId: undefined as number | undefined,
+    walletId: '' as string,
     amount: 100,
     channel: 'MANUAL',
+    voucherNo: '',
     remark: ''
   }
 });
+/** 人话校验规则：纯函数在 orderForm.ts，提示语不出现技术字段名 */
+const ruleOf = (validate: (value: unknown) => string, trigger: 'blur' | 'change' = 'blur', required = true) => ({
+  required,
+  trigger,
+  validator: (_rule: unknown, value: unknown, callback: (error?: Error) => void) => {
+    const message = validate(value);
+    if (message) callback(new Error(message));
+    else callback();
+  }
+});
 const rules: FormRules = {
-  walletId: [{ required: true, message: '请输入钱包ID', trigger: 'blur' }],
-  amount: [{ required: true, message: '请输入金额', trigger: 'blur' }],
-  channel: [{ required: true, message: '请选择渠道', trigger: 'change' }]
+  walletId: [ruleOf(validateWalletId)],
+  amount: [ruleOf(validateApplyAmount)],
+  channel: [{ required: true, message: '请选择充值渠道', trigger: 'change' }],
+  voucherNo: [ruleOf(validateVoucherNo)],
+  remark: [ruleOf(validateRemark, 'blur', false)]
 };
 
 const openCreate = () => {
-  createDialog.form = { walletId: undefined, amount: 100, channel: 'MANUAL', remark: '' };
+  createDialog.form = { walletId: '', amount: 100, channel: 'MANUAL', voucherNo: '', remark: '' };
   createDialog.visible = true;
   nextTick(() => formRef.value?.clearValidate());
 };
@@ -268,8 +316,8 @@ const submitCreate = async () => {
   await formRef.value.validate();
   createDialog.submitting = true;
   try {
-    await createWalletPaymentOrder(createDialog.form);
-    proxy?.$modal.msgSuccess('订单创建成功');
+    await addWalletPaymentOrder(buildOrderApplyPayload(createDialog.form));
+    proxy?.$modal.msgSuccess('充值申请已提交，等待确认入账');
     createDialog.visible = false;
     getList();
   } finally {
@@ -277,12 +325,38 @@ const submitCreate = async () => {
   }
 };
 
-// 关闭订单
+// 确认入账（仅 owner / 平台管理员可见；二次确认前不入账）
+const onConfirm = async (row: WalletPaymentOrderVO) => {
+  try {
+    await proxy?.$modal.confirm(
+      `确认订单「${row.orderNo}」已收到 ${money(row.amount)} 款项并确认入账？确认后钱包余额会立即增加，且不可撤销。`
+    );
+  } catch {
+    return;
+  }
+  try {
+    await confirmWalletPaymentOrder(row.orderId);
+    proxy?.$modal.msgSuccess('已确认入账');
+    getList();
+  } catch {
+    // 接口错误由拦截器统一提示
+  }
+};
+
+// 关闭未支付订单
 const onClose = async (row: WalletPaymentOrderVO) => {
-  await proxy?.$modal.confirm(`确认关闭订单「${row.orderNo}」?关闭后无法继续支付`);
-  await closeWalletPaymentOrder(row.orderId);
-  proxy?.$modal.msgSuccess('订单已关闭');
-  getList();
+  try {
+    await proxy?.$modal.confirm(`确认关闭订单「${row.orderNo}」?关闭后无法继续支付`);
+  } catch {
+    return;
+  }
+  try {
+    await closeWalletPaymentOrder(row.orderId);
+    proxy?.$modal.msgSuccess('订单已关闭');
+    getList();
+  } catch {
+    // 接口错误由拦截器统一提示
+  }
 };
 
 onMounted(getList);
@@ -310,6 +384,12 @@ onMounted(getList);
 }
 .ab-empty-strip {
   margin: 12px 16px;
+}
+.form-hint {
+  margin: 0 0 12px;
+  color: var(--app-muted);
+  font-size: var(--dcs-font-sm);
+  line-height: 1.5;
 }
 /* 375：表格外层容器可横滚，父链 min-width:0 */
 .dcs-ops-table-card {

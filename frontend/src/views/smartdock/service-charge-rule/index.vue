@@ -3,7 +3,7 @@
     <OperationsPageHeader
       eyebrow="钱包与计费"
       title="余额兜底策略"
-      subtitle="只管一件事：钱包余额不足时怎么办。模型本身怎么定价，去「AI 模型配置」看。"
+      subtitle="只管一件事：钱包余额不足时怎么办。模型本身怎么定价，去「AI 模型与钥匙」看。"
       :metrics="headerMetrics"
     >
       <template #actions>

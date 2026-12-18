@@ -47,10 +47,17 @@ describe('状态弹窗（Composer）的额度行（Q4-1 新结构）', () => {
     expect(composer).toContain('billingEnabled?: boolean');
     expect(composer).toContain('billingClosed.value = d?.billingEnabled === false');
   });
-  it('计费关闭时只显示「计费 已关闭」，排在两种模式分支之前', () => {
+  it('计费关闭时只显示「计费 已关闭」，排在两种模式分支之前，且两处文案统一引用 BILLING_CLOSED_TEXT', () => {
+    expect(composer).toContain("import { BILLING_CLOSED_HINT, BILLING_CLOSED_TEXT } from '@/components/BillingClosedNotice/billingNotice'");
     expect(composer).toMatch(
-      /<template v-if="billingClosed">\s*<span class="ctxsec-hd"><b>计费<\/b><span class="ctx-tag tag-closed">已关闭<\/span><\/span>[\s\S]{0,260}用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效[\s\S]{0,40}<\/template>\s*<template v-else-if="billingMode === 'credits'">/
+      /<template v-if="billingClosed">\s*<span class="ctxsec-hd"><b>计费<\/b><span class="ctx-tag tag-closed">已关闭<\/span><\/span>[\s\S]{0,260}\{\{ BILLING_CLOSED_TEXT \}\}[\s\S]{0,40}<\/template>\s*<template v-else-if="billingMode === 'credits'">/
     );
+    expect(composer).toMatch(/<template v-if="billingClosed">[\s\S]{0,520}\{\{ BILLING_CLOSED_TEXT \}\}/);
+    expect(composer).not.toContain('用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效');
+  });
+  it('计费关闭提示条本身渲染 BILLING_CLOSED_TEXT / BILLING_CLOSED_HINT', () => {
+    expect(notice).toContain('{{ BILLING_CLOSED_TEXT }}');
+    expect(notice).toContain(':title="BILLING_CLOSED_HINT"');
   });
   it('计费关闭分支不渲染额度行：creditLimit 的行只属于计费开着的分支', () => {
     const start = composer.indexOf('<template v-if="billingClosed">');

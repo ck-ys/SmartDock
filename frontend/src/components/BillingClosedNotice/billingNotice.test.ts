@@ -15,14 +15,14 @@ import {
 } from './billingNotice';
 
 describe('文案', () => {
-  it('一句话说清哪些限额不生效、哪个仍然生效', () => {
-    expect(BILLING_CLOSED_TEXT).toBe(
-      '计费已关闭：用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效。'
-    );
+  it('一句话说清哪些限额不生效、哪个仍然生效（Q4-1 统一口径）', () => {
+    expect(BILLING_CLOSED_TEXT).toBe('不扣费、不执行回合/日预算/积分限额，用量照记；联网搜索每日限额仍生效');
+    expect(BILLING_CLOSED_TEXT).not.toContain('账户与账单模块已关闭');
     expect(BILLING_CLOSED_TEXT).not.toBe('计费已关闭：用量照记，不扣费，限额不生效。');
   });
-  it('悬停说明交代重开后的口径（计费类限额恢复，联网本来就照常）', () => {
-    expect(BILLING_CLOSED_HINT).toContain('联网搜索每日限额仍按原配置生效');
+  it('悬停说明沿用统一口径并交代重开后的口径（计费类限额恢复，联网本来就照常）', () => {
+    expect(BILLING_CLOSED_HINT).toContain(BILLING_CLOSED_TEXT);
+    expect(BILLING_CLOSED_HINT).toContain('联网搜索每日限额仍生效');
     expect(BILLING_CLOSED_HINT).toContain('重新开启后计费类限额按新用量恢复');
     expect(BILLING_CLOSED_HINT).toContain('不追扣');
   });

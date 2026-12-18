@@ -127,6 +127,7 @@
             <div class="plan-tech">突发用量保护：{{ p.windowHours }} 小时窗口上限 {{ fmt(p.windowCredits) }} 积分</div>
             <div class="plan-actions">
               <el-button
+                v-if="showCommercial"
                 v-hasPermi="['smartdock:aicredit:subscribe']"
                 class="plan-buy"
                 :type="summary.planCode === p.planCode ? 'success' : 'primary'"
@@ -145,7 +146,7 @@
               </el-button>
               <!-- 计费批 Q13=1：已订阅时，更高档可升配（按剩余周期补差价，不退款）；更低档到期后再选 -->
               <el-button
-                v-if="canUpgrade(p)"
+                v-if="canUpgrade(p) && showCommercial"
                 v-hasPermi="['smartdock:aicredit:subscribe']"
                 size="small"
                 text
@@ -176,7 +177,14 @@
         <span class="boost-desc">{{ boostPlan.description || '池尽顶上，不受窗口限制' }}</span>
         <div class="boost-actions">
           <!-- U-23：一屏只留一个实心主钮（推荐档）；加油包改 warning 描边，不再与订阅钮抢实心 -->
-          <el-button v-hasPermi="['smartdock:aicredit:subscribe']" type="warning" plain :loading="busy === 'boost'" @click="onBoost(false)">
+          <el-button
+            v-if="showCommercial"
+            v-hasPermi="['smartdock:aicredit:subscribe']"
+            type="warning"
+            plain
+            :loading="busy === 'boost'"
+            @click="onBoost(false)"
+          >
             购买 · 扣钱包 ¥{{ Number(boostPlan.priceYuan).toFixed(0) }}
           </el-button>
           <el-button v-hasPermi="['smartdock:aicredit:plan-edit']" size="small" text type="primary" @click="onBoost(true)">赠送</el-button>
@@ -259,15 +267,40 @@
                （FIXED_PER_CALL 且单价 0），带 :free 后缀的模型照样按 token 计费扣分（表内即有反例） -->
           <span class="head-sub">
             相对价 = 比基准（{{ rateBaselineName }}）贵多少，<b>只给人看</b>；扣分 = 一轮成本 × 100 × 平台系数
-            {{ platformFactorText }} × 手工系数。一轮按「输入 2 万 token + 输出 800 token、缓存折扣不计」折算
-          </span>
-          <!-- 2026-11-26 活体实测（演示库默认模型是免费档，价目 0/0）：基准成本为 0 时相对价按定义算不出来，
-               整列都是「—」。不解释的话看着像坏了——这里直说原因和怎么看 -->
-          <span v-if="baselineIsFree" class="head-warn">
-            基准模型是免费档（价目 0 元），相对价算不出来（分母是 0），所以整列显示「—」；
-            看「约积分/轮」那一列才是实际扣多少。换一个付费模型当默认后相对价自动恢复。
+            {{ platformFactorText }} × 手工系数。一轮按「输入 2 万 token + 输出 800 token、缓存折扣不计」折算。
+            模型倍率 = 一轮成本 ÷ 标准轮成本；选择器最终倍率 = 厂商倍率 × 模型倍率（本批只展示，不改扣费）
           </span>
         </div>
+        <!-- 2026-12-17 模型倍率板 Q1-1：平台统一标准轮成本（默认 0.05 元/轮，仅平台管理员可改） -->
+        <div class="rate-standard-row">
+          <span class="rate-standard-label">标准轮成本</span>
+          <template v-if="canEditStandardRoundCost">
+            <el-input-number
+              v-model="standardRoundCostEdit"
+              :min="0.0001"
+              :max="1000"
+              :step="0.01"
+              :precision="4"
+              size="small"
+              controls-position="right"
+              style="width: 132px"
+              aria-label="标准轮成本"
+            />
+            <span class="rate-standard-unit">元/轮</span>
+            <el-button size="small" type="primary" :loading="standardRoundCostSaving" @click="onSaveStandardRoundCost">保存</el-button>
+          </template>
+          <template v-else>
+            <b class="rate-standard-value">{{ standardRoundCostText }}</b>
+            <span class="rate-standard-unit">元/轮</span>
+          </template>
+          <span class="rate-standard-tip">全平台统一 · 仅平台管理员可改</span>
+        </div>
+        <!-- 2026-11-26 活体实测（演示库默认模型是免费档，价目 0/0）：基准成本为 0 时相对价按定义算不出来，
+             整列都是「—」。不解释的话看着像坏了——这里直说原因和怎么看；放在标准轮成本行之后，不挤配置行 -->
+        <span v-if="baselineIsFree" class="head-warn">
+          基准模型是免费档（价目 0 元），相对价算不出来（分母是 0），所以整列显示「—」；
+          看「约积分/轮」那一列才是实际扣多少。换一个付费模型当默认后相对价自动恢复。
+        </span>
       </template>
       <el-empty v-if="modelRates.length === 0" description="还没有可用的对话模型——先在「AI 模型与钥匙」接一个，这里就会出现它的相对价与每轮扣分" :image-size="72" />
       <!-- 业务批(1015) Q12：倍率表改厂商分组卡——后端 modelRates 平铺无序（模型裸 id+厂商裸 code
@@ -545,6 +578,7 @@ import {
   listLedgerUsers,
   getModelRates,
   updateModelMultiplier,
+  updateStandardRoundCost,
   type ModelRateVO,
   type CreditPlanVO,
   type CreditSummaryVO,
@@ -552,11 +586,18 @@ import {
   type CreditPlanSaveBO
 } from '@/api/smartdock/ai-credit';
 import { checkPermi } from '@/utils/permission';
+import { useUserStore } from '@/store/modules/user';
+import { useDeploymentStore } from '@/store/modules/deployment';
+import { canShowCommercialEntry } from '@/utils/commercialEntry';
 
 defineOptions({ name: 'AiCredit' });
 
 const router = useRouter();
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
+const userStore = useUserStore();
+const deploymentStore = useDeploymentStore();
+/** Q4-1：自托管默认不展示套餐购买/升配入口（未来商业形态再按权限放行） */
+const showCommercial = computed(() => canShowCommercialEntry(deploymentStore.mode, userStore.permissions));
 
 const loading = ref(false);
 const plans = ref<CreditPlanVO[]>([]);
@@ -825,16 +866,72 @@ const reloadAll = () => {
   void loadModelRates();
 };
 
+let modelRatesSeq = 0;
 const loadModelRates = async () => {
+  const seq = ++modelRatesSeq;
   const res: any = await getModelRates();
+  // 快速切页/连续刷新时丢弃旧响应，避免旧值覆盖新值
+  if (seq !== modelRatesSeq) return;
   // Q13=1 + Q22=1：接口从「数组」改成 { rows, platformFactor }——两个数对不上时表头能解释
   const d = res.data || {};
   modelRates.value = Array.isArray(d) ? d : (d.rows || []);
   platformFactor.value = Array.isArray(d) ? 1 : Number(d.platformFactor ?? 1);
+  // 2026-12-17 模型倍率板 Q1-1：标准轮成本随包下发（默认 0.05）
+  const cost = Array.isArray(d) ? 0.05 : Number(d.standardRoundCost ?? 0.05);
+  standardRoundCost.value = Number.isFinite(cost) && cost > 0 ? cost : 0.05;
+  standardRoundCostEdit.value = standardRoundCost.value;
 };
 /** 平台加价系数（Q22=1）：表头与改倍率弹窗都要写出来，否则「扣分」这个数没人能复核 */
 const platformFactor = ref(1);
 const platformFactorText = computed(() => `×${platformFactor.value}`);
+/** 标准轮成本（模型倍率板 Q1-1）：全平台一个值，默认 0.05 元/轮 */
+const standardRoundCost = ref(0.05);
+const standardRoundCostEdit = ref(0.05);
+const standardRoundCostSaving = ref(false);
+/** 平台管理员线索（仅决定页面是否展示编辑控件；真正拦截在后端 403） */
+const isPlatformAdminHint = computed(
+  () =>
+    String(userStore.userId ?? '') === '1' ||
+    userStore.roles.includes('superadmin') ||
+    (userStore.permissions || []).includes('*:*:*')
+);
+const canEditStandardRoundCost = computed(
+  () => checkPermi(['smartdock:aicredit:plan-edit']) && isPlatformAdminHint.value
+);
+const standardRoundCostText = computed(() => {
+  const n = Number(standardRoundCost.value);
+  return Number.isFinite(n) ? String(n) : '0.05';
+});
+const onSaveStandardRoundCost = async () => {
+  if (!canEditStandardRoundCost.value) {
+    ElMessage.error('标准轮成本为全平台配置，仅平台管理员可改');
+    return;
+  }
+  const value = Number(standardRoundCostEdit.value);
+  if (!Number.isFinite(value) || value < 0.0001 || value > 1000) {
+    ElMessage.error('标准轮成本须在 0.0001 到 1000 元/轮之间');
+    return;
+  }
+  standardRoundCostSaving.value = true;
+  let saved = false;
+  try {
+    await updateStandardRoundCost(value);
+    saved = true;
+    ElMessage.success('标准轮成本已保存——模型倍率按新值重算（不改实际扣费）');
+  } catch (e) {
+    ElMessage.error((e as { msg?: string })?.msg || '保存失败，请稍后再试');
+  } finally {
+    standardRoundCostSaving.value = false;
+  }
+  // 保存已成功但刷新失败时不能再报「保存失败」，只提示手动刷新
+  if (saved) {
+    try {
+      await loadModelRates();
+    } catch {
+      ElMessage.warning('已保存，但列表刷新失败，请手动刷新');
+    }
+  }
+};
 /** 基准模型名（相对价的分母）：表头写清楚，否则「×8.69」不知道比谁贵 */
 const rateBaselineName = computed(() => modelRates.value.find((r) => r.isBaseline)?.modelName || '平台默认模型');
 /**
@@ -1082,6 +1179,11 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
 }
+/* 2026-12-17 模型倍率板 Q1-1：卡头新增标准轮成本行后说明更长，标题不能被 flex 压成竖排单字 */
+.card-head > span:first-child {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 /* 壳层留档批 题1A：手机档卡头竖排——横排时标题与右侧说明抢宽断字；
    竖排后标题一行读完、说明整行挪下 */
 @media (max-width: 760px) {
@@ -1104,6 +1206,28 @@ onMounted(() => {
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-color-warning-dark-2, #b88230);
+}
+.rate-standard-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--app-muted);
+}
+.rate-standard-label {
+  color: var(--app-text);
+  font-weight: 500;
+}
+.rate-standard-value {
+  color: var(--app-text);
+  font-variant-numeric: tabular-nums;
+}
+.rate-standard-unit,
+.rate-standard-tip {
+  color: var(--app-faint);
+  font-size: 12px;
 }
 .status-card :deep(.el-card__body) {
   padding-top: 12px;
