@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.domain.model.AssistantConfig;
 import com.smartdock.assistant.infrastructure.AssistantAdmissionGate;
 import com.smartdock.assistant.mapper.AssistantConfigMapper;
+import com.smartdock.assistant.support.ToolGateTiers;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.tenant.helper.TenantHelper;
 import com.smartdock.domain.AiConfig;
@@ -13,6 +14,8 @@ import com.smartdock.mapper.AiConfigMapper;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 助手租户配置服务（批G G1，2026-10-06）：开关三态源头 + 平台默认常量。
@@ -56,7 +59,7 @@ public class AssistantConfigService {
     public record EffectiveConfig(boolean rowPresent, boolean enabled, int dailyRoundLimitPerUser,
                                   BigDecimal dailyBudgetAmount, String memoryEnabled, int compactionTriggerTokens,
                                   int websearchLimitPerUser, String digestEnabled, String assistantName,
-                                  java.util.Map<String, String> toolGate, Integer dailyCreditLimitPerUser) {
+                                  Map<String, String> toolGate, Integer dailyCreditLimitPerUser) {
     }
 
     /** 读租户生效配置：无行=平台默认（默认关闭） */
@@ -66,7 +69,7 @@ public class AssistantConfigService {
             return new EffectiveConfig(false, false, PLATFORM_DAILY_ROUNDS,
                 PLATFORM_DAILY_BUDGET, PLATFORM_MEMORY_ENABLED, PLATFORM_COMPACTION_TOKENS,
                 PLATFORM_WEBSEARCH_LIMIT, PLATFORM_DIGEST_ENABLED, PLATFORM_ASSISTANT_NAME,
-                java.util.Map.of(), null);
+                Map.of(), null);
         }
         return new EffectiveConfig(true, "1".equals(row.getEnabled()),
             row.getDailyRoundLimitPerUser() == null ? PLATFORM_DAILY_ROUNDS : row.getDailyRoundLimitPerUser(),
@@ -104,13 +107,13 @@ public class AssistantConfigService {
         try {
             @SuppressWarnings("unchecked")
             java.util.Map<String, Object> parsed = GATE_MAPPER.readValue(raw, java.util.Map.class);
-            java.util.Map<String, String> gate = new java.util.LinkedHashMap<>();
+            java.util.Map<String, String> gate = new LinkedHashMap<>();
             parsed.forEach((k, v) -> {
                 if (k != null && v != null) {
-                    // 值域归一（fail-closed 同口径）：非三态值（手工改库产物）一律按 off，
-                    // GET 视图可见 override=off，管理员一眼能改回
-                    String val = String.valueOf(v).trim();
-                    gate.put(k, "off".equals(val) || "member".equals(val) || "admin".equals(val) ? val : "off");
+                    // 值域归一（fail-closed 同口径）：支持存量 off/member/admin 与新三档
+                    // 中文标签「停用 / 成员可用 / 仅管理员」，非法值（手工改库产物）一律按 off
+                    String val = ToolGateTiers.normalize(String.valueOf(v));
+                    gate.put(k, val == null ? "off" : val);
                 }
             });
             return gate;
@@ -221,7 +224,15 @@ public class AssistantConfigService {
         }
         // 清空用 "" 哨兵（upsertToolGate SQL 直写 EXCLUDED 不 COALESCE，不依赖全局
         // updateStrategy=NOT_NULL——D-1#6 加固：即使全局策略改 NOT_EMPTY 清空也不失效）
-        String json = serializeGate(gate);
+        java.util.Map<String, String> canonical = null;
+        if (gate != null && !gate.isEmpty()) {
+            canonical = new java.util.LinkedHashMap<>();
+            for (java.util.Map.Entry<String, String> e : gate.entrySet()) {
+                String normalized = ToolGateTiers.normalize(e.getValue());
+                canonical.put(e.getKey(), normalized == null ? e.getValue() : normalized);
+            }
+        }
+        String json = serializeGate(canonical);
         AssistantConfig patch = new AssistantConfig();
         patch.setTenantId(tenantId);
         patch.setToolGate(json);

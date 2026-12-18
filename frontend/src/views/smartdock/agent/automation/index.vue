@@ -131,8 +131,12 @@
               {{ lineOf(row).text }}
             </span>
           </div>
+          <!-- Q4-1：计费关闭时不估算自动化预算，隐藏假 0 的已用/预算数字 -->
+          <div v-if="isBillingOff(row)" class="ac-budget">
+            <span class="ac-last">{{ BILLING_OFF_BUDGET_TEXT }}</span>
+          </div>
           <!-- 计费批 Q8=1：子预算与审批人（没设预算的行不占位） -->
-          <div v-if="row.budgetWeeklyCredits || row.budgetPerRunCredits || row.approverName" class="ac-budget">
+          <div v-else-if="row.budgetWeeklyCredits || row.budgetPerRunCredits || row.approverName" class="ac-budget">
             <span v-if="row.budgetWeeklyCredits" class="ac-last">
               本周预算 {{ row.budgetWeeklyCredits }} 积分 · 已用 {{ row.weeklyUsedCredits ?? 0 }}
             </span>
@@ -165,19 +169,39 @@
         </article>
       </div>
 
-      <!-- 行7：模板四卡——点一下带真实提示词预填新建页（板上：没有真提示词就是四张空卡） -->
+      <!-- 行7：模板四卡——后端模板（带模块可用性）为准；不可用仍显示并标灰，点一下不新建 -->
       <section id="auto-templates" class="tpl-sec" aria-label="定时任务模板">
         <div class="tpl-hd">
           <b>定时任务模板</b>
           <span>点一下，带上提示词和时间去新建</span>
         </div>
-        <div class="tpl-grid">
-          <button v-for="t in templates" :key="t.key" class="tpl-card" type="button" @click="goTemplate(t.key)">
+        <ModuleEnableGuide
+          v-if="unavailableTemplateCount > 0"
+          class="tpl-guide"
+          :count="unavailableTemplateCount"
+          noun="模板"
+          @enabled="onTemplatesEnabled"
+        />
+        <p v-if="templatesFromFallback" class="tpl-fallback">模板清单没读出来，先列出默认模板；稍后刷新再试。</p>
+        <div v-if="templatesLoading" class="auto-empty">正在读取模板…</div>
+        <div v-else-if="templates.length === 0" class="auto-empty">还没有模板。</div>
+        <div v-else class="tpl-grid">
+          <button
+            v-for="t in templates"
+            :key="t.key"
+            class="tpl-card"
+            :class="{ 'is-unavailable': !t.available }"
+            type="button"
+            :aria-disabled="!t.available"
+            :title="t.available ? undefined : t.disabledReason"
+            @click="goTemplate(t)"
+          >
             <span class="tpl-tile" aria-hidden="true"><IconSpan :name="tplIcon(t.key)" :size="15" /></span>
             <span class="tpl-body">
               <b>{{ t.title }}</b>
               <span class="tpl-desc">{{ t.desc }}</span>
               <span class="tpl-time">{{ templateTimeText(t) }}</span>
+              <span v-if="!t.available" class="tpl-reason">暂不可用 · {{ t.disabledReason }}</span>
             </span>
           </button>
         </div>
@@ -211,10 +235,12 @@ import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref } from
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import ModuleEnableGuide from '../ModuleEnableGuide.vue';
 import { useUserStore } from '@/store/modules/user';
 import { useModuleStore } from '@/store/modules/module';
 import { useOnModuleChange } from '@/composables/useModuleChange';
-import { AUTOMATION_TEMPLATES, type AutomationTemplate } from './templates';
+import { AUTOMATION_TEMPLATES, normalizeAutomationTemplates, type AutomationTemplate } from './templates';
+import { BILLING_OFF_BUDGET_TEXT, isBillingOff } from './budgetState';
 import BudgetPreviewDialog from './BudgetPreviewDialog.vue';
 import {
   badgeOf as badgeStateOf,
@@ -226,6 +252,7 @@ import {
 } from './pauseState';
 import {
   deleteAutomation,
+  listAutomationTemplates,
   listAutomations,
   listPendingApprovals,
   approveAutomationRun,
@@ -251,7 +278,11 @@ const failed = ref(false);
 /** 批 A Q3：五筛选（补「已完成」=最近一次 SUCCESS）；页签只剩「定时任务」（G13 撤闲时） */
 const filter = ref<'ALL' | 'ENABLED' | 'SUCCESS' | 'PAUSED' | 'FAILED'>('ALL');
 const createOpen = ref(false);
-const templates = AUTOMATION_TEMPLATES;
+/** 模板以 GET /assistant/automations/templates 为准；失败/旧后端回退静态 AUTOMATION_TEMPLATES（标为可用） */
+const templates = ref<AutomationTemplate[]>([]);
+const templatesLoading = ref(true);
+const templatesFromFallback = ref(false);
+const unavailableTemplateCount = computed(() => templates.value.filter((t) => !t.available).length);
 const toggling = ref<number | string | null>(null);
 /** 单行「立即运行」的提交闸：请求在途时按钮不能再点（连点会排出两条运行记录） */
 const runningId = ref<number | string | null>(null);
@@ -358,12 +389,16 @@ function goNew() {
   router.push('/agent/automation/new');
 }
 
-function goTemplate(key: string) {
+function goTemplate(t: AutomationTemplate) {
+  if (!t.available) {
+    ElMessage.warning(t.disabledReason || '这个模板暂时用不了，请先开启依赖的业务模块');
+    return;
+  }
   if (ownCount.value >= MAX_PER_USER) {
     ElMessage.warning(`每人最多 ${MAX_PER_USER} 条自动化，先删掉一条再建`);
     return;
   }
-  router.push({ path: '/agent/automation/new', query: { tpl: key } });
+  router.push({ path: '/agent/automation/new', query: { tpl: t.key } });
 }
 
 function jumpTemplates() {
@@ -374,6 +409,26 @@ function jumpTemplates() {
 function openCard(r: AutomationRow) {
   if (!r.canEdit) return;
   router.push(`/agent/automation/${r.id}`);
+}
+
+async function loadTemplates() {
+  templatesLoading.value = templates.value.length === 0;
+  try {
+    const res = (await listAutomationTemplates()) as unknown as { data?: unknown };
+    const raw = res?.data;
+    templates.value = normalizeAutomationTemplates(raw);
+    templatesFromFallback.value = !Array.isArray(raw) || raw.length === 0;
+  } catch {
+    templates.value = normalizeAutomationTemplates(AUTOMATION_TEMPLATES);
+    templatesFromFallback.value = true;
+  } finally {
+    templatesLoading.value = false;
+  }
+}
+
+/** 一键开启模块后重读模板可用性（当前项变可用，不用整页刷新） */
+async function onTemplatesEnabled() {
+  await loadTemplates();
 }
 
 /** silent=true 用于轮询：只换数据，不把整块卡片区换成「正在读取自动化…」 */
@@ -539,6 +594,7 @@ function stopPoll() {
 // 平台转向 STEP 3：模块开关后重读列表（哪个模块开没开会改变卡片的暂停说明与筛选归档）
 useOnModuleChange(() => {
   void load(true);
+  void loadTemplates();
 });
 
 onMounted(async () => {
@@ -549,7 +605,7 @@ onMounted(async () => {
   }
   // 卡片的暂停说明靠模块目录现判；进页面时目录还没读到（接口慢 / 失败过）就再拉一次，读到后卡片自动改口
   if (!moduleStore.loaded) void moduleStore.fetch();
-  await load();
+  await Promise.all([load(), loadTemplates()]);
   // 有「模块已重开、等扫描清暂停」的行时持续静默刷；否则只刷一轮（与原行为一致）
   startPoll();
 });
@@ -563,4 +619,28 @@ onUnmounted(stopPoll);
 
 <style lang="scss" scoped>
 @use '@/assets/styles/dcs-agent-automation.scss';
+
+.tpl-guide {
+  margin-top: 10px;
+}
+.tpl-fallback {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--mut);
+}
+.tpl-card.is-unavailable {
+  background: var(--well);
+}
+.tpl-card.is-unavailable:hover {
+  border-color: var(--bd);
+}
+.tpl-card.is-unavailable .tpl-body b,
+.tpl-card.is-unavailable .tpl-time {
+  color: var(--mut);
+}
+.tpl-reason {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--mut);
+}
 </style>

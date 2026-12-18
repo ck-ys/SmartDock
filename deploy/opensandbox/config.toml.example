@@ -34,3 +34,11 @@ host_ip = "172.17.0.1"
 # 允许挂进沙箱的宿主目录清单：必须包含 .env 里 SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE 的同一个绝对路径。
 # 例：allowed_host_paths = ["/srv/smartdock/assistant-workspace"]
 allowed_host_paths = ["/REPLACE/WITH/HOST/WORKSPACE"]
+
+# 2026-12-18 实测：老内核（3.10）缺少 nftables 支持时 egress sidecar 起不来，因此默认不启用。
+# 只有确认宿主机内核支持 nftables，并在后端同时打开 assistant.runtime.sandbox-network-policy=true 时，
+# 创建沙箱请求才会带默认拒绝的 networkPolicy 并注入 sidecar；只配下面这段而后端开关仍是 false 不会生效。
+# 启用前请先按同样方式实测（确认 sidecar 能就绪、域名解析失败、直连外网 IP 不通）。
+# [egress]
+# image = "sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/egress:v1.1.7"
+# mode = "dns+nft"

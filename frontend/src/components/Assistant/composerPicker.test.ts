@@ -21,8 +21,14 @@ describe('模型选择器：左模型栏 + 右供应商子栏（Q3-1）', () => 
     // 只钉选择器自身的 dialog，避免别处 dialog 让断言恒真
     const picker = SRC.slice(SRC.indexOf('ref="pickerRef"'), SRC.indexOf('① 厂商行'));
     expect(picker).toContain('role="dialog"');
-    // 模板里只有「跟随默认」+ v-for 两处模型行；只留在 JS 选择器字符串里不算
-    expect((SRC.match(/^\s*data-model-row\s*$/gm) ?? []).length).toBe(2);
+    // 2026-12-17 用户要求去掉「跟随默认」行：列表只列模型行（模板一处 data-model-row）
+    expect((SRC.match(/^\s*data-model-row\s*$/gm) ?? []).length).toBe(1);
+    expect(SRC).not.toContain('>跟随默认<');
+    expect(SRC).not.toContain('{{ defaultModelLabel }}');
+    // 弹层是触发钮的兄弟节点（Q10/Q11），不再嵌在 button 里
+    const wrap = SRC.slice(SRC.indexOf('<span class="combowrap">'), SRC.indexOf('</span>', SRC.indexOf('</div>', SRC.indexOf('class="autopop tpop mpop zpicker"'))));
+    expect(wrap).toContain('ref="comboTriggerRef"');
+    expect(wrap).toContain('ref="pickerRef"');
   });
 
   it('供应商子栏 256px，默认右侧、空间不够翻左侧，窄屏变面板内二级页', () => {
@@ -68,7 +74,73 @@ describe('模型选择器：左模型栏 + 右供应商子栏（Q3-1）', () => 
     const think = SRC.slice(SRC.indexOf('const THINK = ['), SRC.indexOf('/** 身份化快捷 chips'));
     expect((think.match(/tier:/g) ?? []).length).toBe(3);
     expect(SRC).not.toContain("label: '最高'");
-    expect(SRC).toContain('本仓三档=三个圆点');
+  });
+
+  it('Q3 回退（2026-12-17）：思考强度对齐 ZCode 绿色滑杆 + 三档圆点 + 最深档气泡，无逐档 toast', () => {
+    const seg = SRC.slice(SRC.indexOf('<!-- ⑤ 思考强度'), SRC.indexOf('<!-- 供应商子栏'));
+    expect(seg).toContain('class="zslider"');
+    expect(seg).toContain('role="slider"');
+    expect(seg).toContain(':aria-valuemin="1"');
+    expect(seg).toContain(':aria-valuemax="THINK.length"');
+    expect(seg).toContain(':aria-valuenow="thinkLevel + 1"');
+    expect(seg).toContain('v-for="(t, i) in THINK"');
+    expect(seg).toContain('class="bubbles"');
+    expect(seg).toContain('EFFORT_BUBBLES');
+    expect(seg).not.toContain('zsegbtn');
+    expect(seg).not.toContain('class="zdesc"');
+    expect(SRC).toContain('const EFFORT_BUBBLES = [');
+    expect(SRC).toMatch(/\.zslider\s*\{[^}]*height:\s*32px;/);
+    expect(SRC).toContain('background: var(--el-color-success, #22c55e);');
+    expect(SRC).toContain('background: linear-gradient(270deg, #3b82f6 0%, #22c55e 100%);');
+    const setThink = SRC.slice(SRC.indexOf('function setThinkLevel('), SRC.indexOf('/* ---- 批7 Q5'));
+    expect(setThink).not.toContain('pushToast');
+    // 触发钮不做 transform / transition: all，也不做 hover 位移或 active 缩放
+    const btool = SRC.slice(SRC.indexOf('  .btool {'), SRC.indexOf('  .combowrap {'));
+    expect(btool).toContain('transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;');
+    expect(btool).not.toContain('transition: all');
+    expect(btool).not.toContain('translateY');
+    expect(btool).not.toContain('scale(');
+  });
+
+  it('Q3 回退（2026-12-17）：去掉「跟随默认」行、自适应最高 240px，默认行仍打勾且点默认行回跟随', () => {
+    const list = SRC.slice(SRC.indexOf('class="zmlist"'), SRC.indexOf('class="zsep"', SRC.indexOf('class="zmlist"')));
+    expect(list).not.toContain('跟随默认');
+    expect(list).not.toContain('defaultModelLabel');
+    expect(list).not.toContain('pickModel(null)');
+    expect(list).toContain(':class="{ on: isModelOn(o) }"');
+    expect(list).toContain(':aria-selected="isModelOn(o)"');
+    expect(list).toContain('v-if="isModelOn(o)" class="ck2"');
+    expect(list).not.toContain('dbadge');
+    expect(SRC).toContain('const defaultConfigId = computed');
+    expect(SRC).toContain('function isModelOn(');
+    expect(SRC).toContain('if (cid && defaultConfigId.value && cid === defaultConfigId.value)');
+    expect(SRC).not.toContain('canRestoreDefault');
+    expect(SRC).not.toContain('isDefaultRow');
+    expect(SRC).not.toContain('isRowChecked');
+    expect(SRC).toMatch(/\.zmlist\s*\{[^}]*max-height:\s*240px;/);
+    expect(SRC).not.toMatch(/\.zmlist\s*\{[^}]*[^-]height:\s*240px;/);
+    expect(SRC).toContain('clampOpenWidth(triggerRect?.width ?? 0)');
+    expect(SRC).toContain('comboLockedWidth.value = null');
+  });
+
+  it('Q12：+ 面板锚定输入容器全宽、两态分组、空组不渲染、去掉查库/假搜索', () => {
+    expect(SRC).toContain('class="addpop"');
+    expect(SRC).toContain(':class="{ below: addBelow }"');
+    expect(SRC).toContain(':style="addPopStyle"');
+    expect(SRC).toMatch(/\.addpop\s*\{[^}]*left:\s*0;[^}]*right:\s*0;/s);
+    expect(SRC).toContain('const addGroups = computed<AddGroup[]>');
+    expect(SRC).toContain('return groups.filter((g) => g.rows.length > 0);');
+    expect(SRC).toContain('if (!draft.value.trim())');
+    expect(SRC).toContain('class="askel"');
+    expect(SRC).toContain('class="aempty"');
+    expect(SRC).toContain('技能目录加载失败');
+    expect(SRC).toContain('loadSkillCatalog()');
+    expect(SRC).toContain('没有可用技能');
+    expect(SRC).toContain('@keydown.esc.stop.prevent="closeAddPop(true)"');
+    // 假搜索提示与查库 demo 已删
+    expect(SRC).not.toContain('搜索资料');
+    expect(SRC).not.toContain('查库');
+    expect(SRC).not.toContain('data-add-row="web"');
   });
 
   it('旧混合版的钥匙/单价行已移除（不再回潮）', () => {
@@ -82,7 +154,7 @@ describe('模型选择器：左模型栏 + 右供应商子栏（Q3-1）', () => 
     const listStart = SRC.indexOf('class="zmlist"');
     const listEnd = SRC.indexOf('<div class="zsep" />', listStart);
     const list = SRC.slice(listStart, listEnd);
-    // 整组模型行必须在 choiceOn 的模板分支里，且分支开在 v-for 之前
+    // 整组模型行必须在 choiceOn 的模板分支里，且分支开在真模型行 v-for 之前
     expect(list).toContain('<template v-if="choiceOn">');
     expect(list.indexOf('<template v-if="choiceOn">')).toBeLessThan(list.indexOf('v-for="o in pickerModels"'));
     expect(list).toContain('v-if="!choiceOn && defaultBadgeOn"');
@@ -91,14 +163,31 @@ describe('模型选择器：左模型栏 + 右供应商子栏（Q3-1）', () => 
     expect(pick).toContain('return;');
   });
 
-  it('徽标/失败条用 Element Plus 语义变量，深色主题不出现白底硬编码', () => {
-    expect(SRC).toContain('background: var(--el-color-success-light-9);');
-    expect(SRC).toContain('background: var(--el-color-warning-light-9);');
+  it('模型倍率展示（2026-12-17）：厂商行无免费/按量/按次徽标，模型行只显示最终倍率数字', () => {
+    expect(SRC).not.toContain('class="pbadge"');
+    expect(SRC).not.toContain('.pbadge');
+    expect(SRC).not.toContain('providerBadgeOf');
+    expect(SRC).not.toContain('viewProviderBadge');
+    expect(SRC).not.toContain('providerToneOf');
+    expect(SRC).not.toContain('viewProviderTone');
+    const listStart = SRC.indexOf('class="zmlist"');
+    const listEnd = SRC.indexOf('<div class="zsep" />', listStart);
+    const list = SRC.slice(listStart, listEnd);
+    expect(list).toContain('data-model-rate');
+    expect(list).toContain('formatFinalMultiplier(o)');
+    // 视觉徽标保留；最终倍率在视觉与勾选之间
+    expect(list.indexOf('class="vb"')).toBeGreaterThan(-1);
+    expect(list.indexOf('class="vb"')).toBeLessThan(list.indexOf('class="mrate"'));
+    expect(list.indexOf('class="mrate"')).toBeLessThan(list.indexOf('class="ck2"'));
+    expect(list).not.toContain('跟随默认');
+    // 倍率样式只用令牌字号，且不硬编码白底
+    expect(SRC).toMatch(/\.mrate\s*\{[^}]*font-size:\s*12px;/);
+    expect(SRC).not.toContain('background: var(--el-color-success-light-9);');
+    expect(SRC).not.toContain('background: var(--el-color-warning-light-9);');
+  });
+
+  it('失败条用 Element Plus 语义变量，深色主题不出现白底硬编码', () => {
     expect(SRC).toContain('background: var(--color-destructive-surface');
-    const badge = SRC.slice(SRC.indexOf('  .pbadge {'), SRC.indexOf('  .zprov .pchev {'));
-    expect(badge.length).toBeGreaterThan(0);
-    expect(badge).not.toContain('#e8f7ef');
-    expect(badge).not.toContain('#fff4e5');
     const alert = SRC.slice(SRC.indexOf('  .zalert {'), SRC.indexOf('  .zsub {'));
     expect(alert.length).toBeGreaterThan(0);
     expect(alert).not.toContain('#fef2f2');

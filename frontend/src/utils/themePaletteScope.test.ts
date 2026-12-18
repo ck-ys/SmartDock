@@ -124,7 +124,7 @@ describe('色板选择器只在智能体设置页', () => {
     expect(agentSettings).not.toContain('followTenantPalette');
     expect(agentSettings).not.toContain('updateThemePalette');
     expect(agentSettings).toContain("appearance: '外观'");
-    expect(agentSettings).toContain("type SectionKey = 'general' | 'appearance' | 'memory' | 'security'");
+    expect(agentSettings).toContain("type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant'");
   });
 
   it('设置页写明工作台固定 ZCode 配色、主题只影响本机，且不再有暖纸 / 冷灰预设与跟随单位行', () => {

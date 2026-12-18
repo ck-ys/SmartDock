@@ -1,5 +1,6 @@
 package com.smartdock.assistant.service;
 
+import com.smartdock.assistant.engine.workspace.WorkspaceTrashLedger;
 import com.smartdock.assistant.mapper.AssistantActionMapper;
 import com.smartdock.assistant.mapper.AssistantAttachmentMapper;
 import com.smartdock.assistant.mapper.AssistantCompactionMapper;
@@ -7,11 +8,13 @@ import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
+import com.smartdock.mission.mapper.NoticeMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -54,10 +57,18 @@ class PurgeServiceUnitTest {
     private final AssistantCompactionMapper compactionMapper = mock(AssistantCompactionMapper.class);
     private final AssistantRunIssueMapper issueMapper = mock(AssistantRunIssueMapper.class);
     private final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+    private final NoticeMapper noticeMapper = mock(NoticeMapper.class);
 
     private PurgeService svc() {
         return new PurgeService(messageMapper, conversationMapper, runMapper, actionMapper,
-            attachmentMapper, compactionMapper, issueMapper, jdbcTemplate);
+            attachmentMapper, compactionMapper, issueMapper, jdbcTemplate,
+            mock(com.smartdock.assistant.mapper.AssistantMemoryMapper.class),
+            mock(com.smartdock.assistant.mapper.AssistantMemoryPrefMapper.class),
+            mock(com.smartdock.assistant.mapper.AssistantUserPrefMapper.class),
+            noticeMapper,
+            mock(com.smartdock.assistant.mapper.AutomationMapper.class),
+            mock(com.smartdock.assistant.mapper.AutomationRunMapper.class),
+            mock(WorkspaceTrashLedger.class));
     }
 
     /** 探表查询：两张表都存在（正常环境） */
@@ -194,6 +205,17 @@ class PurgeServiceUnitTest {
 
         verify(compactionMapper, never()).deleteExpired(any(Integer.class).intValue());
         verify(issueMapper, never()).deleteExpired(any(Integer.class).intValue());
+    }
+
+    @Test
+    void 清人通知按调用方显式租户删除并计入合计() {
+        when(noticeMapper.purgeUser("tenant-x", USER)).thenReturn(3);
+
+        PurgeService.CleanupCounts counts = svc().purgePersonal("tenant-x", USER, Set.of("notices"));
+
+        assertEquals(3, counts.notices(), "通知清理归入 notices 计数");
+        assertEquals(3, counts.total(), "清理报告合计包含通知行");
+        verify(noticeMapper).purgeUser("tenant-x", USER);
     }
 
     @Test

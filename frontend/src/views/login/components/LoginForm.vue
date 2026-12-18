@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n';
 import { Hide, View } from '@element-plus/icons-vue';
 import AgreementCheckbox from '@/components/AgreementCheckbox/index.vue';
 import ForgotPwdDialog from './ForgotPwdDialog.vue';
+import { readRememberedLogin, saveRememberedLogin } from './rememberedLogin';
 
 const userStore = useUserStore();
 const router = useRouter();
@@ -169,18 +170,12 @@ const confirmPickTenant = async () => {
 /** 实际发起登录（tenantId 已由识别/指定/弹窗选定）；成功后记住上次单位；返回登录成败 */
 const doLogin = async (tenantId: string, loginId = loginForm.value.username) => {
   loginForm.value.tenantId = tenantId;
-  // 沿用原有记住密码语义，勾选时保存用户名和密码。
-  if (loginForm.value.rememberMe) {
-    localStorage.setItem('tenantId', String(loginForm.value.tenantId));
-    localStorage.setItem('username', String(loginForm.value.username));
-    localStorage.setItem('password', String(loginForm.value.password));
-    localStorage.setItem('rememberMe', String(loginForm.value.rememberMe));
-  } else {
-    localStorage.removeItem('tenantId');
-    localStorage.removeItem('username');
-    localStorage.removeItem('password');
-    localStorage.removeItem('rememberMe');
-  }
+  // 只记住单位与账号；密码永不写 localStorage（旧版本留下的 password 键由 helper 顺手清掉）。
+  saveRememberedLogin(
+    localStorage,
+    { tenantId: loginForm.value.tenantId, username: loginForm.value.username },
+    Boolean(loginForm.value.rememberMe)
+  );
   const [err] = await to(userStore.login(loginForm.value));
   if (!err) {
     saveLastTenant(loginId, tenantId);
@@ -205,15 +200,12 @@ const getCode = async () => {
 };
 
 const getLoginData = () => {
-  const tenantId = localStorage.getItem('tenantId');
-  const username = localStorage.getItem('username');
-  const password = localStorage.getItem('password');
-  const rememberMe = localStorage.getItem('rememberMe');
+  const remembered = readRememberedLogin(localStorage);
   loginForm.value = {
-    tenantId: tenantId === null ? String(loginForm.value.tenantId) : tenantId,
-    username: username === null ? String(loginForm.value.username) : username,
-    password: password === null ? String(loginForm.value.password) : String(password),
-    rememberMe: rememberMe === null ? false : Boolean(rememberMe)
+    tenantId: remembered.tenantId || String(loginForm.value.tenantId),
+    username: remembered.username || String(loginForm.value.username),
+    password: '',
+    rememberMe: remembered.rememberMe
   } as LoginData;
 };
 

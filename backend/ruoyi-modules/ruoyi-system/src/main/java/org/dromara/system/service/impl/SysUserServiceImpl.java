@@ -12,14 +12,16 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.deployment.service.OwnerSessionKicker;
 import com.smartdock.shared.security.domain.PwdChangeFlags;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.constant.CacheNames;
+import org.dromara.common.core.constant.SystemConstants;
+import org.dromara.common.core.constant.TenantConstants;
 import org.dromara.common.core.utils.DateUtils;
 
 import java.util.Date;
-import org.dromara.common.core.constant.SystemConstants;
 import org.dromara.common.core.domain.dto.UserDTO;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.service.UserService;
@@ -27,6 +29,7 @@ import org.dromara.common.core.utils.*;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.system.domain.SysUser;
 import org.dromara.system.domain.SysUserPost;
 import org.dromara.system.domain.SysUserRole;
@@ -35,10 +38,12 @@ import org.dromara.system.domain.vo.SysPostVo;
 import org.dromara.system.domain.vo.SysRoleVo;
 import org.dromara.system.domain.vo.SysUserExportVo;
 import org.dromara.system.domain.vo.SysUserVo;
+import org.dromara.system.event.UserLifecycleEvent;
 import org.dromara.system.mapper.*;
 import org.dromara.system.service.ISysUserService;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -62,6 +67,10 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     private final SysUserRoleMapper userRoleMapper;
     private final SysUserPostMapper userPostMapper;
     private final DeploymentService deploymentService;
+    /** 会话失效（Q20-1）：停用 / 删除 / 角色变更后旧 token 立即下线 */
+    private final OwnerSessionKicker ownerSessionKicker;
+    /** 生命周期事件：自动化暂停/转交由 ruoyi-assistant 监听处理 */
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public TableDataInfo<SysUserVo> selectPageUserList(SysUserBo user, PageQuery pageQuery) {
@@ -320,6 +329,97 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     }
 
     /**
+     * 最后管理员护栏（Q20-1）：停用 / 删除 / 降级最后一个管理员会锁死管理入口，直接拒绝。
+     */
+    private void assertNotLastAdmin(SysUserVo target, String action) {
+        if (target == null || SystemConstants.DISABLE.equals(target.getStatus())) {
+            return;
+        }
+        boolean admin = target.getUserId() != null
+            && roleMapper.selectRolesByUserId(target.getUserId()).stream().anyMatch(this::isAdminRole);
+        if (!admin) {
+            return;
+        }
+        long others = baseMapper.countActiveAdmins(target.getTenantId(), target.getUserId());
+        if (others <= 0) {
+            throw new ServiceException("不能" + action + "最后一个管理员：请先指定另一位管理员", 400);
+        }
+    }
+
+    private boolean isAdminRole(SysRoleVo role) {
+        return role != null
+            && (TenantConstants.TENANT_ADMIN_ROLE_KEY.equals(role.getRoleKey())
+                || TenantConstants.SUPER_ADMIN_ROLE_KEY.equals(role.getRoleKey()));
+    }
+
+    /**
+     * 批量删除最后管理员护栏：按租户把整批目标一次排除后再数剩余活跃管理员，
+     * 防止同租户多个管理员彼此算作「其他管理员」而整批删空。
+     */
+    private void assertNotDeletingLastAdmins(List<SysUserVo> targets) {
+        Map<String, Set<Long>> adminIdsByTenant = new LinkedHashMap<>();
+        for (SysUserVo target : targets) {
+            if (target == null || target.getUserId() == null
+                || !SystemConstants.NORMAL.equals(target.getStatus())) {
+                continue;
+            }
+            boolean admin = roleMapper.selectRolesByUserId(target.getUserId()).stream()
+                .anyMatch(this::isAdminRole);
+            if (admin) {
+                adminIdsByTenant.computeIfAbsent(target.getTenantId(), k -> new HashSet<>())
+                    .add(target.getUserId());
+            }
+        }
+        for (Map.Entry<String, Set<Long>> entry : adminIdsByTenant.entrySet()) {
+            long remaining = baseMapper.countActiveAdminsInTenant(entry.getKey()) - entry.getValue().size();
+            if (remaining <= 0) {
+                throw new ServiceException("不能删除最后一个管理员：请先指定另一位管理员", 400);
+            }
+        }
+    }
+
+    /** 角色集合是否仍包含管理员（与 insertUserRole 同口径先剔除普通用户不可分配的超级管理员角色） */
+    private boolean containsAdminRole(Long userId, Long[] roleIds) {
+        if (ArrayUtil.isEmpty(roleIds)) {
+            return false;
+        }
+        for (Long roleId : roleIds) {
+            if (roleId == null) {
+                continue;
+            }
+            if (SystemConstants.SUPER_ADMIN_ID.equals(roleId) && !LoginHelper.isSuperAdmin(userId)) {
+                continue;
+            }
+            if (SystemConstants.SUPER_ADMIN_ID.equals(roleId)) {
+                return true;
+            }
+            SysRoleVo role = roleMapper.selectRoleById(roleId);
+            if (isAdminRole(role)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean sameRoleIds(Long[] left, Long[] right) {
+        if (left == null || right == null) {
+            return false;
+        }
+        return Set.of(left).equals(Set.of(right));
+    }
+
+    /** 踢旧会话 + 广播生命周期事件；loginId 口径为 userType:userId（与 resetPwd 一致） */
+    private void buzzLifecycle(SysUserVo target, UserLifecycleEvent.Action action, Long transferToUserId) {
+        if (target == null || target.getUserId() == null) {
+            return;
+        }
+        String userType = StringUtils.isBlank(target.getUserType()) ? "sys_user" : target.getUserType();
+        ownerSessionKicker.scheduleKickout(List.of(userType + ":" + target.getUserId()));
+        eventPublisher.publishEvent(new UserLifecycleEvent(target.getTenantId(), target.getUserId(),
+            userType, action, transferToUserId));
+    }
+
+    /**
      * 校验用户是否允许操作
      *
      * @param userId 用户ID
@@ -418,6 +518,15 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
         if (StringUtils.isNotBlank(user.getEmail())) {
             user.setEmail(user.getEmail().trim().toLowerCase());
         }
+        SysUserVo target = user.getUserId() == null ? null : baseMapper.selectVoById(user.getUserId());
+        List<SysRoleVo> beforeRoles = target == null ? List.of() : roleMapper.selectRolesByUserId(target.getUserId());
+        Long[] beforeRoleIds = beforeRoles == null ? new Long[0]
+            : beforeRoles.stream().map(SysRoleVo::getRoleId).toArray(Long[]::new);
+        boolean beforeAdmin = beforeRoles != null && beforeRoles.stream().anyMatch(this::isAdminRole);
+        boolean afterAdmin = user.getRoleIds() != null && containsAdminRole(user.getUserId(), user.getRoleIds());
+        if (beforeAdmin && user.getRoleIds() != null && !afterAdmin) {
+            assertNotLastAdmin(target, "降级");
+        }
         // 新增用户与角色管理
         insertUserRole(user, true);
         // 新增用户与岗位管理
@@ -427,6 +536,9 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
         int flag = baseMapper.updateById(sysUser);
         if (flag < 1) {
             throw new ServiceException("修改用户{}信息失败", user.getUserName());
+        }
+        if (target != null && user.getRoleIds() != null && !sameRoleIds(beforeRoleIds, user.getRoleIds())) {
+            buzzLifecycle(target, UserLifecycleEvent.Action.ROLE_CHANGED, null);
         }
         return flag;
     }
@@ -442,7 +554,18 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     public void insertUserAuth(Long userId, Long[] roleIds) {
         // 同上：回退条件里有「owner 之外的角色 = 0」，分配角色与改形态排队执行
         deploymentService.lockMode();
+        SysUserVo target = baseMapper.selectVoById(userId);
+        List<SysRoleVo> beforeRoles = target == null ? List.of() : roleMapper.selectRolesByUserId(userId);
+        Long[] beforeRoleIds = beforeRoles == null ? new Long[0]
+            : beforeRoles.stream().map(SysRoleVo::getRoleId).toArray(Long[]::new);
+        boolean wasAdmin = beforeRoles != null && beforeRoles.stream().anyMatch(this::isAdminRole);
+        if (wasAdmin && !containsAdminRole(userId, roleIds)) {
+            assertNotLastAdmin(target, "降级");
+        }
         insertUserRole(userId, roleIds, true);
+        if (target != null && !sameRoleIds(beforeRoleIds, roleIds)) {
+            buzzLifecycle(target, UserLifecycleEvent.Action.ROLE_CHANGED, null);
+        }
     }
 
     /**
@@ -455,12 +578,24 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int updateUserStatus(Long userId, String status) {
-        // 停用/启用会改变降级检查数出来的启用账号数：与改形态互斥
         deploymentService.lockMode();
-        return baseMapper.update(null,
+        SysUserVo target = baseMapper.selectVoById(userId);
+        boolean disabling = SystemConstants.DISABLE.equals(status);
+        if (disabling) {
+            assertNotLastAdmin(target, "停用");
+        }
+        int rows = baseMapper.update(null,
             new LambdaUpdateWrapper<SysUser>()
                 .set(SysUser::getStatus, status)
                 .eq(SysUser::getUserId, userId));
+        if (rows > 0 && target != null) {
+            if (disabling) {
+                buzzLifecycle(target, UserLifecycleEvent.Action.DISABLED, null);
+            } else if (!SystemConstants.NORMAL.equals(target.getStatus())) {
+                buzzLifecycle(target, UserLifecycleEvent.Action.ENABLED, null);
+            }
+        }
+        return rows;
     }
 
     /**
@@ -651,6 +786,9 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int deleteUserById(Long userId) {
+        deploymentService.lockMode();
+        SysUserVo target = baseMapper.selectVoById(userId);
+        assertNotLastAdmin(target, "删除");
         // 删除用户与角色关联
         userRoleMapper.delete(new LambdaQueryWrapper<SysUserRole>().eq(SysUserRole::getUserId, userId));
         // 删除用户与岗位表
@@ -660,6 +798,7 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
         if (flag < 1) {
             throw new ServiceException("删除用户失败!");
         }
+        buzzLifecycle(target, UserLifecycleEvent.Action.DELETED, null);
         return flag;
     }
 
@@ -672,10 +811,23 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int deleteUserByIds(Long[] userIds) {
+        return deleteUserByIds(userIds, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int deleteUserByIds(Long[] userIds, Long transferToUserId) {
+        deploymentService.lockMode();
+        List<SysUserVo> targets = new ArrayList<>();
         for (Long userId : userIds) {
             checkUserAllowed(userId);
             checkUserDataScope(userId);
+            SysUserVo target = baseMapper.selectVoById(userId);
+            if (target != null) {
+                targets.add(target);
+            }
         }
+        assertNotDeletingLastAdmins(targets);
         List<Long> ids = List.of(userIds);
         // 删除用户与角色关联
         userRoleMapper.delete(new LambdaQueryWrapper<SysUserRole>().in(SysUserRole::getUserId, ids));
@@ -685,6 +837,9 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
         int flag = baseMapper.deleteByIds(ids);
         if (flag < 1) {
             throw new ServiceException("删除用户失败!");
+        }
+        for (SysUserVo target : targets) {
+            buzzLifecycle(target, UserLifecycleEvent.Action.DELETED, transferToUserId);
         }
         return flag;
     }
@@ -893,4 +1048,16 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
         return StreamUtils.toMap(list, SysUser::getUserId, SysUser::getNickName);
     }
 
+
+    @Override
+    public List<Long> selectTenantUserIds(String tenantId) {
+        return TenantHelper.ignore(
+            () -> baseMapper.selectTenantUserIds(tenantId));
+    }
+
+    @Override
+    public List<Long> selectTenantAdminUserIds(String tenantId) {
+        return TenantHelper.ignore(
+            () -> baseMapper.selectTenantAdminUserIds(tenantId));
+    }
 }

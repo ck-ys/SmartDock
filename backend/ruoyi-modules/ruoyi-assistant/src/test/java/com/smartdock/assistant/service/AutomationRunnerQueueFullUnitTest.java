@@ -55,11 +55,13 @@ class AutomationRunnerQueueFullUnitTest {
     private final ISysUserService userService = mock(ISysUserService.class);
     private final ISysPermissionService permissionService = mock(ISysPermissionService.class);
     private final AutomationModuleGuard moduleGuard = mock(AutomationModuleGuard.class);
+    private final TenantAvailabilityGate availabilityGate = mock(TenantAvailabilityGate.class);
 
     private AutomationRunner runner(Executor executor) {
+        when(availabilityGate.isAvailable(anyString())).thenReturn(true);
         return new AutomationRunner(automationMapper, runMapper, runLedgerService, messageWriteService,
             agentGateway, tenantConfig, quotaService, dailyQuota, admissionGate, notifier, failurePolicy,
-            budgetGuard, moduleGuard, userService, permissionService, executor);
+            budgetGuard, moduleGuard, userService, permissionService, availabilityGate, executor);
     }
 
     private static Executor rejecting() {

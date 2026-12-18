@@ -4,6 +4,8 @@ import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.util.Locale;
+
 /**
  * 运行环境的命令行口径与路线判定（{@code assistant.runtime.*}）。
  *
@@ -31,6 +33,11 @@ public class RuntimeConfig {
     private static volatile String sandboxApiKey = "";
     private static volatile String sandboxImage = "";
     private static volatile String sandboxHostWorkspace = "";
+    /**
+     * Q4-4 实测（2026-12-18）：12 的 3.10 内核起不来 egress sidecar，断网墙未通过。
+     * 这里只保留默认关闭的可配置 plumbing；打开后创建请求才带默认拒绝的 networkPolicy。
+     */
+    private static volatile boolean sandboxNetworkPolicy = false;
     /** 写盘看门狗的上限（字节）。缺省 1024 MB（裁定 4：一次跑飞的脚本最长 4 小时，不能让它把盘写满） */
     private static volatile long scriptDiskLimitBytes = DEFAULT_DISK_LIMIT_MB * 1024L * 1024L;
     private static volatile int foregroundSeconds = DEFAULT_FOREGROUND_SECONDS;
@@ -51,6 +58,10 @@ public class RuntimeConfig {
     @Value("${assistant.runtime.sandbox-host-workspace:}")
     private String configuredSandboxHostWorkspace;
 
+    /** Q4-4：默认关闭；只有实测确认服务端 egress 可用的环境才允许显式打开 */
+    @Value("${assistant.runtime.sandbox-network-policy:false}")
+    private String configuredSandboxNetworkPolicy;
+
     @Value("${assistant.runtime.script-disk-limit-mb:1024}")
     private String configuredDiskLimitMb;
 
@@ -68,6 +79,7 @@ public class RuntimeConfig {
         sandboxApiKey = normalized(configuredSandboxApiKey);
         sandboxImage = normalized(configuredSandboxImage);
         sandboxHostWorkspace = normalized(configuredSandboxHostWorkspace);
+        sandboxNetworkPolicy = parseBoolean(configuredSandboxNetworkPolicy);
         scriptDiskLimitBytes = diskLimitBytes(configuredDiskLimitMb);
         foregroundSeconds = seconds(configuredForegroundSeconds, DEFAULT_FOREGROUND_SECONDS);
         idleWarnSeconds = seconds(configuredIdleWarnSeconds, DEFAULT_IDLE_WARN_SECONDS);
@@ -100,6 +112,28 @@ public class RuntimeConfig {
     /** 地址与钥匙都非空＝沙箱路线；否则本地路线（开发机行为） */
     public static boolean sandboxConfigured() {
         return !sandboxUrl.isEmpty() && !sandboxApiKey.isEmpty();
+    }
+
+    /**
+     * Q4-4：是否让创建沙箱的请求携带默认拒绝的 networkPolicy（默认 false）。
+     * 仅配置驱动，打开前必须确认服务端已配好 [egress] 且 egress sidecar 真能起来。
+     */
+    public static boolean sandboxNetworkPolicy() {
+        return sandboxNetworkPolicy;
+    }
+
+    /** 配置值只认明确的 true/1/on/yes（忽略大小写和首尾空白），其余一律 false */
+    static boolean parseBoolean(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String v = raw.trim().toLowerCase(Locale.ROOT);
+        return "true".equals(v) || "1".equals(v) || "on".equals(v) || "yes".equals(v);
+    }
+
+    /** 单测旋钮：直接改默认拒绝开关；用完放回 false */
+    public static void publishSandboxNetworkPolicyForTest(boolean enabled) {
+        sandboxNetworkPolicy = enabled;
     }
 
     /** 单测旋钮：直接改静态值（Spring 场景由 publish() 覆盖）；只动地址与钥匙 */
@@ -143,6 +177,16 @@ public class RuntimeConfig {
     /** 单测旋钮：直接改上限（Spring 场景由 publish() 覆盖）；用完要在测试收尾放回缺省，别把别的测试带歪 */
     public static void publishDiskLimitForTest(long bytes) {
         scriptDiskLimitBytes = bytes;
+    }
+
+    /**
+     * Q17：平台级沙箱磁盘软上限保存/启动加载后发布到这里（字节，必须为正）。
+     * 写盘看门狗在 RuntimeExecTool 读取同一静态值，保存后新跑的脚本立即按新上限判定。
+     */
+    public static void publishDiskLimitBytes(long bytes) {
+        if (bytes > 0) {
+            scriptDiskLimitBytes = bytes;
+        }
     }
 
     /**

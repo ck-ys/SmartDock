@@ -73,7 +73,7 @@ public interface AssistantConfigMapper extends BaseMapper<AssistantConfig> {
      * 计数不叠 del_flag 过滤。
      */
     @Select("SELECT"
-        + " (SELECT COUNT(*) FROM assistant_conversation WHERE tenant_id=#{tenantId}) AS conversations,"
+        + " (SELECT COUNT(*) FROM assistant_conversation WHERE tenant_id=#{tenantId} AND is_draft='0') AS conversations,"
         + " (SELECT COUNT(*) FROM assistant_message WHERE tenant_id=#{tenantId}) AS messages,"
         + " (SELECT COUNT(*) FROM assistant_action WHERE tenant_id=#{tenantId}) AS actions,"
         + " (SELECT COUNT(*) FROM assistant_feedback WHERE tenant_id=#{tenantId}) AS feedbacks,"

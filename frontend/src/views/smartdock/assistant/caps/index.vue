@@ -30,6 +30,38 @@
         <section v-if="section === 'skills'" class="caps-sec" aria-label="技能">
           <SkillLibrary v-if="editableSkills" ref="skillLib" @count="skillCount = $event" />
           <template v-else>
+            <!-- Q14：成员只读路径同样明确展示 4 个文档技能已启用 + 4 个查看器未移植（缺宿主） -->
+            <section class="caps-doc" aria-label="文档技能与查看器">
+              <div class="caps-doc-head">
+                <b>文档技能</b>
+                <span class="caps-doc-sub">{{ DOC_SKILLS.length }} 个已启用 · 随版本内置（脚本与参考按实物标注）</span>
+              </div>
+              <div class="caps-doc-grid">
+                <div v-for="d in DOC_SKILLS" :key="d.id" class="caps-doc-item">
+                  <div class="caps-doc-line">
+                    <b>{{ d.name }}</b>
+                    <el-tag size="small" type="success" effect="plain">已启用</el-tag>
+                    <span class="caps-doc-id">{{ d.id }} · {{ d.fileCount }} 个文件</span>
+                  </div>
+                  <p>{{ d.description }}</p>
+                  <span class="caps-doc-attr">{{ docSkillAttrText(d) }}</span>
+                </div>
+              </div>
+              <div class="caps-doc-head caps-viewer-head">
+                <b>文档查看器</b>
+                <span class="caps-doc-sub">{{ NOT_PORTED_VIEWERS.length }} 个 · 依赖桌面端查看宿主，本仓暂不移植</span>
+              </div>
+              <div class="caps-doc-grid">
+                <div v-for="v in NOT_PORTED_VIEWERS" :key="v.id" class="caps-doc-item is-viewer">
+                  <div class="caps-doc-line">
+                    <b>{{ v.name }}</b>
+                    <el-tag size="small" type="info" effect="plain">{{ NOT_PORTED_REASON }}</el-tag>
+                  </div>
+                  <p>{{ v.detail }}</p>
+                </div>
+              </div>
+            </section>
+            <SkillInstallPanel :can-manage="canEditSkills" @changed="onSkillsPanelChanged" />
             <div class="sec-head">
               <div>
                 <h2>技能</h2>
@@ -37,6 +69,13 @@
               </div>
               <span class="sec-meta">{{ readSkillQuery.trim() ? `${filteredReadSkills.length} / ${readSkills.length}` : readSkills.length }} 个</span>
             </div>
+            <ModuleEnableGuide
+              v-if="unavailableReadSkillCount > 0"
+              class="caps-enable-guide"
+              :count="unavailableReadSkillCount"
+              noun="技能"
+              @enabled="onReadSkillsEnabled"
+            />
             <div class="sec-bar">
               <el-input
                 v-model="readSkillQuery"
@@ -57,43 +96,55 @@
                   :key="it.id"
                   type="button"
                   class="skill-row"
-                  :class="{ on: readSkillId === it.id }"
+                  :class="{ on: readSkillId === it.id, 'is-unavailable': !it.available }"
+                  :title="it.available ? undefined : `暂不可用：${it.disabledReason}`"
                   @click="openReadSkill(it.id)"
                 >
-                  <span class="skill-name">{{ it.name }}</span>
+                  <span class="skill-name">
+                    {{ it.name }}
+                    <span v-if="!it.available" class="skill-state">暂不可用</span>
+                  </span>
                   <span class="skill-desc">{{ it.desc }}</span>
+                  <span v-if="!it.available" class="skill-reason">{{ it.disabledReason }}</span>
                 </button>
               </div>
               <article v-if="readSkill" class="skill-detail">
                 <div class="skill-detail-h">
                   <b>{{ readSkill.name }}</b>
-                  <span>{{ roleText(readSkill.minRole) }}</span>
+                  <span>{{ skillRoleLabel(readSkill.minRole) }}</span>
+                  <span v-if="!readSkillAvailability.available" class="skill-state">暂不可用</span>
                 </div>
                 <p>{{ readSkill.desc }}</p>
-                <div class="skill-how">
-                  <b>怎么用</b>
-                  <span>在输入框打 <kbd>/</kbd> 选「{{ readSkill.name }}」；或在工作台技能条点一张卡。</span>
+                <div v-if="!readSkillAvailability.available" class="skill-unavail" role="status">
+                  <b>这个技能暂时用不了</b>
+                  <span>{{ readSkillGuide }}</span>
                 </div>
-                <template v-if="readSteps.length">
-                  <div class="skill-label">它会怎么带你做</div>
-                  <ol class="skill-steps">
-                    <li v-for="(t, i) in readSteps" :key="i"><span class="n">{{ i + 1 }}</span><span>{{ t }}</span></li>
-                  </ol>
-                </template>
-                <template v-if="readPhrases.length">
-                  <div class="skill-label">你可以这样说</div>
-                  <div class="skill-say">
-                    <span v-for="p in readPhrases" :key="p">「{{ p }}」</span>
+                <template v-else>
+                  <div class="skill-how">
+                    <b>怎么用</b>
+                    <span>在输入框打 <kbd>/</kbd> 选「{{ readSkill.name }}」；或在工作台技能条点一张卡。</span>
                   </div>
+                  <template v-if="readSteps.length">
+                    <div class="skill-label">它会怎么带你做</div>
+                    <ol class="skill-steps">
+                      <li v-for="(t, i) in readSteps" :key="i"><span class="n">{{ i + 1 }}</span><span>{{ t }}</span></li>
+                    </ol>
+                  </template>
+                  <template v-if="readPhrases.length">
+                    <div class="skill-label">你可以这样说</div>
+                    <div class="skill-say">
+                      <span v-for="p in readPhrases" :key="p">「{{ p }}」</span>
+                    </div>
+                  </template>
+                  <div class="skill-acts">
+                    <el-button type="primary" size="small" @click="tryReadSkill">试一句</el-button>
+                    <el-button size="small" @click="copyReadSkill">复制问法</el-button>
+                    <span class="skill-recent">最近使用 {{ readRecentCount }} 次</span>
+                  </div>
+                  <p class="skill-hint">
+                    「试一句」回工作台并把这句填进输入框，不会直接发出去；你出发前框里留的草稿会被这句替换。
+                  </p>
                 </template>
-                <div class="skill-acts">
-                  <el-button type="primary" size="small" @click="tryReadSkill">试一句</el-button>
-                  <el-button size="small" @click="copyReadSkill">复制问法</el-button>
-                  <span class="skill-recent">最近使用 {{ readRecentCount }} 次</span>
-                </div>
-                <p class="skill-hint">
-                  「试一句」回工作台并把这句填进输入框，不会直接发出去；你出发前框里留的草稿会被这句替换。
-                </p>
                 <pre v-if="readSkill.body" class="skill-body">{{ readSkill.body }}</pre>
                 <div v-else class="sec-note">这个技能还没写正文。</div>
               </article>
@@ -282,6 +333,9 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import SkillLibrary from './SkillLibrary.vue';
+import SkillInstallPanel from './SkillInstallPanel.vue';
+import { DOC_SKILLS, NOT_PORTED_REASON, NOT_PORTED_VIEWERS, docSkillAttrText, skillRoleLabel } from './skillLibrary';
+import ModuleEnableGuide from '@/views/smartdock/agent/ModuleEnableGuide.vue';
 import McpPanel from '@/views/smartdock/agent/mcp/McpPanel.vue';
 import { useUserStore } from '@/store/modules/user';
 import { useModuleStore } from '@/store/modules/module';
@@ -290,6 +344,13 @@ import { logSt } from '@/components/Assistant/useAssistant';
 import { buildSkillDraft, guideSteps, triggerPhrases } from '@/views/smartdock/agent/prefill';
 import { setPendingSkill } from '@/views/smartdock/agent/bridge';
 import { capsBadgeOf, capsNextOf, moduleOpenOf } from '@/views/smartdock/agent/automation/pauseState';
+import {
+  availabilityOf,
+  normalizeSkillCatalog,
+  normalizeSkillDetail,
+  unavailableDetailText,
+  type NormalizedSkillCatalogItem
+} from '@/views/smartdock/agent/availability';
 import {
   getAssistantMemoryPref,
   getAssistantMemoryUsage,
@@ -355,12 +416,21 @@ const autoLoading = ref(false);
 const moduleStore = useModuleStore();
 const moduleOpen = moduleOpenOf(moduleStore);
 
-const readSkills = ref<Array<{ id: string; name: string; desc: string; minRole: string }>>([]);
+const readSkills = ref<NormalizedSkillCatalogItem[]>([]);
 const readSkillsLoading = ref(false);
 const readSkillId = ref('');
 const readSkill = ref<AssistantSkillDetailView | null>(null);
 const readSkillQuery = ref('');
 const readRecentSkills = ref<AssistantRecentSkill[]>([]);
+const unavailableReadSkillCount = computed(() => readSkills.value.filter((s) => !s.available).length);
+const readSkillAvailability = computed(() => availabilityOf(readSkill.value));
+const readSkillGuide = computed(() =>
+  unavailableDetailText({
+    reason: readSkillAvailability.value.disabledReason,
+    canEdit: moduleStore.canEdit,
+    editHint: moduleStore.catalog?.editHint ?? ''
+  })
+);
 const filteredReadSkills = computed(() => {
   const kw = readSkillQuery.value.trim().toLowerCase();
   if (!kw) return readSkills.value;
@@ -440,7 +510,6 @@ watch(
   { immediate: true }
 );
 
-const roleText = (r: string) => (r === 'admin' ? '仅管理员' : r === 'publisher' ? '发布人及以上' : '成员及以上');
 const releaseLabel = (mode?: string) =>
   ({ confirm: '确认卡放行', once: '同类已确认', auto: '全自动', allow: '平台放行' } as Record<string, string>)[mode ?? ''] || '—';
 const mcpActionText = (a: string) =>
@@ -469,32 +538,54 @@ async function loadCounts(skipSkills = false) {
   }
 }
 
-async function loadReadSkills() {
-  readSkillsLoading.value = true;
+function deepSkillId(): string {
+  const v = route.query.skill;
+  return typeof v === 'string' ? v.trim() : '';
+}
+async function loadReadSkills(silent = false) {
+  if (!silent) readSkillsLoading.value = true;
   try {
     const [catRes, recRes] = await Promise.allSettled([getAssistantSkillCatalog(), getAssistantRecentSkills()]);
     readSkills.value =
-      catRes.status === 'fulfilled' ? ((catRes.value as unknown as { data?: typeof readSkills.value })?.data ?? []) : [];
+      catRes.status === 'fulfilled'
+        ? normalizeSkillCatalog((catRes.value as unknown as { data?: unknown })?.data)
+        : [];
     readRecentSkills.value =
       recRes.status === 'fulfilled'
         ? ((recRes.value as unknown as { data?: AssistantRecentSkill[] })?.data ?? [])
         : [];
     skillCount.value = readSkills.value.length;
-    // 默认选中第一条：右侧详情不空着（与工作台设置页口径一致）
-    if (!readSkillId.value && readSkills.value.length) void openReadSkill(readSkills.value[0].id);
+    // 深链 ?skill=id 优先（工作台标灰卡点过来要看那条的原因）；否则默认选中第一条
+    const prefer = deepSkillId();
+    if (prefer && readSkills.value.some((s) => s.id === prefer)) {
+      void openReadSkill(prefer);
+    } else if (!readSkillId.value && readSkills.value.length) {
+      void openReadSkill(readSkills.value[0].id);
+    }
   } catch {
     readSkills.value = [];
     skillCount.value = 0;
   } finally {
-    readSkillsLoading.value = false;
+    if (!silent) readSkillsLoading.value = false;
   }
+}
+/** 一键开启模块后重读技能与当前详情（标灰项变可用，不残留旧可用性） */
+async function onReadSkillsEnabled() {
+  await loadReadSkills(true);
+  if (readSkillId.value) void openReadSkill(readSkillId.value);
+}
+/** 成员自助安装/导入/启停后刷新只读技能清单；管理员路径由 SkillLibrary 面板自行刷新 */
+async function onSkillsPanelChanged() {
+  if (editableSkills.value) return;
+  await loadReadSkills(true);
+  if (readSkillId.value) void openReadSkill(readSkillId.value);
 }
 async function openReadSkill(id: string) {
   readSkillId.value = id;
   readSkill.value = null;
   try {
-    const res = (await getAssistantSkillDetailView(id)) as unknown as { data?: AssistantSkillDetailView };
-    if (readSkillId.value === id) readSkill.value = res?.data ?? null;
+    const res = (await getAssistantSkillDetailView(id)) as unknown as { data?: unknown };
+    if (readSkillId.value === id) readSkill.value = normalizeSkillDetail(res?.data);
   } catch {
     readSkill.value = null;
   }
@@ -645,6 +736,8 @@ onMounted(async () => {
     void router.replace('/403');
     return;
   }
+  // 开启引导要按 moduleStore.canEdit 决定是否给一键开启按钮（成员只给找管理员文案）
+  if (!moduleStore.loaded) void moduleStore.fetch();
   const first = normalizeSec(route.query.s);
   await loadCounts(!shouldPrefetchSkillCount(first ?? section.value, editableSkills.value));
   if (first) {
@@ -852,6 +945,80 @@ onMounted(async () => {
   gap: 8px;
   min-width: 0;
 }
+.caps-enable-guide {
+  margin-bottom: 10px;
+}
+.caps-doc {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-bg-color);
+  min-width: 0;
+}
+.caps-doc-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+
+  b {
+    font-size: 13px;
+    color: var(--el-text-color-primary);
+  }
+}
+.caps-viewer-head {
+  margin-top: 10px;
+}
+.caps-doc-sub,
+.caps-doc-id,
+.caps-doc-attr {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow-wrap: anywhere;
+}
+.caps-doc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.caps-doc-item {
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-bg-color);
+  min-width: 0;
+
+  p {
+    margin: 4px 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--el-text-color-regular);
+    overflow-wrap: anywhere;
+  }
+  &.is-viewer {
+    background: var(--el-fill-color-lighter);
+  }
+}
+.caps-doc-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+
+  b {
+    font-size: 12px;
+    color: var(--el-text-color-primary);
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 760px) {
+  .caps-doc-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .skill-row {
   display: flex;
   flex-direction: column;
@@ -870,6 +1037,16 @@ onMounted(async () => {
     border-color: var(--el-color-primary);
     background: var(--el-color-primary-light-9);
   }
+  &.is-unavailable {
+    background: var(--el-fill-color-lighter);
+
+    .skill-name {
+      color: var(--el-text-color-secondary);
+    }
+    .skill-desc {
+      color: var(--el-text-color-placeholder);
+    }
+  }
 }
 .skill-name {
   font-size: 13px;
@@ -879,6 +1056,39 @@ onMounted(async () => {
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-text-color-secondary);
+}
+.skill-state {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.skill-reason {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+.skill-unavail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+
+  b {
+    font-size: 12px;
+  }
 }
 .skill-detail {
   padding: 14px 16px;

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartdock.assistant.engine.core.AssistantRuntimeLimits;
 import com.smartdock.assistant.engine.runtime.RuntimeConfig;
 import com.smartdock.assistant.engine.runtime.RuntimeProbe;
+import com.smartdock.assistant.engine.runtime.SandboxResourceConfig;
 import com.smartdock.assistant.engine.runtime.SandboxRunner;
 import com.smartdock.assistant.engine.runtime.StreamingCommandRunner;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
@@ -444,6 +445,30 @@ class RuntimeExecToolSandboxTest {
         assertFalse(out.has("copiedBack"), "写爆的那一趟不交回：" + out);
         assertEquals(1, sandbox.killed().size(), "看门狗强拆走沙箱的 kill：" + sandbox.killed());
         assertEquals(sandbox.snapshot().get(0).jobId(), sandbox.killed().get(0));
+    }
+
+    @Test
+    void aDiskLimitSavedMidRunDoesNotChangeTheRunningSandboxLimitOrMessage() throws Exception {
+        RuntimeConfig.publishDiskLimitForTest(2L * 1024 * 1024);
+        WorkspaceStore store = store();
+        ScriptedSandbox sandbox = new ScriptedSandbox().then(done(0, ""));
+        sandbox.onRun = dir -> {
+            // 脚本运行期间管理员保存了更大的磁盘上限：这一趟已按 2 MB 起跑，超限判定与文案仍用 2 MB
+            SandboxResourceConfig.apply(1, 512, 2048);
+            try (RandomAccessFile out = new RandomAccessFile(dir.resolve("huge.bin").toFile(), "rw")) {
+                out.setLength(3L * 1024 * 1024);
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+
+        try {
+            JsonNode out = runAndParse(sandboxTool(store, sandbox, new FakeLocalRunner()));
+            assertEquals("DISK", out.path("errorType").asText(), out.toString());
+            assertTrue(out.path("message").asText().contains("上限（2 MB"), out.toString());
+        } finally {
+            SandboxResourceConfig.applyDefaults();
+        }
     }
 
     // ------------------------------------------------------------------

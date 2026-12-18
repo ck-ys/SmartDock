@@ -1,5 +1,6 @@
 package com.smartdock.assistant.engine.tools;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -10,6 +11,7 @@ import com.smartdock.assistant.engine.runtime.CommandScreening;
 import com.smartdock.assistant.engine.runtime.ProcessCommandRunner;
 import com.smartdock.assistant.engine.runtime.RuntimeConfig;
 import com.smartdock.assistant.engine.runtime.RuntimeProbe;
+import com.smartdock.assistant.engine.runtime.SandboxLogFormat;
 import com.smartdock.assistant.engine.runtime.SandboxRunner;
 import com.smartdock.assistant.engine.runtime.ScriptDiskWatchdog;
 import com.smartdock.assistant.engine.runtime.ScriptJobRegistry;
@@ -25,13 +27,17 @@ import io.agentscope.core.tool.ToolCallParam;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -294,6 +300,7 @@ public class RuntimeExecTool extends ToolBase {
         } catch (RejectedExecutionException e) {
             String json = failure("BUSY", "后台任务排队满了（最多同时记 128 个），这一趟没跑；过一会儿再来");
             job.finish(json);
+            logStructured(jobId, sandboxRunner, json);
             return json;
         }
         try {
@@ -305,13 +312,16 @@ public class RuntimeExecTool extends ToolBase {
             // 等结果的线程被打断（进程关停这类外部情况）：取消后台任务——它会把小房间拆掉再收尾
             future.cancel(true);
             Thread.currentThread().interrupt();
-            return interruptedAnswer(command, timeoutSeconds, null, System.nanoTime(), true);
+            String json = interruptedAnswer(command, timeoutSeconds, null, System.nanoTime(), true);
+            logStructured(jobId, sandboxRunner, json);
+            return json;
         } catch (ExecutionException e) {
             // 后台任务自己逃出来的异常（正常情况下 executeJob 已经全收口，走到这里说明收口本身出错）
             Throwable cause = e.getCause() == null ? e : e.getCause();
             String what = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
             String json = failure("SYSTEM", "跑脚本时出了系统问题：" + what);
             job.finish(json);
+            logStructured(jobId, sandboxRunner, json);
             return json;
         }
     }
@@ -323,16 +333,19 @@ public class RuntimeExecTool extends ToolBase {
     private String executeJob(String command, int timeoutSeconds, SandboxRunner sandboxRunner,
                               ScriptJobRegistry.Job job, String jobId) {
         if (!SLOTS.tryAcquire()) {
-            return failure("BUSY", "现在已经有别的脚本在跑（最多同时 2 个），这一趟没跑；过一会儿再来");
+            String json = failure("BUSY", "现在已经有别的脚本在跑（最多同时 2 个），这一趟没跑；过一会儿再来");
+            logStructured(jobId, sandboxRunner, json);
+            return json;
         }
         Long row = null;
         long started = System.nanoTime();
+        String json;
         try {
             // 开账本放进 try 里（沙箱欠账清点板 Q1-1·22，2026-12-10）：open 内部已经连 Error 一起收口，
             // 但万一它还是逃出来（JVM 级错误），名额也必须由 finally 还——原来这行在 try 外面，
             // 2 个并发名额会少一个，直到重启才恢复。
             row = actionLedger == null ? null : actionLedger.open(NAME, argsJson(command, timeoutSeconds));
-            return executeInSandbox(command, timeoutSeconds, row, started, sandboxRunner, job, jobId);
+            json = executeInSandbox(command, timeoutSeconds, row, started, sandboxRunner, job, jobId);
         } catch (Throwable t) {
             // 连 Error 一起收口（第二轮多审 glm54 P2-1）：内存溢出这类错误不是 Exception，原来直接从这里逃出去，
             // 账本那一行永远停在「执行中」，模型和用户都拿不到一句人话。这里记完账、回一句话，名额在 finally 里还
@@ -343,10 +356,12 @@ public class RuntimeExecTool extends ToolBase {
             }
             String what = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
             actionLedgerFinish(row, false, "系统异常：" + what);
-            return failure("SYSTEM", "跑脚本时出了系统问题：" + what);
+            json = failure("SYSTEM", "跑脚本时出了系统问题：" + what);
         } finally {
             SLOTS.release();
         }
+        logStructured(jobId, sandboxRunner, json);
+        return json;
     }
 
     /** 前台等到点、命令还在跑：返任务号（不是错误、不交回文件——文件在任务结束时才交回） */
@@ -803,7 +818,7 @@ public class RuntimeExecTool extends ToolBase {
     private String diskAnswer(String command, int timeoutSeconds, Long row, long started, boolean withImage,
                               ScriptDiskWatchdog watchdog, boolean killed) {
         long excessMb = Math.max(1, Math.round(watchdog.peakBytes() / 1048576.0));
-        long limitMb = Math.max(1, Math.round((double) RuntimeConfig.scriptDiskLimitBytes() / 1048576.0));
+        long limitMb = Math.max(1, Math.round((double) watchdog.limitBytes() / 1048576.0));
         String killWord = killed ? "小房间已被强拆" : "强拆没成功（server 的 TTL / 体检清场会兜底）";
         String message = "脚本写出来的东西超过了上限（" + limitMb + " MB，这一趟一共写了约 " + excessMb
             + " MB），" + killWord + "；这一趟的结果文件没有交回，文件没改。把输出拆小、分几次写";
@@ -882,7 +897,35 @@ public class RuntimeExecTool extends ToolBase {
      */
     private int copyBack(Path sandbox, Map<String, Boolean> originals, Map<String, String> copied,
                          List<String> skipped, List<String> originalsKept, List<String> notCopiedNamed) throws IOException {
-        return copyBack(sandbox, originals, copied, skipped, originalsKept, notCopiedNamed, Files::readAllBytes);
+        return copyBack(sandbox, originals, copied, skipped, originalsKept, notCopiedNamed,
+            p -> readNoFollow(p, store.fileLimit()));
+    }
+
+    /**
+     * 读回字节时不跟符号链接：属性检查（NOFOLLOW）与读取之间若被换成软链，跟随读取会把后端宿主机
+     * 上的文件当结果搬进会话文件夹（TOCTOU，TEST 席 2026-12-18 申请条）。用 NOFOLLOW 打开通道读，
+     * 读到超过单文件上限也按失败处理（不无限读进内存）。
+     */
+    static byte[] readNoFollow(Path path, long maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (SeekableByteChannel ch = Files.newByteChannel(path,
+                Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
+            ByteBuffer buf = ByteBuffer.allocate(8192);
+            while (true) {
+                int n = ch.read(buf);
+                if (n < 0) {
+                    break;
+                }
+                if (n > 0) {
+                    if (out.size() + n > maxBytes) {
+                        throw new IOException("文件超过单文件上限，没读进内存");
+                    }
+                    out.write(buf.array(), 0, n);
+                }
+                buf.clear();
+            }
+        }
+        return out.toByteArray();
     }
 
     /** 单个文件读字节的缝（单测注入「读这个就失败」的替身；生产=Files.readAllBytes） */
@@ -1029,6 +1072,60 @@ public class RuntimeExecTool extends ToolBase {
         out.put("errorType", errorType);
         out.put("message", message);
         return out.toString();
+    }
+
+    /**
+     * C4-1：从结果 JSON 提取并拼结构化日志行（纯函数，便于单测）。
+     * outputFiles 字段＝带回会话文件夹的文件数（copiedBack 数组长度），不是正文里超长输出另存的文件名。
+     * 日志只带 id / 路线 / 数字 / 稳定错误类别，不把 message、stdout/stderr、命令或路径写进去。
+     */
+    static String structuredLogLine(String jobId, String sandboxId, String route, String json) {
+        boolean ok = false;
+        Integer exitCode = null;
+        boolean timedOut = false;
+        long durationMs = 0L;
+        int outputFiles = 0;
+        String error = "UNKNOWN";
+        try {
+            JsonNode node = json == null || json.isBlank() ? null : MAPPER.readTree(json);
+            if (node != null && node.isObject()) {
+                ok = node.path("ok").asBoolean(false);
+                if (node.path("exitCode").isNumber()) {
+                    exitCode = node.path("exitCode").asInt();
+                }
+                timedOut = node.path("timedOut").asBoolean(false);
+                durationMs = node.path("durationMs").asLong(0L);
+                JsonNode copied = node.path("copiedBack");
+                outputFiles = copied.isArray() ? copied.size() : 0;
+                String errorType = node.path("errorType").isTextual() ? node.path("errorType").asText() : null;
+                if (timedOut) {
+                    error = "TIMEOUT";
+                } else if (errorType != null && !errorType.isBlank()) {
+                    error = errorType;
+                } else if (!ok) {
+                    if (node.path("oomSuspected").asBoolean(false)) {
+                        error = "OOM";
+                    } else if (exitCode != null) {
+                        error = "EXIT_NONZERO";
+                    } else {
+                        error = "FAILED";
+                    }
+                } else {
+                    error = "NONE";
+                }
+            }
+        } catch (Exception e) {
+            error = "UNKNOWN";
+        }
+        return SandboxLogFormat.execLine("sandbox_exec", sandboxId, jobId, route, ok, exitCode,
+            timedOut, durationMs, outputFiles, error);
+    }
+
+    /** 实际落日志：沙箱路线按 jobId 补 sandboxId；本地路线没有 sandboxId（用 - 占位） */
+    private void logStructured(String jobId, SandboxRunner sandboxRunner, String json) {
+        String route = sandboxRunner == null ? "local" : "sandbox";
+        String sandboxId = sandboxRunner == null ? null : sandboxRunner.lastSandboxId(jobId);
+        log.info(structuredLogLine(jobId, sandboxId, route, json));
     }
 
     private void recordRejected(String command, String reason) {

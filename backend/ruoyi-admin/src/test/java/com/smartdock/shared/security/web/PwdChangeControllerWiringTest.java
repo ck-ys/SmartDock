@@ -2,6 +2,8 @@ package com.smartdock.shared.security.web;
 
 import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.crypto.digest.BCrypt;
+import com.smartdock.shared.deployment.service.OwnerTransferService;
+import com.smartdock.shared.invite.service.UserInviteService;
 import com.smartdock.shared.security.domain.DefaultPasswordDetector;
 import com.smartdock.shared.security.service.PwdChangeFlagService;
 import com.smartdock.shared.ui.service.ThemePaletteService;
@@ -97,7 +99,8 @@ class PwdChangeControllerWiringTest {
 
         SysUserController controller = new SysUserController(
             userService, roleService, postService, deptService, tenantService,
-            themePaletteService, flagService, new DefaultPasswordDetector());
+            themePaletteService, flagService, new DefaultPasswordDetector(),
+            mock(UserInviteService.class), mock(OwnerTransferService.class));
 
         try (MockedStatic<StpUtil> stp = Mockito.mockStatic(StpUtil.class)) {
             R<Void> response = controller.resetPwd(bo);

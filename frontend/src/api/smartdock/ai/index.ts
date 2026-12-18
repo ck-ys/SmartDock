@@ -12,12 +12,17 @@ import {
   AiProbeForm,
   AiProviderAccessForm,
   AiProviderAccessVO,
+  AiProviderRateForm,
+  AiProviderRateVO,
   AiProviderPresetVO,
   AiTestResultVO,
   AiModelPriceForm,
   AiModelPriceVO,
   AiApiFormatVO,
-  AiProviderTemplateVO
+  AiProviderTemplateVO,
+  AiUsageOverviewVO,
+  AiUsageByOperatorVO,
+  AssistantFullAccessTicketVO
 } from './types';
 
 /** 类型再导出——页面按名导入（AiProvider=厂商字典键别名） */
@@ -178,6 +183,14 @@ export const getAiProviderAccess = (params: { tenantId: string; provider: string
 export const updateAiProviderAccess = (data: AiProviderAccessForm): AxiosPromise<AiProviderAccessVO> =>
   request({ url: `${CONFIG_BASE}/access`, method: 'post', data });
 
+/** 厂商倍率查询（2026-12-17 模型倍率板 Q2-1）：未配置回 1.00 */
+export const getAiProviderRate = (params: { tenantId: string; provider: string }): AxiosPromise<AiProviderRateVO> =>
+  request({ url: `${CONFIG_BASE}/provider-rate`, method: 'get', params });
+
+/** 厂商倍率保存（每租户每厂商一个值，多把钥匙共用；保存写审计） */
+export const saveAiProviderRate = (data: AiProviderRateForm): AxiosPromise<AiProviderRateVO> =>
+  request({ url: `${CONFIG_BASE}/provider-rate`, method: 'post', data });
+
 /** Q8 补遗(2026-10-15)：显式新增一把钥匙——PUT 无 id=编辑主钥匙的兼容语义插不进第二把 */
 export const addAiProviderAccessKey = (data: AiProviderAccessForm): AxiosPromise<AiProviderAccessVO> =>
   request({ url: `${CONFIG_BASE}/access/add`, method: 'post', data });
@@ -226,14 +239,26 @@ export const getAiModelHealthLatest = (): AxiosPromise<Record<string, AiModelHea
 export const generateAiFields = (data: AiFieldGenerateForm): AxiosPromise<AiFieldGenerateVO> =>
   request({ url: '/ai-field/generate', method: 'post', data });
 
-/** AI 用量台账分页查询 */
+/** Q4-1 成本看板：本人 / 当前租户今日与本月概览（所有登录用户；普通成员只看本人；平台管理员传选中租户） */
+export const getAiUsageOverview = (params?: { tenantId?: string }): AxiosPromise<AiUsageOverviewVO> =>
+  request({ url: '/ai-usage/overview', method: 'get', params });
+
+/** Q4-1 成本看板：按人汇总（租户管理员看本租户，平台管理员可传 tenantId 切换租户） */
+export const getAiUsageByOperator = (params?: {
+  tenantId?: string;
+  beginDate?: string;
+  endDate?: string;
+}): AxiosPromise<AiUsageByOperatorVO> => request({ url: '/ai-usage/by-operator', method: 'get', params });
+
+/** AI 用量台账分页查询（平台管理员可传 tenantId 跟随选中租户） */
 export const listAiUsage = (params?: any): AxiosPromise<any> => request({ url: '/ai-usage/list', method: 'get', params });
 
-/** AI 用量统计 */
-export const getAiUsageSummary = (): AxiosPromise<any> => request({ url: '/ai-usage/summary', method: 'get' });
+/** AI 用量统计（平台管理员可传 tenantId 跟随选中租户） */
+export const getAiUsageSummary = (params?: { tenantId?: string }): AxiosPromise<any> =>
+  request({ url: '/ai-usage/summary', method: 'get', params });
 
-/** AI 缺口批 Q5/Q6：用量分析（趋势/模型占比/Top10 用户含部门/部门占比/汇总） */
-export const getAiUsageAnalysis = (params?: { beginDate?: string; endDate?: string }): AxiosPromise<any> =>
+/** AI 缺口批 Q5/Q6：用量分析（趋势/模型占比/Top10 用户含部门/部门占比/汇总；平台管理员传 tenantId） */
+export const getAiUsageAnalysis = (params?: { beginDate?: string; endDate?: string; tenantId?: string }): AxiosPromise<any> =>
   request({ url: '/ai-usage/analysis', method: 'get', params });
 
 const PRICE_BASE = '/ai-model-price';
@@ -284,3 +309,7 @@ export const removeAiSearchService = (id: number | string) => request({ url: `/a
 /** 查一次余额（查不到回 status=UNSUPPORTED/ERROR，不拿旧值冒充） */
 export const refreshAiSearchBalance = (id: number | string): AxiosPromise<Record<string, any>> =>
   request({ url: `/ai-search/${id}/refresh-balance`, method: 'post' });
+
+/** Q7 D3：确认完全访问风险并领取服务端回执（POST /assistant/autonomy/full-confirm，绑定当前用户+租户） */
+export const issueAssistantFullAccessTicket = (): AxiosPromise<AssistantFullAccessTicketVO> =>
+  request({ url: '/assistant/autonomy/full-confirm', method: 'post' });

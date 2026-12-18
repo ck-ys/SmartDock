@@ -10,7 +10,9 @@
         <span>工作台</span><IconSpan name="chevron-right" :size="14" class="sl" /><span>设置</span><IconSpan name="chevron-right" :size="14" class="sl" /><b>{{ currentLabel }}</b>
       </nav>
       <span class="sp"></span>
-      <span class="set-scope">{{ scopeText }}</span>
+      <button v-if="canEnterBackend" type="button" class="set-enter-backend" @click="goEnterpriseBackend">
+        进入企业后台<IconSpan name="arrow-up-right" :size="14" />
+      </button>
     </header>
 
     <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时顶栏下多一条「用量照记，不扣费，限额不生效」；
@@ -28,33 +30,23 @@
           <IconSpan name="search" :size="16" /><span class="set-search-tx">搜索设置</span><kbd>Ctrl K</kbd>
         </button>
 
-        <template v-for="g in navGroups" :key="g.label">
+        <div v-for="g in navGroups" :key="g.key" class="set-nav-group">
           <div class="set-grp">{{ g.label }}</div>
           <template v-for="it in g.items" :key="it.key">
             <button
-              v-if="it.ready"
+              v-if="it.ready !== false"
               type="button"
               class="set-row"
-              :class="{ on: section === it.key }"
-              :aria-current="section === it.key ? 'page' : undefined"
-              @click="it.to ? goCaps(it.to) : goSection(it.key)"
+              :class="{ on: section === it.section && !it.to }"
+              :aria-current="section === it.section && !it.to ? 'page' : undefined"
+              :data-nav-key="it.key"
+              @click="onNavClick(it)"
             >
-              <IconSpan :name="it.icon" :size="16" /><span>{{ it.label }}</span>
+              <IconSpan :name="it.icon" :size="16" /><span class="set-row-label">{{ it.label }}</span>
+              <span v-if="it.badge" class="set-row-badge">{{ it.badge }}</span>
               <span v-if="it.to" class="set-ext" aria-hidden="true"><IconSpan name="arrow-up-right" :size="14" /></span>
             </button>
-            <span
-              v-else
-              class="set-row soon"
-              :title="`${it.label} · 待建设（下一批或它自己的板）`"
-            >
-              <IconSpan :name="it.icon" :size="16" /><span>{{ it.label }}</span>
-              <span class="soon-tag">待做</span>
-            </span>
           </template>
-        </template>
-
-        <div class="set-navfoot">
-          技能、工具、MCP、审计都收进了「能力中心」页；这里只保留你的常规、外观与记忆。
         </div>
       </aside>
 
@@ -270,41 +262,46 @@
           </div>
         </section>
 
-        <!-- ============ 记忆：开关 + 条数 + 入口 ============ -->
+        <!-- ============ 记忆：开关 + 条数 + 壳内嵌入记忆管理（Q4-1：不跳企业后台） ============ -->
         <section v-else-if="section === 'memory'" class="set-sheet memory" aria-label="记忆">
           <div class="gen-head">
             <h1>记忆</h1>
-            <p>你告诉助手的偏好会沉淀下来，换会话也不会忘。这里只管开关和入口，搜索、改、看出处都在记忆页做。</p>
+            <p>你告诉助手的偏好会沉淀下来，换会话也不会忘。开关、条数、搜索、修改与出处都在当前设置壳内完成。</p>
           </div>
-          <div class="gen-scroll">
+          <div class="gen-scroll mem-overview">
             <div class="gen-card">
-            <div class="gen-grp">长期记忆</div>
-            <div class="set-card">
-              <div class="set-line" data-set-row="memory-enabled">
-                <div class="set-line-main">
-                  <b>记住我的偏好</b>
-                  <span class="set-line-sub">关掉后：不再把记忆发给模型，也不再保存新的；已经记下的不会删除。</span>
+              <div class="gen-grp">长期记忆</div>
+              <div class="set-card">
+                <div class="set-line" data-set-row="memory-enabled">
+                  <div class="set-line-main">
+                    <b>记住我的偏好</b>
+                    <span class="set-line-sub">关掉后：不再把记忆发给模型，也不再保存新的；已经记下的不会删除。</span>
+                  </div>
+                  <el-switch
+                    v-model="memPrefOn"
+                    size="small"
+                    :loading="memPrefSaving"
+                    :disabled="!canManageMemory || memLoading"
+                    :title="canManageMemory ? '' : '当前账号没有管理记忆的权限'"
+                    @change="onToggleMemPref"
+                  />
                 </div>
-                <el-switch
-                  v-model="memPrefOn"
-                  size="small"
-                  :loading="memPrefSaving"
-                  :disabled="!canManageMemory"
-                  :title="canManageMemory ? '' : '当前账号没有管理记忆的权限'"
-                  @change="onToggleMemPref"
-                />
-              </div>
-              <div class="set-line" data-set-row="memory-usage">
-                <div class="set-line-main">
-                  <b>已记 {{ memCount }} / {{ memMax }} 条</b>
-                  <span class="set-line-sub">条数越多，每轮对话越贵：记忆会和你的问题一起发给模型。</span>
+                <div class="set-line" data-set-row="memory-usage">
+                  <div class="set-line-main">
+                    <b>已记 {{ memCount }} / {{ memMax }} 条</b>
+                    <span class="set-line-sub">条数越多，每轮对话越贵：记忆会和你的问题一起发给模型。</span>
+                  </div>
+                  <span v-if="memLoading" class="set-line-sub">读取中…</span>
+                  <span v-else-if="memError" class="set-line-sub mem-err">{{ memError }}</span>
+                  <el-button v-if="memError" size="small" @click="loadMemoryPanel">重试</el-button>
+                  <span v-else class="set-line-sub">在下方管理记忆</span>
                 </div>
-                <el-button v-if="memoryPageReachable" size="small" type="primary" plain @click="goMemoryPage">去记忆页</el-button>
-                <span v-else class="set-line-sub">当前账号没有记忆页入口</span>
               </div>
-            </div>
             </div>
             <p class="mem-note">记忆会按当前问题挑相关的几条带给模型（不再固定拿最近 30 条），没问到的不会被硬塞。</p>
+          </div>
+          <div class="set-embed mem-embed" :key="`memory:${scope}:${scopeEpoch}`">
+            <MemoryPage />
           </div>
         </section>
 
@@ -312,7 +309,7 @@
         <section v-else-if="section === 'security'" class="set-sheet general" aria-label="账号与安全">
           <div class="gen-head">
             <h1>账号与安全</h1>
-            <p>管理登录密码与默认密码提醒。</p>
+            <p>管理登录密码、默认密码提醒，查看数据保留说明。</p>
           </div>
           <div class="gen-scroll">
             <div class="gen-card">
@@ -336,14 +333,169 @@
               <div class="gen-row" data-set-row="change-password">
                 <div class="gen-main">
                   <b>登录密码</b>
-                  <small>修改当前账号的登录密码。</small>
+                  <small>修改当前账号的登录密码；在设置壳内完成，不离开本页。</small>
                 </div>
                 <div class="gen-ctl">
-                  <el-button size="small" @click="goChangePassword">去修改</el-button>
+                  <el-button v-if="!pwdOpen" size="small" @click="openPasswordForm">去修改</el-button>
+                  <el-button v-else size="small" @click="pwdOpen = false">收起</el-button>
+                </div>
+              </div>
+              <div v-if="pwdOpen" class="pwd-embed" data-set-row="change-password-form">
+                <ResetPwd embedded @close="pwdOpen = false" />
+              </div>
+              <!-- 业务走向板 Q20-1 ⑤：保留期说明与「导出 / 删除我的数据」入口 -->
+              <div class="gen-row" data-set-row="clear-local-cache">
+                <div class="gen-main">
+                  <b>清空本机缓存</b>
+                  <small>只清当前浏览器里你的个人偏好、草稿、收藏和上次现场；不影响服务端数据，也不影响其他账号。</small>
+                </div>
+                <div class="gen-ctl">
+                  <el-button size="small" data-action="clear-scope-cache" @click="onClearScopeCache">清空…</el-button>
+                </div>
+              </div>
+              <div class="gen-row" data-set-row="data-retention">
+                <div class="gen-main">
+                  <b>我的数据保留多久</b>
+                  <small>消息、会话、写操作记录和工作区文件各保留多久、到期怎么处理，以及怎么导出或删除我的数据。</small>
+                </div>
+                <div class="gen-ctl">
+                  <el-button size="small" @click="openRetentionPage">查看说明</el-button>
                 </div>
               </div>
             </div>
           </div>
+        </section>
+
+        <!-- ============ 模型设置（2026-12-16 业务走向板 Q2-1）：ZCode 同款，同壳接入/管理，不跳企业后台 ============ -->
+        <section v-else-if="section === 'model'" class="set-sheet general model" aria-label="模型设置" data-set-row="model-settings">
+          <div class="gen-head">
+            <h1>模型设置</h1>
+            <p>选厂商、填钥匙、拉取或添加模型；保存即生效，不用重启。普通成员看不到钥匙与具体配置，只显示「由管理员管理」。</p>
+          </div>
+          <div v-if="canManageModels" class="model-wrap">
+            <ModelSettingsPanel :tenant-id="identity.tenantId" />
+          </div>
+          <div v-else class="gen-scroll">
+            <div class="gen-card">
+              <div class="gen-grp">模型与钥匙</div>
+              <div class="gen-row">
+                <div class="gen-main">
+                  <b>模型钥匙与厂商配置</b>
+                  <small>敏感配置只对管理员开放；需要调整请联系管理员。</small>
+                </div>
+                <span class="gen-state">由管理员管理</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 租户管理（Q5/Q6）：平台级项置顶、敏感项成员只留「由管理员管理」 ============ -->
+        <section v-else-if="section === 'tenant'" class="set-sheet general" aria-label="租户管理" data-set-row="tenant-admin-links">
+          <div class="gen-head">
+            <h1>租户管理</h1>
+            <p>团队·公司=公司共享层、租户=管理配置层；会话、记忆与偏好仍归本人。平台级部署与环境由 owner / 平台超管管理，敏感配置由管理员管理。</p>
+          </div>
+          <div class="gen-scroll">
+            <div class="gen-card">
+              <div class="gen-grp">平台级</div>
+              <div class="gen-row">
+                <div class="gen-main">
+                  <b>部署形态 <span class="scope-tag">平台级</span></b>
+                  <small>当前：{{ deployModeLabel }} · 平台级 · 仅 owner / 平台超管可改</small>
+                </div>
+                <div class="gen-ctl">
+                  <el-button size="small" @click="goSection('deployment')">查看部署形态</el-button>
+                </div>
+              </div>
+              <div v-if="effectiveRuntimeAccess === 'hidden'" class="gen-row">
+                <div class="gen-main">
+                  <b>环境与运行 <span class="scope-tag">平台级</span></b>
+                  <small>沙箱不可用 · 由管理员管理</small>
+                </div>
+              </div>
+            </div>
+
+            <div class="gen-card">
+              <div class="gen-grp">企业后台管理</div>
+              <div v-for="link in tenantLinks" :key="link.key" class="gen-row">
+                <div class="gen-main">
+                  <b>{{ link.title }}</b>
+                  <small>{{ link.desc }}</small>
+                </div>
+                <div class="gen-ctl">
+                  <el-button v-if="link.allowed" size="small" @click="goTenantLink(link.to)">{{ link.action }}</el-button>
+                  <span v-else-if="link.key === 'ai' || link.key === 'members'" class="gen-state">由管理员管理</span>
+                  <span v-else class="gen-state">找管理员 / 联系 owner</span>
+                </div>
+              </div>
+              <div v-for="row in tenantSensitiveExtra" :key="row.key" class="gen-row">
+                <div class="gen-main">
+                  <b>{{ row.title }}</b>
+                  <small>{{ row.desc }}</small>
+                </div>
+                <div class="gen-ctl">
+                  <el-button v-if="row.allowed" size="small" @click="goTenantLink(row.to)">去企业后台管理</el-button>
+                  <span v-else class="gen-state">{{ row.placeholder || '由管理员管理' }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="tenantExtraRows.length" class="gen-card">
+              <div class="gen-grp">管理入口</div>
+              <div v-for="row in tenantExtraRows" :key="row.key" class="gen-row">
+                <div class="gen-main">
+                  <b>{{ row.title }}</b>
+                  <small>{{ row.desc }}</small>
+                </div>
+                <div class="gen-ctl">
+                  <el-button size="small" @click="goTenantLink(row.to)">去企业后台管理</el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 部署形态（Q4-1）：设置壳内嵌；旧 /agent/deployment 重定向到这里 ============ -->
+        <section
+          v-else-if="section === 'deployment'"
+          class="set-sheet embed-sheet"
+          aria-label="部署形态"
+          data-set-row="deployment-mode"
+        >
+          <DeploymentPanel embedded />
+        </section>
+
+        <!-- ============ 智能体四项（Q1-1 / Q7-1）：沙箱环境 / 技能 / 工具 / MCP 都是一级分节 ============ -->
+        <section v-else-if="section === 'runtime'" class="set-sheet runtime-sheet" aria-label="沙箱环境">
+          <div class="gen-head">
+            <h1>沙箱环境</h1>
+            <p>查看沙箱状态、试跑一次与最近结果；这里管用，总开关与资源参数在企业后台管配。</p>
+          </div>
+          <div class="runtime-body" data-set-row="cap-runtime">
+            <SettingsSandboxPanel
+              :runtime-access="effectiveRuntimeAccess"
+              :degraded="runtimeDegraded"
+              :scope-epoch="scopeEpoch"
+            />
+          </div>
+        </section>
+
+        <section
+          v-else-if="isAgentCapabilitySection"
+          class="set-sheet embed-sheet"
+          :aria-label="SECTION_LABEL[section]"
+          :data-set-row="`cap-${agentCapSection}`"
+        >
+          <SettingsAgentCapabilitySkeleton :section="agentCapSection" :scope="scope" :scope-epoch="scopeEpoch" />
+        </section>
+
+        <!-- 审计等旧能力分节仍保留旧面板接线（不在左栏导航，旧地址/内部入口兼容） -->
+        <section
+          v-else-if="isCapabilitySection(section)"
+          class="set-sheet embed-sheet"
+          :aria-label="capAriaLabel"
+        >
+          <SettingsCapabilityPanel :section="capSection" :scope="scope" :scope-epoch="scopeEpoch" :draft-key="capDraftKey" />
         </section>
 
       </main>
@@ -380,7 +532,7 @@
           >
             <span class="ss-it-top">
               <b>{{ r.title }}</b>
-              <span class="ss-tag">{{ SETTINGS_SECTION_LABEL[r.section] }}</span>
+              <span class="ss-tag">{{ searchSectionLabel(r.section) }}</span>
             </span>
             <span class="ss-desc">{{ r.desc }}</span>
           </button>
@@ -397,35 +549,90 @@
 
 <script setup lang="ts">
 /**
- * 工作台设置页（2026-12-11 Q7 收口版）。
+ * 工作台设置页（Q2/Q3/Q4/Q5/Q6/Q7/Q17 设置作用域）。
  *
- * - 真路由：/agent/settings（左栏点「设置」整页跳；地址变、浏览器返回可用）；
- * - 只保留个人「常规 / 外观 / 记忆」；技能 / 工具 / MCP / 审计四项跳能力中心对应分节
- *   （平台转向 Q12，2026-12-14：改跳工作台自己的 /agent/caps，不出智能体工作台；旧后台那一份地址不变），
- *   避免两套页面各自维护、入口漂移；
- * - 外观（2026-12-15 ZCode 配色 Q3-1）：工作台固定 ZCode 中性色板，只保留主题三选一；
- *   企业后台与登录页不挂 data-palette，不跟 ZCode 色板；明暗仍是全站共用开关；
- * - 旧深链 ?s=skills|tools|mcp|audit 兼容：进入即转到能力中心同分节。
+ * - 真路由 /agent/settings 唯一设置壳：部署形态 / 技能 / 工具 / MCP / 审计 / 记忆 / 修改密码都在壳内完成；
+ * - 顶部三段切换：个人 / 团队·公司 / 租户（Solo 隐藏团队·公司）；切换走 scopeContext.switchScope（默认 keep、
+ *   取消旧作用域在途请求、epoch 丢弃迟到结果），切到目标作用域按新作用域重新加载，切走不弹窗；
+ * - 分作用域场景（上次分节）按 tenantId:userId:scope 保存，切回自动回上次现场；
+ * - 手动「清空本机缓存」二次确认，只清当前用户当前作用域本机缓存，不动服务端与别的格子；
+ * - 左栏按作用域分区，每行带作用域徽标；平台级项标「平台级」；普通成员敏感项只留「由管理员管理」；
+ * - 旧 key 迁移只迁本人键到 personal，全局键不归第一个登录账号。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
 import { useUserStore } from '@/store/modules/user';
-import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { useSettingsStore } from '@/store/modules/settings';
+import { useDeploymentStore } from '@/store/modules/deployment';
+import { usePermissionStore } from '@/store/modules/permission';
+import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
+import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import {
   getAssistantMemoryUsage,
   getAssistantMemoryPref,
   setAssistantMemoryPref,
 } from '@/api/smartdock/assistant';
 import { getAgentPrefs } from '@/components/Assistant/prefsStore';
+import { ensureAssistantScope, identityFromUser } from '@/components/Assistant/assistantScope';
 import { getAssistant } from '@/components/Assistant/useAssistant';
-import { legacyCapsSection } from '@/views/smartdock/assistant/caps/capsSections';
+import { resolveTenantAdminLinks } from './tenantAdminLinks';
 import { THEME_MODE_OPTIONS } from './appearancePresets';
+import ModelSettingsPanel from './ModelSettingsPanel.vue';
+import MemoryPage from '@/views/smartdock/assistant/memory/index.vue';
+import ResetPwd from '@/views/system/user/profile/resetPwd.vue';
+import DeploymentPanel from './deployment/index.vue';
+import SettingsCapabilityPanel from './SettingsCapabilityPanel.vue';
+import SettingsAgentCapabilitySkeleton from './SettingsAgentCapabilitySkeleton.vue';
+import SettingsSandboxPanel from './runtime/SettingsSandboxPanel.vue';
+import { dropSkillDraft } from '@/views/smartdock/assistant/caps/skillDraftStash';
+import { broadcastMemoryPref, subscribeMemoryPref } from '@/views/smartdock/assistant/memory/memoryPrefSync';
+import { ASSISTANT_RETENTION_PATH } from '@/router';
+import { resolveRuntimeDegraded } from './runtime/runtimePanel';
+import {
+  availableScopes,
+  clearScope,
+  currentScopeEpoch,
+  getActiveScope,
+  isScopeEpochCurrent,
+  loadLastScene,
+  registerInflight,
+  resolveDefaultScope,
+  saveLastScene,
+  scopeKey,
+  switchScope,
+  subscribeScopeChange,
+  SCOPE_LABELS,
+  type ScopeKey
+} from '@/utils/scopeContext';
+import {
+  buildSettingsNav,
+  clampSettingsSection,
+  hasSettingsPerm,
+  isCapabilitySection,
+  isPlatformAdminActor,
+  isSettingsSection,
+  resolveRuntimeAccess,
+  resolveSettingsSection,
+  resolveTenantExtraRows,
+  resolveTenantSensitiveRows,
+  sectionScope,
+  type RuntimeAccess,
+  type SettingsNavItem,
+  type SettingsSectionKey
+} from './settingsScope';
+import {
+  buildSettingsNavGroups,
+  isAgentSettingsSection,
+  resolveSettingsRouteSection,
+  type SettingsNavGroupView
+} from './settingsNavGroups';
 import type { ThemeMode } from '@/utils/theme';
 import {
   filterSettingsSearch,
+  SETTINGS_SEARCH_INDEX,
   SETTINGS_SECTION_LABEL,
   type SettingsSearchEntry
 } from './settingsSearch';
@@ -435,9 +642,17 @@ defineOptions({ name: 'AgentWorkspaceSettings' });
 const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
-const prefs = getAgentPrefs(userStore.userId);
+const deployStore = useDeploymentStore();
+const settingsStore = useSettingsStore();
+/** 作用域/身份变化 tick：设置页所有缓存格与模型面板都跟解析后的实际租户（选中租户镜像优先）走 */
+const scopeTick = ref(0);
+const identity = computed(() => {
+  scopeTick.value;
+  return identityFromUser(userStore);
+});
+const prefs = computed(() => getAgentPrefs(identity.value, getActiveScope()));
 /** 过程显示（原模型弹层 T-2 开关）：与工作台共用同一个 assistant 单例，沿用既有 assistant:thinkShow:<userId> 持久化。 */
-const assistant = getAssistant(userStore.userId);
+const assistant = getAssistant(identity.value);
 const showThink = computed({
   get: () => assistant.state.showThink,
   set: (v: boolean) => assistant.setThinkShow(v)
@@ -465,120 +680,396 @@ const scopeText = computed(() => {
   return nick && nick !== role ? `${role} · ${nick}` : role;
 });
 
-/* ---------- 分节导航（只留个人常规/外观/记忆；能力四项跳能力中心） ---------- */
-type SectionKey = 'general' | 'appearance' | 'memory' | 'security';
-const SECTION_KEYS: readonly SectionKey[] = ['general', 'appearance', 'memory', 'security'];
-interface NavItem {
-  key: string;
-  label: string;
-  icon: string;
-  ready?: boolean;
-  to?: string;
-}
-const CAP_LINKS: NavItem[] = [
-  { key: 'skills', label: '技能', icon: 'sparkles', ready: true, to: '/agent/caps?s=skills' },
-  { key: 'tools', label: '工具', icon: 'wrench', ready: true, to: '/agent/caps?s=tools' },
-  { key: 'mcp', label: 'MCP 服务', icon: 'globe', ready: true, to: '/agent/caps?s=mcp' },
-  ...(canAudit.value
-    ? [{ key: 'audit', label: '审计', icon: 'clipboard', ready: true, to: '/agent/caps?s=audit' } as NavItem]
-    : [])
-];
-const navGroups = computed(() => {
-  const generalRow = { key: 'general', label: '常规', icon: 'settings', ready: true } as NavItem;
-  const appearanceRow = { key: 'appearance', label: '外观', icon: 'layers', ready: true } as NavItem;
-  const memoryRow = { key: 'memory', label: '记忆', icon: 'brain', ready: true } as NavItem;
-  const securityRow = { key: 'security', label: '账号与安全', icon: 'lock', ready: true } as NavItem;
-  return [
-    { label: '工作台', items: [generalRow, appearanceRow, memoryRow, securityRow] },
-    // 首启向导承诺「以后可在设置 → 部署形态升级」；路由已建，这里补回唯一入口
-    {
-      label: '部署',
-      items: [{ key: 'deployment', label: '部署形态', icon: 'layers', ready: true, to: '/agent/deployment' }]
-    },
-    { label: 'Agent 能力', items: CAP_LINKS }
-  ];
+const isOwner = computed(() => deployStore.vo?.owner === true);
+const actorInput = computed(() => ({
+  userId: userStore.userId,
+  roles: userStore.roles,
+  permissions: perms.value,
+  isOwner: isOwner.value,
+  mode: deployStore.mode
+}));
+const runtimeDegraded = computed(() =>
+  resolveRuntimeDegraded(undefined, import.meta.env.VITE_RUNTIME_PANEL_DEGRADED)
+);
+const effectiveRuntimeAccess = computed<RuntimeAccess>(() => {
+  const base = resolveRuntimeAccess(actorInput.value);
+  return base === 'edit' && runtimeDegraded.value ? 'readonly' : base;
 });
-const SECTION_LABEL: Record<SectionKey, string> = { general: '常规', appearance: '外观', memory: '记忆', security: '账号与安全' };
-/** 分节状态跟地址：?s=memory / ?s=appearance 直达；旧 s=skills/tools/mcp/audit 统一跳能力中心 */
-const section = ref<SectionKey>('general');
+const canManageModels = computed(
+  () =>
+    isPlatformAdminActor(actorInput.value) ||
+    hasSettingsPerm(perms.value, 'smartdock:ai:list') ||
+    hasSettingsPerm(perms.value, 'smartdock:ai:add') ||
+    hasSettingsPerm(perms.value, 'smartdock:ai:edit')
+);
+
+/* ---------- 分节导航（设置壳内分节 + 左栏按作用域分区） ---------- */
+type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant';
+const SECTION_LABEL: Record<SettingsSectionKey, string> = {
+  general: '常规',
+  model: '模型设置',
+  appearance: '外观',
+  memory: '记忆',
+  security: '账号与安全',
+  tenant: '租户管理',
+  deployment: '部署形态',
+  skills: '技能',
+  tools: '工具',
+  mcp: 'MCP',
+  audit: '审计',
+  runtime: '沙箱环境'
+};
+/** 业务走向板 Q3-1：企业后台管理链接，按菜单权限串判定（没有就不给死链） */
+const tenantLinks = computed(() => resolveTenantAdminLinks(perms.value));
+const tenantSensitiveRows = computed(() => resolveTenantSensitiveRows(actorInput.value));
+const tenantSensitiveExtra = computed(() =>
+  tenantSensitiveRows.value.filter((row) => row.key === 'quota' || row.key === 'billing')
+);
+const tenantExtraRows = computed(() => resolveTenantExtraRows(actorInput.value));
+const deployModeLabel = computed(() => {
+  const mode = deployStore.vo?.mode || deployStore.mode;
+  return mode === 'solo' ? 'Solo' : mode === 'shared' ? 'Shared' : mode === 'org' ? 'Org' : '—';
+});
+
+/* ---------- 作用域状态（顶部三段切换 / 默认落点 / 旧 key 迁移） ---------- */
+const scope = ref<ScopeKey>('personal');
+const scopeEpoch = ref(currentScopeEpoch());
+const scopeOptions = computed(() => availableScopes(deployStore.mode));
+/** 个人组里的外观/安全保留既有导航文案与图标（旧守卫测试与现有入口共用） */
+const PERSONAL_NAV_LEGACY: Record<string, { key: string; label: string; icon: string; ready: boolean }> = {
+  appearance: { key: 'appearance', label: '外观', icon: 'layers', ready: true },
+  security: { key: 'security', label: '账号与安全', icon: 'lock', ready: true }
+};
+/**
+ * 左栏两组（Q1-1）：个人（常规 / 外观 / 记忆 / 账号与安全 / 用量与成本）
+ * + 智能体（沙箱环境 / 技能 / 工具 / MCP）；成员只读可见、管理员可操作（Q7-1）。
+ */
+const navGroups = computed<SettingsNavGroupView[]>(() =>
+  buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value }).map((g) => ({
+    ...g,
+    items: g.items.map((it) => {
+      if (it.key === 'appearance') return { ...it, label: '外观', icon: 'layers', ready: true };
+      if (it.key === 'security') return { ...it, label: '账号与安全', icon: 'lock', ready: true };
+      return it;
+    })
+  }))
+);
+
+/** Q12：进入企业后台按后台菜单权限显示；设置页只留这一个轻量出口 */
+const canEnterBackend = computed(() => hasBackendMenus(usePermissionStore().getTopbarRoutes()));
+function goEnterpriseBackend() {
+  let target = BACKEND_HOME_PATH;
+  const last = readBackendPath();
+  if (last && !last.startsWith('http')) {
+    try {
+      const resolved = router.resolve(last);
+      const leaf = resolved.matched[resolved.matched.length - 1];
+      if (leaf && leaf.path !== NOT_FOUND_ROUTE_PATH && !resolved.name?.toString().startsWith('NotFound')) {
+        target = last;
+      }
+    } catch {
+      /* 解析不了就回后台首页 */
+    }
+  }
+  void router.push(target);
+}
+const section = ref<SettingsSectionKey>('general');
 const currentLabel = computed(() => SECTION_LABEL[section.value]);
+const isAgentCapabilitySection = computed(
+  () => section.value === 'skills' || section.value === 'tools' || section.value === 'mcp'
+);
+const agentCapSection = computed<'skills' | 'tools' | 'mcp'>(() =>
+  section.value === 'skills' || section.value === 'tools' || section.value === 'mcp' ? section.value : 'skills'
+);
+const capSection = computed<'skills' | 'tools' | 'mcp' | 'audit'>(() =>
+  isCapabilitySection(section.value) ? section.value : 'skills'
+);
+const capAriaLabel = computed(() => SECTION_LABEL[section.value] || '能力');
+/** 技能编辑器没保存的编辑按「谁 + 哪个作用域」暂存（Q3-1：切走不弹窗、切回还在） */
+const capDraftKey = computed(() => `skills:${scopeKey(identity.value, scope.value)}`);
+
+function runLegacyMigration() {
+  if (!identity.value.userId) return;
+  try {
+    ensureAssistantScope(identity.value, { deploymentMode: deployStore.mode });
+  } catch {
+    // 本机缓存不可用时不阻断设置页
+  }
+}
+/** 作用域/身份变化（本页切换、跨标签页同步、平台管理员切租户）：更新 epoch，记忆/能力面板随 epoch 重载 */
+const offScopeChange = subscribeScopeChange((event) => {
+  scopeEpoch.value = event.epoch;
+  scopeTick.value += 1;
+  if (scopeOptions.value.includes(event.to)) {
+    scope.value = event.to;
+    if (!isSectionAllowedFor(event.to, section.value)) {
+      section.value = defaultSectionForScope(event.to);
+    }
+  }
+});
+function syncScopeFromStore() {
+  scopeTick.value += 1;
+  ensureAssistantScope(identityFromUser(userStore), { deploymentMode: deployStore.mode });
+}
+runLegacyMigration();
+watch(
+  () => identity.value.userId,
+  (uid) => {
+    if (uid) runLegacyMigration();
+  }
+);
+window.addEventListener('tenant-changed', syncScopeFromStore);
+
+function defaultSectionForScope(target: ScopeKey): SettingsSectionKey {
+  if (target === 'company') return 'skills';
+  if (target === 'tenant') return 'tenant';
+  return 'general';
+}
+
+function isSectionAllowedFor(target: ScopeKey, key: SettingsSectionKey): boolean {
+  // 设置页固定个人壳：个人四项 + 智能体四项按各自口径放行（成员只读可见沙箱环境等）
+  if (resolveSettingsRouteSection(key) === key) return target === 'personal';
+  if (sectionScope(key, deployStore.mode) !== target) return false;
+  if (key === 'runtime' && effectiveRuntimeAccess.value === 'hidden') return false;
+  if (key === 'audit' && !canAudit.value) return false;
+  if (key === 'model' && !canManageModels.value) return false;
+  return true;
+}
+
+function switchScopeState(target: ScopeKey): { accepted: boolean; epoch: number } {
+  if (target === scope.value && target === getActiveScope()) {
+    return { accepted: true, epoch: scopeEpoch.value };
+  }
+  const res = switchScope(target, {
+    mode: 'keep',
+    identity: identity.value,
+    deploymentMode: deployStore.mode
+  });
+  if (res.accepted) {
+    scope.value = res.to;
+    scopeEpoch.value = res.epoch;
+  }
+  return { accepted: res.accepted, epoch: res.epoch };
+}
+
+function applySectionQuery(key: SettingsSectionKey, target: ScopeKey, method: 'replace' | 'push' = 'replace') {
+  const query: Record<string, string> = {};
+  if (key !== 'general' || target !== 'personal') query.s = key;
+  if (target !== 'personal') query.scope = target;
+  if (method === 'push') void router.push({ path: '/agent/settings', query });
+  else void router.replace({ path: '/agent/settings', query });
+}
+
+/** 顶部三段切换：默认 keep 保留并切换；切走不弹窗；切回自动回该作用域上次分节 */
+function selectScope(next: ScopeKey) {
+  if (next === scope.value) return;
+  if (!scopeOptions.value.includes(next)) return;
+  // 用户已经手动切了：之前因形态未加载而记下的地址意图作废
+  pendingRouteSync = null;
+  const res = switchScopeState(next);
+  if (!res.accepted) return;
+  const saved = loadLastScene(identity.value, next);
+  const savedSection =
+    saved && typeof saved.section === 'string' && isSettingsSection(saved.section) && isSectionAllowedFor(next, saved.section)
+      ? saved.section
+      : defaultSectionForScope(next);
+  section.value = savedSection;
+  saveLastScene(identity.value, next, { ...(saved ?? {}), section: savedSection });
+  applySectionQuery(savedSection, next, 'replace');
+}
+
+/** 手动清空本机缓存：二次确认；只清当前用户当前作用域，不动服务端与别的格子 */
+async function onClearScopeCache() {
+  const target = scope.value;
+  const label = SCOPE_LABELS[target];
+  try {
+    await ElMessageBox.confirm(
+      `只清空「${label}」作用域在当前浏览器里的本机缓存（偏好、草稿、收藏、上次现场）；不影响服务端数据，也不影响其它账号或作用域。`,
+      '清空本机缓存',
+      {
+        confirmButtonText: '清空本机缓存',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    );
+  } catch {
+    return;
+  }
+  const res = clearScope(identity.value, target);
+  // 技能编辑器暂存在内存里的没保存编辑也算这个格子的本机草稿，一并丢掉
+  dropSkillDraft(capDraftKey.value);
+  ElMessage.success(
+    res.removed.length ? `已清空「${label}」作用域本机缓存（${res.removed.length} 项）` : `「${label}」作用域本机缓存已是空的`
+  );
+  if (section.value === 'memory') void loadMemoryPanel();
+}
+
+/**
+ * P2-05：部署形态还没加载完时，owner / 平台管理员的身份和可选作用域都还不准（直达 ?s=runtime 会被误判成不可见）。
+ * 这时被改写的地址意图先记着，形态加载完再按原地址重算一次；用户已经手动切过分节就作废，不把用户拽回去。
+ */
+let pendingRouteSync: (() => void) | null = null;
+
+/** 分节状态跟地址：设置页接受个人四项 + 智能体四项（?s=runtime|skills|tools|mcp 可直达）；其余旧地址落「常规」 */
+function syncFromRoute(rawS: unknown) {
+  const next = resolveSettingsRouteSection(rawS);
+  if (next !== section.value) section.value = next;
+  scope.value = 'personal';
+  saveLastScene(identity.value, 'personal', {
+    ...(loadLastScene(identity.value, 'personal') ?? {}),
+    section: next
+  });
+}
+
 watch(
   () => route.query.s,
-  (v) => {
-    const legacy = legacyCapsSection(v);
-    if (legacy) {
-      void router.replace(`/agent/caps?s=${legacy}`);
-      return;
-    }
-    const next: SectionKey = (SECTION_KEYS as readonly string[]).includes(v as string) ? (v as SectionKey) : 'general';
-    if (next !== section.value) {
-      section.value = next;
-    }
-  },
+  (rawS) => syncFromRoute(rawS),
   { immediate: true }
 );
-// ===== ckys3 解锁板题7/题10：记忆分节（只做条数/开关/入口；编辑单点在记忆页） =====
-const MEMORY_PAGE_PATH = '/ai/memory';
-const canManageMemory = computed(() => perms.value.includes('*:*:*') || perms.value.includes('smartdock:assistant:memory:manage'));
-const memoryPageReachable = computed(() => {
-  try {
-    const resolved = router.resolve(MEMORY_PAGE_PATH);
-    const leaf = resolved.matched[resolved.matched.length - 1];
-    return !!leaf && leaf.path !== NOT_FOUND_ROUTE_PATH && !resolved.name?.toString().startsWith('NotFound');
-  } catch {
-    return false;
+
+watch(
+  () => deployStore.loaded,
+  (loaded) => {
+    if (!loaded) return;
+    const rerun = pendingRouteSync;
+    pendingRouteSync = null;
+    rerun?.();
   }
-});
+);
+
+// Solo 形态加载完成后：隐藏团队·公司作用域，当前若停在公司分组则迁到个人/租户
+watch(
+  () => deployStore.mode,
+  (mode) => {
+    if (mode !== 'solo' || scope.value !== 'company') return;
+    const own = sectionScope(section.value, 'solo');
+    const nextScope: ScopeKey = own === 'tenant' ? 'tenant' : 'personal';
+    const res = switchScopeState(nextScope);
+    if (!res.accepted) return;
+    const nextSection =
+      nextScope === 'tenant' && (section.value === 'general' || !isSectionAllowedFor(nextScope, section.value))
+        ? 'tenant'
+        : section.value;
+    section.value = nextSection;
+    applySectionQuery(nextSection, nextScope, 'replace');
+  }
+);
+
+function onNavClick(it: SettingsNavItem) {
+  if (it.to) {
+    goTenantLink(it.to);
+    return;
+  }
+  if (it.section) goSection(it.section, it.scope);
+}
+
+function goSection(key: SettingsSectionKey, targetScope?: ScopeKey) {
+  if (!isSettingsSection(key)) return;
+  // 用户已经手动切了：之前因形态未加载而记下的地址意图作废
+  pendingRouteSync = null;
+  // 个人四项与智能体四项都挂在固定个人壳里；其余旧管理分节仍按原作用域归属
+  const own = resolveSettingsRouteSection(key) === key ? 'personal' : targetScope ?? sectionScope(key, deployStore.mode);
+  const nextScope = scopeOptions.value.includes(own) ? own : 'personal';
+  if (nextScope !== scope.value) {
+    const res = switchScopeState(nextScope);
+    if (!res.accepted) return;
+  }
+  section.value = key;
+  saveLastScene(identity.value, scope.value, {
+    ...(loadLastScene(identity.value, scope.value) ?? {}),
+    section: key
+  });
+  applySectionQuery(key, nextScope, 'replace');
+}
+
+/** 业务走向板 Q3-1：租户分节里的「去企业后台管理」 */
+function goTenantLink(path: string) {
+  void router.push(path);
+}
+
+// ===== 记忆分节（Q4-1：开关/条数 + 壳内嵌入记忆管理） =====
+const canManageMemory = computed(() => perms.value.includes('*:*:*') || perms.value.includes('smartdock:assistant:memory:manage'));
 const memPrefOn = ref(true);
 const memPrefSaving = ref(false);
+const memLoading = ref(false);
+const memError = ref('');
 const memCount = ref(0);
 const memMax = ref(50);
+let memReq = 0;
+/** P2-08：壳内嵌入的记忆页里同一个开关保存成功时会广播，这里跟着变，两处显示一致 */
+const offMemPrefSync = subscribeMemoryPref((enabled) => {
+  memPrefOn.value = enabled;
+});
 
 async function loadMemoryPanel() {
+  const my = ++memReq;
+  const capturedScope = scope.value;
+  const epoch = currentScopeEpoch();
+  let cancelled = false;
+  const unregister = registerInflight(capturedScope, {
+    cancel: () => {
+      cancelled = true;
+    }
+  });
+  const stale = () => cancelled || my !== memReq || !isScopeEpochCurrent(epoch);
+  memLoading.value = true;
+  memError.value = '';
   try {
-    const usage = (await getAssistantMemoryUsage() as unknown as { data?: { count?: number; max?: number } })?.data;
-    memCount.value = usage?.count ?? 0;
-    memMax.value = usage?.max ?? 50;
-  } catch {
-    memCount.value = 0;
-  }
-  try {
-    const pref = (await getAssistantMemoryPref() as unknown as { data?: { enabled?: boolean } })?.data;
-    memPrefOn.value = pref?.enabled !== false;
-  } catch {
-    memPrefOn.value = true;
+    const [usageRes, prefRes] = await Promise.allSettled([getAssistantMemoryUsage(), getAssistantMemoryPref()]);
+    if (stale()) return;
+    if (usageRes.status === 'fulfilled') {
+      const usage = (usageRes.value as unknown as { data?: { count?: number; max?: number } })?.data;
+      memCount.value = usage?.count ?? 0;
+      memMax.value = usage?.max ?? 50;
+    } else {
+      throw usageRes.reason;
+    }
+    if (prefRes.status === 'fulfilled') {
+      const pref = (prefRes.value as unknown as { data?: { enabled?: boolean } })?.data;
+      memPrefOn.value = pref?.enabled !== false;
+    } else {
+      memPrefOn.value = true;
+    }
+  } catch (e: any) {
+    if (!stale()) memError.value = String(e?.message || '记忆信息读取失败');
+  } finally {
+    if (!stale()) memLoading.value = false;
+    unregister();
   }
 }
 
 async function onToggleMemPref(val: boolean | string | number) {
   const want = val === true;
+  const my = ++memReq;
+  const capturedScope = scope.value;
+  const epoch = currentScopeEpoch();
+  let cancelled = false;
+  const unregister = registerInflight(capturedScope, {
+    cancel: () => {
+      cancelled = true;
+    }
+  });
+  const stale = () => cancelled || my !== memReq || !isScopeEpochCurrent(epoch);
   memPrefSaving.value = true;
+  memError.value = '';
   try {
     const r = (await setAssistantMemoryPref(want) as unknown as { data?: { enabled?: boolean } })?.data;
+    if (stale()) return;
     memPrefOn.value = r?.enabled !== false;
-  } catch {
-    memPrefOn.value = !want;
+    // P2-08：下方记忆页也有同一个开关，保存成功就广播一次，两边显示一致
+    broadcastMemoryPref(memPrefOn.value);
+  } catch (e: any) {
+    if (!stale()) {
+      memPrefOn.value = !want;
+      memError.value = String(e?.message || '记忆开关保存失败');
+    }
   } finally {
-    memPrefSaving.value = false;
+    if (!stale()) memPrefSaving.value = false;
+    unregister();
   }
 }
 
-function goMemoryPage() {
-  router.push(MEMORY_PAGE_PATH);
-}
-
-watch(
-  section,
-  (v) => {
-    if (v === 'memory') {
-      void loadMemoryPanel();
-    }
-  },
-  { immediate: true }
-);
-
 /* ---------- 外观（2026-12-15 ZCode 配色 Q3-1）：固定 ZCode，只留主题三选一 ---------- */
-const settingsStore = useSettingsStore();
 const themeMode = computed(() => settingsStore.themeMode);
 function setThemeMode(mode: ThemeMode) {
   settingsStore.setThemeMode(mode);
@@ -588,22 +1079,26 @@ function onToggleDefaultPwdReminder(val: boolean | string | number) {
   if (val === true) userStore.restoreDefaultPwdPrompt();
   else userStore.dismissDefaultPwdPromptForever();
 }
-function goChangePassword() {
-  void router.push('/user/profile?tab=resetPwd');
+const pwdOpen = ref(false);
+function openPasswordForm() {
+  pwdOpen.value = true;
+}
+/** 业务走向板 Q20-1 ⑤：数据保留说明页（AI 助手目录下，菜单 12081） */
+function openRetentionPage() {
+  void router.push(ASSISTANT_RETENTION_PATH);
 }
 
-function goSection(key: string) {
-  if (!(SECTION_KEYS as readonly string[]).includes(key)) return;
-  if (key === section.value) return;
-  section.value = key as SectionKey;
-  // replace：切分节不堆历史，浏览器返回=离开设置页回工作台
-  router.replace({ path: '/agent/settings', query: key === 'general' ? {} : { s: key } });
-}
-/** 能力四项的唯一入口：旧页内分节已删，点一下直达能力中心对应分节。
- *  这里接的是完整路径（CAP_LINKS.to），别再拼一次前缀，否则 ?s= 会变成整条 URL。 */
-function goCaps(to: string) {
-  void router.push(to);
-}
+watch(
+  section,
+  (v) => {
+    if (v === 'memory') void loadMemoryPanel();
+    if (v !== 'security') pwdOpen.value = false;
+  },
+  { immediate: true }
+);
+watch(scopeEpoch, () => {
+  if (section.value === 'memory') void loadMemoryPanel();
+});
 
 /** 返回工作台：从工作台来的走浏览器返回（工作台会接回刚才的会话与草稿）；
  *  直接打开/刷新进来的没有上一页，就 push 到 /agent。
@@ -621,13 +1116,34 @@ function backToWorkbench() {
   router.push('/agent');
 }
 
-
-/* ---------- 搜索设置（ZCode 参考模仿 Q3-1）：只定位不改值 ---------- */
+/* ---------- 搜索设置（ZCode 参考模仿 Q3-1）：只定位不改值；全部入口留在设置壳内 ---------- */
 const searchOpen = ref(false);
 const searchQuery = ref('');
 const searchIdx = ref(0);
 const searchInputRef = ref<HTMLInputElement | null>(null);
-const searchResults = computed(() => filterSettingsSearch(searchQuery.value));
+const VISIBLE_SEARCH_SECTIONS = new Set([
+  'general',
+  'appearance',
+  'memory',
+  'security',
+  'runtime',
+  'skills',
+  'tools',
+  'mcp'
+]);
+const searchResults = computed(() =>
+  filterSettingsSearch(searchQuery.value, SETTINGS_SEARCH_INDEX, {
+    canAudit: canAudit.value,
+    // 成员也能看到沙箱环境只读摘要，搜索不按 hidden 隐藏 runtime 条目
+    runtimeAccess: effectiveRuntimeAccess.value === 'hidden' ? 'readonly' : effectiveRuntimeAccess.value,
+    canManageModels: canManageModels.value
+  }).filter((r) => VISIBLE_SEARCH_SECTIONS.has(r.section))
+);
+function searchSectionLabel(sectionKey: string): string {
+  if (sectionKey === 'runtime') return '沙箱环境';
+  if (sectionKey === 'mcp') return 'MCP';
+  return SETTINGS_SECTION_LABEL[sectionKey as keyof typeof SETTINGS_SECTION_LABEL] || '设置';
+}
 let foundTimer: number | undefined;
 
 watch(searchQuery, () => {
@@ -678,11 +1194,8 @@ function highlightRow(id: string) {
 }
 function chooseSearch(r: SettingsSearchEntry) {
   closeSearch();
-  if (r.to) {
-    void router.push(r.to);
-    return;
-  }
-  if (r.section === 'link') return;
+  // 搜索索引里的条目现在都指向设置内分节（旧的外跳地址 to 已删），不会再离开设置壳
+  if (!isSettingsSection(r.section)) return;
   goSection(r.section);
   void nextTick(() => {
     window.setTimeout(() => highlightRow(r.id), 30);
@@ -698,16 +1211,22 @@ function onSearchHotkey(e: KeyboardEvent) {
 
 /* ---------- 挂载 ---------- */
 onMounted(() => {
+  runLegacyMigration();
+  if (!deployStore.loaded) void deployStore.fetch();
   if (!allowed.value) {
     void router.replace('/403');
   }
   document.addEventListener('keydown', onSearchHotkey);
 });
 onBeforeUnmount(() => {
+  offScopeChange();
+  offMemPrefSync();
+  window.removeEventListener('tenant-changed', syncScopeFromStore);
   document.removeEventListener('keydown', onSearchHotkey);
   if (foundTimer) window.clearTimeout(foundTimer);
 });
 </script>
+
 
 <style lang="scss" scoped>
 /* 与工作台同一套令牌：底色 / 面板 / 文字都走 ZCode 令牌（明暗自动跟），1px 边、圆角 8/10、无阴影。
@@ -2107,6 +2626,17 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--color-foreground-subtlest, var(--app-faint));
 }
+/* 模型设置分节：头固定、面板填满余高，由面板内部左右栏各自滚动 */
+.model-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  > * {
+    flex: 1;
+    min-width: 0;
+  }
+}
 .set-ws :deep(.el-switch.is-checked .el-switch__core) {
   background-color: var(--color-primary, var(--app-text));
   border-color: var(--color-primary, var(--app-text));
@@ -2154,4 +2684,214 @@ onBeforeUnmount(() => {
     align-self: flex-start;
   }
 }
+
+/* ===== Q2/Q3/Q4/Q5/Q6/Q17 设置作用域、内嵌分节补充样式（全部走全局令牌与令牌档位） ===== */
+.set-enter-backend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.set-enter-backend:hover {
+  background: var(--app-raised);
+  color: var(--app-text);
+}
+.set-enter-backend:focus-visible {
+  outline: 2px solid var(--app-text);
+  outline-offset: 2px;
+}
+.set-scope-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  margin-right: 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 999px;
+  background: var(--app-raised);
+  max-width: 100%;
+  overflow-x: auto;
+}
+.set-scope-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-muted);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.set-scope-btn:hover {
+  color: var(--app-text);
+}
+.set-scope-btn.on {
+  background: var(--app-active);
+  color: var(--app-text);
+  font-weight: 500;
+}
+.set-scope-btn:focus-visible {
+  outline: 2px solid var(--app-text);
+  outline-offset: 2px;
+}
+.set-clear {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  margin-top: 6px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.set-clear:hover {
+  background: var(--app-raised);
+  color: var(--app-text);
+}
+.set-grp-scope {
+  float: right;
+  color: var(--app-faint);
+  font-size: 12px;
+}
+.set-row-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-row-badge {
+  margin-left: auto;
+  margin-right: 18px;
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  color: var(--app-muted);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.set-row-badge:has(+ .set-ext) {
+  margin-right: 0;
+}
+.set-row-badge + .set-ext {
+  margin-left: -4px;
+}
+.set-embed {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--app-rule);
+}
+.set-sheet.embed-sheet {
+  flex-direction: column;
+  overflow: hidden;
+}
+.set-sheet.embed-sheet > * {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.set-sheet.runtime-sheet {
+  flex-direction: column;
+  overflow: hidden;
+}
+.runtime-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 20px 20px;
+}
+.mem-overview {
+  flex: none;
+  max-height: 42%;
+}
+.mem-embed {
+  overflow: auto;
+  padding: 0 20px 20px;
+}
+.mem-embed :deep(.dcs-as-memory) {
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+}
+.mem-err {
+  color: var(--el-color-danger);
+}
+.pwd-embed {
+  margin-top: 12px;
+  padding: 12px;
+  max-width: 560px;
+  border: 1px solid var(--app-rule);
+  border-radius: 8px;
+  background: var(--app-ground);
+}
+.scope-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  color: var(--app-muted);
+  font-size: 12px;
+  font-weight: 400;
+  vertical-align: middle;
+}
+@media (max-width: 992px) {
+  .set-top {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 48px;
+    gap: 6px 10px;
+    padding: 6px 12px;
+  }
+  .set-scope-seg {
+    margin-right: 0;
+  }
+  .set-nav .set-clear {
+    height: 36px;
+  }
+  .runtime-body,
+  .mem-embed {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}
+
+/* 左栏两组（个人 / 智能体）：桌面纵向分组，窄屏并入横向换行条（分组标题由原 .set-grp 隐藏规则收起） */
+.set-nav-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.set-nav-group + .set-nav-group {
+  margin-top: 4px;
+}
+@media (max-width: 992px) {
+  .set-nav-group {
+    display: contents;
+  }
+}
+
 </style>

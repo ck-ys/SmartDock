@@ -3,6 +3,7 @@ package com.smartdock.assistant.engine.core;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.skill.AgentSkill;
 import io.agentscope.core.skill.DynamicSkillMiddleware;
+import com.smartdock.assistant.support.ToolGateTiers;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +34,8 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
     private final Set<String> disabledIds;
     /** 平台转向 B2：本租户关闭的业务模块集（构造时取——模块关着的技能不进模型目录） */
     private final Set<String> closedModules;
+    /** 作用域（Q8/Q19）：个人/团队·公司跳过角色档，但租户停用/仅管理员仍是硬底线 */
+    private final String scope;
 
     /**
      * 仓分层栈取 {@link AssistantSkillSource}（前两层进程级共享，FileSystem 记忆化才生效；
@@ -46,11 +49,18 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
      */
     public AssistantSkillGateMiddleware(int roleLevel,
                                         Map<String, String> toolGate, String tenantId) {
+        this(roleLevel, toolGate, tenantId,
+            ToolGateTiers.SCOPE_TENANT);
+    }
+
+    public AssistantSkillGateMiddleware(int roleLevel, Map<String, String> toolGate,
+                                        String tenantId, String scope) {
         super(AssistantSkillSource.repositories(tenantId), false);
         this.roleLevel = roleLevel;
         this.toolGate = toolGate;
         this.tenantId = tenantId == null || tenantId.isBlank()
             ? DatabaseSkillRepository.GLOBAL_TENANT : tenantId;
+        this.scope = scope;
         this.disabledIds = DatabaseSkillRepository.disabledIds(this.tenantId);
         // 构造路径做模块判定（filterVisible 禁 IO；见 filterVisibleImpl 护栏注释）
         this.closedModules = SkillModuleGate.closedModules(this.tenantId);
@@ -58,7 +68,7 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
 
     @Override
     protected List<AgentSkill> filterVisible(List<AgentSkill> raw, RuntimeContext ctx) {
-        return filterVisibleImpl(raw, roleLevel, toolGate, disabledIds, closedModules);
+        return filterVisibleImpl(raw, roleLevel, toolGate, disabledIds, closedModules, scope);
     }
 
     /**
@@ -90,6 +100,14 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
                                               Map<String, String> toolGate,
                                               Set<String> disabledIds,
                                               Set<String> closedModules) {
+        return filterVisibleImpl(raw, roleLevel, toolGate, disabledIds, closedModules, null);
+    }
+
+    static List<AgentSkill> filterVisibleImpl(List<AgentSkill> raw, int roleLevel,
+                                              Map<String, String> toolGate,
+                                              Set<String> disabledIds,
+                                              Set<String> closedModules,
+                                              String scope) {
         List<AgentSkill> out = new ArrayList<>(raw.size());
         for (AgentSkill s : raw) {
             if (s == null || s.getName() == null) {
@@ -102,8 +120,8 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
                 continue;
             }
             int builtin = AssistantSkillSource.minRoleOf(s);
-            int effective = ToolRegistry.effectiveMinRoleSingle(
-                gateKey(s.getName()), builtin,
+            int effective = ToolRegistry.effectiveMinRoleSingleForScope(
+                scope, gateKey(s.getName()), builtin,
                 toolGate == null ? null : toolGate.get(gateKey(s.getName())));
             if (effective >= 0 && roleLevel >= effective) {
                 out.add(s);
@@ -134,13 +152,18 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
      */
     public static boolean visibleTo(String skillId, int roleLevel, Map<String, String> toolGate,
                                     String tenantId) {
+        return visibleTo(skillId, roleLevel, toolGate, tenantId, null);
+    }
+
+    public static boolean visibleTo(String skillId, int roleLevel, Map<String, String> toolGate,
+                                    String tenantId, String scope) {
         if (skillId == null || skillId.isBlank()) {
             return false;
         }
         for (SkillAssets.LoadedSkill s : SkillAssets.skills(tenantId)) {
             if (s.id().equals(skillId.trim())) {
-                int effective = ToolRegistry.effectiveMinRoleSingle(
-                    gateKey(s.id()), s.minRole(),
+                int effective = ToolRegistry.effectiveMinRoleSingleForScope(
+                    scope, gateKey(s.id()), s.minRole(),
                     toolGate == null ? null : toolGate.get(gateKey(s.id())));
                 return effective >= 0 && roleLevel >= effective;
             }

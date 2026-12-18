@@ -77,6 +77,22 @@ class AutomationBudgetPreviewUnitTest {
         assertThat(vo.getReasonText()).contains("没有设置预算");
     }
 
+    @Test
+    @Tag("local")
+    void 计费开关真实布尔透传到预览VO_缺省重载按开启兼容() {
+        Automation a = automation(11L, "计费开关");
+        AutomationBudgetGuard.State s = new AutomationBudgetGuard.State(0, 0, 0, 0);
+
+        AutomationBudgetPreviewVo off = AssistantAutomationService.previewOf(a, s, null, false);
+        assertThat(off.getBillingEnabled()).isFalse();
+
+        AutomationBudgetPreviewVo on = AssistantAutomationService.previewOf(a, s, null, true);
+        assertThat(on.getBillingEnabled()).isTrue();
+
+        AutomationBudgetPreviewVo legacy = AssistantAutomationService.previewOf(a, s, null);
+        assertThat(legacy.getBillingEnabled()).isTrue();
+    }
+
     private static Automation automation(Long id, String title) {
         Automation a = new Automation();
         a.setId(id);

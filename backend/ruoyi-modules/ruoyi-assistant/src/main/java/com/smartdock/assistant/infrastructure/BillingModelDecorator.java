@@ -270,6 +270,16 @@ public class BillingModelDecorator implements Model {
         int promptChars = countPromptChars(messages);
         // 平台转向 §3.4.4：计费关 = 额度不生效（租户自带 Key），钱包/积分门槛整段不算；
         // 用量照记（落 PAUSED），快照语义见 billingOpenAtStart
+        // 03C P0 #6：计费开启时先过钱包状态闸，再判零成本/无价档——冻结/停用钱包连
+        // 免费模型也不能调用（原先 zeroCostTier 直接跳过整段余额闸，绕过冻结/停用）
+        if (billingOpenAtStart && walletService != null) {
+            String blockedMessage = walletService.walletBlockedMessage(config.getTenantId());
+            if (blockedMessage != null) {
+                log.warn("[AssistantBilling] 钱包状态拦截: 租户 {} 状态异常（零成本档同样拒绝）: {}",
+                    config.getTenantId(), blockedMessage);
+                return Flux.error(new ServiceException(blockedMessage, TenantWalletService.CODE_WALLET_LOCKED));
+            }
+        }
         // 三元门槛: 静态最低 0.01 + 欠费地板价 + 本回合估算成本(glm53 P2-2: 低余额免费敞口闭环)
         BigDecimal turnFloor = billingOpenAtStart ? currentFloor() : BigDecimal.ZERO;
         BigDecimal estimate = billingOpenAtStart ? estimateTurnCost(promptChars) : BigDecimal.ZERO;
@@ -305,6 +315,14 @@ public class BillingModelDecorator implements Model {
         // lambda 里只能引 effectively-final——这里定成常量
         final java.math.BigDecimal multiplierSnapshot = snap;
         if (!billingOpenAtStart) {
+            // Q21：计费关闭不再字面免限额——平台管理员可给关闭单位设每日调用次数兜底上限
+            try {
+                billingService.assertClosedBillingCallAllowed(config.getTenantId());
+            } catch (ServiceException e) {
+                log.warn("[AssistantBilling] 计费关闭租户日调用上限拦截: 租户 {} {}",
+                    config.getTenantId(), e.getMessage());
+                return Flux.error(e);
+            }
             // 计费模块关闭：不是「余额检查失败」，是限额明确旁路（plan §3.4.4）
             log.info("[BILLING_BYPASS] tenant={} user={} reason=module_disabled",
                 config.getTenantId(), userId);

@@ -3,6 +3,7 @@ package com.smartdock.shared.module.service;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.module.domain.ModuleDisableGuard;
 import com.smartdock.shared.module.domain.ModuleProvisioningHandler;
 import com.smartdock.shared.module.domain.ModuleRegistry;
 import com.smartdock.shared.module.domain.ModuleSwitchPlanner;
@@ -63,6 +64,8 @@ public class ModuleSwitchService {
     private final SysModuleAuditMapper auditMapper;
     private final DeploymentService deploymentService;
     private final ObjectProvider<ModuleProvisioningHandler> provisioningHandlers;
+    /** 关闭模块前的跨模块校验钩子（如关闭计费前验可用模型钥匙）；抛异常回滚整个开关事务 */
+    private final ObjectProvider<ModuleDisableGuard> disableGuards;
 
     /**
      * 谁在哪个租户里操作。
@@ -83,6 +86,7 @@ public class ModuleSwitchService {
         if (changes.isEmpty()) {
             return result(operator.tenantId(), stateOf(rows), List.of(), null);
         }
+        assertCanDisable(operator.tenantId(), changes);
         String batchId = newBatchId();
         apply(operator, rows, changes, bo.getReason().trim(), batchId);
         return result(operator.tenantId(), stateAfter(rows, changes), changes, batchId);
@@ -101,6 +105,7 @@ public class ModuleSwitchService {
         String reason = closeAll
             ? REASON_CLOSE_ALL
             : StringUtils.isNotBlank(bo.getReason()) ? bo.getReason().trim() : REASON_PRESET_PREFIX + bo.getPreset();
+        assertCanDisable(operator.tenantId(), changes);
         String batchId = newBatchId();
         apply(operator, rows, changes, reason, batchId);
         return result(operator.tenantId(), stateAfter(rows, changes), changes, batchId);
@@ -132,6 +137,7 @@ public class ModuleSwitchService {
             target.put(key, true);
         }
         List<Change> changes = ModuleSwitchPlanner.planTarget(current, target);
+        assertCanDisable(tenantId, changes);
         String newBatch = newBatchId();
         apply(operator, rows, changes, REASON_RESTORE_LAST, newBatch);
         return result(tenantId, stateAfter(rows, changes), changes, newBatch);
@@ -165,6 +171,23 @@ public class ModuleSwitchService {
         }
         moduleMapper.lock("module:switch:" + tenantId);
         return moduleMapper.selectByTenantForUpdate(tenantId);
+    }
+
+    /**
+     * 关闭模块前的跨模块校验（写库之前、同事务内）：任一模块从开切成关时，调用对应模块
+     * 注册的 {@link ModuleDisableGuard}。校验失败抛异常，整个开关事务回滚，不留下半批状态。
+     */
+    private void assertCanDisable(String tenantId, List<Change> changes) {
+        List<Change> disabling = changes.stream().filter(c -> !c.enable()).toList();
+        if (disabling.isEmpty()) {
+            return;
+        }
+        for (ModuleDisableGuard guard : disableGuards.orderedStream().toList()) {
+            boolean matches = disabling.stream().anyMatch(c -> c.moduleKey().equals(guard.moduleKey()));
+            if (matches) {
+                guard.assertCanDisable(tenantId);
+            }
+        }
     }
 
     private void apply(Operator operator, List<SysModule> rows, List<Change> changes, String reason, String batchId) {

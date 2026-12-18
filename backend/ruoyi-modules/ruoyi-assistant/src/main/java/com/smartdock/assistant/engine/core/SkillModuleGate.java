@@ -1,5 +1,6 @@
 package com.smartdock.assistant.engine.core;
 
+import com.smartdock.shared.module.domain.ModuleAvailability;
 import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.shared.module.domain.ModuleKeys;
 import lombok.extern.slf4j.Slf4j;
@@ -66,5 +67,15 @@ public final class SkillModuleGate {
             return true;
         }
         return closedModules == null || !closedModules.contains(moduleKey);
+    }
+
+    /**
+     * 平台转向 Q6-1（2026-12-15）：列表用的可用性与人话原因。
+     *
+     * <p>模型侧可见性仍走 {@link #visible}（模块关着不注入、不自取）；列表端点改为不隐藏，
+     * 用本方法把依赖未开模块的技能标灰并写清原因（如「需开启任务模块（含画像）」）。</p>
+     */
+    public static ModuleAvailability.Result availability(String moduleKey, Set<String> closedModules) {
+        return ModuleAvailability.of(moduleKey, closedModules);
     }
 }

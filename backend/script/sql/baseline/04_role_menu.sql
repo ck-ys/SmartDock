@@ -239,18 +239,19 @@ JOIN public.sys_role r ON r.role_id = rm.role_id
 WHERE rm.menu_id = 11920
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12062);
 
--- 2026-11-25 钱包/额度体验批 Q9=案1：租户管理员（role 6）授「本单位只读 + 充值/购买套餐」
--- 2026-12-11 计费批 Q7=1 改口：充值 9097 也授租户管理员（服务端按登录租户绑定）；
--- Q14=1 新增 9105 余额兜底开关（smartdock:wallet:fallback）。
--- 只授六项：账户与账单 9067 / 钱包流水 9068 / 积分套餐 11940 / 订阅与加油包 11941 /
--- 钱包充值 9097 / 余额兜底开关 9105，外加平台运营目录 6（不授目录子菜单挂不上导航）。
+-- 2026-11-25 钱包/额度体验批 Q9=案1：租户管理员（role 6）授「本单位只读」；
+-- 2026-12-11 计费批 Q14=1 新增 9105 余额兜底开关（smartdock:wallet:fallback）。
+-- 2026-12-16 Q4-1 商业化 P0 收回：9097 钱包充值（直接加余额）、11941 积分订阅与加油包（直接买套餐）
+--   不再授租户管理员——改走「充值申请 12079 + 平台管理员确认入账 12080」；授权本块在文件末尾统一补。
+-- 只授七项：账户与账单 9067 / 钱包流水 9068 / 积分套餐 11940 / 余额兜底开关 9105，
+-- 外加平台运营目录 6（由末尾 Q4 块与 12072 一并补链）。
 -- 仍有意不授：9098 扣减、9099 冻结、11942 改价与赠送。
 -- 安全前提：后端已按登录租户强制收窄（TenantWalletLedgerService / TenantWalletService / AiCreditController）。
 -- 对应迁移：migration/2026-11-25_wallet_ledger_date_index_and_tenant_admin.sql、
---          migration/2026-12-11_billing_two_layer.sql
+--          migration/2026-12-11_billing_two_layer.sql、migration/20261216_q4_cost_billing_p0.sql
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT 6, m.menu_id
-FROM (VALUES (6), (9067), (9068), (11940), (11941), (9097), (9105)) AS m(menu_id)
+FROM (VALUES (6), (9067), (9068), (11940), (9105)) AS m(menu_id)
 WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 6 AND x.menu_id = m.menu_id);
 
 -- 2026-11-26 额度三级管控批 Q19=案1：租户管理员补授「企业自己管额度」闭环的 4 项
@@ -317,3 +318,185 @@ SELECT r.role_id, x.menu_id
 FROM public.sys_role r CROSS JOIN (SELECT DISTINCT menu_id FROM public.sys_role_menu WHERE role_id = 1) x
 WHERE r.role_key = 'platform_admin' AND r.del_flag = '0'
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu y WHERE y.role_id = r.role_id AND y.menu_id = x.menu_id);
+
+-- ============================================================
+-- 2026-12-16 Q3-1 系统设置入口角色授权（与 migration/20261216_q3_system_settings_menu.sql 同步）
+-- 12075 以 12060(agentws:workspace:use) 为载体派生，但只给管理角色/owner/admin（超管保留）；
+-- 成员角色 5 一律收回：2026-12-17 工单明确 12075 不给普通成员（只保留后台管理角色/超管/平台管理员）。
+-- 先确保超管角色 1 有 12060，再给符合条件且持有 12060 的角色授 12075，并补父节点 1；
+-- 最后删除非管理角色误持有的 12075（存量库此前派生给 role 5 的行在此收回）。
+-- ============================================================
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 1, 12060
+WHERE EXISTS (SELECT 1 FROM public.sys_role a WHERE a.role_id = 1)
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 12060)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 1 AND x.menu_id = 12060);
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 12075
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 12060
+  AND (rm.role_id = 1 OR EXISTS (
+        SELECT 1 FROM public.sys_role r
+        WHERE r.role_id = rm.role_id AND r.del_flag = '0'
+          AND r.role_key IN ('superadmin', 'platform_admin', 'admin', 'tenant_admin')))
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 12075)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12075)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 1
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 12075
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 1)
+ON CONFLICT DO NOTHING;
+DELETE FROM public.sys_role_menu rm
+USING public.sys_role r
+WHERE r.role_id = rm.role_id
+  AND rm.menu_id = 12075
+  AND r.role_id <> 1
+  AND COALESCE(r.role_key, '') NOT IN ('superadmin', 'platform_admin', 'admin', 'tenant_admin');
+
+-- ============================================================
+-- 2026-12-16 Q9-1 菜单结构重排后的角色授权复核（与 migration/20261216_q9_menu_rules.sql 同步）
+-- 1) 删除空目录 108/12018 遗留绑定；
+-- 2) 9020 移到任务中心 9000：持有 9020 的角色补 9000；
+-- 3) 三个 L 文字分隔（12070/2/9180）与 11910 只授给「该组至少有 1 个页面」的角色，避免空标题；
+-- 4) 风控页面挂回 9080：持有子页的角色补 9080，11910 文字分隔按页面派生；
+-- 5) 系统(1) 下直接页面/分隔/新入口全部补父节点 1。
+-- 注意：搬移/改类后必须按「角色现有页面」反推，不能照搬旧目录授权。
+-- ============================================================
+DELETE FROM public.sys_role_menu WHERE menu_id IN (108, 12018);
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 9000
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 9020
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 9000)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 9000)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 12070
+FROM public.sys_role_menu rm
+WHERE rm.menu_id IN (100, 101, 102, 103, 104, 105, 106, 118, 123)
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 12070)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12070)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 2
+FROM public.sys_role_menu rm
+WHERE rm.menu_id IN (500, 501, 109, 12010, 113, 117, 12001, 120)
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 2)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 2)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 9180
+FROM public.sys_role_menu rm
+WHERE rm.menu_id IN (9150, 9160, 9170)
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 9180)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 9180)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 11910
+FROM public.sys_role_menu rm
+WHERE rm.menu_id IN (9082, 9086, 11911)
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 11910)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 11910)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 9080
+FROM public.sys_role_menu rm
+WHERE rm.menu_id IN (9081, 9082, 9085, 9086, 9007, 9091, 11900, 11910, 11911)
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 9080)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 9080)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 1
+FROM public.sys_role_menu rm
+WHERE rm.menu_id IN (12075, 12070, 2, 9180, 100, 101, 102, 103, 104, 105, 106, 107, 118, 123, 130, 131, 133, 500, 501, 109, 113, 117, 120, 12010, 12001, 9150, 9160, 9170)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 1)
+ON CONFLICT DO NOTHING;
+
+-- ============================================================
+-- 2026-12-16 Q4-1 成本可见性 + 商业化 P0-1 角色授权（与 migration/20261216_q4_cost_billing_p0.sql 同步）
+-- 必须放在 platform_admin 照抄超管授权之前：角色 1 先拿到全部新权限行与页面，平台管理员一并抄走。
+-- ============================================================
+-- 1) 成本看板默认所有人可见：9066 页面 + 12076 本人查看 + 祖先链 12071/6/1 给所有有效角色
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, m.menu_id
+FROM public.sys_role r
+CROSS JOIN (VALUES (9066), (12076), (12071), (6), (1)) AS m(menu_id)
+WHERE r.del_flag = '0'
+  AND r.status = '0'
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = m.menu_id)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id);
+
+-- 2) 租户管理员/owner/平台管理员 + 自定义 admin：本租户查看 12077 + 充值申请 12079 + 充值订单页 9096
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, m.menu_id
+FROM public.sys_role r
+CROSS JOIN (VALUES (12077), (12079), (9096), (12072), (6), (1)) AS m(menu_id)
+WHERE (r.role_id = 1 OR r.role_key IN ('superadmin', 'platform_admin', 'admin', 'tenant_admin'))
+  AND r.del_flag = '0'
+  AND r.status = '0'
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = m.menu_id)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id);
+
+-- 3) 平台管理员/超管专属：平台跨租户查看 12078 + 充值确认入账 12080（租户管理员一律不授）
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, m.menu_id
+FROM public.sys_role r
+CROSS JOIN (VALUES (12078), (12080)) AS m(menu_id)
+WHERE (r.role_id = 1 OR r.role_key IN ('superadmin', 'platform_admin'))
+  AND r.del_flag = '0'
+  AND r.status = '0'
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = m.menu_id)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id);
+
+-- 4) 商业化 P0-1 收回：除超管(角色 1)与平台管理员(role_key=platform_admin)外，
+--    所有角色（含 tenant_admin / admin）收回 9097 钱包充值（直接加余额）与 11941 积分订阅与加油包（直接买套餐）。
+DELETE FROM public.sys_role_menu rm
+USING public.sys_role r
+WHERE r.role_id = rm.role_id
+  AND rm.menu_id IN (9097, 11941)
+  AND r.role_id <> 1
+  AND r.role_key <> 'platform_admin';
+
+-- ============================================================
+-- 2026-12-17 Q20-1 数据保留说明菜单角色授权（与 migration/2026-12-17_settings_scope_lifecycle_scope_wallet.sql 同步）
+-- 全员可读（perms=smartdock:assistant:use）：按持有 AI 助手会话入口(11920)派生，
+-- 超管(1)显式保留 11930 祖先 + 12081；平台管理员(8)跟随超管同步；不白送只勾 11936 的角色。
+-- ============================================================
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 1, m.menu_id
+FROM (VALUES (11930), (12081)) AS m(menu_id)
+WHERE EXISTS (SELECT 1 FROM public.sys_role a WHERE a.role_id = 1)
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = m.menu_id)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 1 AND x.menu_id = m.menu_id);
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 12081
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 11920
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 12081)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 12081)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 11930
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 12081
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 11930)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 11930)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, m.menu_id
+FROM public.sys_role r
+CROSS JOIN (VALUES (11930), (12081)) AS m(menu_id)
+WHERE r.role_key = 'platform_admin' AND r.del_flag = '0'
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = m.menu_id)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id)
+ON CONFLICT DO NOTHING;
+
+-- 平台管理员角色（8）照抄超管（1）此刻的全部授权，必须放在 Q3/Q9 补链之后
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, x.menu_id
+FROM public.sys_role r CROSS JOIN (SELECT DISTINCT menu_id FROM public.sys_role_menu WHERE role_id = 1) x
+WHERE r.role_key = 'platform_admin' AND r.del_flag = '0'
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu y WHERE y.role_id = r.role_id AND y.menu_id = x.menu_id)
+ON CONFLICT DO NOTHING;

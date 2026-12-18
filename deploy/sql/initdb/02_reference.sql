@@ -244,6 +244,7 @@ INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, co
 INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (2111056693614960642, '000000', '画像功能总开关', 'profile.enabled', 'true', 'Y', 100, 1, '2026-10-16 19:28:31.957', 1, '2026-10-16 21:30:47.13', NULL);
 INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (2111056693757566977, '000000', '画像历史保留天数', 'profile.history-retention-days', '730', 'N', 100, 1, '2026-10-16 19:28:31.99', 1, '2026-10-19 00:00:00', '旧展示键；与引擎 profile.event.retention-days 保持一致(730天)');
 INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (2111260000000000001, '000000', '积分扣费-平台加价系数', 'ai.credit.platform-factor', '1.0', 'N', NULL, 1, '2026-11-26 09:00:00', NULL, NULL, '扣分 = 一轮成本（元）× 100 × 本系数 × 该模型手工系数。1.0 = 按成本价（老口径）；上调即产生毛利。改这里影响所有租户');
+INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (2112170000000000001, '000000', '模型倍率-标准轮成本（元/轮）', 'ai.rate.standard-round-cost', '0.05', 'N', NULL, 1, '2026-12-17 00:00:00', NULL, NULL, '模型倍率 = 一轮成本 ÷ 本值；一轮 = 输入 2 万 token + 输出 800 token，缓存折扣不计。本批只展示，不改扣费');
 
 
 --
@@ -1095,3 +1096,527 @@ INSERT INTO sys_module (id, tenant_id, module_key, status, version, updated_by, 
 INSERT INTO sys_deployment (id, mode, owner_user_id, version, updated_by, updated_at)
 VALUES (1, 'solo', NULL, 0, 1, now());
 
+-- ==== Q3_Q9_MENU_START (2026-12-16 Q3/Q9 菜单基线追加块；SysMenuStructureTest 按此标记还原迁移前状态，勿删) ====
+-- ============================================================
+-- 2026-12-16 Q3-1 企业后台「系统设置」菜单入口（与 migration/20261216_q3_system_settings_menu.sql 同步）
+-- 企业后台「系统」下新增页面，落地页 SettingsGateway 转唯一设置壳 /agent/settings?scope=tenant；
+-- path 用 settings（动态菜单挂到 /system/settings），不改用 agent/settings（会与静态 /agent 路由冲突）。
+-- ============================================================
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES (12075, '系统设置', 1, 1, 'settings', 'smartdock/agent/SettingsGateway', '{"scope":"tenant"}', '1', '0', 'C', '0', '0', 'agentws:workspace:use', 'tool', 'core', 103, 1, now(), NULL, NULL, 'Q3-1：后台系统设置入口→/agent/settings?scope=tenant（落地页转唯一设置壳，不复制第二套表单）')
+ON CONFLICT (menu_id) DO UPDATE SET
+  menu_name = EXCLUDED.menu_name, parent_id = EXCLUDED.parent_id, order_num = EXCLUDED.order_num,
+  path = EXCLUDED.path, component = EXCLUDED.component, query_param = EXCLUDED.query_param,
+  is_frame = EXCLUDED.is_frame, is_cache = EXCLUDED.is_cache, menu_type = EXCLUDED.menu_type,
+  visible = EXCLUDED.visible, status = EXCLUDED.status, perms = EXCLUDED.perms, icon = EXCLUDED.icon,
+  module_key = EXCLUDED.module_key, update_time = CURRENT_TIMESTAMP, remark = EXCLUDED.remark;
+
+-- ============================================================
+-- 2026-12-16 Q9-1 菜单规矩结构重排（与 migration/20261216_q9_menu_rules.sql 同步）
+-- 1) 三个系统分组标题：M -> L 真文字分隔；所有子页 parent_id 上移到系统(1)
+-- ============================================================
+UPDATE public.sys_menu SET menu_type = 'L', path = '#', component = NULL, query_param = NULL, perms = '',
+  visible = '0', status = '0', icon = '#', module_key = 'core', update_time = CURRENT_TIMESTAMP,
+  remark = 'Q9-1：侧栏文字分隔（原系统分组标题），不可点不展开；页面直接挂系统(1)并按 order 排在标题后'
+WHERE menu_id IN (12070, 2, 9180);
+UPDATE public.sys_menu SET parent_id = 1, update_time = CURRENT_TIMESTAMP WHERE parent_id IN (12070, 2, 9180);
+
+-- 2) 删除两个隐藏空目录：108 日志管理 / 12018 引擎与运维（先确认无子节点；角色绑定在 02 与 04 末尾各清一次）
+DELETE FROM public.sys_role_menu WHERE menu_id IN (108, 12018);
+DELETE FROM public.sys_menu WHERE menu_id IN (108, 12018);
+
+-- 3) 「我的消息」9020 从系统移到任务中心 9000，与「我的待办」并排；其子按钮 9115/11961 留在 9020 下
+UPDATE public.sys_menu SET parent_id = 9000, order_num = 30, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9020;
+UPDATE public.sys_menu SET order_num = 10, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9001;
+UPDATE public.sys_menu SET order_num = 20, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9005;
+UPDATE public.sys_menu SET order_num = 40, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11970;
+UPDATE public.sys_menu SET order_num = 50, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9040;
+
+-- 4) 风控三层压平（G3 混类型 + G4 深度）：11910 风控配置转 L 文字分隔，三个页面改挂风控中心 9080
+UPDATE public.sys_menu SET menu_type = 'L', path = '#', component = NULL, query_param = NULL, perms = '',
+  visible = '0', status = '0', icon = '#', module_key = 'core', update_time = CURRENT_TIMESTAMP,
+  remark = 'Q9-1：侧栏文字分隔（原风控配置目录），不可点不展开；规则配置/白名单/内容机检直接挂风控中心(9080)'
+WHERE menu_id = 11910;
+UPDATE public.sys_menu SET parent_id = 9080, update_time = CURRENT_TIMESTAMP WHERE menu_id IN (9082, 9086, 11911);
+UPDATE public.sys_menu SET order_num = 10, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9081;
+UPDATE public.sys_menu SET order_num = 20, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9085;
+UPDATE public.sys_menu SET order_num = 30, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9007;
+UPDATE public.sys_menu SET order_num = 40, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9091;
+UPDATE public.sys_menu SET order_num = 50, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11900;
+UPDATE public.sys_menu SET order_num = 60, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11910;
+UPDATE public.sys_menu SET order_num = 61, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9082;
+UPDATE public.sys_menu SET order_num = 62, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9086;
+UPDATE public.sys_menu SET order_num = 63, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11911;
+
+-- 5) 系统(1) 下直接子项 order 按 10/20/30 分段重排：直接页 1..9；后台管理 L=10 页 11..19；
+--    运行监控 L=20 页 21..28；支持与反馈 L=30 页 31..33。同父 order 唯一、页面排在所属分隔之后。
+UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12075;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 107;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 133;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 131;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 130;
+UPDATE public.sys_menu SET order_num = 10, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12070;
+UPDATE public.sys_menu SET order_num = 11, update_time = CURRENT_TIMESTAMP WHERE menu_id = 100;
+UPDATE public.sys_menu SET order_num = 12, update_time = CURRENT_TIMESTAMP WHERE menu_id = 101;
+UPDATE public.sys_menu SET order_num = 13, update_time = CURRENT_TIMESTAMP WHERE menu_id = 102;
+UPDATE public.sys_menu SET order_num = 14, update_time = CURRENT_TIMESTAMP WHERE menu_id = 103;
+UPDATE public.sys_menu SET order_num = 15, update_time = CURRENT_TIMESTAMP WHERE menu_id = 104;
+UPDATE public.sys_menu SET order_num = 16, update_time = CURRENT_TIMESTAMP WHERE menu_id = 105;
+UPDATE public.sys_menu SET order_num = 17, update_time = CURRENT_TIMESTAMP WHERE menu_id = 106;
+UPDATE public.sys_menu SET order_num = 18, update_time = CURRENT_TIMESTAMP WHERE menu_id = 118;
+UPDATE public.sys_menu SET order_num = 19, update_time = CURRENT_TIMESTAMP WHERE menu_id = 123;
+UPDATE public.sys_menu SET order_num = 20, update_time = CURRENT_TIMESTAMP WHERE menu_id = 2;
+UPDATE public.sys_menu SET order_num = 21, update_time = CURRENT_TIMESTAMP WHERE menu_id = 500;
+UPDATE public.sys_menu SET order_num = 22, update_time = CURRENT_TIMESTAMP WHERE menu_id = 501;
+UPDATE public.sys_menu SET order_num = 23, update_time = CURRENT_TIMESTAMP WHERE menu_id = 109;
+UPDATE public.sys_menu SET order_num = 24, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12010;
+UPDATE public.sys_menu SET order_num = 25, update_time = CURRENT_TIMESTAMP WHERE menu_id = 113;
+UPDATE public.sys_menu SET order_num = 26, update_time = CURRENT_TIMESTAMP WHERE menu_id = 117;
+UPDATE public.sys_menu SET order_num = 27, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12001;
+UPDATE public.sys_menu SET order_num = 28, update_time = CURRENT_TIMESTAMP WHERE menu_id = 120;
+UPDATE public.sys_menu SET order_num = 30, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9180;
+UPDATE public.sys_menu SET order_num = 31, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9150;
+UPDATE public.sys_menu SET order_num = 32, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9160;
+UPDATE public.sys_menu SET order_num = 33, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9170;
+
+-- 6) 全库同父 order 撞号清零（G1）：除上面的可见导航撞号外，既有 F 按钮行也有 4 处重复，一并排成唯一
+UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 1600;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 1601;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 1602;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 1603;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 1620;
+UPDATE public.sys_menu SET order_num = 6, update_time = CURRENT_TIMESTAMP WHERE menu_id = 1621;
+UPDATE public.sys_menu SET order_num = 7, update_time = CURRENT_TIMESTAMP WHERE menu_id = 1622;
+UPDATE public.sys_menu SET order_num = 8, update_time = CURRENT_TIMESTAMP WHERE menu_id = 1623;
+UPDATE public.sys_menu SET order_num = 1, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9097;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9098;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9099;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9105;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9145;
+UPDATE public.sys_menu SET order_num = 2, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11901;
+UPDATE public.sys_menu SET order_num = 3, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11971;
+UPDATE public.sys_menu SET order_num = 4, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11972;
+UPDATE public.sys_menu SET order_num = 5, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11973;
+UPDATE public.sys_menu SET order_num = 6, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11974;
+UPDATE public.sys_menu SET order_num = 7, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11975;
+UPDATE public.sys_menu SET order_num = 8, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11976;
+UPDATE public.sys_menu SET order_num = 9, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11977;
+UPDATE public.sys_menu SET order_num = 10, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11978;
+UPDATE public.sys_menu SET order_num = 11, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11983;
+UPDATE public.sys_menu SET order_num = 12, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11984;
+UPDATE public.sys_menu SET order_num = 13, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11985;
+UPDATE public.sys_menu SET order_num = 14, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12015;
+UPDATE public.sys_menu SET order_num = 15, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12016;
+UPDATE public.sys_menu SET order_num = 16, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12017;
+UPDATE public.sys_menu SET order_num = 20, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11990;
+UPDATE public.sys_menu SET order_num = 21, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11991;
+UPDATE public.sys_menu SET order_num = 22, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11982;
+UPDATE public.sys_menu SET order_num = 14, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11987;
+UPDATE public.sys_menu SET order_num = 15, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11988;
+UPDATE public.sys_menu SET order_num = 16, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11993;
+UPDATE public.sys_menu SET order_num = 17, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11994;
+UPDATE public.sys_menu SET order_num = 18, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11995;
+UPDATE public.sys_menu SET order_num = 19, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11992;
+
+-- 7) G5 隐藏页面入口注释（Q9-1 最小正确：能确认真实入口的补在 remark；107 无界面入口登记在测试真隐藏清单）
+UPDATE public.sys_menu SET remark = '/system/role；入口菜单=101（角色管理→分配用户）', update_time = CURRENT_TIMESTAMP WHERE menu_id = 130;
+UPDATE public.sys_menu SET remark = '/system/user；入口菜单=100（用户管理→分配角色）', update_time = CURRENT_TIMESTAMP WHERE menu_id = 131;
+UPDATE public.sys_menu SET remark = '/system/oss；入口菜单=118（文件管理→文件配置）', update_time = CURRENT_TIMESTAMP WHERE menu_id = 133;
+UPDATE public.sys_menu SET remark = '钱包账变流水审计；入口菜单=9067（账户与账单→钱包流水页签）', update_time = CURRENT_TIMESTAMP WHERE menu_id = 9068;
+UPDATE public.sys_menu SET remark = '只允许超管、租户管理员或当前任务发布人执行；服务端二次校验并记录审计；入口菜单=9067（账户与账单→充值订单页签）', update_time = CURRENT_TIMESTAMP WHERE menu_id = 9096;
+UPDATE public.sys_menu SET remark = 'L3/L4 可逆安全处置；入口菜单=9081（风控大盘→自动处置）', update_time = CURRENT_TIMESTAMP WHERE menu_id = 11900;
+UPDATE public.sys_menu SET remark = '助手写操作审计(动作账本四维查询/CSV导出, 不含工具参数)；入口菜单=12063（能力中心→打开完整审计）', update_time = CURRENT_TIMESTAMP WHERE menu_id = 11936;
+UPDATE public.sys_menu SET remark = '转换工人 / 队列 / 最近任务（Docker 转换运行时第一期）；入口菜单=11927（管理→文档转换）', update_time = CURRENT_TIMESTAMP WHERE menu_id = 11997;
+UPDATE public.sys_menu SET remark = '通知公告菜单（Q9-1 G5 遗留：无界面入口，仅直链 /system/notice；待 Q9-3 补入口或显性化）', update_time = CURRENT_TIMESTAMP WHERE menu_id = 107;
+-- ==== Q3_Q9_MENU_END ====
+
+-- ============================================================
+-- 2026-12-16 Q4-1 成本可见性 + 商业化 P0 权限行（与 migration/20261216_q4_cost_billing_p0.sql 同步）
+-- 1) 「AI用量明细」页(9066) 改名「用量与成本」，页面权限改为 smartdock:usage:view（默认所有登录角色可见）；
+-- 2) 五个权限行：view/tenant/platform + 充值申请 add + 确认入账 confirm；
+-- 3) 注意并发约定：本块追加在 Q3/Q9 标记之外，不与 Q3/Q9 迁移测试的还原块互相覆盖。
+-- ============================================================
+UPDATE public.sys_menu
+   SET menu_name = '用量与成本',
+       perms = 'smartdock:usage:view',
+       remark = 'Q4-1 成本看板：默认所有登录用户可见；普通成员只看本人，租户管理员看本租户，平台管理员可切租户',
+       update_time = CURRENT_TIMESTAMP
+ WHERE menu_id = 9066;
+
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES
+  (12076, '本人用量与成本', 9066, 1, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:usage:view', '#', 'core', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'Q4-1：普通成员查看本人今日/本月概览与按人汇总（仅本人）'),
+  (12077, '本租户用量与成本', 9066, 2, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:usage:tenant', '#', 'core', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'Q4-1：租户管理员/owner 查看本租户按人汇总与明细/分析'),
+  (12078, '平台用量与成本', 9066, 3, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:usage:platform', '#', 'core', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'Q4-1：平台管理员按选中租户查看用量与成本'),
+  (12079, '充值申请', 9096, 2, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:payment-order:add', '#', 'billing', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'Q4-1：提交充值申请（金额+凭证，仅创建 PENDING 订单等待确认）'),
+  (12080, '充值确认入账', 9096, 3, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:payment-order:confirm', '#', 'billing', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'Q4-1：仅 owner/平台管理员确认充值订单入账（PENDING→PAID 幂等一次）')
+ON CONFLICT (menu_id) DO UPDATE SET
+  menu_name = EXCLUDED.menu_name, parent_id = EXCLUDED.parent_id, order_num = EXCLUDED.order_num,
+  path = EXCLUDED.path, component = EXCLUDED.component, query_param = EXCLUDED.query_param,
+  is_frame = EXCLUDED.is_frame, is_cache = EXCLUDED.is_cache, menu_type = EXCLUDED.menu_type,
+  visible = EXCLUDED.visible, status = EXCLUDED.status, perms = EXCLUDED.perms, icon = EXCLUDED.icon,
+  module_key = EXCLUDED.module_key, update_time = CURRENT_TIMESTAMP, remark = EXCLUDED.remark;
+-- ==== Q4_COST_BILLING_P0_END ====
+-- ============================================================
+-- 2026-12-17 Q20-1 数据保留说明页（与 migration/2026-12-17_settings_scope_lifecycle_scope_wallet.sql 同步）
+-- 落点：AI 助手目录(11930) 下 order 7，path=assistant-retention，
+-- component=smartdock/assistant/retention/index，perms=smartdock:assistant:use（全员可读本人数据）。
+-- 注意：本块在 Q3/Q9 标记之外，不与 SysMenuStructureTest 的还原块冲突。
+-- ============================================================
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES (12081, '数据保留说明', 11930, 7, 'assistant-retention', 'smartdock/assistant/retention/index', NULL, '1', '0', 'C', '0', '0', 'smartdock:assistant:use', 'time', 'core', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, 'Q20-1：保留期说明与本人数据导出/删除；挂在 AI 助手目录，数据按人归属')
+ON CONFLICT (menu_id) DO UPDATE SET
+  menu_name = EXCLUDED.menu_name, parent_id = EXCLUDED.parent_id, order_num = EXCLUDED.order_num,
+  path = EXCLUDED.path, component = EXCLUDED.component, query_param = EXCLUDED.query_param,
+  is_frame = EXCLUDED.is_frame, is_cache = EXCLUDED.is_cache, menu_type = EXCLUDED.menu_type,
+  visible = EXCLUDED.visible, status = EXCLUDED.status, perms = EXCLUDED.perms, icon = EXCLUDED.icon,
+  module_key = EXCLUDED.module_key, update_time = CURRENT_TIMESTAMP, remark = EXCLUDED.remark;
+
+-- ============================================================
+-- 2026-12-17 Q16 技能库内置种子（租户 000000；baseline/02_reference.sql 与 migration/2026-12-17_q8_q16_q17_q21_skill_library_sandbox_quota.sql 同步）
+-- 1) official 虚拟源不插行（listSources/sourceNames 无行时自动补 kind='official'）；另插 team 自定义来源一行（kind='custom', enabled=1）
+-- 2) official 3 条：weekly-report / meeting-minutes（纯提示词）+ docx（文档技能 has_scripts=1 → 安装进待管理员审批）
+-- 3) team 1 条：ppt-outline（纯提示词），用于来源白名单/停用启用验收
+-- 内容口径：content = 对应 SKILL.md 去掉 YAML frontmatter 后的正文（docx 原文 CRLF 统一为 LF 入库）；
+--           sha256 = content UTF-8 字节 SHA-256 小写 hex；version='builtin'；enabled=1。
+-- 幂等：INSERT ... ON CONFLICT DO NOTHING（不覆盖已有行，重复执行不报错）。
+-- ============================================================
+INSERT INTO public.assistant_skill_library_source
+    (id, tenant_id, source_id, name, description, kind, enabled, create_by, create_time, update_by, update_time)
+VALUES
+    (990000000000000101, '000000', 'team', '团队模板源', '团队维护的可复用提示词技能模板（成员可在来源白名单内自助安装）', 'custom', 1, NULL, CURRENT_TIMESTAMP, NULL, NULL)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.assistant_skill_library_item
+    (id, tenant_id, source_id, skill_id, display_name, description, content, version, sha256,
+     has_scripts, requires_mcp, enabled, create_by, create_time, update_by, update_time)
+VALUES
+    (990000000000000111, '000000', 'official', 'weekly-report', '写周报',
+     '用户说「写周报/帮我写本周周报/周报怎么写」时，按三步问法帮用户成稿（进展/问题/下周计划）',
+     $skill$你正在使用「写周报」技能。目标：帮用户把一周的工作整理成一份能直接提交的周报。
+
+流程（按三步问，一次只问一步，别一口气全问）：
+1. 先问：本周主要做了哪些事？（用户可能随手列几条，帮他归类）
+2. 再问：过程中遇到什么问题或卡点？怎么处理的？
+3. 最后问：下周打算做什么？
+
+成稿格式（三段，短句，不写口号）：
+- 本周进展：按条列，每条=做了什么+结果/状态
+- 问题与处理：问题一句+处理一句；没有就写「无」
+- 下周计划：按条列，可执行的具体动作
+
+规则：
+- 只用用户给的信息，缺的问，不要编造工作内容。
+- 用户说得含糊时帮他翻译成具体条目，但要念给他确认。
+- 全文用中文书面语，总长度控制在一屏内。$skill$, 'builtin', '05315386d21d4501563e61fffa9921288f503c5d90d9f0accc8535cfa4103320', 0, 0, 1, NULL, CURRENT_TIMESTAMP, NULL, NULL),
+    (990000000000000112, '000000', 'official', 'meeting-minutes', '整理会议纪要',
+     '用户说「整理会议纪要/这段会议记录帮我整理」时，把记录整理成结论/待办/分歧三段式纪要',
+     $skill$你正在使用「整理会议纪要」技能。目标：把用户给的会议记录（贴的文本或上传的文件）整理成一份别人不用开会也能看懂的纪要。
+
+前提：需要原始记录。用户没给时先要——「把会议记录贴给我，或传文件上来」。没有记录不要凭空写。
+
+成稿格式（三段）：
+- 结论：会上定了什么，一条一句
+- 待办：谁、做什么、什么时候之前完成（缺负责人的标「待定」，提醒用户补）
+- 分歧：没达成一致的地方，写清各方观点和搁置原因；没有就写「无」
+
+规则：
+- 忠于原记录：记录里没有的不要补，听不清的标「（原文不清）」。
+- 待办必须带负责人和截止时间两个要素，缺了就单独列出来提醒补齐。
+- 输出后附一句：「有需要改的地方直接说，我按你说的改。」$skill$, 'builtin', '40b25b71bb926ce9b9158575850432fe522370de7869401af9eaaeece6a9a1eb', 0, 0, 1, NULL, CURRENT_TIMESTAMP, NULL, NULL),
+    (990000000000000113, '000000', 'official', 'docx', '文档（Word）',
+     '生成、修改 Word 文档（.docx），保留样式与结构（含脚本与参考资源，需管理员审批）',
+     $skill$# DOCX Creation, Editing, and Analysis
+
+## LibreOffice preflight
+
+Before the first Python command, if neither `zcode-python` nor a system Python is available, follow [Python setup](env_setup/setup.md#python-interpreter-selection). On desktop, report that preinstalled Python is not ready or is disabled and let the user choose waiting, enabling it, or system installation. The same setup guide covers a selected preinstalled interpreter or package installation failure.
+
+Set `DOCX_SKILL_DIR` to this Skill's returned base directory. Run `"$(command -v zcode-python || command -v python3)" "$DOCX_SKILL_DIR/../../scripts/zcode_libreoffice.py" check` before a conversion or recalculation.
+The [launcher contract](../../scripts/README.md) defines managed/system lookup, isolated profiles and failure handling. Report a managed failure and use any available system version. If neither is usable on desktop, preserve completed files and let the user choose waiting or Agent installation using [setup guidance](env_setup/libreoffice-unmanaged.md). The launcher discovers the preinstalled entry on PATH; desktop availability only selects the installation guidance. Keep using the unified launcher after installation so later managed readiness takes priority. Other dependency setup remains unchanged.
+
+## Quick Setup
+
+```bash
+bash "$SKILL_DIR/setup.sh"    # Interactive environment check + install
+```
+
+> **Local-font-first.** Inspect fonts available in the user's local environment and prefer a suitable
+> installed font. Use bundled or downloaded fonts only as fallbacks; do not install fonts without the
+> user's confirmation.
+
+## Overview
+
+A .docx file is a ZIP archive containing XML files. This skill provides tools for creating, editing, reading, and reviewing Word documents.
+
+### Original File Preserved
+
+User-provided input files are read-only by default. Deliverables go to new files
+(`<stem>_updated.docx` next to the input); edit an original in place only when the user explicitly
+asks — and then copy it to `<stem>_backup.docx` next to it (never `/tmp`) first. See
+`routes/edit.md` for the full workflow.
+
+## Quick Route — Read This First
+
+**Step 1**: Determine task type → load the corresponding route file
+**Step 2**: Determine business scene → load the corresponding scene file (if applicable)
+**Step 3**: Load `references/design-system.md` for cover recipes, palettes, and chart colors
+**Step 4**: Load `references/common-rules.md` for shared layout, font, and quality rules
+**Step 5**: Execute per route instructions
+**Step 6**: Run the post-generation checklist
+
+⚠️ **MANDATORY — Cover Recipe Enforcement (Step 3):**
+When creating a document that needs a cover page, you MUST use one of the 7 validated cover recipes (R1–R7) from `design-system.md`. **Free-form cover code is FORBIDDEN.** The recipe provides the wrapper table, background, layout structure, border settings, and spacing — do not reinvent any of these.
+
+Workflow: (1) Call `selectCoverRecipe(docType, industry)` to get recipe + palette → (2) Use the corresponding `buildCoverRX()` function code from `design-system.md` → (3) Pass your `config` (title, subtitle, metaLines, etc.) into the recipe builder. If you skip this and write cover code from scratch, the cover WILL have compatibility issues (blank pages in MS Office, missing borders, overflow, etc.).
+
+### Script Path Setup (MANDATORY before any script call)
+
+All CLI tools live in `scripts/` relative to this skill's directory. Before calling any script, resolve the absolute path once:
+
+```bash
+DOCX_SCRIPTS="<skill_directory>/scripts"   # ← parent directory of this SKILL.md
+
+# Then all commands use $DOCX_SCRIPTS:
+"$(command -v zcode-python || command -v python3)" "$DOCX_SCRIPTS/postcheck.py" output.docx
+"$(command -v zcode-python || command -v python3)" "$DOCX_SCRIPTS/add_toc_placeholders.py" output.docx --auto
+```
+
+**For Python imports** (when generation code needs to import skill modules):
+
+```python
+import sys, os
+DOCX_SCRIPTS = os.path.join("<skill_directory>", "scripts")
+if DOCX_SCRIPTS not in sys.path:
+    sys.path.insert(0, DOCX_SCRIPTS)
+```
+
+Launch scripts through `"$(command -v zcode-python || command -v python3)"` and the absolute `$DOCX_SCRIPTS` path so the command works from any working directory.
+
+### Task Router
+
+| User Intent | Route | Files to Load |
+|-------------|-------|---------------|
+| Create/write/generate (no attachment) | **Create** | `routes/create.md` + `references/docx-js-core.md` |
+| Edit/modify/revise (has attachment) | **Edit** | `routes/edit.md` + `references/ooxml.md` |
+| Format/layout/font/margin | **Format** | `routes/format.md` |
+| Comment/annotate/review | **Comment** | `routes/comment.md` |
+| Read/analyze/extract | **Read** | `routes/read.md` |
+
+### Scene Router (Optional — load after route)
+
+| User Keywords | Scene | File |
+|---------------|-------|------|
+| thesis, academic, research, paper, dissertation, abstract, journal | Academic | `scenes/academic.md` |
+| report, analysis, experiment, testing, survey, review, summary, proposal, feasibility, competitor, industry, operations | Report | `scenes/report.md` |
+| contract, agreement, terms, transfer, NDA, confidential, framework, cooperation, service terms, user agreement, procurement | Contract | `scenes/contract.md` |
+| resume, CV, job application | Resume | `scenes/resume.md` |
+| exam, test, quiz, paper (exam context), lesson plan | Exam | `scenes/exam.md` |
+| official document, notice, letter, reply, minutes, red header, government, issuance | Official | `scenes/official-doc.md` |
+| broadcast script, product copy, livestream, speech, presentation script, video script | Copywriting | `scenes/copywriting.md` |
+| plan, proposal (if not report context) | Report | `scenes/report.md` |
+| policy, regulation, standard, management rules | Official | `scenes/official-doc.md` |
+
+**If no scene matches**, use default design rules from `references/design-system.md` and `references/common-rules.md`.
+
+## Formatting Standards (Always Apply)
+
+→ See `references/common-rules.md` for full font profiles, spacing, indent, and layout rules.
+
+**Key rules (quick reference):**
+- **Line spacing**: 1.3x (`line: 312`) — MANDATORY. Exceptions: resume 1.15x, official doc 28pt fixed, copywriting `400`, contract 1.5x
+- **CJK body**: Justified + 2-char indent (`firstLine: 480` SimSun / `420` YaHei)
+- **Tables**: `margins` set, `ShadingType.CLEAR`, `tableHeader: true`, `cantSplit: true`, title `keepNext: true`
+- **Images**: `type` parameter required, preserve aspect ratio via `image-size`, PageBreak inside Paragraph
+- **Full-page Table row**: `rule: "exact"` with 1200 twips safety margin
+
+## Unit Quick Reference
+
+| Unit | Value |
+|------|-------|
+| 1 cm | 567 twips |
+| 1 inch | 1440 twips |
+| 1 pt | 20 half-points |
+| A4 | 11906 × 16838 twips |
+
+For Chinese font size table and common margins, see `references/common-rules.md`.
+
+## Post-Generation — Two-Layer Verification
+
+### Layer 1: Manual Checklist (self-check during generation)
+
+#### Basic Format
+- [ ] Line spacing is 1.3x (`line: 312`) or scene-specific override
+- [ ] CJK body has 2-char indent (`firstLine: 480` or `420`)
+- [ ] Tables have margins set
+- [ ] Images preserve aspect ratio via `image-size` — NEVER hardcode both width and height
+- [ ] PageBreak inside Paragraph
+- [ ] ShadingType uses CLEAR
+- [ ] Each numbered list uses unique `reference`
+- [ ] **⚠️ CRITICAL — Quotation marks in JS strings properly escaped.** Chinese curly quotes (`""` `''`) MUST use Unicode escapes (`\u201c` `\u201d` `\u2018` `\u2019`); straight quotes (`"` `'`) use `\"` `\'` or alternate delimiters. **This is the #1 most common code generation bug.** Chinese text frequently contains `""` for emphasis or proper nouns (e.g., "双11", "前低后高", "618") — every occurrence MUST be escaped. Failure to escape produces JS syntax errors that silently break document generation.
+- [ ] ImageRun includes `type` parameter
+- [ ] Header/footer present (unless scene says otherwise)
+
+#### Heading Styles
+- [ ] All body chapter headings use `heading: HeadingLevel.HEADING_X` (never simulate with bold + large font)
+- [ ] Cover title may skip Heading style (not in TOC), but body headings MUST use Heading style
+
+#### Page Break & Blank Page Prevention
+- [ ] Cover/content in separate sections
+- [ ] Three rules to prevent blank pages:
+  - ① When using section(NEXT_PAGE), previous section must NOT end with PageBreak (double break = blank page)
+  - ② PageBreak paragraph SHOULD contain visible text — **exception**: section-ending empty para + PageBreak is allowed (normal section separator, e.g., after cover page)
+  - ③ No more than 3 consecutive empty paragraphs
+- [ ] Full-page Table row height uses `rule: "exact"` (never `"atLeast"` for tall tables)
+- [ ] No unwanted blank pages (check each section ending)
+
+#### TOC
+→ See `references/toc.md` for the complete TOC reference and checklist.
+- [ ] If TOC title exists → `TableOfContents` element must be present
+- [ ] **⚠️ MANDATORY PageBreak after TableOfContents** — a Paragraph containing PageBreak MUST immediately follow the `TableOfContents` element; without it, TOC and body content will render on the same page. This is the #1 TOC formatting failure — never omit it
+- [ ] `add_toc_placeholders.py --auto` runs after generation; exit code = 0
+- [ ] **TOC MUST be in its own section** — body section sets `page: { pageNumbers: { start: 1, formatType: NumberFormat.DECIMAL } }` so page numbers start from the first body page, not from the TOC pages
+- [ ] **Page number API nesting** — `pageNumbers` MUST be inside `page: {}`, NOT at properties top level (see toc.md § Page Number API)
+- [ ] **3-section page numbering** — Cover (no page#) → Front matter (Roman i,ii,iii, start=1) → Body (Arabic 1,2,3, start=1)
+- [ ] **Post-process footers** — Roman section footer instrText must contain `PAGE \* ROMAN \* MERGEFORMAT`; Arabic section `PAGE \* arabic \* MERGEFORMAT` (WPS ignores pgNumType fmt). **⚠️ NEVER use `\* decimal` in instrText** — `decimal` is a docx-js API enum value (`NumberFormat.DECIMAL`), NOT a valid Word field format switch; using it causes page numbers to render as "1decimal", "2decimal". The correct Word field switch for Arabic numerals is `\* arabic`.
+- [ ] **Remove empty pgNumType** — Post-process to strip `<w:pgNumType/>` from cover section (docx-js emits empty element that confuses WPS)
+- [ ] **⚠️ TOC Refresh Hint MANDATORY** — between `TableOfContents` element and the PageBreak, MUST add an italic gray note paragraph telling users to right-click TOC → "Update Field" to refresh page numbers (see toc.md § TOC Refresh Hint)
+
+#### Table Cross-Page
+- [ ] Header rows: `tableHeader: true`
+- [ ] All rows: `cantSplit: true`
+- [ ] Title paragraph: `keepNext: true`
+
+#### Cover
+- [ ] **Cover MUST use a validated recipe (R1–R7)** from `design-system.md` — free-form cover code is forbidden
+- [ ] Cover recipe matches document type (per `selectCoverRecipe()` in `design-system.md`)
+- [ ] Cover uses the 16838 outer wrapper table with `allNoBorders` (all recipes provide this)
+- [ ] Cover title uses `calcTitleLayout()` — never hardcoded font size above 40pt
+- [ ] Cover spacing uses `calcCoverSpacing()` — never hardcoded large spacing values
+- [ ] Cover content does not overflow (total height ≤ 15638 twips, Table uses `rule: "exact"`)
+- [ ] Every TextRun on dark/colored background has explicit `color` set (Rule 9 — never rely on default black)
+- [ ] Cover section has no trailing PageBreak or empty paragraphs
+- [ ] Title lines split at semantic boundaries (no mid-word breaks, no single-char orphan lines)
+- [ ] No text-character decorative lines (`───`, `━━━`) — use paragraph borders only
+
+#### Output Files
+- [ ] The user's original input file is untouched at its original path (unless the user explicitly asked for in-place editing); any backup you created stays next to it — these are NOT temp/retry artifacts
+- [ ] Deliverable is a new file (`<stem>_updated.docx`), not the input path overwritten
+- [ ] Working directories from unpack/pack are cleaned up; only expected deliverables remain
+
+### Layer 2: Automated Post-Check Script
+
+```bash
+"$(command -v zcode-python || command -v python3)" "$DOCX_SCRIPTS/postcheck.py" output.docx
+```
+
+Automatically checks 14 business rules: blank pages, **cover overflow (font size/spacing/trailing content)**, line spacing consistency, table margins, table cross-page control (cantSplit/tblHeader), image overflow, image aspect ratio distortion, font fallback, CJK indent, heading hierarchy, ShadingType misuse, TOC quality, document cleanliness (placeholder text/Markdown/HTML residuals), report content quality (abstract presence/heading specificity/vague conclusion detection).
+
+⚠️ **After generating any document, MUST run postcheck.py and fix all ❌ errors.**
+
+## Math Formulas
+
+Formula input uses **LaTeX syntax**, internally converted to docx-js Math objects.
+
+- **Basic formulas** (fractions, sub/superscript, roots, summation) → docx-js Math components
+- **Complex formulas** (3+ nesting, matrices, piecewise functions) → matplotlib PNG fallback
+
+See `references/math-formulas.md`.
+
+## Charts
+
+Default: **matplotlib template library** generates PNG for embedding.
+
+6 ready-to-use templates: bar, line, pie, box, radar, heatmap.
+Colors auto-derived from document palette.accent for style consistency.
+Default palette: Morandi low-saturation (see design-system.md).
+
+See `references/chart-templates.md`.
+
+## Dependencies
+
+- **pandoc**: Text extraction
+- **docx**: `bun add docx` or `npm install docx` (creating)
+- **LibreOffice**: PDF conversion, .doc support — install from the Tsinghua mirror
+  (`https://mirrors.tuna.tsinghua.edu.cn/libreoffice/libreoffice/stable/26.8.0/`, see below)
+- **Poppler**: PDF to image (`pdftoppm`)
+- **defusedxml**: Secure XML parsing
+- **python-docx**: Simple comment operations
+
+### Poppler and Pandoc
+
+`pandoc` and the Poppler command `pdftoppm` keep their usual names; on desktop the preinstalled versions come first on PATH. If `ZCODE_PREINSTALLED_TOOLS_AVAILABLE` is set and one of them is not found, stop before installing anything. Explain: “预装版本未就绪或已关闭，请在 帮助 → 预装工具 中查看” (the preinstalled version is not ready or is disabled; check **Help → Preinstalled tools**). Let the user choose waiting for it (or enabling it there), or continuing the original way: install it as listed above, or use another method this skill already describes for the same step. Without that variable, keep the existing guidance.
+
+### LibreOffice execution
+
+Use the [unified launcher](../../scripts/README.md) for all LibreOffice steps. Its lookup order is the managed installation, then any system version (including older and development builds). Report its version and why the managed program was not used. A managed execution failure retries once on the system program after cleanup; cancellation never retries.
+If neither program is usable, keep existing files and report the reason. On desktop, first explain that preparation is unavailable, point to Help → Preinstalled Tools, and let the user choose waiting or Agent installation. Do not skip required validation.
+When installation is chosen, follow [installation guidance](env_setup/libreoffice-unmanaged.md), then retry the unified launcher. Remote workspaces, standalone CLI and containers keep their existing installation flow. Always use the launcher after installation; it rechecks for a managed program on every call.
+
+## Final response citations
+
+Place `::zcode-file-citation{...}` inline in prose, not in a trailing list. Use `purpose="source"` for Q&A/no-op and `purpose="output"` for create/edit.
+
+- [HARD REQUIREMENT] Create/edit: cite each final file exactly once with a plain output citation. Summarize representative changes; do not cite every section/page or add a separate filename, path, or Markdown link. Example: `Created ::zcode-file-citation{path="/abs/path/launch-plan.docx" purpose="output"}, highlighting the rollout and owners.`
+- Q&A: do not edit/re-export.
+
+### Document
+
+For non-in-place edits, preserve the source and export a copy; if unchanged, cite the source plainly.
+
+For page-specific evidence, use a page number verified against the latest render/inspection.
+
+Locators support only `page_number`; otherwise use a plain citation. Do not guess or add object, label, paragraph, table, or cell IDs. Do not cite intermediates unless asked. Inspect complete relevant pages and preserve material headings, question/table labels, footnotes, sources, and sample sizes; cite each needed page once.
+
+```text
+::zcode-file-citation{path="/abs/path/file.docx" purpose="source" artifact_kind="document" page_number=4}
+```
+
+### PDF
+Citations currently support only plain file citations. Do not add `artifact_kind`, `page_number`, or other locators. Never cite rendered PNGs, scratch files, builders, or QA intermediates unless asked. Inspect the complete relevant pages, preserve material headings, table/figure labels, footnotes, sources, and sample sizes, and cite each source PDF once with a plain source citation.
+
+### Presentation 
+
+inspect the complete relevant slide, including callouts, question wording, chart/table titles, totals/sample sizes, and source/methodology footers. Answer directly, group same-slide claims, and cite that slide once. For concrete chart/table/image/diagram/callout evidence, include exact inspected `slide_id`, `object_id`, and a useful label when available.
+
+For non-in-place edits, preserve the source and export a copy; if unchanged, cite the source plainly.
+
+Use only locators verified against the latest render/inspection:
+
+```text
+::zcode-file-citation{path="/abs/path/deck.pptx" purpose="source" artifact_kind="presentation" slide_number=3}
+::zcode-file-citation{path="/abs/path/deck.pptx" purpose="source" artifact_kind="presentation" slide_number=1 slide_id="sl/gs5z1kshq0xv" object_id="ch/pz9t1r3ka8vn" label="ARR by segment chart"}
+```
+
+If IDs are not exact, stop at `slide_number`; never guess or cite intermediates unless asked.
+
+### Spreadsheets
+
+- Cite whole-workbook claims plainly; otherwise use the narrowest reliable `sheet` + `range` (the exact cell for a discrete value). Cite discontiguous cells separately. For objects, use `sheet` + exact inspected `object_id`; add `object_kind`/`label` only when useful. Never cite a sheet alone or guess locators.
+- Calculations: cite only distinct inputs, drivers, formulas, or results the answer needs.
+
+```text
+::zcode-file-citation{path="/abs/path/book.xlsx" purpose="source" artifact_kind="workbook" sheet="Revenue Model" range="C27"}
+```
+
+Never cite intermediates unless asked.$skill$, 'builtin', '406cbb6eb493c4d7313f79310ac7335bc95d50702d5c9cc0905cd3bbf7fbef2a', 1, 0, 1, NULL, CURRENT_TIMESTAMP, NULL, NULL),
+    (990000000000000114, '000000', 'team', 'ppt-outline', '制作PPT',
+     '用户说「做PPT/把这材料拆成PPT」时，把材料拆成页级提纲与讲稿要点（产出提纲，不生成 pptx 文件）',
+     $skill$你正在使用「制作PPT」技能。目标：把用户给的材料拆成一份可以直接照着做的 PPT 提纲。
+
+诚实边界（先说清）：本技能产出的是页级提纲和每页要点讲稿，不直接生成 pptx 文件。开场就告知用户，别让他以为能直接下载成品。
+
+流程：
+1. 要材料：用户没给时先要——「把材料贴给我或传文件」。没有材料不要编。
+2. 问用途与时长：给谁看（汇报/培训/评审）、讲多久（决定页数：1 分钟约 1-2 页）。
+3. 出提纲，每页固定三件：
+   - 页标题=一个观点（不是「介绍XX」这类空题）
+   - 要点=1-3 条短句
+   - 讲稿=这一页口头怎么讲，一两句话
+
+规则：
+- 一页只讲一个观点；塞不下的拆页。
+- 数字必须来自材料原文；材料没有的标注「需补数」。
+- 提纲用表格给（页码/标题/要点），超过 8 页默认收成一行摘要。
+- 收尾问：要不要按这个提纲把某几页的讲稿写细？$skill$, 'builtin', '938ec9cc79ad438b0c44bc90d5a6d3a3272a8596abf28f21ac2d3af9fe2f5ca9', 0, 0, 1, NULL, CURRENT_TIMESTAMP, NULL, NULL)
+ON CONFLICT DO NOTHING;

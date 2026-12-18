@@ -1,6 +1,7 @@
 package org.dromara.test.assistant;
 
 import com.smartdock.assistant.engine.core.AssistantSkillSource;
+import com.smartdock.assistant.engine.core.SkillAssets;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -33,10 +34,13 @@ class SkillModuleGateTest {
     /** 引导调用画像模块「问数据」工具的技能 */
     private static final Set<String> PROFILE_SKILLS = Set.of("data-analysis");
 
+    /** Q14 移植的 4 个文档技能（docx / pdf / pptx / xlsx）：属于核心能力，不挂业务模块 */
+    private static final Set<String> DOC_SKILLS = Set.of("docx", "pdf", "pptx", "xlsx");
+
     @Test
     void 任务技能带mission问数据技能带profile其余技能无模块标记() {
-        List<AssistantSkillSource.SkillView> all = AssistantSkillSource.all("000000");
-        assertEquals(10, all.size(), "内置技能共 10 条");
+        List<AssistantSkillSource.SkillView> all = AssistantSkillSource.allForCatalog("000000");
+        assertEquals(14, all.size(), "内置技能共 14 条（原 10 条 + Q14 文档技能 4 条）");
         for (AssistantSkillSource.SkillView v : all) {
             if (MISSION_SKILLS.contains(v.id())) {
                 assertEquals("mission", v.moduleKey(), "任务技能必须带 mission 模块标记: " + v.id());
@@ -49,46 +53,48 @@ class SkillModuleGateTest {
     }
 
     @Test
-    void 画像模块关时问数据分析技能不出现其余九个保持() {
-        List<AssistantSkillSource.SkillView> all = AssistantSkillSource.all("000000");
+    void 画像模块关时问数据分析技能不出现其余十三个保持() {
+        List<AssistantSkillSource.SkillView> all = AssistantSkillSource.allForCatalog("000000");
 
         List<AssistantSkillSource.SkillView> visible =
             AssistantSkillSource.filterByModule(all, Set.of("profile"));
 
-        assertEquals(9, visible.size(), "关画像 → 只剩 9 个技能（任务技能与核心技能不受影响）");
+        assertEquals(13, visible.size(), "关画像 → 只剩 13 个技能（任务技能与核心技能不受影响）");
         List<String> ids = visible.stream().map(AssistantSkillSource.SkillView::id).toList();
         for (String hidden : PROFILE_SKILLS) {
             assertFalse(ids.contains(hidden), "画像模块的技能不得出现: " + hidden);
         }
         assertTrue(ids.contains("data-reading"), "核心技能必须保留");
         assertTrue(ids.containsAll(MISSION_SKILLS), "任务技能不随画像开关变化");
+        assertTrue(ids.containsAll(DOC_SKILLS), "Q14 文档技能不随画像开关变化");
     }
 
     @Test
-    void 任务模块关时三个任务技能不出现其余七个保持() {
-        List<AssistantSkillSource.SkillView> all = AssistantSkillSource.all("000000");
+    void 任务模块关时三个任务技能不出现其余十一个保持() {
+        List<AssistantSkillSource.SkillView> all = AssistantSkillSource.allForCatalog("000000");
 
         List<AssistantSkillSource.SkillView> visible =
             AssistantSkillSource.filterByModule(all, Set.of("mission"));
 
-        assertEquals(7, visible.size(), "关任务 → 只剩 7 个核心技能");
+        assertEquals(11, visible.size(), "关任务 → 只剩 11 个核心技能（含 4 个文档技能）");
         List<String> ids = visible.stream().map(AssistantSkillSource.SkillView::id).toList();
         for (String hidden : MISSION_SKILLS) {
             assertFalse(ids.contains(hidden), "任务技能不得出现: " + hidden);
         }
         assertTrue(ids.contains("data-reading"), "核心技能必须保留");
         assertTrue(ids.contains("weekly-report"), "核心技能必须保留");
+        assertTrue(ids.containsAll(DOC_SKILLS), "Q14 文档技能不随任务开关变化");
     }
 
     @Test
     void 模块全开时清单与改动前一致() {
-        List<AssistantSkillSource.SkillView> all = AssistantSkillSource.all("000000");
+        List<AssistantSkillSource.SkillView> all = AssistantSkillSource.allForCatalog("000000");
 
         List<AssistantSkillSource.SkillView> visible =
             AssistantSkillSource.filterByModule(all, Set.of());
 
         assertEquals(all, visible, "没有关闭模块时清单原样返回（回归红线）");
-        assertEquals(10, visible.size());
+        assertEquals(14, visible.size());
     }
 
     @Test
@@ -109,25 +115,91 @@ class SkillModuleGateTest {
             "core/空 moduleKey 恒可见，关闭模块的技能被剔除");
     }
 
+    /**
+     * 平台转向 Q6-1（2026-12-15）：列表不再按模块隐藏——模块关着的技能也返回，标灰并给出人话原因。
+     * 钉住：默认五模块全关 → 核心 10/10 可用（原 6 + Q14 文档 4）、4 个依赖技能 4/4 标灰且原因非空；
+     * 开任务 + 画像 → 14/14 可用。
+     */
+    @Test
+    void 默认全关_十个核心可用四个依赖技能标灰且原因非空() {
+        List<SkillAssets.CatalogSkill> all = SkillAssets.catalogSkills("000000", ALL_CLOSED);
+
+        assertEquals(14, all.size(), "列表不再按模块隐藏：14 个技能都返回");
+        List<String> availableIds = all.stream()
+            .filter(SkillAssets.CatalogSkill::available)
+            .map(SkillAssets.CatalogSkill::id)
+            .toList();
+        assertEquals(10, availableIds.size(), "核心技能 10/10 可运行（含 Q14 文档技能 4 个）");
+        for (SkillAssets.CatalogSkill s : all) {
+            if (availableIds.contains(s.id())) {
+                assertEquals("", s.moduleKey(), "可用的是核心技能: " + s.id());
+                assertEquals("", s.disabledReason(), "可用技能不给原因: " + s.id());
+            } else {
+                assertFalse(s.disabledReason().isBlank(), "标灰技能必须写明原因: " + s.id());
+            }
+        }
+        for (String id : MISSION_SKILLS) {
+            SkillAssets.CatalogSkill s = find(all, id);
+            assertFalse(s.available(), "任务技能默认标灰: " + id);
+            assertEquals("需开启任务模块（含画像）", s.disabledReason(),
+                "任务与画像都关时要说明任务依赖画像: " + id);
+        }
+        SkillAssets.CatalogSkill data = find(all, "data-analysis");
+        assertFalse(data.available(), "画像技能默认标灰");
+        assertEquals("需开启画像模块", data.disabledReason(),
+            "分析数据只依赖画像（问数据工具属 profile），不带任务依赖");
+    }
+
+    @Test
+    void 开任务与画像后_十四个技能全部可用() {
+        List<SkillAssets.CatalogSkill> all = SkillAssets.catalogSkills("000000", PROFILE_MISSION_OPEN);
+
+        assertEquals(14, all.size());
+        assertTrue(all.stream().allMatch(SkillAssets.CatalogSkill::available),
+            "开启任务 + 画像后 14/14 可运行");
+        assertTrue(all.stream().allMatch(s -> s.disabledReason().isEmpty()),
+            "可用技能 disabledReason 为空串");
+    }
+
+    @Test
+    void 管理台全量技能包含依赖模块未开的条目() {
+        assertEquals(14, SkillAssets.skillsForCatalog("000000").size(),
+            "管理台技能库必须拿到全部 14 个（含 4 个依赖模块未开的 + Q14 文档技能 4 个），才能按可用性标灰而不是直接消失");
+    }
+
+    private static SkillAssets.CatalogSkill find(List<SkillAssets.CatalogSkill> all, String id) {
+        return all.stream().filter(s -> s.id().equals(id)).findFirst()
+            .orElseThrow(() -> new AssertionError("技能不在目录里: " + id));
+    }
+
+    private static final Set<String> ALL_CLOSED = Set.of(
+        "profile", "billing", "risk", "mission", "file_security");
+
+    /** 只开任务 + 画像（其余三个业务模块仍关） */
+    private static final Set<String> PROFILE_MISSION_OPEN = Set.of(
+        "billing", "risk", "file_security");
+
     @Test
     void 任务技能资产文件确实写了moduleKey前缀() throws Exception {
         for (String id : MISSION_SKILLS) {
             try (InputStream in = getClass().getResourceAsStream("/skills/" + id + "/SKILL.md")) {
                 assertNotNull(in, "SKILL.md 必须存在: " + id);
-                String md = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                String md = new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
                 assertTrue(md.contains("\nmoduleKey: mission\n"), "frontmatter 必须写 moduleKey: mission: " + id);
             }
         }
         try (InputStream in = getClass().getResourceAsStream("/skills/data-analysis/SKILL.md")) {
             assertNotNull(in);
-            String md = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            String md = new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
             assertTrue(md.contains("\nmoduleKey: profile\n"), "分析数据技能 frontmatter 必须写 moduleKey: profile");
         }
-        // 没挂模块的核心技能：frontmatter 不得出现模块标记
-        for (String id : List.of("data-reading", "draft-notice", "weekly-report")) {
+        // 没挂模块的核心技能（含 Q14 文档技能）：frontmatter 不得出现模块标记
+        java.util.List<String> coreIds = new java.util.ArrayList<>(List.of("data-reading", "draft-notice", "weekly-report"));
+        coreIds.addAll(DOC_SKILLS);
+        for (String id : coreIds) {
             try (InputStream in = getClass().getResourceAsStream("/skills/" + id + "/SKILL.md")) {
                 assertNotNull(in, "SKILL.md 必须存在: " + id);
-                String md = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                String md = new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
                 assertFalse(md.contains("moduleKey:"), "核心技能不写模块标记: " + id);
             }
         }

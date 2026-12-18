@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,6 +43,18 @@ class AutomationModuleGuardTest {
         assertEquals("mission", AutomationModuleGuard.merge(null, Set.of("mission")));
         assertNull(AutomationModuleGuard.merge(null, Set.of()));
         assertNull(AutomationModuleGuard.merge("bogus", Set.of()), "未知值不扩散");
+    }
+
+    @Test
+    void 列表展示用关闭模块集合_读失败按全部可用() {
+        when(gate.statusByModule("t1")).thenReturn(Map.of(
+            "profile", true, "billing", false, "risk", false, "mission", true, "file_security", false));
+        assertEquals(Set.of("billing", "risk", "file_security"), guard.closedModules("t1"),
+            "只返回关着的业务模块，开着的和 core 不算");
+
+        when(gate.statusByModule("t2")).thenThrow(new IllegalStateException("db down"));
+        assertEquals(Set.of(), guard.closedModules("t2"),
+            "读失败按全部可用（展示口径 fail-open，不把模板全标灰）");
     }
 
     @Test

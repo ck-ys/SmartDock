@@ -28,16 +28,16 @@ export const MODE_CARDS: Record<DeployMode, ModeCard> = {
     title: '就我一个人用',
     human: 'Solo · 1 个租户 / 1 个人。管理组只留模型与钥匙、用量、系统设置；不显示成员、角色、租户。',
     init: '首启已建：owner + 默认租户 + 助手配置 + 钱包 + 5 行模块状态 + 文件审查默认行。',
-    upgradeNote: '升级到 Shared 会补：member 角色 + 成员页；不建演示成员。',
+    upgradeNote: '升级到 Shared 会补：member 角色 + 「企业后台 → 用户管理」中的成员维护能力；不建演示成员。',
     downgradeNote: '降级后只影响入口，不删数据；成员 / 租户入口会消失。'
   },
   shared: {
     mode: 'shared',
     shortLabel: 'Shared',
     title: '一个团队一起用',
-    human: 'Shared · 1 个租户 / 多人。加成员后启用「成员与租户」页；owner 管配置，member 只管用。',
-    init: '当前：member 角色 + 智能体「成员与租户」页；不建演示成员。',
-    upgradeNote: '升级会补：member 角色 + 成员页；不建演示成员。',
+    human: 'Shared · 1 个租户 / 多人。在「企业后台 → 用户管理」邀请或新增成员；owner 管配置，member 只管用。',
+    init: '当前：member 角色；成员在「企业后台 → 用户管理」维护；不建演示成员。',
+    upgradeNote: '升级会补：member 角色 + 「企业后台 → 用户管理」邀请入口；不建演示成员。',
     downgradeNote: '降级后只影响入口，不删成员数据；租户 / 套餐页会消失。'
   },
   org: {

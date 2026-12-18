@@ -26,4 +26,16 @@ public interface AssistantSkillMapper extends BaseMapper<AssistantSkill> {
     @Select("SELECT * FROM assistant_skill WHERE tenant_id IN ('000000', #{tenantId})"
         + " ORDER BY skill_id, tenant_id")
     List<AssistantSkill> selectAllForTenant(@Param("tenantId") String tenantId);
+
+    /** Q16：本租户在线行（不含全局基线），用于安装态/卸载校验与跨租户隔离 */
+    @Select("SELECT * FROM assistant_skill WHERE tenant_id = #{tenantId} ORDER BY skill_id")
+    List<AssistantSkill> selectLocalByTenant(@Param("tenantId") String tenantId);
+
+    @Select("SELECT * FROM assistant_skill WHERE tenant_id = #{tenantId} AND skill_id = #{skillId} LIMIT 1")
+    AssistantSkill selectLocalOne(@Param("tenantId") String tenantId, @Param("skillId") String skillId);
+
+    /** Q16：仅删除本租户行（guez（卸载/回滚）；全局 000000 基线行不动 */
+    @org.apache.ibatis.annotations.Delete("DELETE FROM assistant_skill WHERE tenant_id = #{tenantId}"
+        + " AND skill_id = #{skillId}")
+    int deleteLocal(@Param("tenantId") String tenantId, @Param("skillId") String skillId);
 }

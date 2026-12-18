@@ -4,7 +4,9 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
+import com.smartdock.assistant.engine.core.DocumentSkillCatalog;
 import com.smartdock.assistant.engine.core.SkillAssets;
+import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import org.dromara.common.core.domain.R;
@@ -48,7 +50,7 @@ public class AssistantSkillViewerController extends BaseController {
         ToolIdentity identity = ToolIdentity.from(LoginHelper.getLoginUser());
         int level = identity.getRoleLevel();
         Map<String, String> gate = configService.effective(identity.getTenantId()).toolGate();
-        for (SkillAssets.LoadedSkill s : SkillAssets.skills()) {
+        for (SkillAssets.CatalogSkill s : SkillAssets.catalogSkills()) {
             if (!s.id().equals(skillId)) {
                 continue;
             }
@@ -62,6 +64,26 @@ public class AssistantSkillViewerController extends BaseController {
             out.put("desc", s.description());
             out.put("minRole", s.minRole() == 0 ? "member" : s.minRole() == 2 ? "admin" : "publisher");
             out.put("body", s.body());
+            // 平台转向 Q6-1（2026-12-15）：标灰技能的详情同样可读，带可用性与原因
+            // Q8（2026-12-17）：文档技能按运行环境与逐类冒烟结果标灰/启用
+            boolean docSkill = DocumentSkillCatalog.isDocSkill(s.id());
+            DocumentSkillCatalog.Availability docAvail = docSkill
+                ? DocumentSkillCatalog.availability(s.id(),
+                    AssistantRuntimeGate.ready())
+                : null;
+            boolean available = s.available() && (docAvail == null || docAvail.available());
+            String disabledReason = available ? ""
+                : (s.disabledReason() != null && !s.disabledReason().isBlank()
+                    ? s.disabledReason()
+                    : (docAvail == null ? "" : docAvail.disabledReason()));
+            out.put("moduleKey", s.moduleKey());
+            out.put("available", available);
+            out.put("disabledReason", disabledReason);
+            if (docSkill) {
+                out.put("docSkill", true);
+                out.put("requiresRuntime", docAvail.requiresRuntime());
+                out.put("smokeStatus", docAvail.smokeStatus());
+            }
             return R.ok(out);
         }
         return R.fail("没有这个技能，或当前角色用不了");

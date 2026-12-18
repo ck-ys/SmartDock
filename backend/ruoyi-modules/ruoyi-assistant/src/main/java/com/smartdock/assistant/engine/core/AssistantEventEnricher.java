@@ -6,12 +6,16 @@ import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.assistant.engine.persist.AssistantRunRecorder;
 import com.smartdock.assistant.service.AssistantActionService;
 import com.smartdock.assistant.service.AssistantCostLedger;
+import com.smartdock.assistant.support.PlatformAdminResolver;
 import io.agentscope.core.agui.adapter.strategy.AguiEventEnricher;
 import io.agentscope.core.agui.event.AguiEvent;
 import io.agentscope.core.agui.event.AguiEventType;
 import io.agentscope.core.event.AgentEvent;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.dromara.common.tenant.helper.TenantHelper;
+import org.dromara.system.domain.vo.SysUserVo;
+import org.dromara.system.service.ISysUserService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -37,7 +41,6 @@ import java.util.Set;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class AssistantEventEnricher implements AguiEventEnricher {
 
     /** 闸关时要丢弃的内容帧类型（结构标记不在内，前端要靠它们显示"思考中"） */
@@ -71,6 +74,56 @@ public class AssistantEventEnricher implements AguiEventEnricher {
     /** ckys3 解锁板题8/题9（2026-11-12）：回合记忆账本——注入条数/字数与同主题覆盖，
      *  RUN_FINISHED 前转 memory_turn CUSTOM 帧（前端回答下方一行小字/一张小卡） */
     private final AssistantMemoryTurnLedger memoryTurnLedger;
+    /** Q22-1⑤：拒绝留痕的操作人上下文——框架流线程没有登录态，按 run.userId 回查用户归属与显示名 */
+    private final ISysUserService rejectUserLookup;
+    /** Q22-1⑤：拒绝留痕的平台管理员判据（与租户上下文同一入口）；纯单测直构可空 */
+    private final PlatformAdminResolver rejectPlatformAdmin;
+
+    @Autowired
+    public AssistantEventEnricher(AssistantReasoningGate gate,
+                                  AssistantRunRecorder recorder,
+                                  AssistantCostLedger costLedger,
+                                  AssistantPlanSignal planSignal,
+                                  AssistantTodoSignal todoSignal,
+                                  AssistantActionService actionService,
+                                  AssistantElicitationBridge elicitationBridge,
+                                  AssistantAskUserBridge askUserBridge,
+                                  AssistantRunStreamHub runStreamHub,
+                                  AssistantModelDegradeSignal modelDegradeSignal,
+                                  AssistantMemoryTurnLedger memoryTurnLedger,
+                                  ISysUserService rejectUserLookup,
+                                  PlatformAdminResolver rejectPlatformAdmin) {
+        this.gate = gate;
+        this.recorder = recorder;
+        this.costLedger = costLedger;
+        this.planSignal = planSignal;
+        this.todoSignal = todoSignal;
+        this.actionService = actionService;
+        this.elicitationBridge = elicitationBridge;
+        this.askUserBridge = askUserBridge;
+        this.runStreamHub = runStreamHub;
+        this.modelDegradeSignal = modelDegradeSignal;
+        this.memoryTurnLedger = memoryTurnLedger;
+        this.rejectUserLookup = rejectUserLookup;
+        this.rejectPlatformAdmin = rejectPlatformAdmin;
+    }
+
+    /** 既有 11 参直构（纯过滤/账本单测）：不带操作人上下文，拒绝留痕沿用旧口径 */
+    public AssistantEventEnricher(AssistantReasoningGate gate,
+                                  AssistantRunRecorder recorder,
+                                  AssistantCostLedger costLedger,
+                                  AssistantPlanSignal planSignal,
+                                  AssistantTodoSignal todoSignal,
+                                  AssistantActionService actionService,
+                                  AssistantElicitationBridge elicitationBridge,
+                                  AssistantAskUserBridge askUserBridge,
+                                  AssistantRunStreamHub runStreamHub,
+                                  AssistantModelDegradeSignal modelDegradeSignal,
+                                  AssistantMemoryTurnLedger memoryTurnLedger) {
+        this(gate, recorder, costLedger, planSignal, todoSignal, actionService,
+            elicitationBridge, askUserBridge, runStreamHub, modelDegradeSignal, memoryTurnLedger,
+            null, null);
+    }
 
     @Override
     public List<AguiEvent> enrich(AgentEvent rawEvent, List<AguiEvent> events,
@@ -100,13 +153,16 @@ public class AssistantEventEnricher implements AguiEventEnricher {
                 // （超管切租户复用前端持久化 threadId）时会错挂租户，且无 thread 单列索引
                 AssistantRun run = actionService.findRun(context.getRunId());
                 if (run != null) {
+                    // Q22-1⑤：平台管理员跨租户写操作（含被拒的）要留真实操作人/登录租户/目标租户/
+                    // 平台管理员标记；流线程拿不到登录态，按 run.userId 回查（见 rejectTrace）。
+                    AssistantActionService.Trace trace = rejectTrace(run);
                     for (io.agentscope.core.event.ConfirmResult cr : ucr.getConfirmResults()) {
                         if (cr.isConfirmed() || cr.getToolCall() == null) {
                             continue;
                         }
                         actionService.recordRejected(run.getTenantId(), run.getUserId(),
                             run.getRunId(), run.getThreadId(),
-                            cr.getToolCall().getName(), cr.getToolCall().getId(), cr.getReason());
+                            cr.getToolCall().getName(), cr.getToolCall().getId(), cr.getReason(), trace);
                     }
                 }
             } catch (Exception e) {
@@ -212,7 +268,7 @@ public class AssistantEventEnricher implements AguiEventEnricher {
         // ——19 位雪花 ID 在前端 JSON.parse 超 Number.MAX_SAFE_INTEGER 被取整（E2E 实证
         // topic_id …326→…300），确认卡删人回传 editedArgs 会催错科目。服务端 JVM Long 精确，
         // 这里逐值 String.valueOf 落镜像；Interrupt/RunFinished 是 record 不可变 → 整体重建
-        out = enrichInterruptMetadata(out);
+        out = enrichInterruptMetadata(out, context == null ? null : context.getThreadId());
         // 批E E4：RUN_FINISHED 到达时，把本回合累计成本作为 cost_meta 帧插在最前
         // （前端气泡角标「本次 ¥x.xxxx · N tokens」，后端元值——前端禁自算价格）
         if (costLedger != null && context != null && context.getRunId() != null
@@ -340,12 +396,46 @@ public class AssistantEventEnricher implements AguiEventEnricher {
     }
 
     /**
+     * Q22-1⑤：拒绝留痕的跨租户上下文快照（真实操作人 / 登录租户 / 目标租户 / 平台管理员标记）。
+     *
+     * <p>框架流线程没有登录态（见 {@link AssistantActionService#recordRejected} 的归属口径），
+     * 用 run 登记行的 userId 回查用户：登录租户/显示名来自 sys_user，平台管理员判据走模块统一
+     * 入口。查询包在 {@link TenantHelper#ignore} 里——跨租户写操作的目标租户（run.tenantId）
+     * 与操作人登录租户不是同一个，不跳过租户过滤会按目标租户查空。任何查询失败返回 null，
+     * 让 recordRejected 按旧口径照常落行，不能因为补字段把拒绝留痕整条丢掉。</p>
+     */
+    private AssistantActionService.Trace rejectTrace(AssistantRun run) {
+        if (run == null || run.getUserId() == null || rejectUserLookup == null) {
+            return null;
+        }
+        try {
+            SysUserVo operator = TenantHelper.ignore(() -> rejectUserLookup.selectUserById(run.getUserId()));
+            if (operator == null) {
+                return null;
+            }
+            String operatorName = operator.getNickName();
+            if (operatorName == null || operatorName.isBlank()) {
+                operatorName = operator.getUserName();
+            }
+            boolean platformAdmin = rejectPlatformAdmin != null
+                && rejectPlatformAdmin.isPlatformAdmin(run.getUserId());
+            return AssistantActionService.Trace.of(
+                operator.getTenantId(), run.getTenantId(), operatorName, platformAdmin);
+        } catch (Exception e) {
+            log.warn("[AssistantHitlAudit] 拒绝留痕操作人上下文查询失败，按旧口径落行：{}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * CF-1：RUN_FINISHED(interrupt outcome) 里每个 Interrupt 的 metadata 补 dcsToolInput。
      * 注意 Interrupt 是 outcome 载荷内的嵌套 record（不实现 AguiEvent，不单独出现在事件
      * 列表）——须重建 Interrupt 与 RunFinished。toolInput 两形态归一：Map（框架直放）与
      * JSON 字符串（resolveToolCallArgsJson）。失败自吞（镜像缺失时前端按不安全 id 降级）。
      */
-    private List<AguiEvent> enrichInterruptMetadata(List<AguiEvent> events) {
+    private List<AguiEvent> enrichInterruptMetadata(List<AguiEvent> events, String threadId) {
+        String effectiveAutoLevel = threadId == null || threadId.isBlank()
+            ? null : AssistantAutonomyHolder.level(threadId);
         for (int i = 0; i < events.size(); i++) {
             AguiEvent e = events.get(i);
             if (!(e instanceof AguiEvent.RunFinished fin)
@@ -356,14 +446,21 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             for (int j = 0; j < oc.interrupts().size(); j++) {
                 AguiEvent.Interrupt intr = oc.interrupts().get(j);
                 java.util.Map<String, Object> flat = flattenToolInput(intr.metadata());
-                if (flat == null) {
+                if (flat == null && effectiveAutoLevel == null) {
                     continue;
                 }
                 if (patched == null) {
                     patched = new java.util.ArrayList<>(oc.interrupts());
                 }
-                java.util.Map<String, Object> newMd = new java.util.LinkedHashMap<>(intr.metadata());
-                newMd.put("dcsToolInput", flat);
+                java.util.Map<String, Object> newMd = intr.metadata() == null
+                    ? new LinkedHashMap<>() : new LinkedHashMap<>(intr.metadata());
+                if (flat != null) {
+                    newMd.put("dcsToolInput", flat);
+                }
+                if (effectiveAutoLevel != null) {
+                    // 后端实际生效档位：前端自动确认必须以它为准（缓存回执失效/租户不符时后端已降级 ask）
+                    newMd.put("effectiveAutoLevel", effectiveAutoLevel);
+                }
                 patched.set(j, new AguiEvent.Interrupt(intr.id(), intr.reason(), intr.message(),
                     intr.toolCallId(), intr.responseSchema(), intr.expiresAt(), newMd));
             }
@@ -371,7 +468,7 @@ public class AssistantEventEnricher implements AguiEventEnricher {
                 java.util.List<AguiEvent> out = new java.util.ArrayList<>(events);
                 out.set(i, new AguiEvent.RunFinished(fin.threadId(), fin.runId(), fin.result(),
                     new AguiEvent.RunFinishedInterruptOutcome(patched), fin.timestamp(), fin.rawEvent()));
-                log.debug("[smartdock-assistant] interrupt 入参字符串镜像已注入(dcsToolInput)");
+                log.debug("[smartdock-assistant] interrupt 入参镜像/生效档位已注入(dcsToolInput/effectiveAutoLevel)");
                 return out;
             }
         }

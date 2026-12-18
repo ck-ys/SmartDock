@@ -43,4 +43,16 @@ describe('首启向导文案', () => {
     expect(SETUP_COPY.steps.every((s) => s.trim().length > 0)).toBe(true);
     expect(SETUP_COPY.stepsHint.trim().length).toBeGreaterThan(0);
   });
+
+  it('Shared 向导文案指向「企业后台 → 用户管理」，不再出现不存在的「成员与租户」页/成员页', () => {
+    const allCopy = [
+      SETUP_COPY.lede,
+      SETUP_COPY.footerNote,
+      ...SETUP_MODES.flatMap((card) => [card.title, card.tag, card.desc, card.init])
+    ].join('\n');
+    expect(allCopy).not.toContain('成员与租户');
+    expect(allCopy).not.toContain('成员页');
+    expect(allCopy).toContain('企业后台');
+    expect(allCopy).toContain('用户管理');
+  });
 });

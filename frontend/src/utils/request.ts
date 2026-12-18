@@ -12,7 +12,15 @@ import { encryptBase64, encryptWithAes, generateAesKey, decryptWithAes, decryptB
 import { encrypt, decrypt } from '@/utils/jsencrypt';
 import router from '@/router';
 import { BusinessError, CAPTCHA_CHALLENGE_REQUIRED_CODE } from '@/utils/businessError';
+import { isBusinessErrorBody, parseJsonBodyText } from './downloadGuard';
+import { isSilentCode } from './requestSilent';
 import { emitModuleDisabled } from '@/components/ModuleDisabledState/moduleDisabledBus';
+import {
+  buildScopeHeaders,
+  getActiveScope,
+  readSelectedTenantMirror,
+  resolveActiveTenantForRequest
+} from '@/utils/scopeContext';
 
 const encryptHeader = 'encrypt-key';
 let downloadLoadingInstance: LoadingInstance;
@@ -42,6 +50,25 @@ service.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     // 对应国际化资源文件后缀
     config.headers['Content-Language'] = getLanguage();
+
+    // 设置作用域上下文（Q2/Q3/Q7）：所有请求统一带当前作用域与当前租户；
+    // 平台管理员切到选中租户时镜像值优先（readSelectedTenantMirror 与 tenantMirror 同 key，避免循环依赖）。
+    try {
+      const userStore = useUserStore();
+      const uid = String(userStore.userId ?? '');
+      const activeTenant = resolveActiveTenantForRequest({
+        defaultTenantId: userStore.tenantId,
+        mirrorTenantId: readSelectedTenantMirror(uid)
+      });
+      const scopeHeaders = buildScopeHeaders(getActiveScope(), activeTenant);
+      config.headers['X-Active-Scope'] = scopeHeaders['X-Active-Scope'];
+      config.headers['X-Active-Tenant'] = scopeHeaders['X-Active-Tenant'];
+    } catch {
+      // 极少数测试/初始化早期没有活跃 pinia：仍带作用域头，租户留空，不阻断请求
+      const scopeHeaders = buildScopeHeaders(getActiveScope(), '');
+      config.headers['X-Active-Scope'] = scopeHeaders['X-Active-Scope'];
+      config.headers['X-Active-Tenant'] = scopeHeaders['X-Active-Tenant'];
+    }
 
     const isToken = config.headers?.isToken === false;
     // 是否需要防止数据重复提交
@@ -125,8 +152,9 @@ service.interceptors.response.use(
     // 未设置状态码则默认成功状态
     const code = res.data.code || HttpStatus.SUCCESS;
     // 业务批3-②(#13)：静默通道——请求 config 带 custom:{silent:true} 时（如余额轮询），
-    // 所有弹错/重登框短路，错误只走 reject 交给调用方自行处置（轮询方负责停表防风暴）
-    const silent = (res.config as any)?.custom?.silent === true;
+    // 所有弹错/重登框短路，错误只走 reject 交给调用方自行处置（轮询方负责停表防风暴）；
+    // custom:{silentCodes:[403]} 只静默指定业务码，其余码照常提示（图标接线板 P1 回修）
+    const silentCode = (c: number) => isSilentCode((res.config as any)?.custom, c);
     // 获取错误信息
     // F3(2026-09-16): 后端原话优先——此前字典文案(如 403"当前操作没有权限")盖掉后端
     // 定制原因(如"您不是该链路的上级,无权催办"), 用户不知道被拦的真实原因;
@@ -140,12 +168,16 @@ service.interceptors.response.use(
       const ctype = String(res.headers?.['content-type'] ?? '');
       if (ctype.includes('application/json') && res.data instanceof Blob) {
         try {
-          const rsp = JSON.parse(await res.data.text());
-          const errMsg = rsp?.msg || errorCode[rsp?.code] || errorCode['default'];
-          if (!silent) {
-            ElMessage.error(errMsg);
+          const rsp = parseJsonBodyText(await res.data.text());
+          // 仅业务错误形状（带 code 且 code != 200）走统一错误道；
+          // 成功 JSON 导出（顶层无 code/msg，如导出我的数据 / 成员离场导出）原样返回 blob
+          if (isBusinessErrorBody(rsp)) {
+            const errMsg = rsp.msg || errorCode[rsp.code] || errorCode['default'];
+            if (!silentCode(Number(rsp.code) || 500)) {
+              ElMessage.error(errMsg);
+            }
+            return Promise.reject(new BusinessError(Number(rsp.code) || 500, errMsg, rsp.data));
           }
-          return Promise.reject(new BusinessError(rsp?.code || 500, errMsg, rsp?.data));
         } catch {
           /* 非 JSON 文本（怪异响应体）按正常 blob 返回，交给调用方 */
         }
@@ -154,7 +186,7 @@ service.interceptors.response.use(
     }
     if (code === 401) {
       // 静默请求（轮询）不弹重登框——调用方 catch 到 401 自行停表
-      if (silent) {
+      if (silentCode(401)) {
         return Promise.reject(new BusinessError(401, msg, res.data.data));
       }
       // prettier-ignore
@@ -187,12 +219,12 @@ service.interceptors.response.use(
       }
       return Promise.reject('无效的会话，或者会话已过期，请重新登录。');
     } else if (code === HttpStatus.SERVER_ERROR) {
-      if (!silent) {
+      if (!silentCode(code)) {
         ElMessage({ message: msg, type: 'error' });
       }
       return Promise.reject(new BusinessError(code, msg, res.data.data));
     } else if (code === HttpStatus.WARN) {
-      if (!silent) {
+      if (!silentCode(code)) {
         ElMessage({ message: msg, type: 'warning' });
       }
       return Promise.reject(new BusinessError(code, msg, res.data.data));
@@ -215,7 +247,7 @@ service.interceptors.response.use(
         useUserStore().pwdChangeRequired = true;
         return Promise.reject(new BusinessError(code, msg, bizData));
       }
-      if (code !== CAPTCHA_CHALLENGE_REQUIRED_CODE && !silent) {
+      if (code !== CAPTCHA_CHALLENGE_REQUIRED_CODE && !silentCode(code)) {
         ElNotification.error({ title: msg });
       }
       return Promise.reject(new BusinessError(code, msg, res.data.data));
@@ -235,8 +267,8 @@ service.interceptors.response.use(
     } else if (message.includes('Request failed with status code')) {
       message = '系统接口' + message.substr(message.length - 3) + '异常';
     }
-    // 静默请求（轮询）不弹错——调用方自行处置
-    if ((error.config as any)?.custom?.silent !== true) {
+    // 静默请求（轮询）不弹错——调用方自行处置；silentCodes 同时匹配 HTTP 状态码（如 403）
+    if (!isSilentCode((error.config as any)?.custom, Number(error.response?.status ?? 0))) {
       ElMessage({ message: message, type: 'error', duration: 5 * 1000 });
     }
     return Promise.reject(error);
@@ -256,15 +288,26 @@ export function download(url: string, params: any, fileName: string) {
       responseType: 'blob'
     }).then(async (resp: any) => {
       const isLogin = blobValidate(resp);
-      if (isLogin) {
+      const isJsonBlob = String(resp?.type ?? '')
+        .toLowerCase()
+        .includes('application/json');
+      if (isLogin && !isJsonBlob) {
         const blob = new Blob([resp]);
         FileSaver.saveAs(blob, fileName);
       } else {
         const blob = new Blob([resp]);
         const resText = await blob.text();
-        const rspObj = JSON.parse(resText);
-        const errMsg = errorCode[rspObj.code] || rspObj.msg || errorCode['default'];
-        ElMessage.error(errMsg);
+        const rspObj = parseJsonBodyText(resText);
+        if (rspObj === undefined) {
+          // 非 JSON 文本：沿用原有兜底提示
+          ElMessage.error('下载文件出现错误，请联系管理员！');
+        } else if (isBusinessErrorBody(rspObj)) {
+          const errMsg = errorCode[rspObj.code] || rspObj.msg || errorCode['default'];
+          ElMessage.error(errMsg);
+        } else {
+          // 成功导出的 JSON 文件（无 code/msg 或 code=200）：按文件正常保存
+          FileSaver.saveAs(new Blob([resText], { type: resp.type || 'application/json' }), fileName);
+        }
       }
       downloadLoadingInstance.close();
     }).catch((r: any) => {

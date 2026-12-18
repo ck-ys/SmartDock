@@ -7,12 +7,15 @@ import { to } from 'await-to-js';
 import { View, Hide } from '@element-plus/icons-vue';
 import AgreementCheckbox from '@/components/AgreementCheckbox/index.vue';
 import LoginScene from './login/components/LoginScene.vue';
+import { evaluateInviteInfo, normalizeInviteCode, type RegisterInviteView } from './registerInvite';
 
 /**
  * 注册页重写（批3 2026-09-26 拍板 6A/7A）：本系统仅支持邀请注册——
  * 注册页只认 ?invite={code} 的有效邀请链接（锁定单位+默认角色），
  * 无码/无效码显示引导文案并禁用表单；桌面布局与登录页同构（左场景+右面板），
  * 移动端(≤1000px)注册表单更长，有意不引入登录页的 hero 带（场景仍整块隐藏）。
+ * 业务走向板 Q5-1：接新匿名 /auth/invite/info（valid + tenantName/roleName/expireAt），
+ * 有效邀请码在系统关闭自助注册时仍可注册（后端判定）；无邀请码不开放自助注册。
  */
 
 const { t, locale } = useI18n();
@@ -47,7 +50,7 @@ const registerForm = ref<RegisterForm>({
 const passwordVisible = ref(false);
 
 /** 邀请链接信息：null=无码或无效（不放表单，显示引导文案） */
-const inviteInfo = ref<{ companyName: string; roleName: string; tenantId: string } | null>(null);
+const inviteInfo = ref<RegisterInviteView | null>(null);
 const inviteState = ref<'loading' | 'ready'>('loading');
 
 const codeUrl = ref('');
@@ -104,16 +107,18 @@ const getCode = async () => {
 };
 
 const initInvite = async () => {
-  const code = String(route.query.invite || '').trim();
+  const code = normalizeInviteCode(route.query.invite);
   getCode();
+  inviteState.value = 'loading';
+  inviteInfo.value = null;
   if (!code) {
     inviteState.value = 'ready';
     return;
   }
   registerForm.value.inviteCode = code;
   const [err, res] = await to(getInviteInfo(code));
-  // 无效/作废/过期码后端统一报"邀请链接无效或已失效"——这里降级为引导文案，不弹全局错误
-  inviteInfo.value = err ? null : { companyName: res.data.companyName, roleName: res.data.roleName, tenantId: res.data.tenantId };
+  // 无效/过期/已撤销由新接口返回 valid=false——这里降级为页面引导文案，不放死表单
+  inviteInfo.value = err ? null : evaluateInviteInfo(code, res?.data);
   inviteState.value = 'ready';
 };
 
@@ -180,17 +185,19 @@ onMounted(() => {
             <el-icon class="is-loading" :size="26"><i-ep-loading /></el-icon>
           </div>
 
-          <!-- 无码/无效码：引导文案，不放表单（后端只认有效邀请码，开关保持 false） -->
+          <!-- 无码/无效码：明确引导文案，不放表单（有效邀请码在关闭自助注册时仍可注册；无码不开放自助注册） -->
           <div v-else-if="!inviteInfo" class="register-invite-empty">
-            <p class="register-invite-empty__title">{{ t('register.inviteOnlyTip') }}</p>
+            <p class="register-invite-empty__title">{{ t('register.inviteInvalidTip') }}</p>
+            <p class="register-invite-empty__hint">{{ t('register.inviteOnlyTip') }}</p>
             <router-link class="link-type" to="/login">{{ t('register.switchLoginPage') }}</router-link>
           </div>
 
-          <!-- 有效邀请：横幅锁定单位与角色 + 注册表单 -->
+          <!-- 有效邀请：横幅锁定单位、角色与有效期 + 注册表单 -->
           <template v-else>
             <div class="register-invite-banner">
-              <div class="register-invite-banner__main">{{ t('register.joining') }}「{{ inviteInfo.companyName }}」</div>
+              <div class="register-invite-banner__main">{{ t('register.joining') }}「{{ inviteInfo.tenantName }}」</div>
               <div class="register-invite-banner__sub">{{ t('register.inviteRole') }}：{{ inviteInfo.roleName }}</div>
+              <div class="register-invite-banner__sub">{{ t('register.inviteExpire') }}：{{ inviteInfo.expireAt || '—' }}</div>
             </div>
             <el-form
               ref="registerRef"
@@ -460,6 +467,13 @@ onMounted(() => {
     color: #344164;
     font-size: 14px;
     line-height: 1.9;
+  }
+
+  .register-invite-empty__hint {
+    margin: 0;
+    color: var(--el-text-color-regular);
+    font-size: 13px;
+    line-height: 1.8;
   }
 
   .link-type {

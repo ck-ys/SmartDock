@@ -49,6 +49,7 @@
         <strong class="lc-v">{{ money(myCash) }}</strong>
         <span class="lc-note">钱包余额：充值进来才能用；只有开启余额兜底后，套餐额度用完才会动它。</span>
         <el-button
+          v-if="showCommercial"
           v-hasPermi="['smartdock:wallet:recharge']"
           link
           type="primary"
@@ -56,6 +57,7 @@
           @click="myWalletRow && openRecharge(myWalletRow)"
           >充值</el-button
         >
+        <el-button v-else-if="permOrders" link type="primary" @click="goOrders">申请充值</el-button>
       </div>
       <div class="layer-card">
         <span class="lc-k">套餐剩余</span>
@@ -73,7 +75,7 @@
           <strong class="lc-v">未订阅</strong>
           <span class="lc-note">当前按钱包余额计费；订阅套餐后，对话先扣套餐积分，用完再按下面的开关决定是否扣余额。</span>
         </template>
-        <el-button link type="primary" @click="goCredit">买套餐 / 看套餐</el-button>
+        <el-button v-if="showCommercial" link type="primary" @click="goCredit">买套餐 / 看套餐</el-button>
       </div>
       <div v-if="permFallback" class="layer-card">
         <span class="lc-k">余额兜底</span>
@@ -116,7 +118,8 @@
         <p class="wallet-card__hint">{{ isLowBalance(row) ? LOW_BALANCE.hint : walletStatusText(row.status).hint }}</p>
 
         <footer class="wallet-card__actions">
-          <el-button v-hasPermi="['smartdock:wallet:recharge']" link type="primary" @click="openRecharge(row)">充值</el-button>
+          <el-button v-if="showCommercial" v-hasPermi="['smartdock:wallet:recharge']" link type="primary" @click="openRecharge(row)">充值</el-button>
+          <el-button v-else-if="permOrders" link type="primary" @click="goOrders">申请充值</el-button>
           <el-button v-hasPermi="['smartdock:wallet:status']" link class="ui-row-action" @click="openThreshold(row)">调提醒线</el-button>
           <el-button link class="ui-row-action" @click="goLedger(row)">看流水</el-button>
           <el-dropdown v-if="canManage" trigger="click" @command="(cmd: string) => onMoreCommand(cmd, row)">
@@ -137,7 +140,7 @@
     </div>
 
     <!-- Q10：客户视角可能看不到某些按钮——统一说一句「找谁开通」，避免以为系统没有 -->
-    <p v-if="!canManage" class="ab-perm-note">需要充值、冻结或调整提醒线？联系平台管理员开通相应权限。</p>
+    <p v-if="!canManage" class="ab-perm-note">需要冻结、调整提醒线或充值？联系平台管理员开通相应权限，或到「充值订单」提交申请。</p>
 
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
 
@@ -234,6 +237,8 @@ import {
   type AiOverviewMetrics
 } from '@/api/smartdock/ai-credit';
 import { useUserStore } from '@/store/modules/user';
+import { useDeploymentStore } from '@/store/modules/deployment';
+import { canShowCommercialEntry } from '@/utils/commercialEntry';
 
 defineOptions({ name: 'AccountBillingOverviewTab' });
 
@@ -241,6 +246,8 @@ defineOptions({ name: 'AccountBillingOverviewTab' });
 const permRecharge = checkPermi(['smartdock:wallet:recharge']);
 const permDeduct = checkPermi(['smartdock:wallet:deduct']);
 const permStatus = checkPermi(['smartdock:wallet:status']);
+/** Q4-1：没有直充权限但能看订单时，引导到订单页提交「申请充值」 */
+const permOrders = checkPermi(['smartdock:payment-order:list']);
 /** 计费批 Q14：余额兜底开关权限（租户管理员可改，平台超管仅可强制关） */
 const permFallback = checkPermi(['smartdock:wallet:fallback']);
 /** 套餐摘要权限（2026-12-13 多审：只有钱包查看权限的角色不该吃套餐接口的 403） */
@@ -250,6 +257,9 @@ const canManage = computed(() => permDeduct || permStatus);
 
 // ---------------------------------------------------------------- 计费批 Q5/Q7/Q14
 const userStore = useUserStore();
+const deploymentStore = useDeploymentStore();
+/** Q4-1：自托管默认不展示套餐购买/直充入口（现有三种部署形态都是自托管；未来商业形态再按权限放行） */
+const showCommercial = computed(() => canShowCommercialEntry(deploymentStore.mode, userStore.permissions));
 const isSuperAdmin = computed(() => userStore.roles.includes('superadmin'));
 const creditSummary = ref<CreditSummaryVO | null>(null);
 /** 订阅摘要没读出来：不能把「读不到」画成「未订阅」 */
@@ -401,6 +411,8 @@ const router = useRouter();
 const goLedger = (row: TenantWalletVO) => {
   router.push({ path: '/tenant/account-billing', query: { tab: 'ledger', tenantId: row.tenantId } });
 };
+/** Q4-1：申请充值引导到订单页签（不新增直充按钮） */
+const goOrders = () => router.push({ path: '/tenant/account-billing', query: { tab: 'orders' } });
 
 /** 余额低于阈值 → 状态列补「低于阈值」warn 药丸（U-18：撤整行彩底+左缘彩条，状态色只上药丸） */
 const isLowBalance = (row: TenantWalletVO) => {

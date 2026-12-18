@@ -201,9 +201,15 @@ export interface ModelRateVO {
 export interface ModelRateBundle {
   rows: ModelRateVO[];
   platformFactor: number;
+  /** 2026-12-17 模型倍率板 Q1-1：平台统一标准轮成本（元/轮），默认 0.05 */
+  standardRoundCost?: number;
 }
 
 export const getModelRates = (): AxiosPromise<ModelRateBundle> => request({ url: `${BASE}/model-rates`, method: 'get' });
+
+/** 修改平台标准轮成本（仅平台管理员；范围 0.0001–1000 元/轮） */
+export const updateStandardRoundCost = (standardRoundCost: number) =>
+  request({ url: `${BASE}/standard-round-cost`, method: 'post', data: { standardRoundCost } });
 
 /** Q13=1：改某个模型的手工系数（不传 = 恢复自动） */
 export const updateModelMultiplier = (configId: number, multiplier?: number | null) =>

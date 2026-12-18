@@ -1,20 +1,26 @@
 package com.smartdock.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaMode;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.excel.utils.ExcelUtil;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
+import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.web.core.BaseController;
+import com.smartdock.aibilling.domain.vo.AiUsageByOperatorVo;
+import com.smartdock.aibilling.domain.vo.AiUsageOverviewVo;
+import com.smartdock.aibilling.service.AiUsageOverviewService;
+import com.smartdock.aibilling.service.AiUsageQueryService;
 import com.smartdock.domain.bo.AiUsageQueryBo;
 import com.smartdock.domain.AiUsage;
 import com.smartdock.domain.vo.AiUsageAnalysisExportVo;
 import com.smartdock.domain.vo.AiUsageExportVo;
 import com.smartdock.domain.vo.AiUsageVo;
-import com.smartdock.service.support.AiBillingService;
 import com.smartdock.service.support.AiUsageAnalysisService;
 import com.smartdock.shared.module.web.ModuleEndpoint;
+import com.smartdock.shared.tenant.support.TenantContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -43,20 +49,63 @@ import java.util.Map;
 @ModuleEndpoint("core")
 public class AiUsageController extends BaseController {
 
-    private final AiBillingService billingService;
+    /** Q22-1：跨租户查看用量与成本的平台级权限串（与总览/按人汇总同口径） */
+    private static final String PERM_USAGE_PLATFORM = "smartdock:usage:platform";
+
+    private final AiUsageQueryService usageQueryService;
     private final AiUsageAnalysisService analysisService;
+    private final AiUsageOverviewService usageOverviewService;
+    private final TenantContext tenantContext;
 
     /**
-     * 分页查询消耗明细。
+     * Q22-1：与 {@link AiUsageOverviewService} 同口径解析目标租户——
+     * 平台管理员或持 {@code smartdock:usage:platform} 可按选中 tenantId 查看；
+     * 其余角色强制本租户，传别租户由 TenantContext 抛 403。
+     */
+    private String resolveUsageTenantId(String requestedTenantId) {
+        Long userId = LoginHelper.getUserId();
+        boolean allowSelectedTenant = tenantContext.isPlatformAdmin(userId)
+            || tenantContext.hasMenuPermission(userId, PERM_USAGE_PLATFORM);
+        return tenantContext.resolveTenantId(requestedTenantId, allowSelectedTenant);
+    }
+
+    /**
+     * Q4-1 成本看板：今日 / 本自然月概览（所有登录用户可见；普通成员仅本人，
+     * 租户管理员看本租户，平台管理员可传 tenantId 选择租户）。与计费模块开关解耦。
+     */
+    @SaCheckPermission(value = {"smartdock:usage:view", "smartdock:usage:tenant", "smartdock:usage:platform"},
+        mode = SaMode.OR)
+    @GetMapping("/overview")
+    public R<AiUsageOverviewVo> overview(@RequestParam(required = false) String tenantId) {
+        return R.ok(usageOverviewService.overview(tenantId));
+    }
+
+    /**
+     * Q4-1 成本看板：按人汇总（含 operator_id 为空的系统/未归属桶）。
+     * 普通成员只能看自己；租户管理员看本租户；平台管理员按选中租户看同一汇总。
+     */
+    @SaCheckPermission(value = {"smartdock:usage:view", "smartdock:usage:tenant", "smartdock:usage:platform"},
+        mode = SaMode.OR)
+    @GetMapping("/by-operator")
+    public R<AiUsageByOperatorVo> byOperator(@RequestParam(required = false) String tenantId,
+                                             @RequestParam(required = false) Long operatorId,
+                                             @RequestParam(required = false) String beginDate,
+                                             @RequestParam(required = false) String endDate) {
+        return R.ok(usageOverviewService.byOperator(tenantId, operatorId, beginDate, endDate));
+    }
+
+    /**
+     * 分页查询消耗明细（仅本租户/平台管理员）。
      *
      * @param bo         AI 用量查询条件
      * @param pageQuery 分页参数
      * @return 分页的 AI 用量列表
      */
-    @SaCheckPermission("smartdock:ai-config:query")
+    @SaCheckPermission(value = {"smartdock:usage:tenant", "smartdock:usage:platform"}, mode = SaMode.OR)
     @GetMapping("/list")
     public TableDataInfo<AiUsageVo> list(AiUsageQueryBo bo, PageQuery pageQuery) {
-        return billingService.usagePage(bo, pageQuery);
+        String tenantId = resolveUsageTenantId(bo == null ? null : bo.getTenantId());
+        return usageQueryService.usagePage(tenantId, bo, pageQuery);
     }
 
     /**
@@ -64,28 +113,32 @@ public class AiUsageController extends BaseController {
      *
      * @return 汇总统计数据
      */
-    @SaCheckPermission("smartdock:ai-config:query")
+    @SaCheckPermission(value = {"smartdock:usage:tenant", "smartdock:usage:platform"}, mode = SaMode.OR)
     @GetMapping("/summary")
-    public R<Map<String, Object>> summary() {
-        return R.ok(billingService.usageSummary());
+    public R<Map<String, Object>> summary(@RequestParam(required = false) String tenantId) {
+        String resolved = resolveUsageTenantId(tenantId);
+        return R.ok(usageQueryService.usageSummary(resolved));
     }
 
     /**
      * AI 缺口批 Q5/Q6：用量分析（近 30 天趋势/模型占比/Top10 用户含部门/部门占比/汇总）。
      * beginDate/endDate 缺省近 30 天；SQL 聚合下推，日期轴服务层补零。
      */
-    @SaCheckPermission("smartdock:ai-config:query")
+    @SaCheckPermission(value = {"smartdock:usage:tenant", "smartdock:usage:platform"}, mode = SaMode.OR)
     @GetMapping("/analysis")
     public R<Map<String, Object>> analysis(@RequestParam(required = false) String beginDate,
-                                           @RequestParam(required = false) String endDate) {
-        return R.ok(analysisService.analysis(org.dromara.common.satoken.utils.LoginHelper.getTenantId(), beginDate, endDate));
+                                           @RequestParam(required = false) String endDate,
+                                           @RequestParam(required = false) String tenantId) {
+        String resolved = resolveUsageTenantId(tenantId);
+        return R.ok(analysisService.analysis(resolved, beginDate, endDate));
     }
 
     /** AI 缺口批 Q7：按当前筛选导出明细 Excel（上限 1 万行）。 */
-    @SaCheckPermission("smartdock:ai-config:query")
+    @SaCheckPermission(value = {"smartdock:usage:tenant", "smartdock:usage:platform"}, mode = SaMode.OR)
     @PostMapping("/export")
     public void export(jakarta.servlet.http.HttpServletResponse response, AiUsageQueryBo bo) {
-        List<AiUsage> rows = billingService.usageExportList(bo);
+        String tenantId = resolveUsageTenantId(bo == null ? null : bo.getTenantId());
+        List<AiUsage> rows = usageQueryService.usageExportList(tenantId, bo);
         List<AiUsageExportVo> vos = new ArrayList<>(rows.size());
         for (AiUsage u : rows) {
             AiUsageExportVo vo = new AiUsageExportVo();
@@ -112,12 +165,14 @@ public class AiUsageController extends BaseController {
     }
 
     /** AI 缺口批 Q5：分析报表导出（按日×模型聚合行）。 */
-    @SaCheckPermission("smartdock:ai-config:query")
+    @SaCheckPermission(value = {"smartdock:usage:tenant", "smartdock:usage:platform"}, mode = SaMode.OR)
     @PostMapping("/export-analysis")
     public void exportAnalysis(jakarta.servlet.http.HttpServletResponse response,
                                @RequestParam(required = false) String beginDate,
-                               @RequestParam(required = false) String endDate) {
-        List<Map<String, Object>> rows = analysisService.dailyModelRows(org.dromara.common.satoken.utils.LoginHelper.getTenantId(), beginDate, endDate);
+                               @RequestParam(required = false) String endDate,
+                               @RequestParam(required = false) String tenantId) {
+        String resolved = resolveUsageTenantId(tenantId);
+        List<Map<String, Object>> rows = analysisService.dailyModelRows(resolved, beginDate, endDate);
         List<AiUsageAnalysisExportVo> vos = new ArrayList<>(rows.size());
         for (Map<String, Object> r : rows) {
             AiUsageAnalysisExportVo vo = new AiUsageAnalysisExportVo();

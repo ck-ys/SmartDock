@@ -3,9 +3,12 @@ package com.smartdock.shared.deployment.mapper;
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.smartdock.shared.deployment.domain.SysDeployment;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+import org.dromara.system.domain.SysUser;
 
 import java.util.List;
 
@@ -114,4 +117,37 @@ public interface SysDeploymentMapper extends BaseMapper<SysDeployment> {
         + "where ur.user_id = #{userId} and r.del_flag = '0' and r.status = '0'")
     @InterceptorIgnore(tenantLine = "true")
     List<String> selectRoleKeys(@Param("userId") Long userId);
+
+    /** 转交负责人：按 id 取用户（不限租户，由服务层比较租户与删除标记） */
+    @Select("select user_id, tenant_id, user_name, nick_name, user_type, status, del_flag "
+        + "from sys_user where user_id = #{userId}")
+    @InterceptorIgnore(tenantLine = "true")
+    SysUser selectUserForTransfer(@Param("userId") Long userId);
+
+    /** 按 role_key 取角色 ID；全局角色 platform_admin 的 tenantId 传 000000 */
+    @Select("select role_id from sys_role where tenant_id = #{tenantId} and role_key = #{roleKey} "
+        + "and del_flag = '0' and status = '0' order by role_id limit 1")
+    @InterceptorIgnore(tenantLine = "true")
+    Long selectRoleIdByKeyAndTenant(@Param("tenantId") String tenantId, @Param("roleKey") String roleKey);
+
+    /** 移除旧 owner 的平台管理员类角色绑定（platform_admin / superadmin） */
+    @Delete("delete from sys_user_role ur using sys_role r where ur.role_id = r.role_id "
+        + "and ur.user_id = #{userId} and r.role_key in ('platform_admin', 'superadmin')")
+    @InterceptorIgnore(tenantLine = "true")
+    int deletePlatformAdminBindings(@Param("userId") Long userId);
+
+    /** 幂等授予角色：已有绑定不插入，重复转交/重试不产生重复行 */
+    @Insert("insert into sys_user_role (user_id, role_id) select #{userId}, #{roleId} "
+        + "where not exists (select 1 from sys_user_role where user_id = #{userId} and role_id = #{roleId})")
+    @InterceptorIgnore(tenantLine = "true")
+    int grantRoleIfAbsent(@Param("userId") Long userId, @Param("roleId") Long roleId);
+
+    /** CAS 转交负责人：owner 换人 + version 自增；版本不匹配返回 0 */
+    @Update("update sys_deployment set owner_user_id = #{newOwnerUserId}, version = version + 1, "
+        + "updated_by = #{updatedBy}, updated_at = clock_timestamp() "
+        + "where id = 1 and version = #{expectedVersion}")
+    @InterceptorIgnore(tenantLine = "true")
+    int transferOwner(@Param("newOwnerUserId") Long newOwnerUserId,
+                      @Param("expectedVersion") Long expectedVersion,
+                      @Param("updatedBy") Long updatedBy);
 }

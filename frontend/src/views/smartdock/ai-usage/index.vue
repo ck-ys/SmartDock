@@ -1,13 +1,12 @@
 <template>
   <div class="dcs-ops-page">
     <OperationsPageHeader
-      title="AI 用量明细"
-      eyebrow="AI 配置与用量"
-      subtitle="追踪每次大模型调用的 Token、时延、基础成本与服务费，帮助租户核对消耗并定位失败请求。"
-      :metrics="headerMetrics"
+      title="用量与成本"
+      eyebrow="AI 用量与成本"
+      subtitle="看清今天和本月用了多少 token、估算花了多少钱；计费未开启时用量照记、不扣费。"
     >
       <template #actions>
-        <el-button :icon="Refresh" @click="loadData">刷新数据</el-button>
+        <el-button :icon="Refresh" :loading="overviewLoading" @click="loadAll">刷新数据</el-button>
       </template>
     </OperationsPageHeader>
 
@@ -15,8 +14,96 @@
          页头下面说清楚，免得用户对着成本数字以为在被扣费 -->
     <BillingClosedNotice />
 
-    <!-- AI 缺口批 Q5（2026-10-14）：明细 / 用量分析 双页签 -->
-    <el-tabs v-model="activeTab" class="usage-tabs" @tab-change="onTabChange">
+    <!-- Q22-1 租户上下文：平台管理员选中租户贯穿全部 7 个接口（总览/按人汇总/明细/汇总/分析/两个导出） -->
+    <div v-if="viewPerms.canSelectTenant" class="tenant-bar">
+      <span class="section-title">查看租户</span>
+      <el-select
+        v-model="selectedTenantId"
+        class="operator-tenant"
+        filterable
+        clearable
+        :loading="tenantLoading"
+        placeholder="选择租户（默认当前登录租户）"
+        aria-label="选择租户查看成本看板"
+        @change="onTenantChange"
+      >
+        <el-option v-for="t in tenantOptions" :key="String(t.tenantId)" :label="tenantLabel(t)" :value="String(t.tenantId)" />
+      </el-select>
+      <span class="usage-hint">{{ selectedTenantId ? '总览、按人汇总、明细、汇总、分析、两个导出均跟随所选租户' : '未选租户：按当前登录租户' }}</span>
+      <span v-if="tenantFailed" class="usage-hint">租户列表暂时读不到，刷新后再试</span>
+    </div>
+
+    <!-- Q4-1 成本看板：默认所有登录用户可见，先看概览再按权限决定是否展示按人汇总 / 管理页签 -->
+    <el-card shadow="never" class="usage-overview-card">
+      <div v-if="overviewLoading" class="usage-state">正在读取用量概览…</div>
+      <div v-else-if="overviewError" class="usage-state">
+        <p class="ui-error">用量概览暂时读不到，点右上角「刷新数据」重试。</p>
+        <el-button size="small" @click="loadOverview">重试</el-button>
+      </div>
+      <div v-else class="ui-kpi-strip usage-overview-strip">
+        <div class="ui-kpi">
+          <span class="ui-kpi__label">今日 tokens</span>
+          <strong class="ui-kpi__value">{{ formatTokens(overview?.todayTokens) }}</strong>
+          <span class="ui-kpi__hint">今天全部调用合计</span>
+        </div>
+        <div class="ui-kpi">
+          <span class="ui-kpi__label">今日估算成本</span>
+          <strong class="ui-kpi__value">{{ formatCost(overview?.todayCostAmount, overview?.todayCostKnown !== false) }}</strong>
+          <span class="ui-kpi__hint">缺模型价格时显示 --</span>
+        </div>
+        <div class="ui-kpi">
+          <span class="ui-kpi__label">本月累计成本</span>
+          <strong class="ui-kpi__value">{{ formatCost(overview?.monthCostAmount, overview?.monthCostKnown !== false) }}</strong>
+          <span class="ui-kpi__hint">本自然月估算合计</span>
+        </div>
+        <div class="ui-kpi">
+          <span class="ui-kpi__label">计费状态</span>
+          <strong class="ui-kpi__value">{{ overview?.billingEnabled === true ? '已开启' : '未开启' }}</strong>
+          <span class="ui-kpi__hint">{{ overview?.billingEnabled === true ? '按当前计费配置扣费' : '不扣费，用量照记' }}</span>
+        </div>
+      </div>
+    </el-card>
+
+    <el-card v-if="viewPerms.canViewByOperator" shadow="never" class="operator-card">
+      <template #header>
+        <div class="filter-row operator-head">
+          <span class="section-title">{{ viewPerms.canSelectTenant ? '按人汇总（跟随所选租户）' : '本租户按人汇总' }}</span>
+          <span v-if="operatorTotal > 0" class="usage-hint">共 {{ operatorTotal }} 人</span>
+        </div>
+      </template>
+      <div v-if="operatorLoading" class="usage-state">正在读取按人汇总…</div>
+      <div v-else-if="operatorError" class="usage-state">
+        <p class="ui-error">按人汇总暂时看不到，稍后点右上角「刷新数据」再试。</p>
+        <el-button size="small" @click="loadByOperator">重试</el-button>
+      </div>
+      <div v-else-if="operatorRows.length === 0" class="ui-empty">
+        <p class="ui-empty__title">这段时间没有用量记录</p>
+        <p class="ui-empty__hint">有调用发生后，这里会按操作人汇总调用数、tokens 和估算成本。</p>
+      </div>
+      <div v-else class="usage-table-wrap">
+        <el-table :data="operatorRows" class="ui-table operator-table dcs-table-only">
+          <el-table-column label="操作人" prop="label" min-width="160" show-overflow-tooltip />
+          <el-table-column label="调用数" prop="callsText" width="120" align="right" class-name="ui-num" />
+          <el-table-column label="Tokens" prop="tokensText" width="160" align="right" class-name="ui-num" />
+          <el-table-column label="估算成本" prop="costText" width="140" align="right" class-name="ui-num" />
+        </el-table>
+        <div class="dcs-mobile-list operator-mobile-list">
+          <div v-for="(row, idx) in operatorRows" :key="row.label + '-' + idx" class="dcs-mobile-card">
+            <div class="dcs-card-head">
+              <span class="dcs-card-title">{{ row.label }}</span>
+            </div>
+            <div class="dcs-card-meta operator-mobile-meta">
+              <span>调用数 <b>{{ row.callsText }}</b></span>
+              <span>Tokens <b>{{ row.tokensText }}</b></span>
+              <span>估算成本 <b>{{ row.costText }}</b></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </el-card>
+
+    <!-- AI 缺口批 Q5（2026-10-14）：明细 / 用量分析 双页签；仅管理员/平台角色展示与请求 -->
+    <el-tabs v-if="viewPerms.canViewDetail" v-model="activeTab" class="usage-tabs" @tab-change="onTabChange">
       <el-tab-pane label="明细" name="detail">
         <div class="mb-4">
           <!-- 各调用方分布 -->
@@ -25,7 +112,7 @@
             <div class="ui-kpi-strip caller-strip">
               <div v-for="(cost, caller) in summary.costByCaller" :key="caller" class="ui-kpi">
                 <span class="ui-kpi__label">{{ callerLabel(String(caller)) }}</span>
-                <strong class="ui-kpi__value">¥{{ Number(cost).toFixed(4) }}</strong>
+                <strong class="ui-kpi__value">{{ formatCost(cost) }}</strong>
                 <span class="ui-kpi__hint">{{ summary.byCaller[caller] || 0 }} 次调用</span>
               </div>
             </div>
@@ -87,8 +174,13 @@
               <el-button :icon="Download" :loading="exporting" @click="exportUsage">导出 Excel</el-button>
             </div>
           </template>
+          <div v-if="listError && !loading" class="usage-state">
+            <p class="ui-error">当前筛选下的调用明细暂时读不到，点「重试」再试。</p>
+            <el-button size="small" @click="loadList">重试</el-button>
+          </div>
+          <template v-else>
           <div class="usage-table-wrap">
-            <el-table v-loading="loading" :data="usageList" class="ui-table dcs-table-only" :row-class-name="rowClassName">
+            <el-table v-loading="loading" :data="usageList" class="ui-table dcs-table-only usage-detail-table" :row-class-name="rowClassName">
               <el-table-column label="时间" prop="createTime" width="170" />
               <el-table-column label="调用方" width="120">
                 <template #default="{ row }">
@@ -159,7 +251,7 @@
               </el-table-column>
               <el-table-column label="耗时(ms)" prop="latencyMs" width="100" align="right" class-name="ui-num" />
               <el-table-column label="基础成本" width="105" align="right" class-name="ui-num">
-                <template #default="{ row }">{{ money(row.baseCostAmount ?? row.unitPrice, row.currency) }}</template>
+                <template #default="{ row }">{{ money(row.baseCostAmount ?? row.unitPrice, row.currency, row.costKnown) }}</template>
               </el-table-column>
               <el-table-column label="服务费" width="105" align="right" class-name="ui-num">
                 <template #default="{ row }">
@@ -169,7 +261,7 @@
               </el-table-column>
               <el-table-column label="最终消耗" width="110" align="right" class-name="ui-num">
                 <template #default="{ row }">
-                  <span :class="{ 'cost-zero': Number(row.costAmount || 0) === 0 }">{{ money(row.costAmount, row.currency) }}</span>
+                  <span :class="{ 'cost-zero': row.costAmount != null && Number(row.costAmount) === 0 }">{{ money(row.costAmount, row.currency, row.costKnown) }}</span>
                 </template>
               </el-table-column>
               <el-table-column label="状态" width="90" align="center">
@@ -220,7 +312,7 @@
               <div class="dcs-card-meta">
                 <span>Token {{ tokenText(row) }}</span>
                 <span>{{ row.latencyMs }}ms</span>
-                <span :class="{ 'cost-zero': Number(row.costAmount || 0) === 0 }">消耗 {{ money(row.costAmount, row.currency) }}</span>
+                <span :class="{ 'cost-zero': row.costAmount != null && Number(row.costAmount) === 0 }">消耗 {{ money(row.costAmount, row.currency, row.costKnown) }}</span>
               </div>
               <!-- 2026-11-01：桌面有「配置」列，卡片也得看得见尾号并能复制，否则手机上方的配置 ID 筛选框只能靠先知值 -->
               <div v-if="row.configId" class="dcs-card-meta">
@@ -234,6 +326,7 @@
               </div>
             </div>
           </div>
+          </template>
           <pagination
             v-show="total > 0"
             :total="total"
@@ -271,11 +364,19 @@
                   >平均耗时 <b>{{ fmtNum(analysis.summary.avgLatencyMs) }}</b> ms</span
                 >
                 <span
-                  >消耗 <b>¥{{ Number(analysis.summary.totalCost || 0).toFixed(4) }}</b></span
+                  >消耗 <b>{{ money(analysis.summary.totalCost, analysis.summary.currency, analysis.summary.costKnown) }}</b></span
                 >
               </div>
             </div>
           </template>
+          <div v-if="analysisError && !analysisLoading" class="usage-state">
+            <p class="ui-error">用量分析暂时读不到，点「重试」再试。</p>
+            <el-button size="small" @click="loadAnalysis">重试</el-button>
+          </div>
+          <div v-else-if="analysisLoading" class="usage-state">正在读取用量分析…</div>
+          <div v-else-if="analysis && analysis.summary && Number(analysis.summary.calls) === 0" class="usage-state">
+            所选时间窗口内没有调用记录。
+          </div>
           <el-row :gutter="14">
             <el-col :span="24">
               <div class="chart-title">每日消耗趋势（金额柱 + 次数线）</div>
@@ -307,38 +408,152 @@ import { Search, Refresh, RefreshLeft, Download } from '@element-plus/icons-vue'
 import { humanizeAiError } from '@/utils/aiErrorText';
 import { useChartTokens } from '@/utils/chart-theme';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
-import { listAiUsage, getAiUsageSummary, getAiUsageAnalysis } from '@/api/smartdock/ai';
-import { AiUsageVO } from '@/api/smartdock/ai/types';
+import {
+  listAiUsage,
+  getAiUsageSummary,
+  getAiUsageAnalysis,
+  getAiUsageOverview,
+  getAiUsageByOperator
+} from '@/api/smartdock/ai';
+import { AiUsageVO, AiUsageOverviewVO, AiUsageByOperatorRow } from '@/api/smartdock/ai/types';
+import { listTenant } from '@/api/system/tenant';
+import type { TenantVO } from '@/api/system/tenant/types';
+import { tenantLabel } from '@/utils/tenantLabel';
+import { readSelectedTenantMirror } from '@/utils/scopeContext';
+import { useUserStore } from '@/store/modules/user';
+import {
+  formatCost,
+  formatTokens,
+  initialUsageTenantId,
+  toOperatorViewRows,
+  usageTenantParams,
+  usageViewPermissions,
+  type OperatorSummaryViewRow
+} from './usage';
 
 defineOptions({ name: 'AiUsage' });
+
+const userStore = useUserStore();
+const viewPerms = computed(() => usageViewPermissions(userStore.permissions));
 
 const loading = ref(false);
 const usageList = ref<AiUsageVO[]>([]);
 const total = ref(0);
 const summary = ref<any>(null);
-/** 汇总取不到时页头三格不能写 0——「0 次调用 / ¥0.0000 / 0.0%」会被读成「这套模型没人用过」 */
+/** 汇总取不到时调用方成本卡改说人话，不能留一张无声消失的空卡 */
 const summaryError = ref(false);
-const headerMetrics = computed(() => [
-  {
-    label: '累计调用',
-    value: summaryError.value ? '—' : summary.value?.totalCalls || 0,
-    hint: summaryError.value ? '用量汇总暂时取不到，点右上角刷新重试' : '全部模型调用次数',
-    tone: 'primary' as const
-  },
-  {
-    label: '累计消耗',
-    value: summaryError.value ? '—' : `¥${Number(summary.value?.totalCost || 0).toFixed(4)}`,
-    hint: summaryError.value ? '' : '基础成本与服务费合计',
-    tone: 'warning' as const
-  },
-  {
-    label: '成功率',
-    value: summaryError.value ? '—' : `${Number(summary.value?.successRate || 0).toFixed(1)}%`,
-    hint: summaryError.value ? '' : `${summary.value?.successCalls || 0} 次成功`,
-    tone: 'success' as const
-  },
-  { label: '当前结果', value: total.value, hint: '符合筛选条件的调用明细', tone: 'neutral' as const }
-]);
+/** 明细加载失败时给出可重试的人话状态，不拿旧列表冒充成功 */
+const listError = ref(false);
+
+/** Q4-1 成本看板：所有人先看 overview；按人汇总与明细按角色按需请求 */
+const overview = ref<AiUsageOverviewVO | null>(null);
+const overviewLoading = ref(false);
+const overviewError = ref(false);
+const operatorRows = ref<OperatorSummaryViewRow[]>([]);
+const operatorTotal = ref(0);
+const operatorLoading = ref(false);
+const operatorError = ref(false);
+const tenantOptions = ref<TenantVO[]>([]);
+const tenantLoading = ref(false);
+const tenantFailed = ref(false);
+const selectedTenantId = ref(initialUsageTenantId(userStore.tenantId, readSelectedTenantMirror(userStore.userId)));
+/** Q22-1：只有平台管理员选中租户时才把 tenantId 带给后端；非平台管理员强制本租户 */
+const tenantParams = computed(() => usageTenantParams(userStore.permissions, selectedTenantId.value));
+let overviewSeq = 0;
+let operatorSeq = 0;
+let listSeq = 0;
+let summarySeq = 0;
+let analysisSeq = 0;
+
+const onTenantChange = () => {
+  queryParams.pageNum = 1;
+  loadOverview();
+  if (viewPerms.value.canViewByOperator) loadByOperator();
+  if (viewPerms.value.canViewDetail) {
+    loadData();
+    if (chartsInited) void loadAnalysis();
+  }
+};
+
+/** 全局切换单位（壳层派发 tenant-changed）后：把「查看租户」同步到当前生效单位并重载 */
+const syncTenantFromGlobal = () => {
+  const nextTenantId = initialUsageTenantId(userStore.tenantId, readSelectedTenantMirror(userStore.userId));
+  if (nextTenantId === selectedTenantId.value) return;
+  selectedTenantId.value = nextTenantId;
+  onTenantChange();
+};
+
+const loadOverview = async () => {
+  const seq = ++overviewSeq;
+  overviewLoading.value = true;
+  overviewError.value = false;
+  try {
+    const res: any = await getAiUsageOverview(tenantParams.value);
+    if (seq !== overviewSeq) return;
+    const data = res?.data ?? null;
+    overview.value = data;
+    overviewError.value = !data;
+  } catch {
+    if (seq !== overviewSeq) return;
+    overview.value = null;
+    overviewError.value = true;
+  } finally {
+    if (seq === overviewSeq) overviewLoading.value = false;
+  }
+};
+
+const loadTenants = async () => {
+  tenantLoading.value = true;
+  try {
+    const res: any = await listTenant({
+      pageNum: 1,
+      pageSize: 200,
+      tenantId: '',
+      contactUserName: '',
+      contactPhone: '',
+      companyName: ''
+    });
+    tenantOptions.value = (res?.rows ?? res?.data ?? []) as TenantVO[];
+    tenantFailed.value = false;
+  } catch {
+    tenantOptions.value = [];
+    tenantFailed.value = true;
+  } finally {
+    tenantLoading.value = false;
+  }
+};
+
+const loadByOperator = async () => {
+  if (!viewPerms.value.canViewByOperator) return;
+  const seq = ++operatorSeq;
+  operatorLoading.value = true;
+  operatorError.value = false;
+  try {
+    const res: any = await getAiUsageByOperator({ ...tenantParams.value });
+    if (seq !== operatorSeq) return;
+    const payload = res?.data ?? res;
+    const rows = (payload?.rows ?? []) as AiUsageByOperatorRow[];
+    operatorRows.value = toOperatorViewRows(rows);
+    operatorTotal.value = Number.isFinite(Number(payload?.total)) ? Number(payload.total) : operatorRows.value.length;
+  } catch {
+    if (seq !== operatorSeq) return;
+    operatorRows.value = [];
+    operatorTotal.value = 0;
+    operatorError.value = true;
+  } finally {
+    if (seq === operatorSeq) operatorLoading.value = false;
+  }
+};
+
+const loadAll = () => {
+  loadOverview();
+  if (viewPerms.value.canSelectTenant && tenantOptions.value.length === 0) loadTenants();
+  if (viewPerms.value.canViewByOperator) loadByOperator();
+  if (viewPerms.value.canViewDetail) {
+    loadData();
+    if (chartsInited) void loadAnalysis();
+  }
+};
 const queryParams = reactive({
   pageNum: 1,
   pageSize: 20,
@@ -358,6 +573,7 @@ const buildQuery = () => {
   const configId = rawConfig === '' || rawConfig === null ? undefined : rawConfig;
   return {
     ...queryParams,
+    ...tenantParams.value,
     configId,
     beginTime: begin ? `${begin} 00:00:00` : undefined,
     endTime: end ? `${end} 23:59:59` : undefined
@@ -397,13 +613,8 @@ const billingModeLabel = (mode?: string) => {
   return map[mode || ''] || mode || '--';
 };
 
-const money = (value?: number, currency?: string) => {
-  const symbol = currency && currency !== 'CNY' ? currency : '¥';
-  // 视觉席回修（业务批5）：六位小数扫读吃力——≥1 分两位，更小保留 4 位（微计费精度不丢）
-  const v = Number(value || 0);
-  const digits = v === 0 || v >= 0.01 ? 2 : 4;
-  return `${symbol}${v.toFixed(digits)}`;
-};
+/** Q4-1：金额显示一律严格——null / undefined / NaN / costKnown=false 显示 --，不拿 ¥0.00 掩盖 */
+const money = (value?: number | null, currency?: string, known?: boolean) => formatCost(value, known !== false, currency);
 
 /** 业务批5 Q6-A：Token 中文化+千分位——治 "in 1000000 / cached 0 / out 189" 英文缩写裸奔
  *  （业务反馈看不懂）；缓存为 0 时隐藏缓存项（无信息量不占宽），非 0 才显示（缓存命中更便宜） */
@@ -492,22 +703,33 @@ const sceneOptions: Array<[string, string]> = [
 ];
 
 const loadList = async () => {
+  const seq = ++listSeq;
   loading.value = true;
+  listError.value = false;
   try {
     const res: any = await listAiUsage(buildQuery() as any);
+    if (seq !== listSeq) return;
     usageList.value = res.rows || res.data || [];
     total.value = res.total || 0;
+  } catch {
+    if (seq !== listSeq) return;
+    usageList.value = [];
+    total.value = 0;
+    listError.value = true;
   } finally {
-    loading.value = false;
+    if (seq === listSeq) loading.value = false;
   }
 };
 
 const loadSummary = async () => {
+  const seq = ++summarySeq;
   try {
-    const res: any = await getAiUsageSummary();
+    const res: any = await getAiUsageSummary(tenantParams.value);
+    if (seq !== summarySeq) return;
     summary.value = res.data || null;
     summaryError.value = false;
   } catch {
+    if (seq !== summarySeq) return;
     summary.value = null;
     summaryError.value = true;
   }
@@ -546,6 +768,8 @@ const defaultRange = (): [string, string] => {
 };
 const analysisRange = ref<[string, string]>(defaultRange());
 const analysis = ref<any>(null);
+const analysisLoading = ref(false);
+const analysisError = ref(false);
 /** 图表色随主题切换（A 墨青 / D 青柠） */
 const ct = useChartTokens();
 
@@ -587,10 +811,23 @@ const resizeCharts = () => {
 };
 
 const loadAnalysis = async () => {
-  const [beginDate, endDate] = analysisRange.value || [];
-  const res: any = await getAiUsageAnalysis({ beginDate, endDate });
-  analysis.value = res.data || null;
-  renderCharts();
+  const seq = ++analysisSeq;
+  analysisLoading.value = true;
+  analysisError.value = false;
+  try {
+    const [beginDate, endDate] = analysisRange.value || [];
+    const res: any = await getAiUsageAnalysis({ beginDate, endDate, ...tenantParams.value });
+    if (seq !== analysisSeq) return;
+    analysis.value = res?.data ?? null;
+    analysisError.value = !analysis.value;
+  } catch {
+    if (seq !== analysisSeq) return;
+    analysis.value = null;
+    analysisError.value = true;
+  } finally {
+    if (seq === analysisSeq) analysisLoading.value = false;
+  }
+  if (seq === analysisSeq) renderCharts();
 };
 
 const renderCharts = () => {
@@ -703,11 +940,12 @@ const exportUsage = () => {
 /** Q5：分析报表导出（按窗口聚合） */
 const exportAnalysis = () => {
   const [beginDate, endDate] = analysisRange.value || [];
-  proxy?.download('/ai-usage/export-analysis', { beginDate, endDate }, `AI用量分析_${new Date().getTime()}.xlsx`);
+  proxy?.download('/ai-usage/export-analysis', { beginDate, endDate, ...tenantParams.value }, `AI用量分析_${new Date().getTime()}.xlsx`);
 };
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resizeCharts);
+  window.removeEventListener('tenant-changed', syncTenantFromGlobal);
   trendChart?.dispose();
   modelChart?.dispose();
   userChart?.dispose();
@@ -720,7 +958,13 @@ onBeforeUnmount(() => {
   chartsInited = false;
 });
 
-onMounted(loadData);
+onMounted(() => {
+  window.addEventListener('tenant-changed', syncTenantFromGlobal);
+  loadOverview();
+  if (viewPerms.value.canSelectTenant) loadTenants();
+  if (viewPerms.value.canViewByOperator) loadByOperator();
+  if (viewPerms.value.canViewDetail) loadData();
+});
 </script>
 
 <style scoped>
@@ -743,6 +987,71 @@ onMounted(loadData);
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+/* Q4-1：概览与按人汇总卡（壳层用既有 ui-kpi-strip / ui-table 规范，不新增色值） */
+.usage-overview-card,
+.operator-card {
+  margin-bottom: 12px;
+  min-width: 0;
+}
+.usage-overview-card :deep(.el-card__body),
+.operator-card :deep(.el-card__body) {
+  padding: 16px;
+}
+.usage-overview-strip {
+  margin-top: 0;
+}
+.usage-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  color: var(--app-muted);
+  font-size: 13px;
+}
+.usage-state .ui-error {
+  margin: 0;
+}
+.operator-head {
+  justify-content: flex-start;
+}
+.section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+.usage-hint {
+  color: var(--app-faint);
+  font-size: 12px;
+}
+.operator-tenant {
+  width: 240px;
+  max-width: 100%;
+}
+.tenant-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--app-rule);
+  border-radius: 8px;
+  background: var(--app-surface);
+}
+.operator-table {
+  --el-table-header-bg-color: transparent;
+  --el-table-tr-bg-color: var(--app-surface);
+  --el-table-row-hover-bg-color: var(--app-raised);
+  --el-table-header-text-color: var(--app-faint);
+  --el-table-text-color: var(--app-muted);
+}
+/* ≤992 按人汇总走卡片（4 列在 390 宽会只剩两列可见），与调用明细同一套卡片件 */
+.operator-mobile-meta b {
+  font-weight: 600;
+  color: var(--app-text);
+  font-variant-numeric: tabular-nums;
 }
 /* 调用方成本：一个连通带 + 1px 分隔，不再做四宫格磁贴（契约 §2.3） */
 .caller-overview-card {
@@ -816,9 +1125,10 @@ onMounted(loadData);
   background-color: var(--dcs-pill-neg-bg);
 }
 
-.usage-table-wrap :deep(.el-table) {
+.usage-table-wrap :deep(.usage-detail-table) {
   /* 列宽之和：外层容器一处横滚，避免与 el-table 内部滚动条叠加
-     （2026-10-31 题1 加「配置」118px；题5 单列 Token 拆输入/输出/缓存 3×100=+110px） */
+     （2026-10-31 题1 加「配置」118px；题5 单列 Token 拆输入/输出/缓存 3×100=+110px）
+     只作用于 15 列调用明细；按人汇总只有 4 列，套 1838px 会把后三列推到屏幕外 */
   min-width: 1838px;
   /* 只覆盖 EP 表格 CSS 变量，不重写组件（契约 §2.5） */
   --el-table-header-bg-color: transparent;

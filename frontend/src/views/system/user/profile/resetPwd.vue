@@ -23,6 +23,9 @@ import { useUserStore } from '@/store/modules/user';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const router = useRouter();
+/** 嵌入宿主（如设置壳安全分节）传 embedded 并监听 close 自己收起，不再关闭整个页签 */
+const props = defineProps<{ embedded?: boolean }>();
+const emit = defineEmits<{ (e: 'close'): void }>();
 const pwdRef = ref<ElFormInstance>();
 const user = ref<ResetPwdForm>({
   oldPassword: '',
@@ -77,6 +80,10 @@ const submit = () => {
 };
 /** 关闭按钮 */
 const close = () => {
+  if (props.embedded) {
+    emit('close');
+    return;
+  }
   proxy?.$tab.closePage();
 };
 </script>

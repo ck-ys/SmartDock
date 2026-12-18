@@ -11,20 +11,63 @@
     <div class="sk-note">
       改完保存立即生效（下一轮新会话起）；「一句话说明」是助手判断什么时候用这个技能的唯一依据。
     </div>
+    <ModuleEnableGuide
+      v-if="unavailableCount > 0"
+      class="sk-enable-guide"
+      :count="unavailableCount"
+      noun="技能"
+      @enabled="onGuideEnabled"
+    />
+    <!-- Q14：4 个 ZCode 文档处理技能已启用（按实物标注脚本与参考）；4 个查看器显式标「未移植（缺宿主）」 -->
+    <section class="sk-doc" aria-label="文档技能与查看器">
+      <div class="sk-doc-head">
+        <b>文档技能</b>
+        <span class="sk-cnt">{{ DOC_SKILLS.length }} 个已启用</span>
+        <span class="sk-doc-sub">随版本内置，脚本与参考按各技能实物标注</span>
+      </div>
+      <div class="sk-doc-grid">
+        <div v-for="d in DOC_SKILLS" :key="d.id" class="sk-doc-item">
+          <div class="sk-doc-line">
+            <b>{{ d.name }}</b>
+            <el-tag size="small" type="success" effect="plain">已启用</el-tag>
+            <span class="sk-doc-id">{{ d.id }} · {{ d.fileCount }} 个文件</span>
+          </div>
+          <p>{{ d.description }}</p>
+          <span class="sk-doc-attr">{{ docSkillAttrText(d) }}</span>
+        </div>
+      </div>
+      <div class="sk-doc-head sk-viewer-head">
+        <b>文档查看器</b>
+        <span class="sk-cnt">{{ NOT_PORTED_VIEWERS.length }} 个</span>
+        <span class="sk-doc-sub">依赖桌面端查看宿主，本仓暂不移植</span>
+      </div>
+      <div class="sk-doc-grid">
+        <div v-for="v in NOT_PORTED_VIEWERS" :key="v.id" class="sk-doc-item is-viewer">
+          <div class="sk-doc-line">
+            <b>{{ v.name }}</b>
+            <el-tag size="small" type="info" effect="plain">{{ NOT_PORTED_REASON }}</el-tag>
+          </div>
+          <p>{{ v.detail }}</p>
+        </div>
+      </div>
+    </section>
+    <SkillInstallPanel :can-manage="true" :navigate-on-creator="!inWorkspace" @changed="onInstallChanged" />
     <div class="pd-wrap" v-loading="loading">
       <nav class="pd-toc">
         <button
           v-for="row in rows"
           :key="row.skillId"
           type="button"
-          :class="{ on: !newMode && activeId === row.skillId }"
+          :class="{ on: !newMode && activeId === row.skillId, 'is-unavailable': rowUnavailable(row.skillId) }"
+          :title="rowUnavailable(row.skillId) ? `暂不可用：${rowDisabledReason(row.skillId)}` : undefined"
           @click="confirmOpenSkill(row)"
         >
-          <!-- 工作台用线性图标；旧后台 /ai/assistant-caps 保持原样（首字方块），双宿主隔离不串 -->
+          <!-- 工作台 / 设置壳用线性图标；旧后台 /ai/assistant-caps 保持原样（首字方块），双宿主隔离不串 -->
           <IconSpan v-if="inWorkspace" name="book" :size="13" class="ski" />
           <i v-else class="ski">{{ (row.displayName || row.skillId).slice(0, 1) }}</i>
           <span class="pt">{{ row.displayName || row.skillId }}</span>
-          <span class="pf">{{ SOURCE_TXT[row.source] || row.source }} · {{ ROLE_TXT[row.minRole] }}</span>
+          <span class="pf">{{ SOURCE_TXT[row.source] || row.source }} · {{ skillRoleLabel(row.minRole) }}</span>
+          <span v-if="rowUnavailable(row.skillId)" class="sk-reason">暂不可用 · {{ rowDisabledReason(row.skillId) }}</span>
           <span
             class="pu"
             :class="{ 'pu-zero': !row.useCount && !row.lastUsedAt }"
@@ -64,6 +107,10 @@
           </el-button>
           <el-button v-if="newMode" link type="info" size="small" @click="cancelNewSkill">取消新增</el-button>
         </div>
+        <div v-if="!newMode && activeRow && activeUnavailable" class="sk-unavail" role="status">
+          <b>这个技能暂时用不了</b>
+          <span>{{ activeUnavailableGuide }}</span>
+        </div>
         <div class="sk-field">
           <label>技能名</label>
           <el-input v-model="form.displayName" maxlength="32" placeholder="给管理员看的名字，如「催办话术」" />
@@ -83,7 +130,7 @@
               :disabled="!newMode && isBuiltinRow && opt.level < builtinRoleLevel"
             />
           </el-select>
-          <span v-if="!newMode && isBuiltinRow" class="sk-hint">内置档「{{ ROLE_TXT[activeRow?.builtinMinRole ?? ''] || activeRow?.builtinMinRole }}」起，只能升不能降</span>
+          <span v-if="!newMode && isBuiltinRow" class="sk-hint">内置档「{{ skillRoleLabel(activeRow?.builtinMinRole) }}」起，只能升不能降</span>
         </div>
         <div class="sk-field">
           <label>一句话说明</label>
@@ -134,24 +181,40 @@
  * 技能库编辑器（2026-12-11 Q7 能力中心）：从管理页「能力」页原样搬出，
  * 只换外层容器与标题；脏检查、保存、恢复/删除逻辑全部保留，避免两处实现漂移。
  */
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import ModuleEnableGuide from '@/views/smartdock/agent/ModuleEnableGuide.vue';
+import { useModuleStore } from '@/store/modules/module';
 import {
   deleteAssistantSkillAdmin,
+  getAssistantSkillCatalog,
   listAssistantSkillsAdmin,
   saveAssistantSkillAdmin,
   type AssistantSkillAdminRow
 } from '@/api/smartdock/assistant';
+import {
+  normalizeSkillCatalog,
+  unavailableDetailText,
+  type SkillAvailabilityFields
+} from '@/views/smartdock/agent/availability';
 import { skillLastUsedText } from '../admin/skillUsageText';
+import SkillInstallPanel from './SkillInstallPanel.vue';
+import { shouldStashSkillDraft, stashSkillDraft, takeSkillDraft } from './skillDraftStash';
+import { DOC_SKILLS, NOT_PORTED_REASON, NOT_PORTED_VIEWERS, docSkillAttrText, skillRoleLabel } from './skillLibrary';
 
+/** draftKey：宿主给的「谁 + 哪个作用域」（skills:<tenantId>:<userId>:<scope>）。给了才开暂存；旧后台不传，行为不变 */
+const props = defineProps<{ workspaceMode?: boolean; draftKey?: string }>();
 const emit = defineEmits<{ (e: 'count', n: number): void }>();
 
-/** 挂在智能体工作台（/agent/caps，meta.agentChild）还是旧后台（/ai/assistant-caps）：
+/** 挂在智能体工作台 / 设置壳（workspaceMode 优先，缺省回退 route.meta.agentChild）还是旧后台（/ai/assistant-caps）：
     工作台专属的观感（墨色主按钮、裸列技能表）只在 .cap-skill--ws 作用域下生效，旧后台原样 */
 const route = useRoute();
-const inWorkspace = computed(() => route.meta.agentChild === true);
+const inWorkspace = computed(() => props.workspaceMode ?? route.meta.agentChild === true);
+const moduleStore = useModuleStore();
+/** 技能库（管理列表）本身不带可用性字段：旁路读一次 /assistant/skills 按 skillId 对齐标灰（失败按可用兜底） */
+const availabilityBySkill = ref<Record<string, SkillAvailabilityFields>>({});
 
 const SOURCE_TXT: Record<string, string> = {
   builtin: '随版内置',
@@ -160,12 +223,11 @@ const SOURCE_TXT: Record<string, string> = {
   'builtin-disabled': '内置·已停用',
   'online-disabled': '新增·已停用'
 };
-const ROLE_TXT: Record<string, string> = { member: '成员及以上', publisher: '发布人及以上', admin: '仅管理员' };
 const ROLE_LEVEL: Record<string, number> = { member: 0, publisher: 1, admin: 2 };
 const ROLE_OPTS = [
-  { v: 'member', label: '成员及以上', level: 0 },
-  { v: 'publisher', label: '发布人及以上', level: 1 },
-  { v: 'admin', label: '仅管理员', level: 2 }
+  { v: 'member', label: skillRoleLabel('member'), level: 0 },
+  { v: 'publisher', label: skillRoleLabel('publisher'), level: 1 },
+  { v: 'admin', label: skillRoleLabel('admin'), level: 2 }
 ] as const;
 
 const loading = ref(false);
@@ -187,6 +249,26 @@ const hasOnlineRow = computed(() => !!activeRow.value && activeRow.value.source 
 const isBuiltinRow = computed(() => !!activeRow.value && !!activeRow.value.builtinMinRole);
 const builtinRoleLevel = computed(() => ROLE_LEVEL[activeRow.value?.builtinMinRole ?? 'member'] ?? 0);
 
+function rowAvailability(skillId: string): SkillAvailabilityFields | null {
+  return availabilityBySkill.value[skillId] ?? null;
+}
+function rowUnavailable(skillId: string): boolean {
+  return rowAvailability(skillId)?.available === false;
+}
+function rowDisabledReason(skillId: string): string {
+  const hit = rowAvailability(skillId);
+  return hit && !hit.available ? hit.disabledReason : '';
+}
+const unavailableCount = computed(() => rows.value.filter((r) => rowUnavailable(r.skillId)).length);
+const activeUnavailable = computed(() => !!activeRow.value && rowUnavailable(activeRow.value.skillId));
+const activeUnavailableGuide = computed(() =>
+  unavailableDetailText({
+    reason: activeRow.value ? rowDisabledReason(activeRow.value.skillId) : '',
+    canEdit: moduleStore.canEdit,
+    editHint: moduleStore.catalog?.editHint ?? ''
+  })
+);
+
 const baseline = ref(snapshot());
 function snapshot(): string {
   return JSON.stringify([
@@ -202,6 +284,8 @@ const dirty = computed(() => snapshot() !== baseline.value);
 function markClean() {
   baseline.value = snapshot();
 }
+/** 用户点了「离开并丢弃」那一刻的表单快照：卸载时表单还是这个样子就不暂存；丢弃后又改过才暂存 */
+let discardedSnapshot = '';
 async function confirmLeaveIfDirty(): Promise<boolean> {
   if (!dirty.value) return true;
   try {
@@ -210,6 +294,7 @@ async function confirmLeaveIfDirty(): Promise<boolean> {
       confirmButtonText: '离开并丢弃',
       cancelButtonText: '继续编辑'
     });
+    discardedSnapshot = snapshot();
     return true;
   } catch {
     return false;
@@ -224,6 +309,13 @@ async function confirmNewSkill() {
   newSkill();
 }
 onBeforeRouteLeave(async () => (dirty.value ? await confirmLeaveIfDirty() : true));
+// 设置壳切作用域 / 切分节只变 key 或 v-if，不走路由离开，也不会弹窗（板上 Q3-1：切走不弹窗、切回还在）：
+// 卸载时把没保存的编辑按 draftKey 暂存，重挂载取数后取回（2026-12-11 回归审查 P1-A1 同族：编辑中切节不能静默丢）。
+onBeforeUnmount(() => {
+  if (shouldStashSkillDraft({ key: props.draftKey ?? '', dirty: dirty.value, snapshot: snapshot(), discardedSnapshot })) {
+    stashSkillDraft(props.draftKey ?? '', { form: { ...form }, baseline: baseline.value, newMode: newMode.value });
+  }
+});
 // 能力中心同路由切分节不会触发 onBeforeRouteLeave（只变 query），父页要能先问一句；
 // 编辑中切节不能静默丢（2026-12-11 回归审查 P1-A1）。
 defineExpose({
@@ -243,19 +335,58 @@ onMounted(() => {
 async function load() {
   loading.value = true;
   try {
-    const res = (await listAssistantSkillsAdmin()) as unknown as { data?: AssistantSkillAdminRow[] };
-    rows.value = res?.data ?? [];
-    if (!newMode.value) {
-      if (rows.value.length && !rows.value.some((r) => r.skillId === activeId.value)) {
+    const [adminRes, catRes] = await Promise.allSettled([
+      listAssistantSkillsAdmin(),
+      getAssistantSkillCatalog({ silent: true })
+    ]);
+    if (adminRes.status === 'rejected') throw adminRes.reason;
+    rows.value = ((adminRes.value as unknown as { data?: AssistantSkillAdminRow[] })?.data ?? []) as AssistantSkillAdminRow[];
+    if (catRes.status === 'fulfilled') {
+      const catRows = normalizeSkillCatalog((catRes.value as unknown as { data?: unknown })?.data);
+      availabilityBySkill.value = Object.fromEntries(
+        catRows.map((s) => [
+          s.id,
+          { available: s.available, disabledReason: s.disabledReason, moduleKey: s.moduleKey }
+        ])
+      );
+    } else {
+      availabilityBySkill.value = {};
+    }
+    // 被重挂载后先取回没保存的编辑（取一次即清，之后再刷新列表不会重复恢复）；没有才按默认规则选中一行。
+    // 编辑的那条技能要是已经不在列表里（别处删了），takeSkillDraft 自己会返回 null，不挂着一份看不见的脏表单
+    const draft = takeSkillDraft(
+      props.draftKey,
+      rows.value.map((r) => r.skillId)
+    );
+    if (draft) {
+      Object.assign(form, draft.form);
+      baseline.value = draft.baseline;
+      newMode.value = draft.newMode;
+      activeId.value = draft.newMode ? '' : draft.form.skillId.trim();
+    } else if (!newMode.value) {
+      const prefer = typeof route.query.skill === 'string' ? route.query.skill.trim() : '';
+      const preferRow = prefer ? rows.value.find((r) => r.skillId === prefer) : null;
+      if (preferRow) {
+        openSkill(preferRow);
+      } else if (rows.value.length && !rows.value.some((r) => r.skillId === activeId.value)) {
         openSkill(rows.value[0]);
       }
     }
   } catch {
     rows.value = [];
+    availabilityBySkill.value = {};
   } finally {
     loading.value = false;
     emit('count', rows.value.length);
   }
+}
+/** 一键开启模块后重读管理列表与可用性（标灰项恢复） */
+function onGuideEnabled() {
+  void load();
+}
+/** 自助安装/导入/启停后刷新技能库列表（不动当前编辑表单） */
+function onInstallChanged() {
+  void load();
 }
 function openSkill(row: AssistantSkillAdminRow) {
   newMode.value = false;
@@ -394,6 +525,79 @@ void load();
   line-height: 1.7;
   color: var(--dcs-text-secondary);
 }
+.sk-enable-guide {
+  margin-bottom: 10px;
+}
+.sk-doc {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--dcs-radius-lg);
+  background: var(--el-bg-color);
+  min-width: 0;
+}
+.sk-doc-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+
+  b {
+    font-size: 13px;
+    color: var(--dcs-text-primary);
+  }
+  .sk-doc-sub {
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+    overflow-wrap: anywhere;
+  }
+}
+.sk-viewer-head {
+  margin-top: 10px;
+}
+.sk-doc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.sk-doc-item {
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--dcs-radius-md);
+  background: var(--el-bg-color);
+  min-width: 0;
+
+  p {
+    margin: 4px 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--el-text-color-regular);
+    overflow-wrap: anywhere;
+  }
+  &.is-viewer {
+    background: var(--el-fill-color-lighter);
+  }
+}
+.sk-doc-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+
+  b {
+    font-size: 12px;
+    color: var(--dcs-text-primary);
+    overflow-wrap: anywhere;
+  }
+}
+.sk-doc-id,
+.sk-doc-attr {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow-wrap: anywhere;
+}
 .pd-wrap {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
@@ -480,6 +684,13 @@ void load();
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .sk-reason {
+      grid-column: 2;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--el-text-color-placeholder);
+      white-space: normal;
+    }
     .pu {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
@@ -509,6 +720,32 @@ void load();
     padding: 8px;
     font-size: 12px;
     color: var(--el-text-color-placeholder);
+  }
+  button.is-unavailable:not(.on) {
+    .pt {
+      color: var(--el-text-color-secondary);
+    }
+    .ski,
+    span.ski {
+      color: var(--el-text-color-placeholder);
+    }
+  }
+}
+.sk-unavail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+
+  b {
+    font-size: 12px;
   }
 }
 .pd-body {
@@ -576,7 +813,7 @@ void load();
     color: var(--el-text-color-placeholder);
   }
 }
-/* ── 智能体工作台专属观感（.cap-skill--ws，只在 /agent/caps 生效；旧后台 /ai/assistant-caps 原样）──
+/* ── 智能体工作台专属观感（.cap-skill--ws，工作台 / 设置壳生效；旧后台 /ai/assistant-caps 原样）──
    工作台口径：动作色 = 墨色（--app-text，Q13），主区里的次级列表不再套框（ZCode 裸列） */
 .cap-skill--ws .sk-acts :deep(.el-button--primary:not(.is-disabled)) {
   --el-button-bg-color: var(--app-text);
@@ -600,6 +837,9 @@ void load();
 
 @media (max-width: 900px) {
   .pd-wrap {
+    grid-template-columns: 1fr;
+  }
+  .sk-doc-grid {
     grid-template-columns: 1fr;
   }
   .pd-toc {

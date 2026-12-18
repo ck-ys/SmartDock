@@ -5,6 +5,19 @@
        不再随滚动容器一起被 translateY 平移（那就是红圈里"滚动时左侧刻度跳一下"的根因）。 -->
   <div class="chat-stage">
   <div ref="flowRef" class="dcs-flow" :class="{ full }">
+    <!-- B2（2026-12-16）：切换会话加载历史时显示轻量骨架，加载完成/失败后撤下 -->
+    <template v-if="state.opening">
+      <div class="flow-skel" role="status" aria-live="polite" aria-label="正在加载会话">
+        <span class="sk-line sk-bubble" />
+        <span class="sk-line sk-body" />
+        <span class="sk-line sk-body short" />
+        <span class="sk-line sk-bubble sm" />
+        <span class="sk-line sk-body" />
+        <span class="sk-line sk-body short" />
+        <span class="sk-text">正在加载会话…</span>
+      </div>
+    </template>
+    <template v-else>
     <!-- 五需求批 R4b 演示模式进度条（sticky 顶）：进行中/暂停（HITL 等确认）/完成三态 + 停止钮；
          批17 Q7：速度档三键（步间等待时长）+ 完成态小结条（重播/收起，不再 3.2s 自灭） -->
     <div v-if="demoTotal" class="demo-bar" role="status" aria-live="polite">
@@ -61,7 +74,7 @@
         <IconSpan name="warn" :size="13" />
         {{ blockedText(turn.compactionBlockedBefore) }}
       </div>
-      <!-- Q4-B：用户气泡右对齐、无头像；气泡 hover/focus 出复制/编辑（照 ZCode 阅读节奏） -->
+      <!-- Q4-B：用户气泡右对齐、无头像；气泡 hover/focus 出复制/复制到输入框（照 ZCode 阅读节奏） -->
       <div class="mrow-me" :class="{ first: ti === 0 }">
         <div class="me-wrap">
           <div class="bub" :data-tid="turn.id" :class="{ clamp: clampAble.has(turn.id) && !expandSet.has(turn.id) }">
@@ -70,12 +83,19 @@
           <button v-if="clampAble.has(turn.id)" class="bexp" :aria-expanded="expandSet.has(turn.id)" @click="toggleExpand(turn.id)">
             {{ expandSet.has(turn.id) ? '收起' : '展开全文' }}
           </button>
+          <!-- Q13：发送时带附件卡片（项目样式：小胶囊；完整文件名悬停可读） -->
+          <div v-if="turn.attachments && turn.attachments.length" class="me-atts" aria-label="本条消息附件">
+            <span v-for="a in turn.attachments" :key="a.name" class="me-att" :title="a.name">
+              <IconSpan name="paperclip" :size="12" />
+              <span class="me-att-n">{{ a.name }}</span>
+            </span>
+          </div>
           <span class="ts">{{ fmtTime(turn.startedAt) }}</span>
           <div class="me-ops">
             <button type="button" class="me-op" :title="copiedId === turn.id ? '已复制' : '复制问题'" :aria-label="copiedId === turn.id ? '已复制' : '复制问题'" @click="copyQuestion(turn)">
               <IconSpan :name="copiedId === turn.id ? 'check' : 'clipboard'" :size="13" />
             </button>
-            <button type="button" class="me-op" title="填入输入框编辑" aria-label="编辑问题" @click="editQuestion(turn)">
+            <button type="button" class="me-op" title="复制到输入框" aria-label="复制到输入框" @click="copyQuestionToDraft(turn)">
               <IconSpan name="pencil" :size="13" />
             </button>
           </div>
@@ -147,12 +167,13 @@
     >
       <IconSpan name="arrow-down" />
     </button>
+    </template>
   </div>
       <!-- 左侧回合刻度（2026-11-07 拍板 Q6 丙；2026-11-09 按 ZCode 真源码 ConversationTurnNavigator.tsx 重做；
            2026-12-07 02D 搬到滚动容器外当固定层）：形状=2px 高 × 12px 宽圆头短横杠；悬停按距离做"山峰"；
            不悬停时滚动位置对应那条变实色；悬停 120ms 出 320px 预览卡；回合 <2 条或留白不够时整条收起。 -->
       <nav
-        v-if="railOn"
+        v-if="railOn && !state.opening"
         ref="railEl"
         class="rail"
         aria-label="回合导航"
@@ -185,9 +206,9 @@
   <!-- 选区悬浮操作条（原型 selbar：深色胶囊；选中回答文字→＋加入对话/🔍 追问。
        Q3（20261011 拍板A）：定位改选区上方（不盖选中行），贴 flow 顶自动回落下方、左右钳制在流内；
        滚动时按活选区重定位跟随（选区滚出可视区=隐藏），不再滞留视口原位脱钩） -->
-  <div v-if="selBar" ref="selbarRef" class="selbar" :style="selbarStyle" role="toolbar" aria-label="选中文字操作">
-    <button title="把选中文字追加到输入框" @click="onSelAppend"><IconSpan name="plus" :size="13" /> 加入对话</button>
-    <button title="把选中文字填入输入框待编辑追问" @click="onSelAsk"><IconSpan name="search" :size="13" /> 单独追问</button>
+  <div v-if="selBar && !state.opening" ref="selbarRef" class="selbar" :style="selbarStyle" role="toolbar" aria-label="选中文字操作">
+    <button title="把选中文字复制到输入框（追加）" @click="onSelAppend"><IconSpan name="plus" :size="13" /> 加入对话</button>
+    <button title="把选中文字复制到输入框追问" @click="onSelAsk"><IconSpan name="search" :size="13" /> 单独追问</button>
   </div>
 </template>
 
@@ -235,7 +256,7 @@ const emit = defineEmits<{
   'elicit-done': [id: string];
   /** 题12 案1：结构化反问卡收卡（TurnBlock 转发宿主 store 移除） */
   resend: [text: string];
-  /** BN-7：重试直发（TurnBlock 转发） */
+  /** BN-7：再问直发（TurnBlock 转发） */
   'resend-run': [text: string];
   'resolve-hitl': [approved: boolean, remember?: boolean, edits?: HitlEdits];
   'new-session': [];
@@ -246,7 +267,7 @@ const emit = defineEmits<{
   pgoto: [payload: { missionId: string; missionName: string }];
   /** 批3 Q6 站内链导航（TurnBlock 转发；抽屉宿主收抽屉再跳） */
   mdnav: [url: string];
-  /** 选区条：填入输入框（append=true 追加；false 覆盖聚焦） */
+  /** 选区条：复制到输入框（append=true 追加；false 覆盖聚焦） */
   'draft-set': [text: string, append: boolean];
   /** BN-6：新手「帮我填一句」=回填输入框（不直接发，原型 stepsTry） */
   fill: [text: string];
@@ -305,8 +326,8 @@ async function copyQuestion(turn: AssistantTurn) {
     copiedId.value = '';
   }, 2000);
 }
-/** Q4-B：气泡 hover 编辑——把原问题填回输入框（覆盖草稿，不发请求） */
-function editQuestion(turn: AssistantTurn) {
+/** Q4-B：气泡 hover 复制到输入框——把原问题写进输入框（覆盖草稿，不发请求，不改原消息） */
+function copyQuestionToDraft(turn: AssistantTurn) {
   emit('draft-set', turn.question, false);
 }
 onBeforeUnmount(() => {
@@ -1131,6 +1152,48 @@ defineExpose({ jumpToStep, jumpToConfirm });
     animation: dcs-min 0.25s ease;
   }
 }
+/* B2（2026-12-16）：切换会话加载中的轻量骨架（仅用设计令牌，390 宽不溢出） */
+.flow-skel {
+  width: 100%;
+  max-width: var(--dcs-col-max, 900px);
+  align-self: center;
+  box-sizing: border-box;
+  padding: var(--dcs-space-xl) var(--dcs-space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcs-space-md);
+  overflow: hidden;
+}
+.flow-skel .sk-line {
+  display: block;
+  height: 12px;
+  border-radius: var(--dcs-radius-sm);
+  background: var(--dcs-bg-fill-light);
+  max-width: 100%;
+}
+.flow-skel .sk-bubble {
+  align-self: flex-end;
+  width: min(58%, 320px);
+  height: 32px;
+  border-radius: var(--dcs-radius-lg);
+  background: var(--dcs-bg-fill-lighter);
+  border: 1px solid var(--dcs-border-color-lighter);
+  box-sizing: border-box;
+}
+.flow-skel .sk-bubble.sm {
+  width: min(42%, 240px);
+  height: 26px;
+}
+.flow-skel .sk-body {
+  width: 86%;
+}
+.flow-skel .sk-body.short {
+  width: 62%;
+}
+.flow-skel .sk-text {
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-secondary);
+}
 @keyframes dcs-min {
   from {
     opacity: 0;
@@ -1176,6 +1239,33 @@ defineExpose({ jumpToStep, jumpToConfirm });
       mask-image: linear-gradient(#000 78%, transparent);
     }
   }
+  .me-atts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 4px;
+    max-width: 100%;
+  }
+  .me-att {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 2px 8px;
+    border: 1px solid var(--dcs-border-color-light);
+    border-radius: 999px;
+    background: var(--el-bg-color);
+    color: var(--dcs-text-secondary);
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .me-att-n {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .ts {
     position: absolute;
     top: -20px;
@@ -1191,7 +1281,7 @@ defineExpose({ jumpToStep, jumpToConfirm });
   .me-wrap:focus-within .ts {
     opacity: 1;
   }
-  /* Q4-B：气泡 hover/focus 操作（复制 / 编辑），不常驻 */
+  /* Q4-B：气泡 hover/focus 操作（复制 / 复制到输入框），不常驻 */
   .me-ops {
     position: absolute;
     top: -23px;

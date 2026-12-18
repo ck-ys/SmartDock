@@ -71,7 +71,7 @@ function emptyState(t: DockTurnLike, copy?: Record<string, DockIssueCopy>): Dock
       kind: 'rate',
       text: rateText(t, copy),
       isRate: true,
-      actions: hasCountdown && q ? [{ key: 'retry', label: '重试' }] : [],
+      actions: hasCountdown && q ? [{ key: 'retry', label: '再问一次' }] : [],
       retryAfterAt: t.retryAfterAt
     };
   }
@@ -84,7 +84,7 @@ function emptyState(t: DockTurnLike, copy?: Record<string, DockIssueCopy>): Dock
   if (action === 'wait') {
     return { id: t.id, question: q, kind: 'empty', text: `${base}，等几秒再试就好`, isRate: false, actions: [] };
   }
-  const actions: DockAction[] = q ? [{ key: 'retry', label: action === 'quota' ? '重新问一次' : '重试' }] : [];
+  const actions: DockAction[] = q ? [{ key: 'retry', label: '再问一次' }] : [];
   return { id: t.id, question: q, kind: 'empty', text: base, isRate: false, actions };
 }
 
@@ -133,7 +133,7 @@ export function buildDockState(turn: DockTurnLike | null | undefined, copy?: Rec
       kind: 'error',
       text: turn.errorMsg || '请求失败',
       isRate: false,
-      actions: q ? [{ key: 'retry', label: '重试' }] : []
+      actions: q ? [{ key: 'retry', label: '再问一次' }] : []
     };
   }
   if (turn.phase === 'done' && emptyTurn(turn)) {

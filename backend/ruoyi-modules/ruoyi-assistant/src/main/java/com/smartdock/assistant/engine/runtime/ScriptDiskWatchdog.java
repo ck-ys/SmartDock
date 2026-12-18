@@ -106,6 +106,11 @@ public final class ScriptDiskWatchdog implements AutoCloseable {
         }
     }
 
+    /** 构造时定下的上限（字节）：运行中的看门狗不随之后的配置保存变化 */
+    public long limitBytes() {
+        return limitBytes;
+    }
+
     /** 收尾再量一次：脚本在两次采样之间写爆又自己退出了，靠它兜住；close() 之后是空操作 */
     public void measureFinal() {
         sample();

@@ -6,8 +6,8 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.domain.model.AssistantAttachment;
 import com.smartdock.assistant.service.AssistantAttachmentService;
+import com.smartdock.assistant.support.ActiveScopeResolver;
 import org.dromara.common.core.domain.R;
-import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,6 +32,7 @@ import java.util.List;
 public class AssistantAttachmentController extends BaseController {
 
     private final AssistantAttachmentService attachmentService;
+    private final ActiveScopeResolver scopeResolver;
 
     /** 登记请求体（ossId=通用上传返回；threadId=AGUI 会话标识） */
     @Data
@@ -46,8 +47,9 @@ public class AssistantAttachmentController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/register")
     public R<AssistantAttachment> register(@RequestBody RegisterBo bo) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         AssistantAttachment row = attachmentService.register(
-            LoginHelper.getTenantId(), LoginHelper.getUserId(), bo.getThreadId(), bo.getOssId());
+            ctx.tenantId(), ctx.userId(), bo.getThreadId(), bo.getOssId());
         // parsed_text 大字段不回传前端（只回状态；正文由工具通道按需取）
         row.setParsedText(null);
         return R.ok(row);
@@ -57,8 +59,9 @@ public class AssistantAttachmentController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/list")
     public R<List<AssistantAttachment>> list(@RequestParam String threadId) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         List<AssistantAttachment> rows = attachmentService.listOwned(
-            LoginHelper.getTenantId(), LoginHelper.getUserId(), threadId);
+            ctx.tenantId(), ctx.userId(), threadId);
         rows.forEach(r -> r.setParsedText(null));
         return R.ok(rows);
     }
@@ -67,7 +70,8 @@ public class AssistantAttachmentController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @org.springframework.web.bind.annotation.PostMapping("/{id}")
     public R<Void> remove(@org.springframework.web.bind.annotation.PathVariable Long id) {
-        attachmentService.remove(LoginHelper.getTenantId(), LoginHelper.getUserId(), id);
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        attachmentService.remove(ctx.tenantId(), ctx.userId(), id);
         return R.ok();
     }
 }

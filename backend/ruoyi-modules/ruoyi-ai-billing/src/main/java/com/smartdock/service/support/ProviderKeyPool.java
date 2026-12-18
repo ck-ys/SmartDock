@@ -225,7 +225,9 @@ public class ProviderKeyPool {
             return null;
         }
         return rows.stream()
+            .filter(k -> !"0".equals(k.getEnabled()))
             .min(Comparator.comparing(AiProviderAccess::getId))
+            .or(() -> rows.stream().min(Comparator.comparing(AiProviderAccess::getId)))
             .orElse(null);
     }
 

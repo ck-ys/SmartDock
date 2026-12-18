@@ -54,4 +54,16 @@ public interface TenantBillingModeMapper extends BaseMapperPlus<TenantBillingMod
         + " AND NOT EXISTS (SELECT 1 FROM ai_credit_subscription s"
         + " WHERE s.tenant_id = #{tenantId} AND s.status = '1' AND s.end_time > #{now})")
     int revertToWalletIfStillExpired(@Param("tenantId") String tenantId, @Param("now") Date now);
+
+    /** Q21：读计费关闭租户的每日调用次数兜底上限；无行/NULL=未配置不设上限。 */
+    @Select("SELECT daily_call_cap FROM tenant_billing_mode WHERE tenant_id = #{tenantId}")
+    Integer selectDailyCallCap(@Param("tenantId") String tenantId);
+
+    /** Q21：只改 daily_call_cap 一列（NULL=清除上限），不动 consume_mode / 钱包兜底开关。 */
+    @Insert("INSERT INTO tenant_billing_mode (tenant_id, consume_mode, daily_call_cap, update_by, update_time)"
+        + " VALUES (#{tenantId}, 'WALLET', #{dailyCallCap}, #{updateBy}, #{updateTime})"
+        + " ON CONFLICT (tenant_id) DO UPDATE SET daily_call_cap = EXCLUDED.daily_call_cap,"
+        + " update_by = EXCLUDED.update_by, update_time = EXCLUDED.update_time")
+    int upsertDailyCallCap(@Param("tenantId") String tenantId, @Param("dailyCallCap") Integer dailyCallCap,
+                           @Param("updateBy") Long updateBy, @Param("updateTime") Date updateTime);
 }

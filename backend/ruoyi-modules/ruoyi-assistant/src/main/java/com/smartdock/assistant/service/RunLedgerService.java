@@ -73,6 +73,23 @@ public class RunLedgerService {
         if (exists == null || !exists.getUserId().equals(userId)) {
             throw new ServiceException("会话不存在或无权访问", 403);
         }
+        // Q13：首条消息发送同事务转正草稿会话（ensureConversation 被 persistUserRound 事务包住）
+        if ("1".equals(exists.getIsDraft())) {
+            int promoted = conversationMapper.promoteDraft(tenantId, userId, threadId, title);
+            if (promoted == 0) {
+                // 竞态（dsfh-data-boundary P1-10）：等待锁/转正窗口会内会话可能被并发转正或删除，
+                // 不能无条件改内存态返回 id——回查确认归属与状态，删了/异主 403，状态仍异常 409。
+                AssistantConversation latest = conversationMapper.selectByThread(tenantId, threadId);
+                if (latest == null || !userId.equals(latest.getUserId())) {
+                    throw new ServiceException("会话不存在或无权访问", 403);
+                }
+                if ("1".equals(latest.getIsDraft())) {
+                    throw new ServiceException("会话状态已变化，请刷新后重试", 409);
+                }
+                exists = latest;
+            }
+            exists.setIsDraft("0");
+        }
         // 归档会话拒写（批H P1-2）：「只读回放」后端强制——ARCHIVED 会话发消息 403，恢复后放行
         if ("ARCHIVED".equals(exists.getStatus())) {
             throw new ServiceException("会话已归档（只读回放），请先恢复会话后再发消息", 403);

@@ -55,6 +55,10 @@ public class Automation implements Serializable {
     /** 因哪个业务模块关闭而暂停（平台转向 B2）：NULL=未暂停；模块重开后扫描器自动清空 */
     private String pausedByModule;
 
+    /** 生命周期暂停原因（Q20-1）：OWNER_DISABLED/OWNER_DELETED/TENANT_DISABLED/TENANT_EXPIRED/TRANSFER_PENDING;
+     *  NULL=未暂停。非 NULL 时扫描器不认领，须本人确认恢复（重新启用/toggle）后才清空。 */
+    private String pauseReason;
+
     private String timeZone;
 
     /** 1=开 0=停 */

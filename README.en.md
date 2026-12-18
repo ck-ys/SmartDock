@@ -13,7 +13,7 @@
 
 **An open-source agent workbench that queries real data and runs real workflows.**
 
-SmartDock is not an SDK with a chat box bolted on. It is a runnable workbench: conversations on the left, a workspace on the right, one-click skills, visible tool calls, and human approval before any write.
+SmartDock is not an SDK with a chat box bolted on. It is a runnable workbench: conversations on the left, a workspace on the right, one-click skills, visible tool calls, and human approval before writes (default “Ask” mode; autonomy modes can relax this).
 
 Under the hood, agents are registered by `agentId` and run a ReAct tool loop. Business capabilities plug in through a tool SPI without touching the engine core. The same platform also ships a **user-profile engine** (events → metrics → snapshots), so the assistant can answer “how is this customer doing?”, not just “what tasks are open?”. The two engines are independent: profiles do not depend on the assistant, and the assistant does not depend on profiles.
 
@@ -36,7 +36,7 @@ Two independently reusable engines run in the same process: business systems fee
 
 - **Sessions**: ReAct tool loop, AGUI/SSE (28 event types), multi-session history; `@` files and `/` skills
 - **Skills**: Markdown `SKILL.md`, three-tier loading, role + tenant gates; edits take effect next turn
-- **Tool SPI**: one `BizToolProvider` bean exposes a business tool set; writes enter HITL approval
+- **Tool SPI**: one `BizToolProvider` bean exposes a business tool set; writes default to HITL approval
 - **Automation**: one sentence + one schedule; a read-only run on time, result in notifications and the session
 - **Sandbox**: optional one-shot sandbox for scripts, off by default; Windows and Linux guides
 
@@ -48,8 +48,8 @@ Two independently reusable engines run in the same process: business systems fee
 
 ## Three key flows
 
-- **Human-in-the-loop writes**: read-only tools run directly; writes stop at an approval card and only execute after confirmation — [hitl-flow.svg](docs/images/hitl-flow.svg)
-- **Sandbox (off by default)**: scripts run in a one-shot, non-root container with a read-only root, allow-listed commands, and time/memory limits — [sandbox-flow.svg](docs/images/sandbox-flow.svg)
+- **Human-in-the-loop writes**: read-only tools run directly; by default (Ask mode) writes stop at an approval card and only execute after confirmation; autonomy modes can allow file writes or all write tools — [hitl-flow.svg](docs/images/hitl-flow.svg)
+- **Sandbox (off by default)**: scripts run in a one-shot, non-root container with allow-listed commands and time/memory limits; isolation differs by route (local Docker: `--network none`, `--read-only`, pids 128; OpenSandbox: no network isolation or read-only root, pids 4096, 1 CPU / 512 MiB) — [sandbox-flow.svg](docs/images/sandbox-flow.svg)
 - **Deployment topology**: browser → frontend → backend → PostgreSQL / Redis / MinIO; the model provider is called after PII redaction; the sandbox is optional — [deploy-topology.svg](docs/images/deploy-topology.svg)
 
 ## How it compares
@@ -86,18 +86,20 @@ cd frontend && npm ci && npm run build:prod && cd ..
 cd deploy
 # create .env with POSTGRES_PASSWORD / REDIS_PASSWORD / MINIO_PASSWORD
 # and SMARTDOCK_AI_CONFIG_KEY / SMARTDOCK_MCP_HEADERS_KEY (two different random keys)
+# fresh database only: set SMARTDOCK_BOOTSTRAP_TOKEN (generate a random value >= 16 chars; do not commit it)
+# then open http://<host>/bootstrap and use it to create the first owner
 docker compose up -d --build
 ```
 
 ### Windows
 
-WSL2 + Docker Desktop is the recommended path: install WSL2, clone inside WSL2, then follow the Linux steps. A native Windows backend on port 8090 also works; the sandbox needs `eip = "127.0.0.1"` and a firewall rule. Full tested steps: [docs/sandbox.md](docs/sandbox.md) (Chinese).
+WSL2 + Docker Desktop is the recommended path: install WSL2, clone inside WSL2, then follow the Linux steps. A native Windows backend on port 8090 also works; the OpenSandbox route needs `eip = "127.0.0.1"` and a firewall rule. Full tested steps: [docs/sandbox.md](docs/sandbox.md) (Chinese).
 
 > The Chinese README is the source of truth for exact commands, default credentials, demo data, and troubleshooting: [detailed quick start](README.md#10-分钟跑起来).
 
 ## Sandbox
 
-The “run scripts” capability is off by default. When enabled, the assistant executes commands in a one-shot sandbox: non-root, only the session’s files mounted, time and memory limited, destroyed after the run. Windows 10/11 (Docker Desktop + native backend) and Linux (Docker Compose) guides: [docs/sandbox.md](docs/sandbox.md).
+The “run scripts” capability is off by default. When enabled, the assistant executes commands in a one-shot sandbox: non-root, only the session’s files mounted, time and memory limited, destroyed after the run. Isolation differs by route: local Docker has `--network none`, `--read-only`, and pids 128; OpenSandbox has no network isolation or read-only root, with pids 4096 and 1 CPU / 512 MiB. Windows 10/11 (Docker Desktop + native backend) and Linux (Docker Compose) guides: [docs/sandbox.md](docs/sandbox.md).
 
 ## Tech stack
 

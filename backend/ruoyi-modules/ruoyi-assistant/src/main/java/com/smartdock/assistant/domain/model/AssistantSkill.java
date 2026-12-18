@@ -6,6 +6,7 @@ import lombok.Data;
 
 import java.io.Serial;
 import java.io.Serializable;
+import java.util.Date;
 
 /**
  * 技能在线层（5b 批，2026-10-28 拍板 题1 甲/题2 甲）：技能内容的数据库行。
@@ -53,6 +54,24 @@ public class AssistantSkill implements Serializable {
 
     /** 所属业务模块（平台转向 B2，2026-12-14）：core=核心恒可见；其余跟随模块开关（空读作 core） */
     private String moduleKey;
+
+    /** Q16（2026-12-16）：成员自助安装/来源追溯字段——来源标识（official/来源 id/import） */
+    private String source;
+
+    /** Q16：安装包版本 */
+    private String version;
+
+    /** Q16：SKILL.md 内容指纹（SHA-256） */
+    private String sha256;
+
+    /** Q16：安装操作人（成员自助安装时记录；管理员保存行可为空） */
+    private Long installedBy;
+
+    /** Q16：安装时间 */
+    private Date installedAt;
+
+    /** Q16：1=技能包含 scripts/references/assets，0/null=纯提示词 */
+    private Integer hasScripts;
 
     /** 创建人（userId） */
     private Long createBy;

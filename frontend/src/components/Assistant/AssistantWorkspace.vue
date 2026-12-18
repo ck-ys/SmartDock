@@ -29,6 +29,85 @@
           <button class="side-close" type="button" aria-label="关闭会话列表" @click="sideOpen = false"><IconSpan name="x" /></button>
         </div>
         <AgentSideNav @navigate="sideOpen = false" />
+        <!-- 图标接线板 Q1补-1（2026-12-18）：文件夹区——上传本地文件夹时先命名，左栏单列带细线文件夹图标的条目。
+             默认视图单列、不进下方时间分组；筛选视图（已置顶 / 进行中 / 已归档）隐藏本区，文件夹任务在列表里平铺（行首保留文件夹图标）。 -->
+        <div v-if="taskFilter === 'recent'" class="ag-folder-sec" data-folder-section>
+          <div class="ag-folder-hd">
+            <span class="ag-folder-title">文件夹</span>
+            <span class="ag-list-count">{{ agentFolderCount }}</span>
+            <span class="sp" />
+            <button
+              type="button"
+              class="ag-list-ic ag-folder-add"
+              title="上传文件夹（先命名再创建文件夹任务）"
+              aria-label="添加文件夹"
+              @click="pickFolderForTask"
+            >
+              <IconSpan name="plus" :size="14" />
+            </button>
+          </div>
+          <div v-if="displayFolderTasks.length > 0" class="ag-folder-list">
+            <div
+              v-for="c in displayFolderTasks"
+              :key="c.id"
+              class="conv-item ag-folder-row"
+              :class="{ on: c.id === selectedId }"
+              :aria-current="c.id === selectedId ? 'true' : undefined"
+              :tabindex="0"
+              @keydown.enter.prevent="openFolderTask(c)"
+              @keydown.space.prevent="openFolderTask(c)"
+              @click="openFolderTask(c)"
+            >
+              <span class="s-folder" aria-hidden="true"><IconSpan name="folder" :size="16" /></span>
+              <div class="c-main">
+                <div class="c-title" @dblclick.stop="startRename(c)">
+                  <template v-if="renamingId === c.id">
+                    <input
+                      ref="renameRef"
+                      v-model="renameVal"
+                      class="c-rename"
+                      maxlength="60"
+                      @keydown.enter.stop="saveRename(c)"
+                      @keydown.esc.stop="renamingId = ''"
+                      @blur="saveRename(c)"
+                    />
+                  </template>
+                  <template v-else>{{ displayTitle(c) }}</template>
+                </div>
+              </div>
+              <span v-if="renamingId !== c.id && c.id !== 'tmp'" class="c-ops">
+                <button
+                  type="button"
+                  title="更多"
+                  aria-label="更多"
+                  aria-haspopup="menu"
+                  :aria-expanded="folderMenuId === c.id"
+                  @click.stop="toggleFolderMenu(c.id)"
+                  @keydown.stop
+                >
+                  <IconSpan name="ellipsis" :size="14" />
+                </button>
+              </span>
+              <div v-if="folderMenuId === c.id" class="ag-folder-menu" role="menu" @click.stop @keydown.stop>
+                <button type="button" role="menuitem" class="ag-filter-it" @click="folderMenuRename(c)">重命名</button>
+                <button type="button" role="menuitem" class="ag-filter-it" @click="folderMenuAppend(c)">上传文件夹</button>
+                <button type="button" role="menuitem" class="ag-filter-it" @click="folderMenuPin(c)">{{ pins.includes(String(c.id)) ? '取消置顶' : '置顶' }}</button>
+                <button type="button" role="menuitem" class="ag-filter-it" @click="folderMenuArchive(c)">归档</button>
+              </div>
+            </div>
+            <button
+              v-if="folderTasks.length > FOLDER_SECTION_LIMIT"
+              type="button"
+              class="ag-folder-more"
+              @click="folderExpanded = !folderExpanded"
+            >
+              {{ folderExpanded ? '收起' : `显示全部 ${folderTasks.length} 个` }}
+            </button>
+          </div>
+          <button v-else type="button" class="ag-folder-empty" @click="pickFolderForTask">
+            {{ kw.trim() ? '没有匹配的文件夹' : '还没有文件夹 · 点 ＋ 上传' }}
+          </button>
+        </div>
         <!-- Q6-1：任务列表头（14px/500 + 搜索/筛选图标）；任务计数并入这里，不再叠第二个「任务」折叠条 -->
         <div class="ag-list-hd">
           <span class="ag-list-title">任务列表</span>
@@ -96,14 +175,14 @@
         <!-- 工作台空态（ZCode 口径）：一枚线性图标 + 一句说明，不用 Element 默认 3D 纸盒；
              会话页（variant=session）仍走原 el-empty，双宿主互不影响 -->
         <div
-          v-if="variant === 'agent' && !loading && displayGroups.length === 0 && displayArchived.length === 0"
+          v-if="variant === 'agent' && !loading && emptyList"
           class="ag-side-empty"
         >
           <IconSpan name="message" :size="18" />
           <p>{{ kw.trim() ? `没有匹配「${kw.trim()}」的会话` : taskFilter === 'archived' ? '还没有已归档的任务' : taskFilter === 'pinned' ? '还没有置顶任务' : taskFilter === 'running' ? '当前没有进行中的任务' : '还没有会话——点上面「新任务」开始' }}</p>
         </div>
         <el-empty
-          v-else-if="!loading && displayGroups.length === 0 && displayArchived.length === 0"
+          v-else-if="!loading && emptyList"
           :description="kw.trim() ? `没有匹配「${kw.trim()}」的会话` : '还没有会话——点「新会话」开始'"
           :image-size="64"
         />
@@ -133,8 +212,9 @@
                 @keydown.space.prevent="openConversation(c)"
                 @click="openConversation(c)"
               >
-                <!-- Q9-A：左侧 16px 槽只放「置顶 / 运行 / 出错」 -->
-                <span v-if="pins.includes(String(c.id))" class="s-pin" title="已置顶"><IconSpan name="map-pin" :size="14" /></span>
+                <!-- Q9-A：左侧 16px 槽只放「置顶 / 运行 / 出错」；图标接线板 Q1补-1：筛选视图平铺的文件夹任务行首保留文件夹图标 -->
+                <span v-if="c.folderTask === '1'" class="s-folder" aria-hidden="true"><IconSpan name="folder" :size="16" /></span>
+                <span v-else-if="pins.includes(String(c.id))" class="s-pin" title="已置顶"><IconSpan name="map-pin" :size="14" /></span>
                 <span v-else-if="rowStatus(c) === 'error'" class="sdot sdot-err" title="最近一轮出错，可点重试" />
                 <span v-else-if="rowStatus(c) === 'answering'" class="sspin" title="正在回答…"><IconSpan name="loader-circle" :size="14" /></span>
                 <span v-else class="sslot" aria-hidden="true" />
@@ -197,6 +277,7 @@
             @keydown.space.prevent="openConversation(c)"
             @click="openConversation(c)"
           >
+            <span v-if="c.folderTask === '1'" class="s-folder" aria-hidden="true"><IconSpan name="folder" :size="16" /></span>
             <div class="c-main">
               <div class="c-title">{{ displayTitle(c) }}</div>
             </div>
@@ -240,7 +321,7 @@
     <section v-if="subView" class="main auto-host" :aria-label="subViewLabel" :inert="(isMobile && sideOpen) || undefined">
       <div v-if="variant === 'agent'" class="main-hd ag-main-hd is-sub">
         <button class="side-toggle" type="button" @click="sideOpen = true"><IconSpan name="history" :size="16" /> 历史会话</button>
-        <IconSpan name="folder" :size="16" class="main-hd-ico" />
+        <img class="main-hd-ico" :src="folderIconUrl()" alt="" aria-hidden="true" />
         <span class="main-hd-title">{{ subViewLabel }}</span>
         <span class="sp" />
         <button v-if="props.canEnterBackend" class="hd-back" type="button" title="进入企业后台" aria-label="进入企业后台" @click="emit('enterBackend')">
@@ -257,7 +338,7 @@
       <div v-if="variant === 'agent'" class="main-hd ag-main-hd" :class="{ 'is-draft': agEmpty }">
         <button class="side-toggle" type="button" @click="sideOpen = true"><IconSpan name="history" :size="16" /> 历史会话</button>
         <template v-if="!agEmpty">
-          <IconSpan name="folder" :size="16" class="main-hd-ico" />
+          <img class="main-hd-ico" :src="folderIconUrl()" alt="" aria-hidden="true" />
           <span class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
           <div class="main-more-wrap">
             <button
@@ -277,6 +358,7 @@
               <button v-if="selected" type="button" role="menuitem" @click="morePin">{{ pins.includes(String(selected.id)) ? '取消置顶' : '置顶' }}</button>
               <button v-if="selected" type="button" role="menuitem" @click="moreArchive">归档</button>
               <button type="button" role="menuitem" @click="moreNew">新任务</button>
+              <button type="button" role="menuitem" data-action="my-actions" @click="openMyActions">我的动作</button>
             </div>
           </div>
         </template>
@@ -448,27 +530,8 @@
         @jump-confirm="msgFlowRef?.jumpToConfirm()"
       />
 
-      <!-- 动作账本（查库留痕对账，G3；选中会话时展示） -->
-      <el-collapse v-if="actions.length > 0" class="act-ledger">
-        <el-collapse-item :title="`动作账本（${actions.length} 条查库留痕）`">
-          <el-table :data="actions" size="small">
-            <el-table-column label="动作" width="140">
-              <!-- 批I 账本两列：动作列复用 ACT 工具词典（旧英文工具名直出） -->
-              <template #default="{ row }">{{ ACT[row.toolName] ?? row.toolName }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="90">
-              <!-- 批I 账本两列：旧按不存在的 SUCCESS 枚举判色永不命中+英文直出→logSt 共用映射 -->
-              <template #default="{ row }">
-                <el-tag :type="logSt(row.status).type" size="small">{{ logSt(row.status).label }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="结果摘要" prop="resultSummary" show-overflow-tooltip />
-            <el-table-column label="时间" width="150">
-              <template #default="{ row }">{{ fmtTime(row.createTime) }}</template>
-            </el-table-column>
-          </el-table>
-        </el-collapse-item>
-      </el-collapse>
+      <!-- Q18（2026-12-15 拍板 Q18-1）：底部动作账本整块移除；审计留在助手后台审计页，
+           回合过程明细仍在本页 TurnBlock 内，listActions API 保留给 AssistantDrawer 恢复在途轮用 -->
 
       <!-- 右侧文件栏（Q11：≥1280 常驻 400px；更窄退成 86vw 抽屉）。点开才出现；
            写入完成只刷新清单、不自动再开（Q12） -->
@@ -479,6 +542,9 @@
           :loading="fpLoading"
           :error="fpError"
           :max-width="fpMaxWidth"
+          :turns="state.turns"
+          :busy="state.sending"
+          @quote="onFpQuote"
           @close="filePanel.close()"
           @back="onFpBack"
           @restore="onFpRestore"
@@ -510,6 +576,9 @@
           :loading="fpLoading"
           :error="fpError"
           :resizable="false"
+          :turns="state.turns"
+          :busy="state.sending"
+          @quote="onFpQuote"
           @close="filePanel.close()"
           @back="onFpBack"
           @restore="onFpRestore"
@@ -528,7 +597,7 @@
         <h4>三步上手</h4>
         <ol class="help-steps">
           <li>选择左侧会话，或点「{{ variant === 'agent' ? '新任务' : '新会话' }}」开始提问</li>
-          <li>需要查数据时它会自己查，涉及催办等会动真实数据的操作先弹确认卡</li>
+          <li>需要查数据时它会自己查；默认「先问」档弹确认卡，其它档按运行模式档位放行</li>
           <li>回答尾部有费用与「AI 生成」标识，重要数字以系统页面为准</li>
         </ol>
         <h4>会话管理</h4>
@@ -542,6 +611,70 @@
         <el-button type="primary" @click="help.hide()">开始使用</el-button>
       </template>
     </el-dialog>
+
+    <!-- Q18-2：成员「我的动作」只读列表（本人范围；导出权限归管理员审计页，不恢复底部账本） -->
+    <el-dialog v-model="myActionsOpen" title="我的动作" width="min(680px, 92vw)" append-to-body>
+      <p class="my-actions-note" data-action-retention-note>
+        写操作记录按保留期自动清理（默认 180 天）；导出仅限管理员在助手后台审计页操作，此处成员只读。
+      </p>
+      <div v-if="myActionsLoading" class="my-actions-state" role="status">正在加载我的写操作记录…</div>
+      <div v-else-if="myActionsError" class="my-actions-state my-actions-error" role="alert">
+        <span>{{ myActionsError }}</span>
+        <button type="button" class="my-actions-retry" @click="loadMyActions">重试</button>
+      </div>
+      <div v-else-if="myActionsRows.length === 0" class="my-actions-state">还没有写操作记录</div>
+      <ul v-else class="my-actions-list">
+        <li v-for="a in myActionsRows" :key="String(a.id)" class="my-actions-row">
+          <span class="my-actions-time">{{ fmtIsoTime(a.createTime) }}</span>
+          <b class="my-actions-tool">{{ a.toolName || '操作' }}</b>
+          <span class="my-actions-status">{{ myActionStatusText(a.status) }}</span>
+          <span class="my-actions-summary" :title="a.resultSummary || ''">{{ a.resultSummary || '—' }}</span>
+        </li>
+      </ul>
+      <template #footer>
+        <el-button @click="myActionsOpen = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 图标接线板 Q1补-1：上传文件夹前先确认名称（默认本地文件夹原名，1–60 字可改；只传副本） -->
+    <el-dialog
+      v-model="folderDialogOpen"
+      :title="folderDialogTitle"
+      width="min(420px, 92vw)"
+      append-to-body
+      :close-on-click-modal="!folderCreating"
+      :close-on-press-escape="!folderCreating"
+      :show-close="!folderCreating"
+      :before-close="onFolderDialogBeforeClose"
+    >
+      <div class="fd-body">
+        <template v-if="!folderAppendTarget">
+          <label class="fd-label" for="fd-name-input">文件夹名称</label>
+          <el-input
+            id="fd-name-input"
+            v-model="folderNameDraft"
+            maxlength="60"
+            show-word-limit
+            placeholder="给这个文件夹起个名字"
+            :disabled="folderCreating"
+            @keydown.enter="confirmFolderTask"
+          />
+        </template>
+        <p class="fd-sum">{{ folderPlanSummary }}</p>
+        <p class="fd-note">只传副本，原文件夹不会变；子目录会拍平；隐藏文件 / 超 3 层 / 不支持的类型 / 单个超 10 MB / 同名 / 超 50 MB 的会跳过。</p>
+        <p v-if="folderCreating" class="fd-progress" role="status">{{ folderProgressText }}</p>
+      </div>
+      <template #footer>
+        <el-button :disabled="folderCreating" @click="cancelFolderDialog">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="folderCreating"
+          :disabled="folderCreating || (!folderAppendTarget && !folderNameValid)"
+          @click="confirmFolderTask"
+        >{{ folderAppendTarget ? '上传文件夹' : '创建文件夹任务' }}</el-button>
+      </template>
+    </el-dialog>
+    <input ref="folderDirInputRef" type="file" hidden webkitdirectory multiple :accept="folderAccept" @change="onFolderDirChange" />
   </div>
 </template>
 
@@ -553,7 +686,7 @@
  * defineExpose 遥控口。其余行为与批D 会话页逐项一致（老功能零倒退）。原视角说明：
  * 左栏=会话管理（搜索/新会话/置顶 localStorage/重命名 PATCH/归档二次确认+恢复/活动绿点/
  * 相对时间分组/已归档折叠）；右栏=单例 store 接管的可继续对话区（批A0 架构兑现——
- * 与抽屉/全屏同一状态机，MsgFlow/Composer/GATE 全量复用）+ 动作账本（G3 查库留痕对账）。
+ * 与抽屉/全屏同一状态机，MsgFlow/Composer/GATE 全量复用）。Q18：底部动作账本已移除（审计在助手后台审计页）。
  * 权限=smartdock:assistant:use（菜单 11920 perms 同源）。
  */
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -562,6 +695,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ASSISTANT_ADMIN_PATH } from '@/router';
 import {
   archiveConversation,
+  createFolderTask,
   listActions,
   listConversationIssues,
   listConversations,
@@ -574,12 +708,16 @@ import {
 } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
 import { getAgentPrefs, motionReduced } from '@/components/Assistant/prefsStore';
-import { getAssistant, ACT, logSt, tryAcquireRemoteWatch, releaseRemoteWatch, PLAN_CONFIRM_TEXT, ASSISTANT_ISSUE_COPY } from '@/components/Assistant/useAssistant';
+import { getAssistant, tryAcquireRemoteWatch, releaseRemoteWatch, PLAN_CONFIRM_TEXT, ASSISTANT_ISSUE_COPY } from '@/components/Assistant/useAssistant';
 import type { AssistantBindings } from '@/components/Assistant/useAssistant';
 import { useHelpModal } from '@/components/Assistant/helpModal';
 import { relTime, cnDayDiff } from '@/components/Assistant/time';
 import { displayTitle, renameSeed, shouldRename } from '@/utils/assistantTitle';
 import { pushToast } from '@/components/Assistant/toastStore';
+import { createInterruptGuard } from '@/components/Assistant/assistantAbort';
+import { OPENING_BLOCKED_MSG, createOpeningGuard, shouldBlockSendForOpening } from '@/components/Assistant/assistantOpening';
+import { resolveEscAction } from '@/components/Assistant/assistantEsc';
+import { findVisibleHitlDock, fmtIsoTime, unwrap } from '@/components/Assistant/util';
 import { useEarlierMessages, type HistoryRow } from '@/components/Assistant/useEarlierMessages';
 import { assistantName } from '@/components/Assistant/nameState';
 import MsgFlow from '@/components/Assistant/MsgFlow.vue';
@@ -590,6 +728,17 @@ import { buildStatusCapsules } from '@/components/Assistant/statusCapsules';
 import { buildDockState, type DockActionKey } from '@/components/Assistant/workspaceDock';
 import { latestPendingPlan } from '@/components/Assistant/planDock';
 import { convPins, initConvPins, toggleConvPin } from '@/components/Assistant/conversationPins';
+import { ensureAssistantScope, identityFromUser } from '@/components/Assistant/assistantScope';
+import { initFavsScope } from '@/components/Assistant/favStore';
+import { resetSkillCatalog } from '@/components/Assistant/skillState';
+import { resetMcpCatalog } from '@/components/Assistant/mcpCatalog';
+import {
+  currentScopeEpoch,
+  getActiveScope,
+  isScopeEpochCurrent,
+  registerInflight,
+  subscribeScopeChange
+} from '@/utils/scopeContext';
 import { startTour } from '@/components/Assistant/useTour';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import BrandMark from '@/components/BrandMark.vue';
@@ -604,17 +753,29 @@ import FilePanel from '@/components/Assistant/FilePanel.vue';
 import { FILE_PANEL_HOST, filePanel } from '@/components/Assistant/filePanel';
 import { resetSessionOpened } from '@/components/Assistant/fileTree';
 import { createFileContentLoader } from '@/components/Assistant/filePanelLoader';
+import type { FileQuoteRef } from '@/components/Assistant/fileQuote';
 import { downloadSessionFile } from '@/components/Assistant/fileActions';
 import { extOf, parseFileResult } from '@/components/Assistant/fileCard';
+import { fileIconUrl, folderIconUrl } from '@/components/Assistant/fileIcon';
 import { fileErrorMessage } from '@/api/smartdock/assistant/fileErrorMessage';
 import {
   getWorkspaceFileContent,
   listWorkspaceFileVersions,
   listWorkspaceFiles,
   restoreWorkspaceFile,
+  uploadWorkspaceFile,
   type WorkspaceFileVersionVo,
   type WorkspaceFileVo
 } from '@/api/smartdock/assistant/workspaceFile';
+import {
+  SERVED_EXT,
+  SESSION_MAX_BYTES,
+  asFlatFile,
+  folderUploadSummary,
+  formatSize,
+  planFolderUpload,
+  type UploadPlan
+} from '@/components/Assistant/sessionFolderUpload';
 import type { AssistantTurn } from '@/components/Assistant/useAssistant';
 
 /** 批3.5·题2（★案甲：整页公共积木）：宿主只有两个——会话页(默认)与 /agent 工作台。
@@ -634,9 +795,15 @@ const userStore = useUserStore();
  *  （自动化 / 业务模块 / 部署形态 / 能力中心）；设置页是另一个顶层页面，走不到这里。 */
 const subView = computed(() => props.variant === 'agent' && isAgentSubview(route.path));
 const subViewLabel = computed(() => agentSubviewLabel(route.path) || '工作台子页');
-// E-10（2026-11-06）：置顶键按登录用户分开（换账号不串别人会话）
-initConvPins(userStore.userId);
-const prefs = getAgentPrefs(userStore.userId);
+// 作用域集成（Q2/Q3/Q7）：身份/持久化键按 tenantId:userId:scope 分格，进入即同步并迁移旧键
+const scopeTick = ref(0);
+const identity = computed(() => {
+  scopeTick.value;
+  return identityFromUser(userStore);
+});
+ensureAssistantScope(identity.value);
+initConvPins(identity.value, getActiveScope());
+const prefs = computed(() => getAgentPrefs(identity.value, getActiveScope()));
 const help = useHelpModal();
 
 /** 题10 乙：当前活着的反问卡（一次只显示一张；ZCode 同形——问完一张换下一张） */
@@ -650,7 +817,6 @@ const loading = ref(false);
 const conversations = ref<AssistantConversation[]>([]);
 const selected = ref<AssistantConversation | null>(null);
 const selectedId = ref<number | string>('');
-const actions = ref<AssistantAction[]>([]);
 const kw = ref('');
 const archOpen = ref(false);
 // ≤992 左侧会话栏改成「历史会话」抽屉
@@ -760,7 +926,10 @@ const archived = computed(() => filtered.value.filter((c) => c.status === 'ARCHI
 const archivedExpanded = computed(() => (archOpen.value ? archived.value : []));
 const grouped = computed(() => {
   void nowTick.value;
-  const act = filtered.value.filter((c) => c.status !== 'ARCHIVED');
+  // 图标接线板 Q1补-1：默认视图的文件夹任务在「文件夹」区单列，不进下方时间分组（筛选视图另走 agentGroups 平铺）
+  const act = filtered.value.filter(
+    (c) => c.status !== 'ARCHIVED' && !(props.variant === 'agent' && c.folderTask === '1')
+  );
   const g: Array<{ key: string; items: AssistantConversation[] }> = [];
   // Q4 甲（照 ZCode）：运行中的行浮到最上（含已置顶组之上），不新建分组标题；
   // 运行层用创建序（id 单调）稳定排序，不被流式事件刷得换位
@@ -827,7 +996,48 @@ function moreArchive() {
 }
 function moreNew() {
   moreOpen.value = false;
-  onNewSession();
+  void onNewSession();
+}
+/* Q18-2：成员「我的动作」——用既有 listActions({}) 只列本人写操作记录（后端按当前登录人裁剪），
+   不恢复底部账本、不新增后端接口；导出权限归管理员审计页，成员只读。 */
+const myActionsOpen = ref(false);
+const myActionsLoading = ref(false);
+const myActionsError = ref('');
+const myActionsRows = ref<AssistantAction[]>([]);
+let myActionsSeq = 0;
+const MY_ACTION_STATUS_TEXT: Record<string, string> = {
+  EXECUTING: '执行中',
+  DONE: '已完成',
+  FAILED: '失败',
+  REJECTED: '已拒绝',
+  REVOKED: '已撤回',
+  REVOKING: '撤回中',
+  REVOKE_FAILED: '撤回失败'
+};
+function myActionStatusText(status: string): string {
+  return MY_ACTION_STATUS_TEXT[status] ?? status ?? '—';
+}
+async function loadMyActions() {
+  const seq = ++myActionsSeq;
+  myActionsLoading.value = true;
+  myActionsError.value = '';
+  try {
+    const res = await listActions({});
+    if (seq !== myActionsSeq) return;
+    const rows = unwrap<AssistantAction[]>(res);
+    myActionsRows.value = Array.isArray(rows) ? rows : [];
+  } catch (e: any) {
+    if (seq !== myActionsSeq) return;
+    myActionsRows.value = [];
+    myActionsError.value = String(e?.msg || e?.message || '写操作记录读取失败');
+  } finally {
+    if (seq === myActionsSeq) myActionsLoading.value = false;
+  }
+}
+function openMyActions() {
+  moreOpen.value = false;
+  myActionsOpen.value = true;
+  void loadMyActions();
 }
 function onMoreDocClick(e: Event) {
   if (!moreOpen.value) return;
@@ -839,6 +1049,9 @@ function pickTaskView(k: TaskView) {
   taskFilterOpen.value = false;
 }
 function onDocPointerDown(e: Event) {
+  if (folderMenuId.value !== '' && e.target instanceof Element && !e.target.closest('.ag-folder-row')) {
+    folderMenuId.value = '';
+  }
   if (!taskFilterOpen.value) {
     return;
   }
@@ -863,6 +1076,28 @@ const agentGroups = computed(() => {
   }
   return grouped.value;
 });
+/** 图标接线板 Q1补-1（2026-12-18）：文件夹任务 = folderTask==='1' 的会话。
+ *  默认「最近更新」视图：活跃文件夹任务在「文件夹」区单列（不在下方时间分组重复出现）；
+ *  筛选视图（已置顶 / 进行中 / 已归档）：隐藏文件夹区，文件夹任务与普通任务一起按原规则平铺。 */
+const isFolderTask = (c: AssistantConversation) => c.folderTask === '1';
+const FOLDER_SECTION_LIMIT = 3;
+const folderTasks = computed(() => {
+  const list = filtered.value.filter((c) => isFolderTask(c) && c.status !== 'ARCHIVED');
+  // 置顶优先（与下方任务列表同口径）：已置顶的排前面，同组按置顶顺序
+  return list.sort((a, b) => {
+    const ia = pins.value.indexOf(String(a.id));
+    const ib = pins.value.indexOf(String(b.id));
+    if (ia === -1 && ib === -1) return 0;
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  });
+});
+const folderExpanded = ref(false);
+const displayFolderTasks = computed(() =>
+  folderExpanded.value ? folderTasks.value : folderTasks.value.slice(0, FOLDER_SECTION_LIMIT)
+);
+const agentFolderCount = computed(() => folderTasks.value.length);
 const displayGroups = computed(() => (props.variant === 'agent' ? agentGroups.value : grouped.value));
 const displayArchived = computed(() =>
   props.variant === 'agent' ? (taskFilter.value === 'archived' ? archived.value : []) : archivedExpanded.value
@@ -872,6 +1107,12 @@ const agentTaskCount = computed(() =>
     ? archived.value.length
     : displayGroups.value.reduce((n, g) => n + g.items.length, 0)
 );
+const emptyList = computed(() => {
+  if (displayGroups.value.length > 0 || displayArchived.value.length > 0) {
+    return false;
+  }
+  return !(props.variant === 'agent' && taskFilter.value === 'recent' && folderTasks.value.length > 0);
+});
 /** 批A 审查回修 P1-2：分组日界改北京自然日（cnDayDiff=now−item 天数），与 relTime 的
  *  「今天/昨天」判定同一套口径——修前浏览器本地零点与北京零点在时差窗内错开，会出现
  *  「行内显示昨天 22:00 却挂在今天分组」的自相矛盾 */
@@ -889,12 +1130,6 @@ function dayTime(t?: string): string {
   // 读一下 tick 让模板在分钟级刷新时重渲染（否则「刚刚」能挂一整天）
   void nowTick.value;
   return relTime(t);
-}
-function fmtTime(t?: string): string {
-  if (!t) {
-    return '';
-  }
-  return String(t).replace('T', ' ').slice(0, 16);
 }
 /** 批D Q11-A：侧栏行首状态槽（单槽互斥）。answering 只认生产相位
  *  （thinking/acting/writing）——done/error/waiting 时 sending 可能还没翻 false（收尾落账
@@ -952,6 +1187,30 @@ const { earlierBusy, hasEarlier, applyHistory, resetEarlierState, loadEarlier } 
   rebuildFromHistory,
   earliestHistoryId,
   prependEarlierHistory
+});
+/** B1（2026-12-16）：生成中切会话/新建先弹确认，确认后 stop 一次并给「已中断」回执 */
+const interruptGuard = createInterruptGuard({
+  getSending: () => state.sending,
+  getThreadId: () => state.threadId,
+  confirm: (opts) =>
+    ElMessageBox.confirm(opts.message, opts.title, {
+      confirmButtonText: opts.confirmButtonText,
+      cancelButtonText: opts.cancelButtonText,
+      type: opts.type
+    }),
+  stop: (pauseQueue) => stop(pauseQueue),
+  notify: (text, kind) => pushToast(text, kind)
+});
+/** B2（2026-12-16）：打开会话加载历史期间 opening=true，发送闸与加载骨架共用它 */
+const openingGuard = createOpeningGuard<AssistantConversation>({
+  setOpening: (o) => {
+    state.opening = o;
+  },
+  getSelection: () => ({ selected: selected.value, selectedId: selectedId.value }),
+  setSelection: (s, id) => {
+    selected.value = s;
+    selectedId.value = id;
+  }
 });
 // 单例多宿主绑定：会话页在场时草稿/toast/鉴权提示归本页（离开页面不清状态——单例池跨路由存续）
 // H8：持有绑定引用——unbind 按身份弹，抽屉还开着时本页卸载不再误弹抽屉的绑定
@@ -1032,13 +1291,11 @@ onBeforeUnmount(() => {
   mqFpWide.removeEventListener('change', syncFpWide);
 });
 
-// 草稿会话的 threadId 是客户端先铸的，会话行还没落库——此时拉文件清单必 404（新会话/刷新后每次访问都报）。
-// 以 draftMode 为准映射成 null；第一句发出去 draftMode 翻 false 后，同一个 threadId 才真正挂上。
-// 但 draftMode 翻 false 发生在请求发出时、后端 ensureConversation 落库之前，仍会 404——所以发送中只挂
-// threadId 不拉清单，等 sending 结束再补（2026-12-11 批2 审查 P2-1；发送中打开文件栏时由 openList 拉，
-// 那时会话已落库）。watch 的 sending 依赖就是为这次补拉。
+// Q13（2026-12-15 拍板）：草稿 threadId 在首次上传前会由 Composer 调 createDraftConversation 落库
+// （state.draftCreated=true）；落库后同一个 threadId 可正常拉文件清单/传会话文件夹，不再一律映射空串。
+// 未落库的纯草稿仍映射空串（会话行不存在必 404）；发送中只挂 threadId 不拉清单，等 sending 结束再补。
 watch(
-  () => [state.draftMode ? '' : state.threadId, state.sending] as const,
+  () => [state.draftMode && !state.draftCreated ? '' : state.threadId, state.sending] as const,
   ([id, sending]) => filePanel.setThread(id, { eagerList: !sending }),
   { immediate: true }
 );
@@ -1109,6 +1366,10 @@ watch(
 
 function onFpRetry() {
   void filePanel.refreshList();
+}
+/** 答案区板 Q5-1（2026-12-17）：文件/审查行「引用」→ 输入框上方引用条 */
+function onFpQuote(ref: FileQuoteRef) {
+  composerRef.value?.addFileQuote(ref);
 }
 
 function onToggleFiles() {
@@ -1279,7 +1540,7 @@ function runDockAction(key: DockActionKey) {
     return;
   }
   if (key === 'new-session') {
-    onNewSession();
+    void onNewSession();
   }
 }
 function dismissDockError() {
@@ -1379,7 +1640,12 @@ function onScrollEvt() {
   }
 }
 
-function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}) {
+function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}, attachments?: Array<{ name: string; size?: number }>) {
+  // B2（2026-12-16）：会话历史还在加载时，发送入口一律拦下（不带旧 threadId 发出去）
+  if (shouldBlockSendForOpening(state.opening)) {
+    pushToast(OPENING_BLOCKED_MSG, 'info');
+    return;
+  }
   // 归档会话前端拦截（批H P1-2；后端 ensureConversation 同口径 403 双保险）；
   // curConvArchived=单例闸（AU-36：抽屉打开的归档会话切到本页也拦）
   if (state.curConvArchived || selected.value?.status === 'ARCHIVED') {
@@ -1396,7 +1662,7 @@ function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}) {
     state.gatePendQ = q; // 须知门派生态：gatePendQ 非空即弹（AU-17）
     return;
   }
-  send(q, stamp, fwd);
+  send(q, stamp, fwd, attachments);
 }
 function onGateOk() {
   // 交接提示词被须知门挂起时，输入框里还留着同一句；放行后 gateOk 会把 pending 发出去，
@@ -1516,18 +1782,17 @@ function onPlanCancel(planId?: string) {
     });
 }
 
-function onNewSession() {
-  if (subView.value) router.push('/agent'); // 批A三审 P1：同 openConversation
+async function onNewSession() {
+  if (!(await interruptGuard.proceed('new'))) {
+    return;
+  }
   // 手机上点「新会话」后收起历史抽屉，新对话区直接可见
   sideOpen.value = false;
-  if (state.sending) {
-    stop(true);
-  }
-  newSession();
+  openingGuard.cancel();
+  newSession({ skipStop: true });
   resetEarlierState();
   selected.value = null;
   selectedId.value = '';
-  actions.value = [];
   // 搜索词一起清：不清的话新会话列表会被上一次的关键字过滤，用户以为会话没了
   kw.value = '';
 }
@@ -1561,14 +1826,26 @@ const realCount = computed(() => conversations.value.filter((c) => c.id !== 'tmp
 /** 同一时刻只允许一条列表请求：首屏 onMounted 和从设置页返回的 restoreSession 会同时触发，
  *  两条并发谁后回谁覆盖，偶发把刚恢复的临时行冲掉。后到的调用共享前一条的 Promise。 */
 let convLoadInFlight: Promise<void> | null = null;
+let convLoadSeq = 0;
 function loadConversations(silent = false): Promise<void> {
   if (convLoadInFlight) return convLoadInFlight;
-  convLoadInFlight = doLoadConversations(silent).finally(() => {
-    convLoadInFlight = null;
+  let p: Promise<void>;
+  p = doLoadConversations(silent).finally(() => {
+    if (convLoadInFlight === p) convLoadInFlight = null;
   });
-  return convLoadInFlight;
+  convLoadInFlight = p;
+  return p;
 }
 async function doLoadConversations(silent: boolean) {
+  const seq = ++convLoadSeq;
+  const epoch = currentScopeEpoch();
+  let cancelled = false;
+  const unregister = registerInflight(getActiveScope(), {
+    cancel: () => {
+      cancelled = true;
+    }
+  });
+  const stale = () => cancelled || seq !== convLoadSeq || !isScopeEpochCurrent(epoch);
   if (!silent) {
     loading.value = true;
   }
@@ -1579,6 +1856,7 @@ async function doLoadConversations(silent: boolean) {
       rows?: AssistantConversation[];
       total?: number;
     };
+    if (stale()) return;
     const head = ensureCurRow(res?.rows ?? []);
     // 草稿态第一句发出后：服务端已落库的真实行一出现就接管当前会话（标题/高亮跟上），
     // 不再靠临时行；只认 threadId 相同的行，避免把别人的会话选中。
@@ -1613,12 +1891,14 @@ async function doLoadConversations(silent: boolean) {
   } catch {
     /* 失败保持现有列表（request 层已 toast），勿变 unhandled rejection */
   } finally {
-    if (!silent) {
+    if (!stale()) {
       loading.value = false;
     }
+    unregister();
   }
 }
 const loadingMore = ref(false);
+let convMoreSeq = 0;
 async function loadMoreConversations() {
   // 慢网连点会并发翻页：先回的写 page3、后回的覆盖成 page2，顺序错乱还可能漏页
   if (loadingMore.value) {
@@ -1626,11 +1906,21 @@ async function loadMoreConversations() {
   }
   loadingMore.value = true;
   convPageNum.value += 1;
+  const seq = ++convMoreSeq;
+  const epoch = currentScopeEpoch();
+  let cancelled = false;
+  const unregister = registerInflight(getActiveScope(), {
+    cancel: () => {
+      cancelled = true;
+    }
+  });
+  const stale = () => cancelled || seq !== convMoreSeq || !isScopeEpochCurrent(epoch);
   try {
     const res = (await listConversations({ pageNum: convPageNum.value, pageSize: 50, status: 'ALL' })) as unknown as {
       rows?: AssistantConversation[];
       total?: number;
     };
+    if (stale()) return;
     const incoming = res?.rows ?? [];
     // 按 id 合并追加（同 id 行以新数据为准；选中行引用更换由 openConversation 重新点击对齐）
     // 自查回修(glm53 P2)：真实行到达时先剥掉同 threadId 的临时行，防同一会话双行
@@ -1645,24 +1935,19 @@ async function loadMoreConversations() {
       convTotal.value = res.total;
     }
   } catch {
-    convPageNum.value -= 1;
+    if (!stale()) convPageNum.value -= 1;
   } finally {
-    loadingMore.value = false;
+    if (!stale()) loadingMore.value = false;
+    unregister();
   }
 }
 
-/** 打开会话：DB messages 重放进单例（rebuildFromHistory 同步 threadId+清队列，P1-4/P1-3）+动作账本 */
-let openSeq = 0;
-
+/** 打开会话：DB messages 重放进单例（rebuildFromHistory 同步 threadId+清队列，P1-4/P1-3） */
 async function openConversation(c: AssistantConversation) {
-  // 批A三审 P1：子页视图里主区显示的是路由子页——点会话先回 /agent，
-  // 否则状态悄悄换了、在途回答被掐、画面却还停在子页
-  if (subView.value) router.push('/agent');
-  // 手机端选完会话即收起历史抽屉，主对话区全宽
-  sideOpen.value = false;
   // 自查回修(dspro P2)：临时行=当前正在用的会话本身，点它只对齐选中态即可——
-  // 走下方真实加载会拿 'tmp' 打 messages 接口报"会话加载失败"，还会先白停一次在途生成
+  // 走下方真实加载会拿 'tmp' 打 messages 接口报"会话加载失败"
   if (c.id === 'tmp') {
+    sideOpen.value = false;
     selected.value = c;
     selectedId.value = c.id;
     return;
@@ -1670,39 +1955,43 @@ async function openConversation(c: AssistantConversation) {
   // 业务批10 #2 P1：点开"正在生成的当前会话"不掐流——stop+重放会把消息区替换成 DB 快照，
   // 正在生成的部分丢失、尾部转圈直到收割；同 threadId 在飞时只对齐选中态，本地流继续播
   if (state.sending && state.threadId === c.threadId) {
+    sideOpen.value = false;
     selected.value = c;
     selectedId.value = c.id;
     return;
   }
-  if (state.sending) {
-    stop(true);
+  // B1：生成中切到别的会话先确认；取消则不改选中、不停流、不离开当前视图
+  if (!(await interruptGuard.proceed('switch', c.threadId))) {
+    return;
   }
-  // 连点序号守卫（批H P2-1）：两个并发 Promise.all 后完成者不得覆盖先选中者
-  const mySeq = ++openSeq;
-  // E-4（2026-11-06）：加载失败要回滚选中——否则左栏高亮在 C、state.threadId 还停在原会话，
-  // 用户接着发的消息就写进了另一个会话（最坏情况：以为在私聊 A，实际发到 B）
-  const prevSelected = selected.value;
-  const prevSelectedId = selectedId.value;
-  selected.value = c;
-  selectedId.value = c.id;
+  // Q4：子页视图里只恢复会话数据，不跳回 /agent 首页
+  // 手机端选完会话即收起历史抽屉，主对话区全宽
+  sideOpen.value = false;
+  // B2：确认之后才进入 opening；loader 代数同时防连点旧响应覆盖新会话
+  const mySeq = openingGuard.begin(c, c.id);
   // R6-1 主审回修（2026-12-08）：每次打开会话都算新的一次——「刚由助手新建」徽章以这一刻为界，
   // 切走再回来就不该还标（文件栏关掉再开不重置，见 fileTree.sessionOpenedAtOf）
   resetSessionOpened(c.threadId);
   // 单例归档闸（AU-36）：rebuildFromHistory 开头 reset 会清位，rebuild 之后再置
   const archived = c.status === 'ARCHIVED';
+  const epoch = currentScopeEpoch();
+  let cancelled = false;
+  const unregister = registerInflight(getActiveScope(), {
+    cancel: () => {
+      cancelled = true;
+    }
+  });
   try {
     // request 层返回整个 body（{code,msg,data}，与 TurnBlock resolveMessageId 同款取法）
     // 2026-11-11 Q3-2：同拉本会话「这轮为什么没回答」问题行（挂回对应回合；失败不拦会话打开）
-    const [msgs, acts, issues] = (await Promise.all([
+    const [msgs, issues] = (await Promise.all([
       listMessages(c.id, { limit: 100, tail: true }),
-      listActions({ threadId: c.threadId }),
       listConversationIssues(c.id).catch(() => null)
     ])) as unknown as [
       { data?: Array<{ role: string; content: string; totalTokens?: number; endReason?: string | null }> },
-      { data?: AssistantAction[] },
       { data?: AssistantRunIssue[] } | null
     ];
-    if (openSeq !== mySeq) {
+    if (cancelled || !isScopeEpochCurrent(epoch) || openingGuard.seq !== mySeq) {
       return;
     }
     const list = (msgs?.data ?? []) as HistoryRow[];
@@ -1710,7 +1999,8 @@ async function openConversation(c: AssistantConversation) {
     // 空会话也走 applyHistory：保 threadId（AU-16）且把「更早」游标复位
     applyHistory(list, c.threadId, issueRows, c.id);
     state.curConvArchived = archived;
-    actions.value = acts?.data ?? [];
+    // B2：历史已落到单例（threadId 切到新会话）再撤 opening，之后发送才放行
+    openingGuard.commit(mySeq);
     // ZCode 对齐 Q2（批B）：恢复该会话的任务清单（StatPanel TODO 分区）
     loadTodo(c.threadId);
     // 批6-#2：会话页在途轮恢复——run 仍 RUNNING（刷新/断连拆链，后端失联收割
@@ -1719,12 +2009,12 @@ async function openConversation(c: AssistantConversation) {
       watchPageRemote(c);
     }
   } catch {
-    if (openSeq === mySeq) {
-      // E-4：回滚到打开前的选中态（threadId 从未切过，回滚后左栏/消息区重新对齐）
-      selected.value = prevSelected;
-      selectedId.value = prevSelectedId;
+    // E-4：加载失败回滚到打开前的选中态（threadId 从未切过，回滚后左栏/消息区重新对齐）
+    if (!cancelled && isScopeEpochCurrent(epoch) && openingGuard.fail(mySeq)) {
       ElMessage.error('会话加载失败，请稍后再试');
     }
+  } finally {
+    unregister();
   }
 }
 
@@ -1738,7 +2028,7 @@ function onCompacted() {
 }
 
 /** 批6-#2：会话页在途轮轮询（抽屉 watchRemoteRun 同源口径的本地瘦身版）。
- *  守卫：openSeq（连点换会话旧 tick 自灭）+ selectedId 仍在本会话 + 本地非在飞
+ *  守卫：openingGuard.seq（连点换会话旧 tick 自灭）+ selectedId 仍在本会话 + 本地非在飞
  *  （用户刚发新问题时 rebuild 会擦在飞回合，远端结果下次打开可见）。 */
 const pageWatchers = new Map<string, ReturnType<typeof setInterval>>();
 function watchPageRemote(c: AssistantConversation) {
@@ -1756,11 +2046,11 @@ function watchPageRemote(c: AssistantConversation) {
   // 题5 续看：尾回合换新空占位并挂真流（重放从零重建，含已分段落库的部分正文场景）；
   // 未命中/失败静默走下方 3s 轮询兜底，终态后重开会话拉持久化真历史
   const placeholder = resumeStreamingPlaceholder();
-  const mySeq = openSeq;
+  const mySeq = openingGuard.seq;
   let ticks = 0;
   const timer = globalThis.setInterval(async () => {
     ticks += 1;
-    if (ticks > 60 || openSeq !== mySeq || selectedId.value !== c.id) {
+    if (ticks > 60 || openingGuard.seq !== mySeq || selectedId.value !== c.id) {
       globalThis.clearInterval(timer);
       pageWatchers.delete(c.threadId);
       releaseRemoteWatch(c.threadId);
@@ -1774,7 +2064,7 @@ function watchPageRemote(c: AssistantConversation) {
       }
       if (
         ticks > 60 &&
-        openSeq === mySeq &&
+        openingGuard.seq === mySeq &&
         selectedId.value === c.id &&
         placeholder &&
         state.turns[state.turns.length - 1] === placeholder &&
@@ -1801,7 +2091,7 @@ function watchPageRemote(c: AssistantConversation) {
         pageWatchers.delete(c.threadId);
         releaseRemoteWatch(c.threadId);
         // 传新鲜行（running=false）防重放后再挂轮询；本地在飞时不重建（同抽屉 m3 P1-5）
-        if (openSeq === mySeq && selectedId.value === c.id && !state.sending) {
+        if (openingGuard.seq === mySeq && selectedId.value === c.id && !state.sending) {
           await openConversation(row ?? c);
         }
       }
@@ -1811,6 +2101,53 @@ function watchPageRemote(c: AssistantConversation) {
   }, 3000);
   pageWatchers.set(c.threadId, timer);
 }
+
+/** 作用域切换：清旧作用域内存态（列表/选中/在途），按新格重载会话；服务端数据不动 */
+async function handleScopeChange() {
+  scopeTick.value += 1;
+  const id = identityFromUser(userStore);
+  const nextScope = getActiveScope();
+  initConvPins(id, nextScope);
+  initFavsScope(id, nextScope);
+  resetMcpCatalog();
+  resetSkillCatalog();
+  // 切作用域：旧格的「我的动作」记录不留在新格界面与请求里
+  myActionsSeq += 1;
+  myActionsOpen.value = false;
+  myActionsRows.value = [];
+  myActionsError.value = '';
+  myActionsLoading.value = false;
+  convLoadSeq += 1;
+  convMoreSeq += 1;
+  convLoadInFlight = null;
+  loading.value = false;
+  loadingMore.value = false;
+  convRefreshTimers.forEach((t) => clearTimeout(t));
+  convRefreshTimers = [];
+  openingGuard.cancel();
+  resetEarlierState();
+  pageWatchers.forEach((t, tid) => {
+    globalThis.clearInterval(t);
+    releaseRemoteWatch(tid);
+  });
+  pageWatchers.clear();
+  conversations.value = [];
+  convTotal.value = 0;
+  convPageNum.value = 1;
+  selected.value = null;
+  selectedId.value = '';
+  kw.value = '';
+  await loadConversations();
+}
+function syncScopeFromStore() {
+  scopeTick.value += 1;
+  ensureAssistantScope(identityFromUser(userStore));
+}
+const offScopeChange = subscribeScopeChange(() => {
+  void handleScopeChange();
+});
+window.addEventListener('tenant-changed', syncScopeFromStore);
+watch(() => [userStore.tenantId, userStore.userId], syncScopeFromStore);
 
 onMounted(async () => {
   await loadConversations();
@@ -1841,34 +2178,61 @@ onBeforeUnmount(() => {
   }
 });
 
-/** BN-10 原型 Esc 分层（会话页口径）：输入区弹层（AU-29）→ 生成中 Esc=停止（无面板可收；输入框内的 Esc 由组件自身处理） */
+/** BN-10 原型 Esc 分层（B3 统一纯函数）：重命名 → pendingAsk/help → 菜单/侧栏/输入区弹层 → gate → 生成中 stop */
 function onPageEsc(e: KeyboardEvent) {
   if (e.key !== 'Escape') {
     return;
   }
-  // 输入控件里的 Esc 归控件自己（重命名撤销、输入框弹层），别在这里顺手停止生成
   const t = e.target as HTMLElement | null;
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
-    return;
-  }
-  if (taskFilterOpen.value) {
-    taskFilterOpen.value = false;
-    return;
-  }
-  if (moreOpen.value) {
-    moreOpen.value = false;
-    moreBtnEl.value?.focus();
-    return;
-  }
-  if (sideOpen.value) {
-    sideOpen.value = false;
-    return;
-  }
-  if (composerRef.value?.escClosePop()) {
-    return;
-  }
-  if (state.sending) {
-    stop();
+  const action = resolveEscAction({
+    renaming: renamingId.value !== '' && renamingId.value !== null,
+    pendingAsk: !!pendingAsk.value,
+    helpOpen: help.open.value,
+    taskFilterOpen: taskFilterOpen.value,
+    moreOpen: moreOpen.value,
+    sideOpen: sideOpen.value,
+    composerPopOpen: !!composerRef.value?.hasOpenPop?.(),
+    gateOpen: showGate.value,
+    sending: state.sending,
+    inputFocused: !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+  });
+  switch (action) {
+    case 'cancel-rename':
+      renamingId.value = '';
+      return;
+    case 'pending-ask': {
+      const dock = findVisibleHitlDock();
+      dock?.focus({ preventScroll: true });
+      if (!dock) {
+        pushToast('还有一条确认未处理：请先在输入框上方选择确认或取消', 'info');
+      }
+      return;
+    }
+    case 'help':
+      help.hide();
+      return;
+    case 'task-filter':
+      taskFilterOpen.value = false;
+      return;
+    case 'more-menu':
+      moreOpen.value = false;
+      moreBtnEl.value?.focus();
+      return;
+    case 'side':
+      sideOpen.value = false;
+      return;
+    case 'composer-pop':
+      composerRef.value?.escClosePop();
+      return;
+    case 'gate':
+      return;
+    case 'stop':
+      onStop();
+      return;
+    case 'task-menu':
+    case 'session-menu':
+    case 'none':
+      return;
   }
 }
 watch(sideOpen, async (open) => {
@@ -1895,6 +2259,8 @@ onBeforeUnmount(() => {
 });
 // 路由离开弹栈归还绑定（批H P1-5）：抽屉 layout 常驻不重挂，不清会永久占用失效的 composerRef
 onUnmounted(() => {
+  offScopeChange();
+  window.removeEventListener('tenant-changed', syncScopeFromStore);
   getAssistant(userStore.userId).unbind(hostBinding);
   // 批6-#2：会话页轮询器随路由离开回收（同抽屉 dspro P2 泄漏口径）
   pageWatchers.forEach((t, tid) => {
@@ -1931,6 +2297,208 @@ async function restoreSession(threadId: string, draft?: string, title?: string) 
   if (draft && !(composerRef.value?.draftText ?? '').trim()) {
     composerRef.value?.setDraft(draft);
   }
+}
+
+/* ===== 图标接线板 Q1补-1（2026-12-18）：文件夹区——选本地文件夹 → 命名 → 建文件夹任务 → 传副本 ===== */
+const folderAccept = SERVED_EXT.map((e) => `.${e}`).join(',');
+const folderDirInputRef = ref<HTMLInputElement | null>(null);
+const folderDialogOpen = ref(false);
+const folderCreating = ref(false);
+const folderNameDraft = ref('');
+const folderPlan = ref<UploadPlan<{ relPath: string; size: number; file: File }> | null>(null);
+/** 追加上传目标：null=新建文件夹任务；非空=给已有文件夹任务追加文件夹 */
+const folderAppendTarget = ref<AssistantConversation | null>(null);
+const folderProgress = ref({ done: 0, total: 0 });
+/** 新建文件夹任务失败重试时复用同一 threadId（后端按 threadId 幂等；换 id 重试会留下两条空任务） */
+let pendingFolderTaskId = '';
+const folderMenuId = ref<number | string>('');
+const folderNameValid = computed(() => {
+  const n = folderNameDraft.value.trim();
+  return n.length >= 1 && n.length <= 60;
+});
+const folderDialogTitle = computed(() => {
+  const t = folderAppendTarget.value;
+  return t ? `上传到「${displayTitle(t)}」` : '添加文件夹';
+});
+const folderPlanSummary = computed(() => {
+  const p = folderPlan.value;
+  if (!p) return '';
+  return `将上传 ${p.accepted.length} 个文件（${formatSize(p.totalBytes)}）${p.rejected.length ? `；跳过 ${p.rejected.length} 个` : ''}`;
+});
+const folderProgressText = computed(() => {
+  const { done, total } = folderProgress.value;
+  return total > 0 ? `正在上传 ${done}/${total}…` : '正在创建文件夹任务…';
+});
+let folderRunId = 0;
+function newThreadId(): string {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : 'r-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+}
+function pickFolderForTask() {
+  folderAppendTarget.value = null;
+  folderDirInputRef.value?.click();
+}
+function appendFolderToTask(c: AssistantConversation) {
+  folderAppendTarget.value = c;
+  folderDirInputRef.value?.click();
+}
+async function onFolderDirChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  if (files.length === 0) {
+    folderAppendTarget.value = null;
+    return;
+  }
+  const entries = files.map((f) => ({
+    relPath: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name,
+    size: f.size,
+    file: f
+  }));
+  const appendTo = folderAppendTarget.value;
+  // 追加到已有文件夹任务时按「剩余配额」预检（已用字节从清单算；拉不到清单按 0 算，后端仍会兜底）
+  let used = 0;
+  if (appendTo) {
+    try {
+      const rows = await listWorkspaceFiles(appendTo.threadId);
+      used = (rows ?? []).reduce((sum, f) => sum + (f.bytes || 0), 0);
+    } catch {
+      used = 0;
+    }
+  }
+  const plan = planFolderUpload(entries, Math.max(0, SESSION_MAX_BYTES - used));
+  if (plan.accepted.length === 0) {
+    // 一个都不收：不弹命名框、不建任务（空文件夹 / 全被跳过 / 全超限）
+    pushToast(folderUploadSummary(plan), plan.rejected.length > 0 ? 'err' : 'ok');
+    folderAppendTarget.value = null;
+    pendingFolderTaskId = '';
+    return;
+  }
+  folderPlan.value = plan;
+  pendingFolderTaskId = '';
+  const firstRel = plan.accepted[0].relPath || '';
+  const seg = firstRel.split(/[\\/]/).filter(Boolean)[0] || '';
+  folderNameDraft.value = appendTo ? displayTitle(appendTo) : (seg || '文件夹').slice(0, 60);
+  folderProgress.value = { done: 0, total: plan.accepted.length };
+  folderDialogOpen.value = true;
+}
+function onFolderDialogBeforeClose(done: () => void) {
+  if (folderCreating.value) return;
+  folderPlan.value = null;
+  folderAppendTarget.value = null;
+  pendingFolderTaskId = '';
+  done();
+}
+function cancelFolderDialog() {
+  if (folderCreating.value) return;
+  folderDialogOpen.value = false;
+  folderPlan.value = null;
+  folderAppendTarget.value = null;
+  pendingFolderTaskId = '';
+}
+async function confirmFolderTask() {
+  if (folderCreating.value) return;
+  const plan = folderPlan.value;
+  if (!plan || plan.accepted.length === 0) return;
+  const appendTo = folderAppendTarget.value;
+  const name = folderNameDraft.value.trim();
+  if (!appendTo && !folderNameValid.value) {
+    pushToast('文件夹名称须为 1-60 个字符', 'err');
+    return;
+  }
+  folderCreating.value = true;
+  const run = ++folderRunId;
+  folderProgress.value = { done: 0, total: plan.accepted.length };
+  let task: AssistantConversation;
+  try {
+    if (appendTo) {
+      task = appendTo;
+    } else {
+      const tid = pendingFolderTaskId || (pendingFolderTaskId = newThreadId());
+      const res: any = await createFolderTask(tid, name);
+      const row = (res?.data ?? res) as AssistantConversation;
+      if (!row || !row.threadId) {
+        throw new Error(res?.msg || '文件夹任务创建失败');
+      }
+      pendingFolderTaskId = '';
+      task = row;
+    }
+  } catch (e: any) {
+    if (run !== folderRunId) return;
+    folderCreating.value = false;
+    pushToast(e?.message || e?.msg || '文件夹任务创建失败，请稍后再试', 'err');
+    return;
+  }
+  let failed = 0;
+  let firstErr = '';
+  let done = 0;
+  for (const item of plan.accepted) {
+    try {
+      await uploadWorkspaceFile(task.threadId, asFlatFile(item.file, item.relPath));
+    } catch (e: any) {
+      failed += 1;
+      if (!firstErr) firstErr = e?.message || e?.msg || '上传失败';
+    } finally {
+      done += 1;
+      folderProgress.value = { done, total: plan.accepted.length };
+    }
+  }
+  if (run !== folderRunId) {
+    folderCreating.value = false;
+    return;
+  }
+  folderCreating.value = false;
+  folderDialogOpen.value = false;
+  folderPlan.value = null;
+  folderAppendTarget.value = null;
+  await loadConversations(true);
+  const created = conversations.value.find((c) => c.threadId === task.threadId);
+  const target = created ?? task;
+  await openConversation(target);
+  const opened = state.threadId === target.threadId;
+  if (opened) filePanel.openList();
+  const openHint = opened ? '' : '（可在左侧文件夹区打开）';
+  if (failed === 0) {
+    pushToast(
+      appendTo
+        ? `已上传 ${plan.accepted.length} 个文件到「${displayTitle(task)}」${plan.rejected.length ? `，跳过 ${plan.rejected.length} 个` : ''}`
+        : `已创建文件夹任务「${displayTitle(task)}」：上传 ${plan.accepted.length} 个文件${plan.rejected.length ? `，跳过 ${plan.rejected.length} 个` : ''}${openHint}`,
+      plan.rejected.length ? 'info' : 'ok'
+    );
+  } else {
+    pushToast(
+      appendTo
+        ? `已上传到「${displayTitle(task)}」：${plan.accepted.length - failed} 个成功、${failed} 个失败（${firstErr}）；失败的可稍后在输入框「＋ → 上传到会话文件夹」重传${plan.rejected.length ? `，另跳过 ${plan.rejected.length} 个` : ''}`
+        : `已创建文件夹任务「${displayTitle(task)}」：上传 ${plan.accepted.length - failed} 个成功、${failed} 个失败（${firstErr}）；失败的可稍后在输入框「＋ → 上传到会话文件夹」重传${plan.rejected.length ? `，另跳过 ${plan.rejected.length} 个` : ''}${openHint}`,
+      'err'
+    );
+  }
+}
+async function openFolderTask(c: AssistantConversation) {
+  // 点开文件夹任务并打开右侧文件栏（手机档抽屉由 openConversation 收起）；
+  // 必须等会话真正切换完再开文件栏：openConversation 内有异步接口，nextTick 时 threadId 还没切（审查 P1 回修）
+  await openConversation(c);
+  if (state.threadId === c.threadId) filePanel.openList();
+}
+function toggleFolderMenu(id: number | string) {
+  folderMenuId.value = folderMenuId.value === id ? '' : id;
+}
+function folderMenuRename(c: AssistantConversation) {
+  folderMenuId.value = '';
+  startRename(c);
+}
+function folderMenuAppend(c: AssistantConversation) {
+  folderMenuId.value = '';
+  appendFolderToTask(c);
+}
+function folderMenuPin(c: AssistantConversation) {
+  folderMenuId.value = '';
+  togglePin(c);
+}
+function folderMenuArchive(c: AssistantConversation) {
+  folderMenuId.value = '';
+  void archiveConv(c);
 }
 
 defineExpose({
@@ -2699,7 +3267,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
       margin-right: calc(-1 * var(--sp-strip, 0px));
       padding-right: calc(14px + var(--sp-strip, 0px));
       position: relative;
-      z-index: 1;
+      /* Q18：高于 .dcs-flow(1) 与 .dcs-comp(2)——标题栏的 ⋯ 菜单是它的子层，
+         同 z=1 时被后面的消息流盖住，菜单看得见但点不到 */
+      z-index: 3;
       background: var(--el-bg-color);
       border-bottom: 1px solid var(--dcs-border-color-lighter);
       font-weight: 600;
@@ -2789,20 +3359,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
       max-width: 640px;
       margin-inline: auto;
     }
-    .act-ledger {
-      border-top: 1px solid var(--dcs-border-color-lighter);
-      margin: 0;
-
-      :deep(.el-collapse-item__header) {
-        padding: 0 14px;
-        font-size: 13px;
-      }
-      :deep(.el-collapse-item__content) {
-        padding: 0 14px 10px;
-      }
     }
   }
-}
 
 /* 手机档文件抽屉（2026-12-06）：抽屉自带的标题栏关掉了，面板自己的标题栏顶到最上面，内边距跟着归零
    （原先四边各 20px：390 宽的屏上面板只占 295px，头顶还多一个重复的标题栏）。
@@ -3178,9 +3736,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
   font-size: 14px;
   font-weight: 600;
 }
+/* 图标接线板 Q5：灰色线框文件夹 → ZCode 同款橙色文件夹图标（16px） */
 .dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .main-hd-ico {
   flex: none;
-  color: var(--color-foreground-subtle);
+  width: 16px;
+  height: 16px;
+  display: block;
+  object-fit: contain;
 }
 .dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .sp {
   flex: 1;
@@ -3268,7 +3830,65 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
   right: 0;
   z-index: 2;
 }
+.my-actions-note {
+  margin: 0 0 var(--dcs-space-md);
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-base);
+  line-height: 1.6;
+}
+.my-actions-state {
+  display: flex;
+  align-items: center;
+  gap: var(--dcs-space-sm);
+  padding: var(--dcs-space-lg) 0;
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-base);
+}
+.my-actions-error {
+  color: var(--dcs-color-danger);
+}
+.my-actions-retry {
+  padding: 2px var(--dcs-space-sm);
+  border: 1px solid var(--dcs-border-color);
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--dcs-text-primary);
+  font-size: var(--dcs-font-sm);
+  cursor: pointer;
+}
+.my-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcs-space-xs);
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.my-actions-row {
+  display: grid;
+  grid-template-columns: 140px 140px 80px minmax(0, 1fr);
+  gap: var(--dcs-space-sm);
+  align-items: start;
+  padding: var(--dcs-space-sm) 0;
+  border-bottom: 1px solid var(--dcs-border-color-lighter);
+  font-size: var(--dcs-font-base);
+}
+.my-actions-time,
+.my-actions-status {
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-sm);
+}
+.my-actions-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--dcs-text-regular);
+}
 @media (max-width: 992px) {
+  .my-actions-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
   .dcs-as-session.ws-in-agent {
     padding: 0;
   }
@@ -3289,5 +3909,176 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
   .dcs-as-session.ws-in-agent .hd-back-m {
     display: inline;
   }
+}
+
+/* ===== 图标接线板 Q1补-1（2026-12-18）：左栏「文件夹」区 + 添加文件夹命名框 ===== */
+.dcs-as-session .side {
+  .ag-folder-sec {
+    padding: 2px 0 2px;
+    /* 文件夹很多时本区自身滚动，别把下方任务列表挤没（审查 P2 回修） */
+    max-height: 38vh;
+    overflow-y: auto;
+    flex: none;
+  }
+  .ag-folder-hd {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 8px;
+    padding: 10px 8px 4px 10px;
+    border-top: 1px solid var(--dcs-border-color-lighter);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--dcs-text-secondary);
+    user-select: none;
+  }
+  .ag-folder-title {
+    flex: 1;
+    min-width: 0;
+  }
+  .ag-folder-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .ag-folder-row {
+    padding-right: 32px;
+
+    .s-folder {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--dcs-text-secondary);
+    }
+    .c-ops {
+      visibility: visible;
+    }
+  }
+  .ag-folder-more {
+    align-self: flex-start;
+    padding: 4px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--dcs-text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--dcs-text-primary);
+      text-decoration: underline;
+    }
+  }
+  .ag-folder-empty {
+    display: block;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--dcs-text-placeholder);
+    font-family: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--dcs-text-secondary);
+    }
+  }
+  .ag-folder-menu {
+    position: absolute;
+    top: calc(100% - 2px);
+    right: 4px;
+    z-index: 20;
+    min-width: 128px;
+    padding: 4px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-menu);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .ag-folder-row .ag-folder-menu .ag-filter-it {
+    padding: 6px 8px;
+  }
+  .conv-item .s-folder {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--dcs-text-secondary);
+  }
+}
+.fd-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fd-label {
+  font-size: 13px;
+  color: var(--dcs-text-secondary);
+}
+.fd-sum {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dcs-text-primary);
+}
+.fd-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dcs-text-secondary);
+}
+.fd-progress {
+  margin: 0;
+  font-size: 12px;
+  color: var(--el-color-primary);
+}
+.dcs-as-session.ws-in-agent .ag-folder-hd {
+  height: 28px;
+  margin-top: 0;
+  padding: 0 8px 0 10px;
+  box-sizing: border-box;
+}
+.dcs-as-session.ws-in-agent .ag-folder-hd .ag-list-ic:hover,
+.dcs-as-session.ws-in-agent .ag-folder-hd .ag-list-ic.on {
+  background: var(--color-surface-hover);
+  color: var(--color-foreground);
+}
+.dcs-as-session.ws-in-agent .ag-folder-row:hover {
+  background: var(--color-surface-hover);
+}
+.dcs-as-session.ws-in-agent .ag-folder-row.on {
+  background: var(--color-selected);
+}
+.dcs-as-session.ws-in-agent .ag-folder-row .c-ops {
+  right: 4px;
+  gap: 0;
+}
+.dcs-as-session.ws-in-agent .ag-folder-row .c-ops button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--dcs-radius-sm);
+}
+.dcs-as-session.ws-in-agent .ag-folder-row .c-ops button:hover {
+  background: var(--color-hover);
+}
+.dcs-as-session.ws-in-agent .ag-folder-menu {
+  background: var(--color-menu);
+  border-color: var(--color-border);
+}
+.dcs-as-session.ws-in-agent .ag-folder-menu .ag-filter-it:hover {
+  background: var(--color-menu-hover);
 }
 </style>

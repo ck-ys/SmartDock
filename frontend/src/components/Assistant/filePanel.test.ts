@@ -217,7 +217,9 @@ describe('文件栏：藏脚本的说明文档不出图片元素', () => {
     filePanel.setThread('t-panel');
     filePanel.openPending({ path: 'x.md', action: 'write', content: '# 说明\n\n说明 <img src=x onerror=alert(1)> 结束' });
     const { host } = await mount();
-    expect(host.querySelector('img'), '页面里没有图片元素').toBeNull();
+    // 图标接线板 Q4（2026-12-18）：顶栏「文件」前现在是真正的文稿图标 img.fp-ic；
+    // 这条守的是「正文渲染不出图片元素」——只看正文区（.fp-body），别把顶栏图标算进去
+    expect(host.querySelector('.fp-body img'), '正文里没有图片元素').toBeNull();
     expect(host.querySelector('script')).toBeNull();
     expect(text(host)).toContain('说明');
     expect(text(host)).toContain('结束');
@@ -337,7 +339,7 @@ describe('文件栏：按钮点了发生什么', () => {
     (host.querySelectorAll('.fp-rowbtn')[1] as HTMLElement).click();
     await nextTick();
     const menuItems = Array.from(document.querySelectorAll('.fp-rowmenu .fp-mi'));
-    expect(menuItems.map((e) => e.textContent?.trim())).toEqual(['历史版本', '下载']);
+    expect(menuItems.map((e) => e.textContent?.trim())).toEqual(['历史版本', '下载', '重命名', '移动', '删除']);
     (menuItems[0] as HTMLElement).click();
     // 宿主会在 pick 里切文件；此处模拟宿主
     filePanel.openSaved({ path: 'a.csv' });

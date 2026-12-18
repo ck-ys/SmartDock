@@ -62,3 +62,14 @@ export interface TenantInfo {
   tenantEnabled: boolean;
   voList: TenantVO[];
 }
+
+/**
+ * 邀请链接信息（匿名 GET /auth/invite/info?code=）
+ * 无效/过期/已撤销统一返回 valid=false，不区分原因防打探。
+ */
+export interface InviteInfoVO {
+  valid: boolean;
+  tenantName: string;
+  roleName: string;
+  expireAt: string | null;
+}

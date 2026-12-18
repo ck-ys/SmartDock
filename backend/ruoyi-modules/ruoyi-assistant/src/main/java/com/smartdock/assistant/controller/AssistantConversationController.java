@@ -13,6 +13,8 @@ import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.service.ConversationMetaService;
 import com.smartdock.assistant.service.ConversationResumeService.ResumeResult;
 import com.smartdock.assistant.service.ConversationResumeService;
+import com.smartdock.assistant.support.ActiveScopeResolver;
+import com.smartdock.assistant.service.PersonalDataCleanupService;
 import com.smartdock.assistant.service.PurgeService;
 import com.smartdock.assistant.service.RunLedgerService;
 import io.agentscope.core.agui.event.AguiEvent;
@@ -89,6 +91,10 @@ public class AssistantConversationController extends BaseController {
     private final ConversationQueryService conversationQueryService;
     /** 7B Q2 ★：会话元数据写（归档 / 重命名 / 恢复） */
     private final ConversationMetaService conversationMetaService;
+    /** Q22/03C：activeScope 头校验 + 统一租户上下文（个人/团队·公司/租户三端） */
+    private final ActiveScopeResolver scopeResolver;
+    /** Q20-1：管理端清除用户会话走统一清理服务并落清理报告 */
+    private final PersonalDataCleanupService personalDataCleanupService;
 
     /** 退款口径（三审回修 dspro-P2-1）：credits 订阅租户建侧 tryTurn 本就跳过，退回合须同口径
      *  跳过（同 AssistantRunRecorder#refundIfWallet）；查不到模式按钱包口径退（fail-open）。 */
@@ -117,8 +123,9 @@ public class AssistantConversationController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping(value = "/conversation/attach")
     public ResponseEntity<?> attach(@RequestParam String threadId) {
-        String tenantId = TenantHelper.getTenantId();
-        Long userId = LoginHelper.getUserId();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
+        Long userId = ctx.userId();
         ResumeResult prep = resumeService.prepare(tenantId, userId, threadId);
         if (prep instanceof ResumeResult.Failed failed) {
             return ResponseEntity.ok(R.fail(failed.message()));
@@ -186,13 +193,14 @@ public class AssistantConversationController extends BaseController {
         int safePage = Math.max(1, pageNum);
         int safeSize = Math.min(Math.max(1, pageSize), 100);
         String safeStatus = clampStatus(status);
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         List<AssistantConversation> rows = conversationQueryService.listConversations(
-            TenantHelper.getTenantId(), LoginHelper.getUserId(), safeSize, (safePage - 1) * safeSize, safeStatus);
+            ctx.tenantId(), ctx.userId(), safeSize, (safePage - 1) * safeSize, safeStatus);
         // 业务批4 Q4：回填 running（在途轮的会话刷新后仍标"生成中"）
-        conversationQueryService.markRunning(rows, TenantHelper.getTenantId(), LoginHelper.getUserId());
+        conversationQueryService.markRunning(rows, ctx.tenantId(), ctx.userId());
         TableDataInfo<AssistantConversation> data = TableDataInfo.build(rows);
         data.setTotal(conversationQueryService.countConversations(
-            TenantHelper.getTenantId(), LoginHelper.getUserId(), safeStatus));
+            ctx.tenantId(), ctx.userId(), safeStatus));
         return data;
     }
 
@@ -201,8 +209,9 @@ public class AssistantConversationController extends BaseController {
     @GetMapping("/conversation/by-thread")
     public R<AssistantConversation> byThread(@RequestParam String threadId) {
         // 7B：归属判定下沉（不存在与异主同判 null，防探测）；本类只留响应文案
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         AssistantConversation row = conversationQueryService.conversationByThreadOwned(
-            TenantHelper.getTenantId(), LoginHelper.getUserId(), threadId);
+            ctx.tenantId(), ctx.userId(), threadId);
         return row == null ? R.fail("会话不存在或已清理") : R.ok(row);
     }
 
@@ -226,8 +235,9 @@ public class AssistantConversationController extends BaseController {
     @GetMapping("/mention-tasks")
     public R<List<Map<String, String>>> mentionTasks(
         @RequestParam(required = false) String keyword) {
-        String tenantId = LoginHelper.getTenantId();
-        Long meId = LoginHelper.getUserId();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
+        Long meId = ctx.userId();
         List<Map<String, String>> rows = new java.util.ArrayList<>();
         com.smartdock.mission.service.TaskService taskService = taskServiceProvider.getIfAvailable();
         if (taskService == null) {
@@ -261,17 +271,18 @@ public class AssistantConversationController extends BaseController {
         // PG LIMIT..OFFSET 语法错 500（用户看不出原因）
         int safeLimit = Math.min(Math.max(1, limit), 100);
         int safePage = Math.max(1, pageNum);
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         // 2026-12-01 查漏板 G11：「加载更早的消息」按 id 游标向前翻（优先于 tail/分页——
         // 长会话尾部 100 条之外的历史，此前界面上没有任何入口）
         if (beforeId != null && beforeId > 0) {
-            return R.ok(conversationQueryService.listMessagesBefore(TenantHelper.getTenantId(),
-                LoginHelper.getUserId(), id, safeLimit, beforeId));
+            return R.ok(conversationQueryService.listMessagesBefore(ctx.tenantId(),
+                ctx.userId(), id, safeLimit, beforeId));
         }
         // 批A 二审 P1：tail=true 取最新 N 条（压缩重载/长会话打开——ASC 首页会截掉最新回答）
         return R.ok(tail
-            ? conversationQueryService.listMessagesTail(TenantHelper.getTenantId(), LoginHelper.getUserId(), id, safeLimit)
-            : conversationQueryService.listMessages(TenantHelper.getTenantId(),
-                LoginHelper.getUserId(), id, safeLimit, (safePage - 1) * safeLimit));
+            ? conversationQueryService.listMessagesTail(ctx.tenantId(), ctx.userId(), id, safeLimit)
+            : conversationQueryService.listMessages(ctx.tenantId(),
+                ctx.userId(), id, safeLimit, (safePage - 1) * safeLimit));
     }
 
     /** 本人归档会话（软通道 status=ARCHIVED）；铁律#21：DELETE→POST 保持路径（2026-10-16 批17 Q4，前端已同步） */
@@ -279,7 +290,8 @@ public class AssistantConversationController extends BaseController {
     @Log(title = "AI助手-归档会话", businessType = BusinessType.DELETE)
     @PostMapping("/conversation/{id}")
     public R<Void> archive(@PathVariable Long id) {
-        conversationMetaService.archiveConversation(TenantHelper.getTenantId(), LoginHelper.getUserId(), id);
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        conversationMetaService.archiveConversation(ctx.tenantId(), ctx.userId(), id);
         return R.ok();
     }
 
@@ -291,7 +303,8 @@ public class AssistantConversationController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/conversation/{id}/issues")
     public R<List<AssistantRunIssue>> issues(@PathVariable Long id) {
-        return R.ok(runLedgerService.listRunIssues(TenantHelper.getTenantId(), LoginHelper.getUserId(), id));
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        return R.ok(runLedgerService.listRunIssues(ctx.tenantId(), ctx.userId(), id));
     }
 
     /**
@@ -301,8 +314,9 @@ public class AssistantConversationController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/run/{runId}/issue")
     public R<AssistantRunIssue> runIssue(@PathVariable String runId) {
-        String tenantId = TenantHelper.getTenantId();
-        Long userId = LoginHelper.getUserId();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
+        Long userId = ctx.userId();
         AssistantRun run = runMapper.selectByRunId(runId);
         if (run == null || !tenantId.equals(run.getTenantId()) || !userId.equals(run.getUserId())) {
             return R.ok(null);
@@ -324,8 +338,9 @@ public class AssistantConversationController extends BaseController {
                         @RequestParam(required = false) String runId) {
         // 三审回修（dsflash/dspro）：租户口径与本文件其它端点同源（TenantHelper 动态优先），
         // 原用 LoginHelper 登录快照租户，超管切租户后 getSession 恒 miss=停止静默失效
-        String tenantId = TenantHelper.getTenantId();
-        Long userId = LoginHelper.getUserId();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
+        Long userId = ctx.userId();
         String rcUserId = "t:" + tenantId + ":" + userId;
         // 三审回修（三席共识 P1）：只对该 thread 最新 run 仍在 RUNNING 时打标+打断——
         // 盲打会把标记留给一个已终局的 run（残留=同 thread 下一轮被误判 user-stop）
@@ -437,9 +452,10 @@ public class AssistantConversationController extends BaseController {
     @PostMapping("/plan/cancel")
     public R<Void> cancelPlan(@RequestParam String threadId,
                               @RequestParam(required = false) String planId) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         AssistantConversation conv = conversationQueryService.conversationByThread(
-            TenantHelper.getTenantId(), threadId);
-        Long me = LoginHelper.getUserId();
+            ctx.tenantId(), threadId);
+        Long me = ctx.userId();
         PlanCancelAction action = planCancelAction(conv == null ? null : conv.getUserId(), me);
         if (action == PlanCancelAction.FORBIDDEN) {
             throw new org.dromara.common.core.exception.ServiceException("这个会话不是你的，不能操作", 403);
@@ -461,9 +477,10 @@ public class AssistantConversationController extends BaseController {
     @GetMapping("/plan/state")
     public R<com.smartdock.assistant.engine.core.AssistantPlanSignal.PlanState> planState(
         @RequestParam String threadId) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         AssistantConversation conv = conversationQueryService.conversationByThread(
-            TenantHelper.getTenantId(), threadId);
-        if (conv == null || !conv.getUserId().equals(LoginHelper.getUserId())) {
+            ctx.tenantId(), threadId);
+        if (conv == null || !conv.getUserId().equals(ctx.userId())) {
             return R.ok(new com.smartdock.assistant.engine.core.AssistantPlanSignal.PlanState("none", null));
         }
         return R.ok(planSignal.state(threadId));
@@ -491,7 +508,8 @@ public class AssistantConversationController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/conversation/todo")
     public R<List<AssistantTodoItem>> todo(@RequestParam String threadId) {
-        return R.ok(conversationQueryService.todoOf(TenantHelper.getTenantId(), LoginHelper.getUserId(), threadId));
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        return R.ok(conversationQueryService.todoOf(ctx.tenantId(), ctx.userId(), threadId));
     }
 
     /**
@@ -502,14 +520,15 @@ public class AssistantConversationController extends BaseController {
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/conversation/followups")
     public R<Map<String, Object>> followups(@RequestParam String threadId) {
-        AssistantConversation conv = conversationQueryService.conversationByThread(TenantHelper.getTenantId(), threadId);
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        AssistantConversation conv = conversationQueryService.conversationByThread(ctx.tenantId(), threadId);
         // 归属校验（七席审查 P2 回修）：与 todoOf 同口径显式拒异主——latestAssistant 的
         // user_id 过滤只是兜底，纵深防御不留「复用去参即越权」的口
-        if (conv == null || !conv.getUserId().equals(LoginHelper.getUserId())) {
+        if (conv == null || !conv.getUserId().equals(ctx.userId())) {
             return R.ok(Map.of("messageId", "0", "followups", List.of()));
         }
         AssistantMessage msg = conversationQueryService.latestAssistant(
-            TenantHelper.getTenantId(), LoginHelper.getUserId(), conv.getId());
+            ctx.tenantId(), ctx.userId(), conv.getId());
         List<String> items = List.of();
         if (msg != null && msg.getFollowupSuggestions() != null && !msg.getFollowupSuggestions().isBlank()) {
             try {
@@ -533,7 +552,8 @@ public class AssistantConversationController extends BaseController {
     @Log(title = "AI助手-重命名会话", businessType = BusinessType.UPDATE)
     @PostMapping("/conversation/{id}/title")
     public R<Void> rename(@PathVariable Long id, @RequestBody Map<String, String> body) {
-        conversationMetaService.renameConversation(TenantHelper.getTenantId(), LoginHelper.getUserId(), id, body.get("title"));
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        conversationMetaService.renameConversation(ctx.tenantId(), ctx.userId(), id, body.get("title"));
         return R.ok();
     }
 
@@ -542,7 +562,8 @@ public class AssistantConversationController extends BaseController {
     @Log(title = "AI助手-恢复会话", businessType = BusinessType.UPDATE)
     @PostMapping("/conversation/{id}/restore")
     public R<Void> restore(@PathVariable Long id) {
-        conversationMetaService.restoreConversation(TenantHelper.getTenantId(), LoginHelper.getUserId(), id);
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        conversationMetaService.restoreConversation(ctx.tenantId(), ctx.userId(), id);
         return R.ok();
     }
 
@@ -551,8 +572,8 @@ public class AssistantConversationController extends BaseController {
     @GetMapping("/action/list")
     public R<List<AssistantAction>> actions(@RequestParam(required = false) String runId,
                                                 @RequestParam(required = false) String threadId) {
-        return R.ok(actionService.listForUser(TenantHelper.getTenantId(),
-            LoginHelper.getUserId(), runId, threadId));
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        return R.ok(actionService.listForUser(ctx.tenantId(), ctx.userId(), runId, threadId));
     }
 
     /** 管理端清除用户会话（GDPR 式五表事务+agentscope 框架表；perm=session:manage，S-19）；铁律#21：DELETE→POST（2026-10-16 批17 Q4） */
@@ -560,17 +581,17 @@ public class AssistantConversationController extends BaseController {
     @Log(title = "AI助手-清除用户会话", businessType = BusinessType.DELETE)
     @PostMapping("/admin/session/purge")
     public R<Integer> purge(@RequestParam Long userId) {
-        String tenantId = TenantHelper.getTenantId();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
         // 080 修：先取 thread 清单（purgeUser 删行后就查不到了），事务提交后按清单清内存缓存
         List<String> threads = purgeService.threadIdsOfUser(tenantId, userId);
-        int n = purgeService.purgeUser(tenantId, userId);
-        // 框架表清理必须在五表事务提交之后（事务内失败语句会把 PG 事务打 aborted，
-        // COMMIT 静默回滚四表删除——G2 实证），缺失环境仅日志
-        purgeService.purgeAgentscopeSessions(tenantId, userId);
+        // Q20-1：管理端清除走统一清理服务（记录清理报告、工作区文件清除、提交后清 agentscope 会话）
+        PersonalDataCleanupService.CleanupOutcome outcome =
+            personalDataCleanupService.cleanupAsOutcome(tenantId, userId, ctx.userId(), null);
         // 080 修：悬挂确认卡缓存（含 argsJson）+步骤缓冲按 thread 配对清理——被清用户
         // 数据不再驻留内存至进程重启
         runRecorder.evictPendingInterrupts(threads);
         runRecorder.evictStepBuffers(threads);
-        return R.ok(n);
+        return R.ok(outcome.total());
     }
 }

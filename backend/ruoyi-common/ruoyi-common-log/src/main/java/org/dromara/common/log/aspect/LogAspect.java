@@ -23,6 +23,7 @@ import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessStatus;
 import org.dromara.common.log.event.OperLogEvent;
 import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.common.tenant.helper.TenantHelper;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.http.HttpMethod;
 import org.springframework.validation.BindingResult;
@@ -81,7 +82,9 @@ public class LogAspect {
 
             // *========数据库日志=========*//
             OperLogEvent operLog = new OperLogEvent();
-            operLog.setTenantId(LoginHelper.getTenantId());
+            String loginTenantId = LoginHelper.getTenantId();
+            String targetTenantId = resolveTargetTenantId(loginTenantId);
+            operLog.setTenantId(loginTenantId);
             operLog.setStatus(BusinessStatus.SUCCESS.ordinal());
             // 请求的地址
             String ip = ServletUtils.getClientIP();
@@ -110,6 +113,8 @@ public class LogAspect {
             StopWatch stopWatch = KEY_CACHE.get();
             stopWatch.stop();
             operLog.setCostTime(stopWatch.getDuration().toMillis());
+            // Q20/03C P0 #17：跨租户写操作留痕（真实操作人 / 登录租户 / 目标租户）
+            OperLogTraceSupport.applyCrossTenantTrace(operLog, loginTenantId, targetTenantId, loginUser.getUsername());
             // 发布事件保存数据库
             SpringUtils.context().publishEvent(operLog);
         } catch (Exception exp) {
@@ -117,6 +122,16 @@ public class LogAspect {
             log.error("异常信息:{}", exp.getMessage());
         } finally {
             KEY_CACHE.remove();
+        }
+    }
+
+    /** Q20/03C P0 #17：目标租户优先取动态租户（平台管理员切换后的目标租户），否则登录租户 */
+    private static String resolveTargetTenantId(String loginTenantId) {
+        try {
+            String target = TenantHelper.getTenantId();
+            return StringUtils.isNotBlank(target) ? target : loginTenantId;
+        } catch (Exception e) {
+            return loginTenantId;
         }
     }
 

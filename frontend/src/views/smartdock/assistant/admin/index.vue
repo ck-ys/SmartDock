@@ -110,21 +110,55 @@
       <!-- ============ 能力：一条控制台（工具栏 + 表格 + 行内改档 + 勾选批量 + 底部出口） ============ -->
       <!-- 会话文件已并入「运行与存储」页（板 B4，2026-12-12）：旧 ?tab=files 由 tabAlias 转到 runtime 并滚到存储节 -->
 
-      <!-- ============ 运行与存储（第二道门 + 会话文件；板 B2/B4：健康优先，文件并入） ============ -->
+      <!-- ============ 运行与存储（Q4-1：健康概览 + 运行环境 / 存储与转换两页签） ============ -->
       <div v-show="tab === 'runtime'" v-if="canRuntime || canConfig" class="adm-pane rt-pane">
-        <!-- 状态头：一句话说能不能跑 + 计数；失败卡里才展开原始原因 -->
+        <!-- 顶部健康概览：一句话状态 + 最近检测时间 + 通过 / 未过与已知限制分离说明 -->
         <div class="rt-top">
           <div class="rt-top-tx">
             <h2>运行与存储</h2>
-            <p class="rt-top-note">{{ rtTopNote }}</p>
-            <p v-if="canRuntime && rt" class="rt-top-counts">{{ rtCountsText }}</p>
+            <template v-if="canRuntime">
+              <div class="rt-health-line">
+                <StatusPill :tone="rtOverview.tone" :text="rtOverview.headline" />
+                <span class="rt-health-summary">{{ rtOverview.summary }}</span>
+              </div>
+              <p class="rt-health-note">
+                最近检测：{{ rtOverview.lastCheckText }}
+                <template v-if="rtOverview.knownCount"> · 已知限制 {{ rtOverview.knownCount }} 条不影响运行</template>
+                <template v-if="rtOverview.fallbackNote"> · {{ rtOverview.fallbackNote }}</template>
+              </p>
+              <p class="rt-top-counts">{{ rtOverview.countsText }}</p>
+            </template>
+            <p v-else class="rt-top-note">你当前只有存储查看权限：下面可查看会话文件与文档转换。</p>
           </div>
           <div v-if="canRuntime" class="rt-top-right">
-            <StatusPill :tone="rtState.tone" :text="rtState.text" />
             <el-button size="small" :loading="rtLoading" @click="loadRuntime(true)">重新检测</el-button>
           </div>
         </div>
 
+        <div class="rt-tabs" role="tablist" aria-label="运行与存储分区">
+          <button
+            type="button"
+            role="tab"
+            class="rt-tab"
+            :class="{ on: rtSubTab === 'runtime' }"
+            :aria-selected="rtSubTab === 'runtime' ? 'true' : 'false'"
+            @click="onRuntimeSubTab('runtime')"
+          >
+            运行环境
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="rt-tab"
+            :class="{ on: rtSubTab === 'storage' }"
+            :aria-selected="rtSubTab === 'storage' ? 'true' : 'false'"
+            @click="onRuntimeSubTab('storage')"
+          >
+            存储与转换
+          </button>
+        </div>
+
+        <div v-if="rtSubTab === 'runtime'" class="rt-subpane">
         <div v-if="canRuntime && rtStale && rt" class="rt-stale">
           <i>!</i>
           <div><b>这不是刚测的。</b>下面看到的是上次检测的结果（{{ rtLastCheckText || '时间未知' }}），不是这一趟刚测的。点「重新检测」再确认。</div>
@@ -270,25 +304,35 @@
               </div>
             </SectionCard>
 
-            <!-- 加固清单：按三态分组（没过 / 没测 / 已通过），没测的不冒充通过 -->
+            <!-- 加固清单：已通过 / 未过·已知限制 / 待处理（Q6-1；未过项如实标「未过」，已知限制中性展示不隐藏） -->
             <SectionCard title="加固清单" :note="rtHardSub">
               <p v-if="!rt?.hardening?.length" class="rt-wait-txt">这次没有加固项。</p>
               <div v-for="g in rtHardGroups" :key="g.key" class="rt-hard-group">
                 <template v-if="g.rows.length">
                   <div class="rt-sub-ttl"><b>{{ g.label }}</b><span class="cell-note">{{ g.rows.length }} 条</span></div>
+                  <p v-if="g.key === 'known' && g.note" class="cell-note rt-hard-note">{{ g.note }}</p>
                   <div
                     v-for="h in g.rows"
                     :key="h.key"
                     class="rt-step rt-hard-row"
-                    :class="{ ok: h.ok && h.measured !== false, none: h.measured === false }"
+                    :class="{ ok: g.key === 'passed' && h.measured !== false, none: g.key === 'known' || h.measured === false }"
                   >
-                    <span class="rt-dot">{{ hardeningGlyph(h) }}</span>
+                    <span v-if="g.key === 'known' || h.measured === false" class="rt-dot" aria-hidden="true">–</span>
+                    <span v-else class="rt-dot">{{ hardeningGlyph(h) }}</span>
                     <span class="rt-step-txt">
-                      <b>{{ h.label }}</b>
+                      <b>
+                        {{ h.label }}
+                        <span v-if="h.measured === false" class="rt-badge">没测</span>
+                        <span v-else-if="g.key === 'known' || g.key === 'pending'" class="rt-badge">未过</span>
+                      </b>
                       <i>{{ h.detail }}</i>
                     </span>
                   </div>
+                  <p v-if="g.key === 'pending' && g.unmeasuredCount" class="cell-note rt-hard-note">
+                    其中 {{ g.unmeasuredCount }} 条没测：不冒充通过或失败，点「重新检测」可补量。
+                  </p>
                 </template>
+                <p v-else-if="g.key === 'pending'" class="cell-note">没有待处理的新问题。</p>
               </div>
             </SectionCard>
 
@@ -311,6 +355,28 @@
           </template>
         </template>
 
+        <SectionCard v-if="canRuntime" title="沙箱资源参数" note="保存后只对新建沙箱生效；运行中的沙箱保持启动时配置">
+          <SandboxResourceForm />
+        </SectionCard>
+
+        <SectionCard
+          v-if="canRuntime"
+          title="实时监控与试跑"
+          note="每 5 秒刷新；空闲时没有指标是正常的；试跑约 5 秒，不改总开关、不落库、不降级"
+        >
+          <SandboxTrialPanel :can-trial="canRuntime" :disabled-reason="rtTrialDisabledReason" />
+        </SectionCard>
+
+        <SectionCard
+          v-if="canRuntime"
+          title="被挡记录"
+          note="按天 / 按租户看被挡记录条数；仅管理员可见，只统计条数，不展示需求原文"
+        >
+          <BlockedCapabilityStats />
+        </SectionCard>
+        </div>
+
+        <div v-if="rtSubTab === 'storage'" class="rt-subpane">
         <!-- 板 Q1 配套（2026-12-13）：文档转换收进「管理 → 运行与存储」；原页面/路由/权限都不动 -->
         <SectionCard
           v-if="canConversion"
@@ -369,9 +435,10 @@
             </SettingRow>
           </div>
         </SectionCard>
+        </div>
 
         <!-- 折叠日志：原始检测返回默认收起，排障时才展开（板 B2） -->
-        <SectionCard v-if="canRuntime && rt" title="检测日志" note="原始返回，排障用；平时不用看">
+        <SectionCard v-if="canRuntime && rt && rtSubTab === 'runtime'" title="检测日志" note="原始返回，排障用；平时不用看">
           <details class="rt-log">
             <summary>展开原始检测返回</summary>
             <pre>{{ rtRawJson }}</pre>
@@ -381,29 +448,18 @@
 
       <div v-show="tab === 'caps'" v-if="canConfig" class="adm-pane">
         <section class="adm-sec cap-card">
-          <!-- 工具栏：位置永远固定（搜能力 / 按角色看 / 只看高危 / 一键收紧） -->
+          <!-- 工具栏：搜能力 / 只看高危 / 全选（每行一个三档开关：成员可用 / 仅管理员 / 停用） -->
           <div class="cap-bar">
             <div class="cap-bar-ttl">
               <b>能力</b>
               <span class="cap-bar-cnt">{{ capAvailCount }} 项<template v-if="capHighCount"> · {{ capHighCount }} 项高危</template></span>
               <span
                 class="cap-tip"
-                title="查任务、查待办、待审列表、建任务等业务工具由角色菜单权限控制，见「系统 → 后台管理 → 角色管理」"
-              >业务工具另由角色菜单控制</span>
+                title="业务工具另由角色菜单权限控制；个人 / 团队·公司平台内置能力全开，但不能越过租户「停用 / 仅管理员」硬底线"
+              >业务工具另由角色菜单控制 · 租户硬底线三档生效</span>
             </div>
             <div class="cap-bar-tools">
               <el-input v-model="capQuery" class="cap-search" size="small" clearable placeholder="搜能力名" />
-              <div class="cap-lens" role="group" aria-label="按角色看">
-                <button
-                  v-for="p in CAP_LENS"
-                  :key="p.v"
-                  type="button"
-                  :aria-pressed="capLens === p.v"
-                  @click="capLens = p.v"
-                >
-                  {{ p.label }}
-                </button>
-              </div>
               <el-checkbox v-model="capHighOnly" label="只看高危" size="small" />
               <el-checkbox
                 class="cap-all"
@@ -414,33 +470,30 @@
               >
                 全选
               </el-checkbox>
-              <el-button size="small" @click="openPreset(capOpenHigh.length ? 'conservative' : 'standard')">
-                {{ capOpenHigh.length ? '一键收紧' : '一键推荐' }}
-              </el-button>
             </div>
           </div>
 
-          <!-- 体检一句话：合规状态先说，处理动作在工具栏右端（不再单独占一条色带） -->
+          <!-- 体检一句话：还有哪些高危能力对成员开放 -->
           <div class="cap-health" :class="{ ok2: !capOpenHigh.length }">
             <span class="ch-dot"></span>
             <template v-if="capOpenHigh.length">
-              <b class="ch-lead">{{ capOpenHigh.length }} 项高危能力对全员开放</b>
+              <b class="ch-lead">{{ capOpenHigh.length }} 项高危能力对成员开放</b>
               <span class="ch-names">
                 <button v-for="r in capOpenHigh" :key="r.key" type="button" @click="openCapDetail(r)">{{ r.displayName }}</button>
               </span>
             </template>
             <span v-else class="ch-lead">
-              {{ capOvDraftCount ? `已收紧 ${capOvDraftCount} 项 · 其余跟随平台默认` : '能力全部跟随平台默认' }}
+              {{ capOvDraftCount ? `已调整 ${capOvDraftCount} 项 · 其余按默认` : '全部按默认（高危默认仅管理员）' }}
             </span>
           </div>
+          <div class="cap-hardline">{{ CAP_HARD_LINE_NOTE }}</div>
 
-          <!-- 例外清单（批C Q12 案1，2026-11-15）：偏离平台默认的覆盖一条一行、可单条恢复。
-               默认空时只说一句「全部跟随平台默认」——不占高度、不吓人；有偏离才长出条目。 -->
+          <!-- 已保存但偏离默认的调整清单：可单条恢复默认 -->
           <div v-if="tgRows.length && !tgLoading" class="cap-exc" :class="{ empty: !capOverrides.length }">
             <div class="ce-head">
-              <b>例外清单</b>
-              <span v-if="capOverrides.length" class="ce-cnt">{{ capOverrides.length }} 项偏离平台默认</span>
-              <span v-else class="ce-none">全部跟随平台默认</span>
+              <b>调整清单</b>
+              <span v-if="capOverrides.length" class="ce-cnt">{{ capOverrides.length }} 项已调整</span>
+              <span v-else class="ce-none">全部按默认（高危默认仅管理员）</span>
             </div>
             <div v-for="o in capOverrides" :key="o.key" class="ce-row">
               <span class="ce-nm">{{ o.name }}<span v-if="o.na" class="ce-na">当前不会出现</span></span>
@@ -469,7 +522,7 @@
                 <div class="cap-item">
                   <div
                     class="cap-row"
-                    :class="{ closed: capLevelOf(row, tgDraft) < 0, dim: capLensDim(row), sel: capSel.has(row.key) }"
+                    :class="{ 'is-off': capRowTier(row) === 'off', sel: capSel.has(row.key) }"
                     tabindex="0"
                     @click="openCapDetail(row)"
                     @keydown="onCapRowKey($event, row)"
@@ -491,20 +544,22 @@
                       </div>
                     </div>
                     <div class="cap-act">
-                      <button
-                        type="button"
-                        class="gate-btn"
-                        :class="{ 'gate-no': capLensDim(row), 'gate-off': capLevelOf(row, tgDraft) < 0 }"
-                        :aria-expanded="capOpenGate === row.key"
-                        :aria-label="`${row.displayName}的可用范围：${capGateText(row)}，点开可以改`"
-                        @click.stop="toggleCapGate(row)"
-                      >
-                        {{ capGateText(row) }}
-                        <span v-if="capRowValue(row) === 'admin'" class="gate-own">· 已收紧</span>
-                        <svg class="car" viewBox="0 0 12 12" aria-hidden="true">
-                          <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-                        </svg>
-                      </button>
+                      <div class="gate-seg" role="radiogroup" :aria-label="`${row.displayName}：谁能用`">
+                        <button
+                          v-for="o in CAP_TIER_OPTIONS"
+                          :key="o.key"
+                          type="button"
+                          class="gate-opt"
+                          :class="{ on: capRowTier(row) === o.key, dis: row.locked }"
+                          :disabled="row.locked"
+                          role="radio"
+                          :aria-checked="capRowTier(row) === o.key"
+                          :title="o.desc"
+                          @click.stop="pickCapTier(row, o.key)"
+                        >
+                          {{ o.label }}
+                        </button>
+                      </div>
                       <svg class="cap-go" viewBox="0 0 12 12" aria-hidden="true">
                         <path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
@@ -514,21 +569,6 @@
                       <span v-if="row.riskLevel !== 'low'" class="risk-badge" :class="row.riskLevel">{{ RISK_LABEL[row.riskLevel] }}</span>
                       <span v-else class="lowdot" role="img" aria-label="低危" title="低危" />
                     </span>
-                  </div>
-                  <div v-if="capOpenGate === row.key" class="cap-x">
-                    <span class="lbl">改成</span>
-                    <button
-                      v-for="o in capOptionsFor(row)"
-                      :key="o.key"
-                      type="button"
-                      class="xopt"
-                      :class="{ on: o.key === capRowValue(row), dis: o.disabled }"
-                      :disabled="o.disabled"
-                      @click.stop="pickCapOption(row, o)"
-                    >
-                      {{ o.label }}<span v-if="o.key === capRowValue(row)" class="cur">（当前）</span>
-                    </button>
-                    <span class="kbd">选完即收起；点底部「保存」才生效</span>
                   </div>
                 </div>
               </template>
@@ -567,19 +607,16 @@
             </div>
           </div>
 
-          <div v-if="capLens !== 'all'" class="cap-note">
-            正在以「{{ capLensName }}」的身份看：✓ 是能用的行，× 写了它需要的最低角色；暗掉的行这个角色用不到。
-          </div>
-
           <div class="cap-foot">
-            <span>{{ capOvSavedCount ? `已保存 ${capOvSavedCount} 处覆盖` : '全部跟随平台默认' }}</span>
+            <span>{{ capOvSavedCount ? `已保存 ${capOvSavedCount} 项调整` : '全部按默认' }}</span>
             <span class="sp" />
             <!-- 低频编辑区不再各占一段：出口与页脚同一行，点开在下方展开 -->
             <span class="cap-more-links">
+              <button type="button" @click="jumpTo('ops')">调用记录 →</button>
               <button type="button" @click="goSkillCaps">技能库 →</button>
               <button type="button" @click="openCapMore()">行为总纲 <b>{{ panoSegments.length }} 段</b></button>
             </span>
-            <el-button v-if="capOvSavedCount" link size="small" class="cap-reset" @click="resetAllOverrides">恢复全部跟随平台</el-button>
+            <el-button v-if="capOvSavedCount" link size="small" class="cap-reset" @click="resetAllOverrides">恢复全部默认</el-button>
           </div>
 
           <div class="foldbox" :class="{ open: capNaOpen }">
@@ -603,15 +640,15 @@
           <div v-if="capSel.size || tgDirty" class="cap-dock">
             <div v-if="capSel.size" class="cap-batch">
               <span class="n">已选 <b>{{ capSel.size }}</b> 项</span>
-              <el-button size="small" @click="batchCapSet('admin')">批量收紧</el-button>
-              <el-button size="small" @click="batchCapSet('off')">批量关闭</el-button>
-              <!-- 急停出口（批C Q12 案1）：一步设 off 并立即保存，不用再点「保存」 -->
+              <el-button size="small" @click="batchCapSet('admin')">批量设为仅管理员</el-button>
+              <el-button size="small" @click="batchCapSet('off')">批量停用</el-button>
+              <!-- 急停出口：一步设 off 并立即保存，不用再点「保存」 -->
               <el-button
                 size="small"
                 type="danger"
                 plain
                 class="cap-estop"
-                title="对选中的能力一步禁用并立即保存（对全租户生效，可再开）"
+                title="对选中的能力一步停用并立即保存（对全租户生效，可再开）"
                 :loading="tgSaving"
                 :disabled="tgSaving"
                 @click="emergencyDisable"
@@ -698,7 +735,7 @@
             <SettingRow title="助手称呼" desc="用户端下次进入页面生效 · 清空=恢复默认">
               <el-input v-model="nameEdit" size="small" maxlength="50" placeholder="默认 SmartDock 小助手" style="width: 180px" @change="onNameSave" />
             </SettingRow>
-            <SettingRow title="每日回合上限" desc="积分消费按积分扣；只有配 0 才是急停">
+            <SettingRow title="每日回合默认" desc="积分消费按积分扣；只有配 0 才是急停">
               <span class="sadm-val">
                 <template v-if="subActive">
                   <template v-if="cfg.dailyRoundLimitPerUser > 0">每人 <b>不限</b> 回合</template>
@@ -789,7 +826,7 @@
           <template #header>
             <div class="card-head">
               <b>模型选择</b>
-              <span class="head-note">助手回答用哪个模型，在这里选；模型接入和价格在「AI 模型配置」页管</span>
+              <span class="head-note">助手回答用哪个模型，在这里选；模型接入和价格在「AI 模型与钥匙」页管</span>
             </div>
           </template>
           <el-descriptions :column="1" border class="adm-desc">
@@ -814,7 +851,7 @@
                     <el-option v-for="o in g.options" :key="o.configId" :value="o.configId" :label="optionLabel(o)">
                       <div class="opt-row">
                         <span class="opt-main">
-                          <!-- 业务批4 Q14-A：行首厂商真标（复用 AI 模型配置页 ProviderLogo，未收录降字母徽章） -->
+                          <!-- 业务批4 Q14-A：行首厂商真标（复用 AI 模型与钥匙页 ProviderLogo，未收录降字母徽章） -->
                           <ProviderLogo :provider="o.provider" :size="16" />
                           {{ o.modelName }}
                           <el-tag v-if="o.isDefault === '1'" size="small" effect="plain" class="def-tag">默认</el-tag>
@@ -830,7 +867,7 @@
                 <el-tag v-if="testResult" :type="testResult.success ? 'success' : 'danger'" size="small">
                   {{ testResult.success ? '连通' : '不通' }}{{ testResult.latencyMs ? ' · ' + testResult.latencyMs + 'ms' : '' }}
                 </el-tag>
-                <span v-if="modelOptions.length === 0" class="cell-note">本租户还没有可用的 AI 调用模型——先去「AI 模型配置」页接入</span>
+                <span v-if="modelOptions.length === 0" class="cell-note">本租户还没有可用的 AI 调用模型——先去「AI 模型与钥匙」页接入</span>
               </div>
               <div class="cell-sub">用户没自选时走这个模型；模型失效会自动回落可用模型（接口默认★→最近可用）</div>
               <div v-if="missingDefault" class="cell-sub missing-default-note">
@@ -911,13 +948,13 @@
                 </span>
               </div>
               <!-- 业务批4 Q3（拍板α）：模型开放表——自选开时展开，勾定用户能换哪些；
-                   ⚠未定价行可见但用户侧不可选（CNY 闸），一键跳 AI 模型配置页补价；
+                   ⚠未定价行可见但用户侧不可选（CNY 闸），一键跳 AI 模型与钥匙页补价；
                    业务批4 Q15-B（2026-10-13 拍板）：同厂模型聚堆＋组头 banner（logo+厂名+数量），
                    厂商列整个省掉——与上方下拉的分组语言一致；组头行不参与勾选/悬停 -->
               <div v-if="allowSwitchOn" class="scope-box">
                 <div class="scope-head">
                   <span>用户能换哪些模型（勾选=白名单；一个不勾=全部可换）</span>
-                  <el-button link type="primary" size="small" @click="gotoPricePage">去「AI 模型配置」页补价格 →</el-button>
+                  <el-button link type="primary" size="small" @click="gotoPricePage">去「AI 模型与钥匙」页补价格 →</el-button>
                 </div>
                 <el-table
                   :data="scopeGroupedRows"
@@ -986,18 +1023,22 @@
             </div>
             <span class="sec-note">{{
               subActive
-                ? '积分消费：每人每天最多花多少积分（用完被拦下，明早 0 点恢复）；回合只要不是 0 就按不限次执行；联网按 个人 ＞ 企业 ＞ 套餐档兜底 取数'
-                : '先看租户默认，再给个别用户设单人上限；0 = 关停对应能力'
+                ? '积分消费：个人 / 团队·公司不设按人上限，跟随租户默认值；安全刹车永远生效'
+                : QUOTA_POLICY_COPY.noPersonalCap
             }}</span>
           </div>
         <el-card shadow="never" class="adm-card" :class="{ 'quota-off': subActive }">
+          <div class="quota-policy">
+            <span class="qp-item">{{ QUOTA_POLICY_COPY.billingOff }}</span>
+            <span class="qp-item">{{ QUOTA_POLICY_COPY.safetyBrake }}</span>
+            <span class="qp-item">{{ QUOTA_POLICY_COPY.unlimited }}</span>
+          </div>
           <!-- Q31 回修：原版整区停用会把仍生效的闸关死（回合 0 急停 / 联网日计数），改为「降噪 + 保留编辑入口」 -->
           <div v-if="subActive" class="quota-offline">
             <span class="qo-ico">ⓘ</span>
             <span>
-              当前租户按<b>积分消费</b>：每人每天最多花多少积分，用完会被拦下，<b>明早 0 点恢复</b>。
-              回合只要不是 0 就按<b>不限次</b>执行（0 = 急停）；联网按<b>个人设的 ＞ 企业默认 ＞ 套餐档兜底</b>取数，每天照常计数。
-              三个入口都保留：<b>「重置今日」只清回合与联网计数，已花掉的积分不会退回</b>。
+              当前租户按<b>积分消费</b>：<b>{{ QUOTA_POLICY_COPY.billingOff }}</b>，<b>{{ QUOTA_POLICY_COPY.safetyBrake }}</b>。
+              个人 / 团队·公司不设按人上限，跟随租户默认值；重置今日只清回合与联网计数，已花掉的积分不会退回。
             </span>
           </div>
           <!-- 概览条：左=租户默认口径（来自本页配置卡数据源）；右=本页速览（口径=当前页，不跨页误导） -->
@@ -1023,7 +1064,7 @@
                 >
                 <template v-else
                   >每人 {{ cfg.dailyRoundLimitPerUser }} 回合/天 · {{ webDefaultText }}
-                  <span class="qo-note">设过单人上限的不受此默认影响</span></template
+                  <span class="qo-note">跟随租户默认 · {{ QUOTA_POLICY_COPY.safetyBrake }}</span></template
                 >
               </span>
               <!-- 业务批7 Q8：租户默认行内编辑（端点早已存在，此前缺页面入口）。
@@ -1112,13 +1153,13 @@
                         [defaultShutting.round ? '对话' : '', defaultShutting.web ? '联网' : ''].filter(Boolean).join(' 和 ')
                       }}（紧急刹车）</template
                     >
-                    <template v-else>0 = 关停对应能力（紧急刹车）；保存后对全租户未设单人上限的人生效</template>
+                    <template v-else>0 = 关停对应能力（紧急刹车）；保存后对全租户生效</template>
                   </div>
                   <!-- Q8 深化：订阅租户提示——2026-10-31 审查回修：讲清「正数不限 / 0 才急停 / 联网仍计数」 -->
                   <div v-if="subActive" class="qo-form-tip">
                     ⓘ 积分消费中：回合数<b>正数不设上限</b>，只有填 <b>0</b> 才是急停（立刻停全租户对话）；联网数 0 = 关闭，选<b>「不限」</b>可越过套餐档
                   </div>
-                  <!-- Q8 深化：生效预览（与单人上限弹窗 q-preview 同款语义，保存前看得见确切效果） -->
+                  <!-- Q21-1：保存前预览生效结果 -->
                   <div class="qo-preview">
                     <span class="q-preview-k">保存后生效</span>
                     <span class="q-preview-v">{{ defaultPreviewText }}</span>
@@ -1216,56 +1257,32 @@
                       </span>
                     </div>
                   </template>
-                  <div
-                    v-if="
-                      row.roundLimitOverride != null ||
-                      row.websearchLimitOverride != null ||
-                      row.creditLimitOverride != null
-                    "
-                    class="q-badges"
-                  >
-                    <el-tag
-                      v-if="row.creditLimitOverride != null"
+                  <!-- Q21-1：个人额度覆盖控件已下线，历史单人覆盖不再展示为可操作项 -->
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="无限额度" width="160" align="center">
+              <template #default="{ row }">
+                <div class="quota-unlimited-cell">
+                  <div class="quota-unlimited-main">
+                    <span class="quota-unlimited-state" :class="{ 'is-on': !!row.unlimited }">{{ unlimitedStateText(row) }}</span>
+                    <el-button
+                      v-if="canEditQuotaUnlimited"
+                      link
+                      :type="row.unlimited ? 'warning' : 'primary'"
                       size="small"
-                      type="warning"
-                      class="quota-tag"
+                      :loading="unlimitedBusyId === row.userId"
                       :title="
-                        row.creditLimitOverride === -1
-                          ? '该用户单独设了「不限」积分——越过企业默认和套餐建议值'
-                          : '该用户单独设了积分上限，不受企业默认影响'
+                        row.unlimited
+                          ? '撤销后恢复跟随租户默认额度，可随时再次开启'
+                          : '仅免按人每日回合/积分上限，仍照常记账并受租户钱闸与安全刹车约束'
                       "
-                      >单人积分{{ row.creditLimitOverride === -1 ? '不限' : row.creditLimitOverride }}</el-tag
+                      @click="onQuotaUnlimitedToggle(row)"
+                      >{{ row.unlimited ? '撤销无限' : '开启无限' }}</el-button
                     >
-                    <el-tag
-                      v-if="row.roundLimitOverride != null"
-                      size="small"
-                      type="warning"
-                      class="quota-tag"
-                      :title="
-                        !subActive
-                          ? '该用户单独设了回合上限，不受租户默认影响'
-                          : row.roundLimitOverride === 0
-                            ? '积分消费下回合上限 0 = 该用户对话急停；点「限额」改成 0 以上即可恢复'
-                            : '积分消费下回合正数不设上限（只有 0 = 急停）'
-                      "
-                      >单人{{ row.roundLimitOverride }}回合</el-tag
-                    >
-                    <el-tag
-                      v-if="row.websearchLimitOverride != null"
-                      size="small"
-                      type="warning"
-                      class="quota-tag"
-                      :title="
-                        !subActive
-                          ? '该用户单独设了联网次数上限，不受租户默认影响'
-                          : row.websearchLimitOverride === -1
-                            ? '该用户单独设了「不限」联网——越过企业默认和套餐档'
-                            : row.websearchLimitOverride === 0
-                              ? '积分消费下联网上限 0 = 关闭该用户联网；点「限额」改成 0 以上即可恢复'
-                              : '企业默认优先，个人设的数在套餐未配档时兜底'
-                      "
-                      >联网单人{{ row.websearchLimitOverride === -1 ? '不限' : row.websearchLimitOverride }}</el-tag
-                    >
+                  </div>
+                  <div v-if="row.unlimited" class="quota-unlimited-trace" :title="unlimitedTraceText(row)">
+                    {{ unlimitedTraceText(row) }}
                   </div>
                 </div>
               </template>
@@ -1295,19 +1312,6 @@
                 <el-button
                   v-if="checkPermi(['smartdock:assistant:quota:edit'])"
                   link
-                  type="primary"
-                  size="small"
-                  :title="
-                    subActive
-                      ? '给该用户单独设积分 / 回合 / 联网上限；积分和联网都能选「不限」，回合 0 = 停用'
-                      : '给该用户单独设回合 / 联网上限'
-                  "
-                  @click="openQuotaLimits(row)"
-                  >限额</el-button
-                >
-                <el-button
-                  v-if="checkPermi(['smartdock:assistant:quota:edit'])"
-                  link
                   :type="row.disabled === '1' ? 'success' : 'danger'"
                   size="small"
                   @click="onQuotaToggle(row)"
@@ -1319,8 +1323,8 @@
               <el-empty
                 :description="
                   subActive
-                    ? '没找到用户——换个关键词试试；积分消费下回合默认不限，改过单人上限（含 0 = 停用）的会在这里显示'
-                    : '没找到用户——换个关键词试试；用户额度默认跟随租户设置（每人每天各自的回合数），改过单人的会在这里显示'
+                    ? '没找到用户——换个关键词试试；个人 / 团队·公司不设按人上限，跟随租户默认与安全刹车'
+                    : '没找到用户——换个关键词试试；额度跟随租户默认（每人每天各自的回合数）'
                 "
                 :image-size="60"
               />
@@ -1622,7 +1626,7 @@
     </div>
     </AdminShell>
 
-    <!-- ===== 能力抽屉：一行的全部信息 + 唯一的改档入口（技术名只在这里出现） ===== -->
+    <!-- ===== 能力抽屉：三档开关 + 人话说明 ===== -->
     <el-drawer v-model="capDetailOpen" size="480px" append-to-body class="cap-detail-drawer" :with-header="false">
       <div v-if="capDetailRow" class="cd">
         <div class="cd-head">
@@ -1634,7 +1638,7 @@
               </span>
               <span v-else class="lowrisk">低危</span>
             </h3>
-            <div class="cd-sub">{{ capGroupName(capDetailRow) }} · 平台内置档「{{ LEVEL_LABEL[capDetailRow.builtinLevel] }}」</div>
+            <div class="cd-sub">{{ capGroupName(capDetailRow) }} · {{ capDetailRow.locked ? '代码强制项' : '租户三档开关' }}</div>
           </div>
           <button type="button" class="cd-x" aria-label="关闭" @click="capDetailOpen = false">×</button>
         </div>
@@ -1648,33 +1652,31 @@
           <div class="cd-sec">
             <div class="cd-lb">
               <h4>谁能用</h4>
-              <span class="lb-note">只能收紧，不能放宽</span>
+              <span class="lb-note">改完点保存，下一轮新会话生效</span>
               <span class="sp" />
-              <el-button v-if="capDraftKey !== 'default'" link size="small" @click="capDraftKey = 'default'">
-                恢复跟随平台
+              <el-button v-if="capDrawerDirty" link size="small" @click="capDraftTier = capRowTier(capDetailRow)">
+                恢复当前
               </el-button>
             </div>
             <div class="cap-opts" role="radiogroup" aria-label="谁能用">
               <div
-                v-for="o in capLevelOptions"
+                v-for="o in CAP_TIER_OPTIONS"
                 :key="o.key"
                 class="cap-opt"
-                :class="{ on: capDraftKey === o.key, dis: o.disabled }"
+                :class="{ on: capDraftTier === o.key, dis: capDetailRow.locked }"
                 role="radio"
-                :aria-checked="capDraftKey === o.key"
-                :aria-disabled="o.disabled"
-                @click="!o.disabled && (capDraftKey = o.key)"
+                :aria-checked="capDraftTier === o.key"
+                :aria-disabled="capDetailRow.locked"
+                @click="!capDetailRow.locked && (capDraftTier = o.key)"
               >
                 <span class="rd" />
                 <div class="opt-tx">
-                  <div class="t">
-                    {{ o.label }}<span v-if="o.tag" class="now">{{ o.tag }}</span>
-                  </div>
+                  <div class="t">{{ o.label }}</div>
                   <div class="d">{{ o.desc }}</div>
                 </div>
               </div>
             </div>
-            <div v-if="capDetailRow.locked" class="cap-lock-note">代码强制项：内置就是仅管理员，页面不能调。</div>
+            <div v-if="capDetailRow.locked" class="cap-lock-note">代码强制项：只允许管理员使用，页面不能调。</div>
           </div>
 
           <div class="cd-sec">
@@ -1689,20 +1691,20 @@
                 <span>{{ capCondition(capDetailRow) || '无条件，每次会话都会注册' }}</span>
               </li>
               <li>
-                <b>平台内置门槛</b>
-                <span>{{ LEVEL_LABEL[capDetailRow.builtinLevel] }}</span>
+                <b>当前设置</b>
+                <span :class="{ 'cd-changed': capDrawerDirty }">{{ CAP_TIER_LABEL[capDraftTier] }}</span>
               </li>
               <li>
-                <b>本租户覆盖</b>
-                <span>{{ capDraftText }}</span>
-              </li>
-              <li>
-                <b>实际可调用</b>
-                <span :class="{ 'cd-changed': capDrawerDirty }">{{ capDraftEffText }}</span>
+                <b>保存后生效</b>
+                <span>{{ capDraftEffText }}</span>
               </li>
               <li v-if="capDetailRow.askConfirm">
                 <b>执行确认</b>
-                <span>写入类动作，执行前先弹确认卡征求用户同意</span>
+                <span>写入类动作，执行前先弹确认卡征求用户同意；危险写操作照常记账</span>
+              </li>
+              <li>
+                <b>作用域边界</b>
+                <span>{{ CAP_HARD_LINE_NOTE }}</span>
               </li>
             </ol>
           </div>
@@ -1721,7 +1723,7 @@
 
         <div class="cd-foot">
           <span class="cd-dirty">
-            {{ capDrawerDirty ? '改了，还没保存' : capDraftKey !== 'default' ? '这一项已改过' : '' }}
+            {{ capDrawerDirty ? '改了，还没保存' : '' }}
           </span>
           <span class="sp" />
           <el-button size="small" @click="capDetailOpen = false">取消</el-button>
@@ -1731,86 +1733,6 @@
         </div>
       </div>
     </el-drawer>
-
-    <!-- 一键推荐：3 档策略 × 风险档规则，整列预览后再应用 -->
-    <el-dialog v-model="presetOpen" :title="presetTitle" width="640px" append-to-body class="reco-dialog">
-      <div class="reco-sub">按风险档一次改一批。先看「现在 → 改成」再应用；选比现在松的档，就是撤销之前的收紧。</div>
-      <div class="pol-grid">
-        <button
-          v-for="p in POLICIES"
-          :key="p.key"
-          type="button"
-          class="pol-card"
-          :class="{ on: capPolicy === p.key }"
-          @click="setPolicy(p.key)"
-        >
-          <b>{{ p.name }}<span v-if="p.reco" class="pol-reco">推荐</span></b>
-          <p>{{ p.desc }}</p>
-          <span class="pol-cnt">{{ capDiffFor(p.key).length ? `会改 ${capDiffFor(p.key).length} 行` : '无需改' }}</span>
-        </button>
-      </div>
-      <div class="reco-sum">
-        {{ policyName(capPolicy) }} · 共 <b>{{ capPreview.length }}</b> 行会变
-        <span class="sec-note">（其余 {{ tgRows.length - capPreview.length }} 项已符合该档；业务工具由菜单权限控制，不参与推荐）</span>
-      </div>
-      <table v-if="capPreview.length" class="preset-table">
-        <thead>
-          <tr><th class="pt-name">能力</th><th>现在</th><th>改成</th><th class="pt-risk">风险</th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="x in capPreview" :key="x.row.key">
-            <td class="pt-nm">{{ x.row.displayName }}</td>
-            <td class="pt-from">{{ x.from }}</td>
-            <td class="pt-to">{{ x.to }}<span v-if="x.loosen" class="pt-loosen">放宽</span></td>
-            <td><span class="risk-badge" :class="x.row.riskLevel">{{ RISK_LABEL[x.row.riskLevel] }}</span></td>
-          </tr>
-        </tbody>
-      </table>
-      <div v-else class="preset-none">当前设置已符合{{ policyName(capPolicy) }}，没有需要改的行。</div>
-      <details class="rule-box">
-        <summary>规则表 · 选档即按此推</summary>
-        <table class="rule-table">
-          <thead>
-            <tr>
-              <th>风险</th>
-              <th :class="{ on: capPolicy === 'conservative' }">保守</th>
-              <th :class="{ on: capPolicy === 'standard' }">标准</th>
-              <th :class="{ on: capPolicy === 'open' }">宽松</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td>低危 · 只读</td><td>跟随平台</td><td>跟随平台</td><td>跟随平台</td></tr>
-            <tr>
-              <td>中危 · 会落数据</td>
-              <td :class="{ on: capPolicy === 'conservative' }">仅管理员</td>
-              <td :class="{ on: capPolicy === 'standard' }">跟随平台</td>
-              <td :class="{ on: capPolicy === 'open' }">跟随平台</td>
-            </tr>
-            <tr>
-              <td>高危 · 出网 / 外部服务</td>
-              <td :class="{ on: capPolicy === 'conservative' }">关闭</td>
-              <td :class="{ on: capPolicy === 'standard' }">仅管理员</td>
-              <td :class="{ on: capPolicy === 'open' }">跟随平台</td>
-            </tr>
-          </tbody>
-        </table>
-      </details>
-      <template #footer>
-        <div class="preset-foot">
-          <span class="sec-note">应用前会重拉一次权限：这期间有人改过就中止让你复核。改动对下一轮新会话生效。</span>
-          <el-button size="small" @click="presetOpen = false">取消</el-button>
-          <el-button
-            size="small"
-            type="primary"
-            :disabled="!capPreview.length"
-            :loading="presetApplying"
-            @click="applyPreset"
-          >
-            应用{{ policyName(capPolicy) }}（{{ capPreview.length }} 行会变）
-          </el-button>
-        </div>
-      </template>
-    </el-dialog>
 
     <!-- 批6(Q13): 能力覆盖弹窗——三模板(三档可调/仅开·关/不支持), 只影响本租户, 官方 seed 升级不冲掉
          2026-12-12：宽度 640→760（全站在用的宽档）——补丁预览的 JSON 一行放得下，不用横向滚 -->
@@ -1931,91 +1853,7 @@
       </template>
     </el-dialog>
 
-    <!-- 业务批3-③(#16)+批④(#17)：单人限额覆盖弹窗——两列独立「留空=跟随租户默认」 -->
-    <el-dialog v-model="quotaLimitsDialog" title="设置单人额度上限" width="640px" append-to-body class="q-dialog">
-      <el-alert type="info" :closable="false" show-icon class="ov-alert">
-        <template #title>每列留空 = 该项跟随租户默认；填数字 = 只对这一个人生效（各列互不影响）</template>
-        <template v-if="subActive" #default>
-          积分消费中：回合上限只有 <b>0</b> 才是急停（正数不设上限）；联网上限 0 = 关闭该用户联网。
-          <b>积分上限</b>选「不限」会越过企业默认和套餐建议值。
-        </template>
-      </el-alert>
-      <el-form label-width="120px">
-        <el-form-item label="用户">
-          <el-input :model-value="quotaLimitsUser" disabled />
-        </el-form-item>
-        <el-form-item label="每日回合上限">
-          <el-input-number
-            v-model="quotaLimitsForm.roundLimit"
-            :min="1"
-            :max="10000"
-            :disabled="quotaLimitsFollowDefault"
-            :placeholder="`默认 ${tenantRoundDefault}`"
-            style="width: 200px"
-          />
-          <span class="unit-note">回合 / 天</span>
-        </el-form-item>
-        <el-form-item label="每日联网次数">
-          <!-- 额度三级管控批（Q12=1 / Q14=1）：联网行三选一——跟随企业默认 / 不限 / 自定义数字。
-               以前只能填数字，想「不限」根本没有入口（板上 Q14 的原话）。 -->
-          <el-select
-            v-model="quotaLimitsForm.webMode"
-            :disabled="quotaLimitsFollowDefault"
-            size="default"
-            style="width: 200px"
-          >
-            <el-option label="跟随企业默认" value="follow" />
-            <el-option label="不限" value="unlimited" />
-            <el-option label="自定义数字" value="custom" />
-          </el-select>
-          <el-input-number
-            v-if="quotaLimitsForm.webMode === 'custom'"
-            v-model="quotaLimitsForm.websearchLimit"
-            :min="1"
-            :max="10000"
-            :disabled="quotaLimitsFollowDefault"
-            :placeholder="`默认 ${tenantWebDefault}`"
-            style="width: 132px; margin-left: 8px"
-          />
-          <span class="unit-note">次 / 天</span>
-        </el-form-item>
-        <!-- 额度三级管控批（Q12 / Q14 / Q20）：积分这一行三选一——跟随 / 不限 / 自定义数字。
-             不给 0：0 在回合/联网上是急停语义，积分列沿用会让一个 0 出现两种解释 -->
-        <el-form-item label="每日积分上限">
-          <el-select
-            v-model="quotaLimitsForm.creditMode"
-            :disabled="quotaLimitsFollowDefault"
-            size="default"
-            style="width: 200px"
-          >
-            <el-option label="跟随企业默认" value="follow" />
-            <el-option label="不限" value="unlimited" />
-            <el-option label="自定义数字" value="custom" />
-          </el-select>
-          <el-input-number
-            v-if="quotaLimitsForm.creditMode === 'custom'"
-            v-model="quotaLimitsForm.creditLimit"
-            :min="1"
-            :max="10000"
-            :disabled="quotaLimitsFollowDefault"
-            style="width: 132px; margin-left: 8px"
-          />
-          <span class="unit-note">积分 / 天</span>
-        </el-form-item>
-        <el-form-item label=" " label-width="120px">
-          <el-checkbox v-model="quotaLimitsFollowDefault">三项都跟随企业默认（清空单人覆盖）</el-checkbox>
-        </el-form-item>
-        <!-- UI-UX 批：生效预览提级为醒目块——保存前看得见保存后的确切效果（灰底小字易被忽略） -->
-        <div class="q-preview">
-          <span class="q-preview-k">保存后该用户生效</span>
-          <span class="q-preview-v">{{ quotaLimitsCurrentText }}</span>
-        </div>
-      </el-form>
-      <template #footer>
-        <el-button @click="quotaLimitsDialog = false">取 消</el-button>
-        <el-button type="primary" :loading="quotaSaving" @click="onSaveQuotaLimits">保存</el-button>
-      </template>
-    </el-dialog>
+    <!-- Q21-1：单人额度覆盖弹窗与入口已下线（个人 / 团队·公司不设按人上限） -->
 
     <!-- 业务反馈批1015b Q14：替换搜索密钥——先测试后保存（保存走系统配置 API，缓存自动刷新） -->
     <el-dialog v-model="wsReplace.open" title="替换联网搜索密钥（博查）" width="480px" append-to-body class="ws-dialog">
@@ -2070,8 +1908,8 @@ import {
   updateAssistantConfig,
   pageAssistantQuota,
   resetAssistantQuota,
-  updateAssistantQuotaLimits,
   setAssistantQuotaDisabled,
+  setAssistantQuotaUnlimited,
   type AssistantActionLogRow,
   type AssistantAnnouncementRow,
   type AssistantEffectiveConfig,
@@ -2088,13 +1926,13 @@ import {
 import { getWorkspaceAdminInfo, type WorkspaceAdminInfoVo } from '@/api/smartdock/assistant/workspaceFile';
 // 板 Q1 配套：文档转换从侧栏移进「管理 → 运行与存储」，这里只读摘要 + 跳原页面（权限 smartdock:conversion:view）
 import { getConversionOverview, type ConversionAdminVo } from '@/api/smartdock/assistant/conversion';
-import { checkRuntime, getRuntime, toggleRuntime, type RuntimeVo } from '@/api/smartdock/assistant/runtime';
+import { checkRuntime, getRuntime, getSandboxStatus, toggleRuntime, type RuntimeVo, type SandboxStatusVo } from '@/api/smartdock/assistant/runtime';
 import { formatBytes } from '@/components/Assistant/fileCard';
 import { listTenantWallet } from '@/api/smartdock/tenant-wallet';
 // 额度三级管控批（Q21=1）：档位按钮要读本周积分池（周池 ÷ 7 ÷ 在册人数 现算）
 import { getMyCreditSummary } from '@/api/smartdock/ai-credit';
 import { addConfig, listConfig, updateConfig } from '@/api/system/config';
-// 业务批4 Q14-A/Q15-B：厂商真标复用 AI 模型配置页组件（未收录厂商降级字母徽章）
+// 业务批4 Q14-A/Q15-B：厂商真标复用 AI 模型与钥匙页组件（未收录厂商降级字母徽章）
 import ProviderLogo from '@/views/smartdock/ai-config/ProviderLogo.vue';
 import {
   getAssistantModelOptions,
@@ -2126,7 +1964,33 @@ import AdminShell from './components/AdminShell.vue';
 import AdminNav, { type AdminNavItem } from './components/AdminNav.vue';
 import StatusPill from './components/StatusPill.vue';
 import StatTile from './components/StatTile.vue';
+import SandboxTrialPanel from '@/views/smartdock/agent/runtime/SandboxTrialPanel.vue';
+import BlockedCapabilityStats from '@/views/smartdock/agent/runtime/BlockedCapabilityStats.vue';
+import SandboxResourceForm from '@/views/smartdock/agent/runtime/SandboxResourceForm.vue';
+import { normalizeSandboxStatus, trialBlockedReasonFromStatus, trialBlockedReasonFromRuntime } from '@/views/smartdock/agent/runtime/sandboxRuntime';
+import { groupHardeningChecklist, resolveRuntimeSubTab, type RuntimeSubTab } from './runtimeOverview';
+import { runtimeStatusOverview } from './runtimeStatusOverview';
 import { hardeningGroups, runtimeCountsText, runtimeStateView } from './runtimeState';
+import {
+  CAP_HARD_LINE_NOTE,
+  CAP_TIER_LABEL,
+  CAP_TIER_OPTIONS,
+  buildCapGatePayload,
+  capTierLabel,
+  capTierOf,
+  defaultCapTier,
+  setCapTier,
+  type CapTier
+} from './capGate';
+import { QUOTA_POLICY_COPY } from './quotaPolicy';
+import {
+  QUOTA_UNLIMITED_CONFIRM_TITLE,
+  canOperateQuotaUnlimited,
+  quotaUnlimitedErrorMessage,
+  unlimitedConfirmText,
+  unlimitedStateText,
+  unlimitedTraceText
+} from './quotaUnlimited';
 import { resolveAdminTab } from './tabAlias';
 
 const userStore = useUserStore();
@@ -2136,12 +2000,33 @@ const isNarrow = useMediaQuery('(max-width: 760px)');
 
 /** 五项导航：总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计（板 B1/B8） */
 const route = useRoute();
+/** 权限闸（模板里多处复用，集中成 computed 避免逐处 checkPermi） */
+const canConfig = computed(() => checkPermi(['smartdock:assistant:config']));
+const canFeedback = computed(() => checkPermi(['smartdock:assistant:feedback:query']));
+/** 运行环境页签只授超级管理员（菜单 11996 只给角色 1；租户管理员既看不到也调不通） */
+const canRuntime = computed(() => checkPermi(['smartdock:assistant:runtime']));
 /** 旧 ?tab=files 仍可用：转到「运行与存储」并滚到「会话文件」一节（板 B4，见 tabAlias.ts） */
 const initialTarget = resolveAdminTab(route.query.tab);
 const tab = ref<string>(initialTarget.tab);
-if (initialTarget.section === 'storage') setTimeout(scrollToStorage, 800);
+/** Q4-1 两个页签：运行环境 / 存储与转换；旧 #adm-storage / files 直达存储页签 */
+const rtSubTab = ref<RuntimeSubTab>(
+  canRuntime.value
+    ? resolveRuntimeSubTab({ section: initialTarget.section, hash: route.hash, query: route.query as Record<string, unknown> })
+    : 'storage'
+);
+if (initialTarget.section === 'storage' || rtSubTab.value === 'storage') setTimeout(scrollToStorage, 800);
 function scrollToStorage() {
   document.getElementById('adm-storage')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+function onRuntimeSubTab(next: RuntimeSubTab) {
+  if (rtSubTab.value === next) return;
+  rtSubTab.value = next;
+  if (next === 'storage') {
+    if (canConfig.value && !wsInfo.value) void loadWorkspaceInfo();
+    if (canConversion.value && !cvOv.value) void loadConversionOverview();
+  } else if (canRuntime.value && !rt.value) {
+    void loadRuntime();
+  }
 }
 // 2026-12-11 审查 P2-8：同页内改 ?tab=（能力中心「去「管理」调开关」等）也要切页签，
 // 不能只在 setup 读一次地址。
@@ -2153,7 +2038,12 @@ watch(
       tab.value = target.tab;
       onTabChange(target.tab);
     }
-    if (target.section === 'storage') setTimeout(scrollToStorage, 300);
+    if (target.section === 'storage') {
+      rtSubTab.value = 'storage';
+      setTimeout(scrollToStorage, 300);
+    } else if (target.tab === 'runtime' && canRuntime.value) {
+      rtSubTab.value = 'runtime';
+    }
   }
 );
 /** 写文件 Q8：管理页「会话文件」页签（五行全部来自后端现算） */
@@ -2213,11 +2103,6 @@ watch(
   },
   { immediate: true }
 );
-/** 权限闸（模板里多处复用，集中成 computed 避免逐处 checkPermi） */
-const canConfig = computed(() => checkPermi(['smartdock:assistant:config']));
-const canFeedback = computed(() => checkPermi(['smartdock:assistant:feedback:query']));
-/** 运行环境页签只授超级管理员（菜单 11996 只给角色 1；租户管理员既看不到也调不通） */
-const canRuntime = computed(() => checkPermi(['smartdock:assistant:runtime']));
 /** 批 1A：五项页签（板 B1）；Q2-1 从左导轨改到顶栏，tab 仍用旧 key，可见性与旧页签权限分支一一对应 */
 const navItems = computed<AdminNavItem[]>(() => {
   const items: AdminNavItem[] = [{ key: 'overview', label: '总览' }];
@@ -2260,7 +2145,7 @@ const walletTxt = ref('—');
 
 /* ===== 业务批7 Q8：租户默认值行内编辑（概览条「改默认」弹层；PUT /config 部分提交语义安全）。
    深化设计（重中之重，2026-10-14 拍板）：① 0=关停行内标红+动态警示；② 从非 0 改 0 保存前二次确认；
-   ③ 保存后生效预览（与单人上限弹窗同款语义）；④ 订阅租户提示（Q1 起订阅期回合不限次，默认空转） ===== */
+   ③ 保存后生效预览；④ 订阅租户提示（Q1 起订阅期回合不限次，默认空转） ===== */
 const defaultEdit = reactive({
   round: 50,
   web: 20,
@@ -2411,7 +2296,7 @@ async function saveTenantDefaults() {
       websearchLimitPerUser: defaultEdit.webMode === 'unlimited' ? -1 : defaultEdit.web,
       dailyCreditLimitPerUser: creditLimit
     });
-    ElMessage.success('租户默认已保存（未设单人上限的用户即刻生效）');
+    ElMessage.success('租户默认已保存（对全租户生效；安全刹车永远生效）');
     await loadConfig();
   } catch {
     ElMessage.error('保存失败，请稍后再试');
@@ -3192,11 +3077,11 @@ function parseScope(raw: string | null | undefined) {
   }
 }
 function gotoPricePage() {
-  // 业务批4 Q3-A（2026-10-13 拍板）：后端驱动路由——没授「AI 模型配置」菜单的角色路由表里没有
+  // 业务批4 Q3-A（2026-10-13 拍板）：后端驱动路由——没授「AI 模型与钥匙」菜单的角色路由表里没有
   // 该路径，裸 push 是点了没反应的死钮；预检可达性，不可达给人话提示
   const resolved = router.resolve('/tenant/ai-config');
   if (!resolved.matched.length) {
-    ElMessage.warning('你没有「AI 模型配置」页的菜单权限——请联系管理员开通后再来补价格');
+    ElMessage.warning('你没有「AI 模型与钥匙」页的菜单权限——请联系管理员开通后再来补价格');
     return;
   }
   router.push('/tenant/ai-config');
@@ -3578,6 +3463,13 @@ const rtLastCheckShort = computed(() => {
 const rtStale = ref(false);
 /** 读失败（板 B2 六态之一）：后端停了 / 网络断了要单独出「读取失败」卡，不能拿旧结果冒充 */
 const rtError = ref(false);
+/**
+ * 新状态接口五态（Q4-1 / Q5-1 优先来源）：GET /assistant/runtime/sandbox/status。
+ * 失败或未就绪时 rtOverview 降级用 RuntimeVo 推导，不伪造状态。
+ */
+const rtStatus = ref<SandboxStatusVo | null>(null);
+const rtStatusLoading = ref(false);
+const rtStatusError = ref(false);
 /** 三步全过：全过时「没装 Docker？」整块收起（波 A 第 10 件） */
 const rtAllOk = computed(() => !!rt.value && rt.value.steps.length === 3 && rt.value.steps.every((s) => s.ok));
 /**
@@ -3602,8 +3494,27 @@ const rtTopNote = computed(() => {
   return rtError.value ? '读取失败——点「重新检测」再试一次。' : '正在读取检测结果…';
 });
 const rtCountsText = computed(() => runtimeCountsText(rt.value, rtPane.value === 'sandbox' ? 'sandbox' : 'legacy'));
-/** 加固清单按三态分组（没过 / 没测 / 已通过），没测的不冒充通过 */
-const rtHardGroups = computed(() => hardeningGroups(rt.value?.hardening));
+/** 顶部健康概览（Q4-1 / Q5-1）：优先新状态接口五态；失败降级 RuntimeVo；已知限制分离说明 */
+const rtOverview = computed(() =>
+  runtimeStatusOverview({
+    status: rtStatus.value,
+    statusLoading: rtStatusLoading.value,
+    statusError: rtStatusError.value,
+    runtime: rt.value,
+    loading: rtLoading.value,
+    error: rtError.value,
+    stale: rtStale.value
+  })
+);
+/** 加固清单三组（Q6-1）：已通过 / 未过·已知限制 / 待处理；没测单独标「没测」 */
+const rtHardGroups = computed(() => groupHardeningChecklist(rt.value?.hardening));
+/** 试跑前置拦截原因（契约 §1-A：只有 IDLE 允许试跑；新状态优先，未就绪时用 RuntimeVo 兜底） */
+const rtTrialDisabledReason = computed(() => {
+  if (rtStatus.value) return trialBlockedReasonFromStatus(rtStatus.value);
+  if (rtError.value) return '检测结果读取失败，请先重新检测';
+  if (!rt.value) return '还没拿到运行环境状态';
+  return trialBlockedReasonFromRuntime(rt.value);
+});
 /** 折叠日志里的原始返回：排障时展开看，不默认占首屏 */
 const rtRawJson = computed(() => (rt.value ? JSON.stringify(rt.value, null, 2) : ''));
 /**
@@ -3625,11 +3536,37 @@ const rtHostHasGlyph = computed(() =>
 const rtProcLayer = computed(() => rt.value?.layers?.find((l) => l.key === 'process') ?? null);
 /** 缺件（R9）：count >= 1 才画缺件卡与「已经能用的」卡 */
 const rtMissing = computed(() => (rt.value?.missing && rt.value.missing.count >= 1 ? rt.value.missing : null));
+/** 新状态接口（五态）；失败清空旧值并记错，让 rtOverview 降级用 RuntimeVo 推导 */
+let rtStatusSeq = 0;
+async function loadSandboxStatus() {
+  if (!canRuntime.value) return;
+  const my = ++rtStatusSeq;
+  rtStatusLoading.value = true;
+  try {
+    const raw = await getSandboxStatus();
+    if (my !== rtStatusSeq) return;
+    const normalized = normalizeSandboxStatus(raw);
+    if (normalized) {
+      rtStatus.value = normalized;
+      rtStatusError.value = false;
+    } else {
+      rtStatus.value = null;
+      rtStatusError.value = true;
+    }
+  } catch {
+    if (my !== rtStatusSeq) return;
+    rtStatus.value = null;
+    rtStatusError.value = true;
+  } finally {
+    if (my === rtStatusSeq) rtStatusLoading.value = false;
+  }
+}
 async function loadRuntime(recheck = false) {
   if (!canRuntime.value || rtLoading.value) {
     return;
   }
   rtLoading.value = true;
+  if (!recheck) void loadSandboxStatus();
   try {
     rt.value = recheck ? await checkRuntime() : await getRuntime();
     rtOn.value = rt.value.enabled;
@@ -3638,12 +3575,14 @@ async function loadRuntime(recheck = false) {
     rtStale.value = isStaleResult(rt.value);
     if (recheck) {
       ElMessage.success(rt.value.ready ? '三步全过，运行正常' : '检测完了——哪一步没过看下面');
+      await loadSandboxStatus();
     }
   } catch {
     // 读不到就留着上一次的结果，页面不弹红条（管理页自处理）——
     // 但必须标成「不是刚测的」：后端停了还显示上一次的「全过」，用户会按错信息操作（波 A 第 36 件）
     rtError.value = true;
     rtStale.value = true;
+    if (recheck) await loadSandboxStatus();
   } finally {
     rtLoading.value = false;
   }
@@ -3691,11 +3630,11 @@ const attentionItems = computed(() => {
     if (cfg.value.memoryEnabled !== '1') {
       out.push({ level: 'warn', title: '长期记忆是关闭的', desc: '保存长期记忆这项能力不会出现，用户偏好不会跨会话保留。', action: '去开启', tab: 'rules' });
     }
-    const openHigh = tgRows.value.filter((r) => r.riskLevel === 'high' && capAvailable(r) && capLevelOf(r, tgDraft.value) === 0);
+    const openHigh = tgRows.value.filter((r) => r.riskLevel === 'high' && capAvailable(r) && capTierOf(r, tgDraft.value) === 'member');
     if (openHigh.length) {
       out.push({
         level: 'warn',
-        title: `${openHigh.length} 项高危能力对全员开放`,
+        title: `${openHigh.length} 项高危能力对成员开放`,
         desc: `${openHigh.map((r) => r.displayName).join('、')}——出网或接外部服务，建议收到仅管理员。`,
         action: '去收紧',
         tab: 'caps'
@@ -3742,67 +3681,36 @@ interface CapGroup {
   rows: TgRowUi[];
 }
 const RISK_LABEL: Record<string, string> = { high: '高危', mid: '中危', low: '低危' };
-/** 生效档人话：0=成员及以上（不再造「全员可用」第二个说法） */
-const LEVEL_LABEL: Record<number, string> = { 0: '成员及以上', 1: '发布人及以上', 2: '仅管理员' };
 
 const tgLoading = ref(false);
 const tgSaving = ref(false);
 const tgRows = ref<TgRowUi[]>([]);
-/** 已保存覆盖快照（工具名→off/admin；无键=跟随平台） */
+/** 已保存覆盖快照（工具名→member/admin/off；无键=按默认） */
 const tgSaved = ref<Record<string, string>>({});
 /** 草稿覆盖——保存时整份提交（后端全量覆盖语义，空表=全恢复默认） */
 const tgDraft = ref<Record<string, string>>({});
 const capHighOnly = ref(false);
-/** 搜能力名（2026-11-01 丁案）：匹配显示名 / 出现条件 / 分组名，三个字就能缩小范围 */
+/** 搜能力名：匹配显示名 / 出现条件 / 分组名，三个字就能缩小范围 */
 const capQuery = ref('');
 /** 勾选批量：存 row.key（toolNames.join('/')），重载清单时清空避免留陈旧键 */
 const capSel = ref<Set<string>>(new Set());
-/** 行内改档：当前展开的那一行（同一时刻只开一条，不遮别的行） */
-const capOpenGate = ref<string | null>(null);
-/** 按角色看：全部 / 成员 / 发布人 / 管理员。只换「谁能用」那一列的读法，不另起一套版式 */
-const capLens = ref<'all' | '0' | '1' | '2'>('all');
-const CAP_LENS = [
-  { v: 'all', label: '全部' },
-  { v: '0', label: '成员' },
-  { v: '1', label: '发布人' },
-  { v: '2', label: '管理员' }
-] as const;
 /** 折叠组开合（默认收起）：技能库已改为能力中心出口按钮，这里只剩行为总纲 */
 const capNaOpen = ref(false);
 const panoOpen = ref(false);
-/** 一键推荐浮层（原「按行微调 / 一键推荐」模式切换已废——切换会把清单整个换掉） */
-const presetOpen = ref(false);
-type CapPolicy = 'conservative' | 'standard' | 'open';
-const capPolicy = ref<CapPolicy>('standard');
-const presetApplying = ref(false);
 
-const tgDirtyCount = computed(() =>
-  tgRows.value.filter((r) => (tgDraft.value[r.toolNames[0]] ?? '') !== (tgSaved.value[r.toolNames[0]] ?? '')).length
+const tgDirtyCount = computed(
+  () =>
+    tgRows.value.filter((r) => capTierOf(r, tgDraft.value) !== capTierOf(r, tgSaved.value)).length
 );
 const tgDirty = computed(() => tgDirtyCount.value > 0);
 
-/** 生效档核心（与服务端 effectiveMinRoleSingle 同口径）：off=-1；admin=max(builtin,2)；
- *  member 与未配置同效——等级 0 就是成员档，所以「全员可用」覆盖项数学上是空操作，UI 不再提供 */
-function capLevelOf(row: TgRowUi, map: Record<string, string>): number {
-  const v = map[row.toolNames[0]] ?? '';
-  if (v === 'off') return -1;
-  if (v === 'admin') return Math.max(row.builtinLevel, 2);
-  return row.builtinLevel;
+/** 当前生效三档（草稿优先；无覆盖按默认：高危 / 内置仅管理员 / 代码强制 = 仅管理员，其余成员可用） */
+function capRowTier(row: TgRowUi): CapTier {
+  return capTierOf(row, tgDraft.value);
 }
-function capRowValue(row: TgRowUi): string {
-  // 'default' 是「跟随平台」的哨兵值（'' 会被当成空值）
-  return tgDraft.value[row.toolNames[0]] || 'default';
-}
-/** 多工具 spec 同档共进退：设值写到全部工具名（effectiveMinRole 任一命中即生效，全写避免先命中的残留旧值） */
-function setRowValue(row: TgRowUi, v: string) {
-  // 'default'=跟随平台 → 删除覆盖键（后端整列覆盖语义：空表恢复默认）
-  const val = v === 'default' ? '' : v;
-  const next = { ...tgDraft.value };
-  for (const n of row.toolNames) {
-    if (val) next[n] = val;
-    else delete next[n];
-  }
-  tgDraft.value = next;
+function pickCapTier(row: TgRowUi, tier: CapTier) {
+  if (row.locked || tgSaving.value) return;
+  tgDraft.value = setCapTier(tgDraft.value, row, tier);
 }
 
 /** 分组：平台工具（查询+交互）/ 技能 / 挂进来的外部服务；配置未开的能力收进独立折叠组，不进主清单 */
@@ -3848,32 +3756,8 @@ function capAvailable(row: TgRowUi): boolean {
   return !capCondition(row).includes('不会出现');
 }
 const capAvailCount = computed(() => tgRows.value.filter((r) => capAvailable(r)).length);
-/** 按角色看时，这个角色够不着的行（够不着就暗下去，不删——删了会以为能力不存在） */
-function capLensDim(row: TgRowUi): boolean {
-  if (capLens.value === 'all') return false;
-  const lv = capLevelOf(row, tgDraft.value);
-  return lv < 0 ? false : Number(capLens.value) < lv;
-}
-const capLensName = computed(() => CAP_LENS.find((p) => p.v === capLens.value)?.label ?? '全部');
 function capGroupName(row: TgRowUi): string {
   return CAP_CAT_GROUP[row.category] ?? row.category;
-}
-/** 「谁能用」单元格文案：全部分角色读法都收在这一处，模板里不堆三元 */
-function capGateText(row: TgRowUi): string {
-  const lv = capLevelOf(row, tgDraft.value);
-  if (lv < 0) return '已关闭';
-  if (capLens.value === 'all') return LEVEL_LABEL[lv] ?? '';
-  return capLensDim(row) ? `× 需${LEVEL_LABEL[lv]}` : '✓ 可用';
-}
-/** 行内改档开合：同一时刻只开一条；点行本身仍然进抽屉看详情 */
-function toggleCapGate(row: TgRowUi) {
-  capOpenGate.value = capOpenGate.value === row.key ? null : row.key;
-}
-/** 行内选档：只改草稿，等底部保存才落库（与抽屉同一套草稿语义） */
-function pickCapOption(row: TgRowUi, o: { key: 'default' | 'admin' | 'off'; disabled?: boolean }) {
-  if (o.disabled || tgSaving.value) return;
-  setRowValue(row, o.key);
-  capOpenGate.value = null;
 }
 /* ===== 勾选批量（2026-11-01 丁案）：勾几行一起收紧/关闭，仍然只改草稿 ===== */
 function toggleCapSel(row: TgRowUi) {
@@ -3913,20 +3797,20 @@ function batchCapSet(kind: 'admin' | 'off') {
       skipped++;
       continue;
     }
-    if (row.locked || (kind === 'admin' && row.builtinLevel >= 2)) {
+    if (row.locked) {
       skipped++;
       continue;
     }
-    // 已关闭比「仅管理员」更严：批量收紧不能把 off 反向放开
-    if (kind === 'admin' && capLevelOf(row, tgDraft.value) < 0) {
+    // 已停用比「仅管理员」更严：批量收紧不能把停用反向放开
+    if (kind === 'admin' && capRowTier(row) === 'off') {
       skipped++;
       continue;
     }
-    if (capRowValue(row) === kind) continue;
-    for (const n of row.toolNames) {
-      if (kind === 'off') next[n] = 'off';
-      else if (kind === 'admin') next[n] = 'admin';
-    }
+    const target: CapTier = kind;
+    if (capRowTier(row) === target) continue;
+    const updated = setCapTier(next, row, target);
+    for (const k of Object.keys(next)) delete next[k];
+    Object.assign(next, updated);
     changed++;
   }
   if (!changed) {
@@ -3974,11 +3858,13 @@ const CAP_GROUP_HINT: Record<string, string> = {
 /** 覆盖计数：体检条按草稿（改完立刻有反应），页脚按已保存（说清真正生效的） */
 /** 页脚与例外清单共用同一份口径（含「当前不会出现」的已存覆盖），避免两句同屏相反 */
 const capOvSavedCount = computed(() => capOverrides.value.length);
-const capOvDraftCount = computed(() => tgRows.value.filter((r) => !!tgDraft.value[r.toolNames[0]]).length);
+const capOvDraftCount = computed(
+  () => tgRows.value.filter((r) => capTierOf(r, tgDraft.value) !== defaultCapTier(r)).length
+);
 
-/* ===== 例外清单（批C Q12 案1，2026-11-15）：只列「已保存且与平台默认不同」的覆盖 =====
-   用 tgSaved 而不是 tgDraft：例外清单要回答「现在真正生效的有哪些偏离」；草稿是还没保存的意图，
-   混进来会让人以为已经生效。存了与默认相同的值也不列（那不是例外）。 */
+/* ===== 调整清单：只列「已保存且与默认不同」的覆盖 =====
+   用 tgSaved 而不是 tgDraft：调整清单要回答「现在真正生效的有哪些偏离」；草稿是还没保存的意图，
+   混进来会让人以为已经生效。存了与默认相同的值也不列。 */
 interface CapOverride {
   key: string;
   name: string;
@@ -3988,22 +3874,20 @@ interface CapOverride {
   na: boolean;
   row: TgRowUi;
 }
-function capLevelText(lv: number): string {
-  return lv < 0 ? '已关闭' : (LEVEL_LABEL[lv] ?? '');
-}
 const capOverrides = computed<CapOverride[]>(() => {
   const out: CapOverride[] = [];
   for (const r of tgRows.value) {
     // 不按「当前是否会出现」过滤：停用服务上的已存覆盖如果不列，重新启用时会静默复活
-    if (!tgSaved.value[r.toolNames[0]]) continue;
-    const defLv = capLevelOf(r, {});
-    const curLv = capLevelOf(r, tgSaved.value);
-    if (curLv === defLv) continue;
+    const raw = tgSaved.value[r.toolNames[0]];
+    if (!raw) continue;
+    const def = defaultCapTier(r);
+    const cur = capTierOf(r, tgSaved.value);
+    if (cur === def) continue;
     out.push({
       key: r.key,
       name: r.displayName,
-      cur: capLevelText(curLv),
-      def: capLevelText(defLv),
+      cur: capTierLabel(cur),
+      def: capTierLabel(def),
       na: !capAvailable(r),
       row: r
     });
@@ -4016,41 +3900,34 @@ function restoreCapOverride(o: CapOverride) {
   const next = { ...tgDraft.value };
   for (const n of o.row.toolNames) delete next[n];
   tgDraft.value = next;
-  ElMessage.success(`「${o.name}」恢复平台默认已加入待保存改动——点底部「保存」生效`);
+  ElMessage.success(`「${o.name}」恢复默认已加入待保存改动——点底部「保存」生效`);
 }
-/** 全员禁用急停：对已选能力一步设 off 并立即保存（省掉「批量→选档→保存」的后两步） */
+/** 全员禁用急停：对已选能力一步设停用并立即保存 */
 async function emergencyDisable() {
   if (tgSaving.value) return;
-  const next = { ...tgDraft.value };
+  let next = { ...tgDraft.value };
   let changed = 0;
   for (const row of tgRows.value) {
     if (!capSel.value.has(row.key)) continue;
     if (!capAvailable(row) || row.locked) continue;
-    if (capLevelOf(row, tgDraft.value) < 0) continue; // 已经是关闭，不重复计
-    for (const n of row.toolNames) next[n] = 'off';
+    if (capRowTier(row) === 'off') continue; // 已经停用，不重复计
+    next = setCapTier(next, row, 'off');
     changed++;
   }
   if (!changed) {
-    ElMessage.info('选中的能力已经是关闭状态（或由代码强制，改不动）');
+    ElMessage.info('选中的能力已经是停用状态（或由代码强制，改不动）');
     return;
   }
   tgDraft.value = next;
   const ok = await onSaveToolGate();
-  if (ok) ElMessage.success(`已对全租户禁用 ${changed} 项；要恢复就在上面「例外清单」点恢复默认`);
+  if (ok) ElMessage.success(`已对全租户停用 ${changed} 项；要恢复就在上面「调整清单」点恢复默认`);
 }
-/** 体检句的唯一来源：还有哪些高危能力对全员开放（处理完 = 无事） */
+/** 体检句的唯一来源：还有哪些高危能力对成员开放（处理完 = 无事） */
 const capOpenHigh = computed(() =>
-  tgRows.value.filter((r) => r.riskLevel === 'high' && capAvailable(r) && capLevelOf(r, tgDraft.value) === 0)
+  tgRows.value.filter((r) => r.riskLevel === 'high' && capAvailable(r) && capRowTier(r) === 'member')
 );
 /** 当前不会出现的配置缺项（含未开启的能力与服务已停的外部服务） */
 const capNaRows = computed(() => tgRows.value.filter((r) => !capAvailable(r)));
-/** 体检条右侧的入口：告警态开「保守档」预览（按钮写一键收紧），无事态开「标准档」 */
-function openPreset(policy: CapPolicy) {
-  capPolicy.value = policy;
-  presetOpen.value = true;
-}
-/** 从「一键收紧」进来的标题要跟着说人话；切到别的档就退回推荐的说法 */
-const presetTitle = computed(() => (capPolicy.value === 'conservative' ? '一键收紧（保守档）' : '一键推荐'));
 /** 灰行的指路：长期记忆回规则段开，其余外部服务在本页下方启停 */
 function goRuleMemory(row: TgRowUi) {
   if (row.toolNames[0] === 'save_memory') {
@@ -4061,174 +3938,41 @@ function goRuleMemory(row: TgRowUi) {
   ElMessage.info('在下方「外部服务」里启用对应服务');
 }
 
-/* ===== 一键推荐（题 8 乙）：3 档策略 × 风险档规则表，预览差异后整列覆盖 ===== */
-const POLICIES = [
-  { key: 'conservative', name: '保守档', desc: '只读按平台；会落数据的能力收管理员；出网 / 外部服务关掉', reco: false },
-  { key: 'standard', name: '标准档', desc: '只读与写操作按平台；出网 / 外部服务收管理员', reco: true },
-  { key: 'open', name: '宽松档', desc: '全部按平台默认，不再额外收紧', reco: false }
-] as const;
-function setPolicy(k: string) {
-  capPolicy.value = k as CapPolicy;
-}
-function policyName(k: CapPolicy): string {
-  return POLICIES.find((p) => p.key === k)?.name ?? '';
-}
-/** 目标生效档：低危恒跟随平台；中危/高危按策略收紧 */
-function capTargetLevel(row: TgRowUi, policy: CapPolicy): number {
-  const base = row.builtinLevel;
-  if (row.riskLevel === 'high') {
-    return policy === 'conservative' ? -1 : policy === 'standard' ? Math.max(base, 2) : base;
-  }
-  if (row.riskLevel === 'mid') {
-    return policy === 'conservative' ? Math.max(base, 2) : base;
-  }
-  return base;
-}
-function capTargetOverride(row: TgRowUi, target: number): string {
-  if (target < 0) return 'off';
-  if (target > row.builtinLevel) return 'admin';
-  return '';
-}
-/** 档位数字越大越严，但「关闭」比「仅管理员」更严——按「谁能用」的宽窄排序才不会把收紧标成放宽 */
-function capPerm(v: number): number {
-  return v < 0 ? 0 : 3 - v;
-}
-/** 任一策略在当前已保存状态下会变几行（三张档位卡直接写行数，选之前就能横向比较） */
-function capDiffFor(policy: CapPolicy) {
-  return tgRows.value
-    .map((row) => ({
-      row,
-      fromLevel: capLevelOf(row, tgSaved.value),
-      toLevel: capTargetLevel(row, policy)
-    }))
-    .filter((x) => x.fromLevel !== x.toLevel);
-}
-const capPreview = computed(() =>
-  capDiffFor(capPolicy.value).map((x) => ({
-    ...x,
-    from: x.fromLevel < 0 ? '已关闭' : (LEVEL_LABEL[x.fromLevel] ?? '—'),
-    to: x.toLevel < 0 ? '关闭' : (LEVEL_LABEL[x.toLevel] ?? '—'),
-    /** 整列覆盖可能把手工关掉的行重新打开——会变松的行必须当场标出来 */
-    loosen: capPerm(x.toLevel) > capPerm(x.fromLevel)
-  }))
-);
-/** 快照比对：后端当前覆盖表与页面快照是否一致（忽略 member——它与默认同效） */
-function sameSaved(rows: AssistantToolGateRow[]): boolean {
-  const fresh: Record<string, string> = {};
-  for (const r of rows) {
-    if (r.override && r.override !== 'member') for (const n of r.toolNames) fresh[n] = r.override;
-  }
-  const keys = new Set([...Object.keys(fresh), ...Object.keys(tgSaved.value)]);
-  for (const k of keys) {
-    if ((fresh[k] ?? '') !== (tgSaved.value[k] ?? '')) return false;
-  }
-  return true;
-}
-/** 应用到全部能力：浮层本身就是确认（先看整列预览）→ 重拉比对防并发 → 整列覆盖 */
-async function applyPreset() {
-  const preview = capPreview.value;
-  if (!preview.length) return;
-  // 能力表保存与推荐应用共用一张全量表：任何一个在途，另一个必须等（否则后写者把前者整份盖掉）
-  if (tgSaving.value || presetApplying.value) return;
-  if (tgDirty.value) {
-    try {
-      await ElMessageBox.confirm(
-        `你还有 ${tgDirtyCount.value} 项手工改动没保存，应用推荐会覆盖它们。继续？`,
-        '覆盖手工改动',
-        { type: 'warning', confirmButtonText: '继续应用', cancelButtonText: '先取消' }
-      );
-    } catch {
-      return;
-    }
-  }
-  presetApplying.value = true;
-  try {
-    const res = (await getAssistantToolGate()) as unknown as { data?: AssistantToolGateRow[] };
-    if (!sameSaved(res.data ?? [])) {
-      await loadToolGate();
-      ElMessage.warning('刚有人改过权限——已刷新，请重看「会变几行」再应用');
-      return;
-    }
-    const next: Record<string, string> = { ...tgSaved.value };
-    for (const x of preview) {
-      const v = capTargetOverride(x.row, x.toLevel);
-      for (const n of x.row.toolNames) {
-        if (v) next[n] = v;
-        else delete next[n];
-      }
-    }
-    await saveAssistantToolGate(next);
-    await loadToolGate();
-    presetOpen.value = false;
-    ElMessage.success(`已应用——${preview.length} 项按${policyName(capPolicy.value)}生效，下一轮新会话起作用`);
-  } catch {
-    // 值域/工具名校验的人话报错已由 request 层弹出
-  } finally {
-    presetApplying.value = false;
-  }
-}
-
 /* ===== 能力详情抽屉：技术名只在这里出现 ===== */
 const capDetailOpen = ref(false);
 const capDetailRow = ref<TgRowUi | null>(null);
-/** 抽屉里的草稿档（default / admin / off）——点保存才写进 tgDraft 并提交 */
-const capDraftKey = ref<'default' | 'admin' | 'off'>('default');
+/** 抽屉里的草稿档（member / admin / off）——点保存才写进 tgDraft 并提交 */
+const capDraftTier = ref<CapTier>('member');
 function openCapDetail(row: TgRowUi) {
   capDetailRow.value = row;
-  capDraftKey.value = capRowValue(row) as 'default' | 'admin' | 'off';
-  capOpenGate.value = null;
+  capDraftTier.value = capRowTier(row);
   capDetailOpen.value = true;
 }
-/**
- * 能选的档只有后端真支持的三种：跟随平台 / 仅管理员 / 关闭。
- * 内置档是「发布人及以上」时不给「成员」选项（effectiveMinRoleSingle 只升不降，给了就是假开关）。
- * 抽屉与行内展开共用这一份（capOptionsFor），两处选项永远一致。
- */
-type CapOpt = { key: 'default' | 'admin' | 'off'; label: string; desc: string; tag?: string; disabled?: boolean };
-function capOptionsFor(row: TgRowUi | null): CapOpt[] {
-  if (!row) return [];
-  const b = row.builtinLevel;
-  const opts: CapOpt[] = [
-    {
-      key: 'default',
-      label: `跟随平台 · ${LEVEL_LABEL[b]}`,
-      desc: b === 0 ? '租户内所有人都能让助手做这件事' : b === 1 ? '能发布任务的人和管理员能用' : '只有管理员能用',
-      tag: row.locked ? '代码强制' : b >= 2 ? '已是可设最严' : '平台默认'
-    }
-  ];
-  if (b < 2 && !row.locked) opts.push({ key: 'admin', label: '仅管理员', desc: '只有管理员能让助手做这件事' });
-  if (!row.locked) opts.push({ key: 'off', label: '关闭这项能力', desc: '任何会话里都不会再出现' });
-  return opts;
-}
-const capLevelOptions = computed(() => capOptionsFor(capDetailRow.value));
-const capDrawerDirty = computed(() => !!capDetailRow.value && capDraftKey.value !== capRowValue(capDetailRow.value));
-const capDraftText = computed(() => {
-  if (capDraftKey.value === 'off') return '本租户设为关闭';
-  if (capDraftKey.value === 'admin') return '本租户设为仅管理员';
-  return '未覆盖，跟随平台内置档';
-});
+const capDrawerDirty = computed(
+  () => !!capDetailRow.value && capDraftTier.value !== capRowTier(capDetailRow.value)
+);
 const capDraftEffText = computed(() => {
   const row = capDetailRow.value;
   if (!row) return '';
-  if (capDraftKey.value === 'off') return '不会出现';
-  if (capDraftKey.value === 'admin') return LEVEL_LABEL[Math.max(row.builtinLevel, 2)];
-  return LEVEL_LABEL[row.builtinLevel];
+  if (row.locked) return '代码强制：仅管理员';
+  if (capDraftTier.value === 'off') return '不会出现';
+  if (capDraftTier.value === 'admin') return '仅管理员可用（成员看不到这项能力）';
+  return '成员可用（危险写操作每次仍弹确认卡并记账）';
 });
 async function saveCapLevel() {
   const row = capDetailRow.value;
-  if (!row) return;
-  setRowValue(row, capDraftKey.value);
+  if (!row || row.locked) return;
+  tgDraft.value = setCapTier(tgDraft.value, row, capDraftTier.value);
   const ok = await onSaveToolGate();
   if (ok) capDetailOpen.value = false;
 }
-/** 一键恢复：清空整张覆盖表（含手工关掉的行），落库后重新拉一次 */
+/** 一键恢复：回到默认（高危/内置仅管理员 + 其余成员可用），落库后重新拉一次 */
 async function resetAllOverrides() {
-  // 与能力表保存/推荐应用互斥：都是整张覆盖表，在途时并发写＝后写者盖掉前者
-  if (tgSaving.value || presetApplying.value) return;
+  if (tgSaving.value) return;
   try {
     await ElMessageBox.confirm(
-      `把 ${capOvSavedCount.value} 处覆盖全部清掉，所有能力回到平台默认档（含你手工关掉的那些）。下一轮新会话生效。`,
-      '恢复全部跟随平台',
+      `把 ${capOvSavedCount.value} 处调整全部清掉，所有能力回到默认（含你手工停用的那些）。下一轮新会话生效。`,
+      '恢复全部默认',
       { type: 'warning', confirmButtonText: '恢复全部', cancelButtonText: '取消' }
     );
   } catch {
@@ -4236,9 +3980,9 @@ async function resetAllOverrides() {
   }
   tgSaving.value = true;
   try {
-    await saveAssistantToolGate({});
+    await saveAssistantToolGate(buildCapGatePayload(tgRows.value, {}));
     await loadToolGate();
-    ElMessage.success('已恢复全部跟随平台');
+    ElMessage.success('已恢复全部默认');
   } catch {
     // request 层已弹人话报错
   } finally {
@@ -4286,14 +4030,12 @@ async function loadToolGate() {
     tgRows.value = rows.map((r) => ({ ...r, key: r.toolNames.join('/') }));
     const saved: Record<string, string> = {};
     for (const r of rows) {
-      // member 与默认同效（等级 0 就是成员档），归一掉——页面不再显示一个改了等于没改的选项
-      if (r.override && r.override !== 'member') for (const n of r.toolNames) saved[n] = r.override;
+      if (r.override) for (const n of r.toolNames) saved[n] = r.override;
     }
     tgSaved.value = saved;
     tgDraft.value = { ...saved };
     // 重载后旧的勾选键可能已经不存在（服务删了/能力改名），清掉免得批量改到看不见的行
     capSel.value = new Set();
-    capOpenGate.value = null;
   } catch {
     // 具体错误 request 层已弹；失败态由页面空态文案兜底（切换页签可重试）
   } finally {
@@ -4307,7 +4049,7 @@ async function onSaveToolGate(): Promise<boolean> {
   // 自保：整张表覆盖写，任何在途保存都不许再发一份（调用方漏挡时不至于互相盖）
   if (tgSaving.value) return false;
   // 快照必须在 await 之前取：请求在飞时用户又改了草稿，不能把没发出去的那份记成「已保存」（会静默丢改动）
-  const payload = { ...tgDraft.value };
+  const payload = buildCapGatePayload(tgRows.value, tgDraft.value);
   tgSaving.value = true;
   try {
     await saveAssistantToolGate(payload);
@@ -4459,31 +4201,22 @@ function onTabChange(name: string | number) {
   }
 }
 
-/* ===== 业务批3-③(#16)：用户额度页签 ===== */
+/* ===== 用户额度页签（Q21-1：单人额度覆盖入口已下线，租户默认入口保留） ===== */
 const quotaRows = ref<AssistantQuotaRow[]>([]);
 const quotaTotal = ref(0);
 const quotaLoading = ref(false);
 const quotaQuery = reactive({ keyword: '', disabledOnly: '', pageNum: 1, pageSize: 10 });
-/** 限额弹窗（空输入+勾选跟随默认=清空覆盖） */
-const quotaLimitsDialog = ref(false);
-const quotaSaving = ref(false);
-const quotaLimitsUser = ref('');
-const quotaLimitsUserId = ref<number | string>('');
-const quotaLimitsForm = reactive({
-  roundLimit: undefined as number | undefined,
-  websearchLimit: undefined as number | undefined,
-  /** 额度三级管控批（Q12=1）：联网这一行也三选一——跟随企业默认 / 不限 / 自定义数字 */
-  webMode: 'follow' as 'follow' | 'unlimited' | 'custom',
-  /** 额度三级管控批：积分这一行的三选一 + 数字（与另两列一样 null=跟随） */
-  creditMode: 'follow' as 'follow' | 'unlimited' | 'custom',
-  creditLimit: undefined as number | undefined
-});
-const quotaLimitsFollowDefault = ref(false);
+/** Q21：前端只决定是否显示「开启无限 / 撤销无限」按钮；真正权限边界在后端接口（非平台管理员 403） */
+const canEditQuotaUnlimited = computed(() =>
+  canOperateQuotaUnlimited({
+    userId: userStore.userId,
+    roles: userStore.roles,
+    permissions: userStore.permissions
+  })
+);
+const unlimitedBusyId = ref<string | number | null>(null);
 
-/** 租户默认回合/联网上限（弹窗占位提示与"当前生效"话术用；批④起联网列落 config） */
-const tenantRoundDefault = computed(() => cfg.value?.dailyRoundLimitPerUser ?? 50);
-const tenantWebDefault = computed(() => cfg.value?.websearchLimitPerUser ?? 20);
-/** 企业默认联网次数的说法（额度三级管控批 Q12=1 起三态：-1 不限 / 0 关停 / 正数） */
+/** 企业默认联网次数的说法（三态：-1 不限 / 0 关停 / 正数） */
 const webDefaultText = computed(() => {
   const v = cfg.value?.websearchLimitPerUser ?? 20;
   if (v === -1) return '不限';
@@ -4555,7 +4288,7 @@ const creditBarTier = (row: AssistantQuotaRow): string => {
 /** 上限哪来的（Q8 补条件：不写这句，管理员第一句话就是「为什么他是 50，我设的是 100」） */
 const creditSourceText = (row: AssistantQuotaRow): string => {
   const src = row.creditLimitSource;
-  if (src === 'personal') return '个人单独设的';
+  if (src === 'personal') return '历史单人覆盖（已下线）';
   if (src === 'tenant') return '企业默认';
   if (src === 'plan') return '套餐建议值';
   if (src === 'platform') return '平台兜底';
@@ -4567,44 +4300,6 @@ const fmtMoney = (v?: number | null): string => {
   const n = Number(v);
   return (Number.isFinite(n) ? n : 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
-/** 回修（m3 P1-1）：勾"跟随租户默认"后实时按保存结果展示，不再停留在单人旧值误导；
- *  批④起双列各自跟随（round/websearch 可一列覆盖一列默认，后端四象限分流承接） */
-const quotaLimitsCurrentText = computed(() => {
-  // 额度三级管控批：积分那一行的说法（null=跟随 / -1=不限 / 正数=上限），三处预览共用
-  const creditTxt = (() => {
-    if (quotaLimitsFollowDefault.value || quotaLimitsForm.creditLimit == null) return '积分跟随企业默认';
-    const c = quotaLimitsForm.creditLimit;
-    if (c === -1) return '积分不限（越过企业默认和套餐建议值）';
-    return `每天最多 ${c} 积分`;
-  })();
-  // 额度三级管控批（Q12=1）：联网那一行的说法——三态各说人话，不把 -1 印成「-1 次」
-  const webTxt = (() => {
-    if (quotaLimitsFollowDefault.value || quotaLimitsForm.webMode === 'follow') {
-      const d = tenantWebDefault.value;
-      const base = d === -1 ? '企业默认不限' : d === 0 ? '企业默认已关停' : `企业默认 ${d} 次`;
-      return `联网跟随${base}`;
-    }
-    if (quotaLimitsForm.webMode === 'unlimited') return '联网不限（越过企业默认和套餐档）';
-    return `联网每天 ${quotaLimitsForm.websearchLimit ?? '—'} 次`;
-  })();
-  if (subActive.value) {
-    // Q31 回修：积分消费下回合正数=不限、0=急停
-    const r = quotaLimitsFollowDefault.value ? null : quotaLimitsForm.roundLimit;
-    const rt =
-      r == null
-        ? `回合不限（租户默认 ${tenantRoundDefault.value > 0 ? '正数' : '0 = 急停'}）`
-        : r === 0
-          ? '回合已停用（0 = 急停）'
-          : '回合不限（正数不设上限）';
-    return `${creditTxt} · ${rt} · ${webTxt}`;
-  }
-  if (quotaLimitsFollowDefault.value) {
-    return `${creditTxt} · 默认 ${tenantRoundDefault.value} 回合 · ${webTxt}`;
-  }
-  const r = quotaLimitsForm.roundLimit;
-  const rt = r != null ? `单人 ${r}` : `默认 ${tenantRoundDefault.value}`;
-  return `${creditTxt} · ${rt} 回合 · ${webTxt}`;
-});
 
 async function loadQuotaPage() {
   quotaLoading.value = true;
@@ -4651,86 +4346,6 @@ async function onQuotaReset(row: AssistantQuotaRow) {
   }
 }
 
-function openQuotaLimits(row: AssistantQuotaRow) {
-  quotaLimitsUserId.value = row.userId;
-  quotaLimitsUser.value = `${row.nickName || row.userName}${row.deptName ? ' · ' + row.deptName : ''}`;
-  quotaLimitsForm.roundLimit = row.roundLimitOverride ?? undefined;
-  // 额度三级管控批（Q12=1）：联网列三态反推回三选一（null=跟随、-1=不限、正数=自定义）
-  const wo = row.websearchLimitOverride;
-  if (wo == null) {
-    quotaLimitsForm.webMode = 'follow';
-    quotaLimitsForm.websearchLimit = undefined;
-  } else if (wo === -1) {
-    quotaLimitsForm.webMode = 'unlimited';
-    quotaLimitsForm.websearchLimit = undefined;
-  } else {
-    quotaLimitsForm.webMode = 'custom';
-    quotaLimitsForm.websearchLimit = wo;
-  }
-  // 额度三级管控批：库里三态反推回三选一（null=跟随、-1=不限、正数=自定义）
-  const co = row.creditLimitOverride;
-  if (co == null) {
-    quotaLimitsForm.creditMode = 'follow';
-    quotaLimitsForm.creditLimit = undefined;
-  } else if (co === -1) {
-    quotaLimitsForm.creditMode = 'unlimited';
-    quotaLimitsForm.creditLimit = undefined;
-  } else {
-    quotaLimitsForm.creditMode = 'custom';
-    quotaLimitsForm.creditLimit = co;
-  }
-  // 批④起双列独立：勾选态=三列都无覆盖（一列覆盖一列默认时打开为未勾，可按列清空输入）
-  quotaLimitsFollowDefault.value =
-    row.roundLimitOverride == null && row.websearchLimitOverride == null && row.creditLimitOverride == null;
-  quotaLimitsDialog.value = true;
-}
-
-async function onSaveQuotaLimits() {
-  quotaSaving.value = true;
-  try {
-    // 勾「跟随默认」=三列全清；否则每列独立（空输入=该列跟随默认，后端分象限承接）
-    const follow = quotaLimitsFollowDefault.value;
-    // 额度三级管控批：积分列三态 → 落库记号（follow=-2 显式跟随、unlimited=-1、custom=正数）。
-    // 与另两列不同：积分列的 null 是「不动」而不是「清空」，所以「跟随」必须发 -2
-    const creditLimit = follow
-      ? -2
-      : quotaLimitsForm.creditMode === 'follow'
-        ? -2
-        : quotaLimitsForm.creditMode === 'unlimited'
-          ? -1
-          : (quotaLimitsForm.creditLimit ?? null);
-    // 额度三级管控批（Q12=1）：联网列三态 → 落库记号（follow=null 清回跟随、unlimited=-1、custom=正数）。
-    // 与积分列不同：联网列的 null 就是「清空跟随」（四象限分流承接），不需要 -2
-    const webLimit = follow
-      ? null
-      : quotaLimitsForm.webMode === 'follow'
-        ? null
-        : quotaLimitsForm.webMode === 'unlimited'
-          ? -1
-          : (quotaLimitsForm.websearchLimit ?? null);
-    await updateAssistantQuotaLimits({
-      userId: quotaLimitsUserId.value,
-      roundLimit: follow ? null : (quotaLimitsForm.roundLimit ?? null),
-      websearchLimit: webLimit,
-      creditLimit
-    });
-    const creditTxt =
-      creditLimit === -2 ? '积分跟随默认' : creditLimit === -1 ? '积分不限' : `积分 ${creditLimit}/天`;
-    const webTxt = webLimit === -1 ? '联网不限' : `${webLimit ?? '默认'} 次联网`;
-    ElMessage.success(
-      follow
-        ? '已恢复三项跟随企业默认'
-        : `已保存：${quotaLimitsForm.roundLimit ?? '默认'} 回合 · ${webTxt} · ${creditTxt}`
-    );
-    quotaLimitsDialog.value = false;
-    await loadQuotaPage();
-  } catch (e) {
-    ElMessage.error((e as { msg?: string })?.msg || '保存失败，请稍后再试');
-  } finally {
-    quotaSaving.value = false;
-  }
-}
-
 /** 禁用/启用（双向确认：禁用要说明后果，启用直接做） */
 async function onQuotaToggle(row: AssistantQuotaRow) {
   const disabling = row.disabled !== '1';
@@ -4752,6 +4367,47 @@ async function onQuotaToggle(row: AssistantQuotaRow) {
     await loadQuotaPage();
   } catch {
     ElMessage.error(disabling ? '禁用失败，请稍后再试' : '启用失败，请稍后再试');
+  }
+}
+
+/** Q21：开启「无限」先二次确认并发 confirm=true；撤销直接发 unlimited=false；失败不改行状态 */
+async function onQuotaUnlimitedToggle(row: AssistantQuotaRow) {
+  if (unlimitedBusyId.value !== null) return;
+  const name = row.nickName || row.userName;
+  const enabling = !row.unlimited;
+  if (enabling) {
+    try {
+      await ElMessageBox.confirm(unlimitedConfirmText(name), QUOTA_UNLIMITED_CONFIRM_TITLE, {
+        type: 'warning',
+        confirmButtonText: '确认开启无限',
+        cancelButtonText: '再想想'
+      });
+    } catch {
+      return;
+    }
+  }
+  unlimitedBusyId.value = row.userId;
+  try {
+    try {
+      if (enabling) {
+        await setAssistantQuotaUnlimited(row.userId, true, true);
+      } else {
+        await setAssistantQuotaUnlimited(row.userId, false, false);
+      }
+    } catch (e) {
+      ElMessage.error(
+        quotaUnlimitedErrorMessage(e, enabling ? '开启无限额度失败，请稍后再试' : '撤销无限额度失败，请稍后再试')
+      );
+      return;
+    }
+    ElMessage.success(
+      enabling
+        ? `已开启——${name} 只免按人每日回合/积分上限，仍照常记账并受租户钱闸与安全刹车约束`
+        : `已撤销——${name} 恢复跟随租户默认额度，可随时再次开启`
+    );
+    await loadQuotaPage();
+  } finally {
+    unlimitedBusyId.value = null;
   }
 }
 
@@ -5737,6 +5393,38 @@ onMounted(() => {
   gap: 3px;
   line-height: 1.3;
 }
+/* Q21：无限额度列——状态文字 + 可操作按钮；留痕小字允许折行，完整内容放 title 悬停 */
+.quota-unlimited-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.35;
+}
+.quota-unlimited-main {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.quota-unlimited-state {
+  font-size: 12px;
+  color: var(--dcs-text-secondary);
+  &.is-on {
+    color: var(--el-color-warning);
+    font-weight: 600;
+  }
+}
+.quota-unlimited-trace {
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--dcs-text-placeholder);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 /* Q31：积分消费下「已用 / 不限」——只读口径，用灰字压一档，别读成正常额度 */
 .q-usage .q-unlimited {
   color: var(--dcs-text-secondary);
@@ -5762,6 +5450,23 @@ onMounted(() => {
   }
   .quota-turn-cell {
     opacity: 0.78;
+  }
+}
+.quota-policy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--app-control-radius);
+  background: var(--el-fill-color-lighter);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dcs-text-secondary);
+  .qp-item {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 }
 .quota-offline {
@@ -6384,7 +6089,7 @@ onMounted(() => {
     }
   }
 
-  /* 按角色看：只换「谁能用」一列的读法，不另起版式 */
+  /* 历史角色切换样式（入口已下线） */
   .cap-lens {
     display: inline-flex;
     padding: 2px;
@@ -6402,16 +6107,6 @@ onMounted(() => {
       color: var(--dcs-text-secondary);
       white-space: nowrap;
       cursor: pointer;
-
-      &:hover {
-        color: var(--dcs-text-primary);
-      }
-      &[aria-pressed='true'] {
-        background: var(--el-bg-color);
-        font-weight: 600;
-        color: var(--dcs-text-primary);
-        box-shadow: 0 1px 2px rgb(16 24 40 / 8%);
-      }
     }
   }
 
@@ -6661,13 +6356,68 @@ onMounted(() => {
     border-radius: 50%;
     background: #6b7280;
   }
-  /* 右侧动作簇：谁都能点的一档按钮 + 一个只做提示的箭头（整行本身就进抽屉） */
+  /* 右侧动作簇：三档开关 + 一个只做提示的箭头（整行本身就进抽屉） */
   .cap-act {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
     margin-left: 8px;
     font-variant-numeric: tabular-nums;
+  }
+  .gate-seg {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    background: var(--el-fill-color-lighter);
+    gap: 2px;
+  }
+  .gate-opt {
+    height: 24px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    font: inherit;
+    font-size: 12px;
+    color: var(--dcs-text-regular);
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background 0.15s,
+      color 0.15s;
+
+    &:hover {
+      background: var(--el-bg-color);
+    }
+    &.on {
+      background: var(--el-bg-color);
+      color: var(--el-color-primary);
+      font-weight: 600;
+      box-shadow: 0 1px 2px var(--el-box-shadow-lighter);
+    }
+    &.dis,
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+  .cap-go {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    color: var(--dcs-text-secondary);
+  }
+  .cap-hardline {
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    background: var(--el-fill-color-lighter);
+    font-size: 12px;
+    line-height: 1.65;
+    color: var(--dcs-text-secondary);
   }
   /* 风险列（板 B6）：徽章 / 低危圆点，右对齐成一列 */
   .cap-risk {
@@ -7552,7 +7302,7 @@ onMounted(() => {
   }
 }
 
-/* ===== 一键推荐浮层（append-to-body） ===== */
+/* ===== 历史推荐浮层样式（入口已下线） ===== */
 .reco-dialog {
   .reco-sub {
     margin: -4px 0 12px;
@@ -8035,6 +7785,9 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+.rt-step-txt b {
+  overflow-wrap: anywhere;
 }
 .rt-step-txt i {
   font-style: normal;
@@ -8531,5 +8284,64 @@ onMounted(() => {
   .rt-cols {
     grid-template-columns: 1fr;
   }
+}
+/* ===== 运行与存储 Q4-1：健康概览 + 两个页签（运行环境 / 存储与转换） ===== */
+.rt-health-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dcs-space-sm);
+  margin-top: 6px;
+  min-width: 0;
+}
+.rt-health-summary {
+  color: var(--dcs-text-primary);
+  font-size: var(--dcs-font-base);
+  overflow-wrap: anywhere;
+}
+.rt-health-note {
+  margin: 4px 0 0;
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-xs);
+  overflow-wrap: anywhere;
+}
+.rt-tabs {
+  display: flex;
+  gap: var(--dcs-space-sm);
+  margin: 0 0 var(--dcs-space-lg);
+  border-bottom: 1px solid var(--dcs-border-color-light);
+  overflow-x: auto;
+}
+.rt-tab {
+  flex: none;
+  height: 34px;
+  padding: 0 var(--dcs-space-sm);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--dcs-text-secondary);
+  font: inherit;
+  font-size: var(--dcs-font-base);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rt-tab:hover {
+  color: var(--dcs-text-primary);
+}
+.rt-tab.on {
+  color: var(--dcs-text-primary);
+  border-bottom-color: var(--el-color-primary);
+  font-weight: 600;
+}
+.rt-tab:focus-visible {
+  outline: 2px solid var(--dcs-text-primary);
+  outline-offset: 2px;
+}
+.rt-subpane {
+  min-width: 0;
+}
+.rt-hard-note {
+  display: block;
+  margin: 4px 0 8px;
 }
 </style>

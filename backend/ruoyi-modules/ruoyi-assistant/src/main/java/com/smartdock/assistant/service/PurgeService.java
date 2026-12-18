@@ -1,5 +1,7 @@
 package com.smartdock.assistant.service;
 
+import com.smartdock.assistant.engine.workspace.WorkspaceJanitor;
+import com.smartdock.assistant.engine.workspace.WorkspaceTrashLedger;
 import com.smartdock.assistant.mapper.AssistantActionMapper;
 import com.smartdock.assistant.mapper.AssistantAttachmentMapper;
 import com.smartdock.assistant.mapper.AssistantCompactionMapper;
@@ -7,8 +9,16 @@ import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
+import com.smartdock.assistant.mapper.AssistantMemoryMapper;
+import com.smartdock.assistant.mapper.AssistantMemoryPrefMapper;
+import com.smartdock.assistant.mapper.AssistantUserPrefMapper;
+import com.smartdock.assistant.mapper.AutomationMapper;
+import com.smartdock.assistant.mapper.AutomationRunMapper;
+import com.smartdock.mission.mapper.NoticeMapper;
+import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.dromara.common.core.utils.SpringUtils;
 import org.dromara.common.redis.utils.RedisUtils;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.redisson.client.codec.StringCodec;
@@ -22,8 +32,9 @@ import java.util.Set;
 /**
  * 助手数据清除与保留期清理（批 7 · 7C-2，2026-11-20 拍板 Q5 ★ 案 1）。
  *
- * <p><b>纯搬移</b>：方法与 {@code legacy.service.AssistantConversationService} 原同名方法逐行一致，
- * 只是换了包与依赖（三个实体三个 mapper 已随本刀搬进新四层）。</p>
+ * <p><b>历史</b>：批 7（2026-11-20）从旧服务搬来 <b>七表清人与保留期清理</b>；本批（2026-12-18）在
+ * {@link #purgeUser} 增加回收站台账 {@code trashLedger} 透传与 {@code WorkspaceJanitor.purgeUserFiles}
+ * 工作区清理调用，已不再与旧实现逐行一致。</p>
  *
  * <p><b>两块内容</b>：</p>
  * <ol>
@@ -57,31 +68,75 @@ public class PurgeService {
     private final AssistantCompactionMapper compactionMapper;
     private final AssistantRunIssueMapper issueMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final AssistantMemoryMapper memoryMapper;
+    private final AssistantMemoryPrefMapper memoryPrefMapper;
+    private final AssistantUserPrefMapper userPrefMapper;
+    private final NoticeMapper noticeMapper;
+    private final AutomationMapper automationMapper;
+    private final AutomationRunMapper automationRunMapper;
+    private final WorkspaceTrashLedger trashLedger;
+
+    /** 个人内容分类（Q20-1）：会话/消息/记忆/偏好/附件/通知/自动化；财务与审计默认保留并匿名化 */
+    static final Set<String> ALL_CATEGORIES = Set.of("messages", "conversations", "memory", "preferences",
+        "attachments", "notices", "automations", "audit");
+
+    /** 一次清理的分表计数（清理报告数据源） */
+    record CleanupCounts(String mode, int messages, int conversations, int runsAnonymized,
+                         int actionsAnonymized, int attachments, int compactions, int issues, int memories,
+                         int memoryPrefs, int userPrefs, int notices, int automations, int automationRuns) {
+        int total() {
+            return messages + conversations + runsAnonymized + actionsAnonymized + attachments + compactions
+                + issues + memories + memoryPrefs + userPrefs + notices + automations + automationRuns;
+        }
+    }
 
     /**
-     * 租户清除七表（spec §4.4/§15.7，GDPR 式），同事务原子。
-     *
-     * <p>agentscope 框架表不在本事务内，理由见类注释「事务红线」。提交后由编排方调
-     * {@link #purgeAgentscopeSessions}。快照归档 7 天=P2 冷备（登记）；操作留痕走端点 @Log。</p>
+     * 清除通道（spec §4.4/§15.7，GDPR 式）：清个人内容，财务与审计保留并匿名化。
+     * 兼容原签名：默认清全部个人内容并匿名化审计；事务由外层调用方或本方法包裹。
      */
     @Transactional(rollbackFor = Exception.class)
     public int purgeUser(String tenantId, Long userId) {
-        int msgs = messageMapper.purgeUser(tenantId, userId);
-        int convs = conversationMapper.purgeUser(tenantId, userId);
-        int runs = runMapper.purgeUser(tenantId, userId);
-        int acts = actionMapper.purgeUser(tenantId, userId);
-        // 083/ISSUE-F14-02 修：清人补附件行（原四表缺附件=GDPR 半清除态；OSS 对象
-        // 物理删除涉及文件中心全局行为，另立登记不并入本刀）
-        int atts = attachmentMapper.purgeUser(tenantId, userId);
-        // 批A 回修（三审 P1）：压缩记录同批清除——summary 列含对话派生内容，清人不得残留。
-        // 二审 P1 回修：先探表再删——「先部署后跑 migration」的窗口里表不存在时，
-        // BadSqlGrammar 会把整个清人事务打回滚（五表一条不删、接口 500），必须防御
-        int compacts = compactionTableExists() ? compactionMapper.purgeUser(tenantId, userId) : 0;
-        // 2026-11-11 Q1-3：问题行同批清除（detail 含服务商报错派生内容）；同款先探表防御
-        int issues = issueTableExists() ? issueMapper.purgeUser(tenantId, userId) : 0;
-        log.info("[AssistantPersist] 租户清除 tenant={} user={}: message={} conversation={} run={} action={} attachment={} compaction={} issue={}",
-            tenantId, userId, msgs, convs, runs, acts, atts, compacts, issues);
-        return msgs + convs + runs + acts + atts + compacts + issues;
+        CleanupCounts c = purgePersonal(tenantId, userId, null);
+        log.info("[AssistantPersist] 个人清除 tenant={} user={}: message={} conversation={} attachment={} "
+                + "memory={} notice={} automation={} auditAnonymized={}",
+            tenantId, userId, c.messages(), c.conversations(), c.attachments(), c.memories(), c.notices(),
+            c.automations(), c.actionsAnonymized());
+        try {
+            var wm = SpringUtils.getBean(WorkspaceManager.class);
+            new WorkspaceJanitor(wm.getWorkspace(), trashLedger).purgeUserFiles(tenantId, userId);
+        } catch (Exception ignored) {
+        }
+        return c.total();
+    }
+
+    /**
+     * 两栏清理（Q20-1）：个人内容按所选类别清除；写操作审计与运行/成本归属记录保留并匿名化。
+     * 包级可见供同包 PersonalDataCleanupService 在自身事务内调用；public 方法清单由 Batch7cGuardTest 钉死。
+     */
+    CleanupCounts purgePersonal(String tenantId, Long userId, Set<String> categories) {
+        Set<String> chosen = categories == null || categories.isEmpty() ? ALL_CATEGORIES : categories;
+        boolean all = chosen.containsAll(ALL_CATEGORIES);
+        int msgs = chosen.contains("messages") ? messageMapper.purgeUser(tenantId, userId) : 0;
+        int convs = chosen.contains("conversations") ? conversationMapper.purgeUser(tenantId, userId) : 0;
+        int atts = chosen.contains("attachments") ? attachmentMapper.purgeUser(tenantId, userId) : 0;
+        int compacts = 0;
+        int issues = 0;
+        if (chosen.contains("conversations")) {
+            compacts = compactionTableExists() ? compactionMapper.purgeUser(tenantId, userId) : 0;
+            issues = issueTableExists() ? issueMapper.purgeUser(tenantId, userId) : 0;
+        }
+        int memories = chosen.contains("memory") ? memoryMapper.purgeUser(tenantId, userId) : 0;
+        int memPrefs = chosen.contains("preferences") ? memoryPrefMapper.purgeUser(tenantId, userId) : 0;
+        int userPrefs = chosen.contains("preferences") ? userPrefMapper.purgeUser(tenantId, userId) : 0;
+        int notices = chosen.contains("notices") ? noticeMapper.purgeUser(tenantId, userId) : 0;
+        int autos = chosen.contains("automations") ? automationMapper.purgeUser(tenantId, userId) : 0;
+        int autoRuns = chosen.contains("automations") ? automationRunMapper.purgeUser(tenantId, userId) : 0;
+        // Q20-1：财务与审计默认保留并匿名化（写操作审计/运行归属不能随个人清除物理删除）
+        int actionsAnon = actionMapper.purgeUser(tenantId, userId);
+        int runsAnon = runMapper.purgeUser(tenantId, userId);
+        return new CleanupCounts("PERSONAL+AUDIT_ANON",
+            msgs, convs, runsAnon, actionsAnon, atts, compacts, issues, memories, memPrefs, userPrefs,
+            notices, autos, autoRuns);
     }
 
     /** assistant_compaction 是否已建表（同事务只读探测，异常按不存在处理） */
@@ -112,7 +167,7 @@ public class PurgeService {
      * "t:{tenantId}:{uid}" 前缀形态 → LIKE 前缀精确圈定本人。
      *
      * <p>二站② AU-42：失败不再只留日志——登记进 Redis 补偿集合，由
-     * {@code legacy.persist.AssistantRetentionJob} 每分钟重试，
+     * {@code com.smartdock.assistant.engine.persist.AssistantRetentionJob} 每分钟重试，
      * 防「七表已删+框架表残留」的 GDPR 半清除态复活旧历史。重试成功即出队。</p>
      */
     public void purgeAgentscopeSessions(String tenantId, Long userId) {

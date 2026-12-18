@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.service.PermissionService;
 import org.dromara.common.core.utils.MapstructUtils;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -73,6 +74,8 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
     private final ProviderKeyPool keyPool;
     /** 助手/后台默认模型槽只读（整厂删除守卫，2026-12-09 Q3-1） */
     private final AssistantBackendDefaultMapper backendDefaultMapper;
+    /** Q22 / 03C #10：平台管理员统一判据（Org owner / platform_admin 也纳入） */
+    private final PermissionService permissionService;
 
     /** 查询某租户某厂商的接入（主钥匙行；不存在返回 null，前端据此切「首次配置」形态） */
     @Override
@@ -81,8 +84,7 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
             throw new ServiceException("租户编号与模型厂商不能为空");
         }
         // F9 同口径守卫：普通租户只能看自己租户的接入（防枚举他人掩码）
-        AiConfigServiceImpl.ensureCanAccessAiConfig(
-            LoginHelper.getTenantId(), tenantId, LoginHelper.isSuperAdmin());
+        ensureCanAccess(tenantId);
         List<AiProviderAccess> rows = selectRows(tenantId, provider);
         return TenantHelper.ignore(() -> toVo(primaryOf(rows)));
     }
@@ -90,8 +92,7 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
     /** Q8 钥匙列表（掩码+启停+主钥匙标记+余额快照），按 id 升序 */
     @Override
     public List<AiProviderAccessVo> listKeys(String tenantId, String provider) {
-        AiConfigServiceImpl.ensureCanAccessAiConfig(
-            LoginHelper.getTenantId(), tenantId, LoginHelper.isSuperAdmin());
+        ensureCanAccess(tenantId);
         List<AiProviderAccess> rows = selectRows(tenantId, provider);
         Long primaryId = idOf(primaryOf(rows));
         List<AiProviderAccessVo> out = new ArrayList<>(rows.size());
@@ -154,8 +155,7 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
      */
     private boolean upsert(AiProviderAccessBo bo) {
         // 批B 三审 P0：守卫前置（首建分支也须覆盖——非超管不可给他租户建行）
-        AiConfigServiceImpl.ensureCanAccessAiConfig(
-            LoginHelper.getTenantId(), bo.getTenantId(), LoginHelper.isSuperAdmin());
+        ensureCanAccess(bo.getTenantId());
         AiProviderAccess existing;
         if (bo.getId() != null) {
             existing = accessMapper.selectById(bo.getId());
@@ -245,8 +245,7 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
         if (!realKey) {
             throw new ServiceException("新增钥匙必须填写 API Key");
         }
-        AiConfigServiceImpl.ensureCanAccessAiConfig(
-            LoginHelper.getTenantId(), bo.getTenantId(), LoginHelper.isSuperAdmin());
+        ensureCanAccess(bo.getTenantId());
         AiProviderAccess entity = MapstructUtils.convert(bo, AiProviderAccess.class);
         entity.setId(IdWorker.getId());
         entity.setApiKey(StrUtil.trim(bo.getApiKey()));
@@ -273,7 +272,11 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
         }
         AiProviderAccess row = requireOwnedRow(id);
         if ("0".equals(enabled)) {
-            guardNotLastEnabledKey(row);
+            // 03C P1 #12: lock provider rows first, then re-read and re-count
+            row = lockProviderAndReload(id, row);
+            if (!"0".equals(row.getEnabled())) {
+                guardNotLastEnabledKey(row);
+            }
         }
         AiProviderAccess patch = new AiProviderAccess();
         patch.setId(id);
@@ -288,7 +291,11 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteKey(Long id) {
         AiProviderAccess row = requireOwnedRow(id);
-        guardNotLastEnabledKey(row);
+        // 03C P1 #12: lock provider rows first, then re-read and re-count
+        row = lockProviderAndReload(id, row);
+        if (!"0".equals(row.getEnabled())) {
+            guardNotLastEnabledKey(row);
+        }
         accessMapper.deleteById(id);
         keyPool.evict(row.getTenantId(), row.getProvider(), id);
         log.info("[KeyPool] 钥匙删除 id={} tenant={} provider={} operator={}",
@@ -309,8 +316,7 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
         if (StrUtil.isBlank(tenantId)) {
             throw new ServiceException("租户编号不能为空");
         }
-        AiConfigServiceImpl.ensureCanAccessAiConfig(
-            LoginHelper.getTenantId(), tenantId, LoginHelper.isSuperAdmin());
+        ensureCanAccess(tenantId);
         List<AiConfig> models = TenantHelper.ignore(() -> aiConfigMapper.selectList(
             new LambdaQueryWrapper<AiConfig>()
                 .eq(AiConfig::getTenantId, tenantId)
@@ -373,15 +379,43 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
         }
     }
 
-    /** 删/停守卫失败时抛 409 人话 */
+    /**
+     * Q22：与 {@link com.smartdock.shared.tenant.support.TenantContext} 同口径——
+     * 平台管理员（{@code isPlatformAdmin}）可跨租户，动态租户优先、登录租户回退；
+     * 非平台管理员强制登录租户（忽略动态租户，防挂动态租户放大访问面）。
+     */
+    private void ensureCanAccess(String targetTenantId) {
+        Long userId = LoginHelper.getUserId();
+        boolean platformAdmin = userId != null && Boolean.TRUE.equals(permissionService.isPlatformAdmin(userId));
+        String myTenantId = platformAdmin
+            ? firstNonBlank(TenantHelper.getTenantId(), LoginHelper.getTenantId())
+            : LoginHelper.getTenantId();
+        AiConfigServiceImpl.ensureCanAccessAiConfig(myTenantId, targetTenantId, platformAdmin);
+    }
+
+    private static String firstNonBlank(String value, String fallback) {
+        return StrUtil.isNotBlank(value) ? value : fallback;
+    }
+
+    /** Lock all provider key rows in this transaction, then re-read target row. */
+    private AiProviderAccess lockProviderAndReload(Long id, AiProviderAccess owned) {
+        TenantHelper.ignore(() -> accessMapper.lockProviderKeys(owned.getTenantId(), owned.getProvider()));
+        AiProviderAccess fresh = TenantHelper.ignore(() -> accessMapper.selectById(id));
+        if (fresh == null) {
+            throw new ServiceException("钥匙行不存在或已删除");
+        }
+        return fresh;
+    }
+
+    /** Guard fails with 409 when this is the last enabled key. */
     private void guardNotLastEnabledKey(AiProviderAccess row) {
         long enabledCount = TenantHelper.ignore(() -> accessMapper.selectCount(
             new LambdaQueryWrapper<AiProviderAccess>()
                 .eq(AiProviderAccess::getTenantId, row.getTenantId())
                 .eq(AiProviderAccess::getProvider, row.getProvider())
-                .eq(AiProviderAccess::getEnabled, "1")));
+                .and(w -> w.isNull(AiProviderAccess::getEnabled).or().eq(AiProviderAccess::getEnabled, "1"))));
         if (enabledCount <= 1) {
-            throw new ServiceException("该厂商仅剩这把启用中的钥匙，不能停用/删除——请先添加新钥匙", 409);
+            throw new ServiceException("该厂商仅剩最后一把启用中的钥匙，不能停用/删除——请先添加新钥匙", 409);
         }
     }
 
@@ -391,8 +425,7 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
         if (row == null) {
             throw new ServiceException("钥匙行不存在或已删除");
         }
-        AiConfigServiceImpl.ensureCanAccessAiConfig(
-            LoginHelper.getTenantId(), row.getTenantId(), LoginHelper.isSuperAdmin());
+        ensureCanAccess(row.getTenantId());
         return row;
     }
 
@@ -409,8 +442,7 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
     /** Q8 整厂批量刷新（手动「全部刷新」）：UNSUPPORTED 跳过零外呼，单把失败不断整批 */
     @Override
     public List<AiProviderAccessVo> refreshAllBalances(String tenantId, String provider) {
-        AiConfigServiceImpl.ensureCanAccessAiConfig(
-            LoginHelper.getTenantId(), tenantId, LoginHelper.isSuperAdmin());
+        ensureCanAccess(tenantId);
         List<AiProviderAccess> rows = selectRows(tenantId, provider);
         Long primaryId = idOf(primaryOf(rows));
         List<AiProviderAccessVo> out = new ArrayList<>(rows.size());

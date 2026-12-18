@@ -43,6 +43,24 @@ public class AssistantActionLogVo implements Serializable {
     /** 操作人 userId（三批③审计页出参；雪花全局唯一） */
     private Long userId;
 
+    /** Q22-1⑤：真实操作人（跨租户写操作留痕；前端优先展示 operatorName） */
+    private String operatorName;
+
+    /** Q22-1⑤：操作人登录租户 ID */
+    private String loginTenantId;
+
+    /** Q22-1⑤：操作人登录租户名称（sys_tenant.company_name） */
+    private String loginTenantName;
+
+    /** Q22-1⑤：被操作的目标租户 ID */
+    private String targetTenantId;
+
+    /** Q22-1⑤：被操作的目标租户名称（sys_tenant.company_name） */
+    private String targetTenantName;
+
+    /** Q22-1⑤：操作人是否平台管理员（前端显示「平台管理员」徽标） */
+    private Boolean platformAdmin;
+
     /** 时间 */
     private Date createTime;
 }

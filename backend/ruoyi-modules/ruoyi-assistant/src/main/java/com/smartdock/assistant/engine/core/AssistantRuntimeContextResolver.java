@@ -12,6 +12,7 @@ import com.smartdock.assistant.infrastructure.AssistantAdmissionGate;
 import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.engine.security.AssistantInputGuard;
 import com.smartdock.assistant.service.AssistantConfigService;
+import com.smartdock.assistant.service.AssistantFullAccessTicketService;
 import com.smartdock.assistant.service.AssistantModelSettingService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.RunLedgerService;
@@ -23,6 +24,8 @@ import org.dromara.common.core.domain.model.LoginUser;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
+
+import java.util.Locale;
 
 /**
  * AGUI 官方身份钩子（批A Task A2；批D D2 准入闸；批G 五环链 2026-10-06）。
@@ -72,6 +75,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
     private final com.smartdock.assistant.service.AssistantSkillUsageService skillUsageService;
     /** 平台转向（2026-12-14）：模块版本进装配指纹 + 状态变化作废本会话批准代次 */
     private final ModuleGate moduleGate;
+    /** D3（2026-12-16）：完全访问风险确认回执校验（full/旧 auto 必需，缺失/失效降级 ask） */
+    private final AssistantFullAccessTicketService fullAccessTicketService;
 
     @Override
     public RuntimeContext resolve(AguiRuntimeContextRequest<?> request) {
@@ -165,6 +170,13 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         // thread 归属校验之后——被拒请求（403/413/429/异主）不再污染会话级暂存，同租户伪造
         // 他人 threadId 也无法注入模型选择或打掉他人缓存会话。thinkTier 原位置同款缺陷一并后移。
         String aguiThreadId = input == null ? null : input.getThreadId();
+        // Q8/Q19：作用域随本条 run 上行，必须在失效判断/指纹计算之前落 holder——否则
+        // 首次请求或切换作用域的首轮仍用旧 scope 建 agent/算工具面（个人→租户切换存在放宽窗口）
+        Object rawActiveScope = input == null ? null : input.getForwardedProp("activeScope");
+        if (rawActiveScope == null && input != null) {
+            rawActiveScope = input.getForwardedProp("active_scope");
+        }
+        AssistantSkillHolder.setScope(aguiThreadId, rawActiveScope);
         AssistantThinkingTierHolder.set(aguiThreadId, input == null ? null : input.getForwardedProp("thinkTier"));
         AssistantModelChoiceHolder.set(aguiThreadId, input == null ? null : input.getForwardedProp("modelConfigId"));
         // 题10 案1（2026-10-31 反转）：联网开关逐请求上行——默认自动（模型判断），
@@ -212,8 +224,14 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             }
         }
         // 题9 案1：自主权档位逐请求上行（always/once/auto；非法值回落 always，不能靠伪造参数放宽）
+        // 业务走向板 Q7 D3（2026-12-16）：full / 旧 auto 属完全访问档，必须带服务端签发且绑定
+        // 当前租户+用户的 forwardedProps.fullAccessTicket 回执才生效；缺/过期/伪造/跨用户跨租户
+        // 一律降级 ask 并 warn（不抛错，避免打断已持久化 full 的旧页面；卡面仍逐次确认）
+        Object rawAutoLevel = input == null ? null : input.getForwardedProp("autoLevel");
+        Object fullAccessTicket = input == null ? null : input.getForwardedProp("fullAccessTicket");
         AssistantAutonomyHolder.set(aguiThreadId,
-            input == null ? null : input.getForwardedProp("autoLevel"));
+            resolveAutoLevel(rawAutoLevel, fullAccessTicket, tenantId, userId, fullAccessTicketService));
+        String effectiveAutoLevel = AssistantAutonomyHolder.level(aguiThreadId);
         // Q3-1（2026-12-10）：「计划」模式的闸——新的一条用户消息重新要求先出计划；
         // 只有用户点「确认」的那一轮续跑放行写操作（换档由 set 自己作废确认）。
         if (aguiThreadId != null) {
@@ -278,7 +296,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             || AssistantWebSearchHolder.needsRebuild(aguiThreadId)
             || autonomyChanged
             || AssistantModelChoiceHolder.needsScopeRebuild(aguiThreadId,
-                AssistantModelChoiceHolder.defaultAwareFingerprint(sd.scopeIds(), sd.defaultConfigId(), sd.usableSignature()))
+                AssistantModelChoiceHolder.defaultAwareFingerprint(sd.scopeIds(), sd.defaultConfigId(),
+                    sd.usableSignature(), AssistantSkillHolder.scope(aguiThreadId)))
             || configChanged;
         if (moduleVersionChanged) {
             // 计划 §3.4.3「批准代次失效」：模块开/关后，本会话旧的「始终允许」批准立即作废，
@@ -300,9 +319,39 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
                 AssistantAutonomyHolder.markRuleInstallPending(aguiThreadId);
             }
         }
+        return buildRuntimeContext(tenantId, userId, effectiveAutoLevel);
+    }
+
+    /** Q19/03C P0 #5：随运行时上下文回传实际生效自动档位，前端不得在后端降级时自动确认 */
+    static RuntimeContext buildRuntimeContext(String tenantId, Long userId, String effectiveAutoLevel) {
         return RuntimeContext.builder()
             .userId("t:" + tenantId + ":" + userId)
+            .put("effectiveAutoLevel", effectiveAutoLevel)
             .build();
+    }
+
+    /**
+     * 自主权档位服务端校验（业务走向板 Q7 D3，2026-12-16）：{@code full} 与权限面同为全放行的
+     * 旧 {@code auto} 必须携带服务端签发且绑定当前租户+用户的 {@code fullAccessTicket} 回执；
+     * 缺失、伪造、过期、跨用户/跨租户一律降级为先问档 {@code ask} 并 warn。其余档位原样交回
+     * {@link AssistantAutonomyHolder#set} 做既有归一（非法值仍回落默认，不能借校验放宽）。
+     */
+    static String resolveAutoLevel(Object rawLevel, Object rawTicket, String tenantId, Long userId,
+                                   AssistantFullAccessTicketService ticketService) {
+        String level = rawLevel == null ? "" : String.valueOf(rawLevel).trim().toLowerCase(Locale.ROOT);
+        if (!AssistantAutonomyHolder.FULL.equals(level) && !AssistantAutonomyHolder.AUTO.equals(level)) {
+            return rawLevel == null ? null : String.valueOf(rawLevel);
+        }
+        AssistantFullAccessTicketService.TicketStatus status = ticketService == null
+            ? AssistantFullAccessTicketService.TicketStatus.UNAVAILABLE
+            : ticketService.check(rawTicket, tenantId, userId);
+        if (status == AssistantFullAccessTicketService.TicketStatus.VALID) {
+            return level;
+        }
+        log.warn("[AssistantAutonomy] 完全访问档缺少有效风险确认回执，降级为先问档: "
+                + "autoLevel={} status={} tenant={} userId={}",
+            level, status, tenantId, userId);
+        return AssistantAutonomyHolder.ASK;
     }
 
     /** 与 AssistantAgentFactory 建侧同源的压缩触发线（解析失败按兜底窗口，不阻断会话） */

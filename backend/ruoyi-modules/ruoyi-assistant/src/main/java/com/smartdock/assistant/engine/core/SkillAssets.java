@@ -1,9 +1,12 @@
 package com.smartdock.assistant.engine.core;
 
+import com.smartdock.assistant.support.ToolGateTiers;
+import com.smartdock.shared.module.domain.ModuleAvailability;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 技能资产兼容门面（五需求批 R1 起家；B 批装载替换 2026-10-27 改读官方仓）。
@@ -45,7 +48,7 @@ public final class SkillAssets {
 
     /** R1 首批三技能（2026-10-13 拍板 Q3=A+C；create-template 随 R4a act_create_template 同批上） */
     public static final List<Skill> SKILLS = List.of(
-        new Skill("create-mission", "创建任务", "用户说「帮我建任务/建个任务/新建任务」时，把模糊意愿引导成完整草稿（类型/时间/说明问全再建）", 1, """
+        new Skill("create-mission", "创建任务", "用户说「帮我建任务/建个任务/新建任务」时，把模糊意愿引导成完整草稿（类型/时间/说明问全再建）", 0, """
             你正在使用「创建任务」技能。目标：把用户模糊的建任务意愿引导成一张可直接发布的任务草稿。
 
             步骤：
@@ -56,7 +59,7 @@ public final class SkillAssets {
 
             禁止：不问就建；把任务类型说反；承诺草稿=已发布。
             """, "mission"),
-        new Skill("create-template", "创建模板", "用户说「做个模板/建个表单/建个采集模板」时，引导成字段清单齐全的模板再建（先推荐复用预设）", 1, """
+        new Skill("create-template", "创建模板", "用户说「做个模板/建个表单/建个采集模板」时，引导成字段清单齐全的模板再建（先推荐复用预设）", 0, """
             你正在使用「创建模板」技能。目标：把用户「做个模板/建个表单」的意愿引导成一份字段齐全的采集模板。
 
             步骤：
@@ -163,7 +166,7 @@ public final class SkillAssets {
             - 提纲用表格给（页码/标题/要点），超过 8 页默认收成一行摘要。
             - 收尾问：要不要按这个提纲把某几页的讲稿写细？
             """, ""),
-        new Skill("urge-wording", "催办话术", "用户说「帮我写催办/怎么催比较好/写个催办」时，写不伤人的催办提醒（有依据、给出路、不施压过度）", 1, """
+        new Skill("urge-wording", "催办话术", "用户说「帮我写催办/怎么催比较好/写个催办」时，写不伤人的催办提醒（有依据、给出路、不施压过度）", 0, """
             你正在使用「催办话术」技能。目标：帮用户起草一条得体的催办留言。
 
             写法（催办留言默认 100 字内）：
@@ -201,6 +204,14 @@ public final class SkillAssets {
     }
 
     /**
+     * 目录 / 详情端点视图（平台转向 Q6-1，2026-12-15）：带所属模块与可用性，模块未开的技能
+     * 不再被隐藏，而是 available=false + disabledReason 人话原因（如「需开启任务模块（含画像）」）。
+     */
+    public record CatalogSkill(String id, String name, String description, int minRole, String body,
+                               String moduleKey, boolean available, String disabledReason) {
+    }
+
+    /**
      * 全量技能（5b 批起按租户视图；缓存与失效统一在 {@link AssistantSkillSource}——
      * TTL 30 秒兜底＋保存/广播即时失效，本门面不再自持进程级缓存）。
      * 无参版给请求线程目录端点用（LoginHelper 解析当前租户，异常兜底全局租户）。
@@ -211,7 +222,18 @@ public final class SkillAssets {
 
     /** 租户版全量技能（工具线程/装饰器显式传租户用——LoginHelper 在 agent 线程不可用） */
     public static List<LoadedSkill> skills(String tenantId) {
-        List<AssistantSkillSource.SkillView> views = AssistantSkillSource.all(tenantId);
+        return toLoadedSkills(AssistantSkillSource.all(tenantId));
+    }
+
+    /**
+     * 管理台 / 目录用全量技能（含依赖模块未开的）：不按模块隐藏，让管理台能看到并标灰；
+     * 模型侧仍走 {@link #skills(String)}（模块关着不注入）。
+     */
+    public static List<LoadedSkill> skillsForCatalog(String tenantId) {
+        return toLoadedSkills(AssistantSkillSource.allForCatalog(tenantId));
+    }
+
+    private static List<LoadedSkill> toLoadedSkills(List<AssistantSkillSource.SkillView> views) {
         List<LoadedSkill> out = new ArrayList<>(views.size());
         for (AssistantSkillSource.SkillView v : views) {
             if (v.body() == null || v.body().isBlank()) {
@@ -219,6 +241,34 @@ public final class SkillAssets {
                 continue;
             }
             out.add(new LoadedSkill(v.id(), v.displayName(), v.description(), v.minRole(), v.body()));
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * 当前租户目录（含模块未开的技能）：列表端点不再按模块隐藏，由调用方按角色/开关过滤后
+     * 依 available/disabledReason 标灰；模型侧仍用 {@link #skills}（模块关着不注入）。
+     */
+    public static List<CatalogSkill> catalogSkills() {
+        String tenantId = currentTenant();
+        return catalogSkills(tenantId, SkillModuleGate.closedModules(tenantId));
+    }
+
+    /**
+     * 纯函数入口（单测 / 显式租户用）：closedModules 由调用方传入，便于不连库验证标灰与原因；
+     * 空/核心 moduleKey 恒 available=true，disabledReason 为空串。
+     */
+    public static List<CatalogSkill> catalogSkills(String tenantId, Set<String> closedModules) {
+        List<AssistantSkillSource.SkillView> views = AssistantSkillSource.allForCatalog(tenantId);
+        List<CatalogSkill> out = new ArrayList<>(views.size());
+        for (AssistantSkillSource.SkillView v : views) {
+            if (v.body() == null || v.body().isBlank()) {
+                log.warn("[skill] 技能 {} 正文为空，跳过该技能", v.id());
+                continue;
+            }
+            ModuleAvailability.Result avail = SkillModuleGate.availability(v.moduleKey(), closedModules);
+            out.add(new CatalogSkill(v.id(), v.displayName(), v.description(), v.minRole(), v.body(),
+                v.moduleKey(), avail.available(), avail.disabledReason()));
         }
         return List.copyOf(out);
     }
@@ -260,6 +310,25 @@ public final class SkillAssets {
             }
         }
         return null;
+    }
+
+    /**
+     * Q8/Q19 作用域版正文：个人/团队·公司跳过内置角色档（租户显式 off/admin 已由
+     * visibleTo 拦掉），所以正文只判存在与租户视图，不再按 s.minRole 拒；租户作用域沿用旧口径。
+     */
+    public static String bodyForScope(String skillId, int roleLevel, String tenantId, String scope) {
+        if (scope != null && ToolGateTiers.skipsRoleTier(scope)) {
+            if (skillId == null || skillId.isBlank()) {
+                return null;
+            }
+            for (LoadedSkill s : skills(tenantId)) {
+                if (s.id().equals(skillId.trim())) {
+                    return capBody(s);
+                }
+            }
+            return null;
+        }
+        return body(skillId, roleLevel, tenantId);
     }
 
     /** 技能是否存在（角色无关，请求线程版） */

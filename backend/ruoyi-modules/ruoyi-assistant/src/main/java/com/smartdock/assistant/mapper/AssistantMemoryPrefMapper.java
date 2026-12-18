@@ -2,6 +2,7 @@ package com.smartdock.assistant.mapper;
 
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -19,6 +20,10 @@ public interface AssistantMemoryPrefMapper extends BaseMapper<AssistantMemoryPre
     /** 读本人开关；无行返回 null（服务层按默认开启处理） */
     @Select("SELECT * FROM assistant_memory_pref WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
     AssistantMemoryPref selectOwn(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
+    /** 清除通道：删本人记忆开关 */
+    @Delete("DELETE FROM assistant_memory_pref WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
+    int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
     /** 写本人开关（并发安全 UPSERT） */
     @Update("INSERT INTO assistant_memory_pref (id, tenant_id, user_id, enabled, create_time, update_time)"

@@ -61,6 +61,9 @@ public class WalletPaymentOrder extends BaseEntity {
     /** 操作人ID */
     private Long operatorId;
 
+    /** Q4-1：充值申请凭证号（转账回单号/流水号；历史行可能为空） */
+    private String voucherNo;
+
     /** 备注 */
     private String remark;
 

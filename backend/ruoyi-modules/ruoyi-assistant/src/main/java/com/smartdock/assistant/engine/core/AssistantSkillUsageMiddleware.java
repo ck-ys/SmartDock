@@ -12,6 +12,7 @@ import com.smartdock.assistant.service.AssistantSkillUsageService;
 import reactor.core.publisher.Flux;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -75,7 +76,9 @@ public class AssistantSkillUsageMiddleware implements HarnessRuntimeMiddleware {
                 String skillId = pending.get(end.getToolCallId());
                 // 题2 案3 收口回修：手动胶囊已在 resolver 按请求记过一次；本轮模型再自取
                 // 同一个技能不重复计数（正文已注入，取用属多余动作），自取其它技能照记。
-                if (shouldRecordToolUse(AssistantSkillHolder.get(aguiThreadId), skillId)) {
+                // Q15：本条消息 mention 的技能已由注入装饰器记过一次，自取同技能同样跳过。
+                if (shouldRecordToolUse(AssistantSkillHolder.get(aguiThreadId),
+                    AssistantSkillHolder.mentionedIds(aguiThreadId), skillId)) {
                     usageService.record(tenantId, userId, skillId);
                 }
             }
@@ -88,6 +91,16 @@ public class AssistantSkillUsageMiddleware implements HarnessRuntimeMiddleware {
      */
     public static boolean shouldRecordToolUse(String pickedSkill, String toolSkill) {
         return pickedSkill == null || !pickedSkill.equals(toolSkill);
+    }
+
+    /** Q15：pick（一个）+ 本条消息 mention（多个）里已记过的技能，自取同一技能不重复记账。 */
+    public static boolean shouldRecordToolUse(String pickedSkill,
+                                              List<String> mentionedSkillIds,
+                                              String toolSkill) {
+        if (!shouldRecordToolUse(pickedSkill, toolSkill)) {
+            return false;
+        }
+        return mentionedSkillIds == null || !mentionedSkillIds.contains(toolSkill);
     }
 
     /**

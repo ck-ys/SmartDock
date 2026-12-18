@@ -143,6 +143,17 @@ public final class AssistantSkillSource {
         return closed.isEmpty() ? base : filterByModule(base, closed);
     }
 
+    /**
+     * 目录 / 详情端点用的合并视图（平台转向 Q6-1，2026-12-15）：不按模块隐藏——依赖模块关着的
+     * 技能也返回，由调用方计算 available / disabledReason 标灰。停用遮罩仍在 {@link #baseViews} 内生效。
+     * 模型侧可见性继续走 {@link #all(String)}（模块关着不注入、不自取）。
+     */
+    public static List<SkillView> allForCatalog(String tenantId) {
+        String key = tenantId == null || tenantId.isBlank()
+            ? DatabaseSkillRepository.GLOBAL_TENANT : tenantId;
+        return baseViews(key);
+    }
+
     /** 模块过滤纯函数（可测缝）：moduleKey 属于关闭集 → 剔除；空 moduleKey = 核心技能恒保留 */
     public static List<SkillView> filterByModule(List<SkillView> views, Set<String> closedModules) {
         if (views == null || views.isEmpty() || closedModules == null || closedModules.isEmpty()) {
@@ -192,7 +203,11 @@ public final class AssistantSkillSource {
 
     static String displayNameOf(AgentSkill skill) {
         Object v = skill.getMetadata().get("displayName");
-        return v == null || String.valueOf(v).isBlank() ? skill.getName() : String.valueOf(v);
+        if (v != null && !String.valueOf(v).isBlank()) {
+            return String.valueOf(v);
+        }
+        String docName = DocumentSkillCatalog.displayNameOf(skill.getName());
+        return docName != null ? docName : skill.getName();
     }
 
     /** 所属业务模块（平台转向 B2）：frontmatter / DB 行 metadata 的 moduleKey；空=核心技能 */

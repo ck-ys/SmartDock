@@ -60,6 +60,8 @@ public class AssistantDailyDigestJob {
     private final SubmissionService submissionService;
     private final NoticeService noticeService;
     private final UserLookupMapper userLookupMapper;
+    /** Q20-1：租户停用/到期不推摘要（不执行、不通知） */
+    private final TenantAvailabilityGate availabilityGate;
 
     @Lock4j(keys = {"'assistant-daily-digest'"})
     @Scheduled(cron = "0 0 8 * * ?")
@@ -72,6 +74,10 @@ public class AssistantDailyDigestJob {
         List<String> missionTenants = new ArrayList<>();
         try {
             for (String tenantId : tenants) {
+                if (!availabilityGate.isAvailable(tenantId)) {
+                    log.info("[DailyDigest] tenant={} 已停用或到期，跳过摘要", tenantId);
+                    continue;
+                }
                 if (moduleGate.isEnabled(tenantId, ModuleKeys.MISSION)) {
                     missionTenants.add(tenantId);
                 }
@@ -113,6 +119,9 @@ public class AssistantDailyDigestJob {
 
     /** 单租户: 按 COLLECTING 任务聚合出每个发布人的未交摘要; 返回发出的通知数 */
     int pushTenant(String tenantId) {
+        if (!availabilityGate.isAvailable(tenantId)) {
+            return 0;
+        }
         List<Task> tasks = taskMapper.selectList(
             new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Task>()
                 .eq(Task::getStatus, Task.STATUS_COLLECTING)

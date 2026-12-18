@@ -1,12 +1,14 @@
 /**
  * 联网搜索会话级开关存取（题10 案1，2026-10-31：默认可用=模型自主判断，可停用）。
  *
- * 单一真源=localStorage `assistant:webOn:{userId}:{threadId}`：
+ * 单一真源=localStorage `assistant:webOn:<tenantId>:<userId>:<scope>:<threadId>`（Q2/Q3 分格）：
  * 无键=自动（模型按问题自己判断搜不搜），'0'=用户在本会话显式停用。
  * ➕面板开关行 / 底栏 🌐 一步钮 / useAssistant.runTurn 出口注入三处共用，避免状态分叉。
  *
  * 抽纯函数模块=node 环境 vitest 可测（无 DOM，storage 由调用方注入）。
  */
+import { resolveScope, resolveStoreIdentity, type IdentityInput } from './assistantScope';
+import { scopedAssistantKey, type ScopeKey } from '@/utils/scopeContext';
 
 /** storage 抽象：window.localStorage 或测试桩 */
 export interface KVLike {
@@ -15,33 +17,39 @@ export interface KVLike {
   removeItem(k: string): void;
 }
 
-/** 会话分键（与 modelPin 同款 userId+threadId 维度，各会话互不干扰） */
-export function webOnKey(userId: string | number, threadId: string): string {
-  return `assistant:webOn:${userId}:${threadId}`;
+/** 会话分键（与 modelPin 同款 userId+threadId 维度 + tenantId:userId:scope 格） */
+export function webOnKey(identity: IdentityInput, threadId: string, scope?: ScopeKey): string {
+  return scopedAssistantKey('webOn', resolveStoreIdentity(identity), resolveScope(scope), threadId);
 }
 
 /**
  * 读开关：只有显式 '0' 才算停用，无键/其它值=自动（默认可用）。
  * storage 异常=保守关——读不到用户是否停用过，宁可不把内容发出去。
  */
-export function readWebOn(userId: string | number, threadId: string, storage: KVLike): boolean {
+export function readWebOn(identity: IdentityInput, threadId: string, storage: KVLike, scope?: ScopeKey): boolean {
   if (!threadId) {
     return true;
   }
   try {
-    return storage.getItem(webOnKey(userId, threadId)) !== '0';
+    return storage.getItem(webOnKey(identity, threadId, scope)) !== '0';
   } catch {
     return false;
   }
 }
 
 /** 写开关：开=删键（无键即默认自动，不留 '1' 残值）；关=写 '0' 显式停用 */
-export function writeWebOn(userId: string | number, threadId: string, on: boolean, storage: KVLike): void {
+export function writeWebOn(
+  identity: IdentityInput,
+  threadId: string,
+  on: boolean,
+  storage: KVLike,
+  scope?: ScopeKey
+): void {
   if (!threadId) {
     return;
   }
   try {
-    const key = webOnKey(userId, threadId);
+    const key = webOnKey(identity, threadId, scope);
     if (on) {
       storage.removeItem(key);
     } else {

@@ -3,12 +3,18 @@ package com.smartdock.assistant.controller;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.smartdock.assistant.domain.bo.WorkspaceDocPlanBo;
+import com.smartdock.assistant.domain.bo.WorkspaceFileDeleteBo;
+import com.smartdock.assistant.domain.bo.WorkspaceFileMkdirBo;
+import com.smartdock.assistant.domain.bo.WorkspaceFileMoveBo;
+import com.smartdock.assistant.domain.bo.WorkspaceFileRenameBo;
 import com.smartdock.assistant.domain.bo.WorkspaceFileRestoreBo;
+import com.smartdock.assistant.domain.bo.WorkspaceFileTrashRestoreBo;
 import com.smartdock.assistant.domain.vo.WorkspaceDocInfoVo;
 import com.smartdock.assistant.domain.vo.WorkspaceFileContentVo;
 import com.smartdock.assistant.domain.vo.WorkspaceFileListVo;
 import com.smartdock.assistant.domain.vo.WorkspaceFileVersionVo;
 import com.smartdock.assistant.domain.vo.WorkspaceFileVo;
+import com.smartdock.assistant.domain.vo.WorkspaceTrashItemVo;
 import com.smartdock.assistant.engine.workspace.WorkspaceFileException;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.assistant.service.WorkspaceFileService;
@@ -163,6 +169,48 @@ public class AssistantWorkspaceFileController {
     @PostMapping("/doc-preview")
     public ResponseEntity<R<JsonNode>> docPreview(@RequestBody WorkspaceDocPlanBo bo) {
         return json(R.ok(service.docPlan(tenantId(), userId(), bo)));
+    }
+
+    /** 新建文件夹（会话文件整理 Q1，2026-12-17）：返回刷新后的清单（与 /list 同形） */
+    @SaCheckPermission("smartdock:assistant:use")
+    @PostMapping("/mkdir")
+    public ResponseEntity<R<WorkspaceFileListVo>> mkdir(@RequestBody WorkspaceFileMkdirBo bo) {
+        return json(R.ok(service.mkdir(tenantId(), userId(), bo.getThreadId(), bo.getPath())));
+    }
+
+    /** 改名（Q1）：newName 只能是单段名字；目标已存在 → 400 人话错误 */
+    @SaCheckPermission("smartdock:assistant:use")
+    @PostMapping("/rename")
+    public ResponseEntity<R<WorkspaceFileListVo>> rename(@RequestBody WorkspaceFileRenameBo bo) {
+        return json(R.ok(service.rename(tenantId(), userId(), bo.getThreadId(), bo.getPath(), bo.getNewName())));
+    }
+
+    /** 移动（Q1）：targetDir 为空串 = 会话根；返回刷新后的清单 */
+    @SaCheckPermission("smartdock:assistant:use")
+    @PostMapping("/move")
+    public ResponseEntity<R<WorkspaceFileListVo>> move(@RequestBody WorkspaceFileMoveBo bo) {
+        return json(R.ok(service.move(tenantId(), userId(), bo.getThreadId(), bo.getPath(), bo.getTargetDir())));
+    }
+
+    /** 软删除进回收站（Q1）：返回回收站条目（TrashItemVo），不物理删除 */
+    @SaCheckPermission("smartdock:assistant:use")
+    @PostMapping("/delete")
+    public ResponseEntity<R<WorkspaceTrashItemVo>> delete(@RequestBody WorkspaceFileDeleteBo bo) {
+        return json(R.ok(service.delete(tenantId(), userId(), bo.getThreadId(), bo.getPath())));
+    }
+
+    /** 回收站列表（Q1）：按删除时间倒序，过期项不显示 */
+    @SaCheckPermission("smartdock:assistant:use")
+    @GetMapping("/trash")
+    public ResponseEntity<R<List<WorkspaceTrashItemVo>>> trash(@RequestParam("threadId") String threadId) {
+        return json(R.ok(service.listTrash(tenantId(), userId(), threadId)));
+    }
+
+    /** 从回收站恢复（Q1）：原位置被占用 → 400；过期项不可恢复（400） */
+    @SaCheckPermission("smartdock:assistant:use")
+    @PostMapping("/trash/restore")
+    public ResponseEntity<R<WorkspaceFileListVo>> restoreTrash(@RequestBody WorkspaceFileTrashRestoreBo bo) {
+        return json(R.ok(service.restoreTrash(tenantId(), userId(), bo.getThreadId(), bo.getTrashId())));
     }
 
     /** 文件接口的失败：真实状态码 ＋ 人话 ＋ 安全头（控制器内处理器优先于全局 advice） */

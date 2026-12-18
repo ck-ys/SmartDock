@@ -9,9 +9,11 @@ import com.alibaba.opensandbox.sandbox.domain.models.execd.executions.ExecutionH
 import com.alibaba.opensandbox.sandbox.domain.models.execd.executions.OutputMessage;
 import com.alibaba.opensandbox.sandbox.domain.models.execd.executions.RunCommandRequest;
 import com.alibaba.opensandbox.sandbox.domain.models.sandboxes.Host;
+import com.alibaba.opensandbox.sandbox.domain.models.sandboxes.NetworkPolicy;
 import com.alibaba.opensandbox.sandbox.domain.models.sandboxes.PagedSandboxInfos;
 import com.alibaba.opensandbox.sandbox.domain.models.sandboxes.SandboxFilter;
 import com.alibaba.opensandbox.sandbox.domain.models.sandboxes.SandboxInfo;
+import com.alibaba.opensandbox.sandbox.domain.models.sandboxes.SandboxMetrics;
 import com.alibaba.opensandbox.sandbox.domain.models.sandboxes.Volume;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.ConnectException;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -30,18 +33,27 @@ import java.net.http.HttpTimeoutException;
 import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 
 import javax.net.ssl.SSLHandshakeException;
@@ -78,8 +90,7 @@ public final class OpenSandboxClient implements SandboxRunner {
     /** 回包只留开头这么多字节（全文在 OutputCapture 里落盘；模型看到的是 RuntimeExecTool 再截一次的 16 KB） */
     static final int MAX_RETURN_BYTES = 64 * 1024;
 
-    /** 跑脚本沙箱的固定资源：和本地路线同一档（STEP 0 实测 server 必须给 resourceLimits） */
-    private static final Map<String, String> RESOURCES = Map.of("cpu", "1", "memory", "512Mi");
+    /** Q17：资源参数改读平台级配置 SandboxResourceConfig（默认仍 1 核 / 512MiB） */
 
     /** 沙箱里的工作目录（卷挂到这里） */
     private static final String WORKDIR = "/work";
@@ -160,17 +171,54 @@ public final class OpenSandboxClient implements SandboxRunner {
     private final Path localWorkspaceRoot;
     /** 同一个根目录在宿主机上的路径（server 挂卷用） */
     private final String hostWorkspace;
+    /** Q4-4：默认关闭；打开后才在创建请求上带默认拒绝的 networkPolicy（需要服务端 [egress] 可用） */
+    private final boolean networkPolicyEnabled;
 
-    private final Map<String, Sandbox> active = new ConcurrentHashMap<>();
+    private final Map<String, ActiveSandbox> active = new ConcurrentHashMap<>();
+    /** 最近 jobId → sandboxId（有界），供结构化日志等事后查询；只留 id，不留钥匙 / 请求内容 */
+    private final Map<String, String> lastSandboxIds = new ConcurrentHashMap<>();
+
+    /** Q17：运行中沙箱连同类型/本地工作区目录/登记时的磁盘上限一起登记，供实时指标采样磁盘用量（上限不随保存变化） */
+    record ActiveSandbox(Sandbox sandbox, String kind, Path localDir, int diskLimitMiB) {
+        /** 按登记时配置快照（单测便捷构造；生产路径显式传入建房时捕获的上限） */
+        ActiveSandbox(Sandbox sandbox, String kind, Path localDir) {
+            this(sandbox, kind, localDir, SandboxResourceConfig.diskWatchdogMiB());
+        }
+    }
     private volatile SandboxManager manager;
 
     public OpenSandboxClient(String baseUrl, String apiKey, String image,
                              Path localWorkspaceRoot, String hostWorkspace) {
+        this(baseUrl, apiKey, image, localWorkspaceRoot, hostWorkspace, false);
+    }
+
+    public OpenSandboxClient(String baseUrl, String apiKey, String image,
+                             Path localWorkspaceRoot, String hostWorkspace, boolean networkPolicyEnabled) {
         this.baseUrl = normalizeBase(baseUrl);
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.image = image == null ? "" : image.trim();
         this.localWorkspaceRoot = localWorkspaceRoot == null ? null : localWorkspaceRoot.toAbsolutePath().normalize();
         this.hostWorkspace = normalizeHost(hostWorkspace);
+        this.networkPolicyEnabled = networkPolicyEnabled;
+    }
+
+    /**
+     * Q4-4：默认拒绝的 networkPolicy（egress 空白名单）；关闭时返回 null，创建请求不带它。
+     * 只有服务端配了可用的 [egress] 才允许打开（12 的 3.10 内核实测起不来 sidecar）。
+     */
+    static NetworkPolicy networkPolicy(boolean enabled) {
+        if (!enabled) {
+            return null;
+        }
+        return NetworkPolicy.builder()
+            .defaultAction(NetworkPolicy.DefaultAction.DENY)
+            .egress(List.of())
+            .build();
+    }
+
+    /** 给单测看线路有没有把配置传进来 */
+    boolean networkPolicyEnabled() {
+        return networkPolicyEnabled;
     }
 
     @Override
@@ -393,10 +441,18 @@ public final class OpenSandboxClient implements SandboxRunner {
         int seconds = Math.max(1, Math.min(timeoutSeconds, SERVER_MAX_TIMEOUT_SECONDS));
         int lifetime = Math.min(SERVER_MAX_TIMEOUT_SECONDS, Math.max(60, seconds + RUN_LIFETIME_MARGIN_SECONDS));
         long started = System.nanoTime();
+        // Q17：磁盘上限在建房前捕获——保存新参数只影响之后新建的沙箱，运行中沙箱保持启动时配置
+        int diskLimitMiB = SandboxResourceConfig.diskWatchdogMiB();
         Sandbox sandbox = null;
+        ActiveSandbox tracked = null;
         try {
             sandbox = create(localDir, jobId, "run", lifetime, Duration.ofSeconds(Math.min(90, seconds + 30L)));
-            active.put(jobId, sandbox);
+            String sid = safeSandboxId(sandbox);
+            if (sid != null) {
+                rememberSandboxId(jobId, sid);
+            }
+            tracked = new ActiveSandbox(sandbox, "run", localDir, diskLimitMiB);
+            active.put(jobId, tracked);
             ExecResult r = execStream(sandbox, List.of("sh", "-c", command), seconds, listener);
             boolean timedOut = r.timedOut();
             Integer exitCode = r.exitCode();
@@ -404,19 +460,156 @@ public final class OpenSandboxClient implements SandboxRunner {
             boolean oom = Integer.valueOf(137).equals(exitCode) && !timedOut;
             return new Run(ok, exitCode, timedOut, oom, r.stdout(), r.stderr(), millis(started));
         } finally {
-            active.remove(jobId, sandbox);
+            if (tracked != null) {
+                active.remove(jobId, tracked);
+            }
             destroy(sandbox);
         }
+    }
+
+    @Override
+    public SandboxRunner.TrialOutcome trial(Path localDir, String trialId, String script, int timeoutSeconds)
+            throws SandboxRunException {
+        String missing = missingConfig();
+        if (missing != null) {
+            throw new SandboxRunException(codeOfMissing(), 0, missing);
+        }
+        int seconds = Math.max(1, Math.min(timeoutSeconds, SERVER_MAX_TIMEOUT_SECONDS));
+        int lifetime = Math.min(SERVER_MAX_TIMEOUT_SECONDS, Math.max(60, seconds + RUN_LIFETIME_MARGIN_SECONDS));
+        long started = System.nanoTime();
+        // 上限在建房前捕获：和跑脚本同口径，试跑期间保存配置不改变这一趟
+        int diskLimitMiB = SandboxResourceConfig.diskWatchdogMiB();
+        String command = script == null || script.isBlank() ? "true" : script;
+        Sandbox sandbox = null;
+        ActiveSandbox tracked = null;
+        boolean destroyed = false;
+        boolean ok = false;
+        Integer exitCode = null;
+        boolean timedOut = false;
+        Float peakCpu = null;
+        Float peakMemory = null;
+        String error = null;
+        ThreadPoolExecutor pool = null;
+        try {
+            sandbox = create(localDir, trialId, "trial", lifetime, Duration.ofSeconds(Math.min(90, seconds + 30L)));
+            tracked = new ActiveSandbox(sandbox, "trial", localDir, diskLimitMiB);
+            active.put(trialId, tracked);
+            long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds + 20L);
+            // 红线：显式 ThreadPoolExecutor + 命名 ThreadFactory + 有界队列（不用 Executors.new*）
+            final ThreadPoolExecutor execPool = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>(1), r -> {
+                    Thread t = new Thread(r, "sandbox-trial-exec");
+                    t.setDaemon(true);
+                    return t;
+                });
+            pool = execPool;
+            final Sandbox runSandbox = sandbox;
+            Future<ExecResult> future = execPool.submit(
+                () -> execStream(runSandbox, List.of("sh", "-c", command), seconds, null));
+            ExecResult result = null;
+            while (result == null) {
+                SandboxMetrics m = sampleTrialMetrics(sandbox);
+                if (m != null) {
+                    Float cpu = m.getCpuUsedPercentage();
+                    if (cpu != null && (peakCpu == null || cpu > peakCpu)) {
+                        peakCpu = cpu;
+                    }
+                    Float mem = m.getMemoryUsedInMiB();
+                    if (mem != null && (peakMemory == null || mem > peakMemory)) {
+                        peakMemory = mem;
+                    }
+                }
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    future.cancel(true);
+                    throw new SandboxRunException("TIMEOUT", 0, "试跑脚本超时了");
+                }
+                try {
+                    result = future.get(Math.min(TimeUnit.NANOSECONDS.toMillis(remainingNanos), 400L),
+                        TimeUnit.MILLISECONDS);
+                } catch (TimeoutException te) {
+                    // 还在跑：下一轮继续采样
+                } catch (ExecutionException ee) {
+                    Throwable cause = ee.getCause();
+                    if (cause instanceof SandboxRunException sre) {
+                        throw sre;
+                    }
+                    if (cause instanceof Exception ex) {
+                        throw mapTransport(ex, "试跑脚本失败");
+                    }
+                    throw new SandboxRunException("RUN_FAILED", 0, "试跑脚本失败");
+                } catch (InterruptedException ie) {
+                    future.cancel(true);
+                    Thread.currentThread().interrupt();
+                    throw new SandboxRunException("INTERRUPTED", 0, "试跑被叫停");
+                }
+            }
+            exitCode = result.exitCode();
+            timedOut = result.timedOut();
+            ok = exitCode != null && exitCode == 0 && !timedOut;
+            if (timedOut) {
+                error = "试跑脚本超时，已停止并销毁沙箱";
+            } else if (!ok) {
+                error = exitCode == null ? "试跑没有给出结束码" : "试跑脚本退出码非 0（" + exitCode + "）";
+            }
+        } catch (SandboxRunException e) {
+            // 失败也走普通结果返回：destroyed 由 finally 如实给出，不让调用方猜
+            if ("TIMEOUT".equals(e.code())) {
+                timedOut = true;
+            }
+            error = e.getMessage() == null || e.getMessage().isBlank() ? e.code() : e.getMessage();
+        } catch (RuntimeException e) {
+            log.warn("[sandbox] 试跑异常 trialId={}: {}", trialId, e.toString());
+            error = "试跑时出了系统问题，请稍后重试";
+        } finally {
+            if (tracked != null) {
+                active.remove(trialId, tracked);
+            }
+            destroyed = destroy(sandbox);
+            if (pool != null) {
+                pool.shutdownNow();
+            }
+        }
+        Long diskUsedBytes = directorySizeBytes(localDir);
+        return new SandboxRunner.TrialOutcome(ok, exitCode, timedOut, millis(started),
+            peakCpu, peakMemory, diskUsedBytes, diskLimitMiB, destroyed, error);
+    }
+
+    private static SandboxMetrics sampleTrialMetrics(Sandbox sandbox) {
+        try {
+            return sandbox.getMetrics();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void rememberSandboxId(String jobId, String sandboxId) {
+        if (jobId == null || jobId.isBlank() || sandboxId == null) {
+            return;
+        }
+        if (lastSandboxIds.size() >= 512 && !lastSandboxIds.containsKey(jobId)) {
+            Iterator<String> it = lastSandboxIds.keySet().iterator();
+            if (it.hasNext()) {
+                it.next();
+                it.remove();
+            }
+        }
+        lastSandboxIds.put(jobId, sandboxId);
+    }
+
+    @Override
+    public String lastSandboxId(String jobId) {
+        return jobId == null ? null : lastSandboxIds.get(jobId);
     }
 
     private Sandbox create(Path localDir, String jobId, String kind, int lifetimeSeconds, Duration readyTimeout)
             throws SandboxRunException {
         String hostDir = hostPathOf(localDir).toString();
         try {
-            return Sandbox.builder()
+            Sandbox.Builder builder = Sandbox.builder()
                 .image(image)
                 .entrypoint("tail", "-f", "/dev/null")
-                .resource(RESOURCES)
+                .resource(SandboxResourceConfig.resources())
                 .env(Map.of("TZ", "Asia/Shanghai", "HOME", "/tmp"))
                 .metadata(Map.of(
                     "smartdock-runtime", "1",
@@ -432,8 +625,11 @@ public final class OpenSandboxClient implements SandboxRunner {
                 .readyTimeout(readyTimeout)
                 // execd 每 3 秒发一次 ping/pong（2026-12-09 在 12 上实测），SSE 读超时只要比它长就不会
                 // 把静默的正常脚本误判成断线；这里给 10 分钟，命令本身的 4 小时上限由 server 强杀。
-                .connectionConfig(connectionConfig(Duration.ofMinutes(10)))
-                .build();
+                .connectionConfig(connectionConfig(Duration.ofMinutes(10)));
+            if (networkPolicyEnabled) {
+                builder.networkPolicy(networkPolicy(true));
+            }
+            return builder.build();
         } catch (SandboxApiException e) {
             throw mapApi(e, "沙箱没起来");
         } catch (Exception e) {
@@ -528,7 +724,8 @@ public final class OpenSandboxClient implements SandboxRunner {
 
     @Override
     public boolean kill(String jobId, Duration timeout) {
-        Sandbox sandbox = active.remove(jobId);
+        ActiveSandbox tracked = active.remove(jobId);
+        Sandbox sandbox = tracked == null ? null : tracked.sandbox();
         if (sandbox != null) {
             boolean killed = true;
             try {
@@ -586,12 +783,129 @@ public final class OpenSandboxClient implements SandboxRunner {
         return killed;
     }
 
-    private void destroy(Sandbox sandbox) {
-        if (sandbox == null) {
-            return;
+    // ------------------------------------------------------------------
+    // Q17：实时指标（只读、不落库）
+    // ------------------------------------------------------------------
+
+    @Override
+    public List<LiveMetric> liveMetrics(Duration timeout) {
+        if (active.isEmpty()) {
+            return List.of();
         }
+        long waitMillis = timeout == null || timeout.isNegative() || timeout.isZero()
+            ? 3000L : Math.max(200L, timeout.toMillis());
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
+        List<LiveMetric> out = new ArrayList<>();
+        int workers = Math.max(1, active.size());
+        // 红线：禁用 Executors 快捷工厂——显式 ThreadPoolExecutor 参数 + 命名 ThreadFactory + 有界队列
+        ExecutorService pool = new ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,
+            new LinkedBlockingQueue<>(workers), r -> {
+                Thread t = new Thread(r, "sandbox-metrics");
+                t.setDaemon(true);
+                return t;
+            });
+        try {
+            for (Map.Entry<String, ActiveSandbox> e : active.entrySet()) {
+                String jobId = e.getKey();
+                ActiveSandbox tracked = e.getValue();
+                if (tracked == null || tracked.sandbox() == null) {
+                    continue;
+                }
+                Future<LiveMetric> future = pool.submit(() -> sampleMetric(jobId, tracked));
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    future.cancel(true);
+                    out.add(new LiveMetric(jobId, safeSandboxId(tracked.sandbox()), tracked.kind(),
+                        null, null, null, null, System.currentTimeMillis(),
+                        null, tracked.diskLimitMiB(), "指标采样超时"));
+                    continue;
+                }
+                try {
+                    out.add(future.get(remainingNanos, TimeUnit.NANOSECONDS));
+                } catch (TimeoutException te) {
+                    future.cancel(true);
+                    out.add(new LiveMetric(jobId, safeSandboxId(tracked.sandbox()), tracked.kind(),
+                        null, null, null, null, System.currentTimeMillis(),
+                        null, tracked.diskLimitMiB(), "指标采样超时"));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    out.add(new LiveMetric(jobId, safeSandboxId(tracked.sandbox()), tracked.kind(),
+                        null, null, null, null, System.currentTimeMillis(),
+                        null, tracked.diskLimitMiB(), "指标采样被中断"));
+                    break;
+                } catch (Exception ex) {
+                    out.add(new LiveMetric(jobId, safeSandboxId(tracked.sandbox()), tracked.kind(),
+                        null, null, null, null, System.currentTimeMillis(),
+                        null, tracked.diskLimitMiB(), human(ex)));
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        return out;
+    }
+
+    private static LiveMetric sampleMetric(String jobId, ActiveSandbox tracked) {
+        int diskLimit = tracked.diskLimitMiB();
+        try {
+            SandboxMetrics m = tracked.sandbox().getMetrics();
+            if (m == null) {
+                return new LiveMetric(jobId, safeSandboxId(tracked.sandbox()), tracked.kind(),
+                    null, null, null, null, System.currentTimeMillis(),
+                    directorySizeBytes(tracked.localDir()), diskLimit, "沙箱未返回指标");
+            }
+            return new LiveMetric(jobId, safeSandboxId(tracked.sandbox()), tracked.kind(),
+                m.getCpuCount(), m.getCpuUsedPercentage(), m.getMemoryTotalInMiB(),
+                m.getMemoryUsedInMiB(), m.getTimestamp(),
+                directorySizeBytes(tracked.localDir()), diskLimit, null);
+        } catch (Exception e) {
+            return new LiveMetric(jobId, safeSandboxId(tracked.sandbox()), tracked.kind(),
+                null, null, null, null, System.currentTimeMillis(),
+                directorySizeBytes(tracked.localDir()), diskLimit, human(e));
+        }
+    }
+
+    private static String safeSandboxId(Sandbox sandbox) {
+        try {
+            return sandbox.getId();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 工作区目录占用采样（与 ScriptDiskWatchdog 同口径：只计普通文件大小，读失败跳过）；不可读返回 null */
+    static Long directorySizeBytes(Path root) {
+        if (root == null || !Files.isDirectory(root)) {
+            return null;
+        }
+        long sum = 0L;
+        boolean[] failed = new boolean[]{false};
+        try (Stream<Path> walk = Files.walk(root)) {
+            Iterator<Path> it = walk.iterator();
+            while (it.hasNext()) {
+                Path p = it.next();
+                try {
+                    if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+                        sum += Files.size(p);
+                    }
+                } catch (IOException e) {
+                    // 边写边删：跳过这一项，别的照量
+                }
+            }
+        } catch (IOException | UncheckedIOException e) {
+            failed[0] = true;
+        }
+        return failed[0] && sum == 0L ? null : sum;
+    }
+
+    private boolean destroy(Sandbox sandbox) {
+        if (sandbox == null) {
+            return false;
+        }
+        boolean destroyed = false;
         try {
             sandbox.kill();
+            destroyed = true;
         } catch (Exception e) {
             log.debug("[sandbox] 收房失败: {}", e.toString());
         } finally {
@@ -601,6 +915,7 @@ public final class OpenSandboxClient implements SandboxRunner {
                 // 关连接失败没有补救
             }
         }
+        return destroyed;
     }
 
     // ------------------------------------------------------------------
@@ -861,8 +1176,9 @@ public final class OpenSandboxClient implements SandboxRunner {
         }
     }
 
-    /** 只给测试 / 诊断：当前活着的沙箱数 */
-    int activeCount() {
+    /** 当前活着的沙箱数（含试跑；给设置页状态与诊断用） */
+    @Override
+    public int activeCount() {
         return active.size();
     }
 

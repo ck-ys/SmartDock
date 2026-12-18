@@ -143,15 +143,15 @@
 
 ---
 
-## 12. 写操作必须人工确认
+## 12. 写操作默认人工确认，运行模式可放宽
 
-**现在**：所有会产生副作用的工具调用（创建、修改、删除）都要经过 HITL 确认卡，由人点"允许"才执行。
+**现在**：默认「先问」档下，所有会产生副作用的工具调用（创建、修改、删除）都要经过 HITL 确认卡，由人点"允许"才执行。输入条运行模式可切到「自主」档（写 / 改文件直接执行，自动留底、可撤回；其它写操作同类问过一次后不再问）、「计划」档（先交计划，确认前不执行写操作）或「完全访问」档（全部写类工具直接放行，开启前需勾风险确认）。旧档 `fileauto`（只放开写 / 改文件）、`once`（同名确认过一次后放行）、`auto`（全部放行）仍兼容。
 
-**为什么**：模型输出不保证正确，而写操作不可轻易回滚。把确认放在执行前，是把"不可逆"变成"可撤销"的唯一廉价手段。
+**为什么**：模型输出不保证正确，而写操作不可轻易回滚。把确认放在执行前，是把"不可逆"变成"可撤销"的唯一廉价手段；但长流程里每次写文件都弹卡会打断节奏，所以把「少确认」做成显式档位，由使用者自己承担风险。
 
-**代价**：多一次点击，长流程里会打断节奏。
+**代价**：多一次点击，长流程里会打断节奏；切到放宽档位后，写文件或写类工具的误操作不再逐次拦截，仍有自动留底与审计兜底。
 
-**改动前必读**：不要因为"这个操作很安全"就跳过确认——安全边界应由权限系统表达，而不是靠对模型行为的信任。
+**改动前必读**：不要因为"这个操作很安全"就跳过确认——安全边界应由权限系统表达，而不是靠对模型行为的信任。放宽只走 `AssistantAutonomyHolder` 的既有档位，不要在工具里私开免确认后门。
 
 ---
 
@@ -227,7 +227,7 @@
 
 ## 19. 助手写文件：只写本会话文件夹
 
-**现在**：会话文件工具分两组，都只碰**本会话文件夹**（`<根>/s/<租户>/<用户>/<会话>/`）。纯文本一组：`write_file` / `edit_file` / `list_files`，写 md / csv / json / txt，覆盖或修改前自动留底、每个文件保留最近 5 版，可以恢复成其中一版。文档一组（2026-12-06 写文件总板 v1.2 起）：`doc_toolbox` 在后端自己的进程里看结构 / 读文字 / 改一列 / 替换文字 / 另存，`convert_document` 把 PPT / PPTX 交给后台工人转成 PDF，网页端也能往会话文件夹上传原件。要不要弹确认卡由「自动程度」档位决定：前三个档位里，写 / 改 / 列目录、文档工具箱、运行脚本每次都弹卡；第四档「自动改文件」只放开 `write_file` / `edit_file`（自动留底、可撤回），其余照旧弹卡。
+**现在**：会话文件工具分两组，都只碰**本会话文件夹**（`<根>/s/<租户>/<用户>/<会话>/`）。纯文本一组：`write_file` / `edit_file` / `list_files`，写 md / csv / json / txt，覆盖或修改前自动留底、每个文件保留最近 5 版，可以恢复成其中一版。文档一组（2026-12-06 写文件总板 v1.2 起）：`doc_toolbox` 在后端自己的进程里看结构 / 读文字 / 改一列 / 替换文字 / 另存，`convert_document` 把 PPT / PPTX 交给后台工人转成 PDF，网页端也能往会话文件夹上传原件。要不要弹确认卡由输入条「运行模式」档位决定：默认「先问」档下，写 / 改 / 列目录、文档工具箱、运行脚本每次都弹卡；「自主」档直接放开 `write_file` / `edit_file`（自动留底、可撤回），其它写操作同类问过一次后不再问；「计划」档先交计划、确认前不执行写操作；「完全访问」档全部写类工具直接放行（开启前需勾风险确认）。旧档 `fileauto` / `once` / `auto` 仍兼容（只放开写 / 改文件 / 同名确认过后放行 / 全部放行）。
 
 **为什么**：让模型能把中间结果落盘、把文件交付出来，又不给它碰服务器上任何别的东西。做法是先把「能写到哪」收成一个目录，再在目录里外各设一道闸：归属（不是你的会话一律 404）→ 路径（禁绝对路径和 `..`）→ 留底 → 截断（读接口上限，默认 1 MB、可配，见第 20 条）→ 类型（扩展名白名单、响应类型写死）→ 缓存（不进共享缓存）→ 前端消毒。对比过框架自带的文件系统工具：它能写任意路径、没有「本会话」概念，读方法还与本仓已有的 `read_file` 撞名，所以自己写，路径规则与 `read_file` 共用同一份。
 
@@ -271,21 +271,21 @@
 
 ---
 
-## 22. 跑脚本：默认关，接上 Docker 控制通道要管理员亲手加两行
+## 22. 跑脚本：默认关，本机 Docker 路线要管理员亲手加两行
 
-**现在**：助手的「运行环境」（让助手在一次性的小容器里跑脚本，下称小房间）默认关，只有超级管理员能打开——光有 `smartdock:assistant:runtime` 这串权限还不够：接口自己会再认一次「是不是超级管理员」，这串权限哪天被授给了别的角色也打不开。打开时先做三步检测——找得到 `docker` 命令、连得上 Docker 服务、能真的跑起一个加固过的小房间——三步全过才真的打开；之后每天凌晨复检，每次用之前再探一下（没响应这一趟就不跑，文件不动）。一键部署的编排文件（`deploy/docker-compose.yml`）**默认不**把宿主机的 Docker 控制通道（`/var/run/docker.sock`）挂进后端容器；没接上时管理台写明原因、给出要加的那两行，页面上只有「复制」「打开文档」「重新检测」，没有任何替管理员安装或执行的按钮。
+**现在**：助手的「运行环境」（让助手在一次性的小容器里跑脚本，下称小房间）默认关，只有超级管理员能打开——光有 `smartdock:assistant:runtime` 这串权限还不够：接口自己会再认一次「是不是超级管理员」，这串权限哪天被授给了别的角色也打不开。路线有两条：配了沙箱服务（地址与钥匙都非空）走 OpenSandbox 路线，后端只发 HTTP，体检和跑脚本交给单独的 OpenSandbox 服务，不需要后端挂 `docker.sock`；没配则走本机 Docker 路线，后端直接敲 `docker` 命令。打开时先做三步检测（OpenSandbox 路线测「连得上服务 / 按固定镜像起房 / 小房间跑得通且文件往返」，本机路线测「找得到 `docker` 命令 / 连得上 Docker 服务 / 能真的跑起一个加固过的小房间」）——三步全过才真的打开；之后每天凌晨复检，每次用之前再探一下（没响应这一趟就不跑，文件不动）。一键部署的编排文件（`deploy/docker-compose.yml`）**默认不**把宿主机的 Docker 控制通道（`/var/run/docker.sock`）挂进后端容器；本机路线没接上时管理台写明原因、给出要加的那两行，页面上只有「复制」「打开文档」「重新检测」，没有任何替管理员安装或执行的按钮。
 
-**为什么**：控制通道等于宿主机的最高权限——能对 Docker 下令的进程，可以起一个把宿主机根目录挂进来的容器。让它默认不存在，「没开运行环境」的部署就和以前完全一样；真要开的管理员自己加两行，代价就写在两行旁边。检测要三步而不是「开关一拨就算开」，是因为「命令在、目录对不上」这种坏法在 Linux 真机上被撞到过，拨开了却不能用比不开更糟（见第 23 条）。
+**为什么**：控制通道等于宿主机的最高权限——能对 Docker 下令的进程，可以起一个把宿主机根目录挂进来的容器。让它默认不存在，「没开运行环境」的部署就和以前完全一样；真要开的管理员自己加两行，代价就写在两行旁边；OpenSandbox 路线则把控制通道收在单独的 server 里，后端仍然不碰它。检测要三步而不是「开关一拨就算开」，是因为「命令在、目录对不上」这种坏法在 Linux 真机上被撞到过，拨开了却不能用比不开更糟（见第 23 条）。
 
-**代价**：不接通道的部署里「跑脚本」用不了（表格 / 文档照常能改）。接上之后，后端被攻破就等于整台机器被攻破——后端自身的登录、密钥、权限闸从此是这台机器的边界。
+**代价**：本机 Docker 路线要挂控制通道，接上之后后端被攻破就等于整台机器被攻破——后端自身的登录、密钥、权限闸从此是这台机器的边界；OpenSandbox 路线后端不挂控制通道，但单独的 OpenSandbox 服务握 `docker.sock`（宿主 root 等价物），仍要按独立服务防护。两种路线在未打开 / 探活失败时「跑脚本」都用不了（表格 / 文档照常能改）。
 
 **改动前必读**：
 - 不要为了省事把控制通道写进默认编排文件；要改默认，先出拍板板。
-- 小房间的加固参数在 `RuntimeExecTool`：不联网、非 root（65534）、内存 512 MB、1 核、进程数 128、去掉全部能力、禁止提权、用完即删、默认 120 秒、最长 4 小时（2026-12-09 起；此前是 60 秒 / 10 分钟）。放松任何一条都要先有一条会红的测试。
+- 小房间的加固参数在 `RuntimeExecTool` 与 `OpenSandboxClient`，两条路线能力不同：本机 Docker 路线 `--network none --read-only`、非 root（65534）、内存 512 MB、1 核、进程数 128、去能力、禁止提权、默认 120 秒、最长 4 小时；OpenSandbox 路线没有断网与只读根、进程上限 4096（实测）、只限 1 CPU / 512 MiB，非 root 与去能力靠按 digest 钉死的镜像自带。页面「加固清单」逐项如实标，不要写成所有路线都断网只读；放松任何一条都要先有一条会红的测试。
 - 命令过三层闸：白名单（不在名单里直接拒、不问用户）→ 危险名单（在确认卡出现之前就拒、记一笔账）→ 每次确认。容器加固是兜底，不是替代。
 - 小房间交回文件时不跟符号链接——看类型、看大小、读内容都不跟着链接走。原因：脚本自己建的链接指向的是后端这台机器上的路径，跟着走等于把后端读得到的文件当「结果」搬进会话文件夹（2026-12-06 真机复现：旧版本把后端进程的环境变量文件当「结果文件」交了回来）。
 - 一趟最多交回 200 个结果文件，没交回的清单最多列 50 项、末尾说明还有多少。脚本写出成千上万个文件时，不能全搬进会话文件夹，也不能把整张清单塞给模型。
-- 小房间一律带固定标签 `smartdock.sandbox=1`，回收只认这个标签，不按名字、不按时间范围去扫别人的容器。后端被强杀时 `--rm` 可能来不及收尾，所以三步体检的收尾会把起了 5 小时以上的带标签小房间拆掉（命令上限 4 小时 ＋ 1 小时余量；2026-12-09 前是 15 分钟）；查不到什么时候起的不删。
+- 本机 Docker 路线的小房间一律带固定标签 `smartdock.sandbox=1`，回收只认这个标签，不按名字、不按时间范围去扫别人的容器；后端被强杀时 `--rm` 可能来不及收尾，所以三步体检的收尾会把起了 5 小时以上的带标签小房间拆掉（命令上限 4 小时 ＋ 1 小时余量；2026-12-09 前是 15 分钟），查不到什么时候起的不删。OpenSandbox 路线靠建房时的 TTL 与 `sweepOrphans` 按 `smartdock-runtime=1` 标签兜底。
 - 等小房间跑完的线程被 `Thread.interrupt()` 打断时（比如后端进程正在关停），容器要强拆、这一趟的结果文件不交回——不能把「脚本跑到一半」的文件当结果。用户点「停止」**不属于**这种情况：停止只是让这一轮不再继续，正在跑的那一趟脚本会跑到结束或超时，结果文件照常交回（2026-12-07 更正：这里原写「这一轮对话被叫停」，查过实际在用的智能体框架 jar，停止并不会中断线程）。
 
 ---
@@ -322,12 +322,12 @@
 
 **现在**：智能体工作台固定使用 ZCode 中性色板，靠页面根节点上的一个标记生效（`<html data-palette="zcode">`），这个标记只在智能体工作台的路由（`/agent` 及其子页）上才挂，进后台、登录页或任何别的页面就摘掉（`paletteAttrFor`，在 `frontend/src/utils/theme.ts`）。企业后台和登录页读不到这个标记，用的就是转向前那一套颜色变量，没有另写一套「后台配色」。工作台设置页「外观」节只保留主题三选一（跟随系统 / 浅色 / 深色，默认浅色）；旧 warm / cool 色板值与主题包不再改变工作台色板（旧值归一化为 ZCode，后端字段保留兼容）。浅色 / 深色仍然是全站共用的开关，不归色板管。
 
-**为什么**：产品口径是两个完整的产品并存——企业后台整套保留，工作台是新的默认首页，「保留」包括它原来的观感。第一版把标记挂在整个网站的根节点上、默认暖纸，后台和登录页跟着一起变了色（2026-12-14 在真机上被指出）。现在色板令牌在 `theme-palettes.scss`，旧后台 / 登录页 / 旧会话页继续用 `theme-framed.scss` 原令牌；常亮页与旧抽屉的规则用 `:where(html:not([data-palette='zcode']))` 保持原特异性，既排除工作台又不覆盖组件 scoped 主色。共享 Composer 的 Q4 新上下文结构只在 `agentWorkspace` 宿主渲染，旧 `/ai/assistant` 与旧后台抽屉保留原结构。
+**为什么**：企业后台是唯一重管理台与专业业务页，工作台是默认首页与设置页；工作台换 ZCode 色板，企业后台保持原来的观感。第一版把标记挂在整个网站的根节点上、默认暖纸，后台和登录页跟着一起变了色（2026-12-14 在真机上被指出）。现在色板令牌在 `theme-palettes.scss`，旧后台 / 登录页 / 旧会话页继续用 `theme-framed.scss` 原令牌；常亮页与旧抽屉的规则用 `:where(html:not([data-palette='zcode']))` 保持原特异性，既排除工作台又不覆盖组件 scoped 主色。共享 Composer 的 Q4 新上下文结构只在 `agentWorkspace` 宿主渲染，旧 `/ai/assistant` 与旧后台抽屉保留原结构。
 
 **代价**：
 - 色板只能写成「带标记前缀」的形式，写成挂在根节点上就全局生效的样式会越界。新增的页面如果不属于工作台，不要引用带标记前缀的变量。
-- 在两个产品之间换页（工作台 ↔ 企业后台）时，标记要等旧页面退场、新页面进场前才切换，否则退场中的那一页会闪一次色；进场动作没来时 2.5 秒后兜底落地。
-- 工作台里自带一套本地颜色变量的子页（系统设置 / 业务模块 / 部署 / 能力中心 / 自动化）要逐页接到色板上，不会因为挂了标记就自动跟。
+- 在工作台与企业后台之间换页时，标记要等旧页面退场、新页面进场前才切换，否则退场中的那一页会闪一次色；进场动作没来时 2.5 秒后兜底落地。
+- 工作台里自带一套本地颜色变量的页面（设置页 `/agent/settings`〔含企业后台「系统设置」跳来的 `?scope=tenant` 租户管理分节〕、部署形态、能力中心、自动化、扩展市场、待审收件箱）要逐页接到色板上，不会因为挂了标记就自动跟；企业后台的业务模块等管理页保持原观感。
 - Q9 默认密码提示条组件仍由工作台与旧后台 `AppMain` 共用：关闭交互与设置开关是行为改动，不改两边配色；旧后台点 × 也会看到原地确认。
 
 **改动前必读**：
@@ -355,19 +355,19 @@
 
 ---
 
-## 27. 三种部署形态 + 两个完整产品
+## 27. 三种部署形态 + 工作台与企业后台分工
 
-**结论**：部署形态只有三档——Solo（单人）/ Shared（小团队）/ Org（组织），存在 `sys_deployment` 单行里，只决定展示哪些管理入口，不换代码、不换表、不迁数据。同时保留两个完整产品：智能体工作台是默认首页（`/agent`），企业后台整套保留，右上角一键互切。
+**结论**：部署形态只有三档——Solo（单人）/ Shared（小团队）/ Org（组织），存在 `sys_deployment` 单行里，只决定展示哪些管理入口，不换代码、不换表、不迁数据。产品结构是工作台与企业后台分工：智能体工作台是默认首页（`/agent`）、日常对话与设置页（`/agent/settings`，个人设置与租户管理快捷入口）；企业后台是唯一重管理台与专业业务页（用户、角色、租户、AI 模型与钥匙、计费、业务模块、系统参数）。两边右上角一键互切；管理类入口统一留在企业后台，企业后台「系统」下的「系统设置」菜单跳到同一设置页的租户管理分节（`/agent/settings?scope=tenant`），不复制第二套表单。
 
-**现在**：形态值域在 `DeploymentModes`（`solo` / `shared` / `org`）；新装预选 Solo，首启向导确认；只有 owner 或平台超管能改（`DeploymentService.changeMode`），升级随时可做，回退只能逐级且按目标形态检查成员数、租户数与 owner 之外的角色（`downgradeOf` 里列出的检查项）全过才放行。老库迁移按「多租户或多启用账号 → org，否则 solo」推断，owner 取第一个启用超管（没有则取最小 `user_id`）。登录落地用 `landingPath`：能进工作台就落 `/agent`，否则回企业后台。工作台左栏「管理」组按形态收放（`navByMode`）：Solo 只有模型与钥匙 / 用量 / 系统设置，Shared 再加成员（仅 owner 可见），Org 再加租户 / 套餐 / 权限矩阵 / 审计。外观色板的口径见第 25 条。
+**现在**：形态值域在 `DeploymentModes`（`solo` / `shared` / `org`）；新装预选 Solo，首启向导确认；只有 owner 或平台超管能改（`DeploymentService.changeMode`），升级随时可做，回退只能逐级且按目标形态检查成员数、租户数与 owner 之外的角色（`downgradeOf` 里列出的检查项）全过才放行。老库迁移按「多租户或多启用账号 → org，否则 solo」推断，owner 取第一个启用超管（没有则取最小 `user_id`）。登录落地用 `landingPath`：能进工作台就落 `/agent`，否则回企业后台。工作台左栏只保留智能体入口（自动化 / 能力中心 / 扩展市场），业务模块、待审文件、模型与钥匙、成员、租户、套餐、权限矩阵等管理入口回到企业后台（2026-12-15 纠偏）；业务模块菜单在企业后台「平台运营 → 平台设置 → 业务模块」。工作台设置页「租户管理」分节提供去企业后台的模型与钥匙、成员与角色、业务模块三个链接；企业后台首页有按权限收放的「开始使用」4 步（业务模块 / AI 模型与钥匙 / 用户管理 / 系统设置），无权限时显示「找管理员 / 联系 owner」。外观色板的口径见第 25 条。
 
-**为什么**：三种规模的真实差异在「谁需要看到多少管理入口」，不在「功能有没有」。为三种规模维护三套分支或三套安装包，成本远高于把差异收进一张形态表和一组导航规则；保留企业后台则让已有用户和既有菜单不必重学。
+**为什么**：三种规模的真实差异在「谁需要看到多少管理入口」，不在「功能有没有」。为三种规模维护三套分支或三套安装包，成本远高于把差异收进一张形态表和一组导航规则；把重管理留在企业后台，也让已有用户和既有菜单不必重学。
 
 **代价**：
 - 形态不是安全边界：权限点、角色与模块闸仍然独立生效；把形态当授权用会越权。
 - Solo / Shared 只有一个 owner 能改平台配置，owner 账号不可用会卡住配置操作，需要运维介入。
 - 回退有前提（按目标形态检查成员数 / 租户数 / owner 之外的角色），不满足时只能先清理再降级；这是为了保护已有数据不被「降级后看不见」。
-- 两个产品并存意味着两套导航与两套路由入口都要维护，新增页面要明确归哪一边。
+- 工作台与企业后台分工意味着仍有界面切换；新增页面要明确归工作台还是企业后台，管理类入口统一进企业后台。
 
 ---
 
@@ -414,6 +414,44 @@
 - Solo / Shared 下业务模块等平台级开关只认 owner；owner 账号不可用时，配置操作会被卡住，需要运维介入（部署形态切换另有平台超管兜底）。
 - 「敏感写接口」需要逐个显式接闸，新接口可能漏接；测试要按接口族补，不能只测模块开关一处。
 - 判据是「形态 + owner」，不是权限串；排障时不能只看角色，要先看 `sys_deployment`。
+
+---
+
+## 31. 没有沙箱时的安全底线（三档）
+
+**结论**：运行环境（让助手在一次性的小容器里跑脚本的「沙箱」）开没开，助手都守同一套底线，分三档写清楚；写进文档，也用守卫测试钉住（2026-12-17 起）。
+
+**现在**：
+- **第一档「任何时候都不做」**（7 条）：
+  1. 不在后端自己的进程里跑助手现写的代码（不跑脚本，也不把脚本塞进固定动作里变相执行）。
+  2. 不碰会话文件夹以外的任何目录。
+  3. 不碰用户电脑上的真实文件（只收上传副本）。
+  4. 不让助手装依赖。
+  5. 不改用户上传的副本。
+  6. 写 / 改 / 删都必须弹确认卡。
+  7. 没开运行环境就说没开，不换别的办法绕。
+- **第二档「可以做，但每一项都带上限和确认」**：删除 / 改名 / 移动 / 建文件夹（只动会话文件夹，删除进回收站、30 天可恢复；后端 HTTP 接口已就绪，文件栏按钮由前端大批次 2 接入，不进模型工具表）；解压压缩包（解开后的大小和文件数要有上限，防「压缩炸弹」；脚本内自行解压同样受沙箱配额与磁盘看门狗约束）；批量动作（一次最多几个，例如脚本一趟最多交回 200 个文件）。
+- **第三档「只能留给沙箱」**：任意脚本、装依赖、批量排版、拆分合并、图片版 PDF 认字、公式重算 / 宏 / 外部链接、常驻服务。这些都不在后端自己的进程里做；常驻服务（如 `python -m http.server`、`tail -f`）在命令筛查阶段就拒绝；运行环境没开时，文档工具箱只提供 6 个固定动作（看结构 / 读文字 / 改一列 / 替换文字 / 另存 / Markdown 转 Word），不冒充完整文档技能。
+- **产物出箱按不可信**：离开沙箱的文件 / 脚本 / 钩子 / 配置，一律按不可信数据处理。只按会话文件夹现有类型白名单收文件（`.sh` / `.bat` / `.exe` / `.html` 等不收，逐项记进跳过清单）；不自动执行沙箱带回的脚本或钩子（交回只是按字节落进会话文件夹，要运行必须另走 `execute` 且每次弹确认卡）；不覆盖上传原件（原件只读，沙箱副本改了同名原件时跳过并记下，原件字节不变）；符号链接不交回、超过单文件上限不读进内存、一趟最多交回 200 个。
+
+**为什么**：这些底线原来散在代码注释、提示词和三条守卫测试里，没有一处给人和评审看的完整清单。写成三档文档，再给每条配上会真的变红的测试，才符合本仓「机制级防法，不靠下次小心」的惯例。第一档七条里「不把脚本塞进固定动作」写不成测试，只能靠代码评审；其余都有守卫盯住。
+
+**代价**：
+- 新增工具或放松某项上限时，要同步改守卫测试，否则门禁变红。
+- 「不让助手装依赖」由命令白名单在确认卡出现之前拦（`pip` / `pip3` / `npm` / `apt` / `apt-get` / `yum` / `dnf` / `brew` 均不在白名单）；经白名单解释器夹带的形状（如 `python -m pip install`、`node -e`）能过筛查，实际仍在一次性沙箱里跑，属于第三档。若要求沙箱里也不许装，需要另定口径再补形状。
+- 第二档的「上限 + 确认」由各工具现有上限和确认卡承担；新增回收站接口的覆盖在会话文件相关测试里，不靠本条守卫。
+
+**改动前必读**：
+- 放松第一档任何一条都要先有一条会红的测试；写不成测试的走代码评审，不要删清单条目。
+- 守卫对应（均随 `local` 组跑）：
+  - ① 不跑助手现写代码：`BareAgentSandboxProbeTest.assistantBytecodeCarriesNoSandboxContextOutsideTheRuntimePackage`（`com/smartdock/assistant` 字节码里沙箱本体与 `ShellExecuteTool` 只许出现在 `engine/runtime/`）、`ToolRegistryGuardTest.executeRegistersWhenRuntimeReadyWithoutBuildingRules`；新增 `SandboxSafetyFloorGuardTest.floor1ToolAndWorkspaceBytecodeNeverLaunchesProcessesOrScriptEngines`（工具 / 工作区 / 核心字节码不直接启动进程或脚本引擎）。
+  - ② 只碰会话文件夹：`WorkspacePaths.normalize` 与 `SessionFilesystem.resolve` 的路径规则、`WorkspacePathsTest.hostileIdsCannotClimbOutOfTheirOwnFolder`、`WorkspaceReadToolsTest.rejectsEscapesAndInvalidTargets` / `rejectsAFileLinkThatLeadsOutside` / `refusesWhenTheSessionFolderItselfWasSwappedForALink`、`WorkspaceWriteToolsTest.rejectsAbsolutePathsWithoutWritingAnything` / `rejectsParentTraversalIncludingBackupDir` / `rejectsSymlinkEscape` / `rejectsReservedSystemDirAndWhitelistExtensions`；新增 `SandboxSafetyFloorGuardTest.floor2SessionFolderBoundaryRejectsTraversalAndHostAbsolutePaths`。
+  - ③ 只收上传副本：`AssistantWorkspaceFileController.upload` 只收 `MultipartFile`（不按服务器本地路径读）、`WorkspaceFileEndpointTest` 上传边界用例；新增 `SandboxSafetyFloorGuardTest.floor3UploadOnlyTakesMultipartBytesAndNoHostFileParameters`（控制器全部方法不收 `Path` / `File` / `InputStream` 类参数）。
+  - ④ 不装依赖：`CommandScreening` 白名单与危险名单、`CommandScreeningTest.dangerousCommandsAreHardRefused` / `commandsOutsideWhitelistAreRefused` / `escapeProneCommandsStayOutsideAndTheDangerListIsUntouched`；新增 `SandboxSafetyFloorGuardTest.floor4DependencyInstallCommandsAreRefusedBeforeTheCard`。
+  - ⑤ 不改原件：`WorkspaceStore.markOriginal` / `requireNotOriginal`、`WorkspaceDocumentStoreTest.uploadedOriginalsAreReadOnlyForWrites` / `theOwnerCanPutAnOldUploadBackAndItStaysReadOnlyForTheAssistant` / `theReadOnlyMarkSurvivesARestart`；新增 `SandboxSafetyFloorGuardTest.floor5UploadedOriginalsStayReadOnlyForTheAssistant`。
+  - ⑥ 写 / 改 / 删弹确认卡：`ToolRegistryGuardTest.memberSeesDefaultToolsExceptHighRiskAndAdminSeesAll` / `askRosterIsExactlyTheWriteTools` / `writeToolsLandInAskRulesOnly` / `writeToolsStayAskUnderFullAuto`；新增 `SandboxSafetyFloorGuardTest.floor6WriteEditAreConfirmGatedAndNoDeleteRenameModelToolsExist`（删 / 改名 / 移动 / 建文件夹只走网页端 HTTP 接口，不在模型工具表里）。
+  - ⑦ 没开就说没开：`AssistantRuntimeGate.ready()` 与 `ToolRegistry` 的 `execute` / `job_output` 闸、`ToolRegistryGuardTest.runtimeGatedToolsStayUnregisteredByDefault`、`BareAgentSandboxProbeTest.noCommandExecutionToolIsRegisteredWhenTheRuntimeIsOff`；新增 `SandboxSafetyFloorGuardTest.floor7RuntimeOffHidesExecuteAndNoAlternativeExecutorIsRegistered`。
+  - 产物按不可信：`RuntimeExecTool.copyBack`（符号链接跳过、扩展名白名单、单文件上限、原件跳过并记 `originalsKept`、一趟最多 200 个）；`RuntimeExecToolTest.aSymlinkMadeInsideTheSandboxIsNotFollowedWhenResultsComeBack` / `onlyTheFirstTwoHundredResultFilesComeBackAndTheRestAreCounted` / `aZipWrittenByTheScriptComesBackIntoTheSessionFolder` / `oneUnreadableResultFileDoesNotAbortTheWholeCopyBack`；新增 `SandboxSafetyFloorGuardTest.c5SandboxArtifactsAreUntrustedDataOnlyByExtensionAndNeverAutoExecuted`。
 
 ---
 

@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * 设置壳 P2 收尾的接线守卫（交接单 §5 P2-04 / P2-05 / P2-08 / Q20 入口）。
+ * 纯逻辑各自有单测（settingsRouteClamp.test.ts / memoryPrefSync.test.ts）；这里守的是「真的接上了」。
+ */
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const FRONTEND = path.resolve(HERE, '../../../..');
+
+function read(...parts: string[]): string {
+  return fs.readFileSync(path.join(FRONTEND, ...parts), 'utf8');
+}
+
+function fnBody(source: string, start: string, end: string): string {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from + start.length);
+  expect(from).toBeGreaterThanOrEqual(0);
+  expect(to).toBeGreaterThan(from);
+  return source.slice(from, to);
+}
+
+describe('P2-04 手输地址不能绕过分节归属', () => {
+  const settings = read('src/views/smartdock/agent/settings.vue');
+
+  it('syncFromRoute 只接受个人四项与智能体四项，其余旧管理分节/未知值一律落「常规」', () => {
+    const sync = fnBody(settings, 'function syncFromRoute(', 'watch(');
+    expect(sync).toContain('const next = resolveSettingsRouteSection(rawS)');
+    expect(sync).toContain("scope.value = 'personal'");
+    // 管理分节不再经过设置壳的旧 clamp 接线
+    expect(sync).not.toContain('clampSettingsSection(requested, {');
+    expect(sync).not.toContain("next === 'audit' && !canAudit.value");
+    const nav = read('src/views/smartdock/agent/settingsNavGroups.ts');
+    expect(nav).toContain("const PERSONAL_ROUTE_SECTIONS: readonly SettingsSectionKey[] = ['general', 'appearance', 'memory', 'security']");
+    expect(nav).toContain('if (PERSONAL_ROUTE_SECTIONS.includes(requested)) return requested;');
+    expect(nav).toContain('if (isAgentSettingsSection(requested)) return requested;');
+    expect(nav).toContain("return 'general';");
+  });
+});
+
+describe('P2-05 设置页只留个人分节，不再依赖部署形态加载后再重算管理分节', () => {
+  const settings = read('src/views/smartdock/agent/settings.vue');
+
+  it('直达旧管理分节地址（model / skills / deployment / runtime）一律落「常规」', () => {
+    expect(settings).not.toContain('pendingRouteSync = () => syncFromRoute(rawS, rawScope)');
+    expect(settings).not.toContain('if (!deployStore.loaded && next !== requested)');
+    const router = read('src/router/settingsRedirects.ts');
+    expect(router).not.toContain("s: 'deployment'");
+    expect(router).not.toContain("s: 'skills'");
+  });
+
+  it('用户已经手动切过分节就不再按原地址重算（不把用户拽回去）', () => {
+    expect(settings).toContain('pendingRouteSync = null');
+    const goSection = fnBody(settings, 'function goSection(', '/** 业务走向板 Q3-1');
+    expect(goSection).toContain('pendingRouteSync = null');
+    const selectScope = fnBody(settings, 'function selectScope(', '/** 手动清空本机缓存');
+    expect(selectScope).toContain('pendingRouteSync = null');
+  });
+});
+
+describe('P2-08 记忆「记住我的偏好」内外两个开关不再漂移', () => {
+  const settings = read('src/views/smartdock/agent/settings.vue');
+  const memory = read('src/views/smartdock/assistant/memory/index.vue');
+
+  it('设置页与记忆页都走同一个广播：任一边改成功就通知另一边', () => {
+    for (const [name, src] of [
+      ['settings', settings],
+      ['memory', memory]
+    ] as const) {
+      expect(src, name).toContain("from '@/views/smartdock/assistant/memory/memoryPrefSync'");
+      expect(src, name).toContain('subscribeMemoryPref(');
+      expect(src, name).toContain('broadcastMemoryPref(');
+    }
+    const toggle = fnBody(settings, 'async function onToggleMemPref(', '/* ---------- 外观（2026-12-15 ZCode 配色 Q3-1）');
+    expect(toggle).toContain('broadcastMemoryPref(');
+    const memToggle = fnBody(memory, 'async function onTogglePref(', 'function startEdit(');
+    expect(memToggle).toContain('broadcastMemoryPref(');
+  });
+
+  it('广播用服务端返回后的开关值；订阅侧真的写回各自的开关；离开页面退订', () => {
+    const toggle = fnBody(settings, 'async function onToggleMemPref(', '/* ---------- 外观（2026-12-15 ZCode 配色 Q3-1）');
+    expect(toggle).toMatch(/memPrefOn\.value = r\?\.enabled !== false;\s*\/\/[^\n]*\n\s*broadcastMemoryPref\(memPrefOn\.value\);/);
+    expect(settings).toMatch(/const offMemPrefSync = subscribeMemoryPref\(\(enabled\) => \{\s*memPrefOn\.value = enabled;\s*\}\);/);
+    const settingsUnmount = fnBody(settings, 'onBeforeUnmount(() => {', '</script>');
+    expect(settingsUnmount).toContain('offMemPrefSync();');
+
+    const memToggle = fnBody(memory, 'async function onTogglePref(', 'function startEdit(');
+    expect(memToggle).toMatch(/prefOn\.value = r\?\.enabled !== false;[\s\S]*?broadcastMemoryPref\(prefOn\.value\);/);
+    expect(memory).toMatch(/const offMemPrefSync = subscribeMemoryPref\(\(enabled\) => \{\s*prefOn\.value = enabled;\s*\}\);/);
+    expect(memory).toMatch(/onBeforeUnmount\(\(\) => \{\s*offMemPrefSync\(\);\s*\}\);/);
+  });
+});
+
+describe('Q20-1 ⑤ 数据保留说明页有入口', () => {
+  it('设置页「账号与安全」给一行入口，跳 AI 助手目录下的保留说明页；路由走常量不手写', () => {
+    const settings = read('src/views/smartdock/agent/settings.vue');
+    const row = fnBody(settings, 'data-set-row="data-retention"', '</section>');
+    expect(row).toContain('我的数据保留多久');
+    expect(row).toContain('@click="openRetentionPage"');
+    const open = fnBody(settings, 'function openRetentionPage(', 'watch(');
+    expect(open).toContain('void router.push(ASSISTANT_RETENTION_PATH);');
+    expect(settings).not.toContain("router.push('/ai/assistant-retention')");
+    // 常量与后端菜单 12081（11930「AI 助手」path=ai 下 assistant-retention）一致
+    const router = read('src/router/index.ts');
+    expect(router).toContain("export const ASSISTANT_RETENTION_PATH = '/ai/assistant-retention';");
+    expect(settings).toContain("import { ASSISTANT_RETENTION_PATH } from '@/router';");
+  });
+
+  it('搜索也能搜到这一行，并且能定位到它', () => {
+    const search = read('src/views/smartdock/agent/settingsSearch.ts');
+    expect(search).toMatch(/id: 'data-retention',\s*section: 'security',/);
+    expect(read('src/views/smartdock/agent/settings.vue')).toContain('data-set-row="data-retention"');
+  });
+});

@@ -11,6 +11,7 @@ import io.agentscope.core.tool.ToolkitConfig;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.infrastructure.AssistantModelFactory;
+import com.smartdock.assistant.service.AssistantActionService;
 import com.smartdock.assistant.service.AssistantMemoryTurnService;
 import com.smartdock.assistant.service.AssistantMemoryService;
 import io.agentscope.core.permission.PermissionContextState;
@@ -19,6 +20,7 @@ import org.dromara.common.core.service.ConfigService;
 import com.smartdock.assistant.infrastructure.BillingModelDecorator;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.domain.model.LoginUser;
+import org.dromara.common.satoken.utils.LoginHelper;
 // 批3 微核心化: 下列 com.smartdock.* 计费域类已归位 ruoyi-ai-billing 模块
 // (包名未迁), 旧 dcs 业务模块删除后依赖仍闭合
 import com.smartdock.domain.AiConfig;
@@ -193,7 +195,7 @@ public class AssistantAgentFactory {
             modelSettingService.scopeAndDefault(user.getTenantId());
         com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.markScopeBuilt(aguiThreadId,
             com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.defaultAwareFingerprint(
-                sd.scopeIds(), sd.defaultConfigId(), sd.usableSignature()));
+                sd.scopeIds(), sd.defaultConfigId(), sd.usableSignature(), AssistantSkillHolder.scope(aguiThreadId)));
         // 业务批3-④: 联网开关同款回写——工具集随开关增删, resolver 对比判缓存失效
         // N3 三审回修：租户从登录快照显式带下（异步 supplier 线程无 Sa-Token 上下文）
         boolean webSearchOn = com.smartdock.assistant.support.AssistantWebSearchHolder.isOn(aguiThreadId);
@@ -224,12 +226,16 @@ public class AssistantAgentFactory {
         // 二站④：记忆注入装饰器垫最内层（记忆先进上下文，再走思考档/PII/计费——
         // 计费按含记忆的真实出网文本估算，诚实口径）
         ToolIdentity identity = ToolIdentity.from(user);
+        // Q8/Q19：当前会话作用域（personal/company/team/tenant），个人/团队·公司跳过角色档，
+        // 租户显式 off/admin 仍是硬底线；缺失时回落 tenant。
+        String activeScope = AssistantSkillHolder.scope(aguiThreadId);
         Model innermost = new ThinkingTierModelDecorator(modelFactory.buildModel(cfg, aguiThreadId), aguiThreadId,
             capabilityService.matchCapability(user.getTenantId(), cfg.getProvider(), cfg.getModelName()));
         // 五需求批 R1：技能当轮注入装饰器——用户选中技能的那几轮把正文以 system 消息追加
         // （每次模型调用现读 holder，不进会话记忆，摘掉即无）；链位在思考档外/记忆内
         innermost = new SkillInjectModelDecorator(innermost, aguiThreadId, identity.getRoleLevel(),
-            tenantCfg.toolGate(), identity.getTenantId());
+            tenantCfg.toolGate(), identity.getTenantId(), activeScope,
+            (tenant, sid) -> skillUsageService.record(tenant, user.getUserId(), sid));
         // Q8（2026-10-15 拍板A）：当前日期锚点——每轮尾部追加「今天是 …」（模型此前
         // 没有「今天」，日期类问题靠时间戳倒猜）。装饰器一律尾部追加且外层先追加，
         // 装配 Skill→Date→Memory 后实际消息序 [原文…, 记忆段, 日期段, 技能段]（选中
@@ -284,8 +290,13 @@ public class AssistantAgentFactory {
             name -> com.smartdock.assistant.engine.core.AssistantAutonomyHolder.autoAllows(aguiThreadId, name);
         ProviderToolRegistry.AuditScope auditScope =
             providerToolRegistry.auditScope(identity, aguiThreadId, autoAllow);
+        // Q22-1⑤：跨租户写操作留痕——行 tenant_id 落目标租户（fileTenantId=动态租户优先），
+        // 同时快照真实操作人、登录租户和平台管理员标记；同租户时目标=登录，字段照实落库。
+        AssistantActionService.Trace actionTrace =
+            AssistantActionService.Trace.of(user.getTenantId(), fileTenantId,
+                actionOperatorName(user), isPlatformAdminUser(user));
         AssistantActionLedgerHook actionLedgerHook = new AssistantActionLedgerHook(
-            actionService, user.getTenantId(), user.getUserId(), aguiThreadId, auditScope);
+            actionService, fileTenantId, user.getUserId(), aguiThreadId, auditScope, actionTrace);
         Set<String> registered = ToolRegistry.registerAll(toolkit, identity,
             new ToolRegistry.ToolDeps(
                 configService, piiFilter, attachmentService,
@@ -300,8 +311,8 @@ public class AssistantAgentFactory {
                 // Q5 甲：自动化只读装配没有真人可答，ask_user 连 schema 都不注册
                 !readOnly), pb,
             // 批1 Q1=B：租户级工具开关矩阵（tool_gate JSON）随会话生效——同租户同闸，
-            // 管理员改完下一轮建会话即生效（注册面即时消失）
-            tenantCfg.toolGate());
+            // 管理员改完下一轮建会话即生效（注册面即时消失）；Q8/Q19 按当前 activeScope 解析
+            tenantCfg.toolGate(), activeScope);
         // 批2 SPI 化: BizToolProvider 通道(内置优先, 撞名让位)——注册与权限规则同循环;
         // 批3 起业务工具唯一来路（微核心 ToolProvider 在此挂载）
         // 题9 案1：写类工具是否按用户档位直接放行（全自动/同类已确认）——运行前档位在 Holder 里
@@ -351,7 +362,7 @@ public class AssistantAgentFactory {
         // 失效缓存会话→下一请求重建即生效（题4 甲：新对话不可见，进行中对话不踢）。
         AssistantSkillGateMiddleware skillGate =
             new AssistantSkillGateMiddleware(identity.getRoleLevel(), tenantCfg.toolGate(),
-                identity.getTenantId());
+                identity.getTenantId(), activeScope);
         // 官方 load_skill_through_path 工具随中间件注册；权限补 ALLOW 规则（只读取正文，
         // 与 view_skill 同口径，不赌引擎 passthrough 默认）
         pb.addAllowRule("load_skill_through_path",
@@ -551,6 +562,30 @@ public class AssistantAgentFactory {
      *  （写文件批 2026-12-04：写工具与读工具、文件接口必须同一套净化口径——两套迟早漂移） */
     private static String safeSegment(String raw) {
         return WorkspacePaths.safeSegment(raw);
+    }
+
+    /** Q22-1⑤：动作账本真实操作人显示名——优先昵称，缺失回退用户名。 */
+    static String actionOperatorName(LoginUser user) {
+        if (user == null) {
+            return null;
+        }
+        String nickname = user.getNickname();
+        if (nickname != null && !nickname.isBlank()) {
+            return nickname.trim();
+        }
+        String username = user.getUsername();
+        return username == null || username.isBlank() ? null : username.trim();
+    }
+
+    /** Q22-1⑤：平台管理员判据（与 ToolIdentity / 登录快照权限同源：账号 1 或 *:*:* 权限集）。 */
+    static boolean isPlatformAdminUser(LoginUser user) {
+        if (user == null) {
+            return false;
+        }
+        if (LoginHelper.isSuperAdmin(user.getUserId())) {
+            return true;
+        }
+        return user.getMenuPermission() != null && user.getMenuPermission().contains("*:*:*");
     }
 
     /**

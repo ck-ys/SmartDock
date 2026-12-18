@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAguiClient, frameToData, parseEventFrame, parseRetryAfter, parseSseFrames } from './aguiClient';
 import { AGUI_EVENT, type AguiHandlers } from './types';
+import { resetScopeRuntimeForTests, switchScope } from '@/utils/scopeContext';
 
 vi.mock('@/utils/auth', () => ({ getToken: () => 'test-token' }));
 
@@ -97,6 +98,46 @@ describe('createAguiClient', () => {
     const handle = client.startTurn({ runId: 'r1', threadId: 't1', messages: [] }, h);
     await expect(handle.done).resolves.toBe('finished');
     expect(calls.join(',')).toBe('ts:m1|assistant,td:m1|你,td:m1|好,te:m1,ws:c1|query_my_todos,we:c1,wr:c1|{"rows":20},fin:[object Object]');
+  });
+
+  it('原始 fetch（/agui/run 与 attach）都携带当前作用域头 X-Active-Scope / X-Active-Tenant', async () => {
+    switchScope('company', { identity: { tenantId: 't9', userId: '7' }, deploymentMode: 'org' });
+    const mock = vi
+      .fn()
+      .mockImplementation(async () => sseResponse([ev(AGUI_EVENT.RUN_FINISHED)]));
+    globalThis.fetch = mock as unknown as typeof fetch;
+    const client = createAguiClient({ ...immediate });
+    await client.startTurn({ runId: 'r1', threadId: 't1', messages: [] }, recorder()).done;
+    const runInit = mock.mock.calls[0][1] as RequestInit;
+    const runHeaders = runInit.headers as Record<string, string>;
+    expect(runHeaders['X-Active-Scope']).toBe('company');
+    expect(runHeaders['X-Active-Tenant']).toBe('t9');
+
+    const attach = client.attach('t1', recorder());
+    await attach.done;
+    const attachInit = mock.mock.calls[1][1] as RequestInit;
+    const attachHeaders = attachInit.headers as Record<string, string>;
+    expect(attachHeaders['X-Active-Scope']).toBe('company');
+    expect(attachHeaders['X-Active-Tenant']).toBe('t9');
+    resetScopeRuntimeForTests();
+  });
+
+  it('平台管理员镜像租户优先于登录默认租户（原始 fetch 头也取 resolveActiveTenantForRequest 口径）', async () => {
+    const map = new Map<string, string>([['dynamic-tenant:7', 't9']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, String(v)),
+      removeItem: (k: string) => void map.delete(k)
+    });
+    switchScope('tenant', { identity: { tenantId: '000000', userId: '7' }, deploymentMode: 'org' });
+    const mock = vi.fn().mockImplementation(async () => sseResponse([ev(AGUI_EVENT.RUN_FINISHED)]));
+    globalThis.fetch = mock as unknown as typeof fetch;
+    const client = createAguiClient({ ...immediate });
+    await client.startTurn({ runId: 'r1', threadId: 't1', messages: [] }, recorder()).done;
+    const runHeaders = (mock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
+    expect(runHeaders['X-Active-Tenant']).toBe('t9');
+    resetScopeRuntimeForTests();
+    vi.unstubAllGlobals();
   });
 
   it('onFrame 每收到一个事件帧调一次（G6 断线「没送达 vs 已受理」的计数锚）', async () => {

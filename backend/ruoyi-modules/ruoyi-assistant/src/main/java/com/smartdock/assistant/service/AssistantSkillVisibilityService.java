@@ -2,6 +2,8 @@ package com.smartdock.assistant.service;
 
 import org.springframework.stereotype.Service;
 
+import com.smartdock.assistant.support.ToolGateTiers;
+
 import java.util.Map;
 
 /**
@@ -36,12 +38,18 @@ public class AssistantSkillVisibilityService {
      * 本护栏不可达，纯防批 9 新调用点踩坑（多审并发席 P2-2）。</p>
      */
     public int effectiveMinRole(String skillId, int builtinMinRole, Map<String, String> toolGate) {
+        return effectiveMinRole(skillId, builtinMinRole, toolGate,
+            ToolGateTiers.SCOPE_TENANT);
+    }
+
+    /** 带作用域的生效档位：个人 / 团队·公司跳过角色档、平台内置全开，租户停用/仅管理员仍生效。 */
+    public int effectiveMinRole(String skillId, int builtinMinRole, Map<String, String> toolGate, String scope) {
         if (skillId == null || skillId.isBlank()) {
             return -1;
         }
         String key = com.smartdock.assistant.engine.core.AssistantSkillGateMiddleware.gateKey(skillId.trim());
-        return com.smartdock.assistant.engine.core.ToolRegistry.effectiveMinRoleSingle(
-            key, builtinMinRole, toolGate == null ? null : toolGate.get(key));
+        return com.smartdock.assistant.engine.core.ToolRegistry.effectiveMinRoleSingleForScope(
+            scope, key, builtinMinRole, toolGate == null ? null : toolGate.get(key));
     }
 
     /**
@@ -50,7 +58,13 @@ public class AssistantSkillVisibilityService {
      * <p>目录、上下文统计、技能详情三处调用点此前各自重算这段，现在统一从这里取答案。</p>
      */
     public boolean visible(String skillId, int builtinMinRole, int roleLevel, Map<String, String> toolGate) {
-        int effective = effectiveMinRole(skillId, builtinMinRole, toolGate);
+        return visible(skillId, builtinMinRole, roleLevel, toolGate,
+            ToolGateTiers.SCOPE_TENANT);
+    }
+
+    public boolean visible(String skillId, int builtinMinRole, int roleLevel, Map<String, String> toolGate,
+                           String scope) {
+        int effective = effectiveMinRole(skillId, builtinMinRole, toolGate, scope);
         return effective >= 0 && roleLevel >= effective;
     }
 }

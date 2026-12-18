@@ -5,14 +5,13 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.domain.model.AssistantActionLogVo;
+import com.smartdock.assistant.support.ActiveScopeResolver;
 import org.dromara.common.core.domain.R;
 import com.smartdock.assistant.service.AssistantActionService;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
-import org.dromara.common.satoken.utils.LoginHelper;
-import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,16 +28,11 @@ import java.util.List;
  * 运行记录（/action/log）：动作账本按租户倒序分页；写操作审计（/action/audit/*）：
  * 四维筛选（成员昵称/工具/放行方式/时间闭区间）+ CSV 导出，args_json 不出网。
  *
- * <p><b>本文件三类租户源口径表（施工者照抄最近端点前先看这张表）</b>：</p>
- * <ul>
- *   <li>/action/log（既有，AU-52）= {@code LoginHelper.getTenantId()} 登录快照——
- *       管理页页签与管理权限面同源（smartdock:assistant:config）；</li>
- *   <li>/action/audit/page + /action/audit/export（三批③）= {@code TenantHelper.getTenantId()}
- *       动态优先（超管切租户看切换后租户，与 stop 端点同口径）——审计页是独立菜单
- *       （11936，perm=smartdock:assistant:audit:query）；</li>
- *   <li>/action/revoke（三批④撤回）= {@code LoginHelper.getLoginUser().getTenantId()}
- *       快照——与账本执行行 tenant_id 同源（执行行租户=建 agent 登录快照）。</li>
- * </ul>
+ * <p><b>租户口径（Q22-1 统一）</b>：本类所有端点统一经 {@link ActiveScopeResolver} 解析生效租户
+ * （它委托 {@code TenantContext}：平台管理员动态选中租户优先、登录租户回退、校验租户启用；
+ * 非平台管理员强制登录租户），并校验 {@code X-Active-Tenant} 与生效租户一致。
+ * 动作账本执行行（Q22-1⑤）的 {@code tenant_id} 落目标租户（动态租户优先），因此审计/导出/
+ * 运行记录与撤回都按同一生效租户取数；传给服务的 userId 也取解析后的上下文用户。</p>
  *
  * <p>只读端点无 @Log（查询不留操作日志，与 feedback/list 同口径；动作本身在账本表里
  * 就是留痕主体）；导出是敏感动作，@Log(EXPORT)+@RepeatSubmit 留痕防重。</p>
@@ -50,6 +44,7 @@ import java.util.List;
 public class AssistantActionController extends BaseController {
 
     private final AssistantActionService actionService;
+    private final ActiveScopeResolver scopeResolver;
 
     /** 管理端运行记录分页（时间/动作/状态/结果/操作人）
      * 2026-10-11 日常查询：keyword 模糊命中 动作/结果摘要/操作人，status 精确，beginTime/endTime 闭区间（yyyy-MM-dd HH:mm:ss） */
@@ -63,17 +58,20 @@ public class AssistantActionController extends BaseController {
         @RequestParam(required = false) String endTime) {
         int safePage = Math.max(1, pageNum);
         int safeSize = Math.min(Math.max(1, pageSize), 100);
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
         List<AssistantActionLogVo> rows = actionService.listLogForTenant(
-            LoginHelper.getTenantId(), safeSize, (safePage - 1) * safeSize, keyword, status, beginTime, endTime);
+            tenantId, safeSize, (safePage - 1) * safeSize, keyword, status, beginTime, endTime);
         TableDataInfo<AssistantActionLogVo> data = TableDataInfo.build(rows);
-        data.setTotal(actionService.countLogForTenant(LoginHelper.getTenantId(), keyword, status, beginTime, endTime));
+        data.setTotal(actionService.countLogForTenant(tenantId, keyword, status, beginTime, endTime));
         return data;
     }
 
     /**
      * 三批③：写操作审计分页（独立菜单 11936）——四维筛选：keyword=成员昵称模糊、
      * toolName/releaseMode 精确、beginTime/endTime 闭区间（yyyy-MM-dd HH:mm:ss）。
-     * 租户=TenantHelper 动态优先（见类头口径表）；args_json 不出网。
+     * 租户=ActiveScopeResolver 解析的生效租户（动态选中优先/登录回退，校验启用）；
+     * args_json 不出网。
      */
     @SaCheckPermission("smartdock:assistant:audit:query")
     @GetMapping("/action/audit/page")
@@ -86,7 +84,8 @@ public class AssistantActionController extends BaseController {
         @RequestParam(required = false) String endTime) {
         int safePage = Math.max(1, pageNum);
         int safeSize = Math.min(Math.max(1, pageSize), 100);
-        String tenantId = TenantHelper.getTenantId();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
         List<AssistantActionLogVo> rows = actionService.listAuditForTenant(tenantId, safeSize,
             (safePage - 1) * safeSize, keyword, toolName, releaseMode, beginTime, endTime);
         TableDataInfo<AssistantActionLogVo> data = TableDataInfo.build(rows);
@@ -110,7 +109,8 @@ public class AssistantActionController extends BaseController {
         @RequestParam(required = false) String beginTime,
         @RequestParam(required = false) String endTime,
         HttpServletResponse response) throws IOException {
-        byte[] csv = actionService.exportAuditCsv(TenantHelper.getTenantId(),
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        byte[] csv = actionService.exportAuditCsv(ctx.tenantId(),
             keyword, toolName, releaseMode, beginTime, endTime);
         response.setContentType("text/csv;charset=UTF-8");
         response.setHeader("Content-Disposition",
@@ -122,16 +122,17 @@ public class AssistantActionController extends BaseController {
     /**
      * 三批④（2026-11-01）：撤回自己会话里 AI 自动执行的操作（完成卡撤回按钮）。
      *
-     * <p><b>租户源钉死=登录快照</b> {@code LoginHelper.getLoginUser().getTenantId()}——
-     * 与账本执行行 tenant_id 同源（ToolIdentity.from 建 agent 时快照→hook 建行同值），
-     * <b>不得照抄最近审计端点的动态值</b>：超管切租户态动态 B≠快照 A 会查不到行→403，
-     * 可撤回功能失效（fail-closed 不误删）。见类头三面口径表。</p>
+     * <p><b>租户源=当前生效租户</b>：经 {@code ActiveScopeResolver→TenantContext} 解析
+     * （平台管理员动态选中租户优先、登录租户回退；非平台强制登录租户），与 Q22-1⑤ 账本
+     * 执行行 {@code tenant_id}（目标租户，AgentFactory 建行时动态租户优先）同源；
+     * 行归属不符 fail-closed 403（不误删）。</p>
      */
     @SaCheckPermission("smartdock:assistant:use")
     @Log(title = "AI助手-撤回操作", businessType = BusinessType.DELETE)
     @RepeatSubmit(interval = 1000)
     @PostMapping("/action/revoke")
     public R<String> revoke(@RequestBody RevokeBody body) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         if (body == null || body.getId() == null || body.getId().isBlank()) {
             return R.fail("参数不完整（id 必填）");
         }
@@ -141,8 +142,7 @@ public class AssistantActionController extends BaseController {
         } catch (NumberFormatException e) {
             return R.fail("id 不是合法的操作编号");
         }
-        return R.ok(actionService.revoke(LoginHelper.getLoginUser().getTenantId(),
-            LoginHelper.getUserId(), id));
+        return R.ok(actionService.revoke(ctx.tenantId(), ctx.userId(), id));
     }
 
     /** 撤回请求体：id=动作账本行雪花 id（19 位超 JS 安全整数，字符串承载） */

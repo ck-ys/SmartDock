@@ -14,6 +14,9 @@ import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.dromara.common.web.core.BaseController;
+import com.smartdock.aibilling.domain.bo.AiProviderRateBo;
+import com.smartdock.aibilling.domain.vo.AiProviderRateVo;
+import com.smartdock.aibilling.service.IAiModelRateService;
 import com.smartdock.domain.AiModelHealth;
 import com.smartdock.domain.bo.AiConfigBo;
 import com.smartdock.domain.bo.AiProbeBo;
@@ -36,13 +39,13 @@ import com.smartdock.service.support.AiPriceAutoDetectService;
 import com.smartdock.domain.vo.AiPriceDetectResult;
 import com.smartdock.shared.deployment.domain.OwnerOnly;
 import com.smartdock.shared.module.web.ModuleEndpoint;
+import com.smartdock.shared.tenant.support.TenantContext;
 import org.dromara.system.domain.bo.SysDictDataBo;
 import org.dromara.system.domain.vo.SysDictDataVo;
 import org.dromara.system.service.ISysDictDataService;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.dromara.common.satoken.utils.LoginHelper;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -75,6 +78,12 @@ public class AiConfigController extends BaseController {
     /** AI 缺口批 Q9：巡检健康只读（模型列表徽标） */
     private final AiModelHealthMapper modelHealthMapper;
 
+    /** Q22-1：统一租户上下文（平台管理员动态租户优先、非平台强制登录租户） */
+    private final TenantContext tenantContext;
+
+    /** 模型倍率展示（2026-12-17 模型倍率板）：厂商倍率读写 */
+    private final IAiModelRateService modelRateService;
+
     /**
      * 分页查询。
      *
@@ -82,7 +91,9 @@ public class AiConfigController extends BaseController {
      * @param pageQuery 分页参数
      * @return 分页的 AI 配置列表
      */
-    @SaCheckPermission("smartdock:ai:list")
+    /** Q2（2026-12-16）：设置壳「模型设置」普通成员只读——读权限与 ai-config:query 取或；
+     *  写/测试/探针仍 @OwnerOnly + ai:edit/add/remove。非超管租户行由 queryPageList 强制收窄到本租户。 */
+    @SaCheckPermission(value = {"smartdock:ai:list", "smartdock:ai-config:query"}, mode = SaMode.OR)
     @GetMapping("/list")
     public TableDataInfo<AiConfigVo> list(AiConfigBo bo, PageQuery pageQuery) {
         return aiConfigService.queryPageList(bo, pageQuery);
@@ -150,6 +161,7 @@ public class AiConfigController extends BaseController {
      * @param bo 计费参数识别请求(厂商/模型名/文档地址)
      * @return 计费参数识别结果
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-识别计费", businessType = BusinessType.OTHER)
     @PostMapping("/detect-price")
@@ -194,6 +206,7 @@ public class AiConfigController extends BaseController {
      * @param configId AI 配置ID
      * @return 连通性测试结果
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-连接测试", businessType = BusinessType.OTHER)
     @PostMapping("/{configId:\\d+}/test")
@@ -207,6 +220,7 @@ public class AiConfigController extends BaseController {
      * @param bo AI 探测临时参数
      * @return 可用模型列表
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-探测模型", businessType = BusinessType.OTHER, excludeParamNames = "apiKey")
     @PostMapping("/probe/models")
@@ -220,6 +234,7 @@ public class AiConfigController extends BaseController {
      * @param bo AI 探测临时参数
      * @return 账户余额探测结果
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-探测余额", businessType = BusinessType.OTHER, excludeParamNames = "apiKey")
     @PostMapping("/probe/balance")
@@ -233,6 +248,7 @@ public class AiConfigController extends BaseController {
      * @param bo AI 探测临时参数
      * @return 响应速度探测结果
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-探测速度", businessType = BusinessType.OTHER, excludeParamNames = "apiKey")
     @PostMapping("/probe/speed")
@@ -247,6 +263,7 @@ public class AiConfigController extends BaseController {
      * @param bo       可选的探测覆盖参数
      * @return 可用模型列表
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-探测模型(已存)", businessType = BusinessType.OTHER, excludeParamNames = "apiKey")
     @PostMapping("/{configId:\\d+}/probe/models")
@@ -261,6 +278,7 @@ public class AiConfigController extends BaseController {
      * @param bo       可选的探测覆盖参数
      * @return 账户余额探测结果
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-探测余额(已存)", businessType = BusinessType.OTHER, excludeParamNames = "apiKey")
     @PostMapping("/{configId:\\d+}/probe/balance")
@@ -275,6 +293,7 @@ public class AiConfigController extends BaseController {
      * @param bo       可选的探测覆盖参数
      * @return 响应速度探测结果
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:edit")
     @Log(title = "SmartDock AI配置-探测速度(已存)", businessType = BusinessType.OTHER, excludeParamNames = "apiKey")
     @PostMapping("/{configId:\\d+}/probe/speed")
@@ -288,6 +307,7 @@ public class AiConfigController extends BaseController {
      * @param configIds AI 配置ID列表
      * @return 配置ID到余额信息的映射
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:list")
     @PostMapping("/balances")
     public R<Map<Long, AiBalanceVo>> balances(@RequestBody List<Long> configIds) {
@@ -318,6 +338,7 @@ public class AiConfigController extends BaseController {
      * @param configIds 可选的配置ID数组
      * @return 健康检查结果列表
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:list")
     @PostMapping("/health-check")
     public R<List<AiTestResultVo>> healthCheck(@RequestBody(required = false) List<Long> configIds) {
@@ -331,7 +352,7 @@ public class AiConfigController extends BaseController {
     @SaCheckPermission("smartdock:ai:list")
     @GetMapping("/health/latest")
     public R<Map<Long, AiModelHealth>> latestHealth() {
-        String tenantId = LoginHelper.getTenantId();
+        String tenantId = tenantContext.resolveTenantId();
         Map<Long, AiModelHealth> byConfig = new LinkedHashMap<>();
         for (AiModelHealth row : modelHealthMapper.selectList(
             new LambdaQueryWrapper<AiModelHealth>()
@@ -353,7 +374,7 @@ public class AiConfigController extends BaseController {
     @SaCheckPermission("smartdock:ai:query")
     @GetMapping("/access")
     public R<AiProviderAccessVo> getAccess(@RequestParam String tenantId, @RequestParam String provider) {
-        return R.ok(providerAccessService.getAccess(tenantId, provider));
+        return R.ok(providerAccessService.getAccess(tenantContext.resolveTenantId(tenantId), provider));
     }
 
     /**
@@ -369,17 +390,20 @@ public class AiConfigController extends BaseController {
     @RepeatSubmit
     @PostMapping("/access")  // 2026-10-16 PUT→POST（铁律#21）：客户校园网 WAF 只放行 GET/POST，PUT 一发即被拦"后端接口连接异常"
     public R<AiProviderAccessVo> updateAccess(@Validated(EditGroup.class) @RequestBody AiProviderAccessBo bo) {
+        String resolved = tenantContext.resolveTenantId(bo.getTenantId());
+        bo.setTenantId(resolved);
         return R.ok(providerAccessService.updateAccess(bo));
     }
 
     /**
      * AI 缺口批 Q8（2026-10-14）：某租户某厂商的钥匙列表（掩码+启停+主钥匙标记+余额快照）。
      */
-    @SaCheckPermission("smartdock:ai:query")
+    /** Q2（2026-12-16）：同 /list，普通成员（ai-config:query）可在设置壳只读查看钥匙掩码与余额快照；写接口不变。 */
+    @SaCheckPermission(value = {"smartdock:ai:query", "smartdock:ai-config:query"}, mode = SaMode.OR)
     @GetMapping("/access/list")
     public R<List<AiProviderAccessVo>> listAccessKeys(@RequestParam String tenantId,
                                                          @RequestParam String provider) {
-        return R.ok(providerAccessService.listKeys(tenantId, provider));
+        return R.ok(providerAccessService.listKeys(tenantContext.resolveTenantId(tenantId), provider));
     }
 
     /**
@@ -392,6 +416,8 @@ public class AiConfigController extends BaseController {
     @RepeatSubmit
     @PostMapping("/access/add")
     public R<AiProviderAccessVo> addAccessKey(@RequestBody AiProviderAccessBo bo) {
+        String resolved = tenantContext.resolveTenantId(bo.getTenantId());
+        bo.setTenantId(resolved);
         return R.ok(providerAccessService.addKey(bo));
     }
 
@@ -428,24 +454,51 @@ public class AiConfigController extends BaseController {
     public R<AiProviderDeleteVo> deleteProvider(@RequestParam String tenantId,
                                                 @RequestParam String provider,
                                                 @RequestParam(defaultValue = "true") boolean dryRun) {
-        return R.ok(providerAccessService.deleteProviderAccess(tenantId, provider, dryRun));
+        return R.ok(providerAccessService.deleteProviderAccess(
+            tenantContext.resolveTenantId(tenantId), provider, dryRun));
     }
 
     /**
      * Q8：单钥匙余额刷新（实查厂商端点，快照落钥匙行；UNSUPPORTED/FAILED 状态语义见服务层）。
      */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:query")
     @PostMapping("/access/{id:\\d+}/balance")
     public R<AiProviderAccessVo> refreshKeyBalance(@PathVariable Long id) {
-        return R.ok(providerAccessService.refreshBalance(LoginHelper.getTenantId(), id));
+        return R.ok(providerAccessService.refreshBalance(tenantContext.resolveTenantId(), id));
     }
 
     /** Q8：整厂钥匙余额批量刷新（手动「全部刷新」，UNSUPPORTED 跳过零外呼）。 */
+    @OwnerOnly
     @SaCheckPermission("smartdock:ai:query")
     @PostMapping("/access/balance-all")
     public R<List<AiProviderAccessVo>> refreshAllKeyBalances(@RequestParam String tenantId,
                                                                 @RequestParam String provider) {
-        return R.ok(providerAccessService.refreshAllBalances(tenantId, provider));
+        return R.ok(providerAccessService.refreshAllBalances(
+            tenantContext.resolveTenantId(tenantId), provider));
+    }
+
+    /**
+     * 厂商倍率查询（2026-12-17 模型倍率板 Q2-1）：未配置回 1.00，供厂商详情头部展示。
+     */
+    @SaCheckPermission(value = {"smartdock:ai:list", "smartdock:ai:query", "smartdock:ai-config:query"}, mode = SaMode.OR)
+    @GetMapping("/provider-rate")
+    public R<AiProviderRateVo> getProviderRate(@RequestParam String tenantId, @RequestParam String provider) {
+        return R.ok(modelRateService.getProviderRate(tenantContext.resolveTenantId(tenantId), provider));
+    }
+
+    /**
+     * 厂商倍率保存（2026-12-17 模型倍率板 Q2-1）：每租户每厂商一个值，多把钥匙共用；
+     * 保存写审计；本批只展示，不改钱包/积分实际扣费。
+     */
+    @OwnerOnly
+    @SaCheckPermission("smartdock:ai:edit")
+    @Log(title = "SmartDock AI配置-厂商倍率", businessType = BusinessType.UPDATE)
+    @RepeatSubmit
+    @PostMapping("/provider-rate")
+    public R<AiProviderRateVo> saveProviderRate(@Validated @RequestBody AiProviderRateBo bo) {
+        String resolved = tenantContext.resolveTenantId(bo.getTenantId());
+        return R.ok(modelRateService.saveProviderRate(resolved, bo.getProvider(), bo.getProviderMultiplier()));
     }
 
     /**

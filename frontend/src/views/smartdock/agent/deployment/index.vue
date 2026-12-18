@@ -1,5 +1,5 @@
 <template>
-  <div class="dep-ws">
+  <div class="dep-ws" :class="{ 'is-embedded': props.embedded }">
     <main class="dep-main">
       <div v-if="!vo && loading" class="dep-empty">正在读取部署形态…</div>
       <div v-else-if="!vo && error" class="dep-empty">
@@ -99,7 +99,7 @@
 
 <script setup lang="ts">
 /**
- * 部署形态页（工单 F2 §3.2）：渲染在工作台主区槽内（/agent/deployment 子路由）。
+ * 部署形态页（工单 F2 §3.2）：嵌入设置壳部署分节（embedded）；旧 /agent/deployment 子路由重定向到 /agent/settings?s=deployment。
  * 三张卡 = Solo / Shared / Org；当前黑边，升级按钮常在，降级只在一级内且检查全绿时可用。
  * 形态只改显示，不换代码、不换表、不迁数据。
  */
@@ -109,6 +109,9 @@ import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useDeploymentStore } from '@/store/modules/deployment';
 import { changeDeploymentMode, type DeploymentVo, type DeployMode } from '@/api/smartdock/deployment';
 import { MODE_CARDS, MODE_ORDER } from './modeCards';
+
+/** embedded=true 时嵌入设置壳（Q4-1），去掉整页高度/最大宽度，保留原有三张卡与权限分支 */
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 
 const store = useDeploymentStore();
 const busy = ref(false);
@@ -264,6 +267,15 @@ onMounted(() => {
   padding: 20px 32px 48px;
   box-sizing: border-box;
   overflow-y: auto;
+}
+.dep-ws.is-embedded {
+  height: auto;
+  flex: 1;
+  background: transparent;
+}
+.dep-ws.is-embedded .dep-main {
+  max-width: none;
+  padding: 16px 20px 24px;
 }
 .dep-empty {
   display: flex;

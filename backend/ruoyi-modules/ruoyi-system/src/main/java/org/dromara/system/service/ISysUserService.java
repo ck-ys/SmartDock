@@ -250,10 +250,25 @@ public interface ISysUserService {
     int deleteUserByIds(Long[] userIds);
 
     /**
+     * 批量删除用户信息（Q20-1：可指定自动化/待审批接收人；null=默认暂停）
+     *
+     * @param userIds          需要删除的用户ID
+     * @param transferToUserId 接手人用户 ID，可为空
+     * @return 结果
+     */
+    int deleteUserByIds(Long[] userIds, Long transferToUserId);
+
+    /**
      * 通过部门id查询当前部门所有用户
      *
      * @param deptId 部门id
      * @return 结果
      */
     List<SysUserVo> selectUserListByDept(Long deptId);
+
+    /** Q20-1 租户注销：租户全部用户 ID */
+    List<Long> selectTenantUserIds(String tenantId);
+
+    /** Q20-1 到期提醒：租户在岗管理员 ID */
+    List<Long> selectTenantAdminUserIds(String tenantId);
 }

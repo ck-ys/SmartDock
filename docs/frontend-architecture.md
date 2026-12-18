@@ -169,7 +169,7 @@ sequenceDiagram
 | 页面族 | 作用 |
 |---|---|
 | `agent` | 智能体工作台（`index.vue`）、工作台设置（`settings.vue`）、自动化（`automation/`）、业务模块（`modules/`）、部署形态（`deployment/`）、扩展市场（`market/`）、待审收件箱（`reviewInbox/`）、MCP（`mcp/`）、深链辅助（`bridge.ts`/`prefill.ts`） |
-| `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页、`caps` 能力中心（技能/工具/MCP/记忆/审计/自动化六节） |
+| `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页、`caps` 能力中心页（菜单 12063，路由 `/ai/assistant-caps`，六节；工作台设置壳内技能/工具/MCP/审计/记忆在 `/agent/settings?s=…`，自动化在 `/agent/automation`，旧 `/agent/caps` 重定向到设置壳） |
 | `profile` | 用户画像：首页、详情、分析、RFM、分群、工作室、合规、运维、审核 |
 | `mission` / `todo` / `audit` / `notice` / `dashboard` | 采集 demo：任务、待办、审核、通知、统计 |
 | `risk` | 风控：仪表盘、事件、规则、白名单、处置、内容配置、敏感词、验证码弹窗 |
@@ -221,7 +221,7 @@ sequenceDiagram
 | 路由 | 说明 |
 |---|---|
 | `/agent` | 智能体工作台，`views/smartdock/agent/index.vue`，`hidden: true`，**不套业务 Layout**（独立全屏） |
-| `/agent/modules` / `/agent/deployment` / `/agent/market` / `/agent/review-inbox` | 工作台主区子路由（`hidden: true`），分别从「业务 / 扩展」左栏进入 |
+| `/agent/modules` / `/agent/market` / `/agent/review-inbox` | 工作台主区子路由（`hidden: true`）；扩展市场从左栏进入，部署形态在设置壳内分节，业务模块入口在企业后台，待审收件箱只保留深链；旧 `/agent/deployment` 重定向到 `/agent/settings?s=deployment`，旧 `/agent/caps` 按 `s=skills\|tools\|mcp\|audit\|memory` 重定向到 `/agent/settings?s=<分节>`（缺省/未知回落 `skills`），`s=automation` 重定向到 `/agent/automation`（`router/settingsRedirects.ts`） |
 | `/agent/settings` | 工作台设置，顶层全屏路由 |
 | `/bootstrap` | 首启建 owner，未登录可达；空库还没有账号时由登录页引导过来 |
 | 根路径 | 不写 `redirect`，由守卫按 `landingPath` 落 `/agent` 或企业后台 `/index` |
@@ -428,15 +428,15 @@ sequenceDiagram
 |---|---|---|
 | 认证 | `Admin-Token` | 登录 token |
 | 租户 | `dynamic-tenant:<userId>` | 动态租户镜像 |
-| 助手 | `assistant:thread:<userId>` | 当前会话 threadId |
-| 助手 | `assistant:thinkLevel:<userId>` | 思考档位 |
-| 助手 | `assistant:modelPin:<userId>:<threadId>` | 会话级模型 pin |
-| 助手 | `assistant:webOn:<userId>:<threadId>` | 会话级联网开关；`0`=停用 |
-| 助手 | `assistant:skill:<userId>:<threadId>` | 会话级技能 |
-| 助手 | `assistant:autoLevel:<userId>` | 自主权档位 |
-| 助手 | `smartdock-agent-prefs:v1:<userId>` | 七项偏好 |
-| 助手 | `smartdock-agent-drafts:v1:<userId>:<scope>` | 草稿 |
-| 助手 | `assistant:pins:<userId>` | 会话置顶 |
+| 助手 | `assistant:thread:<tenantId>:<userId>:<scope>` | 当前会话 threadId |
+| 助手 | `assistant:thinkLevel:<tenantId>:<userId>:<scope>` | 思考档位 |
+| 助手 | `assistant:modelPin:<tenantId>:<userId>:<scope>:<threadId>` | 会话级模型 pin |
+| 助手 | `assistant:webOn:<tenantId>:<userId>:<scope>:<threadId>` | 会话级联网开关；`0`=停用 |
+| 助手 | `assistant:skill:<tenantId>:<userId>:<scope>:<threadId>` | 会话级技能 |
+| 助手 | `assistant:autoLevel:<tenantId>:<userId>:<scope>` | 自主权档位 |
+| 助手 | `smartdock-agent-prefs:v1:<tenantId>:<userId>:<scope>` | 七项偏好 |
+| 助手 | `smartdock-agent-drafts:v1:<tenantId>:<userId>:<scope>:<draftScope>` | 草稿（草稿态 `draftScope=draft`，发送后为 threadId） |
+| 助手 | `assistant:pins:<tenantId>:<userId>:<scope>` | 会话置顶 |
 | 外观 | `app-theme-mode` | 主题三选一：`system` / `light` / `dark`（默认浅色）；旧键 `useDarkKey` 只做迁移兼容 |
 | 外观 | `app-palette` | 色板偏好（固定 `zcode`；仅 `/agent*` 挂 `data-palette='zcode'`） |
 | 安全 | `smartdock:pwd-prompt-dismissed` | 默认密码提示条本次登录关闭（sessionStorage） |
@@ -504,7 +504,7 @@ flowchart LR
 | `/agent` | 独立全屏路由（不套业务 Layout） | 左会话列表 + 中消息流 + 右状态栏 | 完整工作台：模型、技能、联网、自主权、计划、TODO |
 | 会话管理页 | `views/smartdock/assistant/session/index.vue` | 业务 Layout 内 | 运营/审计视角看会话与消息 |
 
-> 路径说明：`/ai/assistant-admin` 是管理端的常量跳转目标（`router/index.ts:24`，工作台设置/记忆页用它跳助手管理端），不是会话页 URL；该常量对应哪个页面由 `sys_menu` 菜单数据决定，会话管理页也挂在动态菜单下，前端不写死。
+> 路径说明：`/ai/assistant-admin` 是管理端的常量跳转目标（`router/index.ts:25`，工作台与记忆页用它跳助手管理端），不是会话页 URL；该常量对应哪个页面由 `sys_menu` 菜单数据决定，会话管理页也挂在动态菜单下，前端不写死。
 
 `getAssistant(userId)`（`useAssistant.ts:2761`）按用户 ID 缓存实例：同一用户切三个宿主，消息、草稿、HITL 状态是同一份；换账号得到新实例，不会串台。
 
@@ -680,7 +680,7 @@ sequenceDiagram
 | **首轮重试** | `startTurn` 内指数退避，最多 5 次 | 只在"零帧就断"时重发；已经收到帧再断**不重发**（重发会撞后端 409 双 RUNNING） |
 | **停滞看门狗** | 600s 没新帧判定卡死 | 触发后收口为错误态，允许用户重试/续看 |
 | **续看 attach** | `POST /assistant/conversation/attach?threadId=…` | 后端 `AssistantRunStreamHub` 4096 帧回放环；先回放再续推；溢出补 `dcs-resume-truncated` |
-| **刷新恢复** | `localStorage` 的 `assistant:thread:<userId>` + attach | 刷新后先按 threadId 续看，失败再回退普通会话加载 |
+| **刷新恢复** | `localStorage` 的 `assistant:thread:<tenantId>:<userId>:<scope>` + attach | 刷新后先按 threadId 续看，失败再回退普通会话加载 |
 | **停止** | `POST /assistant/conversation/stop` | 停止后本轮状态收口；已产生的内容保留 |
 | **409 双跑** | 前端展示"该会话正在生成" | 不自动换 runId 重发；换 runId 重试是后端约束（会撞运行锁） |
 
@@ -688,12 +688,12 @@ sequenceDiagram
 
 | 控件 | 存储 | 上游字段 | 备注 |
 |---|---|---|---|
-| 思考档位（快速/平衡/深入） | `assistant:thinkLevel:<userId>` | `thinkTier` | 三件套必须齐：brain 图标 + 文字 + chevron |
-| 模型选择 | `assistant:modelPin:<userId>:<threadId>` | `modelConfigId` | 仅 `choiceOn && pin` 才带 |
-| 技能 | `assistant:skill:<userId>:<threadId>` | `skillId` | 会话级 |
-| 联网 | `assistant:webOn:<userId>:<threadId>` | `webSearchEnabled` | `'0'` 表示显式停用 |
-| 自主权 | `assistant:autoLevel:<userId>` | `autoLevel` | 影响工具审批档 |
-| 反问自动继续 | `smartdock-agent-prefs:v1:<userId>` | `askAutoContinue` | 默认开 |
+| 思考档位（快速/平衡/深入） | `assistant:thinkLevel:<tenantId>:<userId>:<scope>` | `thinkTier` | 三件套必须齐：brain 图标 + 文字 + chevron |
+| 模型选择 | `assistant:modelPin:<tenantId>:<userId>:<scope>:<threadId>` | `modelConfigId` | 仅 `choiceOn && pin` 才带 |
+| 技能 | `assistant:skill:<tenantId>:<userId>:<scope>:<threadId>` | `skillId` | 会话级 |
+| 联网 | `assistant:webOn:<tenantId>:<userId>:<scope>:<threadId>` | `webSearchEnabled` | `'0'` 表示显式停用 |
+| 自主权 | `assistant:autoLevel:<tenantId>:<userId>:<scope>` | `autoLevel` | 影响工具审批档 |
+| 反问自动继续 | `smartdock-agent-prefs:v1:<tenantId>:<userId>:<scope>` | `askAutoContinue` | 默认开 |
 | 计划决策 | `planDock.ts` | `planDecision` / `planId` | 只在有计划卡时带 |
 | 附件 | — | 先上传 OSS，再登记附件 | 上传走 `fetch` + `FormData`，不用 Axios 实例 |
 

@@ -117,4 +117,13 @@ public class OperLogEvent implements Serializable {
      * 消耗时间
      */
     private Long costTime;
+
+    /** Q20/03C P0 #17 真实操作人 */
+    private String realOperName;
+
+    /** Q20/03C P0 #17 登录租户 */
+    private String loginTenantId;
+
+    /** Q20/03C P0 #17 目标租户 */
+    private String targetTenantId;
 }

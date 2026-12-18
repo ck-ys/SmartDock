@@ -106,26 +106,26 @@ class AssistantSkillGateMiddlewareUnitTest {
     @Test
     @Tag("dev")
     void realClasspathSkillsVisiblePerRole() {
-        // 真仓（classpath /skills 经 AssistantSkillSource 合并视图）跑一遍：成员只见
-        // data-reading，发布人以上全见——与装载替换前完全一致；仓为空=classpath 构建故障，直接红
-        // 批 10（2026-11-22）：断言数与 SkillAssets.SKILLS 同步，不再硬编码 4——写死数字时
-        // 加技能必红（批 9 起 resources/skills 已有 10 个而表里只有 4 条，本断言就是那处漂移）。
+        // 真仓（classpath /skills 经 AssistantSkillSource 合并视图）跑一遍：Q14 起含 4 个文档技能，
+        // 全部 14 条默认 minRole=member，成员与发布人看到同一份全量清单；仓为空=classpath 构建故障，直接红。
         List<AgentSkill> all = mergeViews();
-        assertThat(all).as("classpath 技能仓装载数必须与 SkillAssets.SKILLS 一致")
-            .hasSameSizeAs(SkillAssets.SKILLS);
+        java.util.Set<String> expectedIds = new java.util.LinkedHashSet<>(
+            SkillAssets.SKILLS.stream().map(SkillAssets.Skill::id).toList());
+        DocumentSkillCatalog.DOC_SKILLS.stream().map(DocumentSkillCatalog.DocSkill::id).forEach(expectedIds::add);
+        assertThat(all).as("classpath 技能仓装载数 = 内嵌表 10 条 + Q14 文档技能 4 条")
+            .hasSize(expectedIds.size());
+        assertThat(all.stream().map(AgentSkill::getName).toList())
+            .containsExactlyInAnyOrderElementsOf(expectedIds);
         List<String> member = AssistantSkillGateMiddleware.filterVisibleImpl(all,
             ToolIdentity.LEVEL_MEMBER, null).stream().map(AgentSkill::getName).toList();
         List<String> publisher = AssistantSkillGateMiddleware.filterVisibleImpl(all,
             ToolIdentity.LEVEL_PUBLISHER, null).stream().map(AgentSkill::getName).toList();
-        // 按表里的 minRole 现算期望值：member 档=minRole 0；publisher 及以上=minRole ≤1
         List<String> expectMember = SkillAssets.SKILLS.stream()
             .filter(s -> s.minRole() <= ToolIdentity.LEVEL_MEMBER).map(SkillAssets.Skill::id).toList();
-        List<String> expectPublisher = SkillAssets.SKILLS.stream()
-            .filter(s -> s.minRole() <= ToolIdentity.LEVEL_PUBLISHER).map(SkillAssets.Skill::id).toList();
-        assertThat(member).containsExactlyInAnyOrderElementsOf(expectMember);
-        assertThat(publisher).containsExactlyInAnyOrderElementsOf(expectPublisher);
-        // 反向护栏：两档清单必须真的有差别，否则上面的断言在「全技能都是 member」时也绿
-        assertThat(expectPublisher.size()).isGreaterThan(expectMember.size());
+        assertThat(member).containsExactlyInAnyOrderElementsOf(expectedIds);
+        assertThat(publisher).containsExactlyInAnyOrderElementsOf(expectedIds);
+        assertThat(expectMember).containsExactlyInAnyOrderElementsOf(
+            SkillAssets.SKILLS.stream().map(SkillAssets.Skill::id).toList());
     }
 
     @Test

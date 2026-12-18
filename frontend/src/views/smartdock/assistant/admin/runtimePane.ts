@@ -48,9 +48,9 @@ export function paneHeadNote(mode: RuntimePaneMode, missingCount?: number): stri
     if (missingCount !== undefined && missingCount >= 1) {
       return `跑脚本没问题；但有 ${missingCount} 样东西缺，遇到要用它们的任务会失败。`;
     }
-    return '助手跑脚本时，每一趟起一个用完就删的小房间：非 root、只挂本会话的文件、限时限内存（断网与只读根由部署的沙箱服务决定，见下面加固清单）。';
+    return '助手跑脚本时，每一趟起一个用完就删的小房间（默认 OpenSandbox 路线）：非 root、权限清零、内存与进程数有上限；当前不具备断网与只读根。各路线差异见 docs/sandbox.md。';
   }
-  return '跑脚本关在一个隔离的小房间里：不联网、非 root、只挂本会话的文件、限时限内存。默认关，只有超级管理员能开';
+  return '跑脚本关在本地 Docker 小房间：断网、根目录只读、非 root、只挂本会话的文件、限时、限内存与进程数。默认关，只有超级管理员能开（各路线差异见 docs/sandbox.md）。';
 }
 
 /** 开关卡说明：沙箱路线照施工计划 3.3 改写；本地路线沿用今天页面上的原句 */

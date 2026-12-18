@@ -8,8 +8,10 @@ import com.smartdock.assistant.domain.bo.AutomationBo;
 import com.smartdock.assistant.domain.vo.AutomationApproverVo;
 import com.smartdock.assistant.domain.vo.AutomationBudgetPreviewVo;
 import com.smartdock.assistant.domain.vo.AutomationRunVo;
+import com.smartdock.assistant.domain.vo.AutomationTemplateVo;
 import com.smartdock.assistant.domain.vo.AutomationVo;
 import com.smartdock.assistant.service.AssistantAutomationService;
+import com.smartdock.shared.tenant.support.TenantContext;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.domain.model.LoginUser;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
@@ -42,12 +44,23 @@ import java.util.Map;
 public class AssistantAutomationController extends BaseController {
 
     private final AssistantAutomationService automationService;
+    private final TenantContext tenantContext;
 
     @SaCheckPermission("smartdock:assistant:automation")
     @GetMapping
     public R<List<AutomationVo>> list(@RequestParam(required = false) String filter) {
-        return R.ok(automationService.list(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+        return R.ok(automationService.list(tenantContext.resolveTenantId(), LoginHelper.getUserId(),
             filter, canManageBuiltin()));
+    }
+
+    /**
+     * 定时任务模板列表（平台转向 Q6-1，2026-12-15）：模块未开的模板不隐藏，
+     * available=false + disabledReason 让前端标灰并说明依赖（写周报/查逾期/每日摘要/文档同步都依赖任务模块）。
+     */
+    @SaCheckPermission("smartdock:assistant:automation")
+    @GetMapping("/templates")
+    public R<List<AutomationTemplateVo>> templates() {
+        return R.ok(automationService.listTemplates(tenantContext.resolveTenantId()));
     }
 
     /** 未来 5 次预览（新建/编辑页日程卡；不落库） */
@@ -63,13 +76,13 @@ public class AssistantAutomationController extends BaseController {
     @SaCheckPermission("smartdock:assistant:automation")
     @GetMapping("/runs/recent")
     public R<List<AutomationRunVo>> recentRuns(@RequestParam(defaultValue = "5") int limit) {
-        return R.ok(automationService.recentRuns(LoginHelper.getTenantId(), LoginHelper.getUserId(), limit));
+        return R.ok(automationService.recentRuns(tenantContext.resolveTenantId(), LoginHelper.getUserId(), limit));
     }
 
     @SaCheckPermission("smartdock:assistant:automation")
     @GetMapping("/{id}")
     public R<AutomationVo> detail(@PathVariable Long id) {
-        return R.ok(automationService.detail(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+        return R.ok(automationService.detail(tenantContext.resolveTenantId(), LoginHelper.getUserId(),
             id, canManageBuiltin()));
     }
 
@@ -77,28 +90,28 @@ public class AssistantAutomationController extends BaseController {
     @SaCheckPermission("smartdock:assistant:automation")
     @GetMapping("/{id}/budget-preview")
     public R<AutomationBudgetPreviewVo> budgetPreview(@PathVariable Long id) {
-        return R.ok(automationService.previewBudget(LoginHelper.getTenantId(), LoginHelper.getUserId(), id));
+        return R.ok(automationService.previewBudget(tenantContext.resolveTenantId(), LoginHelper.getUserId(), id));
     }
 
     @SaCheckPermission("smartdock:assistant:automation")
     @GetMapping("/{id}/runs")
     public R<List<AutomationRunVo>> runs(@PathVariable Long id,
                                          @RequestParam(defaultValue = "10") int limit) {
-        return R.ok(automationService.runs(LoginHelper.getTenantId(), LoginHelper.getUserId(), id, limit));
+        return R.ok(automationService.runs(tenantContext.resolveTenantId(), LoginHelper.getUserId(), id, limit));
     }
 
     @SaCheckPermission("smartdock:assistant:automation")
     @Log(title = "AI助手-自动化", businessType = BusinessType.INSERT)
     @PostMapping
     public R<AutomationVo> create(@RequestBody AutomationBo bo) {
-        return R.ok(automationService.create(LoginHelper.getTenantId(), LoginHelper.getUserId(), bo));
+        return R.ok(automationService.create(tenantContext.resolveTenantId(), LoginHelper.getUserId(), bo));
     }
 
     @SaCheckPermission("smartdock:assistant:automation")
     @Log(title = "AI助手-自动化", businessType = BusinessType.UPDATE)
     @PostMapping("/{id}")
     public R<AutomationVo> update(@PathVariable Long id, @RequestBody AutomationBo bo) {
-        return R.ok(automationService.update(LoginHelper.getTenantId(), LoginHelper.getUserId(), id, bo));
+        return R.ok(automationService.update(tenantContext.resolveTenantId(), LoginHelper.getUserId(), id, bo));
     }
 
     @SaCheckPermission("smartdock:assistant:automation")
@@ -106,14 +119,14 @@ public class AssistantAutomationController extends BaseController {
     @PostMapping("/{id}/toggle")
     public R<AutomationVo> toggle(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         boolean enabled = Boolean.parseBoolean(String.valueOf(body.get("enabled")));
-        return R.ok(automationService.toggle(LoginHelper.getTenantId(), LoginHelper.getUserId(), id, enabled));
+        return R.ok(automationService.toggle(tenantContext.resolveTenantId(), LoginHelper.getUserId(), id, enabled));
     }
 
     @SaCheckPermission("smartdock:assistant:automation")
     @Log(title = "AI助手-自动化", businessType = BusinessType.DELETE)
     @PostMapping("/{id}/delete")
     public R<Void> delete(@PathVariable Long id) {
-        automationService.delete(LoginHelper.getTenantId(), LoginHelper.getUserId(), id);
+        automationService.delete(tenantContext.resolveTenantId(), LoginHelper.getUserId(), id);
         return R.ok();
     }
 
@@ -122,7 +135,7 @@ public class AssistantAutomationController extends BaseController {
     @Log(title = "AI助手-自动化", businessType = BusinessType.OTHER)
     @PostMapping("/{id}/run")
     public R<Map<String, Object>> run(@PathVariable Long id) {
-        Long runId = automationService.runNow(LoginHelper.getTenantId(), LoginHelper.getUserId(), id);
+        Long runId = automationService.runNow(tenantContext.resolveTenantId(), LoginHelper.getUserId(), id);
         return R.ok(Map.of("runId", runId));
     }
 
@@ -137,7 +150,7 @@ public class AssistantAutomationController extends BaseController {
     @SaCheckPermission("smartdock:assistant:automation")
     @GetMapping("/runs/approvals")
     public R<List<AutomationRunVo>> pendingApprovals() {
-        return R.ok(automationService.pendingApprovals(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+        return R.ok(automationService.pendingApprovals(tenantContext.resolveTenantId(), LoginHelper.getUserId(),
             canManageBuiltin()));
     }
 
@@ -148,7 +161,7 @@ public class AssistantAutomationController extends BaseController {
     public R<AutomationRunVo> approve(@PathVariable Long runId,
                                       @RequestBody(required = false) Map<String, Object> body) {
         String note = noteOf(body);
-        return R.ok(automationService.approve(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+        return R.ok(automationService.approve(tenantContext.resolveTenantId(), LoginHelper.getUserId(),
             runId, note, canManageBuiltin()));
     }
 
@@ -159,7 +172,7 @@ public class AssistantAutomationController extends BaseController {
     public R<AutomationRunVo> reject(@PathVariable Long runId,
                                      @RequestBody(required = false) Map<String, Object> body) {
         String note = noteOf(body);
-        return R.ok(automationService.reject(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+        return R.ok(automationService.reject(tenantContext.resolveTenantId(), LoginHelper.getUserId(),
             runId, note, canManageBuiltin()));
     }
 
@@ -180,7 +193,7 @@ public class AssistantAutomationController extends BaseController {
     public void exportRuns(@PathVariable Long id,
                            @RequestParam(required = false) String status,
                            HttpServletResponse response) throws IOException {
-        byte[] csv = automationService.exportRunsCsv(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+        byte[] csv = automationService.exportRunsCsv(tenantContext.resolveTenantId(), LoginHelper.getUserId(),
             id, status);
         response.setContentType("text/csv;charset=UTF-8");
         response.setHeader("Content-Disposition",
@@ -195,7 +208,7 @@ public class AssistantAutomationController extends BaseController {
     @PostMapping("/builtin/toggle")
     public R<AutomationVo> toggleBuiltin(@RequestBody Map<String, Object> body) {
         boolean enabled = Boolean.parseBoolean(String.valueOf(body.get("enabled")));
-        return R.ok(automationService.toggleBuiltin(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+        return R.ok(automationService.toggleBuiltin(tenantContext.resolveTenantId(), LoginHelper.getUserId(),
             enabled, true));
     }
 

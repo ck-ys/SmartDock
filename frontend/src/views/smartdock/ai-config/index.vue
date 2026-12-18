@@ -1,7 +1,7 @@
 <template>
   <div class="dcs-ops-page">
     <OperationsPageHeader
-      title="AI 模型配置"
+      title="AI 模型与钥匙"
       eyebrow="AI 配置与用量"
       subtitle="统一管理各租户的大模型供应商、密钥、价格参数与连接健康状态，确保业务调用可用且成本可控。"
       :metrics="headerMetrics"
@@ -132,11 +132,10 @@
                     <span class="ui-pill" :class="activeGroup.accessConfigured ? 'ui-pill--pos' : 'ui-pill--muted'">
                       {{ activeGroup.accessConfigured ? '已接入 ✓' : '未接入' }}
                     </span>
-                    <!-- 8+=B(2026-10-15)：钥匙健康徽标——绿=全部启用、橙=部分停用/部分查失败、红=全停用或启用中全失败 -->
-                    <el-tooltip v-if="activeKeyBadge && activeKeyBadge.level !== 'none'" :content="activeKeyBadge.tip" placement="top">
-                      <span class="ui-pill" :class="keyPillClass(activeKeyBadge.level)">{{ activeKeyBadge.text }}</span>
+                    <!-- 2026-12-15 业务走向板 Q2 附 K-1：头部钥匙汇总改成当前租户该厂文字徽标 -->
+                    <el-tooltip v-if="activeKeyBadge && activeGroupKeySummary" :content="activeKeyBadge.tip" placement="top">
+                      <span class="ui-pill" :class="keyPillClass(activeKeyBadge.level)">{{ activeGroupKeySummary }}</span>
                     </el-tooltip>
-                    <span v-else-if="activeKeyBadge" class="ui-pill ui-pill--muted">未配钥匙</span>
                     <!-- 业务批(1015) Q1 拆星：头部「默认★在此」黄标退场（批1015c Q1 起默认管理在「AI 助手管理」页） -->
                   </div>
                   <div class="vc-head-url">
@@ -145,33 +144,55 @@
                       · 钥匙对全部 {{ activeGroup.models.length }} 个模型生效</template
                     >
                   </div>
-                  <!-- 增补批(2026-10-10)：余额从每个模型卡行上移到厂商头部一处——同厂各模型共用一把
-                       钥匙、同一账户，逐卡重复只添噪音（对齐 ZCode 厂商详情头余额位） -->
+                  <!-- 增补批(2026-10-10)：余额从每个模型卡行上移到厂商头部一处——厂商级一处查询，
+                       逐卡重复只添噪音（对齐 ZCode 厂商详情头余额位）；多把钥匙按轮询切换，不再宣称单账户 -->
                   <div v-if="activeGroup.balanceRow" class="vc-head-balance">
                     <span class="vc-bal-label">余额</span>
-                    <el-tooltip
-                      :content="balanceTooltip(activeGroup.balanceRow.configId) + '（厂商级一处查询，同厂模型共用同一账户）'"
-                      placement="top"
-                    >
+                    <el-tooltip :content="balanceTooltip(activeGroup.balanceRow.configId) + '（厂商级一处查询）'" placement="top">
                       <span class="vc-balance" :class="'bal-' + balanceTagType(activeGroup.balanceRow.configId)">
                         <el-icon v-if="!balanceResults[activeGroup.balanceRow.configId]" class="is-loading"><Loading /></el-icon>
                         {{ balanceText(activeGroup.balanceRow.configId) }}
                       </span>
                     </el-tooltip>
-                    <span class="vc-bal-sub">全厂一个账户，模型卡不再逐个显示</span>
+                  </div>
+                  <!-- 2026-12-17 模型倍率板 Q2-1：厂商倍率（每租户每厂商一个值，多把钥匙共用；只展示不改扣费） -->
+                  <div v-if="activeGroupKeysTenantId" class="vc-head-rate">
+                    <span class="vc-bal-label">厂商倍率</span>
+                    <el-input-number
+                      v-model="providerRateValue"
+                      :min="0.01"
+                      :max="100"
+                      :step="0.05"
+                      :precision="2"
+                      size="small"
+                      controls-position="right"
+                      :disabled="!canEditProviderRate || providerRateLoading"
+                      style="width: 112px"
+                      aria-label="厂商倍率"
+                    />
+                    <el-button
+                      v-if="canEditProviderRate"
+                      size="small"
+                      type="primary"
+                      :loading="providerRateSaving"
+                      :disabled="providerRateLoading"
+                      @click="onSaveProviderRate"
+                      >保存</el-button
+                    >
+                    <span
+                      class="vc-rate-tip"
+                      :title="
+                        activeGroupTenants.length > 1
+                          ? `该厂商组含多个租户：${activeGroupTenants.join('、')}；当前保存到 ${activeGroupKeysTenantId}`
+                          : ''
+                      "
+                      >最终倍率 = 厂商倍率 × 模型倍率 · 租户 {{ activeGroupKeysTenantId }} · 多把钥匙共用 · 只展示，不改扣费</span
+                    >
                   </div>
                 </div>
                 <div class="vc-head-actions">
-                  <el-button
-                    v-if="activeGroup.models.length"
-                    v-hasPermi="['smartdock:ai:edit']"
-                    plain
-                    icon="Key"
-                    @click="openAccessDialog(activeGroup.models[0])"
-                    >管理钥匙</el-button
-                  >
                   <!-- 业务批4 Q17-A（2026-10-13 拍板）：体检拆分——主键=全部（原行为），箭头=仅当前厂商卡 -->
-                  <div v-if="activeGroup.models.length" v-hasPermi="['smartdock:ai:list']" class="hc-split">
+                  <div v-if="activeGroup.models.length && ownerGate" v-hasPermi="['smartdock:ai:list']" class="hc-split">
                     <el-button plain :loading="healthCheckLoading" icon="SetUp" class="hc-main" @click="handleHealthCheck()"
                       >一键体检（全部）</el-button
                     >
@@ -198,6 +219,14 @@
                   </el-dropdown>
                 </div>
               </div>
+
+              <!-- 2026-12-15 业务走向板 Q2 附 K-1：厂商详情内联共用钥匙列表卡（与工作台「模型设置」右栏同一组件） -->
+              <ProviderKeysCard
+                v-if="activeGroupKeysTenantId && activeGroup.provider"
+                :tenant-id="activeGroupKeysTenantId"
+                :provider="activeGroup.provider"
+                @changed="onProviderKeysChanged"
+              />
 
               <div class="vc-toolbar">
                 <el-radio-group v-model="vcTypeFilter">
@@ -282,6 +311,11 @@
                         ><b>{{ reasoningEffortLabel(row.reasoningEffort) }}</b>
                       </div>
                     </el-popover>
+                    <el-tooltip :content="rateTip(row)" placement="top">
+                      <span class="vc-rate" :class="{ 'is-missing': formatFinalMultiplier(row) === '—' }">{{
+                        formatFinalMultiplier(row)
+                      }}</span>
+                    </el-tooltip>
                   </div>
                   <div class="vc-model-actions">
                     <el-tooltip content="连通测试" placement="top">
@@ -401,7 +435,7 @@
           <el-button v-if="keysError" link type="primary" @click="reloadKeysView()">重试</el-button>
           <div class="keys-toolbar-actions">
             <el-button v-hasPermi="['smartdock:ai:edit']" type="primary" icon="Plus" @click="onAddKeyForm()">新增钥匙</el-button>
-            <el-button :loading="balanceRefreshingAll" @click="onRefreshAllBalances">全部查余额</el-button>
+            <el-button v-if="ownerGate" :loading="balanceRefreshingAll" @click="onRefreshAllBalances">全部查余额</el-button>
           </div>
         </div>
 
@@ -460,7 +494,7 @@
             <el-table-column label="操作" width="180" align="center">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click="onEditKey(row)">编辑</el-button>
-                <el-button link type="primary" size="small" :loading="balanceRefreshingId === row.id" @click="onRefreshKeyBalance(row)"
+                <el-button v-if="ownerGate" link type="primary" size="small" :loading="balanceRefreshingId === row.id" @click="onRefreshKeyBalance(row)"
                   >查余额</el-button
                 >
                 <el-button link type="danger" size="small" v-hasPermi="['smartdock:ai:remove']" @click="onDeleteKey(row)">删除</el-button>
@@ -749,7 +783,7 @@
         <el-divider content-position="left" class="section-title">连通探测</el-divider>
         <div class="probe-actions">
           <el-button icon="List" :loading="probeLoading.models" :disabled="isNonChatFormat" @click="handleProbeModels">获取模型</el-button>
-          <el-button icon="Wallet" :loading="probeLoading.balance" @click="handleProbeBalance">查询余额</el-button>
+          <el-button v-if="ownerGate" icon="Wallet" :loading="probeLoading.balance" @click="handleProbeBalance">查询余额</el-button>
           <el-button icon="Connection" :loading="probeLoading.speed" :disabled="isNonChatFormat" @click="handleProbeSpeed">测速</el-button>
           <span class="probe-tip">{{
             isNonChatFormat ? '当前接口格式仅支持保存后的连通测试（模型列表/测速按 OpenAI 兼容协议实现）' : '测速会发起一次极小模型调用'
@@ -1346,7 +1380,7 @@
 
 <script setup name="AiConfig" lang="ts">
 /**
- * AI 模型配置页。
+ * AI 模型与钥匙页。
  *
  * 职责:
  * - 管理 CHAT(AI 调用) 与 EMBEDDING(向量化) 两类模型配置: 厂商/Base URL/API Key/上下文窗口/计费
@@ -1362,6 +1396,7 @@
 import { InfoFilled, Loading, Plus } from '@element-plus/icons-vue';
 import { isBusinessErrorCode } from '@/utils/businessError';
 import ProviderLogo from './ProviderLogo.vue';
+import ProviderKeysCard from './ProviderKeysCard.vue';
 import ListState from '@/components/ListState/index.vue';
 import DocDomainPanel from './DocDomainPanel.vue';
 import {
@@ -1395,6 +1430,8 @@ import {
   delAiModelPrice,
   matchAiCapability,
   getAiProviderAccess,
+  getAiProviderRate,
+  saveAiProviderRate,
   addAiProviderAccessKey,
   updateAiProviderAccess,
   listAiProviderAccessKeys,
@@ -1436,11 +1473,17 @@ import { TenantVO } from '@/api/system/tenant/types';
 import { tenantLabel } from '@/utils/tenantLabel';
 import { useUserStore } from '@/store/modules/user';
 import { useModuleStore } from '@/store/modules/module';
+import { useDeploymentStore } from '@/store/modules/deployment';
+import { checkPermi } from '@/utils/permission';
+import { formatFinalMultiplier } from '@/utils/modelRate';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 
 const loading = ref(true);
 const moduleStore = useModuleStore();
+const deployStore = useDeploymentStore();
+// Q2：@OwnerOnly 写接口在 Solo/Shared 只认 owner（超管也不豁免）；Org 形态走角色权限。
+const ownerGate = computed(() => deployStore.mode === 'org' || deployStore.vo?.owner === true);
 const billingOn = computed(() => moduleStore.loaded && moduleStore.isEnabled('billing'));
 const loadError = ref(false);
 const buttonLoading = ref(false);
@@ -2905,6 +2948,10 @@ const handleDeletePrice = async (row: AiModelPriceVO) => {
 // 单卡 probe API（非静默、失败有弹窗），不经此函数。
 // k3 七审 P2: 查询范围=当前页 ∪ 卡片区启用行(独立拉取的启用行可能在其它页, 余额也须覆盖)
 const refreshBalances = async () => {
+  if (!ownerGate.value) {
+    balanceResults.value = {};
+    return;
+  }
   const scope = [...configList.value, ...cardConfigs.value.filter((c) => !configList.value.some((r) => r.configId === c.configId))];
   const queryableConfigs = scope.filter((item) => item.balanceQueryEnabled !== '0');
   const queryableIds = queryableConfigs.map((item) => item.configId);
@@ -2933,7 +2980,7 @@ const refreshBalances = async () => {
 };
 
 const startBalancePolling = () => {
-  if (balanceTimer) return;
+  if (balanceTimer || !ownerGate.value) return;
   // 业务批3-②(#13): 5s→30s——每 5s 真打厂商 API 既刷存在感又耗配额，30s 足够看清趋势
   balanceTimer = setInterval(() => refreshBalances(), 30000);
 };
@@ -2954,7 +3001,7 @@ const stopBalancePolling = () => {
 let pageActive = false;
 let stoppedByAuth = false;
 const startIfVisible = () => {
-  if (document.visibilityState !== 'hidden' && pageActive && !stoppedByAuth) {
+  if (ownerGate.value && document.visibilityState !== 'hidden' && pageActive && !stoppedByAuth) {
     startBalancePolling();
   }
 };
@@ -3055,6 +3102,131 @@ async function refreshKeyBadge(tenantId: string, provider: string) {
   const next = { ...keyBadgeStore.value };
   await fetchKeysInto(next, tenantId, provider);
   keyBadgeStore.value = next;
+}
+
+/* ===== 2026-12-15 业务走向板 Q2 附 K-1：厂商详情内联钥匙卡 =====
+ * 租户口径与 openAccessDialog / loadKeyBadges 一致：vendorGroups 同厂多租户归堆，
+ * 组内含当前登录租户优先取当前租户，否则取主模型（models[0]）的 tenantId；
+ * 都取不到时兜底当前登录租户；仍为空则不渲染组件，避免空租户或跨租户误写。 */
+const activeGroupTenants = computed(() => {
+  const g = activeGroup.value;
+  if (!g) {
+    return [];
+  }
+  return [...new Set(g.models.map((m) => String(m.tenantId ?? '')).filter(Boolean))];
+});
+const activeGroupKeysTenantId = computed(() => {
+  const g = activeGroup.value;
+  if (!g) {
+    return '';
+  }
+  const tenants = activeGroupTenants.value;
+  const mine = String(myTenantId.value || '');
+  if (!tenants.length) {
+    return mine;
+  }
+  return mine && tenants.includes(mine) ? mine : tenants[0];
+});
+/** 厂商头部钥匙汇总（当前租户该厂 keys）：N 把钥匙 · M 启用 · 主钥匙 xxx */
+const activeGroupKeySummary = computed(() => {
+  const g = activeGroup.value;
+  const tid = activeGroupKeysTenantId.value;
+  if (!g || !tid) {
+    return '';
+  }
+  const keys = keyBadgeStore.value[keyBadgeKey(tid, g.provider)] ?? [];
+  const enabled = keys.filter((k) => k.enabled !== '0').length;
+  const primary = keys.find((k) => k.primary);
+  const primaryLabel = primary ? primary.label || '未命名' : '未设置';
+  return `${keys.length} 把钥匙 · ${enabled} 启用 · 主钥匙 ${primaryLabel}`;
+});
+
+/* ===== 2026-12-17 模型倍率板 Q2-1：厂商倍率（厂商详情头部） =====
+ * 每租户每厂商一个值，多把钥匙共用；读取/保存都走 (activeGroupKeysTenantId, activeGroup.provider)。
+ * 保存后重拉列表，模型卡最终倍率随之更新；本批只展示，不改钱包/积分实际扣费。 */
+const providerRateValue = ref(1);
+const providerRateLoading = ref(false);
+const providerRateSaving = ref(false);
+let providerRateSeq = 0;
+const canEditProviderRate = computed(() => ownerGate.value && checkPermi(['smartdock:ai:edit']));
+async function loadProviderRate() {
+  const g = activeGroup.value;
+  const tid = activeGroupKeysTenantId.value;
+  const seq = ++providerRateSeq;
+  if (!g || !tid) {
+    providerRateValue.value = 1;
+    providerRateLoading.value = false;
+    return;
+  }
+  providerRateLoading.value = true;
+  try {
+    const res: any = await getAiProviderRate({ tenantId: tid, provider: g.provider });
+    if (seq !== providerRateSeq) {
+      return;
+    }
+    const value = Number(res?.data?.providerMultiplier ?? 1);
+    providerRateValue.value = Number.isFinite(value) ? value : 1;
+  } catch {
+    if (seq === providerRateSeq) {
+      providerRateValue.value = 1;
+    }
+  } finally {
+    if (seq === providerRateSeq) {
+      providerRateLoading.value = false;
+    }
+  }
+}
+async function onSaveProviderRate() {
+  const g = activeGroup.value;
+  const tid = activeGroupKeysTenantId.value;
+  if (!g || !tid || !canEditProviderRate.value) {
+    return;
+  }
+  const value = Number(providerRateValue.value);
+  if (!Number.isFinite(value) || value < 0.01 || value > 100) {
+    proxy?.$modal.msgError('厂商倍率须在 0.01 到 100 之间');
+    return;
+  }
+  providerRateSaving.value = true;
+  try {
+    await saveAiProviderRate({ tenantId: tid, provider: g.provider, providerMultiplier: value });
+    proxy?.$modal.msgSuccess('厂商倍率已保存（只影响展示倍率，不改实际扣费）');
+    await loadProviderRate();
+    await getList();
+  } catch (e) {
+    proxy?.$modal.msgError((e as { msg?: string })?.msg || '保存失败，请稍后再试');
+  } finally {
+    providerRateSaving.value = false;
+  }
+}
+function rateTip(row: AiConfigVO) {
+  if (row.free === true) {
+    return '免费档：最终倍率固定 0.00x（只展示，不改扣费）';
+  }
+  if (row.costKnown === false || row.finalMultiplier == null) {
+    return '缺 CNY 价目，算不出倍率（界面显示 —，不编 0）；去价格目录补价后自动恢复';
+  }
+  if (row.rateUnderflow === true) {
+    return '正成本但倍率低于 0.01（界面显示 <0.01x，与免费档 0.00x 区分；只展示，不改扣费）';
+  }
+  return `最终倍率 = 厂商倍率 ${Number(row.providerMultiplier ?? 1).toFixed(2)} × 模型倍率 ${Number(row.modelMultiplier ?? 0).toFixed(2)}（只展示，不改扣费）`;
+}
+watch(
+  [() => activeGroup.value?.provider, activeGroupKeysTenantId],
+  () => {
+    void loadProviderRate();
+  },
+  { immediate: true }
+);
+/** 内联钥匙卡增删改/启停后：刷新本租户本厂角标，并重拉模型列表保持卡片与角标一致 */
+async function onProviderKeysChanged() {
+  const g = activeGroup.value;
+  const tid = activeGroupKeysTenantId.value;
+  if (!g || !tid) {
+    return;
+  }
+  await refreshKeyBadge(tid, g.provider);
+  await getList();
 }
 
 /* ===== 2026-12-09 Q3-1：整厂删除（厂商卡头部「⋯」→ 删除厂商） =====
@@ -3233,8 +3405,18 @@ function keyBadgeOf(g: VendorGroup): KeyBadgeInfo {
     tip: `${total} 把钥匙（${g.models.length} 个模型共用）：${tenantBreak}——${tip}`
   };
 }
-/** 详情头角标（当前选中厂商） */
-const activeKeyBadge = computed<KeyBadgeInfo | null>(() => (activeGroup.value ? keyBadgeOf(activeGroup.value) : null));
+/** 详情头角标（当前选中厂商 + 内联钥匙卡同一租户口径；左栏聚合角标仍走 keyBadgeOf(g)） */
+const activeKeyBadge = computed<KeyBadgeInfo | null>(() => {
+  const g = activeGroup.value;
+  if (!g) {
+    return null;
+  }
+  const tid = activeGroupKeysTenantId.value;
+  if (!tid) {
+    return keyBadgeOf(g);
+  }
+  return keyBadgeOf({ ...g, models: g.models.filter((m) => String(m.tenantId) === tid) });
+});
 const vendorModels = computed(() => {
   const g = activeGroup.value;
   if (!g) {
@@ -3543,6 +3725,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange);
   void (async () => {
     try {
+      if (!deployStore.loaded) await deployStore.fetch();
       await loadProviders();
       await remoteTenantSearch('');
       await getList();
@@ -3916,9 +4099,6 @@ onUnmounted(() => {
 .vc-bal-label {
   color: var(--el-text-color-secondary);
 }
-.vc-bal-sub {
-  color: var(--el-text-color-placeholder);
-}
 .vc-balance {
   display: inline-flex;
   align-items: center;
@@ -4026,6 +4206,35 @@ onUnmounted(() => {
   color: var(--app-text);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.vc-rate {
+  min-width: 3.2em;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+}
+/* 缺价横线加浅底小标签，避免被读成价格与「参数」之间的分隔符 */
+.vc-rate.is-missing {
+  padding: 0 5px;
+  line-height: 18px;
+  color: var(--el-text-color-placeholder);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+}
+.vc-head-rate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.vc-rate-tip {
+  color: var(--el-text-color-placeholder);
+  font-size: 12px;
 }
 .vc-param {
   font-size: 12px;

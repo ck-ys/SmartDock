@@ -2,6 +2,8 @@ package org.dromara.web.service;
 
 import cn.hutool.crypto.digest.BCrypt;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.smartdock.shared.invite.domain.InviteRegistration;
+import com.smartdock.shared.invite.service.UserInviteService;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.constant.Constants;
 import org.dromara.common.core.constant.GlobalConstants;
@@ -23,6 +25,7 @@ import org.dromara.common.web.config.properties.CaptchaProperties;
 import org.dromara.system.domain.SysUser;
 import org.dromara.system.domain.bo.SysUserBo;
 import org.dromara.system.mapper.SysUserMapper;
+import org.dromara.system.service.ISysConfigService;
 import org.dromara.system.service.ISysUserService;
 import org.springframework.stereotype.Service;
 
@@ -38,27 +41,40 @@ public class SysRegisterService {
     private final ISysUserService userService;
     private final SysUserMapper userMapper;
     private final CaptchaProperties captchaProperties;
+    private final ISysConfigService configService;
+    private final UserInviteService inviteService;
 
     /**
-     * 注册
+     * 注册（Q5-1 硬口径：带 inviteCode 必须邀请有效，且不受 registerUser 开关限制、以邀请所属单位为准；
+     * 不带 inviteCode 维持原行为，必须单位开启 registerUser）
      */
     public void register(RegisterBody registerBody) {
-        String tenantId = registerBody.getTenantId();
         String username = registerBody.getUsername();
         String password = registerBody.getPassword();
         // 校验用户类型是否存在
         String userType = UserType.getUserType(registerBody.getUserType()).getUserType();
+        String inviteCode = registerBody.getInviteCode();
 
-        boolean captchaEnabled = captchaProperties.getEnable();
-        // 验证码开关
-        if (captchaEnabled) {
+        if (StringUtils.isNotBlank(inviteCode)) {
+            String tenantId = registerBody.getTenantId();
+            if (captchaProperties.getEnable()) {
+                validateCaptcha(tenantId, username, registerBody.getCode(), registerBody.getUuid());
+            }
+            SysUserBo sysUser = buildUserBo(registerBody, username, password, userType);
+            InviteRegistration registration = inviteService.registerWithInvite(sysUser, inviteCode.trim());
+            recordLogininfor(registration.tenantId(), username, Constants.REGISTER,
+                MessageUtils.message("user.register.success"));
+            return;
+        }
+
+        String tenantId = registerBody.getTenantId();
+        if (!configService.selectRegisterEnabled(tenantId)) {
+            throw new ServiceException("当前系统没有开启注册功能！");
+        }
+        if (captchaProperties.getEnable()) {
             validateCaptcha(tenantId, username, registerBody.getCode(), registerBody.getUuid());
         }
-        SysUserBo sysUser = new SysUserBo();
-        sysUser.setUserName(username);
-        sysUser.setNickName(username);
-        sysUser.setPassword(BCrypt.hashpw(password));
-        sysUser.setUserType(userType);
+        SysUserBo sysUser = buildUserBo(registerBody, username, password, userType);
 
         boolean exist = TenantHelper.dynamic(tenantId, () -> {
             return userMapper.exists(new LambdaQueryWrapper<SysUser>()
@@ -72,6 +88,20 @@ public class SysRegisterService {
             throw new UserException("user.register.error");
         }
         recordLogininfor(tenantId, username, Constants.REGISTER, MessageUtils.message("user.register.success"));
+    }
+
+    private SysUserBo buildUserBo(RegisterBody registerBody, String username, String password, String userType) {
+        SysUserBo sysUser = new SysUserBo();
+        sysUser.setUserName(username);
+        sysUser.setNickName(StringUtils.isBlank(registerBody.getNickName())
+            ? username : registerBody.getNickName().trim());
+        sysUser.setPassword(BCrypt.hashpw(password));
+        sysUser.setUserType(userType);
+        String phone = registerBody.getPhonenumber();
+        sysUser.setPhonenumber(StringUtils.isBlank(phone) ? null : phone.trim());
+        String email = registerBody.getEmail();
+        sysUser.setEmail(StringUtils.isBlank(email) ? null : email.trim().toLowerCase());
+        return sysUser;
     }
 
     /**

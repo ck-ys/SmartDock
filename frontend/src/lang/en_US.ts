@@ -94,8 +94,10 @@ export default {
     // Batch 3 invite registration (2026-09-26): register page accepts valid invite links only
     inviteOnly: 'Registration is invitation-only',
     inviteOnlyTip: 'Please ask your organization administrator for an invite link, then open it in a browser to register.',
+    inviteInvalidTip: 'The invite link is invalid or has expired. Please ask your administrator to invite you again.',
     joining: 'You are invited to join',
     inviteRole: 'Role after registration',
+    inviteExpire: 'Invite expires at',
     phonenumber: 'Phone Number (Login Account)',
     nickName: 'Full Name',
     email: 'Email (Optional)',

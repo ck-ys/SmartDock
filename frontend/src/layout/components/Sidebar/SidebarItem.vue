@@ -1,9 +1,8 @@
 <template>
   <div v-if="!item.hidden">
-    <!-- 分组标题（path='#'）：只做视觉分组，不可点、不展开；子项仍挂在上一级的路径下。
-         2026-12-11 批 1 补：数据迁移引入 '#' 后，若按普通菜单递归会把子项拼成 /system/#/user，
-         所有菜单点开即 404——分组节点自己不加 URL 段，basePath 原样传给子项。 -->
-    <template v-if="item.path === '#'">
+    <!-- 分组标题（Q9-1 meta.menuType='L' 或旧数据 path='#'）：只做视觉分组，不可点、不展开；
+         Q9-1 起文字分隔子页直接挂同一父级目录，由 order 排在标题之后，不再靠 path='#' 猜。 -->
+    <template v-if="item.meta?.menuType === 'L' || item.path === '#'">
       <!-- 折叠成 48px 轨时一级分组标题无处可放（一排文字会撑破图标轨），隐藏；
            二级弹层里的标题照常显示（弹层有 202px 宽） -->
       <div v-if="isNest || !sidebarCollapsed" class="menu-group-label" :class="{ 'menu-group-label-root': !isNest }" :title="item.meta?.title">{{ item.meta?.title }}</div>

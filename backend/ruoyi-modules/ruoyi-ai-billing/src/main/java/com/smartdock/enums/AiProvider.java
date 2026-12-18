@@ -42,6 +42,16 @@ public enum AiProvider {
     STEPFUN("阶跃星辰", "https://api.stepfun.com/v1", "step-5-preview"),
     /** OpenRouter 聚合网关(业务批4 Q11:OpenAI 兼容端点 /chat/completions 直通;余额走专有端点 /key,见 ProbeClient) */
     OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1", "deepseek/deepseek-flash-latest"),
+    /** Anthropic（Claude 官方；2026-12-16 照 ZCode 厂商目录补齐，模板走 Anthropic Messages） */
+    ANTHROPIC("Anthropic", "https://api.anthropic.com/v1", "claude-sonnet-5-5"),
+    /** xAI（Grok；模板走 Responses） */
+    XAI("xAI", "https://api.x.ai/v1", "grok-4.6"),
+    /** 火山方舟（字节；兼容端点，模板走 Anthropic Messages） */
+    VOLCENGINE("火山方舟", "https://ark.cn-beijing.volces.com/api/compatible", "doubao-seed-2.1-pro"),
+    /** 小米 MiMo（Anthropic 兼容端点） */
+    XIAOMI_MIMO("小米 MiMo", "https://api.xiaomimimo.com/anthropic", "mimo-v2.6-pro"),
+    /** 腾讯 TokenHub（与腾讯混元不同产品；OpenAI 兼容端点，国内/新加坡两区模板） */
+    TENCENT_TOKENHUB("腾讯 TokenHub", "https://tokenhub.tencentmaas.com/v1", "hy3"),
     /** Magpie 本地网关(2026-12-09 Q1-1:OpenAI 兼容聚合网关,服务端地址随部署变化,不预置域名——必须手填) */
     MAGPIE("Magpie（本地网关）", "", ""),
     /** 自定义(走用户自填 baseUrl/模型名) */

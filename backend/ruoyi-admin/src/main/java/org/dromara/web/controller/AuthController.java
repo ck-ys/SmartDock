@@ -6,6 +6,8 @@ import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.codec.Base64;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjectUtil;
+import com.smartdock.shared.invite.domain.vo.InviteInfoVo;
+import com.smartdock.shared.invite.service.UserInviteService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -73,6 +75,7 @@ public class AuthController {
     private final ISysSocialService socialUserService;
     private final ISysClientService clientService;
     private final SysPwdResetService pwdResetService;
+    private final UserInviteService userInviteService;
 
 
     /**
@@ -176,13 +179,24 @@ public class AuthController {
     }
 
     /**
-     * 用户注册（批3 微核心化：邀请链接注册随旧 dcs 退役，仅保留 sys.account.registerUser
-     * 开关控制的普通注册）
+     * 匿名查看邀请信息（Q5-1）：无效 / 过期 / 已用 / 已撤销统一返回 valid=false，不暴露原因。
+     */
+    @RateLimiter(time = 60, count = 20, limitType = LimitType.IP)
+    @GetMapping("/invite/info")
+    public R<InviteInfoVo> inviteInfo(@RequestParam(required = false) String code) {
+        return R.ok(userInviteService.getInviteInfo(code));
+    }
+
+    /**
+     * 用户注册（Q5-1：带 inviteCode 走邀请注册，邀请有效即使 registerUser 关闭也允许；
+     * 不带 inviteCode 维持 registerUser 开关控制的普通注册）
      */
     // @ApiEncrypt
+    @RateLimiter(time = 60, count = 10, limitType = LimitType.IP)
     @PostMapping("/register")
     public R<Void> register(@Validated @RequestBody RegisterBody user) {
-        if (!configService.selectRegisterEnabled(user.getTenantId())) {
+        if (StringUtils.isBlank(user.getInviteCode())
+            && !configService.selectRegisterEnabled(user.getTenantId())) {
             return R.fail("当前系统没有开启注册功能！");
         }
         registerService.register(user);

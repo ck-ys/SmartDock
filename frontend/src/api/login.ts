@@ -1,6 +1,6 @@
 import request from '@/utils/request';
 import { AxiosPromise } from 'axios';
-import { LoginData, LoginResult, VerifyCodeResult, TenantInfo, TenantVO } from './types';
+import { LoginData, LoginResult, VerifyCodeResult, TenantInfo, TenantVO, InviteInfoVO } from './types';
 import { UserInfo } from '@/api/system/user/types';
 
 // pc端固定客户端授权id
@@ -48,16 +48,11 @@ export function register(data: any) {
 }
 
 /**
- * 注册页按邀请码取链接信息（批3 2026-09-26，匿名）
- * 无效/作废/过期码后端统一报"邀请链接无效或已失效"，不区分原因防打探
+ * 注册页按邀请码取链接信息（业务走向板 Q5-1 新匿名接口）
+ * 有效返回 { valid:true, tenantName, roleName, expireAt }；
+ * 无效/过期/已撤销统一返回 valid:false，不区分原因防打探。
  */
-export function getInviteInfo(code: string): AxiosPromise<{
-  tenantId: string;
-  companyName: string;
-  roleId: string | number;
-  roleName: string;
-  expireTime: string | null;
-}> {
+export function getInviteInfo(code: string): AxiosPromise<InviteInfoVO> {
   return request({
     url: '/auth/invite/info',
     headers: { isToken: false },

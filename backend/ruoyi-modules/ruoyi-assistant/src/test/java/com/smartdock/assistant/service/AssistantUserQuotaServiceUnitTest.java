@@ -115,22 +115,23 @@ class AssistantUserQuotaServiceUnitTest {
     }
 
     @Test
-    void 回合覆盖压过租户默认_未覆盖的联网列仍默认() {
+    void 存量回合与联网覆盖均降级跟随租户默认() {
+        // Q21：上线后个人额度覆盖只留档展示，生效上限统一跟随租户默认
         stubLimits(row(30, null, "0"));
         AssistantUserQuotaService.UserLimits limits = service.effectiveLimits(TENANT, USER);
-        assertThat(limits.roundLimit()).isEqualTo(30);
+        assertThat(limits.roundLimit()).isEqualTo(50);
         assertThat(limits.websearchLimit()).isEqualTo(20);
         assertThat(limits.disabled()).isFalse();
     }
 
     @Test
-    void 禁用行_disabled置位_覆盖值仍返回供前端展示() {
-        // 前端禁用态要展示"本会限 30"，所以 disabled 行的限额列照常合成，闸只看 disabled
+    void 禁用行_disabled置位_存量覆盖降级显示默认但仍展示原覆盖() {
+        // Q21：覆盖行仍在库中且原值可展示，但生效限额已降级跟随租户默认；闸只看 disabled
         stubLimits(row(30, 99, "1"));
         AssistantUserQuotaService.UserLimits limits = service.effectiveLimits(TENANT, USER);
         assertThat(limits.disabled()).isTrue();
-        assertThat(limits.roundLimit()).isEqualTo(30);
-        assertThat(limits.websearchLimit()).isEqualTo(99);
+        assertThat(limits.roundLimit()).isEqualTo(50);
+        assertThat(limits.websearchLimit()).isEqualTo(20);
     }
 
     @Test
@@ -180,21 +181,21 @@ class AssistantUserQuotaServiceUnitTest {
     }
 
     @Test
-    void 联网租户默认列生效_覆盖压过列值() {
-        // 批④ S1：websearch 租户默认从常量换源 config 列（此处 30），单人覆盖（99）仍最高优
+    void 联网租户默认列生效_存量单人覆盖降级跟随列值() {
+        // Q21：websearch 租户默认从 config 列取（此处 30），存量单人覆盖（99）降级不再压过列值
         stubLimits(row(null, null, "0"));
         when(configService.effective(TENANT)).thenReturn(tenantDefault(50, 30));
         assertThat(service.effectiveLimits(TENANT, USER).websearchLimit()).isEqualTo(30);
         stubLimits(row(null, 99, "0"));
         when(configService.effective(TENANT)).thenReturn(tenantDefault(50, 30));
-        assertThat(service.effectiveLimits(TENANT, USER).websearchLimit()).isEqualTo(99);
+        assertThat(service.effectiveLimits(TENANT, USER).websearchLimit()).isEqualTo(30);
     }
 
     @Test
     void 四象限分流_双值走upsert_单列空走定向清列SQL() {
         // 批④ S4：两列独立「跟随默认」——双值=upsert；round值+联网空=upsertRoundClearWeb；
         // round空+联网值=upsertWebClearRound；双空=clearLimits（另有专测）。
-        // id 由 MP 参数处理器在真实运行时填充，mock 层不断言
+        // 自定义 @Insert 不经过 BaseMapper 自动填主键，Service 必须自己 setId（主键专测见下方「保存路径」组）
         service.updateLimits(TENANT, USER, 50, 20);
         verify(quotaMapper).upsert(any());
         verify(quotaMapper, never()).upsertRoundClearWeb(any());
@@ -225,6 +226,46 @@ class AssistantUserQuotaServiceUnitTest {
         service.updateLimits(TENANT, USER, 50, 20, null);
         verify(quotaMapper).upsert(any());
         verify(quotaMapper, never()).upsertCreditOnly(any());
+    }
+
+    @Test
+    void 保存路径_回合与联网双值upsert_实体自带雪花主键() {
+        service.updateLimits(TENANT, USER, 50, 20);
+        ArgumentCaptor<AssistantUserQuota> cap = ArgumentCaptor.forClass(AssistantUserQuota.class);
+        verify(quotaMapper).upsert(cap.capture());
+        assertThat(cap.getValue().getId()).isNotNull().isPositive();
+    }
+
+    @Test
+    void 保存路径_回合设值联网清空upsertRoundClearWeb_实体自带雪花主键() {
+        service.updateLimits(TENANT, USER, 50, null);
+        ArgumentCaptor<AssistantUserQuota> cap = ArgumentCaptor.forClass(AssistantUserQuota.class);
+        verify(quotaMapper).upsertRoundClearWeb(cap.capture());
+        assertThat(cap.getValue().getId()).isNotNull().isPositive();
+    }
+
+    @Test
+    void 保存路径_联网设值回合清空upsertWebClearRound_实体自带雪花主键() {
+        service.updateLimits(TENANT, USER, null, 99);
+        ArgumentCaptor<AssistantUserQuota> cap = ArgumentCaptor.forClass(AssistantUserQuota.class);
+        verify(quotaMapper).upsertWebClearRound(cap.capture());
+        assertThat(cap.getValue().getId()).isNotNull().isPositive();
+    }
+
+    @Test
+    void 保存路径_只传积分列upsertCreditOnly_实体自带雪花主键() {
+        service.updateLimits(TENANT, USER, null, null, 300);
+        ArgumentCaptor<AssistantUserQuota> cap = ArgumentCaptor.forClass(AssistantUserQuota.class);
+        verify(quotaMapper).upsertCreditOnly(cap.capture());
+        assertThat(cap.getValue().getId()).isNotNull().isPositive();
+    }
+
+    @Test
+    void 保存路径_禁用开关upsert_实体自带雪花主键() {
+        service.setDisabled(TENANT, USER, true);
+        ArgumentCaptor<AssistantUserQuota> cap = ArgumentCaptor.forClass(AssistantUserQuota.class);
+        verify(quotaMapper).upsert(cap.capture());
+        assertThat(cap.getValue().getId()).isNotNull().isPositive();
     }
 
     @Test
@@ -286,7 +327,7 @@ class AssistantUserQuotaServiceUnitTest {
     }
 
     @Test
-    void pageList_小写键重组驼峰_覆盖行生效值_无费用行缺省0() {
+    void pageList_小写键重组驼峰_存量覆盖降级跟随默认_无费用行缺省0() {
         // Mapper Map 键=PG 小写折叠（userid/nickname/...），Service 负责重组前端驼峰契约
         Map<String, Object> withOverride = new LinkedHashMap<>();
         withOverride.put("userid", USER);
@@ -321,14 +362,14 @@ class AssistantUserQuotaServiceUnitTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) out.get("rows");
         assertThat(rows).hasSize(2);
-        // 覆盖行：驼峰键齐 + 生效回合=覆盖 30 + 今日 8 + 本月 1.50
+        // 覆盖行：驼峰键齐 + 旧覆盖字段留档 30 但生效回合降级为租户默认 50 + 今日 8 + 本月 1.50
         Map<String, Object> first = rows.get(0);
         assertThat(first.get("userId")).isEqualTo(USER);
         assertThat(first.get("nickName")).isEqualTo("张三");
         assertThat(first.get("userName")).isEqualTo("user001");
         assertThat(first.get("deptName")).isEqualTo("计算机部门");
         assertThat(first.get("roundLimitOverride")).isEqualTo(30);
-        assertThat(first.get("effectiveRoundLimit")).isEqualTo(30);
+        assertThat(first.get("effectiveRoundLimit")).isEqualTo(50);
         assertThat(first.get("turnsUsedToday")).isEqualTo(8L);
         assertThat(first.get("monthCost")).isEqualTo(new BigDecimal("1.50"));
         // 未覆盖行：生效回合=租户默认 50 + 无费用记录缺省 0

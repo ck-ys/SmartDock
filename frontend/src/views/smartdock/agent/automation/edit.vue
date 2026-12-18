@@ -134,54 +134,61 @@
           <p v-else class="field-hint">平台还没有开放只读外部服务。</p>
         </div>
 
-        <!-- 计费批 Q8=1：子预算 + 审批人（超预算不跑，等人确认） -->
+        <!-- 计费批 Q8=1：子预算 + 审批人（超预算不跑，等人确认）；Q4-1 计费关闭时不估算预算 -->
         <div class="field">
           <label>预算与审批（可选）</label>
-          <p class="field-hint">
-            按积分计（1 积分 = 1 分钱）；钱包扣费按 1 元 = 100 积分折算进预算。不填 = 不限，但仍受租户总池约束。
-            超预算时这次运行先停住等审批人确认；没指定审批人则直接拦下这次运行。
-          </p>
-          <div class="budget-row">
-            <span class="budget-k">每周最多</span>
-            <el-input-number
-              v-model="form.budgetWeeklyCredits"
-              :min="0"
-              :step="100"
-              :precision="0"
-              controls-position="right"
-              placeholder="不限"
-              style="width: 150px"
-            />
-            <span class="budget-u">积分</span>
-            <span class="budget-k">单次最多</span>
-            <el-input-number
-              v-model="form.budgetPerRunCredits"
-              :min="0"
-              :step="100"
-              :precision="0"
-              controls-position="right"
-              placeholder="不限"
-              style="width: 150px"
-            />
-            <span class="budget-u">积分</span>
-          </div>
-          <div class="budget-row">
-            <span class="budget-k">超预算审批人</span>
-            <el-select
-              v-model="form.approverUserId"
-              filterable
-              remote
-              clearable
-              :remote-method="searchApprovers"
-              :loading="approverLoading"
-              placeholder="不指定 = 超预算直接拦"
-              style="width: 260px"
-            >
-              <el-option v-for="u in approverOptions" :key="u.userId" :label="u.nickName" :value="u.userId" />
-            </el-select>
-          </div>
-          <p v-if="budgetInvalidHint" class="field-hint budget-warn">{{ budgetInvalidHint }}</p>
-          <p v-if="row?.weeklyUsedCredits != null" class="field-hint">本周已用 {{ row.weeklyUsedCredits }} 积分（按实际扣费折算）</p>
+          <template v-if="billingOff">
+            <p class="field-hint">{{ BILLING_OFF_BUDGET_TEXT }}</p>
+          </template>
+          <template v-else>
+            <p class="field-hint">
+              按积分计（1 积分 = 1 分钱）；钱包扣费按 1 元 = 100 积分折算进预算。不填 = 不限，但仍受租户总池约束。
+              超预算时这次运行先停住等审批人确认；没指定审批人则直接拦下这次运行。
+            </p>
+            <div class="budget-row">
+              <span class="budget-k">每周最多</span>
+              <el-input-number
+                v-model="form.budgetWeeklyCredits"
+                :min="0"
+                :step="100"
+                :precision="0"
+                controls-position="right"
+                placeholder="不限"
+                style="width: 150px"
+              />
+              <span class="budget-u">积分</span>
+              <span class="budget-k">单次最多</span>
+              <el-input-number
+                v-model="form.budgetPerRunCredits"
+                :min="0"
+                :step="100"
+                :precision="0"
+                controls-position="right"
+                placeholder="不限"
+                style="width: 150px"
+              />
+              <span class="budget-u">积分</span>
+            </div>
+            <div class="budget-row">
+              <span class="budget-k">超预算审批人</span>
+              <el-select
+                v-model="form.approverUserId"
+                filterable
+                remote
+                clearable
+                :remote-method="searchApprovers"
+                :loading="approverLoading"
+                placeholder="不指定 = 超预算直接拦"
+                style="width: 260px"
+              >
+                <el-option v-for="u in approverOptions" :key="u.userId" :label="u.nickName" :value="u.userId" />
+              </el-select>
+            </div>
+            <p v-if="budgetInvalidHint" class="field-hint budget-warn">{{ budgetInvalidHint }}</p>
+            <p v-if="!billingOff && row?.weeklyUsedCredits != null" class="field-hint">
+              本周已用 {{ row.weeklyUsedCredits }} 积分（按实际扣费折算）
+            </p>
+          </template>
         </div>
 
         <div class="edit-actions">
@@ -272,6 +279,7 @@ import {
   getAutomation,
   listAutomationApprovers,
   listAutomationRuns,
+  listAutomationTemplates,
   listAutomations,
   previewAutomationBudget,
   previewSchedule,
@@ -283,7 +291,8 @@ import {
   type AutomationRunRow
 } from '@/api/smartdock/assistant/automation';
 import { listAssistantMcpMembers, type AssistantMcpMemberRow } from '@/api/smartdock/assistant';
-import { templateByKey } from './templates';
+import { AUTOMATION_TEMPLATES, normalizeAutomationTemplates, templateByKey, type AutomationTemplate } from './templates';
+import { BILLING_OFF_BUDGET_TEXT, isBillingOff } from './budgetState';
 import BudgetPreviewDialog from './BudgetPreviewDialog.vue';
 
 const route = useRoute();
@@ -313,6 +322,8 @@ const previewDialog = reactive({
   failed: false,
   data: null as AutomationBudgetPreview | null
 });
+/** Q4-1：计费关闭时预算区只给提示，不展示/编辑假 0 的预算数字（缺字段按开着算） */
+const billingOff = ref(false);
 
 const form = reactive({
   title: '',
@@ -398,8 +409,9 @@ const invalidHint = computed(() => {
   if (budgetInvalidHint.value) return budgetInvalidHint.value;
   return '';
 });
-/** 计费批 Q8=1：设了审批人却没预算 = 无效配置（审批永远不会触发） */
+/** 计费批 Q8=1：设了审批人却没预算 = 无效配置（审批永远不会触发）；计费关闭时不校验预算 */
 const budgetInvalidHint = computed(() => {
+  if (billingOff.value) return '';
   if (form.approverUserId != null && !(Number(form.budgetWeeklyCredits ?? 0) > 0) && !(Number(form.budgetPerRunCredits ?? 0) > 0)) {
     return '设了审批人，就要至少设一个预算（每周 / 单次）';
   }
@@ -496,10 +508,24 @@ function openThread(threadId: string | null) {
   router.push({ path: '/agent', query: { thread: threadId } });
 }
 
-/** 批 A Q3：模板预填——/agent/automation/new?tpl=weekly 带 title/prompt/调度进表单 */
-function applyTemplate() {
-  const tpl = templateByKey(route.query.tpl);
+/** 批 A Q3：模板预填——/agent/automation/new?tpl=weekly 带 title/prompt/调度进表单。
+ *  Q6：以 GET /assistant/automations/templates 为准（旧后端/失败回退静态模板）；不可用模板不预填，回列表。 */
+async function applyTemplate() {
+  const key = route.query.tpl;
+  if (!key) return;
+  let tpl: AutomationTemplate | null = null;
+  try {
+    const res = (await listAutomationTemplates()) as unknown as { data?: unknown };
+    tpl = templateByKey(key, normalizeAutomationTemplates(res?.data)) ?? templateByKey(key, AUTOMATION_TEMPLATES);
+  } catch {
+    tpl = templateByKey(key, AUTOMATION_TEMPLATES);
+  }
   if (!tpl) return;
+  if (!tpl.available) {
+    ElMessage.warning(tpl.disabledReason || '这个模板暂时用不了，请先开启依赖的业务模块');
+    goList();
+    return;
+  }
   form.title = tpl.title;
   form.prompt = tpl.prompt;
   form.scheduleType = tpl.scheduleType;
@@ -513,7 +539,7 @@ async function load() {
   if (isNew.value) {
     row.value = null;
     runs.value = [];
-    applyTemplate();
+    await applyTemplate();
     schedulePreview();
     await checkQuota();
     return;
@@ -530,6 +556,7 @@ async function load() {
       return;
     }
     row.value = data;
+    billingOff.value = isBillingOff(data);
     form.title = data.title;
     form.prompt = data.prompt;
     form.scheduleType = data.scheduleType === 'WEEKLY' ? 'WEEKLY' : 'DAILY';
@@ -567,6 +594,9 @@ async function checkQuota() {
   try {
     const res = await listAutomations();
     const list = ((res as unknown as { data?: AutomationRow[] })?.data ?? []) as AutomationRow[];
+    // Q4-1：新建页没有单条 AutomationVo，从列表行上取同一租户下发的 billingEnabled（取不到按开着算）
+    const flag = list.find((r) => typeof r.billingEnabled === 'boolean');
+    billingOff.value = isBillingOff(flag);
     if (list.filter((r) => r.builtin !== '1').length >= MAX_PER_USER) {
       ElMessage.warning(`每人最多 ${MAX_PER_USER} 条自动化，先删掉一条再建`);
       goList();

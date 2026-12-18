@@ -48,6 +48,8 @@ public class AiUsageVo implements Serializable {
     private BigDecimal serviceFeeAmount;
     /** 币种 */
     private String currency;
+    /** 成本是否已知（缺价格标记或金额为空时为 false，前端显示 --） */
+    private boolean costKnown;
     /** 计费模式: OFFICIAL_TOKEN / FIXED_PER_CALL */
     private String billingMode;
     /** 计费时的定价快照 JSON(用于追溯) */

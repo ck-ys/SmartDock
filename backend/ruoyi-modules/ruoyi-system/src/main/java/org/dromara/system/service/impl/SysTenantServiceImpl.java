@@ -10,6 +10,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.smartdock.shared.deployment.service.DeploymentService;
+import com.smartdock.shared.deployment.service.OwnerSessionKicker;
 import com.smartdock.shared.security.domain.PwdChangeFlags;
 import com.smartdock.shared.module.service.TenantCoreProvisioners;
 import lombok.RequiredArgsConstructor;
@@ -31,9 +32,11 @@ import org.dromara.system.domain.*;
 import org.dromara.system.domain.bo.SysTenantBo;
 import org.dromara.system.domain.vo.SysTenantVo;
 import org.dromara.system.mapper.*;
+import org.dromara.system.event.TenantLifecycleEvent;
 import org.dromara.system.service.ISysTenantService;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -61,6 +64,8 @@ public class SysTenantServiceImpl implements ISysTenantService {
     private final SysConfigMapper configMapper;
     private final TenantCoreProvisioners tenantCoreProvisioners;
     private final DeploymentService deploymentService;
+    private final OwnerSessionKicker ownerSessionKicker;
+    private final ApplicationEventPublisher eventPublisher;
 
     /**
      * 查询租户
@@ -68,6 +73,27 @@ public class SysTenantServiceImpl implements ISysTenantService {
     @Override
     public SysTenantVo queryById(Long id) {
         return baseMapper.selectVoById(id);
+    }
+
+    private void kickTenantSessions(String tenantId) {
+        if (StringUtils.isBlank(tenantId)) {
+            return;
+        }
+        List<SysUser> users = TenantHelper.ignore(() -> userMapper.selectList(
+            new LambdaQueryWrapper<SysUser>()
+                .select(SysUser::getUserId, SysUser::getUserType)
+                .eq(SysUser::getTenantId, tenantId)));
+        if (users == null || users.isEmpty()) {
+            return;
+        }
+        List<String> loginIds = new ArrayList<>();
+        for (SysUser user : users) {
+            if (user != null && user.getUserId() != null) {
+                String type = StringUtils.isBlank(user.getUserType()) ? "sys_user" : user.getUserType();
+                loginIds.add(type + ":" + user.getUserId());
+            }
+        }
+        ownerSessionKicker.scheduleKickout(loginIds);
     }
 
     /**
@@ -303,10 +329,22 @@ public class SysTenantServiceImpl implements ISysTenantService {
     @CacheEvict(cacheNames = CacheNames.SYS_TENANT, key = "#bo.tenantId")
     @Override
     public int updateTenantStatus(SysTenantBo bo) {
+        SysTenantVo before = baseMapper.selectVoById(bo.getId());
         SysTenant tenant = new SysTenant();
         tenant.setId(bo.getId());
         tenant.setStatus(bo.getStatus());
-        return baseMapper.updateById(tenant);
+        int rows = baseMapper.updateById(tenant);
+        if (rows > 0 && before != null) {
+            if (SystemConstants.DISABLE.equals(bo.getStatus())) {
+                kickTenantSessions(before.getTenantId());
+                eventPublisher.publishEvent(new TenantLifecycleEvent(before.getTenantId(),
+                    TenantLifecycleEvent.Action.DISABLED));
+            } else if (SystemConstants.DISABLE.equals(before.getStatus())) {
+                eventPublisher.publishEvent(new TenantLifecycleEvent(before.getTenantId(),
+                    TenantLifecycleEvent.Action.ENABLED));
+            }
+        }
+        return rows;
     }
 
     /**
@@ -333,7 +371,16 @@ public class SysTenantServiceImpl implements ISysTenantService {
                 throw new ServiceException("超管租户不能删除");
             }
         }
-        return baseMapper.deleteByIds(ids) > 0;
+        List<SysTenant> rows = baseMapper.selectBatchIds(ids);
+        boolean deleted = baseMapper.deleteByIds(ids) > 0;
+        if (deleted && rows != null) {
+            for (SysTenant row : rows) {
+                kickTenantSessions(row.getTenantId());
+                eventPublisher.publishEvent(new TenantLifecycleEvent(row.getTenantId(),
+                    TenantLifecycleEvent.Action.CANCELLED));
+            }
+        }
+        return deleted;
     }
 
     /**

@@ -80,8 +80,9 @@ public interface AssistantRunMapper extends BaseMapper<AssistantRun> {
         + " WHERE create_time < (CURRENT_TIMESTAMP - INTERVAL '180 days') LIMIT #{batch})")
     int deleteExpired(@Param("batch") int batch);
 
-    /** 租户清除通道成员 */
-    @Delete("DELETE FROM assistant_run WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
+    /** 清除通道：运行归属记录默认保留并匿名化（user_id=0，thread_id 置空串——该列 NOT NULL；
+     *  run_id/状态/时间保留供成本与审计统计；表内无 result_summary/error_message 列） */
+    @Update("UPDATE assistant_run SET user_id=0, thread_id='' WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
     int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
     /**

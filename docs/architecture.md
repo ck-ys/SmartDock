@@ -144,7 +144,7 @@ OSS 上传事件 → `OssUploadedEventListener` 建单，判定序（顺序不�
 | `com.smartdock.market` | `ruoyi-system` | 扩展市场：目录 / 详情 / 安装 / 启停 / 更新 / 卸载 / 来源管理，清单校验与统一响应 | `ExtensionMarketController`、`ExtensionMarketService`、`ExtensionManifestValidator`、`ThemeExtensionHandler` |
 | `com.smartdock.assistant.market` | `ruoyi-assistant` | 市场里技能包与连接器两类扩展的落库处理器 | `SkillPackExtensionHandler`、`ConnectorExtensionHandler` |
 
-> 模块闸与开关的判定口径见 [设计取舍](design-decisions.md) 第 26 条；三种部署形态与两个产品见第 27 条；首装建 owner 见第 28 条；扩展市场只发清单不带凭据见第 29 条；Solo / Shared 的敏感写接口只认 owner 见第 30 条。
+> 模块闸与开关的判定口径见 [设计取舍](design-decisions.md) 第 26 条；三种部署形态与工作台 / 企业后台分工见第 27 条；首装建 owner 见第 28 条；扩展市场只发清单不带凭据见第 29 条；Solo / Shared 的敏感写接口只认 owner 见第 30 条。
 >
 > 官方扩展清单的灌种在 `ruoyi-admin` 的 `com.smartdock.market.support.ExtensionCatalogSeeder`，清单文件是 `backend/ruoyi-admin/src/main/resources/market/official-catalog.json`。
 

@@ -8,7 +8,9 @@ import { ref } from 'vue';
 import { previewUrl } from '@/api/system/oss';
 import { resolveOssResourceUrl } from '@/utils/ossResource';
 import { clearTenantMirror } from '@/composables/tenantMirror';
+import { clearFullAccessTicket } from '@/components/Assistant/fullAccessTicket';
 import { useSettingsStore } from '@/store/modules/settings';
+import { resetScopeSession } from '@/utils/scopeContext';
 
 /** 默认密码软提示：本次登录不再提醒（sessionStorage，值为用户 id）与以后不再提醒（localStorage，键带用户 id） */
 const PWD_PROMPT_DISMISSED_KEY = 'smartdock:pwd-prompt-dismissed';
@@ -112,8 +114,19 @@ export const useUserStore = defineStore('user', () => {
   /** 只清本地登录态，不发登出请求。会话已被服务端踢掉时用（改密成功 / 顶号）：
    *  此时再调登出接口会先撞 401，触发全局「登录状态已过期」确认框。 */
   const clearSession = (): void => {
+    const uid = String(userId.value || '');
     // 服务端登出会清动态租户，本地镜像在这统一清（覆盖 401 自动登出等所有退出路径）
-    clearTenantMirror(String(userId.value || ''));
+    clearTenantMirror(uid);
+    // 登出/切换账号：重置作用域运行态并清本人本机缓存（含草稿），同标签页下一账号不继承旧作用域/身份
+    clearFullAccessTicket();
+    try {
+      resetScopeSession({ identity: { tenantId: String(tenantId.value || ''), userId: uid } });
+    } catch {
+      /* 作用域重置失败不阻断登出清理 */
+    }
+    // 请求头 X-Active-Tenant 会回退读 userStore.tenantId：清掉租户，B 账号不继承 A 的租户头
+    // （userId 保留：401 重登跳转需要它给 redirect 盖「原登录者」归属章，见 request.ts）
+    tenantId.value = '';
     token.value = '';
     roles.value = [];
     permissions.value = [];

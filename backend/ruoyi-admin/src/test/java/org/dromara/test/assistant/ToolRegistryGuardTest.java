@@ -64,15 +64,28 @@ class ToolRegistryGuardTest {
         "view_skill", "read_file", "grep_files", "glob_files",
         "write_file", "edit_file", "list_files", "doc_toolbox", "convert_document", "execute",
         // 运行环境板 v2.3 三层时钟（2026-12-09）：execute 转后台后按任务号查结果（只读、与 execute 同闸）
-        "job_output");
+        "job_output",
+        // 三张板并行 Q6（2026-12-17）：被挡说明卡“登记用不了”工具（只读、恒注册、不弹卡）
+        "report_blocked_capability",
+        // 三张板并行 Q9（2026-12-17）：聊天里只读查技能库（不安装；安装走确认卡 + Q16 服务端接口）
+        "search_skill_library");
 
-    /** 默认装配（运行环境没开、转换没开）时成员能看到的全部工具 */
+    /** 默认装配（运行环境没开、转换没开）时管理员能看到的全部工具 */
     private static final Set<String> EXPECTED_DEFAULT;
     static {
         Set<String> names = new LinkedHashSet<>(EXPECTED_ALL);
         names.removeAll(RUNTIME_GATED);
         names.removeAll(CONVERSION_GATED);
         EXPECTED_DEFAULT = Set.copyOf(names);
+    }
+
+    /** 成员默认视图：Q19（2026-12-16）租户作用域「高危默认仅管理员」——web_search 标灰不可用；
+     *  execute 已由运行环境闸挡在外面，其余低/中风险工具成员默认全部可见。 */
+    private static final Set<String> EXPECTED_MEMBER_DEFAULT;
+    static {
+        Set<String> names = new LinkedHashSet<>(EXPECTED_DEFAULT);
+        names.remove("web_search");
+        EXPECTED_MEMBER_DEFAULT = Set.copyOf(names);
     }
 
     private static ToolIdentity identity(int level) {
@@ -131,14 +144,20 @@ class ToolRegistryGuardTest {
         assertEquals(ToolRegistry.allToolNames(), ToolRegistry.TOOL_META.keySet(), "TOOL_META 与 SPECS 工具名一一对应");
     }
 
-    /** ②角色口径：平台工具全 LEVEL_MEMBER 档——成员即全量（业务面的角色裁剪已随
-     *  SPI 迁走，由 ProviderToolRegistry 按 provider 声明的 minRole/permission 执行）。 */
+    /** ②角色口径：Q19（2026-12-16）租户作用域高危工具默认仅管理员——成员不注册 web_search，
+     *  其余低/中风险平台工具成员全量可见；管理员可见平台默认全量（业务面的角色裁剪仍走 SPI）。 */
     @Test
-    void memberSeesAllPlatformTools() {
-        Set<String> studentNames = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_MEMBER),
+    void memberSeesDefaultToolsExceptHighRiskAndAdminSeesAll() {
+        Set<String> memberNames = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_MEMBER),
             readyDeps(true), PermissionContextState.builder(), null);
-        assertEquals(EXPECTED_DEFAULT, studentNames,
-            "成员=平台全量 " + EXPECTED_DEFAULT.size() + " 工具（无角色裁剪）；运行环境没开，execute 不注册");
+        assertEquals(EXPECTED_MEMBER_DEFAULT, memberNames,
+            "成员=平台默认 " + EXPECTED_MEMBER_DEFAULT.size() + " 工具（高危 web_search 仅管理员；运行环境没开，execute 不注册）");
+        assertFalse(memberNames.contains("web_search"), "高危 web_search 默认仅管理员（Q19）");
+
+        Set<String> adminNames = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            readyDeps(true), PermissionContextState.builder(), null);
+        assertEquals(EXPECTED_DEFAULT, adminNames,
+            "管理员=平台默认 " + EXPECTED_DEFAULT.size() + " 工具（含 web_search）；运行环境没开，execute 不注册");
     }
 
     /** 总板 Q2-2 / Q4-1：运行环境默认关——没打开时，运行脚本这一枚对任何角色都不可见。 */
@@ -227,15 +246,21 @@ class ToolRegistryGuardTest {
     }
 
     /** 总板 Q14-1：运行环境打开后 execute 注册，但**不建规则**——它自己在 checkPermissions 里判
-     *  「危险 / 白名单外直接拒、安全才 ASK」；若建了 ASK 规则，规则会先命中，危险命令就走到确认卡了。 */
+     *  「危险 / 白名单外直接拒、安全才 ASK」；若建了 ASK 规则，规则会先命中，危险命令就走到确认卡了。
+     *  Q19 起 execute 属高危默认仅管理员，所以用管理员身份验注册；成员在运行环境打开时仍看不到它。 */
     @Test
     void executeRegistersWhenRuntimeReadyWithoutBuildingRules() {
         com.smartdock.assistant.engine.runtime.AssistantRuntimeGate.set(true);
         try {
+            Set<String> memberNames = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_MEMBER),
+                readyDeps(true, "thread-runtime-member"), PermissionContextState.builder(), null);
+            assertFalse(memberNames.contains("execute"), "成员默认看不到高危 execute（Q19）");
+            assertTrue(memberNames.contains("job_output"), "只读 job_output 风险低，成员运行环境打开后可见");
+
             PermissionContextState.Builder pb = PermissionContextState.builder();
-            Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_MEMBER),
+            Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
                 readyDeps(true, "thread-runtime-on"), pb, null);
-            assertTrue(names.contains("execute"), "运行环境打开后 execute 应注册");
+            assertTrue(names.contains("execute"), "运行环境打开后管理员能看到 execute");
             assertTrue(names.contains("job_output"), "运行环境打开后 job_output 也要注册（它和 execute 同源开门）：" + names);
             PermissionContextState state = pb.build();
             assertFalse(toolNames(state.getAskRules()).contains("execute"),

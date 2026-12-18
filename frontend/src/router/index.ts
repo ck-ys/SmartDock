@@ -1,6 +1,7 @@
 import { createWebHistory, createRouter, RouteRecordRaw } from 'vue-router';
 /* Layout */
 import Layout from '@/layout/index.vue';
+import { legacySettingsRedirect } from './settingsRedirects';
 
 /**
  * Note: 路由配置项 (DCS 模块已集成)
@@ -22,6 +23,8 @@ import Layout from '@/layout/index.vue';
 // 助手菜单路由常量（批一 P0-1：路径从菜单里取，不手写——对应 sys_menu 11930「AI 助手」path=ai
 // 下 11927「管理」path=assistant-admin；菜单挂载位置若调整，只改这里）
 export const ASSISTANT_ADMIN_PATH = '/ai/assistant-admin';
+// 数据保留说明页（业务走向板 Q20-1 ⑤：同挂 11930「AI 助手」下，sys_menu 12081 path=assistant-retention）
+export const ASSISTANT_RETENTION_PATH = '/ai/assistant-retention';
 
 // 404 兜底路由 path（批一 P0-3：permission.ts 守卫按它识别「未命中任何路由」，
 // 抽常量防两处字面量漂移后守卫静默失效——收口复审席位A P2-1。
@@ -125,6 +128,7 @@ export const constantRoutes: RouteRecordRaw[] = [
       {
         path: 'caps',
         component: () => import('@/views/smartdock/assistant/caps/index.vue'),
+        beforeEnter: (to) => legacySettingsRedirect('/agent/caps', to.query) ?? true,
         hidden: true,
         meta: { title: '能力中心', noCache: true, agentChild: true }
       }

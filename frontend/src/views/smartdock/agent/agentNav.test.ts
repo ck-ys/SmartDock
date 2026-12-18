@@ -6,6 +6,7 @@ import {
   canSeeCaps,
   isAgentSubview,
   CAPS_PATH,
+  SETTINGS_PATH,
   MODULES_PATH,
   MARKET_PATH,
   INBOX_PATH,
@@ -32,7 +33,9 @@ describe('buildAgentNav · ZCode 极简三行', () => {
     const nav = buildAgentNav(input());
     expect(keys(nav.primary)).toEqual(['automation', 'caps', 'market']);
     expect(nav.primary[0].to).toBe('/agent/automation');
-    expect(nav.primary[1].to).toBe(`${CAPS_PATH}?s=skills`);
+    expect(SETTINGS_PATH).toBe('/agent/settings');
+    expect(CAPS_PATH).toBe('/agent/caps');
+    expect(nav.primary[1].to).toBe('/agent/caps?s=skills');
     expect(nav.primary[2].to).toBe(MARKET_PATH);
   });
 
@@ -77,19 +80,20 @@ describe('子页判定与子页名（主区换子页 / 顶栏面包屑共用）'
     expect(isAgentSubview('/agentx')).toBe(false);
   });
 
-  it('子页名：各子页各有名字，会话首页返回空串', () => {
+  it('子页名：各子页各有名字；设置整页不返回子页名', () => {
     expect(agentSubviewLabel('/agent/automation/12')).toBe('自动化');
     expect(agentSubviewLabel('/agent/modules')).toBe('业务模块');
+    expect(agentSubviewLabel('/agent/market')).toBe('扩展市场');
+    expect(agentSubviewLabel('/agent/review-inbox')).toBe('待审文件');
     expect(agentSubviewLabel('/agent/deployment')).toBe('部署形态');
     expect(agentSubviewLabel('/agent/caps')).toBe('能力中心');
-    expect(agentSubviewLabel('/agent/review-inbox')).toBe('待审文件');
     expect(agentSubviewLabel('/agent')).toBe('');
     expect(agentSubviewLabel('/agent/settings')).toBe('');
   });
 });
 
 describe('activeNavKey · 当前亮哪一行', () => {
-  it('左栏三行逐个对号：能力中心下所有分节都亮「能力中心」这一行', () => {
+  it('左栏三行逐个对号：能力中心分节在 /agent/caps 下都亮「能力中心」这一行', () => {
     expect(activeNavKey('/agent/automation', undefined)).toBe('automation');
     expect(activeNavKey('/agent/automation/12', undefined)).toBe('automation');
     expect(activeNavKey(CAPS_PATH, 'skills')).toBe('caps');
@@ -97,6 +101,8 @@ describe('activeNavKey · 当前亮哪一行', () => {
     expect(activeNavKey(CAPS_PATH, 'mcp')).toBe('caps');
     expect(activeNavKey(CAPS_PATH, 'audit')).toBe('caps');
     expect(activeNavKey(CAPS_PATH, undefined)).toBe('caps');
+    expect(activeNavKey('/agent/caps', 'skills')).toBe('caps');
+    expect(activeNavKey('/agent/settings', 'skills')).toBe('');
     expect(activeNavKey(MARKET_PATH, undefined)).toBe('market');
   });
 
@@ -106,5 +112,12 @@ describe('activeNavKey · 当前亮哪一行', () => {
     expect(activeNavKey(INBOX_PATH, undefined)).toBe('');
     expect(activeNavKey('/agent/deployment', undefined)).toBe('');
     expect(activeNavKey('/agent/settings', undefined)).toBe('');
+  });
+
+  it('左栏能力中心指向独立页 /agent/caps?s=skills；设置整页不再顶替能力中心', () => {
+    const nav = buildAgentNav(input());
+    expect(JSON.stringify(nav.primary)).toContain('/agent/caps?s=skills');
+    expect(JSON.stringify(nav.primary)).not.toContain('/agent/settings');
+    expect(JSON.stringify(nav.primary)).not.toContain('/agent/deployment');
   });
 });

@@ -5,11 +5,11 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.domain.model.AssistantMemory;
 import com.smartdock.assistant.service.AssistantMemoryService;
+import com.smartdock.assistant.support.ActiveScopeResolver;
 import com.smartdock.assistant.support.AssistantMemoryFacts;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
-import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,27 +33,31 @@ import java.util.Map;
 public class AssistantMemoryController extends BaseController {
 
     private final AssistantMemoryService memoryService;
+    private final ActiveScopeResolver scopeResolver;
 
     /** 我的记忆清单（生效中，新→旧） */
     @SaCheckPermission("smartdock:assistant:memory:manage")
     @GetMapping("/list")
     public R<List<AssistantMemory>> list() {
-        return R.ok(memoryService.listForUser(LoginHelper.getTenantId(), LoginHelper.getUserId()));
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        return R.ok(memoryService.listForUser(ctx.tenantId(), ctx.userId()));
     }
 
     /** 历史清单（题7/题8/题10：被同主题替代 + 90 天归档；新→旧） */
     @SaCheckPermission("smartdock:assistant:memory:manage")
     @GetMapping("/history")
     public R<List<AssistantMemory>> history() {
-        return R.ok(memoryService.listHistory(LoginHelper.getTenantId(), LoginHelper.getUserId()));
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        return R.ok(memoryService.listHistory(ctx.tenantId(), ctx.userId()));
     }
 
     /** 条数用量（题7「3 / 50 条」） */
     @SaCheckPermission("smartdock:assistant:memory:manage")
     @GetMapping("/usage")
     public R<Map<String, Integer>> usage() {
-        String tenantId = LoginHelper.getTenantId();
-        Long userId = LoginHelper.getUserId();
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        String tenantId = ctx.tenantId();
+        Long userId = ctx.userId();
         return R.ok(Map.of(
             "count", memoryService.countActive(tenantId, userId),
             "max", AssistantMemoryFacts.MAX_PER_USER));
@@ -65,7 +69,8 @@ public class AssistantMemoryController extends BaseController {
     @Log(title = "AI助手-编辑记忆", businessType = BusinessType.UPDATE, isSaveRequestData = false)
     @PostMapping("/{id}/edit")
     public R<Void> edit(@PathVariable Long id, @RequestBody Map<String, String> body) {
-        boolean ok = memoryService.edit(LoginHelper.getTenantId(), LoginHelper.getUserId(),
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        boolean ok = memoryService.edit(ctx.tenantId(), ctx.userId(),
             id, body == null ? null : body.get("content"));
         return ok ? R.ok() : R.fail("没有更新（内容为空/重复/不属于你）");
     }
@@ -74,7 +79,8 @@ public class AssistantMemoryController extends BaseController {
     @SaCheckPermission("smartdock:assistant:memory:manage")
     @GetMapping("/pref")
     public R<Map<String, Boolean>> pref() {
-        boolean enabled = memoryService.isUserEnabled(LoginHelper.getTenantId(), LoginHelper.getUserId());
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        boolean enabled = memoryService.isUserEnabled(ctx.tenantId(), ctx.userId());
         return R.ok(Map.of("enabled", enabled));
     }
 
@@ -83,8 +89,9 @@ public class AssistantMemoryController extends BaseController {
     @Log(title = "AI助手-记忆开关", businessType = BusinessType.UPDATE)
     @PostMapping("/pref")
     public R<Map<String, Boolean>> setPref(@RequestBody Map<String, Boolean> body) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         boolean enabled = body != null && Boolean.TRUE.equals(body.get("enabled"));
-        memoryService.setUserEnabled(LoginHelper.getTenantId(), LoginHelper.getUserId(), enabled);
+        memoryService.setUserEnabled(ctx.tenantId(), ctx.userId(), enabled);
         return R.ok(Map.of("enabled", enabled));
     }
 
@@ -92,7 +99,8 @@ public class AssistantMemoryController extends BaseController {
     @SaCheckPermission("smartdock:assistant:memory:manage")
     @GetMapping("/export")
     public R<List<AssistantMemory>> export() {
-        return R.ok(memoryService.exportRows(LoginHelper.getTenantId(), LoginHelper.getUserId()));
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        return R.ok(memoryService.exportRows(ctx.tenantId(), ctx.userId()));
     }
 
     /** 清空本人全部记忆（题10：含历史；二次确认在前端） */
@@ -100,7 +108,8 @@ public class AssistantMemoryController extends BaseController {
     @Log(title = "AI助手-清空记忆", businessType = BusinessType.DELETE)
     @PostMapping("/clear")
     public R<Map<String, Integer>> clear() {
-        int n = memoryService.clearAll(LoginHelper.getTenantId(), LoginHelper.getUserId());
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        int n = memoryService.clearAll(ctx.tenantId(), ctx.userId());
         return R.ok(Map.of("deleted", n));
     }
 
@@ -109,7 +118,8 @@ public class AssistantMemoryController extends BaseController {
     @Log(title = "AI助手-删除记忆", businessType = BusinessType.DELETE)
     @PostMapping("/{id}")
     public R<Void> remove(@PathVariable Long id) {
-        boolean ok = memoryService.remove(LoginHelper.getTenantId(), LoginHelper.getUserId(), id);
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        boolean ok = memoryService.remove(ctx.tenantId(), ctx.userId(), id);
         return ok ? R.ok() : R.fail("该记忆不存在或已删除");
     }
 }

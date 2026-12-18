@@ -1,10 +1,12 @@
 package com.smartdock.assistant.service;
 
+import com.smartdock.aibilling.service.BillingGate;
 import com.smartdock.assistant.domain.bo.AutomationBo;
 import com.smartdock.assistant.domain.gateway.TenantConfigGateway;
 import com.smartdock.assistant.domain.model.Automation;
 import com.smartdock.assistant.domain.model.AutomationRun;
 import com.smartdock.assistant.domain.vo.AutomationBudgetPreviewVo;
+import com.smartdock.assistant.domain.vo.AutomationTemplateVo;
 import com.smartdock.assistant.domain.vo.AutomationVo;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
@@ -16,6 +18,7 @@ import org.mockito.ArgumentCaptor;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -63,11 +66,14 @@ class AssistantAutomationServiceUnitTest {
     private final com.smartdock.mapper.TenantWalletLedgerMapper walletLedgerMapper =
         mock(com.smartdock.mapper.TenantWalletLedgerMapper.class);
     private final AutomationModuleGuard moduleGuard = mock(AutomationModuleGuard.class);
+    private final BillingGate billingGate = mock(BillingGate.class);
+    private final TenantAvailabilityGate availabilityGate = mock(TenantAvailabilityGate.class);
 
     private AssistantAutomationService svc() {
+        when(availabilityGate.isAvailable(anyString())).thenReturn(true);
         return new AssistantAutomationService(automationMapper, runMapper, tenantConfig, runner,
             notifier, failurePolicy, budgetGuard, userService, creditLedgerMapper, walletLedgerMapper,
-            moduleGuard);
+            moduleGuard, billingGate, availabilityGate);
     }
 
     // ══════════════════════════════════════════════════════════════════
@@ -583,6 +589,66 @@ class AssistantAutomationServiceUnitTest {
         when(automationMapper.selectOne(TENANT, 3L)).thenReturn(null);
         assertEquals(Integer.valueOf(404), assertThrows(ServiceException.class,
             () -> svc().previewBudget(TENANT, USER, 3L)).getCode());
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // ⑧ 平台转向 Q6-1：模板列表按模块状态标灰
+    // ══════════════════════════════════════════════════════════════════
+
+    @Test
+    void 模板列表_默认全关四项标灰_开任务与画像后全部可运行() {
+        when(moduleGuard.closedModules(TENANT))
+            .thenReturn(Set.of("profile", "billing", "risk", "mission", "file_security"));
+        List<AutomationTemplateVo> closed = svc().listTemplates(TENANT);
+        assertEquals(4, closed.size());
+        assertEquals(0, closed.stream().filter(AutomationTemplateVo::isAvailable).count(),
+            "默认全关：0/4 可运行");
+        assertTrue(closed.stream().allMatch(t -> !t.getDisabledReason().isBlank()),
+            "标灰模板必须写明依赖");
+
+        when(moduleGuard.closedModules(TENANT))
+            .thenReturn(Set.of("billing", "risk", "file_security"));
+        List<AutomationTemplateVo> open = svc().listTemplates(TENANT);
+        assertEquals(4, open.stream().filter(AutomationTemplateVo::isAvailable).count(),
+            "开任务 + 画像后 4/4 可运行");
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // Q4-1：自动化视图与试运行预览带出租户计费开关真实布尔
+    // ══════════════════════════════════════════════════════════════════
+
+    @Test
+    void 自动化视图_带出billingEnabled真实布尔() {
+        when(automationMapper.selectOne(TENANT, 2L)).thenReturn(auto(2L, 0L, "1"));
+        when(tenantConfig.digestEnabled(TENANT)).thenReturn(true);
+        when(runMapper.countByAutomation(TENANT, 2L)).thenReturn(0);
+        when(runMapper.countSuccess(TENANT, 2L)).thenReturn(0);
+        when(billingGate.isOpen(TENANT)).thenReturn(false);
+
+        AutomationVo off = svc().detail(TENANT, USER, 2L, false);
+        assertEquals(Boolean.FALSE, off.getBillingEnabled(), "计费关闭必须下发 false");
+
+        when(billingGate.isOpen(TENANT)).thenReturn(true);
+        AutomationVo on = svc().detail(TENANT, USER, 2L, false);
+        assertEquals(Boolean.TRUE, on.getBillingEnabled(), "计费开启必须下发 true");
+    }
+
+    @Test
+    void 试运行预览_带出billingEnabled真实布尔() {
+        Automation a = auto(7L, USER, "0");
+        when(automationMapper.selectOne(TENANT, 7L)).thenReturn(a);
+        when(runMapper.lastSuccessRunId(TENANT, 7L)).thenReturn(99L);
+        when(budgetGuard.state(TENANT, a)).thenReturn(new AutomationBudgetGuard.State(0, 0, 0, 0));
+        when(budgetGuard.weeklyUsed(TENANT, 7L)).thenReturn(0L);
+        when(budgetGuard.estimateOfRun(TENANT, 99L)).thenReturn(0L);
+        when(billingGate.isOpen(TENANT)).thenReturn(false);
+
+        AutomationBudgetPreviewVo off = svc().previewBudget(TENANT, USER, 7L);
+        assertEquals(Boolean.FALSE, off.getBillingEnabled(), "预览也要带出 false");
+
+        when(billingGate.isOpen(TENANT)).thenReturn(true);
+        AutomationBudgetPreviewVo on = svc().previewBudget(TENANT, USER, 7L);
+        assertEquals(Boolean.TRUE, on.getBillingEnabled(), "预览也要带出 true");
     }
 
     private static Automation auto(Long id, Long userId, String builtin) {

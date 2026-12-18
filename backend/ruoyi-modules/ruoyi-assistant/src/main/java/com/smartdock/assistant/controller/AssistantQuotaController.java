@@ -3,7 +3,11 @@ package com.smartdock.assistant.controller;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import com.smartdock.assistant.service.AssistantBillingDisableGuard;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
+import com.smartdock.assistant.support.AssistantTenantMemberGuard;
+import com.smartdock.assistant.support.PlatformAdminResolver;
+import com.smartdock.shared.tenant.support.TenantContext;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.log.annotation.Log;
@@ -33,6 +37,14 @@ import java.util.Map;
 public class AssistantQuotaController extends BaseController {
 
     private final AssistantUserQuotaService quotaService;
+    /** Q21：无限额度仅 owner / 平台管理员可设（后端校权，前端隐藏按钮不算权限） */
+    private final PlatformAdminResolver platformAdminResolver;
+    /** Q21：关闭计费前校验本单位已有可用模型钥匙 */
+    private final AssistantBillingDisableGuard billingDisableGuard;
+    /** Q22-1：统一租户上下文（平台管理员动态租户优先、校验租户启用） */
+    private final TenantContext tenantContext;
+    /** 目标成员归属校验：跨租户 userId 不能改别家额度 */
+    private final AssistantTenantMemberGuard targetMemberGuard;
 
     /** 用户额度页数据（分页行：用户/部门/覆盖值/今日回合/本月费用/状态）；pageSize 收口 ≤100 防逐行 Redis 放大 */
     @SaCheckPermission("smartdock:assistant:config")
@@ -41,7 +53,7 @@ public class AssistantQuotaController extends BaseController {
                                        @RequestParam(required = false) String disabledOnly,
                                        @RequestParam(defaultValue = "1") int pageNum,
                                        @RequestParam(defaultValue = "10") int pageSize) {
-        return R.ok(quotaService.pageList(LoginHelper.getTenantId(), keyword, disabledOnly,
+        return R.ok(quotaService.pageList(tenantId(), keyword, disabledOnly,
             Math.max(1, pageNum), Math.min(Math.max(1, pageSize), 100)));
     }
 
@@ -50,7 +62,10 @@ public class AssistantQuotaController extends BaseController {
     @Log(title = "AI助手-额度重置", businessType = BusinessType.UPDATE)
     @PostMapping("/reset")
     public R<Void> reset(@RequestBody Map<String, Object> body) {
-        quotaService.resetToday(LoginHelper.getTenantId(), asLong(body.get("userId")));
+        String tenant = tenantId();
+        Long userId = asLong(body == null ? null : body.get("userId"));
+        targetMemberGuard.requireTenantMember(tenant, userId);
+        quotaService.resetToday(tenant, userId);
         return R.ok();
     }
 
@@ -60,9 +75,13 @@ public class AssistantQuotaController extends BaseController {
     @Log(title = "AI助手-额度限额", businessType = BusinessType.UPDATE)
     @PostMapping("/limits")
     public R<Void> limits(@RequestBody Map<String, Object> body) {
-        quotaService.updateLimits(LoginHelper.getTenantId(), asLong(body.get("userId")),
-            asInteger(body.get("roundLimit")), asInteger(body.get("websearchLimit")),
-            asInteger(body.get("creditLimit")));
+        String tenant = tenantId();
+        Long userId = asLong(body == null ? null : body.get("userId"));
+        targetMemberGuard.requireTenantMember(tenant, userId);
+        quotaService.updateLimits(tenant, userId,
+            asInteger(body == null ? null : body.get("roundLimit")),
+            asInteger(body == null ? null : body.get("websearchLimit")),
+            asInteger(body == null ? null : body.get("creditLimit")));
         return R.ok();
     }
 
@@ -71,7 +90,10 @@ public class AssistantQuotaController extends BaseController {
     @Log(title = "AI助手-额度禁用", businessType = BusinessType.UPDATE)
     @PostMapping("/disable")
     public R<Void> disable(@RequestBody Map<String, Object> body) {
-        quotaService.setDisabled(LoginHelper.getTenantId(), asLong(body.get("userId")), true);
+        String tenant = tenantId();
+        Long userId = asLong(body == null ? null : body.get("userId"));
+        targetMemberGuard.requireTenantMember(tenant, userId);
+        quotaService.setDisabled(tenant, userId, true);
         return R.ok();
     }
 
@@ -80,8 +102,65 @@ public class AssistantQuotaController extends BaseController {
     @Log(title = "AI助手-额度启用", businessType = BusinessType.UPDATE)
     @PostMapping("/enable")
     public R<Void> enable(@RequestBody Map<String, Object> body) {
-        quotaService.setDisabled(LoginHelper.getTenantId(), asLong(body.get("userId")), false);
+        String tenant = tenantId();
+        Long userId = asLong(body == null ? null : body.get("userId"));
+        targetMemberGuard.requireTenantMember(tenant, userId);
+        quotaService.setDisabled(tenant, userId, false);
         return R.ok();
+    }
+
+    /**
+     * Q21（2026-12-16）：显式「无限」档开关（开启=仅 owner/平台管理员 + 二次确认 + 留痕；撤销同口）。
+     * 只免按人每日回合/积分上限，照常记账扣费、照常受租户钱闸/钱包冻结/安全底线约束。
+     */
+    @SaCheckPermission("smartdock:assistant:quota:edit")
+    @Log(title = "AI助手-额度不限", businessType = BusinessType.UPDATE)
+    @PostMapping("/unlimited")
+    public R<Void> unlimited(@RequestBody Map<String, Object> body) {
+        Long operator = LoginHelper.getUserId();
+        if (platformAdminResolver == null || !platformAdminResolver.isPlatformAdmin(operator)) {
+            throw new ServiceException("仅 owner 或平台管理员可设置无限额度", 403);
+        }
+        Long userId = asLong(body == null ? null : body.get("userId"));
+        Boolean unlimited = asBoolean(body == null ? null : body.get("unlimited"));
+        if (userId == null || unlimited == null) {
+            throw new ServiceException("请指定成员并明确开启或撤销无限额度", 400);
+        }
+        if (unlimited && !Boolean.TRUE.equals(asBoolean(body.get("confirm")))) {
+            throw new ServiceException("开启无限额度需要二次确认（confirm=true）", 400);
+        }
+        String tenant = tenantId();
+        targetMemberGuard.requireTenantMember(tenant, userId);
+        quotaService.setUnlimited(tenant, userId, unlimited, operator);
+        return R.ok();
+    }
+
+    /** 关闭计费前的只读校验：本单位没有可用模型钥匙时返回 canDisable=false 与人话原因 */
+    @SaCheckPermission("smartdock:assistant:config")
+    @GetMapping("/billing-disable-check")
+    public R<AssistantBillingDisableGuard.CheckResult> billingDisableCheck() {
+        return R.ok(billingDisableGuard.check(tenantId()));
+    }
+
+    private String tenantId() {
+        return tenantContext.resolveTenantId();
+    }
+
+    private Boolean asBoolean(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        String s = v.toString().trim();
+        if ("true".equalsIgnoreCase(s) || "1".equals(s)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(s) || "0".equals(s)) {
+            return false;
+        }
+        throw new ServiceException("布尔参数格式不正确", 400);
     }
 
     /**

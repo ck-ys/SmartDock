@@ -2,23 +2,28 @@
   <el-dialog v-model="visible" title="试运行结果 · 本次不执行" width="480px" append-to-body>
     <div v-loading="loading" class="pv-body">
       <template v-if="data">
-        <div class="pv-line">
-          <span>估算依据</span>
-          <b>{{ estimateText }}</b>
-        </div>
-        <div class="pv-line">
-          <span>本周已用 / 预算</span>
-          <b>{{ data.weeklyBudget > 0 ? `${data.weeklyUsed} / ${data.weeklyBudget} 积分` : `本周已用 ${data.weeklyUsed} 积分 · 未设预算` }}</b>
-        </div>
-        <div class="pv-line">
-          <span>单次预算</span>
-          <b>{{ data.perRunBudget > 0 ? `${data.perRunBudget} 积分` : '未设单次上限' }}</b>
-        </div>
-        <div class="pv-line">
-          <span>结论</span>
-          <b :class="data.wouldBlock ? 'pv-warn' : 'pv-ok'">{{ data.reasonText }}</b>
-        </div>
-        <p class="pv-tip">不调用模型、不扣费、不产生运行记录；实际扣费以结算为准。</p>
+        <template v-if="billingOff">
+          <p class="pv-tip">{{ BILLING_OFF_BUDGET_TEXT }}</p>
+        </template>
+        <template v-else>
+          <div class="pv-line">
+            <span>估算依据</span>
+            <b>{{ estimateText }}</b>
+          </div>
+          <div class="pv-line">
+            <span>本周已用 / 预算</span>
+            <b>{{ data.weeklyBudget > 0 ? `${data.weeklyUsed} / ${data.weeklyBudget} 积分` : `本周已用 ${data.weeklyUsed} 积分 · 未设预算` }}</b>
+          </div>
+          <div class="pv-line">
+            <span>单次预算</span>
+            <b>{{ data.perRunBudget > 0 ? `${data.perRunBudget} 积分` : '未设单次上限' }}</b>
+          </div>
+          <div class="pv-line">
+            <span>结论</span>
+            <b :class="data.wouldBlock ? 'pv-warn' : 'pv-ok'">{{ data.reasonText }}</b>
+          </div>
+          <p class="pv-tip">不调用模型、不扣费、不产生运行记录；实际扣费以结算为准。</p>
+        </template>
       </template>
       <div v-else-if="failed" class="pv-tip">预估没读出来，关掉重试即可；这不代表预算有问题。</div>
     </div>
@@ -31,6 +36,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { AutomationBudgetPreview } from '@/api/smartdock/assistant/automation';
+import { BILLING_OFF_BUDGET_TEXT, isBillingOff } from './budgetState';
 
 /** 试运行结果弹窗（列表行与详情页共用；Q1 板三态文案由后端 reasonText 提供） */
 const props = defineProps<{
@@ -46,6 +52,9 @@ const visible = computed({
   get: () => props.modelValue,
   set: (value: boolean) => emit('update:modelValue', value)
 });
+
+/** Q4-1：计费关闭时不展示假 0 的估算/预算行 */
+const billingOff = computed(() => isBillingOff(props.data));
 
 /**
  * 估算依据一句话。估到 0 分两种情况：这次运行真没消耗，或运行早于两层账本、

@@ -44,11 +44,11 @@ export interface NoModelActions {
  */
 export function noModelActions(input: { canConfigure: boolean; canEnterBackend: boolean }): NoModelActions {
   if (input.canConfigure) {
-    return { primary: 'configure', hint: '大约两分钟：选厂商 → 填钥匙 → 设为默认模型。' };
+    return { primary: 'configure', hint: '大约两分钟：选厂商 → 填钥匙 → 拉取或添加模型。' };
   }
   return {
     primary: input.canEnterBackend ? 'backend' : null,
-    hint: '由 owner 在「模型与钥匙」里接入模型；接好后点「我已配好」。'
+    hint: '由 owner 在「模型设置」里接入模型；接好后点「我已配好」。'
   };
 }
 

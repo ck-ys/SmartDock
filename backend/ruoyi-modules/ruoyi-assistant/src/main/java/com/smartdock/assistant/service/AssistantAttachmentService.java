@@ -3,6 +3,7 @@ package com.smartdock.assistant.service;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.smartdock.assistant.domain.model.AssistantAttachment;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.engine.core.AssistantInstanceContext;
@@ -96,9 +97,10 @@ public class AssistantAttachmentService {
         if (threadId == null || threadId.isBlank() || ossId == null) {
             throw new ServiceException("缺少文件或会话标识");
         }
+        String tid = threadId.trim();
         // 幂等+复活判定（G2 批G 1008）：查重含软删行——唯一索引 uk(tenant,thread,oss)
         // 不含 del_flag，对软删行 insert 必撞约束 500，须走「复活即重解析」而非新插入
-        AssistantAttachment exists = attachmentMapper.selectByOssAny(tenantId, threadId, ossId);
+        AssistantAttachment exists = attachmentMapper.selectByOssAny(tenantId, tid, ossId);
         if (exists != null && "0".equals(exists.getDelFlag())) {
             // 086/ISSUE-F14-06 修：幂等短路补属主谓词——原版直接 return 跳过了下面的
             // thread 归属/G1 文件属主校验，同租户他人猜中 (threadId,ossId) 可读附件元数据
@@ -107,10 +109,21 @@ public class AssistantAttachmentService {
             }
             return exists;
         }
-        // thread 归属：会话已建且属主非本人 → 拒（防把附件挂进他人会话）
-        AssistantConversation conv = conversationMapper.selectByThread(tenantId, threadId);
-        if (conv != null && !conv.getUserId().equals(userId)) {
-            throw new ServiceException("无权向该会话添加附件");
+        // thread 归属（Q13）：新会话首次上传自动建草稿；已建会话属主非本人 → 拒
+        AssistantConversation conv = conversationMapper.selectByThread(tenantId, tid);
+        if (conv == null) {
+            AssistantConversation draft = new AssistantConversation();
+            draft.setId(IdWorker.getId());
+            draft.setTenantId(tenantId);
+            draft.setUserId(userId);
+            draft.setThreadId(tid);
+            draft.setStatus("ACTIVE");
+            draft.setDelFlag("0");
+            conversationMapper.insertDraftIgnore(draft);
+            conv = conversationMapper.selectByThread(tenantId, tid);
+        }
+        if (conv == null || !userId.equals(conv.getUserId())) {
+            throw new ServiceException("无权向该会话添加附件", 403);
         }
         SysOssVo oss = sysOssService.getById(ossId);
         if (oss == null || oss.getOssId() == null) {
@@ -127,7 +140,7 @@ public class AssistantAttachmentService {
             throw new ServiceException("暂不支持该格式，可上传 docx/xlsx/pptx/pdf/txt");
         }
         // 挂载位判定：新插入与复活都占位（幂等命中既有活跃行不占新位，提前 return 了）
-        List<AssistantAttachment> current = attachmentMapper.listByThread(tenantId, threadId, userId);
+        List<AssistantAttachment> current = attachmentMapper.listByThread(tenantId, tid, userId);
         if (current.size() >= MAX_PER_THREAD) {
             throw new ServiceException("每个会话最多挂 " + MAX_PER_THREAD + " 个附件，请先移除旧文件");
         }
@@ -148,7 +161,7 @@ public class AssistantAttachmentService {
         }
         AssistantAttachment row = new AssistantAttachment();
         row.setTenantId(tenantId);
-        row.setThreadId(threadId.trim());
+        row.setThreadId(tid);
         row.setUserId(userId);
         row.setOssId(ossId);
         row.setFileName(oss.getOriginalName());
@@ -161,7 +174,7 @@ public class AssistantAttachmentService {
             // 085/ISSUE-F14-05 修：并发 register 同 (tenant,thread,oss) 撞 uk——赢家已
             // 落行，败家重查按幂等语义返回现状（原版上抛=全局"发生未知异常"，用户拿
             // 不到可行动信息）。重查仍空=极端时序，按登记冲突给人话
-            AssistantAttachment winner = attachmentMapper.selectByOssAny(tenantId, threadId, ossId);
+            AssistantAttachment winner = attachmentMapper.selectByOssAny(tenantId, tid, ossId);
             if (winner != null && "0".equals(winner.getDelFlag())) {
                 return winner;
             }
@@ -177,7 +190,11 @@ public class AssistantAttachmentService {
      *  开工时刷新即计时起点；排队(PENDING)再久不误报（单线程队列积压是常态），
      *  重启丢队列由 {@link #recoverPendingOnStartup()} 重排自愈。 */
     public List<AssistantAttachment> listOwned(String tenantId, Long userId, String threadId) {
-        List<AssistantAttachment> rows = attachmentMapper.listByThread(tenantId, threadId, userId);
+        String tid = threadId == null ? "" : threadId.trim();
+        if (tid.isEmpty()) {
+            return List.of();
+        }
+        List<AssistantAttachment> rows = attachmentMapper.listByThread(tenantId, tid, userId);
         Date now = new Date();
         for (AssistantAttachment r : rows) {
             if ("PARSING".equals(r.getParseStatus()) && r.getUpdateTime() != null

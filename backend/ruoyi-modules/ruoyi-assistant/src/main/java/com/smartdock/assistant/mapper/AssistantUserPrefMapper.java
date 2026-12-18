@@ -2,6 +2,7 @@ package com.smartdock.assistant.mapper;
 
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -22,6 +23,10 @@ public interface AssistantUserPrefMapper extends BaseMapper<AssistantUserPref> {
     /** 读本人偏好；无行返回 null（服务层填默认值） */
     @Select("SELECT * FROM assistant_user_pref WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
     AssistantUserPref selectOwn(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
+    /** 清除通道：删本人常规偏好 */
+    @Delete("DELETE FROM assistant_user_pref WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
+    int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
     /** 全量覆盖写（并发安全 UPSERT） */
     @Update("INSERT INTO assistant_user_pref (id, tenant_id, user_id, send_key, stream_output, tools_open,"

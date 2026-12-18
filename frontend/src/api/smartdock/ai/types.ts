@@ -66,6 +66,18 @@ export interface AiConfigVO extends BaseEntity {
   serviceFeeRate?: number;
   /** 业务反馈批1015b Q13：积分消耗倍率（NULL/0 视同 1；订阅租户每回合扣分=基础分×此倍率） */
   creditMultiplier?: number;
+  /** 模型倍率展示（2026-12-17 模型倍率板）：该厂商在本租户的厂商倍率（默认 1.00） */
+  providerMultiplier?: number;
+  /** 模型倍率展示：模型一轮成本 ÷ 平台标准轮成本（两位小数；免费 0.00；缺价 null） */
+  modelMultiplier?: number | null;
+  /** 模型倍率展示：最终倍率 = 厂商倍率 × 模型倍率（两位小数；缺价 null） */
+  finalMultiplier?: number | null;
+  /** 模型倍率展示：是否免费档（FIXED_PER_CALL 且单价 0） */
+  free?: boolean;
+  /** 模型倍率展示：是否知道 CNY 价目（false 时界面显示「—」） */
+  costKnown?: boolean;
+  /** 模型倍率展示：正成本舍入成 0.00 时为 true（界面显示「<0.01x」） */
+  rateUnderflow?: boolean;
   /** 思考模式强度(空=关闭/low/medium/high/max) */
   reasoningEffort?: string;
   remark?: string;
@@ -165,6 +177,19 @@ export interface AiProviderAccessForm {
   enabled?: string;
 }
 
+/** 厂商倍率（2026-12-17 模型倍率板 Q2-1）：每租户每厂商一个值，多把钥匙共用 */
+export interface AiProviderRateVO {
+  tenantId: string;
+  provider: string;
+  providerMultiplier: number;
+}
+
+export interface AiProviderRateForm {
+  tenantId?: string;
+  provider: string;
+  providerMultiplier: number;
+}
+
 /** 厂商整厂删除影响面/结果（2026-12-09 Q3-1；dryRun=只预检不写库） */
 export interface AiProviderDeleteVO {
   tenantId: string;
@@ -256,17 +281,46 @@ export interface AiUsageVO {
   success?: '0' | '1';
   errorMsg?: string;
   createTime?: string;
+  /** Q4-1 缺价格标记：false 时金额显示 --，不做 0 兜底 */
+  costKnown?: boolean;
 }
 
 /** AI 消耗统计 */
 export interface AiUsageSummary {
   totalCalls: number;
   successCalls: number;
-  totalCost: number;
+  totalCost: number | null;
   successRate: number;
   byCaller: Record<string, number>;
-  costByCaller: Record<string, number>;
-  dailyCost: Record<string, number>;
+  costByCaller: Record<string, number | null>;
+  dailyCost: Record<string, number | null>;
+}
+
+/** Q4-1 成本看板：本人今日 / 本月用量与成本概览（GET /ai-usage/overview，所有登录用户） */
+export interface AiUsageOverviewVO {
+  todayTokens: number;
+  /** 缺模型价格时为 null；costKnown=false 同样按缺价格显示 -- */
+  todayCostAmount: number | null;
+  todayCostKnown: boolean;
+  monthCostAmount: number | null;
+  monthCostKnown: boolean;
+  billingEnabled: boolean;
+}
+
+/** Q4-1 成本看板：按人汇总行（含 operatorId 为空的「系统/未归属」桶） */
+export interface AiUsageByOperatorRow {
+  operatorId: string | number | null;
+  operatorName: string;
+  calls: number;
+  tokens: number;
+  costAmount: number | null;
+  costKnown: boolean;
+}
+
+/** Q4-1 成本看板：按人汇总响应（GET /ai-usage/by-operator） */
+export interface AiUsageByOperatorVO {
+  rows: AiUsageByOperatorRow[];
+  total: number;
 }
 
 export interface AiModelPriceVO extends BaseEntity {
@@ -303,4 +357,11 @@ export interface AiModelPriceForm {
   /** '1'=手工覆盖，同步不覆盖（手工新增/编辑默认置 1） */
   manualOverride?: '0' | '1' | string;
   remark?: string;
+}
+
+/** Q7 D3：服务端签发的完全访问风险确认回执（绑定当前用户+租户，默认 30 分钟） */
+export interface AssistantFullAccessTicketVO {
+  ticket: string;
+  expiresAt: number;
+  ttlSeconds: number;
 }

@@ -81,6 +81,43 @@ public class AssistantActionService {
     /** 三批③：审计 CSV 导出行数上限（照 AnalyticsService.exportSessions 口径——超限报错引导缩窗） */
     private static final int EXPORT_MAX_ROWS = 50_000;
 
+    /**
+     * Q22-1⑤：跨租户写操作留痕快照（建 agent 时取值，随动作账本行落库）。
+     *
+     * <p>loginTenantId=操作人登录租户；targetTenantId=被操作的目标租户；operatorName=真实操作人显示名；
+     * platformAdmin=操作人是否平台管理员。target 缺省回落 login，login 缺省回落 target（空白一律当空）。</p>
+     */
+    public record Trace(String loginTenantId, String targetTenantId, String operatorName, boolean platformAdmin) {
+        public Trace {
+            loginTenantId = trimToNull(loginTenantId);
+            targetTenantId = trimToNull(targetTenantId);
+            operatorName = trimToNull(operatorName);
+            if (targetTenantId == null) {
+                targetTenantId = loginTenantId;
+            }
+            if (loginTenantId == null) {
+                loginTenantId = targetTenantId;
+            }
+        }
+
+        public static Trace of(String loginTenantId, String targetTenantId, String operatorName,
+                               boolean platformAdmin) {
+            return new Trace(loginTenantId, targetTenantId, operatorName, platformAdmin);
+        }
+
+        public static Trace sameTenant(String tenantId, String operatorName) {
+            return new Trace(tenantId, tenantId, operatorName, false);
+        }
+
+        private static String trimToNull(String value) {
+            if (value == null) {
+                return null;
+            }
+            String trimmed = value.trim();
+            return trimmed.isEmpty() ? null : trimmed;
+        }
+    }
+
     private final AssistantActionMapper actionMapper;
     private final AssistantRunMapper runMapper;
     /** 三批④：save_memory 撤回=记忆行属主删除（本模块内直达，不经 SPI） */
@@ -114,9 +151,24 @@ public class AssistantActionService {
     public OpenResult openExecution(String tenantId, Long userId, String runId, String threadId,
                                      String toolName, String argsJson, String idempotencyKey,
                                      String releaseMode) {
+        return openExecution(tenantId, userId, runId, threadId, toolName, argsJson, idempotencyKey,
+            releaseMode, Trace.sameTenant(tenantId, null));
+    }
+
+    /**
+     * Q22-1⑤：带跨租户留痕的落行。tenantId=被操作目标租户（跨租户写操作落目标租户，被操作单位
+     * 管理员按本租户即可在审计页查到）；trace 带真实操作人/登录租户/平台管理员标记；旧调用方走
+     * 8 参重载时自动按同租户补齐。
+     */
+    public OpenResult openExecution(String tenantId, Long userId, String runId, String threadId,
+                                     String toolName, String argsJson, String idempotencyKey,
+                                     String releaseMode, Trace trace) {
+        Trace t = trace != null ? trace : Trace.sameTenant(tenantId, null);
+        String targetTenant = t.targetTenantId() != null ? t.targetTenantId() : tenantId;
+        String loginTenant = t.loginTenantId() != null ? t.loginTenantId() : targetTenant;
         AssistantAction row = new AssistantAction();
         row.setId(IdWorker.getId());
-        row.setTenantId(tenantId);
+        row.setTenantId(targetTenant);
         row.setUserId(userId);
         row.setRunId(runId);
         row.setThreadId(threadId);
@@ -125,6 +177,10 @@ public class AssistantActionService {
         row.setStatus(STATUS_EXECUTING);
         row.setIdempotencyKey(idempotencyKey);
         row.setReleaseMode(releaseMode);
+        row.setOperatorName(t.operatorName());
+        row.setLoginTenantId(loginTenant);
+        row.setTargetTenantId(targetTenant);
+        row.setPlatformAdmin(t.platformAdmin() ? "1" : "0");
         int inserted = actionMapper.insertIgnoreKey(row);
         AssistantAction bound = actionMapper.selectByKey(idempotencyKey);
         if (bound != null && !bound.getUserId().equals(userId)) {
@@ -183,18 +239,34 @@ public class AssistantActionService {
      */
     public void recordRejected(String tenantId, Long userId, String runId, String threadId,
                                String toolName, String toolCallId, String reason) {
+        recordRejected(tenantId, userId, runId, threadId, toolName, toolCallId, reason, null);
+    }
+
+    /** Q22-1⑤：拒绝留痕同样支持跨租户留痕（trace 为空时目标租户=tenantId，查询侧回退 sys_user）。 */
+    public void recordRejected(String tenantId, Long userId, String runId, String threadId,
+                               String toolName, String toolCallId, String reason, Trace trace) {
+        String targetTenant = trace != null && trace.targetTenantId() != null
+            ? trace.targetTenantId() : tenantId;
         AssistantAction row = new AssistantAction();
         row.setId(IdWorker.getId());
-        row.setTenantId(tenantId);
+        row.setTenantId(targetTenant);
         row.setUserId(userId);
         row.setRunId(runId);
         row.setThreadId(threadId);
         row.setToolName(toolName);
         row.setStatus(STATUS_REJECTED);
         row.setResultSummary(truncate(reason));
+        row.setTargetTenantId(targetTenant);
+        if (trace != null) {
+            row.setLoginTenantId(trace.loginTenantId() != null ? trace.loginTenantId() : targetTenant);
+            row.setOperatorName(trace.operatorName());
+            row.setPlatformAdmin(trace.platformAdmin() ? "1" : "0");
+        } else {
+            row.setPlatformAdmin("0");
+        }
         // 三审回修（P2）：键列宽 128，runId（客户端可控，最长 128）+toolCallId 拼接过长会
         // 插入报错被 enricher 吞成 warn=审计静默丢失——超长截断（实际 UUID 形态恒不触发）
-        String key = "assistant:" + tenantId + ":" + runId + ":rej:" + toolCallId;
+        String key = "assistant:" + targetTenant + ":" + runId + ":rej:" + toolCallId;
         row.setIdempotencyKey(key.length() > 128 ? key.substring(0, 128) : key);
         actionMapper.insertRejected(row);
     }
@@ -255,8 +327,15 @@ public class AssistantActionService {
         StringBuilder csv = new StringBuilder("\uFEFF"); // Excel 兼容 BOM
         csv.append("时间,成员,工具,放行方式,状态,结果摘要\r\n");
         for (com.smartdock.assistant.domain.model.AssistantActionLogVo r : rows) {
+            String member = r.getOperatorName() != null && !r.getOperatorName().isBlank()
+                ? r.getOperatorName() : (r.getUserName() == null ? "" : r.getUserName());
+            if (Boolean.TRUE.equals(r.getPlatformAdmin()) && !member.isBlank()) {
+                member = "平台管理员（" + member + "）";
+            } else if (Boolean.TRUE.equals(r.getPlatformAdmin())) {
+                member = "平台管理员";
+            }
             csv.append(csvCell(r.getCreateTime() == null ? "" : fmt.format(r.getCreateTime()))).append(',')
-                .append(csvCell(r.getUserName() == null ? "" : r.getUserName())).append(',')
+                .append(csvCell(member)).append(',')
                 .append(csvCell(r.getToolName() == null ? "" : r.getToolName())).append(',')
                 .append(csvCell(com.smartdock.assistant.engine.core.AssistantReleaseMode.display(r.getReleaseMode()))).append(',')
                 .append(csvCell(r.getStatus() == null ? "" : r.getStatus())).append(',')
@@ -396,9 +475,10 @@ public class AssistantActionService {
     /**
      * 撤回一次自动执行的操作（三批④，2026-11-01；14 号补偿重做，2026-12-10）。
      *
-     * <p>租户源=登录快照（controller 传 {@code LoginHelper.getLoginUser().getTenantId()}，
-     * 与账本执行行 tenant_id 同源——建行时即快照；不做任何动态租户解析：超管切租户态
-     * 动态值≠快照会查不到行→403，可撤回功能失效）。行归属不符 fail-closed 403（不误删）。</p>
+     * <p>租户源=controller 经 {@code ActiveScopeResolver→TenantContext} 解析出的生效租户
+     * （平台管理员动态选中租户优先、登录回退；非平台强制登录租户），与 Q22-1⑤ 账本执行行
+     * {@code tenant_id}（AgentFactory 建行时 fileTenantId=动态租户优先）同源；行归属不符
+     * fail-closed 403（不误删）。</p>
      *
      * <p><b>为什么不再整套包事务</b>：业务动作里包含磁盘操作（文件退回），它跟数据库不可能同提交。
      * 原来的 {@code @Transactional} 只保证「库回滚」，盘上已经恢复的内容退不回去。现在改成三拍：

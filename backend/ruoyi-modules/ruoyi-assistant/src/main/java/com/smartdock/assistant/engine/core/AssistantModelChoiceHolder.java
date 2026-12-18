@@ -1,6 +1,7 @@
 package com.smartdock.assistant.engine.core;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -62,7 +63,7 @@ public final class AssistantModelChoiceHolder {
     private static final Long NO_PICK = 0L;
 
     /** 白名单集合 → 指纹串（空集=空串；排序后拼接保证集合相等则指纹相等） */
-    public static String scopeFingerprint(java.util.Set<Long> scopeIds) {
+    public static String scopeFingerprint(Set<Long> scopeIds) {
         if (scopeIds == null || scopeIds.isEmpty()) {
             return "";
         }
@@ -77,10 +78,21 @@ public final class AssistantModelChoiceHolder {
      * ——scope/默认 ID 都不变但星标切换/默认行停用时，实际生效模型已变，旧指纹抓不住
      * （缓存 agent 继续跑旧模型最长 60 分钟、徽标却显示新名字的"看 A 跑 B"）。
      */
-    public static String defaultAwareFingerprint(java.util.Set<Long> scopeIds, Long assistantDefaultConfigId,
+    public static String defaultAwareFingerprint(Set<Long> scopeIds, Long assistantDefaultConfigId,
                                                  String usableSignature) {
+        return defaultAwareFingerprint(scopeIds, assistantDefaultConfigId, usableSignature, "tenant");
+    }
+
+    /**
+     * Q8/Q19：作用域（personal/company/team/tenant）决定工具闸/技能可见面，建 agent 时固化；
+     * 同 thread 切换作用域必须让缓存 agent 失效重建（dsfh-data-boundary P1-11）。
+     */
+    public static String defaultAwareFingerprint(Set<Long> scopeIds, Long assistantDefaultConfigId,
+                                                 String usableSignature, String activeScope) {
+        String scope = activeScope == null || activeScope.isBlank() ? "tenant" : activeScope.trim();
         return scopeFingerprint(scopeIds) + "|def:" + (assistantDefaultConfigId == null ? "" : assistantDefaultConfigId)
-            + "|sig:" + (usableSignature == null ? "" : usableSignature);
+            + "|sig:" + (usableSignature == null ? "" : usableSignature)
+            + "|scope:" + scope;
     }
 
     /** AgentFactory 建 agent 后回写本次基准（picked 原值；null=本次按默认链建，记哨兵 0） */

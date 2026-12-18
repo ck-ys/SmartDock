@@ -29,4 +29,15 @@ describe('部署形态卡片与升降级', () => {
       }
     }
   });
+
+  it('Shared 口径指向「企业后台 → 用户管理」，不再出现不存在的「成员与租户」页/成员页', () => {
+    const allCopy = MODE_ORDER.flatMap((mode) => {
+      const card = MODE_CARDS[mode];
+      return [card.title, card.human, card.init, card.upgradeNote, card.downgradeNote];
+    }).join('\n');
+    expect(allCopy).not.toContain('成员与租户');
+    expect(allCopy).not.toContain('成员页');
+    expect(allCopy).toContain('企业后台');
+    expect(allCopy).toContain('用户管理');
+  });
 });

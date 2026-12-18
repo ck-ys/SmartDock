@@ -21,6 +21,9 @@ public class AutomationBudgetPreviewVo implements Serializable {
 
     private String title;
 
+    /** Q4-1：本租户计费模块是否开启（真实布尔；前端据此隐藏预算数字，缺字段按开启兼容） */
+    private Boolean billingEnabled;
+
     /** 估算依据：最近一次成功运行 id；null=没有历史（首次运行按 0 估） */
     private Long basedOnRunId;
 

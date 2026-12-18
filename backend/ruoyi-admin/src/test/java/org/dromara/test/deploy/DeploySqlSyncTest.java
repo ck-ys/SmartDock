@@ -175,6 +175,39 @@ class DeploySqlSyncTest {
     }
 
     @Test
+    void newAssistantTablesThreadIdMatchesExistingWidth() throws IOException {
+        Path repo = repoRoot();
+        String baseline = norm(repo.resolve("backend/script/sql/baseline/01_schema.sql"));
+        Matcher existing = Pattern.compile("CREATE TABLE public\\.assistant_conversation \\(.*?\\);",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(baseline);
+        assertTrue(existing.find(), "baseline 里没找到既有 assistant_conversation 建表语句");
+        assertTrue(Pattern.compile("thread_id character varying\\(128\\)", Pattern.CASE_INSENSITIVE)
+            .matcher(existing.group()).find(), "既有助手表 thread_id 口径应为 varchar(128)");
+        for (String table : List.of("assistant_blocked_capability", "assistant_workspace_trash")) {
+            Matcher t = Pattern.compile("CREATE TABLE public\\." + table + " \\(.*?\\);",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(baseline);
+            assertTrue(t.find(), "baseline 里没找到 " + table + " 建表语句");
+            assertTrue(Pattern.compile("thread_id character varying\\(128\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(t.group()).find(), table + " 的 thread_id 必须与既有助手表一致为 varchar(128)");
+        }
+        String batch1 = norm(repo.resolve("backend/script/sql/migration/2026-12-17_three_boards_batch1.sql"));
+        for (String table : List.of("assistant_blocked_capability", "assistant_workspace_trash")) {
+            Matcher t = Pattern.compile("CREATE TABLE IF NOT EXISTS public\\." + table + " \\(.*?\\);",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(batch1);
+            assertTrue(t.find(), "2026-12-17 迁移里没找到 " + table + " 建表语句");
+            assertTrue(Pattern.compile("thread_id character varying\\(128\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(t.group()).find(), "2026-12-17 迁移里 " + table + " 的 thread_id 也应为 varchar(128)");
+        }
+        Path migration = repo.resolve("backend/script/sql/migration/2026-12-18_three_boards_thread_id_128.sql");
+        assertTrue(Files.exists(migration), "缺两张新表 thread_id 加宽到 128 的增量迁移");
+        String sql = norm(migration).replaceAll("\\s+", " ");
+        assertTrue(sql.contains("ALTER TABLE public.assistant_blocked_capability ALTER COLUMN thread_id TYPE character varying(128)"),
+            "迁移里要把 assistant_blocked_capability.thread_id 放宽到 128");
+        assertTrue(sql.contains("ALTER TABLE public.assistant_workspace_trash ALTER COLUMN thread_id TYPE character varying(128)"),
+            "迁移里要把 assistant_workspace_trash.thread_id 放宽到 128");
+    }
+
+    @Test
     void theSchemaSelfCheckListsEveryTableTheBaselineCreates() throws IOException {
         Path repo = repoRoot();
         Set<String> expected = new TreeSet<>();

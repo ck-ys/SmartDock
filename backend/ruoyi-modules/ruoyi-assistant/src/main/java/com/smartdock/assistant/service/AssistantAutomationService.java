@@ -10,7 +10,9 @@ import com.smartdock.assistant.domain.model.AutomationRun;
 import com.smartdock.assistant.domain.vo.AutomationApproverVo;
 import com.smartdock.assistant.domain.vo.AutomationBudgetPreviewVo;
 import com.smartdock.assistant.domain.vo.AutomationRunVo;
+import com.smartdock.assistant.domain.vo.AutomationTemplateVo;
 import com.smartdock.assistant.domain.vo.AutomationVo;
+import com.smartdock.aibilling.service.BillingGate;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
 import com.smartdock.mapper.AiCreditLedgerMapper;
@@ -68,6 +70,10 @@ public class AssistantAutomationService {
     private final TenantWalletLedgerMapper walletLedgerMapper;
     /** 平台转向 B2：自动化引用了已关模块 → 暂停一次，不按失败计数 */
     private final AutomationModuleGuard moduleGuard;
+    /** Q4-1：租户计费开关（只读下发 billingEnabled，不改预算判定） */
+    private final BillingGate billingGate;
+    /** Q20-1：租户停用/到期时暂停认领、立即运行与审批执行 */
+    private final TenantAvailabilityGate availabilityGate;
 
     // ---------------------------------------------------------------- 查询
 
@@ -83,6 +89,14 @@ public class AssistantAutomationService {
 
     public AutomationVo detail(String tenantId, Long userId, Long id, boolean canManageBuiltin) {
         return toVo(requireVisible(tenantId, userId, id), canManageBuiltin);
+    }
+
+    /**
+     * 定时任务模板列表（平台转向 Q6-1，2026-12-15）：模块未开的模板不隐藏，
+     * 下发 available=false + disabledReason（依赖任务模块，含画像闭包说明）。
+     */
+    public List<AutomationTemplateVo> listTemplates(String tenantId) {
+        return AutomationTemplateCatalog.list(moduleGuard.closedModules(tenantId));
     }
 
     /**
@@ -102,12 +116,19 @@ public class AssistantAutomationService {
                 budgetGuard.weeklyUsed(tenantId, a.getId()),
                 lastRunId == null ? 0 : budgetGuard.estimateOfRun(tenantId, lastRunId));
         }
-        return previewOf(a, state, lastRunId);
+        return previewOf(a, state, lastRunId, billingGate.isOpen(tenantId));
     }
 
     /** 纯函数：预算状态 → 试运行预估 VO（单测直接打这里，不连库） */
     static AutomationBudgetPreviewVo previewOf(Automation a, AutomationBudgetGuard.State s, Long lastRunId) {
+        return previewOf(a, s, lastRunId, true);
+    }
+
+    /** 纯函数重载：调用方传入租户计费开关真实值 */
+    static AutomationBudgetPreviewVo previewOf(Automation a, AutomationBudgetGuard.State s, Long lastRunId,
+                                               boolean billingEnabled) {
         AutomationBudgetPreviewVo vo = new AutomationBudgetPreviewVo();
+        vo.setBillingEnabled(billingEnabled);
         vo.setAutomationId(a.getId());
         vo.setTitle(a.getTitle());
         vo.setBasedOnRunId(lastRunId);
@@ -230,6 +251,12 @@ public class AssistantAutomationService {
 
     public AutomationVo toggle(String tenantId, Long userId, Long id, boolean enabled) {
         Automation a = requireOwn(tenantId, userId, id);
+        if (enabled) {
+            availabilityGate.assertAvailable(tenantId);
+            if (a.getPauseReason() != null && a.getPauseReason().startsWith("TENANT_")) {
+                throw new ServiceException("租户级暂停需由租户负责人确认恢复", 403);
+            }
+        }
         LocalDateTime next = enabled
             ? AutomationSchedule.next(now(), a.getScheduleType(), a.getScheduleTime(), a.getWeekdays())
             : null;
@@ -254,6 +281,10 @@ public class AssistantAutomationService {
     /** 立即运行一次（题6 甲：失败不自动重试，手动重跑走这里） */
     public Long runNow(String tenantId, Long userId, Long id) {
         Automation a = requireOwn(tenantId, userId, id);
+        availabilityGate.assertAvailable(tenantId);
+        if (a.getPauseReason() != null) {
+            throw new ServiceException("自动化已暂停，请确认恢复后再运行", 400);
+        }
         if (runMapper.countRunning(tenantId, a.getId()) > 0) {
             throw new ServiceException("这条自动化正在运行，稍等它跑完", 409);
         }
@@ -334,10 +365,15 @@ public class AssistantAutomationService {
 
     /** 审批通过：PENDING_APPROVAL → RUNNING 并重新提交执行（这一次跳过预算闸） */
     public AutomationRunVo approve(String tenantId, Long userId, Long runId, String note, boolean admin) {
+        availabilityGate.assertAvailable(tenantId);
         AutomationRun run = requirePending(tenantId, runId);
         Automation a = automationMapper.selectOne(tenantId, run.getAutomationId());
         if (a == null) {
             throw new ServiceException("自动化不存在", 404);
+        }
+        // Q20-1：生命周期暂停中的自动化不能审批放行（待办审批转人工≠暂停失效）
+        if (a.getPauseReason() != null) {
+            throw new ServiceException("自动化已暂停，请确认恢复后再审批", 400);
         }
         assertApprover(a, userId, admin);
         // approve SQL 会把 error_message 清零；先把「为什么转审批」的原原因抓在手里，
@@ -567,6 +603,11 @@ public class AssistantAutomationService {
         List<Automation> due = automationMapper.claimDue(now, 50);
         List<Claimed> out = new ArrayList<>();
         for (Automation a : due) {
+            if (!availabilityGate.isAvailable(a.getTenantId())) {
+                automationMapper.pauseOne(a.getTenantId(), a.getId(), "TENANT_UNAVAILABLE");
+                log.info("[Automation] 租户不可用，自动化 {} 暂停（不计失败、不发通知）", a.getId());
+                continue;
+            }
             LocalDateTime slot = a.getNextRunAt();
             LocalDateTime base = slot.isBefore(now.minus(AutomationSchedule.CATCH_UP_WINDOW)) ? now : slot;
             LocalDateTime next = AutomationSchedule.next(base, a.getScheduleType(),
@@ -847,6 +888,7 @@ public class AssistantAutomationService {
             }
         }
         vo.setWeeklyUsedCredits(budgetGuard.weeklyUsed(a.getTenantId(), a.getId()));
+        vo.setBillingEnabled(billingGate.isOpen(a.getTenantId()));
         vo.setCanEdit(!builtin);
         vo.setCanToggle(!builtin || canManageBuiltin);
         return vo;

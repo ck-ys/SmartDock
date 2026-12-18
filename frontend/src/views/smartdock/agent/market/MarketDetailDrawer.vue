@@ -29,6 +29,7 @@
 
       <template v-else-if="detail">
         <p class="mkt-detail-sum">{{ detail.summary }}</p>
+        <p class="mkt-detail-bound">市场只提供声明式资产（技能包、连接器、主题），不提供可执行或 UI 代码插件运行时。</p>
 
         <section class="mkt-detail-sec">
           <h3>包含什么</h3>
@@ -336,6 +337,12 @@ function close() {
   margin: 12px 0 0;
   color: var(--d-mut);
   font-size: 12px;
+}
+.mkt-detail-bound {
+  margin: 8px 0 0;
+  color: var(--d-mut);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
 }
 
 .mkt-detail-sec {

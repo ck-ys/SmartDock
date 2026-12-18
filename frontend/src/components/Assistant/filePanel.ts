@@ -10,6 +10,7 @@ import { reactive } from 'vue';
 import type { InjectionKey } from 'vue';
 import { fileErrorMessage } from '@/api/smartdock/assistant/fileErrorMessage';
 import type { WorkspaceFileVo } from '@/api/smartdock/assistant/workspaceFile';
+import type { SandboxMemberStatusVo } from '@/api/smartdock/assistant/runtime';
 
 export type FilePanelMode = 'pending' | 'saved' | 'list';
 
@@ -58,6 +59,10 @@ export interface FilePanelState {
   width: number;
   /** 正在拖宽：让位带的过渡动画这时要停（否则跟着手走会显得发飘） */
   resizing: boolean;
+  /** 被整理过的原路径 → 人话原因（沙箱板 Q1-1 / 契约 §1.1：对应回合的「撤回」由 FE-CARD 据此置灰） */
+  blockedPaths: Record<string, string>;
+  /** 每调一次 openReview() 递增；FilePanel watch 它切到审查页签（契约 §1.1） */
+  reviewTick: number;
 }
 
 export interface FilePanelApi {
@@ -84,6 +89,12 @@ export interface FilePanelApi {
   setWidth: (px: number, persist?: boolean) => void;
   setResizing: (resizing: boolean) => void;
   refreshList: () => Promise<void>;
+  /** 文件被改名/移动：原路径记一笔「无法回滚」原因；切会话/清空时清掉（契约 §1.1） */
+  markFileRelocated: (oldPath: string, newPath: string, action: 'rename' | 'move') => void;
+  /** 文件被删除（回收站）：原路径记一笔「无法回滚」原因 */
+  markFileDeleted: (path: string) => void;
+  /** 回合卡片「审查」直达：打开文件栏（必要时落到清单）并递增 reviewTick */
+  openReview: () => void;
 }
 
 /** 当前这棵组件树里有没有文件栏宿主：工作台 provide(true)，壳层抽屉 provide(false)。
@@ -128,7 +139,9 @@ export function createFilePanelState(loaders?: Partial<FilePanelLoaders>): FileP
     openCount: 0,
     hosted: false,
     width: readStoredWidth(),
-    resizing: false
+    resizing: false,
+    blockedPaths: {},
+    reviewTick: 0
   });
   let source: Partial<FilePanelLoaders> = loaders ?? {};
   /** 在途的清单请求（按会话记）：同一个会话重复的请求合并成一次——历史回合逐条回放时
@@ -145,6 +158,8 @@ export function createFilePanelState(loaders?: Partial<FilePanelLoaders>): FileP
     state.files = [];
     state.listLoaded = false;
     state.listError = '';
+    // 切会话 / 清空：上一个会话的「无法回滚」记录不留到新会话（契约 §1.1）
+    state.blockedPaths = {};
   }
 
   async function refreshList(): Promise<void> {
@@ -335,6 +350,29 @@ export function createFilePanelState(loaders?: Partial<FilePanelLoaders>): FileP
     state.resizing = resizing;
   }
 
+  function markFileRelocated(oldPath: string, newPath: string, action: 'rename' | 'move'): void {
+    if (!oldPath) {
+      return;
+    }
+    const reason = action === 'rename' ? `已改名为 ${newPath}，无法回滚` : `已移动到 ${newPath}，无法回滚`;
+    state.blockedPaths = { ...state.blockedPaths, [oldPath]: reason };
+  }
+
+  function markFileDeleted(path: string): void {
+    if (!path) {
+      return;
+    }
+    state.blockedPaths = { ...state.blockedPaths, [path]: '已删除（回收站），无法回滚' };
+  }
+
+  function openReview(): void {
+    state.open = true;
+    if (state.mode == null) {
+      state.mode = 'list';
+    }
+    state.reviewTick++;
+  }
+
   return {
     state,
     setThread,
@@ -351,7 +389,10 @@ export function createFilePanelState(loaders?: Partial<FilePanelLoaders>): FileP
     setHosted,
     setWidth,
     setResizing,
-    refreshList
+    refreshList,
+    markFileRelocated,
+    markFileDeleted,
+    openReview
   };
 }
 
@@ -375,6 +416,42 @@ function overlayWritten(files: WorkspaceFileVo[], written: Map<string, Workspace
   }
   out.sort((a, b) => a.path.localeCompare(b.path));
   return out;
+}
+
+export type SandboxLineTone = 'ok' | 'off';
+
+export interface SandboxLineModel {
+  tone: SandboxLineTone;
+  /** 行内文字：READY 且 canRunScripts → 「现在可以运行脚本」；否则「现在不能运行脚本：{title}」 */
+  text: string;
+  /** 悬停 title：后端 message 完整说明 */
+  title: string;
+}
+
+/**
+ * Q5-3 文件栏顶部小字（沙箱板 Q5 ★ 案 3，2026-12-17）：文案与数据同源，
+ * 只认后端返回的 state / canRunScripts / title / message，不自己编状态。
+ * 空值或未知状态返回 null（界面不渲染该行）；加载中由组件保持 null，不闪假状态。
+ */
+export function sandboxLineModel(
+  status: SandboxMemberStatusVo | null | undefined
+): SandboxLineModel | null {
+  if (!status || typeof status !== 'object') {
+    return null;
+  }
+  if (status.state !== 'READY' && status.state !== 'NOT_READY' && status.state !== 'ABNORMAL') {
+    return null;
+  }
+  const title = typeof status.title === 'string' ? status.title.trim() : '';
+  const message = typeof status.message === 'string' ? status.message.trim() : '';
+  if (status.state === 'READY' && status.canRunScripts === true) {
+    return { tone: 'ok', text: '现在可以运行脚本', title: message || title };
+  }
+  return {
+    tone: 'off',
+    text: title ? `现在不能运行脚本：${title}` : '现在不能运行脚本',
+    title: message || title
+  };
 }
 
 /** 全局单例：确认卡 / 文件卡 / 文件栏 / 工作台共用同一个（宿主负责 registerLoaders 与 setThread） */

@@ -133,7 +133,13 @@ public class AssistantRuntimeService {
     }
 
     /**
-     * 页面数据（三步的标签按路线给；结果来自最近一次体检）。
+     * 设置页沙箱状态 / 试跑 / 成员状态需要的运行环境快照（不暴露 method 以外的内部状态）。
+     */
+    public record SandboxSnapshot(boolean configured, boolean enabled, boolean ready, String status,
+                                  Long lastCheckAt, List<StepVo> steps, String route, boolean probeFailed) {
+    }
+
+    /** 页面数据（三步的标签按路线给；结果来自最近一次体检）。
      *
      * @param runId     这一趟体检的编号（波 A 第 36 件）：本进程每记下一次结论就换一个；null＝页面上的结果来自上一个进程
      *                  （后端重启后还没测过），页面要标「上次检测于 …」，不能把旧结论当成刚测的
@@ -178,6 +184,9 @@ public class AssistantRuntimeService {
 
     private Scene scene;
 
+    /** 最近一次失败是不是「用前探活」（probeForUse）造成的：给设置页 reasonCategory 区分 PROBE_FAILED / CHECK_FAILED */
+    private volatile boolean lastProbeFailed;
+
     /** 「这台机器」一栏「最近检测」的格式（3.3 节：yyyy-MM-dd HH:mm） */
     private static final DateTimeFormatter CHECKED_AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
@@ -213,6 +222,23 @@ public class AssistantRuntimeService {
     }
 
     /**
+     * 设置页 / 成员状态用的快照：把配置是否齐全、开关、就绪、三步结论与最近失败类型一次取齐。
+     * 失败原因仍只以结构化字段返回，不把原始报错 / 路径交给调用方。
+     */
+    public SandboxSnapshot sandboxSnapshot() {
+        RuntimeVo vo = view();
+        return new SandboxSnapshot(
+            RuntimeConfig.sandboxConfigured(),
+            vo.enabled(),
+            vo.ready(),
+            vo.status(),
+            vo.lastCheckAt(),
+            vo.steps(),
+            vo.route(),
+            lastProbeFailed);
+    }
+
+    /**
      * 打开 / 关闭开关。打开＝先跑三步，全绿才落库为开；任何一步没过就保持关，并把原因写回去。
      * 关闭＝落库为关，状态回到「还没检测」。
      */
@@ -227,6 +253,7 @@ public class AssistantRuntimeService {
                 row.setUpdateTime(new Date());
                 save(row);
                 AssistantRuntimeGate.set(false);
+                lastProbeFailed = false;
                 return voOf(row);
             }
             RuntimeChecker checker = probe();
@@ -293,7 +320,11 @@ public class AssistantRuntimeService {
                 return new RuntimeProbe.Step(false, "管理员没有打开运行环境");
             }
             RuntimeProbe.Step step = probe().probeBeforeUse();
+            if (step.ok()) {
+                lastProbeFailed = false;
+            }
             if (!step.ok() && !step.interrupted()) {
+                lastProbeFailed = true;
                 row.setStepDaemon("0");
                 row.setStatus(STATUS_UNAVAILABLE);
                 row.setDetail(step.detail());
@@ -434,6 +465,7 @@ public class AssistantRuntimeService {
             : null);
         row.setLastCheckAt(new Date());
         currentRunId = UUID.randomUUID().toString();
+        lastProbeFailed = false;
     }
 
     private static boolean readyOf(AssistantRuntimeSetting row) {

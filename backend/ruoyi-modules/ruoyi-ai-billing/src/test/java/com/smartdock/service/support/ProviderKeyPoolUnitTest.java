@@ -161,4 +161,18 @@ class ProviderKeyPoolUnitTest {
         p.evict("T1", "SILICONFLOW", 1L);
         assertThat(p.cooldownUntil("T1", "SILICONFLOW", 1L)).isZero();
     }
+
+    /** 2026-12-16 Q2 附 K-1：主钥匙 = 启用中 id 最小；全停用才兜底 id 最小（hydrateVo 展示同口径） */
+    @Test
+    @Tag("dev")
+    void 主钥匙取启用中id最小_全停用兜底id最小() {
+        ProviderKeyPool p = pool();
+        when(accessMapper.selectList(any(LambdaQueryWrapper.class)))
+            .thenReturn(List.of(key(1, "0"), key(3, "1"), key(2, "1")));
+        assertThat(p.primaryKey("T1", "SILICONFLOW").getId()).isEqualTo(2L);
+
+        when(accessMapper.selectList(any(LambdaQueryWrapper.class)))
+            .thenReturn(List.of(key(3, "0"), key(2, "0"), key(1, "0")));
+        assertThat(p.primaryKey("T1", "SILICONFLOW").getId()).isEqualTo(1L);
+    }
 }

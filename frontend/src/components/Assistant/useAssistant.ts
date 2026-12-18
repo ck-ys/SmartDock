@@ -15,9 +15,17 @@
  */
 import { reactive } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { readSkillId } from './skillState';
 import { autoResolveAllowed } from './hitlAuto';
 import { getAgentPrefs, lastUseKey } from './prefsStore';
+import { resolveStoreIdentity, type IdentityInput } from './assistantScope';
+import {
+  getActiveIdentity,
+  getActiveScope,
+  scopedAssistantKey,
+  subscribeScopeChange,
+  type ScopeIdentity,
+  type ScopeKey
+} from '@/utils/scopeContext';
 import { createAguiClient, type AguiClientOptions, type AguiTurnHandle } from '@/api/smartdock/assistant/aguiClient';
 import {
   getPendingHitl,
@@ -36,6 +44,8 @@ import type { AguiHandlers, AguiMessage, AguiRunInput } from '@/api/smartdock/as
 import { renderMd, renderStream } from './md';
 import { parseToolJson } from './toolJson';
 import { filePanel } from './filePanel';
+import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
+import { ensureFullAccessTicket } from './fullAccessTicket';
 
 /** 批5 Q7-3：追问拉取递进间隔（侧车写库实测比 done 慢 2~8s）。
  *  业务反馈批1015b Q2：累计窗口 18s→30s——侧车生成允许跑到 45s，前端 18s 就放弃
@@ -146,7 +156,10 @@ export const ACT: Record<string, string> = {
   // 运行环境板 v2.3 三层时钟（2026-12-09）：按任务号查后台脚本结果
   job_output: '查任务结果',
   // 文档转换（设计页第一期）
-  convert_document: '转成 PDF'
+  convert_document: '转成 PDF',
+  // 三张板并行大批次 1（2026-12-17）：被挡能力登记与技能库只读查询
+  report_blocked_capability: '登记用不了',
+  search_skill_library: '查技能库'
 };
 
 /** 账本状态→中文（批I 账本两列：真实落库值 DONE/EXECUTING/FAILED/REJECTED/PENDING/REVOKED——
@@ -211,6 +224,9 @@ export interface HitlAsk {
   toolInput?: Record<string, unknown>;
   reason?: string;
   message?: string;
+  /** 后端本轮实际生效档位（interrupt metadata.effectiveAutoLevel）：完全访问自动确认必须以它为准，
+   *  缺失/降级 ask 时绝不代点（防本地缓存回执失效时绕过服务端降级） */
+  effectiveAutoLevel?: string;
   /** 确认卡状态：pending 待确认 → run 已确认执行中（本轮 resume 的 turn 完成后收 done） */
   cardState: 'pending' | 'run' | 'done';
   /** 取消路径标记（卡态 done 时区分「已执行/已取消」） */
@@ -289,6 +305,8 @@ export interface AssistantTurn {
   errorCode: string;
   /** 业务批(1015) Q9：人话化错误背后的原始报错（超时/内部类映射后原文收进折叠详情，排错可查现场） */
   errorDetail?: string;
+  /** Q13：本条用户消息携带的附件卡片（仅展示；实际附件挂在本会话上由后端读取） */
+  attachments?: Array<{ name: string; size?: number }>;
   /** 常规 · 失败自动重试：本轮原始请求（由 runTurn 写入，最多重试一次） */
   retryPayload?: { q: string; stamp: string; fwd: Record<string, unknown> };
   /** 重试深度（0=首轮，1=自动重试轮；≥1 不再重试） */
@@ -374,6 +392,8 @@ export interface AssistantTurn {
 export interface AssistantState {
   turns: AssistantTurn[];
   sending: boolean;
+  /** B2（2026-12-16）：打开/切换会话加载历史中——禁发、界面显示加载骨架，避免拿旧 threadId 发串会话 */
+  opening: boolean;
   /** 队列（v3.18）：排队消息同时上屏灰气泡（Q2A），pending=尚未转正 */
   queue: { text: string; pendingId: number }[];
   queuePaused: boolean;
@@ -387,6 +407,9 @@ export interface AssistantState {
   /** 草稿态：新建后还没发出第一条消息。true 时左栏不插临时行、草稿走固定 draft 作用域；
    *  发出第一条（runTurn）或打开真实会话（rebuildFromHistory）即落 false。 */
   draftMode: boolean;
+  /** Q13（2026-12-15）：草稿会话行已由上传前置创建（createDraftConversation）落库；
+   *  文件栏/会话文件夹上传可用真实 threadId，不再被映射成空串。 */
+  draftCreated: boolean;
   /** 当前会话是否归档（AU-36）：三宿主共享的发送闸——宿主打开会话时写入，resetForNewSession 复位 */
   curConvArchived: boolean;
   /** 同类免确认积累（档1「同类只问一次」）：存确认过的工具名（如 act_remind）；切档/新会话即清 */
@@ -409,6 +432,9 @@ export interface AssistantState {
 export interface UseAssistantOptions extends AguiClientOptions {
   /** 会话持久化键位（传 userId —— E5 刷新/重进按人恢复 threadId） */
   persistKey?: string;
+  /** 作用域集成（Q2/Q3/Q7）：传 identity 时持久化键按 tenantId:userId:scope 分格 */
+  identity?: Partial<ScopeIdentity>;
+  scope?: ScopeKey;
   /** 组件层注入：输入框草稿（队列六条①「草稿自动排队」用） */
   getDraft?: () => string;
   clearDraft?: () => void;
@@ -540,6 +566,7 @@ function emptyTurn(question: string): AssistantTurn {
     memInjected: null,
     memUpdated: [],
     stamp: '',
+    attachments: [],
     startedAt: Date.now(),
     durMs: 0,
     toolCalls: 0,
@@ -561,9 +588,11 @@ function emptyTurn(question: string): AssistantTurn {
 function resetTurnForRetry(turn: AssistantTurn) {
   const keepId = turn.id;
   const keepPayload = turn.retryPayload;
+  const keepAttachments = turn.attachments;
   Object.assign(turn, emptyTurn(turn.question), {
     id: keepId,
     retryPayload: keepPayload,
+    attachments: keepAttachments,
     retryDepth: 1,
     autoRetried: true
   });
@@ -587,10 +616,31 @@ export function releaseRemoteWatch(threadId: string): void {
   remoteWatchThreads.delete(threadId);
 }
 
+function mapAutoLevel(raw: string | null): AssistantState['autoLevel'] {
+  if (raw === 'ask' || raw === 'self' || raw === 'plan' || raw === 'full') {
+    return raw;
+  }
+  if (raw === 'once' || raw === 'fileauto') {
+    return 'self';
+  }
+  if (raw === 'auto') {
+    return 'full';
+  }
+  return 'ask';
+}
+
 export function useAssistant(options: UseAssistantOptions = {}) {
   const history: AguiMessage[] = options.history ?? [];
   // E5 会话重建：threadId 按 persistKey 持久化（刷新/重进续同一会话——后端按 threadId 记忆）
-  const persistKey = options.persistKey;
+  let persistKey: string | undefined = options.persistKey;
+  let scopedMode = options.identity !== undefined;
+  let currentScope: ScopeKey = options.scope ?? getActiveScope();
+  let currentIdentity: ScopeIdentity = scopedMode
+    ? resolveStoreIdentity(options.identity)
+    : { tenantId: '', userId: persistKey ? persistKey.split(':').pop() || 'anon' : 'anon' };
+  if (!persistKey && scopedMode) {
+    persistKey = scopedAssistantKey('thread', currentIdentity, currentScope);
+  }
   // E-10（2026-11-06）：存储读取统一走 try——隐私模式/配额满时 getItem 会抛，
   // 裸读会让整个 useAssistant setup 炸掉（界面整块空白）；setItem 早就都包了 try，读写要对称
   const safeGet = (k: string): string | null => {
@@ -601,7 +651,13 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
   };
   const savedThread = persistKey ? safeGet(persistKey) : null;
-  const prefs = getAgentPrefs(persistKey ? persistKey.split(':').pop() || 'anon' : 'anon');
+  let prefs = scopedMode
+    ? getAgentPrefs(currentIdentity, currentScope)
+    : getAgentPrefs(currentIdentity.userId || 'anon');
+  const lastUseStorageKey = (): string =>
+    scopedMode ? lastUseKey(currentIdentity, currentScope) : lastUseKey(currentIdentity.userId || 'anon');
+  const modelPinKeyFor = (tid: string): string =>
+    scopedAssistantKey('modelPin', currentIdentity, currentScope, tid);
   // 组件层可变绑定（工厂模式=直接取 options；单例模式=bind 栈顶）：
   // 批H P1-5 栈化——会话页 bind 抢占后路由离开，抽屉（layout 常驻不重挂）拿不回
   // getDraft。改为 push/pop：卸载方 unbind() 弹栈自动归还上一任；空栈=无宿主接管
@@ -617,6 +673,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   const state = reactive<AssistantState>({
     turns: [],
     sending: false,
+    opening: false,
     queue: [],
     queuePaused: false,
     banner: '',
@@ -625,23 +682,10 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     newbieUse: 0,
     threadId: savedThread && savedThread.length > 8 ? savedThread : uuid(),
     draftMode: true,
+    draftCreated: false,
     autoApproved: [],
     // 自主权档位持久化（Q9 拍板）：按用户分键（与 persistKey 同源派生），刷新不回 always
-    autoLevel: (() => {
-      const saved = persistKey ? safeGet(persistKey.replace(':thread:', ':autoLevel:')) : null;
-      // Q3-1（2026-12-10）：四项照 ZCode；老档位按表迁移，不能悄悄退回「每次都问」
-      //（always→先问 / once→自主 / fileauto→自主 / auto→完全访问）
-      if (saved === 'ask' || saved === 'self' || saved === 'plan' || saved === 'full') {
-        return saved;
-      }
-      if (saved === 'once' || saved === 'fileauto') {
-        return 'self';
-      }
-      if (saved === 'auto') {
-        return 'full';
-      }
-      return 'ask';
-    })(),
+    autoLevel: mapAutoLevel(persistKey ? safeGet(persistKey.replace(':thread:', ':autoLevel:')) : null),
     // T-2(1008)：思考过程总显示——同源派生键持久化，默认收起（思考是配菜答案是主菜）
     showThink: (() => (persistKey ? safeGet(persistKey.replace(':thread:', ':thinkShow:')) === '1' : false))(),
     // ZCode 对齐 Q2（批B）：会话 TODO 清单（todo CUSTOM 帧/打开会话恢复写）
@@ -659,6 +703,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   // 题5 续看：attach 流控制器（单槽——新 attach 顶旧 attach；runTurn 发起时主动断开）
   let attachCtl: AbortController | null = null;
   let wasStopped = false;
+  /** Q7 D3：本次运行有效领到了完全访问回执；拿不到票时前端不得再自点确认卡（后端已降级 ask） */
+  let fullAccessConfirmedForRun = false;
   /** 队列「立即」抢占中：停掉当前轮后要发的那条（由 consumeQueue 在收尾时消费，
    *  不能 stop 后立刻 runTurn——sending 还没落，硬发会把状态机搅乱） */
   let preemptText: string | null = null;
@@ -1361,6 +1407,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
             toolInput,
             reason: (first.reason ?? o.toolCallName) as string | undefined,
             message: (first.message ?? o.message) as string | undefined,
+            effectiveAutoLevel: typeof meta.effectiveAutoLevel === 'string' ? meta.effectiveAutoLevel : undefined,
             cardState: 'pending'
           };
         } else {
@@ -1534,8 +1581,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       return null;
     }
     try {
-      const uid = persistKey.split(':').pop() ?? '';
-      const v = localStorage.getItem('assistant:modelPin:' + uid + ':' + state.threadId);
+      const v = localStorage.getItem(modelPinKeyFor(state.threadId));
       return v && v.length > 0 ? v : null;
     } catch {
       return null;
@@ -1706,17 +1752,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   }
 
   /**
-   * 五需求批 R1：技能选择单一真源注入——➕面板技能组写
-   * assistant:skill:{userId}:{threadId}（skillState 模块），选中后本会话每轮都带、
-   * 摘掉即不带；后端 SkillInjectModelDecorator 按它当轮注入技能正文（正文不下发前端）
+   * Q15（2026-12-15 拍板）：技能改为消息级提及——请求里的 mentionedSkillIds 由 Composer 按本条
+   * 消息的 chip 放入 fwd，不再读旧会话级 localStorage 键、也不在 runTurn/resolveHitl 隐式补 skillId。
    */
-  function currentSkillId(): string | null {
-    if (!persistKey) {
-      return null;
-    }
-    const uid = persistKey.split(':').pop() ?? '';
-    return readSkillId(uid, state.threadId, localStorage);
-  }
 
   /** G6（2026-12-01 多审回修）：把随消息上行、但确认服务端没收到的计划决策退回待确认。
    *  下一次发送（含自动重试）会再带上这次确认。
@@ -1793,7 +1831,14 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   }
 
   /** 发起一轮（runTurn；history 镜像同步 user 消息）。fwd=请求级标记（思考档位等，AGUI forwardedProps 通道） */
-  async function runTurn(q: string, stamp = '', fwd: Record<string, unknown> = {}, retryDepth = 0, reuse?: AssistantTurn) {
+  async function runTurn(
+    q: string,
+    stamp = '',
+    fwd: Record<string, unknown> = {},
+    retryDepth = 0,
+    reuse?: AssistantTurn,
+    attachments?: Array<{ name: string; size?: number }>
+  ) {
     // R1：禁用统一闸（队列续发/立即发送/继续说完/须知门均汇入此处，见 assertUsable）
     if (!assertUsable()) {
       return;
@@ -1805,6 +1850,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     } else {
       turn.retryPayload = { q, stamp, fwd };
       turn.retryDepth = retryDepth;
+      if (attachments?.length) {
+        turn.attachments = attachments;
+      }
     }
     // 计划决策由宿主点击时显式写入 planDecisionNext（不信自然语言文案）；
     // 这里只取一次并随请求上行，不带=计划卡仍挂着，后端继续硬拒写操作。
@@ -1838,9 +1886,12 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     // must-cover 全等）——入口即扫，防「弃卡改问后新回合又挂 interrupt」双待确认卡同屏
     sweepStaleHitlCards(turn);
     state.sending = true;
+    // 新回合开始重置「本轮已停止」幂等标记，避免上一轮的点停把这一轮也变成 no-op
+    wasStopped = false;
     // 第一条发出去即不再是草稿态：后端 ensureConversation 会落库，草稿作用域切到 threadId
     if (!reuse) {
       state.draftMode = false;
+      state.draftCreated = false;
     }
     // 题5：新回合发起即断开续看流（旧 run 仍在服务端跑，其结果下次重开可见——与轮询兜底同口径）
     attachCtl?.abort();
@@ -1856,6 +1907,14 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       }
     }
 
+    // Q7 D3：完全访问必须随请求带服务端签发的风险确认回执；拿不到就不带，
+    // 后端解析器按缺回执降级「逐项确认」（fail-closed，不接受前端自报布尔）
+    const fullAccessTicket = state.autoLevel === 'full' ? await ensureFullAccessTicket() : '';
+    fullAccessConfirmedForRun = state.autoLevel === 'full' && !!fullAccessTicket;
+    if (state.autoLevel === 'full' && !fullAccessTicket) {
+      toast('完全访问确认已失效，本轮按逐项确认运行', 'err');
+    }
+    const effectiveAutoLevel = fullAccessConfirmedForRun || state.autoLevel !== 'full' ? state.autoLevel : 'ask';
     const input: AguiRunInput = {
       // 重试轮换新 runId（旧 run 已登记，复用必 409）；重复落库由 resumeRound 挡
       runId: uuid(),
@@ -1865,15 +1924,22 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       forwardedProps: {
         thinkTier: currentThinkTier(),
         // 题9 案1（2026-10-31）：自主权档位随请求上行——后端按档位重建权限规则，不再只存前端
-        autoLevel: state.autoLevel,
+        autoLevel: effectiveAutoLevel,
+        // Q8/Q19（2026-12-17）：作用域随本条 run 上行——后端只为 /agui/run 读 forwardedProps.activeScope
+        // （白名单归一，非法值回落 tenant）；缺失会让运行时作用域回落租户
+        activeScope: getActiveScope(),
+        ...(fullAccessTicket ? { fullAccessTicket } : {}),
         ...(currentModelPin() ? { modelConfigId: currentModelPin() } : {}),
         // 题10 案1：联网默认自动——永远显式带值，停用发 false 让后端撤掉搜索工具
         webSearchEnabled: currentWebOn(),
         // C 七行·提问自动继续：永远显式带值——后端按它决定反问卡等 5 分钟自动继续，还是等到超时
         askAutoContinue: prefs.askAutoContinue,
         ...(planDecision ? { planDecision: planDecision.kind, ...(planDecision.planId ? { planId: planDecision.planId } : {}) } : {}),
-        ...(currentSkillId() ? { skillId: currentSkillId() } : {}),
-        ...fwd
+        ...fwd,
+        // Q15：仅本条消息附带的技能（mentionedSkillIds: string[]），fwd 由 Composer 精确传入；下一条不继承
+        ...(Array.isArray(fwd?.mentionedSkillIds) && (fwd.mentionedSkillIds as unknown[]).length
+          ? { mentionedSkillIds: (fwd.mentionedSkillIds as string[]).slice(0, 5) }
+          : {})
       }
     };
     turn.runId = input.runId;
@@ -1959,6 +2025,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     // 题9 案1（2026-10-31 拍板）：撤批W2 的「act_ 一律不自动放行」——档位改由后端权限规则
     // 真执行（全自动=写类也放行 / 同类只问一次=同名确认过即放行），前端只省掉「问你」这一步；
     // 真正做到等价，前端不能留旧的一刀切，否则卡照弹、档位还是装饰
+    const backendFull = lastTurn?.hitl?.effectiveAutoLevel === 'full';
     const autoOk =
       lastTurn?.hitl &&
       lastTurn.hitl.cardState === 'pending' &&
@@ -1968,10 +2035,14 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       autoResolveAllowed(lastTurn.hitl.toolName, lastTurn.hitl.reason) &&
       // 业务批7 Q14：勾过「本会话不再逐次确认」的 key 直接放行——不再叠加档位门槛
       //（原 `autoLevel==='once' &&` 门槛使"每次都问"档勾选形同虚设；勾选升档会改写全局
-      // 偏好、与卡面「本会话内」文案冲突——resolveHitl 里的升档段已同步摘除，k3 P2-3 修正史实）
-      (state.autoLevel === 'full' || (!!hitlKey && state.autoApproved.includes(hitlKey)));
+      // 偏好、与卡面「本会话内」文案冲突——resolveHitl 里的升档段已同步摘除，k3 P2-3 修正史实）。
+      // Q19/03C P0 #5：完全访问还要求后端本轮实际生效档位=full（缓存回执失效时后端降级 ask，
+      // 前端不得凭本地 cached ticket 自动点确认——必须由后端在 interrupt metadata 回传生效档位）
+      ((state.autoLevel === 'full' && fullAccessConfirmedForRun && backendFull)
+        || (!!hitlKey && state.autoApproved.includes(hitlKey)));
     if (result === 'finished' && autoOk) {
-      toast(state.autoLevel === 'full' ? '已按「完全访问」直接执行，完成见回答（点输入条档位可调回）' : '同类操作只问一次：已自动确认执行', 'ok');
+      toast(state.autoLevel === 'full' && fullAccessConfirmedForRun && backendFull
+        ? '已按「完全访问」直接执行，完成见回答（点输入条档位可调回）' : '同类操作只问一次：已自动确认执行', 'ok');
       resolveHitl(true);
       return;
     }
@@ -2059,9 +2130,19 @@ export function useAssistant(options: UseAssistantOptions = {}) {
    * 发送入口（队列语义）：sending 中=排队不静默吞；灰气泡同步上屏（Q2A）。
    * fwd=请求级标记（思考档位等，随 forwardedProps 透传）。
    */
-  function send(question: string, stamp = '', fwd: Record<string, unknown> = {}) {
+  function send(
+    question: string,
+    stamp = '',
+    fwd: Record<string, unknown> = {},
+    attachments?: Array<{ name: string; size?: number }>
+  ) {
     const q = question.trim();
     if (!q) {
+      return;
+    }
+    // B2（2026-12-16）：会话历史还在加载时禁发——state.threadId 还是旧会话，发出去就会串线
+    if (shouldBlockSendForOpening(state.opening)) {
+      toast(OPENING_BLOCKED_MSG, 'info');
       return;
     }
     // 有未处理的确认时禁止新消息——发新轮会冲掉服务端 interrupt，
@@ -2075,7 +2156,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
     // 全屏「今日概况」行的 🕒 上次使用时间（抽屉/全屏/会话页统一走本入口）
     try {
-      localStorage.setItem(lastUseKey(persistKey ? persistKey.split(':').pop() || 'anon' : 'anon'), new Date().toISOString());
+      localStorage.setItem(lastUseStorageKey(), new Date().toISOString());
     } catch {
       /* 存储不可用忽略 */
     }
@@ -2096,14 +2177,15 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       toast('已排队——不打断当前回答，答完自动发出', 'ok');
       return;
     }
-    runTurn(q, stamp, fwd);
+    runTurn(q, stamp, fwd, 0, undefined, attachments);
   }
 
   /**
    * 停止（幂等，无拒绝窗）：误触兜底=部分回答保留+可继续；pauseQueue 后队列冻结待手动恢复。
    */
   function stop(pauseQueue = true) {
-    if (!state.sending) {
+    // B1：同一轮重复点停（宿主确认后 stop + 内部 reset 的 stop）只执行一次，避免重复断流/重复请求
+    if (!state.sending || wasStopped) {
       return;
     }
     wasStopped = true;
@@ -2164,6 +2246,11 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     if (i < 0 || i >= state.queue.length) {
       return;
     }
+    // B2：会话加载中不允许队列插队触发新回合
+    if (shouldBlockSendForOpening(state.opening)) {
+      toast(OPENING_BLOCKED_MSG, 'info');
+      return;
+    }
     // 注意：这里不拦 pending 确认卡——「弃卡改问」是既有防御路径（旧卡由 runTurn 入口
     // sweepStaleHitlCards 收掉，E2E 2026-10-10 实证），拦了会让队列消息永远发不出去
     const [item] = state.queue.splice(i, 1);
@@ -2187,6 +2274,11 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
   }
   function queueResume() {
+    // B2：会话加载中不恢复队列（避免拿旧 threadId 起跑）
+    if (shouldBlockSendForOpening(state.opening)) {
+      toast(OPENING_BLOCKED_MSG, 'info');
+      return;
+    }
     state.queuePaused = false;
     // BN-3 原型口径：恢复即取队首立即发送（此刻必不在发送中——暂停态=已停）；队空则只复位
     if (!state.sending && state.queue.length > 0) {
@@ -2204,6 +2296,11 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   /** 须知门放行（同意后原问题自动继续）。思考链路批(1008)：同意结果按用户落
    *  localStorage（同源派生键）——此前只存内存，每次刷新/重开浏览器首问必再弹门 */
   function gateOk() {
+    // B2：加载期先把须知门放行记下来，别把挂起的问题清空后发不出去
+    if (shouldBlockSendForOpening(state.opening)) {
+      toast(OPENING_BLOCKED_MSG, 'info');
+      return;
+    }
     state.gateDone = true;
     if (persistKey) {
       try {
@@ -2269,6 +2366,13 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     });
     state.turns.push(resumeTurn);
     state.sending = true;
+    wasStopped = false;
+    const resumeTicket = state.autoLevel === 'full' ? await ensureFullAccessTicket() : '';
+    fullAccessConfirmedForRun = state.autoLevel === 'full' && !!resumeTicket;
+    if (state.autoLevel === 'full' && !resumeTicket) {
+      toast('完全访问确认已失效，本轮按逐项确认运行', 'err');
+    }
+    const resumeEffectiveAutoLevel = fullAccessConfirmedForRun || state.autoLevel !== 'full' ? state.autoLevel : 'ask';
     const input: AguiRunInput = {
       runId: uuid(),
       threadId: state.threadId,
@@ -2281,15 +2385,17 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       // 默认模型故障时确认必挂；批7 快捷提问丢参同族）——与 runTurn 出口同款四件套统一注入
       forwardedProps: {
         thinkTier: currentThinkTier(),
-        autoLevel: state.autoLevel,
+        autoLevel: resumeEffectiveAutoLevel,
+        // Q8/Q19（2026-12-17）：确认补跑同样走 /agui/run，作用域必须随本条 forwardedProps 同源注入
+        activeScope: getActiveScope(),
+        ...(resumeTicket ? { fullAccessTicket: resumeTicket } : {}),
         ...(currentModelPin() ? { modelConfigId: currentModelPin() } : {}),
         // 题10 案1：联网默认自动——永远显式带值，停用发 false 让后端撤掉搜索工具
         webSearchEnabled: currentWebOn(),
         // E-3（2026-11-06）：确认/取消补跑＝resume 轮，不是用户新写的一句话——
         // 后端只认这个标记，据此跳过 user 消息落库（否则库里重复一条原问题）
         resumeRound: true,
-        askAutoContinue: prefs.askAutoContinue,
-        ...(currentSkillId() ? { skillId: currentSkillId() } : {})
+        askAutoContinue: prefs.askAutoContinue
       }
     };
     // 2026-12-02 多审（dspro P2）：补跑同样是独立 run——记下 runId，空回答卡拉 /run/{runId}/issue
@@ -2425,8 +2531,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
    * 新建会话逃生口：thread 卡死（刷新丢 pending 确认卡→「unresolved interrupts」全拒，
    * E2E 实证）时换 threadId 重开。挂起 interrupt 的服务端恢复=后端 pending 端点（P2 登记）。
    */
-  function newSession() {
-    resetForNewSession();
+  function newSession(opts?: { skipStop?: boolean }) {
+    resetForNewSession(opts);
     stopTypingLoop();
     state.turns = [];
     state.newbieUse = 0;
@@ -2486,7 +2592,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     turn.followupsSettled = true;
   }
 
-  function resetForNewSession() {
+  function resetForNewSession(opts?: { skipStop?: boolean }) {
     convGen += 1;
     // 多实例批 4：切会话/销毁时停掉旧卡的状态轮询，别让旧线程的定时器继续跑
     clearPlanPollers();
@@ -2506,11 +2612,18 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     state.queuePaused = false;
     preemptText = null;
     qDrained = 0;
-    stop(false);
+    if (!opts?.skipStop) {
+      stop(false);
+    }
     // 旧回合收尾已被代数守卫拦下（不再复位 sending）——重置即复位，UI 不停留发送态
     state.sending = false;
+    // B2：切会话/新会话/重建都清 opening，避免残留加载态把新会话输入框锁死
+    state.opening = false;
+    // 幂等标记随重置清位：下一轮 runTurn / resolveHitl 开始时会重新置 false
+    wasStopped = false;
     state.curConvArchived = false;
     state.draftMode = true;
+    state.draftCreated = false;
   }
 
   /** 三档自主权切换（批I-2 原型 autoPop）：切档即重置同类积累（原型 autoDid=false 同义） */
@@ -2737,6 +2850,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     resetForNewSession();
     // 打开的是真实会话（含空会话）：草稿态结束，草稿作用域切到 threadId
     state.draftMode = false;
+    state.draftCreated = false;
     if (threadId && threadId.length > 8) {
       state.threadId = threadId;
       if (persistKey) {
@@ -3024,6 +3138,59 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     newSession();
   }
 
+  /**
+   * 作用域/身份切换（Q2/Q3/Q7）：取消旧在途、清旧作用域内存态（convGen 递增让迟到回调作废），
+   * 切到新 tenantId:userId:scope 持久化格并恢复该格 threadId / 须知门 / 自主权档 / 过程显示。
+   * 同一格重复调用无副作用；不删除旧格缓存与服务端数据。
+   */
+  function applyScopeChange(nextIdentityInput?: IdentityInput, nextScopeInput?: ScopeKey) {
+    const nextIdentity = resolveStoreIdentity(nextIdentityInput);
+    const nextScope = nextScopeInput ?? getActiveScope();
+    const nextPersistKey = scopedAssistantKey('thread', nextIdentity, nextScope);
+    if (scopedMode && nextPersistKey === persistKey && nextScope === currentScope) {
+      return;
+    }
+    if (handle) {
+      try {
+        handle.stop();
+      } catch {
+        /* 已收口 */
+      }
+      handle = null;
+    }
+    attachCtl?.abort();
+    attachCtl = null;
+    resetForNewSession({ skipStop: true });
+    stopTypingLoop();
+    state.turns = [];
+    history.length = 0;
+    rawHistory = [];
+    rawHistoryConvId = null;
+    state.newbieUse = 0;
+    state.autoApproved = [];
+    state.gatePendQ = '';
+    state.banner = '';
+    state.lastCompaction = null;
+    state.lastCompactionBlocked = null;
+    fullAccessConfirmedForRun = false;
+
+    currentIdentity = nextIdentity;
+    currentScope = nextScope;
+    scopedMode = true;
+    persistKey = nextPersistKey;
+    prefs = getAgentPrefs(currentIdentity, currentScope);
+    const saved = safeGet(persistKey);
+    state.threadId = saved && saved.length > 8 ? saved : uuid();
+    try {
+      localStorage.setItem(persistKey, state.threadId);
+    } catch {
+      /* 存储不可用忽略 */
+    }
+    state.gateDone = safeGet(persistKey.replace(':thread:', ':gateOk:')) === '1';
+    state.autoLevel = mapAutoLevel(safeGet(persistKey.replace(':thread:', ':autoLevel:')));
+    state.showThink = safeGet(persistKey.replace(':thread:', ':thinkShow:')) === '1';
+  }
+
   return {
     state,
     cur,
@@ -3063,6 +3230,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     resetForNewSession,
     dispose,
     resetForTenantChange,
+    applyScopeChange,
     /** 单例多宿主切换：bind 压栈生效（当前可见宿主接管草稿/toast/鉴权回调） */
     bind: (b: AssistantBindings) => {
       bindStack.push(b);
@@ -3106,14 +3274,40 @@ function bindTenantResetListener() {
   });
 }
 
-export function getAssistant(userId: string | number): ReturnType<typeof useAssistant> {
-  const key = String(userId ?? '0');
+/** 作用域切换广播：同用户实例原地切格重载；登出/换账号销毁旧实例（下次按新身份创建） */
+let poolScopeListenerBound = false;
+function bindPoolScopeListener() {
+  if (poolScopeListenerBound) {
+    return;
+  }
+  poolScopeListenerBound = true;
+  subscribeScopeChange((ev) => {
+    for (const [key, a] of [...assistantPool]) {
+      if (ev.reason === 'reset' || (ev.identity.userId && ev.identity.userId !== key)) {
+        a.dispose();
+        assistantPool.delete(key);
+      } else {
+        a.applyScopeChange(ev.identity, ev.to);
+      }
+    }
+  });
+}
+
+export function getAssistant(userId: string | number | Partial<ScopeIdentity>): ReturnType<typeof useAssistant> {
+  const active = getActiveIdentity();
+  const obj = typeof userId === 'object' && userId !== null ? userId : null;
+  const uid = obj ? String(obj.userId ?? '') : String(userId ?? '');
+  const key = uid || active.userId || '0';
+  const tenantId = obj ? String(obj.tenantId ?? active.tenantId ?? '') : active.tenantId;
   let a = assistantPool.get(key);
   if (!a) {
-    a = useAssistant({ persistKey: 'assistant:thread:' + key });
+    a = useAssistant({ identity: { tenantId, userId: key }, scope: getActiveScope() });
     assistantPool.set(key, a);
+  } else {
+    a.applyScopeChange({ tenantId: tenantId || active.tenantId || '', userId: key }, getActiveScope());
   }
   bindTenantResetListener();
+  bindPoolScopeListener();
   return a;
 }
 

@@ -33,8 +33,8 @@ public final class McpGateTiers {
         if (override == null || override.isBlank()) {
             return DEFAULT;
         }
-        String value = override.trim();
-        return OFF.equals(value) || MEMBER.equals(value) || ADMIN.equals(value) ? value : DEFAULT;
+        String value = ToolGateTiers.normalize(override);
+        return value == null ? DEFAULT : value;
     }
 
     /** 该档位下某角色能不能用（off=谁都不行；admin=管理员；member=全员） */
@@ -56,5 +56,25 @@ public final class McpGateTiers {
             return -1;
         }
         return ADMIN.equals(tier) ? ToolIdentity.LEVEL_ADMIN : ToolIdentity.LEVEL_MEMBER;
+    }
+
+    /**
+     * 带作用域的最低角色档（Q8/Q19）：租户显式「停用 / 仅管理员」三作用域都生效；
+     * 个人 / 团队·公司未显式设置时随平台全开（不套 MCP 默认仅管理员），显式 member/admin 照常。
+     */
+    public static int minRoleForScope(String scope, String override) {
+        boolean personalOrTeam = ToolGateTiers.skipsRoleTier(scope);
+        String tier = override == null || override.isBlank()
+            ? (personalOrTeam ? MEMBER : DEFAULT)
+            : effectiveTier(override);
+        if (OFF.equals(tier)) {
+            return -1;
+        }
+        return ADMIN.equals(tier) ? ToolIdentity.LEVEL_ADMIN : ToolIdentity.LEVEL_MEMBER;
+    }
+
+    public static boolean allowsForScope(String scope, int roleLevel, String override) {
+        int min = minRoleForScope(scope, override);
+        return min >= 0 && roleLevel >= min;
     }
 }

@@ -20,20 +20,46 @@
       </span>
     </div>
 
-    <!-- 会话附件条（ATTACH：挂会话多轮追问；上传后出现，状态人话） -->
-    <div v-if="attachments.length || uploading" class="attbar">
-      <span class="flab"><IconSpan name="paperclip" /> 附件</span>
-      <!-- AU-32: 上传中的占位 chip（OSS+登记+解析串行，秒级 IO 无进度回调，态标注足够诚实） -->
-      <span v-if="uploading" class="chip fchip uploading"><em class="att-st">上传中…</em></span>
+    <!-- 附件/资料胶囊条（Q13：选完文件立即显示等待会话/上传中%/就绪/失败重试/×移除） -->
+    <div v-if="uploadCapsules.length || attachments.length" class="attbar" aria-label="待发送资料">
+      <span class="flab"><IconSpan name="paperclip" /> 资料</span>
+      <span
+        v-for="c in uploadCapsules"
+        :key="c.id"
+        class="chip fchip att-cap"
+        :class="['ph-' + c.phase, { failed: c.phase === 'failed' }]"
+        :title="c.error || `${c.name} · ${capsuleStatusText(c)}`"
+      >
+        {{ shortName(c.name) }}
+        <em class="att-st">{{ capsuleStatusText(c) }}</em>
+        <button
+          v-if="c.phase === 'failed'"
+          type="button"
+          class="att-retry"
+          title="重试上传"
+          :aria-label="'重试上传 ' + c.name"
+          @click="retryCapsule(c)"
+        >
+          重试
+        </button>
+        <button class="att-x" type="button" title="移除资料" :aria-label="'移除资料 ' + c.name" @click="removeCapsule(c)">
+          <IconSpan name="x" :size="10" />
+        </button>
+      </span>
       <span v-for="a in attachments" :key="a.id" class="chip fchip" :title="attTitle(a)"
         >{{ shortName(a.fileName) }}<em class="att-st">{{ attStatus(a) }}</em
-        ><button class="att-x" title="移除附件" :aria-label="'移除附件 ' + a.fileName" @click="removeAttachment(a)">
+        ><button class="att-x" type="button" title="移除附件" :aria-label="'移除附件 ' + a.fileName" @click="removeAttachment(a)">
           <IconSpan name="x" :size="10" /></button
       ></span>
     </div>
 
+    <!-- Q13：草稿态上传提示（会话行由首次上传自动创建，不进会话列表；首条消息发送后转正） -->
+    <div v-if="state.draftMode && (uploadCapsules.length || attachments.length)" class="draft-hint">
+      草稿会话：不进会话列表，发送首条消息后转正
+    </div>
+
     <!-- Q5-B：队列面板贴在输入壳上沿（上圆角 + 负底边重叠，视觉上长在输入框上） -->
-    <div v-if="(state.queue.length > 0 || state.queuePaused) && !disabled" class="queue-bar" aria-live="polite">
+    <div v-if="(state.queue.length > 0 || state.queuePaused) && !disabled && !state.opening" class="queue-bar" aria-live="polite">
       <div class="qb-hd">
         <!-- BN-18 原型口径：头部带操作图例；「立即」= 不排队，停当前轮马上发（对齐 ZCode） -->
         <span>排队 {{ state.queue.length }} 条 · 答完自动逐条发送</span>
@@ -60,33 +86,41 @@
     </div>
 
     <div
+      ref="boxEl"
       class="box"
       :class="{ focus: focused, dragover }"
       @dragover.prevent="dragover = true"
       @dragleave.prevent="dragover = false"
       @drop.prevent="onDrop"
     >
-      <!-- / 命令与 @ 引用任务菜单（cmdPop；批J-2：absolute 悬浮在输入盒上方，不再文档流下推）；
-           批17 Q3：命令分「功能命令/快捷问句」双组（grp 变化处插组头），提示行加 Tab 补全 -->
+      <!-- / 命令、@ 引用任务、$ 技能面板（Q12：全宽锚定输入区容器、默认向上 sideOffset=0，空间不足翻下、限高内滚） -->
       <div
         v-if="cmd.open"
         ref="cmdPopRef"
         class="cmdpop"
+        :class="{ below: cmdBelow }"
         role="listbox"
-        :aria-label="cmd.mode === 'slash' ? '命令菜单' : '引用任务'"
-        :style="cmdFadeStyle"
+        :aria-label="cmd.mode === 'slash' ? '命令菜单' : cmd.mode === 'skill' ? '技能面板' : '引用任务'"
+        :style="cmdPanelStyle"
         @scroll="onCmdScroll"
       >
         <div class="cmd-tip">
-          {{ cmd.mode === 'slash' ? '命令 · ↑↓ 选择 · Tab 补全 · Enter 确认 · 支持拼音首字母（如 /db→待办）' : '引用任务 · ↑↓ 选择，Enter 回填' }}
+          {{
+            cmd.mode === 'slash'
+              ? '命令 · ↑↓ 选择 · Tab 补全 · Enter 确认 · 支持拼音首字母（如 /db→待办）'
+              : cmd.mode === 'skill'
+                ? '技能 · ↑↓ 选择 · Enter 插入本条消息 · Esc 关闭'
+                : '引用任务 · ↑↓ 选择，Enter 回填'
+          }}
         </div>
         <template v-for="(it, i) in cmd.items" :key="it.label">
-          <div v-if="cmd.mode === 'slash' && (i === 0 || cmd.items[i - 1].grp !== it.grp)" class="cmd-grp">
-            {{ it.grp === 'fn' ? '功能命令' : it.grp === 'skill' ? '技能（选中即挂本会话）' : '快捷问句' }}
+          <div v-if="(i === 0 || cmd.items[i - 1].grp !== it.grp) && it.grp" class="cmd-grp">
+            {{ it.grp === 'fn' ? '功能命令' : it.grp === 'skill' ? '技能（仅本条消息生效）' : '快捷问句' }}
           </div>
           <button
             class="cmd-it"
             :class="{ on: i === cmd.active }"
+            type="button"
             role="option"
             :aria-selected="cmd.active === i"
             @mouseenter="cmd.active = i"
@@ -97,7 +131,28 @@
             <span class="cs">{{ it.sub }}</span>
           </button>
         </template>
-        <div v-if="cmd.items.length === 0" class="cmd-empty">没有匹配项</div>
+        <div v-if="cmd.items.length === 0" class="cmd-empty">{{ cmd.mode === 'skill' ? '没有可用技能' : '没有匹配项' }}</div>
+      </div>
+      <!-- 答案区板 Q5-1（2026-12-17）：文件引用条（从右侧文件/审查点「引用」带入；可逐条移除） -->
+      <div v-if="fileQuotes.length" class="file-quotes" aria-label="本条消息引用的文件">
+        <span v-for="(q, i) in fileQuotes" :key="q.path" class="fqchip" :title="q.path">
+          <img class="fqicon" :src="fileIconUrl(q.path)" alt="" aria-hidden="true" />
+          <span class="fqpath">{{ q.path }}</span>
+          <em v-if="q.version" class="fqver">第 {{ q.version }} 版</em>
+          <button type="button" :aria-label="'移除引用 ' + q.path" title="移除引用" @click.stop="removeFileQuote(i)">
+            <IconSpan name="x" :size="10" />
+          </button>
+        </span>
+      </div>
+      <!-- Q15：消息级技能 chip（一条消息可带多个，可逐个删；发送后清空，下一条不继承） -->
+      <div v-if="mentionChips.length" class="mention-chips" aria-label="本条消息提及的技能">
+        <span v-for="sk in mentionChips" :key="sk.id" class="mchip" :title="`技能「${sk.name}」仅本条消息生效`">
+          <IconSpan name="sparkles" :size="12" />
+          <span>{{ sk.name }}</span>
+          <button type="button" :aria-label="'移除技能 ' + sk.name" title="移除技能" @click.stop="removeMentionChip(sk.id)">
+            <IconSpan name="x" :size="10" />
+          </button>
+        </span>
       </div>
       <textarea
         ref="taRef"
@@ -111,11 +166,13 @@
         @focus="focused = true"
         @blur="focused = false"
         @input="onInput"
+        @compositionstart="onCompositionStart"
+        @compositionend="onCompositionEnd"
         @keydown="onKey"
       />
       <div class="brow">
-        <!-- ➕ 添加面板（原型 addPop：联网/查库/附件/引用/快捷能力）；bicon=28×28 无边框形态（左组独占） -->
-        <button class="btool bicon" aria-label="添加" aria-haspopup="dialog" :aria-expanded="addOpen" title="添加" @click="toggleAddPop()">
+        <!-- Q12：+ 面板（资料/技能/快捷能力/引用，数据驱动分组） -->
+        <button ref="addBtnRef" class="btool bicon" type="button" aria-label="添加" aria-haspopup="dialog" :aria-expanded="addOpen" title="添加资料与技能" @click="toggleAddPop()">
           <IconSpan name="plus" :size="15" />
         </button>
 
@@ -157,29 +214,7 @@
 
         <!-- Q5-B：聊天框工具栏不放联网搜索按钮（ZCode 无搜索 UI，联网由模型/提示词自动触发） -->
 
-        <!-- 业务批7 Q3：技能胶囊挪到联网开关旁（会话级开关联动族：➕ 选完=本会话增强，
-             与联网同侧语义一致；小屏 <560px 沿用 bpill 图标化规则不挤爆）。
-             5b 批题7 甲：触发词自动挂载已拆——什么时候用技能由后端一句话说明喂模型判断 -->
-        <span
-          v-if="skillCur"
-          class="btool bpill spill"
-          :title="`技能「${skillCur.name}」本会话每轮生效：${skillCur.desc}。点 × 停用`"
-          role="button"
-          tabindex="0"
-          @click="addOpen = true"
-          @keydown.enter.self="addOpen = true"
-        >
-          <IconSpan name="sparkles" :size="14" />
-          <span class="tlabel">{{ skillCur.name }}</span>
-          <button
-            class="sx"
-            aria-label="停用技能"
-            title="停用技能（本会话不再按它执行）"
-            @click.stop="clearSkillPill"
-          >
-            <IconSpan name="x" :size="12" />
-          </button>
-        </span>
+        <!-- Q15（2026-12-15 拍板）：旧会话级蓝色技能胶囊已移除——改为本条消息内 $ 技能的 chip 行 -->
 
         <span class="spacer" />
 
@@ -257,7 +292,7 @@
               <!-- 计费关闭：只显示「计费已关闭」说明，不渲染额度行 -->
               <template v-if="billingClosed">
                 <span class="ctxsec-hd"><b>计费</b><span class="ctx-tag tag-closed">已关闭</span></span>
-                <span class="ctxsub" :title="BILLING_CLOSED_HINT">用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效</span>
+                <span class="ctxsub" :title="BILLING_CLOSED_HINT">{{ BILLING_CLOSED_TEXT }}</span>
               </template>
               <template v-else-if="billingMode === 'credits'">
                 <span class="ctxsec-hd"><b>今日积分</b><span class="ctx-tag tag-credit">积分订阅</span></span>
@@ -371,7 +406,7 @@
                   <span class="cl">计费</span>
                   <span class="ctx-tag tag-closed">已关闭</span>
                 </span>
-                <span v-if="ctxDetailOpen" class="ctxsub">用量照记，不扣费；回合、日预算、积分限额不生效，联网搜索每日限额仍生效</span>
+                <span v-if="ctxDetailOpen" class="ctxsub">{{ BILLING_CLOSED_TEXT }}</span>
               </template>
               <template v-else-if="billingMode === 'credits'">
                 <!-- 额度三级管控批（Q8=3）：我的今日额度——成员也看得到（Q11=1：公司池那两行只给管理员）
@@ -485,13 +520,16 @@
         <!-- 批 A Q9（2026-11-14 拍板案1）+ 2026-12-09 Q2-1（ZCode 源码同构）：
              入口 pill 关闭=模型名·档位，打开=居中「选择模型」（源码 ModelConfigSelect:117-138）；
              面板 288px：厂商行＋子菜单（底部管理模型，仅管理员）→「模型」＋搜索（只搜当前厂商）
-             → 模型列表（视觉徽标/✓，最高 300px）→ 思考强度滑杆。
+             → 模型列表（视觉徽标/✓，自适应最高 240px / ZCode max-h-60）→ 思考强度滑杆。
              自选关=模型段退只读组头（不渲染模型行），模型名/告警文案全部沿用原口径 -->
+        <span class="combowrap">
         <button
           v-if="comboShow"
           ref="comboTriggerRef"
+          type="button"
           class="btool bpill combo-pill mpill"
-          :class="{ 'mpill-warn': choiceOn && defaultMissing, below: comboBelow, 'picker-open': comboPopOpen }"
+          :class="{ 'mpill-warn': choiceOn && defaultMissing, 'picker-open': comboPopOpen }"
+          :style="comboTriggerStyle"
           :title="comboTitle"
           :aria-expanded="comboPopOpen"
           aria-label="模型选择器"
@@ -500,17 +538,20 @@
           <i v-if="thinkSupported && !comboPopOpen" class="tprog"><i class="tfill" :style="{ height: ((thinkLevel + 1) / 3) * 100 + '%' }" /></i>
           <span class="tlabel">{{ pickerTriggerLabel(comboPopOpen, comboLabel) }}</span>
           <IconSpan name="chevron-down" :size="13" class="bchev" />
-          <div
-            v-if="comboPopOpen"
-            ref="pickerRef"
-            class="autopop tpop mpop zpicker"
-            role="dialog"
-            aria-label="模型选择器"
-            @click.stop
-            @keydown.esc.stop.prevent="closeComboPop"
-            @keydown.down.stop.prevent="moveModel(1)"
-            @keydown.up.stop.prevent="moveModel(-1)"
-          >
+        </button>
+        <!-- Q11（2026-12-15 拍板）：弹层移出触发 <button>，成为同级 sibling；触发钮去掉 transform 动画 -->
+        <div
+          v-if="comboShow && comboPopOpen"
+          ref="pickerRef"
+          class="autopop tpop mpop zpicker"
+          :class="{ below: comboBelow }"
+          role="dialog"
+          aria-label="模型选择器"
+          @click.stop
+          @keydown.esc.stop.prevent="closeComboPop"
+          @keydown.down.stop.prevent="moveModel(1)"
+          @keydown.up.stop.prevent="moveModel(-1)"
+        >
             <!-- ① 厂商行：hover/点击打开右栏供应商子栏（源码 ComposerProviderMenu；Q3 已拍 ZCode 同款） -->
             <button
               class="zprov"
@@ -523,7 +564,6 @@
             >
               <ProviderLogo :provider="viewProvider || viewProviderLabel" :size="16" />
               <span class="pname" :title="viewProviderLabel">{{ viewProviderLabel || '厂商' }}</span>
-              <span v-if="viewProviderBadge" class="pbadge" :class="'b-' + viewProviderTone">{{ viewProviderBadge }}</span>
               <span v-if="choiceLoading" class="zspin" aria-label="模型列表加载中" />
               <IconSpan v-else name="chevron-down" :size="13" class="pchev" />
             </button>
@@ -531,6 +571,7 @@
 
             <!-- ②「模型」标题 + 搜索框（只搜当前厂商；空态「未找到匹配模型」） -->
             <div class="zsrow">
+              <span class="zslabel">模型</span>
               <div class="sbox">
                 <IconSpan name="search" :size="13" class="sicon" />
                 <input
@@ -554,40 +595,27 @@
               <button type="button" @click.stop="retryChoice">重试</button>
             </div>
 
-            <!-- ④ 模型列表（最高 300px；搜索只筛当前厂商，行尾不再常驻单价） -->
+            <!-- ④ 模型列表（自适应最高 240px（ZCode max-h-60）；搜索只筛当前厂商，行尾不再常驻单价） -->
             <div class="zmlist" role="listbox" aria-label="模型列表" :aria-busy="choiceLoading">
               <!-- 自选关：模型段退一行只读组头（原 mlock 徽标口径，title 走 defaultBadgeTitle 四态文案） -->
               <div v-if="!choiceOn && defaultBadgeOn" class="zro">默认模型 · {{ defaultBadgeLabel }}</div>
               <template v-if="choiceOn">
                 <button
-                  v-if="!pickerQuery"
-                  type="button"
-                  class="zmrow"
-                  :class="{ on: !modelPin }"
-                  tabindex="-1"
-                  data-model-row
-                  @click.stop="pickModel(null)"
-                >
-                  <span class="apic"><IconSpan name="star" :size="14" /></span>
-                  <span class="mn">跟随默认</span>
-                  <span class="msub">{{ defaultModelLabel }}</span>
-                  <span v-if="!modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
-                </button>
-                <button
                   v-for="o in pickerModels"
                   :key="String(o.configId)"
                   type="button"
                   class="zmrow"
-                  :class="{ on: String(o.configId) === modelPin }"
+                  :class="{ on: isModelOn(o) }"
                   role="option"
-                  :aria-selected="String(o.configId) === modelPin"
+                  :aria-selected="isModelOn(o)"
                   tabindex="-1"
                   data-model-row
                   @click.stop="pickModel(String(o.configId))"
                 >
                   <span class="mn" :title="o.modelName">{{ o.modelName }}</span>
                   <span v-if="visionOn(o)" class="vb">视觉</span>
-                  <span v-if="String(o.configId) === modelPin" class="ck2"><IconSpan name="check" :size="13" /></span>
+                  <span class="mrate" data-model-rate>{{ formatFinalMultiplier(o) }}</span>
+                  <span v-if="isModelOn(o)" class="ck2"><IconSpan name="check" :size="14" /></span>
                 </button>
               </template>
               <div v-if="choiceOn && choiceLoading && !modelOptions.length" class="zempty">正在加载模型...</div>
@@ -599,8 +627,8 @@
 
             <div class="zsep" />
 
-            <!-- ⑤ 思考强度：标题＋当前档＋分段滑杆（本仓三档=三个圆点；ZCode 第 4 档在本仓无独立语义，不造假档）。
-                 ZCode 的 Ctrl+T 键帽在浏览器里会被标签页占用，本仓不画不可用的快捷键。 -->
+            <!-- ⑤ 思考强度（跟 ZCode 当前源码一致：绿色滑杆 + 三档圆点 + 白色圆钮 + 最深档气泡）
+                 本仓只有后端真实三档 fast / balanced / deep，不画第四档，不造假档。 -->
             <div v-if="thinkSupported" class="zeff">
               <div class="eh"><span>思考强度</span><b>{{ THINK[thinkLevel].label }}</b></div>
               <div
@@ -620,7 +648,13 @@
                 @keydown.left.prevent="setThinkLevel(Math.max(0, thinkLevel - 1))"
                 @keydown.right.prevent="setThinkLevel(Math.min(THINK.length - 1, thinkLevel + 1))"
               >
-                <div class="track"><div class="fill" :class="'g' + (thinkLevel + 1)" /></div>
+                <div class="track">
+                  <div class="fill" :class="'g' + (thinkLevel + 1)" :data-max="thinkLevel === THINK.length - 1">
+                    <span v-if="thinkLevel === THINK.length - 1" class="bubbles" aria-hidden="true">
+                      <i v-for="b in EFFORT_BUBBLES" :key="b" />
+                    </span>
+                  </div>
+                </div>
                 <div class="stops">
                   <span v-for="(t, i) in THINK" :key="t.tier" class="stop" :class="{ on: i <= thinkLevel }" />
                 </div>
@@ -655,22 +689,21 @@
               >
                 <ProviderLogo :provider="g.provider" :size="16" />
                 <span class="pn" :title="g.label">{{ g.label }}</span>
-                <span v-if="providerBadgeOf(g.provider)" class="pbadge" :class="'b-' + providerToneOf(g.provider)">{{ providerBadgeOf(g.provider) }}</span>
                 <span class="pcount">{{ g.options.length }}</span>
                 <span v-if="g.provider === viewProvider" class="ck2"><IconSpan name="check" :size="13" /></span>
               </button>
               <div class="zsep" />
               <button v-if="canManageModels" type="button" class="zmng" @click.stop="goManageModels">管理模型</button>
             </div>
-          </div>
-        </button>
+        </div>
+        </span>
 
         <!-- 单按钮状态机（Q14，对齐 ZCode）：生成中且输入框为空 = 停止；一开始打字就变回「排队 / 发送」。
              原先是「停止 + 发送」并排两个按钮：多一个热区、抢输入框宽度，且停止在块内还有第二个入口 -->
         <button
           class="round-btn"
           :class="stopMode ? 'stop show' : ['send', { dim: !canSend && !sending, busy: sending }]"
-          :aria-label="stopMode ? '停止等待' : sending ? '排队' : '发送'"
+          :aria-label="stopMode ? '停止等待' : opening ? '会话加载中，暂不能发送' : sending ? '排队' : '发送'"
           :title="stopMode ? '停止等待：请求停下这一轮；正在跑的脚本可能继续跑完、结果稍后回（点错可点「继续说完」，Esc 同效）' : sendTitle"
           @click="stopMode ? emit('stop') : onSend()"
         >
@@ -696,66 +729,68 @@
         </button>
       </div>
 
-      <!-- ➕ 添加面板弹层（滚动只在 .alist 行区——弹层/底条留在外面防 overflow 裁切） -->
-      <div v-if="addOpen" ref="addpopRef" class="addpop" role="dialog" aria-label="添加">
-        <div class="ah">添加</div>
+      <!-- ➕ 添加面板（Q12：锚到输入区容器全宽、side=top / sideOffset=0；空间不足翻下、视口限高内滚；
+           数据驱动分组，空组不渲染；技能目录加载骨架/失败重试/空态；键盘 roving + Esc 回焦） -->
+      <div
+        v-if="addOpen"
+        ref="addpopRef"
+        class="addpop"
+        :class="{ below: addBelow }"
+        :style="addPopStyle"
+        role="dialog"
+        aria-label="添加资料与技能"
+        @keydown.down.stop.prevent="moveAdd(1)"
+        @keydown.up.stop.prevent="moveAdd(-1)"
+        @keydown.esc.stop.prevent="closeAddPop(true)"
+      >
+        <div class="ah">添加资料与技能</div>
         <div class="alist">
-          <!-- 题9 案1（2026-10-31）：自主权三档从「＋」面板搬成输入条常驻按钮（见 brow 里的 bmode），
-               面板里不再留这一行——两层入口=同一个设置标两遍 -->
-          <!-- F-D2（2026-10-06）：联网/查库已真实上线，摘「即将上线」占位——
-               联网=问外部知识自动启用（管理员未配 key 时助手会明说不可用）；
-               查库=AI 默认查库回答，二者无前端开关，点击给说明而非死行 -->
-          <!-- Q5-B：联网搜索入口已按 ZCode 口径从聊天框移除（由模型/提示词自动触发；旧 localStorage 停用态不再生效） -->
-          <button class="arow" type="button" @click="pushToast('查库已内置：待办、任务、提交状态等直接问，AI 自动查你有权限的数据')">
-            <IconSpan name="database" /><b>查库</b><span>权限内数据直接问</span><span class="tagline on">已内置</span>
-          </button>
-          <button class="arow" type="button" @click="pickFile">
-            <IconSpan name="paperclip" /><b>附件</b><span>上传表格、文档给小助分析</span><span class="tagline on">可提问</span>
-          </button>
-          <!-- 写文件总板 v1.2 Q13-1：传进「这个会话的文件夹」（助手可读、可另存；上传的原件只读） -->
-          <button class="arow" type="button" @click="pickWorkspaceFile">
-            <IconSpan name="paperclip" /><b>传到会话文件夹</b><span>助手能读、能另存新版本；原件只读</span><span class="tagline on">副本</span>
-          </button>
-          <button class="arow" type="button" @click="pickWorkspaceFolder">
-            <IconSpan name="layers" /><b>选文件夹</b><span>只上传副本；每个会话最多 50 MB</span><span class="tagline">副本</span>
-          </button>
-          <button class="arow" @click="startAt"><IconSpan name="target" /><b>引用任务</b><span>输入 @ 选择要聊的任务</span></button>
-          <!-- 五需求批 R1：技能组（会话级选择，再点取消）。正文永不下发前端——后端选中当轮注入；
-               发布人级技能按角色裁（与后端 SkillAssets.minRole 同口径） -->
-          <div class="agrp">技能</div>
-          <button
-            v-for="s in skillCatalogForRole"
-            :key="s.id"
-            class="arow"
-            :class="{ on: skillId === s.id }"
-            :title="skillId === s.id ? `「${s.name}」已启用：本会话每轮生效，再点一次停用` : `启用「${s.name}」：本会话每轮按它的指引执行`"
-            @click="toggleSkill(s.id)"
-          >
-            <i class="atile" :class="skillTileCls(s.id)">{{ s.tile }}</i>
-            <b>{{ s.name }}</b>
-            <span>{{ s.desc }}</span>
-            <span class="tagline" :class="{ on: skillId === s.id }">{{ skillId === s.id ? '已启用' : '会话级' }}</span>
-          </button>
-          <div class="agrp">快捷能力</div>
-          <!-- Q4：三行全员可见（成员触发写操作在确认/后端环节拦），问句对齐原型短句 -->
-          <button class="arow" @click="quickSend('我的待办')"><i class="atile todo">办</i><b>待办速览</b><span>今天要处理什么</span></button>
-          <button class="arow" @click="quickSend('最近哪个任务该催了？')">
-            <i class="atile urge">催</i><b>该催谁了？</b><span>按截止和未交排序，挑一个催</span>
-          </button>
-          <button class="arow" @click="quickSend('广播任务是什么')">
-            <i class="atile cast">播</i><b>广播任务解读</b><span>业务概念一句话讲清</span>
-          </button>
+          <template v-for="g in addGroups" :key="g.key">
+            <div class="agrp">{{ g.label }}</div>
+            <template v-for="row in g.rows" :key="row.id">
+              <div v-if="row.kind === 'skeleton'" class="askel" aria-hidden="true"><span /><span /></div>
+              <div v-else-if="row.kind === 'empty'" class="aempty">{{ row.label }}</div>
+              <button
+                v-else-if="row.kind === 'error'"
+                type="button"
+                class="arow aerr"
+                data-add-row="skill-retry"
+                @click="loadSkillCatalog()"
+              >
+                <IconSpan name="circle-x" /><b>技能目录加载失败</b><span>点此重试</span>
+              </button>
+              <button
+                v-else
+                type="button"
+                class="arow"
+                :class="{ on: row.on, soon: row.disabled }"
+                :disabled="row.disabled"
+                :title="row.title || row.sub"
+                :data-add-row="row.id"
+                :tabindex="addRowIndex(row.id) === addActive ? 0 : -1"
+                @focus="addActive = addRowIndex(row.id)"
+                @click="runAddRow(row)"
+              >
+                <i v-if="row.tile" class="atile" :class="row.tileCls">{{ row.tile }}</i>
+                <IconSpan v-else :name="row.icon || 'plus'" />
+                <b>{{ row.label }}</b>
+                <span>{{ row.sub }}</span>
+                <span v-if="row.tag" class="tagline" :class="{ on: row.tagOn }">{{ row.tag }}</span>
+              </button>
+            </template>
+          </template>
         </div>
         <div class="afoot">
           <span><span class="akey">@</span>引用任务</span>
+          <span><span class="akey">$</span>技能</span>
           <span><span class="akey">/</span>命令</span>
-          <span class="ahint">ⓘ 输入内容以搜索</span>
+          <span class="ahint">↑↓ 选择 · Enter 确认 · Esc 关闭</span>
         </div>
       </div>
     </div>
     <p class="hint">内容由 AI 生成，请注意核对</p>
-    <!-- 隐藏文件选择（ATTACH：白名单+10MB 前置校验在 uploadOne） -->
-    <input ref="fileInputRef" type="file" hidden multiple accept=".docx,.xlsx,.pptx,.ppt,.pdf,.txt" @change="onFileChange" />
+    <!-- 隐藏文件选择（ATTACH：Q13 accept 与白名单同源，去掉 .ppt） -->
+    <input ref="fileInputRef" type="file" hidden multiple :accept="ATTACH_ACCEPT" @change="onFileChange" />
     <!-- 写文件总板 v1.2 Q13-1：会话文件夹上传（类型 / 10 MB / 50 MB 预检在 planFolderUpload，后端再核一遍） -->
     <input ref="wsFileInputRef" type="file" hidden multiple :accept="wsAccept" @change="onWsFilesChange" />
     <input ref="wsDirInputRef" type="file" hidden webkitdirectory multiple :accept="wsAccept" @change="onWsFilesChange" />
@@ -773,7 +808,7 @@
         </label>
         <div class="fract">
           <button class="frbtn" @click="cancelFull">取消</button>
-          <button class="frbtn primary" :disabled="!riskAck" @click="confirmFull">开启完全访问</button>
+          <button class="frbtn primary" :disabled="!riskAck || confirmingFull" @click="confirmFull">{{ confirmingFull ? '确认中…' : '开启完全访问' }}</button>
         </div>
       </div>
     </div>
@@ -783,11 +818,12 @@
 <script setup lang="ts">
 /**
  * 输入区（批E → PROTO PARITY 批B 全家桶，原型 .box.btools 形态）：
- * ➕添加面板（联网/查库/附件、@引用任务、快捷能力）+余量环（status 实值）
+ * Q12：➕ 添加资料与技能面板（数据驱动分组）+余量环（status 实值）
  * +自主权档位按钮（题9）+思考三档（forwardedProps 透传）+发送键状态机（dim/橙+角标/title 三态）+占位轮换（身份词典 5s）
  * +/命令与@引用 cmdPop（↑↓EnterEsc）+ArrowUp 召回上一问+IME 守卫+拖文件虚线高亮。
  */
 import {
+  createDraftConversation,
   getAssistantStatus,
   getAssistantContextBreakdown,
   getAssistantModelChoice,
@@ -798,34 +834,79 @@ import {
 import { getMyCreditSummary, type CreditSummaryVO } from '@/api/smartdock/ai-credit';
 import { useMutationObserver } from '@vueuse/core';
 import { checkPermi } from '@/utils/permission';
-import { skillCatalog, applyRemoteCatalog, readSkillId, writeSkillId, isSkillKey } from './skillState';
+import { skillCatalog, applyRemoteCatalog, removeLegacySkillKeys, resetSkillCatalog } from './skillState';
+import {
+  addMentionId,
+  applySkillMention,
+  detectSkillTrigger,
+  filterMentionSkills,
+  isImeComposing,
+  isSkillUsable,
+  mentionFwd,
+  type MentionSkill,
+  type SkillTrigger
+} from './skillMention';
+import {
+  ATTACH_ACCEPT,
+  capsuleStatusText,
+  claimAttachmentSlot,
+  classifyUploadError,
+  createCapsules,
+  draftConversationSucceeded,
+  isUploadsBusy,
+  patchCapsule,
+  UPLOAD_TIMEOUT_MS,
+  xhrUpload,
+  validateAttachmentFile,
+  type UploadCapsule
+} from './attachmentQueue';
+import { choosePopupSide, clampOpenWidth, popupMaxHeight } from './popupGeometry';
+import { formatFinalMultiplier } from '@/utils/modelRate';
 import { matchAiCapability } from '@/api/smartdock/ai';
 import { mentionTasks } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
 import { roleOf } from './assistantCtx';
 import { pushToast } from './toastStore';
+import { ensureFullAccessTicket } from './fullAccessTicket';
+import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
 import { assistantName } from './nameState';
-import { useFavs } from './favStore';
+import { useFavs, initFavsScope, reloadFavs } from './favStore';
+import { ensureAssistantScope, identityFromUser } from './assistantScope';
+import {
+  buildScopeHeaders,
+  currentScopeEpoch,
+  getActiveScope,
+  isScopeEpochCurrent,
+  registerInflight,
+  scopedAssistantKey,
+  subscribeScopeChange
+} from '@/utils/scopeContext';
 import IconSpan from './IconSpan.vue';
 import StatusCapsule from './StatusCapsule.vue';
 import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
+import { composeSendTextWithQuotes, removeFileQuoteAt, upsertFileQuote, type FileQuoteRef } from './fileQuote';
 import { defaultOutsideScopeName, effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
 import ProviderLogo from '@/components/ProviderLogo.vue';
-import { BILLING_CLOSED_HINT } from '@/components/BillingClosedNotice/billingNotice';
+import { BILLING_CLOSED_HINT, BILLING_CLOSED_TEXT } from '@/components/BillingClosedNotice/billingNotice';
 import { ctxPopShift } from './ctxPopGeometry';
 import { getAgentPrefs } from './prefsStore';
 import { globalHeaders } from '@/utils/request';
+import { threadHeaders } from '@/api/smartdock/assistant/threadHeaders';
 import { listAssistantAttachments, registerAssistantAttachment, removeAssistantAttachment, type AssistantAttachmentItem } from '@/api/smartdock/assistant';
 import { uploadWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
 import { filePanel } from './filePanel';
+import { fileIconUrl } from './fileIcon';
 import {
   SERVED_EXT,
   SESSION_MAX_BYTES,
+  asFlatFile,
   flattenName,
   folderUploadSummary,
-  planFolderUpload
+  formatSize,
+  planFolderUpload,
+  validateFolderUploadFile
 } from './sessionFolderUpload';
 
 const props = defineProps<{
@@ -858,8 +939,12 @@ const todoCapsule = computed(() => {
     current: items.find((i) => i.status === 'in_progress')?.content ?? ''
   };
 });
+interface SentAttachmentCard {
+  name: string;
+  size?: number;
+}
 const emit = defineEmits<{
-  send: [text: string, stamp: string, fwd: Record<string, unknown>];
+  send: [text: string, stamp: string, fwd: Record<string, unknown>, attachments?: SentAttachmentCard[]];
   stop: [];
   'queue-edit': [i: number];
   'queue-go': [i: number];
@@ -878,13 +963,23 @@ const emit = defineEmits<{
 
 const QN = '①②③④⑤⑥⑦⑧⑨';
 
-/* 会话附件（ATTACH 批：上传→登记→解析状态 chips；挂会话多轮追问） */
-const ATTACH_SUFFIXES = ['docx', 'xlsx', 'pptx', 'pdf', 'txt'];
-const ATTACH_MAX_BYTES = 10 * 1024 * 1024;
+/* 作用域集成（Q2/Q3/Q7）：身份/偏好/草稿/技能/收藏按 tenantId:userId:scope 分格 */
+const userStore = useUserStore();
+const scopeTick = ref(0);
+const identity = computed(() => {
+  scopeTick.value;
+  return identityFromUser(userStore);
+});
+ensureAssistantScope(identity.value);
+const prefs = computed(() => getAgentPrefs(identity.value, getActiveScope()));
+
+/* 会话资料（Q13：附件/会话文件夹统一上传胶囊；未发送附件只在内存，不落 localStorage） */
 const ATTACH_MAX_COUNT = 3;
 const attachments = ref<AssistantAttachmentItem[]>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
-const uploading = ref(false);
+/** 本次输入区选中的待发送资料胶囊（等待会话/上传中%/就绪/失败重试/×移除） */
+const uploadCapsules = ref<UploadCapsule[]>([]);
+const uploadBusy = computed(() => isUploadsBusy(uploadCapsules.value));
 
 function attStatus(a: AssistantAttachmentItem): string {
   switch (a.parseStatus) {
@@ -983,76 +1078,268 @@ async function removeAttachment(a: AssistantAttachmentItem) {
   }
 }
 
-/** AU-11: 多选文件串行队列——旧 forEach + uploading 哨兵早退会把第 2+ 个文件
- *  直接 toast 拒绝丢掉；排队逐个传，单文件失败不断链 */
-let uploadChain: Promise<void> = Promise.resolve();
+/** Q13：确保上传目标会话已落库。草稿态首次上传先建草稿会话行（避免会话文件夹 404），
+ *  并发上传用同一个在途 Promise 合并，成功后 mark state.draftCreated。 */
+let draftCreating: Promise<string> | null = null;
+async function ensureUploadThread(): Promise<string> {
+  const tid = props.state.threadId;
+  if (!tid) {
+    throw { status: 409, msg: '草稿会话未创建：缺少会话标识' };
+  }
+  if (!props.state.draftMode || props.state.draftCreated) {
+    return tid;
+  }
+  if (!draftCreating) {
+    draftCreating = (async () => {
+      try {
+        const res: any = await createDraftConversation(tid);
+        if (!draftConversationSucceeded(res, tid)) {
+          throw { status: res?.code && Number(res.code) !== 200 ? res.code : 409, msg: res?.msg || '接口未返回会话行' };
+        }
+        // eslint-disable-next-line vue/no-mutating-props
+        props.state.draftCreated = true;
+        return tid;
+      } catch (err: any) {
+        const st = err?.response?.status ?? err?.status;
+        if (st === 401 || st === 403) {
+          throw err;
+        }
+        throw { status: 404, msg: `草稿会话未创建：${err?.msg || err?.message || '接口未就绪'}` };
+      } finally {
+        draftCreating = null;
+      }
+    })();
+  }
+  return draftCreating;
+}
 
+/** 带进度的 OSS 上传（fetch 拿不到上传进度；XHR 只用于本路径，仍走项目全局头） */
+async function uploadOssWithProgress(
+  file: File,
+  onProgress: (pct: number) => void,
+  signal?: AbortSignal
+): Promise<number | string> {
+  const headers = { ...globalHeaders(), ...buildScopeHeaders(getActiveScope(), identity.value.tenantId) } as Record<string, string>;
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('bizSource', 'ASSISTANT');
+  const { status, responseText } = await xhrUpload({
+    url: import.meta.env.VITE_APP_BASE_API + '/resource/oss/upload',
+    headers,
+    body: fd,
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+    signal,
+    onProgress
+  });
+  let json: any;
+  try {
+    json = JSON.parse(responseText || '{}');
+  } catch {
+    throw { status, msg: '上传返回异常，请重试' };
+  }
+  if (status >= 200 && status < 300 && json?.code === 200 && json?.data?.ossId != null) {
+    return json.data.ossId;
+  }
+  throw { status, msg: json?.msg || '上传失败，请稍后重试' };
+}
+
+/** 带进度的会话文件夹上传（契约同 uploadWorkspaceFile，额外给上传中百分比） */
+async function uploadWorkspaceWithProgress(
+  threadId: string,
+  file: File,
+  onProgress: (pct: number) => void,
+  signal?: AbortSignal
+): Promise<{ path?: string; name?: string }> {
+  const headers = { ...globalHeaders(), ...threadHeaders(threadId), ...buildScopeHeaders(getActiveScope(), identity.value.tenantId) } as Record<string, string>;
+  const fd = new FormData();
+  fd.append('threadId', threadId);
+  fd.append('file', file);
+  const { status, responseText } = await xhrUpload({
+    url: import.meta.env.VITE_APP_BASE_API + '/assistant/workspace/file/upload',
+    headers,
+    body: fd,
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+    signal,
+    onProgress
+  });
+  let json: any;
+  try {
+    json = JSON.parse(responseText || '{}');
+  } catch {
+    throw { status, msg: '上传返回异常，请重试' };
+  }
+  if (status >= 200 && status < 300 && json?.code === 200) {
+    return json.data ?? {};
+  }
+  throw { status, msg: json?.msg || '上传失败，请稍后重试' };
+}
+
+function patchCap(id: string, patch: Partial<UploadCapsule>) {
+  uploadCapsules.value = patchCapsule(uploadCapsules.value, id, patch);
+}
+
+/** 每个胶囊在途上传的取消句柄：移除胶囊时 abort，避免后台继续上传/登记 */
+const uploadAborts = new Map<string, AbortController>();
+function abortCapsuleUpload(id: string) {
+  const ctrl = uploadAborts.get(id);
+  if (ctrl) {
+    ctrl.abort();
+    uploadAborts.delete(id);
+  }
+}
+function capsuleAlive(id: string): boolean {
+  return uploadCapsules.value.some((x) => x.id === id);
+}
+
+/** 胶囊上传前校验：附件走附件白名单（docx/xlsx/pptx/pdf/txt），会话文件夹走 SERVED_EXT（md/csv/json/py/zip…） */
+function validateCapsuleFile(c: UploadCapsule) {
+  return c.kind === 'attachment'
+    ? validateAttachmentFile({ name: c.name, size: c.size })
+    : validateFolderUploadFile({ name: c.name, size: c.size });
+}
+
+/** 单个胶囊的完整上传链：校验→确保草稿会话→带进度上传→登记/入文件夹→就绪 */
+async function runCapsule(c: UploadCapsule) {
+  if (!c.file) {
+    return;
+  }
+  const valid = validateCapsuleFile(c);
+  if (!valid.ok) {
+    const bad = valid as { kind: 'type' | 'oversize'; message: string };
+    patchCap(c.id, { phase: 'failed', error: bad.message, errorKind: bad.kind });
+    return;
+  }
+  if (c.kind === 'attachment') {
+    const claimed = claimAttachmentSlot(uploadCapsules.value, c.id, attachments.value.length, ATTACH_MAX_COUNT);
+    uploadCapsules.value = claimed.list;
+    if (!claimed.ok) {
+      patchCap(c.id, { phase: 'failed', error: `每个会话最多挂 ${ATTACH_MAX_COUNT} 个附件`, errorKind: 'oversize' });
+      return;
+    }
+  }
+  patchCap(c.id, { phase: 'waiting-session', error: undefined, errorKind: undefined, progress: 0 });
+  const controller = new AbortController();
+  uploadAborts.set(c.id, controller);
+  try {
+    let tid: string;
+    try {
+      tid = await ensureUploadThread();
+    } catch (err) {
+      if (!capsuleAlive(c.id)) {
+        return;
+      }
+      const info = classifyUploadError(err);
+      patchCap(c.id, { phase: 'failed', error: info.message, errorKind: info.kind });
+      return;
+    }
+    if (!capsuleAlive(c.id)) {
+      return; // 已移除
+    }
+    patchCap(c.id, { phase: 'uploading', progress: 0 });
+    try {
+      if (c.kind === 'attachment') {
+        const ossId = await uploadOssWithProgress(
+          c.file,
+          (pct) => {
+            if (capsuleAlive(c.id)) patchCap(c.id, { progress: pct });
+          },
+          controller.signal
+        );
+        if (!capsuleAlive(c.id)) {
+          return;
+        }
+        const reg: any = await registerAssistantAttachment({ ossId, threadId: tid });
+        const row = unwrap<AssistantAttachmentItem>(reg);
+        if (!capsuleAlive(c.id)) {
+          if (row?.id != null) {
+            void removeAssistantAttachment(row.id, tid).catch(() => undefined);
+          }
+          return;
+        }
+        patchCap(c.id, { phase: 'ready', progress: 100, attachmentId: row?.id });
+        await refreshAttachments();
+      } else {
+        const vo = await uploadWorkspaceWithProgress(
+          tid,
+          c.file,
+          (pct) => {
+            if (capsuleAlive(c.id)) patchCap(c.id, { progress: pct });
+          },
+          controller.signal
+        );
+        if (!capsuleAlive(c.id)) {
+          return;
+        }
+        patchCap(c.id, { phase: 'ready', progress: 100, workspacePath: vo?.path });
+        await filePanel.refreshList();
+        if (filePanel.state.open && filePanel.state.mode !== 'list') {
+          filePanel.openList();
+        }
+      }
+    } catch (err) {
+      if (!capsuleAlive(c.id)) {
+        return;
+      }
+      const info = classifyUploadError(err);
+      patchCap(c.id, { phase: 'failed', error: info.message, errorKind: info.kind });
+    }
+  } finally {
+    if (uploadAborts.get(c.id) === controller) {
+      uploadAborts.delete(c.id);
+    }
+  }
+}
+
+function enqueueCapsules(entries: Array<{ name: string; size: number; file: File }>, kind: UploadCapsule['kind']): Promise<void>[] {
+  const needSession = props.state.draftMode && !props.state.draftCreated;
+  const created = createCapsules(entries, kind, { needSession });
+  uploadCapsules.value = [...uploadCapsules.value, ...created];
+  // 前置类型/大小校验立即标失败（胶囊可见可移除/重试），不静默丢文件
+  for (const c of created) {
+    const v = validateCapsuleFile(c);
+    if (!v.ok) {
+      const bad = v as { kind: 'type' | 'oversize'; message: string };
+      patchCap(c.id, { phase: 'failed', error: bad.message, errorKind: bad.kind });
+    }
+  }
+  const jobs: Promise<void>[] = [];
+  for (const c of created) {
+    if (c.phase !== 'failed') {
+      jobs.push(runCapsule(c));
+    }
+  }
+  return jobs;
+}
+
+function retryCapsule(c: UploadCapsule) {
+  const cur = uploadCapsules.value.find((x) => x.id === c.id);
+  if (!cur || !cur.file) {
+    return;
+  }
+  patchCap(c.id, { phase: props.state.draftMode && !props.state.draftCreated ? 'waiting-session' : 'uploading', progress: 0, error: undefined, errorKind: undefined });
+  void runCapsule({ ...cur, phase: 'uploading' });
+}
+
+function removeCapsule(c: UploadCapsule) {
+  abortCapsuleUpload(c.id);
+  uploadCapsules.value = uploadCapsules.value.filter((x) => x.id !== c.id);
+}
+
+/** 多选文件并发入队（不再串行链；每个胶囊独立进度/重试/移除） */
 function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement;
   const files = Array.from(input.files ?? []);
   input.value = '';
-  for (const f of files) {
-    uploadChain = uploadChain.then(() => uploadOne(f));
+  if (!files.length) {
+    return;
   }
-  uploadChain = uploadChain.catch(() => undefined);
+  enqueueCapsules(
+    files.map((f) => ({ name: f.name, size: f.size, file: f })),
+    'attachment'
+  );
 }
 
-async function uploadOne(file: File) {
-  const suffix = (file.name.split('.').pop() ?? '').toLowerCase();
-  if (!ATTACH_SUFFIXES.includes(suffix)) {
-    pushToast(`暂不支持 .${suffix}，可上传 ${ATTACH_SUFFIXES.join('/')}`, 'err');
-    return;
-  }
-  if (file.size > ATTACH_MAX_BYTES) {
-    pushToast('文件超过 10MB 上限，请压缩或拆分后再传', 'err');
-    return;
-  }
-  if (attachments.value.length >= ATTACH_MAX_COUNT) {
-    pushToast(`每个会话最多挂 ${ATTACH_MAX_COUNT} 个附件`, 'err');
-    return;
-  }
-  uploading.value = true;
-  // H7：上传期间用户可能切换/新建会话——threadId 开始时定格，附件登记归上传那一刻所属的会话
-  const tid = props.state.threadId;
-  try {
-    // 第一步：通用 OSS 上传（bizSource=ASSISTANT 走 12b EXEMPT 免审留痕）
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('bizSource', 'ASSISTANT');
-    const up = await fetch(import.meta.env.VITE_APP_BASE_API + '/resource/oss/upload', {
-      method: 'POST',
-      headers: { ...globalHeaders() } as Record<string, string>,
-      body: fd
-    });
-    const upJson = await up.json();
-    if (!up.ok || upJson.code !== 200) {
-      pushToast(upJson?.msg || '上传失败，请稍后重试', 'err');
-      return;
-    }
-    const ossId = upJson.data?.ossId;
-    if (!ossId) {
-      pushToast('上传返回异常（缺少文件标识），请重试', 'err');
-      return;
-    }
-    // 第二步：登记（批E 起秒回 PENDING，解析在后台跑，chip 轮询到终态）
-    const reg: any = await registerAssistantAttachment({ ossId, threadId: tid });
-    const row = unwrap<AssistantAttachmentItem>(reg);
-    if (row.parseStatus === 'FAILED') {
-      pushToast(`已收到 ${file.name}，但解析失败：${row.parseError || '格式异常'}`, 'err');
-    } else if (row.parseStatus === 'PENDING' || row.parseStatus === 'PARSING') {
-      pushToast(`已收到 ${file.name}，正在解析…（好了就能直接问它）`, 'ok');
-    } else {
-      pushToast(`已就绪：${file.name}，直接问它吧（如「这个表第二列求和」）`, 'ok');
-    }
-    await refreshAttachments();
-  } catch (err: any) {
-    pushToast(err?.msg || '附件上传失败，请稍后重试', 'err');
-  } finally {
-    uploading.value = false;
-  }
-}
-
-/** 写文件总板 v1.2 Q13-1：传到会话文件夹（只传副本；选文件夹时拍平成文件名，不建子目录） */
+/** 写文件总板 v1.2 Q13-1 + Q13：传到会话文件夹（只传副本；选文件夹时拍平成文件名，不建子目录） */
 const wsAccept = SERVED_EXT.map((e) => `.${e}`).join(',');
 const wsFileInputRef = ref<HTMLInputElement | null>(null);
 const wsDirInputRef = ref<HTMLInputElement | null>(null);
@@ -1082,12 +1369,14 @@ async function uploadWorkspaceBatch(files: File[]) {
     pushToast('先打开或新建一个会话，再传文件到会话文件夹', 'err');
     return;
   }
-  if (!filePanel.state.listLoaded) {
+  const canCount = !props.state.draftMode || props.state.draftCreated;
+  if (canCount && !filePanel.state.listLoaded) {
     await filePanel.refreshList();
   }
-  const used = filePanel.state.listLoaded
-    ? filePanel.state.files.reduce((sum, f) => sum + (f.bytes || 0), 0)
-    : 0;
+  const used =
+    canCount && filePanel.state.listLoaded
+      ? filePanel.state.files.reduce((sum, f) => sum + (f.bytes || 0), 0)
+      : 0;
   const remaining = Math.max(0, SESSION_MAX_BYTES - used);
   const entries = files.map((f) => ({
     relPath: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name,
@@ -1099,31 +1388,45 @@ async function uploadWorkspaceBatch(files: File[]) {
     pushToast(folderUploadSummary(plan), plan.rejected.length > 0 ? 'err' : 'ok');
     return;
   }
-  let ok = 0;
-  const failed: string[] = [];
-  for (const item of plan.accepted) {
-    try {
-      await uploadWorkspaceFile(tid, item.file);
-      ok += 1;
-    } catch (err: any) {
-      // 后端按 HTTP 状态码拒的（413 超限 / 400 名字不合法）没有 msg，原因在响应体里
-      failed.push(
-        `${flattenName(item.relPath)}：${err?.msg || err?.response?.data?.msg || '上传失败'}`
-      );
-    }
-  }
-  if (failed.length === 0) {
+  // Q13：上传前先摆清单（数量/总大小/会跳过几项），失败项胶囊上给原因可重试
+  pushToast(
+    `将上传 ${plan.accepted.length} 个文件（共 ${formatSize(plan.totalBytes)}）到会话文件夹${plan.rejected.length ? `，跳过 ${plan.rejected.length} 个` : ''}`,
+    'info'
+  );
+  const beforeIds = new Set(uploadCapsules.value.map((c) => c.id));
+  const jobs = enqueueCapsules(
+    plan.accepted.map((item) => ({ name: flattenName(item.relPath), size: item.file.size, file: asFlatFile(item.file, item.relPath) })),
+    'folder'
+  );
+  await Promise.all(jobs);
+  // 只统计本批新建胶囊的失败，历史批次的失败不混进本次汇总
+  const failedCaps = uploadCapsules.value.filter(
+    (c) => c.kind === 'folder' && c.phase === 'failed' && !beforeIds.has(c.id)
+  );
+  if (failedCaps.length === 0 && plan.rejected.length === 0) {
     pushToast(folderUploadSummary(plan), 'ok');
-  } else {
+  } else if (plan.rejected.length > 0 || failedCaps.length > 0) {
+    const failText = failedCaps.slice(0, 2).map((c) => `${c.name}：${c.error || '上传失败'}`);
     pushToast(
-      `已传 ${ok} 个到会话文件夹；${failed.length} 个没传上：${failed.slice(0, 2).join('；')}`,
+      `已处理 ${plan.files.length} 个到会话文件夹${plan.rejected.length ? `，跳过 ${plan.rejected.length} 个（${plan.rejected[0].reason}）` : ''}${failText.length ? `；失败：${failText.join('；')}` : ''}`,
       'err'
     );
+  } else {
+    pushToast(folderUploadSummary(plan), 'ok');
   }
-  await filePanel.refreshList();
-  // 右栏正开着就切到清单，让新传的文件马上看得见（停在某个文件上时不打断）
-  if (filePanel.state.open && filePanel.state.mode !== 'list') {
-    filePanel.openList();
+}
+
+/** 发送时把就绪附件副本存入会话文件夹（Q13「发送带附件卡片并保存到会话文件夹」；失败不阻塞消息发送） */
+function persistReadyCapsulesToFolder() {
+  const tid = props.state.threadId;
+  if (!tid) {
+    return;
+  }
+  const ready = uploadCapsules.value.filter((c) => c.phase === 'ready' && c.kind === 'attachment' && c.file);
+  for (const c of ready) {
+    void uploadWorkspaceFile(tid, c.file as File)
+      .then(() => filePanel.refreshList())
+      .catch(() => undefined);
   }
 }
 
@@ -1133,6 +1436,9 @@ watch(
   () => {
     // E-9：换会话先清旧 chips（拉取失败也不能让上一会话的附件留在输入框上方）
     attachments.value = [];
+    // 胶囊跟着会话走：换会话/新建任务时中止在途上传并清空，避免重试或发送把上一会话的文件落到当前会话（审查 P1 回修）
+    for (const c of uploadCapsules.value) abortCapsuleUpload(c.id);
+    uploadCapsules.value = [];
     stopAttachPolling();
     void refreshAttachments();
   },
@@ -1140,7 +1446,7 @@ watch(
 );
 
 /* 我的常用（⭐ 收藏；点击直接发问，✕ 移除） */
-const { favs, remove: removeFav } = useFavs();
+const { favs, remove: removeFav } = useFavs(identity.value, getActiveScope());
 /** 思考三档（批I-1 图标名化 → 批I-3 BN-8 弹层化：主钮恒 brain+tprog，icon 供弹层行用） */
 const THINK = [
   // 副句对齐原型 thinkPop 三行原文（L1813：简单查询秒答 · 最省 token / 日常查数与操作（默认） / 多步推理 · 口径排查 · 略慢但准）
@@ -1148,6 +1454,9 @@ const THINK = [
   { icon: 'scale', label: '平衡', title: '日常查数与操作（默认）', tier: 'balanced' },
   { icon: 'microscope', label: '深入', title: '多步推理 · 口径排查 · 略慢但准', tier: 'deep' }
 ];
+/** 思考强度最深档的气泡（仅 CSS 视觉，对齐 ZCode；不参与档位语义） */
+const EFFORT_BUBBLES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
 /** 身份化快捷 chips（成员面无催办词——v12:76 断言守护口径） */
 const CHIPS_BY_ROLE: Record<string, Array<{ label: string; prompt: string }>> = {
   publisher: [
@@ -1222,13 +1531,13 @@ const SLASH_CMDS = computed(() => {
   if (roleKey.value !== 'member') {
     ask.splice(3, 0, { icon: 'megaphone', label: '/催办', sub: '给未交的人提个醒', text: '怎么给还没提交的成员发催办？' });
   }
-  // 题11 甲（2026-11-06）：/ 里补「技能」组——复用 ➕ 面板那份目录与 toggleSkill()，
-  // 语义仍是「本会话每轮生效」（不是 ZCode 的消息级 token），三处入口同一份真源
-  const skill = skillCatalogForRole.value.map((sk) => ({
+  // Q15（2026-12-15 拍板）：/ 面板技能段复用 $ 面板同一目录与同一动作——选中插入本条消息的技能 chip，
+  // 只列 available && enabled，不再挂会话级
+  const skill = mentionSkillCatalog.value.map((sk) => ({
     icon: 'sparkles',
     label: '/' + sk.name,
-    sub: skillId.value === sk.id ? '已启用 · 再点停用' : '技能 · 本会话生效',
-    text: '__SKILL__:' + sk.id
+    sub: '技能 · 仅本条消息生效',
+    text: '__MENTION__:' + sk.id
   }));
   // fn 组在前、技能居中、快捷问句在后——syncCmd 过滤保序，模板按 grp 变化插组头
   return [
@@ -1238,27 +1547,39 @@ const SLASH_CMDS = computed(() => {
   ];
 });
 
-const userStore = useUserStore();
-const prefs = getAgentPrefs(userStore.userId);
 const roleKey = computed(() => roleOf(userStore.roles, userStore.permissions));
 const roleChips = computed(() => CHIPS_BY_ROLE[roleKey.value] ?? CHIPS_BY_ROLE.teacher);
 
 const draft = ref('');
+const fileQuotes = ref<FileQuoteRef[]>([]);
+watch(
+  () => props.state.threadId,
+  () => {
+    fileQuotes.value = [];
+  }
+);
+function addFileQuote(ref: FileQuoteRef) {
+  fileQuotes.value = upsertFileQuote(fileQuotes.value, ref);
+  nextTick(() => taRef.value?.focus());
+}
+function removeFileQuote(index: number) {
+  fileQuotes.value = removeFileQuoteAt(fileQuotes.value, index);
+}
 const focused = ref(false);
 /** 计划停靠区用：草稿为空才占输入框，有字时只出细条（Q6-A） */
 watch(draft, (v) => emit('draft-change', v), { immediate: true });
 
-/* 草稿按用户 + 会话作用域各存一份：切会话不丢、刷新还在；草稿态固定 draft，
-   拿到真实 threadId 后迁移并删旧键（施工令 A×B 边界）。 */
+/* 草稿按身份 + 作用域 + 会话作用域各存一份：切作用域各存各的，旧格数据保留 */
 const draftScopeOf = () => props.draftScope || props.state.threadId || 'draft';
 let draftScope = draftScopeOf();
+let draftCell = { identity: identity.value, scope: getActiveScope() };
 {
-  const saved = readDraft(userStore.userId, draftScope);
+  const saved = readDraft(draftCell.identity, draftScope, draftCell.scope);
   if (saved) {
     draft.value = saved;
   }
 }
-watch(draft, (v) => writeDraft(userStore.userId, draftScope, v));
+watch(draft, (v) => writeDraft(draftCell.identity, draftScope, v, draftCell.scope));
 watch(
   () => [props.draftScope, props.state.threadId] as const,
   () => {
@@ -1266,13 +1587,13 @@ watch(
     if (next === draftScope) {
       return;
     }
-    writeDraft(userStore.userId, draftScope, draft.value);
+    writeDraft(draftCell.identity, draftScope, draft.value, draftCell.scope);
     const prev = draftScope;
     draftScope = next;
     if (prev === 'draft' && next !== 'draft') {
-      migrateDraft(userStore.userId, prev, next);
+      migrateDraft(draftCell.identity, prev, next, draftCell.scope);
     }
-    draft.value = readDraft(userStore.userId, next);
+    draft.value = readDraft(draftCell.identity, next, draftCell.scope);
   }
 );
 const taRef = ref<HTMLTextAreaElement>();
@@ -1286,19 +1607,22 @@ watch(
     }
   }
 );
-/** 思考档位持久化（Q9 拍板）：按用户分键，刷新不回「平衡」；坏值/越界回默认 1 */
-const THINK_LEVEL_KEY = 'assistant:thinkLevel:' + userStore.userId;
-const thinkLevel = ref(
-  (() => {
-    try {
-      const saved = Number(localStorage.getItem(THINK_LEVEL_KEY));
-      return Number.isInteger(saved) && saved >= 0 && saved < THINK.length ? saved : 1;
-    } catch {
-      return 1;
-    }
-  })()
-);
+/** 思考档位持久化（Q9 拍板）：按 tenantId:userId:scope 分键，刷新不回「平衡」；坏值/越界回默认 1 */
+function thinkLevelKey(): string {
+  return scopedAssistantKey('thinkLevel', identity.value, getActiveScope());
+}
+function readThinkLevel(): number {
+  try {
+    const saved = Number(localStorage.getItem(thinkLevelKey()));
+    return Number.isInteger(saved) && saved >= 0 && saved < THINK.length ? saved : 1;
+  } catch {
+    return 1;
+  }
+}
+const thinkLevel = ref(readThinkLevel());
 const addOpen = ref(false);
+/** Q13：会话文件夹子菜单（顶层只两项，文件夹入口收在二级，不算独立顶层入口） */
+const wsSub = ref(false);
 const dragover = ref(false);
 /**
  * 三档自主权（批I-2，原型 autoPop/syncAutoBtn 词典原样）：状态源=props.state.autoLevel
@@ -1352,6 +1676,14 @@ let autoPopTimer: ReturnType<typeof setTimeout> | null = null;
 /** 批 A Q9：合成弹层开关（原 modelPopOpen/thinkPopOpen 两套合一） */
 const comboPopOpen = ref(false);
 const addpopRef = ref<HTMLDivElement>();
+const boxEl = ref<HTMLElement | null>(null);
+const addBtnRef = ref<HTMLElement | null>(null);
+const addBelow = ref(false);
+const addMaxHeight = ref<number | null>(null);
+const addActive = ref(0);
+const addPopStyle = computed<Record<string, string>>(() =>
+  addMaxHeight.value != null ? { maxHeight: `${addMaxHeight.value}px` } : {}
+);
 /** 题9：档位弹层已移出 addpop，点外关闭要单独认它（否则 mousedown 先收、click 落空） */
 const autoPopRef = ref<HTMLDivElement>();
 
@@ -1364,6 +1696,7 @@ function fillDraft(t: string) {
 /** 完全访问的风险确认弹层（Q3-1：和「全自动」区分开——开启前必须勾风险） */
 const fullRiskOpen = ref(false);
 const riskAck = ref(false);
+const confirmingFull = ref(false);
 
 function applyAuto(i: number) {
   emit('auto-level', AUTO_LV[i].key);
@@ -1392,15 +1725,27 @@ function cancelFull() {
   riskAck.value = false;
 }
 
-function confirmFull() {
-  if (!riskAck.value) {
+async function confirmFull() {
+  if (!riskAck.value || confirmingFull.value) {
     return;
   }
-  const i = AUTO_LV.findIndex((a) => a.key === 'full');
-  fullRiskOpen.value = false;
-  riskAck.value = false;
-  if (i >= 0) {
-    applyAuto(i);
+  confirmingFull.value = true;
+  try {
+    // Q7 D3：先拿到服务端绑定当前用户+租户的风险确认回执，再切「完全访问」档；
+    // 拿不到就不切（避免界面显示完全访问、后端实际按逐项确认跑的错觉）
+    const ticket = await ensureFullAccessTicket();
+    if (!ticket) {
+      pushToast('完全访问确认暂不可用，请稍后重试', 'err');
+      return;
+    }
+    const i = AUTO_LV.findIndex((a) => a.key === 'full');
+    fullRiskOpen.value = false;
+    riskAck.value = false;
+    if (i >= 0) {
+      applyAuto(i);
+    }
+  } finally {
+    confirmingFull.value = false;
   }
 }
 
@@ -1817,16 +2162,11 @@ const sessionCacheHitRequests = ref(0);
 const cacheHitRateToday = ref<number | null>(null);
 /** R1：用户级禁用闸（抽屉 banner='disabled' 传导）——输入只读+置灰，发送在 onSend 拦截 */
 const disabled = computed(() => props.state.banner === 'disabled');
-/** R1 跨 tab 同步技能选择（联网搜索入口 Q5-B 已移除，不再读写 webOn 键） */
-function onStorageSync(e: StorageEvent) {
-  if (isSkillKey(e.key ?? '')) {
-    // R1 技能跨 tab 同步：整键重读真源（另一 tab 勾选/取消即对齐）
-    readSkillSync();
-  }
-}
-
-/* ---- 五需求批 R1：技能会话级选择（➕面板技能组勾选；skillState 单一真源，runTurn 出口注入） ---- */
-const skillId = ref<string | null>(null);
+/* ---- Q15（2026-12-15 拍板）：消息级技能提及——$ 面板与 / 面板技能段共用，发送后清空不继承 ---- */
+const mentionChips = ref<MentionSkill[]>([]);
+const skillTrigger = ref<SkillTrigger | null>(null);
+const skillLoading = ref(false);
+const skillLoadError = ref(false);
 /** 发布人级技能可见闸——与后端 ToolIdentity.from 同口径（菜单权限含 edit/audit 或超管
  *  通配才算发布人级），不按 role key 猜：dev 库存在 test1/多租户 student 等 role key
  *  与实际权限不一致的账号，按 key 裁会与后端目录分叉（前端勾选、后端不注入=勾了白勾） */
@@ -1845,34 +2185,307 @@ const skillPublisherLevel = computed(() => {
     p.includes('smartdock:audit:audit')
   );
 });
-/** 目录裁剪：无发布人级权限只留全员技能（与后端 SkillAssets 目录同口径）；
- *  能力① Q4：SKILL_CATALOG 静态兜底 → skillCatalog 动态目录（onMounted 拉后端刷新） */
+/** 目录裁剪：无发布人级权限只留全员技能（与后端 SkillAssets 目录同口径） */
 const skillCatalogForRole = computed(() =>
   skillPublisherLevel.value ? skillCatalog.value : skillCatalog.value.filter((s) => s.minRole === 'member')
 );
-const skillCur = computed(() => skillCatalog.value.find((s) => s.id === skillId.value) ?? null);
+/** Q15：$ 面板 / / 技能段只列 available && enabled（标灰技能只在 + 面板可见） */
+const mentionSkillCatalog = computed(() => skillCatalogForRole.value.filter((s) => isSkillUsable(s)));
 /** 技能瓦片配色：复用语义色（建=主蓝/板·读=绿/催=琥珀），不新增调色板 */
 function skillTileCls(id: string): string {
   return { 'create-mission': 'todo', 'create-template': 'cast', 'data-reading': 'cast', 'urge-wording': 'urge' }[id] ?? 'todo';
 }
-function readSkillSync() {
-  skillId.value = readSkillId(userStore.userId, props.state.threadId, localStorage);
-}
-/** 胶囊 × 停用本会话技能（5b 批题7 甲：自动挂载已拆，× 只剩手动停用语义） */
-function clearSkillPill() {
-  if (skillId.value) {
-    const label = skillCatalog.value.find((s) => s.id === skillId.value)?.name ?? skillId.value;
-    skillId.value = null;
-    writeSkillId(userStore.userId, props.state.threadId, null, localStorage);
-    pushToast(`已移除技能「${label}」`, 'info');
+let skillCatalogSeq = 0;
+async function loadSkillCatalog() {
+  const seq = ++skillCatalogSeq;
+  const epoch = currentScopeEpoch();
+  let cancelled = false;
+  const unregister = registerInflight(getActiveScope(), {
+    cancel: () => {
+      cancelled = true;
+    }
+  });
+  const stale = () => cancelled || seq !== skillCatalogSeq || !isScopeEpochCurrent(epoch);
+  skillLoading.value = true;
+  skillLoadError.value = false;
+  try {
+    const res: any = await getAssistantSkillCatalog();
+    if (stale()) return;
+    const rows =
+      res?.rows ??
+      res?.data?.rows ??
+      (Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : null);
+    if (!Array.isArray(rows)) {
+      throw new Error('bad catalog payload');
+    }
+    // 空数组：保留静态兜底目录（不闪空）；非空按后端（含 available/disabledReason/enabled）
+    applyRemoteCatalog(rows as Parameters<typeof applyRemoteCatalog>[0]);
+  } catch {
+    if (!stale()) skillLoadError.value = true;
+  } finally {
+    if (seq === skillCatalogSeq) skillLoading.value = false;
+    unregister();
   }
 }
-function toggleSkill(id: string) {
-  const next = skillId.value === id ? null : id;
-  skillId.value = next;
-  writeSkillId(userStore.userId, props.state.threadId, next, localStorage);
-  const label = skillCatalog.value.find((s) => s.id === id)?.name ?? id;
-  pushToast(next ? `已启用技能「${label}」：本会话每轮按它的指引执行，点输入条上的胶囊 × 可停用` : `已停用技能「${label}」`, 'ok');
+function selectMentionSkill(id: string) {
+  const sk = skillCatalog.value.find((s) => s.id === id);
+  if (!sk || !isSkillUsable(sk)) {
+    pushToast(sk && !sk.available && sk.disabledReason ? `「${sk.name}」暂不可用：${sk.disabledReason}` : '该技能已停用，不能用于本条消息', 'info');
+    closeCmd();
+    return;
+  }
+  const ids = mentionChips.value.map((x) => x.id);
+  if (!ids.includes(id) && ids.length >= 5) {
+    pushToast('一条消息最多提及 5 个技能', 'info');
+    return;
+  }
+  if (skillTrigger.value) {
+    const applied = applySkillMention(draft.value, skillTrigger.value);
+    draft.value = applied.text;
+    nextTick(() => {
+      const ta = taRef.value;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(applied.caret, applied.caret);
+        autoGrow();
+      }
+    });
+  } else if (cmd.mode === 'slash') {
+    draft.value = '';
+    nextTick(() => {
+      taRef.value?.focus();
+      autoGrow();
+    });
+  }
+  // 去重保序
+  const nextIds = addMentionId(ids, id);
+  mentionChips.value = nextIds
+    .map((x) => mentionChips.value.find((c) => c.id === x) ?? mentionSkillCatalog.value.find((c) => c.id === x))
+    .filter(Boolean) as MentionSkill[];
+  closeCmd();
+  nextTick(autoGrow);
+}
+function removeMentionChip(id: string) {
+  mentionChips.value = mentionChips.value.filter((s) => s.id !== id);
+}
+
+/* ---- Q12（2026-12-15 拍板）：+ 菜单数据驱动两态（新会话空草稿 / 聊天中）动态分组 ---- */
+type AddRow = {
+  id: string;
+  kind: 'action' | 'skeleton' | 'empty' | 'error';
+  label?: string;
+  sub?: string;
+  icon?: string;
+  tile?: string;
+  tileCls?: string;
+  tag?: string;
+  tagOn?: boolean;
+  title?: string;
+  disabled?: boolean;
+  on?: boolean;
+  run?: () => void;
+};
+type AddGroup = { key: string; label: string; rows: AddRow[] };
+const addGroups = computed<AddGroup[]>(() => {
+  const groups: AddGroup[] = [];
+  // Q13-1：顶层只留两项（给对话用附件 / 上传到会话文件夹）；文件夹不单独占入口，进二级选择
+  const dataRows: AddRow[] = wsSub.value
+    ? [
+        {
+          id: 'ws-back',
+          kind: 'action',
+          icon: 'chevron-left',
+          label: '返回添加资料',
+          sub: '回到资料与技能',
+          run: () => undefined
+        },
+        {
+          id: 'ws-file',
+          kind: 'action',
+          icon: 'file',
+          label: '选择文件',
+          sub: '文件副本存入会话文件夹，助手可读能另存',
+          tag: '副本',
+          run: () => pickWorkspaceFile()
+        },
+        {
+          id: 'ws-dir',
+          kind: 'action',
+          icon: 'layers',
+          label: '选择文件夹',
+          sub: '只上传副本（隐藏/超 3 层/同名跳过），每会话最多 50 MB',
+          tag: '副本',
+          run: () => pickWorkspaceFolder()
+        }
+      ]
+    : [
+        {
+          id: 'attach',
+          kind: 'action',
+          icon: 'paperclip',
+          label: '给对话用（附件）',
+          sub: '表格/文档，助手可读取问答',
+          tag: '附件',
+          tagOn: true,
+          title: '上传附件（docx/xlsx/pptx/pdf/txt，单个 ≤10MB）',
+          run: () => pickFile()
+        },
+        {
+          id: 'ws-entry',
+          kind: 'action',
+          icon: 'folder',
+          label: '上传到会话文件夹',
+          sub: '文件或整个文件夹，只传副本',
+          tag: '副本',
+          run: () => undefined
+        }
+      ];
+  groups.push({ key: 'data', label: wsSub.value ? '上传到会话文件夹' : '资料', rows: dataRows });
+  const skillRows: AddRow[] = [];
+  if (skillLoading.value) {
+    for (let i = 0; i < 4; i += 1) {
+      skillRows.push({ id: `skel-${i}`, kind: 'skeleton' });
+    }
+  } else if (skillLoadError.value) {
+    skillRows.push({ id: 'skill-retry', kind: 'error', label: '技能目录加载失败', sub: '点此重试' });
+  } else if (!skillCatalogForRole.value.length) {
+    skillRows.push({ id: 'skill-empty', kind: 'empty', label: '还没有可用技能' });
+  } else {
+    for (const s of skillCatalogForRole.value) {
+      const usable = isSkillUsable(s);
+      const reason = !s.available ? s.disabledReason || '依赖模块未开启' : !s.enabled ? '技能已停用' : '';
+      skillRows.push({
+        id: `skill-${s.id}`,
+        kind: 'action',
+        tile: s.tile,
+        tileCls: skillTileCls(s.id),
+        label: s.name,
+        sub: usable ? s.desc : reason,
+        tag: usable ? '本条生效' : s.available ? '已停用' : '不可用',
+        title: usable ? `插入技能「${s.name}」：仅本条消息生效` : `${s.name} 暂不可用：${reason}`,
+        disabled: !usable,
+        run: () => selectMentionSkill(s.id)
+      });
+    }
+  }
+  groups.push({ key: 'skill', label: '技能', rows: skillRows });
+  // 两态：输入区为空时展示快捷能力；聊天中已输入文字则收起（动态分组，空组不渲染）
+  if (!draft.value.trim()) {
+    groups.push({
+      key: 'quick',
+      label: '快捷能力',
+      rows: [
+        {
+          id: 'quick-todo',
+          kind: 'action',
+          tile: '办',
+          tileCls: 'todo',
+          label: '待办速览',
+          sub: '今天要处理什么',
+          run: () => quickSend('我的待办')
+        },
+        {
+          id: 'quick-urge',
+          kind: 'action',
+          tile: '催',
+          tileCls: 'urge',
+          label: '该催谁了？',
+          sub: '按截止和未交排序，挑一个催',
+          run: () => quickSend('最近哪个任务该催了？')
+        }
+      ]
+    });
+  }
+  groups.push({
+    key: 'ref',
+    label: '引用',
+    rows: [
+      {
+        id: 'ref-task',
+        kind: 'action',
+        icon: 'target',
+        label: '引用任务',
+        sub: '输入 @ 选择要聊的任务',
+        run: () => startAt()
+      }
+    ]
+  });
+  return groups.filter((g) => g.rows.length > 0);
+});
+function flatAddRows(): AddRow[] {
+  return addGroups.value.flatMap((g) => g.rows);
+}
+function addRowIndex(id: string): number {
+  return flatAddRows().findIndex((r) => r.id === id);
+}
+function runAddRow(row: AddRow) {
+  if (row.disabled || !row.run) {
+    return;
+  }
+  if (row.id === 'ws-entry') {
+    wsSub.value = true;
+    addActive.value = 0;
+    return;
+  }
+  if (row.id === 'ws-back') {
+    wsSub.value = false;
+    addActive.value = 0;
+    return;
+  }
+  addOpen.value = false;
+  addActive.value = 0;
+  wsSub.value = false;
+  row.run();
+}
+function addRowNodes(): HTMLElement[] {
+  return Array.from(addpopRef.value?.querySelectorAll<HTMLElement>('[data-add-row]:not([disabled])') ?? []);
+}
+function moveAdd(delta: number) {
+  const nodes = addRowNodes();
+  if (!nodes.length) {
+    return;
+  }
+  const activeEl = document.activeElement as HTMLElement | null;
+  let idx = activeEl ? nodes.indexOf(activeEl) : -1;
+  if (idx === -1) {
+    idx = delta > 0 ? 0 : nodes.length - 1;
+  } else {
+    idx = Math.min(nodes.length - 1, Math.max(0, idx + delta));
+  }
+  const rowId = nodes[idx]?.getAttribute('data-add-row') ?? '';
+  addActive.value = Math.max(0, addRowIndex(rowId));
+  nodes[idx]?.focus();
+}
+function closeAddPop(refocus = false) {
+  addOpen.value = false;
+  addActive.value = 0;
+  wsSub.value = false;
+  if (refocus) {
+    nextTick(() => addBtnRef.value?.focus());
+  }
+}
+/** Q12：按输入区真实位置计算上下翻转与视口限高（side=top / sideOffset=0） */
+function syncAddPosition() {
+  const rect = boxEl.value?.getBoundingClientRect();
+  if (!rect) {
+    return;
+  }
+  const spaceAbove = Math.max(0, rect.top - 8);
+  const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 8);
+  const side = choosePopupSide(spaceAbove, spaceBelow);
+  addBelow.value = side === 'below';
+  addMaxHeight.value = popupMaxHeight(side === 'below' ? spaceBelow : spaceAbove);
+}
+function syncCmdPosition() {
+  const rect = boxEl.value?.getBoundingClientRect();
+  if (!rect) {
+    return;
+  }
+  const spaceAbove = Math.max(0, rect.top - 8);
+  const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 8);
+  const side = choosePopupSide(spaceAbove, spaceBelow);
+  cmdBelow.value = side === 'below';
+  cmdMaxHeight.value = popupMaxHeight(side === 'below' ? spaceBelow : spaceAbove);
 }
 
 /* 业务批7 Q2：积分并入会话状态卡（独立胶囊下线）——订阅租户状态卡首行切「本周积分」 */
@@ -2071,28 +2684,47 @@ async function refreshStatus() {
   }
 }
 
+/* ===== 作用域集成（Q2/Q3/Q7）：切换作用域/身份时保存旧格草稿、切新格重读草稿/思考档/模型 pin，
+ * 清旧格技能提及并重载技能目录、状态、配额与模型选择；旧在途响应由 epoch 丢弃 ===== */
+function handleScopeChange() {
+  scopeTick.value += 1;
+  const nextIdentity = identityFromUser(userStore);
+  const nextScope = getActiveScope();
+  try {
+    writeDraft(draftCell.identity, draftScope, draft.value, draftCell.scope);
+  } catch {
+    /* 草稿落盘失败不阻断切换 */
+  }
+  draftCell = { identity: nextIdentity, scope: nextScope };
+  draft.value = readDraft(nextIdentity, draftScope, nextScope);
+  thinkLevel.value = readThinkLevel();
+  mentionChips.value = [];
+  skillTrigger.value = null;
+  resetSkillCatalog();
+  initFavsScope(nextIdentity, nextScope);
+  reloadFavs();
+  readPin();
+  void loadSkillCatalog();
+  if (amActive()) void refreshStatus();
+  void refreshChoice();
+  void refreshCredit();
+}
+const offScopeChange = subscribeScopeChange(handleScopeChange);
+
 /* ===== 批A-1（2026-10-22 拍板 Q2-A）：手动压缩通道整体删除 =====
  * 原「打包前文」按钮与 /压缩 命令已下线——压缩只由后端中间件按模型窗口派生阈值自动触发。
  * 前端只读展示「已用 / 窗口」两个数（2026-11-09 Q4 甲：自动压缩位置只在条上给一道刻度），
  * 压缩后由上下文回落自动感知。 */
 onMounted(() => {
-  readSkillSync();
+  // Q15：旧会话级技能 localStorage 键一次性清理（迁移到消息级提及）
+  try {
+    removeLegacySkillKeys(localStorage);
+  } catch {
+    /* 存储不可用忽略 */
+  }
   if (amActive()) void refreshStatus();
-  window.addEventListener('storage', onStorageSync);
-  // 能力① Q4：目录动态化——编译期兜底之上按后端 /skills 刷新（失败静默保持兜底）
-  getAssistantSkillCatalog()
-    .then((res) => {
-      const rows = (res as unknown as { rows?: unknown; data?: unknown })?.rows
-        ?? (res as unknown as { data?: unknown })?.data
-        ?? res;
-      applyRemoteCatalog(Array.isArray(rows) ? (rows as Parameters<typeof applyRemoteCatalog>[0]) : null);
-    })
-    .catch(() => {
-      /* 目录端点不可达=保持兜底目录 */
-    });
-});
-onBeforeUnmount(() => {
-  window.removeEventListener('storage', onStorageSync);
+  // Q12：目录异步加载（4 行骨架 / 空态 / 失败重试由模板态呈现）
+  void loadSkillCatalog();
 });
 /** step5 P1-2：1.8s 补刷定时器须存句柄+卸载清理——不清理时登出后回调仍发请求，
  *  命中 request.ts 401 全局处理弹「登录状态已过期」幽灵确认框 */
@@ -2131,7 +2763,9 @@ watch(
   () => {
     ctxTokens.value = null;
     serverTriggerTokens.value = null; // 批A-1 回修：旧会话的后端触发线不带入新会话（响应回来前的窗口也不闪旧线）
-    readSkillSync();
+    // Q15：技能是消息级 chip，切会话/新会话清空未发送提及（不继承上一轮/上一会话）
+    mentionChips.value = [];
+    skillTrigger.value = null;
     // 业务批7 Q10：切会话/新会话重拉模型选择——新开对话显示的默认模型不再停留旧快照
     void refreshChoice();
     if (amActive()) {
@@ -2139,13 +2773,11 @@ watch(
     }
   }
 );
-// H9：隐身抽屉转可见（打开/转全屏）补拉一次余量+附件，打开即见最新态；
-// 激活即重读技能选择，防另一 tab 勾选/取消后本宿主不同步
+// H9：隐身抽屉转可见（打开/转全屏）补拉一次余量+附件，打开即见最新态
 watch(
   () => props.active,
   (v) => {
     if (v !== false) {
-      readSkillSync();
       void refreshStatus();
       void refreshAttachments();
     }
@@ -2163,6 +2795,7 @@ onMounted(() => {
   }, 5000);
 });
 onBeforeUnmount(() => {
+  offScopeChange();
   stopAttachPolling();
   if (phTimer) {
     clearInterval(phTimer);
@@ -2192,8 +2825,9 @@ function onDocMdown(e: MouseEvent) {
     addOpen.value = false;
     autoPopOpen.value = false;
   }
-  if (comboPopOpen.value && !t.closest('.combo-pill')) {
+  if (comboPopOpen.value && !t.closest('.combowrap')) {
     comboPopOpen.value = false;
+    comboLockedWidth.value = null;
   }
   // step5 P2-5：环卡同口径点外收（钮自身 click 会 toggle，只拦外部点击）
   if (ringCardOpen.value && !t.closest('.ring-btn')) {
@@ -2269,11 +2903,17 @@ onBeforeUnmount(() => {
 /** Q5-B：建议 chips 只在空会话出现；一开聊（有轮次或队列）就隐藏，不常驻占位 */
 const chipsVisible = computed(() => props.state.turns.length === 0 && props.state.queue.length === 0);
 const showChips = computed(() => chipsVisible.value);
-const canSend = computed(() => !props.blocked && draft.value.trim().length > 0);
+/** B2（2026-12-16）：会话加载历史期间禁发（状态由宿主的 opening 守卫维护） */
+const opening = computed(() => props.state.opening === true);
+/** Q13：资料上传中禁发（避免首条消息与草稿会话创建/附件登记并发抢跑）；按钮 title 说明原因 */
+const canSend = computed(() => !opening.value && !props.blocked && draft.value.trim().length > 0 && !uploadBusy.value);
 /** Q14 单按钮：生成中且没在打字才显示「停止」；一打字立刻变回排队——不然想排队却把回答停了 */
-const stopMode = computed(() => props.sending && draft.value.trim() === '');
+const stopMode = computed(() => !opening.value && props.sending && draft.value.trim() === '');
 const phPool = computed(() => PHINT[roleKey.value] ?? PHINT.teacher);
 const placeholder = computed(() => {
+  if (opening.value) {
+    return OPENING_BLOCKED_MSG;
+  }
   if (props.sending) {
     return '想接着问？先存这儿，不会丢…';
   }
@@ -2290,15 +2930,34 @@ function setGhostText(t: string | null) {
 }
 // 原型 syncThinkBtn：title=思考程度：{档名}（换 THINK 副句后保持按钮 title 口径不变）
 const thinkTitle = computed(() => `思考程度：${THINK[thinkLevel.value].label}`);
-const sendTitle = computed(() => (props.sending ? '排队——答完自动发出' : canSend.value ? `发送（${prefs.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter'}）` : '先输入内容'));
+const sendTitle = computed(() =>
+  opening.value
+    ? OPENING_BLOCKED_MSG
+    : uploadBusy.value
+      ? '资料还在上传，完成后可发送'
+      : props.sending
+        ? '排队——答完自动发出'
+        : canSend.value
+          ? `发送（${prefs.value.sendKey === 'ctrl-enter' ? 'Ctrl+Enter' : 'Enter'}）`
+          : '先输入内容'
+);
 
 function pickChip(p: string) {
   draft.value = p;
   taRef.value?.focus();
 }
 function quickSend(q: string) {
+  // B2：加载历史期间快捷发送同样拦截（不给旧 threadId 发出去的机会）
+  if (shouldBlockSendForOpening(props.state.opening)) {
+    pushToast(OPENING_BLOCKED_MSG, 'info');
+    return;
+  }
   addOpen.value = false;
-  emit('send', q, '', fwdProps());
+  const fwd = fwdProps();
+  mentionChips.value = [];
+  skillTrigger.value = null;
+  closeCmd();
+  emit('send', q, '', fwd);
 }
 function startAt() {
   addOpen.value = false;
@@ -2309,18 +2968,32 @@ function startAt() {
   });
 }
 
-/** 请求级标记（forwardedProps 通道：思考档位/模型自选等——后端读取链路批B-后端子批接线） */
+/** 请求级标记（forwardedProps 通道：思考档位/模型自选/本条消息技能） */
 function fwdProps(): Record<string, unknown> {
   const fwd: Record<string, unknown> = { thinkTier: THINK[thinkLevel.value].tier };
   // 批7 Q12-④：本会话 pin 了模型就逐请求上行（后端 resolver 链第一优先级；开关关/行失效自动回退）
   if (choiceOn.value && modelPin.value) {
     fwd.modelConfigId = modelPin.value;
   }
+  // Q15：技能只随本条消息上行 mentionedSkillIds；发送后清空，下一条不继承
+  Object.assign(fwd, mentionFwd(mentionChips.value.map((s) => s.id)));
   return fwd;
 }
 
+/** Q15：IME 组合态标记——组合输入中的 $ / ￥ 半成品不触发技能面板，组合结束再同步 */
+let composing = false;
+function onCompositionStart() {
+  composing = true;
+}
+function onCompositionEnd() {
+  composing = false;
+  syncCmd();
+}
 function onInput() {
   autoGrow();
+  if (composing) {
+    return;
+  }
   syncCmd();
 }
 function autoGrow() {
@@ -2331,20 +3004,20 @@ function autoGrow() {
   }
 }
 /**
- * 2026-12-09 Q2-1：思考强度改为分段滑杆——选完不自动收面板（可在面板里继续对比模型），
- * 只落盘+提示；面板收起仍走点外/再点 pill。
+ * Q11-1（2026-12-15 拍板）：三段文字按钮选档——选完保持面板打开；不弹逐档 toast（改了会烦），
+ * 只落盘 + 高亮/说明行同步变化。
  */
 function setThinkLevel(i: number) {
   if (i === thinkLevel.value) {
     return;
   }
-  thinkLevel.value = i;
+  const next = Math.max(0, Math.min(THINK.length - 1, i));
+  thinkLevel.value = next;
   try {
-    localStorage.setItem(THINK_LEVEL_KEY, String(i));
+    localStorage.setItem(thinkLevelKey(), String(next));
   } catch {
     /* 存储不可用忽略 */
   }
-  pushToast('思考程度已切换：' + THINK[i].label, 'ok');
 }
 
 /* ---- 批7 Q5 消费端+Q12-④：用户侧模型自选（按会话记住）+思考档按能力显隐 ---- */
@@ -2407,6 +3080,11 @@ const pickerSearchRef = ref<HTMLInputElement | null>(null);
 const comboTriggerRef = ref<HTMLElement | null>(null);
 const providerSide = ref<'right' | 'left'>('right');
 const effortHover = ref(-1);
+/** Q10/Q11：打开前测量触发钮宽度并锁死（max(原宽, 8rem)），防文案切换引发布局跳动 */
+const comboLockedWidth = ref<number | null>(null);
+const comboTriggerStyle = computed<Record<string, string> | undefined>(() =>
+  comboLockedWidth.value != null ? { width: `${comboLockedWidth.value}px` } : undefined
+);
 const choiceLoading = ref(false);
 const choiceError = ref(false);
 let providerHoverOpened = false;
@@ -2415,32 +3093,6 @@ const viewProviderLabel = computed(
 );
 /** 当前视图厂商的模型；搜索只筛当前厂商（Q3 拍板「只搜当前供应商」），空态「未找到匹配模型」 */
 const pickerModels = computed(() => filterPickerModels(modelOptions.value, pickerQuery.value, viewProvider.value));
-/** 供应商访问徽标（ZCode 的账号类型位 → 本仓可读口径：免费 / 按量 / 按次；不暴露钥匙名） */
-type ProviderTone = 'free' | 'paid';
-function providerBadgeOf(provider: string): string {
-  const opts = modelOptions.value.filter((o) => String(o.provider) === String(provider));
-  if (!opts.length) {
-    return '';
-  }
-  const paid = opts.some(
-    (o) =>
-      Number(o.unitPricePerCall ?? 0) > 0 ||
-      Number(o.inputPricePerMillion ?? 0) > 0 ||
-      Number(o.outputPricePerMillion ?? 0) > 0
-  );
-  if (!paid) {
-    return '免费';
-  }
-  if (opts.some((o) => o.billingMode === 'FIXED_PER_CALL')) {
-    return '按次';
-  }
-  return '按量';
-}
-function providerToneOf(provider: string): ProviderTone {
-  return providerBadgeOf(provider) === '免费' ? 'free' : 'paid';
-}
-const viewProviderBadge = computed(() => providerBadgeOf(viewProvider.value));
-const viewProviderTone = computed<ProviderTone>(() => providerToneOf(viewProvider.value));
 /** 视觉徽标：只认能力目录（match 接口 supportsImage），目录没数据/失败一律不显示（不猜） */
 const visionMap = reactive<Record<string, 'yes' | 'no'>>({});
 function visionKeyOf(o: { provider?: unknown; modelName?: unknown }): string {
@@ -2548,9 +3200,10 @@ function selectProviderView(provider: string) {
   pickerQuery.value = '';
   focusProviderHeader();
 }
-const canManageModels = checkPermi(['smartdock:ai:add']);
+const canManageModels = checkPermi(['smartdock:ai:add', 'smartdock:ai:edit']);
 function goManageModels() {
   comboPopOpen.value = false;
+  comboLockedWidth.value = null;
   void router.push('/tenant/ai-config');
 }
 /** 滑杆点按/拖动：按 x 位置取最近档位（三档=三个圆点） */
@@ -2573,8 +3226,22 @@ const effortHintLeft = computed(() => {
 });
 /** 会话级 pin（Q12-④）：localStorage 按 userId+threadId 分键，各会话互不干扰 */
 const modelPin = ref<string | null>(null);
+const defaultConfigId = computed(() => {
+  const id = modelChoice.value?.assistantDefaultConfigId;
+  return id != null ? String(id) : null;
+});
+/** 选中态（2026-12-17 去掉「跟随默认」行）：有 pin 认 pin；没 pin 认默认行，默认缺失时认生效兜底行 */
+function isModelOn(o: { configId: string | number }) {
+  if (modelPin.value) {
+    return String(o.configId) === modelPin.value;
+  }
+  if (defaultConfigId.value) {
+    return String(o.configId) === defaultConfigId.value;
+  }
+  return effectiveRow.value ? String(o.configId) === String(effectiveRow.value.configId) : false;
+}
 function modelPinKey(tid: string): string {
-  return 'assistant:modelPin:' + userStore.userId + ':' + tid;
+  return scopedAssistantKey('modelPin', identity.value, getActiveScope(), tid);
 }
 function readPin() {
   const tid = props.state.threadId;
@@ -2604,6 +3271,10 @@ function pickModel(cid: string | null) {
   if (!choiceOn.value) {
     return;
   }
+  // 点默认模型这一行＝回到跟随默认（不再单独渲染「跟随默认」行，点默认行即可取消 pin）
+  if (cid && defaultConfigId.value && cid === defaultConfigId.value) {
+    cid = null;
+  }
   modelPin.value = cid;
   try {
     const tid = props.state.threadId;
@@ -2620,6 +3291,7 @@ function pickModel(cid: string | null) {
   const hit = cid ? modelOptions.value.find((o) => String(o.configId) === cid) : null;
   pushToast(hit ? `本会话已切换：${hit.modelName}` : '本会话已恢复跟随默认模型', 'ok');
   comboPopOpen.value = false;
+  comboLockedWidth.value = null;
   providerMenuOpen.value = false;
   providerHoverOpened = false;
   comboTriggerRef.value?.focus();
@@ -2629,11 +3301,21 @@ function pickModel(cid: string | null) {
 function closePops(keep: 'add' | 'auto' | 'combo' | null) {
   if (keep !== 'add') addOpen.value = false;
   if (keep !== 'auto') autoPopOpen.value = false;
-  if (keep !== 'combo') comboPopOpen.value = false;
+  if (keep !== 'combo') {
+    comboPopOpen.value = false;
+    comboLockedWidth.value = null;
+  }
 }
 function toggleAddPop() {
   addOpen.value = !addOpen.value;
-  if (addOpen.value) closePops('add');
+  if (addOpen.value) {
+    closePops('add');
+    addActive.value = 0;
+    wsSub.value = false;
+    nextTick(() => {
+      syncAddPosition();
+    });
+  }
 }
 /** 四项菜单约 260px 高：上方（滚动容器内）空间不够就向下弹——390 宽时按钮离顶只有 250px，会切掉「先问」 */
 const autoBelow = ref(false);
@@ -2659,15 +3341,18 @@ function toggleAutoPop() {
     syncAutoDir();
   }
 }
-/** 批 A Q9：合成键唯一入口 */
+/** 批 A Q9：合成键唯一入口；Q12 用真实空间判断上下翻转 */
 const comboBelow = ref(false);
-/** 弹层约 520px 高：上方空间不够就向下弹（进门页输入框居中、上方只有 400 来像素） */
 function syncComboDir() {
   const pill = comboTriggerRef.value;
   if (!pill) return;
-  comboBelow.value = pill.getBoundingClientRect().top < 560;
+  const rect0 = pill.getBoundingClientRect();
+  comboBelow.value = choosePopupSide(rect0.top, window.innerHeight - rect0.bottom) === 'below';
 }
 function openComboPop() {
+  // Q10/Q11：打开前先量宽并锁死（max(原宽, 8rem)），弹层移出触发钮后布局不抖
+  const triggerRect = comboTriggerRef.value?.getBoundingClientRect();
+  comboLockedWidth.value = clampOpenWidth(triggerRect?.width ?? 0);
   syncComboDir();
   // 每次打开：视图厂商对齐当前生效行（pin/默认/上次），搜索与子菜单复位
   const fallback = String(effectiveRow.value?.provider || groupedModelOptions.value[0]?.provider || '');
@@ -2690,6 +3375,7 @@ function closeComboPop() {
     return;
   }
   comboPopOpen.value = false;
+  comboLockedWidth.value = null;
   providerMenuOpen.value = false;
   providerHoverOpened = false;
   comboTriggerRef.value?.focus();
@@ -2701,12 +3387,19 @@ function toggleComboPop() {
   }
   openComboPop();
 }
-/** 模型行方向键（roving focus）：↑↓ 在「跟随默认 + 模型」之间移动，搜索框 ↓ 进第一行 */
+/** 模型行方向键 / roving tabindex：↑↓ 在可用模型行之间移动，搜索框 ↓ 进第一行；Esc 回焦触发钮 */
 function modelRows(): HTMLElement[] {
   return Array.from(pickerRef.value?.querySelectorAll<HTMLElement>('[data-model-row]') ?? []);
 }
+function focusModelAt(idx: number) {
+  const rows = modelRows();
+  if (!rows.length) {
+    return;
+  }
+  rows[Math.min(rows.length - 1, Math.max(0, idx))]?.focus();
+}
 function focusFirstModel() {
-  modelRows()[0]?.focus();
+  focusModelAt(0);
 }
 function moveModel(delta: number) {
   if (!comboPopOpen.value) {
@@ -2718,10 +3411,10 @@ function moveModel(delta: number) {
   }
   const idx = rows.indexOf(document.activeElement as HTMLElement);
   if (idx === -1) {
-    rows[delta > 0 ? 0 : rows.length - 1]?.focus();
+    focusModelAt(delta > 0 ? 0 : rows.length - 1);
     return;
   }
-  rows[Math.min(rows.length - 1, Math.max(0, idx + delta))]?.focus();
+  focusModelAt(idx + delta);
 }
 /** 当前生效模型行（思考能力判定用）：用户 pin > 助手默认 > ★接口默认（options[0]）。
  *  业务批5 Q3-A ③：末段 opts[0] 回退只是能力判定/环分母的近似兜底，显示层见 defaultMissing——
@@ -2933,30 +3626,50 @@ const comboTitle = computed(() => {
   }
   return parts.join('\n');
 });
-const defaultModelLabel = computed(() => {
-  // 三审回修（三席共识死兜底）：优先按默认 ID 在 options 里命中真名——旧实现恒走
-  // effectiveRow（pin 行或 opts[0]），pin 场景显示 pin 模型、默认行不在白名单时拿
-  // opts[0] 顶包，defaultModelName 兜底层永远不可达
-  const defId = modelChoice.value?.assistantDefaultConfigId;
-  const hit = defId != null ? modelOptions.value.find((o) => String(o.configId) === String(defId)) : null;
-  return hit?.modelName ?? modelChoice.value?.defaultModelName ?? effectiveRow.value?.modelName ?? '管理员设置的默认模型';
-});
 function onSend() {
-  const q = draft.value.trim();
-  if (!q) {
+  // B2：加载期禁发——回车/按钮/快捷发送统一在这里兜底
+  if (shouldBlockSendForOpening(props.state.opening)) {
+    pushToast(OPENING_BLOCKED_MSG, 'info');
+    return;
+  }
+  // Q13：资料上传中禁发（并发窗口不抢跑，胶囊就绪后可发）
+  if (uploadBusy.value) {
+    pushToast('资料还在上传，请稍候再发送', 'info');
+    return;
+  }
+  const q0 = draft.value.trim();
+  if (!q0 && !fileQuotes.value.length) {
     // BN-9 原型口径：空点发送键=续发暂停的队列（键永不 disabled）
     if (props.state.queuePaused && props.state.queue.length > 0) {
       emit('queue-resume');
     }
     return;
   }
+  const q = composeSendTextWithQuotes(q0, fileQuotes.value);
   // 档位 stamp（原型 aiSay 同款：⚡快速/🧠深入；平衡不带章）
   const stampMap: Record<string, string> = { fast: '⚡ 快速', deep: '🧠 深入' };
-  emit('send', q, stampMap[THINK[thinkLevel.value].tier] ?? '', fwdProps());
+  // Q13：发送时带附件卡片（当前已就绪附件；消息展示随本条消息，历史回放由后端数据决定）
+  const sentAttachments: SentAttachmentCard[] = uploadCapsules.value
+    .filter((c) => c.kind === 'attachment' && c.phase === 'ready')
+    .map((c) => ({ name: c.name, size: c.size }));
+  if (!sentAttachments.length && attachments.value.length) {
+    for (const a of attachments.value) {
+      if (!sentAttachments.some((x) => x.name === a.fileName)) {
+        sentAttachments.push({ name: a.fileName });
+      }
+    }
+  }
+  emit('send', q, stampMap[THINK[thinkLevel.value].tier] ?? '', fwdProps(), sentAttachments.length ? sentAttachments : undefined);
+  // Q13：发送时把就绪附件副本存入会话文件夹；胶囊与技能 chip 随本条消息消费后清空
+  persistReadyCapsulesToFolder();
+  uploadCapsules.value = [];
   // H6：归档会话宿主会拦下发并提示——草稿必须保留（旧代码无条件清空=白打的整段字直接没了）
   if (!props.state.curConvArchived) {
     draft.value = '';
+    mentionChips.value = [];
+    fileQuotes.value = [];
   }
+  skillTrigger.value = null;
   closeCmd();
   nextTick(autoGrow);
 }
@@ -2964,10 +3677,13 @@ function onSend() {
 /** / 与 @ 命令菜单（cmdPop） */
 const cmd = reactive({
   open: false,
-  mode: 'slash' as 'slash' | 'at',
+  mode: 'slash' as 'slash' | 'at' | 'skill',
   items: [] as Array<{ icon: string; label: string; sub: string; text: string; grp?: 'fn' | 'skill' | 'ask' }>,
   active: 0
 });
+/** Q12：命令/技能面板同样锚定输入区容器、默认向上、空间不够翻下、按视口限高 */
+const cmdBelow = ref(false);
+const cmdMaxHeight = ref<number | null>(null);
 
 /**
  * 面板滚动（拍板 2026-11-04 题五甲，学 ZCode）：
@@ -2985,6 +3701,10 @@ const cmdFadeStyle = computed(() => {
   const mask = `linear-gradient(to bottom, ${topStop}, ${bottomStop})`;
   return { maskImage: mask, WebkitMaskImage: mask };
 });
+const cmdPanelStyle = computed(() => ({
+  ...cmdFadeStyle.value,
+  ...(cmdMaxHeight.value != null ? { maxHeight: `${cmdMaxHeight.value}px` } : {})
+}));
 function updateCmdFade() {
   const el = cmdPopRef.value;
   if (!el) {
@@ -3128,17 +3848,21 @@ function syncCmd() {
     cmd.items = SLASH_CMDS.value.filter((c) => matchCmd(c.label, kw));
     cmd.active = 0;
     cmd.open = cmd.items.length > 0;
+    skillTrigger.value = null;
+    if (cmd.open) nextTick(syncCmdPosition);
   } else if (v.startsWith('@')) {
     const kw = v.slice(1);
     cmd.mode = 'at';
     cmd.items = taskPool.filter((t) => t.label.includes(kw));
     cmd.active = 0;
+    skillTrigger.value = null;
     // 业务批4 Q5 根治「空菜单死等」：池空（拉过仍无数据）不弹空弹层——@ 退化为普通
     // 文本；池有数据按过滤结果开合（无匹配也收起）。
     // dsflash P0 回修：仅"本轮真发起过请求"才重同步一次（拉完仍空 → 下轮 loadTasks
     // 返 false 终止；TTL 命中直接返 false 不再进 .then），杜绝微任务自旋。
     // step5 FE-1：TTL 过期也触发刷新（池非空但超 60s 时更新任务池，新任务可 @ 到）
     cmd.open = taskPool.length > 0 && cmd.items.length > 0;
+    if (cmd.open) nextTick(syncCmdPosition);
     // 业务批4 Q2-A：本地池零命中且≥2字 → 防抖带词回查服务端；有命中/未到2字时撤销挂起的
     // 回查（批4回修 glm53 P2-2：撤销须无条件调 cancel——原靠 scheduleKwFallback 头部清 timer，
     // 有命中路径不进来，旧词挂起的回查照发一次白请求）
@@ -3155,13 +3879,33 @@ function syncCmd() {
       });
     }
   } else {
-    closeCmd();
+    // Q15：$ / ¥ / ￥ 在行首或空白后触发全宽技能面板；只列 available && enabled
+    const caret = taRef.value?.selectionStart ?? v.length;
+    const trig = detectSkillTrigger(v, caret);
+    if (trig) {
+      skillTrigger.value = trig;
+      cmd.mode = 'skill';
+      cmd.items = filterMentionSkills(mentionSkillCatalog.value, trig.query).map((sk) => ({
+        icon: 'sparkles',
+        label: sk.name,
+        sub: sk.desc || '技能 · 仅本条消息生效',
+        text: '__MENTION__:' + sk.id,
+        grp: 'skill'
+      }));
+      cmd.active = 0;
+      cmd.open = true;
+      cancelKwFallback();
+      nextTick(syncCmdPosition);
+    } else {
+      closeCmd();
+    }
   }
 }
 function closeCmd() {
   cmd.open = false;
   cmd.items = [];
   cmd.active = 0;
+  skillTrigger.value = null;
   // 批4回修（glm53 P2-3/dspro P2-1）：@ 菜单关闭即撤销挂起的零命中回查（400ms 内关菜单/
   // 挑中候选后不再发白请求；卸载清理在 onBeforeUnmount 同款）
   cancelKwFallback();
@@ -3201,11 +3945,10 @@ function cmdPick(i?: number) {
     ringCardOpen.value = true;
     return;
   }
-  // 题11 甲：/ 里选中技能＝调用 ➕ 面板同一个开关（胶囊随之上屏）
-  if (it.text.startsWith('__SKILL__:')) {
-    draft.value = '';
-    closeCmd();
-    toggleSkill(it.text.slice('__SKILL__:'.length));
+  // Q15：/ 面板与 $ 面板技能段复用同一动作——插入本条消息技能 chip（不再挂会话）
+  if (it.text.startsWith('__MENTION__:')) {
+    const id = it.text.slice('__MENTION__:'.length);
+    selectMentionSkill(id);
     nextTick(() => taRef.value?.focus());
     return;
   }
@@ -3218,6 +3961,10 @@ function cmdPick(i?: number) {
 }
 
 function onKey(e: KeyboardEvent) {
+  // 输入法组合态不触发命令/技能面板与发送（Q15 IME 误触防护）
+  if (isImeComposing(e)) {
+    return;
+  }
   if (cmd.open && ['ArrowDown', 'ArrowUp', 'Escape'].includes(e.key)) {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -3225,12 +3972,23 @@ function onKey(e: KeyboardEvent) {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       cmd.active = (cmd.active - 1 + Math.max(1, cmd.items.length)) % Math.max(1, cmd.items.length);
-    } else {
+    } else if (e.key === 'Escape') {
+      // B3：命令弹层只用 Esc 关它自己，不能冒泡到宿主的「生成中 Esc=停止」
+      e.preventDefault();
+      e.stopPropagation();
       closeCmd();
+      // Q15：Esc 关闭后回焦输入框
+      nextTick(() => taRef.value?.focus());
     }
     return;
   }
   if (e.key === 'Enter' && cmd.open) {
+    e.preventDefault();
+    cmdPick();
+    return;
+  }
+  // Q15：技能面板 Tab / Space 也可插入（面板开着且有候选项时；IME 组合态已在函数头拦截）
+  if ((e.key === 'Tab' || e.key === ' ') && cmd.open && cmd.mode === 'skill' && cmd.items.length > 0) {
     e.preventDefault();
     cmdPick();
     return;
@@ -3250,10 +4008,10 @@ function onKey(e: KeyboardEvent) {
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     // 常规 · 发送键：Enter 发送 / Ctrl+Enter（Mac ⌘+Enter）发送；另一种组合始终换行
-    const combo = prefs.sendKey === 'ctrl-enter' ? e.ctrlKey || e.metaKey : !e.ctrlKey && !e.metaKey;
+    const combo = prefs.value.sendKey === 'ctrl-enter' ? e.ctrlKey || e.metaKey : !e.ctrlKey && !e.metaKey;
     if (combo) {
       e.preventDefault();
-      if (canSend.value || props.sending) {
+      if (opening.value || canSend.value || props.sending) {
         onSend();
       }
     }
@@ -3268,10 +4026,23 @@ function onKey(e: KeyboardEvent) {
 }
 function onDrop(e: DragEvent) {
   dragover.value = false;
-  // ATTACH：拖入文件=上传（白名单外文件仍走提示）
+  // Q13：拖入文件=入附件胶囊队列（前置校验/错误归类显示在胶囊上）；拖入文件夹给明确提示，不静默吞
+  const items = Array.from(e.dataTransfer?.items ?? []);
+  const hasDir = items.some((it) => {
+    if (it.kind !== 'file') return false;
+    const entry = (it as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }).webkitGetAsEntry?.();
+    return !!entry?.isDirectory;
+  });
+  if (hasDir) {
+    pushToast('拖入的文件夹请用「+ → 上传到会话文件夹 → 选择文件夹」上传副本', 'info');
+    return;
+  }
   const files = Array.from(e.dataTransfer?.files ?? []);
   if (files.length) {
-    files.forEach(uploadOne);
+    enqueueCapsules(
+      files.map((f) => ({ name: f.name, size: f.size, file: f })),
+      'attachment'
+    );
   }
 }
 
@@ -3284,16 +4055,43 @@ function clearDraft() {
   removeDraft(userStore.userId, draftScope);
   nextTick(autoGrow);
 }
-/** AU-29 Esc 链：宿主（抽屉/会话页）全局 Esc 先问这里——五个弹层任一开着就收它并吞掉事件
+/** AU-29 Esc 链：宿主（抽屉/会话页）全局 Esc 先问这里——命令/输入区弹层任一开着就收它并吞掉事件
  *  （优先级高于「停止生成/收面板」），返回 false=没有弹层，宿主继续自己的 Esc 分层 */
+function hasOpenPop(): boolean {
+  return (
+    cmd.open ||
+    addOpen.value ||
+    autoPopOpen.value ||
+    comboPopOpen.value ||
+    providerMenuOpen.value ||
+    fullRiskOpen.value ||
+    ringCardOpen.value
+  );
+}
 function escClosePop(): boolean {
-  if (addOpen.value || autoPopOpen.value) {
-    addOpen.value = false;
+  if (cmd.open) {
+    closeCmd();
+    nextTick(() => taRef.value?.focus());
+    return true;
+  }
+  if (addOpen.value) {
+    closeAddPop(true);
+    return true;
+  }
+  if (autoPopOpen.value) {
     autoPopOpen.value = false;
     return true;
   }
   if (comboPopOpen.value) {
-    comboPopOpen.value = false;
+    closeComboPop();
+    return true;
+  }
+  if (providerMenuOpen.value) {
+    closeProviderMenu(true);
+    return true;
+  }
+  if (fullRiskOpen.value) {
+    fullRiskOpen.value = false;
     return true;
   }
   // 五审回修（step5 P1-4）：上下文环卡进 Esc 链
@@ -3309,7 +4107,9 @@ defineExpose({
   setDraft,
   clearDraft,
   setGhostText,
+  addFileQuote,
   focus: () => taRef.value?.focus(),
+  hasOpenPop,
   escClosePop
 });
 </script>
@@ -3538,7 +4338,155 @@ html[data-palette='zcode'] .dcs-comp {
     &:hover .att-x {
       opacity: 1;
     }
+    /* Q13：胶囊四态——状态用文字（capsuleStatusText），颜色只做辅助，暗色自动跟随令牌 */
+    &.att-cap {
+      max-width: min(100%, 320px);
+      overflow: hidden;
+      white-space: nowrap;
+      .att-st {
+        margin-left: 5px;
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .att-retry {
+        margin-left: 5px;
+        padding: 0 6px;
+        height: 16px;
+        line-height: 16px;
+        border: 1px solid var(--el-color-primary-light-5);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--el-color-primary);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      &.ph-waiting-session .att-st,
+      &.ph-uploading .att-st {
+        color: var(--el-color-primary);
+      }
+      &.ph-ready .att-st {
+        color: var(--color-success-surface-foreground, var(--el-color-success));
+      }
+      &.ph-failed {
+        border-color: var(--el-color-danger-light-5, var(--dcs-color-danger));
+        .att-st {
+          color: var(--el-color-danger);
+        }
+      }
+    }
+    .att-x {
+      opacity: 0.7;
+    }
   }
+}
+/* 答案区板 Q5-1：文件引用条（输入壳内、文本框上方；可逐条删） */
+.file-quotes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+  min-width: 0;
+
+  .fqchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 2px 6px 2px 8px;
+    border: 1px solid var(--el-color-primary-light-7);
+    border-radius: var(--dcs-radius-sm);
+    background: var(--el-color-primary-light-9);
+    color: var(--el-color-primary);
+    font-size: var(--dcs-font-xs);
+    min-width: 0;
+  }
+  /* 图标接线板 Q8：引用胶囊路径前 13px 文件图标（路径、版本、移除按钮与高度不动） */
+  .fqicon {
+    flex: none;
+    width: 13px;
+    height: 13px;
+    display: block;
+    object-fit: contain;
+  }
+  .fqpath {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fqver {
+    flex: none;
+    font-style: normal;
+    opacity: 0.75;
+  }
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    flex: none;
+    &:hover {
+      background: var(--el-color-primary-light-8);
+    }
+  }
+}
+/* Q15：消息级技能 chip 行（输入壳内、文本框上方；可逐个删） */
+.mention-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+
+  .mchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    height: 24px;
+    padding: 0 6px 0 8px;
+    border: 1px solid var(--el-color-primary-light-7);
+    border-radius: 999px;
+    background: var(--el-color-primary-light-9);
+    color: var(--el-color-primary);
+    font-size: 12px;
+    min-width: 0;
+
+    > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      &:hover {
+        background: var(--el-color-primary-light-8);
+      }
+    }
+  }
+}
+.draft-hint {
+  margin: 0 2px 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--el-color-success);
 }
 .status-caps {
   display: flex;
@@ -3635,10 +4583,10 @@ html[data-palette='zcode'] .dcs-comp {
 /* / 与 @ 命令菜单（批J-2：absolute 悬浮输入盒上方——原型 .slash，不再文档流下推） */
 .cmdpop {
   position: absolute;
-  /* 题五甲：与输入卡同宽（原来左右各缩 14px，量出来比卡片窄 30px，不像同一个东西） */
-  left: -1px;
-  right: -1px;
-  bottom: calc(100% + 6px);
+  /* Q12：锚定输入区容器：左右边与输入区对齐、side=top/sideOffset=0；空间不够翻下 */
+  left: 0;
+  right: 0;
+  bottom: 100%;
   z-index: 30;
   border: 1px solid var(--dcs-border-color-light);
   border-radius: 10px;
@@ -3647,6 +4595,13 @@ html[data-palette='zcode'] .dcs-comp {
   padding: 6px;
   max-height: 240px;
   overflow-y: auto;
+  transform-origin: bottom left;
+
+  &.below {
+    top: 100%;
+    bottom: auto;
+    transform-origin: top left;
+  }
 
   .cmd-tip {
     font-size: 11px;
@@ -3811,16 +4766,21 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
     color: var(--dcs-text-secondary);
     cursor: pointer;
     position: relative;
-    transition: all 0.15s;
+    /* Q11：触发钮不再做 transform/transition:all，打开弹层时不移动热区/不让上下文位置抖 */
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 
     &:hover {
       background: var(--color-hover, var(--el-fill-color-light));
       color: var(--color-foreground, var(--dcs-text-regular));
-      transform: translateY(-1px);
     }
-    &:active {
-      transform: scale(0.97);
-    }
+  }
+  /* Q10/Q11：模型触发钮与弹层同挂一个定位壳（弹层不再嵌在 button 里） */
+  .combowrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    max-width: 100%;
   }
   /* ➕ 钮（原型 .btools .bicon：28×28 无边框，hover 灰底） */
   .btool.bicon {
@@ -4374,10 +5334,9 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
   bottom: auto;
   transform-origin: top left;
 }
-/* 2026-12-09 Q2-1：打开态 pill 换成居中的「选择模型」（源码同款，宽 max(min,8rem)） */
+/* Q11：打开态文案居中；宽度由打开前测量锁死（inline style），不再用 CSS 改宽引发布局跳 */
 .combo-pill.picker-open {
   justify-content: center;
-  min-width: 8rem;
   background: var(--el-fill-color-light);
   border-color: transparent;
 }
@@ -4523,24 +5482,6 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
     font-size: 12px;
     font-weight: 600;
   }
-  .pbadge {
-    flex: none;
-    font-size: 12px;
-    line-height: 14px;
-    padding: 0 5px;
-    border-radius: 999px;
-    background: var(--el-fill-color);
-    color: var(--dcs-text-secondary);
-
-    &.b-free {
-      background: var(--el-color-success-light-9);
-      color: var(--el-color-success-dark-2);
-    }
-    &.b-paid {
-      background: var(--el-color-warning-light-9);
-      color: var(--el-color-warning-dark-2);
-    }
-  }
   .zprov .pchev {
     margin-left: auto;
     flex: none;
@@ -4570,7 +5511,15 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
   .zsrow {
     display: flex;
     align-items: center;
-    margin: 6px 2px 4px;
+    gap: 8px;
+    margin: 4px 2px;
+    padding-left: 6px;
+  }
+  .zsrow .zslabel {
+    flex: none;
+    font-size: 12px;
+    color: var(--dcs-text-subtle, var(--dcs-text-secondary));
+    white-space: nowrap;
   }
   .zsrow .sbox {
     position: relative;
@@ -4581,26 +5530,31 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
   }
   .zsrow .sicon {
     position: absolute;
-    left: 8px;
+    left: 9px;
     color: var(--dcs-text-placeholder);
     pointer-events: none;
   }
   .zsrow input {
     width: 100%;
     height: 30px;
-    border: 1px solid var(--dcs-border-color-light);
-    border-radius: var(--dcs-radius-md);
-    background: var(--el-bg-color);
-    padding: 0 28px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    padding: 0 28px 0 28px;
     font: inherit;
     font-size: 12px;
     color: var(--dcs-text-primary);
     outline: none;
     box-sizing: border-box;
+    transition: border-color 0.15s ease;
+  }
+  .zsrow .sbox:hover input {
+    border-color: var(--dcs-border-color-light);
   }
   .zsrow .sbox:focus-within input {
-    border-color: var(--el-color-primary-light-5);
-    box-shadow: 0 0 0 2px var(--el-color-primary-light-9);
+    border-color: var(--dcs-border-color-light);
+    background: transparent;
+    box-shadow: none;
   }
   .zsrow input::placeholder {
     color: var(--dcs-text-placeholder);
@@ -4621,7 +5575,7 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
     cursor: pointer;
   }
   .zmlist {
-    max-height: 300px;
+    max-height: 240px;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 2px;
@@ -4631,7 +5585,7 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
     align-items: center;
     gap: 6px;
     width: 100%;
-    min-height: 30px;
+    min-height: 32px;
     padding: 4px 7px;
     border: none;
     border-radius: var(--dcs-radius-md);
@@ -4662,7 +5616,7 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: 12px;
+      font-size: 13px;
     }
     .msub {
       flex: none;
@@ -4674,19 +5628,30 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
       border: none;
       border-radius: 999px;
       font-size: 12px;
-      line-height: 14px;
-      padding: 0 5px;
-      background: var(--el-color-primary-light-9);
-      color: var(--el-color-primary);
+      line-height: 16px;
+      padding: 0 6px;
+      background: var(--el-fill-color-light);
+      color: var(--dcs-text-secondary);
+    }
+    .mrate {
+      flex: none;
+      font-size: 12px;
+      color: var(--dcs-text-secondary);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
     .ck2 {
       flex: none;
       display: flex;
-      color: var(--el-color-primary);
+      color: var(--dcs-text-secondary);
       visibility: hidden;
     }
     &.on .ck2 {
       visibility: visible;
+    }
+    &.on .mrate {
+      color: var(--dcs-text-primary);
+      font-weight: 600;
     }
   }
   .zempty {
@@ -4729,12 +5694,14 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
       }
     }
   }
+  /* 思考强度滑杆（对齐 ZCode composer-thought-slider：绿轨 + 白钮 + 三档白点 + 最深档气泡） */
   .zslider {
     position: relative;
-    height: 30px;
+    height: 32px;
     margin-top: 4px;
     cursor: pointer;
     outline: none;
+    touch-action: none;
 
     &:focus-visible {
       outline: 2px solid var(--el-color-primary-light-5);
@@ -4745,18 +5712,19 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
       position: absolute;
       left: 0;
       right: 0;
-      top: 5px;
-      height: 20px;
+      top: 4px;
+      height: 24px;
       border-radius: 999px;
       background: var(--el-fill-color);
+      box-shadow: inset 0 0 0 1px var(--dcs-border-color-light-7, #e4e7ed);
       overflow: hidden;
     }
     .fill {
       position: absolute;
       inset: 0 auto 0 0;
       border-radius: 999px;
-      background: linear-gradient(90deg, #86efac, #22c55e);
-      transition: width 0.16s ease;
+      background: var(--el-color-success, #22c55e);
+      transition: width 0.12s ease-out;
 
       &.g1 {
         width: 14px;
@@ -4767,6 +5735,48 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
       &.g3 {
         width: 100%;
       }
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        opacity: 0;
+        transition: opacity 0.2s ease-out;
+        background: linear-gradient(270deg, #3b82f6 0%, #22c55e 100%);
+      }
+      &[data-max='true']::before {
+        opacity: 1;
+      }
+    }
+    .bubbles {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      border-radius: inherit;
+      pointer-events: none;
+
+      i {
+        position: absolute;
+        display: block;
+        width: 2px;
+        height: 2px;
+        border-radius: 999px;
+        background: #fff;
+        opacity: 0;
+        animation: zsliderBubble linear infinite;
+      }
+      i:nth-child(1) { top: 4px; width: 2px; height: 2px; animation-duration: 2.6s; animation-delay: -0.4s; }
+      i:nth-child(2) { top: 13px; width: 3px; height: 3px; animation-duration: 3.2s; animation-delay: -2.1s; }
+      i:nth-child(3) { top: 7px; width: 4px; height: 4px; animation-duration: 2.8s; animation-delay: -1.1s; }
+      i:nth-child(4) { top: 17px; width: 2px; height: 2px; animation-duration: 3.6s; animation-delay: -0.8s; }
+      i:nth-child(5) { top: 2px; width: 3px; height: 3px; animation-duration: 3s; animation-delay: -2.5s; }
+      i:nth-child(6) { top: 11px; width: 2px; height: 2px; animation-duration: 3.4s; animation-delay: -1.7s; }
+      i:nth-child(7) { top: 5px; width: 3px; height: 3px; animation-duration: 3.1s; animation-delay: -0.9s; }
+      i:nth-child(8) { top: 16px; width: 4px; height: 4px; animation-duration: 2.9s; animation-delay: -2.3s; }
+      i:nth-child(9) { top: 9px; width: 2px; height: 2px; animation-duration: 3.5s; animation-delay: -0.2s; }
+      i:nth-child(10) { top: 1px; width: 2px; height: 2px; animation-duration: 2.7s; animation-delay: -1.8s; }
+      i:nth-child(11) { top: 14px; width: 3px; height: 3px; animation-duration: 3.3s; animation-delay: -1.2s; }
+      i:nth-child(12) { top: 6px; width: 4px; height: 4px; animation-duration: 2.9s; animation-delay: -3.1s; }
     }
     .stops {
       position: absolute;
@@ -4783,17 +5793,18 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
         width: 4px;
         height: 4px;
         border-radius: var(--el-border-radius-circle);
-        background: #fff;
-        opacity: 0.7;
+        background: var(--dcs-text-placeholder);
+        opacity: 0.6;
 
         &.on {
-          opacity: 1;
+          background: #fff;
+          opacity: 0.6;
         }
       }
     }
     .thumb {
       position: absolute;
-      top: 1px;
+      top: 2px;
       width: 28px;
       height: 28px;
       box-sizing: border-box;
@@ -4803,7 +5814,7 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
       box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18);
       transform: translateX(-50%);
       pointer-events: none;
-      transition: left 0.16s ease;
+      transition: left 0.12s ease-out;
     }
     .zhint {
       position: absolute;
@@ -4817,6 +5828,30 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
       border-radius: var(--dcs-radius-sm);
       white-space: nowrap;
       pointer-events: none;
+      z-index: 1;
+    }
+  }
+  @keyframes zsliderBubble {
+    0% {
+      transform: translateX(104%);
+      opacity: 0;
+    }
+    15%,
+    80% {
+      opacity: 0.4;
+    }
+    100% {
+      transform: translateX(-4%);
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .zslider .bubbles {
+      display: none;
+    }
+    .zslider .fill,
+    .zslider .thumb {
+      transition: none;
     }
   }
   .zalert {
@@ -4985,23 +6020,51 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
 /* ➕ 添加面板（原型 addpop） */
 .addpop {
   position: absolute;
-  bottom: calc(100% + 8px);
+  /* Q12：宽度取输入区容器实际宽度（left/right 对齐），side=top / sideOffset=0；空间不足翻下 */
+  bottom: 100%;
   left: 0;
+  right: 0;
   width: 100%;
+  box-sizing: border-box;
   border: 1px solid var(--dcs-border-color-light);
   border-radius: 16px;
   background: var(--el-bg-color);
   box-shadow: 0 6px 24px rgba(16, 24, 40, 0.08);
   padding: 6px;
   z-index: 40;
-  /* 动态尺寸（用户反馈面板太大，原型实测占视口约 45%、VSCode/ZCode 命令面板同款定式）：
-     高度上限=420px 与 48vh 取小——大屏不超 420，小屏（720p≈345px）内滚不遮聊天区。
-     滚动只在 .alist 行区：addpop 自身绝不设 overflow——自主权弹层（autopop）是其子元素
-     且向上弹出在容器外，overflow 祖先会把它整个裁掉（用户实锤「弹窗没出来」） */
   max-height: min(420px, 48vh);
   display: flex;
   flex-direction: column;
   line-height: 1.45;
+  transform-origin: bottom center;
+
+  &.below {
+    top: 100%;
+    bottom: auto;
+    transform-origin: top center;
+  }
+
+  /* Q12：技能加载 4 行骨架 / 空态 / 错误重试，避免异步目录闪空 */
+  .askel {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 10px;
+    span {
+      display: block;
+      height: 12px;
+      border-radius: var(--dcs-radius-sm);
+      background: var(--el-fill-color-light);
+      &.last {
+        width: 60%;
+      }
+    }
+  }
+  .aempty {
+    padding: 10px 10px;
+    font-size: 12px;
+    color: var(--dcs-text-placeholder);
+  }
 
   .alist {
     flex: 1 1 auto;
@@ -5088,8 +6151,18 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
       cursor: default;
       opacity: 0.75;
     }
+    &:disabled {
+      cursor: not-allowed;
+    }
     &:not(.soon):hover {
       background: var(--color-menu-hover, var(--el-fill-color-light));
+    }
+    &.aerr > span {
+      color: var(--dcs-text-placeholder);
+    }
+    &:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
     }
   }
   .agrp {
@@ -5131,7 +6204,8 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
   .afoot {
     display: flex;
     align-items: center;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 6px 12px;
     padding: 8px 10px 6px;
     margin-top: 6px;
     border-top: 1px solid var(--dcs-border-color-light);
@@ -5140,12 +6214,13 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
     color: var(--dcs-text-placeholder);
     flex: none;
 
-    /* 原型 .ahint：右对齐搜索提示 */
+    /* Q12：底栏只留真实快捷键；右侧操作提示自然折行，窄屏不溢出 */
     .ahint {
       margin-left: auto;
       display: inline-flex;
       align-items: center;
       gap: 4px;
+      white-space: nowrap;
     }
 
     /* 原型 .akey 键帽（L651）：16px 见方灰底描边居中 */

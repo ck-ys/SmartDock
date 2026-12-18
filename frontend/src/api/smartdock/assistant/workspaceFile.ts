@@ -267,3 +267,78 @@ export function previewWorkspaceDoc(
     custom: { silent: true }
   }).then((r: any) => r?.data as WorkspaceDocPlanVo);
 }
+
+// ===== 会话文件整理（沙箱板 Q1-1，2026-12-17 契约 §1.2）=====
+// 新建文件夹 / 重命名 / 移动 / 软删除进回收站 / 回收站列表 / 恢复。全部 silent，
+// 错误人话由调用方从 response.data.msg 取（fileOrganize.organizeErrorMessage 同口径）。
+
+/** 回收站条目（后端 WorkspaceTrashItemVo，字段逐字一致） */
+export interface WorkspaceTrashItemVo {
+  trashId: string;
+  originalPath: string;
+  name: string;
+  isDir: boolean;
+  sizeBytes: number;
+  deletedAt: number;
+  expiresAt: number;
+}
+
+/** 新建文件夹：path 是相对会话根目录的路径（如「归档/2026」）；返回刷新后的清单与目录 */
+export function mkdirWorkspaceFolder(threadId: string, path: string): Promise<WorkspaceFileListVo> {
+  return request({
+    url: `${ROOT}/mkdir`,
+    method: 'post',
+    data: { threadId, path },
+    custom: { silent: true }
+  }).then((r: any) => asListVo(r?.data));
+}
+
+/** 重命名：newName 只能是单段名字 */
+export function renameWorkspaceFile(threadId: string, path: string, newName: string): Promise<WorkspaceFileListVo> {
+  return request({
+    url: `${ROOT}/rename`,
+    method: 'post',
+    data: { threadId, path, newName },
+    custom: { silent: true }
+  }).then((r: any) => asListVo(r?.data));
+}
+
+/** 移动：targetDir 为空串表示会话根目录 */
+export function moveWorkspaceFile(threadId: string, path: string, targetDir: string): Promise<WorkspaceFileListVo> {
+  return request({
+    url: `${ROOT}/move`,
+    method: 'post',
+    data: { threadId, path, targetDir },
+    custom: { silent: true }
+  }).then((r: any) => asListVo(r?.data));
+}
+
+/** 软删除：移入回收站（文件或目录整棵，30 天内可恢复），返回回收站条目 */
+export function deleteWorkspaceFile(threadId: string, path: string): Promise<WorkspaceTrashItemVo> {
+  return request({
+    url: `${ROOT}/delete`,
+    method: 'post',
+    data: { threadId, path },
+    custom: { silent: true }
+  }).then((r: any) => r?.data as WorkspaceTrashItemVo);
+}
+
+/** 回收站列表（按删除时间倒序） */
+export function listWorkspaceTrash(threadId: string): Promise<WorkspaceTrashItemVo[]> {
+  return request({
+    url: `${ROOT}/trash`,
+    method: 'get',
+    params: { threadId },
+    custom: { silent: true }
+  }).then((r: any) => (r?.data ?? []) as WorkspaceTrashItemVo[]);
+}
+
+/** 从回收站恢复到原位置；原位置被占用 / 过期项由后端 400 人话错误 */
+export function restoreWorkspaceTrash(threadId: string, trashId: string): Promise<WorkspaceFileListVo> {
+  return request({
+    url: `${ROOT}/trash/restore`,
+    method: 'post',
+    data: { threadId, trashId },
+    custom: { silent: true }
+  }).then((r: any) => asListVo(r?.data));
+}

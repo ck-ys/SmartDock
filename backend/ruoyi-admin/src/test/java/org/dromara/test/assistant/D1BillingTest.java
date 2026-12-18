@@ -385,12 +385,18 @@ class D1BillingTest {
      */
     @Test
     void reconcileCheckFourNoFalseAlarm() throws Exception {
+        // 与 WalletReconcileMapper.xml 检查④同口径（商业化 P0-2 + 平台转向 §5）：
+        // 只看 BILLED 成功单；有意免扣按白名单 reason（currency:% / insufficient / fallback_off / credits）。
         List<Map<String, Object>> rows = query(
             "SELECT u.tenant_id,"
                 + " COUNT(*) FILTER (WHERE u.wallet_ledger_id IS NULL"
-                + "   AND COALESCE(u.pricing_snapshot, '') NOT LIKE '%\"walletDeducted\":false%'"
+                + "   AND COALESCE(u.pricing_snapshot, '') NOT LIKE '%\"reason\":\"currency:%'"
+                + "   AND COALESCE(u.pricing_snapshot, '') NOT LIKE '%\"reason\":\"insufficient\"%'"
+                + "   AND COALESCE(u.pricing_snapshot, '') NOT LIKE '%\"reason\":\"fallback_off\"%'"
+                + "   AND COALESCE(u.pricing_snapshot, '') NOT LIKE '%\"reason\":\"credits\"%'"
                 + "   AND ROUND(u.cost_amount, 4) > 0) AS deduct_missing"
                 + " FROM ai_usage u WHERE u.caller='ASSISTANT_CHAT' AND u.success='1'"
+                + "   AND u.billing_state='BILLED'"
                 + " GROUP BY u.tenant_id");
         for (Map<String, Object> row : rows) {
             assertEquals(0L, ((Number) row.get("deduct_missing")).longValue(),
