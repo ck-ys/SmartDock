@@ -54,23 +54,28 @@ PostgreSQL/Redis 默认口令为 `changeit`，MinIO 为 `minioadmin`，请用环
 POSTGRES_PASSWORD=... REDIS_PASSWORD=... MINIO_PASSWORD=... \
 SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24) \
 SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24) \
+SMARTDOCK_BOOTSTRAP_TOKEN=<请自行生成随机值，至少 16 位；不要提交真实值> \
 docker compose up -d
 ```
 
 > `SMARTDOCK_AI_CONFIG_KEY` / `SMARTDOCK_MCP_HEADERS_KEY` 是 AI 厂商 Key 与 MCP 请求头令牌的落库加密密钥：
 > 两把必须不同、16/24/32 位；缺一个后端都会拒绝启动。从旧版本升级时首次启动会自动换锁，
 > 之后请到厂商后台把对应 Key/令牌也换新。
+>
+> 全新库还要设置 `SMARTDOCK_BOOTSTRAP_TOKEN`（至少 16 位随机值，可用 `openssl rand -hex 16` 生成；
+> 请自行生成随机值、不要提交真实值；也可写进 `deploy/.env`，Compose 会自动读取），第 4 步用它建第一个负责人；
+> 老库已有账号可留空。
 
 ## 4. 首启后的一次性配置
 
 1. **建第一个负责人**：全新库不预置任何账号。浏览器打开 `http://<host>/bootstrap`，
-   用 `.env` 里的 `SMARTDOCK_BOOTSTRAP_TOKEN`（`openssl rand -hex 16`，≥16 位）创建 owner；
+   用启动时设置的 `SMARTDOCK_BOOTSTRAP_TOKEN`（`openssl rand -hex 16`，≥16 位）创建 owner；
    首登会强制改密。老库升级（已有账号）跳过这一步，直接登录；
 2. **确认部署形态并开启业务模块**：首启向导让 owner 选 Solo（单人）/ Shared（小团队）/ Org（组织），
-   只决定展示哪些管理入口，不换代码、不迁数据；之后可在工作台「部署形态」调整，回退逐级检查。
-   新装五个业务模块默认全关、只留核心，在「智能体工作台 → 业务模块」按需打开，开关即时生效；
-   老库升级按现有授权回填；
-3. 「AI 模型配置」录入供应商 API Key（基线刻意不带任何密钥）；
+   只决定展示哪些管理入口，不换代码、不迁数据；之后可在工作台设置 → 部署形态 调整，回退逐级检查。
+   新装五个业务模块默认全关、只留核心，在企业后台「平台运营 → 平台设置 → 业务模块」按需打开，开关即时生效；
+   老库升级按现有授权回填；企业后台首页的「开始使用」清单也会按权限给出业务模块、AI 模型与钥匙、用户管理、系统设置四步入口；
+3. 企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入供应商 API Key（基线刻意不带任何密钥）；
 4. 附件直连：若浏览器经宿主机访问 MinIO，把 `sys_oss_config` 中 minio 行的
    `endpoint` 改为宿主机可达地址（如 `192.168.x.x:9000`）并在 MinIO 控制台为
    后端机器创建桶策略（演示口径 minioadmin/minioadmin，生产必改）；
@@ -86,7 +91,9 @@ docker compose up -d
 | 路线 | 谁去开容器 | 适合 | 代价 |
 |---|---|---|---|
 | **沙箱服务（OpenSandbox，推荐）** | 一个单独的服务 opensandbox，后端通过官方 Java SDK 交给它 | 后端也在容器里（本 compose 默认就是） | 多一个常驻容器（opensandbox），多构建一个工具镜像 |
-| 旧路线：后端直连 | 后端自己敲 docker 命令 | 裸机部署，或本来就把 Docker 控制通道交给后端 | 后端容器 = 这台机器的最高权限；后端换成非 root 账号后，跑脚本会在「把房间交给小房间账号」那一步失败 |
+| 本机 Docker 路线（旧路线：后端直连） | 后端自己敲 docker 命令 | 裸机部署，或本来就把 Docker 控制通道交给后端 | 后端容器 = 这台机器的最高权限；后端换成非 root 账号后，跑脚本会在「把房间交给小房间账号」那一步失败 |
+
+两条路线的隔离能力不同：**本机 Docker 路线**有 `--network none`、`--read-only`、`--pids-limit 128`、`--memory 512m`、`--cpus 1`、`--cap-drop ALL`、`no-new-privileges`；**OpenSandbox 路线**实测没有断网与只读根、进程上限 4096，只限 1 CPU / 512 MiB，非 root 与去能力靠按 digest 钉死的工具镜像自带。页面「加固清单」按实际路线逐项如实标，不要当成所有路线都断网只读。
 
 #### 路线一：沙箱服务（OpenSandbox）
 
@@ -100,9 +107,9 @@ docker compose up -d
 > 下面步骤按验证过的 bridge 形态写，起服务时加 `deploy/docker-compose.local-sandbox.yml` 这份 override。
 > Windows 原生后端、`eip`、8080 防火墙和完整排错见 **[sandbox.md](sandbox.md)**。
 
-**沙箱里实测有哪些墙**（2026-12-09 在测试机上量的，这个版本）：非 root、去掉系统权限——靠工具镜像的
+**OpenSandbox 路线沙箱里实测有哪些墙**（2026-12-09 在测试机上量的，这个版本）：非 root、去掉系统权限——靠工具镜像的
 `USER 65534` 自带；内存上限 512 MiB（这个版本还给 1 GiB 交换分区）；进程数上限 4096。
-**断网、根目录只读这两道没有。** 管理台「加固清单」逐项如实标，没量的写「没测」，不冒充通过。
+**OpenSandbox 路线没有断网与根目录只读。** 管理台「加固清单」逐项如实标，没量的写「没测」，不冒充通过。
 
 打开步骤：
 
@@ -349,7 +356,7 @@ locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工�
 - 后端：重新 `mvn package` 后 `docker compose up -d --build backend`；
 - 前端：重新 `npm run build:prod` 后 `docker compose up -d --build frontend`（`dist/` 是打进镜像的，见 `deploy/frontend/Dockerfile`）；
 - 数据库：本基线之后的结构变更一律新增 `NNN_*.sql` 增量脚本，按序执行；
-- 老库升级（已有账号）：跳过 `/bootstrap`，也不用配 `SMARTDOCK_BOOTSTRAP_TOKEN`；模块开关与部署形态由 `2026-12-14_platform_pivot_module_gate.sql` 按现有授权与账号回填（owner 取第一个启用超管，没有则取最小 user_id），升级后到「业务模块 / 部署形态」页复核一次；
+- 老库升级（已有账号）：跳过 `/bootstrap`，也不用配 `SMARTDOCK_BOOTSTRAP_TOKEN`；模块开关与部署形态由 `2026-12-14_platform_pivot_module_gate.sql` 按现有授权与账号回填（owner 取第一个启用超管，没有则取最小 user_id），升级后到企业后台「平台运营 → 平台设置 → 业务模块」与工作台设置 → 部署形态 复核一次；
 - 演示数据：`05_demo_data.optional.sql` 默认不自动加载，新库老库同口径；要演示时手工 `psql -f`（命令见 `deploy/README.md`）；
 - 回滚：镜像钉版 + 数据卷常驻，`docker compose down`（不加 `-v`）可安全回退。
 

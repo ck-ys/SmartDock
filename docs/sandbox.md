@@ -5,15 +5,20 @@
 
 ## 0. 它是什么
 
-助手需要跑脚本时，后端不直接碰宿主机的 Docker，而是把任务交给一个单独的 **OpenSandbox 服务**；
-这个服务按请求起一个一次性的「小房间」（工具镜像），跑完命令、把输出流回来，然后把房间拆掉。
+运行环境有两条路线，隔离能力不一样，先分清：
+
+- **OpenSandbox 服务路线**（本文 §1–§4 讲的路线）：后端不直接碰宿主机的 Docker，把任务交给一个单独的 **OpenSandbox 服务**；这个服务按请求起一个一次性的「小房间」（工具镜像），跑完命令、把输出流回来，然后把房间拆掉。
+- **本机 Docker 路线**（没配沙箱服务时，后端直接敲 `docker` 命令）：断网、只读根、进程上限 128 都有，但需要后端能连上宿主机的 Docker（docker 命令 / 控制通道）。
+
+OpenSandbox 服务路线的边界：
 
 - 全机只有 OpenSandbox 服务握宿主机的 `docker.sock`；后端只发 HTTP。
-- 小房间默认：非 root（`65534`）、系统权限清零、512 MiB 内存、4096 个进程上限。
-- **断网、根目录只读这两道墙当前版本没有**：页面「加固清单」会如实标 ✗，不要把它当成完整隔离。
+- 小房间默认：非 root（`65534`，靠镜像的 `USER`）、系统权限清零、1 CPU / 512 MiB 内存、4096 个进程上限。
+- **OpenSandbox 服务路线当前版本没有断网、根目录只读这两道墙**：页面「加固清单」会如实标 ✗，本机 Docker 路线则有这两道；不要把它当成完整隔离。
+- 本机 Docker 路线的加固参数是 `--network none --read-only --pids-limit 128 --memory 512m --cpus 1 --cap-drop ALL --security-opt no-new-privileges`（`RuntimeExecTool`），不要拿 OpenSandbox 路线的缺失项当成所有沙箱都一样。
 - 工具镜像里带 Python 3.12、pandas / openpyxl / python-docx / python-pptx、LibreOffice、中文字体、pandoc、poppler、jq、git、zip/unzip。
 
-先选一种形态，不要混：
+下面 §1 起按 OpenSandbox 服务路线讲两种部署形态，先选一种，不要混：
 
 | 形态 | 后端在哪 | 适合 | 本文对应章节 |
 |---|---|---|---|
@@ -205,7 +210,7 @@ ASSISTANT_COMPACTION_WORKSPACE_DIR=E:\smartdock-sandbox
 预期：工具卡片显示在沙箱里执行；输出 `hello-from-sandbox`；会话文件目录里能看到这次任务的临时文件。
 再让它写一个文件到会话目录，然后在 `E:\smartdock-sandbox` 下确认文件真的回来了。
 
-### 2.7 本机实测的六道墙（2026-12-10）
+### 2.7 本机实测的六道墙（OpenSandbox 服务路线，2026-12-10）
 
 | 墙 | 结果 | 怎么量的 |
 |---|---|---|
@@ -215,6 +220,10 @@ ASSISTANT_COMPACTION_WORKSPACE_DIR=E:\smartdock-sandbox
 | 进程数上限 | ✓ | cgroup `pids.max` = 4096 |
 | 断网 | ✗ | 小房间能解析并连到外网（`www.baidu.com:80` 可连） |
 | 根目录只读 | ✗ | `/proc/mounts` 里 `/` 是 `rw` |
+
+> 上表是 OpenSandbox 服务路线的实测口径；本机 Docker 路线的断网、只读根、进程上限 128 由 `RuntimeExecTool` 的 `docker run` 参数保证。
+>
+> **断网墙 2026-12-17 复测未通过**：按 OpenSandbox 1.1.0 官方 egress 配置（`[egress]` 侧车 + 创建时 `networkPolicy` 默认拒绝）在 3.10 内核的 CentOS 7 测试机上实测，egress 侧车装不上网络规则、带 `networkPolicy` 的沙箱创建返回 500；配置已恢复，断网与只读根仍按 ✗ 如实标。按 Q4 退路退回「检测 + 默认拦 + 强行开留痕」的兜底方案（待后续施工），不宣称已补墙。代码里保留默认关闭的 `assistant.runtime.sandbox-network-policy` 配置位，开启不改变现状口径。
 
 另外，「后端进程碰不到 Docker 控制通道」在本机是 **✗**：原生后端所在用户能直接跑 `docker`，
 这是本机开发形态的已知差异；生产建议后端在容器里、不装 docker 客户端。页面会如实标出来。
@@ -342,8 +351,19 @@ docker rmi smartdock-tools:1.0 opensandbox/server:release-1.1.0 \
 - **`docker.sock` = 宿主 root**：OpenSandbox server 是这套栈里唯一握它的服务；不要把这个 socket 再挂给别的容器。
 - **8080 不要对公网开放**：API key 只保护接口，health 是匿名可读；用防火墙限制来源。
 - **宿主目录只给会话文件夹**：`allowed_host_paths` 不要写 `/`、`/home`、仓库根；只写沙箱需要读写的那一个目录。
-- **断网/只读根当前没有**：不要把「沙箱」当成能跑完全不可信代码的强隔离；高风险脚本仍应人工审核。
+- **断网/只读根看路线**：OpenSandbox 服务路线当前没有断网与只读根；本机 Docker 路线有 `--network none --read-only`、进程上限 128。两条路线都不应被当成能跑完全不可信代码的强隔离；高风险脚本仍应人工审核。
+- **产物出箱按不可信**：离开沙箱的文件 / 脚本 / 钩子 / 配置一律按不可信数据处理——只按会话文件夹现有类型白名单收文件，不自动执行沙箱带回的脚本或钩子，不覆盖上传原件；完整三档底线与守卫见 [设计取舍](design-decisions.md) 第 31 条。
+- **观测**：沙箱创建失败、超时、退出码、带回文件数写进后端结构化日志；日志不写钥匙与主机路径细节。
 - **钥匙轮换**：换 `config.toml` 的 `api_key` 和后端环境变量，重启 server 和后端；旧钥匙作废。
+
+### 5.1 明确的边界（本仓不做 / 只写边界）
+
+下面这些是 OpenSandbox 有、但本仓当前**不做**或不接的能力，写进边界，避免误以为可用：
+
+- **多租户沙箱**：OpenSandbox 的多租户（`[tenants]` + namespace 隔离）只在 Kubernetes 上支持，Docker 路线会被直接拒绝。本仓当前是 Docker 路线 + 全局一份运行环境总开关；要有多租户沙箱等于迁 Kubernetes，不在当前范围内。
+- **凭据保险库 / 出网凭据代理**：当前沙箱内没有任何密钥，运行期也不装依赖；本仓不接入凭据保险库，也不把出网凭据放进环境变量——以后若要出网凭据，只走代理注入。
+- **暂停 / 恢复 / 快照 / 续期 / 预热池**：本仓是一问一跑、跑完即毁的短命命令，不保留内存与磁盘状态；不做暂停、恢复、快照、自动续期，也不做常驻预热池（先量冷启动耗时，未量之前不引入常驻沙箱）。
+- **版本线**：当前钉 OpenSandbox server `release-1.1.0` + execd `release-1.3.0`；需要升级版本时另开题评估，不在其他改动里顺手升级。
 
 ## 6. 验收清单
 
