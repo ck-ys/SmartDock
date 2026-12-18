@@ -1,135 +1,101 @@
-# SmartDock
-
-[中文](README.md) | **English (summary)**
-
 <p align="center">
-  <img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square">
-  <img alt="Java" src="https://img.shields.io/badge/Java-21-orange?style=flat-square&logo=openjdk&logoColor=white">
-  <img alt="Spring Boot" src="https://img.shields.io/badge/Spring_Boot-3.5.14-6DB33F?style=flat-square&logo=springboot&logoColor=white">
-  <img alt="AgentScope" src="https://img.shields.io/badge/AgentScope-2.1.0--beta2-0F766E?style=flat-square">
-  <img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-42B883?style=flat-square&logo=vuedotjs&logoColor=white">
-  <img alt="PostgreSQL" src="https://img.shields.io/static/v1?label=PostgreSQL&message=17&color=4169E1&style=flat-square&logo=postgresql&logoColor=white">
+  <img src="docs/images/hero-r7.png" alt="SmartDock: bring your AI assistant into the business systems you already run. Open-source agent workbench with real data queries, real workflows, and approval before writes" width="100%">
 </p>
 
-**An open-source agent workbench that queries real data and runs real workflows.**
-
-SmartDock is not an SDK with a chat box bolted on. It is a runnable workbench: conversations on the left, a workspace on the right, one-click skills, visible tool calls, and human approval before writes (default “Ask” mode; autonomy modes can relax this).
-
-Under the hood, agents are registered by `agentId` and run a ReAct tool loop. Business capabilities plug in through a tool SPI without touching the engine core. The same platform also ships a **user-profile engine** (events → metrics → snapshots), so the assistant can answer “how is this customer doing?”, not just “what tasks are open?”. The two engines are independent: profiles do not depend on the assistant, and the assistant does not depend on profiles.
-
-> This is a summary. The full documentation, screenshots, and operational details are in Chinese: **[README.md](README.md)**.
-
-## Architecture at a glance
-
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panorama-dark.svg">
-    <img src="docs/images/panorama.svg" alt="SmartDock product panorama: workbench, admin console and business systems; the AI assistant engine and the user-profile engine run in one process and stay independent; the platform baseline sits underneath; tool SPI and business events are the two connecting lines." width="100%">
-  </picture>
+  <b><a href="#quick-start">10-minute quick start →</a></b> ｜
+  <a href="docs/project-summary.html">Current version overview</a> ｜
+  <a href="README.md">中文（权威完整版）</a>
 </p>
 
-Two independently reusable engines run in the same process: business systems feed events to the profile engine, business capabilities plug into the assistant through the tool SPI, and neither engine depends on the other. Details: [architecture.md](docs/architecture.md) (Chinese).
+**SmartDock is an open-source agent workbench** for real data and real workflows: Markdown skills launch with one click, tool calls stay visible, and write operations wait for confirmation before execution. A reusable user-profile and behavior-analytics engine ships in the same process. Apache-2.0.
 
-## What you get
+> This is an English summary. The **Chinese [README.md](README.md) is authoritative** for commands, safety details, and documentation.
 
-**Agent workbench**
+## What it does
 
-- **Sessions**: ReAct tool loop, AGUI/SSE (28 event types), multi-session history; `@` files and `/` skills
-- **Skills**: Markdown `SKILL.md`, three-tier loading, role + tenant gates; edits take effect next turn
-- **Tool SPI**: one `BizToolProvider` bean exposes a business tool set; writes default to HITL approval
-- **Automation**: one sentence + one schedule; a read-only run on time, result in notifications and the session
-- **Sandbox**: optional one-shot sandbox for scripts, off by default; Windows and Linux guides
+| Capability | What you get | Docs |
+|---|---|---|
+| Agent chat | ReAct tool loop, AGUI/SSE streaming, visible tool steps and token/credit usage | [agent-engine.md](docs/agent-engine.md) |
+| One-click skills | `SKILL.md` skills with progressive disclosure; clicking a card fills the prompt without sending | [agent-engine.md](docs/agent-engine.md) |
+| Approval before writes | Default “Ask” mode stops writes at an approval card; cancel leaves no change, confirm executes with audit | [agent-engine.md](docs/agent-engine.md) |
+| Automation | One sentence + one schedule; read-only run on time, results in notifications and the session | [usage.md](docs/usage.md) |
+| Folder tasks | Pick a local folder, upload copies only, flat per-task files in the right panel for preview and reference | [usage.md](docs/usage.md) |
+| Analytics & profiles | Session reconstruction, funnels, retention, segments, scoring snapshots and review | [profile-engine.md](docs/profile-engine.md) |
+| Optional sandbox (off by default) | One-shot non-root container with time/memory limits; route isolation differences documented | [sandbox.md](docs/sandbox.md) |
 
-**Engine and platform**
+<p align="center">
+  <img src="docs/images/screenshots/01-workspace-ask.gif" width="760" alt="Real workbench session: asking what todos the user has, the assistant calls a read-only tool and answers with visible tool steps">
+  <br><sub>Real recording: ask → read-only tool call → answer → expand tool steps (demo data).</sub>
+</p>
 
-- **User profiles**: events → dimensions → scoring → segments → review; replayable snapshots
-- **Analytics**: session reconstruction, funnels, retention, CSV backfill
-- **Platform baseline**: multi-tenancy, permissions, billing, audit, file security, scheduling, monitoring
+## Architecture
 
-## Three key flows
+Two independent engines run in one process: business systems feed events to the profile engine, and business capabilities plug into the assistant through a tool SPI. The platform baseline adds multi-tenancy, permissions, billing, audit, file security, scheduling, and monitoring.
 
-- **Human-in-the-loop writes**: read-only tools run directly; by default (Ask mode) writes stop at an approval card and only execute after confirmation; autonomy modes can allow file writes or all write tools — [hitl-flow.svg](docs/images/hitl-flow.svg)
-- **Sandbox (off by default)**: scripts run in a one-shot, non-root container with allow-listed commands and time/memory limits; isolation differs by route (local Docker: `--network none`, `--read-only`, pids 128; OpenSandbox: no network isolation or read-only root, pids 4096, 1 CPU / 512 MiB) — [sandbox-flow.svg](docs/images/sandbox-flow.svg)
-- **Deployment topology**: browser → frontend → backend → PostgreSQL / Redis / MinIO; the model provider is called after PII redaction; the sandbox is optional — [deploy-topology.svg](docs/images/deploy-topology.svg)
+- **One request**: ingress → ReAct tool loop → tool execution / approval card → AGUI/SSE stream; model decorators and permission gates apply to the same request.
+- **Writes**: read-only tools run directly; in default “Ask” mode write tools stop at a confirmation card before touching real data.
+- **Stack**: Spring Boot 3.5 / Java 21 / PostgreSQL 17 / Redis 7; Vue 3.5 / Vite / Element Plus / TypeScript; AgentScope 2.1.0-beta2 and Spring AI 1.1.5.
 
-## How it compares
-
-| Project | Focus | How SmartDock differs |
-|---------|-------|-----------------------|
-| Dify | LLM app platform | Your business stays in your own system; capabilities plug in through a tool SPI |
-| n8n | Workflow automation | Conversation + workspace first; no flow canvas |
-| LibreChat | Multi-user AI chat | Real business tools, write approval and a profile engine |
-| Open WebUI | Local model frontend | Built for business-system integration, not model management |
-
-> Positioning only — no ranking and no feature-count comparison. Verified 2026-12.
+See [architecture.md](docs/architecture.md), [diagrams.html](docs/diagrams.html), and [project-summary.html](docs/project-summary.html) (all in Chinese).
 
 ## Quick start
 
-Prerequisites: JDK 21, Maven 3.8+, Node.js ≥ 20.19, PostgreSQL 17, Redis 7. MinIO is optional.
+Prerequisites: JDK 21, Maven 3.8+, Node.js ≥ 20.19, PostgreSQL 17, Redis 7 (MinIO optional). Commands assume Linux/macOS and local PostgreSQL (`127.0.0.1:5432/smartdock`, `postgres`/`postgres`) and Redis (`127.0.0.1:6379/0`); override connection settings with backend startup flags — see [deploy.md](docs/deploy.md).
 
-### Linux
-
-```bash
-# 1) Create the database and run backend/script/sql/baseline/01..07
-# 2) Set the two encryption keys (the backend refuses to start without them; see README.md)
-cd backend && mvn clean package -DskipTests && cd ..
-java -Duser.timezone=GMT+8 -jar backend/ruoyi-admin/target/ruoyi-admin.jar --server.port=8090
-# 3) In another terminal
-cd frontend && npm ci && npm run dev   # http://localhost:5188
-```
-
-Or build the artifacts and use `deploy/docker-compose.yml`:
+### 1. Create the database and apply SQL
 
 ```bash
-cd backend && mvn clean package -DskipTests && cd ..
-cd frontend && npm ci && npm run build:prod && cd ..
-cd deploy
-# create .env with POSTGRES_PASSWORD / REDIS_PASSWORD / MINIO_PASSWORD
-# and SMARTDOCK_AI_CONFIG_KEY / SMARTDOCK_MCP_HEADERS_KEY (two different random keys)
-# fresh database only: set SMARTDOCK_BOOTSTRAP_TOKEN (generate a random value >= 16 chars; do not commit it)
-# then open http://<host>/bootstrap and use it to create the first owner
-docker compose up -d --build
+export PGCLIENTENCODING=UTF8
+createdb -U postgres -E UTF8 smartdock
+for f in backend/script/sql/baseline/01_schema.sql backend/script/sql/baseline/02_reference.sql \
+         backend/script/sql/baseline/03_identity.sql backend/script/sql/baseline/04_role_menu.sql \
+         backend/script/sql/baseline/06_profile_protocol.sql backend/script/sql/baseline/07_analytics.sql; do
+  psql -v ON_ERROR_STOP=1 -U postgres -d smartdock -f "$f" || break
+done
+for f in backend/script/sql/migration/*.sql; do
+  psql -v ON_ERROR_STOP=1 -U postgres -d smartdock -f "$f" || break
+done
 ```
 
-### Windows
+Skip `05_demo_data.optional.sql` for a clean production baseline; load it manually only if you want the optional demo accounts and seeded demo task.
 
-WSL2 + Docker Desktop is the recommended path: install WSL2, clone inside WSL2, then follow the Linux steps. A native Windows backend on port 8090 also works; the OpenSandbox route needs `eip = "127.0.0.1"` and a firewall rule. Full tested steps: [docs/sandbox.md](docs/sandbox.md) (Chinese).
+### 2. Set keys and start the backend (8090)
 
-> The Chinese README is the source of truth for exact commands, default credentials, demo data, and troubleshooting: [detailed quick start](README.md#10-分钟跑起来).
+```bash
+export SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24)
+export SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24)
+export SMARTDOCK_BOOTSTRAP_TOKEN=$(openssl rand -hex 16)
+cd backend
+mvn clean package -DskipTests
+java -Duser.timezone=GMT+8 -jar ruoyi-admin/target/ruoyi-admin.jar --server.port=8090
+```
 
-## Sandbox
+The two encryption keys must be different, 16/24/32 visible ASCII characters; the backend refuses to start without them. On upgrades keep the existing keys so stored secrets remain decryptable.
 
-The “run scripts” capability is off by default. When enabled, the assistant executes commands in a one-shot sandbox: non-root, only the session’s files mounted, time and memory limited, destroyed after the run. Isolation differs by route: local Docker has `--network none`, `--read-only`, and pids 128; OpenSandbox has no network isolation or read-only root, with pids 4096 and 1 CPU / 512 MiB. Windows 10/11 (Docker Desktop + native backend) and Linux (Docker Compose) guides: [docs/sandbox.md](docs/sandbox.md).
+### 3. Start the frontend (5188) and finish bootstrap
 
-## Tech stack
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-Java 21 · Spring Boot 3.5.14 · Spring AI 1.1.5 · AgentScope 2.1.0-beta2 (official BOM) · Vue 3.5 · Element Plus · Vite · PostgreSQL 17 · Redis 7 · MinIO · RuoYi-Vue-Plus 5.6.1
+Open `http://localhost:5188`. A fresh database goes to `/bootstrap`: use `SMARTDOCK_BOOTSTRAP_TOKEN` to create the first owner and change the password. Then add a model provider key in the admin console → “平台运营 → 平台设置 → AI 模型与钥匙” (the baseline ships no keys), and return to the agent workbench.
 
-## Project status
+Docker Compose deployment, demo seeding (`seed-internal-ops-demo.js --days 30`), and full environment variables: [deploy.md](docs/deploy.md) and [usage.md](docs/usage.md).
 
-- Active development; **no official release yet**. `master` is runnable.
-- Published on [Gitee](https://gitee.com/rickie182/smart-dock) and [GitHub](https://github.com/ck-ys/SmartDock).
-- Last verified: 2026-12-10.
-- Roadmap: [docs/roadmap.md](docs/roadmap.md) (Chinese).
+## Boundaries and honest notes
 
-## Documentation
+- This is a runnable open-source reference implementation, not a turnkey SaaS product. Bring your own model keys, replace default passwords, and complete your organization’s security review.
+- **Sandbox is off by default.** Local Docker isolation has `--network none`, read-only root, and pids 128; OpenSandbox has no network isolation or read-only root and limits 1 CPU / 512 MiB / pids 4096. See [sandbox.md](docs/sandbox.md).
+- **No accounts are preloaded by the production baseline.** Demo accounts exist only after manually loading `05_demo_data.optional.sql`; demo data is synthetic, not business results.
+- Writes are guarded by HITL confirmation in the default mode; other run modes relax it by design. Model output is not guaranteed correct — keep evidence and audit trails for important decisions.
+- Encryption keys come only from environment variables; rotate them in the provider console as well after changing them.
 
-- [Architecture](docs/architecture.md)
-- [Agent engine](docs/agent-engine.md)
-- [Profile engine](docs/profile-engine.md)
-- [Deployment](docs/deploy.md)
-- [Sandbox (Windows/Linux)](docs/sandbox.md)
-- [Design decisions](docs/design-decisions.md)
-- [Roadmap](docs/roadmap.md)
+## Documentation & license
 
-All documents above are in Chinese.
+- Chinese [README.md](README.md) (source of truth) ｜ [Current version overview](docs/project-summary.html)
+- [Architecture](docs/architecture.md) ｜ [Agent engine](docs/agent-engine.md) ｜ [Profile engine](docs/profile-engine.md) ｜ [Deployment](docs/deploy.md) ｜ [Sandbox](docs/sandbox.md) ｜ [Design decisions](docs/design-decisions.md) ｜ [Roadmap](docs/roadmap.md)
 
-## License
-
-Apache License 2.0. See [LICENSE](LICENSE). Built on RuoYi-Vue-Plus 5.6.1 (MIT), AgentScope (Java) 2.1.0-beta2 (official BOM), and Spring AI 1.1.5.
-
----
-
-<p align="center">
-  <sub>SmartDock · make “pluggable, safe to use, observable” runnable code</sub>
-</p>
+Apache License 2.0 — see [LICENSE](LICENSE). Built on RuoYi-Vue-Plus 5.6.1 (MIT), AgentScope (Java) 2.1.0-beta2 (official BOM), and Spring AI 1.1.5.

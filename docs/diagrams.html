@@ -119,7 +119,7 @@ body.lb-open{overflow:hidden}
       <h2>01 · 产品全景</h2>
       <p class="dim">1280 × 520 · 明暗两版</p>
       <p class="look"><b>看什么：</b>三个入口、两套引擎、一个底座：先看珊瑚色的工具 SPI 线，再看业务事件把画像引擎接在哪。</p>
-      <a class="back" href="../README.md#一张图看懂-smartdock">回章节 →</a>
+      <a class="back" href="../README.md#架构与关键流程">回章节 →</a>
       <button class="open" type="button" data-src="images/panorama.svg" data-w="1280" data-h="520" data-name="产品全景">放大查看 →</button>
     </div>
   </article>
@@ -145,7 +145,7 @@ body.lb-open{overflow:hidden}
       <h2>03 · 技术架构（简版）</h2>
       <p class="dim">866 × 1098 · 明暗两版</p>
       <p class="look"><b>看什么：</b>三个引擎列并排：画像、内置 demo、智能体；底座与数据面在下面两层。</p>
-      <a class="back" href="../README.md#技术架构">回章节 →</a>
+      <a class="back" href="../README.md#架构与关键流程">回章节 →</a>
       <button class="open" type="button" data-src="images/architecture-overview.svg" data-w="866" data-h="1098" data-name="技术架构（简版）">放大查看 →</button>
     </div>
   </article>
@@ -158,7 +158,7 @@ body.lb-open{overflow:hidden}
       <h2>04 · 写操作确认（HITL）</h2>
       <p class="dim">1158 × 229 · 明暗两版</p>
       <p class="look"><b>看什么：</b>读只读与写操作两条分叉：确认卡是唯一落库入口，取消不执行但保留草稿。</p>
-      <a class="back" href="../README.md#写操作先确认hitl">回章节 →</a>
+      <a class="back" href="agent-engine.md">回章节 →</a>
       <button class="open" type="button" data-src="images/hitl-flow.svg" data-w="1158" data-h="229" data-name="写操作确认（HITL）">放大查看 →</button>
     </div>
   </article>
@@ -171,7 +171,7 @@ body.lb-open{overflow:hidden}
       <h2>05 · 沙箱执行</h2>
       <p class="dim">1000 × 96 · 明暗两版</p>
       <p class="look"><b>看什么：</b>看默认关闭这道前提：打开后容器非 root、只读根、白名单、限时限内存，跑完销毁。</p>
-      <a class="back" href="../README.md#沙箱执行默认关闭">回章节 →</a>
+      <a class="back" href="sandbox.md">回章节 →</a>
       <button class="open" type="button" data-src="images/sandbox-flow.svg" data-w="1000" data-h="96" data-name="沙箱执行">放大查看 →</button>
     </div>
   </article>
@@ -184,7 +184,7 @@ body.lb-open{overflow:hidden}
       <h2>06 · 部署拓扑</h2>
       <p class="dim">1085 × 591 · 明暗两版</p>
       <p class="look"><b>看什么：</b>浏览器只连前端；后端连数据面与模型供应商；沙箱是虚线，可选且默认关闭。</p>
-      <a class="back" href="../README.md#部署拓扑">回章节 →</a>
+      <a class="back" href="deploy.md">回章节 →</a>
       <button class="open" type="button" data-src="images/deploy-topology.svg" data-w="1085" data-h="591" data-name="部署拓扑">放大查看 →</button>
     </div>
   </article>
@@ -197,7 +197,7 @@ body.lb-open{overflow:hidden}
       <h2>07 · 智能体请求链路</h2>
       <p class="dim">1067 × 1002 · 明暗两版</p>
       <p class="look"><b>看什么：</b>从 Composer 到 SSE：重点看 ReAct 循环里「装饰器链 → 工具决策 → 工具面 → 回填」这一圈。</p>
-      <a class="back" href="../README.md#一次请求怎么跑">回章节 →</a>
+      <a class="back" href="agent-engine.md">回章节 →</a>
       <button class="open" type="button" data-src="images/ai-flow.svg" data-w="1067" data-h="1002" data-name="智能体请求链路">放大查看 →</button>
     </div>
   </article>
@@ -223,7 +223,7 @@ body.lb-open{overflow:hidden}
       <h2>09 · 内置 demo 状态机</h2>
       <p class="dim">1112 × 768 · 明暗两版</p>
       <p class="look"><b>看什么：</b>任务三态与提交三态并排；每次迁移的副作用在底部，包括五类画像事件。</p>
-      <a class="back" href="../README.md#内置-demo">回章节 →</a>
+      <a class="back" href="usage.md">回章节 →</a>
       <button class="open" type="button" data-src="images/business-flow.svg" data-w="1112" data-h="768" data-name="内置 demo 状态机">放大查看 →</button>
     </div>
   </article>
