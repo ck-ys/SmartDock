@@ -31,11 +31,42 @@
 
 ## Architecture
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panorama-dark.svg">
+    <img src="docs/images/panorama.svg" alt="SmartDock product panorama: Agent Workspace, Enterprise Admin and business systems; the assistant and profile engines share one process and do not depend on each other; tool SPI and business events are the two integration lines" width="100%">
+  </picture>
+</p>
+
 Two independent engines run in one process: business systems feed events to the profile engine, and business capabilities plug into the assistant through a tool SPI. The platform baseline adds multi-tenancy, permissions, billing, audit, file security, scheduling, and monitoring.
 
 - **One request**: ingress → ReAct tool loop → tool execution / approval card → AGUI/SSE stream; model decorators and permission gates apply to the same request.
 - **Writes**: read-only tools run directly; in default “Ask” mode write tools stop at a confirmation card before touching real data.
 - **Stack**: Spring Boot 3.5 / Java 21 / PostgreSQL 17 / Redis 7; Vue 3.5 / Vite / Element Plus / TypeScript; AgentScope 2.1.0-beta2 and Spring AI 1.1.5.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-overview-dark.svg">
+    <img src="docs/images/architecture-overview.svg" alt="SmartDock technical architecture: clients reach the workspace and admin console; the two engines and built-in demo share one process; the platform baseline provides multi-tenancy, permissions, billing, audit, file security and scheduling; data and external services include PostgreSQL, Redis, MinIO, model providers, MCP and optional sandbox" width="760">
+  </picture>
+  <br><sub>Technical architecture: clients → two engines and built-in demo → platform baseline → data and external services.</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-flow-dark.svg">
+    <img src="docs/images/ai-flow.svg" alt="Agent request flow: input passes authentication and the AGUI endpoint into the model call; model decorators, permission gates and platform or business tools collaborate; writes stop at a confirmation card; results stream back over AGUI events and SSE, then persist with audit records" width="760">
+  </picture>
+  <br><sub>One request: ingress → ReAct tool loop → permission and confirmation gates → AGUI/SSE stream → persistence and audit.</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/deploy-topology-dark.svg">
+    <img src="docs/images/deploy-topology.svg" alt="SmartDock deployment topology: browsers connect only to the frontend; the frontend calls the backend over REST and SSE; the backend connects to PostgreSQL, Redis, MinIO and model providers; the sandbox container is optional and off by default" width="100%">
+  </picture>
+  <br><sub>Deployment topology: browsers → frontend → backend → PostgreSQL / Redis / MinIO and model providers; the sandbox container is off by default and enabled when needed.</sub>
+</p>
 
 See [architecture.md](docs/architecture.md), [diagrams.html](docs/diagrams.html), and [project-summary.html](docs/project-summary.html) (all in Chinese).
 
