@@ -79,7 +79,7 @@ try {
     const name = file.replace(/\.html$/, "");
     const page = await browser.newPage();
     try {
-      await page.setViewport({ width: 1500, height: 900, deviceScaleFactor: 2 });
+      await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
       await page.goto(pathToFileURL(join(formalDir, file)).href, { waitUntil: "load" });
       await page.evaluate(() => document.fonts.ready);
       const target = join(outDir, `${name}.png`);
