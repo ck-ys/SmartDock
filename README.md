@@ -98,11 +98,123 @@
 
 ## 快速开始
 
-**先决条件**：JDK 21、Maven 3.8+、Node.js ≥ 20.19、PostgreSQL 17、Redis 7（MinIO 可选）。以下按 Linux/macOS 终端书写；后端默认连本机 `127.0.0.1:5432/smartdock` 与 `127.0.0.1:6379/0`，连接不同时用启动参数覆盖（见 [部署指南](docs/deploy.md)）。Windows 推荐 WSL2 + Docker Desktop，或原生后端 8090（差异见 [部署指南](docs/deploy.md)）。
+先按你的环境选一条路线。三条路线跑的是同一套前后端，区别只在 PostgreSQL / Redis 怎么提供，以及 Docker 相关的可选能力能不能用。
 
-### 1. 建库并执行基线 SQL
+| 你的环境 | 推荐路线 | 初始化方式 | 能用到哪些功能 |
+|---|---|---|---|
+| Linux / macOS，或 Windows 10/11 + WSL2 + Docker Desktop | **路线 A：Docker Compose 全栈** | 构建 jar/dist 后 `docker compose up -d --build` | 核心功能全可用；沙箱、文档转换可选（默认关，需按部署指南开启） |
+| 只有 Windows，没有 WSL2 + Docker Desktop | **路线 B：Windows 原生（PowerShell）** | 原生 JDK/Maven/Node + 本机或远程 PostgreSQL 17、Redis 7 | 核心功能全可用；不能跑 Docker 沙箱、PPT 转 PDF / PPT 预览 |
+| 有 WSL2 但没有 Docker Desktop | **路线 C（在 WSL2 里按 Linux 原生装）**，或路线 B | 原生安装依赖后执行 shell 脚本 | 同路线 B；不能跑 Docker 沙箱、文档转换 |
+| Linux / macOS 裸机，不想用 Docker | **路线 C：Linux / macOS 原生** | 原生 PostgreSQL 17 / Redis 7 + shell 脚本 | 同路线 B；不能跑 Docker 沙箱、文档转换 |
+
+**功能边界先说清**（避免装到一半才发现）：
+
+| 能力 | 路线 A（Docker Compose） | 路线 B / C（无 Docker 原生） |
+|---|---|---|
+| 对话、技能、写操作确认卡、自动化、MCP 外部工具 | ✓ | ✓ |
+| 会话文件夹（上传副本、文本 / Word / Excel / PDF 预览） | ✓ | ✓ |
+| 文档工具箱 `doc_toolbox`（读取 / 修改 Excel、Word、PPT、PDF，另存与存成 Word） | ✓ | ✓（在后端 JVM 内完成，不依赖 Docker） |
+| 用户画像、数据分析、企业后台 | ✓ | ✓ |
+| 助手跑脚本（运行环境沙箱） | 可选，默认关；需按 [运行环境与沙箱](docs/sandbox.md) 配置 OpenSandbox 或 Docker 通道 | ✗（无 Docker；Windows 想用需 Docker Desktop + WSL2） |
+| PPT / PPTX 转 PDF、PPT 在线预览 | 可选，默认关；需按 [部署指南](docs/deploy.md) 启用转换工人 | ✗（需要 Docker 转换工人；legacy `.ppt` 也先另存为 `.pptx`） |
+| 会话附件上传 / 用户头像（对象存储） | ✓（Compose 自带 MinIO） | 可选：另装或连接 MinIO / S3 兼容服务；不启用时核心对话与会话文件夹仍可用 |
+
+> 三条路线都需要 PostgreSQL 17 与 Redis 7。模型厂商 Key 不在仓库里，启动后到企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入。MinIO、沙箱、文档转换都是可选件，按需再开。
+
+**必填配置项**（路线 B/C 写入 `backend/config/smartdock.yml`；路线 A 写入 `deploy/.env` 的同名环境变量）
+
+| 配置项（YAML / 环境变量） | 作用 | 要求 |
+|---|---|---|
+| `smartdock.encrypt.ai-config-key` / `SMARTDOCK_AI_CONFIG_KEY` | 加密存库的模型厂商 API Key | 16/24/32 位半角 ASCII；两把必须不同 |
+| `smartdock.encrypt.mcp-headers-key` / `SMARTDOCK_MCP_HEADERS_KEY` | 加密存库的 MCP 请求头令牌 | 同上；两把必须不同 |
+| `smartdock.bootstrap.token` / `SMARTDOCK_BOOTSTRAP_TOKEN` | 全新空库首次开机口令（打开 `/bootstrap` 建第一个负责人） | ≥16 位；已有数据的库不需要 |
+
+- 为什么放外部配置：模型厂商 Key、MCP 请求头令牌会先加密再存 PostgreSQL；真实密钥只留在本机/可信服务器的 gitignored 配置或环境变量，不提交、不进 jar。
+- 已有数据的库：沿用原来的两把加密钥匙，不要重新随机，否则历史密文解不开（换钥匙见 [部署指南](docs/deploy.md)）。
+- 路线 A 的 `.env` 容器变量与路线 B/C 的 YAML 字段是同一组配置的不同写法；容器/CI 也可以继续用这三个环境变量。
+
+### 路线 A：Docker Compose 全栈（Linux / macOS / Windows + WSL2 + Docker Desktop）
+
+先决条件：Docker Engine 24+ 与 Docker Compose v2；构建机还要 JDK 21、Maven 3.8+、Node.js ≥ 20.19。
+
+在仓库根目录执行：
 
 ```bash
+# 1) 构建产物（产出 backend/ruoyi-admin/target/ruoyi-admin.jar 与 frontend/dist/）
+(cd backend && mvn clean package -DskipTests)
+(cd frontend && npm install && npm run build:prod)
+
+# 2) 生成配置并起栈
+cd deploy
+cp .env.example .env
+# 编辑 .env，至少改：
+#   POSTGRES_PASSWORD / REDIS_PASSWORD / MINIO_PASSWORD
+#   SMARTDOCK_AI_CONFIG_KEY 与 SMARTDOCK_MCP_HEADERS_KEY（各跑一次 openssl rand -base64 24，两把不同）
+#   全新库再设 SMARTDOCK_BOOTSTRAP_TOKEN（openssl rand -hex 16）
+docker compose up -d --build
+```
+
+- 起完后 `docker compose ps` 确认五个核心服务为 running/healthy；打开 `http://localhost`（`.env` 的 `HTTP_PORT` 默认 80），全新库进入 `/bootstrap`，用 `SMARTDOCK_BOOTSTRAP_TOKEN` 创建第一个负责人并改密；已有库直接登录。
+- Windows 走这条路线需要 **Docker Desktop + WSL2 后端（Linux containers）**；上面的命令在 WSL2 的 Linux 终端里执行。Compose 默认只起 postgres / redis / minio / backend / frontend 五个核心服务，沙箱与文档转换另按部署指南开启。
+- 完整环境变量、数据目录、升级与备份见 [部署指南](docs/deploy.md)。
+
+### 路线 B：Windows 原生（无 WSL2 / Docker Desktop）
+
+先决条件：Windows 10/11、JDK 21、Maven 3.8+、Node.js ≥ 20.19、PostgreSQL 17、可达的 Redis 7。
+
+- PostgreSQL 17 用官方 Windows 安装包，把 `C:/Program Files/PostgreSQL/17/bin` 加入 PATH（或运行 psql 时写完整路径）。
+- Windows 没有官方 Redis 7 原生版：连接一台远程 Linux 的 Redis 7，或安装 Redis 7 兼容服务并让它监听本机/远程端口；下面按本机 `127.0.0.1:6379` 写。
+- 对象存储（附件/头像）可选：不启用可跳过；需要时在 Windows 另起 MinIO 或连接远程 MinIO，并改 `sys_oss_config` 的 endpoint。
+
+在 PowerShell（仓库根目录）依次执行：
+
+```powershell
+# 1) 建库并执行基线 SQL（05 演示数据是可选件，默认跳过）
+$env:PGCLIENTENCODING = "UTF8"
+createdb -U postgres -E UTF8 smartdock
+$sqlFiles = @(
+  'backend/script/sql/baseline/01_schema.sql',
+  'backend/script/sql/baseline/02_reference.sql',
+  'backend/script/sql/baseline/03_identity.sql',
+  'backend/script/sql/baseline/04_role_menu.sql',
+  'backend/script/sql/baseline/06_profile_protocol.sql',
+  'backend/script/sql/baseline/07_analytics.sql'
+)
+$sqlFiles += (Get-ChildItem 'backend/script/sql/migration/*.sql' | Sort-Object Name | ForEach-Object { $_.FullName })
+foreach ($f in $sqlFiles) {
+  psql -v ON_ERROR_STOP=1 -U postgres -d smartdock -f $f
+  if ($LASTEXITCODE -ne 0) { throw "SQL 执行失败：$f" }
+}
+
+# 2) 初始化配置、打包并启动后端（8090）
+cd backend
+./script/bin/init-backend-config.ps1
+mvn clean package -DskipTests
+./script/bin/start-backend.ps1
+```
+
+- `init-backend-config.ps1` 会生成 `backend/config/smartdock.yml`（已 gitignore）并打印首次开机口令。已有数据的库不要运行它，把原来的两把密钥和可选口令手工填进该文件（模板 `backend/config.example.yml`）。
+- 后端默认连本机 `127.0.0.1:5432/smartdock` 与 `127.0.0.1:6379/0`；用户名、密码、主机或端口不同时，在启动命令后追加 Spring 参数覆盖：
+
+```powershell
+./script/bin/start-backend.ps1 --spring.datasource.dynamic.datasource.master.password='你的库口令' --spring.data.redis.password='你的Redis口令'
+```
+- 后端终端保持运行并出现 `Started DromaraApplication`；另开一个 PowerShell 启动前端：
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+打开 `http://localhost:5188`，全新库进入 `/bootstrap`，用首启口令建第一个负责人并改密。之后到企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入模型 Key，回到「智能体工作台」即可对话、点技能卡、看确认卡。核心功能不依赖 Docker；沙箱和文档转换在这条路线下不可用（页面会如实提示）。
+
+### 路线 C：Linux / macOS 原生（无 Docker；也适用于只有 WSL2、没有 Docker Desktop 的情况）
+
+先决条件：JDK 21、Maven 3.8+、Node.js ≥ 20.19、PostgreSQL 17、Redis 7。用系统包管理器安装并启动 PostgreSQL 与 Redis；WSL2 里就按 Ubuntu/Debian 等方式安装，命令全部在 WSL2 终端里执行。
+
+```bash
+# 1) 建库并执行基线 SQL（05 演示数据是可选件，默认跳过）
 export PGCLIENTENCODING=UTF8
 createdb -U postgres -E UTF8 smartdock
 for f in backend/script/sql/baseline/01_schema.sql backend/script/sql/baseline/02_reference.sql \
@@ -113,46 +225,15 @@ done
 for f in backend/script/sql/migration/*.sql; do
   psql -v ON_ERROR_STOP=1 -U postgres -d smartdock -f "$f" || break
 done
-```
 
-生产首装跳过 `05_demo_data.optional.sql`（干净空库）；想在本地看演示数据，可手工再执行它加载可选演示账号与一条演示任务。
-
-### 2. 配密钥并启动后端（8090）
-
-这一步准备两把加密钥匙和首次开机口令，再把后端打包并启动在 `8090`。
-
-**配置项说明（写入 `backend/config/smartdock.yml`；该文件已 gitignore，不进仓库）**
-
-| 配置项 | 作用 | 要求 |
-|---|---|---|
-| `smartdock.encrypt.ai-config-key` | 加密模型 API Key | 16/24/32 位 ASCII，两把不同 |
-| `smartdock.encrypt.mcp-headers-key` | 加密 MCP 请求头令牌 | 同上；两把不同 |
-| `smartdock.bootstrap.token` | 首次开机口令 | ≥16 位；旧库不需要 |
-
-- 为什么放外部 YAML：模型厂商 API Key、MCP 请求头令牌会先加密再存 PostgreSQL；密钥文件只留在本机/可信服务器，不提交、不进 jar。
-- 已有数据的库：沿用原来的两把加密钥匙，不要重新随机，否则历史密文解不开（换钥匙见 [部署指南](docs/deploy.md)）。
-- 容器/CI 仍兼容环境变量 `SMARTDOCK_AI_CONFIG_KEY`、`SMARTDOCK_MCP_HEADERS_KEY`、`SMARTDOCK_BOOTSTRAP_TOKEN`。
-- 前端 5188 会把接口请求代理到后端 8090（`frontend/vite.config.ts`）。
-
-**怎么做（在仓库根目录依次执行）**
-
-1. 全新空库运行初始化脚本（已有数据的库跳过此步，把原来的两把密钥填进 `backend/config/smartdock.yml`，模板见 `backend/config.example.yml`）。脚本会自动生成随机密钥并打印首次开机口令：
-
-```bash
+# 2) 初始化配置、打包并启动后端（8090）
 cd backend
 ./script/bin/init-backend-config.sh
-```
-
-2. 打包并启动后端（首次体验用 `-DskipTests` 跳过测试；正常提交前跑全量测试）。`start-backend.sh` 会自动加载生成好的配置并启动 8090：
-
-```bash
 mvn clean package -DskipTests
 ./script/bin/start-backend.sh
 ```
 
-3. 确认启动成功：终端保持运行并出现 `Started DromaraApplication`；另开终端访问 `http://127.0.0.1:8090/` 应返回 200。不要关闭后端终端，继续第 3 步。
-
-### 3. 启动前端（5188）并完成首启
+后端终端保持运行并出现 `Started DromaraApplication`；另开终端启动前端：
 
 ```bash
 cd frontend
@@ -160,14 +241,13 @@ npm install
 npm run dev
 ```
 
-打开 `http://localhost:5188`：全新库会进入 `/bootstrap`，用配置里的 `smartdock.bootstrap.token`（初始化脚本已打印；或环境变量 `SMARTDOCK_BOOTSTRAP_TOKEN`）建第一个负责人并改密；登录后到企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入一个模型供应商 Key（基线不含任何 Key，未配置时助手会明确提示），即可回到「智能体工作台」对话、点技能卡、看工具步骤。
-
-需要 Docker Compose 部署（postgres / redis / minio / backend / frontend）、演示数据脚本（`seed-internal-ops-demo.js --days 30`）与完整环境变量清单，见 [部署指南](docs/deploy.md) 与 [使用说明](docs/usage.md)。更短的命令块：
+打开 `http://localhost:5188`，全新库进入 `/bootstrap`，用首启口令建第一个负责人并改密；之后同样到企业后台录入模型 Key。连接参数不是本机默认值时，可在 `start-backend.sh` 后面追加 Spring 参数覆盖：
 
 ```bash
-# 先构建产物（backend/ruoyi-admin/target/ruoyi-admin.jar 与 frontend/dist/）
-cd deploy && docker compose up -d --build
+./script/bin/start-backend.sh --spring.data.redis.password='你的Redis口令'
 ```
+
+没有 Docker 时不提供沙箱跑脚本与文档转换；需要这两项时改用路线 A，或另装 Docker 后按 [部署指南](docs/deploy.md) 配置。
 
 ## 接入自己的业务
 
