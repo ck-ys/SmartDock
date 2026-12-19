@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import com.smartdock.assistant.domain.model.AssistantAttachment;
 import com.smartdock.assistant.service.AssistantAttachmentService;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import com.smartdock.assistant.support.ActiveScopeResolver;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.web.core.BaseController;
@@ -48,6 +49,8 @@ public class AssistantAttachmentController extends BaseController {
     @PostMapping("/register")
     public R<AssistantAttachment> register(@RequestBody RegisterBo bo) {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        // 子会话只读：子 thread 不挂会话附件（子体只读父附件，不写登记）
+        SubagentReadOnlyGuard.assertWritable(ctx.tenantId(), bo.getThreadId());
         AssistantAttachment row = attachmentService.register(
             ctx.tenantId(), ctx.userId(), bo.getThreadId(), bo.getOssId());
         // parsed_text 大字段不回传前端（只回状态；正文由工具通道按需取）

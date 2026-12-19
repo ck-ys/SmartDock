@@ -107,7 +107,7 @@ public class ToolViewerService {
         for (PlatformTool t : catalog.platformTools(gate)) {
             boolean gateOpen = switch (t.key()) {
                 case "save_memory" -> memoryOn;
-                // 清单是租户配置视角：只判租户 key 是否可用，不叠某个会话里手动关搜索的临时开关
+                // 清单是租户配置视角：只判租户 key 是否可用，不叠旧客户端显式关搜索的会话状态
                 case "web_search" -> webSearchKeyReady;
                 default -> true;
             };

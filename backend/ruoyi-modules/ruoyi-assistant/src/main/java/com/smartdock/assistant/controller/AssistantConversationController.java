@@ -17,6 +17,8 @@ import com.smartdock.assistant.support.ActiveScopeResolver;
 import com.smartdock.assistant.service.PersonalDataCleanupService;
 import com.smartdock.assistant.service.PurgeService;
 import com.smartdock.assistant.service.RunLedgerService;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
+import com.smartdock.assistant.service.SubagentRunControl;
 import io.agentscope.core.agui.event.AguiEvent;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -96,6 +98,14 @@ public class AssistantConversationController extends BaseController {
     /** Q20-1：管理端清除用户会话走统一清理服务并落清理报告 */
     private final PersonalDataCleanupService personalDataCleanupService;
 
+    /** 子智能体级联停止端口（可选 Bean）：父会话停止时取消本实例持有的子体；无 Bean 时无操作 */
+    private SubagentRunControl subagentRunControl;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSubagentRunControl(SubagentRunControl subagentRunControl) {
+        this.subagentRunControl = subagentRunControl;
+    }
+
     /** 退款口径（三审回修 dspro-P2-1）：credits 订阅租户建侧 tryTurn 本就跳过，退回合须同口径
      *  跳过（同 AssistantRunRecorder#refundIfWallet）；查不到模式按钱包口径退（fail-open）。 */
     private boolean creditsMode(String tenantId, Long userId) {
@@ -126,6 +136,8 @@ public class AssistantConversationController extends BaseController {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         String tenantId = ctx.tenantId();
         Long userId = ctx.userId();
+        // 子会话只读：子 thread 不能当普通会话挂续看流，按 403 拒（不伪造 200）
+        SubagentReadOnlyGuard.assertNotSubagentThread(tenantId, threadId);
         ResumeResult prep = resumeService.prepare(tenantId, userId, threadId);
         if (prep instanceof ResumeResult.Failed failed) {
             return ResponseEntity.ok(R.fail(failed.message()));
@@ -341,6 +353,8 @@ public class AssistantConversationController extends BaseController {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         String tenantId = ctx.tenantId();
         Long userId = ctx.userId();
+        // 子会话只读：停止请回父会话（子 thread 现状会静默 R.ok，这里改 403）
+        SubagentReadOnlyGuard.assertWritable(tenantId, threadId);
         String rcUserId = "t:" + tenantId + ":" + userId;
         // 三审回修（三席共识 P1）：只对该 thread 最新 run 仍在 RUNNING 时打标+打断——
         // 盲打会把标记留给一个已终局的 run（残留=同 thread 下一轮被误判 user-stop）
@@ -350,6 +364,14 @@ public class AssistantConversationController extends BaseController {
         // 带了 runId 且与最新一轮对不上时直接返回：不动新轮，连 ask 桥也不清（新轮可能正等人答）。
         if (!latest.isEmpty() && stopTargetsAnotherRun(latest.get(0).getRunId(), runId)) {
             return R.ok();
+        }
+        // 父会话停止：级联取消本实例持有的同父会话子体（tenant+userId+thread 三重过滤，防跨用户误停）
+        try {
+            if (subagentRunControl != null) {
+                subagentRunControl.stopChildrenByParentThread(tenantId, userId, threadId);
+            }
+        } catch (Exception e) {
+            log.warn("[AssistantStop] 级联停止子智能体失败 thread={} run={}: {}", threadId, runId, e.toString());
         }
         boolean running = !latest.isEmpty() && "RUNNING".equals(latest.get(0).getStatus());
         if (!running) {
@@ -453,6 +475,8 @@ public class AssistantConversationController extends BaseController {
     public R<Void> cancelPlan(@RequestParam String threadId,
                               @RequestParam(required = false) String planId) {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        // 子会话只读：计划取消只在父会话操作
+        SubagentReadOnlyGuard.assertWritable(ctx.tenantId(), threadId);
         AssistantConversation conv = conversationQueryService.conversationByThread(
             ctx.tenantId(), threadId);
         Long me = ctx.userId();

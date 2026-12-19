@@ -2,9 +2,6 @@
   <section class="sk" :aria-label="meta.title">
     <header class="sk-hd">
       <h1>{{ meta.title }}</h1>
-      <span class="sk-badge">{{ meta.scopeBadge }}</span>
-      <span v-if="!canManage" class="sk-badge">只读</span>
-      <span v-else class="sk-badge">管理员</span>
     </header>
     <p class="sk-desc">{{ meta.desc }}</p>
 
@@ -135,7 +132,6 @@ const meta = computed(() => {
     return {
       title: '技能',
       desc: '助手按需取用的操作手册；本租户共享，成员只读可见，管理员可管理。',
-      scopeBadge: '本租户',
       icon: 'sparkles',
       searchPlaceholder: '搜索技能…'
     };
@@ -144,7 +140,6 @@ const meta = computed(() => {
     return {
       title: '工具',
       desc: '每一轮助手能拿到的工具与权限；工具不可单独启停，只受接口权限与租户开关控制。',
-      scopeBadge: '本租户',
       icon: 'wrench',
       searchPlaceholder: '搜索工具…'
     };
@@ -152,7 +147,6 @@ const meta = computed(() => {
   return {
     title: 'MCP',
     desc: '外部服务（MCP）给助手带来的额外能力；平台级配置，由平台管理员统一维护。',
-    scopeBadge: '平台级',
     icon: 'globe',
     searchPlaceholder: '搜索 MCP 服务…'
   };
@@ -421,17 +415,6 @@ onBeforeUnmount(() => {
     font-weight: 600;
     color: var(--app-text);
   }
-}
-.sk-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border: 1px solid var(--app-border);
-  border-radius: 999px;
-  background: var(--app-raised);
-  color: var(--app-muted);
-  font-size: var(--dcs-font-xs);
-  white-space: nowrap;
 }
 .sk-desc {
   margin: 0;

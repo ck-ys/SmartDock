@@ -30,7 +30,7 @@ const WRITE_RE = [
   /^convert_document$/
 ];
 const EXEC_RE = [/^execute$/, /^job_output$/, /^run_/];
-const READ_RE = [/^query_/, /^read_/, /^list_/, /^search_/, /^get_/, /^web_search$/];
+const READ_RE = [/^query_/, /^read_/, /^list_/, /^search_/, /^get_/, /^web_search$/, /^wait_subagents$/];
 
 export function toolCategory(name: string): ToolCat {
   const n = (name || '').trim();

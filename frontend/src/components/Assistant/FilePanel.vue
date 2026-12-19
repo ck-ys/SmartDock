@@ -1,5 +1,5 @@
 <template>
-  <aside v-if="state.open" class="fp">
+  <aside v-if="state.open" class="fp" :class="{ 'is-embedded': embedded }">
     <!-- 写文件总板 v1.2 Q9-1：右栏可拖宽（拖左缘），宽度会记住；手机抽屉里不出现 -->
     <div
       v-if="resizable"
@@ -14,7 +14,7 @@
     ></div>
     <!-- 答案区板 Q1-1（2026-12-17）：右栏顶部双页签「文件 / 审查」。文件页签保留全部原能力；
          审查页签有角标时标的是「全部回合计文件改动条数」（与「全部回合 N」同口径，避免歧义） -->
-    <div class="fp-tabs" role="group" aria-label="右侧面板页签">
+    <div v-if="!embedded" class="fp-tabs" role="group" aria-label="右侧面板页签">
       <button
         type="button"
         class="fp-wtab"
@@ -860,9 +860,13 @@ const props = withDefaults(
     turns?: ReviewTurnLike[];
     /** 助手正在运行：新建文件夹 / 重命名 / 移动 / 删除 / 回收站恢复一律禁用（沙箱板 Q1-1） */
     busy?: boolean;
+    /** WP-E：嵌在 WorkspaceSidePane 里时隐藏自带的「文件 / 审查」页签条，页签由 tab prop 控制 */
+    embedded?: boolean;
+    /** 嵌入模式下的当前页签（files / review）；非嵌入时忽略，走内部 activeTab */
+    tab?: 'files' | 'review';
   }>(),
   // 布尔 prop 缺省会被 Vue 当成 false——不显式给默认值，宽屏右栏就没有把手
-  { resizable: true, busy: false }
+  { resizable: true, busy: false, embedded: false, tab: 'files' }
 );
 
 const emit = defineEmits<{
@@ -878,6 +882,8 @@ const emit = defineEmits<{
   versionDownload: [version: number];
   /** 答案区板 Q5-1：文件行「引用」→ 宿主转给输入框上方引用条 */
   quote: [ref: FileQuoteRef];
+  /** WP-E：嵌入模式下页签切换上浮给 WorkspaceSidePane（siderTabs） */
+  'update:tab': [tab: 'files' | 'review'];
 }>();
 
 const state = filePanel.state;
@@ -1679,7 +1685,18 @@ function onVersionDownload(version: number): void {
 }
 
 // ── 答案区板 Q1-1 / Q2-1 / Q3-1（2026-12-17）：右栏双页签 + 审查页（回合聚合 / 内嵌 diff）──
-const activeTab = ref<'files' | 'review'>('files');
+const innerTab = ref<'files' | 'review'>('files');
+/** WP-E：外层 WorkspaceSidePane 统一画页签条时用 tab prop 受控；单独挂载（既有测试）仍走内部状态 */
+const activeTab = computed<'files' | 'review'>({
+  get: () => (props.embedded ? (props.tab === 'review' ? 'review' : 'files') : innerTab.value),
+  set: (v) => {
+    if (props.embedded) {
+      emit('update:tab', v);
+    } else {
+      innerTab.value = v;
+    }
+  }
+});
 interface ReviewRowStat {
   status: 'loading' | 'ok' | 'na' | 'error';
   added?: number;
@@ -2205,6 +2222,11 @@ let lastHandledReviewTick = 0;
   font-size: 13px;
   /* Q9-1：拖宽把手贴左缘，绝对定位要它当参照 */
   position: relative;
+
+  /* WP-E：嵌在 WorkspaceSidePane 里时左缘分隔线由外壳统一画 */
+  &.is-embedded {
+    border-left: 0;
+  }
 }
 /* 拖宽把手：6px 热区，悬停时把分隔线点深一点；键盘聚焦给一圈弱描边 */
 .fp-grip {

@@ -3,7 +3,8 @@
  *
  * 单一真源=localStorage `assistant:webOn:<tenantId>:<userId>:<scope>:<threadId>`（Q2/Q3 分格）：
  * 无键=自动（模型按问题自己判断搜不搜），'0'=用户在本会话显式停用。
- * ➕面板开关行 / 底栏 🌐 一步钮 / useAssistant.runTurn 出口注入三处共用，避免状态分叉。
+ * 2026-12-19 改规：输入框与设置不再提供联网开关（内置 web_search 默认自动可用），
+ * 本模块运行时已不接线，仅保留旧本地存储读写兼容与纯函数单测。
  *
  * 抽纯函数模块=node 环境 vitest 可测（无 DOM，storage 由调用方注入）。
  */

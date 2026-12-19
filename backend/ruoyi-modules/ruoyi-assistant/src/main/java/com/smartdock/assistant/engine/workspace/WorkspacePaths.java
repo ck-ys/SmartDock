@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 助手会话工作区路径规则（写文件拍板板 2026-12-04，Q1 / Q2 / Q8）。
@@ -31,6 +32,10 @@ public final class WorkspacePaths {
     public static final String TRASH_DIR = "trash";
     /** 框架驱逐中间件的落盘目录：属于系统，不列、不写、读接口也拒 */
     public static final String RESERVED_DIR = "large_tool_results";
+    /** 子智能体工作区子目录（执行计划 §5.1，2026-12-19）：父会话目录下的 {@code subagents/<slug>/} */
+    public static final String SUBAGENT_DIR = "subagents";
+    /** 子智能体 slug 口径（与计划 §3.1 的校验正则同源）：小写字母数字开头，后接字母数字/_/-，总长 1-48 */
+    public static final Pattern SUBAGENT_SLUG = Pattern.compile("^[a-z0-9][a-z0-9_-]{0,47}$");
     /** 能写 / 能读的纯文本类型（Q9 防线 ⑤；W3c 裁定 10 加 py：用户上传的脚本能存、能当文本读 / 写 / 改） */
     public static final Set<String> ALLOWED_EXTENSIONS = Set.of("md", "csv", "json", "py", "txt");
     /**
@@ -99,6 +104,32 @@ public final class WorkspacePaths {
     public static Path sessionDir(Path base, String tenantId, Long userId, String threadId) {
         return base.resolve(SESSION_DIR).resolve(safeSegment(tenantId))
             .resolve(String.valueOf(userId == null ? 0L : userId)).resolve(safeSegment(threadId));
+    }
+
+    /** 子智能体 slug 合法性（与 WP-A 定义服务校验同一正则；合法才允许拿来做目录段） */
+    public static boolean isValidSubagentSlug(String slug) {
+        return slug != null && SUBAGENT_SLUG.matcher(slug).matches();
+    }
+
+    /**
+     * 子智能体会话文件目录：{@code s/<租户>/<用户>/<父会话>/subagents/<slug>}。
+     * 传非法 slug 直接拒（不落到存储层净化，避免别名目录混进来）。
+     */
+    public static Path subagentSessionDir(Path base, String tenantId, Long userId, String parentThreadId, String slug) {
+        requireSlug(slug);
+        return sessionDir(base, tenantId, userId, parentThreadId).resolve(SUBAGENT_DIR).resolve(slug);
+    }
+
+    /** 子智能体留底目录：{@code backup/<租户>/<用户>/<父会话>/subagents/<slug>} */
+    public static Path subagentBackupDir(Path base, String tenantId, Long userId, String parentThreadId, String slug) {
+        requireSlug(slug);
+        return backupDir(base, tenantId, userId, parentThreadId).resolve(SUBAGENT_DIR).resolve(slug);
+    }
+
+    private static void requireSlug(String slug) {
+        if (!isValidSubagentSlug(slug)) {
+            throw new IllegalArgumentException("子智能体标识不合法：" + slug);
+        }
     }
 
     /** 留底目录：{@code backup/<租户>/<用户>/<会话>}（会话文件夹外面） */

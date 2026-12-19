@@ -159,7 +159,10 @@ export const ACT: Record<string, string> = {
   convert_document: '转成 PDF',
   // 三张板并行大批次 1（2026-12-17）：被挡能力登记与技能库只读查询
   report_blocked_capability: '登记用不了',
-  search_skill_library: '查技能库'
+  search_skill_library: '查技能库',
+  // 子智能体批（2026-12-19）：派活与收结果，漏登记=步骤行英文直出
+  dispatch_subagent: '派发子智能体',
+  wait_subagents: '等待子智能体'
 };
 
 /** 账本状态→中文（批I 账本两列：真实落库值 DONE/EXECUTING/FAILED/REJECTED/PENDING/REVOKED——
@@ -1589,14 +1592,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   }
 
   /**
-   * Q5-B：联网搜索入口已从聊天框移除（由模型/提示词自动触发），前端不再提供停用开关。
-   * 旧 localStorage 里残留的 assistant:webOn:*='0' 不再生效——否则用户被历史停用态锁死且无入口恢复。
-   */
-  function currentWebOn(): boolean {
-    return true;
-  }
-
-  /**
    * 题8 案1（三席回修）：计划卡三键意图——后端硬闸只在用户明确动作后解除，
    * 不再按回合边界自动放。确认/改计划/取消都由宿主点击时显式上报，不信自然语言文案。
    */
@@ -1930,8 +1925,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         activeScope: getActiveScope(),
         ...(fullAccessTicket ? { fullAccessTicket } : {}),
         ...(currentModelPin() ? { modelConfigId: currentModelPin() } : {}),
-        // 题10 案1：联网默认自动——永远显式带值，停用发 false 让后端撤掉搜索工具
-        webSearchEnabled: currentWebOn(),
         // C 七行·提问自动继续：永远显式带值——后端按它决定反问卡等 5 分钟自动继续，还是等到超时
         askAutoContinue: prefs.askAutoContinue,
         ...(planDecision ? { planDecision: planDecision.kind, ...(planDecision.planId ? { planId: planDecision.planId } : {}) } : {}),
@@ -2378,11 +2371,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       threadId: state.threadId,
       messages: [...history],
       state: {},
-      // HITL 确认后的补跑也是一次 /agui/run——参数必须带全：题10 起联网默认自动，
-      // 停用的会话若补跑不带 false 会被后端当默认开（用户停用失效）；开着的不带则
-      // resolver 误判开关翻转而失效重建 agent。R4a E2E 实锤同款缺陷扩面：
+      // HITL 确认后的补跑也是一次 /agui/run——参数必须带全，否则确认补跑会静默回落默认值。
       // modelPin/thinkTier 不注入=确认补跑静默回落默认模型（用户 pin 了可用模型、
-      // 默认模型故障时确认必挂；批7 快捷提问丢参同族）——与 runTurn 出口同款四件套统一注入
+      // 默认模型故障时确认必挂；批7 快捷提问丢参同族）——与 runTurn 出口同款参数统一注入
       forwardedProps: {
         thinkTier: currentThinkTier(),
         autoLevel: resumeEffectiveAutoLevel,
@@ -2390,8 +2381,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         activeScope: getActiveScope(),
         ...(resumeTicket ? { fullAccessTicket: resumeTicket } : {}),
         ...(currentModelPin() ? { modelConfigId: currentModelPin() } : {}),
-        // 题10 案1：联网默认自动——永远显式带值，停用发 false 让后端撤掉搜索工具
-        webSearchEnabled: currentWebOn(),
         // E-3（2026-11-06）：确认/取消补跑＝resume 轮，不是用户新写的一句话——
         // 后端只认这个标记，据此跳过 user 消息落库（否则库里重复一条原问题）
         resumeRound: true,

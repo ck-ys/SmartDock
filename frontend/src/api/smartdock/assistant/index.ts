@@ -26,6 +26,14 @@ export interface AssistantStatus {
   quotaDisabled?: boolean;
   /** 批B B2：带 threadId 时返回——该会话末次模型调用 tokens（上下文环分子；null=空态） */
   contextTokens?: number | null;
+  /** WP-F（2026-12-19）：联网搜索用量与限额（/assistant/status 返回；0=未开放，-1=不限；
+   *  回合/会话/缓存常量字段由 WP-C 补，旧后端缺省=undefined 不误报） */
+  websearchUsedToday?: number;
+  websearchLimit?: number;
+  websearchTurnLimit?: number;
+  websearchSessionLimit?: number;
+  websearchCacheMinutes?: number;
+  websearchSessionUsed?: number;
 }
 
 export interface AssistantConversation {

@@ -18,6 +18,7 @@ import com.smartdock.assistant.domain.vo.WorkspaceTrashItemVo;
 import com.smartdock.assistant.engine.workspace.WorkspaceFileException;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.assistant.service.WorkspaceFileService;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import jakarta.servlet.http.HttpServletResponse;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -130,6 +131,7 @@ public class AssistantWorkspaceFileController {
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/restore")
     public ResponseEntity<R<WorkspaceFileContentVo>> restore(@RequestBody WorkspaceFileRestoreBo bo) {
+        SubagentReadOnlyGuard.assertWritable(tenantId(), bo.getThreadId());
         return json(R.ok(service.restore(tenantId(), userId(), bo.getThreadId(), bo.getPath(), bo.getVersion(),
             bo.getExpectedVersion())));
     }
@@ -142,6 +144,7 @@ public class AssistantWorkspaceFileController {
     @PostMapping("/upload")
     public ResponseEntity<R<WorkspaceFileVo>> upload(@RequestParam("threadId") String threadId,
                                                      @RequestPart("file") MultipartFile file) throws IOException {
+        SubagentReadOnlyGuard.assertWritable(tenantId(), threadId);
         if (file.getSize() > WorkspaceStore.DEFAULT_FILE_LIMIT) {
             // 「这份有多大」向上取整（和前置过滤器的提示同一个口径）：刚超一点时说「这份有 10 MB」，
             // 跟在「单个文件最多 10 MB」后面读起来像没超
@@ -175,6 +178,7 @@ public class AssistantWorkspaceFileController {
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/mkdir")
     public ResponseEntity<R<WorkspaceFileListVo>> mkdir(@RequestBody WorkspaceFileMkdirBo bo) {
+        SubagentReadOnlyGuard.assertWritable(tenantId(), bo.getThreadId());
         return json(R.ok(service.mkdir(tenantId(), userId(), bo.getThreadId(), bo.getPath())));
     }
 
@@ -182,6 +186,7 @@ public class AssistantWorkspaceFileController {
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/rename")
     public ResponseEntity<R<WorkspaceFileListVo>> rename(@RequestBody WorkspaceFileRenameBo bo) {
+        SubagentReadOnlyGuard.assertWritable(tenantId(), bo.getThreadId());
         return json(R.ok(service.rename(tenantId(), userId(), bo.getThreadId(), bo.getPath(), bo.getNewName())));
     }
 
@@ -189,6 +194,7 @@ public class AssistantWorkspaceFileController {
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/move")
     public ResponseEntity<R<WorkspaceFileListVo>> move(@RequestBody WorkspaceFileMoveBo bo) {
+        SubagentReadOnlyGuard.assertWritable(tenantId(), bo.getThreadId());
         return json(R.ok(service.move(tenantId(), userId(), bo.getThreadId(), bo.getPath(), bo.getTargetDir())));
     }
 
@@ -196,6 +202,7 @@ public class AssistantWorkspaceFileController {
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/delete")
     public ResponseEntity<R<WorkspaceTrashItemVo>> delete(@RequestBody WorkspaceFileDeleteBo bo) {
+        SubagentReadOnlyGuard.assertWritable(tenantId(), bo.getThreadId());
         return json(R.ok(service.delete(tenantId(), userId(), bo.getThreadId(), bo.getPath())));
     }
 
@@ -210,6 +217,7 @@ public class AssistantWorkspaceFileController {
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/trash/restore")
     public ResponseEntity<R<WorkspaceFileListVo>> restoreTrash(@RequestBody WorkspaceFileTrashRestoreBo bo) {
+        SubagentReadOnlyGuard.assertWritable(tenantId(), bo.getThreadId());
         return json(R.ok(service.restoreTrash(tenantId(), userId(), bo.getThreadId(), bo.getTrashId())));
     }
 

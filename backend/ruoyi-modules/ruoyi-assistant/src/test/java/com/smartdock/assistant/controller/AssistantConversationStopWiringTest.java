@@ -14,6 +14,7 @@ import com.smartdock.assistant.service.ConversationMetaService;
 import com.smartdock.assistant.service.ConversationResumeService;
 import com.smartdock.assistant.service.PurgeService;
 import com.smartdock.assistant.service.RunLedgerService;
+import com.smartdock.assistant.service.SubagentRunControl;
 import com.smartdock.assistant.support.ActiveScopeResolver;
 import io.agentscope.spring.boot.agui.common.ThreadSessionManager;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -101,6 +102,8 @@ class AssistantConversationStopWiringTest {
 
         AssistantConversationController c = controller(tsm, runMapper, askUserBridge, runLedgerService,
             mock(AssistantInstanceContext.class), mock(AssistantUserQuotaService.class), mock(AssistantDailyQuota.class));
+        SubagentRunControl subagentControl = mock(SubagentRunControl.class);
+        c.setSubagentRunControl(subagentControl);
 
         try (MockedStatic<TenantHelper> th = Mockito.mockStatic(TenantHelper.class);
              MockedStatic<LoginHelper> lh = Mockito.mockStatic(LoginHelper.class)) {
@@ -115,6 +118,7 @@ class AssistantConversationStopWiringTest {
             verify(askUserBridge, never()).cancelThread(anyString(), anyLong(), anyString());
             verify(runLedgerService, never()).finalizeStalledRun(anyString(), anyString());
             verify(runMapper, never()).selectByRunId(anyString());
+            verify(subagentControl, never()).stopChildrenByParentThread(anyString(), anyLong(), anyString());
         }
     }
 
@@ -136,6 +140,8 @@ class AssistantConversationStopWiringTest {
 
         AssistantConversationController c = controller(tsm, runMapper, askUserBridge, runLedgerService,
             instanceContext, quotaLookup, mock(AssistantDailyQuota.class));
+        SubagentRunControl subagentControl = mock(SubagentRunControl.class);
+        c.setSubagentRunControl(subagentControl);
 
         try (MockedStatic<TenantHelper> th = Mockito.mockStatic(TenantHelper.class);
              MockedStatic<LoginHelper> lh = Mockito.mockStatic(LoginHelper.class)) {
@@ -149,6 +155,7 @@ class AssistantConversationStopWiringTest {
             verify(tsm).getSession(anyString(), eq("thread-1"));
             verify(runLedgerService).finalizeStalledRun("000000", "run-new");
             verify(askUserBridge).cancelThread(anyString(), eq(7L), eq("thread-1"));
+            verify(subagentControl).stopChildrenByParentThread("000000", 7L, "thread-1");
         }
     }
 }

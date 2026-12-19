@@ -3,6 +3,7 @@ package com.smartdock.assistant.controller;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.smartdock.assistant.engine.conversion.ConversionException;
 import com.smartdock.assistant.service.AssistantConversionService;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.satoken.utils.LoginHelper;
@@ -57,6 +58,8 @@ public class AssistantConversionController extends BaseController {
             || bo.path() == null || bo.path().isBlank()) {
             throw new ConversionException("PARAM", "请指定要转换的文件（会话编号和文件路径都要带）");
         }
+        // 子会话只读：子体不装转换工具，子 thread 不能下文档转换单
+        SubagentReadOnlyGuard.assertWritable(tenantId(), bo.threadId());
         return R.ok(service.submitView(tenantId(), LoginHelper.getUserId(), bo.threadId(), bo.path(), bo.target()));
     }
 

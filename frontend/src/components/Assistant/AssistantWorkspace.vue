@@ -435,6 +435,8 @@
         @elicit-done="removeElicitationCard"
         :active-plan-id="planCardActionable ? (activePlan?.planId ?? '') : ''"
         :hide-last-error="!!dockSource"
+        :subagent-mode="variant === 'agent'"
+        @open-subagent="onOpenSubagent"
         @plan-confirm="onPlanConfirm"
         @plan-adjust="onPlanAdjust"
         @plan-cancel="onPlanCancel"
@@ -444,7 +446,12 @@
       <!-- ZCode 参考模仿 Q2-1：会话状态胶囊行（待办 / 待你确认 / 正在处理；目标模式暂未做，不显示目标）。
            放在消息流与停靠区之间，HITL/反问出现时输入框收起、这一行仍保留待确认提示。 -->
       <div v-if="capsuleItems.length" class="ws-caps">
-        <status-capsule-row :items="capsuleItems" />
+        <status-capsule-row
+          :items="capsuleItems"
+          @open-subagent="onOpenSubagent"
+          @stop-subagent="onStopSubagent"
+          @open-directory="openSubagentDirectory"
+        />
       </div>
 
       <!-- Q7-B：错误/限流横幅停在输入框上方（中性表面 + 0.5px 边框；等待态才用琥珀色信息图标；
@@ -533,27 +540,42 @@
       <!-- Q18（2026-12-15 拍板 Q18-1）：底部动作账本整块移除；审计留在助手后台审计页，
            回合过程明细仍在本页 TurnBlock 内，listActions API 保留给 AssistantDrawer 恢复在途轮用 -->
 
-      <!-- 右侧文件栏（Q11：≥1280 常驻 400px；更窄退成 86vw 抽屉）。点开才出现；
-           写入完成只刷新清单、不自动再开（Q12） -->
+      <!-- 右侧文件栏（Q11：≥1280 常驻 400px；更窄退成 88vw 抽屉）。点开才出现；
+           写入完成只刷新清单、不自动再开（Q12）。
+           WP-E：右栏宿主统一包 WorkspaceSidePane（顶层页签：文件 / 审查 / 子智能体目录 / 打开的子会话）；
+           FilePanel 仍负责文件+审查两页内容，通过 #file 插槽嵌入。 -->
       <div v-if="fpWide && filePanel.state.open" class="fp-host">
-        <file-panel
-          :content="fpContent"
-          :versions="fpVersions"
-          :loading="fpLoading"
-          :error="fpError"
-          :max-width="fpMaxWidth"
+        <workspace-side-pane
           :turns="state.turns"
-          :busy="state.sending"
-          @quote="onFpQuote"
+          :show-directory="variant === 'agent' ? undefined : false"
           @close="filePanel.close()"
-          @back="onFpBack"
-          @restore="onFpRestore"
-          @download="onFpDownload"
-          @version-download="onFpVersionDownload"
-          @version="onFpVersion"
-          @pick="onFpPick"
-          @retry="onFpRetry"
-        />
+          @retry="subagentPolling.refresh()"
+          @load-more="subagentPolling.loadMoreEnded()"
+        >
+          <template #file="{ tab }">
+            <file-panel
+              :content="fpContent"
+              :versions="fpVersions"
+              :loading="fpLoading"
+              :error="fpError"
+              :max-width="fpMaxWidth"
+              :turns="state.turns"
+              :busy="state.sending"
+              embedded
+              :tab="tab"
+              @update:tab="onSideTab"
+              @quote="onFpQuote"
+              @close="filePanel.close()"
+              @back="onFpBack"
+              @restore="onFpRestore"
+              @download="onFpDownload"
+              @version-download="onFpVersionDownload"
+              @version="onFpVersion"
+              @pick="onFpPick"
+              @retry="onFpRetry"
+            />
+          </template>
+        </workspace-side-pane>
       </div>
       <!-- close-on-click-modal 必须显式写：main.ts 把 ElDialog 的遮罩点击默认关了，el-drawer 共用那份 props 定义。
            自带的标题栏关掉（2026-12-06）：面板自己有「▤ 文件 · 文件名 · 收起」，抽屉再顶一个「文件 ＋ ×」就是同一屏
@@ -562,32 +584,45 @@
         v-else-if="!fpWide"
         v-model="fpDrawer"
         direction="rtl"
-        size="86%"
+        size="88%"
         title="文件"
         :with-header="false"
         class="fp-drawer"
         append-to-body
         close-on-click-modal
       >
-        <file-panel
+        <workspace-side-pane
           v-if="filePanel.state.open"
-          :content="fpContent"
-          :versions="fpVersions"
-          :loading="fpLoading"
-          :error="fpError"
-          :resizable="false"
           :turns="state.turns"
-          :busy="state.sending"
-          @quote="onFpQuote"
+          :show-directory="variant === 'agent' ? undefined : false"
           @close="filePanel.close()"
-          @back="onFpBack"
-          @restore="onFpRestore"
-          @download="onFpDownload"
-          @version-download="onFpVersionDownload"
-          @version="onFpVersion"
-          @pick="onFpPick"
-          @retry="onFpRetry"
-        />
+          @retry="subagentPolling.refresh()"
+          @load-more="subagentPolling.loadMoreEnded()"
+        >
+          <template #file="{ tab }">
+            <file-panel
+              :content="fpContent"
+              :versions="fpVersions"
+              :loading="fpLoading"
+              :error="fpError"
+              :resizable="false"
+              :turns="state.turns"
+              :busy="state.sending"
+              embedded
+              :tab="tab"
+              @update:tab="onSideTab"
+              @quote="onFpQuote"
+              @close="filePanel.close()"
+              @back="onFpBack"
+              @restore="onFpRestore"
+              @download="onFpDownload"
+              @version-download="onFpVersionDownload"
+              @version="onFpVersion"
+              @pick="onFpPick"
+              @retry="onFpRetry"
+            />
+          </template>
+        </workspace-side-pane>
       </el-drawer>
     </section>
 
@@ -750,6 +785,11 @@ import Composer from '@/components/Assistant/Composer.vue';
 import GateCard from '@/components/Assistant/GateCard.vue';
 import StatPanel from '@/components/Assistant/StatPanel.vue';
 import FilePanel from '@/components/Assistant/FilePanel.vue';
+import WorkspaceSidePane from '@/components/Assistant/WorkspaceSidePane.vue';
+import { stopSubagentRun } from '@/api/smartdock/assistant/subagent';
+import { dispatchRunIdsFromTurns, subagentStore } from '@/components/Assistant/subagent/subagentStore';
+import { siderTabs } from '@/components/Assistant/subagent/siderTabs';
+import { useSubagentPolling } from '@/components/Assistant/subagent/useSubagentPolling';
 import { FILE_PANEL_HOST, filePanel } from '@/components/Assistant/filePanel';
 import { resetSessionOpened } from '@/components/Assistant/fileTree';
 import { createFileContentLoader } from '@/components/Assistant/filePanelLoader';
@@ -1237,7 +1277,7 @@ const fpLoader = createFileContentLoader({
   errorMessage: (e, fallback) => fileErrorMessage(e, fallback)
 });
 const { content: fpContent, versions: fpVersions, loading: fpLoading, error: fpError } = fpLoader;
-/** ≥1280 常驻右栏 400px；更窄退成 86vw 抽屉（板 Q11） */
+/** ≥1280 常驻右栏 400px；更窄退成 88% 抽屉（板 Q11） */
 const mqFpWide = window.matchMedia('(min-width: 1280px)');
 const fpWide = ref(mqFpWide.matches);
 const syncFpWide = (e: MediaQueryListEvent) => {
@@ -1367,6 +1407,60 @@ watch(
 function onFpRetry() {
   void filePanel.refreshList();
 }
+
+// ===== WP-E：子智能体目录 / 只读子会话（仅 agent 工作台启用；会话页传空线程即停轮询） =====
+const subagentThreadId = computed(() => (props.variant === 'agent' ? state.threadId || '' : ''));
+const subagentPolling = useSubagentPolling(subagentThreadId);
+
+// 轮询在无活跃子体且无打开页签时停表；本轮新出现 dispatch_subagent 结果（含新建会话：
+// 首轮目录请求早于会话落库 404 后已停表）时按 runId 变化立刻唤醒一轮，否则摘要行详情与
+// 活跃中胶囊永远停在静态/缺失状态（2026-12-19 12 活体实测）。
+const dispatchRunIds = computed(() => dispatchRunIdsFromTurns(state.turns).join('|'));
+watch(dispatchRunIds, (ids) => {
+  if (ids) {
+    subagentPolling.refresh();
+  }
+});
+
+/** 摘要行 / 活动胶囊点开子体：确保右栏宿主打开，再切到该 run 的只读页签（同一 run 只开一个） */
+function onOpenSubagent(runId: string) {
+  if (!runId) {
+    return;
+  }
+  if (!filePanel.state.open) {
+    filePanel.openList();
+  }
+  const run = subagentStore.findRun(runId);
+  siderTabs.showChild(runId, { label: run?.name });
+}
+
+/** 胶囊底部「子智能体目录 · N ›」→ 右栏目录页签 */
+function openSubagentDirectory() {
+  if (!filePanel.state.open) {
+    filePanel.openList();
+  }
+  siderTabs.show('directory');
+}
+
+/** 右栏顶层「文件 / 审查」页签由 FilePanel 内部触发回写（embedded 模式） */
+function onSideTab(tab: 'files' | 'review') {
+  siderTabs.show(tab);
+}
+
+/** 活动胶囊行尾「停止」→ 停止接口 + 人话提示 + 立即刷新目录 */
+async function onStopSubagent(runId: string) {
+  if (!runId || !state.threadId) {
+    return;
+  }
+  try {
+    const res = await stopSubagentRun(runId, state.threadId);
+    ElMessage.success(res?.message || '已停止子智能体');
+  } catch (e) {
+    ElMessage.error(await fileErrorMessage(e, '停止失败，请稍后再试'));
+  } finally {
+    subagentPolling.refresh();
+  }
+}
 /** 答案区板 Q5-1（2026-12-17）：文件/审查行「引用」→ 输入框上方引用条 */
 function onFpQuote(ref: FileQuoteRef) {
   composerRef.value?.addFileQuote(ref);
@@ -1472,7 +1566,8 @@ const capsuleItems = computed(() =>
         turns: state.turns,
         todoItems: state.todoItems,
         sending: state.sending,
-        askPending: !!askCard.value
+        askPending: !!askCard.value,
+        subagentRuns: subagentStore.allRuns()
       })
     : []
 );

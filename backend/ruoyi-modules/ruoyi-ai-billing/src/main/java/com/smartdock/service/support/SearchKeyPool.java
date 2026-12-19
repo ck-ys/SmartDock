@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.tenant.helper.TenantHelper;
 import com.smartdock.domain.AiSearchService;
 import com.smartdock.mapper.AiSearchServiceMapper;
+import com.smartdock.service.IAiSearchService;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -105,6 +106,19 @@ public class SearchKeyPool {
         return picked;
     }
 
+    /**
+     * 2026-12-19 搜索增强（WP-C）：返回本次选中的钥匙 id + 明文 key + 来源（POOL）。
+     * 池空/取到空 key 返回 null，调用方回落系统参数（key_source=SYS_CONFIG, key_id=null）。
+     */
+    public IAiSearchService.PickedKey pickKey(String tenantId, String provider) {
+        AiSearchService row = pick(tenantId, provider);
+        if (row == null || row.getApiKey() == null || row.getApiKey().isBlank()) {
+            return null;
+        }
+        return new IAiSearchService.PickedKey(row.getApiKey().trim(), row.getId(),
+            IAiSearchService.PickedKey.SOURCE_POOL);
+    }
+
     /** 最近一次 pick 的钥匙 id（Q4 计数用；没有则 null） */
     public Long lastPickedId(String tenantId, String provider) {
         PoolState pool = pools.get(poolKey(tenantId, provider));
@@ -123,11 +137,16 @@ public class SearchKeyPool {
 
     /** 调用成功：清该池「最后 pick 钥匙」的冷却（冷却中的健康钥匙提前回池） */
     public void reportSuccess(String tenantId, String provider) {
+        reportSuccess(tenantId, provider, null);
+    }
+
+    /** 调用成功（显式钥匙 id）：只清那一把的冷却；id 为空回退 lastPickedId（旧行为） */
+    public void reportSuccess(String tenantId, String provider, Long keyId) {
         PoolState pool = pools.get(poolKey(tenantId, provider));
         if (pool == null) {
             return;
         }
-        Long id = pool.lastPickedId;
+        Long id = keyId != null ? keyId : pool.lastPickedId;
         if (id != null) {
             pool.cooldownUntil.remove(id);
         }
@@ -135,11 +154,16 @@ public class SearchKeyPool {
 
     /** 调用失败：按错误分类冷却「最后 pick 的钥匙」 */
     public void reportFailure(String tenantId, String provider, Throwable error) {
+        reportFailure(tenantId, provider, error, null);
+    }
+
+    /** 调用失败（显式钥匙 id）：按错误分类冷却那一把；id 为空回退 lastPickedId（旧行为） */
+    public void reportFailure(String tenantId, String provider, Throwable error, Long keyId) {
         PoolState pool = pools.get(poolKey(tenantId, provider));
         if (pool == null) {
             return;
         }
-        Long id = pool.lastPickedId;
+        Long id = keyId != null ? keyId : pool.lastPickedId;
         if (id == null) {
             return;
         }

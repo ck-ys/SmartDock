@@ -3,6 +3,7 @@ package com.smartdock.assistant.controller;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.service.ConversationDraftService;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import com.smartdock.assistant.support.ActiveScopeResolver;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +40,8 @@ public class AssistantConversationDraftController extends BaseController {
         if (threadId == null || threadId.isBlank()) {
             threadId = headerThreadId;
         }
+        // 子会话只读：子 thread 不落 assistant_conversation，不能建草稿行
+        SubagentReadOnlyGuard.assertWritable(ctx.tenantId(), threadId);
         return R.ok(draftService.ensureDraft(ctx.tenantId(), ctx.userId(), threadId));
     }
 }

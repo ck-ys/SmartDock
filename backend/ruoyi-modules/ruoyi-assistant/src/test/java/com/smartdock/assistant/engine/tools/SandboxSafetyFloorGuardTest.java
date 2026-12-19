@@ -83,7 +83,7 @@ class SandboxSafetyFloorGuardTest {
             null, null, null, null, null, true,
             THREAD, TENANT, TENANT,
             null, null, null, null, null, null,
-            Path.of("."), null, null, true);
+            Path.of("."), null, null, true, null);
     }
 
     private static RuntimeExecTool execTool(WorkspaceStore store) {

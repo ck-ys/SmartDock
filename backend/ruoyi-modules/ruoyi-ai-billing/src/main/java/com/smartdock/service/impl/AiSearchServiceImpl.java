@@ -62,26 +62,30 @@ public class AiSearchServiceImpl implements IAiSearchService {
                 .orderByAsc(AiSearchService::getId)));
         List<AiSearchServiceVo> out = new ArrayList<>(rows.size());
         for (AiSearchService row : rows) {
-            AiSearchServiceVo vo = new AiSearchServiceVo();
-            vo.setId(row.getId());
-            vo.setTenantId(row.getTenantId());
-            vo.setProvider(row.getProvider());
-            vo.setLabel(row.getLabel());
-            vo.setEnabled(row.getEnabled());
-            // 加密列不外泄：出参只给掩码（与钥匙管理页同口径）
-            vo.setApiKeyMask(maskKey(row.getApiKey()));
-            vo.setHasKey(row.getApiKey() != null && !row.getApiKey().isBlank());
-            vo.setConsoleUrl(row.getConsoleUrl());
-            vo.setBalanceAmount(row.getBalanceAmount());
-            vo.setBalanceCurrency(row.getBalanceCurrency());
-            vo.setBalanceCheckedAt(row.getBalanceCheckedAt());
-            vo.setBalanceStatus(row.getBalanceStatus());
-            vo.setPackTotal(row.getPackTotal());
-            vo.setPackUsed(row.getPackUsed());
-            vo.setPackExpireAt(row.getPackExpireAt());
-            out.add(vo);
+            out.add(toVo(row));
         }
         return out;
+    }
+
+    /** 实体 → 掩码出参（加密列不外泄：只给掩码，与钥匙管理页同口径） */
+    static AiSearchServiceVo toVo(AiSearchService row) {
+        AiSearchServiceVo vo = new AiSearchServiceVo();
+        vo.setId(row.getId());
+        vo.setTenantId(row.getTenantId());
+        vo.setProvider(row.getProvider());
+        vo.setLabel(row.getLabel());
+        vo.setEnabled(row.getEnabled());
+        vo.setApiKeyMask(maskKey(row.getApiKey()));
+        vo.setHasKey(row.getApiKey() != null && !row.getApiKey().isBlank());
+        vo.setConsoleUrl(row.getConsoleUrl());
+        vo.setBalanceAmount(row.getBalanceAmount());
+        vo.setBalanceCurrency(row.getBalanceCurrency());
+        vo.setBalanceCheckedAt(row.getBalanceCheckedAt());
+        vo.setBalanceStatus(row.getBalanceStatus());
+        vo.setPackTotal(row.getPackTotal());
+        vo.setPackUsed(row.getPackUsed());
+        vo.setPackExpireAt(row.getPackExpireAt());
+        return vo;
     }
 
     /** key 掩码：只露前 6 后 4（太短就整体打码）——与钥匙管理页的展示口径一致 */
@@ -98,7 +102,7 @@ public class AiSearchServiceImpl implements IAiSearchService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public AiSearchService save(String tenantId, AiSearchService bo, Long operatorId) {
+    public AiSearchServiceVo save(String tenantId, AiSearchService bo, Long operatorId) {
         if (StrUtil.isBlank(tenantId)) {
             throw new ServiceException("租户不能为空", 400);
         }
@@ -127,7 +131,7 @@ public class AiSearchServiceImpl implements IAiSearchService {
                 row.setCreateBy(operatorId);
                 row.setCreateTime(new Date());
                 searchMapper.insert(row);
-                return row;
+                return toVo(row);
             }
             // 更新：key 留空=不改（与钥匙管理的「留空不覆盖」同口径）
             // 越权守卫：id 命中别的租户的行时不许改（超管可跨租户，与 requireOwned 同口径）
@@ -150,7 +154,7 @@ public class AiSearchServiceImpl implements IAiSearchService {
             existing.setUpdateBy(operatorId);
             existing.setUpdateTime(new Date());
             searchMapper.updateById(existing);
-            return existing;
+            return toVo(existing);
         });
     }
 
@@ -195,8 +199,8 @@ public class AiSearchServiceImpl implements IAiSearchService {
             String body = hr.body();
             if (hr.getStatus() != 200) {
                 markBalance(row, null, "ERROR");
-                log.warn("[SearchService] 余额查询非 200: {} body={}", hr.getStatus(),
-                    body == null ? "" : body.substring(0, Math.min(body.length(), 200)));
+                // 日志只记状态码/阶段，不打印响应体（可能含上游响应/敏感信息）
+                log.warn("[SearchService] 余额查询非 200: status={}", hr.getStatus());
                 return balanceVo("ERROR", null, "查询失败（HTTP " + hr.getStatus() + "），请稍后再试");
             }
             // 结构：{ code: 200, data: { remaining: "12.34" } }——解析不到就按 ERROR，不编数
@@ -294,17 +298,27 @@ public class AiSearchServiceImpl implements IAiSearchService {
 
     @Override
     public void countSearch(String tenantId, String provider) {
+        countSearch(tenantId, provider, null);
+    }
+
+    @Override
+    public void countSearch(String tenantId, String provider, Long keyId) {
         String p = StrUtil.blankToDefault(provider, PROVIDER_BOCHA);
         try {
-            // Q4=1：只给「这次实际用的那把」减 1——拿钥匙池记下的 lastPickedId。
-            // 拿不到（池空/没走池）就不记：宁可少记一次估算，也不能把所有行都减一遍。
-            Long pickedId = searchKeyPool == null ? null : searchKeyPool.lastPickedId(tenantId, p);
+            // Q4=1：只给「这次实际用的那把」减 1——优先用调用方显式传来的本次 keyId；
+            // 拿不到（旧签名路径）回退钥匙池记下的 lastPickedId。都没有就不记：宁可少记一次估算，
+            // 也不能把所有行都减一遍。
+            Long pickedId = keyId != null ? keyId
+                : (searchKeyPool == null ? null : searchKeyPool.lastPickedId(tenantId, p));
             if (pickedId == null) {
                 log.debug("[SearchService] 没有本次使用的钥匙 id，跳过资源包计数 tenant={} provider={}",
                     tenantId, p);
                 return;
             }
-            TenantHelper.ignore(() -> searchMapper.incPackUsedById(pickedId));
+            TenantHelper.ignore(() -> {
+                searchMapper.incPackUsedById(pickedId);
+                return null;
+            });
         } catch (Exception e) {
             // 估计算不准不影响本次搜索——记 WARN 就够（板上口径：以厂商后台为准）
             log.warn("[SearchService] 资源包估算计数失败 tenant={} provider={}", tenantId, provider, e);
@@ -312,21 +326,22 @@ public class AiSearchServiceImpl implements IAiSearchService {
     }
 
     @Override
-    public String resolveApiKey(String tenantId, String provider) {
+    public PickedKey pickKey(String tenantId, String provider) {
         String p = StrUtil.blankToDefault(provider, PROVIDER_BOCHA);
         try {
-            // Q3=1：走钥匙池——多把轮询 + 冷却跳过 + 零余额跳过。
+            // Q3=1：走钥匙池——多把轮询 + 冷却跳过 + 零余额跳过。返回本次选中的 id 与来源；
             // 池空（没建行/查询失败）返回 null，调用方回落到系统参数（存量租户零影响）。
-            AiSearchService row = searchKeyPool == null ? null : searchKeyPool.pick(tenantId, p);
-            if (row == null) {
-                return null;
-            }
-            String key = row.getApiKey();
-            return StrUtil.isBlank(key) ? null : key;
+            return searchKeyPool == null ? null : searchKeyPool.pickKey(tenantId, p);
         } catch (Exception e) {
             log.warn("[SearchService] 搜索 key 读取失败 tenant={}", tenantId, e);
             return null;
         }
+    }
+
+    @Override
+    public String resolveApiKey(String tenantId, String provider) {
+        PickedKey picked = pickKey(tenantId, provider);
+        return picked == null ? null : picked.apiKey();
     }
 
     /**
@@ -335,15 +350,20 @@ public class AiSearchServiceImpl implements IAiSearchService {
      */
     @Override
     public void reportSearchResult(String tenantId, String provider, Throwable error) {
+        reportSearchResult(tenantId, provider, error, null);
+    }
+
+    @Override
+    public void reportSearchResult(String tenantId, String provider, Throwable error, Long keyId) {
         if (searchKeyPool == null) {
             return;
         }
         String p = StrUtil.blankToDefault(provider, PROVIDER_BOCHA);
         try {
             if (error == null) {
-                searchKeyPool.reportSuccess(tenantId, p);
+                searchKeyPool.reportSuccess(tenantId, p, keyId);
             } else {
-                searchKeyPool.reportFailure(tenantId, p, error);
+                searchKeyPool.reportFailure(tenantId, p, error, keyId);
             }
         } catch (Exception e) {
             log.warn("[SearchService] 搜索钥匙池回报失败 tenant={} provider={}", tenantId, p, e);

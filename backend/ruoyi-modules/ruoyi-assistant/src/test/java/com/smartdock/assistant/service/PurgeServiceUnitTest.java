@@ -8,11 +8,18 @@ import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentRunMapper;
+import com.smartdock.assistant.mapper.AssistantWebSearchLogMapper;
 import com.smartdock.mission.mapper.NoticeMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
 
@@ -21,8 +28,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -58,6 +67,9 @@ class PurgeServiceUnitTest {
     private final AssistantRunIssueMapper issueMapper = mock(AssistantRunIssueMapper.class);
     private final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
     private final NoticeMapper noticeMapper = mock(NoticeMapper.class);
+    private final AssistantSubagentRunMapper subagentRunMapper = mock(AssistantSubagentRunMapper.class);
+    private final AssistantSubagentEventMapper subagentEventMapper = mock(AssistantSubagentEventMapper.class);
+    private final AssistantWebSearchLogMapper webSearchLogMapper = mock(AssistantWebSearchLogMapper.class);
 
     private PurgeService svc() {
         return new PurgeService(messageMapper, conversationMapper, runMapper, actionMapper,
@@ -68,7 +80,8 @@ class PurgeServiceUnitTest {
             noticeMapper,
             mock(com.smartdock.assistant.mapper.AutomationMapper.class),
             mock(com.smartdock.assistant.mapper.AutomationRunMapper.class),
-            mock(WorkspaceTrashLedger.class));
+            mock(WorkspaceTrashLedger.class),
+            subagentRunMapper, subagentEventMapper, webSearchLogMapper);
     }
 
     /** 探表查询：两张表都存在（正常环境） */
@@ -223,5 +236,66 @@ class PurgeServiceUnitTest {
         when(conversationMapper.threadIdsOfUser(TENANT, USER)).thenReturn(List.of("t-1", "t-2"));
         assertEquals(List.of("t-1", "t-2"), svc().threadIdsOfUser(TENANT, USER),
             "清单必须来自删行之前——删完再查恒空，内存缓存就清不掉了");
+    }
+
+    @Test
+    void 清人按会话类删除子智能体事件运行与搜索账本_计入合计() {
+        bothTablesExist();
+        when(subagentEventMapper.deleteByUser(TENANT, USER)).thenReturn(4);
+        when(subagentRunMapper.deleteByUser(TENANT, USER)).thenReturn(3);
+        when(webSearchLogMapper.deleteByUser(TENANT, USER)).thenReturn(2);
+
+        PurgeService.CleanupCounts counts = svc().purgePersonal(TENANT, USER, Set.of("conversations"));
+
+        assertEquals(4, counts.subagentEvents(), "事件计数");
+        assertEquals(3, counts.subagentRuns(), "运行计数");
+        assertEquals(2, counts.webSearchLogs(), "搜索账本计数");
+        assertEquals(9, counts.total(), "合计包含三张新表行数");
+        InOrder order = inOrder(subagentEventMapper, subagentRunMapper, webSearchLogMapper);
+        order.verify(subagentEventMapper).deleteByUser(TENANT, USER);
+        order.verify(subagentRunMapper).deleteByUser(TENANT, USER);
+        order.verify(webSearchLogMapper).deleteByUser(TENANT, USER);
+    }
+
+    @Test
+    void 清人只选消息类时不动子智能体三表() {
+        bothTablesExist();
+        svc().purgePersonal(TENANT, USER, Set.of("messages"));
+
+        verify(subagentEventMapper, never()).deleteByUser(anyString(), any());
+        verify(subagentRunMapper, never()).deleteByUser(anyString(), any());
+        verify(webSearchLogMapper, never()).deleteByUser(anyString(), any());
+    }
+
+    @Test
+    void 清人探表缺失时跳过子智能体三表() {
+        bothTablesMissing();
+        svc().purgePersonal(TENANT, USER, Set.of("conversations"));
+
+        verify(subagentEventMapper, never()).deleteByUser(anyString(), any());
+        verify(subagentRunMapper, never()).deleteByUser(anyString(), any());
+        verify(webSearchLogMapper, never()).deleteByUser(anyString(), any());
+    }
+
+    @Test
+    void 保留期清理子智能体三表均按批循环到不足一批_传90天前cutoff() {
+        bothTablesExist();
+        when(subagentEventMapper.deleteExpired(any(LocalDateTime.class), eq(5))).thenReturn(5, 2);
+        when(subagentRunMapper.deleteExpired(any(LocalDateTime.class), eq(5))).thenReturn(1);
+        when(webSearchLogMapper.deleteExpired(any(LocalDateTime.class), eq(5))).thenReturn(0);
+
+        LocalDateTime before = LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusDays(90)
+            .minusSeconds(5);
+        svc().retentionSweep(5);
+        LocalDateTime after = LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusDays(90)
+            .plusSeconds(5);
+
+        ArgumentCaptor<LocalDateTime> cutoff = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(subagentEventMapper, times(2)).deleteExpired(cutoff.capture(), eq(5));
+        verify(subagentRunMapper, times(1)).deleteExpired(any(LocalDateTime.class), eq(5));
+        verify(webSearchLogMapper, times(1)).deleteExpired(any(LocalDateTime.class), eq(5));
+        LocalDateTime sent = cutoff.getValue();
+        assertTrue(!sent.isBefore(before) && !sent.isAfter(after),
+            "cutoff 应为 Asia/Shanghai 墙上时间 now - 90 天，实际=" + sent);
     }
 }

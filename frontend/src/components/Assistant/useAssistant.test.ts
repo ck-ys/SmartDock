@@ -2156,3 +2156,4 @@ describe('第四档收尾卡「已自动执行 N 项操作」（写文件总板 
     filePanel.registerLoaders({ list: undefined });
   });
 });
+

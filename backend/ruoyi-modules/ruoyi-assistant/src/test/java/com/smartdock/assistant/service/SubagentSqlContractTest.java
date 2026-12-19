@@ -1,0 +1,300 @@
+package com.smartdock.assistant.service;
+
+import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
+import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentRunMapper;
+import com.smartdock.assistant.mapper.AssistantWebSearchLogMapper;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+import org.apache.ibatis.scripting.xmltags.XMLLanguageDriver;
+import org.apache.ibatis.session.Configuration;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 子智能体批 SQL 形状与 DDL 同步守卫（WP-A，2026-12-19）。
+ *
+ * <p>纯静态反射/读文件，不连库：钉住 4 个新 mapper 的租户谓词、jsonb 写入强转、
+ * 90 天分批清理 SQL（{@code cutoff + LIMIT batch}）、清人/租户删除的 tenant+user 谓词；
+ * 以及 baseline / migration / deploy initdb / verify-schema 三处同步的幂等关键字。</p>
+ */
+@Tag("local")
+class SubagentSqlContractTest {
+
+    private static String sqlOf(Class<?> mapper, String method, Class<?>... params) throws Exception {
+        Method m = mapper.getMethod(method, params);
+        Insert insert = m.getAnnotation(Insert.class);
+        if (insert != null) {
+            return String.join(" ", insert.value());
+        }
+        Update update = m.getAnnotation(Update.class);
+        if (update != null) {
+            return String.join(" ", update.value());
+        }
+        Delete delete = m.getAnnotation(Delete.class);
+        if (delete != null) {
+            return String.join(" ", delete.value());
+        }
+        Select select = m.getAnnotation(Select.class);
+        if (select != null) {
+            return String.join(" ", select.value());
+        }
+        throw new AssertionError("无 SQL 注解: " + mapper.getSimpleName() + "#" + method);
+    }
+
+    private static String norm(String sql) {
+        return sql.replaceAll("\\s+", " ");
+    }
+
+    private static Path backendRoot() {
+        Path p = Paths.get("").toAbsolutePath();
+        while (p != null) {
+            if (Files.isDirectory(p.resolve("ruoyi-modules")) && Files.isRegularFile(p.resolve("pom.xml"))) {
+                return p;
+            }
+            p = p.getParent();
+        }
+        throw new IllegalStateException("找不到 backend 根目录");
+    }
+
+    @Test
+    void 四个新mapper均关闭租户插件注入_自带显式租户谓词() throws Exception {
+        for (Class<?> mapper : new Class<?>[] {AssistantSubagentDefMapper.class,
+            AssistantSubagentRunMapper.class, AssistantSubagentEventMapper.class,
+            AssistantWebSearchLogMapper.class}) {
+            InterceptorIgnore ignore = mapper.getAnnotation(InterceptorIgnore.class);
+            assertThat(ignore).as("%s 需 @InterceptorIgnore", mapper.getSimpleName()).isNotNull();
+            assertThat(ignore.tenantLine()).isEqualTo("true");
+        }
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "selectByTenant", String.class)))
+            .contains("tenant_id = #{tenantId}").contains("del_flag = '0'");
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "selectByIdTenant", String.class, Long.class)))
+            .contains("tenant_id = #{tenantId}").contains("id = #{id}");
+        assertThat(norm(sqlOf(AssistantSubagentRunMapper.class, "selectByRunId", String.class, String.class)))
+            .contains("tenant_id = #{tenantId}").contains("subagent_run_id = #{runId}");
+        assertThat(norm(sqlOf(AssistantSubagentEventMapper.class, "selectAfterSeq",
+            String.class, String.class, String.class, int.class, int.class)))
+            .contains("tenant_id = #{tenantId}").contains("seq > #{afterSeq}")
+            .contains("ORDER BY seq ASC LIMIT #{limit}");
+        assertThat(norm(sqlOf(AssistantSubagentEventMapper.class, "selectFileEditTotals",
+            String.class, String.class, java.util.List.class)))
+            .contains("e.tenant_id = #{tenantId}")
+            .contains("e.parent_thread_id = #{parentThreadId}")
+            .contains("e.type = 'file_edit'")
+            .contains("SUM(").contains("GROUP BY");
+    }
+
+    @Test
+    void 所有script注解SQL都能被MyBatis解析_防XML里裸小于号() throws Exception {
+        Configuration cfg = new Configuration();
+        int checked = 0;
+        for (Class<?> mapper : new Class<?>[] {AssistantSubagentDefMapper.class,
+            AssistantSubagentRunMapper.class, AssistantSubagentEventMapper.class,
+            AssistantWebSearchLogMapper.class}) {
+            for (Method m : mapper.getDeclaredMethods()) {
+                for (java.lang.annotation.Annotation a : m.getAnnotations()) {
+                    String[] value = null;
+                    if (a instanceof Select) value = ((Select) a).value();
+                    else if (a instanceof Update) value = ((Update) a).value();
+                    else if (a instanceof Delete) value = ((Delete) a).value();
+                    else if (a instanceof Insert) value = ((Insert) a).value();
+                    if (value == null) continue;
+                    String sql = String.join(" ", value);
+                    if (!sql.startsWith("<script>")) continue;
+                    checked++;
+                    try {
+                        new XMLLanguageDriver().createSqlSource(cfg, sql, Object.class);
+                    } catch (RuntimeException e) {
+                        throw new AssertionError(mapper.getSimpleName() + "#" + m.getName()
+                            + " 的 <script> SQL 不是合法 XML，MyBatis 启动会失败: " + e.getMessage(), e);
+                    }
+                }
+            }
+        }
+        assertThat(checked).as("必须真的扫到 script SQL（阳性计数，防扫空）").isGreaterThan(0);
+    }
+
+    @Test
+    void jsonb写入全部强转_防MP标准insert报42804() throws Exception {
+        String defInsert = norm(sqlOf(AssistantSubagentDefMapper.class, "insertDef",
+            com.smartdock.assistant.domain.model.AssistantSubagentDef.class));
+        assertThat(defInsert).contains("allowed_tools").contains("::jsonb").contains("tenant_id");
+        String defUpdate = norm(sqlOf(AssistantSubagentDefMapper.class, "updateDef",
+            com.smartdock.assistant.domain.model.AssistantSubagentDef.class));
+        assertThat(defUpdate).contains("allowed_tools = #{d.allowedTools}::jsonb")
+            .contains("WHERE tenant_id = #{d.tenantId}");
+        String runInsert = norm(sqlOf(AssistantSubagentRunMapper.class, "insertRun",
+            com.smartdock.assistant.domain.model.AssistantSubagentRun.class));
+        assertThat(runInsert).contains("usage_json").contains("todo_items").contains("::jsonb")
+            .contains("tenant_id");
+        String runFinish = norm(sqlOf(AssistantSubagentRunMapper.class, "finishRun",
+            String.class, String.class, String.class, String.class, String.class, String.class,
+            Long.class, String.class));
+        assertThat(runFinish).contains("usage_json = COALESCE(#{usageJson,jdbcType=VARCHAR}::jsonb")
+            .contains("todo_items = COALESCE(#{todoItems,jdbcType=VARCHAR}::jsonb")
+            .contains("ended_at = CURRENT_TIMESTAMP")
+            .contains("status NOT IN ('completed','failed','cancelled','lost')");
+        String evInsert = norm(sqlOf(AssistantSubagentEventMapper.class, "insertEvent",
+            com.smartdock.assistant.domain.model.AssistantSubagentEvent.class));
+        assertThat(evInsert).contains("payload_json").contains("::jsonb").contains("tenant_id");
+    }
+
+    @Test
+    void 状态更新与停止SQL_终态保护与waiting直取消形状() throws Exception {
+        String finishRun = norm(sqlOf(AssistantSubagentRunMapper.class, "finishRun",
+            String.class, String.class, String.class, String.class, String.class, String.class,
+            Long.class, String.class));
+        assertThat(finishRun).contains("WHERE tenant_id = #{tenantId}")
+            .contains("subagent_run_id = #{runId}")
+            .contains("AND status NOT IN ('completed','failed','cancelled','lost')");
+        String cancel = norm(sqlOf(AssistantSubagentRunMapper.class, "requestCancel",
+            String.class, String.class));
+        assertThat(cancel).contains("cancel_requested = '1'")
+            .contains("AND status NOT IN ('completed','failed','cancelled','lost')");
+        String deleteDef = norm(sqlOf(AssistantSubagentDefMapper.class, "softDelete",
+            String.class, Long.class, Long.class));
+        assertThat(deleteDef).contains("del_flag = '1'").contains("AND builtin = '0'");
+    }
+
+    @Test
+    void waiting直接取消与done事件为单条原子SQL_取消未命中则事件也不写() throws Exception {
+        String sql = norm(sqlOf(AssistantSubagentRunMapper.class, "cancelWaitingWithDoneEvent",
+            String.class, String.class, long.class, String.class));
+        assertThat(sql).contains("WITH target AS (").contains("UPDATE assistant_subagent_run")
+            .contains("status = 'cancelled'").contains("cancel_requested = '1'")
+            .contains("ended_at = CURRENT_TIMESTAMP").contains("elapsed_ms = 0")
+            .contains("WHERE tenant_id = #{tenantId} AND subagent_run_id = #{runId} AND status = 'waiting'")
+            .contains("RETURNING seq, user_id, parent_thread_id")
+            .contains("INSERT INTO assistant_subagent_event")
+            .contains("'done', #{payloadJson}::jsonb")
+            .contains("FROM target t")
+            .contains("SELECT COUNT(*) FROM ins")
+            .contains("tenant_id = #{tenantId}");
+    }
+
+    @Test
+    void 待办与高水位更新带终态谓词_终态后不可再改() throws Exception {
+        String updateTodo = norm(sqlOf(AssistantSubagentRunMapper.class, "updateTodo",
+            String.class, String.class, String.class));
+        assertThat(updateTodo).contains("WHERE tenant_id = #{tenantId} AND subagent_run_id = #{runId}")
+            .contains("AND status NOT IN ('completed','failed','cancelled','lost')");
+        String updateSeq = norm(sqlOf(AssistantSubagentRunMapper.class, "updateSeq",
+            String.class, String.class, long.class));
+        assertThat(updateSeq).contains("WHERE tenant_id = #{tenantId} AND subagent_run_id = #{runId}")
+            .contains("AND status NOT IN ('completed','failed','cancelled','lost')");
+    }
+
+    @Test
+    void 终态收尾SQL同步落latestAction_避免终态后第二次改动作() throws Exception {
+        String finishRun = norm(sqlOf(AssistantSubagentRunMapper.class, "finishRun",
+            String.class, String.class, String.class, String.class, String.class, String.class,
+            Long.class, String.class));
+        assertThat(finishRun).contains("latest_action = CASE")
+            .contains("WHEN #{status} = 'cancelled' THEN '已停止'")
+            .contains("WHEN #{status} = 'lost' THEN '子智能体失联'");
+    }
+
+    @Test
+    void 目录组装事件查询按run窗口有界且保留最新todo与file_edit() throws Exception {
+        String sql = norm(sqlOf(AssistantSubagentEventMapper.class, "selectAssemblyEvents",
+            String.class, String.class, java.util.List.class));
+        assertThat(sql).contains("ROW_NUMBER() OVER")
+            .contains("PARTITION BY e.subagent_run_id")
+            .contains("ORDER BY e.seq DESC")
+            .contains("type IN ('todo','file_edit')")
+            .contains("WHERE run_rn &lt;= 50 OR latest_rn = 1")
+            .contains("ORDER BY subagent_run_id ASC, seq ASC")
+            .contains("tenant_id = #{tenantId}")
+            .contains("parent_thread_id = #{parentThreadId}");
+    }
+
+    @Test
+    void 清理SQL_90天cutoff分批与清人租户删除谓词() throws Exception {
+        assertThat(norm(sqlOf(AssistantSubagentRunMapper.class, "deleteExpired",
+            java.time.LocalDateTime.class, int.class)))
+            .contains("COALESCE(ended_at, update_time, create_time) < #{cutoff}")
+            .contains("LIMIT #{batch}");
+        assertThat(norm(sqlOf(AssistantSubagentEventMapper.class, "deleteExpired",
+            java.time.LocalDateTime.class, int.class)))
+            .contains("create_time < #{cutoff}").contains("LIMIT #{batch}");
+        assertThat(norm(sqlOf(AssistantWebSearchLogMapper.class, "deleteExpired",
+            java.time.LocalDateTime.class, int.class)))
+            .contains("create_time < #{cutoff}").contains("LIMIT #{batch}");
+        for (Class<?> mapper : new Class<?>[] {AssistantSubagentRunMapper.class,
+            AssistantSubagentEventMapper.class, AssistantWebSearchLogMapper.class}) {
+            assertThat(norm(sqlOf(mapper, "deleteByUser", String.class, Long.class)))
+                .as("%s.deleteByUser", mapper.getSimpleName())
+                .contains("tenant_id = #{tenantId}").contains("user_id = #{userId}");
+            assertThat(norm(sqlOf(mapper, "deleteByTenant", String.class)))
+                .as("%s.deleteByTenant", mapper.getSimpleName())
+                .contains("tenant_id = #{tenantId}");
+        }
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "deleteByTenant", String.class)))
+            .contains("DELETE FROM assistant_subagent_def WHERE tenant_id = #{tenantId}");
+    }
+
+    @Test
+    void DDL三处同步_基线迁移deploy与verify清单() throws IOException {
+        Path backend = backendRoot();
+        Path repo = backend.getParent();
+        String baseline01 = Files.readString(backend.resolve("script/sql/baseline/01_schema.sql"),
+            StandardCharsets.UTF_8);
+        for (String table : new String[] {"assistant_subagent_def", "assistant_subagent_run",
+            "assistant_subagent_event", "assistant_web_search_log"}) {
+            assertThat(baseline01).as("baseline 01 缺少表 %s", table)
+                .contains("CREATE TABLE public." + table);
+        }
+        assertThat(baseline01).contains("subagent_always_background character(1) DEFAULT '1'::bpchar NOT NULL");
+        String baseline02 = Files.readString(backend.resolve("script/sql/baseline/02_reference.sql"),
+            StandardCharsets.UTF_8);
+        assertThat(baseline02).contains("smartdock:assistant:subagent:edit");
+
+        Path migration = backend.resolve("script/sql/migration/20261219_subagent_search.sql");
+        assertThat(migration).exists();
+        String mig = Files.readString(migration, StandardCharsets.UTF_8);
+        assertThat(mig).contains("ADD COLUMN IF NOT EXISTS subagent_always_background")
+            .contains("CREATE TABLE IF NOT EXISTS public.assistant_subagent_def")
+            .contains("CREATE TABLE IF NOT EXISTS public.assistant_subagent_run")
+            .contains("CREATE TABLE IF NOT EXISTS public.assistant_subagent_event")
+            .contains("CREATE TABLE IF NOT EXISTS public.assistant_web_search_log")
+            .contains("CREATE INDEX IF NOT EXISTS")
+            .contains("ON CONFLICT DO NOTHING")
+            .contains("'general-purpose'")
+            .contains("'explore'")
+            .contains("smartdock:assistant:subagent:edit")
+            .contains("UPDATE public.sys_tenant_package p")
+            .contains("UNION ALL SELECT '12082'");
+        String baseline04 = Files.readString(backend.resolve("script/sql/baseline/04_role_menu.sql"),
+            StandardCharsets.UTF_8);
+        assertThat(baseline04).contains("UNION ALL SELECT '12082'");
+        String deploy04 = Files.readString(repo.resolve("deploy/sql/initdb/04_role_menu.sql"),
+            StandardCharsets.UTF_8);
+        assertThat(deploy04).contains("UNION ALL SELECT '12082'");
+
+        Path initdb = repo.resolve("deploy/sql/initdb");
+        String deploy01 = Files.readString(initdb.resolve("01_schema.sql"), StandardCharsets.UTF_8);
+        assertThat(deploy01).contains("CREATE TABLE public.assistant_subagent_def")
+            .contains("subagent_always_background character(1) DEFAULT '1'::bpchar NOT NULL");
+        String deploy08 = Files.readString(initdb.resolve("08_migrations.sql"), StandardCharsets.UTF_8);
+        assertThat(deploy08).contains("20261219_subagent_search.sql")
+            .contains("CREATE TABLE IF NOT EXISTS public.assistant_subagent_run")
+            .contains("UNION ALL SELECT '12082'");
+        String verify = Files.readString(repo.resolve("deploy/sql/verify-schema.sql"), StandardCharsets.UTF_8);
+        for (String table : new String[] {"assistant_subagent_def", "assistant_subagent_run",
+            "assistant_subagent_event", "assistant_web_search_log"}) {
+            assertThat(verify).as("verify-schema 缺少 %s", table).contains("public." + table);
+        }
+    }
+}

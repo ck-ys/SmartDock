@@ -5,6 +5,10 @@ import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceTrashLedger;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentRunMapper;
+import com.smartdock.assistant.mapper.AssistantWebSearchLogMapper;
 import com.smartdock.mission.service.NoticeService;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import org.dromara.common.core.exception.ServiceException;
@@ -70,8 +74,13 @@ class TenantLifecycleServiceTest {
     private final WorkspaceManager workspaceManager = mock(WorkspaceManager.class);
     private final CleanupReportService reportService = mock(CleanupReportService.class);
     private final WorkspaceTrashLedger trashLedger = mock(WorkspaceTrashLedger.class);
+    private final AssistantSubagentDefMapper subagentDefMapper = mock(AssistantSubagentDefMapper.class);
+    private final AssistantSubagentRunMapper subagentRunMapper = mock(AssistantSubagentRunMapper.class);
+    private final AssistantSubagentEventMapper subagentEventMapper = mock(AssistantSubagentEventMapper.class);
+    private final AssistantWebSearchLogMapper webSearchLogMapper = mock(AssistantWebSearchLogMapper.class);
     private final TenantLifecycleService service = new TenantLifecycleService(automationMapper, runMapper,
-        tenantGate, userService, purgeService, noticeService, workspaceManager, reportService, trashLedger);
+        tenantGate, userService, purgeService, noticeService, workspaceManager, reportService, trashLedger,
+        subagentDefMapper, subagentRunMapper, subagentEventMapper, webSearchLogMapper);
 
     private static SysUserVo user(String tenantId, String status) {
         SysUserVo vo = new SysUserVo();
@@ -320,6 +329,10 @@ class TenantLifecycleServiceTest {
         verify(trashLedger).deleteByUser(TENANT, USER);
         verify(reportService).recordReportAfterCommit(eq(TENANT), eq(9L), isNull(), eq("PERSONAL+AUDIT_ANON"),
             eq("{\"automation\":1}"), eq(0), eq(0), eq(1), any(Date.class));
+        verify(subagentEventMapper).deleteByTenant(TENANT);
+        verify(subagentRunMapper).deleteByTenant(TENANT);
+        verify(webSearchLogMapper).deleteByTenant(TENANT);
+        verify(subagentDefMapper).deleteByTenant(TENANT);
         long expected = System.currentTimeMillis()
             + (long) RetentionPolicyService.AUDIT_BACKUP_RETENTION_YEARS * 365L * 24L * 3600L * 1000L;
         assertThat(Math.abs(until.getValue().getTime() - expected)).isLessThan(120_000L);
@@ -345,11 +358,15 @@ class TenantLifecycleServiceTest {
     }
 
     @Test
-    void 租户注销_无用户直接返回() {
+    void 租户注销_无用户也清子智能体定义与三表_不触碰清人通道() {
         when(userService.selectTenantUserIds(TENANT)).thenReturn(null);
 
         service.purgeTenant(TENANT);
 
+        verify(subagentEventMapper).deleteByTenant(TENANT);
+        verify(subagentRunMapper).deleteByTenant(TENANT);
+        verify(webSearchLogMapper).deleteByTenant(TENANT);
+        verify(subagentDefMapper).deleteByTenant(TENANT);
         verifyNoInteractions(purgeService, reportService, workspaceManager);
     }
 

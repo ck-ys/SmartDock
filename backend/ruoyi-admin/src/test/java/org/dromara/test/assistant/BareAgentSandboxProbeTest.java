@@ -114,7 +114,8 @@ class BareAgentSandboxProbeTest {
             Path.of("."),
             null,
             null,
-            true);
+            true,
+            null);
     }
 
     /** 扫描 classpath 上 com/smartdock/assistant 下的全部 class；返回扫过的个数，命中追加进 offenders */
