@@ -64,14 +64,14 @@ node scripts/check-readme-visuals.mjs
 
 ## 正式图（PNG，2x）
 
-`formal/` 下每张图是一份手排 HTML（共用 `formal/poster.css`），由 `build-formal.mjs` 截图到 `docs/images/<name>.png`（1500px 逻辑宽度，2x 输出 3000px 宽）：
+`formal/` 下每张图是一份手排 HTML（共用 `formal/poster.css`），由 `build-formal.mjs` 截图到 `docs/images/<name>.png`（1440px 逻辑宽度，2x 输出 2880px 宽）：
 
 | 文件 | 输出 | 内容 |
 |---|---|---|
 | `formal/architecture-system.html` | `docs/images/architecture-system.png` | 系统架构：入口 → 前端 → 后端组合根 → 数据与外部；底部端口 / 连接类型 / 组件说明 |
 | `formal/capability-map.html` | `docs/images/capability-map.png` | 能力全景与技术生态：双引擎分层能力 + 平台基线 + 外部生态 |
 | `formal/request-flow.html` | `docs/images/request-flow.png` | 智能体请求链路：鉴权装配、六层模型装饰器、ReAct 工具循环与确认卡、AGUI/SSE 回放与落账 |
-| `formal/project-tree.html` | `docs/images/project-tree.png` | 项目结构目录树与依赖 / 落点 / 数据约束 |
+| `formal/project-tree.html` | `docs/images/project-tree.png` | 项目结构目录树与每行职责短注、依赖铁律 |
 
 ```bash
 cd docs/diagrams-src
