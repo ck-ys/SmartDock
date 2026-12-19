@@ -54,6 +54,7 @@ PostgreSQL/Redis 默认口令为 `changeit`，MinIO 为 `minioadmin`，请用环
 POSTGRES_PASSWORD=... REDIS_PASSWORD=... MINIO_PASSWORD=... \
 SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24) \
 SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24) \
+SMARTDOCK_CONVERTER_TOKEN=$(openssl rand -base64 24) \
 SMARTDOCK_BOOTSTRAP_TOKEN=<请自行生成随机值，至少 16 位；不要提交真实值> \
 docker compose up -d
 ```
@@ -227,7 +228,7 @@ docker compose up -d
 
 ### 文档转换（可选）
 
-让助手把会话里的 PPT / PPTX 转成 PDF（会话文件夹目前只收得下 `.pptx`；旧版 `.ppt` 请先另存为 `.pptx`）。
+让助手把会话里的 PPT / PPTX 转成 PDF（会话文件夹支持 `.ppt` 与 `.pptx`）。
 默认关闭（`assistant.conversion.enabled=false`），
 关着时助手没有 `convert_document` 这件工具，管理页显示「未启用」，**不会自动装 Docker、不会自动拉镜像**。
 

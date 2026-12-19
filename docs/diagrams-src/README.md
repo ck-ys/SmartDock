@@ -2,8 +2,8 @@
 
 `docs/images/` 里有两套架构图，源文件都在这：
 
-- **正式图（4 张 PNG，README 现在用的是这套）**：`architecture-system`、`capability-map`、`request-flow`、`project-tree`，由 `formal/*.html` + `poster.css` 经 `build-formal.mjs` 用 Chrome 无头截图（2x）导出。
-- **SVG 图（9 张，各带 `-dark` 版）**：`panorama` 手排 + 8 张 Mermaid 图，由 `build.mjs` 生成，仍保留在 `docs/diagrams.html` 图册里。
+- **正式图（5 张 PNG，README 现在用的是这套）**：`architecture-system`、`capability-map`、`request-flow`、`project-tree`、`sandbox-scenario`，由 `formal/*.html` + `poster.css` 经 `build-formal.mjs` 用 Chrome 无头截图（2x）导出。
+- **SVG 图（9 张，各带 `-dark` 版）**：`panorama` 手排 + 8 张 Mermaid 图，由 `build.mjs` 生成，仍保留在 `docs/diagrams.html` 图册里（旧 `sandbox-flow` 不再被图册引用，准确版以 `sandbox-scenario.png` 为准）。
 
 README、`docs/architecture.md` 等只引用生成后的图片，不直接引用 `.mmd` 或 `formal/*.html`。
 
@@ -72,6 +72,7 @@ node scripts/check-readme-visuals.mjs
 | `formal/capability-map.html` | `docs/images/capability-map.png` | 能力全景与技术生态：双引擎分层能力 + 平台基线 + 外部生态 |
 | `formal/request-flow.html` | `docs/images/request-flow.png` | 智能体请求链路：鉴权装配、六层模型装饰器、ReAct 工具循环与确认卡、AGUI/SSE 回放与落账 |
 | `formal/project-tree.html` | `docs/images/project-tree.png` | 项目结构目录树与每行职责短注、依赖铁律 |
+| `formal/sandbox-scenario.html` | `docs/images/sandbox-scenario.png` | 跑脚本沙箱场景：四步流程、两条路线隔离差异、默认关闭与强隔离免责 |
 
 ```bash
 cd docs/diagrams-src

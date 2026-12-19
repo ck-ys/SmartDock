@@ -111,7 +111,7 @@ services:
       SMARTDOCK_AI_CONFIG_KEY: ${SMARTDOCK_AI_CONFIG_KEY:?请设置 SMARTDOCK_AI_CONFIG_KEY（openssl rand -base64 24）}
       SMARTDOCK_MCP_HEADERS_KEY: ${SMARTDOCK_MCP_HEADERS_KEY:?请设置 SMARTDOCK_MCP_HEADERS_KEY（openssl rand -base64 24）}
       # 首启建 owner 的初始化口令（可选；不配时首启页显示 configured=false）。
-      # 生成：openssl rand -base64 24；只在首次建号时用，建完可以从 .env 删掉。
+      # 生成：openssl rand -hex 16（至少 16 位）；只在首次建号时用，建完可以从 .env 删掉。
       SMARTDOCK_BOOTSTRAP_TOKEN: ${SMARTDOCK_BOOTSTRAP_TOKEN:-}
       # 批 10（2026-11-22）多审契约席 P1：Compose 只对这里显式引用的变量做插值，写进 .env
       # 但没在此列出的键进不了容器 —— docs/deploy.md 第 5 节教的这三个多实例开关原先就落不了地。

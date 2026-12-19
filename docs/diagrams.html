@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>架构图册 · SmartDock</title>
-<meta name="description" content="SmartDock 的架构与流程图合集：系统架构、能力全景、请求链路、项目结构四张正式图，以及产品全景、技术架构、写操作确认、沙箱、部署拓扑、画像流水线、demo 状态机等 SVG 图。每张图一句话读法，点任意一张放大查看细节。">
+<meta name="description" content="SmartDock 的架构与流程图合集：系统架构、能力全景、请求链路、项目结构、跑脚本沙箱场景五张正式图，以及产品全景、技术架构、写操作确认、部署拓扑、画像流水线、demo 状态机等 SVG 图。每张图一句话读法，点任意一张放大查看细节。">
 <link rel="icon" href="images/brand-mark.svg" type="image/svg+xml">
 <style>
 /* 架构图册页 — 复用开发手册的设计令牌（纸白底、墨色字、单一业务蓝、1px 静边框） */
@@ -216,15 +216,15 @@ body.lb-open{overflow:hidden}
   </article>
 
   <article class="card" id="sandbox-flow">
-    <button class="thumb" type="button" data-src="images/sandbox-flow.svg" data-w="1000" data-h="96" data-name="沙箱执行" aria-label="放大查看：沙箱执行">
-      <img src="images/sandbox-flow.svg" alt="沙箱执行：一次性容器、非 root、只读根与白名单、限时限内存、跑完销毁" loading="eager">
+    <button class="thumb" type="button" data-src="images/sandbox-scenario.png" data-w="2880" data-h="1800" data-name="跑脚本沙箱场景" aria-label="放大查看：跑脚本沙箱场景">
+      <img src="images/sandbox-scenario.png" alt="跑脚本沙箱场景：会话文件夹 → 确认卡 → 一次性容器 → 结果回写；本机 Docker 路线与 OpenSandbox 服务路线的隔离差异，默认关闭" loading="eager">
     </button>
     <div class="meta">
-      <h2>09 · 沙箱执行</h2>
-      <p class="dim">1000 × 96 · 明暗两版</p>
-      <p class="look"><b>看什么：</b>看默认关闭这道前提：打开后容器非 root、只读根、白名单、限时限内存，跑完销毁。</p>
+      <h2>09 · 跑脚本沙箱场景</h2>
+      <p class="dim">2880 × 1800 · PNG 2x</p>
+      <p class="look"><b>看什么：</b>文件进 → 确认卡 → 一次性容器 → 结果回写；两条路线的隔离墙不同，默认关闭且不是强隔离。</p>
       <a class="back" href="sandbox.md">回章节 →</a>
-      <button class="open" type="button" data-src="images/sandbox-flow.svg" data-w="1000" data-h="96" data-name="沙箱执行">放大查看 →</button>
+      <button class="open" type="button" data-src="images/sandbox-scenario.png" data-w="2880" data-h="1800" data-name="跑脚本沙箱场景">放大查看 →</button>
     </div>
   </article>
 
@@ -282,7 +282,7 @@ body.lb-open{overflow:hidden}
 </main>
 
 <footer class="foot">
-  <p>共 13 张：<code>architecture-system</code>、<code>capability-map</code>、<code>request-flow</code>、<code>project-tree</code> 四张正式图（PNG 2x，源文件在 <code>diagrams-src/formal/</code>，由 <code>build-formal.mjs</code> 渲染）；以及 <code>panorama</code>、<code>architecture</code>、<code>architecture-overview</code>、<code>hitl-flow</code>、<code>sandbox-flow</code>、<code>deploy-topology</code>、<code>ai-flow</code>、<code>profile-flow</code>、<code>business-flow</code> 九张 SVG 图（各带 <code>*-dark.svg</code>，由 <code>build.mjs</code> 扁平化导出）。改完跑 <code>scripts/check-readme-visuals.mjs</code> 校验。</p>
+  <p>共 13 张：<code>architecture-system</code>、<code>capability-map</code>、<code>request-flow</code>、<code>project-tree</code>、<code>sandbox-scenario</code> 五张正式图（PNG 2x，源文件在 <code>diagrams-src/formal/</code>，由 <code>build-formal.mjs</code> 渲染）；以及 <code>panorama</code>、<code>architecture</code>、<code>architecture-overview</code>、<code>hitl-flow</code>、<code>deploy-topology</code>、<code>ai-flow</code>、<code>profile-flow</code>、<code>business-flow</code> 八张 SVG 图（各带 <code>*-dark.svg</code>，由 <code>build.mjs</code> 扁平化导出）。改完跑 <code>scripts/check-readme-visuals.mjs</code> 校验。</p>
   <p>更细的流程图与分层图在后端开发手册（34 张）与前端开发手册（20 张），那两份手册自带逐步演示与分步聚焦。</p>
 </footer>
 
