@@ -13,7 +13,7 @@
 [这张图看不清？放大查看 →](diagrams.html#architecture)
 
 上图是模块级视图（两条引擎 + 内置 demo + 平台件 + 数据与外部服务）；[README](../README.md)
-里的简版架构图（`images/architecture-overview.svg`）只画主干，读代码时以这张为准。
+里的正式系统架构图（`images/architecture-system.png`）把端口、连接类型与组件说明画在一张图上，读代码时以这张为准。
 
 下面是同一套分层在仓库里的落点：
 

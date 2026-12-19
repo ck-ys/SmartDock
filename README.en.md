@@ -32,40 +32,30 @@
 ## Architecture
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panorama-dark.svg">
-    <img src="docs/images/panorama.svg" alt="SmartDock product panorama: Agent Workspace, Enterprise Admin and business systems; the assistant and profile engines share one process and do not depend on each other; tool SPI and business events are the two integration lines" width="100%">
-  </picture>
+  <a href="docs/images/architecture-system.png"><img src="docs/images/architecture-system.png" width="100%" alt="SmartDock system architecture: browsers reach the ruoyi-admin composition root through the web frontend node; the AI assistant engine, profile engine, built-in demo and platform baseline run in one process; data and external services include PostgreSQL, Redis, MinIO, model providers, third-party MCP and optional Docker components; bottom panels list ports, link types and components"></a>
+  <br><sub>System architecture (click for full size): browser → web frontend → backend composition root (AI assistant engine / profile engine / built-in demo / platform baseline) → data and external services; with ports, link types and component notes.</sub>
 </p>
 
-Two independent engines run in one process: business systems feed events to the profile engine, and business capabilities plug into the assistant through a tool SPI. The platform baseline adds multi-tenancy, permissions, billing, audit, file security, scheduling, and monitoring.
+Two independent engines run in one process: business systems feed events to the profile engine, and business capabilities plug into the assistant through a tool SPI. The platform baseline adds multi-tenancy, permissions, billing, audit, file security, and scheduling.
 
-- **One request**: ingress → ReAct tool loop → tool execution / approval card → AGUI/SSE stream; model decorators and permission gates apply to the same request.
-- **Writes**: read-only tools run directly; in default “Ask” mode write tools stop at a confirmation card before touching real data.
+- **One request**: ingress → model decorator chain → ReAct tool loop → tool execution / confirmation card → AGUI/SSE stream; decorators and permission gates apply to the same request.
+- **Writes**: read-only tools run directly; in default “Ask” mode write tools stop at a confirmation card; cancelling keeps the draft and every step is audited.
+- **Sandbox (off by default)**: scripts run in one-off containers; isolation differs between the local Docker route and OpenSandbox — see [sandbox.md](docs/sandbox.md).
 - **Stack**: Spring Boot 3.5 / Java 21 / PostgreSQL 17 / Redis 7; Vue 3.5 / Vite / Element Plus / TypeScript; AgentScope 2.1.0-beta2 and Spring AI 1.1.5.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-overview-dark.svg">
-    <img src="docs/images/architecture-overview.svg" alt="SmartDock technical architecture: clients reach the workspace and admin console; the two engines and built-in demo share one process; the platform baseline provides multi-tenancy, permissions, billing, audit, file security and scheduling; data and external services include PostgreSQL, Redis, MinIO, model providers, MCP and optional sandbox" width="760">
-  </picture>
-  <br><sub>Technical architecture: clients → two engines and built-in demo → platform baseline → data and external services.</sub>
+  <a href="docs/images/capability-map.png"><img src="docs/images/capability-map.png" width="100%" alt="SmartDock capability map and ecosystem: left rail shows interaction channels, protocols and deployment modes; the centre shows the two engines — assistant interaction, six-layer model chain, skills, memory, files and tool ecosystem, plus profile events, identity, scoring, segments, review and analytics — over the platform baseline and built-in demo; right rail shows model providers, tool extensions and optional Docker capabilities; bottom shows data storage, security governance and integration paths"></a>
+  <br><sub>Capability map and ecosystem (click for full size): layered capabilities of both engines, platform baseline, data and security boundaries, and replaceable model / tool / extension-market ecosystem.</sub>
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-flow-dark.svg">
-    <img src="docs/images/ai-flow.svg" alt="Agent request flow: input passes authentication and the AGUI endpoint into the model call; model decorators, permission gates and platform or business tools collaborate; writes stop at a confirmation card; results stream back over AGUI events and SSE, then persist with audit records" width="760">
-  </picture>
-  <br><sub>One request: ingress → ReAct tool loop → permission and confirmation gates → AGUI/SSE stream → persistence and audit.</sub>
+  <a href="docs/images/request-flow.png"><img src="docs/images/request-flow.png" width="100%" alt="SmartDock agent request flow: frontend input goes through the request layer and aguiClient to POST /agui/run/{agentId}; backend handles authentication, AGUI protocol orchestration and AssistantAgentFactory assembly; the ReAct loop applies six model decorators from outer to inner — Billing, PII, Memory, Date, Skill, Thinking; read-only tools run directly while write tools stop at a confirmation card after three-layer gates; results stream back over AGUI events and SSE and persist session state, audit, billing ledger and workspace files"></a>
+  <br><sub>Agent request flow (click for full size): input → auth and agent assembly → six model decorators → ReAct tool loop and write confirmation card → AGUI/SSE response, persistence and billing.</sub>
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/deploy-topology-dark.svg">
-    <img src="docs/images/deploy-topology.svg" alt="SmartDock deployment topology: browsers connect only to the frontend; the frontend calls the backend over REST and SSE; the backend connects to PostgreSQL, Redis, MinIO and model providers; the sandbox container is optional and off by default" width="100%">
-  </picture>
-  <br><sub>Deployment topology: browsers → frontend → backend → PostgreSQL / Redis / MinIO and model providers; the sandbox container is off by default and enabled when needed.</sub>
+  <a href="docs/images/project-tree.png"><img src="docs/images/project-tree.png" width="100%" alt="SmartDock repository map: backend contains the ruoyi-admin composition root, ruoyi-modules business modules (mission, profile-engine, assistant, assistant-spi, ai-billing, file-security, system and others), ruoyi-common and extensions; frontend is a Vue 3 SPA; deploy, docs, tools, scripts and .workshop directories are shown"></a>
+  <br><sub>Repository map (click for full size): backend Maven multi-module layout, frontend Vue 3 SPA, deployment and docs; module dependencies are one-way and cross-module collaboration goes through port interfaces at the admin composition root.</sub>
 </p>
 
 See [architecture.md](docs/architecture.md), [diagrams.html](docs/diagrams.html), and [project-summary.html](docs/project-summary.html) (all in Chinese).

@@ -81,44 +81,33 @@
 ## 架构与关键流程
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panorama-dark.svg">
-    <img src="docs/images/panorama.svg" alt="SmartDock 产品全景：智能体工作台、企业后台与业务系统三个入口；AI 助手引擎与用户画像引擎同进程且互不依赖；工具 SPI 与业务事件是两条连接线" width="100%">
-  </picture>
+  <a href="docs/images/architecture-system.png"><img src="docs/images/architecture-system.png" width="100%" alt="SmartDock 系统架构：浏览器经 Web 前端节点接入后端 ruoyi-admin 组合根；同进程运行 AI 助手引擎、用户画像引擎、内置采集 demo 与平台基线；右侧连接 PostgreSQL、Redis、MinIO、模型供应商、第三方 MCP 与可选 Docker 组件；底部为端口、连接类型与组件说明"></a>
+  <br><sub>系统架构（点击看原图）：浏览器 → Web 前端 → 后端组合根（AI 助手引擎 / 用户画像引擎 / 内置 demo / 平台基线）→ 数据与外部服务；含端口、连接类型与组件说明。</sub>
 </p>
 
-两条引擎同进程、互不依赖：业务系统把事件喂给画像引擎，业务能力通过工具 SPI 接进助手引擎。核心链路：
+两条引擎同进程、互不依赖：业务系统通过事件协议把数据喂给画像引擎，通过工具 SPI 把业务能力接进助手引擎；平台基线提供多租户、权限、计费、审计、文件安全与调度。核心链路：
 
-- **一次请求**：接入 → ReAct 工具循环 → 工具执行 / 确认卡 → AGUI/SSE 流式输出；模型装饰器链与权限闸贯穿同一次请求。
-- **写操作确认**：只读工具直接执行；默认「先问」档写工具停在确认卡，确认后执行，取消保留草稿，全程审计。
+- **一次请求**：接入 → 模型装饰器链 → ReAct 工具循环 → 工具执行 / 确认卡 → AGUI/SSE 流式输出；模型装饰器链与权限闸贯穿同一次请求。
+- **写操作确认**：只读工具直接执行；默认「先问」档下写工具停在确认卡，允许后才执行，取消保留草稿，全程审计。
 - **沙箱执行（默认关闭）**：脚本在一次性容器里跑。本机 Docker 路线有断网与只读根；OpenSandbox 路线只限 CPU / 内存 / 进程数，两条路线的隔离差异以 [沙箱文档](docs/sandbox.md) 为准。
-- **技术架构**：后端 Spring Boot 3.5 + Java 21 + PostgreSQL 17 + Redis 7；前端 Vue 3.5 + Vite + Element Plus + TypeScript。
+- **技术栈**：后端 Spring Boot 3.5 + Java 21 + PostgreSQL 17 + Redis 7；前端 Vue 3.5 + Vite + Element Plus + TypeScript；智能体引擎 AgentScope 2.1.0-beta2 + Spring AI 1.1.5。
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-overview-dark.svg">
-    <img src="docs/images/architecture-overview.svg" alt="SmartDock 技术架构：客户端接入工作台与管理台；两个引擎加内置 demo 同进程；平台基线提供多租户、权限、计费、审计、文件安全与调度；下接 PostgreSQL、Redis、MinIO、模型供应商、MCP 与可选沙箱" width="760">
-  </picture>
-  <br><sub>技术架构：客户端 → 两个引擎与内置 demo → 平台基线 → 数据与外部服务。</sub>
+  <a href="docs/images/capability-map.png"><img src="docs/images/capability-map.png" width="100%" alt="SmartDock 能力全景与技术生态：左侧交互入口、接入协议与部署形态；中间双引擎运行时包含 AI 助手交互会话、六层模型调用链、技能记忆文件与工具生态，画像引擎包含事件身份、评分运营、分群复核与行为分析，以及平台基线和内置 demo；右侧模型供应商、工具扩展与 Docker 可选能力；底部数据存储、安全治理与生态接入方式"></a>
+  <br><sub>能力全景与技术生态（点击看原图）：双引擎分层能力、平台基线、数据存储与安全边界，以及模型 / 工具 / 扩展市场等可替换生态。</sub>
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-flow-dark.svg">
-    <img src="docs/images/ai-flow.svg" alt="智能体请求链路：输入经鉴权与 AGUI 接口进入模型调用；模型装饰器链、权限门控与平台/业务工具协作；写操作停在确认卡；结果经 AGUI 事件流与 SSE 回到前端，并落持久化与审计" width="760">
-  </picture>
-  <br><sub>一次请求：接入 → ReAct 工具循环 → 权限与确认卡 → AGUI/SSE 流式输出 → 持久化与审计。</sub>
+  <a href="docs/images/request-flow.png"><img src="docs/images/request-flow.png" width="100%" alt="SmartDock 智能体请求链路：前端输入经统一请求层与 aguiClient 发起 POST /agui/run/{agentId}；后端完成鉴权、AGUI 协议编排与 AssistantAgentFactory 装配；ReAct 循环内六层模型装饰器链由外到内为 Billing、PII、Memory、Date、Skill、Thinking，只读工具直接执行，写操作经三层门控停在确认卡；结果经 AGUI 事件、SSE 回前端，并落会话状态、审计、计费账本与会话工作区"></a>
+  <br><sub>智能体请求链路（点击看原图）：输入 → 鉴权与 Agent 装配 → 六层模型装饰器 → ReAct 工具循环与写操作确认卡 → AGUI/SSE 回包、持久化与计费。</sub>
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/deploy-topology-dark.svg">
-    <img src="docs/images/deploy-topology.svg" alt="SmartDock 部署拓扑：浏览器只连前端；前端经 REST 与 SSE 连后端；后端连 PostgreSQL、Redis、MinIO 与模型供应商；沙箱容器为可选组件且默认关闭" width="100%">
-  </picture>
-  <br><sub>部署拓扑：浏览器 → 前端 → 后端 → PostgreSQL / Redis / MinIO 与模型供应商；沙箱容器默认关闭、按需启用。</sub>
+  <a href="docs/images/project-tree.png"><img src="docs/images/project-tree.png" width="100%" alt="SmartDock 项目结构：backend 包含 ruoyi-admin 组合根、ruoyi-modules 业务模块（mission、profile-engine、assistant、assistant-spi、ai-billing、file-security、system 等）、ruoyi-common 与扩展；frontend 为 Vue 3 单页应用；另有 deploy、docs、tools、scripts 与 .workshop 目录"></a>
+  <br><sub>项目结构（点击看原图）：后端 Maven 多模块、前端 Vue 3 单页应用、部署与文档目录；模块依赖单向，跨模块协作走端口接口与 admin 组合根。</sub>
 </p>
 
-更多图与分层判定顺序：[架构设计](docs/architecture.md) ｜ [可缩放架构图册](docs/diagrams.html) ｜ [后端架构详解](docs/backend-architecture.md) ｜ [前端架构详解](docs/frontend-architecture.md)。
+更多说明：[架构设计](docs/architecture.md) ｜ [可缩放架构图册](docs/diagrams.html) ｜ [后端架构详解](docs/backend-architecture.md) ｜ [前端架构详解](docs/frontend-architecture.md)。
 
 ## 快速开始
 

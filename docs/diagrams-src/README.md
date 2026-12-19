@@ -1,7 +1,11 @@
 # 架构图源文件
 
-`docs/images/` 里的 9 张架构图（`panorama` + 8 张 Mermaid 图，各带 `-dark` 版）由这里的源文件生成。
-README、`docs/architecture.md` 等只引用生成后的 SVG，不直接引用 `.mmd`。
+`docs/images/` 里有两套架构图，源文件都在这：
+
+- **正式图（4 张 PNG，README 现在用的是这套）**：`architecture-system`、`capability-map`、`request-flow`、`project-tree`，由 `formal/*.html` + `poster.css` 经 `build-formal.mjs` 用 Chrome 无头截图（2x）导出。
+- **SVG 图（9 张，各带 `-dark` 版）**：`panorama` 手排 + 8 张 Mermaid 图，由 `build.mjs` 生成，仍保留在 `docs/diagrams.html` 图册里。
+
+README、`docs/architecture.md` 等只引用生成后的图片，不直接引用 `.mmd` 或 `formal/*.html`。
 
 ## 为什么导出后还要「扁平化」
 
@@ -56,3 +60,27 @@ node scripts/check-readme-visuals.mjs
 
 `panorama.svg` 是手排的（Mermaid 的自动布局在这种「上接入 / 中双引擎 / 下底座」结构上会把箭头压在一起），
 由 `build-panorama.mjs` 用同一份坐标输出明暗两版，不需要扁平化。
+
+
+## 正式图（PNG，2x）
+
+`formal/` 下每张图是一份手排 HTML（共用 `formal/poster.css`），由 `build-formal.mjs` 截图到 `docs/images/<name>.png`（1500px 逻辑宽度，2x 输出 3000px 宽）：
+
+| 文件 | 输出 | 内容 |
+|---|---|---|
+| `formal/architecture-system.html` | `docs/images/architecture-system.png` | 系统架构：入口 → 前端 → 后端组合根 → 数据与外部；底部端口 / 连接类型 / 组件说明 |
+| `formal/capability-map.html` | `docs/images/capability-map.png` | 能力全景与技术生态：双引擎分层能力 + 平台基线 + 外部生态 |
+| `formal/request-flow.html` | `docs/images/request-flow.png` | 智能体请求链路：鉴权装配、六层模型装饰器、ReAct 工具循环与确认卡、AGUI/SSE 回放与落账 |
+| `formal/project-tree.html` | `docs/images/project-tree.png` | 项目结构目录树与依赖 / 落点 / 数据约束 |
+
+```bash
+cd docs/diagrams-src
+# puppeteer.json 复用 build.mjs 的那份；也可用环境变量指定：
+PUPPETEER_CONFIG=./puppeteer.json node build-formal.mjs
+# 只重渲染一张：
+node build-formal.mjs request-flow
+```
+
+- 输出是 PNG，不经过 Gitee 的 SVG 白名单，可以直接在 README 用 `<img>` 引用；README 外层套 `<a href="...png">` 点击看原图。
+- 字体按 `Segoe UI / Microsoft YaHei` 排版；换机器重渲染时如缺中文字体会回退，版式不会崩但字形会变，建议在 Windows 上重渲染并原生读图复核。
+- 改图只动 `formal/*.html` 与 `formal/poster.css`，不要直接改 PNG；改完把新 PNG 一起提交，并跑 README 视觉门禁与 1440 / 390 渲染验收。
