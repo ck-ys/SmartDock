@@ -52,6 +52,11 @@ The two routes have different isolation:
 | Local Docker route | No network, read-only root, non-root, capabilities dropped, no privilege escalation; 1 CPU / 512 MiB / 128 processes. The backend can control the host Docker daemon, which is equivalent to highest privileges on the host. |
 | OpenSandbox service route (recommended) | Non-root (pinned tool image), capabilities reset, 1 CPU / 512 MiB / 4096 processes; **no network isolation and no read-only root**. The backend only sends HTTP and never touches `docker.sock`. |
 
+<p align="center">
+  <a href="https://github.com/opensandbox-group/OpenSandbox" target="_blank" rel="noopener"><img src="docs/images/opensandbox-logo.svg" width="22" height="22" alt="OpenSandbox logo"></a>
+  <sub>The OpenSandbox service route uses the open-source <a href="https://github.com/opensandbox-group/OpenSandbox">OpenSandbox</a> project (Apache-2.0).</sub>
+</p>
+
 > Off by default; only a super administrator can turn it on after a three-step check passes (see [sandbox.md](docs/sandbox.md)). Neither route is a strong isolation boundary for fully untrusted code — review high-risk scripts manually.
 
 ## Quick start
@@ -294,6 +299,8 @@ Open `http://localhost:5188`: a fresh database goes to `/bootstrap`, where the t
 - Real secrets stay only in gitignored local / trusted-server `.env` or `backend/config/smartdock.yml` — never commit them or paste them into chat or public docs. Existing databases must keep their original two encryption keys; do not regenerate them (rotation: see [deploy guide](docs/deploy.md)).
 
 ## Architecture
+
+This section shows four overview diagrams (system architecture, capability map, request flow, repository map; click for full size). The zoomable [diagram gallery](docs/diagrams.html) has more specialized diagrams.
 
 <p align="center">
   <a href="docs/images/architecture-system.png"><img src="docs/images/architecture-system.png" width="100%" alt="SmartDock system architecture: browsers reach the ruoyi-admin composition root through the web frontend node; the AI assistant engine, profile engine, built-in demo and platform baseline run in one process; data and external services include PostgreSQL, Redis, MinIO, model providers, third-party MCP and optional Docker components; bottom panels list ports, link types and components"></a>
