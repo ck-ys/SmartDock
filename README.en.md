@@ -62,6 +62,8 @@ Skip `05_demo_data.optional.sql` for a clean production baseline; load it manual
 
 ### 2. Set keys and start the backend (8090)
 
+Why: the backend encrypts stored provider API keys and MCP request-header tokens before writing them to PostgreSQL, and reads the encryption keys only from environment variables (never from source, config, or the database). It refuses to start if the keys are missing or invalid. `SMARTDOCK_AI_CONFIG_KEY` protects provider API keys; `SMARTDOCK_MCP_HEADERS_KEY` protects MCP header tokens. They must differ and each must be 16/24/32 visible ASCII characters. On a fresh database, set a bootstrap token (≥16 chars); you will use it in step 3 to create the first owner. Existing installations keep their original two keys. Why 8090: the frontend dev server on 5188 proxies API calls to `http://localhost:8090`.
+
 ```bash
 export SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24)
 export SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24)
@@ -71,7 +73,7 @@ mvn clean package -DskipTests
 java -Duser.timezone=GMT+8 -jar ruoyi-admin/target/ruoyi-admin.jar --server.port=8090
 ```
 
-The two encryption keys must be different, 16/24/32 visible ASCII characters; the backend refuses to start without them. On upgrades keep the existing keys so stored secrets remain decryptable.
+Keep the backend terminal running and confirm `http://127.0.0.1:8090/` returns 200 (`Started DromaraApplication` in the log).
 
 ### 3. Start the frontend (5188) and finish bootstrap
 
