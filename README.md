@@ -119,18 +119,35 @@ done
 
 ### 2. 设密钥并启动后端（8090）
 
-两把加密密钥必须不同、16/24/32 位可见 ASCII，未配置会拒绝启动；全新库再设首启口令（≥16 位，记下来用于 `/bootstrap`）：
+这一步先用两把环境变量里的「开锁钥匙」保护数据库里的敏感信息，再准备首次开机口令，最后把后端打包并启动在 `8090` 端口。
+
+**为什么要这样干**
+
+- 后端会把模型厂商的 API Key、MCP 服务请求头里的令牌**加密后**存进 PostgreSQL，加密用的钥匙只从环境变量读取，不写进代码、配置或数据库。所以必须先设钥匙再启动；缺少或格式不对，后端会直接拒绝启动，避免你用「假加密」把敏感信息存进库。
+- `SMARTDOCK_AI_CONFIG_KEY` 负责模型厂商 API Key；`SMARTDOCK_MCP_HEADERS_KEY` 负责 MCP 请求头令牌。两把必须**不同**，每把只能是 16、24 或 32 个半角字符（英文字母、数字或符号）。
+- `SMARTDOCK_BOOTSTRAP_TOKEN`（至少 16 位）是全新空库的「首次开机口令」：下一步打开页面时用它创建第一个管理员，避免出现默认账号。已有数据的库不再需要它。
+- **为什么是 8090**：前端开发服务器跑在 5188，它会把接口请求转给后端 8090（`frontend/vite.config.ts` 已配好）；后端固定 8090，前后端不抢端口。
+- **升级旧库**：沿用原来的两把加密钥匙，不要重新随机，否则库里的历史密文解不开；需要换钥匙时见 [部署指南](docs/deploy.md)。
+
+**怎么做（在仓库根目录的同一个终端里依次执行）**
+
+1. 生成并导出环境变量。它们只对当前终端有效，换终端要重新设置；这些值不要写进文件、提交到 git 或发给别人。
 
 ```bash
 export SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24)
 export SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24)
 export SMARTDOCK_BOOTSTRAP_TOKEN=$(openssl rand -hex 16)
+```
+
+2. 打包并启动后端。第一次体验用 `-DskipTests` 跳过测试以加快速度；正常开发/提交前请按测试说明跑测试。
+
+```bash
 cd backend
 mvn clean package -DskipTests
 java -Duser.timezone=GMT+8 -jar ruoyi-admin/target/ruoyi-admin.jar --server.port=8090
 ```
 
-老库升级请沿用原来的两把密钥（不要重新随机），否则历史密文无法解密；升级后的 Key 轮换步骤见 [部署指南](docs/deploy.md)。
+3. 确认启动成功：终端保持运行并出现 `Started DromaraApplication`；另开一个终端访问 `http://127.0.0.1:8090/` 应返回 200。不要关掉后端终端，继续第 3 步。
 
 ### 3. 启动前端（5188）并完成首启
 
