@@ -1,4 +1,5 @@
-# 本机/可信服务器的后端配置模板：复制到 backend/config/smartdock.yml 后填入真实值。
+# 本机/可信服务器的后端配置模板。全新空库可直接运行 backend/script/bin/init-backend-config.sh
+# 自动生成；已有密钥时复制为 backend/config/smartdock.yml 后填入真实值。
 # backend/config/ 已被 .gitignore 忽略，绝不提交；不要发到聊天或写进公开文档。
 # 启动脚本 backend/script/bin/start-backend.sh 会自动读取 backend/config/smartdock.yml。
 #
