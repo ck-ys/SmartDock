@@ -37,7 +37,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 首启建 owner（B5 §3）：空库第一个账号走匿名入口 + 环境变量口令，成功后绑超管角色、
+ * 首启建 owner（B5 §3）：空库第一个账号走匿名入口 + 配置口令，成功后绑超管角色、
  * 打强制改密标记、把 sys_deployment.owner_user_id 指向他。
  *
  * <p>能证明到哪一层：</p>

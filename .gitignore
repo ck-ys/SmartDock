@@ -20,7 +20,10 @@
 
 # 部署包与后端本机的环境配置（密钥/口令，绝不进 git）
 /deploy/.env
+# 旧版 .env（已由 YAML 配置取代；保留忽略，避免历史本机文件被误提交）
 /backend/.env
+# 本机/可信服务器的外部 YAML 密钥配置（模板见 backend/config.example.yml）
+/backend/config/
 
 # ===== 本地工作资料（提示词/设计文档/脚本/日志/截图）=====
 /.workshop/

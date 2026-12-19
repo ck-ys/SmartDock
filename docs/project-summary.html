@@ -773,7 +773,7 @@ svg text{font-family:var(--font);fill:var(--ink)}
         <tr><td><b>引擎形态</b></td><td>双引擎同进程</td><td>独立微服务的伸缩与隔离</td><td>纯 SDK 内嵌、链路短；解耦靠工具 SPI / 事件协议；多实例靠粘性路由与 run 收割</td></tr>
         <tr><td><b>跨模块协作</b></td><td>端口在消费方，实现落 admin 组合根</td><td>模块间直接调用</td><td>依赖方向单向收口，避免循环依赖</td></tr>
         <tr><td><b>旧代码</b></td><td>legacy 根只许改、不许新增</td><td>一次性大重构</td><td>降低改名风险，门禁钉住</td></tr>
-        <tr><td><b>数据隔离</b></td><td><code>tenant_id</code> 行级 + 字段加密</td><td>每租户独立库</td><td>底座统一，迁移成本低；密钥只从环境变量来</td></tr>
+        <tr><td><b>数据隔离</b></td><td><code>tenant_id</code> 行级 + 字段加密</td><td>每租户独立库</td><td>底座统一，迁移成本低；密钥放环境变量或 gitignored 外部 YAML</td></tr>
         <tr><td><b>表结构</b></td><td>baseline + migration 双写</td><td>只写一份</td><td>新环境与老环境都能建出来</td></tr>
       </tbody>
     </table>
@@ -903,7 +903,7 @@ svg text{font-family:var(--font);fill:var(--ink)}
           <li>菜单权限串三段式（如 <code>analytics:center:edit</code>）；后端注解与前端 <code>v-hasPermi</code> 用同一串。</li>
           <li>两段式匹配不上超管 <code>*:*:*</code>，这是最常见的 403 来源。</li>
           <li>数据级再校 <code>tenant_id</code> 与归属；跨租户用 <code>TenantHelper</code> 要「先存后还」。</li>
-          <li>字段加密只从环境变量拿钥匙；未配置 / 长度错 / 旧钥匙，服务拒绝启动。</li>
+          <li>字段加密钥匙放环境变量或 gitignored 外部 YAML；未配置 / 长度错 / 旧钥匙，服务拒绝启动。</li>
         </ol>
       </div>
     </div>

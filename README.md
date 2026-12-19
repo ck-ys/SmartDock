@@ -117,33 +117,37 @@ done
 
 生产首装跳过 `05_demo_data.optional.sql`（干净空库）；想在本地看演示数据，可手工再执行它加载可选演示账号与一条演示任务。
 
-### 2. 设密钥并启动后端（8090）
+### 2. 配密钥并启动后端（8090）
 
 这一步准备两把加密钥匙和首次开机口令，再把后端打包并启动在 `8090`。
 
-**为什么这样干（以及为什么用本机 `.env`，不写进 `application.yml`）**
+**为什么这样干**
 
-- 模型厂商 API Key、MCP 请求头令牌会**加密后**存进 PostgreSQL。加密钥匙只从环境变量注入，不写进源码、`application.yml` 或数据库——`application.yml` 会被 git 跟踪并打进 jar，写进去等于把钥匙交给所有人。
-- 但每次开终端都手动 `export` 太麻烦，所以本机推荐放进 `backend/.env`：它已 gitignore，仅作为本机运维配置；下面的启动脚本会读取它并导出为环境变量，程序本身仍然只读环境变量。
-- `SMARTDOCK_AI_CONFIG_KEY` 负责模型厂商 API Key；`SMARTDOCK_MCP_HEADERS_KEY` 负责 MCP 请求头令牌。两把必须**不同**，每把只能是 16、24 或 32 个半角字符（字母、数字或符号）；缺失或格式不对，后端会拒绝启动。
-- `SMARTDOCK_BOOTSTRAP_TOKEN`（至少 16 位）是全新空库的「首次开机口令」：下一步打开页面时用它创建第一个管理员；已有数据的库不需要它。
+- 模型厂商 API Key、MCP 请求头令牌会**加密后**存进 PostgreSQL。加密钥匙放在 gitignored 的外部 YAML `backend/config/smartdock.yml`：它只留在本机或可信服务器，不进仓库、不被打包进 jar。部署环境是可信的即可这样放；仓库里跟踪的 `application.yml` 仍只留空占位符，真实密钥不要提交。
+- `smartdock.encrypt.ai-config-key` 负责模型厂商 API Key；`smartdock.encrypt.mcp-headers-key` 负责 MCP 请求头令牌。两把必须**不同**，每把只能是 16、24 或 32 个半角字符（字母、数字或符号）；缺失或格式不对，后端会拒绝启动。
+- `smartdock.bootstrap.token`（至少 16 位）是全新空库的「首次开机口令」：下一步打开页面时用它创建第一个管理员；已有数据的库不需要它。
+- 仍兼容环境变量：`SMARTDOCK_AI_CONFIG_KEY`、`SMARTDOCK_MCP_HEADERS_KEY`、`SMARTDOCK_BOOTSTRAP_TOKEN`（适合容器/CI）；不创建 YAML 时脚本也认这几个变量。
 - **为什么是 8090**：前端开发服务器跑在 5188，它会把接口请求转给后端 8090（`frontend/vite.config.ts` 已配好）；后端固定 8090，前后端不抢端口。
 - **升级旧库**：沿用原来的两把加密钥匙，不要重新随机，否则库里的历史密文解不开；换钥匙步骤见 [部署指南](docs/deploy.md)。
 
 **怎么做（在仓库根目录的同一个终端里依次执行）**
 
-1. 生成本机配置文件 `backend/.env`（仅全新空库；已有数据的库请把原来的两把密钥填进该文件，不要重新随机。字段说明见 `backend/.env.example`）：
+1. 生成外部配置文件 `backend/config/smartdock.yml`（仅全新空库；已有数据的库请把原来的两把密钥填进该文件，不要重新随机。字段说明见 `backend/config.example.yml`）：
 
 ```bash
-cat > backend/.env <<EOF
-SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24)
-SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24)
-SMARTDOCK_BOOTSTRAP_TOKEN=$(openssl rand -hex 16)
+mkdir -p backend/config
+cat > backend/config/smartdock.yml <<EOF
+smartdock:
+  encrypt:
+    ai-config-key: $(openssl rand -base64 24)
+    mcp-headers-key: $(openssl rand -base64 24)
+  bootstrap:
+    token: $(openssl rand -hex 16)
 EOF
-chmod 600 backend/.env
+chmod 600 backend/config/smartdock.yml
 ```
 
-2. 打包并启动后端。第一次体验用 `-DskipTests` 跳过测试以加快速度；正常开发/提交前请按测试说明跑测试。`start-backend.sh` 会自动读取 `backend/.env` 并启动 8090：
+2. 打包并启动后端。第一次体验用 `-DskipTests` 跳过测试以加快速度；正常开发/提交前请按测试说明跑测试。`start-backend.sh` 会自动加载 `backend/config/smartdock.yml` 并启动 8090：
 
 ```bash
 cd backend
@@ -161,7 +165,7 @@ npm install
 npm run dev
 ```
 
-打开 `http://localhost:5188`：全新库会进入 `/bootstrap`，用上面的 `SMARTDOCK_BOOTSTRAP_TOKEN` 建第一个负责人并改密；登录后到企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入一个模型供应商 Key（基线不含任何 Key，未配置时助手会明确提示），即可回到「智能体工作台」对话、点技能卡、看工具步骤。
+打开 `http://localhost:5188`：全新库会进入 `/bootstrap`，用配置里的 `smartdock.bootstrap.token`（或环境变量 `SMARTDOCK_BOOTSTRAP_TOKEN`）建第一个负责人并改密；登录后到企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入一个模型供应商 Key（基线不含任何 Key，未配置时助手会明确提示），即可回到「智能体工作台」对话、点技能卡、看工具步骤。
 
 需要 Docker Compose 部署（postgres / redis / minio / backend / frontend）、演示数据脚本（`seed-internal-ops-demo.js --days 30`）与完整环境变量清单，见 [部署指南](docs/deploy.md) 与 [使用说明](docs/usage.md)。更短的命令块：
 
@@ -182,7 +186,7 @@ cd deploy && docker compose up -d --build
 - **沙箱默认关闭**：开启后脚本在一次性容器执行；两条路线隔离能力不同（本机 Docker 有 `--network none`、`--read-only`、pids 128；OpenSandbox 无断网与只读根，只限 1 CPU / 512 MiB / pids 4096），以 [沙箱文档](docs/sandbox.md) 和页面「加固清单」为准。
 - **生产基线不预置任何账号**：全新库用 `/bootstrap` + `SMARTDOCK_BOOTSTRAP_TOKEN` 建第一个负责人。只有手工加载 `05_demo_data.optional.sql` 才会出现演示账号；演示数据是合成数据，不是业务成果。
 - **AI 只负责起草与建议**：默认「先问」档写操作经确认卡，其他运行模式按档位放行；模型输出不保证正确，关键结论请保留证据与审计链。
-- **加密密钥只从环境变量注入**：`SMARTDOCK_AI_CONFIG_KEY` 与 `SMARTDOCK_MCP_HEADERS_KEY` 不写进源码/配置/SQL；轮换后需到厂商后台同步更换对应 API Key 或令牌。
+- **真实加密密钥不进仓库**：只放在环境变量或已 gitignore 的外部 YAML（如 `backend/config/smartdock.yml`），不写进被跟踪的源码/配置/SQL；轮换后需到厂商后台同步更换对应 API Key 或令牌。
 - **不做的事**：不做多 agent 自主协商编排；不把业务搬进平台；不含真实用户数、性能数字或排名。
 
 ## 技术栈与模块

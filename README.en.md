@@ -60,24 +60,28 @@ done
 
 Skip `05_demo_data.optional.sql` for a clean production baseline; load it manually only if you want the optional demo accounts and seeded demo task.
 
-### 2. Set keys and start the backend (8090)
+### 2. Configure keys in YAML and start the backend (8090)
 
-Why: the backend encrypts stored provider API keys and MCP request-header tokens before writing them to PostgreSQL. The encryption keys come only from environment variables — never from source, `application.yml`, or the database (`application.yml` is tracked and packaged into the jar). For local native runs, put the three values in `backend/.env` (gitignored): the launcher script exports them into the environment, so you do not repeat `export` in every terminal. `SMARTDOCK_AI_CONFIG_KEY` protects provider API keys; `SMARTDOCK_MCP_HEADERS_KEY` protects MCP header tokens. They must differ and each must be 16/24/32 visible ASCII characters, otherwise the backend refuses to start. On a fresh database set a bootstrap token (≥16 chars) for step 3; existing installations keep their original two keys. Port 8090: the 5188 dev server proxies API calls to `http://localhost:8090`.
+Why: the backend encrypts stored provider API keys and MCP request-header tokens before writing them to PostgreSQL. Put the keys in a gitignored external YAML file `backend/config/smartdock.yml`; it stays on your local machine or trusted server, is never committed, and is not packaged into the jar. (Tracked `application.yml` keeps only empty placeholders; never commit real keys.) `smartdock.encrypt.ai-config-key` protects provider API keys; `smartdock.encrypt.mcp-headers-key` protects MCP header tokens. They must differ and each must be 16/24/32 visible ASCII characters, otherwise the backend refuses to start. On a fresh database set `smartdock.bootstrap.token` (≥16 chars) for step 3; existing installations keep their original two keys. Environment variables (`SMARTDOCK_AI_CONFIG_KEY`, `SMARTDOCK_MCP_HEADERS_KEY`, `SMARTDOCK_BOOTSTRAP_TOKEN`) still work for containers/CI. Port 8090: the 5188 dev server proxies API calls to `http://localhost:8090`.
 
 ```bash
-# fresh database only; for an existing database, put your original two keys into backend/.env
-cat > backend/.env <<EOF
-SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24)
-SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24)
-SMARTDOCK_BOOTSTRAP_TOKEN=$(openssl rand -hex 16)
+# fresh database only; for an existing database, put your original two keys into the file
+mkdir -p backend/config
+cat > backend/config/smartdock.yml <<EOF
+smartdock:
+  encrypt:
+    ai-config-key: $(openssl rand -base64 24)
+    mcp-headers-key: $(openssl rand -base64 24)
+  bootstrap:
+    token: $(openssl rand -hex 16)
 EOF
-chmod 600 backend/.env
+chmod 600 backend/config/smartdock.yml
 cd backend
 mvn clean package -DskipTests
 ./script/bin/start-backend.sh
 ```
 
-Keep the backend terminal running and confirm `http://127.0.0.1:8090/` returns 200 (`Started DromaraApplication` in the log). Script reference: `backend/.env.example`.
+Keep the backend terminal running and confirm `http://127.0.0.1:8090/` returns 200 (`Started DromaraApplication` in the log). Script and template: `backend/config.example.yml`.
 
 ### 3. Start the frontend (5188) and finish bootstrap
 
@@ -87,7 +91,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5188`. A fresh database goes to `/bootstrap`: use `SMARTDOCK_BOOTSTRAP_TOKEN` to create the first owner and change the password. Then add a model provider key in the admin console → “平台运营 → 平台设置 → AI 模型与钥匙” (the baseline ships no keys), and return to the agent workbench.
+Open `http://localhost:5188`. A fresh database goes to `/bootstrap`: use `smartdock.bootstrap.token` (or env `SMARTDOCK_BOOTSTRAP_TOKEN`) to create the first owner and change the password. Then add a model provider key in the admin console → “平台运营 → 平台设置 → AI 模型与钥匙” (the baseline ships no keys), and return to the agent workbench.
 
 Docker Compose deployment, demo seeding (`seed-internal-ops-demo.js --days 30`), and full environment variables: [deploy.md](docs/deploy.md) and [usage.md](docs/usage.md).
 
@@ -97,7 +101,7 @@ Docker Compose deployment, demo seeding (`seed-internal-ops-demo.js --days 30`),
 - **Sandbox is off by default.** Local Docker isolation has `--network none`, read-only root, and pids 128; OpenSandbox has no network isolation or read-only root and limits 1 CPU / 512 MiB / pids 4096. See [sandbox.md](docs/sandbox.md).
 - **No accounts are preloaded by the production baseline.** Demo accounts exist only after manually loading `05_demo_data.optional.sql`; demo data is synthetic, not business results.
 - Writes are guarded by HITL confirmation in the default mode; other run modes relax it by design. Model output is not guaranteed correct — keep evidence and audit trails for important decisions.
-- Encryption keys come only from environment variables; rotate them in the provider console as well after changing them.
+- Keep real encryption keys out of git: use environment variables or a gitignored external YAML such as `backend/config/smartdock.yml`; rotate them in the provider console as well after changing them.
 
 ## Documentation & license
 
