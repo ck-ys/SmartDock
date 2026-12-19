@@ -94,6 +94,30 @@
 - **沙箱执行（默认关闭）**：脚本在一次性容器里跑。本机 Docker 路线有断网与只读根；OpenSandbox 路线只限 CPU / 内存 / 进程数，两条路线的隔离差异以 [沙箱文档](docs/sandbox.md) 为准。
 - **技术架构**：后端 Spring Boot 3.5 + Java 21 + PostgreSQL 17 + Redis 7；前端 Vue 3.5 + Vite + Element Plus + TypeScript。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-overview-dark.svg">
+    <img src="docs/images/architecture-overview.svg" alt="SmartDock 技术架构：客户端接入工作台与管理台；两个引擎加内置 demo 同进程；平台基线提供多租户、权限、计费、审计、文件安全与调度；下接 PostgreSQL、Redis、MinIO、模型供应商、MCP 与可选沙箱" width="760">
+  </picture>
+  <br><sub>技术架构：客户端 → 两个引擎与内置 demo → 平台基线 → 数据与外部服务。</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-flow-dark.svg">
+    <img src="docs/images/ai-flow.svg" alt="智能体请求链路：输入经鉴权与 AGUI 接口进入模型调用；模型装饰器链、权限门控与平台/业务工具协作；写操作停在确认卡；结果经 AGUI 事件流与 SSE 回到前端，并落持久化与审计" width="760">
+  </picture>
+  <br><sub>一次请求：接入 → ReAct 工具循环 → 权限与确认卡 → AGUI/SSE 流式输出 → 持久化与审计。</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/deploy-topology-dark.svg">
+    <img src="docs/images/deploy-topology.svg" alt="SmartDock 部署拓扑：浏览器只连前端；前端经 REST 与 SSE 连后端；后端连 PostgreSQL、Redis、MinIO 与模型供应商；沙箱容器为可选组件且默认关闭" width="100%">
+  </picture>
+  <br><sub>部署拓扑：浏览器 → 前端 → 后端 → PostgreSQL / Redis / MinIO 与模型供应商；沙箱容器默认关闭、按需启用。</sub>
+</p>
+
 更多图与分层判定顺序：[架构设计](docs/architecture.md) ｜ [可缩放架构图册](docs/diagrams.html) ｜ [后端架构详解](docs/backend-architecture.md) ｜ [前端架构详解](docs/frontend-architecture.md)。
 
 ## 快速开始
