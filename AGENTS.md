@@ -161,7 +161,7 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 6. **多租户**：业务表带 `tenant_id`；跨租户操作走 `TenantHelper`（注意 `TenantHelper.dynamic` 会删超管切换态，先存后还）；手写 SQL 被租户插件注入报"列不存在"时，加 `@InterceptorIgnore(tenantLine="true")` 且 SQL 内自带租户条件
 7. **表结构变更必须沉淀 DDL**（见上文「DDL 与部署口径」）
 8. **时区铁律**：后端固定 GMT+8（启动参数 `-Duser.timezone=GMT+8`）；种子/测试数据按 UTC+8 墙上时间生成
-9. **安全密钥铁律（2026-11-02 密钥整改；2026-12-19 支持外部 YAML）**：真实加密密钥禁止写进仓库跟踪文件（源码 / classpath yml / SQL / 种子 / 文档示例）；本机或可信服务器可放已 gitignore 的外部 YAML（模板 `backend/config.example.yml`；全新空库可跑 `backend/script/bin/init-backend-config.sh` 生成，复制为同级 backend/config/smartdock.yml，启动脚本自动加载），或沿用环境变量
+9. **安全密钥铁律（2026-11-02 密钥整改；2026-12-19 支持外部 YAML）**：真实加密密钥禁止写进仓库跟踪文件（源码 / classpath yml / SQL / 种子 / 文档示例）；本机或可信服务器可放已 gitignore 的外部 YAML（模板 `backend/config.example.yml`；全新空库可跑 `backend/script/bin/init-backend-config.sh` 或 Windows 原生 `backend/script/bin/init-backend-config.ps1` 生成，复制为同级 backend/config/smartdock.yml，启动脚本自动加载），或沿用环境变量
    - 配置项 `smartdock.encrypt.ai-config-key` / `smartdock.bootstrap.token` 也可由外部 YAML 覆盖；环境变量 `SMARTDOCK_AI_CONFIG_KEY` / `SMARTDOCK_MCP_HEADERS_KEY` / `SMARTDOCK_BOOTSTRAP_TOKEN` 兼容
    - `smartdock.encrypt.ai-config-key` → 保护 `ai_config.api_key`、`ai_provider_access.api_key`（批 9 前表名带 `dcs_` 前缀）
    - `smartdock.encrypt.mcp-headers-key` → 保护 `mcp_server.headers`（第三方 MCP 请求头令牌）

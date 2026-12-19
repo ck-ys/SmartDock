@@ -41,11 +41,123 @@ See [architecture.md](docs/architecture.md), [diagrams.html](docs/diagrams.html)
 
 ## Quick start
 
-Prerequisites: JDK 21, Maven 3.8+, Node.js ≥ 20.19, PostgreSQL 17, Redis 7 (MinIO optional). Commands assume Linux/macOS and local PostgreSQL (`127.0.0.1:5432/smartdock`, `postgres`/`postgres`) and Redis (`127.0.0.1:6379/0`); override connection settings with backend startup flags — see [deploy.md](docs/deploy.md).
+Pick a route for your environment first. All routes run the same backend and frontend; only how PostgreSQL / Redis are provided and whether Docker-backed optional features are available differs.
 
-### 1. Create the database and apply SQL
+| Your environment | Recommended route | Setup | Available features |
+|---|---|---|---|
+| Linux / macOS, or Windows 10/11 + WSL2 + Docker Desktop | **Route A: Docker Compose** | Build jar/dist, then `docker compose up -d --build` | All core features; sandbox and document conversion are optional (off by default, see deploy guide) |
+| Windows only, no WSL2 / Docker Desktop | **Route B: native Windows (PowerShell)** | Native JDK/Maven/Node + local or remote PostgreSQL 17 and Redis 7 | All core features; no Docker sandbox, no PPT-to-PDF / PPT preview |
+| WSL2 without Docker Desktop | **Route C (Linux native inside WSL2)**, or Route B | Install native dependencies and run shell scripts | Same as Route B; no Docker sandbox or document conversion |
+| Linux / macOS bare metal without Docker | **Route C: native Linux / macOS** | Native PostgreSQL 17 / Redis 7 + shell scripts | Same as Route B; no Docker sandbox or document conversion |
+
+**Capability boundaries** (so you do not hit a dead end halfway):
+
+| Capability | Route A (Docker Compose) | Routes B / C (native, no Docker) |
+|---|---|---|
+| Chat, skills, write-action confirmation, automations, external MCP tools | Yes | Yes |
+| Session folder (upload copies; text / Word / Excel / PDF preview) | Yes | Yes |
+| Document toolbox `doc_toolbox` (read/edit Excel, Word, PPT, PDF; save-as and save as Word) | Yes | Yes (runs inside the backend JVM, no Docker) |
+| User profile, analytics, enterprise admin | Yes | Yes |
+| Assistant script execution (sandbox) | Optional, off by default; configure OpenSandbox or the Docker channel per [sandbox guide](docs/sandbox.md) | No (needs Docker; on Windows this requires Docker Desktop + WSL2) |
+| PPT / PPTX to PDF, PPT inline preview | Optional, off by default; enable conversion workers per [deploy guide](docs/deploy.md) | No (requires Docker conversion workers; legacy `.ppt` must first be saved as `.pptx`) |
+| Session attachments / avatars (object storage) | Yes (MinIO is part of Compose) | Optional: install or connect MinIO / S3-compatible storage; core chat and session files work without it |
+
+> All routes need PostgreSQL 17 and Redis 7. Model provider keys are never in the repo: enter them after startup at Enterprise Admin → Platform Settings → AI Models & Keys. MinIO, sandbox and document conversion are optional.
+
+**Required settings** (Routes B/C write `backend/config/smartdock.yml`; Route A sets the matching variables in `deploy/.env`)
+
+| YAML key / environment variable | Purpose | Requirement |
+|---|---|---|
+| `smartdock.encrypt.ai-config-key` / `SMARTDOCK_AI_CONFIG_KEY` | Encrypts provider API keys stored in the database | 16/24/32 visible ASCII chars; the two keys must differ |
+| `smartdock.encrypt.mcp-headers-key` / `SMARTDOCK_MCP_HEADERS_KEY` | Encrypts MCP request-header tokens stored in the database | Same; the two keys must differ |
+| `smartdock.bootstrap.token` / `SMARTDOCK_BOOTSTRAP_TOKEN` | First-owner token for `/bootstrap` on a fresh database | ≥16 chars; not needed for existing data |
+
+- Why external config: provider API keys and MCP header tokens are encrypted before storage in PostgreSQL; real secrets stay only in gitignored local/trusted-server config or environment variables — never committed and never packaged into the jar.
+- Existing databases must keep their original two encryption keys; regenerating them makes old ciphertext unreadable (rotation: see [deploy guide](docs/deploy.md)).
+- `.env` in Route A and the YAML keys in Routes B/C are two ways to set the same settings; containers/CI can keep using the three environment variables.
+
+### Route A: Docker Compose (Linux / macOS / Windows + WSL2 + Docker Desktop)
+
+Prerequisites: Docker Engine 24+ and Docker Compose v2; the build machine also needs JDK 21, Maven 3.8+ and Node.js ≥ 20.19.
+
+Run from the repository root:
 
 ```bash
+# 1) Build artifacts (backend/ruoyi-admin/target/ruoyi-admin.jar and frontend/dist/)
+(cd backend && mvn clean package -DskipTests)
+(cd frontend && npm install && npm run build:prod)
+
+# 2) Prepare config and start the stack
+cd deploy
+cp .env.example .env
+# Edit .env: at least set
+#   POSTGRES_PASSWORD / REDIS_PASSWORD / MINIO_PASSWORD
+#   SMARTDOCK_AI_CONFIG_KEY and SMARTDOCK_MCP_HEADERS_KEY (run `openssl rand -base64 24` twice; they must differ)
+#   for a fresh database also set SMARTDOCK_BOOTSTRAP_TOKEN (`openssl rand -hex 16`)
+docker compose up -d --build
+```
+
+- Check `docker compose ps`: the five core services should be running/healthy. Open `http://localhost` (`HTTP_PORT` defaults to 80): a fresh database goes to `/bootstrap`, where `SMARTDOCK_BOOTSTRAP_TOKEN` creates the first owner and forces a password change; existing databases log in directly.
+- On Windows this route needs **Docker Desktop with the WSL2 backend (Linux containers)**; run the commands in a WSL2 Linux shell. Compose starts only the five core services (postgres, redis, minio, backend, frontend); enable sandbox or document conversion separately per the deploy guide.
+- Full environment variables, data directories, upgrades and backups: [deploy guide](docs/deploy.md).
+
+### Route B: native Windows (no WSL2 / Docker Desktop)
+
+Prerequisites: Windows 10/11, JDK 21, Maven 3.8+, Node.js ≥ 20.19, PostgreSQL 17 and a reachable Redis 7.
+
+- Install PostgreSQL 17 with the official Windows installer and add `C:/Program Files/PostgreSQL/17/bin` to PATH (or use full paths to psql).
+- There is no official native Redis 7 build for Windows: connect to a remote Linux Redis 7, or install a Redis 7-compatible service on Windows. The examples assume `127.0.0.1:6379`.
+- Object storage (attachments/avatars) is optional: skip MinIO for core use, or start MinIO on Windows / connect to a remote one and update the `endpoint` in `sys_oss_config`.
+
+Run in PowerShell from the repository root:
+
+```powershell
+# 1) Create the database and apply baseline SQL (optional 05 demo data is skipped by default)
+$env:PGCLIENTENCODING = "UTF8"
+createdb -U postgres -E UTF8 smartdock
+$sqlFiles = @(
+  'backend/script/sql/baseline/01_schema.sql',
+  'backend/script/sql/baseline/02_reference.sql',
+  'backend/script/sql/baseline/03_identity.sql',
+  'backend/script/sql/baseline/04_role_menu.sql',
+  'backend/script/sql/baseline/06_profile_protocol.sql',
+  'backend/script/sql/baseline/07_analytics.sql'
+)
+$sqlFiles += (Get-ChildItem 'backend/script/sql/migration/*.sql' | Sort-Object Name | ForEach-Object { $_.FullName })
+foreach ($f in $sqlFiles) {
+  psql -v ON_ERROR_STOP=1 -U postgres -d smartdock -f $f
+  if ($LASTEXITCODE -ne 0) { throw "SQL failed: $f" }
+}
+
+# 2) Generate config, build and start the backend (8090)
+cd backend
+./script/bin/init-backend-config.ps1
+mvn clean package -DskipTests
+./script/bin/start-backend.ps1
+```
+
+- `init-backend-config.ps1` writes gitignored `backend/config/smartdock.yml` and prints the first-boot token. Existing databases should skip it and fill their original two keys (plus optional token) into that file; template: `backend/config.example.yml`.
+- The backend defaults to local `127.0.0.1:5432/smartdock` and `127.0.0.1:6379/0`. Override user, password, host or port by appending Spring arguments:
+
+```powershell
+./script/bin/start-backend.ps1 --spring.datasource.dynamic.datasource.master.password='your-db-password' --spring.data.redis.password='your-redis-password'
+```
+- Keep the backend terminal running until `Started DromaraApplication` appears; open another PowerShell for the frontend:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5188`; a fresh database goes to `/bootstrap` with the token printed above to create the first owner and change the password. Then enter a model provider key at Enterprise Admin → Platform Settings → AI Models & Keys and return to the Agent Workspace to chat, use skill cards and see confirmation cards. Core features need no Docker; sandbox and document conversion are unavailable on this route (the UI reports that explicitly).
+
+### Route C: native Linux / macOS (no Docker; also WSL2 without Docker Desktop)
+
+Prerequisites: JDK 21, Maven 3.8+, Node.js ≥ 20.19, PostgreSQL 17 and Redis 7. Install and start PostgreSQL and Redis with your package manager. For WSL2 without Docker Desktop, install these inside WSL2 and run all commands in the WSL2 terminal.
+
+```bash
+# 1) Create the database and apply baseline SQL (optional 05 demo data is skipped by default)
 export PGCLIENTENCODING=UTF8
 createdb -U postgres -E UTF8 smartdock
 for f in backend/script/sql/baseline/01_schema.sql backend/script/sql/baseline/02_reference.sql \
@@ -56,34 +168,15 @@ done
 for f in backend/script/sql/migration/*.sql; do
   psql -v ON_ERROR_STOP=1 -U postgres -d smartdock -f "$f" || break
 done
-```
 
-Skip `05_demo_data.optional.sql` for a clean production baseline; load it manually only if you want the optional demo accounts and seeded demo task.
-
-### 2. Configure keys in YAML and start the backend (8090)
-
-Keys live in a gitignored external file `backend/config/smartdock.yml` (never committed, not packaged into the jar). Tracked `application.yml` keeps only empty placeholders; never commit real keys.
-
-| Config key | Purpose | Requirement |
-|---|---|---|
-| `smartdock.encrypt.ai-config-key` | Encrypts provider API keys | 16/24/32 ASCII; both must differ |
-| `smartdock.encrypt.mcp-headers-key` | Encrypts MCP header tokens | Same; both must differ |
-| `smartdock.bootstrap.token` | First-owner token | ≥16 chars; skip on existing DB |
-
-Existing databases keep their original two keys (do not regenerate, or old ciphertext cannot be decrypted). Environment variables (`SMARTDOCK_AI_CONFIG_KEY`, `SMARTDOCK_MCP_HEADERS_KEY`, `SMARTDOCK_BOOTSTRAP_TOKEN`) still work for containers/CI. Port 8090: the 5188 dev server proxies API calls to `http://localhost:8090`.
-
-```bash
-# fresh database only; existing databases: put your original two keys into
-# backend/config/smartdock.yml (template: backend/config.example.yml) and skip init
+# 2) Generate config, build and start the backend (8090)
 cd backend
-./script/bin/init-backend-config.sh   # random keys + prints the bootstrap token
+./script/bin/init-backend-config.sh
 mvn clean package -DskipTests
 ./script/bin/start-backend.sh
 ```
 
-Keep the backend terminal running and confirm `http://127.0.0.1:8090/` returns 200 (`Started DromaraApplication` in the log). Init script: `backend/script/bin/init-backend-config.sh`; template: `backend/config.example.yml`.
-
-### 3. Start the frontend (5188) and finish bootstrap
+Keep the backend terminal running until `Started DromaraApplication` appears; open another terminal for the frontend:
 
 ```bash
 cd frontend
@@ -91,9 +184,13 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5188`. A fresh database goes to `/bootstrap`: use `smartdock.bootstrap.token` (printed by the init script, or env `SMARTDOCK_BOOTSTRAP_TOKEN`) to create the first owner and change the password. Then add a model provider key in the admin console → “平台运营 → 平台设置 → AI 模型与钥匙” (the baseline ships no keys), and return to the agent workbench.
+Open `http://localhost:5188`; a fresh database goes to `/bootstrap` with the token to create the first owner and change the password, then enter a model key in Enterprise Admin. If your connection is not the local default, append Spring override arguments after `start-backend.sh`:
 
-Docker Compose deployment, demo seeding (`seed-internal-ops-demo.js --days 30`), and full environment variables: [deploy.md](docs/deploy.md) and [usage.md](docs/usage.md).
+```bash
+./script/bin/start-backend.sh --spring.data.redis.password='your-redis-password'
+```
+
+Without Docker, sandbox script execution and document conversion are unavailable; use Route A or install Docker and follow the [deploy guide](docs/deploy.md) to enable them.
 
 ## Boundaries and honest notes
 

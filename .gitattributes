@@ -9,3 +9,6 @@ backend/script/bin/start-backend.sh text eol=lf
 
 # 初始化配置脚本：#!/bin/sh 必须保持 LF
 backend/script/bin/init-backend-config.sh text eol=lf
+# Windows 原生脚本：固定 CRLF（内容为带 BOM 的 UTF-8，兼容 Windows PowerShell 5.1）
+backend/script/bin/init-backend-config.ps1 text eol=crlf
+backend/script/bin/start-backend.ps1 text eol=crlf
