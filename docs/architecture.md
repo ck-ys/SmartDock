@@ -13,7 +13,7 @@
 [这张图看不清？放大查看 →](diagrams.html#architecture)
 
 上图是模块级视图（两条引擎 + 内置 demo + 平台件 + 数据与外部服务）；[README](../README.md)
-里的简版架构图（`images/architecture-overview.svg`）只画主干，读代码时以这张为准。
+里的正式系统架构图（`images/architecture-system.png`）把端口、连接类型与组件说明画在一张图上，读代码时以这张为准。
 
 下面是同一套分层在仓库里的落点：
 
@@ -140,7 +140,7 @@ OSS 上传事件 → `OssUploadedEventListener` 建单，判定序（顺序不�
 | `com.smartdock.shared.module` | `ruoyi-system` | 业务模块闸与开关：HTTP 接口按 `@ModuleEndpoint` 归属拦截；后台任务用 `@ModuleEntry` + `ModuleGate`；开关写入口、依赖闭包、审计与恢复点 | `ModuleGateImpl`、`ModuleGateInterceptor`、`ModuleEndpointRegistry`、`ModuleSwitchService`、`ModuleCatalogService` |
 | `com.smartdock.shared.deployment` | `ruoyi-system` | 部署形态（`solo` / `shared` / `org`）与 owner：形态切换、回退检查、模块管理身份判据 | `DeploymentService`、`DeploymentModes`、`DeploymentController` |
 | `com.smartdock.shared.security` | `ruoyi-system` | 强制改密：标记读取、硬闸拦截、放行清单与异常渲染 | `PwdChangeRequiredInterceptor`、`PwdChangeRequiredPaths`、`PwdChangeFlagService` |
-| `com.smartdock.shared.bootstrap` | `ruoyi-admin` | 首启建 owner：`/auth/bootstrap` 状态与创建，口令只从环境变量读 | `BootstrapController`、`BootstrapService`、`BootstrapTokens` |
+| `com.smartdock.shared.bootstrap` | `ruoyi-admin` | 首启建 owner：`/auth/bootstrap` 状态与创建，口令从配置项 `smartdock.bootstrap.token`（兼容环境变量）读 | `BootstrapController`、`BootstrapService`、`BootstrapTokens` |
 | `com.smartdock.market` | `ruoyi-system` | 扩展市场：目录 / 详情 / 安装 / 启停 / 更新 / 卸载 / 来源管理，清单校验与统一响应 | `ExtensionMarketController`、`ExtensionMarketService`、`ExtensionManifestValidator`、`ThemeExtensionHandler` |
 | `com.smartdock.assistant.market` | `ruoyi-assistant` | 市场里技能包与连接器两类扩展的落库处理器 | `SkillPackExtensionHandler`、`ConnectorExtensionHandler` |
 

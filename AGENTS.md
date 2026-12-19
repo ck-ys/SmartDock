@@ -161,9 +161,10 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 6. **多租户**：业务表带 `tenant_id`；跨租户操作走 `TenantHelper`（注意 `TenantHelper.dynamic` 会删超管切换态，先存后还）；手写 SQL 被租户插件注入报"列不存在"时，加 `@InterceptorIgnore(tenantLine="true")` 且 SQL 内自带租户条件
 7. **表结构变更必须沉淀 DDL**（见上文「DDL 与部署口径」）
 8. **时区铁律**：后端固定 GMT+8（启动参数 `-Duser.timezone=GMT+8`）；种子/测试数据按 UTC+8 墙上时间生成
-9. **安全密钥铁律（2026-11-02 密钥整改）**：加密密钥一律只从环境变量注入，**禁止写进源码 / yml / SQL / 种子 / 文档示例**
-   - `SMARTDOCK_AI_CONFIG_KEY` → 保护 `ai_config.api_key`、`ai_provider_access.api_key`（批 9 前表名带 `dcs_` 前缀）
-   - `SMARTDOCK_MCP_HEADERS_KEY` → 保护 `mcp_server.headers`（第三方 MCP 请求头令牌）
+9. **安全密钥铁律（2026-11-02 密钥整改；2026-12-19 支持外部 YAML）**：真实加密密钥禁止写进仓库跟踪文件（源码 / classpath yml / SQL / 种子 / 文档示例）；本机或可信服务器可放已 gitignore 的外部 YAML（模板 `backend/config.example.yml`；全新空库可跑 `backend/script/bin/init-backend-config.sh` 或 Windows 原生 `backend/script/bin/init-backend-config.ps1` 生成，复制为同级 backend/config/smartdock.yml，启动脚本自动加载），或沿用环境变量
+   - 配置项 `smartdock.encrypt.ai-config-key` / `smartdock.bootstrap.token` 也可由外部 YAML 覆盖；环境变量 `SMARTDOCK_AI_CONFIG_KEY` / `SMARTDOCK_MCP_HEADERS_KEY` / `SMARTDOCK_BOOTSTRAP_TOKEN` 兼容
+   - `smartdock.encrypt.ai-config-key` → 保护 `ai_config.api_key`、`ai_provider_access.api_key`（批 9 前表名带 `dcs_` 前缀）
+   - `smartdock.encrypt.mcp-headers-key` → 保护 `mcp_server.headers`（第三方 MCP 请求头令牌）
    - 两把必须不同，16/24/32 位可见 ASCII；未配置 / 长度错 / 仍用旧版内置钥匙 → 服务**拒绝启动**（`EncryptKeyStartupRunner`）
    - `@EncryptField` 的 password 只写占位符 `${smartdock.encrypt.*}`，由框架运行时解析；新增加密字段照此办理，禁止字面量
    - 历史密文由 `EncryptKeyMigrationRunner` 启动时自动换锁（旧钥匙只解密、绝不加密）；迁移走原生 SQL，绕开 MyBatis 加解密拦截器
@@ -265,7 +266,7 @@ D:\Git\git-gitee\smart-dock\   # 单仓：前端 + 后端（gitee 开源）
 
 - **样式改动必须视觉验收**：改 CSS/样式/图表/颜色/布局，写完后走 DOM 断言（`getComputedStyle` 实际值，attribute 值≠渲染值）→ 截图 → **当前模型直接用 Read 打开图片目检**（模型支持图片输入时不调视觉 MCP）→ 至少 2 个不同数据规模回归，缺一不可。仅当模型不支持图片输入或用户明确要求时才降级到视觉 MCP。SVG 样式一律 `:style` CSS 对象（见 frontend/AGENTS.md 铁律）
 - **防重复验收 / 双视角矩阵**：凡写进交付验收清单的步骤（哪个账号→哪个页面→点什么→应看到什么），交付前必须自己按**完全相同的步骤**走一遍，每个"应看到"亲眼确认；涉及权限/可见性/状态的改动至少验两个视角（超管 + 普通用户），只测超管等于只测一半；**首次路径**（清缓存冷启动）也要走
-- **界面变了顺带刷 README 截图**：动了用户看得见的界面（壳层/首页/画像/分析/助手），收口前跑 `cd frontend && node scripts/readme-screenshots.mjs` 重拍 12 张（1440×900 亮色）并更新图注版本号；演示库用 `backend/script/demo/seed-internal-ops-demo.js --days 30` + 「数据分析→重建汇总」刷新（内部协作故事，uid 前缀 demo-io-），跨天/换参重播前先按 `demo-io-` 前缀清旧数据，口径回到新基线（见「领域概念速查·演示基线」行）。旧 seed-analytics-demo.js 是退役的访客故事版，仅留档不再作为基线
+- **界面变了顺带刷 README 截图**：动了用户看得见的界面（壳层/首页/画像/分析/助手），收口前跑 `cd frontend && node scripts/readme-screenshots.mjs` 重拍 6 张（4 段核心动作 GIF + 2 张静态图，1440×900 亮色）并更新图注版本号；演示库用 `backend/script/demo/seed-internal-ops-demo.js --days 30` + 「数据分析→重建汇总」刷新（内部协作故事，uid 前缀 demo-io-），跨天/换参重播前先按 `demo-io-` 前缀清旧数据，口径回到新基线（见「领域概念速查·演示基线」行）。旧 seed-analytics-demo.js 是退役的访客故事版，仅留档不再作为基线
 - **替换已用顺手的界面须满足五条**：零操作默认价值 / 旧能力不倒退 / 核心路径 ≤2 次点击 / 真人可用 / 并行灰度过渡——不满足就别替换
 - 修复类提交必须在更新日志页补人话条目（≤3 条，类型=新增/优化/修复）并验收首位徽标；2026-10-23 起日志改为数据库驱动（`dcs_changelog`，草稿→发布→通知），操作口径见 `frontend/AGENTS.md`「更新日志铁律」
 - 人话日志追加 `.workshop/logs/`；选择题一律做 HTML 拍板页（归档 `.workshop/plans/`，不写会话目录），**答案唯一通道 = 用户在对话里明说**

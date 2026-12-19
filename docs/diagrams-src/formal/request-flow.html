@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SmartDock 智能体请求链路</title>
+<link rel="stylesheet" href="poster.css">
+<style>
+  .flow { margin-top: 18px; }
+  .stage { border-radius: 14px; padding: 14px 16px 15px; position: relative; background: #fff; border: 1.5px solid #d8e1ee; }
+  .stage.green-stage { background: #f5fcf9; border-color: #8fd4b5; }
+  .stage.blue-stage { background: #f5f9ff; border-color: #86b3f5; }
+  .stage.orange-stage { background: #fffaf3; border-color: #efbf7f; }
+  .stage-head { display: flex; align-items: center; gap: 9px; margin-bottom: 11px; }
+  .step { display: inline-flex; align-items: center; justify-content: center; width: 27px; height: 27px; border-radius: 7px; background: #0f172a; color: #fff; font-size: 12.5px; font-weight: 800; font-family: Consolas, monospace; flex: none; }
+  .stage-head .st { font-size: 17.5px; font-weight: 800; color: #0f172a; }
+  .stage-head .ss { font-size: 13px; color: #64748b; margin-left: 4px; }
+  .stage-head .st-tag { margin-left: auto; }
+  .row-flex { display: flex; align-items: stretch; gap: 0; }
+  .flow-card { flex: 1; min-width: 0; background: #fff; border: 1.5px solid #d8e1ee; border-radius: 11px; padding: 12px 13px; display: flex; flex-direction: column; justify-content: center; }
+  .flow-card.blue { border-color: #b9d3fb; }
+  .flow-card.green { border-color: #a7dcc4; }
+  .flow-card.coral { border-color: #f3a79a; background: #fffafa; }
+  .flow-card.amber { border-color: #efd4ab; background: #fffdf9; }
+  .flow-card .fc-head { display: flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 800; color: #0f172a; line-height: 1.3; }
+  .flow-card .fc-head .num { font-family: Consolas, monospace; font-size: 12px; color: #64748b; font-weight: 700; }
+  .flow-card .fc-body { margin-top: 7px; font-size: 13px; line-height: 1.5; color: #334155; }
+  .flow-card .fc-body b { color: #0f172a; }
+  .flow-card code, .flow-card .mono { font-family: Consolas, "JetBrains Mono", monospace; font-size: 12px; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; color: #334155; }
+  .ar { width: 32px; flex: none; display: flex; align-items: center; justify-content: center; }
+  .ar svg { width: 26px; height: 14px; }
+  .down { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 5px 0; gap: 2px; }
+  .down .dl { font-size: 12px; font-weight: 700; color: #475569; }
+  .down svg { width: 20px; height: 20px; }
+  .loop-grid { display: grid; grid-template-columns: 1.04fr 0.96fr; gap: 12px; }
+  .chain-wrap { background: #fff; border: 1.5px solid #d8e1ee; border-radius: 11px; padding: 12px 13px; display: flex; flex-direction: column; }
+  .chain-title { font-size: 15px; font-weight: 800; margin-bottom: 8px; display: flex; align-items: center; gap: 7px; }
+  .chain-title .tag { margin-left: auto; }
+  .chain-list { display: flex; flex-direction: column; gap: 5px; flex: 1; justify-content: space-between; }
+  .layer-row { display: flex; align-items: center; gap: 9px; border: 1.5px solid #d8e1ee; border-radius: 8px; padding: 6px 10px; background: #f8fafc; }
+  .layer-row .no { width: 20px; height: 20px; border-radius: 5px; background: #fff; border: 1px solid currentColor; font-family: Consolas, monospace; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .layer-row .ln { font-size: 13.5px; font-weight: 800; color: #0f172a; width: 132px; flex: none; line-height: 1.25; }
+  .layer-row .lc { font-size: 12px; color: #475569; line-height: 1.35; }
+  .layer-row.r1 { border-color: #f3a79a; background: #fff5f2; color: #c4442f; }
+  .layer-row.r2 { border-color: #f5c2b9; background: #fff8f6; color: #c4442f; }
+  .layer-row.r3 { border-color: #8bd3d3; background: #f2fbfb; color: #0b6b6b; }
+  .layer-row.r4 { border-color: #b9d3fb; background: #f5f9ff; color: #174da8; }
+  .layer-row.r5 { border-color: #8fd4b5; background: #f3fbf7; color: #0b6e4c; }
+  .layer-row.r6 { border-color: #d8c3a5; background: #fdfaf5; color: #8a5a1c; }
+  .layer-row.llm { border-color: #0f172a; background: #0f172a; color: #ffffff; }
+  .layer-row.llm .ln { color: #fff; }
+  .layer-row.llm .lc { color: #cbd5e1; }
+  .layer-flow { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11px; font-weight: 700; color: #64748b; padding: 0; }
+  .layer-flow svg { width: 11px; height: 11px; }
+  .chain-note { margin-top: 8px; font-size: 12.5px; color: #64748b; line-height: 1.45; }
+  .chain-note b { color: #0f172a; }
+  .decision { display: flex; flex-direction: column; gap: 8px; }
+  .tool-box { background: #fff; border: 1.5px dashed #86b3f5; border-radius: 10px; padding: 10px 11px; }
+  .tool-box .tt { font-size: 13px; font-weight: 800; color: #174da8; margin-bottom: 6px; }
+  .tool-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .tool-chips span { font-size: 12px; font-weight: 600; padding: 3px 7px; border-radius: 5px; background: #eef5ff; border: 1px solid #c6dbfb; color: #174da8; white-space: nowrap; }
+  .tool-chips span.spi { background: #f2fbfb; border-color: #a8e2e2; color: #0b6b6b; }
+  .tool-chips span.mcp { background: #fff5ed; border-color: #f0d09e; color: #a45505; }
+  .branch { background: #fff; border: 1.5px solid #d8e1ee; border-radius: 10px; padding: 10px 12px; }
+  .branch.b-read { border-left: 4px solid #1d5fd6; }
+  .branch.b-write { border-left: 4px solid #e5533d; }
+  .branch .bt { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 800; }
+  .branch .bt .k { font-size: 11.5px; font-weight: 700; padding: 2px 7px; border-radius: 5px; background: #eef2f7; color: #475569; }
+  .branch .bd { font-size: 12.5px; line-height: 1.5; color: #334155; margin-top: 5px; }
+  .branch .bd b { color: #0f172a; }
+  .loop-back { display: flex; align-items: center; gap: 8px; background: #f8fafc; border: 1px dashed #94a3b8; border-radius: 8px; padding: 7px 10px; font-size: 12.5px; color: #334155; }
+  .loop-back b { color: #0f172a; }
+  .loop-back svg { width: 16px; height: 16px; flex: none; }
+  .out-grid { display: grid; grid-template-columns: 1fr 32px 1fr 32px 1fr 32px 1fr; align-items: stretch; }
+  .persist-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-top: 10px; }
+  .persist { display: flex; align-items: center; gap: 8px; background: #fff; border: 1.5px solid #efd4ab; border-radius: 10px; padding: 8px 10px; }
+  .persist .icon { width: 29px; height: 29px; border-radius: 7px; }
+  .persist .pn { font-size: 13px; font-weight: 800; line-height: 1.25; }
+  .persist .pd { font-size: 11.5px; line-height: 1.35; color: #64748b; margin-top: 2px; }
+  .legend-line { display: flex; align-items: center; gap: 9px; padding: 5px 0; font-size: 13px; color: #334155; border-bottom: 1px dashed #e2e8f0; }
+  .legend-line:last-child { border-bottom: 0; }
+  .legend-line svg { width: 56px; height: 12px; flex: none; }
+  .legend-line b { color: #0f172a; }
+  .rule-list { margin: 0; padding-left: 17px; font-size: 13px; line-height: 1.65; color: #334155; }
+  .rule-list li { margin: 2px 0; }
+  .rule-list b { color: #0f172a; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M8.5 9.5h7M8.5 12h7M8.5 14.5h4.5"/></svg>
+      </div>
+      <div>
+        <div class="eyebrow">SMARTDOCK · AGENT REQUEST LIFECYCLE</div>
+        <h1>智能体请求链路</h1>
+        <p class="subtitle">前端发起 → 鉴权装配 → ReAct 循环 → AGUI / SSE 回包</p>
+      </div>
+    </div>
+    <div class="chips">
+      <span class="chip"><i></i>POST /agui/run/{agentId}</span>
+      <span class="chip o"><i></i>AgentScope 2.1.0-beta2</span>
+      <span class="chip b"><i></i>AGUI 28 + 11 帧</span>
+      <span class="chip g"><i></i>HITL 写操作确认</span>
+    </div>
+  </header>
+
+  <div class="flow">
+    <section class="stage green-stage">
+      <div class="stage-head">
+        <span class="step">01</span><span class="st">前端输入与请求发起</span>
+        <span class="ss">三宿主共用同一个 AGUI 客户端</span>
+      </div>
+      <div class="row-flex">
+        <div class="flow-card green">
+          <div class="fc-head"><span class="num">1</span>输入 Composer</div>
+          <div class="pill-row"><span class="pill">文本</span><span class="pill">文件</span><span class="pill">@任务</span><span class="pill">技能</span><span class="pill">运行模式</span></div>
+        </div>
+        <div class="ar"><svg viewBox="0 0 30 14"><path d="M1 7h23" stroke="#0b7a55" stroke-width="2.2"/><path d="M22 2l7 5-7 5" fill="none" stroke="#0b7a55" stroke-width="2.2"/></svg></div>
+        <div class="flow-card green">
+          <div class="fc-head"><span class="num">2</span>统一请求层</div>
+          <div class="pill-row"><span class="pill">request.ts</span><span class="pill">forwardedProps</span><span class="pill">R&lt;T&gt; 解包</span></div>
+        </div>
+        <div class="ar"><svg viewBox="0 0 30 14"><path d="M1 7h23" stroke="#0b7a55" stroke-width="2.2"/><path d="M22 2l7 5-7 5" fill="none" stroke="#0b7a55" stroke-width="2.2"/></svg></div>
+        <div class="flow-card green">
+          <div class="fc-head"><span class="num">3</span>aguiClient.ts</div>
+          <div class="fc-body"><b>POST /agui/run/smartdock-assistant</b></div>
+          <div class="pill-row"><span class="pill">fetch + ReadableStream</span><span class="pill">threadId / runId</span></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="down">
+      <span class="dl">HTTP POST · text/event-stream</span>
+      <svg viewBox="0 0 20 24"><path d="M10 1v18" stroke="#1d5fd6" stroke-width="2.2"/><path d="M4 14l6 8 6-8" fill="none" stroke="#1d5fd6" stroke-width="2.2"/></svg>
+    </div>
+
+    <section class="stage blue-stage">
+      <div class="stage-head">
+        <span class="step">02</span><span class="st">后端接入、鉴权与装配</span>
+        <span class="ss">每请求执行一次；端点由 AgentScope starter 提供</span>
+      </div>
+      <div class="row-flex">
+        <div class="flow-card blue">
+          <div class="fc-head"><span class="num">4</span>接入门卫</div>
+          <div class="pill-row"><span class="pill info">Sa-Token</span><span class="pill info">租户</span><span class="pill info">权限</span><span class="pill info">配额</span></div>
+          <div class="fc-body"><b>AguiAuthStatusFilter</b> → 401</div>
+        </div>
+        <div class="ar"><svg viewBox="0 0 30 14"><path d="M1 7h23" stroke="#1d5fd6" stroke-width="2.2"/><path d="M22 2l7 5-7 5" fill="none" stroke="#1d5fd6" stroke-width="2.2"/></svg></div>
+        <div class="flow-card blue">
+          <div class="fc-head"><span class="num">5</span>AGUI 协议编排</div>
+          <div class="pill-row"><span class="pill">SseEmitter</span><span class="pill">worker 线程</span><span class="pill">agentId 解析</span></div>
+          <div class="fc-body">框架 starter</div>
+        </div>
+        <div class="ar"><svg viewBox="0 0 30 14"><path d="M1 7h23" stroke="#1d5fd6" stroke-width="2.2"/><path d="M22 2l7 5-7 5" fill="none" stroke="#1d5fd6" stroke-width="2.2"/></svg></div>
+        <div class="flow-card blue">
+          <div class="fc-head"><span class="num">6</span>AssistantAgentFactory</div>
+          <div class="pill-row"><span class="pill info">模型配置</span><span class="pill info">装饰器链</span><span class="pill info">工具 + 中间件</span></div>
+          <div class="fc-body">产出 <b>ReActAgent</b></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="down">
+      <span class="dl">ReActAgent.run() · 一轮可多次调用模型与工具</span>
+      <svg viewBox="0 0 20 24"><path d="M10 1v18" stroke="#1d5fd6" stroke-width="2.2"/><path d="M4 14l6 8 6-8" fill="none" stroke="#1d5fd6" stroke-width="2.2"/></svg>
+    </div>
+
+    <section class="stage">
+      <div class="stage-head">
+        <span class="step">03</span><span class="st">ReAct 循环：模型装饰器链 × 工具 × 确认卡</span>
+        <span class="st-tag"><span class="tag red">默认「先问」档：写操作停在确认卡</span></span>
+      </div>
+      <div class="loop-grid">
+        <div class="chain-wrap">
+          <div class="chain-title">
+            <span class="icon coral" style="width:27px;height:27px;border-radius:7px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></span>
+            六层模型装饰器链
+            <span class="tag gray">外 → 内</span>
+          </div>
+          <div class="chain-list">
+            <div class="layer-row r1"><span class="no">1</span><span class="ln">Billing 计费闸</span><span class="lc">余额 · 用量落账</span></div>
+            <div class="layer-flow"><svg viewBox="0 0 12 12"><path d="M6 1v9M3 7l3 4 3-4" fill="none" stroke="#94a3b8" stroke-width="1.6"/></svg></div>
+            <div class="layer-row r2"><span class="no">2</span><span class="ln">PII 脱敏</span><span class="lc">出网前脱敏</span></div>
+            <div class="layer-row r3"><span class="no">3</span><span class="ln">Memory 记忆</span><span class="lc">长期记忆注入</span></div>
+            <div class="layer-row r4"><span class="no">4</span><span class="ln">Date 日期</span><span class="lc">日期锚点</span></div>
+            <div class="layer-row r5"><span class="no">5</span><span class="ln">Skill 技能</span><span class="lc">当轮技能注入</span></div>
+            <div class="layer-row r6"><span class="no">6</span><span class="ln">Thinking 思考档位</span><span class="lc">翻译为供应商参数</span></div>
+            <div class="layer-flow"><svg viewBox="0 0 12 12"><path d="M6 1v9M3 7l3 4 3-4" fill="none" stroke="#94a3b8" stroke-width="1.6"/></svg></div>
+            <div class="layer-row llm"><span class="no">→</span><span class="ln">LLM 模型供应商</span><span class="lc">流式返回文本与工具调用</span></div>
+          </div>
+          <div class="chain-note"><b>侧车同链计费：</b>标题与追问生成复用同一条链</div>
+        </div>
+
+        <div class="decision">
+          <div class="tool-box">
+            <div class="tt">模型可调用的三类工具</div>
+            <div class="tool-chips">
+              <span>平台工具 ×16</span><span>文件 / 文档</span><span class="spi">业务 SPI ×14</span><span class="mcp">租户 MCP</span><span>脚本沙箱 · 可选</span>
+            </div>
+          </div>
+          <div class="branch b-read">
+            <div class="bt"><span class="k">只读</span>直接执行 → 结果回填</div>
+            <div class="bd">受接口权限、角色与租户 <code>tool_gate</code> 约束</div>
+          </div>
+          <div class="branch b-write">
+            <div class="bt"><span class="k">写操作</span>三层门控 → 确认卡</div>
+            <div class="bd">默认先问：<b>允许</b>才执行；<b>取消</b>不执行、保留上下文</div>
+            <div class="pill-row">
+              <span class="pill warn">先问（默认）</span><span class="pill">自主</span><span class="pill">计划</span><span class="pill">完全访问</span>
+            </div>
+          </div>
+          <div class="loop-back">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="1.8"><path d="M4 12a8 8 0 0 1 13.5-5.8L20 8M20 4v4h-4M20 12a8 8 0 0 1-13.5 5.8L4 16M4 20v-4h4"/></svg>
+            <span><b>循环回边：</b>工具结果回到模型，可多轮</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="down">
+      <span class="dl">最终回答就绪 · 事件逐帧写出 · 状态与费用落账</span>
+      <svg viewBox="0 0 20 24"><path d="M10 1v18" stroke="#c56a0a" stroke-width="2.2"/><path d="M4 14l6 8 6-8" fill="none" stroke="#c56a0a" stroke-width="2.2"/></svg>
+    </div>
+
+    <section class="stage orange-stage">
+      <div class="stage-head">
+        <span class="step">04</span><span class="st">流式回包、持久化与计费</span>
+      </div>
+      <div class="out-grid">
+        <div class="flow-card amber">
+          <div class="fc-head"><span class="num">7</span>AGUI 出帧</div>
+          <div class="fc-body"><b>AssistantEventEnricher</b></div>
+          <div class="pill-row"><span class="pill">28 标准事件</span><span class="pill">11 自定义帧</span></div>
+        </div>
+        <div class="ar"><svg viewBox="0 0 30 14"><path d="M1 7h23" stroke="#b86207" stroke-width="2.2"/><path d="M22 2l7 5-7 5" fill="none" stroke="#b86207" stroke-width="2.2"/></svg></div>
+        <div class="flow-card amber">
+          <div class="fc-head"><span class="num">8</span>SSE 流式传输</div>
+          <div class="pill-row"><span class="pill">逐帧写出</span><span class="pill">直通不缓冲</span><span class="pill">可重放</span></div>
+        </div>
+        <div class="ar"><svg viewBox="0 0 30 14"><path d="M1 7h23" stroke="#b86207" stroke-width="2.2"/><path d="M22 2l7 5-7 5" fill="none" stroke="#b86207" stroke-width="2.2"/></svg></div>
+        <div class="flow-card amber">
+          <div class="fc-head"><span class="num">9</span>前端渲染</div>
+          <div class="pill-row"><span class="pill">文字增量</span><span class="pill">推理折叠</span><span class="pill">工具 / 确认卡</span><span class="pill">结果卡</span></div>
+        </div>
+        <div class="ar"><svg viewBox="0 0 30 14"><path d="M1 7h23" stroke="#b86207" stroke-width="2.2"/><path d="M22 2l7 5-7 5" fill="none" stroke="#b86207" stroke-width="2.2"/></svg></div>
+        <div class="flow-card amber">
+          <div class="fc-head"><span class="num">10</span>计费与审计</div>
+          <div class="pill-row"><span class="pill">钱包 + 积分</span><span class="pill">用量落账</span><span class="pill">审计留痕</span></div>
+        </div>
+      </div>
+
+      <div class="persist-row">
+        <div class="persist">
+          <span class="icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6"/></svg></span>
+          <div><div class="pn">会话状态</div><div class="pd">agentscope schema</div></div>
+        </div>
+        <div class="persist">
+          <span class="icon slate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span>
+          <div><div class="pn">会话与审计</div><div class="pd">工具 · 确认决定 · 日志</div></div>
+        </div>
+        <div class="persist">
+          <span class="icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg></span>
+          <div><div class="pn">计费账本</div><div class="pd">钱包 · 积分流水</div></div>
+        </div>
+        <div class="persist">
+          <span class="icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M5 8l7-5 7 5M5 16l7 5 7-5"/></svg></span>
+          <div><div class="pn">会话工作区</div><div class="pd">修改前自动留底</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="bottom-grid" style="grid-template-columns: 1.1fr 1fr 1.15fr">
+      <div class="panel">
+        <div class="panel-title">关键组件说明</div>
+        <div class="comp-grid" style="grid-template-columns:1fr">
+          <div class="comp"><span class="icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/></svg></span><div><div class="comp-name">AssistantRuntimeContextResolver</div><div class="comp-desc">每请求解析登录、权限、配额与落库</div></div></div>
+          <div class="comp"><span class="icon coral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M9 12h.01M15 12h.01M9 16h6M12 4v3"/></svg></span><div><div class="comp-name">AssistantAgentFactory</div><div class="comp-desc">装配模型装饰器、工具与 ReActAgent</div></div></div>
+          <div class="comp"><span class="icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4h12v16H6z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg></span><div><div class="comp-name">AssistantEventEnricher</div><div class="comp-desc">引擎事件 → AGUI 事件与自定义帧</div></div></div>
+        </div>
+      </div>
+      <div class="panel orange-panel">
+        <div class="panel-title">权限与确认口径</div>
+        <ul class="rule-list">
+          <li><b>三层闸：</b>接口 + 角色 + 租户 <code>tool_gate</code></li>
+          <li><b>只读直执：</b>写操作默认停在确认卡</li>
+          <li><b>取消不丢：</b>不执行工具，保留草稿与上下文</li>
+          <li><b>沙箱另开：</b>需 Docker，默认关闭</li>
+        </ul>
+      </div>
+      <div class="panel green-panel">
+        <div class="panel-title">连接与事件说明</div>
+        <div class="legend-line">
+          <svg viewBox="0 0 58 12"><path d="M1 6h46" stroke="#1d5fd6" stroke-width="2.2"/><path d="M45 2l9 4-9 4" fill="none" stroke="#1d5fd6" stroke-width="2.2"/></svg>
+          <span><b>同步请求：</b>HTTP / AGUI 入站</span>
+        </div>
+        <div class="legend-line">
+          <svg viewBox="0 0 58 12"><path d="M1 6h46" stroke="#c56a0a" stroke-width="2.2" stroke-dasharray="5 4"/><path d="M45 2l9 4-9 4" fill="none" stroke="#c56a0a" stroke-width="2.2"/></svg>
+          <span><b>事件回包：</b>AGUI 经 SSE 下行</span>
+        </div>
+        <div class="legend-line">
+          <svg viewBox="0 0 58 12"><path d="M1 6h46" stroke="#e5533d" stroke-width="2.2"/><path d="M45 2l9 4-9 4" fill="none" stroke="#e5533d" stroke-width="2.2"/></svg>
+          <span><b>确认卡：</b>暂停 → 决定 → 恢复 run</span>
+        </div>
+        <div class="legend-line">
+          <svg viewBox="0 0 58 12"><path d="M1 6h46" stroke="#0f8a5f" stroke-width="2.2" stroke-dasharray="2 4"/><path d="M45 2l9 4-9 4" fill="none" stroke="#0f8a5f" stroke-width="2.2"/></svg>
+          <span><b>工具结果：</b>清洗后回填模型</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="footer-line">
+    <span>端点由 <code>agentscope-agui-spring-boot-starter</code> 提供；本仓负责门卫、装配与出帧</span>
+    <span>SmartDock · Apache-2.0 · docs/backend-architecture.md</span>
+  </div>
+</div>
+</body>
+</html>

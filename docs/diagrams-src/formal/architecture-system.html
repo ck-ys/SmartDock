@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SmartDock 系统架构</title>
+<link rel="stylesheet" href="poster.css">
+<style>
+  .sys-row { display: flex; align-items: stretch; gap: 0; margin-top: 18px; }
+  .connector { width: 54px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+  .connector .clabel { font-size: 11px; font-weight: 700; color: #475569; text-align: center; width: 52px; line-height: 1.3; }
+  .connector svg { width: 36px; height: 14px; }
+  .client-zone { width: 110px; flex: none; display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 14px 8px; }
+  .client-zone .icon { margin: 0 auto 10px; width: 44px; height: 44px; border-radius: 12px; }
+  .client-zone .icon svg { width: 25px; height: 25px; }
+  .client-zone .name { font-size: 16px; font-weight: 800; }
+  .client-zone .desc { font-size: 12.5px; color: #64748b; margin-top: 7px; line-height: 1.5; }
+  .frontend-zone { width: 260px; flex: none; display: flex; flex-direction: column; }
+  .frontend-zone .card { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+  .backend-zone { display: flex; flex-direction: column; }
+  .backend-zone .backend-row { flex: 1; }
+  .backend-zone .engine-card { display: flex; flex-direction: column; justify-content: center; }
+  .right-zone { width: 280px; flex: none; }
+  .right-zone .sub-label { margin: 10px 0 7px; font-size: 12px; font-weight: 800; color: #a45505; padding-top: 8px; border-top: 1px dashed #efd4ab; }
+  .right-zone .sub-label:first-of-type { border-top: 0; }
+  .frontend-zone .card + .card { margin-top: 9px; }
+  .backend-zone { flex: 1; min-width: 0; }
+  .right-stack { width: 280px; flex: none; display: flex; flex-direction: column; gap: 11px; }
+  .right-stack .zone { flex: 1; }
+  .edge-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 11px; }
+  .edge-pill { font-size: 12.5px; font-weight: 600; color: #174da8; background: #ffffff; border: 1px solid #b9d3fb; border-radius: 6px; padding: 4px 9px; }
+  .backend-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .backend-row + .backend-row { margin-top: 10px; }
+  .engine-card { background: #ffffff; border: 1.5px solid #d8e1ee; border-radius: 11px; padding: 12px 12px 11px; }
+  .engine-card.ai { border-top: 3px solid #e5533d; }
+  .engine-card.profile { border-top: 3px solid #0f8a5f; }
+  .engine-card.demo { border-top: 3px solid #c56a0a; }
+  .engine-card.platform { border-top: 3px solid #1d5fd6; }
+  .engine-head { display: flex; align-items: center; gap: 9px; }
+  .engine-head .name { font-size: 16px; font-weight: 800; line-height: 1.25; }
+  .engine-head .en { font-family: Consolas, monospace; font-size: 11.5px; color: #64748b; display: block; margin-top: 1px; font-weight: 500; }
+  .engine-body { margin-top: 6px; font-size: 13.5px; line-height: 1.55; color: #334155; }
+  .engine-body .short-line { color: #475569; }
+  .engine-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .engine-tags span { font-size: 11.5px; font-weight: 600; padding: 2.5px 7px; border-radius: 5px; background: #f1f5f9; color: #334155; white-space: nowrap; }
+  .engine-tags span.red { background: #fde8e3; color: #b53824; }
+  .engine-tags span.green { background: #dff5ea; color: #0b6e4c; }
+  .engine-tags span.blue { background: #e5efff; color: #174da8; }
+  .store-card { display: flex; align-items: center; gap: 9px; padding: 9px 10px; background: #fff; border: 1.5px solid #efd4ab; border-radius: 10px; }
+  .store-card + .store-card { margin-top: 8px; }
+  .store-card .icon { width: 31px; height: 31px; border-radius: 8px; }
+  .store-card .store-name { font-size: 14px; font-weight: 800; line-height: 1.3; }
+  .store-card .store-desc { font-size: 12px; line-height: 1.4; color: #64748b; margin-top: 2px; }
+  .demo-line { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .demo-line span { font-size: 11.5px; font-weight: 600; padding: 2.5px 7px; border-radius: 5px; background: #fdf0dc; color: #8a4a04; white-space: nowrap; }
+  .flow-caption { margin: 10px 0 0; text-align: center; font-size: 13px; color: #64748b; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M8.5 9.5h7M8.5 12h7M8.5 14.5h4.5"/></svg>
+      </div>
+      <div>
+        <div class="eyebrow">SMARTDOCK · SYSTEM ARCHITECTURE</div>
+        <h1>系统架构</h1>
+        <p class="subtitle">AI 助手 × 用户画像双引擎 · 同进程 · 同权限与租户</p>
+      </div>
+    </div>
+    <div class="chips">
+      <span class="chip"><i></i>Spring Boot 3.5 · Java 21</span>
+      <span class="chip b"><i></i>Vue 3.5 · Vite</span>
+      <span class="chip g"><i></i>PostgreSQL 17</span>
+      <span class="chip g"><i></i>Redis 7</span>
+      <span class="chip o"><i></i>AgentScope 2.1.0-beta2</span>
+    </div>
+  </header>
+
+  <section class="sys-row">
+    <!-- 客户端 -->
+    <div class="zone slate client-zone">
+      <div class="icon slate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>
+      </div>
+      <div class="name">浏览器</div>
+      <div class="desc">工作台<br>企业后台<br>业务系统</div>
+      <div class="pill-row" style="justify-content:center;margin-top:11px">
+        <span class="pill">HTTP :80</span>
+      </div>
+    </div>
+
+    <div class="connector">
+      <span class="clabel">HTTP · SSE</span>
+      <svg viewBox="0 0 40 12"><path d="M1 6h31" stroke="#334155" stroke-width="2.2"/><path d="M29 2l8 4-8 4" fill="none" stroke="#334155" stroke-width="2.2"/></svg>
+    </div>
+
+    <!-- Web 前端节点 -->
+    <div class="zone green frontend-zone">
+      <div class="zone-title">
+        <span class="icon green" style="width:28px;height:28px;border-radius:7px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg></span>
+        Web 前端节点
+      </div>
+      <div class="zone-sub">Vue 3.5 SPA · Nginx / Vite</div>
+
+      <div class="card">
+        <div class="card-title"><span class="icon green" style="width:27px;height:27px;border-radius:7px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4z"/><path d="M8 9l2.5 2.5L8 14M13 15h3"/></svg></span>Vue 3.5 单页应用</div>
+        <div class="pill-row">
+          <span class="pill ok">Nginx :80</span>
+          <span class="pill ok">Vite :5188</span>
+          <span class="pill">Element Plus</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span class="icon blue" style="width:27px;height:27px;border-radius:7px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="13" width="7" height="7" rx="1.5"/></svg></span>三宿主助手</div>
+        <div class="pill-row">
+          <span class="pill">壳层悬浮球</span>
+          <span class="pill">独立工作台</span>
+          <span class="pill">业务页上下文</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span class="icon blue" style="width:27px;height:27px;border-radius:7px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v10H4z"/><path d="M7 10h4M7 14h7"/></svg></span>统一请求与流式</div>
+        <div class="pill-row">
+          <span class="pill">request.ts</span>
+          <span class="pill">aguiClient.ts</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span class="icon orange" style="width:27px;height:27px;border-radius:7px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4v16M5 5h12l-2 4 2 4H5"/></svg></span>Nginx 反代</div>
+        <div class="card-desc"><b>/prod-api</b> → 后端 :8080</div>
+        <div class="pill-row">
+          <span class="pill">SSE 直通</span>
+          <span class="pill">登录限流</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="connector">
+      <span class="clabel">REST<br>AGUI / SSE</span>
+      <svg viewBox="0 0 40 12"><path d="M1 6h31" stroke="#1d5fd6" stroke-width="2.2"/><path d="M29 2l8 4-8 4" fill="none" stroke="#1d5fd6" stroke-width="2.2"/></svg>
+    </div>
+
+    <!-- 后端 -->
+    <div class="zone blue backend-zone">
+      <div class="zone-title">
+        <span class="icon blue" style="width:28px;height:28px;border-radius:7px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h5M11 16.5h5"/></svg></span>
+        后端节点 · ruoyi-admin 组合根
+        <span class="port">:8080 容器</span><span class="port">:8090 本机</span>
+      </div>
+      <div class="zone-sub">Spring Boot 3.5 · Java 21 · 单进程模块化单体</div>
+
+      <div class="edge-strip">
+        <span class="edge-pill">Sa-Token 鉴权</span>
+        <span class="edge-pill">多租户</span>
+        <span class="edge-pill">权限三段式</span>
+        <span class="edge-pill">模块闸</span>
+        <span class="edge-pill">/agui/run/{agentId}</span>
+      </div>
+
+      <div class="backend-row">
+        <div class="engine-card ai">
+          <div class="engine-head">
+            <span class="icon coral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M9 12h.01M15 12h.01M9 16h6M12 4v3"/></svg></span>
+            <div class="name">AI 助手引擎<span class="en">AgentScope 2.1.0-beta2 · Spring AI 1.1.5</span></div>
+          </div>
+          <ul class="dots">
+            <li>ReAct 工具循环</li>
+            <li>六层模型装饰器链</li>
+            <li>技能 · 记忆 · 会话文件</li>
+            <li>写操作确认卡（HITL）</li>
+          </ul>
+          <div class="engine-tags">
+            <span class="red">AGUI / SSE</span><span>16 平台工具</span><span>业务 SPI</span><span>租户 MCP</span>
+          </div>
+        </div>
+
+        <div class="engine-card profile">
+          <div class="engine-head">
+            <span class="icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19V5h16v14H4Z"/><path d="M7 16l3-4 3 2 4-6"/></svg></span>
+            <div class="name">用户画像引擎<span class="en">ruoyi-profile-engine</span></div>
+          </div>
+          <ul class="dots">
+            <li>事件协议 v1 · 幂等</li>
+            <li>身份图谱 resolveAndLink</li>
+            <li>评分 · RFM · 分群 · 复核</li>
+            <li>会话重建 → 日汇总 → 分析</li>
+          </ul>
+          <div class="engine-tags">
+            <span class="green">事件协议 v1</span><span>快照链</span><span>CSV 补录</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="backend-row">
+        <div class="engine-card demo">
+          <div class="engine-head">
+            <span class="icon orange" style="width:30px;height:30px;border-radius:8px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5M8 17h3"/></svg></span>
+            <div class="name">内置采集 demo<span class="en">ruoyi-mission</span></div>
+          </div>
+          <div class="demo-line"><span>任务</span><span>多版本提交</span><span>审核</span><span>通知</span></div>
+        </div>
+        <div class="engine-card platform">
+          <div class="engine-head">
+            <span class="icon blue" style="width:30px;height:30px;border-radius:8px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 4 7v5c0 5 3.5 8 8 9 4.5-1 8-4 8-9V7l-8-4Z"/><path d="M9 12l2 2 4-4"/></svg></span>
+            <div class="name">平台基线<span class="en">ruoyi-system · ruoyi-common</span></div>
+          </div>
+          <div class="pill-row">
+            <span class="pill info">权限</span><span class="pill info">计费</span><span class="pill info">文件安全</span><span class="pill info">调度</span><span class="pill info">扩展市场</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="connector">
+      <span class="clabel">SQL · Redis<br>S3 · HTTPS</span>
+      <svg viewBox="0 0 40 12"><path d="M1 6h31" stroke="#0f8a5f" stroke-width="2.2" stroke-dasharray="5 4"/><path d="M29 2l8 4-8 4" fill="none" stroke="#0f8a5f" stroke-width="2.2"/></svg>
+    </div>
+
+    <!-- 数据与外部 -->
+    <div class="zone orange right-zone">
+      <div class="zone-title">
+        <span class="icon orange" style="width:28px;height:28px;border-radius:7px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span>
+        数据与外部服务
+      </div>
+      <div class="zone-sub">Compose 内网 · 出网 HTTPS</div>
+      <div class="store-card">
+        <span class="icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6"/></svg></span>
+        <div><div class="store-name">PostgreSQL 17 <span class="port">:5432</span></div><div class="store-desc">主库 + agentscope schema</div></div>
+      </div>
+      <div class="store-card">
+        <span class="icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7c6-2 10 2 16 0M4 12c6-2 10 2 16 0M4 17c6-2 10 2 16 0"/></svg></span>
+        <div><div class="store-name">Redis 7 <span class="port">:6379</span></div><div class="store-desc">会话 / 幂等 / 限流 · AOF</div></div>
+      </div>
+      <div class="store-card">
+        <span class="icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M12 12l8-4.5M12 12v9M12 12 4 7.5"/></svg></span>
+        <div><div class="store-name">MinIO <span class="port">:9000</span></div><div class="store-desc">附件与头像（可选）</div></div>
+      </div>
+      <div class="sub-label">外部服务</div>
+      <div class="store-card">
+        <span class="icon coral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></span>
+        <div><div class="store-name">大模型供应商</div><div class="store-desc">OpenAI 兼容 · Key 加密</div></div>
+      </div>
+      <div class="store-card">
+        <span class="icon coral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0V8ZM12 17v4"/></svg></span>
+        <div><div class="store-name">第三方 MCP</div><div class="store-desc">租户级外部工具</div></div>
+      </div>
+      <div class="sub-label">Docker 可选 · 默认关闭</div>
+      <div class="store-card" style="border-style:dashed;border-color:#e5533d;background:#fffaf9">
+        <span class="icon coral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 12h6M12 9v6"/></svg></span>
+        <div><div class="store-name">OpenSandbox · 文档转换</div><div class="store-desc">脚本沙箱 / 转换 worker</div></div>
+      </div>
+    </div>
+  </section>
+
+  <p class="flow-caption">三入口共用一套后端与权限；沙箱与文档转换是仅有的 Docker 可选能力</p>
+
+  <section class="bottom-grid">
+    <div class="panel">
+      <div class="panel-title">端口与入口说明</div>
+      <table class="ports">
+        <tr><td>:80</td><td>前端 Nginx（反代 /prod-api · SSE）</td></tr>
+        <tr><td>:5188</td><td>前端开发服务器（Vite）</td></tr>
+        <tr><td>:8080</td><td>后端容器端口（Compose 内网）</td></tr>
+        <tr><td>:8090</td><td>后端原生默认端口</td></tr>
+        <tr><td>:5432</td><td>PostgreSQL 17</td></tr>
+        <tr><td>:6379</td><td>Redis 7</td></tr>
+        <tr><td>:9000</td><td>MinIO API（控制台 :9001）</td></tr>
+        <tr><td>:8080*</td><td>OpenSandbox（可选，仅内网）</td></tr>
+      </table>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">连接类型说明</div>
+      <div class="legend-row">
+        <svg class="wire" viewBox="0 0 70 12"><path d="M1 6h57" stroke="#1d5fd6" stroke-width="2.4"/><path d="M56 2l9 4-9 4" fill="none" stroke="#1d5fd6" stroke-width="2.4"/></svg>
+        <span><b>HTTP / REST</b> · AGUI SSE</span>
+      </div>
+      <div class="legend-row">
+        <svg class="wire" viewBox="0 0 70 12"><path d="M1 6h57" stroke="#0f8a5f" stroke-width="2.4" stroke-dasharray="6 5"/><path d="M56 2l9 4-9 4" fill="none" stroke="#0f8a5f" stroke-width="2.4"/></svg>
+        <span><b>数据存储</b> · SQL / Redis / S3</span>
+      </div>
+      <div class="legend-row">
+        <svg class="wire" viewBox="0 0 70 12"><path d="M1 6h57" stroke="#64748b" stroke-width="2.4" stroke-dasharray="2 4"/><path d="M56 2l9 4-9 4" fill="none" stroke="#64748b" stroke-width="2.4"/></svg>
+        <span><b>出网调用</b> · 模型 API / MCP</span>
+      </div>
+      <div class="legend-row">
+        <svg class="wire" viewBox="0 0 70 12"><path d="M1 6h57" stroke="#e5533d" stroke-width="2.4" stroke-dasharray="6 4"/><path d="M56 2l9 4-9 4" fill="none" stroke="#e5533d" stroke-width="2.4"/></svg>
+        <span><b>可选能力</b> · 默认关闭，需 Docker</span>
+      </div>
+      <div class="legend-row">
+        <span class="tag gray">端口</span>
+        <span>宿主机默认只发布前端 <b>:80</b></span>
+      </div>
+    </div>
+
+    <div class="panel green-panel">
+      <div class="panel-title">组件说明</div>
+      <div class="comp-grid">
+        <div class="comp">
+          <span class="icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg></span>
+          <div><div class="comp-name">Web 前端</div><div class="comp-desc">Vue 3.5 SPA，统一请求与 AGUI 流</div></div>
+        </div>
+        <div class="comp">
+          <span class="icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/></svg></span>
+          <div><div class="comp-name">ruoyi-admin</div><div class="comp-desc">组合根，装配引擎与端口适配</div></div>
+        </div>
+        <div class="comp">
+          <span class="icon coral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M9 12h.01M15 12h.01M9 16h6M12 4v3"/></svg></span>
+          <div><div class="comp-name">AI 助手引擎</div><div class="comp-desc">ReAct、装饰器链、工具、确认卡</div></div>
+        </div>
+        <div class="comp">
+          <span class="icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5h16v14H4Z"/><path d="M7 16l3-4 3 2 4-6"/></svg></span>
+          <div><div class="comp-name">用户画像引擎</div><div class="comp-desc">事件、身份、评分、分群与分析</div></div>
+        </div>
+        <div class="comp">
+          <span class="icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5M8 17h3"/></svg></span>
+          <div><div class="comp-name">内置采集 demo</div><div class="comp-desc">任务、提交、审核、通知最小闭环</div></div>
+        </div>
+        <div class="comp">
+          <span class="icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 7v5c0 5 3.5 8 8 9 4.5-1 8-4 8-9V7l-8-4Z"/></svg></span>
+          <div><div class="comp-name">平台基线</div><div class="comp-desc">权限、计费、文件安全、调度、市场</div></div>
+        </div>
+        <div class="comp">
+          <span class="icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6"/></svg></span>
+          <div><div class="comp-name">PostgreSQL / Redis</div><div class="comp-desc">主数据、会话状态、幂等与限流</div></div>
+        </div>
+        <div class="comp">
+          <span class="icon slate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 12h6M12 9v6"/></svg></span>
+          <div><div class="comp-name">MinIO / 可选组件</div><div class="comp-desc">附件存储；沙箱与文档转换</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="footer-line">
+    <span><b>密钥：</b>只放外部 <code>backend/config/smartdock.yml</code> 或 <code>deploy/.env</code>，不进仓库与 jar</span>
+    <span>SmartDock · Apache-2.0 · docs/architecture.md / docs/deploy.md</span>
+  </div>
+</div>
+</body>
+</html>

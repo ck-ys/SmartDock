@@ -4,3 +4,11 @@
 # checkout 后 create-mission/SKILL.md 变成 CRLF，两个零漂移护栏测试连跑两次都红。
 # 只钉这一个目录，不动全仓（避免一次性重新规范化所有文件）。
 backend/ruoyi-modules/ruoyi-assistant/src/main/resources/skills/** text eol=lf
+# 本机启动脚本：#!/bin/sh 必须保持 LF，Windows 检出为 CRLF 时 sh 会无法执行
+backend/script/bin/start-backend.sh text eol=lf
+
+# 初始化配置脚本：#!/bin/sh 必须保持 LF
+backend/script/bin/init-backend-config.sh text eol=lf
+# Windows 原生脚本：固定 CRLF（内容为带 BOM 的 UTF-8，兼容 Windows PowerShell 5.1）
+backend/script/bin/init-backend-config.ps1 text eol=crlf
+backend/script/bin/start-backend.ps1 text eol=crlf

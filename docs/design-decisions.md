@@ -375,12 +375,12 @@
 
 **结论**：生产基线不创建 `admin/admin123` 之类的默认账号。全新库的第一个账号必须由运维用环境变量里的口令，在 `/bootstrap` 页创建；这个账号成为 owner，并且首登强制改密。
 
-**现在**：基线 SQL 的 `01..04 + 06/07` 不含演示账号，`05_demo_data.optional.sql` 是可选演示数据；Docker 部署的 initdb 只挂 00–04、06/07、08，`05` 单独挂到 `/opt/smartdock/demo/`，要演示时手工 `psql -f`。首启接口 `/auth/bootstrap/status` 与 `POST /auth/bootstrap` 允许匿名访问但按 IP 限流；口令只从 `SMARTDOCK_BOOTSTRAP_TOKEN` 读，长度不足 16 位视为未配置，空口令永远不通过（`BootstrapTokens`）。创建前锁住部署行并重新数超管，已有超管则拒绝；创建出的账号绑超管角色、写 `pwd_change_required='1'`，并把部署行的 owner 指向它。登录页发现「还没有负责人」时，配了口令就引导到 `/bootstrap`，没配就给一行部署说明；`/bootstrap` 页在没配口令时把表单置灰。
+**现在**：基线 SQL 的 `01..04 + 06/07` 不含演示账号，`05_demo_data.optional.sql` 是可选演示数据；Docker 部署的 initdb 只挂 00–04、06/07、08，`05` 单独挂到 `/opt/smartdock/demo/`，要演示时手工 `psql -f`。首启接口 `/auth/bootstrap/status` 与 `POST /auth/bootstrap` 允许匿名访问但按 IP 限流；口令从配置项 `smartdock.bootstrap.token`（兼容环境变量 `SMARTDOCK_BOOTSTRAP_TOKEN`）读，长度不足 16 位视为未配置，空口令永远不通过（`BootstrapTokens`）。创建前锁住部署行并重新数超管，已有超管则拒绝；创建出的账号绑超管角色、写 `pwd_change_required='1'`，并把部署行的 owner 指向它。登录页发现「还没有负责人」时，配了口令就引导到 `/bootstrap`，没配就给一行部署说明；`/bootstrap` 页在没配口令时把表单置灰。
 
 **为什么**：开源仓库里的默认账号等于公开口令；让运维用环境变量证明「这台机器归我管」，比在文档里写「请记得改密码」可靠。首启口令不落盘、不打日志，日志只写 configured=true/false。
 
 **代价**：
-- 运维必须在首次启动前配好 `SMARTDOCK_BOOTSTRAP_TOKEN`；没配时后端仍能启动，但建不了第一个账号（`deploy.sh` 会给警告）。
+- 运维必须在首次启动前配好 `smartdock.bootstrap.token`（或 `SMARTDOCK_BOOTSTRAP_TOKEN`）；没配时后端仍能启动，但建不了第一个账号（`deploy.sh` 会给警告）。
 - 首启接口是匿名可达的，只能靠限流与常量时间比对兜底；口令强度由运维负责。
 - 演示、截图、种子脚本都需要先手工加载 `05`；文档必须一直写清「生产没有默认账号」。
 - 已有账号的老库升级不需要也不应该再走 `/bootstrap`。

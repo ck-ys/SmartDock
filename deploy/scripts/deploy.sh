@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一键启动 SmartDock（首次会自动建库：postgres 首次初始化时执行 ../backend/script/sql/baseline/*.sql）
+# 一键启动 SmartDock（首次自动建库：postgres 首次初始化时按序执行 deploy/sql/initdb/*.sql，默认跳过 05 演示数据）
 # 用法：cd deploy && cp .env.example .env && 改密码与两把密钥 && ./scripts/deploy.sh
 set -euo pipefail
 

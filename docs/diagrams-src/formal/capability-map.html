@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SmartDock 能力全景与技术生态</title>
+<link rel="stylesheet" href="poster.css">
+<style>
+  .eco { display: grid; grid-template-columns: 210px minmax(0, 1fr) 244px; gap: 13px; margin-top: 18px; align-items: stretch; }
+  .rail { display: flex; flex-direction: column; gap: 10px; }
+  .rail-card { background: #fff; border: 1.5px solid #d8e1ee; border-radius: 12px; padding: 12px 13px; flex: 1; display: flex; flex-direction: column; }
+  .rail-card.green { background: #f7fcfa; border-color: #8fd4b5; }
+  .rail-card.orange { background: #fffaf3; border-color: #efbf7f; }
+  .rail-card.coral { background: #fff8f6; border-color: #f3a79a; }
+  .rail-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 800; color: #0f172a; margin-bottom: 9px; }
+  .rail-title .icon { width: 28px; height: 28px; border-radius: 8px; }
+  .rail-title .icon svg { width: 16px; height: 16px; }
+  .rail-item { display: flex; gap: 7px; align-items: center; font-size: 13.5px; line-height: 1.45; color: #334155; padding: 3px 0; flex: 1; }
+  .rail-item b { color: #0f172a; }
+  .rail-item .dot { width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; flex: none; }
+  .rail-card.green .dot { background: #0f8a5f; }
+  .rail-card.orange .dot { background: #c56a0a; }
+  .rail-card.coral .dot { background: #e5533d; }
+  .rail-tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: #f1f5f9; color: #334155; margin: 3px 4px 0 0; }
+
+  .center { display: flex; flex-direction: column; gap: 11px; }
+  .core-zone { border-radius: 14px; border: 2px solid #86b3f5; background: #f4f8ff; padding: 14px 14px 13px; flex: 1; }
+  .core-head { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; }
+  .core-head .ct { font-size: 18px; font-weight: 800; color: #174da8; }
+  .core-head .cs { font-size: 13px; color: #64748b; margin-left: 2px; }
+  .core-head .chips-mini { margin-left: auto; display: flex; gap: 5px; flex-wrap: wrap; }
+  .core-head .chips-mini span { font-size: 11.5px; font-weight: 600; padding: 2.5px 7px; border-radius: 5px; background: #fff; border: 1px solid #b9d3fb; color: #174da8; }
+  .baseline { background: #fff; border: 1.5px solid #b9d3fb; border-radius: 10px; padding: 9px 11px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 11px; }
+  .baseline .bl { font-size: 13px; font-weight: 800; color: #174da8; flex: none; padding-right: 3px; }
+  .baseline span.b { font-size: 12px; font-weight: 600; color: #334155; background: #f1f5f9; border-radius: 5px; padding: 3px 8px; }
+  .engines { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+  .eng { background: #fff; border: 1.5px solid #d8e1ee; border-radius: 12px; overflow: hidden; }
+  .eng.ai { border-color: #f0b5aa; }
+  .eng.profile { border-color: #a7dcc4; }
+  .eng-head { padding: 10px 12px; display: flex; align-items: center; gap: 9px; }
+  .eng.ai .eng-head { background: #fff3ef; border-bottom: 1.5px solid #f5c9c0; }
+  .eng.profile .eng-head { background: #eefaf5; border-bottom: 1.5px solid #b7e3cf; }
+  .eng-head .icon { width: 32px; height: 32px; border-radius: 8px; }
+  .eng-head .name { font-size: 16px; font-weight: 800; line-height: 1.25; }
+  .eng.ai .eng-head .name { color: #a73522; }
+  .eng.profile .eng-head .name { color: #0b6e4c; }
+  .eng-head .en { display: block; font-family: Consolas, monospace; font-size: 11.5px; color: #64748b; font-weight: 500; margin-top: 1px; }
+  .eng-body { padding: 10px 11px 11px; display: flex; flex-direction: column; gap: 8px; }
+  .sub-layer { border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 9px; background: #fbfdff; }
+  .sub-layer .sl-title { font-size: 12.5px; font-weight: 800; margin-bottom: 5px; display: flex; align-items: center; gap: 6px; }
+  .sub-layer .sl-title i { width: 6px; height: 6px; border-radius: 2px; background: #94a3b8; display: inline-block; }
+  .eng.ai .sub-layer .sl-title { color: #a73522; }
+  .eng.ai .sub-layer .sl-title i { background: #e5533d; }
+  .eng.profile .sub-layer .sl-title { color: #0b6e4c; }
+  .eng.profile .sub-layer .sl-title i { background: #0f8a5f; }
+  .layer-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .layer-chips span { font-size: 12px; font-weight: 600; padding: 3px 7px; border-radius: 5px; background: #f1f5f9; color: #334155; white-space: nowrap; }
+  .eng.ai .layer-chips span { background: #fdeeea; color: #8f2c1c; }
+  .eng.profile .layer-chips span { background: #e4f6ee; color: #095c40; }
+  .chain-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+  .chain-chips span { font-size: 11.5px; font-weight: 700; padding: 3px 6px; border-radius: 5px; background: #fff; border: 1px solid #f0b5aa; color: #a73522; white-space: nowrap; }
+  .chain-chips em { font-style: normal; color: #94a3b8; font-weight: 700; font-size: 11.5px; }
+  .demo-strip { background: #fffaf2; border: 1.5px solid #efbf7f; border-radius: 10px; padding: 10px 12px; display: flex; align-items: center; gap: 9px; }
+  .demo-strip .dt { font-size: 14px; font-weight: 800; color: #a45505; flex: none; }
+  .demo-strip .dd { font-size: 13px; color: #334155; line-height: 1.4; }
+  .demo-strip .chain { margin-left: auto; font-size: 12px; font-weight: 700; color: #a45505; white-space: nowrap; background: #fff; border: 1px solid #efd4ab; border-radius: 5px; padding: 4px 8px; }
+
+  .lower { display: grid; grid-template-columns: 1fr 1.1fr 1.15fr; gap: 13px; margin-top: 14px; }
+  .lower .panel { border-color: #b9d3fb; }
+  .chips-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; justify-content: center; }
+  .chips-row span { font-size: 12.5px; font-weight: 600; padding: 4px 9px; border-radius: 6px; background: #f8fafc; border: 1px solid #d8e1ee; color: #334155; }
+  .chips-row span b { color: #0f172a; }
+  .eco-list { margin: 0; padding: 0; list-style: none; }
+  .eco-list li { display: flex; gap: 7px; align-items: center; font-size: 13px; line-height: 1.5; color: #334155; padding: 5px 0; border-bottom: 1px dashed #e2e8f0; }
+  .eco-list li:last-child { border-bottom: 0; }
+  .eco-list li .n { width: 19px; height: 19px; border-radius: 5px; background: #eef5ff; color: #174da8; font-family: Consolas, monospace; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .eco-list li b { color: #0f172a; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M8.5 9.5h7M8.5 12h7M8.5 14.5h4.5"/></svg>
+      </div>
+      <div>
+        <div class="eyebrow">SMARTDOCK · CAPABILITY ECOSYSTEM</div>
+        <h1>能力全景与技术生态</h1>
+        <p class="subtitle">双引擎 · 平台基线 · 可替换的模型 / 工具 / 存储</p>
+      </div>
+    </div>
+    <div class="chips">
+      <span class="chip"><i></i>AI 助手 × 用户画像</span>
+      <span class="chip b"><i></i>AgentScope 2.1.0-beta2</span>
+      <span class="chip g"><i></i>PostgreSQL 17 · Redis 7</span>
+    </div>
+  </header>
+
+  <section class="eco">
+    <div class="rail">
+      <div class="rail-card green">
+        <div class="rail-title">
+          <span class="icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></span>
+          交互入口
+        </div>
+        <div class="rail-item"><span class="dot"></span><span>智能体工作台</span></div>
+        <div class="rail-item"><span class="dot"></span><span>企业后台</span></div>
+        <div class="rail-item"><span class="dot"></span><span>业务页助手</span></div>
+        <div class="rail-item"><span class="dot"></span><span>业务系统</span></div>
+      </div>
+      <div class="rail-card">
+        <div class="rail-title">
+          <span class="icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v10H4z"/><path d="M7 10h4M7 14h7"/></svg></span>
+          接入协议
+        </div>
+        <div class="rail-item"><span class="dot"></span><span><b>AGUI / SSE</b></span></div>
+        <div class="rail-item"><span class="dot"></span><span><b>REST</b> · /prod-api</span></div>
+        <div class="rail-item"><span class="dot"></span><span><b>事件协议 v1</b></span></div>
+        <div class="rail-item"><span class="dot"></span><span><b>CSV 补录</b></span></div>
+      </div>
+      <div class="rail-card">
+        <div class="rail-title">
+          <span class="icon slate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/></svg></span>
+          部署形态
+        </div>
+        <div class="rail-item"><span class="dot"></span><span>Docker Compose</span></div>
+        <div class="rail-item"><span class="dot"></span><span>原生 Linux / Windows</span></div>
+        <div class="rail-item"><span class="dot"></span><span>Solo / Shared / Org</span></div>
+      </div>
+    </div>
+
+    <div class="center">
+      <div class="core-zone">
+        <div class="core-head">
+          <span class="icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M8.5 10h7M8.5 12.5h7M8.5 15h4.5"/></svg></span>
+          <span class="ct">SmartDock 双引擎运行时</span>
+          <span class="cs">单进程 · 同权限与租户</span>
+          <div class="chips-mini"><span>Spring Boot 3.5</span><span>Java 21</span><span>Vue 3.5</span></div>
+        </div>
+
+        <div class="baseline">
+          <span class="bl">平台基线</span>
+          <span class="b">多租户</span><span class="b">RBAC</span><span class="b">模块闸</span><span class="b">计费</span>
+          <span class="b">文件安全</span><span class="b">调度</span><span class="b">扩展市场</span><span class="b">审计</span>
+        </div>
+
+        <div class="engines">
+          <div class="eng ai">
+            <div class="eng-head">
+              <span class="icon coral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M9 12h.01M15 12h.01M9 16h6M12 4v3"/></svg></span>
+              <div class="name">AI 助手引擎<span class="en">AgentScope 2.1.0-beta2 · Spring AI 1.1.5</span></div>
+            </div>
+            <div class="eng-body">
+              <div class="sub-layer">
+                <div class="sl-title"><i></i>交互与会话</div>
+                <div class="layer-chips"><span>AGUI 28 + 11 帧</span><span>HITL 确认卡</span><span>会话工作区</span><span>自动化任务</span></div>
+              </div>
+              <div class="sub-layer">
+                <div class="sl-title"><i></i>模型调用链（外 → 内）</div>
+                <div class="chain-chips"><span>Billing</span><em>→</em><span>PII</span><em>→</em><span>Memory</span><em>→</em><span>Date</span><em>→</em><span>Skill</span><em>→</em><span>Thinking</span></div>
+              </div>
+              <div class="sub-layer">
+                <div class="sl-title"><i></i>技能、记忆与文件</div>
+                <div class="layer-chips"><span>Skills · SKILL.md</span><span>长期记忆</span><span>会话文件</span><span>doc_toolbox</span></div>
+              </div>
+              <div class="sub-layer">
+                <div class="sl-title"><i></i>工具生态</div>
+                <div class="layer-chips"><span>16 平台工具</span><span>业务 SPI（14）</span><span>租户 MCP</span><span>脚本沙箱 · 可选</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="eng profile">
+            <div class="eng-head">
+              <span class="icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19V5h16v14H4Z"/><path d="M7 16l3-4 3 2 4-6"/></svg></span>
+              <div class="name">用户画像引擎<span class="en">ruoyi-profile-engine · com.smartdock.profile</span></div>
+            </div>
+            <div class="eng-body">
+              <div class="sub-layer">
+                <div class="sl-title"><i></i>事件与身份</div>
+                <div class="layer-chips"><span>事件协议 v1</span><span>幂等账本</span><span>resolveAndLink</span><span>Schema 校验</span></div>
+              </div>
+              <div class="sub-layer">
+                <div class="sl-title"><i></i>评分与运营</div>
+                <div class="layer-chips"><span>评分模型</span><span>RFM</span><span>快照链</span><span>规则分群</span><span>静态名单</span><span>低分复核</span></div>
+              </div>
+              <div class="sub-layer">
+                <div class="sl-title"><i></i>行为分析</div>
+                <div class="layer-chips"><span>30 分钟会话重建</span><span>2s 去抖</span><span>日汇总</span><span>漏斗 · 留存</span><span>自定义分析</span></div>
+              </div>
+              <div class="sub-layer">
+                <div class="sl-title"><i></i>数据接入</div>
+                <div class="layer-chips"><span>ProfileEventPublisher</span><span>CSV 补录</span><span>复用事件账本</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="demo-strip">
+        <span class="icon orange" style="width:30px;height:30px;border-radius:8px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5M8 17h3"/></svg></span>
+        <div class="dt">内置采集 demo · ruoyi-mission</div>
+        <div class="dd">任务 → 多版本提交 → 审核 → 通知</div>
+        <div class="chain">DRAFT → COLLECTING → CLOSED</div>
+      </div>
+    </div>
+
+    <div class="rail">
+      <div class="rail-card orange">
+        <div class="rail-title">
+          <span class="icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></span>
+          模型供应商
+        </div>
+        <div class="rail-item"><span class="dot"></span><span>OpenAI 兼容协议</span></div>
+        <div class="rail-item"><span class="dot"></span><span>自定义 baseUrl</span></div>
+        <div class="rail-item"><span class="dot"></span><span>API Key 加密入库</span></div>
+        <div class="rail-item"><span class="dot"></span><span>用量与费用</span></div>
+      </div>
+      <div class="rail-card">
+        <div class="rail-title">
+          <span class="icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0V8ZM12 17v4"/></svg></span>
+          工具与扩展
+        </div>
+        <div class="rail-item"><span class="dot"></span><span>BizToolProvider SPI</span></div>
+        <div class="rail-item"><span class="dot"></span><span>第三方 MCP</span></div>
+        <div class="rail-item"><span class="dot"></span><span>扩展市场</span></div>
+        <div class="rail-item"><span class="dot"></span><span>Skills · SKILL.md</span></div>
+      </div>
+      <div class="rail-card coral">
+        <div class="rail-title">
+          <span class="icon coral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 12h6M12 9v6"/></svg></span>
+          Docker 可选
+        </div>
+        <div class="rail-item"><span class="dot"></span><span>OpenSandbox 沙箱</span></div>
+        <div class="rail-item"><span class="dot"></span><span>文档转换 worker</span></div>
+        <div class="rail-item"><span class="dot"></span><span>默认关闭</span></div>
+        <div class="rail-item"><span class="dot"></span><span>核心功能不依赖 Docker</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="lower">
+    <div class="panel">
+      <div class="panel-title">数据与存储</div>
+      <div class="chips-row">
+        <span><b>PostgreSQL 17</b> · 主库 + agentscope</span>
+        <span><b>Redis 7</b> · 会话 / 幂等 / 缓存</span>
+        <span><b>MinIO / S3</b> · 附件（可选）</span>
+        <span><b>会话工作区</b> · 本机磁盘</span>
+      </div>
+    </div>
+
+    <div class="panel orange-panel">
+      <div class="panel-title">安全与治理</div>
+      <ul class="eco-list">
+        <li><span class="n">1</span><span><b>密钥不进仓库</b>：外部 YAML / 环境变量</span></li>
+        <li><span class="n">2</span><span><b>权限三层</b>：接口 + 角色 + 租户工具闸</span></li>
+        <li><span class="n">3</span><span><b>写操作默认确认</b>：取消保留上下文</span></li>
+        <li><span class="n">4</span><span><b>数据边界</b>：租户隔离 · PII 脱敏 · 上传审核</span></li>
+      </ul>
+    </div>
+
+    <div class="panel green-panel">
+      <div class="panel-title">生态接入方式</div>
+      <ul class="eco-list">
+        <li><span class="n">A</span><span><b>业务数据</b> → ProfileEventPublisher / CSV</span></li>
+        <li><span class="n">B</span><span><b>业务能力</b> → BizToolProvider SPI</span></li>
+        <li><span class="n">C</span><span><b>外部工具</b> → 租户 MCP</span></li>
+        <li><span class="n">D</span><span><b>界面与流程</b> → 扩展市场 / 模块开关</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="footer-line">
+    <span>同一套引擎服务工作台、企业后台与业务页；模型、对象存储与外部工具可替换，业务数据口径不变</span>
+    <span>SmartDock · Apache-2.0 · docs/architecture.md</span>
+  </div>
+</div>
+</body>
+</html>

@@ -19,7 +19,7 @@ public record BootstrapResult(int code, String message) {
     }
 
     public static BootstrapResult unavailable() {
-        return new BootstrapResult(UNAVAILABLE, "还没配置初始化口令（SMARTDOCK_BOOTSTRAP_TOKEN）");
+        return new BootstrapResult(UNAVAILABLE, "还没配置初始化口令（smartdock.bootstrap.token / SMARTDOCK_BOOTSTRAP_TOKEN）");
     }
 
     public static BootstrapResult unauthorized() {

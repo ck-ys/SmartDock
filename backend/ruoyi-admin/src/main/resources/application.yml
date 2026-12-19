@@ -198,10 +198,11 @@ mybatis-encryptor:
   publicKey:
   privateKey:
 
-# SmartDock 安全密钥（2026-11-02 密钥整改铁律）
-# 只从环境变量注入，仓库与配置文件里禁止出现真实密钥；AES 要求 16/24/32 位 ASCII。
-# 未配置/长度不对/仍用旧版内置钥匙 → 服务拒绝启动（EncryptKeyStartupRunner），
-# 绝不静默回退明文（2026-10-22 首版 14 位密钥事故教训）。
+# SmartDock 安全密钥（2026-11-02 密钥整改；2026-12-19 起支持外部 YAML）
+# 真实密钥禁止写进仓库跟踪文件；本机/可信服务器可放 gitignored 的
+# backend/config/smartdock.yml（由启动脚本加载），或沿用环境变量。
+# AES 要求 16/24/32 位 ASCII；未配置/长度不对/仍用旧版内置钥匙 → 服务拒绝启动
+# （EncryptKeyStartupRunner），绝不静默回退明文（2026-10-22 首版 14 位密钥事故教训）。
 smartdock:
   market:
     # 扩展市场做兼容性判断用的当前应用版本（semver；升级后端时同步改这里）
@@ -214,6 +215,10 @@ smartdock:
     mcp-headers-key: ${SMARTDOCK_MCP_HEADERS_KEY:}
     # 历史密文自动换锁开关（测试/特殊部署可关；生产保持默认开启）
     migration-enabled: ${SMARTDOCK_ENCRYPT_MIGRATION_ENABLED:true}
+
+  bootstrap:
+    # 全新空库首次创建负责人口令（≥16 位）；外部 YAML 可覆盖 smartdock.bootstrap.token
+    token: ${SMARTDOCK_BOOTSTRAP_TOKEN:}
 
 # api接口加密
 api-decrypt:

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>架构图册 · SmartDock</title>
-<meta name="description" content="SmartDock 的架构与流程图合集：产品全景、技术架构、写操作确认、沙箱、部署拓扑、请求链路、画像流水线、demo 状态机。每张图一句话读法，点任意一张放大查看细节。">
+<meta name="description" content="SmartDock 的架构与流程图合集：系统架构、能力全景、请求链路、项目结构、跑脚本沙箱场景五张正式图，以及产品全景、技术架构、写操作确认、部署拓扑、画像流水线、demo 状态机等 SVG 图。每张图一句话读法，点任意一张放大查看细节。">
 <link rel="icon" href="images/brand-mark.svg" type="image/svg+xml">
 <style>
 /* 架构图册页 — 复用开发手册的设计令牌（纸白底、墨色字、单一业务蓝、1px 静边框） */
@@ -111,15 +111,67 @@ body.lb-open{overflow:hidden}
 </header>
 
 <main class="grid" id="grid">
+  <article class="card" id="architecture-system">
+    <button class="thumb" type="button" data-src="images/architecture-system.png" data-w="2880" data-h="2248" data-name="系统架构（正式图）" aria-label="放大查看：系统架构（正式图）">
+      <img src="images/architecture-system.png" alt="系统架构正式图：浏览器 → Web 前端 → 后端组合根（AI 助手引擎 / 用户画像引擎 / 内置 demo / 平台基线）→ 数据与外部服务；含端口、连接类型与组件说明" loading="eager">
+    </button>
+    <div class="meta">
+      <h2>01 · 系统架构（正式图）</h2>
+      <p class="dim">2880 × 2248 · PNG 2x</p>
+      <p class="look"><b>看什么：</b>一条主链路从浏览器到数据面；底部三块是端口说明、连接类型图例与组件说明，部署与代码分工一张看完。</p>
+      <a class="back" href="../README.md#架构与关键流程">回章节 →</a>
+      <button class="open" type="button" data-src="images/architecture-system.png" data-w="2880" data-h="2248" data-name="系统架构（正式图）">放大查看 →</button>
+    </div>
+  </article>
+
+  <article class="card" id="capability-map">
+    <button class="thumb" type="button" data-src="images/capability-map.png" data-w="2880" data-h="1914" data-name="能力全景与技术生态" aria-label="放大查看：能力全景与技术生态">
+      <img src="images/capability-map.png" alt="能力全景与技术生态：左右栏为入口协议与外部生态，中间为双引擎运行时与平台基线，底部为数据、安全与接入方式" loading="eager">
+    </button>
+    <div class="meta">
+      <h2>02 · 能力全景与技术生态</h2>
+      <p class="dim">2880 × 1914 · PNG 2x</p>
+      <p class="look"><b>看什么：</b>左右栏是入口与外部生态，中间两块分别是 AI 助手引擎与用户画像引擎的分层能力；先看两列引擎的差异，再看底部四条接入方式。</p>
+      <a class="back" href="../README.md#架构与关键流程">回章节 →</a>
+      <button class="open" type="button" data-src="images/capability-map.png" data-w="2880" data-h="1914" data-name="能力全景与技术生态">放大查看 →</button>
+    </div>
+  </article>
+
+  <article class="card" id="request-flow">
+    <button class="thumb" type="button" data-src="images/request-flow.png" data-w="2880" data-h="3336" data-name="智能体请求链路（正式图）" aria-label="放大查看：智能体请求链路（正式图）">
+      <img src="images/request-flow.png" alt="智能体请求链路正式图：前端发起、后端鉴权与装配、六层模型装饰器、ReAct 工具循环与确认卡、AGUI/SSE 回包与落账" loading="lazy">
+    </button>
+    <div class="meta">
+      <h2>03 · 智能体请求链路（正式图）</h2>
+      <p class="dim">2880 × 3336 · PNG 2x</p>
+      <p class="look"><b>看什么：</b>四个阶段按 01–04 往下走；03 阶段左边是六层装饰器链（外→内），右边是工具分流与写操作确认卡。</p>
+      <a class="back" href="../README.md#架构与关键流程">回章节 →</a>
+      <button class="open" type="button" data-src="images/request-flow.png" data-w="2880" data-h="3336" data-name="智能体请求链路（正式图）">放大查看 →</button>
+    </div>
+  </article>
+
+  <article class="card" id="project-tree">
+    <button class="thumb" type="button" data-src="images/project-tree.png" data-w="2880" data-h="2248" data-name="项目结构" aria-label="放大查看：项目结构">
+      <img src="images/project-tree.png" alt="项目结构：后端多模块、前端 SPA、部署与文档目录树及每行职责注释" loading="lazy">
+    </button>
+    <div class="meta">
+      <h2>04 · 项目结构</h2>
+      <p class="dim">2880 × 2286 · PNG 2x</p>
+      <p class="look"><b>看什么：</b>先看 backend/ruoyi-modules 的模块清单，再看每行右侧职责短注与底部的依赖铁律。</p>
+      <a class="back" href="../README.md#架构与关键流程">回章节 →</a>
+      <button class="open" type="button" data-src="images/project-tree.png" data-w="2880" data-h="2248" data-name="项目结构">放大查看 →</button>
+    </div>
+  </article>
+
   <article class="card" id="panorama">
     <button class="thumb" type="button" data-src="images/panorama.svg" data-w="1280" data-h="520" data-name="产品全景" aria-label="放大查看：产品全景">
       <img src="images/panorama.svg" alt="产品全景：工作台、管理台、业务系统；AI 助手引擎与用户画像引擎互不依赖" loading="eager">
     </button>
     <div class="meta">
-      <h2>01 · 产品全景</h2>
+      <h2>05 · 产品全景</h2>
       <p class="dim">1280 × 520 · 明暗两版</p>
       <p class="look"><b>看什么：</b>三个入口、两套引擎、一个底座：先看珊瑚色的工具 SPI 线，再看业务事件把画像引擎接在哪。</p>
-      <a class="back" href="../README.md#一张图看懂-smartdock">回章节 →</a>
+      <a class="back" href="../README.md#架构与关键流程">回章节 →</a>
       <button class="open" type="button" data-src="images/panorama.svg" data-w="1280" data-h="520" data-name="产品全景">放大查看 →</button>
     </div>
   </article>
@@ -129,7 +181,7 @@ body.lb-open{overflow:hidden}
       <img src="images/architecture.svg" alt="技术架构：前端、组合根、模块、公共件、数据与外部服务；依赖铁律" loading="eager">
     </button>
     <div class="meta">
-      <h2>02 · 技术架构（代码视角）</h2>
+      <h2>06 · 技术架构（代码视角）</h2>
       <p class="dim">1254 × 1201 · 明暗两版</p>
       <p class="look"><b>看什么：</b>看模块分层与依赖方向；底部红框是「微核心不 import 兄弟模块」的依赖铁律。</p>
       <a class="back" href="architecture.md#1-全局分层">回章节 →</a>
@@ -142,10 +194,10 @@ body.lb-open{overflow:hidden}
       <img src="images/architecture-overview.svg" alt="技术架构简版：客户端、两个引擎加 demo、平台基线、数据与外部服务" loading="eager">
     </button>
     <div class="meta">
-      <h2>03 · 技术架构（简版）</h2>
+      <h2>07 · 技术架构（简版）</h2>
       <p class="dim">866 × 1098 · 明暗两版</p>
       <p class="look"><b>看什么：</b>三个引擎列并排：画像、内置 demo、智能体；底座与数据面在下面两层。</p>
-      <a class="back" href="../README.md#技术架构">回章节 →</a>
+      <a class="back" href="../README.md#架构与关键流程">回章节 →</a>
       <button class="open" type="button" data-src="images/architecture-overview.svg" data-w="866" data-h="1098" data-name="技术架构（简版）">放大查看 →</button>
     </div>
   </article>
@@ -155,24 +207,24 @@ body.lb-open{overflow:hidden}
       <img src="images/hitl-flow.svg" alt="写操作确认：风险闸分流，写操作出确认卡，确认后落库，全程审计" loading="eager">
     </button>
     <div class="meta">
-      <h2>04 · 写操作确认（HITL）</h2>
+      <h2>08 · 写操作确认（HITL）</h2>
       <p class="dim">1158 × 229 · 明暗两版</p>
       <p class="look"><b>看什么：</b>读只读与写操作两条分叉：确认卡是唯一落库入口，取消不执行但保留草稿。</p>
-      <a class="back" href="../README.md#写操作先确认hitl">回章节 →</a>
+      <a class="back" href="agent-engine.md">回章节 →</a>
       <button class="open" type="button" data-src="images/hitl-flow.svg" data-w="1158" data-h="229" data-name="写操作确认（HITL）">放大查看 →</button>
     </div>
   </article>
 
   <article class="card" id="sandbox-flow">
-    <button class="thumb" type="button" data-src="images/sandbox-flow.svg" data-w="1000" data-h="96" data-name="沙箱执行" aria-label="放大查看：沙箱执行">
-      <img src="images/sandbox-flow.svg" alt="沙箱执行：一次性容器、非 root、只读根与白名单、限时限内存、跑完销毁" loading="eager">
+    <button class="thumb" type="button" data-src="images/sandbox-scenario.png" data-w="2880" data-h="1800" data-name="跑脚本沙箱场景" aria-label="放大查看：跑脚本沙箱场景">
+      <img src="images/sandbox-scenario.png" alt="跑脚本沙箱场景：会话文件夹 → 确认卡 → 一次性容器 → 结果回写；本机 Docker 路线与 OpenSandbox 服务路线的隔离差异，默认关闭" loading="eager">
     </button>
     <div class="meta">
-      <h2>05 · 沙箱执行</h2>
-      <p class="dim">1000 × 96 · 明暗两版</p>
-      <p class="look"><b>看什么：</b>看默认关闭这道前提：打开后容器非 root、只读根、白名单、限时限内存，跑完销毁。</p>
-      <a class="back" href="../README.md#沙箱执行默认关闭">回章节 →</a>
-      <button class="open" type="button" data-src="images/sandbox-flow.svg" data-w="1000" data-h="96" data-name="沙箱执行">放大查看 →</button>
+      <h2>09 · 跑脚本沙箱场景</h2>
+      <p class="dim">2880 × 1800 · PNG 2x</p>
+      <p class="look"><b>看什么：</b>文件进 → 确认卡 → 一次性容器 → 结果回写；两条路线的隔离墙不同，默认关闭且不是强隔离。</p>
+      <a class="back" href="sandbox.md">回章节 →</a>
+      <button class="open" type="button" data-src="images/sandbox-scenario.png" data-w="2880" data-h="1800" data-name="跑脚本沙箱场景">放大查看 →</button>
     </div>
   </article>
 
@@ -181,10 +233,10 @@ body.lb-open{overflow:hidden}
       <img src="images/deploy-topology.svg" alt="部署拓扑：浏览器、前端、后端、数据面、模型供应商与可选沙箱" loading="eager">
     </button>
     <div class="meta">
-      <h2>06 · 部署拓扑</h2>
+      <h2>10 · 部署拓扑</h2>
       <p class="dim">1085 × 591 · 明暗两版</p>
       <p class="look"><b>看什么：</b>浏览器只连前端；后端连数据面与模型供应商；沙箱是虚线，可选且默认关闭。</p>
-      <a class="back" href="../README.md#部署拓扑">回章节 →</a>
+      <a class="back" href="deploy.md">回章节 →</a>
       <button class="open" type="button" data-src="images/deploy-topology.svg" data-w="1085" data-h="591" data-name="部署拓扑">放大查看 →</button>
     </div>
   </article>
@@ -194,10 +246,10 @@ body.lb-open{overflow:hidden}
       <img src="images/ai-flow.svg" alt="智能体请求链路：接入、ReAct 循环、工具面、AGUI/SSE 输出与审计" loading="eager">
     </button>
     <div class="meta">
-      <h2>07 · 智能体请求链路</h2>
+      <h2>11 · 智能体请求链路</h2>
       <p class="dim">1067 × 1002 · 明暗两版</p>
       <p class="look"><b>看什么：</b>从 Composer 到 SSE：重点看 ReAct 循环里「装饰器链 → 工具决策 → 工具面 → 回填」这一圈。</p>
-      <a class="back" href="../README.md#一次请求怎么跑">回章节 →</a>
+      <a class="back" href="agent-engine.md">回章节 →</a>
       <button class="open" type="button" data-src="images/ai-flow.svg" data-w="1067" data-h="1002" data-name="智能体请求链路">放大查看 →</button>
     </div>
   </article>
@@ -207,7 +259,7 @@ body.lb-open{overflow:hidden}
       <img src="images/profile-flow.svg" alt="用户画像：业务动作 → 事件入口 → 事件表 → 维度打分 → 快照" loading="eager">
     </button>
     <div class="meta">
-      <h2>08 · 用户画像流水线</h2>
+      <h2>12 · 用户画像流水线</h2>
       <p class="dim">1156 × 434 · 明暗两版</p>
       <p class="look"><b>看什么：</b>业务动作只发事件；规则面板在下面，打分与窗口都是配置，不改代码。</p>
       <a class="back" href="profile-engine.md">回章节 →</a>
@@ -220,17 +272,17 @@ body.lb-open{overflow:hidden}
       <img src="images/business-flow.svg" alt="内置 demo：任务与提交两张状态机，以及每次迁移的通知与画像事件" loading="eager">
     </button>
     <div class="meta">
-      <h2>09 · 内置 demo 状态机</h2>
+      <h2>13 · 内置 demo 状态机</h2>
       <p class="dim">1112 × 768 · 明暗两版</p>
       <p class="look"><b>看什么：</b>任务三态与提交三态并排；每次迁移的副作用在底部，包括五类画像事件。</p>
-      <a class="back" href="../README.md#内置-demo">回章节 →</a>
+      <a class="back" href="usage.md">回章节 →</a>
       <button class="open" type="button" data-src="images/business-flow.svg" data-w="1112" data-h="768" data-name="内置 demo 状态机">放大查看 →</button>
     </div>
   </article>
 </main>
 
 <footer class="foot">
-  <p>收录 9 张：<code>panorama</code>、<code>architecture</code>、<code>architecture-overview</code>、<code>hitl-flow</code>、<code>sandbox-flow</code>、<code>deploy-topology</code>、<code>ai-flow</code>、<code>profile-flow</code>、<code>business-flow</code>；每张都有明暗两版（<code>*-dark.svg</code>）。源文件在 <code>diagrams-src/</code>（构建步骤见其 README；导出后会扁平化 SVG，Gitee 才能直接显示），改完跑 <code>scripts/check-readme-visuals.mjs</code> 校验。</p>
+  <p>共 13 张：<code>architecture-system</code>、<code>capability-map</code>、<code>request-flow</code>、<code>project-tree</code>、<code>sandbox-scenario</code> 五张正式图（PNG 2x，源文件在 <code>diagrams-src/formal/</code>，由 <code>build-formal.mjs</code> 渲染）；以及 <code>panorama</code>、<code>architecture</code>、<code>architecture-overview</code>、<code>hitl-flow</code>、<code>deploy-topology</code>、<code>ai-flow</code>、<code>profile-flow</code>、<code>business-flow</code> 八张 SVG 图（各带 <code>*-dark.svg</code>，由 <code>build.mjs</code> 扁平化导出）。改完跑 <code>scripts/check-readme-visuals.mjs</code> 校验。</p>
   <p>更细的流程图与分层图在后端开发手册（34 张）与前端开发手册（20 张），那两份手册自带逐步演示与分步聚焦。</p>
 </footer>
 

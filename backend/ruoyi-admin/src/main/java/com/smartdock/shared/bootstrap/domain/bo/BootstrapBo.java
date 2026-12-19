@@ -13,7 +13,7 @@ import lombok.Data;
 @Data
 public class BootstrapBo {
 
-    /** 运维在环境变量 SMARTDOCK_BOOTSTRAP_TOKEN 里配的初始化口令 */
+    /** 运维在 smartdock.bootstrap.token（或环境变量 SMARTDOCK_BOOTSTRAP_TOKEN）里配的初始化口令 */
     private String token;
 
     /** 负责人账号（2–30 位） */

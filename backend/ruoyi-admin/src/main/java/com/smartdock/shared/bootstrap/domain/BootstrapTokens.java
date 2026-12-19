@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /**
- * 首启口令的判定（B5 §3）：只从环境变量读，长度 ≥ 16 才算配置好；比对用常量时间。
+ * 首启口令的判定（B5 §3）：从配置项 smartdock.bootstrap.token（兼容环境变量）读取，长度 ≥ 16 才算配置好；比对用常量时间。
  *
  * <p>没配 = 空串 = 永远不通过，不做「空口令也能进」的降级；不通过时给前端的话不透露「差几位」。</p>
  *
