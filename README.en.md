@@ -62,46 +62,28 @@ See [architecture.md](docs/architecture.md), [diagrams.html](docs/diagrams.html)
 
 ## Quick start
 
-Pick a route for your environment first. All routes run the same backend and frontend; only how PostgreSQL / Redis are provided and whether Docker-backed optional features are available differs.
+All three routes run the same backend and frontend; they differ only in how PostgreSQL / Redis are provided and whether Docker-backed optional features are available. Pick a route, then follow three steps: **pick a route → start the backend → start the frontend and complete first-run setup**.
 
-| Your environment | Recommended route | Setup | Available features |
-|---|---|---|---|
-| Linux / macOS, or Windows 10/11 + WSL2 + Docker Desktop | **Route A: Docker Compose** | Build jar/dist, then `docker compose up -d --build` | All core features; sandbox and document conversion are optional (off by default, see deploy guide) |
-| Windows only, no WSL2 / Docker Desktop | **Route B: native Windows (PowerShell)** | Native JDK/Maven/Node + local or remote PostgreSQL 17 and Redis 7 | All core features; no Docker sandbox, no PPT-to-PDF / PPT preview |
-| WSL2 without Docker Desktop | **Route C (Linux native inside WSL2)**, or Route B | Install native dependencies and run shell scripts | Same as Route B; no Docker sandbox or document conversion |
-| Linux / macOS bare metal without Docker | **Route C: native Linux / macOS** | Native PostgreSQL 17 / Redis 7 + shell scripts | Same as Route B; no Docker sandbox or document conversion |
-
-**Capability boundaries** (so you do not hit a dead end halfway):
-
-| Capability | Route A (Docker Compose) | Routes B / C (native, no Docker) |
+| Your environment | Route | What you need |
 |---|---|---|
-| Chat, skills, write-action confirmation, automations, external MCP tools | Yes | Yes |
-| Session folder (upload copies; text / Word / Excel / PDF preview) | Yes | Yes |
-| Document toolbox `doc_toolbox` (read/edit Excel, Word, PPT, PDF; save-as and save as Word) | Yes | Yes (runs inside the backend JVM, no Docker) |
-| User profile, analytics, enterprise admin | Yes | Yes |
-| Assistant script execution (sandbox) | Optional, off by default; configure OpenSandbox or the Docker channel per [sandbox guide](docs/sandbox.md) | No (needs Docker; on Windows this requires Docker Desktop + WSL2) |
-| PPT / PPTX to PDF, PPT inline preview | Optional, off by default; enable conversion workers per [deploy guide](docs/deploy.md) | No (requires Docker conversion workers; legacy `.ppt` must first be saved as `.pptx`) |
-| Session attachments / avatars (object storage) | Yes (MinIO is part of Compose) | Optional: install or connect MinIO / S3-compatible storage; core chat and session files work without it |
+| Linux / macOS, or Windows 10/11 + WSL2 + Docker Desktop | **Route A: Docker Compose stack** | Docker Engine 24+ / Compose v2; the build machine also needs JDK 21, Maven 3.8+ and Node.js ≥ 20.19 |
+| Windows 10/11 without Docker / WSL2 | **Route B: native Windows (PowerShell)** | JDK 21, Maven 3.8+, Node.js ≥ 20.19, PostgreSQL 17, reachable Redis 7 |
+| Linux / macOS bare metal, or inside WSL2 on Windows (no Docker Desktop) | **Route C: native Linux / macOS (including WSL2)** | Same as above, installed on the host or inside WSL2 |
+
+**Capability boundaries** (know before you start):
+
+| Capability | Route A (Compose) | Routes B / C (native) |
+|---|---|---|
+| Chat, skills, write-action confirmation, automations, MCP, session folder, document toolbox, profile & analytics, admin | Yes | Yes |
+| Assistant script execution (sandbox) | Optional, off by default; enable per [sandbox guide](docs/sandbox.md) | No (requires Docker) |
+| PPT / PPTX to PDF, PPT inline preview | Optional, off by default; enable conversion workers per [deploy guide](docs/deploy.md) | No (requires Docker conversion workers; save legacy `.ppt` as `.pptx` first) |
+| Session attachments / avatars (object storage) | Yes (MinIO is included in Compose) | Optional; install or connect MinIO / S3; core features and session files work without it |
 
 > All routes need PostgreSQL 17 and Redis 7. Model provider keys are never in the repo: enter them after startup at Enterprise Admin → Platform Settings → AI Models & Keys. MinIO, sandbox and document conversion are optional.
 
-**Required settings** (Routes B/C write `backend/config/smartdock.yml`; Route A sets the matching variables in `deploy/.env`)
+### Route A: Docker Compose stack (Linux / macOS / Windows + WSL2 + Docker Desktop)
 
-| YAML key / environment variable | Purpose | Requirement |
-|---|---|---|
-| `smartdock.encrypt.ai-config-key` / `SMARTDOCK_AI_CONFIG_KEY` | Encrypts provider API keys stored in the database | 16/24/32 visible ASCII chars; the two keys must differ |
-| `smartdock.encrypt.mcp-headers-key` / `SMARTDOCK_MCP_HEADERS_KEY` | Encrypts MCP request-header tokens stored in the database | Same; the two keys must differ |
-| `smartdock.bootstrap.token` / `SMARTDOCK_BOOTSTRAP_TOKEN` | First-owner token for `/bootstrap` on a fresh database | ≥16 chars; not needed for existing data |
-
-- Why external config: provider API keys and MCP header tokens are encrypted before storage in PostgreSQL; real secrets stay only in gitignored local/trusted-server config or environment variables — never committed and never packaged into the jar.
-- Existing databases must keep their original two encryption keys; regenerating them makes old ciphertext unreadable (rotation: see [deploy guide](docs/deploy.md)).
-- `.env` in Route A and the YAML keys in Routes B/C are two ways to set the same settings; containers/CI can keep using the three environment variables.
-
-### Route A: Docker Compose (Linux / macOS / Windows + WSL2 + Docker Desktop)
-
-Prerequisites: Docker Engine 24+ and Docker Compose v2; the build machine also needs JDK 21, Maven 3.8+ and Node.js ≥ 20.19.
-
-Run from the repository root:
+Run from the repository root. Step 1 builds the jar and dist on your machine; Compose images package those artifacts, so the build machine needs JDK 21, Maven 3.8+ and Node.js ≥ 20.19.
 
 ```bash
 # 1) Build artifacts (backend/ruoyi-admin/target/ruoyi-admin.jar and frontend/dist/)
@@ -118,19 +100,20 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-- Check `docker compose ps`: the five core services should be running/healthy. Open `http://localhost` (`HTTP_PORT` defaults to 80): a fresh database goes to `/bootstrap`, where `SMARTDOCK_BOOTSTRAP_TOKEN` creates the first owner and forces a password change; existing databases log in directly.
-- On Windows this route needs **Docker Desktop with the WSL2 backend (Linux containers)**; run the commands in a WSL2 Linux shell. Compose starts only the five core services (postgres, redis, minio, backend, frontend); enable sandbox or document conversion separately per the deploy guide.
+- `docker compose ps` should show postgres / redis / minio / backend / frontend running or healthy; open `http://localhost` (`HTTP_PORT` in `.env` defaults to 80; change it if occupied).
+- A fresh database goes to `/bootstrap`, where `SMARTDOCK_BOOTSTRAP_TOKEN` creates the first owner and forces a password change; existing databases log in directly.
+- On Windows this route needs **Docker Desktop with the WSL2 backend (Linux containers)**; run the build and compose commands in a WSL2 Linux shell. Sandbox and document conversion are off by default; enable them per the deploy guide.
 - Full environment variables, data directories, upgrades and backups: [deploy guide](docs/deploy.md).
 
-### Route B: native Windows (no WSL2 / Docker Desktop)
+### Route B: native Windows (PowerShell, no Docker)
 
 Prerequisites: Windows 10/11, JDK 21, Maven 3.8+, Node.js ≥ 20.19, PostgreSQL 17 and a reachable Redis 7.
 
 - Install PostgreSQL 17 with the official Windows installer and add `C:/Program Files/PostgreSQL/17/bin` to PATH (or use full paths to psql).
 - There is no official native Redis 7 build for Windows: connect to a remote Linux Redis 7, or install a Redis 7-compatible service on Windows. The examples assume `127.0.0.1:6379`.
-- Object storage (attachments/avatars) is optional: skip MinIO for core use, or start MinIO on Windows / connect to a remote one and update the `endpoint` in `sys_oss_config`.
+- Object storage (attachments/avatars) is optional: skip it for core use, or start MinIO on Windows / connect to a remote one and update the `endpoint` in `sys_oss_config`.
 
-Run in PowerShell from the repository root:
+Run in PowerShell from the repository root. Route A runs the baseline SQL automatically on first container start; native routes run it once by hand:
 
 ```powershell
 # 1) Create the database and apply baseline SQL (optional 05 demo data is skipped by default)
@@ -157,13 +140,14 @@ mvn clean package -DskipTests
 ./script/bin/start-backend.ps1
 ```
 
-- `init-backend-config.ps1` writes gitignored `backend/config/smartdock.yml` and prints the first-boot token. Existing databases should skip it and fill their original two keys (plus optional token) into that file; template: `backend/config.example.yml`.
-- The backend defaults to local `127.0.0.1:5432/smartdock` and `127.0.0.1:6379/0`. Override user, password, host or port by appending Spring arguments:
+- `init-backend-config.ps1` is only for a fresh database: it writes gitignored `backend/config/smartdock.yml` and prints the first-boot token. Existing databases skip it and keep their original two keys (see "Configuration reference" below).
+- The backend defaults to local `127.0.0.1:5432/smartdock` (user `postgres`, password `postgres`) and `127.0.0.1:6379/0` (no password). If your connection differs, append Spring override arguments:
 
 ```powershell
 ./script/bin/start-backend.ps1 --spring.datasource.dynamic.datasource.master.password='your-db-password' --spring.data.redis.password='your-redis-password'
 ```
-- Keep the backend terminal running until `Started DromaraApplication` appears; open another PowerShell for the frontend:
+
+- Keep the terminal running once `Started DromaraApplication` appears; **open another PowerShell, go to the repository root** and start the frontend:
 
 ```powershell
 cd frontend
@@ -171,11 +155,11 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5188`; a fresh database goes to `/bootstrap` with the token printed above to create the first owner and change the password. Then enter a model provider key at Enterprise Admin → Platform Settings → AI Models & Keys and return to the Agent Workspace to chat, use skill cards and see confirmation cards. Core features need no Docker; sandbox and document conversion are unavailable on this route (the UI reports that explicitly).
+Open `http://localhost:5188`; a fresh database goes to `/bootstrap` with the token printed above to create the first owner and change the password. Then enter a model provider key at Enterprise Admin → Platform Settings → AI Models & Keys and return to the Agent Workspace to chat, use skill cards and see confirmation cards.
 
-### Route C: native Linux / macOS (no Docker; also WSL2 without Docker Desktop)
+### Route C: native Linux / macOS (including WSL2, no Docker Desktop)
 
-Prerequisites: JDK 21, Maven 3.8+, Node.js ≥ 20.19, PostgreSQL 17 and Redis 7. Install and start PostgreSQL and Redis with your package manager. For WSL2 without Docker Desktop, install these inside WSL2 and run all commands in the WSL2 terminal.
+Prerequisites: JDK 21, Maven 3.8+, Node.js ≥ 20.19, PostgreSQL 17 and Redis 7. Install and start PostgreSQL and Redis with your package manager. For WSL2 without Docker Desktop, install them inside WSL2 and run all commands in the WSL2 terminal. Object storage (attachments/avatars) is optional; core features work without it.
 
 ```bash
 # 1) Create the database and apply baseline SQL (optional 05 demo data is skipped by default)
@@ -197,7 +181,16 @@ mvn clean package -DskipTests
 ./script/bin/start-backend.sh
 ```
 
-Keep the backend terminal running until `Started DromaraApplication` appears; open another terminal for the frontend:
+- `init-backend-config.sh` is only for a fresh database: it writes gitignored `backend/config/smartdock.yml` and prints the first-boot token. Existing databases skip it and keep their original two keys (see "Configuration reference" below).
+- The backend defaults to local `127.0.0.1:5432/smartdock` (user `postgres`, password `postgres`) and `127.0.0.1:6379/0` (no password). If your connection differs, append Spring override arguments:
+
+```bash
+./script/bin/start-backend.sh \
+  --spring.datasource.dynamic.datasource.master.password='your-db-password' \
+  --spring.data.redis.password='your-redis-password'
+```
+
+- Keep the terminal running once `Started DromaraApplication` appears; **open another terminal, go to the repository root** and start the frontend:
 
 ```bash
 cd frontend
@@ -205,13 +198,21 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5188`; a fresh database goes to `/bootstrap` with the token to create the first owner and change the password, then enter a model key in Enterprise Admin. If your connection is not the local default, append Spring override arguments after `start-backend.sh`:
+Open `http://localhost:5188`; a fresh database goes to `/bootstrap` with the token to create the first owner and change the password, then enter a model key in Enterprise Admin.
 
-```bash
-./script/bin/start-backend.sh --spring.data.redis.password='your-redis-password'
-```
+### Configuration reference (all routes)
 
-Without Docker, sandbox script execution and document conversion are unavailable; use Route A or install Docker and follow the [deploy guide](docs/deploy.md) to enable them.
+Three settings cover all required config: Route A puts them in `deploy/.env` (same environment-variable names); Routes B/C put them in `backend/config/smartdock.yml` (auto-generated for a fresh database by `init-backend-config`).
+
+| YAML key / environment variable | Purpose | Requirement |
+|---|---|---|
+| `smartdock.encrypt.ai-config-key` / `SMARTDOCK_AI_CONFIG_KEY` | Encrypts provider API keys stored in the database | 16/24/32 visible ASCII chars |
+| `smartdock.encrypt.mcp-headers-key` / `SMARTDOCK_MCP_HEADERS_KEY` | Encrypts MCP request-header tokens stored in the database | Same; the two keys must differ |
+| `smartdock.bootstrap.token` / `SMARTDOCK_BOOTSTRAP_TOKEN` | First-owner token for `/bootstrap` on a fresh database | ≥16 chars; not needed for existing data |
+
+- Why external config: provider API keys and MCP header tokens are encrypted before storage in PostgreSQL; real secrets stay only in gitignored local/trusted-server config or environment variables — never committed and never packaged into the jar.
+- Existing databases: keep the original two encryption keys; regenerating them makes old ciphertext unreadable (template: `backend/config.example.yml`; rotation: see [deploy guide](docs/deploy.md)).
+- `.env` in Route A and the YAML keys in Routes B/C are two ways to set the same settings; containers/CI can keep using the three environment variables.
 
 ## Boundaries and honest notes
 
