@@ -62,18 +62,22 @@ Skip `05_demo_data.optional.sql` for a clean production baseline; load it manual
 
 ### 2. Set keys and start the backend (8090)
 
-Why: the backend encrypts stored provider API keys and MCP request-header tokens before writing them to PostgreSQL, and reads the encryption keys only from environment variables (never from source, config, or the database). It refuses to start if the keys are missing or invalid. `SMARTDOCK_AI_CONFIG_KEY` protects provider API keys; `SMARTDOCK_MCP_HEADERS_KEY` protects MCP header tokens. They must differ and each must be 16/24/32 visible ASCII characters. On a fresh database, set a bootstrap token (≥16 chars); you will use it in step 3 to create the first owner. Existing installations keep their original two keys. Why 8090: the frontend dev server on 5188 proxies API calls to `http://localhost:8090`.
+Why: the backend encrypts stored provider API keys and MCP request-header tokens before writing them to PostgreSQL. The encryption keys come only from environment variables — never from source, `application.yml`, or the database (`application.yml` is tracked and packaged into the jar). For local native runs, put the three values in `backend/.env` (gitignored): the launcher script exports them into the environment, so you do not repeat `export` in every terminal. `SMARTDOCK_AI_CONFIG_KEY` protects provider API keys; `SMARTDOCK_MCP_HEADERS_KEY` protects MCP header tokens. They must differ and each must be 16/24/32 visible ASCII characters, otherwise the backend refuses to start. On a fresh database set a bootstrap token (≥16 chars) for step 3; existing installations keep their original two keys. Port 8090: the 5188 dev server proxies API calls to `http://localhost:8090`.
 
 ```bash
-export SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24)
-export SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24)
-export SMARTDOCK_BOOTSTRAP_TOKEN=$(openssl rand -hex 16)
+# fresh database only; for an existing database, put your original two keys into backend/.env
+cat > backend/.env <<EOF
+SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24)
+SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24)
+SMARTDOCK_BOOTSTRAP_TOKEN=$(openssl rand -hex 16)
+EOF
+chmod 600 backend/.env
 cd backend
 mvn clean package -DskipTests
-java -Duser.timezone=GMT+8 -jar ruoyi-admin/target/ruoyi-admin.jar --server.port=8090
+./script/bin/start-backend.sh
 ```
 
-Keep the backend terminal running and confirm `http://127.0.0.1:8090/` returns 200 (`Started DromaraApplication` in the log).
+Keep the backend terminal running and confirm `http://127.0.0.1:8090/` returns 200 (`Started DromaraApplication` in the log). Script reference: `backend/.env.example`.
 
 ### 3. Start the frontend (5188) and finish bootstrap
 
