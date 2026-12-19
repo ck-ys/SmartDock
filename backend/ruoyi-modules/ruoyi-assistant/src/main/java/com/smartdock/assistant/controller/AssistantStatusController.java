@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.domain.model.AssistantConfig;
 import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
+import com.smartdock.assistant.infrastructure.AssistantWebSearchQuota;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.query.AssistantStatusContextService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
@@ -253,6 +254,13 @@ public class AssistantStatusController extends BaseController {
         out.put("quotaDisabled", limits.disabled());
         out.put("websearchUsedToday", webSearchQuota.searchesUsed(tenantId, userId));
         out.put("websearchLimit", limits.websearchLimit());
+        // 2026-12-19 搜索增强（WP-C）：每回合 8 / 每会话 40 / 10 分钟缓存复用常量 + 本会话已用
+        // （按 threadId 取会话键；键含 userId 天然只读到本人自己的计数；其他旧字段保持不变）
+        out.put("websearchTurnLimit", AssistantWebSearchQuota.TURN_LIMIT);
+        out.put("websearchSessionLimit", AssistantWebSearchQuota.SESSION_LIMIT);
+        out.put("websearchCacheMinutes", AssistantWebSearchQuota.CACHE_TTL_SECONDS / 60);
+        out.put("websearchSessionUsed", threadId == null || threadId.isBlank()
+            ? 0L : webSearchQuota.sessionUsed(tenantId, userId, threadId));
         // 额度三级管控批（2026-11-26 / Q8=3）：个人今日积分额度 + 上限是哪来的。
         // 只在积分模式下发（钱包模式没这个概念，下发会让状态卡凭空多一行）；
         // creditLimitSource 供前端写「个人设置 / 企业默认 / 套餐建议值 / 平台兜底」

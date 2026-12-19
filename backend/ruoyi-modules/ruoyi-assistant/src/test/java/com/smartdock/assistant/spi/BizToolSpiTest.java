@@ -153,7 +153,7 @@ class BizToolSpiTest {
         com.smartdock.assistant.engine.core.ToolRegistry.ToolDeps emptyDeps =
             new com.smartdock.assistant.engine.core.ToolRegistry.ToolDeps(
                 null, null, null, null, null, Boolean.FALSE, "t", "000000", "000000", null, null, null, null, null, null,
-                java.nio.file.Path.of("."), null, null, true);
+                java.nio.file.Path.of("."), null, null, true, null);
         Toolkit toolkit = new Toolkit();
         Set<String> registered = com.smartdock.assistant.engine.core.ToolRegistry.registerAll(toolkit,
             identity(2, Set.of("*:*:*")), emptyDeps, PermissionContextState.builder(), null);

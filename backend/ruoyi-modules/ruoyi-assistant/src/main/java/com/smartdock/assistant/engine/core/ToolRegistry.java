@@ -5,6 +5,9 @@ import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
 import com.smartdock.assistant.engine.runtime.AssistantRuntimeProbeHolder;
 import com.smartdock.assistant.engine.runtime.ProcessCommandRunner;
 import com.smartdock.assistant.engine.runtime.RuntimeConfig;
+import com.smartdock.assistant.engine.subagent.DispatchSubagentTools;
+import com.smartdock.assistant.engine.subagent.SubagentToolDeps;
+import com.smartdock.assistant.engine.subagent.WaitSubagentsTools;
 import com.smartdock.assistant.engine.tools.ConvertDocumentTool;
 import com.smartdock.assistant.engine.tools.JobOutputTool;
 import com.smartdock.assistant.engine.tools.ReportBlockedCapabilityTool;
@@ -90,7 +93,9 @@ public final class ToolRegistry {
          *  {@link #registerAll} 给内置工具建「按档位放行」的规则时会往这个 hook 里登记一笔） */
         com.smartdock.assistant.engine.core.AssistantActionLedgerHook actionLedger,
         /** Q5 甲：当前装配面有没有真人可答（false=自动化/后台，ask_user 不注册） */
-        boolean interactive
+        boolean interactive,
+        /** 子智能体派活/收结果依赖（Provider/MCP 注册完成后回填父工具快照；null=测试未接） */
+        SubagentToolDeps subagent
     ) {
     }
 
@@ -126,16 +131,20 @@ public final class ToolRegistry {
 
     /** 全部平台工具的唯一清单（顺序即注册顺序，新增工具只改这里；守卫测试直读）。 */
     public static final List<ToolSpec> SPECS = List.of(
-        // 联网搜索（题10 案1 2026-10-31：默认可用，可停用）：会话未被用户显式停用、且本租户
-        // 已配置可用搜索 key 才注册 schema（任一不满足=模型看不见）；工具内仍保留 DISABLED 兜底
-        // 处理会话期间 key 被清空。执行链再过日配额闸（单人覆盖>租户默认 20 次/天，上游失败补偿）
+        // 联网搜索（默认可用；2026-12-19 起输入框不再提供手动开关）：本租户已配置可用搜索 key
+        // （系统参数或钥匙管理页 ai_search_service 钥匙池任一有可用 BOCHA key）才注册 schema
+        // （不满足=模型看不见）；旧客户端/脚本显式 webSearchEnabled=false 仍由
+        // AssistantWebSearchHolder 记停用；工具内保留 DISABLED 兜底处理会话期间 key 被清空。
+        // 执行链再过日配额闸（单人覆盖>租户默认 20 次/天，上游失败补偿）
         new ToolSpec(Set.of("web_search"),
             PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
             (id, d) -> new com.smartdock.assistant.engine.tools.WebSearchTools(id, d.configService(), d.piiFilter(),
-                d.webSearchQuota(), d.quotaService()).searchService(d.searchService()),
+                d.webSearchQuota(), d.quotaService()).searchService(d.searchService())
+                .ledgerTenantId(d.fileTenantId()),
             d -> com.smartdock.assistant.engine.tools.WebSearchTools.shouldRegisterWebSearch(
                 AssistantWebSearchHolder.isOn(d.aguiThreadId()), d.tenantId(),
-                () -> com.smartdock.assistant.engine.tools.WebSearchTools.readTenantKey(d.configService(), d.tenantId()))),
+                () -> com.smartdock.assistant.engine.tools.WebSearchTools.readTenantKey(d.configService(), d.tenantId()),
+                d.searchService())),
         // 会话附件：全角色可用（只读自己会话的文件；threadId 随 agent 会话绑定；
         // G5 批G：出口统一 secureJson（PII+注入打标），piiFilter 不再单独注入）
         new ToolSpec(Set.of("read_attachment"),
@@ -242,7 +251,23 @@ public final class ToolRegistry {
         new ToolSpec(Set.of("job_output"),
             PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
             (id, d) -> new JobOutputTool(d.aguiThreadId()),
-            d -> AssistantRuntimeGate.ready(), false)
+            d -> AssistantRuntimeGate.ready(), false),
+        // 子智能体派活/收结果（执行计划 §4.5/§5.2，2026-12-19）：主助手专属，子体 toolkit 不注册。
+        // 两者权限一律 ALLOW + 全角色门槛——gate 在工具体内按名字/权限/并发/租户开关判定，不弹确认卡；
+        // 可见性仍受租户工具档位（toolGate）与父装配快照约束。
+        new ToolSpec(Set.of("dispatch_subagent"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new DispatchSubagentTools(
+                d.subagent() == null ? null : d.subagent().dispatcher(),
+                d.subagent() == null ? null : d.subagent().defCatalog(),
+                d.subagent() == null ? null : d.subagent().context()),
+            null),
+        new ToolSpec(Set.of("wait_subagents"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new WaitSubagentsTools(
+                d.subagent() == null ? null : d.subagent().dispatcher(),
+                d.subagent() == null ? null : d.subagent().context()),
+            null)
     );
 
     /** 写 / 改 / 列目录三件共用（Q3-2 登记表三条：管理页各占一行，档位可分别收紧）。 */
@@ -430,6 +455,7 @@ public final class ToolRegistry {
                 case "execute", "job_output" -> Set.of("execute");
                 case "read_attachment", "read_file", "grep_files", "glob_files", "list_files",
                      "write_file", "edit_file", "doc_toolbox", "convert_document" -> Set.of("file");
+                case "dispatch_subagent", "wait_subagents" -> Set.of("interactive");
                 default -> Set.of("interactive");
             });
         }
@@ -457,10 +483,10 @@ public final class ToolRegistry {
 
     /**
      * 工具名 → 中文展示元数据。gateDesc 空=恒可用；save_memory 随租户记忆开关注册；
-     * web_search 默认可用（题10 案1），用户在本会话显式停用或租户无可用 key 时不注册。
+     * web_search 默认可用，租户无可用 key 时不注册（输入框已无手动开关）。
      */
     public static final java.util.Map<String, ToolMeta> TOOL_META = java.util.Map.ofEntries(
-        java.util.Map.entry("web_search", new ToolMeta("联网搜索", "查询", 1, "会话停用联网或租户未配 key 时不注册", "high", "查资料、核实时效信息（每天有次数上限）")),
+        java.util.Map.entry("web_search", new ToolMeta("联网搜索", "查询", 1, "租户未配可用 key 时不注册", "high", "查资料、核实时效信息（每天有次数上限）")),
         java.util.Map.entry("read_attachment", new ToolMeta("读会话附件", "查询", 1, "", "low", "读你上传到本会话的文件")),
         java.util.Map.entry("submit_plan", new ToolMeta("计划卡", "交互", 2, "", "low", "把要做的事摊成一张确认卡")),
         java.util.Map.entry("ask_user", new ToolMeta("结构化反问", "交互", 2, "", "low", "缺信息时弹选项问你")),
@@ -484,6 +510,10 @@ public final class ToolRegistry {
         Map.entry("report_blocked_capability", new ToolMeta("登记用不了", "交互", 2, "",
             "low", "登记这次用不了的能力，给管理员一个信号（不执行任何操作）")),
         Map.entry("search_skill_library", new ToolMeta("查询技能库", "查询", 1, "",
-            "low", "查技能库里有什么可装的技能（只看，不安装）"))
+            "low", "查技能库里有什么可装的技能（只看，不安装）")),
+        Map.entry("dispatch_subagent", new ToolMeta("派发子智能体", "交互", 2, "",
+            "mid", "把独立任务交给子智能体并行执行")),
+        Map.entry("wait_subagents", new ToolMeta("等待子智能体", "交互", 2, "",
+            "low", "等子智能体做完并收结果"))
     );
 }

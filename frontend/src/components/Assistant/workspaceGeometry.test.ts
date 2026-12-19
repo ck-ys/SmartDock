@@ -47,6 +47,10 @@ describe('Q10-1 桌面几何：草稿 672 / 会话 1152 / 输入 1136 / 正文 1
     expect(capsuleRow).toContain('max-width: calc(var(--dcs-col-max, 672px) - 16px);');
     expect(ws).toMatch(/\.ws-dock-banner \{[\s\S]{0,220}max-width: calc\(var\(--dcs-col-max, 1152px\) - 16px\);/);
   });
+  it('胶囊行居中、弹层在行中间向上展开（对齐 ZCode justify-center 几何）', () => {
+    expect(capsuleRow).toMatch(/\.status-caps \{[\s\S]{0,260}justify-content: center;/);
+    expect(capsuleRow).toMatch(/\.cap-pop \{[\s\S]{0,260}left: 50%;[\s\S]{0,100}transform: translateX\(-50%\);/);
+  });
   it('Q9 行内操作保留重命名 / 置顶 / 归档三件（Q9 重做不能丢旧能力）', () => {
     expect(ws).toContain('title="重命名" aria-label="重命名" @click.stop="startRename(c)"');
     expect(ws).toContain('@click.stop="togglePin(c)"');
@@ -124,5 +128,31 @@ describe('多轮审核回修守卫（2026-12-15）', () => {
     expect(ws).not.toContain('.dcs-as-session.ws-in-agent .grp-items');
     const agentGroup = ws.match(/<template v-if="variant === 'agent'">\s*<!--[^>]*-->\s*<span class="grp-name">\{\{ g\.key \}\}<\/span>\s*<\/template>/);
     expect(agentGroup, '工作台分组头应只剩 grp-name 纯文字').toBeTruthy();
+  });
+});
+
+describe('右栏宿主几何（WP-E：抽屉 86% → 88%，其余断点不动）', () => {
+  it('窄屏右栏抽屉宽度 size="88%"（原 86%）', () => {
+    expect(ws).toContain('size="88%"');
+    expect(ws).not.toContain('size="86%"');
+  });
+  it('≥1280 常驻右栏 400px 与 ≤992 左栏历史抽屉断点不变', () => {
+    expect(ws).toContain("window.matchMedia('(min-width: 1280px)')");
+    expect(ws).toContain('width: var(--fp-w, 400px);');
+    expect(ws).toContain("window.matchMedia('(max-width: 992px)')");
+    expect(ws).toContain('width: min(28rem, 88vw);');
+  });
+  it('宽屏常驻栏与窄屏抽屉都包 WorkspaceSidePane，两个 file-panel 以 embedded + 受控 tab 嵌在 #file 插槽', () => {
+    const panes = ws.match(/<workspace-side-pane\b/g) ?? [];
+    expect(panes).toHaveLength(2);
+    const slots = ws.match(/<template #file="\{ tab \}">/g) ?? [];
+    expect(slots).toHaveLength(2);
+    const tags = ws.match(/<file-panel\b[^>]*\/>/g) ?? [];
+    expect(tags).toHaveLength(2);
+    for (const tag of tags) {
+      expect(tag).toMatch(/\sembedded[\s>]/);
+      expect(tag).toContain(':tab="tab"');
+      expect(tag).toContain('@update:tab="onSideTab"');
+    }
   });
 });

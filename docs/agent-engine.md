@@ -133,7 +133,7 @@ ReActAgent agent = ReActAgent.builder()
 | 自动压缩 | `AssistantCompactionMiddleware` 继承 `CompactionMiddleware`，租户阈值默认 **60000 token**，保留约 1/10（下限 2000） |
 | 压缩标记 | 压缩后向会话写入分隔条，前端可渲染「已压缩」状态；也可在会话管理页手动触发压缩 |
 | 恢复 | `enablePendingToolRecovery(true)` 处理无结果的 `tool_use`；启动时把悬挂的 `asking` 翻转为 `allowed` |
-| 会话缓存 | 每会话装配 agent；模型选择、联网开关、自选范围指纹变化时失效重建；技能与思考档逐请求读取，下一轮即生效 |
+| 会话缓存 | 每会话装配 agent；模型选择、自选范围指纹变化时失效重建（旧接口显式联网停用同样计入）；技能与思考档逐请求读取，下一轮即生效 |
 | 租户隔离 | 工具身份快照绑定 `userId/tenantId`；模型配置无可用行时抛错，不静默回退平台配置 |
 
 ## 6. AGUI 事件协议全集

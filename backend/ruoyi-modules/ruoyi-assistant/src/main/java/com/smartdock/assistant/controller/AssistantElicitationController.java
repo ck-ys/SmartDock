@@ -5,13 +5,16 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.engine.core.AssistantElicitationBridge;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import org.dromara.common.core.domain.R;
+import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.ratelimiter.annotation.RateLimiter;
 import org.dromara.common.ratelimiter.enums.LimitType;
 import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -46,6 +49,9 @@ public class AssistantElicitationController extends BaseController {
     @Log(title = "AI助手-外部工具反问作答", businessType = BusinessType.OTHER, isSaveRequestData = false)
     @PostMapping("/elicitation/answer")
     public R<Void> answer(@RequestBody ElicitAnswerBody body) {
+        // 子会话只读：子体不装 elicitation，传入子 thread 的作答一律 403。
+        // 守卫查运行表按「生效租户」动态优先（与运行行落库同源）；挂起快照仍按登录租户（LoginHelper）。
+        SubagentReadOnlyGuard.assertWritable(currentTenantId(), body == null ? null : body.getThreadId());
         if (body == null || isBlank(body.getId()) || isBlank(body.getAction())) {
             return R.fail("参数不完整（id / action 必填）");
         }
@@ -79,6 +85,23 @@ public class AssistantElicitationController extends BaseController {
 
     private static boolean isBlank(String s) {
         return s == null || s.isBlank();
+    }
+
+    /** 守卫查运行表用「生效租户」：动态租户优先，兜底登录租户（与 AssistantSubagentController 同口径） */
+    private static String currentTenantId() {
+        String tenantId = null;
+        try {
+            tenantId = TenantHelper.getTenantId();
+        } catch (Exception ignored) {
+            tenantId = null;
+        }
+        if (isBlank(tenantId)) {
+            tenantId = LoginHelper.getTenantId();
+        }
+        if (isBlank(tenantId)) {
+            throw new ServiceException("当前登录租户无效", 403);
+        }
+        return tenantId;
     }
 
     /** 答题体：action ∈ accept / decline / cancel（对齐 MCP ElicitResult 三态）。

@@ -493,6 +493,36 @@ WHERE r.role_key = 'platform_admin' AND r.del_flag = '0'
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id)
 ON CONFLICT DO NOTHING;
 
+-- 2026-12-19 子智能体 + 联网搜索：12082 写权限点（与 migration/20261219_subagent_search.sql 同步）
+-- 超管显式保留；持有 11927（管理）的租户管理员角色派生（与 12040 skill:edit 同口径）；
+-- 平台管理员（8）由文件末尾「照抄超管（1）」整段带过去。
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 1, 12082
+WHERE EXISTS (SELECT 1 FROM public.sys_role a WHERE a.role_id = 1)
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = 12082)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 1 AND x.menu_id = 12082);
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, m.menu_id
+FROM public.sys_role r
+CROSS JOIN (VALUES (12082)) AS m(menu_id)
+WHERE r.role_key = 'tenant_admin' AND r.del_flag = '0' AND r.status = '0'
+  AND EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = 11927)
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = m.menu_id)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id)
+ON CONFLICT DO NOTHING;
+
+-- 2026-12-19 子智能体 + 联网搜索：租户套餐 menu_ids 补链（与 migration/20261219_subagent_search.sql 同步）
+UPDATE public.sys_tenant_package p
+SET menu_ids = (
+  SELECT string_agg(DISTINCT x, ',')
+  FROM (
+    SELECT trim(unnest(string_to_array(COALESCE(p.menu_ids, ''), ','))) AS x
+    UNION ALL SELECT '12082' WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['11927']
+  ) u
+  WHERE x <> ''
+)
+WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['11927'];
+
 -- 平台管理员角色（8）照抄超管（1）此刻的全部授权，必须放在 Q3/Q9 补链之后
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT r.role_id, x.menu_id

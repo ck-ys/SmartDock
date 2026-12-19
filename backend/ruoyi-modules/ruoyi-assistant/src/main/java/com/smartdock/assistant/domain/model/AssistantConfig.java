@@ -60,4 +60,7 @@ public class AssistantConfig implements Serializable {
      * -1=不限（越过套餐建议值，Q20=1）；正数=上限。
      */
     private Integer dailyCreditLimitPerUser;
+
+    /** 子智能体派活总在后台（2026-12-19）：1=总在后台（默认），0=可前台同步等待 */
+    private String subagentAlwaysBackground;
 }

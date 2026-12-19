@@ -515,8 +515,6 @@
           </span>
         </button>
 
-        <!-- 业务批7 Q2：技能胶囊已挪联网旁，此处原右组位移除 -->
-
         <!-- 批 A Q9（2026-11-14 拍板案1）+ 2026-12-09 Q2-1（ZCode 源码同构）：
              入口 pill 关闭=模型名·档位，打开=居中「选择模型」（源码 ModelConfigSelect:117-138）；
              面板 288px：厂商行＋子菜单（底部管理模型，仅管理员）→「模型」＋搜索（只搜当前厂商）
@@ -2614,8 +2612,6 @@ async function refreshStatus() {
         dailyRoundLimitPerUser?: number;
         turnsUsedToday?: number;
         remainingTurnsToday?: number;
-        websearchUsedToday?: number;
-        websearchLimit?: number;
         contextTokens?: number | null;
         compactionTriggerTokens?: number | null;
         quotaDisabled?: boolean;
@@ -4676,16 +4672,6 @@ html[data-palette='zcode'] .dcs-comp {
     text-align: center;
   }
 }
-/* 旧页深色档（未挂 ZCode 色板）联网钮维持原深色口径；工作台内走 ZCode 令牌 */
-html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary, #409eff);
-
-  &:hover {
-    background: var(--el-color-primary-light-8);
-    color: var(--el-color-primary, #409eff);
-  }
-}
 .box {
   position: relative;
   display: flex;
@@ -4892,27 +4878,6 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
     transform: none;
     background: transparent;
     color: var(--dcs-text-secondary, #909399);
-  }
-  /* ---- R1（2026-10-13）：联网一步钮（用户提议放 ➕ 旁）——开态蓝底即状态显示，
-         原「联网 ✕」状态签(.wpill)同批撤并；未开放时维持灰态不给蓝（禁用语义不点亮） ---- */
-  .btool.bicon.wbtn.on {
-    background: var(--color-ask-surface, #e8f3ff);
-    color: var(--color-ask-foreground, var(--el-color-primary, #409eff));
-
-    &:hover {
-      background: var(--composer-ask-hover-bg-strong, #d9ecff);
-      color: var(--color-ask-foreground, var(--el-color-primary, #409eff));
-    }
-  }
-  /* 深色档：上面那块浅蓝是亮色专用（覆盖写在 .brow 外，见文件下方 —— 在 .brow 里写
-     html.dark 会被编译成「.brow 的后代 html」，永不命中） */
-  /* 状态弹窗联网行：额度用完整行红（与回合行红色数字同语义，加行级提示） */
-  .ctxrow.web-out,
-  .ctxrow.web-out + .ctxsub {
-    color: var(--el-color-danger);
-  }
-  .ctxrow.web-out .cbar i {
-    background: var(--el-color-danger);
   }
   /* 会话状态合并环（批B B2：环=上下文已用%；14×14 / stroke 3.2 / 底环 .35） */
   .ring-btn {
@@ -6300,15 +6265,12 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
    390 实测模型名 143px，行内 312/316 放得下，不挤发送键。
    2026-12-11 批2 审查 P1：业务抽屉内容盒恒约 330px 也会命中 430/340 两档——
    额度环（/用量 唯一入口）和自主权档位曾被一起隐藏，抽屉里静默失效。改为：
-   430 档只让联网钮让位（＋面板有同款开关），额度环与模型名保留；
+   430 档额度环与模型名保留；
    340 档自主权只收文字不收按钮。 */
 @container (max-width: 430px) {
   .brow {
     gap: 2px;
 
-    .wbtn {
-      display: none;
-    }
     /* 320–360 小屏：四个 28px 钮 + 胶囊天然宽 299，比 320 的行盒 246 还宽；
        .btool 是 flex:none，会把发送键顶出输入框。胶囊允许收缩，模型名走 ellipsis，
        390 有余量时仍完整显示 143px（不收缩） */
@@ -6332,7 +6294,7 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
   }
 }
 /* 360 级真窄屏：自主权档位（autoLevel 随请求上行，弹层是唯一入口）不能整块藏，
-   只收文字与 chevron、留图标按钮；联网钮已在 430 档让位，＋面板仍可开关 */
+   只收文字与 chevron、留图标按钮 */
 @container (max-width: 340px) {
   .brow {
     .modewrap .mlab,
@@ -6354,53 +6316,12 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
     min-width: 0;
   }
 }
-/* 业务批3-④ #17：➕面板联网行 + 迷你开关（原型 v1.6 简单版开关=纯 CSS 滑块）。
-   R1（2026-10-13 用户指出「剩 N 次」悬中间）：删行内说明字后行有余量；把推右职责
-   从 .wsw 换到 .tagline——空档全落在标签与计数之间，计数与开关成组贴右（组三b mockup 口径） */
-.arow.webrow {
-  cursor: default;
-}
 /* R1：被禁用户输入置灰（发送在 useAssistant.assertUsable+onSend 双层拦截+toast；
    须放顶层——textarea 是 .box 直接子节点、.brow 的兄弟，嵌进 .brow 会编译成
    .brow textarea 永不命中（dspro P1-1） */
 textarea.ta-disabled {
   cursor: not-allowed;
   opacity: 0.55;
-}
-.arow.webrow b {
-  cursor: default;
-}
-.arow.webrow .wsw {
-  margin-left: 0;
-}
-.wsw {
-  flex: none;
-  width: 34px;
-  height: 18px;
-  margin-left: auto;
-  border: none;
-  border-radius: 9px;
-  background: var(--color-secondary, var(--dcs-fill, #dcdfe6));
-  position: relative;
-  transition: background 0.18s ease;
-  cursor: pointer;
-}
-.wsw i {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-  transition: transform 0.18s ease;
-}
-.wsw.on {
-  background: var(--color-primary, var(--el-color-primary));
-}
-.wsw.on i {
-  transform: translateX(16px);
 }
 
 @media (prefers-reduced-motion: reduce) {

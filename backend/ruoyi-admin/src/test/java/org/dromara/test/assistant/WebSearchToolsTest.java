@@ -62,7 +62,9 @@ class WebSearchToolsTest {
             new com.smartdock.assistant.infrastructure.AssistantWebSearchQuota(), null);
     }
 
-    /** PiiFilter 仅 DISABLED/BAD_REQUEST 路径不触达 mask——JdbcTemplate 传 null 即可 */
+    /** PiiFilter 用真实实现（JdbcTemplate 传 null 是测试便捷构造：生产由 Spring 注入）。
+     *  本类用例只走 DISABLED / BAD_REQUEST 前置短路，不触上游；脱敏失败关闭（piiFilter 未装配/
+     *  抛异常/返回 null 时拒绝出网）的断言见 WebSearchToolsParamUnitTest。 */
     private AssistantPiiFilter filter() {
         return new AssistantPiiFilter(null);
     }
@@ -101,5 +103,21 @@ class WebSearchToolsTest {
     void overlongQueryRejected() throws Exception {
         JsonNode out = MAPPER.readTree(tools("sk-fake").webSearch("字".repeat(101), null, null, null, null));
         assertEquals("BAD_REQUEST", out.path("status").asText(), "超 100 字搜索词应拒");
+    }
+
+    @Test
+    void invalidIncludeRejected() throws Exception {
+        JsonNode out = MAPPER.readTree(
+            tools("sk-fake").webSearch("天气", null, null, "https://bad.com", null));
+        assertEquals("BAD_REQUEST", out.path("status").asText(), "非法 include 域名应拒");
+        assertTrue(out.path("message").asText().contains("include"));
+    }
+
+    @Test
+    void invalidExcludeRejected() throws Exception {
+        JsonNode out = MAPPER.readTree(
+            tools("sk-fake").webSearch("天气", null, null, null, "a.com/path"));
+        assertEquals("BAD_REQUEST", out.path("status").asText(), "非法 exclude 域名应拒");
+        assertTrue(out.path("message").asText().contains("exclude"));
     }
 }

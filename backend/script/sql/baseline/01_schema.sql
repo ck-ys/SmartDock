@@ -460,7 +460,8 @@ CREATE TABLE public.assistant_config (
     digest_enabled character(1) DEFAULT '0'::bpchar NOT NULL,
     assistant_name character varying(50),
     tool_gate text,
-    daily_credit_limit_per_user integer
+    daily_credit_limit_per_user integer,
+    subagent_always_background character(1) DEFAULT '1'::bpchar NOT NULL
 );
 
 
@@ -5322,3 +5323,174 @@ COMMENT ON COLUMN public.assistant_workspace_trash.original_path IS '删除前�
 COMMENT ON COLUMN public.assistant_workspace_trash.is_dir IS '是否目录：true=整棵目录进回收站';
 COMMENT ON COLUMN public.assistant_workspace_trash.size_bytes IS '文件/目录树字节数（展示用，不计入会话配额）';
 COMMENT ON COLUMN public.assistant_workspace_trash.expires_at IS '过期时间 = deleted_at + 30 天；过期后由 WorkspaceJanitor 清理且不可恢复';
+
+
+--
+-- 子智能体 + 联网搜索（2026-12-19，与 migration/20261219_subagent_search.sql 同步）
+--
+
+-- Name: assistant_subagent_def; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_subagent_def (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    slug character varying(64) NOT NULL,
+    name character varying(64) NOT NULL,
+    color character varying(16) DEFAULT '#2f5fd0'::character varying NOT NULL,
+    model_config_id bigint,
+    think_tier character varying(16),
+    description character varying(1024) DEFAULT ''::character varying NOT NULL,
+    tools_mode character varying(16) DEFAULT 'all'::character varying NOT NULL,
+    allowed_tools jsonb DEFAULT '[]'::jsonb NOT NULL,
+    system_prompt text DEFAULT '' NOT NULL,
+    inject_conventions character(1) DEFAULT '0'::bpchar NOT NULL,
+    enabled character(1) DEFAULT '1'::bpchar NOT NULL,
+    builtin character(1) DEFAULT '0'::bpchar NOT NULL,
+    sort integer DEFAULT 0 NOT NULL,
+    del_flag character(1) DEFAULT '0'::bpchar NOT NULL,
+    create_by bigint,
+    update_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_subagent_def
+    ADD CONSTRAINT assistant_subagent_def_pk PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_asst_subagent_def_tenant_slug
+    ON public.assistant_subagent_def USING btree (tenant_id, slug)
+    WHERE (del_flag = '0'::bpchar);
+CREATE INDEX idx_asst_subagent_def_tenant_sort
+    ON public.assistant_subagent_def USING btree (tenant_id, del_flag, sort);
+
+COMMENT ON TABLE public.assistant_subagent_def IS '子智能体定义（租户级）：内置 2 个 + 管理员自建；逻辑删 del_flag=1';
+COMMENT ON COLUMN public.assistant_subagent_def.slug IS '目录/图标标识：^[a-z0-9][a-z0-9_-]{0,47}$；租户内未删行唯一（部分唯一索引）';
+COMMENT ON COLUMN public.assistant_subagent_def.think_tier IS '推理档：fast|balanced|deep；NULL=继承父会话';
+COMMENT ON COLUMN public.assistant_subagent_def.allowed_tools IS 'tools_mode=custom 时生效的子体安全带内工具名数组（jsonb）';
+COMMENT ON COLUMN public.assistant_subagent_def.builtin IS '1=内置（不可删/不可改 slug），只允许改模型配置、推理档、启用状态';
+
+-- Name: assistant_subagent_run; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_subagent_run (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    user_id bigint NOT NULL,
+    parent_thread_id character varying(128) NOT NULL,
+    parent_run_id character varying(128),
+    subagent_run_id character varying(64) NOT NULL,
+    def_id bigint NOT NULL,
+    def_slug character varying(64) NOT NULL,
+    def_name character varying(64) NOT NULL,
+    status character varying(16) NOT NULL,
+    task_text text NOT NULL,
+    latest_action character varying(512) DEFAULT ''::character varying NOT NULL,
+    result_summary text,
+    usage_json jsonb,
+    todo_items jsonb,
+    cancel_requested character(1) DEFAULT '0'::bpchar NOT NULL,
+    owner_instance character varying(128),
+    last_heartbeat_at timestamp without time zone,
+    seq bigint DEFAULT 0 NOT NULL,
+    started_at timestamp without time zone,
+    ended_at timestamp without time zone,
+    elapsed_ms bigint,
+    error_message character varying(1024),
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_subagent_run
+    ADD CONSTRAINT assistant_subagent_run_pk PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_asst_subagent_run_id
+    ON public.assistant_subagent_run USING btree (subagent_run_id);
+CREATE INDEX idx_asst_subagent_run_parent
+    ON public.assistant_subagent_run USING btree (tenant_id, parent_thread_id, status, create_time);
+CREATE INDEX idx_asst_subagent_run_user
+    ON public.assistant_subagent_run USING btree (tenant_id, user_id, create_time);
+CREATE INDEX idx_asst_subagent_run_status_hb
+    ON public.assistant_subagent_run USING btree (tenant_id, status, last_heartbeat_at);
+-- 保留期清理（90 天；无租户谓词）：表达式索引命中 COALESCE(ended_at, update_time, create_time) < cutoff
+CREATE INDEX idx_asst_subagent_run_cleanup
+    ON public.assistant_subagent_run USING btree ((COALESCE(ended_at, update_time, create_time)));
+
+COMMENT ON TABLE public.assistant_subagent_run IS '子智能体会话运行/目录：7 态（running/waiting/blocked/completed/failed/cancelled/lost）；保留 90 天';
+COMMENT ON COLUMN public.assistant_subagent_run.subagent_run_id IS '对外 runId（UUID 32 位），全局唯一';
+COMMENT ON COLUMN public.assistant_subagent_run.cancel_requested IS '1=父会话已请求停止，运行器尽快落 cancelled 终态';
+COMMENT ON COLUMN public.assistant_subagent_run.owner_instance IS '运行实例标识；跨实例停止接口据此返回 409';
+COMMENT ON COLUMN public.assistant_subagent_run.seq IS '事件序号高水位（与 assistant_subagent_event.seq 对应）';
+
+-- Name: assistant_subagent_event; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_subagent_event (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    user_id bigint NOT NULL,
+    parent_thread_id character varying(128) NOT NULL,
+    subagent_run_id character varying(64) NOT NULL,
+    seq integer NOT NULL,
+    type character varying(32) NOT NULL,
+    payload_json jsonb NOT NULL,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_subagent_event
+    ADD CONSTRAINT assistant_subagent_event_pk PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX uk_asst_subagent_event_run_seq
+    ON public.assistant_subagent_event USING btree (subagent_run_id, seq);
+CREATE INDEX idx_asst_subagent_event_run_seq
+    ON public.assistant_subagent_event USING btree (tenant_id, parent_thread_id, subagent_run_id, seq);
+-- 保留期清理（90 天；无租户谓词）：create_time < cutoff
+CREATE INDEX idx_asst_subagent_event_create_time
+    ON public.assistant_subagent_event USING btree (create_time);
+
+COMMENT ON TABLE public.assistant_subagent_event IS '子会话完整事件流（按 seq 增量拉取，刷新/重连天然补齐）；保留 90 天';
+COMMENT ON COLUMN public.assistant_subagent_event.type IS 'started|task|text|tool_call|tool_result|todo|file_edit|status|result|error|done';
+COMMENT ON COLUMN public.assistant_subagent_event.payload_json IS '事件载荷（字段口径见执行计划 §3.3）';
+
+-- Name: assistant_web_search_log; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_web_search_log (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    user_id bigint NOT NULL,
+    thread_id character varying(128),
+    run_id character varying(128),
+    turn_key character varying(128),
+    query_hash character varying(64) NOT NULL,
+    query_masked character varying(200) NOT NULL,
+    count_requested integer NOT NULL,
+    freshness character varying(16) NOT NULL,
+    include_json text,
+    exclude_json text,
+    cache_hit character(1) DEFAULT '0'::bpchar NOT NULL,
+    result_count integer DEFAULT 0 NOT NULL,
+    status character varying(32) NOT NULL,
+    error_code character varying(32),
+    refunded character(1) DEFAULT '0'::bpchar NOT NULL,
+    latency_ms integer DEFAULT 0 NOT NULL,
+    key_id bigint,
+    key_source character varying(16),
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_web_search_log
+    ADD CONSTRAINT assistant_web_search_log_pk PRIMARY KEY (id);
+
+CREATE INDEX idx_asst_web_search_log_tenant_time
+    ON public.assistant_web_search_log USING btree (tenant_id, create_time);
+CREATE INDEX idx_asst_web_search_log_user_thread
+    ON public.assistant_web_search_log USING btree (tenant_id, user_id, thread_id, create_time);
+CREATE INDEX idx_asst_web_search_log_hash_time
+    ON public.assistant_web_search_log USING btree (query_hash, create_time);
+-- 保留期清理（90 天；无租户谓词）：create_time < cutoff
+CREATE INDEX idx_asst_web_search_log_create_time
+    ON public.assistant_web_search_log USING btree (create_time);
+
+COMMENT ON TABLE public.assistant_web_search_log IS '联网搜索账本：不论成功/失败/拒绝/缓存都记一行；保留 90 天';
+COMMENT ON COLUMN public.assistant_web_search_log.query_masked IS 'PII 脱敏后的查询文本（不存原文密钥/敏感原文）';
+COMMENT ON COLUMN public.assistant_web_search_log.status IS 'OK|CACHED|UPSTREAM_ERROR|LIMIT|BAD_REQUEST|DISABLED|ERROR';
+COMMENT ON COLUMN public.assistant_web_search_log.error_code IS 'HTTP 状态码|timeout|redis_down|pii_mask_unavailable|NULL';
+COMMENT ON COLUMN public.assistant_web_search_log.key_source IS 'POOL|SYS_CONFIG';
+

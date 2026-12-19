@@ -99,7 +99,8 @@
 
 <script setup lang="ts">
 /**
- * 部署形态页（工单 F2 §3.2）：嵌入设置壳部署分节（embedded）；旧 /agent/deployment 子路由重定向到 /agent/settings?s=deployment。
+ * 部署形态页（工单 F2 §3.2）：独立工作台子路由 /agent/deployment；企业后台「系统设置」由 SettingsGateway 转到本页。
+ * embedded 模式保留给既有嵌入调用；设置壳不再提供部署形态直达地址。
  * 三张卡 = Solo / Shared / Org；当前黑边，升级按钮常在，降级只在一级内且检查全绿时可用。
  * 形态只改显示，不换代码、不换表、不迁数据。
  */

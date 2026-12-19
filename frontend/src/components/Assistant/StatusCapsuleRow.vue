@@ -20,18 +20,54 @@
       <div class="cap-pop-hd">{{ openItem.label }}</div>
       <p v-if="openItem.hint" class="cap-hint">{{ openItem.hint }}</p>
       <ul class="cap-list">
-        <li v-for="d in openItem.details" :key="d.key" class="cap-li" :class="d.state">
-          <img v-if="d.path" class="cap-ficon" :src="fileIconUrl(d.path)" alt="" aria-hidden="true" />
-          <span v-else class="cap-dot" aria-hidden="true">
-            <IconSpan v-if="d.state === 'done'" name="check" :size="11" />
-          </span>
-          <span class="cap-dt">
-            <b v-if="d.label">{{ d.label }}</b>
-            <span>{{ d.text }}</span>
-          </span>
+        <li
+          v-for="d in openItem.details"
+          :key="d.key"
+          class="cap-li"
+          :class="[d.state, { 'has-stop': !!(d.canStop && d.runId) }]"
+        >
+          <button
+            v-if="d.action === 'open' && d.runId"
+            type="button"
+            class="cap-li-main is-clickable"
+            :aria-label="`打开子智能体 ${d.label || d.runId}`"
+            @click="openSubagent(d)"
+          >
+            <span class="cap-dot" aria-hidden="true">
+              <IconSpan v-if="d.state === 'done'" name="check" :size="11" />
+            </span>
+            <span class="cap-dt">
+              <b v-if="d.label">{{ d.label }}</b>
+              <span :title="d.text">{{ d.text }}</span>
+            </span>
+            <span v-if="detailElapsed(d)" class="cap-elapsed">{{ detailElapsed(d) }}</span>
+          </button>
+          <div v-else class="cap-li-main">
+            <img v-if="d.path" class="cap-ficon" :src="fileIconUrl(d.path)" alt="" aria-hidden="true" />
+            <span v-else class="cap-dot" aria-hidden="true">
+              <IconSpan v-if="d.state === 'done'" name="check" :size="11" />
+            </span>
+            <span class="cap-dt">
+              <b v-if="d.label">{{ d.label }}</b>
+              <span>{{ d.text }}</span>
+            </span>
+            <span v-if="detailElapsed(d)" class="cap-elapsed">{{ detailElapsed(d) }}</span>
+          </div>
+          <button
+            v-if="d.canStop && d.runId"
+            type="button"
+            class="cap-stop"
+            :aria-label="`停止 ${d.label || '子智能体'}`"
+            @click.stop="stopSubagent(d)"
+          >
+            停止
+          </button>
         </li>
       </ul>
       <button v-if="openItem.id === 'files'" type="button" class="cap-foot" @click="openAllFiles">查看全部文件</button>
+      <button v-else-if="openItem.directoryCount" type="button" class="cap-foot cap-foot-dir" @click="openDirectory">
+        子智能体目录 · {{ openItem.directoryCount }} ›
+      </button>
     </div>
   </div>
 </template>
@@ -42,18 +78,28 @@
  *
  * 交互对齐 ZCode：固定顺序、有内容才显示、同一时间只开一个向上浮层；
  * 点击同一颗 / 点外部 / Escape / 内容消失 / 切换为另一组 id 时关闭浮层。
- * 胶囊只展示真实数据，不假装可执行（确认动作仍在下方确认卡）。
+ * 子智能体明细支持点击打开只读子会话、行尾停止（请求上浮父会话处理），
+ * 底部目录按钮打开「子智能体目录」页签；运行中耗时用独立秒级时钟刷新。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import IconSpan from './IconSpan.vue';
 import { fileIconUrl } from './fileIcon';
 import { filePanel } from './filePanel';
-import type { StatusCapsuleId, StatusCapsuleItem } from './statusCapsules';
+import { formatElapsed, timeMs } from './subagent/subagentStore';
+import type { StatusCapsuleDetail, StatusCapsuleId, StatusCapsuleItem } from './statusCapsules';
 
 const props = defineProps<{ items: StatusCapsuleItem[] }>();
 
+const emit = defineEmits<{
+  'open-subagent': [runId: string];
+  'stop-subagent': [runId: string];
+  'open-directory': [];
+}>();
+
 const rootEl = ref<HTMLElement | null>(null);
 const openId = ref<StatusCapsuleId | ''>('');
+const tickNow = ref(Date.now());
+let elapsedTimer: ReturnType<typeof setInterval> | null = null;
 
 const openItem = computed(() => props.items.find((i) => i.id === openId.value) ?? null);
 
@@ -61,7 +107,8 @@ const ICONS: Record<StatusCapsuleId, string> = {
   todo: 'clipboard',
   files: 'file',
   hitl: 'warn',
-  activity: 'loader-circle'
+  activity: 'loader-circle',
+  subagents: 'bot'
 };
 function iconOf(id: StatusCapsuleId): string {
   return ICONS[id] ?? 'circle';
@@ -88,8 +135,54 @@ function openAllFiles() {
   openId.value = '';
   filePanel.openList();
 }
+function openSubagent(d: StatusCapsuleDetail) {
+  if (d.runId) {
+    emit('open-subagent', d.runId);
+  }
+}
+function stopSubagent(d: StatusCapsuleDetail) {
+  if (d.runId) {
+    emit('stop-subagent', d.runId);
+  }
+}
+function openDirectory() {
+  openId.value = '';
+  emit('open-directory');
+}
+
+/** 运行中子体的耗时：startedAt 存在时每秒重算；已结束用 elapsedMs 定格 */
+function detailElapsed(d: StatusCapsuleDetail): string {
+  if (d.state === 'active' && d.startedAt != null) {
+    const started = timeMs(d.startedAt);
+    if (started > 0) {
+      return formatElapsed(Math.max(0, tickNow.value - started));
+    }
+  }
+  if (typeof d.elapsedMs === 'number') {
+    return formatElapsed(d.elapsedMs);
+  }
+  return '';
+}
+
+const hasActiveElapsed = computed(() =>
+  props.items.some((it) => it.details.some((d) => d.state === 'active' && d.startedAt != null))
+);
+function syncElapsedTimer() {
+  if (hasActiveElapsed.value) {
+    if (!elapsedTimer) {
+      tickNow.value = Date.now();
+      elapsedTimer = setInterval(() => {
+        tickNow.value = Date.now();
+      }, 1000);
+    }
+  } else if (elapsedTimer) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = null;
+  }
+}
 
 watch(() => props.items.map((i) => i.id).join(','), closeIfGone);
+watch(hasActiveElapsed, syncElapsedTimer, { immediate: true });
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointer);
   document.addEventListener('keydown', onDocKey);
@@ -97,6 +190,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocPointer);
   document.removeEventListener('keydown', onDocKey);
+  if (elapsedTimer) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = null;
+  }
 });
 </script>
 
@@ -110,6 +207,7 @@ html[data-palette='zcode'] .status-caps {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 4px 8px;
   width: 100%;
   max-width: calc(var(--dcs-col-max, 672px) - 16px);
@@ -168,7 +266,8 @@ html[data-palette='zcode'] .status-caps {
 }
 .cap-pop {
   position: absolute;
-  left: 0;
+  left: 50%;
+  transform: translateX(-50%);
   bottom: calc(100% + 8px);
   z-index: 6;
   width: min(320px, 100%);
@@ -201,7 +300,7 @@ html[data-palette='zcode'] .status-caps {
 .cap-li {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
   padding: 5px 0;
   border-top: 1px solid var(--color-border, var(--el-border-color-extra-light, #f0efe9));
   font-size: 13px;
@@ -209,6 +308,26 @@ html[data-palette='zcode'] .status-caps {
 }
 .cap-li:first-child {
   border-top: 0;
+}
+.cap-li-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.cap-li-main.is-clickable {
+  cursor: pointer;
+}
+.cap-li-main.is-clickable:hover .cap-dt > span,
+.cap-li-main.is-clickable:hover .cap-dt b {
+  color: var(--color-foreground, var(--text, #0d0d0d));
 }
 .cap-dot {
   display: inline-flex;
@@ -232,9 +351,41 @@ html[data-palette='zcode'] .status-caps {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1 1 auto;
 }
 .cap-dt > span {
   overflow-wrap: anywhere;
+}
+.cap-li-main.is-clickable .cap-dt > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cap-elapsed {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--color-foreground-subtle, var(--mut, #52525b));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cap-stop {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border, var(--el-border-color));
+  border-radius: var(--dcs-radius-sm);
+  background: var(--color-card, var(--panel, #fff));
+  color: var(--el-color-danger);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.cap-stop:hover {
+  border-color: var(--el-color-danger);
 }
 .cap-foot {
   display: block;
@@ -253,6 +404,12 @@ html[data-palette='zcode'] .status-caps {
 .cap-foot:hover {
   color: var(--color-foreground, var(--text, #0d0d0d));
 }
+/* 手机档（<768px）不提供子智能体目录页签，胶囊底部目录入口同步隐藏（P2-02） */
+@media (max-width: 767px) {
+  .cap-foot-dir {
+    display: none;
+  }
+}
 .cap-li.done .cap-dot {
   border-color: var(--cap-done-border, var(--el-color-success-light-3));
   background: var(--color-success-surface, var(--el-color-success-light-9));
@@ -260,11 +417,6 @@ html[data-palette='zcode'] .status-caps {
 .cap-li.active .cap-dot {
   border-color: var(--color-ask-foreground, var(--el-color-primary));
   box-shadow: inset 0 0 0 3px var(--color-ask-surface, var(--el-color-primary-light-9));
-}
-.cap-dt {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
 }
 .cap-dt b {
   font-size: 12px;

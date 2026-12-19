@@ -13,6 +13,43 @@
       <button v-if="canEnterBackend" type="button" class="set-enter-backend" @click="goEnterpriseBackend">
         进入企业后台<IconSpan name="arrow-up-right" :size="14" />
       </button>
+      <!-- 2026-12-19 设置页手机档 v2（Q1-1 / Q2-1）：<640 单行顶栏（对齐 ZCode compact-web），
+           返回图标 / 搜索图标 / 横滑分节条 / 管理员企业后台都在一行；641+ 桌面保持原组件不动 -->
+      <div class="set-mobile-bar">
+        <button type="button" class="set-mobile-icon" aria-label="返回工作台" @click="backToWorkbench">
+          <IconSpan name="arrow-left" :size="16" />
+        </button>
+        <button type="button" class="set-mobile-icon bordered" aria-label="搜索设置" @click="openSearch">
+          <IconSpan name="search" :size="16" />
+        </button>
+        <nav ref="mobileNavRef" class="set-mnav-scroll" aria-label="设置分节">
+          <div class="set-mnav-track">
+            <template v-for="(g, gi) in navGroups" :key="g.key">
+              <span v-if="gi > 0" class="set-mnav-sep" aria-hidden="true"></span>
+              <div class="set-mnav-group">
+                <template v-for="it in g.items" :key="it.key">
+                  <button
+                    v-if="it.ready !== false"
+                    type="button"
+                    class="set-mnav-item"
+                    :class="{ on: section === it.section && !it.to }"
+                    :aria-current="section === it.section && !it.to ? 'page' : undefined"
+                    :data-nav-key="it.key"
+                    @click="onNavClick(it)"
+                  >
+                    <IconSpan :name="it.icon" :size="16" />
+                    <span class="set-mnav-label">{{ it.label }}</span>
+                    <span v-if="it.to" class="set-ext" aria-hidden="true"><IconSpan name="arrow-up-right" :size="12" /></span>
+                  </button>
+                </template>
+              </div>
+            </template>
+          </div>
+        </nav>
+        <button v-if="canEnterBackend" type="button" class="set-mobile-enter" @click="goEnterpriseBackend">
+          进入企业后台<IconSpan name="arrow-up-right" :size="14" />
+        </button>
+      </div>
     </header>
 
     <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时顶栏下多一条「用量照记，不扣费，限额不生效」；
@@ -43,7 +80,6 @@
               @click="onNavClick(it)"
             >
               <IconSpan :name="it.icon" :size="16" /><span class="set-row-label">{{ it.label }}</span>
-              <span v-if="it.badge" class="set-row-badge">{{ it.badge }}</span>
               <span v-if="it.to" class="set-ext" aria-hidden="true"><IconSpan name="arrow-up-right" :size="14" /></span>
             </button>
           </template>
@@ -455,7 +491,7 @@
           </div>
         </section>
 
-        <!-- ============ 部署形态（Q4-1）：设置壳内嵌；旧 /agent/deployment 重定向到这里 ============ -->
+        <!-- ============ 部署形态（Q4-1）：兼容保留分节；部署形态回独立页 /agent/deployment，设置壳地址不直达 ============ -->
         <section
           v-else-if="section === 'deployment'"
           class="set-sheet embed-sheet"
@@ -465,7 +501,27 @@
           <DeploymentPanel embedded />
         </section>
 
-        <!-- ============ 智能体四项（Q1-1 / Q7-1）：沙箱环境 / 技能 / 工具 / MCP 都是一级分节 ============ -->
+        <!-- ============ 子智能体（2026-12-19 子智能体 + 联网搜索批 Q2/Q5）：列表 + 同页编辑表单 ============ -->
+        <section
+          v-else-if="section === 'subagents'"
+          class="set-sheet embed-sheet"
+          aria-label="子智能体"
+          data-set-row="cap-subagents"
+        >
+          <SettingsSubagentList :scope="scope" :scope-epoch="scopeEpoch" :can-edit="canManageSubagents" />
+        </section>
+
+        <!-- ============ 行为与工具（Q10）：子智能体总在后台运行开关 + 联网搜索只读用量 ============ -->
+        <section
+          v-else-if="section === 'behavior'"
+          class="set-sheet embed-sheet"
+          aria-label="行为与工具"
+          data-set-row="cap-behavior"
+        >
+          <SettingsBehaviorPanel :scope="scope" :scope-epoch="scopeEpoch" :can-edit="canManageBehavior" />
+        </section>
+
+        <!-- ============ 智能体六项（Q1-1 / Q7-1 + 2026-12-19 子智能体批）：子智能体/行为与工具/沙箱环境/技能/工具/MCP 都是一级分节 ============ -->
         <section v-else-if="section === 'runtime'" class="set-sheet runtime-sheet" aria-label="沙箱环境">
           <div class="gen-head">
             <h1>沙箱环境</h1>
@@ -556,7 +612,7 @@
  *   取消旧作用域在途请求、epoch 丢弃迟到结果），切到目标作用域按新作用域重新加载，切走不弹窗；
  * - 分作用域场景（上次分节）按 tenantId:userId:scope 保存，切回自动回上次现场；
  * - 手动「清空本机缓存」二次确认，只清当前用户当前作用域本机缓存，不动服务端与别的格子；
- * - 左栏按作用域分区，每行带作用域徽标；平台级项标「平台级」；普通成员敏感项只留「由管理员管理」；
+ * - 左栏分「个人 / 智能体」两组，不显示作用域徽标（后端作用域概念不上界面）；普通成员敏感项只留「由管理员管理」；
  * - 旧 key 迁移只迁本人键到 personal，全局键不归第一个登录账号。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -586,6 +642,8 @@ import ResetPwd from '@/views/system/user/profile/resetPwd.vue';
 import DeploymentPanel from './deployment/index.vue';
 import SettingsCapabilityPanel from './SettingsCapabilityPanel.vue';
 import SettingsAgentCapabilitySkeleton from './SettingsAgentCapabilitySkeleton.vue';
+import SettingsSubagentList from './settingsCapability/SettingsSubagentList.vue';
+import SettingsBehaviorPanel from './settingsCapability/SettingsBehaviorPanel.vue';
 import SettingsSandboxPanel from './runtime/SettingsSandboxPanel.vue';
 import { dropSkillDraft } from '@/views/smartdock/assistant/caps/skillDraftStash';
 import { broadcastMemoryPref, subscribeMemoryPref } from '@/views/smartdock/assistant/memory/memoryPrefSync';
@@ -625,6 +683,7 @@ import {
 } from './settingsScope';
 import {
   buildSettingsNavGroups,
+  canManageAgentSection,
   isAgentSettingsSection,
   resolveSettingsRouteSection,
   type SettingsNavGroupView
@@ -713,6 +772,8 @@ const SECTION_LABEL: Record<SettingsSectionKey, string> = {
   security: '账号与安全',
   tenant: '租户管理',
   deployment: '部署形态',
+  subagents: '子智能体',
+  behavior: '行为与工具',
   skills: '技能',
   tools: '工具',
   mcp: 'MCP',
@@ -742,7 +803,7 @@ const PERSONAL_NAV_LEGACY: Record<string, { key: string; label: string; icon: st
 };
 /**
  * 左栏两组（Q1-1）：个人（常规 / 外观 / 记忆 / 账号与安全 / 用量与成本）
- * + 智能体（沙箱环境 / 技能 / 工具 / MCP）；成员只读可见、管理员可操作（Q7-1）。
+ * + 智能体（子智能体 / 行为与工具 / 沙箱环境 / 技能 / 工具 / MCP）；成员只读可见、管理员可操作（Q7-1）。
  */
 const navGroups = computed<SettingsNavGroupView[]>(() =>
   buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value }).map((g) => ({
@@ -774,9 +835,34 @@ function goEnterpriseBackend() {
   void router.push(target);
 }
 const section = ref<SettingsSectionKey>('general');
+const mobileNavRef = ref<HTMLElement | null>(null);
+let mobileMq: MediaQueryList | null = null;
+function onMobileBreakpointChange() {
+  void nextTick(scrollMobileNavToActive);
+}
+function scrollMobileNavToActive() {
+  const scroller = mobileNavRef.value;
+  if (!scroller || scroller.clientWidth === 0) return;
+  const active = scroller.querySelector<HTMLElement>('.set-mnav-item.on');
+  if (!active) return;
+  const sr = scroller.getBoundingClientRect();
+  const ar = active.getBoundingClientRect();
+  if (ar.left >= sr.left + 8 && ar.right <= sr.right - 8) return;
+  scroller.scrollLeft = Math.max(0, scroller.scrollLeft + ar.left - sr.left - 8);
+}
+watch(section, () => {
+  void nextTick(scrollMobileNavToActive);
+});
 const currentLabel = computed(() => SECTION_LABEL[section.value]);
 const isAgentCapabilitySection = computed(
   () => section.value === 'skills' || section.value === 'tools' || section.value === 'mcp'
+);
+/** 子智能体定义写权限 = subagent:edit；行为开关 = subagent:edit 或 assistant:config（均含平台管理员） */
+const canManageSubagents = computed(() =>
+  canManageAgentSection('subagents', { ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })
+);
+const canManageBehavior = computed(() =>
+  canManageAgentSection('behavior', { ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })
 );
 const agentCapSection = computed<'skills' | 'tools' | 'mcp'>(() =>
   section.value === 'skills' || section.value === 'tools' || section.value === 'mcp' ? section.value : 'skills'
@@ -827,7 +913,7 @@ function defaultSectionForScope(target: ScopeKey): SettingsSectionKey {
 }
 
 function isSectionAllowedFor(target: ScopeKey, key: SettingsSectionKey): boolean {
-  // 设置页固定个人壳：个人四项 + 智能体四项按各自口径放行（成员只读可见沙箱环境等）
+  // 设置页固定个人壳：个人四项 + 智能体六项按各自口径放行（成员只读可见沙箱环境等）
   if (resolveSettingsRouteSection(key) === key) return target === 'personal';
   if (sectionScope(key, deployStore.mode) !== target) return false;
   if (key === 'runtime' && effectiveRuntimeAccess.value === 'hidden') return false;
@@ -910,7 +996,7 @@ async function onClearScopeCache() {
  */
 let pendingRouteSync: (() => void) | null = null;
 
-/** 分节状态跟地址：设置页接受个人四项 + 智能体四项（?s=runtime|skills|tools|mcp 可直达）；其余旧地址落「常规」 */
+/** 分节状态跟地址：设置页接受个人四项 + 智能体六项（?s=subagents|behavior|runtime|skills|tools|mcp 可直达）；其余旧地址落「常规」 */
 function syncFromRoute(rawS: unknown) {
   const next = resolveSettingsRouteSection(rawS);
   if (next !== section.value) section.value = next;
@@ -967,7 +1053,7 @@ function goSection(key: SettingsSectionKey, targetScope?: ScopeKey) {
   if (!isSettingsSection(key)) return;
   // 用户已经手动切了：之前因形态未加载而记下的地址意图作废
   pendingRouteSync = null;
-  // 个人四项与智能体四项都挂在固定个人壳里；其余旧管理分节仍按原作用域归属
+  // 个人四项与智能体六项都挂在固定个人壳里；其余旧管理分节仍按原作用域归属
   const own = resolveSettingsRouteSection(key) === key ? 'personal' : targetScope ?? sectionScope(key, deployStore.mode);
   const nextScope = scopeOptions.value.includes(own) ? own : 'personal';
   if (nextScope !== scope.value) {
@@ -1127,6 +1213,8 @@ const VISIBLE_SEARCH_SECTIONS = new Set([
   'memory',
   'security',
   'runtime',
+  'subagents',
+  'behavior',
   'skills',
   'tools',
   'mcp'
@@ -1217,12 +1305,19 @@ onMounted(() => {
     void router.replace('/403');
   }
   document.addEventListener('keydown', onSearchHotkey);
+  if (typeof window.matchMedia === 'function') {
+    mobileMq = window.matchMedia('(max-width: 640px)');
+    mobileMq.addEventListener?.('change', onMobileBreakpointChange);
+  }
+  void nextTick(scrollMobileNavToActive);
 });
 onBeforeUnmount(() => {
   offScopeChange();
   offMemPrefSync();
   window.removeEventListener('tenant-changed', syncScopeFromStore);
   document.removeEventListener('keydown', onSearchHotkey);
+  mobileMq?.removeEventListener?.('change', onMobileBreakpointChange);
+  mobileMq = null;
   if (foundTimer) window.clearTimeout(foundTimer);
 });
 </script>
@@ -2776,24 +2871,6 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.set-row-badge {
-  margin-left: auto;
-  margin-right: 18px;
-  flex: none;
-  padding: 1px 6px;
-  border: 1px solid var(--app-border);
-  border-radius: 4px;
-  color: var(--app-muted);
-  font-size: 12px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-.set-row-badge:has(+ .set-ext) {
-  margin-right: 0;
-}
-.set-row-badge + .set-ext {
-  margin-left: -4px;
-}
 .set-embed {
   flex: 1;
   min-height: 0;
@@ -2891,6 +2968,270 @@ onBeforeUnmount(() => {
 @media (max-width: 992px) {
   .set-nav-group {
     display: contents;
+  }
+}
+
+/* ============================================================
+   2026-12-19 设置页手机档 v2（拍板 Q1-1 / Q2-1 / Q3-1 / Q4-1 / Q5-1）：
+   只在 <640 生效（对齐 ZCode compact-web），641–992 与 1440 桌面一行不改。
+   ============================================================ */
+.set-mobile-bar {
+  display: none;
+}
+@media (max-width: 640px) {
+  .set-top {
+    height: 52px;
+    min-height: 52px;
+    padding: 0;
+    flex-wrap: nowrap;
+    gap: 0;
+    background: transparent;
+    border-bottom: 1px solid var(--color-border, var(--app-border));
+  }
+  .set-top > .set-crumb,
+  .set-top > .sp,
+  .set-top > .set-enter-backend {
+    display: none;
+  }
+  .set-mobile-bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    width: 100%;
+    height: 52px;
+    min-width: 0;
+    padding: 0 6px;
+  }
+  .set-mobile-icon {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    color: var(--color-foreground, var(--app-text));
+    cursor: pointer;
+    isolation: isolate;
+  }
+  .set-mobile-icon::before {
+    content: '';
+    position: absolute;
+    inset: 5px;
+    border-radius: var(--dcs-radius-md);
+    background: var(--color-surface, var(--app-raised));
+  }
+  .set-mobile-icon > * {
+    position: relative;
+    z-index: 1;
+  }
+  .set-mobile-icon.bordered::before {
+    border: 1px solid var(--color-border, var(--app-border));
+    background: var(--color-card, var(--app-surface));
+  }
+  .set-mobile-icon.bordered {
+    color: var(--color-foreground-subtle, var(--app-muted));
+  }
+  .set-mobile-icon:hover::before {
+    background: var(--color-surface-hover, var(--app-raised));
+  }
+  .set-mobile-icon:focus-visible {
+    outline: 2px solid var(--color-foreground, var(--app-text));
+    outline-offset: 2px;
+  }
+  .set-mnav-scroll {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .set-mnav-scroll::-webkit-scrollbar {
+    display: none;
+  }
+  .set-mnav-track {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    width: max-content;
+    height: 100%;
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+  .set-mnav-group {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+  .set-mnav-sep {
+    flex: none;
+    width: 1px;
+    height: 16px;
+    margin: 0 3px;
+    background: var(--color-border, var(--app-border));
+  }
+  .set-mnav-item {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    height: 32px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    color: var(--color-foreground-subtle, var(--app-muted));
+    font: inherit;
+    font-size: var(--dcs-font-base);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  /* 视觉 32px 保持板面规格，热区上下各外扩 6px 到 44px（不改布局、不吃相邻 chip） */
+  .set-mnav-item::after {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
+  }
+  .set-mnav-item :deep(.iswap) {
+    color: var(--color-foreground, var(--app-text));
+  }
+  .set-mnav-item:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  .set-mnav-item:focus-visible {
+    outline: 2px solid var(--color-foreground, var(--app-text));
+    outline-offset: -2px;
+  }
+  .set-mnav-item.on {
+    background: var(--color-surface-hover, var(--app-active));
+    color: var(--color-foreground, var(--app-text));
+    font-weight: 500;
+  }
+  .set-mnav-item .set-ext {
+    display: inline-flex;
+    align-items: center;
+    color: var(--color-foreground-subtlest, var(--app-faint));
+  }
+  .set-mobile-enter {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    flex: none;
+    height: 30px;
+    padding: 0 6px;
+    border: 1px solid var(--color-border, var(--app-border));
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    color: var(--color-foreground-subtle, var(--app-muted));
+    font: inherit;
+    font-size: var(--dcs-font-xs);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  /* 视觉 30px 保持板面规格，热区上下各外扩 7px 到 44px */
+  .set-mobile-enter::after {
+    content: '';
+    position: absolute;
+    inset: -7px 0;
+  }
+  .set-mobile-enter:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  .set-mobile-enter:focus-visible {
+    outline: 2px solid var(--color-foreground, var(--app-text));
+    outline-offset: 2px;
+  }
+  .set-nav {
+    display: none;
+  }
+  .set-main {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--dcs-radius-xs);
+    background: var(--color-background, var(--app-ground));
+  }
+  .set-sheet {
+    border-radius: var(--dcs-radius-xs);
+  }
+
+  /* 搜索弹层（沿用现有居中弹层）：输入 16px 防 iOS 聚焦放大；结果行 ≥44；手机无键盘提示底栏 */
+  .ss-mask {
+    padding: 112px 12px 12px;
+  }
+  .ss-dialog {
+    width: 100%;
+    max-height: min(70dvh, 520px);
+    border-radius: var(--dcs-radius-lg);
+  }
+  .ss-bar {
+    height: 48px;
+    padding: 0 10px;
+    gap: 8px;
+    border-bottom-color: var(--color-border, var(--app-border));
+  }
+  .ss-input {
+    height: 36px;
+    font-size: calc(var(--dcs-font-base) + 3px);
+    line-height: 22px;
+  }
+  .ss-esc {
+    position: relative;
+    height: 32px;
+    min-width: 32px;
+    border-radius: var(--dcs-radius-md);
+  }
+  /* 视觉 32px 保持弹层原样，热区四周各外扩 6px 到 44px */
+  .ss-esc::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+  .ss-list {
+    padding: 6px;
+  }
+  .ss-it {
+    min-height: 44px;
+    padding: 9px 10px;
+    gap: 2px;
+    border-radius: var(--dcs-radius-md);
+  }
+  .ss-it.on {
+    background: var(--color-selected, var(--app-active));
+  }
+  .ss-it-top {
+    font-size: var(--dcs-font-lg);
+  }
+  .ss-it-top b {
+    font-weight: 500;
+  }
+  .ss-desc {
+    font-size: var(--dcs-font-xs);
+    line-height: 1.55;
+    color: var(--color-foreground-subtle, var(--app-muted));
+  }
+  .ss-empty {
+    font-size: var(--dcs-font-base);
+  }
+  .ss-foot {
+    display: none;
   }
 }
 

@@ -209,7 +209,8 @@ class AssistantFileAutoLevelTest {
             java.nio.file.Path.of("."),
             null,
             ledgerHook,
-            true);
+            true,
+            null);
     }
 
     private static Set<String> toolNames(java.util.Map<String, List<io.agentscope.core.permission.PermissionRule>> rules) {

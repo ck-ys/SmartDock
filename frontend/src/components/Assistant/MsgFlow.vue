@@ -114,6 +114,8 @@
         :auto-load-diffs="false"
         :thread-busy="state.sending"
         :hide-error-card="!!hideLastError && ti === state.turns.length - 1"
+        :subagent-mode="subagentMode"
+        @open-subagent="(id) => emit('open-subagent', id)"
         @plan-confirm="(id) => emit('plan-confirm', id)"
         @plan-adjust="(id, text) => emit('plan-adjust', id, text)"
         @plan-cancel="(id) => emit('plan-cancel', id)"
@@ -244,6 +246,8 @@ const props = defineProps<{
   earlierBusy?: boolean;
   /** Q7-B：最新错误轮已有停靠横幅，流内不再重复铺错误卡 */
   hideLastError?: boolean;
+  /** WP-E：agent 工作台启用子智能体单行摘要（普通会话页 / 悬浮抽屉不渲染） */
+  subagentMode?: boolean;
 }>();
 
 /** 原型 .avatar：用户气泡右端首字圆标（昵称>账号兜底） */
@@ -282,6 +286,8 @@ const emit = defineEmits<{
   'plan-adjust': [planId: string, feedback: string];
   'plan-cancel': [planId: string];
   'plan-collapse': [];
+  /** WP-E：子智能体摘要行点击（TurnBlock 转发宿主打开右栏只读子会话页签） */
+  'open-subagent': [runId: string];
 }>();
 
 const flowRef = ref<HTMLElement>();

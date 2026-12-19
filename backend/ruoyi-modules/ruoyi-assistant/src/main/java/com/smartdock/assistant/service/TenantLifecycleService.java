@@ -4,12 +4,17 @@ import com.smartdock.assistant.engine.workspace.WorkspaceJanitor;
 import com.smartdock.assistant.engine.workspace.WorkspaceTrashLedger;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentRunMapper;
+import com.smartdock.assistant.mapper.AssistantWebSearchLogMapper;
 import com.smartdock.assistant.domain.model.Automation;
 import com.smartdock.mission.service.NoticeService;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.utils.SpringUtils;
 import org.dromara.system.domain.vo.SysTenantVo;
 import org.dromara.system.domain.vo.SysUserVo;
 import org.dromara.system.event.TenantLifecycleEvent;
@@ -49,6 +54,11 @@ public class TenantLifecycleService {
     private final WorkspaceManager workspaceManager;
     private final CleanupReportService reportService;
     private final WorkspaceTrashLedger trashLedger;
+    /** 2026-12-19 子智能体批：租户注销连定义/运行/事件/搜索账本一起物理清 */
+    private final AssistantSubagentDefMapper subagentDefMapper;
+    private final AssistantSubagentRunMapper subagentRunMapper;
+    private final AssistantSubagentEventMapper subagentEventMapper;
+    private final AssistantWebSearchLogMapper webSearchLogMapper;
 
     /** 用户生命周期事件入口。 */
     public void onUser(UserLifecycleEvent event) {
@@ -141,39 +151,83 @@ public class TenantLifecycleService {
         return resumed;
     }
 
-    /** 租户注销：按用户清助理个人数据、工作区文件与框架会话。 */
+    /** 租户注销：按用户清助理个人数据、工作区文件与框架会话；并清租户级子智能体数据。 */
     public void purgeTenant(String tenantId) {
+        stopTenantSubagents(tenantId);
         List<Long> userIds = userService.selectTenantUserIds(tenantId);
-        if (userIds == null) {
-            return;
-        }
-        for (Long userId : userIds) {
-            if (userId == null) {
-                continue;
-            }
-            try {
-                PurgeService.CleanupCounts counts = purgeService.purgePersonal(tenantId, userId, null);
-                int files = 0;
+        if (userIds != null) {
+            for (Long userId : userIds) {
+                if (userId == null) {
+                    continue;
+                }
                 try {
-                    files = new WorkspaceJanitor(workspaceManager.getWorkspace(), trashLedger)
-                        .purgeUserFiles(tenantId, userId);
-                } catch (Exception e) {
-                    log.warn("[Lifecycle] 工作区文件清理失败 tenant={} user={}: {}", tenantId, userId, e.toString());
-                }
-                if (counts != null) {
+                    PurgeService.CleanupCounts counts = purgeService.purgePersonal(tenantId, userId, null);
+                    int files = 0;
                     try {
-                        String countsJson = reportService.countsJson(counts);
-                        recordCleanupReport(tenantId, userId, counts.mode(), countsJson, files, 0,
-                            counts.automations(), retentionUntil());
+                        files = new WorkspaceJanitor(workspaceManager.getWorkspace(), trashLedger)
+                            .purgeUserFiles(tenantId, userId);
                     } catch (Exception e) {
-                        log.warn("[Lifecycle] 清理报告落库失败 tenant={} user={}: {}", tenantId, userId, e.toString());
+                        log.warn("[Lifecycle] 工作区文件清理失败 tenant={} user={}: {}", tenantId, userId, e.toString());
                     }
+                    if (counts != null) {
+                        try {
+                            String countsJson = reportService.countsJson(counts);
+                            recordCleanupReport(tenantId, userId, counts.mode(), countsJson, files, 0,
+                                counts.automations(), retentionUntil());
+                        } catch (Exception e) {
+                            log.warn("[Lifecycle] 清理报告落库失败 tenant={} user={}: {}", tenantId, userId, e.toString());
+                        }
+                    }
+                    purgeService.purgeAgentscopeSessions(tenantId, userId);
+                } catch (Exception e) {
+                    log.error("[Lifecycle] 租户注销清理失败 tenant={} user={}: {}", tenantId, userId, e.toString());
                 }
-                purgeService.purgeAgentscopeSessions(tenantId, userId);
-            } catch (Exception e) {
-                log.error("[Lifecycle] 租户注销清理失败 tenant={} user={}: {}", tenantId, userId, e.toString());
             }
         }
+        // 2026-12-19 子智能体批：租户级兜底（含无用户租户的 2 个内置定义、逐用户失败残留）
+        purgeTenantSubagentData(tenantId);
+    }
+
+    /** 租户注销前停本实例持有的该租户全部子体（含逐用户清单未覆盖的运行） */
+    private void stopTenantSubagents(String tenantId) {
+        try {
+            SubagentRunControl control = SpringUtils.getBean(SubagentRunControl.class);
+            if (control != null) {
+                control.stopByTenant(tenantId);
+            }
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销前停止活跃子智能体失败 tenant={}: {}", tenantId, e.toString());
+        }
+    }
+
+    /** 租户注销：子智能体定义/运行/事件/搜索账本整租户物理删除（逐表 try/catch，单表失败不阻断其余） */
+    private void purgeTenantSubagentData(String tenantId) {
+        int defs = 0;
+        int runs = 0;
+        int events = 0;
+        int searchLogs = 0;
+        try {
+            events = subagentEventMapper.deleteByTenant(tenantId);
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销清理子会话事件失败 tenant={}: {}", tenantId, e.toString());
+        }
+        try {
+            runs = subagentRunMapper.deleteByTenant(tenantId);
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销清理子会话运行失败 tenant={}: {}", tenantId, e.toString());
+        }
+        try {
+            searchLogs = webSearchLogMapper.deleteByTenant(tenantId);
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销清理搜索账本失败 tenant={}: {}", tenantId, e.toString());
+        }
+        try {
+            defs = subagentDefMapper.deleteByTenant(tenantId);
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销清理子智能体定义失败 tenant={}: {}", tenantId, e.toString());
+        }
+        log.info("[Lifecycle] 租户注销清理子智能体数据 tenant={} def={} run={} event={} webSearchLog={}",
+            tenantId, defs, runs, events, searchLogs);
     }
 
     /**

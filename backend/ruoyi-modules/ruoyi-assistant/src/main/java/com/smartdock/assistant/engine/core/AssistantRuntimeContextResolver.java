@@ -1,5 +1,6 @@
 package com.smartdock.assistant.engine.core;
 
+import com.smartdock.assistant.engine.tools.WebSearchTools;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.agui.model.AguiMessage;
@@ -16,10 +17,13 @@ import com.smartdock.assistant.service.AssistantFullAccessTicketService;
 import com.smartdock.assistant.service.AssistantModelSettingService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.RunLedgerService;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.service.IAiSearchService;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.service.ConfigService;
 import org.dromara.common.core.domain.model.LoginUser;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.springframework.dao.DataAccessException;
@@ -68,7 +72,9 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
     /** 批A-1：压缩触发线指纹需要按当前模型窗口派生（与建侧同源解析） */
     private final com.smartdock.assistant.infrastructure.AssistantModelFactory modelFactory;
     /** N3：搜索 Key 可用性进装配指纹（管理员刚配好 Key 时缓存会话下一请求即重建） */
-    private final org.dromara.common.core.service.ConfigService sysConfigService;
+    private final ConfigService sysConfigService;
+    /** 2026-12-19 联网搜索装配指纹：钥匙池（ai_search_service）可用性无副作用只读探测 */
+    private final IAiSearchService searchService;
     /** 题8 案1（三席回修）：计划待确认态的解除口子（前端 planDecision 上报） */
     private final AssistantPlanSignal planSignal;
     /** 题2 案3（收口回修）：技能取用统计——手动胶囊选中也要记（原先只统计模型自取会漏主路径） */
@@ -112,6 +118,10 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
 
         // ①G4 体积闸（本地校验最先跑，零外部依赖）
         inputGuard.validate(input);
+
+        // ①b 子会话只读闸（WP-G 收口）：子会话 threadId（parent#sub:runId）不能直接跑 /agui/run
+        // （发消息 / HITL 恢复都走这里）；必须在租户开关与回合计数之前拒绝，不产生成本
+        SubagentReadOnlyGuard.assertNotSubagentThread(tenantId, input == null ? null : input.getThreadId());
 
         // ②G1 租户开关闸
         configService.assertOpen(tenantId);
@@ -287,9 +297,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         boolean configChanged = AssistantModelChoiceHolder.needsConfigRebuild(aguiThreadId,
             AssistantModelChoiceHolder.assemblyFingerprint(assistantConfigService.effective(user.getTenantId()),
                 derivedTriggerTokens(user.getTenantId(), aguiThreadId),
-                AssistantWebSearchHolder.isOn(aguiThreadId)
-                    && com.smartdock.assistant.engine.tools.WebSearchTools
-                        .hasUsableTenantKey(sysConfigService, user.getTenantId()),
+                webSearchFingerprintReady(AssistantWebSearchHolder.isOn(aguiThreadId),
+                    user.getTenantId(), sysConfigService, searchService),
                 moduleVersion));
         boolean moduleVersionChanged = AssistantModelChoiceHolder.moduleVersionChanged(aguiThreadId, moduleVersion);
         boolean rebuildNeeded = AssistantModelChoiceHolder.needsRebuild(aguiThreadId)
@@ -352,6 +361,20 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
                 + "autoLevel={} status={} tenant={} userId={}",
             level, status, tenantId, userId);
         return AssistantAutonomyHolder.ASK;
+    }
+
+    /**
+     * 装配指纹的「联网搜索可用」位（2026-12-19）：与 ToolRegistry 的注册闸同口径——
+     * 开关开着且「系统参数 key 可用」或「钥匙池（ai_search_service）有启用的可用 BOCHA 钥匙」
+     * 任一成立；只读无副作用，探测异常 fail-closed。
+     */
+    static boolean webSearchFingerprintReady(boolean switchOn, String tenantId,
+                                             ConfigService configService,
+                                             IAiSearchService searchService) {
+        return WebSearchTools.shouldRegisterWebSearch(
+            switchOn, tenantId,
+            () -> WebSearchTools.readTenantKey(configService, tenantId),
+            searchService);
     }
 
     /** 与 AssistantAgentFactory 建侧同源的压缩触发线（解析失败按兜底窗口，不阻断会话） */

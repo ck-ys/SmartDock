@@ -8,6 +8,9 @@ import com.smartdock.assistant.support.AssistantWebSearchHolder;
 import com.smartdock.assistant.engine.core.AssistantAutonomyHolder;
 import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
+import com.smartdock.domain.vo.AiSearchServiceVo;
+import com.smartdock.service.IAiSearchService;
+import org.dromara.common.core.service.ConfigService;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * S-3 工具注册表守卫单测（清剿批 2026-10-07；批3 微核心化重写 2026-10-18）：
@@ -68,7 +76,9 @@ class ToolRegistryGuardTest {
         // 三张板并行 Q6（2026-12-17）：被挡说明卡“登记用不了”工具（只读、恒注册、不弹卡）
         "report_blocked_capability",
         // 三张板并行 Q9（2026-12-17）：聊天里只读查技能库（不安装；安装走确认卡 + Q16 服务端接口）
-        "search_skill_library");
+        "search_skill_library",
+        // 子智能体派活/收结果（执行计划 §4.5/§5.2，2026-12-19）：主助手专属，ALLOW + 全角色
+        "dispatch_subagent", "wait_subagents");
 
     /** 默认装配（运行环境没开、转换没开）时管理员能看到的全部工具 */
     private static final Set<String> EXPECTED_DEFAULT;
@@ -124,7 +134,8 @@ class ToolRegistryGuardTest {
             // 三批③：账本 hook 测试不注入（save_memory 构造只存引用，null 不触发调用）
             null,
             // Q5：交互式会话=true；自动化/后台=false
-            interactive);
+            interactive,
+            null);
     }
 
     /** ①清单完整：全局名字无重复，与预期全集全等；每条 spec 字段齐。 */
@@ -194,6 +205,84 @@ class ToolRegistryGuardTest {
             readyDeps(true, "thread-never-touched"), PermissionContextState.builder(), null);
         assertTrue(onNames.contains("web_search"), "没停用过的线程默认可用（模型自主判断）");
         assertEquals(EXPECTED_DEFAULT, onNames, "默认开=平台全量（运行环境没开的那一份）");
+    }
+
+    /** 注册闸钥匙池用例：系统参数配置与搜索服务可替换（其余依赖同 readyDeps）。 */
+    private static ToolRegistry.ToolDeps depsWithKeySources(ConfigService configService,
+                                                            IAiSearchService searchService) {
+        return new ToolRegistry.ToolDeps(
+            configService, null, null,
+            null, null, true, "thread-key-pool", "000000", "000000", null, null, null, null,
+            searchService,
+            null,
+            java.nio.file.Path.of("."),
+            null,
+            null,
+            true,
+            null);
+    }
+
+    /** ②d 注册闸（2026-12-19）：系统参数 key 未配，但钥匙管理页（ai_search_service 钥匙池）
+     *  配了启用的可用 BOCHA 钥匙 → 仍应注册 web_search（模型看得到工具）。
+     *  探测必须走无副作用的 list（不调用 pickKey——pickKey 会推进轮询序号、改写 lastPickedId）。 */
+    @Test
+    void webSearchRegistersWhenOnlyKeyPoolHasUsableBochaKey() {
+        ConfigService noSysKey = mock(ConfigService.class);
+        IAiSearchService pool = mock(IAiSearchService.class);
+        AiSearchServiceVo bocha = new AiSearchServiceVo();
+        bocha.setProvider("BOCHA");
+        bocha.setEnabled("1");
+        bocha.setHasKey(true);
+        when(pool.list("000000")).thenReturn(List.of(bocha));
+
+        Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            depsWithKeySources(noSysKey, pool), PermissionContextState.builder(), null);
+
+        assertTrue(names.contains("web_search"),
+            "系统参数未配 key、钥匙池有可用 BOCHA 钥匙时也应注册 web_search");
+        assertEquals(EXPECTED_DEFAULT, names);
+        verify(pool).list("000000");
+        verify(pool, never()).pickKey(anyString(), anyString());
+    }
+
+    /** ②e 注册闸失败关闭：系统参数无 key 且钥匙池探测抛异常 → 不注册（不因探测失败放行）。 */
+    @Test
+    void webSearchGateFailsClosedWhenPoolProbeFailsAndNoSysKey() {
+        ConfigService noSysKey = mock(ConfigService.class);
+        IAiSearchService brokenPool = mock(IAiSearchService.class);
+        when(brokenPool.list("000000")).thenThrow(new IllegalStateException("db down"));
+
+        Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            depsWithKeySources(noSysKey, brokenPool), PermissionContextState.builder(), null);
+
+        assertFalse(names.contains("web_search"), "系统参数无 key 且钥匙池探测失败时不得注册（fail-closed）");
+        assertEquals(EXPECTED_DEFAULT.size() - 1, names.size());
+    }
+
+    /** ②e2 注册闸只认启用、BOCHA、已填 key 的行：停用/无 key/别家厂商都不算可用。 */
+    @Test
+    void webSearchGateIgnoresDisabledKeylessAndOtherProviderRows() {
+        ConfigService noSysKey = mock(ConfigService.class);
+        IAiSearchService pool = mock(IAiSearchService.class);
+        AiSearchServiceVo disabled = new AiSearchServiceVo();
+        disabled.setProvider("BOCHA");
+        disabled.setEnabled("0");
+        disabled.setHasKey(true);
+        AiSearchServiceVo keyless = new AiSearchServiceVo();
+        keyless.setProvider("BOCHA");
+        keyless.setEnabled("1");
+        keyless.setHasKey(false);
+        AiSearchServiceVo otherProvider = new AiSearchServiceVo();
+        otherProvider.setProvider("OTHER");
+        otherProvider.setEnabled("1");
+        otherProvider.setHasKey(true);
+        when(pool.list("000000")).thenReturn(List.of(disabled, keyless, otherProvider));
+
+        Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            depsWithKeySources(noSysKey, pool), PermissionContextState.builder(), null);
+
+        assertFalse(names.contains("web_search"), "系统参数无 key 且池行均不可用时不得注册");
+        assertEquals(EXPECTED_DEFAULT.size() - 1, names.size());
     }
 
     /** ②f Q5 甲：自动化/后台装配没有真人可答，ask_user 必须整枚消失，不让 run 白等。 */

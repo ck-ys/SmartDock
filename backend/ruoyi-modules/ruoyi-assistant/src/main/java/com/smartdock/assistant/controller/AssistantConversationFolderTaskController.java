@@ -3,6 +3,7 @@ package com.smartdock.assistant.controller;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.service.ConversationFolderTaskService;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import com.smartdock.assistant.support.ActiveScopeResolver;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +44,8 @@ public class AssistantConversationFolderTaskController extends BaseController {
             threadId = headerThreadId;
         }
         String name = body == null ? null : body.get("name");
+        // 子会话只读：子 thread 不落 assistant_conversation，不能建文件夹任务行
+        SubagentReadOnlyGuard.assertWritable(ctx.tenantId(), threadId);
         return R.ok(folderTaskService.create(ctx.tenantId(), ctx.userId(), threadId, name));
     }
 }

@@ -51,8 +51,11 @@ async function login(page) {
   await page.waitForSelector('#login-username', { timeout: 30000 });
   await page.fill('#login-username', USER);
   await page.fill('#login-password', PASS);
-  const agree = page.locator('.agreement-checkbox__box .el-checkbox__inner');
-  if (await agree.count()) await agree.first().click();
+  const agree = page.locator('.agreement-checkbox .el-checkbox__inner, .agreement-checkbox__box .el-checkbox__inner');
+  if (await agree.count()) {
+    const cls = await agree.first().evaluate((el) => el.parentElement?.className || '');
+    if (!/is-checked/.test(cls)) await agree.first().click({ force: true }).catch(() => {});
+  }
   await page.locator('.login-submit').click();
   await page.waitForFunction(() => !location.pathname.includes('/login'), null, { timeout: 30000 });
   await page.waitForTimeout(1500);
@@ -184,51 +187,51 @@ const main = async () => {
 
     if (want('14')) {
       // 工具开关矩阵：管理端「能力」段（技能库已搬到智能体能力中心）
-      await goto(page, '/ai/assistant-admin?tab=caps', 'AI 助手管理', 2400);
+      await goto(page, '/ai/assistant-admin?tab=caps', 'AI 助手', 2400);
       await focusText(page, '能力');
       await shot(page, '14-assistant-toolgate.png');
     }
 
     if (want('15')) {
       // 技能库：智能体能力中心 · 技能（编辑区）
-      await goto(page, '/ai/assistant-caps?s=skills', '智能体能力', 2200);
+      await goto(page, '/ai/assistant-caps?s=skills', '能力中心', 2200);
       await focusText(page, '技能');
       await shot(page, '15-assistant-skill.png');
     }
 
     if (want('17')) {
       // 能力全景：管理端「能力」段底部的行为总纲
-      await goto(page, '/ai/assistant-admin?tab=caps', 'AI 助手管理', 2400);
+      await goto(page, '/ai/assistant-admin?tab=caps', 'AI 助手', 2400);
       await focusText(page, '行为总纲');
       await shot(page, '17-assistant-panorama.png');
     }
 
     if (want('18')) {
       // 外部工具 MCP：智能体能力中心 · MCP（服务挂载 + 调用日志）
-      await goto(page, '/ai/assistant-caps?s=mcp', '智能体能力', 2200);
+      await goto(page, '/ai/assistant-caps?s=mcp', '能力中心', 2200);
       await focusText(page, 'MCP');
       await shot(page, '18-assistant-mcp.png');
     }
 
     if (want('19')) {
       // 每人每天额度：管理端「规则」段
-      await goto(page, '/ai/assistant-admin?tab=rules', 'AI 助手管理', 2400);
+      await goto(page, '/ai/assistant-admin?tab=rules', 'AI 助手', 2400);
       await focusText(page, '每人每天额度');
       await shot(page, '19-assistant-quota.png');
     }
 
     if (want('22')) {
-      await goto(page, '/ai/assistant-caps?s=skills', '智能体能力', 2200);
+      await goto(page, '/agent/settings?s=skills', null, 2200);
       await shot(page, '22-workspace-skills.png');
     }
 
     if (want('23')) {
-      await goto(page, '/ai/assistant-caps?s=tools', '智能体能力', 2200);
+      await goto(page, '/agent/settings?s=tools', null, 2200);
       await shot(page, '23-workspace-tools.png');
     }
 
     if (want('24')) {
-      await goto(page, '/ai/assistant-caps?s=mcp', '智能体能力', 2200);
+      await goto(page, '/agent/settings?s=mcp', null, 2200);
       await shot(page, '24-workspace-mcp.png');
     }
 
@@ -257,7 +260,7 @@ const main = async () => {
         await askNewSession(page, q);
         await waitAnswer(page);
       }
-      await goto(page, '/ai/assistant-admin', 'AI 助手管理', 2400);
+      await goto(page, '/ai/assistant-admin', 'AI 助手', 2400);
       await shot(page, '12-assistant-admin.png');
     }
 

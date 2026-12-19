@@ -7,14 +7,23 @@ import com.smartdock.assistant.domain.gateway.ToolCatalogGateway.TenantGate;
 import com.smartdock.assistant.service.ToolViewerService;
 import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
+import com.smartdock.domain.vo.AiSearchServiceVo;
+import com.smartdock.service.IAiSearchService;
+import org.dromara.common.core.service.ConfigService;
+import org.dromara.common.tenant.helper.TenantHelper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 /**
  * gateway 实现的单测钉（2026-11-18 结构批 2 前置 P7）：批 1 的两个 infrastructure
@@ -35,7 +44,7 @@ class ToolCatalogGatewayPinUnitTest {
 
     private static ToolCatalogGatewayImpl implWithNullDeps() {
         // null 依赖是故意的：这三个方法不应碰任何协作对象，碰了就 NPE 自己证伪
-        return new ToolCatalogGatewayImpl(null, null, null, null);
+        return new ToolCatalogGatewayImpl(null, null, null, null, null);
     }
 
     // ── 钉 ① 空租户短路：不查库直接回空 Map ─────────────────────────
@@ -84,6 +93,63 @@ class ToolCatalogGatewayPinUnitTest {
         var out = implWithNullDeps().platformTools(Map.of(firstName, "off"));
         var row = out.stream().filter(t -> t.key().equals(firstName)).findFirst().orElseThrow();
         assertThat(row.effective()).isEqualTo(-1);
+    }
+
+    // ── 钉 ④ 联网搜索闸：与建会话注册闸同口径（系统参数或钥匙池有可用 BOCHA） ──
+
+    private static ConfigService configService(String key) {
+        ConfigService cfg = mock(ConfigService.class);
+        when(cfg.getConfigValue(anyString())).thenReturn(key);
+        return cfg;
+    }
+
+    private static AiSearchServiceVo searchRow(String provider, String enabled, Boolean hasKey) {
+        AiSearchServiceVo row = new AiSearchServiceVo();
+        row.setProvider(provider);
+        row.setEnabled(enabled);
+        row.setHasKey(hasKey);
+        return row;
+    }
+
+    private static ToolCatalogGatewayImpl implWith(ConfigService cfg, IAiSearchService searchService) {
+        return new ToolCatalogGatewayImpl(null, cfg, searchService, null, null);
+    }
+
+    @Test
+    void 联网搜索闸_仅钥匙池有可用BOCHA钥匙_清单判可用() {
+        IAiSearchService pool = mock(IAiSearchService.class);
+        when(pool.list("000000")).thenReturn(List.of(searchRow("BOCHA", "1", true)));
+        try (MockedStatic<TenantHelper> ignored = mockStatic(TenantHelper.class)) {
+            assertThat(implWith(configService(""), pool).webSearchKeyReady("000000")).isTrue();
+        }
+    }
+
+    @Test
+    void 联网搜索闸_停用无key非BOCHA或探测异常_均判不可用() {
+        IAiSearchService mixed = mock(IAiSearchService.class);
+        when(mixed.list("000000")).thenReturn(List.of(
+            searchRow("BOCHA", "0", true),      // 停用
+            searchRow("BOCHA", "1", false),     // 无 key
+            searchRow("OTHER", "1", true)));    // 非 BOCHA
+        try (MockedStatic<TenantHelper> ignored = mockStatic(TenantHelper.class)) {
+            assertThat(implWith(configService(""), mixed).webSearchKeyReady("000000")).isFalse();
+            IAiSearchService broken = mock(IAiSearchService.class);
+            when(broken.list("000000")).thenThrow(new IllegalStateException("db down"));
+            assertThat(implWith(configService(""), broken).webSearchKeyReady("000000")).isFalse();
+            assertThat(implWith(configService(""), null).webSearchKeyReady("000000")).isFalse();
+        }
+    }
+
+    @Test
+    void 联网搜索闸_系统参数可用仍判可用_动态租户先存后还() {
+        ConfigService cfg = configService("sk-sys-key");
+        IAiSearchService pool = mock(IAiSearchService.class);
+        when(pool.list("000000")).thenReturn(List.of());
+        try (MockedStatic<TenantHelper> tenant = mockStatic(TenantHelper.class)) {
+            tenant.when(TenantHelper::getDynamic).thenReturn("777777");
+            assertThat(implWith(cfg, pool).webSearchKeyReady("000000")).isTrue();
+            tenant.verify(() -> TenantHelper.setDynamic("777777", true));
+        }
     }
 
     // ── 钉 ③ 外部服务行「次数」三态（经公共入口） ─────────────────────

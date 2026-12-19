@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * 设置页智能体四项（沙箱环境 / 技能 / 工具 / MCP）接线守卫（2026-12-17 三张板并行 Q1-1 / Q2-1 / Q5-1 / Q7-1）。
+ * 设置页智能体六项（子智能体 / 行为与工具 / 技能 / 工具 / MCP / 沙箱环境）接线守卫（2026-12-17 三张板并行 Q1-1 / Q2-1 / Q5-1 / Q7-1；2026-12-19 子智能体批扩为六项）。
  * 纯逻辑单测见 settingsNavGroups.test.ts / sandboxRuntime.test.ts；这里守的是「真的接上了」。
  */
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -14,10 +14,10 @@ function read(...parts: string[]): string {
   return fs.readFileSync(path.join(FRONTEND, ...parts), 'utf8');
 }
 
-describe('设置页左栏与四项分节接线', () => {
+describe('设置页左栏与六项分节接线', () => {
   const settings = read('src/views/smartdock/agent/settings.vue');
 
-  it('左栏按 navGroups 渲染两组，四项分节各有独立 section 与搜索锚点', () => {
+  it('左栏按 navGroups 渲染两组，六项分节各有独立 section 与搜索锚点', () => {
     expect(settings).toContain('buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })');
     expect(settings).toContain('v-for="g in navGroups"');
     expect(settings).toContain('v-for="it in g.items"');
@@ -29,10 +29,10 @@ describe('设置页左栏与四项分节接线', () => {
     expect(settings).toContain('<SettingsAgentCapabilitySkeleton :section="agentCapSection" :scope="scope" :scope-epoch="scopeEpoch" />');
     expect(settings).toContain('data-set-row="cap-runtime"');
     expect(settings).toContain(':data-set-row="`cap-${agentCapSection}`"');
-    // 旧整块运行面板与旧能力面板不再接到四项分节（旧 /agent/caps 页面代码保留不动）
+    // 旧整块运行面板与旧能力面板不再接到六项分节（旧 /agent/caps 页面代码保留不动）
     expect(settings).not.toContain('SettingsRuntimePanel');
     expect(settings).toContain("import SettingsCapabilityPanel from './SettingsCapabilityPanel.vue'");
-    // ?s= 直达四项与个人四项，旧管理地址落常规
+    // ?s= 直达六项与个人四项，旧管理地址落常规
     const syncStart = settings.indexOf('function syncFromRoute(');
     expect(syncStart).toBeGreaterThan(-1);
     expect(settings.slice(syncStart, syncStart + 500)).toContain('const next = resolveSettingsRouteSection(rawS)');
@@ -127,11 +127,12 @@ describe('技能 / 工具 / MCP 原生清单宿主接线（Q3-1 / Q7-1）', () =
     expect(skeleton).toContain('<SettingsMcpList');
   });
 
-  it('按角色区分只读 / 管理员标记，权限判定走现有工具函数而不是手写', () => {
+  it('权限判定走现有工具函数而不是手写；能力页头不显示作用域 / 角色徽标', () => {
     expect(skeleton).toContain("import { hasSettingsPerm, isPlatformAdminActor } from './settingsScope'");
     expect(skeleton).toContain("hasSettingsPerm(perms, 'smartdock:assistant:config')");
     expect(skeleton).toContain("hasSettingsPerm(perms, 'smartdock:assistant:skill:edit')");
-    expect(skeleton).toContain('v-if="!canManage" class="sk-badge">只读');
+    expect(skeleton).not.toContain('sk-badge');
+    expect(skeleton).not.toContain('scopeBadge');
     // 宿主骨架自己只负责工具栏与三节分发；启停/保存写操作在子列表组件内，不在骨架里直接接写接口
     expect(skeleton).not.toContain('el-switch');
     expect(skeleton).not.toContain('saveAssistantSkill');

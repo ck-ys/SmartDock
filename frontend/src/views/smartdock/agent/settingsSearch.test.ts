@@ -33,11 +33,21 @@ describe('设置页搜索索引', () => {
     expect(filterSettingsSearch('不存在的设置xyz')).toEqual([]);
     expect(SETTINGS_SEARCH_INDEX.every((e) => !('to' in e))).toBe(true);
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'deployment-mode')?.section).toBe('deployment');
+    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-subagents')?.section).toBe('subagents');
+    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-behavior')?.section).toBe('behavior');
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-skills')?.section).toBe('skills');
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-tools')?.section).toBe('tools');
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-mcp')?.section).toBe('mcp');
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-audit')?.section).toBe('audit');
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-runtime')?.section).toBe('runtime');
+  });
+
+  it('子智能体与行为与工具进入搜索：按标题/关键词命中，标签齐备', () => {
+    expect(filterSettingsSearch('子智能体').map((e) => e.id)).toContain('cap-subagents');
+    expect(filterSettingsSearch('后台运行').map((e) => e.id)).toContain('cap-behavior');
+    expect(filterSettingsSearch('联网 用量').map((e) => e.id)).toContain('cap-behavior');
+    expect(SETTINGS_SECTION_LABEL.subagents).toBe('子智能体');
+    expect(SETTINGS_SECTION_LABEL.behavior).toBe('行为与工具');
   });
 
   it('死 link 分节 / label / 外链字段已清理', () => {
@@ -85,7 +95,7 @@ describe('设置页搜索索引', () => {
     const capSource = fs.readFileSync(path.join(HERE, 'SettingsCapabilityPanel.vue'), 'utf8');
     const hasAnchor = (id: string) => {
       if (id === 'cap-skills' || id === 'cap-tools' || id === 'cap-mcp') {
-        // 智能体四项小样：技能 / 工具 / MCP 由设置页动态锚点定位（settings.vue 的 section 分支）
+        // 智能体六项小样：技能 / 工具 / MCP 由设置页动态锚点定位（settings.vue 的 section 分支）
         return source.includes(':data-set-row="`cap-${agentCapSection}`"');
       }
       if (id === 'cap-audit') {

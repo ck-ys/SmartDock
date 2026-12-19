@@ -9,11 +9,15 @@ import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
+import com.smartdock.assistant.mapper.AssistantSubagentRunMapper;
+import com.smartdock.assistant.mapper.AssistantWebSearchLogMapper;
 import com.smartdock.assistant.mapper.AssistantMemoryMapper;
 import com.smartdock.assistant.mapper.AssistantMemoryPrefMapper;
 import com.smartdock.assistant.mapper.AssistantUserPrefMapper;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
+import com.smartdock.assistant.support.SubagentLimits;
 import com.smartdock.mission.mapper.NoticeMapper;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +30,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
 
@@ -75,6 +81,10 @@ public class PurgeService {
     private final AutomationMapper automationMapper;
     private final AutomationRunMapper automationRunMapper;
     private final WorkspaceTrashLedger trashLedger;
+    /** 2026-12-19 子智能体批：子会话运行/事件/联网搜索账本 90 天清理与清人 */
+    private final AssistantSubagentRunMapper subagentRunMapper;
+    private final AssistantSubagentEventMapper subagentEventMapper;
+    private final AssistantWebSearchLogMapper webSearchLogMapper;
 
     /** 个人内容分类（Q20-1）：会话/消息/记忆/偏好/附件/通知/自动化；财务与审计默认保留并匿名化 */
     static final Set<String> ALL_CATEGORIES = Set.of("messages", "conversations", "memory", "preferences",
@@ -83,10 +93,20 @@ public class PurgeService {
     /** 一次清理的分表计数（清理报告数据源） */
     record CleanupCounts(String mode, int messages, int conversations, int runsAnonymized,
                          int actionsAnonymized, int attachments, int compactions, int issues, int memories,
-                         int memoryPrefs, int userPrefs, int notices, int automations, int automationRuns) {
+                         int memoryPrefs, int userPrefs, int notices, int automations, int automationRuns,
+                         int subagentRuns, int subagentEvents, int webSearchLogs) {
+        /** 旧 14 参构造兼容（子智能体三表未接入前的测试/调用方） */
+        CleanupCounts(String mode, int messages, int conversations, int runsAnonymized,
+                      int actionsAnonymized, int attachments, int compactions, int issues, int memories,
+                      int memoryPrefs, int userPrefs, int notices, int automations, int automationRuns) {
+            this(mode, messages, conversations, runsAnonymized, actionsAnonymized, attachments, compactions,
+                issues, memories, memoryPrefs, userPrefs, notices, automations, automationRuns, 0, 0, 0);
+        }
+
         int total() {
             return messages + conversations + runsAnonymized + actionsAnonymized + attachments + compactions
-                + issues + memories + memoryPrefs + userPrefs + notices + automations + automationRuns;
+                + issues + memories + memoryPrefs + userPrefs + notices + automations + automationRuns
+                + subagentRuns + subagentEvents + webSearchLogs;
         }
     }
 
@@ -116,14 +136,24 @@ public class PurgeService {
     CleanupCounts purgePersonal(String tenantId, Long userId, Set<String> categories) {
         Set<String> chosen = categories == null || categories.isEmpty() ? ALL_CATEGORIES : categories;
         boolean all = chosen.containsAll(ALL_CATEGORIES);
+        if (chosen.contains("conversations") || chosen.contains("attachments")) {
+            stopActiveSubagents(tenantId, userId);
+        }
         int msgs = chosen.contains("messages") ? messageMapper.purgeUser(tenantId, userId) : 0;
         int convs = chosen.contains("conversations") ? conversationMapper.purgeUser(tenantId, userId) : 0;
         int atts = chosen.contains("attachments") ? attachmentMapper.purgeUser(tenantId, userId) : 0;
         int compacts = 0;
         int issues = 0;
+        int subRuns = 0;
+        int subEvents = 0;
+        int searchLogs = 0;
         if (chosen.contains("conversations")) {
             compacts = compactionTableExists() ? compactionMapper.purgeUser(tenantId, userId) : 0;
             issues = issueTableExists() ? issueMapper.purgeUser(tenantId, userId) : 0;
+            // 2026-12-19 子智能体：子会话属会话内容（事件先删再删运行行）；先探表防先部署后迁移窗口
+            subEvents = subagentEventTableExists() ? subagentEventMapper.deleteByUser(tenantId, userId) : 0;
+            subRuns = subagentRunTableExists() ? subagentRunMapper.deleteByUser(tenantId, userId) : 0;
+            searchLogs = webSearchLogTableExists() ? webSearchLogMapper.deleteByUser(tenantId, userId) : 0;
         }
         int memories = chosen.contains("memory") ? memoryMapper.purgeUser(tenantId, userId) : 0;
         int memPrefs = chosen.contains("preferences") ? memoryPrefMapper.purgeUser(tenantId, userId) : 0;
@@ -136,7 +166,20 @@ public class PurgeService {
         int runsAnon = runMapper.purgeUser(tenantId, userId);
         return new CleanupCounts("PERSONAL+AUDIT_ANON",
             msgs, convs, runsAnon, actionsAnon, atts, compacts, issues, memories, memPrefs, userPrefs,
-            notices, autos, autoRuns);
+            notices, autos, autoRuns, subRuns, subEvents, searchLogs);
+    }
+
+    /** 清理会话/工作区前先停本实例正在跑的子体，避免删行后子体继续写事件或重建工作区目录 */
+    private void stopActiveSubagents(String tenantId, Long userId) {
+        try {
+            SubagentRunControl control = SpringUtils.getBean(SubagentRunControl.class);
+            if (control != null) {
+                control.stopByOwner(tenantId, userId);
+            }
+        } catch (Exception e) {
+            log.warn("[AssistantPersist] 清理前停止活跃子智能体失败 tenant={} user={}: {}",
+                tenantId, userId, e.toString());
+        }
     }
 
     /** assistant_compaction 是否已建表（同事务只读探测，异常按不存在处理） */
@@ -155,6 +198,29 @@ public class PurgeService {
         try {
             Boolean ok = jdbcTemplate.queryForObject(
                 "SELECT to_regclass('public.assistant_run_issue') IS NOT NULL", Boolean.class);
+            return Boolean.TRUE.equals(ok);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean subagentRunTableExists() {
+        return subagentTableExists("assistant_subagent_run");
+    }
+
+    private boolean subagentEventTableExists() {
+        return subagentTableExists("assistant_subagent_event");
+    }
+
+    private boolean webSearchLogTableExists() {
+        return subagentTableExists("assistant_web_search_log");
+    }
+
+    /** 子智能体三表先探表防御（同上：先部署后迁移窗口里不让清人事务/每日 job 炸） */
+    private boolean subagentTableExists(String tableName) {
+        try {
+            Boolean ok = jdbcTemplate.queryForObject(
+                "SELECT to_regclass('public." + tableName + "') IS NOT NULL", Boolean.class);
             return Boolean.TRUE.equals(ok);
         } catch (Exception e) {
             return false;
@@ -289,8 +355,34 @@ public class PurgeService {
                 issues += n;
             } while (n >= batch);
         }
+        // 2026-12-19 子智能体批：子会话运行/事件/联网搜索账本 90 天清理（与 message/issue 同期；先探表）
+        LocalDateTime subagentCutoff = LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
+            .minusDays(SubagentLimits.RETENTION_DAYS);
+        int subEvents = 0;
+        if (subagentEventTableExists()) {
+            do {
+                n = subagentEventMapper.deleteExpired(subagentCutoff, batch);
+                subEvents += n;
+            } while (n >= batch);
+        }
+        int subRuns = 0;
+        if (subagentRunTableExists()) {
+            do {
+                n = subagentRunMapper.deleteExpired(subagentCutoff, batch);
+                subRuns += n;
+            } while (n >= batch);
+        }
+        int searchLogs = 0;
+        if (webSearchLogTableExists()) {
+            do {
+                n = webSearchLogMapper.deleteExpired(subagentCutoff, batch);
+                searchLogs += n;
+            } while (n >= batch);
+        }
         log.info("[AssistantPersist] 保留期清理 conversation={} run={} action={} attachment={} compaction={} 行(180 天) issue={} 行(90 天)",
             convs, runs, acts, atts, compacts, issues);
+        log.info("[AssistantPersist] 保留期清理 subagent_event={} subagent_run={} web_search_log={} 行(90 天)",
+            subEvents, subRuns, searchLogs);
     }
 
     /** 080/ISSUE-R13-3 修配套：清人前的该用户 thread 清单（悬挂缓存/步骤缓冲按 thread

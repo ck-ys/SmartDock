@@ -276,6 +276,18 @@ public class AssistantActionService {
         return actionMapper.selectForUser(tenantId, userId, runId, threadId);
     }
 
+    /** 按 id 精确取归属当前租户+用户的一行动作（撤回前只读守卫用；不走 LIMIT 列表） */
+    public AssistantAction findOwnedAction(String tenantId, Long userId, Long actionId) {
+        if (tenantId == null || tenantId.isBlank() || userId == null || actionId == null) {
+            return null;
+        }
+        AssistantAction row = actionMapper.selectById(actionId);
+        if (row == null || !tenantId.equals(row.getTenantId()) || !userId.equals(row.getUserId())) {
+            return null;
+        }
+        return row;
+    }
+
     /** 二站① AU-52：管理端运行记录分页（只读；argsJson 不出网——管理面只看动作与结果）
      * 2026-10-11 日常查询：keyword 模糊（动作/结果摘要/操作人）+ status + 时间范围，空串统一转 null */
     public List<com.smartdock.assistant.domain.model.AssistantActionLogVo> listLogForTenant(

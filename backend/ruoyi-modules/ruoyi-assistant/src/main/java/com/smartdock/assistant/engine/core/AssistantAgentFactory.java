@@ -16,6 +16,7 @@ import com.smartdock.assistant.service.AssistantMemoryTurnService;
 import com.smartdock.assistant.service.AssistantMemoryService;
 import io.agentscope.core.permission.PermissionContextState;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
+import com.smartdock.assistant.engine.tools.WebSearchTools;
 import org.dromara.common.core.service.ConfigService;
 import com.smartdock.assistant.infrastructure.BillingModelDecorator;
 import org.dromara.common.core.exception.ServiceException;
@@ -34,6 +35,10 @@ import com.smartdock.assistant.service.AutomationBillingContext;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
+import com.smartdock.assistant.engine.subagent.SubagentDefCatalog;
+import com.smartdock.assistant.engine.subagent.SubagentDispatchContext;
+import com.smartdock.assistant.engine.subagent.SubagentRunnerService;
+import com.smartdock.assistant.engine.subagent.SubagentToolDeps;
 import com.smartdock.assistant.engine.workspace.WorkspaceFile;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
@@ -134,6 +139,10 @@ public class AssistantAgentFactory {
     private final io.agentscope.harness.agent.workspace.WorkspaceManager workspaceManager;
     /** 平台转向（2026-12-14）：模块版本进装配指纹——开关一次，旧会话下一请求即重建 */
     private final ModuleGate moduleGate;
+    /** 子智能体运行器（执行计划 §4.5/§5.2：dispatch_subagent / wait_subagents 的实际执行端） */
+    private final SubagentRunnerService subagentRunnerService;
+    /** 子智能体定义目录（派活工具按租户列启用定义） */
+    private final SubagentDefCatalog subagentDefCatalog;
 
     /**
      * 按显式登录用户建 agent（单测/内部调用入口，不依赖请求线程上下文）。
@@ -184,6 +193,12 @@ public class AssistantAgentFactory {
 
     private ReActAgent create(LoginUser user, String aguiThreadId, boolean readOnly,
                               java.util.Set<String> readOnlyMcpServers, java.util.Set<String> mountedOut) {
+        return create(user, aguiThreadId, readOnly, readOnlyMcpServers, mountedOut, null);
+    }
+
+    private ReActAgent create(LoginUser user, String aguiThreadId, boolean readOnly,
+                              Set<String> readOnlyMcpServers, Set<String> mountedOut,
+                              String parentRunId) {
         // 批7 Q5/Q12-④: 优先级链第一段=用户会话选择(自选开关开时), 失效/关闸回退默认链
         AiConfig cfg = modelFactory.resolveConfigWithUserChoice(user.getTenantId(), aguiThreadId);
         // 批7: 回写「本次建 agent 的选择基准」(picked 原值含回退), resolver 据此判失效
@@ -215,8 +230,7 @@ public class AssistantAgentFactory {
         com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.markConfigBuilt(aguiThreadId,
             com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.assemblyFingerprint(tenantCfg,
                 AssistantCompactionPolicy.deriveTriggerTokens(cfg.getContextWindow(), cfg.getMaxTokens()),
-                webSearchOn && com.smartdock.assistant.engine.tools.WebSearchTools
-                    .hasUsableTenantKey(configService, user.getTenantId()),
+                webSearchFingerprintReady(webSearchOn, user.getTenantId(), configService, searchService),
                 moduleVersion));
         AssistantModelChoiceHolder.markModuleVersion(aguiThreadId, moduleVersion);
         boolean memoryOn = "1".equals(tenantCfg.memoryEnabled());
@@ -297,6 +311,19 @@ public class AssistantAgentFactory {
                 actionOperatorName(user), isPlatformAdminUser(user));
         AssistantActionLedgerHook actionLedgerHook = new AssistantActionLedgerHook(
             actionService, fileTenantId, user.getUserId(), aguiThreadId, auditScope, actionTrace);
+        // 子智能体派活上下文（执行计划 §5.2）：建时把父身份/租户/权限/模型/工作区快照显式固化，
+        // 异步子线程不读请求线程 ThreadLocal；parentRegisteredTools 在 Provider/MCP 注册与只读裁剪后回填。
+        String effectiveParentRunId = parentRunId == null || parentRunId.isBlank()
+            ? AssistantRunContext.currentRunId() : parentRunId;
+        Set<String> activeScopes = activeScope == null || activeScope.isBlank()
+            ? Set.of() : Set.of(activeScope);
+        SubagentDispatchContext subagentContext = new SubagentDispatchContext(
+            fileTenantId, user.getUserId(), fileTenantId, aguiThreadId, effectiveParentRunId,
+            identity.getRoleLevel(), activeScopes, tenantCfg.toolGate(),
+            AssistantAutonomyHolder.level(aguiThreadId),
+            AssistantAutonomyHolder.autoAllows(aguiThreadId, "write_file"),
+            cfg, AssistantThinkingTierHolder.get(aguiThreadId), memoryOn,
+            threadWorkspace, workspaceManager.getWorkspace(), identity);
         Set<String> registered = ToolRegistry.registerAll(toolkit, identity,
             new ToolRegistry.ToolDeps(
                 configService, piiFilter, attachmentService,
@@ -309,7 +336,9 @@ public class AssistantAgentFactory {
                 // 三批③：写操作审计挂钩（save_memory 平台放行也落账本）
                 actionLedgerHook,
                 // Q5 甲：自动化只读装配没有真人可答，ask_user 连 schema 都不注册
-                !readOnly), pb,
+                !readOnly,
+                // 子智能体派活/收结果依赖（Provider/MCP 注册完成后回填父实际注册工具名终集）
+                new SubagentToolDeps(subagentRunnerService, subagentDefCatalog, subagentContext)), pb,
             // 批1 Q1=B：租户级工具开关矩阵（tool_gate JSON）随会话生效——同租户同闸，
             // 管理员改完下一轮建会话即生效（注册面即时消失）；Q8/Q19 按当前 activeScope 解析
             tenantCfg.toolGate(), activeScope);
@@ -355,6 +384,8 @@ public class AssistantAgentFactory {
             // 速查卡按真注册面裁剪（同下方 sysPrompt 注释的纪律）：被摘掉的工具名不能留在提示词里
             registered.retainAll(keep);
         }
+        // 子智能体工具选择必须严格基于父实际注册终集（Provider/MCP 与只读裁剪后）
+        subagentContext.setParentRegisteredTools(registered);
         // B 批装载替换（2026-10-27 题2=甲/题3=甲）：技能面迁官方 DynamicSkillMiddleware——
         // sysPrompt 不再拼自研目录（SkillAssets.catalog 摘除），每次调用由官方中间件按可见
         // 视图重组官方 <skills> 段；我们的子类 AssistantSkillGateMiddleware 管「谁能用哪个技能」
@@ -523,7 +554,7 @@ public class AssistantAgentFactory {
             throw new ServiceException("登录状态无效，无法创建助手会话", 401);
         }
         try {
-            return create(entry.user(), entry.aguiThreadId());
+            return create(entry.user(), entry.aguiThreadId(), false, null, null, entry.runId());
         } catch (RuntimeException e) {
             // Q4/ISSUE-007①（2026-10-14）：框架把建会话异常走 contractErrorEvents 直发 SSE、
             // 不经 enricher——resolver 已登记的 run 行（RUNNING）零事件，60s 收割器因
@@ -586,6 +617,19 @@ public class AssistantAgentFactory {
             return true;
         }
         return user.getMenuPermission() != null && user.getMenuPermission().contains("*:*:*");
+    }
+
+    /**
+     * 装配指纹的「联网搜索可用」位（2026-12-19）：与 ToolRegistry 的注册闸同口径——
+     * 开关开着且「系统参数 key 可用」或「钥匙池（ai_search_service）有启用的可用 BOCHA 钥匙」
+     * 任一成立；只读无副作用，探测异常 fail-closed。
+     */
+    static boolean webSearchFingerprintReady(boolean switchOn, String tenantId,
+                                             ConfigService configService, IAiSearchService searchService) {
+        return WebSearchTools.shouldRegisterWebSearch(
+            switchOn, tenantId,
+            () -> WebSearchTools.readTenantKey(configService, tenantId),
+            searchService);
     }
 
     /**

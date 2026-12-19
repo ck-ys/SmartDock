@@ -2004,7 +2004,7 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
   </div>
   <div class="fl-step">
     <span class="fl-n">11</span>
-    <div class="fl-b"><b>三条链同时挂到 Agent 上</b><small>模型装饰器链六件：Billing（计费）→ PII（脱敏）→ Memory（记忆）→ Date（日期）→ Skill（技能）→ Thinking（思考档）；工具 + 权限上下文（平台 8 个 + SPI + MCP）；中间件链六件：PlanGate（计划闸）/ SkillGate（技能闸）/ SkillUsage（技能用量上报）/ Heartbeat（心跳）/ Eviction（大结果驱逐落盘）/ Compaction（上下文压缩）</small></div>
+    <div class="fl-b"><b>三条链同时挂到 Agent 上</b><small>模型装饰器链六件：Billing（计费）→ PII（脱敏）→ Memory（记忆）→ Date（日期）→ Skill（技能）→ Thinking（思考档）；工具 + 权限上下文（平台 21 个 + SPI + MCP）；中间件链六件：PlanGate（计划闸）/ SkillGate（技能闸）/ SkillUsage（技能用量上报）/ Heartbeat（心跳）/ Eviction（大结果驱逐落盘）/ Compaction（上下文压缩）</small></div>
   </div>
   <div class="fl-step">
     <span class="fl-n">12</span>
@@ -2137,7 +2137,7 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
       </div>
 
       <h3 id="s-8-7">工具系统</h3>
-      <p>工具分三层：平台内置 8 个、SPI 业务工具（3 个 Provider 共 14 个）、MCP 外部工具。三者最终汇成一个候选列表，再按权限闸裁剪。</p>
+      <p>工具分三层：平台内置 21 个、SPI 业务工具（3 个 Provider 共 14 个）、MCP 外部工具。三者最终汇成一个候选列表，再按权限闸裁剪。</p>
       
 <figure class="diagram-card" id="fig-backend-14">
   <div class="diagram-head">
