@@ -62,26 +62,26 @@ Skip `05_demo_data.optional.sql` for a clean production baseline; load it manual
 
 ### 2. Configure keys in YAML and start the backend (8090)
 
-Why: the backend encrypts stored provider API keys and MCP request-header tokens before writing them to PostgreSQL. Put the keys in a gitignored external YAML file `backend/config/smartdock.yml`; it stays on your local machine or trusted server, is never committed, and is not packaged into the jar. (Tracked `application.yml` keeps only empty placeholders; never commit real keys.) `smartdock.encrypt.ai-config-key` protects provider API keys; `smartdock.encrypt.mcp-headers-key` protects MCP header tokens. They must differ and each must be 16/24/32 visible ASCII characters, otherwise the backend refuses to start. On a fresh database set `smartdock.bootstrap.token` (≥16 chars) for step 3; existing installations keep their original two keys. Environment variables (`SMARTDOCK_AI_CONFIG_KEY`, `SMARTDOCK_MCP_HEADERS_KEY`, `SMARTDOCK_BOOTSTRAP_TOKEN`) still work for containers/CI. Port 8090: the 5188 dev server proxies API calls to `http://localhost:8090`.
+Keys live in a gitignored external file `backend/config/smartdock.yml` (never committed, not packaged into the jar). Tracked `application.yml` keeps only empty placeholders; never commit real keys.
+
+| Config key | Purpose | Requirement |
+|---|---|---|
+| `smartdock.encrypt.ai-config-key` | Encrypts provider API keys | 16/24/32 ASCII; both must differ |
+| `smartdock.encrypt.mcp-headers-key` | Encrypts MCP header tokens | Same; both must differ |
+| `smartdock.bootstrap.token` | First-owner token | ≥16 chars; skip on existing DB |
+
+Existing databases keep their original two keys (do not regenerate, or old ciphertext cannot be decrypted). Environment variables (`SMARTDOCK_AI_CONFIG_KEY`, `SMARTDOCK_MCP_HEADERS_KEY`, `SMARTDOCK_BOOTSTRAP_TOKEN`) still work for containers/CI. Port 8090: the 5188 dev server proxies API calls to `http://localhost:8090`.
 
 ```bash
-# fresh database only; for an existing database, put your original two keys into the file
-mkdir -p backend/config
-cat > backend/config/smartdock.yml <<EOF
-smartdock:
-  encrypt:
-    ai-config-key: $(openssl rand -base64 24)
-    mcp-headers-key: $(openssl rand -base64 24)
-  bootstrap:
-    token: $(openssl rand -hex 16)
-EOF
-chmod 600 backend/config/smartdock.yml
+# fresh database only; existing databases: put your original two keys into
+# backend/config/smartdock.yml (template: backend/config.example.yml) and skip init
 cd backend
+./script/bin/init-backend-config.sh   # random keys + prints the bootstrap token
 mvn clean package -DskipTests
 ./script/bin/start-backend.sh
 ```
 
-Keep the backend terminal running and confirm `http://127.0.0.1:8090/` returns 200 (`Started DromaraApplication` in the log). Script and template: `backend/config.example.yml`.
+Keep the backend terminal running and confirm `http://127.0.0.1:8090/` returns 200 (`Started DromaraApplication` in the log). Init script: `backend/script/bin/init-backend-config.sh`; template: `backend/config.example.yml`.
 
 ### 3. Start the frontend (5188) and finish bootstrap
 
@@ -91,7 +91,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5188`. A fresh database goes to `/bootstrap`: use `smartdock.bootstrap.token` (or env `SMARTDOCK_BOOTSTRAP_TOKEN`) to create the first owner and change the password. Then add a model provider key in the admin console → “平台运营 → 平台设置 → AI 模型与钥匙” (the baseline ships no keys), and return to the agent workbench.
+Open `http://localhost:5188`. A fresh database goes to `/bootstrap`: use `smartdock.bootstrap.token` (printed by the init script, or env `SMARTDOCK_BOOTSTRAP_TOKEN`) to create the first owner and change the password. Then add a model provider key in the admin console → “平台运营 → 平台设置 → AI 模型与钥匙” (the baseline ships no keys), and return to the agent workbench.
 
 Docker Compose deployment, demo seeding (`seed-internal-ops-demo.js --days 30`), and full environment variables: [deploy.md](docs/deploy.md) and [usage.md](docs/usage.md).
 

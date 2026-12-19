@@ -121,41 +121,36 @@ done
 
 这一步准备两把加密钥匙和首次开机口令，再把后端打包并启动在 `8090`。
 
-**为什么这样干**
+**配置项说明（写入 `backend/config/smartdock.yml`；该文件已 gitignore，不进仓库）**
 
-- 模型厂商 API Key、MCP 请求头令牌会**加密后**存进 PostgreSQL。加密钥匙放在 gitignored 的外部 YAML `backend/config/smartdock.yml`：它只留在本机或可信服务器，不进仓库、不被打包进 jar。部署环境是可信的即可这样放；仓库里跟踪的 `application.yml` 仍只留空占位符，真实密钥不要提交。
-- `smartdock.encrypt.ai-config-key` 负责模型厂商 API Key；`smartdock.encrypt.mcp-headers-key` 负责 MCP 请求头令牌。两把必须**不同**，每把只能是 16、24 或 32 个半角字符（字母、数字或符号）；缺失或格式不对，后端会拒绝启动。
-- `smartdock.bootstrap.token`（至少 16 位）是全新空库的「首次开机口令」：下一步打开页面时用它创建第一个管理员；已有数据的库不需要它。
-- 仍兼容环境变量：`SMARTDOCK_AI_CONFIG_KEY`、`SMARTDOCK_MCP_HEADERS_KEY`、`SMARTDOCK_BOOTSTRAP_TOKEN`（适合容器/CI）；不创建 YAML 时脚本也认这几个变量。
-- **为什么是 8090**：前端开发服务器跑在 5188，它会把接口请求转给后端 8090（`frontend/vite.config.ts` 已配好）；后端固定 8090，前后端不抢端口。
-- **升级旧库**：沿用原来的两把加密钥匙，不要重新随机，否则库里的历史密文解不开；换钥匙步骤见 [部署指南](docs/deploy.md)。
+| 配置项 | 作用 | 要求 |
+|---|---|---|
+| `smartdock.encrypt.ai-config-key` | 加密模型 API Key | 16/24/32 位 ASCII，两把不同 |
+| `smartdock.encrypt.mcp-headers-key` | 加密 MCP 请求头令牌 | 同上；两把不同 |
+| `smartdock.bootstrap.token` | 首次开机口令 | ≥16 位；旧库不需要 |
 
-**怎么做（在仓库根目录的同一个终端里依次执行）**
+- 为什么放外部 YAML：模型厂商 API Key、MCP 请求头令牌会先加密再存 PostgreSQL；密钥文件只留在本机/可信服务器，不提交、不进 jar。
+- 已有数据的库：沿用原来的两把加密钥匙，不要重新随机，否则历史密文解不开（换钥匙见 [部署指南](docs/deploy.md)）。
+- 容器/CI 仍兼容环境变量 `SMARTDOCK_AI_CONFIG_KEY`、`SMARTDOCK_MCP_HEADERS_KEY`、`SMARTDOCK_BOOTSTRAP_TOKEN`。
+- 前端 5188 会把接口请求代理到后端 8090（`frontend/vite.config.ts`）。
 
-1. 生成外部配置文件 `backend/config/smartdock.yml`（仅全新空库；已有数据的库请把原来的两把密钥填进该文件，不要重新随机。字段说明见 `backend/config.example.yml`）：
+**怎么做（在仓库根目录依次执行）**
 
-```bash
-mkdir -p backend/config
-cat > backend/config/smartdock.yml <<EOF
-smartdock:
-  encrypt:
-    ai-config-key: $(openssl rand -base64 24)
-    mcp-headers-key: $(openssl rand -base64 24)
-  bootstrap:
-    token: $(openssl rand -hex 16)
-EOF
-chmod 600 backend/config/smartdock.yml
-```
-
-2. 打包并启动后端。第一次体验用 `-DskipTests` 跳过测试以加快速度；正常开发/提交前请按测试说明跑测试。`start-backend.sh` 会自动加载 `backend/config/smartdock.yml` 并启动 8090：
+1. 全新空库运行初始化脚本（已有数据的库跳过此步，把原来的两把密钥填进 `backend/config/smartdock.yml`，模板见 `backend/config.example.yml`）。脚本会自动生成随机密钥并打印首次开机口令：
 
 ```bash
 cd backend
+./script/bin/init-backend-config.sh
+```
+
+2. 打包并启动后端（首次体验用 `-DskipTests` 跳过测试；正常提交前跑全量测试）。`start-backend.sh` 会自动加载生成好的配置并启动 8090：
+
+```bash
 mvn clean package -DskipTests
 ./script/bin/start-backend.sh
 ```
 
-3. 确认启动成功：终端保持运行并出现 `Started DromaraApplication`；另开一个终端访问 `http://127.0.0.1:8090/` 应返回 200。不要关掉后端终端，继续第 3 步。
+3. 确认启动成功：终端保持运行并出现 `Started DromaraApplication`；另开终端访问 `http://127.0.0.1:8090/` 应返回 200。不要关闭后端终端，继续第 3 步。
 
 ### 3. 启动前端（5188）并完成首启
 
@@ -165,7 +160,7 @@ npm install
 npm run dev
 ```
 
-打开 `http://localhost:5188`：全新库会进入 `/bootstrap`，用配置里的 `smartdock.bootstrap.token`（或环境变量 `SMARTDOCK_BOOTSTRAP_TOKEN`）建第一个负责人并改密；登录后到企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入一个模型供应商 Key（基线不含任何 Key，未配置时助手会明确提示），即可回到「智能体工作台」对话、点技能卡、看工具步骤。
+打开 `http://localhost:5188`：全新库会进入 `/bootstrap`，用配置里的 `smartdock.bootstrap.token`（初始化脚本已打印；或环境变量 `SMARTDOCK_BOOTSTRAP_TOKEN`）建第一个负责人并改密；登录后到企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入一个模型供应商 Key（基线不含任何 Key，未配置时助手会明确提示），即可回到「智能体工作台」对话、点技能卡、看工具步骤。
 
 需要 Docker Compose 部署（postgres / redis / minio / backend / frontend）、演示数据脚本（`seed-internal-ops-demo.js --days 30`）与完整环境变量清单，见 [部署指南](docs/deploy.md) 与 [使用说明](docs/usage.md)。更短的命令块：
 

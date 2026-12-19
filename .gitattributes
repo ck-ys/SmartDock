@@ -6,3 +6,6 @@
 backend/ruoyi-modules/ruoyi-assistant/src/main/resources/skills/** text eol=lf
 # 本机启动脚本：#!/bin/sh 必须保持 LF，Windows 检出为 CRLF 时 sh 会无法执行
 backend/script/bin/start-backend.sh text eol=lf
+
+# 初始化配置脚本：#!/bin/sh 必须保持 LF
+backend/script/bin/init-backend-config.sh text eol=lf

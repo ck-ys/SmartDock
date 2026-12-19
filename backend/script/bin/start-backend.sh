@@ -19,7 +19,7 @@ if [ -f "$CONFIG_FILE" ]; then
   set -- "--spring.config.additional-location=optional:file:$CONFIG_FILE" "$@"
 elif [ -z "${SMARTDOCK_AI_CONFIG_KEY:-}" ] || [ -z "${SMARTDOCK_MCP_HEADERS_KEY:-}" ]; then
   echo "缺少配置文件：$BACKEND_DIR/config/smartdock.yml" >&2
-  echo "请先执行：cp backend/config.example.yml backend/config/smartdock.yml，并按 README 快速开始第 2 步填入密钥；" >&2
+  echo "请先在 backend 目录执行 ./script/bin/init-backend-config.sh 生成配置（已有密钥见 backend/config.example.yml）；" >&2
   echo "或设置环境变量 SMARTDOCK_AI_CONFIG_KEY / SMARTDOCK_MCP_HEADERS_KEY 后重试。" >&2
   exit 1
 fi
