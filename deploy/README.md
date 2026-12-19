@@ -1,6 +1,6 @@
 # SmartDock 部署包
 
-本仓部署包的结构：**四容器 compose + 一套构建/迁移脚本 + 一份安装说明**。
+本仓部署包的结构：**五容器 compose + 一套构建/迁移脚本 + 一份安装说明**（文档转换工人 `converter` 是可选 profile，默认不起）。
 差异说明：本项目用 **PostgreSQL 17**；前端网关不含 monitor / warm-flow 两段（本仓没有这两个服务）。
 
 ## 目录
@@ -11,7 +11,7 @@ deploy/
 ├── .env.example                # 复制成 .env 后填
 ├── sql/
 │   ├── initdb/                 # 首启自动执行：00 扩展 + 01..04 基线 + 06/07 + 08 迁移合并版（05 演示数据不自动执行）
-│   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的 143 张表齐全）
+│   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的表齐全）
 ├── scripts/
 │   ├── package.sh              # 打交付包（jar + dist + 配方 → release/*.tar.gz）
 │   ├── deploy.sh               # 一键起（首次自动建库）
@@ -36,8 +36,9 @@ tar -xzf smartdock-<日期>.tar.gz && cd smartdock-<日期>/deploy
 
 # 2) 配置
 cp .env.example .env
-vi .env          # 改 POSTGRES_PASSWORD / REDIS_PASSWORD / 两把 SMARTDOCK_* 钥匙
+vi .env          # 改 POSTGRES_PASSWORD / REDIS_PASSWORD / MINIO_PASSWORD / 两把 SMARTDOCK_* 钥匙 / SMARTDOCK_CONVERTER_TOKEN
                  # 全新库另填 SMARTDOCK_BOOTSTRAP_TOKEN（openssl rand -hex 16）：首启建 owner 用
+                 # SMARTDOCK_CONVERTER_TOKEN 即使不开文档转换也要填（compose 解析时校验）
 
 # 3) 起服务
 ./scripts/deploy.sh

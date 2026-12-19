@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SmartDock 跑脚本沙箱</title>
+<link rel="stylesheet" href="poster.css">
+<style>
+  .poster { min-height: 900px; display: flex; flex-direction: column; }
+  .flow { display: grid; grid-template-columns: 1fr 40px 1fr 40px 1fr 40px 1fr; align-items: stretch; margin-top: 20px; }
+  .step { background: #fff; border: 2px solid #d8e1ee; border-radius: 14px; padding: 15px 16px 14px; display: flex; flex-direction: column; min-height: 250px; }
+  .step.s1 { border-color: #8bd3d3; background: #f7fdfd; }
+  .step.s2 { border-color: #f3a79a; background: #fff8f6; }
+  .step.s3 { border-color: #86b3f5; background: #f7faff; }
+  .step.s4 { border-color: #8fd4b5; background: #f7fcfa; }
+  .step-head { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
+  .step-no { width: 30px; height: 30px; border-radius: 9px; background: #0f172a; color: #fff; font-family: Consolas, monospace; font-size: 15px; font-weight: 800; display: flex; align-items: center; justify-content: center; flex: none; }
+  .step-ic { width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .step-ic svg { width: 20px; height: 20px; }
+  .s1 .step-ic { background: #d9f3f3; color: #0b6b6b; }
+  .s2 .step-ic { background: #fde8e3; color: #b53824; }
+  .s3 .step-ic { background: #e5efff; color: #174da8; }
+  .s4 .step-ic { background: #dff5ea; color: #0b6e4c; }
+  .step-title { font-size: 19px; font-weight: 800; line-height: 1.25; color: #0f172a; }
+  .step-desc { margin-top: 8px; font-size: 14px; line-height: 1.55; color: #334155; }
+  .step-desc b { color: #0f172a; }
+  .step-tag { margin-top: auto; align-self: flex-start; font-size: 12.5px; font-weight: 700; padding: 5px 10px; border-radius: 7px; background: #fff; border: 1px solid #cbd5e1; color: #334155; }
+  .s2 .step-tag { background: #fff3f0; border-color: #f0b5aa; color: #a73522; }
+  .s4 .step-tag { background: #e9f8f1; border-color: #8fd4b5; color: #0b6e4c; }
+  .arrow { display: flex; align-items: center; justify-content: center; }
+  .arrow svg { width: 26px; height: 18px; color: #64748b; }
+
+  .routes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+  .route { border-radius: 14px; padding: 16px 18px 15px; min-height: 170px; }
+  .route.local { background: #fffaf3; border: 2px solid #efbf7f; }
+  .route.open { background: #f4f8ff; border: 2px solid #86b3f5; }
+  .route-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .route-title { font-size: 19px; font-weight: 800; }
+  .route.local .route-title { color: #a45505; }
+  .route.open .route-title { color: #174da8; }
+  .route-sub { font-size: 12.5px; color: #64748b; }
+  .route-note { margin: 10px 0 0; font-size: 13.5px; line-height: 1.5; color: #334155; }
+  .route-note b { color: #0f172a; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .pill-row .pill { font-size: 12.5px; padding: 4px 9px; }
+  .pill.no { background: #fff1ee; border-color: #f0b5aa; color: #a73522; text-decoration: line-through; text-decoration-thickness: 1.5px; }
+  .pill.rec { background: #e6f6ee; border-color: #8fd4b5; color: #0b6e4c; font-weight: 700; }
+
+  .scenes { display: grid; grid-template-columns: 130px repeat(3, 1fr); gap: 12px; margin-top: 16px; align-items: stretch; }
+  .scenes-title { display: flex; align-items: center; font-size: 16px; font-weight: 800; color: #0f172a; }
+  .scene { background: #f8fafc; border: 1.5px solid #d8e1ee; border-radius: 11px; padding: 11px 13px; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+  .scene b { font-size: 14.5px; color: #0f172a; }
+  .scene span { font-size: 12.5px; line-height: 1.4; color: #475569; }
+
+  .bottom { margin-top: auto; padding: 14px 16px 4px; border-top: 2px solid #0f172a; display: flex; justify-content: space-between; gap: 20px; font-size: 13px; line-height: 1.5; color: #475569; }
+  .prep { margin-top: 16px; display: flex; align-items: center; gap: 12px; background: #f8fafc; border: 1.5px solid #d8e1ee; border-radius: 11px; padding: 11px 14px; }
+  .prep-title { flex: none; font-size: 13px; font-weight: 800; color: #0f172a; }
+  .prep-items { display: flex; flex: 1; gap: 8px; flex-wrap: wrap; }
+  .prep-items span { font-size: 12.5px; line-height: 1.4; color: #475569; background: #fff; border: 1px solid #e2e8f0; border-radius: 7px; padding: 5px 9px; }
+  .prep-items b { color: #0f172a; }
+  .bottom b { color: #0f172a; }
+  .bottom .warn { color: #a73522; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M8.5 9.5h7M8.5 12h7M8.5 14.5h4.5"/></svg>
+      </div>
+      <div>
+        <div class="eyebrow">SMARTDOCK · SCRIPT SANDBOX</div>
+        <h1>跑脚本：沙箱里跑，跑完即拆</h1>
+        <p class="subtitle">默认关闭 · 先确认再执行 · 一次性容器 · 结果回写</p>
+      </div>
+    </div>
+    <div class="chips">
+      <span class="chip o"><i></i>默认关闭</span>
+      <span class="chip b"><i></i>超级管理员开启</span>
+      <span class="chip g"><i></i>三步检测全过才可用</span>
+    </div>
+  </header>
+
+  <section class="flow">
+    <div class="step s1">
+      <div class="step-head">
+        <span class="step-no">1</span>
+        <span class="step-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span>
+      </div>
+      <div class="step-title">会话文件夹</div>
+      <p class="step-desc">上传文件到会话文件夹，对助手说「用脚本跑一下」。</p>
+      <span class="step-tag">上传的原件不动</span>
+    </div>
+    <div class="arrow"><svg viewBox="0 0 26 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h20M16 3l6 6-6 6"/></svg></div>
+    <div class="step s2">
+      <div class="step-head">
+        <span class="step-no">2</span>
+        <span class="step-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5M15 7l5 5-5 5M13 4l-2 16"/></svg></span>
+      </div>
+      <div class="step-title">先看确认卡</div>
+      <p class="step-desc">默认「先问」档停下来：显示脚本原文、工作目录与要读写的文件。</p>
+      <span class="step-tag">确认后才执行</span>
+    </div>
+    <div class="arrow"><svg viewBox="0 0 26 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h20M16 3l6 6-6 6"/></svg></div>
+    <div class="step s3">
+      <div class="step-head">
+        <span class="step-no">3</span>
+        <span class="step-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg></span>
+      </div>
+      <div class="step-title">一次性容器</div>
+      <p class="step-desc">只挂本次临时工作目录，<b>限时、限内存</b>；跑完命令把输出流回来。</p>
+      <span class="step-tag">跑完即拆</span>
+    </div>
+    <div class="arrow"><svg viewBox="0 0 26 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h20M16 3l6 6-6 6"/></svg></div>
+    <div class="step s4">
+      <div class="step-head">
+        <span class="step-no">4</span>
+        <span class="step-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg></span>
+      </div>
+      <div class="step-title">结果回写</div>
+      <p class="step-desc">新写出的文件交回会话文件夹；没交回的随容器一起消失。</p>
+      <span class="step-tag">新文件回会话文件夹</span>
+    </div>
+  </section>
+
+  <section class="routes">
+    <div class="route local">
+      <div class="route-head">
+        <span class="route-title">本机 Docker 路线</span>
+        <span class="route-sub">后端直接敲 docker 命令</span>
+      </div>
+      <div class="pill-row">
+        <span class="pill ok">断网</span>
+        <span class="pill ok">只读根</span>
+        <span class="pill ok">非 root</span>
+        <span class="pill ok">去能力</span>
+        <span class="pill ok">禁提权</span>
+        <span class="pill info">1 核 / 512 MiB / 进程 128</span>
+      </div>
+      <p class="route-note">代价：后端要能控制宿主机 Docker，<b>等同这台机器的最高权限</b>。</p>
+    </div>
+    <div class="route open">
+      <div class="route-head">
+        <span class="route-title">OpenSandbox 服务路线</span>
+        <span class="route-sub">后端只发 HTTP，不碰 docker.sock</span>
+        <span class="pill rec">推荐</span>
+      </div>
+      <div class="pill-row">
+        <span class="pill ok">非 root（固定工具镜像）</span>
+        <span class="pill ok">系统权限清零</span>
+        <span class="pill info">1 核 / 512 MiB / 进程 4096</span>
+        <span class="pill no">断网</span>
+        <span class="pill no">只读根</span>
+      </div>
+      <p class="route-note">隔离墙比本机 Docker 少，<b>不要当成能跑完全不可信代码的强隔离</b>。</p>
+    </div>
+  </section>
+
+  <section class="scenes">
+    <div class="scenes-title">典型场景</div>
+    <div class="scene"><b>表格汇总</b><span>多个 Excel 合并、清洗、汇总导出</span></div>
+    <div class="scene"><b>文档批处理</b><span>批量改 Word / PPT 并打包回传</span></div>
+    <div class="scene"><b>数据小工具</b><span>用 Python / Pandas / jq 现场跑一次</span></div>
+  </section>
+
+  <section class="prep">
+    <span class="prep-title">开启前</span>
+    <div class="prep-items">
+      <span><b>Docker</b> Engine 24+ · Compose v2.24+</span>
+      <span><b>OpenSandbox 服务路线</b>另需 8080 端口与按 digest 钉死的工具镜像</span>
+      <span><b>三步检测</b>找得到命令 → 连得上服务 → 跑得起加固过的测试小房间</span>
+    </div>
+  </section>
+
+  <div class="bottom">
+    <span><b>在哪开：</b>管理 → 运行与存储 → 重新检测三步全绿 → 打开「允许助手跑脚本」；沙箱默认关闭，没开时助手不跑脚本。</span>
+    <span><span class="warn">高风险脚本仍应人工审核</span> · 详见 docs/sandbox.md</span>
+  </div>
+</div>
+</body>
+</html>
