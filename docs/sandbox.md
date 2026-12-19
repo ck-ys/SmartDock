@@ -5,6 +5,11 @@
 
 ## 0. 它是什么
 
+<p>
+  <a href="https://github.com/opensandbox-group/OpenSandbox" target="_blank" rel="noopener"><img src="images/opensandbox-logo.svg" width="24" height="24" alt="OpenSandbox logo"></a>
+  <sub>OpenSandbox 服务路线使用开源项目 <a href="https://github.com/opensandbox-group/OpenSandbox">OpenSandbox</a>（Apache-2.0，官方站点 <a href="https://open-sandbox.ai">open-sandbox.ai</a>）。</sub>
+</p>
+
 运行环境有两条路线，隔离能力不一样，先分清：
 
 - **OpenSandbox 服务路线**（本文 §1–§4 讲的路线）：后端不直接碰宿主机的 Docker，把任务交给一个单独的 **OpenSandbox 服务**；这个服务按请求起一个一次性的「小房间」（工具镜像），跑完命令、把输出流回来，然后把房间拆掉。

@@ -92,6 +92,11 @@
 | 本机 Docker 路线 | 断网、只读根、非 root、去能力、禁提权；1 核 / 512 MiB / 进程上限 128。代价是后端要能控制宿主机 Docker（等同最高权限）。 |
 | OpenSandbox 服务路线（推荐） | 非 root（固定工具镜像）、系统权限清零、1 核 / 512 MiB / 进程上限 4096；**没有断网与只读根**。后端只发 HTTP，不碰 `docker.sock`。 |
 
+<p align="center">
+  <a href="https://github.com/opensandbox-group/OpenSandbox" target="_blank" rel="noopener"><img src="docs/images/opensandbox-logo.svg" width="22" height="22" alt="OpenSandbox logo"></a>
+  <sub>OpenSandbox 服务路线基于开源项目 <a href="https://github.com/opensandbox-group/OpenSandbox">OpenSandbox</a>（Apache-2.0）</sub>
+</p>
+
 > 默认关闭，只有超级管理员能打开，开启前必须通过三步检测（见 [沙箱文档](docs/sandbox.md)）。两条路线都不是“完全不可信代码也能放心跑”的强隔离，高风险脚本仍需人工审核。
 
 ### 7. 数据分析与用户画像
@@ -345,6 +350,8 @@ npm run dev
 - 真实密钥只放本机 / 可信服务器的 gitignored `.env` 或 `backend/config/smartdock.yml`，不提交、不写进聊天或公开文档。已有数据的库沿用原来的两把加密钥匙，不要重新随机；换钥匙步骤见 [部署指南](docs/deploy.md)。
 
 ## 架构与关键流程
+
+本节放 4 张正式总览图（系统架构、能力全景、请求链路、项目结构，点击看原图）；更多可缩放专项图在 [架构图册](docs/diagrams.html)。
 
 <p align="center">
   <a href="docs/images/architecture-system.png"><img src="docs/images/architecture-system.png" width="100%" alt="SmartDock 系统架构：浏览器经 Web 前端节点接入后端 ruoyi-admin 组合根；同进程运行 AI 助手引擎、用户画像引擎、内置采集 demo 与平台基线；右侧连接 PostgreSQL、Redis、MinIO、模型供应商、第三方 MCP 与可选 Docker 组件；底部为端口、连接类型与组件说明"></a>
