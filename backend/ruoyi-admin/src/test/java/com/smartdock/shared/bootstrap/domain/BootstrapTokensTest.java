@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 首启口令的判定（B5 §3）：只从环境变量读，长度 ≥ 16 才算配置好；
+ * 首启口令的判定（B5 §3）：从配置项（兼容环境变量）读取，长度 ≥ 16 才算配置好；
  * 比对用常量时间，不告诉对方「差几位」。
  *
  * @author smartdock

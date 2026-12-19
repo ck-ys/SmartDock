@@ -368,7 +368,7 @@
         <label class="check"><input type="checkbox" data-key="b-1-2"><span class="ct"><b>确认需求边界和不做清单</b><small>新需求先有拍板/计划；改口径、改交互、加接口都算新需求。</small></span></label>
         <label class="check"><input type="checkbox" data-key="b-1-3"><span class="ct"><b>确认要动的表和接口</b><small>列出表名、接口路径、权限串、前端页面四处；缺一处就会返工。</small></span></label>
         <label class="check"><input type="checkbox" data-key="b-1-4"><span class="ct"><b>确认租户与数据归属</b><small>这张表有没有 <code>tenant_id</code>？按 id 取数据时校不校 <code>userId</code>？</small></span></label>
-        <label class="check"><input type="checkbox" data-key="b-1-5"><span class="ct"><b>确认密钥只从环境变量来</b><small><code>SMARTDOCK_AI_CONFIG_KEY</code> / <code>SMARTDOCK_MCP_HEADERS_KEY</code>，不写源码、yml、SQL。</small></span></label>
+        <label class="check"><input type="checkbox" data-key="b-1-5"><span class="ct"><b>确认真实密钥不进仓库</b><small>放环境变量或 gitignored 外部 YAML（<code>backend/config/smartdock.yml</code>），不写仓库跟踪的源码/classpath yml/SQL。</small></span></label>
         <label class="check"><input type="checkbox" data-key="b-1-6"><span class="ct"><b>确认测试怎么跑</b><small>默认 <code>skipTests=true</code>；跑测试要带 <code>-DskipTests=false -Dsurefire.groups=local</code>。</small></span></label>
         <label class="check"><input type="checkbox" data-key="b-1-7"><span class="ct"><b>确认端口与进程卫生</b><small>后端固定 8090；打 jar 前先停进程，jar 会被锁住。</small></span></label>
         <label class="check"><input type="checkbox" data-key="b-1-8"><span class="ct"><b>确认验收要双视角</b><small>超管 + 普通用户；只测超管等于只测一半。</small></span></label>
@@ -1094,7 +1094,7 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
         <table>
           <thead><tr><th>项</th><th>规则</th></tr></thead>
           <tbody>
-            <tr><td>配置密钥</td><td><code>SMARTDOCK_AI_CONFIG_KEY</code> / <code>SMARTDOCK_MCP_HEADERS_KEY</code> 只从环境变量注入，两把必须不同</td></tr>
+            <tr><td>配置密钥</td><td>外部 YAML（<code>backend/config/smartdock.yml</code>）或环境变量注入，两把必须不同；真实密钥不进仓库</td></tr>
             <tr><td>未配置</td><td>服务拒绝启动（<code>EncryptKeyStartupRunner</code>）</td></tr>
             <tr><td>字段加密</td><td><code>@EncryptField</code> 的 password 只写占位符 <code>${smartdock.encrypt.*}</code></td></tr>
             <tr><td>展示脱敏</td><td>手机号/邮箱/证件号挂 <code>@Sensitive</code>；存储加密 ≠ 展示脱敏</td></tr>

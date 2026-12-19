@@ -31,7 +31,8 @@ import java.util.regex.Pattern;
  * 不能是安装包里预置的默认账号。
  *
  * <p>语义：没配口令 503 → 口令不对 401 → 已经有负责人 409 → 参数不合法 500（可读消息）→ 成功 200。
- * 口令只从 {@code SMARTDOCK_BOOTSTRAP_TOKEN} 读，不落盘、不打日志（日志只写 configured=true/false）。</p>
+ * 口令只从配置项 {@code smartdock.bootstrap.token}（环境变量 {@code SMARTDOCK_BOOTSTRAP_TOKEN} 仍兼容）读，
+ * 不落盘、不打日志（日志只写 configured=true/false）。</p>
  *
  * <p>并发：事务里先 {@code SELECT … FOR UPDATE} 锁 {@code sys_deployment id=1} 那一行，
  * 拿到锁后再数超管；两个请求同时进来只能成一个，后到的看到已提交的超管返回 409。</p>
@@ -56,7 +57,7 @@ public class BootstrapService {
                             SysUserMapper userMapper,
                             SysUserRoleMapper userRoleMapper,
                             SysTenantMapper tenantMapper,
-                            @Value("${SMARTDOCK_BOOTSTRAP_TOKEN:}") String bootstrapToken) {
+                            @Value("${smartdock.bootstrap.token:}") String bootstrapToken) {
         this.deploymentMapper = deploymentMapper;
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
