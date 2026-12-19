@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SmartDock 项目结构</title>
+<link rel="stylesheet" href="poster.css">
+<style>
+  .tree-head { margin-bottom: 18px; }
+  .tree-box { background: #f6f8fb; border: 1.5px solid #d8e1ee; border-radius: 14px; overflow: hidden; }
+  .tree-bar { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; background: #eef2f8; border-bottom: 1.5px solid #d8e1ee; }
+  .tree-bar .file { font-size: 14px; font-weight: 700; color: #334155; display: flex; align-items: center; gap: 9px; }
+  .tree-bar .file svg { width: 18px; height: 18px; color: #64748b; }
+  .tree-bar .copy { font-size: 12px; color: #64748b; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; padding: 3px 9px; }
+  .tree { padding: 14px 20px 16px; font-family: Consolas, "Cascadia Code", "JetBrains Mono", "Microsoft YaHei", monospace; font-size: 14.5px; line-height: 1.62; }
+  .row { display: grid; grid-template-columns: 610px 1fr; align-items: baseline; }
+  .row .name { white-space: pre; color: #0f172a; }
+  .row .comment { color: #64748b; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 13.5px; }
+  .dir { font-weight: 700; color: #0f3d91 !important; }
+  .root { font-weight: 800; color: #0f172a !important; font-size: 16px; }
+  .hl { background: #fff3d6; border-radius: 4px; padding: 1px 3px; margin: -1px -3px; }
+  .note-row { display: grid; grid-template-columns: 1fr 1fr 1.15fr; gap: 12px; margin-top: 14px; }
+  .note { border: 1.5px solid #d8e1ee; border-radius: 10px; padding: 11px 13px; background: #fff; }
+  .note b { display: block; font-size: 13px; color: #0f172a; margin-bottom: 3px; }
+  .note span { font-size: 12px; line-height: 1.45; color: #475569; }
+  .note.red { border-color: #f3a79a; background: #fff7f5; }
+  .note.red b { color: #b53824; }
+  .note.blue { border-color: #b9d3fb; background: #f6f9ff; }
+  .note.blue b { color: #174da8; }
+  .note.green { border-color: #8fd4b5; background: #f5fcf9; }
+  .note.green b { color: #0b6e4c; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <header class="top tree-head">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M8.5 9.5h7M8.5 12h7M8.5 14.5h4.5"/></svg>
+      </div>
+      <div>
+        <div class="eyebrow">SMARTDOCK · REPOSITORY MAP</div>
+        <h1>项目结构</h1>
+        <p class="subtitle">单仓前后端：后端 Maven 多模块 + 前端 Vue 3 SPA；模块依赖单向，跨模块协作走端口接口与 admin 组合根</p>
+      </div>
+    </div>
+    <div class="chips">
+      <span class="chip b"><i></i>Vue 3.5 · Vite</span>
+      <span class="chip"><i></i>Spring Boot 3.5 · Java 21</span>
+      <span class="chip g"><i></i>Apache-2.0</span>
+    </div>
+  </header>
+
+  <div class="tree-box">
+    <div class="tree-bar">
+      <span class="file">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+        smart-dock / 仓库目录
+      </span>
+      <span class="copy">目录树 · 精简视图</span>
+    </div>
+    <div class="tree">
+      <div class="row"><span class="name root">smart-dock/</span><span class="comment">单仓：前端 + 后端 + 部署 + 文档（gitee 开源版）</span></div>
+      <div class="row"><span class="name dir">├── backend/</span><span class="comment">后端：Spring Boot 3.5 · Java 21 · Maven 多模块</span></div>
+      <div class="row"><span class="name">│   ├── <b>ruoyi-admin/</b></span><span class="comment">组合根：启动类、跨模块端口适配、首启建 owner、配置加载</span></div>
+      <div class="row"><span class="name dir">│   ├── ruoyi-modules/</span><span class="comment">业务模块：依赖单向，微核心不 import 任何兄弟模块</span></div>
+      <div class="row"><span class="name">│   │   ├── <b>ruoyi-mission/</b></span><span class="comment">内置采集 demo：任务 / 动态字段 / 多版本提交 / 审核 / 通知</span></div>
+      <div class="row"><span class="name">│   │   ├── <b>ruoyi-profile-engine/</b></span><span class="comment">用户画像引擎：事件协议 v1、身份图谱、评分快照、分群、分析</span></div>
+      <div class="row"><span class="name">│   │   ├── <b>ruoyi-assistant/</b></span><span class="comment">AI 助手：AgentScope ReAct、技能、工具、记忆、HITL、自动化</span></div>
+      <div class="row"><span class="name">│   │   ├── <b>ruoyi-assistant-spi/</b></span><span class="comment">业务工具 SPI：业务模块把能力接进助手引擎的契约</span></div>
+      <div class="row"><span class="name">│   │   ├── <b>ruoyi-ai-billing/</b></span><span class="comment">计费：钱包 / 积分双轨账本、额度与流水</span></div>
+      <div class="row"><span class="name">│   │   ├── <b>ruoyi-file-security/</b></span><span class="comment">文件安全：上传审核队列、通知桥、类目与豁免规则</span></div>
+      <div class="row"><span class="name">│   │   ├── <b>ruoyi-system/</b></span><span class="comment">平台基座：多租户、权限、模块闸、部署形态、扩展市场</span></div>
+      <div class="row"><span class="name">│   │   ├── <b>ruoyi-risk/</b></span><span class="comment">风控上报</span></div>
+      <div class="row"><span class="name">│   │   └── <b>ruoyi-job/</b></span><span class="comment">定时任务</span></div>
+      <div class="row"><span class="name">│   ├── ruoyi-common/</span><span class="comment">RuoYi 公共件：MyBatis / Sa-Token / Redis / OSS / SSE / 租户…</span></div>
+      <div class="row"><span class="name">│   ├── ruoyi-extend/</span><span class="comment">监控与任务调度扩展（monitor-admin / snailjob-server）</span></div>
+      <div class="row"><span class="name">│   ├── config.example.yml</span><span class="comment">外部 YAML 配置模板；真实密钥写 gitignored config/smartdock.yml</span></div>
+      <div class="row"><span class="name">│   ├── script/</span><span class="comment">SQL 基线 / 增量迁移、启停与配置生成脚本、演示种子</span></div>
+      <div class="row"><span class="name">│   └── mcp-demo/</span><span class="comment">MCP 示例服务</span></div>
+      <div class="row"><span class="name dir">├── frontend/</span><span class="comment">前端：Vue 3.5 + Vite + Element Plus + TypeScript</span></div>
+      <div class="row"><span class="name">│   └── src/</span><span class="comment"></span></div>
+      <div class="row"><span class="name">│       ├── api/</span><span class="comment">接口封装：smartdock/core 契约与后端端点一一对应</span></div>
+      <div class="row"><span class="name">│       ├── views/</span><span class="comment">页面：smartdock（工作台 / 画像 / 分析）、system、monitor</span></div>
+      <div class="row"><span class="name">│       ├── components/</span><span class="comment">壳层、助手悬浮球 / 抽屉 / 结果卡与图表组件</span></div>
+      <div class="row"><span class="name">│       ├── router/ store/ utils/</span><span class="comment">动态路由与守卫、Pinia 状态、统一请求层 request.ts</span></div>
+      <div class="row"><span class="name">│       └── assets/styles/</span><span class="comment">设计令牌（字号 / 圆角 / 配色）与主题样式</span></div>
+      <div class="row"><span class="name dir">├── deploy/</span><span class="comment">Docker Compose：postgres / redis / minio / backend / frontend</span></div>
+      <!-- 占位：deploy 子目录说明放在注释行 -->
+      <div class="row"><span class="name">│   ├── converter/ · opensandbox/</span><span class="comment">可选 profile：文档转换 worker / 脚本沙箱（默认关闭）</span></div>
+      <div class="row"><span class="name">│   └── .env.example</span><span class="comment">Compose 环境变量模板：口令、加密密钥、首启 token</span></div>
+      <div class="row"><span class="name dir">├── docs/</span><span class="comment">架构与部署文档、设计取舍、路线图、图册（images/ 与 diagrams-src/）</span></div>
+      <div class="row"><span class="name">├── tools/</span><span class="comment">本仓数据面 MCP 工具（mcp/：dock-pg、dock-redis）</span></div>
+      <div class="row"><span class="name">├── scripts/</span><span class="comment">文档 / 截图 / 路径门禁脚本（check-readme-visuals 等）</span></div>
+      <div class="row"><span class="name">└── .workshop/</span><span class="comment">本地施工资料（gitignored，不进仓库）</span></div>
+    </div>
+  </div>
+
+  <div class="note-row">
+    <div class="note red">
+      <b>依赖铁律</b>
+      <span><code>ruoyi-mission</code> 不依赖任何业务兄弟模块；跨模块协作由消费方定义端口接口，实现收口在 <code>ruoyi-admin</code>。</span>
+    </div>
+    <div class="note blue">
+      <b>代码落点</b>
+      <span>新代码只进 <code>com.smartdock.&lt;域&gt;.&lt;层&gt;</code>（controller / service / domain / infrastructure）；前端按 <code>views/&lt;域&gt;</code> 与 <code>api/&lt;域&gt;</code> 归置。</span>
+    </div>
+    <div class="note green">
+      <b>数据与部署</b>
+      <span>表结构与基线 / 增量迁移都在 <code>backend/script/sql/</code> 同步沉淀；密钥只在 gitignored 外部 YAML 或环境变量里，永不进仓库与 jar。</span>
+    </div>
+  </div>
+
+  <div class="footer-line">
+    <span>目录以当前仓库为准，精简了逐文件细节；完整分层与判定顺序见 <code>docs/architecture.md</code></span>
+    <span>SmartDock · Apache-2.0</span>
+  </div>
+</div>
+</body>
+</html>
