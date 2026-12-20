@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
  *   2. 两套暗色：主形与画布 ≥ 4.5:1，橙点与画布 ≥ 3:1
  *   3. 图形是拍板页定稿的泊位 D（64 网格），全尺寸一套画法
  *   4. 文档矢量标 / 字标 / 网站图标三份资产在仓里，几何与定稿一致
+ *   5. README 正式图的标位徽章引用的是上面那份文档矢量标（介绍页跟着一起换）
  */
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => fs.readFileSync(path.join(HERE, rel), 'utf8');
@@ -142,5 +143,26 @@ describe('品牌资产文件', () => {
     expect(icoSizes(buf)).toEqual([16, 32, 48, 64]);
     // 位图没法像矢量那样比路径，只能比内容指纹：换图标是有意的事，换的时候把这里一起改
     expect(createHash('sha256').update(buf).digest('hex')).toBe(FAVICON_SHA256);
+  });
+
+  it('README 的正式图（formal/*.html）：标位徽章引用品牌标矢量，不再内嵌别的图标', () => {
+    // 这些图导出成 PNG 放在介绍页左上角的标位；引用同一份矢量，换标时它们自动跟着变
+    const dir = path.join(HERE, '../../../../docs/diagrams-src/formal');
+    const posters = fs.readdirSync(dir).filter((f) => f.endsWith('.html'));
+    expect(posters.length).toBeGreaterThanOrEqual(5);
+    for (const file of posters) {
+      const badge = fs.readFileSync(path.join(dir, file), 'utf8').match(/<div class="brand-mark">[\s\S]*?<\/div>/)?.[0];
+      if (!badge) throw new Error(`${file} 里找不到标位徽章`);
+      const src = badge.match(/<img src="([^"]+)"/)?.[1];
+      if (!src) throw new Error(`${file} 的标位徽章不是 <img>：${badge.slice(0, 80)}`);
+      expect(src, file).toBe('../../images/brand-mark.svg');
+      expect(fs.existsSync(path.resolve(dir, src)), `${file} 的 ${src}`).toBe(true);
+      expect(badge, file).not.toContain('M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z');
+    }
+    // 底色由矢量自带（墨黑圆角方）：徽章这条规则里不许再自己铺底
+    const css = fs.readFileSync(path.join(dir, 'poster.css'), 'utf8');
+    expect(css).toContain('.brand-mark {');
+    const rule = css.slice(css.indexOf('.brand-mark {'));
+    expect(rule.slice(0, rule.indexOf('}') + 1)).not.toContain('background:');
   });
 });
