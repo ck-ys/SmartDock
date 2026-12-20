@@ -149,8 +149,8 @@ class SubagentWorkspaceGuardTest {
         assertEquals(2, child.versions("notes.md").size(), "子体版本链正常");
         child.edit("notes.md", "v2", "v3");
         assertEquals("v3\n", child.read("notes.md", null).content());
-        assertTrue(Files.isRegularFile(parent.sessionDir().resolve("subagents/general-purpose/notes.md")),
-            "物理位置固定在父会话 subagents/<slug>/ 下");
+        assertTrue(Files.isRegularFile(parent.sessionDir().resolve("subagents/" + PARENT + "/general-purpose/notes.md")),
+            "物理位置固定在父会话 subagents/<父任务号>/<slug>/ 下");
         assertTrue(parent.list().isEmpty(), "父清单仍看不到子体文件");
     }
 

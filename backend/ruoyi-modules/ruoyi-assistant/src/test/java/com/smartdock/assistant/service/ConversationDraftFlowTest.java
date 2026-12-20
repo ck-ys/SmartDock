@@ -5,10 +5,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.smartdock.assistant.domain.gateway.InstanceIdentityGateway;
 import com.smartdock.assistant.domain.model.AssistantConversation;
+import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceTrashLedger;
 import com.smartdock.assistant.mapper.AssistantConfigMapper;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
+import com.smartdock.assistant.mapper.AssistantFolderMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
@@ -66,8 +68,12 @@ class ConversationDraftFlowTest {
     private final InstanceIdentityGateway instanceIdentity = mock(InstanceIdentityGateway.class);
     private final MessageWriteService messageWriteService = mock(MessageWriteService.class);
     private final WorkspaceTrashLedger trashLedger = mock(WorkspaceTrashLedger.class);
+    private final AssistantFolderMapper folderMapper = mock(AssistantFolderMapper.class);
+    private final AssistantWorkspaceScopeResolver scopeResolver = mock(AssistantWorkspaceScopeResolver.class);
+    private final WorkspaceManager workspaceManager = mock(WorkspaceManager.class);
     private final RunLedgerService runLedger = new RunLedgerService(conversationMapper, messageMapper,
-        runMapper, issueMapper, piiFilter, instanceIdentity, messageWriteService);
+        runMapper, issueMapper, piiFilter, instanceIdentity, messageWriteService,
+        scopeResolver, workspaceManager);
 
     private static AssistantConversation conversation(Long userId, String threadId, String draft) {
         AssistantConversation c = new AssistantConversation();
@@ -240,7 +246,7 @@ class ConversationDraftFlowTest {
     void 草稿清理_无消息无附件且盘上无文件删行_有文件保守跳过(@TempDir Path tmp) throws IOException {
         WorkspaceManager wm = mock(WorkspaceManager.class);
         when(wm.getWorkspace()).thenReturn(tmp);
-        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger);
+        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger, folderMapper);
 
         AssistantConversation empty = conversation(USER, "draft-empty", "1");
         empty.setId(1L);
@@ -267,7 +273,7 @@ class ConversationDraftFlowTest {
     void 草稿清理_该会话回收站目录与台账一并清理(@TempDir Path tmp) throws IOException {
         WorkspaceManager wm = mock(WorkspaceManager.class);
         when(wm.getWorkspace()).thenReturn(tmp);
-        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger);
+        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger, folderMapper);
         AssistantConversation c = conversation(USER, "draft-trash", "1");
         c.setId(44L);
         Path trashDir = WorkspacePaths.trashDir(tmp, TENANT, USER, "draft-trash");
@@ -287,7 +293,7 @@ class ConversationDraftFlowTest {
     void 草稿清理_全部有文件则一条不删(@TempDir Path tmp) throws IOException {
         WorkspaceManager wm = mock(WorkspaceManager.class);
         when(wm.getWorkspace()).thenReturn(tmp);
-        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger);
+        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger, folderMapper);
         AssistantConversation c = conversation(USER, "draft-1", "1");
         c.setId(3L);
         Path sessionDir = WorkspacePaths.sessionDir(tmp, TENANT, USER, "draft-1");
@@ -303,7 +309,7 @@ class ConversationDraftFlowTest {
     void 草稿清理_首屏整批有文件仍走游标翻页到可删草稿(@TempDir Path tmp) throws IOException {
         WorkspaceManager wm = mock(WorkspaceManager.class);
         when(wm.getWorkspace()).thenReturn(tmp);
-        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger);
+        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger, folderMapper);
         Path blockedDir = WorkspacePaths.sessionDir(tmp, TENANT, USER, "draft-blocked");
         Files.createDirectories(blockedDir);
         Files.writeString(blockedDir.resolve("keep.txt"), "keep");
@@ -331,7 +337,7 @@ class ConversationDraftFlowTest {
     void 草稿清理异常_不外抛且返回0(@TempDir Path tmp) {
         WorkspaceManager wm = mock(WorkspaceManager.class);
         when(wm.getWorkspace()).thenReturn(tmp);
-        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger);
+        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger, folderMapper);
         when(conversationMapper.selectStaleDrafts(anyInt(), anyInt(), anyLong())).thenThrow(new RuntimeException("db down"));
 
         assertThat(cleanup.sweep()).isZero();
@@ -341,7 +347,7 @@ class ConversationDraftFlowTest {
     void 草稿清理超过单轮上限后下轮从断点续扫_不被前段阻塞项饿死(@TempDir Path tmp) {
         WorkspaceManager wm = mock(WorkspaceManager.class);
         when(wm.getWorkspace()).thenReturn(tmp);
-        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger);
+        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger, folderMapper);
         java.util.ArrayList<AssistantConversation> fullBatch = new java.util.ArrayList<>();
         for (long i = 1; i <= 200; i++) {
             AssistantConversation c = conversation(USER, null, "1");
@@ -365,7 +371,7 @@ class ConversationDraftFlowTest {
     void 草稿清理遇空批次立即停止(@TempDir Path tmp) {
         WorkspaceManager wm = mock(WorkspaceManager.class);
         when(wm.getWorkspace()).thenReturn(tmp);
-        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger);
+        DraftCleanupService cleanup = new DraftCleanupService(conversationMapper, wm, trashLedger, folderMapper);
         when(conversationMapper.selectStaleDrafts(anyInt(), anyInt(), anyLong())).thenReturn(List.of());
 
         assertThat(cleanup.sweep()).isZero();

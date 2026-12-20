@@ -156,7 +156,8 @@ class SubagentChildFactoryTest {
         String sysPrompt = agent.getSysPrompt();
         assertTrue(sysPrompt.contains("基础系统提示"));
         assertTrue(sysPrompt.contains("【子智能体执行边界】"));
-        assertTrue(sysPrompt.contains("subagents/explore/"));
+        assertTrue(sysPrompt.contains("这个会话的 50 MB 配额"), "普通子体配额文案按「这个会话」");
+        assertFalse(sysPrompt.contains("subagents/explore/"), "边界文案不再写死旧相对路径 subagents/<slug>/");
     }
 
     @Test
@@ -272,10 +273,13 @@ class SubagentChildFactoryTest {
     void promptsPureFunctionsHandleBoundaryAndConventions() {
         String composed = SubagentPrompts.compose("基础", "slug-a", "约定");
         assertTrue(composed.startsWith("基础\n\n【子智能体执行边界】"));
-        assertTrue(composed.contains("subagents/slug-a/"));
+        assertTrue(composed.contains("这个会话的 50 MB 配额"), "默认（普通子体）配额文案按「这个会话」");
+        assertFalse(composed.contains("subagents/slug-a/"), "边界文案不再写死旧相对路径");
         assertTrue(composed.contains("约定"));
         assertFalse(SubagentPrompts.compose("", "slug-a", null).contains("父会话工作约定"));
-        assertTrue(SubagentPrompts.compose(null, "slug-a", null).contains("subagents/slug-a/"));
+        assertTrue(SubagentPrompts.compose(null, "slug-a", null).contains("这个会话的 50 MB 配额"));
+        assertFalse(SubagentPrompts.compose("b", "slug-a", null, true).contains("这个会话"), "项目子体不再说这个会话");
+        assertTrue(SubagentPrompts.compose("b", "slug-a", null, true).contains("这个项目的 50 MB 配额"), "项目子体配额文案按「这个项目」");
         assertNull(SubagentPrompts.readConventions(null));
         assertNull(SubagentPrompts.readConventions(base.resolve("missing-dir")));
 

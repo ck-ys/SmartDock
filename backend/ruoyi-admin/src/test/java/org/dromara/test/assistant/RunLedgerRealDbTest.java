@@ -123,7 +123,9 @@ class RunLedgerRealDbTest {
             session.getMapper(AssistantRunIssueMapper.class),
             mock(AssistantPiiFilter.class),
             mock(InstanceIdentityGateway.class),
-            mock(MessageWriteService.class));
+            mock(MessageWriteService.class),
+            mock(com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver.class),
+            mock(io.agentscope.harness.agent.workspace.WorkspaceManager.class));
     }
 
     /** 服务层收的 runId 一律是本形态；夹具与断言都经此换算，避免「插的是带前缀、查的是裸 id」这类自造红 */
