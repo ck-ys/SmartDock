@@ -272,6 +272,9 @@ xss:
   # 排除链接
   excludeUrls:
     - /system/notice
+    # 项目图标由服务层严格白名单校验（emoji / lucide:<name> / 空）；排除 XSS 标签清洗，
+    # 避免 HTML/SVG 被清洗成空串后误当"恢复默认"而静默覆盖原图标
+    - /assistant/folder/icon
 
 --- # 分布式锁 lock4j 全局配置
 lock4j:

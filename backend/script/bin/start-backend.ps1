@@ -42,7 +42,7 @@ if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
 
 Push-Location $backendDir
 try {
-    $javaArgs = @('-Duser.timezone=GMT+8', '-jar', $jar, '--server.port=8090')
+    $javaArgs = @('-Duser.timezone=GMT+8', '-Dfile.encoding=UTF-8', '-Dsun.jnu.encoding=UTF-8', '-jar', $jar, '--server.port=8090')
     if ($hasConfig) {
         $uriPath = ($configArg -replace '\\', '/')
         $javaArgs += "--spring.config.additional-location=optional:file:$uriPath"

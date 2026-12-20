@@ -1,6 +1,6 @@
 -- 建表自检：跑完 00..08 后执行，输出应为 0 行（没有 missing_table）
 -- 用法：psql -d smartdock -f deploy/sql/verify-schema.sql
--- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（147 张）。
+-- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（148 张）。
 -- 改了基线就按这两份重新列一遍（建表语句里的表名，一张一行）；后端测试 DeploySqlSyncTest 逐张核对，
 -- 改了 baseline 它会红。口径见 deploy/sql/initdb/README.md，别顺手手改这份清单。
 -- 排除迁移自建的备份表与白名单 dcs_changelog 之外无 dcs_ 名。
@@ -45,6 +45,7 @@ WITH expected(t) AS (VALUES
   ('public.assistant_conversion_worker'),
   ('public.assistant_favorite'),
   ('public.assistant_feedback'),
+  ('public.assistant_folder'),
   ('public.assistant_memory'),
   ('public.assistant_memory_pref'),
   ('public.assistant_message'),
@@ -155,3 +156,17 @@ WITH expected(t) AS (VALUES
 )
 
 SELECT t AS missing_table FROM expected WHERE to_regclass(t) IS NULL ORDER BY t;
+
+-- 项目工作区（20261220）关键列自检：输出应为 0 行（没有 missing_column）
+-- 期望列 = assistant_conversation.folder_id + assistant_folder.icon（表本身已在上面的清单里）。
+SELECT c AS missing_column
+FROM unnest(ARRAY[
+    'public.assistant_conversation.folder_id',
+    'public.assistant_folder.icon'
+]) AS c
+WHERE NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns col
+     WHERE col.table_schema || '.' || col.table_name || '.' || col.column_name = c
+)
+ORDER BY c;
