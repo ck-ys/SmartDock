@@ -1153,7 +1153,8 @@ public class SubagentRunnerService implements SubagentDispatcher, SubagentRunCon
 
     private WorkspaceStore childStoreOf(SubagentParentSnapshot snapshot, SubagentDefSnapshot def, String childKey) {
         return WorkspaceStore.forSubagent(snapshot.workspaceBase(), snapshot.fileTenantId(),
-            snapshot.userId(), snapshot.parentThreadId(), def.slug(), childKey);
+            snapshot.userId(), snapshot.parentWorkspaceKey(), snapshot.parentThreadId(), def.slug(), childKey,
+            snapshot.parentProjectScope());
     }
 
     private static Function<String, String> fileReader(WorkspaceStore childStore) {

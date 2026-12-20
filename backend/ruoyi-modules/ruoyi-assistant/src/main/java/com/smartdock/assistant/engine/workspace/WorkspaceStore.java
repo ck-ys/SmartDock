@@ -2,6 +2,8 @@ package com.smartdock.assistant.engine.workspace;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -9,6 +11,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -87,9 +90,15 @@ public class WorkspaceStore {
     private final Path base;
     private final String tenantId;
     private final Long userId;
+    /** 磁盘目录键（项目工作区批次）：普通会话=threadId；项目=folder.workspace_key；子体=parentWorkspaceKey */
+    private final String workspaceKey;
     private final String threadId;
+    /** true=项目共享工作区（配额 / 文案按项目算）；false=普通会话或普通子体 */
+    private final boolean projectScope;
     private final Path sessionDir;
     private final Path backupDir;
+    /** 会话配额统计根：普通 / 项目父=sessionDir；项目子体=项目共享根；普通子体=子体 sessionDir */
+    private final Path quotaSessionDir;
     private final Path userRoot;
     private final Path userBackupRoot;
     private final Path trashDir;
@@ -97,87 +106,169 @@ public class WorkspaceStore {
     private final long sessionLimit;
     private final long userLimit;
     private final long fileLimit;
-    /** 分段锁键：普通会话=threadId；子体=parentThreadId#sub:&lt;slug&gt;（同 slug 并发任务共用同一把锁） */
+    /** 分段锁键：普通会话=workspaceKey；子体=parentWorkspaceKey#sub:&lt;parentThreadId&gt;:&lt;slug&gt;（同项目同任务同 slug 共用一把锁） */
     private final String lockThreadKey;
-    /** 回收站台账作用域：普通会话=threadId；子体=childKey（与父会话回收站互不可见） */
+    /** 回收站台账作用域：普通 / 项目=workspaceKey；子体=scopeKey（与父会话回收站互不可见） */
     private final String trashScopeId;
-    /** true=子智能体作用域（sessionDir 在父会话 subagents/&lt;slug&gt; 下） */
+    /** true=子智能体作用域（sessionDir 在父工作区 subagents/&lt;parentThreadId&gt;/&lt;slug&gt; 下） */
     private final boolean subagentScope;
 
     public WorkspaceStore(Path base, String tenantId, Long userId, String threadId) {
-        this(base, tenantId, userId, threadId, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT, DEFAULT_FILE_LIMIT, null, null, null);
+        this(base, tenantId, userId, threadId, threadId, false, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT,
+            DEFAULT_FILE_LIMIT, null, null, null, null);
     }
 
     public WorkspaceStore(Path base, String tenantId, Long userId, String threadId,
                           long sessionLimit, long userLimit, long fileLimit) {
-        this(base, tenantId, userId, threadId, sessionLimit, userLimit, fileLimit, null, null, null);
+        this(base, tenantId, userId, threadId, threadId, false, sessionLimit, userLimit, fileLimit, null, null, null, null);
     }
 
     /** 带回收站台账的构造（会话文件整理 Q1）：单测 / 非 Spring 场景直接传台账实现（可传 null = 回收站不可用） */
     public WorkspaceStore(Path base, String tenantId, Long userId, String threadId, WorkspaceTrashLedger trashLedger) {
-        this(base, tenantId, userId, threadId, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT, DEFAULT_FILE_LIMIT, trashLedger, null, null);
+        this(base, tenantId, userId, threadId, threadId, false, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT,
+            DEFAULT_FILE_LIMIT, trashLedger, null, null, null);
     }
 
     public WorkspaceStore(Path base, String tenantId, Long userId, String threadId,
                           long sessionLimit, long userLimit, long fileLimit, WorkspaceTrashLedger trashLedger) {
-        this(base, tenantId, userId, threadId, sessionLimit, userLimit, fileLimit, trashLedger, null, null);
+        this(base, tenantId, userId, threadId, threadId, false, sessionLimit, userLimit, fileLimit, trashLedger, null, null, null);
+    }
+
+    /** 项目工作区构造（项目工作区批次，2026-12-20）：workspaceKey 与 threadId 分开；threadId 可为 null 仅用于项目信息只读 store */
+    public WorkspaceStore(Path base, String tenantId, Long userId, String workspaceKey, String threadId,
+                          boolean projectScope) {
+        this(base, tenantId, userId, workspaceKey, threadId, projectScope, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT,
+            DEFAULT_FILE_LIMIT, null, null, null, null);
+    }
+
+    public WorkspaceStore(Path base, String tenantId, Long userId, String workspaceKey, String threadId,
+                          boolean projectScope, long sessionLimit, long userLimit, long fileLimit) {
+        this(base, tenantId, userId, workspaceKey, threadId, projectScope, sessionLimit, userLimit, fileLimit,
+            null, null, null, null);
+    }
+
+    public WorkspaceStore(Path base, String tenantId, Long userId, String workspaceKey, String threadId,
+                          boolean projectScope, WorkspaceTrashLedger trashLedger) {
+        this(base, tenantId, userId, workspaceKey, threadId, projectScope, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT,
+            DEFAULT_FILE_LIMIT, trashLedger, null, null, null);
+    }
+
+    public WorkspaceStore(Path base, String tenantId, Long userId, String workspaceKey, String threadId,
+                          boolean projectScope, long sessionLimit, long userLimit, long fileLimit,
+                          WorkspaceTrashLedger trashLedger) {
+        this(base, tenantId, userId, workspaceKey, threadId, projectScope, sessionLimit, userLimit, fileLimit,
+            trashLedger, null, null, null);
     }
 
     /**
-     * 子智能体作用域 store（执行计划 §5.1，2026-12-19）：会话目录=父会话目录下 {@code subagents/<slug>/}，
-     * 留底目录同层放到父留底目录的 {@code subagents/<slug>/}；用户配额/留底根仍与父会话共用。
-     * {@link #threadId()} 返回 childKey（供读后写账本 / 工具守卫隔离）；分段锁按父会话+slug 共用，
-     * 同 slug 并发子体串行写，兄弟 slug / 父会话互不阻塞。
+     * 子智能体作用域 store（项目工作区批次，2026-12-20）：会话目录=
+     * {@code s/<租户>/<用户>/<parentWorkspaceKey>/subagents/<父任务号>/<slug>}，
+     * 留底目录同构放到 {@code backup/...}；用户配额 / 留底根仍与父工作区共用。
+     * {@link #threadId()} 返回 scopeKey（供读后写账本 / 工具守卫隔离）；分段锁按
+     * 父工作区 + 父任务号 + slug 共用，同项目两条任务同名 slug 不串目录也不串锁。
      *
-     * @param parentThreadId 父会话 threadId（只用于拼目录与锁；不写父会话任何文件）
-     * @param subagentSlug   子智能体 slug（必须符合 {@link WorkspacePaths#isValidSubagentSlug(String)}）
-     * @param scopeKey       子体会话标识（固定 {@code parentThreadId + "#sub:" + runId}）
+     * @param parentWorkspaceKey 父工作区目录键（普通父=parentThreadId；项目父=folder.workspace_key）
+     * @param parentThreadId     父任务号（进目录名的一段，单独 safeSegment；用于隔离同项目不同任务）
+     * @param subagentSlug       子智能体 slug（必须符合 {@link WorkspacePaths#isValidSubagentSlug(String)}）
+     * @param scopeKey           子体会话标识（用于回收站 / 读后写账本 / 工具守卫）
+     * @param projectScope       父工作区是否项目共享工作区（true=子体配额计入项目 50MB，文案「这个项目」）
      */
     public static WorkspaceStore forSubagent(Path base, String tenantId, Long userId,
-                                             String parentThreadId, String subagentSlug, String scopeKey) {
-        return forSubagent(base, tenantId, userId, parentThreadId, subagentSlug, scopeKey,
-            DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT, DEFAULT_FILE_LIMIT, null);
+                                             String parentWorkspaceKey, String parentThreadId,
+                                             String subagentSlug, String scopeKey, boolean projectScope) {
+        return forSubagent(base, tenantId, userId, parentWorkspaceKey, parentThreadId, subagentSlug, scopeKey,
+            projectScope, DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT, DEFAULT_FILE_LIMIT, null);
     }
 
     public static WorkspaceStore forSubagent(Path base, String tenantId, Long userId,
-                                             String parentThreadId, String subagentSlug, String scopeKey,
+                                             String parentWorkspaceKey, String parentThreadId,
+                                             String subagentSlug, String scopeKey, boolean projectScope,
                                              long sessionLimit, long userLimit, long fileLimit,
                                              WorkspaceTrashLedger trashLedger) {
         if (parentThreadId == null || parentThreadId.isBlank()) {
             throw new IllegalArgumentException("父会话标识不能为空");
         }
+        if (parentWorkspaceKey == null || parentWorkspaceKey.isBlank()) {
+            throw new IllegalArgumentException("父工作区标识不能为空");
+        }
         if (scopeKey == null || scopeKey.isBlank()) {
             throw new IllegalArgumentException("子体会话标识不能为空");
         }
-        return new WorkspaceStore(base, tenantId, userId, scopeKey, sessionLimit, userLimit, fileLimit,
-            trashLedger, parentThreadId, subagentSlug);
+        return new WorkspaceStore(base, tenantId, userId, parentWorkspaceKey, scopeKey, projectScope,
+            sessionLimit, userLimit, fileLimit, trashLedger, parentWorkspaceKey, parentThreadId, subagentSlug);
     }
 
-    private WorkspaceStore(Path base, String tenantId, Long userId, String threadId,
-                           long sessionLimit, long userLimit, long fileLimit, WorkspaceTrashLedger trashLedger,
-                           String parentThreadId, String subagentSlug) {
+    /** 旧 6 参子体重载：委托 {@code parentWorkspaceKey=parentThreadId}、{@code projectScope=false}（路径为新布局） */
+    public static WorkspaceStore forSubagent(Path base, String tenantId, Long userId,
+                                             String parentThreadId, String subagentSlug, String scopeKey) {
+        return forSubagent(base, tenantId, userId, parentThreadId, parentThreadId, subagentSlug, scopeKey, false,
+            DEFAULT_SESSION_LIMIT, DEFAULT_USER_LIMIT, DEFAULT_FILE_LIMIT, null);
+    }
+
+    /** 旧 10 参子体重载：委托 {@code parentWorkspaceKey=parentThreadId}、{@code projectScope=false}（路径为新布局） */
+    public static WorkspaceStore forSubagent(Path base, String tenantId, Long userId,
+                                             String parentThreadId, String subagentSlug, String scopeKey,
+                                             long sessionLimit, long userLimit, long fileLimit,
+                                             WorkspaceTrashLedger trashLedger) {
+        return forSubagent(base, tenantId, userId, parentThreadId, parentThreadId, subagentSlug, scopeKey, false,
+            sessionLimit, userLimit, fileLimit, trashLedger);
+    }
+
+    private WorkspaceStore(Path base, String tenantId, Long userId, String workspaceKey, String threadId,
+                           boolean projectScope, long sessionLimit, long userLimit, long fileLimit,
+                           WorkspaceTrashLedger trashLedger, String parentWorkspaceKey, String parentThreadId,
+                           String subagentSlug) {
         this.base = base.toAbsolutePath().normalize();
         this.tenantId = tenantId;
         this.userId = userId;
+        this.workspaceKey = workspaceKey;
         this.threadId = threadId;
+        this.projectScope = projectScope;
         this.subagentScope = subagentSlug != null;
         if (subagentSlug != null) {
-            this.lockThreadKey = parentThreadId + "#sub:" + subagentSlug;
-            this.sessionDir = WorkspacePaths.subagentSessionDir(this.base, tenantId, userId, parentThreadId, subagentSlug);
-            this.backupDir = WorkspacePaths.subagentBackupDir(this.base, tenantId, userId, parentThreadId, subagentSlug);
+            this.lockThreadKey = parentWorkspaceKey + "#sub:" + parentThreadId + ":" + subagentSlug;
+            this.sessionDir = WorkspacePaths.subagentSessionDir(this.base, tenantId, userId,
+                parentWorkspaceKey, parentThreadId, subagentSlug);
+            this.backupDir = WorkspacePaths.subagentBackupDir(this.base, tenantId, userId,
+                parentWorkspaceKey, parentThreadId, subagentSlug);
         } else {
-            this.lockThreadKey = threadId;
-            this.sessionDir = WorkspacePaths.sessionDir(this.base, tenantId, userId, threadId);
-            this.backupDir = WorkspacePaths.backupDir(this.base, tenantId, userId, threadId);
+            this.lockThreadKey = workspaceKey;
+            this.sessionDir = WorkspacePaths.sessionDir(this.base, tenantId, userId, workspaceKey);
+            this.backupDir = WorkspacePaths.backupDir(this.base, tenantId, userId, workspaceKey);
         }
+        this.quotaSessionDir = subagentSlug == null
+            ? this.sessionDir
+            : (projectScope
+                ? WorkspacePaths.sessionDir(this.base, tenantId, userId, parentWorkspaceKey)
+                : this.sessionDir);
         this.userRoot = WorkspacePaths.userRoot(this.base, tenantId, userId);
         this.userBackupRoot = WorkspacePaths.userBackupRoot(this.base, tenantId, userId);
-        this.trashScopeId = threadId;
+        this.trashScopeId = subagentSlug != null ? threadId : workspaceKey;
         this.trashDir = WorkspacePaths.trashDir(this.base, tenantId, userId, trashScopeId);
         this.trashLedger = trashLedger;
         this.sessionLimit = sessionLimit;
         this.userLimit = userLimit;
         this.fileLimit = fileLimit;
+    }
+
+    /** 工作区目录键（普通会话=threadId；项目=folder.workspace_key；子体=parentWorkspaceKey） */
+    public String workspaceKey() {
+        return workspaceKey;
+    }
+
+    /** true=项目共享工作区（配额 50MB 按项目总量、错误文案「这个项目」） */
+    public boolean projectScope() {
+        return projectScope;
+    }
+
+    /** 工作区根（给需要反推根目录的工具用；子体 / 项目嵌套目录下不能用 sessionDir 反推） */
+    public Path workspaceBase() {
+        return base;
+    }
+
+    /** true=子智能体作用域（父会话列表隐藏 / 复制跳过 subagents，子体自己的相对路径不跳） */
+    public boolean subagentScope() {
+        return subagentScope;
     }
 
     /** 会话文件夹（首次取用时建出来：调用方据它读 / 写，不该自己再造目录） */
@@ -292,7 +383,7 @@ public class WorkspaceStore {
         String dir = null;
         for (int i = 0; i < segs.length - 1; i++) {
             dir = dir == null ? segs[i] : dir + "/" + segs[i];
-            if (!Files.isDirectory(at.realSession().resolve(dir), LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isDirectory(resolveTarget(at.realSession(), dir), LinkOption.NOFOLLOW_LINKS)) {
                 missing.add(dir);
             }
         }
@@ -385,10 +476,10 @@ public class WorkspaceStore {
         boolean exists = Files.isRegularFile(at.target());
         long currentSize = exists ? Files.size(at.target()) : 0L;
         // 算配额的这一遍顺手把上次写到一半留下的临时文件清掉（多审二轮第 1 席 S1-3）
-        Usage usage = usageNow(at.realSession());
+        Usage usage = usageNow();
         if (usage.session() - currentSize + bytes.length > sessionLimit) {
-            throw WorkspaceFileException.badRequest(verb + "失败：这个会话的文件已经超过 " + mb(sessionLimit)
-                + " 上限，写不进去了（" + wayOut + "）");
+            throw WorkspaceFileException.badRequest(verb + "失败：" + quotaScopeLabel() + "的文件已经超过 " + mb(sessionLimit)
+                + " 上限，写不进去了（" + quotaWayOut(wayOut) + "）");
         }
         if (usage.user() + bytes.length > userLimit) {
             throw WorkspaceFileException.badRequest(verb + "失败：这个账号的文件已经超过 " + mb(userLimit)
@@ -402,6 +493,31 @@ public class WorkspaceStore {
     private static final String WRITE_WAY_OUT = "让助手把内容拆成几个小文件，或者换一个新会话接着写";
     private static final String UPLOAD_WAY_OUT = "把不要的文件去掉再传，或者换一个新会话接着弄";
     private static final String SAVE_AS_WAY_OUT = "换一个新会话接着弄（每个会话的文件夹各算各的）";
+    /** 项目共享工作区的配额出口文案（Q9：50MB 按整个项目算，不能叫用户去开新会话） */
+    private static final String PROJECT_WRITE_WAY_OUT = "让助手把内容拆成几个小文件，或者换一个新项目接着写";
+    private static final String PROJECT_UPLOAD_WAY_OUT = "把不要的文件去掉再传，或者换一个新项目接着弄";
+    private static final String PROJECT_SAVE_AS_WAY_OUT = "换一个新项目接着弄（每个项目的文件夹各算各的）";
+
+    /** 配额超限文案里的作用域主语：项目共享工作区说「这个项目」，普通会话说「这个会话」 */
+    private String quotaScopeLabel() {
+        return projectScope ? "这个项目" : "这个会话";
+    }
+
+    private String quotaWayOut(String wayOut) {
+        if (!projectScope) {
+            return wayOut;
+        }
+        if (WRITE_WAY_OUT.equals(wayOut)) {
+            return PROJECT_WRITE_WAY_OUT;
+        }
+        if (UPLOAD_WAY_OUT.equals(wayOut)) {
+            return PROJECT_UPLOAD_WAY_OUT;
+        }
+        if (SAVE_AS_WAY_OUT.equals(wayOut)) {
+            return PROJECT_SAVE_AS_WAY_OUT;
+        }
+        return wayOut;
+    }
 
     /**
      * 精确替换：{@code oldText} 必须恰好出现一处才改（0 处 / 多处一律拒），改完照常留底。
@@ -912,7 +1028,7 @@ public class WorkspaceStore {
         if (realSession == null) {
             return null;
         }
-        Path target = realSession.resolve(rel).normalize();
+        Path target = resolveTarget(realSession, rel);
         if (!target.startsWith(realSession)) {
             throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
         }
@@ -960,7 +1076,7 @@ public class WorkspaceStore {
                     prefix.append('/');
                 }
                 prefix.append(segs[i]);
-                Path next = walk.resolve(segs[i]).normalize();
+                Path next = resolveTarget(walk, segs[i]);
                 if (!next.startsWith(realSession)) {
                     throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
                 }
@@ -994,7 +1110,7 @@ public class WorkspaceStore {
                 if (WorkspaceDirs.countVisible(realSession) + missing.size() > WorkspaceDirs.MAX_DIR_COUNT) {
                     throw new WorkspaceFileException(422, WorkspaceDirs.DIR_LIMIT_MESSAGE);
                 }
-                Path target = realSession.resolve(path).normalize();
+                Path target = resolveTarget(realSession, path);
                 if (!target.startsWith(realSession)) {
                     throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
                 }
@@ -1032,7 +1148,7 @@ public class WorkspaceStore {
             }
             String parent = parentOf(key);
             String newPath = parent.isEmpty() ? newName : parent + "/" + newName;
-            Path newTarget = realSession.resolve(newPath).normalize();
+            Path newTarget = resolveTarget(realSession, newPath);
             if (!newTarget.startsWith(realSession)) {
                 throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
             }
@@ -1043,7 +1159,7 @@ public class WorkspaceStore {
             try {
                 if (caseOnly) {
                     // 大小写不敏感的盘上 a.md → A.md：直接 move 会撞上自己，先改成临时名再改新名
-                    Path parentDir = realSession.resolve(parent).normalize();
+                    Path parentDir = resolveTarget(realSession, parent);
                     Path tmp = parentDir.resolve(".writing-rename-" + System.nanoTime() + ".tmp");
                     Files.move(at.target(), tmp);
                     try {
@@ -1114,7 +1230,7 @@ public class WorkspaceStore {
             } else {
                 WorkspacePaths.normalizeAnyPath(newPath);    // 只借它的三层上限与段校验
             }
-            Path newTarget = realSession.resolve(newPath).normalize();
+            Path newTarget = resolveTarget(realSession, newPath);
             if (!newTarget.startsWith(realSession)) {
                 throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
             }
@@ -1188,7 +1304,7 @@ public class WorkspaceStore {
                 throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
             }
             createInsideBase(base, itemDir);
-            Path item = itemDir.resolve(name).normalize();
+            Path item = resolveTarget(itemDir, name);
             if (!item.startsWith(itemDir)) {
                 cleanupTrashItemDir(itemDir);
                 throw WorkspaceFileException.badRequest("文件名不合法：" + name);
@@ -1318,7 +1434,7 @@ public class WorkspaceStore {
             if (!itemDir.startsWith(base) || !safeDirUnderBase(itemDir)) {
                 throw WorkspaceFileException.notFound("回收站里的文件已经不在了，无法恢复：" + name);
             }
-            Path item = itemDir.resolve(name).normalize();
+            Path item = resolveTarget(itemDir, name);
             if (!item.startsWith(itemDir) || Files.isSymbolicLink(item) || WorkspaceTree.redirected(item)) {
                 throw WorkspaceFileException.notFound("回收站里的文件已经不在了，无法恢复：" + name);
             }
@@ -1328,7 +1444,7 @@ public class WorkspaceStore {
                 throw WorkspaceFileException.notFound("回收站里的文件已经不在了，无法恢复：" + name);
             }
             Path realSession = realSessionDir(true);
-            Path target = realSession.resolve(originalPath).normalize();
+            Path target = resolveTarget(realSession, originalPath);
             if (!target.startsWith(realSession)) {
                 throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
             }
@@ -1473,7 +1589,7 @@ public class WorkspaceStore {
 
     /** 移动目标目录：必须是本会话里已存在的目录，不能是链接；返回按盘上真实拼写算的相对路径 */
     private static String existingDirKey(Path realSession, String targetDir) throws IOException {
-        Path dir = realSession.resolve(targetDir).normalize();
+        Path dir = resolveTarget(realSession, targetDir);
         if (!dir.startsWith(realSession)) {
             throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
         }
@@ -1504,7 +1620,7 @@ public class WorkspaceStore {
                 prefix.append('/');
             }
             prefix.append(segs[i]);
-            Path next = walk.resolve(segs[i]).normalize();
+            Path next = resolveTarget(walk, segs[i]);
             if (!next.startsWith(realSession)) {
                 throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
             }
@@ -1555,9 +1671,9 @@ public class WorkspaceStore {
         } else if (countedInQuota(originalPath, item)) {
             addBytes = Files.size(item);
         }
-        Usage usage = usageNow(realSession);
+        Usage usage = usageNow();
         if (usage.session() + addBytes > sessionLimit) {
-            throw WorkspaceFileException.badRequest("恢复失败：这个会话的文件已经超过 " + mb(sessionLimit)
+            throw WorkspaceFileException.badRequest("恢复失败：" + quotaScopeLabel() + "的文件已经超过 " + mb(sessionLimit)
                 + " 上限，放不回去了（先删掉一些文件再恢复）");
         }
         if (usage.user() + addBytes > userLimit) {
@@ -1569,7 +1685,7 @@ public class WorkspaceStore {
             String[] segs = originalPath.split("/");
             Path walk = realSession;
             for (int i = 0; i < segs.length - 1; i++) {
-                Path next = walk.resolve(segs[i]).normalize();
+                Path next = resolveTarget(walk, segs[i]);
                 if (Files.isDirectory(next, LinkOption.NOFOLLOW_LINKS)) {
                     walk = next;
                 } else {
@@ -1611,7 +1727,7 @@ public class WorkspaceStore {
     private void migrateAfterPathChange(Path realSession, String oldPath, String newPath, boolean isDir) {
         try {
             if (isDir) {
-                moveBackupTree(backupDir.resolve(oldPath).normalize(), backupDir.resolve(newPath).normalize());
+                moveBackupTree(resolveTarget(backupDir, oldPath), resolveTarget(backupDir, newPath));
             } else {
                 moveFileBackups(oldPath, newPath);
             }
@@ -1683,7 +1799,7 @@ public class WorkspaceStore {
         if (oldParent.equals(newParent) && oldName.equals(newName)) {
             return;
         }
-        Path fromDir = backupDir.resolve(oldParent).normalize();
+        Path fromDir = resolveTarget(backupDir, oldParent);
         if (!Files.isDirectory(fromDir, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
@@ -1691,7 +1807,7 @@ public class WorkspaceStore {
             log.warn("[WorkspaceStore] 留底目录是链接或读不出，跳过迁移: {}", fromDir);
             return;
         }
-        Path toDir = backupDir.resolve(newParent).normalize();
+        Path toDir = resolveTarget(backupDir, newParent);
         if (!fromDir.equals(toDir)) {
             createInsideBase(base, toDir);
         }
@@ -1705,7 +1821,7 @@ public class WorkspaceStore {
                     continue;
                 }
                 String renamed = "v" + m.group(1) + "-" + m.group(2) + "-" + newName;
-                Files.move(p, toDir.resolve(renamed), StandardCopyOption.REPLACE_EXISTING);
+                Files.move(p, resolveTarget(toDir, renamed), StandardCopyOption.REPLACE_EXISTING);
             }
         }
     }
@@ -1875,6 +1991,10 @@ public class WorkspaceStore {
     }
 
     private ReentrantLock userLockFor() {
+        return userLockOf(tenantId, userId);
+    }
+
+    private static ReentrantLock userLockOf(String tenantId, Long userId) {
         String key = WorkspacePaths.safeSegment(tenantId) + "/" + (userId == null ? 0L : userId);
         return USER_LOCKS[Math.floorMod(key.hashCode(), LOCK_STRIPES)];
     }
@@ -1895,6 +2015,83 @@ public class WorkspaceStore {
         throws IOException {
         return underSessionDirLock(WorkspacePaths.safeSegment(tenantId), userId,
             WorkspacePaths.safeSegment(threadId), body);
+    }
+
+    /**
+     * 用户级写锁（阶段 3 并发审查 P1-1 + 数据边界 P1 死锁修正）：「解析归属 + 落盘」在整个用户锁内完成。
+     * 同用户的所有写入 / 补挂事务都先取这把用户锁（{@link #lockWrite()} 同序），因此上传与补挂串行，
+     * 又不会同时持两把不同的 64 槽位会话锁（跨用户反向槽位会死锁）。
+     */
+    public static <T> T underUserLock(String tenantId, Long userId, SessionWork<T> body) throws IOException {
+        ReentrantLock userLock = userLockOf(tenantId, userId);
+        userLock.lock();
+        try {
+            return body.run();
+        } finally {
+            userLock.unlock();
+        }
+    }
+
+    /**
+     * 事务内补挂用锁：先用户锁、再会话锁，两把都持有到事务完成（afterCompletion）才释放。
+     * 补挂 CAS 的体返回时事务尚未提交；若此时放锁，并发上传仍会读到旧 folder_id 把文件写进旧目录。
+     * 没有真实数据库事务（未开同步、或只开了同步却没有事务）时退化为「锁随体返回释放」。
+     */
+    public static <T> T underSessionLockUntilCompletion(String tenantId, Long userId, String threadId,
+                                                        SessionWork<T> body) throws IOException {
+        boolean realTransaction = TransactionSynchronizationManager.isSynchronizationActive()
+            && TransactionSynchronizationManager.isActualTransactionActive();
+        if (!realTransaction) {
+            ReentrantLock userLock = userLockOf(tenantId, userId);
+            userLock.lock();
+            try {
+                return underSessionLock(tenantId, userId, threadId, body);
+            } finally {
+                userLock.unlock();
+            }
+        }
+        ReentrantLock userLock = userLockOf(tenantId, userId);
+        ReentrantLock sessionLock = sessionLockOf(tenantId, userId, threadId);
+        boolean userLocked = false;
+        boolean sessionLocked = false;
+        boolean unlockRegistered = false;
+        try {
+            // 两把锁都记「拿到没有」：第二把 lock() 抛 Error 时，第一把也要放掉（复核 P2-6）
+            userLock.lock();
+            userLocked = true;
+            sessionLock.lock();
+            sessionLocked = true;
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    // ReentrantLock 只能由持锁线程解：Spring 的线程绑定事务总在原线程回调；
+                    // 万一回调换了线程（手工同步等异常用法），解不了就记错误日志，不静默吞掉
+                    boolean sessionHeld = sessionLock.isHeldByCurrentThread();
+                    boolean userHeld = userLock.isHeldByCurrentThread();
+                    if (!sessionHeld || !userHeld) {
+                        log.error("[WorkspaceStore] 事务完成回调不在持锁线程，锁无法释放 tenant={} user={} thread={}",
+                            tenantId, userId, threadId);
+                    }
+                    if (sessionHeld) {
+                        sessionLock.unlock();
+                    }
+                    if (userHeld) {
+                        userLock.unlock();
+                    }
+                }
+            });
+            unlockRegistered = true;
+            return body.run();
+        } finally {
+            if (!unlockRegistered) {
+                if (sessionLocked) {
+                    sessionLock.unlock();
+                }
+                if (userLocked) {
+                    userLock.unlock();
+                }
+            }
+        }
     }
 
     /**
@@ -1946,6 +2143,24 @@ public class WorkspaceStore {
     private record Located(Path target, String key, Path realSession) {
     }
 
+    /** 运行环境文件编码不支持用户文件名时的统一人话（D14 兜底；是环境配置错，不是用户填错名字，所以 500 不给 400） */
+    static final String INVALID_PATH_MESSAGE = "当前运行环境不支持这个文件名（需要 UTF-8 文件系统编码），请联系管理员";
+
+    /**
+     * 把相对路径拼到目录下并 normalize。Unix 容器 JVM 的 {@code sun.jnu.encoding} 不是 UTF-8 时，
+     * 含中文等字符的文件名会让 {@link Path#resolve(String)} 抛 unchecked 的 {@link InvalidPathException}
+     * （它不继承 IOException，会直接冒成 500 白页）；这里统一翻成 500 人话并记 WARN。
+     * 抽成包内可见静态方法，方便单测直接喂非法输入验证异常转换。
+     */
+    static Path resolveTarget(Path dir, String raw) {
+        try {
+            return dir.resolve(raw).normalize();
+        } catch (InvalidPathException e) {
+            log.warn("[WorkspaceStore] 路径编码不可用 path={}: {}", raw, e.getMessage());
+            throw new WorkspaceFileException(500, INVALID_PATH_MESSAGE);
+        }
+    }
+
     /**
      * 读写共用的落点解析。
      * <ul>
@@ -1957,7 +2172,7 @@ public class WorkspaceStore {
      */
     private Located locate(String path, boolean create) throws IOException {
         rejectParentSubagentPath(path);
-        Path target = sessionDir.resolve(path).normalize();
+        Path target = resolveTarget(sessionDir, path);
         if (!target.startsWith(sessionDir)) {
             throw WorkspaceFileException.badRequest("路径越出了本会话文件夹");
         }
@@ -2179,7 +2394,7 @@ public class WorkspaceStore {
         for (Backup b : backupsOf(path)) {
             maxBackup = Math.max(maxBackup, b.version());
         }
-        boolean exists = Files.isRegularFile(sessionDir.resolve(path).normalize(), LinkOption.NOFOLLOW_LINKS);
+        boolean exists = Files.isRegularFile(resolveTarget(sessionDir, path), LinkOption.NOFOLLOW_LINKS);
         if (exists) {
             return Math.max(1, maxBackup + 1);
         }
@@ -2188,7 +2403,7 @@ public class WorkspaceStore {
 
     /** 找到某一版的盘上文件；没有这一版按 404，被轮换掉的在话里点明「清理」。 */
     private Path versionFile(String path, int version) {
-        Path current = sessionDir.resolve(path).normalize();
+        Path current = resolveTarget(sessionDir, path);
         int currentVersion = currentVersionOf(path);
         // 对外能查到 / 能恢复的只有最近 5 版（与 versions() 同一口径）：
         // 更早的版本号即使留底文件还在盘上，也按「已清理」回 404，别让调用方以为能无限回滚
@@ -2214,10 +2429,10 @@ public class WorkspaceStore {
 
     /** 留底（先核后建目录）：先写进留底目录里的临时文件，再原子改名成正式名字——盘上不会出现半份留底 */
     private Path backupAtomically(Path source, String path, int version, long writtenAt) throws IOException {
-        Path dir = backupDir.resolve(parentOf(path)).normalize();
+        Path dir = resolveTarget(backupDir, parentOf(path));
         createInsideBase(dir);
         String name = "v" + version + "-" + writtenAt + "-" + nameOf(path);
-        Path target = dir.resolve(name);
+        Path target = resolveTarget(dir, name);
         Path tmp = Files.createTempFile(dir, ".backup-", ".tmp");
         try {
             Files.copy(source, tmp, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
@@ -2245,7 +2460,7 @@ public class WorkspaceStore {
     }
 
     private List<Backup> backupsOf(String path) {
-        Path dir = backupDir.resolve(parentOf(path)).normalize();
+        Path dir = resolveTarget(backupDir, parentOf(path));
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
             return List.of();
         }
@@ -2355,10 +2570,12 @@ public class WorkspaceStore {
      * 现在扫两遍：会话那一份从「用户全部会话」那一遍里顺带算出来（多审回修 S1-08）。
      * 仍然是每次写入都把用户的全部文件走一遍——用户文件特别多时这里还是线性的。
      */
-    private Usage usageNow(Path realSession) throws IOException {
+    private Usage usageNow() throws IOException {
         long session = 0L;
         long user = 0L;
         long staleBefore = System.currentTimeMillis() - STALE_TEMP_MILLIS;
+        // 会话配额统计根：普通 / 项目父 = 自身目录；项目子体 = 项目共享根；普通子体 = 子体目录
+        Path quotaRoot = realOf(quotaSessionDir);
         Path root = realOf(userRoot);
         if (root != null) {
             for (WorkspaceTree.Entry e : WorkspaceTree.walk(root, Integer.MAX_VALUE)) {
@@ -2384,9 +2601,10 @@ public class WorkspaceStore {
                 }
                 long size = e.attrs().size();
                 user += size;
-                boolean inSession = e.path().startsWith(realSession);
-                if (inSession && !subagentScope) {
-                    String relFromSession = realSession.relativize(e.path()).toString().replace('\\', '/');
+                boolean inSession = quotaRoot != null && e.path().startsWith(quotaRoot);
+                // 只有普通父会话把子体目录排除在 50MB 外：项目父会话与项目子体都按项目总量算（Q9 / P1-4）
+                if (inSession && !subagentScope && !projectScope) {
+                    String relFromSession = quotaRoot.relativize(e.path()).toString().replace('\\', '/');
                     if (isSubagentPath(relFromSession)) {
                         inSession = false;    // 子体目录单独计会话配额，不挤占父会话 50MB
                     }

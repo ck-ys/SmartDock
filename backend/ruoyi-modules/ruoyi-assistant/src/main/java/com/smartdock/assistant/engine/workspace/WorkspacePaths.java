@@ -32,7 +32,7 @@ public final class WorkspacePaths {
     public static final String TRASH_DIR = "trash";
     /** 框架驱逐中间件的落盘目录：属于系统，不列、不写、读接口也拒 */
     public static final String RESERVED_DIR = "large_tool_results";
-    /** 子智能体工作区子目录（执行计划 §5.1，2026-12-19）：父会话目录下的 {@code subagents/<slug>/} */
+    /** 子智能体工作区子目录（项目工作区批次，2026-12-20）：{@code <工作区>/subagents/<父任务号>/<slug>/} */
     public static final String SUBAGENT_DIR = "subagents";
     /** 子智能体 slug 口径（与计划 §3.1 的校验正则同源）：小写字母数字开头，后接字母数字/_/-，总长 1-48 */
     public static final Pattern SUBAGENT_SLUG = Pattern.compile("^[a-z0-9][a-z0-9_-]{0,47}$");
@@ -112,18 +112,45 @@ public final class WorkspacePaths {
     }
 
     /**
-     * 子智能体会话文件目录：{@code s/<租户>/<用户>/<父会话>/subagents/<slug>}。
-     * 传非法 slug 直接拒（不落到存储层净化，避免别名目录混进来）。
+     * 子智能体会话文件目录（项目工作区批次）：{@code s/<租户>/<用户>/<工作区>/subagents/<父任务号>/<slug>}。
+     *
+     * <p>为什么要多一层父任务号：项目里多条任务共享同一个 {@code parentWorkspaceKey}，
+     * 同项目两条任务派同名 slug 时若只按 slug 拼目录会互串文件；父任务号单独一段即天然隔离。
+     * 父任务号可能含 {@code .} 等非 [A-Za-z0-9_-] 字符，需过一次 {@link #safeSegment(String)}；
+     * 外层 {@code sessionDir} 已对 {@code parentWorkspaceKey} 转义一次，这里传原始 key，不二次转义。</p>
      */
-    public static Path subagentSessionDir(Path base, String tenantId, Long userId, String parentThreadId, String slug) {
+    public static Path subagentSessionDir(Path base, String tenantId, Long userId,
+                                          String parentWorkspaceKey, String parentThreadId, String slug) {
         requireSlug(slug);
-        return sessionDir(base, tenantId, userId, parentThreadId).resolve(SUBAGENT_DIR).resolve(slug);
+        if (parentThreadId == null || parentThreadId.isBlank()) {
+            throw new IllegalArgumentException("父会话标识不能为空");
+        }
+        return sessionDir(base, tenantId, userId, parentWorkspaceKey)
+            .resolve(SUBAGENT_DIR).resolve(safeSegment(parentThreadId)).resolve(slug);
     }
 
-    /** 子智能体留底目录：{@code backup/<租户>/<用户>/<父会话>/subagents/<slug>} */
-    public static Path subagentBackupDir(Path base, String tenantId, Long userId, String parentThreadId, String slug) {
+    /** 子智能体留底目录：{@code backup/<租户>/<用户>/<工作区>/subagents/<父任务号>/<slug>} */
+    public static Path subagentBackupDir(Path base, String tenantId, Long userId,
+                                         String parentWorkspaceKey, String parentThreadId, String slug) {
         requireSlug(slug);
-        return backupDir(base, tenantId, userId, parentThreadId).resolve(SUBAGENT_DIR).resolve(slug);
+        if (parentThreadId == null || parentThreadId.isBlank()) {
+            throw new IllegalArgumentException("父会话标识不能为空");
+        }
+        return backupDir(base, tenantId, userId, parentWorkspaceKey)
+            .resolve(SUBAGENT_DIR).resolve(safeSegment(parentThreadId)).resolve(slug);
+    }
+
+    /**
+     * 旧 5 参重载：委托 {@code parentWorkspaceKey=parentThreadId}（兼容旧调用 / 旧测试编译）。
+     * 落盘路径已是新布局 {@code <parent>/subagents/<safe(parent)>/<slug>}，旧断言需同步更新。
+     */
+    public static Path subagentSessionDir(Path base, String tenantId, Long userId, String parentThreadId, String slug) {
+        return subagentSessionDir(base, tenantId, userId, parentThreadId, parentThreadId, slug);
+    }
+
+    /** 旧 5 参重载：委托 {@code parentWorkspaceKey=parentThreadId}（落盘路径为新布局） */
+    public static Path subagentBackupDir(Path base, String tenantId, Long userId, String parentThreadId, String slug) {
+        return subagentBackupDir(base, tenantId, userId, parentThreadId, parentThreadId, slug);
     }
 
     private static void requireSlug(String slug) {
