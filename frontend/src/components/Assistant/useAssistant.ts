@@ -44,6 +44,7 @@ import type { AguiHandlers, AguiMessage, AguiRunInput } from '@/api/smartdock/as
 import { renderMd, renderStream } from './md';
 import { parseToolJson } from './toolJson';
 import { filePanel } from './filePanel';
+import { folderWorkspace } from './folderWorkspaceStore';
 import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
 import { ensureFullAccessTicket } from './fullAccessTicket';
 
@@ -58,6 +59,18 @@ const FOLLOWUP_PULL_DELAYS = [3500, 5500, 9000, 12000, 16000, 20000, 24000];
 /** 2026-11-11 拍板 Q4-2：问题行拉取间隔——终态写赢后异步落行（终态 UPDATE + issue
  *  INSERT 两次 DB 往返），1.5s 首拉通常已可见，三轮兜底后放弃（回放走会话问题行仍能还原） */
 const ISSUE_PULL_DELAYS = [1500, 4000, 9000];
+
+/**
+ * 项目工作区（契约 §6.1）：当前草稿 / 会话所属项目随每条 run 上行；没接工作台的宿主共享状态恒为空白草稿 → 永远不带。
+ * 草稿态取 draftFolderId；非草稿且共享状态指向当前会话取 threadFolderId；否则不带（不串别的会话项目）。
+ */
+export function folderIdForRun(
+  ws: { draftMode: boolean; draftFolderId: string | null; threadId: string | null; threadFolderId: string | null },
+  curThreadId: string
+): string | null {
+  if (ws.draftMode) return ws.draftFolderId;
+  return ws.threadId === curThreadId ? ws.threadFolderId : null;
+}
 
 /** 2026-11-11 拍板 Q3-2/Q4-2：原因码 → 空回答卡人话 + 下一步动作。文案只在这张表，
  *  TurnBlock（卡片）与 StatPanel（状态行）共用；后端只发六码，改文案不动后端。
@@ -1928,6 +1941,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         // C 七行·提问自动继续：永远显式带值——后端按它决定反问卡等 5 分钟自动继续，还是等到超时
         askAutoContinue: prefs.askAutoContinue,
         ...(planDecision ? { planDecision: planDecision.kind, ...(planDecision.planId ? { planId: planDecision.planId } : {}) } : {}),
+        ...(folderIdForRun(folderWorkspace, state.threadId)
+          ? { folderId: folderIdForRun(folderWorkspace, state.threadId) }
+          : {}),
         ...fwd,
         // Q15：仅本条消息附带的技能（mentionedSkillIds: string[]），fwd 由 Composer 精确传入；下一条不继承
         ...(Array.isArray(fwd?.mentionedSkillIds) && (fwd.mentionedSkillIds as unknown[]).length
@@ -2383,6 +2399,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         ...(currentModelPin() ? { modelConfigId: currentModelPin() } : {}),
         // E-3（2026-11-06）：确认/取消补跑＝resume 轮，不是用户新写的一句话——
         // 后端只认这个标记，据此跳过 user 消息落库（否则库里重复一条原问题）
+        ...(folderIdForRun(folderWorkspace, state.threadId)
+          ? { folderId: folderIdForRun(folderWorkspace, state.threadId) }
+          : {}),
         resumeRound: true,
         askAutoContinue: prefs.askAutoContinue
       }
