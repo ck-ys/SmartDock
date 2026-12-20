@@ -13,8 +13,9 @@ body {
 /* 顶部标题 */
 .top { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding-bottom: 20px; border-bottom: 2px solid #0f172a; }
 .brand { display: flex; gap: 15px; align-items: center; }
-.brand-mark { width: 56px; height: 56px; border-radius: 14px; background: #0f172a; color: #fff; display: flex; align-items: center; justify-content: center; flex: none; }
-.brand-mark svg { width: 31px; height: 31px; }
+/* 标位直接引用品牌标矢量（墨黑圆角方 + 奶油 D + 橙点，底色自带）：换标只改 docs/images/brand-mark.svg 一处 */
+.brand-mark { width: 56px; height: 56px; flex: none; }
+.brand-mark img { display: block; width: 56px; height: 56px; }
 .eyebrow { font-size: 11.5px; font-weight: 700; letter-spacing: 2.2px; color: #e5533d; margin-bottom: 3px; }
 h1 { margin: 0; font-size: 36px; line-height: 1.12; letter-spacing: -0.5px; font-weight: 800; }
 .subtitle { margin: 7px 0 0; font-size: 15px; color: #475569; line-height: 1.4; max-width: 760px; }

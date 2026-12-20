@@ -469,6 +469,7 @@
 **改动前必读**：
 - 四处同步与两套暗色的取值由 `frontend/src/assets/styles/brandInk.test.ts` 钉着：轮廓、兜底色、`--brand-ink`、标签页图标的内容指纹，改一处漏一处会变红。
 - 圆角方底的圆角是边长的 23%（64 网格上 14.72）；标在底里的占比：标签页图标与文档图标 75%，社区头像 68%。
+- README 的五张正式图（`docs/diagrams-src/formal/*.html` 导出成 `docs/images/*.png`）左上角的标位直接引用 `docs/images/brand-mark.svg`，不另存一份轮廓：换标后重出一遍 PNG 即可（`node build-formal.mjs`），这个引用同样有测试钉着。
 
 ---
 

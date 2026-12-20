@@ -27,7 +27,7 @@
 
 <p align="center">
   <img src="docs/images/screenshots/01-workspace-ask.gif" width="760" alt="工作台真实问答：输入「我有哪些待办？」，助手调待办查询工具后回答当前没有待办，并显示工具步骤与积分消耗">
-  <br><sub>图上实际发生（演示库录制）：提问 → 调待办查询工具 → 回答「您目前没有待办任务。」→ 展开工具步骤。</sub>
+  <br><sub>图上实际发生（演示库录制）：提问 → 调待办查询工具 → 回答当前没有待办 → 展开工具步骤。</sub>
 </p>
 
 实现与接入方式见 [智能体引擎](docs/agent-engine.md)。
