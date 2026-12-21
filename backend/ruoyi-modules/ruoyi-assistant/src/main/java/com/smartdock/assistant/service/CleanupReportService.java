@@ -48,6 +48,8 @@ public class CleanupReportService {
         m.put("assistant_compaction", c.compactions());
         m.put("assistant_run_issue", c.issues());
         m.put("assistant_memory", c.memories());
+        m.put("assistant_memory_auto_task", c.memoryAutoTasks());
+        m.put("assistant_memory_consolidation_batch", c.memoryBatches());
         m.put("assistant_memory_pref", c.memoryPrefs());
         m.put("assistant_user_pref", c.userPrefs());
         m.put("notice", c.notices());

@@ -7,8 +7,10 @@ import com.smartdock.assistant.domain.vo.ContextBreakdownVo;
 import com.smartdock.assistant.infrastructure.AssistantModelFactory;
 import com.smartdock.assistant.engine.core.MemoryInjectModelDecorator;
 import com.smartdock.assistant.query.AssistantStatusContextService;
+import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantMemoryService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
+import com.smartdock.assistant.support.AssistantMemoryCards;
 import com.smartdock.assistant.support.ContextBreakdownEstimator;
 import com.smartdock.domain.AiConfig;
 import org.junit.jupiter.api.Tag;
@@ -107,7 +109,23 @@ class AssistantStatusContextServiceTest {
     private static AssistantStatusContextService svc(PromptCatalogGateway catalog, ConversationReadGateway conv,
                                                      AssistantSkillVisibilityService vis,
                                                      AssistantMemoryService mem, AssistantModelFactory factory) {
-        return new AssistantStatusContextService(catalog, conv, vis, mem, factory);
+        return svc(catalog, conv, vis, mem, factory, config(AssistantConfigService.MEMORY_RECALL_DIGEST));
+    }
+
+    private static AssistantStatusContextService svc(PromptCatalogGateway catalog, ConversationReadGateway conv,
+                                                     AssistantSkillVisibilityService vis,
+                                                     AssistantMemoryService mem, AssistantModelFactory factory,
+                                                     AssistantConfigService configService) {
+        return new AssistantStatusContextService(catalog, conv, vis, mem, factory, configService);
+    }
+
+    /** 租户生效配置桩：只关心取用方式（catalog / digest） */
+    private static AssistantConfigService config(String recallMode) {
+        AssistantConfigService c = mock(AssistantConfigService.class);
+        when(c.effective(TENANT)).thenReturn(new AssistantConfigService.EffectiveConfig(
+            true, true, 50, java.math.BigDecimal.ZERO, "1", 60000, 20, "0", "小助手",
+            Map.of(), null, java.util.Map.of("recall", recallMode)));
+        return c;
     }
 
     private static Map<String, ContextBreakdownVo.Bucket> byKey(ContextBreakdownVo vo) {
@@ -226,6 +244,28 @@ class AssistantStatusContextServiceTest {
         // 记忆打分用的是「最后一条非空用户提问」——尾部有两条 user 时必须是后一条 "second"
         verify(mem).digestReadOnly(TENANT, USER_ID, "second");
         verify(mem, never()).digestReadOnly(anyString(), anyLong(), eq("hello"));
+    }
+
+    /** P2 清单模式：记忆桶按本轮真正注入的清单字数算（前缀 + 换行 + 清单全文），不调旧摘要打分。 */
+    @Test
+    void 清单模式下记忆桶按清单实际字数算() {
+        PromptCatalogGateway catalog = catalog();
+        when(catalog.memoryEnabled(TENANT)).thenReturn(true);
+        when(catalog.memoryPromptPrefix()).thenReturn("PFX|");
+
+        AssistantMemoryService mem = mock(AssistantMemoryService.class);
+        AssistantMemoryCards.Catalog cat = new AssistantMemoryCards.Catalog("#1 甲乙\n#2 丙丁", 2, 11);
+        when(mem.catalog(TENANT, USER_ID)).thenReturn(cat);
+
+        ContextBreakdownVo vo = svc(catalog, conv(new ConversationReadGateway.ConversationRef(CONV_ID, userIdValue())),
+            mock(AssistantSkillVisibilityService.class), mem, model(200000),
+            config(AssistantConfigService.MEMORY_RECALL_CATALOG)).build(TENANT, USER_ID, THREAD);
+        Map<String, ContextBreakdownVo.Bucket> m = byKey(vo);
+
+        long expected = ContextBreakdownEstimator.charsOf(
+            AssistantMemoryCards.CATALOG_PROMPT_PREFIX + "\n" + cat.text());
+        assertEquals(expected, m.get("memory").chars());
+        verify(mem, never()).digestReadOnly(anyString(), anyLong(), any());
     }
 
     /** 记忆关：不出记忆桶，且一次记忆读都不发（连打分都不做）。 */

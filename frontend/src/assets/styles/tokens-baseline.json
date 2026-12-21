@@ -168,8 +168,6 @@
     "src/views/smartdock/assistant/admin/index.vue|radius|5px": 2,
     "src/views/smartdock/assistant/admin/index.vue|radius|6px": 4,
     "src/views/smartdock/assistant/admin/index.vue|radius|7px": 2,
-    "src/views/smartdock/assistant/memory/index.vue|font|11px": 1,
-    "src/views/smartdock/assistant/memory/index.vue|font|16px": 1,
     "src/views/smartdock/changelog/index.vue|font|16px": 2,
     "src/views/smartdock/changelog/index.vue|font|18px": 1,
     "src/views/smartdock/changelog/index.vue|font|19px": 1,

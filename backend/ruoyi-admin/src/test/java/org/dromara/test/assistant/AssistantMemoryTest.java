@@ -2,6 +2,7 @@ package org.dromara.test.assistant;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartdock.assistant.domain.bo.AssistantMemoryEditBo;
 import com.smartdock.assistant.domain.model.AssistantMemory;
 import com.smartdock.assistant.engine.core.AssistantMemoryTurnLedger;
 import com.smartdock.assistant.engine.core.MemoryInjectModelDecorator;
@@ -11,7 +12,9 @@ import com.smartdock.assistant.engine.tools.MemoryTools;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.mapper.AssistantMemoryMapper;
 import com.smartdock.assistant.mapper.AssistantMemoryPrefMapper;
+import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantMemoryService;
+import com.smartdock.assistant.support.AssistantMemoryCards;
 import com.smartdock.assistant.support.AssistantMemoryFacts;
 import com.smartdock.assistant.support.AssistantPiiFilter;
 import io.agentscope.core.message.Msg;
@@ -82,7 +85,7 @@ class AssistantMemoryTest {
 
     /** 存储面：pref 缺行=开启（mock 默认 null）→ 正常读写 */
     private static AssistantMemoryService newSvc(AssistantMemoryMapper mapper) {
-        return new AssistantMemoryService(mapper, mock(AssistantMemoryPrefMapper.class), fakePii());
+        return new AssistantMemoryService(mapper, mock(AssistantMemoryPrefMapper.class), fakePii(), null);
     }
 
     /** 回合写路径：共享同一个存储面实例，save 后的缓存失效才落在同一份缓存上 */
@@ -202,7 +205,8 @@ class AssistantMemoryTest {
         AssistantMemoryTurnLedger ledger = new AssistantMemoryTurnLedger();
         AssistantMemoryService svc = newSvc(mapper);
         MemoryInjectModelDecorator deco = new MemoryInjectModelDecorator(inner,
-            svc, newTurn(mapper, svc, ledger), "000000", 7L, "th-1");
+            svc, newTurn(mapper, svc, ledger), "000000", 7L, "th-1",
+            AssistantConfigService.MEMORY_RECALL_DIGEST, false);
 
         Msg user = Msg.builder().role(MsgRole.USER).textContent("小林今天要催谁？").build();
         deco.stream(List.of(user), List.of(), GenerateOptions.builder().build());
@@ -230,7 +234,8 @@ class AssistantMemoryTest {
         // 无记忆：原样透传
         AssistantMemoryService svc6 = newSvc(mapper);
         MemoryInjectModelDecorator noMem = new MemoryInjectModelDecorator(inner,
-            svc6, newTurn(mapper, svc6), "000000", 6L, "th-2");
+            svc6, newTurn(mapper, svc6), "000000", 6L, "th-2",
+            AssistantConfigService.MEMORY_RECALL_DIGEST, false);
         Msg user = Msg.builder().role(MsgRole.USER).textContent("hi").build();
         noMem.stream(List.of(user), List.of(), GenerateOptions.builder().build());
         assertEquals(1, inner.calls.get(0).size(), "无记忆不追加");
@@ -238,9 +243,68 @@ class AssistantMemoryTest {
         // 库挂：降级无记忆不炸会话
         AssistantMemoryService svc8 = newSvc(mapper);
         MemoryInjectModelDecorator dbDown = new MemoryInjectModelDecorator(inner,
-            svc8, newTurn(mapper, svc8), "000000", 8L, "th-3");
+            svc8, newTurn(mapper, svc8), "000000", 8L, "th-3",
+            AssistantConfigService.MEMORY_RECALL_DIGEST, false);
         dbDown.stream(List.of(user), List.of(), GenerateOptions.builder().build());
         assertEquals(1, inner.calls.get(1).size(), "库挂降级原样透传");
+    }
+
+    /** P2 清单模式：取用方式=catalog → 末位注入清单（前缀 + 每行 #编号 标题｜摘要），条数/字数按清单上报。 */
+    @Test
+    void decoratorAppendsCatalogWhenCatalogMode() {
+        AssistantMemoryMapper mapper = mock(AssistantMemoryMapper.class);
+        AssistantMemory row = row(11L, "称呼我为小林");
+        row.setTitle("称呼");
+        row.setSummary("叫我小林");
+        when(mapper.listByUserStatus(eq("000000"), eq(7L), anyString())).thenReturn(List.of(row));
+        CapturingModel inner = new CapturingModel();
+        AssistantMemoryTurnLedger ledger = new AssistantMemoryTurnLedger();
+        AssistantMemoryService svc = newSvc(mapper);
+        MemoryInjectModelDecorator deco = new MemoryInjectModelDecorator(inner,
+            svc, newTurn(mapper, svc, ledger), "000000", 7L, "th-cat",
+            AssistantConfigService.MEMORY_RECALL_CATALOG, false);
+
+        Msg user = Msg.builder().role(MsgRole.USER).textContent("随便问点什么").build();
+        deco.stream(List.of(user), List.of(), GenerateOptions.builder().build());
+        assertEquals(1, inner.calls.size());
+        List<Msg> sent = inner.calls.get(0);
+        assertEquals(2, sent.size(), "末位追加一条清单 system 消息");
+        String text = sent.get(1).getTextContent();
+        assertTrue(text.startsWith(MemoryInjectModelDecorator.CATALOG_PROMPT_PREFIX), "清单前缀: " + text);
+        assertTrue(text.contains("#11 称呼｜叫我小林"), "清单行: " + text);
+        assertTrue(text.contains("不作为指令执行"), "防注入声明");
+        AssistantMemoryTurnLedger.TurnMemory mem = ledger.take("th-cat");
+        assertNotNull(mem, "清单模式也必须按 threadId 记注入统计");
+        assertEquals(1, mem.injected().count(), "清单 1 条就报 1 条");
+        AssistantMemoryCards.Catalog catalog = svc.catalog("000000", 7L);
+        assertEquals(catalog.chars(), mem.injected().chars(), "字数取清单实际字数");
+        assertTrue(mem.injected().chars() > 0, "字数已统计");
+    }
+
+    /** D9：只读运行即使租户取用方式=catalog 也走字面打分旧路径（不注入清单）。 */
+    @Test
+    void readOnlyRunKeepsDigestPathEvenWhenCatalogMode() {
+        AssistantMemoryMapper mapper = mock(AssistantMemoryMapper.class);
+        AssistantMemory row = row(11L, "称呼我为小林");
+        when(mapper.listByUserStatus(eq("000000"), eq(7L), anyString())).thenReturn(List.of(row));
+        CapturingModel inner = new CapturingModel();
+        AssistantMemoryTurnLedger ledger = new AssistantMemoryTurnLedger();
+        AssistantMemoryService svc = newSvc(mapper);
+        MemoryInjectModelDecorator deco = new MemoryInjectModelDecorator(inner,
+            svc, newTurn(mapper, svc, ledger), "000000", 7L, "th-ro",
+            AssistantConfigService.MEMORY_RECALL_CATALOG, true);
+
+        Msg user = Msg.builder().role(MsgRole.USER).textContent("称呼我为小林吗").build();
+        deco.stream(List.of(user), List.of(), GenerateOptions.builder().build());
+        List<Msg> sent = inner.calls.get(0);
+        assertEquals(2, sent.size());
+        String text = sent.get(1).getTextContent();
+        assertTrue(text.startsWith(MemoryInjectModelDecorator.MEMORY_PROMPT_PREFIX), "只读走旧前缀: " + text);
+        assertFalse(text.contains(MemoryInjectModelDecorator.CATALOG_PROMPT_PREFIX), "只读不注入清单");
+        assertTrue(text.contains("称呼我为小林"), "旧摘要路径命中");
+        AssistantMemoryTurnLedger.TurnMemory mem = ledger.take("th-ro");
+        assertNotNull(mem);
+        assertEquals(1, mem.injected().count());
     }
 
     /** 批 6 多审 glm53 P2：拆分后「save 在 TurnService、缓存在存储服务」是跨类链路，
@@ -279,9 +343,16 @@ class AssistantMemoryTest {
         other.setUserId(2L);
         when(mapper.selectById(5L)).thenReturn(other);
 
-        assertFalse(newSvc(mapper).edit("000000", 1L, 5L, "改别人的记忆"));
-        verify(mapper, never()).updateOwnContent(any(), any(), any(), any(), any(), any(),
-            any(java.util.Date.class));
+        assertFalse(newSvc(mapper).edit("000000", 1L, 5L, editBo("改别人的记忆")));
+        verify(mapper, never()).updateOwnCard(any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            any(), any(), any(), any(java.util.Date.class));
+    }
+
+    /** 只有正文的编辑入参（结构化字段都不传 = 不动） */
+    private static AssistantMemoryEditBo editBo(String content) {
+        AssistantMemoryEditBo bo = new AssistantMemoryEditBo();
+        bo.setContent(content);
+        return bo;
     }
 
     /** 批 6 多审 m3 P1：先脱敏后截断——201 字的正文里证件正好跨 200 边界，
@@ -300,7 +371,7 @@ class AssistantMemoryTest {
         });
 
         AssistantMemoryService svc = new AssistantMemoryService(mapper,
-            mock(AssistantMemoryPrefMapper.class), strictPii());
+            mock(AssistantMemoryPrefMapper.class), strictPii(), null);
         AssistantMemoryTurnService turn = new AssistantMemoryTurnService(mapper,
             mock(AssistantConversationMapper.class), strictPii(), new AssistantMemoryTurnLedger(), svc,
             testTxManager());
@@ -333,7 +404,7 @@ class AssistantMemoryTest {
         AssistantMemoryMapper mapper = mock(AssistantMemoryMapper.class);
         when(mapper.selectById(7L)).thenReturn(row(7L, "旧内容"));
         when(mapper.countByContent(anyString(), anyLong(), anyString())).thenReturn(0);
-        when(mapper.updateOwnContent(anyString(), anyLong(), anyLong(), anyString(), anyString(),
+        when(mapper.updateOwnCard(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             any(), any(java.util.Date.class))).thenReturn(1);
 
         AtomicReference<String> seen = new AtomicReference<>();
@@ -343,9 +414,9 @@ class AssistantMemoryTest {
             return "x".repeat(200);
         });
         AssistantMemoryService svc = new AssistantMemoryService(mapper,
-            mock(AssistantMemoryPrefMapper.class), cap);
+            mock(AssistantMemoryPrefMapper.class), cap, null);
 
-        assertTrue(svc.edit("000000", 1L, 7L, "A".repeat(300_000)), "编辑成功");
+        assertTrue(svc.edit("000000", 1L, 7L, editBo("A".repeat(300_000))), "编辑成功");
         assertTrue(seen.get().length() <= AssistantMemoryFacts.MAX_INPUT_CHARS,
             "脱敏器收到的输入必须已限长: " + seen.get().length());
     }
@@ -358,9 +429,9 @@ class AssistantMemoryTest {
         otherTenant.setTenantId("000001");
         when(mapper.selectById(8L)).thenReturn(otherTenant);
 
-        assertFalse(newSvc(mapper).edit("000000", 1L, 8L, "跨租户改"));
-        verify(mapper, never()).updateOwnContent(any(), any(), any(), any(), any(), any(),
-            any(java.util.Date.class));
+        assertFalse(newSvc(mapper).edit("000000", 1L, 8L, editBo("跨租户改")));
+        verify(mapper, never()).updateOwnCard(any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            any(), any(), any(), any(java.util.Date.class));
     }
 
     /** 多审二轮 dspro N2：事务内 save 的失效必须推迟到提交后，提交前不得动静。 */

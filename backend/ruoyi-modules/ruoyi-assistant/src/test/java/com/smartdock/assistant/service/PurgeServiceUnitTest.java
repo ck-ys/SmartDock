@@ -6,6 +6,8 @@ import com.smartdock.assistant.mapper.AssistantAttachmentMapper;
 import com.smartdock.assistant.mapper.AssistantCompactionMapper;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
+import com.smartdock.assistant.mapper.AssistantMemoryAutoTaskMapper;
+import com.smartdock.assistant.mapper.AssistantMemoryConsolidationBatchMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
@@ -67,6 +69,8 @@ class PurgeServiceUnitTest {
     private final AssistantRunIssueMapper issueMapper = mock(AssistantRunIssueMapper.class);
     private final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
     private final NoticeMapper noticeMapper = mock(NoticeMapper.class);
+    private final AssistantMemoryAutoTaskMapper memoryAutoTaskMapper = mock(AssistantMemoryAutoTaskMapper.class);
+    private final AssistantMemoryConsolidationBatchMapper memoryBatchMapper = mock(AssistantMemoryConsolidationBatchMapper.class);
     private final AssistantSubagentRunMapper subagentRunMapper = mock(AssistantSubagentRunMapper.class);
     private final AssistantSubagentEventMapper subagentEventMapper = mock(AssistantSubagentEventMapper.class);
     private final AssistantWebSearchLogMapper webSearchLogMapper = mock(AssistantWebSearchLogMapper.class);
@@ -76,6 +80,8 @@ class PurgeServiceUnitTest {
             attachmentMapper, compactionMapper, issueMapper, jdbcTemplate,
             mock(com.smartdock.assistant.mapper.AssistantMemoryMapper.class),
             mock(com.smartdock.assistant.mapper.AssistantMemoryPrefMapper.class),
+            memoryAutoTaskMapper,
+            memoryBatchMapper,
             mock(com.smartdock.assistant.mapper.AssistantUserPrefMapper.class),
             noticeMapper,
             mock(com.smartdock.assistant.mapper.AutomationMapper.class),
@@ -236,6 +242,19 @@ class PurgeServiceUnitTest {
         when(conversationMapper.threadIdsOfUser(TENANT, USER)).thenReturn(List.of("t-1", "t-2"));
         assertEquals(List.of("t-1", "t-2"), svc().threadIdsOfUser(TENANT, USER),
             "清单必须来自删行之前——删完再查恒空，内存缓存就清不掉了");
+    }
+
+    @Test
+    void 清记忆类别时一并删自动记任务和整理批次() {
+        when(memoryAutoTaskMapper.purgeUser(TENANT, USER)).thenReturn(2);
+        when(memoryBatchMapper.purgeUser(TENANT, USER)).thenReturn(1);
+
+        PurgeService.CleanupCounts counts = svc().purgePersonal(TENANT, USER, Set.of("memory"));
+
+        assertEquals(2, counts.memoryAutoTasks());
+        assertEquals(1, counts.memoryBatches());
+        verify(memoryAutoTaskMapper).purgeUser(TENANT, USER);
+        verify(memoryBatchMapper).purgeUser(TENANT, USER);
     }
 
     @Test

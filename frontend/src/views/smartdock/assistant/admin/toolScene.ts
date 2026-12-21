@@ -4,7 +4,7 @@
  * 数据真源在后端 `ToolScenePolicy`（GET /assistant/admin/tool-scene 下发 given/hidden/why），
  * 管理页优先用端点数据渲染、不自己编。本文件另带一份**同词表的本地镜像**
  * （工具名册 + 中文名 + 三档 hidden + why），用途有两个：
- *   ① 单测对账：三档 given ∪ hidden 必须等于后端 allToolNames()（21 项，不掉工具）——
+ *   ① 单测对账：三档 given ∪ hidden 必须等于后端 allToolNames()（22 项，不掉工具）——
  *      改后端词表必须同批改这里，两边测试都钉着；
  *   ② 端点没应答时的兜底渲染（页面上标注是本地镜像，不冒充后端结论）。
  */
@@ -43,7 +43,7 @@ export const SCENES: Array<{ key: SceneKey; label: string }> = [
   { key: 'script', label: '要跑脚本' }
 ];
 
-/** 工具名册（21 项，与后端 ToolRegistry.allToolNames() 同序同集；中文名照 TOOL_META） */
+/** 工具名册（22 项，与后端 ToolRegistry.allToolNames() 同序同集；中文名照 TOOL_META） */
 export const SCENE_TOOLS: ToolSceneTool[] = [
   { name: 'web_search', displayName: '联网搜索', category: '查询' },
   { name: 'read_attachment', displayName: '读会话附件', category: '查询' },
@@ -51,6 +51,7 @@ export const SCENE_TOOLS: ToolSceneTool[] = [
   { name: 'ask_user', displayName: '结构化反问', category: '交互' },
   { name: 'todo_write', displayName: '任务清单', category: '交互' },
   { name: 'save_memory', displayName: '保存长期记忆', category: '交互' },
+  { name: 'memory_read', displayName: '读长期记忆详情', category: '查询' },
   { name: 'view_skill', displayName: '查看技能指引', category: '交互' },
   { name: 'read_file', displayName: '读文件', category: '查询' },
   { name: 'grep_files', displayName: '搜内容', category: '查询' },

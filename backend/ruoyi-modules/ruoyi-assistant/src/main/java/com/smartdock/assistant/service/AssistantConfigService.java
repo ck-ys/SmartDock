@@ -1,6 +1,7 @@
 package com.smartdock.assistant.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.domain.model.AssistantConfig;
@@ -15,7 +16,9 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 助手租户配置服务（批G G1，2026-10-06）：开关三态源头 + 平台默认常量。
@@ -50,6 +53,20 @@ public class AssistantConfigService {
     /** 平台默认：子智能体派活总在后台（2026-12-19；1=总在后台，0=可前台同步等待） */
     public static final String PLATFORM_SUBAGENT_ALWAYS_BACKGROUND = "1";
 
+    /** 记忆小开关（D15，2026-12-20）：assistant_config.memory_options JSON 对象键名 */
+    public static final String MEMORY_OPTION_AUTO = "auto";
+    public static final String MEMORY_OPTION_RECALL = "recall";
+    public static final String MEMORY_OPTION_CONSOLIDATE = "consolidate";
+    /** 自动记开关取值 */
+    public static final String MEMORY_AUTO_ON = "1";
+    public static final String MEMORY_AUTO_OFF = "0";
+    /** 取用方式取值 */
+    public static final String MEMORY_RECALL_CATALOG = "catalog";
+    public static final String MEMORY_RECALL_DIGEST = "digest";
+    /** 整理模式取值 */
+    public static final String MEMORY_CONSOLIDATE_PREVIEW = "preview";
+    public static final String MEMORY_CONSOLIDATE_AUTO = "auto";
+
     private final AssistantConfigMapper configMapper;
     private final AiConfigMapper aiConfigMapper;
     private final AssistantAdmissionGate admissionGate;
@@ -63,16 +80,153 @@ public class AssistantConfigService {
                                   BigDecimal dailyBudgetAmount, String memoryEnabled, int compactionTriggerTokens,
                                   int websearchLimitPerUser, String digestEnabled, String assistantName,
                                   Map<String, String> toolGate, Integer dailyCreditLimitPerUser,
-                                  boolean subagentAlwaysBackground) {
+                                  Map<String, String> memoryOptions, boolean subagentAlwaysBackground) {
 
-        /** 旧 11 参构造兼容：新列未提供时按平台默认「总在后台」 */
+        /** 旧 11 参构造兼容：记忆按空表、子智能体默认「总在后台」 */
         public EffectiveConfig(boolean rowPresent, boolean enabled, int dailyRoundLimitPerUser,
                                BigDecimal dailyBudgetAmount, String memoryEnabled, int compactionTriggerTokens,
                                int websearchLimitPerUser, String digestEnabled, String assistantName,
                                Map<String, String> toolGate, Integer dailyCreditLimitPerUser) {
             this(rowPresent, enabled, dailyRoundLimitPerUser, dailyBudgetAmount, memoryEnabled,
                 compactionTriggerTokens, websearchLimitPerUser, digestEnabled, assistantName, toolGate,
-                dailyCreditLimitPerUser, true);
+                dailyCreditLimitPerUser, Map.of(), true);
+        }
+
+        /** 旧 12 参构造兼容（记忆批）：子智能体默认「总在后台」 */
+        public EffectiveConfig(boolean rowPresent, boolean enabled, int dailyRoundLimitPerUser,
+                               BigDecimal dailyBudgetAmount, String memoryEnabled, int compactionTriggerTokens,
+                               int websearchLimitPerUser, String digestEnabled, String assistantName,
+                               Map<String, String> toolGate, Integer dailyCreditLimitPerUser,
+                               Map<String, String> memoryOptions) {
+            this(rowPresent, enabled, dailyRoundLimitPerUser, dailyBudgetAmount, memoryEnabled,
+                compactionTriggerTokens, websearchLimitPerUser, digestEnabled, assistantName, toolGate,
+                dailyCreditLimitPerUser, memoryOptions, true);
+        }
+
+        /** 旧 12 参构造兼容（子智能体批）：记忆按空表 */
+        public EffectiveConfig(boolean rowPresent, boolean enabled, int dailyRoundLimitPerUser,
+                               BigDecimal dailyBudgetAmount, String memoryEnabled, int compactionTriggerTokens,
+                               int websearchLimitPerUser, String digestEnabled, String assistantName,
+                               Map<String, String> toolGate, Integer dailyCreditLimitPerUser,
+                               boolean subagentAlwaysBackground) {
+            this(rowPresent, enabled, dailyRoundLimitPerUser, dailyBudgetAmount, memoryEnabled,
+                compactionTriggerTokens, websearchLimitPerUser, digestEnabled, assistantName, toolGate,
+                dailyCreditLimitPerUser, Map.of(), subagentAlwaysBackground);
+        }
+
+        /** 自动记开关：只有显式 "0" 是关，缺键/其它（含缺省）都算开 */
+        public boolean memoryAutoEnabled() {
+            String value = memoryOptions == null ? null : memoryOptions.get(MEMORY_OPTION_AUTO);
+            return !MEMORY_AUTO_OFF.equals(value);
+        }
+
+        /** 取用方式：只认 catalog / digest，别的（含缺键）一律回落 catalog */
+        public String memoryRecallMode() {
+            String value = memoryOptions == null ? null : memoryOptions.get(MEMORY_OPTION_RECALL);
+            return MEMORY_RECALL_DIGEST.equals(value) ? MEMORY_RECALL_DIGEST : MEMORY_RECALL_CATALOG;
+        }
+
+        /** 整理模式：只认 preview / auto，别的（含缺键）一律回落 preview */
+        public String memoryConsolidateMode() {
+            String value = memoryOptions == null ? null : memoryOptions.get(MEMORY_OPTION_CONSOLIDATE);
+            return MEMORY_CONSOLIDATE_AUTO.equals(value) ? MEMORY_CONSOLIDATE_AUTO : MEMORY_CONSOLIDATE_PREVIEW;
+        }
+    }
+
+    private static final List<String> MEMORY_OPTION_ORDER =
+        List.of(MEMORY_OPTION_AUTO, MEMORY_OPTION_RECALL, MEMORY_OPTION_CONSOLIDATE);
+    private static final Set<String> MEMORY_OPTION_KEYS = Set.copyOf(MEMORY_OPTION_ORDER);
+
+    /** 宽松读 memory_options JSON 对象为键值表（坏 JSON/非对象→空表；非字符串值转字符串） */
+    public static Map<String, String> parseMemoryOptions(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        try {
+            JsonNode root = GATE_MAPPER.readTree(raw);
+            if (root == null || !root.isObject()) {
+                return Map.of();
+            }
+            Map<String, String> out = new LinkedHashMap<>();
+            root.fields().forEachRemaining(entry -> {
+                JsonNode value = entry.getValue();
+                if (entry.getKey() == null || value == null || value.isNull()) {
+                    return;
+                }
+                out.put(entry.getKey(), value.isContainerNode() ? value.toString() : value.asText());
+            });
+            return out;
+        } catch (Exception e) {
+            log.warn("[AssistantConfig] memory_options JSON 非法，按空表处理 raw={}", raw);
+            return Map.of();
+        }
+    }
+
+    /** 写侧解析：必须是 JSON 对象；认不出的键静默丢弃，认得的键值不合法报 400 人话 */
+    private static Map<String, String> parseIncomingMemoryOptions(String raw) {
+        JsonNode root;
+        try {
+            root = GATE_MAPPER.readTree(raw);
+        } catch (Exception e) {
+            throw new ServiceException("memoryOptions 必须是 JSON 对象", 400);
+        }
+        if (root == null || !root.isObject()) {
+            throw new ServiceException("memoryOptions 必须是 JSON 对象", 400);
+        }
+        Map<String, String> recognized = new LinkedHashMap<>();
+        root.fields().forEachRemaining(entry -> {
+            String key = entry.getKey();
+            if (!MEMORY_OPTION_KEYS.contains(key)) {
+                return;
+            }
+            recognized.put(key, validateMemoryOptionValue(key, entry.getValue()));
+        });
+        return recognized;
+    }
+
+    private static String validateMemoryOptionValue(String key, JsonNode node) {
+        String text = node == null || node.isNull() || node.isContainerNode() ? null : node.asText();
+        boolean valid = switch (key) {
+            case MEMORY_OPTION_AUTO -> MEMORY_AUTO_ON.equals(text) || MEMORY_AUTO_OFF.equals(text);
+            case MEMORY_OPTION_RECALL -> MEMORY_RECALL_CATALOG.equals(text) || MEMORY_RECALL_DIGEST.equals(text);
+            case MEMORY_OPTION_CONSOLIDATE -> MEMORY_CONSOLIDATE_PREVIEW.equals(text)
+                || MEMORY_CONSOLIDATE_AUTO.equals(text);
+            default -> false;
+        };
+        if (!valid) {
+            String allowed = switch (key) {
+                case MEMORY_OPTION_AUTO -> "0 / 1";
+                case MEMORY_OPTION_RECALL -> "catalog / digest";
+                default -> "preview / auto";
+            };
+            throw new ServiceException("memoryOptions 里 " + key + " 的取值不合法（只认 " + allowed + "）", 400);
+        }
+        return text;
+    }
+
+    /** 合并原有选项 + 本次提交（没提到的键保持原值）；结果为空返回 null */
+    private static String mergeMemoryOptions(String existingRaw, String incomingRaw) {
+        Map<String, String> existing = parseMemoryOptions(existingRaw);
+        Map<String, String> merged = new LinkedHashMap<>();
+        for (String key : MEMORY_OPTION_ORDER) {
+            if (existing.containsKey(key)) {
+                merged.put(key, existing.get(key));
+            }
+        }
+        merged.putAll(parseIncomingMemoryOptions(incomingRaw));
+        Map<String, String> canonical = new LinkedHashMap<>();
+        for (String key : MEMORY_OPTION_ORDER) {
+            if (merged.containsKey(key)) {
+                canonical.put(key, merged.get(key));
+            }
+        }
+        if (canonical.isEmpty()) {
+            return null;
+        }
+        try {
+            return GATE_MAPPER.writeValueAsString(canonical);
+        } catch (Exception e) {
+            throw new ServiceException("记忆选项序列化失败，请重试");
         }
     }
 
@@ -83,7 +237,7 @@ public class AssistantConfigService {
             return new EffectiveConfig(false, false, PLATFORM_DAILY_ROUNDS,
                 PLATFORM_DAILY_BUDGET, PLATFORM_MEMORY_ENABLED, PLATFORM_COMPACTION_TOKENS,
                 PLATFORM_WEBSEARCH_LIMIT, PLATFORM_DIGEST_ENABLED, PLATFORM_ASSISTANT_NAME,
-                Map.of(), null, "1".equals(PLATFORM_SUBAGENT_ALWAYS_BACKGROUND));
+                Map.of(), null, Map.of(), "1".equals(PLATFORM_SUBAGENT_ALWAYS_BACKGROUND));
         }
         return new EffectiveConfig(true, "1".equals(row.getEnabled()),
             row.getDailyRoundLimitPerUser() == null ? PLATFORM_DAILY_ROUNDS : row.getDailyRoundLimitPerUser(),
@@ -96,6 +250,7 @@ public class AssistantConfigService {
             parseToolGate(row.getToolGate()),
             // 额度三级管控批：-2 与 NULL 同义（写入侧已归一，这里兜历史脏值）
             normalizeCreditLimit(row.getDailyCreditLimitPerUser()),
+            parseMemoryOptions(row.getMemoryOptions()),
             // 2026-12-19 子智能体：null/脏值按平台默认 true（仅显式 '0' 才关）
             !"0".equals(row.getSubagentAlwaysBackground()));
     }
@@ -279,6 +434,8 @@ public class AssistantConfigService {
         if (config.getTenantId() == null || config.getTenantId().isBlank()) {
             throw new ServiceException("tenantId 不能为空");
         }
+        // 记忆小开关：先留本次是否提交的标记（existing 合并可能回填原值，不能拿它当"传了"）
+        String incomingMemoryOptions = config.getMemoryOptions();
         // 业务批3-④（dspro P2-2）：联网租户默认列范围校验——0=全租户未开放（DISABLED 语义，
         // 单人覆盖侧 validateLimit 下限是 1，只有租户列能整体关停），负数/超界拒绝
         // 额度三级管控批（Q12=1 / Q20=1）：放开 -1 = 不限（可越过套餐档）；其余负数仍拒
@@ -344,10 +501,18 @@ public class AssistantConfigService {
             if (config.getDailyCreditLimitPerUser() == null) {
                 config.setDailyCreditLimitPerUser(existing.getDailyCreditLimitPerUser());
             }
+            // 记忆小开关：null=未提交保持原值（传了才在下面校验合并）
+            if (config.getMemoryOptions() == null) {
+                config.setMemoryOptions(existing.getMemoryOptions());
+            }
             // 2026-12-19 子智能体：null=未提交保持原值（漏并=部分保存静默把租户开关打回默认在后台）
             if (config.getSubagentAlwaysBackground() == null) {
                 config.setSubagentAlwaysBackground(existing.getSubagentAlwaysBackground());
             }
+        }
+        if (incomingMemoryOptions != null) {
+            config.setMemoryOptions(mergeMemoryOptions(
+                existing == null ? null : existing.getMemoryOptions(), incomingMemoryOptions));
         }
         if (config.getDigestEnabled() != null && !"0".equals(config.getDigestEnabled())
             && !"1".equals(config.getDigestEnabled())) {

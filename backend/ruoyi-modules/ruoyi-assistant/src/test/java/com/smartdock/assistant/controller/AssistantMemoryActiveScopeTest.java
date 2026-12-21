@@ -1,5 +1,6 @@
 package com.smartdock.assistant.controller;
 
+import com.smartdock.assistant.service.AssistantMemoryConsolidationService;
 import com.smartdock.assistant.service.AssistantMemoryService;
 import com.smartdock.assistant.support.ActiveScopeResolver;
 import com.smartdock.shared.tenant.support.TenantContext;
@@ -32,9 +33,11 @@ class AssistantMemoryActiveScopeTest {
     private static final long MEMBER = 1001L;
 
     private final AssistantMemoryService memoryService = mock(AssistantMemoryService.class);
+    private final AssistantMemoryConsolidationService consolidationService =
+        mock(AssistantMemoryConsolidationService.class);
     private final TenantContext tenantContext = mock(TenantContext.class);
     private final AssistantMemoryController controller =
-        new AssistantMemoryController(memoryService, new ActiveScopeResolver(tenantContext));
+        new AssistantMemoryController(memoryService, consolidationService, new ActiveScopeResolver(tenantContext));
     private MockedStatic<LoginHelper> login;
 
     @BeforeEach
@@ -99,5 +102,33 @@ class AssistantMemoryActiveScopeTest {
                 .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(403));
         }
         verifyNoInteractions(memoryService);
+    }
+
+    /** P3 回修：三个写端点的 R<String> 人话结果必须落在 data（R.ok(String) 重载会落 msg，前端 unwrap 只认 data） */
+    @Test
+    void consolidationActionHumanMessageLivesInData() {
+        headers("personal", TENANT_A);
+        when(consolidationService.apply(TENANT_A, MEMBER, 11L))
+            .thenReturn(AssistantMemoryConsolidationService.ActionResult.ok("已应用：合并 1 组"));
+        when(consolidationService.discard(TENANT_A, MEMBER, 12L))
+            .thenReturn(AssistantMemoryConsolidationService.ActionResult.ok("已丢弃本次整理，没有改动任何记忆"));
+        when(consolidationService.restore(TENANT_A, MEMBER, 13L))
+            .thenReturn(AssistantMemoryConsolidationService.ActionResult.ok("已还原本次整理"));
+        var a = controller.consolidationApply(11L);
+        var d = controller.consolidationDiscard(12L);
+        var r = controller.consolidationRestore(13L);
+        assertThat(a.getCode()).isEqualTo(200);
+        assertThat(a.getData()).isEqualTo("已应用：合并 1 组");
+        assertThat(d.getCode()).isEqualTo(200);
+        assertThat(d.getData()).isEqualTo("已丢弃本次整理，没有改动任何记忆");
+        assertThat(r.getCode()).isEqualTo(200);
+        assertThat(r.getData()).isEqualTo("已还原本次整理");
+        // 失败仍走 R.fail：msg 带原因、data 为空
+        when(consolidationService.apply(TENANT_A, MEMBER, 14L))
+            .thenReturn(AssistantMemoryConsolidationService.ActionResult.fail("该整理批次不存在或不属于你"));
+        var f = controller.consolidationApply(14L);
+        assertThat(f.getCode()).isNotEqualTo(200);
+        assertThat(f.getMsg()).isEqualTo("该整理批次不存在或不属于你");
+        assertThat(f.getData()).isNull();
     }
 }

@@ -37,6 +37,21 @@ public class AssistantMemory implements Serializable {
     /** 记忆内容（入库存前已过 PII 脱敏，上限 200 字） */
     private String content;
 
+    /** 标题（≤40 字；空=未结构化） */
+    private String title;
+
+    /** 摘要（≤80 字） */
+    private String summary;
+
+    /** 为什么记（≤300 字） */
+    private String why;
+
+    /** 什么时候用（≤300 字） */
+    private String appliesWhen;
+
+    /** 关联的记忆编号（JSON 数组文本，如 [7202612200000000001]，最多 20 个） */
+    private String relatedIds;
+
     /** 来源：AI=助手对话中沉淀；USER=用户手动（预留） */
     private String source;
 

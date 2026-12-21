@@ -92,7 +92,7 @@ class BillingAggregateDefaultsTest {
 
         when(billingGate.isOpen(TENANT)).thenReturn(false);
         when(configService.effective(TENANT)).thenReturn(new AssistantConfigService.EffectiveConfig(
-            false, true, 5, new BigDecimal("50.00"), "1", 1000, 10, "0", "小助手", Map.of(), null));
+            false, true, 5, new BigDecimal("50.00"), "1", 1000, 10, "0", "小助手", Map.of(), null, Map.of()));
         when(quotaService.billingAwareLimits(TENANT, USER))
             .thenReturn(new AssistantUserQuotaService.BillingAwareLimits(5, 0, false, false, "WALLET", false));
         when(dailyQuota.turnsUsed(TENANT, USER)).thenReturn(3L);

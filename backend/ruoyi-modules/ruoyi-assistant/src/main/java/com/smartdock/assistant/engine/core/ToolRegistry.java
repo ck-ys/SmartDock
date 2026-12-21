@@ -10,6 +10,7 @@ import com.smartdock.assistant.engine.subagent.SubagentToolDeps;
 import com.smartdock.assistant.engine.subagent.WaitSubagentsTools;
 import com.smartdock.assistant.engine.tools.ConvertDocumentTool;
 import com.smartdock.assistant.engine.tools.JobOutputTool;
+import com.smartdock.assistant.engine.tools.MemoryReadTool;
 import com.smartdock.assistant.engine.tools.ReportBlockedCapabilityTool;
 import com.smartdock.assistant.engine.tools.RuntimeExecTool;
 import com.smartdock.assistant.engine.tools.SkillLibrarySearchTool;
@@ -21,11 +22,13 @@ import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.assistant.infrastructure.AssistantWebSearchQuota;
 import com.smartdock.assistant.service.AssistantAttachmentService;
+import com.smartdock.assistant.service.AssistantConfigService;
+import com.smartdock.assistant.service.AssistantMemoryService;
 import com.smartdock.assistant.service.AssistantMemoryTurnService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
+import com.smartdock.assistant.service.MessageWriteService;
 import com.smartdock.assistant.support.AssistantPiiFilter;
 import com.smartdock.service.IAiSearchService;
-import com.smartdock.assistant.service.MessageWriteService;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
 import com.smartdock.assistant.support.ToolGateTiers;
 import io.agentscope.core.permission.PermissionBehavior;
@@ -99,6 +102,12 @@ public final class ToolRegistry {
         com.smartdock.assistant.engine.core.AssistantActionLedgerHook actionLedger,
         /** Q5 甲：当前装配面有没有真人可答（false=自动化/后台，ask_user 不注册） */
         boolean interactive,
+        /** P2：memory_read 读完整卡片（旧 19 参构造留空，默认不注册——保持旧测试/旧装配面不变） */
+        AssistantMemoryService memoryReadService,
+        /** P2：记忆取用方式（catalog=清单常驻 / digest=字面打分旧路） */
+        String memoryRecallMode,
+        /** P2 D9：只读运行不注册 memory_read */
+        boolean readOnly,
         /** 子智能体派活/收结果依赖（Provider/MCP 注册完成后回填父工具快照；null=测试未接） */
         SubagentToolDeps subagent,
         /** 工作区目录键（项目工作区批次）：普通会话=aguiThreadId；项目=folder.workspace_key */
@@ -106,32 +115,61 @@ public final class ToolRegistry {
         /** true=项目共享工作区（配额 / 文案按项目算；归档项目由工厂侧先拦截写操作） */
         boolean projectScope
     ) {
-        /** 旧 20 参兼容构造：默认 workspaceKey=threadId、projectScope=false（普通会话/旧测试） */
+        /** 兼容旧 19 参调用（默认字面打分、非只读 → memory_read 不注册，注册面与旧版一致） */
+        public ToolDeps(ConfigService configService, AssistantPiiFilter piiFilter,
+                        AssistantAttachmentService attachmentService, AssistantPlanSignal planSignal,
+                        AssistantMemoryTurnService memoryService, Boolean memoryEnabled,
+                        String aguiThreadId, String tenantId, String fileTenantId,
+                        AssistantTodoSignal todoSignal, MessageWriteService messageWriteService,
+                        AssistantWebSearchQuota webSearchQuota, AssistantUserQuotaService quotaService,
+                        IAiSearchService searchService, Map<String, String> toolGate,
+                        Path workspaceRoot, AssistantAskUserBridge askUserBridge,
+                        AssistantActionLedgerHook actionLedger, boolean interactive) {
+            this(configService, piiFilter, attachmentService, planSignal, memoryService, memoryEnabled,
+                aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
+                quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
+                interactive, null, AssistantConfigService.MEMORY_RECALL_DIGEST, false,
+                null, aguiThreadId, false);
+        }
+
+        /** 旧 20 参兼容构造（子智能体批）：默认记忆按字面打分、非只读，workspaceKey=threadId、projectScope=false */
         public ToolDeps(
-            ConfigService configService,
-            AssistantPiiFilter piiFilter,
-            AssistantAttachmentService attachmentService,
-            AssistantPlanSignal planSignal,
-            AssistantMemoryTurnService memoryService,
-            Boolean memoryEnabled,
-            String aguiThreadId,
-            String tenantId,
-            String fileTenantId,
-            AssistantTodoSignal todoSignal,
-            MessageWriteService messageWriteService,
-            AssistantWebSearchQuota webSearchQuota,
-            AssistantUserQuotaService quotaService,
-            IAiSearchService searchService,
-            Map<String, String> toolGate,
-            Path workspaceRoot,
-            AssistantAskUserBridge askUserBridge,
-            AssistantActionLedgerHook actionLedger,
-            boolean interactive,
+            ConfigService configService, AssistantPiiFilter piiFilter,
+            AssistantAttachmentService attachmentService, AssistantPlanSignal planSignal,
+            AssistantMemoryTurnService memoryService, Boolean memoryEnabled,
+            String aguiThreadId, String tenantId, String fileTenantId,
+            AssistantTodoSignal todoSignal, MessageWriteService messageWriteService,
+            AssistantWebSearchQuota webSearchQuota, AssistantUserQuotaService quotaService,
+            IAiSearchService searchService, Map<String, String> toolGate,
+            Path workspaceRoot, AssistantAskUserBridge askUserBridge,
+            AssistantActionLedgerHook actionLedger, boolean interactive,
             SubagentToolDeps subagent
         ) {
-            this(configService, piiFilter, attachmentService, planSignal, memoryService, memoryEnabled, aguiThreadId,
-                tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota, quotaService, searchService,
-                toolGate, workspaceRoot, askUserBridge, actionLedger, interactive, subagent, aguiThreadId, false);
+            this(configService, piiFilter, attachmentService, planSignal, memoryService, memoryEnabled,
+                aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
+                quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
+                interactive, null, AssistantConfigService.MEMORY_RECALL_DIGEST, false,
+                subagent, aguiThreadId, false);
+        }
+
+        /** 记忆批 22 参兼容构造：显式 memory_read 三参，子智能体/工作区走默认 */
+        public ToolDeps(
+            ConfigService configService, AssistantPiiFilter piiFilter,
+            AssistantAttachmentService attachmentService, AssistantPlanSignal planSignal,
+            AssistantMemoryTurnService memoryService, Boolean memoryEnabled,
+            String aguiThreadId, String tenantId, String fileTenantId,
+            AssistantTodoSignal todoSignal, MessageWriteService messageWriteService,
+            AssistantWebSearchQuota webSearchQuota, AssistantUserQuotaService quotaService,
+            IAiSearchService searchService, Map<String, String> toolGate,
+            Path workspaceRoot, AssistantAskUserBridge askUserBridge,
+            AssistantActionLedgerHook actionLedger, boolean interactive,
+            AssistantMemoryService memoryReadService, String memoryRecallMode, boolean readOnly
+        ) {
+            this(configService, piiFilter, attachmentService, planSignal, memoryService, memoryEnabled,
+                aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
+                quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
+                interactive, memoryReadService, memoryRecallMode, readOnly,
+                null, aguiThreadId, false);
         }
     }
 
@@ -211,6 +249,14 @@ public final class ToolRegistry {
             PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
             (id, d) -> new com.smartdock.assistant.engine.tools.MemoryTools(id, d.memoryService(), d.actionLedger(), d.aguiThreadId()),
             d -> Boolean.TRUE.equals(d.memoryEnabled())),
+        // 读长期记忆完整卡片（P2 清单常驻，2026-12-20）：只在「租户开记忆 + 取用方式=清单 + 非只读」
+        // 时注册；只读运行（自动化/后台）保持旧字面打分路径且不给 memory_read（D9）
+        new ToolSpec(Set.of("memory_read"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new MemoryReadTool(id, d.memoryReadService()),
+            d -> Boolean.TRUE.equals(d.memoryEnabled())
+                && AssistantConfigService.MEMORY_RECALL_CATALOG.equals(d.memoryRecallMode())
+                && !d.readOnly()),
         // 技能自取（五需求批 R1，2026-10-13）：全角色注册；目录按角色裁剪+体内 minRole 兜底
         new ToolSpec(Set.of("view_skill"),
             PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
@@ -539,6 +585,7 @@ public final class ToolRegistry {
         java.util.Map.entry("submit_plan", new ToolMeta("计划卡", "交互", 2, "", "low", "把要做的事摊成一张确认卡")),
         java.util.Map.entry("ask_user", new ToolMeta("结构化反问", "交互", 2, "", "low", "缺信息时弹选项问你")),
         java.util.Map.entry("save_memory", new ToolMeta("保存长期记忆", "交互", 2, "租户开启长期记忆后", "mid", "把偏好记到跨会话")),
+        Map.entry("memory_read", new ToolMeta("读长期记忆详情", "查询", 1, "租户开启长期记忆且取用方式为清单、非只读时", "low", "按编号读一条长期记忆的完整内容")),
         java.util.Map.entry("todo_write", new ToolMeta("任务清单", "交互", 3, "", "low", "在会话里维护待办")),
         java.util.Map.entry("view_skill", new ToolMeta("查看技能指引", "交互", 3, "", "low", "按需取技能说明（技能本身在技能页）")),
         java.util.Map.entry("read_file", new ToolMeta("读文件", "查询", 1, "", "low", "读本会话文件夹里的文本文件，也用来读回被归档的超长结果")),

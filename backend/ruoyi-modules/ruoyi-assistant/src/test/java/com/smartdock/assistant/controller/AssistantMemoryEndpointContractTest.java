@@ -22,14 +22,14 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 记忆 / 收藏 / 反馈 15 个端点的契约钉（批 6 题 1 案 1，2026-11-20）。
+ * 记忆 / 收藏 / 反馈 19 个端点的契约钉（批 6 题 1 案 1，2026-11-20；P3-2 加整理 4 个端点）。
  *
  * <p>为什么需要它：批 6 把三个 controller 整类换了包（legacy.controller → controller），
  * 前后端零改动的前提是路径、HTTP 方法、权限串逐字不变。编译器不认这三样，谁顺手改掉
- * （把 POST 改 GET、把 memory:manage 降成 use）编译/单测/架构门禁全绿；本测试把 15 条
+ * （把 POST 改 GET、把 memory:manage 降成 use）编译/单测/架构门禁全绿；本测试把 19 条
  * 契约逐字固定，新增/删除端点而不更新这里也会红。</p>
  *
- * <p>写操作另钉一条：必须带 {@code @Log}（编辑/开关/清空/删除/反馈提交）。</p>
+ * <p>写操作另钉一条：必须带 {@code @Log}（编辑/开关/清空/删除/反馈提交/整理应用·丢弃·还原）。</p>
  */
 @Tag("local")
 class AssistantMemoryEndpointContractTest {
@@ -77,10 +77,16 @@ class AssistantMemoryEndpointContractTest {
         assertEndpoint(c, "edit", PostMapping.class, "/{id}/edit", MEMORY_PERM);
         assertEndpoint(c, "pref", GetMapping.class, "/pref", MEMORY_PERM);
         assertEndpoint(c, "setPref", PostMapping.class, "/pref", MEMORY_PERM);
+        assertEndpoint(c, "overview", GetMapping.class, "/overview", MEMORY_PERM);
         assertEndpoint(c, "export", GetMapping.class, "/export", MEMORY_PERM);
         assertEndpoint(c, "clear", PostMapping.class, "/clear", MEMORY_PERM);
         // 铁律#21：DELETE→POST 保持路径（前端已同步，批17 Q4）
         assertEndpoint(c, "remove", PostMapping.class, "/{id}", MEMORY_PERM);
+        // P3-2 自动整理：列表 + 应用 / 丢弃 / 还原三个写端点（计划 §8.5 冻结契约）
+        assertEndpoint(c, "consolidationList", GetMapping.class, "/consolidation/list", MEMORY_PERM);
+        assertEndpoint(c, "consolidationApply", PostMapping.class, "/consolidation/{id}/apply", MEMORY_PERM);
+        assertEndpoint(c, "consolidationDiscard", PostMapping.class, "/consolidation/{id}/discard", MEMORY_PERM);
+        assertEndpoint(c, "consolidationRestore", PostMapping.class, "/consolidation/{id}/restore", MEMORY_PERM);
     }
 
     @Test
@@ -103,7 +109,7 @@ class AssistantMemoryEndpointContractTest {
         assertEndpoint(c, "list", GetMapping.class, "/feedback/list", FEEDBACK_QUERY);
     }
 
-    /** 端点总数固定 15：新增/删除 handler 必须同步改上面的契约表 */
+    /** 端点总数固定 20（P0-2 新增 overview，P3-2 新增整理 4 端点）：新增/删除 handler 必须同步改上面的契约表 */
     @Test
     void noHandlerAddedOrRemovedSilently() {
         int total = 0;
@@ -111,16 +117,19 @@ class AssistantMemoryEndpointContractTest {
             AssistantFeedbackController.class)) {
             total += countHandlers(c);
         }
-        assertThat(total).as("记忆 + 收藏 + 反馈 handler 总数（新增端点请同步本测试）").isEqualTo(15);
+        assertThat(total).as("记忆 + 收藏 + 反馈 handler 总数（新增端点请同步本测试）").isEqualTo(20);
     }
 
-    /** 写操作必须留审计（编辑/开关/清空/删除/反馈提交），且标题/业务类型逐字固定 */
+    /** 写操作必须留审计（编辑/开关/清空/删除/反馈提交/整理应用·丢弃·还原），且标题/业务类型逐字固定 */
     @Test
     void writeHandlersKeepAuditLog() throws Exception {
         assertLog(AssistantMemoryController.class, "edit", "AI助手-编辑记忆", BusinessType.UPDATE);
         assertLog(AssistantMemoryController.class, "setPref", "AI助手-记忆开关", BusinessType.UPDATE);
         assertLog(AssistantMemoryController.class, "clear", "AI助手-清空记忆", BusinessType.DELETE);
         assertLog(AssistantMemoryController.class, "remove", "AI助手-删除记忆", BusinessType.DELETE);
+        assertLog(AssistantMemoryController.class, "consolidationApply", "AI助手-应用整理", BusinessType.UPDATE);
+        assertLog(AssistantMemoryController.class, "consolidationDiscard", "AI助手-丢弃整理", BusinessType.UPDATE);
+        assertLog(AssistantMemoryController.class, "consolidationRestore", "AI助手-还原整理", BusinessType.UPDATE);
         assertLog(AssistantFeedbackController.class, "submit", "AI助手-反馈", BusinessType.INSERT);
     }
 

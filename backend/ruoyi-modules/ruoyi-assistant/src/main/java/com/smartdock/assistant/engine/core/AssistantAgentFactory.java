@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.infrastructure.AssistantModelFactory;
 import com.smartdock.assistant.service.AssistantActionService;
+import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantMemoryTurnService;
 import com.smartdock.assistant.service.AssistantMemoryService;
 import io.agentscope.core.permission.PermissionContextState;
@@ -261,7 +262,8 @@ public class AssistantAgentFactory {
         innermost = new DateInjectModelDecorator(innermost);
         if (memoryOn) {
             innermost = new MemoryInjectModelDecorator(innermost, memoryService, memoryTurnService,
-                user.getTenantId(), user.getUserId(), aguiThreadId);
+                user.getTenantId(), user.getUserId(), aguiThreadId,
+                tenantCfg.memoryRecallMode(), readOnly);
         }
         Long automationRunId = readOnly ? AutomationBillingContext.currentRunId() : null;
         Model model = new BillingModelDecorator(
@@ -347,6 +349,8 @@ public class AssistantAgentFactory {
                 actionLedgerHook,
                 // Q5 甲：自动化只读装配没有真人可答，ask_user 连 schema 都不注册
                 !readOnly,
+                // P2：memory_read 与清单注入同口径（租户取用方式 + 是否只读）
+                memoryService, tenantCfg.memoryRecallMode(), readOnly,
                 // 子智能体派活/收结果依赖（Provider/MCP 注册完成后回填父实际注册工具名终集）
                 new SubagentToolDeps(subagentRunnerService, subagentDefCatalog, subagentContext),
                 // 项目工作区批次：工具读写目录键 + 是否项目共享工作区（配额 / 文案按项目）
@@ -418,11 +422,15 @@ public class AssistantAgentFactory {
             // Q5（2026-10-15 拍板A）：催办纪律段同机制——注册面含催办工具才装配。批3 微核心化
             // 后平台工具无催办类，运行口径恒不装配（展示口径 sysPrompt(memoryOn) 仍全量）；
             // 业务侧催办工具若回归，走 SPI 注册名判断恢复装配
-            .sysPrompt(PromptAssets.filterDiscipline(
-                PromptAssets.filterCheatsheet(
-                    PromptAssets.sysPrompt(memoryOn, false),
+            // P2 回修：digest 旧路/只读运行不注册 memory_read，记忆纪律段不能留清单与
+            // memory_read 指引（同批F2：未注册工具名会让模型幻觉调用弹死卡）
+            .sysPrompt(PromptAssets.filterMemoryRecall(
+                PromptAssets.filterDiscipline(
+                    PromptAssets.filterCheatsheet(
+                        PromptAssets.sysPrompt(memoryOn, false),
+                        registered),
                     registered),
-                registered))
+                !readOnly && AssistantConfigService.MEMORY_RECALL_CATALOG.equals(tenantCfg.memoryRecallMode())))
             .model(model)
             .stateStore(stateStore)
             .toolkit(toolkit)

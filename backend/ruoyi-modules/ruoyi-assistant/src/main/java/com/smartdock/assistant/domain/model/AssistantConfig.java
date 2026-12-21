@@ -61,6 +61,9 @@ public class AssistantConfig implements Serializable {
      */
     private Integer dailyCreditLimitPerUser;
 
+    /** 记忆小开关（D15，2026-12-20）：JSON 对象文本，键 auto=0/1、recall=catalog/digest、consolidate=preview/auto；空=平台默认 */
+    private String memoryOptions;
+
     /** 子智能体派活总在后台（2026-12-19）：1=总在后台（默认），0=可前台同步等待 */
     private String subagentAlwaysBackground;
 }

@@ -41,7 +41,7 @@ class AssistantMemoryReadOnlyTest {
         AssistantMemoryMapper memoryMapper = mock(AssistantMemoryMapper.class);
         AssistantMemoryPrefMapper prefMapper = mock(AssistantMemoryPrefMapper.class);
         AssistantPiiFilter piiFilter = mock(AssistantPiiFilter.class);
-        AssistantMemoryService service = new AssistantMemoryService(memoryMapper, prefMapper, piiFilter);
+        AssistantMemoryService service = new AssistantMemoryService(memoryMapper, prefMapper, piiFilter, null);
 
         when(prefMapper.selectOwn("000000", 7L)).thenReturn(null); // 缺行=本人开关默认开
         AssistantMemory row = new AssistantMemory();

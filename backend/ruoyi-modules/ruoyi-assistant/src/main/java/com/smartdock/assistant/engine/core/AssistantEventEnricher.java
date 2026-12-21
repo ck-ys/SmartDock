@@ -299,6 +299,8 @@ public class AssistantEventEnricher implements AguiEventEnricher {
         // 与同主题覆盖（旧→新小卡）。判据钉死 RUN_FINISHED；取走即清（同 cost_meta 口径）。
         // 键=threadId（2026-11-12 活体回修）：记账发生在 loom 线程，runId 的 ThreadLocal 读不到，
         // 用会话键才能和装配期/工具侧（ToolDeps.aguiThreadId）对上。
+        // P2 清单模式（2026-12-20）：条数/字数由装饰器按实际注入的清单写入账本（清单几条报几条），
+        // 这里只透传 injectedCount/injectedChars，不另算——前端「参考 N 条记忆 · 约 X 字」文案不变。
         if (memoryTurnLedger != null && context != null && context.getThreadId() != null
             && events.stream().anyMatch(e -> e.getType() == AguiEventType.RUN_FINISHED)) {
             AssistantMemoryTurnLedger.TurnMemory mem = memoryTurnLedger.take(context.getThreadId());

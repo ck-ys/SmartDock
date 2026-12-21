@@ -73,7 +73,7 @@ class AssistantUserQuotaUnlimitedTest {
 
     private static EffectiveConfig cfg(int rounds, int websearch, Integer dailyCredit) {
         return new EffectiveConfig(true, true, rounds, new BigDecimal("20"), "1", 60000, websearch, "0",
-            "助手", Map.of(), dailyCredit);
+            "助手", Map.of(), dailyCredit, Map.of());
     }
 
     private static AssistantUserQuota row(Integer unlimited, String disabled) {

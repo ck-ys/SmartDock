@@ -157,6 +157,12 @@ class ModuleEntryGuardTest {
         "com.smartdock.assistant.service.AssistantConversionService#sweepExpiredLeases",
         // 记忆归档：助手记忆域
         "com.smartdock.assistant.service.AssistantMemoryArchiveJob#archiveStaleMemories",
+        // 记忆回合结束后自动记的补扫/执行：助手记忆域
+        "com.smartdock.assistant.service.AssistantMemoryAutoSweepJob#scan",
+        // 记忆自动整理扫描：助手记忆域
+        "com.smartdock.assistant.service.AssistantMemoryConsolidationJob#scan",
+        // 记忆自动整理启动首扫：助手记忆域
+        "com.smartdock.assistant.service.AssistantMemoryConsolidationJob#scanOnStartup",
         // 助手运行时日检：平台能力
         "com.smartdock.assistant.service.AssistantRuntimeService#dailyRecheck",
         // 助手运行时初始化：平台能力
@@ -210,9 +216,9 @@ class ModuleEntryGuardTest {
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
         assertEquals(17, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(42, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(45, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(17 + 1 + 42, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(17 + 1 + 45, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test

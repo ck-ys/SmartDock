@@ -56,6 +56,8 @@ class PurgeServiceFolderTest {
             attachmentMapper, compactionMapper, issueMapper, jdbcTemplate,
             mock(com.smartdock.assistant.mapper.AssistantMemoryMapper.class),
             mock(com.smartdock.assistant.mapper.AssistantMemoryPrefMapper.class),
+            mock(com.smartdock.assistant.mapper.AssistantMemoryAutoTaskMapper.class),
+            mock(com.smartdock.assistant.mapper.AssistantMemoryConsolidationBatchMapper.class),
             mock(com.smartdock.assistant.mapper.AssistantUserPrefMapper.class),
             noticeMapper,
             mock(com.smartdock.assistant.mapper.AutomationMapper.class),

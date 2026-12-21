@@ -5,8 +5,10 @@ import com.smartdock.assistant.domain.gateway.PromptCatalogGateway;
 import com.smartdock.assistant.domain.model.DigestResult;
 import com.smartdock.assistant.domain.vo.ContextBreakdownVo;
 import com.smartdock.assistant.infrastructure.AssistantModelFactory;
+import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantMemoryService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
+import com.smartdock.assistant.support.AssistantMemoryCards;
 import com.smartdock.assistant.support.ContextBreakdownEstimator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +42,8 @@ public class AssistantStatusContextService {
     private final AssistantSkillVisibilityService skillVisibility;
     private final AssistantMemoryService memoryService;
     private final AssistantModelFactory modelFactory;
+    /** 租户生效配置（P2：取用方式判清单/字面打分） */
+    private final AssistantConfigService configService;
 
     /**
      * 组装上下文构成。会话不存在/不属于本人 → 返回 200 空构成（0 桶不出现），
@@ -118,20 +122,32 @@ public class AssistantStatusContextService {
         long memoryChars = 0;
         if (memoryOn) {
             try {
-                String question = null;
-                for (int i = tail.size() - 1; i >= 0; i--) {
-                    ConversationReadGateway.MessageRef m = tail.get(i);
-                    if (m != null && "user".equals(m.role()) && m.content() != null
-                        && !m.content().isBlank()) {
-                        question = m.content();
-                        break;
+                boolean catalogMode = configService != null && AssistantConfigService.MEMORY_RECALL_CATALOG
+                    .equals(configService.effective(tenantId).memoryRecallMode());
+                if (catalogMode) {
+                    // P2 清单模式：记忆桶按本轮真正会注入的清单（前缀 + 换行 + 清单全文）算
+                    AssistantMemoryCards.Catalog catalog = memoryService.catalog(tenantId, userId);
+                    if (catalog != null && catalog.count() > 0
+                        && catalog.text() != null && !catalog.text().isBlank()) {
+                        memoryChars = ContextBreakdownEstimator.charsOf(
+                            AssistantMemoryCards.CATALOG_PROMPT_PREFIX + "\n" + catalog.text());
                     }
-                }
-                // 只读版：不回写 last_used_at（不污染 90 天归档判据）；带上注入前缀同一份文本
-                DigestResult mem = memoryService.digestReadOnly(tenantId, userId, question);
-                if (mem != null) {
-                    memoryChars = ContextBreakdownEstimator.charsOf(
-                        promptCatalog.memoryPromptPrefix() + mem.text());
+                } else {
+                    String question = null;
+                    for (int i = tail.size() - 1; i >= 0; i--) {
+                        ConversationReadGateway.MessageRef m = tail.get(i);
+                        if (m != null && "user".equals(m.role()) && m.content() != null
+                            && !m.content().isBlank()) {
+                            question = m.content();
+                            break;
+                        }
+                    }
+                    // 只读版：不回写 last_used_at（不污染 90 天归档判据）；带上注入前缀同一份文本
+                    DigestResult mem = memoryService.digestReadOnly(tenantId, userId, question);
+                    if (mem != null) {
+                        memoryChars = ContextBreakdownEstimator.charsOf(
+                            promptCatalog.memoryPromptPrefix() + mem.text());
+                    }
                 }
             } catch (Exception e) {
                 log.warn("[status/context] 记忆读取失败: {}", e.getMessage()); // 桶不出现，但留痕

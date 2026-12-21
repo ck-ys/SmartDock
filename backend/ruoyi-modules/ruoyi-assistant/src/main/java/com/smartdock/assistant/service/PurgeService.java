@@ -9,6 +9,8 @@ import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
+import com.smartdock.assistant.mapper.AssistantMemoryAutoTaskMapper;
+import com.smartdock.assistant.mapper.AssistantMemoryConsolidationBatchMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentRunMapper;
 import com.smartdock.assistant.mapper.AssistantWebSearchLogMapper;
@@ -76,6 +78,8 @@ public class PurgeService {
     private final JdbcTemplate jdbcTemplate;
     private final AssistantMemoryMapper memoryMapper;
     private final AssistantMemoryPrefMapper memoryPrefMapper;
+    private final AssistantMemoryAutoTaskMapper memoryAutoTaskMapper;
+    private final AssistantMemoryConsolidationBatchMapper memoryConsolidationBatchMapper;
     private final AssistantUserPrefMapper userPrefMapper;
     private final NoticeMapper noticeMapper;
     private final AutomationMapper automationMapper;
@@ -94,19 +98,30 @@ public class PurgeService {
     record CleanupCounts(String mode, int messages, int conversations, int runsAnonymized,
                          int actionsAnonymized, int attachments, int compactions, int issues, int memories,
                          int memoryPrefs, int userPrefs, int notices, int automations, int automationRuns,
+                         int memoryAutoTasks, int memoryBatches,
                          int subagentRuns, int subagentEvents, int webSearchLogs) {
-        /** 旧 14 参构造兼容（子智能体三表未接入前的测试/调用方） */
+        /** 旧 14 参构造兼容（记忆与子智能体表未接入前的测试/调用方） */
         CleanupCounts(String mode, int messages, int conversations, int runsAnonymized,
                       int actionsAnonymized, int attachments, int compactions, int issues, int memories,
                       int memoryPrefs, int userPrefs, int notices, int automations, int automationRuns) {
             this(mode, messages, conversations, runsAnonymized, actionsAnonymized, attachments, compactions,
-                issues, memories, memoryPrefs, userPrefs, notices, automations, automationRuns, 0, 0, 0);
+                issues, memories, memoryPrefs, userPrefs, notices, automations, automationRuns, 0, 0, 0, 0, 0);
+        }
+
+        /** 记忆批 15 项计数构造兼容（子智能体三表未接入） */
+        CleanupCounts(String mode, int messages, int conversations, int runsAnonymized,
+                      int actionsAnonymized, int attachments, int compactions, int issues, int memories,
+                      int memoryPrefs, int userPrefs, int notices, int automations, int automationRuns,
+                      int memoryAutoTasks, int memoryBatches) {
+            this(mode, messages, conversations, runsAnonymized, actionsAnonymized, attachments, compactions,
+                issues, memories, memoryPrefs, userPrefs, notices, automations, automationRuns,
+                memoryAutoTasks, memoryBatches, 0, 0, 0);
         }
 
         int total() {
             return messages + conversations + runsAnonymized + actionsAnonymized + attachments + compactions
                 + issues + memories + memoryPrefs + userPrefs + notices + automations + automationRuns
-                + subagentRuns + subagentEvents + webSearchLogs;
+                + memoryAutoTasks + memoryBatches + subagentRuns + subagentEvents + webSearchLogs;
         }
     }
 
@@ -161,6 +176,8 @@ public class PurgeService {
             }
         }
         int memories = chosen.contains("memory") ? memoryMapper.purgeUser(tenantId, userId) : 0;
+        int memTasks = chosen.contains("memory") ? memoryAutoTaskMapper.purgeUser(tenantId, userId) : 0;
+        int memBatches = chosen.contains("memory") ? memoryConsolidationBatchMapper.purgeUser(tenantId, userId) : 0;
         int memPrefs = chosen.contains("preferences") ? memoryPrefMapper.purgeUser(tenantId, userId) : 0;
         int userPrefs = chosen.contains("preferences") ? userPrefMapper.purgeUser(tenantId, userId) : 0;
         int notices = chosen.contains("notices") ? noticeMapper.purgeUser(tenantId, userId) : 0;
@@ -171,7 +188,7 @@ public class PurgeService {
         int runsAnon = runMapper.purgeUser(tenantId, userId);
         return new CleanupCounts("PERSONAL+AUDIT_ANON",
             msgs, convs, runsAnon, actionsAnon, atts, compacts, issues, memories, memPrefs, userPrefs,
-            notices, autos, autoRuns, subRuns, subEvents, searchLogs);
+            notices, autos, autoRuns, memTasks, memBatches, subRuns, subEvents, searchLogs);
     }
 
     /** 清理会话/工作区前先停本实例正在跑的子体，避免删行后子体继续写事件或重建工作区目录 */
