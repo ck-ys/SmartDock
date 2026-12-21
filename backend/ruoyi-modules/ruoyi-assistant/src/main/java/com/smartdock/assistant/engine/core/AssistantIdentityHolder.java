@@ -1,5 +1,6 @@
 package com.smartdock.assistant.engine.core;
 
+import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver.WorkspaceScope;
 import org.dromara.common.core.domain.model.LoginUser;
 
 /**
@@ -18,28 +19,41 @@ import org.dromara.common.core.domain.model.LoginUser;
  * supplier 不执行，set 的身份会残留在 cachedThreadPool 线程上——当前版本靠
  * "resolve 必先于 supplier 且同线程"的框架时序保证不被利用，属脆弱纵深。
  * 收紧为带时效+同线程校验：过期或跨线程的残留一律按无身份处理（fail-closed 401）。</p>
+ *
+ * <p>2026-12-20（项目工作区 Q8/P1-1）：Entry 增 {@code workspaceScope}——resolver 在
+ * persistUserRound 成功后拿到的已解析工作区作用域（含已有项目任务未带 folderId 时从会话行
+ * 查到的项目），随 Entry 下传给工厂；工厂优先用它建工作区，不再二次查库，也不在 PG 闪断时
+ * 静默落到 threadId 目录。空值由工厂走 resolveForRuntime 兜底。</p>
  */
 final class AssistantIdentityHolder {
 
     /** 残留身份最大可消费窗口：resolve 与 supplier 同步链路，正常毫秒级 */
     private static final long MAX_AGE_NANOS = 30_000_000_000L;
 
-    /** 包私有：工厂（同包）取 aguiThreadId 构造附件工具；runId 供建会话失败终局化（Q4） */
-    record Entry(LoginUser user, String aguiThreadId, String runId, long threadId, long at) {
+    /** 包私有：工厂（同包）取 aguiThreadId 构造附件工具；runId 供建会话失败终局化（Q4）；
+     *  workspaceScope 供工厂直接拿到本请求已校验的工作区作用域（可空） */
+    record Entry(LoginUser user, String aguiThreadId, String runId, WorkspaceScope workspaceScope,
+                 long threadId, long at) {
     }
 
     private static final ThreadLocal<Entry> HOLDER = new ThreadLocal<>();
 
     /** 兜底空条目（过期/跨线程残留按无身份处理，fail-closed 口径不变） */
-    private static final Entry EMPTY = new Entry(null, null, null, -1L, 0L);
+    private static final Entry EMPTY = new Entry(null, null, null, null, -1L, 0L);
 
     private AssistantIdentityHolder() {
     }
 
     /** 带本轮 AGUI threadId（附件工具按会话取附件；threadId 空=旧客户端，工具自然查空）；
-     *  runId 同桥（Q4：工厂建会话失败时据此同步终局化 run 行） */
+     *  runId 同桥（Q4：工厂建会话失败时据此同步终局化 run 行）；不带工作区作用域（兼容旧调用） */
     static void set(LoginUser user, String aguiThreadId, String runId) {
-        HOLDER.set(new Entry(user, aguiThreadId, runId, Thread.currentThread().getId(), System.nanoTime()));
+        set(user, aguiThreadId, runId, null);
+    }
+
+    /** 带工作区作用域的完整桥接：resolver 解析出的 scope 随身份一次一递（Q8） */
+    static void set(LoginUser user, String aguiThreadId, String runId, WorkspaceScope workspaceScope) {
+        HOLDER.set(new Entry(user, aguiThreadId, runId, workspaceScope,
+            Thread.currentThread().getId(), System.nanoTime()));
     }
 
     /** 读取并清除——一次性传递；过期或跨线程的残留按无身份处理，防串人 */

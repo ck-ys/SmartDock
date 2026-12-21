@@ -1,5 +1,5 @@
 <template>
-  <aside v-if="state.open" class="fp">
+  <aside v-if="state.open" class="fp" :class="{ 'is-embedded': embedded }">
     <!-- 写文件总板 v1.2 Q9-1：右栏可拖宽（拖左缘），宽度会记住；手机抽屉里不出现 -->
     <div
       v-if="resizable"
@@ -14,7 +14,7 @@
     ></div>
     <!-- 答案区板 Q1-1（2026-12-17）：右栏顶部双页签「文件 / 审查」。文件页签保留全部原能力；
          审查页签有角标时标的是「全部回合计文件改动条数」（与「全部回合 N」同口径，避免歧义） -->
-    <div class="fp-tabs" role="group" aria-label="右侧面板页签">
+    <div v-if="!embedded" class="fp-tabs" role="group" aria-label="右侧面板页签">
       <button
         type="button"
         class="fp-wtab"
@@ -55,6 +55,8 @@
       <span class="fp-sandbox-dot" aria-hidden="true"></span>
       <span class="fp-sandbox-text">{{ sandboxLine.text }}</span>
     </div>
+    <!-- 项目工作区 F7：项目任务的共享文件标题（普通任务不显示，保持原样） -->
+    <div v-if="isProjectTask" class="fp-shared" :title="sharedTitle">{{ sharedTitle }}</div>
     <div class="fp-head">
       <!-- Q1（板上原型 ppBack）：预览态给返回文件列表的箭头；清单态不出现 -->
       <button
@@ -98,6 +100,35 @@
           </button>
         </div>
       </div>
+    </div>
+
+    <!-- 项目工作区 F7：当前项目上传批次（上传中 / 部分失败）——逐文件进度 + 失败列表 + 重试 -->
+    <div v-if="projectUpload" class="fp-up" role="status" aria-live="polite">
+      <div class="fp-up-row">
+        <span class="fp-up-label">
+          {{ projectUpload.status === 'uploading' ? '上传中' : '上传未全部完成' }}
+          {{ projectUpload.done }}/{{ projectUpload.total }} · {{ projectUpload.percent }}%
+        </span>
+        <span v-if="projectUpload.currentName" class="fp-up-name" :title="projectUpload.currentName">{{
+          projectUpload.currentName
+        }}</span>
+        <button
+          v-if="projectUpload.canRetry"
+          type="button"
+          class="fp-up-retry"
+          title="重试失败的文件"
+          @click="onRetryProjectUpload"
+        >
+          重试
+        </button>
+      </div>
+      <div class="fp-up-bar" aria-hidden="true"><i :style="{ width: projectUpload.percent + '%' }" /></div>
+      <ul v-if="projectUpload.failures.length" class="fp-up-fails">
+        <li v-for="(f, i) in projectUpload.failures" :key="i" class="fp-up-fail">
+          <span class="fp-up-fname" :title="f.name">{{ f.name || '未命名文件' }}</span>
+          <span class="fp-up-freason" :title="f.reason">{{ f.reason }}</span>
+        </li>
+      </ul>
     </div>
 
     <!-- 清单：标题栏文稿图标 + 「文件」进来是清单，点一个文件才显示内容。
@@ -845,6 +876,8 @@ import {
 import { buildFilteredFlatRows, CHANGED_FILES_NOTE, filterWorkspaceFiles } from './filePanelFilter';
 import type { FileQuoteRef } from './fileQuote';
 import { fileIconUrl, folderIconUrl } from './fileIcon';
+import { folderWorkspace } from './folderWorkspaceStore';
+import { folderUploadStore, folderUploadKey } from './folderUploadStore';
 
 const props = withDefaults(
   defineProps<{
@@ -860,9 +893,13 @@ const props = withDefaults(
     turns?: ReviewTurnLike[];
     /** 助手正在运行：新建文件夹 / 重命名 / 移动 / 删除 / 回收站恢复一律禁用（沙箱板 Q1-1） */
     busy?: boolean;
+    /** WP-E：嵌在 WorkspaceSidePane 里时隐藏自带的「文件 / 审查」页签条，页签由 tab prop 控制 */
+    embedded?: boolean;
+    /** 嵌入模式下的当前页签（files / review）；非嵌入时忽略，走内部 activeTab */
+    tab?: 'files' | 'review';
   }>(),
   // 布尔 prop 缺省会被 Vue 当成 false——不显式给默认值，宽屏右栏就没有把手
-  { resizable: true, busy: false }
+  { resizable: true, busy: false, embedded: false, tab: 'files' }
 );
 
 const emit = defineEmits<{
@@ -878,6 +915,8 @@ const emit = defineEmits<{
   versionDownload: [version: number];
   /** 答案区板 Q5-1：文件行「引用」→ 宿主转给输入框上方引用条 */
   quote: [ref: FileQuoteRef];
+  /** WP-E：嵌入模式下页签切换上浮给 WorkspaceSidePane（siderTabs） */
+  'update:tab': [tab: 'files' | 'review'];
 }>();
 
 const state = filePanel.state;
@@ -904,6 +943,30 @@ let imgBlobUrl: string | null = null;
 const imgSeq = createImageLoadSeq();
 
 const listError = computed(() => state.listError);
+
+/* ---- 项目工作区 F7：项目任务共享文件标题 + 当前项目上传批次（进度 / 失败列表 / 重试） ---- */
+// 仅「已打开会话且归属某项目」时显示（草稿或普通任务不显示，普通任务界面保持原样）
+const isProjectTask = computed(() => !folderWorkspace.draftMode && folderWorkspace.currentFolderId !== null);
+const sharedTitle = computed(() => sharedFilesTitle(folderWorkspace.currentFolder?.name ?? '', state.files.length));
+const projectBatch = computed(() =>
+  isProjectTask.value ? folderUploadStore.getBatch(folderWorkspace.currentFolderId) ?? null : null
+);
+const projectUpload = computed(() => filePanelUploadModel(projectBatch.value));
+function onRetryProjectUpload(): void {
+  if (!isProjectTask.value) {
+    return;
+  }
+  void folderUploadStore.retryFailed(folderUploadKey(folderWorkspace.currentFolderId));
+}
+// 上传结束（含重试后再次结束）：强制刷新清单（旧在途请求作废，见 filePanel.refreshList）
+watch(
+  () => projectBatch.value?.status ?? '',
+  (status, old) => {
+    if ((status === 'done' || status === 'failed') && status !== old && state.threadId) {
+      void filePanel.refreshList({ force: true });
+    }
+  }
+);
 
 // ── 目录树形（运行环境与文档工具链板 R6-1，2026-12-08）：只动清单渲染——
 //    上传 / 预览 / 下载 / 历史版本 / 删除不经过这里。「刚由助手新建」只在本会话内标
@@ -1679,7 +1742,18 @@ function onVersionDownload(version: number): void {
 }
 
 // ── 答案区板 Q1-1 / Q2-1 / Q3-1（2026-12-17）：右栏双页签 + 审查页（回合聚合 / 内嵌 diff）──
-const activeTab = ref<'files' | 'review'>('files');
+const innerTab = ref<'files' | 'review'>('files');
+/** WP-E：外层 WorkspaceSidePane 统一画页签条时用 tab prop 受控；单独挂载（既有测试）仍走内部状态 */
+const activeTab = computed<'files' | 'review'>({
+  get: () => (props.embedded ? (props.tab === 'review' ? 'review' : 'files') : innerTab.value),
+  set: (v) => {
+    if (props.embedded) {
+      emit('update:tab', v);
+    } else {
+      innerTab.value = v;
+    }
+  }
+});
 interface ReviewRowStat {
   status: 'loading' | 'ok' | 'na' | 'error';
   added?: number;
@@ -2192,6 +2266,60 @@ onBeforeUnmount(() => {
 /** 模块级：记录已被 FilePanel 消费的 reviewTick（宿主 v-if 会卸载本组件；
  *  面板关着时 TurnBlock 调 openReview 递增的 tick，要在重新挂载时也能直达审查页） */
 let lastHandledReviewTick = 0;
+
+/** 项目工作区 F7：项目任务文件页签顶部的共享文件标题（无项目名只显示「共享文件」） */
+export function sharedFilesTitle(folderName: string | null | undefined, fileCount: number): string {
+  const name = (folderName ?? '').trim();
+  if (!name) {
+    return '共享文件';
+  }
+  const n = Math.max(0, Math.floor(Number(fileCount) || 0));
+  return `共享文件 ${name} · ${n} 个`;
+}
+
+export interface FilePanelUploadModel {
+  status: 'uploading' | 'failed';
+  percent: number;
+  currentName: string;
+  done: number;
+  total: number;
+  failures: Array<{ name: string; reason: string }>;
+  /** 只有批次已结束（failed）且有失败文件时可重试 */
+  canRetry: boolean;
+}
+
+interface FolderUploadBatchLike {
+  status: string;
+  done?: number;
+  total?: number;
+  percent?: number;
+  currentName?: string;
+  failures?: Array<{ name?: string; reason?: string }>;
+}
+
+/** 项目上传批次视图：uploading / queued（按上传中展示）/ failed；失败列表带原因，可重试 */
+export function filePanelUploadModel(batch: FolderUploadBatchLike | null | undefined): FilePanelUploadModel | null {
+  if (!batch) {
+    return null;
+  }
+  const status = batch.status === 'queued' ? 'uploading' : batch.status;
+  if (status !== 'uploading' && status !== 'failed') {
+    return null;
+  }
+  const failures = (batch.failures ?? []).map((f) => ({
+    name: f.name ?? '',
+    reason: (f.reason ?? '').trim() || '上传失败'
+  }));
+  return {
+    status,
+    percent: Math.max(0, Math.min(100, Math.round(Number(batch.percent) || 0))),
+    currentName: batch.currentName ?? '',
+    done: Math.max(0, Math.floor(Number(batch.done) || 0)),
+    total: Math.max(0, Math.floor(Number(batch.total) || 0)),
+    failures,
+    canRetry: status === 'failed' && failures.length > 0
+  };
+}
 </script>
 
 <style lang="scss" scoped>
@@ -2205,6 +2333,11 @@ let lastHandledReviewTick = 0;
   font-size: 13px;
   /* Q9-1：拖宽把手贴左缘，绝对定位要它当参照 */
   position: relative;
+
+  /* WP-E：嵌在 WorkspaceSidePane 里时左缘分隔线由外壳统一画 */
+  &.is-embedded {
+    border-left: 0;
+  }
 }
 /* 拖宽把手：6px 热区，悬停时把分隔线点深一点；键盘聚焦给一圈弱描边 */
 .fp-grip {
@@ -3339,6 +3472,109 @@ let lastHandledReviewTick = 0;
 }
 
 /* ── 沙箱板 Q1-1 / Q5-3（2026-12-17）：文件整理 + 回收站 + 顶部沙箱小字 ── */
+/* 项目工作区 F7：项目任务共享文件标题 + 上传批次进度区（普通任务不渲染） */
+.fp-shared {
+  flex: none;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
+  background: var(--color-background, var(--app-warm-bg));
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-up {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
+  background: var(--color-card, var(--app-warm-bg-top));
+  font-size: 12px;
+  color: var(--dcs-text-regular);
+}
+.fp-up-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fp-up-label {
+  flex: none;
+  color: var(--dcs-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.fp-up-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dcs-text-secondary);
+}
+.fp-up-retry {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border, var(--app-warm-border));
+  border-radius: var(--dcs-radius-sm);
+  background: var(--color-card, var(--app-warm-bg-top));
+  color: var(--el-color-primary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--el-color-primary);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: 1px;
+  }
+}
+.fp-up-bar {
+  height: 2px;
+  border-radius: var(--dcs-radius-xs);
+  background: var(--dcs-border-color-lighter);
+  overflow: hidden;
+
+  i {
+    display: block;
+    height: 100%;
+    background: var(--el-color-primary);
+    border-radius: var(--dcs-radius-xs);
+    transition: width 0.16s;
+  }
+}
+.fp-up-fails {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fp-up-fail {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  color: var(--dcs-color-danger);
+}
+.fp-up-fname {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-up-freason {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--dcs-text-secondary);
+}
 .fp-sandbox-line {
   display: flex;
   align-items: center;

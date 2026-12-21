@@ -92,7 +92,7 @@ class ToolGateTiersHighRiskTest {
 
     @Test
     void 工具目录网关与全景使用同一生效档_高危默认仅管理员() {
-        ToolCatalogGatewayImpl gateway = new ToolCatalogGatewayImpl(null, null, null, null);
+        ToolCatalogGatewayImpl gateway = new ToolCatalogGatewayImpl(null, null, null, null, null);
         var tools = gateway.platformTools(Map.of());
         var search = tools.stream().filter(t -> "web_search".equals(t.key())).findFirst().orElseThrow();
         assertThat(search.effective()).isEqualTo(ToolIdentity.LEVEL_ADMIN);

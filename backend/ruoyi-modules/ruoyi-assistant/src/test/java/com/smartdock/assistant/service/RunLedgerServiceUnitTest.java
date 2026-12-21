@@ -18,6 +18,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -57,10 +58,14 @@ class RunLedgerServiceUnitTest {
     private final AssistantPiiFilter piiFilter = mock(AssistantPiiFilter.class);
     private final InstanceIdentityGateway instanceIdentity = mock(InstanceIdentityGateway.class);
     private final MessageWriteService messageWriteService = mock(MessageWriteService.class);
+    private final com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver scopeResolver =
+        mock(com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver.class);
+    private final io.agentscope.harness.agent.workspace.WorkspaceManager workspaceManager =
+        mock(io.agentscope.harness.agent.workspace.WorkspaceManager.class);
 
     private RunLedgerService svc() {
         return new RunLedgerService(conversationMapper, messageMapper, runMapper, issueMapper,
-            piiFilter, instanceIdentity, messageWriteService);
+            piiFilter, instanceIdentity, messageWriteService, scopeResolver, workspaceManager);
     }
 
     // ── 钉 ① 首绑三道门 ────────────────────────────────────────────────
@@ -152,6 +157,51 @@ class RunLedgerServiceUnitTest {
                     .getAnnotation(org.apache.ibatis.annotations.Select.class)).value());
         assertTrue(sql.contains("(#{runId,jdbcType=VARCHAR} IS NULL OR run_id<>#{runId,jdbcType=VARCHAR})"),
             "countOtherRunning 必须对空 runId fail-safe（数全部在途而非恒 0），当前 SQL：" + sql);
+    }
+
+    // ── 空会话号门（项目工作区阶段 3 回修：审查席指出空白 threadId 会建出空壳会话） ──
+
+    @Test
+    void 首句落库_空白threadId一律400_不占发送锁不查库不落库() {
+        for (String bad : new String[]{null, "", "   "}) {
+            ServiceException ex = assertThrows(ServiceException.class,
+                () -> svc().persistUserRound(TENANT, USER, bad, "r-1", "标题", "内容"));
+            assertEquals(Integer.valueOf(400), ex.getCode(), "threadId=" + bad);
+            assertTrue(ex.getMessage().contains("会话标识"), "文案要说清缺的是会话标识");
+        }
+        verifyNoInteractions(runMapper, conversationMapper, messageWriteService);
+    }
+
+    @Test
+    void 首绑_空白threadId同样400不落库() {
+        for (String bad : new String[]{null, "", "   "}) {
+            ServiceException ex = assertThrows(ServiceException.class,
+                () -> svc().ensureConversation(TENANT, USER, bad, "标题"));
+            assertEquals(Integer.valueOf(400), ex.getCode(), "threadId=" + bad);
+        }
+        verifyNoInteractions(conversationMapper);
+    }
+
+    // ── 会话号格式门（复核 P2-2：首句 / 上传入口与草稿、建任务入口同口径，契约 §3.8 空/超长一律 400） ──
+
+    @Test
+    void 首句落库_threadId带首尾空格或超128_一律400不占发送锁不查库不落库() {
+        String tooLong = "t".repeat(129);
+        for (String bad : new String[]{" t-1", "t-1 ", " t-1 ", "\tt-1\n", tooLong}) {
+            ServiceException ex = assertThrows(ServiceException.class,
+                () -> svc().persistUserRound(TENANT, USER, bad, "r-1", "标题", "内容"));
+            assertEquals(Integer.valueOf(400), ex.getCode(), "threadId=" + bad);
+            assertEquals("会话标识不合法", ex.getMessage(), "threadId=" + bad);
+            ServiceException ex2 = assertThrows(ServiceException.class,
+                () -> svc().ensureConversation(TENANT, USER, bad, "标题"));
+            assertEquals("会话标识不合法", ex2.getMessage(), "ensure threadId=" + bad);
+        }
+        verifyNoInteractions(runMapper, conversationMapper, messageWriteService);
+        // 阳性对照：正好 128 位放行（往后走到查库，因 mock 无数据而被 403 挡住，而不是 400 会话号不合法）
+        ServiceException ok = assertThrows(ServiceException.class,
+            () -> svc().ensureConversation(TENANT, USER, "t".repeat(128), "标题"));
+        assertNotEquals("会话标识不合法", ok.getMessage());
+        assertNotEquals("缺少会话标识", ok.getMessage());
     }
 
     // ── 钉 ③ 一轮三表写的门序与短路 ────────────────────────────────────

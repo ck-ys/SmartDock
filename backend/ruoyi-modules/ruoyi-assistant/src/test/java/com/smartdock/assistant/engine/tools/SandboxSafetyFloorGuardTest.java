@@ -83,7 +83,7 @@ class SandboxSafetyFloorGuardTest {
             null, null, null, null, null, true,
             THREAD, TENANT, TENANT,
             null, null, null, null, null, null,
-            Path.of("."), null, null, true);
+            Path.of("."), null, null, true, null);
     }
 
     private static RuntimeExecTool execTool(WorkspaceStore store) {
@@ -202,16 +202,20 @@ class SandboxSafetyFloorGuardTest {
             }
         }
 
-        Method upload = type.getDeclaredMethod("upload", String.class, MultipartFile.class);
+        Method upload = type.getDeclaredMethod("upload", String.class, Long.class, MultipartFile.class);
         Parameter[] params = upload.getParameters();
-        assertEquals(2, params.length, "上传接口只收 threadId + multipart 文件字节");
+        assertEquals(3, params.length, "上传接口只收 threadId + 可选 folderId + multipart 文件字节");
         RequestParam thread = params[0].getAnnotation(RequestParam.class);
         assertNotNull(thread, "threadId 要是请求参数");
         assertEquals("threadId", thread.value());
-        RequestPart file = params[1].getAnnotation(RequestPart.class);
+        RequestParam folder = params[1].getAnnotation(RequestParam.class);
+        assertNotNull(folder, "folderId 要是可选请求参数（项目工作区契约 §3.10）");
+        assertEquals("folderId", folder.value());
+        assertFalse(folder.required(), "folderId 不传保持旧行为");
+        RequestPart file = params[2].getAnnotation(RequestPart.class);
         assertNotNull(file, "上传文件要是 multipart 片段");
-        assertEquals(MultipartFile.class, params[1].getType(), "上传入口只接受 MultipartFile 字节");
-        RequestParam pathParam = params[1].getAnnotation(RequestParam.class);
+        assertEquals(MultipartFile.class, params[2].getType(), "上传入口只接受 MultipartFile 字节");
+        RequestParam pathParam = params[2].getAnnotation(RequestParam.class);
         assertTrue(pathParam == null, "上传入口不许用 path 参数按服务器本地路径读文件");
 
         // 控制器字节码不许直接读宿主机文件

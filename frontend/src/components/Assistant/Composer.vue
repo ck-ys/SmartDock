@@ -1,5 +1,5 @@
 <template>
-  <div ref="rootEl" class="dcs-comp" :class="{ full, blocked: !!blocked }" :aria-hidden="blocked || undefined" :inert="blocked || undefined">
+  <div ref="rootEl" class="dcs-comp" :class="{ full, blocked: !!blocked }" :data-folder-menu-open="agentWorkspace && folderPickerOpen ? '' : undefined" :aria-hidden="blocked || undefined" :inert="blocked || undefined">
     <!-- Q11-3 状态胶囊：只画有真实数据源的那一颗（会话 TODO）；Git/后台活动当前没有数据源，
          按口径整颗不画，也不画 0。胶囊是信息条，不假装可点。 -->
     <div v-if="!hideCaps && todoCapsule" class="status-caps" aria-live="polite">
@@ -57,6 +57,13 @@
     <div v-if="state.draftMode && (uploadCapsules.length || attachments.length)" class="draft-hint">
       草稿会话：不进会话列表，发送首条消息后转正
     </div>
+    <!-- 项目工作区：切走时选「保留草稿」存下的内容，回到空白新任务时恢复 / 丢弃 -->
+    <div v-if="showKeptDraftHint" class="draft-hint kept-hint">
+      <span>有未发送的内容已保留 · </span>
+      <button type="button" class="kept-act" @click="restoreKeptDraft">恢复</button>
+      <span> / </span>
+      <button type="button" class="kept-act" @click="discardKeptDraft">丢弃</button>
+    </div>
 
     <!-- Q5-B：队列面板贴在输入壳上沿（上圆角 + 负底边重叠，视觉上长在输入框上） -->
     <div v-if="(state.queue.length > 0 || state.queuePaused) && !disabled && !state.opening" class="queue-bar" aria-live="polite">
@@ -85,9 +92,17 @@
       </div>
     </div>
 
-    <div
-      ref="boxEl"
-      class="box"
+    <div class="folder-card" :class="{ 'has-folder-bar': showFolderBar }">
+      <ComposerFolderBar
+        v-if="showFolderBar"
+        ref="folderBarRef"
+        :picker-open="folderPickerOpen"
+        @open-picker="toggleFolderPicker"
+        @view-files="emit('view-files')"
+      />
+      <div
+        ref="boxEl"
+        class="box"
       :class="{ focus: focused, dragover }"
       @dragover.prevent="dragover = true"
       @dragleave.prevent="dragover = false"
@@ -515,8 +530,6 @@
           </span>
         </button>
 
-        <!-- 业务批7 Q2：技能胶囊已挪联网旁，此处原右组位移除 -->
-
         <!-- 批 A Q9（2026-11-14 拍板案1）+ 2026-12-09 Q2-1（ZCode 源码同构）：
              入口 pill 关闭=模型名·档位，打开=居中「选择模型」（源码 ModelConfigSelect:117-138）；
              面板 288px：厂商行＋子菜单（底部管理模型，仅管理员）→「模型」＋搜索（只搜当前厂商）
@@ -787,13 +800,31 @@
           <span class="ahint">↑↓ 选择 · Enter 确认 · Esc 关闭</span>
         </div>
       </div>
+      </div>
     </div>
     <p class="hint">内容由 AI 生成，请注意核对</p>
     <!-- 隐藏文件选择（ATTACH：Q13 accept 与白名单同源，去掉 .ppt） -->
     <input ref="fileInputRef" type="file" hidden multiple :accept="ATTACH_ACCEPT" @change="onFileChange" />
     <!-- 写文件总板 v1.2 Q13-1：会话文件夹上传（类型 / 10 MB / 50 MB 预检在 planFolderUpload，后端再核一遍） -->
     <input ref="wsFileInputRef" type="file" hidden multiple :accept="wsAccept" @change="onWsFilesChange" />
-    <input ref="wsDirInputRef" type="file" hidden webkitdirectory multiple :accept="wsAccept" @change="onWsFilesChange" />
+    <input ref="wsDirInputRef" type="file" hidden webkitdirectory multiple :accept="wsAccept" @change="onWsDirChange" />
+    <!-- 项目工作区：选择项目菜单（Teleport 到 body，定位 / 键盘 / 搜索在子组件里） -->
+    <FolderPickerMenu
+      v-if="agentWorkspace"
+      :visible="folderPickerOpen"
+      :anchor="folderPickerAnchor"
+      :folders="folderWorkspace.folders"
+      :loaded="folderWorkspace.loaded"
+      :loading="folderWorkspace.loading"
+      :error="folderWorkspace.error"
+      :draft-folder-id="folderWorkspace.draftFolderId"
+      :query="folderPickerQuery"
+      @update:query="folderPickerQuery = $event"
+      @pick="onPickerPick"
+      @upload="onPickerUpload"
+      @close="closeFolderPicker"
+      @retry="retryFolderList"
+    />
     <!-- Q3-1（2026-12-10）：完全访问开启前必须勾风险（fixed 覆盖层，不受输入条裁剪影响） -->
     <div v-if="fullRiskOpen" class="fullrisk" role="dialog" aria-label="完全访问风险确认">
       <div class="frbox">
@@ -896,6 +927,20 @@ import { globalHeaders } from '@/utils/request';
 import { threadHeaders } from '@/api/smartdock/assistant/threadHeaders';
 import { listAssistantAttachments, registerAssistantAttachment, removeAssistantAttachment, type AssistantAttachmentItem } from '@/api/smartdock/assistant';
 import { uploadWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
+import { ElMessageBox } from 'element-plus';
+import ComposerFolderBar from './ComposerFolderBar.vue';
+import FolderPickerMenu from './FolderPickerMenu.vue';
+import { folderWorkspace, type DraftChangeKind } from './folderWorkspaceStore';
+import {
+  hasUnsavedDraft,
+  mergeKeptDraft,
+  setCarry,
+  takeCarry,
+  setKept,
+  takeKept,
+  peekKept,
+  type DraftGuardSnapshot
+} from './draftGuard';
 import { filePanel } from './filePanel';
 import { fileIconUrl } from './fileIcon';
 import {
@@ -953,7 +998,11 @@ const emit = defineEmits<{
   /** Q3-1（2026-12-10）四项照 ZCode：先问 / 自主 / 计划 / 完全访问 */
   'auto-level': [level: 'ask' | 'self' | 'plan' | 'full'];
   'open-help': [];
-  'new-session': [];
+  'new-session': [payload?: { folderId?: string | null }];
+  /** 项目工作区：打开「上传文件夹」弹框（Composer 只发 null = 新建项目） */
+  'folder-upload': [folderId: string | null];
+  /** 顶行「查看文件」：打开右侧文件面板并切到文件页签 */
+  'view-files': [];
   /** 自动压缩被检测到（上下文占用大幅回落）——宿主重拉会话消息，
    *  「已压缩」分隔条随历史重建出现 */
   compacted: [];
@@ -1078,6 +1127,14 @@ async function removeAttachment(a: AssistantAttachmentItem) {
   }
 }
 
+/** 项目工作区（契约 §6）：仅工作台草稿选了项目时带 folderId；旧壳 / 空白草稿返回 null */
+function draftFolderIdForUpload(): string | null {
+  if (!props.agentWorkspace || !folderWorkspace.draftMode) {
+    return null;
+  }
+  return folderWorkspace.draftFolderId;
+}
+
 /** Q13：确保上传目标会话已落库。草稿态首次上传先建草稿会话行（避免会话文件夹 404），
  *  并发上传用同一个在途 Promise 合并，成功后 mark state.draftCreated。 */
 let draftCreating: Promise<string> | null = null;
@@ -1092,7 +1149,10 @@ async function ensureUploadThread(): Promise<string> {
   if (!draftCreating) {
     draftCreating = (async () => {
       try {
-        const res: any = await createDraftConversation(tid);
+        const draftFolderId = draftFolderIdForUpload();
+        const res: any = draftFolderId
+          ? await createDraftConversation(tid, draftFolderId)
+          : await createDraftConversation(tid);
         if (!draftConversationSucceeded(res, tid)) {
           throw { status: res?.code && Number(res.code) !== 200 ? res.code : 409, msg: res?.msg || '接口未返回会话行' };
         }
@@ -1148,12 +1208,16 @@ async function uploadWorkspaceWithProgress(
   threadId: string,
   file: File,
   onProgress: (pct: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  folderId?: string | null
 ): Promise<{ path?: string; name?: string }> {
   const headers = { ...globalHeaders(), ...threadHeaders(threadId), ...buildScopeHeaders(getActiveScope(), identity.value.tenantId) } as Record<string, string>;
   const fd = new FormData();
   fd.append('threadId', threadId);
   fd.append('file', file);
+  if (folderId) {
+    fd.append('folderId', String(folderId));
+  }
   const { status, responseText } = await xhrUpload({
     url: import.meta.env.VITE_APP_BASE_API + '/assistant/workspace/file/upload',
     headers,
@@ -1209,6 +1273,7 @@ async function runCapsule(c: UploadCapsule) {
     patchCap(c.id, { phase: 'failed', error: bad.message, errorKind: bad.kind });
     return;
   }
+  const draftFolderId = draftFolderIdForUpload();
   if (c.kind === 'attachment') {
     const claimed = claimAttachmentSlot(uploadCapsules.value, c.id, attachments.value.length, ATTACH_MAX_COUNT);
     uploadCapsules.value = claimed.list;
@@ -1265,7 +1330,8 @@ async function runCapsule(c: UploadCapsule) {
           (pct) => {
             if (capsuleAlive(c.id)) patchCap(c.id, { progress: pct });
           },
-          controller.signal
+          controller.signal,
+          draftFolderId
         );
         if (!capsuleAlive(c.id)) {
           return;
@@ -1349,6 +1415,11 @@ function pickWorkspaceFile() {
 }
 
 function pickWorkspaceFolder() {
+  if (props.agentWorkspace) {
+    // 项目工作区：文件夹上传走项目上传弹框（新建项目 + 第一条任务），不再传当前会话
+    emit('folder-upload', null);
+    return;
+  }
   wsDirInputRef.value?.click();
 }
 
@@ -1356,6 +1427,21 @@ function onWsFilesChange(e: Event) {
   const input = e.target as HTMLInputElement;
   const files = Array.from(input.files ?? []);
   input.value = '';
+  if (files.length === 0) {
+    return;
+  }
+  void uploadWorkspaceBatch(files);
+}
+
+function onWsDirChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  if (props.agentWorkspace) {
+    // 项目工作区：目录选择不再走「只传当前会话」旧路径，交给工作台的项目上传弹框
+    emit('folder-upload', null);
+    return;
+  }
   if (files.length === 0) {
     return;
   }
@@ -1423,8 +1509,12 @@ function persistReadyCapsulesToFolder() {
     return;
   }
   const ready = uploadCapsules.value.filter((c) => c.phase === 'ready' && c.kind === 'attachment' && c.file);
+  const draftFolderId = draftFolderIdForUpload();
   for (const c of ready) {
-    void uploadWorkspaceFile(tid, c.file as File)
+    const saved = draftFolderId
+      ? uploadWorkspaceFile(tid, c.file as File, draftFolderId)
+      : uploadWorkspaceFile(tid, c.file as File);
+    void saved
       .then(() => filePanel.refreshList())
       .catch(() => undefined);
   }
@@ -2269,6 +2359,299 @@ function removeMentionChip(id: string) {
   mentionChips.value = mentionChips.value.filter((s) => s.id !== id);
 }
 
+/* ---- 项目工作区（契约 §9 / §10）：输入卡顶行、选择项目菜单、草稿保护 ---- */
+const folderPickerOpen = ref(false);
+const folderPickerAnchor = ref<HTMLElement | null>(null);
+const folderPickerQuery = ref('');
+/** 顶行项目栏实例：关菜单后回焦要拿它现在的选择按钮（选完项目顶行会换一种样子重渲染，打开时记下的按钮已经不在页面上） */
+const folderBarRef = ref<{ currentTrigger?: HTMLButtonElement | null } | null>(null);
+let skipNextPickerPick = false;
+let carryTarget: string | null = null;
+let carryPending = false;
+const keptTick = ref(0);
+
+const showFolderBar = computed(
+  () => props.agentWorkspace && (folderWorkspace.draftMode || folderWorkspace.currentFolderId !== null)
+);
+const showKeptDraftHint = computed(() => {
+  keptTick.value;
+  // 只认当前登录的人保留的草稿：同一个标签页换了账号，看不到上一个账号留下的内容
+  return props.agentWorkspace && folderWorkspace.draftMode && !folderWorkspace.draftFolderId && peekKept(identity.value) !== null;
+});
+
+function toggleFolderPicker(anchor: HTMLElement | null): void {
+  if (!props.agentWorkspace || !folderWorkspace.draftMode) {
+    return;
+  }
+  if (folderPickerOpen.value) {
+    folderPickerOpen.value = false;
+    return;
+  }
+  folderPickerAnchor.value = anchor ?? taRef.value ?? null;
+  folderPickerQuery.value = '';
+  skipNextPickerPick = false;
+  folderPickerOpen.value = true;
+  if (!folderWorkspace.loaded && !folderWorkspace.loading) {
+    void folderWorkspace.load();
+  }
+}
+
+function closeFolderPicker(): void {
+  folderPickerOpen.value = false;
+}
+
+function retryFolderList(): void {
+  void folderWorkspace.load(true);
+}
+
+function snapshotCurrentDraft(): DraftGuardSnapshot {
+  return {
+    text: draft.value,
+    attachments: attachments.value.slice(),
+    capsules: uploadCapsules.value.slice()
+  };
+}
+
+function clearInputDraft(): void {
+  for (const c of uploadCapsules.value) {
+    abortCapsuleUpload(c.id);
+  }
+  uploadCapsules.value = [];
+  attachments.value = [];
+  draft.value = '';
+  mentionChips.value = [];
+  fileQuotes.value = [];
+  skillTrigger.value = null;
+  closeCmd();
+  nextTick(autoGrow);
+}
+
+function applyDraftSnapshot(snap: DraftGuardSnapshot): void {
+  draft.value = snap.text ?? '';
+  attachments.value = (snap.attachments as AssistantAttachmentItem[]).slice();
+  for (const c of uploadCapsules.value) {
+    abortCapsuleUpload(c.id);
+  }
+  uploadCapsules.value = (snap.capsules as UploadCapsule[]).slice();
+  for (const c of uploadCapsules.value) {
+    if ((c.phase === 'waiting-session' || c.phase === 'uploading') && c.file) {
+      patchCap(c.id, {
+        phase: props.state.draftMode && !props.state.draftCreated ? 'waiting-session' : 'uploading',
+        progress: 0,
+        error: undefined,
+        errorKind: undefined
+      });
+      void runCapsule({ ...c, phase: 'uploading' });
+    }
+  }
+  nextTick(autoGrow);
+}
+
+/** 草稿保护三选一：确认=保留草稿；取消=丢弃；关闭 / Esc=取消本次切换（false 不动任何东西） */
+async function handleDraftGuard(_kind: DraftChangeKind): Promise<boolean> {
+  if (!props.agentWorkspace) {
+    return true;
+  }
+  if (!hasUnsavedDraft({ text: draft.value, attachments: attachments.value, capsules: uploadCapsules.value })) {
+    return true;
+  }
+  try {
+    await ElMessageBox.confirm(
+      '当前草稿里还有未发送的内容。保留后，回到空白新任务时可以恢复。',
+      '有未发送的内容',
+      {
+        confirmButtonText: '保留草稿',
+        cancelButtonText: '丢弃',
+        distinguishCancelAndClose: true,
+        type: 'warning',
+        closeOnClickModal: false
+      }
+    );
+    setKept(snapshotCurrentDraft(), identity.value);
+    keptTick.value += 1;
+    clearInputDraft();
+    return true;
+  } catch (action) {
+    if (action === 'cancel') {
+      clearInputDraft();
+      return true;
+    }
+    return false;
+  }
+}
+
+let unregisterDraftGuard: (() => void) | null = null;
+function installDraftGuard(): void {
+  if (unregisterDraftGuard || !props.agentWorkspace) {
+    return;
+  }
+  unregisterDraftGuard = folderWorkspace.registerDraftGuard(handleDraftGuard);
+}
+function uninstallDraftGuard(): void {
+  if (unregisterDraftGuard) {
+    unregisterDraftGuard();
+    unregisterDraftGuard = null;
+  }
+}
+
+function restoreKeptDraft(): void {
+  const snap = takeKept(identity.value);
+  keptTick.value += 1;
+  if (!snap) {
+    return;
+  }
+  const current = { text: draft.value, attachments: attachments.value, capsules: uploadCapsules.value };
+  if (!hasUnsavedDraft(current)) {
+    applyDraftSnapshot(snap);
+    return;
+  }
+  // 输入区里已经有新写的内容：保留的和新写的都留下（文字保留的在前、空一行接新写的；附件 / 胶囊合并），
+  // 不许拿保留的盖掉新写的；现有的胶囊正在传就不打断，只把保留里没传完的重传
+  const keptAtts = (snap.attachments as AssistantAttachmentItem[]).slice();
+  const keptCaps = (snap.capsules as UploadCapsule[]).slice();
+  const curCaps = uploadCapsules.value.slice();
+  const merged = mergeKeptDraft(snap, current);
+  uploadCapsules.value = [...keptCaps, ...curCaps];
+  attachments.value = [...keptAtts, ...attachments.value];
+  draft.value = merged.text;
+  for (const c of keptCaps) {
+    if ((c.phase === 'waiting-session' || c.phase === 'uploading') && c.file) {
+      patchCap(c.id, {
+        phase: 'uploading',
+        progress: 0,
+        error: undefined,
+        errorKind: undefined
+      });
+      void runCapsule({ ...c, phase: 'uploading' });
+    }
+  }
+  nextTick(autoGrow);
+}
+
+function discardKeptDraft(): void {
+  takeKept(identity.value);
+  keptTick.value += 1;
+}
+
+/** 菜单因为选中而关闭后，把焦点交还顶行现在的选择按钮；顶行没了（已打开项目任务）就回输入框 */
+function focusFolderTrigger(): void {
+  const el = folderBarRef.value?.currentTrigger ?? null;
+  if (el && typeof document !== 'undefined' && document.contains(el)) {
+    el.focus();
+    return;
+  }
+  taRef.value?.focus();
+}
+
+/** 草稿里已有上传好的附件：已落库草稿 / 已有附件 / 任一就绪胶囊（换项目后它们不在项目目录里） */
+function hasUploadedDraftAttachments(): boolean {
+  if (props.state.draftCreated) {
+    return true;
+  }
+  if (attachments.value.length > 0) {
+    return true;
+  }
+  return uploadCapsules.value.some((c) => c.phase === 'ready');
+}
+
+async function confirmSwitchFolder(target: string | null): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      '草稿里已有上传好的附件。换到项目后，这些附件需要重新添加。',
+      '更换项目',
+      {
+        confirmButtonText: '换项目并清空附件',
+        cancelButtonText: '取消',
+        distinguishCancelAndClose: true,
+        type: 'warning',
+        closeOnClickModal: false
+      }
+    );
+  } catch {
+    return;
+  }
+  carryTarget = target;
+  carryPending = true;
+  setCarry({ text: draft.value, attachments: [], capsules: [] }, identity.value);
+  clearInputDraft();
+  emit('new-session', { folderId: target });
+}
+
+function onPickerPick(id: string | null): void {
+  if (!props.agentWorkspace) {
+    return;
+  }
+  if (skipNextPickerPick) {
+    skipNextPickerPick = false;
+    return;
+  }
+  closeFolderPicker();
+  // 选中后菜单关闭、焦点原本在搜索框里（搜索框随菜单卸载）：交还顶行的选择按钮
+  void nextTick(focusFolderTrigger);
+  if (!folderWorkspace.draftMode) {
+    return;
+  }
+  const target = id === null ? null : String(id);
+  if (target === folderWorkspace.draftFolderId) {
+    return;
+  }
+  if (!hasUploadedDraftAttachments()) {
+    folderWorkspace.setDraftFolder(target);
+    return;
+  }
+  void confirmSwitchFolder(target);
+}
+
+function onPickerUpload(): void {
+  if (!props.agentWorkspace) {
+    return;
+  }
+  skipNextPickerPick = true;
+  closeFolderPicker();
+  emit('folder-upload', null);
+}
+
+// 换项目确认后：等新任务草稿（draftMode 且 draftFolderId 目标一致）就绪，把一次性暂存的文字放回输入框
+watch(
+  () => [props.state.draftMode, folderWorkspace.draftMode, folderWorkspace.draftFolderId, folderWorkspace.threadId] as const,
+  () => {
+    if (!carryPending) {
+      return;
+    }
+    if (!props.state.draftMode || !folderWorkspace.draftMode) {
+      return;
+    }
+    if (folderWorkspace.draftFolderId !== carryTarget) {
+      return;
+    }
+    const snap = takeCarry(identity.value);
+    carryPending = false;
+    carryTarget = null;
+    if (snap) {
+      applyDraftSnapshot(snap);
+    }
+    // 换项目走的是「确认弹窗 → 新任务」：结束时焦点掉在页面上（顶行的按钮已经换了一个）→ 回到输入框接着写
+    if (typeof document !== 'undefined' && document.activeElement === document.body) {
+      void nextTick(() => taRef.value?.focus());
+    }
+  }
+);
+
+watch(
+  () => props.agentWorkspace,
+  (on) => {
+    if (on) {
+      installDraftGuard();
+    } else {
+      uninstallDraftGuard();
+    }
+  }
+);
+
+onMounted(() => {
+  installDraftGuard();
+});
+
 /* ---- Q12（2026-12-15 拍板）：+ 菜单数据驱动两态（新会话空草稿 / 聊天中）动态分组 ---- */
 type AddRow = {
   id: string;
@@ -2312,8 +2695,10 @@ const addGroups = computed<AddGroup[]>(() => {
           id: 'ws-dir',
           kind: 'action',
           icon: 'layers',
-          label: '选择文件夹',
-          sub: '只上传副本（隐藏/超 3 层/同名跳过），每会话最多 50 MB',
+          // 项目工作区里这一项弹的是「上传文件夹并新建项目」（计划 F2-6），文字要说实话；
+          // 说明只有一行、放不下会截尾：项目限额这句必须完整显示，预检细则（隐藏/超 3 层/同名跳过）在弹框里看
+          label: props.agentWorkspace ? '选择文件夹（新建项目）' : '选择文件夹',
+          sub: props.agentWorkspace ? '只传副本，每个项目最多 50 MB' : '只上传副本（隐藏/超 3 层/同名跳过），每会话最多 50 MB',
           tag: '副本',
           run: () => pickWorkspaceFolder()
         }
@@ -2614,8 +2999,6 @@ async function refreshStatus() {
         dailyRoundLimitPerUser?: number;
         turnsUsedToday?: number;
         remainingTurnsToday?: number;
-        websearchUsedToday?: number;
-        websearchLimit?: number;
         contextTokens?: number | null;
         compactionTriggerTokens?: number | null;
         quotaDisabled?: boolean;
@@ -2795,6 +3178,7 @@ onMounted(() => {
   }, 5000);
 });
 onBeforeUnmount(() => {
+  uninstallDraftGuard();
   offScopeChange();
   stopAttachPolling();
   if (phTimer) {
@@ -4024,6 +4408,12 @@ function onKey(e: KeyboardEvent) {
     }
   }
 }
+/** 拖入文件夹时的指路提示。项目工作区里这条路弹的是「上传文件夹并新建项目」，提示里要说清楚（旧壳还是传当前会话） */
+function folderDropHint(): string {
+  return props.agentWorkspace
+    ? '拖入的文件夹请用「+ → 上传到会话文件夹 → 选择文件夹」上传副本（会新建项目）'
+    : '拖入的文件夹请用「+ → 上传到会话文件夹 → 选择文件夹」上传副本';
+}
 function onDrop(e: DragEvent) {
   dragover.value = false;
   // Q13：拖入文件=入附件胶囊队列（前置校验/错误归类显示在胶囊上）；拖入文件夹给明确提示，不静默吞
@@ -4034,7 +4424,7 @@ function onDrop(e: DragEvent) {
     return !!entry?.isDirectory;
   });
   if (hasDir) {
-    pushToast('拖入的文件夹请用「+ → 上传到会话文件夹 → 选择文件夹」上传副本', 'info');
+    pushToast(folderDropHint(), 'info');
     return;
   }
   const files = Array.from(e.dataTransfer?.files ?? []);
@@ -4059,6 +4449,7 @@ function clearDraft() {
  *  （优先级高于「停止生成/收面板」），返回 false=没有弹层，宿主继续自己的 Esc 分层 */
 function hasOpenPop(): boolean {
   return (
+    folderPickerOpen.value ||
     cmd.open ||
     addOpen.value ||
     autoPopOpen.value ||
@@ -4069,6 +4460,11 @@ function hasOpenPop(): boolean {
   );
 }
 function escClosePop(): boolean {
+  if (folderPickerOpen.value) {
+    closeFolderPicker();
+    nextTick(() => folderPickerAnchor.value?.focus?.());
+    return true;
+  }
   if (cmd.open) {
     closeCmd();
     nextTick(() => taRef.value?.focus());
@@ -4188,6 +4584,23 @@ html[data-palette='zcode'] .dcs-comp {
       position: relative;
       z-index: 1;
     }
+    /* 项目工作区输入卡两层：外层灰底圆角卡放顶行项目栏，内层白卡（.box）放输入区与底栏。
+       外层底色用 --el-fill-color（工作台色板里是比页面底色深一档的 raised 层）：
+       --dcs-bg-fill-light 在工作台色板里就是页面底色本身（#f8f8f8），用它灰卡等于没画 */
+    .folder-card.has-folder-bar {
+      box-sizing: border-box;
+      max-width: var(--dcs-col-max, 900px);
+      margin: 0 auto;
+      padding: 8px;
+      background: var(--el-fill-color);
+      border-radius: var(--dcs-radius-squircle);
+      corner-shape: squircle;
+      position: relative;
+      z-index: 1;
+    }
+    .folder-card.has-folder-bar .box {
+      max-width: 100%;
+    }
 
     /* Q6（用户反馈「卡片挤在左侧不与聊天框齐头」，2026-10-10）：chips/常用/附件条
        与输入卡同宽同起点（ZCode ConversationSuggestedPrompts 同构——建议行与
@@ -4207,6 +4620,13 @@ html[data-palette='zcode'] .dcs-comp {
       max-width: var(--dcs-col-max, 900px);
       margin: 0 auto -28px;
       padding-bottom: 28px;
+    }
+    /* 项目工作区「有未发送的内容已保留 · 恢复 / 丢弃」：跟输入卡同一条列，左缘对齐卡片
+       （.draft-hint 基线不带列宽，全屏形态下会贴到整块输入区的最左边，离卡片 240px） */
+    .kept-hint {
+      max-width: var(--dcs-col-max, 900px);
+      margin-left: auto;
+      margin-right: auto;
     }
   }
 }
@@ -4488,6 +4908,22 @@ html[data-palette='zcode'] .dcs-comp {
   line-height: 18px;
   color: var(--el-color-success);
 }
+.kept-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.kept-act {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .status-caps {
   display: flex;
   flex-wrap: wrap;
@@ -4676,15 +5112,22 @@ html[data-palette='zcode'] .dcs-comp {
     text-align: center;
   }
 }
-/* 旧页深色档（未挂 ZCode 色板）联网钮维持原深色口径；工作台内走 ZCode 令牌 */
-html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary, #409eff);
-
-  &:hover {
-    background: var(--el-color-primary-light-8);
-    color: var(--el-color-primary, #409eff);
-  }
+.folder-card {
+  display: contents;
+}
+.folder-card.has-folder-bar {
+  display: block;
+  box-sizing: border-box;
+  padding: 8px;
+  background: var(--el-fill-color);
+  border-radius: var(--dcs-radius-squircle);
+  corner-shape: squircle;
+  position: relative;
+  z-index: 1;
+}
+/* 项目选择菜单打开时，输入卡上方的空态欢迎文字让位（隐藏但保留布局，菜单锚点不跳） */
+:global(.main.ag-empty:has(.dcs-comp[data-folder-menu-open]) > .ag-dcol:has(.ag-h1)) {
+  visibility: hidden;
 }
 .box {
   position: relative;
@@ -4892,27 +5335,6 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
     transform: none;
     background: transparent;
     color: var(--dcs-text-secondary, #909399);
-  }
-  /* ---- R1（2026-10-13）：联网一步钮（用户提议放 ➕ 旁）——开态蓝底即状态显示，
-         原「联网 ✕」状态签(.wpill)同批撤并；未开放时维持灰态不给蓝（禁用语义不点亮） ---- */
-  .btool.bicon.wbtn.on {
-    background: var(--color-ask-surface, #e8f3ff);
-    color: var(--color-ask-foreground, var(--el-color-primary, #409eff));
-
-    &:hover {
-      background: var(--composer-ask-hover-bg-strong, #d9ecff);
-      color: var(--color-ask-foreground, var(--el-color-primary, #409eff));
-    }
-  }
-  /* 深色档：上面那块浅蓝是亮色专用（覆盖写在 .brow 外，见文件下方 —— 在 .brow 里写
-     html.dark 会被编译成「.brow 的后代 html」，永不命中） */
-  /* 状态弹窗联网行：额度用完整行红（与回合行红色数字同语义，加行级提示） */
-  .ctxrow.web-out,
-  .ctxrow.web-out + .ctxsub {
-    color: var(--el-color-danger);
-  }
-  .ctxrow.web-out .cbar i {
-    background: var(--el-color-danger);
   }
   /* 会话状态合并环（批B B2：环=上下文已用%；14×14 / stroke 3.2 / 底环 .35） */
   .ring-btn {
@@ -6300,15 +6722,12 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
    390 实测模型名 143px，行内 312/316 放得下，不挤发送键。
    2026-12-11 批2 审查 P1：业务抽屉内容盒恒约 330px 也会命中 430/340 两档——
    额度环（/用量 唯一入口）和自主权档位曾被一起隐藏，抽屉里静默失效。改为：
-   430 档只让联网钮让位（＋面板有同款开关），额度环与模型名保留；
+   430 档额度环与模型名保留；
    340 档自主权只收文字不收按钮。 */
 @container (max-width: 430px) {
   .brow {
     gap: 2px;
 
-    .wbtn {
-      display: none;
-    }
     /* 320–360 小屏：四个 28px 钮 + 胶囊天然宽 299，比 320 的行盒 246 还宽；
        .btool 是 flex:none，会把发送键顶出输入框。胶囊允许收缩，模型名走 ellipsis，
        390 有余量时仍完整显示 143px（不收缩） */
@@ -6332,7 +6751,7 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
   }
 }
 /* 360 级真窄屏：自主权档位（autoLevel 随请求上行，弹层是唯一入口）不能整块藏，
-   只收文字与 chevron、留图标按钮；联网钮已在 430 档让位，＋面板仍可开关 */
+   只收文字与 chevron、留图标按钮 */
 @container (max-width: 340px) {
   .brow {
     .modewrap .mlab,
@@ -6354,53 +6773,12 @@ html.dark:not([data-palette='zcode']) .brow .btool.bicon.wbtn.on {
     min-width: 0;
   }
 }
-/* 业务批3-④ #17：➕面板联网行 + 迷你开关（原型 v1.6 简单版开关=纯 CSS 滑块）。
-   R1（2026-10-13 用户指出「剩 N 次」悬中间）：删行内说明字后行有余量；把推右职责
-   从 .wsw 换到 .tagline——空档全落在标签与计数之间，计数与开关成组贴右（组三b mockup 口径） */
-.arow.webrow {
-  cursor: default;
-}
 /* R1：被禁用户输入置灰（发送在 useAssistant.assertUsable+onSend 双层拦截+toast；
    须放顶层——textarea 是 .box 直接子节点、.brow 的兄弟，嵌进 .brow 会编译成
    .brow textarea 永不命中（dspro P1-1） */
 textarea.ta-disabled {
   cursor: not-allowed;
   opacity: 0.55;
-}
-.arow.webrow b {
-  cursor: default;
-}
-.arow.webrow .wsw {
-  margin-left: 0;
-}
-.wsw {
-  flex: none;
-  width: 34px;
-  height: 18px;
-  margin-left: auto;
-  border: none;
-  border-radius: 9px;
-  background: var(--color-secondary, var(--dcs-fill, #dcdfe6));
-  position: relative;
-  transition: background 0.18s ease;
-  cursor: pointer;
-}
-.wsw i {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-  transition: transform 0.18s ease;
-}
-.wsw.on {
-  background: var(--color-primary, var(--el-color-primary));
-}
-.wsw.on i {
-  transform: translateX(16px);
 }
 
 @media (prefers-reduced-motion: reduce) {

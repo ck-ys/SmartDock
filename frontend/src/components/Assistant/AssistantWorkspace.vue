@@ -25,89 +25,10 @@
           <span class="ag-brand-tx">智能体工作台</span>
         </div>
         <div class="ag-side-hd">
-          <button class="ag-new" type="button" @click="onNewSession"><IconSpan name="message-circle-plus" :size="16" /> 新任务</button>
+          <button class="ag-new" type="button" @click="onNewSession()"><IconSpan name="message-circle-plus" :size="16" /> 新任务</button>
           <button class="side-close" type="button" aria-label="关闭会话列表" @click="sideOpen = false"><IconSpan name="x" /></button>
         </div>
         <AgentSideNav @navigate="sideOpen = false" />
-        <!-- 图标接线板 Q1补-1（2026-12-18）：文件夹区——上传本地文件夹时先命名，左栏单列带细线文件夹图标的条目。
-             默认视图单列、不进下方时间分组；筛选视图（已置顶 / 进行中 / 已归档）隐藏本区，文件夹任务在列表里平铺（行首保留文件夹图标）。 -->
-        <div v-if="taskFilter === 'recent'" class="ag-folder-sec" data-folder-section>
-          <div class="ag-folder-hd">
-            <span class="ag-folder-title">文件夹</span>
-            <span class="ag-list-count">{{ agentFolderCount }}</span>
-            <span class="sp" />
-            <button
-              type="button"
-              class="ag-list-ic ag-folder-add"
-              title="上传文件夹（先命名再创建文件夹任务）"
-              aria-label="添加文件夹"
-              @click="pickFolderForTask"
-            >
-              <IconSpan name="plus" :size="14" />
-            </button>
-          </div>
-          <div v-if="displayFolderTasks.length > 0" class="ag-folder-list">
-            <div
-              v-for="c in displayFolderTasks"
-              :key="c.id"
-              class="conv-item ag-folder-row"
-              :class="{ on: c.id === selectedId }"
-              :aria-current="c.id === selectedId ? 'true' : undefined"
-              :tabindex="0"
-              @keydown.enter.prevent="openFolderTask(c)"
-              @keydown.space.prevent="openFolderTask(c)"
-              @click="openFolderTask(c)"
-            >
-              <span class="s-folder" aria-hidden="true"><IconSpan name="folder" :size="16" /></span>
-              <div class="c-main">
-                <div class="c-title" @dblclick.stop="startRename(c)">
-                  <template v-if="renamingId === c.id">
-                    <input
-                      ref="renameRef"
-                      v-model="renameVal"
-                      class="c-rename"
-                      maxlength="60"
-                      @keydown.enter.stop="saveRename(c)"
-                      @keydown.esc.stop="renamingId = ''"
-                      @blur="saveRename(c)"
-                    />
-                  </template>
-                  <template v-else>{{ displayTitle(c) }}</template>
-                </div>
-              </div>
-              <span v-if="renamingId !== c.id && c.id !== 'tmp'" class="c-ops">
-                <button
-                  type="button"
-                  title="更多"
-                  aria-label="更多"
-                  aria-haspopup="menu"
-                  :aria-expanded="folderMenuId === c.id"
-                  @click.stop="toggleFolderMenu(c.id)"
-                  @keydown.stop
-                >
-                  <IconSpan name="ellipsis" :size="14" />
-                </button>
-              </span>
-              <div v-if="folderMenuId === c.id" class="ag-folder-menu" role="menu" @click.stop @keydown.stop>
-                <button type="button" role="menuitem" class="ag-filter-it" @click="folderMenuRename(c)">重命名</button>
-                <button type="button" role="menuitem" class="ag-filter-it" @click="folderMenuAppend(c)">上传文件夹</button>
-                <button type="button" role="menuitem" class="ag-filter-it" @click="folderMenuPin(c)">{{ pins.includes(String(c.id)) ? '取消置顶' : '置顶' }}</button>
-                <button type="button" role="menuitem" class="ag-filter-it" @click="folderMenuArchive(c)">归档</button>
-              </div>
-            </div>
-            <button
-              v-if="folderTasks.length > FOLDER_SECTION_LIMIT"
-              type="button"
-              class="ag-folder-more"
-              @click="folderExpanded = !folderExpanded"
-            >
-              {{ folderExpanded ? '收起' : `显示全部 ${folderTasks.length} 个` }}
-            </button>
-          </div>
-          <button v-else type="button" class="ag-folder-empty" @click="pickFolderForTask">
-            {{ kw.trim() ? '没有匹配的文件夹' : '还没有文件夹 · 点 ＋ 上传' }}
-          </button>
-        </div>
         <!-- Q6-1：任务列表头（14px/500 + 搜索/筛选图标）；任务计数并入这里，不再叠第二个「任务」折叠条 -->
         <div class="ag-list-hd">
           <span class="ag-list-title">任务列表</span>
@@ -164,7 +85,7 @@
           <span class="side-t">我的助手会话</span>
           <div class="side-ops">
             <el-button link type="primary" :loading="loading" title="刷新" @click="loadConversations()"><IconSpan name="refresh" /></el-button>
-            <el-button link type="primary" title="新会话" @click="onNewSession"><IconSpan name="plus" /> 新会话</el-button>
+            <el-button link type="primary" title="新会话" @click="onNewSession()"><IconSpan name="plus" /> 新会话</el-button>
           </div>
           <button class="side-close" type="button" aria-label="关闭会话列表" @click="sideOpen = false"><IconSpan name="x" /></button>
         </div>
@@ -172,6 +93,29 @@
       </template>
 
       <div class="side-body">
+        <!-- 项目工作区 F3：左栏项目树（项目分组标题 → 项目行 → 展开任务 → 草稿行 → 已归档项目折叠区）；
+             只在 agent 壳「最近更新」视图出现，筛选视图（已置顶 / 进行中 / 已归档）沿用原平铺列表 -->
+        <folder-project-tree
+          v-if="variant === 'agent' && taskFilter === 'recent'"
+          ref="folderTreeRef"
+          :search="kw"
+          :active-thread-id="state.threadId || ''"
+          :now="nowTick"
+          :conversation-rows="conversations"
+          :info-avoid="composerRect"
+          @open-task="onOpenFolderTask"
+          @view-task-files="onViewTaskFiles"
+          @archive-task="onArchiveFolderTask"
+          @rename-task="onRenameFolderTask"
+          @new-task="onNewTaskInFolder"
+          @view-files="onProjectViewFiles"
+          @upload-folder="openFolderUpload"
+          @change-icon="openProjectIconPicker"
+          @rename="onRenameFolder"
+          @set-pin="onSetFolderPinned"
+          @set-archived="onSetFolderArchived"
+          @focus-draft="focusComposer"
+        />
         <!-- 工作台空态（ZCode 口径）：一枚线性图标 + 一句说明，不用 Element 默认 3D 纸盒；
              会话页（variant=session）仍走原 el-empty，双宿主互不影响 -->
         <div
@@ -421,7 +365,7 @@
         @resume="onResume"
         @recover-interrupt="recoverInterrupt"
         @fill="onFillDraft"
-        @new-session="onNewSession"
+        @new-session="onNewSession($event)"
         @tour="startTour"
         :has-earlier="hasEarlier"
         :earlier-busy="earlierBusy"
@@ -435,6 +379,8 @@
         @elicit-done="removeElicitationCard"
         :active-plan-id="planCardActionable ? (activePlan?.planId ?? '') : ''"
         :hide-last-error="!!dockSource"
+        :subagent-mode="variant === 'agent'"
+        @open-subagent="onOpenSubagent"
         @plan-confirm="onPlanConfirm"
         @plan-adjust="onPlanAdjust"
         @plan-cancel="onPlanCancel"
@@ -444,7 +390,12 @@
       <!-- ZCode 参考模仿 Q2-1：会话状态胶囊行（待办 / 待你确认 / 正在处理；目标模式暂未做，不显示目标）。
            放在消息流与停靠区之间，HITL/反问出现时输入框收起、这一行仍保留待确认提示。 -->
       <div v-if="capsuleItems.length" class="ws-caps">
-        <status-capsule-row :items="capsuleItems" />
+        <status-capsule-row
+          :items="capsuleItems"
+          @open-subagent="onOpenSubagent"
+          @stop-subagent="onStopSubagent"
+          @open-directory="openSubagentDirectory"
+        />
       </div>
 
       <!-- Q7-B：错误/限流横幅停在输入框上方（中性表面 + 0.5px 边框；等待态才用琥珀色信息图标；
@@ -502,7 +453,9 @@
         @queue-resume="onQueueResume"
         @auto-level="setAutoLevel"
         @open-help="help.show()"
-        @new-session="onNewSession"
+        @new-session="onNewSession($event)"
+        @folder-upload="openFolderUpload($event)"
+        @view-files="onViewFiles"
         @compacted="onCompacted"
       />
 
@@ -533,27 +486,42 @@
       <!-- Q18（2026-12-15 拍板 Q18-1）：底部动作账本整块移除；审计留在助手后台审计页，
            回合过程明细仍在本页 TurnBlock 内，listActions API 保留给 AssistantDrawer 恢复在途轮用 -->
 
-      <!-- 右侧文件栏（Q11：≥1280 常驻 400px；更窄退成 86vw 抽屉）。点开才出现；
-           写入完成只刷新清单、不自动再开（Q12） -->
+      <!-- 右侧文件栏（Q11：≥1280 常驻 400px；更窄退成 88vw 抽屉）。点开才出现；
+           写入完成只刷新清单、不自动再开（Q12）。
+           WP-E：右栏宿主统一包 WorkspaceSidePane（顶层页签：文件 / 审查 / 子智能体目录 / 打开的子会话）；
+           FilePanel 仍负责文件+审查两页内容，通过 #file 插槽嵌入。 -->
       <div v-if="fpWide && filePanel.state.open" class="fp-host">
-        <file-panel
-          :content="fpContent"
-          :versions="fpVersions"
-          :loading="fpLoading"
-          :error="fpError"
-          :max-width="fpMaxWidth"
+        <workspace-side-pane
           :turns="state.turns"
-          :busy="state.sending"
-          @quote="onFpQuote"
+          :show-directory="variant === 'agent' ? undefined : false"
           @close="filePanel.close()"
-          @back="onFpBack"
-          @restore="onFpRestore"
-          @download="onFpDownload"
-          @version-download="onFpVersionDownload"
-          @version="onFpVersion"
-          @pick="onFpPick"
-          @retry="onFpRetry"
-        />
+          @retry="subagentPolling.refresh()"
+          @load-more="subagentPolling.loadMoreEnded()"
+        >
+          <template #file="{ tab }">
+            <file-panel
+              :content="fpContent"
+              :versions="fpVersions"
+              :loading="fpLoading"
+              :error="fpError"
+              :max-width="fpMaxWidth"
+              :turns="state.turns"
+              :busy="state.sending"
+              embedded
+              :tab="tab"
+              @update:tab="onSideTab"
+              @quote="onFpQuote"
+              @close="filePanel.close()"
+              @back="onFpBack"
+              @restore="onFpRestore"
+              @download="onFpDownload"
+              @version-download="onFpVersionDownload"
+              @version="onFpVersion"
+              @pick="onFpPick"
+              @retry="onFpRetry"
+            />
+          </template>
+        </workspace-side-pane>
       </div>
       <!-- close-on-click-modal 必须显式写：main.ts 把 ElDialog 的遮罩点击默认关了，el-drawer 共用那份 props 定义。
            自带的标题栏关掉（2026-12-06）：面板自己有「▤ 文件 · 文件名 · 收起」，抽屉再顶一个「文件 ＋ ×」就是同一屏
@@ -562,32 +530,45 @@
         v-else-if="!fpWide"
         v-model="fpDrawer"
         direction="rtl"
-        size="86%"
+        size="88%"
         title="文件"
         :with-header="false"
         class="fp-drawer"
         append-to-body
         close-on-click-modal
       >
-        <file-panel
+        <workspace-side-pane
           v-if="filePanel.state.open"
-          :content="fpContent"
-          :versions="fpVersions"
-          :loading="fpLoading"
-          :error="fpError"
-          :resizable="false"
           :turns="state.turns"
-          :busy="state.sending"
-          @quote="onFpQuote"
+          :show-directory="variant === 'agent' ? undefined : false"
           @close="filePanel.close()"
-          @back="onFpBack"
-          @restore="onFpRestore"
-          @download="onFpDownload"
-          @version-download="onFpVersionDownload"
-          @version="onFpVersion"
-          @pick="onFpPick"
-          @retry="onFpRetry"
-        />
+          @retry="subagentPolling.refresh()"
+          @load-more="subagentPolling.loadMoreEnded()"
+        >
+          <template #file="{ tab }">
+            <file-panel
+              :content="fpContent"
+              :versions="fpVersions"
+              :loading="fpLoading"
+              :error="fpError"
+              :resizable="false"
+              :turns="state.turns"
+              :busy="state.sending"
+              embedded
+              :tab="tab"
+              @update:tab="onSideTab"
+              @quote="onFpQuote"
+              @close="filePanel.close()"
+              @back="onFpBack"
+              @restore="onFpRestore"
+              @download="onFpDownload"
+              @version-download="onFpVersionDownload"
+              @version="onFpVersion"
+              @pick="onFpPick"
+              @retry="onFpRetry"
+            />
+          </template>
+        </workspace-side-pane>
       </el-drawer>
     </section>
 
@@ -636,44 +617,33 @@
       </template>
     </el-dialog>
 
-    <!-- 图标接线板 Q1补-1：上传文件夹前先确认名称（默认本地文件夹原名，1–60 字可改；只传副本） -->
-    <el-dialog
-      v-model="folderDialogOpen"
-      :title="folderDialogTitle"
-      width="min(420px, 92vw)"
-      append-to-body
-      :close-on-click-modal="!folderCreating"
-      :close-on-press-escape="!folderCreating"
-      :show-close="!folderCreating"
-      :before-close="onFolderDialogBeforeClose"
-    >
-      <div class="fd-body">
-        <template v-if="!folderAppendTarget">
-          <label class="fd-label" for="fd-name-input">文件夹名称</label>
-          <el-input
-            id="fd-name-input"
-            v-model="folderNameDraft"
-            maxlength="60"
-            show-word-limit
-            placeholder="给这个文件夹起个名字"
-            :disabled="folderCreating"
-            @keydown.enter="confirmFolderTask"
-          />
-        </template>
-        <p class="fd-sum">{{ folderPlanSummary }}</p>
-        <p class="fd-note">只传副本，原文件夹不会变；子目录会拍平；隐藏文件 / 超 3 层 / 不支持的类型 / 单个超 10 MB / 同名 / 超 50 MB 的会跳过。</p>
-        <p v-if="folderCreating" class="fd-progress" role="status">{{ folderProgressText }}</p>
-      </div>
-      <template #footer>
-        <el-button :disabled="folderCreating" @click="cancelFolderDialog">取消</el-button>
-        <el-button
-          type="primary"
-          :loading="folderCreating"
-          :disabled="folderCreating || (!folderAppendTarget && !folderNameValid)"
-          @click="confirmFolderTask"
-        >{{ folderAppendTarget ? '上传文件夹' : '创建文件夹任务' }}</el-button>
-      </template>
-    </el-dialog>
+    <!-- 项目上传弹框（FE-2 的 FolderUploadDialog，契约 §4：props / emits 逐字对齐） -->
+    <folder-upload-dialog
+      :visible="upload.visible"
+      :mode="upload.mode"
+      :phase="upload.phase"
+      :plan="upload.plan"
+      :default-name="upload.defaultName"
+      :name-truncated="upload.nameTruncated"
+      :target-name="upload.targetName"
+      :used-bytes="upload.usedBytes"
+      :existing-names="uploadExistingNames"
+      :minimized="uploadDialogMinimized"
+      @update:visible="onUploadVisible"
+      @confirm="onUploadConfirm"
+      @minimize="onUploadMinimize"
+      @restore="onUploadRestore"
+      @retry-failed="onUploadRetryFailed"
+      @cancel="onUploadCancel"
+    />
+    <!-- 项目图标弹框（FE-4）：项目行「… → 更改项目图标」打开；apply-icon 走 folderWorkspace.setIcon -->
+    <project-icon-picker
+      :visible="iconPickerVisible"
+      :folder="iconPickerFolder"
+      :apply-icon="applyProjectIcon"
+      @update:visible="onIconPickerVisible"
+      @applied="onProjectIconApplied"
+    />
     <input ref="folderDirInputRef" type="file" hidden webkitdirectory multiple :accept="folderAccept" @change="onFolderDirChange" />
   </div>
 </template>
@@ -713,6 +683,7 @@ import type { AssistantBindings } from '@/components/Assistant/useAssistant';
 import { useHelpModal } from '@/components/Assistant/helpModal';
 import { relTime, cnDayDiff } from '@/components/Assistant/time';
 import { displayTitle, renameSeed, shouldRename } from '@/utils/assistantTitle';
+import { BusinessError } from '@/utils/businessError';
 import { pushToast } from '@/components/Assistant/toastStore';
 import { createInterruptGuard } from '@/components/Assistant/assistantAbort';
 import { OPENING_BLOCKED_MSG, createOpeningGuard, shouldBlockSendForOpening } from '@/components/Assistant/assistantOpening';
@@ -750,6 +721,11 @@ import Composer from '@/components/Assistant/Composer.vue';
 import GateCard from '@/components/Assistant/GateCard.vue';
 import StatPanel from '@/components/Assistant/StatPanel.vue';
 import FilePanel from '@/components/Assistant/FilePanel.vue';
+import WorkspaceSidePane from '@/components/Assistant/WorkspaceSidePane.vue';
+import { stopSubagentRun } from '@/api/smartdock/assistant/subagent';
+import { dispatchRunIdsFromTurns, subagentStore } from '@/components/Assistant/subagent/subagentStore';
+import { siderTabs } from '@/components/Assistant/subagent/siderTabs';
+import { useSubagentPolling } from '@/components/Assistant/subagent/useSubagentPolling';
 import { FILE_PANEL_HOST, filePanel } from '@/components/Assistant/filePanel';
 import { resetSessionOpened } from '@/components/Assistant/fileTree';
 import { createFileContentLoader } from '@/components/Assistant/filePanelLoader';
@@ -763,19 +739,28 @@ import {
   listWorkspaceFileVersions,
   listWorkspaceFiles,
   restoreWorkspaceFile,
-  uploadWorkspaceFile,
   type WorkspaceFileVersionVo,
   type WorkspaceFileVo
 } from '@/api/smartdock/assistant/workspaceFile';
 import {
   SERVED_EXT,
   SESSION_MAX_BYTES,
-  asFlatFile,
-  folderUploadSummary,
-  formatSize,
   planFolderUpload,
   type UploadPlan
 } from '@/components/Assistant/sessionFolderUpload';
+import FolderProjectTree from '@/components/Assistant/FolderProjectTree.vue';
+import type { CardAnchor } from '@/components/Assistant/FolderInfoCard.vue';
+import ProjectIconPicker from '@/components/Assistant/ProjectIconPicker.vue';
+import FolderUploadDialog, { FOLDER_NAME_MAX, folderNameLength, truncateFolderName } from '@/components/Assistant/FolderUploadDialog.vue';
+import { folderWorkspace, folderKey } from '@/components/Assistant/folderWorkspaceStore';
+import { folderUploadStore, folderUploadKey, type FolderUploadBatch } from '@/components/Assistant/folderUploadStore';
+import { isLooseTask } from '@/components/Assistant/folderTree';
+import { organizeErrorMessage } from '@/components/Assistant/fileOrganize';
+import {
+  listFolderTasks,
+  type AssistantFolderTaskVo,
+  type AssistantFolderVo
+} from '@/api/smartdock/assistant/folder';
 import type { AssistantTurn } from '@/components/Assistant/useAssistant';
 
 /** 批3.5·题2（★案甲：整页公共积木）：宿主只有两个——会话页(默认)与 /agent 工作台。
@@ -926,9 +911,10 @@ const archived = computed(() => filtered.value.filter((c) => c.status === 'ARCHI
 const archivedExpanded = computed(() => (archOpen.value ? archived.value : []));
 const grouped = computed(() => {
   void nowTick.value;
-  // 图标接线板 Q1补-1：默认视图的文件夹任务在「文件夹」区单列，不进下方时间分组（筛选视图另走 agentGroups 平铺）
+  // 项目工作区 F3：项目任务（folderId 非空或 folderTask === '1'）归左栏「项目」树，不进下方普通任务列表；
+  // 筛选视图（已置顶 / 进行中 / 已归档）仍走 agentGroups 平铺（原行为）
   const act = filtered.value.filter(
-    (c) => c.status !== 'ARCHIVED' && !(props.variant === 'agent' && c.folderTask === '1')
+    (c) => c.status !== 'ARCHIVED' && !(props.variant === 'agent' && !isLooseTask(c))
   );
   const g: Array<{ key: string; items: AssistantConversation[] }> = [];
   // Q4 甲（照 ZCode）：运行中的行浮到最上（含已置顶组之上），不新建分组标题；
@@ -1049,9 +1035,6 @@ function pickTaskView(k: TaskView) {
   taskFilterOpen.value = false;
 }
 function onDocPointerDown(e: Event) {
-  if (folderMenuId.value !== '' && e.target instanceof Element && !e.target.closest('.ag-folder-row')) {
-    folderMenuId.value = '';
-  }
   if (!taskFilterOpen.value) {
     return;
   }
@@ -1076,28 +1059,8 @@ const agentGroups = computed(() => {
   }
   return grouped.value;
 });
-/** 图标接线板 Q1补-1（2026-12-18）：文件夹任务 = folderTask==='1' 的会话。
- *  默认「最近更新」视图：活跃文件夹任务在「文件夹」区单列（不在下方时间分组重复出现）；
- *  筛选视图（已置顶 / 进行中 / 已归档）：隐藏文件夹区，文件夹任务与普通任务一起按原规则平铺。 */
-const isFolderTask = (c: AssistantConversation) => c.folderTask === '1';
-const FOLDER_SECTION_LIMIT = 3;
-const folderTasks = computed(() => {
-  const list = filtered.value.filter((c) => isFolderTask(c) && c.status !== 'ARCHIVED');
-  // 置顶优先（与下方任务列表同口径）：已置顶的排前面，同组按置顶顺序
-  return list.sort((a, b) => {
-    const ia = pins.value.indexOf(String(a.id));
-    const ib = pins.value.indexOf(String(b.id));
-    if (ia === -1 && ib === -1) return 0;
-    if (ia === -1) return 1;
-    if (ib === -1) return -1;
-    return ia - ib;
-  });
-});
-const folderExpanded = ref(false);
-const displayFolderTasks = computed(() =>
-  folderExpanded.value ? folderTasks.value : folderTasks.value.slice(0, FOLDER_SECTION_LIMIT)
-);
-const agentFolderCount = computed(() => folderTasks.value.length);
+/* 项目工作区 F3：项目任务（folderId 非空 / folderTask==='1'）统一由 FolderProjectTree 呈现（懒加载列表），
+   下方 displayGroups 只放未归项目的普通任务；筛选视图沿用 agentGroups 平铺。 */
 const displayGroups = computed(() => (props.variant === 'agent' ? agentGroups.value : grouped.value));
 const displayArchived = computed(() =>
   props.variant === 'agent' ? (taskFilter.value === 'archived' ? archived.value : []) : archivedExpanded.value
@@ -1111,7 +1074,12 @@ const emptyList = computed(() => {
   if (displayGroups.value.length > 0 || displayArchived.value.length > 0) {
     return false;
   }
-  return !(props.variant === 'agent' && taskFilter.value === 'recent' && folderTasks.value.length > 0);
+  if (props.variant === 'agent' && taskFilter.value === 'recent') {
+    // 左栏项目树里有项目（或项目列表还没读回来）就不算空
+    if (folderWorkspace.folders.length > 0) return false;
+    if (!folderWorkspace.loaded && folderWorkspace.loading) return false;
+  }
+  return true;
 });
 /** 批A 审查回修 P1-2：分组日界改北京自然日（cnDayDiff=now−item 天数），与 relTime 的
  *  「今天/昨天」判定同一套口径——修前浏览器本地零点与北京零点在时差窗内错开，会出现
@@ -1237,7 +1205,7 @@ const fpLoader = createFileContentLoader({
   errorMessage: (e, fallback) => fileErrorMessage(e, fallback)
 });
 const { content: fpContent, versions: fpVersions, loading: fpLoading, error: fpError } = fpLoader;
-/** ≥1280 常驻右栏 400px；更窄退成 86vw 抽屉（板 Q11） */
+/** ≥1280 常驻右栏 400px；更窄退成 88% 抽屉（板 Q11） */
 const mqFpWide = window.matchMedia('(min-width: 1280px)');
 const fpWide = ref(mqFpWide.matches);
 const syncFpWide = (e: MediaQueryListEvent) => {
@@ -1352,6 +1320,18 @@ const fpDoneCardIds = computed(() =>
 );
 watch(fpDoneCardIds, (ids) => filePanel.settleIfUnwritten(ids), { immediate: true });
 
+/** 项目任务里文件清单数量变了（助手写文件 / 删除 / 回收站恢复 / 上传）：顶行项目栏的「N 个文件」跟着重拉，
+ *  别让右栏 4 个、顶行还写 3 个（阶段 5 真机读图发现）；草稿不归属项目，不拉 */
+watch(
+  () => filePanel.state.files.length,
+  () => {
+    const fid = folderWorkspace.currentFolderId;
+    if (fid && !folderWorkspace.draftMode) {
+      void folderWorkspace.getInfo(fid, { force: true });
+    }
+  }
+);
+
 /** 文件栏停在什么上变了（文件 / 版本 / 模式 / 同一个文件又被写了一次）就重拉一次内容；
  *  每次都把文件栏现状整个交给加载器——迟到的结果、迟到的错误由它按序号作废 */
 async function loadFpContent(): Promise<void> {
@@ -1366,6 +1346,60 @@ watch(
 
 function onFpRetry() {
   void filePanel.refreshList();
+}
+
+// ===== WP-E：子智能体目录 / 只读子会话（仅 agent 工作台启用；会话页传空线程即停轮询） =====
+const subagentThreadId = computed(() => (props.variant === 'agent' ? state.threadId || '' : ''));
+const subagentPolling = useSubagentPolling(subagentThreadId);
+
+// 轮询在无活跃子体且无打开页签时停表；本轮新出现 dispatch_subagent 结果（含新建会话：
+// 首轮目录请求早于会话落库 404 后已停表）时按 runId 变化立刻唤醒一轮，否则摘要行详情与
+// 活跃中胶囊永远停在静态/缺失状态（2026-12-19 12 活体实测）。
+const dispatchRunIds = computed(() => dispatchRunIdsFromTurns(state.turns).join('|'));
+watch(dispatchRunIds, (ids) => {
+  if (ids) {
+    subagentPolling.refresh();
+  }
+});
+
+/** 摘要行 / 活动胶囊点开子体：确保右栏宿主打开，再切到该 run 的只读页签（同一 run 只开一个） */
+function onOpenSubagent(runId: string) {
+  if (!runId) {
+    return;
+  }
+  if (!filePanel.state.open) {
+    filePanel.openList();
+  }
+  const run = subagentStore.findRun(runId);
+  siderTabs.showChild(runId, { label: run?.name });
+}
+
+/** 胶囊底部「子智能体目录 · N ›」→ 右栏目录页签 */
+function openSubagentDirectory() {
+  if (!filePanel.state.open) {
+    filePanel.openList();
+  }
+  siderTabs.show('directory');
+}
+
+/** 右栏顶层「文件 / 审查」页签由 FilePanel 内部触发回写（embedded 模式） */
+function onSideTab(tab: 'files' | 'review') {
+  siderTabs.show(tab);
+}
+
+/** 活动胶囊行尾「停止」→ 停止接口 + 人话提示 + 立即刷新目录 */
+async function onStopSubagent(runId: string) {
+  if (!runId || !state.threadId) {
+    return;
+  }
+  try {
+    const res = await stopSubagentRun(runId, state.threadId);
+    ElMessage.success(res?.message || '已停止子智能体');
+  } catch (e) {
+    ElMessage.error(await fileErrorMessage(e, '停止失败，请稍后再试'));
+  } finally {
+    subagentPolling.refresh();
+  }
 }
 /** 答案区板 Q5-1（2026-12-17）：文件/审查行「引用」→ 输入框上方引用条 */
 function onFpQuote(ref: FileQuoteRef) {
@@ -1472,7 +1506,8 @@ const capsuleItems = computed(() =>
         turns: state.turns,
         todoItems: state.todoItems,
         sending: state.sending,
-        askPending: !!askCard.value
+        askPending: !!askCard.value,
+        subagentRuns: subagentStore.allRuns()
       })
     : []
 );
@@ -1782,9 +1817,22 @@ function onPlanCancel(planId?: string) {
     });
 }
 
-async function onNewSession() {
+async function onNewSession(payload?: { folderId?: string | null }) {
   if (!(await interruptGuard.proceed('new'))) {
     return;
+  }
+  // 项目工作区 F6 / 契约 §10：当前草稿有未发文字 / 待发附件时先确认（保留草稿 / 丢弃 / 取消）
+  if (!(await folderWorkspace.confirmDraftChange('new'))) {
+    return;
+  }
+  // 新任务继承规则（契约 §8）：显式带 folderId 优先；否则继承当前打开会话的项目（仅未归档）；
+  // 否则空白草稿。普通任务 / 已归档项目 / 找不到项目都不继承。
+  let nextFolderId: string | null = folderKey(payload?.folderId);
+  if (nextFolderId === null) {
+    const curFolder = folderKey(selected.value?.folderId);
+    if (curFolder && folderWorkspace.folderById(curFolder)?.archived === false) {
+      nextFolderId = curFolder;
+    }
   }
   // 手机上点「新会话」后收起历史抽屉，新对话区直接可见
   sideOpen.value = false;
@@ -1795,6 +1843,7 @@ async function onNewSession() {
   selectedId.value = '';
   // 搜索词一起清：不清的话新会话列表会被上一次的关键字过滤，用户以为会话没了
   kw.value = '';
+  folderWorkspace.startDraft(nextFolderId);
 }
 
 /** 列表分页（AU-19）：后端 clamp pageSize=100，此前只拉 50 条弃 total——
@@ -1888,6 +1937,9 @@ async function doLoadConversations(silent: boolean) {
       convTotal.value = res?.total ?? head.length;
       convPageNum.value = 1;
     }
+    // 项目工作区 F3：会话列表刷新后项目任务缓存作废；草稿转正后以真实行的 folderId 为准再对齐一次
+    folderTreeRef.value?.invalidateTasks();
+    syncFolderFromConversationList();
   } catch {
     /* 失败保持现有列表（request 层已 toast），勿变 unhandled rejection */
   } finally {
@@ -1942,8 +1994,9 @@ async function loadMoreConversations() {
   }
 }
 
-/** 打开会话：DB messages 重放进单例（rebuildFromHistory 同步 threadId+清队列，P1-4/P1-3） */
-async function openConversation(c: AssistantConversation) {
+/** 打开会话：DB messages 重放进单例（rebuildFromHistory 同步 threadId+清队列，P1-4/P1-3）
+ *  opts.skipDraftGuard：程序自动打开刚新建的任务（上传完成）时跳过草稿确认——草稿文字跟着带进新任务 */
+async function openConversation(c: AssistantConversation, opts: { skipDraftGuard?: boolean } = {}) {
   // 自查回修(dspro P2)：临时行=当前正在用的会话本身，点它只对齐选中态即可——
   // 走下方真实加载会拿 'tmp' 打 messages 接口报"会话加载失败"
   if (c.id === 'tmp') {
@@ -1962,6 +2015,12 @@ async function openConversation(c: AssistantConversation) {
   }
   // B1：生成中切到别的会话先确认；取消则不改选中、不停流、不离开当前视图
   if (!(await interruptGuard.proceed('switch', c.threadId))) {
+    return;
+  }
+  // 项目工作区 F6 / 契约 §10 / H01：从草稿或别的会话切过来，当前草稿有未发文字 / 待发附件先确认（保留 / 丢弃 / 取消）；
+  // 同一会话重开（自动压缩重放 / 在途轮恢复）不弹——threadId 没变，草稿不会被清
+  const sameConversation = !state.draftMode && state.threadId === c.threadId;
+  if (!sameConversation && !opts.skipDraftGuard && !(await folderWorkspace.confirmDraftChange('switch'))) {
     return;
   }
   // Q4：子页视图里只恢复会话数据，不跳回 /agent 首页
@@ -1998,6 +2057,8 @@ async function openConversation(c: AssistantConversation) {
     const issueRows = issues?.data ?? [];
     // 空会话也走 applyHistory：保 threadId（AU-16）且把「更早」游标复位
     applyHistory(list, c.threadId, issueRows, c.id);
+    // 项目工作区 F6：把当前会话的项目归属同步进共享状态（文件面板共享文件标签 / 草稿继承都读它）
+    folderWorkspace.enterConversation(c.threadId, folderKey(c.folderId), { archived: c.status === 'ARCHIVED' });
     state.curConvArchived = archived;
     // B2：历史已落到单例（threadId 切到新会话）再撤 opening，之后发送才放行
     openingGuard.commit(mySeq);
@@ -2105,6 +2166,11 @@ function watchPageRemote(c: AssistantConversation) {
 /** 作用域切换：清旧作用域内存态（列表/选中/在途），按新格重载会话；服务端数据不动 */
 async function handleScopeChange() {
   scopeTick.value += 1;
+  if (props.variant === 'agent') {
+    abortUploadForScopeChange();
+    folderWorkspace.reset();
+    void folderWorkspace.load();
+  }
   const id = identityFromUser(userStore);
   const nextScope = getActiveScope();
   initConvPins(id, nextScope);
@@ -2141,6 +2207,11 @@ async function handleScopeChange() {
 }
 function syncScopeFromStore() {
   scopeTick.value += 1;
+  if (props.variant === 'agent') {
+    abortUploadForScopeChange();
+    folderWorkspace.reset();
+    void folderWorkspace.load();
+  }
   ensureAssistantScope(identityFromUser(userStore));
 }
 const offScopeChange = subscribeScopeChange(() => {
@@ -2150,6 +2221,9 @@ window.addEventListener('tenant-changed', syncScopeFromStore);
 watch(() => [userStore.tenantId, userStore.userId], syncScopeFromStore);
 
 onMounted(async () => {
+  if (props.variant === 'agent') {
+    void folderWorkspace.load();
+  }
   await loadConversations();
 });
 
@@ -2181,6 +2255,12 @@ onBeforeUnmount(() => {
 /** BN-10 原型 Esc 分层（B3 统一纯函数）：重命名 → pendingAsk/help → 菜单/侧栏/输入区弹层 → gate → 生成中 stop */
 function onPageEsc(e: KeyboardEvent) {
   if (e.key !== 'Escape') {
+    return;
+  }
+  // 上传弹框整块开在页面上时 Esc 归弹框管：确认态 = 取消、结束态 = 关闭、上传中不可关。
+  // 页面这层挂在 document 上、比弹框（挂在 window 上）先收到按键，不在这里让开就会先一步停掉生成 / 关掉侧栏
+  // （2026-12-20 审查查出）。最小化成胶囊时弹框不接 Esc，页面照常处理
+  if (uploadDialogModal.value) {
     return;
   }
   const t = e.target as HTMLElement | null;
@@ -2259,6 +2339,10 @@ onBeforeUnmount(() => {
 });
 // 路由离开弹栈归还绑定（批H P1-5）：抽屉 layout 常驻不重挂，不清会永久占用失效的 composerRef
 onUnmounted(() => {
+  if (props.variant === 'agent') {
+    uploadRunSeq += 1;
+    folderWorkspace.reset();
+  }
   offScopeChange();
   window.removeEventListener('tenant-changed', syncScopeFromStore);
   getAssistant(userStore.userId).unbind(hostBinding);
@@ -2299,56 +2383,145 @@ async function restoreSession(threadId: string, draft?: string, title?: string) 
   }
 }
 
-/* ===== 图标接线板 Q1补-1（2026-12-18）：文件夹区——选本地文件夹 → 命名 → 建文件夹任务 → 传副本 ===== */
+/* ===== 项目工作区（F3 / F5 / F6 / 契约 §3、§4）：项目树 + 上传编排 + 图标弹框 + 文件面板联动 ===== */
 const folderAccept = SERVED_EXT.map((e) => `.${e}`).join(',');
 const folderDirInputRef = ref<HTMLInputElement | null>(null);
-const folderDialogOpen = ref(false);
-const folderCreating = ref(false);
-const folderNameDraft = ref('');
-const folderPlan = ref<UploadPlan<{ relPath: string; size: number; file: File }> | null>(null);
-/** 追加上传目标：null=新建文件夹任务；非空=给已有文件夹任务追加文件夹 */
-const folderAppendTarget = ref<AssistantConversation | null>(null);
-const folderProgress = ref({ done: 0, total: 0 });
-/** 新建文件夹任务失败重试时复用同一 threadId（后端按 threadId 幂等；换 id 重试会留下两条空任务） */
+const folderTreeRef = ref<InstanceType<typeof FolderProjectTree> | null>(null);
+/** 新建项目失败重试时复用同一 threadId（后端按 threadId 幂等；换 id 重试会留下两条空任务）。
+ *  只在同一次弹框里复用：关掉弹框再打开就换新号（关弹框时清掉，见 closeUploadDialog） */
 let pendingFolderTaskId = '';
-const folderMenuId = ref<number | string>('');
-const folderNameValid = computed(() => {
-  const n = folderNameDraft.value.trim();
-  return n.length >= 1 && n.length <= 60;
+/** 点 ＋ 后等待目录选择：null = 新建项目，非空 = 追加到该项目 */
+let pendingUploadFolderId: string | null = null;
+/** 上传编排代数：切作用域 / 卸载 / 新一轮上传都会递增，旧异步返回一律丢弃（不抢焦点） */
+let uploadRunSeq = 0;
+/** 弹框确认后、追加模式下查任务号的那一小会儿：挡住主按钮重复点击（同一次上传不许发两遍） */
+let uploadConfirmBusy = false;
+/** 还在传的每一批对应的那一轮上传（按批次键记；同一项目后发起的那一轮盖前面的）。
+ *  关掉后来的确认弹框、回到上一批的进度胶囊时，按它把弹框交回那一轮：标题按新建 / 追加写、「重试失败项」认它的项目、
+ *  它传完的收尾（弹框变结束态 / 胶囊收起）也归它管 */
+const uploadRounds = new Map<string, UploadSettleCtx>();
+/** 项目行「查看文件」的异步序号：晚回的旧请求不许抢焦点 */
+let projectViewSeq = 0;
+
+interface FolderUploadUi {
+  visible: boolean;
+  mode: 'create' | 'append';
+  phase: 'confirm' | 'creating' | 'uploading' | 'settled';
+  plan: UploadPlan<{ relPath: string; size: number; file: File }> | null;
+  defaultName: string;
+  /** 本地文件夹名超过 60 个字：默认名只截了前 60 个，弹框要提示一声（不静默截） */
+  nameTruncated: boolean;
+  targetName: string;
+  usedBytes: number;
+  targetFolderId: string | null;
+  limitBytes: number;
+  threadId: string;
+}
+const upload = reactive<FolderUploadUi>({
+  visible: false,
+  mode: 'create',
+  phase: 'confirm',
+  plan: null,
+  defaultName: '',
+  nameTruncated: false,
+  targetName: '',
+  usedBytes: 0,
+  targetFolderId: null,
+  limitBytes: SESSION_MAX_BYTES,
+  threadId: ''
 });
-const folderDialogTitle = computed(() => {
-  const t = folderAppendTarget.value;
-  return t ? `上传到「${displayTitle(t)}」` : '添加文件夹';
-});
-const folderPlanSummary = computed(() => {
-  const p = folderPlan.value;
-  if (!p) return '';
-  return `将上传 ${p.accepted.length} 个文件（${formatSize(p.totalBytes)}）${p.rejected.length ? `；跳过 ${p.rejected.length} 个` : ''}`;
-});
-const folderProgressText = computed(() => {
-  const { done, total } = folderProgress.value;
-  return total > 0 ? `正在上传 ${done}/${total}…` : '正在创建文件夹任务…';
-});
-let folderRunId = 0;
+const uploadMinimized = computed(() => folderUploadStore.current?.minimized === true);
+/** 传给弹框的「最小化」：只在上传阶段、且当前批次确实最小化时才为 true。
+ *  上一批（别的项目）留下的最小化状态不许传给新打开的确认弹框——那会让它不接 Esc、不聚焦（2026-12-20 审查查出） */
+const uploadDialogMinimized = computed(() => upload.phase === 'uploading' && uploadMinimized.value);
+/** 上传弹框此刻是否整块遮罩开在页面上（确认 / 创建中 / 上传中未最小化 / 结束）；最小化成进度胶囊时为 false */
+const uploadDialogModal = computed(() => upload.visible && !uploadDialogMinimized.value);
+/** 现有未归档项目的名字：上传弹框按输入框里的名字现算重名提醒（归档项目不占名字） */
+const uploadExistingNames = computed(() => folderWorkspace.folders.filter((f) => f.archived !== true).map((f) => String(f.name ?? '').trim()));
+
+/** 错误文字统一走 organizeErrorMessage：后端人话 → 业务错误自带的话 → 中文兜底（断网 / 网关出错时不把英文给用户看） */
+function folderErrText(e: unknown, fallback: string): string {
+  return organizeErrorMessage(e, fallback);
+}
+/** 换了作用域 / 账号 / 租户、或退出了登录：上一个身份的上传一律作废——在传的中止、排队的不传、弹框关掉复位、
+ *  待复用的任务编号清掉、晚回来的创建 / 查询结果全部丢弃（上传轮次 +1）。原先这里只重置了项目列表：创建到一半的弹框
+ *  永远停在「正在创建项目…」、最小化的进度胶囊一直挂着、没传完的批次换个账号接着发（2026-12-20 审查查出） */
+function abortUploadForScopeChange() {
+  uploadRunSeq += 1;
+  pendingFolderTaskId = '';
+  pendingUploadFolderId = null;
+  upload.visible = false;
+  upload.plan = null;
+  upload.nameTruncated = false;
+  upload.usedBytes = 0;
+  upload.threadId = '';
+  upload.phase = 'confirm';
+  folderUploadStore.dismissAll();
+  uploadRounds.clear();
+}
 function newThreadId(): string {
   return typeof crypto !== 'undefined' && crypto.randomUUID
     ? crypto.randomUUID()
     : 'r-' + Date.now() + '-' + Math.random().toString(36).slice(2);
 }
-function pickFolderForTask() {
-  folderAppendTarget.value = null;
-  folderDirInputRef.value?.click();
+
+/** 打开「上传文件夹」：null = 新建项目，非空 = 追加到该项目；随后触发隐藏的 webkitdirectory input */
+function openFolderUpload(folderId?: string | null) {
+  pendingUploadFolderId = folderKey(folderId);
+  const input = folderDirInputRef.value;
+  if (!input) {
+    return;
+  }
+  input.value = '';
+  input.click();
 }
-function appendFolderToTask(c: AssistantConversation) {
-  folderAppendTarget.value = c;
-  folderDirInputRef.value?.click();
+
+/** 本地目录名：取第一个相对路径的首段（没有就空串，调用方回落「未命名项目」） */
+function localDirName(entries: Array<{ relPath: string }>): string {
+  const firstRel = entries[0]?.relPath || '';
+  const seg = firstRel.split(/[\\/]/).filter(Boolean)[0] || '';
+  return seg.trim();
 }
+
+/** 追加到已有项目时算已用字节：用该项目任一任务的文件清单求和；拿不到按 0 算（后端仍兜底） */
+async function folderUsedBytes(folderId: string): Promise<number> {
+  try {
+    const tasks = await listFolderTasks(folderId, 1, 0);
+    const tid = tasks?.[0]?.threadId;
+    if (!tid) {
+      return 0;
+    }
+    const rows = await listWorkspaceFiles(tid);
+    return (rows ?? []).reduce((sum, f) => sum + (f.bytes || 0), 0);
+  } catch {
+    return 0;
+  }
+}
+
+async function firstFolderThreadId(folderId: string): Promise<string> {
+  try {
+    const tasks = await listFolderTasks(folderId, 1, 0);
+    return tasks?.[0]?.threadId || '';
+  } catch {
+    return '';
+  }
+}
+
+/** 选完本地目录：预检 → 打开确认弹框（phase=confirm）；一个都不收也打开，由弹框显示「没有可上传的文件」 */
 async function onFolderDirChange(e: Event) {
   const input = e.target as HTMLInputElement;
   const files = Array.from(input.files ?? []);
   input.value = '';
+  const targetId = pendingUploadFolderId;
+  pendingUploadFolderId = null;
   if (files.length === 0) {
-    folderAppendTarget.value = null;
+    // 一个文件都没拿到，有两种情况，浏览器给的完全一样（change 事件 + 0 个文件；2026-12-20 真机实测）：
+    // ① 选的是空文件夹；② 新版 Chrome 选完文件夹后自己还会再问一次「要上传 N 个文件吗」，用户在那里点了取消。
+    // 在系统窗口里直接点「取消」是另一种事件（cancel），不进这里、静默。
+    // → 打开弹框说明「项目里没有可上传的文件」，不静默、不建空任务。
+    // 和选到了文件一样算新的一轮（2026-12-20 审查查出）：之前选的那个目录还在算已用空间，晚回来不许再盖一个确认弹框上来
+    openEmptyUploadDialog(targetId);
+    uploadRunSeq += 1;
     return;
   }
   const entries = files.map((f) => ({
@@ -2356,150 +2529,615 @@ async function onFolderDirChange(e: Event) {
     size: f.size,
     file: f
   }));
-  const appendTo = folderAppendTarget.value;
-  // 追加到已有文件夹任务时按「剩余配额」预检（已用字节从清单算；拉不到清单按 0 算，后端仍会兜底）
-  let used = 0;
-  if (appendTo) {
-    try {
-      const rows = await listWorkspaceFiles(appendTo.threadId);
-      used = (rows ?? []).reduce((sum, f) => sum + (f.bytes || 0), 0);
-    } catch {
-      used = 0;
+  const mode: 'create' | 'append' = targetId ? 'append' : 'create';
+  const appendFolder = targetId ? folderWorkspace.folderById(targetId) ?? null : null;
+  const run = ++uploadRunSeq;
+  const epoch = currentScopeEpoch();
+  let usedBytes = 0;
+  if (targetId) {
+    usedBytes = await folderUsedBytes(targetId);
+    if (run !== uploadRunSeq || !isScopeEpochCurrent(epoch)) {
+      return;
     }
   }
-  const plan = planFolderUpload(entries, Math.max(0, SESSION_MAX_BYTES - used));
-  if (plan.accepted.length === 0) {
-    // 一个都不收：不弹命名框、不建任务（空文件夹 / 全被跳过 / 全超限）
-    pushToast(folderUploadSummary(plan), plan.rejected.length > 0 ? 'err' : 'ok');
-    folderAppendTarget.value = null;
+  const limitBytes = mode === 'create' ? SESSION_MAX_BYTES : Math.max(0, SESSION_MAX_BYTES - usedBytes);
+  // 这里永远是放进项目：跳过原因里要说「项目」，不能沿用会话文件夹那套话术
+  const plan = planFolderUpload(entries, limitBytes, '项目');
+  const dirName = localDirName(entries) || '未命名项目';
+  const defaultName = truncateFolderName(dirName);
+  upload.mode = mode;
+  upload.phase = 'confirm';
+  upload.plan = plan;
+  upload.defaultName = defaultName;
+  upload.nameTruncated = mode === 'create' && folderNameLength(dirName) > FOLDER_NAME_MAX;
+  upload.targetFolderId = targetId;
+  upload.targetName = appendFolder?.name ?? '';
+  upload.usedBytes = usedBytes;
+  upload.limitBytes = limitBytes;
+  upload.threadId = '';
+  pendingFolderTaskId = '';
+  upload.visible = true;
+}
+
+/** 空文件夹：弹框只说明「项目里没有可上传的文件」，不建项目、不建任务 */
+function openEmptyUploadDialog(targetId: string | null) {
+  const appendFolder = targetId ? (folderWorkspace.folderById(targetId) ?? null) : null;
+  upload.mode = targetId ? 'append' : 'create';
+  upload.phase = 'confirm';
+  upload.plan = null;
+  upload.defaultName = '';
+  upload.nameTruncated = false;
+  upload.targetFolderId = targetId;
+  upload.targetName = appendFolder?.name ?? '';
+  upload.usedBytes = 0;
+  upload.threadId = '';
+  pendingFolderTaskId = '';
+  upload.visible = true;
+}
+
+function closeUploadDialog() {
+  const wasVisible = upload.visible;
+  upload.visible = false;
+  upload.plan = null;
+  upload.nameTruncated = false;
+  upload.usedBytes = 0;
+  if (upload.phase === 'confirm') {
     pendingFolderTaskId = '';
-    return;
   }
-  folderPlan.value = plan;
-  pendingFolderTaskId = '';
-  const firstRel = plan.accepted[0].relPath || '';
-  const seg = firstRel.split(/[\\/]/).filter(Boolean)[0] || '';
-  folderNameDraft.value = appendTo ? displayTitle(appendTo) : (seg || '文件夹').slice(0, 60);
-  folderProgress.value = { done: 0, total: plan.accepted.length };
-  folderDialogOpen.value = true;
-}
-function onFolderDialogBeforeClose(done: () => void) {
-  if (folderCreating.value) return;
-  folderPlan.value = null;
-  folderAppendTarget.value = null;
-  pendingFolderTaskId = '';
-  done();
-}
-function cancelFolderDialog() {
-  if (folderCreating.value) return;
-  folderDialogOpen.value = false;
-  folderPlan.value = null;
-  folderAppendTarget.value = null;
-  pendingFolderTaskId = '';
-}
-async function confirmFolderTask() {
-  if (folderCreating.value) return;
-  const plan = folderPlan.value;
-  if (!plan || plan.accepted.length === 0) return;
-  const appendTo = folderAppendTarget.value;
-  const name = folderNameDraft.value.trim();
-  if (!appendTo && !folderNameValid.value) {
-    pushToast('文件夹名称须为 1-60 个字符', 'err');
-    return;
+  if (upload.phase !== 'uploading' && upload.phase !== 'creating') {
+    upload.phase = 'confirm';
   }
-  folderCreating.value = true;
-  const run = ++folderRunId;
-  folderProgress.value = { done: 0, total: plan.accepted.length };
-  let task: AssistantConversation;
-  try {
-    if (appendTo) {
-      task = appendTo;
-    } else {
-      const tid = pendingFolderTaskId || (pendingFolderTaskId = newThreadId());
-      const res: any = await createFolderTask(tid, name);
-      const row = (res?.data ?? res) as AssistantConversation;
-      if (!row || !row.threadId) {
-        throw new Error(res?.msg || '文件夹任务创建失败');
-      }
-      pendingFolderTaskId = '';
-      task = row;
+  // 关掉的是后来又打开的那个弹框，而还有项目在后台传着（之前点过「最小化」）：关完回到它的进度胶囊，
+  // 别把查看进度的入口一起关没（2026-12-20 审查查出；项目行上的进度不受影响）。
+  // 弹框同时交回那一轮上传管（给它换一个新的轮次号）：不交的话它传完时收尾仍判「弹框归新一轮」，
+  // 胶囊永远停在「上传中 n/n」不收（2026-12-20 真机查出）；标题、「重试失败项」认的项目也要跟着换回来。
+  // 认不出是哪一轮（不是这个页面发起的批次）就不接：接了也没有人替它收尾
+  if (upload.phase === 'confirm' && folderUploadStore.resumeMinimizedInflight()) {
+    const inflight = folderUploadStore.current;
+    const round = inflight ? uploadRounds.get(folderUploadKey(inflight.folderId, inflight.threadId)) : undefined;
+    if (round) {
+      uploadRunSeq += 1;
+      round.run = uploadRunSeq;
+      upload.mode = round.mode;
+      upload.targetFolderId = round.folderId;
+      upload.targetName = round.folderName;
+      upload.threadId = round.threadId;
+      upload.phase = 'uploading';
+      upload.visible = true;
     }
-  } catch (e: any) {
-    if (run !== folderRunId) return;
-    folderCreating.value = false;
-    pushToast(e?.message || e?.msg || '文件夹任务创建失败，请稍后再试', 'err');
+  }
+  if (!wasVisible) {
     return;
   }
-  let failed = 0;
-  let firstErr = '';
-  let done = 0;
-  for (const item of plan.accepted) {
+  // 弹框是从「选择项目」菜单 / 项目行菜单里点出来的：打开时焦点所在的那个菜单项随菜单卸载已经不在页面上，
+  // 弹框自己的「焦点还原」落空 → 焦点掉在页面上（键盘用户按 Tab 得从头走）。这里接回输入框；触屏不抢（会弹软键盘）
+  void nextTick(() => {
+    if (typeof document === 'undefined' || document.activeElement !== document.body) {
+      return;
+    }
+    if (typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches) {
+      return;
+    }
+    composerRef.value?.focus?.();
+  });
+}
+
+function onUploadVisible(v: boolean) {
+  if (v) {
+    upload.visible = true;
+    return;
+  }
+  if (upload.phase === 'confirm') {
+    // 确认态关掉 = 取消：同样作废这一轮（弹框三条关闭路径都走 cancel 事件，这里兜底）
+    onUploadCancel();
+    return;
+  }
+  if (upload.phase === 'settled') {
+    closeUploadDialog();
+    return;
+  }
+  // 创建中不可关闭；上传中关闭 = 最小化（弹框右上角关闭走 @minimize，这里兜底）
+  if (upload.phase === 'uploading') {
+    folderUploadStore.minimize();
+  }
+}
+
+function onUploadCancel() {
+  if (upload.phase !== 'confirm') {
+    return;
+  }
+  // 取消 = 这一轮作废（上传轮次 +1）：追加到已有项目时点了「开始上传」要先查任务号，那一会儿弹框还在确认态、
+  // 还能取消——不递增的话查完照样开始上传（2026-12-20 审查查出）
+  uploadRunSeq += 1;
+  closeUploadDialog();
+}
+
+function onUploadMinimize() {
+  folderUploadStore.minimize();
+}
+function onUploadRestore() {
+  folderUploadStore.restore();
+}
+function onUploadRetryFailed() {
+  const key = upload.targetFolderId ? folderUploadKey(upload.targetFolderId) : '';
+  if (!key) {
+    return;
+  }
+  upload.phase = 'uploading';
+  void folderUploadStore.retryFailed(key);
+}
+
+/** 弹框确认：新建 → createFolderTask（失败重试复用同一 threadId）→ load(true)；追加 → 用项目任一任务 threadId */
+async function onUploadConfirm(name: string) {
+  if (upload.phase !== 'confirm' || uploadConfirmBusy) {
+    return;
+  }
+  const plan = upload.plan;
+  if (!plan || plan.accepted.length === 0) {
+    return;
+  }
+  const run = ++uploadRunSeq;
+  const epoch = currentScopeEpoch();
+  const mode = upload.mode;
+  let folderId: string | null = upload.targetFolderId;
+  let folderName = upload.targetName;
+  let threadId = '';
+  let createdRow: AssistantConversation | null = null;
+
+  if (mode === 'create') {
+    const trimmed = String(name ?? '').trim();
+    const nameLen = folderNameLength(trimmed);
+    if (nameLen < 1 || nameLen > FOLDER_NAME_MAX) {
+      pushToast('项目名称须为 1-60 个字', 'err');
+      return;
+    }
+    upload.phase = 'creating';
     try {
-      await uploadWorkspaceFile(task.threadId, asFlatFile(item.file, item.relPath));
-    } catch (e: any) {
-      failed += 1;
-      if (!firstErr) firstErr = e?.message || e?.msg || '上传失败';
+      const tid = pendingFolderTaskId || (pendingFolderTaskId = newThreadId());
+      const res: any = await createFolderTask(tid, trimmed);
+      const row = (res?.data ?? res) as AssistantConversation;
+      // 两个防御分支只用固定文案：200 响应里的 msg 恒为「操作成功」，拿它当失败原因会弹一条红色的「操作成功」
+      // （2026-12-20 审查查出）。取错误文字的规则不变：业务错误自带的话 → 中文兜底
+      if (!row || !row.threadId) {
+        throw new BusinessError(500, '项目创建失败');
+      }
+      const fid = folderKey(row.folderId);
+      if (!fid) {
+        throw new BusinessError(500, '项目创建失败');
+      }
+      folderId = fid;
+      folderName = trimmed;
+      threadId = row.threadId;
+      createdRow = row;
+      pendingFolderTaskId = '';
+    } catch (e: unknown) {
+      if (run !== uploadRunSeq) {
+        return;
+      }
+      upload.phase = 'confirm';
+      pushToast(folderErrText(e, '项目创建失败，请稍后再试'), 'err');
+      return;
+    }
+    if (run !== uploadRunSeq || !isScopeEpochCurrent(epoch)) {
+      return;
+    }
+    upload.targetFolderId = folderId;
+    upload.targetName = folderName;
+    await folderWorkspace.load(true);
+    if (run !== uploadRunSeq || !isScopeEpochCurrent(epoch)) {
+      return;
+    }
+  } else {
+    if (!folderId) {
+      upload.phase = 'confirm';
+      return;
+    }
+    // 查这个项目下哪条任务还要一会儿：这一会儿弹框仍在确认态、主按钮还能点，挡住重复点击（同一次上传不许发两遍）
+    uploadConfirmBusy = true;
+    try {
+      threadId = await firstFolderThreadId(folderId);
     } finally {
-      done += 1;
-      folderProgress.value = { done, total: plan.accepted.length };
+      uploadConfirmBusy = false;
+    }
+    if (run !== uploadRunSeq || !isScopeEpochCurrent(epoch)) {
+      return;
+    }
+    if (!threadId) {
+      threadId = newThreadId();
     }
   }
-  if (run !== folderRunId) {
-    folderCreating.value = false;
+
+  upload.phase = 'uploading';
+  upload.threadId = threadId;
+  const ctx: UploadSettleCtx = {
+    run,
+    epoch,
+    mode,
+    folderId: folderId as string,
+    folderName,
+    threadId,
+    createdRow,
+    opened: false,
+    // 发起上传那一刻人在哪（空白新任务 / 某个项目的新任务草稿 / 某条任务）、输入框里已有什么字：
+    // 上传结束时人还在这里、没在等回答、也没再动输入框，才自动打开新任务
+    originThreadId: state.threadId,
+    originDraftFolderId: folderWorkspace.draftFolderId,
+    originDraftText: composerRef.value?.draftText ?? ''
+  };
+  uploadRounds.set(folderUploadKey(folderId, threadId), ctx);
+  try {
+    await folderUploadStore.startUpload({
+      folderId,
+      folderName,
+      threadId,
+      files: plan.accepted,
+      limitBytes: upload.limitBytes,
+      // 同一项目上一批还在传时这一批排在它后面等；等的过程中用户换了账号 / 作用域，就不再开始
+      abandoned: () => !isScopeEpochCurrent(epoch),
+      onSettled: (batch: FolderUploadBatch) => {
+        void handleUploadSettled(batch, ctx);
+      }
+    });
+  } catch (e: unknown) {
+    if (run === uploadRunSeq) {
+      upload.phase = 'settled';
+      pushToast(folderErrText(e, '上传失败，请稍后再试'), 'err');
+    }
+  }
+}
+
+interface UploadSettleCtx {
+  run: number;
+  epoch: number;
+  mode: 'create' | 'append';
+  folderId: string;
+  folderName: string;
+  threadId: string;
+  createdRow: AssistantConversation | null;
+  opened: boolean;
+  /** 发起上传那一刻的当前任务号（空白新任务 = null） */
+  originThreadId: string | null;
+  /** 发起上传那一刻新任务草稿所属的项目（没选项目 = null） */
+  originDraftFolderId: string | null;
+  /** 发起上传那一刻输入框里的文字：结束时变了 = 人上传期间在打字 */
+  originDraftText: string;
+}
+
+/** 上传结束（全部成功或部分失败触发；重试后再次触发）：摘要 toast + 失效信息卡/任务缓存 + 刷新列表 */
+async function handleUploadSettled(batch: FolderUploadBatch, ctx: UploadSettleCtx) {
+  if (!isScopeEpochCurrent(ctx.epoch)) {
+    return; // 已切作用域 / 切账号：丢弃。工作台卸载不改作用域纪元，靠下面的「不是最新一轮」挡住弹框收尾（提示与列表刷新照常）
+  }
+  // 结算数字在第一个 await 之前先记下来（2026-12-20 审查查出）：下面刷新列表要等一会儿，这一会儿用户点了
+  // 「重试失败项」，批次里的失败数会被清零重传，等刷新完再读就会把提示说成「失败 0 个」
+  const firstFailure = batch.failures?.[0];
+  const failedPart = firstFailure
+    ? `（${firstFailure.name ? firstFailure.name + '：' : ''}${firstFailure.reason || '上传失败'}）`
+    : '';
+  const done = batch.done;
+  const failed = batch.failed;
+  const skipped = batch.skipped;
+  // 后来又开过新一轮上传（这个批次最小化后又选了目录 / 又传了一个文件夹）：弹框、气泡、焦点都归新一轮，
+  // 旧批次的收尾不碰它们；但「传完了 / 有文件失败」必须照常说、项目下的任务列表也照常刷新。
+  // 2026-12-20 真机：A 最小化 → 再传 B，A 传完一个字不出，A 里有文件失败也一个字不出（原先这里第一行就整段丢弃）
+  const superseded = ctx.run !== uploadRunSeq;
+  if (!superseded) {
+    upload.phase = 'settled';
+    // 最小化着的批次结束：不把摘要弹框弹回页面上挡人（计划 H16「上传不锁死页面」）。弹框的阶段一变就会按
+    // 「没最小化」画出来，所以必须赶在第一个 await 之前关掉；摘要走下面的提示，失败清单与重试留在顶行与文件面板
+    // （打开这个项目下的任务就能看到）
+    if (batch.minimized === true) {
+      closeUploadDialog();
+    }
+  }
+  const folderId = folderKey(batch.folderId ?? ctx.folderId) ?? ctx.folderId;
+  folderWorkspace.invalidateInfo(folderId);
+  folderTreeRef.value?.invalidateFolder(folderId);
+  await loadConversations(true);
+  if (!isScopeEpochCurrent(ctx.epoch)) {
     return;
   }
-  folderCreating.value = false;
-  folderDialogOpen.value = false;
-  folderPlan.value = null;
-  folderAppendTarget.value = null;
-  await loadConversations(true);
-  const created = conversations.value.find((c) => c.threadId === task.threadId);
-  const target = created ?? task;
-  await openConversation(target);
-  const opened = state.threadId === target.threadId;
-  if (opened) filePanel.openList();
-  const openHint = opened ? '' : '（可在左侧文件夹区打开）';
-  if (failed === 0) {
-    pushToast(
-      appendTo
-        ? `已上传 ${plan.accepted.length} 个文件到「${displayTitle(task)}」${plan.rejected.length ? `，跳过 ${plan.rejected.length} 个` : ''}`
-        : `已创建文件夹任务「${displayTitle(task)}」：上传 ${plan.accepted.length} 个文件${plan.rejected.length ? `，跳过 ${plan.rejected.length} 个` : ''}${openHint}`,
-      plan.rejected.length ? 'info' : 'ok'
-    );
-  } else {
-    pushToast(
-      appendTo
-        ? `已上传到「${displayTitle(task)}」：${plan.accepted.length - failed} 个成功、${failed} 个失败（${firstErr}）；失败的可稍后在输入框「＋ → 上传到会话文件夹」重传${plan.rejected.length ? `，另跳过 ${plan.rejected.length} 个` : ''}`
-        : `已创建文件夹任务「${displayTitle(task)}」：上传 ${plan.accepted.length - failed} 个成功、${failed} 个失败（${firstErr}）；失败的可稍后在输入框「＋ → 上传到会话文件夹」重传${plan.rejected.length ? `，另跳过 ${plan.rejected.length} 个` : ''}${openHint}`,
-      'err'
-    );
+  folderTreeRef.value?.invalidateFolder(folderId);
+  // 提示排在「是不是最新一轮」的判断之前：刷新列表的这一会儿用户又发起了新上传，也不能把这批的完成 / 失败吞掉
+  pushToast(
+    `「${ctx.folderName || '项目'}」上传完成：成功 ${done} 个 / 失败 ${failed} 个 / 跳过 ${skipped} 个${failedPart}`,
+    failed > 0 ? 'err' : skipped > 0 ? 'info' : 'ok'
+  );
+  if (superseded || ctx.run !== uploadRunSeq) {
+    return; // 弹框、焦点、右栏都归新一轮上传管
+  }
+  // 当前打开的就是这个项目里的会话：让右栏文件清单也强制刷新（面板没挂载时由下次显式打开刷新兜底）
+  if (state.threadId && !state.draftMode && folderWorkspace.threadFolderId === folderId) {
+    void filePanel.refreshList({ force: true });
+  }
+  if (ctx.mode !== 'create' || ctx.opened) {
+    return;
+  }
+  // 新任务只在这一刻自动打开一次（重试后再次结束也不拉）：人已经切到别的任务 / 别的项目就只留提示，
+  // 不把人拉回来——计划 F2-5「异步返回时若已切走，不自动打开」（真机上曾出现：人在别的任务里打字，
+  // 上传一结束页面被换成新任务，后面的字打进了新任务）
+  ctx.opened = true;
+  // 人正在等回答，或者上传期间在输入框里动过字（打了一半的问题 / 改了已有草稿）：同样只留提示，不自动打开——
+  // 打开别的任务会先弹「中断生成」的确认；不弹确认时正在打的字会落到新任务的输入框里（2026-12-20 审查查出）
+  if (
+    state.sending ||
+    (composerRef.value?.draftText ?? '') !== ctx.originDraftText ||
+    state.threadId !== ctx.originThreadId ||
+    folderWorkspace.draftFolderId !== ctx.originDraftFolderId
+  ) {
+    return;
+  }
+  const row =
+    conversations.value.find((c) => c.threadId === ctx.threadId) ??
+    ctx.createdRow ??
+    ({
+      id: ctx.threadId,
+      threadId: ctx.threadId,
+      title: ctx.folderName,
+      lastMessageTime: '',
+      status: 'ACTIVE',
+      folderTask: '1',
+      folderId: ctx.folderId
+    } as AssistantConversation);
+  await openConversation(row, { skipDraftGuard: true });
+  if (ctx.run !== uploadRunSeq || !isScopeEpochCurrent(ctx.epoch)) {
+    return;
+  }
+  if (state.threadId === ctx.threadId && fpWide.value) {
+    siderTabs.show('files');
+    filePanel.openList({ force: true });
   }
 }
-async function openFolderTask(c: AssistantConversation) {
-  // 点开文件夹任务并打开右侧文件栏（手机档抽屉由 openConversation 收起）；
-  // 必须等会话真正切换完再开文件栏：openConversation 内有异步接口，nextTick 时 threadId 还没切（审查 P1 回修）
-  await openConversation(c);
-  if (state.threadId === c.threadId) filePanel.openList();
+
+function conversationFromFolderTask(task: AssistantFolderTaskVo): AssistantConversation {
+  return {
+    id: task.id,
+    threadId: task.threadId,
+    title: task.title ?? null,
+    lastMessageTime: task.lastMessageTime ?? '',
+    status: task.archived ? 'ARCHIVED' : 'ACTIVE',
+    running: task.running === true,
+    folderTask: '1',
+    folderId: task.folderId,
+    lastRunStatus: task.lastRunStatus ?? null
+  } as AssistantConversation;
 }
-function toggleFolderMenu(id: number | string) {
-  folderMenuId.value = folderMenuId.value === id ? '' : id;
+
+/** 打开右侧文件面板并切到文件页签 */
+function openFilesTab(force = false) {
+  siderTabs.show('files');
+  filePanel.openList(force ? { force: true } : undefined);
 }
-function folderMenuRename(c: AssistantConversation) {
-  folderMenuId.value = '';
-  startRename(c);
+
+/** Composer 顶行「查看文件」：打开右侧文件面板文件页签并强制刷新 */
+function onViewFiles() {
+  siderTabs.show('files');
+  filePanel.openList({ force: true });
 }
-function folderMenuAppend(c: AssistantConversation) {
-  folderMenuId.value = '';
-  appendFolderToTask(c);
+
+/** 左栏点项目任务：打开旧会话；桌面端自动展开文件面板文件页签，窄屏只聚焦输入框（不自动盖住对话） */
+async function onOpenFolderTask(payload: { task: AssistantFolderTaskVo; folder: AssistantFolderVo }) {
+  await openConversation(conversationFromFolderTask(payload.task));
+  if (state.threadId !== payload.task.threadId) {
+    return;
+  }
+  if (fpWide.value) {
+    openFilesTab();
+  } else {
+    focusComposer();
+  }
 }
-function folderMenuPin(c: AssistantConversation) {
-  folderMenuId.value = '';
-  togglePin(c);
+
+/** 任务行「查看文件」：打开该任务并强制刷新文件面板文件页签（显式动作，任何宽度都开） */
+async function onViewTaskFiles(payload: { task: AssistantFolderTaskVo; folder: AssistantFolderVo }) {
+  await openConversation(conversationFromFolderTask(payload.task));
+  if (state.threadId === payload.task.threadId) {
+    openFilesTab(true);
+  }
 }
-function folderMenuArchive(c: AssistantConversation) {
-  folderMenuId.value = '';
-  void archiveConv(c);
+
+async function onArchiveFolderTask(payload: { task: AssistantFolderTaskVo; folder: AssistantFolderVo }) {
+  const conv = conversationFromFolderTask(payload.task);
+  await archiveConv(conv);
+  folderTreeRef.value?.invalidateFolder(payload.folder.id);
+  if (conv.status === 'ARCHIVED') {
+    void loadConversations(true);
+  }
 }
+
+async function onRenameFolderTask(payload: { task: AssistantFolderTaskVo; folder: AssistantFolderVo }, title: string) {
+  try {
+    // 请求标静默、这里只弹一条：原先全局弹一条 + 这里再弹一条固定文案，失败时两条提示叠在一起，
+    // 后端给的原因还被固定文案挡住（2026-12-20 审查查出；与回修 F10 的「取字只认后端人话」同一口径）
+    await renameConversation(payload.task.id, title, { silent: true });
+    folderTreeRef.value?.invalidateFolder(payload.folder.id);
+    void loadConversations(true);
+  } catch (e: unknown) {
+    pushToast(folderErrText(e, '重命名失败，请稍后再试'), 'err');
+  }
+}
+
+function focusComposer() {
+  nextTick(() => composerRef.value?.focus());
+}
+
+/** 项目信息卡要避开的区域：输入框整块（计划 F3：信息卡不遮挡输入区；输入框收起时返回空） */
+function composerRect(): CardAnchor | null {
+  const el = composerRef.value?.$el as HTMLElement | undefined | null;
+  if (!el || typeof el.getBoundingClientRect !== 'function') {
+    return null;
+  }
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null;
+}
+
+/** 项目行「新建任务」：显式带当前 folderId 新开草稿，焦点进输入框；已归档项目只读，不新开 */
+async function onNewTaskInFolder(folder: AssistantFolderVo) {
+  const fid = folderKey(folder.id);
+  if (!fid || folder.archived === true) {
+    return;
+  }
+  await onNewSession({ folderId: fid });
+  if (folderWorkspace.draftMode && folderWorkspace.draftFolderId === fid) {
+    focusComposer();
+  }
+}
+
+/** 项目行「查看文件」：打开该项目下最近一条任务并打开右侧文件面板；没有任务只提示不报错 */
+async function onProjectViewFiles(folder: AssistantFolderVo) {
+  const fid = folderKey(folder.id);
+  if (!fid) {
+    return;
+  }
+  const run = ++projectViewSeq;
+  const epoch = currentScopeEpoch();
+  let tasks: AssistantFolderTaskVo[] = [];
+  try {
+    tasks = await listFolderTasks(fid, 1, 0);
+  } catch (e: unknown) {
+    if (run !== projectViewSeq || !isScopeEpochCurrent(epoch)) {
+      return;
+    }
+    pushToast(folderErrText(e, '项目任务读取失败'), 'err');
+    return;
+  }
+  if (run !== projectViewSeq || !isScopeEpochCurrent(epoch)) {
+    return;
+  }
+  const first = tasks?.[0];
+  if (!first) {
+    pushToast('这个项目还没有任务', 'info');
+    return;
+  }
+  await openConversation(conversationFromFolderTask(first));
+  if (run !== projectViewSeq || !isScopeEpochCurrent(epoch)) {
+    return;
+  }
+  if (state.threadId === first.threadId) {
+    openFilesTab(true);
+  }
+}
+
+/** 项目改名 / 置顶 / 归档 / 恢复：走 folderWorkspace，失败用现有 pushToast 提示后端原话 */
+async function onRenameFolder(folder: AssistantFolderVo) {
+  const id = folderKey(folder.id);
+  if (!id) {
+    return;
+  }
+  let next = '';
+  try {
+    const res = (await ElMessageBox.prompt('项目名称（1–60 字）', '重命名项目', {
+      inputValue: folder.name,
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValidator: (v: string) => {
+        const len = folderNameLength(String(v ?? '').trim());
+        return (len >= 1 && len <= FOLDER_NAME_MAX) || '项目名称须为 1-60 个字';
+      }
+    })) as { value?: string };
+    next = String(res?.value ?? '').trim();
+  } catch {
+    return;
+  }
+  if (!next || next === folder.name) {
+    return;
+  }
+  try {
+    await folderWorkspace.rename(id, next);
+  } catch (e: unknown) {
+    pushToast(folderErrText(e, '重命名失败，请稍后再试'), 'err');
+  }
+}
+
+async function onSetFolderPinned(folder: AssistantFolderVo, pinned: boolean) {
+  const id = folderKey(folder.id);
+  if (!id) {
+    return;
+  }
+  try {
+    await folderWorkspace.setPinned(id, pinned);
+  } catch (e: unknown) {
+    pushToast(folderErrText(e, pinned ? '置顶失败，请稍后再试' : '取消置顶失败，请稍后再试'), 'err');
+  }
+}
+
+async function onSetFolderArchived(folder: AssistantFolderVo, archived: boolean) {
+  const id = folderKey(folder.id);
+  if (!id) {
+    return;
+  }
+  try {
+    await folderWorkspace.setArchived(id, archived);
+  } catch (e: unknown) {
+    pushToast(folderErrText(e, archived ? '归档失败，请稍后再试' : '恢复失败，请稍后再试'), 'err');
+  }
+}
+
+/* ---- 项目图标弹框（FE-4）：apply-icon 走 folderWorkspace.setIcon ---- */
+const iconPickerVisible = ref(false);
+const iconPickerFolder = ref<{ id: string; name: string; icon: string | null }>({ id: '', name: '', icon: null });
+function openProjectIconPicker(folder: AssistantFolderVo) {
+  const id = folderKey(folder.id);
+  if (!id) {
+    return;
+  }
+  iconPickerFolder.value = { id, name: folder.name, icon: folder.icon ?? null };
+  iconPickerVisible.value = true;
+}
+function onIconPickerVisible(v: boolean) {
+  iconPickerVisible.value = v;
+}
+const applyProjectIcon = (id: string | number, icon: string | null) => folderWorkspace.setIcon(String(id), icon);
+function onProjectIconApplied() {
+  iconPickerVisible.value = false;
+}
+
+/* ---- 草稿转正 / 列表对齐 / 首句发出：任务缓存与当前项目归属 ---- */
+/** 会话列表刷新后以真实行为准对齐项目归属（草稿转正 / 跨端改归属都能回正） */
+function syncFolderFromConversationList(): void {
+  if (!state.threadId || state.draftMode || folderWorkspace.draftMode) {
+    return;
+  }
+  const row = conversations.value.find((c) => c.threadId === state.threadId);
+  if (!row) {
+    return;
+  }
+  const rowFolder = folderKey(row.folderId);
+  if (rowFolder !== folderWorkspace.threadFolderId) {
+    folderWorkspace.enterConversation(row.threadId, rowFolder, { archived: row.status === 'ARCHIVED' });
+    folderTreeRef.value?.invalidateTasks();
+  }
+}
+
+// 草稿转正（契约 §6）：第一句发出后 state.draftMode=false 且 threadId 换了，而共享状态还停在草稿态
+// → 用转正前的 draftFolderId 归位到该会话，并作废该项目的任务缓存（真实行到达后由列表对齐）
+watch(
+  () => [state.draftMode, state.threadId] as const,
+  ([draftMode, tid]) => {
+    if (draftMode || !tid) {
+      return;
+    }
+    if (tid === folderWorkspace.threadId) {
+      return;
+    }
+    const draftFolder = folderKey(folderWorkspace.draftFolderId);
+    folderWorkspace.enterConversation(tid, draftFolder, { archived: false });
+    if (draftFolder) {
+      folderTreeRef.value?.invalidateFolder(draftFolder);
+    }
+  },
+  { immediate: true }
+);
+
+// 首句发出：项目任务缓存作废（项目树重新拉任务，草稿行由真实行接管）
+watch(
+  () => state.sending,
+  (v, old) => {
+    if (!old && v) {
+      folderTreeRef.value?.invalidateTasks();
+    }
+  }
+);
 
 defineExpose({
   newSession: onNewSession,
@@ -3911,101 +4549,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
   }
 }
 
-/* ===== 图标接线板 Q1补-1（2026-12-18）：左栏「文件夹」区 + 添加文件夹命名框 ===== */
+/* 项目工作区 F3：旧「文件夹」区样式已随旧区一并移除；保留普通任务行里的文件夹任务小图标 */
 .dcs-as-session .side {
-  .ag-folder-sec {
-    padding: 2px 0 2px;
-    /* 文件夹很多时本区自身滚动，别把下方任务列表挤没（审查 P2 回修） */
-    max-height: 38vh;
-    overflow-y: auto;
-    flex: none;
-  }
-  .ag-folder-hd {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-top: 8px;
-    padding: 10px 8px 4px 10px;
-    border-top: 1px solid var(--dcs-border-color-lighter);
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--dcs-text-secondary);
-    user-select: none;
-  }
-  .ag-folder-title {
-    flex: 1;
-    min-width: 0;
-  }
-  .ag-folder-list {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-  .ag-folder-row {
-    padding-right: 32px;
-
-    .s-folder {
-      width: 16px;
-      height: 16px;
-      flex: none;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--dcs-text-secondary);
-    }
-    .c-ops {
-      visibility: visible;
-    }
-  }
-  .ag-folder-more {
-    align-self: flex-start;
-    padding: 4px 10px;
-    border: 0;
-    background: transparent;
-    color: var(--dcs-text-secondary);
-    font-family: inherit;
-    font-size: 12px;
-    cursor: pointer;
-
-    &:hover {
-      color: var(--dcs-text-primary);
-      text-decoration: underline;
-    }
-  }
-  .ag-folder-empty {
-    display: block;
-    width: 100%;
-    padding: 6px 10px;
-    border: 0;
-    background: transparent;
-    color: var(--dcs-text-placeholder);
-    font-family: inherit;
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-
-    &:hover {
-      color: var(--dcs-text-secondary);
-    }
-  }
-  .ag-folder-menu {
-    position: absolute;
-    top: calc(100% - 2px);
-    right: 4px;
-    z-index: 20;
-    min-width: 128px;
-    padding: 4px;
-    border: 1px solid var(--color-border);
-    border-radius: 8px;
-    background: var(--color-menu);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-  .ag-folder-row .ag-folder-menu .ag-filter-it {
-    padding: 6px 8px;
-  }
   .conv-item .s-folder {
     width: 16px;
     height: 16px;
@@ -4015,70 +4560,5 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
     justify-content: center;
     color: var(--dcs-text-secondary);
   }
-}
-.fd-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.fd-label {
-  font-size: 13px;
-  color: var(--dcs-text-secondary);
-}
-.fd-sum {
-  margin: 0;
-  font-size: 13px;
-  color: var(--dcs-text-primary);
-}
-.fd-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--dcs-text-secondary);
-}
-.fd-progress {
-  margin: 0;
-  font-size: 12px;
-  color: var(--el-color-primary);
-}
-.dcs-as-session.ws-in-agent .ag-folder-hd {
-  height: 28px;
-  margin-top: 0;
-  padding: 0 8px 0 10px;
-  box-sizing: border-box;
-}
-.dcs-as-session.ws-in-agent .ag-folder-hd .ag-list-ic:hover,
-.dcs-as-session.ws-in-agent .ag-folder-hd .ag-list-ic.on {
-  background: var(--color-surface-hover);
-  color: var(--color-foreground);
-}
-.dcs-as-session.ws-in-agent .ag-folder-row:hover {
-  background: var(--color-surface-hover);
-}
-.dcs-as-session.ws-in-agent .ag-folder-row.on {
-  background: var(--color-selected);
-}
-.dcs-as-session.ws-in-agent .ag-folder-row .c-ops {
-  right: 4px;
-  gap: 0;
-}
-.dcs-as-session.ws-in-agent .ag-folder-row .c-ops button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: var(--dcs-radius-sm);
-}
-.dcs-as-session.ws-in-agent .ag-folder-row .c-ops button:hover {
-  background: var(--color-hover);
-}
-.dcs-as-session.ws-in-agent .ag-folder-menu {
-  background: var(--color-menu);
-  border-color: var(--color-border);
-}
-.dcs-as-session.ws-in-agent .ag-folder-menu .ag-filter-it:hover {
-  background: var(--color-menu-hover);
 }
 </style>

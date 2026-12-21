@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * 2026-12-19 设置页手机档 v2（拍板 Q1-1 / Q2-1 / Q3-1 / Q4-1 / Q5-1）接线守卫：
+ * 1) 只允许 @media (max-width: 640px) 生效；641–992 与 1440 桌面不动；
+ * 2) <640 单行顶栏（返回图标 / 搜索图标 / 横滑分节条 / 管理员「进入企业后台」）+ 当前分节自动滚入；
+ * 3) 搜索弹层手机档输入 16px、结果行触控 ≥44、隐藏键盘提示底栏；
+ * 4) 子智能体列表 / 行为面板的 ZCode 规格与真实文案；
+ * 5) 源码里「旧双继承默认标签」不再出现、只读原句与错误 / 加载 / 空态文案保留。
+ *
+ * 这些是接线与静态规格断言；真正的媒体查询效果由 Playwright 390 / 641 / 1440 DOM 断言复核。
+ */
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const FRONTEND = path.resolve(HERE, '../../../..');
+
+function read(...parts: string[]): string {
+  return fs.readFileSync(path.join(FRONTEND, ...parts), 'utf8');
+}
+
+function styleOf(sfc: string): string {
+  const m = sfc.match(/<style[^>]*>([\s\S]*?)<\/style>\s*$/);
+  expect(m).not.toBeNull();
+  return m![1];
+}
+
+function templateOf(sfc: string): string {
+  const scriptStart = sfc.indexOf('<script');
+  const end = sfc.lastIndexOf('</template>', scriptStart);
+  expect(scriptStart).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(0);
+  return sfc.slice(0, end);
+}
+
+function mobileBlock(style: string): string {
+  const marker = style.lastIndexOf('@media (max-width: 640px)');
+  expect(marker).toBeGreaterThanOrEqual(0);
+  return style.slice(marker);
+}
+
+describe('设置页手机档 v2 · 顶栏与导航（Q1-1 / Q2-1）', () => {
+  const settings = read('src/views/smartdock/agent/settings.vue');
+  const template = templateOf(settings);
+  const style = styleOf(settings);
+  const mobile = mobileBlock(style);
+
+  it('模板在顶栏内新增 <640 专用单行工具条：返回图标 + 搜索图标 + 横滑分节条 + 管理员进入企业后台', () => {
+    expect(template).toContain('class="set-mobile-bar"');
+    // 三个按钮逐颗钉死在各自模板行上：删掉整块搜索图标仍会被其它位置的字面串蒙混过关（测试审计逃逸变异 MUT4）
+    expect(template).toContain('<button type="button" class="set-mobile-icon" aria-label="返回工作台" @click="backToWorkbench">');
+    expect(template).toContain('<button type="button" class="set-mobile-icon bordered" aria-label="搜索设置" @click="openSearch">');
+    expect(template).toContain('<button v-if="canEnterBackend" type="button" class="set-mobile-enter" @click="goEnterpriseBackend">');
+    expect(template).toContain('进入企业后台');
+    expect(template).toContain('class="set-mnav-scroll"');
+    expect(template).toContain('class="set-mnav-track"');
+    expect(template).toContain('class="set-mnav-item"');
+    expect(template).toContain('class="set-mnav-sep"');
+    expect(template).toContain('ref="mobileNavRef"');
+    // 不能叫 outline：全局 outline 工具类会给搜索图标描一圈黑边（视觉审查抓到的真缺陷）
+    expect(template).not.toContain('set-mobile-icon outline');
+  });
+
+  it('顶栏只在 <640 单行 52px；桌面与 641–992 保持原样（手机条默认隐藏）', () => {
+    expect(style).toMatch(/\.set-mobile-bar\s*\{[^}]*display:\s*none/);
+    expect(mobile).toMatch(/\.set-top\s*\{[^}]*(?<![\w-])height:\s*52px/);
+    expect(mobile).toMatch(/\.set-top\s*\{[^}]*flex-wrap:\s*nowrap/);
+    expect(mobile).toMatch(/\.set-mobile-bar\s*\{[^}]*display:\s*flex/);
+    expect(mobile).toMatch(/\.set-nav\s*\{[^}]*display:\s*none/);
+    expect(mobile).toMatch(/\.set-main\s*\{[^}]*border:\s*0/);
+    // 旧 992 换行导航墙的规则仍在（641–992 走它），本批不删也不改
+    expect(style.slice(0, style.lastIndexOf('@media (max-width: 640px)'))).toContain('@media (max-width: 992px)');
+  });
+
+  it('横滑分节条不换行、当前项自动滚入可见区；11 项来自既有 navGroups', () => {
+    expect(mobile).toMatch(/\.set-mnav-scroll\s*\{[^}]*overflow-x:\s*auto/);
+    expect(mobile).toMatch(/\.set-mnav-track\s*\{[^}]*white-space:\s*nowrap/);
+    expect(mobile).toMatch(/\.set-mnav-item\s*\{[^}]*height:\s*32px/);
+    expect(settings).toContain('const mobileNavRef = ref<HTMLElement | null>(null);');
+    expect(settings).toContain('function scrollMobileNavToActive()');
+    expect(settings).toContain("scroller.querySelector<HTMLElement>('.set-mnav-item.on')");
+    expect(settings).toMatch(/watch\(section,[\s\S]{0,180}scrollMobileNavToActive/);
+    // 已可见不跳；跨断点进入手机档也要重算（横竖屏 / 响应式切换）
+    expect(settings).toContain('if (ar.left >= sr.left + 8 && ar.right <= sr.right - 8) return;');
+    expect(settings).toContain("window.matchMedia('(max-width: 640px)')");
+    expect(settings).toMatch(/mobileMq\?\.removeEventListener\?\.\('change', onMobileBreakpointChange\)/);
+    // 视觉 32/30px 保持板面规格，热区用透明伪元素扩到 44px
+    expect(mobile).toMatch(/\.set-mnav-item\s*\{[^}]*position:\s*relative/);
+    expect(mobile).toMatch(/\.set-mnav-item::after\s*\{[^}]*inset:\s*-6px 0/);
+    expect(mobile).toMatch(/\.set-mobile-enter\s*\{[^}]*position:\s*relative/);
+    expect(mobile).toMatch(/\.set-mobile-enter::after\s*\{[^}]*inset:\s*-7px 0/);
+  });
+
+  it('搜索弹层手机档：输入 16px（iOS 防放大）、结果行 ≥44、隐藏键盘提示底栏', () => {
+    expect(mobile).toMatch(/\.ss-input\s*\{[^}]*font-size:\s*calc\(var\(--dcs-font-base\) \+ 3px\)/);
+    expect(mobile).toMatch(/\.ss-it\s*\{[^}]*min-height:\s*44px/);
+    expect(mobile).toMatch(/\.ss-foot\s*\{[^}]*display:\s*none/);
+    expect(mobile).toMatch(/\.ss-esc::after\s*\{[^}]*inset:\s*-6px/);
+    expect(template).toContain('class="ss-foot"');
+    expect(template).toContain('↑↓ 选择 · Enter 打开 · Esc 关闭');
+  });
+});
+
+describe('设置页手机档 v2 · 子智能体列表（Q3-1 / Q4-1 / Q5-1）', () => {
+  const list = read('src/views/smartdock/agent/settingsCapability/SettingsSubagentList.vue');
+  const tpl = templateOf(list);
+  const style = styleOf(list);
+  const mobile = mobileBlock(style);
+
+  it('头部：标题行 + 右上新建；搜索框全宽 38px 带搜索图标；分组头保留标题 + 计数', () => {
+    expect(tpl).toContain('class="sa-search-field"');
+    expect(tpl).toContain('class="sa-search-ico"');
+    expect(mobile).toMatch(/\.sa-new-btn\s*\{[^}]*position:\s*absolute/);
+    expect(mobile).toMatch(/\.sa-new-btn\s*\{[^}]*(?<![\w-])height:\s*34px/);
+    expect(mobile).toMatch(/\.sa-search-field\s*\{[^}]*(?<![\w-])height:\s*38px/);
+    expect(mobile).toMatch(/\.sa-search-field\s*\{[^}]*display:\s*flex/);
+    expect(mobile).toMatch(/\.sa-search-input\s*\{[^}]*border:\s*0/);
+    expect(mobile).toMatch(/\.sa-group-title\s*\{[^}]*font-size:\s*var\(--dcs-font-base\)/);
+    // 分组头拆两个 span 后，计数前的空格必须用 &nbsp;：flex item 行首普通空格会被裁掉，桌面会少一个空格（像素对照抓到）
+    expect(tpl.match(/<span class="sa-group-count">&nbsp;· /g)).toHaveLength(2);
+    expect(style).toMatch(/\.sa-search-field\s*\{\s*display:\s*contents/);
+    expect(style).toMatch(/\.sa-search-ico\s*\{\s*display:\s*none/);
+    // 手机档必须把搜索图标与字段行显式亮出来，否则删掉 640 覆盖也全绿（一致性审计 P2-2）
+    expect(mobile).toMatch(/\.sa-search-ico\s*\{[^}]*display:\s*inline-flex/);
+    // iOS Safari 输入 <16px 会聚焦放大：仅在 iOS（-webkit-touch-callout）抬到 16px
+    expect(mobile).toMatch(/@supports \(-webkit-touch-callout: none\)[\s\S]{0,160}\.sa-search-input\s*\{[^}]*font-size:\s*calc\(var\(--dcs-font-base\) \+ 3px\)/);
+  });
+
+  it('列表：共享 surface 容器 + 发丝线；36px 中性头像；14 名称；12 描边工具徽标；12 两行说明', () => {
+    expect(mobile).toMatch(/\.sa-list\s*\{[^}]*background:\s*var\(--color-surface/);
+    expect(mobile).toMatch(/\.sa-list\s*\{[^}]*border-radius:\s*var\(--dcs-radius-lg\)/);
+    expect(mobile).toMatch(/\.sa-row\s*\{\s*display:\s*grid/);
+    expect(mobile).toMatch(/\.sa-row-hit\s*\{[^}]*grid-template-columns:\s*36px/);
+    expect(mobile).toMatch(/\.sa-avatar\s*\{[^}]*(?<![\w-])width:\s*36px/);
+    expect(mobile).toMatch(/\.sa-avatar\s*\{[^}]*background:\s*var\(--app-ground\)/);
+    expect(mobile).toMatch(/\.sa-name\s*\{[^}]*font-size:\s*var\(--dcs-font-lg\)/);
+    expect(mobile).toMatch(/\.sa-tag\s*\{[^}]*border:\s*1px solid/);
+    expect(mobile).toMatch(/\.sa-tag\s*\{[^}]*background:\s*transparent/);
+    expect(mobile).toMatch(/\.sa-desc-line\s*\{[^}]*line-clamp:\s*2|\.sa-desc-line\s*\{[^}]*-webkit-line-clamp:\s*2/);
+  });
+
+  it('「继承默认」不再双标签：手机档一行带字段名「模型 … · 推理档 …」；桌面行内下拉保留', () => {
+    expect(tpl).toContain('class="sa-mobile-meta"');
+    expect(tpl).toContain('模型');
+    expect(tpl).toContain('推理档');
+    expect(tpl).not.toMatch(/<span class="sa-mobile-meta">\s*<span class="sa-tag">/);
+    expect(tpl).toContain('class="sa-select sa-model-select"');
+    expect(tpl).toContain('class="sa-select sa-tier-select"');
+    expect(mobile).toMatch(/\.sa-controls \.sa-select,[\s\S]{0,80}display:\s*none/);
+    expect(mobile).toMatch(/\.sa-mobile-meta\s*\{[^}]*font-size:\s*var\(--dcs-font-xs\)/);
+    // 基础 display:none -> 手机档 display:flex；模型字段可收缩省略，推理档不许被挤掉
+    expect(style).toMatch(/\.sa-mobile-meta\s*\{[^}]*display:\s*none/);
+    expect(mobile).toMatch(/\.sa-mobile-meta\s*\{[^}]*display:\s*flex/);
+    expect(mobile).toMatch(/\.sa-mobile-meta > span:first-child\s*\{[^}]*flex:\s*0 1 auto/);
+    expect(mobile).toMatch(/\.sa-mobile-meta > span:first-child\s*\{[^}]*text-overflow:\s*ellipsis/);
+    expect(mobile).toMatch(/\.sa-mobile-meta > span:last-child\s*\{[^}]*flex:\s*none/);
+    // 具体「模型 继承默认 · 推理档 继承默认」逐字断言由组件测试覆盖（settingsCapability/SettingsSubagentList.test.ts）
+  });
+
+  it('开关 32×18 + 44 热区；状态虚线框 / 浅红条；只读原句与源码文案逐字保留', () => {
+    expect(mobile).toMatch(/\.sa-switch\s*\{[^}]*(?<![\w-])width:\s*44px/);
+    expect(mobile).toMatch(/\.sa-switch\s*\{[^}]*(?<![\w-])height:\s*44px/);
+    expect(mobile).toMatch(/\.sa-switch::before[\s\S]{0,120}(?<![\w-])width:\s*32px/);
+    expect(mobile).toMatch(/\.sa-switch::before[\s\S]{0,120}(?<![\w-])height:\s*18px/);
+    expect(mobile).toMatch(/\.sa-retry\s*\{[^}]*min-width:\s*44px/);
+    expect(mobile).toMatch(/\.sa-retry\s*\{[^}]*min-height:\s*44px/);
+    expect(mobile).toMatch(/\.sa-state\s*\{[^}]*border:\s*1px dashed/);
+    expect(mobile).toMatch(/\.sa-state\s*\{[^}]*padding:\s*36px 16px/);
+    expect(mobile).toMatch(/\.sa-state\s*\{[^}]*text-align:\s*center/);
+    expect(mobile).toMatch(/\.sa-error\s*\{[^}]*border-radius:\s*var\(--dcs-radius-md\)/);
+    expect(mobile).toMatch(/\.sa-error\s*\{[^}]*background:\s*var\(--color-destructive-surface/);
+    // 源码文案逐字保留
+    expect(tpl).toContain('正在读取子智能体清单…');
+    expect(tpl).toContain('子智能体清单没读出来');
+    expect(tpl).toContain('没有匹配「{{ query.trim() }}」的子智能体。');
+    expect(tpl).toContain('普通成员打开这一页只读：能看清单与说明，不能新建、编辑工具或改提示词。');
+    expect(tpl).toContain('＋ 新建子智能体');
+    // 成员只读：隐藏新建 / 开关禁用
+    expect(tpl).toContain('v-if="canManage" type="button" class="sa-new-btn"');
+    expect(tpl).toContain(':disabled="!canManage || rowBusy[rowKey(row)] === true"');
+  });
+});
+
+describe('设置页手机档 v2 · 行为与工具（proto 2）', () => {
+  const panel = read('src/views/smartdock/agent/settingsCapability/SettingsBehaviorPanel.vue');
+  const mobile = mobileBlock(styleOf(panel));
+
+  it('<640 用 ZCode 分组白卡 + 发丝线行 + 32×18 开关热区；文案与权限判断不变', () => {
+    expect(mobile).toMatch(/\.bp-card\s*\{[^}]*border-radius:\s*var\(--dcs-radius-lg\)/);
+    expect(mobile).toMatch(/\.bp-card\s*\{[^}]*background:\s*var\(--color-card/);
+    expect(mobile).toMatch(/\.bp-card-title\s*\{[^}]*font-size:\s*var\(--dcs-font-lg\)/);
+    expect(mobile).toMatch(/\.bp-card-title\s*\{[^}]*border-bottom:\s*1px solid/);
+    expect(mobile).toMatch(/\.bp-switch\s*\{[^}]*(?<![\w-])width:\s*44px/);
+    expect(mobile).toMatch(/\.bp-switch\s*\{[^}]*(?<![\w-])height:\s*44px/);
+    expect(mobile).toMatch(/\.bp-switch::before[\s\S]{0,120}(?<![\w-])width:\s*32px/);
+    expect(mobile).toMatch(/\.bp-switch::before[\s\S]{0,120}(?<![\w-])height:\s*18px/);
+    expect(mobile).toMatch(/\.bp-retry\s*\{[^}]*min-width:\s*44px/);
+    expect(mobile).toMatch(/\.bp-usage-retry\s*\{[^}]*min-width:\s*44px/);
+    expect(mobile).toMatch(/\.bp-desc\s*\{[^}]*font-size:\s*var\(--dcs-font-base\)/);
+    expect(mobile).toMatch(/\.bp-usage-main\s*\{[^}]*font-size:\s*var\(--dcs-font-xl\)/);
+    const tpl = templateOf(panel);
+    expect(tpl).toContain('子智能体总在后台运行');
+    expect(tpl).toContain('联网搜索用量（只读）');
+    expect(tpl).toContain('密钥与每日额度修改仍在企业后台，本页只读。');
+    expect(tpl).toContain('当前账号只读；修改行为开关请联系管理员。');
+  });
+});

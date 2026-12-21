@@ -6,13 +6,16 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.smartdock.assistant.engine.core.AssistantAskUserBridge;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import org.dromara.common.core.domain.R;
+import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.ratelimiter.annotation.RateLimiter;
 import org.dromara.common.ratelimiter.enums.LimitType;
 import org.dromara.common.satoken.utils.LoginHelper;
+import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -48,6 +51,10 @@ public class AssistantAskUserController extends BaseController {
     @Log(title = "AI助手-结构化反问作答", businessType = BusinessType.OTHER, isSaveRequestData = false)
     @PostMapping("/ask/answer")
     public R<Void> answer(@RequestBody AskAnswerBody body) {
+        // 子会话只读：子体不装 ask_user，传入子 thread 的作答一律 403。
+        // 守卫查运行表按「生效租户」动态优先（与 AssistantAgentFactory.fileTenantId / 运行行落库同源）；
+        // 挂起快照仍按登录租户（LoginHelper），两者各与自己的存储同源，勿互改。
+        SubagentReadOnlyGuard.assertWritable(currentTenantId(), body == null ? null : body.getThreadId());
         if (body == null || isBlank(body.getId())) {
             return R.fail("参数不完整（id 必填）");
         }
@@ -75,6 +82,8 @@ public class AssistantAskUserController extends BaseController {
         if (isBlank(threadId)) {
             return R.fail("threadId 必填");
         }
+        // 子会话只读：子 thread 不发反问卡，按 403 拒（不静默返回空）；守卫租户同 answer（动态优先）
+        SubagentReadOnlyGuard.assertWritable(currentTenantId(), threadId);
         return R.ok(askUserBridge.pendingFor(LoginHelper.getTenantId(), LoginHelper.getUserId(), threadId));
     }
 
@@ -86,6 +95,8 @@ public class AssistantAskUserController extends BaseController {
     // 不挂 @RepeatSubmit：停表本身就是幂等操作，框架最小间隔 1 秒，悬停/点选会连续触发
     @PostMapping("/ask/snooze")
     public R<Void> snooze(@RequestBody AskSnoozeBody body) {
+        // 子会话只读：子 thread 不存在可停表的反问卡，按 403 拒；守卫租户同 answer（动态优先）
+        SubagentReadOnlyGuard.assertWritable(currentTenantId(), body == null ? null : body.getThreadId());
         if (body == null || isBlank(body.getId())) {
             return R.fail("参数不完整（id 必填）");
         }
@@ -103,6 +114,23 @@ public class AssistantAskUserController extends BaseController {
 
     private static boolean isBlank(String s) {
         return s == null || s.isBlank();
+    }
+
+    /** 守卫查运行表用「生效租户」：动态租户优先，兜底登录租户（与 AssistantSubagentController 同口径） */
+    private static String currentTenantId() {
+        String tenantId = null;
+        try {
+            tenantId = TenantHelper.getTenantId();
+        } catch (Exception ignored) {
+            tenantId = null;
+        }
+        if (isBlank(tenantId)) {
+            tenantId = LoginHelper.getTenantId();
+        }
+        if (isBlank(tenantId)) {
+            throw new ServiceException("当前登录租户无效", 403);
+        }
+        return tenantId;
     }
 
     /** 停表体：只需要 threadId + 卡 id */

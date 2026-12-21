@@ -1,6 +1,7 @@
 package com.smartdock.assistant.domain.model;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -70,6 +71,14 @@ public class AssistantConversation implements Serializable {
     /** 删除标志（0=存在 1=删除；清理 job/purge 用） */
     private String delFlag;
 
-    /** 文件夹任务标记（图标接线板 Q1补-1，2026-12-18）：1=从左侧「文件夹」区上传文件夹建的任务，0=普通会话 */
+    /** 项目任务标记（历史字段名 folder_task；图标接线板 Q1补-1，2026-12-18 时叫「文件夹任务」）：1=项目里的任务（挂了项目的都算：上传本地文件夹新建项目时建的那条任务、项目里新建的任务、项目里第一次发消息落的会话行），0=普通会话 */
     private String folderTask;
+
+    /** 所属项目 id（assistant_folder.id）；null=普通任务 */
+    @TableField("folder_id")
+    private Long folderId;
+
+    /** 最近一轮 run 状态（列表/任务行回填瞬态：RUNNING / SUCCESS / FAILED / null） */
+    @TableField(exist = false)
+    private String lastRunStatus;
 }

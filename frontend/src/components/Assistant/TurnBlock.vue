@@ -41,6 +41,17 @@
       <span v-if="hasProcess" class="ts-fold"><IconSpan name="chevron-down" :size="12" /></span>
     </component>
 
+    <!-- WP-E：主对话常驻单行摘要（永不展开、不进折叠过程区；折叠态也能点开只读子会话） -->
+    <div v-if="subagentSummarySteps.length" class="subagent-rows">
+      <subagent-summary-row
+        v-for="s in subagentSummarySteps"
+        :key="s.id"
+        v-bind="dispatchRowOf(s)"
+        :step-status="s.status"
+        @open-subagent="(id) => emit('open-subagent', id)"
+      />
+    </div>
+
     <!-- 折叠态偷看行（原型 tpeek/fpeekrow L338-346）：思考摘要渐隐小窗 + 失败行点击展开定位；
          UI 专项批1：仅运行中保留（思考进行中瞄一眼），终态收起——英文 CoT 原文不再怼脸，想看完整思考点胶囊展开 -->
     <div v-if="folded && turn.thinkText && live" ref="peekEl" class="tpeek" :class="{ 'fade-t': peekOver }" title="展开过程明细" role="button" tabindex="0" @click="toggleFold" @keydown.enter="toggleFold" @keydown.space.prevent="toggleFold">{{ tpeekText }}</div>
@@ -163,6 +174,13 @@
             :raw="toolRaw(it.step)"
             :error-text="toolErrorText(it.step)"
             @toggle="toggleStep(it.step.id)"
+          />
+          <!-- WP-E：主助手派活步骤只留单行摘要（永不展开、无展开箭头）；只在 agent 工作台启用 -->
+          <subagent-summary-row
+            v-else-if="subagentMode && it.step.name === 'dispatch_subagent'"
+            v-bind="dispatchRowOf(it.step)"
+            :step-status="it.step.status"
+            @open-subagent="(id) => emit('open-subagent', id)"
           />
           <template v-else>
           <button
@@ -808,6 +826,8 @@ import RollbackPrecheckDialog from './RollbackPrecheckDialog.vue';
 import SkillInstallConfirmCard from './SkillInstallConfirmCard.vue';
 import { skillInstallCardOfStep as skillInstallCardOf } from './skillInstallCard';
 import { categoryLabel, categorySummary, toolCategory } from './trace';
+import SubagentSummaryRow from './subagent/SubagentSummaryRow.vue';
+import { parseDispatchArgs, parseDispatchBrief, parseDispatchResult } from './subagent/subagentStore';
 import { buildTurnStats, formatTurnStats, stepFilePath } from './turnStats';
 import { fileIconUrl, fileLeafName } from './fileIcon';
 import { ensureMcpCatalog, mcpServerOf, resetMcpCatalog } from './mcpCatalog';
@@ -845,8 +865,10 @@ const props = withDefaults(
     threadBusy?: boolean;
     /** Q7-B：错误/限流横幅已停在输入框上方，不再在消息流里重复铺一块错误卡 */
     hideErrorCard?: boolean;
+    /** WP-E：agent 工作台启用子智能体单行摘要（普通会话页 / 悬浮抽屉不渲染） */
+    subagentMode?: boolean;
   }>(),
-  { autoLoadDiffs: true, threadBusy: false }
+  { autoLoadDiffs: true, threadBusy: false, subagentMode: false }
 );
 const userStore = useUserStore();
 const scopeTick = ref(0);
@@ -865,7 +887,28 @@ function mcpServerFor(s: AssistantStep): string {
 }
 function isSpecialTrace(s: AssistantStep): boolean {
   // 被挡说明卡 / 技能安装确认卡独立渲染（有专门卡面），不并进普通工具组
-  return s.name === 'todo_write' || !!blockedCardOf(s) || !!skillInstallCardOf(s) || !!mcpServerFor(s);
+  return (
+    s.name === 'todo_write' ||
+    (props.subagentMode && s.name === 'dispatch_subagent') ||
+    !!blockedCardOf(s) ||
+    !!skillInstallCardOf(s) ||
+    !!mcpServerFor(s)
+  );
+}
+/** WP-E：主对话常驻的单行子智能体摘要（不受过程区折叠影响；仅在 agent 工作台） */
+const subagentSummarySteps = computed(() =>
+  props.subagentMode ? props.turn.steps.filter((s) => s.name === 'dispatch_subagent') : []
+);
+/** WP-E：dispatch_subagent 步骤 → SubagentSummaryRow 的 props（runId 从工具结果 JSON 解析；取不到回退 args 静态展示） */
+function dispatchRowOf(step: AssistantStep) {
+  const result = parseDispatchResult(step.resultFull || '') ?? parseDispatchBrief(step.brief || '');
+  const args = parseDispatchArgs(step.argsText || '');
+  return {
+    runId: result?.runId,
+    name: result?.name || args.name,
+    task: args.task,
+    result
+  };
 }
 const rootEl = ref<HTMLElement | null>(null);
 /** 这棵组件树里有没有文件栏宿主：工作台 provide(true) / 壳层抽屉 provide(false)；没人 provide 时看全局标记。
@@ -941,6 +984,8 @@ const emit = defineEmits<{
   'plan-adjust': [planId: string, feedback: string];
   'plan-cancel': [planId: string];
   'plan-collapse': [];
+  /** WP-E：子智能体摘要行点击 → 宿主打开右栏只读子会话页签 */
+  'open-subagent': [runId: string];
 }>();
 
 /** 👎问卷三选一（原型 fbpop 固定文案） */
@@ -2163,6 +2208,10 @@ const timeline = computed<TlItem[]>(() => {
   // 代码席 P1（2026-11-09）：分组必须在**全量步骤**上算——按 shownSteps 子集算会把
   // 「首步 + 末两步」当成相邻，组头写「N 次」却少算中间被折叠的同类调用
   props.turn.steps.forEach((step) => {
+    // WP-E：agent 工作台的派活步骤由主对话常驻摘要行渲染，不进折叠过程区（避免终态被藏）
+    if (props.subagentMode && step.name === 'dispatch_subagent') {
+      return;
+    }
     items.push({ kind: 'tool', step, idx: 0, sIdx: shownIdx.get(step.id) ?? -1, gid: null, gpos: 0, gsize: 0 });
   });
   // 排序键：事件序（回放行无 seq=排最后按插入序稳定兜底；legacy 合成段 seq=-1 置顶）
@@ -2738,6 +2787,12 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
 </script>
 
 <style lang="scss" scoped>
+.subagent-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0;
+}
 html[data-palette='zcode'] .dcs-turn {
   --turn-warn-border: color-mix(in srgb, var(--color-warning) 35%, transparent);
 }

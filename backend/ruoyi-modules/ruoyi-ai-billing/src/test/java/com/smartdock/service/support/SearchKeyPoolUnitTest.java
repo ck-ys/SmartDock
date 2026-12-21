@@ -179,4 +179,58 @@ class SearchKeyPoolUnitTest {
     void 错误分类_空异常不冷却() {
         assertThat(SearchKeyPool.classify(new RuntimeException())).isZero();
     }
+
+    /* ===== 2026-12-19 WP-C：pickKey 返回 keyId/来源；显式 keyId 回报 ===== */
+
+    @Test
+    void pickKey_返回选中钥匙与keyId和POOL来源() {
+        SearchKeyPool pool = new SearchKeyPool(fakeMapper(List.of(key(7, "1"), key(8, "1"))));
+        com.smartdock.service.IAiSearchService.PickedKey picked = pool.pickKey("000000", "BOCHA");
+        assertThat(picked).isNotNull();
+        assertThat(picked.apiKey()).isEqualTo("sk-key-7");
+        assertThat(picked.keyId()).isEqualTo(7L);
+        assertThat(picked.source())
+            .isEqualTo(com.smartdock.service.IAiSearchService.PickedKey.SOURCE_POOL);
+    }
+
+    @Test
+    void pickKey_池空或选中行key空白_返回null让调用方回落系统参数() {
+        SearchKeyPool emptyPool = new SearchKeyPool(fakeMapper(List.of(key(1, "0"))));
+        assertThat(emptyPool.pickKey("000000", "BOCHA")).isNull();
+
+        AiSearchService blankKeyRow = key(9, "1");
+        blankKeyRow.setApiKey("   ");
+        SearchKeyPool blankPool = new SearchKeyPool(fakeMapper(List.of(blankKeyRow)));
+        assertThat(blankPool.pickKey("000000", "BOCHA")).isNull();
+    }
+
+    @Test
+    void 显式keyId失败回报_只冷却指定的那一把_不碰lastPicked() {
+        SearchKeyPool pool = new SearchKeyPool(fakeMapper(List.of(key(1, "1"), key(2, "1"))));
+        assertThat(pool.pick("000000", "BOCHA").getId()).isEqualTo(1L);
+        // 显式冷却 id=2（虽然 lastPicked 是 1）
+        pool.reportFailure("000000", "BOCHA", new IOException("HTTP 429"), 2L);
+        for (int i = 0; i < 4; i++) {
+            assertThat(pool.pick("000000", "BOCHA").getId()).isEqualTo(1L);
+        }
+    }
+
+    @Test
+    void 显式keyId成功回报_只清指定的那一把冷却() {
+        SearchKeyPool pool = new SearchKeyPool(fakeMapper(List.of(key(1, "1"), key(2, "1"))));
+        pool.pick("000000", "BOCHA");
+        pool.reportFailure("000000", "BOCHA", new IOException("HTTP 429"), 1L);
+        // 对 id=2 报成功不应清掉 id=1 的冷却
+        pool.reportSuccess("000000", "BOCHA", 2L);
+        for (int i = 0; i < 4; i++) {
+            assertThat(pool.pick("000000", "BOCHA").getId()).isEqualTo(2L);
+        }
+        // 显式对 id=1 报成功才清掉
+        pool.reportSuccess("000000", "BOCHA", 1L);
+        Set<Long> seen = new HashSet<>();
+        for (int i = 0; i < 4; i++) {
+            seen.add(pool.pick("000000", "BOCHA").getId());
+        }
+        assertThat(seen).containsExactlyInAnyOrder(1L, 2L);
+    }
 }

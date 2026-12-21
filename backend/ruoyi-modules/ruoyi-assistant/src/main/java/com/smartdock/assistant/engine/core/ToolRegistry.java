@@ -5,6 +5,9 @@ import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
 import com.smartdock.assistant.engine.runtime.AssistantRuntimeProbeHolder;
 import com.smartdock.assistant.engine.runtime.ProcessCommandRunner;
 import com.smartdock.assistant.engine.runtime.RuntimeConfig;
+import com.smartdock.assistant.engine.subagent.DispatchSubagentTools;
+import com.smartdock.assistant.engine.subagent.SubagentToolDeps;
+import com.smartdock.assistant.engine.subagent.WaitSubagentsTools;
 import com.smartdock.assistant.engine.tools.ConvertDocumentTool;
 import com.smartdock.assistant.engine.tools.JobOutputTool;
 import com.smartdock.assistant.engine.tools.MemoryReadTool;
@@ -17,7 +20,6 @@ import com.smartdock.assistant.engine.tools.WorkspaceReadTools;
 import com.smartdock.assistant.engine.tools.WorkspaceWriteTools;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
-import com.smartdock.service.IAiSearchService;
 import com.smartdock.assistant.infrastructure.AssistantWebSearchQuota;
 import com.smartdock.assistant.service.AssistantAttachmentService;
 import com.smartdock.assistant.service.AssistantConfigService;
@@ -26,6 +28,7 @@ import com.smartdock.assistant.service.AssistantMemoryTurnService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.MessageWriteService;
 import com.smartdock.assistant.support.AssistantPiiFilter;
+import com.smartdock.service.IAiSearchService;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
 import com.smartdock.assistant.support.ToolGateTiers;
 import io.agentscope.core.permission.PermissionBehavior;
@@ -104,7 +107,13 @@ public final class ToolRegistry {
         /** P2：记忆取用方式（catalog=清单常驻 / digest=字面打分旧路） */
         String memoryRecallMode,
         /** P2 D9：只读运行不注册 memory_read */
-        boolean readOnly
+        boolean readOnly,
+        /** 子智能体派活/收结果依赖（Provider/MCP 注册完成后回填父工具快照；null=测试未接） */
+        SubagentToolDeps subagent,
+        /** 工作区目录键（项目工作区批次）：普通会话=aguiThreadId；项目=folder.workspace_key */
+        String workspaceKey,
+        /** true=项目共享工作区（配额 / 文案按项目算；归档项目由工厂侧先拦截写操作） */
+        boolean projectScope
     ) {
         /** 兼容旧 19 参调用（默认字面打分、非只读 → memory_read 不注册，注册面与旧版一致） */
         public ToolDeps(ConfigService configService, AssistantPiiFilter piiFilter,
@@ -119,7 +128,48 @@ public final class ToolRegistry {
             this(configService, piiFilter, attachmentService, planSignal, memoryService, memoryEnabled,
                 aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
                 quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
-                interactive, null, AssistantConfigService.MEMORY_RECALL_DIGEST, false);
+                interactive, null, AssistantConfigService.MEMORY_RECALL_DIGEST, false,
+                null, aguiThreadId, false);
+        }
+
+        /** 旧 20 参兼容构造（子智能体批）：默认记忆按字面打分、非只读，workspaceKey=threadId、projectScope=false */
+        public ToolDeps(
+            ConfigService configService, AssistantPiiFilter piiFilter,
+            AssistantAttachmentService attachmentService, AssistantPlanSignal planSignal,
+            AssistantMemoryTurnService memoryService, Boolean memoryEnabled,
+            String aguiThreadId, String tenantId, String fileTenantId,
+            AssistantTodoSignal todoSignal, MessageWriteService messageWriteService,
+            AssistantWebSearchQuota webSearchQuota, AssistantUserQuotaService quotaService,
+            IAiSearchService searchService, Map<String, String> toolGate,
+            Path workspaceRoot, AssistantAskUserBridge askUserBridge,
+            AssistantActionLedgerHook actionLedger, boolean interactive,
+            SubagentToolDeps subagent
+        ) {
+            this(configService, piiFilter, attachmentService, planSignal, memoryService, memoryEnabled,
+                aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
+                quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
+                interactive, null, AssistantConfigService.MEMORY_RECALL_DIGEST, false,
+                subagent, aguiThreadId, false);
+        }
+
+        /** 记忆批 22 参兼容构造：显式 memory_read 三参，子智能体/工作区走默认 */
+        public ToolDeps(
+            ConfigService configService, AssistantPiiFilter piiFilter,
+            AssistantAttachmentService attachmentService, AssistantPlanSignal planSignal,
+            AssistantMemoryTurnService memoryService, Boolean memoryEnabled,
+            String aguiThreadId, String tenantId, String fileTenantId,
+            AssistantTodoSignal todoSignal, MessageWriteService messageWriteService,
+            AssistantWebSearchQuota webSearchQuota, AssistantUserQuotaService quotaService,
+            IAiSearchService searchService, Map<String, String> toolGate,
+            Path workspaceRoot, AssistantAskUserBridge askUserBridge,
+            AssistantActionLedgerHook actionLedger, boolean interactive,
+            AssistantMemoryService memoryReadService, String memoryRecallMode, boolean readOnly
+        ) {
+            this(configService, piiFilter, attachmentService, planSignal, memoryService, memoryEnabled,
+                aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
+                quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
+                interactive, memoryReadService, memoryRecallMode, readOnly,
+                null, aguiThreadId, false);
         }
     }
 
@@ -155,16 +205,20 @@ public final class ToolRegistry {
 
     /** 全部平台工具的唯一清单（顺序即注册顺序，新增工具只改这里；守卫测试直读）。 */
     public static final List<ToolSpec> SPECS = List.of(
-        // 联网搜索（题10 案1 2026-10-31：默认可用，可停用）：会话未被用户显式停用、且本租户
-        // 已配置可用搜索 key 才注册 schema（任一不满足=模型看不见）；工具内仍保留 DISABLED 兜底
-        // 处理会话期间 key 被清空。执行链再过日配额闸（单人覆盖>租户默认 20 次/天，上游失败补偿）
+        // 联网搜索（默认可用；2026-12-19 起输入框不再提供手动开关）：本租户已配置可用搜索 key
+        // （系统参数或钥匙管理页 ai_search_service 钥匙池任一有可用 BOCHA key）才注册 schema
+        // （不满足=模型看不见）；旧客户端/脚本显式 webSearchEnabled=false 仍由
+        // AssistantWebSearchHolder 记停用；工具内保留 DISABLED 兜底处理会话期间 key 被清空。
+        // 执行链再过日配额闸（单人覆盖>租户默认 20 次/天，上游失败补偿）
         new ToolSpec(Set.of("web_search"),
             PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
             (id, d) -> new com.smartdock.assistant.engine.tools.WebSearchTools(id, d.configService(), d.piiFilter(),
-                d.webSearchQuota(), d.quotaService()).searchService(d.searchService()),
+                d.webSearchQuota(), d.quotaService()).searchService(d.searchService())
+                .ledgerTenantId(d.fileTenantId()),
             d -> com.smartdock.assistant.engine.tools.WebSearchTools.shouldRegisterWebSearch(
                 AssistantWebSearchHolder.isOn(d.aguiThreadId()), d.tenantId(),
-                () -> com.smartdock.assistant.engine.tools.WebSearchTools.readTenantKey(d.configService(), d.tenantId()))),
+                () -> com.smartdock.assistant.engine.tools.WebSearchTools.readTenantKey(d.configService(), d.tenantId()),
+                d.searchService())),
         // 会话附件：全角色可用（只读自己会话的文件；threadId 随 agent 会话绑定；
         // G5 批G：出口统一 secureJson（PII+注入打标），piiFilter 不再单独注入）
         new ToolSpec(Set.of("read_attachment"),
@@ -239,9 +293,8 @@ public final class ToolRegistry {
         // 限时（默认 60 秒）是系统参数，只在建 agent 的这条路上读一次（AssistantDocWorkLimits）。
         new ToolSpec(Set.of("doc_toolbox"),
             PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
-            (id, d) -> new WorkspaceDocTools(id,
-                workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(), d.aguiThreadId()),
-                d.actionLedger(), d.aguiThreadId(), AssistantDocWorkLimits.read(d.configService(), d.tenantId())), null),
+            (id, d) -> new WorkspaceDocTools(id, workspaceStore(d, id), d.actionLedger(), d.aguiThreadId(),
+                AssistantDocWorkLimits.read(d.configService(), d.tenantId())), null),
         // 文档转换（Docker 转换运行时设计页第一期，2026-12-06）：只下单，后台工人转；结果另存新文件。
         // 默认关（assistant.conversion.enabled=false），关着时不注册——用户不会看到一个永远失败的按钮。
         new ToolSpec(Set.of("convert_document"),
@@ -255,7 +308,7 @@ public final class ToolRegistry {
         new ToolSpec(Set.of("execute"),
             PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
             (id, d) -> new RuntimeExecTool(
-                workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(), d.aguiThreadId()),
+                workspaceStore(d, id),
                 d.actionLedger(), d.aguiThreadId(),
                 AssistantRuntimeLimits.read(d.configService(), d.tenantId()),
                 new ProcessCommandRunner(),
@@ -279,30 +332,59 @@ public final class ToolRegistry {
         new ToolSpec(Set.of("job_output"),
             PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
             (id, d) -> new JobOutputTool(d.aguiThreadId()),
-            d -> AssistantRuntimeGate.ready(), false)
+            d -> AssistantRuntimeGate.ready(), false),
+        // 子智能体派活/收结果（执行计划 §4.5/§5.2，2026-12-19）：主助手专属，子体 toolkit 不注册。
+        // 两者权限一律 ALLOW + 全角色门槛——gate 在工具体内按名字/权限/并发/租户开关判定，不弹确认卡；
+        // 可见性仍受租户工具档位（toolGate）与父装配快照约束。
+        new ToolSpec(Set.of("dispatch_subagent"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new DispatchSubagentTools(
+                d.subagent() == null ? null : d.subagent().dispatcher(),
+                d.subagent() == null ? null : d.subagent().defCatalog(),
+                d.subagent() == null ? null : d.subagent().context()),
+            null),
+        new ToolSpec(Set.of("wait_subagents"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new WaitSubagentsTools(
+                d.subagent() == null ? null : d.subagent().dispatcher(),
+                d.subagent() == null ? null : d.subagent().context()),
+            null)
     );
 
     /** 写 / 改 / 列目录三件共用（Q3-2 登记表三条：管理页各占一行，档位可分别收紧）。 */
     private static WorkspaceWriteTools workspaceWriteTools(
             ToolIdentity id, ToolDeps d) {
-        return new WorkspaceWriteTools(id, workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(),
-            d.aguiThreadId()), d.actionLedger(), d.aguiThreadId());
+        return new WorkspaceWriteTools(id, workspaceStore(d, id),
+            d.actionLedger(), d.aguiThreadId());
     }
 
     /** 读三件共用：与写三件是同一个会话文件夹的同一个 store（锁、租户口径全部一致）。 */
     private static WorkspaceReadTools workspaceReadTools(
             ToolIdentity id, ToolDeps d) {
-        return new WorkspaceReadTools(workspaceStore(d.workspaceRoot(),
-            d.fileTenantId(), id.getUserId(), d.aguiThreadId()));
+        return new WorkspaceReadTools(workspaceStore(d, id));
+    }
+
+    /** 从 ToolDeps 建本会话工作区 store（项目任务走项目共享目录） */
+    private static WorkspaceStore workspaceStore(ToolDeps d, ToolIdentity id) {
+        return workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(), d.aguiThreadId(),
+            d.workspaceKey(), d.projectScope());
     }
 
     /**
-     * 本会话的会话文件夹 store。读三件、写三件、动手之前的闸（{@link AssistantToolGuardMiddleware}）
-     * 共用这一个口径：留底目录在会话文件夹外面，store 由「会话文件夹」反推工作区根（WorkspacePaths.baseOf）。
+     * 本会话的工作区 store（项目工作区批次）：读三件、写三件、动手之前的闸（{@link AssistantToolGuardMiddleware}）
+     * 共用这一个口径。{@code workspaceKey} 普通会话=threadId、项目=项目共享目录键；{@code projectScope=true}
+     * 时配额按项目总量算（含子体）。留底目录在工作区外面的兄弟树，store 由「工作区目录」反推工作区根。
      */
     public static WorkspaceStore workspaceStore(Path threadWorkspace, String fileTenantId, Long userId,
+                                                String threadId, String workspaceKey, boolean projectScope) {
+        return new WorkspaceStore(WorkspacePaths.baseOf(threadWorkspace), fileTenantId, userId,
+            workspaceKey, threadId, projectScope);
+    }
+
+    /** 旧 4 参兼容重载：workspaceKey=threadId、projectScope=false（普通会话 / 旧测试） */
+    public static WorkspaceStore workspaceStore(Path threadWorkspace, String fileTenantId, Long userId,
                                                 String threadId) {
-        return new WorkspaceStore(WorkspacePaths.baseOf(threadWorkspace), fileTenantId, userId, threadId);
+        return workspaceStore(threadWorkspace, fileTenantId, userId, threadId, threadId, false);
     }
 
     /** 权限通配三态口径单点(批2 glm53 P2-8 收敛): null 拒; 裸 * / *:*:* / 精确串 放行。
@@ -467,6 +549,7 @@ public final class ToolRegistry {
                 case "execute", "job_output" -> Set.of("execute");
                 case "read_attachment", "read_file", "grep_files", "glob_files", "list_files",
                      "write_file", "edit_file", "doc_toolbox", "convert_document" -> Set.of("file");
+                case "dispatch_subagent", "wait_subagents" -> Set.of("interactive");
                 default -> Set.of("interactive");
             });
         }
@@ -494,10 +577,10 @@ public final class ToolRegistry {
 
     /**
      * 工具名 → 中文展示元数据。gateDesc 空=恒可用；save_memory 随租户记忆开关注册；
-     * web_search 默认可用（题10 案1），用户在本会话显式停用或租户无可用 key 时不注册。
+     * web_search 默认可用，租户无可用 key 时不注册（输入框已无手动开关）。
      */
     public static final java.util.Map<String, ToolMeta> TOOL_META = java.util.Map.ofEntries(
-        java.util.Map.entry("web_search", new ToolMeta("联网搜索", "查询", 1, "会话停用联网或租户未配 key 时不注册", "high", "查资料、核实时效信息（每天有次数上限）")),
+        java.util.Map.entry("web_search", new ToolMeta("联网搜索", "查询", 1, "租户未配可用 key 时不注册", "high", "查资料、核实时效信息（每天有次数上限）")),
         java.util.Map.entry("read_attachment", new ToolMeta("读会话附件", "查询", 1, "", "low", "读你上传到本会话的文件")),
         java.util.Map.entry("submit_plan", new ToolMeta("计划卡", "交互", 2, "", "low", "把要做的事摊成一张确认卡")),
         java.util.Map.entry("ask_user", new ToolMeta("结构化反问", "交互", 2, "", "low", "缺信息时弹选项问你")),
@@ -522,6 +605,10 @@ public final class ToolRegistry {
         Map.entry("report_blocked_capability", new ToolMeta("登记用不了", "交互", 2, "",
             "low", "登记这次用不了的能力，给管理员一个信号（不执行任何操作）")),
         Map.entry("search_skill_library", new ToolMeta("查询技能库", "查询", 1, "",
-            "low", "查技能库里有什么可装的技能（只看，不安装）"))
+            "low", "查技能库里有什么可装的技能（只看，不安装）")),
+        Map.entry("dispatch_subagent", new ToolMeta("派发子智能体", "交互", 2, "",
+            "mid", "把独立任务交给子智能体并行执行")),
+        Map.entry("wait_subagents", new ToolMeta("等待子智能体", "交互", 2, "",
+            "low", "等子智能体做完并收结果"))
     );
 }

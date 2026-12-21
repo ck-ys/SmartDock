@@ -44,6 +44,7 @@ import type { AguiHandlers, AguiMessage, AguiRunInput } from '@/api/smartdock/as
 import { renderMd, renderStream } from './md';
 import { parseToolJson } from './toolJson';
 import { filePanel } from './filePanel';
+import { folderWorkspace } from './folderWorkspaceStore';
 import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
 import { ensureFullAccessTicket } from './fullAccessTicket';
 
@@ -58,6 +59,18 @@ const FOLLOWUP_PULL_DELAYS = [3500, 5500, 9000, 12000, 16000, 20000, 24000];
 /** 2026-11-11 拍板 Q4-2：问题行拉取间隔——终态写赢后异步落行（终态 UPDATE + issue
  *  INSERT 两次 DB 往返），1.5s 首拉通常已可见，三轮兜底后放弃（回放走会话问题行仍能还原） */
 const ISSUE_PULL_DELAYS = [1500, 4000, 9000];
+
+/**
+ * 项目工作区（契约 §6.1）：当前草稿 / 会话所属项目随每条 run 上行；没接工作台的宿主共享状态恒为空白草稿 → 永远不带。
+ * 草稿态取 draftFolderId；非草稿且共享状态指向当前会话取 threadFolderId；否则不带（不串别的会话项目）。
+ */
+export function folderIdForRun(
+  ws: { draftMode: boolean; draftFolderId: string | null; threadId: string | null; threadFolderId: string | null },
+  curThreadId: string
+): string | null {
+  if (ws.draftMode) return ws.draftFolderId;
+  return ws.threadId === curThreadId ? ws.threadFolderId : null;
+}
 
 /** 2026-11-11 拍板 Q3-2/Q4-2：原因码 → 空回答卡人话 + 下一步动作。文案只在这张表，
  *  TurnBlock（卡片）与 StatPanel（状态行）共用；后端只发六码，改文案不动后端。
@@ -159,7 +172,10 @@ export const ACT: Record<string, string> = {
   convert_document: '转成 PDF',
   // 三张板并行大批次 1（2026-12-17）：被挡能力登记与技能库只读查询
   report_blocked_capability: '登记用不了',
-  search_skill_library: '查技能库'
+  search_skill_library: '查技能库',
+  // 子智能体批（2026-12-19）：派活与收结果，漏登记=步骤行英文直出
+  dispatch_subagent: '派发子智能体',
+  wait_subagents: '等待子智能体'
 };
 
 /** 账本状态→中文（批I 账本两列：真实落库值 DONE/EXECUTING/FAILED/REJECTED/PENDING/REVOKED——
@@ -1589,14 +1605,6 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   }
 
   /**
-   * Q5-B：联网搜索入口已从聊天框移除（由模型/提示词自动触发），前端不再提供停用开关。
-   * 旧 localStorage 里残留的 assistant:webOn:*='0' 不再生效——否则用户被历史停用态锁死且无入口恢复。
-   */
-  function currentWebOn(): boolean {
-    return true;
-  }
-
-  /**
    * 题8 案1（三席回修）：计划卡三键意图——后端硬闸只在用户明确动作后解除，
    * 不再按回合边界自动放。确认/改计划/取消都由宿主点击时显式上报，不信自然语言文案。
    */
@@ -1930,11 +1938,12 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         activeScope: getActiveScope(),
         ...(fullAccessTicket ? { fullAccessTicket } : {}),
         ...(currentModelPin() ? { modelConfigId: currentModelPin() } : {}),
-        // 题10 案1：联网默认自动——永远显式带值，停用发 false 让后端撤掉搜索工具
-        webSearchEnabled: currentWebOn(),
         // C 七行·提问自动继续：永远显式带值——后端按它决定反问卡等 5 分钟自动继续，还是等到超时
         askAutoContinue: prefs.askAutoContinue,
         ...(planDecision ? { planDecision: planDecision.kind, ...(planDecision.planId ? { planId: planDecision.planId } : {}) } : {}),
+        ...(folderIdForRun(folderWorkspace, state.threadId)
+          ? { folderId: folderIdForRun(folderWorkspace, state.threadId) }
+          : {}),
         ...fwd,
         // Q15：仅本条消息附带的技能（mentionedSkillIds: string[]），fwd 由 Composer 精确传入；下一条不继承
         ...(Array.isArray(fwd?.mentionedSkillIds) && (fwd.mentionedSkillIds as unknown[]).length
@@ -2378,11 +2387,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       threadId: state.threadId,
       messages: [...history],
       state: {},
-      // HITL 确认后的补跑也是一次 /agui/run——参数必须带全：题10 起联网默认自动，
-      // 停用的会话若补跑不带 false 会被后端当默认开（用户停用失效）；开着的不带则
-      // resolver 误判开关翻转而失效重建 agent。R4a E2E 实锤同款缺陷扩面：
+      // HITL 确认后的补跑也是一次 /agui/run——参数必须带全，否则确认补跑会静默回落默认值。
       // modelPin/thinkTier 不注入=确认补跑静默回落默认模型（用户 pin 了可用模型、
-      // 默认模型故障时确认必挂；批7 快捷提问丢参同族）——与 runTurn 出口同款四件套统一注入
+      // 默认模型故障时确认必挂；批7 快捷提问丢参同族）——与 runTurn 出口同款参数统一注入
       forwardedProps: {
         thinkTier: currentThinkTier(),
         autoLevel: resumeEffectiveAutoLevel,
@@ -2390,10 +2397,11 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         activeScope: getActiveScope(),
         ...(resumeTicket ? { fullAccessTicket: resumeTicket } : {}),
         ...(currentModelPin() ? { modelConfigId: currentModelPin() } : {}),
-        // 题10 案1：联网默认自动——永远显式带值，停用发 false 让后端撤掉搜索工具
-        webSearchEnabled: currentWebOn(),
         // E-3（2026-11-06）：确认/取消补跑＝resume 轮，不是用户新写的一句话——
         // 后端只认这个标记，据此跳过 user 消息落库（否则库里重复一条原问题）
+        ...(folderIdForRun(folderWorkspace, state.threadId)
+          ? { folderId: folderIdForRun(folderWorkspace, state.threadId) }
+          : {}),
         resumeRound: true,
         askAutoContinue: prefs.askAutoContinue
       }

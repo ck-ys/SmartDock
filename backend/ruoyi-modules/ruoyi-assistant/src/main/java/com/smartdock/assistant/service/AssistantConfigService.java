@@ -50,6 +50,8 @@ public class AssistantConfigService {
     public static final String PLATFORM_DIGEST_ENABLED = "0";
     /** 平台默认：助手对外称呼（快刀批 Q6，2026-10-20；租户可改，前端 8 处硬编码收敛于此） */
     public static final String PLATFORM_ASSISTANT_NAME = "SmartDock 小助手";
+    /** 平台默认：子智能体派活总在后台（2026-12-19；1=总在后台，0=可前台同步等待） */
+    public static final String PLATFORM_SUBAGENT_ALWAYS_BACKGROUND = "1";
 
     /** 记忆小开关（D15，2026-12-20）：assistant_config.memory_options JSON 对象键名 */
     public static final String MEMORY_OPTION_AUTO = "auto";
@@ -72,12 +74,45 @@ public class AssistantConfigService {
     /** 生效配置视图（行存在与否 + 两级默认合并结果；websearchLimitPerUser 批④起联网配额租户默认；
      *  digestEnabled 五需求批 R4b 起每日摘要开关；assistantName 快刀批 Q6 起助手称呼；
      *  dailyCreditLimitPerUser 额度三级管控批（2026-11-26）起企业默认积分上限，
-     *  <b>可空是语义</b>：null=没设（算上限时落到套餐建议值），不能拿平台默认填平） */
+     *  <b>可空是语义</b>：null=没设（算上限时落到套餐建议值），不能拿平台默认填平）。
+     *  {@code subagentAlwaysBackground}（2026-12-19 子智能体批）默认 true（'1'=派活总在后台）。 */
     public record EffectiveConfig(boolean rowPresent, boolean enabled, int dailyRoundLimitPerUser,
                                   BigDecimal dailyBudgetAmount, String memoryEnabled, int compactionTriggerTokens,
                                   int websearchLimitPerUser, String digestEnabled, String assistantName,
                                   Map<String, String> toolGate, Integer dailyCreditLimitPerUser,
-                                  Map<String, String> memoryOptions) {
+                                  Map<String, String> memoryOptions, boolean subagentAlwaysBackground) {
+
+        /** 旧 11 参构造兼容：记忆按空表、子智能体默认「总在后台」 */
+        public EffectiveConfig(boolean rowPresent, boolean enabled, int dailyRoundLimitPerUser,
+                               BigDecimal dailyBudgetAmount, String memoryEnabled, int compactionTriggerTokens,
+                               int websearchLimitPerUser, String digestEnabled, String assistantName,
+                               Map<String, String> toolGate, Integer dailyCreditLimitPerUser) {
+            this(rowPresent, enabled, dailyRoundLimitPerUser, dailyBudgetAmount, memoryEnabled,
+                compactionTriggerTokens, websearchLimitPerUser, digestEnabled, assistantName, toolGate,
+                dailyCreditLimitPerUser, Map.of(), true);
+        }
+
+        /** 旧 12 参构造兼容（记忆批）：子智能体默认「总在后台」 */
+        public EffectiveConfig(boolean rowPresent, boolean enabled, int dailyRoundLimitPerUser,
+                               BigDecimal dailyBudgetAmount, String memoryEnabled, int compactionTriggerTokens,
+                               int websearchLimitPerUser, String digestEnabled, String assistantName,
+                               Map<String, String> toolGate, Integer dailyCreditLimitPerUser,
+                               Map<String, String> memoryOptions) {
+            this(rowPresent, enabled, dailyRoundLimitPerUser, dailyBudgetAmount, memoryEnabled,
+                compactionTriggerTokens, websearchLimitPerUser, digestEnabled, assistantName, toolGate,
+                dailyCreditLimitPerUser, memoryOptions, true);
+        }
+
+        /** 旧 12 参构造兼容（子智能体批）：记忆按空表 */
+        public EffectiveConfig(boolean rowPresent, boolean enabled, int dailyRoundLimitPerUser,
+                               BigDecimal dailyBudgetAmount, String memoryEnabled, int compactionTriggerTokens,
+                               int websearchLimitPerUser, String digestEnabled, String assistantName,
+                               Map<String, String> toolGate, Integer dailyCreditLimitPerUser,
+                               boolean subagentAlwaysBackground) {
+            this(rowPresent, enabled, dailyRoundLimitPerUser, dailyBudgetAmount, memoryEnabled,
+                compactionTriggerTokens, websearchLimitPerUser, digestEnabled, assistantName, toolGate,
+                dailyCreditLimitPerUser, Map.of(), subagentAlwaysBackground);
+        }
 
         /** 自动记开关：只有显式 "0" 是关，缺键/其它（含缺省）都算开 */
         public boolean memoryAutoEnabled() {
@@ -202,7 +237,7 @@ public class AssistantConfigService {
             return new EffectiveConfig(false, false, PLATFORM_DAILY_ROUNDS,
                 PLATFORM_DAILY_BUDGET, PLATFORM_MEMORY_ENABLED, PLATFORM_COMPACTION_TOKENS,
                 PLATFORM_WEBSEARCH_LIMIT, PLATFORM_DIGEST_ENABLED, PLATFORM_ASSISTANT_NAME,
-                Map.of(), null, Map.of());
+                Map.of(), null, Map.of(), "1".equals(PLATFORM_SUBAGENT_ALWAYS_BACKGROUND));
         }
         return new EffectiveConfig(true, "1".equals(row.getEnabled()),
             row.getDailyRoundLimitPerUser() == null ? PLATFORM_DAILY_ROUNDS : row.getDailyRoundLimitPerUser(),
@@ -215,7 +250,9 @@ public class AssistantConfigService {
             parseToolGate(row.getToolGate()),
             // 额度三级管控批：-2 与 NULL 同义（写入侧已归一，这里兜历史脏值）
             normalizeCreditLimit(row.getDailyCreditLimitPerUser()),
-            parseMemoryOptions(row.getMemoryOptions()));
+            parseMemoryOptions(row.getMemoryOptions()),
+            // 2026-12-19 子智能体：null/脏值按平台默认 true（仅显式 '0' 才关）
+            !"0".equals(row.getSubagentAlwaysBackground()));
     }
 
     /** 企业默认积分上限归一（读侧）：-2 = 显式「跟随套餐」，与 NULL 同义；其余原样（含 -1 = 不限） */
@@ -374,6 +411,21 @@ public class AssistantConfigService {
     }
 
     /**
+     * 2026-12-19 子智能体行为开关（PUT /assistant/subagent/behavior）：
+     * 只动 {@code subagent_always_background} 列，单条 upsert 消并发首插撞主键；
+     * 无租户行时按平台默认建行（enabled='0' 保持「未配置=助手关闭」语义）。
+     */
+    public void updateSubagentAlwaysBackground(String tenantId, boolean alwaysBackground) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw new ServiceException("tenantId 不能为空");
+        }
+        AssistantConfig patch = new AssistantConfig();
+        patch.setTenantId(tenantId);
+        patch.setSubagentAlwaysBackground(alwaysBackground ? "1" : "0");
+        TenantHelper.ignore(() -> configMapper.upsertSubagentAlwaysBackground(patch));
+    }
+
+    /**
      * 管理端写租户覆盖行（upsert）。部分提交语义（dsflash P2-5 修）：null 字段
      * =保持原值（首插则落 DB 默认）——SQL 侧 EXCLUDED 已被 INSERT COALESCE 污染
      * 分不出"传的默认"与"没传"，故 service 层先读在位行合并非空字段再整行 upsert。
@@ -408,6 +460,12 @@ public class AssistantConfigService {
         if (creditLimit != null && creditLimit != -1 && creditLimit != -2
             && (creditLimit < 1 || creditLimit > 10000)) {
             throw new ServiceException("每人每天积分上限须在 1~10000 之间，或选「不限」/「跟随套餐」", 400);
+        }
+        // 2026-12-19 子智能体：开关键值域 0/1（null=未提交保持原值）
+        if (config.getSubagentAlwaysBackground() != null
+            && !"0".equals(config.getSubagentAlwaysBackground())
+            && !"1".equals(config.getSubagentAlwaysBackground())) {
+            throw new ServiceException("子智能体后台开关只接受 0/1", 400);
         }
         AssistantConfig existing = raw(config.getTenantId());
         if (existing != null) {
@@ -446,6 +504,10 @@ public class AssistantConfigService {
             // 记忆小开关：null=未提交保持原值（传了才在下面校验合并）
             if (config.getMemoryOptions() == null) {
                 config.setMemoryOptions(existing.getMemoryOptions());
+            }
+            // 2026-12-19 子智能体：null=未提交保持原值（漏并=部分保存静默把租户开关打回默认在后台）
+            if (config.getSubagentAlwaysBackground() == null) {
+                config.setSubagentAlwaysBackground(existing.getSubagentAlwaysBackground());
             }
         }
         if (incomingMemoryOptions != null) {

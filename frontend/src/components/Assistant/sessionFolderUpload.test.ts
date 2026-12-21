@@ -113,6 +113,22 @@ describe('planFolderUpload', () => {
     expect(plan.rejected[0].reason).toContain('还剩 10 MB');
   });
 
+  it('放进项目时（项目工作区上传弹框）：跳过原因里说「项目」不说「会话」；不传第三个参数仍是「会话」', () => {
+    // 2026-12-20 F8 真机：项目上传弹框标题写「项目名称」、摘要写「配额上限 50 MB」，跳过原因却写「这个会话的文件放不下了」
+    const each = 9 * 1024 * KB;
+    const over = Array.from({ length: 6 }, (_, i) => ({ relPath: `f${i + 1}.md`, size: each }));
+    expect(planFolderUpload(over, undefined, '项目').rejected[0].reason).toBe('这个项目的文件放不下了（每个项目最多 50 MB）');
+    expect(planFolderUpload([{ relPath: 'a.md', size: 8 * 1024 * KB }, { relPath: 'b.md', size: 8 * 1024 * KB }], 10 * 1024 * KB, '项目').rejected[0].reason).toBe(
+      '这个项目的文件放不下了（每个项目最多 50 MB，还剩 10 MB）'
+    );
+    expect(planFolderUpload([{ relPath: 'tool.exe', size: KB }], undefined, '项目').rejected[0].reason).toBe(`.exe 不是项目文件夹收的类型。${SERVED_HINT}`);
+    expect(planFolderUpload([{ relPath: 'a/x.md', size: KB }, { relPath: 'b/x.md', size: KB }], undefined, '项目').rejected[0].reason).toBe(
+      '和另一个文件同名（项目文件夹不分目录，只留了先出现的那个）'
+    );
+    // 不传：老会话文件夹的话术一个字不变
+    expect(planFolderUpload(over).rejected[0].reason).toBe('这个会话的文件放不下了（每个会话最多 50 MB）');
+  });
+
   it('被接收的条目按原对象带出来（调用方还要拿它去真上传，不能只留文件名）', () => {
     const keep = { relPath: 'x/说明.md', size: KB };
     const plan = planFolderUpload([{ relPath: 'y.md', size: KB }, keep]);

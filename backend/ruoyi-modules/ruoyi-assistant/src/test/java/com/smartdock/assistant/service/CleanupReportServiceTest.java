@@ -96,13 +96,13 @@ class CleanupReportServiceTest {
     }
 
     @Test
-    void 分表计数JSON_十五个键齐全() throws Exception {
+    void 分表计数JSON_十八个键齐全() throws Exception {
         PurgeService.CleanupCounts counts = new PurgeService.CleanupCounts(
-            "PERSONAL+AUDIT_ANON", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+            "PERSONAL+AUDIT_ANON", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18);
 
         JsonNode node = JSON.readTree(service.countsJson(counts));
 
-        assertThat(node.size()).isEqualTo(15);
+        assertThat(node.size()).isEqualTo(18);
         assertThat(node.get("assistant_message").asInt()).isEqualTo(1);
         assertThat(node.get("assistant_conversation").asInt()).isEqualTo(2);
         assertThat(node.get("assistant_run_anonymized").asInt()).isEqualTo(3);
@@ -118,6 +118,9 @@ class CleanupReportServiceTest {
         assertThat(node.get("automation_run").asInt()).isEqualTo(13);
         assertThat(node.get("assistant_memory_auto_task").asInt()).isEqualTo(14);
         assertThat(node.get("assistant_memory_consolidation_batch").asInt()).isEqualTo(15);
+        assertThat(node.get("assistant_subagent_run").asInt()).isEqualTo(16);
+        assertThat(node.get("assistant_subagent_event").asInt()).isEqualTo(17);
+        assertThat(node.get("assistant_web_search_log").asInt()).isEqualTo(18);
     }
 
     @Test

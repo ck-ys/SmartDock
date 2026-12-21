@@ -87,8 +87,13 @@ export function validateFolderUploadFile(file: { name: string; size: number }):
  * 顺序 = 隐藏 / 层级 / 类型 / 单个太大 / 拍平后同名 / 加起来超过会话配额；前面被拒的不会计入总量。
  */
 /** limitBytes：这个会话还剩多少空间（已经放过文件时传剩余量；不传=整会话 50 MB）。
- *  真实上限仍由后端再核一遍，这里只是「先摆出来，别传完了才说放不下」。 */
-export function planFolderUpload<T extends PickedEntry>(entries: T[], limitBytes: number = SESSION_MAX_BYTES): UploadPlan<T> {
+ *  真实上限仍由后端再核一遍，这里只是「先摆出来，别传完了才说放不下」。
+ *  subject：这批文件放进「会话」还是「项目」（项目工作区的上传弹框）——跳过原因里照实说，别在项目弹框里讲「会话」。 */
+export function planFolderUpload<T extends PickedEntry>(
+  entries: T[],
+  limitBytes: number = SESSION_MAX_BYTES,
+  subject: '会话' | '项目' = '会话'
+): UploadPlan<T> {
   const files: string[] = [];
   const accepted: T[] = [];
   const rejected: Rejected[] = [];
@@ -114,7 +119,7 @@ export function planFolderUpload<T extends PickedEntry>(entries: T[], limitBytes
         relPath: rel,
         // 说成两句（主审验收 W3c 改）：第一句点名这个文件，第二句照搬后端那句 SERVED_HINT（逐字一致）。
         // 原先套「不在支持的 … 里」，后端那句开头是「只支持 …」，连起来读不通
-        reason: ext ? `.${ext} 不是会话文件夹收的类型。${SERVED_HINT}` : '没有扩展名'
+        reason: ext ? `.${ext} 不是${subject}文件夹收的类型。${SERVED_HINT}` : '没有扩展名'
       });
       continue;
     }
@@ -124,7 +129,7 @@ export function planFolderUpload<T extends PickedEntry>(entries: T[], limitBytes
     }
     // 两个都传的话，后传的会把先传的顶成「同一文件的第 2 版」——用户以为传了两份，其实只剩一份
     if (taken.has(name.toLowerCase())) {
-      rejected.push({ relPath: rel, reason: '和另一个文件同名（会话文件夹不分目录，只留了先出现的那个）' });
+      rejected.push({ relPath: rel, reason: `和另一个文件同名（${subject}文件夹不分目录，只留了先出现的那个）` });
       continue;
     }
     taken.add(name.toLowerCase());
@@ -133,8 +138,8 @@ export function planFolderUpload<T extends PickedEntry>(entries: T[], limitBytes
         relPath: rel,
         reason:
           limitBytes < SESSION_MAX_BYTES
-            ? `这个会话的文件放不下了（每个会话最多 ${SESSION_MAX_BYTES / 1024 / 1024} MB，还剩 ${formatSize(limitBytes)}）`
-            : '这个会话的文件放不下了（每个会话最多 50 MB）'
+            ? `这个${subject}的文件放不下了（每个${subject}最多 ${SESSION_MAX_BYTES / 1024 / 1024} MB，还剩 ${formatSize(limitBytes)}）`
+            : `这个${subject}的文件放不下了（每个${subject}最多 50 MB）`
       });
       continue;
     }

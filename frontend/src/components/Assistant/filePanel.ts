@@ -70,7 +70,8 @@ export interface FilePanelApi {
   setThread: (threadId: string | null | undefined, opts?: { eagerList?: boolean }) => void;
   openPending: (pending: FilePanelPending) => void;
   openSaved: (target: { path: string; version?: number | null }) => void;
-  openList: () => void;
+  /** 只打开清单页；force=true 时即使已加载过也重拉（上传 / 追加后不显示旧清单） */
+  openList: (opts?: { force?: boolean }) => void;
   close: () => void;
   clear: () => void;
   /** 写入完成（刚写完的 / 历史回合里的）：刷新清单；文件栏正停在它的「即将写入」上就换成落盘版。清单拉完才 resolve */
@@ -88,7 +89,8 @@ export interface FilePanelApi {
   /** 拖宽：拖动中只改内存；松手时 persist=true 写 localStorage（Q9-1「宽度会记住」） */
   setWidth: (px: number, persist?: boolean) => void;
   setResizing: (resizing: boolean) => void;
-  refreshList: () => Promise<void>;
+  /** 重拉清单；force=true 时不等在途请求、另发一次（旧在途结果作废），上传完成后用 */
+  refreshList: (opts?: { force?: boolean }) => Promise<void>;
   /** 文件被改名/移动：原路径记一笔「无法回滚」原因；切会话/清空时清掉（契约 §1.1） */
   markFileRelocated: (oldPath: string, newPath: string, action: 'rename' | 'move') => void;
   /** 文件被删除（回收站）：原路径记一笔「无法回滚」原因 */
@@ -162,28 +164,32 @@ export function createFilePanelState(loaders?: Partial<FilePanelLoaders>): FileP
     state.blockedPaths = {};
   }
 
-  async function refreshList(): Promise<void> {
+  async function refreshList(opts?: { force?: boolean }): Promise<void> {
     const threadId = state.threadId;
     if (!threadId || !source.list) {
       state.listLoaded = false;
       return;
     }
-    if (inFlight && inFlight.threadId === threadId) {
+    if (!opts?.force && inFlight && inFlight.threadId === threadId) {
       return inFlight.done;
     }
-    const mine: InFlight = { threadId, written: new Map<string, WorkspaceFileVo>(), done: Promise.resolve() };
+    // 强制刷新（上传 / 追加后）：不等在途请求，另发一次；旧在途请求的结果作废，不能盖掉新清单
+    const mine: InFlight = { threadId, written: new Map<string, WorkspaceFileVo>(), superseded: false, done: Promise.resolve() };
+    if (inFlight && inFlight.threadId === threadId) {
+      inFlight.superseded = true;
+    }
     mine.done = (async () => {
       try {
         const files = await source.list!(threadId);
-        // 拉的过程中切了会话：结果作废，别把上一个会话的文件塞进来
-        if (state.threadId !== threadId) {
+        // 拉的过程中切了会话或已被更新的强制刷新顶掉：结果作废，别把旧清单塞进来
+        if (state.threadId !== threadId || mine.superseded) {
           return;
         }
         state.files = overlayWritten(files ?? [], mine.written);
         state.listLoaded = true;
         state.listError = '';
       } catch (e) {
-        if (state.threadId === threadId) {
+        if (state.threadId === threadId && !mine.superseded) {
           state.listLoaded = false;
           state.listError = await fileErrorMessage(e, '文件清单没加载出来，请稍后再试');
         }
@@ -247,7 +253,7 @@ export function createFilePanelState(loaders?: Partial<FilePanelLoaders>): FileP
     }
   }
 
-  function openList(): void {
+  function openList(opts?: { force?: boolean }): void {
     if (!state.threadId) {
       return;
     }
@@ -257,7 +263,9 @@ export function createFilePanelState(loaders?: Partial<FilePanelLoaders>): FileP
     state.version = null;
     state.open = true;
     state.openCount++;
-    if (!state.listLoaded) {
+    if (opts?.force) {
+      void refreshList({ force: true });
+    } else if (!state.listLoaded) {
       void refreshList();
     }
   }
@@ -401,6 +409,8 @@ interface InFlight {
   threadId: string;
   /** 这个请求在路上的时候又写完了哪些文件（按路径；清单是请求发出那一刻的样子，比它们旧） */
   written: Map<string, WorkspaceFileVo>;
+  /** 被后发的强制刷新顶掉了：结果回来也不写状态 */
+  superseded: boolean;
   done: Promise<void>;
 }
 

@@ -50,7 +50,7 @@ class WorkspaceTenantSourceTest {
         ToolRegistry.ToolDeps deps = new ToolRegistry.ToolDeps(
             null, null, null, null, null, false, THREAD, LOGIN_TENANT, ROW_TENANT,
             null, null, null, null, null, null,
-            WorkspacePaths.sessionDir(base, ROW_TENANT, USER, THREAD), null, null, true);
+            WorkspacePaths.sessionDir(base, ROW_TENANT, USER, THREAD), null, null, true, null);
         ToolRegistry.ToolSpec spec = ToolRegistry.SPECS_VIEW().stream()
             .filter(s -> s.toolNames().equals(Set.of("list_files"))).findFirst().orElseThrow();
         WorkspaceWriteTools.ListFilesOnly list = (WorkspaceWriteTools.ListFilesOnly) spec.factory().apply(id, deps);

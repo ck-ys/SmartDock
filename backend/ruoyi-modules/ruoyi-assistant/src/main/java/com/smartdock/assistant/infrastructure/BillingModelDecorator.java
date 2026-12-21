@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -130,6 +131,28 @@ public class BillingModelDecorator implements Model {
 
     /** 两层账本批 glm54 P1：自动化运行号（构造时捕获；null=非自动化调用） */
     private Long automationRunId;
+
+    /**
+     * 子智能体后台线程隔离（执行计划 §5.1）：true=本装饰器只负责把账落到父用户账上，
+     * 不碰父会话的 costLedger 在飞计数 / 回合成本累计——子体线程可能残留/换乘父 run ThreadLocal，
+     * 不能把子体消耗记到父 run 角标里。默认 false=主链零变化。
+     */
+    private boolean isolatedFromRunCost;
+
+    /** 子体用量旁路回调：每次 record（含估算兜底）回调 (rawUsage, estimated)，供 SubagentUsageCollector 汇总 */
+    private BiConsumer<ChatUsage, Boolean> usageObserver;
+
+    /** 子体隔离开关（链式；默认 false 保持主链/侧车行为不变） */
+    public BillingModelDecorator isolatedFromRunCost(boolean isolated) {
+        this.isolatedFromRunCost = isolated;
+        return this;
+    }
+
+    /** 用量旁路回调（链式；空=不回调；回调异常不影响落账主流） */
+    public BillingModelDecorator usageObserver(BiConsumer<ChatUsage, Boolean> observer) {
+        this.usageObserver = observer;
+        return this;
+    }
 
     /** goal 加固 H5：链式设置场景后缀（构造器保持七参不动，主链调用零改动） */
     /**
@@ -368,7 +391,7 @@ public class BillingModelDecorator implements Model {
         // 首调订阅时刻尚未刷新（首批事件先于订阅是时序巧合不可依赖），静态键零时序依赖。
         // 侧车（标题/追问）传 null 跳过——它们不登记 run，不在收割判别域内）。
         // doFinally 里清——包括断连拆链的 CANCEL：清零后收割器才会放行
-        final String inflightKey = threadKey;
+        final String inflightKey = isolatedFromRunCost ? null : threadKey;
         if (inflightKey != null && !inflightKey.isBlank()) {
             costLedger.markInFlight(inflightKey);
         }
@@ -464,6 +487,13 @@ public class BillingModelDecorator implements Model {
                         long latencyMs, boolean failed, boolean prepaidMode,
                         java.math.BigDecimal multiplierSnapshot, Long automationRunId) {
         boolean estimated = usage == null;
+        if (usageObserver != null) {
+            try {
+                usageObserver.accept(usage, estimated);
+            } catch (Exception e) {
+                log.warn("[AssistantBilling] 子体用量旁路回调失败(不影响落账): {}", e.getMessage());
+            }
+        }
         AiTokenUsageSnapshot snapshot;
         if (usage == null) {
             int promptTokens = Math.max(1, ceil(promptChars * CHARS_TO_TOKENS));
@@ -493,7 +523,7 @@ public class BillingModelDecorator implements Model {
         // （计费运营闭环 Q4，2026-12-13；此前独立雪花号永远对不上 usageId）
         // Q9（2026-10-15 拍板A，ZCode 同构）：主链真实回传才进会话级命中聚合——估算/侧车/
         // 失败行不计（与状态卡口径一致）；口径=缓存读÷总输入（input 已含 cached，不重复加）
-        if (!estimated && !failed && threadKey != null && !threadKey.isBlank()) {
+        if (!isolatedFromRunCost && !estimated && !failed && threadKey != null && !threadKey.isBlank()) {
             com.smartdock.assistant.engine.core.AssistantCacheHitHolder.record(threadKey,
                 snapshot.promptTokens(), snapshot.cachedPromptTokens());
         }
@@ -531,6 +561,10 @@ public class BillingModelDecorator implements Model {
         }
         // 批E E4: 本笔折算金额累计进回合账(enricher RUN_FINISHED 前取走发 cost_meta)。
         // runId 来自流线程 ThreadLocal——record 落在非流线程时为 null, 角标缺省无害降级
+        // 子体隔离：不写父 run 的 costLedger（子体用量走 usageObserver → run.usage_json）
+        if (isolatedFromRunCost) {
+            return;
+        }
         try {
             String runId = com.smartdock.assistant.engine.core.AssistantRunContext.currentRunId();
             if (runId != null && !runId.isBlank()) {

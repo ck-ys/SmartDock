@@ -54,6 +54,7 @@ PostgreSQL/Redis 默认口令为 `changeit`，MinIO 为 `minioadmin`，请用环
 POSTGRES_PASSWORD=... REDIS_PASSWORD=... MINIO_PASSWORD=... \
 SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24) \
 SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24) \
+SMARTDOCK_CONVERTER_TOKEN=$(openssl rand -base64 24) \
 SMARTDOCK_BOOTSTRAP_TOKEN=<请自行生成随机值，至少 16 位；不要提交真实值> \
 docker compose up -d
 ```
@@ -74,7 +75,7 @@ docker compose up -d
 2. **确认部署形态并开启业务模块**：首启向导让 owner 选 Solo（单人）/ Shared（小团队）/ Org（组织），
    只决定展示哪些管理入口，不换代码、不迁数据；之后可在工作台设置 → 部署形态 调整，回退逐级检查。
    新装五个业务模块默认全关、只留核心，在企业后台「平台运营 → 平台设置 → 业务模块」按需打开，开关即时生效；
-   老库升级按现有授权回填；企业后台首页的「开始使用」清单也会按权限给出业务模块、AI 模型与钥匙、用户管理、系统设置四步入口；
+   老库升级按现有授权回填；企业后台首页的「开始使用」清单也会按权限给出业务模块、AI 模型与钥匙、邀请或管理成员、部署形态四步入口；
 3. 企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入供应商 API Key（基线刻意不带任何密钥）；
 4. 附件直连：若浏览器经宿主机访问 MinIO，把 `sys_oss_config` 中 minio 行的
    `endpoint` 改为宿主机可达地址（如 `192.168.x.x:9000`）并在 MinIO 控制台为
@@ -227,7 +228,7 @@ docker compose up -d
 
 ### 文档转换（可选）
 
-让助手把会话里的 PPT / PPTX 转成 PDF（会话文件夹目前只收得下 `.pptx`；旧版 `.ppt` 请先另存为 `.pptx`）。
+让助手把会话里的 PPT / PPTX 转成 PDF（会话文件夹支持 `.ppt` 与 `.pptx`）。
 默认关闭（`assistant.conversion.enabled=false`），
 关着时助手没有 `convert_document` 这件工具，管理页显示「未启用」，**不会自动装 Docker、不会自动拉镜像**。
 
@@ -267,10 +268,16 @@ docker compose up -d
 健康检查：没有排队任务时 `/actuator/health` 恒为 UP（工人全掉线也不影响用户）；有排队却 60 秒
 没有任何工人心跳时变 DOWN；管理员点「暂停接单」只停新任务，已排队的保留。
 
-**中文文件名与本地编码**：转换器读写会话文件夹里的中文文件名，后端 JVM 必须看到 UTF-8 本地编码。
-`deploy/backend/Dockerfile` 已设 `LANG=C.UTF-8` / `LC_ALL=C.UTF-8`；若用裸 JDK 起后端（不进容器）而宿主机
-locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工人读中文路径直接
-`InvalidPathException`（2026-12-06 实测）。注意 `-Dsun.jnu.encoding=UTF-8` 在 HotSpot 上无效，必须设环境变量。
+**中文文件名与本地编码（D14）**：转换器读写会话文件夹里的中文文件名，后端 JVM 必须看到 UTF-8 本地编码。
+`deploy/backend/Dockerfile` 已设 `LANG=C.UTF-8` / `LC_ALL=C.UTF-8`；Linux / macOS 的裸机启动脚本（`start-backend.sh` /
+`ry.sh`）与下方裸机命令都同时带上了 `-Dfile.encoding=UTF-8`、`-Dsun.jnu.encoding=UTF-8` 与
+`LANG=C.UTF-8` / `LC_ALL=C.UTF-8`。Windows 的两个脚本（`start-backend.ps1` / `ry.bat`）只带前两个 JVM 参数就够：
+Windows 上的 JVM 用系统自带的 Unicode 接口读写文件名，`LANG` / `LC_ALL` 对它不起作用，设不设
+`-Dsun.jnu.encoding` 都跟系统代码页走（2026-12-20 在 Win10 + JDK 21 实测：不带编码参数启动时 `sun.jnu.encoding` 是 GBK，
+用这样一台默认 JVM 新建 / 列出 / 读回 / 改名中文文件名——含带空格、带子目录、带 emoji 的——全部正常）。
+在 POSIX 上若宿主机 locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工人读中文路径直接
+`InvalidPathException`（2026-12-06 实测）。注意 `-Dsun.jnu.encoding=UTF-8` 在 HotSpot 上可能不生效，
+**POSIX 上必须同时设 locale 环境变量**（部署守卫：POSIX 脚本与本文档的裸机命令两样都查，Windows 脚本只查 JVM 参数）。
 
 ### 右栏文本预览上限（可选）
 
@@ -341,7 +348,9 @@ locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工�
 2. Redis 7：设置 requirepass；
 3. 启动：
    ```bash
-   java -Duser.timezone=GMT+8 -jar ruoyi-admin.jar \
+   LANG=C.UTF-8 LC_ALL=C.UTF-8 java -Duser.timezone=GMT+8 \
+     -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 \
+     -jar ruoyi-admin.jar \
      --server.port=8090 \
      --spring.datasource.dynamic.datasource.master.url=jdbc:postgresql://127.0.0.1:5432/smartdock \
      --spring.datasource.dynamic.datasource.master.password=<你的库口令> \

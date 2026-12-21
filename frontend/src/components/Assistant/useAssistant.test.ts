@@ -15,6 +15,15 @@ let lastInput: { resume?: Array<{ interruptId: string; status: string }>; forwar
 const stopRunCalls: Array<[string, string | undefined]> = vi.hoisted(() => []);
 /** Q7 D3 回执签发次数：用于验证 30 分钟缓存复用，不强制每轮换票 */
 const ticketIssue = vi.hoisted(() => ({ calls: 0 }));
+// 项目工作区（FE-2）：useAssistant 现引入 folderWorkspaceStore→folder API→request→router→window；node 环境需挡住这条请求链，断言不变
+vi.mock('@/api/smartdock/assistant/folder', () => ({
+  listFolders: vi.fn(async () => []),
+  getFolderInfo: vi.fn(async () => null),
+  renameFolder: vi.fn(),
+  pinFolder: vi.fn(),
+  archiveFolder: vi.fn(),
+  updateFolderIcon: vi.fn()
+}));
 vi.mock('@/api/smartdock/ai', () => ({
   issueAssistantFullAccessTicket: async () => {
     ticketIssue.calls += 1;

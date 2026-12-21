@@ -327,7 +327,7 @@
 **代价**：
 - 色板只能写成「带标记前缀」的形式，写成挂在根节点上就全局生效的样式会越界。新增的页面如果不属于工作台，不要引用带标记前缀的变量。
 - 在工作台与企业后台之间换页时，标记要等旧页面退场、新页面进场前才切换，否则退场中的那一页会闪一次色；进场动作没来时 2.5 秒后兜底落地。
-- 工作台里自带一套本地颜色变量的页面（设置页 `/agent/settings`〔含企业后台「系统设置」跳来的 `?scope=tenant` 租户管理分节〕、部署形态、能力中心、自动化、扩展市场、待审收件箱）要逐页接到色板上，不会因为挂了标记就自动跟；企业后台的业务模块等管理页保持原观感。
+- 工作台里自带一套本地颜色变量的页面（设置页 `/agent/settings`、部署形态页 `/agent/deployment`、能力中心、自动化、扩展市场、待审收件箱）要逐页接到色板上，不会因为挂了标记就自动跟；企业后台的业务模块等管理页保持原观感。
 - Q9 默认密码提示条组件仍由工作台与旧后台 `AppMain` 共用：关闭交互与设置开关是行为改动，不改两边配色；旧后台点 × 也会看到原地确认。
 
 **改动前必读**：
@@ -357,9 +357,9 @@
 
 ## 27. 三种部署形态 + 工作台与企业后台分工
 
-**结论**：部署形态只有三档——Solo（单人）/ Shared（小团队）/ Org（组织），存在 `sys_deployment` 单行里，只决定展示哪些管理入口，不换代码、不换表、不迁数据。产品结构是工作台与企业后台分工：智能体工作台是默认首页（`/agent`）、日常对话与设置页（`/agent/settings`，个人设置与租户管理快捷入口）；企业后台是唯一重管理台与专业业务页（用户、角色、租户、AI 模型与钥匙、计费、业务模块、系统参数）。两边右上角一键互切；管理类入口统一留在企业后台，企业后台「系统」下的「系统设置」菜单跳到同一设置页的租户管理分节（`/agent/settings?scope=tenant`），不复制第二套表单。
+**结论**：部署形态只有三档——Solo（单人）/ Shared（小团队）/ Org（组织），存在 `sys_deployment` 单行里，只决定展示哪些管理入口，不换代码、不换表、不迁数据。产品结构是工作台与企业后台分工：智能体工作台是默认首页（`/agent`）、日常对话与设置页（`/agent/settings`，个人五项 + 智能体六项设置）；企业后台是唯一重管理台与专业业务页（用户、角色、租户、AI 模型与钥匙、计费、业务模块、系统参数）。两边右上角一键互切；管理类入口统一留在企业后台，企业后台「系统」下的「系统设置」菜单落到独立的部署形态页（`/agent/deployment`，`SettingsGateway` 转过去），不复制第二套表单。
 
-**现在**：形态值域在 `DeploymentModes`（`solo` / `shared` / `org`）；新装预选 Solo，首启向导确认；只有 owner 或平台超管能改（`DeploymentService.changeMode`），升级随时可做，回退只能逐级且按目标形态检查成员数、租户数与 owner 之外的角色（`downgradeOf` 里列出的检查项）全过才放行。老库迁移按「多租户或多启用账号 → org，否则 solo」推断，owner 取第一个启用超管（没有则取最小 `user_id`）。登录落地用 `landingPath`：能进工作台就落 `/agent`，否则回企业后台。工作台左栏只保留智能体入口（自动化 / 能力中心 / 扩展市场），业务模块、待审文件、模型与钥匙、成员、租户、套餐、权限矩阵等管理入口回到企业后台（2026-12-15 纠偏）；业务模块菜单在企业后台「平台运营 → 平台设置 → 业务模块」。工作台设置页「租户管理」分节提供去企业后台的模型与钥匙、成员与角色、业务模块三个链接；企业后台首页有按权限收放的「开始使用」4 步（业务模块 / AI 模型与钥匙 / 用户管理 / 系统设置），无权限时显示「找管理员 / 联系 owner」。外观色板的口径见第 25 条。
+**现在**：形态值域在 `DeploymentModes`（`solo` / `shared` / `org`）；新装预选 Solo，首启向导确认；只有 owner 或平台超管能改（`DeploymentService.changeMode`），升级随时可做，回退只能逐级且按目标形态检查成员数、租户数与 owner 之外的角色（`downgradeOf` 里列出的检查项）全过才放行。老库迁移按「多租户或多启用账号 → org，否则 solo」推断，owner 取第一个启用超管（没有则取最小 `user_id`）。登录落地用 `landingPath`：能进工作台就落 `/agent`，否则回企业后台。工作台左栏只保留智能体入口（自动化 / 能力中心 / 扩展市场），业务模块、待审文件、模型与钥匙、成员、租户、套餐、权限矩阵等管理入口回到企业后台（2026-12-15 纠偏）；业务模块菜单在企业后台「平台运营 → 平台设置 → 业务模块」。工作台设置页只保留个人五项（常规 / 外观 / 记忆 / 账号与安全 / 用量与成本）与智能体六项（子智能体 / 行为与工具 / 技能 / 工具 / MCP / 沙箱环境），管理类配置统一留在企业后台。企业后台首页有按权限收放的「开始使用」4 步（业务模块 / AI 模型与钥匙 / 邀请或管理成员 / 部署形态），无权限时显示「找管理员 / 联系 owner」。外观色板的口径见第 25 条。
 
 **为什么**：三种规模的真实差异在「谁需要看到多少管理入口」，不在「功能有没有」。为三种规模维护三套分支或三套安装包，成本远高于把差异收进一张形态表和一组导航规则；把重管理留在企业后台，也让已有用户和既有菜单不必重学。
 
@@ -452,6 +452,24 @@
   - ⑥ 写 / 改 / 删弹确认卡：`ToolRegistryGuardTest.memberSeesDefaultToolsExceptHighRiskAndAdminSeesAll` / `askRosterIsExactlyTheWriteTools` / `writeToolsLandInAskRulesOnly` / `writeToolsStayAskUnderFullAuto`；新增 `SandboxSafetyFloorGuardTest.floor6WriteEditAreConfirmGatedAndNoDeleteRenameModelToolsExist`（删 / 改名 / 移动 / 建文件夹只走网页端 HTTP 接口，不在模型工具表里）。
   - ⑦ 没开就说没开：`AssistantRuntimeGate.ready()` 与 `ToolRegistry` 的 `execute` / `job_output` 闸、`ToolRegistryGuardTest.runtimeGatedToolsStayUnregisteredByDefault`、`BareAgentSandboxProbeTest.noCommandExecutionToolIsRegisteredWhenTheRuntimeIsOff`；新增 `SandboxSafetyFloorGuardTest.floor7RuntimeOffHidesExecuteAndNoAlternativeExecutorIsRegistered`。
   - 产物按不可信：`RuntimeExecTool.copyBack`（符号链接跳过、扩展名白名单、单文件上限、原件跳过并记 `originalsKept`、一趟最多 200 个）；`RuntimeExecToolTest.aSymlinkMadeInsideTheSandboxIsNotFollowedWhenResultsComeBack` / `onlyTheFirstTwoHundredResultFilesComeBackAndTheRestAreCounted` / `aZipWrittenByTheScriptComesBackIntoTheSessionFolder` / `oneUnreadableResultFileDoesNotAbortTheWholeCopyBack`；新增 `SandboxSafetyFloorGuardTest.c5SandboxArtifactsAreUntrustedDataOnlyByExtensionAndNeverAutoExecuted`。
+
+---
+
+## 32. 品牌与标志：一枚「泊位 D」、三个颜色、四处同步
+
+**现在**：SmartDock 的图形标是「泊位 D」——D 形港池，右肩挖开一个圆形缺口，缺口正中停一粒橙点（智能体圆点），取「入泊」的意思。品牌三色：墨黑 `#111418`、信号橙 `#F25A1E`、奶油白 `#F7F3E8`。同一组轮廓（64 网格）出现在四处，改一处要同步另外三处：应用内标 `frontend/src/components/BrandMark.vue`（工作台顶栏；浅底墨黑、深底奶油白，由两套暗色主题里的 `--brand-ink` 切换）、浏览器标签页图标 `frontend/public/favicon.ico`（墨黑圆角方打底，16 / 32 / 48 / 64 四档）、文档页图标 `docs/images/brand-mark.svg`（同一圆角方底的矢量版）、字标 `docs/images/wordmark.svg`（Space Grotesk 700 转曲后的单条路径）。
+
+**为什么**：上一版「D 里铣一条 S 缝、角上停一粒珊瑚块」缩到 16px 时 S 缝只剩不到 2 个像素，只能另画一套简化版；标签页图标是近黑的方底，放到深色标签栏上几乎看不见。2026-12-20 拍板页回执（Q1-1 / Q2-1 / Q3-1 / Q4-1）换成「大形状 + 一个亮点」：全尺寸一套画法，不再按尺寸切换；橙色与墨黑 5.5:1、与奶油白 3.0:1，深底上主形不低于 12.8:1。
+
+**代价**：
+- 浅色画布上橙点只有 2.8–3.2:1，是点缀而不是主体：要远距离辨认的地方（标签页图标、社区头像）一律用墨黑圆角方打底。
+- 品牌三色只用在品牌资产上，不进界面配色：工作台与企业后台的主色、图表色不跟着换。
+- 字标是转曲后的路径，改字、改字距要重新出图；字体本身（Space Grotesk，作者 Florian Karsten，SIL Open Font License 1.1）不随仓库分发。
+
+**改动前必读**：
+- 四处同步与两套暗色的取值由 `frontend/src/assets/styles/brandInk.test.ts` 钉着：轮廓、兜底色、`--brand-ink`、标签页图标的内容指纹，改一处漏一处会变红。
+- 圆角方底的圆角是边长的 23%（64 网格上 14.72）；标在底里的占比：标签页图标与文档图标 75%，社区头像 68%。
+- README 的五张正式图（`docs/diagrams-src/formal/*.html` 导出成 `docs/images/*.png`）左上角的标位直接引用 `docs/images/brand-mark.svg`，不另存一份轮廓：换标后重出一遍 PNG 即可（`node build-formal.mjs`），这个引用同样有测试钉着。
 
 ---
 

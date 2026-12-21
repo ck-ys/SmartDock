@@ -1,5 +1,8 @@
 package com.smartdock.assistant.engine.core;
 
+import com.smartdock.assistant.engine.tools.WebSearchTools;
+import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver;
+import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver.WorkspaceScope;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.agui.model.AguiMessage;
@@ -16,16 +19,21 @@ import com.smartdock.assistant.service.AssistantFullAccessTicketService;
 import com.smartdock.assistant.service.AssistantModelSettingService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.RunLedgerService;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.shared.module.domain.ModuleGate;
+import com.smartdock.service.IAiSearchService;
 import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.service.ConfigService;
 import org.dromara.common.core.domain.model.LoginUser;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * AGUI 官方身份钩子（批A Task A2；批D D2 准入闸；批G 五环链 2026-10-06）。
@@ -68,7 +76,9 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
     /** 批A-1：压缩触发线指纹需要按当前模型窗口派生（与建侧同源解析） */
     private final com.smartdock.assistant.infrastructure.AssistantModelFactory modelFactory;
     /** N3：搜索 Key 可用性进装配指纹（管理员刚配好 Key 时缓存会话下一请求即重建） */
-    private final org.dromara.common.core.service.ConfigService sysConfigService;
+    private final ConfigService sysConfigService;
+    /** 2026-12-19 联网搜索装配指纹：钥匙池（ai_search_service）可用性无副作用只读探测 */
+    private final IAiSearchService searchService;
     /** 题8 案1（三席回修）：计划待确认态的解除口子（前端 planDecision 上报） */
     private final AssistantPlanSignal planSignal;
     /** 题2 案3（收口回修）：技能取用统计——手动胶囊选中也要记（原先只统计模型自取会漏主路径） */
@@ -113,6 +123,10 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         // ①G4 体积闸（本地校验最先跑，零外部依赖）
         inputGuard.validate(input);
 
+        // ①b 子会话只读闸（WP-G 收口）：子会话 threadId（parent#sub:runId）不能直接跑 /agui/run
+        // （发消息 / HITL 恢复都走这里）；必须在租户开关与回合计数之前拒绝，不产生成本
+        SubagentReadOnlyGuard.assertNotSubagentThread(tenantId, input == null ? null : input.getThreadId());
+
         // ②G1 租户开关闸
         configService.assertOpen(tenantId);
 
@@ -141,6 +155,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         if (limits.creditsMode()) {
             quotaService.assertPersonalCredits(tenantId, userId, "进门");
         }
+        // 项目工作区 Q8：本轮持久化解析出的工作区作用域（空=普通/未解析/降级），随身份桥下传给 AgentFactory
+        WorkspaceScope workspaceScope = null;
         try {
             // ④G5 租户日预算（账本真值直查）。订阅 + 余额兜底时钱包会真扣钱，闸不能跳
             // （两层账本批后「钱包不动账」的前提已不成立，见 dailyBudgetApplies）
@@ -149,8 +165,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             }
             // ⑤D2 准入闸（在册成员续期, 新成员判限才入册）
             admissionGate.admit(tenantId, userId);
-            // ⑥G2 持久化：归属首绑 + run 登记 + user 消息（X-08 明文例外通道）
-            persistUserSide(tenantId, userId, input);
+            // ⑥G2 持久化：归属首绑 + run 登记 + user 消息（X-08 明文例外通道）；返回本轮解析出的工作区作用域
+            workspaceScope = persistUserSide(tenantId, userId, input);
         } catch (RuntimeException e) {
             // 补偿只退本请求扣过的回合：credits 模式 tryTurn 已跳过，退了会误退
             // 当天早前非订阅期扣的计数（Lua 下限保护防负数，但计数方向偏松）
@@ -162,9 +178,9 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
 
         // 身份桥：同线程稍后的 registry 工厂 supplier（无 Sa-Token 上下文）从这里取身份；
         // threadId 一并桥给附件工具（按会话取附件，AGUI 每轮必带）；runId 桥给工厂
-        // 建会话失败时的同步终局化（Q4/ISSUE-007①）
+        // 建会话失败时的同步终局化（Q4/ISSUE-007①）；workspaceScope 桥给工厂直接建工作区（Q8）
         AssistantIdentityHolder.set(user, input == null ? null : input.getThreadId(),
-            input == null ? null : input.getRunId());
+            input == null ? null : input.getRunId(), workspaceScope);
 
         // 批8-3 回修（glm53 P1-3/dspro P2-3）：思考档/模型选择写入与缓存失效挪到全部门禁+
         // thread 归属校验之后——被拒请求（403/413/429/异主）不再污染会话级暂存，同租户伪造
@@ -287,9 +303,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         boolean configChanged = AssistantModelChoiceHolder.needsConfigRebuild(aguiThreadId,
             AssistantModelChoiceHolder.assemblyFingerprint(assistantConfigService.effective(user.getTenantId()),
                 derivedTriggerTokens(user.getTenantId(), aguiThreadId),
-                AssistantWebSearchHolder.isOn(aguiThreadId)
-                    && com.smartdock.assistant.engine.tools.WebSearchTools
-                        .hasUsableTenantKey(sysConfigService, user.getTenantId()),
+                webSearchFingerprintReady(AssistantWebSearchHolder.isOn(aguiThreadId),
+                    user.getTenantId(), sysConfigService, searchService),
                 moduleVersion));
         boolean moduleVersionChanged = AssistantModelChoiceHolder.moduleVersionChanged(aguiThreadId, moduleVersion);
         boolean rebuildNeeded = AssistantModelChoiceHolder.needsRebuild(aguiThreadId)
@@ -354,6 +369,20 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         return AssistantAutonomyHolder.ASK;
     }
 
+    /**
+     * 装配指纹的「联网搜索可用」位（2026-12-19）：与 ToolRegistry 的注册闸同口径——
+     * 开关开着且「系统参数 key 可用」或「钥匙池（ai_search_service）有启用的可用 BOCHA 钥匙」
+     * 任一成立；只读无副作用，探测异常 fail-closed。
+     */
+    static boolean webSearchFingerprintReady(boolean switchOn, String tenantId,
+                                             ConfigService configService,
+                                             IAiSearchService searchService) {
+        return WebSearchTools.shouldRegisterWebSearch(
+            switchOn, tenantId,
+            () -> WebSearchTools.readTenantKey(configService, tenantId),
+            searchService);
+    }
+
     /** 与 AssistantAgentFactory 建侧同源的压缩触发线（解析失败按兜底窗口，不阻断会话） */
     private int derivedTriggerTokens(String tenantId, String aguiThreadId) {
         try {
@@ -377,12 +406,19 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
 
     /**
      * user 侧持久化：thread 首绑（异主 403）→ run 登记制 → user 消息落库。
-     * PG 故障=降级继续（DataAccessException 吞掉记日志）；归属冲突=403 上抛（S-12）。
+     * 归属冲突=403 上抛（S-12）。
+     *
+     * <p>项目工作区（契约 §3.9 / Q8）：读 forwardedProps.folderId 经 {@link #parseFolderId(Object)}
+     * 严格解析后进 {@code persistUserRound}；返回本轮解析出的工作区作用域供身份桥下传（供工厂建
+     * 工作区，不再二次查库）。PG 异常时：带 folderId 一律 503 fail-closed（不静默落普通目录），
+     * 仅无 folderId 的旧请求保持吞 DataAccessException 并记 WARN 降级继续。</p>
      */
-    private void persistUserSide(String tenantId, Long userId, RunAgentInput input) {
+    private WorkspaceScope persistUserSide(String tenantId, Long userId, RunAgentInput input) {
         if (input == null || input.getThreadId() == null) {
-            return;
+            return null;
         }
+        Long folderId = parseFolderId(input.getForwardedProp("folderId"));
+        WorkspaceScope workspaceScope = null;
         try {
             String threadId = input.getThreadId();
             // ZCode 对齐 Q1：会话行不存在=首条消息，落库后触发标题侧车（AGUI 每轮重传全量
@@ -402,8 +438,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             // glm53 P2-3 回修：按码点截断（substring 会劈开边界代理对，与 shouldGenerate 的码点口径对齐）
             String initialTitle = title == null ? "新会话"
                 : title.substring(0, title.offsetByCodePoints(0, Math.min(30, title.codePointCount(0, title.length()))));
-            runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
-                initialTitle, resumeRound || current == null ? null : current.getTextContent());
+            workspaceScope = runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
+                initialTitle, resumeRound || current == null ? null : current.getTextContent(), folderId);
             // 首条且够长：异步侧车把截断标题总结成短标题（CAS 防覆盖用户重命名）
             if (firstRound && title != null) {
                 titleService.tryStart(tenantId, userId, threadId, title, initialTitle);
@@ -411,8 +447,61 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         } catch (ServiceException se) {
             throw se;
         } catch (DataAccessException e) {
+            if (folderId != null) {
+                // 带项目请求的 PG 故障必须 fail-closed（不静默落到无项目目录）
+                throw new ServiceException("项目工作区暂不可用，请稍后重试", 503);
+            }
             log.warn("[AssistantPersist] PG 闪断, user 侧降级跳过(对话继续) tenant={}: {}", tenantId, e.getMessage());
         }
+        return workspaceScope;
+    }
+
+    /** forwardedProps.folderId 数字串规则（契约 §3.9 / 设计 §2.8.3）：无前导 0 / 负号 / 小数 / 空白，
+     *  最多 19 位且须能放进 Long；浮点用精确转换，不静默截断 */
+    private static final Pattern FOLDER_ID_DIGITS = Pattern.compile("^[1-9]\\d{0,18}$");
+
+    /**
+     * 严格解析 forwardedProps.folderId：null 或空白串 → null（无项目）；合法正 Long / 包装 Integer 等 →
+     * 正 Long；其余（≤0、非整数、溢出、布尔/对象/数组）→ ServiceException(400)。
+     * 包级可见供纯函数单测直接覆盖。
+     */
+    static Long parseFolderId(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof String s) {
+            String trimmed = s.trim();
+            if (trimmed.isEmpty()) {
+                return null;
+            }
+            if (!FOLDER_ID_DIGITS.matcher(trimmed).matches()) {
+                throw new ServiceException("项目编号格式不正确", 400);
+            }
+            try {
+                return Long.parseLong(trimmed);
+            } catch (NumberFormatException e) {
+                throw new ServiceException("项目编号格式不正确", 400);
+            }
+        }
+        if (raw instanceof Byte || raw instanceof Short || raw instanceof Integer || raw instanceof Long) {
+            long value = ((Number) raw).longValue();
+            if (value <= 0) {
+                throw new ServiceException("项目编号格式不正确", 400);
+            }
+            return value;
+        }
+        if (raw instanceof Number n) {
+            try {
+                long value = new BigDecimal(n.toString()).longValueExact();
+                if (value <= 0) {
+                    throw new ServiceException("项目编号格式不正确", 400);
+                }
+                return value;
+            } catch (NumberFormatException | ArithmeticException e) {
+                throw new ServiceException("项目编号格式不正确", 400);
+            }
+        }
+        throw new ServiceException("项目编号格式不正确", 400);
     }
 
     /** forwardedProps 真值口径（resumeRound 等布尔标记）：缺省/垃圾值一律当假，只认显式真值。 */

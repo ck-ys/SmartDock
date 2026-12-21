@@ -12,6 +12,8 @@ export type SettingsSearchSection =
   | 'security'
   | 'tenant'
   | 'deployment'
+  | 'subagents'
+  | 'behavior'
   | 'skills'
   | 'tools'
   | 'mcp'
@@ -43,6 +45,8 @@ export const SETTINGS_SECTION_LABEL: Record<SettingsSearchSection, string> = {
   security: '账号与安全',
   tenant: '租户管理',
   deployment: '部署',
+  subagents: '子智能体',
+  behavior: '行为与工具',
   skills: '技能',
   tools: '工具',
   mcp: 'MCP',
@@ -169,6 +173,20 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     title: '部署形态',
     desc: '在设置壳内切换 Solo / Shared / Org，查看升级与降级条件',
     keywords: 'deploy 部署 形态 solo shared org 升级 降级 平台级'
+  },
+  {
+    id: 'cap-subagents',
+    section: 'subagents',
+    title: '子智能体',
+    desc: '管理员可新建、编辑、启停或删除子智能体；成员只读可见本租户自定义与内置子智能体',
+    keywords: 'subagent 子智能体 子代理 派活 自定义 内置 模型 推理档 工具 提示词 AGENTS'
+  },
+  {
+    id: 'cap-behavior',
+    section: 'behavior',
+    title: '行为与工具',
+    desc: '子智能体是否总在后台运行，以及联网搜索今日用量与每回合、每会话上限（只读）',
+    keywords: 'behavior 行为 工具 后台运行 联网 搜索 用量 额度 配额 websearch'
   },
   {
     id: 'cap-skills',

@@ -59,9 +59,10 @@ public class AiSearchController extends BaseController {
 
     /** 新增/更新（按租户+厂商幂等；key 留空=不改） */
     @SaCheckPermission("smartdock:ai:edit")
-    @Log(title = "搜索服务-保存", businessType = BusinessType.UPDATE)
+    @Log(title = "搜索服务-保存", businessType = BusinessType.UPDATE,
+        excludeParamNames = "apiKey", isSaveResponseData = false)
     @PostMapping("/save")
-    public R<AiSearchService> save(@RequestBody AiSearchService bo) {
+    public R<AiSearchServiceVo> save(@RequestBody AiSearchService bo) {
         return R.ok(searchService.save(LoginHelper.getTenantId(), bo, LoginHelper.getUserId()));
     }
 

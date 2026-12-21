@@ -26,13 +26,15 @@ public interface AssistantConfigMapper extends BaseMapper<AssistantConfig> {
      */
     @Insert("INSERT INTO assistant_config (tenant_id, enabled, daily_round_limit_per_user,"
         + " daily_budget_amount, memory_enabled, compaction_trigger_tokens, websearch_limit_per_user, digest_enabled, assistant_name,"
-        + " daily_credit_limit_per_user, memory_options, create_time)"
+        + " daily_credit_limit_per_user, memory_options, subagent_always_background, create_time)"
         + " VALUES (#{c.tenantId}, COALESCE(#{c.enabled}, '0'), COALESCE(#{c.dailyRoundLimitPerUser}, 50),"
         + " COALESCE(#{c.dailyBudgetAmount}, 50.0000), COALESCE(#{c.memoryEnabled}, '0'),"
         + " COALESCE(#{c.compactionTriggerTokens}, 60000), COALESCE(#{c.websearchLimitPerUser}, 20),"
         + " COALESCE(#{c.digestEnabled}, '0'), #{c.assistantName},"
         // 额度三级管控批：-2 = 显式「跟随套餐」的落库记号，写入即归一为 NULL（读侧与 NULL 同义）
-        + " NULLIF(CAST(#{c.dailyCreditLimitPerUser} AS integer), -2), #{c.memoryOptions}, CURRENT_TIMESTAMP)"
+        + " NULLIF(CAST(#{c.dailyCreditLimitPerUser} AS integer), -2), #{c.memoryOptions},"
+        // 2026-12-19 子智能体：null=未提交保持原值；首插落 DDL 默认 '1'
+        + " COALESCE(#{c.subagentAlwaysBackground}, '1'), CURRENT_TIMESTAMP)"
         + " ON CONFLICT (tenant_id) DO UPDATE SET"
         + " enabled = COALESCE(EXCLUDED.enabled, assistant_config.enabled),"
         + " daily_round_limit_per_user = COALESCE(EXCLUDED.daily_round_limit_per_user, assistant_config.daily_round_limit_per_user),"
@@ -50,10 +52,24 @@ public interface AssistantConfigMapper extends BaseMapper<AssistantConfig> {
         // 记忆小开关（D15）：同 assistant_name 的口径——service 层已合并出终值（含 null=显式清空），
         // 直写 EXCLUDED 不 COALESCE，否则清不掉
         + " memory_options = EXCLUDED.memory_options,"
-        // 本行结尾的「)」只属于 @Insert( 自己，不在 SQL 里：ON CONFLICT ... DO UPDATE SET 后面是一串赋值、外面没有括号，
-        // 字符串里多带一个右括号 PostgreSQL 直接报 syntax error（2026-12-20 本批施工席改这行时带进去过，接口实测才抓到）
+        // 2026-12-19 子智能体：null=未提交保持原值
+        + " subagent_always_background = COALESCE(EXCLUDED.subagent_always_background, assistant_config.subagent_always_background),"
         + " update_time = CURRENT_TIMESTAMP")
     int upsert(@Param("c") AssistantConfig config);
+
+    /**
+     * 2026-12-19 子智能体行为开关专用 upsert（同 {@link #upsertToolGate} 口径：
+     * 单条 SQL 消并发首插撞主键；在位行只动 subagent_always_background 列）。
+     */
+    @Insert("INSERT INTO assistant_config (tenant_id, enabled, daily_round_limit_per_user,"
+        + " daily_budget_amount, memory_enabled, compaction_trigger_tokens, websearch_limit_per_user,"
+        + " digest_enabled, subagent_always_background, create_time)"
+        + " VALUES (#{c.tenantId}, '0', 50, 50.0000, '0', 60000, 20, '0',"
+        + " #{c.subagentAlwaysBackground}, CURRENT_TIMESTAMP)"
+        + " ON CONFLICT (tenant_id) DO UPDATE SET"
+        + " subagent_always_background = EXCLUDED.subagent_always_background,"
+        + " update_time = CURRENT_TIMESTAMP")
+    int upsertSubagentAlwaysBackground(@Param("c") AssistantConfig config);
 
     /**
      * 批1 Q1=B：工具开关列专用 upsert（三审回修 P2——替代 select-then-insert/update，

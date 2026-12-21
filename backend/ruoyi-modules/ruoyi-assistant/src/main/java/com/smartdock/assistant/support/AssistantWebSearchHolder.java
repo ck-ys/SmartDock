@@ -6,12 +6,11 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 联网搜索会话级开关暂存（题10 案1，2026-10-31 拍板：默认可用，可停用）。
+ * 联网搜索会话级状态暂存（默认可用）。
  *
- * <p>口径反转：<b>默认开</b>——前端不再有「开/关」手动拨动，联网交给模型按问题判断；
- * 用户只在「＋」面板里选择「本会话停用」。前端经 AGUI forwardedProps.webSearchEnabled
- * 逐请求上行，resolver 写入本表：只有显式假值（false/0/no/off）才落「停用」集合，
- * 缺省/真值一律按可用。</p>
+ * <p><b>默认开</b>——2026-12-19 起输入条工具栏不再提供「联网」开关（内置 web_search 自动可用）；
+ * 后端仍保留旧客户端/脚本显式传 AGUI forwardedProps.webSearchEnabled 的兼容路径：
+ * 只有显式假值（false/0/no/off）才落「停用」集合，缺省/真值一律按可用。</p>
  *
  * <p>工具集建时固化：开关翻转时 resolver 对比 {@link #needsRebuild} 失效缓存 agent
  * 重建，否则停用后模型仍带着 web_search schema（幻觉调用转告，体验劣化）。</p>

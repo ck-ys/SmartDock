@@ -8,6 +8,7 @@ import com.smartdock.assistant.domain.model.AssistantActionLogVo;
 import com.smartdock.assistant.support.ActiveScopeResolver;
 import org.dromara.common.core.domain.R;
 import com.smartdock.assistant.service.AssistantActionService;
+import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
@@ -141,6 +142,11 @@ public class AssistantActionController extends BaseController {
             id = Long.parseLong(body.getId().trim());
         } catch (NumberFormatException e) {
             return R.fail("id 不是合法的操作编号");
+        }
+        // 子会话只读：子会话动作不可撤回（按 id+租户+用户精确查行，不能用带 LIMIT 的列表做安全判定）
+        var owned = actionService.findOwnedAction(ctx.tenantId(), ctx.userId(), id);
+        if (owned != null) {
+            SubagentReadOnlyGuard.assertNotSubagentThread(ctx.tenantId(), owned.getThreadId());
         }
         return R.ok(actionService.revoke(ctx.tenantId(), ctx.userId(), id));
     }

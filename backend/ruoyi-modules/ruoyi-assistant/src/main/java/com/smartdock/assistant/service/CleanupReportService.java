@@ -55,6 +55,10 @@ public class CleanupReportService {
         m.put("notice", c.notices());
         m.put("automation", c.automations());
         m.put("automation_run", c.automationRuns());
+        // 2026-12-19 子智能体批：三张新表清人计数（90 天保留/个人清除）
+        m.put("assistant_subagent_run", c.subagentRuns());
+        m.put("assistant_subagent_event", c.subagentEvents());
+        m.put("assistant_web_search_log", c.webSearchLogs());
         m.put("assistant_action_anonymized", c.actionsAnonymized());
         m.put("assistant_run_anonymized", c.runsAnonymized());
         try {

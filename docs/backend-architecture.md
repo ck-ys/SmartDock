@@ -303,7 +303,7 @@ public R<Void> publish(@PathVariable Long taskId) {
 
 这一章按域讲：**这个域是干什么的 → 代码在哪 → 有哪些接口 → 核心类和方法 → 一条主流程 → 关键点**。
 
-> 接口口径：全仓 `ruoyi-modules` 下共 99 个 Controller、588 个 `@*Mapping` 方法（含 assistant 的 28 个 Controller、132 个方法，2026-12-15 统计）。本章不逐条抄 588 个方法，而是按"控制器 + 主流程"给地图；要查某个具体端点，按表里的 Controller 类名全局搜索即可。
+> 接口口径：全仓 `ruoyi-modules` 下共 106 个 Controller、651 个 `@*Mapping` 方法（含 assistant 的 35 个 Controller、216 个方法，2026-12-19 统计）。本章不逐条抄 651 个方法，而是按"控制器 + 主流程"给地图；要查某个具体端点，按表里的 Controller 类名全局搜索即可。
 
 ### 4.1 画像引擎（profile）
 
@@ -829,7 +829,7 @@ flowchart TB
   S -- 未命中 --> F["AssistantAgentFactory.createFromLogin"]
   F --> AG["ReActAgent"]
   AG --> D["模型装饰器链<br/>Billing → PII → Memory → Date → Skill → Thinking"]
-  AG --> T["工具 + 权限上下文<br/>平台 8 个 + SPI + MCP"]
+  AG --> T["工具 + 权限上下文<br/>平台 21 个 + SPI + MCP"]
   AG --> MW["中间件链<br/>PlanGate / SkillGate / SkillUsage / Heartbeat / Eviction / Compaction"]
   AG --> ST["agentscope schema<br/>JdbcAgentStateStore"]
   AG --> EN["AssistantEventEnricher<br/>标准事件 + CUSTOM 帧 + 落库"]
@@ -900,7 +900,7 @@ URL path variable  >  X-Agent-Id header  >  forwardedProps.agentId  >  agentscop
 2. **写会话级 Holder**：思考档 `AssistantThinkingTierHolder`、模型选择 `AssistantModelChoiceHolder`、联网 `AssistantWebSearchHolder`、提问自动继续 `AssistantAskPrefHolder`、自主权 `AssistantAutonomyHolder`、技能 `AssistantSkillHolder`（L150-203）。这些值**逐请求**从 `forwardedProps` 读，下一次请求可以完全不同。
 3. **处理计划卡决定**：`planDecision=confirm/cancel/adjust` → `planSignal.decide`（L163-192）。如果 confirm 抢不到卡（旧卡/第二次点），条件收尾 run 并退回合，抛 409「这张计划卡已经处理过了」。
 4. **手动技能使用统计**：用户从胶囊选技能也是"取用"，`skillUsageService.record`（L212-218）；HITL 续跑带 `resume` 时不重复记。
-5. **缓存失效判定**：模型选择/联网开关/自选范围/自主权/租户装配指纹任一变化 → `ThreadSessionManager.removeSession("t:租户:用户", threadId)`（L243-260），下一请求重建 agent；权限面变化额外打 `markRuleInstallPending`，让工厂把新规则装回旧会话 state。
+5. **缓存失效判定**：模型选择/自选范围/自主权/租户装配指纹任一变化（旧接口显式联网停用同样计入）→ `ThreadSessionManager.removeSession("t:租户:用户", threadId)`（L243-260），下一请求重建 agent；权限面变化额外打 `markRuleInstallPending`，让工厂把新规则装回旧会话 state。
 
 #### 5.4.3 一个容易忽略的租户口径
 
@@ -948,7 +948,7 @@ flowchart LR
 | 5 | 从内到外构造模型装饰器链（见 5.7） | L198-227 |
 | 6 | `new Toolkit()`、`PermissionContextState.Builder`、会话工作区 `s/<租户>/<用户>/<thread>` | L228-234 |
 | 7 | `autoAllow` 谓词 + `AuditScope` + `AssistantActionLedgerHook`（写操作审计） | L239-244 |
-| 8 | `ToolRegistry.registerAll(...)`：注册 16 个平台工具，**同循环**生成 ALLOW/ASK 规则 | L245-260 |
+| 8 | `ToolRegistry.registerAll(...)`：注册 21 个平台工具，**同循环**生成 ALLOW/ASK 规则 | L245-260 |
 | 9 | `ProviderToolRegistry.registerProviders(...)`：注册 mission/profile/analytics 三个 SPI 提供方 | L265-266 |
 | 10 | `McpPilotService.attachEnabled(...)`：挂启用中的 MCP 工具；单个失败只 warn 不连坐 | L271-277 |
 | 11 | 只读模式裁剪：只留 `view_skill` / `load_skill_through_path` / `read_file` + 只读 SPI + 勾选的只读 MCP | L283-302 |
@@ -993,7 +993,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  T["Toolkit<br/>本会话工具袋"] --> P["平台工具 16 个<br/>ToolRegistry.SPECS"]
+  T["Toolkit<br/>本会话工具袋"] --> P["平台工具 21 个<br/>ToolRegistry.SPECS"]
   T --> S["业务 SPI 工具<br/>ProviderToolRegistry"]
   T --> M["外部 MCP 工具<br/>McpPilotService"]
   P --> R["PermissionContext<br/>ALLOW / ASK 规则"]
@@ -1004,7 +1004,7 @@ flowchart TB
 
 | 层 | 谁提供 | 数量 | 例子 |
 |---|---|---:|---|
-| 平台内置 | `ToolRegistry.SPECS` | 16 个注册项（名单由 `ToolRegistryGuardTest` 钉死） | 读文件三件 `read_file` / `grep_files` / `glob_files`；会话文件三件 `write_file` / `edit_file` / `list_files`；文档 `doc_toolbox` / `convert_document`；跑脚本 `execute`；以及 `web_search`、`read_attachment`、`submit_plan`、`ask_user`、`todo_write`、`save_memory`、`view_skill`。其中三件有开关：`save_memory` 要租户开了记忆、`convert_document` 要开了文档转换、`execute` 要运行环境体检三步全绿，否则不注册 |
+| 平台内置 | `ToolRegistry.SPECS` | 21 个注册项（名单由 `ToolRegistryGuardTest` 钉死） | 读文件三件 `read_file` / `grep_files` / `glob_files`；会话文件三件 `write_file` / `edit_file` / `list_files`；文档 `doc_toolbox` / `convert_document`；跑脚本 `execute` / `job_output`；以及 `web_search`、`read_attachment`、`submit_plan`、`ask_user`、`todo_write`、`save_memory`、`view_skill`、`report_blocked_capability`、`search_skill_library`、`dispatch_subagent`、`wait_subagents`。其中 `save_memory` 要租户开了记忆、`convert_document` 要开了文档转换、`execute` / `job_output` 要运行环境体检三步全绿、`web_search` 要租户配了可用搜索 key 且会话未停用、`ask_user` 仅交互会话注册，否则不注册 |
 | 业务 SPI | `BizToolProvider` 实现方 | 3 个提供方 | mission：查任务/查我的待办/查提交/建任务；profile：查画像/圈人/分群概况/低分复核；analytics：总览/趋势/漏斗/留存/路径/自定义 |
 | 外部 MCP | `McpPilotService` 挂载 | 动态 | 管理员配置的 MCP server 工具；受 `mcp:<server>` 闸和角色档限制 |
 
@@ -1327,7 +1327,7 @@ AutomationRunner.run
 | `MemoryInjectModelDecorator` | `engine/core/MemoryInjectModelDecorator.java:38` | 长期记忆注入 | `stream` | 按最后一条提问检索记忆，追加 system 消息 | 记忆不生效 |
 | `AssistantPiiModelDecorator` | `engine/security/AssistantPiiModelDecorator.java:23` | 出网脱敏 | `stream` | 姓名/手机/证件/邮箱逐块脱敏 | 原始 PII 出网 |
 | `BillingModelDecorator` | `infrastructure/BillingModelDecorator.java:216` | 计费 | `doStream` / `record` | 前置余额闸；聚合 usage；落账；成本累计 | 不扣费、不记 usage |
-| `ToolRegistry` | `engine/core/ToolRegistry.java:155` | 平台工具唯一登记处 | `registerAll` / `effectiveMinRoleSingle` | 16 个工具按角色/闸注册，同循环写权限规则 | 平台工具全消失 |
+| `ToolRegistry` | `engine/core/ToolRegistry.java:155` | 平台工具唯一登记处 | `registerAll` / `effectiveMinRoleSingle` | 21 个工具按角色/闸注册，同循环写权限规则 | 平台工具全消失 |
 | `ProviderToolRegistry` | `engine/core/ProviderToolRegistry.java:112` | SPI 工具注册 | `registerProviders` / `eligibleSpecs` | 收集 provider，过滤后桥接注册，写 ALLOW/ASK | 业务工具全不可用 |
 | `BizToolAgentAdapter` | `engine/core/BizToolAgentAdapter.java:32` | SPI → 引擎工具 | `doExecute` / `checkPermissions` | 只读放行、写类 ASK、审计、进度 | SPI 工具无法执行 |
 | `AssistantSkillGateMiddleware` | `engine/core/AssistantSkillGateMiddleware.java:55` | 技能可见性权威 | `filterVisible` / `visibleTo` | 停用遮罩 + minRole + 矩阵 | 技能对所有人可见 |
@@ -1366,10 +1366,10 @@ AutomationRunner.run
 | 计费 ai-billing | `ai_config`、`ai_model_price`、`ai_usage`、`ai_provider_access`、`ai_model_health`、`tenant_wallet`、`tenant_wallet_ledger`、`tenant_billing_mode`、`ai_credit_*`、`service_charge_rule`、`wallet_payment_order`、`wallet_alert_state`、`ai_doc_domain` | `ai_credit_plan` 是全局套餐表 |
 | 文件安全 file-security | `file_review`、`file_review_config`、`file_guard_log` | 全部带 `tenant_id` |
 | 系统 system | `sys_user`、`sys_role`、`sys_dept`、`sys_post`、`sys_config`、`sys_dict_*`、`sys_notice`、`sys_oss`、`sys_social`、`sys_logininfor`、`sys_oper_log`、`sys_module`、`sys_module_audit` | `sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_deployment`（部署形态，全局单行）、关联表是全局表 |
-| 助手 assistant | `assistant_conversation`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log` | 另有 `agentscope.*` 三张状态表 |
+| 助手 assistant | `assistant_conversation`、`assistant_folder`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_memory_auto_task`、`assistant_memory_consolidation_batch`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log`、`assistant_subagent_def`、`assistant_subagent_run`、`assistant_subagent_event`、`assistant_web_search_log` | 另有 `agentscope.*` 三张状态表 |
 | Agent 状态 | `agentscope.agentscope_sessions`、`agentscope.agentscope_snapshots`、`agentscope.agentscope_store` | 独立 schema，AgentScope 框架读写 |
 
-> 规模口径：`backend/script/sql/baseline/` 下有 145 条 `CREATE TABLE`（`01_schema.sql` 138 = public 130 + agentscope 8，`07_analytics.sql` 7；合计 public 137 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
+> 规模口径：`backend/script/sql/baseline/` 下有 150 条 `CREATE TABLE`（`01_schema.sql` 143 = public 135 + agentscope 8，`07_analytics.sql` 7；合计 public 142 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
 
 ### 6.2 租户隔离的三条规则
 
@@ -1633,38 +1633,45 @@ AutomationRunner.run
 | `DeploymentController` | `/smartdock/deployment` | 2 |
 | `ExtensionMarketController` | `/smartdock/market` | 10 |
 
-### A.8 助手 assistant（28 个）
+### A.8 助手 assistant（35 个）
 
 | Controller | 基础路径 | 方法数 |
 |---|---|---:|
-| `AssistantCapabilityPanoramaController` | `/assistant/capability` | 1 |
-| `AssistantFavoriteController` | `/assistant/favorite` | 3 |
-| `AssistantFeedbackController` | `/assistant` | 3 |
-| `AssistantMcpController` | `/assistant/mcp` | 6 |
-| `AssistantMemoryController` | `/assistant/memory` | 9 |
-| `AssistantQuotaController` | `/assistant/quota` | 5 |
-| `AssistantSkillAdminController` | `/assistant/skill` | 4 |
-| `AssistantSkillViewerController` | `/assistant/skills` | 1 |
-| `AssistantToolGateController` | `/assistant/toolgate` | 2 |
-| `AssistantUserPrefController` | `/assistant/user-pref` | 2 |
 | `AssistantActionController` | `/assistant` | 4 |
 | `AssistantAnnouncementController` | `/assistant/announcement` | 4 |
 | `AssistantAskUserController` | `/assistant` | 3 |
-| `AssistantAttachmentController` | `/assistant/attachment` | 3 |
-| `AssistantAutomationController` | `/assistant/automations` | 11 |
+| `AssistantAttachmentController` | `/assistant/attachment` | 2 |
+| `AssistantAutomationController` | `/assistant/automations` | 18 |
+| `AssistantAutonomyController` | `/assistant/autonomy` | 1 |
+| `AssistantBlockedCapabilityController` | `/assistant` | 2 |
+| `AssistantCapabilityPanoramaController` | `/assistant/capability` | 1 |
 | `AssistantConversationController` | `/assistant` | 17 |
-| `AssistantElicitationController` | `/assistant` | 1 |
-| `AssistantHitlController` | `/assistant/hitl` | 1 |
-| `AssistantModelSettingController` | `/assistant/model-setting` | 4 |
-| `AssistantReportController` | `/assistant/report` | 1 |
-| `AssistantStatusController` | `/assistant` | 13 |
-| `AssistantToolViewerController` | `/assistant/tools` | 1 |
-| `AssistantConversionController` | `/assistant/conversion` | 4 |
+| `AssistantConversationDraftController` | `/assistant/conversation` | 1 |
+| `AssistantConversationFolderTaskController` | `/assistant/conversation` | 1 |
 | `AssistantConversionAdminController` | `/assistant/conversion/admin` | 4 |
+| `AssistantConversionController` | `/assistant/conversion` | 4 |
 | `AssistantConversionInternalController` | `/assistant/conversion/internal` | 5 |
+| `AssistantElicitationController` | `/assistant` | 1 |
+| `AssistantFavoriteController` | `/assistant/favorite` | 3 |
+| `AssistantFeedbackController` | `/assistant` | 3 |
+| `AssistantHitlController` | `/assistant/hitl` | 1 |
+| `AssistantMcpController` | `/assistant/mcp` | 6 |
+| `AssistantMemoryController` | `/assistant/memory` | 9 |
+| `AssistantModelSettingController` | `/assistant/model-setting` | 4 |
+| `AssistantQuotaController` | `/assistant/quota` | 7 |
+| `AssistantReportController` | `/assistant/report` | 1 |
+| `AssistantRetentionController` | `/assistant/retention` | 6 |
 | `AssistantRuntimeController` | `/assistant/admin/runtime` | 3 |
-| `AssistantWorkspaceFileController` | `/assistant/workspace/file` | 8 |
-| `CapabilityController` | `/ai/capability` | 3 |
+| `AssistantSandboxAdminController` | `/assistant/runtime/sandbox` | 7 |
+| `AssistantSkillAdminController` | `/assistant/skill` | 13 |
+| `AssistantSkillViewerController` | `/assistant/skills` | 1 |
+| `AssistantStatusController` | `/assistant` | 13 |
+| `AssistantSubagentController` | `/assistant/subagent` | 13 |
+| `AssistantToolGateController` | `/assistant/toolgate` | 2 |
+| `AssistantToolViewerController` | `/assistant/tools` | 1 |
+| `AssistantUserPrefController` | `/assistant/user-pref` | 2 |
+| `AssistantWorkspaceFileController` | `/assistant/workspace/file` | 14 |
+| `CapabilityController` | `/ai/capability` | 4 |
 
 ### A.9 admin 自身（5 个）
 

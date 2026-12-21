@@ -230,7 +230,7 @@ const DEMO_SCRIPTS: DemoScript[] = [
   {
     icon: 'globe',
     title: '联网查最新',
-    desc: '你会看到：直接让它联网查最新，不用先点开关',
+    desc: '你会看到：直接让它联网查最新，内置搜索自动判断',
     memberSafe: true,
     steps: [
       '帮我联网查一下最近一周数据安全相关的政策或新闻',

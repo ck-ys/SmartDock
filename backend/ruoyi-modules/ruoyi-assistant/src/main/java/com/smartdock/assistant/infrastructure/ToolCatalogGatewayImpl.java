@@ -11,6 +11,7 @@ import com.smartdock.assistant.mapper.McpCallLogMapper;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.McpServerConfigService;
 import com.smartdock.assistant.engine.tools.WebSearchTools;
+import com.smartdock.service.IAiSearchService;
 import org.dromara.common.core.service.ConfigService;
 import org.dromara.common.core.utils.StringUtils;
 import org.dromara.common.tenant.helper.TenantHelper;
@@ -39,6 +40,8 @@ public class ToolCatalogGatewayImpl implements ToolCatalogGateway {
     private final AssistantConfigService assistantConfigService;
     /** 租户系统配置（联网搜索 key 的读取口；与建会话时 WebSearchTools 同一来源） */
     private final ConfigService configService;
+    /** 2026-12-19：钥匙池（ai_search_service）可用性无副作用只读探测，与建会话注册闸同口径 */
+    private final IAiSearchService searchService;
     private final McpServerConfigService mcpServerConfigService;
     private final McpCallLogMapper callLogMapper;
 
@@ -77,7 +80,7 @@ public class ToolCatalogGatewayImpl implements ToolCatalogGateway {
         String prevDynamic = TenantHelper.getDynamic();
         try {
             return WebSearchTools.shouldRegisterWebSearch(
-                true, tenantId, () -> WebSearchTools.readTenantKey(configService, tenantId));
+                true, tenantId, () -> WebSearchTools.readTenantKey(configService, tenantId), searchService);
         } finally {
             if (StringUtils.isNotBlank(prevDynamic)) {
                 TenantHelper.setDynamic(prevDynamic, true);

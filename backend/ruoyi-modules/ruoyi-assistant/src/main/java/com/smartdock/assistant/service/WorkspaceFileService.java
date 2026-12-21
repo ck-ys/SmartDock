@@ -17,6 +17,7 @@ import com.smartdock.assistant.engine.doc.InspectResult;
 import com.smartdock.assistant.engine.doc.SheetView;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.engine.tools.WorkspaceDocTools;
+import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver;
 import com.smartdock.assistant.engine.workspace.WorkspaceContent;
 import com.smartdock.assistant.engine.workspace.WorkspaceDirs;
 import com.smartdock.assistant.engine.workspace.WorkspaceFile;
@@ -35,6 +36,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -67,11 +71,15 @@ public class WorkspaceFileService {
     private static final ObjectMapper JSON = new ObjectMapper();
     /** 时间存储 / 展示口径：后端固定 GMT+8 墙上时间（与数据库 timestamp without time zone 一致） */
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    /** 归档项目只读回放（Q5）：文件写操作与上传一律 403，读操作照常允许 */
+    static final String ARCHIVED_READONLY_MESSAGE = "项目已归档（只读回放），请先恢复项目后再操作";
 
     private final AssistantConversationMapper conversationMapper;
     private final Path base;
     /** 回收站台账（会话文件整理 Q1）：单测可不传（null）；Spring 里由 WorkspaceTrashLedgerAdapter 注入 */
     private final WorkspaceTrashLedger trashLedger;
+    /** 工作区统一解析器（项目工作区批次）：普通 / 项目任务 / 归档判定都从这里取，不在本类各写一套 */
+    private final AssistantWorkspaceScopeResolver scopeResolver;
 
     /** 右栏文本预览上限：默认 1 MB，yml / 环境变量可调（2026-12-06 用户拍板），夹在 1 KB–8 MB 之间 */
     private static final int PREVIEW_LIMIT_MIN = 1024;
@@ -89,58 +97,66 @@ public class WorkspaceFileService {
         this(conversationMapper, base, null);
     }
 
-    /** 单测 / 非 Spring 场景，带台账（文件整理与回收站单测用） */
+    /** 单测 / 非 Spring 场景，带台账（文件整理与回收站单测用）；resolver 无项目表（folder_id 一律 404 fail-closed） */
     public WorkspaceFileService(AssistantConversationMapper conversationMapper, Path base,
                                 WorkspaceTrashLedger trashLedger) {
+        this(conversationMapper, base, trashLedger, new AssistantWorkspaceScopeResolver(conversationMapper));
+    }
+
+    /** 项目工作区批次：单测可直接注入带 folderMapper 的解析器 */
+    public WorkspaceFileService(AssistantConversationMapper conversationMapper, Path base,
+                                WorkspaceTrashLedger trashLedger, AssistantWorkspaceScopeResolver scopeResolver) {
         this.conversationMapper = conversationMapper;
         this.base = base.toAbsolutePath().normalize();
         this.trashLedger = trashLedger;
+        this.scopeResolver = scopeResolver;
     }
 
-    /** Spring：工作区根是进程级单例（与压缩归档 / 写工具同一棵树）；台账走 MyBatis-Plus 实现 */
+    /** Spring：工作区根是进程级单例（与压缩归档 / 写工具同一棵树）；台账与解析器走 Spring 注入 */
     @Autowired
     public WorkspaceFileService(AssistantConversationMapper conversationMapper, WorkspaceManager workspaceManager,
-                                WorkspaceTrashLedger trashLedger) {
-        this(conversationMapper, workspaceManager.getWorkspace(), trashLedger);
+                                WorkspaceTrashLedger trashLedger, AssistantWorkspaceScopeResolver scopeResolver) {
+        this(conversationMapper, workspaceManager.getWorkspace(), trashLedger, scopeResolver);
     }
 
     /** 清单（R6-1 起 files ＋ dirs 两段；files 每行字段与老接口一个不少） */
     public WorkspaceFileListVo list(String tenantId, Long userId, String threadId) {
-        return listOf(storeFor(tenantId, userId, threadId));
+        return listOf(storeForRead(tenantId, userId, threadId));
     }
 
     /**
      * 新建文件夹（会话文件整理 Q1）：归属校验后调存储层；返回刷新后的清单（与 {@link #list} 同形）。
+     * 归档项目只读回放，写操作 403。
      */
     public WorkspaceFileListVo mkdir(String tenantId, Long userId, String threadId, String path) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForWrite(tenantId, userId, threadId);
         store.mkdir(path);
         return listOf(store);
     }
 
-    /** 改名（Q1）：单段新名字、只改这一层；返回刷新后的清单 */
+    /** 改名（Q1）：单段新名字、只改这一层；返回刷新后的清单（归档项目 403） */
     public WorkspaceFileListVo rename(String tenantId, Long userId, String threadId, String path, String newName) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForWrite(tenantId, userId, threadId);
         store.rename(path, newName);
         return listOf(store);
     }
 
-    /** 移动（Q1）：{@code targetDir} 为空串 = 会话根；返回刷新后的清单 */
+    /** 移动（Q1）：{@code targetDir} 为空串 = 会话根；返回刷新后的清单（归档项目 403） */
     public WorkspaceFileListVo move(String tenantId, Long userId, String threadId, String path, String targetDir) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForWrite(tenantId, userId, threadId);
         store.move(path, targetDir);
         return listOf(store);
     }
 
-    /** 软删除进回收站（Q1）：返回落库后的回收站条目（= 接口 TrashItemVo） */
+    /** 软删除进回收站（Q1）：返回落库后的回收站条目（= 接口 TrashItemVo）；归档项目 403 */
     public WorkspaceTrashItemVo delete(String tenantId, Long userId, String threadId, String path) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForWrite(tenantId, userId, threadId);
         return toTrashVo(store.delete(path));
     }
 
-    /** 回收站列表（Q1）：按删除时间倒序；过期项不显示 */
+    /** 回收站列表（Q1）：按删除时间倒序；过期项不显示（归档项目仍可读） */
     public List<WorkspaceTrashItemVo> listTrash(String tenantId, Long userId, String threadId) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForRead(tenantId, userId, threadId);
         List<WorkspaceTrashItemVo> out = new ArrayList<>();
         for (WorkspaceTrashRecord r : store.listTrash()) {
             out.add(toTrashVo(r));
@@ -148,9 +164,9 @@ public class WorkspaceFileService {
         return out;
     }
 
-    /** 从回收站恢复（Q1）：放回原位置；返回刷新后的清单 */
+    /** 从回收站恢复（Q1）：写操作，归档项目 403；放回原位置后返回刷新后的清单 */
     public WorkspaceFileListVo restoreTrash(String tenantId, Long userId, String threadId, String trashId) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForWrite(tenantId, userId, threadId);
         store.restoreTrash(trashId);
         return listOf(store);
     }
@@ -199,10 +215,45 @@ public class WorkspaceFileService {
      * （之后助手只读它、不改它，要改就另存新文件）。文件名的清理在 {@link WorkspacePaths#uploadName}。
      */
     public WorkspaceFileVo upload(String tenantId, Long userId, String threadId, String originalName, byte[] bytes) {
-        WorkspaceStore store = storeForUpload(tenantId, userId, threadId);
-        WorkspaceFile file = store.writeBytes(WorkspacePaths.uploadName(originalName), bytes, true);
-        store.touch();
-        return toVo(file);
+        return upload(tenantId, userId, threadId, originalName, bytes, null);
+    }
+
+    /**
+     * 上传带可选 {@code folderId}（项目工作区批次，P1-6 / 契约 §3.10）：
+     * <ul>
+     *   <li>{@code folderId == null}：保持旧行为（会话不存在自动建普通草稿；已有项目任务也走项目共享目录）；</li>
+     *   <li>{@code folderId != null}：校验项目归属且未归档（异主 / 不存在 404，归档 403）；会话不存在 →
+     *       建 {@code is_draft='1'}、{@code folder_id=folderId}、{@code folder_task='1'} 的占位行；
+     *       已存在同 {@code folderId} → 用项目共享目录；普通草稿且磁盘目录空 → CAS 补挂；有文件 / 正式普通会话 /
+     *       异项目会话 → 409。</li>
+     * </ul>
+     */
+    public WorkspaceFileVo upload(String tenantId, Long userId, String threadId, String originalName, byte[] bytes,
+                                  Long folderId) {
+        if (threadId == null || threadId.isBlank()) {
+            throw WorkspaceFileException.badRequest("会话编号不能为空");
+        }
+        if (threadId.length() > 128 || !threadId.equals(threadId.trim())) {
+            // 契约 §3.8：超长 / 带首尾空格的会话号直接 400，不等到写库才报错，也不悄悄改写
+            throw WorkspaceFileException.badRequest("会话编号不合法");
+        }
+        // 解析归属（普通草稿 / 项目共享目录）与落盘在同一把用户写锁内完成（阶段 3 并发审查 P1-1）：
+        // 否则解析出普通目录后、写入前，并发带 folderId 上传把草稿 CAS 挂进项目，文件会落进旧 threadId 目录成为孤儿。
+        // 只取用户锁、不预取会话锁：落盘内部按 workspaceKey 取唯一一把会话锁，避免跨用户双会话锁反序死锁。
+        WorkspaceStore[] storeHolder = new WorkspaceStore[1];
+        WorkspaceFile[] fileHolder = new WorkspaceFile[1];
+        try {
+            WorkspaceStore.underUserLock(tenantId, userId, () -> {
+                WorkspaceStore store = storeForUpload(tenantId, userId, threadId, folderId);
+                storeHolder[0] = store;
+                fileHolder[0] = store.writeBytes(WorkspacePaths.uploadName(originalName), bytes, true);
+                return null;
+            });
+        } catch (IOException e) {
+            throw new WorkspaceFileException(500, "上传失败（系统异常），请稍后再试");
+        }
+        storeHolder[0].touch();
+        return toVo(fileHolder[0]);
     }
 
     /**
@@ -210,7 +261,7 @@ public class WorkspaceFileService {
      * 与文档工具箱同一套解析。算不出来（比如整本太大）不算失败——给 {@code note} 说清原因，卡片只显示名字和大小。
      */
     public WorkspaceDocInfoVo docInfo(String tenantId, Long userId, String threadId, String path) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForRead(tenantId, userId, threadId);
         String rel = WorkspacePaths.normalizeReadPath(path);
         if (!WorkspacePaths.isDocument(rel)) {
             throw WorkspaceFileException.badRequest(rel + (WorkspacePaths.isImage(rel)
@@ -258,7 +309,7 @@ public class WorkspaceFileService {
      * 也原样回来，卡片照实显示，不当成接口错误。
      */
     public JsonNode docPlan(String tenantId, Long userId, WorkspaceDocPlanBo bo) {
-        WorkspaceStore store = storeFor(tenantId, userId, bo.getThreadId());
+        WorkspaceStore store = storeForRead(tenantId, userId, bo.getThreadId());
         WorkspaceDocTools tools = new WorkspaceDocTools(
             new ToolIdentity(userId, tenantId, ToolIdentity.LEVEL_MEMBER, null), store, null, bo.getThreadId(),
             AssistantDocWorkLimits.DEFAULT);
@@ -275,7 +326,7 @@ public class WorkspaceFileService {
 
     public WorkspaceFileContentVo content(String tenantId, Long userId, String threadId,
                                           String path, String version) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForRead(tenantId, userId, threadId);
         // 文档（Excel / Word / PPT / PDF）、图片与压缩包没有「文字内容」：回文件那一行就够了（content 为空），
         // 右栏按类型用下载接口取整份字节渲染（写文件总板 v1.2 Q9-1 / 预览页重做 Q8-3）。
         // 不许把二进制当 UTF-8 吐出去。
@@ -322,7 +373,7 @@ public class WorkspaceFileService {
 
     public List<WorkspaceFileVersionVo> versions(String tenantId, Long userId, String threadId,
                                                  String path) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForRead(tenantId, userId, threadId);
         List<WorkspaceFileVersionVo> out = new ArrayList<>();
         for (WorkspaceVersion v : store.versions(path)) {
             WorkspaceFileVersionVo vo = new WorkspaceFileVersionVo();
@@ -339,7 +390,7 @@ public class WorkspaceFileService {
     /** 下载整份文件（不截断）；顺带把文件名给控制器写 Content-Disposition */
     public Download download(String tenantId, Long userId, String threadId, String path,
                              String version) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForRead(tenantId, userId, threadId);
         Integer v = parseVersion(version);
         byte[] data = store.rawBytes(path, v);
         String name = WorkspacePaths.fileName(WorkspacePaths.normalizeReadPath(path));
@@ -353,7 +404,7 @@ public class WorkspaceFileService {
      */
     public WorkspaceFileContentVo restore(String tenantId, Long userId, String threadId,
                                           String path, String version, String expectedVersion) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForWrite(tenantId, userId, threadId);
         Integer v = parseVersion(version);
         if (v == null) {
             throw WorkspaceFileException.badRequest("要恢复成哪一版？version 不能为空");
@@ -376,7 +427,7 @@ public class WorkspaceFileService {
      * 文件在那之后又被改过 / 已经不在了，由存储层拒绝（抛出，文件不动）。
      */
     public String undoAutoWrite(String tenantId, Long userId, String threadId, String path, int version) {
-        WorkspaceStore store = storeFor(tenantId, userId, threadId);
+        WorkspaceStore store = storeForWrite(tenantId, userId, threadId);
         String message = store.undoWrite(path, version);
         store.touch();
         return message;
@@ -419,12 +470,46 @@ public class WorkspaceFileService {
 
     // ---------------------------------------------------------------- 内部
 
+    /** 读路径统一走这里：项目归档仍可读（只读回放，Q5） */
+    private WorkspaceStore storeForRead(String tenantId, Long userId, String threadId) {
+        return newStore(tenantId, userId, scopeResolver.resolve(tenantId, userId, threadId));
+    }
+
+    /** 写路径统一走这里：归档项目写操作 403（Q5 / 契约 §3.8） */
+    private WorkspaceStore storeForWrite(String tenantId, Long userId, String threadId) {
+        AssistantWorkspaceScopeResolver.WorkspaceScope scope = scopeResolver.resolve(tenantId, userId, threadId);
+        requireWritable(scope);
+        return newStore(tenantId, userId, scope);
+    }
+
+    private static void requireWritable(AssistantWorkspaceScopeResolver.WorkspaceScope scope) {
+        if (scope.archived()) {
+            throw new WorkspaceFileException(403, ARCHIVED_READONLY_MESSAGE);
+        }
+    }
+
+    /** 每次请求一个 store（带同一份回收站台账）：项目任务走项目共享工作区，普通会话走 threadId 目录 */
+    private WorkspaceStore newStore(String tenantId, Long userId,
+                                    AssistantWorkspaceScopeResolver.WorkspaceScope scope) {
+        return new WorkspaceStore(base, tenantId, userId, scope.workspaceKey(), scope.threadId(),
+            scope.projectScope(), trashLedger);
+    }
+
     /**
-     * 上传口径（Q13）：新会话首次上传自动建草稿会话；已存在会话仍严格校归属（异主按不存在 404 防探测）。
+     * 上传口径（Q13 + 项目工作区批次 P1-6）：
+     * <ul>
+     *   <li>不带 {@code folderId}：新会话首次上传自动建普通草稿会话；已存在会话严格校归属
+     *       （异主按不存在 404 防探测），若会话已挂在项目上则走项目共享目录；归档项目 403。</li>
+     *   <li>带 {@code folderId}：先校验项目归属且未归档；再按会话行现状建项目草稿 / 同项目直接上传 /
+     *       空普通草稿 CAS 补挂 / 其余冲突 409。</li>
+     * </ul>
      */
-    private WorkspaceStore storeForUpload(String tenantId, Long userId, String threadId) {
+    private WorkspaceStore storeForUpload(String tenantId, Long userId, String threadId, Long folderId) {
         if (threadId == null || threadId.isBlank()) {
             throw WorkspaceFileException.badRequest("会话编号不能为空");
+        }
+        if (folderId != null) {
+            return storeForProjectUpload(tenantId, userId, threadId, folderId);
         }
         AssistantConversation conv = conversationMapper.selectByThread(tenantId, threadId);
         if (conv == null) {
@@ -433,7 +518,10 @@ public class WorkspaceFileService {
             draft.setTenantId(tenantId);
             draft.setUserId(userId);
             draft.setThreadId(threadId);
+            draft.setTitle(null);
             draft.setStatus("ACTIVE");
+            draft.setIsDraft("1");
+            draft.setIsPinned("0");
             draft.setDelFlag("0");
             conversationMapper.insertDraftIgnore(draft);
             conv = conversationMapper.selectByThread(tenantId, threadId);
@@ -441,24 +529,82 @@ public class WorkspaceFileService {
         if (conv == null || !Objects.equals(conv.getUserId(), userId)) {
             throw WorkspaceFileException.notFound("会话不存在或无权访问");
         }
-        return newStore(tenantId, userId, threadId);
+        // 既有会话可能已挂在项目上（追加到已有项目任务）：统一由解析器决定目录与归档
+        AssistantWorkspaceScopeResolver.WorkspaceScope scope = scopeResolver.resolve(tenantId, userId, threadId);
+        requireWritable(scope);
+        return newStore(tenantId, userId, scope);
     }
 
-    /** 归属按 {@code tenantId} 查会话行，目录也按它拼：会话行在哪、文件就在哪 */
-    private WorkspaceStore storeFor(String tenantId, Long userId, String threadId) {
-        if (threadId == null || threadId.isBlank()) {
-            throw WorkspaceFileException.badRequest("会话编号不能为空");
-        }
+    /** 带 folderId 上传（契约 §3.10 / P1-6）：项目校验 → 会话行归属 / 草稿建立 / CAS 补挂 */
+    private WorkspaceStore storeForProjectUpload(String tenantId, Long userId, String threadId, Long folderId) {
+        AssistantWorkspaceScopeResolver.WorkspaceScope projectScope =
+            scopeResolver.resolveByFolder(tenantId, userId, folderId);
+        requireWritable(projectScope);
+        Long resolvedFolderId = projectScope.folderId() != null ? projectScope.folderId() : folderId;
         AssistantConversation conv = conversationMapper.selectByThread(tenantId, threadId);
-        if (conv == null || !Objects.equals(conv.getUserId(), userId)) {
+        if (conv == null) {
+            AssistantConversation draft = new AssistantConversation();
+            draft.setId(IdWorker.getId());
+            draft.setTenantId(tenantId);
+            draft.setUserId(userId);
+            draft.setThreadId(threadId);
+            draft.setTitle(null);
+            draft.setStatus("ACTIVE");
+            draft.setDelFlag("0");
+            draft.setIsDraft("1");
+            draft.setIsPinned("0");
+            draft.setFolderId(resolvedFolderId);
+            draft.setFolderTask("1");
+            conversationMapper.insertProjectDraftIgnore(draft);
+            conv = conversationMapper.selectByThread(tenantId, threadId);
+            if (conv == null || !Objects.equals(conv.getUserId(), userId)) {
+                throw WorkspaceFileException.notFound("会话不存在或无权访问");
+            }
+        } else if (!Objects.equals(conv.getUserId(), userId)) {
             throw WorkspaceFileException.notFound("会话不存在或无权访问");
         }
-        return newStore(tenantId, userId, threadId);
+        if (!resolvedFolderId.equals(conv.getFolderId())) {
+            if (conv.getFolderId() != null) {
+                throw new WorkspaceFileException(409, "会话已归属其他项目，请新建任务");
+            }
+            if (!"1".equals(conv.getIsDraft())) {
+                throw new WorkspaceFileException(409, "会话已存在，请新建任务");
+            }
+            if (!draftWorkspaceEmpty(tenantId, userId, threadId)) {
+                throw new WorkspaceFileException(409, "草稿已有文件，请新建任务");
+            }
+            // 空普通草稿 CAS 补挂（只改 is_draft='1' 且 folder_id IS NULL 的本人行）
+            conversationMapper.bindDraftFolder(tenantId, userId, threadId, resolvedFolderId);
+            AssistantConversation latest = conversationMapper.selectByThread(tenantId, threadId);
+            if (latest == null || !Objects.equals(latest.getUserId(), userId)) {
+                throw WorkspaceFileException.notFound("会话不存在或无权访问");
+            }
+            if (!resolvedFolderId.equals(latest.getFolderId())) {
+                throw new WorkspaceFileException(409, latest.getFolderId() != null
+                    ? "会话已归属其他项目，请新建任务" : "会话状态已变化，请新建任务");
+            }
+        }
+        return new WorkspaceStore(base, tenantId, userId, projectScope.workspaceKey(), threadId, true, trashLedger);
     }
 
-    /** 每次请求一个 store（带同一份回收站台账），默认配额口径与旧构造一致 */
-    private WorkspaceStore newStore(String tenantId, Long userId, String threadId) {
-        return new WorkspaceStore(base, tenantId, userId, threadId, trashLedger);
+    /**
+     * 普通草稿的磁盘目录是不是空（Q13 / P1-6）：不存在算空；存在目录则必须一个条目都没有；
+     * 不是目录 / 读不出来按「非空」保守处理，宁可 409 也不把已有内容改挂到另一个项目下。
+     */
+    private boolean draftWorkspaceEmpty(String tenantId, Long userId, String threadId) {
+        Path dir = WorkspacePaths.sessionDir(base, tenantId, userId, threadId);
+        if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return true;
+        }
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return false;
+        }
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
+            return !ds.iterator().hasNext();
+        } catch (IOException e) {
+            log.warn("[WorkspaceFile] 草稿目录读不出来，按非空保守拒绝改挂 thread={}: {}", threadId, e.toString());
+            return false;
+        }
     }
 
     /** 版本参数：不带=当前；带了就必须是正整数（空串 / 空格 / "1.5" 一律 400，不猜） */

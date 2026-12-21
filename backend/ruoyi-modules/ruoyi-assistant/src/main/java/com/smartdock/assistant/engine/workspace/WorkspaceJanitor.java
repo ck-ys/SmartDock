@@ -12,10 +12,13 @@ import java.nio.file.attribute.FileTime;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 工作区清理与占用统计（写文件拍板板 2026-12-04，Q8）。
@@ -54,9 +57,39 @@ public class WorkspaceJanitor {
 
     private final Path base;
     private final WorkspaceTrashLedger trashLedger;
+    /**
+     * 项目共享工作区的保护键集合（项目工作区批次，2026-12-20，Q6 / P0-1）：
+     * {@code <safeSegment(tenant)>/<userId>/<safeSegment(workspaceKey)>}，与盘上目录名逐段对齐。
+     * 不在里面的会话目录才按 30 天没访问清掉；项目行还在而共享目录被清 = 直接丢文件。
+     */
+    private final Set<String> protectedKeys;
+    /** 锁内实时保护复查（收口回修）：快照没命中时再问一次真源；null = 不做 */
+    private final LiveProtection liveProtection;
+
+    /**
+     * 项目工作区保护项：只带三列（租户 / 用户 / 工作区键），由保留期任务每轮从
+     * {@code assistant_folder}（{@code del_flag='0'}，含归档）加载后传进来。
+     * 构造时统一做 {@link WorkspacePaths#safeSegment(String)} 对齐盘上目录名（不能拿原始 key 直接比）。
+     */
+    public record ProtectedWorkspace(String tenantId, Long userId, String workspaceKey) {
+    }
+
+    /**
+     * 锁内实时保护复查（收口回修）：轮初快照之后才建的项目行不在快照里，会话锁内再向真源问一次，
+     * 命中即跳过（不删）。实现方读不到真源时应返回 {@code true}（按受保护处理，fail-closed）。
+     */
+    @FunctionalInterface
+    public interface LiveProtection {
+        /**
+         * @param tenantId          租户号（盘上目录名）
+         * @param userId            用户 id
+         * @param diskWorkspaceName 盘上第三段目录名（已经过 {@link WorkspacePaths#safeSegment(String)}）
+         */
+        boolean isProtected(String tenantId, Long userId, String diskWorkspaceName);
+    }
 
     public WorkspaceJanitor(Path base) {
-        this(base, null);
+        this(base, null, null);
     }
 
     /**
@@ -64,15 +97,59 @@ public class WorkspaceJanitor {
      *                    过期回收站；null（旧调用 / 无 DB 的纯盘测试）时跳过回收站清理
      */
     public WorkspaceJanitor(Path base, WorkspaceTrashLedger trashLedger) {
+        this(base, trashLedger, null);
+    }
+
+    /**
+     * 带项目保护清单的构造（30 天保留期保护，Q6 / P0-1）。
+     *
+     * <p>保护判定在 {@link WorkspaceStore#underSessionDirLock} 锁内复核：从列目录到拿到锁之间，
+     * 目录可能刚被项目任务认领或被写入，锁内再判一次才不会被 30 天清理误删。
+     * {@code protectedWorkspaces == null / 空} 视为「无保护」——读取保护清单失败的 fail-closed
+     * 由调用方（{@code WorkspaceRetentionJob}）负责：失败时整个跳过 {@code sweepExpired}。</p>
+     */
+    public WorkspaceJanitor(Path base, WorkspaceTrashLedger trashLedger,
+                            Collection<ProtectedWorkspace> protectedWorkspaces) {
+        this(base, trashLedger, protectedWorkspaces, null);
+    }
+
+    /**
+     * 带项目保护清单 + 锁内实时复查的构造（30 天保留期保护，Q6 / P0-1；收口回修）。
+     *
+     * <p>保护判定在 {@link WorkspaceStore#underSessionDirLock} 锁内复核：从列目录到拿到锁之间，
+     * 目录可能刚被项目任务认领或被写入，锁内再判一次才不会被 30 天清理误删。
+     * 快照（{@code protectedWorkspaces}）挡常规情况；{@code liveProtection} 对「快照没命中」的候选
+     * 再向真源复查一次，挡住快照加载之后才建的项目行（旧目录被认领 / 旧任务补挂）。
+     * {@code protectedWorkspaces == null / 空} 视为「无保护」——读取保护清单失败的 fail-closed
+     * 由调用方（{@code WorkspaceRetentionJob}）负责：失败时整个跳过 {@code sweepExpired}。</p>
+     */
+    public WorkspaceJanitor(Path base, WorkspaceTrashLedger trashLedger,
+                            Collection<ProtectedWorkspace> protectedWorkspaces,
+                            LiveProtection liveProtection) {
         this.base = base.toAbsolutePath().normalize();
         this.trashLedger = trashLedger;
+        this.liveProtection = liveProtection;
+        Set<String> keys = new HashSet<>();
+        if (protectedWorkspaces != null) {
+            for (ProtectedWorkspace p : protectedWorkspaces) {
+                if (p == null || p.tenantId() == null || p.workspaceKey() == null) {
+                    continue;
+                }
+                keys.add(WorkspacePaths.safeSegment(p.tenantId()) + "/"
+                    + (p.userId() == null ? 0L : p.userId()) + "/"
+                    + WorkspacePaths.safeSegment(p.workspaceKey()));
+            }
+        }
+        this.protectedKeys = Set.copyOf(keys);
     }
 
     /**
      * 删掉一批到期的会话（连同留底），顺带清掉放久了的脚本小房间。
      *
+     * <p>受保护的项目共享工作区目录（含其 {@code backup} 与孤儿 {@code backup}）不参与过期清理。</p>
+     *
      * @param batch 这一批最多删几个
-     * @return 实际删掉的会话数（不足 batch 个 = 已经清完；删到一半失败的不算）。小房间不计入这个数
+     * @return 实际删掉的会话数（不足 batch 个 = 已经清完；删到一半失败的不算）。小房间 / 保护跳过不计入这个数
      */
     public int sweepExpired(int batch) {
         int limit = batch <= 0 ? 1 : batch;
@@ -83,8 +160,17 @@ public class WorkspaceJanitor {
             }
             try {
                 // 目录名是盘上转义过的，不能再转一次：会话号里带 . 这类字符时会和写入方落在两把锁上（glm54 P2-7）
-                Boolean gone = WorkspaceStore.underSessionDirLock(ref.tenant(), ref.user(), ref.thread(),
-                    () -> expireIfIdle(ref));
+                Boolean gone = WorkspaceStore.underSessionDirLock(ref.tenant(), ref.user(), ref.thread(), () -> {
+                    // 锁内再判一次：项目行还在（含归档）的共享工作区不能被 30 天清理删掉（Q6 / P0-1）
+                    if (isProtected(ref)) {
+                        return false;
+                    }
+                    // 轮初快照之后才建的项目行（旧目录被认领 / 旧任务补挂）：锁内实时复查，命中同样跳过
+                    if (liveProtected(ref)) {
+                        return false;
+                    }
+                    return expireIfIdle(ref);
+                });
                 if (gone) {
                     deleted++;
                     log.info("[WorkspaceJanitor] 清理 30 天没访问的会话文件: {}", ref.home());
@@ -99,6 +185,16 @@ public class WorkspaceJanitor {
             sweepExpiredTrash(limit);
         }
         return deleted;
+    }
+
+    /** 盘上目录名对齐后的保护判定：租户 / 用户 / 工作区目录名逐段相等才算命中（P0-1） */
+    private boolean isProtected(SessionRef ref) {
+        return !protectedKeys.isEmpty() && protectedKeys.contains(ref.key());
+    }
+
+    /** 锁内实时复查（收口回修）：没注入复查器按不保护处理；命中即按受保护跳过 */
+    private boolean liveProtected(SessionRef ref) {
+        return liveProtection != null && liveProtection.isProtected(ref.tenant(), ref.user(), ref.thread());
     }
 
     /**
@@ -274,10 +370,13 @@ public class WorkspaceJanitor {
     /**
      * 草稿会话是否有盘上文件（Q13）：会话文件夹或留底目录里只要还有普通文件就算有；
      * 路径链接/不存在按无文件处理（清理沿 WorkspaceTree 的同套防越界）。
+     *
+     * @param workspaceKey 工作区目录键（语义已改 workspaceKey，项目工作区批次；对 {@code folder_id IS NULL}
+     *                     的普通草稿 {@code workspaceKey == threadId}，调用方传 threadId 行为不变）
      */
-    public boolean sessionHasFiles(String tenantId, Long userId, String threadId) {
-        Path session = WorkspacePaths.sessionDir(base, tenantId, userId, threadId);
-        Path backup = WorkspacePaths.backupDir(base, tenantId, userId, threadId);
+    public boolean sessionHasFiles(String tenantId, Long userId, String workspaceKey) {
+        Path session = WorkspacePaths.sessionDir(base, tenantId, userId, workspaceKey);
+        Path backup = WorkspacePaths.backupDir(base, tenantId, userId, workspaceKey);
         return hasAnyFile(session) || hasAnyFile(backup);
     }
 
@@ -300,13 +399,14 @@ public class WorkspaceJanitor {
 
     /**
      * 删除草稿会话的盘上目录（会话 + 留底 + 回收站）；只在确认无文件后调用。
+     * 参数语义为工作区目录键（workspaceKey）；普通草稿等于 threadId。
      *
      * @return 三个根里是否至少删掉一个真实存在的目录层根（都不存在或全部删除失败为 false）
      */
-    public boolean deleteDraftSessionDirs(String tenantId, Long userId, String threadId) {
-        Path session = WorkspacePaths.sessionDir(base, tenantId, userId, threadId);
-        Path backup = WorkspacePaths.backupDir(base, tenantId, userId, threadId);
-        Path trash = WorkspacePaths.trashDir(base, tenantId, userId, threadId);
+    public boolean deleteDraftSessionDirs(String tenantId, Long userId, String workspaceKey) {
+        Path session = WorkspacePaths.sessionDir(base, tenantId, userId, workspaceKey);
+        Path backup = WorkspacePaths.backupDir(base, tenantId, userId, workspaceKey);
+        Path trash = WorkspacePaths.trashDir(base, tenantId, userId, workspaceKey);
         boolean deleted = false;
         boolean trashCleared = true;
         for (Path raw : List.of(session, backup, trash)) {
@@ -326,10 +426,10 @@ public class WorkspaceJanitor {
         }
         if (trashLedger != null && trashCleared) {
             try {
-                trashLedger.deleteBySession(tenantId, userId, threadId);
+                trashLedger.deleteBySession(tenantId, userId, workspaceKey);
             } catch (RuntimeException e) {
-                log.warn("[WorkspaceJanitor] 草稿会话回收站台账删除失败 tenant={} user={} thread={}: {}",
-                    tenantId, userId, threadId, e.toString());
+                log.warn("[WorkspaceJanitor] 草稿会话回收站台账删除失败 tenant={} user={} key={}: {}",
+                    tenantId, userId, workspaceKey, e.toString());
             }
         }
         return deleted;
@@ -589,6 +689,11 @@ public class WorkspaceJanitor {
         /** 日志里指代这个会话的路径 */
         Path home() {
             return hasSession ? sessionDir : backupDir;
+        }
+
+        /** 保护判定用的盘上键：与 {@link ProtectedWorkspace} 构造时拼的键同口径 */
+        String key() {
+            return tenant + "/" + user + "/" + thread;
         }
     }
 }

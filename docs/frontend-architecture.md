@@ -168,8 +168,8 @@ sequenceDiagram
 
 | 页面族 | 作用 |
 |---|---|
-| `agent` | 智能体工作台（`index.vue`）、工作台设置（`settings.vue`）、自动化（`automation/`）、业务模块（`modules/`）、部署形态（`deployment/`）、扩展市场（`market/`）、待审收件箱（`reviewInbox/`）、MCP（`mcp/`）、深链辅助（`bridge.ts`/`prefill.ts`） |
-| `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页、`caps` 能力中心页（菜单 12063，路由 `/ai/assistant-caps`，六节；工作台设置壳内技能/工具/MCP/审计/记忆在 `/agent/settings?s=…`，自动化在 `/agent/automation`，旧 `/agent/caps` 重定向到设置壳） |
+| `agent` | 智能体工作台（`index.vue`）、工作台设置（`settings.vue`，个人五项 + 智能体六项）、自动化（`automation/`）、业务模块（`modules/`）、独立部署形态页（`deployment/`）、扩展市场（`market/`）、待审收件箱（`reviewInbox/`）、MCP（`mcp/`）、深链辅助（`bridge.ts`/`prefill.ts`） |
+| `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页、`caps` 能力中心页（旧后台菜单 12063 的路由 `/ai/assistant-caps`，六节；工作台设置壳内技能 / 工具 / MCP 在 `/agent/settings?s=…`，子智能体 / 行为与工具同属六项；自动化在 `/agent/automation`，旧 `/agent/caps?s=skills\|tools\|mcp` 重定向到设置壳） |
 | `profile` | 用户画像：首页、详情、分析、RFM、分群、工作室、合规、运维、审核 |
 | `mission` / `todo` / `audit` / `notice` / `dashboard` | 采集 demo：任务、待办、审核、通知、统计 |
 | `risk` | 风控：仪表盘、事件、规则、白名单、处置、内容配置、敏感词、验证码弹窗 |
@@ -221,7 +221,7 @@ sequenceDiagram
 | 路由 | 说明 |
 |---|---|
 | `/agent` | 智能体工作台，`views/smartdock/agent/index.vue`，`hidden: true`，**不套业务 Layout**（独立全屏） |
-| `/agent/modules` / `/agent/market` / `/agent/review-inbox` | 工作台主区子路由（`hidden: true`）；扩展市场从左栏进入，部署形态在设置壳内分节，业务模块入口在企业后台，待审收件箱只保留深链；旧 `/agent/deployment` 重定向到 `/agent/settings?s=deployment`，旧 `/agent/caps` 按 `s=skills\|tools\|mcp\|audit\|memory` 重定向到 `/agent/settings?s=<分节>`（缺省/未知回落 `skills`），`s=automation` 重定向到 `/agent/automation`（`router/settingsRedirects.ts`） |
+| `/agent/modules` / `/agent/market` / `/agent/review-inbox` | 工作台主区子路由（`hidden: true`）；扩展市场从左栏进入，部署形态页 `/agent/deployment` 保持独立子路由，业务模块入口在企业后台，待审收件箱只保留深链；企业后台「系统设置」由 `SettingsGateway` 转到 `/agent/deployment`；旧 `/agent/caps?s=skills\|tools\|mcp` 重定向到 `/agent/settings?s=<分节>`（缺省/未知不拦截），`s=automation` 重定向到 `/agent/automation`（`router/settingsRedirects.ts`） |
 | `/agent/settings` | 工作台设置，顶层全屏路由 |
 | `/bootstrap` | 首启建 owner，未登录可达；空库还没有账号时由登录页引导过来 |
 | 根路径 | 不写 `redirect`，由守卫按 `landingPath` 落 `/agent` 或企业后台 `/index` |
@@ -431,7 +431,7 @@ sequenceDiagram
 | 助手 | `assistant:thread:<tenantId>:<userId>:<scope>` | 当前会话 threadId |
 | 助手 | `assistant:thinkLevel:<tenantId>:<userId>:<scope>` | 思考档位 |
 | 助手 | `assistant:modelPin:<tenantId>:<userId>:<scope>:<threadId>` | 会话级模型 pin |
-| 助手 | `assistant:webOn:<tenantId>:<userId>:<scope>:<threadId>` | 会话级联网开关；`0`=停用 |
+| 助手 | `assistant:webOn:v2:<tenantId>:<userId>:<scope>:<threadId>` | 旧联网开关存取（模块保留未接线；2026-12-19 起输入框已无开关，内置 `web_search` 默认可用） |
 | 助手 | `assistant:skill:<tenantId>:<userId>:<scope>:<threadId>` | 会话级技能 |
 | 助手 | `assistant:autoLevel:<tenantId>:<userId>:<scope>` | 自主权档位 |
 | 助手 | `smartdock-agent-prefs:v1:<tenantId>:<userId>:<scope>` | 七项偏好 |
@@ -584,7 +584,7 @@ sequenceDiagram
 | `autoLevel` | 自主权档位 | 总是带 |
 | `modelConfigId` | 会话级模型 pin | 仅"允许选模型"且用户 pin 了模型时 |
 | `skillId` | 会话级技能 | 选中技能时 |
-| `webSearchEnabled` | 联网开关 | 总是带（`false` 也带，表示显式停用） |
+| `webSearchEnabled` | 旧联网停用开关字段 | 当前前端不再发送（缺省按可用；仅旧客户端可显式发 `false`） |
 | `askAutoContinue` | "反问后自动继续" | 总是带 |
 | `planDecision` / `planId` | 计划卡三按钮 | 用户对计划卡作出选择后 |
 
@@ -691,7 +691,7 @@ sequenceDiagram
 | 思考档位（快速/平衡/深入） | `assistant:thinkLevel:<tenantId>:<userId>:<scope>` | `thinkTier` | 三件套必须齐：brain 图标 + 文字 + chevron |
 | 模型选择 | `assistant:modelPin:<tenantId>:<userId>:<scope>:<threadId>` | `modelConfigId` | 仅 `choiceOn && pin` 才带 |
 | 技能 | `assistant:skill:<tenantId>:<userId>:<scope>:<threadId>` | `skillId` | 会话级 |
-| 联网 | `assistant:webOn:<tenantId>:<userId>:<scope>:<threadId>` | `webSearchEnabled` | `'0'` 表示显式停用 |
+| 联网 | `assistant:webOn:v2:<tenantId>:<userId>:<scope>:<threadId>` | `webSearchEnabled` | `'0'` 表示显式停用；旧无 v2 键忽略 |
 | 自主权 | `assistant:autoLevel:<tenantId>:<userId>:<scope>` | `autoLevel` | 影响工具审批档 |
 | 反问自动继续 | `smartdock-agent-prefs:v1:<tenantId>:<userId>:<scope>` | `askAutoContinue` | 默认开 |
 | 计划决策 | `planDock.ts` | `planDecision` / `planId` | 只在有计划卡时带 |

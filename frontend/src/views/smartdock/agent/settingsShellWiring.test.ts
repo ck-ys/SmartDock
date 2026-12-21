@@ -45,13 +45,14 @@ describe('设置页左栏两组（个人 / 智能体，2026-12-17 三张板并�
     expect(template).toContain('<div class="set-grp">{{ g.label }}</div>');
     expect(template).not.toContain('set-row-badge');
     expect(template).not.toContain('it.badge');
+    expect(settings).not.toContain('.set-row-badge');
     expect(template).not.toContain('v-for="it in navItems"');
     // 旧管理分节（部署形态 / 模型 / 租户 / 审计）不进入左栏，也不从部署形态拉回设置壳
     expect(settings).not.toContain("section: 'deployment'");
     expect(settings).not.toContain("to: '/agent/deployment'");
   });
 
-  it('搜索覆盖个人四项 + 智能体四项，旧管理分节不进设置搜索', () => {
+  it('搜索覆盖个人四项 + 智能体六项，旧管理分节不进设置搜索', () => {
     const visible = fnBody(settings, 'const VISIBLE_SEARCH_SECTIONS = new Set([', ']);');
     for (const key of ['general', 'appearance', 'memory', 'security', 'runtime', 'skills', 'tools', 'mcp']) {
       expect(visible).toContain(`'${key}'`);
@@ -100,12 +101,12 @@ describe('设置页左栏两组（个人 / 智能体，2026-12-17 三张板并�
 describe('个人设置分节与回退后的独立路由', () => {
   const settings = read('src/views/smartdock/agent/settings.vue');
 
-  it('个人页保留常规 / 外观 / 记忆 / 账号与安全；路由只接受个人四项与智能体四项，其余旧地址落「常规」', () => {
+  it('个人页保留常规 / 外观 / 记忆 / 账号与安全；路由只接受个人四项与智能体六项，其余旧地址落「常规」', () => {
     expect(settings).toContain('<MemoryPage />');
     expect(settings).toContain('<ResetPwd embedded @close="pwdOpen = false" />');
     expect(settings).toContain('data-set-row="theme-mode"');
     expect(settings).toContain('data-set-row="data-retention"');
-    // 路由同步只接受个人四项 + 智能体四项（resolveSettingsRouteSection），旧管理分节/未知值一律落「常规」
+    // 路由同步只接受个人四项 + 智能体六项（resolveSettingsRouteSection），旧管理分节/未知值一律落「常规」
     expect(settings).toContain('const next = resolveSettingsRouteSection(rawS)');
     expect(settings).toContain("scope.value = 'personal'");
   });

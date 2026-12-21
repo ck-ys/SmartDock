@@ -25,7 +25,7 @@ function fnBody(source: string, start: string, end: string): string {
 describe('P2-04 手输地址不能绕过分节归属', () => {
   const settings = read('src/views/smartdock/agent/settings.vue');
 
-  it('syncFromRoute 只接受个人四项与智能体四项，其余旧管理分节/未知值一律落「常规」', () => {
+  it('syncFromRoute 只接受个人四项与智能体六项，其余旧管理分节/未知值一律落「常规」', () => {
     const sync = fnBody(settings, 'function syncFromRoute(', 'watch(');
     expect(sync).toContain('const next = resolveSettingsRouteSection(rawS)');
     expect(sync).toContain("scope.value = 'personal'");

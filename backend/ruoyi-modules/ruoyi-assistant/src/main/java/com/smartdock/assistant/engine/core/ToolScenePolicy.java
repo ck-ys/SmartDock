@@ -141,6 +141,7 @@ public final class ToolScenePolicy {
     private static String chatReasonOf(String name) {
         return switch (name) {
             case "execute" -> "纯聊天没有脚本要跑；要跑脚本请直接说「用脚本跑」";
+            case "job_output" -> "没有脚本在后台跑，没有任务可查；说了要用脚本跑之后自动回来";
             case "doc_toolbox" -> "没有文件可处理，文档工具箱用不上；传文件或让助手写文件后自动回来";
             case "convert_document" -> "没有文件可转换；传文件或让助手写文件后自动回来";
             case "read_attachment" -> "本轮没有附件可读；传了附件自动回来";

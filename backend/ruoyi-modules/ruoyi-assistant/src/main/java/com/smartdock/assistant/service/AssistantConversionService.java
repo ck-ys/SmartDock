@@ -9,6 +9,7 @@ import com.smartdock.assistant.domain.model.AssistantConversionWorker;
 import com.smartdock.assistant.engine.conversion.AssistantConversionHolder;
 import com.smartdock.assistant.engine.conversion.ConversionException;
 import com.smartdock.assistant.engine.conversion.ConversionQueuePort;
+import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver;
 import com.smartdock.assistant.engine.workspace.WorkspaceFile;
 import com.smartdock.assistant.engine.workspace.WorkspaceFileException;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
@@ -20,6 +21,7 @@ import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -67,6 +69,8 @@ public class AssistantConversionService {
      * 工人自己报的 {@code CONVERT} 不在其中：可能是转换器卡了一下的偶发问题，照旧重试到次数用完。
      */
     private static final Set<String> FINAL_CODES = Set.of("TOO_BIG", "OUTPUT_INVALID", "EMPTY", "TARGET", "SAVE");
+    /** 归档项目只读回放（Q5）：转换提交 / 结果回写一律按 THREAD 拒绝（项目恢复后再做） */
+    static final String ARCHIVED_READONLY_MESSAGE = "项目已归档（只读回放），请先恢复项目后再操作";
 
     private final AssistantConversionTaskMapper taskMapper;
     private final AssistantConversionWorkerMapper workerMapper;
@@ -74,12 +78,15 @@ public class AssistantConversionService {
     private final AssistantConversationMapper conversationMapper;
     private final ConversionQueuePort queue;
     private final WorkspaceManager workspaceManager;
+    /** 工作区统一解析器（项目工作区批次）：项目任务的结果写到项目共享目录；归档项目拒绝转换 */
+    private final AssistantWorkspaceScopeResolver scopeResolver;
 
     private final boolean enabled;
     private final int leaseSeconds;
     private final int maxAttempts;
     private final int workerWindowSeconds;
 
+    /** 旧 10 参测试构造：无项目表（folder_id 一律按 THREAD 拒绝 fail-closed） */
     public AssistantConversionService(AssistantConversionTaskMapper taskMapper,
                                       AssistantConversionWorkerMapper workerMapper,
                                       AssistantConversionSettingMapper settingMapper,
@@ -90,12 +97,31 @@ public class AssistantConversionService {
                                       @Value("${assistant.conversion.lease-seconds:120}") int leaseSeconds,
                                       @Value("${assistant.conversion.max-attempts:3}") int maxAttempts,
                                       @Value("${assistant.conversion.worker-window-seconds:60}") int workerWindowSeconds) {
+        this(taskMapper, workerMapper, settingMapper, conversationMapper, queue, workspaceManager,
+            enabled, leaseSeconds, maxAttempts, workerWindowSeconds,
+            new AssistantWorkspaceScopeResolver(conversationMapper));
+    }
+
+    /** Spring 主构造（多注入统一解析器） */
+    @Autowired
+    public AssistantConversionService(AssistantConversionTaskMapper taskMapper,
+                                      AssistantConversionWorkerMapper workerMapper,
+                                      AssistantConversionSettingMapper settingMapper,
+                                      AssistantConversationMapper conversationMapper,
+                                      ConversionQueuePort queue,
+                                      WorkspaceManager workspaceManager,
+                                      @Value("${assistant.conversion.enabled:false}") boolean enabled,
+                                      @Value("${assistant.conversion.lease-seconds:120}") int leaseSeconds,
+                                      @Value("${assistant.conversion.max-attempts:3}") int maxAttempts,
+                                      @Value("${assistant.conversion.worker-window-seconds:60}") int workerWindowSeconds,
+                                      AssistantWorkspaceScopeResolver scopeResolver) {
         this.taskMapper = taskMapper;
         this.workerMapper = workerMapper;
         this.settingMapper = settingMapper;
         this.conversationMapper = conversationMapper;
         this.queue = queue;
         this.workspaceManager = workspaceManager;
+        this.scopeResolver = scopeResolver;
         this.enabled = enabled;
         this.leaseSeconds = Math.max(30, leaseSeconds);
         this.maxAttempts = Math.max(1, maxAttempts);
@@ -615,8 +641,23 @@ public class AssistantConversionService {
         return workerMapper.countAlive(LocalDateTime.now().minusSeconds(workerWindowSeconds)) > 0;
     }
 
+    /**
+     * 按会话解析工作区（项目工作区批次）：项目任务在项目共享目录里找原件 / 写结果；
+     * 归档项目（只读回放）拒绝转换，错误码沿用 THREAD（保持转换错误码体系）。
+     * 解析器的 {@link WorkspaceFileException} 也翻成 {@code ConversionException("THREAD", msg)}。
+     */
     private WorkspaceStore storeFor(String tenantId, Long userId, String threadId) {
-        return new WorkspaceStore(workspaceManager.getWorkspace(), tenantId, userId, threadId);
+        AssistantWorkspaceScopeResolver.WorkspaceScope scope;
+        try {
+            scope = scopeResolver.resolve(tenantId, userId, threadId);
+        } catch (WorkspaceFileException e) {
+            throw new ConversionException("THREAD", e.getMessage());
+        }
+        if (scope.archived()) {
+            throw new ConversionException("THREAD", ARCHIVED_READONLY_MESSAGE);
+        }
+        return new WorkspaceStore(workspaceManager.getWorkspace(), tenantId, userId,
+            scope.workspaceKey(), scope.threadId(), scope.projectScope());
     }
 
     private static String uniqueResultPath(WorkspaceStore store, String sourcePath) {

@@ -203,7 +203,8 @@ html[data-palette='zcode'] {
 /* ============================ ZCode · 深色 ============================ */
 html[data-palette='zcode'].dark {
   color-scheme: dark;
-  --brand-ink: #f8fafc;
+  /* 品牌标深底用奶油白，与 html.dark 同值（2026-12-20 Logo 重做 Q2-1） */
+  --brand-ink: #f7f3e8;
 
   --app-frame: #2b2b2b;
   --app-sheet-bg: #2b2b2b;
