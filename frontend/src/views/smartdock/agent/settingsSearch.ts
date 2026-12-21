@@ -73,8 +73,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     id: 'tools-open',
     section: 'general',
     title: '工具调用默认展开',
-    desc: '助手查数据、调工具的过程明细默认摊开或收起',
-    keywords: 'tool 工具调用 展开 过程'
+    desc: '助手查数据、调工具的过程行默认摊开或收起明细',
+    keywords: 'tool 工具调用 展开 过程 过程明细'
   },
   {
     id: 'show-thinking',

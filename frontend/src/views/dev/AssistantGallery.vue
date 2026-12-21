@@ -105,8 +105,24 @@
       </div>
 
       <div class="gal-item gal-narrow" data-case="turn">
-        <span class="gal-cap">TurnBlock · 完成回合（点上方状态条展开轨迹）</span>
+        <span class="gal-cap">TurnBlock · 完成回合（点过程行展开明细，点状态条收起）</span>
         <TurnBlock v-if="mounted" :turn="historyTurn" :now="now" thread-id="gallery-thread" :auto-load-diffs="!historyMode" />
+      </div>
+
+      <div class="gal-item gal-narrow" data-case="turn-interleaved">
+        <span class="gal-cap">TurnBlock · 15 项穿插样例（正文/思考/待办/合并行/纯改文件/单步）</span>
+        <TurnBlock
+          v-if="mounted"
+          :turn="turnInterleavedFixture"
+          :now="now"
+          thread-id="gallery-interleaved"
+          :auto-load-diffs="false"
+        />
+      </div>
+
+      <div class="gal-item gal-narrow" data-case="turn-live">
+        <span class="gal-cap">TurnBlock · 干活进行中（当前步骤写法 + 扫光 + 底部工作中）</span>
+        <TurnBlock v-if="mounted" :turn="turnLiveFixture" :now="now" thread-id="gallery-live" :auto-load-diffs="false" />
       </div>
     </section>
   </div>
@@ -146,7 +162,9 @@ import {
   stampMs,
   templateAsk,
   todoStep,
-  turnFixture
+  turnFixture,
+  turnInterleavedFixture,
+  turnLiveFixture
 } from './galleryFixtures';
 
 const now = Date.now();

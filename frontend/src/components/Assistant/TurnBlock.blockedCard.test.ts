@@ -205,8 +205,9 @@ describe('TurnBlock 工具时间线：被挡说明卡', () => {
     expect(root.querySelector('.tool[data-step-id="blocked-c"]')).toBeTruthy();
   });
 
-  it('字段缺失 / 坏 JSON 不渲染卡片、不崩，回退普通工具行', async () => {
-    // 两条都处于 run（普通工具组默认收起；点组头展开后两行都可见），验证各自回退普通工具行
+  it('字段缺失 / 坏 JSON 不渲染卡片、不崩，回退普通过程行（相邻工具合并成一行，点开看明细）', async () => {
+    // 2026-12-20 拍板 Q1-1/Q5-1：两条相邻普通工具并成一行 .prow（默认收起），
+    // 点这一行原地展开明细，明细里两条各占一行 .kid[data-step-id]（旧断言 .tgh + .tool 随结构替换）
     const root = await mount(
       makeTurn([
         step({ id: 'blocked-bad', resultFull: '{"ok":true,"state":"A","title":"缺字段"}', status: 'run' }),
@@ -214,9 +215,10 @@ describe('TurnBlock 工具时间线：被挡说明卡', () => {
       ])
     );
     expect(root.querySelector('.bcap')).toBeNull();
-    (root.querySelector('.tgh') as HTMLElement).click();
+    expect(root.querySelector('.prow-detail')).toBeNull();
+    (root.querySelector('.prow') as HTMLElement).click();
     await flush();
-    expect(root.querySelector('.tool[data-step-id="blocked-bad"]')).toBeTruthy();
-    expect(root.querySelector('.tool[data-step-id="blocked-raw"]')).toBeTruthy();
+    expect(root.querySelector('.kid[data-step-id="blocked-bad"]')).toBeTruthy();
+    expect(root.querySelector('.kid[data-step-id="blocked-raw"]')).toBeTruthy();
   });
 });

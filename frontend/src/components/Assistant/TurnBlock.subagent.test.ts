@@ -167,12 +167,12 @@ describe('TurnBlock：dispatch_subagent 特殊渲染（仅 agent 工作台）', 
     expect(emitted).toEqual([['r-double']]);
   });
 
-  it('回合终态折叠过程区时，主对话摘要行仍在折叠区之外（不被 collapsed proc 隐藏）', async () => {
+  it('子智能体摘要行进时间线（2026-12-20 拍板 Q1-1）：在 .tl 里，不在旧 .proc-wrap 折叠区', async () => {
     const { host } = await mount(turnWithDispatch(), { subagentMode: true });
     const sr = host.querySelector('.sr')!;
     expect(sr).toBeTruthy();
     expect(sr.closest('.proc-wrap')).toBeNull();
-    expect(sr.closest('.subagent-rows')).toBeTruthy();
+    expect(sr.closest('.tl')).toBeTruthy();
   });
 
   it('历史回放 resultFull 不落库：从截断 brief 解析 runId/name，摘要行仍可点开子会话', async () => {

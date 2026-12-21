@@ -52,7 +52,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 层已丢（落库跟随闸语义，只见 START/END 的空段=有耗时常无正文）；文本逐段 4000
  * 截断；落库前过 PII 掩码（异步侧 tenant 已解析处）。JSON 形态：有思考段时
  * {"steps":[...],"thinkSegs":[...]}，无则保持纯数组（旧行/前端双兼容，零迁移）；
- * steps 与 thinkSegs 各带 seq（同 thread 单调计数器）供前端时间线交错。</p>
+ * steps 与 thinkSegs 各带 seq（同 thread 单调计数器）供前端时间线交错。
+ * 2026-12-20 过程行 Q1-1 起对象形态另可带 textMark:{"seq":N}（本轮正文起始序号；
+ * 无则不写该键；有 textMark 时恒对象形态），前端据此把正文插回时间线原位。</p>
  *
  * <p>身份口径：流线程无登录上下文——归属一律按 runId 回查 run 登记行（resolver 侧
  * 已绑定 tenant/user/thread），查不到=该 run 未登记（resolver 持久化失败降级路径），
@@ -182,6 +184,11 @@ public class AssistantRunRecorder {
      *  跨 run 续接、终态清/INTERRUPTED 留），闸关租户只有 START/END 空段（正文帧在
      *  enricher 层已丢）。流线程串行回调，ArrayList 无需并发结构；包内可见供单测直取。 */
     final Map<String, List<ThinkSegBuf>> thinkBuffers = new ConcurrentHashMap<>();
+
+    /** 正文段起始序号缓冲（2026-12-20 过程行拍板 Q1-1：threadId → messageId → seq）。
+     *  与 steps/thinkSegs 共用同一单调计数器，落库后前端按 seq 把正文插回它发生的位置；
+     *  老数据无此登记，前端回退「正文排最后」。流线程串行回调，包内可见供单测直取。 */
+    final Map<String, Map<String, Integer>> textSeqBuffers = new ConcurrentHashMap<>();
 
     /** 时间线事件序（Q5-A：threadId → 单调计数器）——steps 与 thinkSegs 共用，
      *  落库后前端按 seq 交错恢复「思考①→工具→思考②」真实时序 */
@@ -531,11 +538,24 @@ public class AssistantRunRecorder {
                             }
                         }
                     }
+                    case TEXT_MESSAGE_START -> {
+                        // 2026-12-20 过程行拍板 Q1-1：正文开始即记它的时间线序号（与工具/思考共用计数器）
+                        if (event instanceof AguiEvent.TextMessageStart s && s.messageId() != null) {
+                            // computeIfAbsent 延迟取号：同 messageId 重复 START 不烧 seq（与思考段同口径）
+                            textSeqBuffers.computeIfAbsent(stepKey, k -> new ConcurrentHashMap<>())
+                                .computeIfAbsent(s.messageId(), id -> nextOrder(stepKey));
+                        }
+                    }
                     case TEXT_MESSAGE_CONTENT -> {
                         if (event instanceof AguiEvent.TextMessageContent c) {
                             buffers.computeIfAbsent(runId, k -> new ConcurrentHashMap<>())
                                 .computeIfAbsent(c.messageId(), k -> new StringBuilder())
                                 .append(c.delta() == null ? "" : c.delta());
+                            // 容错：delta 先于 START 到达（或缺 START 帧）时补登序号，不丢位置
+                            if (c.messageId() != null) {
+                                textSeqBuffers.computeIfAbsent(stepKey, k -> new ConcurrentHashMap<>())
+                                    .computeIfAbsent(c.messageId(), id -> nextOrder(stepKey));
+                            }
                         }
                     }
                     case TEXT_MESSAGE_END -> {
@@ -546,8 +566,9 @@ public class AssistantRunRecorder {
                                 producedContentRuns.add(runId);
                                 String full = buf.toString();
                                 String model = safeModel(context);
-                                // 步骤快照在事件线程取（异步落库前）——终态清缓冲不致丢步骤
-                                String stepsJson = snapshotSteps(stepKey);
+                                // 步骤快照在事件线程取（异步落库前）——终态清缓冲不致丢步骤；
+                                // 带正文起始序号 textMark（2026-12-20 过程行拍板 Q1-1）
+                                String stepsJson = snapshotStepsForTextEnd(stepKey, e.messageId());
                                 // 批B B1 修（glm53 P1-2/P2-1）：事件线程先记当前快照 before，
                                 // 异步落库线程 awaitLastUsageChanged 等到「值变化」——E2E 实证
                                 // 计费 record() 在 TEXT_MESSAGE_END 后 ~1ms 才落 map（雪花 ID
@@ -586,6 +607,9 @@ public class AssistantRunRecorder {
                                             log.warn("[AssistantRecorder] assistant 消息落库失败 runId={}: {}", runId, ex.getMessage());
                                         }
                                     });
+                            } else {
+                                // 空正文/重复 END 也摘掉该段序号登记，防滞留（2026-12-20 过程行拍板 Q1-1）
+                                takeTextSeq(stepKey, e.messageId());
                             }
                         }
                     }
@@ -695,6 +719,7 @@ public class AssistantRunRecorder {
         for (String key : threadIds) {
             stepBuffers.remove(key);
             thinkBuffers.remove(key);
+            textSeqBuffers.remove(key);
             orderCounters.remove(key);
         }
     }
@@ -737,10 +762,20 @@ public class AssistantRunRecorder {
         final String mergedLeftover = leftover == null ? "" : leftover.values().stream()
             .reduce(new StringBuilder(), StringBuilder::append).toString();
         final boolean hasLeftover = !mergedLeftover.isEmpty();
+        // 2026-12-21 多审 P2-5：残余正文只按本轮 leftover 的 messageId 取序号，并随 truncated 行消费登记——
+        // 不取同 thread 上一轮（INTERRUPTED 保留）的旧登记，也不让本条滞留到下一轮污染 textMark
+        Integer leftoverSeq = null;
+        if (leftover != null) {
+            leftoverSeq = activeTextSeq(stepKey, leftover.keySet());
+            for (String mid : leftover.keySet()) {
+                takeTextSeq(stepKey, mid);
+            }
+        }
         if (partialRef != null || hasLeftover) {
             // 流被掐断（无 END）：残余增量按 truncated 落库, 中断可判（X-11）；
             // partial 行无论有无残余都要删（空残余竞态下防孤儿 partial 行）
-            String stepsJson = hasLeftover ? snapshotSteps(stepKey) : null;
+            String stepsJson = hasLeftover
+                ? snapshotSteps(stepKey, leftoverSeq != null ? leftoverSeq : nextOrder(stepKey)) : null;
             CompletableFuture.runAsync(() -> {
                 // 三审回修（dspro P1-1）：与 TEXT_MESSAGE_END 路径同序——先落权威
                 // truncated 行再删保底 partial 行；原「先删后插」在插入失败时唯一副本
@@ -761,6 +796,7 @@ public class AssistantRunRecorder {
         if (!"INTERRUPTED".equals(status)) {
             stepBuffers.remove(stepKey);
             thinkBuffers.remove(stepKey);
+            textSeqBuffers.remove(stepKey);
             orderCounters.remove(stepKey);
         }
         // dspro P1-2 修：end_reason 列宽 64，provider 长文案会 value too long 吞终态+连坐 refund
@@ -1136,7 +1172,8 @@ public class AssistantRunRecorder {
             if (conv == null) {
                 return;
             }
-            String stepsJson = maskThinkText(snapshotSteps(runStepKeys.get(runId)), run.getTenantId());
+            String partialKey = runStepKeys.get(runId);
+            String stepsJson = maskThinkText(snapshotSteps(partialKey, activeTextSeqOfRun(runId, partialKey)), run.getTenantId());
             Long id = messageWriteService.appendAssistantMessage(run.getTenantId(), conv.getId(), run.getUserId(),
                 merged, null, "partial", stepsJson);
             // dspro P0-2 回修：插行的三次 DB 往返期间终道可能已清跟踪——此刻 put 会「复活」
@@ -1151,7 +1188,8 @@ public class AssistantRunRecorder {
             }
             partialRefs.put(runId, new PartialRef(id, run.getTenantId(), conv.getId(), run.getUserId()));
         } else {
-            String stepsJson = maskThinkText(snapshotSteps(runStepKeys.get(runId)), ref.tenantId());
+            String partialKey = runStepKeys.get(runId);
+            String stepsJson = maskThinkText(snapshotSteps(partialKey, activeTextSeqOfRun(runId, partialKey)), ref.tenantId());
             messageWriteService.updatePartialMessage(ref.tenantId(), ref.messageId(), merged, stepsJson, "partial");
         }
         lastPartialFlushAt.put(runId, now);
@@ -1204,9 +1242,10 @@ public class AssistantRunRecorder {
         }
         String tenantId = tenantOfRun(runId);
         PartialRef ref = partialRefs.remove(runId);
+        Map<String, StringBuilder> runBuffers = buffers.get(runId);
         try {
             if (ref != null) {
-                String stepsJson = maskThinkText(snapshotSteps(stepKey), ref.tenantId());
+                String stepsJson = maskThinkText(snapshotSteps(stepKey, activeTextSeqOfRun(runId, stepKey)), ref.tenantId());
                 // 竞态下缓冲已清（merged 空）：COALESCE 保留行内已冲刷内容，仅转 truncated
                 messageWriteService.updatePartialMessage(ref.tenantId(), ref.messageId(),
                     merged.isEmpty() ? null : merged, stepsJson, "truncated");
@@ -1241,6 +1280,13 @@ public class AssistantRunRecorder {
             return;
         }
         buffers.remove(runId);
+        // 2026-12-21 多审 P2-5：残余正文已随 truncated 行落库（带 textMark），本轮 messageId 登记消费掉，
+        // 防同 thread 下一轮（或 pendingInterrupts 保留分支）仍取到本轮旧 seq
+        if (stepKey != null && runBuffers != null) {
+            for (String mid : runBuffers.keySet()) {
+                takeTextSeq(stepKey, mid);
+            }
+        }
         clearRunTracking(runId);
         // dspro P2-5回修：client-disconnect 无确认卡可恢复——步骤/思考缓冲随收割清除，
         // 防同 thread 下一轮快照并入死轮残留；悬挂缓存仍有条目的 thread 除外（resume 语义）
@@ -1399,15 +1445,23 @@ public class AssistantRunRecorder {
      *  无思考段=纯数组（旧行形态），有思考段={"steps":[...],"thinkSegs":[...]}（前端双兼容）；
      *  空返回 null（落库列可空）。包内可见供单测直取。 */
     String snapshotSteps(String stepKey) {
+        return snapshotSteps(stepKey, null);
+    }
+
+    /** 2026-12-20 过程行拍板 Q1-1：带正文起始序号（textMark）的快照。
+     *  textMarkSeq=null 时与旧单参版本字节语义一致（无思考=纯数组）；非 null 时恒对象形态，
+     *  即使没有工具/思考也返回 {"steps":[],"thinkSegs":[],"textMark":{"seq":N}}，前端据此把正文插回原位。 */
+    String snapshotSteps(String stepKey, Integer textMarkSeq) {
         Map<String, ToolStepBuf> steps = stepBuffers.get(stepKey);
         List<ThinkSegBuf> thinks = thinkBuffers.get(stepKey);
         boolean hasSteps = steps != null && !steps.isEmpty();
         boolean hasThinks = thinks != null && !thinks.isEmpty();
-        if (!hasSteps && !hasThinks) {
+        boolean hasMark = textMarkSeq != null;
+        if (!hasSteps && !hasThinks && !hasMark) {
             return null;
         }
         try {
-            if (!hasThinks) {
+            if (!hasThinks && !hasMark) {
                 List<Map<String, Object>> list = new ArrayList<>(steps.size());
                 for (ToolStepBuf buf : steps.values()) {
                     list.add(buf.toMap());
@@ -1422,16 +1476,61 @@ public class AssistantRunRecorder {
                 }
             }
             obj.put("steps", stepList);
-            List<Map<String, Object>> thinkList = new ArrayList<>(thinks.size());
-            for (ThinkSegBuf seg : thinks) {
-                thinkList.add(seg.toMap());
+            List<Map<String, Object>> thinkList = new ArrayList<>(hasThinks ? thinks.size() : 0);
+            if (hasThinks) {
+                for (ThinkSegBuf seg : thinks) {
+                    thinkList.add(seg.toMap());
+                }
             }
             obj.put("thinkSegs", thinkList);
+            if (hasMark) {
+                Map<String, Object> mark = new LinkedHashMap<>();
+                mark.put("seq", textMarkSeq);
+                obj.put("textMark", mark);
+            }
             return MAPPER.writeValueAsString(obj);
         } catch (Exception e) {
             log.warn("[AssistantRecorder] 工具步骤序列化失败 stepKey={}: {}", stepKey, e.getMessage());
             return null;
         }
+    }
+
+    /** 取走某条正文消息的起始序号（登记过才有）；包内可见供单测直取。 */
+    Integer takeTextSeq(String stepKey, String messageId) {
+        Map<String, Integer> seqs = textSeqBuffers.get(stepKey);
+        return seqs == null || messageId == null ? null : seqs.remove(messageId);
+    }
+
+    /** 模拟 TEXT_MESSAGE_END 的快照口径：取走该条正文的起始序号并带进快照（包内可见供单测直取）。 */
+    String snapshotStepsForTextEnd(String stepKey, String messageId) {
+        return snapshotSteps(stepKey, takeTextSeq(stepKey, messageId));
+    }
+
+    /** 当前仍在流/未取走的正文序号（partial 冲刷/失联收割用；多条取最早一条）。
+     *  2026-12-21 多审 P2-5：只按给定 messageIds（本轮 buffers 的键）过滤，不扫全 thread 登记表
+     *  ——INTERRUPTED 保留的上一轮登记 seq 更早，全表取最早会把本轮 textMark 顶到上一轮位置。 */
+    Integer activeTextSeq(String stepKey, Collection<String> messageIds) {
+        if (stepKey == null || messageIds == null || messageIds.isEmpty()) {
+            return null;
+        }
+        Map<String, Integer> seqs = textSeqBuffers.get(stepKey);
+        if (seqs == null || seqs.isEmpty()) {
+            return null;
+        }
+        Integer best = null;
+        for (String mid : messageIds) {
+            Integer v = seqs.get(mid);
+            if (v != null && (best == null || v < best)) {
+                best = v;
+            }
+        }
+        return best;
+    }
+
+    /** 本轮在流正文的起始序号（按 run 侧 buffers 的 messageId 过滤；包内可见供单测直取）。 */
+    Integer activeTextSeqOfRun(String runId, String stepKey) {
+        Map<String, StringBuilder> runBuffers = runId == null ? null : buffers.get(runId);
+        return runBuffers == null ? null : activeTextSeq(stepKey, runBuffers.keySet());
     }
 
     /** 工具结果失败判别（批J-4，对齐前端 resultFailed 契约：error 字段在场即失败；TIMEOUT 形状同走 error） */

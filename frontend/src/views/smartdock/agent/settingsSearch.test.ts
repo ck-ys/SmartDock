@@ -27,6 +27,7 @@ describe('设置页搜索索引', () => {
     expect(filterSettingsSearch('mcp').map((e) => e.id)).toContain('cap-mcp');
     expect(filterSettingsSearch('记忆 条数').map((e) => e.id)).toContain('memory-usage');
     expect(filterSettingsSearch('沙箱').map((e) => e.id)).toContain('cap-runtime');
+    expect(filterSettingsSearch('过程明细').map((e) => e.id)).toContain('tools-open');
   });
 
   it('无匹配返回空数组；全部入口都在设置壳内分节，不再有离开设置壳的外链', () => {

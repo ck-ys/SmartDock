@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildTurnStats, formatTurnStats, stepFilePath } from './turnStats';
 
-describe('Q6-B 过程统计行', () => {
+describe('Q6-B / Q7-1 过程统计文案', () => {
   it('空步骤不产生统计行', () => {
     const s = buildTurnStats([]);
     expect(s).toEqual({ read: 0, exec: 0, edit: 0, hasData: false, hasEdit: false });
@@ -65,5 +65,18 @@ describe('Q6-B 过程统计行', () => {
       { name: 'execute', status: 'ok' }
     ]);
     expect(s).toMatchObject({ read: 0, exec: 1, edit: 0 });
+  });
+
+  it('Q6-1 进行中：去掉「已」字，数字照旧（失败的仍不计）', () => {
+    const s = buildTurnStats([
+      { name: 'read_file', status: 'ok', argsText: '{"path":"docs/a.md"}', resultFull: '{"ok":true,"path":"docs/a.md","version":2}' },
+      { name: 'query_my_todos', status: 'ok' },
+      { name: 'execute', status: 'ok' },
+      { name: 'write_file', status: 'ok', argsText: '{"path":"docs/a.md"}', resultFull: '{"ok":true,"path":"docs/a.md","version":3}' },
+      { name: 'edit_file', status: 'err', argsText: '{"path":"docs/b.html"}' }
+    ]);
+    expect(formatTurnStats(s, { running: true })).toBe('查阅 2 项，执行 1 命令，修改 1 文件');
+    expect(formatTurnStats(s)).toBe('已查阅 2 项，已执行 1 命令，已修改 1 文件');
+    expect(formatTurnStats(buildTurnStats([]), { running: true })).toBe('');
   });
 });

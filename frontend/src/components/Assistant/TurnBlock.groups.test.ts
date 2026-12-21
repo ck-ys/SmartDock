@@ -9,8 +9,11 @@ import type { AssistantStep, AssistantTurn } from './useAssistant';
 import { turnFixture } from '@/views/dev/galleryFixtures';
 
 /**
- * 批12 折叠案1（2026-12-12）：工具组运行中也能收起；收起只留组头，组头说「正在做什么」；
- * 不再渲染组内第一条。外层 tstat / 思考 / 待办不在本测试范围（案1 明确不动）。
+ * 过程行合并（2026-12-20 拍板 Q1-1/Q5-1/Q6-1/Q7-1，取代批12「组头 .tgh + 组内 .tool」结构）：
+ * - 相邻普通工具 ≥2 并成一行 .prow，默认收起只留这一行；
+ * - 运行中未展开：行头换成当前步骤写法（无「已」、无「· N 项」）；
+ * - 点这一行 1 次原地展开明细 .prow-detail，明细里每步一行 .kid；
+ * - 完成后行头是统计文案「已查阅 N 项…」，不再有旧「合计」字样。
  */
 vi.mock('element-plus', async (importOriginal) => {
   const actual = await importOriginal<typeof import('element-plus')>();
@@ -71,6 +74,7 @@ function turnWithSteps(steps: AssistantStep[], phase: AssistantTurn['phase']): A
     thinkSegs: [],
     thinkText: '',
     steps,
+    textSegs: [],
     answerHtml: '',
     streamDone: phase !== 'thinking',
     toolCalls: steps.length
@@ -119,8 +123,8 @@ afterEach(() => {
   host = null;
 });
 
-describe('TurnBlock 工具组折叠（批12 案1）', () => {
-  it('运行中默认收起：只留组头，组头显示正在做什么与项数，不渲染组内第一条', async () => {
+describe('TurnBlock 过程行合并与展开（2026-12-20 拍板）', () => {
+  it('运行中默认收起：只留一行 .prow，行头换成当前步骤写法（无「已」、无「· N 项」），不渲染明细', async () => {
     const root = await mount(
       turnWithSteps(
         [
@@ -131,17 +135,18 @@ describe('TurnBlock 工具组折叠（批12 案1）', () => {
       )
     );
 
-    const head = root.querySelector('.tgh') as HTMLElement;
+    const head = root.querySelector('.prow') as HTMLElement;
     expect(head).toBeTruthy();
     expect(head.getAttribute('aria-expanded')).toBe('false');
-    expect(root.querySelectorAll('.tool')).toHaveLength(0);
-    expect(text(head)).toContain('正在 读归档');
-    expect(text(head)).toContain('notes/weekly.md');
-    expect(text(head)).toContain('2 项');
+    expect(root.querySelector('.prow-detail')).toBeNull();
+    expect(root.querySelectorAll('.kid')).toHaveLength(0);
+    expect(text(head)).toContain('读取 notes/weekly.md');
+    expect(text(head)).not.toContain('已读取');
+    expect(text(head)).not.toContain('项');
     expect(text(head)).not.toContain('合计');
   });
 
-  it('运行中点组头可展开明细，再点收回；展开时组头切回计数', async () => {
+  it('运行中点这一行 1 次展开明细，再点收回；展开时行头切回统计文案（去「已」）', async () => {
     const root = await mount(
       turnWithSteps(
         [
@@ -152,21 +157,22 @@ describe('TurnBlock 工具组折叠（批12 案1）', () => {
       )
     );
 
-    const head = root.querySelector('.tgh') as HTMLElement;
+    const head = root.querySelector('.prow') as HTMLElement;
     head.click();
     await flush();
     expect(head.getAttribute('aria-expanded')).toBe('true');
-    expect(root.querySelectorAll('.tool')).toHaveLength(2);
-    expect(text(head)).toContain('合计');
+    expect(root.querySelectorAll('.kid')).toHaveLength(2);
+    expect(text(head)).toContain('查阅 2 项');
+    expect(text(head)).not.toContain('已查阅');
 
     head.click();
     await flush();
     expect(head.getAttribute('aria-expanded')).toBe('false');
-    expect(root.querySelectorAll('.tool')).toHaveLength(0);
-    expect(text(head)).toContain('正在 读归档');
+    expect(root.querySelectorAll('.kid')).toHaveLength(0);
+    expect(text(head)).toContain('读取 notes/weekly.md');
   });
 
-  it('完成后组默认收起：组头给计数与合计，点开才出现逐条明细', async () => {
+  it('完成后默认收起：行头给 ZCode 统计文案，点开才出现逐条明细', async () => {
     const root = await mount(
       turnWithSteps(
         [
@@ -177,14 +183,14 @@ describe('TurnBlock 工具组折叠（批12 案1）', () => {
       )
     );
 
-    const head = root.querySelector('.tgh') as HTMLElement;
+    const head = root.querySelector('.prow') as HTMLElement;
     expect(head).toBeTruthy();
-    expect(root.querySelectorAll('.tool')).toHaveLength(0);
-    expect(text(head)).toContain('2 项');
-    expect(text(head)).toContain('合计');
+    expect(root.querySelector('.prow-detail')).toBeNull();
+    expect(text(head)).toContain('已查阅 2 项');
+    expect(text(head)).not.toContain('合计');
 
     head.click();
     await flush();
-    expect(root.querySelectorAll('.tool')).toHaveLength(2);
+    expect(root.querySelectorAll('.kid')).toHaveLength(2);
   });
 });
