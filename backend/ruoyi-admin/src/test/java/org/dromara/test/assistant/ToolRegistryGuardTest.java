@@ -47,6 +47,9 @@ class ToolRegistryGuardTest {
     /** 文档转换默认关时不注册：AssistantConversionHolder.visible()==false（设计页第一期）。 */
     private static final Set<String> CONVERSION_GATED = Set.of("convert_document");
 
+    /** P2 清单模式才注册：默认字面打分 + 非只读（旧 19 参构造默认组合）时 memory_read 不出现。 */
+    private static final Set<String> CATALOG_GATED = Set.of("memory_read");
+
     /** 题10 案1（2026-10-31）：联网默认可用——守卫测试用未登记停用的 thread-t 作对照；
      *  只有显式停用（thread-off 调 Holder.set(...,"false")）才少 web_search 一枚。 */
     private static void webOff(String threadId) {
@@ -68,7 +71,9 @@ class ToolRegistryGuardTest {
         // 三张板并行 Q6（2026-12-17）：被挡说明卡“登记用不了”工具（只读、恒注册、不弹卡）
         "report_blocked_capability",
         // 三张板并行 Q9（2026-12-17）：聊天里只读查技能库（不安装；安装走确认卡 + Q16 服务端接口）
-        "search_skill_library");
+        "search_skill_library",
+        // P2 清单常驻（2026-12-20）：模型按编号读长期记忆完整卡片（只在清单模式非只读时注册）
+        "memory_read");
 
     /** 默认装配（运行环境没开、转换没开）时管理员能看到的全部工具 */
     private static final Set<String> EXPECTED_DEFAULT;
@@ -76,6 +81,7 @@ class ToolRegistryGuardTest {
         Set<String> names = new LinkedHashSet<>(EXPECTED_ALL);
         names.removeAll(RUNTIME_GATED);
         names.removeAll(CONVERSION_GATED);
+        names.removeAll(CATALOG_GATED);
         EXPECTED_DEFAULT = Set.copyOf(names);
     }
 
@@ -203,6 +209,31 @@ class ToolRegistryGuardTest {
             readyDeps(true, "thread-auto", false), PermissionContextState.builder(), null);
         assertFalse(names.contains("ask_user"), "非交互装配不注册 ask_user");
         assertEquals(EXPECTED_DEFAULT.size() - 1, names.size(), "仅少 ask_user 一枚");
+    }
+
+    /** ②g P2：memory_read 只在「记忆开 + 取用方式=清单 + 非只读」三条件同时成立时注册。 */
+    @Test
+    void memoryReadGateRequiresCatalogAndNotReadOnly() {
+        Set<String> catalog = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            catalogDeps(true, false), PermissionContextState.builder(), null);
+        assertTrue(catalog.contains("memory_read"), "清单模式非只读应注册 memory_read");
+
+        assertFalse(ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            catalogDeps(true, true), PermissionContextState.builder(), null).contains("memory_read"),
+            "只读运行不给 memory_read（D9）");
+        assertFalse(ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            readyDeps(true), PermissionContextState.builder(), null).contains("memory_read"),
+            "默认字面打分旧路不给 memory_read");
+        assertFalse(ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            catalogDeps(false, false), PermissionContextState.builder(), null).contains("memory_read"),
+            "记忆关时不给 memory_read");
+    }
+
+    private static ToolRegistry.ToolDeps catalogDeps(Boolean memoryEnabled, boolean readOnly) {
+        return new ToolRegistry.ToolDeps(KEY_CONFIG, null, null, null, null, memoryEnabled,
+            "thread-catalog", "000000", "000000", null, null, null, null, null, null,
+            java.nio.file.Path.of("."), null, null, true, null,
+            com.smartdock.assistant.service.AssistantConfigService.MEMORY_RECALL_CATALOG, readOnly);
     }
 
     /** ②e 权限通配三态口径（批2 glm53 P2-8 单点化）：ProviderToolRegistry 的 provider

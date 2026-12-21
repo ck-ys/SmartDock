@@ -7,6 +7,7 @@ import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMemoryMapper;
 import com.smartdock.assistant.service.AssistantMemoryService;
+import com.smartdock.assistant.support.AssistantMemoryCards;
 import com.smartdock.assistant.support.AssistantMemoryFacts;
 import com.smartdock.assistant.support.AssistantPiiFilter;
 import lombok.extern.slf4j.Slf4j;
@@ -19,7 +20,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 助手长期记忆的回合写路径（批 6 题 2 案 1，2026-11-20 由 556 行旧服务改名拆出）。
@@ -106,6 +109,14 @@ public class AssistantMemoryTurnService {
 
     /** save_memory 工具入口（题7 出处版）：threadId 可空，能查到会话就记 conversation_id */
     public SaveOutcome saveReturningId(String tenantId, Long userId, String raw, String threadId) {
+        return saveStructured(tenantId, userId, AssistantMemoryCards.Card.contentOnly(raw),
+            threadId, AssistantMemoryCards.SOURCE_AI);
+    }
+
+    /** 结构化卡片保存入口（P0-2）：管线与旧 saveReturningId 一致，另存 5 个卡片字段。 */
+    public SaveOutcome saveStructured(String tenantId, Long userId, AssistantMemoryCards.Card card,
+                                      String threadId, String source) {
+        String raw = card == null ? null : card.content();
         String content = raw == null ? "" : raw.trim();
         if (content.isEmpty()) {
             return new SaveOutcome("内容是空的，没有保存", null);
@@ -131,14 +142,37 @@ public class AssistantMemoryTurnService {
                 + " 条：请在「记忆」页删掉不再需要的，再让我记新的", null);
         }
 
+        // 结构化字段：逐个「先脱敏、再按列宽截断」；空值保持 null。
+        // 标题例外：没给标题就用正文前 20 字兜底（与迁移回填同一口径）——生效记忆始终有标题，
+        // 清单行、记忆卡才不用各写一遍兜底。
+        AssistantMemoryCards.Card c = card == null ? AssistantMemoryCards.Card.contentOnly(null) : card;
+        String requestedTitle = c.title() == null || c.title().isBlank()
+            ? AssistantMemoryCards.titleFallback(content) : c.title();
+        final String title = AssistantMemoryCards.cleanOptional(requestedTitle,
+            AssistantMemoryCards.TITLE_MAX, piiFilter, tenantId);
+        final String summary = AssistantMemoryCards.cleanOptional(c.summary(),
+            AssistantMemoryCards.SUMMARY_MAX, piiFilter, tenantId);
+        final String why = AssistantMemoryCards.cleanOptional(c.why(),
+            AssistantMemoryCards.WHY_MAX, piiFilter, tenantId);
+        final String appliesWhen = AssistantMemoryCards.cleanOptional(c.appliesWhen(),
+            AssistantMemoryCards.APPLIES_MAX, piiFilter, tenantId);
+        final String relatedIds = resolveRelatedIdsForSave(tenantId, userId, c.relatedIds());
+        final String finalSource = source == null || source.isBlank()
+            ? AssistantMemoryCards.SOURCE_AI : source;
+
         String topicKey = AssistantMemoryFacts.topicKeyOf(content);
         Long conversationId = resolveConversationId(tenantId, threadId);
         final String text = content; // 截断/脱敏后的最终文本（lambda 捕获要求实际最终）
+        final String finalTopicKey = topicKey;
+        // P2-4：自动记后台保存（AUTO）不污染回合账本，否则「记忆已更新」小卡会串到下一回合；
+        // 显式保存（AI/工具/MANUAL）仍照常记。
+        final boolean recordTurnLedger = !AssistantMemoryCards.SOURCE_AUTO.equals(finalSource);
         for (int attempt = 1; ; attempt++) {
             try {
                 SaveOutcome out = saveTx.execute(st ->
-                    saveTopicScopedInTx(tenantId, userId, text, topicKey, conversationId));
-                if (out != null && !out.overwritten().isEmpty()) {
+                    saveTopicScopedInTx(tenantId, userId, text, finalTopicKey, conversationId,
+                        title, summary, why, appliesWhen, relatedIds, finalSource));
+                if (recordTurnLedger && out != null && !out.overwritten().isEmpty()) {
                     // 会话内「记忆已更新」小卡（题8）：旧→新，随本回合 memory_turn 帧下发。
                     // 台账只在提交成功后按「该提交轮真正覆盖了谁」补记（批 7 多审 P1-b）——
                     // 它是内存 Map，不随数据库事务回滚，写在事务核里会给回滚轮留假帧。
@@ -163,10 +197,10 @@ public class AssistantMemoryTurnService {
                     // 日志分型（二轮席1）：撞索引=并发竞态；锁等待失败/死锁=别的写者挡路，别混记
                     if (e instanceof DuplicateKeyException) {
                         log.warn("[AssistantMemory] 同主题并发保存连续 {} 轮撞唯一索引，放弃: tenant={} user={} topic={}",
-                            attempt, tenantId, userId, topicKey);
+                            attempt, tenantId, userId, finalTopicKey);
                     } else {
                         log.warn("[AssistantMemory] 保存锁等待失败/死锁连续 {} 轮，放弃: tenant={} user={} topic={}",
-                            attempt, tenantId, userId, topicKey);
+                            attempt, tenantId, userId, finalTopicKey);
                     }
                     return new SaveOutcome("这条正在被同时保存，请稍后再试一次", null, List.of(), true);
                 }
@@ -178,6 +212,28 @@ public class AssistantMemoryTurnService {
                 }
             }
         }
+    }
+
+    /**
+     * 关联编号归属过滤（保存口）：只保留属于本人、当前生效的编号（去重、最多 20），
+     * 再转 JSON 数组文本；空 → null。
+     */
+    private String resolveRelatedIdsForSave(String tenantId, Long userId, List<Long> requested) {
+        List<Long> wanted = AssistantMemoryCards.cleanRelatedIds(requested);
+        if (wanted.isEmpty()) {
+            return null;
+        }
+        List<AssistantMemory> owned = memoryMapper.listActiveByIds(tenantId, userId, wanted);
+        Set<Long> allowed = new HashSet<>();
+        if (owned != null) {
+            for (AssistantMemory m : owned) {
+                if (m != null && m.getId() != null) {
+                    allowed.add(m.getId());
+                }
+            }
+        }
+        List<Long> kept = AssistantMemoryCards.keepAllowedRelatedIds(wanted, allowed, null);
+        return AssistantMemoryCards.relatedIdsToJson(kept);
     }
 
     /** 只把「同主题栅栏索引」的冲突当并发竞态重试；其它唯一冲突原样上抛 */
@@ -195,7 +251,9 @@ public class AssistantMemoryTurnService {
      * 与串行语义一致。这里不做任何不可回滚的副作用（台账在提交成功后由调用方补记）。</p>
      */
     private SaveOutcome saveTopicScopedInTx(String tenantId, Long userId, String content,
-                                            String topicKey, Long conversationId) {
+                                            String topicKey, Long conversationId,
+                                            String title, String summary, String why,
+                                            String appliesWhen, String relatedIds, String source) {
         List<AssistantMemory> sameTopic = topicKey == null
             ? List.of() : memoryMapper.listActiveByTopic(tenantId, userId, topicKey);
 
@@ -204,7 +262,12 @@ public class AssistantMemoryTurnService {
         row.setTenantId(tenantId);
         row.setUserId(userId);
         row.setContent(content);
-        row.setSource("AI");
+        row.setTitle(title);
+        row.setSummary(summary);
+        row.setWhy(why);
+        row.setAppliesWhen(appliesWhen);
+        row.setRelatedIds(relatedIds);
+        row.setSource(source);
         row.setMemoryType(AssistantMemoryFacts.detectType(content));
         row.setTopicKey(topicKey);
         row.setStatus(AssistantMemoryFacts.ST_ACTIVE);

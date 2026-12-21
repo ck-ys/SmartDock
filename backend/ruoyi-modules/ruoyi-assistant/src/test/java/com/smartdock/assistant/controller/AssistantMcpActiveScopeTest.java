@@ -89,12 +89,12 @@ class AssistantMcpActiveScopeTest {
 
     private static AssistantConfigService.EffectiveConfig cfg(String tier) {
         return new AssistantConfigService.EffectiveConfig(true, true, 100, BigDecimal.ZERO, "1",
-            1000, 10, "1", "Assistant", Map.of("mcp:srv1", tier), 100);
+            1000, 10, "1", "Assistant", Map.of("mcp:srv1", tier), 100, Map.of());
     }
 
     private static AssistantConfigService.EffectiveConfig cfgWithGate(Map<String, String> gate) {
         return new AssistantConfigService.EffectiveConfig(true, true, 100, BigDecimal.ZERO, "1",
-            1000, 10, "1", "Assistant", gate, 100);
+            1000, 10, "1", "Assistant", gate, 100, Map.of());
     }
 
     @Test

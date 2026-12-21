@@ -25,6 +25,12 @@ public class AssistantMemoryFenceStartupCheck {
     static final String FENCE_INDEX = "uk_asst_memory_active_topic";
     static final String FENCE_MIGRATION_FILE = "backend/script/sql/migration/2026-11-20_memory_active_topic_unique.sql";
     static final String PREF_MIGRATION_FILE = "backend/script/sql/migration/2026-11-20_memory_pref_constraints.sql";
+    static final String AUTO_PENDING_INDEX = "uk_asst_mem_auto_pending";
+    static final String AUTO_RUNNING_INDEX = "uk_asst_mem_auto_running";
+    static final String AUTO_MIGRATION_FILE = "backend/script/sql/migration/2026-12-20_memory_auto_task.sql";
+    static final String CONSOL_PLANNED_INDEX = "uk_asst_mem_consol_planned";
+    static final String CONSOL_MIGRATION_FILE =
+        "backend/script/sql/migration/2026-12-20_memory_consolidation_batch.sql";
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -36,7 +42,44 @@ public class AssistantMemoryFenceStartupCheck {
     public void check() {
         checkFenceIndex();
         checkPrefUnique();
-        log.info("[记忆栅栏自检] 通过：唯一索引 {} 与 pref 唯一键均已就位", FENCE_INDEX);
+        checkAutoTaskIndexes();
+        checkConsolidationPlannedUnique();
+        log.info("[记忆栅栏自检] 通过：唯一索引 {} / pref 唯一键 / 自动记任务等待位与在跑位部分唯一索引 /"
+            + " 整理批次计划中唯一索引均已就位", FENCE_INDEX);
+    }
+
+    /** 整理批次表：每人同时只许一个 PLANNED 批次——缺了这个部分唯一索引并发建两批整理会静默并存 */
+    private void checkConsolidationPlannedUnique() {
+        Integer n = jdbcTemplate.queryForObject(
+            "SELECT count(*) FROM pg_indexes i"
+                + " JOIN pg_index x ON x.indexrelid = (i.schemaname || '.' || i.indexname)::regclass"
+                + " WHERE i.schemaname='public' AND i.tablename='assistant_memory_consolidation_batch'"
+                + " AND i.indexname='" + CONSOL_PLANNED_INDEX + "'"
+                + " AND x.indisvalid AND x.indisunique AND x.indpred IS NOT NULL",
+            Integer.class);
+        if (n == null || n == 0) {
+            throw new IllegalStateException("[记忆栅栏自检] assistant_memory_consolidation_batch 缺少有效部分唯一索引 "
+                + CONSOL_PLANNED_INDEX
+                + "：同一用户并发建两个整理计划批次会静默并存（每人同时只许一个 PLANNED 批次）。"
+                + "请先执行 " + CONSOL_MIGRATION_FILE + " 再启动（psql 直接执行，禁止 -1/--single-transaction）。");
+        }
+    }
+
+    /** 自动记任务表：等待位与在跑位各一个部分唯一索引——缺了并发仲裁静默失效（同人重复建任务/重叠跑） */
+    private void checkAutoTaskIndexes() {
+        Integer n = jdbcTemplate.queryForObject(
+            "SELECT count(*) FROM pg_indexes i"
+                + " JOIN pg_index x ON x.indexrelid = (i.schemaname || '.' || i.indexname)::regclass"
+                + " WHERE i.schemaname='public' AND i.tablename='assistant_memory_auto_task'"
+                + " AND i.indexname IN ('" + AUTO_PENDING_INDEX + "','" + AUTO_RUNNING_INDEX + "')"
+                + " AND x.indisvalid AND x.indisunique AND x.indpred IS NOT NULL",
+            Integer.class);
+        if (n == null || n < 2) {
+            throw new IllegalStateException("[记忆栅栏自检] assistant_memory_auto_task 缺少有效部分唯一索引 "
+                + AUTO_PENDING_INDEX + " / " + AUTO_RUNNING_INDEX
+                + "：自动记任务的等待位/在跑位并发仲裁会静默失效（同一用户重复建任务或重叠跑）。"
+                + "请先执行 " + AUTO_MIGRATION_FILE + " 再启动（psql 直接执行，禁止 -1/--single-transaction）。");
+        }
     }
 
     /** 同主题栅栏：必须是 assistant_memory 上有效且唯一的真索引（名字级不算数） */

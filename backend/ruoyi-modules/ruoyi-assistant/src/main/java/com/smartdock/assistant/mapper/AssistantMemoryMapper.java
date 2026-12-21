@@ -54,16 +54,31 @@ public interface AssistantMemoryMapper extends BaseMapper<AssistantMemory> {
                                                @Param("userId") Long userId,
                                                @Param("topicKey") String topicKey);
 
-    /** 本人改一条（题7 行内编辑；属主+租户双谓词，改他人=0 行）。
-     *  内容/类型/主题键一条 UPDATE 写完——分两段写会留下「内容新、主题旧」的中间态。 */
+    /** 按编号批量取本人的生效记忆（关联编号归属过滤用；显式租户+用户+ACTIVE+未删，不依赖插件） */
+    @Select("<script>SELECT * FROM assistant_memory WHERE tenant_id=#{tenantId}"
+        + " AND user_id=#{userId} AND del_flag='0' AND status='ACTIVE' AND id IN"
+        + " <foreach collection='ids' item='i' open='(' separator=',' close=')'>#{i}</foreach>"
+        + " ORDER BY id DESC</script>")
+    List<AssistantMemory> listActiveByIds(@Param("tenantId") String tenantId,
+                                          @Param("userId") Long userId,
+                                          @Param("ids") List<Long> ids);
+
+    /** 本人改一条卡片（题7 行内编辑；属主+租户双谓词，改他人=0 行）。
+     *  正文 + 结构化 5 字段 + 类型/主题键/来源一条 UPDATE 写完——分两段写会留下「内容新、主题旧」的中间态。 */
     @Update("UPDATE assistant_memory SET content=#{content},"
         + " memory_type=#{memoryType,jdbcType=VARCHAR}, topic_key=#{topicKey,jdbcType=VARCHAR},"
+        + " title=#{title,jdbcType=VARCHAR}, summary=#{summary,jdbcType=VARCHAR},"
+        + " why=#{why,jdbcType=VARCHAR}, applies_when=#{appliesWhen,jdbcType=VARCHAR},"
+        + " related_ids=#{relatedIds,jdbcType=VARCHAR}, source=#{source,jdbcType=VARCHAR},"
         + " update_by=#{userId}, update_time=#{updateTime}"
         + " WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND id=#{id} AND del_flag='0'")
-    int updateOwnContent(@Param("tenantId") String tenantId, @Param("userId") Long userId,
-                         @Param("id") Long id, @Param("content") String content,
-                         @Param("memoryType") String memoryType, @Param("topicKey") String topicKey,
-                         @Param("updateTime") Date updateTime);
+    int updateOwnCard(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                      @Param("id") Long id, @Param("content") String content,
+                      @Param("memoryType") String memoryType, @Param("topicKey") String topicKey,
+                      @Param("title") String title, @Param("summary") String summary,
+                      @Param("why") String why, @Param("appliesWhen") String appliesWhen,
+                      @Param("relatedIds") String relatedIds, @Param("source") String source,
+                      @Param("updateTime") Date updateTime);
 
     /**
      * 同主题覆盖留痕（题8：旧条→SUPERSEDED + 指向新条）。

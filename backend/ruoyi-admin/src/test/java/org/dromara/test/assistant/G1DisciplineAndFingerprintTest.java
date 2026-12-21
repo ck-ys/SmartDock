@@ -88,8 +88,13 @@ class G1DisciplineAndFingerprintTest {
     // ===== 遗留#3：装配面指纹 =====
 
     private static AssistantConfigService.EffectiveConfig cfg(Map<String, String> gate, String mem, int comp) {
+        return cfg(gate, mem, comp, Map.of());
+    }
+
+    private static AssistantConfigService.EffectiveConfig cfg(Map<String, String> gate, String mem, int comp,
+                                                               Map<String, String> memoryOptions) {
         return new AssistantConfigService.EffectiveConfig(true, true, 50,
-            java.math.BigDecimal.ZERO, mem, comp, 20, "0", "小助手", gate, null);
+            java.math.BigDecimal.ZERO, mem, comp, 20, "0", "小助手", gate, null, memoryOptions);
     }
 
     @Test
@@ -122,6 +127,29 @@ class G1DisciplineAndFingerprintTest {
         assertTrue(AssistantModelChoiceHolder.needsConfigRebuild("g1-test-thread", f4), "搜索 Key 可用性变化即重建");
         assertFalse(AssistantModelChoiceHolder.needsConfigRebuild("g1-other-thread", f1), "未建线程不算失效");
         assertFalse(AssistantModelChoiceHolder.needsConfigRebuild(null, f1), "null 线程安全返回 false");
+    }
+
+    /** 2026-12-20 记忆小开关（memory_options）进装配指纹：改 recall 取值即令缓存会话下一请求重建 */
+    @Test
+    void memoryOptionsChangeTriggersConfigRebuild() {
+        int trigger = com.smartdock.assistant.engine.core.AssistantCompactionPolicy.deriveTriggerTokens(128_000, 32_000);
+        String catalog = AssistantModelChoiceHolder.assemblyFingerprint(
+            cfg(Map.of("t", "off"), "1", 60000, Map.of("recall", "catalog")), trigger, true, 0L);
+        String digest = AssistantModelChoiceHolder.assemblyFingerprint(
+            cfg(Map.of("t", "off"), "1", 60000, Map.of("recall", "digest")), trigger, true, 0L);
+        org.junit.jupiter.api.Assertions.assertNotEquals(catalog, digest,
+            "改 recall 取值必须令装配指纹失配，缓存里的会话下一请求重建");
+        Map<String, String> a = new HashMap<>();
+        a.put("recall", "digest");
+        a.put("auto", "1");
+        Map<String, String> b = new HashMap<>();
+        b.put("auto", "1");
+        b.put("recall", "digest");
+        assertEquals(AssistantModelChoiceHolder.assemblyFingerprint(
+                cfg(Map.of("t", "off"), "1", 60000, a), trigger, true, 0L),
+            AssistantModelChoiceHolder.assemblyFingerprint(
+                cfg(Map.of("t", "off"), "1", 60000, b), trigger, true, 0L),
+            "memoryOptions 键序不得影响指纹");
     }
 
     /** 平台转向（2026-12-14）：模块版本进装配指纹——任一模块开关都令旧会话下一请求重建 */

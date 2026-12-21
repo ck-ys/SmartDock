@@ -460,7 +460,8 @@ CREATE TABLE public.assistant_config (
     digest_enabled character(1) DEFAULT '0'::bpchar NOT NULL,
     assistant_name character varying(50),
     tool_gate text,
-    daily_credit_limit_per_user integer
+    daily_credit_limit_per_user integer,
+    memory_options text
 );
 
 
@@ -531,6 +532,11 @@ CREATE TABLE public.assistant_memory (
     tenant_id character varying(20) DEFAULT '000000'::character varying NOT NULL,
     user_id bigint NOT NULL,
     content character varying(200) NOT NULL,
+    title character varying(40),
+    summary character varying(80),
+    why character varying(300),
+    applies_when character varying(300),
+    related_ids character varying(500),
     source character varying(20) DEFAULT 'AI'::character varying NOT NULL,
     memory_type character varying(20) DEFAULT 'user'::character varying NOT NULL,
     conversation_id bigint,
@@ -546,6 +552,129 @@ CREATE TABLE public.assistant_memory (
     update_time timestamp without time zone,
     del_flag character(1) DEFAULT '0'::bpchar
 );
+
+
+--
+-- Name: assistant_memory_auto_task; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.assistant_memory_auto_task (
+    id bigint NOT NULL,
+    tenant_id character varying(20) DEFAULT '000000'::character varying NOT NULL,
+    user_id bigint NOT NULL,
+    thread_id character varying(128),
+    run_id character varying(128),
+    anchor_message_id bigint,
+    status character varying(16) DEFAULT 'PENDING'::character varying NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_run_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    lease_owner character varying(64),
+    lease_until timestamp without time zone,
+    skip_reason character varying(40),
+    model_id bigint,
+    saved_count integer DEFAULT 0 NOT NULL,
+    result_json text,
+    error_msg character varying(500),
+    create_dept bigint,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    del_flag character(1) DEFAULT '0'::bpchar,
+    CONSTRAINT pk_assistant_memory_auto_task PRIMARY KEY (id)
+);
+
+
+--
+-- 2026-12-20 记忆功能对标 ZCode（P0-1 记忆卡 / P1-1 自动记任务表；与迁移 2026-12-20_memory_card.sql、
+-- 2026-12-20_memory_auto_task.sql 同步）
+--
+COMMENT ON TABLE public.assistant_memory_auto_task IS '回合结束后自动记的任务：每人只有一个等待位、同时只有一个在跑；状态 PENDING 等待 / RUNNING 在跑 / DONE 完成 / SKIPPED 跳过 / ABANDONED 放弃';
+COMMENT ON COLUMN public.assistant_memory_auto_task.id IS '任务编号（雪花主键）';
+COMMENT ON COLUMN public.assistant_memory_auto_task.tenant_id IS '租户编号';
+COMMENT ON COLUMN public.assistant_memory_auto_task.user_id IS '用户编号';
+COMMENT ON COLUMN public.assistant_memory_auto_task.thread_id IS '会话号';
+COMMENT ON COLUMN public.assistant_memory_auto_task.run_id IS '本轮运行号';
+COMMENT ON COLUMN public.assistant_memory_auto_task.anchor_message_id IS '本回合那条助手消息的编号（读对话尾巴的锚点）';
+COMMENT ON COLUMN public.assistant_memory_auto_task.status IS '任务状态：PENDING 等待 / RUNNING 在跑 / DONE 完成 / SKIPPED 跳过 / ABANDONED 放弃';
+COMMENT ON COLUMN public.assistant_memory_auto_task.attempts IS '已经试了几次';
+COMMENT ON COLUMN public.assistant_memory_auto_task.next_run_at IS '下次尝试时间';
+COMMENT ON COLUMN public.assistant_memory_auto_task.lease_owner IS '认领者';
+COMMENT ON COLUMN public.assistant_memory_auto_task.lease_until IS '租约到期时间';
+COMMENT ON COLUMN public.assistant_memory_auto_task.skip_reason IS '跳过原因码';
+COMMENT ON COLUMN public.assistant_memory_auto_task.model_id IS '本轮对话用的模型编号';
+COMMENT ON COLUMN public.assistant_memory_auto_task.saved_count IS '记下几条';
+COMMENT ON COLUMN public.assistant_memory_auto_task.result_json IS '结果 JSON（记下了哪些：记忆编号、账本行编号、标题）';
+COMMENT ON COLUMN public.assistant_memory_auto_task.error_msg IS '最后一次错误';
+COMMENT ON COLUMN public.assistant_memory_auto_task.create_dept IS '创建部门';
+COMMENT ON COLUMN public.assistant_memory_auto_task.create_by IS '创建者';
+COMMENT ON COLUMN public.assistant_memory_auto_task.create_time IS '创建时间';
+COMMENT ON COLUMN public.assistant_memory_auto_task.update_by IS '更新者';
+COMMENT ON COLUMN public.assistant_memory_auto_task.update_time IS '更新时间';
+COMMENT ON COLUMN public.assistant_memory_auto_task.del_flag IS '删除标记（0=正常，1=删除）';
+COMMENT ON COLUMN public.assistant_memory.title IS '标题（≤40 字；旧数据回填 = 正文前 20 个字）';
+COMMENT ON COLUMN public.assistant_memory.summary IS '一句摘要（≤80 字；每轮带给模型的清单用它）';
+COMMENT ON COLUMN public.assistant_memory.why IS '为什么记（≤300 字）';
+COMMENT ON COLUMN public.assistant_memory.applies_when IS '什么时候用（≤300 字）';
+COMMENT ON COLUMN public.assistant_memory.related_ids IS '关联的记忆编号，JSON 数组文本，最多 20 个';
+COMMENT ON COLUMN public.assistant_config.memory_options IS '记忆小开关，JSON 对象文本：auto（回合结束后自动记，缺省开）/ recall（取用方式 catalog|digest，缺省 catalog）/ consolidate（整理模式 preview|auto，缺省 preview）；空 = 全部按缺省';
+
+
+--
+-- Name: assistant_memory_consolidation_batch; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.assistant_memory_consolidation_batch (
+    id bigint NOT NULL,
+    tenant_id character varying(20) DEFAULT '000000'::character varying NOT NULL,
+    user_id bigint NOT NULL,
+    trigger_reason character varying(16) NOT NULL,
+    mode character varying(16) NOT NULL,
+    status character varying(16) NOT NULL,
+    snapshot_count integer DEFAULT 0 NOT NULL,
+    plan_json text,
+    changes_json text,
+    merged_groups integer DEFAULT 0 NOT NULL,
+    archived_count integer DEFAULT 0 NOT NULL,
+    rule_dedup_count integer DEFAULT 0 NOT NULL,
+    model_calls integer DEFAULT 0 NOT NULL,
+    applied_at timestamp without time zone,
+    restored_at timestamp without time zone,
+    create_dept bigint,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    del_flag character(1) DEFAULT '0'::bpchar,
+    CONSTRAINT pk_assistant_memory_consolidation_batch PRIMARY KEY (id)
+);
+
+
+--
+-- 2026-12-20 记忆功能对标 ZCode（P3-1 自动整理批次表；与迁移 2026-12-20_memory_consolidation_batch.sql 同步）
+--
+COMMENT ON TABLE public.assistant_memory_consolidation_batch IS '记忆自动整理批次：按人按批记录整理计划、改动与结果；状态 PLANNED 计划中 / PREVIEW 待你看 / APPLIED 已应用 / DISCARDED 已丢弃 / RESTORED 已还原 / FAILED 失败 / PARTIAL 部分成功';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.id IS '批次编号（雪花主键）';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.tenant_id IS '租户编号';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.user_id IS '用户编号';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.trigger_reason IS '触发原因：COUNT_40 生效记忆 ≥40 条 / DAILY_5 隔天且聊了 5 段';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.mode IS '模式：PREVIEW 只出不改 / AUTO 自动应用';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.status IS '批次状态：PLANNED 计划中 / PREVIEW 待你看 / APPLIED 已应用 / DISCARDED 已丢弃 / RESTORED 已还原 / FAILED 失败 / PARTIAL 部分成功';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.snapshot_count IS '快照条数（整理前生效记忆的条数）';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.plan_json IS '计划 JSON（模型出的原始计划，校验前）';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.changes_json IS '「改了什么」JSON（还原 / 回看用）';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.merged_groups IS '并入组数';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.archived_count IS '归档条数';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.rule_dedup_count IS '规则去重条数';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.model_calls IS '模型调用次数';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.applied_at IS '应用时间';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.restored_at IS '还原时间';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.create_dept IS '创建部门';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.create_by IS '创建者';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.create_time IS '创建时间';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.update_by IS '更新者';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.update_time IS '更新时间';
+COMMENT ON COLUMN public.assistant_memory_consolidation_batch.del_flag IS '删除标记（0=正常，1=删除）';
 
 
 --
@@ -3542,6 +3671,27 @@ CREATE INDEX idx_asst_fb_msg ON public.assistant_feedback USING btree (tenant_id
 
 
 --
+-- Name: idx_asst_mem_auto_sweep; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_asst_mem_auto_sweep ON public.assistant_memory_auto_task USING btree (status, next_run_at);
+
+
+--
+-- Name: idx_asst_mem_auto_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_asst_mem_auto_user ON public.assistant_memory_auto_task USING btree (tenant_id, user_id, update_time);
+
+
+--
+-- Name: idx_asst_mem_consol_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_asst_mem_consol_user ON public.assistant_memory_consolidation_batch USING btree (tenant_id, user_id, create_time DESC);
+
+
+--
 -- Name: idx_asst_mem_user; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3559,6 +3709,27 @@ CREATE INDEX idx_asst_memory_user_status ON public.assistant_memory USING btree 
 --
 
 CREATE INDEX idx_asst_memory_used ON public.assistant_memory USING btree (status, last_used_at);
+
+
+--
+-- Name: uk_asst_mem_auto_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_asst_mem_auto_pending ON public.assistant_memory_auto_task USING btree (tenant_id, user_id) WHERE status = 'PENDING' AND del_flag = '0';
+
+
+--
+-- Name: uk_asst_mem_auto_running; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_asst_mem_auto_running ON public.assistant_memory_auto_task USING btree (tenant_id, user_id) WHERE status = 'RUNNING' AND del_flag = '0';
+
+
+--
+-- Name: uk_asst_mem_consol_planned; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_asst_mem_consol_planned ON public.assistant_memory_consolidation_batch USING btree (tenant_id, user_id) WHERE status = 'PLANNED' AND del_flag = '0';
 
 
 --

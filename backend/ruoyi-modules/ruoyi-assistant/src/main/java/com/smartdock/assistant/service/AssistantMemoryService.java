@@ -1,14 +1,28 @@
 package com.smartdock.assistant.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartdock.assistant.domain.bo.AssistantMemoryEditBo;
 import com.smartdock.assistant.domain.model.AssistantMemory;
+import com.smartdock.assistant.domain.model.AssistantMemoryAutoTask;
 import com.smartdock.assistant.domain.model.AssistantMemoryPref;
 import com.smartdock.assistant.domain.model.DigestResult;
+import com.smartdock.assistant.domain.vo.AssistantMemoryOverviewVo;
+import com.smartdock.assistant.engine.core.AssistantMemoryAutoLimits;
+import com.smartdock.assistant.infrastructure.AssistantMemoryAutoQuota;
+import com.smartdock.assistant.mapper.AssistantMemoryAutoTaskMapper;
+import com.smartdock.assistant.mapper.AssistantMemoryConsolidationBatchMapper;
 import com.smartdock.assistant.mapper.AssistantMemoryMapper;
 import com.smartdock.assistant.mapper.AssistantMemoryPrefMapper;
+import com.smartdock.assistant.support.AssistantMemoryCards;
+import com.smartdock.assistant.support.AssistantMemoryConsolidationRules;
 import com.smartdock.assistant.support.AssistantMemoryFacts;
 import com.smartdock.assistant.support.AssistantPiiFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.dromara.common.core.service.ConfigService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -17,9 +31,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -55,10 +71,59 @@ public class AssistantMemoryService {
     private final AssistantMemoryMapper memoryMapper;
     private final AssistantMemoryPrefMapper prefMapper;
     private final AssistantPiiFilter piiFilter;
+    /** 租户生效配置（概览页的租户记忆总开关，只读） */
+    private final AssistantConfigService configService;
+
+    /** 独立 ObjectMapper（纯单测不能碰 Spring 静态 JsonUtils） */
+    private static final ObjectMapper OVERVIEW_MAPPER = new ObjectMapper();
+    /** 概览「刚刚自动记下」回看窗口：30 分钟 */
+    private static final long RECENT_AUTO_WINDOW_MS = 30L * 60_000L;
+    /** 概览「刚刚自动记下」最多返回条数 */
+    private static final int RECENT_AUTO_LIMIT = 20;
+
+    /**
+     * P1 自动记的概览数据源（可空 setter 注入：纯单测手工 new 维度的旧构造无需改动，
+     * 未注入时概览的 P1 字段保持 P0 占位空值）。
+     */
+    private AssistantMemoryAutoTaskMapper autoTaskMapper;
+    private AssistantMemoryAutoQuota autoMemoryQuota;
+    /** 系统参数（每日上限读取：本租户 → 000000 → Spring 属性默认） */
+    private ConfigService sysConfigService;
+    /** 每日自动调用上限的 Spring 属性默认（系统参数 assistant.memory.auto.daily-limit 缺键时用，默认 60） */
+    @Value("${assistant.memory.auto.daily-limit:60}")
+    private int autoDailyLimit = 60;
+
+    @Autowired(required = false)
+    public void setAutoMemoryDependencies(AssistantMemoryAutoTaskMapper autoTaskMapper,
+                                          AssistantMemoryAutoQuota autoMemoryQuota,
+                                          ConfigService sysConfigService) {
+        this.autoTaskMapper = autoTaskMapper;
+        this.autoMemoryQuota = autoMemoryQuota;
+        this.sysConfigService = sysConfigService;
+    }
+
+    /** 纯单测旧入口（无系统参数服务，每日上限走 Spring 属性默认） */
+    public void setAutoMemoryDependencies(AssistantMemoryAutoTaskMapper autoTaskMapper,
+                                          AssistantMemoryAutoQuota autoMemoryQuota) {
+        setAutoMemoryDependencies(autoTaskMapper, autoMemoryQuota, null);
+    }
+
+    /**
+     * P3 整理批次读取（可空 setter 注入：纯单测旧构造无需改动，未注入时概览的 P3 字段保持占位空值）。
+     */
+    private AssistantMemoryConsolidationBatchMapper consolidationMapper;
+
+    @Autowired(required = false)
+    public void setConsolidationMapper(AssistantMemoryConsolidationBatchMapper consolidationMapper) {
+        this.consolidationMapper = consolidationMapper;
+    }
 
     /** digest 缓存：key=tenant:user:questionHash → [0]=过期时刻, [1]=DigestResult（null=查过无命中）,
      *  [2]=问题原文, [3]=写入时代际号, [4]=写入时归档代际 */
     private final Map<String, Object[]> digestCache = new ConcurrentHashMap<>();
+
+    /** 清单缓存（P2）：key=tenant:user → [0]=过期时刻, [1]=Catalog, [2]=写入时代际号, [3]=写入时归档代际 */
+    private final Map<String, Object[]> catalogCache = new ConcurrentHashMap<>();
 
     /** 每用户代际号：写后失效 +1；读路径算完发现代际变了就不再回填（防 cache-aside 把旧值灌回） */
     private final Map<String, Long> digestEpoch = new ConcurrentHashMap<>();
@@ -95,18 +160,23 @@ public class AssistantMemoryService {
     }
 
     /**
-     * 行内编辑（题7）：与保存口同一套闸——先 PII 脱敏再长度截断（顺序不可反：
-     * 先截会把跨边界的 18 位身份证切出 17 位前缀，正则认不出=明文落库）+ 空内容拒绝 + 精确去重。
-     * 属主谓词在 SQL（改他人=0 行）。类型/主题键随内容在同一条 UPDATE 里重算（两段写会留下
-     * 「内容新、主题旧」的中间态）。
+     * 记忆页行内编辑（P0-2 起收结构化入参，只有这一条编辑路径）：正文规则不变——与保存口同一套闸：
+     * 先 PII 脱敏再长度截断（顺序不可反：先截会把跨边界的 18 位身份证切出 17 位前缀，正则认不出=明文落库）
+     * + 空内容拒绝 + 精确去重。属主谓词在 SQL（改他人=0 行）。类型/主题键随内容在同一条 UPDATE 里重算
+     * （两段写会留下「内容新、主题旧」的中间态）。
+     *
+     * <p>结构化 5 字段：没传（null）=不动；空串=清空；传值=先脱敏再按列宽截断后保存。
+     * 标题没传时，自动生成的标题（恰好等于旧正文前 20 字）跟着新正文走，用户自己填的不动。
+     * 关联编号只保留本人、当前生效、且不是这一条自己的。编辑后来源 AI/AUTO → MANUAL。</p>
      *
      * <p><b>事务红线（二轮席1 P2-6）</b>：本方法只许在<b>无外层事务</b>的调用链里用——
      * catch 掉 DuplicateKeyException 后 PG 事务已废，若被外层 {@code @Transactional} 包住，
      * 后续语句会 25P02、外层提交静默变回滚（{@code ProfileEventServiceImpl} 登记过的同款坑）。
      * 未来若要收进事务方法，须改走「REQUIRES_NEW + 重试」的保存口同款姿势。</p>
      */
-    public boolean edit(String tenantId, Long userId, Long id, String raw) {
-        String content = raw == null ? "" : raw.trim();
+    public boolean edit(String tenantId, Long userId, Long id, AssistantMemoryEditBo bo) {
+        String rawContent = bo == null ? null : bo.getContent();
+        String content = rawContent == null ? "" : rawContent.trim();
         if (content.isEmpty()) {
             return false;
         }
@@ -114,6 +184,9 @@ public class AssistantMemoryService {
             content = content.substring(0, AssistantMemoryFacts.MAX_INPUT_CHARS);
         }
         content = piiFilter.mask(content, tenantId);
+        if (content == null || content.isEmpty()) {
+            return false;
+        }
         if (content.length() > AssistantMemoryFacts.MAX_CONTENT) {
             content = content.substring(0, AssistantMemoryFacts.MAX_CONTENT);
         }
@@ -121,26 +194,278 @@ public class AssistantMemoryService {
         if (row == null || !tenantId.equals(row.getTenantId()) || !userId.equals(row.getUserId())) {
             return false;
         }
-        if (content.equals(row.getContent())) {
+        boolean contentChanged = !content.equals(row.getContent());
+        if (contentChanged && memoryMapper.countByContent(tenantId, userId, content) > 0) {
+            return false;
+        }
+
+        // 标题的贴心规则：没传标题时，自动生成的标题（恰好等于旧正文前 20 字）跟着新正文走；
+        // 用户自己填过的标题不动。传空串 = 清空；传值 = 脱敏截断后保存。
+        String oldTitle = row.getTitle();
+        String title;
+        if (bo.getTitle() == null) {
+            if (oldTitle != null && oldTitle.equals(AssistantMemoryCards.titleFallback(row.getContent()))) {
+                title = AssistantMemoryCards.titleFallback(content);
+            } else {
+                title = oldTitle;
+            }
+        } else {
+            title = AssistantMemoryCards.cleanOptional(bo.getTitle(),
+                AssistantMemoryCards.TITLE_MAX, piiFilter, tenantId);
+        }
+        String summary = bo.getSummary() == null ? row.getSummary()
+            : AssistantMemoryCards.cleanOptional(bo.getSummary(),
+                AssistantMemoryCards.SUMMARY_MAX, piiFilter, tenantId);
+        String why = bo.getWhy() == null ? row.getWhy()
+            : AssistantMemoryCards.cleanOptional(bo.getWhy(),
+                AssistantMemoryCards.WHY_MAX, piiFilter, tenantId);
+        String appliesWhen = bo.getAppliesWhen() == null ? row.getAppliesWhen()
+            : AssistantMemoryCards.cleanOptional(bo.getAppliesWhen(),
+                AssistantMemoryCards.APPLIES_MAX, piiFilter, tenantId);
+        String relatedIds = bo.getRelatedIds() == null ? row.getRelatedIds()
+            : resolveEditRelatedIds(tenantId, userId, id, bo.getRelatedIds());
+
+        boolean changed = contentChanged
+            || !Objects.equals(title, row.getTitle())
+            || !Objects.equals(summary, row.getSummary())
+            || !Objects.equals(why, row.getWhy())
+            || !Objects.equals(appliesWhen, row.getAppliesWhen())
+            || !Objects.equals(relatedIds, row.getRelatedIds());
+        if (!changed) {
             return true;
         }
-        if (memoryMapper.countByContent(tenantId, userId, content) > 0) {
-            return false;
+        // 用户手动改过正文/卡片 → 来源标 MANUAL；原本就是 MANUAL / 其它历史取值的不动（D16）。
+        String source = row.getSource();
+        if (AssistantMemoryCards.SOURCE_AI.equals(source) || AssistantMemoryCards.SOURCE_AUTO.equals(source)) {
+            source = AssistantMemoryCards.SOURCE_MANUAL;
         }
         boolean ok;
         try {
-            ok = memoryMapper.updateOwnContent(tenantId, userId, id, content,
+            ok = memoryMapper.updateOwnCard(tenantId, userId, id, content,
                 AssistantMemoryFacts.detectType(content), AssistantMemoryFacts.topicKeyOf(content),
-                new Date()) > 0;
+                title, summary, why, appliesWhen, relatedIds, source, new Date()) > 0;
         } catch (DuplicateKeyException e) {
-            // D1 唯一索引（批 7 前置 STEP 1）：编辑改出来的主题键与另一条生效记忆相撞——
-            // 拒绝保存而不是把 500 抛给用户；内容没变主题也没变的普通编辑不受影响
+            // D1 唯一索引：编辑改出来的主题键与另一条生效记忆相撞——拒绝而不是 500
             return false;
         }
         if (ok) {
             evictAfterCommit(tenantId, userId);
         }
         return ok;
+    }
+
+    /** 编辑时的关联编号：只保留本人、当前生效、且不是这一条自己的编号；空 → null */
+    private String resolveEditRelatedIds(String tenantId, Long userId, Long selfId, List<String> rawRelated) {
+        List<Long> parsed = AssistantMemoryCards.cleanRelatedIds(
+            AssistantMemoryCards.parseRelatedIds(rawRelated));
+        if (parsed.isEmpty()) {
+            return null;
+        }
+        List<AssistantMemory> owned = memoryMapper.listActiveByIds(tenantId, userId, parsed);
+        Set<Long> allowed = new HashSet<>();
+        if (owned != null) {
+            for (AssistantMemory m : owned) {
+                if (m != null && m.getId() != null) {
+                    allowed.add(m.getId());
+                }
+            }
+        }
+        List<Long> kept = AssistantMemoryCards.keepAllowedRelatedIds(parsed, allowed, selfId);
+        return AssistantMemoryCards.relatedIdsToJson(kept);
+    }
+
+    /** 记忆页概览（P0-2；P1-8 补值）：本人开关、条数、清单规模，及租户自动记开关/今日用量/最近 30 分钟自动记下。 */
+    public AssistantMemoryOverviewVo overview(String tenantId, Long userId) {
+        AssistantConfigService.EffectiveConfig cfg = configService == null ? null : configService.effective(tenantId);
+        boolean tenantEnabled = cfg != null && "1".equals(cfg.memoryEnabled());
+        AssistantMemoryCards.Catalog catalog = catalog(tenantId, userId);
+
+        AssistantMemoryOverviewVo vo = new AssistantMemoryOverviewVo();
+        vo.setTenantEnabled(tenantEnabled);
+        vo.setUserEnabled(isUserEnabled(tenantId, userId));
+        vo.setActiveCount(countActive(tenantId, userId));
+        vo.setMaxCount(AssistantMemoryFacts.MAX_PER_USER);
+        vo.setCatalogCount(catalog.count());
+        vo.setCatalogChars(catalog.chars());
+        // P1 才有：自动记开关与今日用量；依赖未注入（旧纯单测手工构造）保留 P0 占位空值
+        if (autoTaskMapper != null && autoMemoryQuota != null) {
+            vo.setTenantAutoEnabled(tenantEnabled && cfg != null && cfg.memoryAutoEnabled());
+            vo.setAutoCallsToday((int) autoMemoryQuota.usedToday(tenantId, userId));
+            vo.setAutoCallLimit(AssistantMemoryAutoLimits.read(sysConfigService, tenantId, autoDailyLimit));
+            List<AssistantMemoryOverviewVo.RecentAuto> recent = new ArrayList<>();
+            List<AssistantMemory> mine = memoryMapper.listByUser(tenantId, userId);
+            Set<Long> aliveIds = new HashSet<>();
+            if (mine != null) {
+                for (AssistantMemory m : mine) {
+                    if (m != null && m.getId() != null) {
+                        aliveIds.add(m.getId());
+                    }
+                }
+            }
+            List<AssistantMemoryAutoTask> tasks = autoTaskMapper.listRecentDone(tenantId, userId,
+                new Date(System.currentTimeMillis() - RECENT_AUTO_WINDOW_MS), RECENT_AUTO_LIMIT);
+            if (tasks != null) {
+                Set<Long> seen = new HashSet<>();
+                for (AssistantMemoryAutoTask t : tasks) {
+                    if (t == null || t.getResultJson() == null || t.getResultJson().isBlank()) {
+                        continue;
+                    }
+                    try {
+                        JsonNode root = OVERVIEW_MAPPER.readTree(t.getResultJson());
+                        JsonNode saved = root == null ? null : root.get("saved");
+                        if (saved == null || !saved.isArray()) {
+                            continue;
+                        }
+                        for (JsonNode item : saved) {
+                            if (item == null || !item.isObject()) {
+                                continue;
+                            }
+                            JsonNode idNode = item.get("memoryId");
+                            if (idNode == null || !idNode.canConvertToLong()) {
+                                continue;
+                            }
+                            long memoryId = idNode.asLong();
+                            if (!aliveIds.contains(memoryId) || !seen.add(memoryId)) {
+                                continue;
+                            }
+                            AssistantMemoryOverviewVo.RecentAuto ra = new AssistantMemoryOverviewVo.RecentAuto();
+                            ra.setMemoryId(memoryId);
+                            JsonNode actionNode = item.get("actionId");
+                            ra.setActionId(actionNode != null && actionNode.canConvertToLong()
+                                ? actionNode.asLong() : null);
+                            JsonNode titleNode = item.get("title");
+                            ra.setTitle(titleNode != null && !titleNode.isNull() ? titleNode.asText() : null);
+                            ra.setCreateTime(t.getUpdateTime());
+                            recent.add(ra);
+                        }
+                    } catch (Exception e) {
+                        log.warn("[AssistantMemory] 概览 recentAuto 解析失败 task={}: {}", t.getId(), e.getMessage());
+                    }
+                }
+            }
+            vo.setRecentAuto(recent);
+        } else {
+            vo.setTenantAutoEnabled(null);
+            vo.setAutoCallsToday(null);
+            vo.setAutoCallLimit(null);
+            vo.setRecentAuto(new ArrayList<>());
+        }
+        AssistantMemoryOverviewVo.Consolidation consolidation = new AssistantMemoryOverviewVo.Consolidation();
+        if (consolidationMapper != null) {
+            consolidation.setLastAt(consolidationMapper.latestActivityAt(tenantId, userId));
+            consolidation.setPendingPreviewCount(consolidationMapper.countByStatus(tenantId, userId,
+                AssistantMemoryConsolidationRules.ST_PREVIEW));
+        } else {
+            consolidation.setLastAt(null);
+            consolidation.setPendingPreviewCount(0);
+        }
+        vo.setConsolidation(consolidation);
+        return vo;
+    }
+
+    /**
+     * 生效记忆 → 清单行（按传入顺序，调用方给的是新→旧）：{@code #编号 标题｜摘要}，
+     * 标题空用正文前 20 字兜底（与迁移回填同一口径）。概览的清单规模与 P2 模型侧常驻清单
+     * 共用这一处，两边数出来的条数才对得上。
+     */
+    public List<String> catalogLines(List<AssistantMemory> active) {
+        List<String> lines = new ArrayList<>();
+        if (active == null) {
+            return lines;
+        }
+        for (AssistantMemory m : active) {
+            if (m == null) {
+                continue;
+            }
+            String line = AssistantMemoryCards.catalogLine(m.getId(), m.getContent(), m.getTitle(), m.getSummary());
+            if (line != null) {
+                lines.add(line);
+            }
+        }
+        return lines;
+    }
+
+    /**
+     * 清单常驻（P2，2026-12-20）：全部生效记忆的「编号 + 标题 + 摘要」，30 秒进程内缓存，
+     * 与摘要缓存共用失效点（保存 / 编辑 / 删除 / 开关 / 归档 / 清空后立即失效）。
+     */
+    public AssistantMemoryCards.Catalog catalog(String tenantId, Long userId) {
+        String userKey = tenantId + ":" + userId;
+        long epoch0 = digestEpoch.getOrDefault(userKey, 0L);
+        long arch0 = archiveEpoch.get();
+        Object[] cached = catalogCache.get(userKey);
+        long now = System.currentTimeMillis();
+        if (cached != null && (Long) cached[0] > now
+            && Objects.equals(cached[2], epoch0) && Objects.equals(cached[3], arch0)) {
+            return (AssistantMemoryCards.Catalog) cached[1];
+        }
+        AssistantMemoryCards.Catalog result = buildCatalog(tenantId, userId);
+        // 算的过程中该用户发生过写、或期间做过归档 → 不回填，避免把写前快照盖在失效之后
+        if (digestEpoch.getOrDefault(userKey, 0L) == epoch0 && archiveEpoch.get() == arch0) {
+            if (catalogCache.size() >= DIGEST_SWEEP_AT) {
+                sweepExpired(now);
+            }
+            catalogCache.put(userKey, new Object[]{now + DIGEST_TTL_MS, result, epoch0, arch0});
+        }
+        return result;
+    }
+
+    private AssistantMemoryCards.Catalog buildCatalog(String tenantId, Long userId) {
+        if (!isUserEnabled(tenantId, userId)) {
+            return AssistantMemoryCards.Catalog.empty();
+        }
+        List<AssistantMemory> rows = memoryMapper.listByUserStatus(
+            tenantId, userId, AssistantMemoryFacts.ST_ACTIVE);
+        if (rows == null || rows.isEmpty()) {
+            return AssistantMemoryCards.Catalog.empty();
+        }
+        List<AssistantMemoryCards.CatalogEntry> entries = new ArrayList<>();
+        for (AssistantMemory m : rows) {
+            if (m == null || m.getId() == null) {
+                continue;
+            }
+            String title = m.getTitle();
+            if (title == null || title.isBlank()) {
+                title = AssistantMemoryCards.titleFallback(m.getContent());
+            }
+            entries.add(new AssistantMemoryCards.CatalogEntry(m.getId(), title, m.getSummary()));
+        }
+        return AssistantMemoryCards.buildCatalog(entries);
+    }
+
+    /**
+     * 按编号读完整卡片（只返回本人的）；只有读到的编号才回写 {@code last_used_at}
+     * （清单本身不回写——避免每轮清单把归档判据刷满）。
+     */
+    public List<AssistantMemory> readCards(String tenantId, Long userId, List<Long> ids) {
+        if (!isUserEnabled(tenantId, userId)) {
+            return List.of();
+        }
+        List<Long> wanted = AssistantMemoryCards.cleanRelatedIds(ids);
+        if (wanted.isEmpty()) {
+            return List.of();
+        }
+        List<AssistantMemory> found = memoryMapper.listActiveByIds(tenantId, userId, wanted);
+        if (found == null || found.isEmpty()) {
+            return List.of();
+        }
+        List<AssistantMemory> out = new ArrayList<>();
+        List<Long> used = new ArrayList<>();
+        for (AssistantMemory m : found) {
+            if (m == null || m.getId() == null) {
+                continue;
+            }
+            // SQL 已带租户+用户双谓词；这里再校一次归属，防 mapper 被改错/单测替身漏过
+            if (!tenantId.equals(m.getTenantId()) || !userId.equals(m.getUserId())) {
+                continue;
+            }
+            out.add(m);
+            used.add(m.getId());
+        }
+        if (!used.isEmpty()) {
+            touchQuietly(tenantId, userId, used);
+        }
+        return out;
     }
 
     /**
@@ -267,23 +592,32 @@ public class AssistantMemoryService {
             // 先升整体代际，让清空瞬间还在算的旧快照放弃回填
             archiveEpoch.incrementAndGet();
             digestCache.clear();
+            catalogCache.clear();
             log.info("[AssistantMemory] 归档 {} 条 90 天未使用的记忆", n);
         }
         return n;
     }
 
-    /** 清空本人全部（题10；含历史），返回删除行数 */
+    /** 清空本人全部（题10；含历史），返回删除行数；同时清掉自动记任务与整理批次，防清空后批次仍带旧正文或等待位再写回 */
     public int clearAll(String tenantId, Long userId) {
         int n = memoryMapper.clearAllOwn(tenantId, userId);
+        if (autoTaskMapper != null) {
+            autoTaskMapper.purgeUser(tenantId, userId);
+        }
+        if (consolidationMapper != null) {
+            consolidationMapper.purgeUser(tenantId, userId);
+        }
         evictAfterCommit(tenantId, userId);
         return n;
     }
 
     /** 写后立即失效本进程缓存（该用户全部问题指纹）+ 代际号 +1（让飞行中的旧快照放弃回填） */
     private void evict(String tenantId, Long userId) {
-        digestEpoch.merge(tenantId + ":" + userId, 1L, Long::sum);
-        String prefix = tenantId + ":" + userId + ":";
+        String userKey = tenantId + ":" + userId;
+        digestEpoch.merge(userKey, 1L, Long::sum);
+        String prefix = userKey + ":";
         digestCache.keySet().removeIf(k -> k.startsWith(prefix));
+        catalogCache.remove(userKey);
     }
 
     /** 事务内调用时推迟到提交后失效——提交前失效会被另一个读请求用「还没提交的旧行」重新灌满缓存 */
@@ -303,9 +637,11 @@ public class AssistantMemoryService {
     /** 写满上限时先清过期条目；清完仍满则整体清空（宁可再生，不让 Map 无限长） */
     private void sweepExpired(long now) {
         digestCache.entrySet().removeIf(e -> (Long) e.getValue()[0] <= now);
-        if (digestCache.size() >= DIGEST_CACHE_MAX) {
+        catalogCache.entrySet().removeIf(e -> (Long) e.getValue()[0] <= now);
+        if (digestCache.size() >= DIGEST_CACHE_MAX || catalogCache.size() >= DIGEST_CACHE_MAX) {
             archiveEpoch.incrementAndGet(); // 整体清空同样要挡回填
             digestCache.clear();
+            catalogCache.clear();
         }
     }
 
@@ -319,12 +655,13 @@ public class AssistantMemoryService {
 
     /** 仅供单测/工具：暴露当前缓存大小（排查「改了不生效」时确认缓存行为） */
     public int cacheSize() {
-        return digestCache.size();
+        return digestCache.size() + catalogCache.size();
     }
 
     /** 测试辅助：清空缓存（代际一并重置，防上一用例的飞行中结果串到下一用例） */
     public void clearCacheForTest() {
         digestCache.clear();
+        catalogCache.clear();
         digestEpoch.clear();
         archiveEpoch.incrementAndGet();
     }

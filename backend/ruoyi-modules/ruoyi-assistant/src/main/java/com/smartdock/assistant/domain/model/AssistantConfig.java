@@ -60,4 +60,7 @@ public class AssistantConfig implements Serializable {
      * -1=不限（越过套餐建议值，Q20=1）；正数=上限。
      */
     private Integer dailyCreditLimitPerUser;
+
+    /** 记忆小开关（D15，2026-12-20）：JSON 对象文本，键 auto=0/1、recall=catalog/digest、consolidate=preview/auto；空=平台默认 */
+    private String memoryOptions;
 }

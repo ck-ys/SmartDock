@@ -83,7 +83,7 @@ class TenantLifecycleServiceTest {
 
     private static PurgeService.CleanupCounts counts(int automations) {
         return new PurgeService.CleanupCounts("PERSONAL+AUDIT_ANON",
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, automations, 13);
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, automations, 13, 0, 0);
     }
 
     private static UserLifecycleEvent userEvent(UserLifecycleEvent.Action action, Long transferTo) {

@@ -7,6 +7,7 @@ import io.agentscope.core.agui.event.AguiEvent;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import com.smartdock.assistant.engine.core.AssistantModelChoiceHolder;
 import com.smartdock.assistant.engine.core.AssistantRunContext;
 import com.smartdock.assistant.engine.core.AssistantRuntimeLimits;
 import com.smartdock.assistant.domain.model.AssistantConversation;
@@ -15,6 +16,7 @@ import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.support.AssistantPiiFilter;
 import com.smartdock.assistant.support.AssistantRunIssues;
 import com.smartdock.assistant.query.ConversationQueryService;
+import com.smartdock.assistant.service.AssistantMemoryAutoService;
 import com.smartdock.assistant.service.MessageWriteService;
 import com.smartdock.assistant.service.RunLedgerService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -84,6 +86,14 @@ public class AssistantRunRecorder {
 
     /** 批B B1：末次模型调用 tokens 快照（上下文环数据源），终态 clearLastUsage */
     private final com.smartdock.assistant.service.AssistantCostLedger costLedger;
+
+    /** P1 记忆自动记投递口（可空 setter 注入——两个手工构造器签名冻结，纯单测构造时可为 null） */
+    private volatile AssistantMemoryAutoService memoryAutoService;
+
+    @Autowired(required = false)
+    public void setMemoryAutoService(AssistantMemoryAutoService memoryAutoService) {
+        this.memoryAutoService = memoryAutoService;
+    }
 
     /** Spring 唯一注入构造：必须显式 @Autowired——类里另有一个单测兼容构造，
      *  若两个构造器都不标注，Spring 会退回无参构造并启动失败（三审 A/B 实证）。 */
@@ -1303,6 +1313,17 @@ public class AssistantRunRecorder {
                     conv.getTitle(),
                     conversationQueryService.lastUserQuestion(run.getTenantId(), run.getUserId(), conv.getId()),
                     content);
+                // P1-5：正常完结回合的自动记投递（紧跟追问之后，自带异常隔离——绝不影响落库）
+                try {
+                    AssistantMemoryAutoService auto = memoryAutoService;
+                    if (auto != null) {
+                        auto.enqueueForTurn(run.getTenantId(), run.getUserId(), messageId, run.getThreadId(),
+                            runId, AssistantModelChoiceHolder.get(run.getThreadId()));
+                    }
+                } catch (Exception me) {
+                    log.warn("[AssistantRecorder] 记忆自动记投递失败(不影响消息落库) runId={}: {}", runId,
+                        me.getMessage());
+                }
             }
         } catch (Exception e) {
             log.warn("[AssistantRecorder] assistant 消息落库异常 runId={}: {}", runId, e.getMessage());

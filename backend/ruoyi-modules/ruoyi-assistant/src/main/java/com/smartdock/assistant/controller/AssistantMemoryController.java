@@ -3,7 +3,11 @@ package com.smartdock.assistant.controller;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
+import com.smartdock.assistant.domain.bo.AssistantMemoryEditBo;
 import com.smartdock.assistant.domain.model.AssistantMemory;
+import com.smartdock.assistant.domain.vo.AssistantMemoryConsolidationVo;
+import com.smartdock.assistant.domain.vo.AssistantMemoryOverviewVo;
+import com.smartdock.assistant.service.AssistantMemoryConsolidationService;
 import com.smartdock.assistant.service.AssistantMemoryService;
 import com.smartdock.assistant.support.ActiveScopeResolver;
 import com.smartdock.assistant.support.AssistantMemoryFacts;
@@ -11,6 +15,7 @@ import org.dromara.common.core.domain.R;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.web.core.BaseController;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,6 +38,7 @@ import java.util.Map;
 public class AssistantMemoryController extends BaseController {
 
     private final AssistantMemoryService memoryService;
+    private final AssistantMemoryConsolidationService consolidationService;
     private final ActiveScopeResolver scopeResolver;
 
     /** 我的记忆清单（生效中，新→旧） */
@@ -68,11 +74,18 @@ public class AssistantMemoryController extends BaseController {
     @SaCheckPermission("smartdock:assistant:memory:manage")
     @Log(title = "AI助手-编辑记忆", businessType = BusinessType.UPDATE, isSaveRequestData = false)
     @PostMapping("/{id}/edit")
-    public R<Void> edit(@PathVariable Long id, @RequestBody Map<String, String> body) {
+    public R<Void> edit(@PathVariable Long id, @Validated @RequestBody AssistantMemoryEditBo bo) {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
-        boolean ok = memoryService.edit(ctx.tenantId(), ctx.userId(),
-            id, body == null ? null : body.get("content"));
+        boolean ok = memoryService.edit(ctx.tenantId(), ctx.userId(), id, bo);
         return ok ? R.ok() : R.fail("没有更新（内容为空/重复/不属于你）");
+    }
+
+    /** 记忆页概览（P0-2）：租户/个人开关 + 条数 + 清单规模；P1/P3 字段先留空，只出本人数据 */
+    @SaCheckPermission("smartdock:assistant:memory:manage")
+    @GetMapping("/overview")
+    public R<AssistantMemoryOverviewVo> overview() {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        return R.ok(memoryService.overview(ctx.tenantId(), ctx.userId()));
     }
 
     /** 个人开关读取（题10） */
@@ -121,5 +134,49 @@ public class AssistantMemoryController extends BaseController {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         boolean ok = memoryService.remove(ctx.tenantId(), ctx.userId(), id);
         return ok ? R.ok() : R.fail("该记忆不存在或已删除");
+    }
+
+    /** 自动整理记录（P3-2）：本人最近 20 批（新→旧），形状照计划 §8.5 冻结契约 */
+    @SaCheckPermission("smartdock:assistant:memory:manage")
+    @GetMapping("/consolidation/list")
+    public R<List<AssistantMemoryConsolidationVo>> consolidationList() {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        return R.ok(consolidationService.list(ctx.tenantId(), ctx.userId()));
+    }
+
+    /** 应用一条待确认的整理（P3-2）：只许本人的 PREVIEW 批次；结果人话返回 */
+    @SaCheckPermission("smartdock:assistant:memory:manage")
+    @Log(title = "AI助手-应用整理", businessType = BusinessType.UPDATE)
+    @PostMapping("/consolidation/{id}/apply")
+    public R<String> consolidationApply(@PathVariable Long id) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        AssistantMemoryConsolidationService.ActionResult r =
+            consolidationService.apply(ctx.tenantId(), ctx.userId(), id);
+        // P3 回修：R.ok(String) 重载会把话落到 msg、data 为 null；契约是 R<String> 人话结果在 data（前端 unwrap 只认 data）
+        return r.ok() ? R.ok("操作成功", r.message()) : R.fail(r.message());
+    }
+
+    /** 丢弃一条待确认的整理（P3-2）：只许本人的 PREVIEW 批次；不改任何记忆 */
+    @SaCheckPermission("smartdock:assistant:memory:manage")
+    @Log(title = "AI助手-丢弃整理", businessType = BusinessType.UPDATE)
+    @PostMapping("/consolidation/{id}/discard")
+    public R<String> consolidationDiscard(@PathVariable Long id) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        AssistantMemoryConsolidationService.ActionResult r =
+            consolidationService.discard(ctx.tenantId(), ctx.userId(), id);
+        // P3 回修：R.ok(String) 重载会把话落到 msg、data 为 null；契约是 R<String> 人话结果在 data（前端 unwrap 只认 data）
+        return r.ok() ? R.ok("操作成功", r.message()) : R.fail(r.message());
+    }
+
+    /** 还原本人已应用的整理（P3-2）：只许本人的 APPLIED / PARTIAL 批次；撞同主题的留归档并标部分还原 */
+    @SaCheckPermission("smartdock:assistant:memory:manage")
+    @Log(title = "AI助手-还原整理", businessType = BusinessType.UPDATE)
+    @PostMapping("/consolidation/{id}/restore")
+    public R<String> consolidationRestore(@PathVariable Long id) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        AssistantMemoryConsolidationService.ActionResult r =
+            consolidationService.restore(ctx.tenantId(), ctx.userId(), id);
+        // P3 回修：R.ok(String) 重载会把话落到 msg、data 为 null；契约是 R<String> 人话结果在 data（前端 unwrap 只认 data）
+        return r.ok() ? R.ok("操作成功", r.message()) : R.fail(r.message());
     }
 }

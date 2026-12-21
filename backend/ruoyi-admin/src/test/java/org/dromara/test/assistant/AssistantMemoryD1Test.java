@@ -1,5 +1,6 @@
 package org.dromara.test.assistant;
 
+import com.smartdock.assistant.domain.bo.AssistantMemoryEditBo;
 import com.smartdock.assistant.domain.model.AssistantMemory;
 import com.smartdock.assistant.engine.core.AssistantMemoryTurnLedger;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
@@ -58,7 +59,7 @@ class AssistantMemoryD1Test {
     }
 
     private static AssistantMemoryService newSvc(AssistantMemoryMapper mapper) {
-        return new AssistantMemoryService(mapper, mock(AssistantMemoryPrefMapper.class), fakePii());
+        return new AssistantMemoryService(mapper, mock(AssistantMemoryPrefMapper.class), fakePii(), null);
     }
 
     /** 直返式假事务管理器：getTransaction→提交两步直通，回调原地执行；真库事务语义由 db-verify 探针
@@ -158,11 +159,19 @@ class AssistantMemoryD1Test {
         AssistantMemoryMapper mapper = mock(AssistantMemoryMapper.class);
         when(mapper.selectById(5L)).thenReturn(activeRow(5L, "以前叫我老周"));
         when(mapper.countByContent(anyString(), anyLong(), anyString())).thenReturn(0);
-        when(mapper.updateOwnContent(anyString(), anyLong(), anyLong(), anyString(), any(), any(), any(Date.class)))
+        when(mapper.updateOwnCard(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            any(), any(Date.class)))
             .thenThrow(new DuplicateKeyException("uk_asst_memory_active_topic"));
 
-        assertFalse(newSvc(mapper).edit("000000", 1L, 5L, TOPIC_CONTENT),
+        assertFalse(newSvc(mapper).edit("000000", 1L, 5L, editBo(TOPIC_CONTENT)),
             "主题键相撞应返回 false 而不是抛异常");
+    }
+
+    /** 只有正文的编辑入参（结构化字段都不传 = 不动） */
+    private static AssistantMemoryEditBo editBo(String content) {
+        AssistantMemoryEditBo bo = new AssistantMemoryEditBo();
+        bo.setContent(content);
+        return bo;
     }
 
     /** T4：先腾位后插入——覆盖旧条必须发生在插入之前（否则唯一索引把自己拦死），

@@ -77,7 +77,7 @@ class AssistantUserQuotaServiceUnitTest {
      *  批1 Q1=B toolGate 尾参占位空表 */
     private EffectiveConfig tenantDefault(int rounds, int websearch) {
         return new EffectiveConfig(true, true, rounds, new BigDecimal("20"), "1", 60000, websearch, "0", null,
-            java.util.Map.of(), null);
+            java.util.Map.of(), null, java.util.Map.of());
     }
 
     /**
@@ -86,7 +86,7 @@ class AssistantUserQuotaServiceUnitTest {
      */
     private EffectiveConfig noTenantRow(int websearch) {
         return new EffectiveConfig(false, true, 50, new BigDecimal("20"), "1", 60000, websearch, "0", null,
-            java.util.Map.of(), null);
+            java.util.Map.of(), null, java.util.Map.of());
     }
 
     /** 覆盖行实体（null 列=跟随默认） */

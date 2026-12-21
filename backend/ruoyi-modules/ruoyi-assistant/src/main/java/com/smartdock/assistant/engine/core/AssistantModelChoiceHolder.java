@@ -164,7 +164,18 @@ public final class AssistantModelChoiceHolder {
     public static String assemblyFingerprint(com.smartdock.assistant.service.AssistantConfigService.EffectiveConfig cfg,
                                              int compactionTriggerTokens, boolean webSearchKeyUsable,
                                              long moduleVersion) {
+        StringBuilder memoryOptions = new StringBuilder();
+        if (cfg.memoryOptions() != null) {
+            cfg.memoryOptions().keySet().stream().filter(k -> k != null).sorted().forEach(k -> {
+                if (memoryOptions.length() > 0) {
+                    memoryOptions.append(',');
+                }
+                String value = cfg.memoryOptions().get(k);
+                memoryOptions.append(k).append('=').append(value == null ? "" : value);
+            });
+        }
         return (cfg.toolGate() == null ? "" : new java.util.TreeMap<>(cfg.toolGate()).toString())
+            + "|mem:" + memoryOptions
             + "|" + cfg.memoryEnabled() + "|" + compactionTriggerTokens + "|" + webSearchKeyUsable
             + "|" + moduleVersion;
     }

@@ -9,6 +9,8 @@ import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
+import com.smartdock.assistant.mapper.AssistantMemoryAutoTaskMapper;
+import com.smartdock.assistant.mapper.AssistantMemoryConsolidationBatchMapper;
 import com.smartdock.assistant.mapper.AssistantMemoryMapper;
 import com.smartdock.assistant.mapper.AssistantMemoryPrefMapper;
 import com.smartdock.assistant.mapper.AssistantUserPrefMapper;
@@ -70,6 +72,8 @@ public class PurgeService {
     private final JdbcTemplate jdbcTemplate;
     private final AssistantMemoryMapper memoryMapper;
     private final AssistantMemoryPrefMapper memoryPrefMapper;
+    private final AssistantMemoryAutoTaskMapper memoryAutoTaskMapper;
+    private final AssistantMemoryConsolidationBatchMapper memoryConsolidationBatchMapper;
     private final AssistantUserPrefMapper userPrefMapper;
     private final NoticeMapper noticeMapper;
     private final AutomationMapper automationMapper;
@@ -83,10 +87,12 @@ public class PurgeService {
     /** 一次清理的分表计数（清理报告数据源） */
     record CleanupCounts(String mode, int messages, int conversations, int runsAnonymized,
                          int actionsAnonymized, int attachments, int compactions, int issues, int memories,
-                         int memoryPrefs, int userPrefs, int notices, int automations, int automationRuns) {
+                         int memoryPrefs, int userPrefs, int notices, int automations, int automationRuns,
+                         int memoryAutoTasks, int memoryBatches) {
         int total() {
             return messages + conversations + runsAnonymized + actionsAnonymized + attachments + compactions
-                + issues + memories + memoryPrefs + userPrefs + notices + automations + automationRuns;
+                + issues + memories + memoryPrefs + userPrefs + notices + automations + automationRuns
+                + memoryAutoTasks + memoryBatches;
         }
     }
 
@@ -126,6 +132,8 @@ public class PurgeService {
             issues = issueTableExists() ? issueMapper.purgeUser(tenantId, userId) : 0;
         }
         int memories = chosen.contains("memory") ? memoryMapper.purgeUser(tenantId, userId) : 0;
+        int memTasks = chosen.contains("memory") ? memoryAutoTaskMapper.purgeUser(tenantId, userId) : 0;
+        int memBatches = chosen.contains("memory") ? memoryConsolidationBatchMapper.purgeUser(tenantId, userId) : 0;
         int memPrefs = chosen.contains("preferences") ? memoryPrefMapper.purgeUser(tenantId, userId) : 0;
         int userPrefs = chosen.contains("preferences") ? userPrefMapper.purgeUser(tenantId, userId) : 0;
         int notices = chosen.contains("notices") ? noticeMapper.purgeUser(tenantId, userId) : 0;
@@ -136,7 +144,7 @@ public class PurgeService {
         int runsAnon = runMapper.purgeUser(tenantId, userId);
         return new CleanupCounts("PERSONAL+AUDIT_ANON",
             msgs, convs, runsAnon, actionsAnon, atts, compacts, issues, memories, memPrefs, userPrefs,
-            notices, autos, autoRuns);
+            notices, autos, autoRuns, memTasks, memBatches);
     }
 
     /** assistant_compaction 是否已建表（同事务只读探测，异常按不存在处理） */

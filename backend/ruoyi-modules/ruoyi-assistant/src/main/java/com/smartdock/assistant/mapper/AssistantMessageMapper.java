@@ -48,6 +48,20 @@ public interface AssistantMessageMapper extends BaseMapper<AssistantMessage> {
         @Param("conversationId") Long conversationId, @Param("userId") Long userId,
         @Param("beforeId") Long beforeId, @Param("limit") int limit);
 
+    /** 按编号取本人一条消息（P1 自动记锚点校验；显式租户+用户双谓词，不依赖插件） */
+    @Select("SELECT * FROM assistant_message WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND id=#{id}")
+    AssistantMessage selectByIdOwned(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                                     @Param("id") Long id);
+
+    /** 锚点之前、同会话同本人、最近 N 条（P1 自动记读对话尾巴；id 倒序取，调用方翻转回时间序） */
+    @Select("SELECT * FROM assistant_message WHERE tenant_id=#{tenantId} AND conversation_id=#{conversationId}"
+        + " AND user_id=#{userId} AND id < #{beforeId} ORDER BY id DESC LIMIT #{limit}")
+    List<AssistantMessage> selectTailBefore(@Param("tenantId") String tenantId,
+                                            @Param("conversationId") Long conversationId,
+                                            @Param("userId") Long userId,
+                                            @Param("beforeId") Long beforeId,
+                                            @Param("limit") int limit);
+
     /** 保留期清理：message>90 天分批物理删（X-04：副本同批删由 job 编排） */
     @Delete("DELETE FROM assistant_message WHERE id IN (SELECT id FROM assistant_message"
         + " WHERE create_time < (CURRENT_TIMESTAMP - INTERVAL '90 days') LIMIT #{batch})")
