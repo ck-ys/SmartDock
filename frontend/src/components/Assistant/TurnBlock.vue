@@ -3683,7 +3683,8 @@ html[data-palette='zcode'] .dcs-turn {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1 1 auto;
+  /* 不撑满整行：文件名 chips 与箭头紧跟文字（对齐 ZCode 红框 4），不右对齐留大空格 */
+  flex: 0 1 auto;
 }
 .prow-main {
   min-width: 0;
