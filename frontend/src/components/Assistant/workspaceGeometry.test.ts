@@ -112,7 +112,13 @@ describe('多轮审核回修守卫（2026-12-15）', () => {
   });
   it('停止便条在 dock 接管时隐藏；失败命令显示失败图标', () => {
     expect(turnBlock).toContain(`v-if="turn.phase === 'stopped' && !hideErrorCard"`);
-    expect(turnBlock).toContain(`v-else-if="it.step.status === 'ok' && toolCategory(it.step.name) === 'exec'"`);
+    // 2026-12-20 过程行时间线（Q7）：图标改由 singleIconName()/kidIconName() 统一决定，
+    // 规则不变——命令（exec 类）成功行画 terminal、失败行画 circle-x（红）。
+    // 两条路径都必须「先判失败」再判 exec，否则失败命令会被画成终端图标（多审回归席 P2）
+    const singleFn = turnBlock.slice(turnBlock.indexOf('function singleIconName'), turnBlock.indexOf('function singleIconName') + 400);
+    expect(singleFn).toMatch(/if \(s\.status === 'err'\) \{\s*return 'circle-x';\s*\}\s*const cat = toolCategory\(s\.name\);\s*if \(cat === 'exec'\) \{\s*return 'terminal';/);
+    const kidFn = turnBlock.slice(turnBlock.indexOf('function kidIconName'), turnBlock.indexOf('function kidIconName') + 400);
+    expect(kidFn).toMatch(/if \(s\.status === 'err'\) \{\s*return 'circle-x';\s*\}\s*if \(toolCategory\(s\.name\) === 'exec'\) \{\s*return 'terminal';/);
   });
   it('顶栏不再显示调试用的 thread 编号标签', () => {
     expect(ws).not.toContain('thread {{ selected.threadId');

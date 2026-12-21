@@ -6,12 +6,10 @@
     :data-folded="folded ? '1' : '0'"
     @dcs-expand-fold="onExpandFold"
     @dcs-expand-steps="expandAllSteps"
+    @dcs-expand-row="onExpandRow"
   >
-    <!-- Q2 批1审查 P1：MsgFlow.jumpToStep 目标落在中段折叠区时派发本事件先展开全部步骤 -->
-    <!-- 回合状态条（tstat）：动词/终态/等你确认/耗时；可点折叠过程区（BN-2 原型 foldt，答完 1s 自动收）
-         批J-2 补原型件：ts-ics 图标堆 / ts-f 失败计数 pill / ts-w8 等待 pill / tkl 换行滑动 / 终态去 ×N 双重计数 -->
-    <!-- Q9（2026-12-15 拍板 Q9-1）：只有真有过程（运行中或时间线非空）时状态条才是按钮；
-         空过程（快答无思考/无工具）降级为不可点的普通状态行，去掉箭头/aria/title/手型 -->
+    <!-- 回合状态条（tstat）：动词/终态/等你确认/耗时；点它=整轮收起/放出过程行（正文保留）
+         Q9：只有真有过程（运行中或时间线含非正文项）时状态条才是按钮；空过程降级为普通状态行 -->
     <component
       :is="hasProcess ? 'button' : 'div'"
       class="tstat"
@@ -21,7 +19,6 @@
       :title="hasProcess ? (folded ? '展开过程明细' : '收起过程明细') : undefined"
       @click="onStatClick"
     >
-      <!-- Q1 甲（照 ZCode）：3×3 像素轨道替代转圈——9 格 13px、环形依次亮，950ms 一圈 -->
       <span v-if="live" class="px" aria-hidden="true"><i v-for="n in 9" :key="n" /></span>
       <IconSpan v-else-if="turn.phase === 'error'" name="circle-x" cls="fail-ic" />
       <IconSpan v-else-if="emptyFail" name="circle-x" cls="fail-ic" />
@@ -41,58 +38,37 @@
       <span v-if="hasProcess" class="ts-fold"><IconSpan name="chevron-down" :size="12" /></span>
     </component>
 
-    <!-- WP-E：主对话常驻单行摘要（永不展开、不进折叠过程区；折叠态也能点开只读子会话） -->
-    <div v-if="subagentSummarySteps.length" class="subagent-rows">
-      <subagent-summary-row
-        v-for="s in subagentSummarySteps"
-        :key="s.id"
-        v-bind="dispatchRowOf(s)"
-        :step-status="s.status"
-        @open-subagent="(id) => emit('open-subagent', id)"
-      />
-    </div>
-
-    <!-- 折叠态偷看行（原型 tpeek/fpeekrow L338-346）：思考摘要渐隐小窗 + 失败行点击展开定位；
-         UI 专项批1：仅运行中保留（思考进行中瞄一眼），终态收起——英文 CoT 原文不再怼脸，想看完整思考点胶囊展开 -->
-    <div v-if="folded && turn.thinkText && live" ref="peekEl" class="tpeek" :class="{ 'fade-t': peekOver }" title="展开过程明细" role="button" tabindex="0" @click="toggleFold" @keydown.enter="toggleFold" @keydown.space.prevent="toggleFold">{{ tpeekText }}</div>
-    <div v-if="folded && failCount > 0" class="fpeekrow" role="button" tabindex="0" title="展开并定位失败步骤" @click="expandFail" @keydown.enter="expandFail" @keydown.space.prevent="expandFail">
-      <IconSpan name="ban" :size="12" /> {{ firstFailVerb }} · 失败 <IconSpan name="chevron-right" :size="12" />
-    </div>
-
-    <!-- 过程区（原型 .proc）：思考行+工具行左挂时间线圆点，末尾收尾分隔线。
-         R3(2026-10-10 拍板A)：思考分段与工具行按事件到达序交错成统一时间线（ZCode 同构）——
-         思考段就位在它发生的时刻（think①→工具①→think②），不再全文拼成一坨置顶；
-         旧数据（thinkSegs 空/thinkText 有值、回放 steps 无 seq）兜底=合成单段置顶=旧行为 -->
-    <!-- Q6-B：统计行（铅笔图标=有文件修改；没有数据不显示）；折叠时也保留摘要行 -->
-    <button
-      v-if="procStats.hasData"
-      type="button"
-      class="proc-stats"
-      :title="folded ? '展开过程明细' : '收起过程明细'"
-      @click="toggleFold"
-    >
-      <IconSpan :name="procStats.hasEdit ? 'pencil' : 'terminal'" :size="14" />
-      <span>{{ procStatsText }}</span>
-      <IconSpan class="ps-fold" :name="folded ? 'chevron-down' : 'chevron-up'" :size="12" />
-    </button>
-    <!-- 展开/收起瞬时切换（不做 300ms 高度动画：长过程块逐帧重排会卡）；思考正文仍由用户单独点开 -->
-    <div class="proc-wrap" :class="{ open: !folded }">
-    <div class="proc-clip">
-    <div class="proc" :class="{ 'proc-empty': !timeline.length }">
-      <template v-for="it in timeline" :key="it.kind === 'think' ? 'th-' + it.seg.id : it.step.id">
-        <button
-          v-if="it.kind === 'tool' && !stepsAll && it.sIdx === 1 && hiddenMid > 0"
-          class="midfold"
-          title="展开全部步骤"
-          type="button"
-          @click="expandMidfold"
+    <!-- 过程行时间线（2026-12-20 拍板 Q1–Q7）：正文段、思考段、待办、子智能体、合并过程行、单步行
+         全部按事件 seq 交错；整轮收起（点状态条）只藏过程行，正文与子智能体摘要保留 -->
+    <div class="tl">
+      <template v-for="it in timeline" :key="itemKey(it)">
+        <!-- 正文段（Q1-1）：完成段走 md，流式段按本段可见字数走 renderStream -->
+        <div
+          v-if="it.kind === 'text'"
+          class="bub"
+          :class="{ 'g-ok': turn.phase === 'done' && turn.toolCalls > 0 }"
         >
-          ⋯ 另外 {{ hiddenMid }} 步
-        </button>
-        <!-- 思考段（Q9-A 胶囊折叠，逐段独立）：进行中=呼吸胶囊+流式摘要小窗；完成=自动收
-             「思考 · N 秒」（多段=多行同款文案，不编号）；点开=限高 300px 滚动区+markdown；
-             开合=会话内记忆（用户点过的段优先于偏好）；停止时灰态「思考中断」 -->
-        <div v-if="it.kind === 'think'" class="think">
+          <!-- eslint-disable-next-line vue/no-v-html —— md.ts 先转义后白名单替换，无注入面 -->
+          <div
+            v-if="textViewOf(it.seg)?.full"
+            class="md"
+            v-html="segHtml(it.seg)"
+            @click="onMdClick"
+            @keydown.enter="onMdClick"
+          />
+          <div v-else class="stream" @click="onMdClick" @keydown.enter="onMdClick">
+            <!-- eslint-disable-next-line vue/no-v-html —— renderStream 先转义后白名单替换，与 .md 同链路 -->
+            <span v-if="textViewOf(it.seg)?.visible > 0" class="sh" v-html="segStreamHtml(it.seg)"></span
+            ><span v-else class="dots"><i /><i /><i /></span><span class="cursor" />
+          </div>
+          <div v-if="textViewOf(it.seg)?.isLast && turn.interrupted" class="cut-mark">
+            回答被中断 · 以上是已生成的部分，内容可能不完整
+          </div>
+        </div>
+
+        <!-- 思考段（Q2-1 单独一行，两边工具不合并）：进行中=呼吸胶囊+流式摘要小窗；完成=自动收
+             「思考 · N 秒」；点开=限高 300px 滚动区；停止时灰态「思考中断」 -->
+        <div v-else-if="it.kind === 'think' && !folded" class="think">
           <div
             class="tk-h"
             role="button"
@@ -103,13 +79,9 @@
           >
             <span class="tk-t" :class="{ run: !it.seg.done, cut: segCut(it.seg) }">{{ segLabel(it.seg) }}</span>
             <span class="tk-r">
-              <!-- Q15：展开态常显上箭头（原来只绑 hover，点开后看不出「可收起」） -->
               <span class="tk-c" :class="{ on: segIsOpen(it.seg) }"><IconSpan :name="segIsOpen(it.seg) ? 'chevron-up' : 'chevron-down'" :size="12" /></span>
             </span>
           </div>
-          <!-- 流式摘要小窗（Q9：只看本段最新 400 字；用户点开后让位正文区）。
-               Q13：独占整行——原先挤在标题行内只剩 404px（图标14+标题60+停止钮66+箭头12 挤掉 184px），
-               11.5px 下每行仅 35 字、可见 2 行≈70 字，故下移一级拿到整列宽度（566px≈49 字/行×5 行） -->
           <div
             v-if="!it.seg.done && !segIsOpen(it.seg) && it.seg.text"
             :ref="(el) => setTkLive(el, it.seg)"
@@ -121,9 +93,6 @@
           >
             {{ it.seg.text.slice(-400) }}
           </div>
-          <!-- Q2 甲（2026-11-07 拍板，照 ZCode）：思考正文按纯文本渲染。
-               思考的加粗/列表符号一律按原文显示——不跑 markdown，是「展开不卡」的另一半；
-               正文气泡仍走 md.ts，不受影响。 -->
           <div
             v-if="segIsOpen(it.seg)"
             :ref="setTkB"
@@ -133,173 +102,304 @@
           >{{ it.seg.text }}</div>
         </div>
 
-        <!-- 工具行（Q10：单步耗时；Q12-③ 中段折叠>5 步首尾保留；Q6 甲：终态点开=三段式详情）
-             Q6 甲（2026-11-07 拍板，照 ZCode）：连续工具收成一组，组头给次数/合计耗时/失败数；
-             命中即建组（gsize≥2），单次调用仍是原来那一行。
-             批12（2026-12-12 折叠案1）：运行中也能收起；收起只留组头，组头改说「正在做什么」。 -->
-        <template v-else>
-          <!-- Q10（2026-12-11 批 3）：待办与 MCP 各有自己的轨迹行，不进普通工具组 -->
-          <todo-trace
-            v-if="it.step.name === 'todo_write'"
-            :step="it.step"
-            :data-step-id="it.step.id"
-            :open="openSteps.has(it.step.id)"
-            @toggle="toggleStep(it.step.id)"
-          />
-          <!-- 沙箱拍板 Q2 案 2：被挡说明卡（report_blocked_capability 的 A/B 状态）原地替换普通工具行；
-               C 状态 / 字段缺失 / 坏 JSON 由 blockedCardOf 返回 null，自然回退普通工具行 -->
+        <!-- 待办行（Q4-1）：每次更新留一行，点开看整张清单；颜色翻转（待办深、当前项浅） -->
+        <todo-trace
+          v-else-if="it.kind === 'todo' && !folded"
+          :step="it.step"
+          :data-step-id="it.step.id"
+          :open="isRowOpen(it.step.id)"
+          @toggle="toggleRow(it.step.id)"
+        />
+
+        <!-- 子智能体摘要行：按 seq 进时间线，不参与合并、不断开两边工具（整轮收起时也保留） -->
+        <subagent-summary-row
+          v-else-if="it.kind === 'subagent'"
+          v-bind="dispatchRowOf(it.step)"
+          :step-status="it.step.status"
+          :data-step-id="it.step.id"
+          @open-subagent="(id) => emit('open-subagent', id)"
+        />
+
+        <!-- 合并过程行（Q1-1/Q3-1/Q5-1/Q6-1/Q7-1）：相邻普通工具 ≥2 一行；点一行原地展开限高明细 -->
+        <div v-else-if="it.kind === 'group' && !folded" class="titem">
+          <button
+            type="button"
+            class="prow"
+            :class="{ 'is-open': isRowOpen(it.gid), running: !!groupRunningStep(it) }"
+            :aria-expanded="isRowOpen(it.gid)"
+            @click="toggleRow(it.gid)"
+          >
+            <IconSpan :name="groupIconName(it)" :size="16" class="prow-ic" />
+            <span class="prow-txt">
+              <template v-if="groupRunningStep(it) && !isRowOpen(it.gid)">
+                <span class="shimmer prow-main">{{ runningStepText(groupRunningStep(it)!) }}</span>
+                <span v-if="fileRowDiff(groupRunningStep(it)!)" class="kdiff">
+                  <b class="add">+{{ fileRowDiff(groupRunningStep(it)!)?.added }}</b>
+                  <b class="del">−{{ fileRowDiff(groupRunningStep(it)!)?.removed }}</b>
+                </span>
+              </template>
+              <!-- 非直播相位（停止/报错/等确认/历史回放）里 status 仍为 run：不扫光不转圈，静态显示中性当前步骤 -->
+              <template v-else-if="groupPausedStep(it)">
+                <span class="prow-main">{{ runningStepText(groupPausedStep(it)!) }}</span>
+                <span v-if="fileRowDiff(groupPausedStep(it)!)" class="kdiff">
+                  <b class="add">+{{ fileRowDiff(groupPausedStep(it)!)?.added }}</b>
+                  <b class="del">−{{ fileRowDiff(groupPausedStep(it)!)?.removed }}</b>
+                </span>
+                <span v-if="groupFailCount(it.steps)" class="prow-fail">{{ groupFailCount(it.steps) }} 步失败</span>
+              </template>
+              <template v-else>
+                <span class="prow-main">{{ groupStatsText(it) }}</span>
+                <span v-if="groupFailCount(it.steps)" class="prow-fail">{{ groupFailCount(it.steps) }} 步失败</span>
+              </template>
+            </span>
+            <span
+              v-if="fileChips(it).shown.length && isPureFileGroup(it.steps) && !(groupRunningStep(it) && !isRowOpen(it.gid)) && !groupPausedStep(it)"
+              class="chips"
+            >
+              <span v-for="p in fileChips(it).shown" :key="p" class="fchip" :title="p">
+                <img class="fchip-ic" :src="fileIconUrl(p)" alt="" aria-hidden="true" />
+                <span
+                  class="fchip-n"
+                  :class="{ clickable: !isNarrow }"
+                  :role="isNarrow ? undefined : 'link'"
+                  :tabindex="isNarrow ? undefined : 0"
+                  @click="onChipClick($event, p)"
+                  @keydown.enter="onChipClick($event, p)"
+                >{{ leafName(p) }}</span>
+              </span>
+              <span v-if="fileChips(it).rest > 0" class="fchip-more">+{{ fileChips(it).rest }}</span>
+            </span>
+            <span class="prow-chev"
+              ><IconSpan :name="isRowOpen(it.gid) ? 'chevron-up' : 'chevron-right'" :size="16"
+            /></span>
+          </button>
+          <div v-if="isRowOpen(it.gid)" class="prow-detail">
+            <template v-for="s in it.steps" :key="s.id">
+              <div
+                class="kid"
+                :class="['st-' + s.status, { kfail: s.status === 'err', clickable: canOpenStep(s) }]"
+                :data-step-id="s.id"
+                @click="onKidClick(s)"
+              >
+                <template v-if="isFileRowStep(s)">
+                  <IconSpan
+                    :name="s.name === 'read_file' || isDocToolboxReadAction(s) ? 'search' : 'pencil'"
+                    :size="16"
+                    class="kic"
+                  />
+                  <span class="kv">{{ kidVerbText(s) }}</span>
+                  <span v-if="filePathOfStep(s)" class="fchip" :title="filePathOfStep(s)">
+                    <img class="fchip-ic" :src="fileIconUrl(filePathOfStep(s))" alt="" aria-hidden="true" />
+                    <span class="fchip-n">{{ leafName(filePathOfStep(s)) }}</span>
+                  </span>
+                  <span v-if="fileRowDiff(s)" class="kdiff">
+                    <b class="add">+{{ fileRowDiff(s)?.added }}</b>
+                    <b class="del">−{{ fileRowDiff(s)?.removed }}</b>
+                  </span>
+                  <template v-if="s.status === 'err'">
+                    <span class="kv">失败</span>
+                    <span class="kerr" :title="stepErrReason(s)">{{ shortErrReason(s) }}</span>
+                  </template>
+                </template>
+                <template v-else>
+                  <IconSpan :name="kidIconName(s)" :size="16" class="kic" />
+                  <span class="kv">{{ kidVerbText(s) }}</span>
+                  <code v-if="toolCategory(s.name) === 'exec'" class="kc" :title="stepTargetText(s)">{{ stepTargetText(s) }}</code>
+                  <span v-else class="kn" :title="stepTargetText(s)">{{ stepTargetText(s) }}</span>
+                  <template v-if="s.status === 'err'">
+                    <span v-if="toolCategory(s.name) !== 'exec'" class="kv">失败</span>
+                    <span class="kerr" :title="stepErrReason(s)">{{ shortErrReason(s) }}</span>
+                  </template>
+                </template>
+              </div>
+              <div v-if="openSteps.has(s.id)" class="s-det kid-det" :class="{ 'has-dc': isRowsStep(s) }" @click.stop>
+                <div v-if="s.name !== 'ask_user' && toolParams(s).length" class="sd">
+                  <div class="sd-h">参数</div>
+                  <div class="sd-kv">
+                    <span v-for="p in toolParams(s)" :key="p.raw" class="sd-p"><i>{{ p.k }}</i>{{ p.v }}</span>
+                  </div>
+                </div>
+                <div v-if="s.status === 'err'" class="sd sd-err">
+                  <div class="sd-h">错误</div>
+                  <div class="sd-t">{{ toolErrorText(s) }}</div>
+                  <button type="button" class="sd-copy" @click.stop="copyFail(s)">复制错误</button>
+                </div>
+                <div v-if="s.resultFull && s.status !== 'err'" class="sd">
+                  <div class="sd-h">{{ isRowsStep(s) ? '数据结果' : '结果' }}</div>
+                  <data-card v-if="isRowsStep(s)" :step="s" @pgoto="(p) => emit('pgoto', p)" />
+                  <div v-else class="sd-t">{{ toolResultBrief(s) }}</div>
+                </div>
+                <details v-if="s.argsText || s.resultFull" class="sd-raw">
+                  <summary>展开原始 JSON</summary>
+                  <pre>{{ toolRaw(s) }}</pre>
+                </details>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- 单步行（Q7-1）：文件行「已读取/已写入/已编辑 + 文件名」；非文件行「已执行 1 命令」等；
+             命令/参数收进点开后的明细；点一行 1 次点击展开 -->
+        <template v-else-if="it.kind === 'single' && !folded">
           <blocked-capability-card
-            v-else-if="blockedCardOf(it.step)"
+            v-if="blockedCardOf(it.step)"
             :block="blockedCardOf(it.step)"
             :thread-id="props.threadId ?? ''"
             :need="blockedNeedOf(it.step)"
+            :data-step-id="it.step.id"
           />
-          <!-- Q9（三张板并行 ★ 案 1）：search_skill_library 只读建议 → 聊天安装确认卡；
-               解析失败 / 非 ok / 空清单返回 null，自然回退普通工具行 -->
           <skill-install-confirm-card
             v-else-if="skillInstallCardOf(it.step)"
             :card="skillInstallCardOf(it.step)"
             :step-id="it.step.id"
             :thread-id="props.threadId ?? ''"
+            :data-step-id="it.step.id"
           />
           <mcp-trace
             v-else-if="mcpServerFor(it.step)"
             :step="it.step"
             :server="mcpServerFor(it.step)"
             :data-step-id="it.step.id"
-            :open="openSteps.has(it.step.id)"
+            :open="isRowOpen(it.step.id)"
             :duration="stepDur(it.step)"
             :params="toolParams(it.step)"
             :brief="toolResultBrief(it.step)"
             :raw="toolRaw(it.step)"
             :error-text="toolErrorText(it.step)"
-            @toggle="toggleStep(it.step.id)"
+            @toggle="toggleRow(it.step.id)"
           />
-          <!-- WP-E：主助手派活步骤只留单行摘要（永不展开、无展开箭头）；只在 agent 工作台启用 -->
-          <subagent-summary-row
-            v-else-if="subagentMode && it.step.name === 'dispatch_subagent'"
-            v-bind="dispatchRowOf(it.step)"
-            :step-status="it.step.status"
-            @open-subagent="(id) => emit('open-subagent', id)"
-          />
-          <template v-else>
-          <button
-            v-if="it.gid && it.gpos === 0"
-            type="button"
-            class="tgh"
-            :class="{ open: groupIsOpen(it.gid) }"
-            :aria-expanded="groupIsOpen(it.gid)"
-            @click="toggleGroup(it.gid)"
-          >
-            <IconSpan :name="it.gsize > 1 && groupCatCount(it.gid) > 1 ? 'layers' : groupIcon(it.step.name)" :size="16" />
-            <span class="tgh-n">{{ groupHeadText(it.gid) }}</span>
-            <span v-if="!groupHeadBusy(it.gid)" class="tgh-m">
-              · {{ it.gsize }} 项 · 合计 {{ groupDurText(it.gid) }}<template v-if="groupFailCount(it.gid)"> · {{ groupFailCount(it.gid) }} 失败</template>
-            </span>
-            <span class="tgh-c"
-              ><IconSpan :name="groupIsOpen(it.gid) ? 'chevron-up' : 'chevron-down'" :size="12"
-            /></span>
-          </button>
           <div
-            v-if="!it.gid || groupIsOpen(it.gid)"
-            class="tool"
-            :class="['st-' + it.step.status, { 'in-grp': !!it.gid && it.gpos > 0 }]"
+            v-else
+            class="tool prow-single"
+            :class="['st-' + it.step.status, { 'is-open': isRowOpen(it.step.id) }]"
             :data-step-id="it.step.id"
           >
-          <span
-            class="th"
-            :class="{ clickable: isTerminal && !!it.step.resultFull }"
-            :tabindex="isTerminal && it.step.resultFull ? 0 : -1"
-            role="button"
-            @click="toggleStep(it.step.id)"
-            @keydown.enter="toggleStep(it.step.id)"
-          >
-            <template v-if="isFileRow(it.step)">
-              <IconSpan v-if="isFileWriteRow(it.step)" name="pencil" :size="14" />
-              <img class="ficon" :src="fileIconUrl(filePathOfStep(it.step))" alt="" aria-hidden="true" />
-              <span class="s-verb">{{ fileRowVerb(it.step) }}</span>
-              <span class="s-file">{{ leafName(filePathOfStep(it.step)) }}</span>
-              <span v-if="fileRowDiff(it.step)" class="s-diff">
-                <b class="add">+{{ fileRowDiff(it.step)?.added }}</b>
-                <b class="del">-{{ fileRowDiff(it.step)?.removed }}</b>
-              </span>
-              <span v-if="it.step.status === 'err'" class="failword" :title="stepErrReason(it.step)" role="button" tabindex="0" @click.stop="copyFail(it.step)" @keydown.enter.stop="copyFail(it.step)">失败</span>
-            </template>
-            <template v-else>
-              <IconSpan v-if="it.step.status === 'run'" name="loader-circle" cls="spin mini" :size="16" />
-              <IconSpan v-else-if="it.step.status === 'ok' && toolCategory(it.step.name) === 'exec'" name="terminal" :size="16" />
-              <IconSpan v-else-if="it.step.status === 'ok'" name="check-circle" cls="ok-ic" :size="16" />
-              <IconSpan v-else name="circle-x" cls="fail-ic" :size="16" />
-              <span v-if="toolCategory(it.step.name) !== 'other'" class="s-cat">{{ rowCategoryLabel(it.step) }}</span>
-              <span class="s-verb">{{ it.step.name === 'ask_user' ? '已询问' : it.step.verb }}</span>
-              <span v-if="it.step.name === 'ask_user' && askedCount(it.step)" class="s-dur">· {{ askedCount(it.step) }} 个问题</span>
-              <span v-if="stepDur(it.step)" class="s-dur">· {{ stepDur(it.step) }}</span>
-              <!-- TW-1 原型口径：失败词下划虚线=点击复制错误信息 -->
-              <span
-                v-if="it.step.status === 'err' && it.step.name === 'ask_user'"
-                class="failword"
-                :title="askFailReason(it.step) || '执行失败'"
-                @click.stop="copyAskFail(it.step)"
-                @keydown.enter.stop="copyAskFail(it.step)"
-                >执行失败</span
-              >
-              <span
-                v-if="it.step.status === 'err' && it.step.name !== 'ask_user'"
-                class="failword"
-                :title="stepErrReason(it.step)"
-                role="button"
-                tabindex="0"
-                @click.stop="copyFail(it.step)"
-                @keydown.enter.stop="copyFail(it.step)"
-                >失败</span
-              >
-            </template>
-            <span v-if="it.step.status === 'err'" class="s-why" :title="stepErrReason(it.step)">{{
-              shortErrReason(it.step)
-            }}</span>
-            <span v-if="isTerminal && it.step.resultFull" class="s-exp"
-              ><IconSpan :name="openSteps.has(it.step.id) ? 'chevron-up' : 'chevron-down'" :size="12"
-            /></span>
-          </span>
-          <!-- 题8：反问的原始参数不摆给用户看（ZCode 那行 <pre> 也是注释掉的）；要排错点详情/看返回 -->
-          <span v-if="it.step.argsText && it.step.name !== 'ask_user' && !isFileRow(it.step)" class="args"><template v-if="toolCategory(it.step.name) === 'exec'">$ </template>{{ shortArgs(it.step) }}</span>
-          <!-- ckys3 题1 案1：慢工具执行中的真实进度小字（后端 tool_progress 帧；只报真实
-               经过时间不编步骤；终态定格时该行随 status!=='run' 条件自然消失，不留残影） -->
-          <div v-if="it.step.status === 'run' && it.step.progress" class="tprog">{{ it.step.progress }}</div>
-          <!-- Q6 甲（2026-11-07 拍板，照 ZCode 的 tool 展开）：点开只有三段摘要——
-               参数 / 结果 / 错误；原始 JSON 收进第二层折叠，不再一上来铺一屏（限高 240px 内滚）。 -->
-          <div v-if="openSteps.has(it.step.id)" class="s-det" :class="{ 'has-dc': isRowsStep(it.step) }">
-            <div v-if="it.step.name !== 'ask_user' && toolParams(it.step).length" class="sd">
-              <div class="sd-h">参数</div>
-              <div class="sd-kv">
-                <span v-for="p in toolParams(it.step)" :key="p.raw" class="sd-p"><i>{{ p.k }}</i>{{ p.v }}</span>
+            <button
+              type="button"
+              class="prow"
+              :class="{ 'is-open': isRowOpen(it.step.id), clickable: canOpenStep(it.step) }"
+              :aria-expanded="canOpenStep(it.step) ? isRowOpen(it.step.id) : undefined"
+              @click="canOpenStep(it.step) && toggleRow(it.step.id)"
+            >
+              <template v-if="isFileRowStep(it.step)">
+                <IconSpan
+                  :name="it.step.name === 'read_file' || isDocToolboxReadAction(it.step) ? 'search' : 'pencil'"
+                  :size="16"
+                  class="prow-ic"
+                />
+                <span class="prow-txt">
+                  <template v-if="isStepRunning(it.step)">
+                    <span class="shimmer prow-main">{{ runningStepText(it.step) }}</span>
+                    <span v-if="fileRowDiff(it.step)" class="kdiff">
+                      <b class="add">+{{ fileRowDiff(it.step)?.added }}</b>
+                      <b class="del">−{{ fileRowDiff(it.step)?.removed }}</b>
+                    </span>
+                  </template>
+                  <template v-else-if="it.step.status === 'run'">
+                    <span class="prow-main">{{ runningStepText(it.step) }}</span>
+                    <span v-if="fileRowDiff(it.step)" class="kdiff">
+                      <b class="add">+{{ fileRowDiff(it.step)?.added }}</b>
+                      <b class="del">−{{ fileRowDiff(it.step)?.removed }}</b>
+                    </span>
+                  </template>
+                  <template v-else>
+                    <span class="prow-main">{{ singleSummaryText(it.step) }}</span>
+                    <span v-if="filePathOfStep(it.step)" class="fchip" :title="filePathOfStep(it.step)">
+                      <img class="fchip-ic" :src="fileIconUrl(filePathOfStep(it.step))" alt="" aria-hidden="true" />
+                      <span class="fchip-n">{{ leafName(filePathOfStep(it.step)) }}</span>
+                    </span>
+                    <span v-if="fileRowDiff(it.step)" class="kdiff">
+                      <b class="add">+{{ fileRowDiff(it.step)?.added }}</b>
+                      <b class="del">−{{ fileRowDiff(it.step)?.removed }}</b>
+                    </span>
+                  </template>
+                </span>
+                <template v-if="it.step.status === 'err'">
+                  <span
+                    class="failword"
+                    :title="stepErrReason(it.step)"
+                    role="button"
+                    tabindex="0"
+                    @click.stop="copyFail(it.step)"
+                    @keydown.enter.stop="copyFail(it.step)"
+                    >失败</span
+                  >
+                  <span class="s-why" :title="stepErrReason(it.step)">{{ shortErrReason(it.step) }}</span>
+                </template>
+              </template>
+              <template v-else>
+                <IconSpan v-if="isStepRunning(it.step)" name="loader-circle" cls="spin mini" :size="16" />
+                <IconSpan v-else :name="singleIconName(it.step)" :size="16" class="prow-ic" />
+                <span class="prow-txt">
+                  <template v-if="isStepRunning(it.step)">
+                    <span class="shimmer prow-main">{{ runningStepText(it.step) }}</span>
+                  </template>
+                  <template v-else-if="it.step.status === 'run'">
+                    <span class="prow-main">{{ runningStepText(it.step) }}</span>
+                  </template>
+                  <template v-else>
+                    <span class="prow-main">{{ singleSummaryText(it.step) }}</span>
+                    <span v-if="it.step.name === 'ask_user' && askedCount(it.step)" class="s-dur">· {{ askedCount(it.step) }} 个问题</span>
+                    <span v-if="stepDur(it.step)" class="s-dur">· {{ stepDur(it.step) }}</span>
+                  </template>
+                </span>
+                <template v-if="it.step.status === 'err' && it.step.name === 'ask_user'">
+                  <span
+                    class="failword"
+                    :title="askFailReason(it.step) || '执行失败'"
+                    role="button"
+                    tabindex="0"
+                    @click.stop="copyAskFail(it.step)"
+                    @keydown.enter.stop="copyAskFail(it.step)"
+                    >执行失败</span
+                  >
+                  <span class="s-why" :title="askFailReason(it.step)">{{ shortErrReason(it.step) }}</span>
+                </template>
+                <template v-else-if="it.step.status === 'err'">
+                  <span
+                    class="failword"
+                    :title="stepErrReason(it.step)"
+                    role="button"
+                    tabindex="0"
+                    @click.stop="copyFail(it.step)"
+                    @keydown.enter.stop="copyFail(it.step)"
+                    >失败</span
+                  >
+                  <span class="s-why" :title="stepErrReason(it.step)">{{ shortErrReason(it.step) }}</span>
+                </template>
+              </template>
+              <span v-if="canOpenStep(it.step)" class="prow-chev"
+                ><IconSpan :name="isRowOpen(it.step.id) ? 'chevron-up' : 'chevron-right'" :size="16"
+              /></span>
+            </button>
+            <div v-if="isStepRunning(it.step) && it.step.progress" class="tprog">{{ it.step.progress }}</div>
+            <div v-if="isRowOpen(it.step.id)" class="s-det" :class="{ 'has-dc': isRowsStep(it.step) }">
+              <div v-if="it.step.name !== 'ask_user' && toolParams(it.step).length" class="sd">
+                <div class="sd-h">参数</div>
+                <div class="sd-kv">
+                  <span v-for="p in toolParams(it.step)" :key="p.raw" class="sd-p"><i>{{ p.k }}</i>{{ p.v }}</span>
+                </div>
               </div>
+              <div v-if="it.step.status === 'err'" class="sd sd-err">
+                <div class="sd-h">错误</div>
+                <div class="sd-t">{{ toolErrorText(it.step) }}</div>
+                <button type="button" class="sd-copy" @click.stop="copyFail(it.step)">复制错误</button>
+              </div>
+              <div v-if="it.step.resultFull && it.step.status !== 'err'" class="sd">
+                <div class="sd-h">{{ isRowsStep(it.step) ? '数据结果' : '结果' }}</div>
+                <data-card v-if="isRowsStep(it.step)" :step="it.step" @pgoto="(p) => emit('pgoto', p)" />
+                <div v-else class="sd-t">{{ toolResultBrief(it.step) }}</div>
+              </div>
+              <details v-if="it.step.argsText || it.step.resultFull" class="sd-raw">
+                <summary>展开原始 JSON</summary>
+                <pre>{{ toolRaw(it.step) }}</pre>
+              </details>
             </div>
-            <div v-if="it.step.status === 'err'" class="sd sd-err">
-              <div class="sd-h">错误</div>
-              <div class="sd-t">{{ toolErrorText(it.step) }}</div>
-              <button type="button" class="sd-copy" @click.stop="copyFail(it.step)">复制错误</button>
-            </div>
-            <div v-if="it.step.resultFull && it.step.status !== 'err'" class="sd">
-              <div class="sd-h">{{ isRowsStep(it.step) ? '数据结果' : '结果' }}</div>
-              <!-- 2026-11-09：rows 型工具的数据原件卡从「来源区」搬回工具行展开区——
-                   数据是工具的结果，不是来源（ZCode 同口径：工具输出长在工具行里） -->
-              <data-card v-if="isRowsStep(it.step)" :step="it.step" @pgoto="(p) => emit('pgoto', p)" />
-              <div v-else class="sd-t">{{ toolResultBrief(it.step) }}</div>
-            </div>
-            <details v-if="it.step.argsText || it.step.resultFull" class="sd-raw">
-              <summary>展开原始 JSON</summary>
-              <pre>{{ toolRaw(it.step) }}</pre>
-            </details>
           </div>
-        </div>
-          </template>
         </template>
       </template>
-    </div>
-      <!-- Q6-B：运行中过程区底部「工作中 N 分 N 秒」（沿用同一计时口径，不另起计时器） -->
-      <div v-if="live" class="proc-live">工作中 {{ durText }}</div>
-    </div>
+      <!-- 运行中时间线尾部「工作中 N 分 N 秒」（沿用同一计时口径，不另起计时器） -->
+      <div v-if="live && !folded" class="proc-live">工作中 {{ durText }}</div>
     </div>
 
     <!-- 已用工具章（原型 stamp）：UI 专项批1 删除——折叠态胶囊「用了 N 个工具」、
@@ -343,23 +443,6 @@
           <span>{{ receiptAnswer(rc, qi) }}</span>
         </div>
       </div>
-    </div>
-
-    <!-- 正文气泡：流式=纯文本+光标（S-23 仅末段增量）；完成=全量 md；
-         UI 专项批1：卡内「已完成」章删除——与顶部状态胶囊重复报状态（视觉评审 7.4 轮实锤），成功语义只留胶囊+浅绿描边 -->
-    <div v-if="turn.bufText || turn.answerHtml" class="bub" :class="{ 'g-ok': turn.phase === 'done' && turn.toolCalls > 0 }">
-      <!-- eslint-disable-next-line vue/no-v-html —— md.ts 先转义后白名单替换，无注入面；点击委托处理链导航/代码卡/表格复制 -->
-      <div v-if="turn.answerHtml" ref="mdEl" class="md" v-html="answerHtmlRefs" @click="onMdClick" @keydown.enter="onMdClick" />
-      <div v-else class="stream" @click="onMdClick" @keydown.enter="onMdClick">
-        <!-- Q16 流式期也过行内渲染（粗体 / 行内码 / 站内链）——原先整段当纯文本，
-             答案里 8 处 ** 原样露面，完成瞬间整块重排。块级结构仍留到完成态 -->
-        <!-- eslint-disable-next-line vue/no-v-html —— renderStream 先转义后白名单替换，与 .md 同链路 -->
-        <span v-if="turn.shownLen > 0" class="sh" v-html="streamHtml"></span
-        ><span v-else class="dots"><i /><i /><i /></span><span class="cursor" />
-      </div>
-      <!-- 批6-#2：中断回答徽标（历史回放 end_reason=partial/truncated）——刷新/断网保全的
-           部分内容不再假装完整答案；partial 态短暂存在（轮询收敛后转 truncated 同标 -->
-      <div v-if="turn.interrupted" class="cut-mark">回答被中断 · 以上是已生成的部分，内容可能不完整</div>
     </div>
 
     <!-- 本轮改动摘要（2026-12-11 文件改动摘要拍板 Q1-1 / Q2-1 / Q3-1 / Q4-1）：
@@ -798,7 +881,7 @@ const favHostDead = reactive(new Set<string>());
  * 批C 补件：工具章/已完成章/来源折叠条/追问 chips/hover 六图标操作行（fua）
  * + 👎问卷（submitFeedback 落库）+ ⭐收藏（favBar）+ 代码卡复制（事件委托）。
  */
-import type { AssistantAskReceipt, AssistantStep, AssistantTurn, HitlEdits, ThinkSeg } from './useAssistant';
+import type { AssistantAskReceipt, AssistantStep, AssistantTurn, HitlEdits, TextSeg, ThinkSeg } from './useAssistant';
 import { ACT, ASSISTANT_ISSUE_COPY, getAssistant } from './useAssistant';
 import { createVNode, defineAsyncComponent, inject, render, watch } from 'vue';
 import ConfirmCard from './ConfirmCard.vue';
@@ -825,16 +908,18 @@ import { buildRollbackPrecheck, rollbackPrecheckNeedsVersions, type RollbackPrec
 import RollbackPrecheckDialog from './RollbackPrecheckDialog.vue';
 import SkillInstallConfirmCard from './SkillInstallConfirmCard.vue';
 import { skillInstallCardOfStep as skillInstallCardOf } from './skillInstallCard';
-import { categoryLabel, categorySummary, toolCategory } from './trace';
+import { toolCategory } from './trace';
 import SubagentSummaryRow from './subagent/SubagentSummaryRow.vue';
 import { parseDispatchArgs, parseDispatchBrief, parseDispatchResult } from './subagent/subagentStore';
 import { buildTurnStats, formatTurnStats, stepFilePath } from './turnStats';
+import { buildTimeline, groupFailCount, groupFilePaths, groupIconKind, isFileRowStep, isPureFileGroup, kidVerbOf, runningVerbOf, singleSummaryText, stepTargetText } from './turnTimeline';
+import { buildTextSegViews, normalizeTextSegs } from './textSegs';
 import { fileIconUrl, fileLeafName } from './fileIcon';
 import { ensureMcpCatalog, mcpServerOf, resetMcpCatalog } from './mcpCatalog';
 import { emoToSvgHtml } from './icons';
 import { turnStateWord } from './assistantCtx';
-import { linkRefs, renderStream } from './md';
-import { argPairs, parseToolJson, summarizeArgs } from './toolJson';
+import { linkRefs, renderMd, renderStream } from './md';
+import { argPairs, parseToolJson } from './toolJson';
 import { submitFeedback, listConversations, listMessages, exportAssistantReport } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
 import { getAgentPrefs } from './prefsStore';
@@ -895,10 +980,6 @@ function isSpecialTrace(s: AssistantStep): boolean {
     !!mcpServerFor(s)
   );
 }
-/** WP-E：主对话常驻的单行子智能体摘要（不受过程区折叠影响；仅在 agent 工作台） */
-const subagentSummarySteps = computed(() =>
-  props.subagentMode ? props.turn.steps.filter((s) => s.name === 'dispatch_subagent') : []
-);
 /** WP-E：dispatch_subagent 步骤 → SubagentSummaryRow 的 props（runId 从工具结果 JSON 解析；取不到回退 args 静态展示） */
 function dispatchRowOf(step: AssistantStep) {
   const result = parseDispatchResult(step.resultFull || '') ?? parseDispatchBrief(step.brief || '');
@@ -1012,12 +1093,10 @@ function segIsOpen(seg: ThinkSeg): boolean {
 }
 function onSegToggle(seg: ThinkSeg) {
   const next = !segIsOpen(seg);
-  segOpen.value.set(seg.id, next);
+  const m = new Map(segOpen.value);
+  m.set(seg.id, next);
+  segOpen.value = m;
   thinkBaseOpen.value = next;
-  /* Q16：手动开合=用户已经在这块内容上交互过——答完 1s 的自动收起必须让位，
-     否则刚点开想看，1 秒后整块又被收走（ZCode/assistant-ui 同口径：用户优先）。
-     同时撤掉已经排上的收起定时器，避免点开后 200ms 又被收。 */
-  pinUserFold();
   if (thinkOpenByThread.size > 100) {
     thinkOpenByThread.clear(); // 同页面生命周期内的会话数有限，兜底防无界
   }
@@ -1137,37 +1216,110 @@ const costLabel = computed(() => {
   }
   return props.turn.tokens != null ? `用量 ${props.turn.tokens}` : '本轮明细';
 });
-/** BN-2 过程区折叠（原型 foldt）：答完 1s 自动收，用户手点过后不再自动。
- *  批2-1 Q4（拍板 2026-10-10）：历史回放初始值改为「回合进来时已是终态则折叠」——此前恒 false，
- *  刷新/重开会话时满屏过程明细铺开（三框架共识：cline/assistant-ui/open-webui 历史默认折叠）；
- *  live 回合 phase 从 thinking 起、初始非终态不受影响 */
+/** 过程行时间线（2026-12-20 拍板 Q1-1/Q5-1）：干完不再 1s 自动整块收起，默认 folded=false；
+ *  点状态条才整轮收起/放出（只藏过程行，正文与子智能体摘要保留）。 */
 const isTerminal = computed(() => ['done', 'stopped', 'error', 'waiting'].includes(props.turn.phase));
-const folded = ref(isTerminal.value && !prefs.value.toolsOpen);
-let userFolded = false;
-let foldTimer: ReturnType<typeof setTimeout> | null = null;
-/** Q9：所有手动折叠入口统一走这里——标记用户已接管 + 撤掉 done 后 1s 自动收起的定时器 */
-function pinUserFold() {
-  userFolded = true;
-  if (foldTimer) {
-    clearTimeout(foldTimer);
-    foldTimer = null;
-  }
+const folded = ref(false);
+/** 每行明细开合：用户点过的进 rowOpen；没点过的按设置开关 prefs.toolsOpen（「每一行默认展不展开明细」） */
+const rowOpen = ref(new Map<string, boolean>());
+const autoFailOpened = new Set<string>();
+function isRowOpen(key: string): boolean {
+  const touched = rowOpen.value.get(key);
+  return touched !== undefined ? touched : !!prefs.value.toolsOpen;
 }
-
+function toggleRow(key: string) {
+  const s = new Map(rowOpen.value);
+  s.set(key, !isRowOpen(key));
+  rowOpen.value = s;
+}
+watch(
+  () => prefs.value.toolsOpen,
+  () => {
+    // 设置开关变了：清掉用户逐行覆盖，让新默认对所有行生效
+    rowOpen.value = new Map();
+  }
+);
 function onStatClick() {
   if (!hasProcess.value) return;
-  toggleFold();
-}
-
-function toggleFold() {
   folded.value = !folded.value;
-  pinUserFold();
 }
-
-/** DP-3：统计面板跳步骤命中本回合但过程区已折叠（MsgFlow 派发）——展开并钉住（不再自动收） */
+/** DP-3：统计面板跳步骤命中本回合（MsgFlow 派发）——整轮展开 */
 function onExpandFold() {
   folded.value = false;
-  pinUserFold();
+}
+/** MsgFlow 跳步骤（dcs-expand-row, detail={stepId}）：把包含该步的组/行展开（整轮也展开） */
+function onExpandRow(e: Event) {
+  folded.value = false;
+  const stepId = (e as CustomEvent<{ stepId?: string }>).detail?.stepId;
+  if (!stepId) {
+    return;
+  }
+  const s = new Map(rowOpen.value);
+  for (const it of timeline.value) {
+    if (it.kind === 'group' && it.steps.some((st) => st.id === stepId)) {
+      s.set(it.gid, true);
+    }
+  }
+  s.set(stepId, true);
+  rowOpen.value = s;
+  nextTick(() => {
+    const el = rootEl.value?.querySelector<HTMLElement>(`[data-step-id="${stepId}"]`);
+    if (typeof el?.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest' });
+    }
+    if (el) {
+      el.classList.add('flash');
+      setTimeout(() => el.classList.remove('flash'), 1400);
+    }
+  });
+}
+/** 失败自动展开（Q5-1 新加）：终态且某组/单步含失败 → 自动展开一次并停在首个失败步骤；用户手动收起后不再强开 */
+function autoOpenFailures() {
+  const initial = autoOpenInitial;
+  autoOpenInitial = false;
+  if (!isTerminal.value) {
+    return;
+  }
+  let changed = false;
+  const s = new Map(rowOpen.value);
+  for (const it of timeline.value) {
+    if (it.kind === 'group' && it.steps.some((st) => st.status === 'err')) {
+      if (!autoFailOpened.has(it.gid)) {
+        autoFailOpened.add(it.gid);
+        s.set(it.gid, true);
+        changed = true;
+      }
+    } else if (it.kind === 'single' && it.step.status === 'err') {
+      if (!autoFailOpened.has(it.step.id)) {
+        autoFailOpened.add(it.step.id);
+        s.set(it.step.id, true);
+        changed = true;
+      }
+    }
+  }
+  if (!changed) {
+    return;
+  }
+  rowOpen.value = s;
+  if (initial) {
+    // 多审 P2-2：挂载即终态（历史回放）只展开不滚动/闪烁，别把视口从最新消息拉回旧失败行
+    return;
+  }
+  nextTick(() => {
+    const root = rootEl.value;
+    if (!root) {
+      return;
+    }
+    const failed = root.querySelector<HTMLElement>('.prow-detail .kid.kfail, .prow-single.st-err');
+    if (!failed) {
+      return;
+    }
+    if (typeof failed.scrollIntoView === 'function') {
+      failed.scrollIntoView({ block: 'nearest' });
+    }
+    failed.classList.add('flash');
+    setTimeout(() => failed.classList.remove('flash'), 1400);
+  });
 }
 
 /** TW-1：失败词点击复制错误信息（原型 .failword 虚线下划 cursor:copy） */
@@ -1253,52 +1405,49 @@ const faved = computed(() => has(props.turn.question));
 
 const live = computed(() => ['thinking', 'acting', 'writing'].includes(props.turn.phase));
 
-/** Q16 偷看行改取尾部：原来是「整段开头 + 单行省略」，运行中永远只能看见第一句，
- *  正好是最没用的那部分（用户想知道「现在想到哪了」）。
- *  Q18 起改成两行贴底（见 .tpeek）：取尾部 300 字交给容器裁，能露多少由宽度决定，
- *  不再用「120 字」猜一行——写字数只能适配一种视口，宽屏浪费、窄屏还是被切。 */
-const tpeekText = computed(() => (props.turn.thinkText || '').replace(/\s+/g, ' ').slice(-300));
-
-/** Q18 偷看行是否被两行窗口裁掉：只有真裁了才加顶部渐隐，短文本保持原样不压暗。
- *  不能用 scrollHeight——容器是「贴底」布局，溢出的旧文本在块首方向，规范里不算进
- *  scrollable overflow（scrollHeight 恒等于 clientHeight）；这里直接量文本 Range 的真实高度。 */
-const peekEl = ref<HTMLElement | null>(null);
-const peekOver = ref(false);
-function syncPeekOver() {
-  const el = peekEl.value;
-  if (!el) {
-    peekOver.value = false;
-    return;
-  }
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  peekOver.value = range.getBoundingClientRect().height > el.clientHeight + 1;
-}
-watch([tpeekText, folded, () => props.turn.phase], () => nextTick(syncPeekOver));
-
-/** Q16 流式正文：打字机长度不变（shownLen 逐帧增长），但每帧渲染的是「行内已闭合」的 HTML，
- *  不再是裸文本——否则 **按月复盘** 会原样显示到完成那一刻才突然变粗。 */
-const streamHtml = computed(() => renderStream(props.turn.bufText.slice(0, props.turn.shownLen)));
-
-/** BN-2 原型口径：答完 1s 自动收起过程明细（用户手动展开/收起过则尊重用户） */
-watch(
-  () => props.turn.phase,
-  (ph) => {
-    if (ph === 'done' && !userFolded && !prefs.value.toolsOpen) {
-      if (foldTimer) clearTimeout(foldTimer);
-      foldTimer = setTimeout(() => {
-        foldTimer = null;
-        // Q9：1 秒窗口内用户可能已手动展开/收起，回调必须复查，不能把用户状态反收
-        if (!userFolded) {
-          folded.value = true;
-        }
-      }, 1000);
-    }
-  }
+/** Q16 流式正文：打字机长度不变（shownLen 逐帧增长），但每帧渲染的是「行内已闭合」的 HTML；
+ *  时间线按正文分段渲染（textSegs.ts 纯函数），每段可见字数由 shownLen 按累计偏移折算。 */
+const textSegViews = computed(() =>
+  buildTextSegViews({
+    textSegs: props.turn.textSegs,
+    bufText: props.turn.bufText,
+    answerHtml: props.turn.answerHtml,
+    shownLen: props.turn.shownLen,
+    streamDone: props.turn.streamDone
+  })
 );
+const textViewBySeg = computed(() => new Map(textSegViews.value.map((v) => [v.seg.id, v])));
+const segHtmlCache = new Map<string, { text: string; html: string }>();
+function textViewOf(seg: TextSeg) {
+  // 按 id 查：老数据兜底段是 normalizeTextSegs 每次新合成的对象，按对象身份查会永远落空（正文变三个点）
+  return textViewBySeg.value.get(seg.id);
+}
+/** 完成段：走 md（老数据兜底段直接用聚合 answerHtml），并把 [n] 变成可点的 .refn */
+function segHtml(seg: TextSeg): string {
+  const view = textViewOf(seg);
+  if (view?.legacy) {
+    return linkRefs(props.turn.answerHtml, sourceItems.value.length);
+  }
+  const key = seg.id + ':' + seg.seq;
+  const hit = segHtmlCache.get(key);
+  if (hit && hit.text === seg.text) {
+    return hit.html;
+  }
+  const html = linkRefs(renderMd(seg.text), sourceItems.value.length);
+  if (segHtmlCache.size > 40) {
+    segHtmlCache.clear();
+  }
+  segHtmlCache.set(key, { text: seg.text, html });
+  return html;
+}
+/** 流式段：按本段可见字数走 renderStream（与旧口径同链路） */
+function segStreamHtml(seg: TextSeg): string {
+  const view = textViewOf(seg);
+  return renderStream(seg.text.slice(0, view?.visible ?? 0));
+}
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncNarrow);
   offScopeChange();
-  if (foldTimer) clearTimeout(foldTimer);
   if (tkbScrollRaf) cancelAnimationFrame(tkbScrollRaf);
   tblRo?.disconnect();
   tblRo = null;
@@ -1393,8 +1542,9 @@ function measureTables() {
     sc.classList.toggle('can-scroll', sc.scrollWidth > sc.clientWidth + 2);
   });
 }
+/** 正文段从流式变完成/内容变化时：重挂图、量表格、同步文件引用（多段正文都在 root 内） */
 watch(
-  () => props.turn.answerHtml,
+  () => textSegViews.value.map((v) => (v.full ? `${v.seg.id}:${v.seg.text.length}` : '')).join('|'),
   () => {
     unmountCharts();
     nextTick(mountCharts);
@@ -1402,6 +1552,8 @@ watch(
 );
 let tblRo: ResizeObserver | null = null;
 onMounted(() => {
+  syncNarrow();
+  window.addEventListener('resize', syncNarrow);
   mountCharts();
   if (typeof ResizeObserver !== 'undefined' && rootEl.value) {
     tblRo = new ResizeObserver(() => measureTables());
@@ -1489,8 +1641,6 @@ const sourceItems = computed<SrcItem[]>(() =>
   }))
 );
 const hotRef = ref(0);
-/** 正文 [n] 变成可点的 .refn（只处理正文，代码块里原样保留） */
-const answerHtmlRefs = computed(() => linkRefs(props.turn.answerHtml, sourceItems.value.length));
 
 /** 本轮写文件结果（write_file / edit_file / doc_toolbox 成功行），按路径归组。
  *  收集规则与行差算法在 turnFiles.ts（纯函数有单测），这里只负责显示与按需取数 */
@@ -1894,41 +2044,45 @@ function isFileWriteStep(step: AssistantStep): boolean {
   return isTurnFileWriteStep(step);
 }
 
-function fileArgPath(argsText: string): string {
-  try {
-    const parsed = JSON.parse(argsText || '{}');
-    return typeof parsed?.path === 'string' ? parsed.path : '';
-  } catch {
-    return '';
-  }
-}
-
 /** Q6-B：文件类步骤（读取/写入/编辑）在过程区用 ZCode 原版文件图标 + 文件名 + 行差 */
-function isFileRow(step: AssistantStep): boolean {
-  return step.name === 'read_file' || isFileWriteStep(step) || isDocToolboxReadAction(step);
-}
-function isFileWriteRow(step: AssistantStep): boolean {
-  return isFileWriteStep(step);
-}
 function filePathOfStep(step: AssistantStep): string {
   return stepFilePath(step);
 }
 function leafName(path: string): string {
   return fileLeafName(path);
 }
-function fileRowVerb(step: AssistantStep): string {
-  if (step.name === 'read_file' || isDocToolboxReadAction(step)) {
-    return '读取';
+function editArgsDiff(step: AssistantStep): { added: number; removed: number } | null {
+  if (step.name !== 'edit_file') {
+    return null;
   }
-  return step.name === 'edit_file' ? '编辑' : '写入';
+  try {
+    const a = JSON.parse(step.argsText || '{}') as { old_text?: unknown; new_text?: unknown };
+    if (typeof a.old_text === 'string' && typeof a.new_text === 'string') {
+      const dd = lineDiff(a.old_text, a.new_text);
+      if (dd.added !== null && dd.removed !== null) {
+        return { added: dd.added, removed: dd.removed };
+      }
+    }
+  } catch {
+    /* 入参不是 JSON：不猜 */
+  }
+  return null;
 }
 function fileRowDiff(step: AssistantStep): { added: number; removed: number } | null {
+  // Q6-1 运行中的 edit_file：版本接口还没出数（这一步没完成），按入参 old_text/new_text 先算当前这一步的行差——
+  // 最下面那行「修改 zh-CN.ts +12 −3」要有数；不能用同一文件上一版（已完成步骤）的旧行差顶替
+  if (step.name === 'edit_file' && step.status === 'run') {
+    const running = editArgsDiff(step);
+    if (running) {
+      return running;
+    }
+  }
   const p = stepFilePath(step);
   const d = p ? tfDiffs[p] : undefined;
-  return d?.status === 'ok' && d.diff ? d.diff : null;
-}
-function rowCategoryLabel(step: AssistantStep): string {
-  return categoryLabel(toolCategory(step.name));
+  if (d?.status === 'ok' && d.diff) {
+    return d.diff;
+  }
+  return editArgsDiff(step);
 }
 function fmtTurnTime(ms: number): string {
   if (!ms) {
@@ -1937,16 +2091,15 @@ function fmtTurnTime(ms: number): string {
   const d = new Date(ms);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
-const mdEl = ref<HTMLElement | null>(null);
-/** 悬停来源 → 反过来高亮正文里所有同号 [n]（v-html 里的节点只能直接操作类名） */
+/** 悬停来源 → 反过来高亮正文里所有同号 [n]（v-html 里的节点只能直接操作类名；多段正文都在 root 内） */
 watch(hotRef, (n) => {
-  const root = mdEl.value;
+  const root = rootEl.value;
   if (!root) {
     return;
   }
-  root.querySelectorAll('.refn.hot').forEach((el) => el.classList.remove('hot'));
+  root.querySelectorAll('.bub .refn.hot').forEach((el) => el.classList.remove('hot'));
   if (n) {
-    root.querySelectorAll(`.refn[data-ref="${n}"]`).forEach((el) => el.classList.add('hot'));
+    root.querySelectorAll(`.bub .refn[data-ref="${n}"]`).forEach((el) => el.classList.add('hot'));
   }
 });
 /** 点来源：有网页就开网页（受控外链），否则把正文里第一个同号 [n] 滚到眼前闪一下 */
@@ -1955,7 +2108,7 @@ function onSrcClick(it: SrcItem) {
     openCitation(it.url);
     return;
   }
-  const el = mdEl.value?.querySelector(`.refn[data-ref="${it.n}"]`) as HTMLElement | null;
+  const el = rootEl.value?.querySelector(`.bub .refn[data-ref="${it.n}"]`) as HTMLElement | null;
   if (el) {
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     el.classList.add('hot');
@@ -2030,7 +2183,7 @@ const statCls = computed(() => ({
   stopped: props.turn.phase === 'stopped'
 }));
 
-/* ---- 批J-2 原型补件：失败计数 / 图标堆 / 思考流式摘要 / 折叠失败偷看 ---- */
+/* ---- 批J-2 原型补件：失败计数 / 图标堆 / 思考流式摘要 ---- */
 const failCount = computed(() => props.turn.steps.filter((s) => s.status === 'err').length);
 const firstFailVerb = computed(() => props.turn.steps.find((s) => s.status === 'err')?.verb ?? '查询');
 /** AU-35：挂起中断类错误——结构化 code 优先，框架英文文案兜底（同消息曾配不同 code，双保险） */
@@ -2072,38 +2225,6 @@ function stepDur(s: { durMs?: number }): string {
   return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : '';
 }
 
-/** Q12-③ 中段折叠：步骤>5 首尾保留（首 1+尾 2），中段收「⋯ 另外 N 步」点击展开 */
-const PROC_KEEP = 5;
-const stepsAll = ref(prefs.value.toolsOpen);
-watch(
-  () => props.turn.id,
-  () => {
-    stepsAll.value = prefs.value.toolsOpen;
-  }
-);
-watch(
-  () => prefs.value.toolsOpen,
-  (v) => {
-    stepsAll.value = v;
-    if (isTerminal.value) {
-      folded.value = !v;
-      userFolded = false;
-      if (foldTimer) {
-        clearTimeout(foldTimer);
-        foldTimer = null;
-      }
-    }
-  }
-);
-const hiddenMid = computed(() => (props.turn.steps.length > PROC_KEEP ? props.turn.steps.length - 3 : 0));
-const shownSteps = computed(() => {
-  const all = props.turn.steps;
-  if (stepsAll.value || all.length <= PROC_KEEP) {
-    return all;
-  }
-  return [all[0], ...all.slice(-2)];
-});
-
 const statText = computed(() => {
   const t = props.turn;
   switch (t.phase) {
@@ -2134,18 +2255,6 @@ const statText = computed(() => {
       return (t.durMs || 0) >= 2100 ? turnStateWord('done') : '已处理';
   }
 });
-
-/** 原型 fpeekrow：折叠态点失败行 → 展开并 flash 定位首个失败工具行 */
-function expandFail() {
-  folded.value = false;
-  pinUserFold();
-  nextTick(() => {
-    const el = rootEl.value?.querySelector('.tool.st-err, .trow.st-err');
-    el?.classList.add('flash');
-    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    setTimeout(() => el?.classList.remove('flash'), 1400);
-  });
-}
 
 /** Q1 甲（照 ZCode）：计时 0.1 秒跳一次。心跳只挂在本回合自己身上（ZCode 也是独立小组件），
  *  不让整条消息流跟着 10Hz 重渲染；live 才起，终态即停。 */
@@ -2182,7 +2291,7 @@ const durText = computed(() => {
   return `${Math.floor(ms / 60_000)} 分 ${Math.floor((ms % 60_000) / 1000)} 秒`;
 });
 
-/* ---- R3(2026-10-10 拍板A)：思考分段视图 + 统一时间线 ---- */
+/* ---- 过程行时间线（2026-12-20 拍板 Q1–Q7）：思考段/正文段/工具步按事件 seq 交错 ---- */
 /** 兜底视图：live 无分段数据（旧内存态/回放）时用 thinkText 合成单段置顶=旧行为；
  *  done 且无内容的空段收行不留空壳（Q9 口径保留） */
 const thinkSegsView = computed<ThinkSeg[]>(() => {
@@ -2193,69 +2302,149 @@ const thinkSegsView = computed<ThinkSeg[]>(() => {
   return t.thinkText ? [{ id: 'legacy-think', text: t.thinkText, done: t.thinkDone, startedAt: 0, durMs: t.thinkDurMs, seq: -1 }] : [];
 });
 
-/** 时间线项：think 段与 tool 步按事件序交错；sIdx=该步在 shownSteps（Q12-③ 折叠后）中的序号，
- *  供中段折叠按钮插位（i===1 前）。
- *  Q6 甲（2026-11-07）：连续同类工具合并——gid=组 id（组内至少 2 步）、gpos=组内序号、gsize=组大小；
- *  不同工具名之间即便紧邻也不进同一组（ZCode 也按类目分组，不跨类型）。 */
-type TlItem =
-  | { kind: 'think'; seg: ThinkSeg; idx: number; sIdx: -1; gid: null; gpos: 0; gsize: 0 }
-  | { kind: 'tool'; step: AssistantStep; idx: 0; sIdx: number; gid: string | null; gpos: number; gsize: number };
-const timeline = computed<TlItem[]>(() => {
-  const shown = shownSteps.value;
-  const shownIdx = new Map(shown.map((s, i) => [s.id, i]));
-  const items: TlItem[] = [];
-  thinkSegsView.value.forEach((seg, idx) => items.push({ kind: 'think', seg, idx, sIdx: -1, gid: null, gpos: 0, gsize: 0 }));
-  // 代码席 P1（2026-11-09）：分组必须在**全量步骤**上算——按 shownSteps 子集算会把
-  // 「首步 + 末两步」当成相邻，组头写「N 次」却少算中间被折叠的同类调用
-  props.turn.steps.forEach((step) => {
-    // WP-E：agent 工作台的派活步骤由主对话常驻摘要行渲染，不进折叠过程区（避免终态被藏）
-    if (props.subagentMode && step.name === 'dispatch_subagent') {
-      return;
-    }
-    items.push({ kind: 'tool', step, idx: 0, sIdx: shownIdx.get(step.id) ?? -1, gid: null, gpos: 0, gsize: 0 });
-  });
-  // 排序键：事件序（回放行无 seq=排最后按插入序稳定兜底；legacy 合成段 seq=-1 置顶）
-  const key = (it: TlItem) => (it.kind === 'think' ? it.seg.seq : (it.step.seq ?? Number.MAX_SAFE_INTEGER));
-  const sorted = items.sort((a, b) => key(a) - key(b));
-  // Q10（2026-12-11 批 3）：连续工具合并成组（不再要求同名），组头按
-  // 「查阅 / 执行 / 修改」统计；MCP 与 todo_write 有专门轨迹行，不并进普通组。
-  // 中段折叠（>PROC_KEEP 且未展开）时不建组：折叠把中间步骤藏起来后，组的首行
-  // 可能不在可见集里，会出现「有组身没组头、点了也打不开」的死行；此时按单步渲染，数字不会错
-  const grouping = stepsAll.value || props.turn.steps.length <= PROC_KEEP;
-  const out: TlItem[] = [];
-  for (let i = 0; i < sorted.length; ) {
-    const cur = sorted[i];
-    if (cur.kind !== 'tool' || isSpecialTrace(cur.step)) {
-      out.push(cur);
-      i++;
-      continue;
-    }
-    let j = i + 1;
-    while (j < sorted.length) {
-      const nx = sorted[j];
-      if (nx.kind !== 'tool' || isSpecialTrace(nx.step)) {
-        break;
-      }
-      j++;
-    }
-    const size = j - i;
-    const gid = grouping && size >= 2 ? `g:${i}:${cur.step.id}` : null;
-    for (let k = i; k < j; k++) {
-      const t = sorted[k];
-      if (t.kind !== 'tool') {
-        continue;
-      }
-      out.push({ ...t, gid, gpos: k - i, gsize: size });
-    }
-    i = j;
+/** 统一时间线：正文段 / 思考段 / 待办 / 子智能体 / 合并组 / 单步行（纯函数 buildTimeline） */
+const timeline = computed(() =>
+  buildTimeline({
+    textSegs: normalizeTextSegs({
+      textSegs: props.turn.textSegs,
+      bufText: props.turn.bufText,
+      answerHtml: props.turn.answerHtml,
+      streamDone: props.turn.streamDone
+    }),
+    thinkSegs: thinkSegsView.value,
+    steps: props.turn.steps,
+    subagentMode: props.subagentMode,
+    isSpecial: isSpecialTrace
+  })
+);
+function itemKey(it: ReturnType<typeof buildTimeline>[number]): string {
+  switch (it.kind) {
+    case 'text':
+      return 'tx-' + it.seg.id;
+    case 'think':
+      return 'th-' + it.seg.id;
+    case 'todo':
+    case 'subagent':
+    case 'single':
+      return 'st-' + it.step.id;
+    case 'group':
+      return it.gid;
   }
-  // 渲染仍只给可见步骤（sIdx=-1 的属于中段折叠区），思考段始终在
-  return out.filter((it) => it.kind === 'think' || it.sIdx >= 0);
-});
+}
+/** Q9：过程区是否有真实内容——live 未完成也算（运行中要看进度），终态看时间线（含正文段）。
+ *  多审 P2-6：整轮收起藏不了子智能体摘要，就不把它算作可折叠内容（否则状态条是无效按钮）。 */
+const hasProcess = computed(
+  () => live.value || timeline.value.some((it) => it.kind !== 'text' && it.kind !== 'subagent')
+);
 
+/** 首次调用（挂载即终态=历史回放）只自动展开，不滚动/闪烁（多审 P2-2） */
+let autoOpenInitial = true;
+/** Q5-1：终态含失败时自动展开失败组并停在首个失败步骤（每个组只强开一次，用户手动收起后不再强开） */
+watch(
+  [timeline, () => props.turn.phase, () => props.turn.steps.map((s) => s.status).join(',')],
+  () => {
+    nextTick(autoOpenFailures);
+  },
+  { immediate: true }
+);
 
-/** Q9：过程区是否有真实内容——live 未完成也算（运行中要看进度），终态看时间线（含思考段） */
-const hasProcess = computed(() => live.value || timeline.value.length > 0);
+/** 组行/单步行辅助（文案与图标来自 turnTimeline 纯函数） */
+function isStepRunning(s: AssistantStep): boolean {
+  // 2026-12-21 多审 P1-1：只有直播相位才算「进行中」；停止/报错/等确认/历史回放里
+  // status 仍是 run 的步骤不再转圈/扫光，改走中性当前步骤文案（不带「已」也不冒充完成）
+  return live.value && s.status === 'run';
+}
+function groupStatsText(it: { steps: AssistantStep[]; gid: string }): string {
+  const stats = buildTurnStats(it.steps);
+  const running = live.value && it.steps.some((s) => s.status === 'run');
+  const text = formatTurnStats(stats, { running });
+  if (text) {
+    return text;
+  }
+  // 多审 P2-3：全失败纯改文件组不退回「工具」（失败步不计数但仍是改文件语义）
+  return isPureFileGroup(it.steps) && groupFailCount(it.steps) > 0 ? '已修改 0 文件' : '工具';
+}
+function groupRunningStep(it: { steps: AssistantStep[] }): AssistantStep | undefined {
+  return live.value ? it.steps.find((s) => s.status === 'run') : undefined;
+}
+function groupPausedStep(it: { steps: AssistantStep[] }): AssistantStep | undefined {
+  return live.value ? undefined : it.steps.find((s) => s.status === 'run');
+}
+function groupIconName(it: { steps: AssistantStep[] }): string {
+  return groupIconKind(it.steps);
+}
+function fileChips(it: { steps: AssistantStep[] }): { shown: string[]; rest: number } {
+  // Q3-1：手机档放不下 → 只留 1 个文件名，其余折成「+N」（电脑屏最多 3 个）
+  return groupFilePaths(it.steps, isNarrow.value ? 1 : 3);
+}
+function runningStepText(s: AssistantStep): string {
+  const verb = runningVerbOf(s);
+  const target = stepTargetText(s);
+  return target && target !== verb ? `${verb} ${target}` : verb;
+}
+function kidVerbText(s: AssistantStep): string {
+  return kidVerbOf(s);
+}
+function kidIconName(s: AssistantStep): string {
+  // 失败步一律圆叉（与单步行同口径；旧模板失败命令画 circle-x，不画终端图标）
+  if (s.status === 'err') {
+    return 'circle-x';
+  }
+  if (toolCategory(s.name) === 'exec') {
+    return 'terminal';
+  }
+  if (s.name === 'web_search' || /^search_/.test(s.name)) {
+    return 'search';
+  }
+  return 'wrench';
+}
+function singleIconName(s: AssistantStep): string {
+  if (s.status === 'err') {
+    return 'circle-x';
+  }
+  const cat = toolCategory(s.name);
+  if (cat === 'exec') {
+    return 'terminal';
+  }
+  if (cat === 'read') {
+    return 'search';
+  }
+  if (cat === 'write') {
+    return 'pencil';
+  }
+  return 'wrench';
+}
+function canOpenStep(s: AssistantStep): boolean {
+  return isTerminal.value && !!(s.resultFull || s.argsText);
+}
+function toggleStep(id: string) {
+  const s = new Set(openSteps.value);
+  if (s.has(id)) {
+    s.delete(id);
+  } else {
+    s.add(id);
+  }
+  openSteps.value = s;
+}
+function onKidClick(s: AssistantStep) {
+  if (canOpenStep(s)) {
+    toggleStep(s.id);
+  }
+}
+const isNarrow = ref(false);
+function syncNarrow() {
+  isNarrow.value =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 430px)').matches;
+}
+function onChipClick(e: Event, path: string) {
+  e.stopPropagation();
+  if (isNarrow.value) {
+    return;
+  }
+  openTurnFile(path);
+}
 
 /* 题6 甲（2026-11-06）：思考段不再编号——序号只表示「第几段」，对用户无信息量，
    三个参照仓（ZCode/cline/assistant-ui）也都不编号。多段就是多行，按时间顺序排。 */
@@ -2277,139 +2466,25 @@ function segLabel(seg: ThinkSeg): string {
   return '正在思考…';
 }
 
-/** Q6-B：过程区统计行（已查阅 N 项，已执行 N 命令，已修改 N 文件）；没有数据不渲染 */
-const procStats = computed(() => buildTurnStats(props.turn.steps));
-const procStatsText = computed(() => formatTurnStats(procStats.value));
-
 /** Q9 思考中断灰态（逐段判定：cut 类=去呼吸动画、灰字） */
 function segCut(seg: ThinkSeg): boolean {
   return props.turn.phase === 'stopped' && !seg.done;
 }
 
-function shortArgs(step: AssistantStep): string {
-  // 写文件三件：只给路径（正文/原文可能几百行，摘要里出现「内容 # 标题…」既长又没信息）
-  if (isFileWriteStep(step)) {
-    const path = fileArgPath(step.argsText);
-    return path.length > 60 ? path.slice(0, 60) + '…' : path;
-  }
-  if (step.name === 'list_files') {
-    return '本会话文件夹';
-  }
-  // 批I 零技术词：JSON 英文键名→中文摘要（mission_id→任务 等）；非 JSON 原样截断
-  const s = summarizeArgs(step.argsText);
-  return s.length > 60 ? s.slice(0, 60) + '…' : s;
-}
-
-function toggleStep(id: string) {
-  if (!isTerminal.value) {
-    return;
-  }
-  const s = new Set(openSteps.value);
-  if (s.has(id)) {
-    s.delete(id);
-  } else {
-    s.add(id);
-  }
-  openSteps.value = s;
-}
-
-/* ---- Q6 甲（2026-11-07 拍板，照 ZCode）：工具分组 + 三段式详情 ---- */
-
-/** 组默认收起（运行中也不自动展开）；批12 折叠案1：运行中可点开/收起，进度看组头当前步骤 */
-const openGroups = ref(new Set<string>());
-const groupSteps = computed(() => {
-  const m = new Map<string, AssistantStep[]>();
-  for (const it of timeline.value) {
-    if (it.kind === 'tool' && it.gid) {
-      const arr = m.get(it.gid);
-      if (arr) {
-        arr.push(it.step);
-      } else {
-        m.set(it.gid, [it.step]);
-      }
-    }
-  }
-  return m;
-});
-function groupIsOpen(gid: string): boolean {
-  return openGroups.value.has(gid);
-}
-function toggleGroup(gid: string) {
-  const s = new Set(openGroups.value);
-  if (s.has(gid)) {
-    s.delete(gid);
-  } else {
-    s.add(gid);
-  }
-  openGroups.value = s;
-}
-/** 收起且组内还有步骤在跑：组头改说「正在 <当前步骤> · N 项」，不让进度消失 */
-function groupRunningStep(gid: string): AssistantStep | undefined {
-  return (groupSteps.value.get(gid) ?? []).find((s) => s.status === 'run');
-}
-function groupHeadBusy(gid: string): boolean {
-  return !groupIsOpen(gid) && !!groupRunningStep(gid);
-}
-function groupHeadText(gid: string): string {
-  const steps = groupSteps.value.get(gid) ?? [];
-  if (!groupIsOpen(gid)) {
-    const running = steps.find((s) => s.status === 'run');
-    if (running) {
-      const brief = shortArgs(running);
-      return `正在 ${running.verb}${brief ? ' · ' + brief : ''} · ${steps.length} 项`;
-    }
-  }
-  return groupCatText(gid);
-}
-function groupFailCount(gid: string): number {
-  return (groupSteps.value.get(gid) ?? []).filter((s) => s.status === 'err').length;
-}
-/** 代码席 P1（2026-11-09）：状态面板「在对话中定位」落到组内非首步时，该行不在 DOM 里，
- *  MsgFlow 只能展开中段折叠、查不到元素就静默返回。这里在展开步骤的同时把组也全打开，
- *  组身回到 DOM 后 MsgFlow 的 nextTick 重查才能命中。 */
+/** 状态面板跳步骤（dcs-expand-steps）：整轮展开并打开所有行（无整轮折叠/中段折叠） */
 function expandAllSteps() {
-  pinUserFold();
   folded.value = false;
-  stepsAll.value = true;
-  nextTick(() => {
-    openGroups.value = new Set(groupSteps.value.keys());
-  });
-}
-function expandMidfold() {
-  pinUserFold();
-  folded.value = false;
-  stepsAll.value = true;
-}
-function groupDurText(gid: string): string {
-  const ms = (groupSteps.value.get(gid) ?? []).reduce((n, s) => n + (s.durMs || 0), 0);
-  if (!ms) {
-    return '—';
+  const s = new Map(rowOpen.value);
+  for (const it of timeline.value) {
+    if (it.kind === 'group') {
+      s.set(it.gid, true);
+    } else if (it.kind === 'single' || it.kind === 'todo') {
+      s.set(it.step.id, true);
+    }
   }
-  return ms >= 1000 ? (ms / 1000).toFixed(1) + ' 秒' : Math.round(ms) + ' 毫秒';
+  rowOpen.value = s;
 }
-/** 组头的人话标题与图标：同类工具的叫法按类目收（ZCode 的 Explore / Execute / Changes 同款），
- *  词典里没有的工具退回它自己的动词，不硬编造类目名 */
-const GROUP_META: Record<string, { title: string; icon: string }> = {
-  web_search: { title: '联网搜索', icon: 'globe' },
-  read_file: { title: '读文件', icon: 'file' },
-  write_file: { title: '写文件', icon: 'file' },
-  edit_file: { title: '改文件', icon: 'file' },
-  list_files: { title: '列目录', icon: 'file' },
-  doc_toolbox: { title: '文档工具箱', icon: 'file' },
-  execute: { title: '运行脚本', icon: 'play-circle' },
-  // 运行环境板 v2.3 三层时钟（2026-12-09）：查后台脚本结果（和运行脚本同类目）
-  job_output: { title: '查任务结果', icon: 'play-circle' },
-  convert_document: { title: '转成 PDF', icon: 'file' },
-  search_knowledge: { title: '知识库', icon: 'book' },
-  todo_write: { title: '任务清单', icon: 'check-circle' },
-  submit_plan: { title: '计划', icon: 'flag' }
-};
-function groupCatText(gid: string): string {
-  return categorySummary((groupSteps.value.get(gid) ?? []).map((s) => s.name)) || '工具';
-}
-function groupCatCount(gid: string): number {
-  return new Set((groupSteps.value.get(gid) ?? []).map((s) => toolCategory(s.name))).size;
-}
+
 /** 失败原因（Q10：虚线下划线 + 原因，不静默变完成）：优先工具返回里的 message，再退回原文 */
 function stepErrReason(step: AssistantStep): string {
   if (step.name === 'ask_user') {
@@ -2424,19 +2499,6 @@ function shortErrReason(step: AssistantStep): string {
   const s = stepErrReason(step).replace(/^错误[:：]\s*/, '');
   return s.length > 46 ? s.slice(0, 46) + '…' : s;
 }
-function groupIcon(name: string): string {
-  if (GROUP_META[name]) {
-    return GROUP_META[name].icon;
-  }
-  if (name.startsWith('analytics_')) {
-    return 'chart';
-  }
-  if (name.startsWith('query_')) {
-    return 'database';
-  }
-  return 'wrench';
-}
-
 /** 三段式详情：参数段（键值对，最多 8 对） */
 function toolParams(step: AssistantStep) {
   const pairs = argPairs(step.argsText);
@@ -2787,12 +2849,6 @@ function copyAndFlash(btn: Element, text: string, label: string): void {
 </script>
 
 <style lang="scss" scoped>
-.subagent-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 4px 0;
-}
 html[data-palette='zcode'] .dcs-turn {
   --turn-warn-border: color-mix(in srgb, var(--color-warning) 35%, transparent);
 }
@@ -3383,21 +3439,6 @@ html[data-palette='zcode'] .dcs-turn {
     color: var(--dcs-text-secondary);
   }
 }
-@keyframes dcs-tool-in {
-  from {
-    opacity: 0;
-    transform: translateY(2px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .dcs-turn .tool {
-    animation: none;
-  }
-}
 @keyframes dcs-istk {
   50% {
     opacity: 0.35;
@@ -3428,161 +3469,21 @@ html[data-palette='zcode'] .dcs-turn {
     transform: rotate(360deg);
   }
 }
-/* 折叠态偷看行（原型 tpeek/fpeekrow L338-346）
-   Q18：单行 → 两行。max-height 正好 2×20px；贴底对齐让「最新想到的那句」始终在窗口里，
-   超出的旧文本从上方裁掉（有没有裁由 .fade-t 决定：真裁了才做顶部渐隐，
-   否则第一行会被拦腰切断，看起来像渲染坏了）。短文本仍只占一行，不会白留 20px。 */
-.tpeek {
+/* ===== 过程行时间线（2026-12-20 拍板 Q1–Q7）：正文段 / 思考 / 待办 / 子智能体 / 过程行按事件顺序交错 ===== */
+.tl {
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  max-height: 40px;
-  overflow: hidden;
-  font-size: 12px;
-  line-height: 20px;
-  color: var(--dcs-text-placeholder);
-  cursor: pointer;
-  border-radius: 6px;
-  padding: 0 4px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-
-  &.fade-t {
-    -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14px);
-    mask-image: linear-gradient(180deg, transparent 0, #000 14px);
-  }
-
-  &:hover {
-    box-shadow: inset 0 0 0 1px var(--dcs-border-color-light);
-  }
+  gap: 13px;
+  margin-top: 13px;
+  min-width: 0;
 }
-/* Q17 空窗占位：过程区还没有任何一行时显示。放在 .proc 里时左起点=14px（容器 padding），
-   图标 14 + gap 8 → 文字与思考正文同起点（36px），不会看起来像另一套缩进 */
-.twait {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 0;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dcs-text-secondary);
+.tl > .bub {
+  margin-top: 0;
 }
-/* 折叠态复用 .tpeek：Q18 起父级是「两行贴底」的纵向 flex，这一行要改回横排一行 */
-.tpeek.twait {
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 6px;
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-.fpeekrow {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--dcs-color-danger);
-  background: var(--el-bg-color);
-  border: 1px solid #fbc4c4;
-  border-radius: 8px;
-  padding: 3px 10px;
-  cursor: pointer;
-  width: fit-content;
-
-  &:hover {
-    box-shadow: inset 0 0 0 1px #f19898;
-  }
-}
-/* 过程区（原型 .proc L356-359）：左挂时间线圆点 + 末尾收尾线；瞬时开合，不做高度动画 */
-.proc-wrap {
-  display: none;
-
-  &.open {
-    display: block;
-  }
-  > .proc-clip {
-    min-height: 0;
-    overflow: visible;
-  }
-}
-/* Q6-B：过程区统计行（ZCode：已查阅 N 项，已执行 N 命令，已修改 N 文件） */
-.proc-stats {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 2px 0 7px;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 12px;
-  color: var(--dcs-text-secondary);
-  cursor: pointer;
-  text-align: left;
-
-  &:hover {
-    color: var(--dcs-text-primary);
-  }
-  .ps-fold {
-    margin-left: auto;
-    color: var(--dcs-text-placeholder);
-    opacity: 0;
-    transition: opacity 0.15s;
-  }
-  &:hover .ps-fold,
-  &:focus-visible .ps-fold {
-    opacity: 1;
-  }
-  @media (hover: none) {
-    .ps-fold {
-      opacity: 0.35;
-    }
-  }
-}
-/* Q6-B：透明过程区 + 1px 左导线（去掉原圆点时间线与白卡片） */
-.proc {
-  position: relative;
-  margin-left: 4px;
-  padding-left: 12px;
-  border-left: 1px solid var(--dcs-border-color-lighter);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-
-  &::after {
-    content: '';
-    border-top: 1px solid var(--dcs-border-color-lighter);
-    margin: 12px 0 0 -12px;
-  }
-  /* Q17：一条过程行都没有时不画收尾线——空窗期凭空一条横线更像「内容丢了」 */
-  &.proc-empty::after {
-    content: none;
-  }
-  /* Q12-③ 中段折叠行（首尾保留之间的「⋯ 另外 N 步」） */
-  .midfold {
-    align-self: flex-start;
-    border: none;
-    background: none;
-    padding: 3px 6px;
-    margin-left: 0;
-    font-size: 12px;
-    color: var(--dcs-text-placeholder);
-    cursor: pointer;
-    border-radius: 6px;
-
-    &:hover {
-      color: var(--el-color-primary);
-      background: var(--el-fill-color-light);
-    }
-  }
-}
-.proc-live {
-  padding: 8px 0 0;
-  font-size: 12px;
-  color: var(--dcs-text-placeholder);
-  font-variant-numeric: tabular-nums;
-}
+/* 思考行（Q2-1）：单独一行，不参与合并；保持 12 号样式，仅去掉旧容器 margin */
 .think {
-  margin: 1px 0 7px;
+  margin: 0;
+  min-width: 0;
 
   .tk-h {
     display: flex;
@@ -3590,9 +3491,10 @@ html[data-palette='zcode'] .dcs-turn {
     gap: 8px;
     border: none;
     background: none;
-    padding: 2px 0;
+    padding: 0;
     cursor: pointer;
     font-size: 12px;
+    line-height: 20px;
     color: var(--dcs-text-secondary);
     width: 100%;
 
@@ -3610,9 +3512,6 @@ html[data-palette='zcode'] .dcs-turn {
     .tk-t.cut {
       color: var(--dcs-text-placeholder);
     }
-    /* Q14 块内「停止思考」已删：停止入口收敛到聊天框那一个按钮（ZCode 同款） */
-    /* 展开钮默认隐、hover/展开时显（原型 tk-c L529-530） */
-    /* Q16：右侧「剩余量 + 箭头」成组靠右，箭头不再被提示文字挤到中间 */
     .tk-r {
       margin-left: auto;
       display: inline-flex;
@@ -3629,8 +3528,6 @@ html[data-palette='zcode'] .dcs-turn {
     .tk-c.on {
       opacity: 1;
     }
-    /* Q17 触屏没有 hover：收起态箭头常显 35%，否则「可展开」这条唯一线索永远看不到；
-       桌面仍保持 hover 才显（ZCode 同款，避免每行右侧多一个符号显吵） */
     @media (hover: none) {
       .tk-c {
         opacity: 0.35;
@@ -3640,14 +3537,10 @@ html[data-palette='zcode'] .dcs-turn {
       color: var(--dcs-text-primary);
     }
   }
-  /* Q13 流式摘要小窗：独占整行（max-height 5 行，12px×18px 行高 → 90px），
-     宽度=内容列-22 缩进；Q16 起遮罩改为动态，见 .fade-t / .fade-b */
   .tk-live {
     margin: 2px 0 3px 22px;
     max-height: 90px;
     overflow-y: auto;
-    /* Q16：11.5px + placeholder 灰在真机上只有 3.03:1，几乎看不清；12px/18px 整数行高
-       与点开态（.tk-b 12px）统一，灰阶抬到 secondary（实测 4.93:1） */
     font-size: 12px;
     line-height: 18px;
     color: var(--dcs-text-secondary);
@@ -3659,8 +3552,6 @@ html[data-palette='zcode'] .dcs-turn {
       display: none;
     }
   }
-  /* Q16 动态遮罩：只在那一侧还有内容时渐隐。贴底=底部不再压暗（原来 55% 起的静态渐隐
-     正好把「最新想到的一行」压成半透明，边跟边看不清）。 */
   .tk-live.fade-b,
   .tk-b.fade-b {
     -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 16px), transparent 100%);
@@ -3680,10 +3571,8 @@ html[data-palette='zcode'] .dcs-turn {
     margin: 2px 0 2px 22px;
     padding-left: 12px;
     border-left: 1px solid var(--dcs-border-color-light);
-    /* Q15：300 → 306——12px×1.7=20.4，306 正好 15 行整，收尾不再切出半行 */
     max-height: 306px;
     overflow-y: auto;
-    /* Q15：滚动条常显。原先是系统 overlay 规则，静止时柄会淡出，看不出还能往下滚 */
     scrollbar-width: thin;
     scrollbar-color: var(--dcs-border-color) transparent;
     &::-webkit-scrollbar {
@@ -3702,7 +3591,6 @@ html[data-palette='zcode'] .dcs-turn {
     font-size: 12px;
     line-height: 1.7;
     color: var(--dcs-text-placeholder);
-    /* Q2 甲：纯文本保留换行/缩进（原来是 markdown 段落渲染） */
     white-space: pre-wrap;
 
     :deep(p) {
@@ -3751,277 +3639,438 @@ html[data-palette='zcode'] .dcs-turn {
     opacity: 1;
   }
 }
-/* Q6 甲（2026-11-07 拍板，照 ZCode）：连续同类工具组头——次数 / 合计耗时 / 失败数；
-   点组头展开组内明细，单次调用不建组。组内行缩进一级，一眼看出从属关系。 */
-.tgh {
+/* 过程行 / 合并组行（Q1-1/Q3-1/Q5-1/Q6-1/Q7-1）：ZCode 数值 14px / #5a5a5a / 行高 24 / 图标 16 / 间距 8 */
+.titem {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.prow {
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: fit-content;
+  gap: 8px;
+  min-height: 24px;
+  width: 100%;
   max-width: 100%;
-  margin: 2px 0;
-  padding: 2px 6px 2px 2px;
+  margin: 0;
+  padding: 0;
   border: 0;
   background: none;
-  border-radius: 6px;
+  font: inherit;
   font-size: 14px;
+  line-height: 24px;
   color: var(--dcs-text-secondary);
+  text-align: left;
   cursor: pointer;
+  border-radius: 4px;
+  min-width: 0;
 
-  &:hover {
-    background: rgba(127, 127, 127, 0.09);
+  &:hover,
+  &:focus-visible {
+    color: var(--dcs-text-primary);
   }
   &:focus-visible {
     outline: 2px solid var(--el-color-primary-light-5);
   }
-  .tgh-n {
-    font-weight: 500;
-  }
-  .tgh-m {
-    color: var(--dcs-text-placeholder);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-  }
-  .tgh-c {
-    margin-left: 2px;
-    color: var(--dcs-text-placeholder);
+}
+.prow-ic {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.prow-txt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  /* 不撑满整行：文件名 chips 与箭头紧跟文字（对齐 ZCode 红框 4），不右对齐留大空格 */
+  flex: 0 1 auto;
+}
+.prow-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prow-fail {
+  flex: none;
+  color: var(--dcs-color-danger);
+  font-size: 14px;
+}
+.prow-chev {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-foreground-subtlest, var(--dcs-text-placeholder));
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.prow:hover .prow-chev,
+.prow:focus-visible .prow-chev,
+.prow.is-open .prow-chev {
+  opacity: 1;
+}
+@media (hover: none) {
+  .prow-chev {
+    opacity: 0.35;
   }
 }
-.tool.in-grp {
-  /* Q10 左导线：组内明细缩进一级，14px 导线标出从属关系 */
-  margin-left: 14px;
-  padding-left: 10px;
+/* 纯改文件行的文件 chips（Q3-1）：文件图标 + 文件名，最多 3 个 +N */
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.fchip-ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: block;
+}
+.fchip-n {
+  color: var(--dcs-text-primary);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fchip-n.clickable {
+  cursor: pointer;
+}
+.fchip-n.clickable:hover {
+  text-decoration: underline;
+}
+.fchip-more {
+  color: var(--dcs-text-placeholder);
+  font-size: 14px;
+  flex: none;
+}
+.kdiff {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+
+  .add {
+    color: #16a34a;
+    font-weight: 600;
+  }
+  .del {
+    color: var(--dcs-color-danger);
+    font-weight: 600;
+  }
+}
+/* 展开明细（Q5-1）：左导线 + 限高约 16 行（16*24 + 15*8 = 504px）内部滚动 */
+.prow-detail {
+  margin: 8px 0 0 8px;
+  padding: 4px 0 4px 16px;
   border-left: 1px solid var(--dcs-border-color-light);
+  max-height: 504px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dcs-border-color) transparent;
 }
+.kid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--dcs-text-secondary);
+  min-width: 0;
 
-/* Q10：MCP / 待办轨迹行也能被失败定位（expandFail 与 MsgFlow 跳转） */
-.trow.flash {
-  outline: 2px solid var(--dcs-color-danger);
-  outline-offset: 2px;
-  border-radius: 4px;
+  &.clickable {
+    cursor: pointer;
+  }
+  .kic {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    color: var(--dcs-text-placeholder);
+  }
+  .kv {
+    flex: none;
+  }
+  .kn {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--dcs-text-primary);
+  }
+  .kc {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--dcs-text-placeholder);
+  }
+  .kerr {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--dcs-color-danger);
+  }
+  .fchip-n {
+    font-size: 14px;
+  }
 }
-
-.tool {
+.kid.kfail {
+  color: var(--dcs-color-danger);
+  .kic,
+  .kv,
+  .kn {
+    color: var(--dcs-color-danger);
+  }
+}
+.shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--dcs-text-secondary) 0%,
+    var(--color-foreground-subtlest, var(--dcs-text-placeholder)) 34%,
+    var(--dcs-text-secondary) 50%,
+    var(--color-foreground-subtlest, var(--dcs-text-placeholder)) 66%,
+    var(--dcs-text-secondary) 100%
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: sd-row-shimmer 1.6s linear infinite;
+}
+@keyframes sd-row-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+    color: var(--dcs-text-secondary);
+  }
+}
+/* 单步行（Q7-1）：文件行 / 非文件行共用 .prow，明细复用 .s-det */
+.tool.prow-single {
   display: flex;
   flex-direction: column;
   gap: 2px;
   font-size: 14px;
+  min-width: 0;
 
-  .th {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    min-height: 24px;
-    line-height: 24px;
-    color: var(--dcs-text-secondary);
-    border-radius: 4px;
-    width: fit-content;
-    max-width: 100%;
-
-    &.clickable {
-      cursor: pointer;
-    }
-    &:focus-visible {
-      outline: 2px solid var(--el-color-primary-light-5);
-    }
-  }
-  .s-cat {
-    flex: none;
-    color: var(--dcs-text-placeholder);
-    font-size: 12px;
-  }
-  .s-verb {
-    font-weight: 500;
-  }
-  /* Q6-B：文件行（ZCode 原版 SVG 文件图标 + 文件名 + 行差） */
-  .ficon {
-    width: 16px;
-    height: 16px;
-    flex: none;
-    display: block;
-  }
-  .s-file {
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--dcs-text-regular);
-    font-size: 13px;
-  }
-  .s-diff {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    flex: none;
-
-    .add {
-      color: #16a34a;
-      font-weight: 500;
-    }
-    .del {
-      color: var(--dcs-color-danger);
-      font-weight: 500;
-      margin-left: 2px;
-    }
-  }
-  /* Q10 失败原因：虚线下划线的「失败」后面跟一句真实原因，不静默变完成 */
-  .s-why {
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--dcs-color-danger);
-    font-size: 12px;
-  }
-  /* ckys3 题1 案1：慢工具真实进度小字——左蓝边一行，安静不抢动词；
-     数字用等宽变体防 2→10 秒跳变时行宽抖动 */
-  .tprog {
-    margin-left: 25px;
-    padding-left: 8px;
-    border-left: 2px solid var(--el-color-primary-light-5);
-    color: var(--dcs-text-placeholder);
-    font-size: 11px;
-    line-height: 1.5;
-    font-variant-numeric: tabular-nums;
-    width: fit-content;
-  }
-  /* Q10 单步耗时（≥1s 才显示；灰细字不抢动词） */
-  .s-dur {
-    color: var(--dcs-text-placeholder);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-  }
-  .s-exp {
-    margin-left: auto;
-    font-size: 11px;
-    color: var(--dcs-text-placeholder);
-  }
-  /* Q6 甲（2026-11-07 拍板，照 ZCode）：三段式详情——参数 / 结果 / 错误；
-     限高 240px 内滚，原始 JSON 收进第二层折叠（不再一上来铺一屏深色 JSON） */
   .s-det {
-    margin: 4px 0 2px 25px;
-    max-height: 240px;
-    overflow: auto;
-    border: 1px solid var(--dcs-border-color-light);
-    border-radius: var(--dcs-radius-sm, 8px);
-    background: rgba(127, 127, 127, 0.05);
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    font-size: 12px;
-    line-height: 1.6;
-
-    /* 2026-11-09：数据卡（rows 型结果）搬进这里后，240px 限高会把它裁成一条缝、
-       还要在大表里再滚一层——带数据卡时放开限高，滚动交给卡自己的长表折叠 */
+    margin: 4px 0 2px 8px;
+  }
+  /* Q5-1：单步行点开也走「左导线 + 限高约 16 行（504px）内部滚动」口径 */
+  > .s-det {
+    margin: 8px 0 0 8px;
+    padding: 4px 0 4px 16px;
+    max-height: 504px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 0;
+    border-left: 1px solid var(--dcs-border-color-light);
+    /* 抵掉 .s-det 基类的圆角（初始值 0；不写字面量 0px 免得撞令牌基线） */
+    border-radius: unset;
+    background: transparent;
+    font-size: 14px;
+    line-height: 24px;
     &.has-dc {
       max-height: none;
       overflow: visible;
     }
   }
-  .sd-h {
-    font-size: 11px;
-    color: var(--dcs-text-placeholder);
-    letter-spacing: 0.04em;
-    margin-bottom: 2px;
+  &.st-err .prow {
+    color: var(--dcs-color-danger);
   }
-  .sd-kv {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 12px;
+  &.st-err .prow-ic {
+    color: var(--dcs-color-danger);
   }
-  .sd-p {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    word-break: break-all;
+}
+/* 单步 / 明细内通用小件（沿用旧 .tool 内规则，提为顶层） */
+.s-why {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dcs-color-danger);
+  font-size: 12px;
+  flex: 0 1 auto;
+}
+.tprog {
+  margin-left: 24px;
+  padding-left: 8px;
+  border-left: 2px solid var(--el-color-primary-light-5);
+  color: var(--dcs-text-placeholder);
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  width: fit-content;
+}
+.s-dur {
+  color: var(--dcs-text-placeholder);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.s-det {
+  margin: 4px 0 2px 8px;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: var(--dcs-radius-sm, 8px);
+  background: rgba(127, 127, 127, 0.05);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  min-width: 0;
 
-    i {
-      font-style: normal;
-      color: var(--dcs-text-placeholder);
-    }
+  &.has-dc {
+    max-height: none;
+    overflow: visible;
   }
-  .sd-t {
+  &.kid-det {
+    margin: 2px 0 2px 0;
+  }
+}
+.sd-h {
+  font-size: 11px;
+  color: var(--dcs-text-placeholder);
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+.sd-kv {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.sd-p {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  word-break: break-all;
+
+  i {
+    font-style: normal;
+    color: var(--dcs-text-placeholder);
+  }
+}
+.sd-t {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--dcs-text-secondary);
+}
+.sd-err .sd-t {
+  color: var(--dcs-color-danger);
+}
+.sd-copy {
+  margin-top: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: 6px;
+  background: none;
+  color: var(--dcs-text-secondary);
+  font-size: 11px;
+  cursor: copy;
+}
+.sd-raw {
+  summary {
+    cursor: pointer;
+    color: var(--dcs-text-placeholder);
+    font-size: 11px;
+  }
+  pre {
+    margin: 6px 0 0;
+    max-height: 180px;
+    overflow: auto;
     white-space: pre-wrap;
-    word-break: break-word;
-    color: var(--dcs-text-secondary);
-  }
-  .sd-err .sd-t {
-    color: var(--dcs-color-danger);
-  }
-  .sd-copy {
-    margin-top: 4px;
-    padding: 1px 8px;
-    border: 1px solid var(--dcs-border-color-light);
-    border-radius: 6px;
-    background: none;
-    color: var(--dcs-text-secondary);
-    font-size: 11px;
-    cursor: copy;
-  }
-  .sd-raw {
-    summary {
-      cursor: pointer;
-      color: var(--dcs-text-placeholder);
-      font-size: 11px;
-    }
-    pre {
-      margin: 6px 0 0;
-      max-height: 180px;
-      overflow: auto;
-      white-space: pre-wrap;
-      word-break: break-all;
-      font-family: ui-monospace, Menlo, Consolas, monospace;
-      font-size: 11px;
-      color: var(--dcs-text-secondary);
-    }
-  }
-  .failword {
-    /* 原型 L537：红字+点状下划线（非胶囊） */
-    color: var(--dcs-color-danger);
-    font-size: 14px;
-    border-bottom: 1px dotted var(--dcs-color-danger);
-    cursor: copy;
-  }
-  .args {
-    margin-left: 25px;
-    font-size: 12px;
-    color: var(--dcs-text-placeholder);
-    font-family: ui-monospace, Menlo, Consolas, monospace;
     word-break: break-all;
-  }
-  /* 题7 甲：工具行是突然插进来的——补 200ms 淡入 + 2px 上移，不抢注意力 */
-  animation: dcs-tool-in 0.2s ease-out;
-  /* 运行/失败整行着色（原型 L369-371：st-run 主色+动词扫光 / st-err 红） */
-  &.st-run .th {
-    color: var(--el-color-primary);
-
-    .s-verb {
-      background: linear-gradient(90deg, #6b7280 25%, var(--el-color-primary) 50%, #6b7280 75%);
-      background-size: 200% 100%;
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-      /* 题9 甲：状态词统一 1.4s */
-      animation: dcs-sweep 1.4s linear infinite;
-    }
-  }
-  &.st-err .th {
-    color: var(--dcs-color-danger);
-  }
-  /* fpeekrow 点击定位：红描边 flash（原型 L347） */
-  &.flash {
-    outline: 2px solid var(--dcs-color-danger);
-    outline-offset: 2px;
-    border-radius: 6px;
-  }
-  &.st-ok .s-verb {
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 11px;
     color: var(--dcs-text-secondary);
+  }
+}
+.failword {
+  color: var(--dcs-color-danger);
+  font-size: 14px;
+  border-bottom: 1px dotted var(--dcs-color-danger);
+  cursor: copy;
+  flex: none;
+}
+/* 定位高亮（MsgFlow 跳步骤 / 失败自动展开） */
+.prow.flash,
+.kid.flash,
+.trow.flash {
+  outline: 2px solid var(--dcs-color-danger);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* 时间线尾部：运行中「工作中 N 分 N 秒」 */
+.proc-live {
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--dcs-text-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+/* 390：过程行允许折行/省略，不横向溢出；chips 最多展示 2 个由 JS/CSS 截断 */
+@media (max-width: 430px) {
+  .prow {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .prow-txt {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .prow-main {
+    white-space: normal;
+    word-break: break-word;
+  }
+  .chips {
+    flex-wrap: wrap;
+  }
+  .fchip-n {
+    max-width: 140px;
+  }
+  .kid {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .kid .kn,
+  .kid .kc,
+  .kid .kerr {
+    white-space: normal;
+    word-break: break-word;
+  }
+  .prow-detail {
+    margin-left: 4px;
+    padding-left: 12px;
   }
 }
 

@@ -1,5 +1,5 @@
 <template>
-  <div class="trow" :class="['st-' + status, { open }]">
+  <div class="trow" :class="['st-' + status, { open, 'is-todo': variant === 'todo' }]">
     <button
       type="button"
       class="trow-h"
@@ -38,8 +38,10 @@ withDefaults(
     open?: boolean;
     clickable?: boolean;
     title?: string;
+    /** Q4-1/Q7-1：待办行颜色与普通轨迹行相反（「待办」深、当前项/进度浅） */
+    variant?: 'default' | 'todo';
   }>(),
-  { meta: '', status: 'ok', open: false, clickable: true, title: '' }
+  { meta: '', status: 'ok', open: false, clickable: true, title: '', variant: 'default' }
 );
 defineEmits<{ toggle: [] }>();
 </script>
@@ -115,6 +117,16 @@ defineEmits<{ toggle: [] }>();
 .trow-detail {
   margin: 4px 0 2px 22px;
   min-width: 0;
+}
+/* Q4-1/Q7-1：待办行颜色翻转——「待办」深（#5a5a5a 档）、当前项与进度浅（#9e9e9e 档）；
+   放在 .st-err 之前：失败态仍以红色为准 */
+.trow.is-todo .trow-cat {
+  color: var(--dcs-text-secondary);
+}
+.trow.is-todo .trow-main,
+.trow.is-todo .trow-meta,
+.trow.is-todo .trow-chev {
+  color: var(--color-foreground-subtlest, var(--dcs-text-placeholder));
 }
 .st-err .trow-main,
 .st-err .trow-cat {

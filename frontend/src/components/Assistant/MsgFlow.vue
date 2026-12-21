@@ -1032,13 +1032,15 @@ function jumpToStep(stepId: string) {
   if (!flow) {
     return;
   }
-  const tryFlash = () => {
-    const el = flow.querySelector<HTMLElement>(`[data-step-id="${stepId}"]`);
+  const tryFlash = (scope?: HTMLElement | null) => {
+    const el =
+      (scope ? scope.querySelector<HTMLElement>(`[data-step-id="${stepId}"]`) : null) ??
+      flow.querySelector<HTMLElement>(`[data-step-id="${stepId}"]`);
     if (!el) {
       return false;
     }
     if (!el.offsetParent) {
-      // 回合处于折叠态（v-show 藏起）：通知该回合展开（TurnBlock 根监听，userFolded 防自动再收）
+      // 回合处于折叠态（v-show 藏起）：通知该回合展开（TurnBlock 根监听，onExpandFold 置 folded=false）
       el.closest('.dcs-turn')?.dispatchEvent(new CustomEvent('dcs-expand-fold'));
       nextTick(() => flashTo(el));
     } else {
@@ -1049,14 +1051,21 @@ function jumpToStep(stepId: string) {
   if (tryFlash()) {
     return;
   }
-  // 批1审查 P1：目标可能落在 >5 步回合的中段折叠区（DOM 缺席）——按 turns 序定位所属
-  // 回合，先令其展开全部步骤（TurnBlock 根监听 dcs-expand-steps 置 stepsAll）再重查；
-  // 回合若还整体折叠，重查命中后走上面的 dcs-expand-fold 分支
-  const idx = props.state.turns.findIndex((t) => t.steps.some((s) => s.id === stepId));
+  // 过程行时间线（2026-12-20 拍板 Q5-1）：明细里才出现的步骤先在所属回合展开对应过程行
+  // （dcs-expand-row, detail={stepId}），再按同一回合元素重查；整轮折叠时也一并展开。
+  // 多审 P2-4：HITL resume 会把原步骤对象复制进新回合（同 stepId 两处都有），优先最后一个命中回合。
+  const idx = props.state.turns.findLastIndex((t) => t.steps.some((s) => s.id === stepId));
   const turnEl = idx >= 0 ? flow.querySelectorAll<HTMLElement>('.dcs-turn')[idx] : null;
   if (turnEl) {
-    turnEl.dispatchEvent(new CustomEvent('dcs-expand-steps'));
-    nextTick(() => tryFlash());
+    turnEl.dispatchEvent(new CustomEvent('dcs-expand-row', { detail: { stepId } }));
+    nextTick(() => {
+      if (tryFlash(turnEl)) {
+        return;
+      }
+      // 兜底：旧展开事件（如组内未在时间线里找到的极端情况）
+      turnEl.dispatchEvent(new CustomEvent('dcs-expand-steps'));
+      nextTick(() => tryFlash(turnEl));
+    });
   }
 }
 /** DP-3 原型 statJumpConfirm：面板 waiting 态点头→待确认停靠区
@@ -1719,6 +1728,9 @@ defineExpose({ jumpToStep, jumpToConfirm });
 
 /* DP-3 跳转闪烁（原型 .flash：面板步骤行/确认卡跳转命中处高亮渐隐） */
 .dcs-flow :deep(.tool.flash),
+.dcs-flow :deep(.prow.flash),
+.dcs-flow :deep(.kid.flash),
+.dcs-flow :deep(.trow.flash),
 .dcs-flow :deep(.dcs-confirm.flash) {
   animation: dcs-jump-flash 1.5s ease-out;
 }
@@ -1735,6 +1747,9 @@ defineExpose({ jumpToStep, jumpToConfirm });
 }
 @media (prefers-reduced-motion: reduce) {
   .dcs-flow :deep(.tool.flash),
+  .dcs-flow :deep(.prow.flash),
+  .dcs-flow :deep(.kid.flash),
+  .dcs-flow :deep(.trow.flash),
   .dcs-flow :deep(.dcs-confirm.flash) {
     animation: none;
     background: var(--el-color-primary-light-8);

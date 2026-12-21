@@ -18,7 +18,10 @@ describe('被挡说明卡接线守卫', () => {
     expect(src).toMatch(/import\s+BlockedCapabilityCard\s+from\s+['"]\.\/BlockedCapabilityCard\.vue['"]/);
     expect(src).toMatch(/import\s*\{[^}]*blockedCardOfStep[^}]*\}\s*from\s*['"]\.\/blockedCapability['"]/);
     expect(src).toContain('<blocked-capability-card');
-    expect(src).toContain('v-else-if="blockedCardOf(it.step)"');
+    // 2026-12-20 过程行时间线（Q1/Q7）：单步行块用 <template v-else-if="it.kind === 'single'"> 包了一层，
+    // 卡片链在 template 内部重新起链——首分支必须是 v-if（写成 v-else-if 会报 no adjacent v-if，整页编译失败）
+    expect(src).toContain('<template v-else-if="it.kind === \'single\' && !folded">');
+    expect(src).toContain('v-if="blockedCardOf(it.step)"');
     expect(src).toContain(':block="blockedCardOf(it.step)"');
     expect(src).toContain(':thread-id="props.threadId ?? \'\'"');
     expect(src).toContain(':need="blockedNeedOf(it.step)"');

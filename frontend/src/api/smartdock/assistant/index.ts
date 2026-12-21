@@ -61,7 +61,7 @@ export interface AssistantMessage {
   model?: string;
   endReason?: string;
   totalTokens?: number;
-  /** 工具步骤 JSON（批J-4）：[{id,name,argsText,brief,status}]——历史回放恢复回合 stat/步骤行 */
+  /** 工具步骤 JSON（批J-4/Q5-A/过程行 Q1-1）：纯数组 [{id,name,argsText,brief,status}] 或对象 {"steps":[...],"thinkSegs":[...],"textMark":{"seq":N}}——历史回放恢复回合 stat/步骤行/正文位置 */
   toolSteps?: string | null;
   /** LLM 追问建议 JSON 数组（批5 Q7-3，assistant 行才有）：["q1","q2","q3"]，空=静态池 */
   followupSuggestions?: string | null;

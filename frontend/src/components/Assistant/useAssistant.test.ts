@@ -11,6 +11,8 @@ let liveHandlers: AguiHandlers | null = null;
 let resolveDone: ((r: 'finished' | 'error' | 'stopped' | 'disconnected') => void) | null = null;
 let stopCalls = 0;
 let lastInput: { resume?: Array<{ interruptId: string; status: string }>; forwardedProps?: Record<string, unknown> } | null = null;
+/** OCR 回修：捕获 client 选项，供测试触发断流重试（onRetry） */
+let clientOpts: { onRetry?: (attempt: number, delayMs: number, reason?: 'network' | 'stall') => void } | null = null;
 /** G1（2026-12-01 查漏板）：停止请求上行的 [threadId, runId]——验「只停对得上的那一轮」 */
 const stopRunCalls: Array<[string, string | undefined]> = vi.hoisted(() => []);
 /** Q7 D3 回执签发次数：用于验证 30 分钟缓存复用，不强制每轮换票 */
@@ -32,7 +34,9 @@ vi.mock('@/api/smartdock/ai', () => ({
 }));
 vi.mock('@/utils/auth', () => ({ getToken: () => 'test-token' }));
 vi.mock('@/api/smartdock/assistant/aguiClient', () => ({
-  createAguiClient: (_opts: unknown) => ({
+  createAguiClient: (_opts: unknown) => {
+    clientOpts = _opts as typeof clientOpts;
+    return {
     startTurn: (_input: unknown, handlers: AguiHandlers) => {
       liveHandlers = handlers;
       lastInput = _input as { resume?: Array<{ interruptId: string; status: string }>; forwardedProps?: Record<string, unknown> };
@@ -46,7 +50,8 @@ vi.mock('@/api/smartdock/assistant/aguiClient', () => ({
         done
       };
     }
-  })
+    };
+  }
 }));
 // 思考链路批(1008)：REST 桶 '@/api/smartdock/assistant' 会拉起 utils/request→router→window
 // （node 环境无 window，文件级导入失败=存量假红）——mock 掉恢复本文件可运行
@@ -151,6 +156,7 @@ beforeEach(() => {
   planStateResponder = null;
   lastInput = null;
   liveHandlers = null;
+  clientOpts = null;
   resolveDone = null;
   stopCalls = 0;
   stopRunCalls.length = 0;
@@ -191,6 +197,31 @@ describe('AGUI 事件桥', () => {
     expect(turn.phase).toBe('done');
     expect(turn.answerHtml).toContain('<strong>3 条</strong>');
     expect(a.historyRef.filter((m) => m.role === 'user')).toHaveLength(1);
+  });
+
+  it('断流重试重放正文：清掉旧 messageId→段映射，按重放内容重建正文段（OCR P1）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('重试正文');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    // 同类输入覆盖两段交错：两段都在未闭合时被重试打断
+    liveHandlers!.onTextStart?.('m1', 'assistant');
+    liveHandlers!.onTextDelta?.('m1', '旧的半截');
+    liveHandlers!.onTextStart?.('m2', 'assistant');
+    liveHandlers!.onTextDelta?.('m2', '旧的第二段');
+    expect(turn.textSegs).toHaveLength(2);
+
+    // AU-10 断流重试：onRetry 清空本轮累积，客户端随后用同一组 handlers 全量重播
+    clientOpts!.onRetry?.(1, 100, 'network');
+    expect(turn.textSegs).toHaveLength(0);
+    liveHandlers!.onTextStart?.('m1', 'assistant');
+    liveHandlers!.onTextDelta?.('m1', '重放后的正文');
+    liveHandlers!.onTextStart?.('m2', 'assistant');
+    liveHandlers!.onTextDelta?.('m2', '重放后的第二段');
+
+    expect(turn.textSegs).toHaveLength(2);
+    expect(turn.textSegs.map((s) => s.text)).toEqual(['重放后的正文', '重放后的第二段']);
   });
 
   it('工具失败判定与 RUN_ERROR 终态', async () => {
@@ -2166,3 +2197,152 @@ describe('第四档收尾卡「已自动执行 N 项操作」（写文件总板 
   });
 });
 
+
+
+describe('过程行时间线（2026-12-20 拍板 Q1-1）：正文分段 textSegs 与存档 textMark', () => {
+  it('实时：两段正文中间夹工具——各成一段、seq 与工具共用计数器递增、段末标 done 但不定稿', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('查一下');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onTextStart?.('m1', 'assistant');
+    liveHandlers!.onTextDelta?.('m1', '第一段');
+    liveHandlers!.onTextEnd?.('m1');
+    liveHandlers!.onToolStart?.('tc1', 'query_my_todos');
+    liveHandlers!.onToolResult?.('tc1', '{"total":1}');
+    liveHandlers!.onTextStart?.('m2', 'assistant');
+    liveHandlers!.onTextDelta?.('m2', '第二段');
+    liveHandlers!.onTextEnd?.('m2');
+    expect(turn.textSegs).toHaveLength(2);
+    expect(turn.textSegs[0]).toMatchObject({ text: '第一段', done: true });
+    expect(turn.textSegs[1]).toMatchObject({ text: '第二段', done: true });
+    expect(turn.textSegs[1].seq).toBeGreaterThan(turn.textSegs[0].seq);
+    expect(turn.steps[0].seq).toBeGreaterThan(turn.textSegs[0].seq);
+    expect(turn.steps[0].seq).toBeLessThan(turn.textSegs[1].seq);
+    expect(turn.streamDone).toBe(false);
+    expect(turn.bufText).toBe('第一段第二段');
+  });
+
+  it('实时：delta 先于 START 到达也不丢内容（补建一段）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('查一下');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onTextDelta?.('m1', '没有开始帧的正文');
+    expect(turn.textSegs).toHaveLength(1);
+    expect(turn.textSegs[0].text).toBe('没有开始帧的正文');
+    expect(turn.textSegs[0].done).toBe(false);
+    liveHandlers!.onTextEnd?.('m1');
+    expect(turn.textSegs[0].done).toBe(true);
+  });
+
+  it('实时：两段正文按 messageId 各归各段（交错 START 不串段）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('查一下');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onTextStart?.('m1', 'assistant');
+    liveHandlers!.onTextStart?.('m2', 'assistant');
+    liveHandlers!.onTextDelta?.('m1', 'A');
+    liveHandlers!.onTextDelta?.('m2', 'B');
+    liveHandlers!.onTextEnd?.('m1');
+    liveHandlers!.onTextEnd?.('m2');
+    expect(turn.textSegs.map((s) => s.text)).toEqual(['A', 'B']);
+    expect(turn.textSegs.map((s) => s.done)).toEqual([true, true]);
+  });
+
+  it('实时：空正文消息（START+END 无字）不留下空段', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('查一下');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onTextStart?.('m1', 'assistant');
+    liveHandlers!.onTextEnd?.('m1');
+    expect(turn.textSegs).toHaveLength(0);
+  });
+
+  it('回放：同一回合混着旧行（无 textMark）与新行（有 textMark）时旧正文不丢', () => {
+    const { a } = setup();
+    a.rebuildFromHistory([
+      { role: 'user', content: '问题' },
+      { role: 'assistant', content: '旧卡前句', toolSteps: JSON.stringify([{ id: 'c0', name: 'n', argsText: '', brief: '', status: 'ok' }]) },
+      {
+        role: 'assistant',
+        content: '新卡后总结',
+        toolSteps: JSON.stringify({ steps: [], thinkSegs: [], textMark: { seq: 3 } })
+      }
+    ]);
+    const t = a.state.turns[0];
+    expect(t.textSegs.map((s) => s.text).sort()).toEqual(['新卡后总结', '旧卡前句'].sort());
+    expect(t.textSegs.some((s) => s.text === '旧卡前句' && s.seq === Number.MAX_SAFE_INTEGER)).toBe(true);
+    expect(t.textSegs.some((s) => s.text === '新卡后总结' && s.seq === 3)).toBe(true);
+  });
+
+  it('回放：带 textMark 的存档按 seq 恢复正文段；老数据（无 textMark）合成单段排最后', () => {
+    const { a } = setup();
+    a.rebuildFromHistory([
+      { role: 'user', content: '问题' },
+      {
+        role: 'assistant',
+        content: '先查一下',
+        toolSteps: JSON.stringify({ steps: [], thinkSegs: [], textMark: { seq: 0 } })
+      },
+      {
+        role: 'assistant',
+        content: '查完了',
+        toolSteps: JSON.stringify({
+          steps: [{ id: 'c1', name: 'query_my_todos', argsText: '', brief: '', status: 'ok', seq: 2 }],
+          thinkSegs: [],
+          textMark: { seq: 3 }
+        })
+      }
+    ]);
+    const t = a.state.turns[0];
+    expect(t.textSegs).toHaveLength(2);
+    expect(t.textSegs[0]).toMatchObject({ text: '先查一下', seq: 0, done: true });
+    expect(t.textSegs[1]).toMatchObject({ text: '查完了', seq: 3, done: true });
+    expect(t.bufText).toBe('先查一下' + String.fromCharCode(10) + String.fromCharCode(10) + '查完了');
+    expect(t.steps[0].seq).toBe(2);
+    // 老数据：无 textMark → 不拆段，渲染层按单段排最后（textSegs 为空）
+    a.rebuildFromHistory([
+      { role: 'user', content: '问题' },
+      { role: 'assistant', content: '老回答', toolSteps: JSON.stringify([{ id: 'c1', name: 'n', argsText: '', brief: '', status: 'ok' }]) }
+    ]);
+    expect(a.state.turns[0].textSegs).toEqual([]);
+    expect(a.state.turns[0].bufText).toBe('老回答');
+  });
+});
+
+describe('多审 P1-2：运行中 edit_file 长参数不被 400 字截断（文件名与行差可解析）', () => {
+  it('超过 400 字的 edit_file 入参流式到达后仍是完整 JSON；普通工具仍按 400 字封顶', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('改文件');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onToolStart?.('tc-edit', 'edit_file');
+    const longOld = Array.from({ length: 40 }, (_, i) => `旧行${i}`).join('\n');
+    const longNew = Array.from({ length: 42 }, (_, i) => `新行${i}`).join('\n');
+    const payload = JSON.stringify({ path: 'docs/zh-CN.ts', old_text: longOld, new_text: longNew });
+    expect(payload.length).toBeGreaterThan(400);
+    // 按 100 字一段流式到达
+    for (let i = 0; i < payload.length; i += 100) {
+      liveHandlers!.onToolArgs?.('tc-edit', payload.slice(i, i + 100));
+    }
+    const step = turn.steps[0];
+    expect(step.argsText.length).toBe(payload.length);
+    const parsed = JSON.parse(step.argsText) as { path?: string; old_text?: string; new_text?: string };
+    expect(parsed.path).toBe('docs/zh-CN.ts');
+    expect(parsed.old_text).toBe(longOld);
+    expect(parsed.new_text).toBe(longNew);
+
+    liveHandlers!.onToolStart?.('tc-query', 'query_my_todos');
+    liveHandlers!.onToolArgs?.('tc-query', 'x'.repeat(1000));
+    const q = turn.steps.find((s) => s.id === 'tc-query')!;
+    expect(q.argsText.length).toBeLessThanOrEqual(400);
+  });
+});
