@@ -8,6 +8,15 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { AguiHandlers } from '@/api/smartdock/assistant/types';
 
+// 项目工作区（FE-2）：useAssistant 现引入 folderWorkspaceStore→folder API→request→router→window；node 环境需挡住这条请求链，断言不变
+vi.mock('@/api/smartdock/assistant/folder', () => ({
+  listFolders: vi.fn(async () => []),
+  getFolderInfo: vi.fn(async () => null),
+  renameFolder: vi.fn(),
+  pinFolder: vi.fn(),
+  archiveFolder: vi.fn(),
+  updateFolderIcon: vi.fn()
+}));
 vi.mock('@/api/smartdock/assistant/aguiClient', () => ({
   createAguiClient: (_opts: unknown) => ({
     startTurn: (_input: unknown, _handlers: AguiHandlers) => ({

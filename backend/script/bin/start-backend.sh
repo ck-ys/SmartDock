@@ -24,4 +24,8 @@ elif [ -z "${SMARTDOCK_AI_CONFIG_KEY:-}" ] || [ -z "${SMARTDOCK_MCP_HEADERS_KEY:
   exit 1
 fi
 
-exec java -Duser.timezone=GMT+8 -jar "$JAR" --server.port=8090 "$@"
+# 中文文件名与本地编码（D14）：JVM 参数与 locale 缺一不可，否则中文路径会 InvalidPathException
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+
+exec java -Duser.timezone=GMT+8 -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -jar "$JAR" --server.port=8090 "$@"

@@ -1,5 +1,6 @@
 package com.smartdock.assistant.controller;
 
+import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.service.AssistantActionService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
@@ -57,7 +58,8 @@ class AssistantConversationActiveScopeTest {
         query,
         mock(ConversationMetaService.class),
         new ActiveScopeResolver(tenantContext),
-        mock(com.smartdock.assistant.service.PersonalDataCleanupService.class));
+        mock(com.smartdock.assistant.service.PersonalDataCleanupService.class),
+        mock(com.smartdock.assistant.service.AssistantFolderService.class));
     private MockedStatic<LoginHelper> login;
 
     @BeforeEach
@@ -83,24 +85,62 @@ class AssistantConversationActiveScopeTest {
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
     }
 
+    private static AssistantConversation memberRow() {
+        AssistantConversation c = new AssistantConversation();
+        c.setId(501L);
+        c.setTenantId(TA);
+        c.setUserId(MEMBER);
+        c.setThreadId("th-member-own");
+        c.setStatus("ACTIVE");
+        return c;
+    }
+
     @Test
     void allScopesKeepMemberOwnConversations() {
-        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE")).thenReturn(List.of());
+        AssistantConversation row = memberRow();
+        List<AssistantConversation> rows = List.of(row);
+        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", null)).thenReturn(rows);
+        when(query.countConversations(TA, MEMBER, "ACTIVE", null)).thenReturn(1L);
         for (String scope : new String[]{"personal", "company", "tenant"}) {
             headers(scope, TA);
-            assertThat(controller.conversations(1, 20, null).getRows()).isEmpty();
+            var data = controller.conversations(1, 20, null, null);
+            assertThat(data.getRows())
+                .as("作用域=" + scope + " 时当前成员自己的会话行必须原样返回（不能因作用域头被过滤成空）")
+                .hasSize(1)
+                .containsExactly(row);
+            assertThat(data.getRows().get(0).getTenantId()).isEqualTo(TA);
+            assertThat(data.getRows().get(0).getUserId()).isEqualTo(MEMBER);
+            assertThat(data.getTotal()).isEqualTo(1L);
         }
-        verify(query, Mockito.times(3)).listConversations(TA, MEMBER, 20, 0, "ACTIVE");
+        verify(query, Mockito.times(3)).listConversations(TA, MEMBER, 20, 0, "ACTIVE", null);
+        verify(query, Mockito.times(3)).markRunState(rows, TA, MEMBER);
+        verify(query, Mockito.times(3)).countConversations(TA, MEMBER, "ACTIVE", null);
+        Mockito.verifyNoMoreInteractions(query);
+    }
+
+    @Test
+    void 跨租户租户头在三种作用域下均403且不查会话() {
+        for (String scope : new String[]{"personal", "company", "tenant"}) {
+            headers(scope, TB);
+            assertThatThrownBy(() -> controller.conversations(1, 20, null, null))
+                .as("作用域=" + scope + " 时 X-Active-Tenant 与生效租户不一致必须 403")
+                .isInstanceOf(ServiceException.class)
+                .satisfies(e -> {
+                    assertThat(((ServiceException) e).getCode()).isEqualTo(403);
+                    assertThat(e.getMessage()).contains("生效租户不一致");
+                });
+        }
+        verifyNoInteractions(query);
     }
 
     @Test
     void illegalScopeAndTenantMismatchRejected() {
         headers("bad", TA);
-        assertThatThrownBy(() -> controller.conversations(1, 20, null))
+        assertThatThrownBy(() -> controller.conversations(1, 20, null, null))
             .isInstanceOf(ServiceException.class)
             .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
         headers("tenant", TB);
-        assertThatThrownBy(() -> controller.conversations(1, 20, null))
+        assertThatThrownBy(() -> controller.conversations(1, 20, null, null))
             .isInstanceOf(ServiceException.class)
             .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(403));
         verifyNoInteractions(query);
@@ -111,7 +151,7 @@ class AssistantConversationActiveScopeTest {
         when(tenantContext.resolveTenantId(null)).thenThrow(new ServiceException("disabled", 403));
         for (String scope : new String[]{"personal", "company", "tenant"}) {
             headers(scope, TA);
-            assertThatThrownBy(() -> controller.conversations(1, 20, null))
+            assertThatThrownBy(() -> controller.conversations(1, 20, null, null))
                 .isInstanceOf(ServiceException.class)
                 .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(403));
         }

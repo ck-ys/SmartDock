@@ -87,7 +87,8 @@ class AssistantConversationStopWiringTest {
             mock(ConversationQueryService.class),
             mock(ConversationMetaService.class),
             scopeResolver,
-            mock(com.smartdock.assistant.service.PersonalDataCleanupService.class)
+            mock(com.smartdock.assistant.service.PersonalDataCleanupService.class),
+            mock(com.smartdock.assistant.service.AssistantFolderService.class)
         );
     }
 

@@ -91,10 +91,13 @@ services:
     container_name: smartdock-backend
     environment:
       TZ: Asia/Shanghai
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
       # 波 A 第 29 件实机验证发现：只读根 + tmpfs 的 /tmp 默认带 noexec，sqlite 的原生库
       # 加载不出来（工作区索引要用）。这里把 JVM 的临时目录挪到 /app/temp（下面单独挂的
       # 可执行 tmpfs），/tmp 继续保持 noexec。
-      JAVA_OPTS: "-Xms512m -Xmx2g -Djava.io.tmpdir=/app/temp"
+      # D14：中文文件名需要 UTF-8 文件系统编码；JVM 参数与 LANG/LC_ALL 同时兜底。
+      JAVA_OPTS: "-Xms512m -Xmx2g -Djava.io.tmpdir=/app/temp -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8"
       # JDBC 参数只留 PG 认识的 reWriteBatchedInserts(useUnicode/useSSL 是 MySQL 驱动参数, 全审 P1)
       SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_URL: jdbc:postgresql://postgres:5432/smartdock?reWriteBatchedInserts=true
       SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_USERNAME: postgres

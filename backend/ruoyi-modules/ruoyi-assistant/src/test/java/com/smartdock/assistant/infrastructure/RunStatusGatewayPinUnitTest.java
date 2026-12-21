@@ -8,13 +8,18 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -25,6 +30,10 @@ import static org.mockito.Mockito.when;
  * 本类钉三件事：① 集合原样透出（不丢不并）；② 空/无在途一律回空集（不返回 null，
  * 调用方无 NPE 面）；③ 回填口径与旧实现逐行一致（有在途=命中 true/其余 false；
  * 无在途=一行不改保持 null），且 rows 空/null 时根本不碰网关（探针：调用即抛）。</p>
+ *
+ * <p>项目工作区 P2-4（2026-12-20）：{@code markRunning} 改由「最新一轮 run 状态」派生成
+ * {@code RUNNING}，不再读 {@code runningThreadIds}（防旧僵尸 RUNNING 行与新终态自相矛盾）。
+ * 因此回填三例改为对 {@code latestRunStatusByThreads} 下单值状态，断言值不变。</p>
  */
 @Tag("local")
 class RunStatusGatewayPinUnitTest {
@@ -70,13 +79,15 @@ class RunStatusGatewayPinUnitTest {
         AssistantConversation miss = new AssistantConversation();
         miss.setThreadId("t-2");
 
-        RunStatusGateway gateway = (tenantId, userId) -> Set.of("t-1");
+        RunStatusGateway gateway = mock(RunStatusGateway.class);
+        when(gateway.latestRunStatusByThreads(eq(TENANT), eq(USER_ID), anyCollection()))
+            .thenReturn(Map.of("t-1", "RUNNING"));
         // mapper 传 null：markRunning 只读网关，不碰库——碰了就 NPE 自己证伪
         new ConversationQueryService(null, null, null, gateway)
             .markRunning(List.of(hit, miss), TENANT, USER_ID);
 
-        assertEquals(Boolean.TRUE, hit.getRunning(), "在途 thread 标 true");
-        assertEquals(Boolean.FALSE, miss.getRunning(), "同批非在途行标 false（原实现口径，不是 null）");
+        assertEquals(Boolean.TRUE, hit.getRunning(), "最新 run 为 RUNNING 的 thread 标 true");
+        assertEquals(Boolean.FALSE, miss.getRunning(), "同批未命中的行标 false（原实现口径，不是 null）");
     }
 
     @Test
@@ -84,7 +95,9 @@ class RunStatusGatewayPinUnitTest {
         AssistantConversation a = new AssistantConversation();
         a.setThreadId("t-1");
 
-        RunStatusGateway none = (tenantId, userId) -> Set.of();
+        RunStatusGateway none = mock(RunStatusGateway.class);
+        when(none.latestRunStatusByThreads(eq(TENANT), eq(USER_ID), anyCollection()))
+            .thenReturn(Map.of());
         new ConversationQueryService(null, null, null, none).markRunning(List.of(a), TENANT, USER_ID);
 
         assertNull(a.getRunning(), "无 RUNNING 行时保持 null（前端按 false 渲染）");
@@ -92,11 +105,13 @@ class RunStatusGatewayPinUnitTest {
 
     @Test
     void rows为空或null时不触碰网关() {
-        RunStatusGateway boom = (tenantId, userId) -> {
-            throw new AssertionError("rows 为空时不该查 run 表");
-        };
+        RunStatusGateway boom = mock(RunStatusGateway.class);
+        when(boom.latestRunStatusByThreads(eq(TENANT), eq(USER_ID), anyCollection()))
+            .thenThrow(new AssertionError("rows 为空时不该查 run 表"));
         ConversationQueryService svc = new ConversationQueryService(null, null, null, boom);
         svc.markRunning(null, TENANT, USER_ID);
         svc.markRunning(List.of(), TENANT, USER_ID);
+        verifyNoInteractions(boom);
+        verify(boom, org.mockito.Mockito.never()).runningThreadIds(TENANT, USER_ID);
     }
 }

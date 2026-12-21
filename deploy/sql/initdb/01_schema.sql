@@ -486,7 +486,8 @@ CREATE TABLE public.assistant_conversation (
     todo_items text,
     is_draft character varying(1) DEFAULT '0'::character varying NOT NULL,
     is_pinned character varying(1) DEFAULT '0'::character varying NOT NULL,
-    folder_task character varying(1) DEFAULT '0'::character varying NOT NULL
+    folder_task character varying(1) DEFAULT '0'::character varying NOT NULL,
+    folder_id bigint
 );
 
 
@@ -520,6 +521,28 @@ CREATE TABLE public.assistant_feedback (
     rating character varying(8) NOT NULL,
     note character varying(500),
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+
+--
+-- Name: assistant_folder; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.assistant_folder (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    user_id bigint NOT NULL,
+    name character varying(60) NOT NULL,
+    workspace_key character varying(128) NOT NULL,
+    is_pinned character(1) DEFAULT '0'::bpchar NOT NULL,
+    is_archived character(1) DEFAULT '0'::bpchar NOT NULL,
+    icon character varying(64),
+    create_dept bigint,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    del_flag character(1) DEFAULT '0'::bpchar NOT NULL
 );
 
 
@@ -2753,6 +2776,14 @@ ALTER TABLE ONLY public.assistant_feedback
 
 
 --
+-- Name: assistant_folder assistant_folder_pk; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.assistant_folder
+    ADD CONSTRAINT assistant_folder_pk PRIMARY KEY (id);
+
+
+--
 -- Name: assistant_memory assistant_memory_pk; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3526,6 +3557,7 @@ CREATE INDEX idx_asst_act_create_time ON public.assistant_action USING btree (cr
 CREATE INDEX idx_asst_conv_list ON public.assistant_conversation USING btree (tenant_id, user_id, last_message_time DESC);
 CREATE INDEX idx_asst_conv_active_list ON public.assistant_conversation USING btree (tenant_id, user_id, status, last_message_time DESC, id DESC) WHERE ((del_flag = '0'::bpchar) AND (is_draft = '0'::character varying));
 CREATE INDEX idx_asst_conv_draft_cleanup ON public.assistant_conversation USING btree (create_time) WHERE ((is_draft = '1'::character varying) AND (del_flag = '0'::bpchar) AND (is_pinned = '0'::character varying));
+CREATE INDEX idx_asst_conv_folder ON public.assistant_conversation USING btree (tenant_id, user_id, folder_id, last_message_time DESC, id DESC);
 
 
 --
@@ -3540,6 +3572,13 @@ CREATE INDEX idx_asst_fav_user ON public.assistant_favorite USING btree (tenant_
 --
 
 CREATE INDEX idx_asst_fb_msg ON public.assistant_feedback USING btree (tenant_id, message_id);
+
+
+--
+-- Name: idx_asst_folder_list; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_asst_folder_list ON public.assistant_folder USING btree (tenant_id, user_id, is_archived, is_pinned DESC, update_time DESC);
 
 
 --
@@ -4073,6 +4112,13 @@ CREATE UNIQUE INDEX uk_ai_model_price_model ON public.ai_model_price USING btree
 --
 
 CREATE UNIQUE INDEX uk_asst_conv_thread ON public.assistant_conversation USING btree (tenant_id, thread_id);
+
+
+--
+-- Name: uk_asst_folder_workspace; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_asst_folder_workspace ON public.assistant_folder USING btree (tenant_id, user_id, workspace_key);
 
 
 --
@@ -5248,7 +5294,23 @@ COMMENT ON COLUMN public.assistant_cleanup_report.table_counts IS '各表清除�
 COMMENT ON COLUMN public.assistant_cleanup_report.retention_until IS '财务/审计匿名化记录保留截止日';
 COMMENT ON COLUMN public.assistant_conversation.is_draft IS 'Q13 草稿会话标记：1=首建未发送草稿（列表/统计/配额不出现），0=正式会话';
 COMMENT ON COLUMN public.assistant_conversation.is_pinned IS 'Q13 置顶标记：1=置顶（保留期清理豁免），0=否';
-COMMENT ON COLUMN public.assistant_conversation.folder_task IS '图标接线板 Q1补-1 文件夹任务标记：1=左侧文件夹区上传文件夹建的任务，0=普通会话';
+COMMENT ON COLUMN public.assistant_conversation.folder_task IS '项目任务标记：1=项目里的任务（挂了项目的都算），0=普通会话';
+COMMENT ON COLUMN public.assistant_conversation.folder_id IS '所属项目 id（assistant_folder.id）；NULL=普通任务；本项目任务 folder_task=1 且由回填迁移挂接';
+COMMENT ON TABLE public.assistant_folder IS '项目（文件工作区）：同一项目下多条任务共享同一批文件；软归档不物理删；回填旧文件夹任务时 id 复用会话 id、workspace_key=旧 thread_id';
+COMMENT ON COLUMN public.assistant_folder.id IS '项目 id（雪花；回填旧文件夹任务时复用对应会话 id）';
+COMMENT ON COLUMN public.assistant_folder.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_folder.user_id IS '归属用户 id（归属校验用）';
+COMMENT ON COLUMN public.assistant_folder.name IS '项目名称（1–60 字；允许重名，前端提醒不阻断）';
+COMMENT ON COLUMN public.assistant_folder.workspace_key IS '工作区键（磁盘共享目录名）：旧数据=旧会话 thread_id，新项目=第一条任务 thread_id；租户+用户内唯一';
+COMMENT ON COLUMN public.assistant_folder.is_pinned IS '置顶标记：1=置顶，0=否';
+COMMENT ON COLUMN public.assistant_folder.is_archived IS '软归档标记：1=已归档（从活跃项目树隐藏，只读回放不丢文件），0=否';
+COMMENT ON COLUMN public.assistant_folder.icon IS '项目图标：Unicode emoji 字符或 lucide:<name>；NULL=默认文件夹图标';
+COMMENT ON COLUMN public.assistant_folder.create_dept IS '可空；审计列：新建项目走手写 INSERT 不填，旧数据回填时沿用旧会话行的值';
+COMMENT ON COLUMN public.assistant_folder.create_by IS '可空；审计列：新建项目走手写 INSERT 不填，旧数据回填时沿用旧会话行的值';
+COMMENT ON COLUMN public.assistant_folder.create_time IS '默认 CURRENT_TIMESTAMP；自定义 SQL 写入';
+COMMENT ON COLUMN public.assistant_folder.update_by IS '可空；审计列：新建项目走手写 INSERT 不填，旧数据回填时沿用旧会话行的值';
+COMMENT ON COLUMN public.assistant_folder.update_time IS '默认 CURRENT_TIMESTAMP；自定义 SQL 写入；项目列表排序用';
+COMMENT ON COLUMN public.assistant_folder.del_flag IS '逻辑删除标记：0=正常，1=已删除（本批不提供硬删接口）';
 COMMENT ON COLUMN public.assistant_action.operator_name IS 'Q22 真实操作人显示名（跨租户写操作留痕；旧行空，查询侧回退 sys_user 昵称）';
 COMMENT ON COLUMN public.assistant_action.login_tenant_id IS 'Q22 操作人登录租户（跨租户写操作留痕；旧行空，查询侧回退 sys_user 租户）';
 COMMENT ON COLUMN public.assistant_action.target_tenant_id IS 'Q22 被操作的目标租户（跨租户写操作行与 tenant_id 同值）';

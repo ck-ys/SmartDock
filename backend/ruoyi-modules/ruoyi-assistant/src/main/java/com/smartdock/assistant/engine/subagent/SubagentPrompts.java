@@ -20,13 +20,21 @@ public final class SubagentPrompts {
     private SubagentPrompts() {
     }
 
-    /** 纯函数拼装：basePrompt 可为空；conventions 为空不追加 */
+    /** 纯函数拼装：basePrompt 可为空；conventions 为空不追加（普通子体，边界文案按「这个会话」） */
     public static String compose(String basePrompt, String slug, String conventionsText) {
+        return compose(basePrompt, slug, conventionsText, false);
+    }
+
+    /**
+     * 同 {@link #compose(String, String, String)}，另带父工作区是否项目共享（项目工作区批次，P1-4）：
+     * 项目子体文件计入项目 50MB（文案「这个项目」），普通子体独立 50MB（文案「这个会话」）。
+     */
+    public static String compose(String basePrompt, String slug, String conventionsText, boolean parentProjectScope) {
         StringBuilder sb = new StringBuilder();
         if (basePrompt != null && !basePrompt.isBlank()) {
             sb.append(basePrompt.trim()).append("\n\n");
         }
-        sb.append(boundary(slug));
+        sb.append(boundary(slug, parentProjectScope));
         if (conventionsText != null && !conventionsText.isBlank()) {
             String clipped = truncateToBytes(conventionsText.trim(), CONVENTIONS_MAX_BYTES);
             sb.append("\n\n## 父会话工作约定（AGENTS.md，只读，最多 4KB）\n").append(clipped);
@@ -35,13 +43,22 @@ public final class SubagentPrompts {
     }
 
     static String boundary(String slug) {
-        String dir = "subagents/" + (slug == null || slug.isBlank() ? "<slug>" : slug) + "/";
+        return boundary(slug, false);
+    }
+
+    /**
+     * 子智能体边界文案（不再写死旧相对路径 subagents/&lt;slug&gt;/：新布局是
+     * &lt;工作区&gt;/subagents/&lt;父任务号&gt;/&lt;slug&gt;，写死会误导模型并暴露父目录结构）。
+     * 配额主语按 {@code parentProjectScope} 区分「这个项目」/「这个会话」。
+     */
+    static String boundary(String slug, boolean parentProjectScope) {
+        String quotaScope = parentProjectScope ? "这个项目" : "这个会话";
         return BOUNDARY_MARK + "\n"
             + "你是一次性执行任务的子智能体，只完成交给你的这一件事：\n"
             + "1. 不能向用户提问，不能请求确认，不能派生其他子智能体（没有派活工具）。\n"
             + "2. 只能使用已提供给你的工具——工具范围默认比父会话只减不增；不要臆造不存在的工具。\n"
-            + "3. 你的工作区相对目录固定为 " + dir + "（父会话目录下），所有读、写、改、列文件都只在这个子目录内；"
-            + "不能访问父会话或其它子智能体的文件。\n"
+            + "3. 你的工作区是父会话工作区下独立的子目录（仅你能读写），所有读、写、改、列文件都只在这个子目录内；"
+            + "不能访问父会话或其它子智能体的文件；你写出的文件计入" + quotaScope + "的 50 MB 配额。\n"
             + "4. 改动文件会留下版本并生成文件改动事件；写文件/改文件前先用 read_file 读一遍（需要改已有文件时）。\n"
             + "5. 任务完成后用简短中文给出结果摘要；不要输出与任务无关的寒暄。";
     }

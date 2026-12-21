@@ -8,6 +8,7 @@ import com.smartdock.assistant.domain.model.AssistantMessage;
 import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.assistant.domain.model.AssistantRunIssue;
 import com.smartdock.assistant.service.AssistantActionService;
+import com.smartdock.assistant.service.AssistantFolderService;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
 import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.service.ConversationMetaService;
@@ -97,6 +98,8 @@ public class AssistantConversationController extends BaseController {
     private final ActiveScopeResolver scopeResolver;
     /** Q20-1：管理端清除用户会话走统一清理服务并落清理报告 */
     private final PersonalDataCleanupService personalDataCleanupService;
+    /** 项目工作区契约 §3.8：列表带 folderId 时先校验项目归属（404 防探测 / 400 非正） */
+    private final AssistantFolderService assistantFolderService;
 
     /** 子智能体级联停止端口（可选 Bean）：父会话停止时取消本实例持有的子体；无 Bean 时无操作 */
     private SubagentRunControl subagentRunControl;
@@ -196,23 +199,28 @@ public class AssistantConversationController extends BaseController {
         }
     }
 
-    /** 会话列表（180 天语义=清理 job 保证；perm=use；status=ACTIVE/ARCHIVED/ALL，默认 ACTIVE） */
+    /** 会话列表（180 天语义=清理 job 保证；perm=use；status=ACTIVE/ARCHIVED/ALL，默认 ACTIVE；folderId 可选=项目任务过滤） */
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/conversation/list")
     public TableDataInfo<AssistantConversation> conversations(
         @RequestParam(defaultValue = "1") int pageNum, @RequestParam(defaultValue = "20") int pageSize,
-        @RequestParam(required = false) String status) {
+        @RequestParam(required = false) String status,
+        @RequestParam(value = "folderId", required = false) Long folderId) {
         int safePage = Math.max(1, pageNum);
         int safeSize = Math.min(Math.max(1, pageSize), 100);
         String safeStatus = clampStatus(status);
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        if (folderId != null) {
+            // 项目归属 / 非正校验：不存在 / 异主 404、≤0 400（契约 §3.8 防探测）
+            assistantFolderService.requireOwned(ctx.tenantId(), ctx.userId(), folderId);
+        }
         List<AssistantConversation> rows = conversationQueryService.listConversations(
-            ctx.tenantId(), ctx.userId(), safeSize, (safePage - 1) * safeSize, safeStatus);
-        // 业务批4 Q4：回填 running（在途轮的会话刷新后仍标"生成中"）
-        conversationQueryService.markRunning(rows, ctx.tenantId(), ctx.userId());
+            ctx.tenantId(), ctx.userId(), safeSize, (safePage - 1) * safeSize, safeStatus, folderId);
+        // 业务批4 Q4：回填 running（在途轮的会话刷新后仍标"生成中"）；与 lastRunStatus 同一次查询同源
+        conversationQueryService.markRunState(rows, ctx.tenantId(), ctx.userId());
         TableDataInfo<AssistantConversation> data = TableDataInfo.build(rows);
         data.setTotal(conversationQueryService.countConversations(
-            ctx.tenantId(), ctx.userId(), safeStatus));
+            ctx.tenantId(), ctx.userId(), safeStatus, folderId));
         return data;
     }
 

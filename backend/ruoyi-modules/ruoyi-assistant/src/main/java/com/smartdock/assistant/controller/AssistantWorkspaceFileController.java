@@ -139,10 +139,13 @@ public class AssistantWorkspaceFileController {
     /**
      * 网页端传文件进会话文件夹（写文件总板 v1.2 Q13-1，2026-12-06）：只传副本、字节原样、标成原件。
      * 先按声明的大小挡一道（{@code getBytes()} 之前），真正的上限仍在存储层（配额 / 单文件一起核对）。
+     * 项目工作区批次（契约 §3.10 / P1-6）：表单可选 {@code folderId}，透传给服务做项目归属校验与
+     * 草稿建立 / 空目录 CAS 补挂；不传保持旧行为。
      */
     @SaCheckPermission("smartdock:assistant:use")
     @PostMapping("/upload")
     public ResponseEntity<R<WorkspaceFileVo>> upload(@RequestParam("threadId") String threadId,
+                                                     @RequestParam(value = "folderId", required = false) Long folderId,
                                                      @RequestPart("file") MultipartFile file) throws IOException {
         SubagentReadOnlyGuard.assertWritable(tenantId(), threadId);
         if (file.getSize() > WorkspaceStore.DEFAULT_FILE_LIMIT) {
@@ -153,7 +156,13 @@ public class AssistantWorkspaceFileController {
                 + (WorkspaceStore.DEFAULT_FILE_LIMIT >> 20) + " MB，这份有 "
                 + Math.max(1, sizeMb) + " MB（把文件拆小一点再传，或者只传要处理的那几张表）");
         }
-        return json(R.ok(service.upload(tenantId(), userId(), threadId, file.getOriginalFilename(), file.getBytes())));
+        return json(R.ok(service.upload(tenantId(), userId(), threadId, file.getOriginalFilename(), file.getBytes(),
+            folderId)));
+    }
+
+    /** 旧 2 参签名兼容（既有测试直接 2 参调用；HTTP 入口始终走带可选 folderId 的 3 参重载） */
+    ResponseEntity<R<WorkspaceFileVo>> upload(String threadId, MultipartFile file) throws IOException {
+        return upload(threadId, null, file);
     }
 
     /** 一份文档「长什么样」：附件卡片上那行「1 张工作表 · 186 行」（只读，不记账、不改文件） */

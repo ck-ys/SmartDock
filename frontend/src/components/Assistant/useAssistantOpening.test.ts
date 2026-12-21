@@ -9,6 +9,15 @@ let startCalls = 0;
 let lastInput: { threadId?: string } | null = null;
 const stopRunCalls: Array<[string, string | undefined]> = vi.hoisted(() => []);
 
+// 项目工作区（FE-2）：useAssistant 现引入 folderWorkspaceStore→folder API→request→router→window；node 环境需挡住这条请求链，断言不变
+vi.mock('@/api/smartdock/assistant/folder', () => ({
+  listFolders: vi.fn(async () => []),
+  getFolderInfo: vi.fn(async () => null),
+  renameFolder: vi.fn(),
+  pinFolder: vi.fn(),
+  archiveFolder: vi.fn(),
+  updateFolderIcon: vi.fn()
+}));
 vi.mock('@/api/smartdock/assistant/aguiClient', () => ({
   createAguiClient: () => ({
     startTurn: (input: { threadId?: string }, handlers: AguiHandlers) => {

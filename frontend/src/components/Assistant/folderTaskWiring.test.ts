@@ -12,9 +12,13 @@ const ROOT = path.resolve(HERE, '../../../..');
 const read = (rel: string) => fs.readFileSync(path.resolve(HERE, rel), 'utf8');
 const readRepo = (rel: string) => fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
 
-describe('Q1补-1 前端：左栏文件夹区 + 命名框 + 创建/上传编排', () => {
+describe('项目工作区 F3/F5/F6/F7 前端：左栏项目树 + 上传编排 + 文件面板共享文件', () => {
   const ws = read('AssistantWorkspace.vue');
   const api = read('../../api/smartdock/assistant/index.ts');
+  const tree = read('FolderProjectTree.vue');
+  const row = read('FolderProjectRow.vue');
+  const taskRow = read('FolderTaskRow.vue');
+  const fp = read('FilePanel.vue');
 
   it('API：AssistantConversation 带 folderTask；createFolderTask 打到 /assistant/conversation/folder-task', () => {
     expect(api).toContain('folderTask?: string;');
@@ -23,36 +27,48 @@ describe('Q1补-1 前端：左栏文件夹区 + 命名框 + 创建/上传编排'
     expect(api).toContain('data: { threadId, name }');
   });
 
-  it('左栏：导航下方有「文件夹」区，区头带计数与 ＋；空态引导可点；默认最多显示 3 条 + 显示全部', () => {
-    expect(ws).toContain('class="ag-folder-sec" data-folder-section');
-    expect(ws).toContain('class="ag-folder-hd"');
-    expect(ws).toContain('class="ag-list-ic ag-folder-add"');
-    expect(ws).toContain("title=\"上传文件夹（先命名再创建文件夹任务）\"");
-    expect(ws).toContain("'还没有文件夹 · 点 ＋ 上传'");
-    expect(ws).toContain('const FOLDER_SECTION_LIMIT = 3;');
-    expect(ws).toContain('显示全部 ${folderTasks.length} 个');
-    expect(ws).toContain("v-if=\"taskFilter === 'recent'\" class=\"ag-folder-sec\"");
+  it('左栏：默认视图挂项目树（分组标题「项目」+ 折叠 + ＋ 上传文件夹；旧文件夹区已删除）；任务懒加载 5 条 + 显示更多', () => {
+    expect(ws).toContain('<folder-project-tree');
+    expect(ws).toContain("v-if=\"variant === 'agent' && taskFilter === 'recent'\"");
+    expect(ws).not.toContain('class="ag-folder-sec"');
+    expect(ws).not.toContain('const FOLDER_SECTION_LIMIT = 3;');
+    expect(tree).toContain('<span class="fpt-title">项目</span>');
+    expect(tree).not.toContain('fpt-count');
+    expect(tree).toContain("emit('upload-folder', null)");
+    expect(tree).toContain('if (await fetchFirstPage(id, FOLDER_TASK_DEFAULT_LIMIT)) {');
+    expect(tree).toContain('显示更多');
+    expect(tree).toContain('const archivedOpen = ref(false);');
   });
 
-  it('文件夹行：细线 folder 图标 + 名称 + ⋯ 菜单（重命名 / 上传文件夹 / 置顶 / 归档）', () => {
-    expect(ws).toContain('class="conv-item ag-folder-row"');
-    expect(ws).toContain('<span class="s-folder" aria-hidden="true"><IconSpan name="folder" :size="16" /></span>');
-    expect(ws).toContain('@click="openFolderTask(c)"');
-    expect(ws).toContain('>重命名</button>');
-    expect(ws).toContain('>上传文件夹</button>');
-    expect(ws).toContain("'取消置顶' : '置顶' }}");
-    expect(ws).toContain('>归档</button>');
+  it('项目行：ProjectIcon 16px + 名称 + 固定槽位三操作（… 更多 / 查看文件 / 新建任务）+ Teleport 更多菜单五项', () => {
+    expect(row).toContain('<ProjectIcon :icon="folder.icon ?? null" :size="16" />');
+    expect(row).toContain('title="更多"');
+    expect(row).toContain('title="查看文件"');
+    expect(row).toContain(": '新建任务'");
+    expect(row).toContain('<Teleport to="body">');
+    expect(row).toContain('>更改项目图标</button>');
+    expect(row).toContain('>重命名</button>');
+    expect(row).toContain('>上传文件夹</button>');
+    expect(row).toContain("{{ folder.pinned ? '取消置顶' : '置顶' }}");
+    expect(row).toContain("{{ folder.archived ? '恢复' : '归档' }}");
+    // 固定槽位三操作里没有上传按钮
+    const ops = row.slice(row.indexOf('<span class="fpr-ops">'), row.indexOf('<span v-if="folder.pinned"'));
+    expect(ops).not.toContain('上传');
   });
 
-  it('命名框：默认本地文件夹原名、1–60 字校验、显示将上传数量/大小/跳过数、只传副本说明、创建按钮', () => {
-    expect(ws).toContain(':title="folderDialogTitle"');
-    expect(ws).toContain("return t ? `上传到「${displayTitle(t)}」` : '添加文件夹';");
-    expect(ws).toContain('v-model="folderNameDraft"');
-    expect(ws).toContain('maxlength="60"');
-    expect(ws).toContain('const folderNameValid = computed');
-    expect(ws).toContain('只传副本，原文件夹不会变；子目录会拍平');
-    expect(ws).toContain('创建文件夹任务');
-    expect(ws).toContain('将上传 ${p.accepted.length} 个文件（${formatSize(p.totalBytes)}）');
+  it('确认弹框编排：默认名取本地目录名截 60（缺省「未命名项目」）、1–60 字校验、预检跳过清单、重名提示', () => {
+    expect(ws).toContain("const dirName = localDirName(entries) || '未命名项目';");
+    expect(ws).toContain('const defaultName = truncateFolderName(dirName);');
+    expect(ws).toContain('if (nameLen < 1 || nameLen > FOLDER_NAME_MAX)');
+    expect(ws).toContain("pushToast('项目名称须为 1-60 个字', 'err')");
+    expect(ws).toContain("planFolderUpload(entries, limitBytes, '项目')");
+    // 弹框本体由 FE-2 提供，工作台按契约 §4 传 plan / defaultName / targetName / usedBytes / existingNames（重名提醒跟着输入框现算）
+    expect(ws).not.toContain('duplicateName');
+    expect(ws).toContain(':plan="upload.plan"');
+    expect(ws).toContain(':default-name="upload.defaultName"');
+    expect(ws).toContain(':target-name="upload.targetName"');
+    expect(ws).toContain(':used-bytes="upload.usedBytes"');
+    expect(ws).toContain(':existing-names="uploadExistingNames"');
   });
 
   it('打开无 run 的文件夹任务不弹红错：getPendingHitl 只静默 403，409/401/500 照常提示', () => {
@@ -77,48 +93,58 @@ describe('Q1补-1 前端：左栏文件夹区 + 命名框 + 创建/上传编排'
     expect(req).toContain('if (!isSilentCode((error.config as any)?.custom, Number(error.response?.status ?? 0))) ');
   });
 
-  it('编排：0 接受不弹框不建任务；创建文件夹任务→逐个上传副本→刷新列表→打开任务与文件栏；部分失败保留任务', () => {
-    expect(ws).toContain('if (plan.accepted.length === 0)');
-    expect(ws).toContain('const res: any = await createFolderTask(tid, name);');
-    expect(ws).toContain('await uploadWorkspaceFile(task.threadId, asFlatFile(item.file, item.relPath));');
+  it('编排：0 接受不建；创建文件夹任务→startUpload 逐个上传副本→失效信息卡/任务缓存→刷新列表→打开任务与文件栏；部分失败摘要与失败列表保留', () => {
+    expect(ws).toContain('if (!plan || plan.accepted.length === 0)');
+    expect(ws).toContain('const res: any = await createFolderTask(tid, trimmed);');
+    expect(ws).toContain('folderUploadStore.startUpload({');
+    expect(ws).toContain('files: plan.accepted');
+    expect(ws).toContain('folderWorkspace.invalidateInfo(folderId);');
     expect(ws).toContain('await loadConversations(true);');
-    expect(ws).toContain('filePanel.openList();');
-    expect(ws).toContain('上传 ${plan.accepted.length - failed} 个成功、${failed} 个失败');
-    expect(ws).toContain('folderNameDraft.value = appendTo ? displayTitle(appendTo) : (seg || \'文件夹\').slice(0, 60);');
+    expect(ws).toContain('filePanel.openList({ force: true });');
+    // 完成提示里的数字用提前记下来的 done / failed / skipped（2026-12-20 第二轮回修：不等刷新完再读批次）
+    expect(ws).toContain('上传完成：成功 ${done} 个 / 失败 ${failed} 个 / 跳过 ${skipped} 个');
+    expect(fp).toContain('projectUpload.failures.length');
+    expect(fp).toContain('f.reason');
   });
 
-  it('列表口径：默认视图时间分组排除文件夹任务（仅 agent 壳）；筛选视图平铺时行首保留文件夹图标；任务列表计数不含文件夹任务', () => {
-    expect(ws).toContain("props.variant === 'agent' && c.folderTask === '1'");
+  it('列表口径：默认视图普通任务列表排除项目任务（isLooseTask）；筛选视图平铺时行首保留文件夹图标；项目计数由项目树自己算', () => {
+    expect(ws).toContain("props.variant === 'agent' && !isLooseTask(c)");
     expect(ws).toContain("v-if=\"c.folderTask === '1'\" class=\"s-folder\"");
-    expect(ws).toContain('const agentFolderCount = computed(() => folderTasks.value.length);');
-    expect(ws).toContain('const list = filtered.value.filter((c) => isFolderTask(c) && c.status !== \'ARCHIVED\');');
-    expect(ws).toContain('const ia = pins.value.indexOf(String(a.id));');
+    expect(ws).not.toContain('const agentFolderCount');
+    expect(ws).toContain(':active-thread-id="state.threadId || \'\'"');
+    expect(ws).toContain('pins.value.indexOf(String(a.id))');
   });
 
-  it('文件夹行键盘：重命名回车/菜单键不冒泡到行级打开；文件夹区多时可自身滚动', () => {
-    expect(ws).toContain('@keydown.enter.stop="saveRename(c)"');
-    expect(ws).toContain('class="ag-folder-menu" role="menu" @click.stop @keydown.stop');
-    expect(ws).toContain('max-height: 38vh;');
+  it('键盘可达：任务行重命名回车 / Esc 不冒泡；项目菜单与任务右键菜单 role=menu 且 Teleport fixed（不被滚动容器裁剪）', () => {
+    expect(taskRow).toContain('@keydown.enter.stop.prevent="saveRename"');
+    expect(taskRow).toContain('@keydown.esc.stop.prevent="cancelRename"');
+    expect(taskRow).toContain('@keydown.enter.prevent="onEnter"');
+    expect(row).toContain('role="menu"');
+    expect(row).toContain('@keydown.stop');
+    expect(row).toContain('position: fixed;');
+    expect(row).toContain('&:focus-within .fpr-ops');
+    expect(taskRow).toContain('&:focus-within .ftr-ops');
   });
 
-  it('点开文件夹任务等会话切换完再开文件栏；创建/追加成功后仅真正打开才开文件栏', () => {
-    expect(ws).toContain('async function openFolderTask(c: AssistantConversation) {');
-    expect(ws).toContain('await openConversation(c);');
-    expect(ws).toContain('if (state.threadId === c.threadId) filePanel.openList();');
-    expect(ws).toContain('const opened = state.threadId === target.threadId;');
-    expect(ws).toContain('if (opened) filePanel.openList();');
+  it('点开项目任务等会话切换完再开文件栏；只有真正打开的是该任务才开文件面板（异步守卫防抢焦点）', () => {
+    expect(ws).toContain('async function onOpenFolderTask(payload: { task: AssistantFolderTaskVo; folder: AssistantFolderVo })');
+    expect(ws).toContain('await openConversation(conversationFromFolderTask(payload.task));');
+    expect(ws).toContain('if (state.threadId !== payload.task.threadId)');
+    expect(ws).toContain('if (state.threadId === ctx.threadId && fpWide.value)');
+    expect(ws).toContain('if (ctx.run !== uploadRunSeq || !isScopeEpochCurrent(ctx.epoch))');
   });
 
-  it('创建中 Esc/关闭被锁 + before-close 清理；追加模式标题/按钮/名称框分支；追加配额按剩余量预检', () => {
-    expect(ws).toContain(':close-on-press-escape="!folderCreating"');
-    expect(ws).toContain(':before-close="onFolderDialogBeforeClose"');
-    expect(ws).toContain('function onFolderDialogBeforeClose(done: () => void) {');
-    expect(ws).toContain('const folderDialogTitle = computed(() => {');
-    expect(ws).toContain('<template v-if="!folderAppendTarget">');
-    expect(ws).toContain("{{ folderAppendTarget ? '上传文件夹' : '创建文件夹任务' }}");
-    expect(ws).toContain('const rows = await listWorkspaceFiles(appendTo.threadId);');
-    expect(ws).toContain('const plan = planFolderUpload(entries, Math.max(0, SESSION_MAX_BYTES - used));');
-    expect(ws).toContain('const run = ++folderRunId;');
+  it('取消只在 confirm 阶段 / 上传中关闭=最小化 / 重试失败调 retryFailed；追加配额按剩余量预检；追加模式复用项目任务 threadId', () => {
+    expect(ws).toContain("if (upload.phase !== 'confirm')");
+    // 2026-12-20 第二轮回修：确认态关掉 = 取消（走 onUploadCancel，作废这一轮）；结束态才是单纯关闭
+    expect(ws).toContain("if (upload.phase === 'confirm') {\n    // 确认态关掉 = 取消：同样作废这一轮（弹框三条关闭路径都走 cancel 事件，这里兜底）\n    onUploadCancel();");
+    expect(ws).toContain("if (upload.phase === 'settled') {\n    closeUploadDialog();");
+    expect(ws).toContain('folderUploadStore.minimize();');
+    expect(ws).toContain('void folderUploadStore.retryFailed(key);');
+    expect(ws).toContain("const limitBytes = mode === 'create' ? SESSION_MAX_BYTES : Math.max(0, SESSION_MAX_BYTES - usedBytes);");
+    expect(ws).toContain('const rows = await listWorkspaceFiles(tid);');
+    expect(ws).toContain("const mode: 'create' | 'append' = targetId ? 'append' : 'create';");
+    expect(ws).toContain('const run = ++uploadRunSeq;');
   });
 });
 
@@ -141,7 +167,9 @@ describe('Q1补-1 后端：列 + 接口 + DDL', () => {
     const svc = readRepo('backend/ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/service/ConversationFolderTaskService.java');
     expect(svc).toContain('task.setFolderTask("1");');
     expect(svc).toContain('"1".equals(row.getFolderTask())');
-    expect(svc).toContain('"文件夹名称须为 1-60 个字符", 400');
+    expect(svc).toContain('AssistantFolderService.normalizeName(name);');
+    const folderSvc = readRepo('backend/ruoyi-modules/ruoyi-assistant/src/main/java/com/smartdock/assistant/service/AssistantFolderService.java');
+    expect(folderSvc).toContain('"项目名称须为 1-60 个字", 400');
     expect(svc).toContain('"会话不存在或无权访问", 403');
     expect(svc).toContain('"会话标识已被占用，请重试", 409');
   });

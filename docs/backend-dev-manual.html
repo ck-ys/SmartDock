@@ -3163,7 +3163,7 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
       </div>
 
       <h3 id="s-11-4">4. 启动</h3>
-      <div class="code"><span class="file">启动参数（时区铁律）</span><pre>java -Duser.timezone=GMT+8 -jar ruoyi-admin.jar</pre></div>
+      <div class="code"><span class="file">启动参数（时区 + 编码铁律）</span><pre>LANG=C.UTF-8 LC_ALL=C.UTF-8 java -Duser.timezone=GMT+8 -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -jar ruoyi-admin.jar</pre></div>
       <ul>
         <li>后端固定 8090，单实例；多实例部署要另配租约与锁。</li>
         <li>启动日志里确认：密钥校验通过、迁移执行完毕、端口监听成功。</li>

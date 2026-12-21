@@ -19,62 +19,62 @@
 
 > 新装默认只有核心能力：五个业务模块（画像 / 计费 / 风控 / 任务 / 文件安全）、跑脚本沙箱和文档转换默认关闭，在平台设置里按需打开。
 
-[1 对话查数](#1-对话查真实数据) · [2 技能](#2-技能点一下填好问法) · [3 写操作先确认](#3-写操作先确认再执行) · [4 自动化](#4-自动化到点只读跑一轮) · [5 文件夹任务](#5-文件夹任务选目录只传副本) · [6 跑脚本（沙箱，默认关闭）](#6-跑脚本沙箱里跑跑完即拆默认关闭) · [7 数据分析与画像](#7-数据分析与用户画像)
+[1 处理文件](#1-处理文件选一个项目让助手把活干了) · [2 对话查数](#2-对话查真实数据) · [3 技能](#3-技能点一下填好问法) · [4 写操作先确认](#4-写操作先确认再执行) · [5 自动化](#5-自动化到点只读跑一轮) · [6 跑脚本（沙箱，默认关闭）](#6-跑脚本沙箱里跑跑完即拆默认关闭) · [7 数据分析与画像](#7-数据分析与用户画像)
 
-### 1. 对话查真实数据
+### 1. 处理文件：选一个项目，让助手把活干了
+
+选一个本地文件夹，上传副本建一个项目：右侧文件面板列出项目文件，在对话里让助手处理（汇总、改文件、生成结果），结果写回这个项目的会话文件夹，在右侧文件面板里预览或下载。原文件夹不会被改动。
+
+<p align="center">
+  <img src="docs/images/screenshots/01-workspace-files.gif" width="760" alt="处理文件真实操作：选择本地文件夹上传副本建项目，在对话里让助手处理文件，结果写回会话文件夹并在右侧文件面板里预览或下载">
+  <br><sub>图上实际发生：选项目 → 在对话里让助手处理 → 结果回到会话文件夹 → 在右侧文件面板里预览 / 下载；原文件夹不动。</sub>
+</p>
+
+项目与文件面板说明见 [使用说明](docs/usage.md)。
+
+### 2. 对话查真实数据
 
 开启「任务」模块后，提问「我有哪些待办？」，模型调业务查询工具，流式给出回答；工具步骤、耗时与积分消耗全程可见。
 
 <p align="center">
-  <img src="docs/images/screenshots/01-workspace-ask.gif" width="760" alt="工作台真实问答：输入「我有哪些待办？」，助手调待办查询工具后回答当前没有待办，并显示工具步骤与积分消耗">
+  <img src="docs/images/screenshots/02-workspace-ask.gif" width="760" alt="工作台真实问答：输入「我有哪些待办？」，助手调待办查询工具后回答当前没有待办，并显示工具步骤与积分消耗">
   <br><sub>图上实际发生（演示库录制）：提问 → 调待办查询工具 → 回答当前没有待办 → 展开工具步骤。</sub>
 </p>
 
 实现与接入方式见 [智能体引擎](docs/agent-engine.md)。
 
-### 2. 技能：点一下，填好问法
+### 3. 技能：点一下，填好问法
 
 技能是一个 `SKILL.md`：`description` 常驻目录，正文用到才读；在能力中心改完，下一轮会话直接生效。
 
 <p align="center">
-  <img src="docs/images/screenshots/02-workspace-skill.gif" width="760" alt="技能卡真实操作：点击「写周报」卡片后，输入框自动填好该技能的问法，但不会替用户发送">
+  <img src="docs/images/screenshots/03-workspace-skill.gif" width="760" alt="技能卡真实操作：点击「写周报」卡片后，输入框自动填好该技能的问法，但不会替用户发送">
   <br><sub>图上实际发生：点击「写周报」技能卡 → 输入框自动填入完整问法，发送键仍然留给使用者。</sub>
 </p>
 
 技能格式、三层装载与角色/租户双闸见 [智能体引擎](docs/agent-engine.md)。
 
-### 3. 写操作先确认再执行
+### 4. 写操作先确认再执行
 
 默认「先问」档下，写工具在真正落库前停下来出确认卡，写明这一步将改什么；取消不会产生变更，确认后才执行并留审计。示例里的创建任务需先开启「任务」模块。
 
 <p align="center">
-  <img src="docs/images/screenshots/03-workspace-hitl.png" width="100%" alt="写操作确认卡：创建任务草稿时先停下来等待确认，卡片写明确认后会修改真实数据，提供取消与确认执行按钮">
+  <img src="docs/images/screenshots/04-workspace-hitl.png" width="100%" alt="写操作确认卡：创建任务草稿时先停下来等待确认，卡片写明确认后会修改真实数据，提供取消与确认执行按钮">
   <br><sub>图上实际发生：请求创建任务草稿 → 等待确认 → 出现「确认要执行这个操作吗」卡片与取消 / 确认执行按钮。</sub>
 </p>
 
 运行模式（先问 / 自主 / 计划 / 完全访问）与确认中断机制见 [智能体引擎](docs/agent-engine.md)。
 
-### 4. 自动化：到点只读跑一轮
+### 5. 自动化：到点只读跑一轮
 
 用一句话描述任务、选一个时间；到点只用只读工具跑一轮，结果进通知和会话。写操作不执行，失败可在页面看原因，连续 3 次失败自动停用。
 
 <p align="center">
-  <img src="docs/images/screenshots/04-workspace-automation.gif" width="760" alt="自动化真实操作：从「写周报」模板新建自动化，表单自动填好任务说明与每周五 17:00 的定时计划">
+  <img src="docs/images/screenshots/05-workspace-automation.gif" width="760" alt="自动化真实操作：从「写周报」模板新建自动化，表单自动填好任务说明与每周五 17:00 的定时计划">
   <br><sub>图上实际发生：自动化页 → 点击「写周报」模板 → 新建表单自动填好说明、执行时间与后续五次运行日期。</sub>
 </p>
 
 入口与用法见 [使用说明](docs/usage.md)。
-
-### 5. 文件夹任务：选目录，只传副本
-
-把本地文件夹直接变成一个带工作区的任务：每个文件上传副本、子目录拍平，右侧文件面板列出文件并支持预览与引用，原文件夹不会被改动。
-
-<p align="center">
-  <img src="docs/images/screenshots/05-workspace-folder.gif" width="760" alt="文件夹任务真实操作：选择本地文件夹后确认上传 3 个文件副本，创建文件夹任务并在右侧文件面板列出 action-plan.md、follow-up.csv、meeting-notes.md">
-  <br><sub>图上实际发生：点「＋」选文件夹 → 命名「周会材料」并确认 3 个文件 → 创建任务 → 右侧文件面板出现 3 个文件。</sub>
-</p>
-
-文件夹任务与文件面板说明见 [使用说明](docs/usage.md)。
 
 ### 6. 跑脚本：沙箱里跑，跑完即拆（默认关闭）
 
@@ -91,6 +91,11 @@
 |---|---|
 | 本机 Docker 路线 | 断网、只读根、非 root、去能力、禁提权；1 核 / 512 MiB / 进程上限 128。代价是后端要能控制宿主机 Docker（等同最高权限）。 |
 | OpenSandbox 服务路线（推荐） | 非 root（固定工具镜像）、系统权限清零、1 核 / 512 MiB / 进程上限 4096；**没有断网与只读根**。后端只发 HTTP，不碰 `docker.sock`。 |
+
+<p align="center">
+  <a href="https://github.com/opensandbox-group/OpenSandbox" target="_blank" rel="noopener"><img src="docs/images/opensandbox-logo.svg" width="22" height="22" alt="OpenSandbox logo"></a>
+  <sub>OpenSandbox 服务路线基于开源项目 <a href="https://github.com/opensandbox-group/OpenSandbox">OpenSandbox</a>（Apache-2.0）</sub>
+</p>
 
 > 默认关闭，只有超级管理员能打开，开启前必须通过三步检测（见 [沙箱文档](docs/sandbox.md)）。两条路线都不是“完全不可信代码也能放心跑”的强隔离，高风险脚本仍需人工审核。
 
@@ -345,6 +350,8 @@ npm run dev
 - 真实密钥只放本机 / 可信服务器的 gitignored `.env` 或 `backend/config/smartdock.yml`，不提交、不写进聊天或公开文档。已有数据的库沿用原来的两把加密钥匙，不要重新随机；换钥匙步骤见 [部署指南](docs/deploy.md)。
 
 ## 架构与关键流程
+
+本节放 4 张正式总览图（系统架构、能力全景、请求链路、项目结构，点击看原图）；更多可缩放专项图在 [架构图册](docs/diagrams.html)。
 
 <p align="center">
   <a href="docs/images/architecture-system.png"><img src="docs/images/architecture-system.png" width="100%" alt="SmartDock 系统架构：浏览器经 Web 前端节点接入后端 ruoyi-admin 组合根；同进程运行 AI 助手引擎、用户画像引擎、内置采集 demo 与平台基线；右侧连接 PostgreSQL、Redis、MinIO、模型供应商、第三方 MCP 与可选 Docker 组件；底部为端口、连接类型与组件说明"></a>

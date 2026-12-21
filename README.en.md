@@ -23,17 +23,17 @@
 
 | Capability | What you get | Docs |
 |---|---|---|
+| File handling | Pick a project folder, ask the assistant to summarise, edit or generate results, and the outputs come back to the session folder for preview or download | [usage.md](docs/usage.md) |
 | Agent chat | ReAct tool loop, AGUI/SSE streaming, visible tool steps and token/credit usage. Requires the Mission module for the todo example | [agent-engine.md](docs/agent-engine.md) |
 | One-click skills | `SKILL.md` skills with progressive disclosure; clicking a card fills the prompt without sending | [agent-engine.md](docs/agent-engine.md) |
 | Approval before writes | Default “Ask” mode stops writes at an approval card; cancel leaves no change, confirm executes with audit | [agent-engine.md](docs/agent-engine.md) |
 | Automation | One sentence + one schedule; read-only run on time, results in notifications and the session | [usage.md](docs/usage.md) |
-| Folder tasks | Pick a local folder, upload copies only, flat per-task files in the right panel for preview and reference | [usage.md](docs/usage.md) |
 | Script sandbox (off by default) | Confirm the script first, then it runs in a one-off container; new files come back to the session folder and uploaded originals are left untouched | [sandbox.md](docs/sandbox.md) |
 | Analytics & profiles | Session reconstruction, funnels, retention, segments, scoring snapshots and review. Requires the Profile module | [profile-engine.md](docs/profile-engine.md) |
 
 <p align="center">
-  <img src="docs/images/screenshots/01-workspace-ask.gif" width="760" alt="Real workbench session: asking what todos the user has, the assistant calls a read-only tool and answers with visible tool steps">
-  <br><sub>Real recording (demo database): ask → read-only tool call → answer → expand tool steps.</sub>
+  <img src="docs/images/screenshots/01-workspace-files.gif" width="760" alt="Real workbench file handling: pick a local project folder and upload copies to create a project, ask the assistant to work on the files, and the results come back to the session folder for preview or download in the right panel">
+  <br><sub>Real recording: pick a project → ask the assistant to work on the files → results return to the session folder → preview or download in the right file panel; the original folder stays untouched.</sub>
 </p>
 
 ### Script sandbox (off by default)
@@ -51,6 +51,11 @@ The two routes have different isolation:
 |---|---|
 | Local Docker route | No network, read-only root, non-root, capabilities dropped, no privilege escalation; 1 CPU / 512 MiB / 128 processes. The backend can control the host Docker daemon, which is equivalent to highest privileges on the host. |
 | OpenSandbox service route (recommended) | Non-root (pinned tool image), capabilities reset, 1 CPU / 512 MiB / 4096 processes; **no network isolation and no read-only root**. The backend only sends HTTP and never touches `docker.sock`. |
+
+<p align="center">
+  <a href="https://github.com/opensandbox-group/OpenSandbox" target="_blank" rel="noopener"><img src="docs/images/opensandbox-logo.svg" width="22" height="22" alt="OpenSandbox logo"></a>
+  <sub>The OpenSandbox service route uses the open-source <a href="https://github.com/opensandbox-group/OpenSandbox">OpenSandbox</a> project (Apache-2.0).</sub>
+</p>
 
 > Off by default; only a super administrator can turn it on after a three-step check passes (see [sandbox.md](docs/sandbox.md)). Neither route is a strong isolation boundary for fully untrusted code — review high-risk scripts manually.
 
@@ -294,6 +299,8 @@ Open `http://localhost:5188`: a fresh database goes to `/bootstrap`, where the t
 - Real secrets stay only in gitignored local / trusted-server `.env` or `backend/config/smartdock.yml` — never commit them or paste them into chat or public docs. Existing databases must keep their original two encryption keys; do not regenerate them (rotation: see [deploy guide](docs/deploy.md)).
 
 ## Architecture
+
+This section shows four overview diagrams (system architecture, capability map, request flow, repository map; click for full size). The zoomable [diagram gallery](docs/diagrams.html) has more specialized diagrams.
 
 <p align="center">
   <a href="docs/images/architecture-system.png"><img src="docs/images/architecture-system.png" width="100%" alt="SmartDock system architecture: browsers reach the ruoyi-admin composition root through the web frontend node; the AI assistant engine, profile engine, built-in demo and platform baseline run in one process; data and external services include PostgreSQL, Redis, MinIO, model providers, third-party MCP and optional Docker components; bottom panels list ports, link types and components"></a>

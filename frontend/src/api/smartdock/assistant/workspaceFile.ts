@@ -4,7 +4,16 @@
  * 类型定义放这个文件（不改 api/smartdock/assistant/types.ts——那个文件有别的窗口在改）。
  * 请求统一带 custom.silent：文件栏自己显示错误，不弹全局红色提示。
  */
-import request from '@/utils/request';
+import request, { globalHeaders } from '@/utils/request';
+import { useUserStore } from '@/store/modules/user';
+import {
+  buildScopeHeaders,
+  getActiveScope,
+  readSelectedTenantMirror,
+  resolveActiveTenantForRequest
+} from '@/utils/scopeContext';
+import { UPLOAD_TIMEOUT_MS, xhrUpload } from '@/components/Assistant/attachmentQueue';
+import { threadHeaders } from './threadHeaders';
 
 export interface WorkspaceFileVo {
   path: string;
@@ -210,22 +219,82 @@ export interface WorkspaceDocPlanVo {
   note?: string;
 }
 
+/** 上传表单：threadId + file，可选 folderId（项目工作区契约 §3.10：与 threadId 同传） */
+function uploadForm(threadId: string, file: File, folderId?: number | string | null): FormData {
+  const fd = new FormData();
+  fd.append('threadId', threadId);
+  if (folderId != null && String(folderId).trim() !== '') {
+    fd.append('folderId', String(folderId));
+  }
+  fd.append('file', file);
+  return fd;
+}
+
+/** 带进度的 XHR 上传请求头：与 Composer 的 uploadWorkspaceWithProgress 同源（token + clientid + 会话粘性 + 作用域/租户） */
+function uploadXhrHeaders(threadId: string): Record<string, string> {
+  const headers: Record<string, string> = { ...globalHeaders(), ...threadHeaders(threadId) };
+  try {
+    const userStore = useUserStore();
+    const activeTenant = resolveActiveTenantForRequest({
+      defaultTenantId: userStore.tenantId,
+      mirrorTenantId: readSelectedTenantMirror(String(userStore.userId ?? ''))
+    });
+    Object.assign(headers, buildScopeHeaders(getActiveScope(), activeTenant));
+  } catch {
+    Object.assign(headers, buildScopeHeaders(getActiveScope(), ''));
+  }
+  return headers;
+}
+
 /** 上传进会话文件夹（只传副本；单个 10 MB、每会话 50 MB 由后端再核一遍）。
  *  文件名走原样：后端会清洗不合法字符、拒绝带目录的名字（见 WorkspacePaths.uploadName）。
  *  repeatSubmit:false —— 请求封装的「防重复提交」闸拿请求体字符串比对，而 FormData 转字符串永远是 "{}"：
  *  排队传多个文件时，第二个起会被当成重复提交拦在浏览器里（主审 2026-12-08 真上传抓到：选三个只传上一个）。
- *  不同的文件不是重复提交，这一处不查；闸本身不动，别处照常（回归测试见 workspaceFile.repeatSubmit.test.ts） */
-export function uploadWorkspaceFile(threadId: string, file: File): Promise<WorkspaceFileVo> {
-  const fd = new FormData();
-  fd.append('threadId', threadId);
-  fd.append('file', file);
+ *  不同的文件不是重复提交，这一处不查；闸本身不动，别处照常（回归测试见 workspaceFile.repeatSubmit.test.ts）。
+ *  项目工作区（2026-12-20 契约 §3.10）：可选 folderId（字符串形式雪花 id），不传保持旧行为。 */
+export function uploadWorkspaceFile(
+  threadId: string,
+  file: File,
+  folderId?: number | string | null
+): Promise<WorkspaceFileVo> {
   return request({
     url: `${ROOT}/upload`,
     method: 'post',
-    data: fd,
+    data: uploadForm(threadId, file, folderId),
     headers: { repeatSubmit: false },
     custom: { silent: true }
   }).then((r: any) => r?.data as WorkspaceFileVo);
+}
+
+/** 带进度的会话文件夹上传（项目上传弹框 / 批量上传用）：复用 attachmentQueue.xhrUpload
+ *  （带超时与取消），请求头与表单同 uploadWorkspaceFile；不另写一套 XMLHttpRequest。
+ *  可选 folderId 透传给后端建项目草稿 / 补挂（契约 §3.10）。 */
+export function uploadWorkspaceFileWithProgress(
+  threadId: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
+  folderId?: number | string | null
+): Promise<WorkspaceFileVo> {
+  return xhrUpload({
+    url: import.meta.env.VITE_APP_BASE_API + `${ROOT}/upload`,
+    headers: uploadXhrHeaders(threadId),
+    body: uploadForm(threadId, file, folderId),
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+    signal,
+    onProgress
+  }).then(({ status, responseText }) => {
+    let json: any;
+    try {
+      json = JSON.parse(responseText || '{}');
+    } catch {
+      throw { status, msg: '上传返回异常，请重试' };
+    }
+    if (status >= 200 && status < 300 && json?.code === 200) {
+      return (json.data ?? {}) as WorkspaceFileVo;
+    }
+    throw { status, msg: json?.msg || '上传失败，请稍后重试' };
+  });
 }
 
 /** 文档的形状（附件卡片上那行字用）；算不出来时 note 说原因，不报错 */

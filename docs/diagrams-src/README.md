@@ -84,4 +84,5 @@ node build-formal.mjs request-flow
 
 - 输出是 PNG，不经过 Gitee 的 SVG 白名单，可以直接在 README 用 `<img>` 引用；README 外层套 `<a href="...png">` 点击看原图。
 - 字体按 `Segoe UI / Microsoft YaHei` 排版；换机器重渲染时如缺中文字体会回退，版式不会崩但字形会变，建议在 Windows 上重渲染并原生读图复核。
+- `docs/images/opensandbox-logo.svg` 是开源项目 [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) 的官方标志（Apache-2.0），用于 README / 沙箱海报 / 沙箱文档署名；不要改色或裁剪。
 - 改图只动 `formal/*.html` 与 `formal/poster.css`，不要直接改 PNG；改完把新 PNG 一起提交，并跑 README 视觉门禁与 1440 / 390 渲染验收。

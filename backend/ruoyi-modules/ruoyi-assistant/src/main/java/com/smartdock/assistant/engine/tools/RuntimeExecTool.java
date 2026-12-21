@@ -384,7 +384,7 @@ public class RuntimeExecTool extends ToolBase {
     private String executeInSandbox(String command, int timeoutSeconds, Long row, long started,
                                     SandboxRunner sandboxRunner, ScriptJobRegistry.Job job,
                                     String jobId) throws IOException {
-        Path base = WorkspacePaths.baseOf(store.sessionDir());
+        Path base = store.workspaceBase();
         // 房间名和任务号是同一个：<根>/tmp/exec-<jobId>（沙箱服务按这个目录挂 /work）
         Path sandbox = base.resolve("tmp").resolve("exec-" + jobId);
         // 全文输出的暂存（三层时钟：超长输出落会话夹）：在房间外面、tmp 下面，收尾一起删；
@@ -860,10 +860,14 @@ public class RuntimeExecTool extends ToolBase {
         if (!Files.isDirectory(session)) {
             return originals;
         }
+        // 父会话 / 项目共享工作区的 store 不许把子智能体目录（subagents/）带进沙箱：
+        // 那是兄弟子体的隔离工作区（P1-3）；子体自身 store（subagentScope=true）不跳自己的相对路径
+        boolean skipSubagents = !store.subagentScope();
         try (Stream<Path> walk = Files.walk(session)) {
             for (Path p : walk.filter(Files::isRegularFile).toList()) {
                 String rel = session.relativize(p).toString().replace('\\', '/');
-                if (rel.startsWith(WorkspacePaths.RESERVED_DIR + "/") || rel.startsWith(".")) {
+                if (rel.startsWith(WorkspacePaths.RESERVED_DIR + "/") || rel.startsWith(".")
+                    || (skipSubagents && underSubagentDir(rel))) {
                     continue;
                 }
                 Path target = sandbox.resolve(rel).normalize();
@@ -942,12 +946,18 @@ public class RuntimeExecTool extends ToolBase {
                  List<String> skipped, List<String> originalsKept, List<String> notCopiedNamed,
                  CopyReader reader) throws IOException {
         Path session = store.sessionDir();
+        // 父会话 / 项目共享 store 交回时跳过 subagents/ 前缀（防脚本把文件写进子体隔离目录，P1-3）；
+        // 子体自身 store 的相对路径从自己的根算，不误跳自己的文件
+        boolean skipSubagents = !store.subagentScope();
         int notCopied = 0;
         int skippedLeftOut = 0;
         try (Stream<Path> walk = Files.walk(sandbox)) {
             for (Iterator<Path> it = walk.iterator(); it.hasNext(); ) {
                 Path p = it.next();
                 String rel = sandbox.relativize(p).toString().replace('\\', '/');
+                if (skipSubagents && underSubagentDir(rel)) {
+                    continue;
+                }
                 BasicFileAttributes attrs;
                 try {
                     attrs = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -1021,6 +1031,12 @@ public class RuntimeExecTool extends ToolBase {
             skipped.add("…（后面还有 " + skippedLeftOut + " 项没列出来）");
         }
         return notCopied;
+    }
+
+    /** 路径首段是不是 subagents（大小写不敏感：Windows/macOS 盘上与子体目录同名） */
+    private static boolean underSubagentDir(String rel) {
+        int slash = rel.indexOf('/');
+        return slash > 0 && rel.substring(0, slash).equalsIgnoreCase(WorkspacePaths.SUBAGENT_DIR);
     }
 
     /** 往「没交回」清单里记一项；清单满了就不记，回 1 让调用方数着（末尾统一说一句） */

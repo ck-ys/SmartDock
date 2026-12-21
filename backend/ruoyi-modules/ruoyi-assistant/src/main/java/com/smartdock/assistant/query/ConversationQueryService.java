@@ -18,8 +18,10 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * 会话与消息的只读查询（批 7 · 7B，2026-11-20 拍板 Q2 ★ 按用途三分）。
@@ -49,7 +51,17 @@ public class ConversationQueryService {
      */
     public List<AssistantConversation> listConversations(String tenantId, Long userId,
                                                             int limit, int offset, String status) {
-        return conversationMapper.selectList(conversationQuery(tenantId, userId, status)
+        return listConversations(tenantId, userId, limit, offset, status, null);
+    }
+
+    /**
+     * 项目工作区列表（契约 §3.8）：folderId 非 null 时只列该项目下任务（归属已由 controller 校验）；
+     * folderId=null 与旧 5 参重载逐行一致（普通/全部任务按原逻辑列出）。
+     */
+    public List<AssistantConversation> listConversations(String tenantId, Long userId,
+                                                            int limit, int offset, String status,
+                                                            Long folderId) {
+        return conversationMapper.selectList(conversationQuery(tenantId, userId, status, folderId)
             // id 决胜（AU-19）：last_message_time 并列（PG DESC NULLS FIRST + 同秒多行）时
             // 排序不稳定，跨页会漂移——前端「加载更多」按页追加会漏行/重行
             .orderByDesc(AssistantConversation::getLastMessageTime)
@@ -59,26 +71,96 @@ public class ConversationQueryService {
 
     /** 会话总数（列表分页 total 真值；dsflash P2-6 修——恒 rows.size() 会让翻页失真） */
     public long countConversations(String tenantId, Long userId, String status) {
-        Long n = conversationMapper.selectCount(conversationQuery(tenantId, userId, status));
+        return countConversations(tenantId, userId, status, null);
+    }
+
+    /** 会话总数（带 folderId 过滤；folderId=null 与旧 3 参重载一致） */
+    public long countConversations(String tenantId, Long userId, String status, Long folderId) {
+        Long n = conversationMapper.selectCount(conversationQuery(tenantId, userId, status, folderId));
         return n == null ? 0 : n;
     }
 
     /**
-     * 会话列表回填 running 标志（业务批4 Q4，2026-10-12）：按 run 表该用户当前
-     * RUNNING 的 thread 集合标"生成中"——刷新/重开后侧栏与列表仍能识别在途轮。
-     * 无 RUNNING 行时一行都不改（保持 null，前端按 false 渲染）。
+     * 会话列表回填 running 标志（业务批4 Q4，2026-10-12；项目工作区 P2-4 统一 run 源）：
+     * 与 {@link #markLastRunStatus} 同用 {@code latestRunStatusByThreads} 的最新一条 run 状态派生
+     * （不再读「任意 RUNNING 行」的 runningThreadIds，避免旧僵尸 RUNNING 与新终态并存自相矛盾）；
+     * 行集无任何 run 记录时一行都不改（保持 null，前端按 false 渲染）。
      */
     public void markRunning(List<AssistantConversation> rows, String tenantId, Long userId) {
         if (rows == null || rows.isEmpty()) {
             return;
         }
-        Set<String> runningThreads = runStatusGateway.runningThreadIds(tenantId, userId);
-        if (runningThreads.isEmpty()) {
+        Map<String, String> latest = latestRunStatusMap(rows, tenantId, userId);
+        if (latest.isEmpty()) {
             return;
         }
         for (AssistantConversation row : rows) {
-            row.setRunning(runningThreads.contains(row.getThreadId()));
+            if (row == null) {
+                continue;
+            }
+            row.setRunning("RUNNING".equals(latest.get(threadKey(row))));
         }
+    }
+
+    /**
+     * 回填最近一轮 run 状态（契约 §3.8：RUNNING / SUCCESS / FAILED / null）：与 {@link #markRunning}
+     * 同源同一次批量查询口径，按 thread 去重后回填；无 run 记录的行置 null。
+     */
+    public void markLastRunStatus(List<AssistantConversation> rows, String tenantId, Long userId) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        Map<String, String> latest = latestRunStatusMap(rows, tenantId, userId);
+        for (AssistantConversation row : rows) {
+            if (row == null) {
+                continue;
+            }
+            row.setLastRunStatus(latest.get(threadKey(row)));
+        }
+    }
+
+    /**
+     * 列表回填 run 状态（契约 §3.8 + P2）：一次批量查询同一份结果同时写
+     * {@code running} 与 {@code lastRunStatus}，保证 {@code running=true ⇒ lastRunStatus=RUNNING`
+     * 不存在两次查询之间的终态切换窗口。
+     */
+    public void markRunState(List<AssistantConversation> rows, String tenantId, Long userId) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        Map<String, String> latest = latestRunStatusMap(rows, tenantId, userId);
+        for (AssistantConversation row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String status = latest.get(threadKey(row));
+            row.setRunning("RUNNING".equals(status));
+            row.setLastRunStatus(status);
+        }
+    }
+
+    /** 查库时 threadId 统一 trim 后下发，回填也按 trim 后的键取，两侧对称（库行带首尾空格时不会查得到却对不上） */
+    private static String threadKey(AssistantConversation row) {
+        String threadId = row.getThreadId();
+        return threadId == null ? null : threadId.trim();
+    }
+
+    /** 收集行内非空白 threadId 去重后批量取最新 run 状态（空集不碰网关；null 防御） */
+    private Map<String, String> latestRunStatusMap(List<AssistantConversation> rows,
+                                                   String tenantId, Long userId) {
+        List<String> threadIds = rows.stream()
+            .filter(Objects::nonNull)
+            .map(AssistantConversation::getThreadId)
+            .filter(Objects::nonNull)
+            .map(String::trim)
+            .filter(t -> !t.isEmpty())
+            .distinct()
+            .toList();
+        if (threadIds.isEmpty()) {
+            return new HashMap<>();
+        }
+        Map<String, String> latest = runStatusGateway.latestRunStatusByThreads(tenantId, userId, threadIds);
+        return latest == null ? new HashMap<>() : latest;
     }
 
     /** 按 threadId 取会话（自动化通知深链数据源；不带归属过滤——调用方自判，见下方法） */
@@ -215,6 +297,11 @@ public class ConversationQueryService {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private LambdaQueryWrapper<AssistantConversation> conversationQuery(String tenantId, Long userId, String status) {
+        return conversationQuery(tenantId, userId, status, null);
+    }
+
+    private LambdaQueryWrapper<AssistantConversation> conversationQuery(String tenantId, Long userId,
+                                                                        String status, Long folderId) {
         String safe = status == null ? "ACTIVE" : status.toUpperCase();
         LambdaQueryWrapper<AssistantConversation> q =
             new LambdaQueryWrapper<AssistantConversation>()
@@ -227,6 +314,7 @@ public class ConversationQueryService {
             // ALL 之外一律按单值精确过滤（含非法值兜底 ACTIVE，controller 侧已 clamp）
             q.eq(AssistantConversation::getStatus, "ARCHIVED".equals(safe) ? "ARCHIVED" : "ACTIVE");
         }
+        q.eq(folderId != null, AssistantConversation::getFolderId, folderId);
         return q;
     }
 }

@@ -268,10 +268,16 @@ docker compose up -d
 健康检查：没有排队任务时 `/actuator/health` 恒为 UP（工人全掉线也不影响用户）；有排队却 60 秒
 没有任何工人心跳时变 DOWN；管理员点「暂停接单」只停新任务，已排队的保留。
 
-**中文文件名与本地编码**：转换器读写会话文件夹里的中文文件名，后端 JVM 必须看到 UTF-8 本地编码。
-`deploy/backend/Dockerfile` 已设 `LANG=C.UTF-8` / `LC_ALL=C.UTF-8`；若用裸 JDK 起后端（不进容器）而宿主机
-locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工人读中文路径直接
-`InvalidPathException`（2026-12-06 实测）。注意 `-Dsun.jnu.encoding=UTF-8` 在 HotSpot 上无效，必须设环境变量。
+**中文文件名与本地编码（D14）**：转换器读写会话文件夹里的中文文件名，后端 JVM 必须看到 UTF-8 本地编码。
+`deploy/backend/Dockerfile` 已设 `LANG=C.UTF-8` / `LC_ALL=C.UTF-8`；Linux / macOS 的裸机启动脚本（`start-backend.sh` /
+`ry.sh`）与下方裸机命令都同时带上了 `-Dfile.encoding=UTF-8`、`-Dsun.jnu.encoding=UTF-8` 与
+`LANG=C.UTF-8` / `LC_ALL=C.UTF-8`。Windows 的两个脚本（`start-backend.ps1` / `ry.bat`）只带前两个 JVM 参数就够：
+Windows 上的 JVM 用系统自带的 Unicode 接口读写文件名，`LANG` / `LC_ALL` 对它不起作用，设不设
+`-Dsun.jnu.encoding` 都跟系统代码页走（2026-12-20 在 Win10 + JDK 21 实测：不带编码参数启动时 `sun.jnu.encoding` 是 GBK，
+用这样一台默认 JVM 新建 / 列出 / 读回 / 改名中文文件名——含带空格、带子目录、带 emoji 的——全部正常）。
+在 POSIX 上若宿主机 locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工人读中文路径直接
+`InvalidPathException`（2026-12-06 实测）。注意 `-Dsun.jnu.encoding=UTF-8` 在 HotSpot 上可能不生效，
+**POSIX 上必须同时设 locale 环境变量**（部署守卫：POSIX 脚本与本文档的裸机命令两样都查，Windows 脚本只查 JVM 参数）。
 
 ### 右栏文本预览上限（可选）
 
@@ -342,7 +348,9 @@ locale 是 POSIX / ASCII，`sun.jnu.encoding` 会落成 `ANSI_X3.4-1968`，工�
 2. Redis 7：设置 requirepass；
 3. 启动：
    ```bash
-   java -Duser.timezone=GMT+8 -jar ruoyi-admin.jar \
+   LANG=C.UTF-8 LC_ALL=C.UTF-8 java -Duser.timezone=GMT+8 \
+     -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 \
+     -jar ruoyi-admin.jar \
      --server.port=8090 \
      --spring.datasource.dynamic.datasource.master.url=jdbc:postgresql://127.0.0.1:5432/smartdock \
      --spring.datasource.dynamic.datasource.master.password=<你的库口令> \
