@@ -2,6 +2,7 @@
   <TraceRow
     icon="clipboard"
     label="待办"
+    variant="todo"
     :main="mainText"
     :meta="metaText"
     :status="step.status"

@@ -346,8 +346,9 @@ export const turnFixture: AssistantTurn = {
     })
   ],
   steps: turnSteps,
+  textSegs: [{ id: 'tx-1', text: answerMd, seq: 8, done: true }],
   bufText: '',
-  shownLen: 0,
+  shownLen: answerMd.length,
   streamDone: true,
   answerHtml: renderMd(answerMd),
   errorMsg: '',
@@ -368,4 +369,297 @@ export const turnFixture: AssistantTurn = {
   elicitations: [],
   askUsers: [],
   askReceipts: []
+};
+
+/* ===== 2026-12-20 过程行时间线（Q1–Q7）视觉验收样例 =====
+ * 15 项穿插样例 = 拍板页「同一套数据」：思考 → 合并行（10 查 2 跑 4 改）→ 待办 2/7 → 合并行（11 查 3 跑 1 改）
+ * → 正文 → 纯改文件行（3 个文件名）→ 待办 4/7 → 思考 → 合并行（3 查 3 跑 7 改）→ 正文 → 单步「已执行 1 命令」
+ * → 待办 5/7 → 合并行（2 跑 1 改）→ 正文 → 单步「已读取 guide-1440-rev.png」。
+ * 只用于 DEV 画廊（生产构建不注册路由），不发请求、不写数据。 */
+
+const P1 = '先把改法定下来：示例命令补上缺的参数，长图改成通栏排、不再挤成两栏；其余页面只改错字，不动版式。';
+const P2 = '正文已经全部换完，现在收尾：补两处旧叫法、把检查脚本升到新版再跑一遍，然后逐张读图核对。';
+const P3 = '检查已全部通过：两种屏宽都没有横向溢出，59 张图全部加载，13 类故意制造的故障全部被拦到。';
+
+const PLAN_T1 = [
+  '确认需求与范围',
+  '列出要重出的图',
+  '重出 21 张最佳方案 UI 图（1440+390，自动版状态）与 6 张 1:1 细节截图',
+  '重出 21 张全状态 UI 图',
+  '补 6 张 1:1 细节截图',
+  '画 4 张流程图',
+  '逐张读图核对'
+];
+const PLAN_T2 = [
+  '确认需求与范围',
+  '列出要改的节',
+  '页头改 v1.3',
+  '术语改 v1.3',
+  '使用手册改 v1.3：页头/术语/示例命令/长图排法逐节重写',
+  '示例命令改 v1.3',
+  '长图排法改通栏'
+];
+const PLAN_T3 = [
+  '确认需求与范围',
+  '列出要改的期望值',
+  '检查脚本改 v1.3 期望值',
+  '跑 1440',
+  '跑 390',
+  '检查脚本改 v1.3 期望值并跑 1440/390 + 变量对照',
+  '变量对照'
+];
+
+const H_OLD_TEXT = ['旧文案一', '旧文案二', '旧文案三'].join('\n');
+const H_NEW_TEXT = Array.from({ length: 12 }, (_, i) => `新文案${i + 1}`).join('\n');
+
+function fileOk(path: string, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    ok: true,
+    path,
+    name: path.split('/').pop(),
+    bytes: 1200,
+    lines: 40,
+    version: 2,
+    modifiedAt: stampMs,
+    message: `已写入 ${path}`,
+    ...extra
+  });
+}
+
+function readStepAt(id: string, path: string, seq: number): AssistantStep {
+  return mkStep({
+    id,
+    name: 'read_file',
+    verb: '读文件',
+    argsText: JSON.stringify({ path }),
+    brief: '',
+    status: 'ok',
+    durMs: 120,
+    seq,
+    resultFull: fileOk(path)
+  });
+}
+
+function searchStepAt(id: string, pattern: string, seq: number): AssistantStep {
+  return mkStep({
+    id,
+    name: 'search_files',
+    verb: '搜索文件',
+    argsText: JSON.stringify({ pattern }),
+    brief: '4 处',
+    status: 'ok',
+    durMs: 90,
+    seq,
+    resultFull: JSON.stringify({ ok: true, matches: 4 })
+  });
+}
+
+function execStepAt(id: string, command: string, seq: number): AssistantStep {
+  return mkStep({
+    id,
+    name: 'execute',
+    verb: '运行脚本',
+    argsText: JSON.stringify({ command }),
+    brief: '退出码 0',
+    status: 'ok',
+    durMs: 800,
+    seq,
+    resultFull: JSON.stringify({ ok: true, exitCode: 0, stdout: 'ok' })
+  });
+}
+
+function editStepAt(
+  id: string,
+  path: string,
+  seq: number,
+  status: AssistantStep['status'] = 'ok',
+  oldText = '旧内容',
+  newText = '新内容'
+): AssistantStep {
+  return mkStep({
+    id,
+    name: 'edit_file',
+    verb: '改文件',
+    argsText: JSON.stringify({ path, old_text: oldText, new_text: newText }),
+    brief: '',
+    status,
+    durMs: 140,
+    seq,
+    resultFull: status === 'run' ? '' : fileOk(path, { version: 3, message: `已改好 ${path}` })
+  });
+}
+
+function todoAt(id: string, seq: number, list: string[], doneCount: number): AssistantStep {
+  const items = list.map((content, i) => ({
+    content,
+    status: i < doneCount ? 'completed' : i === doneCount ? 'in_progress' : 'pending'
+  }));
+  return mkStep({
+    id,
+    name: 'todo_write',
+    verb: '更新待办',
+    argsText: JSON.stringify({ todos: JSON.stringify(items) }),
+    brief: '',
+    status: 'ok',
+    durMs: 18,
+    seq
+  });
+}
+
+function buildInterleaved(): { steps: AssistantStep[]; textSeqs: [number, number, number]; think2Seq: number } {
+  const out: AssistantStep[] = [];
+  let s = 2;
+  // A 组：10 查阅 + 2 命令 + 4 文件 = 16 步（seq 2–17）
+  ['guide.md', 'readme.md', 'check.cjs', 'style.scss', 'zh-CN.ts', 'index.html', 'docs/guide.md'].forEach((p, i) =>
+    out.push(readStepAt(`a-r${i}`, p, s++))
+  );
+  out.push(searchStepAt('a-s1', '长图', s++));
+  out.push(
+    mkStep({
+      id: 'a-w1',
+      name: 'web_search',
+      verb: '联网搜索',
+      argsText: '{"query":"通栏排版规范"}',
+      brief: '3 条',
+      status: 'ok',
+      durMs: 500,
+      seq: s++,
+      resultFull: '{"results":[]}'
+    })
+  );
+  out.push(
+    mkStep({
+      id: 'a-l1',
+      name: 'list_files',
+      verb: '列文件',
+      argsText: '{}',
+      brief: '12 个文件',
+      status: 'ok',
+      durMs: 40,
+      seq: s++,
+      resultFull: '{"files":[]}'
+    })
+  );
+  out.push(execStepAt('a-e1', 'node gate.cjs --vw 1440', s++));
+  out.push(execStepAt('a-e2', 'node gate.cjs --vw 390', s++));
+  ['guide.md', 'check.cjs', 'style.scss', 'index.html'].forEach((p, i) => out.push(editStepAt(`a-ed${i}`, p, s++)));
+  // 待办 2/7（seq 18）
+  out.push(todoAt('t-1', s++, PLAN_T1, 2));
+  // B 组：11 查阅 + 3 命令 + 1 文件 = 15 步（seq 19–33）
+  ['guide-terms.html', 'guide-best.html', 'readme.md', 'zh-CN.ts', 'docs/guide.md', 'check.cjs', 'style.scss', 'index.html'].forEach(
+    (p, i) => out.push(readStepAt(`b-r${i}`, p, s++))
+  );
+  out.push(searchStepAt('b-s1', '旧叫法', s++));
+  out.push(
+    mkStep({
+      id: 'b-w1',
+      name: 'web_search',
+      verb: '联网搜索',
+      argsText: '{"query":"旧叫法 替换"}',
+      brief: '2 条',
+      status: 'ok',
+      durMs: 420,
+      seq: s++,
+      resultFull: '{"results":[]}'
+    })
+  );
+  out.push(
+    mkStep({
+      id: 'b-l1',
+      name: 'list_files',
+      verb: '列文件',
+      argsText: '{}',
+      brief: '12 个文件',
+      status: 'ok',
+      durMs: 40,
+      seq: s++,
+      resultFull: '{"files":[]}'
+    })
+  );
+  out.push(execStepAt('b-e1', 'node gate.cjs --vw 1440', s++));
+  out.push(execStepAt('b-e2', 'node gate.cjs --vw 390', s++));
+  out.push(execStepAt('b-e3', 'node count-assets.cjs', s++));
+  out.push(editStepAt('b-ed1', 'guide.md', s++));
+  // 正文 p1（seq 34）
+  const p1 = s++;
+  // C 组：纯改文件 3 步（seq 35–37）
+  ['guide-header.html', 'guide-terms.html', 'guide-best.html'].forEach((p, i) => out.push(editStepAt(`c-ed${i}`, p, s++)));
+  // 待办 4/7（seq 38）；思考 2（seq 39）
+  out.push(todoAt('t-2', s++, PLAN_T2, 4));
+  const think2Seq = s++;
+  // D 组：3 查阅 + 3 命令 + 7 文件 = 13 步（seq 40–52）
+  ['guide-header.html', 'docs/guide.md', 'readme.md'].forEach((p, i) => out.push(readStepAt(`d-r${i}`, p, s++)));
+  out.push(execStepAt('d-e1', 'node gate.cjs --vw 1440', s++));
+  out.push(execStepAt('d-e2', 'node gate.cjs --vw 390', s++));
+  out.push(execStepAt('d-e3', 'node gate.cjs --all', s++));
+  ['guide-header.html', 'guide-terms.html', 'guide-best.html', 'readme.md', 'check.cjs', 'style.scss', 'zh-CN.ts'].forEach((p, i) =>
+    out.push(editStepAt(`d-ed${i}`, p, s++))
+  );
+  // 正文 p2（seq 53）
+  const p2 = s++;
+  // 单步「已执行 1 命令」（seq 54）
+  out.push(execStepAt('g-1', 'node gate.cjs --mut break-anchor', s++));
+  // 待办 5/7（seq 55）
+  out.push(todoAt('t-3', s++, PLAN_T3, 5));
+  // H 组：2 命令 + 1 改文件（seq 56–58；live 样例会把 h-ed1 改成运行中）
+  out.push(execStepAt('h-e1', 'node gate.cjs --all', s++));
+  out.push(execStepAt('h-e2', 'node gate.cjs --mut drop-option', s++));
+  out.push(editStepAt('h-ed1', 'zh-CN.ts', s++, 'ok', H_OLD_TEXT, H_NEW_TEXT));
+  // 正文 p3（seq 59）；单步「已读取 guide-1440-rev.png」（seq 60）
+  const p3 = s++;
+  out.push(readStepAt('r-1', 'guide-1440-rev.png', s++));
+  return { steps: out, textSeqs: [p1, p2, p3], think2Seq };
+}
+
+const interleavedBuilt = buildInterleaved();
+const interleavedAnswer = [P1, P2, P3].join('\n\n');
+
+export const turnInterleavedFixture: AssistantTurn = {
+  ...turnFixture,
+  id: 'turn-gallery-interleaved',
+  question: '给使用手册补图并改 v1.3。',
+  phase: 'done',
+  thinkText: '先确认范围与要改的图，再逐节动手。\n\n正文改完，收尾补旧叫法并跑检查。',
+  thinkDone: true,
+  thinkActive: true,
+  thinkDurMs: 15000,
+  thinkSegs: [
+    mkSeg({ id: 'iseg-1', text: '先确认范围与要改的图，再逐节动手。', seq: 1, durMs: 6000 }),
+    mkSeg({ id: 'iseg-2', text: '正文改完，收尾补旧叫法并跑检查。', seq: interleavedBuilt.think2Seq, durMs: 9000 })
+  ],
+  steps: interleavedBuilt.steps,
+  textSegs: [
+    { id: 'itx-1', text: P1, seq: interleavedBuilt.textSeqs[0], done: true },
+    { id: 'itx-2', text: P2, seq: interleavedBuilt.textSeqs[1], done: true },
+    { id: 'itx-3', text: P3, seq: interleavedBuilt.textSeqs[2], done: true }
+  ],
+  bufText: interleavedAnswer,
+  shownLen: interleavedAnswer.length,
+  streamDone: true,
+  answerHtml: renderMd(interleavedAnswer),
+  durMs: 92000,
+  toolCalls: interleavedBuilt.steps.length
+};
+
+const liveSteps = interleavedBuilt.steps
+  .filter((st) => typeof st.seq === 'number' && st.seq <= 58)
+  .map((st) => (st.id === 'h-ed1' ? { ...st, status: 'run' as const, resultFull: '' } : st));
+const liveAnswer = [P1, P2].join('\n\n');
+
+export const turnLiveFixture: AssistantTurn = {
+  ...turnInterleavedFixture,
+  id: 'turn-gallery-live',
+  phase: 'acting',
+  steps: liveSteps,
+  textSegs: [
+    { id: 'itx-1', text: P1, seq: interleavedBuilt.textSeqs[0], done: true },
+    { id: 'itx-2', text: P2, seq: interleavedBuilt.textSeqs[1], done: true }
+  ],
+  bufText: liveAnswer,
+  shownLen: liveAnswer.length,
+  streamDone: true,
+  answerHtml: renderMd(liveAnswer),
+  durMs: 0,
+  startedAt: Date.now() - 112000,
+  toolCalls: liveSteps.length
 };

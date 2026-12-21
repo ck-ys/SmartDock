@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createApp, h, nextTick } from 'vue';
 import TodoTrace from './TodoTrace.vue';
 import McpTrace from './McpTrace.vue';
@@ -70,6 +72,22 @@ describe('Q10 待办轨迹行', () => {
     const root = await mount(TodoTrace, { step: step({ argsText: 'not-json', brief: '清单已更新' }), open: false });
     expect(root.querySelector('.td-list')).toBeNull();
     expect(root.querySelector('.trow-h')?.hasAttribute('disabled')).toBe(true);
+  });
+
+  it('Q4-1/Q7-1：待办行挂 is-todo 变体（「待办」深、当前项与 2/4 浅，与普通轨迹行相反）', async () => {
+    const args = JSON.stringify({
+      todos: JSON.stringify([
+        { content: '查未交名单', status: 'completed', priority: 'high' },
+        { content: '发送催办', status: 'in_progress', priority: 'medium' }
+      ])
+    });
+    const root = await mount(TodoTrace, { step: step({ argsText: args }), open: false });
+    const row = root.querySelector('.trow')!;
+    expect(row.className).toContain('is-todo');
+    // 源码守卫：变体颜色规则真的写在组件样式里（jsdom 不解析 scoped 样式，不冒充计算样式）
+    const src = fs.readFileSync(path.resolve(__dirname, 'TraceRow.vue'), 'utf8');
+    expect(src).toMatch(/\.trow\.is-todo\s+\.trow-cat\s*\{[^}]*var\(--dcs-text-secondary\)/);
+    expect(src).toMatch(/\.trow\.is-todo\s+\.trow-main,\s*\.trow\.is-todo\s+\.trow-meta,\s*\.trow\.is-todo\s+\.trow-chev\s*\{[^}]*color-foreground-subtlest/);
   });
 });
 

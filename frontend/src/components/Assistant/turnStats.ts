@@ -1,5 +1,6 @@
 /**
- * 回合过程区统计行（Q6-B）：已查阅 N 项，已执行 N 命令，已修改 N 文件。
+ * 过程行统计文案（Q6-B 拍板；2026-12-20 过程行 Q6-1/Q7-1 沿用）：已查阅 N 项，已执行 N 命令，已修改 N 文件。
+ * 进行中（running=true）去掉「已」字。
  *
  * 数据只来自回合真实的 steps：
  * - 查阅 / 执行：按 trace.ts 的类别（read / exec）计数；
@@ -114,17 +115,19 @@ export function buildTurnStats(steps: StepLike[] | null | undefined): TurnStats 
   return { read, exec, edit, hasData: read > 0 || exec > 0 || edit > 0, hasEdit: edit > 0 };
 }
 
-/** 统计行文案：只写有数的段，段间用中文逗号（与 ZCode 的「已查阅 N 项，已执行 N 命令，已修改 N 文件」同序） */
-export function formatTurnStats(stats: TurnStats): string {
+/** 统计行文案：只写有数的段，段间用中文逗号（与 ZCode 的「已查阅 N 项，已执行 N 命令，已修改 N 文件」同序）。
+ *  Q6-1：进行中（running=true）去掉「已」字——「查阅 N 项，执行 N 命令，修改 N 文件」。 */
+export function formatTurnStats(stats: TurnStats, opts?: { running?: boolean }): string {
+  const pre = opts?.running ? '' : '已';
   const parts: string[] = [];
   if (stats.read > 0) {
-    parts.push(`已查阅 ${stats.read} 项`);
+    parts.push(`${pre}查阅 ${stats.read} 项`);
   }
   if (stats.exec > 0) {
-    parts.push(`已执行 ${stats.exec} 命令`);
+    parts.push(`${pre}执行 ${stats.exec} 命令`);
   }
   if (stats.edit > 0) {
-    parts.push(`已修改 ${stats.edit} 文件`);
+    parts.push(`${pre}修改 ${stats.edit} 文件`);
   }
   return parts.join('，');
 }

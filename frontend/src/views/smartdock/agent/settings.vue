@@ -142,7 +142,7 @@
             <div class="gen-row" data-set-row="tools-open">
               <div class="gen-main">
                 <b>工具调用默认展开</b>
-                <small>助手查数据、调工具的过程明细：开着默认摊开；关掉默认收起，点一下再看。</small>
+                <small>助手查数据、调工具的过程行：开着默认摊开明细；关掉默认收起，点一下那一行再看。</small>
               </div>
               <div class="gen-ctl">
                 <el-switch v-model="prefs.toolsOpen" aria-label="工具调用默认展开" />

@@ -26,7 +26,9 @@ const tplOf = (src: string) => src.slice(src.indexOf('<template>'), src.indexOf(
 describe('WP-E 接线：TurnBlock dispatch_subagent → SubagentSummaryRow', () => {
   it('只在 subagentMode 且步骤名 dispatch_subagent 时渲染摘要行，且不进入普通工具组', () => {
     expect(turnBlock).toContain('import SubagentSummaryRow from');
-    expect(turnBlock).toContain('v-else-if="subagentMode && it.step.name === \'dispatch_subagent\'"');
+    // 2026-12-20 过程行时间线（Q1）：时间线条目改由 buildTimeline 产出 kind='subagent'（内部条件仍是
+    // subagentMode && step.name==='dispatch_subagent'，见 turnTimeline.test.ts），模板按 kind 渲染
+    expect(turnBlock).toContain(`v-else-if="it.kind === 'subagent'"`);
     expect(turnBlock).toContain('v-bind="dispatchRowOf(it.step)"');
     expect(turnBlock).toContain('@open-subagent="(id) => emit(\'open-subagent\', id)"');
     expect(turnBlock).toContain('(props.subagentMode && s.name === \'dispatch_subagent\')');

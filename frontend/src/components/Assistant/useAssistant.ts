@@ -45,6 +45,7 @@ import { renderMd, renderStream } from './md';
 import { parseToolJson } from './toolJson';
 import { filePanel } from './filePanel';
 import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
+import { LEGACY_TEXT_SEQ } from './textSegs';
 import { ensureFullAccessTicket } from './fullAccessTicket';
 
 /** 批5 Q7-3：追问拉取递进间隔（侧车写库实测比 done 慢 2~8s）。
@@ -215,6 +216,18 @@ export interface ThinkSeg {
   seq: number;
 }
 
+/** 过程行时间线（2026-12-20 拍板 Q1-1）：一段正文（按 AGUI TEXT_MESSAGE_START/END 分段）。
+ *  seq 与 ThinkSeg.seq / AssistantStep.seq 共用同一全局计数器——渲染层据此把正文插在它发生的位置；
+ *  老数据（存档无 textMark）不拆段，渲染层按「过程在前、正文在后」兜底。 */
+export interface TextSeg {
+  id: string;
+  text: string;
+  /** 全局事件序（模块级单调递增，跨 resume 轮不回卷） */
+  seq: number;
+  /** 该段 TEXT_MESSAGE_END 已到 */
+  done: boolean;
+}
+
 /** HITL 确认卡数据（RUN_FINISHED interrupt outcome 提取；resume=interruptId+status 契约） */
 export interface HitlAsk {
   /** resume 契约键=Interrupt.id（threadId:toolCallId 复合，服务端 keySet 逐字匹配；E2E 实证纯 toolCallId 会被 must-cover 拒） */
@@ -295,8 +308,10 @@ export interface AssistantTurn {
    *  R3(2026-10-10) 多段化后=各段 durMs 之和 */
   thinkDurMs: number;
   /** R3(2026-10-10 拍板A) 思考分段：与工具步按事件序交错渲染；thinkText 仍同步维护全量拼接
-   *  （tpeek 折叠偷看等旧消费方零改动） */
+   *  （旧消费方零改动） */
   thinkSegs: ThinkSeg[];
+  /** 过程行时间线：正文分段（与 thinkSegs/steps 按 seq 交错）；老数据回放为空 */
+  textSegs: TextSeg[];
   steps: AssistantStep[];
   /** 打字机：bufText=网络增量累积；shownLen=已显示长度（60ms 合帧追赶） */
   bufText: string;
@@ -474,13 +489,14 @@ function resultFailed(content: string): boolean {
   return /"(error|code)"\s*:\s*("(?!(0|OK|ok)[^0-9a-zA-Z])|TIMEOUT|5\d\d)/.test(content) && /error|超时|失败/.test(content);
 }
 
-/** 批J-4+Q5-A（2026-10-10 拍板）：toolSteps 持久化 JSON → 步骤+思考段。
- *  旧纯数组=仅步骤（零迁移）；新对象 {"steps":[...],"thinkSegs":[...]} 双取；
+/** 批J-4+Q5-A（2026-10-10 拍板）+ 过程行 Q1-1（2026-12-20）：toolSteps 持久化 JSON → 步骤+思考段+正文位置。
+ *  旧纯数组=仅步骤（零迁移）；新对象 {"steps":[...],"thinkSegs":[...],"textMark":{"seq":N}} 双取，
+ *  textMark.seq=本轮正文起始序号（缺省/无该键=老对话，正文排最后兜底）；
  *  seq 透传（后端同 thread 单调计数器）——时间线按真实时序交错恢复；
  *  verb 走 ACT 词典同款映射；resultFull 留空（持久化侧不落）。 */
-function parsePersistedTurnSteps(raw: unknown): { steps: AssistantStep[]; thinks: ThinkSeg[] } {
+function parsePersistedTurnSteps(raw: unknown): { steps: AssistantStep[]; thinks: ThinkSeg[]; textMark: number | null } {
   if (typeof raw !== 'string' || !raw) {
-    return { steps: [], thinks: [] };
+    return { steps: [], thinks: [], textMark: null };
   }
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -517,9 +533,11 @@ function parsePersistedTurnSteps(raw: unknown): { steps: AssistantStep[]; thinks
             seq: typeof s.seq === 'number' ? s.seq : i
           }))
       : [];
-    return { steps, thinks };
+    const markRaw = (root?.textMark as Record<string, unknown> | undefined)?.seq;
+    const textMark = typeof markRaw === 'number' && Number.isFinite(markRaw) ? markRaw : null;
+    return { steps, thinks, textMark };
   } catch {
-    return { steps: [], thinks: [] };
+    return { steps: [], thinks: [], textMark: null };
   }
 }
 
@@ -551,6 +569,7 @@ function emptyTurn(question: string): AssistantTurn {
     thinkActive: false,
     thinkDurMs: 0,
     thinkSegs: [],
+    textSegs: [],
     steps: [],
     bufText: '',
     shownLen: 0,
@@ -741,6 +760,10 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       return () => clearInterval(id);
     });
 
+  /** 正文段 messageId→段 映射按回合持有：断流重试复用同一 handlers，onRetry 须清映射，
+   *  否则重放同 messageId 的 START 会跳过建段、delta 写进已脱离 turn.textSegs 的旧段（OCR P1） */
+  const segMaps = new WeakMap<AssistantTurn, Map<string, TextSeg>>();
+
   const client = createAguiClient({
     ...options,
     onRetry: (attempt: number, delayMs: number, reason?: 'network' | 'stall') => {
@@ -756,6 +779,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         t.thinkActive = false;
         t.thinkDurMs = 0;
         t.thinkSegs = [];
+        t.textSegs = [];
+        segMaps.get(t)?.clear();
         t.steps = [];
         t.toolCalls = 0;
       }
@@ -962,6 +987,12 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   }
 
   function handlers(turn: AssistantTurn): AguiHandlers {
+    // 正文段按 messageId 归属（多段/交错 START 不串段；空 id 退回当前最后一段）
+    let segByMsg = segMaps.get(turn);
+    if (!segByMsg) {
+      segByMsg = new Map<string, TextSeg>();
+      segMaps.set(turn, segByMsg);
+    }
     return {
       // R3(2026-10-10 拍板A)：思考分段——START 到达即开新段（上一段已 done 才开，防重复 START 双段）；
       // 段的 seq 取模块级 evSeq（与 onToolStart 同一计数器，跨 resume 轮单调不回卷），
@@ -1020,8 +1051,15 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       },
       onToolArgs: (id, delta) => {
         const s = turn.steps.find((x) => x.id === id);
-        if (s && s.argsText.length < 400) {
-          s.argsText += delta;
+        if (!s) {
+          return;
+        }
+        // 2026-12-21 多审 P1-2：edit_file/write_file 运行中要按完整 JSON 取路径与行差
+        // （stepFilePath / editArgsDiff），400 字展示上限会把常规编辑参数截成非法 JSON；
+        // 文件写类放宽到 64K（详情原文展示另由 toolRaw 截 2000 字），其余工具仍 400 封顶。
+        const cap = s.name === 'edit_file' || s.name === 'write_file' ? 64_000 : 400;
+        if (s.argsText.length < cap) {
+          s.argsText = (s.argsText + delta).slice(0, cap);
         }
       },
       onToolResult: (id, content) => {
@@ -1070,20 +1108,57 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           }
         }
       },
-      onTextStart: () => {
+      onTextStart: (id) => {
         flushThink(turn);
+        // Q1-1：每段正文单独记一段（seq 与思考/工具共用计数器），渲染层按 seq 插在发生位置
+        // 同 messageId 重复 START（重连重放）不另开空段
+        if (id && !segByMsg.has(id)) {
+          const seg: TextSeg = { id: 'tx' + ++seq, text: '', seq: evSeq++, done: false };
+          turn.textSegs.push(seg);
+          segByMsg.set(id, seg);
+        }
         if (turn.phase !== 'writing') {
           turn.phase = 'writing';
         }
         ensureTypingLoop();
       },
-      onTextDelta: (_id, delta) => {
+      onTextDelta: (id, delta) => {
         turn.bufText += delta;
+        // 协议容错：delta 先于 START 到达（或重试重置后）——补建一段，不丢内容
+        let seg = id ? segByMsg.get(id) : undefined;
+        if (!seg) {
+          const lastSeg = turn.textSegs[turn.textSegs.length - 1];
+          if (lastSeg && !lastSeg.done) {
+            seg = lastSeg;
+          } else {
+            seg = { id: 'tx' + ++seq, text: '', seq: evSeq++, done: false };
+            turn.textSegs.push(seg);
+          }
+          if (id) {
+            segByMsg.set(id, seg);
+          }
+        }
+        seg.text += delta;
       },
-      onTextEnd: () => {
+      onTextEnd: (id) => {
         // PD-1(2026-10-07 试点走查): 不在此置 streamDone——多段消息(卡前句+卡后总结)每段
         // 都触发 TEXT_MESSAGE_END, 第一段就定稿(answerHtml 一旦生成不再刷新)会把卡后段
         // 锁在 bufText 里永不渲染; 定稿唯一驱动=onFinished(interrupt/normal 两分支都已置位)
+        const seg = (id ? segByMsg.get(id) : undefined) ?? turn.textSegs[turn.textSegs.length - 1];
+        if (seg && !seg.done) {
+          if (!seg.text) {
+            // 空正文消息（START+END 没有字）不留在时间线
+            const at = turn.textSegs.indexOf(seg);
+            if (at >= 0) {
+              turn.textSegs.splice(at, 1);
+            }
+          } else {
+            seg.done = true;
+          }
+        }
+        if (id) {
+          segByMsg.delete(id);
+        }
       },
       onCustom: (name, value) => {
         if (name === 'cost_meta' && value && typeof value === 'object') {
@@ -2912,7 +2987,18 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         // 第二条起若只渲 content 会把首段回答从气泡里无声吃掉
         cur.answerHtml = renderAnswer(cur.bufText);
         cur.durMs = 0;
-        const { steps, thinks } = parsePersistedTurnSteps(m.toolSteps);
+        const { steps, thinks, textMark } = parsePersistedTurnSteps(m.toolSteps);
+        // Q1-1：存档带正文位置（textMark=该段正文起始 seq）→ 记一段；老数据无 textMark 不拆段，
+        // 渲染层按单段正文排最后兜底（不猜、不补）。
+        // 同一回合混着旧行（无 textMark）与新行（有 textMark）时旧行正文不能丢：
+        // 旧行记成兜底段（seq=最大排最后），回合里全是旧行时下面统一清空走聚合兜底。
+        if (content) {
+          if (textMark !== null) {
+            cur.textSegs.push({ id: 'htx' + ++seq, text: content, seq: textMark, done: true });
+          } else {
+            cur.textSegs.push({ id: 'htx' + ++seq, text: content, seq: LEGACY_TEXT_SEQ, done: true });
+          }
+        }
         // m3 P1-4 回修：段/步合并而非覆盖（seq=后端同 thread 单调计数器，跨消息不回卷不碰撞），
         // 覆盖会让首段的思考段与工具步在重建视图里丢失
         cur.steps = [...cur.steps, ...steps];
@@ -2942,6 +3028,12 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
     if (pendingBlocked) {
       state.lastCompactionBlocked = pendingBlocked;
+    }
+    // 整轮全是旧行（无一段带 textMark）：清空分段，保持老数据走聚合 answerHtml 单段兜底
+    for (const t of state.turns) {
+      if (t.textSegs.length > 0 && t.textSegs.every((s) => s.seq === LEGACY_TEXT_SEQ)) {
+        t.textSegs = [];
+      }
     }
     state.newbieUse = state.turns.length;
     // 须知同意是粘性的（AU-16）：空会话重建（保 threadId 首发落原行）不得把已同意用户打回首见门

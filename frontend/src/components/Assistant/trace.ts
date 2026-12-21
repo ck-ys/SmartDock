@@ -8,13 +8,6 @@
 
 export type ToolCat = 'read' | 'exec' | 'write' | 'other';
 
-const CAT_LABEL: Record<ToolCat, string> = {
-  read: '查阅',
-  exec: '执行',
-  write: '修改',
-  other: '其它'
-};
-
 /** 写操作优先判定（act_remind 是发催办、act_audit 是审核提交，都落账，算修改） */
 const WRITE_RE = [
   /^write_file$/,
@@ -47,23 +40,6 @@ export function toolCategory(name: string): ToolCat {
     return 'read';
   }
   return 'other';
-}
-
-export function categoryLabel(cat: ToolCat): string {
-  return CAT_LABEL[cat] ?? CAT_LABEL.other;
-}
-
-/** 组头文案：按出现顺序统计「查阅 2 · 执行 1 · 修改 1」，空类别不写 */
-export function categorySummary(names: string[]): string {
-  const order: ToolCat[] = ['read', 'exec', 'write', 'other'];
-  const counts: Record<ToolCat, number> = { read: 0, exec: 0, write: 0, other: 0 };
-  names.forEach((n) => {
-    counts[toolCategory(n)] += 1;
-  });
-  return order
-    .filter((c) => counts[c] > 0)
-    .map((c) => `${categoryLabel(c)} ${counts[c]}`)
-    .join(' · ');
 }
 
 export interface TodoItemView {

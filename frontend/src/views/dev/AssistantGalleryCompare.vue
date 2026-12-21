@@ -66,7 +66,7 @@
     <section class="gal-sec">
       <h2>B · 完成回合轨迹</h2>
       <div class="gal-item gal-narrow" data-case="turn">
-        <span class="gal-cap">TurnBlock · 点上方状态条展开过程明细</span>
+        <span class="gal-cap">TurnBlock · 完成回合（点过程行展开明细）</span>
         <TurnBlock v-if="mounted" :turn="turnFixture" :now="now" thread-id="gallery-thread" />
       </div>
     </section>

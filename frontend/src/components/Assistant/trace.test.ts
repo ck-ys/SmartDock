@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildToolServerMap, categorySummary, parseTodoArgs, toolCategory } from './trace';
+import { buildToolServerMap, parseTodoArgs, toolCategory } from './trace';
 
 /**
  * Q10 轨迹行数据适配（2026-12-11 批 3）：分类只按工具名，待办只认 todo_write 入参，
@@ -26,12 +26,6 @@ describe('轨迹行：工具类别', () => {
     expect(toolCategory('ask_user')).toBe('other');
     expect(toolCategory('submit_plan')).toBe('other');
     expect(toolCategory('')).toBe('other');
-  });
-
-  it('组头统计按固定顺序且省略空类别', () => {
-    expect(categorySummary(['query_my_todos', 'read_file', 'execute', 'write_file'])).toBe('查阅 2 · 执行 1 · 修改 1');
-    expect(categorySummary(['execute', 'job_output'])).toBe('执行 2');
-    expect(categorySummary([])).toBe('');
   });
 });
 
