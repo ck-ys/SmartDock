@@ -137,7 +137,7 @@ describe('上传结束要不要自动打开新任务', () => {
     const flat = norm(fnText('handleUploadSettled'));
     const guardAt = flat.indexOf(norm(GUARD));
     expect(guardAt, 'handleUploadSettled 里没有「生成中 / 输入框动过字 / 人已切走就不打开」的判断').toBeGreaterThan(-1);
-    const openAt = flat.indexOf(norm('await openConversation(row, { skipDraftGuard: true });'));
+    const openAt = flat.indexOf(norm('await openConversation(row, { skipDraftGuard: true, navigate: true });'));
     expect(openAt).toBeGreaterThan(guardAt);
     // 「只尝试一次」的标记仍在判断之前
     expect(flat.indexOf('ctx.opened = true')).toBeLessThan(guardAt);

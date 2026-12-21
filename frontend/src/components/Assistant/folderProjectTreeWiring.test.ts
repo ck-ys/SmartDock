@@ -120,7 +120,7 @@ describe('AssistantWorkspace：编排（草稿 / 会话 / 作用域 / 图标弹�
     // 同一会话重开（自动压缩重放 / 在途轮恢复）不弹
     expect(body).toContain('const sameConversation = !state.draftMode && state.threadId === c.threadId;');
     // 上传完成自动打开刚新建的任务：草稿文字跟着带进新任务，不弹确认
-    expect(ws).toContain('await openConversation(row, { skipDraftGuard: true });');
+    expect(ws).toContain('await openConversation(row, { skipDraftGuard: true, navigate: true });');
   });
 
   it('onNewSession(payload)：确认草稿切换 → 继承规则 → startDraft', () => {
@@ -166,7 +166,7 @@ describe('AssistantWorkspace：编排（草稿 / 会话 / 作用域 / 图标弹�
 
   it('项目任务点击：桌面宽屏自动开文件面板文件页签，窄屏只聚焦输入框；显式「查看文件」开文件面板', () => {
     const open = fnBody(ws, 'async function onOpenFolderTask', 'async function onViewTaskFiles');
-    expect(open).toContain('await openConversation(conversationFromFolderTask(payload.task));');
+    expect(open).toContain('await openConversation(conversationFromFolderTask(payload.task), { navigate: true });');
     expect(open).toContain('if (fpWide.value)');
     expect(open).toContain('openFilesTab();');
     expect(open).toContain('focusComposer();');
@@ -259,7 +259,7 @@ describe('AssistantWorkspace：上传编排（目录选择 → 弹框 → 上传
     // 完成提示里的数字用提前记下来的 done / failed / skipped（2026-12-20 第二轮回修：不等刷新完再读批次）
     expect(body).toContain('上传完成：成功 ${done} 个 / 失败 ${failed} 个 / 跳过 ${skipped} 个');
     // 上传完成自动打开刚新建的任务：草稿文字跟着带过去，不弹草稿确认（skipDraftGuard）
-    expect(body).toContain('await openConversation(row, { skipDraftGuard: true });');
+    expect(body).toContain('await openConversation(row, { skipDraftGuard: true, navigate: true });');
     expect(body).toContain('if (state.threadId === ctx.threadId && fpWide.value)');
     expect(body).toContain('filePanel.openList({ force: true });');
   });

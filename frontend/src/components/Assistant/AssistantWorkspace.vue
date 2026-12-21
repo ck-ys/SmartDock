@@ -152,9 +152,9 @@
                 :class="{ on: c.id === selectedId, 'has-ops': renamingId !== c.id && c.id !== 'tmp' }"
                 :aria-current="c.id === selectedId ? 'true' : undefined"
                 :tabindex="0"
-                @keydown.enter.prevent="openConversation(c)"
-                @keydown.space.prevent="openConversation(c)"
-                @click="openConversation(c)"
+                @keydown.enter.prevent="openFromList(c)"
+                @keydown.space.prevent="openFromList(c)"
+                @click="openFromList(c)"
               >
                 <!-- Q9-A：左侧 16px 槽只放「置顶 / 运行 / 出错」；图标接线板 Q1补-1：筛选视图平铺的文件夹任务行首保留文件夹图标 -->
                 <span v-if="c.folderTask === '1'" class="s-folder" aria-hidden="true"><IconSpan name="folder" :size="16" /></span>
@@ -217,9 +217,9 @@
             :class="{ on: c.id === selectedId }"
             :aria-current="c.id === selectedId ? 'true' : undefined"
             :tabindex="0"
-            @keydown.enter.prevent="openConversation(c)"
-            @keydown.space.prevent="openConversation(c)"
-            @click="openConversation(c)"
+            @keydown.enter.prevent="openFromList(c)"
+            @keydown.space.prevent="openFromList(c)"
+            @click="openFromList(c)"
           >
             <span v-if="c.folderTask === '1'" class="s-folder" aria-hidden="true"><IconSpan name="folder" :size="16" /></span>
             <div class="c-main">
@@ -1817,6 +1817,13 @@ function onPlanCancel(planId?: string) {
     });
 }
 
+/** 显式新任务/打开会话才需要离开子页回聊天主区；刷新子页、设置页往返、轮询等静默恢复不能调用它 */
+async function ensureChatView(navigate: boolean) {
+  if (navigate && subView.value) {
+    await router.push('/agent');
+  }
+}
+
 async function onNewSession(payload?: { folderId?: string | null }) {
   if (!(await interruptGuard.proceed('new'))) {
     return;
@@ -1825,6 +1832,8 @@ async function onNewSession(payload?: { folderId?: string | null }) {
   if (!(await folderWorkspace.confirmDraftChange('new'))) {
     return;
   }
+  // 子页主区渲染的是 router-view，不先切回 /agent 的话状态重置了、画面却还停在子页
+  await ensureChatView(true);
   // 新任务继承规则（契约 §8）：显式带 folderId 优先；否则继承当前打开会话的项目（仅未归档）；
   // 否则空白草稿。普通任务 / 已归档项目 / 找不到项目都不继承。
   let nextFolderId: string | null = folderKey(payload?.folderId);
@@ -1994,12 +2003,19 @@ async function loadMoreConversations() {
   }
 }
 
+/** 左侧列表的显式点击入口：子页下需要先切回聊天主区 */
+function openFromList(c: AssistantConversation) {
+  return openConversation(c, { navigate: true });
+}
+
 /** 打开会话：DB messages 重放进单例（rebuildFromHistory 同步 threadId+清队列，P1-4/P1-3）
- *  opts.skipDraftGuard：程序自动打开刚新建的任务（上传完成）时跳过草稿确认——草稿文字跟着带进新任务 */
-async function openConversation(c: AssistantConversation, opts: { skipDraftGuard?: boolean } = {}) {
+ *  opts.skipDraftGuard：程序自动打开刚新建的任务（上传完成）时跳过草稿确认——草稿文字跟着带进新任务
+ *  opts.navigate=true 表示左侧列表的显式点击，子页下要先切回 /agent；静默恢复保持 false。 */
+async function openConversation(c: AssistantConversation, opts: { skipDraftGuard?: boolean; navigate?: boolean } = {}) {
   // 自查回修(dspro P2)：临时行=当前正在用的会话本身，点它只对齐选中态即可——
   // 走下方真实加载会拿 'tmp' 打 messages 接口报"会话加载失败"
   if (c.id === 'tmp') {
+    await ensureChatView(!!opts.navigate);
     sideOpen.value = false;
     selected.value = c;
     selectedId.value = c.id;
@@ -2008,6 +2024,7 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
   // 业务批10 #2 P1：点开"正在生成的当前会话"不掐流——stop+重放会把消息区替换成 DB 快照，
   // 正在生成的部分丢失、尾部转圈直到收割；同 threadId 在飞时只对齐选中态，本地流继续播
   if (state.sending && state.threadId === c.threadId) {
+    await ensureChatView(!!opts.navigate);
     sideOpen.value = false;
     selected.value = c;
     selectedId.value = c.id;
@@ -2023,7 +2040,8 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
   if (!sameConversation && !opts.skipDraftGuard && !(await folderWorkspace.confirmDraftChange('switch'))) {
     return;
   }
-  // Q4：子页视图里只恢复会话数据，不跳回 /agent 首页
+  // 显式点击的会话要回聊天主区；设置页往返/轮询/刷新自动恢复只更新数据，不跳离子页
+  await ensureChatView(!!opts.navigate);
   // 手机端选完会话即收起历史抽屉，主对话区全宽
   sideOpen.value = false;
   // B2：确认之后才进入 opening；loader 代数同时防连点旧响应覆盖新会话
@@ -2879,7 +2897,7 @@ async function handleUploadSettled(batch: FolderUploadBatch, ctx: UploadSettleCt
       folderTask: '1',
       folderId: ctx.folderId
     } as AssistantConversation);
-  await openConversation(row, { skipDraftGuard: true });
+  await openConversation(row, { skipDraftGuard: true, navigate: true });
   if (ctx.run !== uploadRunSeq || !isScopeEpochCurrent(ctx.epoch)) {
     return;
   }
@@ -2917,7 +2935,7 @@ function onViewFiles() {
 
 /** 左栏点项目任务：打开旧会话；桌面端自动展开文件面板文件页签，窄屏只聚焦输入框（不自动盖住对话） */
 async function onOpenFolderTask(payload: { task: AssistantFolderTaskVo; folder: AssistantFolderVo }) {
-  await openConversation(conversationFromFolderTask(payload.task));
+  await openConversation(conversationFromFolderTask(payload.task), { navigate: true });
   if (state.threadId !== payload.task.threadId) {
     return;
   }
@@ -2930,7 +2948,7 @@ async function onOpenFolderTask(payload: { task: AssistantFolderTaskVo; folder: 
 
 /** 任务行「查看文件」：打开该任务并强制刷新文件面板文件页签（显式动作，任何宽度都开） */
 async function onViewTaskFiles(payload: { task: AssistantFolderTaskVo; folder: AssistantFolderVo }) {
-  await openConversation(conversationFromFolderTask(payload.task));
+  await openConversation(conversationFromFolderTask(payload.task), { navigate: true });
   if (state.threadId === payload.task.threadId) {
     openFilesTab(true);
   }
@@ -3009,7 +3027,7 @@ async function onProjectViewFiles(folder: AssistantFolderVo) {
     pushToast('这个项目还没有任务', 'info');
     return;
   }
-  await openConversation(conversationFromFolderTask(first));
+  await openConversation(conversationFromFolderTask(first), { navigate: true });
   if (run !== projectViewSeq || !isScopeEpochCurrent(epoch)) {
     return;
   }

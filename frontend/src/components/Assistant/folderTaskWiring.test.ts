@@ -128,7 +128,7 @@ describe('项目工作区 F3/F5/F6/F7 前端：左栏项目树 + 上传编排 + 
 
   it('点开项目任务等会话切换完再开文件栏；只有真正打开的是该任务才开文件面板（异步守卫防抢焦点）', () => {
     expect(ws).toContain('async function onOpenFolderTask(payload: { task: AssistantFolderTaskVo; folder: AssistantFolderVo })');
-    expect(ws).toContain('await openConversation(conversationFromFolderTask(payload.task));');
+    expect(ws).toContain('await openConversation(conversationFromFolderTask(payload.task), { navigate: true });');
     expect(ws).toContain('if (state.threadId !== payload.task.threadId)');
     expect(ws).toContain('if (state.threadId === ctx.threadId && fpWide.value)');
     expect(ws).toContain('if (ctx.run !== uploadRunSeq || !isScopeEpochCurrent(ctx.epoch))');
