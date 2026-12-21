@@ -1,5 +1,6 @@
 package com.smartdock.assistant.controller;
 
+import com.smartdock.assistant.domain.bo.FolderCreateBo;
 import com.smartdock.assistant.domain.bo.WorkspaceFileDeleteBo;
 import com.smartdock.assistant.domain.bo.WorkspaceFileMkdirBo;
 import com.smartdock.assistant.domain.bo.WorkspaceFileMoveBo;
@@ -18,6 +19,7 @@ import com.smartdock.assistant.query.ConversationQueryService;
 import com.smartdock.assistant.service.AssistantActionService;
 import com.smartdock.assistant.service.AssistantAttachmentService;
 import com.smartdock.assistant.service.AssistantConversionService;
+import com.smartdock.assistant.service.AssistantFolderService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.ConversationDraftService;
 import com.smartdock.assistant.service.ConversationFolderTaskService;
@@ -110,7 +112,8 @@ class SubagentReadOnlyGuardWiringTest {
             query,
             mock(ConversationMetaService.class),
             scopeResolver,
-            mock(PersonalDataCleanupService.class));
+            mock(PersonalDataCleanupService.class),
+            mock(AssistantFolderService.class));
     }
 
     // ===== conversation 写 / 停止 / 计划 =====
@@ -315,7 +318,7 @@ class SubagentReadOnlyGuardWiringTest {
         when(scopeResolver.resolve()).thenReturn(ctx());
         ConversationDraftService draftService = mock(ConversationDraftService.class);
         AssistantConversationDraftController draft = new AssistantConversationDraftController(draftService, scopeResolver);
-        Map<String, String> body = new HashMap<>();
+        Map<String, Object> body = new HashMap<>();
         body.put("threadId", SUB);
 
         assertForbidden("conversation/draft", () -> draft.draft(body, null));
@@ -324,8 +327,10 @@ class SubagentReadOnlyGuardWiringTest {
         ConversationFolderTaskService folderService = mock(ConversationFolderTaskService.class);
         AssistantConversationFolderTaskController folder =
             new AssistantConversationFolderTaskController(folderService, scopeResolver);
-        body.put("name", "folder-task");
-        assertForbidden("conversation/folder-task", () -> folder.create(body, null));
+        FolderCreateBo folderBody = new FolderCreateBo();
+        folderBody.setThreadId(SUB);
+        folderBody.setName("folder-task");
+        assertForbidden("conversation/folder-task", () -> folder.create(folderBody, null));
         verifyNoInteractions(folderService);
     }
 

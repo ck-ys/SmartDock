@@ -5,19 +5,30 @@ import com.smartdock.assistant.domain.gateway.InstanceIdentityGateway;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.assistant.domain.model.AssistantRunIssue;
+import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver;
+import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver.WorkspaceScope;
+import com.smartdock.assistant.engine.workspace.WorkspaceFileException;
+import com.smartdock.assistant.engine.workspace.WorkspacePaths;
+import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
 import com.smartdock.assistant.support.AssistantPiiFilter;
 import com.smartdock.assistant.support.AssistantRunIssues;
+import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * run 台账（批 7 · 7C-1，2026-11-20 拍板 Q1 ★ 案 1 + 批主审计修正 Q3）。
@@ -49,6 +60,10 @@ public class RunLedgerService {
     private final AssistantPiiFilter piiFilter;
     private final InstanceIdentityGateway instanceIdentity;
     private final MessageWriteService messageWriteService;
+    /** 项目工作区解析（契约 §3.9）：首句落库前校验项目归属/归档，并返回本轮工作区作用域 */
+    private final AssistantWorkspaceScopeResolver scopeResolver;
+    /** 普通草稿补挂项目前的磁盘空目录复核（s/<tenant>/<user>/<threadId>） */
+    private final WorkspaceManager workspaceManager;
 
     // ------------------------------------------------------------------ 首绑与登记
 
@@ -57,6 +72,28 @@ public class RunLedgerService {
      * 同 thread 异主 → 403（不区分"不存在"与"无权"——防探测）。
      */
     public Long ensureConversation(String tenantId, Long userId, String threadId, String title) {
+        return ensureConversation(tenantId, userId, threadId, title, null);
+    }
+
+    /**
+     * 带项目归属的首绑（契约 §3.9）：folderId=null 时保持旧行为（已有项目任务仍按会话行归属走项目
+     * 工作区，并同样校验项目归档）；folderId 非 null 时先校验项目归属与未归档（404/403），新会话写
+     * folder_id + folder_task='1'；已有普通草稿仅当磁盘目录为空时同事务 CAS 补挂；已有正式普通会话或
+     * 不同项目归属一律 409 不改挂，避免归属漂移。
+     */
+    public Long ensureConversation(String tenantId, Long userId, String threadId, String title, Long folderId) {
+        return ensureConversationInternal(tenantId, userId, threadId, title, folderId).id();
+    }
+
+    /** 内部共用：返回会话 id + 本轮解析出的工作区作用域（供 persistUserRound 回报给身份桥） */
+    private Ensured ensureConversationInternal(String tenantId, Long userId, String threadId,
+                                              String title, Long folderId) {
+        requireThreadId(threadId);
+        // 任何插入前先校请求项目：不存在/异主 404、归档 403、空/非正 400
+        WorkspaceScope requested = folderId == null ? null : resolveFolderScope(tenantId, userId, folderId);
+        if (requested != null && requested.archived()) {
+            throw new ServiceException("项目已归档（只读回放），请先恢复项目后再发消息", 403);
+        }
         AssistantConversation exists = conversationMapper.selectByThread(tenantId, threadId);
         if (exists == null) {
             AssistantConversation row = new AssistantConversation();
@@ -67,11 +104,37 @@ public class RunLedgerService {
             row.setTitle(title);
             row.setStatus("ACTIVE");
             row.setDelFlag("0");
+            row.setFolderId(requested == null ? null : requested.folderId());
+            row.setFolderTask(requested == null ? "0" : "1");
             conversationMapper.insertIgnoreThread(row);
             exists = conversationMapper.selectByThread(tenantId, threadId);
         }
-        if (exists == null || !exists.getUserId().equals(userId)) {
+        if (exists == null || userId == null || !userId.equals(exists.getUserId())) {
             throw new ServiceException("会话不存在或无权访问", 403);
+        }
+        Long existingFolderId = exists.getFolderId();
+        WorkspaceScope scopeForResult;
+        if (requested != null) {
+            if (existingFolderId != null) {
+                if (!existingFolderId.equals(requested.folderId())) {
+                    throw new ServiceException("该会话已归属其他项目，不能改挂，请新建任务", 409);
+                }
+                scopeForResult = requested;
+            } else if (!"1".equals(exists.getIsDraft())) {
+                throw new ServiceException("该会话已有归属，不能改挂项目，请新建任务", 409);
+            } else {
+                // 普通草稿：同事务锁内确认磁盘无文件后 CAS 补挂，再照常转正
+                scopeForResult = bindDraftToProject(tenantId, userId, threadId, exists, requested);
+            }
+        } else if (existingFolderId != null) {
+            // 已有项目任务即使未带 folderId 也沿用项目工作区，并同样校验项目归档只读
+            WorkspaceScope resolved = resolveFolderScope(tenantId, userId, existingFolderId);
+            if (resolved.archived()) {
+                throw new ServiceException("项目已归档（只读回放），请先恢复项目后再发消息", 403);
+            }
+            scopeForResult = resolved;
+        } else {
+            scopeForResult = new WorkspaceScope(threadId, threadId, null, false, null);
         }
         // Q13：首条消息发送同事务转正草稿会话（ensureConversation 被 persistUserRound 事务包住）
         if ("1".equals(exists.getIsDraft())) {
@@ -94,7 +157,101 @@ public class RunLedgerService {
         if ("ARCHIVED".equals(exists.getStatus())) {
             throw new ServiceException("会话已归档（只读回放），请先恢复会话后再发消息", 403);
         }
-        return exists.getId();
+        return new Ensured(exists.getId(), scopeForResult);
+    }
+
+    /**
+     * 会话号必填（空白一律 400）；带首尾空格或超过 128 位同样 400（契约 §3.8）——不悄悄改写、
+     * 也不放行到占发送锁 / 写库时才报错。与 ConversationFolderTaskService / resolver 的「threadId 校验 → 400」同口径。
+     */
+    private static void requireThreadId(String threadId) {
+        if (threadId == null || threadId.isBlank()) {
+            throw new ServiceException("缺少会话标识", 400);
+        }
+        if (threadId.length() > 128 || !threadId.equals(threadId.trim())) {
+            throw new ServiceException("会话标识不合法", 400);
+        }
+    }
+
+    /** 项目归属解析：resolver 的 WorkspaceFileException 翻译成 R 风格 ServiceException（保留状态码与文案） */
+    private WorkspaceScope resolveFolderScope(String tenantId, Long userId, Long folderId) {
+        try {
+            return scopeResolver.resolveByFolder(tenantId, userId, folderId);
+        } catch (WorkspaceFileException e) {
+            throw new ServiceException(e.getMessage(), e.status());
+        }
+    }
+
+    /**
+     * 普通草稿补挂项目（契约 §3.7.1 / §3.9）：与上传/首句共用会话锁，锁持有到事务提交完成再放
+     * （否则提交前并发上传仍读到旧 folder_id 写进旧目录）；锁内复核磁盘目录为空再 CAS
+     * {@code bindDraftFolder}（原子条件 is_draft='1' AND folder_id IS NULL）。CAS 失败回查：同项目
+     * 归属则继续，其余 403/409 不改挂。
+     */
+    private WorkspaceScope bindDraftToProject(String tenantId, Long userId, String threadId,
+                                              AssistantConversation exists, WorkspaceScope requested) {
+        Long targetFolderId = requested.folderId();
+        int[] affected = new int[1];
+        try {
+            WorkspaceStore.underSessionLockUntilCompletion(tenantId, userId, threadId, () -> {
+                assertDraftDirEmpty(tenantId, userId, threadId);
+                affected[0] = conversationMapper.bindDraftFolder(tenantId, userId, threadId, targetFolderId);
+                return null;
+            });
+        } catch (IOException e) {
+            throw new ServiceException("草稿状态校验失败，请稍后重试", 500);
+        }
+        if (affected[0] > 0) {
+            exists.setFolderId(targetFolderId);
+            exists.setFolderTask("1");
+            return requested;
+        }
+        AssistantConversation latest = conversationMapper.selectByThread(tenantId, threadId);
+        if (latest == null || userId == null || !userId.equals(latest.getUserId())) {
+            throw new ServiceException("会话不存在或无权访问", 403);
+        }
+        if (targetFolderId.equals(latest.getFolderId())) {
+            exists.setFolderId(targetFolderId);
+            exists.setFolderTask("1");
+            return requested;
+        }
+        if (latest.getFolderId() != null) {
+            throw new ServiceException("该会话已归属其他项目，不能改挂，请新建任务", 409);
+        }
+        throw new ServiceException("该会话已有归属，不能改挂项目，请新建任务", 409);
+    }
+
+    /** 草稿补挂前磁盘复核：s/<tenant>/<user>/<threadId> 不存在或空目录才算空；有任意 entry 或读不出来 409 */
+    private void assertDraftDirEmpty(String tenantId, Long userId, String threadId) {
+        Path base;
+        try {
+            base = workspaceManager.getWorkspace();
+        } catch (RuntimeException e) {
+            throw new ServiceException("草稿已有文件，请新建任务", 409);
+        }
+        if (base == null) {
+            throw new ServiceException("草稿已有文件，请新建任务", 409);
+        }
+        Path dir = WorkspacePaths.sessionDir(base, tenantId, userId, threadId);
+        try {
+            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+                return;
+            }
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                throw new ServiceException("草稿已有文件，请新建任务", 409);
+            }
+            try (Stream<Path> entries = Files.list(dir)) {
+                if (entries.findAny().isPresent()) {
+                    throw new ServiceException("草稿已有文件，请新建任务", 409);
+                }
+            }
+        } catch (IOException e) {
+            throw new ServiceException("草稿已有文件，请新建任务", 409);
+        }
+    }
+
+    /** ensureConversationInternal 的返回值：会话 id + 本轮解析出的工作区作用域 */
+    private record Ensured(Long id, WorkspaceScope scope) {
     }
 
     /**
@@ -130,13 +287,25 @@ public class RunLedgerService {
      * resolver 的 DataAccessException 降级捕获语义不变（异常整体回滚=零残留）。
      */
     @Transactional(rollbackFor = Exception.class)
-    public void persistUserRound(String tenantId, Long userId, String threadId, String runId,
-                                 String title, String content) {
+    public WorkspaceScope persistUserRound(String tenantId, Long userId, String threadId, String runId,
+                                           String title, String content) {
+        return persistUserRound(tenantId, userId, threadId, runId, title, content, null);
+    }
+
+    /**
+     * user 侧一轮三步同事务 + 可选项目归属（契约 §3.9）：返回本轮解析出的工作区作用域
+     * （项目/草稿补挂后项目 scope；普通会话为 threadId scope），供 resolver 经身份桥下传给工厂。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WorkspaceScope persistUserRound(String tenantId, Long userId, String threadId, String runId,
+                                           String title, String content, Long folderId) {
+        // 空会话号不能往下走：否则会占一把空键发送锁、建出 thread_id='' 的空壳会话（契约 §3.8 校验约定）
+        requireThreadId(threadId);
         // 题5 三审回修（dsflash-P1/glm53-P2 共识）：先取同 thread 发送串行锁再「插行+查在途」
         // ——否则 READ COMMITTED 下两个并发事务互看不见对方未提交的 RUNNING 行，双双过门
         // =双流并发写同一 AgentSession（recorder 以 threadId 为键交错+双扣费）。锁事务级自动释放
         runMapper.acquireThreadSendLock(tenantId, userId, threadId);
-        Long conversationId = ensureConversation(tenantId, userId, threadId, title);
+        Ensured ensured = ensureConversationInternal(tenantId, userId, threadId, title, folderId);
         boolean freshRun = registerRun(tenantId, userId, threadId, runId);
         // runId 重放幂等（dsflash P1-3 收尾）+ goal 加固 H1：同主重放=断线重试重发同 runId——
         // 此前只挡 user 消息双落，agent 照跑第二遍＝全额双扣费+assistant 消息可双落
@@ -158,8 +327,9 @@ public class RunLedgerService {
             throw new ServiceException("上一轮回答还在生成中，稍候再发；刷新页面即可接着看这一轮回答", 409);
         }
         if (content != null && !content.isBlank()) {
-            messageWriteService.appendUserMessage(tenantId, conversationId, userId, content);
+            messageWriteService.appendUserMessage(tenantId, ensured.id(), userId, content);
         }
+        return ensured.scope();
     }
 
     // ------------------------------------------------------------------ 终态与心跳

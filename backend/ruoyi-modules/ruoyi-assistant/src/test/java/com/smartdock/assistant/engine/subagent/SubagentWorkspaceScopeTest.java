@@ -37,9 +37,9 @@ class SubagentWorkspaceScopeTest {
         WorkspaceStore child = WorkspaceStore.forSubagent(base, TENANT, USER, PARENT, "general-purpose", childKey);
 
         assertEquals(childKey, child.threadId(), "读后写账本与工具守卫按 childKey 记，不污染父 thread");
-        assertEquals(parent.sessionDir().resolve("subagents").resolve("general-purpose").toAbsolutePath().normalize(),
+        assertEquals(parent.sessionDir().resolve("subagents").resolve(PARENT).resolve("general-purpose").toAbsolutePath().normalize(),
             child.sessionDir().toAbsolutePath().normalize());
-        assertEquals(parent.backupDir().resolve("subagents").resolve("general-purpose").toAbsolutePath().normalize(),
+        assertEquals(parent.backupDir().resolve("subagents").resolve(PARENT).resolve("general-purpose").toAbsolutePath().normalize(),
             child.backupDir().toAbsolutePath().normalize());
         assertNotEquals(base.toAbsolutePath().normalize(),
             WorkspacePaths.baseOf(child.sessionDir()), "子体 store 不能被 baseOf 反推使用（反推会算错层级）");

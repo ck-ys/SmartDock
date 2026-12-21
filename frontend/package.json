@@ -5,6 +5,13 @@
   "description": "RuoYi-Vue-Plus多租户管理系统",
   "author": "LionLi",
   "license": "MIT",
+  "thirdPartyNotices": [
+    {
+      "name": "lucide-vue-next",
+      "license": "ISC",
+      "url": "https://lucide.dev/license"
+    }
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite serve --mode development",
@@ -45,6 +52,7 @@
     "image-conversion": "2.1.1",
     "js-cookie": "3.0.5",
     "jsencrypt": "3.5.4",
+    "lucide-vue-next": "1.0.0",
     "markdown-it": "15.0.3",
     "mermaid": "^12.4.1",
     "nprogress": "0.2.0",

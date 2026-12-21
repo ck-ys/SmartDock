@@ -1,6 +1,7 @@
 package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.smartdock.assistant.domain.bo.FolderCreateBo;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.service.ConversationFolderTaskService;
 import com.smartdock.assistant.support.ActiveScopeResolver;
@@ -11,7 +12,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 import java.lang.reflect.Method;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -53,7 +53,8 @@ class ConversationFolderTaskControllerTest {
 
     @Test
     void 路由与权限串符合约定() throws Exception {
-        Method m = AssistantConversationFolderTaskController.class.getMethod("create", Map.class, String.class);
+        Method m = AssistantConversationFolderTaskController.class.getMethod("create",
+            FolderCreateBo.class, String.class);
         assertThat(m.getAnnotation(PostMapping.class).value()).containsExactly("/folder-task");
         assertThat(m.getAnnotation(SaCheckPermission.class).value()).containsExactly("smartdock:assistant:use");
         assertThat(AssistantConversationFolderTaskController.class.getAnnotation(RequestMapping.class).value())
@@ -66,7 +67,10 @@ class ConversationFolderTaskControllerTest {
         AssistantConversation expected = task();
         when(service.create(TENANT, USER, "body-th", "资料")).thenReturn(expected);
 
-        R<AssistantConversation> r = controller.create(Map.of("threadId", "body-th", "name", "资料"), "header-th");
+        FolderCreateBo body = new FolderCreateBo();
+        body.setThreadId("body-th");
+        body.setName("资料");
+        R<AssistantConversation> r = controller.create(body, "header-th");
 
         assertThat(r.getCode()).isEqualTo(200);
         assertThat(r.getData()).isSameAs(expected);
@@ -80,7 +84,9 @@ class ConversationFolderTaskControllerTest {
         when(service.create(TENANT, USER, "header-th", "资料")).thenReturn(expected);
         when(service.create(TENANT, USER, "header-th", null)).thenReturn(expected);
 
-        assertThat(controller.create(Map.of("name", "资料"), "header-th").getData()).isSameAs(expected);
+        FolderCreateBo nameOnly = new FolderCreateBo();
+        nameOnly.setName("资料");
+        assertThat(controller.create(nameOnly, "header-th").getData()).isSameAs(expected);
         assertThat(controller.create(null, "header-th").getData()).isSameAs(expected);
         verify(service).create(TENANT, USER, "header-th", "资料");
         verify(service).create(TENANT, USER, "header-th", null);

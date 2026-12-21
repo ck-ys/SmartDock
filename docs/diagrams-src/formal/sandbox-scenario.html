@@ -34,10 +34,12 @@
   .route.local { background: #fffaf3; border: 2px solid #efbf7f; }
   .route.open { background: #f4f8ff; border: 2px solid #86b3f5; }
   .route-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .os-logo { width: 30px; height: 30px; flex: none; align-self: center; }
   .route-title { font-size: 19px; font-weight: 800; }
   .route.local .route-title { color: #a45505; }
   .route.open .route-title { color: #174da8; }
   .route-sub { font-size: 12.5px; color: #64748b; }
+  .route.open .route-sub { margin-top: 4px; }
   .route-note { margin: 10px 0 0; font-size: 13.5px; line-height: 1.5; color: #334155; }
   .route-note b { color: #0f172a; }
   .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -141,10 +143,11 @@
     </div>
     <div class="route open">
       <div class="route-head">
+        <img class="os-logo" src="../../images/opensandbox-logo.svg" alt="OpenSandbox 标志">
         <span class="route-title">OpenSandbox 服务路线</span>
-        <span class="route-sub">后端只发 HTTP，不碰 docker.sock</span>
         <span class="pill rec">推荐</span>
       </div>
+      <div class="route-sub">开源沙箱项目（Apache-2.0）· 后端只发 HTTP，不碰 docker.sock</div>
       <div class="pill-row">
         <span class="pill ok">非 root（固定工具镜像）</span>
         <span class="pill ok">系统权限清零</span>

@@ -74,7 +74,8 @@ class AssistantConversationPurgeRetentionTest {
         mock(ConversationQueryService.class),
         mock(ConversationMetaService.class),
         scopeResolver,
-        personalDataCleanupService);
+        personalDataCleanupService,
+        mock(com.smartdock.assistant.service.AssistantFolderService.class));
 
     @Test
     void 管理端清除_走统一清理并记录清理报告_操作人为当前管理员_不直删() {

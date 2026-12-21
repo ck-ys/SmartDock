@@ -39,7 +39,9 @@ import com.smartdock.assistant.engine.subagent.SubagentDefCatalog;
 import com.smartdock.assistant.engine.subagent.SubagentDispatchContext;
 import com.smartdock.assistant.engine.subagent.SubagentRunnerService;
 import com.smartdock.assistant.engine.subagent.SubagentToolDeps;
+import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver;
 import com.smartdock.assistant.engine.workspace.WorkspaceFile;
+import com.smartdock.assistant.engine.workspace.WorkspaceFileException;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
@@ -143,6 +145,8 @@ public class AssistantAgentFactory {
     private final SubagentRunnerService subagentRunnerService;
     /** 子智能体定义目录（派活工具按租户列启用定义） */
     private final SubagentDefCatalog subagentDefCatalog;
+    /** 工作区统一解析器（项目工作区批次）：无桥 scope 时按会话行解析普通会话 / 项目共享工作区 */
+    private final AssistantWorkspaceScopeResolver scopeResolver;
 
     /**
      * 按显式登录用户建 agent（单测/内部调用入口，不依赖请求线程上下文）。
@@ -193,12 +197,12 @@ public class AssistantAgentFactory {
 
     private ReActAgent create(LoginUser user, String aguiThreadId, boolean readOnly,
                               java.util.Set<String> readOnlyMcpServers, java.util.Set<String> mountedOut) {
-        return create(user, aguiThreadId, readOnly, readOnlyMcpServers, mountedOut, null);
+        return create(user, aguiThreadId, readOnly, readOnlyMcpServers, mountedOut, null, null);
     }
 
     private ReActAgent create(LoginUser user, String aguiThreadId, boolean readOnly,
                               Set<String> readOnlyMcpServers, Set<String> mountedOut,
-                              String parentRunId) {
+                              String parentRunId, AssistantWorkspaceScopeResolver.WorkspaceScope bridgedScope) {
         // 批7 Q5/Q12-④: 优先级链第一段=用户会话选择(自选开关开时), 失效/关闸回退默认链
         AiConfig cfg = modelFactory.resolveConfigWithUserChoice(user.getTenantId(), aguiThreadId);
         // 批7: 回写「本次建 agent 的选择基准」(picked 原值含回退), resolver 据此判失效
@@ -293,9 +297,14 @@ public class AssistantAgentFactory {
         // 和会话列表 / 只读接口（TenantHelper.getTenantId() 动态优先）同一个口径。
         // 驱逐落盘目录、写文件三件、只读接口的目录查找，三处永远用同一个租户段
         String fileTenantId = AssistantRuntimeContextResolver.resolveTenantId(user);
-        // 题7 三席回修：驱逐落盘与 read_file 根都按「租户/用户/会话」分目录——
-        // 工作区是进程级单例，不分目录=全租户共用一盘，任何会话拿到路径就能读别人的工具结果
-        java.nio.file.Path threadWorkspace = threadWorkspace(fileTenantId, user.getUserId(), aguiThreadId);
+        // 项目工作区批次：身份桥已携带 scope 时直接消费（不再二次查库，避免 PG 抖动误判）；
+        // 无桥（create(user) / 自动化 / 单测）才走运行期解析器的降级口径。
+        AssistantWorkspaceScopeResolver.WorkspaceScope workspaceScope = bridgedScope != null
+            ? bridgedScope : resolveRuntimeScope(fileTenantId, user.getUserId(), aguiThreadId);
+        // 题7 三席回修：驱逐落盘与 read_file 根都按「租户/用户/工作区」分目录——
+        // 工作区是进程级单例，不分目录=全租户共用一盘，任何会话拿到路径就能读别人的工具结果。
+        // 项目任务/同项目多任务共用 folder.workspace_key 目录（scope.workspaceKey），普通会话=threadId。
+        java.nio.file.Path threadWorkspace = threadWorkspace(fileTenantId, user.getUserId(), workspaceScope.workspaceKey());
         // 三批③（2026-11-01）：写操作审计——建时快照放行口径。autoAllow 谓词与下方
         // registerProviders 传同一条实例（=与实际装进引擎的权限规则一致）；hook 内含
         // AuditScope（writeTools/autonomyAllowed 两集合）与建时档位，release_mode 据此判定——
@@ -318,7 +327,8 @@ public class AssistantAgentFactory {
         Set<String> activeScopes = activeScope == null || activeScope.isBlank()
             ? Set.of() : Set.of(activeScope);
         SubagentDispatchContext subagentContext = new SubagentDispatchContext(
-            fileTenantId, user.getUserId(), fileTenantId, aguiThreadId, effectiveParentRunId,
+            fileTenantId, user.getUserId(), fileTenantId, aguiThreadId,
+            workspaceScope.workspaceKey(), workspaceScope.projectScope(), effectiveParentRunId,
             identity.getRoleLevel(), activeScopes, tenantCfg.toolGate(),
             AssistantAutonomyHolder.level(aguiThreadId),
             AssistantAutonomyHolder.autoAllows(aguiThreadId, "write_file"),
@@ -338,7 +348,9 @@ public class AssistantAgentFactory {
                 // Q5 甲：自动化只读装配没有真人可答，ask_user 连 schema 都不注册
                 !readOnly,
                 // 子智能体派活/收结果依赖（Provider/MCP 注册完成后回填父实际注册工具名终集）
-                new SubagentToolDeps(subagentRunnerService, subagentDefCatalog, subagentContext)), pb,
+                new SubagentToolDeps(subagentRunnerService, subagentDefCatalog, subagentContext),
+                // 项目工作区批次：工具读写目录键 + 是否项目共享工作区（配额 / 文案按项目）
+                workspaceScope.workspaceKey(), workspaceScope.projectScope()), pb,
             // 批1 Q1=B：租户级工具开关矩阵（tool_gate JSON）随会话生效——同租户同闸，
             // 管理员改完下一轮建会话即生效（注册面即时消失）；Q8/Q19 按当前 activeScope 解析
             tenantCfg.toolGate(), activeScope);
@@ -439,13 +451,15 @@ public class AssistantAgentFactory {
             // 进 onReasoning 才取），scriptIntent（话里词表 + 上一轮调过 execute）由中间件从
             // messages 现判，建 agent 时不缓存
             .middleware(new AssistantToolSceneMiddleware(
-                () -> sceneFacts(user, aguiThreadId, fileTenantId, threadWorkspace, memoryOn, identity),
+                () -> sceneFacts(user, aguiThreadId, fileTenantId, threadWorkspace, memoryOn, identity,
+                    workspaceScope.workspaceKey(), workspaceScope.projectScope()),
                 aguiThreadId))
             // 写文件总板 v1.2 Q8-1 / Q14-1（2026-12-06）：动手之前的闸——没读过就要改的文件、
             // 不在名单里或危险的命令，在确认卡之前就拒掉并说清原因（官方权限规则拒了只给一句写死的英文）
             .middleware(new AssistantToolGuardMiddleware(
-                new AssistantToolGuard((threadId, path) -> ToolRegistry
-                    .workspaceStore(threadWorkspace, fileTenantId, user.getUserId(), aguiThreadId).stampOf(path)),
+                new AssistantToolGuard((threadId, path) -> ToolRegistry.workspaceStore(threadWorkspace, fileTenantId,
+                    user.getUserId(), aguiThreadId, workspaceScope.workspaceKey(), workspaceScope.projectScope())
+                    .stampOf(path)),
                 planSignal, actionLedgerHook, aguiThreadId))
             .middleware(skillGate)
             // 题2 案3（2026-10-31）：技能取用统计——官方 load_skill_through_path 与遗留
@@ -514,7 +528,7 @@ public class AssistantAgentFactory {
      */
     private ToolScenePolicy.SceneFacts sceneFacts(LoginUser user, String aguiThreadId, String fileTenantId,
                                                   java.nio.file.Path threadWorkspace, boolean memoryOn,
-                                                  ToolIdentity identity) {
+                                                  ToolIdentity identity, String workspaceKey, boolean projectScope) {
         boolean hasAttachments;
         try {
             hasAttachments = !attachmentService.listOwned(user.getTenantId(), user.getUserId(), aguiThreadId)
@@ -527,7 +541,7 @@ public class AssistantAgentFactory {
         boolean hasPy = false;
         try {
             for (WorkspaceFile f : ToolRegistry.workspaceStore(
-                threadWorkspace, fileTenantId, user.getUserId(), aguiThreadId).list()) {
+                threadWorkspace, fileTenantId, user.getUserId(), aguiThreadId, workspaceKey, projectScope).list()) {
                 fileCount++;
                 if ("py".equalsIgnoreCase(f.ext())) {
                     hasPy = true;
@@ -554,7 +568,10 @@ public class AssistantAgentFactory {
             throw new ServiceException("登录状态无效，无法创建助手会话", 401);
         }
         try {
-            return create(entry.user(), entry.aguiThreadId(), false, null, null, entry.runId());
+            // 项目工作区批次（Q8 / P1-1）：优先用身份桥下传的 scope（已含既有项目任务的项目归属），
+            // 桥里为空才走运行期解析器（含 PG 闪断降级 / 项目 fail-closed 口径）
+            return create(entry.user(), entry.aguiThreadId(), false, null, null, entry.runId(),
+                entry.workspaceScope());
         } catch (RuntimeException e) {
             // Q4/ISSUE-007①（2026-10-14）：框架把建会话异常走 contractErrorEvents 直发 SSE、
             // 不经 enricher——resolver 已登记的 run 行（RUNNING）零事件，60s 收割器因
@@ -579,6 +596,7 @@ public class AssistantAgentFactory {
      */
     private java.nio.file.Path threadWorkspace(String tenantId, Long userId, String threadId) {
         java.nio.file.Path base = workspaceManager.getWorkspace();
+        // 入参已是解析后的工作区目录键（普通=threadId；项目=folder.workspace_key），这里不再二次 safeSegment
         java.nio.file.Path dir = WorkspacePaths
             .sessionDir(base, tenantId, userId, threadId);
         try {
@@ -587,6 +605,16 @@ public class AssistantAgentFactory {
             log.debug("[AgentFactory] 工作区子目录创建失败（读工具会按不存在兜底）: {}", e.getMessage());
         }
         return dir;
+    }
+
+    /** 运行期解析（无身份桥 scope 时）：解析器的 {@link WorkspaceFileException} 转成带状态码的 ServiceException */
+    private AssistantWorkspaceScopeResolver.WorkspaceScope resolveRuntimeScope(String fileTenantId, Long userId,
+                                                                               String aguiThreadId) {
+        try {
+            return scopeResolver.resolveForRuntime(fileTenantId, userId, aguiThreadId);
+        } catch (WorkspaceFileException e) {
+            throw new ServiceException(e.getMessage(), e.status());
+        }
     }
 
     /** 路径段净化：委托 {@link WorkspacePaths#safeSegment}

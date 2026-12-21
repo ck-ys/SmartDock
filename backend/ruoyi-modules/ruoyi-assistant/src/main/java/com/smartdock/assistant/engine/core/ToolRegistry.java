@@ -19,6 +19,11 @@ import com.smartdock.assistant.engine.tools.WorkspaceReadTools;
 import com.smartdock.assistant.engine.tools.WorkspaceWriteTools;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
+import com.smartdock.assistant.infrastructure.AssistantWebSearchQuota;
+import com.smartdock.assistant.service.AssistantAttachmentService;
+import com.smartdock.assistant.service.AssistantMemoryTurnService;
+import com.smartdock.assistant.service.AssistantUserQuotaService;
+import com.smartdock.assistant.support.AssistantPiiFilter;
 import com.smartdock.service.IAiSearchService;
 import com.smartdock.assistant.service.MessageWriteService;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
@@ -95,8 +100,39 @@ public final class ToolRegistry {
         /** Q5 甲：当前装配面有没有真人可答（false=自动化/后台，ask_user 不注册） */
         boolean interactive,
         /** 子智能体派活/收结果依赖（Provider/MCP 注册完成后回填父工具快照；null=测试未接） */
-        SubagentToolDeps subagent
+        SubagentToolDeps subagent,
+        /** 工作区目录键（项目工作区批次）：普通会话=aguiThreadId；项目=folder.workspace_key */
+        String workspaceKey,
+        /** true=项目共享工作区（配额 / 文案按项目算；归档项目由工厂侧先拦截写操作） */
+        boolean projectScope
     ) {
+        /** 旧 20 参兼容构造：默认 workspaceKey=threadId、projectScope=false（普通会话/旧测试） */
+        public ToolDeps(
+            ConfigService configService,
+            AssistantPiiFilter piiFilter,
+            AssistantAttachmentService attachmentService,
+            AssistantPlanSignal planSignal,
+            AssistantMemoryTurnService memoryService,
+            Boolean memoryEnabled,
+            String aguiThreadId,
+            String tenantId,
+            String fileTenantId,
+            AssistantTodoSignal todoSignal,
+            MessageWriteService messageWriteService,
+            AssistantWebSearchQuota webSearchQuota,
+            AssistantUserQuotaService quotaService,
+            IAiSearchService searchService,
+            Map<String, String> toolGate,
+            Path workspaceRoot,
+            AssistantAskUserBridge askUserBridge,
+            AssistantActionLedgerHook actionLedger,
+            boolean interactive,
+            SubagentToolDeps subagent
+        ) {
+            this(configService, piiFilter, attachmentService, planSignal, memoryService, memoryEnabled, aguiThreadId,
+                tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota, quotaService, searchService,
+                toolGate, workspaceRoot, askUserBridge, actionLedger, interactive, subagent, aguiThreadId, false);
+        }
     }
 
     /**
@@ -211,9 +247,8 @@ public final class ToolRegistry {
         // 限时（默认 60 秒）是系统参数，只在建 agent 的这条路上读一次（AssistantDocWorkLimits）。
         new ToolSpec(Set.of("doc_toolbox"),
             PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
-            (id, d) -> new WorkspaceDocTools(id,
-                workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(), d.aguiThreadId()),
-                d.actionLedger(), d.aguiThreadId(), AssistantDocWorkLimits.read(d.configService(), d.tenantId())), null),
+            (id, d) -> new WorkspaceDocTools(id, workspaceStore(d, id), d.actionLedger(), d.aguiThreadId(),
+                AssistantDocWorkLimits.read(d.configService(), d.tenantId())), null),
         // 文档转换（Docker 转换运行时设计页第一期，2026-12-06）：只下单，后台工人转；结果另存新文件。
         // 默认关（assistant.conversion.enabled=false），关着时不注册——用户不会看到一个永远失败的按钮。
         new ToolSpec(Set.of("convert_document"),
@@ -227,7 +262,7 @@ public final class ToolRegistry {
         new ToolSpec(Set.of("execute"),
             PermissionBehavior.ASK, ToolIdentity.LEVEL_MEMBER,
             (id, d) -> new RuntimeExecTool(
-                workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(), d.aguiThreadId()),
+                workspaceStore(d, id),
                 d.actionLedger(), d.aguiThreadId(),
                 AssistantRuntimeLimits.read(d.configService(), d.tenantId()),
                 new ProcessCommandRunner(),
@@ -273,24 +308,37 @@ public final class ToolRegistry {
     /** 写 / 改 / 列目录三件共用（Q3-2 登记表三条：管理页各占一行，档位可分别收紧）。 */
     private static WorkspaceWriteTools workspaceWriteTools(
             ToolIdentity id, ToolDeps d) {
-        return new WorkspaceWriteTools(id, workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(),
-            d.aguiThreadId()), d.actionLedger(), d.aguiThreadId());
+        return new WorkspaceWriteTools(id, workspaceStore(d, id),
+            d.actionLedger(), d.aguiThreadId());
     }
 
     /** 读三件共用：与写三件是同一个会话文件夹的同一个 store（锁、租户口径全部一致）。 */
     private static WorkspaceReadTools workspaceReadTools(
             ToolIdentity id, ToolDeps d) {
-        return new WorkspaceReadTools(workspaceStore(d.workspaceRoot(),
-            d.fileTenantId(), id.getUserId(), d.aguiThreadId()));
+        return new WorkspaceReadTools(workspaceStore(d, id));
+    }
+
+    /** 从 ToolDeps 建本会话工作区 store（项目任务走项目共享目录） */
+    private static WorkspaceStore workspaceStore(ToolDeps d, ToolIdentity id) {
+        return workspaceStore(d.workspaceRoot(), d.fileTenantId(), id.getUserId(), d.aguiThreadId(),
+            d.workspaceKey(), d.projectScope());
     }
 
     /**
-     * 本会话的会话文件夹 store。读三件、写三件、动手之前的闸（{@link AssistantToolGuardMiddleware}）
-     * 共用这一个口径：留底目录在会话文件夹外面，store 由「会话文件夹」反推工作区根（WorkspacePaths.baseOf）。
+     * 本会话的工作区 store（项目工作区批次）：读三件、写三件、动手之前的闸（{@link AssistantToolGuardMiddleware}）
+     * 共用这一个口径。{@code workspaceKey} 普通会话=threadId、项目=项目共享目录键；{@code projectScope=true}
+     * 时配额按项目总量算（含子体）。留底目录在工作区外面的兄弟树，store 由「工作区目录」反推工作区根。
      */
     public static WorkspaceStore workspaceStore(Path threadWorkspace, String fileTenantId, Long userId,
+                                                String threadId, String workspaceKey, boolean projectScope) {
+        return new WorkspaceStore(WorkspacePaths.baseOf(threadWorkspace), fileTenantId, userId,
+            workspaceKey, threadId, projectScope);
+    }
+
+    /** 旧 4 参兼容重载：workspaceKey=threadId、projectScope=false（普通会话 / 旧测试） */
+    public static WorkspaceStore workspaceStore(Path threadWorkspace, String fileTenantId, Long userId,
                                                 String threadId) {
-        return new WorkspaceStore(WorkspacePaths.baseOf(threadWorkspace), fileTenantId, userId, threadId);
+        return workspaceStore(threadWorkspace, fileTenantId, userId, threadId, threadId, false);
     }
 
     /** 权限通配三态口径单点(批2 glm53 P2-8 收敛): null 拒; 裸 * / *:*:* / 精确串 放行。

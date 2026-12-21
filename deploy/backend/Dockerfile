@@ -62,4 +62,4 @@ ADD backend/ruoyi-admin/target/ruoyi-admin.jar ./app.jar
 SHELL ["/bin/bash", "-c"]
 
 # exec 让 java 顶替 shell 成为 PID1, docker stop 的 SIGTERM 才能直达(全审 P1)
-ENTRYPOINT ["/bin/bash", "-c", "exec java -Djava.security.egd=file:/dev/./urandom -Dserver.port=${SERVER_PORT} -Duser.timezone=GMT+8 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/app/logs -XX:+ExitOnOutOfMemoryError -XX:MaxMetaspaceSize=512m -XX:+UseZGC -XX:+ZGenerational ${JAVA_OPTS} -jar app.jar"]
+ENTRYPOINT ["/bin/bash", "-c", "exec java -Djava.security.egd=file:/dev/./urandom -Dserver.port=${SERVER_PORT} -Duser.timezone=GMT+8 -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/app/logs -XX:+ExitOnOutOfMemoryError -XX:MaxMetaspaceSize=512m -XX:+UseZGC -XX:+ZGenerational ${JAVA_OPTS} -jar app.jar"]

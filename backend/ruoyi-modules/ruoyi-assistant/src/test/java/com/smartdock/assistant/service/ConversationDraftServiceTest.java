@@ -28,7 +28,9 @@ class ConversationDraftServiceTest {
     private static final Long OTHER = 8L;
 
     private final AssistantConversationMapper mapper = mock(AssistantConversationMapper.class);
-    private final ConversationDraftService service = new ConversationDraftService(mapper);
+    private final ConversationDraftService service = new ConversationDraftService(mapper,
+        mock(com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver.class),
+        mock(io.agentscope.harness.agent.workspace.WorkspaceManager.class));
 
     private static AssistantConversation conversation(Long userId, String threadId) {
         AssistantConversation c = new AssistantConversation();

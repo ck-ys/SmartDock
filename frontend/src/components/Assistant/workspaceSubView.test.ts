@@ -21,7 +21,8 @@ function fnBody(start: string, end: string): string {
 
 describe('AssistantWorkspace 子页不弹回 /agent（Q4）', () => {
   it('onNewSession 不再因 subView 跳回 /agent', () => {
-    const body = fnBody('async function onNewSession()', '/** 列表分页');
+    // 项目工作区 F6：onNewSession 增加可选 payload 参数（{ folderId }），起点标记改为带括号前缀
+    const body = fnBody('async function onNewSession(', '/** 列表分页');
     expect(body).not.toContain("router.push('/agent')");
   });
 

@@ -45,8 +45,13 @@ export interface AssistantConversation {
   status: string;
   /** Q4（业务批4）：后端瞬态回填——该会话有 RUNNING 中的 run（刷新后列表仍可标"正在回答…"） */
   running?: boolean;
-  /** 图标接线板 Q1补-1（2026-12-18）：'1'=左侧「文件夹」区上传文件夹建的文件夹任务，'0'/缺省=普通会话 */
+  /** 项目任务标记（历史字段名 folder_task；图标接线板 Q1补-1，2026-12-18 起用，项目工作区 2026-12-20 起等同「项目任务」）：
+   *  '1'=项目里的任务（挂了项目的都算：上传文件夹新建项目时建的那条任务、项目里新建的任务、项目里第一次发消息落的会话行），'0'/缺省=普通会话 */
   folderTask?: string;
+  /** 项目工作区（2026-12-20 契约 §3.8）：所属项目 id；null/缺省=普通任务 */
+  folderId?: number | string | null;
+  /** 最新 run 派生状态（RUNNING / SUCCESS / FAILED / null=无 run 记录）；与 running 同源 */
+  lastRunStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | null;
 }
 
 export interface AssistantMessage {
@@ -466,8 +471,13 @@ export function setAssistantQuotaUnlimited(userId: number | string, unlimited: b
   return request({ url: '/assistant/quota/unlimited', method: 'post', data: { userId, unlimited, confirm } });
 }
 
-/** status：ACTIVE=默认（抽屉/悬浮球兼容）；ARCHIVED=归档折叠条；ALL=会话页本地分组（批H P1-1） */
-export function listConversations(params: { pageNum?: number; pageSize?: number; status?: 'ACTIVE' | 'ARCHIVED' | 'ALL' }) {
+/** status：ACTIVE=默认（抽屉/悬浮球兼容）；ARCHIVED=归档折叠条；ALL=会话页本地分组（批H P1-1）；folderId 可选=只列该项目下的任务（契约 §3.8） */
+export function listConversations(params: {
+  pageNum?: number;
+  pageSize?: number;
+  status?: 'ACTIVE' | 'ARCHIVED' | 'ALL';
+  folderId?: number | string;
+}) {
   return request({ url: '/assistant/conversation/list', method: 'get', params });
 }
 
@@ -476,27 +486,35 @@ export function listConversations(params: { pageNum?: number; pageSize?: number;
  * 走到 WorkspaceFileService「会话不存在或无权访问」404。
  * 契约：POST /assistant/conversation/draft，data={threadId}（缺省回退 X-Thread-Id 头），
  * 幂等返回该 threadId 的本人会话行（含 id/threadId/status）；首条消息发送时后端转正。
+ * 项目工作区（2026-12-20 契约 §3.7.1 / §5.1）：可选 folderId（字符串形式）——带它时建/补挂
+ * 项目草稿，不传保持旧行为（普通草稿）。
  */
-export function createDraftConversation(threadId: string) {
+export function createDraftConversation(threadId: string, folderId?: number | string | null) {
+  const data: Record<string, unknown> = { threadId };
+  if (folderId != null && String(folderId).trim() !== '') {
+    data.folderId = String(folderId);
+  }
   return request<AssistantConversation>({
     url: '/assistant/conversation/draft',
     method: 'post',
     headers: threadHeaders(threadId),
-    data: { threadId }
+    data
   });
 }
 
 /**
- * 图标接线板 Q1补-1（2026-12-18）：左侧「文件夹」区上传本地文件夹时先建一条「文件夹任务」
+ * 图标接线板 Q1补-1（2026-12-18；当时叫「文件夹任务」，现在叫项目任务）：上传本地文件夹新建项目时先建一条项目任务
  * （正式会话行，folder_task='1'、title=用户确认的名称）。契约：POST /assistant/conversation/folder-task，
  * data={threadId, name}（threadId 缺省回退 X-Thread-Id 头）；幂等返回本人会话行。
+ * 标静默：失败的提示由调用方（工作台上传编排）弹一条后端原话 / 中文兜底；不标的话请求封装还会再弹一条全局错误。
  */
 export function createFolderTask(threadId: string, name: string) {
   return request<AssistantConversation>({
     url: '/assistant/conversation/folder-task',
     method: 'post',
     headers: threadHeaders(threadId),
-    data: { threadId, name }
+    data: { threadId, name },
+    custom: { silent: true }
   });
 }
 
@@ -533,9 +551,14 @@ export function archiveConversation(conversationId: number | string) {
   return request({ url: `/assistant/conversation/${conversationId}`, method: 'post' });
 }
 
-/** 重命名会话（批D P2-7：PATCH title，1-60 字符） */
-export function renameConversation(conversationId: number | string, title: string) {
-  return request({ url: `/assistant/conversation/${conversationId}/title`, method: 'post', data: { title } });
+/** 重命名会话（批D P2-7：POST title，1-60 字符）。传 opts.silent 时失败不弹全局提示，由调用方自己提示（只弹一条） */
+export function renameConversation(conversationId: number | string, title: string, opts?: { silent?: boolean }) {
+  return request({
+    url: `/assistant/conversation/${conversationId}/title`,
+    method: 'post',
+    data: { title },
+    custom: opts?.silent ? { silent: true } : undefined
+  });
 }
 
 /** 恢复已归档会话（批D：ARCHIVED→ACTIVE） */

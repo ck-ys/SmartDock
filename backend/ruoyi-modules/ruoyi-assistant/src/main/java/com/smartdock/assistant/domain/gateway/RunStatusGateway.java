@@ -1,5 +1,7 @@
 package com.smartdock.assistant.domain.gateway;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -21,4 +23,13 @@ public interface RunStatusGateway {
 
     /** @return 该用户当前 RUNNING 的 threadId 集合（无在途轮=空集） */
     Set<String> runningThreadIds(String tenantId, Long userId);
+
+    /**
+     * 按 thread 批量返回最新一条 run 的合法状态（RUNNING / SUCCESS / FAILED），供会话列表与项目任务行
+     * 派生 {@code running} 与 {@code lastRunStatus}（同一 run 源，二者不会自相矛盾）。
+     *
+     * <p>映射口径：RUNNING→RUNNING；COMPLETED→SUCCESS；FAILED、INTERRUPTED→FAILED；其他状态不放入。
+     * 无 run 记录的 thread 不放入 map（调用方 get 得 null）。空 / null threadIds 返回空可变 Map。</p>
+     */
+    Map<String, String> latestRunStatusByThreads(String tenantId, Long userId, Collection<String> threadIds);
 }

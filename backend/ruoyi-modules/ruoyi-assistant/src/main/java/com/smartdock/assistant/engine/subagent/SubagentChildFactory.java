@@ -163,7 +163,8 @@ public class SubagentChildFactory implements SubagentChildBuilder {
 
         // ---------- 工具：父实际注册 ∩ 安全带 ∩ def 模式，写工具再受父权限档门控 ----------
         WorkspaceStore childStore = WorkspaceStore.forSubagent(snapshot.workspaceBase(),
-            snapshot.fileTenantId(), snapshot.userId(), snapshot.parentThreadId(), def.slug(), childKey);
+            snapshot.fileTenantId(), snapshot.userId(), snapshot.parentWorkspaceKey(), snapshot.parentThreadId(),
+            def.slug(), childKey, snapshot.parentProjectScope());
         Set<String> selected = SubagentToolSelection.select(snapshot.parentRegisteredTools(),
             def.toolsMode(), def.allowedTools(), snapshot.writeAllowed());
         Toolkit toolkit = new Toolkit();
@@ -207,7 +208,8 @@ public class SubagentChildFactory implements SubagentChildBuilder {
     static String buildSysPrompt(SubagentParentSnapshot snapshot, SubagentDefSnapshot def) {
         String conventions = def.injectConventions()
             ? SubagentPrompts.readConventions(snapshot.parentSessionDir()) : null;
-        return SubagentPrompts.compose(def.systemPrompt(), def.slug(), conventions);
+        return SubagentPrompts.compose(def.systemPrompt(), def.slug(), conventions,
+            snapshot.parentProjectScope());
     }
 
     private AiConfig resolvePickedConfig(SubagentParentSnapshot snapshot, Long configId) {

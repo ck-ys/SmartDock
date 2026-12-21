@@ -54,33 +54,41 @@ class ConversationDraftControllerTest {
     void body里的threadId优先于请求头() {
         scope();
         AssistantConversation expected = draft();
-        when(draftService.ensureDraft(TENANT, USER, "body-th")).thenReturn(expected);
+        when(draftService.ensureDraft(TENANT, USER, "body-th", null)).thenReturn(expected);
 
         R<AssistantConversation> r = controller.draft(Map.of("threadId", "body-th"), "header-th");
 
         assertThat(r.getCode()).isEqualTo(200);
         assertThat(r.getData()).isSameAs(expected);
-        verify(draftService).ensureDraft(TENANT, USER, "body-th");
+        verify(draftService).ensureDraft(TENANT, USER, "body-th", null);
     }
 
     @Test
     void body为空或threadId空白_回退X_Thread_Id请求头() {
         scope();
         AssistantConversation expected = draft();
-        when(draftService.ensureDraft(TENANT, USER, "header-th")).thenReturn(expected);
+        when(draftService.ensureDraft(TENANT, USER, "header-th", null)).thenReturn(expected);
 
         assertThat(controller.draft(null, "header-th").getData()).isSameAs(expected);
         assertThat(controller.draft(Map.of(), "header-th").getData()).isSameAs(expected);
         assertThat(controller.draft(Map.of("threadId", "   "), "header-th").getData()).isSameAs(expected);
-        verify(draftService, org.mockito.Mockito.times(3)).ensureDraft(TENANT, USER, "header-th");
+        verify(draftService, org.mockito.Mockito.times(3)).ensureDraft(TENANT, USER, "header-th", null);
     }
 
     @Test
     void 两处都缺_交给服务层按400处理() {
         scope();
-        controller.draft(null, null);
+        when(draftService.ensureDraft(TENANT, USER, null, null))
+            .thenThrow(new org.dromara.common.core.exception.ServiceException("缺少会话标识", 400));
 
-        verify(draftService).ensureDraft(TENANT, USER, null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.draft(null, null))
+            .isInstanceOf(org.dromara.common.core.exception.ServiceException.class)
+            .satisfies(e -> {
+                org.assertj.core.api.Assertions.assertThat(
+                    ((org.dromara.common.core.exception.ServiceException) e).getCode()).isEqualTo(400);
+                org.assertj.core.api.Assertions.assertThat(e.getMessage()).isEqualTo("缺少会话标识");
+            });
+        verify(draftService).ensureDraft(TENANT, USER, null, null);
     }
 
     @Test

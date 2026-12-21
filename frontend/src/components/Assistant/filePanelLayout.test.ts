@@ -87,6 +87,14 @@ describe('文件栏宿主接线（多审回修）：调用点都在', () => {
     expect(SRC).toMatch(/\.map\(\(t\) => String\(t\.hitl\?\.interruptId \?\? ''\)\)/);
   });
 
+  it('项目任务里文件清单数量变了 → 强制重拉项目信息（顶行「N 个文件」跟上右栏，阶段 5 真机读图发现）', () => {
+    const w = SRC.match(/watch\(\s*\(\) => filePanel\.state\.files\.length,\s*\(\) => \{([\s\S]*?)\n\}\);/);
+    expect(w, '找到 files.length 的 watch').not.toBeNull();
+    expect(w![1]).toContain('folderWorkspace.currentFolderId');
+    expect(w![1]).toContain('folderWorkspace.draftMode');
+    expect(w![1]).toContain('folderWorkspace.getInfo(fid, { force: true })');
+  });
+
   it('拉内容带序号：逻辑搬进了 filePanelLoader（行为见 filePanelLoader.test.ts），宿主只负责把文件栏现状交给它', () => {
     // 多审二轮第 2 席 S2-2：这段逻辑原先写在 .vue 里，只能在这里做源码字符串守卫；抽成模块后改用行为用例
     expect(SRC).toContain('await fpLoader.load(filePanel.state);');

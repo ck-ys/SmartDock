@@ -22,9 +22,11 @@ import java.util.Map;
 @InterceptorIgnore(tenantLine = "true")
 public interface AssistantConversationMapper extends BaseMapper<AssistantConversation> {
 
-    /** thread 归属首绑（并发下唯一索引吸收竞态，同键异主由 service 校验拒 403） */
-    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, create_time)"
-        + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, CURRENT_TIMESTAMP)"
+    /** thread 归属首绑（并发下唯一索引吸收竞态，同键异主由 service 校验拒 403）。
+     *  folder_id / folder_task 一并写入；folder_task 缺失时落表默认值 '0'（防 NOT NULL 列报错）。 */
+    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, folder_id, folder_task, create_time)"
+        + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, #{c.folderId},"
+        + " COALESCE(#{c.folderTask}, '0'), CURRENT_TIMESTAMP)"
         + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
     int insertIgnoreThread(@Param("c") AssistantConversation conversation);
 
@@ -38,16 +40,49 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
     int insertDraftIgnore(@Param("c") AssistantConversation conversation);
 
     /**
-     * 文件夹任务首建（图标接线板 Q1补-1，2026-12-18）：左侧「文件夹」区选本地文件夹后建一条正式会话行
-     * （is_draft='0'、status='ACTIVE'、folder_task='1'、is_pinned='0'、del_flag='0'），文件随后传到该 threadId。
+     * 项目任务首建（历史字段名 folder_task；图标接线板 Q1补-1，2026-12-18 时叫「文件夹任务」）：
+     * 从左侧项目列表上传本地文件夹新建项目后，建项目下的第一条任务行
+     * （is_draft='0'、status='ACTIVE'、folder_task='1'、folder_id=所属项目、is_pinned='0'、del_flag='0'），
+     * 文件随后传到该项目共享目录。
      * 唯一键吸收并发连点；同 thread 异主由 service 回查后拒 403。
      */
-    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, last_message_time, status,"
+    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, folder_id, last_message_time, status,"
         + " is_draft, is_pinned, folder_task, del_flag, create_time)"
-        + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, CURRENT_TIMESTAMP, 'ACTIVE',"
+        + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, #{c.folderId}, CURRENT_TIMESTAMP, 'ACTIVE',"
         + " '0', '0', '1', '0', CURRENT_TIMESTAMP)"
         + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
     int insertFolderTaskIgnore(@Param("c") AssistantConversation conversation);
+
+    /**
+     * 项目草稿首建（契约 §3.7.1）：项目内新任务首句前上传/建草稿时落 is_draft='1'、folder_id=folderId、
+     * folder_task='1' 的占位行；首句发送时由 RunLedgerService 转正。唯一键吸收并发；同 thread 异主由 service 回查后拒 403。
+     */
+    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, folder_id, folder_task, status,"
+        + " is_draft, is_pinned, del_flag, create_time, update_time)"
+        + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, #{c.folderId}, '1',"
+        + " COALESCE(#{c.status}, 'ACTIVE'), '1', '0', '0', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
+    int insertProjectDraftIgnore(@Param("c") AssistantConversation conversation);
+
+    /**
+     * 普通草稿挂入项目（契约 §3.7.1 / §3.9）：仅 is_draft='1' 且尚未归属项目的本人行可改挂；
+     * 返回 1=成功改挂，0=行不存在/异主/已非草稿/已有归属（service 回查区分后 409）。
+     */
+    @Update("UPDATE assistant_conversation SET folder_id=#{folderId}, folder_task='1', update_time=CURRENT_TIMESTAMP"
+        + " WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND thread_id=#{threadId}"
+        + " AND is_draft='1' AND folder_id IS NULL AND del_flag='0'")
+    int bindDraftFolder(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                        @Param("threadId") String threadId, @Param("folderId") Long folderId);
+
+    /**
+     * 旧格式项目任务（folder_task='1' 且 folder_id IS NULL）补挂项目：仅正式本人行可挂，
+     * 返回 1=成功，0=不存在/异主/已有归属/仍是草稿（service 回查区分）。
+     */
+    @Update("UPDATE assistant_conversation SET folder_id=#{folderId}, folder_task='1', update_time=CURRENT_TIMESTAMP"
+        + " WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND id=#{id}"
+        + " AND folder_id IS NULL AND del_flag='0' AND is_draft='0'")
+    int bindFolder(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                   @Param("id") Long id, @Param("folderId") Long folderId);
 
     /** 首条消息发送事务转正（Q13）：草稿 → 正式会话，同时补标题/最后消息时间。 */
     @Update("UPDATE assistant_conversation SET is_draft='0',"
@@ -109,6 +144,7 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
     /** 草稿 7 天清理候选：无消息、无附件记录、未置顶的草稿且建 > N 天（盘上文件由服务先核再删）。
      *  按 id 游标分页（afterId 之后取下一批），避免首屏全是有文件的草稿时后面可删行永远饿死。 */
     @Select("SELECT * FROM assistant_conversation c WHERE c.is_draft='1' AND c.del_flag='0' AND c.is_pinned='0'"
+        + " AND c.folder_id IS NULL"
         + " AND c.create_time < (CURRENT_TIMESTAMP - make_interval(days => #{days}))"
         + " AND c.id > #{afterId}"
         + " AND NOT EXISTS (SELECT 1 FROM assistant_message m WHERE m.conversation_id=c.id)"
@@ -118,8 +154,8 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
     List<AssistantConversation> selectStaleDrafts(@Param("days") int days, @Param("batch") int batch,
                                                   @Param("afterId") long afterId);
 
-    /** 草稿物理删除（仅 is_draft='1' 守卫，防误删已转正会话）。 */
-    @Delete("DELETE FROM assistant_conversation WHERE id=#{id} AND is_draft='1'")
+    /** 草稿物理删除（仅 is_draft='1' 且未归属项目守卫，防误删已转正/项目草稿会话）。 */
+    @Delete("DELETE FROM assistant_conversation WHERE id=#{id} AND is_draft='1' AND folder_id IS NULL")
     int deleteDraft(@Param("id") Long id);
 
     /** 置顶/取消置顶（本人会话；返回 0=不存在或异主）。 */

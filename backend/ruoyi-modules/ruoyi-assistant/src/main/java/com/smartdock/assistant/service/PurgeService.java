@@ -154,6 +154,11 @@ public class PurgeService {
             subEvents = subagentEventTableExists() ? subagentEventMapper.deleteByUser(tenantId, userId) : 0;
             subRuns = subagentRunTableExists() ? subagentRunMapper.deleteByUser(tenantId, userId) : 0;
             searchLogs = webSearchLogTableExists() ? webSearchLogMapper.deleteByUser(tenantId, userId) : 0;
+            // 项目工作区（契约 §4.3）：个人清除同步删 assistant_folder 行（先探表兼容先部署后迁移窗口）
+            if (folderTableExists()) {
+                jdbcTemplate.update("DELETE FROM assistant_folder WHERE tenant_id=? AND user_id=?",
+                    tenantId, userId);
+            }
         }
         int memories = chosen.contains("memory") ? memoryMapper.purgeUser(tenantId, userId) : 0;
         int memPrefs = chosen.contains("preferences") ? memoryPrefMapper.purgeUser(tenantId, userId) : 0;
@@ -214,6 +219,17 @@ public class PurgeService {
 
     private boolean webSearchLogTableExists() {
         return subagentTableExists("assistant_web_search_log");
+    }
+
+    /** assistant_folder 是否已建表（项目工作区表；清人同事务只读探测，异常按不存在处理） */
+    private boolean folderTableExists() {
+        try {
+            Boolean ok = jdbcTemplate.queryForObject(
+                "SELECT to_regclass('public.assistant_folder') IS NOT NULL", Boolean.class);
+            return Boolean.TRUE.equals(ok);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** 子智能体三表先探表防御（同上：先部署后迁移窗口里不让清人事务/每日 job 炸） */

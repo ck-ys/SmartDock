@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import com.smartdock.assistant.domain.model.AssistantRun;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -74,6 +75,18 @@ public interface AssistantRunMapper extends BaseMapper<AssistantRun> {
         + " WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND status='RUNNING'")
     List<String> selectRunningThreadIds(@Param("tenantId") String tenantId,
         @Param("userId") Long userId);
+
+    /**
+     * 按 thread 批量取每个 thread 最新一条 run（id 雪花递增，取 id DESC），只回 thread_id 与 status 供派生。
+     * PG 方言 DISTINCT ON；调用方传参已去重且非空，列表页 pageSize / limit 封顶 100，不会超参数上限。
+     */
+    @Select("<script>SELECT DISTINCT ON (thread_id) thread_id, status FROM assistant_run"
+        + " WHERE tenant_id=#{tenantId} AND user_id=#{userId} AND thread_id IN"
+        + "<foreach item='t' collection='threadIds' open='(' separator=',' close=')'>#{t}</foreach>"
+        + " ORDER BY thread_id, id DESC</script>")
+    List<AssistantRun> selectLatestByThreads(@Param("tenantId") String tenantId,
+                                             @Param("userId") Long userId,
+                                             @Param("threadIds") Collection<String> threadIds);
 
     /** 保留期清理：run>180 天分批物理删（与 conversation 同期，登记项） */
     @Delete("DELETE FROM assistant_run WHERE id IN (SELECT id FROM assistant_run"
