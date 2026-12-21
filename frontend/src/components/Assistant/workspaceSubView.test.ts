@@ -1,6 +1,7 @@
 /**
- * Q4 回归守卫：/agent 子页（自动化/能力中心等）点开会话/恢复会话/新建会话只恢复会话数据，
- * 不得 router.push('/agent') 把用户弹回工作台首页。
+ * 子页交互回归守卫：
+ * - 用户显式点「新任务」或左侧会话/项目任务时，必须从 /agent 子页切回聊天主区；
+ * - 刷新子页、设置页往返、轮询等静默恢复只更新数据，不得 router.push('/agent') 把用户弹回工作台首页。
  */
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
@@ -19,17 +20,30 @@ function fnBody(start: string, end: string): string {
   return SRC.slice(from, to);
 }
 
-describe('AssistantWorkspace 子页不弹回 /agent（Q4）', () => {
-  it('onNewSession 不再因 subView 跳回 /agent', () => {
-    // 项目工作区 F6：onNewSession 增加可选 payload 参数（{ folderId }），起点标记改为带括号前缀
-    const body = fnBody('async function onNewSession(', '/** 列表分页');
-    expect(body).not.toContain("router.push('/agent')");
+describe('AssistantWorkspace 显式动作切回聊天主区，静默恢复不弹离子页', () => {
+  it('ensureChatView 只在 navigate 且处于子页时跳回 /agent', () => {
+    const body = fnBody('async function ensureChatView', 'async function onNewSession');
+    expect(body).toContain('if (navigate && subView.value)');
+    expect(body).toContain("await router.push('/agent')");
   });
 
-  it('openConversation 不再因 subView 跳回 /agent（临时行/在飞/正常路径均不跳）', () => {
+  it('「新任务」在确认中断与草稿后显式跳回 /agent', () => {
+    const body = fnBody('async function onNewSession(', '/** 列表分页');
+    expect(body).toContain("await interruptGuard.proceed('new')");
+    expect(body).toContain("folderWorkspace.confirmDraftChange('new')");
+    expect(body).toContain('await ensureChatView(true)');
+  });
+
+  it('左侧列表点击打开会话带 navigate=true；恢复正常路径按选项决定是否跳转', () => {
+    const list = fnBody('function openFromList', '/** 打开会话');
+    expect(list).toContain('openConversation(c, { navigate: true })');
     const body = fnBody('async function openConversation', '/** 批A：检测到自动压缩');
-    expect(body).not.toContain("router.push('/agent')");
-    expect(body).not.toContain('subView.value) router.push');
+    expect(body).toContain('await ensureChatView(!!opts.navigate)');
+  });
+
+  it('静默自动恢复仍受 !subView.value 守卫，不自动弹回 /agent', () => {
+    const body = fnBody('async function doLoadConversations', 'const loadingMore');
+    expect(body).toContain('if (!subView.value && state.turns.length === 0 && !state.sending)');
   });
 
   it('restoreSession 在子页只恢复数据，不 router.push 弹回', () => {

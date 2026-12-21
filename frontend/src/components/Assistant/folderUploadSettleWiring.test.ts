@@ -119,7 +119,7 @@ describe('上传结束时页面怎么收尾（接线守卫）', () => {
     expect(after.startsWith(norm(';' + SUPERSEDED_RETURN))).toBe(true);
     // 刷新右栏、自动打开新任务都在这道判断之后
     const refreshAt = after.indexOf(norm('filePanel.refreshList({ force: true })'));
-    const openAt = after.indexOf(norm('await openConversation(row, { skipDraftGuard: true });'));
+    const openAt = after.indexOf(norm('await openConversation(row, { skipDraftGuard: true, navigate: true });'));
     expect(refreshAt).toBeGreaterThan(0);
     expect(openAt).toBeGreaterThan(refreshAt);
   });
@@ -151,7 +151,7 @@ describe('上传结束时页面怎么收尾（接线守卫）', () => {
     );
     const guardAt = flat.indexOf(guard);
     expect(guardAt, 'handleUploadSettled 里没有「人已经切走就 return」的守卫').toBeGreaterThan(-1);
-    const openAt = flat.indexOf(norm('await openConversation(row, { skipDraftGuard: true });'));
+    const openAt = flat.indexOf(norm('await openConversation(row, { skipDraftGuard: true, navigate: true });'));
     expect(openAt, 'handleUploadSettled 里找不到打开新任务的那一行').toBeGreaterThan(guardAt);
     // 守卫到「打开新任务」之间必须真的 return，不能只是写了个条件
     expect(flat.slice(guardAt, openAt)).toContain('return;');
@@ -162,7 +162,7 @@ describe('上传结束时页面怎么收尾（接线守卫）', () => {
     // 打开新任务也是异步的：回来先核「还是这一轮、作用域没变」，再显示右栏文件面板
     expect(flat.slice(openAt)).toContain(
       norm(
-        'await openConversation(row, { skipDraftGuard: true }); if (ctx.run !== uploadRunSeq || !isScopeEpochCurrent(ctx.epoch)) { return; } if (state.threadId === ctx.threadId && fpWide.value) {'
+        'await openConversation(row, { skipDraftGuard: true, navigate: true }); if (ctx.run !== uploadRunSeq || !isScopeEpochCurrent(ctx.epoch)) { return; } if (state.threadId === ctx.threadId && fpWide.value) {'
       )
     );
   });
