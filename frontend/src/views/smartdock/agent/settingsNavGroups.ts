@@ -1,7 +1,8 @@
 /**
  * 设置页新左栏分组（2026-12-17 三张板并行 Q1-1 / Q7-1）：
  * 「个人」保留常规 / 外观 / 记忆 / 账号与安全 / 用量与成本；「智能体」放沙箱环境 / 技能 / 工具 / MCP。
- * 只做显示与导航决策（成员只读可见、管理员可操作）；接口权限仍然后端校验。
+ * 只做显示与导航决策（成员只读可见、管理员可操作）；接口权限仍然后端校验；
+ * 左栏不显示作用域徽标（2026-12-19 用户打回，沿用 12-17「只留个人设置、删徽标」结论）。
  */
 import {
   buildSettingsNav,
@@ -68,7 +69,8 @@ export function buildSettingsNavGroups(
   input: SettingsActorInput & { runtimeAccess: RuntimeAccess }
 ): SettingsNavGroupView[] {
   const personal = buildSettingsNav(input).find((g) => g.scope === 'personal');
-  const personalItems: AgentSettingsNavItem[] = (personal?.items ?? []).map((it) => ({ ...it }));
+  // 2026-12-19 用户打回：设置左栏不显示作用域徽标（个人/本租户/平台级都是后端作用域概念，不上界面）
+  const personalItems: AgentSettingsNavItem[] = (personal?.items ?? []).map((it) => ({ ...it, badge: undefined }));
 
   const agentItems: AgentSettingsNavItem[] = AGENT_SETTINGS_SECTIONS.map((section) => {
     const readOnly = !canManageAgentSection(section, input);
@@ -79,7 +81,6 @@ export function buildSettingsNavGroups(
         icon: 'timer',
         scope: 'personal',
         section: 'runtime',
-        badge: '平台级',
         readOnly
       };
     }
@@ -90,7 +91,6 @@ export function buildSettingsNavGroups(
         icon: 'sparkles',
         scope: 'personal',
         section: 'skills',
-        badge: '本租户',
         readOnly
       };
     }
@@ -101,7 +101,6 @@ export function buildSettingsNavGroups(
         icon: 'wrench',
         scope: 'personal',
         section: 'tools',
-        badge: '本租户',
         readOnly
       };
     }
@@ -111,7 +110,6 @@ export function buildSettingsNavGroups(
       icon: 'globe',
       scope: 'personal',
       section: 'mcp',
-      badge: '平台级',
       readOnly
     };
   });

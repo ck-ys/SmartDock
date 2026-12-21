@@ -4,7 +4,7 @@
  * 数据真源在后端 `ToolScenePolicy`（GET /assistant/admin/tool-scene 下发 given/hidden/why），
  * 管理页优先用端点数据渲染、不自己编。本文件另带一份**同词表的本地镜像**
  * （工具名册 + 中文名 + 三档 hidden + why），用途有两个：
- *   ① 单测对账：三档 given ∪ hidden 必须等于后端 allToolNames()（16 项，不掉工具）——
+ *   ① 单测对账：三档 given ∪ hidden 必须等于后端 allToolNames()（20 项，不掉工具）——
  *      改后端词表必须同批改这里，两边测试都钉着；
  *   ② 端点没应答时的兜底渲染（页面上标注是本地镜像，不冒充后端结论）。
  */
@@ -43,13 +43,14 @@ export const SCENES: Array<{ key: SceneKey; label: string }> = [
   { key: 'script', label: '要跑脚本' }
 ];
 
-/** 工具名册（16 项，与后端 ToolRegistry.allToolNames() 同序同集；中文名照 TOOL_META） */
+/** 工具名册（20 项，与后端 ToolRegistry.allToolNames() 同集；中文名照 TOOL_META） */
 export const SCENE_TOOLS: ToolSceneTool[] = [
   { name: 'web_search', displayName: '联网搜索', category: '查询' },
   { name: 'read_attachment', displayName: '读会话附件', category: '查询' },
   { name: 'submit_plan', displayName: '计划卡', category: '交互' },
   { name: 'ask_user', displayName: '结构化反问', category: '交互' },
   { name: 'save_memory', displayName: '保存长期记忆', category: '交互' },
+  { name: 'memory_read', displayName: '读长期记忆详情', category: '查询' },
   { name: 'todo_write', displayName: '任务清单', category: '交互' },
   { name: 'view_skill', displayName: '查看技能指引', category: '交互' },
   { name: 'read_file', displayName: '读文件', category: '查询' },
@@ -60,7 +61,10 @@ export const SCENE_TOOLS: ToolSceneTool[] = [
   { name: 'list_files', displayName: '列目录', category: '查询' },
   { name: 'doc_toolbox', displayName: '文档工具箱', category: '写操作' },
   { name: 'convert_document', displayName: '转成 PDF', category: '执行' },
-  { name: 'execute', displayName: '运行脚本', category: '执行' }
+  { name: 'execute', displayName: '运行脚本', category: '执行' },
+  { name: 'job_output', displayName: '查任务结果', category: '查询' },
+  { name: 'report_blocked_capability', displayName: '登记用不了', category: '交互' },
+  { name: 'search_skill_library', displayName: '查询技能库', category: '查询' }
 ];
 
 /**
@@ -71,6 +75,7 @@ export const SCENE_TOOLS: ToolSceneTool[] = [
 export const SCENE_HIDDEN: Record<SceneKey, string[]> = {
   chat: [
     'execute',
+    'job_output',
     'doc_toolbox',
     'convert_document',
     'read_file',
@@ -81,7 +86,7 @@ export const SCENE_HIDDEN: Record<SceneKey, string[]> = {
     'edit_file',
     'read_attachment'
   ],
-  files: ['execute'],
+  files: ['execute', 'job_output'],
   script: []
 };
 
@@ -89,6 +94,7 @@ export const SCENE_HIDDEN: Record<SceneKey, string[]> = {
 export const SCENE_WHY: Record<SceneKey, Record<string, string>> = {
   chat: {
     execute: 'execute：纯聊天没有脚本要跑；要跑脚本请直接说「用脚本跑」',
+    job_output: 'job_output：没有脚本在后台跑，没有任务可查；说了要用脚本跑之后自动回来',
     doc_toolbox: 'doc_toolbox：没有文件可处理，文档工具箱用不上；传文件或让助手写文件后自动回来',
     convert_document: 'convert_document：没有文件可转换；传文件或让助手写文件后自动回来',
     read_attachment: 'read_attachment：本轮没有附件可读；传了附件自动回来',
@@ -100,7 +106,8 @@ export const SCENE_WHY: Record<SceneKey, Record<string, string>> = {
     list_files: 'list_files：本会话文件夹还没有文件，读了也是空；有文件后自动回来'
   },
   files: {
-    execute: 'execute：手头有文件先处理文件；要跑脚本请直接说「用脚本跑」'
+    execute: 'execute：手头有文件先处理文件；要跑脚本请直接说「用脚本跑」',
+    job_output: 'job_output：没有脚本在后台跑，没有任务可查；说了要用脚本跑之后自动回来'
   },
   script: {}
 };

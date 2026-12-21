@@ -35,7 +35,7 @@ describe('设置页左栏两组（个人 / 智能体，2026-12-17 三张板并�
     expect(template).toContain('进入企业后台');
   });
 
-  it('左栏分「个人 / 智能体」两组，作用域徽标落在智能体项上；旧管理入口不再渲染在设置页', () => {
+  it('左栏分「个人 / 智能体」两组，不渲染作用域徽标；旧管理入口不再渲染在设置页', () => {
     expect(settings).toContain('const navGroups = computed<SettingsNavGroupView[]>');
     expect(settings).toContain('buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })');
     const template = settings.slice(0, settings.indexOf('</main>'));
@@ -43,7 +43,8 @@ describe('设置页左栏两组（个人 / 智能体，2026-12-17 三张板并�
     expect(template).toContain('v-for="g in navGroups"');
     expect(template).toContain('v-for="it in g.items"');
     expect(template).toContain('<div class="set-grp">{{ g.label }}</div>');
-    expect(template).toContain('v-if="it.badge" class="set-row-badge"');
+    expect(template).not.toContain('set-row-badge');
+    expect(template).not.toContain('it.badge');
     expect(template).not.toContain('v-for="it in navItems"');
     // 旧管理分节（部署形态 / 模型 / 租户 / 审计）不进入左栏，也不从部署形态拉回设置壳
     expect(settings).not.toContain("section: 'deployment'");
@@ -125,15 +126,13 @@ describe('个人设置分节与回退后的独立路由', () => {
   });
 });
 
-describe('左栏作用域徽标尺寸与列对齐（第 2 轮视觉 P1 回修）', () => {
+describe('左栏不显示作用域徽标（2026-12-19 用户打回，沿用 2026-12-17 只留个人设置结论）', () => {
   const settings = read('src/views/smartdock/agent/settings.vue');
-  const badge = fnBody(settings, '.set-row-badge {', '.set-row-badge + .set-ext');
-  it('徽标显式写 18px 行高，避免继承 aside 32px 行高把外框撑到 36px 与邻行重叠', () => {
-    expect(badge).toContain('line-height: 18px;');
-  });
-  it('带外链图标的行徽标与其它行右缘一致（flex gap 8 - 4 + 14px 图标 = 18px 右侧留白）', () => {
-    expect(badge).toContain('margin-right: 18px;');
-    expect(settings).toMatch(/\.set-row-badge:has\(\+ \.set-ext\) \{\s*margin-right: 0;\s*\}/);
-    expect(settings).toMatch(/\.set-row-badge \+ \.set-ext \{\s*margin-left: -4px;\s*\}/);
+  const nav = read('src/views/smartdock/agent/settingsNavGroups.ts');
+  it('设置页模板与样式不再有作用域徽标，导航数据也不带 badge', () => {
+    expect(settings).not.toContain('set-row-badge');
+    expect(settings).not.toContain('it.badge');
+    expect(nav).not.toMatch(/badge:\s*'/);
+    expect(nav).toContain('badge: undefined');
   });
 });

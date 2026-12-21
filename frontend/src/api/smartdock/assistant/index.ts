@@ -338,6 +338,8 @@ export interface AssistantEffectiveConfig {
    * -1=不限；-2 读侧已归一成 null（写入时才会出现）。
    */
   dailyCreditLimitPerUser?: number | null;
+  /** P1：租户级记忆选项对象（auto=回合结束后自动记，recall，consolidate；缺键按默认开/默认值） */
+  memoryOptions?: Record<string, string> | null;
 }
 
 /** 压缩策略派生值（批A-1：按当前默认模型上下文窗口自动算，管理页只读展示） */
@@ -380,6 +382,8 @@ export interface AssistantConfigUpdate {
    * 注意 0 不合法（积分列不给急停语义，后端 400）。
    */
   dailyCreditLimitPerUser?: number | null;
+  /** P1：租户级记忆选项 JSON 字符串（如 '{"auto":"0"}'；后端把这次提交与原有键合并，没提到的键保持原值） */
+  memoryOptions?: string;
   tenantId?: string;
 }
 
@@ -780,10 +784,12 @@ export function revokeAssistantAction(id: string) {
   return request({ url: '/assistant/action/revoke', method: 'post', data: { id } });
 }
 /** 二站④ AU-53：本人长期记忆（记忆页真数据；memory:manage 权限）。
- *  ckys3 解锁板题7~题10（2026-11-12）：类型/出处/状态/最近使用随清单返回。 */
+ *  ckys3 解锁板题7~题10（2026-11-12）：类型/出处/状态/最近使用随清单返回。
+ *  记忆卡 P0（2026-12-20）：每行多出可选的 5 个字段，全部可空；为空时页面不显示对应块。 */
 export interface AssistantMemoryRow {
   id: number | string;
   content: string;
+  /** AI=模型记下 / AUTO=自动记下 / MANUAL=手动编辑；其它值（老数据）前端显示「手动添加」 */
   source?: string;
   createTime?: string;
   updateTime?: string;
@@ -796,6 +802,121 @@ export interface AssistantMemoryRow {
   supersededBy?: number | string | null;
   lastUsedAt?: string | null;
   archivedAt?: string | null;
+  /** 记忆卡标题（≤40；空=老数据，前端用正文前 20 字兜底） */
+  title?: string | null;
+  /** 记忆卡摘要（≤80；空=老数据，前端显示正文） */
+  summary?: string | null;
+  /** 为什么记（≤300） */
+  why?: string | null;
+  /** 何时用（≤300） */
+  appliesWhen?: string | null;
+  /** 关联记忆编号，JSON 数组文本（如 "[\"7202…\"]"）；解析失败当空 */
+  relatedIds?: string | null;
+}
+
+/** 记忆卡编辑表单（POST /assistant/memory/{id}/edit）：不传 = 不动，空串 = 清空 */
+export interface AssistantMemoryEditBody {
+  /** 必填 ≤200 */
+  content: string;
+  /** ≤40 */
+  title?: string;
+  /** ≤80 */
+  summary?: string;
+  /** ≤300 */
+  why?: string;
+  /** ≤300 */
+  appliesWhen?: string;
+  /** 关联记忆编号，≤20 个 */
+  relatedIds?: string[];
+}
+
+/** P1：刚刚自动记下的条目（P0 阶段后端给空数组） */
+export interface AssistantMemoryRecentAuto {
+  memoryId: number | string;
+  actionId?: string;
+  title?: string | null;
+  createTime?: string | null;
+}
+
+/** 记忆体检概览（GET /assistant/memory/overview）；P1 / P3 字段 P0 阶段为 null / 空数组 */
+export interface AssistantMemoryOverview {
+  tenantEnabled: boolean;
+  userEnabled: boolean;
+  activeCount: number;
+  maxCount: number;
+  catalogCount: number;
+  catalogChars: number;
+  /** P1：租户级自动记忆开关 */
+  tenantAutoEnabled?: boolean | null;
+  /** P1：今日自动调用数与上限 */
+  autoCallsToday?: number | null;
+  autoCallLimit?: number | null;
+  /** P1：最近 30 分钟「刚刚自动记下」列表 */
+  recentAuto?: AssistantMemoryRecentAuto[] | null;
+  /** P3：自动整理最近时间与待处理预览批次数 */
+  consolidation?: { lastAt?: string | null; pendingPreviewCount?: number | null } | null;
+}
+
+/** P3：自动整理前后的一版文字字段（后端快照 5 个字段，全部可空） */
+export interface AssistantMemoryConsolidationFields {
+  title?: string | null;
+  summary?: string | null;
+  content?: string | null;
+  why?: string | null;
+  appliesWhen?: string | null;
+}
+
+/** P3：被并入的记忆（列表里只列标题，完整正文放 title 属性） */
+export interface AssistantMemoryConsolidationAbsorbed {
+  id: number | string;
+  title?: string | null;
+  content?: string | null;
+}
+
+/** P3：一组合并（保留 keeper，被并入 absorbed） */
+export interface AssistantMemoryConsolidationMerge {
+  keeperId: number | string;
+  keeperTitle?: string | null;
+  before?: AssistantMemoryConsolidationFields | null;
+  after?: AssistantMemoryConsolidationFields | null;
+  absorbed?: AssistantMemoryConsolidationAbsorbed[] | null;
+}
+
+/** P3：归档的记忆 */
+export interface AssistantMemoryConsolidationArchived {
+  id: number | string;
+  title?: string | null;
+}
+
+/** P3：规则去重去掉的一样（只显示正文前 60 字） */
+export interface AssistantMemoryConsolidationGone {
+  id: number | string;
+  content?: string | null;
+}
+
+/** P3：一组规则去重（保留 keeper，去掉 gone） */
+export interface AssistantMemoryConsolidationRuleDedup {
+  keeperId: number | string;
+  keeperTitle?: string | null;
+  gone?: AssistantMemoryConsolidationGone[] | null;
+}
+
+/**
+ * P3：一批自动整理记录（GET /assistant/memory/consolidation/list 的数组项）。
+ * id 可能是字符串（雪花编号序列化成字符串），比较时统一下 String(...)。
+ */
+export interface AssistantMemoryConsolidationBatch {
+  id: number | string;
+  triggerReason?: string | null;
+  mode?: string | null;
+  status?: string | null;
+  createdAt?: string | null;
+  appliedAt?: string | null;
+  restoredAt?: string | null;
+  merges?: AssistantMemoryConsolidationMerge[] | null;
+  archived?: AssistantMemoryConsolidationArchived[] | null;
+  ruleDedup?: AssistantMemoryConsolidationRuleDedup[] | null;
+  summaryText?: string | null;
 }
 
 export function listAssistantMemory() {
@@ -807,14 +928,42 @@ export function listAssistantMemoryHistory() {
   return request({ url: '/assistant/memory/history', method: 'get' });
 }
 
-/** 题7：条数用量（只算生效中） */
+/** 题7：条数用量（只算生效中）——保留不删，旧页面 / 设置页仍在用 */
 export function getAssistantMemoryUsage() {
   return request({ url: '/assistant/memory/usage', method: 'get' });
 }
 
-/** 题7：行内编辑（后端同闸：长度+脱敏+去重+属主） */
-export function editAssistantMemory(id: number | string, content: string) {
-  return request({ url: '/assistant/memory/' + id + '/edit', method: 'post', data: { content } });
+/** 记忆体检概览（P0 定形：已记 / 上限 / 清单条数与字数；P1 / P3 字段先留位） */
+export function getAssistantMemoryOverview() {
+  return request({ url: '/assistant/memory/overview', method: 'get' });
+}
+
+/** P3：本人最近 20 批自动整理记录（按后端已排好序，前端不重排）
+ *  silent:true —— 整理记录只是页面上的一块；后端 P3 未上线 / 404 时不能弹错打扰页面其余部分 */
+export function listAssistantMemoryConsolidation() {
+  return request({ url: '/assistant/memory/consolidation/list', method: 'get', custom: { silent: true } });
+}
+
+/** P3：把「待你看」的整理方案应用到记忆里（POST，返回 R<String> 人话结果） */
+export function applyAssistantMemoryConsolidation(id: number | string) {
+  return request({ url: '/assistant/memory/consolidation/' + id + '/apply', method: 'post' });
+}
+
+/** P3：丢弃一批「待你看」的整理方案（不改动任何记忆） */
+export function discardAssistantMemoryConsolidation(id: number | string) {
+  return request({ url: '/assistant/memory/consolidation/' + id + '/discard', method: 'post' });
+}
+
+/** P3：撤销一批已应用的整理（还原被合并 / 归档 / 去重的记忆） */
+export function restoreAssistantMemoryConsolidation(id: number | string) {
+  return request({ url: '/assistant/memory/consolidation/' + id + '/restore', method: 'post' });
+}
+
+/** 题7：编辑记忆（后端同闸：长度+脱敏+去重+属主；正文必填，5 个字段按需带）
+ *  兼容旧调用：只传正文（字符串）时包成 { content } 提交。 */
+export function editAssistantMemory(id: number | string, body: AssistantMemoryEditBody | string) {
+  const data: AssistantMemoryEditBody = typeof body === 'string' ? { content: body } : body;
+  return request({ url: '/assistant/memory/' + id + '/edit', method: 'post', data });
 }
 
 /** 题10：个人开关 */

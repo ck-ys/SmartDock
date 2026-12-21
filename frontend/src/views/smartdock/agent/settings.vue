@@ -43,7 +43,6 @@
               @click="onNavClick(it)"
             >
               <IconSpan :name="it.icon" :size="16" /><span class="set-row-label">{{ it.label }}</span>
-              <span v-if="it.badge" class="set-row-badge">{{ it.badge }}</span>
               <span v-if="it.to" class="set-ext" aria-hidden="true"><IconSpan name="arrow-up-right" :size="14" /></span>
             </button>
           </template>
@@ -286,9 +285,30 @@
                     @change="onToggleMemPref"
                   />
                 </div>
+                <!-- P1 / D18：租户级「回合结束后自动记」（管理员才看得到；跟随记忆总开关 D14） -->
+                <div v-if="canManageConfig" class="set-line" data-set-row="memory-auto">
+                  <div class="set-line-main">
+                    <b>回合结束后自动记</b>
+                    <span class="set-line-sub">开启后，每段有内容的对话结束后会调用模型，把值得长期保留的偏好记下来（解析失败最多再试 1 次；默认开启）。</span>
+                    <span v-if="!memTenantEnabled" class="set-line-sub">长期记忆未开启时不起作用</span>
+                  </div>
+                  <el-switch
+                    v-model="memAutoOn"
+                    size="small"
+                    :loading="memAutoSaving"
+                    :disabled="memAutoSaving || memLoading || !memTenantEnabled"
+                    :title="memTenantEnabled ? '' : '长期记忆未开启时不起作用'"
+                    @change="onToggleMemAuto"
+                  />
+                </div>
                 <div class="set-line" data-set-row="memory-usage">
                   <div class="set-line-main">
-                    <b>已记 {{ memCount }} / {{ memMax }} 条</b>
+                    <!-- 两段各自不折行：窄屏只在中间的「·」处换行，不会把「约 208 字」拆成两截 -->
+                    <b>
+                      <span class="set-nowrap">已记 {{ memCount }} / {{ memMax }} 条 ·</span>
+                      <span class="set-nowrap">清单 {{ memCatalogCount }} 条 · 约 {{ memCatalogChars }} 字</span>
+                      <span v-if="memAutoQuota" class="set-nowrap">· {{ memAutoQuota }}</span>
+                    </b>
                     <span class="set-line-sub">条数越多，每轮对话越贵：记忆会和你的问题一起发给模型。</span>
                   </div>
                   <span v-if="memLoading" class="set-line-sub">读取中…</span>
@@ -298,7 +318,7 @@
                 </div>
               </div>
             </div>
-            <p class="mem-note">记忆会按当前问题挑相关的几条带给模型（不再固定拿最近 30 条），没问到的不会被硬塞。</p>
+            <p class="mem-note">记忆会把清单里的条目随每轮对话带给模型（最多约 3000 字）。</p>
           </div>
           <div class="set-embed mem-embed" :key="`memory:${scope}:${scopeEpoch}`">
             <MemoryPage />
@@ -571,9 +591,11 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
 import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import {
-  getAssistantMemoryUsage,
+  getAssistantConfig,
+  getAssistantMemoryOverview,
   getAssistantMemoryPref,
   setAssistantMemoryPref,
+  updateAssistantConfig,
 } from '@/api/smartdock/assistant';
 import { getAgentPrefs } from '@/components/Assistant/prefsStore';
 import { ensureAssistantScope, identityFromUser } from '@/components/Assistant/assistantScope';
@@ -589,6 +611,8 @@ import SettingsAgentCapabilitySkeleton from './SettingsAgentCapabilitySkeleton.v
 import SettingsSandboxPanel from './runtime/SettingsSandboxPanel.vue';
 import { dropSkillDraft } from '@/views/smartdock/assistant/caps/skillDraftStash';
 import { broadcastMemoryPref, subscribeMemoryPref } from '@/views/smartdock/assistant/memory/memoryPrefSync';
+import { subscribeMemoryChanged } from '@/views/smartdock/assistant/memory/memoryChangedSync';
+import { autoQuotaText, memoryAutoOptionEnabled, memoryErrorText } from '@/views/smartdock/assistant/memory/memoryView';
 import { ASSISTANT_RETENTION_PATH } from '@/router';
 import { resolveRuntimeDegraded } from './runtime/runtimePanel';
 import {
@@ -989,16 +1013,30 @@ function goTenantLink(path: string) {
 
 // ===== 记忆分节（Q4-1：开关/条数 + 壳内嵌入记忆管理） =====
 const canManageMemory = computed(() => perms.value.includes('*:*:*') || perms.value.includes('smartdock:assistant:memory:manage'));
+/** P1 / D18：租户级配置权限（才看得到「回合结束后自动记」一行；没有权限整行不渲染） */
+const canManageConfig = computed(() => perms.value.includes('*:*:*') || perms.value.includes('smartdock:assistant:config'));
 const memPrefOn = ref(true);
 const memPrefSaving = ref(false);
+const memAutoOn = ref(true);
+const memAutoSaving = ref(false);
+const memTenantEnabled = ref(true);
 const memLoading = ref(false);
 const memError = ref('');
 const memCount = ref(0);
 const memMax = ref(50);
+const memCatalogCount = ref(0);
+const memCatalogChars = ref(0);
+const memAutoCalls = ref<number | null>(null);
+const memAutoLimit = ref<number | null>(null);
+const memAutoQuota = computed(() => autoQuotaText(memAutoCalls.value, memAutoLimit.value));
 let memReq = 0;
 /** P2-08：壳内嵌入的记忆页里同一个开关保存成功时会广播，这里跟着变，两处显示一致 */
 const offMemPrefSync = subscribeMemoryPref((enabled) => {
   memPrefOn.value = enabled;
+});
+/** 2026-12-21：内嵌记忆页里改完 / 删完 / 撤销完 / 整理完会广播变更，这里把上方「长期记忆」概览条重新拉一次 */
+const offMemChangedSync = subscribeMemoryChanged(() => {
+  if (section.value === 'memory') void loadMemoryPanel();
 });
 
 async function loadMemoryPanel() {
@@ -1015,14 +1053,35 @@ async function loadMemoryPanel() {
   memLoading.value = true;
   memError.value = '';
   try {
-    const [usageRes, prefRes] = await Promise.allSettled([getAssistantMemoryUsage(), getAssistantMemoryPref()]);
+    const [overviewRes, prefRes, configRes] = await Promise.allSettled([
+      getAssistantMemoryOverview(),
+      getAssistantMemoryPref(),
+      canManageConfig.value ? getAssistantConfig() : Promise.resolve(null)
+    ]);
     if (stale()) return;
-    if (usageRes.status === 'fulfilled') {
-      const usage = (usageRes.value as unknown as { data?: { count?: number; max?: number } })?.data;
-      memCount.value = usage?.count ?? 0;
-      memMax.value = usage?.max ?? 50;
+    if (overviewRes.status === 'fulfilled') {
+      const overview = (
+        overviewRes.value as unknown as {
+          data?: {
+            activeCount?: number;
+            maxCount?: number;
+            catalogCount?: number;
+            catalogChars?: number;
+            tenantEnabled?: boolean;
+            autoCallsToday?: number | null;
+            autoCallLimit?: number | null;
+          };
+        }
+      )?.data;
+      memCount.value = overview?.activeCount ?? 0;
+      memMax.value = overview?.maxCount ?? 50;
+      memCatalogCount.value = overview?.catalogCount ?? 0;
+      memCatalogChars.value = overview?.catalogChars ?? 0;
+      memTenantEnabled.value = overview?.tenantEnabled !== false;
+      memAutoCalls.value = typeof overview?.autoCallsToday === 'number' ? overview.autoCallsToday : null;
+      memAutoLimit.value = typeof overview?.autoCallLimit === 'number' ? overview.autoCallLimit : null;
     } else {
-      throw usageRes.reason;
+      throw overviewRes.reason;
     }
     if (prefRes.status === 'fulfilled') {
       const pref = (prefRes.value as unknown as { data?: { enabled?: boolean } })?.data;
@@ -1030,8 +1089,18 @@ async function loadMemoryPanel() {
     } else {
       memPrefOn.value = true;
     }
+    if (configRes.status === 'fulfilled') {
+      const cfgRaw = configRes.value as unknown as {
+        data?: { effective?: { memoryOptions?: Record<string, string> | null } };
+        effective?: { memoryOptions?: Record<string, string> | null };
+      };
+      const effective = cfgRaw?.data?.effective ?? cfgRaw?.effective;
+      memAutoOn.value = memoryAutoOptionEnabled(effective?.memoryOptions);
+    } else {
+      memAutoOn.value = true;
+    }
   } catch (e: any) {
-    if (!stale()) memError.value = String(e?.message || '记忆信息读取失败');
+    if (!stale()) memError.value = memoryErrorText(e, '记忆信息读取失败，请稍后再试');
   } finally {
     if (!stale()) memLoading.value = false;
     unregister();
@@ -1061,11 +1130,26 @@ async function onToggleMemPref(val: boolean | string | number) {
   } catch (e: any) {
     if (!stale()) {
       memPrefOn.value = !want;
-      memError.value = String(e?.message || '记忆开关保存失败');
+      memError.value = memoryErrorText(e, '记忆开关保存失败，请稍后再试');
     }
   } finally {
     if (!stale()) memPrefSaving.value = false;
     unregister();
+  }
+}
+
+/** P1：租户级「回合结束后自动记」只提交 auto 一个键（后端与原有 recall / consolidate 键合并） */
+async function onToggleMemAuto(val: boolean | string | number) {
+  const on = val === true;
+  memAutoSaving.value = true;
+  try {
+    await updateAssistantConfig({ memoryOptions: JSON.stringify({ auto: on ? '1' : '0' }) });
+    ElMessage.success(on ? '已开启：回合结束后会自动记下值得保留的偏好' : '已关闭：回合结束后不再自动记下');
+  } catch (e: any) {
+    memAutoOn.value = !on;
+    ElMessage.error(memoryErrorText(e, '自动记下开关保存失败，请稍后再试'));
+  } finally {
+    memAutoSaving.value = false;
   }
 }
 
@@ -1221,6 +1305,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   offScopeChange();
   offMemPrefSync();
+  offMemChangedSync();
   window.removeEventListener('tenant-changed', syncScopeFromStore);
   document.removeEventListener('keydown', onSearchHotkey);
   if (foundTimer) window.clearTimeout(foundTimer);
@@ -2776,24 +2861,6 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.set-row-badge {
-  margin-left: auto;
-  margin-right: 18px;
-  flex: none;
-  padding: 1px 6px;
-  border: 1px solid var(--app-border);
-  border-radius: 4px;
-  color: var(--app-muted);
-  font-size: 12px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-.set-row-badge:has(+ .set-ext) {
-  margin-right: 0;
-}
-.set-row-badge + .set-ext {
-  margin-left: -4px;
-}
 .set-embed {
   flex: 1;
   min-height: 0;
@@ -2835,9 +2902,15 @@ onBeforeUnmount(() => {
   padding: 0;
   min-height: 0;
   background: transparent;
+  /* 全站 .app-container 带 margin-inline: auto；在这里它是纵向弹性容器的子项，横向 auto 外边距会让它不再拉伸——
+     加载骨架屏内容窄时整块缩成一条居中，数据到了又撑满，会跳一下。清掉 auto 外边距，始终占满 */
+  margin-inline: 0;
 }
 .mem-err {
   color: var(--el-color-danger);
+}
+.set-nowrap {
+  white-space: nowrap;
 }
 .pwd-embed {
   margin-top: 12px;
@@ -2876,6 +2949,24 @@ onBeforeUnmount(() => {
   .mem-embed {
     padding-left: 12px;
     padding-right: 12px;
+  }
+}
+
+/* 手机档（992 断点）：记忆分节改整张面板单层滚动。
+   42% 上限在 390 下会把上方概览（加了「回合结束后自动记」后更高）裁在折叠边界、切成半截说明文字，
+   和下方内嵌记忆页看起来像两张卡叠在一起；窄屏放开上限、把滚动交给整张面板。 */
+@media (max-width: 992px) {
+  .set-sheet.memory {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .mem-overview {
+    max-height: none;
+    overflow: visible;
+  }
+  .mem-embed {
+    flex: none;
+    overflow: visible;
   }
 }
 

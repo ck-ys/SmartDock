@@ -46,12 +46,13 @@ describe('设置页新左栏分组（Q1-1）', () => {
     expect(groups[0].items.find((i) => i.key === 'usage-self')?.to).toBe('/tenant/ai-usage');
   });
 
-  it('智能体四个一级分节：沙箱环境 / 技能 / 工具 / MCP，标清作用域徽标', () => {
+  it('智能体四个一级分节：沙箱环境 / 技能 / 工具 / MCP，左栏不显示作用域徽标', () => {
     const groups = buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit' });
     const agent = groups[1];
     expect(agent.items.map((i) => i.label)).toEqual(['沙箱环境', '技能', '工具', 'MCP']);
     expect(agent.items.map((i) => i.section)).toEqual(['runtime', 'skills', 'tools', 'mcp']);
-    expect(agent.items.map((i) => i.badge)).toEqual(['平台级', '本租户', '本租户', '平台级']);
+    expect(agent.items.every((i) => i.badge === undefined)).toBe(true);
+    expect(groups[0].items.every((i) => i.badge === undefined)).toBe(true);
     expect(AGENT_SETTINGS_SECTIONS).toEqual(['runtime', 'skills', 'tools', 'mcp']);
   });
 

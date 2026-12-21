@@ -785,6 +785,36 @@
               <el-switch v-model="memoryOn" :loading="saving" @change="onMemoryToggle" />
               <span class="sadm-val">{{ memoryOn ? '已开启' : '未开启' }}</span>
             </SettingRow>
+            <SettingRow
+              title="回合结束后自动记"
+              desc="开启后，每段有内容的对话结束后会调用模型，把值得长期记住的偏好记下来（解析失败最多再试 1 次；默认开启；长期记忆关闭时不起作用）"
+            >
+              <el-switch
+                v-model="memoryAutoOn"
+                :loading="saving"
+                :disabled="!memoryOn || saving"
+                :title="memoryOn ? '' : '先开长期记忆'"
+                @change="onMemoryAutoToggle"
+              />
+              <span class="sadm-val">{{ !memoryOn ? '先开长期记忆' : memoryAutoOn ? '已开启' : '未开启' }}</span>
+            </SettingRow>
+            <SettingRow
+              title="自动整理"
+              desc="记忆多了以后由系统自动合并重复、归档不常用的；默认只出整理方案不改记忆（首周），可改成自动应用；长期记忆关闭时不起作用"
+            >
+              <el-select
+                v-model="memoryConsolidateMode"
+                size="small"
+                style="width: 168px"
+                :disabled="!memoryOn || saving"
+                :title="memoryOn ? '' : '先开长期记忆'"
+                @change="onMemoryConsolidateChange"
+              >
+                <el-option label="只出不改（推荐）" value="preview" />
+                <el-option label="自动应用" value="auto" />
+              </el-select>
+              <span class="sadm-val">{{ !memoryOn ? '先开长期记忆' : memoryConsolidateMode === 'auto' ? '自动应用' : '只出不改' }}</span>
+            </SettingRow>
             <!-- 五需求批 R4b / Q7-C：每日摘要——08:00 给发布人推未交摘要通知（复用站内通知+SSE） -->
             <SettingRow title="每日摘要" desc="每天 08:00 给有进行中任务的发布人推送未交摘要；安静日不打扰">
               <el-switch v-model="digestOn" :loading="saving" @change="onDigestToggle" />
@@ -1928,6 +1958,8 @@ import { getWorkspaceAdminInfo, type WorkspaceAdminInfoVo } from '@/api/smartdoc
 import { getConversionOverview, type ConversionAdminVo } from '@/api/smartdock/assistant/conversion';
 import { checkRuntime, getRuntime, getSandboxStatus, toggleRuntime, type RuntimeVo, type SandboxStatusVo } from '@/api/smartdock/assistant/runtime';
 import { formatBytes } from '@/components/Assistant/fileCard';
+import { memoryAutoOptionEnabled } from '@/views/smartdock/assistant/memory/memoryView';
+import { memoryConsolidateModeOf } from '@/views/smartdock/assistant/memory/memoryView';
 import { listTenantWallet } from '@/api/smartdock/tenant-wallet';
 // 额度三级管控批（Q21=1）：档位按钮要读本周积分池（周池 ÷ 7 ÷ 在册人数 现算）
 import { getMyCreditSummary } from '@/api/smartdock/ai-credit';
@@ -2139,7 +2171,8 @@ const cfg = ref<AssistantEffectiveConfig>({
   dailyBudgetAmount: '20',
   memoryEnabled: '0',
   compactionTriggerTokens: 0,
-  digestEnabled: '0'
+  digestEnabled: '0',
+  memoryOptions: {}
 });
 const walletTxt = ref('—');
 
@@ -2403,6 +2436,50 @@ async function onMemoryToggle() {
   } catch {
     ElMessage.error('保存失败，请稍后再试');
     cfg.value.memoryEnabled = memoryOn.value ? '0' : '1';
+  } finally {
+    saving.value = false;
+  }
+}
+
+/* ===== P1 / D14：回合结束后自动记（memoryOptions.auto，默认开；只提交 auto 键，后端合并其余键） ===== */
+const memoryAutoOn = computed({
+  get: () => memoryAutoOptionEnabled(cfg.value.memoryOptions),
+  set: (v: boolean) => {
+    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), auto: v ? '1' : '0' };
+  }
+});
+async function onMemoryAutoToggle() {
+  const want = memoryAutoOn.value;
+  saving.value = true;
+  try {
+    await updateAssistantConfig({ memoryOptions: JSON.stringify({ auto: want ? '1' : '0' }) });
+    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), auto: want ? '1' : '0' };
+    ElMessage.success(want ? '回合结束后自动记已开启' : '回合结束后自动记已关闭');
+  } catch {
+    ElMessage.error('保存失败，请稍后再试');
+    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), auto: want ? '0' : '1' };
+  } finally {
+    saving.value = false;
+  }
+}
+
+/* ===== P3 / D12：自动整理模式（memoryOptions.consolidate，默认 preview；只提交 consolidate 键，后端合并其余键） ===== */
+const memoryConsolidateMode = computed({
+  get: () => memoryConsolidateModeOf(cfg.value.memoryOptions),
+  set: (v: string) => {
+    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), consolidate: v === 'auto' ? 'auto' : 'preview' };
+  }
+});
+async function onMemoryConsolidateChange() {
+  const want = memoryConsolidateMode.value === 'auto' ? 'auto' : 'preview';
+  saving.value = true;
+  try {
+    await updateAssistantConfig({ memoryOptions: JSON.stringify({ consolidate: want }) });
+    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), consolidate: want };
+    ElMessage.success(want === 'auto' ? '自动整理已改为自动应用' : '自动整理已改为只出不改');
+  } catch {
+    ElMessage.error('保存失败，请稍后再试');
+    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), consolidate: want === 'auto' ? 'preview' : 'auto' };
   } finally {
     saving.value = false;
   }
