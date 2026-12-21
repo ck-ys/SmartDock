@@ -1,23 +1,14 @@
 <template>
-  <svg class="brand-mark" :width="px" :height="px" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-    <template v-if="showPiece">
-      <defs>
-        <mask :id="maskId">
-          <rect width="24" height="24" fill="#fff" />
-          <path
-            d="M16.6 7.1C15.1 5.9 12.9 6.2 11.6 7.8C10.2 9.5 11.2 11.0 12.9 11.6C14.6 12.2 15.6 13.7 14.2 15.4C13.0 16.8 11.0 17.1 9.7 16.3"
-            fill="none"
-            stroke="#000"
-            stroke-width="2.8"
-            stroke-linecap="round"
-          />
-        </mask>
-      </defs>
-      <path d="M3 3H8.2C15.4 3 21 7 21 12C21 17 15.4 21 8.2 21H3Z" fill="var(--brand-ink, #111827)" :mask="`url(#${maskId})`" />
-      <rect x="15.9" y="5.4" width="3.2" height="3.2" rx="0.8" fill="var(--brand-signal, #FF5A3C)" />
-    </template>
-    <!-- ≤20px 简化版：只画 D 主形。16px 时 S 缝只剩 1.87px、珊瑚块只剩约 7 个像素还会啃掉右肩 -->
-    <path v-else d="M3 3H8.2C15.4 3 21 7 21 12C21 17 15.4 21 8.2 21H3Z" fill="var(--brand-ink, #111827)" />
+  <svg class="brand-mark" :width="px" :height="px" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+    <defs>
+      <mask :id="maskId">
+        <rect width="64" height="64" fill="#fff" />
+        <path d="M21 19H26C34 19 39 24.5 39 32C39 39.5 34 45 26 45H21Z" fill="#000" />
+        <circle cx="48" cy="32" r="10" fill="#000" />
+      </mask>
+    </defs>
+    <path d="M10 8H26C40 8 49 18 49 32C49 46 40 56 26 56H10Z" fill="var(--brand-ink, #111418)" :mask="`url(#${maskId})`" />
+    <circle cx="48" cy="32" r="5.8" fill="var(--brand-signal, #F25A1E)" />
   </svg>
 </template>
 
@@ -28,21 +19,19 @@ let brandMarkSeq = 0;
 
 <script setup lang="ts">
 /**
- * 品牌标「S-D 共生」：石墨 D 的碗里铣出一条 S 形白缝，右上角珊瑚块停在缝口。
- * 24 网格：D 路径 M3 3H8.2C15.4 3 21 7 21 12…；S 缝是 2.8 宽的圆头描边；
- * 珊瑚块 3.2 见方、圆角 0.8，压在 D 的右肩。
+ * 品牌标「泊位 D」：一枚 D 形泊位，右肩挖开一个圆形港池，港池正中停一粒信号橙点。
+ * 64 网格：外轮廓 M10 8H26C40 8 49 18 49 32…；内孔是缩小一圈的同一枚 D；港池圆心 (48, 32)、半径 10；
+ * 橙点同圆心、半径 5.8。内孔、港池与橙点之间都是透明的——透出的是底色，所以浅底深底共用同一套形状。
  *
- * 2026-12-10 拍板页 v1.2 回执（Q1-1 L3 / Q4-1 C1）：上一版「停靠」方窗退役。
- * 主色石墨 #111827、信号色珊瑚 #FF5A3C（D / 块 5.73）；青绿 #12A594 退回图表数据语义色。
- * 尺寸规则：≥22px 完整版；≤20px 只画 D 主形——16px 时 S 缝只剩 1.87px、
- * 珊瑚块只剩约 7 个像素且会啃掉 D 的右肩（实像素对比），故简化。
- * 深底用 --brand-ink:#F8FAFC 反白。
+ * 2026-12-20 Logo 重做拍板页 v3 回执（Q1-1 泊位 D / Q2-1 信号橙·晨雾港）：上一版「S 缝 + 珊瑚块」退役。
+ * 品牌三色：墨黑 #111418、信号橙 #F25A1E、奶油白 #F7F3E8（深底的 --brand-ink 取值，定义在两套暗色主题里）。
+ * 全尺寸一套画法（16px 实像素验过），不再按尺寸切换简化版。
+ * 同步点：frontend/public/favicon.ico、docs/images/brand-mark.svg（圆角方底版）；口径见 docs/design-decisions.md「品牌与标志」。
  */
 import { computed } from 'vue';
 
 const props = withDefaults(defineProps<{ size?: number }>(), { size: 22 });
 const px = computed(() => `${props.size}px`);
-const showPiece = computed(() => props.size >= 22);
 const maskId = `sd-brand-mask-${++brandMarkSeq}`;
 </script>
 
