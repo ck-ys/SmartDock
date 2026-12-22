@@ -926,6 +926,17 @@ describe('停止与门', () => {
     expect(a.cur()!.question).toBe('我的待办');
   });
 
+  it('须知门同意后自动继续时透传挂起的 forwardedProps（专家首条 expertId 不在门后丢）', async () => {
+    const { a } = setup();
+    a.send('合同里付款条款有什么风险？');
+    expect(a.state.turns).toHaveLength(0);
+    a.gateOk({ expertId: 88 });
+    await Promise.resolve();
+    expect(a.state.gateDone).toBe(true);
+    expect(a.cur()!.question).toBe('合同里付款条款有什么风险？');
+    expect(lastInput!.forwardedProps?.expertId).toBe(88);
+  });
+
   it('会话重置清理点：先清队列再停回合', async () => {
     const { a } = setup();
     a.state.gateDone = true;

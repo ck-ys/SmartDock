@@ -1720,8 +1720,12 @@ function onGateOk() {
   // 交接提示词被须知门挂起时，输入框里还留着同一句；放行后 gateOk 会把 pending 发出去，
   // 草稿必须同步清掉，否则用户再按回车就是第二条（三席审查 P1-2 的门控分支）
   const pending = state.gatePendQ;
-  gateOk();
+  // 专家模式一期（2026-12-22 12 真机补）：首次使用须知门晚于 onSend 的 fwd 拼装（gatePending 提前 return），
+  // 不放行时重算会把首条 expertId 丢掉——新用户首选专家后首问变普通会话。按当前草稿态补带并标成已绑会话
+  const fwd = state.draftMode && selectedExpert.value ? { expertId: selectedExpert.value.id } : undefined;
+  gateOk(fwd);
   if (pending && composerRef.value?.draftText === pending) composerRef.value?.clearDraft();
+  if (pending && fwd && !state.gatePendQ && !state.draftMode) setExpertInConversation(true);
 }
 function onStop() {
   stop(true);

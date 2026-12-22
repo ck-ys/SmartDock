@@ -60,6 +60,22 @@ describe('工单 C 接线守卫 · 首条消息 fwd 带 expertId 与会话恢复
     expect(fn).toContain('setExpertInConversation(true)');
   });
 
+  it('须知门放行不丢专家：onGateOk 按当前草稿态把 expertId 透传给 gateOk，并在放行后标成会话已绑专家', () => {
+    const ua = read('components/Assistant/useAssistant.ts');
+    const gateStart = ua.indexOf('function gateOk(');
+    expect(gateStart).toBeGreaterThan(-1);
+    const gateFn = ua.slice(gateStart, ua.indexOf('\n  }', gateStart));
+    expect(gateFn).toContain('send(q,');
+    expect(gateFn).toContain('fwd');
+    const start = ws.indexOf('function onGateOk(');
+    expect(start).toBeGreaterThan(-1);
+    const fn = ws.slice(start, ws.indexOf('\n}', start));
+    expect(fn).toContain('selectedExpert.value.id');
+    expect(fn).toMatch(/expertId:\s*selectedExpert\.value\.id/);
+    expect(fn).toMatch(/gateOk\(/);
+    expect(fn).toContain('setExpertInConversation(true)');
+  });
+
   it('新任务清空专家选择、打开会话按 by-thread 的 expertId 恢复、专家页召唤回新任务并选中', () => {
     expect(ws).toContain("from '@/views/smartdock/agent/bridge'");
     expect(ws).toContain('takePendingExpert');
