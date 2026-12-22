@@ -27,3 +27,30 @@ export function choosePopupSide(spaceAbove: number, spaceBelow: number): 'above'
   }
   return below >= above ? 'below' : 'above';
 }
+
+/** 弹层与触发按钮的间距（px） */
+export const POPUP_GAP = 8;
+
+/**
+ * 专家选择弹层用（2026-12-22，390 真机顶部被裁后加）：按「弹层实际要多高」和「上下各有多少不被裁掉的空间」定朝向与限高。
+ * 与 choosePopupSide 的区别：那边只看固定 160 门槛、按视口算；这边要的是弹层自然高度，空间按会裁掉溢出内容的最近祖先量。
+ * 规则：默认朝上；朝上放得下 → 朝上；否则下方放得下 → 朝下；两边都放不下 → 取大的一边并限高（不低于 minRoom）。
+ * maxHeight = 不被裁切的前提下允许的最大高度；放得下时等于弹层自然高度。
+ */
+export function fitPopupVertical(
+  spaceAbove: number,
+  spaceBelow: number,
+  wantedHeight: number,
+  minRoom = 160
+): { below: boolean; maxHeight: number } {
+  const above = Math.max(0, Number.isFinite(spaceAbove) ? spaceAbove : 0);
+  const below = Math.max(0, Number.isFinite(spaceBelow) ? spaceBelow : 0);
+  const wanted = Math.max(0, Number.isFinite(wantedHeight) ? wantedHeight : 0);
+  if (wanted + POPUP_GAP <= above) {
+    return { below: false, maxHeight: wanted };
+  }
+  if (wanted + POPUP_GAP <= below) {
+    return { below: true, maxHeight: wanted };
+  }
+  return { below: below > above, maxHeight: Math.max(minRoom, Math.max(above, below) - POPUP_GAP) };
+}

@@ -38,6 +38,7 @@ import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.engine.runtime.AssistantRuntimeGate;
 import com.smartdock.assistant.engine.subagent.SubagentDefCatalog;
 import com.smartdock.assistant.engine.subagent.SubagentDispatchContext;
+import com.smartdock.assistant.engine.subagent.SubagentPrompts;
 import com.smartdock.assistant.engine.subagent.SubagentRunnerService;
 import com.smartdock.assistant.engine.subagent.SubagentToolDeps;
 import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver;
@@ -46,10 +47,20 @@ import com.smartdock.assistant.engine.workspace.WorkspaceFileException;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceStore;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
+import com.smartdock.assistant.support.ExpertAssemblyPolicy;
+import com.smartdock.assistant.support.ExpertSnapshot;
+import com.smartdock.assistant.domain.model.AssistantConversation;
+import com.smartdock.assistant.mapper.AssistantConversationMapper;
+import com.smartdock.assistant.service.AssistantExpertService;
 import com.smartdock.shared.module.domain.ModuleGate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -148,6 +159,10 @@ public class AssistantAgentFactory {
     private final SubagentDefCatalog subagentDefCatalog;
     /** 工作区统一解析器（项目工作区批次）：无桥 scope 时按会话行解析普通会话 / 项目共享工作区 */
     private final AssistantWorkspaceScopeResolver scopeResolver;
+    /** 会话行只读（专家模式一期：按 thread 取 expert_id） */
+    private final AssistantConversationMapper conversationMapper;
+    /** 专家发布快照校验（专家模式一期） */
+    private final AssistantExpertService expertService;
 
     /**
      * 按显式登录用户建 agent（单测/内部调用入口，不依赖请求线程上下文）。
@@ -204,8 +219,19 @@ public class AssistantAgentFactory {
     private ReActAgent create(LoginUser user, String aguiThreadId, boolean readOnly,
                               Set<String> readOnlyMcpServers, Set<String> mountedOut,
                               String parentRunId, AssistantWorkspaceScopeResolver.WorkspaceScope bridgedScope) {
+        // 会话文件归「会话行所在的租户」：提前解析，供专家快照读取与文件路径共用同一租户口径
+        String fileTenantId = AssistantRuntimeContextResolver.resolveTenantId(user);
+        // 专家模式一期：会话绑定专家时按已发布快照装配根会话（无 expert_id 走原默认路径）
+        ExpertSnapshot expertSnapshot =
+            resolveExpertSnapshot(conversationMapper, expertService, fileTenantId, aguiThreadId);
         // 批7 Q5/Q12-④: 优先级链第一段=用户会话选择(自选开关开时), 失效/关闸回退默认链
-        AiConfig cfg = modelFactory.resolveConfigWithUserChoice(user.getTenantId(), aguiThreadId);
+        AiConfig cfg = expertSnapshot != null && expertSnapshot.modelConfigId() != null
+            ? modelFactory.resolveConfigById(fileTenantId, expertSnapshot.modelConfigId())
+            : modelFactory.resolveConfigWithUserChoice(user.getTenantId(), aguiThreadId);
+        if (expertSnapshot != null && expertSnapshot.thinkTier() != null
+            && !expertSnapshot.thinkTier().isBlank()) {
+            AssistantThinkingTierHolder.set(aguiThreadId, expertSnapshot.thinkTier());
+        }
         // 批7: 回写「本次建 agent 的选择基准」(picked 原值含回退), resolver 据此判失效
         com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.markBuilt(aguiThreadId,
             com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.get(aguiThreadId));
@@ -232,11 +258,15 @@ public class AssistantAgentFactory {
         // 该租户全部缓存会话下一请求即失效重建，不再吃 60 分钟会话超时
         // 平台转向（2026-12-14）：+ 模块版本——五个模块任一开关都会改变工具面，旧会话必须重建
         long moduleVersion = moduleVersion(user.getTenantId());
+        // 专家模式一期：专家快照段入指纹——重审通过出了新快照，绑定它的会话下一条消息整组重建
+        //（resolver 比对侧同公式，见 AssistantRuntimeContextResolver.currentAssemblyFingerprint）
         com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.markConfigBuilt(aguiThreadId,
-            com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.assemblyFingerprint(tenantCfg,
-                AssistantCompactionPolicy.deriveTriggerTokens(cfg.getContextWindow(), cfg.getMaxTokens()),
-                webSearchFingerprintReady(webSearchOn, user.getTenantId(), configService, searchService),
-                moduleVersion));
+            AssistantModelChoiceHolder.withExpertSegment(
+                com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.assemblyFingerprint(tenantCfg,
+                    AssistantCompactionPolicy.deriveTriggerTokens(cfg.getContextWindow(), cfg.getMaxTokens()),
+                    webSearchFingerprintReady(webSearchOn, user.getTenantId(), configService, searchService),
+                    moduleVersion),
+                ExpertAssemblyPolicy.assemblyKey(expertSnapshot)));
         AssistantModelChoiceHolder.markModuleVersion(aguiThreadId, moduleVersion);
         boolean memoryOn = "1".equals(tenantCfg.memoryEnabled());
         // AU-03(Q3=C)→批2 双层档位: 最内层套思考档装饰器——按会话读 thinkTier 经能力目录
@@ -298,7 +328,7 @@ public class AssistantAgentFactory {
         // 会话文件归「会话行所在的租户」（多审二轮第 3 席 S3-1）：超管切了租户后对话＝被切到的那个租户，
         // 和会话列表 / 只读接口（TenantHelper.getTenantId() 动态优先）同一个口径。
         // 驱逐落盘目录、写文件三件、只读接口的目录查找，三处永远用同一个租户段
-        String fileTenantId = AssistantRuntimeContextResolver.resolveTenantId(user);
+        // （fileTenantId 已在建会话前解析，见本方法顶部）
         // 项目工作区批次：身份桥已携带 scope 时直接消费（不再二次查库，避免 PG 抖动误判）；
         // 无桥（create(user) / 自动化 / 单测）才走运行期解析器的降级口径。
         AssistantWorkspaceScopeResolver.WorkspaceScope workspaceScope = bridgedScope != null
@@ -387,8 +417,7 @@ public class AssistantAgentFactory {
             // 及各写类业务工具）一律摘除。
             // read_file 必须留：大结果被驱逐后模型要靠它回读，摘掉就只能交半截答案
             //（席1 P2-D5：结果驱逐中间件对只读模式同样生效）。
-            java.util.Set<String> keep = new java.util.HashSet<>(
-                java.util.Set.of("view_skill", "load_skill_through_path", "read_file", "grep_files", "glob_files"));
+            java.util.Set<String> keep = new java.util.HashSet<>(PLATFORM_READ_ONLY_TOOLS);
             keep.addAll(providerToolRegistry.readOnlyToolNames(identity));
             // 勾选的只读外部工具：挂载成功才在 keep 里（挂失败自然不在，不留空名）
             keep.addAll(readOnlyMcpTools);
@@ -400,6 +429,18 @@ public class AssistantAgentFactory {
             // 速查卡按真注册面裁剪（同下方 sysPrompt 注释的纪律）：被摘掉的工具名不能留在提示词里
             registered.retainAll(keep);
         }
+        // 专家模式一期：快照工具白名单与角色权限/tool_gate 已裁过的注册终集再求交集（只减不增）
+        if (expertSnapshot != null) {
+            Set<String> expertAllowed = ExpertAssemblyPolicy
+                .allowedToolNames(registered, expertSnapshot.toolsMode(), expertSnapshot.allowedTools(),
+                    expertReadOnlyToolNames(providerToolRegistry.readOnlyToolNames(identity)));
+            for (String name : new ArrayList<>(toolkit.getToolNames())) {
+                if (!expertAllowed.contains(name)) {
+                    toolkit.removeTool(name);
+                }
+            }
+            registered.retainAll(expertAllowed);
+        }
         // 子智能体工具选择必须严格基于父实际注册终集（Provider/MCP 与只读裁剪后）
         subagentContext.setParentRegisteredTools(registered);
         // B 批装载替换（2026-10-27 题2=甲/题3=甲）：技能面迁官方 DynamicSkillMiddleware——
@@ -407,14 +448,18 @@ public class AssistantAgentFactory {
         // 视图重组官方 <skills> 段；我们的子类 AssistantSkillGateMiddleware 管「谁能用哪个技能」
         // （minRole + 工具开关矩阵 skill:<name> 行，语义与工具行同构）。矩阵改动走装配面指纹
         // 失效缓存会话→下一请求重建即生效（题4 甲：新对话不可见，进行中对话不踢）。
+        // 专家模式一期：自定义工具范围的专家不带技能自助读取——上面按白名单裁工具时读技能工具还没注册
+        //（框架在首次 prompt pass 前才自动注册），这里不关就等于绕过白名单；关了目录和工具一并不装
         AssistantSkillGateMiddleware skillGate =
             new AssistantSkillGateMiddleware(identity.getRoleLevel(), tenantCfg.toolGate(),
-                identity.getTenantId(), activeScope);
+                identity.getTenantId(), activeScope, ExpertAssemblyPolicy.skillSelfService(expertSnapshot));
         // 官方 load_skill_through_path 工具随中间件注册；权限补 ALLOW 规则（只读取正文，
         // 与 view_skill 同口径，不赌引擎 passthrough 默认）
-        pb.addAllowRule("load_skill_through_path",
-            new PermissionRule("load_skill_through_path", "",
-                PermissionBehavior.ALLOW, "smartdock-assistant"));
+        if (ExpertAssemblyPolicy.skillSelfService(expertSnapshot)) {
+            pb.addAllowRule("load_skill_through_path",
+                new PermissionRule("load_skill_through_path", "",
+                    PermissionBehavior.ALLOW, "smartdock-assistant"));
+        }
         ReActAgent agent = ReActAgent.builder()
             .name(AGENT_ID)
             // 批F2：速查卡按注册面裁剪——无权工具名留在提示词里，模型照词幻觉调用也会
@@ -424,13 +469,18 @@ public class AssistantAgentFactory {
             // 业务侧催办工具若回归，走 SPI 注册名判断恢复装配
             // P2 回修：digest 旧路/只读运行不注册 memory_read，记忆纪律段不能留清单与
             // memory_read 指引（同批F2：未注册工具名会让模型幻觉调用弹死卡）
-            .sysPrompt(PromptAssets.filterMemoryRecall(
-                PromptAssets.filterDiscipline(
-                    PromptAssets.filterCheatsheet(
-                        PromptAssets.sysPrompt(memoryOn, false),
+            // 专家模式一期（主板 Q1-1）：根会话默认读取会话文件夹根目录 AGENTS.md（只读 ≤4KB，
+            // 普通文件、不跟符号链接），拼在基础提示词与专家人设之后；无文件时与旧提示词逐字相同
+            .sysPrompt(rootSystemPrompt(
+                PromptAssets.filterMemoryRecall(
+                    PromptAssets.filterDiscipline(
+                        PromptAssets.filterCheatsheet(
+                            PromptAssets.sysPrompt(memoryOn, false),
+                            registered),
                         registered),
-                    registered),
-                !readOnly && AssistantConfigService.MEMORY_RECALL_CATALOG.equals(tenantCfg.memoryRecallMode())))
+                    !readOnly && AssistantConfigService.MEMORY_RECALL_CATALOG.equals(tenantCfg.memoryRecallMode())),
+                expertSnapshot,
+                SubagentPrompts.readConventions(threadWorkspace)))
             .model(model)
             .stateStore(stateStore)
             .toolkit(toolkit)
@@ -613,6 +663,75 @@ public class AssistantAgentFactory {
             log.debug("[AgentFactory] 工作区子目录创建失败（读工具会按不存在兜底）: {}", e.getMessage());
         }
         return dir;
+    }
+
+    /**
+     * 按会话行取专家快照（专家模式一期）：无 expert_id / 会话不存在直接返回 null（默认路径不变，
+     * 不触碰快照服务）；有 expert_id 时由 {@link AssistantExpertService}
+     * 校验快照哈希，失败抛业务异常（不静默回落实时行）。专家后来被删除的，历史会话仍按那份冻结快照
+     * 继续（板 §10「删除后历史会话仍保留」）；真正找不到行才报错。写成 public 是因为 support 包的 {@code ExpertSnapshotCodecTest} 要跨包直调。
+     */
+    public static ExpertSnapshot resolveExpertSnapshot(
+        AssistantConversationMapper conversationMapper,
+        AssistantExpertService expertService,
+        String tenantId, String aguiThreadId) {
+        if (conversationMapper == null || expertService == null || tenantId == null || tenantId.isBlank()
+            || aguiThreadId == null || aguiThreadId.isBlank()) {
+            return null;
+        }
+        AssistantConversation conv =
+            conversationMapper.selectByThread(tenantId, aguiThreadId);
+        if (conv == null || conv.getExpertId() == null) {
+            return null;
+        }
+        return expertService.verifySnapshot(tenantId, conv.getExpertId());
+    }
+
+    /**
+     * 「只读」保留下来的平台工具名，全站只有这一份：租户只读模式与专家「仅只读」都从它取。
+     * 看技能指引（{@code view_skill}）+ 读技能正文（{@code load_skill_through_path}，由技能中间件注册）
+     * + 读三件（{@code read_file / grep_files / glob_files}，只在本会话文件夹里读）。
+     * 业务侧只读工具、勾选的只读外部工具由各调用方按自己的口径并入。
+     */
+    static final Set<String> PLATFORM_READ_ONLY_TOOLS = Set.of(
+        "view_skill", "load_skill_through_path", "read_file", "grep_files", "glob_files");
+
+    /**
+     * 专家「仅只读」模式的只读工具清单（专家模式一期，2026-12-22 收紧）：表单选「仅只读」原先被当成
+     * 「全部工具」（写文件 / 跑脚本 / 出网 / 派活全留着）。口径 = 租户「只读模式」保留的同一份平台清单
+     * （{@link #PLATFORM_READ_ONLY_TOOLS}）+ 业务侧只读工具。
+     *
+     * <p>2026-12-22 数据面审查席再收紧：原先按工具元数据「风险档 = low」取，那一档是给「一键推荐」用的，
+     * 里面混着会落库的工具（todo_write 写待办、report_blocked_capability 写能力缺口、memory_read 更新
+     * 最后使用时间）和改变会话状态的交互工具（ask_user / submit_plan），与「只读」两个字对不上；
+     * 全站只留一个「只读」的意思。不在清单里的名字一律摘掉：外部 MCP 工具没有只读标记，同样摘掉
+     * （宁可少用，不放大的）。包级可见供单测直调。</p>
+     */
+    static Set<String> expertReadOnlyToolNames(Collection<String> providerReadOnly) {
+        Set<String> names = new LinkedHashSet<>(PLATFORM_READ_ONLY_TOOLS);
+        if (providerReadOnly != null) {
+            names.addAll(providerReadOnly);
+        }
+        return Collections.unmodifiableSet(names);
+    }
+
+    /** 专家提示词段拼接到系统基础提示词末尾（无专家快照原样返回） */
+    static String expertSystemPrompt(String basePrompt,
+                                     ExpertSnapshot expertSnapshot) {
+        return expertSnapshot == null ? basePrompt
+            : ExpertAssemblyPolicy.composeSystemPrompt(
+                basePrompt, expertSnapshot.systemPrompt());
+    }
+
+    /** 根会话系统提示词：基础提示词 → 专家人设 → 会话文件夹 AGENTS.md（只读，≤4KB；无则原样）。 */
+    static String rootSystemPrompt(String basePrompt, ExpertSnapshot expertSnapshot, String conventionsText) {
+        String withExpert = expertSystemPrompt(basePrompt, expertSnapshot);
+        String clipped = SubagentPrompts.clipConventions(conventionsText);
+        if (clipped == null) {
+            return withExpert;
+        }
+        String head = withExpert == null || withExpert.isEmpty() ? "" : withExpert + "\n\n";
+        return head + "## 会话工作约定（AGENTS.md，只读，最多 4KB）\n" + clipped;
     }
 
     /** 运行期解析（无身份桥 scope 时）：解析器的 {@link WorkspaceFileException} 转成带状态码的 ServiceException */

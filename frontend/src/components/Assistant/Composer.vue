@@ -169,6 +169,9 @@
           </button>
         </span>
       </div>
+      <!-- 工单 C：当前专家头像标签（输入区内容行左上角，占位文字之前）；
+           只给智能体工作台宿主（agentWorkspace）——板上只授权了工作台输入框，业务页悬浮助手与旧抽屉不出 -->
+      <ExpertChip v-if="agentWorkspace" />
       <textarea
         ref="taRef"
         v-model="draft"
@@ -226,6 +229,10 @@
             </button>
           </div>
         </span>
+
+        <!-- 工单 C：专家选择器（自主权按钮之后，样式同 .btool）；
+             同 ExpertChip：只给智能体工作台宿主，悬浮助手与旧抽屉保持原工具栏 -->
+        <ExpertPicker v-if="agentWorkspace" />
 
         <!-- Q5-B：聊天框工具栏不放联网搜索按钮（ZCode 无搜索 UI，联网由模型/提示词自动触发） -->
 
@@ -929,6 +936,8 @@ import { listAssistantAttachments, registerAssistantAttachment, removeAssistantA
 import { uploadWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
 import { ElMessageBox } from 'element-plus';
 import ComposerFolderBar from './ComposerFolderBar.vue';
+import ExpertPicker from './ExpertPicker.vue';
+import ExpertChip from './ExpertChip.vue';
 import FolderPickerMenu from './FolderPickerMenu.vue';
 import { folderWorkspace, type DraftChangeKind } from './folderWorkspaceStore';
 import {

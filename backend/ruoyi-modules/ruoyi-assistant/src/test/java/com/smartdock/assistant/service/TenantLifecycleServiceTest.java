@@ -1,8 +1,10 @@
 package com.smartdock.assistant.service;
 
 import com.smartdock.assistant.domain.model.Automation;
+import com.smartdock.assistant.domain.model.AssistantExpertReview;
 import com.smartdock.assistant.engine.workspace.WorkspacePaths;
 import com.smartdock.assistant.engine.workspace.WorkspaceTrashLedger;
+import com.smartdock.assistant.mapper.AssistantExpertReviewMapper;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
@@ -78,9 +80,10 @@ class TenantLifecycleServiceTest {
     private final AssistantSubagentRunMapper subagentRunMapper = mock(AssistantSubagentRunMapper.class);
     private final AssistantSubagentEventMapper subagentEventMapper = mock(AssistantSubagentEventMapper.class);
     private final AssistantWebSearchLogMapper webSearchLogMapper = mock(AssistantWebSearchLogMapper.class);
+    private final AssistantExpertReviewMapper expertReviewMapper = mock(AssistantExpertReviewMapper.class);
     private final TenantLifecycleService service = new TenantLifecycleService(automationMapper, runMapper,
         tenantGate, userService, purgeService, noticeService, workspaceManager, reportService, trashLedger,
-        subagentDefMapper, subagentRunMapper, subagentEventMapper, webSearchLogMapper);
+        subagentDefMapper, subagentRunMapper, subagentEventMapper, webSearchLogMapper, expertReviewMapper);
 
     private static SysUserVo user(String tenantId, String status) {
         SysUserVo vo = new SysUserVo();
@@ -333,6 +336,7 @@ class TenantLifecycleServiceTest {
         verify(subagentRunMapper).deleteByTenant(TENANT);
         verify(webSearchLogMapper).deleteByTenant(TENANT);
         verify(subagentDefMapper).deleteByTenant(TENANT);
+        verify(expertReviewMapper).deleteByTenant(TENANT);
         long expected = System.currentTimeMillis()
             + (long) RetentionPolicyService.AUDIT_BACKUP_RETENTION_YEARS * 365L * 24L * 3600L * 1000L;
         assertThat(Math.abs(until.getValue().getTime() - expected)).isLessThan(120_000L);
@@ -367,7 +371,93 @@ class TenantLifecycleServiceTest {
         verify(subagentRunMapper).deleteByTenant(TENANT);
         verify(webSearchLogMapper).deleteByTenant(TENANT);
         verify(subagentDefMapper).deleteByTenant(TENANT);
+        verify(expertReviewMapper).deleteByTenant(TENANT);
         verifyNoInteractions(purgeService, reportService, workspaceManager);
+    }
+
+    @Test
+    void 租户注销_清理审核表_本租户审核记录清零别的租户不受影响() {
+        java.util.Map<String, java.util.List<AssistantExpertReview>> store = new java.util.LinkedHashMap<>();
+        store.put(TENANT, new java.util.ArrayList<>(List.of(review(TENANT, 1L), review(TENANT, 2L))));
+        store.put("t2", new java.util.ArrayList<>(List.of(review("t2", 3L))));
+        when(userService.selectTenantUserIds(TENANT)).thenReturn(null);
+        when(expertReviewMapper.deleteByTenant(anyString())).thenAnswer(inv -> {
+            java.util.List<AssistantExpertReview> removed = store.remove(inv.getArgument(0));
+            return removed == null ? 0 : removed.size();
+        });
+
+        service.purgeTenant(TENANT);
+
+        verify(expertReviewMapper).deleteByTenant(TENANT);
+        assertThat(store.get(TENANT)).isNull();
+        assertThat(store.get("t2")).extracting(AssistantExpertReview::getExpertId).containsExactly(3L);
+    }
+
+    // ---- 2026-12-22 补：审核表先于定义删除 / 单表异常不阻断其余表 / 用户清理失败仍清租户级数据 ----
+
+    @Test
+    void 租户注销_先删专家审核记录再删定义_顺序固定() {
+        when(userService.selectTenantUserIds(TENANT)).thenReturn(null);
+
+        service.purgeTenant(TENANT);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(expertReviewMapper, subagentDefMapper);
+        order.verify(expertReviewMapper).deleteByTenant(TENANT);
+        order.verify(subagentDefMapper).deleteByTenant(TENANT);
+    }
+
+    @Test
+    void 租户注销_审核表删除抛异常不阻断定义与其余三表清理() {
+        when(userService.selectTenantUserIds(TENANT)).thenReturn(null);
+        when(expertReviewMapper.deleteByTenant(TENANT)).thenThrow(new RuntimeException("review db down"));
+
+        service.purgeTenant(TENANT);
+
+        verify(expertReviewMapper).deleteByTenant(TENANT);
+        verify(subagentDefMapper).deleteByTenant(TENANT);
+        verify(subagentRunMapper).deleteByTenant(TENANT);
+        verify(subagentEventMapper).deleteByTenant(TENANT);
+        verify(webSearchLogMapper).deleteByTenant(TENANT);
+    }
+
+    @Test
+    void 租户注销_按用户清个人数据走全类别默认通道_会话行含expert_id一并物理删() {
+        when(userService.selectTenantUserIds(TENANT)).thenReturn(List.of(USER));
+        when(purgeService.purgePersonal(TENANT, USER, null)).thenReturn(counts(0));
+        when(workspaceManager.getWorkspace()).thenReturn(tmp);
+        when(reportService.countsJson(any())).thenReturn("{}");
+
+        service.purgeTenant(TENANT);
+
+        // 第三个参数传 null = 默认全类别（含 conversations），由 PurgeService 走 conversationMapper.purgeUser 删行
+        verify(purgeService).purgePersonal(eq(TENANT), eq(USER), isNull());
+        verify(purgeService).purgeAgentscopeSessions(TENANT, USER);
+        verify(expertReviewMapper).deleteByTenant(TENANT);
+    }
+
+    @Test
+    void 租户注销_用户个人数据清理抛异常后仍清审核表与定义等租户级数据() {
+        when(userService.selectTenantUserIds(TENANT)).thenReturn(List.of(USER));
+        when(purgeService.purgePersonal(TENANT, USER, null)).thenThrow(new RuntimeException("db down"));
+        when(workspaceManager.getWorkspace()).thenReturn(tmp);
+
+        service.purgeTenant(TENANT);
+
+        verify(purgeService).purgePersonal(TENANT, USER, null);
+        verify(expertReviewMapper).deleteByTenant(TENANT);
+        verify(subagentDefMapper).deleteByTenant(TENANT);
+        verify(subagentRunMapper).deleteByTenant(TENANT);
+        verify(subagentEventMapper).deleteByTenant(TENANT);
+        verify(webSearchLogMapper).deleteByTenant(TENANT);
+    }
+
+    private static AssistantExpertReview review(String tenantId, Long expertId) {
+        AssistantExpertReview r = new AssistantExpertReview();
+        r.setId(expertId * 10);
+        r.setTenantId(tenantId);
+        r.setExpertId(expertId);
+        r.setAction("submit");
+        return r;
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.smartdock.assistant.service;
 
 import com.smartdock.assistant.engine.workspace.WorkspaceJanitor;
 import com.smartdock.assistant.engine.workspace.WorkspaceTrashLedger;
+import com.smartdock.assistant.mapper.AssistantExpertReviewMapper;
 import com.smartdock.assistant.mapper.AutomationMapper;
 import com.smartdock.assistant.mapper.AutomationRunMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
@@ -59,6 +60,8 @@ public class TenantLifecycleService {
     private final AssistantSubagentRunMapper subagentRunMapper;
     private final AssistantSubagentEventMapper subagentEventMapper;
     private final AssistantWebSearchLogMapper webSearchLogMapper;
+    /** 专家模式一期：租户注销连审核记录一起物理清 */
+    private final AssistantExpertReviewMapper expertReviewMapper;
 
     /** 用户生命周期事件入口。 */
     public void onUser(UserLifecycleEvent event) {
@@ -200,12 +203,13 @@ public class TenantLifecycleService {
         }
     }
 
-    /** 租户注销：子智能体定义/运行/事件/搜索账本整租户物理删除（逐表 try/catch，单表失败不阻断其余） */
+    /** 租户注销：子智能体定义/运行/事件/搜索账本/专家审核记录整租户物理删除（逐表 try/catch，单表失败不阻断其余） */
     private void purgeTenantSubagentData(String tenantId) {
         int defs = 0;
         int runs = 0;
         int events = 0;
         int searchLogs = 0;
+        int reviews = 0;
         try {
             events = subagentEventMapper.deleteByTenant(tenantId);
         } catch (Exception e) {
@@ -222,12 +226,18 @@ public class TenantLifecycleService {
             log.warn("[Lifecycle] 租户注销清理搜索账本失败 tenant={}: {}", tenantId, e.toString());
         }
         try {
+            // 专家模式一期：审核记录含专家 id 与审核理由，随定义一并清理（先于定义删除执行）
+            reviews = expertReviewMapper.deleteByTenant(tenantId);
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销清理专家审核记录失败 tenant={}: {}", tenantId, e.toString());
+        }
+        try {
             defs = subagentDefMapper.deleteByTenant(tenantId);
         } catch (Exception e) {
             log.warn("[Lifecycle] 租户注销清理子智能体定义失败 tenant={}: {}", tenantId, e.toString());
         }
-        log.info("[Lifecycle] 租户注销清理子智能体数据 tenant={} def={} run={} event={} webSearchLog={}",
-            tenantId, defs, runs, events, searchLogs);
+        log.info("[Lifecycle] 租户注销清理子智能体数据 tenant={} def={} run={} event={} webSearchLog={} expertReview={}",
+            tenantId, defs, runs, events, searchLogs, reviews);
     }
 
     /**

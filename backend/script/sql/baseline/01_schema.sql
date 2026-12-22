@@ -488,7 +488,8 @@ CREATE TABLE public.assistant_conversation (
     is_draft character varying(1) DEFAULT '0'::character varying NOT NULL,
     is_pinned character varying(1) DEFAULT '0'::character varying NOT NULL,
     folder_task character varying(1) DEFAULT '0'::character varying NOT NULL,
-    folder_id bigint
+    folder_id bigint,
+    expert_id bigint
 );
 
 
@@ -5584,7 +5585,18 @@ CREATE TABLE public.assistant_subagent_def (
     create_by bigint,
     update_by bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
-    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    category character varying(32),
+    tags jsonb DEFAULT '[]'::jsonb NOT NULL,
+    quick_prompts jsonb DEFAULT '[]'::jsonb NOT NULL,
+    publish_status character varying(16),
+    owner_id bigint,
+    source_kind character varying(16) DEFAULT 'manual'::character varying NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    published_snapshot jsonb,
+    snapshot_sha256 character varying(64),
+    lock_version integer DEFAULT 0 NOT NULL,
+    published_at timestamp without time zone
 );
 
 ALTER TABLE ONLY public.assistant_subagent_def
@@ -5596,11 +5608,11 @@ CREATE UNIQUE INDEX uk_asst_subagent_def_tenant_slug
 CREATE INDEX idx_asst_subagent_def_tenant_sort
     ON public.assistant_subagent_def USING btree (tenant_id, del_flag, sort);
 
-COMMENT ON TABLE public.assistant_subagent_def IS '子智能体定义（租户级）：内置 2 个 + 管理员自建；逻辑删 del_flag=1';
+COMMENT ON TABLE public.assistant_subagent_def IS '子智能体定义（租户级）：纯派活子智能体行（publish_status IS NULL：内置 2 个 + 管理员自建）与专家行（publish_status 非 NULL：3 个预置 + 管理员自建，2026-12-21 专家模式一期）；逻辑删 del_flag=1';
 COMMENT ON COLUMN public.assistant_subagent_def.slug IS '目录/图标标识：^[a-z0-9][a-z0-9_-]{0,47}$；租户内未删行唯一（部分唯一索引）';
 COMMENT ON COLUMN public.assistant_subagent_def.think_tier IS '推理档：fast|balanced|deep；NULL=继承父会话';
 COMMENT ON COLUMN public.assistant_subagent_def.allowed_tools IS 'tools_mode=custom 时生效的子体安全带内工具名数组（jsonb）';
-COMMENT ON COLUMN public.assistant_subagent_def.builtin IS '1=内置（不可删/不可改 slug），只允许改模型配置、推理档、启用状态';
+COMMENT ON COLUMN public.assistant_subagent_def.builtin IS '1=内置。纯派活子智能体行：不可删、不可改 slug，只允许改模型配置、推理档、启用状态；专家行（预置专家）：不可删、不可改 slug，其余字段仅管理员可改';
 
 -- Name: assistant_subagent_run; Type: TABLE; Schema: public; Owner: -
 --
@@ -5726,3 +5738,56 @@ COMMENT ON COLUMN public.assistant_web_search_log.query_masked IS 'PII 脱敏后
 COMMENT ON COLUMN public.assistant_web_search_log.status IS 'OK|CACHED|UPSTREAM_ERROR|LIMIT|BAD_REQUEST|DISABLED|ERROR';
 COMMENT ON COLUMN public.assistant_web_search_log.error_code IS 'HTTP 状态码|timeout|redis_down|pii_mask_unavailable|NULL';
 COMMENT ON COLUMN public.assistant_web_search_log.key_source IS 'POOL|SYS_CONFIG';
+
+--
+-- 专家模式一期（2026-12-21，与 migration/20261221_expert_autoread.sql 同步）
+--
+
+-- Name: assistant_expert_review; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_expert_review (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    expert_id bigint NOT NULL,
+    action character varying(16) NOT NULL,
+    reason character varying(500),
+    operator_id bigint,
+    snapshot_sha256 character varying(64),
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE ONLY public.assistant_expert_review
+    ADD CONSTRAINT assistant_expert_review_pk PRIMARY KEY (id);
+
+CREATE INDEX idx_asst_subagent_def_publish
+    ON public.assistant_subagent_def USING btree (tenant_id, publish_status, del_flag);
+CREATE INDEX idx_asst_subagent_def_owner
+    ON public.assistant_subagent_def USING btree (tenant_id, owner_id);
+CREATE INDEX idx_asst_conv_expert
+    ON public.assistant_conversation USING btree (tenant_id, expert_id);
+CREATE INDEX idx_asst_expert_review_expert
+    ON public.assistant_expert_review USING btree (tenant_id, expert_id);
+CREATE INDEX idx_asst_expert_review_tenant_time
+    ON public.assistant_expert_review USING btree (tenant_id, create_time);
+
+COMMENT ON COLUMN public.assistant_subagent_def.category IS '分类（如 法务合规/办公效率/行政人事；NULL=未分类）';
+COMMENT ON COLUMN public.assistant_subagent_def.tags IS '标签数组（jsonb；专家卡展示/筛选用）';
+COMMENT ON COLUMN public.assistant_subagent_def.quick_prompts IS '示例问法数组（jsonb；专家卡快捷提问）';
+COMMENT ON COLUMN public.assistant_subagent_def.publish_status IS '发布状态：draft/pending/shared/rejected/disabled；NULL=纯派活子智能体，不进专家卡';
+COMMENT ON COLUMN public.assistant_subagent_def.owner_id IS '归属用户 id（谁建的专家；审核与编辑按归属校验）';
+COMMENT ON COLUMN public.assistant_subagent_def.source_kind IS '定义来源：manual=用户自建，builtin=系统内置';
+COMMENT ON COLUMN public.assistant_subagent_def.version IS '展示版本号（不是乐观锁；审核通过发布时递增）';
+COMMENT ON COLUMN public.assistant_subagent_def.published_snapshot IS '审核通过时冻结的只读快照（固定字段集，不含凭据）；专家卡/会话按快照执行';
+COMMENT ON COLUMN public.assistant_subagent_def.snapshot_sha256 IS '快照规范 JSON 的 SHA-256（防篡改/变更比对）';
+COMMENT ON COLUMN public.assistant_subagent_def.lock_version IS '乐观锁版本号（更新时 CAS 递增）';
+COMMENT ON COLUMN public.assistant_subagent_def.published_at IS '最近一次审核通过（发布）时间';
+COMMENT ON COLUMN public.assistant_conversation.expert_id IS '这场会话使用的专家（根会话专家模式）；只在建会话时写入，历史会话不回填';
+COMMENT ON TABLE public.assistant_expert_review IS '专家审核/启停日志（只追加）：记录提交/通过/驳回/撤回/启用/停用动作及操作人与快照哈希（快照哈希仅「通过」一行有值）';
+COMMENT ON COLUMN public.assistant_expert_review.id IS '日志 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_review.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_review.expert_id IS '专家 id（对应 assistant_subagent_def.id）';
+COMMENT ON COLUMN public.assistant_expert_review.action IS '动作：submit 提交审核 / approve 通过 / reject 驳回 / withdraw 撤回 / enable 启用 / disable 停用';
+COMMENT ON COLUMN public.assistant_expert_review.reason IS '原因/驳回说明（≤500 字）';
+COMMENT ON COLUMN public.assistant_expert_review.operator_id IS '操作人用户 id';
+COMMENT ON COLUMN public.assistant_expert_review.snapshot_sha256 IS '审核通过时被冻结那份快照的 SHA-256（对应 assistant_subagent_def.snapshot_sha256）；仅「通过」写，驳回与其余动作为空';
+COMMENT ON COLUMN public.assistant_expert_review.create_time IS '动作发生时间（只追加，不更新）';

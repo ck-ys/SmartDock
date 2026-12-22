@@ -4,6 +4,8 @@ import com.smartdock.assistant.engine.tools.WebSearchTools;
 import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver;
 import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver.WorkspaceScope;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
+import com.smartdock.assistant.support.ExpertAssemblyPolicy;
+import com.smartdock.assistant.support.ExpertIdParser;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.agui.model.AguiMessage;
 import io.agentscope.core.agui.model.RunAgentInput;
@@ -15,13 +17,17 @@ import com.smartdock.assistant.infrastructure.AssistantAdmissionGate;
 import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.engine.security.AssistantInputGuard;
 import com.smartdock.assistant.service.AssistantConfigService;
+import com.smartdock.assistant.service.AssistantExpertService;
 import com.smartdock.assistant.service.AssistantFullAccessTicketService;
 import com.smartdock.assistant.service.AssistantModelSettingService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import com.smartdock.assistant.query.ConversationQueryService;
+import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.model.AssistantRun;
+import com.smartdock.assistant.support.ExpertSnapshot;
+import com.smartdock.domain.AiConfig;
 import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.service.IAiSearchService;
 import org.dromara.common.core.exception.ServiceException;
@@ -32,6 +38,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -87,6 +94,101 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
     private final ModuleGate moduleGate;
     /** D3（2026-12-16）：完全访问风险确认回执校验（full/旧 auto 必需，缺失/失效降级 ask） */
     private final AssistantFullAccessTicketService fullAccessTicketService;
+
+    /** 专家服务（专家模式一期：每轮快照档位校验；必须注入——缺了这个 bean 启动就失败，免得用户选了专家却静默按普通会话跑；用 setter 而不用构造器，是为了既有单测的构造器调用不变） */
+    private AssistantExpertService expertService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setExpertService(AssistantExpertService expertService) {
+        this.expertService = expertService;
+    }
+
+    /** 专家档位覆盖纯函数（专家模式一期）：快照档位非空优先，否则沿用请求上行值。 */
+    static Object effectiveThinkTier(Object forwarded, String expertTier) {
+        return expertTier == null || expertTier.isBlank() ? forwarded : expertTier;
+    }
+
+    /**
+     * resolve() 里设置档位那一步（专家模式一期）：会话绑定专家且快照 thinkTier 非空时每轮以快照为准
+     * （agent 被缓存复用的后续轮次也不被请求上行的 thinkTier 覆盖），并把快照交给后面的装配指纹复用
+     * （同一次读取，不重复查库）；快照档位为空 / 未绑专家沿用请求上行值。
+     *
+     * @param limits 本请求生效的限额（失败收尾时按它决定要不要退日回合，与上方 catch 补偿同口径）
+     */
+    ExpertSnapshot applyExpertThinkTier(String tenantId, String threadId, Object forwarded,
+                                        RunAgentInput input, AssistantUserQuotaService.BillingAwareLimits limits) {
+        try {
+            ExpertSnapshot snapshot = boundExpertSnapshot(tenantId, threadId);
+            AssistantThinkingTierHolder.set(threadId, effectiveThinkTier(forwarded, tierOf(snapshot)));
+            return snapshot;
+        } catch (ServiceException e) {
+            settleAfterSnapshotFailure(tenantId, input, limits);
+            throw e;
+        } catch (DataAccessException e) {
+            // 与下方 persistUserSide 的专家分支同一句：数据库报错原文不往前端抛
+            settleAfterSnapshotFailure(tenantId, input, limits);
+            log.warn("[AssistantExpert] 取专家快照时数据库报错 tenant={} thread={}: {}", tenantId, threadId, e.toString());
+            throw new ServiceException("专家配置暂不可用，请稍后重试", 503);
+        }
+    }
+
+    /**
+     * 取快照失败的收尾（与计划卡 409 分支同一套补偿，R4-P1-1）：这一步之前已经扣过日回合、落了 RUNNING run，
+     * 先把本轮 run 条件收尾、按收尾到的行退还回合，再把原话抛给用户——否则 run 零事件挂到收割器、
+     * 回合白扣、期间同会话新消息被双 RUNNING 门挡住。收尾自己出错只记日志，不把原先那句错顶掉。
+     * 积分订阅没扣日回合，不退。
+     */
+    private void settleAfterSnapshotFailure(String tenantId, RunAgentInput input,
+                                            AssistantUserQuotaService.BillingAwareLimits limits) {
+        String runId = input == null ? null : input.getRunId();
+        try {
+            List<AssistantRun> closed = runId == null
+                ? List.of() : runLedgerService.finalizeStalledRun(tenantId, runId);
+            if (limits != null && !limits.creditsMode()) {
+                for (AssistantRun row : closed) {
+                    dailyQuota.refundTurn(row.getTenantId(), row.getUserId());
+                }
+            }
+        } catch (RuntimeException settleEx) {
+            log.warn("[AssistantExpert] 取专家快照失败后的收尾也失败了，本轮 run 交给收割器收尾 tenant={} runId={}: {}",
+                tenantId, runId, settleEx.toString());
+        }
+    }
+
+    /** 快照里的档位；未绑专家 / 档位为空返回 null（= 沿用请求上行值）。 */
+    static String tierOf(ExpertSnapshot snapshot) {
+        if (snapshot == null) {
+            return null;
+        }
+        String tier = snapshot.thinkTier();
+        return tier == null || tier.isBlank() ? null : tier;
+    }
+
+    /**
+     * 读取会话绑定专家的快照；未绑专家 / 会话不存在 / 参数缺失返回 null。
+     *
+     * <p>读会话行遇到数据库故障按「未绑专家」继续——与改造前普通会话的降级口径一致（默认会话行为不变，
+     * 板上红线）；真绑了专家的会话，后面建 agent 还会再读一次，那里失败按「建会话失败」收尾并退还回合。
+     * 快照校验失败（缺失/篡改）抛业务异常 fail-closed，不在这里吞、不静默回落实时行；怎么收尾由调用方决定。</p>
+     */
+    ExpertSnapshot boundExpertSnapshot(String tenantId, String threadId) {
+        if (expertService == null || tenantId == null || tenantId.isBlank()
+            || threadId == null || threadId.isBlank()) {
+            return null;
+        }
+        AssistantConversation conv;
+        try {
+            conv = conversationQueryService.conversationByThread(tenantId, threadId);
+        } catch (DataAccessException e) {
+            log.warn("[AssistantExpert] 读会话行遇到数据库故障，本轮按未绑定专家继续 tenant={} thread={}: {}",
+                tenantId, threadId, e.toString());
+            return null;
+        }
+        if (conv == null || conv.getExpertId() == null) {
+            return null;
+        }
+        return expertService.verifySnapshot(tenantId, conv.getExpertId());
+    }
 
     @Override
     public RuntimeContext resolve(AguiRuntimeContextRequest<?> request) {
@@ -193,7 +295,10 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             rawActiveScope = input.getForwardedProp("active_scope");
         }
         AssistantSkillHolder.setScope(aguiThreadId, rawActiveScope);
-        AssistantThinkingTierHolder.set(aguiThreadId, input == null ? null : input.getForwardedProp("thinkTier"));
+        // 专家模式一期：每轮档位以绑定专家的发布快照为准（缓存复用轮次不被请求上行值覆盖）
+        Object forwardedThinkTier = input == null ? null : input.getForwardedProp("thinkTier");
+        ExpertSnapshot expertSnapshot =
+            applyExpertThinkTier(tenantId, aguiThreadId, forwardedThinkTier, input, limits);
         AssistantModelChoiceHolder.set(aguiThreadId, input == null ? null : input.getForwardedProp("modelConfigId"));
         // 题10 案1（2026-10-31 反转）：联网开关逐请求上行——默认自动（模型判断），
         // 只有显式 false/0/no/off 才是「本会话停用」；缺省不改现状（旧前端不带键不会误恢复联网）
@@ -301,11 +406,7 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         // 平台转向（2026-12-14）：模块版本同入指纹（与 Factory 同源），开关一次下一请求即按新工具面重建
         long moduleVersion = moduleVersion(user.getTenantId());
         boolean configChanged = AssistantModelChoiceHolder.needsConfigRebuild(aguiThreadId,
-            AssistantModelChoiceHolder.assemblyFingerprint(assistantConfigService.effective(user.getTenantId()),
-                derivedTriggerTokens(user.getTenantId(), aguiThreadId),
-                webSearchFingerprintReady(AssistantWebSearchHolder.isOn(aguiThreadId),
-                    user.getTenantId(), sysConfigService, searchService),
-                moduleVersion));
+            currentAssemblyFingerprint(tenantId, user.getTenantId(), aguiThreadId, expertSnapshot, moduleVersion));
         boolean moduleVersionChanged = AssistantModelChoiceHolder.moduleVersionChanged(aguiThreadId, moduleVersion);
         boolean rebuildNeeded = AssistantModelChoiceHolder.needsRebuild(aguiThreadId)
             || AssistantWebSearchHolder.needsRebuild(aguiThreadId)
@@ -383,14 +484,46 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             searchService);
     }
 
+    /**
+     * 当前请求「该按什么装配」的指纹，与 AssistantAgentFactory 建侧同一公式：租户配置段 + 按本轮真正生效的
+     * 模型窗口派生的压缩触发线 + 联网可用位 + 模块版本 + 专家快照段（没绑专家时为空，与改造前逐字相同）。
+     *
+     * @param tenantId      会话行所在的租户（动态租户；专家模型按它取，与工厂同源）
+     * @param loginTenantId 登录快照租户（租户配置 / 模块版本 / 默认模型链按它取，与工厂同源）
+     */
+    String currentAssemblyFingerprint(String tenantId, String loginTenantId, String aguiThreadId,
+                                      ExpertSnapshot expertSnapshot, long moduleVersion) {
+        return AssistantModelChoiceHolder.withExpertSegment(
+            AssistantModelChoiceHolder.assemblyFingerprint(assistantConfigService.effective(loginTenantId),
+                derivedTriggerTokens(tenantId, loginTenantId, aguiThreadId, expertSnapshot),
+                webSearchFingerprintReady(AssistantWebSearchHolder.isOn(aguiThreadId),
+                    loginTenantId, sysConfigService, searchService),
+                moduleVersion),
+            ExpertAssemblyPolicy.assemblyKey(expertSnapshot));
+    }
+
     /** 与 AssistantAgentFactory 建侧同源的压缩触发线（解析失败按兜底窗口，不阻断会话） */
-    private int derivedTriggerTokens(String tenantId, String aguiThreadId) {
+    private int derivedTriggerTokens(String tenantId, String loginTenantId, String aguiThreadId,
+                                     ExpertSnapshot expertSnapshot) {
         try {
-            com.smartdock.domain.AiConfig cfg = modelFactory.resolveConfigWithUserChoice(tenantId, aguiThreadId);
+            AiConfig cfg = effectiveModelConfig(tenantId, loginTenantId, aguiThreadId, expertSnapshot);
             return AssistantCompactionPolicy.deriveTriggerTokens(cfg.getContextWindow(), cfg.getMaxTokens());
         } catch (Exception e) {
             return AssistantCompactionPolicy.deriveTriggerTokens(null, null);
         }
+    }
+
+    /**
+     * 本轮真正生效的模型，取法与 AssistantAgentFactory 建侧一字不差（R4-P1-2）：专家钉了模型就按专家的取
+     * （会话行所在租户），否则走用户选择 / 默认链（登录快照租户）。两侧若不同源，专家钉了模型的会话
+     * 每条消息都会失配重建。
+     */
+    com.smartdock.domain.AiConfig effectiveModelConfig(String tenantId, String loginTenantId, String aguiThreadId,
+                                                       ExpertSnapshot expertSnapshot) {
+        if (expertSnapshot != null && expertSnapshot.modelConfigId() != null) {
+            return modelFactory.resolveConfigById(tenantId, expertSnapshot.modelConfigId());
+        }
+        return modelFactory.resolveConfigWithUserChoice(loginTenantId, aguiThreadId);
     }
 
     /** 与 AssistantAgentFactory 建侧同源的模块版本（读不出来按 -1；工具面由模块闸 fail-closed 兜住） */
@@ -418,6 +551,13 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             return null;
         }
         Long folderId = parseFolderId(input.getForwardedProp("folderId"));
+        // 专家模式一期：首条消息 forwardedProps.expertId 透传；空白 = 未携带，带了却解析不出明确 400
+        //（2026-12-22 收紧：原先按未携带处理并 warn——界面显示「已选专家」而会话按普通会话跑）
+        Object rawExpertId = input.getForwardedProp("expertId");
+        if (ExpertIdParser.isInvalid(rawExpertId)) {
+            throw new ServiceException("专家参数不合法，请重新选择专家", 400);
+        }
+        Long expertId = ExpertIdParser.parse(rawExpertId);
         WorkspaceScope workspaceScope = null;
         try {
             String threadId = input.getThreadId();
@@ -438,8 +578,12 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             // glm53 P2-3 回修：按码点截断（substring 会劈开边界代理对，与 shouldGenerate 的码点口径对齐）
             String initialTitle = title == null ? "新会话"
                 : title.substring(0, title.offsetByCodePoints(0, Math.min(30, title.codePointCount(0, title.length()))));
-            workspaceScope = runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
-                initialTitle, resumeRound || current == null ? null : current.getTextContent(), folderId);
+            workspaceScope = expertId == null
+                ? runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
+                    initialTitle, resumeRound || current == null ? null : current.getTextContent(), folderId)
+                : runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
+                    initialTitle, resumeRound || current == null ? null : current.getTextContent(), folderId,
+                    expertId);
             // 首条且够长：异步侧车把截断标题总结成短标题（CAS 防覆盖用户重命名）
             if (firstRound && title != null) {
                 titleService.tryStart(tenantId, userId, threadId, title, initialTitle);
@@ -450,6 +594,10 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             if (folderId != null) {
                 // 带项目请求的 PG 故障必须 fail-closed（不静默落到无项目目录）
                 throw new ServiceException("项目工作区暂不可用，请稍后重试", 503);
+            }
+            if (expertId != null) {
+                // 专家模式一期收紧：带专家请求的 PG 故障同样 fail-closed（否则用户选了专家却拿到通用助手回答）
+                throw new ServiceException("专家配置暂不可用，请稍后重试", 503);
             }
             log.warn("[AssistantPersist] PG 闪断, user 侧降级跳过(对话继续) tenant={}: {}", tenantId, e.getMessage());
         }

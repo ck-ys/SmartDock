@@ -44,6 +44,13 @@ const FILES = [
   'views/smartdock/assistant/caps/index.vue',
   'views/smartdock/assistant/caps/SkillLibrary.vue',
   'views/smartdock/agent/settings.vue',
+  // 专家模式一期（2026-12-21）：专家页与卡片也带本地色块（--bd / --bg / --panel…），同样只许指向全局令牌
+  'views/smartdock/agent/experts/index.vue',
+  'views/smartdock/agent/experts/ExpertCard.vue',
+  'views/smartdock/agent/experts/MyExperts.vue',
+  'views/smartdock/agent/experts/ExpertForm.vue',
+  'views/smartdock/agent/experts/ReviewPanel.vue',
+  'views/smartdock/agent/experts/ExpertDetailDialog.vue',
   'assets/styles/dcs-agent-automation.scss'
 ];
 

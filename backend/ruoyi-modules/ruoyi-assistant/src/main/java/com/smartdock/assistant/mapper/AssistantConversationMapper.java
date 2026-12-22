@@ -24,9 +24,9 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
 
     /** thread 归属首绑（并发下唯一索引吸收竞态，同键异主由 service 校验拒 403）。
      *  folder_id / folder_task 一并写入；folder_task 缺失时落表默认值 '0'（防 NOT NULL 列报错）。 */
-    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, folder_id, folder_task, create_time)"
+    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, folder_id, folder_task, expert_id, create_time)"
         + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, #{c.folderId},"
-        + " COALESCE(#{c.folderTask}, '0'), CURRENT_TIMESTAMP)"
+        + " COALESCE(#{c.folderTask}, '0'), #{c.expertId,jdbcType=BIGINT}, CURRENT_TIMESTAMP)"
         + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
     int insertIgnoreThread(@Param("c") AssistantConversation conversation);
 
@@ -34,8 +34,9 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
      * 草稿会话首绑（Q13）：新会话首次上传自动建草稿（is_draft='1'，列表/统计/配额不出现）。
      * 唯一键吸收并发；同 thread 异主由 service 回查后按不存在处理（防探测）。
      */
-    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, is_draft, is_pinned, create_time)"
-        + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, '1', '0', CURRENT_TIMESTAMP)"
+    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, is_draft, is_pinned, expert_id, create_time)"
+        + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, '1', '0',"
+        + " #{c.expertId,jdbcType=BIGINT}, CURRENT_TIMESTAMP)"
         + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
     int insertDraftIgnore(@Param("c") AssistantConversation conversation);
 
@@ -47,9 +48,9 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
      * 唯一键吸收并发连点；同 thread 异主由 service 回查后拒 403。
      */
     @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, folder_id, last_message_time, status,"
-        + " is_draft, is_pinned, folder_task, del_flag, create_time)"
+        + " is_draft, is_pinned, folder_task, del_flag, create_time, expert_id)"
         + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, #{c.folderId}, CURRENT_TIMESTAMP, 'ACTIVE',"
-        + " '0', '0', '1', '0', CURRENT_TIMESTAMP)"
+        + " '0', '0', '1', '0', CURRENT_TIMESTAMP, #{c.expertId,jdbcType=BIGINT})"
         + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
     int insertFolderTaskIgnore(@Param("c") AssistantConversation conversation);
 
@@ -58,9 +59,10 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
      * folder_task='1' 的占位行；首句发送时由 RunLedgerService 转正。唯一键吸收并发；同 thread 异主由 service 回查后拒 403。
      */
     @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, folder_id, folder_task, status,"
-        + " is_draft, is_pinned, del_flag, create_time, update_time)"
+        + " is_draft, is_pinned, del_flag, expert_id, create_time, update_time)"
         + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, #{c.folderId}, '1',"
-        + " COALESCE(#{c.status}, 'ACTIVE'), '1', '0', '0', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        + " COALESCE(#{c.status}, 'ACTIVE'), '1', '0', '0', #{c.expertId,jdbcType=BIGINT},"
+        + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
         + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
     int insertProjectDraftIgnore(@Param("c") AssistantConversation conversation);
 

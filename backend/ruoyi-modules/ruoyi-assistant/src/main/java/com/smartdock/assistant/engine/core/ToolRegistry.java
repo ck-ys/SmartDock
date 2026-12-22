@@ -566,7 +566,10 @@ public final class ToolRegistry {
      *
      * @param gateDesc  给管理员看的不可用原因（技术话，管理页/闸矩阵用）
      * @param riskLevel 能力风险档（low/mid/high）——管理页「一键推荐」按此 × 策略推档位；
-     *                  口径：low=只读无副作用，mid=会落数据或改变会话状态，high=出网/接外部服务
+     *                  口径：low=查询与轻量交互，mid=会落数据或改文件，high=出网/接外部服务。
+     *                  注意 low <b>不等于</b>只读：这一档里混着轻量写入与交互（todo_write 写待办、
+     *                  report_blocked_capability 记能力缺口、memory_read 更新最后使用时间、ask_user / submit_plan
+     *                  改会话状态）；要判「只读」用 AssistantAgentFactory.PLATFORM_READ_ONLY_TOOLS（专家「仅只读」走它）
      * @param userDesc  给成员看的一句话（工作台设置页工具表第二行，2026-11-05 题3 甲）：
      *                  只说「它是干什么的」，不写内部键名/注册条件；与 gateDesc 一样是
      *                  展示层文案，不改模型行为

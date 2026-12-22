@@ -1,6 +1,7 @@
 package com.smartdock.assistant.service;
 
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
+import com.smartdock.assistant.mapper.AssistantExpertReviewMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentRunMapper;
@@ -243,6 +244,182 @@ class SubagentSqlContractTest {
         }
         assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "deleteByTenant", String.class)))
             .contains("DELETE FROM assistant_subagent_def WHERE tenant_id = #{tenantId}");
+    }
+
+    @Test
+    void 专家守卫_四条旧写语句WHERE含publish_status_IS_NULL_读与整表删除不加过滤() throws Exception {
+        Class<?> def = com.smartdock.assistant.domain.model.AssistantSubagentDef.class;
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "updateDef", def)))
+            .contains("AND publish_status IS NULL");
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "updateEnabled",
+            String.class, Long.class, String.class, Long.class)))
+            .contains("AND publish_status IS NULL");
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "updateOverride",
+            String.class, Long.class, Long.class, String.class, Long.class)))
+            .contains("AND publish_status IS NULL");
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "softDelete",
+            String.class, Long.class, Long.class)))
+            .contains("AND builtin = '0'").contains("AND publish_status IS NULL");
+
+        // 读路径与整表删除不得加过滤（专家读路径复用前两个；slug 唯一性跨类型；租户注销物理删全部）
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "selectByTenant", String.class)))
+            .doesNotContain("publish_status");
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "selectByIdTenant", String.class, Long.class)))
+            .doesNotContain("publish_status");
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "selectBySlug", String.class, String.class)))
+            .doesNotContain("publish_status");
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "selectByTenantAndIds",
+            String.class, java.util.Collection.class)))
+            .doesNotContain("publish_status")
+            // 专家 verifySnapshot 的软删回退靠它取到已删行（历史会话按冻结快照继续跑）：加了 del_flag 过滤就静默断掉
+            .as("selectByTenantAndIds 必须连软删行一起取")
+            .doesNotContain("del_flag");
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "deleteByTenant", String.class)))
+            .doesNotContain("publish_status");
+    }
+
+    @Test
+    void 专家写路径SQL_状态机谓词_乐观锁_快照冻结字段与jsonb强转() throws Exception {
+        Class<?> def = com.smartdock.assistant.domain.model.AssistantSubagentDef.class;
+        String insert = norm(sqlOf(AssistantSubagentDefMapper.class, "insertExpert", def));
+        assertThat(insert).contains("publish_status", "owner_id", "source_kind", "version", "lock_version",
+                "category", "tags", "quick_prompts")
+            .contains("tags}::jsonb", "quickPrompts}::jsonb", "allowedTools}::jsonb")
+            .contains("NULL, NULL, #{d.lockVersion}, NULL");
+        assertThat(insert).doesNotContain("published_snapshot}::jsonb");
+
+        String update = norm(sqlOf(AssistantSubagentDefMapper.class, "updateExpert", def, Integer.class));
+        assertThat(update).contains("publish_status = #{d.publishStatus}")
+            .contains("lock_version = #{d.lockVersion}")
+            .contains("AND publish_status IS NOT NULL AND lock_version = #{expectedLockVersion}")
+            .contains("tags}::jsonb", "quickPrompts}::jsonb", "allowedTools}::jsonb")
+            .doesNotContain("published_snapshot", "snapshot_sha256", "version = #{d.version}");
+
+        String submit = norm(sqlOf(AssistantSubagentDefMapper.class, "submitExpert", def, Integer.class));
+        assertThat(submit).contains("publish_status = 'pending'")
+            .contains("AND publish_status IN ('draft','rejected') AND lock_version = #{expectedLockVersion}");
+        String withdraw = norm(sqlOf(AssistantSubagentDefMapper.class, "withdrawExpert", def, Integer.class));
+        assertThat(withdraw).contains("publish_status = 'draft'")
+            .contains("AND publish_status = 'pending' AND lock_version = #{expectedLockVersion}");
+        String reject = norm(sqlOf(AssistantSubagentDefMapper.class, "rejectExpert", def, Integer.class));
+        assertThat(reject).contains("publish_status = 'rejected'")
+            .contains("AND publish_status = 'pending' AND lock_version = #{expectedLockVersion}");
+        String approve = norm(sqlOf(AssistantSubagentDefMapper.class, "approveExpert", def, Integer.class));
+        assertThat(approve).contains("publish_status = 'shared', enabled = '1'")
+            .contains("version = #{d.version}")
+            .contains("published_snapshot = #{d.publishedSnapshot}::jsonb")
+            .contains("snapshot_sha256 = #{d.snapshotSha256}")
+            .contains("published_at = #{d.publishedAt,jdbcType=TIMESTAMP}")
+            .contains("AND publish_status = 'pending' AND lock_version = #{expectedLockVersion}");
+        String disable = norm(sqlOf(AssistantSubagentDefMapper.class, "disableExpert", def, Integer.class));
+        assertThat(disable).contains("publish_status = 'disabled', enabled = '0'")
+            .contains("AND publish_status = 'shared' AND lock_version = #{expectedLockVersion}")
+            .doesNotContain("published_snapshot");
+        String enable = norm(sqlOf(AssistantSubagentDefMapper.class, "enableExpert", def, Integer.class));
+        assertThat(enable).contains("publish_status = 'shared', enabled = '1'")
+            .contains("AND publish_status = 'disabled' AND lock_version = #{expectedLockVersion}")
+            .doesNotContain("published_snapshot");
+        String softDeleteExpert = norm(sqlOf(AssistantSubagentDefMapper.class, "softDeleteExpert",
+            String.class, Long.class, Long.class));
+        assertThat(softDeleteExpert).contains("del_flag = '1'")
+            .contains("AND builtin = '0'")
+            .contains("AND publish_status IN ('draft','rejected')");
+
+        String nick = norm(sqlOf(AssistantSubagentDefMapper.class, "selectUserNicknames",
+            String.class, java.util.Collection.class));
+        assertThat(nick).contains("FROM sys_user").contains("tenant_id = #{tenantId}")
+            .contains("user_id IN").contains("nick_name");
+    }
+
+    @Test
+    void 审核记录Mapper_只追加_租户谓词_时间倒序_租户注销删除() throws Exception {
+        InterceptorIgnore ignore = AssistantExpertReviewMapper.class.getAnnotation(InterceptorIgnore.class);
+        assertThat(ignore).isNotNull();
+        assertThat(ignore.tenantLine()).isEqualTo("true");
+
+        String insert = norm(sqlOf(AssistantExpertReviewMapper.class, "insertReview",
+            com.smartdock.assistant.domain.model.AssistantExpertReview.class));
+        assertThat(insert).contains("INSERT INTO assistant_expert_review")
+            .contains("id, tenant_id, expert_id, action, reason, operator_id, snapshot_sha256, create_time")
+            .contains("#{r.tenantId}", "#{r.expertId}", "#{r.action}", "#{r.snapshotSha256,jdbcType=VARCHAR}");
+        String select = norm(sqlOf(AssistantExpertReviewMapper.class, "selectByExpert",
+            String.class, Long.class));
+        assertThat(select).contains("WHERE tenant_id = #{tenantId}").contains("expert_id = #{expertId}")
+            .contains("ORDER BY create_time DESC, id DESC");
+        String lastReject = norm(sqlOf(AssistantExpertReviewMapper.class, "selectLastRejectReason",
+            String.class, Long.class));
+        assertThat(lastReject).contains("tenant_id = #{tenantId}").contains("action = 'reject'")
+            .contains("LIMIT 1");
+        assertThat(norm(sqlOf(AssistantExpertReviewMapper.class, "deleteByTenant", String.class)))
+            .contains("DELETE FROM assistant_expert_review WHERE tenant_id = #{tenantId}");
+    }
+
+    @Test
+    void 旧新建两条INSERT都不写publish_status列_新建纯派活定义不会落成专家() throws Exception {
+        Class<?> def = com.smartdock.assistant.domain.model.AssistantSubagentDef.class;
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "insertDef", def)))
+            .doesNotContain("publish_status", "owner_id", "category", "published_snapshot");
+        assertThat(norm(sqlOf(AssistantSubagentDefMapper.class, "insertBuiltinIfAbsent", def)))
+            .doesNotContain("publish_status", "owner_id", "published_snapshot");
+    }
+
+    @Test
+    void 专家模式一期DDL_基线迁移deploy与verify同步新列新表新权限点() throws IOException {
+        Path backend = backendRoot();
+        Path repo = backend.getParent();
+        String baseline01 = Files.readString(backend.resolve("script/sql/baseline/01_schema.sql"),
+            StandardCharsets.UTF_8);
+        assertThat(baseline01).contains("category character varying(32)")
+            .contains("tags jsonb DEFAULT '[]'::jsonb NOT NULL")
+            .contains("quick_prompts jsonb DEFAULT '[]'::jsonb NOT NULL")
+            .contains("publish_status character varying(16)")
+            .contains("owner_id bigint")
+            .contains("source_kind character varying(16) DEFAULT 'manual'::character varying NOT NULL")
+            .contains("version integer DEFAULT 1 NOT NULL")
+            .contains("published_snapshot jsonb")
+            .contains("snapshot_sha256 character varying(64)")
+            .contains("lock_version integer DEFAULT 0 NOT NULL")
+            .contains("published_at timestamp without time zone")
+            .contains("expert_id bigint")
+            .contains("CREATE TABLE public.assistant_expert_review")
+            .contains("action character varying(16) NOT NULL")
+            .contains("reason character varying(500)")
+            .contains("operator_id bigint");
+        String baseline02 = Files.readString(backend.resolve("script/sql/baseline/02_reference.sql"),
+            StandardCharsets.UTF_8);
+        assertThat(baseline02).contains("smartdock:assistant:expert:review");
+        String baseline04 = Files.readString(backend.resolve("script/sql/baseline/04_role_menu.sql"),
+            StandardCharsets.UTF_8);
+        assertThat(baseline04).contains("UNION ALL SELECT '12083'");
+
+        Path migration = backend.resolve("script/sql/migration/20261221_expert_autoread.sql");
+        assertThat(migration).exists();
+        String mig = Files.readString(migration, StandardCharsets.UTF_8);
+        assertThat(mig).contains("ADD COLUMN IF NOT EXISTS publish_status")
+            .contains("ADD COLUMN IF NOT EXISTS published_snapshot")
+            .contains("ADD COLUMN IF NOT EXISTS expert_id")
+            .contains("CREATE TABLE IF NOT EXISTS public.assistant_expert_review")
+            .contains("CREATE INDEX IF NOT EXISTS")
+            .contains("ON CONFLICT DO NOTHING")
+            .contains("smartdock:assistant:expert:review")
+            .contains("'12083'");
+
+        Path initdb = repo.resolve("deploy/sql/initdb");
+        String deploy01 = Files.readString(initdb.resolve("01_schema.sql"), StandardCharsets.UTF_8);
+        assertThat(deploy01).contains("CREATE TABLE public.assistant_expert_review")
+            .contains("publish_status character varying(16)");
+        String deploy02 = Files.readString(initdb.resolve("02_reference.sql"), StandardCharsets.UTF_8);
+        assertThat(deploy02).contains("smartdock:assistant:expert:review");
+        String deploy04 = Files.readString(initdb.resolve("04_role_menu.sql"), StandardCharsets.UTF_8);
+        assertThat(deploy04).contains("UNION ALL SELECT '12083'");
+        String deploy08 = Files.readString(initdb.resolve("08_migrations.sql"), StandardCharsets.UTF_8);
+        assertThat(deploy08).contains("20261221_expert_autoread.sql")
+            .contains("CREATE TABLE IF NOT EXISTS public.assistant_expert_review")
+            .contains("smartdock:assistant:expert:review");
+        String verify = Files.readString(repo.resolve("deploy/sql/verify-schema.sql"), StandardCharsets.UTF_8);
+        assertThat(verify).contains("public.assistant_expert_review")
+            .contains("public.assistant_conversation.expert_id")
+            .contains("smartdock:assistant:expert:review");
     }
 
     @Test

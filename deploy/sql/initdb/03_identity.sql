@@ -40,16 +40,17 @@ VALUES (900000000000004001, '000000', 'MAIN', NULL, 0, 0, 'CNY', 'ACTIVE', 1, 0,
 
 -- 内置子智能体定义: 默认租户 000000 两个内置项（与 migration/20261219_subagent_search.sql / followup 同口径；幂等）
 -- id 确定性计算: md5('smartdock:subagent-def:' || tenant_id || ':' || slug) 前 15 位 hex 转 60 位正整数
+-- source_kind（2026-12-21 专家模式一期加列）这里显式写 'builtin'：存量库由 migration/20261221_expert_autoread.sql 按 builtin='1' 回填
 INSERT INTO public.assistant_subagent_def
     (id, tenant_id, slug, name, color, model_config_id, think_tier, description, tools_mode,
      allowed_tools, system_prompt, inject_conventions, enabled, builtin, sort, del_flag,
-     create_time, update_time)
+     create_time, update_time, source_kind)
 SELECT (('x' || substr(md5('smartdock:subagent-def:' || t.tenant_id || ':general-purpose'), 1, 15))::bit(60)::bigint),
        t.tenant_id, 'general-purpose', '通用执行', '#2f5fd0', NULL, NULL,
        '通用点子智能体：按父会话工具与权限完成交给你的任务',
        'all', '[]'::jsonb,
        '你是子智能体，只完成交给你的任务',
-       '0', '1', '1', 0, '0', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+       '0', '1', '1', 0, '0', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'builtin'
 FROM public.sys_tenant t
 WHERE t.tenant_id = '000000'
   AND COALESCE(t.del_flag, '0') = '0'
@@ -60,13 +61,13 @@ ON CONFLICT DO NOTHING;
 INSERT INTO public.assistant_subagent_def
     (id, tenant_id, slug, name, color, model_config_id, think_tier, description, tools_mode,
      allowed_tools, system_prompt, inject_conventions, enabled, builtin, sort, del_flag,
-     create_time, update_time)
+     create_time, update_time, source_kind)
 SELECT (('x' || substr(md5('smartdock:subagent-def:' || t.tenant_id || ':explore'), 1, 15))::bit(60)::bigint),
        t.tenant_id, 'explore', '只读探索', '#2f5fd0', NULL, NULL,
        '只读探索子智能体：检索与阅读会话文件，不写不改',
        'custom', '["read_file","grep_files","glob_files","list_files","read_attachment"]'::jsonb,
        '只读检索，不写文件',
-       '0', '1', '1', 1, '0', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+       '0', '1', '1', 1, '0', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'builtin'
 FROM public.sys_tenant t
 WHERE t.tenant_id = '000000'
   AND COALESCE(t.del_flag, '0') = '0'

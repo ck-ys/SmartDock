@@ -11,7 +11,7 @@ deploy/
 ├── .env.example                # 复制成 .env 后填
 ├── sql/
 │   ├── initdb/                 # 首启自动执行：00 扩展 + 01..04 基线 + 06/07 + 08 迁移合并版（05 演示数据不自动执行）
-│   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的 150 张表齐全）
+│   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的 151 张表齐全）
 ├── scripts/
 │   ├── package.sh              # 打交付包（jar + dist + 配方 → release/*.tar.gz）
 │   ├── deploy.sh               # 一键起（首次自动建库）

@@ -7,6 +7,7 @@ import com.smartdock.assistant.domain.bo.AssistantSubagentBehaviorBo;
 import com.smartdock.assistant.domain.bo.AssistantSubagentDefBo;
 import com.smartdock.assistant.domain.bo.AssistantSubagentOverrideBo;
 import com.smartdock.assistant.domain.bo.AssistantSubagentToggleBo;
+import com.smartdock.assistant.domain.vo.AssistantExpertListVo;
 import com.smartdock.assistant.domain.vo.AssistantSubagentBehaviorVo;
 import com.smartdock.assistant.domain.vo.AssistantSubagentDefListVo;
 import com.smartdock.assistant.domain.vo.AssistantSubagentDefVo;
@@ -16,6 +17,7 @@ import com.smartdock.assistant.domain.vo.AssistantSubagentOptionsVo;
 import com.smartdock.assistant.domain.vo.AssistantSubagentRunVo;
 import com.smartdock.assistant.domain.vo.AssistantSubagentStopVo;
 import com.smartdock.assistant.service.AssistantConfigService;
+import com.smartdock.assistant.service.AssistantExpertService;
 import com.smartdock.assistant.service.AssistantSubagentDefService;
 import com.smartdock.assistant.service.AssistantSubagentQueryService;
 import com.smartdock.assistant.service.AssistantSubagentRunService;
@@ -53,6 +55,7 @@ import org.springframework.web.bind.annotation.RestController;
  *       （subagent:edit 或 assistant:config）。</li>
  *   <li>运行：{@code GET /runs}（目录/runId 单查）、{@code GET /runs/{runId}}（等价单查）、
  *       {@code GET /runs/{runId}/events}、{@code POST /runs/{runId}/stop}（均 use；stop 幂等）。</li>
+ *   <li>专家列表（专家模式一期）：{@code GET /experts}（use；详情与写路径在 {@link AssistantExpertController}）。</li>
  * </ul>
  *
  * <p>控制器只做参数/权限门卫；租户取「动态优先」（{@link TenantHelper#getTenantId()}）
@@ -69,6 +72,14 @@ public class AssistantSubagentController extends BaseController {
     private final AssistantSubagentRunService runService;
     private final AssistantConfigService configService;
     private final PlatformAdminResolver platformAdminResolver;
+
+    /** 专家读路径服务（必须注入——缺了这个 bean 启动就失败，免得用户选了专家却静默按普通会话跑；用 setter 而不用构造器，是为了既有单测的构造器调用不变） */
+    private AssistantExpertService expertService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setExpertService(AssistantExpertService expertService) {
+        this.expertService = expertService;
+    }
 
     /** 租户：动态优先，兜底登录租户（protected 供单测覆写） */
     protected String currentTenantId() {
@@ -142,6 +153,20 @@ public class AssistantSubagentController extends BaseController {
     @GetMapping("/defs/options")
     public R<AssistantSubagentOptionsVo> options() {
         return R.ok(defService.options(currentTenantId()));
+    }
+
+    /**
+     * 专家列表（专家模式一期）：成员只回 shared；有编辑权管理员回本租户全部非 NULL 状态，
+     * 可用 category / status / q 过滤（q 匹配名称/简介/标签）。
+     */
+    @SaCheckPermission("smartdock:assistant:use")
+    @GetMapping("/experts")
+    public R<AssistantExpertListVo> experts(
+        @RequestParam(value = "category", required = false) String category,
+        @RequestParam(value = "status", required = false) String status,
+        @RequestParam(value = "q", required = false) String q) {
+        Long userId = currentUserId();
+        return R.ok(expertService.listExperts(currentTenantId(), canEdit(userId), category, status, q));
     }
 
     @SaCheckPermission("smartdock:assistant:subagent:edit")

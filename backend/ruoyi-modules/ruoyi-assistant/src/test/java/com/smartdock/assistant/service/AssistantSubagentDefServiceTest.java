@@ -12,6 +12,7 @@ import com.smartdock.assistant.domain.vo.AssistantSubagentOptionsVo;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.mapper.AiConfigMapper;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.dromara.common.core.exception.ServiceException;
 import org.junit.jupiter.api.BeforeAll;
@@ -163,6 +164,7 @@ class AssistantSubagentDefServiceTest {
         assertThat(inserted.getSlug()).isEqualTo("general-purpose");
         assertThat(inserted.getTenantId()).isEqualTo(TENANT);
         assertThat(inserted.getBuiltin()).isEqualTo("1");
+        assertThat(inserted.getSourceKind()).isEqualTo("builtin");
         assertThat(inserted.getEnabled()).isEqualTo("1");
         assertThat(inserted.getToolsMode()).isEqualTo("all");
         assertThat(inserted.getAllowedTools()).isEqualTo("[]");
@@ -441,6 +443,45 @@ class AssistantSubagentDefServiceTest {
     }
 
     @Test
+    void 补种内置定义SQL显式写source_kind为builtin() throws Exception {
+        Insert insert = AssistantSubagentDefMapper.class
+            .getMethod("insertBuiltinIfAbsent", AssistantSubagentDef.class)
+            .getAnnotation(Insert.class);
+        String sql = String.join(" ", insert.value());
+        assertThat(sql).contains("source_kind").contains("'builtin'");
+    }
+
+    @Test
+    void 列表只回publishStatus为null的纯派活行_全null时结果与过滤前一致() {
+        AssistantSubagentDef custom = row(11L, "weekly", "周报助手", "0", null);
+        AssistantSubagentDef builtin = row(12L, "general-purpose", "通用执行", "1", null);
+        when(defMapper.selectBySlug(eq(TENANT), anyString())).thenReturn(builtin);
+        when(defMapper.selectByTenant(TENANT)).thenReturn(List.of(custom, builtin));
+
+        // 修订 2 回归：过滤前所有行 publish_status 均为 NULL，/defs 结果必须与旧行为完全一致
+        AssistantSubagentDefListVo allNull = svc().list(TENANT, true);
+        assertThat(allNull.custom()).hasSize(1);
+        assertThat(allNull.custom().get(0).slug()).isEqualTo("weekly");
+        assertThat(allNull.custom().get(0).name()).isEqualTo("周报助手");
+        assertThat(allNull.custom().get(0).systemPrompt()).isEqualTo("提示词正文");
+        assertThat(allNull.builtin()).hasSize(1);
+        assertThat(allNull.builtin().get(0).slug()).isEqualTo("general-purpose");
+        assertThat(allNull.builtin().get(0).builtin()).isTrue();
+
+        AssistantSubagentDef expertShared = row(21L, "contract-review", "合同审阅", "1", null);
+        expertShared.setPublishStatus("shared");
+        AssistantSubagentDef expertDraft = row(22L, "draft-x", "草稿专家", "0", null);
+        expertDraft.setPublishStatus("draft");
+        when(defMapper.selectByTenant(TENANT))
+            .thenReturn(List.of(custom, builtin, expertShared, expertDraft));
+
+        AssistantSubagentDefListVo mixed = svc().list(TENANT, true);
+        assertThat(mixed.custom()).extracting(AssistantSubagentDefVo::slug).containsExactly("weekly");
+        assertThat(mixed.builtin()).extracting(AssistantSubagentDefVo::slug)
+            .containsExactly("general-purpose");
+    }
+
+    @Test
     void 选项_仅返回可用CHAT模型与安全带内八个工具() {
         when(aiConfigMapper.selectList(any())).thenReturn(List.of(cfg(21L, "m21", "DEEPSEEK")));
 
@@ -458,6 +499,32 @@ class AssistantSubagentDefServiceTest {
             .doesNotContain("execute", "doc_toolbox", "ask_user", "convert_document");
         assertThat(vo.tools().get(0).label()).isEqualTo("读文件");
         assertThat(vo.tools().get(0).group()).isEqualTo("查询");
+    }
+
+    @Test
+    void 选项_专家工具清单比子体多一个文档工具箱_子体清单仍不含它() {
+        // 2026-12-22 复核：预置专家白名单含 doc_toolbox（板上文件类工具口径），但子体安全带清单不含它——
+        // 专家表单必须拿 expertTools，不能拿子体清单当全部（否则预置专家编辑保存被写入口 400 拦掉）
+        when(aiConfigMapper.selectList(any())).thenReturn(List.of());
+        AssistantSubagentOptionsVo vo = svc().options(TENANT);
+        assertThat(vo.expertTools()).extracting(AssistantSubagentOptionsVo.ToolOption::name)
+            .containsExactly("read_file", "grep_files", "glob_files", "list_files", "doc_toolbox",
+                "read_attachment", "write_file", "edit_file", "web_search");
+        assertThat(vo.tools()).extracting(AssistantSubagentOptionsVo.ToolOption::name).doesNotContain("doc_toolbox");
+    }
+
+    @Test
+    void 专家工具白名单_接受文档工具箱_拒绝子体都不支持的工具() {
+        assertThat(AssistantSubagentDefService.normalizeExpertAllowedTools(
+            List.of("read_file", " doc_toolbox ", "read_file")))
+            .containsExactly("read_file", "doc_toolbox");
+        assertThatThrownBy(() -> AssistantSubagentDefService.normalizeExpertAllowedTools(List.of("execute")))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
+        // 子体口径不变：仍拒绝 doc_toolbox
+        assertThatThrownBy(() -> AssistantSubagentDefService.normalizeAllowedTools(List.of("doc_toolbox")))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
     }
 
     @Test

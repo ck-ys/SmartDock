@@ -99,6 +99,17 @@ public final class SubagentPrompts {
         }
     }
 
+    /**
+     * 主会话注入口径（专家模式一期）：去首尾空白后按 UTF-8 字符边界截到 4KB；空/空白返回 null。
+     * 与子体 {@link #compose} 的截断同一套 {@link #truncateToBytes}，两处口径不漂移。
+     */
+    public static String clipConventions(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        return truncateToBytes(text.trim(), CONVENTIONS_MAX_BYTES);
+    }
+
     static String truncateToBytes(String s, int maxBytes) {
         if (s == null || s.isEmpty()) {
             return s;

@@ -1,10 +1,12 @@
 /**
- * 智能体工作台左栏（2026-12-15 用户纠偏，对齐 ZCode 极简侧栏）：
- * 只保留智能体自己的三行入口——自动化 / 能力中心 / 扩展市场；业务模块、待审文件、
+ * 智能体工作台左栏（2026-12-15 用户纠偏，对齐 ZCode 极简侧栏：
+ * 2026-12-21 用户回执子板 Q1-3：左栏加一级「专家」，排导航第一）：
+ * 只保留智能体自己的入口——专家 / 自动化 / 能力中心 / 扩展市场；业务模块、待审文件、
  * 模型与钥匙、成员、租户、套餐、权限矩阵等业务与后台管理入口全部回到企业后台。
  * 这里只算「有哪些行、去哪、亮哪行」，不发请求、不碰路由实例——取数与跳转在 AgentSideNav.vue。
  */
 export const SETTINGS_PATH = '/agent/settings';
+export const EXPERTS_PATH = '/agent/experts';
 export const CAPS_PATH = '/agent/caps';
 export const MODULES_PATH = '/agent/modules';
 export const MARKET_PATH = '/agent/market';
@@ -33,6 +35,11 @@ export interface AgentNavInput {
   marketReady: boolean;
 }
 
+/** 专家页 / 专家选择器同一口径：超管或智能助手使用权限 */
+export function canSeeExperts(permissions: readonly string[]): boolean {
+  return permissions.includes('*:*:*') || permissions.includes('smartdock:assistant:use');
+}
+
 /** 与能力中心页同一口径：超管或有能力中心权限点才看得到技能 / 工具 / MCP / 审计 */
 export function canSeeCaps(permissions: readonly string[]): boolean {
   return permissions.includes('*:*:*') || permissions.includes('smartdock:assistant:caps');
@@ -52,6 +59,15 @@ export function buildAgentNav(input: AgentNavInput): AgentNavGroups {
   const can = (p: string) => input.permissions.includes('*:*:*') || input.permissions.includes(p);
   const primary: AgentNavRow[] = [];
 
+  if (canSeeExperts(input.permissions)) {
+    primary.push({
+      key: 'experts',
+      label: '专家',
+      icon: 'user',
+      to: EXPERTS_PATH,
+      title: '同租户可用的专家'
+    });
+  }
   if (can('smartdock:assistant:automation')) {
     primary.push({
       key: 'automation',
@@ -90,6 +106,7 @@ export function isAgentSubview(path: string): boolean {
 
 /** 子页名——顶栏面包屑与主区的无障碍标签共用；/agent 与顶层设置整页返回空串 */
 export function agentSubviewLabel(path: string): string {
+  if (path.startsWith(EXPERTS_PATH)) return '专家';
   if (path.startsWith('/agent/automation')) return '自动化';
   if (path.startsWith('/agent/caps')) return '能力中心';
   if (path.startsWith('/agent/deployment')) return '部署形态';
@@ -99,8 +116,9 @@ export function agentSubviewLabel(path: string): string {
   return '';
 }
 
-/** 现在亮哪一行：只认工作台左栏那三行；业务子页（业务模块 / 待审文件 / 部署形态）不在左栏，不亮；设置整页不在工作台壳内 */
+/** 现在亮哪一行：只认工作台左栏那四行（专家 / 自动化 / 能力中心 / 扩展市场）；业务子页（业务模块 / 待审文件 / 部署形态）不在左栏，不亮；设置整页不在工作台壳内 */
 export function activeNavKey(path: string, _section?: unknown): string {
+  if (path.startsWith(EXPERTS_PATH)) return 'experts';
   if (path.startsWith('/agent/automation')) return 'automation';
   if (path.startsWith(CAPS_PATH)) return 'caps';
   if (path.startsWith(MARKET_PATH)) return 'market';

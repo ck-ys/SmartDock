@@ -55,10 +55,13 @@ public class AssistantSubagentDef implements Serializable {
     /** 允许工具名 JSON 数组（jsonb 列，写走 ::jsonb） */
     private String allowedTools;
 
-    /** 系统提示词（≤8000 字） */
+    /** 系统提示词（纯派活子智能体 ≤8000 字；专家行是人设，≤4000 字，见 AssistantExpertWriteService.SYSTEM_PROMPT_MAX） */
     private String systemPrompt;
 
-    /** 1=把父会话文件夹的 AGENTS.md 附到子体提示词末尾 */
+    /**
+     * 1=把父会话文件夹的 AGENTS.md 附到子体提示词末尾。只对派活子体生效；
+     * 专家行不看这一列——专家会话的主提示词总会自动读会话文件夹的 AGENTS.md（AssistantAgentFactory.rootSystemPrompt）
+     */
     private String injectConventions;
 
     /** 1=启用 0=停用 */
@@ -72,6 +75,39 @@ public class AssistantSubagentDef implements Serializable {
 
     /** 逻辑删除：0=正常 1=已删 */
     private String delFlag;
+
+    /** 专家分类（如 法务合规 / 办公效率 / 行政人事）；纯派活定义可空 */
+    private String category;
+
+    /** 专家标签 JSON 数组（jsonb 列，写走 ::jsonb） */
+    private String tags;
+
+    /** 示例问法 JSON 数组（jsonb 列，写走 ::jsonb） */
+    private String quickPrompts;
+
+    /** 发布状态：NULL=纯派活子智能体；draft/pending/shared/rejected/disabled */
+    private String publishStatus;
+
+    /** 发布人用户 id；预置专家=0 */
+    private Long ownerId;
+
+    /** 来源：manual / builtin */
+    private String sourceKind;
+
+    /** 专家版本号（发布递增） */
+    private Integer version;
+
+    /** 已发布快照规范 JSON（jsonb 列，写走 ::jsonb；根会话只认它） */
+    private String publishedSnapshot;
+
+    /** 规范快照 JSON 的 SHA-256（64 位小写 hex） */
+    private String snapshotSha256;
+
+    /** 乐观锁版本（发布/编辑并发控制） */
+    private Integer lockVersion;
+
+    /** 最近发布时间（timestamp without time zone） */
+    private LocalDateTime publishedAt;
 
     private Long createBy;
 

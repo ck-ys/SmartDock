@@ -50,6 +50,9 @@ export interface AssistantConversation {
   folderTask?: string;
   /** 项目工作区（2026-12-20 契约 §3.8）：所属项目 id；null/缺省=普通任务 */
   folderId?: number | string | null;
+  /** 专家模式一期（2026-12-21）：会话首条消息绑定的专家 id；null/缺省=未绑定专家的普通会话。
+   *  列表 / by-thread 都带；后端实体 Long，超过 JS 安全整数时按字符串处理，比较用 String() 归一 */
+  expertId?: number | string | null;
   /** 最新 run 派生状态（RUNNING / SUCCESS / FAILED / null=无 run 记录）；与 running 同源 */
   lastRunStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | null;
 }

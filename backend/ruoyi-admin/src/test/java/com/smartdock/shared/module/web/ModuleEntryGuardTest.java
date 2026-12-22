@@ -192,7 +192,9 @@ class ModuleEntryGuardTest {
         // 沙箱资源参数启动加载：平台级全局配置（Q17），不属于五个业务模块
         "com.smartdock.assistant.service.AssistantSandboxConfigService#loadOnStartup",
         // 子智能体运行器启动恢复：助手主链装配，不属于任何业务模块
-        "com.smartdock.assistant.engine.subagent.SubagentRunnerService#start");
+        "com.smartdock.assistant.engine.subagent.SubagentRunnerService#start",
+        // 预置专家启动补种（专家模式一期）：助手专家域的幂等种子，不属于五个业务模块
+        "com.smartdock.assistant.config.AssistantExpertSeedRunner#<runner>");
 
     // ---------------------------------------------------------------- 断言
 
@@ -216,9 +218,9 @@ class ModuleEntryGuardTest {
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
         assertEquals(17, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(45, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(46, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(17 + 1 + 45, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(17 + 1 + 46, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test

@@ -180,6 +180,18 @@ public final class AssistantModelChoiceHolder {
             + "|" + moduleVersion;
     }
 
+    /**
+     * 在装配面指纹末尾带一段专家快照（专家模式一期，2026-12-22）：审核通过出了新快照，这段就变，
+     * 绑定它的会话下一条消息整组重建（人设 / 工具 / 模型 / 档位一起换）。
+     * 建 agent 与比对两侧都调它；没绑专家（空段）原样返回，指纹与不带专家时逐字相同。
+     */
+    public static String withExpertSegment(String fingerprint, String expertKey) {
+        if (expertKey == null || expertKey.isEmpty()) {
+            return fingerprint;
+        }
+        return fingerprint + "|expert:" + expertKey;
+    }
+
     public static void markConfigBuilt(String threadId, String fingerprint) {
         // 三审回修（P2）：与同文件既有三表同款 CAP 整体清空纪律（防无界增长）
         if (CONFIG_FINGERPRINTS.size() > CAP) {

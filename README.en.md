@@ -74,7 +74,7 @@ Pick one of two ways depending on your machine:
 
 What differs between the two options:
 
-- Both support: chat, skills, write-action confirmation, automations, MCP, session folder, document toolbox, user profile & analytics, enterprise admin.
+- Both support: chat, experts, skills, write-action confirmation, automations, MCP, session folder, document toolbox, user profile & analytics, enterprise admin.
 - The five business modules, script sandbox and document conversion (PPT-to-PDF etc.) are off by default and can be enabled in Platform Settings; right-panel previews for PDF / Word / Excel work directly.
 - The Docker option includes a MinIO container (attachments / avatars need first-run configuration per the [deploy guide](docs/deploy.md)). The native option has no sandbox or document conversion by default; install Docker separately and configure it if needed (Windows native backend + Docker Desktop is supported — see [sandbox.md](docs/sandbox.md)). Object storage is optional — core features work without it.
 

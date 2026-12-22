@@ -18,7 +18,8 @@ import java.util.Set;
  * 读目录前按显式 tenantId 先补齐内置定义
  * （{@link AssistantSubagentDefService#ensureBuiltins(String)}，只用显式 tenantId，
  * 不读请求线程登录态）——新租户/只跑基线、还没打开过设置页时，派活也能拿到两个内置定义。
- * 只返回 enabled='1' 的定义快照（派活查找与可用名单同源一条查询）。
+ * 只返回 enabled='1' 且 publish_status IS NULL（纯派活定义）的快照——专家（任何非 NULL 发布态）
+ * 不进派活目录（派活查找与可用名单同源一条查询）。
  */
 @Slf4j
 @Component
@@ -46,6 +47,11 @@ public class JdbcSubagentDefCatalog implements SubagentDefCatalog {
         List<SubagentDefSnapshot> out = new ArrayList<>();
         for (AssistantSubagentDef row : rows) {
             if (row == null || !"1".equals(row.getEnabled()) || "1".equals(row.getDelFlag())) {
+                continue;
+            }
+            // 专家模式一期严格隔离：只有 publish_status IS NULL 的行是纯派活子智能体；
+            // 任何非 NULL 发布态（draft/pending/shared/rejected/disabled）都是专家，不进派活目录
+            if (row.getPublishStatus() != null) {
                 continue;
             }
             out.add(toSnapshot(row));

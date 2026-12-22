@@ -1,6 +1,6 @@
 -- 建表自检：跑完 00..08 后执行，输出应为 0 行（没有 missing_table）
 -- 用法：psql -d smartdock -f deploy/sql/verify-schema.sql
--- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（150 张）。
+-- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（151 张）。
 -- 改了基线就按这两份重新列一遍（建表语句里的表名，一张一行）；后端测试 DeploySqlSyncTest 逐张核对，
 -- 改了 baseline 它会红。口径见 deploy/sql/initdb/README.md，别顺手手改这份清单。
 -- 排除迁移自建的备份表与白名单 dcs_changelog 之外无 dcs_ 名。
@@ -43,6 +43,7 @@ WITH expected(t) AS (VALUES
   ('public.assistant_conversion_setting'),
   ('public.assistant_conversion_task'),
   ('public.assistant_conversion_worker'),
+  ('public.assistant_expert_review'),
   ('public.assistant_favorite'),
   ('public.assistant_feedback'),
   ('public.assistant_folder'),
@@ -172,3 +173,38 @@ WHERE NOT EXISTS (
      WHERE col.table_schema || '.' || col.table_name || '.' || col.column_name = c
 )
 ORDER BY c;
+
+-- 专家模式一期（20261221）关键列自检：输出应为 0 行（没有 missing_column）
+-- 期望列 = 会话记专家的那一列 + 子智能体定义上的 11 个新列
+--（分类 / 标签 / 示例问法 / 发布状态 / 归属 / 来源 / 版本 / 快照 / 哈希 / 乐观锁 / 发布时间；
+--  表本身已在上面的清单里；存量库升级漏跑 20261221_expert_autoread.sql 时这里会报）。
+SELECT c AS missing_column
+FROM unnest(ARRAY[
+    'public.assistant_conversation.expert_id',
+    'public.assistant_subagent_def.category',
+    'public.assistant_subagent_def.tags',
+    'public.assistant_subagent_def.quick_prompts',
+    'public.assistant_subagent_def.publish_status',
+    'public.assistant_subagent_def.owner_id',
+    'public.assistant_subagent_def.source_kind',
+    'public.assistant_subagent_def.version',
+    'public.assistant_subagent_def.published_snapshot',
+    'public.assistant_subagent_def.snapshot_sha256',
+    'public.assistant_subagent_def.lock_version',
+    'public.assistant_subagent_def.published_at',
+    'public.assistant_expert_review.operator_id',
+    'public.assistant_expert_review.snapshot_sha256'
+]) AS c
+WHERE NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns col
+     WHERE col.table_schema || '.' || col.table_name || '.' || col.column_name = c
+)
+ORDER BY c;
+
+-- 专家模式一期（20261221）权限点自检：输出应为 0 行（没有 missing_permission）
+-- 期望 = sys_menu 12083「专家审核」smartdock:assistant:expert:review；迁移第 7 段漏跑时这里会报。
+SELECT 'public.sys_menu 12083 smartdock:assistant:expert:review' AS missing_permission
+WHERE NOT EXISTS (
+    SELECT 1 FROM public.sys_menu WHERE menu_id = 12083 AND perms = 'smartdock:assistant:expert:review'
+);
