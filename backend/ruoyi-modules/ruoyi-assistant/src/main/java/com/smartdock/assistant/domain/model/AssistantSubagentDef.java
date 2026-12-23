@@ -91,8 +91,14 @@ public class AssistantSubagentDef implements Serializable {
     /** 发布人用户 id；预置专家=0 */
     private Long ownerId;
 
-    /** 来源：manual / builtin */
+    /** 来源：manual / builtin / package（专家包导入） */
     private String sourceKind;
+
+    /** 专家包（二期之三）：来源专家包标识；NULL=非专家包专家 */
+    private String packageId;
+
+    /** 专家包（二期之三）：来源包版本 */
+    private String packageVersion;
 
     /** 专家版本号（发布递增） */
     private Integer version;

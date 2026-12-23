@@ -1,7 +1,9 @@
 package com.smartdock.assistant.service;
 
+import com.smartdock.assistant.domain.model.AssistantExpertPackage;
 import com.smartdock.assistant.domain.model.AssistantSubagentDef;
 import com.smartdock.assistant.domain.vo.AssistantExpertVo;
+import com.smartdock.assistant.mapper.AssistantExpertPackageMapper;
 import com.smartdock.assistant.mapper.AssistantExpertReviewMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import org.junit.jupiter.api.Tag;
@@ -101,6 +103,31 @@ class AssistantExpertVisibilityTest {
             .doesNotContainNull();
         assertThat(out).extracting(AssistantExpertVo::slug).doesNotContain("null-one", "other-tenant");
         assertThat(out).extracting(AssistantExpertVo::canEdit).containsOnly(true);
+    }
+
+    @Test
+    void 列表带包展示名_包已删或未归属为空() {
+        AssistantExpertPackageMapper packageMapper = mock(AssistantExpertPackageMapper.class);
+        AssistantExpertService withPackages = new AssistantExpertService(defMapper,
+            mock(AssistantExpertReviewMapper.class), packageMapper);
+        AssistantSubagentDef fromPack = row(1L, TENANT, "pack-expert", "包专家", "shared", "0",
+            null, null, "来自专家包", 0);
+        fromPack.setPackageId("demo-pack");
+        AssistantSubagentDef orphan = row(2L, TENANT, "orphan-expert", "无包专家", "shared", "0",
+            null, null, "包已删", 1);
+        orphan.setPackageId("gone-pack");
+        when(defMapper.selectByTenant(TENANT)).thenReturn(List.of(fromPack, orphan));
+        AssistantExpertPackage pkg = new AssistantExpertPackage();
+        pkg.setPackageId("demo-pack");
+        pkg.setDisplayName("演示专家包");
+        when(packageMapper.selectByTenantAndPackage(TENANT, "demo-pack")).thenReturn(pkg);
+        when(packageMapper.selectByTenantAndPackage(TENANT, "gone-pack")).thenReturn(null);
+
+        List<AssistantExpertVo> out = withPackages.listExperts(TENANT, false, null, null, null).items();
+        assertThat(out).filteredOn(v -> v.slug().equals("pack-expert")).singleElement()
+            .extracting(AssistantExpertVo::packageDisplayName).isEqualTo("演示专家包");
+        assertThat(out).filteredOn(v -> v.slug().equals("orphan-expert")).singleElement()
+            .extracting(AssistantExpertVo::packageDisplayName).isNull();
     }
 
     @Test

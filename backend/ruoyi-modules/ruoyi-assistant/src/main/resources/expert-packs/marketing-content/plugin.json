@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "marketing-content",
+  "displayName": "市场与内容专家包",
+  "version": "1.0.0",
+  "description": "市场定位顾问、内容策略师与转化文案师 3 位原创专家 + 12 个市场内容与增长技能",
+  "license": "Apache-2.0",
+  "keywords": [
+    "市场",
+    "内容",
+    "文案",
+    "SEO",
+    "投放",
+    "转化"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

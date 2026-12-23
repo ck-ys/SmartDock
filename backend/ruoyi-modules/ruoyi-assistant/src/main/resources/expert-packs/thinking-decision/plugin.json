@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "thinking-decision",
+  "displayName": "思路与决策专家包",
+  "version": "1.0.0",
+  "description": "思路教练、系统思考顾问与决策审查官 3 位原创专家 + 10 个结构化思考技能",
+  "license": "Apache-2.0",
+  "keywords": [
+    "思维模型",
+    "决策",
+    "系统思考",
+    "第一性原理",
+    "事前验尸"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

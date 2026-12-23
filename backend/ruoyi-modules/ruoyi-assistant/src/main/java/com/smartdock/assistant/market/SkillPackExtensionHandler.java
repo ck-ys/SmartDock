@@ -7,6 +7,7 @@ import com.smartdock.assistant.domain.model.AssistantSkill;
 import com.smartdock.assistant.engine.core.SkillCacheBroadcaster;
 import com.smartdock.assistant.mapper.AssistantSkillMapper;
 import com.smartdock.assistant.service.AssistantSkillAdminService;
+import com.smartdock.assistant.support.BuiltinSkillCatalog;
 import com.smartdock.market.domain.ExtensionKindHandler;
 import com.smartdock.market.domain.SysExtension;
 import lombok.RequiredArgsConstructor;
@@ -52,6 +53,11 @@ public class SkillPackExtensionHandler implements ExtensionKindHandler {
     @Override
     public String install(SysExtension ext, String tenantId, Long userId) {
         for (AssistantSkill skill : readSkills(ext)) {
+            // 通用内置技能随应用内置（R13 只读）：市场包沿用同名条目时跳过，不让整包装不进去
+            if (isGeneralBuiltin(skill.getSkillId())) {
+                log.info("技能包 {}: 跳过通用内置技能 {}", ext.getExtKey(), skill.getSkillId());
+                continue;
+            }
             // 更新只换内容，不改启停：已有行保留原 disabled，没有才置 0
             AssistantSkill existing = skillMapper.selectOne(new LambdaQueryWrapper<AssistantSkill>()
                 .eq(AssistantSkill::getTenantId, tenantId)
@@ -70,6 +76,9 @@ public class SkillPackExtensionHandler implements ExtensionKindHandler {
     @Override
     public void setEnabled(SysExtension ext, String tenantId, boolean enabled) {
         for (String skillId : skillIds(ext)) {
+            if (isGeneralBuiltin(skillId)) {
+                continue;
+            }
             AssistantSkill row = skillMapper.selectOne(new LambdaQueryWrapper<AssistantSkill>()
                 .eq(AssistantSkill::getTenantId, tenantId)
                 .eq(AssistantSkill::getSkillId, skillId));
@@ -89,7 +98,15 @@ public class SkillPackExtensionHandler implements ExtensionKindHandler {
 
     @Override
     public void uninstall(SysExtension ext, String tenantId) {
-        List<String> skillIds = skillIds(ext);
+        List<String> skillIds = new ArrayList<>();
+        for (String skillId : skillIds(ext)) {
+            if (!isGeneralBuiltin(skillId)) {
+                skillIds.add(skillId);
+            }
+        }
+        if (skillIds.isEmpty()) {
+            return;
+        }
         int deleted = skillMapper.delete(new LambdaQueryWrapper<AssistantSkill>()
             .eq(AssistantSkill::getTenantId, tenantId)
             .in(AssistantSkill::getSkillId, skillIds));
@@ -100,6 +117,10 @@ public class SkillPackExtensionHandler implements ExtensionKindHandler {
     }
 
     /** 载荷 → 技能实体列表（skillId/displayName/description/minRole/body；校验在 save 用例里） */
+    private static boolean isGeneralBuiltin(String skillId) {
+        return skillId != null && BuiltinSkillCatalog.GENERAL_SKILL_IDS.contains(skillId.trim());
+    }
+
     private List<AssistantSkill> readSkills(SysExtension ext) {
         JsonNode skills = payload(ext).withArray("skills");
         List<AssistantSkill> out = new ArrayList<>();

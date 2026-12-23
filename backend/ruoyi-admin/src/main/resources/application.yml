@@ -275,6 +275,10 @@ xss:
     # 项目图标由服务层严格白名单校验（emoji / lucide:<name> / 空）；排除 XSS 标签清洗，
     # 避免 HTML/SVG 被清洗成空串后误当"恢复默认"而静默覆盖原图标
     - /assistant/folder/icon
+    # 技能正文是提示词纯文本（管理员权限端点 smartdock:assistant:skill:edit，非富文本渲染）；
+    # 通用内置技能正文含 <topic> / <HARD-GATE> 这类尖括号文本，XSS 标签清洗会把它们洗掉，
+    # 一是不等原文、只读校验误拒「只调最低角色/停用」，二是保存时静默丢字
+    - /assistant/skill/save
 
 --- # 分布式锁 lock4j 全局配置
 lock4j:

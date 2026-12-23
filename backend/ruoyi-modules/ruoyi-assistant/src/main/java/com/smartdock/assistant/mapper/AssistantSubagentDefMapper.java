@@ -250,4 +250,66 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
     /** 租户注销：本租户定义整表物理删除（TenantLifecycleService.purgeTenant 调用） */
     @Delete("DELETE FROM assistant_subagent_def WHERE tenant_id = #{tenantId}")
     int deleteByTenant(@Param("tenantId") String tenantId);
+
+    // ------------------------------------------------------------------
+    // 专家包（二期之三 · WP2）：包内专家草稿行按 package_id 归属，不碰手动/内置语义
+    // ------------------------------------------------------------------
+
+    /** 本租户某专家包的全部未删除专家行 */
+    @Select("SELECT * FROM assistant_subagent_def WHERE tenant_id = #{tenantId}"
+        + " AND package_id = #{packageId} AND del_flag = '0' ORDER BY slug ASC, id ASC")
+    List<AssistantSubagentDef> selectPackageExperts(@Param("tenantId") String tenantId,
+                                                    @Param("packageId") String packageId);
+
+    /** 新建包内专家草稿：publish_status='draft'、source_kind='package'、builtin='0'、owner_id=操作人 */
+    @Insert("INSERT INTO assistant_subagent_def"
+        + " (id, tenant_id, slug, name, color, model_config_id, think_tier, description, tools_mode,"
+        + " allowed_tools, system_prompt, inject_conventions, enabled, builtin, sort, del_flag,"
+        + " category, tags, quick_prompts, publish_status, owner_id, source_kind, version,"
+        + " published_snapshot, snapshot_sha256, lock_version, published_at,"
+        + " create_by, update_by, create_time, update_time, package_id, package_version)"
+        + " VALUES (#{d.id}, #{d.tenantId}, #{d.slug}, #{d.name}, #{d.color}, NULL, NULL,"
+        + " #{d.description}, #{d.toolsMode}, '[]'::jsonb, #{d.systemPrompt}, '0', '1',"
+        + " '0', #{d.sort}, '0', NULL, '[]'::jsonb, '[]'::jsonb, #{d.publishStatus},"
+        + " #{d.ownerId,jdbcType=BIGINT}, #{d.sourceKind}, #{d.version}, NULL, NULL,"
+        + " #{d.lockVersion}, NULL, #{d.createBy,jdbcType=BIGINT}, #{d.updateBy,jdbcType=BIGINT},"
+        + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, #{d.packageId,jdbcType=VARCHAR},"
+        + " #{d.packageVersion,jdbcType=VARCHAR})")
+    int insertPackageExpert(@Param("d") AssistantSubagentDef def);
+
+    /**
+     * 覆盖包内专家草稿内容（只动包归属行；published_snapshot / snapshot_sha256 / version /
+     * published_at 一律不碰——已发布快照留待本行重新审核通过后才替换；乐观锁 CAS 防并发手工编辑被静默覆盖）。
+     */
+    @Update("UPDATE assistant_subagent_def SET"
+        + " slug = #{d.slug}, name = #{d.name}, description = #{d.description},"
+        + " system_prompt = #{d.systemPrompt}, publish_status = #{d.publishStatus},"
+        + " source_kind = #{d.sourceKind}, package_version = #{d.packageVersion,jdbcType=VARCHAR},"
+        + " lock_version = #{d.lockVersion},"
+        + " update_by = #{d.updateBy,jdbcType=BIGINT}, update_time = CURRENT_TIMESTAMP"
+        + " WHERE tenant_id = #{d.tenantId} AND id = #{d.id} AND del_flag = '0'"
+        + " AND publish_status IS NOT NULL AND package_id = #{d.packageId}"
+        + " AND lock_version = #{expectedLockVersion}")
+    int updatePackageExpert(@Param("d") AssistantSubagentDef def,
+                            @Param("expectedLockVersion") Integer expectedLockVersion);
+
+    /** 包内专家正文未变（已发布行保留线上快照不重审）：只刷新来源包版本 */
+    @Update("UPDATE assistant_subagent_def SET package_version = #{packageVersion,jdbcType=VARCHAR},"
+        + " update_by = #{updateBy,jdbcType=BIGINT}, update_time = CURRENT_TIMESTAMP"
+        + " WHERE tenant_id = #{tenantId} AND id = #{id} AND del_flag = '0'"
+        + " AND package_id = #{packageId} AND publish_status IS NOT NULL")
+    int updatePackageExpertVersion(@Param("tenantId") String tenantId,
+                                   @Param("packageId") String packageId,
+                                   @Param("id") Long id,
+                                   @Param("packageVersion") String packageVersion,
+                                   @Param("updateBy") Long updateBy);
+
+    /** 包内专家从新版本移除：只逻辑删草稿 / 已驳回行，已发布 / 待审行保留 */
+    @Update("UPDATE assistant_subagent_def SET del_flag = '1',"
+        + " update_by = #{updateBy,jdbcType=BIGINT}, update_time = CURRENT_TIMESTAMP"
+        + " WHERE tenant_id = #{tenantId} AND id = #{id} AND del_flag = '0'"
+        + " AND package_id = #{packageId} AND publish_status IN ('draft','rejected')")
+    int softDeletePackageExpert(@Param("tenantId") String tenantId,
+                                @Param("packageId") String packageId,
+                                @Param("id") Long id, @Param("updateBy") Long updateBy);
 }

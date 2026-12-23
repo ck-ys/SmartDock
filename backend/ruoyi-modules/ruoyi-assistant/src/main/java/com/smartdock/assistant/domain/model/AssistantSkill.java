@@ -73,6 +73,15 @@ public class AssistantSkill implements Serializable {
     /** Q16：1=技能包含 scripts/references/assets，0/null=纯提示词 */
     private Integer hasScripts;
 
+    /** 专家包（二期之三）：来源专家包标识；NULL=非专家包技能 */
+    private String packageId;
+
+    /** 专家包（二期之三）：来源包版本 */
+    private String packageVersion;
+
+    /** 专家包（二期之三）：包内原始正文哈希（本地修改判定基线；手工保存不覆盖） */
+    private String originSha256;
+
     /** 创建人（userId） */
     private Long createBy;
 

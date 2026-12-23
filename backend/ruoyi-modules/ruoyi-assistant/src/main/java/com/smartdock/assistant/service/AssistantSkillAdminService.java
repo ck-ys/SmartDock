@@ -6,11 +6,14 @@ import com.smartdock.assistant.engine.core.SkillAssets;
 import com.smartdock.assistant.engine.core.SkillCacheBroadcaster;
 import com.smartdock.assistant.domain.model.AssistantSkill;
 import com.smartdock.assistant.mapper.AssistantSkillMapper;
+import com.smartdock.assistant.support.BuiltinSkillCatalog;
+import com.smartdock.assistant.support.ExpertPackageFingerprint;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.springframework.stereotype.Service;
 
 import java.util.Date;
+import java.util.Objects;
 
 /**
  * 技能在线层的保存用例（平台转向 B6，2026-12-14 自管理台控制器整段抽出）。
@@ -69,12 +72,19 @@ public class AssistantSkillAdminService {
             return R.fail("谁能用只能是 member/publisher/admin（收到：" + rawRole + "）");
         }
         int minRole = DatabaseSkillRepository.minRoleOf(rawRole);
-        // 题5 防呆①：对内置技能覆写只升不降（SkillAssets.SKILLS=内置零漂移对照源）
-        for (SkillAssets.Skill builtin : SkillAssets.SKILLS) {
-            if (builtin.id().equals(skillId) && minRole < builtin.minRole()) {
-                return R.fail("内置技能的最低角色只能升不能降（内置档 "
-                    + DatabaseSkillRepository.minRoleName(builtin.minRole()) + " 起）");
-            }
+        // 题5 防呆① + 二期之三（2026-12-23）：对 classpath 全部内置技能覆写只升不降
+        Integer builtinMinRole = BuiltinSkillCatalog.minRoleOf(skillId);
+        if (builtinMinRole != null && minRole < builtinMinRole) {
+            return R.fail("内置技能的最低角色只能升不能降（内置档 "
+                + DatabaseSkillRepository.minRoleName(builtinMinRole) + " 起）");
+        }
+        // 二期回修 R13：16 个通用内置技能随应用升级，正文/展示名/说明只读；只允许调 minRole 与 disabled
+        // 2026-12-23 活体回修：用本类自己的类加载器读内置原文——fat jar 请求线程的 TCCL 看不到 BOOT-INF/lib 里的 skills/
+        // 多审回修：提交内容与「当前生效基线」一致即放行——classpath 内置原文、库内存量行（旧版通用行）、
+        // 外部 config/skills 覆盖后的生效视图；三者都不匹配才拒绝，防旧库/外部覆写行只改角色也被挡。
+        if (BuiltinSkillCatalog.GENERAL_SKILL_IDS.contains(skillId)
+            && !matchesBuiltinBaseline(tenantId, skillId, body)) {
+            return R.fail("内置通用技能随应用升级，正文只读；只能停用或调整「谁能用」");
         }
         // 同租户唯一（覆写同名内置=允许——覆写正是本表主路径；同租户撞已有在线行已被 exists 判定接走）
         AssistantSkill exists = skillMapper.selectOne(new LambdaQueryWrapper<AssistantSkill>()
@@ -87,6 +97,11 @@ public class AssistantSkillAdminService {
         row.setDescription(body.getDescription());
         row.setMinRole(DatabaseSkillRepository.minRoleName(minRole));
         row.setBody(body.getBody());
+        // 二期之三（2026-12-23）：保存正文更新 sha256；origin_sha256 仅专家包导入写入，手工保存不覆盖
+        row.setSha256(ExpertPackageFingerprint.sha256Hex(body.getBody()));
+        if (isNew) {
+            row.setOriginSha256(null);
+        }
         // 三审回修（dsflash P2-7）：disabled 缺省沿用原值（未传≠启用），新行默认启用
         if (body.getDisabled() != null) {
             row.setDisabled(body.getDisabled() == 1 ? 1 : 0);
@@ -108,5 +123,55 @@ public class AssistantSkillAdminService {
         // 题3=乙：本机即时失效＋全机广播（广播丢失 30 秒兜底）
         SkillCacheBroadcaster.publishReload(tenantId);
         return R.ok(isNew ? "已新增并生效（下一轮新会话起）" : "已保存并生效（下一轮新会话起）");
+    }
+
+    private boolean matchesBuiltinBaseline(String tenantId, String skillId, AssistantSkill body) {
+        return matchesBuiltinBaseline(tenantId, skillId, body.getBody(), body.getDisplayName(),
+            body.getDescription(), skillMapper);
+    }
+
+    /** 共享给其他写路径（技能库导入/安装/审批）：内容与当前生效基线一致才放行通用内置技能 */
+    static boolean matchesBuiltinBaseline(String tenantId, String skillId, String body,
+                                          String displayName, String description,
+                                          AssistantSkillMapper mapper) {
+        BuiltinSkillCatalog.BuiltinSkillMeta builtin = BuiltinSkillCatalog
+            .readClasspathSkill(AssistantSkillAdminService.class.getClassLoader(), skillId).orElse(null);
+        if (builtin != null && contentMatches(body, displayName, description, builtin.body(),
+            builtin.displayName(), builtin.description())) {
+            return true;
+        }
+        AssistantSkill persisted = mapper.selectOne(new LambdaQueryWrapper<AssistantSkill>()
+            .eq(AssistantSkill::getTenantId, tenantId).eq(AssistantSkill::getSkillId, skillId));
+        if (persisted != null && contentMatches(body, displayName, description, persisted.getBody(),
+            persisted.getDisplayName(), persisted.getDescription())) {
+            return true;
+        }
+        try {
+            for (SkillAssets.LoadedSkill loaded : SkillAssets.skillsForCatalog(tenantId)) {
+                if (loaded != null && skillId.equals(loaded.id())
+                    && contentMatches(body, displayName, description, loaded.body(), loaded.name(),
+                        loaded.description())) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException ignore) {
+            // 无运行期技能源（纯单测 / 源构建失败）时只看 classpath 与库内行，匹配不上即拒绝
+        }
+        return false;
+    }
+
+    private static boolean contentMatches(String body, String displayName, String description,
+                                          String baseBody, String baseName, String baseDesc) {
+        return sameText(body, baseBody)
+            && sameText(displayName, baseName)
+            && sameText(description, baseDesc);
+    }
+
+    private static boolean sameText(String a, String b) {
+        return Objects.equals(normalizeNewlines(a), normalizeNewlines(b));
+    }
+
+    private static String normalizeNewlines(String s) {
+        return s == null ? null : s.replace("\r\n", "\n").replace('\r', '\n');
     }
 }

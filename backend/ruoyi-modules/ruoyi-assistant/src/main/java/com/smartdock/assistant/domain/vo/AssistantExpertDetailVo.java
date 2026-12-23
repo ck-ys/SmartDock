@@ -37,6 +37,12 @@ public record AssistantExpertDetailVo(
     Long modelConfigId,
     String thinkTier,
     List<String> allowedTools,
-    Boolean injectConventions
+    Boolean injectConventions,
+    /** 专家包来源标识（null=非专家包） */
+    String packageId,
+    /** 专家包来源版本 */
+    String packageVersion,
+    /** 专家包来源显示名（列表/详情回填；写路径或无来源时为 null） */
+    String packageDisplayName
 ) {
 }

@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -208,6 +209,41 @@ class ExtensionKindHandlersTest {
             () -> handler.install(skillPackExt(), TENANT, USER));
         assertTrue(e.getMessage().contains("meeting-minutes") || e.getMessage().contains("会议纪要包"),
             "失败要带上是哪个包/哪个技能装不进：" + e.getMessage());
+    }
+
+    @Test
+    void 技能包_通用内置技能装停卸均跳过_只处理包内其他技能() {
+        AssistantSkillAdminService skillAdmin = mock(AssistantSkillAdminService.class);
+        AssistantSkillMapper skillMapper = mock(AssistantSkillMapper.class);
+        SysExtension mixed = skillPackExt();
+        mixed.setPayload("""
+            {"skills":[{"skillId":"brainstorming","displayName":"头脑风暴",
+            "description":"通用技能","minRole":"member","body":"# 正文"},
+            {"skillId":"meeting-minutes","displayName":"会议纪要整理",
+            "description":"一句话说明","minRole":"member","body":"# 正文"}]}""");
+        ArgumentCaptor<AssistantSkill> captor = ArgumentCaptor.forClass(AssistantSkill.class);
+        when(skillAdmin.save(eq(TENANT), eq(USER), captor.capture()))
+            .thenReturn(R.ok("已新增并生效（下一轮新会话起）"));
+        when(skillMapper.selectOne(any())).thenReturn(null);
+        SkillPackExtensionHandler handler = new SkillPackExtensionHandler(skillAdmin, skillMapper);
+
+        handler.install(mixed, TENANT, USER);
+        assertEquals(List.of("meeting-minutes"), captor.getAllValues().stream()
+            .map(AssistantSkill::getSkillId).toList(), "通用内置技能跳过，其他技能照装");
+
+        clearInvocations(skillMapper);
+        handler.setEnabled(mixed, TENANT, false);
+        verify(skillMapper, times(1)).selectOne(any());
+
+        SysExtension onlyGeneral = skillPackExt();
+        onlyGeneral.setPayload("""
+            {"skills":[{"skillId":"brainstorming","displayName":"头脑风暴",
+            "description":"通用技能","minRole":"member","body":"# 正文"}]}""");
+        handler.uninstall(onlyGeneral, TENANT);
+        verify(skillMapper, never()).delete(any());
+
+        handler.uninstall(mixed, TENANT);
+        verify(skillMapper, times(1)).delete(any());
     }
 
     @Test

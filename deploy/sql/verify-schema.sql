@@ -1,6 +1,6 @@
 -- 建表自检：跑完 00..08 后执行，输出应为 0 行（没有 missing_table）
 -- 用法：psql -d smartdock -f deploy/sql/verify-schema.sql
--- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（151 张）。
+-- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（154 张）。
 -- 改了基线就按这两份重新列一遍（建表语句里的表名，一张一行）；后端测试 DeploySqlSyncTest 逐张核对，
 -- 改了 baseline 它会红。口径见 deploy/sql/initdb/README.md，别顺手手改这份清单。
 -- 排除迁移自建的备份表与白名单 dcs_changelog 之外无 dcs_ 名。
@@ -43,6 +43,9 @@ WITH expected(t) AS (VALUES
   ('public.assistant_conversion_setting'),
   ('public.assistant_conversion_task'),
   ('public.assistant_conversion_worker'),
+  ('public.assistant_expert_package'),
+  ('public.assistant_expert_package_import'),
+  ('public.assistant_expert_package_version'),
   ('public.assistant_expert_review'),
   ('public.assistant_favorite'),
   ('public.assistant_feedback'),
@@ -208,3 +211,29 @@ SELECT 'public.sys_menu 12083 smartdock:assistant:expert:review' AS missing_perm
 WHERE NOT EXISTS (
     SELECT 1 FROM public.sys_menu WHERE menu_id = 12083 AND perms = 'smartdock:assistant:expert:review'
 );
+
+-- 专家包导入（20261223）关键列自检：输出应为 0 行（没有 missing_column）
+-- 期望列 = 3 张新表关键列 + 既有专家/技能表新增的包来源列；表本身已在上面的清单里；
+-- 存量库升级漏跑 20261223_expert_package.sql 时这里会报。
+SELECT c AS missing_column
+FROM unnest(ARRAY[
+    'public.assistant_expert_package.package_id',
+    'public.assistant_expert_package.content_hash',
+    'public.assistant_expert_package.manifest_json',
+    'public.assistant_expert_package_version.content_hash',
+    'public.assistant_expert_package_version.files_json',
+    'public.assistant_expert_package_version.scan_json',
+    'public.assistant_expert_package_import.status',
+    'public.assistant_expert_package_import.findings_json',
+    'public.assistant_subagent_def.package_id',
+    'public.assistant_subagent_def.package_version',
+    'public.assistant_skill.package_id',
+    'public.assistant_skill.package_version',
+    'public.assistant_skill.origin_sha256'
+]) AS c
+WHERE NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns col
+     WHERE col.table_schema || '.' || col.table_name || '.' || col.column_name = c
+)
+ORDER BY c;

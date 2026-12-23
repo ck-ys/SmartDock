@@ -2,20 +2,22 @@ package com.smartdock.assistant.service;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartdock.assistant.domain.model.AssistantExpertPackage;
 import com.smartdock.assistant.domain.model.AssistantExpertReview;
 import com.smartdock.assistant.domain.model.AssistantSubagentDef;
 import com.smartdock.assistant.domain.vo.AssistantExpertDetailVo;
 import com.smartdock.assistant.domain.vo.AssistantExpertListVo;
 import com.smartdock.assistant.domain.vo.AssistantExpertReviewVo;
 import com.smartdock.assistant.domain.vo.AssistantExpertVo;
+import com.smartdock.assistant.mapper.AssistantExpertPackageMapper;
 import com.smartdock.assistant.mapper.AssistantExpertReviewMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import com.smartdock.assistant.support.ExpertSnapshot;
 import com.smartdock.assistant.support.ExpertSnapshotCodec;
 import com.smartdock.assistant.support.SubagentLimits;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,10 +27,12 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 专家模式一期服务：读路径（列表可见性 / 绑定校验 / 根会话快照校验）与预置专家种子。
@@ -50,7 +54,6 @@ import java.util.Objects;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AssistantExpertService {
 
     /** 预置专家 slug（种子幂等键的一部分） */
@@ -64,6 +67,22 @@ public class AssistantExpertService {
 
     private final AssistantSubagentDefMapper defMapper;
     private final AssistantExpertReviewMapper reviewMapper;
+    private final AssistantExpertPackageMapper packageMapper;
+
+    @Autowired
+    public AssistantExpertService(AssistantSubagentDefMapper defMapper,
+                                  AssistantExpertReviewMapper reviewMapper,
+                                  AssistantExpertPackageMapper packageMapper) {
+        this.defMapper = defMapper;
+        this.reviewMapper = reviewMapper;
+        this.packageMapper = packageMapper;
+    }
+
+    /** 单测兼容构造：不查专家包表，来源包显示名留空。 */
+    public AssistantExpertService(AssistantSubagentDefMapper defMapper,
+                                  AssistantExpertReviewMapper reviewMapper) {
+        this(defMapper, reviewMapper, null);
+    }
 
     // ------------------------------------------------------------------
     // 读路径
@@ -94,12 +113,16 @@ public class AssistantExpertService {
             }
             ownerNames = loadUserNicknames(tenantId, ownerIds);
         }
+        Map<String, String> packageNames = loadPackageNames(tenantId, visible);
         List<AssistantExpertVo> items = new ArrayList<>();
         for (AssistantSubagentDef row : visible) {
             Long ownerId = row.getOwnerId();
+            String packageDisplayName = row.getPackageId() == null
+                ? null : packageNames.get(row.getPackageId());
             items.add(canEdit
-                ? toVo(row, true, ownerId, ownerId == null ? null : ownerNames.get(ownerId))
-                : toVo(row, false, null, null));
+                ? toVo(row, true, ownerId, ownerId == null ? null : ownerNames.get(ownerId),
+                    packageDisplayName)
+                : toVo(row, false, null, null, packageDisplayName));
         }
         return new AssistantExpertListVo(items);
     }
@@ -125,7 +148,8 @@ public class AssistantExpertService {
             }
             lastReject = reviewMapper.selectLastRejectReason(tenantId, id);
         }
-        return toDetailVo(row, userId, canEdit, ownerName, lastReject);
+        return toDetailVo(row, userId, canEdit, ownerName, lastReject, false,
+            packageDisplayName(tenantId, row.getPackageId()));
     }
 
     /**
@@ -174,7 +198,7 @@ public class AssistantExpertService {
      */
     static AssistantExpertDetailVo toDetailVo(AssistantSubagentDef row, Long viewerId, boolean canEdit,
                                               String ownerName, String lastRejectReason) {
-        return toDetailVo(row, viewerId, canEdit, ownerName, lastRejectReason, false);
+        return toDetailVo(row, viewerId, canEdit, ownerName, lastRejectReason, false, null);
     }
 
     /**
@@ -183,6 +207,12 @@ public class AssistantExpertService {
      */
     static AssistantExpertDetailVo toDetailVo(AssistantSubagentDef row, Long viewerId, boolean canEdit,
                                               String ownerName, String lastRejectReason, boolean reviewerFull) {
+        return toDetailVo(row, viewerId, canEdit, ownerName, lastRejectReason, reviewerFull, null);
+    }
+
+    static AssistantExpertDetailVo toDetailVo(AssistantSubagentDef row, Long viewerId, boolean canEdit,
+                                              String ownerName, String lastRejectReason,
+                                              boolean reviewerFull, String packageDisplayName) {
         boolean owner = viewerId != null && row.getOwnerId() != null && row.getOwnerId().equals(viewerId);
         boolean full = canEdit || owner || reviewerFull;
         if (!full && !"shared".equalsIgnoreCase(row.getPublishStatus())) {
@@ -220,7 +250,44 @@ public class AssistantExpertService {
             full ? row.getModelConfigId() : null,
             full ? row.getThinkTier() : null,
             full ? allowedTools : null,
-            full ? Boolean.valueOf("1".equals(row.getInjectConventions())) : null);
+            full ? Boolean.valueOf("1".equals(row.getInjectConventions())) : null,
+            row.getPackageId(),
+            row.getPackageVersion(),
+            row.getPackageId() == null ? null : packageDisplayName);
+    }
+
+    /** 按来源包 id 批量取包显示名（同租户；包被移除时该 id 不在 map 中）。 */
+    private Map<String, String> loadPackageNames(String tenantId, List<AssistantSubagentDef> rows) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (packageMapper == null || rows == null) {
+            return out;
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        for (AssistantSubagentDef row : rows) {
+            if (row != null && row.getPackageId() != null && !row.getPackageId().isBlank()) {
+                ids.add(row.getPackageId());
+            }
+        }
+        for (String id : ids) {
+            AssistantExpertPackage pkg = packageMapper.selectByTenantAndPackage(tenantId, id);
+            if (pkg != null) {
+                String display = pkg.getDisplayName();
+                out.put(id, display == null || display.isBlank() ? id : display);
+            }
+        }
+        return out;
+    }
+
+    private String packageDisplayName(String tenantId, String packageId) {
+        if (packageMapper == null || packageId == null || packageId.isBlank()) {
+            return null;
+        }
+        AssistantExpertPackage pkg = packageMapper.selectByTenantAndPackage(tenantId, packageId);
+        if (pkg == null) {
+            return null;
+        }
+        String display = pkg.getDisplayName();
+        return display == null || display.isBlank() ? packageId : display;
     }
 
     private static String normalizeToolsMode(String raw) {
@@ -339,7 +406,7 @@ public class AssistantExpertService {
     }
 
     private static AssistantExpertVo toVo(AssistantSubagentDef row, boolean canEdit,
-                                          Long ownerId, String ownerName) {
+                                          Long ownerId, String ownerName, String packageDisplayName) {
         String sourceKind = row.getSourceKind();
         if (sourceKind == null || sourceKind.isBlank()) {
             sourceKind = "1".equals(row.getBuiltin()) ? "builtin" : "manual";
@@ -356,6 +423,9 @@ public class AssistantExpertService {
             row.getPublishStatus(),
             sourceKind,
             "1".equals(row.getBuiltin()),
+            row.getPackageId(),
+            row.getPackageVersion(),
+            row.getPackageId() == null ? null : packageDisplayName,
             "1".equals(row.getEnabled()),
             canEdit,
             ownerId,

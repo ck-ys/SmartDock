@@ -811,7 +811,10 @@ CREATE TABLE public.assistant_skill (
     create_by bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     update_by bigint,
-    update_time timestamp without time zone
+    update_time timestamp without time zone,
+    package_id character varying(64),
+    package_version character varying(32),
+    origin_sha256 character varying(64)
 );
 
 
@@ -5596,7 +5599,9 @@ CREATE TABLE public.assistant_subagent_def (
     published_snapshot jsonb,
     snapshot_sha256 character varying(64),
     lock_version integer DEFAULT 0 NOT NULL,
-    published_at timestamp without time zone
+    published_at timestamp without time zone,
+    package_id character varying(64),
+    package_version character varying(32)
 );
 
 ALTER TABLE ONLY public.assistant_subagent_def
@@ -5791,3 +5796,122 @@ COMMENT ON COLUMN public.assistant_expert_review.reason IS '原因/驳回说明�
 COMMENT ON COLUMN public.assistant_expert_review.operator_id IS '操作人用户 id';
 COMMENT ON COLUMN public.assistant_expert_review.snapshot_sha256 IS '审核通过时被冻结那份快照的 SHA-256（对应 assistant_subagent_def.snapshot_sha256）；仅「通过」写，驳回与其余动作为空';
 COMMENT ON COLUMN public.assistant_expert_review.create_time IS '动作发生时间（只追加，不更新）';
+
+--
+-- 专家包导入（2026-12-23，与 migration/20261223_expert_package.sql 同步）
+--
+
+-- 1. 已装专家包（租户级；唯一键 (tenant_id, package_id)，重复安装/更新走原行）
+-- Name: assistant_expert_package; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_expert_package (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    package_id character varying(64) NOT NULL,
+    display_name character varying(128),
+    description character varying(1024),
+    source_kind character varying(16) NOT NULL,
+    source_url character varying(500),
+    source_ref character varying(500),
+    current_version character varying(32) NOT NULL,
+    content_hash character varying(64) NOT NULL,
+    manifest_json jsonb DEFAULT '{}'::jsonb NOT NULL,
+    installed_by bigint,
+    installed_at timestamp without time zone,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_expert_package_pk PRIMARY KEY (id),
+    CONSTRAINT ck_asst_expert_package_source_kind CHECK (source_kind IN ('builtin', 'zip'))
+);
+
+CREATE UNIQUE INDEX uk_asst_expert_package_tenant
+    ON public.assistant_expert_package USING btree (tenant_id, package_id);
+
+-- 2. 专家包版本快照（只读；按内容指纹去重，不删历史）
+-- Name: assistant_expert_package_version; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_expert_package_version (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    package_id character varying(64) NOT NULL,
+    version character varying(32) NOT NULL,
+    content_hash character varying(64) NOT NULL,
+    manifest_json jsonb DEFAULT '{}'::jsonb NOT NULL,
+    files_json jsonb DEFAULT '{}'::jsonb NOT NULL,
+    scan_json jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_by bigint,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_expert_package_version_pk PRIMARY KEY (id)
+);
+
+CREATE UNIQUE INDEX uk_asst_expert_package_version_hash
+    ON public.assistant_expert_package_version USING btree (tenant_id, package_id, content_hash);
+
+-- 3. 专家包导入/更新流水（只追加；被拒收时 package_id 为空）
+-- Name: assistant_expert_package_import; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_expert_package_import (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    package_id character varying(64),
+    original_filename character varying(255),
+    zip_sha256 character varying(64),
+    status character varying(16) NOT NULL,
+    findings_json jsonb DEFAULT '[]'::jsonb NOT NULL,
+    license character varying(128),
+    created_by bigint,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_expert_package_import_pk PRIMARY KEY (id),
+    CONSTRAINT ck_asst_expert_package_import_status CHECK (status IN ('SCANNED', 'REJECTED', 'IMPORTED'))
+);
+
+CREATE INDEX idx_asst_expert_package_import_tenant_time
+    ON public.assistant_expert_package_import USING btree (tenant_id, created_at);
+
+-- 4. 中文注释（重复执行幂等）
+COMMENT ON TABLE public.assistant_expert_package IS '专家包（租户级已装包）：唯一键 (tenant_id, package_id)；重复安装/更新修改本行并切换 current_version，不新增行';
+COMMENT ON COLUMN public.assistant_expert_package.id IS '包记录 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_package.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_package.package_id IS '包标识（plugin.json 的 name；租户内唯一）';
+COMMENT ON COLUMN public.assistant_expert_package.display_name IS '展示名称（可空；界面回落 package_id）';
+COMMENT ON COLUMN public.assistant_expert_package.description IS '包说明（可空，≤1024 字）';
+COMMENT ON COLUMN public.assistant_expert_package.source_kind IS '来源：builtin=内置推荐包，zip=管理员上传 ZIP';
+COMMENT ON COLUMN public.assistant_expert_package.source_url IS '来源地址（可空；内置包填上游仓库地址，不强制联网）';
+COMMENT ON COLUMN public.assistant_expert_package.source_ref IS '来源引用（可空；如 repo@commit 或上传文件名，可追溯用）';
+COMMENT ON COLUMN public.assistant_expert_package.current_version IS '当前生效版本（对应版本快照的 version）';
+COMMENT ON COLUMN public.assistant_expert_package.content_hash IS '当前生效版本的内容指纹（SHA-256；判定是否同一版）';
+COMMENT ON COLUMN public.assistant_expert_package.manifest_json IS '当前生效版本的清单（jsonb；只含白名单字段，未知字段不落库）';
+COMMENT ON COLUMN public.assistant_expert_package.installed_by IS '安装人用户 id';
+COMMENT ON COLUMN public.assistant_expert_package.installed_at IS '首次安装时间';
+COMMENT ON COLUMN public.assistant_expert_package.update_by IS '最近更新人用户 id';
+COMMENT ON COLUMN public.assistant_expert_package.update_time IS '最近更新时间';
+
+COMMENT ON TABLE public.assistant_expert_package_version IS '专家包版本快照（只读）：唯一键 (tenant_id, package_id, content_hash)；files_json 只存声明式文本，脚本/hooks 只存路径/大小/sha256 元数据';
+COMMENT ON COLUMN public.assistant_expert_package_version.id IS '快照 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_package_version.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_package_version.package_id IS '包标识（assistant_expert_package.package_id）';
+COMMENT ON COLUMN public.assistant_expert_package_version.version IS '包版本（plugin.json 的 version）';
+COMMENT ON COLUMN public.assistant_expert_package_version.content_hash IS '内容指纹（SHA-256；按相对路径排序计算，Windows/Linux 一致）';
+COMMENT ON COLUMN public.assistant_expert_package_version.manifest_json IS '版本清单快照（jsonb）';
+COMMENT ON COLUMN public.assistant_expert_package_version.files_json IS '声明式文件快照（jsonb；SKILL.md/agents/*.md/references/JSON/YAML，合计 ≤5 MB；脚本与 hooks 只存路径/大小/sha256 元数据）';
+COMMENT ON COLUMN public.assistant_expert_package_version.scan_json IS '扫描结果快照（jsonb；findings 脱敏，不存密钥原文）';
+COMMENT ON COLUMN public.assistant_expert_package_version.created_by IS '创建人用户 id';
+COMMENT ON COLUMN public.assistant_expert_package_version.created_at IS '快照创建时间（只追加，不更新）';
+
+COMMENT ON TABLE public.assistant_expert_package_import IS '专家包导入/更新流水（只追加，不删改）：记录扫描/拒收/导入结果；拒收且解析不出清单或超限时 package_id 可空';
+COMMENT ON COLUMN public.assistant_expert_package_import.id IS '流水 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_package_import.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_package_import.package_id IS '包标识（可空；拒收且解析不出清单或超限时为空）';
+COMMENT ON COLUMN public.assistant_expert_package_import.original_filename IS '上传的原始文件名（净化后；不存内部存储路径）';
+COMMENT ON COLUMN public.assistant_expert_package_import.zip_sha256 IS '上传 ZIP 的 SHA-256（可空；未完成哈希时为空）';
+COMMENT ON COLUMN public.assistant_expert_package_import.status IS '流水状态：SCANNED=已扫描待确认，REJECTED=硬拒收，IMPORTED=已导入';
+COMMENT ON COLUMN public.assistant_expert_package_import.findings_json IS '扫描发现项（jsonb；硬拒收/需确认/提示；脱敏，不存密钥原文）';
+COMMENT ON COLUMN public.assistant_expert_package_import.license IS '包许可证标识（来自 plugin.json / LICENSE）';
+COMMENT ON COLUMN public.assistant_expert_package_import.created_by IS '操作人用户 id';
+COMMENT ON COLUMN public.assistant_expert_package_import.created_at IS '流水创建时间（只追加，不更新）';
+
+COMMENT ON COLUMN public.assistant_subagent_def.package_id IS '来源专家包 id（可空；NULL=手动/内置等非包导入；配合 package_version 记录来源）';
+COMMENT ON COLUMN public.assistant_subagent_def.package_version IS '来源专家包版本（可空；与 package_id 成对，导入时记录，更新时只改草稿行）';
+COMMENT ON COLUMN public.assistant_skill.package_id IS '来源专家包 id（可空；NULL=非包导入的技能）';
+COMMENT ON COLUMN public.assistant_skill.package_version IS '来源专家包版本（可空；与 package_id 成对）';
+COMMENT ON COLUMN public.assistant_skill.origin_sha256 IS '导入时的正文内容哈希（可空；与当前 sha256 不同即本地已修改；更新包不覆盖）';

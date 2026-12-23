@@ -1074,7 +1074,7 @@ flowchart LR
 | 部署目录 | `config/skills/<名>/SKILL.md` | 中 | 改文件后重启 |
 | 数据库 | `assistant_skill` | 最高 | 能力中心保存后 Redis 广播即时失效 + 30 秒兜底 |
 
-单技能正文上限 **20000 字符**，超了保存直接被拒。内置 10 个技能：`create-mission`、`create-template`、`data-analysis`、`data-reading`、`draft-notice`、`feedback-summary`、`meeting-minutes`、`ppt-outline`、`urge-wording`、`weekly-report`。
+单技能正文上限 **20000 字符**，超了保存直接被拒。内置 30 个技能：10 个业务内嵌（`create-mission`、`create-template`、`data-analysis`、`data-reading`、`draft-notice`、`feedback-summary`、`meeting-minutes`、`ppt-outline`、`urge-wording`、`weekly-report`）+ 4 个文档技能（`docx`、`pdf`、`pptx`、`xlsx`）+ 16 个通用技能（`brainstorming`、`writing-plans`、`executing-plans`、`systematic-debugging`、`verification-before-completion`、`requesting-code-review`、`receiving-code-review`、`writing-skills`、`grill-me`、`grilling`、`grill-with-docs`、`codebase-design`、`first-principles`、`thinking-pre-mortem`、`thinking-second-order`、`thinking-socratic`）。专家包按声明式导入，包内脚本 / hooks 永不执行。
 
 #### 5.9.2 可见性公式
 
@@ -1428,10 +1428,10 @@ shared / disabled ──编辑保存──▶ pending（已发布快照不动）
 | 计费 ai-billing | `ai_config`、`ai_model_price`、`ai_usage`、`ai_provider_access`、`ai_model_health`、`tenant_wallet`、`tenant_wallet_ledger`、`tenant_billing_mode`、`ai_credit_*`、`service_charge_rule`、`wallet_payment_order`、`wallet_alert_state`、`ai_doc_domain` | `ai_credit_plan` 是全局套餐表 |
 | 文件安全 file-security | `file_review`、`file_review_config`、`file_guard_log` | 全部带 `tenant_id` |
 | 系统 system | `sys_user`、`sys_role`、`sys_dept`、`sys_post`、`sys_config`、`sys_dict_*`、`sys_notice`、`sys_oss`、`sys_social`、`sys_logininfor`、`sys_oper_log`、`sys_module`、`sys_module_audit` | `sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_deployment`（部署形态，全局单行）、关联表是全局表 |
-| 助手 assistant | `assistant_conversation`、`assistant_folder`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_memory_auto_task`、`assistant_memory_consolidation_batch`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log`、`assistant_subagent_def`、`assistant_subagent_run`、`assistant_subagent_event`、`assistant_expert_review`、`assistant_web_search_log` | 另有 `agentscope.*` 三张状态表；专家复用 `assistant_subagent_def`（`publish_status` 非空的行），见 5.17 |
+| 助手 assistant | `assistant_conversation`、`assistant_folder`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_memory_auto_task`、`assistant_memory_consolidation_batch`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log`、`assistant_subagent_def`、`assistant_subagent_run`、`assistant_subagent_event`、`assistant_expert_review`、`assistant_web_search_log`、`assistant_expert_package`、`assistant_expert_package_version`、`assistant_expert_package_import` | 另有 `agentscope.*` 三张状态表；专家复用 `assistant_subagent_def`（`publish_status` 非空的行），见 5.17；专家包三张表是已装包 / 版本快照 / 导入流水 |
 | Agent 状态 | `agentscope.agentscope_sessions`、`agentscope.agentscope_snapshots`、`agentscope.agentscope_store` | 独立 schema，AgentScope 框架读写 |
 
-> 规模口径：`backend/script/sql/baseline/` 下有 151 条 `CREATE TABLE`（`01_schema.sql` 144 = public 136 + agentscope 8，`07_analytics.sql` 7；合计 public 143 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
+> 规模口径：`backend/script/sql/baseline/` 下有 154 条 `CREATE TABLE`（`01_schema.sql` 147 = public 139 + agentscope 8，`07_analytics.sql` 7；合计 public 146 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
 
 ### 6.2 租户隔离的三条规则
 
@@ -1785,7 +1785,7 @@ shared / disabled ──编辑保存──▶ pending（已发布快照不动）
 |---:|---|---|---|
 | 1 | `docs/agent-engine.md` L24：`app.agui.default-agent-id` | 过时 | 配置键是 `agentscope.agui.default-agent-id` |
 | 2 | `docs/agent-engine.md` L32-75：装配摘录 | 过时 | 装饰器/工具/中间件签名都变了；以 `AssistantAgentFactory.java:158-400` 为准 |
-| 3 | `docs/agent-engine.md` L112-113：内置 4 个技能 | 过时 | 现有 10 个（见 5.9） |
+| 3 | `docs/agent-engine.md` L112-113：内置 4 个技能 | 过时 | 现有 30 个（见 5.9） |
 | 4 | `docs/agent-engine.md` L129：压缩阈值 60000 / 保留 1/10 | 过时 | 触发线 = `max(4000, 窗口 − min(输出,21000) − 13000)`；尾窗保留最后 1 轮 |
 | 5 | `docs/agent-engine.md` L130：可手动触发压缩 | 过时 | 未找到手动触发端点；管理页只展示压缩账单 |
 | 6 | `docs/agent-engine.md` L140：AgentScope 2.0.3 | 过时 | 实际 `io.agentscope:agentscope-bom:2.1.0-beta2`（28 类事件不变） |

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "academic-paper",
+  "displayName": "学术与论文专家包",
+  "version": "1.0.0",
+  "description": "论文写作导师、文献综述顾问与审稿人视角教练 3 位原创专家 + 8 个学术写作与综述技能",
+  "license": "Apache-2.0",
+  "keywords": [
+    "学术",
+    "论文",
+    "文献综述",
+    "审稿",
+    "投稿"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

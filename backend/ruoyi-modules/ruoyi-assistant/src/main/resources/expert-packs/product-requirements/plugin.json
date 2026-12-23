@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "product-requirements",
+  "displayName": "产品与需求专家包",
+  "version": "1.0.0",
+  "description": "需求澄清师、产品策略师与决策红队 3 位原创专家 + 12 个产品需求与策略技能",
+  "license": "Apache-2.0",
+  "keywords": [
+    "产品",
+    "需求",
+    "PRD",
+    "路线图",
+    "PMF"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

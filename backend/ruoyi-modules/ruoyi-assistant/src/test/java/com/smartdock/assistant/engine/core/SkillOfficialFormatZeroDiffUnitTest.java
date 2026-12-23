@@ -2,6 +2,7 @@ package com.smartdock.assistant.engine.core;
 
 import io.agentscope.core.skill.AgentSkill;
 import io.agentscope.core.skill.repository.FileSystemSkillRepository;
+import com.smartdock.assistant.support.BuiltinSkillCatalog;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -75,8 +76,10 @@ class SkillOfficialFormatZeroDiffUnitTest {
         copySkillsTree(base);
         try (FileSystemSkillRepository repo = new FileSystemSkillRepository(base, false)) {
             List<AgentSkill> loaded = repo.getAllSkills();
-            assertThat(loaded).as("官方仓装载技能数 = 内嵌表 10 条 + Q14 文档技能 4 条")
-                .hasSize(SkillAssets.SKILLS.size() + DocumentSkillCatalog.DOC_SKILLS.size());
+            assertThat(loaded).as("官方仓装载技能数 = 内嵌表 10 条 + Q14 文档技能 4 条 + 二期之三通用技能 16 条")
+                .hasSize(SkillAssets.SKILLS.size() + DocumentSkillCatalog.DOC_SKILLS.size()
+                    + BuiltinSkillCatalog.GENERAL_SKILL_IDS.size());
+            assertThat(loaded).as("classpath 技能总数钉死为 30（新增 / 丢失技能必须改这里）").hasSize(30);
             for (SkillAssets.Skill src : SkillAssets.SKILLS) {
                 AgentSkill s = repo.getSkill(src.id());
                 assertThat(s).as("官方仓能按名取技能 %s", src.id()).isNotNull();
@@ -103,6 +106,21 @@ class SkillOfficialFormatZeroDiffUnitTest {
                 assertThat(s.getSkillContent()).as("文档技能 %s 正文", doc.id()).isNotBlank();
                 assertThat(String.valueOf(s.getMetadata().getOrDefault("moduleKey", "")))
                     .as("文档技能 %s 为核心能力、不挂业务模块", doc.id()).isEmpty();
+            }
+            // 二期之三（板 Q3-1 / Q8-1）：16 个通用技能随 jar 内置只读层，官方管线必须按目录名装载、
+            // 默认 member 档（成员可取用）、带中文 displayName 与版本号
+            for (String id : BuiltinSkillCatalog.GENERAL_SKILL_IDS) {
+                AgentSkill s = repo.getSkill(id);
+                assertThat(s).as("官方仓能按名取通用技能 %s", id).isNotNull();
+                assertThat(s.getName()).isEqualTo(id);
+                assertThat(s.getDescription()).as("通用技能 %s description", id).isNotBlank();
+                assertThat(String.valueOf(s.getMetadata().get("displayName")))
+                    .as("通用技能 %s displayName", id).isNotBlank();
+                assertThat(ROLE_LEVELS.get(String.valueOf(s.getMetadata().get("minRole"))))
+                    .as("通用技能 %s minRole 档位", id).isEqualTo(0);
+                assertThat(String.valueOf(s.getMetadata().getOrDefault("version", "")))
+                    .as("通用技能 %s version", id).isEqualTo("1.0.0");
+                assertThat(s.getSkillContent()).as("通用技能 %s 正文", id).isNotBlank();
             }
         } finally {
             deleteRecursively(base);
@@ -131,6 +149,14 @@ class SkillOfficialFormatZeroDiffUnitTest {
             String md = skillText(doc.id()).replace("\r\n", "\n");
             assertThat(md).startsWith("---\nname: " + doc.id() + "\n");
             assertThat(md).doesNotContain("triggers:");
+        }
+        // 二期之三 16 个通用技能：name 必须等于目录名（官方装载按目录名取技能），版本与最低角色钉死
+        for (String id : BuiltinSkillCatalog.GENERAL_SKILL_IDS) {
+            String md = skillText(id).replace("\r\n", "\n");
+            assertThat(md).as("通用技能 %s name 首行", id).startsWith("---\nname: " + id + "\n");
+            assertThat(md).as("通用技能 %s version", id).contains("version: \"1.0.0\"");
+            assertThat(md).as("通用技能 %s minRole", id).contains("minRole: member");
+            assertThat(md).as("通用技能 %s 不得带触发词块", id).doesNotContain("triggers:");
         }
     }
 

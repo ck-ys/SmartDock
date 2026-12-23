@@ -1,0 +1,68 @@
+# NOTICE — 产品与需求专家包（product-requirements）
+
+- 包版本：1.0.0
+- 来源快照日期：2026-12-23
+- 包整体许可：Apache-2.0
+- 生成方式：内置推荐专家包（随应用提供，管理员确认安装后进入租户）
+
+## 内容来源
+
+### 专家定义
+3 位专家为本项目原创中文提示词（Apache-2.0），按「职责 + 方法框架 + 输出格式 + 边界与不做」设计，未从上游逐字复制。
+
+### 技能清单
+| 技能 | 来源 | 上游路径 | 许可 | 处理方式 |
+|---|---|---|---|---|
+| `writing-prds` | `RefoundAI/lenny-skills` | `skills/writing-prds/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `roadmap-prioritization` | `RefoundAI/lenny-skills` | `skills/roadmap-prioritization/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `defining-product-strategy` | `RefoundAI/lenny-skills` | `skills/defining-product-strategy/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `evaluating-trade-offs` | `RefoundAI/lenny-skills` | `skills/evaluating-trade-offs/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `high-stakes-decisions` | `RefoundAI/lenny-skills` | `skills/high-stakes-decisions/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `product-experiments` | `RefoundAI/lenny-skills` | `skills/product-experiments/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `measuring-pmf` | `RefoundAI/lenny-skills` | `skills/measuring-pmf/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `positioning` | `RefoundAI/lenny-skills` | `skills/positioning/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `user-onboarding-activation` | `RefoundAI/lenny-skills` | `skills/user-onboarding-activation/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `written-communication` | `RefoundAI/lenny-skills` | `skills/written-communication/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `product-reviews` | `RefoundAI/lenny-skills` | `skills/product-reviews/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `stakeholder-alignment` | `RefoundAI/lenny-skills` | `skills/stakeholder-alignment/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+
+## 修改说明
+
+技能 frontmatter 重写为 SmartDock 格式；上游 evals/、scripts/ 未收录；references 仅复制 .md（去除上游参考文本中的零宽连接符）。原创专家不含上游文本。
+
+## 许可证说明
+
+本包整体与原创专家采用 Apache-2.0；上游技能文件保留其 MIT 许可，MIT 许可证原文见下。
+
+## 上游仓库与 commit
+
+- `https://github.com/RefoundAI/lenny-skills` @ `13598cc54e09399bc1bc1398b0fca284110efb2f`（MIT）
+
+## 第三方许可证原文
+
+### RefoundAI/lenny-skills（MIT）
+
+```text
+MIT License
+
+Copyright (c) 2025 Refound AI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "health-medical",
+  "displayName": "健康与医疗专家包",
+  "version": "1.0.0",
+  "description": "健康科普顾问、医学文献助手与医疗运营顾问 3 位原创专家 + 8 个健康医疗流程与文献技能（审慎版）",
+  "license": "Apache-2.0",
+  "keywords": [
+    "健康",
+    "医疗",
+    "医学科普",
+    "医学文献",
+    "医疗运营"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

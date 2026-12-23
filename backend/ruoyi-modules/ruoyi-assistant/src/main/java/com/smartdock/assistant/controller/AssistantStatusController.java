@@ -14,6 +14,7 @@ import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.query.AssistantStatusContextService;
 import com.smartdock.assistant.service.AssistantSkillVisibilityService;
 import com.smartdock.assistant.support.PlatformAdminResolver;
+import com.smartdock.assistant.support.BuiltinSkillCatalog;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.vo.WorkspaceAdminInfoVo;
 import com.smartdock.assistant.engine.workspace.WorkspaceJanitor;
@@ -145,8 +146,10 @@ public class AssistantStatusController extends BaseController {
             }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", s.id());
+            row.put("generalBuiltin", BuiltinSkillCatalog.GENERAL_SKILL_IDS.contains(s.id()));
             row.put("name", s.name());
             row.put("desc", s.description());
+            row.put("version", resolveVersion(s.id(), s.version()));
             // 三审回修 P2（dsflash）：admin 档如实透出（旧二元映射会把 admin 压成 publisher）
             row.put("minRole", s.minRole() == 0 ? "member" : s.minRole() == 2 ? "admin" : "publisher");
             // 平台转向 Q6-1（2026-12-15）：模块未开不再隐藏，标灰并写明依赖；核心技能恒 available=true
@@ -170,6 +173,17 @@ public class AssistantStatusController extends BaseController {
             out.add(row);
         }
         return R.ok(out);
+    }
+
+    /** 补充工单 C1：在线行版本非空优先，否则 classpath 内置版本，都没有给 null（不编造）。 */
+    private static String resolveVersion(String skillId, String onlineVersion) {
+        if (onlineVersion != null && !onlineVersion.isBlank()) {
+            return onlineVersion.trim();
+        }
+        return BuiltinSkillCatalog.readClasspathSkill(
+                AssistantStatusController.class.getClassLoader(), skillId)
+            .map(BuiltinSkillCatalog.BuiltinSkillMeta::version)
+            .orElse(null);
     }
 
     /**
@@ -411,7 +425,7 @@ public class AssistantStatusController extends BaseController {
                                boolean given, String why) {
     }
 
-    /** tool-scene 回包：该场景的 given / hidden / why ＋ 现成的行（given ∪ hidden = 全量 16 项，不掉工具） */
+    /** tool-scene 回包：该场景的 given / hidden / why ＋ 现成的行（given ∪ hidden = 全量 23 项，不掉工具） */
     public record ToolSceneVo(String scene, String title, List<String> given, List<String> hidden,
                               List<String> why, List<ToolSceneRow> rows) {
     }

@@ -256,7 +256,7 @@ public final class DatabaseSkillRepository implements AgentSkillRepository {
      * 「什么时候用这个技能」的唯一依据，凭空补一句等于伪造语义；跳过并计数才是诚实的。</p>
      */
     static AgentSkill toSkill(AssistantSkill row) {
-        return AgentSkill.builder()
+        AgentSkill.Builder builder = AgentSkill.builder()
             .name(row.getSkillId())
             .description(row.getDescription() == null ? "" : row.getDescription())
             .skillContent(row.getBody())
@@ -270,9 +270,12 @@ public final class DatabaseSkillRepository implements AgentSkillRepository {
             .putMetadata("moduleKey",
                 row.getModuleKey() == null || row.getModuleKey().isBlank()
                     ? ModuleKeys.CORE : row.getModuleKey())
-            .putMetadata("origin", "database")
-            .source("database")
-            .build();
+            .putMetadata("origin", "database");
+        // 补充工单 C1：在线行版本号；空白视为未填（不编造）
+        if (row.getVersion() != null && !row.getVersion().isBlank()) {
+            builder.putMetadata("version", row.getVersion().trim());
+        }
+        return builder.source("database").build();
     }
 
     /** minRole 串→档位（缺失/非法=member 全员，与 frontmatter minRoleOf 同口径） */
