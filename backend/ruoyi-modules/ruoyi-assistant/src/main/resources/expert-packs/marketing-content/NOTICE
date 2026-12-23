@@ -1,0 +1,68 @@
+# NOTICE — 市场与内容专家包（marketing-content）
+
+- 包版本：1.0.0
+- 来源快照日期：2026-12-23
+- 包整体许可：Apache-2.0
+- 生成方式：内置推荐专家包（随应用提供，管理员确认安装后进入租户）
+
+## 内容来源
+
+### 专家定义
+3 位专家为本项目原创中文提示词（Apache-2.0）；技能方法参考 `coreyhaines31/marketingskills`（MIT），未复制上游专家（上游无专家定义）。
+
+### 技能清单
+| 技能 | 来源 | 上游路径 | 许可 | 处理方式 |
+|---|---|---|---|---|
+| `content-strategy` | `coreyhaines31/marketingskills` | `skills/content-strategy/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `copywriting` | `coreyhaines31/marketingskills` | `skills/copywriting/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `copy-editing` | `coreyhaines31/marketingskills` | `skills/copy-editing/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `offers` | `coreyhaines31/marketingskills` | `skills/offers/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `pricing` | `coreyhaines31/marketingskills` | `skills/pricing/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `emails` | `coreyhaines31/marketingskills` | `skills/emails/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `launch` | `coreyhaines31/marketingskills` | `skills/launch/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `seo-audit` | `coreyhaines31/marketingskills` | `skills/seo-audit/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `social` | `coreyhaines31/marketingskills` | `skills/social/SKILL.md` | MIT | 正文基于上游原文（保留核心流程；frontmatter 重写 + 中文说明 + 正文裁剪（未收录：Short-Form Video (TikTok, Reels, Shorts)、Task-Specific Questions、Related Skills）） |
+| `ab-testing` | `coreyhaines31/marketingskills` | `skills/ab-testing/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `ads` | `coreyhaines31/marketingskills` | `skills/ads/SKILL.md` | MIT | 正文基于上游原文（保留核心流程；frontmatter 重写 + 中文说明 + 正文裁剪（未收录：Landing Page Alignment (the headline-mirror trick)、Reporting & Analysis、Platform Setup、Google RSA Output Spec (mandatory when generating RSAs)、Audit & Recommendation Guardrails、Common Mistakes to Avoid、Task-Specific Questions、Tool Integrations、Related Skills）） |
+| `analytics` | `coreyhaines31/marketingskills` | `skills/analytics/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+
+## 修改说明
+
+技能 frontmatter 重写为 SmartDock 格式；上游 evals/、scripts/（如 screen-counts.mjs）未收录；references 仅复制 .md。原创专家未从上游逐字复制。
+
+## 许可证说明
+
+本包整体与原创专家采用 Apache-2.0；上游技能文件保留其 MIT 许可，MIT 许可证原文见下。
+
+## 上游仓库与 commit
+
+- `https://github.com/coreyhaines31/marketingskills` @ `52e78c716af775e50b80f72025413872aa0b09b5`（MIT）
+
+## 第三方许可证原文
+
+### coreyhaines31/marketingskills（MIT）
+
+```text
+MIT License
+
+Copyright (c) 2025 Corey Haines
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+

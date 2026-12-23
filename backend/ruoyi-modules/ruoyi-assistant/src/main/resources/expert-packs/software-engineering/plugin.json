@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "software-engineering",
+  "displayName": "软件工程专家包",
+  "version": "1.0.0",
+  "description": "代码审查、安全、测试、无障碍与 Web 性能五位工程专家 + 12 个可复用工程实践技能",
+  "license": "MIT",
+  "keywords": [
+    "软件工程",
+    "代码审查",
+    "安全",
+    "测试",
+    "无障碍",
+    "性能"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

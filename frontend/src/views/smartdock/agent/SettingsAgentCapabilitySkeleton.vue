@@ -5,6 +5,33 @@
     </header>
     <p class="sk-desc">{{ meta.desc }}</p>
 
+    <!-- 技能分节新增「技能库 / 专家包」页签（成员只读也可见专家包；不新增导航项 / 路由 / 菜单） -->
+    <div v-if="section === 'skills'" class="sk-tabs" role="tablist" aria-label="技能">
+      <button
+        type="button"
+        role="tab"
+        class="sk-tab"
+        :class="{ 'is-on': skillTab === 'library' }"
+        :style="tabStyle(skillTab === 'library')"
+        :aria-selected="skillTab === 'library' ? 'true' : 'false'"
+        @click="skillTab = 'library'"
+      >
+        {{ libraryTabText }}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="sk-tab"
+        :class="{ 'is-on': skillTab === 'package' }"
+        :style="tabStyle(skillTab === 'package')"
+        :aria-selected="skillTab === 'package' ? 'true' : 'false'"
+        @click="skillTab = 'package'"
+      >
+        {{ packageTabText }}
+      </button>
+    </div>
+
+    <template v-if="section !== 'skills' || skillTab === 'library'">
     <div class="sk-bar">
       <el-input
         v-model="query"
@@ -57,6 +84,10 @@
     />
 
     <p class="sk-foot">{{ countText }}</p>
+    </template>
+    <template v-if="section === 'skills'">
+      <ExpertPackagePanel :key="`expert-package:${scope}:${scopeEpoch}`" v-show="skillTab === 'package'" :can-manage="canEditSkillPerm" @switch-to-skills="skillTab = 'library'" @count="packageCount = $event" />
+    </template>
   </section>
 </template>
 
@@ -114,6 +145,7 @@ import {
 import SettingsSkillList from './settingsCapability/SettingsSkillList.vue';
 import SettingsToolList from './settingsCapability/SettingsToolList.vue';
 import SettingsMcpList from './settingsCapability/SettingsMcpList.vue';
+import ExpertPackagePanel from './expertPackage/ExpertPackagePanel.vue';
 
 const props = defineProps<{
   section: 'skills' | 'tools' | 'mcp';
@@ -196,6 +228,10 @@ const emptyText = computed(() => {
 });
 
 const query = ref('');
+/** 技能分节页签：技能库（原生清单）/ 专家包；成员只读也可见专家包 */
+const skillTab = ref<'library' | 'package'>('library');
+/** 专家包已安装个数（由面板加载后回传；未加载 / 读取失败 = null，页签不显示数字） */
+const packageCount = ref<number | null>(null);
 const loading = ref(false);
 const loaded = ref(false);
 const error = ref('');
@@ -222,6 +258,27 @@ const totalCount = computed(() => {
   if (props.section === 'tools') return toolRows.value.length;
   return mcpRows.value.length;
 });
+
+/** 技能库页签计数 = 工具栏「x / y 项」里的 y（同一来源）；技能清单未读出时不显示数字 */
+const libraryTabText = computed(() => {
+  const known = loaded.value && !error.value;
+  return known ? `技能库 ${totalCount.value}` : '技能库';
+});
+/** 专家包页签计数 = 已安装专家包个数；面板未加载 / 失败（null）时不显示数字 */
+const packageTabText = computed(() =>
+  packageCount.value === null ? '专家包' : `专家包 ${packageCount.value}`
+);
+/** 页签选中态（加粗 + 2px 主色下划线；未选中常规灰字无底色）——内联关键值便于单测拿到计算样式 */
+function tabStyle(on: boolean): Record<string, string> {
+  return {
+    fontWeight: on ? '700' : '400',
+    borderBottomWidth: '2px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: on ? 'var(--el-color-primary)' : 'transparent',
+    color: on ? 'var(--app-text)' : 'var(--app-muted)',
+    background: 'transparent'
+  };
+}
 
 const filteredCount = computed(() => {
   if (props.section === 'skills') return filteredSkills.value.length;
@@ -364,6 +421,8 @@ watch(
   () => {
     seq += 1;
     query.value = '';
+    skillTab.value = 'library';
+    packageCount.value = null;
     skillRows.value = [];
     toolRows.value = [];
     mcpRows.value = [];
@@ -414,6 +473,37 @@ onBeforeUnmount(() => {
     font-size: var(--dcs-font-2xl);
     font-weight: 600;
     color: var(--app-text);
+  }
+}
+.sk-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  flex: none;
+  gap: 16px;
+  min-width: 0;
+}
+.sk-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--dcs-radius-xs);
+  background: transparent;
+  color: var(--app-muted);
+  font-size: var(--dcs-font-sm);
+  font-family: inherit;
+  font-weight: 400;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &.is-on {
+    border-bottom-color: var(--el-color-primary);
+    color: var(--app-text);
+    font-weight: 600;
   }
 }
 .sk-desc {
@@ -492,12 +582,19 @@ onBeforeUnmount(() => {
   .sk {
     padding: 12px;
   }
+  .sk-tab {
+    min-height: 44px;
+    min-width: 44px;
+  }
   .sk-search {
     flex-basis: 100%;
     max-width: none;
   }
   .sk-count {
     margin-left: 0;
+  }
+  .sk-bar :deep(.el-button) {
+    min-height: 44px;
   }
 }
 </style>

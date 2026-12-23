@@ -2378,8 +2378,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
   }
 
   /** 须知门放行（同意后原问题自动继续）。思考链路批(1008)：同意结果按用户落
-   *  localStorage（同源派生键）——此前只存内存，每次刷新/重开浏览器首问必再弹门 */
-  function gateOk() {
+   *  localStorage（同源派生键）——此前只存内存，每次刷新/重开浏览器首问必再弹门。
+   *  fwd：挂起期间未发出的请求级标记（如专家模式首条消息的 expertId）随放行重发带上 */
+  function gateOk(fwd: Record<string, unknown> = {}) {
     // B2：加载期先把须知门放行记下来，别把挂起的问题清空后发不出去
     if (shouldBlockSendForOpening(state.opening)) {
       toast(OPENING_BLOCKED_MSG, 'info');
@@ -2396,7 +2397,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     const q = state.gatePendQ;
     state.gatePendQ = '';
     if (q) {
-      send(q);
+      send(q, '', fwd);
     }
   }
 

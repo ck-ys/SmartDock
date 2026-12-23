@@ -1,0 +1,68 @@
+# NOTICE — 软件工程专家包（software-engineering）
+
+- 包版本：1.0.0
+- 来源快照日期：2026-12-23
+- 包整体许可：MIT
+- 生成方式：内置推荐专家包（随应用提供，管理员确认安装后进入租户）
+
+## 内容来源
+
+### 专家定义
+5 位专家来自 `addyosmani/agent-skills`（MIT），正文逐字保留，frontmatter 增补中文 displayName 与中文 description。
+
+### 技能清单
+| 技能 | 来源 | 上游路径 | 许可 | 处理方式 |
+|---|---|---|---|---|
+| `api-and-interface-design` | `addyosmani/agent-skills` | `skills/api-and-interface-design/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `code-review-and-quality` | `addyosmani/agent-skills` | `skills/code-review-and-quality/SKILL.md` | MIT | 正文基于上游原文（保留核心流程；frontmatter 重写 + 中文说明 + 正文裁剪（未收录：Common Rationalizations、Red Flags、Verification）） |
+| `code-simplification` | `addyosmani/agent-skills` | `skills/code-simplification/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `debugging-and-error-recovery` | `addyosmani/agent-skills` | `skills/debugging-and-error-recovery/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `documentation-and-adrs` | `addyosmani/agent-skills` | `skills/documentation-and-adrs/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `git-workflow-and-versioning` | `addyosmani/agent-skills` | `skills/git-workflow-and-versioning/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `incremental-implementation` | `addyosmani/agent-skills` | `skills/incremental-implementation/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `performance-optimization` | `addyosmani/agent-skills` | `skills/performance-optimization/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `planning-and-task-breakdown` | `addyosmani/agent-skills` | `skills/planning-and-task-breakdown/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `security-and-hardening` | `addyosmani/agent-skills` | `skills/security-and-hardening/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `spec-driven-development` | `addyosmani/agent-skills` | `skills/spec-driven-development/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `test-driven-development` | `addyosmani/agent-skills` | `skills/test-driven-development/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+
+## 修改说明
+
+技能 frontmatter 重写为 SmartDock 格式；上游 evals/、scripts/、hooks/MCP 声明未收录；references 仅复制 .md（环境变量示例由 process.env 改为 readEnv(...)，避免误触疑似密钥扫描器）；包内文本去除零宽/双向控制字符。专家正文逐字保留。
+
+## 许可证说明
+
+本包根 LICENSE 为上游 MIT 许可证原文（Copyright (c) 2025 Addy Osmani）。
+
+## 上游仓库与 commit
+
+- `https://github.com/addyosmani/agent-skills` @ `702dac3bb2282d8c88c003acb15070e21331cd08`（MIT）
+
+## 第三方许可证原文
+
+### addyosmani/agent-skills（MIT）
+
+```text
+MIT License
+
+Copyright (c) 2025 Addy Osmani
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+

@@ -303,7 +303,7 @@ public R<Void> publish(@PathVariable Long taskId) {
 
 这一章按域讲：**这个域是干什么的 → 代码在哪 → 有哪些接口 → 核心类和方法 → 一条主流程 → 关键点**。
 
-> 接口口径：全仓 `ruoyi-modules` 下共 106 个 Controller、651 个 `@*Mapping` 方法（含 assistant 的 35 个 Controller、216 个方法，2026-12-19 统计）。本章不逐条抄 651 个方法，而是按"控制器 + 主流程"给地图；要查某个具体端点，按表里的 Controller 类名全局搜索即可。
+> 接口口径：全仓 `ruoyi-modules` 下共 108 个 Controller、674 个方法级 `@*Mapping`（含 assistant 的 37 个 Controller、204 个；按 `src/main` 下 `*Controller.java` 的方法级映射注解现数，2026-12-22）。本章不逐条抄这 674 个方法，而是按"控制器 + 主流程"给地图；要查某个具体端点，按表里的 Controller 类名全局搜索即可。
 
 ### 4.1 画像引擎（profile）
 
@@ -873,34 +873,37 @@ URL path variable  >  X-Agent-Id header  >  forwardedProps.agentId  >  agentscop
 
 #### 5.4.1 十道闸（顺序不能乱）
 
-| # | 闸 | 方法/行号 | 检查什么 | 失败返回 |
+| # | 闸 | 方法 | 检查什么 | 失败返回 |
 |---:|---|---|---|---|
-| 1 | 登录 | `resolve` L68-76 | Bearer token → `LoginHelper.getLoginUser(token)` | 401 |
-| 2 | 助手权限 | L84-89 | `LoginHelper.isSuperAdmin` 或权限集含 `*:*:*` / `smartdock:assistant:use` | 403「角色未开通」 |
-| 3 | 租户解析 | L95 / `resolveTenantId` L352 | 超管动态租户（Redis 键）优先，否则登录快照租户 | 回退快照，不阻断 |
-| 4 | 输入体积 | L100 `inputGuard.validate` | 最后一条 user 消息 > 16000 字符 | 400 |
-| 5 | 租户开关 | L103 `configService.assertOpen` | 租户是否开通助手 | 403；PG 异常 503 |
-| 6 | 用户禁用 | L107 `quotaService.assertEnabled` | 用户是否被单独暂停 | 403 |
-| 7 | 日回合限额 | L127 `dailyQuota.tryTurn` | 单人覆盖 > 租户默认；积分模式跳过（除非急停） | 429/503 |
-| 8 | 日预算 | L138-139 `dailyQuota.checkBudget` | 纯钱包必查；有订阅时仅当余额兜底开关打开才查（兜底会动钱包） | 429 |
-| 9 | 准入闸 | L128 `admissionGate.admit` | Redis 滑窗：租户/全站活跃双限 | 429 |
-| 10 | 持久化 | L130 `persistUserSide` | thread 首绑 + run 登记 + user 消息落库 | 异主 403；PG 故障降级继续 |
+| 1 | 登录 | `resolve` 开头 | Bearer token → `LoginHelper.getLoginUser(token)` | 401 |
+| 2 | 助手权限 | 紧随登录校验 | `LoginHelper.isSuperAdmin` 或权限集含 `*:*:*` / `smartdock:assistant:use` | 403「角色未开通」 |
+| 3 | 租户解析 | `resolveTenantId` | 超管动态租户（Redis 键）优先，否则登录快照租户 | 回退快照，不阻断 |
+| 4 | 输入体积 | `inputGuard.validate` | 最后一条 user 消息 > 16000 字符 | 400 |
+| 5 | 租户开关 | `configService.assertOpen` | 租户是否开通助手 | 403；PG 异常 503 |
+| 6 | 用户禁用 | `quotaService.assertEnabled` | 用户是否被单独暂停 | 429 |
+| 7 | 日回合限额 | `dailyQuota.tryTurn` | 按租户默认（个人额度覆盖只留档展示，只有显式「无限」标记生效，租户急停仍优先）；积分模式跳过（除非急停） | 429/503 |
+| 8 | 日预算 | `dailyQuota.checkBudget` | 纯钱包必查；有订阅时仅当余额兜底开关打开才查（兜底会动钱包） | 429 |
+| 9 | 准入闸 | `admissionGate.admit` | Redis 滑窗：租户/全站活跃双限 | 429/503 |
+| 10 | 持久化 | `persistUserSide` | thread 首绑 + run 登记 + user 消息落库 | 异主 403；PG 故障降级继续（带专家、或带项目工作区文件夹的请求不降级，回 503） |
+
+**表外还有两处也会拒绝请求**：第 4 道之后的「子会话只读」（`SubagentReadOnlyGuard.assertNotSubagentThread`——子体的线程不能当根会话用，403），和第 7 道之后、按积分计费时的「个人积分」（`quotaService.assertPersonalCredits`，429）。它们没有单独占一行，排障时别漏。
 
 **为什么第 7 道要单独处理积分模式**：积分订阅租户的"回合数"不再是成本闸，套餐积分才是；但管理员把回合上限配成 0（急停）时仍要拦，所以条件写成 `!creditsMode || roundLimit <= 0`，不能简单跳过。
 
 **失败补偿**：第 7 道之后任何一道失败，`catch` 里会 `refundTurn` 把刚扣的回合退掉（积分模式不退，因为本来就没扣）。这个细节决定"被拒的请求不消耗额度"。
 
-**为什么第 8 道要看余额兜底开关**：积分订阅原本整段跳过日预算，前提是"钱包不动账、预算 SUM 恒不增长"；两层账本后兜底开关打开时缺口会扣钱包，这个前提不成立，所以条件改为 `dailyBudgetApplies(limits) = !creditsMode || walletFallback`（`AssistantUserQuotaService` 静态方法，主链/追问侧车/自动运行三处共用）。
+**为什么第 8 道要看余额兜底开关**：积分订阅原本整段跳过日预算，前提是"钱包不动账、预算 SUM 恒不增长"；两层账本后兜底开关打开时缺口会扣钱包，这个前提不成立，所以条件改为 `dailyBudgetApplies(limits) = !creditsMode || walletFallback`（`AssistantUserQuotaService` 静态方法，主链/追问侧车/自动运行/回合结束后自动记（`AssistantMemoryAutoService`）/记忆自动整理（`AssistantMemoryConsolidationService`）五处共用）。
 
 #### 5.4.2 十道闸之后的"副作用"
 
-通过门禁后，resolver 还要做五件事：
+通过门禁后，resolver 还要做六件事：
 
-1. **身份桥**：`AssistantIdentityHolder.set(user, threadId, runId)`（L143）。稍后框架在同一个 worker 线程里调 `agentFactory::createFromLogin`，工厂从这个 ThreadLocal 取身份——因为响应式线程没有 Sa-Token 上下文。
-2. **写会话级 Holder**：思考档 `AssistantThinkingTierHolder`、模型选择 `AssistantModelChoiceHolder`、联网 `AssistantWebSearchHolder`、提问自动继续 `AssistantAskPrefHolder`、自主权 `AssistantAutonomyHolder`、技能 `AssistantSkillHolder`（L150-203）。这些值**逐请求**从 `forwardedProps` 读，下一次请求可以完全不同。
-3. **处理计划卡决定**：`planDecision=confirm/cancel/adjust` → `planSignal.decide`（L163-192）。如果 confirm 抢不到卡（旧卡/第二次点），条件收尾 run 并退回合，抛 409「这张计划卡已经处理过了」。
-4. **手动技能使用统计**：用户从胶囊选技能也是"取用"，`skillUsageService.record`（L212-218）；HITL 续跑带 `resume` 时不重复记。
-5. **缓存失效判定**：模型选择/自选范围/自主权/租户装配指纹任一变化（旧接口显式联网停用同样计入）→ `ThreadSessionManager.removeSession("t:租户:用户", threadId)`（L243-260），下一请求重建 agent；权限面变化额外打 `markRuleInstallPending`，让工厂把新规则装回旧会话 state。
+1. **身份桥**：`AssistantIdentityHolder.set(user, threadId, runId, workspaceScope)`。稍后框架在同一个 worker 线程里调 `agentFactory::createFromLogin`，工厂从这个 ThreadLocal 取身份——因为响应式线程没有 Sa-Token 上下文。
+2. **写会话级 Holder**：思考档 `AssistantThinkingTierHolder`、模型选择 `AssistantModelChoiceHolder`、联网 `AssistantWebSearchHolder`、提问自动继续 `AssistantAskPrefHolder`、自主权 `AssistantAutonomyHolder`、技能 `AssistantSkillHolder`。这些值**逐请求**从 `forwardedProps` 读，下一次请求可以完全不同。唯一的例外是绑定了专家的会话：专家快照里带思考档时以快照为准（`applyExpertThinkTier`），请求上行的档位盖不过它（见 5.17）。
+3. **绑定专家**（专家模式一期；实际发生在第 10 道闸 `persistUserSide` 内部、身份桥之前，这里按主题列在一起）：首条消息带了 `forwardedProps.expertId` 时严格解析（`ExpertIdParser`；带了却解析不出直接 400，不当普通会话跑），再随用户消息进 `RunLedgerService.persistUserRound(…, expertId)`，在同一事务里写到会话行的 `expert_id`；之后每一轮按会话行装配专家（见 5.17）。
+4. **处理计划卡决定**：`planDecision=confirm/cancel/adjust` → `planSignal.decide`。如果 confirm 抢不到卡（旧卡/第二次点），条件收尾 run 并退回合，抛 409「这张计划卡已经处理过了，请刷新后再试」。
+5. **手动技能使用统计**：用户从胶囊选技能也是"取用"，`skillUsageService.record`；HITL 续跑带 `resume` 时不重复记。
+6. **缓存失效判定**：模型选择/自选范围/自主权/租户装配指纹任一变化（旧接口显式联网停用同样计入）→ `ThreadSessionManager.removeSession("t:租户:用户", threadId)`，下一请求重建 agent；权限面变化额外打 `markRuleInstallPending`，让工厂把新规则装回旧会话 state。
 
 #### 5.4.3 一个容易忽略的租户口径
 
@@ -957,6 +960,12 @@ flowchart LR
 | 14 | 若权限面变化，`replacePermissionContext` 把新规则装回旧会话持久化 state | L389-400 |
 
 **第 13 步里的 sysPrompt 裁剪**：`PromptAssets.filterCheatsheet` + `filterDiscipline` 会按"实际注册成功的工具名"裁掉速查卡里不存在的工具。原因很实在：AgentScope 对未注册工具默认 ASK，模型如果照着提示词幻觉调用一个不存在的工具，会弹出一张死卡。所以提示词和注册面必须同源。
+
+**绑定了专家的会话怎么装配（专家模式一期，2026-12-21）**：`create(...)` 一进来先 `resolveExpertSnapshot`——按会话行的 `assistant_conversation.expert_id` 取专家，`AssistantExpertService.verifySnapshot` 校验发布快照的 sha256，校验失败抛业务异常、不回落到实时行；会话没绑专家时，模型与工具照上面的 14 步走、一行不改（只有提示词末尾多一段会话文件夹的 `AGENTS.md`，见下面「提示词」）。有快照时三处改道：
+
+- **模型**：快照里写了 `modelConfigId` 就用它（`modelFactory.resolveConfigById`），没写才走第 1 步的选择链。
+- **工具**：第 8–11 步注册完的终集再过一道 `ExpertAssemblyPolicy.allowedToolNames`，只做交集、只减不增。`readonly`（表单的「仅只读」）= 平台只读保留清单 `PLATFORM_READ_ONLY_TOOLS`（`view_skill` / `load_skill_through_path` / `read_file` / `grep_files` / `glob_files`）加业务侧只读工具；`custom` = 表单里勾的白名单；其它值不裁。第 11 步的租户只读模式也从同一份常量取——全站只有一个「只读」的意思。
+- **提示词**：`rootSystemPrompt` = 基础提示词 + 专家人设 + 会话文件夹根目录的 `AGENTS.md`（只读、最多 4KB、不跟符号链接，`SubagentPrompts.readConventions`）。最后这一段对**所有**根会话生效（自动读取），文件夹里没有这个文件时提示词与旧版逐字相同。
 
 ### 5.7 模型装饰器链：六层套娃
 
@@ -1065,7 +1074,7 @@ flowchart LR
 | 部署目录 | `config/skills/<名>/SKILL.md` | 中 | 改文件后重启 |
 | 数据库 | `assistant_skill` | 最高 | 能力中心保存后 Redis 广播即时失效 + 30 秒兜底 |
 
-单技能正文上限 **20000 字符**，超了保存直接被拒。内置 10 个技能：`create-mission`、`create-template`、`data-analysis`、`data-reading`、`draft-notice`、`feedback-summary`、`meeting-minutes`、`ppt-outline`、`urge-wording`、`weekly-report`。
+单技能正文上限 **20000 字符**，超了保存直接被拒。内置 30 个技能：10 个业务内嵌（`create-mission`、`create-template`、`data-analysis`、`data-reading`、`draft-notice`、`feedback-summary`、`meeting-minutes`、`ppt-outline`、`urge-wording`、`weekly-report`）+ 4 个文档技能（`docx`、`pdf`、`pptx`、`xlsx`）+ 16 个通用技能（`brainstorming`、`writing-plans`、`executing-plans`、`systematic-debugging`、`verification-before-completion`、`requesting-code-review`、`receiving-code-review`、`writing-skills`、`grill-me`、`grilling`、`grill-with-docs`、`codebase-design`、`first-principles`、`thinking-pre-mortem`、`thinking-second-order`、`thinking-socratic`）。专家包按声明式导入，包内脚本 / hooks 永不执行。
 
 #### 5.9.2 可见性公式
 
@@ -1350,6 +1359,59 @@ AutomationRunner.run
 | `DatabaseSkillRepository` | `engine/core/DatabaseSkillRepository.java:55` | 技能在线层 | `getAllSkills` / `disabledIds` | 读租户技能行；30s TTL；坏行跳过 | 能力中心改技能不生效 |
 | `AiBillingService` | `../ruoyi-ai-billing/.../AiBillingService.java:156` | 计费落账 | `recordTransactionalUnified` / `recordTransactionalUnifiedDetail` | 幂等 → 算价 → 预付层/钱包两层扣 → 插 usage | 不落账 |
 | `AutomationRunner` | `service/AutomationRunner.java:210` | 无人值守执行 | `run` | 只读装配 + `agent.call().block()`，不走 AGUI | 自动化不执行 |
+| `AssistantExpertService` / `AssistantExpertWriteService` | `service/AssistantExpertService.java`、`service/AssistantExpertWriteService.java` | 专家读写 | `listExperts` / `detail` / `verifySnapshot`；`create` / `update` / `review` / `toggle` | 可见性按角色；状态机 + 乐观锁 + 审核日志同事务 | 专家列表为空、审核失败 |
+| `ExpertAssemblyPolicy` | `support/ExpertAssemblyPolicy.java` | 专家装配 | `allowedToolNames` / `composeSystemPrompt` | 只读 = 平台只读保留清单；自定义 = 白名单求交集 | 选了「仅只读」却拿到全部工具 |
+
+### 5.17 专家：会话级专家配置 + 同租户审核共享（专家模式一期，2026-12-21）
+
+**专家是什么**：一份可复用的智能体配置——人设（系统提示词）、工具范围（仅只读 / 自定义白名单 / 全部）、可选的模型配置与思考档、分类 / 标签 / 示例问法。会话绑定一位专家后，整场会话按**审核通过那一刻冻结的快照**装配（见 5.6）。它和「派活用的子智能体」是两套东西：专家走独立接口前缀 `/assistant/subagent/experts`，不进派活目录；旧的 `/defs/**` 只认 `publish_status IS NULL` 的行。
+
+**数据**（迁移 `backend/script/sql/migration/20261221_expert_autoread.sql`，可重复执行；基线与部署 SQL 同步）：
+
+- 复用 `assistant_subagent_def`：`publish_status` 非空的行是专家（`draft` / `pending` / `shared` / `rejected` / `disabled`），另加 11 列——`category`、`tags`、`quick_prompts`、`publish_status`、`owner_id`、`source_kind`（`manual` / `builtin`）、`version`（展示版本，不是乐观锁）、`published_snapshot`、`snapshot_sha256`、`lock_version`（乐观锁）、`published_at`。
+- `assistant_conversation.expert_id`：这场会话用的专家，建会话时写一次（还没发过消息的空草稿可以补绑一次），正式开聊后不再改。
+- `assistant_expert_review`：只追加的审核 / 启停日志（`submit` / `withdraw` / `approve` / `reject` / `enable` / `disable`，都带操作人；原因只有「驳回」那一行有，当时的快照哈希只有「通过」那一行有）。
+
+**状态机**（`support/ExpertStateMachine.java`，纯函数；非法跳转一律 409，文案带中文状态词）：
+
+```
+draft ──提交──▶ pending ──通过──▶ shared ──停用──▶ disabled
+  ▲                │ │                              │
+  │                │ └─驳回（必填原因）─▶ rejected    └─启用─▶ shared（快照不变，不重审）
+  └──────撤回───────┘                 rejected ──重新提交──▶ pending
+shared / disabled ──编辑保存──▶ pending（已发布快照不动）
+```
+
+删除只针对 `draft` / `rejected`（软删）。
+
+**会话怎么绑专家**：
+
+1. 新任务的首条消息带 `forwardedProps.expertId`。空白 = 未携带；带了却解析不出 → 400「专家参数不合法，请重新选择专家」（`ExpertIdParser`，不静默当成普通会话）。
+2. `AssistantRuntimeContextResolver.persistUserSide` → `RunLedgerService.persistUserRound(…, expertId)`，在落用户消息的同一个事务里写会话行的 `expert_id`。绑定前过 `AssistantExpertService.bindExpert`：必须是本租户、`shared`、未删、有快照，否则 400「这位专家已不可用，请重新选择」。会话已绑别的专家 → 409「会话已绑定的专家不能更换，请新建会话」；已发过消息的会话事后带专家 → 409「请新建会话后再选择专家」；还没发过消息的空草稿可以补绑（`ConversationDraftService.applyExpertBinding`——并发首建被抢先时重新读出来的那一行同样过这道校验）。
+3. 之后每一轮 `AssistantAgentFactory.create` 都按会话行的 `expert_id` 取快照装配。停用专家不影响已经绑定的会话（`verifySnapshot` 只校验快照哈希，不看发布状态）；专家行被软删后，绑定它的旧会话照常继续——`verifySnapshot` 在未删行里找不到会连软删行再找一次，只为历史会话（新绑定走 `bindExpert`，软删行过不了）；真正找不到行（不存在 / 非本租户）才报「专家配置不存在，无法继续会话」。
+
+**运行期怎么装配**：每条消息进 `AssistantRuntimeContextResolver.resolve`，过闸、扣日回合、落用户消息与 RUNNING run 之后，`applyExpertThinkTier` 读一次绑定专家的快照——档位以它为准，并把这份快照交给后面的装配指纹复用。读快照失败先条件收尾本轮 run、退还日回合，再把原话抛给用户（业务异常原话；数据库故障转成 503「专家配置暂不可用，请稍后重试」；收尾本身也失败时只记日志，本轮 run 交给后台收割器收尾）；读会话行遇到数据库故障按未绑专家继续，默认会话行为不变。装配指纹（`currentAssemblyFingerprint`）与工厂建侧（`AssistantAgentFactory.create`）是同一个公式：租户配置 + 本轮真正生效的模型窗口（专家钉了模型就用专家的）+ 联网可用位 + 模块版本 + 专家快照段（`ExpertAssemblyPolicy.assemblyKey`，只取参与装配的字段并压成 sha256 摘要）；快照段变了（重审通过出了新版），绑定它的会话下一条消息整组重建。建 agent 时按快照裁工具（`ExpertAssemblyPolicy`）；自定义白名单的专家不带技能自助读取（`AssistantSkillGateMiddleware` 构造器第五个参数传 false：不注册读技能工具、不拼技能目录）。
+
+**谁能做什么**：
+
+| 动作 | 接口 | 权限与校验 |
+|---|---|---|
+| 列表 | `GET /assistant/subagent/experts`（在 `AssistantSubagentController` 里） | `smartdock:assistant:use`；普通成员只拿到 `shared`，且不返回归属人；有编辑权的人拿到本租户全部 |
+| 详情 | `GET …/experts/{id}` | `smartdock:assistant:use`；成员只能看 `shared`，人设全文、工具白名单等私有字段为 null；拿全量的只有作者和有编辑权的人（审核人是在审核接口的回包里拿全量，不是在详情接口） |
+| 新建 / 启停 / 批量启停 | `AssistantExpertController` | 只要编辑权（`smartdock:assistant:subagent:edit`），不看是谁建的 |
+| 编辑 / 提交 / 撤回 / 删除 | `AssistantExpertController` | 编辑权 + 归属校验：只有作者或管理员能改；预置专家只有管理员能改、不可删；删除只对草稿 / 已驳回开放 |
+| 审核（通过 / 驳回） | `POST …/experts/{id}/review` | `smartdock:assistant:expert:review`（平台管理员默认有）；不做归属校验 |
+| 审核记录 | `GET …/experts/{id}/reviews` | 审核人或作者可看；其他成员对 `shared` 行 403、对非 `shared` 行按不存在 404 |
+
+「编辑权」= 平台管理员或有 `smartdock:assistant:subagent:edit`；「审核权」= 平台管理员或有 `smartdock:assistant:expert:review`。两者都是角色级信任，作者同时有审核权时可以审自己提交的专家（只有一个管理员的单位没有第二个人可审）。普通成员（默认的「成员」角色两样都没有）只能看和召唤已共享的专家——一期不开放成员自建专家。
+
+**一个已知边界**：列表接口按编辑权过滤，没有编辑权的人只拿得到 `shared`。所以「只给审核权、不给编辑权」的自定义角色目前看不到待审核的专家（默认角色不受影响：租户管理员、平台管理员两样都有）。要不要支持这种「纯审核员」角色，留作待答。
+
+**写路径的三条规矩**（`AssistantExpertWriteService`）：审核「冻结快照 + 写审核日志 + 条件更新」在同一事务；编辑 / 审核 / 启停都带 `lock_version` 做条件更新，对不上回 409；批量启停逐条执行、失败不连坐，重复的 id 只算一次，失败项逐条回原因（`ok` 里的编号是字符串，防雪花 id 丢精度；`failed` 里的 `id` 是 Long，雪花值经序列化器按字符串下发）。六个状态动作（提交 / 撤回 / 通过 / 驳回 / 启用 / 停用）各追加一行审核日志；编辑与删除按设计不写。审核日志的 `snapshot_sha256` 只有「通过」那一行有值（记下被冻结的是哪份快照）。
+
+**清理口径**：专家定义和审核日志都是租户级的配置与审计记录，不进「个人数据清除」和单个用户删除的流程（与子智能体定义、操作日志同一口径：被删除的作者在界面上显示为「未知」）；整个租户注销时一并删除（`TenantLifecycleService`，先删审核日志再删定义）。会话上的 `expert_id` 随会话行一起清。
+
+**预置**：`AssistantExpertSeedRunner`（核心入口，登记在 `ModuleEntryGuardTest`）启动时给每个已有租户幂等补种 3 位预置专家（合同审阅 / 周报助手 / 制度问答）：按 `(tenant_id, slug)` 先查再插，插入走 `ON CONFLICT DO NOTHING`，不覆盖租户改过的行；运行期新建的租户在第一次读专家列表时懒补（同一份实现）。三位预置的头像色按位给定（合同审阅橙 `#d97706` / 周报助手绿 `#1f8a5b` / 制度问答紫 `#7c3aed`）；颜色是发布快照字段之一，新种出的行与快照一致，存量行不在种子里改色（要改色得经编辑 → 重审出新快照）。预置工具白名单是 `AssistantExpertService.PRESET_TOOLS`（5 项：`read_file` / `grep_files` / `glob_files` / `list_files` + `doc_toolbox`）；专家白名单校验与 `/defs/options` 的 `expertTools` 选项走 `SubagentToolCatalog.EXPERT_TOOLS`（9 项 = `SAFE_TOOLS` 8 项 + `doc_toolbox`），校验入口 `normalizeExpertAllowedTools`（认 `doc_toolbox`）；子体安全带清单 `SAFE_TOOLS` 不含 `doc_toolbox`，子体 `normalizeAllowedTools` 仍拒它。
 
 ---
 
@@ -1366,10 +1428,10 @@ AutomationRunner.run
 | 计费 ai-billing | `ai_config`、`ai_model_price`、`ai_usage`、`ai_provider_access`、`ai_model_health`、`tenant_wallet`、`tenant_wallet_ledger`、`tenant_billing_mode`、`ai_credit_*`、`service_charge_rule`、`wallet_payment_order`、`wallet_alert_state`、`ai_doc_domain` | `ai_credit_plan` 是全局套餐表 |
 | 文件安全 file-security | `file_review`、`file_review_config`、`file_guard_log` | 全部带 `tenant_id` |
 | 系统 system | `sys_user`、`sys_role`、`sys_dept`、`sys_post`、`sys_config`、`sys_dict_*`、`sys_notice`、`sys_oss`、`sys_social`、`sys_logininfor`、`sys_oper_log`、`sys_module`、`sys_module_audit` | `sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_deployment`（部署形态，全局单行）、关联表是全局表 |
-| 助手 assistant | `assistant_conversation`、`assistant_folder`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_memory_auto_task`、`assistant_memory_consolidation_batch`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log`、`assistant_subagent_def`、`assistant_subagent_run`、`assistant_subagent_event`、`assistant_web_search_log` | 另有 `agentscope.*` 三张状态表 |
+| 助手 assistant | `assistant_conversation`、`assistant_folder`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_memory_auto_task`、`assistant_memory_consolidation_batch`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log`、`assistant_subagent_def`、`assistant_subagent_run`、`assistant_subagent_event`、`assistant_expert_review`、`assistant_web_search_log`、`assistant_expert_package`、`assistant_expert_package_version`、`assistant_expert_package_import` | 另有 `agentscope.*` 三张状态表；专家复用 `assistant_subagent_def`（`publish_status` 非空的行），见 5.17；专家包三张表是已装包 / 版本快照 / 导入流水 |
 | Agent 状态 | `agentscope.agentscope_sessions`、`agentscope.agentscope_snapshots`、`agentscope.agentscope_store` | 独立 schema，AgentScope 框架读写 |
 
-> 规模口径：`backend/script/sql/baseline/` 下有 150 条 `CREATE TABLE`（`01_schema.sql` 143 = public 135 + agentscope 8，`07_analytics.sql` 7；合计 public 142 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
+> 规模口径：`backend/script/sql/baseline/` 下有 154 条 `CREATE TABLE`（`01_schema.sql` 147 = public 139 + agentscope 8，`07_analytics.sql` 7；合计 public 146 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
 
 ### 6.2 租户隔离的三条规则
 
@@ -1633,7 +1695,7 @@ AutomationRunner.run
 | `DeploymentController` | `/smartdock/deployment` | 2 |
 | `ExtensionMarketController` | `/smartdock/market` | 10 |
 
-### A.8 助手 assistant（35 个）
+### A.8 助手 assistant（37 个）
 
 | Controller | 基础路径 | 方法数 |
 |---|---|---:|
@@ -1652,8 +1714,10 @@ AutomationRunner.run
 | `AssistantConversionController` | `/assistant/conversion` | 4 |
 | `AssistantConversionInternalController` | `/assistant/conversion/internal` | 5 |
 | `AssistantElicitationController` | `/assistant` | 1 |
+| `AssistantExpertController` | `/assistant/subagent/experts` | 10 |
 | `AssistantFavoriteController` | `/assistant/favorite` | 3 |
 | `AssistantFeedbackController` | `/assistant` | 3 |
+| `AssistantFolderController` | `/assistant/folder` | 7 |
 | `AssistantHitlController` | `/assistant/hitl` | 1 |
 | `AssistantMcpController` | `/assistant/mcp` | 6 |
 | `AssistantMemoryController` | `/assistant/memory` | 9 |
@@ -1666,7 +1730,7 @@ AutomationRunner.run
 | `AssistantSkillAdminController` | `/assistant/skill` | 13 |
 | `AssistantSkillViewerController` | `/assistant/skills` | 1 |
 | `AssistantStatusController` | `/assistant` | 13 |
-| `AssistantSubagentController` | `/assistant/subagent` | 13 |
+| `AssistantSubagentController` | `/assistant/subagent` | 14 |
 | `AssistantToolGateController` | `/assistant/toolgate` | 2 |
 | `AssistantToolViewerController` | `/assistant/tools` | 1 |
 | `AssistantUserPrefController` | `/assistant/user-pref` | 2 |
@@ -1721,7 +1785,7 @@ AutomationRunner.run
 |---:|---|---|---|
 | 1 | `docs/agent-engine.md` L24：`app.agui.default-agent-id` | 过时 | 配置键是 `agentscope.agui.default-agent-id` |
 | 2 | `docs/agent-engine.md` L32-75：装配摘录 | 过时 | 装饰器/工具/中间件签名都变了；以 `AssistantAgentFactory.java:158-400` 为准 |
-| 3 | `docs/agent-engine.md` L112-113：内置 4 个技能 | 过时 | 现有 10 个（见 5.9） |
+| 3 | `docs/agent-engine.md` L112-113：内置 4 个技能 | 过时 | 现有 30 个（见 5.9） |
 | 4 | `docs/agent-engine.md` L129：压缩阈值 60000 / 保留 1/10 | 过时 | 触发线 = `max(4000, 窗口 − min(输出,21000) − 13000)`；尾窗保留最后 1 轮 |
 | 5 | `docs/agent-engine.md` L130：可手动触发压缩 | 过时 | 未找到手动触发端点；管理页只展示压缩账单 |
 | 6 | `docs/agent-engine.md` L140：AgentScope 2.0.3 | 过时 | 实际 `io.agentscope:agentscope-bom:2.1.0-beta2`（28 类事件不变） |

@@ -61,10 +61,32 @@ describe('技能可用性归一化', () => {
       minRole: 'publisher',
       available: false,
       disabledReason: '需开启任务模块（含画像）',
-      moduleKey: 'mission'
+      moduleKey: 'mission',
+      version: ''
     });
     expect(normalizeSkillCatalog(null)).toEqual([]);
     expect(normalizeSkillCatalog('bad')).toEqual([]);
+  });
+
+  it('normalizeSkillCatalog 保留 generalBuiltin / general_builtin（字段缺失时对象形状不变）', () => {
+    const rows = normalizeSkillCatalog([
+      { id: 'g1', name: '通用一', desc: 'd', minRole: 'member', generalBuiltin: true },
+      { id: 'g2', name: '通用二', desc: 'd', minRole: 'member', general_builtin: true },
+      { id: 'plain', name: '普通', desc: 'd', minRole: 'member' }
+    ]);
+    expect(rows[0].generalBuiltin).toBe(true);
+    expect(rows[1].generalBuiltin).toBe(true);
+    expect(rows[2].generalBuiltin).toBeUndefined();
+    expect(rows[2]).toEqual({
+      id: 'plain',
+      name: '普通',
+      desc: 'd',
+      minRole: 'member',
+      available: true,
+      disabledReason: '',
+      moduleKey: '',
+      version: ''
+    });
   });
 
   it('normalizeSkillDetail 保留可用性字段，旧后端缺字段按可用', () => {

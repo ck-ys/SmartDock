@@ -1287,6 +1287,20 @@ ON CONFLICT (menu_id) DO UPDATE SET
   module_key = EXCLUDED.module_key, update_time = CURRENT_TIMESTAMP, remark = EXCLUDED.remark;
 
 -- ============================================================
+-- 2026-12-21 专家模式一期：专家审核权限点（与 migration/20261221_expert_autoread.sql 同步）
+-- 挂 AI 助手「管理」页(11927) 下 order 12（12082 子智能体编辑=11 之后），F 型权限载体。
+-- 审核端点 @SaCheckPermission("smartdock:assistant:expert:review")。
+-- ============================================================
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES (12083, '专家审核', 11927, 12, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:assistant:expert:review', '#', 'core', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, '2026-12-21：专家模式一期审核权限（专家提交/通过/驳回/停用）')
+ON CONFLICT (menu_id) DO UPDATE SET
+  menu_name = EXCLUDED.menu_name, parent_id = EXCLUDED.parent_id, order_num = EXCLUDED.order_num,
+  path = EXCLUDED.path, component = EXCLUDED.component, query_param = EXCLUDED.query_param,
+  is_frame = EXCLUDED.is_frame, is_cache = EXCLUDED.is_cache, menu_type = EXCLUDED.menu_type,
+  visible = EXCLUDED.visible, status = EXCLUDED.status, perms = EXCLUDED.perms, icon = EXCLUDED.icon,
+  module_key = EXCLUDED.module_key, update_time = CURRENT_TIMESTAMP, remark = EXCLUDED.remark;
+
+-- ============================================================
 -- 2026-12-17 Q16 技能库内置种子（租户 000000；baseline/02_reference.sql 与 migration/2026-12-17_q8_q16_q17_q21_skill_library_sandbox_quota.sql 同步）
 -- 1) official 虚拟源不插行（listSources/sourceNames 无行时自动补 kind='official'）；另插 team 自定义来源一行（kind='custom', enabled=1）
 -- 2) official 3 条：weekly-report / meeting-minutes（纯提示词）+ docx（文档技能 has_scripts=1 → 安装进待管理员审批）

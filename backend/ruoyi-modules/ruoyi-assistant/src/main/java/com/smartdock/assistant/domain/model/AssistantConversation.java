@@ -78,6 +78,10 @@ public class AssistantConversation implements Serializable {
     @TableField("folder_id")
     private Long folderId;
 
+    /** 绑定的专家定义 id（专家模式一期）：首条消息绑定校验通过才写；null=普通会话 */
+    @TableField("expert_id")
+    private Long expertId;
+
     /** 最近一轮 run 状态（列表/任务行回填瞬态：RUNNING / SUCCESS / FAILED / null） */
     @TableField(exist = false)
     private String lastRunStatus;

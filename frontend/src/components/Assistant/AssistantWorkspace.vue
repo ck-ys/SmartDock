@@ -25,7 +25,7 @@
           <span class="ag-brand-tx">智能体工作台</span>
         </div>
         <div class="ag-side-hd">
-          <button class="ag-new" type="button" @click="onNewSession()"><IconSpan name="message-circle-plus" :size="16" /> 新任务</button>
+          <button class="ag-new" :class="{ on: !subView }" type="button" @click="onNewSession()"><IconSpan name="message-circle-plus" :size="16" /> 新任务</button>
           <button class="side-close" type="button" aria-label="关闭会话列表" @click="sideOpen = false"><IconSpan name="x" /></button>
         </div>
         <AgentSideNav @navigate="sideOpen = false" />
@@ -666,6 +666,7 @@ import { ASSISTANT_ADMIN_PATH } from '@/router';
 import {
   archiveConversation,
   createFolderTask,
+  getConversationByThread,
   listActions,
   listConversationIssues,
   listConversations,
@@ -716,6 +717,15 @@ import BrandMark from '@/components/BrandMark.vue';
 import AgentSideNav from '@/views/smartdock/agent/AgentSideNav.vue';
 import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';
 import { agentSubviewLabel, isAgentSubview } from '@/views/smartdock/agent/agentNav';
+import { findExpertById, listExperts, unwrapExperts } from '@/api/smartdock/assistant/expert';
+import {
+  registerNewTaskRunner,
+  selectExpert,
+  selectedExpert,
+  setExpertInConversation,
+  takePendingExpert,
+  toExpertPick
+} from '@/views/smartdock/agent/bridge';
 import AskUserCard from '@/components/Assistant/AskUserCard.vue';
 import Composer from '@/components/Assistant/Composer.vue';
 import GateCard from '@/components/Assistant/GateCard.vue';
@@ -1697,14 +1707,25 @@ function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}, attach
     state.gatePendQ = q; // 须知门派生态：gatePendQ 非空即弹（AU-17）
     return;
   }
+  // 工单 C：仅新会话首条消息带专家 id；会话建立后的后续消息、已清空专家都不带
+  if (state.draftMode && selectedExpert.value) {
+    fwd = { ...fwd, expertId: selectedExpert.value.id };
+  }
   send(q, stamp, fwd, attachments);
+  if (!state.draftMode) {
+    setExpertInConversation(true);
+  }
 }
 function onGateOk() {
   // 交接提示词被须知门挂起时，输入框里还留着同一句；放行后 gateOk 会把 pending 发出去，
   // 草稿必须同步清掉，否则用户再按回车就是第二条（三席审查 P1-2 的门控分支）
   const pending = state.gatePendQ;
-  gateOk();
+  // 专家模式一期（2026-12-22 12 真机补）：首次使用须知门晚于 onSend 的 fwd 拼装（gatePending 提前 return），
+  // 不放行时重算会把首条 expertId 丢掉——新用户首选专家后首问变普通会话。按当前草稿态补带并标成已绑会话
+  const fwd = state.draftMode && selectedExpert.value ? { expertId: selectedExpert.value.id } : undefined;
+  gateOk(fwd);
   if (pending && composerRef.value?.draftText === pending) composerRef.value?.clearDraft();
+  if (pending && fwd && !state.gatePendQ && !state.draftMode) setExpertInConversation(true);
 }
 function onStop() {
   stop(true);
@@ -1847,6 +1868,10 @@ async function onNewSession(payload?: { folderId?: string | null }) {
   sideOpen.value = false;
   openingGuard.cancel();
   newSession({ skipStop: true });
+  // 工单 C：新任务不带旧会话的专家；召唤 / 选人后由调用方再放回 selectedExpert
+  expertSyncSeq += 1;
+  selectExpert(null);
+  setExpertInConversation(false);
   resetEarlierState();
   selected.value = null;
   selectedId.value = '';
@@ -2080,6 +2105,10 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
     state.curConvArchived = archived;
     // B2：历史已落到单例（threadId 切到新会话）再撤 opening，之后发送才放行
     openingGuard.commit(mySeq);
+    // 工单 C：按 by-thread 的 expertId 恢复该会话使用的专家（字段可选；失败不拦会话打开）
+    if (!cancelled) {
+      void syncConversationExpert(c.threadId);
+    }
     // ZCode 对齐 Q2（批B）：恢复该会话的任务清单（StatPanel TODO 分区）
     loadTodo(c.threadId);
     // 批6-#2：会话页在途轮恢复——run 仍 RUNNING（刷新/断连拆链，后端失联收割
@@ -2238,11 +2267,84 @@ const offScopeChange = subscribeScopeChange(() => {
 window.addEventListener('tenant-changed', syncScopeFromStore);
 watch(() => [userStore.tenantId, userStore.userId], syncScopeFromStore);
 
+/* ===== 工单 C（2026-12-21）：专家模式真实纵切 ===== */
+let expertSyncSeq = 0;
+
+/** 打开已有会话后按 threadId 查 by-thread.expertId（字段可选），把对应专家放回输入区标签。 */
+async function syncConversationExpert(threadId: string) {
+  const seq = ++expertSyncSeq;
+  setExpertInConversation(true);
+  // 先清掉上一个会话的专家，避免新会话历史已出、标签还挂着旧专家；查到本会话 expertId 再放回
+  selectExpert(null);
+  try {
+    const res = await getConversationByThread(threadId);
+    if (seq !== expertSyncSeq || state.threadId !== threadId) return;
+    const eid = res?.data?.expertId;
+    if (eid === null || eid === undefined) {
+      selectExpert(null);
+      return;
+    }
+    try {
+      const listRes = await listExperts();
+      if (seq !== expertSyncSeq || state.threadId !== threadId) return;
+      const hit = findExpertById(unwrapExperts(listRes), eid);
+      selectExpert(hit ? toExpertPick(hit) : { id: eid, name: '专家', color: null });
+    } catch {
+      if (seq === expertSyncSeq && state.threadId === threadId) {
+        selectExpert({ id: eid, name: '专家', color: null });
+      }
+    }
+  } catch {
+    /* 接口未返回 expertId 或请求失败：保持现状，不打断会话打开 */
+  }
+}
+
+/** 专家页「召唤」：预填通道里的待选专家 → 回 /agent 开新任务并选中。 */
+async function consumePendingExpert() {
+  const pending = takePendingExpert();
+  if (!pending) return;
+  const before = state.threadId;
+  await onNewSession();
+  if (state.threadId !== before) {
+    setExpertInConversation(false);
+    selectExpert(pending);
+  }
+}
+
+// 从专家子页点「召唤」回到 /agent（或从其它子页回到聊天主区）时消费预填通道
+watch(
+  () => route.path,
+  (p) => {
+    if (!isAgentSubview(p)) {
+      void consumePendingExpert();
+    }
+  },
+  { immediate: true }
+);
+
+// 已有会话里换/移除专家前，由专家标签或选择器确认后调用：回新任务
+const unregisterExpertNewTask = registerNewTaskRunner(async () => {
+  const before = state.threadId;
+  await onNewSession();
+  return state.threadId !== before;
+});
+onBeforeUnmount(() => {
+  unregisterExpertNewTask();
+});
+
 onMounted(async () => {
   if (props.variant === 'agent') {
     void folderWorkspace.load();
   }
   await loadConversations();
+});
+
+// 工单 C：进入对话工作台主区（非已有会话恢复路径）从空白状态起步：清掉别处残留的专家
+onMounted(() => {
+  if (props.variant === 'agent') {
+    selectExpert(null);
+    setExpertInConversation(false);
+  }
 });
 
 /** 业务批(1015) Q15：答完递进补刷列表（3.5/5.5/9s，与追问侧车同款时序）——标题侧车
@@ -4309,6 +4411,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
   background: var(--color-hover);
 }
 .dcs-as-session.ws-in-agent .ag-new:active {
+  background: var(--color-selected);
+}
+.dcs-as-session.ws-in-agent .ag-new.on {
   background: var(--color-selected);
 }
 .dcs-as-session.ws-in-agent .ag-list-count {

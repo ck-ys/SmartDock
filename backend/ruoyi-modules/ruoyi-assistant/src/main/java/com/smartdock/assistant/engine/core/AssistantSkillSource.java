@@ -38,9 +38,14 @@ public final class AssistantSkillSource {
     static final Path EXTERNAL_DIR = Path.of("config", "skills");
 
     /** 目录端点/装饰器/工具共用的技能视图（元数据已归一为强类型；5b 题7 甲起无触发词）。
-     *  平台转向 B2（2026-12-14）：{@code moduleKey} = 所属业务模块（空=核心技能，不随模块开关）。 */
+     *  平台转向 B2（2026-12-14）：{@code moduleKey} = 所属业务模块（空=核心技能，不随模块开关）。
+     *  补充工单 C1：{@code version} = 在线行填写的版本号（未填/非在线层为 null）。 */
     public record SkillView(String id, String displayName, String description, int minRole, String body,
-                            String moduleKey) {
+                            String moduleKey, String version) {
+        public SkillView(String id, String displayName, String description, int minRole, String body,
+                         String moduleKey) {
+            this(id, displayName, description, minRole, body, moduleKey, null);
+        }
     }
 
     private static volatile List<AgentSkillRepository> stack;
@@ -219,6 +224,20 @@ public final class AssistantSkillSource {
         return v == null ? "" : String.valueOf(v).trim();
     }
 
+    /** 在线层版本号（补充工单 C1）：仅 DB 在线行填写的 version 生效；空白或其它层=null。 */
+    static String versionOf(AgentSkill skill) {
+        if (skill == null || skill.getMetadata() == null
+            || !"database".equals(String.valueOf(skill.getMetadata().get("origin")))) {
+            return null;
+        }
+        Object v = skill.getMetadata().get("version");
+        if (v == null) {
+            return null;
+        }
+        String text = String.valueOf(v).trim();
+        return text.isEmpty() ? null : text;
+    }
+
     private static List<AgentSkillRepository> buildStack() {
         List<AgentSkillRepository> out = new ArrayList<>(2);
         try {
@@ -286,7 +305,8 @@ public final class AssistantSkillSource {
         List<SkillView> out = new ArrayList<>(byName.size());
         for (AgentSkill s : byName.values()) {
             out.add(new SkillView(s.getName(), displayNameOf(s), s.getDescription(),
-                effectiveMinRole(s, byName), s.getSkillContent().strip(), moduleKeyOf(s)));
+                effectiveMinRole(s, byName), s.getSkillContent().strip(), moduleKeyOf(s),
+                versionOf(s)));
         }
         return List.copyOf(out);
     }

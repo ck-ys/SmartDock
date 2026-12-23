@@ -2,6 +2,7 @@ package com.smartdock.assistant.engine.core;
 
 import io.agentscope.core.skill.AgentSkill;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
+import com.smartdock.assistant.support.BuiltinSkillCatalog;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -107,13 +108,16 @@ class AssistantSkillGateMiddlewareUnitTest {
     @Tag("dev")
     void realClasspathSkillsVisiblePerRole() {
         // 真仓（classpath /skills 经 AssistantSkillSource 合并视图）跑一遍：Q14 起含 4 个文档技能，
-        // 全部 14 条默认 minRole=member，成员与发布人看到同一份全量清单；仓为空=classpath 构建故障，直接红。
+        // 二期之三起含 16 个通用技能（共 30 条），全部默认 minRole=member，成员与发布人看到同一份全量清单；
+        // 仓为空=classpath 构建故障，直接红。
         List<AgentSkill> all = mergeViews();
         java.util.Set<String> expectedIds = new java.util.LinkedHashSet<>(
             SkillAssets.SKILLS.stream().map(SkillAssets.Skill::id).toList());
         DocumentSkillCatalog.DOC_SKILLS.stream().map(DocumentSkillCatalog.DocSkill::id).forEach(expectedIds::add);
-        assertThat(all).as("classpath 技能仓装载数 = 内嵌表 10 条 + Q14 文档技能 4 条")
+        BuiltinSkillCatalog.GENERAL_SKILL_IDS.forEach(expectedIds::add);
+        assertThat(all).as("classpath 技能仓装载数 = 内嵌表 10 条 + Q14 文档技能 4 条 + 二期之三通用技能 16 条")
             .hasSize(expectedIds.size());
+        assertThat(all).as("classpath 技能总数钉死为 30").hasSize(30);
         assertThat(all.stream().map(AgentSkill::getName).toList())
             .containsExactlyInAnyOrderElementsOf(expectedIds);
         List<String> member = AssistantSkillGateMiddleware.filterVisibleImpl(all,

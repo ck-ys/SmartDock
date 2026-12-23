@@ -13,20 +13,27 @@
     <section v-for="g in groups" :key="g.key" class="cap-group" :aria-label="g.title">
       <h2 class="cap-group-title">
         {{ g.title }}
-        <span class="cap-group-count">{{ g.rows.length }}</span>
+        <span class="cap-group-count">{{ g.key === 'general' ? `${g.rows.length} 个` : g.rows.length }}</span>
       </h2>
+      <p v-if="g.key === 'general'" class="cap-group-desc">来自 MIT 许可的开源技能，随应用版本升级；租户不能改正文，只能停用和调最低角色。</p>
       <ul class="cap-list">
         <CapabilityRow
-          v-for="row in g.rows"
+          v-for="row in visibleRows(g)"
           :key="row.key"
           :title="row.name"
           :code="row.id"
+          :version="skillVersionTag(row.version)"
           :desc="row.description || '暂无说明'"
           :meta="`来源：${row.sourceLabel || '未标注'} · 谁能用：${skillRoleText(row.minRole)}`"
           icon="sparkles"
           @open="openDetail(row)"
         >
           <template #tags>
+            <CapabilityTag
+              v-if="isSkillStopped({ installed: row.installed, enabled: displayEnabled(row) })"
+              text="停用"
+              tone="is-off"
+            />
             <CapabilityTag :text="skillStatusView(row).text" :tone="skillStatusView(row).cls" />
             <CapabilityTag
               v-for="tag in skillFlagTags(row)"
@@ -55,6 +62,18 @@
           </template>
         </CapabilityRow>
       </ul>
+      <div v-if="g.key === 'general'" class="cap-group-foot">
+        <span class="cap-group-note">只读 · 升级由应用版本带来，租户无需逐个安装</span>
+        <button
+          v-if="g.rows.length > GENERAL_PREVIEW_COUNT"
+          type="button"
+          class="cap-group-more"
+          :aria-expanded="generalExpanded ? 'true' : 'false'"
+          @click="generalExpanded = !generalExpanded"
+        >
+          {{ generalExpanded ? '收起' : `查看其余 ${g.rows.length - GENERAL_PREVIEW_COUNT} 个 ›` }}
+        </button>
+      </div>
     </section>
 
     <!-- 技能详情：成员只读可见；正文按需读取，不把整篇说明书塞进列表 -->
@@ -222,11 +241,13 @@ import {
   canImportSkills,
   describeLibraryActionResult,
   groupSkillRows,
+  isSkillStopped,
   resolveErrorMessage,
   runOptimisticToggle,
   skillFlagTags,
   skillRoleText,
   skillStatusView,
+  skillVersionTag,
   unwrapApiPayload,
   validateImportSource,
   validateSkillCreateInput,
@@ -237,6 +258,7 @@ import {
   type SkillLibraryPolicyView,
   type SkillListRow,
   type SkillMinRole,
+  type SkillRowGroupView,
   type SkillSourceView
 } from './capabilityList';
 
@@ -254,6 +276,14 @@ const route = useRoute();
 
 const groups = computed(() => groupSkillRows(props.rows));
 const canImport = computed(() => canImportSkills(props.policy));
+
+/** 内置通用技能默认只显示前 5 行，其余可展开（Q3-1 / Q8-1）；其他组不折叠 */
+const GENERAL_PREVIEW_COUNT = 5;
+const generalExpanded = ref(false);
+function visibleRows(group: SkillRowGroupView): SkillListRow[] {
+  if (group.key !== 'general' || generalExpanded.value) return group.rows;
+  return group.rows.slice(0, GENERAL_PREVIEW_COUNT);
+}
 
 const rowErrors = reactive<Record<string, string>>({});
 const rowOverrides = reactive<Record<string, boolean>>({});
@@ -541,6 +571,45 @@ defineExpose({ openImport, openCreate });
   color: var(--app-faint);
   font-weight: 400;
 }
+.cap-group-desc {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cap-group-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.cap-group-note {
+  color: var(--app-muted);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cap-group-more {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-size: var(--dcs-font-xs);
+  font-family: inherit;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
 .cap-list {
   display: flex;
   flex-direction: column;
@@ -713,6 +782,10 @@ defineExpose({ openImport, openCreate });
   }
   .cap-ro {
     white-space: normal;
+  }
+  .cap-group-more {
+    min-height: 44px;
+    padding: 0 2px;
   }
 }
 </style>

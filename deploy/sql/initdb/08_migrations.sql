@@ -7240,3 +7240,472 @@ COMMENT ON COLUMN public.assistant_conversation.folder_id IS '所属项目 id（
 COMMENT ON COLUMN public.assistant_conversation.folder_task IS '项目任务标记：1=项目里的任务（挂了项目的都算），0=普通会话';
 
 COMMIT;
+-- ===================== 20261221_expert_autoread.sql =====================
+-- 2026-12-21 专家模式一期 DDL：专家卡扩展列 + 会话专家关联 + 审核日志表 + 审核权限点
+--
+-- 覆盖清单（与 baseline/01_schema.sql、02_reference.sql、03_identity.sql、04_role_menu.sql 同步）：
+--   assistant_subagent_def 新增 11 列（publish_status IS NULL = 纯派活子智能体，不进专家卡）：
+--     category            varchar(32)  分类
+--     tags                jsonb NOT NULL DEFAULT '[]'::jsonb  标签数组
+--     quick_prompts       jsonb NOT NULL DEFAULT '[]'::jsonb  示例问法数组
+--     publish_status      varchar(16)  发布状态；NULL=纯派活子智能体，不进专家卡
+--                         （取值 draft / pending / shared / rejected / disabled）
+--     owner_id            bigint       归属用户
+--     source_kind         varchar(16) NOT NULL DEFAULT 'manual'  manual / builtin
+--     version             int NOT NULL DEFAULT 1 展示版本（不是乐观锁）
+--     published_snapshot  jsonb        审核通过时冻结的只读快照（固定字段集，不含凭据）
+--     snapshot_sha256     varchar(64)  快照规范 JSON 的 sha256
+--     lock_version        int NOT NULL DEFAULT 0 乐观锁
+--     published_at        timestamp without time zone  发布时间（与全库业务时间列、实体 LocalDateTime 同口径）
+--     + 索引 idx_asst_subagent_def_publish (tenant_id, publish_status, del_flag)
+--     + 索引 idx_asst_subagent_def_owner   (tenant_id, owner_id)
+--     + 存量内置行回填：builtin='1' 的行 source_kind 置 'builtin'（幂等 UPDATE，
+--       WHERE builtin = '1' AND source_kind IS DISTINCT FROM 'builtin'）
+--   assistant_conversation 新增 1 列：
+--     expert_id bigint（可空）这场会话用的专家（根会话专家模式）；只在建会话时写，历史会话不回填
+--     + 索引 idx_asst_conv_expert (tenant_id, expert_id)
+--   assistant_expert_review 新表（只追加审核/启停日志；雪花 id 由应用生成，不由 DB 生成）
+--     + 主键 assistant_expert_review_pk (id)
+--     + 索引 idx_asst_expert_review_expert      (tenant_id, expert_id)
+--     + 索引 idx_asst_expert_review_tenant_time (tenant_id, create_time)
+--   sys_menu 12083「专家审核」F 权限点（parent=11927 管理，order=12，排在 12082 之后，
+--     perms=smartdock:assistant:expert:review）
+--   sys_menu 12083 角色授权（与 12082 同口径）：
+--     + 超管 role_id=1 显式授权
+--     + tenant_admin 且持有 11927（管理）的角色派生授权
+--     + platform_admin 授权
+--   sys_tenant_package.menu_ids 补链：含 11927 的套餐补 12083
+--
+-- 可重复执行：ADD COLUMN / CREATE TABLE / CREATE INDEX 均带 IF NOT EXISTS；主键按 pg_constraint 判存在；
+--   COMMENT ON 幂等；权限点 INSERT ... ON CONFLICT (menu_id) DO NOTHING；
+--   回填 UPDATE 带 IS DISTINCT FROM 谓词；角色授权与套餐补链均 WHERE NOT EXISTS / ON CONFLICT DO NOTHING。
+--   不删除/不改名/不改既有列类型，不建外键；除把 builtin='1' 行的 source_kind 回填为 'builtin' 外
+--   不改存量行业务字段值。
+-- 方言：PostgreSQL 17。
+--
+-- 影响面预检查（只读；执行前跑，记录结果）：
+--   -- 1) 新列/新表/索引应尚不存在（已升级库：列已存在、表存在，属正常幂等）
+--   SELECT column_name FROM information_schema.columns
+--    WHERE table_schema = 'public' AND table_name = 'assistant_subagent_def'
+--      AND column_name IN ('category','tags','quick_prompts','publish_status','owner_id',
+--                          'source_kind','version','published_snapshot','snapshot_sha256',
+--                          'lock_version','published_at');
+--   SELECT column_name FROM information_schema.columns
+--    WHERE table_schema = 'public' AND table_name = 'assistant_conversation'
+--      AND column_name = 'expert_id';
+--   SELECT to_regclass('public.assistant_expert_review') AS assistant_expert_review_tbl;
+--   SELECT indexname FROM pg_indexes
+--    WHERE schemaname = 'public'
+--      AND indexname IN ('idx_asst_subagent_def_publish','idx_asst_subagent_def_owner',
+--                        'idx_asst_conv_expert','idx_asst_expert_review_expert',
+--                        'idx_asst_expert_review_tenant_time');
+--   -- 2) 权限点 menu_id 12083 应不存在
+--   SELECT menu_id, menu_name, parent_id, perms FROM public.sys_menu WHERE menu_id = 12083;
+--   -- 3) 既有子智能体定义行（本迁移只回填 source_kind，其余业务列不动；新增列生效后这些行
+--   --    publish_status 仍为 NULL，不进专家卡）
+--   SELECT builtin, count(*) AS subagent_def_rows
+--     FROM public.assistant_subagent_def GROUP BY builtin;
+--   -- 4) 执行后复核新增列在存量行上的取值（预期 publish_status 全为 NULL / tags、quick_prompts 为 '[]' /
+--   --    source_kind：builtin='1' 行为 'builtin'、其余为 'manual' / version=1 / lock_version=0）
+--   SELECT builtin, publish_status, source_kind, version, lock_version, count(*)
+--     FROM public.assistant_subagent_def
+--    GROUP BY builtin, publish_status, source_kind, version, lock_version;
+--
+-- 锁影响：带常量默认值的 ADD COLUMN（PostgreSQL 11+ 元数据操作，不重写表）本身毫秒级；新表为空、建表毫秒级。
+--   但整份迁移在一个事务里：ALTER TABLE ... ADD COLUMN 取的是 ACCESS EXCLUSIVE 锁并持有到 COMMIT，
+--   所以从第一条 ALTER 起到 COMMIT 为止，assistant_subagent_def 与 assistant_conversation 两张表的读写都会排队
+--   （不只是建索引那一下）。assistant_subagent_def 行数很少；assistant_conversation 若存量大，请在低峰窗口执行，
+--   或把本文件拆成「加列」「建索引」两段分两次执行（CREATE INDEX CONCURRENTLY 不能写在事务块里）。
+--   仅一条按 builtin='1' 的 UPDATE 回填 source_kind（行数很少，行级锁），无长事务。
+--   事务开头 SET LOCAL lock_timeout = '3s'（与 memory_* 迁移同口径）：等锁超过 3 秒直接失败，不会让这两张表的
+--   后续读写一直排队；失败了先确认没有长事务占着表，再重跑（本文件可重复执行）。
+--
+-- 回滚（仅删本迁移新增对象；本批不执行。删列会丢失专家模式配置/发布快照数据，确认不需要后再删；
+--   source_kind 回填随列删除自动消失，无需单独撤销）：
+--   DELETE FROM public.sys_role_menu WHERE menu_id = 12083;
+--   DELETE FROM public.sys_menu WHERE menu_id = 12083;
+--   说明：sys_tenant_package.menu_ids 里补链的 '12083' 在菜单删除后不再生效，可保留；
+--   如需彻底清理，按需另执行将该套餐 menu_ids 中的 '12083' 去掉（非必须）。
+--   DROP INDEX IF EXISTS public.idx_asst_expert_review_tenant_time;
+--   DROP INDEX IF EXISTS public.idx_asst_expert_review_expert;
+--   DROP TABLE IF EXISTS public.assistant_expert_review;
+--   DROP INDEX IF EXISTS public.idx_asst_conv_expert;
+--   ALTER TABLE public.assistant_conversation DROP COLUMN IF EXISTS expert_id;
+--   DROP INDEX IF EXISTS public.idx_asst_subagent_def_owner;
+--   DROP INDEX IF EXISTS public.idx_asst_subagent_def_publish;
+--   ALTER TABLE public.assistant_subagent_def
+--       DROP COLUMN IF EXISTS published_at,
+--       DROP COLUMN IF EXISTS lock_version,
+--       DROP COLUMN IF EXISTS snapshot_sha256,
+--       DROP COLUMN IF EXISTS published_snapshot,
+--       DROP COLUMN IF EXISTS version,
+--       DROP COLUMN IF EXISTS source_kind,
+--       DROP COLUMN IF EXISTS owner_id,
+--       DROP COLUMN IF EXISTS publish_status,
+--       DROP COLUMN IF EXISTS quick_prompts,
+--       DROP COLUMN IF EXISTS tags,
+--       DROP COLUMN IF EXISTS category;
+
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
+-- 1. assistant_subagent_def 增 11 列（publish_status 可空=纯派活不进专家卡；
+--    source_kind / version / lock_version 非空带默认值，应用层不再判空）
+ALTER TABLE public.assistant_subagent_def
+    ADD COLUMN IF NOT EXISTS category character varying(32),
+    ADD COLUMN IF NOT EXISTS tags jsonb DEFAULT '[]'::jsonb NOT NULL,
+    ADD COLUMN IF NOT EXISTS quick_prompts jsonb DEFAULT '[]'::jsonb NOT NULL,
+    ADD COLUMN IF NOT EXISTS publish_status character varying(16),
+    ADD COLUMN IF NOT EXISTS owner_id bigint,
+    ADD COLUMN IF NOT EXISTS source_kind character varying(16) DEFAULT 'manual'::character varying NOT NULL,
+    ADD COLUMN IF NOT EXISTS version integer DEFAULT 1 NOT NULL,
+    ADD COLUMN IF NOT EXISTS published_snapshot jsonb,
+    ADD COLUMN IF NOT EXISTS snapshot_sha256 character varying(64),
+    ADD COLUMN IF NOT EXISTS lock_version integer DEFAULT 0 NOT NULL,
+    ADD COLUMN IF NOT EXISTS published_at timestamp without time zone;
+
+-- 2. 存量内置行回填 source_kind='builtin'（放在加列之后、建索引之前；幂等：IS DISTINCT FROM 不命中已回填行）
+UPDATE public.assistant_subagent_def
+SET source_kind = 'builtin'
+WHERE builtin = '1' AND source_kind IS DISTINCT FROM 'builtin';
+
+-- 3. assistant_conversation 增 expert_id（根会话专家模式；只在建会话时写入，历史会话不回填）
+ALTER TABLE public.assistant_conversation
+    ADD COLUMN IF NOT EXISTS expert_id bigint;
+
+-- 4. 专家审核/启停日志表（只追加；id 雪花由应用生成，不由 DB 生成）
+CREATE TABLE IF NOT EXISTS public.assistant_expert_review (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    expert_id bigint NOT NULL,
+    action character varying(16) NOT NULL,
+    reason character varying(500),
+    operator_id bigint,
+    snapshot_sha256 character varying(64),
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'assistant_expert_review_pk'
+          AND conrelid = 'public.assistant_expert_review'::regclass
+    ) THEN
+        ALTER TABLE public.assistant_expert_review
+            ADD CONSTRAINT assistant_expert_review_pk PRIMARY KEY (id);
+    END IF;
+END $$;
+
+-- 5. 索引
+CREATE INDEX IF NOT EXISTS idx_asst_subagent_def_publish
+    ON public.assistant_subagent_def USING btree (tenant_id, publish_status, del_flag);
+CREATE INDEX IF NOT EXISTS idx_asst_subagent_def_owner
+    ON public.assistant_subagent_def USING btree (tenant_id, owner_id);
+CREATE INDEX IF NOT EXISTS idx_asst_conv_expert
+    ON public.assistant_conversation USING btree (tenant_id, expert_id);
+CREATE INDEX IF NOT EXISTS idx_asst_expert_review_expert
+    ON public.assistant_expert_review USING btree (tenant_id, expert_id);
+CREATE INDEX IF NOT EXISTS idx_asst_expert_review_tenant_time
+    ON public.assistant_expert_review USING btree (tenant_id, create_time);
+
+-- 6. 中文注释（重复执行幂等）。表注释与 builtin 列注释顺带改写：同一张表从本批起也承载专家行，
+--    旧注释「内置 2 个」「只允许改模型配置、推理档、启用状态」只对纯派活子智能体行成立
+COMMENT ON TABLE public.assistant_subagent_def IS '子智能体定义（租户级）：纯派活子智能体行（publish_status IS NULL：内置 2 个 + 管理员自建）与专家行（publish_status 非 NULL：3 个预置 + 管理员自建，2026-12-21 专家模式一期）；逻辑删 del_flag=1';
+COMMENT ON COLUMN public.assistant_subagent_def.builtin IS '1=内置。纯派活子智能体行：不可删、不可改 slug，只允许改模型配置、推理档、启用状态；专家行（预置专家）：不可删、不可改 slug，其余字段仅管理员可改';
+COMMENT ON COLUMN public.assistant_subagent_def.category IS '分类（如 法务合规/办公效率/行政人事；NULL=未分类）';
+COMMENT ON COLUMN public.assistant_subagent_def.tags IS '标签数组（jsonb；专家卡展示/筛选用）';
+COMMENT ON COLUMN public.assistant_subagent_def.quick_prompts IS '示例问法数组（jsonb；专家卡快捷提问）';
+COMMENT ON COLUMN public.assistant_subagent_def.publish_status IS '发布状态：draft/pending/shared/rejected/disabled；NULL=纯派活子智能体，不进专家卡';
+COMMENT ON COLUMN public.assistant_subagent_def.owner_id IS '归属用户 id（谁建的专家；审核与编辑按归属校验）';
+COMMENT ON COLUMN public.assistant_subagent_def.source_kind IS '定义来源：manual=用户自建，builtin=系统内置';
+COMMENT ON COLUMN public.assistant_subagent_def.version IS '展示版本号（不是乐观锁；审核通过发布时递增）';
+COMMENT ON COLUMN public.assistant_subagent_def.published_snapshot IS '审核通过时冻结的只读快照（固定字段集，不含凭据）；专家卡/会话按快照执行';
+COMMENT ON COLUMN public.assistant_subagent_def.snapshot_sha256 IS '快照规范 JSON 的 SHA-256（防篡改/变更比对）';
+COMMENT ON COLUMN public.assistant_subagent_def.lock_version IS '乐观锁版本号（更新时 CAS 递增）';
+COMMENT ON COLUMN public.assistant_subagent_def.published_at IS '最近一次审核通过（发布）时间';
+COMMENT ON COLUMN public.assistant_conversation.expert_id IS '这场会话使用的专家（根会话专家模式）；只在建会话时写入，历史会话不回填';
+COMMENT ON TABLE public.assistant_expert_review IS '专家审核/启停日志（只追加）：记录提交/通过/驳回/撤回/启用/停用动作及操作人与快照哈希（快照哈希仅「通过」一行有值）';
+COMMENT ON COLUMN public.assistant_expert_review.id IS '日志 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_review.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_review.expert_id IS '专家 id（对应 assistant_subagent_def.id）';
+COMMENT ON COLUMN public.assistant_expert_review.action IS '动作：submit 提交审核 / approve 通过 / reject 驳回 / withdraw 撤回 / enable 启用 / disable 停用';
+COMMENT ON COLUMN public.assistant_expert_review.reason IS '原因/驳回说明（≤500 字）';
+COMMENT ON COLUMN public.assistant_expert_review.operator_id IS '操作人用户 id';
+COMMENT ON COLUMN public.assistant_expert_review.snapshot_sha256 IS '审核通过时被冻结那份快照的 SHA-256（对应 assistant_subagent_def.snapshot_sha256）；仅「通过」写，驳回与其余动作为空';
+COMMENT ON COLUMN public.assistant_expert_review.create_time IS '动作发生时间（只追加，不更新）';
+
+-- 7. 权限点 12083「专家审核」（与 baseline/02_reference.sql 同步）
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+VALUES (12083, '专家审核', 11927, 12, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:assistant:expert:review', '#', 'core', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, '2026-12-21：专家模式一期审核权限（专家提交/通过/驳回/停用）')
+ON CONFLICT (menu_id) DO NOTHING;
+
+-- 8. 角色授权（与 12082 同口径；与 baseline/04_role_menu.sql 同步）
+--    超管显式保留；持有 11927（管理）的租户管理员角色派生；平台管理员单独授权。
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 1, 12083
+WHERE EXISTS (SELECT 1 FROM public.sys_role a WHERE a.role_id = 1)
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = 12083)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 1 AND x.menu_id = 12083);
+
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, m.menu_id
+FROM public.sys_role r
+CROSS JOIN (VALUES (12083)) AS m(menu_id)
+WHERE r.role_key = 'tenant_admin' AND r.del_flag = '0' AND r.status = '0'
+  AND EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = 11927)
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = m.menu_id)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT r.role_id, m.menu_id
+FROM public.sys_role r
+CROSS JOIN (VALUES (12083)) AS m(menu_id)
+WHERE r.role_key = 'platform_admin' AND r.del_flag = '0' AND r.status = '0'
+  AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = m.menu_id)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id)
+ON CONFLICT DO NOTHING;
+
+-- 9. 租户套餐 menu_ids 补链（与 12082 同口径；含 11927 的套餐补 12083，防新建租户/同步套餐丢权限）
+UPDATE public.sys_tenant_package p
+SET menu_ids = (
+  SELECT string_agg(DISTINCT x, ',')
+  FROM (
+    SELECT trim(unnest(string_to_array(COALESCE(p.menu_ids, ''), ','))) AS x
+    UNION ALL SELECT '12083' WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['11927']
+  ) u
+  WHERE x <> ''
+)
+WHERE string_to_array(COALESCE(p.menu_ids, ''), ',') && ARRAY['11927'];
+
+COMMIT;
+
+-- ===================== 20261223_expert_package.sql =====================
+-- 2026-12-23 专家包导入（二期之三 WP1）DDL：
+--   新增 assistant_expert_package / assistant_expert_package_version / assistant_expert_package_import
+--   三张表 + assistant_subagent_def / assistant_skill 可空增列。
+--
+-- 覆盖清单（与 baseline/01_schema.sql、deploy/sql/initdb/01_schema.sql、08_migrations.sql 同步）：
+--   assistant_expert_package 新表（租户级已装包）：
+--     id / tenant_id / package_id / display_name / description
+--     / source_kind（CHECK：builtin|zip）/ source_url / source_ref
+--     / current_version / content_hash / manifest_json jsonb
+--     / installed_by / installed_at / update_by / update_time
+--     + 主键 assistant_expert_package_pk (id)
+--     + 唯一索引 uk_asst_expert_package_tenant (tenant_id, package_id)
+--   assistant_expert_package_version 新表（只读版本快照）：
+--     id / tenant_id / package_id / version / content_hash
+--     / manifest_json jsonb / files_json jsonb / scan_json jsonb / created_by / created_at
+--     + 主键 assistant_expert_package_version_pk (id)
+--     + 唯一索引 uk_asst_expert_package_version_hash (tenant_id, package_id, content_hash)
+--   assistant_expert_package_import 新表（导入流水，只追加）：
+--     id / tenant_id / package_id（拒收时可空）/ original_filename / zip_sha256
+--     / status（CHECK：SCANNED|REJECTED|IMPORTED）/ findings_json jsonb / license
+--     / created_by / created_at
+--     + 主键 assistant_expert_package_import_pk (id)
+--     + 索引 idx_asst_expert_package_import_tenant_time (tenant_id, created_at)
+--   assistant_subagent_def 新增可空列：
+--     package_id character varying(64) / package_version character varying(32)
+--   assistant_skill 新增可空列：
+--     package_id character varying(64) / package_version character varying(32)
+--     / origin_sha256 character varying(64)
+--
+-- 可重复执行：CREATE TABLE / ADD COLUMN / CREATE [UNIQUE] INDEX 均带 IF NOT EXISTS；
+--   COMMENT ON 幂等；不插入业务数据，不需要 ON CONFLICT。
+--   不删除/不改名/不改既有列类型或默认值，不回填存量行（存量行新增列保持 NULL）；
+--   不碰 mcp_server，不新增菜单/权限串，不建外键（归属由应用层按 tenant_id 校验），不建自增/序列。
+-- 方言：PostgreSQL 17。
+--
+-- 影响面预检查（只读；执行前跑，记录结果）：
+--   -- 1) 新对象应尚不存在（旧库：表 NULL；已升级库重复执行：表已存在，属正常幂等）
+--   SELECT to_regclass('public.assistant_expert_package') AS pkg_tbl,
+--          to_regclass('public.assistant_expert_package_version') AS version_tbl,
+--          to_regclass('public.assistant_expert_package_import') AS import_tbl;
+--   SELECT table_name, column_name, data_type, is_nullable
+--     FROM information_schema.columns
+--    WHERE table_schema = 'public'
+--      AND ((table_name = 'assistant_subagent_def' AND column_name IN ('package_id', 'package_version'))
+--        OR (table_name = 'assistant_skill' AND column_name IN ('package_id', 'package_version', 'origin_sha256')))
+--    ORDER BY table_name, column_name;
+--   -- 2) 既有专家定义 / 技能行数（本迁移不改任何业务列；新增列生效后这些行新增列均为 NULL）
+--   SELECT (SELECT count(*) FROM public.assistant_subagent_def) AS subagent_def_rows,
+--          (SELECT count(*) FROM public.assistant_skill) AS skill_rows;
+--   -- 3) 唯一索引冲突预检（新表为空预期 0 行；若已有旧表则检查同租户重复键）
+--   -- SELECT tenant_id, package_id, count(*) AS cnt
+--   --   FROM public.assistant_expert_package GROUP BY tenant_id, package_id HAVING count(*) > 1;
+--   -- SELECT tenant_id, package_id, content_hash, count(*) AS cnt
+--   --   FROM public.assistant_expert_package_version
+--   --  GROUP BY tenant_id, package_id, content_hash HAVING count(*) > 1;
+--   -- 4) 平台 MCP 表不受影响（执行前后行数应一致）
+--   SELECT count(*) AS mcp_server_rows FROM public.mcp_server;
+--
+-- 执行后复核（只读；输出应为预期值）：
+--   -- 1) 三张表与新增列存在
+--   SELECT to_regclass('public.assistant_expert_package') IS NOT NULL AS has_pkg,
+--          to_regclass('public.assistant_expert_package_version') IS NOT NULL AS has_version,
+--          to_regclass('public.assistant_expert_package_import') IS NOT NULL AS has_import;
+--   SELECT table_name, column_name, data_type, is_nullable
+--     FROM information_schema.columns
+--    WHERE table_schema = 'public'
+--      AND ((table_name = 'assistant_subagent_def' AND column_name IN ('package_id', 'package_version'))
+--        OR (table_name = 'assistant_skill' AND column_name IN ('package_id', 'package_version', 'origin_sha256')))
+--    ORDER BY table_name, column_name;
+--   -- 2) 存量行新增列保持 NULL（预期 set 行 = 0）
+--   SELECT count(*) FILTER (WHERE package_id IS NOT NULL) AS pkg_set_rows,
+--          count(*) FILTER (WHERE package_version IS NOT NULL) AS version_set_rows,
+--          count(*) AS total_rows
+--     FROM public.assistant_subagent_def;
+--   SELECT count(*) FILTER (WHERE package_id IS NOT NULL OR origin_sha256 IS NOT NULL) AS pkg_set_rows,
+--          count(*) AS total_rows
+--     FROM public.assistant_skill;
+--   -- 3) 索引/主键存在性
+--   SELECT indexname FROM pg_indexes
+--    WHERE schemaname = 'public'
+--      AND indexname IN ('uk_asst_expert_package_tenant',
+--                        'uk_asst_expert_package_version_hash',
+--                        'idx_asst_expert_package_import_tenant_time')
+--    ORDER BY indexname;
+--   SELECT conname FROM pg_constraint
+--    WHERE conname IN ('assistant_expert_package_pk', 'assistant_expert_package_version_pk',
+--                      'assistant_expert_package_import_pk',
+--                      'ck_asst_expert_package_source_kind', 'ck_asst_expert_package_import_status')
+--      AND connamespace = 'public'::regnamespace
+--    ORDER BY conname;
+--   -- 4) 重复执行验证：连跑两次，第二次无报错，既有行数与业务列指纹不变，新增列仍全 NULL。
+--
+-- 锁影响：三张新表及其索引创建在空表上为毫秒级；ALTER TABLE ... ADD COLUMN 可空无默认值
+--   （PostgreSQL 11+ 元数据操作，不重写表）本身毫秒级，但取 ACCESS EXCLUSIVE 锁并持有到 COMMIT，
+--   期间 assistant_subagent_def / assistant_skill 的读写会排队。两表行数很少，无低峰窗口要求。
+--   事务开头 SET LOCAL lock_timeout = '3s'（与 20261221_expert_autoread.sql / 20261222_expert_icon.sql 同口径）：
+--   等锁超过 3 秒直接失败，不会让后续读写一直排队；失败了先确认没有长事务占着表，再重跑（可重复执行）。
+--
+-- 回滚（仅删本迁移新增对象；本批不执行；删列/删表会丢失已导入包与来源信息，确认不需要且已备份后再删）：
+--   ALTER TABLE public.assistant_skill DROP COLUMN IF EXISTS origin_sha256;
+--   ALTER TABLE public.assistant_skill DROP COLUMN IF EXISTS package_version;
+--   ALTER TABLE public.assistant_skill DROP COLUMN IF EXISTS package_id;
+--   ALTER TABLE public.assistant_subagent_def DROP COLUMN IF EXISTS package_version;
+--   ALTER TABLE public.assistant_subagent_def DROP COLUMN IF EXISTS package_id;
+--   DROP TABLE IF EXISTS public.assistant_expert_package_import;
+--   DROP TABLE IF EXISTS public.assistant_expert_package_version;
+--   DROP TABLE IF EXISTS public.assistant_expert_package;
+
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
+-- 1. 已装专家包（租户级；唯一键 (tenant_id, package_id)，重复安装/更新走原行）
+CREATE TABLE IF NOT EXISTS public.assistant_expert_package (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    package_id character varying(64) NOT NULL,
+    display_name character varying(128),
+    description character varying(1024),
+    source_kind character varying(16) NOT NULL,
+    source_url character varying(500),
+    source_ref character varying(500),
+    current_version character varying(32) NOT NULL,
+    content_hash character varying(64) NOT NULL,
+    manifest_json jsonb DEFAULT '{}'::jsonb NOT NULL,
+    installed_by bigint,
+    installed_at timestamp without time zone,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_expert_package_pk PRIMARY KEY (id),
+    CONSTRAINT ck_asst_expert_package_source_kind CHECK (source_kind IN ('builtin', 'zip'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_asst_expert_package_tenant
+    ON public.assistant_expert_package USING btree (tenant_id, package_id);
+
+-- 2. 专家包版本快照（只读；按内容指纹去重，不删历史）
+CREATE TABLE IF NOT EXISTS public.assistant_expert_package_version (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    package_id character varying(64) NOT NULL,
+    version character varying(32) NOT NULL,
+    content_hash character varying(64) NOT NULL,
+    manifest_json jsonb DEFAULT '{}'::jsonb NOT NULL,
+    files_json jsonb DEFAULT '{}'::jsonb NOT NULL,
+    scan_json jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_by bigint,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_expert_package_version_pk PRIMARY KEY (id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_asst_expert_package_version_hash
+    ON public.assistant_expert_package_version USING btree (tenant_id, package_id, content_hash);
+
+-- 3. 专家包导入/更新流水（只追加；被拒收时 package_id 为空）
+CREATE TABLE IF NOT EXISTS public.assistant_expert_package_import (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    package_id character varying(64),
+    original_filename character varying(255),
+    zip_sha256 character varying(64),
+    status character varying(16) NOT NULL,
+    findings_json jsonb DEFAULT '[]'::jsonb NOT NULL,
+    license character varying(128),
+    created_by bigint,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_expert_package_import_pk PRIMARY KEY (id),
+    CONSTRAINT ck_asst_expert_package_import_status CHECK (status IN ('SCANNED', 'REJECTED', 'IMPORTED'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_asst_expert_package_import_tenant_time
+    ON public.assistant_expert_package_import USING btree (tenant_id, created_at);
+
+-- 4. 既有两表可空增列（不设默认值 / NOT NULL；存量行保持 NULL，不回填）
+ALTER TABLE public.assistant_subagent_def ADD COLUMN IF NOT EXISTS package_id character varying(64);
+ALTER TABLE public.assistant_subagent_def ADD COLUMN IF NOT EXISTS package_version character varying(32);
+ALTER TABLE public.assistant_skill ADD COLUMN IF NOT EXISTS package_id character varying(64);
+ALTER TABLE public.assistant_skill ADD COLUMN IF NOT EXISTS package_version character varying(32);
+ALTER TABLE public.assistant_skill ADD COLUMN IF NOT EXISTS origin_sha256 character varying(64);
+
+-- 5. 中文注释（重复执行幂等）
+COMMENT ON TABLE public.assistant_expert_package IS '专家包（租户级已装包）：唯一键 (tenant_id, package_id)；重复安装/更新修改本行并切换 current_version，不新增行';
+COMMENT ON COLUMN public.assistant_expert_package.id IS '包记录 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_package.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_package.package_id IS '包标识（plugin.json 的 name；租户内唯一）';
+COMMENT ON COLUMN public.assistant_expert_package.display_name IS '展示名称（可空；界面回落 package_id）';
+COMMENT ON COLUMN public.assistant_expert_package.description IS '包说明（可空，≤1024 字）';
+COMMENT ON COLUMN public.assistant_expert_package.source_kind IS '来源：builtin=内置推荐包，zip=管理员上传 ZIP';
+COMMENT ON COLUMN public.assistant_expert_package.source_url IS '来源地址（可空；内置包填上游仓库地址，不强制联网）';
+COMMENT ON COLUMN public.assistant_expert_package.source_ref IS '来源引用（可空；如 repo@commit 或上传文件名，可追溯用）';
+COMMENT ON COLUMN public.assistant_expert_package.current_version IS '当前生效版本（对应版本快照的 version）';
+COMMENT ON COLUMN public.assistant_expert_package.content_hash IS '当前生效版本的内容指纹（SHA-256；判定是否同一版）';
+COMMENT ON COLUMN public.assistant_expert_package.manifest_json IS '当前生效版本的清单（jsonb；只含白名单字段，未知字段不落库）';
+COMMENT ON COLUMN public.assistant_expert_package.installed_by IS '安装人用户 id';
+COMMENT ON COLUMN public.assistant_expert_package.installed_at IS '首次安装时间';
+COMMENT ON COLUMN public.assistant_expert_package.update_by IS '最近更新人用户 id';
+COMMENT ON COLUMN public.assistant_expert_package.update_time IS '最近更新时间';
+
+COMMENT ON TABLE public.assistant_expert_package_version IS '专家包版本快照（只读）：唯一键 (tenant_id, package_id, content_hash)；files_json 只存声明式文本，脚本/hooks 只存路径/大小/sha256 元数据';
+COMMENT ON COLUMN public.assistant_expert_package_version.id IS '快照 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_package_version.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_package_version.package_id IS '包标识（assistant_expert_package.package_id）';
+COMMENT ON COLUMN public.assistant_expert_package_version.version IS '包版本（plugin.json 的 version）';
+COMMENT ON COLUMN public.assistant_expert_package_version.content_hash IS '内容指纹（SHA-256；按相对路径排序计算，Windows/Linux 一致）';
+COMMENT ON COLUMN public.assistant_expert_package_version.manifest_json IS '版本清单快照（jsonb）';
+COMMENT ON COLUMN public.assistant_expert_package_version.files_json IS '声明式文件快照（jsonb；SKILL.md/agents/*.md/references/JSON/YAML，合计 ≤5 MB；脚本与 hooks 只存路径/大小/sha256 元数据）';
+COMMENT ON COLUMN public.assistant_expert_package_version.scan_json IS '扫描结果快照（jsonb；findings 脱敏，不存密钥原文）';
+COMMENT ON COLUMN public.assistant_expert_package_version.created_by IS '创建人用户 id';
+COMMENT ON COLUMN public.assistant_expert_package_version.created_at IS '快照创建时间（只追加，不更新）';
+
+COMMENT ON TABLE public.assistant_expert_package_import IS '专家包导入/更新流水（只追加，不删改）：记录扫描/拒收/导入结果；拒收且解析不出清单或超限时 package_id 可空';
+COMMENT ON COLUMN public.assistant_expert_package_import.id IS '流水 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_package_import.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_package_import.package_id IS '包标识（可空；拒收且解析不出清单或超限时为空）';
+COMMENT ON COLUMN public.assistant_expert_package_import.original_filename IS '上传的原始文件名（净化后；不存内部存储路径）';
+COMMENT ON COLUMN public.assistant_expert_package_import.zip_sha256 IS '上传 ZIP 的 SHA-256（可空；未完成哈希时为空）';
+COMMENT ON COLUMN public.assistant_expert_package_import.status IS '流水状态：SCANNED=已扫描待确认，REJECTED=硬拒收，IMPORTED=已导入';
+COMMENT ON COLUMN public.assistant_expert_package_import.findings_json IS '扫描发现项（jsonb；硬拒收/需确认/提示；脱敏，不存密钥原文）';
+COMMENT ON COLUMN public.assistant_expert_package_import.license IS '包许可证标识（来自 plugin.json / LICENSE）';
+COMMENT ON COLUMN public.assistant_expert_package_import.created_by IS '操作人用户 id';
+COMMENT ON COLUMN public.assistant_expert_package_import.created_at IS '流水创建时间（只追加，不更新）';
+
+COMMENT ON COLUMN public.assistant_subagent_def.package_id IS '来源专家包 id（可空；NULL=手动/内置等非包导入；配合 package_version 记录来源）';
+COMMENT ON COLUMN public.assistant_subagent_def.package_version IS '来源专家包版本（可空；与 package_id 成对，导入时记录，更新时只改草稿行）';
+COMMENT ON COLUMN public.assistant_skill.package_id IS '来源专家包 id（可空；NULL=非包导入的技能）';
+COMMENT ON COLUMN public.assistant_skill.package_version IS '来源专家包版本（可空；与 package_id 成对）';
+COMMENT ON COLUMN public.assistant_skill.origin_sha256 IS '导入时的正文内容哈希（可空；与当前 sha256 不同即本地已修改；更新包不覆盖）';
+
+COMMIT;

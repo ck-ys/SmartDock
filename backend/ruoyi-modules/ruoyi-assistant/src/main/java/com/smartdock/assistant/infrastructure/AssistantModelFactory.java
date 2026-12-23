@@ -206,6 +206,14 @@ public class AssistantModelFactory {
         }
     }
 
+    /** 专家快照指定模型：按租户+配置行解析（null=继承默认链）；失效直接抛错不静默换模型 */
+    public AiConfig resolveConfigById(String tenantId, Long configId) {
+        if (configId == null) {
+            return resolveConfig(tenantId);
+        }
+        return aiConfigService.resolveConfigById(tenantId, configId);
+    }
+
     public AiConfig resolveConfigWithUserChoice(String tenantId, String threadId) {
         if (threadId != null) {
             Long picked = com.smartdock.assistant.engine.core.AssistantModelChoiceHolder.get(threadId);

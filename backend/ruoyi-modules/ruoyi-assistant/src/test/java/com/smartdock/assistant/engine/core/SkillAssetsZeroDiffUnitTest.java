@@ -1,6 +1,7 @@
 package com.smartdock.assistant.engine.core;
 
 import com.smartdock.assistant.engine.tools.ToolIdentity;
+import com.smartdock.assistant.support.BuiltinSkillCatalog;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -22,10 +23,13 @@ class SkillAssetsZeroDiffUnitTest {
         // 运行时门面（官方仓合并视图）与内嵌对照表逐字段一致——装载替换零行为变化的机器验收。
         // Q14 起 classpath 多出 4 个文档技能（无内嵌表对照，由 DocumentSkillCatalog 给显示名），
         // 内嵌 10 条仍逐字段零漂移、文档 4 条单独核对显示名/档位/正文非空。
+        // 二期之三（2026-12-23）：classpath 再增 16 个通用内置技能（随应用升级、正文只读），
+        // 无内嵌表对照，单独核对与 classpath frontmatter / 正文一致。
         List<SkillAssets.LoadedSkill> loaded = SkillAssets.skills();
         java.util.Set<String> expectedIds = new java.util.LinkedHashSet<>(
             SkillAssets.SKILLS.stream().map(SkillAssets.Skill::id).toList());
         DocumentSkillCatalog.DOC_SKILLS.stream().map(DocumentSkillCatalog.DocSkill::id).forEach(expectedIds::add);
+        expectedIds.addAll(BuiltinSkillCatalog.GENERAL_SKILL_IDS);
         assertThat(loaded).hasSize(expectedIds.size());
         assertThat(loaded).extracting(SkillAssets.LoadedSkill::id)
             .containsExactlyInAnyOrderElementsOf(expectedIds);
@@ -36,6 +40,16 @@ class SkillAssetsZeroDiffUnitTest {
                 assertThat(ls.minRole()).as("文档技能 %s 门槛", ls.id())
                     .isEqualTo(ToolIdentity.LEVEL_MEMBER);
                 assertThat(ls.body()).as("文档技能 %s 正文非空", ls.id()).isNotBlank();
+                continue;
+            }
+            if (BuiltinSkillCatalog.GENERAL_SKILL_IDS.contains(ls.id())) {
+                BuiltinSkillCatalog.BuiltinSkillMeta meta = BuiltinSkillCatalog
+                    .readClasspathSkill(SkillAssets.class.getClassLoader(), ls.id()).orElseThrow();
+                assertThat(ls.name()).as("通用内置技能 %s 显示名", ls.id()).isEqualTo(meta.displayName());
+                assertThat(ls.description()).as("通用内置技能 %s 描述", ls.id()).isEqualTo(meta.description());
+                assertThat(ls.minRole()).as("通用内置技能 %s 门槛", ls.id()).isEqualTo(meta.minRole());
+                assertThat(ls.body().replace("\r\n", "\n").strip()).as("通用内置技能 %s 正文", ls.id())
+                    .isEqualTo(meta.body().replace("\r\n", "\n").strip());
                 continue;
             }
             SkillAssets.Skill src = SkillAssets.SKILLS.stream()

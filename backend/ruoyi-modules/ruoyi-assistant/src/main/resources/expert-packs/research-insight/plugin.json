@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "research-insight",
+  "displayName": "研究与调研专家包",
+  "version": "1.0.0",
+  "description": "调研设计师、用户研究员与证据综合顾问 3 位原创专家 + 8 个调研与证据综合技能",
+  "license": "Apache-2.0",
+  "keywords": [
+    "调研",
+    "用户研究",
+    "访谈",
+    "证据综合",
+    "洞察"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

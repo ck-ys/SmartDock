@@ -5,6 +5,7 @@ import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.service.ConversationDraftService;
 import com.smartdock.assistant.service.SubagentReadOnlyGuard;
 import com.smartdock.assistant.support.ActiveScopeResolver;
+import com.smartdock.assistant.support.ExpertIdParser;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
@@ -47,7 +48,15 @@ public class AssistantConversationDraftController extends BaseController {
         // 子会话只读：子 thread 不落 assistant_conversation，不能建草稿行
         SubagentReadOnlyGuard.assertWritable(ctx.tenantId(), threadId);
         Long folderId = parseFolderId(body == null ? null : body.get("folderId"));
-        return R.ok(draftService.ensureDraft(ctx.tenantId(), ctx.userId(), threadId, folderId));
+        // 与首条消息同一口径：空白 = 未携带；带了却解析不出明确 400，不静默建成普通会话
+        Object rawExpertId = body == null ? null : body.get("expertId");
+        if (ExpertIdParser.isInvalid(rawExpertId)) {
+            throw new ServiceException("专家参数不合法，请重新选择专家", 400);
+        }
+        Long expertId = ExpertIdParser.parse(rawExpertId);
+        return R.ok(expertId == null
+            ? draftService.ensureDraft(ctx.tenantId(), ctx.userId(), threadId, folderId)
+            : draftService.ensureDraft(ctx.tenantId(), ctx.userId(), threadId, folderId, expertId));
     }
 
     /** body.threadId 取字符串形式（旧契约是纯字符串 body）；缺失或空白由调用方回退 X-Thread-Id 头 */

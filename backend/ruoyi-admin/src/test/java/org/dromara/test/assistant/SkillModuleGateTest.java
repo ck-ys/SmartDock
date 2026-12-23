@@ -40,7 +40,7 @@ class SkillModuleGateTest {
     @Test
     void 任务技能带mission问数据技能带profile其余技能无模块标记() {
         List<AssistantSkillSource.SkillView> all = AssistantSkillSource.allForCatalog("000000");
-        assertEquals(14, all.size(), "内置技能共 14 条（原 10 条 + Q14 文档技能 4 条）");
+        assertEquals(30, all.size(), "内置技能共 30 条（原 10 条 + Q14 文档技能 4 条 + 二期之三通用技能 16 条）");
         for (AssistantSkillSource.SkillView v : all) {
             if (MISSION_SKILLS.contains(v.id())) {
                 assertEquals("mission", v.moduleKey(), "任务技能必须带 mission 模块标记: " + v.id());
@@ -53,13 +53,13 @@ class SkillModuleGateTest {
     }
 
     @Test
-    void 画像模块关时问数据分析技能不出现其余十三个保持() {
+    void 画像模块关时问数据分析技能不出现其余二十九个保持() {
         List<AssistantSkillSource.SkillView> all = AssistantSkillSource.allForCatalog("000000");
 
         List<AssistantSkillSource.SkillView> visible =
             AssistantSkillSource.filterByModule(all, Set.of("profile"));
 
-        assertEquals(13, visible.size(), "关画像 → 只剩 13 个技能（任务技能与核心技能不受影响）");
+        assertEquals(29, visible.size(), "关画像 → 只剩 29 个技能（任务技能、核心技能与 16 个通用技能不受影响）");
         List<String> ids = visible.stream().map(AssistantSkillSource.SkillView::id).toList();
         for (String hidden : PROFILE_SKILLS) {
             assertFalse(ids.contains(hidden), "画像模块的技能不得出现: " + hidden);
@@ -70,13 +70,13 @@ class SkillModuleGateTest {
     }
 
     @Test
-    void 任务模块关时三个任务技能不出现其余十一个保持() {
+    void 任务模块关时三个任务技能不出现其余二十七个保持() {
         List<AssistantSkillSource.SkillView> all = AssistantSkillSource.allForCatalog("000000");
 
         List<AssistantSkillSource.SkillView> visible =
             AssistantSkillSource.filterByModule(all, Set.of("mission"));
 
-        assertEquals(11, visible.size(), "关任务 → 只剩 11 个核心技能（含 4 个文档技能）");
+        assertEquals(27, visible.size(), "关任务 → 只剩 27 个核心技能（含 4 个文档技能 + 16 个通用技能）");
         List<String> ids = visible.stream().map(AssistantSkillSource.SkillView::id).toList();
         for (String hidden : MISSION_SKILLS) {
             assertFalse(ids.contains(hidden), "任务技能不得出现: " + hidden);
@@ -94,7 +94,7 @@ class SkillModuleGateTest {
             AssistantSkillSource.filterByModule(all, Set.of());
 
         assertEquals(all, visible, "没有关闭模块时清单原样返回（回归红线）");
-        assertEquals(14, visible.size());
+        assertEquals(30, visible.size());
     }
 
     @Test
@@ -117,19 +117,19 @@ class SkillModuleGateTest {
 
     /**
      * 平台转向 Q6-1（2026-12-15）：列表不再按模块隐藏——模块关着的技能也返回，标灰并给出人话原因。
-     * 钉住：默认五模块全关 → 核心 10/10 可用（原 6 + Q14 文档 4）、4 个依赖技能 4/4 标灰且原因非空；
-     * 开任务 + 画像 → 14/14 可用。
+     * 钉住：默认五模块全关 → 核心 26/26 可用（原 6 + Q14 文档 4 + 二期之三通用技能 16）、
+     * 4 个依赖技能 4/4 标灰且原因非空；开任务 + 画像 → 30/30 可用。
      */
     @Test
-    void 默认全关_十个核心可用四个依赖技能标灰且原因非空() {
+    void 默认全关_二十六个核心可用四个依赖技能标灰且原因非空() {
         List<SkillAssets.CatalogSkill> all = SkillAssets.catalogSkills("000000", ALL_CLOSED);
 
-        assertEquals(14, all.size(), "列表不再按模块隐藏：14 个技能都返回");
+        assertEquals(30, all.size(), "列表不再按模块隐藏：30 个技能都返回");
         List<String> availableIds = all.stream()
             .filter(SkillAssets.CatalogSkill::available)
             .map(SkillAssets.CatalogSkill::id)
             .toList();
-        assertEquals(10, availableIds.size(), "核心技能 10/10 可运行（含 Q14 文档技能 4 个）");
+        assertEquals(26, availableIds.size(), "核心技能 26/26 可运行（含 Q14 文档技能 4 个 + 通用技能 16 个）");
         for (SkillAssets.CatalogSkill s : all) {
             if (availableIds.contains(s.id())) {
                 assertEquals("", s.moduleKey(), "可用的是核心技能: " + s.id());
@@ -151,20 +151,20 @@ class SkillModuleGateTest {
     }
 
     @Test
-    void 开任务与画像后_十四个技能全部可用() {
+    void 开任务与画像后_三十个技能全部可用() {
         List<SkillAssets.CatalogSkill> all = SkillAssets.catalogSkills("000000", PROFILE_MISSION_OPEN);
 
-        assertEquals(14, all.size());
+        assertEquals(30, all.size());
         assertTrue(all.stream().allMatch(SkillAssets.CatalogSkill::available),
-            "开启任务 + 画像后 14/14 可运行");
+            "开启任务 + 画像后 30/30 可运行");
         assertTrue(all.stream().allMatch(s -> s.disabledReason().isEmpty()),
             "可用技能 disabledReason 为空串");
     }
 
     @Test
     void 管理台全量技能包含依赖模块未开的条目() {
-        assertEquals(14, SkillAssets.skillsForCatalog("000000").size(),
-            "管理台技能库必须拿到全部 14 个（含 4 个依赖模块未开的 + Q14 文档技能 4 个），才能按可用性标灰而不是直接消失");
+        assertEquals(30, SkillAssets.skillsForCatalog("000000").size(),
+            "管理台技能库必须拿到全部 30 个（含 4 个依赖模块未开的 + Q14 文档技能 4 个 + 二期之三通用技能 16 个），才能按可用性标灰而不是直接消失");
     }
 
     private static SkillAssets.CatalogSkill find(List<SkillAssets.CatalogSkill> all, String id) {

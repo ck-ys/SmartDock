@@ -14,6 +14,7 @@ import com.smartdock.assistant.engine.core.SkillAssets;
 import com.smartdock.assistant.engine.tools.SkillLibrarySearchTool;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.engine.core.SkillCacheBroadcaster;
+import com.smartdock.assistant.support.BuiltinSkillCatalog;
 import com.smartdock.assistant.mapper.AssistantSkillAuditMapper;
 import com.smartdock.assistant.mapper.AssistantSkillInstallRequestMapper;
 import com.smartdock.assistant.mapper.AssistantSkillLibraryItemMapper;
@@ -190,12 +191,7 @@ public class AssistantSkillLibraryService {
 
     /** M2：内置技能或合并目录里已有同名项时，成员不得导入/安装占坑覆盖。 */
     static boolean reservedSkillId(String tenantId, String skillId) {
-        for (SkillAssets.Skill builtin : SkillAssets.SKILLS) {
-            if (builtin.id().equals(skillId)) {
-                return true;
-            }
-        }
-        if (DocumentSkillCatalog.isDocSkill(skillId)) {
+        if (BuiltinSkillCatalog.isBuiltin(skillId)) {
             return true;
         }
         for (SkillAssets.LoadedSkill catalog : SkillAssets.skillsForCatalog(tenantId)) {
@@ -684,19 +680,21 @@ public class AssistantSkillLibraryService {
             "installed", null, true, true, "已安装并启用");
     }
 
-    /** 内置技能的最低可见档位（classpath 内置 + 文档技能均按 member；未知技能按 member） */
+    /** 内置技能的最低可见档位（classpath 内置 + 文档技能均按各自档；未知技能按 member） */
     static int builtinMinRole(String skillId) {
-        for (SkillAssets.Skill builtin : SkillAssets.SKILLS) {
-            if (builtin.id().equals(skillId)) {
-                return builtin.minRole();
-            }
-        }
-        return ToolIdentity.LEVEL_MEMBER;
+        Integer role = BuiltinSkillCatalog.minRoleOf(skillId);
+        return role == null ? ToolIdentity.LEVEL_MEMBER : role;
     }
 
     AssistantSkill writeInstalledSkill(String tenantId, Long operatorId,
                                        AssistantSkillLibraryItem item, String sha, boolean scripts,
                                        boolean manager) {
+        // R13 共享校验：16 个通用内置技能随应用升级，技能库导入/安装/审批同样只读，不能绕开管理台保存
+        if (BuiltinSkillCatalog.GENERAL_SKILL_IDS.contains(item.getSkillId())
+            && !AssistantSkillAdminService.matchesBuiltinBaseline(tenantId, item.getSkillId(),
+                item.getContent(), item.getDisplayName(), item.getDescription(), skillMapper)) {
+            throw new ServiceException("内置通用技能随应用升级，正文只读；只能停用或调整「谁能用」", 403);
+        }
         AssistantSkill existing = skillMapper.selectLocalOne(tenantId, item.getSkillId());
         boolean isNew = existing == null;
         if (!isNew && !manager) {

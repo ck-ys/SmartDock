@@ -1,5 +1,6 @@
 package com.smartdock.assistant.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.smartdock.assistant.domain.gateway.InstanceIdentityGateway;
 import com.smartdock.assistant.domain.model.AssistantConversation;
@@ -62,8 +63,16 @@ public class RunLedgerService {
     private final MessageWriteService messageWriteService;
     /** 项目工作区解析（契约 §3.9）：首句落库前校验项目归属/归档，并返回本轮工作区作用域 */
     private final AssistantWorkspaceScopeResolver scopeResolver;
-    /** 普通草稿补挂项目前的磁盘空目录复核（s/<tenant>/<user>/<threadId>） */
+    /** 项目任务补挂前磁盘空目录复核（s/<tenant>/<user>/<threadId>） */
     private final WorkspaceManager workspaceManager;
+
+    /** 专家绑定校验（专家模式一期；必须注入——缺了这个 bean 启动就失败，免得用户选了专家却静默按普通会话跑；用 setter 而不用构造器，是为了既有单测的构造器调用不变） */
+    private AssistantExpertService expertService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setExpertService(AssistantExpertService expertService) {
+        this.expertService = expertService;
+    }
 
     // ------------------------------------------------------------------ 首绑与登记
 
@@ -82,12 +91,23 @@ public class RunLedgerService {
      * 不同项目归属一律 409 不改挂，避免归属漂移。
      */
     public Long ensureConversation(String tenantId, Long userId, String threadId, String title, Long folderId) {
-        return ensureConversationInternal(tenantId, userId, threadId, title, folderId).id();
+        return ensureConversation(tenantId, userId, threadId, title, folderId, null);
+    }
+
+    /**
+     * 带专家绑定参数的首绑（专家模式一期收紧）：新建会话行 / 草稿转正带 expertId 须校验通过
+     * （本租户 + shared + 未删 + 有发布快照），不通过抛业务异常「这位专家已不可用，请重新选择」；
+     * 已有会话未绑专家却带 expertId →「请新建会话后再选择专家」；已绑不同专家 →
+     * 「会话已绑定的专家不能更换，请新建会话」；expertId 为空不碰 expert_id。
+     */
+    public Long ensureConversation(String tenantId, Long userId, String threadId, String title,
+                                   Long folderId, Long expertId) {
+        return ensureConversationInternal(tenantId, userId, threadId, title, folderId, expertId).id();
     }
 
     /** 内部共用：返回会话 id + 本轮解析出的工作区作用域（供 persistUserRound 回报给身份桥） */
     private Ensured ensureConversationInternal(String tenantId, Long userId, String threadId,
-                                              String title, Long folderId) {
+                                              String title, Long folderId, Long expertId) {
         requireThreadId(threadId);
         // 任何插入前先校请求项目：不存在/异主 404、归档 403、空/非正 400
         WorkspaceScope requested = folderId == null ? null : resolveFolderScope(tenantId, userId, folderId);
@@ -106,11 +126,28 @@ public class RunLedgerService {
             row.setDelFlag("0");
             row.setFolderId(requested == null ? null : requested.folderId());
             row.setFolderTask(requested == null ? "0" : "1");
+            // 专家模式一期收紧：新建会话行带 expertId 校验不过直接抛业务异常（不写库、不降级普通会话）
+            row.setExpertId(bindExpert(tenantId, expertId));
             conversationMapper.insertIgnoreThread(row);
             exists = conversationMapper.selectByThread(tenantId, threadId);
         }
         if (exists == null || userId == null || !userId.equals(exists.getUserId())) {
             throw new ServiceException("会话不存在或无权访问", 403);
+        }
+        // 专家模式一期收紧：已有会话带 expertId 的处置（草稿转正留到转正后 CAS 补绑）
+        boolean expertBindOnPromotion = false;
+        if (expertId != null) {
+            if (exists.getExpertId() != null) {
+                if (!exists.getExpertId().equals(expertId)) {
+                    throw new ServiceException("会话已绑定的专家不能更换，请新建会话", 409);
+                }
+            } else if ("1".equals(exists.getIsDraft())) {
+                // 草稿转正路径：先校验专家可用性（不通过直接抛，不转正）
+                requireAvailableExpert(tenantId, expertId);
+                expertBindOnPromotion = true;
+            } else {
+                throw new ServiceException("请新建会话后再选择专家", 409);
+            }
         }
         Long existingFolderId = exists.getFolderId();
         WorkspaceScope scopeForResult;
@@ -152,6 +189,10 @@ public class RunLedgerService {
                 exists = latest;
             }
             exists.setIsDraft("0");
+            // 专家模式一期：草稿转正（首条消息）时补绑 expert_id（专家可用性已在上方校验）
+            if (expertBindOnPromotion) {
+                bindExpertOnPromotion(tenantId, userId, threadId, exists, expertId);
+            }
         }
         // 归档会话拒写（批H P1-2）：「只读回放」后端强制——ARCHIVED 会话发消息 403，恢复后放行
         if ("ARCHIVED".equals(exists.getStatus())) {
@@ -254,6 +295,48 @@ public class RunLedgerService {
     private record Ensured(Long id, WorkspaceScope scope) {
     }
 
+    /** 专家绑定：校验不过直接抛业务异常（专家模式一期收紧，不再静默按普通会话继续） */
+    private Long bindExpert(String tenantId, Long expertId) {
+        if (expertId == null) {
+            return null;
+        }
+        if (expertService == null) {
+            log.warn("[Expert] 绑定服务缺失，拒绝专家绑定 tenant={} expertId={}", tenantId, expertId);
+            throw new ServiceException("这位专家已不可用，请重新选择", 400);
+        }
+        return expertService.bindExpert(tenantId, expertId);
+    }
+
+    /** 草稿转正前校验专家可用性：不通过抛业务异常（不转正、不写库）。 */
+    private void requireAvailableExpert(String tenantId, Long expertId) {
+        bindExpert(tenantId, expertId);
+    }
+
+    /** 草稿转正时补绑专家：仅 expert_id 为空时 CAS 写入；CAS 失败回查（同专家放行 / 已被换 409） */
+    private void bindExpertOnPromotion(String tenantId, Long userId, String threadId,
+                                       AssistantConversation exists, Long expertId) {
+        if (expertId == null || exists.getExpertId() != null) {
+            return;
+        }
+        UpdateWrapper<AssistantConversation> uw = new UpdateWrapper<AssistantConversation>()
+                .eq("tenant_id", tenantId).eq("user_id", userId).eq("thread_id", threadId)
+                .eq("del_flag", "0").isNull("expert_id").set("expert_id", expertId);
+        int rows = conversationMapper.update(null, uw);
+        if (rows > 0) {
+            exists.setExpertId(expertId);
+            return;
+        }
+        AssistantConversation latest = conversationMapper.selectByThread(tenantId, threadId);
+        if (latest != null && latest.getExpertId() != null) {
+            if (!latest.getExpertId().equals(expertId)) {
+                throw new ServiceException("会话已绑定的专家不能更换，请新建会话", 409);
+            }
+            exists.setExpertId(expertId);
+            return;
+        }
+        throw new ServiceException("专家绑定失败，请刷新后重试", 409);
+    }
+
     /**
      * run 登记制（S-04①）：首现落库绑定归属；重放同 runId 异主/异租户 → 403。
      *
@@ -289,7 +372,7 @@ public class RunLedgerService {
     @Transactional(rollbackFor = Exception.class)
     public WorkspaceScope persistUserRound(String tenantId, Long userId, String threadId, String runId,
                                            String title, String content) {
-        return persistUserRound(tenantId, userId, threadId, runId, title, content, null);
+        return persistUserRound(tenantId, userId, threadId, runId, title, content, null, null);
     }
 
     /**
@@ -299,13 +382,23 @@ public class RunLedgerService {
     @Transactional(rollbackFor = Exception.class)
     public WorkspaceScope persistUserRound(String tenantId, Long userId, String threadId, String runId,
                                            String title, String content, Long folderId) {
+        return persistUserRound(tenantId, userId, threadId, runId, title, content, folderId, null);
+    }
+
+    /**
+     * user 侧一轮三步同事务 + 可选项目归属 + 可选专家绑定（专家模式一期）：
+     * expertId 仅在建会话行/草稿转正时校验写入，校验不过明确抛业务异常（不写库）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WorkspaceScope persistUserRound(String tenantId, Long userId, String threadId, String runId,
+                                           String title, String content, Long folderId, Long expertId) {
         // 空会话号不能往下走：否则会占一把空键发送锁、建出 thread_id='' 的空壳会话（契约 §3.8 校验约定）
         requireThreadId(threadId);
         // 题5 三审回修（dsflash-P1/glm53-P2 共识）：先取同 thread 发送串行锁再「插行+查在途」
         // ——否则 READ COMMITTED 下两个并发事务互看不见对方未提交的 RUNNING 行，双双过门
         // =双流并发写同一 AgentSession（recorder 以 threadId 为键交错+双扣费）。锁事务级自动释放
         runMapper.acquireThreadSendLock(tenantId, userId, threadId);
-        Ensured ensured = ensureConversationInternal(tenantId, userId, threadId, title, folderId);
+        Ensured ensured = ensureConversationInternal(tenantId, userId, threadId, title, folderId, expertId);
         boolean freshRun = registerRun(tenantId, userId, threadId, runId);
         // runId 重放幂等（dsflash P1-3 收尾）+ goal 加固 H1：同主重放=断线重试重发同 runId——
         // 此前只挡 user 消息双落，agent 照跑第二遍＝全额双扣费+assistant 消息可双落

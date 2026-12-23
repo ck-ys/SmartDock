@@ -26,6 +26,8 @@ import static org.mockito.Mockito.when;
 /**
  * 草稿端点 folderId 解析（契约 §3.7.1 REST 宽松口径）：字符串 / 数字可解析，空串=普通草稿，
  * 非法串与对象/布尔 400「项目编号不正确」；合法值原样透传 4 参 ensureDraft。
+ * 另含 expertId（专家模式一期）：合法值透传 5 参 ensureDraft，空白=未携带，
+ * 带了却解析不出 400「专家参数不合法，请重新选择专家」——与首条消息同一口径。
  */
 @Tag("local")
 class ConversationDraftFolderIdTest {
@@ -155,5 +157,76 @@ class ConversationDraftFolderIdTest {
         assertThat(r.getData()).isSameAs(expected);
         verify(draftService).ensureDraft(TENANT, USER, "header-th", 88L);
         verify(draftService, never()).ensureDraft(anyString(), anyLong(), anyString());
+    }
+
+    // ===== expertId（专家模式一期，2026-12-22 收紧：与首条消息同一口径） =====
+
+    @Test
+    void 端点body合法expertId_透传五参ensureDraft_缺省与空白走四参() {
+        scope();
+        AssistantConversation expected = draft(88L);
+        when(draftService.ensureDraft(TENANT, USER, "th-1", null, 88L)).thenReturn(expected);
+        when(draftService.ensureDraft(TENANT, USER, "th-1", null)).thenReturn(expected);
+
+        controller.draft(Map.of("threadId", "th-1", "expertId", " 88 "), null);
+        controller.draft(Map.of("threadId", "th-1", "expertId", 88L), null);
+        controller.draft(Map.of("threadId", "th-1", "expertId", 88.0d), null);
+        controller.draft(Map.of("threadId", "th-1", "expertId", ""), null);
+        controller.draft(Map.of("threadId", "th-1", "expertId", "  "), null);
+        controller.draft(Map.of("threadId", "th-1"), null);
+
+        verify(draftService, org.mockito.Mockito.times(3)).ensureDraft(TENANT, USER, "th-1", null, 88L);
+        verify(draftService, org.mockito.Mockito.times(3)).ensureDraft(TENANT, USER, "th-1", null);
+    }
+
+    // ---- 2026-12-22 补：漏网输入（数组 / 对象 / 科学计数 / 溢出 / 特殊浮点）/ 宽松数字串 ----
+
+    @Test
+    void 端点body非法expertId漏网输入_科学计数溢出特殊浮点与数组一律400() {
+        scope();
+        List<Object> bad = List.of("1e3", "9223372036854775808", "-9223372036854775809",
+            new java.math.BigDecimal("1e30"), Double.NaN, Double.POSITIVE_INFINITY, new Object[0]);
+        for (Object raw : bad) {
+            assertThatThrownBy(() -> controller.draft(Map.of("threadId", "th-1", "expertId", raw), null))
+                .as("expertId=" + raw)
+                .isInstanceOf(ServiceException.class)
+                .satisfies(e -> {
+                    assertThat(((ServiceException) e).getCode()).isEqualTo(400);
+                    assertThat(e.getMessage()).isEqualTo("专家参数不合法，请重新选择专家");
+                });
+        }
+        verifyNoInteractions(draftService);
+    }
+
+    @Test
+    void 端点bodyexpertId带正号与前导零_当前按Long宽松解析透传() {
+        // 记录现行口径：ExpertIdParser 用 Long.parseLong，接受 "+5" 与 "088"（见 F2 报告观察项）
+        scope();
+        AssistantConversation expected = draft(88L);
+        when(draftService.ensureDraft(TENANT, USER, "th-1", null, 5L)).thenReturn(expected);
+        when(draftService.ensureDraft(TENANT, USER, "th-1", null, 88L)).thenReturn(expected);
+
+        controller.draft(Map.of("threadId", "th-1", "expertId", "+5"), null);
+        controller.draft(Map.of("threadId", "th-1", "expertId", "088"), null);
+
+        verify(draftService).ensureDraft(TENANT, USER, "th-1", null, 5L);
+        verify(draftService).ensureDraft(TENANT, USER, "th-1", null, 88L);
+    }
+
+    @Test
+    void 端点body非法expertId_400且不调服务层_不静默建成普通会话() {
+        scope();
+        // 界面显示「已选专家」而会话按普通会话跑，是最难被发现的一种错：带了但解析不出就拒绝
+        List<Object> bad = List.of("abc", "0", "-1", "1.5", 88.5d, true, List.of(1L), Map.of("id", 1L));
+        for (Object raw : bad) {
+            assertThatThrownBy(() -> controller.draft(Map.of("threadId", "th-1", "expertId", raw), null))
+                .as("expertId=" + raw)
+                .isInstanceOf(ServiceException.class)
+                .satisfies(e -> {
+                    assertThat(((ServiceException) e).getCode()).isEqualTo(400);
+                    assertThat(e.getMessage()).isEqualTo("专家参数不合法，请重新选择专家");
+                });
+        }
+        verifyNoInteractions(draftService);
     }
 }

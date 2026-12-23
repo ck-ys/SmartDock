@@ -50,6 +50,9 @@ export interface AssistantConversation {
   folderTask?: string;
   /** 项目工作区（2026-12-20 契约 §3.8）：所属项目 id；null/缺省=普通任务 */
   folderId?: number | string | null;
+  /** 专家模式一期（2026-12-21）：会话首条消息绑定的专家 id；null/缺省=未绑定专家的普通会话。
+   *  列表 / by-thread 都带；后端实体 Long，超过 JS 安全整数时按字符串处理，比较用 String() 归一 */
+  expertId?: number | string | null;
   /** 最新 run 派生状态（RUNNING / SUCCESS / FAILED / null=无 run 记录）；与 running 同源 */
   lastRunStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | null;
 }
@@ -213,6 +216,10 @@ export interface AssistantSkillCatalogItem {
   moduleKey?: string;
   /** Q15：技能自身是否启用；旧后端不下发按启用处理 */
   enabled?: boolean;
+  /** 后端补充 C1：行内版本号；旧后端不下发则不显示 */
+  version?: string | null;
+  /** 二期之三：内置通用技能（16 个随应用内置）；旧后端不下发按非通用处理 */
+  generalBuiltin?: boolean;
 }
 
 export function getAssistantSkillCatalog(opts?: { silent?: boolean }) {
@@ -281,6 +288,10 @@ export interface AssistantSkillAdminRow {
   useCount?: number;
   /** 题2 案3：最近一次被取用时间（无统计=null） */
   lastUsedAt?: string | null;
+  /** 后端补充 C1：行内版本号；旧后端不下发则不显示 */
+  version?: string | null;
+  /** 二期之三：内置通用技能（只读随版内置）；旧后端不下发按非通用处理 */
+  generalBuiltin?: boolean;
 }
 
 /** 详情出参：列表行 + 本租户在线行（编辑回填/恢复预览用；无在线行=undefined） */

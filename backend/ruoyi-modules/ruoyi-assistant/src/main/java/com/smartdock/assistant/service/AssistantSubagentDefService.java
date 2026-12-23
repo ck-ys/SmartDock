@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -89,7 +90,10 @@ public class AssistantSubagentDefService {
         }
     }
 
-    /** GET /defs：本租户自定义 + 内置两组；无编辑权时 systemPrompt 不下发正文 */
+    /**
+     * GET /defs：只回 {@code publish_status IS NULL} 的纯派活定义（自定义 + 内置两组），
+     * 专家行（任何非 NULL 发布态）不在设置页子智能体列表出现；无编辑权时 systemPrompt 不下发正文。
+     */
     public AssistantSubagentDefListVo list(String tenantId, boolean canEdit) {
         requireTenant(tenantId);
         ensureBuiltins(tenantId);
@@ -99,7 +103,7 @@ public class AssistantSubagentDefService {
         List<AssistantSubagentDefVo> builtin = new ArrayList<>();
         if (rows != null) {
             for (AssistantSubagentDef row : rows) {
-                if (row == null) {
+                if (row == null || row.getPublishStatus() != null) {
                     continue;
                 }
                 AssistantSubagentDefVo vo = toVo(row, canEdit, modelNames);
@@ -125,7 +129,12 @@ public class AssistantSubagentDefService {
         for (SubagentToolCatalog.ToolDef def : SubagentToolCatalog.SAFE_TOOLS) {
             tools.add(new AssistantSubagentOptionsVo.ToolOption(def.name(), def.label(), def.group()));
         }
-        return new AssistantSubagentOptionsVo(models, tools);
+        // 专家表单用 expertTools（多一个 doc_toolbox）；子体表单仍用 tools（安全带清单不变）
+        List<AssistantSubagentOptionsVo.ToolOption> expertTools = new ArrayList<>();
+        for (SubagentToolCatalog.ToolDef def : SubagentToolCatalog.EXPERT_TOOLS) {
+            expertTools.add(new AssistantSubagentOptionsVo.ToolOption(def.name(), def.label(), def.group()));
+        }
+        return new AssistantSubagentOptionsVo(models, tools, expertTools);
     }
 
     // ------------------------------------------------------------------
@@ -400,6 +409,15 @@ public class AssistantSubagentDefService {
     }
 
     static List<String> normalizeAllowedTools(List<String> raw) {
+        return normalizeTools(raw, SubagentToolCatalog::isSafe);
+    }
+
+    /** 专家根会话工具白名单校验：比子体多一个 doc_toolbox（2026-12-22 复核，与预置专家白名单同口径） */
+    static List<String> normalizeExpertAllowedTools(List<String> raw) {
+        return normalizeTools(raw, SubagentToolCatalog::isExpertTool);
+    }
+
+    private static List<String> normalizeTools(List<String> raw, Predicate<String> allowed) {
         if (raw == null) {
             return List.of();
         }
@@ -412,7 +430,7 @@ public class AssistantSubagentDefService {
             if (name.isEmpty()) {
                 continue;
             }
-            if (!SubagentToolCatalog.isSafe(name)) {
+            if (!allowed.test(name)) {
                 throw new ServiceException("工具清单含子智能体不支持的工具：" + name, 400);
             }
             out.add(name);
@@ -561,7 +579,9 @@ public class AssistantSubagentDefService {
 
     private AssistantSubagentDef requireDef(String tenantId, Long id) {
         AssistantSubagentDef existing = defMapper.selectByIdTenant(tenantId, id);
-        if (existing == null) {
+        // 专家模式一期：专家行（publish_status 非 NULL）只走专家独立接口，旧写入口按不存在处理，
+        // 防止绕过「编辑已共享须回审」；纯派活定义（publish_status IS NULL）照旧。
+        if (existing == null || existing.getPublishStatus() != null) {
             throw new ServiceException("子智能体不存在", 404);
         }
         return existing;
@@ -659,6 +679,7 @@ public class AssistantSubagentDefService {
         general.setInjectConventions("0");
         general.setEnabled("1");
         general.setBuiltin("1");
+        general.setSourceKind("builtin");
         general.setSort(0);
         general.setDelFlag("0");
         out.add(general);
@@ -677,6 +698,7 @@ public class AssistantSubagentDefService {
         explore.setInjectConventions("0");
         explore.setEnabled("1");
         explore.setBuiltin("1");
+        explore.setSourceKind("builtin");
         explore.setSort(1);
         explore.setDelFlag("0");
         out.add(explore);

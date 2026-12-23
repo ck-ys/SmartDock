@@ -9,7 +9,13 @@
  *   导航失败或被权限拦下时，不把一句旧话留到很久以后再冒出来）。
  * - workspaceSnapshot：离开工作台去设置页时记下当前会话与草稿；回来时接上（30 分钟过期，
  *   避免隔很久再进工作台被一个旧快照拉到旧会话；没快照时 /agent 另有单例兜底）。
+ *
+ * 2026-12-21 专家模式一期（工单 C）：专家页「召唤」→ pendingExpert → /agent 新任务并选中；
+ * selectedExpert / expertInConversation 是输入框两个挂载件（ExpertPicker / ExpertChip）共用的当前选中态。
+ * 同样只放内存，不写 localStorage。
  */
+import { ref } from 'vue';
+import type { ExpertVo } from '@/api/smartdock/assistant/expert';
 
 export interface SkillTry {
   id: string;
@@ -60,4 +66,89 @@ export function takeWorkspaceSnapshot(): WorkspaceSnapshot | null {
     return null;
   }
   return s;
+}
+
+/* ===== 专家模式一期（工单 C）：预填通道与输入区选中态（内存单例） ===== */
+
+/** 专家头像 / 名称所需最小子集（可安全在组件与预填之间传递） */
+export interface ExpertPick {
+  id: number | string;
+  name: string;
+  color: string | null;
+}
+
+export function toExpertPick(e: Pick<ExpertVo, 'id' | 'name' | 'color'>): ExpertPick {
+  return { id: e.id, name: e.name, color: e.color ?? null };
+}
+
+/** 待取用的专家：专家页「召唤」写入，/agent 切回新任务时取走（取走即清空） */
+let pendingExpert: ExpertPick | null = null;
+let pendingExpertAt = 0;
+
+export function setPendingExpert(e: ExpertPick): void {
+  pendingExpert = { ...e };
+  pendingExpertAt = Date.now();
+}
+
+export function takePendingExpert(): ExpertPick | null {
+  const e = pendingExpert;
+  pendingExpert = null;
+  if (!e || Date.now() - pendingExpertAt > PENDING_TTL_MS) {
+    return null;
+  }
+  return e;
+}
+
+/** 输入区当前选中的专家（ExpertPicker 写入 / ExpertChip 显示与清除 / 宿主组装首条 fwd 共用） */
+export const selectedExpert = ref<ExpertPick | null>(null);
+
+/** 当前是否停在已有会话（换 / 清专家要先确认并新开任务；新任务草稿=false） */
+export const expertInConversation = ref(false);
+
+export function selectExpert(e: ExpertPick | null): void {
+  selectedExpert.value = e ? { ...e } : null;
+}
+
+export function setExpertInConversation(v: boolean): void {
+  expertInConversation.value = v;
+}
+
+/**
+ * 已有会话里换 / 清专家确认后「回到新任务」的入口。
+ * 由 AssistantWorkspace 挂载时注册（调它自己的 onNewSession，含草稿保护 / 中断确认），
+ * ExpertChip / ExpertPicker 只负责确认框，不直接依赖宿主组件。
+ */
+export type NewTaskRunner = () => Promise<boolean> | boolean;
+let newTaskRunners: NewTaskRunner[] = [];
+
+/** 测试用：清空专家相关内存态（pending / 选中 / 会话标志 / 新任务回调） */
+export function resetExpertBridge(): void {
+  pendingExpert = null;
+  pendingExpertAt = 0;
+  selectedExpert.value = null;
+  expertInConversation.value = false;
+  newTaskRunners = [];
+}
+
+export function registerNewTaskRunner(fn: NewTaskRunner): () => void {
+  newTaskRunners.push(fn);
+  return () => {
+    newTaskRunners = newTaskRunners.filter((x) => x !== fn);
+  };
+}
+
+export function runNewTask(): Promise<boolean> {
+  const list = [...newTaskRunners].reverse();
+  return (async () => {
+    for (const fn of list) {
+      try {
+        if (await fn()) {
+          return true;
+        }
+      } catch {
+        /* 单个宿主失败继续试下一个 */
+      }
+    }
+    return false;
+  })();
 }

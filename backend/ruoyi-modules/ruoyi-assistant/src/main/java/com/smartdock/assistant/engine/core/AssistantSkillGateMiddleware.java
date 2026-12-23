@@ -1,9 +1,12 @@
 package com.smartdock.assistant.engine.core;
 
+import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.skill.AgentSkill;
 import io.agentscope.core.skill.DynamicSkillMiddleware;
+import io.agentscope.core.skill.repository.AgentSkillRepository;
 import com.smartdock.assistant.support.ToolGateTiers;
+import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,6 +39,8 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
     private final Set<String> closedModules;
     /** 作用域（Q8/Q19）：个人/团队·公司跳过角色档，但租户停用/仅管理员仍是硬底线 */
     private final String scope;
+    /** 技能自助读取开关（专家模式一期）：关 = 不注册读技能工具、不拼技能目录，系统提示词原样返回 */
+    private final boolean skillSelfService;
 
     /**
      * 仓分层栈取 {@link AssistantSkillSource}（前两层进程级共享，FileSystem 记忆化才生效；
@@ -55,15 +60,51 @@ public class AssistantSkillGateMiddleware extends DynamicSkillMiddleware {
 
     public AssistantSkillGateMiddleware(int roleLevel, Map<String, String> toolGate,
                                         String tenantId, String scope) {
-        super(AssistantSkillSource.repositories(tenantId), false);
+        this(roleLevel, toolGate, tenantId, scope, true);
+    }
+
+    /**
+     * 专家模式一期：{@code skillSelfService=false} 的会话不装技能自助读取（自定义工具范围的专家——
+     * 那个读技能工具不在可勾选的名册里，见 {@code ExpertAssemblyPolicy.skillSelfService}）。
+     */
+    public AssistantSkillGateMiddleware(int roleLevel, Map<String, String> toolGate,
+                                        String tenantId, String scope, boolean skillSelfService) {
+        // 停用集 / 模块关闭集都在构造路径取（filterVisible 禁 IO；见 filterVisibleImpl 护栏注释）
+        this(AssistantSkillSource.repositories(tenantId), roleLevel, toolGate, tenantId, scope,
+            DatabaseSkillRepository.disabledIds(
+                tenantId == null || tenantId.isBlank() ? DatabaseSkillRepository.GLOBAL_TENANT : tenantId),
+            SkillModuleGate.closedModules(
+                tenantId == null || tenantId.isBlank() ? DatabaseSkillRepository.GLOBAL_TENANT : tenantId),
+            skillSelfService);
+    }
+
+    /** 各集合由调用方给齐，构造路径不查库（单测用；生产走上面两条） */
+    AssistantSkillGateMiddleware(List<AgentSkillRepository> repositories, int roleLevel,
+                                 Map<String, String> toolGate, String tenantId, String scope,
+                                 Set<String> disabledIds, Set<String> closedModules,
+                                 boolean skillSelfService) {
+        super(repositories, false);
         this.roleLevel = roleLevel;
         this.toolGate = toolGate;
         this.tenantId = tenantId == null || tenantId.isBlank()
             ? DatabaseSkillRepository.GLOBAL_TENANT : tenantId;
         this.scope = scope;
-        this.disabledIds = DatabaseSkillRepository.disabledIds(this.tenantId);
-        // 构造路径做模块判定（filterVisible 禁 IO；见 filterVisibleImpl 护栏注释）
-        this.closedModules = SkillModuleGate.closedModules(this.tenantId);
+        this.disabledIds = disabledIds;
+        this.closedModules = closedModules;
+        this.skillSelfService = skillSelfService;
+    }
+
+    /**
+     * 关掉技能自助读取时整段不走框架（R4-P2-2）：框架这条钩子的第一步就是把 {@code load_skill_through_path}
+     * 注册进工具箱，之后再拼技能目录。只删工具不拦这一步，会留一份「目录里写着有、实际调不了」的技能清单，
+     * 模型照着调只会撞出一串询问卡。系统提示词原样返回。
+     */
+    @Override
+    public Mono<String> onSystemPrompt(Agent agent, RuntimeContext ctx, String prompt) {
+        if (!skillSelfService) {
+            return Mono.justOrEmpty(prompt);
+        }
+        return super.onSystemPrompt(agent, ctx, prompt);
     }
 
     @Override

@@ -72,6 +72,8 @@ export interface SubagentToolOptionVo {
 export interface SubagentOptionsVo {
   models: SubagentModelOptionVo[];
   tools: SubagentToolOptionVo[];
+  /** 专家根会话可选的工具（= tools + doc_toolbox；2026-12-22 复核：专家表单用它，不拿子体安全带清单当全部） */
+  expertTools?: SubagentToolOptionVo[];
 }
 
 export interface SubagentBehaviorLimitsVo {

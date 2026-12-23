@@ -15,6 +15,7 @@ import com.smartdock.assistant.domain.vo.AssistantSkillLibraryVo;
 import com.smartdock.assistant.mapper.AssistantSkillMapper;
 import com.smartdock.assistant.service.AssistantSkillAdminService;
 import com.smartdock.assistant.service.AssistantSkillLibraryService;
+import com.smartdock.assistant.support.BuiltinSkillCatalog;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.log.annotation.Log;
@@ -207,7 +208,9 @@ public class AssistantSkillAdminController extends BaseController {
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (SkillAssets.LoadedSkill s : SkillAssets.skillsForCatalog(tenantId)) {
             Map<String, Object> row = baseRow(s);
+            row.put("generalBuiltin", BuiltinSkillCatalog.GENERAL_SKILL_IDS.contains(s.id()));
             AssistantSkill mine = rowFor(dbRows, tenantId, s.id());
+            row.put("version", resolveVersion(s.id(), mine == null ? null : mine.getVersion()));
             AssistantSkill global = rowFor(dbRows, DatabaseSkillRepository.GLOBAL_TENANT, s.id());
             boolean hasBuiltin = !builtinMinRoleName(s.id()).isEmpty();
             String source;
@@ -233,7 +236,9 @@ public class AssistantSkillAdminController extends BaseController {
             }
             Map<String, Object> row = baseRow(new SkillAssets.LoadedSkill(r.getSkillId(),
                 r.getDisplayName() == null || r.getDisplayName().isBlank() ? r.getSkillId() : r.getDisplayName(),
-                r.getDescription(), DatabaseSkillRepository.minRoleOf(r.getMinRole()), r.getBody()));
+                r.getDescription(), DatabaseSkillRepository.minRoleOf(r.getMinRole()), r.getBody(),
+                r.getVersion()));
+            row.put("generalBuiltin", BuiltinSkillCatalog.GENERAL_SKILL_IDS.contains(r.getSkillId()));
             row.put("source", builtinMinRoleName(r.getSkillId()).isEmpty()
                 ? "online-disabled" : "builtin-disabled");
             row.put("builtinMinRole", builtinMinRoleName(r.getSkillId()));
@@ -262,7 +267,7 @@ public class AssistantSkillAdminController extends BaseController {
                             ? r.getSkillId() : r.getDisplayName(),
                         r.getDescription() == null ? "" : r.getDescription(),
                         DatabaseSkillRepository.minRoleOf(r.getMinRole()),
-                        r.getBody() == null ? "" : r.getBody());
+                        r.getBody() == null ? "" : r.getBody(), r.getVersion());
                     break;
                 }
             }
@@ -276,6 +281,7 @@ public class AssistantSkillAdminController extends BaseController {
         AssistantSkill mine = skillMapper.selectOne(new LambdaQueryWrapper<AssistantSkill>()
             .eq(AssistantSkill::getTenantId, tenantId).eq(AssistantSkill::getSkillId, skillId));
         if (mine != null) {
+            out.put("version", resolveVersion(skillId, mine.getVersion()));
             out.put("online", mine);
             boolean hasBuiltin = !builtinMinRoleName(skillId).isEmpty();
             if (mine.getDisabled() != null && mine.getDisabled() == 1) {
@@ -330,9 +336,21 @@ public class AssistantSkillAdminController extends BaseController {
         row.put("displayName", s.name());
         row.put("description", s.description());
         row.put("minRole", DatabaseSkillRepository.minRoleName(s.minRole()));
+        row.put("version", resolveVersion(s.id(), s.version()));
         row.put("body", s.body());
         applyDocAvailability(row, s.id());
         return row;
+    }
+
+    /** 补充工单 C1：在线行版本非空优先，否则 classpath 内置版本，都没有给 null（不编造）。 */
+    private static String resolveVersion(String skillId, String onlineVersion) {
+        if (onlineVersion != null && !onlineVersion.isBlank()) {
+            return onlineVersion.trim();
+        }
+        return BuiltinSkillCatalog.readClasspathSkill(
+                AssistantSkillAdminController.class.getClassLoader(), skillId)
+            .map(BuiltinSkillCatalog.BuiltinSkillMeta::version)
+            .orElse(null);
     }
 
     /**
@@ -363,18 +381,10 @@ public class AssistantSkillAdminController extends BaseController {
         row.put("lastUsedAt", u == null ? null : u.get("lastusedat"));
     }
 
-    /** 内置档名（无内置=空串，纯在线技能） */
+    /** 内置档名（无内置=空串，纯在线技能）；二期之三起覆盖 classpath 全部内置技能 */
     private String builtinMinRoleName(String skillId) {
-        for (SkillAssets.Skill builtin : SkillAssets.SKILLS) {
-            if (builtin.id().equals(skillId)) {
-                return DatabaseSkillRepository.minRoleName(builtin.minRole());
-            }
-        }
-        if (DocumentSkillCatalog.isDocSkill(skillId)) {
-            return DatabaseSkillRepository.minRoleName(
-                ToolIdentity.LEVEL_MEMBER);
-        }
-        return "";
+        Integer minRole = BuiltinSkillCatalog.minRoleOf(skillId);
+        return minRole == null ? "" : DatabaseSkillRepository.minRoleName(minRole);
     }
 
     private Map<String, AssistantSkill> indexBySkillId(List<AssistantSkill> rows) {

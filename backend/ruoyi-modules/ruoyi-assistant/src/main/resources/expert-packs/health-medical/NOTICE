@@ -1,0 +1,53 @@
+# NOTICE — 健康与医疗专家包（health-medical）
+
+- 包版本：1.0.0
+- 来源快照日期：2026-12-23
+- 包整体许可：Apache-2.0
+- 生成方式：内置推荐专家包（随应用提供，管理员确认安装后进入租户）
+
+## 内容来源
+
+### 专家定义
+3 位专家为本项目原创中文提示词（Apache-2.0），全员带「不诊断、不开药、不替代医生」及急症/红旗症状立即就医声明。
+
+### 技能清单
+| 技能 | 来源 | 上游路径 | 许可 | 处理方式 |
+|---|---|---|---|---|
+| `clinical-data-standards` | `awslabs/hcls-agent-skills` | `skills/clinical-data-standards/SKILL.md` | MIT-0 | 正文基于上游原文（保留核心流程；frontmatter 重写 + 中文说明 + 免责声明 + 正文裁剪（未收录：Common Mistakes、References）） |
+| `risk-stratification-indices` | `awslabs/hcls-agent-skills` | `skills/risk-stratification-indices/SKILL.md` | MIT-0 | 正文逐字（frontmatter 重写 + 中文说明 + 免责声明） |
+| `hedis-measure-specification` | `awslabs/hcls-agent-skills` | `skills/hedis-measure-specification/SKILL.md` | MIT-0 | 正文逐字（frontmatter 重写 + 中文说明 + 免责声明） |
+| `claims-analytics` | `awslabs/hcls-agent-skills` | `skills/claims-analytics/SKILL.md` | MIT-0 | 正文逐字（frontmatter 重写 + 中文说明 + 免责声明） |
+| `claims-billing-rules` | `awslabs/hcls-agent-skills` | `skills/claims-billing-rules/SKILL.md` | MIT-0 | 正文逐字（frontmatter 重写 + 中文说明 + 免责声明） |
+| `coordination-of-benefits` | `awslabs/hcls-agent-skills` | `skills/coordination-of-benefits/SKILL.md` | MIT-0 | 正文基于上游原文（保留核心流程；frontmatter 重写 + 中文说明 + 免责声明 + 正文裁剪（未收录：Common Mistakes、Quick Reference: MSP Employer Size Thresholds）） |
+| `pharmacoepidemiology` | `awslabs/hcls-agent-skills` | `skills/pharmacoepidemiology/SKILL.md` | MIT-0 | 正文基于上游原文（保留核心流程；frontmatter 重写 + 中文说明 + 免责声明 + 正文裁剪（未收录：Common Mistakes、References）） |
+| `coordinating-multidisciplinary-rounds` | `CaseMark/skills` | `skills/med/coordinating-multidisciplinary-rounds/SKILL.md` | Apache-2.0 | 正文逐字（frontmatter 重写 + 中文说明 + 免责声明） |
+
+## 修改说明
+
+技能 frontmatter 重写为 SmartDock 格式；健康技能正文前统一加入中文免责声明；上游 scripts/、evals/、hooks/MCP 未收录；references 仅复制 .md。仅选纯 Markdown 技能。
+
+## 许可证说明
+
+本包整体与原创专家采用 Apache-2.0。第三方技能：`awslabs/hcls-agent-skills` 为 MIT-0；`CaseMark/skills` 为 Apache-2.0（Copyright CaseMark，许可证全文见根 LICENSE）。
+
+## 上游仓库与 commit
+
+- `https://github.com/awslabs/hcls-agent-skills` @ `336e2211c39e45fd15bbe8253776c7a1c306ef66`（MIT-0）
+- `https://github.com/CaseMark/skills` @ `e59de9fef1d36bb567b616ab38daf82833631599`（Apache-2.0）
+
+## 第三方许可证原文
+
+### awslabs/hcls-agent-skills（MIT-0）
+
+```text
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+
+## Apache-2.0 署名
+
+- `CaseMark/skills` @ `e59de9fef1d36bb567b616ab38daf82833631599`，Copyright CaseMark，Apache License 2.0（全文见包根 `LICENSE`）。

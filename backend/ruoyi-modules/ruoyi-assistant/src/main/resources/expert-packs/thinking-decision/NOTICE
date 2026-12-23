@@ -1,0 +1,93 @@
+# NOTICE — 思路与决策专家包（thinking-decision）
+
+- 包版本：1.0.0
+- 来源快照日期：2026-12-23
+- 包整体许可：Apache-2.0
+- 生成方式：内置推荐专家包（随应用提供，管理员确认安装后进入租户）
+
+## 内容来源
+
+### 专家定义
+3 位专家为本项目原创中文提示词（Apache-2.0），方法依据第一性原理、系统思考、pre-mortem / 红队等方法；未从上游逐字复制专家。
+
+### 技能清单
+| 技能 | 来源 | 上游路径 | 许可 | 处理方式 |
+|---|---|---|---|---|
+| `first-principles` | `awesome-skills/first-principles-skill` | `SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `thinking-pre-mortem` | `tjboudreaux/cc-thinking-skills` | `skills/thinking-pre-mortem/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `thinking-second-order` | `tjboudreaux/cc-thinking-skills` | `skills/thinking-second-order/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `thinking-socratic` | `tjboudreaux/cc-thinking-skills` | `skills/thinking-socratic/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `thinking-systems` | `tjboudreaux/cc-thinking-skills` | `skills/thinking-systems/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `thinking-red-team` | `tjboudreaux/cc-thinking-skills` | `skills/thinking-red-team/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `thinking-steel-manning` | `tjboudreaux/cc-thinking-skills` | `skills/thinking-steel-manning/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `thinking-opportunity-cost` | `tjboudreaux/cc-thinking-skills` | `skills/thinking-opportunity-cost/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `thinking-reversibility` | `tjboudreaux/cc-thinking-skills` | `skills/thinking-reversibility/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `thinking-model-router` | `tjboudreaux/cc-thinking-skills` | `skills/thinking-model-router/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+
+## 修改说明
+
+技能 frontmatter 重写为 SmartDock 格式；上游 evals/、scripts/ 未收录；references 仅复制 .md。first-principles 上游版本 v0.2.0 在包内统一标为 1.0.0。
+
+## 许可证说明
+
+本包整体与原创专家采用 Apache-2.0；上游技能文件保留其 MIT 许可，MIT 许可证原文见下。
+
+## 上游仓库与 commit
+
+- `https://github.com/awesome-skills/first-principles-skill` @ `5623c2fa7c5a6ab47eee0d308431437f52c6ff1e`（MIT）
+- `https://github.com/tjboudreaux/cc-thinking-skills` @ `7b8fece345dfaa11773be7152ccd194589cb5437`（MIT）
+
+## 第三方许可证原文
+
+### awesome-skills/first-principles-skill（MIT）
+
+```text
+MIT License
+
+Copyright (c) 2024
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### tjboudreaux/cc-thinking-skills（MIT）
+
+```text
+MIT License
+
+Copyright (c) 2025 TJ Boudreaux
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+

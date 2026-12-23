@@ -116,6 +116,13 @@ export const constantRoutes: RouteRecordRaw[] = [
         hidden: true,
         meta: { title: '扩展市场', noCache: true }
       },
+      // 专家模式一期（2026-12-21 工单 C）：专家中心（列表 + 召唤），渲染在工作台主区 router-view 内
+      {
+        path: 'experts',
+        component: () => import('@/views/smartdock/agent/experts/index.vue'),
+        hidden: true,
+        meta: { title: '专家', noCache: true }
+      },
       // 平台转向 B4/F4：待审收件箱（文件安全模块关着也保留；入口按 fileReview:list 权限显隐）
       {
         path: 'review-inbox',
