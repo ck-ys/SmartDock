@@ -216,6 +216,10 @@ export interface AssistantSkillCatalogItem {
   moduleKey?: string;
   /** Q15：技能自身是否启用；旧后端不下发按启用处理 */
   enabled?: boolean;
+  /** 后端补充 C1：行内版本号；旧后端不下发则不显示 */
+  version?: string | null;
+  /** 二期之三：内置通用技能（16 个随应用内置）；旧后端不下发按非通用处理 */
+  generalBuiltin?: boolean;
 }
 
 export function getAssistantSkillCatalog(opts?: { silent?: boolean }) {
@@ -284,6 +288,10 @@ export interface AssistantSkillAdminRow {
   useCount?: number;
   /** 题2 案3：最近一次被取用时间（无统计=null） */
   lastUsedAt?: string | null;
+  /** 后端补充 C1：行内版本号；旧后端不下发则不显示 */
+  version?: string | null;
+  /** 二期之三：内置通用技能（只读随版内置）；旧后端不下发按非通用处理 */
+  generalBuiltin?: boolean;
 }
 
 /** 详情出参：列表行 + 本租户在线行（编辑回填/恢复预览用；无在线行=undefined） */

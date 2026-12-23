@@ -18,6 +18,7 @@
             <div class="exd-name-row">
               <h2 class="exd-name">{{ detail.name }}</h2>
               <span class="exd-cat">{{ detail.category || '未分类' }}</span>
+              <span v-if="packageSourceTag" class="exd-pkg" :title="packageSourceTag">{{ packageSourceTag }}</span>
             </div>
             <button v-if="isExpertCallable(detail)" type="button" class="exd-call" @click="onSummon">
               {{ expertCallLabel(isAdmin) }} <IconSpan name="arrow-up-right" :size="11" />
@@ -99,7 +100,7 @@
  * 头部：头像 + 名称 + 分类 + 「召唤 / 使用」；管理员对已共享 / 已停用的专家（含预置）显示启用开关；
  * 「查看提示词」仅作者与管理员可见（成员没有入口，数据里也拿不到）；关闭。
  * 正文：简介、标签、三格说明（类型 / 能力 / 可见范围）、专家帮你做（示例问法 + 复制按钮；文字不可点）。
- * 底部一行：示例问法 N 条 · 状态徽标 · 同租户可见；不显示专家编号 / 使用量 / 排名 / 版本号 / 付费标签。
+ * 底部一行：示例问法 N 条 · 状态徽标 · 同租户可见；不显示专家编号 / 使用量 / 排名 / 付费标签（来自专家包的只多一个来源标签）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -113,6 +114,7 @@ import {
   expertDetailFooterText,
   expertErrorMessage,
   expertInitial,
+  expertPackageSourceLabel,
   expertTypeLabel,
   getExpert,
   isExpertCallable,
@@ -137,6 +139,7 @@ const userStore = useUserStore();
 const loading = ref(false);
 const errorText = ref('');
 const detail = ref<ExpertDetailVo | null>(null);
+const packageSourceTag = computed(() => (detail.value ? expertPackageSourceLabel(detail.value) : ''));
 const promptOpen = ref(false);
 const toggleBusy = ref(false);
 const toggleError = ref('');
@@ -372,6 +375,19 @@ async function onCopy(text: string) {
 .exd-cat {
   color: var(--app-muted);
   font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.exd-pkg {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--app-ground);
+  color: var(--app-muted);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 

@@ -20,7 +20,13 @@ export interface SkillAvailabilityFields {
   moduleKey: string;
 }
 
-export type NormalizedSkillCatalogItem = AssistantSkillCatalogItem & SkillAvailabilityFields;
+export type NormalizedSkillCatalogItem = AssistantSkillCatalogItem &
+  SkillAvailabilityFields & {
+    /** 通用内置技能（Q3-1 / Q8-1）；后端字段缺失时保持 undefined，行为同旧版 */
+    generalBuiltin?: boolean;
+    /** 后端补充 C1：版本号；缺省空串 */
+    version: string;
+  };
 
 export interface AvailabilitySource {
   available?: boolean | null;
@@ -50,13 +56,16 @@ export function normalizeSkillCatalog(raw: unknown): NormalizedSkillCatalogItem[
   const out: NormalizedSkillCatalogItem[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const row = item as Partial<AssistantSkillCatalogItem>;
+    const row = item as Partial<AssistantSkillCatalogItem> & { generalBuiltin?: unknown; general_builtin?: unknown };
     if (typeof row.id !== 'string' || !row.id) continue;
+    const generalBuiltin = row.generalBuiltin === true || row.general_builtin === true;
     out.push({
       id: row.id,
       name: typeof row.name === 'string' ? row.name : row.id,
       desc: typeof row.desc === 'string' ? row.desc : '',
       minRole: normalizeRole(row.minRole),
+      ...(generalBuiltin ? { generalBuiltin: true } : {}),
+      version: typeof row.version === 'string' ? row.version.trim() : '',
       ...availabilityOf(row)
     });
   }

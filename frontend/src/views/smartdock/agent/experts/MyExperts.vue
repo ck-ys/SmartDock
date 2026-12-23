@@ -54,6 +54,7 @@
               <div class="me-title">
                 <b class="me-name">{{ row.name }}</b>
                 <span class="me-badge" :class="`is-${row.publishStatus}`">{{ expertBadgeText(row.publishStatus) }}</span>
+                <span v-if="row.sourceKind === 'package'" class="me-tag-pkg" title="来自专家包">专家包</span>
               </div>
               <p class="me-desc">{{ row.description || '暂无简介' }}</p>
               <p v-if="row.publishStatus === 'rejected' && rejectReasons[row.id]" class="me-reject">驳回原因：{{ rejectReasons[row.id] }}</p>
@@ -417,6 +418,17 @@ defineExpose({ openCreate });
   &.is-disabled {
     color: var(--app-faint);
   }
+}
+.me-tag-pkg {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--el-color-primary-light-9);
+  color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
+  font-size: 12px;
+  white-space: nowrap;
 }
 .me-desc {
   margin: 0;

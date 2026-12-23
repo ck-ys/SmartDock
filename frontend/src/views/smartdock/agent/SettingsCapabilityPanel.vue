@@ -1,9 +1,34 @@
 <template>
   <div class="cap-panel" :data-set-row="anchorId">
-    <!-- 技能：可编辑复用 SkillLibrary；成员看只读目录（平台能力可见，改找管理员） -->
+    <!-- 技能：可编辑复用 SkillLibrary；成员看只读目录（平台能力可见，改找管理员）；专家包页签成员只读也可见 -->
     <template v-if="section === 'skills'">
-      <SkillLibrary v-if="editableSkills" ref="skillLib" :key="`skills:${scope}:${scopeEpoch}`" :workspace-mode="true" :draft-key="draftKey" @count="skillCount = $event" />
-      <section v-else class="cap-card" aria-label="技能">
+      <div class="cap-skill-tabs" role="tablist" aria-label="技能">
+        <button
+          type="button"
+          role="tab"
+          class="cap-skill-tab"
+          :class="{ 'is-on': skillTab === 'library' }"
+          :style="tabStyle(skillTab === 'library')"
+          :aria-selected="skillTab === 'library' ? 'true' : 'false'"
+          @click="skillTab = 'library'"
+        >
+          {{ libraryTabText }}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="cap-skill-tab"
+          :class="{ 'is-on': skillTab === 'package' }"
+          :style="tabStyle(skillTab === 'package')"
+          :aria-selected="skillTab === 'package' ? 'true' : 'false'"
+          @click="skillTab = 'package'"
+        >
+          {{ packageTabText }}
+        </button>
+      </div>
+      <template v-if="skillTab === 'library'">
+        <SkillLibrary v-if="editableSkills" ref="skillLib" :key="`skills:${scope}:${scopeEpoch}`" :workspace-mode="true" :draft-key="draftKey" @count="onSkillCount" />
+        <section v-else class="cap-card" aria-label="技能">
         <header class="cap-head">
           <h2>技能</h2>
           <span class="cap-badge">只读</span>
@@ -48,6 +73,10 @@
           <p v-else class="cap-state">这个技能还没写正文。</p>
         </article>
       </section>
+      </template>
+      <div v-show="skillTab === 'package'" class="cap-card">
+        <ExpertPackagePanel :key="`expert-package:${scope}:${scopeEpoch}`" :can-manage="canEditSkills" @switch-to-skills="skillTab = 'library'" @count="packageCount = $event" />
+      </div>
     </template>
 
     <!-- 工具：只读清单，按作用域刷新；不重新实现权限与租户开关 -->
@@ -144,6 +173,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useUserStore } from '@/store/modules/user';
 import SkillLibrary from '@/views/smartdock/assistant/caps/SkillLibrary.vue';
+import ExpertPackagePanel from './expertPackage/ExpertPackagePanel.vue';
 import McpPanel from './mcp/McpPanel.vue';
 import {
   getAssistantSkillCatalog,
@@ -194,13 +224,41 @@ const scopeLabel = computed(() => {
   return '租户';
 });
 const anchorId = computed(() => `cap-${props.section}`);
-
 const skillCount = ref(0);
+const skillCountKnown = ref(false);
+function onSkillCount(n: number): void {
+  skillCount.value = n;
+  skillCountKnown.value = true;
+}
+/** 专家包已安装个数（由面板加载后回传；未加载 / 失败 = null，页签不显示数字） */
+const packageCount = ref<number | null>(null);
+/** 技能分节两个页签：技能库 / 专家包（成员只读也可见专家包；不新增导航项 / 路由 / 菜单） */
+const skillTab = ref<'library' | 'package'>('library');
 const skills = ref<NormalizedSkillCatalogItem[]>([]);
 const readSkillId = ref('');
 const readSkill = ref<ReturnType<typeof normalizeSkillDetail>>(null);
 const skillsLoading = ref(false);
 const skillsError = ref('');
+/** 技能库页签计数：可编辑走 SkillLibrary 回传；只读走目录行数（未读出 / 失败不显示数字） */
+const libraryTabText = computed(() => {
+  if (editableSkills.value) return skillCountKnown.value ? `技能库 ${skillCount.value}` : '技能库';
+  if (skillsLoading.value || skillsError.value) return '技能库';
+  return `技能库 ${skills.value.length}`;
+});
+const packageTabText = computed(() =>
+  packageCount.value === null ? '专家包' : `专家包 ${packageCount.value}`
+);
+/** 页签选中态（加粗 + 2px 主色下划线；未选中常规灰字无底色）——内联关键值便于单测拿到计算样式 */
+function tabStyle(on: boolean): Record<string, string> {
+  return {
+    fontWeight: on ? '700' : '400',
+    borderBottomWidth: '2px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: on ? 'var(--el-color-primary)' : 'transparent',
+    color: on ? 'var(--app-text)' : 'var(--app-muted)',
+    background: 'transparent'
+  };
+}
 const tools = ref<AssistantToolRow[]>([]);
 const toolsLoading = ref(false);
 const toolsError = ref('');
@@ -382,6 +440,9 @@ watch(
     skillsLoading.value = false;
     toolsLoading.value = false;
     auditLoading.value = false;
+    skillTab.value = 'library';
+    packageCount.value = null;
+    skillCountKnown.value = false;
     loadBySection();
   }
 );
@@ -403,6 +464,38 @@ watch(
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+.cap-skill-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  flex: none;
+  gap: 16px;
+  min-width: 0;
+  padding: 12px 16px 0;
+}
+.cap-skill-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--dcs-radius-xs);
+  background: transparent;
+  color: var(--app-muted);
+  font-size: var(--dcs-font-sm);
+  font-family: inherit;
+  font-weight: 400;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &.is-on {
+    border-bottom-color: var(--el-color-primary);
+    color: var(--app-text);
+    font-weight: 600;
+  }
 }
 .cap-card {
   display: flex;
@@ -580,6 +673,15 @@ watch(
     font-size: 15px;
     font-weight: 600;
     color: var(--app-text);
+  }
+}
+@media (max-width: 640px) {
+  .cap-skill-tab {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .cap-row-btn {
+    min-height: 44px;
   }
 }
 </style>

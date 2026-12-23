@@ -264,6 +264,10 @@ export interface SkillCatalogLike {
   disabledReason?: string;
   moduleKey?: string;
   hasScripts?: boolean;
+  /** 通用内置技能（随应用版本内置只读层；Q3-1 / Q8-1） */
+  generalBuiltin?: boolean;
+  /** 后端补充 C1：行内版本号（缺省不显示） */
+  version?: string;
 }
 
 export interface SkillAdminRowView {
@@ -276,6 +280,10 @@ export interface SkillAdminRowView {
   builtinMinRole: string;
   useCount: number;
   lastUsedAt: string;
+  /** 通用内置技能（随应用版本内置只读层；Q3-1 / Q8-1） */
+  generalBuiltin?: boolean;
+  /** 后端补充 C1：行内版本号（缺省空串，不显示） */
+  version?: string;
 }
 
 export function normalizeSkillAdminRows(raw: unknown): SkillAdminRowView[] {
@@ -286,6 +294,7 @@ export function normalizeSkillAdminRows(raw: unknown): SkillAdminRowView[] {
     if (!isRecord(item)) continue;
     const skillId = str(item.skillId, item.skill_id, item.id);
     if (!skillId) continue;
+    const generalBuiltin = item.generalBuiltin === true || item.general_builtin === true;
     out.push({
       skillId,
       displayName: str(item.displayName, item.display_name, item.name, skillId),
@@ -295,14 +304,16 @@ export function normalizeSkillAdminRows(raw: unknown): SkillAdminRowView[] {
       source: str(item.source),
       builtinMinRole: str(item.builtinMinRole, item.builtin_min_role),
       useCount: typeof item.useCount === 'number' ? item.useCount : Number(item.useCount) || 0,
-      lastUsedAt: str(item.lastUsedAt, item.last_used_at)
+      lastUsedAt: str(item.lastUsedAt, item.last_used_at),
+      version: str(item.version),
+      ...(generalBuiltin ? { generalBuiltin: true } : {})
     });
   }
   return out;
 }
 
 export type SkillToggleMode = 'library' | 'admin-save' | 'none';
-export type SkillRowGroup = 'installed' | 'available';
+export type SkillRowGroup = 'general' | 'installed' | 'available';
 
 export interface SkillListRow {
   key: string;
@@ -393,6 +404,7 @@ export function buildSkillRows(input: BuildSkillRowsInput): SkillListRow[] {
     else if (cat) enabled = true;
 
     const name = str(admin?.displayName, cat?.name, lib?.name, id);
+    const generalBuiltin = cat?.generalBuiltin === true || admin?.generalBuiltin === true;
     const description = str(admin?.description, cat?.desc, lib?.description);
     const minRole = normalizeMinRole(admin?.minRole ?? cat?.minRole);
     const available = cat ? cat.available !== false : true;
@@ -449,7 +461,7 @@ export function buildSkillRows(input: BuildSkillRowsInput): SkillListRow[] {
       disabledReason,
       enabled,
       installed,
-      group: installed ? 'installed' : 'available',
+      group: generalBuiltin ? 'general' : installed ? 'installed' : 'available',
       sourceLabel,
       sourceCode,
       hasScripts,
@@ -459,7 +471,7 @@ export function buildSkillRows(input: BuildSkillRowsInput): SkillListRow[] {
       toggleBlockedReason,
       adminBody: admin?.body ?? '',
       adminSource: admin?.source ?? '',
-      version: lib?.version ?? ''
+      version: str(admin?.version, lib?.version, cat?.version)
     };
   });
 }
@@ -478,6 +490,17 @@ export function skillStatusView(
     return { text: `暂不可用 · ${row.disabledReason || '需开启依赖的业务模块'}`, cls: 'is-warn' };
   }
   return { text: '已启用', cls: 'is-ok' };
+}
+
+/** 行内版本号展示：去空白与多余的前导 v/V，非空统一成 vX（空串 = 不显示） */
+export function skillVersionTag(raw: unknown): string {
+  const v = str(raw).replace(/^[vV]/, '');
+  return v ? `v${v}` : '';
+}
+
+/** 开关关掉时名字旁加「停用」小标签：仅已安装且当前停用的行（读现有 installed / enabled 字段，不新增数据） */
+export function isSkillStopped(row: Pick<SkillListRow, 'installed' | 'enabled'>): boolean {
+  return !!row.installed && !row.enabled;
 }
 
 export function skillFlagTags(
@@ -506,11 +529,13 @@ export interface SkillRowGroupView {
   rows: SkillListRow[];
 }
 
-/** 技能分组：已安装（目录 + 技能库已安装）在前，可安装（技能库未安装项）在后 */
+/** 技能分组：内置通用技能在前，已安装（目录 + 技能库已安装）居中，可安装（技能库未安装项）在后；空组不输出 */
 export function groupSkillRows(rows: readonly SkillListRow[]): SkillRowGroupView[] {
+  const general = rows.filter((r) => r.group === 'general');
   const installed = rows.filter((r) => r.group === 'installed');
   const available = rows.filter((r) => r.group === 'available');
   const out: SkillRowGroupView[] = [];
+  if (general.length) out.push({ key: 'general', title: '内置通用技能', rows: general });
   if (installed.length) out.push({ key: 'installed', title: '已安装技能', rows: installed });
   if (available.length) out.push({ key: 'available', title: '可安装技能', rows: available });
   return out;

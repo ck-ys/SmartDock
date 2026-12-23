@@ -313,3 +313,21 @@ describe('我的专家 · 驳回原因缓存（2026-12-22 宿主自审回修）'
     expect(rowText()).not.toContain('内容不完整');
   });
 });
+
+describe('我的专家 · 专家包来源标签（2026-12-24 视觉审查回修）', () => {
+  it('sourceKind=package 的行显示「专家包」来源标签；自建行不显示', async () => {
+    const root = await mount({
+      items: [
+        expert({ id: 21, name: '包内专家', publishStatus: 'shared', sourceKind: 'package' }),
+        DRAFT
+      ]
+    });
+    const pkgRow = root.querySelector('.me-row[data-expert-id="21"]') as HTMLElement;
+    const tag = pkgRow.querySelector('.me-tag-pkg') as HTMLElement | null;
+    expect(tag).not.toBeNull();
+    expect(tag?.textContent?.trim()).toBe('专家包');
+    expect(tag?.getAttribute('title')).toBe('来自专家包');
+    const draftRow = root.querySelector('.me-row[data-expert-id="11"]') as HTMLElement;
+    expect(draftRow.querySelector('.me-tag-pkg')).toBeNull();
+  });
+});

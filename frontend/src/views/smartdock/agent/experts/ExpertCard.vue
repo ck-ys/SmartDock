@@ -20,11 +20,15 @@
       <span class="ex-av" :style="{ background: expertAvatarBg(expert.color) }" aria-hidden="true">{{ expertInitial(expert.name) }}</span>
       <div class="ex-head-tx">
         <b class="ex-name" :title="expert.name">{{ expert.name }}</b>
-        <span class="ex-meta" :title="metaText">{{ metaText }}</span>
+        <span v-if="metaText" class="ex-meta" :title="metaText">{{ metaText }}</span>
       </div>
     </div>
     <p class="ex-desc" :title="expert.description || ''">{{ expert.description || '暂无简介' }}</p>
-    <div v-if="tags.length" class="ex-tags" aria-label="标签">
+    <div v-if="tags.length || isPackage" class="ex-tags" aria-label="标签">
+      <template v-if="isPackage">
+        <span class="ex-tag ex-tag-pkg" :title="packageTagHint">专家包</span>
+        <span v-if="packageStatusTag" class="ex-tag" :class="packageStatusTag.cls">{{ packageStatusTag.text }}</span>
+      </template>
       <span v-for="t in tags" :key="t" class="ex-tag" :title="t">{{ t }}</span>
     </div>
     <div class="ex-foot">
@@ -83,7 +87,26 @@ const emit = defineEmits<{
 const callable = computed(() => isExpertCallable(props.expert));
 const isShared = computed(() => props.expert.publishStatus === 'shared');
 const statusText = computed(() => expertStatusText(props.expert.publishStatus));
-const metaText = computed(() => `${(props.expert.category || '').trim() || '未分类'} · ${expertSourceLabel(props.expert)}`);
+const isPackage = computed(() => props.expert.sourceKind === 'package');
+const packageTagHint = '来自专家包';
+/** 专家包专家的状态标签：共享=已审核（绿）；草稿 / 待审核 / 已驳回=草稿（琥珀） */
+const packageStatusTag = computed<{ text: string; cls: string } | null>(() => {
+  if (!isPackage.value) return null;
+  const s = props.expert.publishStatus;
+  if (s === 'shared') return { text: '已审核', cls: 'ex-tag-ok' };
+  if (s === 'draft' || s === 'pending' || s === 'rejected') return { text: '草稿', cls: 'ex-tag-warn' };
+  return null;
+});
+const metaText = computed(() => {
+  const e = props.expert;
+  if (e.sourceKind === 'package') {
+    const pkgName = typeof e.packageDisplayName === 'string' ? e.packageDisplayName.trim() : '';
+    if (!pkgName) return '';
+    const ver = typeof e.packageVersion === 'string' ? e.packageVersion.trim().replace(/^[vV]/, '') : '';
+    return ver ? `${pkgName} v${ver}` : pkgName;
+  }
+  return `${(e.category || '').trim() || '未分类'} · ${expertSourceLabel(props.expert)}`;
+});
 const callLabel = computed(() => expertCallLabel(props.canManage === true));
 const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tags.filter(Boolean).slice(0, 4) : []));
 </script>
@@ -234,6 +257,18 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.ex-tag-pkg {
+  background: var(--el-color-primary-light-9);
+  color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
+}
+.ex-tag-ok {
+  background: var(--el-color-success-light-9);
+  color: var(--el-color-success);
+}
+.ex-tag-warn {
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
 }
 
 .ex-foot {

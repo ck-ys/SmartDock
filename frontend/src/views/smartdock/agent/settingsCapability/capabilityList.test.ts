@@ -7,6 +7,7 @@ import {
   filterCapabilityRows,
   groupSkillRows,
   isPolicySourceAllowed,
+  isSkillStopped,
   mcpCountText,
   mcpSearchText,
   mcpTransportLabel,
@@ -26,6 +27,7 @@ import {
   skillRoleText,
   skillSearchText,
   skillStatusView,
+  skillVersionTag,
   toolCountText,
   toolRiskClass,
   toolRiskText,
@@ -710,5 +712,141 @@ describe('MCP 表单校验与保存载荷', () => {
       remark: '',
       enabled: '0'
     });
+  });
+});
+
+describe('内置通用技能分组（Q3-1 / Q8-1）', () => {
+  const generalIds = Array.from({ length: 16 }, (_, i) => `general-${i + 1}`);
+  const builtinIds = Array.from({ length: 14 }, (_, i) => `builtin-${i + 1}`);
+  const onlineId = 'online-1';
+
+  const generalCatalog = generalIds.map((id, i) => catalog({ id, name: `通用技能${i + 1}`, desc: `通用说明${i + 1}`, generalBuiltin: true }));
+  const builtinCatalog = builtinIds.map((id, i) => catalog({ id, name: `内置技能${i + 1}`, desc: `内置说明${i + 1}` }));
+  const onlineCatalog = [catalog({ id: onlineId, name: '在线技能', desc: '在线说明' })];
+
+  function makeRows(extraCatalog: SkillCatalogLike[] = [], extraLibrary: SkillLibraryItemView[] = []) {
+    return buildSkillRows({
+      catalog: [...generalCatalog, ...builtinCatalog, ...onlineCatalog, ...extraCatalog],
+      library: [...extraLibrary],
+      adminRows: [
+        ...builtinIds.map((id) => adminRow({ skillId: id, displayName: id, source: 'builtin' })),
+        adminRow({ skillId: onlineId, displayName: '在线技能', source: 'online-new' })
+      ],
+      adminLoaded: true,
+      canManage: true,
+      canEditSkills: true,
+      canConfig: true
+    });
+  }
+
+  it('16 条 generalBuiltin + 14 条内置 + 1 条在线：顺序 内置通用技能 → 已安装技能 → 可安装技能，空组不输出', () => {
+    const rows = makeRows();
+    expect(rows.filter((r) => r.group === 'general')).toHaveLength(16);
+    expect(rows.filter((r) => r.group === 'installed')).toHaveLength(15);
+    expect(rows.filter((r) => r.group === 'available')).toHaveLength(0);
+    expect(groupSkillRows(rows).map((g) => [g.key, g.title, g.rows.length])).toEqual([
+      ['general', '内置通用技能', 16],
+      ['installed', '已安装技能', 15]
+    ]);
+
+    // 可安装组非空时排最后（三组顺序完整）
+    const withAvailable = makeRows([], [libItem({ skillId: 'docx', name: '文档（Word）', installed: false, enabled: false, status: 'available' })]);
+    expect(groupSkillRows(withAvailable).map((g) => [g.key, g.title, g.rows.length])).toEqual([
+      ['general', '内置通用技能', 16],
+      ['installed', '已安装技能', 15],
+      ['available', '可安装技能', 1]
+    ]);
+
+    // 搜索与计数对三组都正常
+    expect(filterCapabilityRows(withAvailable, '通用技能3', skillSearchText).map((r) => r.id)).toEqual(['general-3']);
+    expect(filterCapabilityRows(withAvailable, 'WORD', skillSearchText).map((r) => r.id)).toEqual(['docx']);
+    expect(skillCountText(rows)).toBe('共 31 个 · 31 个已启用');
+  });
+
+  it('字段缺失时与旧行为一致：只有已安装技能一组、15 条；无 generalBuiltin 的目录行留在已安装组', () => {
+    const rows = buildSkillRows({
+      catalog: [...builtinCatalog, ...onlineCatalog],
+      library: [],
+      adminRows: [
+        ...builtinIds.map((id) => adminRow({ skillId: id, displayName: id, source: 'builtin' })),
+        adminRow({ skillId: onlineId, displayName: '在线技能', source: 'online-new' })
+      ],
+      adminLoaded: true,
+      canManage: true,
+      canEditSkills: true,
+      canConfig: true
+    });
+    expect(rows.every((r) => r.group !== 'general')).toBe(true);
+    expect(groupSkillRows(rows).map((g) => [g.key, g.title, g.rows.length])).toEqual([['installed', '已安装技能', 15]]);
+
+    const plain = buildSkillRows({
+      catalog: [catalog({ id: 'legacy-builtin' })],
+      library: [],
+      adminRows: [adminRow({ skillId: 'legacy-builtin', source: 'builtin' })],
+      adminLoaded: true,
+      canManage: true,
+      canEditSkills: true,
+      canConfig: true
+    });
+    expect(plain[0].group).toBe('installed');
+  });
+
+  it('管理行 generalBuiltin / general_builtin 归一为内置通用技能组（兼容下划线）', () => {
+    const adminRows = normalizeSkillAdminRows({
+      data: [
+        { skillId: 'g-1', displayName: '通用一', source: 'builtin', generalBuiltin: true },
+        { skill_id: 'g-2', display_name: '通用二', source: 'builtin', general_builtin: true },
+        { skillId: 'b-1', displayName: '普通内置', source: 'builtin' },
+        { skillId: 'b-2', displayName: '明确非通用', source: 'builtin', generalBuiltin: false }
+      ]
+    });
+    expect(adminRows.map((r) => r.generalBuiltin === true)).toEqual([true, true, false, false]);
+    const rows = buildSkillRows({
+      catalog: [],
+      library: [],
+      adminRows,
+      adminLoaded: true,
+      canManage: true,
+      canEditSkills: true,
+      canConfig: true
+    });
+    expect(rows.map((r) => [r.id, r.group])).toEqual([
+      ['g-1', 'general'],
+      ['g-2', 'general'],
+      ['b-1', 'installed'],
+      ['b-2', 'installed']
+    ]);
+    expect(groupSkillRows(rows).map((g) => [g.key, g.title, g.rows.length])).toEqual([
+      ['general', '内置通用技能', 2],
+      ['installed', '已安装技能', 2]
+    ]);
+  });
+
+  it('行内版本号取管理行 version（缺省不显示），停用标签由 installed + enabled 派生（工单 C §7）', () => {
+    const adminRows = normalizeSkillAdminRows({
+      data: [
+        { skillId: 'g-1', displayName: '通用一', source: 'builtin', generalBuiltin: true, version: '1.0.0' },
+        { skillId: 'g-2', displayName: '通用二', source: 'builtin', generalBuiltin: true }
+      ]
+    });
+    expect(adminRows.map((r) => r.version)).toEqual(['1.0.0', '']);
+    const rows = buildSkillRows({
+      catalog: [],
+      library: [],
+      adminRows,
+      adminLoaded: true,
+      canManage: true,
+      canEditSkills: true,
+      canConfig: true
+    });
+    expect(rows.map((r) => skillVersionTag(r.version))).toEqual(['v1.0.0', '']);
+    expect(skillVersionTag('v2.1')).toBe('v2.1');
+    expect(skillVersionTag(' V3.0 ')).toBe('v3.0');
+    expect(skillVersionTag('')).toBe('');
+    expect(skillVersionTag(null)).toBe('');
+
+    expect(isSkillStopped({ installed: true, enabled: false })).toBe(true);
+    expect(isSkillStopped({ installed: true, enabled: true })).toBe(false);
+    expect(isSkillStopped({ installed: false, enabled: false })).toBe(false);
   });
 });

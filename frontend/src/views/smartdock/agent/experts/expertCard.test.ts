@@ -174,6 +174,60 @@ describe('专家卡片 · 键盘回车（2026-12-22 宿主自审回修）', () =
   });
 });
 
+describe('专家卡片 · 专家包标签与来源小字（2026-12-23 工单 C §8）', () => {
+  const PKG: ExpertVo = {
+    ...SHARED,
+    publishStatus: 'shared',
+    sourceKind: 'package',
+    builtin: false,
+    tags: [],
+    packageId: 'software-engineering',
+    packageVersion: '1.1.0',
+    packageDisplayName: '软件工程专家包'
+  };
+
+  it('package 专家有包显示名：小字行「包名 v版本」，标签「专家包」+ 绿色「已审核」', async () => {
+    const root = await mount({ expert: PKG });
+    const meta = root.querySelector('.ex-meta');
+    expect(meta?.textContent?.trim() ?? '').toBe('软件工程专家包 v1.1.0');
+    const pkgTag = root.querySelector('.ex-tag-pkg');
+    expect(pkgTag?.textContent?.trim() ?? '').toBe('专家包');
+    const okTag = root.querySelector('.ex-tag-ok');
+    expect(okTag?.textContent?.trim() ?? '').toBe('已审核');
+    expect(root.querySelector('.ex-tag-warn')).toBeNull();
+  });
+
+  it('package 专家无包显示名：不显示名字下小字行，标签仍有「专家包」', async () => {
+    const root = await mount({ expert: { ...PKG, packageDisplayName: null } });
+    expect(root.querySelector('.ex-meta')).toBeNull();
+    expect(root.querySelector('.ex-tag-pkg')?.textContent?.trim() ?? '').toBe('专家包');
+  });
+
+  it('package 草稿 / 待审核 / 已驳回：状态标签文字「草稿」（琥珀类）', async () => {
+    for (const publishStatus of ['draft', 'pending', 'rejected'] as const) {
+      const root = await mount({ expert: { ...PKG, publishStatus } });
+      expect(root.querySelector('.ex-tag-ok'), publishStatus).toBeNull();
+      expect(root.querySelector('.ex-tag-warn')?.textContent?.trim() ?? '', publishStatus).toBe('草稿');
+      unmount();
+    }
+  });
+
+  it('预置 / 手工专家现有标签不变：无「专家包」标签，小字仍为 分类 · 来源', async () => {
+    const builtinRoot = await mount({ expert: SHARED });
+    expect(builtinRoot.querySelector('.ex-tag-pkg')).toBeNull();
+    expect(builtinRoot.querySelector('.ex-tag-ok')).toBeNull();
+    expect(builtinRoot.querySelector('.ex-tag-warn')).toBeNull();
+    expect(builtinRoot.querySelector('.ex-meta')?.textContent?.trim() ?? '').toBe('法务合规 · 预置专家');
+    unmount();
+
+    const manualRoot = await mount({
+      expert: { ...SHARED, sourceKind: 'manual', builtin: false, publishStatus: 'draft' }
+    });
+    expect(manualRoot.querySelector('.ex-tag-pkg')).toBeNull();
+    expect(manualRoot.querySelector('.ex-meta')?.textContent?.trim() ?? '').toBe('法务合规 · 同租户共享');
+  });
+});
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.resolve(HERE, 'ExpertCard.vue'), 'utf8');
 

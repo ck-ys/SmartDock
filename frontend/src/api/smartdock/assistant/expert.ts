@@ -17,7 +17,7 @@
 import request from '@/utils/request';
 
 export type ExpertPublishStatus = 'draft' | 'pending' | 'shared' | 'rejected' | 'disabled';
-export type ExpertSourceKind = 'manual' | 'builtin';
+export type ExpertSourceKind = 'manual' | 'builtin' | 'package';
 export type ExpertToolsMode = 'all' | 'readonly' | 'custom';
 export type ExpertThinkTier = 'fast' | 'balanced' | 'deep';
 
@@ -35,6 +35,11 @@ export interface ExpertVo {
   publishStatus: ExpertPublishStatus;
   sourceKind: ExpertSourceKind;
   builtin: boolean;
+  /** 来自专家包时的来源包与版本（二期之三；手工 / 预置专家为空） */
+  packageId?: string | number | null;
+  packageVersion?: string | null;
+  /** 来源包显示名（专家卡片小字行用；旧后端不下发时留空不显示该行） */
+  packageDisplayName?: string | null;
   enabled: boolean;
   canEdit: boolean;
   ownerId?: number | string | null;
@@ -526,8 +531,19 @@ export function expertAvatarSafeColor(color: string): string {
 
 /* ===== 展示口径（唯一来源，卡片 / 列表 / 详情共用） ===== */
 
-/** 卡片副标题「分类 · 来源」里的来源文案：预置专家 / 同租户共享 */
-export function expertSourceLabel(e: Pick<ExpertVo, 'sourceKind' | 'builtin'>): string {
+/** 来自专家包时的来源标签（如「来自专家包 · v1.0.0」）；非专家包返回空串 */
+export function expertPackageSourceLabel(
+  e: Pick<ExpertVo, 'sourceKind' | 'builtin'> & { packageVersion?: string | null }
+): string {
+  if (e.sourceKind !== 'package') return '';
+  const ver = typeof e.packageVersion === 'string' ? e.packageVersion.trim().replace(/^[vV]/, '') : '';
+  return ver ? `来自专家包 · v${ver}` : '来自专家包';
+}
+
+/** 卡片副标题「分类 · 来源」里的来源文案：预置专家 / 同租户共享 / 来自专家包 · v1.0.0 */
+export function expertSourceLabel(e: Pick<ExpertVo, 'sourceKind' | 'builtin'> & { packageVersion?: string | null }): string {
+  const pkgLabel = expertPackageSourceLabel(e);
+  if (pkgLabel) return pkgLabel;
   return isBuiltinExpert(e) ? '预置专家' : '同租户共享';
 }
 
@@ -567,8 +583,9 @@ export function expertBadgeText(status: ExpertPublishStatus): string {
   }
 }
 
-/** 详情三格说明里的「类型」文案：预置专家 / 自建 */
+/** 详情三格说明里的「类型」文案：预置专家 / 自建 / 专家包 */
 export function expertTypeLabel(e: Pick<ExpertVo, 'sourceKind' | 'builtin'>): string {
+  if (e.sourceKind === 'package') return '专家包';
   return isBuiltinExpert(e) ? '预置专家' : '自建';
 }
 

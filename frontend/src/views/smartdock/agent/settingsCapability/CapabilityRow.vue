@@ -5,6 +5,7 @@
       <button type="button" class="cap-hit" @click="$emit('open')">
         <span class="cap-top">
           <b class="cap-name">{{ title }}</b>
+          <span v-if="version" class="cap-ver">{{ version }}</span>
           <code v-if="code" class="cap-code">{{ code }}</code>
           <slot name="tags" />
         </span>
@@ -32,6 +33,8 @@ defineProps<{
   desc?: string;
   meta?: string;
   icon?: string;
+  /** 后端补充 C1：行内版本号（如 v1.0.0；空不显示） */
+  version?: string;
 }>();
 
 defineEmits<{ (e: 'open'): void }>();
@@ -108,6 +111,11 @@ defineEmits<{ (e: 'open'): void }>();
   font-size: var(--dcs-font-xs);
   overflow-wrap: anywhere;
 }
+.cap-ver {
+  color: var(--app-muted);
+  font-size: var(--dcs-font-xs);
+  white-space: nowrap;
+}
 .cap-desc {
   color: var(--app-muted);
   font-size: var(--dcs-font-xs);
@@ -133,11 +141,24 @@ defineEmits<{ (e: 'open'): void }>();
   .cap-row {
     flex-wrap: wrap;
   }
+  .cap-hit {
+    min-height: 44px;
+  }
   .cap-actions {
     flex-basis: 100%;
     max-width: none;
     justify-content: flex-start;
     padding-left: 44px;
+  }
+  .cap-actions :deep(.el-button) {
+    min-height: 44px;
+    padding: 0 12px;
+  }
+  .cap-actions :deep(.el-switch) {
+    justify-content: center;
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 </style>
