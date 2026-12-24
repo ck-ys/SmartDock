@@ -24,6 +24,8 @@ import org.dromara.system.domain.vo.SysUserVo;
 import org.dromara.system.event.TenantLifecycleEvent;
 import org.dromara.system.event.UserLifecycleEvent;
 import org.dromara.system.service.ISysUserService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -69,6 +71,28 @@ public class TenantLifecycleService {
     private final KbDocumentMapper kbDocumentMapper;
     private final KbCallLogMapper kbCallLogMapper;
     private final KbConnectionMapper kbConnectionMapper;
+
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired(required = false)
+    void setJdbcTemplate(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    private void deleteTeamTableIfExists(String table, String sql, String tenantId) {
+        try {
+            if (jdbcTemplate == null) {
+                return;
+            }
+            Boolean exists = jdbcTemplate.queryForObject(
+                "SELECT to_regclass('public." + table + "') IS NOT NULL", Boolean.class);
+            if (Boolean.TRUE.equals(exists)) {
+                jdbcTemplate.update(sql, tenantId);
+            }
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销清理专家团表失败 tenant={} table={}: {}", tenantId, table, e.toString());
+        }
+    }
 
     /** 用户生命周期事件入口。 */
     public void onUser(UserLifecycleEvent event) {
@@ -245,6 +269,12 @@ public class TenantLifecycleService {
         } catch (Exception e) {
             log.warn("[Lifecycle] 租户注销清理子智能体定义失败 tenant={}: {}", tenantId, e.toString());
         }
+        deleteTeamTableIfExists("assistant_expert_team_run",
+            "DELETE FROM assistant_expert_team_run WHERE tenant_id=?", tenantId);
+        deleteTeamTableIfExists("assistant_expert_team_member",
+            "DELETE FROM assistant_expert_team_member WHERE tenant_id=?", tenantId);
+        deleteTeamTableIfExists("assistant_expert_team",
+            "DELETE FROM assistant_expert_team WHERE tenant_id=?", tenantId);
         log.info("[Lifecycle] 租户注销清理子智能体数据 tenant={} def={} run={} event={} webSearchLog={} expertReview={}",
             tenantId, defs, runs, events, searchLogs, reviews);
     }

@@ -161,10 +161,12 @@ describe('工单 C 接线守卫 · 专家页 / 卡片 / 选择器 / 标签', () 
   const picker = read('components/Assistant/ExpertPicker.vue');
   const chip = read('components/Assistant/ExpertChip.vue');
 
-  it('专家页：权限 / 搜索防抖 / 骨架数量 / 空态失败文案 / 封面与召唤 / 只一个专家中心页签', () => {
+  it('专家页：权限 / 搜索防抖 / 骨架数量 / 空态失败文案 / 封面与召唤 / 第三页签「专家团」挂 TeamTab', () => {
     expect(page).toContain('smartdock:assistant:use');
     expect(page).toContain('专家中心');
-    expect(page).not.toContain('专家团');
+    expect(page).toContain('专家团');
+    expect(page).toContain("import TeamTab from './TeamTab.vue';");
+    expect(page).toMatch(/<TeamTab[\s\S]{0,160}:can-edit="canManage"/);
     expect(page).not.toContain('连接器');
     expect(page).toContain('placeholder="搜索专家"');
     expect(page).toContain('300');

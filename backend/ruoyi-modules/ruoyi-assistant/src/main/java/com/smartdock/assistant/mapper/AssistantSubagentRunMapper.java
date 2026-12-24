@@ -102,7 +102,7 @@ public interface AssistantSubagentRunMapper extends BaseMapper<AssistantSubagent
         + " (id, tenant_id, user_id, parent_thread_id, parent_run_id, subagent_run_id, def_id,"
         + " def_slug, def_name, status, task_text, latest_action, result_summary, usage_json, todo_items,"
         + " cancel_requested, owner_instance, last_heartbeat_at, seq, started_at, ended_at, elapsed_ms,"
-        + " error_message, create_time, update_time)"
+        + " error_message, team_run_id, create_time, update_time)"
         + " VALUES (#{r.id}, #{r.tenantId}, #{r.userId}, #{r.parentThreadId},"
         + " #{r.parentRunId,jdbcType=VARCHAR}, #{r.subagentRunId}, #{r.defId}, #{r.defSlug},"
         + " #{r.defName}, #{r.status}, #{r.taskText},"
@@ -112,8 +112,74 @@ public interface AssistantSubagentRunMapper extends BaseMapper<AssistantSubagent
         + " #{r.lastHeartbeatAt,jdbcType=TIMESTAMP}, COALESCE(#{r.seq,jdbcType=BIGINT}, 0),"
         + " #{r.startedAt,jdbcType=TIMESTAMP}, #{r.endedAt,jdbcType=TIMESTAMP},"
         + " #{r.elapsedMs,jdbcType=BIGINT}, #{r.errorMessage,jdbcType=VARCHAR},"
-        + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+        + " #{r.teamRunId,jdbcType=BIGINT}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
     int insertRun(@Param("r") AssistantSubagentRun run);
+
+    /** 专家团成员目录过滤：某团运行的 running/waiting/blocked 行 */
+    @Select("SELECT * FROM assistant_subagent_run WHERE tenant_id = #{tenantId}"
+        + " AND parent_thread_id = #{parentThreadId} AND team_run_id = #{teamRunId}"
+        + " AND status IN ('running','waiting','blocked')"
+        + " ORDER BY started_at DESC NULLS LAST, create_time DESC NULLS LAST, id DESC"
+        + " LIMIT #{limit}")
+    List<AssistantSubagentRun> selectActiveByThreadAndTeamRun(@Param("tenantId") String tenantId,
+                                                               @Param("parentThreadId") String parentThreadId,
+                                                               @Param("teamRunId") Long teamRunId,
+                                                               @Param("limit") int limit);
+
+    /** 专家团成员目录过滤：某团运行的已结束行分页 */
+    @Select("SELECT * FROM assistant_subagent_run WHERE tenant_id = #{tenantId}"
+        + " AND parent_thread_id = #{parentThreadId} AND team_run_id = #{teamRunId}"
+        + " AND status IN ('completed','failed','cancelled','lost')"
+        + " ORDER BY ended_at DESC NULLS LAST, update_time DESC NULLS LAST, id DESC"
+        + " LIMIT #{limit} OFFSET #{offset}")
+    List<AssistantSubagentRun> selectEndedByThreadAndTeamRun(@Param("tenantId") String tenantId,
+                                                             @Param("parentThreadId") String parentThreadId,
+                                                             @Param("teamRunId") Long teamRunId,
+                                                             @Param("limit") int limit,
+                                                             @Param("offset") long offset);
+
+    /** 专家团成员目录过滤：某团运行的已结束总数 */
+    @Select("SELECT COUNT(*) FROM assistant_subagent_run WHERE tenant_id = #{tenantId}"
+        + " AND parent_thread_id = #{parentThreadId} AND team_run_id = #{teamRunId}"
+        + " AND status IN ('completed','failed','cancelled','lost')")
+    long countEndedByThreadAndTeamRun(@Param("tenantId") String tenantId,
+                                      @Param("parentThreadId") String parentThreadId,
+                                      @Param("teamRunId") Long teamRunId);
+
+    /** 专家团停止级联：某次开团记录（归属租户+用户）下未终态行（running/waiting/blocked），按创建顺序 */
+    @Select("SELECT * FROM assistant_subagent_run WHERE tenant_id = #{tenantId} AND user_id = #{userId}"
+        + " AND team_run_id = #{teamRunId} AND status IN ('running','waiting','blocked')"
+        + " ORDER BY create_time ASC, id ASC")
+    List<AssistantSubagentRun> selectActiveByTeamRun(@Param("tenantId") String tenantId,
+                                                      @Param("userId") Long userId,
+                                                      @Param("teamRunId") Long teamRunId);
+
+    /** 专家团成员运行行：按 team_run_id 取（按创建顺序，成员顺序与计划一致） */
+    @Select("SELECT * FROM assistant_subagent_run WHERE tenant_id = #{tenantId}"
+        + " AND team_run_id = #{teamRunId} ORDER BY create_time ASC, id ASC")
+    List<AssistantSubagentRun> selectByTeamRunId(@Param("tenantId") String tenantId,
+                                                 @Param("teamRunId") Long teamRunId);
+
+    /** 专家团成员运行行：多个团运行批量取（byThread 列表组装用） */
+    @Select("<script>"
+        + "SELECT * FROM assistant_subagent_run WHERE tenant_id = #{tenantId}"
+        + " AND team_run_id IN "
+        + "<foreach collection='teamRunIds' item='tid' open='(' separator=',' close=')'>#{tid}</foreach>"
+        + " ORDER BY team_run_id ASC, create_time ASC, id ASC"
+        + "</script>")
+    List<AssistantSubagentRun> selectByTeamRuns(@Param("tenantId") String tenantId,
+                                                @Param("teamRunIds") List<Long> teamRunIds);
+
+    /** 团队超时保护：仍在跑/排队的成员统一置 failed（团队运行超时） */
+    @Update("UPDATE assistant_subagent_run SET status = 'failed', error_message = #{errorMessage},"
+        + " latest_action = '团队运行超时', cancel_requested = '1', ended_at = CURRENT_TIMESTAMP,"
+        + " elapsed_ms = COALESCE(elapsed_ms, CAST(EXTRACT(EPOCH FROM"
+        + " (CURRENT_TIMESTAMP - COALESCE(started_at, create_time))) * 1000 AS bigint)),"
+        + " update_time = CURRENT_TIMESTAMP"
+        + " WHERE tenant_id = #{tenantId} AND team_run_id = #{teamRunId}"
+        + " AND status IN ('running','waiting','blocked')")
+    int failActiveByTeamRun(@Param("tenantId") String tenantId, @Param("teamRunId") Long teamRunId,
+                            @Param("errorMessage") String errorMessage);
 
     /** 心跳刷新（每 10 秒；活跃行含排队中等待项） */
     @Update("UPDATE assistant_subagent_run SET last_heartbeat_at = CURRENT_TIMESTAMP,"

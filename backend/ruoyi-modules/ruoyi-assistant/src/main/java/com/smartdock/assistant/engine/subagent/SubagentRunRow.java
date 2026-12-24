@@ -38,6 +38,8 @@ public record SubagentRunRow(
     Long elapsedMs,
     String errorMessage,
     Instant createTime,
-    Instant updateTime
+    Instant updateTime,
+    /** 专家团开团记录 id（无团队为 null；团队子体运行按此归组） */
+    Long teamRunId
 ) {
 }

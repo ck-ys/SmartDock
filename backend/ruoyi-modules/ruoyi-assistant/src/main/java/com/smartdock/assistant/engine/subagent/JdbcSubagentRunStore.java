@@ -94,6 +94,7 @@ public class JdbcSubagentRunStore implements SubagentRunStore {
         entity.setEndedAt(toLocal(row.endedAt()));
         entity.setElapsedMs(row.elapsedMs());
         entity.setErrorMessage(row.errorMessage());
+        entity.setTeamRunId(row.teamRunId());
         int n = runMapper.insertRun(entity);
         if (n <= 0) {
             throw new IllegalStateException("插入子智能体运行行失败 run=" + row.subagentRunId());
@@ -115,6 +116,27 @@ public class JdbcSubagentRunStore implements SubagentRunStore {
             return List.of();
         }
         List<AssistantSubagentRun> rows = runMapper.selectActiveByThreadAndUser(tenantId, userId, parentThreadId, 1000);
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        List<SubagentRunRow> out = new ArrayList<>();
+        for (AssistantSubagentRun e : rows) {
+            if (e != null && Objects.equals(e.getUserId(), userId)) {
+                out.add(toRow(e));
+            }
+        }
+        out.sort(Comparator.comparing((SubagentRunRow r) -> r.createTime(),
+                Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(r -> r.id() == null ? 0L : r.id()));
+        return out;
+    }
+
+    @Override
+    public List<SubagentRunRow> listActiveByTeamRun(String tenantId, Long userId, Long teamRunId) {
+        if (blank(tenantId) || userId == null || teamRunId == null) {
+            return List.of();
+        }
+        List<AssistantSubagentRun> rows = runMapper.selectActiveByTeamRun(tenantId, userId, teamRunId);
         if (rows == null || rows.isEmpty()) {
             return List.of();
         }
@@ -422,7 +444,8 @@ public class JdbcSubagentRunStore implements SubagentRunStore {
             e.getElapsedMs(),
             e.getErrorMessage(),
             toInstant(e.getCreateTime()),
-            toInstant(e.getUpdateTime()));
+            toInstant(e.getUpdateTime()),
+            e.getTeamRunId());
     }
 
     private static String writeTodoItems(List<AssistantTodoItem> items) {

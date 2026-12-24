@@ -13,9 +13,13 @@
  * 2026-12-21 专家模式一期（工单 C）：专家页「召唤」→ pendingExpert → /agent 新任务并选中；
  * selectedExpert / expertInConversation 是输入框两个挂载件（ExpertPicker / ExpertChip）共用的当前选中态。
  * 同样只放内存，不写 localStorage。
+ *
+ * 2026-12-24 专家团第三期（W4）：TeamPicker 写入 selectedTeam / teamInConversation；
+ * 新任务首条消息带 teamId 与会话恢复共用同一份内存单例（不写 localStorage）。
  */
 import { ref } from 'vue';
 import type { ExpertVo } from '@/api/smartdock/assistant/expert';
+import type { ExpertTeamVo } from '@/api/smartdock/assistant/expertTeam';
 
 export interface SkillTry {
   id: string;
@@ -122,6 +126,81 @@ export function setExpertInConversation(v: boolean): void {
   expertInConversation.value = v;
 }
 
+/** 专家团（第三期）：输入区选中态的完整形状（专家团徽标 / 计划卡 / 权益恢复共用） */
+export interface TeamPick {
+  id: string;
+  name: string;
+  color: string | null;
+  /** 主理人图标（色块回退首字） */
+  icon?: string | null;
+  /** 主理人专家 id */
+  leadExpertId?: string | null;
+  /** 主理人名（头部副行「主理人 <名> · N 位成员」） */
+  leadName?: string | null;
+  /** 成员数（不含主理人） */
+  memberCount?: number;
+  /** 成员名（弹层副行 / 头部兜底） */
+  memberNames?: string[];
+}
+
+export function toTeamPick(t: ExpertTeamVo): TeamPick {
+  const leadId = t.leadExpertId ?? t.lead?.expertId ?? null;
+  const pick: TeamPick = {
+    id: String(t.id),
+    name: t.name,
+    color: t.lead?.color ?? null,
+    leadExpertId: leadId === null ? null : String(leadId),
+    leadName: t.lead?.name ?? null,
+    memberCount: typeof t.memberCount === 'number' ? t.memberCount : (t.members?.length ?? 0),
+    memberNames: (t.members ?? []).map((m) => m.name).filter(Boolean)
+  };
+  const icon = typeof t.lead?.icon === 'string' ? t.lead.icon.trim() : t.lead?.icon;
+  if (icon !== null && icon !== undefined && icon !== '') {
+    pick.icon = icon;
+  }
+  return pick;
+}
+
+/** 待取用的专家团：预填通道（与 pendingExpert 同 TTL；取走即清空） */
+let pendingTeam: TeamPick | null = null;
+let pendingTeamAt = 0;
+
+export function setPendingTeam(t: TeamPick): void {
+  pendingTeam = { ...t };
+  pendingTeamAt = Date.now();
+}
+
+export function takePendingTeam(): TeamPick | null {
+  const t = pendingTeam;
+  pendingTeam = null;
+  if (!t || Date.now() - pendingTeamAt > PENDING_TTL_MS) {
+    return null;
+  }
+  return t;
+}
+
+/** 输入区当前选中的专家团（TeamPicker 写入 / Workspace 头部与首条 fwd 共用） */
+export const selectedTeam = ref<TeamPick | null>(null);
+
+/** 当前会话是否已绑定专家团（已开跑 = 只读徽标，不可换团；新任务草稿=false） */
+export const teamInConversation = ref(false);
+
+export function selectTeam(t: TeamPick | null): void {
+  selectedTeam.value = t ? { ...t } : null;
+}
+
+export function setTeamInConversation(v: boolean): void {
+  teamInConversation.value = v;
+}
+
+/** 测试 / 新任务用：清空专家团相关内存态（pending / 选中 / 会话标志） */
+export function resetTeamBridge(): void {
+  pendingTeam = null;
+  pendingTeamAt = 0;
+  selectedTeam.value = null;
+  teamInConversation.value = false;
+}
+
 /**
  * 已有会话里换 / 清专家确认后「回到新任务」的入口。
  * 由 AssistantWorkspace 挂载时注册（调它自己的 onNewSession，含草稿保护 / 中断确认），
@@ -130,13 +209,14 @@ export function setExpertInConversation(v: boolean): void {
 export type NewTaskRunner = () => Promise<boolean> | boolean;
 let newTaskRunners: NewTaskRunner[] = [];
 
-/** 测试用：清空专家相关内存态（pending / 选中 / 会话标志 / 新任务回调） */
+/** 测试用：清空专家相关内存态（pending / 选中 / 会话标志 / 新任务回调），并同步清空专家团态 */
 export function resetExpertBridge(): void {
   pendingExpert = null;
   pendingExpertAt = 0;
   selectedExpert.value = null;
   expertInConversation.value = false;
   newTaskRunners = [];
+  resetTeamBridge();
 }
 
 export function registerNewTaskRunner(fn: NewTaskRunner): () => void {

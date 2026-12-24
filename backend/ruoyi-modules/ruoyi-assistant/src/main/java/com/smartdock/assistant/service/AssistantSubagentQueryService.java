@@ -61,6 +61,16 @@ public class AssistantSubagentQueryService {
      */
     public AssistantSubagentDirectoryVo directory(String tenantId, Long userId, String threadId,
                                                   String groupRaw, int page, int pageSize, String runId) {
+        return directory(tenantId, userId, threadId, groupRaw, page, pageSize, runId, null);
+    }
+
+    /**
+     * 同 {@link #directory(String, Long, String, String, int, int, String)}，多一个可选 teamRunId 过滤
+     * （专家团成员目录用；null=不过滤，与旧行为一致）。
+     */
+    public AssistantSubagentDirectoryVo directory(String tenantId, Long userId, String threadId,
+                                                  String groupRaw, int page, int pageSize, String runId,
+                                                  Long teamRunId) {
         requireThreadOwner(tenantId, userId, threadId);
         if (runId != null && !runId.isBlank()) {
             AssistantSubagentRun run = requireRunOwned(tenantId, userId, threadId, runId.trim());
@@ -76,11 +86,21 @@ public class AssistantSubagentQueryService {
         int runningLimit = "running".equals(group) ? SubagentLimits.MAX_PAGE_SIZE : safeSize;
 
         List<AssistantSubagentRun> active = wantRunning
-            ? runMapper.selectActiveByThread(tenantId, threadId, runningLimit) : List.of();
-        long endedTotal = wantEnded ? runMapper.countEndedByThread(tenantId, threadId) : 0L;
+            ? (teamRunId == null
+                ? runMapper.selectActiveByThread(tenantId, threadId, runningLimit)
+                : runMapper.selectActiveByThreadAndTeamRun(tenantId, threadId, teamRunId, runningLimit))
+            : List.of();
+        long endedTotal = wantEnded
+            ? (teamRunId == null
+                ? runMapper.countEndedByThread(tenantId, threadId)
+                : runMapper.countEndedByThreadAndTeamRun(tenantId, threadId, teamRunId))
+            : 0L;
         long offset = (long) (safePage - 1) * safeSize;
         List<AssistantSubagentRun> ended = wantEnded
-            ? runMapper.selectEndedByThread(tenantId, threadId, safeSize, offset) : List.of();
+            ? (teamRunId == null
+                ? runMapper.selectEndedByThread(tenantId, threadId, safeSize, offset)
+                : runMapper.selectEndedByThreadAndTeamRun(tenantId, threadId, teamRunId, safeSize, offset))
+            : List.of();
         List<AssistantSubagentRun> all = new ArrayList<>(active.size() + ended.size());
         all.addAll(active);
         all.addAll(ended);
@@ -365,6 +385,7 @@ public class AssistantSubagentQueryService {
             safeColor,
             run.getParentThreadId(),
             run.getParentRunId(),
+            run.getTeamRunId() == null ? null : String.valueOf(run.getTeamRunId()),
             run.getStatus(),
             run.getTaskText(),
             run.getLatestAction() == null ? "" : run.getLatestAction(),

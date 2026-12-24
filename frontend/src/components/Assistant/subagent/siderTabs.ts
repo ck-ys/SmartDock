@@ -17,6 +17,8 @@ export interface SidePaneTabState {
   active: string;
   /** 子会话页签显示名（runId → 名称） */
   labels: Record<string, string>;
+  /** 专家团（第三期 W4）：目录只显示本次开团记录的成员（teamRunId）；null = 不过滤（普通会话） */
+  teamFilter: string | null;
 }
 
 export interface BuildSideTabsOptions {
@@ -70,11 +72,17 @@ export function replaceActiveIfHidden(activeKey: string, showDirectory: boolean)
 }
 
 function createSiderTabs() {
-  const state = reactive<SidePaneTabState>({ active: 'files', labels: {} });
+  const state = reactive<SidePaneTabState>({ active: 'files', labels: {}, teamFilter: null });
 
   function reset(): void {
     state.active = 'files';
     state.labels = {};
+    state.teamFilter = null;
+  }
+
+  /** 专家团会话：目录只显示该开团记录的成员；传空清掉过滤（普通会话恢复全量） */
+  function setTeamFilter(teamRunId: string | null | undefined): void {
+    state.teamFilter = teamRunId ? String(teamRunId) : null;
   }
 
   function show(key: string): void {
@@ -122,7 +130,7 @@ function createSiderTabs() {
     }
   }
 
-  return { state, reset, show, openChild, showChild, closeChild, pruneTo };
+  return { state, reset, show, openChild, showChild, closeChild, pruneTo, setTeamFilter };
 }
 
 export const siderTabs = createSiderTabs();

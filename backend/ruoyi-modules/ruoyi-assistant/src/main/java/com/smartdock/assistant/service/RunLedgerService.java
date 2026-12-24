@@ -102,12 +102,23 @@ public class RunLedgerService {
      */
     public Long ensureConversation(String tenantId, Long userId, String threadId, String title,
                                    Long folderId, Long expertId) {
-        return ensureConversationInternal(tenantId, userId, threadId, title, folderId, expertId).id();
+        return ensureConversationInternal(tenantId, userId, threadId, title, folderId, expertId, null).id();
+    }
+
+    /** 带专家团绑定的首绑（专家团第三期，计划 §7.6）：口径同 expertId，仅草稿转正可补绑 team_id。 */
+    public Long ensureConversation(String tenantId, Long userId, String threadId, String title,
+                                   Long folderId, Long expertId, Long teamId) {
+        return ensureConversationInternal(tenantId, userId, threadId, title, folderId, expertId, teamId).id();
     }
 
     /** 内部共用：返回会话 id + 本轮解析出的工作区作用域（供 persistUserRound 回报给身份桥） */
     private Ensured ensureConversationInternal(String tenantId, Long userId, String threadId,
                                               String title, Long folderId, Long expertId) {
+        return ensureConversationInternal(tenantId, userId, threadId, title, folderId, expertId, null);
+    }
+
+    private Ensured ensureConversationInternal(String tenantId, Long userId, String threadId,
+                                              String title, Long folderId, Long expertId, Long teamId) {
         requireThreadId(threadId);
         // 任何插入前先校请求项目：不存在/异主 404、归档 403、空/非正 400
         WorkspaceScope requested = folderId == null ? null : resolveFolderScope(tenantId, userId, folderId);
@@ -128,6 +139,7 @@ public class RunLedgerService {
             row.setFolderTask(requested == null ? "0" : "1");
             // 专家模式一期收紧：新建会话行带 expertId 校验不过直接抛业务异常（不写库、不降级普通会话）
             row.setExpertId(bindExpert(tenantId, expertId));
+            row.setTeamId(teamId);
             conversationMapper.insertIgnoreThread(row);
             exists = conversationMapper.selectByThread(tenantId, threadId);
         }
@@ -147,6 +159,20 @@ public class RunLedgerService {
                 expertBindOnPromotion = true;
             } else {
                 throw new ServiceException("请新建会话后再选择专家", 409);
+            }
+        }
+        // 专家团第三期（计划 §7.6）：已有会话带 teamId 的处置——相同放行；不同 409；
+        // 仅草稿可转正补绑；正式会话 team_id 为空而请求带 teamId → 409「该会话已绑定其他设置，请新建任务」
+        boolean teamBindOnPromotion = false;
+        if (teamId != null) {
+            if (exists.getTeamId() != null) {
+                if (!exists.getTeamId().equals(teamId)) {
+                    throw new ServiceException("会话已绑定的专家团不能更换，请新建任务", 409);
+                }
+            } else if ("1".equals(exists.getIsDraft())) {
+                teamBindOnPromotion = true;
+            } else {
+                throw new ServiceException("该会话已绑定其他设置，请新建任务", 409);
             }
         }
         Long existingFolderId = exists.getFolderId();
@@ -192,6 +218,9 @@ public class RunLedgerService {
             // 专家模式一期：草稿转正（首条消息）时补绑 expert_id（专家可用性已在上方校验）
             if (expertBindOnPromotion) {
                 bindExpertOnPromotion(tenantId, userId, threadId, exists, expertId);
+            }
+            if (teamBindOnPromotion) {
+                bindTeamOnPromotion(tenantId, userId, threadId, exists, teamId);
             }
         }
         // 归档会话拒写（批H P1-2）：「只读回放」后端强制——ARCHIVED 会话发消息 403，恢复后放行
@@ -337,6 +366,37 @@ public class RunLedgerService {
         throw new ServiceException("专家绑定失败，请刷新后重试", 409);
     }
 
+    /** 草稿转正时补绑专家团：仅 team_id 为空时 CAS 写入；CAS 失败回查（同团放行 / 已被换 409） */
+    private void bindTeamOnPromotion(String tenantId, Long userId, String threadId,
+                                     AssistantConversation exists, Long teamId) {
+        if (teamId == null) {
+            return;
+        }
+        if (exists.getTeamId() != null) {
+            if (!exists.getTeamId().equals(teamId)) {
+                throw new ServiceException("会话已绑定的专家团不能更换，请新建任务", 409);
+            }
+            return;
+        }
+        UpdateWrapper<AssistantConversation> uw = new UpdateWrapper<AssistantConversation>()
+                .eq("tenant_id", tenantId).eq("user_id", userId).eq("thread_id", threadId)
+                .eq("del_flag", "0").isNull("team_id").set("team_id", teamId);
+        int rows = conversationMapper.update(null, uw);
+        if (rows > 0) {
+            exists.setTeamId(teamId);
+            return;
+        }
+        AssistantConversation latest = conversationMapper.selectByThread(tenantId, threadId);
+        if (latest != null && latest.getTeamId() != null) {
+            if (!latest.getTeamId().equals(teamId)) {
+                throw new ServiceException("会话已绑定的专家团不能更换，请新建任务", 409);
+            }
+            exists.setTeamId(teamId);
+            return;
+        }
+        throw new ServiceException("专家团绑定失败，请刷新后重试", 409);
+    }
+
     /**
      * run 登记制（S-04①）：首现落库绑定归属；重放同 runId 异主/异租户 → 403。
      *
@@ -392,13 +452,24 @@ public class RunLedgerService {
     @Transactional(rollbackFor = Exception.class)
     public WorkspaceScope persistUserRound(String tenantId, Long userId, String threadId, String runId,
                                            String title, String content, Long folderId, Long expertId) {
+        return persistUserRound(tenantId, userId, threadId, runId, title, content, folderId, expertId, null);
+    }
+
+    /**
+     * user 侧一轮三步同事务 + 项目归属 + 专家绑定 + 专家团绑定（专家团第三期，计划 §7.6）：
+     * teamId 仅在建会话行/草稿转正时写入；正式会话换团/补绑按业务异常 409（不写库）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WorkspaceScope persistUserRound(String tenantId, Long userId, String threadId, String runId,
+                                           String title, String content, Long folderId, Long expertId,
+                                           Long teamId) {
         // 空会话号不能往下走：否则会占一把空键发送锁、建出 thread_id='' 的空壳会话（契约 §3.8 校验约定）
         requireThreadId(threadId);
         // 题5 三审回修（dsflash-P1/glm53-P2 共识）：先取同 thread 发送串行锁再「插行+查在途」
         // ——否则 READ COMMITTED 下两个并发事务互看不见对方未提交的 RUNNING 行，双双过门
         // =双流并发写同一 AgentSession（recorder 以 threadId 为键交错+双扣费）。锁事务级自动释放
         runMapper.acquireThreadSendLock(tenantId, userId, threadId);
-        Ensured ensured = ensureConversationInternal(tenantId, userId, threadId, title, folderId, expertId);
+        Ensured ensured = ensureConversationInternal(tenantId, userId, threadId, title, folderId, expertId, teamId);
         boolean freshRun = registerRun(tenantId, userId, threadId, runId);
         // runId 重放幂等（dsflash P1-3 收尾）+ goal 加固 H1：同主重放=断线重试重发同 runId——
         // 此前只挡 user 消息双落，agent 照跑第二遍＝全额双扣费+assistant 消息可双落

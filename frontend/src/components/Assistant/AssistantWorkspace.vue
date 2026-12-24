@@ -283,7 +283,11 @@
         <button class="side-toggle" type="button" @click="sideOpen = true"><IconSpan name="history" :size="16" /> 历史会话</button>
         <template v-if="!agEmpty">
           <img class="main-hd-ico" :src="folderIconUrl()" alt="" aria-hidden="true" />
-          <span class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
+          <span v-if="teamHeader" class="main-hd-team">
+            <b class="main-hd-team-name" :title="teamHeader.name">{{ teamHeader.name }}</b>
+            <span class="main-hd-team-sub" :title="teamHeader.sub">{{ teamHeader.sub }}</span>
+          </span>
+          <span v-else class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
           <div class="main-more-wrap">
             <button
               ref="moreBtnEl"
@@ -307,6 +311,7 @@
           </div>
         </template>
         <span class="sp" />
+        <span v-if="teamHeader" class="ag-team-tag">专家团</span>
         <el-tag v-if="selected?.status === 'ARCHIVED' && !agEmpty" size="small" type="warning">已归档（只读回放，发消息前先恢复）</el-tag>
         <button v-if="props.canEnterBackend" class="hd-back" type="button" title="进入企业后台" aria-label="进入企业后台" @click="emit('enterBackend')">
           <IconSpan name="arrow-up-right" :size="16" /><span class="hd-back-tx">进入企业后台</span><span class="hd-back-m">企业后台</span>
@@ -331,7 +336,12 @@
       <slot v-if="agEmpty" name="intro" />
       <div v-if="variant !== 'agent'" class="main-hd">
         <button class="side-toggle" type="button" @click="sideOpen = true"><IconSpan name="history" /> 历史会话</button>
-        <span class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
+        <span v-if="teamHeader" class="main-hd-team">
+          <b class="main-hd-team-name" :title="teamHeader.name">{{ teamHeader.name }}</b>
+          <span class="main-hd-team-sub" :title="teamHeader.sub">{{ teamHeader.sub }}</span>
+        </span>
+        <span v-else class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
+        <span v-if="teamHeader" class="ag-team-tag">专家团</span>
         <!-- 右栏开关照 ZCode WorkspaceSidePaneToggleButton（预览页重做，2026-12-07）：
              开=PanelRightClose / 关=PanelRightOpen；开时带选中底，aria-pressed 跟着翻 -->
         <button
@@ -427,6 +437,32 @@
 
       <!-- HITL 待确认停靠区——占输入框位置，输入框由 blocked 收起（草稿保留） -->
       <hitl-dock :ask="pendingAsk" :thread-id="state.threadId" full @resolve="resolveHitl" @revise="onDockRevise" />
+
+      <!-- 专家团（第三期，2026-12-24 W4）：派工计划卡 / 成员运行卡 + 用量卡，停在输入框上方 -->
+      <div v-if="teamPlanCard || teamRunCard" class="ws-team-dock">
+        <div class="ws-team-inner">
+          <team-plan-card
+            v-if="teamPlanCard"
+            :key="teamPlanCard.teamRunId"
+            :team-run-id="teamPlanCard.teamRunId"
+            :team-id="teamPlanCard.teamId"
+            :team-name="teamPlanCard.teamName"
+            :lead-name="teamPlanCard.leadName"
+            :members="teamPlanCard.members"
+            :status="teamPlanCard.cardStatus"
+            :adjust-requested="teamPlanCard.adjustRequested"
+            @plan-status="onTeamPlanStatus"
+            @adjust="onTeamPlanAdjust"
+          />
+          <team-run-card
+            v-else-if="teamRunCard"
+            :key="teamRunCard.id"
+            :run="teamRunCard"
+            :lead-name="teamRunLeadName"
+            @open-subagent="onOpenSubagent"
+          />
+        </div>
+      </div>
 
       <!-- v-show 而不是 v-if：草稿/队列/附件/--dcs-col-max 都要保活（宽度不跳、状态不丢） -->
       <!-- 题8 甲（2026-11-06 对齐线）：反问/确认卡出现时输入框 display:none 但保留挂载
@@ -571,6 +607,9 @@
           </template>
         </workspace-side-pane>
       </el-drawer>
+
+      <!-- 专家团（第三期，2026-12-24 W4）：390（<768px）成员过程全屏抽屉；桌面并排右栏不渲染（走 onOpenSubagent 窄屏分支） -->
+      <team-member-drawer v-if="memberDrawerRunId" :key="memberDrawerRunId" :run-id="memberDrawerRunId" @close="closeMemberDrawer" />
     </section>
 
     <!-- 使用说明弹层（与抽屉共享 helpModal 单例开关） -->
@@ -676,6 +715,7 @@ import {
   restoreConversation,
   type AssistantAction,
   type AssistantConversation,
+  type AssistantForwardedProps,
   type AssistantRunIssue
 } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
@@ -737,6 +777,31 @@ import { stopSubagentRun } from '@/api/smartdock/assistant/subagent';
 import { dispatchRunIdsFromTurns, subagentStore } from '@/components/Assistant/subagent/subagentStore';
 import { siderTabs } from '@/components/Assistant/subagent/siderTabs';
 import { useSubagentPolling } from '@/components/Assistant/subagent/useSubagentPolling';
+import TeamPlanCard from '@/components/Assistant/TeamPlanCard.vue';
+import TeamRunCard from '@/components/Assistant/TeamRunCard.vue';
+import TeamMemberDrawer from '@/components/Assistant/TeamMemberDrawer.vue';
+import {
+  latestTeamRun,
+  refreshTeamRuns,
+  resetTeamRunsState,
+  upsertTeamRun,
+  useTeamPolling
+} from '@/components/Assistant/useTeamPolling';
+import { cacheTeams, getCachedTeamInfo } from '@/components/Assistant/teamView';
+import {
+  listExpertTeams,
+  unwrapTeamList,
+  type ExpertTeamRunPlanStepVo,
+  type ExpertTeamRunStatus,
+  type ExpertTeamRunVo
+} from '@/api/smartdock/assistant/expertTeam';
+import {
+  selectTeam,
+  selectedTeam,
+  setTeamInConversation,
+  teamInConversation,
+  toTeamPick
+} from '@/views/smartdock/agent/bridge';
 import { FILE_PANEL_HOST, filePanel } from '@/components/Assistant/filePanel';
 import { resetSessionOpened } from '@/components/Assistant/fileTree';
 import { createFileContentLoader } from '@/components/Assistant/filePanelLoader';
@@ -1268,6 +1333,7 @@ provide(FILE_PANEL_HOST, true);
 onBeforeUnmount(() => {
   filePanel.setHosted(false);
   mqFpWide.removeEventListener('change', syncFpWide);
+  mqNarrowTeam.removeEventListener('change', syncNarrowTeam);
 });
 
 // Q13（2026-12-15 拍板）：草稿 threadId 在首次上传前会由 Composer 调 createDraftConversation 落库
@@ -1373,9 +1439,22 @@ watch(dispatchRunIds, (ids) => {
   }
 });
 
-/** 摘要行 / 活动胶囊点开子体：确保右栏宿主打开，再切到该 run 的只读页签（同一 run 只开一个） */
+/** 是否是当前会话专家团最近一次开团的成员 run（390 抽屉只接管团队成员，普通子体行为不变） */
+function isTeamMemberRun(runId: string): boolean {
+  const run = latestTeamRun();
+  if (!run) return false;
+  const id = String(runId || '');
+  return !!id && (run.members ?? []).some((m) => String(m.runId) === id);
+}
+
+/** 摘要行 / 活动胶囊点开子体：桌面确保右栏宿主打开再切到该 run 的只读页签；<768px 团队成员走全屏成员抽屉 */
 function onOpenSubagent(runId: string) {
   if (!runId) {
+    return;
+  }
+  if (isNarrowTeam.value && isTeamMemberRun(runId)) {
+    memberDrawerRunId.value = runId;
+    siderTabs.openChild(runId, { label: subagentStore.findRun(runId)?.name });
     return;
   }
   if (!filePanel.state.open) {
@@ -1412,6 +1491,226 @@ async function onStopSubagent(runId: string) {
     subagentPolling.refresh();
   }
 }
+/* ===== 专家团（第三期，2026-12-24 W4）：会话内计划卡 / 成员运行卡 / 用量卡 / 成员面板 ===== */
+/** 390（<768px）成员过程全屏抽屉；桌面 ≥768 仍走并排右栏（WorkspaceSidePane） */
+const mqNarrowTeam = window.matchMedia('(max-width: 767px)');
+const isNarrowTeam = ref(mqNarrowTeam.matches);
+const syncNarrowTeam = (e: MediaQueryListEvent) => {
+  isNarrowTeam.value = e.matches;
+};
+mqNarrowTeam.addEventListener('change', syncNarrowTeam);
+const memberDrawerRunId = ref('');
+function closeMemberDrawer() {
+  const id = memberDrawerRunId.value;
+  memberDrawerRunId.value = '';
+  if (id) siderTabs.closeChild(id);
+}
+
+let teamSyncSeq = 0;
+
+const latestTeamPlanTurn = computed(() => {
+  for (let i = state.turns.length - 1; i >= 0; i--) {
+    if (state.turns[i].teamPlan) return state.turns[i];
+  }
+  return null;
+});
+const latestTeamPlan = computed(() => latestTeamPlanTurn.value?.teamPlan ?? null);
+
+const teamHeader = computed(() => {
+  if (!teamInConversation.value || !selectedTeam.value) return null;
+  const id = String(selectedTeam.value.id);
+  const info = getCachedTeamInfo(id);
+  const name = info?.name || selectedTeam.value.name || '专家团';
+  const leadName = info?.leadName || selectedTeam.value.leadName || '';
+  const memberCount =
+    info?.memberCount ?? selectedTeam.value.memberCount ?? selectedTeam.value.memberNames?.length ?? 0;
+  return { name, sub: `主理人 ${leadName || '—'} · ${memberCount} 位成员` };
+});
+
+/** 计划卡（待确认 / 刚取消回执；历史刷新没有 CUSTOM 记忆时用轮询到的 pending_confirm 运行重建） */
+const teamPlanCard = computed<{
+  teamRunId: string;
+  teamId: string;
+  teamName: string;
+  leadName: string;
+  members: ExpertTeamRunPlanStepVo[];
+  cardStatus: ExpertTeamRunStatus;
+  adjustRequested: boolean;
+} | null>(() => {
+  const plan = latestTeamPlan.value;
+  const run = latestTeamRun();
+  const cachedLead = (id: string | number | null | undefined) =>
+    getCachedTeamInfo(id)?.leadName || selectedTeam.value?.leadName || '';
+  if (plan && plan.status === 'pending') {
+    // 轮询已看到同一条开团记录离开 pending_confirm（另一标签页取消 / 已确认）→ 以服务端状态为准
+    const syncedStatus = run && String(run.id) === plan.teamRunId ? run.status : null;
+    if (!syncedStatus || syncedStatus === 'pending_confirm') {
+      return {
+        teamRunId: plan.teamRunId,
+        teamId: plan.teamId,
+        teamName: plan.teamName,
+        leadName: plan.leadName || cachedLead(plan.teamId),
+        members: plan.members,
+        cardStatus: 'pending_confirm',
+        adjustRequested: !!plan.adjustRequested
+      };
+    }
+    if (syncedStatus === 'cancelled') {
+      return {
+        teamRunId: plan.teamRunId,
+        teamId: plan.teamId,
+        teamName: plan.teamName,
+        leadName: plan.leadName || cachedLead(plan.teamId),
+        members: plan.members,
+        cardStatus: 'cancelled',
+        adjustRequested: false
+      };
+    }
+  }
+  if (plan && plan.status === 'cancelled') {
+    return {
+      teamRunId: plan.teamRunId,
+      teamId: plan.teamId,
+      teamName: plan.teamName,
+      leadName: plan.leadName || cachedLead(plan.teamId),
+      members: plan.members,
+      cardStatus: 'cancelled',
+      adjustRequested: false
+    };
+  }
+  if (!plan && run && run.status === 'pending_confirm') {
+    const fromRun: ExpertTeamRunPlanStepVo[] = run.plan?.members?.length
+      ? run.plan.members
+      : (run.members ?? []).map((m) => ({
+          expertId: m.expertId,
+          name: m.name,
+          color: m.color ?? null,
+          icon: m.icon ?? null,
+          task: m.task,
+          version: null
+        }));
+    if (fromRun.length > 0) {
+      return {
+        teamRunId: String(run.id),
+        teamId: String(run.teamId ?? ''),
+        teamName: run.teamName || '专家团',
+        leadName: cachedLead(run.teamId),
+        members: fromRun,
+        cardStatus: 'pending_confirm',
+        adjustRequested: false
+      };
+    }
+  }
+  return null;
+});
+
+/** 运行卡：没有计划卡要展示时的最新一条开团记录（取消回执已由计划卡承接，不再出成员行） */
+const teamRunCard = computed<ExpertTeamRunVo | null>(() => {
+  if (teamPlanCard.value) return null;
+  return latestTeamRun();
+});
+const teamRunLeadName = computed(() => {
+  const run = teamRunCard.value;
+  if (!run) return selectedTeam.value?.leadName || '';
+  return getCachedTeamInfo(run.teamId)?.leadName || selectedTeam.value?.leadName || '';
+});
+
+/** 汇总消息刷新：只重拉消息与问题行并回放，不碰输入框草稿；失败返回 false 由轮询重试（最多 3 次） */
+async function refreshTeamSummary(_run: ExpertTeamRunVo): Promise<boolean> {
+  const tid = state.threadId;
+  const fallbackRow = conversations.value.find((c) => c.id !== 'tmp' && c.threadId === tid);
+  const convId = selected.value?.id && selected.value.id !== 'tmp' ? selected.value.id : fallbackRow?.id ?? null;
+  if (!tid || convId === null || convId === 'tmp') return false;
+  try {
+    const [msgs, issues] = (await Promise.all([
+      listMessages(convId, { limit: 100, tail: true }),
+      listConversationIssues(convId).catch(() => null)
+    ])) as unknown as [
+      { data?: Array<{ role: string; content: string; totalTokens?: number; endReason?: string | null }> },
+      { data?: AssistantRunIssue[] } | null
+    ];
+    if (state.threadId !== tid) return false;
+    // 正在流式输出新回合时不用 DB 快照重建 turns，留给轮询下一轮重试
+    if (state.sending) return false;
+    applyHistory((msgs?.data ?? []) as HistoryRow[], tid, issues?.data ?? [], convId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 会话内开团记录轮询：启用条件 = 非草稿 + 线程存在 + 该会话绑团或本页出现过计划事件 */
+useTeamPolling(() => state.threadId, {
+  enabled: () =>
+    !state.draftMode && !!state.threadId && (teamInConversation.value || state.turns.some((t) => !!t.teamPlan)),
+  onSummaryReady: refreshTeamSummary
+});
+
+/** 打开已有会话后按 by-thread.teamId 恢复团徽标（字段可选；失败不拦会话打开） */
+async function syncConversationTeam(threadId: string) {
+  const seq = ++teamSyncSeq;
+  selectTeam(null);
+  setTeamInConversation(false);
+  try {
+    const res = await getConversationByThread(threadId);
+    if (seq !== teamSyncSeq || state.threadId !== threadId) return;
+    const tid = res?.data?.teamId;
+    if (tid === null || tid === undefined || String(tid) === '') return;
+    setTeamInConversation(true);
+    selectExpert(null);
+    setExpertInConversation(false);
+    try {
+      const listRes = await listExpertTeams();
+      if (seq !== teamSyncSeq || state.threadId !== threadId) return;
+      const list = unwrapTeamList(listRes).items;
+      cacheTeams(list);
+      const hit = list.find((t) => String(t.id) === String(tid));
+      selectTeam(hit ? toTeamPick(hit) : { id: String(tid), name: '专家团', color: null });
+    } catch {
+      if (seq === teamSyncSeq && state.threadId === threadId) {
+        selectTeam({ id: String(tid), name: '专家团', color: null });
+      }
+    }
+  } catch {
+    /* 字段可选 / 请求失败：保持现状，不打断会话打开 */
+  }
+}
+
+/** 新计划事件到达（含刷新后重建）时立即拉一次运行列表，并让成员目录按本次开团过滤 */
+const teamPlanRunKey = computed(() => teamPlanCard.value?.teamRunId || '');
+watch(teamPlanRunKey, (id) => {
+  if (id) refreshTeamRuns();
+});
+watch(
+  [teamInConversation, () => latestTeamRun()?.id ?? ''],
+  () => {
+    siderTabs.setTeamFilter(teamInConversation.value ? (latestTeamRun()?.id ?? null) : null);
+  },
+  { immediate: true }
+);
+
+function onTeamPlanStatus(status: ExpertTeamRunStatus, run: ExpertTeamRunVo | null) {
+  const turn = latestTeamPlanTurn.value;
+  if (turn?.teamPlan) {
+    turn.teamPlan.status = status as typeof turn.teamPlan.status;
+  }
+  if (run) upsertTeamRun(run);
+  if (status === 'running') setTeamInConversation(true);
+  refreshTeamRuns();
+  subagentPolling.refresh();
+}
+
+/** 改计划：不发任何请求，只聚焦输入框 + 预填「请调整派工计划：」；卡片保持并标注等待重新出计划 */
+function onTeamPlanAdjust(teamRunId: string) {
+  const turn = [...state.turns].reverse().find((t) => t.teamPlan?.teamRunId === teamRunId);
+  if (turn?.teamPlan) turn.teamPlan.adjustRequested = true;
+  // 草稿为空才预填，避免覆盖用户已经打好的内容
+  if (!composerRef.value?.draftText?.trim()) {
+    composerRef.value?.setDraft('请调整派工计划：');
+  }
+  composerRef.value?.focus();
+}
+
 /** 答案区板 Q5-1（2026-12-17）：文件/审查行「引用」→ 输入框上方引用条 */
 function onFpQuote(ref: FileQuoteRef) {
   composerRef.value?.addFileQuote(ref);
@@ -1709,12 +2008,18 @@ function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}, attach
     return;
   }
   // 工单 C：仅新会话首条消息带专家 id；会话建立后的后续消息、已清空专家都不带
-  if (state.draftMode && selectedExpert.value) {
+  // 专家团（第三期）：已选专家团时只带 teamId（不带 expertId），会话首条即开团
+  if (state.draftMode && selectedTeam.value) {
+    const nextFwd: AssistantForwardedProps = { ...fwd, teamId: String(selectedTeam.value.id) };
+    delete nextFwd.expertId;
+    fwd = nextFwd;
+  } else if (state.draftMode && selectedExpert.value) {
     fwd = { ...fwd, expertId: selectedExpert.value.id };
   }
   send(q, stamp, fwd, attachments);
   if (!state.draftMode) {
     setExpertInConversation(true);
+    if (selectedTeam.value) setTeamInConversation(true);
   }
 }
 function onGateOk() {
@@ -1723,10 +2028,18 @@ function onGateOk() {
   const pending = state.gatePendQ;
   // 专家模式一期（2026-12-22 12 真机补）：首次使用须知门晚于 onSend 的 fwd 拼装（gatePending 提前 return），
   // 不放行时重算会把首条 expertId 丢掉——新用户首选专家后首问变普通会话。按当前草稿态补带并标成已绑会话
-  const fwd = state.draftMode && selectedExpert.value ? { expertId: selectedExpert.value.id } : undefined;
+  const fwd: AssistantForwardedProps | undefined =
+    state.draftMode && selectedTeam.value
+      ? { teamId: String(selectedTeam.value.id) }
+      : state.draftMode && selectedExpert.value
+        ? { expertId: selectedExpert.value.id }
+        : undefined;
   gateOk(fwd);
   if (pending && composerRef.value?.draftText === pending) composerRef.value?.clearDraft();
-  if (pending && fwd && !state.gatePendQ && !state.draftMode) setExpertInConversation(true);
+  if (pending && fwd && !state.gatePendQ && !state.draftMode) {
+    setExpertInConversation(true);
+    if (selectedTeam.value) setTeamInConversation(true);
+  }
 }
 function onStop() {
   stop(true);
@@ -1873,6 +2186,12 @@ async function onNewSession(payload?: { folderId?: string | null }) {
   expertSyncSeq += 1;
   selectExpert(null);
   setExpertInConversation(false);
+  // 专家团（第三期）：新任务清空团选择、会话绑定与运行缓存，目录过滤归零
+  teamSyncSeq += 1;
+  selectTeam(null);
+  setTeamInConversation(false);
+  resetTeamRunsState();
+  siderTabs.setTeamFilter(null);
   resetEarlierState();
   selected.value = null;
   selectedId.value = '';
@@ -2106,8 +2425,10 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
     state.curConvArchived = archived;
     // B2：历史已落到单例（threadId 切到新会话）再撤 opening，之后发送才放行
     openingGuard.commit(mySeq);
-    // 工单 C：按 by-thread 的 expertId 恢复该会话使用的专家（字段可选；失败不拦会话打开）
     if (!cancelled) {
+      // 专家团（第三期）：按 by-thread.teamId 恢复团徽标；先于专家同步执行同步段，避免读到上一会话遗留的 teamInConversation
+      void syncConversationTeam(c.threadId);
+      // 工单 C：按 by-thread 的 expertId 恢复该会话使用的专家（字段可选；失败不拦会话打开）
       void syncConversationExpert(c.threadId);
     }
     // ZCode 对齐 Q2（批B）：恢复该会话的任务清单（StatPanel TODO 分区）
@@ -2274,12 +2595,23 @@ let expertSyncSeq = 0;
 /** 打开已有会话后按 threadId 查 by-thread.expertId（字段可选），把对应专家放回输入区标签。 */
 async function syncConversationExpert(threadId: string) {
   const seq = ++expertSyncSeq;
+  // 专家团会话：输入区挂只读团徽标，不恢复专家标签
+  if (teamInConversation.value) {
+    selectExpert(null);
+    setExpertInConversation(false);
+    return;
+  }
   setExpertInConversation(true);
   // 先清掉上一个会话的专家，避免新会话历史已出、标签还挂着旧专家；查到本会话 expertId 再放回
   selectExpert(null);
   try {
     const res = await getConversationByThread(threadId);
     if (seq !== expertSyncSeq || state.threadId !== threadId) return;
+    if (teamInConversation.value) {
+      selectExpert(null);
+      setExpertInConversation(false);
+      return;
+    }
     const eid = res?.data?.expertId;
     if (eid === null || eid === undefined) {
       selectExpert(null);
@@ -2288,10 +2620,15 @@ async function syncConversationExpert(threadId: string) {
     try {
       const listRes = await listExperts();
       if (seq !== expertSyncSeq || state.threadId !== threadId) return;
+      if (teamInConversation.value) {
+        selectExpert(null);
+        setExpertInConversation(false);
+        return;
+      }
       const hit = findExpertById(unwrapExperts(listRes), eid);
       selectExpert(hit ? toExpertPick(hit) : { id: eid, name: '专家', color: null });
     } catch {
-      if (seq === expertSyncSeq && state.threadId === threadId) {
+      if (seq === expertSyncSeq && state.threadId === threadId && !teamInConversation.value) {
         selectExpert({ id: eid, name: '专家', color: null });
       }
     }
@@ -2345,6 +2682,8 @@ onMounted(() => {
   if (props.variant === 'agent') {
     selectExpert(null);
     setExpertInConversation(false);
+    selectTeam(null);
+    setTeamInConversation(false);
   }
 });
 
@@ -4692,6 +5031,75 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
     align-items: center;
     justify-content: center;
     color: var(--dcs-text-secondary);
+  }
+}
+
+/* ===== 专家团（第三期，2026-12-24 W4）：会话头团名 / 计划卡与运行卡停靠区 ===== */
+.main-hd-team {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.2;
+}
+.main-hd-team-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-foreground, var(--dcs-text-primary));
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.main-hd-team-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
+  font-size: var(--dcs-font-xs);
+  font-weight: 400;
+  line-height: 16px;
+}
+.ag-team-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border, var(--dcs-border-color-light));
+  border-radius: var(--dcs-radius-sm);
+  background: var(--color-card, var(--dcs-bg-card));
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
+  font-size: var(--dcs-font-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ws-team-dock {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  padding: 0 24px 8px;
+  box-sizing: border-box;
+}
+.ws-team-inner {
+  width: 100%;
+  min-width: 0;
+  max-width: calc(var(--dcs-col-max, 856px) - 16px);
+  margin: 0 auto;
+}
+@media (max-width: 640px) {
+  .ws-team-dock {
+    padding: 0 10px 8px;
+  }
+  /* 390 头部：团名已说明是专家团，窄屏收起重复徽标并收紧间距，避免团名被挤成一个字 */
+  .dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd {
+    gap: 4px;
+  }
+  .dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .ag-team-tag {
+    display: none;
   }
 }
 </style>

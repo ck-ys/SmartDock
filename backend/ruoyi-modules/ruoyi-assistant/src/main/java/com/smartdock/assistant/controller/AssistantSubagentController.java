@@ -273,9 +273,15 @@ public class AssistantSubagentController extends BaseController {
         @RequestParam(value = "group", required = false) String group,
         @RequestParam(value = "page", required = false) Integer page,
         @RequestParam(value = "pageSize", required = false) Integer pageSize,
-        @RequestParam(value = "runId", required = false) String runId) {
+        @RequestParam(value = "runId", required = false) String runId,
+        @RequestParam(value = "teamRunId", required = false) Long teamRunId) {
+        if (teamRunId == null) {
+            return R.ok(queryService.directory(currentTenantId(), currentUserId(), threadId, group,
+                page == null ? 1 : page, pageSize == null ? SubagentLimits.DEFAULT_PAGE_SIZE : pageSize, runId));
+        }
         return R.ok(queryService.directory(currentTenantId(), currentUserId(), threadId, group,
-            page == null ? 1 : page, pageSize == null ? SubagentLimits.DEFAULT_PAGE_SIZE : pageSize, runId));
+            page == null ? 1 : page, pageSize == null ? SubagentLimits.DEFAULT_PAGE_SIZE : pageSize,
+            runId, teamRunId));
     }
 
     @SaCheckPermission("smartdock:assistant:use")

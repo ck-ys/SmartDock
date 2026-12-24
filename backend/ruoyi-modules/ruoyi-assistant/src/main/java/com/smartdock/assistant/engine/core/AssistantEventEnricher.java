@@ -78,6 +78,13 @@ public class AssistantEventEnricher implements AguiEventEnricher {
     private final ISysUserService rejectUserLookup;
     /** Q22-1⑤：拒绝留痕的平台管理员判据（与租户上下文同一入口）；纯单测直构可空 */
     private final PlatformAdminResolver rejectPlatformAdmin;
+    /** 专家团计划信号仓（第三期）：setter 注入，兼容既有直构单测 */
+    private AssistantTeamPlanSignal teamPlanSignal;
+
+    @Autowired(required = false)
+    public void setTeamPlanSignal(AssistantTeamPlanSignal teamPlanSignal) {
+        this.teamPlanSignal = teamPlanSignal;
+    }
 
     @Autowired
     public AssistantEventEnricher(AssistantReasoningGate gate,
@@ -196,6 +203,47 @@ public class AssistantEventEnricher implements AguiEventEnricher {
                 value.put("steps", steps);
                 out = new java.util.ArrayList<>(out);
                 out.add(0, new AguiEvent.Custom(context.getThreadId(), context.getRunId(), "plan", value));
+            }
+        }
+        // 专家团（第三期，计划 §7.4）：submit_team_plan 落的派工计划信号在 plan 之后转发 team_plan
+        // CUSTOM 帧；teamRunId/teamId 以字符串形态给前端（与 ExpertTeamRunVo id 口径一致）
+        if (teamPlanSignal != null && context != null && context.getThreadId() != null
+            && actionService != null && context.getRunId() != null) {
+            AssistantRun teamOwnerRun = actionService.findRun(context.getRunId());
+            AssistantTeamPlanSignal.TeamPlanPayload teamPlan = teamOwnerRun == null ? null
+                : teamPlanSignal.take(teamOwnerRun.getTenantId(), teamOwnerRun.getUserId(), context.getThreadId());
+            if (teamPlan != null) {
+                Map<String, Object> value = new LinkedHashMap<>();
+                value.put("teamRunId", teamPlan.teamRunId());
+                value.put("teamId", teamPlan.teamId());
+                value.put("teamName", teamPlan.teamName());
+                if (teamPlan.leadName() != null) {
+                    value.put("leadName", teamPlan.leadName());
+                }
+                List<Map<String, Object>> members = new ArrayList<>();
+                for (AssistantTeamPlanSignal.PlanMember m : teamPlan.members()) {
+                    Map<String, Object> mo = new LinkedHashMap<>();
+                    mo.put("expertId", m.expertId());
+                    mo.put("name", m.name());
+                    if (m.color() != null) {
+                        mo.put("color", m.color());
+                    }
+                    if (m.icon() != null) {
+                        mo.put("icon", m.icon());
+                    }
+                    mo.put("task", m.task());
+                    if (m.version() != null) {
+                        mo.put("version", m.version());
+                    }
+                    members.add(mo);
+                }
+                value.put("members", members);
+                if (teamPlan.question() != null) {
+                    value.put("question", teamPlan.question());
+                }
+                out = new ArrayList<>(out);
+                out.add(0, new AguiEvent.Custom(context.getThreadId(), context.getRunId(),
+                    "team_plan", value));
             }
         }
         // 题8 案1（2026-10-31 三席回修）：计划态硬拒回执——中间件自产的 ToolResult 事件框架

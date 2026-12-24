@@ -577,4 +577,18 @@ class TenantLifecycleServiceTest {
         assertThat(service.notifyExpiringTenants()).isZero();
         verifyNoInteractions(noticeService);
     }
+
+    @Test
+    void 租户注销连带删除团运行团与团成员三表且单表失败不阻断() {
+        org.springframework.jdbc.core.JdbcTemplate jdbc = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.mockito.Mockito.when(jdbc.queryForObject(org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.eq(Boolean.class))).thenReturn(Boolean.TRUE);
+        service.setJdbcTemplate(jdbc);
+        org.mockito.Mockito.doThrow(new RuntimeException("member fail"))
+            .when(jdbc).update(org.mockito.ArgumentMatchers.contains("assistant_expert_team_member"), org.mockito.ArgumentMatchers.eq(TENANT));
+        service.purgeTenant(TENANT);
+        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("assistant_expert_team_run"), org.mockito.ArgumentMatchers.eq(TENANT));
+        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("assistant_expert_team_member"), org.mockito.ArgumentMatchers.eq(TENANT));
+        verify(jdbc).update(org.mockito.ArgumentMatchers.eq("DELETE FROM assistant_expert_team WHERE tenant_id=?"), org.mockito.ArgumentMatchers.eq(TENANT));
+    }
 }

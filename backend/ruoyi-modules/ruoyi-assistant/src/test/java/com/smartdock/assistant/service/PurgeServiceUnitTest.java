@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -75,8 +76,11 @@ class PurgeServiceUnitTest {
     private final AssistantSubagentEventMapper subagentEventMapper = mock(AssistantSubagentEventMapper.class);
     private final AssistantWebSearchLogMapper webSearchLogMapper = mock(AssistantWebSearchLogMapper.class);
 
+    private final com.smartdock.assistant.mapper.AssistantExpertTeamRunMapper teamRunMapper =
+        mock(com.smartdock.assistant.mapper.AssistantExpertTeamRunMapper.class);
+
     private PurgeService svc() {
-        return new PurgeService(messageMapper, conversationMapper, runMapper, actionMapper,
+        PurgeService s = new PurgeService(messageMapper, conversationMapper, runMapper, actionMapper,
             attachmentMapper, compactionMapper, issueMapper, jdbcTemplate,
             mock(com.smartdock.assistant.mapper.AssistantMemoryMapper.class),
             mock(com.smartdock.assistant.mapper.AssistantMemoryPrefMapper.class),
@@ -88,6 +92,8 @@ class PurgeServiceUnitTest {
             mock(com.smartdock.assistant.mapper.AutomationRunMapper.class),
             mock(WorkspaceTrashLedger.class),
             subagentRunMapper, subagentEventMapper, webSearchLogMapper);
+        s.setExpertTeamRunMapper(teamRunMapper);
+        return s;
     }
 
     /** 探表查询：两张表都存在（正常环境） */
@@ -316,5 +322,43 @@ class PurgeServiceUnitTest {
         LocalDateTime sent = cutoff.getValue();
         assertTrue(!sent.isBefore(before) && !sent.isAfter(after),
             "cutoff 应为 Asia/Shanghai 墙上时间 now - 90 天，实际=" + sent);
+    }
+
+    @Test
+    void 清人conversations连带删除开团记录且表缺失时跳过() {
+        bothTablesExist();
+        svc().purgePersonal(TENANT, USER, java.util.Set.of("conversations"));
+        verify(teamRunMapper).deleteByUser(TENANT, USER);
+
+        JdbcTemplate missingJdbc = mock(JdbcTemplate.class);
+        when(missingJdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(Boolean.FALSE);
+        PurgeService missingSvc = new PurgeService(messageMapper, conversationMapper, runMapper, actionMapper,
+            attachmentMapper, compactionMapper, issueMapper, missingJdbc,
+            mock(com.smartdock.assistant.mapper.AssistantMemoryMapper.class),
+            mock(com.smartdock.assistant.mapper.AssistantMemoryPrefMapper.class),
+            memoryAutoTaskMapper, memoryBatchMapper,
+            mock(com.smartdock.assistant.mapper.AssistantUserPrefMapper.class), noticeMapper,
+            mock(com.smartdock.assistant.mapper.AutomationMapper.class),
+            mock(com.smartdock.assistant.mapper.AutomationRunMapper.class),
+            mock(WorkspaceTrashLedger.class),
+            subagentRunMapper, subagentEventMapper, webSearchLogMapper);
+        com.smartdock.assistant.mapper.AssistantExpertTeamRunMapper missingTeamMapper =
+            mock(com.smartdock.assistant.mapper.AssistantExpertTeamRunMapper.class);
+        missingSvc.setExpertTeamRunMapper(missingTeamMapper);
+        missingSvc.purgePersonal(TENANT, USER, java.util.Set.of("conversations"));
+        verify(missingTeamMapper, never()).deleteByUser(anyString(), any());
+    }
+
+    @Test
+    void 保留期清理连带按批清理过期开团记录且表缺失时跳过() {
+        bothTablesExist();
+        when(teamRunMapper.deleteExpired(any(LocalDateTime.class), eq(5))).thenReturn(5, 0);
+        when(messageMapper.deleteExpired(5)).thenReturn(0);
+        when(conversationMapper.deleteExpired(5)).thenReturn(0);
+        when(runMapper.deleteExpired(5)).thenReturn(0);
+        when(actionMapper.deleteExpired(5)).thenReturn(0);
+        when(attachmentMapper.deleteExpired(5)).thenReturn(0);
+        svc().retentionSweep(5);
+        verify(teamRunMapper, org.mockito.Mockito.times(2)).deleteExpired(any(LocalDateTime.class), eq(5));
     }
 }

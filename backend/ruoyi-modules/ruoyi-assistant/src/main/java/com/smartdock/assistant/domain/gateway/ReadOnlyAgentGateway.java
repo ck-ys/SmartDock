@@ -14,4 +14,10 @@ public interface ReadOnlyAgentGateway {
 
     /** 只读 agent：写类/交互类/MCP 可写工具全部摘掉，模型被诱导也无处可写（题2 甲口径） */
     ReActAgent createReadOnly(LoginUser user, String threadId, Set<String> mcpSel, Set<String> mountedMcp);
+
+    /**
+     * 专家团第三期：父快照兜底重建。走正常装配（非只读）触发工厂把父快照注册进
+     * {@code SubagentParentSnapshotRegistry}——只读装配不入仓，不能用于确认前重建。
+     */
+    void rebuildParentSnapshot(LoginUser user, String threadId);
 }

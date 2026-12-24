@@ -129,6 +129,8 @@ export interface SubagentRunVo {
   color: string;
   parentThreadId: string;
   parentRunId: string | null;
+  /** 专家团（第三期，2026-12-24 契约 §6.3）：所属开团记录 id（assistant_subagent_run.team_run_id）；无团队为 null */
+  teamRunId?: string | null;
   status: SubagentRunStatus;
   taskText: string;
   latestAction: string;
@@ -183,6 +185,8 @@ export interface SubagentRunQuery {
   page?: number;
   pageSize?: number;
   runId?: string;
+  /** 专家团（契约 §6.3）：只取某次开团记录下的成员子运行 */
+  teamRunId?: string;
 }
 
 export interface SubagentEventQuery {

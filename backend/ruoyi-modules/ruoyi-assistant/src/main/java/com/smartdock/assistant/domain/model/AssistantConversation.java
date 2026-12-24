@@ -82,6 +82,10 @@ public class AssistantConversation implements Serializable {
     @TableField("expert_id")
     private Long expertId;
 
+    /** 绑定的专家团 id（专家团第三期）：首条消息带 teamId 校验通过才写；null=未绑团 */
+    @TableField("team_id")
+    private Long teamId;
+
     /** 最近一轮 run 状态（列表/任务行回填瞬态：RUNNING / SUCCESS / FAILED / null） */
     @TableField(exist = false)
     private String lastRunStatus;

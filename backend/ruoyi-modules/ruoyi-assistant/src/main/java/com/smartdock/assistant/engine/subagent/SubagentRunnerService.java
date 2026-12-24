@@ -447,6 +447,12 @@ public class SubagentRunnerService implements SubagentDispatcher, SubagentRunCon
     @Override
     public DispatchOutcome dispatch(SubagentParentSnapshot snapshot, SubagentDefSnapshot def, String task,
                                     boolean wait) {
+        return dispatch(snapshot, def, task, wait, null);
+    }
+
+    @Override
+    public DispatchOutcome dispatch(SubagentParentSnapshot snapshot, SubagentDefSnapshot def, String task,
+                                    boolean wait, Long teamRunId) {
         if (snapshot == null || def == null) {
             return new DispatchOutcome("ERROR", null, null, "派活缺少父会话快照或子智能体定义", null);
         }
@@ -505,6 +511,7 @@ public class SubagentRunnerService implements SubagentDispatcher, SubagentRunCon
             .lastHeartbeatAt(nowInstant)
             .seq(0L)
             .startedAt(startNow ? nowInstant : null)
+            .teamRunId(teamRunId)
             .build();
         SubagentRunRow inserted;
         try {
@@ -1296,6 +1303,46 @@ public class SubagentRunnerService implements SubagentDispatcher, SubagentRunCon
             return;
         }
         stopChildrenMatching(tenantId, userId, parentThreadId);
+    }
+
+    /**
+     * 专家团停止级联（第三期，计划 §7.7）：某次开团记录（tenant+user+teamRunId）下所有未终态成员停止。
+     * 本实例持有句柄的走 {@link #requestStop}（running → cancel_requested + interrupt；waiting → 原子取消 +
+     * done 事件，不会被空位拉起）；不在本实例的走 store 取消标记 + waiting 原子取消。
+     */
+    public void stopChildrenByTeamRun(String tenantId, Long userId, Long teamRunId) {
+        if (isBlank(tenantId) || userId == null || teamRunId == null) {
+            return;
+        }
+        List<SubagentRunRow> rows = store.listActiveByTeamRun(tenantId, userId, teamRunId);
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        for (SubagentRunRow row : rows) {
+            if (row == null || isBlank(row.subagentRunId())) {
+                continue;
+            }
+            String rid = row.subagentRunId();
+            boolean local = waitingEntries.containsKey(rid) || starting.containsKey(rid) || running.containsKey(rid);
+            if (local) {
+                try {
+                    requestStop(rid);
+                } catch (RuntimeException e) {
+                    log.warn("[Subagent] 团队级联停止失败 tenant={} teamRun={} run={}: {}",
+                        tenantId, teamRunId, rid, e.toString());
+                }
+            } else {
+                try {
+                    store.requestCancel(tenantId, rid, Instant.now());
+                    if (SubagentRunStatus.WAITING.equals(row.status())) {
+                        store.cancelWaitingWithDone(tenantId, rid, Instant.now());
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("[Subagent] 团队级联取消非本实例行失败 tenant={} teamRun={} run={}: {}",
+                        tenantId, teamRunId, rid, e.toString());
+                }
+            }
+        }
     }
 
     @Override

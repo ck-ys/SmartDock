@@ -40,6 +40,7 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
   const EVENTS_PAGE_LIMIT = 500;
   const DETAIL_MAX_ATTEMPTS = 5;
   let loadedEndedPage = 1;
+  let currentTeamFilter: string | null = null;
   let terminalPolls: Record<string, number> = {};
   let detailFailures: Record<string, number> = {};
   const inFlightEvents = new Set<string>();
@@ -93,6 +94,11 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     return false;
   }
 
+  function teamFilterParam(): string | undefined {
+    const f = siderTabs.state.teamFilter;
+    return f ? String(f) : undefined;
+  }
+
   async function fetchDirectory(tid: string, mine: number): Promise<void> {
     if (inFlightDir) {
       return;
@@ -100,8 +106,10 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     inFlightDir = true;
     try {
       const prevEnded = subagentStore.state.ended.slice();
+      const teamRunId = teamFilterParam();
       const dir = await getSubagentRuns({
         threadId: tid,
+        ...(teamRunId ? { teamRunId } : {}),
         group: 'all',
         page: 1,
         pageSize: subagentStore.state.pageSize || 20
@@ -131,7 +139,7 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
           : Math.max(1, Math.ceil(Math.min(prevEnded.length, total) / pageSize));
         const pageCount = Math.min(loadedPages, totalPages);
         for (let p = 2; p <= pageCount; p++) {
-          const pageDir = await getSubagentRuns({ threadId: tid, group: 'ended', page: p, pageSize });
+          const pageDir = await getSubagentRuns({ threadId: tid, ...(teamRunId ? { teamRunId } : {}), group: 'ended', page: p, pageSize });
           if (disposed || mine !== epoch) {
             return;
           }
@@ -314,6 +322,7 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     detailFailures = {};
     loadedEndedPage = 1;
     siderTabs.reset();
+    currentTeamFilter = siderTabs.state.teamFilter;
     subagentStore.setThread(next);
     if (!next) {
       return;
@@ -345,9 +354,11 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     inFlightMore = true;
     const mine = epoch;
     const nextPage = loadedEndedPage + 1;
+    const teamRunId = teamFilterParam();
     try {
       const dir = await getSubagentRuns({
         threadId: tid,
+        ...(teamRunId ? { teamRunId } : {}),
         group: 'ended',
         page: nextPage,
         pageSize: subagentStore.state.pageSize || 20
@@ -400,6 +411,31 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     () => subagentStore.state.openedRunIds.join('|'),
     () => void fetchNewlyOpened()
   );
+  // 专家团过滤切换（进入/退出团会话或切换当前团）时按服务端 teamRunId 重新拉目录
+  const stopTeamFilterWatch = watch(
+    () => siderTabs.state.teamFilter,
+    (next) => {
+      const norm = next ? String(next) : null;
+      if (norm === currentTeamFilter) {
+        return;
+      }
+      currentTeamFilter = norm;
+      if (!currentThread || disposed) {
+        return;
+      }
+      epoch += 1;
+      clearTimer();
+      inFlightDir = false;
+      inFlightMore = false;
+      inFlightEvents.clear();
+      inFlightDetail.clear();
+      terminalPolls = {};
+      detailFailures = {};
+      loadedEndedPage = 1;
+      subagentStore.setLoading(true);
+      void pollCycle();
+    }
+  );
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -411,6 +447,7 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     clearTimer();
     stopThreadWatch();
     stopOpenedWatch();
+    stopTeamFilterWatch();
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     }

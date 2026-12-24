@@ -15,6 +15,7 @@ public record AssistantSubagentRunVo(
     String color,
     String parentThreadId,
     String parentRunId,
+    String teamRunId,
     String status,
     String taskText,
     String latestAction,
