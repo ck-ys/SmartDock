@@ -135,6 +135,24 @@ describe('我的专家 · 我创建的列表', () => {
     expect(root.textContent ?? '').not.toContain('别人的专家');
   });
 
+  it('行头像显示专家图标：lucide / emoji 显示图标，无图标回落首字', async () => {
+    const root = await mount({
+      items: [
+        expert({ id: 11, name: '草稿专家', publishStatus: 'draft', icon: 'lucide:file-text' }),
+        expert({ id: 12, name: '驳回专家', publishStatus: 'rejected', icon: '📄' }),
+        expert({ id: 13, name: '待审专家', publishStatus: 'pending', icon: null })
+      ]
+    });
+    const r11 = root.querySelector('.me-row[data-expert-id="11"]') as HTMLElement;
+    expect(r11.querySelector('.me-av .pico.is-lucide')).not.toBeNull();
+    expect(r11.querySelector('.me-av')?.textContent?.trim() ?? '').not.toContain('草');
+    const r12 = root.querySelector('.me-row[data-expert-id="12"]') as HTMLElement;
+    expect(r12.querySelector('.me-av .pico.is-emoji')?.textContent).toBe('📄');
+    const r13 = root.querySelector('.me-row[data-expert-id="13"]') as HTMLElement;
+    expect(r13.querySelector('.me-av .pico')).toBeNull();
+    expect(r13.querySelector('.me-av')?.textContent?.trim()).toBe('待');
+  });
+
   it('按状态渲染操作按钮逐项', async () => {
     const root = await mount();
     expect(actionsOf(root, 11)).toEqual(['提交审核', '编辑', '删除']);

@@ -107,6 +107,24 @@ describe('ReviewPanel · 列表与空态', () => {
     expect(rowBtn(root, 31, '.rv-approve')?.textContent ?? '').toContain('通过');
     expect(rowBtn(root, 31, '.rv-reject')?.textContent ?? '').toContain('驳回');
   });
+
+  it('行头像显示专家图标：lucide / emoji 显示图标，无图标回落首字', async () => {
+    const root = await mount({
+      items: [
+        { ...pending(31, '待审甲'), icon: 'lucide:file-text' },
+        { ...pending(32, '待审乙'), icon: '📄' },
+        { ...pending(33, '待审丙'), icon: null }
+      ]
+    });
+    const r1 = root.querySelector('.rv-row[data-expert-id="31"]') as HTMLElement;
+    expect(r1.querySelector('.rv-av .pico.is-lucide')).not.toBeNull();
+    expect(r1.querySelector('.rv-av')?.textContent?.trim() ?? '').not.toContain('待');
+    const r2 = root.querySelector('.rv-row[data-expert-id="32"]') as HTMLElement;
+    expect(r2.querySelector('.rv-av .pico.is-emoji')?.textContent).toBe('📄');
+    const r3 = root.querySelector('.rv-row[data-expert-id="33"]') as HTMLElement;
+    expect(r3.querySelector('.rv-av .pico')).toBeNull();
+    expect(r3.querySelector('.rv-av')?.textContent?.trim()).toBe('待');
+  });
 });
 
 describe('ReviewPanel · 通过 / 驳回', () => {

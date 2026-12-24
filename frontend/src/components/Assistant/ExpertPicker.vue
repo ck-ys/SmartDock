@@ -64,9 +64,7 @@
               @focus="activeIdx = row.index"
               @click="onPickRow(row)"
             >
-              <span class="expert-av" :style="{ background: expertAvatarBg(row.expert.color) }" aria-hidden="true">{{
-                expertInitial(row.expert.name)
-              }}</span>
+              <ExpertAvatar class="expert-av" :name="row.expert.name" :color="row.expert.color" :icon="row.expert.icon" :size="24" round />
               <span class="expert-row-name" :title="row.expert.name">{{ row.expert.name }}</span>
               <span v-if="row.disabledAdmin" class="expert-enable">启用并选择</span>
               <IconSpan v-else-if="isSelected(row.expert)" class="expert-check" name="check" :size="14" />
@@ -97,11 +95,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router';
 import { ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import ExpertAvatar from './ExpertAvatar.vue';
 import { useUserStore } from '@/store/modules/user';
 import {
-  expertAvatarBg,
   expertErrorMessage,
-  expertInitial,
   listExperts,
   toggleExpert,
   unwrapExperts,
@@ -592,21 +589,6 @@ onBeforeUnmount(() => {
     outline: 2px solid var(--el-color-primary);
     outline-offset: -2px;
   }
-}
-
-.expert-av {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
-  color: var(--el-color-white);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  user-select: none;
 }
 
 .expert-row-name {

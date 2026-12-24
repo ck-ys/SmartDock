@@ -4,7 +4,7 @@
  * 旧链接 ?tab=files 不停用：转到「运行与存储」，并滚到「会话文件」一节（section=storage）。
  * 认识的值原样返回；不认识 / 空值一律回落总览——和以前 `TAB_KEYS.includes(...) ? : 'overview'` 一致。
  */
-export const ADMIN_TABS = ['overview', 'caps', 'rules', 'runtime', 'ops'] as const;
+export const ADMIN_TABS = ['overview', 'caps', 'rules', 'runtime', 'ops', 'agents'] as const;
 export type AdminTab = (typeof ADMIN_TABS)[number];
 
 export interface AdminTabTarget {

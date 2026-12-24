@@ -18,12 +18,18 @@ const api = vi.hoisted(() => ({
 const subagentApi = vi.hoisted(() => ({
   getSubagentOptions: vi.fn()
 }));
+const kbApi = vi.hoisted(() => ({
+  getKbConnection: vi.fn(),
+  listKbKnowledgeBases: vi.fn(),
+  listKbProviders: vi.fn()
+}));
 
 vi.mock('@/api/smartdock/assistant/expert', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/smartdock/assistant/expert')>();
   return { ...actual, ...api };
 });
 vi.mock('@/api/smartdock/assistant/subagent', () => subagentApi);
+vi.mock('@/api/smartdock/assistant/knowledge', () => kbApi);
 
 import ExpertForm from './ExpertForm.vue';
 
@@ -105,6 +111,11 @@ function errorsText(root: HTMLElement): string {
 beforeEach(() => {
   vi.clearAllMocks();
   subagentApi.getSubagentOptions.mockResolvedValue(OPTIONS);
+  kbApi.getKbConnection.mockResolvedValue({ id: 123, displayName: '公司制度库', provider: 'WEKNORA' });
+  kbApi.listKbKnowledgeBases.mockResolvedValue([
+    { id: 'kb-1', name: '制度手册', documentCount: 48 },
+    { id: 'kb-2', name: '合同模板', documentCount: 23 }
+  ]);
   api.createExpert.mockResolvedValue({ ...SHARED_DETAIL, id: 88, publishStatus: 'draft' });
   api.updateExpert.mockResolvedValue({ ...SHARED_DETAIL, publishStatus: 'pending' });
   api.submitExpert.mockResolvedValue({ ...SHARED_DETAIL, id: 88, publishStatus: 'pending' });
@@ -199,7 +210,9 @@ describe('ExpertForm · 请求体形状', () => {
         'category',
         'color',
         'description',
+        'icon',
         'injectConventions',
+        'kbBinding',
         'modelConfigId',
         'name',
         'quickPrompts',
@@ -485,6 +498,80 @@ function ruleHeadOf(src: string, decl: string): string {
   return src.slice(start, open).trim();
 }
 
+describe('ExpertForm · 头像图标（2026-12-22 专家二期 Q1-1 / Q2-1 / Q3-1）', () => {
+  it('默认：第一行「未选择（默认色块 + 名字首字）」、恢复默认禁用；头部 28px 与头像块 36px 都渲染头像', async () => {
+    const root = await mount();
+    expect(root.querySelector('.ef-avatar-title')?.textContent?.trim()).toBe('未选择（默认色块 + 名字首字）');
+    expect(root.textContent ?? '').toContain('不选图标时显示色块 + 名字首字');
+    const reset = root.querySelector('.ef-icon-reset') as HTMLButtonElement;
+    expect(reset).not.toBeNull();
+    expect(reset.disabled).toBe(true);
+    const avatars = Array.from(root.querySelectorAll<HTMLElement>('.ea'));
+    expect(avatars.length).toBe(2);
+    expect(avatars.some((el) => el.style.width === '28px')).toBe(true);
+    expect(avatars.some((el) => el.style.width === '36px')).toBe(true);
+  });
+
+  it('点「选择图标」打开图标弹框 → 选 lucide:file-text 应用 → 第一行显示「内置图标 · 文本文档」，头像显示图标，保存请求体带 icon', async () => {
+    const root = await mount();
+    setValue(input(root, '[data-field="name"]'), '合同审阅');
+    setValue(input(root, '[data-field="systemPrompt"]'), '你是合同审阅专家');
+    (root.querySelector('.ef-icon-pick') as HTMLButtonElement).click();
+    await flush();
+    const modal = document.querySelector('.pip-modal') as HTMLElement;
+    expect(modal).not.toBeNull();
+    // 弹框标题沿用 ProjectIconPicker（「项目图标 · 专家名」），不改组件
+    expect(modal.textContent ?? '').toContain('合同审阅');
+    const lucideTab = Array.from(modal.querySelectorAll<HTMLButtonElement>('.pip-tab')).find(
+      (b) => (b.textContent ?? '').trim() === '图标'
+    ) as HTMLButtonElement;
+    lucideTab.click();
+    await flush();
+    const cell = modal.querySelector('[data-icon="lucide:file-text"]') as HTMLButtonElement;
+    expect(cell).not.toBeNull();
+    cell.click();
+    await flush();
+    (modal.querySelector('.pip-apply') as HTMLButtonElement).click();
+    await flush();
+    expect(document.querySelector('.pip-modal')).toBeNull();
+    expect(root.querySelector('.ef-avatar-title')?.textContent?.trim()).toBe('内置图标 · 文本文档');
+    expect(root.querySelectorAll('.ea .pico.is-lucide').length).toBe(2);
+    expect((root.querySelector('.ef-icon-reset') as HTMLButtonElement).disabled).toBe(false);
+    click(root, '.ef-save');
+    await flush();
+    expect(api.createExpert).toHaveBeenCalledTimes(1);
+    const payload = api.createExpert.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.icon).toBe('lucide:file-text');
+  });
+
+  it('编辑带图标的专家：第一行显示图标名；点「恢复默认」清空图标，保存请求体 icon=null', async () => {
+    const root = await mount({ detail: { ...SHARED_DETAIL, icon: 'lucide:file-text' } });
+    expect(root.querySelector('.ef-avatar-title')?.textContent?.trim()).toBe('内置图标 · 文本文档');
+    expect(root.querySelectorAll('.ea .pico').length).toBe(2);
+    (root.querySelector('.ef-icon-reset') as HTMLButtonElement).click();
+    await flush();
+    expect(root.querySelector('.ef-avatar-title')?.textContent?.trim()).toBe('未选择（默认色块 + 名字首字）');
+    expect(root.querySelectorAll('.ea .pico').length).toBe(0);
+    click(root, '.ef-save');
+    await flush();
+    expect(api.updateExpert).toHaveBeenCalledTimes(1);
+    const [, payload] = api.updateExpert.mock.calls[0] as [number, Record<string, unknown>];
+    expect(Object.prototype.hasOwnProperty.call(payload, 'icon')).toBe(true);
+    expect(payload.icon).toBeNull();
+  });
+
+  it('编辑带 emoji 图标的专家：第一行显示「表情 · 文档」', async () => {
+    const root = await mount({ detail: { ...SHARED_DETAIL, icon: '📄' } });
+    expect(root.querySelector('.ef-avatar-title')?.textContent?.trim()).toBe('表情 · 文档');
+  });
+
+  it('编辑带非法 icon 的详情：按无图标处理（色块 + 首字）', async () => {
+    const root = await mount({ detail: { ...SHARED_DETAIL, icon: 'lucide:not-real' } });
+    expect(root.querySelector('.ef-avatar-title')?.textContent?.trim()).toBe('未选择（默认色块 + 名字首字）');
+    expect(root.querySelectorAll('.ea .pico').length).toBe(0);
+  });
+});
+
 describe('ExpertForm · 手机档 44px 点按高度（源码守卫）', () => {
   const MOBILE_HEAD = '@media (max-width: 640px)';
   const mobile = braceBlock(FORM_SRC, MOBILE_HEAD);
@@ -521,5 +608,240 @@ describe('ExpertForm · 不带「注入工作约定」开关（2026-12-22 字面
     expect(emptyExpertForm().injectConventions).toBe(false);
     expect(expertDetailToForm({ ...SHARED_DETAIL, injectConventions: null }).injectConventions).toBe(false);
     expect(expertDetailToForm({ ...SHARED_DETAIL, injectConventions: true }).injectConventions).toBe(true);
+  });
+});
+
+describe('ExpertForm · 知识来源（2026-12-23 二期之二 Q3-1 / Q6-1）', () => {
+  const KB_DETAIL = {
+    ...SHARED_DETAIL,
+    kbBinding: {
+      connectionId: 123,
+      kbIds: ['kb-2'],
+      topK: 7,
+      scoreThreshold: 0.35,
+      failurePolicy: 'BLOCK' as const,
+      enabled: true
+    }
+  };
+
+  it('连接读取中：显示加载态，不提前露出开关或选库', async () => {
+    kbApi.getKbConnection.mockReturnValue(new Promise(() => {}));
+    const root = await mount();
+    expect(root.querySelector('[data-kb-state="loading"]')?.textContent ?? '').toContain('正在读取知识库配置');
+    expect(root.querySelector('[data-field="kbEnabled"]')).toBeNull();
+  });
+
+  it('未配置连接：显示「管理员尚未配置知识库」，不渲染可选的库，也不去拉知识库列表', async () => {
+    kbApi.getKbConnection.mockResolvedValue(null);
+    const root = await mount();
+    expect(root.querySelector('[data-kb-state="unconfigured"]')?.textContent ?? '').toBe('管理员尚未配置知识库');
+    expect(root.querySelector('[data-field="kbEnabled"]')).toBeNull();
+    expect(root.querySelectorAll('.ef-kb-check').length).toBe(0);
+    expect(kbApi.listKbKnowledgeBases).not.toHaveBeenCalled();
+  });
+
+  it('连接读取失败：显示失败态与重试；重试成功后出现启用开关', async () => {
+    kbApi.getKbConnection.mockRejectedValueOnce({ msg: '网络错误' });
+    const root = await mount();
+    expect(root.textContent ?? '').toContain('网络错误');
+    const retry = root.querySelector('.ef-kb-retry') as HTMLButtonElement;
+    expect(retry).not.toBeNull();
+    retry.click();
+    await flush();
+    expect(root.querySelector('[data-field="kbEnabled"]')).not.toBeNull();
+  });
+
+  it('编辑已有绑定的专家但连接读取失败：保存仍保留原 kbBinding，不被失败态悄悄清空', async () => {
+    kbApi.getKbConnection.mockRejectedValueOnce({ msg: '网络错误' });
+    const root = await mount({ detail: KB_DETAIL });
+    expect(root.textContent ?? '').toContain('网络错误');
+
+    click(root, '.ef-save');
+    await flush();
+    expect(api.updateExpert).toHaveBeenCalledTimes(1);
+    const [id, payload] = api.updateExpert.mock.calls[0] as [number, Record<string, unknown>];
+    expect(id).toBe(21);
+    expect(payload.kbBinding).toEqual(KB_DETAIL.kbBinding);
+  });
+
+  it('已配置：启用后展示连接名称、可用知识库（含份数）与三个参数默认值', async () => {
+    const root = await mount();
+    const toggle = root.querySelector('[data-field="kbEnabled"]') as HTMLInputElement;
+    expect(toggle).not.toBeNull();
+    expect(toggle.checked).toBe(false);
+    expect(root.querySelector('.ef-kb-connection')).toBeNull();
+    toggle.click();
+    await flush();
+    const conn = root.querySelector('.ef-kb-connection') as HTMLSelectElement;
+    expect(conn.value).toBe('123');
+    expect(Array.from(conn.options).map((o) => o.textContent?.trim())).toEqual(['请选择连接', '公司制度库（WeKnora）']);
+    const checks = Array.from(root.querySelectorAll<HTMLElement>('.ef-kb-check'));
+    expect(checks.length).toBe(2);
+    expect(checks[0].textContent ?? '').toContain('制度手册');
+    expect(checks[0].textContent ?? '').toContain('48 份');
+    expect(checks[1].textContent ?? '').toContain('合同模板');
+    expect(checks[1].textContent ?? '').toContain('23 份');
+    expect((root.querySelector('[data-field="kbTopK"]') as HTMLInputElement).value).toBe('5');
+    expect((root.querySelector('[data-field="kbScoreThreshold"]') as HTMLInputElement).value).toBe('0.3');
+    const policy = root.querySelector('[data-field="kbFailurePolicy"]') as HTMLSelectElement;
+    expect(policy.value).toBe('DEGRADE');
+    expect(Array.from(policy.options).map((o) => o.textContent?.trim())).toEqual([
+      '知识库不可用时继续回答并说明',
+      '不回答并提示稍后重试'
+    ]);
+  });
+
+  it('已配置连接：展示审核与生效说明卡（改知识来源需重新审核，通过后才生效）', async () => {
+    const root = await mount();
+    const note = root.querySelector('[data-kb-note]');
+    expect(note).not.toBeNull();
+    expect(note?.textContent ?? '').toContain('审核');
+    expect(note?.textContent ?? '').toContain('生效');
+    expect(note?.textContent ?? '').toContain('待审核');
+  });
+
+  it('知识库列表读取失败 / 空列表：各有状态与重试，不静默当空', async () => {
+    kbApi.listKbKnowledgeBases.mockRejectedValueOnce({ msg: '知识库服务不可用' });
+    const root = await mount();
+    (root.querySelector('[data-field="kbEnabled"]') as HTMLInputElement).click();
+    await flush();
+    expect(root.textContent ?? '').toContain('知识库服务不可用');
+    const retry = root.querySelector('.ef-kb-list-retry') as HTMLButtonElement;
+    expect(retry).not.toBeNull();
+    kbApi.listKbKnowledgeBases.mockResolvedValueOnce([]);
+    retry.click();
+    await flush();
+    expect(root.querySelector('[data-kb-state="list-empty"]')?.textContent ?? '').toContain('暂无可用的知识库');
+  });
+
+  it('勾选知识库并调参后保存：请求体组装 kbBinding（启用 + 选库）', async () => {
+    const root = await mount();
+    setValue(input(root, '[data-field="name"]'), '制度问答');
+    setValue(input(root, '[data-field="systemPrompt"]'), '你是制度问答专家');
+    (root.querySelector('[data-field="kbEnabled"]') as HTMLInputElement).click();
+    await flush();
+    const boxes = Array.from(root.querySelectorAll<HTMLInputElement>('.ef-kb-check input'));
+    boxes[0].click();
+    boxes[1].click();
+    setValue(input(root, '[data-field="kbTopK"]'), '8');
+    setValue(input(root, '[data-field="kbScoreThreshold"]'), '0.55');
+    setValue(root.querySelector('[data-field="kbFailurePolicy"]') as HTMLSelectElement, 'BLOCK');
+    await flush();
+    click(root, '.ef-save');
+    await flush();
+    expect(api.createExpert).toHaveBeenCalledTimes(1);
+    const payload = api.createExpert.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.kbBinding).toEqual({
+      connectionId: 123,
+      kbIds: ['kb-1', 'kb-2'],
+      topK: 8,
+      scoreThreshold: 0.55,
+      failurePolicy: 'BLOCK',
+      enabled: true
+    });
+  });
+
+  it('启用但未选库 / 参数越界：前端校验逐字段红字提示，不发请求', async () => {
+    const root = await mount();
+    setValue(input(root, '[data-field="name"]'), '制度问答');
+    setValue(input(root, '[data-field="systemPrompt"]'), '你是制度问答专家');
+    (root.querySelector('[data-field="kbEnabled"]') as HTMLInputElement).click();
+    await flush();
+    setValue(input(root, '[data-field="kbTopK"]'), '11');
+    setValue(input(root, '[data-field="kbScoreThreshold"]'), '1.5');
+    click(root, '.ef-save');
+    await flush();
+    expect(root.querySelector('.ef-err[data-field="kbIds"]')?.textContent ?? '').toBe('请至少选择一个知识库');
+    expect(root.querySelector('.ef-err[data-field="kbTopK"]')?.textContent ?? '').toContain('1–10');
+    expect(root.querySelector('.ef-err[data-field="kbScoreThreshold"]')?.textContent ?? '').toContain('0 到 1');
+    expect(api.createExpert).not.toHaveBeenCalled();
+
+    setValue(input(root, '[data-field="kbTopK"]'), '0');
+    setValue(input(root, '[data-field="kbScoreThreshold"]'), '-0.1');
+    (root.querySelector('.ef-kb-check input') as HTMLInputElement).click();
+    await flush();
+    click(root, '.ef-save');
+    await flush();
+    expect(root.querySelector('.ef-err[data-field="kbTopK"]')?.textContent ?? '').toContain('1–10');
+    expect(root.querySelector('.ef-err[data-field="kbScoreThreshold"]')?.textContent ?? '').toContain('0 到 1');
+    expect(api.createExpert).not.toHaveBeenCalled();
+  });
+
+  it('编辑带知识来源的专家：详情回填连接 / 已选库 / 参数 / 策略，保存原样带出', async () => {
+    const root = await mount({ detail: KB_DETAIL });
+    expect((root.querySelector('[data-field="kbEnabled"]') as HTMLInputElement).checked).toBe(true);
+    expect((root.querySelector('.ef-kb-connection') as HTMLSelectElement).value).toBe('123');
+    const boxes = Array.from(root.querySelectorAll<HTMLInputElement>('.ef-kb-check input'));
+    expect(boxes[0].checked).toBe(false);
+    expect(boxes[1].checked).toBe(true);
+    expect((root.querySelector('[data-field="kbTopK"]') as HTMLInputElement).value).toBe('7');
+    expect((root.querySelector('[data-field="kbScoreThreshold"]') as HTMLInputElement).value).toBe('0.35');
+    expect((root.querySelector('[data-field="kbFailurePolicy"]') as HTMLSelectElement).value).toBe('BLOCK');
+    click(root, '.ef-save');
+    await flush();
+    expect(api.updateExpert).toHaveBeenCalledTimes(1);
+    const [id, payload] = api.updateExpert.mock.calls[0] as [number, Record<string, unknown>];
+    expect(id).toBe(21);
+    expect(payload.kbBinding).toEqual(KB_DETAIL.kbBinding);
+  });
+
+  it('编辑时关掉「启用知识来源」：保存请求体 kbBinding=null（清空知识来源）', async () => {
+    const root = await mount({ detail: KB_DETAIL });
+    (root.querySelector('[data-field="kbEnabled"]') as HTMLInputElement).click();
+    await flush();
+    click(root, '.ef-save');
+    await flush();
+    expect(api.updateExpert).toHaveBeenCalledTimes(1);
+    const [, payload] = api.updateExpert.mock.calls[0] as [number, Record<string, unknown>];
+    expect(Object.prototype.hasOwnProperty.call(payload, 'kbBinding')).toBe(true);
+    expect(payload.kbBinding).toBeNull();
+  });
+
+  it('成员只读：只展示知识来源概要，不渲染写控件、不加载知识库配置、不显示保存按钮', async () => {
+    const root = await mount({ readonly: true });
+    expect(root.querySelector('[data-kb-readonly]')?.textContent ?? '').toBe('未启用知识来源');
+    const sec = root.querySelector('.ef-kb-sec') as HTMLElement;
+    expect(sec.querySelectorAll('input, select, button, textarea').length).toBe(0);
+    expect(root.querySelector('.ef-save')).toBeNull();
+    expect(root.querySelector('.ef-submit')).toBeNull();
+    expect(kbApi.getKbConnection).not.toHaveBeenCalled();
+    expect(kbApi.listKbKnowledgeBases).not.toHaveBeenCalled();
+  });
+
+  it('成员只读：已有绑定显示为一行人话概要', async () => {
+    const root = await mount({ detail: KB_DETAIL, readonly: true });
+    expect(root.querySelector('[data-kb-readonly]')?.textContent ?? '').toBe(
+      '已启用 · 1 个知识库 · 不回答并提示稍后重试'
+    );
+    expect((root.querySelector('.ef-kb-sec') as HTMLElement).querySelectorAll('input, select, button').length).toBe(0);
+  });
+
+  it('接线守卫：知识来源块在人设与能力之后，且 ExpertForm 走统一 API 封装', () => {
+    expect(FORM_SRC.indexOf('id="ef-sec-kb"')).toBeGreaterThan(FORM_SRC.indexOf('id="ef-sec-persona"'));
+    expect(FORM_SRC).toContain("from '@/api/smartdock/assistant/knowledge'");
+    expect(FORM_SRC).toContain('getKbConnection');
+    expect(FORM_SRC).toContain('listKbKnowledgeBases');
+    expect(FORM_SRC).toContain('toggleKb(kb.id)');
+    expect(FORM_SRC).toContain('data-field="kbTopK"');
+    expect(FORM_SRC).toContain('data-field="kbScoreThreshold"');
+    expect(FORM_SRC).toContain('data-field="kbFailurePolicy"');
+  });
+});
+
+describe('ExpertForm · 知识来源只列管理员允许范围', () => {
+  it('连接给了 allowedKbIds：只渲染允许勾选的知识库', async () => {
+    kbApi.getKbConnection.mockResolvedValue({
+      id: 123,
+      displayName: '公司制度库',
+      provider: 'WEKNORA',
+      allowedKbIds: ['kb-2']
+    });
+    const root = await mount();
+    (root.querySelector('[data-field="kbEnabled"]') as HTMLInputElement).click();
+    await flush();
+    const checks = Array.from(root.querySelectorAll<HTMLElement>('.ef-kb-check'));
+    expect(checks.length).toBe(1);
+    expect(checks[0].textContent ?? '').toContain('合同模板');
+    expect(checks[0].textContent ?? '').not.toContain('制度手册');
   });
 });

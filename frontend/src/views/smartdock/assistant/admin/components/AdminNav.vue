@@ -10,6 +10,7 @@
       @click="$emit('select', it.key)"
     >
       <b>{{ it.label }}</b>
+      <span v-if="it.badge && it.badge > 0" class="sadm-nav-badge" :title="`${it.badge} 条待审核`">{{ it.badge }}</span>
     </button>
   </nav>
 </template>
@@ -18,6 +19,8 @@
 export interface AdminNavItem {
   key: string;
   label: string;
+  /** 可选数字角标（如待审核专家数）；0 / 空不渲染 */
+  badge?: number;
 }
 
 defineProps<{
@@ -42,6 +45,9 @@ defineEmits<{ (e: 'select', key: string): void }>();
 .sadm-nav-item {
   position: relative;
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 9px 0 12px;
   border: none;
   background: transparent;
@@ -78,11 +84,29 @@ defineEmits<{ (e: 'select', key: string): void }>();
   font-weight: inherit;
   white-space: nowrap;
 }
+.sadm-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--el-color-danger);
+  color: var(--el-color-white);
+  font-size: var(--dcs-font-xs);
+  font-weight: 600;
+  line-height: 1;
+  box-sizing: border-box;
+}
 @media (max-width: 640px) {
   .sadm-nav {
     gap: 22px;
   }
   .sadm-nav-item {
+    min-height: 44px;
+    padding: 0;
     font-size: var(--dcs-font-base);
   }
 }

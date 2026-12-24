@@ -203,6 +203,34 @@ describe('ExpertPicker · 弹层内容与分组', () => {
     expect(pop.textContent ?? '').not.toContain('专家团');
   });
 
+  it('行头像显示专家图标：lucide / emoji 显示图标，无图标回落名字首字', async () => {
+    setPerms(['*:*:*']);
+    listExpertsMock.mockResolvedValueOnce({
+      code: 200,
+      msg: 'ok',
+      data: {
+        items: [
+          { ...E_CONTRACT, icon: 'lucide:file-text' },
+          { ...E_BID, icon: '📄' },
+          { ...E_WEEK, icon: null }
+        ]
+      }
+    });
+    const root = await mount();
+    await open(root);
+
+    const r1 = rowById(root, 1) as HTMLElement;
+    expect(r1.querySelector('.expert-av .pico.is-lucide')).not.toBeNull();
+    expect(r1.querySelector('.expert-av')?.textContent?.trim() ?? '').not.toContain('合');
+
+    const r2 = rowById(root, 2) as HTMLElement;
+    expect(r2.querySelector('.expert-av .pico.is-emoji')?.textContent).toBe('📄');
+
+    const r3 = rowById(root, 3) as HTMLElement;
+    expect(r3.querySelector('.expert-av .pico')).toBeNull();
+    expect(r3.querySelector('.expert-av')?.textContent?.trim()).toBe('周');
+  });
+
   it('顶部搜索框：按名称 / 标签过滤，无结果显示空提示', async () => {
     setPerms(['*:*:*']);
     const root = await mount();

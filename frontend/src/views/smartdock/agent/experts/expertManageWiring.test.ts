@@ -114,6 +114,80 @@ describe('工单 D 接线守卫 · 我的专家 / 表单 / 审核 / 详情', () 
   });
 });
 
+describe('专家图标接线守卫（2026-12-22 专家二期 Q1-1 / Q2-1 / Q3-1）', () => {
+  const AVATAR_CALLERS = [
+    'views/smartdock/agent/experts/ExpertCard.vue',
+    'views/smartdock/agent/experts/ExpertDetailDialog.vue',
+    'views/smartdock/agent/experts/ExpertForm.vue',
+    'views/smartdock/agent/experts/MyExperts.vue',
+    'views/smartdock/agent/experts/ReviewPanel.vue',
+    'components/Assistant/ExpertChip.vue',
+    'components/Assistant/ExpertPicker.vue'
+  ];
+
+  it('7 处调用点都用 ExpertAvatar，模板里不再直接渲染 expertInitial(', () => {
+    for (const rel of AVATAR_CALLERS) {
+      const src = read(rel);
+      expect(src, rel).toContain('ExpertAvatar');
+      expect(src, rel).toMatch(/<ExpertAvatar\b/);
+      const tpl = src.slice(src.indexOf('<template>'), src.lastIndexOf('</template>'));
+      expect(tpl, rel).not.toContain('expertInitial(');
+      expect(tpl, rel).toContain(':icon=');
+    }
+  });
+
+  it('7 处调用点的 <ExpertAvatar> 标签自身都带 :icon（不只 ExpertCard），且这些文件不再引用 expertInitial', () => {
+    const expected: Record<string, { count: number; icon: string }> = {
+      'views/smartdock/agent/experts/ExpertCard.vue': { count: 1, icon: 'expert.icon' },
+      'views/smartdock/agent/experts/ExpertDetailDialog.vue': { count: 1, icon: 'detail.icon' },
+      'views/smartdock/agent/experts/ExpertForm.vue': { count: 2, icon: 'form.icon' },
+      'views/smartdock/agent/experts/MyExperts.vue': { count: 1, icon: 'row.icon' },
+      'views/smartdock/agent/experts/ReviewPanel.vue': { count: 1, icon: 'row.icon' },
+      'components/Assistant/ExpertChip.vue': { count: 1, icon: 'selectedExpert.icon' },
+      'components/Assistant/ExpertPicker.vue': { count: 1, icon: 'row.expert.icon' }
+    };
+    const problems: string[] = [];
+    for (const rel of AVATAR_CALLERS) {
+      const src = read(rel);
+      const tpl = src.slice(src.indexOf('<template>'), src.lastIndexOf('</template>'));
+      const tags = tpl.match(/<ExpertAvatar\b[^>]*\/>/g) ?? [];
+      if (tags.length !== expected[rel].count) problems.push(`${rel}: ExpertAvatar 标签数 ${tags.length}，期望 ${expected[rel].count}`);
+      for (const tag of tags) {
+        if (!tag.includes(`:icon="${expected[rel].icon}"`)) problems.push(`${rel}: ${tag} 缺 :icon="${expected[rel].icon}"`);
+        if (!/:name="/.test(tag)) problems.push(`${rel}: ${tag} 缺 :name`);
+        if (!/:color="/.test(tag)) problems.push(`${rel}: ${tag} 缺 :color`);
+      }
+      if (!/import ExpertAvatar from '(?:@\/components\/Assistant\/ExpertAvatar\.vue|\.\/ExpertAvatar\.vue)';/.test(src)) {
+        problems.push(`${rel}: 未 import ExpertAvatar`);
+      }
+      if (src.includes('expertInitial')) problems.push(`${rel}: 仍引用 expertInitial`);
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+  });
+
+  it('ExpertForm：头像块有「选择图标」「恢复默认」、接 ProjectIconPicker 并把 icon 传给头像', () => {
+    const form = read('views/smartdock/agent/experts/ExpertForm.vue');
+    expect(form).toContain('选择图标');
+    expect(form).toContain('恢复默认');
+    expect(form).toContain('未选择（默认色块 + 名字首字）');
+    expect(form).toContain('不选图标时显示色块 + 名字首字');
+    expect(form).toContain('ProjectIconPicker');
+    expect(form).toContain('expertIconLabel');
+    expect(form).toContain(':icon="form.icon"');
+    expect(form).toContain('form.icon = next');
+  });
+
+  it('ExpertAvatar 源码：按尺寸比例渲染图标、aria-hidden 默认保留、不按尺寸藏图标、白字覆盖 ProjectIcon 默认灰', () => {
+    const avatar = read('components/Assistant/ExpertAvatar.vue');
+    expect(avatar).toContain('classifyProjectIcon');
+    expect(avatar).toContain('aria-hidden="true"');
+    expect(avatar).toContain('ProjectIcon');
+    expect(avatar).toMatch(/0\.55/);
+    expect(avatar).toContain(':deep(.pico)');
+    expect(avatar).toContain('var(--el-color-white)');
+  });
+});
+
 describe('工单 D 接线守卫 · API 与选择器 TODO', () => {
   const api = read('api/smartdock/assistant/expert.ts');
   const picker = read('components/Assistant/ExpertPicker.vue');

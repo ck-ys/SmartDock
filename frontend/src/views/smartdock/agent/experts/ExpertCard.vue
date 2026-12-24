@@ -17,7 +17,7 @@
       />
     </label>
     <div class="ex-head">
-      <span class="ex-av" :style="{ background: expertAvatarBg(expert.color) }" aria-hidden="true">{{ expertInitial(expert.name) }}</span>
+      <ExpertAvatar class="ex-av" :name="expert.name" :color="expert.color" :icon="expert.icon" :size="36" />
       <div class="ex-head-tx">
         <b class="ex-name" :title="expert.name">{{ expert.name }}</b>
         <span v-if="metaText" class="ex-meta" :title="metaText">{{ metaText }}</span>
@@ -57,10 +57,9 @@
  */
 import { computed } from 'vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import ExpertAvatar from '@/components/Assistant/ExpertAvatar.vue';
 import {
-  expertAvatarBg,
   expertCallLabel,
-  expertInitial,
   expertSourceLabel,
   expertStatusText,
   isExpertCallable,
@@ -180,22 +179,6 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   min-width: 0;
   /* 桌面端不给「召唤」预留位置：它只在悬停时盖到右上角（同模拟图）。常驻右边距会把五列卡片里的
      「分类 · 来源」挤成省略号（2026-12-22 真机）；无悬停档按钮常驻，那边再留（见下方媒体查询） */
-}
-
-.ex-av {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  /* 设计稿 10px；令牌档位只认 2/4/8/12/999，取 8px（--dcs-radius-md） */
-  border-radius: var(--dcs-radius-md);
-  color: var(--el-color-white);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1;
-  user-select: none;
 }
 
 .ex-head-tx {

@@ -13,7 +13,7 @@ const NAV = fs.readFileSync(path.resolve(HERE, 'components/AdminNav.vue'), 'utf8
  * 纯读源码钉结构：页面真实观感在真机截图里验，这里防「后来又把顺序/列头/子标签/导航壳改回去」。
  */
 
-describe('导航：五项顶部页签，不再是左导轨（Q2-1）', () => {
+describe('导航：六项顶部页签，不再是左导轨（Q2-1 + 二期 Q4-1）', () => {
   it('壳层没有左导轨/品牌块，页签插槽在页头', () => {
     expect(SHELL).not.toContain('sadm-shell-rail');
     expect(SHELL).not.toContain('sadm-shell-brand');
@@ -21,12 +21,62 @@ describe('导航：五项顶部页签，不再是左导轨（Q2-1）', () => {
     expect(SHELL).toMatch(/\.sadm-shell-tabs\s*\{[^}]*border-bottom:\s*1px solid var\(--dcs-border-color-light\);/);
   });
 
-  it('五项标签与旧 tab key 一一对应（key 不换）', () => {
-    for (const s of ["key: 'overview', label: '总览'", "key: 'caps', label: '能力与权限'", "key: 'rules', label: '规则与预算'", "key: 'runtime', label: '运行与存储'", "key: 'ops', label: '运营与审计'"]) {
+  it('六项标签与旧 tab key 一一对应（key 不换，第 6 项是 agents）', () => {
+    for (const s of [
+      "key: 'overview', label: '总览'",
+      "key: 'caps', label: '能力与权限'",
+      "key: 'rules', label: '规则与预算'",
+      "key: 'runtime', label: '运行与存储'",
+      "key: 'ops', label: '运营与审计'",
+      "key: 'agents', label: '智能体与专家'"
+    ]) {
       expect(SRC).toContain(s);
     }
     const nav = SRC.slice(SRC.indexOf('const navItems = computed'), SRC.indexOf('/** 运营页内子标签'));
-    expect([...nav.matchAll(/key: '(\w+)'/g)].map((m) => m[1])).toEqual(['overview', 'caps', 'rules', 'runtime', 'ops']);
+    expect([...nav.matchAll(/key: '(\w+)'/g)].map((m) => m[1])).toEqual(['overview', 'caps', 'rules', 'runtime', 'ops', 'agents']);
+  });
+
+  it('第 6 项只在 canConfig 下出现，并带待审核数角标位', () => {
+    const nav = SRC.slice(SRC.indexOf('const navItems = computed'), SRC.indexOf('/** 运营页内子标签'));
+    const tail = nav.slice(nav.indexOf("key: 'ops'"));
+    expect(tail).toContain('if (canConfig.value)');
+    expect(tail).toContain("key: 'agents', label: '智能体与专家'");
+    expect(tail).toContain('badge');
+  });
+
+  it('第 6 项 agents 的 push 确实在 canConfig 分支内；角标仅在 badge 为非空正数时带上', () => {
+    const nav = SRC.slice(SRC.indexOf('const navItems = computed'), SRC.indexOf('/** 运营页内子标签'));
+    const blocks: string[] = [];
+    let from = 0;
+    while (true) {
+      const at = nav.indexOf('if (canConfig.value) {', from);
+      if (at < 0) break;
+      const open = nav.indexOf('{', at);
+      let depth = 0;
+      for (let i = open; i < nav.length; i++) {
+        if (nav[i] === '{') depth++;
+        else if (nav[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            blocks.push(nav.slice(open + 1, i));
+            break;
+          }
+        }
+      }
+      from = at + 1;
+    }
+    const agentsBlock = blocks.find((b) => b.includes("key: 'agents'"));
+    expect(agentsBlock).toBeDefined();
+    expect(agentsBlock).toContain('agentsPendingCount.value');
+    expect(agentsBlock).toContain("...(badge !== null && badge > 0 ? { badge } : {})");
+    expect([...nav.matchAll(/key: 'agents'/g)].length).toBe(1);
+  });
+
+  it('onAgentsPendingCount：只收有限数字，其余归一成 null（不把 NaN / 字符串传给角标）', () => {
+    const at = SRC.indexOf('function onAgentsPendingCount(');
+    expect(at).toBeGreaterThan(-1);
+    const fn = SRC.slice(at, SRC.indexOf('\n}', at));
+    expect(fn).toContain("typeof count === 'number' && Number.isFinite(count) ? count : null");
   });
 
   it('页签真的接到 AdminNav 与 jumpTo（接线断了要红）', () => {
@@ -34,6 +84,21 @@ describe('导航：五项顶部页签，不再是左导轨（Q2-1）', () => {
     const jump = SRC.slice(SRC.indexOf('async function jumpTo('), SRC.indexOf('/* ===== 能力清单'));
     expect(jump).toContain('tab.value = name;');
     expect(jump).toContain('onTabChange(name);');
+  });
+
+  it('第 6 个页签接到 AdminAgentsPane：懒加载 + 待审核数回传', () => {
+    expect(SRC).toContain("import AdminAgentsPane from './components/AdminAgentsPane.vue';");
+    expect(SRC).toContain('<AdminAgentsPane ref="agentsPaneRef" @pending-count="onAgentsPendingCount" />');
+    expect(SRC).toMatch(/v-show="tab === 'agents'"\s+v-if="canConfig"/);
+    const tabChange = SRC.slice(SRC.indexOf('function onTabChange('), SRC.indexOf('/* ===== 用户额度页签'));
+    expect(tabChange).toContain("if (name === 'agents' && canConfig.value)");
+    expect(tabChange).toContain('agentsPaneRef.value?.ensureLoaded()');
+  });
+
+  it('AdminNav 支持可选数字角标（0 / 空不渲染）', () => {
+    expect(NAV).toContain('badge?: number');
+    expect(NAV).toContain('v-if="it.badge && it.badge > 0"');
+    expect(NAV).toContain('sadm-nav-badge');
   });
 
   it('页签横排、选中项用底边高亮，不再画组标题/两行说明', () => {

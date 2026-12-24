@@ -49,7 +49,7 @@
         </div>
         <ul v-else class="me-list">
           <li v-for="row in myRows" :key="row.id" class="me-row" :data-expert-id="row.id">
-            <span class="me-av" :style="{ background: expertAvatarBg(row.color) }" aria-hidden="true">{{ expertInitial(row.name) }}</span>
+            <ExpertAvatar class="me-av" :name="row.name" :color="row.color" :icon="row.icon" :size="36" />
             <div class="me-main">
               <div class="me-title">
                 <b class="me-name">{{ row.name }}</b>
@@ -94,11 +94,9 @@ import { ElMessageBox } from 'element-plus';
 import {
   canReviewExperts,
   deleteExpert,
-  expertAvatarBg,
   expertBadgeText,
   expertCategories,
   expertErrorMessage,
-  expertInitial,
   expertRowActionLabel,
   expertRowActions,
   getExpert,
@@ -110,6 +108,7 @@ import {
   type ExpertRowAction,
   type ExpertVo
 } from '@/api/smartdock/assistant/expert';
+import ExpertAvatar from '@/components/Assistant/ExpertAvatar.vue';
 import { useUserStore } from '@/store/modules/user';
 import ExpertForm from './ExpertForm.vue';
 import ReviewPanel from './ReviewPanel.vue';
@@ -124,6 +123,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   refresh: [];
   'open-detail': [expert: ExpertVo];
+  'form-open': [];
+  'form-close': [];
 }>();
 
 const userStore = useUserStore();
@@ -227,6 +228,7 @@ const formDetail = ref<ExpertDetailVo | null>(null);
 function openCreate() {
   formDetail.value = null;
   formOpen.value = true;
+  emit('form-open');
 }
 
 async function openEdit(row: ExpertVo) {
@@ -239,6 +241,7 @@ async function openEdit(row: ExpertVo) {
     }
     formDetail.value = d;
     formOpen.value = true;
+    emit('form-open');
   } catch (e: unknown) {
     rowErrors[row.id] = expertErrorMessage(e, '专家详情读取失败');
   } finally {
@@ -249,11 +252,13 @@ async function openEdit(row: ExpertVo) {
 function closeForm() {
   formOpen.value = false;
   formDetail.value = null;
+  emit('form-close');
 }
 
 function onFormSaved() {
   formOpen.value = false;
   formDetail.value = null;
+  emit('form-close');
   emit('refresh');
 }
 
@@ -267,6 +272,10 @@ defineExpose({ openCreate });
   color: var(--app-text);
   font-size: 13px;
   line-height: 1.45;
+
+  &.is-editing {
+    margin-top: 0;
+  }
 }
 
 .me-top {
@@ -356,21 +365,6 @@ defineExpose({ openCreate });
   border: 1px solid var(--app-border);
   border-radius: var(--dcs-radius-lg);
   background: var(--app-surface);
-}
-
-.me-av {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--dcs-radius-md);
-  color: var(--el-color-white);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1;
-  user-select: none;
 }
 
 .me-main {

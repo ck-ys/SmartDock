@@ -8,6 +8,7 @@
  */
 import type { AssistantStep, TextSeg, ThinkSeg } from './useAssistant';
 import { toolCategory } from './trace';
+import { knowledgeStepSummary } from './knowledgeRefs';
 import { isDocToolboxReadAction, isTurnFileWriteStep } from './turnFiles';
 import { stepFilePath } from './turnStats';
 
@@ -157,6 +158,9 @@ export function kidVerbOf(step: AssistantStep): string {
   if (step.name === 'edit_file') {
     return '已编辑';
   }
+  if (step.name === 'knowledge_search') {
+    return '已查询知识库';
+  }
   if (step.name === 'web_search' || /^search_/.test(step.name)) {
     return '已搜索';
   }
@@ -184,6 +188,9 @@ export function runningVerbOf(step: AssistantStep): string {
   if (step.name === 'read_file' || isDocToolboxReadAction(step)) {
     return '读取';
   }
+  if (step.name === 'knowledge_search') {
+    return '查询知识库';
+  }
   if (step.name === 'web_search' || /^search_/.test(step.name)) {
     return '搜索';
   }
@@ -204,6 +211,9 @@ export function runningVerbOf(step: AssistantStep): string {
 export function singleSummaryText(step: AssistantStep): string {
   if (isFileRowStep(step)) {
     return kidVerbOf(step);
+  }
+  if (step.name === 'knowledge_search') {
+    return step.resultFull ? knowledgeStepSummary(step.resultFull, step.name) : '查询知识库';
   }
   if (step.name === 'ask_user') {
     return '已询问';
@@ -249,7 +259,7 @@ export function stepTargetText(step: AssistantStep): string {
       return cmd;
     }
   }
-  if (step.name === 'web_search' || /^search_/.test(step.name)) {
+  if (step.name === 'knowledge_search' || step.name === 'web_search' || /^search_/.test(step.name)) {
     const q = pick('query', 'pattern', 'keyword');
     if (q) {
       return q;

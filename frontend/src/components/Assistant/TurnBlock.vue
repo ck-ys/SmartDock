@@ -402,6 +402,17 @@
       <div v-if="live && !folded" class="proc-live">工作中 {{ durText }}</div>
     </div>
 
+    <!-- 外接知识库（二期之二 WP4-B）：降级 / 阻断 / 空结果提示；普通对话无知识库状态时不渲染 -->
+    <div v-if="turn.knowledgeStatus === 'DEGRADED'" class="ecard kb-notice degraded" role="status">
+      <IconSpan name="warn" :size="14" />
+      <span>{{ KNOWLEDGE_UNAVAILABLE_TEXT }}</span>
+    </div>
+    <div v-else-if="turn.knowledgeStatus === 'BLOCKED'" class="ecard kb-notice blocked" role="alert">
+      <IconSpan name="ban" :size="14" />
+      <span>{{ KNOWLEDGE_BLOCKED_TEXT }}</span>
+    </div>
+    <div v-else-if="turn.knowledgeStatus === 'EMPTY'" class="kb-empty" role="status">{{ KNOWLEDGE_EMPTY_TEXT }}</div>
+
     <!-- 已用工具章（原型 stamp）：UI 专项批1 删除——折叠态胶囊「用了 N 个工具」、
          展开态工具行 verb 双侧都与其重复（视觉评审 ui3 两轮实锤），动词语义留这两处承载 -->
 
@@ -596,7 +607,7 @@
          原来只写「卡住或中断」会在这种情形下误导；顺带指出去哪查余额/可用性 -->
     <!-- 2026-11-11 拍板 Q3-2/Q4-2：有原因码（服务端判因、刷新不丢）按码出人话+下一步；
          无码（拉取未到/历史旧行）回退通用文案。原文仅管理员可展开（Q2-2 脱敏后落库） -->
-    <div v-if="emptyFail && !hideErrorCard" class="ecard">
+    <div v-if="emptyFail && !hideErrorCard && turn.knowledgeStatus !== 'BLOCKED'" class="ecard">
       <!-- Q11（2026-11-25 钱包批=案1）：额度用尽三行说清三件事——原因 / 找谁 / 出路。
            原版只有一句「请联系管理员充值或换模型」，成员看完不知道该找谁、还能不能继续。 -->
       <div v-if="issueAction === 'quota'" class="ec-quota">
@@ -624,7 +635,7 @@
     <!-- 错误卡（AU-35 1008拍板A：挂起中断类=恢复优先双按钮——code+框架文案双保险判定，
          不再只匹配英文文案；「恢复挂起的确认」调 /hitl/pending 重建确认卡，会话不废）。
          2026-11-11：emptyFail（判因卡）接管时不叠旧错误文案——判因说得清就不重复报忧 -->
-    <div v-if="turn.errorMsg && !emptyFail && !hideErrorCard" class="ecard">
+    <div v-if="turn.errorMsg && !emptyFail && !hideErrorCard && turn.knowledgeStatus !== 'BLOCKED'" class="ecard">
       {{ turn.errorMsg }}
       <!-- 业务批(1015) Q9：人话化映射后的原始报错收进折叠——用户不慌，排错有现场 -->
       <details v-if="turn.errorDetail" class="ec-detail">
@@ -724,6 +735,9 @@ ${it.url}`"
         <div class="cite-note">链接来自第三方网站，请注意辨别真伪；标题与摘要由搜索引擎返回</div>
       </div>
     </div>
+
+    <!-- 外接知识库来源卡（二期之二 WP4-B）：编号与正文 [n] 对应；1440 双列 / 390 单列 -->
+    <knowledge-sources v-if="hasFoot && knowledgeItems.length" :sources="knowledgeItems" :hot-ref="hotRef" />
 
     <!-- 追问 chips（原型 fu）——业务反馈批1015c Q10(拍板A)：删静态兜底池，贴题追问宁缺毋滥
          （对齐 lobe-chat/open-webui：侧车生成失败就不显示，不再回退写死的通用问题冒充贴题）；
@@ -903,6 +917,14 @@ import IconSpan from './IconSpan.vue';
 import TodoTrace from './TodoTrace.vue';
 import McpTrace from './McpTrace.vue';
 import BlockedCapabilityCard from './BlockedCapabilityCard.vue';
+import KnowledgeSources from './KnowledgeSources.vue';
+import {
+  KNOWLEDGE_BLOCKED_TEXT,
+  KNOWLEDGE_EMPTY_TEXT,
+  KNOWLEDGE_UNAVAILABLE_TEXT,
+  knowledgeStepSummary,
+  parseKnowledgeSearchResult
+} from './knowledgeRefs';
 import { blockedCardOfStep as blockedCardOf, blockedNeedOfStep as blockedNeedOf } from './blockedCapability';
 import { buildRollbackPrecheck, rollbackPrecheckNeedsVersions, type RollbackPrecheckResult } from './rollbackPrecheck';
 import RollbackPrecheckDialog from './RollbackPrecheckDialog.vue';
@@ -1417,7 +1439,7 @@ const textSegViews = computed(() =>
   })
 );
 const textViewBySeg = computed(() => new Map(textSegViews.value.map((v) => [v.seg.id, v])));
-const segHtmlCache = new Map<string, { text: string; html: string }>();
+const segHtmlCache = new Map<string, { text: string; refs: string; html: string }>();
 function textViewOf(seg: TextSeg) {
   // 按 id 查：老数据兜底段是 normalizeTextSegs 每次新合成的对象，按对象身份查会永远落空（正文变三个点）
   return textViewBySeg.value.get(seg.id);
@@ -1426,18 +1448,20 @@ function textViewOf(seg: TextSeg) {
 function segHtml(seg: TextSeg): string {
   const view = textViewOf(seg);
   if (view?.legacy) {
-    return linkRefs(props.turn.answerHtml, sourceItems.value.length);
+    return linkRefs(props.turn.answerHtml, refTargets.value);
   }
   const key = seg.id + ':' + seg.seq;
+  // 引用目标变化也会改变 [n] 链接结果（如历史回放后补上 knowledgeSources），命中条件必须连带比对
+  const refs = Array.isArray(refTargets.value) ? refTargets.value.join(',') : String(refTargets.value);
   const hit = segHtmlCache.get(key);
-  if (hit && hit.text === seg.text) {
+  if (hit && hit.text === seg.text && hit.refs === refs) {
     return hit.html;
   }
-  const html = linkRefs(renderMd(seg.text), sourceItems.value.length);
+  const html = linkRefs(renderMd(seg.text), refTargets.value);
   if (segHtmlCache.size > 40) {
     segHtmlCache.clear();
   }
-  segHtmlCache.set(key, { text: seg.text, html });
+  segHtmlCache.set(key, { text: seg.text, refs, html });
   return html;
 }
 /** 流式段：按本段可见字数走 renderStream（与旧口径同链路） */
@@ -1639,6 +1663,12 @@ const sourceItems = computed<SrcItem[]>(() =>
     meta: c.siteName || hostOf(c.url),
     url: c.url
   }))
+);
+/** 知识库来源卡（编号按工具 index，可能不连续） */
+const knowledgeItems = computed(() => props.turn.knowledgeSources ?? []);
+/** 正文 [n] 可点范围：有知识库来源时只认这些 index（未知编号不做死链），否则沿用联网搜索条数 */
+const refTargets = computed<number[] | number>(() =>
+  knowledgeItems.value.length ? knowledgeItems.value.map((k) => k.index) : sourceItems.value.length
 );
 const hotRef = ref(0);
 
@@ -2393,7 +2423,7 @@ function kidIconName(s: AssistantStep): string {
   if (toolCategory(s.name) === 'exec') {
     return 'terminal';
   }
-  if (s.name === 'web_search' || /^search_/.test(s.name)) {
+  if (s.name === 'web_search' || s.name === 'knowledge_search' || /^search_/.test(s.name)) {
     return 'search';
   }
   return 'wrench';
@@ -2490,6 +2520,11 @@ function stepErrReason(step: AssistantStep): string {
   if (step.name === 'ask_user') {
     return askFailReason(step) || '执行失败';
   }
+  if (step.name === 'knowledge_search') {
+    // 外接知识库：只显示固定人话提示，不把外库报错 / 连接地址铺给用户
+    const k = parseKnowledgeSearchResult(step.resultFull || '', step.name);
+    return k?.status === 'BLOCKED' ? KNOWLEDGE_BLOCKED_TEXT : KNOWLEDGE_UNAVAILABLE_TEXT;
+  }
   const parsed = parseToolJson(step.resultFull || '') as (Record<string, unknown> & { message?: unknown }) | null;
   const msg = parsed && typeof parsed.message === 'string' ? parsed.message : '';
   const raw = msg || (step.brief || step.resultFull || '').replace(/\s+/g, ' ').trim();
@@ -2517,11 +2552,17 @@ function toolErrorText(step: AssistantStep): string {
   if (step.name === 'ask_user') {
     return askFailReason(step);
   }
+  if (step.name === 'knowledge_search') {
+    return stepErrReason(step);
+  }
   const raw = (step.resultFull || step.brief || '').replace(/\s+/g, ' ').trim();
   return raw ? raw.slice(0, 300) : '这一步没有返回错误详情';
 }
 /** 结果段摘要：优先用后端给的 brief（rows 型走数据卡，不经过这里） */
 function toolResultBrief(step: AssistantStep): string {
+  if (step.name === 'knowledge_search') {
+    return knowledgeStepSummary(step.resultFull || '', step.name);
+  }
   const b = (step.brief || '').replace(/\s+/g, ' ').trim();
   return b || '已执行完成（展开原始 JSON 看返回）';
 }
@@ -2780,7 +2821,7 @@ function onMdClick(e: MouseEvent | KeyboardEvent) {
       srcOpen.value = true;
       hotRef.value = n;
       nextTick(() => {
-        const row = rootEl.value?.querySelector(`.src-row[data-ref="${n}"]`) as HTMLElement | null;
+        const row = rootEl.value?.querySelector(`.src-row[data-ref="${n}"], .ks-card[data-ref="${n}"]`) as HTMLElement | null;
         row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       });
       setTimeout(() => (hotRef.value = 0), 2000);
@@ -4920,6 +4961,27 @@ html[data-palette='zcode'] .dcs-turn {
   border-radius: 10px;
   padding: 9px 12px;
   font-size: 13px;
+}
+/* 外接知识库（二期之二 WP4-B）：降级 / 阻断提示复用 .ecard 形态，只改描边与底色 */
+.kb-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  &.degraded {
+    border-color: var(--el-color-warning-light-5, #f3d19e);
+    background: var(--el-color-warning-light-9, #fdf6ec);
+  }
+  &.blocked {
+    border-color: var(--dcs-color-danger-light-5, #f89898);
+  }
+}
+.kb-empty {
+  font-size: var(--dcs-font-base);
+  line-height: 1.6;
+  color: var(--dcs-text-secondary);
 }
 /* 业务批(1015) Q9：人话化错误的原始报错折叠——默认收起不吓人，展开可拷给排错 */
 .ec-detail {

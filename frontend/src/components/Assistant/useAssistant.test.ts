@@ -2357,3 +2357,136 @@ describe('多审 P1-2：运行中 edit_file 长参数不被 400 字截断（文�
     expect(q.argsText.length).toBeLessThanOrEqual(400);
   });
 });
+
+describe('外接知识库（二期之二 WP4-B）：knowledge_search 引用合并 / 降级 / 阻断 / 空结果', () => {
+  async function startTurn(question = '员工年假有几天？') {
+    const ctx = setup();
+    ctx.a.state.gateDone = true;
+    ctx.a.send(question);
+    await Promise.resolve();
+    return { ...ctx, turn: ctx.a.cur()! };
+  }
+
+  it('工具步骤显示「查询知识库」；OK 结果（双层编码）按 index 合并、过滤危险 URL 与越界编号', async () => {
+    const { turn } = await startTurn();
+    liveHandlers!.onToolStart?.('tc-k1', 'knowledge_search');
+    expect(turn.steps[0].verb).toBe('查询知识库');
+    const payload = {
+      tool: 'knowledge_search',
+      status: 'ok',
+      references: [
+        { index: 2, fileName: '考勤与休假制度.docx', snippet: '年假申请提前 3 个工作日', page: 3, kbName: '制度手册', score: 0.79, sourceUrl: 'https://kb.example.com/2' },
+        { index: 1, fileName: '员工手册2026.pdf', snippet: '满 1 年不满 10 年 5 天', page: 12, kbName: '制度手册', score: 0.86, sourceUrl: 'javascript:alert(1)' },
+        { index: 11, fileName: '越界.pdf', snippet: '不应展示' },
+        { index: 0, fileName: '非法.pdf', snippet: '不应展示' }
+      ]
+    };
+    liveHandlers!.onToolResult?.('tc-k1', JSON.stringify(JSON.stringify(payload)));
+    expect(turn.steps[0].status).toBe('ok');
+    expect(turn.knowledgeStatus).toBe('OK');
+    expect(turn.knowledgeSources?.map((s) => s.index)).toEqual([1, 2]);
+    expect(turn.knowledgeSources?.[0].sourceUrl).toBeUndefined();
+    expect(turn.knowledgeSources?.[1].sourceUrl).toBe('https://kb.example.com/2');
+    expect(turn.knowledgeSources?.[0].page).toBe(12);
+  });
+
+  it('多次检索合并：同 index 后到覆盖、按编号升序、最多 10 条', async () => {
+    const { turn } = await startTurn();
+    liveHandlers!.onToolStart?.('tc-k1', 'knowledge_search');
+    liveHandlers!.onToolResult?.(
+      'tc-k1',
+      JSON.stringify({ tool: 'knowledge_search', status: 'OK', references: [{ index: 1, fileName: 'old.pdf', snippet: 'old' }, { index: 2, fileName: 'b.pdf', snippet: 'b' }] })
+    );
+    liveHandlers!.onToolStart?.('tc-k2', 'knowledge_search');
+    liveHandlers!.onToolResult?.(
+      'tc-k2',
+      JSON.stringify({
+        tool: 'knowledge_search',
+        status: 'OK',
+        references: [
+          { index: 1, fileName: 'new.pdf', snippet: 'new' },
+          ...[3, 4, 5, 6, 7, 8, 9, 10, 11].map((i) => ({ index: i, fileName: `f${i}.pdf`, snippet: `s${i}` }))
+        ]
+      })
+    );
+    expect(turn.knowledgeSources?.length).toBe(10);
+    expect(turn.knowledgeSources?.map((s) => s.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(turn.knowledgeSources?.[0].fileName).toBe('new.pdf');
+  });
+
+  it('EMPTY：不伪造引用、状态记为 EMPTY、工具步骤不算失败', async () => {
+    const { turn } = await startTurn();
+    liveHandlers!.onToolStart?.('tc-empty', 'knowledge_search');
+    liveHandlers!.onToolResult?.(
+      'tc-empty',
+      JSON.stringify({ tool: 'knowledge_search', status: 'EMPTY', references: [{ index: 1, fileName: 'fake.pdf', snippet: '不应被采用' }] })
+    );
+    expect(turn.knowledgeStatus).toBe('EMPTY');
+    expect(turn.knowledgeSources ?? []).toEqual([]);
+    expect(turn.steps[0].status).toBe('ok');
+  });
+
+  it('DEGRADED：即使带 references 也不合并、状态记为 DEGRADED', async () => {
+    const { turn } = await startTurn();
+    liveHandlers!.onToolStart?.('tc-deg', 'knowledge_search');
+    liveHandlers!.onToolResult?.(
+      'tc-deg',
+      JSON.stringify({ tool: 'knowledge_search', status: 'DEGRADED', message: '知识库暂不可用', references: [{ index: 1, fileName: 'fake.pdf', snippet: '不应被采用' }] })
+    );
+    expect(turn.knowledgeStatus).toBe('DEGRADED');
+    expect(turn.knowledgeSources ?? []).toEqual([]);
+    expect(turn.steps[0].status).toBe('err');
+  });
+
+  it('BLOCKED：清空既有引用、状态记为 BLOCKED', async () => {
+    const { turn } = await startTurn();
+    liveHandlers!.onToolStart?.('tc-ok', 'knowledge_search');
+    liveHandlers!.onToolResult?.(
+      'tc-ok',
+      JSON.stringify({ tool: 'knowledge_search', status: 'OK', references: [{ index: 1, fileName: 'a.pdf', snippet: 'a' }] })
+    );
+    expect(turn.knowledgeSources?.length).toBe(1);
+    liveHandlers!.onToolStart?.('tc-blk', 'knowledge_search');
+    liveHandlers!.onToolResult?.(
+      'tc-blk',
+      JSON.stringify({ tool: 'knowledge_search', status: 'BLOCKED', message: '知识库不可用，本次未回答，请稍后重试' })
+    );
+    expect(turn.knowledgeStatus).toBe('BLOCKED');
+    expect(turn.knowledgeSources ?? []).toEqual([]);
+  });
+
+  it('run 错误事件：识别知识库阻断 / 降级，普通错误不受影响', async () => {
+    const blocked = await startTurn();
+    blocked.turn.autoRetried = true;
+    liveHandlers!.onRunError?.('知识库不可用，本次未回答，请稍后重试', 'KNOWLEDGE_BLOCKED');
+    expect(blocked.turn.knowledgeStatus).toBe('BLOCKED');
+    finishTurn();
+    await vi.waitFor(() => expect(blocked.a.state.sending).toBe(false));
+
+    const degraded = await startTurn();
+    degraded.turn.autoRetried = true;
+    liveHandlers!.onRunError?.('知识库暂不可用', 'KNOWLEDGE_UNAVAILABLE');
+    expect(degraded.turn.knowledgeStatus).toBe('DEGRADED');
+    finishTurn();
+    await vi.waitFor(() => expect(degraded.a.state.sending).toBe(false));
+
+    const plain = await startTurn();
+    plain.turn.autoRetried = true;
+    liveHandlers!.onRunError?.('模型调用超时', 'TIMEOUT');
+    expect(plain.turn.knowledgeStatus ?? null).toBeNull();
+    finishTurn();
+    await vi.waitFor(() => expect(plain.a.state.sending).toBe(false));
+  });
+
+  it('普通对话与 web_search 来源不受影响', async () => {
+    const { turn } = await startTurn('今天天气');
+    liveHandlers!.onToolStart?.('tc-w', 'web_search');
+    liveHandlers!.onToolResult?.(
+      'tc-w',
+      JSON.stringify({ status: 'OK', rows: [{ name: '示例', url: 'https://example.com/a', siteName: 'example.com' }] })
+    );
+    expect(turn.citations).toEqual([{ title: '示例', url: 'https://example.com/a', siteName: 'example.com' }]);
+    expect(turn.knowledgeSources ?? []).toEqual([]);
+    expect(turn.knowledgeStatus ?? null).toBeNull();
+  });
+});

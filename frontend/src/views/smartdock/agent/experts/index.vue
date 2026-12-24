@@ -1,7 +1,7 @@
 <template>
   <div v-if="allowed" class="ex-page">
-    <main class="ex-main">
-      <div class="ex-head">
+    <main class="ex-main" :class="{ 'is-editing': editorOpen }">
+      <div v-if="!editorOpen" class="ex-head">
         <div class="ex-head-txt">
           <h1>专家</h1>
           <p>{{ headHint }}</p>
@@ -14,7 +14,7 @@
         <button v-if="canManage" type="button" class="ex-btn ex-new" @click="onNewExpert">+ 新建专家</button>
       </div>
 
-      <div class="ex-tabs" role="tablist" aria-label="专家页签">
+      <div v-if="!editorOpen" class="ex-tabs" role="tablist" aria-label="专家页签">
         <button
           class="ex-tab"
           :class="{ on: activeTab === 'center' }"
@@ -179,12 +179,15 @@
       <MyExperts
         v-else
         ref="myRef"
+        :class="{ 'is-editing': editorOpen }"
         :items="items"
         :loading="loading"
         :loaded="loaded"
         :error-text="errorText"
         @refresh="load"
         @open-detail="openDetail"
+        @form-open="editorOpen = true"
+        @form-close="editorOpen = false"
       />
     </main>
 
@@ -271,18 +274,23 @@ function tabFromQuery(): ExpertTab {
 }
 
 const activeTab = ref<ExpertTab>(tabFromQuery());
+const editorOpen = ref(false);
 
 watch(
   () => (route.query as Record<string, unknown> | undefined)?.tab,
   () => {
     const t = tabFromQuery();
-    if (t !== activeTab.value) activeTab.value = t;
+    if (t !== activeTab.value) {
+      activeTab.value = t;
+      editorOpen.value = false;
+    }
   }
 );
 
 function setTab(t: ExpertTab) {
   if (t === 'mine' && !canManage.value) return;
   activeTab.value = t;
+  editorOpen.value = false;
   const query = { ...((route.query as Record<string, unknown> | undefined) || {}), tab: t };
   void router.replace({ path: route.path || '/agent/experts', query });
 }
@@ -535,6 +543,11 @@ onBeforeUnmount(() => {
   padding: 20px 32px 48px;
   box-sizing: border-box;
   overflow-y: auto;
+
+  /* 编辑专家时底部不留内边距：表单操作栏 sticky 贴住面板底边 */
+  &.is-editing {
+    padding-bottom: 0;
+  }
 }
 
 .ex-head {
@@ -987,6 +1000,10 @@ onBeforeUnmount(() => {
 @media (max-width: 640px) {
   .ex-main {
     padding: 16px 14px 32px;
+
+    &.is-editing {
+      padding-bottom: 0;
+    }
   }
   /* 手机档照模拟图收紧（2026-12-22 真机：原来首屏一张卡片都看不到）：
      标题 + 搜索 + 新建同一行；不出说明文字与分类封面（分类筛选还在）；三个筛选一行；卡片直接进首屏。

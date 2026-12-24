@@ -12,22 +12,22 @@ import {
  *
  * 数据真源在后端 ToolScenePolicy（GET /assistant/admin/tool-scene 下发 given/hidden/why），
  * 这份本地镜像与后端同一份词表。单测钉三件事：
- *   ① 三档的 given ∪ hidden 必须等于后端 allToolNames()（22 项，不掉工具）；
+ *   ① 三档的 given ∪ hidden 必须等于后端 allToolNames()（23 项，不掉工具）；
  *   ② 每个工具的中文名不空（照 TOOL_META 中文名）；
  *   ③ 不给的工具 why 逐条非空（管理页照原话摆，前端不自己编）。
  */
 describe('工具面（按场景裁剪）前端镜像', () => {
   const ALL = SCENE_TOOLS.map((t) => t.name);
 
-  it('三档的 given ∪ hidden 都等于 22 项全量（不掉工具）', () => {
-    expect(ALL.length).toBe(22);
+  it('三档的 given ∪ hidden 都等于 23 项全量（不掉工具）', () => {
+    expect(ALL.length).toBe(23);
     for (const scene of SCENES.map((s) => s.key) as SceneKey[]) {
       const rows = sceneRows(scene);
-      expect(rows.length).toBe(22);
+      expect(rows.length).toBe(23);
       const given = rows.filter((r) => r.given).map((r) => r.name);
       const hidden = rows.filter((r) => !r.given).map((r) => r.name);
       expect([...given, ...hidden].sort()).toEqual([...ALL].sort());
-      expect(new Set(given).size + new Set(hidden).size).toBe(22);
+      expect(new Set(given).size + new Set(hidden).size).toBe(23);
       // hidden 与镜像词表一致（后端 ToolScenePolicy 同一份，改两边都要同批）
       expect(hidden.sort()).toEqual([...SCENE_HIDDEN[scene]].sort());
     }
@@ -51,6 +51,17 @@ describe('工具面（按场景裁剪）前端镜像', () => {
   it('要跑脚本档全给', () => {
     for (const r of sceneRows('script')) {
       expect(r.given).toBe(true);
+    }
+  });
+
+  it('knowledge_search 是第 2 项（紧跟 web_search，与后端 ToolRegistry.SPECS 同序）且三档都给', () => {
+    expect(ALL[0]).toBe('web_search');
+    expect(ALL[1]).toBe('knowledge_search');
+    const row = SCENE_TOOLS.find((t) => t.name === 'knowledge_search');
+    expect(row?.displayName).toBe('查询知识库');
+    expect(row?.category).toBe('查询');
+    for (const scene of SCENES.map((s) => s.key) as SceneKey[]) {
+      expect(sceneRows(scene).find((r) => r.name === 'knowledge_search')?.given).toBe(true);
     }
   });
 

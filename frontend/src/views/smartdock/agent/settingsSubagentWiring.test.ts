@@ -52,7 +52,7 @@ describe('WP-D 接线守卫：设置页新分节（子智能体 / 行为与工�
 
   it('settingsNavGroups：六个智能体分节按 mock 顺序；写权限含 subagent:edit', () => {
     const nav = read(path.join(AGENT, 'settingsNavGroups.ts'));
-    expect(nav).toContain("export type AgentSettingsSection = 'subagents' | 'behavior' | 'skills' | 'tools' | 'mcp' | 'runtime';");
+    expect(nav).toContain("export type AgentSettingsSection = 'subagents' | 'behavior' | 'skills' | 'tools' | 'mcp' | 'knowledge' | 'runtime';");
     expect(nav).toMatch(/export const AGENT_SETTINGS_SECTIONS: readonly AgentSettingsSection\[\] = \[[\s\S]*?'subagents'[\s\S]*?'runtime'\s*\];/);
     expect(nav).toContain("label: '子智能体'");
     expect(nav).toContain("label: '行为与工具'");

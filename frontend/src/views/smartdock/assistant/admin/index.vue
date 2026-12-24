@@ -1,7 +1,7 @@
 <template>
   <div class="app-container dcs-as-admin">
-    <!-- Q2-1（2026-12-13）：页头 + 顶部五项页签（总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计）。
-         tab 值仍沿用旧 key（overview/caps/rules/runtime/ops），地址参数与权限分支不变。 -->
+    <!-- Q2-1（2026-12-13）：页头 + 顶部六项页签（总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计 / 智能体与专家）。
+         tab 值仍沿用旧 key（overview/caps/rules/runtime/ops/agents），地址参数与权限分支不变。 -->
     <AdminShell
       title="管理"
       desc="总览看现状 · 能力看它会什么、谁能用 · 规则定租户的规矩 · 运行与存储看接没接上、文件放哪 · 运营看出过什么事"
@@ -1653,6 +1653,11 @@
         </el-card>
         </section>
       </div>
+
+      <!-- ============ 智能体与专家（二期 Q4-1 / Q5-1 / Q8-1）：子智能体轻治理 + 专家治理 + 待审核 ============ -->
+      <div v-show="tab === 'agents'" v-if="canConfig" class="adm-pane">
+        <AdminAgentsPane ref="agentsPaneRef" @pending-count="onAgentsPendingCount" />
+      </div>
     </div>
     </AdminShell>
 
@@ -1996,6 +2001,7 @@ import AdminShell from './components/AdminShell.vue';
 import AdminNav, { type AdminNavItem } from './components/AdminNav.vue';
 import StatusPill from './components/StatusPill.vue';
 import StatTile from './components/StatTile.vue';
+import AdminAgentsPane from './components/AdminAgentsPane.vue';
 import SandboxTrialPanel from '@/views/smartdock/agent/runtime/SandboxTrialPanel.vue';
 import BlockedCapabilityStats from '@/views/smartdock/agent/runtime/BlockedCapabilityStats.vue';
 import SandboxResourceForm from '@/views/smartdock/agent/runtime/SandboxResourceForm.vue';
@@ -2030,13 +2036,19 @@ const router = useRouter();
 /** 题2：窄屏收起低价值列/放开内层限高都用它（760 是拍板口径，与壳层 992 断点各管一段） */
 const isNarrow = useMediaQuery('(max-width: 760px)');
 
-/** 五项导航：总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计（板 B1/B8） */
+/** 六项导航：总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计 / 智能体与专家（板 B1/B8 + 二期 Q4-1） */
 const route = useRoute();
 /** 权限闸（模板里多处复用，集中成 computed 避免逐处 checkPermi） */
 const canConfig = computed(() => checkPermi(['smartdock:assistant:config']));
 const canFeedback = computed(() => checkPermi(['smartdock:assistant:feedback:query']));
 /** 运行环境页签只授超级管理员（菜单 11996 只给角色 1；租户管理员既看不到也调不通） */
 const canRuntime = computed(() => checkPermi(['smartdock:assistant:runtime']));
+/** 第 6 个页签「智能体与专家」：懒加载 ref + 待审核数角标（子组件加载 / 审核 / 启停 / 编辑后回传） */
+const agentsPaneRef = ref<InstanceType<typeof AdminAgentsPane> | null>(null);
+const agentsPendingCount = ref<number | null>(null);
+function onAgentsPendingCount(count: number | null) {
+  agentsPendingCount.value = typeof count === 'number' && Number.isFinite(count) ? count : null;
+}
 /** 旧 ?tab=files 仍可用：转到「运行与存储」并滚到「会话文件」一节（板 B4，见 tabAlias.ts） */
 const initialTarget = resolveAdminTab(route.query.tab);
 const tab = ref<string>(initialTarget.tab);
@@ -2135,7 +2147,7 @@ watch(
   },
   { immediate: true }
 );
-/** 批 1A：五项页签（板 B1）；Q2-1 从左导轨改到顶栏，tab 仍用旧 key，可见性与旧页签权限分支一一对应 */
+/** 批 1A + 二期 WP4：六项页签（板 B1 + 二期 Q4-1）；Q2-1 从左导轨改到顶栏，tab 仍用旧 key，可见性与旧页签权限分支一一对应 */
 const navItems = computed<AdminNavItem[]>(() => {
   const items: AdminNavItem[] = [{ key: 'overview', label: '总览' }];
   if (canConfig.value) {
@@ -2148,6 +2160,10 @@ const navItems = computed<AdminNavItem[]>(() => {
   }
   if (canConfig.value || canFeedback.value) {
     items.push({ key: 'ops', label: '运营与审计' });
+  }
+  if (canConfig.value) {
+    const badge = agentsPendingCount.value;
+    items.push({ key: 'agents', label: '智能体与专家', ...(badge !== null && badge > 0 ? { badge } : {}) });
   }
   return items;
 });
@@ -4275,6 +4291,9 @@ function onTabChange(name: string | number) {
       if (fbRows.value.length === 0) void loadFeedback();
       void loadFbStats();
     }
+  }
+  if (name === 'agents' && canConfig.value) {
+    agentsPaneRef.value?.ensureLoaded();
   }
 }
 

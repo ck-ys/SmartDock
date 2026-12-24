@@ -43,6 +43,13 @@ import { humanizeAiError } from '@/utils/aiErrorText';
 import type { AguiHandlers, AguiMessage, AguiRunInput } from '@/api/smartdock/assistant/types';
 import { renderMd, renderStream } from './md';
 import { parseToolJson } from './toolJson';
+import {
+  knowledgeStatusFromRunError,
+  mergeKnowledgeReferences,
+  parseKnowledgeSearchResult,
+  type KnowledgeReference,
+  type KnowledgeSearchStatus
+} from './knowledgeRefs';
 import { filePanel } from './filePanel';
 import { folderWorkspace } from './folderWorkspaceStore';
 import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
@@ -138,6 +145,8 @@ export const ACT: Record<string, string> = {
   query_deadline_alerts: '查逾期',
   query_unsubmitted: '查未交名单',
   web_search: '联网搜索',
+  // 外接知识库（二期之二 WP4-B）：单一检索工具的人类可读名；不暴露库 id / 连接地址
+  knowledge_search: '查询知识库',
   act_remind: '发催办',
   read_attachment: '读附件',
   // 题7（2026-10-31）：工作区回读，漏登记会英文直出 read file
@@ -409,6 +418,11 @@ export interface AssistantTurn {
   /** 业务批(1015) Q6：联网搜索来源卡（live 回合从 web_search 结果结构化提取；
    *  历史回放不落 resultFull 故不重建——与 DataCard 同限） */
   citations?: Array<{ title: string; url: string; siteName?: string }>;
+  /** 外接知识库（二期之二 WP4-B）：knowledge_search 结构化来源卡（编号按工具 index，最多 10 条；
+   *  历史回放不落 resultFull 故不重建，与 citations 同限） */
+  knowledgeSources?: KnowledgeReference[];
+  /** 本轮知识库检索状态：OK / EMPTY / DEGRADED / BLOCKED；null/undefined=未调用过知识库 */
+  knowledgeStatus?: KnowledgeSearchStatus | null;
   /** 批6-#2：回答被中断标记——历史回放消费 end_reason（partial=仍在生成/刚断连，
    *  truncated=终局中断），气泡尾部亮「回答被中断」徽标；正常轮恒 false */
   interrupted?: boolean;
@@ -609,7 +623,9 @@ function emptyTurn(question: string): AssistantTurn {
     plan: null,
     elicitations: [],
     askUsers: [],
-    askReceipts: []
+    askReceipts: [],
+    knowledgeSources: [],
+    knowledgeStatus: null
   };
 }
 
@@ -1086,11 +1102,33 @@ export function useAssistant(options: UseAssistantOptions = {}) {
           }
         }
         if (s) {
-          s.status = resultFailed(content) ? 'err' : 'ok';
+          const kRes = s.name === 'knowledge_search' ? parseKnowledgeSearchResult(content, s.name) : null;
+          if (kRes) {
+            s.status = kRes.status === 'OK' || kRes.status === 'EMPTY' ? 'ok' : 'err';
+          } else {
+            s.status = resultFailed(content) ? 'err' : 'ok';
+          }
           s.brief = content.slice(0, 120);
           s.resultFull = content.length <= 20000 ? content : content.slice(0, 20000) + '…';
           // Q10 单步耗时：终态结算（startedAt 0=回放/跨轮回填行无真值，保持 0 不显示）
           s.durMs = s.startedAt > 0 ? Date.now() - s.startedAt : 0;
+          // 外接知识库（二期之二 WP4-B）：解析 knowledge_search 结构化结果；只在 OK 时合并引用，
+          // EMPTY / DEGRADED / BLOCKED 不伪造引用，只记录状态供消息流展示提示 / 阻断卡
+          if (kRes) {
+            if (kRes.status === 'OK') {
+              turn.knowledgeSources = mergeKnowledgeReferences(turn.knowledgeSources, kRes.references);
+              turn.knowledgeStatus = turn.knowledgeSources.length > 0 ? 'OK' : 'EMPTY';
+            } else if (kRes.status === 'EMPTY') {
+              if ((turn.knowledgeSources?.length ?? 0) === 0) {
+                turn.knowledgeStatus = 'EMPTY';
+              }
+            } else if (kRes.status === 'BLOCKED') {
+              turn.knowledgeStatus = 'BLOCKED';
+              turn.knowledgeSources = [];
+            } else {
+              turn.knowledgeStatus = 'DEGRADED';
+            }
+          }
           // 业务批(1015) Q6：web_search 结果提取来源卡数据（title/url/siteName）——协议白名单
           // （http/https）+8 条上限+解析失败静默；正文外链维持纯文本，受控来源卡是唯一外链出口
           if (s.name === 'web_search') {
@@ -1509,6 +1547,14 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       },
       onRunError: (msg, code, meta) => {
         const codeStr0 = String(code ?? '');
+        // 外接知识库（二期之二 WP4-B）：run 错误事件里的知识库阻断 / 降级（普通错误不误伤）
+        const kbStatus = knowledgeStatusFromRunError(msg, code);
+        if (kbStatus) {
+          turn.knowledgeStatus = kbStatus;
+          if (kbStatus === 'BLOCKED') {
+            turn.knowledgeSources = [];
+          }
+        }
         const isRate = isRateLimitError(msg, code, meta?.status);
         // 二站 T4：契约错误=thread 悬挂 interrupt 未被 resume 覆盖（后端入口自动解锁的
         // 残余窗口，预期极少）——按结构化 code 精确识别（T0 实测帧字段），禁止文本匹配；

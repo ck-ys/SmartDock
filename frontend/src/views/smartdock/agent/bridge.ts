@@ -75,10 +75,19 @@ export interface ExpertPick {
   id: number | string;
   name: string;
   color: string | null;
+  /** 专家图标（表情或 lucide:<name>）；null = 无图标（输入框标签回落色块 + 首字） */
+  icon?: string | null;
 }
 
-export function toExpertPick(e: Pick<ExpertVo, 'id' | 'name' | 'color'>): ExpertPick {
-  return { id: e.id, name: e.name, color: e.color ?? null };
+export function toExpertPick(e: Pick<ExpertVo, 'id' | 'name' | 'color' | 'icon'>): ExpertPick {
+  const pick: ExpertPick = { id: e.id, name: e.name, color: e.color ?? null };
+  // 无图标时不带 icon 字段（保持既有 toExpertPick 形状；输入框标签按无图标回落首字）
+  // 空串 / 纯空白也按无图标处理（2026-12-22 WP5 审计：'' 不得混进 icon 键）
+  const icon = typeof e.icon === 'string' ? e.icon.trim() : e.icon;
+  if (icon !== null && icon !== undefined && icon !== '') {
+    pick.icon = icon;
+  }
+  return pick;
 }
 
 /** 待取用的专家：专家页「召唤」写入，/agent 切回新任务时取走（取走即清空） */
