@@ -206,6 +206,31 @@ describe('过程行文案与分组判定', () => {
       'node gate.cjs --vw 1440'
     );
     expect(stepTargetText(step({ id: '1', name: 'web_search', argsText: '{"query":"长图"}' }))).toBe('长图');
+    expect(stepTargetText(step({ id: '1', name: 'knowledge_search', argsText: '{"query":"年假"}' }))).toBe('年假');
     expect(stepTargetText(step({ id: '1', name: 'query_audit_log', verb: '查询审计' }))).toBe('查询审计');
+  });
+
+  it('知识库检索工具显示「查询知识库」与命中条数，不暴露库 id / 连接地址', () => {
+    expect(kidVerbOf(step({ id: '1', name: 'knowledge_search' }))).toBe('已查询知识库');
+    expect(runningVerbOf(step({ id: '1', name: 'knowledge_search' }))).toBe('查询知识库');
+    const ok = step({
+      id: '1',
+      name: 'knowledge_search',
+      resultFull: JSON.stringify({
+        tool: 'knowledge_search',
+        status: 'OK',
+        kbId: 'kb-secret',
+        connectionUrl: 'http://127.0.0.1:18080',
+        references: [{ index: 1, fileName: '员工手册.pdf', snippet: '年假 5 天' }]
+      })
+    });
+    const summary = singleSummaryText(ok);
+    expect(summary).toBe('查询知识库 · 找到 1 条资料');
+    expect(summary).not.toContain('kb-secret');
+    expect(summary).not.toContain('127.0.0.1');
+    expect(singleSummaryText(step({ id: '2', name: 'knowledge_search' }))).toBe('查询知识库');
+    expect(singleSummaryText(step({ id: '3', name: 'knowledge_search', resultFull: JSON.stringify({ tool: 'knowledge_search', status: 'EMPTY', references: [] }) }))).toBe(
+      '查询知识库 · 找到 0 条资料'
+    );
   });
 });

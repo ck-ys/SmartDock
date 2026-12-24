@@ -39,8 +39,16 @@ describe('设置页搜索索引', () => {
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-skills')?.section).toBe('skills');
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-tools')?.section).toBe('tools');
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-mcp')?.section).toBe('mcp');
+    expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-knowledge')?.section).toBe('knowledge');
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-audit')?.section).toBe('audit');
     expect(SETTINGS_SEARCH_INDEX.find((e) => e.id === 'cap-runtime')?.section).toBe('runtime');
+  });
+
+  it('知识库进入搜索：按标题/关键词命中，标签齐备', () => {
+    expect(filterSettingsSearch('知识库').map((e) => e.id)).toContain('cap-knowledge');
+    expect(filterSettingsSearch('WeKnora').map((e) => e.id)).toContain('cap-knowledge');
+    expect(filterSettingsSearch('文档 上传').map((e) => e.id)).toContain('cap-knowledge');
+    expect(SETTINGS_SECTION_LABEL.knowledge).toBe('知识库');
   });
 
   it('子智能体与行为与工具进入搜索：按标题/关键词命中，标签齐备', () => {

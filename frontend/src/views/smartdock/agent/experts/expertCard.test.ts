@@ -174,6 +174,23 @@ describe('专家卡片 · 键盘回车（2026-12-22 宿主自审回修）', () =
   });
 });
 
+describe('专家卡片 · 头像图标（2026-12-22 专家二期 Q3-1）', () => {
+  it('合法 lucide / emoji 显示图标而不是首字；无图标回落首字', async () => {
+    const lucideRoot = await mount({ expert: { ...SHARED, icon: 'lucide:file-text' } });
+    expect(lucideRoot.querySelector('.ex-av .pico.is-lucide')).not.toBeNull();
+    expect(lucideRoot.querySelector('.ex-av')?.textContent?.trim() ?? '').not.toContain('合');
+
+    unmount();
+    const emojiRoot = await mount({ expert: { ...SHARED, icon: '📄' } });
+    expect(emojiRoot.querySelector('.ex-av .pico.is-emoji')?.textContent).toBe('📄');
+
+    unmount();
+    const plainRoot = await mount({ expert: { ...SHARED, icon: null } });
+    expect(plainRoot.querySelector('.ex-av .pico')).toBeNull();
+    expect(plainRoot.querySelector('.ex-av')?.textContent?.trim()).toBe('合');
+  });
+});
+
 describe('专家卡片 · 专家包标签与来源小字（2026-12-23 工单 C §8）', () => {
   const PKG: ExpertVo = {
     ...SHARED,

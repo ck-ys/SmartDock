@@ -13,7 +13,7 @@
 
       <template v-else-if="detail">
         <header class="exd-head">
-          <span class="exd-av" :style="{ background: expertAvatarBg(detail.color) }" aria-hidden="true">{{ expertInitial(detail.name) }}</span>
+          <ExpertAvatar class="exd-av" :name="detail.name" :color="detail.color" :icon="detail.icon" :size="44" />
           <div class="exd-head-tx">
             <div class="exd-name-row">
               <h2 class="exd-name">{{ detail.name }}</h2>
@@ -54,6 +54,8 @@
         <div v-if="detail.tags?.length" class="exd-tags" aria-label="标签">
           <span v-for="t in detail.tags" :key="t" class="exd-tag">{{ t }}</span>
         </div>
+
+        <p v-if="kbSummary" class="exd-kb" data-exd-kb>知识来源：{{ kbSummary }}</p>
 
         <div class="exd-facts">
           <div class="exd-fact">
@@ -106,14 +108,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import ExpertAvatar from '@/components/Assistant/ExpertAvatar.vue';
 import { useUserStore } from '@/store/modules/user';
 import {
-  expertAvatarBg,
   expertCallLabel,
   expertCapabilityText,
   expertDetailFooterText,
   expertErrorMessage,
-  expertInitial,
+  expertKbBindingSummary,
   expertPackageSourceLabel,
   expertTypeLabel,
   getExpert,
@@ -227,6 +229,7 @@ const prompts = computed(() =>
   (detail.value?.quickPrompts ?? []).filter((p): p is string => typeof p === 'string' && p.trim() !== '')
 );
 const footerText = computed(() => (detail.value ? expertDetailFooterText(detail.value) : ''));
+const kbSummary = computed(() => (detail.value ? expertKbBindingSummary(detail.value.kbBinding) : ''));
 
 async function onToggle() {
   const d = detail.value;
@@ -335,21 +338,6 @@ async function onCopy(text: string) {
   min-width: 0;
 }
 
-.exd-av {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--dcs-radius-md);
-  color: var(--el-color-white);
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1;
-  user-select: none;
-}
-
 .exd-head-tx {
   display: flex;
   flex-direction: column;
@@ -377,7 +365,6 @@ async function onCopy(text: string) {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-
 .exd-pkg {
   display: inline-flex;
   align-items: center;
@@ -532,6 +519,14 @@ async function onCopy(text: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.exd-kb {
+  margin: 10px 0 0;
+  color: var(--app-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .exd-facts {

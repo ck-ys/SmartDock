@@ -5,7 +5,7 @@
     <ul v-else class="rv-list">
       <li v-for="row in items" :key="row.id" class="rv-row" :data-expert-id="row.id">
         <div class="rv-head">
-          <span class="rv-av" :style="{ background: expertAvatarBg(row.color) }" aria-hidden="true">{{ expertInitial(row.name) }}</span>
+          <ExpertAvatar class="rv-av" :name="row.name" :color="row.color" :icon="row.icon" :size="36" />
           <div class="rv-main">
             <div class="rv-title">
               <b class="rv-name">{{ row.name }}</b>
@@ -73,10 +73,9 @@
  * 驳回必填原因（≤500 字，空不允许提交）；失败提示后端 msg；成功后通知父级刷新列表与数量徽标。
  */
 import { nextTick, reactive, ref } from 'vue';
+import ExpertAvatar from '@/components/Assistant/ExpertAvatar.vue';
 import {
-  expertAvatarBg,
   expertErrorMessage,
-  expertInitial,
   getExpert,
   getExpertReviews,
   reviewActionLabel,
@@ -251,21 +250,6 @@ void props;
   gap: 10px;
   flex: 1 1 240px;
   min-width: 0;
-}
-
-.rv-av {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--dcs-radius-md);
-  color: var(--el-color-white);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1;
-  user-select: none;
 }
 
 .rv-main {

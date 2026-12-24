@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { resolveAdminTab } from './tabAlias';
+import { ADMIN_TABS, resolveAdminTab } from './tabAlias';
 
-/** 管理页地址参数归一（板 B4，2026-12-12）：旧 files 链接转运行与存储并定位到存储节。 */
+/** 管理页地址参数归一（板 B4，2026-12-12；二期 Q4-1 新增 agents 第 6 页签）。 */
 describe('resolveAdminTab', () => {
-  it('五个现行页签原样返回', () => {
-    for (const k of ['overview', 'caps', 'rules', 'runtime', 'ops']) {
+  it('六个现行页签原样返回（含二期新增 agents）', () => {
+    expect([...ADMIN_TABS]).toEqual(['overview', 'caps', 'rules', 'runtime', 'ops', 'agents']);
+    for (const k of ADMIN_TABS) {
       expect(resolveAdminTab(k)).toEqual({ tab: k });
     }
+    expect(resolveAdminTab('agents')).toEqual({ tab: 'agents' });
+    expect(resolveAdminTab(' agents ')).toEqual({ tab: 'agents' });
   });
 
   it('旧 ?tab=files → runtime + section=storage', () => {

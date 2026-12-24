@@ -18,22 +18,38 @@ import request from '@/utils/request';
 import {
   batchToggleExperts,
   buildExpertBo,
+  buildKbBinding,
+  createExpert,
   DEFAULT_EXPERT_COLOR,
+  defaultKbForm,
   emptyExpertForm,
   expertAvatarBg,
   expertCapabilityText,
+  expertDetailToForm,
+  expertIconLabel,
+  expertIconOrNull,
+  expertKbBindingSummary,
   expertSaveErrorMessage,
   findExpertById,
   getExpert,
   getExpertReviews,
   isLockVersionError,
+  kbBindingSummary,
+  kbBindingToForm,
+  kbConnectionLabel,
+  kbProviderLabel,
+  normalizeKbConnection,
+  normalizeKbKnowledgeBases,
+  pruneKbBindingToVisible,
   reviewActionLabel,
   unwrapBatchToggle,
   unwrapExpertDetail,
   unwrapExperts,
   unwrapReviews,
+  updateExpert,
   validateExpertForm
 } from './expert';
+import type { ExpertDetailVo } from './expert';
 
 const requestMock = vi.mocked(request);
 
@@ -347,7 +363,9 @@ describe('请求体组装 · buildExpertBo', () => {
         'category',
         'color',
         'description',
+        'icon',
         'injectConventions',
+        'kbBinding',
         'modelConfigId',
         'name',
         'quickPrompts',
@@ -476,10 +494,374 @@ describe('头像底色 expertAvatarBg（2026-12-22 宿主自审 + V1 视觉复�
   });
 });
 
+describe('专家图标 · 表单与请求体（2026-12-22 专家二期 Q1-1 / Q2-1 / Q3-1）', () => {
+  const DETAIL_BASE: ExpertDetailVo = {
+    id: 1,
+    slug: 'demo',
+    name: '合同审阅',
+    color: '#2f5fd0',
+    category: null,
+    tags: [],
+    quickPrompts: [],
+    description: null,
+    publishStatus: 'shared',
+    sourceKind: 'manual',
+    builtin: false,
+    enabled: true,
+    canEdit: true
+  };
+
+  it('emptyExpertForm().icon === null（新建默认无图标）', () => {
+    expect(emptyExpertForm().icon).toBeNull();
+  });
+
+  it('expertDetailToForm：合法 lucide / emoji 原样保留；空值、缺省与非法值回落 null', () => {
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: 'lucide:file-text' }).icon).toBe('lucide:file-text');
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: '📄' }).icon).toBe('📄');
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: 'lucide:not-real' }).icon).toBeNull();
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: '<svg></svg>' }).icon).toBeNull();
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: ' lucide:file-text ' }).icon).toBeNull();
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: '' }).icon).toBeNull();
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: null }).icon).toBeNull();
+    expect(expertDetailToForm(DETAIL_BASE).icon).toBeNull();
+  });
+
+  it('buildExpertBo：icon 字段永远在请求体里（null 也带，不省略）；合法值原样；非法值按 null 发', () => {
+    const form = { ...emptyExpertForm(), name: '甲', systemPrompt: '人设' };
+    const boNull = buildExpertBo(form);
+    expect(Object.prototype.hasOwnProperty.call(boNull, 'icon')).toBe(true);
+    expect(boNull.icon).toBeNull();
+    expect(buildExpertBo({ ...form, icon: 'lucide:file-text' }).icon).toBe('lucide:file-text');
+    expect(buildExpertBo({ ...form, icon: '📄' }).icon).toBe('📄');
+    expect(buildExpertBo({ ...form, icon: 'lucide:nope' }).icon).toBeNull();
+    expect(buildExpertBo({ ...form, icon: '' }).icon).toBeNull();
+  });
+
+  it('expertIconOrNull：与 projectIcon.ts 同一值域口径', () => {
+    expect(expertIconOrNull('lucide:file-text')).toBe('lucide:file-text');
+    expect(expertIconOrNull('📄')).toBe('📄');
+    expect(expertIconOrNull('lucide:unknown')).toBeNull();
+    expect(expertIconOrNull('hello')).toBeNull();
+    expect(expertIconOrNull('')).toBeNull();
+    expect(expertIconOrNull(null)).toBeNull();
+    expect(expertIconOrNull(undefined)).toBeNull();
+  });
+
+  it('expertIconLabel：lucide / emoji 用中文名，空值与非法值返回 null', () => {
+    expect(expertIconLabel('lucide:file-text')).toBe('内置图标 · 文本文档');
+    expect(expertIconLabel('lucide:briefcase')).toBe('内置图标 · 公文包');
+    expect(expertIconLabel('📄')).toBe('表情 · 文档');
+    expect(expertIconLabel(null)).toBeNull();
+    expect(expertIconLabel('')).toBeNull();
+    expect(expertIconLabel('lucide:not-real')).toBeNull();
+    expect(expertIconLabel('not-an-icon')).toBeNull();
+  });
+
+  it('expertIconOrNull 边界：白名单外 lucide / 超长 / 空白包裹 / 超长表情回落 null；组合表情原样保留', () => {
+    expect(expertIconOrNull('lucide:scale')).toBeNull();
+    expect(expertIconOrNull('lucide:hammer')).toBe('lucide:hammer');
+    expect(expertIconOrNull('lucide:trash-2')).toBe('lucide:trash-2');
+    expect(expertIconOrNull('lucide:' + 'a'.repeat(60))).toBeNull();
+    expect(expertIconOrNull(' lucide:file-text')).toBeNull();
+    expect(expertIconOrNull('lucide:file-text ')).toBeNull();
+    expect(expertIconOrNull(' 📄 ')).toBeNull();
+    expect(expertIconOrNull('😀'.repeat(17))).toBeNull();
+    expect(expertIconOrNull('👨‍👩‍👧‍👦')).toBe('👨‍👩‍👧‍👦');
+    expect(expertIconOrNull('👍🏽')).toBe('👍🏽');
+  });
+
+  it('expertIconLabel 边界：组合表情用中文名、白名单外合法表情回退表情本身；空白 / 大小写 / 超长 / 空 key 返回 null', () => {
+    expect(expertIconLabel('👨‍👩‍👧‍👦')).toBe('表情 · 家庭');
+    expect(expertIconLabel('👍🏽')).toBe('表情 · 点赞（肤色）');
+    expect(expertIconLabel('🦄')).toBe('表情 · 🦄');
+    expect(expertIconLabel(' lucide:file-text ')).toBeNull();
+    expect(expertIconLabel('lucide:Hammer')).toBeNull();
+    expect(expertIconLabel('lucide:')).toBeNull();
+    expect(expertIconLabel('😀'.repeat(17))).toBeNull();
+    expect(expertIconLabel(undefined)).toBeNull();
+  });
+
+  it('expertDetailToForm：icon 为白名单外 lucide / 超长 / 空白包裹 / undefined 均回落 null；组合表情保留', () => {
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: 'lucide:scale' }).icon).toBeNull();
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: '😀'.repeat(17) }).icon).toBeNull();
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: ' 📄 ' }).icon).toBeNull();
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: undefined }).icon).toBeNull();
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: '👨‍👩‍👧‍👦' }).icon).toBe('👨‍👩‍👧‍👦');
+    expect(expertDetailToForm({ ...DETAIL_BASE, icon: 'lucide:trash-2' }).icon).toBe('lucide:trash-2');
+  });
+
+  it('buildExpertBo：icon 为 undefined / 白名单外 lucide / 空白包裹时仍带 icon 键且发 null；组合表情与带数字 key 原样发', () => {
+    const form = { ...emptyExpertForm(), name: '甲', systemPrompt: '人设' };
+    const boUndefined = buildExpertBo({ ...form, icon: undefined as unknown as string | null });
+    expect(Object.prototype.hasOwnProperty.call(boUndefined, 'icon')).toBe(true);
+    expect(boUndefined.icon).toBeNull();
+    const boScale = buildExpertBo({ ...form, icon: 'lucide:scale' });
+    expect(Object.prototype.hasOwnProperty.call(boScale, 'icon')).toBe(true);
+    expect(boScale.icon).toBeNull();
+    expect(buildExpertBo({ ...form, icon: ' 📄 ' }).icon).toBeNull();
+    expect(buildExpertBo({ ...form, icon: '👨‍👩‍👧‍👦' }).icon).toBe('👨‍👩‍👧‍👦');
+    expect(buildExpertBo({ ...form, icon: 'lucide:trash-2' }).icon).toBe('lucide:trash-2');
+  });
+});
+
 describe('接口契约注释（2026-12-22 宿主自审）', () => {
   it('列表接口那一行写明是「前缀本身」：原来写成 GET /?category=…，读起来像多一层空路径', () => {
     const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'expert.ts'), 'utf8');
     expect(src).toContain('GET    （前缀本身）?category=&status=&q=');
     expect(src).not.toContain('GET    /?category=&status=&q=');
+  });
+});
+
+describe('知识来源 · 表单模型 / 校验 / 请求体（2026-12-23 二期之二）', () => {
+  const base = () => ({ ...emptyExpertForm(), name: '制度问答', systemPrompt: '你是制度问答专家' });
+  const enabledKb = () => ({
+    ...defaultKbForm(),
+    enabled: true,
+    connectionId: '123',
+    kbIds: ['kb-1', 'kb-2']
+  });
+
+  it('新建默认：未启用、每次最多取 5、相似度门槛 0.3、故障策略 DEGRADE', () => {
+    expect(emptyExpertForm().kb).toEqual({
+      enabled: false,
+      connectionId: '',
+      kbIds: [],
+      topK: '5',
+      scoreThreshold: '0.3',
+      failurePolicy: 'DEGRADE'
+    });
+  });
+
+  it('详情回填：kbBinding 有值原样回填；null / 缺省 / 脏值回落默认', () => {
+    const form = expertDetailToForm({
+      id: 1,
+      slug: 'demo',
+      name: '制度问答',
+      color: null,
+      category: null,
+      tags: [],
+      quickPrompts: [],
+      description: null,
+      publishStatus: 'shared',
+      sourceKind: 'manual',
+      builtin: false,
+      enabled: true,
+      canEdit: true,
+      kbBinding: {
+        connectionId: 123,
+        kbIds: ['kb-1', 'kb-2'],
+        topK: 7,
+        scoreThreshold: 0.35,
+        failurePolicy: 'BLOCK',
+        enabled: true
+      }
+    });
+    expect(form.kb).toEqual({
+      enabled: true,
+      connectionId: '123',
+      kbIds: ['kb-1', 'kb-2'],
+      topK: '7',
+      scoreThreshold: '0.35',
+      failurePolicy: 'BLOCK'
+    });
+    const empty = expertDetailToForm({
+      id: 1,
+      slug: 'demo',
+      name: '制度问答',
+      color: null,
+      category: null,
+      tags: [],
+      quickPrompts: [],
+      description: null,
+      publishStatus: 'shared',
+      sourceKind: 'manual',
+      builtin: false,
+      enabled: true,
+      canEdit: true,
+      kbBinding: null
+    });
+    expect(empty.kb).toEqual(defaultKbForm());
+    expect(kbBindingToForm(undefined)).toEqual(defaultKbForm());
+    expect(
+      kbBindingToForm({ enabled: true, connectionId: null, kbIds: [], topK: 99, scoreThreshold: 9, failurePolicy: 'X' } as never)
+    ).toEqual({
+      enabled: true,
+      connectionId: '',
+      kbIds: [],
+      topK: '5',
+      scoreThreshold: '0.3',
+      failurePolicy: 'DEGRADE'
+    });
+  });
+
+  it('校验：启用时才校验连接 / 选库 / 每次最多取 / 相似度门槛 / 故障策略', () => {
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), connectionId: '' } }).kbConnectionId).toBe('请选择知识库连接');
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), kbIds: [] } }).kbIds).toBe('请至少选择一个知识库');
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), topK: '0' } }).kbTopK).toContain('1–10');
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), topK: '11' } }).kbTopK).toContain('1–10');
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), topK: '1.5' } }).kbTopK).toContain('1–10');
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), topK: 'abc' } }).kbTopK).toContain('1–10');
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), topK: '1' } }).kbTopK).toBeUndefined();
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), topK: '10' } }).kbTopK).toBeUndefined();
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), scoreThreshold: '-0.1' } }).kbScoreThreshold).toContain('0 到 1');
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), scoreThreshold: '1.1' } }).kbScoreThreshold).toContain('0 到 1');
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), scoreThreshold: '' } }).kbScoreThreshold).toContain('0 到 1');
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), scoreThreshold: '0' } }).kbScoreThreshold).toBeUndefined();
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), scoreThreshold: '1' } }).kbScoreThreshold).toBeUndefined();
+    expect(validateExpertForm({ ...base(), kb: { ...enabledKb(), failurePolicy: 'OTHER' as never } }).kbFailurePolicy).toBe('请选择故障策略');
+    expect(validateExpertForm({ ...base(), kb: { ...defaultKbForm(), connectionId: '', kbIds: [] } })).toEqual({});
+  });
+
+  it('组装 kbBinding：启用且选库才组装；关闭 / 未选库 / 未选连接一律 null', () => {
+    expect(buildKbBinding(enabledKb())).toEqual({
+      connectionId: 123,
+      kbIds: ['kb-1', 'kb-2'],
+      topK: 5,
+      scoreThreshold: 0.3,
+      failurePolicy: 'DEGRADE',
+      enabled: true
+    });
+    expect(buildKbBinding({ ...enabledKb(), failurePolicy: 'BLOCK', topK: '8', scoreThreshold: '0.55' })).toEqual({
+      connectionId: 123,
+      kbIds: ['kb-1', 'kb-2'],
+      topK: 8,
+      scoreThreshold: 0.55,
+      failurePolicy: 'BLOCK',
+      enabled: true
+    });
+    expect(buildKbBinding({ ...enabledKb(), enabled: false })).toBeNull();
+    expect(buildKbBinding({ ...enabledKb(), kbIds: [] })).toBeNull();
+    expect(buildKbBinding({ ...enabledKb(), connectionId: '' })).toBeNull();
+    expect(buildKbBinding(null)).toBeNull();
+    expect(buildKbBinding(undefined)).toBeNull();
+    expect(buildKbBinding({ ...enabledKb(), connectionId: '2135070493293998081' })?.connectionId).toBe('2135070493293998081');
+    expect(buildKbBinding({ ...enabledKb(), kbIds: [' kb-1 ', 'kb-1', '', 'kb-2'] })?.kbIds).toEqual(['kb-1', 'kb-2']);
+  });
+
+  it('pruneKbBindingToVisible：裁掉不可见知识库，保留可见项并去重', () => {
+    const pruned = pruneKbBindingToVisible(
+      { ...enabledKb(), kbIds: ['kb-hidden', ' kb-1 ', 'kb-2', 'kb-1'] },
+      ['kb-1', 'kb-2']
+    );
+    expect(pruned.kbIds).toEqual(['kb-1', 'kb-2']);
+    expect(pruned.enabled).toBe(true);
+    expect(pruned.connectionId).toBe('123');
+    expect(pruneKbBindingToVisible(enabledKb(), []).kbIds).toEqual([]);
+    expect(pruneKbBindingToVisible({ ...enabledKb(), enabled: false }, ['kb-1']).enabled).toBe(false);
+  });
+
+  it('buildExpertBo：kbBinding 永远在请求体里（未启用发 null，启用且选库发绑定）', () => {
+    const off = buildExpertBo({ ...base(), kb: defaultKbForm() });
+    expect(Object.prototype.hasOwnProperty.call(off, 'kbBinding')).toBe(true);
+    expect(off.kbBinding).toBeNull();
+    const on = buildExpertBo({ ...base(), kb: enabledKb() });
+    expect(on.kbBinding).toEqual({
+      connectionId: 123,
+      kbIds: ['kb-1', 'kb-2'],
+      topK: 5,
+      scoreThreshold: 0.3,
+      failurePolicy: 'DEGRADE',
+      enabled: true
+    });
+  });
+
+  it('接口契约：详情回包保留 kbBinding；新建 / 编辑请求体带 kbBinding（null 也带）', async () => {
+    const binding = { connectionId: 123, kbIds: ['kb-1'], topK: 5, scoreThreshold: 0.3, failurePolicy: 'DEGRADE', enabled: true };
+    requestMock.mockResolvedValueOnce(R({ id: 9, slug: 's', name: 'n', kbBinding: binding }) as never);
+    expect((await getExpert(9))?.kbBinding).toEqual(binding);
+
+    const bo = buildExpertBo({ ...base(), kb: defaultKbForm() });
+    requestMock.mockResolvedValueOnce(R({ id: 10, slug: 's', name: 'n', kbBinding: null }) as never);
+    await createExpert(bo);
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/assistant/subagent/experts',
+      method: 'post',
+      data: bo,
+      custom: { silent: true }
+    });
+    expect(Object.prototype.hasOwnProperty.call(bo, 'kbBinding')).toBe(true);
+    expect(bo.kbBinding).toBeNull();
+
+    const boOn = buildExpertBo({ ...base(), kb: enabledKb() }, 3);
+    requestMock.mockResolvedValueOnce(R({ id: 10, slug: 's', name: 'n', kbBinding: boOn.kbBinding }) as never);
+    await updateExpert(10, boOn);
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/assistant/subagent/experts/10',
+      method: 'put',
+      data: boOn,
+      custom: { silent: true }
+    });
+    expect(boOn.kbBinding).toEqual({ ...binding, kbIds: ['kb-1', 'kb-2'] });
+  });
+});
+
+describe('知识来源 · 连接 / 知识库回包规整与文案（2026-12-23 二期之二）', () => {
+  it('normalizeKbConnection：R 包装 / 裸对象都取到 id、连接名称、类型；未配置返回 null', () => {
+    expect(normalizeKbConnection(R({ id: 123, displayName: '公司制度库', provider: 'WEKNORA' }))).toEqual({
+      id: '123',
+      displayName: '公司制度库',
+      provider: 'WEKNORA',
+      allowedKbIds: null
+    });
+    expect(normalizeKbConnection({ id: '2135070493293998081', name: '合同库', providerType: 'WEKNORA' })).toEqual({
+      id: '2135070493293998081',
+      displayName: '合同库',
+      provider: 'WEKNORA',
+      allowedKbIds: null
+    });
+    expect(
+      normalizeKbConnection({ id: 100, displayName: '公司制度库', provider: 'WEKNORA', allowedKbIds: ['kb-1', 'kb-1', '', ' kb-2 '] })
+    ).toEqual({
+      id: '100',
+      displayName: '公司制度库',
+      provider: 'WEKNORA',
+      allowedKbIds: ['kb-1', 'kb-2']
+    });
+    expect(normalizeKbConnection(R(null))).toBeNull();
+    expect(normalizeKbConnection({})).toBeNull();
+    expect(normalizeKbConnection({ data: {} })).toBeNull();
+    expect(normalizeKbConnection('bad')).toBeNull();
+  });
+
+  it('normalizeKbKnowledgeBases：数组 / items / list / data 包装都解出；坏项丢弃', () => {
+    const rows = [
+      { id: 'kb-1', name: '制度手册', documentCount: 48 },
+      { kbId: 'kb-2', title: '合同模板', docCount: '23' },
+      { name: '没有 id' },
+      null
+    ];
+    const expected = [
+      { id: 'kb-1', name: '制度手册', documentCount: 48 },
+      { id: 'kb-2', name: '合同模板', documentCount: 23 }
+    ];
+    expect(normalizeKbKnowledgeBases(rows)).toEqual(expected);
+    expect(normalizeKbKnowledgeBases(R({ items: rows }))).toEqual(expected);
+    expect(normalizeKbKnowledgeBases(R({ list: rows }))).toEqual(expected);
+    expect(normalizeKbKnowledgeBases(R(rows))).toEqual(expected);
+    expect(normalizeKbKnowledgeBases(R(null))).toEqual([]);
+    expect(normalizeKbKnowledgeBases('bad')).toEqual([]);
+  });
+
+  it('文案：类型显示名 / 连接下拉 / 故障策略概要', () => {
+    expect(kbProviderLabel('WEKNORA')).toBe('WeKnora');
+    expect(kbProviderLabel('RAGFLOW')).toBe('RAGFlow');
+    expect(kbProviderLabel('MAXKB')).toBe('MaxKB');
+    expect(kbProviderLabel('LANGCHAIN_CHATCHAT')).toBe('Langchain-Chatchat');
+    expect(kbProviderLabel('QANYTHING')).toBe('QAnything');
+    expect(kbProviderLabel('')).toBe('');
+    expect(kbConnectionLabel({ id: '123', displayName: '公司制度库', provider: 'WEKNORA' })).toBe('公司制度库（WeKnora）');
+    expect(kbConnectionLabel({ id: '123', displayName: '知识库连接', provider: '' })).toBe('知识库连接');
+    expect(kbConnectionLabel(null)).toBe('');
+    expect(kbBindingSummary(defaultKbForm())).toBe('未启用知识来源');
+    expect(kbBindingSummary({ ...defaultKbForm(), enabled: true, kbIds: ['kb-1', 'kb-2'] })).toBe(
+      '已启用 · 2 个知识库 · 知识库不可用时继续回答并说明'
+    );
+    expect(kbBindingSummary({ ...defaultKbForm(), enabled: true, kbIds: ['kb-1'], failurePolicy: 'BLOCK' })).toBe(
+      '已启用 · 1 个知识库 · 不回答并提示稍后重试'
+    );
+    expect(expertKbBindingSummary(null)).toBe('');
+    expect(
+      expertKbBindingSummary({ connectionId: 1, kbIds: ['a'], topK: 5, scoreThreshold: 0.3, failurePolicy: 'BLOCK', enabled: true })
+    ).toBe('已启用 · 1 个知识库 · 不回答并提示稍后重试');
   });
 });

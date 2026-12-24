@@ -1,0 +1,542 @@
+/**
+ * 知识库设置分节纯函数（二期之二 WP4A；2026-12-23 重构 Q1-1..Q6-1）。
+ *
+ * 只做界面推导与前端预检（类型 / 大小 / 状态文案 / 轮询判定 / 未保存判断），不替代后端三重校验与权限；
+ * 所有文案与状态按知识库重构板 Q1-1 / Q2-1 / Q3-1 / Q4-1 / Q5-1 / Q6-1 的口径。
+ */
+import type {
+  KbConnectionVo,
+  KbDocumentStatus,
+  KbDocumentVo,
+  KbKnowledgeBaseVo,
+  KbProviderVo,
+  KbTestResultVo,
+  KbTestStatus
+} from '@/api/smartdock/assistant/knowledge';
+
+const NO_CAPS = { available: false, search: false, upload: false, delete: false, autoSync: false, write: false };
+
+/** 5 家固定顺序（与后端 AssistantKbProviderRegistry 一致）：只有 WeKnora 可用，其余即将支持 */
+export const KB_PROVIDER_FALLBACK: readonly KbProviderVo[] = [
+  {
+    type: 'WEKNORA',
+    displayName: 'WeKnora',
+    available: true,
+    availabilityText: '已适配',
+    capabilities: { available: true, search: true, upload: true, delete: true, autoSync: false, write: false }
+  },
+  { type: 'RAGFLOW', displayName: 'RAGFlow', available: false, availabilityText: '即将支持', capabilities: { ...NO_CAPS } },
+  { type: 'MAXKB', displayName: 'MaxKB', available: false, availabilityText: '即将支持', capabilities: { ...NO_CAPS } },
+  {
+    type: 'LANGCHAIN_CHATCHAT',
+    displayName: 'Langchain-Chatchat',
+    available: false,
+    availabilityText: '即将支持',
+    capabilities: { ...NO_CAPS }
+  },
+  {
+    type: 'QANYTHING',
+    displayName: 'QAnything',
+    available: false,
+    availabilityText: '即将支持',
+    capabilities: { ...NO_CAPS }
+  }
+];
+
+/** 远端清单以固定 5 家为准合并；远端多出的家不展示，缺失的家用静态回落 */
+export function mergeKbProviders(remote?: readonly KbProviderVo[] | null): KbProviderVo[] {
+  const list = Array.isArray(remote) ? remote : [];
+  return KB_PROVIDER_FALLBACK.map((base) => {
+    const hit = list.find((p) => String(p.type ?? '').toUpperCase() === base.type);
+    return hit ? { ...base, ...hit, capabilities: hit.capabilities ?? base.capabilities } : { ...base };
+  });
+}
+
+/** 类型下拉下方提示：可切换：WeKnora（已适配）· RAGFlow · MaxKB · Langchain-Chatchat · QAnything（即将支持） */
+export function providerSwitchHint(providers: readonly KbProviderVo[]): string {
+  const ready = providers.filter((p) => p.available).map((p) => `${p.displayName}（${p.availabilityText || '已适配'}）`);
+  const soon = providers.filter((p) => !p.available).map((p) => p.displayName);
+  if (!soon.length) return `可切换：${ready.join(' · ')}`;
+  if (!ready.length) return `可切换：${soon.join(' · ')}（即将支持）`;
+  return `可切换：${ready.join(' · ')}· ${soon.join(' · ')}（即将支持）`;
+}
+
+export type KbConnectionUiStatus =
+  | 'unconfigured'
+  | 'testing'
+  | 'connected'
+  | 'failed'
+  | 'unauthorized'
+  | 'untested'
+  | 'dirty'
+  | 'save-failed';
+
+export function testResultStatus(status: KbTestStatus): KbConnectionUiStatus {
+  if (status === 'CONNECTED') return 'connected';
+  if (status === 'UNAUTHORIZED') return 'unauthorized';
+  if (status === 'UNCONFIGURED') return 'unconfigured';
+  return 'failed';
+}
+
+/** 已保存连接的状态推导：测试中优先；看 lastTestStatus；没测过是未测试 */
+export function connectionStatusFromConn(conn: KbConnectionVo | null | undefined, testing = false): KbConnectionUiStatus {
+  if (testing) return 'testing';
+  if (!conn) return 'unconfigured';
+  if (conn.lastTestStatus === 'CONNECTED') return 'connected';
+  if (conn.lastTestStatus === 'UNAUTHORIZED') return 'unauthorized';
+  if (conn.lastTestStatus === 'FAILED') return 'failed';
+  if (conn.lastTestStatus === 'UNCONFIGURED') return 'unconfigured';
+  return 'untested';
+}
+
+export interface KbConnectionDraft {
+  provider: string;
+  displayName: string;
+  baseUrl: string;
+  workspaceRef: string;
+  apiKey: string;
+  allowPrivateNetwork: boolean;
+}
+
+function trim(v: unknown): string {
+  return String(v ?? '').trim();
+}
+
+function normalizeIds(ids: readonly string[] | null | undefined): string[] {
+  return Array.from(new Set((ids ?? []).map((x) => trim(x)).filter(Boolean))).sort();
+}
+
+/** 连接测试参数指纹：只含会改变「测通结论」的字段（不含连接名称 / 允许范围） */
+export function connectionFingerprint(draft: KbConnectionDraft): string {
+  return JSON.stringify([
+    trim(draft.provider).toUpperCase(),
+    trim(draft.baseUrl),
+    trim(draft.workspaceRef),
+    trim(draft.apiKey),
+    draft.allowPrivateNetwork === true ? '1' : '0'
+  ]);
+}
+
+/** 已保存连接的参数指纹（密钥已存服务端，前端不再持有明文，按空串计） */
+export function savedConnectionFingerprint(conn: KbConnectionVo | null | undefined): string {
+  if (!conn) return '';
+  return connectionFingerprint({
+    provider: conn.provider,
+    displayName: conn.displayName,
+    baseUrl: conn.baseUrl,
+    workspaceRef: conn.workspaceRef,
+    apiKey: '',
+    allowPrivateNetwork: conn.allowPrivateNetwork
+  });
+}
+
+/** 会改变测试结论的输入项是否相对已保存连接发生变化 */
+export function isTestAffectingDirty(conn: KbConnectionVo | null | undefined, draft: KbConnectionDraft): boolean {
+  if (!conn) {
+    return !!(trim(draft.baseUrl) || trim(draft.apiKey) || trim(draft.workspaceRef) || trim(draft.displayName));
+  }
+  return (
+    trim(draft.provider).toUpperCase() !== trim(conn.provider).toUpperCase() ||
+    trim(draft.baseUrl) !== trim(conn.baseUrl) ||
+    trim(draft.workspaceRef) !== trim(conn.workspaceRef) ||
+    trim(draft.apiKey) !== '' ||
+    draft.allowPrivateNetwork !== conn.allowPrivateNetwork
+  );
+}
+
+/** 连接表单（含连接名称）是否相对已保存连接有未保存修改 */
+export function isConnectionFormDirty(conn: KbConnectionVo | null | undefined, draft: KbConnectionDraft): boolean {
+  if (!conn) {
+    return !!(
+      trim(draft.provider) ||
+      trim(draft.displayName) ||
+      trim(draft.baseUrl) ||
+      trim(draft.workspaceRef) ||
+      trim(draft.apiKey)
+    );
+  }
+  return isTestAffectingDirty(conn, draft) || trim(draft.displayName) !== trim(conn.displayName);
+}
+
+/** 允许专家使用的知识库勾选是否相对已保存连接有未保存修改 */
+export function isAllowedDirty(conn: KbConnectionVo | null | undefined, allowedIds: readonly string[]): boolean {
+  if (!conn) return false;
+  const saved = normalizeIds(conn.allowedKbIds);
+  const next = normalizeIds(allowedIds);
+  return saved.length !== next.length || saved.some((id, i) => id !== next[i]);
+}
+
+export interface KbDirtyState {
+  formDirty: boolean;
+  testInvalidated: boolean;
+  allowedDirty: boolean;
+}
+
+export function connectionDirtyState(
+  conn: KbConnectionVo | null | undefined,
+  draft: KbConnectionDraft,
+  allowedIds: readonly string[]
+): KbDirtyState {
+  const testInvalidated = isTestAffectingDirty(conn, draft);
+  return {
+    formDirty: isConnectionFormDirty(conn, draft),
+    testInvalidated,
+    allowedDirty: isAllowedDirty(conn, allowedIds)
+  };
+}
+
+export function hasAnyDirty(dirty: KbDirtyState): boolean {
+  return dirty.formDirty || dirty.testInvalidated || dirty.allowedDirty;
+}
+
+export interface KbStatusInput {
+  conn: KbConnectionVo | null;
+  creating: boolean;
+  testing: boolean;
+  saveError: string;
+  testResult: KbTestResultVo | null;
+  testedFingerprint: string | null;
+  currentFingerprint: string;
+  dirty: KbDirtyState;
+}
+
+/**
+ * 六态 + 未配置的统一状态规则：
+ * 测试中 > 保存失败 > 连接输入改动（旧结果立即失效）> 当前指纹匹配的测试结果 >
+ * 其他未保存修改（仅允许范围 / 连接名称）> 已保存连接状态。
+ */
+export function resolveConnectionUiStatus(input: KbStatusInput): KbConnectionUiStatus {
+  if (input.testing) return 'testing';
+  if (input.saveError) return 'save-failed';
+  const testValid =
+    !!input.testResult && input.testedFingerprint !== null && input.testedFingerprint === input.currentFingerprint;
+  if (testValid) return testResultStatus(input.testResult!.status);
+  if (input.dirty.testInvalidated || input.dirty.formDirty || input.dirty.allowedDirty) return 'dirty';
+  if (!input.conn && !input.creating) return 'unconfigured';
+  if (!input.conn) return 'untested';
+  return connectionStatusFromConn(input.conn, false);
+}
+
+/** 未重测直接保存是否需要二次确认：连接测试参数有改动且当前没有匹配的「测试通过」结果 */
+export function saveNeedsConfirm(
+  conn: KbConnectionVo | null | undefined,
+  draft: KbConnectionDraft,
+  testResult: KbTestResultVo | null,
+  testedFingerprint: string | null,
+  currentFingerprint: string
+): boolean {
+  if (!isTestAffectingDirty(conn, draft)) return false;
+  const connected =
+    !!testResult &&
+    testResult.status === 'CONNECTED' &&
+    testedFingerprint !== null &&
+    testedFingerprint === currentFingerprint;
+  return !connected;
+}
+
+export interface KbConnectionBadge {
+  text: string;
+  tone: 'neutral' | 'info' | 'success' | 'danger' | 'warning';
+}
+
+/** 状态徽标用文字标识，不仅靠颜色 */
+export function connectionBadge(status: KbConnectionUiStatus): KbConnectionBadge {
+  switch (status) {
+    case 'testing':
+      return { text: '测试中', tone: 'info' };
+    case 'connected':
+      return { text: '连接正常', tone: 'success' };
+    case 'failed':
+      return { text: '连接失败', tone: 'danger' };
+    case 'unauthorized':
+      return { text: '未授权', tone: 'danger' };
+    case 'untested':
+      return { text: '未测试', tone: 'neutral' };
+    case 'dirty':
+      return { text: '有未保存修改', tone: 'warning' };
+    case 'save-failed':
+      return { text: '保存失败', tone: 'danger' };
+    default:
+      return { text: '未配置', tone: 'neutral' };
+  }
+}
+
+export interface KbBannerInput {
+  status: KbConnectionUiStatus;
+  dirty?: KbDirtyState;
+  creating?: boolean;
+  providerName?: string;
+  testResult?: KbTestResultVo | null;
+  lastTestMessage?: string | null;
+  lastTestAt?: string | null;
+  allowedCount?: number | null;
+  saveError?: string;
+  now?: Date;
+}
+
+export interface KbStatusBanner {
+  tone: 'info' | 'success' | 'danger' | 'warning' | 'muted';
+  icon: string;
+  text: string;
+  action: 'retry' | 'change-key' | null;
+  right: string;
+}
+
+/** 单状态条：六种状态 + 未授权 + 表单里测试返回未配置 */
+export function connectionBannerView(input: KbBannerInput): KbStatusBanner | null {
+  const { status, testResult } = input;
+  if (status === 'testing') {
+    return {
+      tone: 'info',
+      icon: 'loader-circle',
+      text: '正在测试连接…（最多等 3 秒）',
+      action: null,
+      right: ''
+    };
+  }
+  if (status === 'save-failed') {
+    return {
+      tone: 'danger',
+      icon: 'warn',
+      text: `保存失败 · ${input.saveError || '请稍后重试'}`,
+      action: null,
+      right: ''
+    };
+  }
+  if (status === 'dirty') {
+    const dirty = input.dirty;
+    if (input.creating) {
+      return {
+        tone: 'warning',
+        icon: 'warn',
+        text: '未测试 · 保存前请先测试连接',
+        action: null,
+        right: '保存前请重新测试'
+      };
+    }
+    if (dirty?.testInvalidated) {
+      return {
+        tone: 'warning',
+        icon: 'warn',
+        text: '有未保存修改 · 上次测试结果已失效',
+        action: null,
+        right: '保存前请重新测试'
+      };
+    }
+    if (dirty?.allowedDirty && !dirty.formDirty) {
+      return {
+        tone: 'warning',
+        icon: 'warn',
+        text: '有未保存修改 · 允许专家使用的知识库尚未保存',
+        action: null,
+        right: '保存后生效'
+      };
+    }
+    return {
+      tone: 'warning',
+      icon: 'warn',
+      text: '有未保存修改 · 尚未保存',
+      action: null,
+      right: '保存后生效'
+    };
+  }
+  if (status === 'connected') {
+    const parts: string[] = [];
+    if (input.providerName) parts.push(input.providerName);
+    parts.push('连接正常');
+    if (testResult && testResult.durationMs !== null && testResult.durationMs !== undefined) {
+      parts.push(`检索延迟 ${testResult.durationMs} ms`);
+    }
+    if (input.allowedCount !== null && input.allowedCount !== undefined) {
+      parts.push(`已允许 ${input.allowedCount} 个知识库`);
+    }
+    const time = formatTestTime(input.lastTestAt, input.now);
+    return {
+      tone: 'success',
+      icon: 'check-circle',
+      text: parts.join(' · '),
+      action: null,
+      right: time ? `最后检查 ${time}` : ''
+    };
+  }
+  if (status === 'untested') {
+    return {
+      tone: 'muted',
+      icon: 'circle',
+      text: '未测试 · 上次保存后还没测试',
+      action: null,
+      right: ''
+    };
+  }
+  if (status === 'failed') {
+    const msg = testResult?.message || input.lastTestMessage || '无法访问服务地址（超时或网络不通）';
+    return {
+      tone: 'danger',
+      icon: 'warn',
+      text: `连接失败 · ${msg}`,
+      action: 'retry',
+      right: ''
+    };
+  }
+  if (status === 'unauthorized') {
+    const msg = testResult?.message || input.lastTestMessage || '密钥无效或没有检索权限（401）';
+    return {
+      tone: 'danger',
+      icon: 'warn',
+      text: `未授权 · ${msg}`,
+      action: 'change-key',
+      right: ''
+    };
+  }
+  if (status === 'unconfigured' && testResult && testResult.status === 'UNCONFIGURED') {
+    return {
+      tone: 'danger',
+      icon: 'warn',
+      text: `未配置 · ${testResult.message || '请先填写服务地址和 API Key'}`,
+      action: null,
+      right: ''
+    };
+  }
+  return null;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** 最后检查时间：今天 14:20 / 昨天 09:05 / 2026-12-20 08:30；解析不了原样返回 */
+export function formatTestTime(raw: string | null | undefined, now: Date = new Date()): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s);
+  if (!m) return s;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const hh = m[4];
+  const mm = m[5];
+  const sameDay = (dt: Date) => dt.getFullYear() === y && dt.getMonth() + 1 === mo && dt.getDate() === d;
+  if (sameDay(now)) return `今天 ${hh}:${mm}`;
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (sameDay(yesterday)) return `昨天 ${hh}:${mm}`;
+  return `${y}-${pad2(mo)}-${pad2(d)} ${hh}:${mm}`;
+}
+
+/** 表单最小校验：服务地址必填且 http/https；新连接必须填 API Key，已有密钥可留空 */
+export function connectionFormError(form: { baseUrl: string; apiKey: string }, hasSavedKey: boolean): string {
+  const baseUrl = String(form.baseUrl ?? '').trim();
+  if (!baseUrl) return '请填写服务地址';
+  if (!/^https?:\/\//i.test(baseUrl)) return '服务地址需以 http:// 或 https:// 开头';
+  if (!String(form.apiKey ?? '').trim() && !hasSavedKey) return '请填写 API Key';
+  return '';
+}
+
+export const KB_MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const KB_ACCEPT_EXTENSIONS = ['.pdf', '.docx', '.doc', '.md'] as const;
+export const KB_ACCEPT_ATTR =
+  '.pdf,.docx,.doc,.md,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown';
+
+/** 前端预检（只做提示，不替代后端扩展名 + MIME + 文件头三重校验与 50 MB 硬限） */
+export function validateKbFile(file: { name: string; size: number }): string {
+  const name = String(file?.name ?? '').toLowerCase();
+  const dot = name.lastIndexOf('.');
+  const ext = dot >= 0 ? name.slice(dot) : '';
+  if (!(KB_ACCEPT_EXTENSIONS as readonly string[]).includes(ext)) return '仅支持 PDF / Word / Markdown 文件';
+  if (Number(file?.size ?? 0) > KB_MAX_FILE_BYTES) return '单个文件不能超过 50 MB';
+  return '';
+}
+
+export function documentStatusText(status: KbDocumentStatus): string {
+  if (status === 'UPLOADING') return '上传中';
+  if (status === 'PARSING') return '解析中';
+  if (status === 'READY') return '已就绪';
+  return '解析失败';
+}
+
+export function documentStatusTone(status: KbDocumentStatus): 'info' | 'success' | 'danger' {
+  if (status === 'READY') return 'success';
+  if (status === 'FAILED') return 'danger';
+  return 'info';
+}
+
+export function isDocumentInProgress(status: KbDocumentStatus): boolean {
+  return status === 'UPLOADING' || status === 'PARSING';
+}
+
+/** 只有存在上传中 / 解析中的文档才需要定时刷新；全部就绪或失败就停表 */
+export function shouldPollDocuments(docs: readonly Pick<KbDocumentVo, 'uploadStatus'>[]): boolean {
+  return docs.some((d) => isDocumentInProgress(d.uploadStatus));
+}
+
+export const KB_DOCUMENT_POLL_INTERVAL_MS = 3000;
+
+/** 失败原因行：有后端原因用原因；有外部文档编号可重试解析，没有就只能删除后重传 */
+export function failedDocReason(doc: Pick<KbDocumentVo, 'errorMessage' | 'externalDocId'>): string {
+  const reason = String(doc?.errorMessage ?? '').trim() || '文件可能已损坏或格式不受支持';
+  if (!String(doc?.externalDocId ?? '').trim()) {
+    return `解析失败：${reason}；请删除后重新上传。`;
+  }
+  return `解析失败：${reason}；点「重试」重新解析，或删除后换一份。`;
+}
+
+export function toggleKbId(ids: readonly string[], id: string, checked: boolean): string[] {
+  const key = String(id ?? '').trim();
+  if (!key) return [...ids];
+  if (checked) return ids.includes(key) ? [...ids] : [...ids, key];
+  return ids.filter((x) => x !== key);
+}
+
+/** 当前查看的知识库：优先保留已选行；否则第一个允许专家使用的库；再否则第一个库 */
+export function resolveCurrentKbId(
+  kbs: readonly KbKnowledgeBaseVo[],
+  preferredId: string | null | undefined,
+  allowedIds: readonly string[] = []
+): string {
+  const preferred = trim(preferredId);
+  if (preferred && kbs.some((k) => k.id === preferred)) return preferred;
+  for (const id of allowedIds) {
+    if (kbs.some((k) => k.id === id)) return id;
+  }
+  return kbs.length ? kbs[0].id : '';
+}
+
+/** 上传目标：只认当前查看的知识库；当前库不在列表里就返回空（不再自动猜第一个库） */
+export function uploadTargetKbId(currentKbId: string | null | undefined, kbs: readonly KbKnowledgeBaseVo[]): string {
+  const id = trim(currentKbId);
+  return id && kbs.some((k) => k.id === id) ? id : '';
+}
+
+export function kbNamesFromList(kbs: readonly KbKnowledgeBaseVo[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const kb of kbs) {
+    const id = String(kb.id ?? '').trim();
+    const name = String(kb.name ?? '').trim();
+    if (id && name) out[id] = name;
+  }
+  return out;
+}
+
+/** 上传返回的文档按 id 合并：已有则替换，没有则放最前 */
+export function mergeUploadedDocument(list: readonly KbDocumentVo[], doc: KbDocumentVo): KbDocumentVo[] {
+  const key = String(doc.id);
+  if (list.some((d) => String(d.id) === key)) {
+    return list.map((d) => (String(d.id) === key ? doc : d));
+  }
+  return [doc, ...list];
+}
+
+/** 成员只读摘要：按允许的知识库列出名称与文档数（拿不到份数用 —） */
+export function memberKbSummary(
+  conn: KbConnectionVo | null | undefined,
+  counts: Record<string, number | null> = {}
+): { names: string; total: number | null; detail: string } {
+  if (!conn) return { names: '', total: null, detail: '' };
+  const ids = normalizeIds(conn.allowedKbIds);
+  const names = ids.map((id) => conn.kbNames?.[id] || id);
+  const known = ids.map((id) => counts[id]).filter((n): n is number => typeof n === 'number' && n >= 0);
+  const total = known.length === ids.length ? known.reduce((a, b) => a + b, 0) : null;
+  const detail = ids
+    .map((id, i) => `${names[i]} ${typeof counts[id] === 'number' ? `${counts[id]} 份` : '—'}`)
+    .join(' · ');
+  return { names: names.join('、'), total, detail };
+}

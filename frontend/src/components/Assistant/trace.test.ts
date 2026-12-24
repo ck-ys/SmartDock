@@ -20,6 +20,7 @@ describe('轨迹行：工具类别', () => {
     expect(toolCategory('query_my_todos')).toBe('read');
     expect(toolCategory('read_file')).toBe('read');
     expect(toolCategory('web_search')).toBe('read');
+    expect(toolCategory('knowledge_search')).toBe('read');
   });
 
   it('未知 / 空名走其它，不硬塞进三类', () => {

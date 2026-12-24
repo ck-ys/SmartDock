@@ -17,6 +17,7 @@ export type SettingsSearchSection =
   | 'skills'
   | 'tools'
   | 'mcp'
+  | 'knowledge'
   | 'audit'
   | 'runtime';
 
@@ -50,6 +51,7 @@ export const SETTINGS_SECTION_LABEL: Record<SettingsSearchSection, string> = {
   skills: '技能',
   tools: '工具',
   mcp: 'MCP',
+  knowledge: '知识库',
   audit: '审计',
   runtime: '沙箱环境'
 };
@@ -208,6 +210,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     title: 'MCP',
     desc: '外部服务（MCP）给助手带来的额外能力；平台级配置，管理员可注册、启停与删除，成员只读可见',
     keywords: 'mcp 外部 服务 注册 连接 平台级 只读 能力中心'
+  },
+  {
+    id: 'cap-knowledge',
+    section: 'knowledge',
+    title: '知识库',
+    desc: '连接外部知识库（WeKnora），选择允许专家使用的知识库，并在本页上传、查看解析状态或删除文档',
+    keywords: 'knowledge kb 知识库 外接 连接 WeKnora RAGFlow MaxKB Langchain-Chatchat QAnything API Key 工作空间 文档 上传 解析 删除 重试'
   },
   {
     id: 'cap-audit',

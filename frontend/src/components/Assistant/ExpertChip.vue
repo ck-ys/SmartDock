@@ -8,8 +8,8 @@
     @keydown.backspace.stop.prevent="onRemove"
     @keydown.delete.stop.prevent="onRemove"
   >
-    <span class="ec-av" :style="{ background: expertAvatarBg(selectedExpert.color) }">
-      <span class="ec-initial" aria-hidden="true">{{ expertInitial(selectedExpert.name) }}</span>
+    <span class="ec-av">
+      <ExpertAvatar :name="selectedExpert.name" :color="selectedExpert.color" :icon="selectedExpert.icon" :size="16" round />
       <button type="button" class="ec-x" :aria-label="`移除专家 ${selectedExpert.name}`" @click.stop="onRemove">
         <IconSpan name="x" :size="10" />
       </button>
@@ -20,16 +20,16 @@
 
 <script setup lang="ts">
 /**
- * 输入区左上角专家头像标签（2026-12-21 工单 C）：
- * 16px 圆形头像（专家 color 渐变 + 名称首字）+ 名称（最大 240px 省略号），主色文字、静息无底色、行高 24px。
+ * 输入区左上角专家头像标签（2026-12-21 工单 C；2026-12-22 专家二期 Q1-1 接入可自定义图标）：
+ * 16px 圆形头像（ExpertAvatar：专家 color 渐变 + 图标或名称首字）+ 名称（最大 240px 省略号），主色文字、静息无底色、行高 24px。
  * 悬停 / 聚焦：浅蓝底，头像换成 × 按钮（aria-label「移除专家 X」）；光标在标签后（输入框开头）按 Backspace 也清除。
- * 手机档头像 14px、名称最大 180px。
+ * 手机档名称最大 180px。
  * 已有会话里点 ×：先确认「换专家会新开一个会话」，确认后回新任务并清除；取消则不变。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import IconSpan from './IconSpan.vue';
-import { expertAvatarBg, expertInitial } from '@/api/smartdock/assistant/expert';
+import ExpertAvatar from './ExpertAvatar.vue';
 import {
   expertInConversation,
   runNewTask,
@@ -114,19 +114,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocKey));
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  color: var(--el-color-white);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-}
-
-.ec-initial {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .ec-x {
@@ -146,9 +133,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocKey));
   cursor: pointer;
 }
 
-.expert-chip:hover .ec-initial,
-.expert-chip:focus-within .ec-initial {
-  display: none;
+/* 悬停 / 聚焦：头像内容让位给 × 按钮，彩色底保留 */
+.expert-chip:hover .ec-av :deep(.ea > *),
+.expert-chip:focus-within .ec-av :deep(.ea > *) {
+  visibility: hidden;
 }
 
 .expert-chip:hover .ec-x,
@@ -164,18 +152,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocKey));
 }
 
 @media (max-width: 640px) {
-  .ec-av {
-    width: 14px;
-    height: 14px;
-  }
   .ec-x {
-    width: 14px;
-    height: 14px;
-    /* 透明点击扩展层：14 + 5×2 = 24×24 命中区，不压到右侧名称文字 */
+    width: 16px;
+    height: 16px;
+    /* 透明点击扩展层：16 + 4×2 = 24×24 命中区，不压到右侧名称文字 */
     &::after {
       content: '';
       position: absolute;
-      inset: -5px;
+      inset: -4px;
     }
   }
   .ec-name {

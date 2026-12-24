@@ -15,6 +15,7 @@ export type SettingsSectionKey =
   | 'skills'
   | 'tools'
   | 'mcp'
+  | 'knowledge'
   | 'audit'
   | 'runtime';
 
@@ -31,13 +32,14 @@ export const ALL_SETTINGS_SECTIONS: readonly SettingsSectionKey[] = [
   'skills',
   'tools',
   'mcp',
+  'knowledge',
   'audit',
   'runtime'
 ];
 
 export const CAPABILITY_SECTIONS = ['skills', 'tools', 'mcp', 'audit'] as const;
 
-const COMPANY_SECTIONS = new Set<SettingsSectionKey>(['subagents', 'behavior', 'skills', 'tools', 'mcp', 'audit', 'model']);
+const COMPANY_SECTIONS = new Set<SettingsSectionKey>(['subagents', 'behavior', 'skills', 'tools', 'mcp', 'knowledge', 'audit', 'model']);
 const TENANT_SECTIONS = new Set<SettingsSectionKey>(['tenant', 'deployment', 'runtime']);
 
 export function isSettingsSection(value: unknown): value is SettingsSectionKey {

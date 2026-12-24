@@ -470,9 +470,10 @@
       <gate-card v-if="showGate" @ok="onGateOk" />
 
       <!-- 统计面板（DP-3：会话页=全屏形态，对齐原型 statdock 挂 fp-main 右上）
-           Q10-1：工作台要 1:1 对齐 ZCode 聊天列宽（1152 / 输入 1136 / 正文 1104），
+           2026-12-22 视觉改版后工作台列宽以 agentColMax 为准（会话 856 / 输入与正文 840；
+           旧 Q10-1 的 1152 / 1136 / 1104 口径已作废）。
            ZCode 没有右侧常驻统计条；工作台的待办/文件/活跃已由胶囊行承接，
-           这里在 agent 变体不挂统计面板，避免它写 --sp-strip 把列宽挤成 1024。 -->
+           这里在 agent 变体不挂统计面板，避免它写 --sp-strip 把列宽挤窄。 -->
       <stat-panel
         v-if="state.turns.length > 0 && variant !== 'agent'"
         :turn="cur()"
@@ -1486,8 +1487,8 @@ async function onFpRestore() {
 const agEmpty = computed(
   () => props.variant === 'agent' && !selected.value && state.turns.length === 0 && !state.sending && state.queue.length === 0
 );
-/** Q10-1：工作台列宽照 ZCode——草稿/空态 672，进入会话（有轮次）1152；输入壳再内缩 8px 得 1136 */
-const agentColMax = computed(() => (state.turns.length > 0 ? 1152 : 672));
+/** 2026-12-22 视觉改版：工作台列宽——草稿/空态 672，进入会话（有轮次）856；输入壳/正文同宽 840 */
+const agentColMax = computed(() => (state.turns.length > 0 ? 856 : 672));
 /** 左栏底部当前用户：首字圆标（与聊天气泡同口径）+ 身份。
  *  角色只从真实角色码翻译（superadmin→管理员，其余→成员）；昵称本身就叫「管理员」时不再重复，
  *  退回账号名。这里刻意不取租户名——/agent 是独立分区，不经业务壳，tenantName 不会加载，
@@ -3611,22 +3612,31 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
          留着还会多一条档外字面量（令牌门禁抓的就是这种） */
       background: transparent;
     }
-    /* Q10-1（照 ZCode 几何）：输入 dock 左右只留 8px（会话列 1152 → 输入壳 1136）；
-       轮正文再内缩 24px（→ 1104）；空态草稿列 672 不变 */
+    /* 2026-12-22 视觉改版：工作台会话阅读列收窄到 840（会话列 856，输入壳/正文同宽），
+       空态草稿列 672 不变；长答案不再横跨整块面板 */
     :deep(.dcs-comp.full) {
       padding: 8px 8px 16px;
     }
     .main.ag-has-turns :deep(.dcs-comp.full .box) {
-      max-width: calc(var(--dcs-col-max, 1152px) - 16px);
+      max-width: calc(var(--dcs-col-max, 856px) - 16px);
     }
     .main.ag-has-turns :deep(.dcs-comp.full .queue-bar) {
-      max-width: calc(var(--dcs-col-max, 1152px) - 16px);
+      max-width: calc(var(--dcs-col-max, 856px) - 16px);
     }
     :deep(.dcs-flow.full) {
-      padding: 24px 24px 16px;
+      padding: 28px 24px 16px;
     }
     .main.ag-has-turns :deep(.dcs-flow.full > *:not(.tobot):not(.rail)) {
-      max-width: calc(var(--dcs-col-max, 1152px) - 48px);
+      max-width: calc(var(--dcs-col-max, 856px) - 16px);
+    }
+    .main.ag-has-turns :deep(.dcs-flow.full) {
+      gap: 16px;
+    }
+    .main.ag-has-turns :deep(.dcs-turn .bub) {
+      line-height: 1.8;
+    }
+    .main.ag-has-turns :deep(.dcs-turn .bub .md p) {
+      margin-bottom: 10px;
     }
     .ws-caps {
       padding: 0 8px 8px;
@@ -4290,7 +4300,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
   align-items: center;
   gap: 8px;
   width: calc(100% - 16px);
-  max-width: calc(var(--dcs-col-max, 1152px) - 16px);
+  max-width: calc(var(--dcs-col-max, 856px) - 16px);
   margin: 0 auto 8px;
   padding: 9px 10px 9px 12px;
   border: 0.5px solid var(--color-border, var(--dcs-border-color-light));

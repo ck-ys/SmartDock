@@ -404,10 +404,25 @@ export function renderMd(text: string): string {
  * 2026-11-09 代码席 P2 回修：标签本身也要单独切出来原样保留——否则
  * 表格 cell 的 title="…[1]…"、dcs-link 的 title、data-chart 里的 [3] 会被塞进
  * <span class="refn" …> 把属性串截断（引号提前闭合），属性值被写坏、图表解析失败。
+ * 外接知识库（2026-12-23）：除数字上限外可传「已知编号集合」（index 可能不连续），
+ * 只包集合内编号，未知编号保持纯文本不做死链。
  */
-export function linkRefs(html: string, max: number): string {
-  if (!max || !html) {
+export function linkRefs(html: string, max: number | Iterable<number>): string {
+  if (!html) {
     return html;
+  }
+  let allow: (n: number) => boolean;
+  if (typeof max === 'number') {
+    if (!max || max <= 0) {
+      return html;
+    }
+    allow = (n) => n >= 1 && n <= max;
+  } else {
+    const set = max instanceof Set ? max : new Set(max);
+    if (set.size === 0) {
+      return html;
+    }
+    allow = (n) => set.has(n);
   }
   return html
     .split(/(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<[^>]*>)/i)
@@ -418,7 +433,7 @@ export function linkRefs(html: string, max: number): string {
       }
       return seg.replace(/\[(\d{1,2})\]/g, (m, d: string) => {
         const n = Number(d);
-        return n >= 1 && n <= max ? `<span class="refn" data-ref="${n}" title="第 ${n} 条来源">[${n}]</span>` : m;
+        return allow(n) ? `<span class="refn" data-ref="${n}" title="第 ${n} 条来源">[${n}]</span>` : m;
       });
     })
     .join('');

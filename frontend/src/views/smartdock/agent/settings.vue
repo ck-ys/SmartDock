@@ -542,7 +542,17 @@
           <SettingsBehaviorPanel :scope="scope" :scope-epoch="scopeEpoch" :can-edit="canManageBehavior" />
         </section>
 
-        <!-- ============ 智能体六项（Q1-1 / Q7-1 + 2026-12-19 子智能体批）：子智能体/行为与工具/沙箱环境/技能/工具/MCP 都是一级分节 ============ -->
+        <!-- ============ 知识库（2026-12-23 外接知识库批 Q1-1）：连接表单 + 允许专家使用的知识库 + 文档卡 ============ -->
+        <section
+          v-else-if="section === 'knowledge'"
+          class="set-sheet embed-sheet"
+          aria-label="知识库"
+          data-set-row="cap-knowledge"
+        >
+          <KnowledgePanel :scope="scope" :scope-epoch="scopeEpoch" :can-manage="canManageKnowledge" />
+        </section>
+
+        <!-- ============ 智能体七项（Q1-1 / Q7-1 + 2026-12-19 子智能体批 + 2026-12-23 外接知识库批）：子智能体/行为与工具/知识库/沙箱环境/技能/工具/MCP 都是一级分节 ============ -->
         <section v-else-if="section === 'runtime'" class="set-sheet runtime-sheet" aria-label="沙箱环境">
           <div class="gen-head">
             <h1>沙箱环境</h1>
@@ -628,7 +638,7 @@
 /**
  * 工作台设置页（Q2/Q3/Q4/Q5/Q6/Q7/Q17 设置作用域）。
  *
- * - 真路由 /agent/settings 唯一设置壳：部署形态 / 技能 / 工具 / MCP / 审计 / 记忆 / 修改密码都在壳内完成；
+ * - 真路由 /agent/settings 唯一设置壳：部署形态 / 技能 / 工具 / MCP / 知识库 / 审计 / 记忆 / 修改密码都在壳内完成；
  * - 顶部三段切换：个人 / 团队·公司 / 租户（Solo 隐藏团队·公司）；切换走 scopeContext.switchScope（默认 keep、
  *   取消旧作用域在途请求、epoch 丢弃迟到结果），切到目标作用域按新作用域重新加载，切走不弹窗；
  * - 分作用域场景（上次分节）按 tenantId:userId:scope 保存，切回自动回上次现场；
@@ -667,6 +677,7 @@ import SettingsCapabilityPanel from './SettingsCapabilityPanel.vue';
 import SettingsAgentCapabilitySkeleton from './SettingsAgentCapabilitySkeleton.vue';
 import SettingsSubagentList from './settingsCapability/SettingsSubagentList.vue';
 import SettingsBehaviorPanel from './settingsCapability/SettingsBehaviorPanel.vue';
+import KnowledgePanel from './knowledge/KnowledgePanel.vue';
 import SettingsSandboxPanel from './runtime/SettingsSandboxPanel.vue';
 import { dropSkillDraft } from '@/views/smartdock/assistant/caps/skillDraftStash';
 import { broadcastMemoryPref, subscribeMemoryPref } from '@/views/smartdock/assistant/memory/memoryPrefSync';
@@ -802,6 +813,7 @@ const SECTION_LABEL: Record<SettingsSectionKey, string> = {
   skills: '技能',
   tools: '工具',
   mcp: 'MCP',
+  knowledge: '知识库',
   audit: '审计',
   runtime: '沙箱环境'
 };
@@ -889,6 +901,10 @@ const canManageSubagents = computed(() =>
 const canManageBehavior = computed(() =>
   canManageAgentSection('behavior', { ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })
 );
+/** 知识库连接写接口只认 assistant:config（与后端同口径）；成员只读可见 */
+const canManageKnowledge = computed(() =>
+  canManageAgentSection('knowledge', { ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })
+);
 const agentCapSection = computed<'skills' | 'tools' | 'mcp'>(() =>
   section.value === 'skills' || section.value === 'tools' || section.value === 'mcp' ? section.value : 'skills'
 );
@@ -938,7 +954,7 @@ function defaultSectionForScope(target: ScopeKey): SettingsSectionKey {
 }
 
 function isSectionAllowedFor(target: ScopeKey, key: SettingsSectionKey): boolean {
-  // 设置页固定个人壳：个人四项 + 智能体六项按各自口径放行（成员只读可见沙箱环境等）
+  // 设置页固定个人壳：个人四项 + 智能体七项按各自口径放行（成员只读可见沙箱环境等）
   if (resolveSettingsRouteSection(key) === key) return target === 'personal';
   if (sectionScope(key, deployStore.mode) !== target) return false;
   if (key === 'runtime' && effectiveRuntimeAccess.value === 'hidden') return false;
@@ -1021,7 +1037,7 @@ async function onClearScopeCache() {
  */
 let pendingRouteSync: (() => void) | null = null;
 
-/** 分节状态跟地址：设置页接受个人四项 + 智能体六项（?s=subagents|behavior|runtime|skills|tools|mcp 可直达）；其余旧地址落「常规」 */
+/** 分节状态跟地址：设置页接受个人四项 + 智能体七项（?s=subagents|behavior|skills|tools|mcp|knowledge|runtime 可直达）；其余旧地址落「常规」 */
 function syncFromRoute(rawS: unknown) {
   const next = resolveSettingsRouteSection(rawS);
   if (next !== section.value) section.value = next;
@@ -1078,7 +1094,7 @@ function goSection(key: SettingsSectionKey, targetScope?: ScopeKey) {
   if (!isSettingsSection(key)) return;
   // 用户已经手动切了：之前因形态未加载而记下的地址意图作废
   pendingRouteSync = null;
-  // 个人四项与智能体六项都挂在固定个人壳里；其余旧管理分节仍按原作用域归属
+  // 个人四项与智能体七项都挂在固定个人壳里；其余旧管理分节仍按原作用域归属
   const own = resolveSettingsRouteSection(key) === key ? 'personal' : targetScope ?? sectionScope(key, deployStore.mode);
   const nextScope = scopeOptions.value.includes(own) ? own : 'personal';
   if (nextScope !== scope.value) {
@@ -1302,7 +1318,8 @@ const VISIBLE_SEARCH_SECTIONS = new Set([
   'behavior',
   'skills',
   'tools',
-  'mcp'
+  'mcp',
+  'knowledge'
 ]);
 const searchResults = computed(() =>
   filterSettingsSearch(searchQuery.value, SETTINGS_SEARCH_INDEX, {
@@ -2723,6 +2740,13 @@ onBeforeUnmount(() => {
 }
 .gen-scroll {
   padding: 0 24px 24px;
+}
+/* 2026-12-22 视觉改版：常规类分节（常规/外观/账号安全/模型/租户）内容列收在 1040，长行不跨整块面板 */
+.set-sheet.general > .gen-head,
+.set-sheet.general > .gen-scroll {
+  width: 100%;
+  max-width: 1040px;
+  box-sizing: border-box;
 }
 .gen-card {
   margin-top: 12px;

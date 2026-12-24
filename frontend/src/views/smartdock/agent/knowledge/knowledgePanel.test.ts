@@ -1,0 +1,796 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp, h, nextTick, type App } from 'vue';
+
+const kbApi = vi.hoisted(() => ({
+  listKbProviders: vi.fn(),
+  getKbConnection: vi.fn(),
+  saveKbConnection: vi.fn(),
+  testKbConnection: vi.fn(),
+  listKbKnowledgeBases: vi.fn(),
+  listKbDocuments: vi.fn(),
+  uploadKbDocument: vi.fn(),
+  retryKbDocument: vi.fn(),
+  deleteKbDocument: vi.fn()
+}));
+
+vi.mock('@/utils/request', () => ({ default: vi.fn() }));
+vi.mock('@/api/smartdock/assistant/knowledge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/smartdock/assistant/knowledge')>();
+  return { ...actual, ...kbApi };
+});
+
+const ep = vi.hoisted(() => ({
+  ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+  ElMessageBox: { confirm: vi.fn() }
+}));
+vi.mock('element-plus', () => ep);
+
+import KnowledgePanel from './KnowledgePanel.vue';
+
+const PROVIDERS = [
+  {
+    type: 'WEKNORA',
+    displayName: 'WeKnora',
+    available: true,
+    availabilityText: '已适配',
+    capabilities: { available: true, search: true, upload: true, delete: true, autoSync: false, write: false }
+  },
+  {
+    type: 'RAGFLOW',
+    displayName: 'RAGFlow',
+    available: false,
+    availabilityText: '即将支持',
+    capabilities: { available: false, search: false, upload: false, delete: false, autoSync: false, write: false }
+  },
+  {
+    type: 'MAXKB',
+    displayName: 'MaxKB',
+    available: false,
+    availabilityText: '即将支持',
+    capabilities: { available: false, search: false, upload: false, delete: false, autoSync: false, write: false }
+  },
+  {
+    type: 'LANGCHAIN_CHATCHAT',
+    displayName: 'Langchain-Chatchat',
+    available: false,
+    availabilityText: '即将支持',
+    capabilities: { available: false, search: false, upload: false, delete: false, autoSync: false, write: false }
+  },
+  {
+    type: 'QANYTHING',
+    displayName: 'QAnything',
+    available: false,
+    availabilityText: '即将支持',
+    capabilities: { available: false, search: false, upload: false, delete: false, autoSync: false, write: false }
+  }
+];
+
+const CONN = {
+  configured: true,
+  id: 100,
+  provider: 'WEKNORA',
+  providerDisplayName: 'WeKnora',
+  displayName: '公司制度库',
+  baseUrl: 'http://8.8.8.8:18080',
+  workspaceRef: 'ws-demo-01',
+  authType: 'API_KEY',
+  credentialMask: 'sk-****1234',
+  allowedKbIds: ['kb-1', 'kb-2'],
+  kbNames: { 'kb-1': '制度手册', 'kb-2': '合同模板' },
+  timeoutMs: 3000,
+  enabled: true,
+  allowPrivateNetwork: false,
+  lastTestStatus: 'CONNECTED',
+  lastTestAt: '2026-12-23 14:20:00',
+  lastTestMessage: '连接成功'
+};
+
+const KBS = [
+  { id: 'kb-1', name: '制度手册', documentCount: 48 },
+  { id: 'kb-2', name: '合同模板', documentCount: 23 },
+  { id: 'kb-3', name: '产品说明', documentCount: 16 }
+];
+
+function makeDoc(over: Record<string, unknown> = {}) {
+  return {
+    id: 1,
+    kbId: 'kb-1',
+    externalDocId: 'doc-1',
+    fileName: '员工手册2026.pdf',
+    mimeType: 'application/pdf',
+    sizeBytes: 1024,
+    connectionId: 100,
+    uploadStatus: 'READY',
+    errorMessage: null,
+    createTime: '2026-12-23 14:00:00',
+    updateTime: '2026-12-23 14:00:00',
+    ...over
+  };
+}
+
+const DOCS_KB1 = [
+  makeDoc(),
+  makeDoc({ id: 2, externalDocId: 'doc-2', fileName: '考勤与休假制度.docx', uploadStatus: 'PARSING' })
+];
+const DOCS_KB2 = [makeDoc({ id: 3, kbId: 'kb-2', externalDocId: 'doc-3', fileName: '合同模板2026.docx' })];
+
+let app: App | null = null;
+let host: HTMLElement | null = null;
+
+async function flush(times = 12): Promise<void> {
+  for (let i = 0; i < times; i++) {
+    await Promise.resolve();
+    await nextTick();
+  }
+}
+
+function textOf(root: HTMLElement): string {
+  return (root.textContent ?? '').replace(/\s+/g, ' ');
+}
+
+function buttonByText(root: HTMLElement, label: string): HTMLButtonElement | null {
+  const all = Array.from(root.querySelectorAll('button'));
+  return (all.find((b) => (b.textContent ?? '').replace(/\s+/g, ' ').trim().includes(label)) as HTMLButtonElement) ?? null;
+}
+
+function setValue(el: HTMLInputElement | HTMLSelectElement, value: string, eventName = 'input'): void {
+  el.value = value;
+  el.dispatchEvent(new Event(eventName, { bubbles: true }));
+}
+
+function pickFile(root: HTMLElement, file: File): void {
+  const input = root.querySelector('input.kp-file-input') as HTMLInputElement;
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+async function mount(props: Record<string, unknown> = {}): Promise<HTMLElement> {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  app = createApp({
+    render: () => h(KnowledgePanel, { scope: 'personal', scopeEpoch: 1, canManage: true, ...props })
+  });
+  app.mount(host);
+  await flush();
+  return host;
+}
+
+function unmount(): void {
+  app?.unmount();
+  app = null;
+  host?.remove();
+  host = null;
+  document.body.innerHTML = '';
+}
+
+function openConnectionForm(root: HTMLElement): void {
+  const fold = root.querySelector('.kp-fold') as HTMLElement;
+  fold.click();
+}
+
+function openAdvanced(root: HTMLElement): void {
+  (root.querySelector('.kp-adv-toggle') as HTMLButtonElement).click();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  kbApi.listKbProviders.mockResolvedValue(PROVIDERS.map((p) => ({ ...p, capabilities: { ...p.capabilities } })));
+  kbApi.getKbConnection.mockResolvedValue({ ...CONN, allowedKbIds: [...CONN.allowedKbIds], kbNames: { ...CONN.kbNames } });
+  kbApi.listKbKnowledgeBases.mockResolvedValue(KBS.map((k) => ({ ...k })));
+  kbApi.listKbDocuments.mockImplementation(async (kbId?: string | null) => {
+    if (kbId === 'kb-2') return DOCS_KB2.map((d) => ({ ...d }));
+    if (kbId === 'kb-3') return [];
+    return DOCS_KB1.map((d) => ({ ...d }));
+  });
+  kbApi.testKbConnection.mockResolvedValue({
+    status: 'CONNECTED',
+    message: '连接成功',
+    durationMs: 412,
+    testTicket: 'ticket-1'
+  });
+  kbApi.saveKbConnection.mockImplementation(async (payload: Record<string, unknown>) => ({
+    ...CONN,
+    displayName: (payload.displayName as string) ?? CONN.displayName,
+    baseUrl: (payload.baseUrl as string) ?? CONN.baseUrl,
+    workspaceRef: (payload.workspaceRef as string) ?? '',
+    allowedKbIds: (payload.allowedKbIds as string[]) ?? CONN.allowedKbIds,
+    kbNames: (payload.kbNames as Record<string, string>) ?? CONN.kbNames,
+    allowPrivateNetwork: payload.allowPrivateNetwork === true,
+    lastTestStatus: 'CONNECTED',
+    lastTestAt: '2026-12-23 15:00:00',
+    lastTestMessage: '连接成功'
+  }));
+  kbApi.uploadKbDocument.mockResolvedValue(makeDoc({ id: 10, externalDocId: 'doc-10', fileName: '员工手册.pdf', uploadStatus: 'PARSING' }));
+  kbApi.retryKbDocument.mockResolvedValue(makeDoc({ id: 2, uploadStatus: 'PARSING', errorMessage: null }));
+  kbApi.deleteKbDocument.mockResolvedValue(undefined);
+  ep.ElMessageBox.confirm.mockResolvedValue('confirm');
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+});
+
+afterEach(() => {
+  unmount();
+  vi.useRealTimers();
+});
+
+describe('KnowledgePanel：加载态与工作台（Q1-1 / Q2-1 / Q3-1）', () => {
+  it('先显示灰色骨架，再按板面渲染状态条、知识库列表、当前库文档与折叠连接条', async () => {
+    let resolveConn: (v: unknown) => void = () => {};
+    kbApi.getKbConnection.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveConn = resolve;
+      })
+    );
+    const root = await mount();
+    expect(textOf(root)).toContain('正在读取知识库 · 请稍候');
+    expect(root.querySelectorAll('.kp-skel').length).toBeGreaterThan(0);
+
+    resolveConn({ ...CONN, allowedKbIds: [...CONN.allowedKbIds], kbNames: { ...CONN.kbNames } });
+    await flush();
+
+    const text = textOf(root);
+    expect(text).toContain('按知识库整理文档；专家只能使用你勾选允许的知识库。');
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('WeKnora · 连接正常 · 已允许 2 个知识库');
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('最后检查');
+
+    const checks = Array.from(root.querySelectorAll('input.kp-kb-check')) as HTMLInputElement[];
+    expect(checks.map((c) => c.checked)).toEqual([true, true, false]);
+    expect(text).toContain('制度手册');
+    expect(text).toContain('48 份文档');
+    expect(text).toContain('合同模板');
+    expect(text).toContain('23 份文档');
+    expect(text).toContain('产品说明');
+
+    // 当前库默认第一个允许库；文档只拉这个库
+    expect(kbApi.listKbDocuments).toHaveBeenCalledWith('kb-1');
+    expect(root.querySelector('.kp-doc-title h2')?.textContent).toBe('文档 · 制度手册');
+    expect(buttonByText(root, '上传到「制度手册」')).not.toBeNull();
+    expect(textOf(root.querySelector('.kp-drop') as HTMLElement)).toContain('上传到「制度手册」');
+    expect(text).toContain('上传后自动解析、切块并建立索引；单个文件 ≤ 50 MB');
+
+    const rows = Array.from(root.querySelectorAll('tr.kp-doc-row'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('员工手册2026.pdf');
+    expect(rows[0].textContent).toContain('已就绪');
+    expect(rows[0].textContent).toContain('删除');
+    expect(rows[1].textContent).toContain('考勤与休假制度.docx');
+    expect(rows[1].textContent).toContain('解析中');
+
+    // 连接设置默认折叠在底部，不占主区
+    expect(root.querySelector('input.kp-input-base')).toBeNull();
+    const fold = root.querySelector('.kp-fold') as HTMLElement;
+    expect(fold).not.toBeNull();
+    expect(textOf(fold)).toContain('连接设置');
+    expect(textOf(fold)).toContain('WeKnora · HTTP API · 连接正常');
+
+    for (const banned of ['自动同步', '租户级', '平台级', '作用域', 'smartdock:', 'kb_connection', 'RAGFlow 表单']) {
+      expect(text).not.toContain(banned);
+    }
+  });
+
+  it('展开连接设置：只露服务地址 + API Key；连接名称 / 工作空间进高级设置；密钥显示已保存掩码', async () => {
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    const text = textOf(root);
+    expect(text).toContain('连接设置');
+    expect(text).toContain('WeKnora');
+    expect(text).toContain('HTTP API');
+    expect(root.querySelector('.kp-prov-row')?.textContent).toContain('知识库类型');
+    expect(root.querySelector('input.kp-input-base')).not.toBeNull();
+    expect((root.querySelector('input.kp-input-base') as HTMLInputElement).value).toBe('http://8.8.8.8:18080');
+    const keyInput = root.querySelector('input.kp-input-key') as HTMLInputElement;
+    expect(keyInput.value).toBe('');
+    expect(keyInput.placeholder).toBe('留空表示不改密钥');
+    expect(text).toContain('已保存：sk-****1234；留空表示不改密钥');
+    expect(text).toContain('保存前先测试；密钥保存后只回显掩码');
+    expect(root.querySelector('input.kp-input-name')).toBeNull();
+    expect(root.querySelector('input.kp-input-ws')).toBeNull();
+    expect(textOf(root.querySelector('.kp-adv-toggle') as HTMLElement)).toContain('高级设置');
+
+    openAdvanced(root);
+    await flush();
+    expect((root.querySelector('input.kp-input-name') as HTMLInputElement).value).toBe('公司制度库');
+    expect((root.querySelector('input.kp-input-ws') as HTMLInputElement).value).toBe('ws-demo-01');
+    expect(textOf(root)).toContain('工作空间（可选）');
+  });
+
+  it('知识库类型默认只显示一行，点「切换」才出现下拉；不可用类型禁用', async () => {
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    expect(root.querySelector('select.kp-select')).toBeNull();
+    (root.querySelector('.kp-provider-toggle') as HTMLButtonElement).click();
+    await flush();
+    const select = root.querySelector('select.kp-select') as HTMLSelectElement;
+    expect(select).not.toBeNull();
+    const options = Array.from(select.options).map((o) => ({ text: o.textContent?.trim(), disabled: o.disabled }));
+    expect(options).toEqual([
+      { text: 'WeKnora', disabled: false },
+      { text: 'RAGFlow（即将支持）', disabled: true },
+      { text: 'MaxKB（即将支持）', disabled: true },
+      { text: 'Langchain-Chatchat（即将支持）', disabled: true },
+      { text: 'QAnything（即将支持）', disabled: true }
+    ]);
+    setValue(select, 'RAGFLOW', 'change');
+    await flush();
+    expect(select.value).toBe('WEKNORA');
+  });
+});
+
+describe('KnowledgePanel：多库切换、允许范围与上传目标（Q2-1）', () => {
+  it('点另一行切换当前库并按 kbId 拉文档；上传按钮 / 拖拽区同步目标库', async () => {
+    const root = await mount();
+    const rows = Array.from(root.querySelectorAll('li.kp-kb-row'));
+    (rows[1] as HTMLElement).click();
+    await flush();
+    expect(kbApi.listKbDocuments).toHaveBeenLastCalledWith('kb-2');
+    expect(root.querySelector('.kp-doc-title h2')?.textContent).toBe('文档 · 合同模板');
+    expect(buttonByText(root, '上传到「合同模板」')).not.toBeNull();
+    expect(textOf(root.querySelector('.kp-drop') as HTMLElement)).toContain('上传到「合同模板」');
+    const docRows = Array.from(root.querySelectorAll('tr.kp-doc-row'));
+    expect(docRows).toHaveLength(1);
+    expect(docRows[0].textContent).toContain('合同模板2026.docx');
+    expect(root.querySelector('li.kp-kb-row.on .kp-kb-name')?.textContent).toBe('合同模板');
+  });
+
+  it('勾选只改允许范围、不切换当前库；出现未保存提示与保存按钮，保存后状态条恢复已允许数量', async () => {
+    const root = await mount();
+    const checks = Array.from(root.querySelectorAll('input.kp-kb-check')) as HTMLInputElement[];
+    // 取消勾选 kb-2（不切换当前库）
+    checks[1].click();
+    checks[1].dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    expect(root.querySelector('li.kp-kb-row.on .kp-kb-name')?.textContent).toBe('制度手册');
+    expect(root.querySelector('.kp-kb-dirty')?.textContent).toContain('允许范围有未保存修改');
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('有未保存修改 · 允许专家使用的知识库尚未保存');
+    expect(kbApi.listKbDocuments).toHaveBeenCalledWith('kb-1');
+    expect(kbApi.listKbDocuments).not.toHaveBeenCalledWith('kb-3');
+
+    (root.querySelector('.kp-save-allowed') as HTMLButtonElement).click();
+    await flush();
+    expect(kbApi.saveKbConnection).toHaveBeenCalledTimes(1);
+    const payload = kbApi.saveKbConnection.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.allowedKbIds).toEqual(['kb-1']);
+    expect(kbApi.saveKbConnection.mock.calls[0][0].testTicket).toBeUndefined();
+    expect(ep.ElMessageBox.confirm).not.toHaveBeenCalled();
+    expect(root.querySelector('.kp-kb-dirty')).toBeNull();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('已允许 1 个知识库');
+    // 只改允许范围保存不应把底部折叠的连接表单顶开
+    expect(root.querySelector('.kp-conn-card')).toBeNull();
+    expect(root.querySelector('.kp-fold')).not.toBeNull();
+  });
+
+  it('上传使用当前库的 kbId，不再猜第一个勾选库；上传中禁用防重复', async () => {
+    let resolveUpload: (v: unknown) => void = () => {};
+    kbApi.uploadKbDocument.mockImplementationOnce((_kbId: string, _file: File, onProgress?: (p: number) => void) => {
+      onProgress?.(45);
+      return new Promise((resolve) => {
+        resolveUpload = resolve;
+      });
+    });
+    const root = await mount();
+    const rows = Array.from(root.querySelectorAll('li.kp-kb-row'));
+    (rows[1] as HTMLElement).click();
+    await flush();
+    const file = new File(['%PDF-1.7 hello'], '员工手册.pdf', { type: 'application/pdf' });
+    pickFile(root, file);
+    await flush();
+    expect(kbApi.uploadKbDocument).toHaveBeenCalledTimes(1);
+    expect(kbApi.uploadKbDocument.mock.calls[0][0]).toBe('kb-2');
+    expect((kbApi.uploadKbDocument.mock.calls[0][1] as File).name).toBe('员工手册.pdf');
+    expect(textOf(root)).toContain('上传中 45%');
+    const uploadBtn = buttonByText(root, '上传到「合同模板」')!;
+    expect(uploadBtn.disabled).toBe(true);
+    pickFile(root, new File(['x'], '另一份.pdf', { type: 'application/pdf' }));
+    await flush();
+    expect(kbApi.uploadKbDocument).toHaveBeenCalledTimes(1);
+
+    resolveUpload(makeDoc({ id: 10, kbId: 'kb-2', externalDocId: 'doc-10', fileName: '员工手册.pdf', uploadStatus: 'PARSING' }));
+    await flush();
+    expect(uploadBtn.disabled).toBe(false);
+    const docRows = Array.from(root.querySelectorAll('tr.kp-doc-row'));
+    expect(docRows).toHaveLength(2);
+    expect(docRows[0].textContent).toContain('员工手册.pdf');
+    expect(docRows[0].textContent).toContain('解析中');
+
+    ep.ElMessage.error.mockClear();
+    pickFile(root, new File(['MZ'], '工具.exe', { type: 'application/octet-stream' }));
+    await flush();
+    expect(ep.ElMessage.error).toHaveBeenCalledWith('仅支持 PDF / Word / Markdown 文件');
+    const big = new File(['x'], '大文件.pdf', { type: 'application/pdf' });
+    Object.defineProperty(big, 'size', { value: 50 * 1024 * 1024 + 1 });
+    pickFile(root, big);
+    await flush();
+    expect(ep.ElMessage.error).toHaveBeenCalledWith('单个文件不能超过 50 MB');
+  });
+
+  it('知识库列表为空：左栏提示去 WeKnora 建库、上传按钮置灰、不请求文档', async () => {
+    kbApi.listKbKnowledgeBases.mockResolvedValueOnce([]);
+    const root = await mount();
+    const text = textOf(root);
+    expect(text).toContain('还没有知识库');
+    expect(text).toContain('WeKnora');
+    expect(buttonByText(root, '上传文档')?.disabled).toBe(true);
+    expect(kbApi.listKbDocuments).not.toHaveBeenCalled();
+  });
+});
+
+describe('KnowledgePanel：Q4 状态规则与保存二次确认', () => {
+  it('改服务地址立即失效旧结果：状态条变琥珀「有未保存修改 · 上次测试结果已失效」', async () => {
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接正常');
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, 'http://1.1.1.1:18080');
+    await flush();
+    const bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.className).toContain('kp-statusbar--warning');
+    expect(bar.textContent).toContain('有未保存修改 · 上次测试结果已失效');
+    expect(bar.textContent).toContain('保存前请重新测试');
+    expect(bar.textContent).not.toContain('连接正常');
+  });
+
+  it('测试通过后保存：带 testTicket；保存后状态保持「连接正常」且不弹二次确认', async () => {
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, 'http://1.1.1.1:18080');
+    setValue(root.querySelector('input.kp-input-key') as HTMLInputElement, 'sk-new-key');
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    expect(kbApi.testKbConnection).toHaveBeenCalledWith({
+      provider: 'WEKNORA',
+      baseUrl: 'http://1.1.1.1:18080',
+      workspaceRef: 'ws-demo-01',
+      apiKey: 'sk-new-key',
+      allowPrivateNetwork: false
+    });
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接正常');
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('检索延迟 412 ms');
+
+    (root.querySelector('.kp-save') as HTMLButtonElement).click();
+    await flush();
+    expect(ep.ElMessageBox.confirm).not.toHaveBeenCalled();
+    expect(kbApi.saveKbConnection).toHaveBeenCalledTimes(1);
+    const payload = kbApi.saveKbConnection.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.baseUrl).toBe('http://1.1.1.1:18080');
+    expect(payload.apiKey).toBe('sk-new-key');
+    expect(payload.testTicket).toBe('ticket-1');
+    expect(ep.ElMessage.success).toHaveBeenCalledWith('已保存');
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接正常');
+    expect((root.querySelector('input.kp-input-key') as HTMLInputElement).value).toBe('');
+  });
+
+  it('改了没重测直接保存：弹二次确认；取消不保存；确认后保存且不带 testTicket', async () => {
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, 'http://1.1.1.1:18080');
+    await flush();
+    ep.ElMessageBox.confirm.mockRejectedValueOnce('cancel');
+    (root.querySelector('.kp-save') as HTMLButtonElement).click();
+    await flush();
+    expect(ep.ElMessageBox.confirm).toHaveBeenCalledTimes(1);
+    expect(String(ep.ElMessageBox.confirm.mock.calls[0][1])).toContain('还没测试通过');
+    expect(kbApi.saveKbConnection).not.toHaveBeenCalled();
+
+    kbApi.saveKbConnection.mockResolvedValueOnce({ ...CONN, baseUrl: 'http://1.1.1.1:18080', lastTestStatus: null, lastTestAt: null, lastTestMessage: null });
+    (root.querySelector('.kp-save') as HTMLButtonElement).click();
+    await flush();
+    expect(ep.ElMessageBox.confirm).toHaveBeenCalledTimes(2);
+    expect(kbApi.saveKbConnection).toHaveBeenCalledTimes(1);
+    expect(kbApi.saveKbConnection.mock.calls[0][0].testTicket).toBeUndefined();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('未测试 · 上次保存后还没测试');
+  });
+
+  it('测试失败：红条 + 重试；测试中禁用防重复', async () => {
+    let resolveTest: (v: unknown) => void = () => {};
+    kbApi.testKbConnection.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveTest = resolve;
+      })
+    );
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    const testBtn = root.querySelector('.kp-btn-test') as HTMLButtonElement;
+    testBtn.click();
+    await flush();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('正在测试连接…（最多等 3 秒）');
+    expect(testBtn.disabled).toBe(true);
+    testBtn.click();
+    await flush();
+    expect(kbApi.testKbConnection).toHaveBeenCalledTimes(1);
+
+    resolveTest({ status: 'FAILED', message: '无法访问服务地址（超时 3.0 秒）', durationMs: null });
+    await flush();
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接失败 · 无法访问服务地址（超时 3.0 秒）');
+    const retryBtn = buttonByText(root, '重试');
+    expect(retryBtn).not.toBeNull();
+    kbApi.testKbConnection.mockResolvedValueOnce({ status: 'CONNECTED', message: '连接成功', durationMs: 300, testTicket: 'ticket-2' });
+    retryBtn!.click();
+    await flush();
+    expect(kbApi.testKbConnection).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接正常');
+  });
+
+  it('保存失败：状态条红条「保存失败 · 原因」，不弹成功提示', async () => {
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, 'http://1.1.1.1:18080');
+    await flush();
+    kbApi.saveKbConnection.mockRejectedValueOnce(new Error('工作空间不存在'));
+    (root.querySelector('.kp-save') as HTMLButtonElement).click();
+    await flush();
+    // 未重测保存先过二次确认
+    expect(ep.ElMessageBox.confirm).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('保存失败 · 工作空间不存在');
+    expect(ep.ElMessage.error).toHaveBeenCalledWith('工作空间不存在');
+    expect(ep.ElMessage.success).not.toHaveBeenCalled();
+    // 改了输入后旧失败提示清掉，回到未保存修改
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, 'http://2.2.2.2:18080');
+    await flush();
+    const bar = root.querySelector('.kp-statusbar') as HTMLElement;
+    expect(bar.textContent).toContain('有未保存修改 · 上次测试结果已失效');
+    expect(bar.textContent).not.toContain('保存失败');
+  });
+
+  it('PRIVATE_NETWORK_CONFIRM_REQUIRED：确认后带 allowPrivateNetwork=true 重试测试', async () => {
+    kbApi.testKbConnection
+      .mockRejectedValueOnce({ message: 'PRIVATE_NETWORK_CONFIRM_REQUIRED' })
+      .mockResolvedValueOnce({ status: 'CONNECTED', message: '连接成功', durationMs: 88, testTicket: 'ticket-private' });
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    (root.querySelector('.kp-btn-test') as HTMLButtonElement).click();
+    await flush();
+    expect(ep.ElMessageBox.confirm).toHaveBeenCalledTimes(1);
+    expect(kbApi.testKbConnection).toHaveBeenCalledTimes(2);
+    expect(kbApi.testKbConnection.mock.calls[0][0].allowPrivateNetwork).toBe(false);
+    expect(kbApi.testKbConnection.mock.calls[1][0].allowPrivateNetwork).toBe(true);
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('连接正常');
+  });
+});
+
+describe('KnowledgePanel：未配置空态（Q5-1）', () => {
+  it('未配置：只给说明 + 两步 + 配置连接按钮；点配置后才出精简表单', async () => {
+    kbApi.getKbConnection.mockResolvedValue(null);
+    const root = await mount();
+    const text = textOf(root);
+    expect(text).toContain('还没有连接知识库');
+    expect(text).toContain('连接后，专家回答前可以先从单位资料里找依据');
+    expect(text).toContain('不连接时一切照旧，继续用现有文件工具。');
+    expect(text).toContain('连接 WeKnora');
+    expect(text).toContain('选择允许专家使用的知识库');
+    expect(root.querySelector('select.kp-select')).toBeNull();
+    expect(root.querySelector('input.kp-input-base')).toBeNull();
+    expect(root.querySelector('.kp-work')).toBeNull();
+    expect(kbApi.listKbKnowledgeBases).not.toHaveBeenCalled();
+    expect(kbApi.listKbDocuments).not.toHaveBeenCalled();
+
+    const cta = buttonByText(root, '配置连接');
+    expect(cta).not.toBeNull();
+    cta!.click();
+    await flush();
+    expect(root.querySelector('input.kp-input-base')).not.toBeNull();
+    expect(root.querySelector('input.kp-input-key')).not.toBeNull();
+    expect(root.querySelector('input.kp-input-name')).toBeNull();
+    openAdvanced(root);
+    await flush();
+    expect(root.querySelector('input.kp-input-name')).not.toBeNull();
+    expect(root.querySelector('input.kp-input-ws')).not.toBeNull();
+  });
+
+  it('成员未配置：看得到空态说明与只读提示，没有任何配置入口', async () => {
+    kbApi.getKbConnection.mockResolvedValue(null);
+    const root = await mount({ canManage: false });
+    const text = textOf(root);
+    expect(text).toContain('还没有连接知识库');
+    expect(text).toContain('仅管理员可修改知识库连接与密钥');
+    expect(buttonByText(root, '配置连接')).toBeNull();
+    expect(root.querySelector('input.kp-input-base')).toBeNull();
+  });
+});
+
+describe('KnowledgePanel：成员只读（Q6-1）', () => {
+  it('成员只看到只读摘要与文档只读表：0 个可编辑控件、0 个上传/保存/删除/重试按钮', async () => {
+    const root = await mount({ canManage: false });
+    const text = textOf(root);
+    expect(text).toContain('仅管理员可修改知识库连接与密钥；你可以查看文档');
+    expect(root.querySelector('.kp-statusbar')?.textContent).toContain('WeKnora · 连接正常 · 已允许 2 个知识库');
+    expect(root.querySelector('.kp-summary')).not.toBeNull();
+    expect(textOf(root.querySelector('.kp-summary') as HTMLElement)).toContain('知识库类型');
+    expect(textOf(root.querySelector('.kp-summary') as HTMLElement)).toContain('WeKnora · HTTP API');
+    expect(textOf(root.querySelector('.kp-summary') as HTMLElement)).toContain('服务地址');
+    expect(textOf(root.querySelector('.kp-summary') as HTMLElement)).toContain('http://8.8.8.8:18080');
+    expect(textOf(root.querySelector('.kp-summary') as HTMLElement)).toContain('制度手册、合同模板（2 个库）');
+    expect(textOf(root.querySelector('.kp-summary') as HTMLElement)).toContain('3 份（制度手册 2 份 · 合同模板 1 份）');
+
+    expect(root.querySelectorAll('input, select, textarea').length).toBe(0);
+    expect(root.querySelectorAll('button').length).toBe(0);
+    expect(root.querySelector('.kp-drop')).toBeNull();
+    expect(root.querySelector('.kp-kb-list')).toBeNull();
+    expect(root.querySelector('.kp-fold')).toBeNull();
+    expect(root.querySelector('.kp-conn-card')).toBeNull();
+    expect(kbApi.listKbKnowledgeBases).not.toHaveBeenCalled();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledWith('kb-1');
+    expect(kbApi.listKbDocuments).toHaveBeenCalledWith('kb-2');
+
+    expect(root.querySelector('.kp-doc-title h2')?.textContent).toBe('文档 · 制度手册');
+    const rows = Array.from(root.querySelectorAll('tr.kp-doc-row'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector('.kp-doc-ops')?.textContent?.trim()).toBe('—');
+    expect(text).toContain('员工手册2026.pdf');
+    expect(text).toContain('已就绪');
+  });
+
+  it('成员只读视角不展示密钥明文 / 密文扩展字段', async () => {
+    kbApi.getKbConnection.mockResolvedValue({
+      ...CONN,
+      apiKey: 'sk-live-secret-LEAK',
+      credentialCiphertext: 'ENC_LEAK_CIPHER',
+      plainKey: 'sk-plain-LEAK'
+    });
+    const root = await mount({ canManage: false });
+    expect(root.innerHTML).not.toContain('sk-live-secret-LEAK');
+    expect(root.innerHTML).not.toContain('ENC_LEAK_CIPHER');
+    expect(root.innerHTML).not.toContain('sk-plain-LEAK');
+    expect(root.innerHTML).not.toContain('sk-****1234');
+  });
+});
+
+describe('KnowledgePanel：文档重试 / 删除 / 失败原因', () => {
+  it('解析失败：红标 + 原因行 + 重试；重试成功转解析中', async () => {
+    kbApi.listKbDocuments.mockResolvedValueOnce([
+      makeDoc({ id: 5, fileName: '坏文件.pdf', uploadStatus: 'FAILED', errorMessage: '文件可能已损坏' })
+    ]);
+    const root = await mount();
+    let text = textOf(root);
+    expect(text).toContain('坏文件.pdf');
+    expect(text).toContain('解析失败');
+    expect(text).toContain('解析失败：文件可能已损坏；点「重试」重新解析，或删除后换一份。');
+    const retryBtn = buttonByText(root, '重试');
+    expect(retryBtn).not.toBeNull();
+    kbApi.retryKbDocument.mockResolvedValueOnce(makeDoc({ id: 5, fileName: '坏文件.pdf', uploadStatus: 'PARSING', errorMessage: null }));
+    retryBtn!.click();
+    await flush();
+    expect(kbApi.retryKbDocument).toHaveBeenCalledWith(5);
+    text = textOf(root);
+    expect(text).not.toContain('解析失败');
+    expect(text).toContain('解析中');
+  });
+
+  it('解析失败但没有外部文档编号：不显示重试按钮，提示删除后重新上传', async () => {
+    kbApi.listKbDocuments.mockResolvedValueOnce([
+      makeDoc({ id: 6, externalDocId: null, fileName: '无编号.pdf', uploadStatus: 'FAILED', errorMessage: '上传中断' })
+    ]);
+    const root = await mount();
+    const text = textOf(root);
+    expect(text).toContain('解析失败：上传中断；请删除后重新上传。');
+    expect(buttonByText(root, '重试')).toBeNull();
+  });
+
+  it('删除：先确认再调接口并移除行；取消不删', async () => {
+    const root = await mount();
+    const firstRow = root.querySelector('tr.kp-doc-row') as HTMLElement;
+    const delBtn = Array.from(firstRow.querySelectorAll('button')).find((b) => b.textContent?.includes('删除')) as HTMLButtonElement;
+    delBtn.click();
+    await flush();
+    expect(ep.ElMessageBox.confirm).toHaveBeenCalledTimes(1);
+    expect(String(ep.ElMessageBox.confirm.mock.calls[0][0])).toContain('员工手册2026.pdf');
+    expect(kbApi.deleteKbDocument).toHaveBeenCalledWith(1);
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(ep.ElMessage.success).toHaveBeenCalledWith('已删除');
+
+    ep.ElMessageBox.confirm.mockRejectedValueOnce('cancel');
+    const row2 = root.querySelector('tr.kp-doc-row') as HTMLElement;
+    const delBtn2 = Array.from(row2.querySelectorAll('button')).find((b) => b.textContent?.includes('删除')) as HTMLButtonElement;
+    delBtn2.click();
+    await flush();
+    expect(kbApi.deleteKbDocument).toHaveBeenCalledTimes(1);
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+  });
+});
+
+describe('KnowledgePanel：轮询只在解析中 / 上传中运行，隐藏与卸载即停', () => {
+  it('解析中每 3 秒按当前 kbId 刷新一次；全部就绪后停表', async () => {
+    vi.useFakeTimers();
+    kbApi.listKbDocuments
+      .mockResolvedValueOnce([makeDoc({ id: 2, uploadStatus: 'PARSING' })])
+      .mockResolvedValueOnce([makeDoc({ id: 2, uploadStatus: 'READY' })]);
+    const root = await mount();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(1);
+    expect(kbApi.listKbDocuments).toHaveBeenCalledWith('kb-1');
+    await vi.advanceTimersByTimeAsync(3000);
+    await flush();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(2);
+    expect(textOf(root)).toContain('已就绪');
+    await vi.advanceTimersByTimeAsync(9000);
+    await flush();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(2);
+  });
+
+  it('页面隐藏时停表；回到可见立刻补一次；卸载后不再请求', async () => {
+    vi.useFakeTimers();
+    kbApi.listKbDocuments.mockResolvedValue([makeDoc({ id: 2, uploadStatus: 'PARSING' })]);
+    await mount();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(9000);
+    await flush();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(2);
+
+    unmount();
+    await vi.advanceTimersByTimeAsync(12000);
+    await flush();
+    expect(kbApi.listKbDocuments).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('KnowledgePanel：加载失败与重试', () => {
+  it('连接读取失败：整页错误 + 重试；重试成功恢复工作台', async () => {
+    kbApi.getKbConnection.mockRejectedValueOnce(new Error('配置读取失败'));
+    const root = await mount();
+    expect(root.querySelector('.kp-error')?.textContent).toContain('配置读取失败');
+    const retry = root.querySelector('button.kp-retry-load') as HTMLButtonElement;
+    expect(retry).not.toBeNull();
+    retry.click();
+    await flush();
+    expect(root.querySelector('.kp-error')).toBeNull();
+    expect(root.querySelector('.kp-work')).not.toBeNull();
+    expect(root.querySelector('li.kp-kb-row')).not.toBeNull();
+  });
+
+  it('知识库列表失败：左栏局部错误 + 重试，不影响文档区', async () => {
+    kbApi.listKbKnowledgeBases.mockRejectedValueOnce(new Error('列表接口挂了'));
+    const root = await mount();
+    expect(root.querySelector('.kp-kb-error')?.textContent).toContain('列表接口挂了');
+    expect(root.querySelector('.kp-doc-card')).not.toBeNull();
+    const retry = root.querySelector('button.kp-kb-retry') as HTMLButtonElement;
+    retry.click();
+    await flush();
+    expect(root.querySelector('.kp-kb-error')).toBeNull();
+    expect(root.querySelectorAll('input.kp-kb-check')).toHaveLength(3);
+  });
+
+  it('文档列表失败：局部错误 + 重试；重试成功显示文档', async () => {
+    kbApi.listKbDocuments.mockRejectedValueOnce(new Error('文档接口挂了'));
+    const root = await mount();
+    expect(root.querySelector('.kp-doc-error')?.textContent).toContain('文档接口挂了');
+    const retry = root.querySelector('button.kp-docs-retry') as HTMLButtonElement;
+    retry.click();
+    await flush();
+    expect(root.querySelector('.kp-doc-error')).toBeNull();
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(2);
+  });
+});
+
+describe('KnowledgePanel：连接回参夹带明文 / 密文扩展字段也不展示', () => {
+  it('管理员展开连接设置后只显示掩码，不把 apiKey / credentialCiphertext / plainKey 渲染出来', async () => {
+    const leaky = {
+      ...CONN,
+      apiKey: 'sk-live-secret-LEAK',
+      credentialCiphertext: 'ENC_LEAK_CIPHER',
+      plainKey: 'sk-plain-LEAK'
+    };
+    kbApi.getKbConnection.mockResolvedValue(leaky);
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    expect(root.innerHTML).not.toContain('sk-live-secret-LEAK');
+    expect(root.innerHTML).not.toContain('ENC_LEAK_CIPHER');
+    expect(root.innerHTML).not.toContain('sk-plain-LEAK');
+    expect((root.querySelector('input.kp-input-key') as HTMLInputElement).value).toBe('');
+    expect(textOf(root)).toContain('已保存：sk-****1234；留空表示不改密钥');
+  });
+});

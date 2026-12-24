@@ -322,6 +322,29 @@ describe('linkRefs 只改文本段', () => {
   });
 });
 
+/** 外接知识库（二期之二 WP4-B）：编号可能不连续（工具按 index 给出），
+ *  只有真实来源编号可点；未知编号保留纯文本，不做死链。 */
+describe('linkRefs 已知编号集合', () => {
+  it('传入编号数组：只包已知编号，未知编号原样保留', () => {
+    const html = linkRefs('见 [1][2][3]', [1, 3]);
+    expect(html).toContain('<span class="refn" data-ref="1"');
+    expect(html).toContain('<span class="refn" data-ref="3"');
+    expect(html).not.toContain('data-ref="2"');
+    expect(html).toContain('[2]');
+  });
+
+  it('Set 同样支持；空集合不包', () => {
+    expect(linkRefs('见 [2]', new Set([2]))).toContain('data-ref="2"');
+    expect(linkRefs('见 [1]', new Set<number>())).toBe('见 [1]');
+  });
+
+  it('代码块内已知编号也不动', () => {
+    const html = linkRefs('<pre>[1]</pre>正文 [1]', [1]);
+    expect(html.startsWith('<pre>[1]</pre>')).toBe(true);
+    expect(html).toContain('<span class="refn" data-ref="1"');
+  });
+});
+
 describe('Q11-3 表格三件套 / Mermaid / FileRef', () => {
   it('表格卡条带复制 Markdown、CSV、放大，data-md 存原始 GFM 表源', () => {
     const html = renderMd('| 任务 | 数量 |\n| --- | --- |\n| 周报 | 3 |');

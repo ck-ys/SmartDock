@@ -144,6 +144,28 @@ describe('ExpertDetailDialog · 成员视角', () => {
   });
 });
 
+describe('ExpertDetailDialog · 头像图标（2026-12-22 专家二期 Q3-1）', () => {
+  it('合法 lucide / emoji 显示图标而不是首字；无图标回落首字', async () => {
+    api.getExpert.mockResolvedValueOnce({ ...DETAIL, icon: 'lucide:file-text' });
+    const root = await mount({ canManage: true });
+    expect(root.querySelector('.exd-av .pico.is-lucide')).not.toBeNull();
+    expect(root.querySelector('.exd-av')?.textContent?.trim() ?? '').not.toContain('合');
+
+    app?.unmount();
+    host?.remove();
+    api.getExpert.mockResolvedValueOnce({ ...DETAIL, icon: '📄' });
+    const root2 = await mount({ canManage: true });
+    expect(root2.querySelector('.exd-av .pico.is-emoji')?.textContent).toBe('📄');
+
+    app?.unmount();
+    host?.remove();
+    api.getExpert.mockResolvedValueOnce({ ...DETAIL, icon: null });
+    const root3 = await mount({ canManage: true });
+    expect(root3.querySelector('.exd-av .pico')).toBeNull();
+    expect(root3.querySelector('.exd-av')?.textContent?.trim()).toBe('合');
+  });
+});
+
 describe('ExpertDetailDialog · 管理员开关', () => {
   it('管理员且非预置：开关调 toggle；失败回滚并提示后端 msg', async () => {
     api.toggleExpert.mockRejectedValueOnce({ msg: '没有权限' });

@@ -15,6 +15,8 @@
  * 纯函数（过滤 / 分类 / 头像色 / 权限 / 校验 / 请求体组装 / 文案）放这里方便单测，页面与弹层共用同一口径。
  */
 import request from '@/utils/request';
+import { EMOJI_GROUPS, LUCIDE_ICONS, classifyProjectIcon, normalizeProjectIcon } from '@/components/Assistant/projectIcon';
+import type { KbBinding } from '@/api/smartdock/assistant/knowledge';
 
 export type ExpertPublishStatus = 'draft' | 'pending' | 'shared' | 'rejected' | 'disabled';
 export type ExpertSourceKind = 'manual' | 'builtin' | 'package';
@@ -28,6 +30,8 @@ export interface ExpertVo {
   slug: string;
   name: string;
   color: string | null;
+  /** 专家图标：表情或 lucide:<name>；null = 无图标（界面回落色块 + 名字首字） */
+  icon?: string | null;
   category: string | null;
   tags: string[];
   quickPrompts: string[];
@@ -58,6 +62,8 @@ export interface ExpertDetailVo extends ExpertVo {
   thinkTier?: ExpertThinkTier | null;
   allowedTools?: string[] | null;
   injectConventions?: boolean | null;
+  /** 知识来源绑定（2026-12-23 二期之二）：null / 缺省 = 无知识来源 */
+  kbBinding?: KbBinding | null;
 }
 
 /** 新建 / 编辑请求体（只含契约字段；编辑时带 lockVersion） */
@@ -75,6 +81,10 @@ export interface ExpertBo {
   injectConventions: boolean;
   /** 头像颜色（#rrggbb，取自 EXPERT_COLOR_OPTIONS）；2026-12-22 前后端终审后才真正落库 */
   color: string;
+  /** 专家图标（表情或 lucide:<name>）：整值覆盖；null / '' = 清空图标，每次保存都提交 */
+  icon?: string | null;
+  /** 知识来源绑定（2026-12-23 二期之二）：null = 清空知识来源，每次保存都提交 */
+  kbBinding?: KbBinding | null;
   lockVersion?: number | string | null;
 }
 
@@ -495,6 +505,30 @@ export function expertInitial(name: string): string {
   return s ? s.slice(0, 1) : '专';
 }
 
+/** 专家图标规整（2026-12-22 专家二期 Q1-1）：值域与 projectIcon.ts / 后端 normalizeIcon 一致；
+ *  合法 lucide / emoji 原样保留，空值与非法值一律回落 null（无图标，走色块 + 名字首字）。 */
+export function expertIconOrNull(raw: string | null | undefined): string | null {
+  const plan = normalizeProjectIcon(raw);
+  return plan.ok ? plan.value : null;
+}
+
+/** 图标展示名（表单「头像」块第一行）：lucide 用内置图标中文名，emoji 用表情中文名；无 / 非法返回 null。 */
+export function expertIconLabel(raw: string | null | undefined): string | null {
+  const info = classifyProjectIcon(raw);
+  if (info.kind === 'lucide' && info.key) {
+    const item = LUCIDE_ICONS.find((i) => i.key === info.key);
+    return `内置图标 · ${item ? item.name : info.key}`;
+  }
+  if (info.kind === 'emoji' && info.value) {
+    for (const group of EMOJI_GROUPS) {
+      const item = group.items.find((i) => i.value === info.value);
+      if (item) return `表情 · ${item.name}`;
+    }
+    return `表情 · ${info.value}`;
+  }
+  return null;
+}
+
 /** 头像底色：有 color 用数据色做渐变，没有 / 不合法回落专家默认蓝。
  *  2026-12-22 起颜色先过 expertColorOr（不是 #rrggbb 的脏值不拼进样式），再压暗到白字对比度 ≥ 4.5:1（expertAvatarSafeColor）；
  *  渐变第二端向纯黑混 28% —— 不混主题文字色：暗色主题下 --app-text 是浅色，旧写法第二端越混越亮（白字掉到 3 以下），
@@ -527,6 +561,159 @@ export function expertAvatarSafeColor(color: string): string {
     if (hexLuminance(hex) <= AVATAR_LUM_MAX) return hex;
   }
   return '#000000';
+}
+
+/* ===== 知识来源：接口返回规整与展示口径（2026-12-23 二期之二） ===== */
+
+export interface ExpertKbConnectionView {
+  id: string;
+  displayName: string;
+  provider: string;
+  /** 管理员允许专家使用的知识库 id 范围；null = 接口未给该字段（不额外过滤） */
+  allowedKbIds?: string[] | null;
+}
+
+export interface ExpertKbKnowledgeBaseView {
+  id: string;
+  name: string;
+  documentCount: number | null;
+}
+
+function asRecord(raw: unknown): Record<string, unknown> | null {
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+}
+
+function firstNonEmptyString(...vals: unknown[]): string {
+  for (const v of vals) {
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return '';
+}
+
+/** GET /assistant/knowledge/connection 回包 → 表单用的连接概要；未配置返回 null（兼容 R 包装 / 裸对象） */
+export function normalizeKbConnection(raw: unknown): ExpertKbConnectionView | null {
+  let cur: unknown = raw;
+  for (let i = 0; i < 5; i++) {
+    const obj = asRecord(cur);
+    if (!obj) return null;
+    const id = obj.id ?? obj.connectionId;
+    if (id !== null && id !== undefined && String(id).trim() !== '') {
+      const allowedRaw = obj.allowedKbIds;
+      const allowedKbIds: string[] | null = Array.isArray(allowedRaw)
+        ? Array.from(new Set(allowedRaw.map((x) => String(x ?? '').trim()).filter((x) => x !== '')))
+        : null;
+      return {
+        id: String(id).trim(),
+        displayName: firstNonEmptyString(obj.displayName, obj.name, obj.connectionName) || '知识库连接',
+        provider: firstNonEmptyString(obj.provider, obj.providerType, obj.type),
+        allowedKbIds
+      };
+    }
+    if ('data' in obj) {
+      cur = obj.data;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+/** GET /assistant/knowledge/knowledge-bases 回包 → 可用知识库列表（兼容数组 / items / list / data 包装） */
+export function normalizeKbKnowledgeBases(raw: unknown): ExpertKbKnowledgeBaseView[] {
+  let cur: unknown = raw;
+  let list: unknown = null;
+  for (let i = 0; i < 5; i++) {
+    if (Array.isArray(cur)) {
+      list = cur;
+      break;
+    }
+    const obj = asRecord(cur);
+    if (!obj) {
+      list = [];
+      break;
+    }
+    if (Array.isArray(obj.items)) {
+      list = obj.items;
+      break;
+    }
+    if (Array.isArray(obj.list)) {
+      list = obj.list;
+      break;
+    }
+    if (Array.isArray(obj.data)) {
+      list = obj.data;
+      break;
+    }
+    if (obj.data !== undefined && obj.data !== null) {
+      cur = obj.data;
+      continue;
+    }
+    list = [];
+    break;
+  }
+  if (!Array.isArray(list)) return [];
+  const out: ExpertKbKnowledgeBaseView[] = [];
+  for (const item of list) {
+    const obj = asRecord(item);
+    if (!obj) continue;
+    const idRaw = obj.id ?? obj.kbId ?? obj.knowledgeBaseId;
+    if (idRaw === null || idRaw === undefined || String(idRaw).trim() === '') continue;
+    const id = String(idRaw).trim();
+    const countRaw = obj.documentCount ?? obj.docCount ?? obj.document_count ?? obj.count;
+    let documentCount: number | null = null;
+    if (typeof countRaw === 'number' && Number.isFinite(countRaw)) documentCount = countRaw;
+    else if (typeof countRaw === 'string' && /^\d+$/.test(countRaw.trim())) documentCount = Number(countRaw);
+    out.push({
+      id,
+      name: firstNonEmptyString(obj.name, obj.title, obj.kbName) || id,
+      documentCount
+    });
+  }
+  return out;
+}
+
+/** 知识库类型显示名（与设置页 5 家口径一致） */
+export function kbProviderLabel(provider: string | null | undefined): string {
+  const raw = String(provider ?? '').trim();
+  switch (raw.toUpperCase()) {
+    case 'WEKNORA':
+      return 'WeKnora';
+    case 'RAGFLOW':
+      return 'RAGFlow';
+    case 'MAXKB':
+      return 'MaxKB';
+    case 'LANGCHAIN_CHATCHAT':
+      return 'Langchain-Chatchat';
+    case 'QANYTHING':
+      return 'QAnything';
+    default:
+      return raw;
+  }
+}
+
+/** 连接下拉文案：连接名称（WeKnora） */
+export function kbConnectionLabel(conn: ExpertKbConnectionView | null | undefined): string {
+  if (!conn) return '';
+  const provider = kbProviderLabel(conn.provider);
+  return provider ? `${conn.displayName}（${provider}）` : conn.displayName;
+}
+
+export function kbFailurePolicyText(policy: string | null | undefined): string {
+  return policy === 'BLOCK' ? '不回答并提示稍后重试' : '知识库不可用时继续回答并说明';
+}
+
+/** 只读展示用的知识来源概要 */
+export function kbBindingSummary(kb: ExpertKbFormModel | null | undefined): string {
+  if (!kb || kb.enabled !== true) return '未启用知识来源';
+  const count = Array.isArray(kb.kbIds) ? kb.kbIds.filter((x) => String(x ?? '').trim() !== '').length : 0;
+  return `已启用 · ${count} 个知识库 · ${kbFailurePolicyText(kb.failurePolicy)}`;
+}
+
+/** 详情回包里的 kbBinding → 一行概要（仅启用时展示） */
+export function expertKbBindingSummary(binding: KbBinding | null | undefined): string {
+  if (!binding || binding.enabled !== true) return '';
+  const count = Array.isArray(binding.kbIds) ? binding.kbIds.filter((x) => String(x ?? '').trim() !== '').length : 0;
+  return `已启用 · ${count} 个知识库 · ${kbFailurePolicyText(binding.failurePolicy)}`;
 }
 
 /* ===== 展示口径（唯一来源，卡片 / 列表 / 详情共用） ===== */
@@ -723,10 +910,33 @@ export const EXPERT_LIMITS = {
   systemPromptMax: 4000
 } as const;
 
+export type ExpertKbFailurePolicy = 'DEGRADE' | 'BLOCK';
+
+export const EXPERT_KB_LIMITS = {
+  topKMin: 1,
+  topKMax: 10,
+  topKDefault: 5,
+  scoreThresholdMin: 0,
+  scoreThresholdMax: 1,
+  scoreThresholdDefault: 0.3
+} as const;
+
+/** 知识来源表单模型（2026-12-23 二期之二）：启用且选库才组装 kbBinding，否则提交 null */
+export interface ExpertKbFormModel {
+  enabled: boolean;
+  connectionId: string;
+  kbIds: string[];
+  topK: string;
+  scoreThreshold: string;
+  failurePolicy: ExpertKbFailurePolicy;
+}
+
 export interface ExpertFormModel {
   name: string;
   category: string;
   color: string;
+  /** 专家图标：合法表情 / lucide:<name>；null = 无图标（默认色块 + 名字首字） */
+  icon: string | null;
   tags: string[];
   /** 每行一条示例问法（提交时按行拆成数组） */
   quickPrompts: string;
@@ -739,6 +949,7 @@ export interface ExpertFormModel {
   toolsMode: ExpertToolsMode;
   allowedTools: string[];
   injectConventions: boolean;
+  kb: ExpertKbFormModel;
 }
 
 export interface ExpertFormErrors {
@@ -749,6 +960,22 @@ export interface ExpertFormErrors {
   description?: string;
   systemPrompt?: string;
   allowedTools?: string;
+  kbConnectionId?: string;
+  kbIds?: string;
+  kbTopK?: string;
+  kbScoreThreshold?: string;
+  kbFailurePolicy?: string;
+}
+
+export function defaultKbForm(): ExpertKbFormModel {
+  return {
+    enabled: false,
+    connectionId: '',
+    kbIds: [],
+    topK: String(EXPERT_KB_LIMITS.topKDefault),
+    scoreThreshold: String(EXPERT_KB_LIMITS.scoreThresholdDefault),
+    failurePolicy: 'DEGRADE'
+  };
 }
 
 export function emptyExpertForm(): ExpertFormModel {
@@ -756,6 +983,7 @@ export function emptyExpertForm(): ExpertFormModel {
     name: '',
     category: '',
     color: DEFAULT_EXPERT_COLOR,
+    icon: null,
     tags: [],
     quickPrompts: '',
     description: '',
@@ -766,8 +994,80 @@ export function emptyExpertForm(): ExpertFormModel {
     allowedTools: [],
     // 快照固定字段之一，但对专家会话不起作用（主会话总会自动读 AGENTS.md；这个标记只管派活子体，专家不是派活目标）。
     // 表单没有开关，固定按后端新建默认值 / 预置专家的口径带 false。
-    injectConventions: false
+    injectConventions: false,
+    kb: defaultKbForm()
   };
+}
+
+/** 详情里的 kbBinding → 表单模型；null / 缺省 / 脏值按「未启用 + 默认参数」回填 */
+export function kbBindingToForm(raw: KbBinding | null | undefined): ExpertKbFormModel {
+  const base = defaultKbForm();
+  if (!raw || typeof raw !== 'object') return base;
+  const conn = raw.connectionId;
+  const connectionId = conn === null || conn === undefined ? '' : String(conn).trim();
+  const kbIds: string[] = Array.isArray(raw.kbIds)
+    ? Array.from(new Set(raw.kbIds.map((x) => String(x ?? '').trim()).filter((x) => x !== '')))
+    : [];
+  const topK = parseKbTopK(raw.topK === null || raw.topK === undefined ? '' : String(raw.topK));
+  const threshold = parseKbScoreThreshold(
+    raw.scoreThreshold === null || raw.scoreThreshold === undefined ? '' : String(raw.scoreThreshold)
+  );
+  return {
+    enabled: raw.enabled === true,
+    connectionId,
+    kbIds,
+    topK: topK === null ? base.topK : String(topK),
+    scoreThreshold: threshold === null ? base.scoreThreshold : String(threshold),
+    failurePolicy: raw.failurePolicy === 'BLOCK' ? 'BLOCK' : 'DEGRADE'
+  };
+}
+
+function parseKbTopK(raw: string | number): number | null {
+  const s = String(raw ?? '').trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isInteger(n) && n >= EXPERT_KB_LIMITS.topKMin && n <= EXPERT_KB_LIMITS.topKMax ? n : null;
+}
+
+function parseKbScoreThreshold(raw: string | number): number | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= EXPERT_KB_LIMITS.scoreThresholdMin && n <= EXPERT_KB_LIMITS.scoreThresholdMax ? n : null;
+}
+
+/** 表单 → kbBinding：启用且选了库才组装，否则 null（清空知识来源） */
+export function buildKbBinding(kb: ExpertKbFormModel | null | undefined): KbBinding | null {
+  if (!kb || kb.enabled !== true) return null;
+  const connectionRaw = String(kb.connectionId ?? '').trim();
+  const kbIds = Array.from(
+    new Set((Array.isArray(kb.kbIds) ? kb.kbIds : []).map((x) => String(x ?? '').trim()).filter(Boolean))
+  );
+  if (!connectionRaw || kbIds.length === 0) return null;
+  const topK = parseKbTopK(kb.topK) ?? EXPERT_KB_LIMITS.topKDefault;
+  const scoreThreshold = parseKbScoreThreshold(kb.scoreThreshold) ?? EXPERT_KB_LIMITS.scoreThresholdDefault;
+  const connectionId = /^\d+$/.test(connectionRaw) && Number.isSafeInteger(Number(connectionRaw)) ? Number(connectionRaw) : connectionRaw;
+  return {
+    connectionId,
+    kbIds,
+    topK,
+    scoreThreshold,
+    failurePolicy: kb.failurePolicy === 'BLOCK' ? 'BLOCK' : 'DEGRADE',
+    enabled: true
+  };
+}
+
+/** 保存前把表单里不可见（已删除 / 不在管理员允许范围）的知识库编号裁掉；界面看不到的旧值不能偷偷提交 */
+export function pruneKbBindingToVisible(kb: ExpertKbFormModel, visibleIds: readonly string[]): ExpertKbFormModel {
+  const visible = new Set(visibleIds.map((x) => String(x ?? '').trim()).filter(Boolean));
+  const kbIds = Array.from(
+    new Set(
+      (Array.isArray(kb.kbIds) ? kb.kbIds : [])
+        .map((x) => String(x ?? '').trim())
+        .filter((id) => visible.has(id))
+    )
+  );
+  return { ...kb, kbIds };
 }
 
 export function expertDetailToForm(d: ExpertDetailVo): ExpertFormModel {
@@ -777,6 +1077,7 @@ export function expertDetailToForm(d: ExpertDetailVo): ExpertFormModel {
     name: d.name || '',
     category: (d.category || '').trim(),
     color,
+    icon: expertIconOrNull(d.icon),
     tags: Array.isArray(d.tags) ? d.tags.filter(Boolean).slice(0, EXPERT_LIMITS.tagsMax) : [],
     quickPrompts: Array.isArray(d.quickPrompts) ? d.quickPrompts.filter(Boolean).join('\n') : '',
     description: d.description || '',
@@ -785,7 +1086,8 @@ export function expertDetailToForm(d: ExpertDetailVo): ExpertFormModel {
     thinkTier: d.thinkTier === 'fast' || d.thinkTier === 'balanced' || d.thinkTier === 'deep' ? d.thinkTier : '',
     toolsMode,
     allowedTools: Array.isArray(d.allowedTools) ? [...d.allowedTools] : [],
-    injectConventions: d.injectConventions === true
+    injectConventions: d.injectConventions === true,
+    kb: kbBindingToForm(d.kbBinding)
   };
 }
 
@@ -842,6 +1144,22 @@ export function validateExpertForm(form: ExpertFormModel): ExpertFormErrors {
     errors.systemPrompt = `人设最多 ${EXPERT_LIMITS.systemPromptMax} 个字`;
   }
 
+  const kb = form.kb;
+  if (kb && kb.enabled === true) {
+    if (!String(kb.connectionId ?? '').trim()) errors.kbConnectionId = '请选择知识库连接';
+    const kbIds = Array.isArray(kb.kbIds) ? kb.kbIds.filter((x) => String(x ?? '').trim() !== '') : [];
+    if (kbIds.length === 0) errors.kbIds = '请至少选择一个知识库';
+    if (parseKbTopK(kb.topK) === null) {
+      errors.kbTopK = `每次最多取 ${EXPERT_KB_LIMITS.topKMin}–${EXPERT_KB_LIMITS.topKMax} 之间的整数`;
+    }
+    if (parseKbScoreThreshold(kb.scoreThreshold) === null) {
+      errors.kbScoreThreshold = `相似度门槛需在 ${EXPERT_KB_LIMITS.scoreThresholdMin} 到 ${EXPERT_KB_LIMITS.scoreThresholdMax} 之间`;
+    }
+    if (kb.failurePolicy !== 'DEGRADE' && kb.failurePolicy !== 'BLOCK') {
+      errors.kbFailurePolicy = '请选择故障策略';
+    }
+  }
+
   return errors;
 }
 
@@ -859,7 +1177,11 @@ export function buildExpertBo(form: ExpertFormModel, lockVersion?: number | stri
     toolsMode: form.toolsMode === 'readonly' || form.toolsMode === 'custom' ? form.toolsMode : 'all',
     allowedTools: form.toolsMode === 'custom' ? [...(form.allowedTools ?? [])] : [],
     injectConventions: form.injectConventions === true,
-    color: expertColorOr(form.color, DEFAULT_EXPERT_COLOR)
+    color: expertColorOr(form.color, DEFAULT_EXPERT_COLOR),
+    // 图标整值覆盖：null 也照带（不省略），保证每次保存都提交图标状态
+    icon: expertIconOrNull(form.icon),
+    // 知识来源整值覆盖：启用且选库才带绑定，否则 null（清空知识来源）
+    kbBinding: buildKbBinding(form.kb)
   };
   if (lockVersion !== undefined && lockVersion !== null && lockVersion !== '') {
     bo.lockVersion = lockVersion;
