@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartdock.assistant.domain.model.AssistantExpertPackage;
 import com.smartdock.assistant.domain.model.AssistantExpertReview;
 import com.smartdock.assistant.domain.model.AssistantSubagentDef;
+import com.smartdock.assistant.domain.model.KbBinding;
 import com.smartdock.assistant.domain.vo.AssistantExpertDetailVo;
 import com.smartdock.assistant.domain.vo.AssistantExpertListVo;
 import com.smartdock.assistant.domain.vo.AssistantExpertReviewVo;
@@ -14,6 +15,7 @@ import com.smartdock.assistant.mapper.AssistantExpertReviewMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import com.smartdock.assistant.support.ExpertSnapshot;
 import com.smartdock.assistant.support.ExpertSnapshotCodec;
+import com.smartdock.assistant.support.KbBindingCodec;
 import com.smartdock.assistant.support.SubagentLimits;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
@@ -88,9 +90,20 @@ public class AssistantExpertService {
     // 读路径
     // ------------------------------------------------------------------
 
-    /** GET /assistant/subagent/experts：按查看者权限与过滤条件返回专家列表。 */
+    /** GET /assistant/subagent/experts：按查看者权限与过滤条件返回专家列表（旧 5 参重载：可见全部=编辑权）。 */
     public AssistantExpertListVo listExperts(String tenantId, boolean canEdit, String category,
                                              String status, String q) {
+        return listExperts(tenantId, canEdit, canEdit, category, status, q);
+    }
+
+    /**
+     * GET /assistant/subagent/experts：按查看者权限与过滤条件返回专家列表。
+     *
+     * <p>{@code canViewAll} 控制可见范围与归属字段（编辑权 / 审核权 / assistant:config 只读管理员可见
+     * 本租户全部非 NULL 状态并回 ownerId/ownerName）；{@code canEdit} 仍只表示真实编辑权，原样进 VO。</p>
+     */
+    public AssistantExpertListVo listExperts(String tenantId, boolean canEdit, boolean canViewAll,
+                                             String category, String status, String q) {
         if (tenantId == null || tenantId.isBlank()) {
             return new AssistantExpertListVo(List.of());
         }
@@ -101,10 +114,10 @@ public class AssistantExpertService {
             log.warn("[Expert] 预置专家懒补失败，列表照常返回 tenant={}: {}", tenantId, e.getMessage());
         }
         List<AssistantSubagentDef> rows = defMapper.selectByTenant(tenantId);
-        List<AssistantSubagentDef> visible = filterAndSort(rows, tenantId, canEdit, category, status, q);
-        // 成员不回 ownerId / ownerName，也不查昵称；有编辑权者一次 IN 批量取昵称（不逐条查）
+        List<AssistantSubagentDef> visible = filterAndSort(rows, tenantId, canViewAll, category, status, q);
+        // 看不到全部的成员不回 ownerId / ownerName，也不查昵称；可见全部者一次 IN 批量取昵称（不逐条查）
         Map<Long, String> ownerNames = Map.of();
-        if (canEdit) {
+        if (canViewAll) {
             List<Long> ownerIds = new ArrayList<>();
             for (AssistantSubagentDef row : visible) {
                 if (row.getOwnerId() != null && row.getOwnerId() > 0) {
@@ -119,23 +132,32 @@ public class AssistantExpertService {
             Long ownerId = row.getOwnerId();
             String packageDisplayName = row.getPackageId() == null
                 ? null : packageNames.get(row.getPackageId());
-            items.add(canEdit
-                ? toVo(row, true, ownerId, ownerId == null ? null : ownerNames.get(ownerId),
+            items.add(canViewAll
+                ? toVo(row, canEdit, ownerId, ownerId == null ? null : ownerNames.get(ownerId),
                     packageDisplayName)
-                : toVo(row, false, null, null, packageDisplayName));
+                : toVo(row, canEdit, null, null, packageDisplayName));
         }
         return new AssistantExpertListVo(items);
     }
 
-    /** 专家详情（GET /{id}）：成员只见 shared 且私有字段为 null；作者与管理员见全量 + 审核字段。 */
+    /** 专家详情（GET /{id}）：成员只见 shared 且私有字段为 null；作者与管理员见全量 + 审核字段（旧 4 参重载：可见全部=编辑权）。 */
     public AssistantExpertDetailVo detail(String tenantId, Long userId, boolean canEdit, Long id) {
+        return detail(tenantId, userId, canEdit, canEdit, id);
+    }
+
+    /**
+     * 专家详情（GET /{id}）：成员只见 shared 且私有字段为 null；作者、编辑管理员、只读管理员（canViewAll）
+     * 见全量 + 审核字段；VO 的 canEdit 仍只回真实编辑权。
+     */
+    public AssistantExpertDetailVo detail(String tenantId, Long userId, boolean canEdit, boolean canViewAll,
+                                          Long id) {
         requireTenant(tenantId);
         if (id == null) {
             throw new ServiceException("专家 id 不能为空", 400);
         }
         AssistantSubagentDef row = requireVisibleExpert(tenantId, id);
         boolean owner = userId != null && row.getOwnerId() != null && row.getOwnerId().equals(userId);
-        boolean full = canEdit || owner;
+        boolean full = canEdit || canViewAll || owner;
         if (!full && !"shared".equalsIgnoreCase(row.getPublishStatus())) {
             throw new ServiceException("专家不存在", 404);
         }
@@ -148,7 +170,7 @@ public class AssistantExpertService {
             }
             lastReject = reviewMapper.selectLastRejectReason(tenantId, id);
         }
-        return toDetailVo(row, userId, canEdit, ownerName, lastReject, false,
+        return toDetailVo(row, userId, canEdit, ownerName, lastReject, canViewAll,
             packageDisplayName(tenantId, row.getPackageId()));
     }
 
@@ -230,6 +252,7 @@ public class AssistantExpertService {
             row.getSlug(),
             row.getName(),
             row.getColor() == null ? SubagentLimits.DEFAULT_COLOR : row.getColor(),
+            row.getIcon(),
             row.getCategory(),
             ExpertSnapshotCodec.parseStringList(row.getTags()),
             ExpertSnapshotCodec.parseStringList(row.getQuickPrompts()),
@@ -251,6 +274,7 @@ public class AssistantExpertService {
             full ? row.getThinkTier() : null,
             full ? allowedTools : null,
             full ? Boolean.valueOf("1".equals(row.getInjectConventions())) : null,
+            parseKbBindingOrNull(row.getKbBinding()),
             row.getPackageId(),
             row.getPackageVersion(),
             row.getPackageId() == null ? null : packageDisplayName);
@@ -288,6 +312,19 @@ public class AssistantExpertService {
         }
         String display = pkg.getDisplayName();
         return display == null || display.isBlank() ? packageId : display;
+    }
+
+    /** 详情回显知识来源绑定：库内值非法时按无知识来源处理（不因历史坏行让详情接口 500）。 */
+    static KbBinding parseKbBindingOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return KbBindingCodec.parse(raw);
+        } catch (RuntimeException e) {
+            log.warn("[Expert] 专家知识来源绑定解析失败，按无知识来源回显: {}", e.getMessage());
+            return null;
+        }
     }
 
     private static String normalizeToolsMode(String raw) {
@@ -333,8 +370,8 @@ public class AssistantExpertService {
 
     /**
      * 可见性与排序纯函数（单测锚点）：租户一致 + 未删 + publish_status 非 NULL +
-     * 成员仅 shared / 管理员可见非 NULL 状态（status 过滤）+ category/q 过滤；
-     * 预置优先，再按 sort、id。
+     * 成员仅 shared / 可见全部（canViewAll，参数名沿用旧签名）可见非 NULL 状态（status 过滤）+
+     * category/q 过滤；预置优先，再按 sort、id。
      */
     public static List<AssistantSubagentDef> filterAndSort(List<AssistantSubagentDef> rows,
                                                            String tenantId, boolean canEdit,
@@ -416,6 +453,7 @@ public class AssistantExpertService {
             row.getSlug(),
             row.getName(),
             row.getColor() == null ? SubagentLimits.DEFAULT_COLOR : row.getColor(),
+            row.getIcon(),
             row.getCategory(),
             ExpertSnapshotCodec.parseStringList(row.getTags()),
             ExpertSnapshotCodec.parseStringList(row.getQuickPrompts()),
@@ -423,13 +461,13 @@ public class AssistantExpertService {
             row.getPublishStatus(),
             sourceKind,
             "1".equals(row.getBuiltin()),
-            row.getPackageId(),
-            row.getPackageVersion(),
-            row.getPackageId() == null ? null : packageDisplayName,
             "1".equals(row.getEnabled()),
             canEdit,
             ownerId,
-            ownerName);
+            ownerName,
+            row.getPackageId(),
+            row.getPackageVersion(),
+            row.getPackageId() == null ? null : packageDisplayName);
     }
 
     /** 解析用户昵称查询结果（userid / nickname）；null 或非数字 id 跳过。包级可见供单测。 */

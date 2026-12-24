@@ -11,6 +11,9 @@ import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentRunMapper;
 import com.smartdock.assistant.mapper.AssistantWebSearchLogMapper;
+import com.smartdock.assistant.mapper.KbCallLogMapper;
+import com.smartdock.assistant.mapper.KbConnectionMapper;
+import com.smartdock.assistant.mapper.KbDocumentMapper;
 import com.smartdock.mission.service.NoticeService;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import org.dromara.common.core.exception.ServiceException;
@@ -81,9 +84,13 @@ class TenantLifecycleServiceTest {
     private final AssistantSubagentEventMapper subagentEventMapper = mock(AssistantSubagentEventMapper.class);
     private final AssistantWebSearchLogMapper webSearchLogMapper = mock(AssistantWebSearchLogMapper.class);
     private final AssistantExpertReviewMapper expertReviewMapper = mock(AssistantExpertReviewMapper.class);
+    private final KbDocumentMapper kbDocumentMapper = mock(KbDocumentMapper.class);
+    private final KbCallLogMapper kbCallLogMapper = mock(KbCallLogMapper.class);
+    private final KbConnectionMapper kbConnectionMapper = mock(KbConnectionMapper.class);
     private final TenantLifecycleService service = new TenantLifecycleService(automationMapper, runMapper,
         tenantGate, userService, purgeService, noticeService, workspaceManager, reportService, trashLedger,
-        subagentDefMapper, subagentRunMapper, subagentEventMapper, webSearchLogMapper, expertReviewMapper);
+        subagentDefMapper, subagentRunMapper, subagentEventMapper, webSearchLogMapper, expertReviewMapper,
+        kbDocumentMapper, kbCallLogMapper, kbConnectionMapper);
 
     private static SysUserVo user(String tenantId, String status) {
         SysUserVo vo = new SysUserVo();
@@ -449,6 +456,33 @@ class TenantLifecycleServiceTest {
         verify(subagentRunMapper).deleteByTenant(TENANT);
         verify(subagentEventMapper).deleteByTenant(TENANT);
         verify(webSearchLogMapper).deleteByTenant(TENANT);
+    }
+
+    @Test
+    void 租户注销_清理知识库三表_顺序为台账日志连接() {
+        when(userService.selectTenantUserIds(TENANT)).thenReturn(null);
+
+        service.purgeTenant(TENANT);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(
+            kbDocumentMapper, kbCallLogMapper, kbConnectionMapper);
+        order.verify(kbDocumentMapper).deleteByTenant(TENANT);
+        order.verify(kbCallLogMapper).deleteByTenant(TENANT);
+        order.verify(kbConnectionMapper).deleteByTenant(TENANT);
+    }
+
+    @Test
+    void 租户注销_知识库单表异常不阻断其余表清理() {
+        when(userService.selectTenantUserIds(TENANT)).thenReturn(null);
+        when(kbDocumentMapper.deleteByTenant(TENANT)).thenThrow(new RuntimeException("kb doc db down"));
+
+        service.purgeTenant(TENANT);
+
+        verify(kbDocumentMapper).deleteByTenant(TENANT);
+        verify(kbCallLogMapper).deleteByTenant(TENANT);
+        verify(kbConnectionMapper).deleteByTenant(TENANT);
+        verify(subagentDefMapper).deleteByTenant(TENANT);
+        verify(expertReviewMapper).deleteByTenant(TENANT);
     }
 
     private static AssistantExpertReview review(String tenantId, Long expertId) {

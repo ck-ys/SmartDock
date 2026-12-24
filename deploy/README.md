@@ -11,7 +11,7 @@ deploy/
 ├── .env.example                # 复制成 .env 后填
 ├── sql/
 │   ├── initdb/                 # 首启自动执行：00 扩展 + 01..04 基线 + 06/07 + 08 迁移合并版（05 演示数据不自动执行）
-│   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的 151 张表齐全）
+│   └── verify-schema.sql       # 建表自检（输出 0 行 = 清单上的 154 张表齐全）
 ├── scripts/
 │   ├── package.sh              # 打交付包（jar + dist + 配方 → release/*.tar.gz）
 │   ├── deploy.sh               # 一键起（首次自动建库）
@@ -36,7 +36,7 @@ tar -xzf smartdock-<日期>.tar.gz && cd smartdock-<日期>/deploy
 
 # 2) 配置
 cp .env.example .env
-vi .env          # 改 POSTGRES_PASSWORD / REDIS_PASSWORD / MINIO_PASSWORD / 两把 SMARTDOCK_* 钥匙 / SMARTDOCK_CONVERTER_TOKEN
+vi .env          # 改 POSTGRES_PASSWORD / REDIS_PASSWORD / MINIO_PASSWORD / SMARTDOCK_* 钥匙（3 把：AI / MCP / 知识库，第三把配知识库时必填）/ SMARTDOCK_CONVERTER_TOKEN
                  # 全新库另填 SMARTDOCK_BOOTSTRAP_TOKEN（openssl rand -hex 16）：首启建 owner 用
                  # SMARTDOCK_CONVERTER_TOKEN 即使不开文档转换也要填（compose 解析时校验）
 
@@ -142,7 +142,7 @@ docker compose up -d --build backend frontend
 
 | 现象 | 原因 / 处理 |
 |------|-------------|
-| backend 反复重启，日志报加密钥匙 | `.env` 里两把钥匙为空/相同/长度不是 16·24·32；重新生成 |
+| backend 反复重启，日志报加密钥匙 | `.env` 里两把必填加密钥匙为空/相同/长度不是 16·24·32；知识库第三把钥匙若填写，也须与前两把不同且长度合规 |
 | 页面能开、接口 502 | backend 未就绪或崩了：`docker compose logs -f backend` |
 | 登录验证码不显示 | 反向代理把 `/prod-api/code` 拦了；本 nginx 已放行，检查外层代理 |
 | 中文乱码 | 时区已固定 `Asia/Shanghai` + `-Duser.timezone=GMT+8`；数据库用 `--encoding=UTF8` 初始化 |

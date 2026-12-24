@@ -198,7 +198,7 @@ class ExpertSnapshotCodecTest {
         when(convMapper.selectByThread(TENANT, "th-expert")).thenReturn(conv);
         ExpertSnapshot expected = new ExpertSnapshot("contract-review", "合同审阅", "#2f5fd0",
             "说明", "法务合规", List.of("合同"), List.of("问法"), null, null, "custom",
-            List.of("read_file"), "提示词", "0");
+            List.of("read_file"), "提示词", "0", null);
         when(expertService.verifySnapshot(TENANT, 88L)).thenReturn(expected);
 
         ExpertSnapshot actual = AssistantAgentFactory.resolveExpertSnapshot(convMapper, expertService,
@@ -349,7 +349,7 @@ class ExpertSnapshotCodecTest {
             .containsExactly("a", "5");
 
         ExpertSnapshot snap = new ExpertSnapshot(null, null, null, null, null, null, null,
-            null, null, null, null, null, null);
+            null, null, null, null, null, null, null);
         assertThat(snap.tags()).isEmpty();
         assertThat(snap.quickPrompts()).isEmpty();
         assertThat(snap.allowedTools()).isEmpty();
@@ -509,5 +509,251 @@ class ExpertSnapshotCodecTest {
         assertThat(AssistantAgentFactory.resolveExpertSnapshot(convMapper, expertService, TENANT, "  ")).isNull();
 
         Mockito.verifyNoInteractions(convMapper, expertService);
+    }
+
+    // ---- 2026-12-22 专家图标：快照兼容（旧快照无 icon 键继续通过、旧 sha256 不变） ----
+
+    private static final String OLD_FORMAT_JSON = "{\"slug\":\"helper\",\"name\":\"Helper\",\"color\":\"#2f5fd0\","
+        + "\"description\":\"desc\",\"category\":\"cat\",\"tags\":[\"t1\",\"t2\"],"
+        + "\"quickPrompts\":[\"q1\"],\"modelConfigId\":21,\"thinkTier\":\"deep\","
+        + "\"toolsMode\":\"custom\",\"allowedTools\":[\"read_file\"],"
+        + "\"systemPrompt\":\"你是助手\",\"injectConventions\":\"1\"}";
+    private static final String OLD_FORMAT_SHA =
+        "4810424c074dd2977c030d6ca675b100253c1eb594a94a5618f52e94f3d1d400";
+
+    private static AssistantSubagentDef oldFormatDef() {
+        AssistantSubagentDef d = new AssistantSubagentDef();
+        d.setSlug("helper");
+        d.setName("Helper");
+        d.setColor("#2f5fd0");
+        d.setDescription("desc");
+        d.setCategory("cat");
+        d.setTags("[\"t1\",\"t2\"]");
+        d.setQuickPrompts("[\"q1\"]");
+        d.setModelConfigId(21L);
+        d.setThinkTier("deep");
+        d.setToolsMode("custom");
+        d.setAllowedTools("[\"read_file\"]");
+        d.setSystemPrompt("你是助手");
+        d.setInjectConventions("1");
+        return d;
+    }
+
+    @Test
+    void 旧格式快照无icon键_继续校验通过_规范串与sha256不变() {
+        assertThat(ExpertSnapshotCodec.canonicalize(OLD_FORMAT_JSON)).isEqualTo(OLD_FORMAT_JSON);
+        assertThat(ExpertSnapshotCodec.sha256(ExpertSnapshotCodec.canonicalize(OLD_FORMAT_JSON)))
+            .isEqualTo(OLD_FORMAT_SHA);
+
+        ExpertSnapshot snap = ExpertSnapshotCodec.verify(OLD_FORMAT_JSON, OLD_FORMAT_SHA);
+        assertThat(snap.slug()).isEqualTo("helper");
+        assertThat(snap.icon()).isNull();
+    }
+
+    @Test
+    void 无icon的定义_生成快照与旧版逐字节一致_null与空白都不写icon键() {
+        AssistantSubagentDef d = oldFormatDef();
+        assertThat(ExpertSnapshotCodec.buildSnapshotJson(d)).isEqualTo(OLD_FORMAT_JSON);
+        assertThat(ExpertSnapshotCodec.sha256(ExpertSnapshotCodec.buildSnapshotJson(d)))
+            .isEqualTo(OLD_FORMAT_SHA);
+
+        d.setIcon(null);
+        assertThat(ExpertSnapshotCodec.buildSnapshotJson(d)).isEqualTo(OLD_FORMAT_JSON);
+        d.setIcon("");
+        assertThat(ExpertSnapshotCodec.buildSnapshotJson(d)).isEqualTo(OLD_FORMAT_JSON);
+        d.setIcon("   ");
+        assertThat(ExpertSnapshotCodec.buildSnapshotJson(d)).isEqualTo(OLD_FORMAT_JSON);
+    }
+
+    @Test
+    void 带lucide图标的快照_icon在injectConventions之后_校验回读一致() throws Exception {
+        AssistantSubagentDef d = oldFormatDef();
+        d.setIcon("lucide:file-text");
+        String json = ExpertSnapshotCodec.buildSnapshotJson(d);
+
+        JsonNode node = new ObjectMapper().readTree(json);
+        List<String> fields = new java.util.ArrayList<>();
+        node.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactly(
+            "slug", "name", "color", "description", "category", "tags", "quickPrompts",
+            "modelConfigId", "thinkTier", "toolsMode", "allowedTools", "systemPrompt",
+            "injectConventions", "icon");
+        assertThat(node.get("icon").asText()).isEqualTo("lucide:file-text");
+        assertThat(ExpertSnapshotCodec.SNAPSHOT_FIELDS).doesNotContain("icon");
+
+        String sha = ExpertSnapshotCodec.sha256(json);
+        assertThat(sha).isNotEqualTo(OLD_FORMAT_SHA);
+        ExpertSnapshot snap = ExpertSnapshotCodec.verify(json, sha);
+        assertThat(snap.icon()).isEqualTo("lucide:file-text");
+        assertThat(snap.slug()).isEqualTo("helper");
+
+        // 键顺序打乱后仍能规范回同一串
+        Map<String, Object> reordered = new LinkedHashMap<>();
+        reordered.put("icon", node.get("icon").asText());
+        for (String field : ExpertSnapshotCodec.SNAPSHOT_FIELDS) {
+            reordered.put(field, new ObjectMapper().convertValue(node.get(field), Object.class));
+        }
+        String shuffled = new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(reordered);
+        assertThat(ExpertSnapshotCodec.canonicalize(shuffled)).isEqualTo(json);
+    }
+
+    @Test
+    void 带多码点emoji图标的快照_icon在末尾原样回读_篡改失配() throws Exception {
+        AssistantSubagentDef d = oldFormatDef();
+        d.setIcon("👨‍👩‍👧");
+        String json = ExpertSnapshotCodec.buildSnapshotJson(d);
+
+        JsonNode node = new ObjectMapper().readTree(json);
+        List<String> fields = new java.util.ArrayList<>();
+        node.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactly(
+            "slug", "name", "color", "description", "category", "tags", "quickPrompts",
+            "modelConfigId", "thinkTier", "toolsMode", "allowedTools", "systemPrompt",
+            "injectConventions", "icon");
+        assertThat(node.get("icon").asText()).isEqualTo("👨‍👩‍👧");
+        assertThat(ExpertSnapshotCodec.canonicalize(json)).isEqualTo(json);
+
+        String sha = ExpertSnapshotCodec.sha256(json);
+        assertThat(sha).isNotEqualTo(OLD_FORMAT_SHA);
+        ExpertSnapshot snap = ExpertSnapshotCodec.verify(json, sha);
+        assertThat(snap.icon()).isEqualTo("👨‍👩‍👧");
+
+        String tampered = json.replace("👨‍👩‍👧", "👩‍👩‍👧");
+        assertThatThrownBy(() -> ExpertSnapshotCodec.verify(tampered, sha))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+    }
+
+    @Test
+    void 篡改icon_哈希失配抛500() {
+        AssistantSubagentDef d = oldFormatDef();
+        d.setIcon("lucide:file-text");
+        String json = ExpertSnapshotCodec.buildSnapshotJson(d);
+        String sha = ExpertSnapshotCodec.sha256(json);
+        String tampered = json.replace("lucide:file-text", "lucide:shield");
+
+        assertThatThrownBy(() -> ExpertSnapshotCodec.verify(tampered, sha))
+            .isInstanceOf(ServiceException.class)
+            .hasMessage("专家配置快照校验失败（内容与签名不一致），请重新发布或联系管理员")
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+    }
+
+    @Test
+    void 旧快照补上icon键_规范串改变_旧sha256失配抛错() {
+        String withIcon = OLD_FORMAT_JSON.replace("}",
+            ",\"icon\":\"lucide:file-text\"}");
+        String canonical = ExpertSnapshotCodec.canonicalize(withIcon);
+        assertThat(canonical).isNotEqualTo(OLD_FORMAT_JSON).contains("\"icon\":\"lucide:file-text\"");
+        assertThat(ExpertSnapshotCodec.sha256(canonical)).isNotEqualTo(OLD_FORMAT_SHA);
+        assertThatThrownBy(() -> ExpertSnapshotCodec.verify(withIcon, OLD_FORMAT_SHA))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+    }
+
+    // ---- WP3 专家知识来源绑定：快照可选扩展字段（旧快照逐字节兼容，新快照参与哈希） ----
+
+    private static final String KB_BINDING_JSON =
+        "{\"connectionId\":123,\"kbIds\":[\"kb-1\",\"kb-2\"],\"topK\":5,"
+            + "\"scoreThreshold\":0.3,\"failurePolicy\":\"DEGRADE\",\"enabled\":true}";
+
+    @Test
+    void 无kbBinding的定义_生成快照与旧版逐字节一致_旧sha256不变() {
+        AssistantSubagentDef d = oldFormatDef();
+        assertThat(ExpertSnapshotCodec.buildSnapshotJson(d)).isEqualTo(OLD_FORMAT_JSON);
+        assertThat(ExpertSnapshotCodec.sha256(ExpertSnapshotCodec.buildSnapshotJson(d)))
+            .isEqualTo(OLD_FORMAT_SHA);
+
+        // 停用 / 空库不是有效绑定：不写键，同样不改变旧快照
+        d.setKbBinding("{\"connectionId\":123,\"kbIds\":[],\"topK\":5,"
+            + "\"scoreThreshold\":0.3,\"failurePolicy\":\"DEGRADE\",\"enabled\":true}");
+        assertThat(ExpertSnapshotCodec.buildSnapshotJson(d)).isEqualTo(OLD_FORMAT_JSON);
+        d.setKbBinding("{\"connectionId\":123,\"kbIds\":[\"kb-1\"],\"topK\":5,"
+            + "\"scoreThreshold\":0.3,\"failurePolicy\":\"DEGRADE\",\"enabled\":false}");
+        assertThat(ExpertSnapshotCodec.buildSnapshotJson(d)).isEqualTo(OLD_FORMAT_JSON);
+        assertThat(ExpertSnapshotCodec.sha256(ExpertSnapshotCodec.buildSnapshotJson(d)))
+            .isEqualTo(OLD_FORMAT_SHA);
+    }
+
+    @Test
+    void 带kbBinding的快照_固定排在icon之后_哈希改变且校验回读一致() throws Exception {
+        AssistantSubagentDef d = oldFormatDef();
+        d.setIcon("lucide:file-text");
+        d.setKbBinding(KB_BINDING_JSON);
+        String json = ExpertSnapshotCodec.buildSnapshotJson(d);
+
+        JsonNode node = new ObjectMapper().readTree(json);
+        List<String> fields = new java.util.ArrayList<>();
+        node.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactly(
+            "slug", "name", "color", "description", "category", "tags", "quickPrompts",
+            "modelConfigId", "thinkTier", "toolsMode", "allowedTools", "systemPrompt",
+            "injectConventions", "icon", "kbBinding");
+        assertThat(ExpertSnapshotCodec.SNAPSHOT_FIELDS).doesNotContain("kbBinding");
+        // 绑定只有冻结形状字段，不含地址 / 密钥 / token
+        List<String> bindingFields = new java.util.ArrayList<>();
+        node.get("kbBinding").fieldNames().forEachRemaining(bindingFields::add);
+        assertThat(bindingFields)
+            .containsExactly("connectionId", "kbIds", "topK", "scoreThreshold", "failurePolicy", "enabled");
+        List<String> allFields = new java.util.ArrayList<>();
+        node.fieldNames().forEachRemaining(allFields::add);
+        for (String forbidden : List.of("baseUrl", "url", "apiKey", "token", "secret", "credential")) {
+            assertThat(json).doesNotContain("\"" + forbidden + "\"");
+        }
+
+        String sha = ExpertSnapshotCodec.sha256(json);
+        assertThat(sha).isNotEqualTo(OLD_FORMAT_SHA);
+        ExpertSnapshot snap = ExpertSnapshotCodec.verify(json, sha);
+        assertThat(snap.kbBinding()).isNotNull();
+        assertThat(snap.kbBinding().connectionId()).isEqualTo(123L);
+        assertThat(snap.kbBinding().kbIds()).containsExactly("kb-1", "kb-2");
+        assertThat(snap.kbBinding().topK()).isEqualTo(5);
+        assertThat(snap.kbBinding().failurePolicy()).isEqualTo("DEGRADE");
+        assertThat(snap.kbBinding().enabled()).isTrue();
+
+        // 键顺序打乱后仍能规范回同一串与同一哈希
+        Map<String, Object> reordered = new LinkedHashMap<>();
+        reordered.put("kbBinding", node.get("kbBinding"));
+        reordered.put("icon", node.get("icon").asText());
+        for (String field : ExpertSnapshotCodec.SNAPSHOT_FIELDS) {
+            reordered.put(field, new ObjectMapper().convertValue(node.get(field), Object.class));
+        }
+        String shuffled = new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(reordered);
+        assertThat(ExpertSnapshotCodec.canonicalize(shuffled)).isEqualTo(json);
+        assertThat(ExpertSnapshotCodec.sha256(ExpertSnapshotCodec.canonicalize(shuffled))).isEqualTo(sha);
+
+        // 篡改绑定内容（只改 topK）→ 哈希失配
+        String tampered = json.replace("\"topK\":5", "\"topK\":6");
+        assertThatThrownBy(() -> ExpertSnapshotCodec.verify(tampered, sha))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+    }
+
+    @Test
+    void 无icon带kbBinding的快照_kbBinding排在injectConventions之后_旧sha256改变() {
+        AssistantSubagentDef d = oldFormatDef();
+        d.setKbBinding(KB_BINDING_JSON);
+        String json = ExpertSnapshotCodec.buildSnapshotJson(d);
+        assertThat(json).endsWith(",\"kbBinding\":" + KB_BINDING_JSON + "}");
+        assertThat(json).doesNotContain("\"icon\"");
+        assertThat(ExpertSnapshotCodec.sha256(json)).isNotEqualTo(OLD_FORMAT_SHA);
+
+        ExpertSnapshot snap = ExpertSnapshotCodec.verify(json, ExpertSnapshotCodec.sha256(json));
+        assertThat(snap.icon()).isNull();
+        assertThat(snap.kbBinding().kbIds()).containsExactly("kb-1", "kb-2");
+    }
+
+    @Test
+    void 非法kbBinding_生成快照拒绝_篡改快照规范校验抛500() {
+        AssistantSubagentDef d = oldFormatDef();
+        d.setKbBinding("{\"connectionId\":0,\"kbIds\":[\"kb-1\"]}");
+        assertThatThrownBy(() -> ExpertSnapshotCodec.buildSnapshotJson(d))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
+
+        String invalid = OLD_FORMAT_JSON.replace("}",
+            ",\"kbBinding\":{\"connectionId\":123,\"kbIds\":[\"kb-1\"],\"topK\":99}}");
+        assertThatThrownBy(() -> ExpertSnapshotCodec.canonicalize(invalid))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
     }
 }

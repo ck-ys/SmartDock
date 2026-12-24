@@ -138,12 +138,13 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
 
     /** 新建专家定义（draft 起步；id 由 service 预置雪花；撞未删 slug 由唯一索引兜底，冲突时抛 DuplicateKey） */
     @Insert("INSERT INTO assistant_subagent_def"
-        + " (id, tenant_id, slug, name, color, model_config_id, think_tier, description, tools_mode,"
+        + " (id, tenant_id, slug, name, color, icon, kb_binding, model_config_id, think_tier, description, tools_mode,"
         + " allowed_tools, system_prompt, inject_conventions, enabled, builtin, sort, del_flag,"
         + " category, tags, quick_prompts, publish_status, owner_id, source_kind, version,"
         + " published_snapshot, snapshot_sha256, lock_version, published_at,"
         + " create_by, update_by, create_time, update_time)"
         + " VALUES (#{d.id}, #{d.tenantId}, #{d.slug}, #{d.name}, #{d.color},"
+        + " #{d.icon,jdbcType=VARCHAR}, #{d.kbBinding,jdbcType=VARCHAR}::jsonb,"
         + " #{d.modelConfigId,jdbcType=BIGINT}, #{d.thinkTier,jdbcType=VARCHAR}, #{d.description},"
         + " #{d.toolsMode}, #{d.allowedTools}::jsonb, #{d.systemPrompt}, #{d.injectConventions},"
         + " #{d.enabled}, #{d.builtin}, #{d.sort}, '0',"
@@ -160,6 +161,8 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
      */
     @Update("UPDATE assistant_subagent_def SET"
         + " slug = #{d.slug}, name = #{d.name}, color = #{d.color},"
+        + " icon = #{d.icon,jdbcType=VARCHAR},"
+        + " kb_binding = #{d.kbBinding,jdbcType=VARCHAR}::jsonb,"
         + " model_config_id = #{d.modelConfigId,jdbcType=BIGINT},"
         + " think_tier = #{d.thinkTier,jdbcType=VARCHAR}, description = #{d.description},"
         + " category = #{d.category,jdbcType=VARCHAR}, tags = #{d.tags}::jsonb,"

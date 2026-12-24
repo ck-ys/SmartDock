@@ -94,6 +94,51 @@ class EncryptKeyGuardTest {
     }
 
     @Test
+    void kbKeyOptionalWhenNoKbConfigured() {
+        MockEnvironment env = new MockEnvironment();
+        env.setProperty("smartdock.encrypt.ai-config-key", "0123456789abcdef0123456789abcdef");
+        env.setProperty("smartdock.encrypt.mcp-headers-key", "fedcba9876543210fedcba9876543210");
+        assertDoesNotThrow(() -> new EncryptKeyStartupRunner(env).check());
+    }
+
+    @Test
+    void kbKeyValidatedWhenConfigured() {
+        // 长度错 / 含非可见 ASCII / 旧钥匙 都拒绝
+        for (String bad : new String[] {"0123456789abcde", "0123456789abcde中", "0123456789abcde ",
+            "DcsAiCfgEncKey16", "DcsMcpHeadersK16"}) {
+            MockEnvironment env = new MockEnvironment();
+            env.setProperty("smartdock.encrypt.ai-config-key", "0123456789abcdef0123456789abcdef");
+            env.setProperty("smartdock.encrypt.mcp-headers-key", "fedcba9876543210fedcba9876543210");
+            env.setProperty("smartdock.encrypt.kb-credential-key", bad);
+            assertThrows(IllegalStateException.class, new EncryptKeyStartupRunner(env)::check);
+        }
+    }
+
+    @Test
+    void kbKeyMustDifferFromExistingTwo() {
+        MockEnvironment sameAi = new MockEnvironment();
+        sameAi.setProperty("smartdock.encrypt.ai-config-key", "0123456789abcdef0123456789abcdef");
+        sameAi.setProperty("smartdock.encrypt.mcp-headers-key", "fedcba9876543210fedcba9876543210");
+        sameAi.setProperty("smartdock.encrypt.kb-credential-key", "0123456789abcdef0123456789abcdef");
+        assertThrows(IllegalStateException.class, new EncryptKeyStartupRunner(sameAi)::check);
+
+        MockEnvironment sameMcp = new MockEnvironment();
+        sameMcp.setProperty("smartdock.encrypt.ai-config-key", "0123456789abcdef0123456789abcdef");
+        sameMcp.setProperty("smartdock.encrypt.mcp-headers-key", "fedcba9876543210fedcba9876543210");
+        sameMcp.setProperty("smartdock.encrypt.kb-credential-key", "fedcba9876543210fedcba9876543210");
+        assertThrows(IllegalStateException.class, new EncryptKeyStartupRunner(sameMcp)::check);
+    }
+
+    @Test
+    void kbKeyDistinctValidPasses() {
+        MockEnvironment env = new MockEnvironment();
+        env.setProperty("smartdock.encrypt.ai-config-key", "0123456789abcdef0123456789abcdef");
+        env.setProperty("smartdock.encrypt.mcp-headers-key", "fedcba9876543210fedcba9876543210");
+        env.setProperty("smartdock.encrypt.kb-credential-key", "kbcredentialkey0123456789abcdef0");
+        assertDoesNotThrow(() -> new EncryptKeyStartupRunner(env).check());
+    }
+
+    @Test
     void resolverKeepsLegacyLiteralWorking() {
         // 框架原用法（字面量）必须继续可用，避免影响其它使用方
         assertEquals("literal-key-16ch",

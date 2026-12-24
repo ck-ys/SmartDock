@@ -711,6 +711,34 @@ class AssistantSkillLibraryServiceTest {
     }
 
     @Test
+    void 管理员技能库导入通用内置技能篡改正文被拒_基线原样放行() {
+        // 16 个通用内置技能随应用升级，技能库导入/审批同样只读，不能绕过管理台保存的 R13 校验
+        assertThatThrownBy(() -> service.importSkill(T1, ADMIN, "brainstorming", "改名",
+            "改说明", "篡改后的正文", "member", true))
+            .isInstanceOf(ServiceException.class).extracting("code").isEqualTo(403);
+        verify(skillMapper, never()).insert(any(AssistantSkill.class));
+        verify(skillMapper, never()).updateById(any(AssistantSkill.class));
+
+        AssistantSkillLibraryItem existingRow = item(T1, "member", "brainstorming",
+            "另一份篡改正文", 0, 0);
+        when(itemMapper.selectByKey(T1, "official", "brainstorming")).thenReturn(existingRow);
+        assertThatThrownBy(() -> service.install(T1, ADMIN, "brainstorming", "official", true))
+            .isInstanceOf(ServiceException.class).extracting("code").isEqualTo(403);
+        verify(skillMapper, never()).insert(any(AssistantSkill.class));
+
+        // 与 classpath 基线完全一致时放行（基线原文 + 展示名/说明）
+        var meta = com.smartdock.assistant.support.BuiltinSkillCatalog
+            .readClasspathSkill(AssistantSkillAdminService.class.getClassLoader(), "brainstorming")
+            .orElseThrow();
+        AssistantSkillLibraryVo.ActionResultVo ok = service.importSkill(T1, ADMIN,
+            "brainstorming", meta.displayName(), meta.description(), meta.body(), "member", true);
+        assertThat(ok.status()).isEqualTo("installed");
+        ArgumentCaptor<AssistantSkill> cap = ArgumentCaptor.forClass(AssistantSkill.class);
+        verify(skillMapper).insert(cap.capture());
+        assertThat(cap.getValue().getSkillId()).isEqualTo("brainstorming");
+    }
+
+    @Test
     void 导入不能伪造official来源_成员与管理员均被拒() {
         assertThatThrownBy(() -> service.importSkill(T1, MEMBER, "fake-official", "伪官方", "说明", "纯提示词正文", "official"))
             .isInstanceOf(ServiceException.class).extracting("code").isEqualTo(403);

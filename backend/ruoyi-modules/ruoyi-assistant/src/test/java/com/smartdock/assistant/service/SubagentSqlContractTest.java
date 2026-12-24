@@ -1,6 +1,11 @@
 package com.smartdock.assistant.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableFieldInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
+import com.smartdock.assistant.domain.model.AssistantSubagentDef;
 import com.smartdock.assistant.mapper.AssistantExpertReviewMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
@@ -10,6 +15,7 @@ import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.scripting.xmltags.XMLLanguageDriver;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.Tag;
@@ -21,6 +27,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -364,6 +375,132 @@ class SubagentSqlContractTest {
     }
 
     @Test
+    void 专家图标列_insertExpert与updateExpert写入icon_读路径列含icon() throws Exception {
+        Class<?> def = AssistantSubagentDef.class;
+        String insert = norm(sqlOf(AssistantSubagentDefMapper.class, "insertExpert", def));
+        int open = insert.indexOf('(');
+        int close = matchingParen(insert, open);
+        List<String> columns = splitTopLevel(insert.substring(open + 1, close));
+        int valuesOpen = insert.indexOf("VALUES (");
+        assertThat(valuesOpen).as("insertExpert 必须有 VALUES 子句").isGreaterThan(open);
+        int valuesStart = insert.indexOf('(', valuesOpen);
+        int valuesClose = matchingParen(insert, valuesStart);
+        List<String> values = splitTopLevel(insert.substring(valuesStart + 1, valuesClose));
+        assertThat(columns).as("insertExpert 列清单必须含 icon").contains("icon");
+        assertThat(values).as("insertExpert 列与值数量必须一致").hasSameSizeAs(columns);
+        int iconIndex = columns.indexOf("icon");
+        assertThat(values.get(iconIndex))
+            .as("insertExpert 的 icon 列必须绑定 #{d.icon}（不能错位）")
+            .startsWith("#{d.icon");
+
+        String update = norm(sqlOf(AssistantSubagentDefMapper.class, "updateExpert", def, Integer.class));
+        int where = update.indexOf(" WHERE ");
+        assertThat(where).isGreaterThan(0);
+        assertThat(update.substring(0, where))
+            .as("updateExpert 的 SET 段必须写 icon = #{d.icon}")
+            .contains("icon = #{d.icon,jdbcType=VARCHAR}");
+
+        assertThat(selectIncludesIcon(sqlOf(AssistantSubagentDefMapper.class, "selectByTenant", String.class)))
+            .as("selectByTenant 必须带 icon 列（SELECT * 或显式列清单）").isTrue();
+        assertThat(selectIncludesIcon(sqlOf(AssistantSubagentDefMapper.class, "selectBySlug",
+            String.class, String.class)))
+            .as("selectBySlug 必须带 icon 列").isTrue();
+        assertThat(selectIncludesIcon(sqlOf(AssistantSubagentDefMapper.class, "selectByIdTenant",
+            String.class, Long.class)))
+            .as("selectByIdTenant 必须带 icon 列").isTrue();
+        assertThat(selectIncludesIcon(sqlOf(AssistantSubagentDefMapper.class, "selectByTenantAndIds",
+            String.class, java.util.Collection.class)))
+            .as("selectByTenantAndIds 必须带 icon 列").isTrue();
+    }
+
+    @Test
+    void 专家图标列_实体推导列与基线DDL一致() throws Exception {
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        TableInfo info = TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""),
+            AssistantSubagentDef.class);
+        List<String> columns = new ArrayList<>();
+        columns.add(info.getKeyColumn());
+        for (TableFieldInfo field : info.getFieldList()) {
+            columns.add(field.getColumn());
+        }
+        assertThat(columns).as("MyBatis-Plus 推导列必须含 icon").contains("icon");
+
+        String baseline = Files.readString(backendRoot().resolve("script/sql/baseline/01_schema.sql"),
+            StandardCharsets.UTF_8);
+        String defTable = tableBlock(baseline, "assistant_subagent_def");
+        assertThat(defTable).as("baseline 01_schema.sql 的 assistant_subagent_def 必须有 icon varchar(64)")
+            .containsPattern(Pattern.compile("(?m)^\\s*icon\\s+character varying\\(64\\)"));
+        String migration = Files.readString(
+            backendRoot().resolve("script/sql/migration/20261222_expert_icon.sql"), StandardCharsets.UTF_8);
+        assertThat(migration).contains("ADD COLUMN IF NOT EXISTS icon character varying(64)");
+    }
+
+    private static List<String> splitTopLevel(String text) {
+        List<String> parts = new ArrayList<>();
+        int depth = 0;
+        boolean inQuote = false;
+        StringBuilder cur = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '\'') {
+                inQuote = !inQuote;
+                cur.append(ch);
+            } else if (!inQuote && (ch == '(' || ch == '{')) {
+                depth++;
+                cur.append(ch);
+            } else if (!inQuote && (ch == ')' || ch == '}')) {
+                depth--;
+                cur.append(ch);
+            } else if (!inQuote && depth == 0 && ch == ',') {
+                parts.add(cur.toString().trim());
+                cur.setLength(0);
+            } else {
+                cur.append(ch);
+            }
+        }
+        if (!cur.toString().trim().isEmpty()) {
+            parts.add(cur.toString().trim());
+        }
+        return parts;
+    }
+
+    private static int matchingParen(String text, int openIndex) {
+        int depth = 0;
+        for (int i = openIndex; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '(') {
+                depth++;
+            } else if (ch == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        throw new AssertionError("括号不匹配: " + text);
+    }
+
+    private static boolean selectIncludesIcon(String sql) {
+        String normalized = norm(sql).replaceFirst("^<script>", "").trim();
+        if (normalized.toUpperCase(Locale.ROOT).startsWith("SELECT *")) {
+            return true;
+        }
+        int from = normalized.toUpperCase(Locale.ROOT).indexOf(" FROM ");
+        if (from < 0) {
+            return false;
+        }
+        String selectList = normalized.substring("SELECT ".length(), from);
+        return Pattern.compile("(?i)(^|,)\\s*icon\\s*(,|$)").matcher(selectList).find();
+    }
+
+    private static String tableBlock(String schema, String table) {
+        Matcher m = Pattern.compile("CREATE TABLE (?:IF NOT EXISTS )?(?:public\\.)?" + Pattern.quote(table)
+            + "\\s*\\(([\\s\\S]*?)\\n\\);").matcher(schema);
+        assertThat(m.find()).as("schema 中找不到表 %s 建表语句", table).isTrue();
+        return m.group(1);
+    }
+
+    @Test
     void 专家模式一期DDL_基线迁移deploy与verify同步新列新表新权限点() throws IOException {
         Path backend = backendRoot();
         Path repo = backend.getParent();
@@ -473,5 +610,27 @@ class SubagentSqlContractTest {
             "assistant_subagent_event", "assistant_web_search_log"}) {
             assertThat(verify).as("verify-schema 缺少 %s", table).contains("public." + table);
         }
+    }
+
+    @Test
+    void 二期图标DDL三处同步_verify清单含icon() throws IOException {
+        Path backend = backendRoot();
+        Path repo = backend.getParent();
+        String baseline01 = Files.readString(backend.resolve("script/sql/baseline/01_schema.sql"),
+            StandardCharsets.UTF_8);
+        assertThat(baseline01).contains("icon character varying(64)");
+        Path migration = backend.resolve("script/sql/migration/20261222_expert_icon.sql");
+        assertThat(migration).exists();
+        assertThat(Files.readString(migration, StandardCharsets.UTF_8))
+            .contains("ADD COLUMN IF NOT EXISTS icon character varying(64)");
+        Path initdb = repo.resolve("deploy/sql/initdb");
+        assertThat(Files.readString(initdb.resolve("01_schema.sql"), StandardCharsets.UTF_8))
+            .contains("icon character varying(64)");
+        assertThat(Files.readString(initdb.resolve("08_migrations.sql"), StandardCharsets.UTF_8))
+            .contains("20261222_expert_icon.sql")
+            .contains("ADD COLUMN IF NOT EXISTS icon character varying(64)");
+        String verify = Files.readString(repo.resolve("deploy/sql/verify-schema.sql"), StandardCharsets.UTF_8);
+        assertThat(verify).as("verify-schema 关键列自检清单缺 icon（漏跑 20261222_expert_icon.sql 时应报）")
+            .contains("public.assistant_subagent_def.icon");
     }
 }

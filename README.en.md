@@ -110,6 +110,7 @@ Edit the generated `deploy/.env` and set at least:
 
 - `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `MINIO_PASSWORD`: passwords for PostgreSQL, Redis and MinIO;
 - `SMARTDOCK_AI_CONFIG_KEY`, `SMARTDOCK_MCP_HEADERS_KEY`: two encryption keys, required and must differ (16/24/32 visible ASCII characters each, no spaces) — run `openssl rand -base64 24` once for each;
+- `SMARTDOCK_KB_CREDENTIAL_KEY`: optional third encryption key for external knowledge-base API keys (must differ from the other two); required before configuring an external knowledge base. If an enabled knowledge-base connection already exists, a missing key refuses startup; with no enabled connection the service can start but saving a knowledge-base connection is rejected;
 - `SMARTDOCK_BOOTSTRAP_TOKEN`: first-boot token for a fresh database — run `openssl rand -hex 16`; leave empty for an existing database;
 - `SMARTDOCK_CONVERTER_TOKEN`: required even when document conversion is off (Compose validates this variable) — run `openssl rand -base64 24`.
 
@@ -203,7 +204,7 @@ Notes:
 
 **Step 2 — generate backend config** (enter the `backend` directory):
 
-For a fresh database, run the script below. It creates `backend/config/smartdock.yml` (gitignored) with two random encryption keys and a first-boot token, and prints the token — save it for step 4. If the file already exists, the script does not overwrite it or reset the keys.
+For a fresh database, run the script below. It creates `backend/config/smartdock.yml` (gitignored) with three random encryption keys and a first-boot token, and prints the token — save it for step 4. If the file already exists, the script does not overwrite it or reset the keys.
 
 Windows (PowerShell):
 
@@ -219,7 +220,7 @@ cd backend
 ./script/bin/init-backend-config.sh
 ```
 
-Do not run this script on an existing database (regenerating the keys makes old ciphertext unreadable); put the original two keys into `backend/config/smartdock.yml` using `backend/config.example.yml` as the template.
+Do not run this script on an existing database (regenerating the keys makes old ciphertext unreadable); put the original encryption keys (AI, MCP, and the knowledge-base key if configured) into `backend/config/smartdock.yml` using `backend/config.example.yml` as the template.
 
 **Step 3 — build and start the backend** (still in `backend`):
 
@@ -293,10 +294,10 @@ Open `http://localhost:5188`: a fresh database goes to `/bootstrap`, where the t
 
 ### Required settings
 
-- `smartdock.encrypt.ai-config-key` / `SMARTDOCK_AI_CONFIG_KEY` and `smartdock.encrypt.mcp-headers-key` / `SMARTDOCK_MCP_HEADERS_KEY`: two encryption keys (16/24/32 visible ASCII characters each, no spaces/Chinese/full-width characters, must differ) used to encrypt model provider API keys and MCP request-header tokens stored in the database. Option 1 sets them manually in `deploy/.env`; Option 2 generates them with `init-backend-config`.
+- `smartdock.encrypt.ai-config-key` / `SMARTDOCK_AI_CONFIG_KEY` and `smartdock.encrypt.mcp-headers-key` / `SMARTDOCK_MCP_HEADERS_KEY`: two encryption keys (16/24/32 visible ASCII characters each, no spaces/Chinese/full-width characters, must differ) used to encrypt model provider API keys and MCP request-header tokens stored in the database. Option 1 sets them manually in `deploy/.env`; Option 2 generates them with `init-backend-config`. `smartdock.encrypt.kb-credential-key` / `SMARTDOCK_KB_CREDENTIAL_KEY` is the third key for external knowledge-base API keys (must differ from the other two): a missing key refuses startup when an enabled knowledge-base connection exists, and otherwise allows startup but rejects saving a knowledge-base connection.
 - `smartdock.bootstrap.token` / `SMARTDOCK_BOOTSTRAP_TOKEN`: first-boot token (≥16 characters) for `/bootstrap` on a fresh database; not needed for an existing database.
 - In Option 1, `SMARTDOCK_CONVERTER_TOKEN` is the internal token between the document-conversion worker and the backend; set it even if conversion is off, or Compose fails to parse the file.
-- Real secrets stay only in gitignored local / trusted-server `.env` or `backend/config/smartdock.yml` — never commit them or paste them into chat or public docs. Existing databases must keep their original two encryption keys; do not regenerate them (rotation: see [deploy guide](docs/deploy.md)).
+- Real secrets stay only in gitignored local / trusted-server `.env` or `backend/config/smartdock.yml` — never commit them or paste them into chat or public docs. Existing databases must keep their original encryption keys; do not regenerate them (rotation: see [deploy guide](docs/deploy.md)).
 
 ## Architecture
 

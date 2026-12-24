@@ -1,7 +1,7 @@
 ﻿#!/usr/bin/env pwsh
-# 为全新空库生成外部 YAML 配置（两把随机加密密钥 + 首次开机口令）。
+# 为全新空库生成外部 YAML 配置（三把随机加密密钥 + 首次开机口令）。
 # 用法：在仓库根目录执行 .\backend\script\bin\init-backend-config.ps1，或在 backend 目录执行 .\script\bin\init-backend-config.ps1。
-# 已有数据的库不要运行本脚本：请把原来的两把密钥填进 backend\config\smartdock.yml。
+# 已有数据的库不要运行本脚本：请把原来的密钥填进 backend\config\smartdock.yml。
 # 可用 $env:SMARTDOCK_CONFIG_FILE 指定另一份路径。
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +19,7 @@ if ($env:SMARTDOCK_CONFIG_FILE) {
 
 if (Test-Path -LiteralPath $configFile) {
     Write-Host "配置已存在，未覆盖：$configFile"
-    Write-Host "已有数据的库请沿用原来的两把密钥；换钥匙步骤见 docs\deploy.md。"
+    Write-Host "已有数据的库请沿用原来的密钥；换钥匙步骤见 docs\deploy.md。"
     exit 0
 }
 
@@ -44,7 +44,8 @@ try {
     do {
         $aiKey = New-RandomBase64 24
         $mcpKey = New-RandomBase64 24
-    } while ($aiKey -eq $mcpKey)
+        $kbKey = New-RandomBase64 24
+    } while ($aiKey -eq $mcpKey -or $kbKey -eq $aiKey -or $kbKey -eq $mcpKey)
     $bootstrapToken = New-RandomHex 16
 
     $configDir = Split-Path -Parent $configFile
@@ -58,6 +59,7 @@ smartdock:
   encrypt:
     ai-config-key: $aiKey
     mcp-headers-key: $mcpKey
+    kb-credential-key: $kbKey
   bootstrap:
     token: $bootstrapToken
 "@ -replace "`r`n", "`n"

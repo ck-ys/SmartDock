@@ -113,6 +113,8 @@ class ModuleEntryGuardTest {
         "org.dromara.web.runner.TimezoneStartupRunner#<runner>",
         // 加密钥匙自检：缺钥匙拒绝启动，核心中的核心
         "org.dromara.web.runner.EncryptKeyStartupRunner#check",
+        // 知识库凭据密钥自检（二期之二）：有已启用知识库连接时缺密钥拒绝启动，属启动期安全基础设施
+        "org.dromara.web.runner.KbCredentialKeyStartupRunner#<runner>",
         // 模块表结构守卫：模块开关本身的基础设施
         "com.smartdock.shared.module.support.ModuleSchemaGuard#<runner>",
         // 接口归属注册表：模块闸自己的启动自检
@@ -218,9 +220,9 @@ class ModuleEntryGuardTest {
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
         assertEquals(17, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(46, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(47, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(17 + 1 + 46, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(17 + 1 + 47, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test

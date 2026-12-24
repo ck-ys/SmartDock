@@ -59,7 +59,7 @@ class AssistantExpertWriteServiceTest {
     private final AssistantExpertReviewMapper reviewMapper = mock(AssistantExpertReviewMapper.class);
     private final AiConfigMapper aiConfigMapper = mock(AiConfigMapper.class);
     private final AssistantExpertWriteService svc =
-        new AssistantExpertWriteService(defMapper, reviewMapper, aiConfigMapper);
+        new AssistantExpertWriteService(defMapper, reviewMapper, aiConfigMapper, null, null);
 
     @BeforeAll
     static void initTableInfo() {
@@ -69,7 +69,7 @@ class AssistantExpertWriteServiceTest {
     private static AssistantExpertBo bo(String name, String prompt, Integer lockVersion) {
         return new AssistantExpertBo(name, "办公效率", List.of("周报", " 总结 ", "周报"),
             List.of("问法一", " ", "问法二"), "一句话简介", prompt, null, "balanced", "custom",
-            List.of("read_file", "grep_files", "read_file"), true, lockVersion, null);
+            List.of("read_file", "grep_files", "read_file"), true, lockVersion, null, null);
     }
 
     private static AssistantExpertDefBuilder def(Long id) {
@@ -140,6 +140,11 @@ class AssistantExpertWriteServiceTest {
 
         AssistantExpertDefBuilder name(String name) {
             d.setName(name);
+            return this;
+        }
+
+        AssistantExpertDefBuilder icon(String icon) {
+            d.setIcon(icon);
             return this;
         }
 
@@ -240,7 +245,7 @@ class AssistantExpertWriteServiceTest {
         when(defMapper.selectBySlug(TENANT, "helper")).thenReturn(null);
         when(defMapper.insertExpert(any())).thenReturn(1);
         AssistantExpertBo withDoc = new AssistantExpertBo("Helper", "办公效率", List.of(), List.of(), "简介", "人设",
-            null, null, "custom", List.of("read_file", "doc_toolbox"), false, null, null);
+            null, null, "custom", List.of("read_file", "doc_toolbox"), false, null, null, null);
         AssistantExpertDetailVo created = svc.create(TENANT, OWNER, true, withDoc);
         assertThat(created.allowedTools()).containsExactly("read_file", "doc_toolbox");
 
@@ -249,7 +254,7 @@ class AssistantExpertWriteServiceTest {
         when(defMapper.updateExpert(any(), eq(3))).thenReturn(1);
         AssistantExpertDetailVo edited = svc.update(TENANT, OWNER, false, EXPERT_ID,
             new AssistantExpertBo("合同助手", "法务合规", List.of(), List.of(), "简介", "人设",
-                null, null, "custom", List.of("read_file", "doc_toolbox"), false, 3, null));
+                null, null, "custom", List.of("read_file", "doc_toolbox"), false, 3, null, null));
         assertThat(edited.allowedTools()).containsExactly("read_file", "doc_toolbox");
     }
 
@@ -260,7 +265,7 @@ class AssistantExpertWriteServiceTest {
         assertThat(components).doesNotContain("ownerId", "sourceKind", "publishStatus", "version",
             "builtin", "enabled", "lockVersion0", "delFlag", "slug");
         // 头像颜色是用户可选的（表单 8 个预设色块），2026-12-22 前后端终审后才进请求体
-        assertThat(components).contains("color");
+        assertThat(components).contains("color", "icon");
     }
 
     @Test
@@ -268,7 +273,7 @@ class AssistantExpertWriteServiceTest {
         when(defMapper.selectBySlug(TENANT, "helper")).thenReturn(null);
         when(defMapper.insertExpert(any())).thenReturn(1);
         AssistantExpertBo withColor = new AssistantExpertBo("Helper", null, null, null, null, "人设", null, null,
-            "all", null, null, null, " #AA3366 ");
+            "all", null, null, null, " #AA3366 ", null);
 
         AssistantExpertDetailVo vo = svc.create(TENANT, OWNER, true, withColor);
 
@@ -290,7 +295,7 @@ class AssistantExpertWriteServiceTest {
         when(defMapper.selectBySlug(eq(TENANT), anyString())).thenReturn(null);
         for (String bad : List.of("#fff", "red", "#gggggg", "#1234567", "url(x)", "aa3366")) {
             AssistantExpertBo b = new AssistantExpertBo("Helper", null, null, null, null, "人设", null, null,
-                "all", null, null, null, bad);
+                "all", null, null, null, bad, null);
             ServiceException e = catchService(() -> svc.create(TENANT, OWNER, true, b));
             assertThat(e.getCode()).as("颜色=%s", bad).isEqualTo(400);
         }
@@ -303,7 +308,7 @@ class AssistantExpertWriteServiceTest {
             .thenReturn(def(EXPERT_ID).status("draft").lock(3).build());
         when(defMapper.updateExpert(any(), eq(3))).thenReturn(1);
         AssistantExpertBo withColor = new AssistantExpertBo("Helper", null, null, null, null, "人设", null, null,
-            "all", null, null, 3, "#1F8A5B");
+            "all", null, null, 3, "#1F8A5B", null);
 
         AssistantExpertDetailVo vo = svc.update(TENANT, OWNER, false, EXPERT_ID, withColor);
 
@@ -367,24 +372,24 @@ class AssistantExpertWriteServiceTest {
     @Test
     void 新建_校验失败一律400且不写库() {
         List<AssistantExpertBo> bad = List.of(
-            new AssistantExpertBo("", null, null, null, null, "人设", null, null, "all", null, null, null, null),
-            new AssistantExpertBo("   ", null, null, null, null, "人设", null, null, "all", null, null, null, null),
-            new AssistantExpertBo("名".repeat(31), null, null, null, null, "人设", null, null, "all", null, null, null, null),
-            new AssistantExpertBo("好", "类".repeat(33), null, null, null, "人设", null, null, "all", null, null, null, null),
+            new AssistantExpertBo("", null, null, null, null, "人设", null, null, "all", null, null, null, null, null),
+            new AssistantExpertBo("   ", null, null, null, null, "人设", null, null, "all", null, null, null, null, null),
+            new AssistantExpertBo("名".repeat(31), null, null, null, null, "人设", null, null, "all", null, null, null, null, null),
+            new AssistantExpertBo("好", "类".repeat(33), null, null, null, "人设", null, null, "all", null, null, null, null, null),
             new AssistantExpertBo("好", null, List.of("1", "2", "3", "4", "5", "6", "7"), null, null, "人设",
-                null, null, "all", null, null, null, null),
+                null, null, "all", null, null, null, null, null),
             new AssistantExpertBo("好", null, List.of("标".repeat(13)), null, null, "人设", null, null, "all",
-                null, null, null, null),
+                null, null, null, null, null),
             new AssistantExpertBo("好", null, null, List.of("1", "2", "3", "4", "5", "6"), null, "人设",
-                null, null, "all", null, null, null, null),
+                null, null, "all", null, null, null, null, null),
             new AssistantExpertBo("好", null, null, null, "简".repeat(121), "人设", null, null, "all",
-                null, null, null, null),
-            new AssistantExpertBo("好", null, null, null, null, "", null, null, "all", null, null, null, null),
+                null, null, null, null, null),
+            new AssistantExpertBo("好", null, null, null, null, "", null, null, "all", null, null, null, null, null),
             new AssistantExpertBo("好", null, null, null, null, "人".repeat(4001), null, null, "all",
-                null, null, null, null),
-            new AssistantExpertBo("好", null, null, null, null, "人设", null, null, "bogus", null, null, null, null),
+                null, null, null, null, null),
+            new AssistantExpertBo("好", null, null, null, null, "人设", null, null, "bogus", null, null, null, null, null),
             new AssistantExpertBo("好", null, null, null, null, "人设", null, null, "custom",
-                List.of("rm_rf"), null, null, null)
+                List.of("rm_rf"), null, null, null, null)
         );
         for (AssistantExpertBo b : bad) {
             ServiceException e = catchService(() -> svc.create(TENANT, OWNER, true, b));
@@ -398,7 +403,7 @@ class AssistantExpertWriteServiceTest {
         when(defMapper.selectBySlug(TENANT, "helper")).thenReturn(null);
         when(aiConfigMapper.selectCount(any())).thenReturn(0L);
         AssistantExpertBo b = new AssistantExpertBo("Helper", null, null, null, null, "人设", 55L, null,
-            "all", null, null, null, null);
+            "all", null, null, null, null, null);
 
         ServiceException e = catchService(() -> svc.create(TENANT, OWNER, true, b));
 
@@ -1071,7 +1076,7 @@ class AssistantExpertWriteServiceTest {
             "名".repeat(30), "类".repeat(32),
             List.of("标".repeat(12), "2", "3", "4", "5", "6"),
             List.of("问1", "问2", "问3", "问4", "问5"),
-            "简".repeat(120), "人".repeat(4000), null, "fast", "all", null, false, null, null);
+            "简".repeat(120), "人".repeat(4000), null, "fast", "all", null, false, null, null, null);
 
         AssistantExpertDetailVo vo = svc.create(TENANT, OWNER, false, max);
 
@@ -1103,7 +1108,7 @@ class AssistantExpertWriteServiceTest {
         when(defMapper.selectBySlug(eq(TENANT), anyString())).thenReturn(null);
         when(defMapper.insertExpert(any())).thenReturn(1);
         AssistantExpertBo createBo = new AssistantExpertBo("Helper", null, null, null, null, "人设",
-            null, null, " READONLY ", List.of("read_file"), null, null, null);
+            null, null, " READONLY ", List.of("read_file"), null, null, null, null);
 
         svc.create(TENANT, OWNER, false, createBo);
 
@@ -1118,7 +1123,7 @@ class AssistantExpertWriteServiceTest {
         when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(row);
         when(defMapper.updateExpert(any(), eq(3))).thenReturn(1);
         AssistantExpertBo edit1 = new AssistantExpertBo("Helper", null, null, null, null, "人设",
-            null, null, "  ", List.of("write_file"), null, 3, null);
+            null, null, "  ", List.of("write_file"), null, 3, null, null);
         svc.update(TENANT, OWNER, false, EXPERT_ID, edit1);
         ArgumentCaptor<AssistantSubagentDef> cap2 = ArgumentCaptor.forClass(AssistantSubagentDef.class);
         verify(defMapper).updateExpert(cap2.capture(), eq(3));
@@ -1132,7 +1137,7 @@ class AssistantExpertWriteServiceTest {
         when(defMapper.updateExpert(any(), eq(3))).thenReturn(1);
         org.mockito.Mockito.clearInvocations(defMapper);
         AssistantExpertBo edit2 = new AssistantExpertBo("Helper", null, null, null, null, "人设",
-            null, null, " CUSTOM ", List.of("read_file", "read_file"), null, 3, null);
+            null, null, " CUSTOM ", List.of("read_file", "read_file"), null, 3, null, null);
         svc.update(TENANT, OWNER, false, EXPERT_ID, edit2);
         ArgumentCaptor<AssistantSubagentDef> cap3 = ArgumentCaptor.forClass(AssistantSubagentDef.class);
         verify(defMapper).updateExpert(cap3.capture(), eq(3));
@@ -1180,7 +1185,7 @@ class AssistantExpertWriteServiceTest {
         when(aiConfigMapper.selectCount(any())).thenReturn(1L);
         when(defMapper.insertExpert(any())).thenReturn(1);
         AssistantExpertBo withModel = new AssistantExpertBo("Helper", null, null, null, null, "人设",
-            55L, null, "all", null, null, null, null);
+            55L, null, "all", null, null, null, null, null);
 
         svc.create(TENANT, OWNER, true, withModel);
 
@@ -1191,7 +1196,7 @@ class AssistantExpertWriteServiceTest {
         when(aiConfigMapper.selectCount(any())).thenReturn(0L);
         when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(def(EXPERT_ID).lock(3).build());
         ServiceException e = catchService(() -> svc.update(TENANT, OWNER, false, EXPERT_ID,
-            new AssistantExpertBo("Helper", null, null, null, null, "人设", 55L, null, "all", null, null, 3, null)));
+            new AssistantExpertBo("Helper", null, null, null, null, "人设", 55L, null, "all", null, null, 3, null, null)));
         assertServiceError(e, 400, "所选模型不是本租户可用的 AI 调用模型，请重新选择");
         verify(defMapper, never()).updateExpert(any(), any());
     }
@@ -1297,5 +1302,179 @@ class AssistantExpertWriteServiceTest {
         ArgumentCaptor<AssistantSubagentDef> cap = ArgumentCaptor.forClass(AssistantSubagentDef.class);
         verify(defMapper).insertExpert(cap.capture());
         assertThat(cap.getValue().getSlug()).isEqualTo("contract-helper");
+    }
+
+    // ---- 2026-12-22 专家图标：写路径（整值覆盖 / 非法 400 / 审核快照带 icon） ----
+
+    private static AssistantExpertBo boWithIcon(String icon) {
+        return new AssistantExpertBo("Helper", "办公效率", List.of("周报"), List.of("问法"),
+            "一句话简介", "人设", null, "balanced", "custom", List.of("read_file"), true, 3, null, icon);
+    }
+
+    @Test
+    void 新建_带合法图标落库并回显_lucide与emoji都接受() {
+        when(defMapper.selectBySlug(eq(TENANT), anyString())).thenReturn(null);
+        when(defMapper.insertExpert(any())).thenReturn(1);
+
+        AssistantExpertDetailVo lucide = svc.create(TENANT, OWNER, true, boWithIcon("lucide:file-text"));
+        assertThat(lucide.icon()).isEqualTo("lucide:file-text");
+
+        AssistantExpertDetailVo emoji = svc.create(TENANT, OWNER, true, boWithIcon("📄"));
+        assertThat(emoji.icon()).isEqualTo("📄");
+
+        AssistantExpertDetailVo multiCodePoint = svc.create(TENANT, OWNER, true, boWithIcon("👨‍👩‍👧"));
+        assertThat(multiCodePoint.icon()).isEqualTo("👨‍👩‍👧");
+
+        ArgumentCaptor<AssistantSubagentDef> cap = ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper, org.mockito.Mockito.times(3)).insertExpert(cap.capture());
+        assertThat(cap.getAllValues()).extracting(AssistantSubagentDef::getIcon)
+            .containsExactly("lucide:file-text", "📄", "👨‍👩‍👧");
+    }
+
+    @Test
+    void 新建_非法图标一律400且不写库() {
+        when(defMapper.selectBySlug(eq(TENANT), anyString())).thenReturn(null);
+        List<String> badIcons = List.of(
+            "lucide:scale",
+            "lucide:FILE-TEXT",
+            "lucide:not-in-list",
+            "lucide:" + "a".repeat(60),
+            "a".repeat(65),
+            "任意中文串",
+            "<svg></svg>",
+            "\u0001",
+            "   ",
+            "📄📄",
+            " 📄",
+            "👨‍👩‍👧\u200D");
+        for (String bad : badIcons) {
+            ServiceException e = catchService(() -> svc.create(TENANT, OWNER, true, boWithIcon(bad)));
+            assertThat(e.getCode()).as("图标=%s", bad).isEqualTo(400);
+        }
+        verify(defMapper, never()).insertExpert(any());
+    }
+
+    @Test
+    void 编辑_图标整值覆盖_改图标与清空_null与空串都清空() {
+        when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(
+            def(EXPERT_ID).status("draft").lock(3).icon("lucide:file-text").build(),
+            def(EXPERT_ID).status("draft").lock(3).icon("lucide:file-text").build(),
+            def(EXPERT_ID).status("draft").lock(3).icon("lucide:file-text").build());
+        when(defMapper.updateExpert(any(), eq(3))).thenReturn(1);
+
+        AssistantExpertDetailVo set = svc.update(TENANT, OWNER, false, EXPERT_ID, boWithIcon("lucide:shield"));
+        assertThat(set.icon()).isEqualTo("lucide:shield");
+
+        AssistantExpertDetailVo clearedNull = svc.update(TENANT, OWNER, false, EXPERT_ID, boWithIcon(null));
+        assertThat(clearedNull.icon()).isNull();
+
+        AssistantExpertDetailVo clearedEmpty = svc.update(TENANT, OWNER, false, EXPERT_ID, boWithIcon(""));
+        assertThat(clearedEmpty.icon()).isNull();
+
+        ArgumentCaptor<AssistantSubagentDef> cap = ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper, org.mockito.Mockito.times(3)).updateExpert(cap.capture(), eq(3));
+        assertThat(cap.getAllValues()).extracting(AssistantSubagentDef::getIcon)
+            .containsExactly("lucide:shield", null, null);
+    }
+
+    @Test
+    void 编辑_非法图标400且不写库() {
+        when(defMapper.selectByIdTenant(TENANT, EXPERT_ID))
+            .thenReturn(def(EXPERT_ID).status("draft").lock(3).icon("lucide:file-text").build());
+
+        for (String bad : List.of("lucide:scale", "lucide:FILE-TEXT", "lucide:" + "a".repeat(60),
+            "a".repeat(65), "   ", "\u0001", "📄📄", "👨‍👩‍👧\u200D")) {
+            ServiceException e = catchService(() -> svc.update(TENANT, OWNER, false, EXPERT_ID,
+                boWithIcon(bad)));
+            assertThat(e.getCode()).as("图标=%s", bad).isEqualTo(400);
+        }
+        verify(defMapper, never()).updateExpert(any(), any());
+    }
+
+    @Test
+    void 编辑_已共享专家改图标后状态回pending() {
+        AssistantSubagentDef row = def(EXPERT_ID).status("shared").lock(3).build();
+        row.setIcon("lucide:file-text");
+        when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(row);
+        when(defMapper.updateExpert(any(), eq(3))).thenReturn(1);
+
+        AssistantExpertDetailVo vo = svc.update(TENANT, OWNER, false, EXPERT_ID, boWithIcon("lucide:shield"));
+
+        assertThat(vo.publishStatus()).isEqualTo("pending");
+        assertThat(vo.icon()).isEqualTo("lucide:shield");
+        ArgumentCaptor<AssistantSubagentDef> cap = ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper).updateExpert(cap.capture(), eq(3));
+        assertThat(cap.getValue().getPublishStatus()).isEqualTo("pending");
+        assertThat(cap.getValue().getIcon()).isEqualTo("lucide:shield");
+    }
+
+    @Test
+    void 审核通过_快照JSON含icon且sha256与verify一致() {
+        AssistantSubagentDef row = def(EXPERT_ID).status("pending").lock(5).version(1).build();
+        row.setIcon("lucide:file-text");
+        when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(row);
+        when(reviewMapper.insertReview(any())).thenReturn(1);
+        when(defMapper.approveExpert(any(), eq(5))).thenReturn(1);
+
+        svc.review(TENANT, REVIEWER, EXPERT_ID, new AssistantExpertReviewBo("approve", null, 5));
+
+        ArgumentCaptor<AssistantSubagentDef> cap = ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper).approveExpert(cap.capture(), eq(5));
+        AssistantSubagentDef d = cap.getValue();
+        String expectedJson = "{\"slug\":\"helper\",\"name\":\"旧名字\",\"color\":\"#2f5fd0\","
+            + "\"description\":\"旧简介\",\"category\":\"办公效率\",\"tags\":[\"周报\"],"
+            + "\"quickPrompts\":[\"问法\"],\"modelConfigId\":null,\"thinkTier\":\"fast\","
+            + "\"toolsMode\":\"custom\",\"allowedTools\":[\"read_file\",\"grep_files\"],"
+            + "\"systemPrompt\":\"旧人设\",\"injectConventions\":\"1\","
+            + "\"icon\":\"lucide:file-text\"}";
+        String expectedSha = "7cc03b180b06ad16b476c9f1ee59066d28fbd89a6f944e899f149e4fe2e3d6d2";
+        assertThat(d.getPublishedSnapshot()).isEqualTo(expectedJson).contains("\"icon\":\"lucide:file-text\"");
+        assertThat(d.getSnapshotSha256()).isEqualTo(expectedSha)
+            .isEqualTo(ExpertSnapshotCodec.sha256(ExpertSnapshotCodec.canonicalize(d.getPublishedSnapshot())));
+        ExpertSnapshot snap = ExpertSnapshotCodec.verify(d.getPublishedSnapshot(), d.getSnapshotSha256());
+        assertThat(snap.icon()).isEqualTo("lucide:file-text");
+    }
+
+    @Test
+    void 审核通过_无icon专家保持旧格式规范JSON与旧sha256不变() {
+        AssistantSubagentDef row = new AssistantSubagentDef();
+        row.setId(EXPERT_ID);
+        row.setTenantId(TENANT);
+        row.setSlug("helper");
+        row.setName("Helper");
+        row.setColor("#2f5fd0");
+        row.setDescription("desc");
+        row.setCategory("cat");
+        row.setTags("[\"t1\",\"t2\"]");
+        row.setQuickPrompts("[\"q1\"]");
+        row.setModelConfigId(21L);
+        row.setThinkTier("deep");
+        row.setToolsMode("custom");
+        row.setAllowedTools("[\"read_file\"]");
+        row.setSystemPrompt("你是助手");
+        row.setInjectConventions("1");
+        row.setPublishStatus("pending");
+        row.setLockVersion(5);
+        row.setVersion(1);
+        row.setEnabled("1");
+        row.setDelFlag("0");
+        when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(row);
+        when(reviewMapper.insertReview(any())).thenReturn(1);
+        when(defMapper.approveExpert(any(), eq(5))).thenReturn(1);
+
+        svc.review(TENANT, REVIEWER, EXPERT_ID, new AssistantExpertReviewBo("approve", null, 5));
+
+        ArgumentCaptor<AssistantSubagentDef> cap = ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper).approveExpert(cap.capture(), eq(5));
+        String expectedJson = "{\"slug\":\"helper\",\"name\":\"Helper\",\"color\":\"#2f5fd0\","
+            + "\"description\":\"desc\",\"category\":\"cat\",\"tags\":[\"t1\",\"t2\"],"
+            + "\"quickPrompts\":[\"q1\"],\"modelConfigId\":21,\"thinkTier\":\"deep\","
+            + "\"toolsMode\":\"custom\",\"allowedTools\":[\"read_file\"],"
+            + "\"systemPrompt\":\"你是助手\",\"injectConventions\":\"1\"}";
+        String expectedSha = "4810424c074dd2977c030d6ca675b100253c1eb594a94a5618f52e94f3d1d400";
+        assertThat(cap.getValue().getPublishedSnapshot()).isEqualTo(expectedJson).doesNotContain("icon");
+        assertThat(cap.getValue().getSnapshotSha256()).isEqualTo(expectedSha);
+        assertThat(ExpertSnapshotCodec.verify(cap.getValue().getPublishedSnapshot(),
+            cap.getValue().getSnapshotSha256()).icon()).isNull();
     }
 }

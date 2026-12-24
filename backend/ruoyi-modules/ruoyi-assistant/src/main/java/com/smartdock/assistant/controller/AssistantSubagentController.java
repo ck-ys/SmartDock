@@ -138,6 +138,25 @@ public class AssistantSubagentController extends BaseController {
         }
     }
 
+    /**
+     * 可见全部专家 = 编辑权 || 审核权 || assistant:config（企业后台只读管理员可看本租户全部专家，
+     * 但不具备编辑权；平台管理员已在 canEdit 内）。判定异常按无权处理。
+     */
+    protected boolean canViewAll(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        if (canEdit(userId)) {
+            return true;
+        }
+        try {
+            return StpUtil.hasPermission("smartdock:assistant:expert:review")
+                || StpUtil.hasPermission("smartdock:assistant:config");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     // ------------------------------------------------------------------
     // 定义（§4.1 / §4.2）
     // ------------------------------------------------------------------
@@ -156,8 +175,8 @@ public class AssistantSubagentController extends BaseController {
     }
 
     /**
-     * 专家列表（专家模式一期）：成员只回 shared；有编辑权管理员回本租户全部非 NULL 状态，
-     * 可用 category / status / q 过滤（q 匹配名称/简介/标签）。
+     * 专家列表（专家模式一期）：成员只回 shared；可见全部者（编辑权 / 审核权 / assistant:config）
+     * 回本租户全部非 NULL 状态，可用 category / status / q 过滤（q 匹配名称/简介/标签）。
      */
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/experts")
@@ -166,7 +185,8 @@ public class AssistantSubagentController extends BaseController {
         @RequestParam(value = "status", required = false) String status,
         @RequestParam(value = "q", required = false) String q) {
         Long userId = currentUserId();
-        return R.ok(expertService.listExperts(currentTenantId(), canEdit(userId), category, status, q));
+        return R.ok(expertService.listExperts(currentTenantId(), canEdit(userId), canViewAll(userId),
+            category, status, q));
     }
 
     @SaCheckPermission("smartdock:assistant:subagent:edit")

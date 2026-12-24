@@ -1094,7 +1094,7 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
         <table>
           <thead><tr><th>项</th><th>规则</th></tr></thead>
           <tbody>
-            <tr><td>配置密钥</td><td>外部 YAML（<code>backend/config/smartdock.yml</code>）或环境变量注入，两把必须不同；真实密钥不进仓库</td></tr>
+            <tr><td>配置密钥</td><td>外部 YAML（<code>backend/config/smartdock.yml</code>）或环境变量注入，三把密钥互不相同（AI / MCP 必填，外接知识库第三把配置知识库时必填）；真实密钥不进仓库</td></tr>
             <tr><td>未配置</td><td>服务拒绝启动（<code>EncryptKeyStartupRunner</code>）</td></tr>
             <tr><td>字段加密</td><td><code>@EncryptField</code> 的 password 只写占位符 <code>${smartdock.encrypt.*}</code></td></tr>
             <tr><td>展示脱敏</td><td>手机号/邮箱/证件号挂 <code>@Sensitive</code>；存储加密 ≠ 展示脱敏</td></tr>
@@ -3137,6 +3137,7 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
           <tbody>
             <tr><td><code>SMARTDOCK_AI_CONFIG_KEY</code></td><td>解密模型 API Key</td><td>拒绝启动</td></tr>
             <tr><td><code>SMARTDOCK_MCP_HEADERS_KEY</code></td><td>解密 MCP 请求头令牌</td><td>拒绝启动</td></tr>
+            <tr><td><code>SMARTDOCK_KB_CREDENTIAL_KEY</code></td><td>解密外接知识库 API Key</td><td>存在已启用知识库连接时拒绝启动；无启用连接时可启动，但保存连接被拒</td></tr>
             <tr><td>数据库连接</td><td>PG 地址/库/账号/口令</td><td>启动失败或连错库</td></tr>
             <tr><td>Redis 连接</td><td>缓存、锁、会话</td><td>启动失败或多实例锁失效</td></tr>
             <tr><td>MinIO 连接</td><td>对象存储（附件、技能产物）</td><td>文件上传/下载不可用</td></tr>
@@ -3146,8 +3147,8 @@ if (row == null || !Objects.equals(row.getTenantId(), LoginHelper.getTenantId())
       </div>
       <p>上表是「缺了起不来或核心功能坏」的最小集；可选项（邮件/短信/第三方登录等）的完整清单以 <a href="deploy.md">docs/deploy.md</a> 为准。</p>
       <div class="callout danger">
-        <span class="t">两把钥匙必须不同且不进版本库</span>
-        <p>16/24/32 位可见 ASCII。长度错、两把相同、沿用旧版内置钥匙，服务都会拒绝启动——这是故意的，不要为了“先起来”改代码。</p>
+        <span class="t">三把钥匙必须互不相同且不进版本库</span>
+        <p>16/24/32 位可见 ASCII。长度错、两把相同、沿用旧版内置钥匙，服务都会拒绝启动；第三把（外接知识库）配了也必须与另两把不同——这是故意的，不要为了“先起来”改代码。</p>
       </div>
 
       <h3 id="s-11-3">3. 数据库变更</h3>

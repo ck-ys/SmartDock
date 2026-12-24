@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartdock.assistant.domain.model.AssistantSubagentDef;
+import com.smartdock.assistant.domain.model.KbBinding;
 import org.dromara.common.core.exception.ServiceException;
 
 import java.nio.charset.StandardCharsets;
@@ -50,6 +51,21 @@ public final class ExpertSnapshotCodec {
         ordered.put("allowedTools", parseStringList(d.getAllowedTools()));
         ordered.put("systemPrompt", d.getSystemPrompt());
         ordered.put("injectConventions", d.getInjectConventions());
+        // 图标是可选扩展字段：无图标时不写键，保证无图标快照与旧版规范 JSON 逐字节一致、旧 sha256 不变
+        if (d.getIcon() != null && !d.getIcon().isBlank()) {
+            ordered.put("icon", d.getIcon());
+        }
+        // 知识来源绑定同为可选扩展字段，固定排在 icon 之后；无绑定/停用/空库不写键，旧快照逐字节不变
+        if (d.getKbBinding() != null && !d.getKbBinding().isBlank()) {
+            KbBinding binding = KbBindingCodec.parse(d.getKbBinding());
+            if (binding != null && binding.effective()) {
+                try {
+                    ordered.put("kbBinding", JSON.readTree(KbBindingCodec.toCanonicalJson(binding)));
+                } catch (Exception e) {
+                    throw new ServiceException("专家快照序列化失败", 500);
+                }
+            }
+        }
         try {
             return JSON.writeValueAsString(ordered);
         } catch (Exception e) {
@@ -72,6 +88,26 @@ public final class ExpertSnapshotCodec {
         for (String field : SNAPSHOT_FIELDS) {
             JsonNode value = root.get(field);
             ordered.set(field, value == null ? JSON.nullNode() : value);
+        }
+        // 旧快照没有 icon 键：不补 null，规范串与旧版完全一致、sha256 不变；只有带了 icon 才放最后
+        if (root.has("icon")) {
+            ordered.set("icon", root.get("icon"));
+        }
+        // kbBinding 同理：无键不补；有键才校验并重排为固定键顺序，参与 canonical 与哈希
+        if (root.has("kbBinding")) {
+            JsonNode kb = root.get("kbBinding");
+            if (kb == null || kb.isNull()) {
+                ordered.set("kbBinding", JSON.nullNode());
+            } else {
+                try {
+                    KbBinding binding = KbBindingCodec.parse(JSON.writeValueAsString(kb));
+                    ordered.set("kbBinding", JSON.readTree(KbBindingCodec.toCanonicalJson(binding)));
+                } catch (ServiceException e) {
+                    throw new ServiceException("专家快照格式非法", 500);
+                } catch (Exception e) {
+                    throw new ServiceException("专家快照格式非法", 500);
+                }
+            }
         }
         try {
             return JSON.writeValueAsString(ordered);
@@ -131,7 +167,17 @@ public final class ExpertSnapshotCodec {
             text(root, "toolsMode"),
             stringList(root.get("allowedTools")),
             text(root, "systemPrompt"),
-            text(root, "injectConventions"));
+            text(root, "injectConventions"),
+            text(root, "icon"),
+            kbBinding(root.get("kbBinding")));
+    }
+
+    /** 校验后的快照里 kbBinding 键：缺失/null → null；否则按冻结形状解析（canonicalize 已校验过）。 */
+    private static KbBinding kbBinding(JsonNode n) {
+        if (n == null || n.isNull()) {
+            return null;
+        }
+        return KbBindingCodec.parse(n.toString());
     }
 
     private static String text(JsonNode root, String field) {

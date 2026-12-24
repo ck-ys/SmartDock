@@ -100,7 +100,7 @@ class AssistantRuntimeExpertTierTest {
     private static ExpertSnapshot snapshot(String thinkTier) {
         return new ExpertSnapshot("contract-review", "合同审阅", "#2f5fd0", "描述", "法务合规",
             List.of("合同"), List.of("问法"), null, thinkTier, "custom",
-            List.of("read_file"), "人设", "0");
+            List.of("read_file"), "人设", "0", null);
     }
 
     /** 指定模型 / 档位 / 工具范围 / 人设的快照（其它字段固定） */
@@ -108,7 +108,7 @@ class AssistantRuntimeExpertTierTest {
                                              List<String> allowedTools, String systemPrompt) {
         return new ExpertSnapshot("contract-review", "合同审阅", "#2f5fd0", "描述", "法务合规",
             List.of("合同"), List.of("问法"), modelConfigId, thinkTier, toolsMode,
-            allowedTools, systemPrompt, "0");
+            allowedTools, systemPrompt, "0", null);
     }
 
     private static AssistantConversation bound(Long expertId) {

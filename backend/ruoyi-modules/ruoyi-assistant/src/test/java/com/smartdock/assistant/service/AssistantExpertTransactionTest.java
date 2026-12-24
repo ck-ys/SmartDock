@@ -51,7 +51,7 @@ class AssistantExpertTransactionTest {
 
     private AssistantExpertWriteService proxy() {
         AssistantExpertWriteService target = new AssistantExpertWriteService(
-            defMapper, reviewMapper, mock(AiConfigMapper.class));
+            defMapper, reviewMapper, mock(AiConfigMapper.class), null, null);
         when(txManager.getTransaction(any(TransactionDefinition.class))).thenReturn(txStatus);
         TransactionInterceptor interceptor = new TransactionInterceptor();
         interceptor.setTransactionManager(txManager);

@@ -1428,10 +1428,10 @@ shared / disabled ──编辑保存──▶ pending（已发布快照不动）
 | 计费 ai-billing | `ai_config`、`ai_model_price`、`ai_usage`、`ai_provider_access`、`ai_model_health`、`tenant_wallet`、`tenant_wallet_ledger`、`tenant_billing_mode`、`ai_credit_*`、`service_charge_rule`、`wallet_payment_order`、`wallet_alert_state`、`ai_doc_domain` | `ai_credit_plan` 是全局套餐表 |
 | 文件安全 file-security | `file_review`、`file_review_config`、`file_guard_log` | 全部带 `tenant_id` |
 | 系统 system | `sys_user`、`sys_role`、`sys_dept`、`sys_post`、`sys_config`、`sys_dict_*`、`sys_notice`、`sys_oss`、`sys_social`、`sys_logininfor`、`sys_oper_log`、`sys_module`、`sys_module_audit` | `sys_menu`、`sys_tenant`、`sys_tenant_package`、`sys_client`、`sys_oss_config`、`sys_deployment`（部署形态，全局单行）、关联表是全局表 |
-| 助手 assistant | `assistant_conversation`、`assistant_folder`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_memory_auto_task`、`assistant_memory_consolidation_batch`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log`、`assistant_subagent_def`、`assistant_subagent_run`、`assistant_subagent_event`、`assistant_expert_review`、`assistant_web_search_log`、`assistant_expert_package`、`assistant_expert_package_version`、`assistant_expert_package_import` | 另有 `agentscope.*` 三张状态表；专家复用 `assistant_subagent_def`（`publish_status` 非空的行），见 5.17；专家包三张表是已装包 / 版本快照 / 导入流水 |
+| 助手 assistant | `assistant_conversation`、`assistant_folder`、`assistant_message`、`assistant_run`、`assistant_run_issue`、`assistant_favorite`、`assistant_feedback`、`assistant_memory`、`assistant_memory_pref`、`assistant_memory_auto_task`、`assistant_memory_consolidation_batch`、`assistant_skill`、`assistant_skill_usage`、`assistant_user_pref`、`assistant_user_quota`、`assistant_attachment`、`assistant_action`、`assistant_compaction`、`assistant_config`、`assistant_model_setting`、`assistant_announcement`、`mcp_server`、`mcp_call_log`、`assistant_subagent_def`、`assistant_subagent_run`、`assistant_subagent_event`、`assistant_expert_review`、`assistant_web_search_log`、`assistant_expert_package`、`assistant_expert_package_version`、`assistant_expert_package_import`、`kb_connection`、`kb_document`、`kb_call_log` | 另有 `agentscope.*` 三张状态表；专家复用 `assistant_subagent_def`（`publish_status` 非空的行），见 5.17；`kb_*` 三张是外接知识库连接 / 文档 / 调用日志；专家包三张表是已装包 / 版本快照 / 导入流水 |
 | Agent 状态 | `agentscope.agentscope_sessions`、`agentscope.agentscope_snapshots`、`agentscope.agentscope_store` | 独立 schema，AgentScope 框架读写 |
 
-> 规模口径：`backend/script/sql/baseline/` 下有 154 条 `CREATE TABLE`（`01_schema.sql` 147 = public 139 + agentscope 8，`07_analytics.sql` 7；合计 public 146 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
+> 规模口径：`backend/script/sql/baseline/` 下有 157 条 `CREATE TABLE`（`01_schema.sql` 150 = public 142 + agentscope 8，`07_analytics.sql` 7；合计 public 149 张、agentscope 8 张）；其中 `dcs_` 前缀只剩 1 张（`dcs_changelog`，数据面白名单）。DDL 以 baseline 为准，增量走 `migration/*.sql`。
 
 ### 6.2 租户隔离的三条规则
 
@@ -1492,8 +1492,9 @@ shared / disabled ──编辑保存──▶ pending（已发布快照不动）
 |---|---|---|
 | `SMARTDOCK_AI_CONFIG_KEY` | `ai_config.api_key`、`ai_provider_access.api_key` | 16/24/32 位可见 ASCII；未配/长度错/仍旧钥匙 → **服务拒绝启动** |
 | `SMARTDOCK_MCP_HEADERS_KEY` | `mcp_server.headers` | 必须与上一把不同 |
+| `SMARTDOCK_KB_CREDENTIAL_KEY` | `kb_connection.credential_ciphertext` | 三把互不相同；存在已启用知识库连接时缺失 → **服务拒绝启动**（`KbCredentialKeyStartupRunner`）；尚无启用连接时可启动，但保存连接被拒 |
 
-`EncryptKeyStartupRunner` 启动校验；`EncryptKeyMigrationRunner` 自动换锁（旧钥匙只解密、绝不加密）。字段上的 `@EncryptField` 只写占位符 `${smartdock.encrypt.*}`，禁止字面量。
+`EncryptKeyStartupRunner` / `KbCredentialKeyStartupRunner` 启动校验；`EncryptKeyMigrationRunner` 自动换锁（旧版内置钥匙只解密、绝不加密；只覆盖 AI / MCP 两把的历史密文，外接知识库表无旧钥匙密文）。字段上的 `@EncryptField` 只写占位符 `${smartdock.encrypt.*}`，禁止字面量。
 
 ### 7.4 幂等与防重
 

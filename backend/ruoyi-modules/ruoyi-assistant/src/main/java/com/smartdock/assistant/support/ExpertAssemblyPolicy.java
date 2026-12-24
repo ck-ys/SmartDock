@@ -90,8 +90,37 @@ public final class ExpertAssemblyPolicy {
             nvl(snapshot.toolsMode()),
             String.join("\u0002", snapshot.allowedTools() == null ? List.of() : snapshot.allowedTools()),
             nvl(snapshot.injectConventions()));
+        // 知识来源绑定（可选）：无绑定不追加，保证旧快照装配键与旧版逐位一致；
+        // 有绑定则把规范 JSON 整段并入摘要——topK / 阈值 / kbIds / 故障策略任一变化都会换键重建会话
+        if (snapshot.kbBinding() != null) {
+            joined = joined + "\u0001" + KbBindingCodec.toCanonicalJson(snapshot.kbBinding());
+        }
         // 只留摘要：指纹按会话常驻内存，不带人设原文
         return ExpertSnapshotCodec.sha256(joined);
+    }
+
+    /**
+     * 保留「随专家绑定隐式启用」的工具（知识来源绑定生效时的 {@code knowledge_search}）：
+     * 在 {@code allowedToolNames} 的裁剪结果上再并回隐式工具，仍按注册顺序且只留已注册项（只减不增）。
+     * custom / readonly 模式同样生效——知识来源绑定生效时模型必须能查已绑定的知识库。
+     */
+    public static Set<String> retainImplicit(Set<String> allowed, Set<String> registered,
+                                             Collection<String> implicit) {
+        if (registered == null || registered.isEmpty()) {
+            return allowed == null ? Set.of() : allowed;
+        }
+        if (implicit == null || implicit.isEmpty()) {
+            return allowed == null ? Set.of() : allowed;
+        }
+        Set<String> allowedSet = allowed == null ? Set.of() : allowed;
+        Set<String> implicitSet = new LinkedHashSet<>(implicit);
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (String name : registered) {
+            if (allowedSet.contains(name) || implicitSet.contains(name)) {
+                out.add(name);
+            }
+        }
+        return Collections.unmodifiableSet(out);
     }
 
     private static String nvl(String value) {

@@ -54,14 +54,17 @@ PostgreSQL/Redis 默认口令为 `changeit`，MinIO 为 `minioadmin`，请用环
 POSTGRES_PASSWORD=... REDIS_PASSWORD=... MINIO_PASSWORD=... \
 SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24) \
 SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24) \
+SMARTDOCK_KB_CREDENTIAL_KEY=$(openssl rand -base64 24) \
 SMARTDOCK_CONVERTER_TOKEN=$(openssl rand -base64 24) \
 SMARTDOCK_BOOTSTRAP_TOKEN=<请自行生成随机值，至少 16 位；不要提交真实值> \
 docker compose up -d
 ```
 
 > `SMARTDOCK_AI_CONFIG_KEY` / `SMARTDOCK_MCP_HEADERS_KEY` 是 AI 厂商 Key 与 MCP 请求头令牌的落库加密密钥：
-> 两把必须不同、16/24/32 位；缺一个后端都会拒绝启动。从旧版本升级时首次启动会自动换锁，
-> 之后请到厂商后台把对应 Key/令牌也换新。
+> 两把必填、必须不同、16/24/32 位；缺一个后端都会拒绝启动。`SMARTDOCK_KB_CREDENTIAL_KEY` 是第三把（外接知识库 API Key 加密用），
+> 配置外接知识库连接前必须配置且与另两把不同：存在已启用知识库连接时缺失会拒绝启动，尚无启用连接时可启动、但保存外接知识库连接会被拒。
+> 旧版内置钥匙加密的 AI / MCP 历史密文会在首次启动自动换锁（`EncryptKeyMigrationRunner`）；外接知识库表是新表、没有旧内置钥匙密文可迁，
+> 更换第三把后需在页面重新保存连接密钥。换完请到厂商后台把对应 Key/令牌也换新。
 >
 > 全新库还要设置 `SMARTDOCK_BOOTSTRAP_TOKEN`（至少 16 位随机值，可用 `openssl rand -hex 16` 生成；
 > 请自行生成随机值、不要提交真实值；也可写进 `deploy/.env`，Compose 会自动读取），第 4 步用它建第一个负责人；

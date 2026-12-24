@@ -36,7 +36,7 @@ class AssistantExpertBatchToggleTest {
     private final AssistantSubagentDefMapper defMapper = mock(AssistantSubagentDefMapper.class);
     private final AssistantExpertReviewMapper reviewMapper = mock(AssistantExpertReviewMapper.class);
     private final AssistantExpertWriteService writeService =
-        new AssistantExpertWriteService(defMapper, reviewMapper, mock(AiConfigMapper.class));
+        new AssistantExpertWriteService(defMapper, reviewMapper, mock(AiConfigMapper.class), null, null);
     private final AssistantExpertBatchService batch = new AssistantExpertBatchService(writeService);
 
     private static AssistantSubagentDef row(Long id, String tenantId, String status, Long ownerId, int lock) {

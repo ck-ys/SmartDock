@@ -168,7 +168,7 @@ class ExpertAssemblyPolicyTest {
     private static ExpertSnapshot snap(String slug, Long modelConfigId, String thinkTier, String toolsMode,
                                        List<String> allowedTools, String systemPrompt, String inject) {
         return new ExpertSnapshot(slug, "合同审阅", "#2f5fd0", "描述", "法务合规",
-            List.of("合同"), List.of("问法"), modelConfigId, thinkTier, toolsMode, allowedTools, systemPrompt, inject);
+            List.of("合同"), List.of("问法"), modelConfigId, thinkTier, toolsMode, allowedTools, systemPrompt, inject, null);
     }
 
     @Test
@@ -207,9 +207,16 @@ class ExpertAssemblyPolicyTest {
         String key = ExpertAssemblyPolicy.assemblyKey(base);
 
         ExpertSnapshot recolored = new ExpertSnapshot("contract", "新名字", "#ff0000", "新简介", "办公效率",
-            List.of("新标签"), List.of("新问法"), null, "deep", "readonly", List.of("read_file"), "人设", "0");
+            List.of("新标签"), List.of("新问法"), null, "deep", "readonly", List.of("read_file"), "人设", "0", null);
         assertThat(ExpertAssemblyPolicy.assemblyKey(recolored))
             .as("名称 / 颜色 / 简介 / 分类 / 标签 / 示例问法不进系统提示词、不进工具面、不进模型")
+            .isEqualTo(key);
+
+        ExpertSnapshot withIcon = new ExpertSnapshot("contract", "合同审阅", "#2f5fd0", "描述", "法务合规",
+            List.of("合同"), List.of("问法"), null, "deep", "readonly", List.of("read_file"), "人设", "0",
+            "lucide:file-text");
+        assertThat(ExpertAssemblyPolicy.assemblyKey(withIcon))
+            .as("图标只用于展示，不进系统提示词、工具面、模型")
             .isEqualTo(key);
     }
 
@@ -244,5 +251,73 @@ class ExpertAssemblyPolicyTest {
             .as("带首尾空白").isFalse();
         assertThat(ExpertAssemblyPolicy.skillSelfService(snap("a", null, null, "CUSTOM", List.of("read_file"), "x", "0")))
             .as("大小写").isFalse();
+    }
+
+    // ---------------------------------------------------------------- WP3 知识来源绑定进装配键
+
+    private static ExpertSnapshot withKb(ExpertSnapshot base, com.smartdock.assistant.domain.model.KbBinding kb) {
+        return new ExpertSnapshot(base.slug(), base.name(), base.color(), base.description(), base.category(),
+            base.tags(), base.quickPrompts(), base.modelConfigId(), base.thinkTier(), base.toolsMode(),
+            base.allowedTools(), base.systemPrompt(), base.injectConventions(), base.icon(), kb);
+    }
+
+    private static com.smartdock.assistant.domain.model.KbBinding kb(
+        long connectionId, List<String> kbIds, int topK, double threshold, String policy) {
+        return new com.smartdock.assistant.domain.model.KbBinding(connectionId, kbIds, topK, threshold, policy, true);
+    }
+
+    @Test
+    void 装配键_无知识来源绑定与旧版逐位一致_有绑定则改变() {
+        ExpertSnapshot base = snap("contract", null, "deep", "readonly", List.of("read_file"), "人设", "0");
+        String oldKey = ExpertAssemblyPolicy.assemblyKey(base);
+        assertThat(ExpertAssemblyPolicy.assemblyKey(withKb(base, null))).isEqualTo(oldKey);
+
+        String kbKey = ExpertAssemblyPolicy.assemblyKey(
+            withKb(base, kb(123L, List.of("kb-1"), 5, 0.3, "DEGRADE")));
+        assertThat(kbKey).isNotEqualTo(oldKey).hasSize(64);
+    }
+
+    @Test
+    void 装配键_kbIds与topK阈值故障策略任一变化都换键() {
+        ExpertSnapshot base = snap("contract", null, "deep", "readonly", List.of("read_file"), "人设", "0");
+        String key = ExpertAssemblyPolicy.assemblyKey(
+            withKb(base, kb(123L, List.of("kb-1", "kb-2"), 5, 0.3, "DEGRADE")));
+
+        assertThat(ExpertAssemblyPolicy.assemblyKey(
+            withKb(base, kb(123L, List.of("kb-1", "kb-2"), 5, 0.3, "DEGRADE")))).isEqualTo(key);
+        assertThat(ExpertAssemblyPolicy.assemblyKey(
+            withKb(base, kb(123L, List.of("kb-1"), 5, 0.3, "DEGRADE"))))
+            .as("kbIds 变化").isNotEqualTo(key);
+        assertThat(ExpertAssemblyPolicy.assemblyKey(
+            withKb(base, kb(123L, List.of("kb-1", "kb-2"), 6, 0.3, "DEGRADE"))))
+            .as("topK 变化").isNotEqualTo(key);
+        assertThat(ExpertAssemblyPolicy.assemblyKey(
+            withKb(base, kb(123L, List.of("kb-1", "kb-2"), 5, 0.5, "DEGRADE"))))
+            .as("阈值变化").isNotEqualTo(key);
+        assertThat(ExpertAssemblyPolicy.assemblyKey(
+            withKb(base, kb(123L, List.of("kb-1", "kb-2"), 5, 0.3, "BLOCK"))))
+            .as("故障策略变化").isNotEqualTo(key);
+        assertThat(ExpertAssemblyPolicy.assemblyKey(
+            withKb(base, kb(456L, List.of("kb-1", "kb-2"), 5, 0.3, "DEGRADE"))))
+            .as("连接变化").isNotEqualTo(key);
+    }
+
+    @Test
+    void retainImplicit_只保留已注册的隐式工具_custom与readonly都不丢knowledge_search() {
+        Set<String> registered = new java.util.LinkedHashSet<>(List.of("view_skill", "read_file", "knowledge_search", "write_file"));
+        Set<String> customAllowed = ExpertAssemblyPolicy.allowedToolNames(registered, "custom",
+            List.of("read_file"), Set.of("read_file"));
+        assertThat(customAllowed).containsExactly("read_file");
+        assertThat(ExpertAssemblyPolicy.retainImplicit(customAllowed, registered, Set.of("knowledge_search")))
+            .containsExactly("read_file", "knowledge_search");
+
+        Set<String> readonly = ExpertAssemblyPolicy.allowedToolNames(registered, "readonly",
+            List.of(), Set.of("view_skill", "read_file", "knowledge_search"));
+        assertThat(ExpertAssemblyPolicy.retainImplicit(readonly, registered, Set.of("knowledge_search")))
+            .containsExactly("view_skill", "read_file", "knowledge_search");
+
+        // 未注册的隐式名不许冒出来（只减不增）；空隐式集原样返回
+        assertThat(ExpertAssemblyPolicy.retainImplicit(Set.of("read_file"), registered,
+            Set.of("knowledge_search", "not_registered"))).containsExactly("read_file", "knowledge_search");
     }
 }
