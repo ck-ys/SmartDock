@@ -7,11 +7,13 @@
           <p>{{ headHint }}</p>
         </div>
         <span v-if="!canManage" class="ex-role-tag">成员视角 · 只读使用</span>
-        <div class="ex-search">
-          <IconSpan name="search" :size="14" />
-          <input v-model="qRaw" class="ex-search-input" type="search" placeholder="搜索专家" aria-label="搜索专家" />
-        </div>
-        <button v-if="canManage" type="button" class="ex-btn ex-new" @click="onNewExpert">+ 新建专家</button>
+        <template v-if="activeTab !== 'teams'">
+          <div class="ex-search">
+            <IconSpan name="search" :size="14" />
+            <input v-model="qRaw" class="ex-search-input" type="search" placeholder="搜索专家" aria-label="搜索专家" />
+          </div>
+          <button v-if="canManage" type="button" class="ex-btn ex-new" @click="onNewExpert">+ 新建专家</button>
+        </template>
       </div>
 
       <div v-if="!editorOpen" class="ex-tabs" role="tablist" aria-label="专家页签">
@@ -35,6 +37,16 @@
           @click="setTab('mine')"
         >
           我的专家 <span v-if="loaded && !errorText" class="ex-tab-badge">{{ myCreatedCount }}</span>
+        </button>
+        <button
+          class="ex-tab"
+          :class="{ on: activeTab === 'teams' }"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'teams' ? 'true' : 'false'"
+          @click="setTab('teams')"
+        >
+          专家团 <span v-if="teamCount !== null" class="ex-tab-badge">{{ teamCount }}</span>
         </button>
       </div>
 
@@ -176,6 +188,12 @@
         </template>
       </template>
 
+      <TeamTab
+        v-else-if="activeTab === 'teams'"
+        :can-edit="canManage"
+        @count="onTeamCount"
+      />
+
       <MyExperts
         v-else
         ref="myRef"
@@ -228,6 +246,7 @@ import { setPendingExpert, toExpertPick } from '@/views/smartdock/agent/bridge';
 import ExpertCard from './ExpertCard.vue';
 import MyExperts from './MyExperts.vue';
 import ExpertDetailDialog from './ExpertDetailDialog.vue';
+import TeamTab from './TeamTab.vue';
 
 interface CategoryCover {
   category: string;
@@ -235,7 +254,7 @@ interface CategoryCover {
   count: number;
 }
 
-type ExpertTab = 'center' | 'mine';
+type ExpertTab = 'center' | 'mine' | 'teams';
 type BulkMode = 'disable' | 'enable';
 
 const route = useRoute();
@@ -266,15 +285,23 @@ async function load() {
   }
 }
 
-/* ---------- 页签（?tab=center|mine，刷新保持） ---------- */
+/* ---------- 页签（?tab=center|mine|teams，刷新保持） ---------- */
 function tabFromQuery(): ExpertTab {
   const q = route.query as Record<string, unknown> | undefined;
   const t = String(q?.tab ?? '').trim();
-  return t === 'mine' && canManage.value ? 'mine' : 'center';
+  if (t === 'teams') return 'teams';
+  if (t === 'mine' && canManage.value) return 'mine';
+  return 'center';
 }
 
 const activeTab = ref<ExpertTab>(tabFromQuery());
 const editorOpen = ref(false);
+/** 专家团条数徽标：由 TeamTab 读取成功后回传；读取中 / 失败保持 null（不显示未确认数字） */
+const teamCount = ref<number | null>(null);
+
+function onTeamCount(n: number | null) {
+  teamCount.value = n;
+}
 
 watch(
   () => (route.query as Record<string, unknown> | undefined)?.tab,
@@ -331,9 +358,12 @@ const filtered = computed(() =>
   })
 );
 
-const headHint = computed(() =>
-  canManage.value ? '点卡片看详情，悬停卡片可直接召唤' : '点卡片看详情，悬停卡片可直接使用'
-);
+const headHint = computed(() => {
+  if (activeTab.value === 'teams') {
+    return '把常用专家组成一个专家团：选 1 位主理人、最多配 4 位成员；开团后主理人拆任务、成员并行执行、主理人汇总';
+  }
+  return canManage.value ? '点卡片看详情，悬停卡片可直接召唤' : '点卡片看详情，悬停卡片可直接使用';
+});
 
 /** 数量行：读完之前不写「0 位」这种假数字——读取中写「正在加载专家…」（同示意图 hy-loading），失败时整行不出 */
 const countText = computed(() => {
@@ -1035,6 +1065,8 @@ onBeforeUnmount(() => {
   }
   .ex-tabs {
     margin-top: 10px;
+    gap: 0;
+    overflow-x: auto;
   }
   .ex-toolbar {
     margin-top: 10px;
@@ -1059,6 +1091,9 @@ onBeforeUnmount(() => {
     min-width: 0;
   }
   .ex-tab {
+    flex: none;
+    padding: 0 8px;
+    white-space: nowrap;
     min-height: 44px;
   }
   .ex-btn,

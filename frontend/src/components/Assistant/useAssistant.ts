@@ -55,6 +55,17 @@ import { folderWorkspace } from './folderWorkspaceStore';
 import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
 import { LEGACY_TEXT_SEQ } from './textSegs';
 import { ensureFullAccessTicket } from './fullAccessTicket';
+import type { ExpertTeamRunPlanStepVo, TeamPlanEventValue } from '@/api/smartdock/assistant/expertTeam';
+/** CUSTOM `team_plan` 事件名：与 api/smartdock/assistant/expertTeam.ts 的 TEAM_PLAN_EVENT 同值。
+ *  这里用局部字面量只为 type-only 引入契约类型，避免把 request/scroll-to 依赖带进 node 环境的纯函数测试。 */
+const TEAM_PLAN_EVENT = 'team_plan';
+
+function parseTeamPlanVersion(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
 
 /** 批5 Q7-3：追问拉取递进间隔（侧车写库实测比 done 慢 2~8s）。
  *  业务反馈批1015b Q2：累计窗口 18s→30s——侧车生成允许跑到 45s，前端 18s 就放弃
@@ -304,6 +315,21 @@ export interface HitlEdits {
 
 /** 题8 甲：一行反问回执（结局 + 逐题问答）。outcome 四态对齐 ZCode：
  *  answered=答了 / cancelled=忽略或弃卡 / timeout=超时未答（后端按自动继续收尾） */
+/** 专家团派工计划（第三期，2026-12-24 W4）：CUSTOM team_plan 事件驱动，与 plan 卡同通道 */
+export type TeamPlanCardStatus = 'pending' | 'cancelled' | 'running' | 'completed' | 'partial' | 'failed' | 'expired';
+
+export interface AssistantTeamPlan {
+  teamRunId: string;
+  teamId: string;
+  teamName: string;
+  leadName?: string;
+  members: ExpertTeamRunPlanStepVo[];
+  question?: string | null;
+  status: TeamPlanCardStatus;
+  /** 用户点了「改计划」：只聚焦输入框 + 预填，不发任何请求；新计划到达时本卡置 expired */
+  adjustRequested?: boolean;
+}
+
 export interface AssistantAskReceipt {
   id: string;
   questions: import('@/api/smartdock/assistant').AssistantAskUserCard['questions'];
@@ -389,6 +415,9 @@ export interface AssistantTurn {
     steps: Array<{ label: string; state: 'pending' | 'run' | 'done' | 'edit' }>;
     status?: 'pending' | 'confirmed' | 'cancelled' | 'adjusted' | 'expired';
   } | null;
+  /** 专家团派工计划（第三期）：CUSTOM team_plan 事件驱动；同会话更早的 pending 置 expired；
+   *  状态由 TeamPlanCard（确认/取消）+ 轮询回填。历史回放不重放 CUSTOM 帧 → 恒 null（由开团记录重建）。 */
+  teamPlan?: AssistantTeamPlan | null;
   /** G6（2026-12-01 查漏板）：本轮随消息上行带走的计划决策——发送失败且服务端没收到时
    *  用它把卡片退回「待确认」并挂回 planDecisionNext，点发送重试会再带一次 */
   planDecisionSent?: { kind: 'confirm' | 'cancel' | 'adjust'; planId?: string } | null;
@@ -621,6 +650,7 @@ function emptyTurn(question: string): AssistantTurn {
     toolCalls: 0,
     hitl: null,
     plan: null,
+    teamPlan: null,
     elicitations: [],
     askUsers: [],
     askReceipts: [],
@@ -1278,6 +1308,42 @@ export function useAssistant(options: UseAssistantOptions = {}) {
             if (planId) {
               watchPlanStatus(planId, state.threadId);
             }
+          }
+        } else if (name === TEAM_PLAN_EVENT && value && typeof value === 'object') {
+          // 专家团（第三期，2026-12-24 W4）：CUSTOM team_plan → turn.teamPlan（派工计划卡数据源）
+          const v = value as Partial<TeamPlanEventValue> & {
+            members?: Array<Partial<ExpertTeamRunPlanStepVo>>;
+          };
+          const teamRunId = typeof v.teamRunId === 'string' ? v.teamRunId.trim() : '';
+          const teamId = v.teamId !== undefined && v.teamId !== null ? String(v.teamId).trim() : '';
+          const teamName = typeof v.teamName === 'string' ? v.teamName.trim() : '';
+          const members: ExpertTeamRunPlanStepVo[] = (Array.isArray(v.members) ? v.members : [])
+            .filter((m) => !!m && typeof m === 'object' && String(m.name ?? '').trim() && String(m.task ?? '').trim())
+            .slice(0, 8)
+            .map((m) => ({
+              expertId: m.expertId !== undefined && m.expertId !== null ? String(m.expertId) : '',
+              name: String(m.name),
+              color: m.color ?? null,
+              icon: m.icon ?? null,
+              task: String(m.task),
+              version: parseTeamPlanVersion(m.version)
+            }));
+          if (teamRunId && teamId && members.length > 0) {
+            // 新计划到达：同会话更早的待确认计划置失效（只有最新一张可操作）
+            for (const t of state.turns) {
+              if (t !== turn && t.teamPlan && t.teamPlan.status === 'pending') {
+                t.teamPlan.status = 'expired';
+              }
+            }
+            turn.teamPlan = {
+              teamRunId,
+              teamId,
+              teamName: teamName || '专家团',
+              ...(typeof v.leadName === 'string' && v.leadName.trim() ? { leadName: v.leadName.trim() } : {}),
+              members,
+              question: typeof v.question === 'string' ? v.question : null,
+              status: 'pending'
+            };
           }
         } else if (name === 'model_degrade' && value && typeof value === 'object') {
           // 2026-10-31 题5 案1：自选模型失效回退默认链时后端不再静默——提示「为什么模型变了」

@@ -88,6 +88,7 @@ import {
   subagentTone
 } from './subagentStore';
 import type { RunVo } from './subagentTypes';
+import { siderTabs } from './siderTabs';
 
 const props = withDefaults(
   defineProps<{
@@ -98,8 +99,10 @@ const props = withDefaults(
     pageSize?: number;
     loading?: boolean;
     error?: string;
+    /** 专家团（第三期 W4）：只显示该次开团记录（teamRunId）的成员；缺省读 siderTabs.state.teamFilter */
+    teamRunId?: string | null;
   }>(),
-  { running: () => [], ended: () => [], endedTotal: 0, hasMoreEnded: false, pageSize: 20, loading: false, error: '' }
+  { running: () => [], ended: () => [], endedTotal: 0, hasMoreEnded: false, pageSize: 20, loading: false, error: '', teamRunId: undefined }
 );
 
 const emit = defineEmits<{
@@ -113,14 +116,30 @@ const visibleCount = ref(pageStep.value);
 const now = ref(Date.now());
 let timer: ReturnType<typeof setInterval> | null = null;
 
-const grouped = computed(() => groupDirectory([...(props.running ?? []), ...(props.ended ?? [])]));
+/** 专家团过滤：本次开团记录的成员（teamRunId 逐字对齐）；空 = 不过滤（旧行为不变） */
+const teamFilter = computed(() => {
+  const direct = props.teamRunId;
+  const raw = direct !== undefined ? direct : siderTabs.state.teamFilter;
+  return raw ? String(raw) : '';
+});
+function byTeam(runs: RunVo[]): RunVo[] {
+  const f = teamFilter.value;
+  if (!f) return runs;
+  return runs.filter((r) => !!r && String(r.teamRunId ?? '') === f);
+}
+
+const grouped = computed(() => groupDirectory([...byTeam(props.running ?? []), ...byTeam(props.ended ?? [])]));
 const activeRuns = computed(() => grouped.value.running);
 const endedRuns = computed(() => grouped.value.ended);
 const visibleEnded = computed(() => endedRuns.value.slice(0, visibleCount.value));
 const totalEnded = computed(() => Math.max(props.endedTotal ?? 0, endedRuns.value.length));
 const endedTotalText = computed(() => totalEnded.value);
 const hasMoreLocal = computed(() => endedRuns.value.length > visibleCount.value);
-const showMore = computed(() => hasMoreLocal.value || !!props.hasMoreEnded || totalEnded.value > endedRuns.value.length);
+const showMore = computed(() => {
+  if (hasMoreLocal.value) return true;
+  if (teamFilter.value) return !!props.hasMoreEnded;
+  return !!props.hasMoreEnded || totalEnded.value > endedRuns.value.length;
+});
 const hasAny = computed(() => activeRuns.value.length > 0 || endedRuns.value.length > 0);
 
 function initialOf(run: RunVo): string {

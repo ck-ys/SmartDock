@@ -697,3 +697,30 @@ describe('useSubagentPolling：目录多页合并与详情重试', () => {
     }
   });
 });
+
+describe('useSubagentPolling：专家团 teamRunId 服务端过滤', () => {
+  it('无过滤不传 teamRunId；切换过滤后带 teamRunId 重拉目录；翻页也带过滤', async () => {
+    const tid = ref('t1');
+    runsMock.mockResolvedValue(dir([subRun('r-team', { teamRunId: 'tr-1', status: 'completed', elapsedMs: 1_000 })], [], {
+      endedTotal: 25,
+      hasMoreEnded: true
+    }));
+    const { app, host, api } = await mountPoller(tid);
+    try {
+      expect(runsMock.mock.calls[0][0]).not.toHaveProperty('teamRunId');
+
+      siderTabs.setTeamFilter('tr-1');
+      await flush();
+      const filteredCall = runsMock.mock.calls[runsMock.mock.calls.length - 1][0];
+      expect(filteredCall).toMatchObject({ threadId: 't1', teamRunId: 'tr-1', group: 'all' });
+
+      await api.loadMoreEnded();
+      await flush();
+      const pageCall = runsMock.mock.calls[runsMock.mock.calls.length - 1][0];
+      expect(pageCall).toMatchObject({ threadId: 't1', teamRunId: 'tr-1', group: 'ended', page: 2 });
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+});

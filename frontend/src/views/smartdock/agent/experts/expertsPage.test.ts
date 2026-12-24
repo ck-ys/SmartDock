@@ -172,11 +172,12 @@ describe('专家页 · 加载骨架 → 列表', () => {
     expect(root.querySelector('.ex-skeleton-card')).toBeNull();
     expect(root.textContent ?? '').toContain('专家');
     expect(root.textContent ?? '').toContain('点卡片看详情，悬停卡片可直接召唤');
-    // 页签：专家中心 + 我的专家（管理员带数量徽标）；不出现 专家/技能/连接器 那种顶部页签
+    // 页签：专家中心 + 我的专家（管理员带数量徽标）+ 专家团（第三页签）；不出现 专家/技能/连接器 那种顶部页签
     const tabs = Array.from(root.querySelectorAll('[role="tab"]')).map((t) => (t.textContent ?? '').trim());
-    expect(tabs.length).toBe(2);
+    expect(tabs.length).toBe(3);
     expect(tabs[0]).toBe('专家中心');
     expect(tabs[1]).toContain('我的专家');
+    expect(tabs[2]).toContain('专家团');
     // 卡片
     expect(cards(root).length).toBe(4);
     const c = root.querySelector('.ex-card[data-expert-id="1"]') as HTMLElement;
@@ -334,7 +335,7 @@ describe('专家页 · 召唤与权限', () => {
     expect(root.querySelector('select[aria-label="按状态筛选"]')).toBeNull();
     expect(root.querySelector('.ex-bulk-trigger')).toBeNull();
     const tabs = Array.from(root.querySelectorAll('[role="tab"]')).map((t) => (t.textContent ?? '').trim());
-    expect(tabs).toEqual(['专家中心']);
+    expect(tabs).toEqual(['专家中心', '专家团']);
     // 成员看不到已停用（回包里带了 E_OFF，卡片不出、数量行仍是 3 位）
     expect(root.querySelectorAll('.ex-card').length).toBe(3);
     expect(root.querySelector('.ex-card[data-expert-id="4"]')).toBeNull();
@@ -368,7 +369,7 @@ describe('专家页 · 数字不骗人 / 批量模式（2026-12-22 真机矩阵�
     expect(root.querySelectorAll('.ex-sk-av').length).toBe(15);
     expect(cards.every((c) => c.querySelectorAll('.ex-sk-av').length === 1)).toBe(true);
     const tabs = Array.from(root.querySelectorAll('[role="tab"]')).map((t) => (t.textContent ?? '').trim());
-    expect(tabs).toEqual(['专家中心', '我的专家']);
+    expect(tabs).toEqual(['专家中心', '我的专家', '专家团']);
     expect(root.querySelectorAll('.ex-tab-badge').length).toBe(0);
   });
 

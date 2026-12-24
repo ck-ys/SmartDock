@@ -53,6 +53,9 @@ export interface AssistantConversation {
   /** 专家模式一期（2026-12-21）：会话首条消息绑定的专家 id；null/缺省=未绑定专家的普通会话。
    *  列表 / by-thread 都带；后端实体 Long，超过 JS 安全整数时按字符串处理，比较用 String() 归一 */
   expertId?: number | string | null;
+  /** 专家团（第三期，2026-12-24 契约 §6.3）：会话首条消息绑定的专家团 id；null/缺省=未绑定团的普通会话。
+   *  列表 / by-thread 都带；Long 按字符串处理，比较用 String() 归一 */
+  teamId?: number | string | null;
   /** 最新 run 派生状态（RUNNING / SUCCESS / FAILED / null=无 run 记录）；与 running 同源 */
   lastRunStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | null;
 }
@@ -69,6 +72,19 @@ export interface AssistantMessage {
   /** LLM 追问建议 JSON 数组（批5 Q7-3，assistant 行才有）：["q1","q2","q3"]，空=静态池 */
   followupSuggestions?: string | null;
   createTime: string;
+}
+
+/**
+ * 首条消息 forwardedProps 的增补字段（专家团第三期 2026-12-24 契约 §6.3）：
+ * - 新会话首条带 teamId 时不再带 expertId（后端以主理人为会话专家）；
+ * - 其余请求级标记（thinkTier / activeScope / autoLevel 等）仍由 useAssistant 统一注入。
+ * AguiRunInput.forwardedProps 本体是 Record<string, unknown>（types.ts，未在本席范围），
+ * 这里给出调用方组 fwd 时的共享类型，避免键名写错。
+ */
+export interface AssistantForwardedProps {
+  expertId?: number | string;
+  teamId?: string;
+  [key: string]: unknown;
 }
 
 export interface AssistantAction {
