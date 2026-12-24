@@ -10,6 +10,7 @@ import com.smartdock.assistant.engine.subagent.SubagentToolDeps;
 import com.smartdock.assistant.engine.subagent.WaitSubagentsTools;
 import com.smartdock.assistant.engine.tools.ConvertDocumentTool;
 import com.smartdock.assistant.engine.tools.JobOutputTool;
+import com.smartdock.assistant.engine.tools.KnowledgeSearchTools;
 import com.smartdock.assistant.engine.tools.MemoryReadTool;
 import com.smartdock.assistant.engine.tools.ReportBlockedCapabilityTool;
 import com.smartdock.assistant.engine.tools.RuntimeExecTool;
@@ -113,7 +114,9 @@ public final class ToolRegistry {
         /** 工作区目录键（项目工作区批次）：普通会话=aguiThreadId；项目=folder.workspace_key */
         String workspaceKey,
         /** true=项目共享工作区（配额 / 文案按项目算；归档项目由工厂侧先拦截写操作） */
-        boolean projectScope
+        boolean projectScope,
+        /** WP3：知识库检索依赖（专家绑定生效时才非空；null=不注册 knowledge_search） */
+        KnowledgeSearchTools.Deps knowledgeSearch
     ) {
         /** 兼容旧 19 参调用（默认字面打分、非只读 → memory_read 不注册，注册面与旧版一致） */
         public ToolDeps(ConfigService configService, AssistantPiiFilter piiFilter,
@@ -129,7 +132,7 @@ public final class ToolRegistry {
                 aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
                 quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
                 interactive, null, AssistantConfigService.MEMORY_RECALL_DIGEST, false,
-                null, aguiThreadId, false);
+                null, aguiThreadId, false, null);
         }
 
         /** 旧 20 参兼容构造（子智能体批）：默认记忆按字面打分、非只读，workspaceKey=threadId、projectScope=false */
@@ -149,7 +152,7 @@ public final class ToolRegistry {
                 aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
                 quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
                 interactive, null, AssistantConfigService.MEMORY_RECALL_DIGEST, false,
-                subagent, aguiThreadId, false);
+                subagent, aguiThreadId, false, null);
         }
 
         /** 记忆批 22 参兼容构造：显式 memory_read 三参，子智能体/工作区走默认 */
@@ -169,7 +172,37 @@ public final class ToolRegistry {
                 aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
                 quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
                 interactive, memoryReadService, memoryRecallMode, readOnly,
-                null, aguiThreadId, false);
+                null, aguiThreadId, false, null);
+        }
+
+        /** 旧 25 参兼容构造（WP3 前）：knowledge_search 依赖默认 null */
+        public ToolDeps(
+            ConfigService configService, AssistantPiiFilter piiFilter,
+            AssistantAttachmentService attachmentService, AssistantPlanSignal planSignal,
+            AssistantMemoryTurnService memoryService, Boolean memoryEnabled,
+            String aguiThreadId, String tenantId, String fileTenantId,
+            AssistantTodoSignal todoSignal, MessageWriteService messageWriteService,
+            AssistantWebSearchQuota webSearchQuota, AssistantUserQuotaService quotaService,
+            IAiSearchService searchService, Map<String, String> toolGate,
+            Path workspaceRoot, AssistantAskUserBridge askUserBridge,
+            AssistantActionLedgerHook actionLedger, boolean interactive,
+            AssistantMemoryService memoryReadService, String memoryRecallMode, boolean readOnly,
+            SubagentToolDeps subagent, String workspaceKey, boolean projectScope
+        ) {
+            this(configService, piiFilter, attachmentService, planSignal, memoryService, memoryEnabled,
+                aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
+                quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
+                interactive, memoryReadService, memoryRecallMode, readOnly,
+                subagent, workspaceKey, projectScope, null);
+        }
+
+        /** 回填知识库检索依赖（其余字段原样） */
+        public ToolDeps withKnowledgeSearch(KnowledgeSearchTools.Deps knowledgeSearch) {
+            return new ToolDeps(configService, piiFilter, attachmentService, planSignal, memoryService,
+                memoryEnabled, aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService,
+                webSearchQuota, quotaService, searchService, toolGate, workspaceRoot, askUserBridge,
+                actionLedger, interactive, memoryReadService, memoryRecallMode, readOnly,
+                subagent, workspaceKey, projectScope, knowledgeSearch);
         }
     }
 
@@ -219,6 +252,13 @@ public final class ToolRegistry {
                 AssistantWebSearchHolder.isOn(d.aguiThreadId()), d.tenantId(),
                 () -> com.smartdock.assistant.engine.tools.WebSearchTools.readTenantKey(d.configService(), d.tenantId()),
                 d.searchService())),
+        // 专家知识库检索（WP3，二期之二）：只读查询工具，仅当专家冻结快照带生效的知识来源绑定
+        // 时注册；连接 / 库范围 / topK / 阈值 / 故障策略由绑定注入，模型只能传 query。
+        new ToolSpec(Set.of("knowledge_search"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new KnowledgeSearchTools(id, d.knowledgeSearch()),
+            d -> d.knowledgeSearch() != null && d.knowledgeSearch().binding() != null
+                && d.knowledgeSearch().binding().effective()),
         // 会话附件：全角色可用（只读自己会话的文件；threadId 随 agent 会话绑定；
         // G5 批G：出口统一 secureJson（PII+注入打标），piiFilter 不再单独注入）
         new ToolSpec(Set.of("read_attachment"),
@@ -584,6 +624,7 @@ public final class ToolRegistry {
      */
     public static final java.util.Map<String, ToolMeta> TOOL_META = java.util.Map.ofEntries(
         java.util.Map.entry("web_search", new ToolMeta("联网搜索", "查询", 1, "租户未配可用 key 时不注册", "high", "查资料、核实时效信息（每天有次数上限）")),
+        Map.entry("knowledge_search", new ToolMeta("查询知识库", "查询", 1, "专家绑定知识库后可用", "low", "查专家绑定的知识库资料并给出来源")),
         java.util.Map.entry("read_attachment", new ToolMeta("读会话附件", "查询", 1, "", "low", "读你上传到本会话的文件")),
         java.util.Map.entry("submit_plan", new ToolMeta("计划卡", "交互", 2, "", "low", "把要做的事摊成一张确认卡")),
         java.util.Map.entry("ask_user", new ToolMeta("结构化反问", "交互", 2, "", "low", "缺信息时弹选项问你")),

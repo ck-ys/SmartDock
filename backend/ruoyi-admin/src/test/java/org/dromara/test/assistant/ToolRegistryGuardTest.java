@@ -7,7 +7,10 @@ import io.agentscope.core.tool.Toolkit;
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
 import com.smartdock.assistant.engine.core.AssistantAutonomyHolder;
 import com.smartdock.assistant.engine.core.ToolRegistry;
+import com.smartdock.assistant.engine.tools.KnowledgeSearchGuard;
+import com.smartdock.assistant.engine.tools.KnowledgeSearchTools;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
+import com.smartdock.assistant.domain.model.KbBinding;
 import com.smartdock.domain.vo.AiSearchServiceVo;
 import com.smartdock.service.IAiSearchService;
 import org.dromara.common.core.service.ConfigService;
@@ -58,6 +61,9 @@ class ToolRegistryGuardTest {
     /** P2 清单模式才注册：默认字面打分 + 非只读（旧 19 参构造默认组合）时 memory_read 不出现。 */
     private static final Set<String> CATALOG_GATED = Set.of("memory_read");
 
+    /** WP3：专家冻结快照带生效知识来源绑定时才注册 knowledge_search；默认无绑定不出现。 */
+    private static final Set<String> KB_GATED = Set.of("knowledge_search");
+
     /** 题10 案1（2026-10-31）：联网默认可用——守卫测试用未登记停用的 thread-t 作对照；
      *  只有显式停用（thread-off 调 Holder.set(...,"false")）才少 web_search 一枚。 */
     private static void webOff(String threadId) {
@@ -83,7 +89,9 @@ class ToolRegistryGuardTest {
         // P2 清单常驻（2026-12-20）：模型按编号读长期记忆完整卡片（只在清单模式非只读时注册）
         "memory_read",
         // 子智能体派活/收结果（执行计划 §4.5/§5.2，2026-12-19）：主助手专属，ALLOW + 全角色
-        "dispatch_subagent", "wait_subagents");
+        "dispatch_subagent", "wait_subagents",
+        // 外接知识库（WP3，二期之二）：专家绑定生效时注册的只读检索工具
+        "knowledge_search");
 
     /** 默认装配（运行环境没开、转换没开）时管理员能看到的全部工具 */
     private static final Set<String> EXPECTED_DEFAULT;
@@ -92,6 +100,7 @@ class ToolRegistryGuardTest {
         names.removeAll(RUNTIME_GATED);
         names.removeAll(CONVERSION_GATED);
         names.removeAll(CATALOG_GATED);
+        names.removeAll(KB_GATED);
         EXPECTED_DEFAULT = Set.copyOf(names);
     }
 
@@ -323,6 +332,28 @@ class ToolRegistryGuardTest {
             "thread-catalog", "000000", "000000", null, null, null, null, null, null,
             java.nio.file.Path.of("."), null, null, true, null,
             com.smartdock.assistant.service.AssistantConfigService.MEMORY_RECALL_CATALOG, readOnly);
+    }
+
+    /** WP3：knowledge_search 只在专家绑定生效时注册，且只读 ALLOW（默认无绑定不可见）。 */
+    @Test
+    void knowledgeSearchGateRequiresEffectiveBinding() {
+        assertFalse(ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            readyDeps(true), PermissionContextState.builder(), null).contains("knowledge_search"),
+            "无知识来源绑定时不注册 knowledge_search");
+
+        KbBinding effective = new KbBinding(1L, List.of("kb-1"), 5, 0.3, KbBinding.POLICY_DEGRADE, true);
+        ToolRegistry.ToolDeps withKb = readyDeps(true).withKnowledgeSearch(
+            new KnowledgeSearchTools.Deps(null, 1L, effective, new KnowledgeSearchGuard(), "thread-kb"));
+        Set<String> names = ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            withKb, PermissionContextState.builder(), null);
+        assertTrue(names.contains("knowledge_search"), "绑定生效时注册 knowledge_search");
+
+        KbBinding disabled = new KbBinding(1L, List.of("kb-1"), 5, 0.3, KbBinding.POLICY_DEGRADE, false);
+        ToolRegistry.ToolDeps disabledDeps = readyDeps(true).withKnowledgeSearch(
+            new KnowledgeSearchTools.Deps(null, 1L, disabled, new KnowledgeSearchGuard(), "thread-kb"));
+        assertFalse(ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            disabledDeps, PermissionContextState.builder(), null).contains("knowledge_search"),
+            "绑定停用时不注册 knowledge_search");
     }
 
     /** ②e 权限通配三态口径（批2 glm53 P2-8 单点化）：ProviderToolRegistry 的 provider

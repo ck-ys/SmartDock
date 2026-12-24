@@ -31,7 +31,7 @@ class AssistantAgentFactoryConventionsTest {
     private static ExpertSnapshot expert(String prompt) {
         return new ExpertSnapshot("contract-review", "合同审阅", "#2f5fd0", "描述", "法务合规",
             List.of("合同"), List.of("问法"), null, null, "custom",
-            List.of("read_file"), prompt, "0");
+            List.of("read_file"), prompt, "0", null);
     }
 
     @Test

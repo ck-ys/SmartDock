@@ -3,15 +3,18 @@
 # backend/config/ 已被 .gitignore 忽略，绝不提交；不要发到聊天或写进公开文档。
 # 启动脚本 backend/script/bin/start-backend.sh 会自动读取 backend/config/smartdock.yml。
 #
-# 两把加密钥匙：各跑一次 `openssl rand -base64 24`，两把必须不同（16/24/32 个半角字符）
-#   smartdock.encrypt.ai-config-key   加密存库的模型厂商 API Key（ai_config.api_key 等）
-#   smartdock.encrypt.mcp-headers-key 加密存库的 MCP 请求头令牌（mcp_server.headers）
-# 注意：已有数据的库必须沿用原来的两把钥匙，不要重新随机，否则历史密文解不开。
-# 旧版环境变量 SMARTDOCK_AI_CONFIG_KEY / SMARTDOCK_MCP_HEADERS_KEY 仍兼容。
+# 三把加密钥匙：各跑一次 `openssl rand -base64 24`，三把必须互不相同（16/24/32 个半角字符）
+#   smartdock.encrypt.ai-config-key     加密存库的模型厂商 API Key（ai_config.api_key 等）
+#   smartdock.encrypt.mcp-headers-key   加密存库的 MCP 请求头令牌（mcp_server.headers）
+#   smartdock.encrypt.kb-credential-key 加密存库的外接知识库 API Key（kb_connection.credential_ciphertext）
+# 注意：已有数据的库必须沿用原来的钥匙，不要重新随机，否则历史密文解不开。
+# kb-credential-key：尚无已启用知识库连接时可暂不配（可启动，但保存连接被拒）；存在已启用连接时缺失会拒绝启动。
+# 环境变量 SMARTDOCK_AI_CONFIG_KEY / SMARTDOCK_MCP_HEADERS_KEY / SMARTDOCK_KB_CREDENTIAL_KEY 仍兼容（优先级见启动脚本）。
 smartdock:
   encrypt:
     ai-config-key:
     mcp-headers-key:
+    kb-credential-key:
 
   # 全新空库首次开机口令（至少 16 位，可用 `openssl rand -hex 16` 生成）：
   # 打开网页 /bootstrap 时用它创建第一个负责人；建完后可留空，已有的库不需要。

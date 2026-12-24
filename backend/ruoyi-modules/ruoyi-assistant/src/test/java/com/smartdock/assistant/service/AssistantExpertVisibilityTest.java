@@ -240,4 +240,64 @@ class AssistantExpertVisibilityTest {
         assertThat(service.listExperts(TENANT, true, null, null, null).items())
             .extracting(AssistantExpertVo::slug).containsExactly("ok");
     }
+
+    // ---- 2026-12-22 只读管理员可见全部 + 图标原样回显 ----
+
+    @Test
+    void 只读管理员可见全部状态_canEdit为false_归属昵称有值() {
+        AssistantSubagentDef pending = row(3L, TENANT, "pending-one", "待审", "pending", "0", "办公效率",
+            "[\"制度\"]", "等待审核", 1);
+        pending.setOwnerId(7L);
+        AssistantSubagentDef draft = row(2L, TENANT, "draft-one", "草稿", "draft", "0", "办公效率",
+            "[\"周报\"]", "还没发布", 0);
+        draft.setOwnerId(8L);
+        AssistantSubagentDef shared = row(1L, TENANT, "contract-review", "合同审阅", "shared", "1", "法务合规",
+            "[\"合同\"]", "合同条款风险识别", 10);
+        when(defMapper.selectByTenant(TENANT)).thenReturn(List.of(pending, draft, shared));
+        when(defMapper.selectUserNicknames(org.mockito.ArgumentMatchers.eq(TENANT),
+            org.mockito.ArgumentMatchers.any())).thenReturn(List.of(
+            java.util.Map.of("userid", 7L, "nickname", "张三"),
+            java.util.Map.of("userid", 8L, "nickname", "李四")));
+
+        List<AssistantExpertVo> out = service.listExperts(TENANT, false, true, null, null, null).items();
+
+        assertThat(out).extracting(AssistantExpertVo::slug)
+            .containsExactly("contract-review", "draft-one", "pending-one");
+        assertThat(out).extracting(AssistantExpertVo::publishStatus)
+            .contains("shared", "draft", "pending");
+        assertThat(out).extracting(AssistantExpertVo::canEdit).containsOnly(false);
+        AssistantExpertVo pendingVo = out.stream().filter(v -> "pending-one".equals(v.slug())).findFirst().orElseThrow();
+        assertThat(pendingVo.ownerId()).isEqualTo(7L);
+        assertThat(pendingVo.ownerName()).isEqualTo("张三");
+        AssistantExpertVo draftVo = out.stream().filter(v -> "draft-one".equals(v.slug())).findFirst().orElseThrow();
+        assertThat(draftVo.ownerId()).isEqualTo(8L);
+        assertThat(draftVo.ownerName()).isEqualTo("李四");
+    }
+
+    @Test
+    void 普通成员canViewAll为false_看不到pending_也不查昵称() {
+        when(defMapper.selectByTenant(TENANT)).thenReturn(sampleRows());
+
+        List<AssistantExpertVo> out = service.listExperts(TENANT, false, false, null, null, null).items();
+
+        assertThat(out).extracting(AssistantExpertVo::slug)
+            .containsExactly("weekly-report", "contract-review", "custom-shared");
+        assertThat(out).extracting(AssistantExpertVo::ownerId).containsOnlyNulls();
+        assertThat(out).extracting(AssistantExpertVo::ownerName).containsOnlyNulls();
+        org.mockito.Mockito.verify(defMapper, org.mockito.Mockito.never()).selectUserNicknames(
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void 图标原样回显_无图标保持null不回落默认值() {
+        AssistantSubagentDef withIcon = row(1L, TENANT, "with-icon", "有图标", "shared", "0", null, null, null, 0);
+        withIcon.setIcon("lucide:file-text");
+        AssistantSubagentDef noIcon = row(2L, TENANT, "no-icon", "无图标", "shared", "0", null, null, null, 0);
+        when(defMapper.selectByTenant(TENANT)).thenReturn(List.of(withIcon, noIcon));
+
+        List<AssistantExpertVo> out = service.listExperts(TENANT, false, false, null, null, null).items();
+
+        assertThat(out.get(0).icon()).isEqualTo("lucide:file-text");
+        assertThat(out.get(1).icon()).isNull();
+    }
 }

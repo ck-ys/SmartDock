@@ -213,6 +213,8 @@ smartdock:
     ai-config-key: ${SMARTDOCK_AI_CONFIG_KEY:}
     # 保护 mcp_server.headers（第三方 MCP 请求头令牌）
     mcp-headers-key: ${SMARTDOCK_MCP_HEADERS_KEY:}
+    # 保护 kb_connection.credential_ciphertext（外接知识库密钥；与上面两把必须不同）
+    kb-credential-key: ${SMARTDOCK_KB_CREDENTIAL_KEY:}
     # 历史密文自动换锁开关（测试/特殊部署可关；生产保持默认开启）
     migration-enabled: ${SMARTDOCK_ENCRYPT_MIGRATION_ENABLED:true}
 

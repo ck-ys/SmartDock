@@ -1,6 +1,6 @@
 -- 建表自检：跑完 00..08 后执行，输出应为 0 行（没有 missing_table）
 -- 用法：psql -d smartdock -f deploy/sql/verify-schema.sql
--- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（154 张）。
+-- 期望清单 = backend/script/sql/baseline/01_schema.sql + 07_analytics.sql 里建的全部表（157 张）。
 -- 改了基线就按这两份重新列一遍（建表语句里的表名，一张一行）；后端测试 DeploySqlSyncTest 逐张核对，
 -- 改了 baseline 它会红。口径见 deploy/sql/initdb/README.md，别顺手手改这份清单。
 -- 排除迁移自建的备份表与白名单 dcs_changelog 之外无 dcs_ 名。
@@ -84,6 +84,9 @@ WITH expected(t) AS (VALUES
   ('public.file_guard_log'),
   ('public.file_review'),
   ('public.file_review_config'),
+  ('public.kb_call_log'),
+  ('public.kb_connection'),
+  ('public.kb_document'),
   ('public.mcp_call_log'),
   ('public.mcp_server'),
   ('public.notice'),
@@ -177,10 +180,10 @@ WHERE NOT EXISTS (
 )
 ORDER BY c;
 
--- 专家模式一期（20261221）关键列自检：输出应为 0 行（没有 missing_column）
--- 期望列 = 会话记专家的那一列 + 子智能体定义上的 11 个新列
---（分类 / 标签 / 示例问法 / 发布状态 / 归属 / 来源 / 版本 / 快照 / 哈希 / 乐观锁 / 发布时间；
---  表本身已在上面的清单里；存量库升级漏跑 20261221_expert_autoread.sql 时这里会报）。
+-- 专家模式一期（20261221）+ 二期（20261222）关键列自检：输出应为 0 行（没有 missing_column）
+-- 期望列 = 会话记专家的那一列 + 子智能体定义上的 11 个新列 + 二期 icon
+--（分类 / 标签 / 示例问法 / 发布状态 / 归属 / 来源 / 版本 / 快照 / 哈希 / 乐观锁 / 发布时间 / 图标；
+--  表本身已在上面的清单里；存量库升级漏跑 20261221_expert_autoread.sql 或 20261222_expert_icon.sql 时这里会报）。
 SELECT c AS missing_column
 FROM unnest(ARRAY[
     'public.assistant_conversation.expert_id',
@@ -195,6 +198,7 @@ FROM unnest(ARRAY[
     'public.assistant_subagent_def.snapshot_sha256',
     'public.assistant_subagent_def.lock_version',
     'public.assistant_subagent_def.published_at',
+    'public.assistant_subagent_def.icon',
     'public.assistant_expert_review.operator_id',
     'public.assistant_expert_review.snapshot_sha256'
 ]) AS c
@@ -211,6 +215,27 @@ SELECT 'public.sys_menu 12083 smartdock:assistant:expert:review' AS missing_perm
 WHERE NOT EXISTS (
     SELECT 1 FROM public.sys_menu WHERE menu_id = 12083 AND perms = 'smartdock:assistant:expert:review'
 );
+
+-- 外接知识库（20261223）关键列自检：输出应为 0 行（没有 missing_column）
+-- 期望列 = 专家绑定列 + 3 张知识库表的安全/状态/台账关键列；表本身已在上面的清单里；
+-- 存量库升级漏跑 20261223_weknora_kb.sql 时这里会报。
+SELECT c AS missing_column
+FROM unnest(ARRAY[
+    'public.assistant_subagent_def.kb_binding',
+    'public.kb_connection.credential_ciphertext',
+    'public.kb_connection.config_json',
+    'public.kb_connection.allow_private_network',
+    'public.kb_document.upload_status',
+    'public.kb_document.content_hash',
+    'public.kb_call_log.query_hash',
+    'public.kb_call_log.status'
+]) AS c
+WHERE NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns col
+     WHERE col.table_schema || '.' || col.table_name || '.' || col.column_name = c
+)
+ORDER BY c;
 
 -- 专家包导入（20261223）关键列自检：输出应为 0 行（没有 missing_column）
 -- 期望列 = 3 张新表关键列 + 既有专家/技能表新增的包来源列；表本身已在上面的清单里；

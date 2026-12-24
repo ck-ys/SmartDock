@@ -1,5 +1,7 @@
 package com.smartdock.assistant.domain.vo;
 
+import com.smartdock.assistant.domain.model.KbBinding;
+
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -17,6 +19,7 @@ public record AssistantExpertDetailVo(
     String slug,
     String name,
     String color,
+    String icon,
     String category,
     List<String> tags,
     List<String> quickPrompts,
@@ -38,6 +41,8 @@ public record AssistantExpertDetailVo(
     String thinkTier,
     List<String> allowedTools,
     Boolean injectConventions,
+    /** 知识来源绑定（null=无知识来源；编辑表单回显用；不含地址/密钥） */
+    KbBinding kbBinding,
     /** 专家包来源标识（null=非专家包） */
     String packageId,
     /** 专家包来源版本 */

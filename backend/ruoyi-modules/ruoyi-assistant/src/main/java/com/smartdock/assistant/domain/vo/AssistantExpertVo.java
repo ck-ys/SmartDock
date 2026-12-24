@@ -14,6 +14,7 @@ public record AssistantExpertVo(
     String slug,
     String name,
     String color,
+    String icon,
     String category,
     List<String> tags,
     List<String> quickPrompts,
@@ -21,12 +22,12 @@ public record AssistantExpertVo(
     String publishStatus,
     String sourceKind,
     boolean builtin,
-    String packageId,
-    String packageVersion,
-    String packageDisplayName,
     boolean enabled,
     boolean canEdit,
     Long ownerId,
-    String ownerName
+    String ownerName,
+    String packageId,
+    String packageVersion,
+    String packageDisplayName
 ) {
 }

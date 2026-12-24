@@ -23,6 +23,8 @@ public class EncryptKeyStartupRunner {
 
     public static final String AI_KEY_PROP = "smartdock.encrypt.ai-config-key";
     public static final String MCP_KEY_PROP = "smartdock.encrypt.mcp-headers-key";
+    /** 知识库凭据独立密钥（二期之二 WP2；有启用连接时必填，未配置连接时可留空） */
+    public static final String KB_KEY_PROP = "smartdock.encrypt.kb-credential-key";
 
     /** 旧版源码写死、已随公开仓泄露的两把钥匙：只允许迁移逻辑拿去解密历史数据，禁止再用于加密 */
     static final Set<String> BURNED_KEYS = Set.of("DcsAiCfgEncKey16", "DcsMcpHeadersK16");
@@ -51,7 +53,17 @@ public class EncryptKeyStartupRunner {
             throw new IllegalStateException(
                 "[密钥自检] 两把密钥必须不同：AI 配置与 MCP 请求头应各用一把独立密钥。");
         }
-        log.info("[密钥自检] 通过：AI 配置密钥与 MCP 请求头密钥均已配置（不打印密钥内容）");
+        String kb = environment.getProperty(KB_KEY_PROP, "");
+        boolean kbConfigured = kb != null && !kb.isBlank();
+        if (kbConfigured) {
+            validate("SMARTDOCK_KB_CREDENTIAL_KEY", KB_KEY_PROP, kb);
+            if (kb.equals(ai) || kb.equals(mcp)) {
+                throw new IllegalStateException(
+                    "[密钥自检] 知识库凭据密钥必须与 AI 配置 / MCP 请求头两把密钥不同：请各用一把独立密钥。");
+            }
+        }
+        log.info("[密钥自检] 通过：AI 配置密钥与 MCP 请求头密钥均已配置{}（不打印密钥内容）",
+            kbConfigured ? "，知识库凭据密钥已配置" : "");
     }
 
     /**

@@ -2,16 +2,21 @@ package com.smartdock.assistant.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartdock.assistant.domain.bo.AssistantExpertBo;
 import com.smartdock.assistant.domain.bo.AssistantExpertReviewBo;
 import com.smartdock.assistant.domain.model.AssistantExpertReview;
 import com.smartdock.assistant.domain.model.AssistantSubagentDef;
+import com.smartdock.assistant.domain.model.KbBinding;
+import com.smartdock.assistant.domain.model.KbConnection;
 import com.smartdock.assistant.domain.vo.AssistantExpertDetailVo;
 import com.smartdock.assistant.mapper.AssistantExpertReviewMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import com.smartdock.assistant.support.ExpertSnapshotCodec;
 import com.smartdock.assistant.support.ExpertStateMachine;
+import com.smartdock.assistant.support.KbBindingCodec;
 import com.smartdock.assistant.support.SubagentLimits;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.mapper.AiConfigMapper;
@@ -66,6 +71,8 @@ public class AssistantExpertWriteService {
     /** 头像颜色：# 加六位十六进制（存小写；前端表单的 8 个预设色块都在这个范围内） */
     private static final Pattern COLOR_PATTERN = Pattern.compile("#[0-9a-f]{6}");
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper INPUT_JSON = new ObjectMapper()
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     /** 纯派活内置子智能体 slug 与预置专家 slug：新建/改名不允许占用（否则种子幂等键会撞） */
     private static final List<String> RESERVED_SLUGS = List.of(
@@ -78,6 +85,9 @@ public class AssistantExpertWriteService {
     private final AssistantSubagentDefMapper defMapper;
     private final AssistantExpertReviewMapper reviewMapper;
     private final AiConfigMapper aiConfigMapper;
+    /** 知识来源绑定校验（WP2 服务，只读查询连接 / 允许库范围，不触碰凭据明文） */
+    private final AssistantKbConnectionService kbConnectionService;
+    private final AssistantKbProviderRegistry kbProviderRegistry;
 
     // ------------------------------------------------------------------
     // 新建 POST /
@@ -107,6 +117,8 @@ public class AssistantExpertWriteService {
             ? AssistantSubagentDefService.normalizeExpertAllowedTools(bo.allowedTools()) : List.of();
         String inject = flagOf(bo.injectConventions(), false);
         String color = normalizeColor(bo.color());
+        String icon = AssistantFolderService.normalizeIcon(bo.icon());
+        String kbBinding = normalizeKbBinding(tenantId, bo.kbBinding());
         String slug = resolveSlugForCreate(tenantId, name);
 
         AssistantSubagentDef def = new AssistantSubagentDef();
@@ -115,6 +127,8 @@ public class AssistantExpertWriteService {
         def.setSlug(slug);
         def.setName(name);
         def.setColor(color == null ? SubagentLimits.DEFAULT_COLOR : color);
+        def.setIcon(icon);
+        def.setKbBinding(kbBinding);
         def.setCategory(category);
         def.setTags(writeJsonList(tags));
         def.setQuickPrompts(writeJsonList(quickPrompts));
@@ -161,6 +175,35 @@ public class AssistantExpertWriteService {
     @Transactional(rollbackFor = Exception.class)
     public AssistantExpertDetailVo update(String tenantId, Long userId, boolean canEdit, Long id,
                                           AssistantExpertBo bo) {
+        return update(tenantId, userId, canEdit, id, bo, true, true);
+    }
+
+    /**
+     * 编辑保存（原始 JSON 入口）：按是否存在 icon / kbBinding 键区分「未提供」（保留原值）与
+     * 「显式 null」（清空）。解析放在服务层，避免 Controller 直接依赖 Jackson ObjectMapper。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public AssistantExpertDetailVo updateFromJson(String tenantId, Long userId, boolean canEdit, Long id,
+                                                  JsonNode raw) {
+        if (raw == null || raw.isNull() || !raw.isObject()) {
+            throw new ServiceException("请求内容不能为空", 400);
+        }
+        AssistantExpertBo bo;
+        try {
+            bo = INPUT_JSON.treeToValue(raw, AssistantExpertBo.class);
+        } catch (Exception e) {
+            throw new ServiceException("请求内容格式非法", 400);
+        }
+        return update(tenantId, userId, canEdit, id, bo, raw.has("icon"), raw.has("kbBinding"));
+    }
+
+    /**
+     * 编辑保存（带字段存在标记）：icon / kbBinding 未随请求提供时保留旧值，显式提供（含 null）才按整值覆盖/清空，
+     * 防止旧缓存前端或不带新字段的调用方编辑时静默抹掉已配置图标与知识来源。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public AssistantExpertDetailVo update(String tenantId, Long userId, boolean canEdit, Long id,
+                                          AssistantExpertBo bo, boolean iconPresent, boolean kbBindingPresent) {
         requireTenant(tenantId);
         requireActor(userId);
         if (id == null) {
@@ -195,6 +238,11 @@ public class AssistantExpertWriteService {
             : flagOf(bo.injectConventions(), false);
         // 头像颜色：带了就用带的（转小写），没带保留原色
         String color = normalizeColor(bo.color());
+        // 图标：请求带了字段才整值覆盖（null / 空串 = 清空）；没带保留旧值
+        String icon = iconPresent ? AssistantFolderService.normalizeIcon(bo.icon()) : existing.getIcon();
+        // 知识来源：带了字段才按 null / enabled=false / kbIds 空清空；没带保留旧绑定
+        String kbBinding = kbBindingPresent
+            ? normalizeKbBinding(tenantId, bo.kbBinding()) : existing.getKbBinding();
         String fallbackColor = existing.getColor() == null
             ? SubagentLimits.DEFAULT_COLOR : existing.getColor();
         String slug = resolveSlugForUpdate(tenantId, existing, name);
@@ -208,6 +256,8 @@ public class AssistantExpertWriteService {
         def.setSlug(slug);
         def.setName(name);
         def.setColor(color == null ? fallbackColor : color);
+        def.setIcon(icon);
+        def.setKbBinding(kbBinding);
         def.setModelConfigId(bo.modelConfigId());
         def.setThinkTier(thinkTier);
         def.setDescription(description);
@@ -241,6 +291,8 @@ public class AssistantExpertWriteService {
         existing.setSlug(slug);
         existing.setName(name);
         existing.setColor(def.getColor());
+        existing.setIcon(icon);
+        existing.setKbBinding(kbBinding);
         existing.setCategory(category);
         existing.setTags(def.getTags());
         existing.setQuickPrompts(def.getQuickPrompts());
@@ -599,6 +651,64 @@ public class AssistantExpertWriteService {
             throw slugConflict(candidate);
         }
         return candidate;
+    }
+
+    /**
+     * 知识来源绑定校验与归一（冻结形状）：null / 非 JSON 对象 / enabled=false / kbIds 空 → 清空为 null；
+     * 生效绑定必须指向本租户存在且启用的连接、provider 可用、kbIds ⊆ 连接 allowedKbIds，越界/非法一律 400。
+     * 返回值是 {@link KbBindingCodec#toCanonicalJson} 的规范 JSON（固定键顺序）；不含任何地址/密钥/token。
+     */
+    private String normalizeKbBinding(String tenantId, JsonNode raw) {
+        if (raw == null || raw.isNull()) {
+            return null;
+        }
+        if (!raw.isObject()) {
+            throw new ServiceException("知识来源配置格式非法", 400);
+        }
+        // 清空语义先判：enabled=false 或 kbIds=[] 时前端可能只带最小形状，不必再要求 connectionId 等字段齐全
+        JsonNode enabledNode = raw.get("enabled");
+        if (enabledNode != null && !enabledNode.isNull()) {
+            if (!enabledNode.isBoolean()) {
+                throw new ServiceException("知识来源 enabled 必须是布尔值", 400);
+            }
+            if (!enabledNode.asBoolean()) {
+                return null;
+            }
+        }
+        JsonNode kbIdsNode = raw.get("kbIds");
+        if (kbIdsNode != null && !kbIdsNode.isNull()) {
+            if (!kbIdsNode.isArray()) {
+                throw new ServiceException("知识来源 kbIds 必须是字符串数组", 400);
+            }
+            if (kbIdsNode.isEmpty()) {
+                return null;
+            }
+        }
+        String json;
+        try {
+            json = JSON.writeValueAsString(raw);
+        } catch (Exception e) {
+            throw new ServiceException("知识来源配置格式非法", 400);
+        }
+        KbBinding binding = KbBindingCodec.parse(json);
+        if (binding == null || !binding.effective()) {
+            return null;
+        }
+        KbConnection conn = kbConnectionService == null ? null
+            : kbConnectionService.findConnection(tenantId, binding.connectionId());
+        if (conn == null) {
+            throw new ServiceException("所选知识库连接不存在或已停用，请重新选择", 400);
+        }
+        if (!"1".equals(conn.getEnabled())) {
+            throw new ServiceException("所选知识库连接已停用，请重新选择", 400);
+        }
+        if (kbProviderRegistry == null) {
+            throw new ServiceException("知识库类型暂不可用", 400);
+        }
+        kbProviderRegistry.requireAvailable(conn.getProvider());
+        List<String> allowed = kbConnectionService.allowedKbIds(conn);
+        KbBindingCodec.requireWithinAllowed(binding, allowed);
+        return KbBindingCodec.toCanonicalJson(binding);
     }
 
     private void validateModelConfig(String tenantId, Long modelConfigId) {

@@ -5574,6 +5574,7 @@ CREATE TABLE public.assistant_subagent_def (
     slug character varying(64) NOT NULL,
     name character varying(64) NOT NULL,
     color character varying(16) DEFAULT '#2f5fd0'::character varying NOT NULL,
+    icon character varying(64),
     model_config_id bigint,
     think_tier character varying(16),
     description character varying(1024) DEFAULT ''::character varying NOT NULL,
@@ -5600,6 +5601,7 @@ CREATE TABLE public.assistant_subagent_def (
     snapshot_sha256 character varying(64),
     lock_version integer DEFAULT 0 NOT NULL,
     published_at timestamp without time zone,
+    kb_binding jsonb,
     package_id character varying(64),
     package_version character varying(32)
 );
@@ -5786,6 +5788,7 @@ COMMENT ON COLUMN public.assistant_subagent_def.published_snapshot IS '审核通
 COMMENT ON COLUMN public.assistant_subagent_def.snapshot_sha256 IS '快照规范 JSON 的 SHA-256（防篡改/变更比对）';
 COMMENT ON COLUMN public.assistant_subagent_def.lock_version IS '乐观锁版本号（更新时 CAS 递增）';
 COMMENT ON COLUMN public.assistant_subagent_def.published_at IS '最近一次审核通过（发布）时间';
+COMMENT ON COLUMN public.assistant_subagent_def.icon IS '专家自定义图标：表情或 lucide:<name>；NULL=回落色块+名字首字';
 COMMENT ON COLUMN public.assistant_conversation.expert_id IS '这场会话使用的专家（根会话专家模式）；只在建会话时写入，历史会话不回填';
 COMMENT ON TABLE public.assistant_expert_review IS '专家审核/启停日志（只追加）：记录提交/通过/驳回/撤回/启用/停用动作及操作人与快照哈希（快照哈希仅「通过」一行有值）';
 COMMENT ON COLUMN public.assistant_expert_review.id IS '日志 id（雪花主键，应用生成）';
@@ -5796,6 +5799,155 @@ COMMENT ON COLUMN public.assistant_expert_review.reason IS '原因/驳回说明�
 COMMENT ON COLUMN public.assistant_expert_review.operator_id IS '操作人用户 id';
 COMMENT ON COLUMN public.assistant_expert_review.snapshot_sha256 IS '审核通过时被冻结那份快照的 SHA-256（对应 assistant_subagent_def.snapshot_sha256）；仅「通过」写，驳回与其余动作为空';
 COMMENT ON COLUMN public.assistant_expert_review.create_time IS '动作发生时间（只追加，不更新）';
+
+--
+-- 外接知识库（WeKnora 先接入 · 多库预留；2026-12-23，与 migration/20261223_weknora_kb.sql 同步）
+--
+
+-- 1. 知识库连接表（租户级；一租户一条 provider 记录；凭据只存密文与掩码）
+-- Name: kb_connection; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.kb_connection (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    provider character varying(32) NOT NULL,
+    display_name character varying(100),
+    base_url character varying(500) NOT NULL,
+    workspace_ref character varying(128),
+    auth_type character varying(32),
+    credential_ciphertext text NOT NULL,
+    credential_mask character varying(64),
+    config_json jsonb,
+    timeout_ms integer DEFAULT 3000 NOT NULL,
+    enabled character(1) DEFAULT '1'::bpchar NOT NULL,
+    allow_private_network character(1) DEFAULT '0'::bpchar NOT NULL,
+    last_test_status character varying(32),
+    last_test_at timestamp without time zone,
+    last_test_message character varying(500),
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT kb_connection_pk PRIMARY KEY (id),
+    CONSTRAINT ck_kb_connection_provider CHECK (provider IN ('WEKNORA', 'RAGFLOW', 'MAXKB', 'LANGCHAIN_CHATCHAT', 'QANYTHING')),
+    CONSTRAINT ck_kb_connection_enabled CHECK (enabled IN ('0', '1')),
+    CONSTRAINT ck_kb_connection_private_network CHECK (allow_private_network IN ('0', '1'))
+);
+
+CREATE UNIQUE INDEX uk_kb_connection_tenant_provider
+    ON public.kb_connection USING btree (tenant_id, provider);
+CREATE INDEX idx_kb_connection_tenant
+    ON public.kb_connection USING btree (tenant_id);
+
+-- 2. 知识库文档台账（租户级；外库删除失败时保留台账，不假装删除）
+-- Name: kb_document; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.kb_document (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    connection_id bigint NOT NULL,
+    kb_id character varying(128) NOT NULL,
+    external_doc_id character varying(128),
+    file_name character varying(255) NOT NULL,
+    mime_type character varying(128),
+    size_bytes bigint,
+    content_hash character varying(64),
+    upload_status character varying(32) NOT NULL,
+    error_message character varying(1000),
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT kb_document_pk PRIMARY KEY (id),
+    CONSTRAINT ck_kb_document_upload_status CHECK (upload_status IN ('UPLOADING', 'PARSING', 'READY', 'FAILED'))
+);
+
+CREATE INDEX idx_kb_document_scope
+    ON public.kb_document USING btree (tenant_id, connection_id, kb_id);
+CREATE INDEX idx_kb_document_external
+    ON public.kb_document USING btree (tenant_id, external_doc_id);
+-- 同库内容哈希普通索引（非唯一）：重复上传由服务层提示；允许 FAILED 重试 / 删除后重建台账
+CREATE INDEX idx_kb_document_content_hash
+    ON public.kb_document USING btree (tenant_id, connection_id, kb_id, content_hash);
+
+-- 3. 检索调用账本（append-only；只存 query 哈希，不存问题全文/片段/凭据）
+-- Name: kb_call_log; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.kb_call_log (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    connection_id bigint NOT NULL,
+    expert_id bigint,
+    user_id bigint,
+    query_hash character varying(64) NOT NULL,
+    hit_count integer DEFAULT 0 NOT NULL,
+    duration_ms integer DEFAULT 0 NOT NULL,
+    status character varying(32) NOT NULL,
+    error_type character varying(64),
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT kb_call_log_pk PRIMARY KEY (id),
+    CONSTRAINT ck_kb_call_log_status CHECK (status IN ('OK', 'EMPTY', 'DEGRADED', 'BLOCKED', 'ERROR'))
+);
+
+CREATE INDEX idx_kb_call_log_tenant_time
+    ON public.kb_call_log USING btree (tenant_id, create_time);
+CREATE INDEX idx_kb_call_log_conn_time
+    ON public.kb_call_log USING btree (connection_id, create_time);
+
+-- 5. 中文注释（重复执行幂等）
+COMMENT ON TABLE public.kb_connection IS '外接知识库连接（租户级）：MVP 一租户一条 WeKnora（uk_kb_connection_tenant_provider）；凭据密文单独密钥加密，接口只回掩码';
+COMMENT ON COLUMN public.kb_connection.id IS '连接 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.kb_connection.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.kb_connection.provider IS '知识库类型：WEKNORA|RAGFLOW|MAXKB|LANGCHAIN_CHATCHAT|QANYTHING（MVP 仅 WEKNORA 可用）';
+COMMENT ON COLUMN public.kb_connection.display_name IS '展示名称（设置页显示）';
+COMMENT ON COLUMN public.kb_connection.base_url IS '服务地址（http/https；内网地址须 allow_private_network=1 且写审计）';
+COMMENT ON COLUMN public.kb_connection.workspace_ref IS '外部工作空间引用（WeKnora 传 X-Tenant-ID；可空）';
+COMMENT ON COLUMN public.kb_connection.auth_type IS '认证方式（如 API_KEY；MVP 固定 API Key）';
+COMMENT ON COLUMN public.kb_connection.credential_ciphertext IS '凭据密文（独立密钥 SMARTDOCK_KB_CREDENTIAL_KEY 加密；禁止存明文）';
+COMMENT ON COLUMN public.kb_connection.credential_mask IS '凭据掩码（接口返回用；不含明文）';
+COMMENT ON COLUMN public.kb_connection.config_json IS '扩展配置（jsonb；allowedKbIds / kbNames 等允许专家使用的知识库范围）';
+COMMENT ON COLUMN public.kb_connection.timeout_ms IS '调用超时毫秒（默认 3000）';
+COMMENT ON COLUMN public.kb_connection.enabled IS '启用标记：1=启用，0=停用';
+COMMENT ON COLUMN public.kb_connection.allow_private_network IS '是否允许访问私网/回环地址：1=已确认允许（写审计），0=拒绝';
+COMMENT ON COLUMN public.kb_connection.last_test_status IS '最近一次测试连接状态：CONNECTED|UNAUTHORIZED|FAILED|UNCONFIGURED';
+COMMENT ON COLUMN public.kb_connection.last_test_at IS '最近一次测试连接时间';
+COMMENT ON COLUMN public.kb_connection.last_test_message IS '最近一次测试连接说明（不含密钥明文）';
+COMMENT ON COLUMN public.kb_connection.create_by IS '创建人用户 id';
+COMMENT ON COLUMN public.kb_connection.create_time IS '创建时间';
+COMMENT ON COLUMN public.kb_connection.update_by IS '更新人用户 id';
+COMMENT ON COLUMN public.kb_connection.update_time IS '更新时间';
+
+COMMENT ON TABLE public.kb_document IS '外接知识库文档台账（租户级）：记录上传到外部知识库的文件、状态与哈希；外库删除失败时保留台账';
+COMMENT ON COLUMN public.kb_document.id IS '台账 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.kb_document.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.kb_document.connection_id IS '所属连接 id（kb_connection.id；应用层校验归属）';
+COMMENT ON COLUMN public.kb_document.kb_id IS '外部知识库 id（WeKnora knowledge_base_id）';
+COMMENT ON COLUMN public.kb_document.external_doc_id IS '外部文档 id（WeKnora knowledge id；上传返回后回写）';
+COMMENT ON COLUMN public.kb_document.file_name IS '文件名（净化后；允许中文）';
+COMMENT ON COLUMN public.kb_document.mime_type IS 'MIME 类型';
+COMMENT ON COLUMN public.kb_document.size_bytes IS '文件字节数（配额统计用）';
+COMMENT ON COLUMN public.kb_document.content_hash IS '内容 SHA-256（重复提示用；非唯一索引，不阻断 FAILED 重试/删除后重建）';
+COMMENT ON COLUMN public.kb_document.upload_status IS '上传/解析状态：UPLOADING|PARSING|READY|FAILED';
+COMMENT ON COLUMN public.kb_document.error_message IS '失败原因（≤1000 字）';
+COMMENT ON COLUMN public.kb_document.create_by IS '上传人用户 id';
+COMMENT ON COLUMN public.kb_document.create_time IS '创建时间';
+COMMENT ON COLUMN public.kb_document.update_by IS '更新人用户 id';
+COMMENT ON COLUMN public.kb_document.update_time IS '更新时间';
+
+COMMENT ON TABLE public.kb_call_log IS '外接知识库检索调用账本（append-only）：只存 query 哈希，不存问题全文/片段/凭据';
+COMMENT ON COLUMN public.kb_call_log.id IS '日志 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.kb_call_log.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.kb_call_log.connection_id IS '连接 id（kb_connection.id）';
+COMMENT ON COLUMN public.kb_call_log.expert_id IS '专家 id（assistant_subagent_def.id；可空）';
+COMMENT ON COLUMN public.kb_call_log.user_id IS '调用用户 id';
+COMMENT ON COLUMN public.kb_call_log.query_hash IS '检索 query 的哈希（只存哈希，不存原文）';
+COMMENT ON COLUMN public.kb_call_log.hit_count IS '命中片段数';
+COMMENT ON COLUMN public.kb_call_log.duration_ms IS '调用耗时毫秒';
+COMMENT ON COLUMN public.kb_call_log.status IS '调用结果：OK|EMPTY|DEGRADED|BLOCKED|ERROR';
+COMMENT ON COLUMN public.kb_call_log.error_type IS '错误类型（如 UNAUTHORIZED|TIMEOUT|RATE_LIMITED|SERVER_ERROR|SSRF_REJECTED|CIRCUIT_OPEN；成功为空）';
+COMMENT ON COLUMN public.kb_call_log.create_time IS '调用时间（只追加，不更新）';
+
+COMMENT ON COLUMN public.assistant_subagent_def.kb_binding IS '专家知识来源绑定（jsonb；NULL=无知识来源；形状 {connectionId,kbIds,topK,scoreThreshold,failurePolicy,enabled}；不含地址/密钥）';
 
 --
 -- 专家包导入（2026-12-23，与 migration/20261223_expert_package.sql 同步）

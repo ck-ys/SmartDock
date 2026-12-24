@@ -2,6 +2,7 @@ package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.stp.StpUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.smartdock.assistant.domain.bo.AssistantExpertBatchToggleBo;
 import com.smartdock.assistant.domain.bo.AssistantExpertBo;
 import com.smartdock.assistant.domain.bo.AssistantExpertReviewBo;
@@ -117,11 +118,29 @@ public class AssistantExpertController extends BaseController {
         }
     }
 
+    /**
+     * 可见全部专家 = 编辑权 || 审核权 || assistant:config（只读管理员可看本租户全部专家详情，
+     * 但 VO.canEdit 仍按真实编辑权为 false）。判定异常按无权处理。
+     */
+    protected boolean canViewAll(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        if (canEdit(userId) || canReview(userId)) {
+            return true;
+        }
+        try {
+            return StpUtil.hasPermission("smartdock:assistant:config");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/{id}")
     public R<AssistantExpertDetailVo> detail(@PathVariable Long id) {
         Long userId = currentUserId();
-        return R.ok(expertService.detail(currentTenantId(), userId, canEdit(userId), id));
+        return R.ok(expertService.detail(currentTenantId(), userId, canEdit(userId), canViewAll(userId), id));
     }
 
     @SaCheckPermission("smartdock:assistant:subagent:edit")
@@ -135,9 +154,12 @@ public class AssistantExpertController extends BaseController {
     @SaCheckPermission("smartdock:assistant:subagent:edit")
     @Log(title = "专家-编辑", businessType = BusinessType.UPDATE)
     @PutMapping("/{id}")
-    public R<AssistantExpertDetailVo> update(@PathVariable Long id, @RequestBody AssistantExpertBo bo) {
+    public R<AssistantExpertDetailVo> update(@PathVariable Long id, @RequestBody JsonNode raw) {
+        if (raw == null || raw.isNull() || !raw.isObject()) {
+            throw new ServiceException("请求内容不能为空", 400);
+        }
         Long userId = currentUserId();
-        return R.ok(writeService.update(currentTenantId(), userId, canEdit(userId), id, bo));
+        return R.ok(writeService.updateFromJson(currentTenantId(), userId, canEdit(userId), id, raw));
     }
 
     @SaCheckPermission("smartdock:assistant:subagent:edit")

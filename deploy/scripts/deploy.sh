@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # 一键启动 SmartDock（首次自动建库：postgres 首次初始化时按序执行 deploy/sql/initdb/*.sql，默认跳过 05 演示数据）
-# 用法：cd deploy && cp .env.example .env && 改密码与两把密钥 && ./scripts/deploy.sh
+# 用法：cd deploy && cp .env.example .env && 改密码与加密密钥（AI / MCP 必填，外接知识库另配第三把）&& ./scripts/deploy.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 if [ ! -f .env ]; then
-  echo "✗ 缺少 deploy/.env —— 先执行：cp .env.example .env 并填好密码与两把加密钥匙" >&2
+  echo "✗ 缺少 deploy/.env —— 先执行：cp .env.example .env 并填好密码与加密钥匙" >&2
   exit 1
 fi
 
@@ -18,8 +18,15 @@ if [ -z "${SMARTDOCK_AI_CONFIG_KEY:-}" ] || [ -z "${SMARTDOCK_MCP_HEADERS_KEY:-}
   exit 1
 fi
 if [ "$SMARTDOCK_AI_CONFIG_KEY" = "$SMARTDOCK_MCP_HEADERS_KEY" ]; then
-  echo "✗ 两把钥匙不能相同" >&2
+  echo "✗ AI / MCP 两把钥匙不能相同" >&2
   exit 1
+fi
+# 第三把（外接知识库凭据加密）可选：配了就必须与上面两把不同；未配时保存外接知识库连接会被后端拒绝
+if [ -n "${SMARTDOCK_KB_CREDENTIAL_KEY:-}" ]; then
+  if [ "$SMARTDOCK_KB_CREDENTIAL_KEY" = "$SMARTDOCK_AI_CONFIG_KEY" ] || [ "$SMARTDOCK_KB_CREDENTIAL_KEY" = "$SMARTDOCK_MCP_HEADERS_KEY" ]; then
+    echo "✗ SMARTDOCK_KB_CREDENTIAL_KEY 不能与前两把钥匙相同（生成：openssl rand -base64 24）" >&2
+    exit 1
+  fi
 fi
 # 首启口令：全新库建第一个负责人要用；老库升级（已有账号）留空不影响启动
 if [ -z "${SMARTDOCK_BOOTSTRAP_TOKEN:-}" ]; then

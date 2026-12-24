@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag("local")
 class AssistantToolSceneMiddlewareTest {
 
-    /** 16 项全量 schema（与 ToolRegistry.allToolNames() 同序同集） */
+    /** 23 项全量 schema（与 ToolRegistry.allToolNames() 同序同集） */
     private static List<ToolSchema> allSchemas() {
         return ToolRegistry.allToolNames().stream()
             .map(n -> ToolSchema.builder().name(n).description(n).build())

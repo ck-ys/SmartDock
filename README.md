@@ -160,7 +160,7 @@ cp .env.example .env
 编辑生成的 `deploy/.env`，至少改这几项：
 
 - `POSTGRES_PASSWORD`、`REDIS_PASSWORD`、`MINIO_PASSWORD`：数据库、Redis、MinIO 的口令；
-- `SMARTDOCK_AI_CONFIG_KEY`、`SMARTDOCK_MCP_HEADERS_KEY`：两把加密钥匙，必填且必须不同（各 16/24/32 个可见 ASCII 字符，不能含空格），各用 `openssl rand -base64 24` 生成一次；
+- `SMARTDOCK_AI_CONFIG_KEY`、`SMARTDOCK_MCP_HEADERS_KEY`：两把必填的加密钥匙，必须不同（各 16/24/32 个可见 ASCII 字符，不能含空格），各用 `openssl rand -base64 24` 生成一次；`SMARTDOCK_KB_CREDENTIAL_KEY`（第三把，外接知识库凭据加密用）配置外接知识库时必填，且与前面两把不同，也可用 `openssl rand -base64 24` 生成；
 - `SMARTDOCK_BOOTSTRAP_TOKEN`：全新空库的首启口令，用 `openssl rand -hex 16` 生成；已有数据的库留空；
 - `SMARTDOCK_CONVERTER_TOKEN`：即使不开文档转换也要填（Compose 会校验这个变量），用 `openssl rand -base64 24` 生成。
 
@@ -254,7 +254,7 @@ psql -U postgres -d smartdock -f deploy/sql/verify-schema.sql
 
 **第 2 步，生成后端配置**（进入 `backend` 目录）：
 
-全新空库运行下面的脚本，它会生成 `backend/config/smartdock.yml`（已 gitignore）：两把随机加密钥匙 + 首启口令，并把首启口令打印在屏幕上，记下来第 4 步要用。如果文件已存在，脚本不会覆盖，也不会重置钥匙。
+全新空库运行下面的脚本，它会生成 `backend/config/smartdock.yml`（已 gitignore）：三把随机加密钥匙 + 首启口令，并把首启口令打印在屏幕上，记下来第 4 步要用。如果文件已存在，脚本不会覆盖，也不会重置钥匙。
 
 Windows（PowerShell）：
 
@@ -270,7 +270,7 @@ cd backend
 ./script/bin/init-backend-config.sh
 ```
 
-已有数据的库不要运行这个脚本（会重新生成钥匙，旧密文解不开）；把原来的两把钥匙填进 `backend/config/smartdock.yml`，模板是 `backend/config.example.yml`。
+已有数据的库不要运行这个脚本（会重新生成钥匙，旧密文解不开）；把原来的三把钥匙填进 `backend/config/smartdock.yml`（未启用外接知识库时 `kb-credential-key` 可留空），模板是 `backend/config.example.yml`。
 
 **第 3 步，打包并启动后端**（仍在 `backend` 目录）：
 
@@ -344,10 +344,10 @@ npm run dev
 
 ### 必填配置速查
 
-- `smartdock.encrypt.ai-config-key` / `SMARTDOCK_AI_CONFIG_KEY` 与 `smartdock.encrypt.mcp-headers-key` / `SMARTDOCK_MCP_HEADERS_KEY`：两把加密钥匙（各 16/24/32 个可见 ASCII 字符，不能含空格、中文、全角符号，必须不同），用来加密存进数据库的模型厂商 API Key 和 MCP 请求头令牌。Docker 方式手工写进 `deploy/.env`；原生方式的 `init-backend-config` 会自动生成。
+- `smartdock.encrypt.ai-config-key` / `SMARTDOCK_AI_CONFIG_KEY` 与 `smartdock.encrypt.mcp-headers-key` / `SMARTDOCK_MCP_HEADERS_KEY`：两把必填的加密钥匙（各 16/24/32 个可见 ASCII 字符，不能含空格、中文、全角符号，必须不同），用来加密存进数据库的模型厂商 API Key 和 MCP 请求头令牌。`smartdock.encrypt.kb-credential-key` / `SMARTDOCK_KB_CREDENTIAL_KEY` 是第三把：保护外接知识库 API Key，配置外接知识库时必填且与另两把不同；存在已启用知识库连接时缺失会拒绝启动，尚无启用连接时可启动、但保存外接知识库连接会被拒。Docker 方式手工写进 `deploy/.env`；原生方式的 `init-backend-config` 会自动生成三把。
 - `smartdock.bootstrap.token` / `SMARTDOCK_BOOTSTRAP_TOKEN`：全新空库的首启口令（至少 16 位），只用于第一次打开 `/bootstrap` 建负责人；已有数据的库不需要。
 - Docker 方式的 `SMARTDOCK_CONVERTER_TOKEN` 是文档转换工人与后端之间的内部令牌；即使不开文档转换也要填，否则 Compose 解析阶段会报缺变量。
-- 真实密钥只放本机 / 可信服务器的 gitignored `.env` 或 `backend/config/smartdock.yml`，不提交、不写进聊天或公开文档。已有数据的库沿用原来的两把加密钥匙，不要重新随机；换钥匙步骤见 [部署指南](docs/deploy.md)。
+- 真实密钥只放本机 / 可信服务器的 gitignored `.env` 或 `backend/config/smartdock.yml`，不提交、不写进聊天或公开文档。已有数据的库沿用原来的加密钥匙，不要重新随机；换钥匙步骤见 [部署指南](docs/deploy.md)。
 
 ## 架构与关键流程
 

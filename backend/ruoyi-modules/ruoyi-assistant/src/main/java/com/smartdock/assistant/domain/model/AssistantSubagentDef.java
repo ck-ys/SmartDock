@@ -40,6 +40,12 @@ public class AssistantSubagentDef implements Serializable {
     /** 头像颜色（默认蓝 #2f5fd0） */
     private String color;
 
+    /** 专家自定义图标（表情或 lucide:<name>）；NULL=无图标；纯派活子智能体行不使用 */
+    private String icon;
+
+    /** 专家知识来源绑定（jsonb 列，写走 ::jsonb；NULL=无知识来源；形状 {connectionId,kbIds,topK,scoreThreshold,failurePolicy,enabled}；不含地址/密钥） */
+    private String kbBinding;
+
     /** 覆盖模型配置 id；NULL=继承父会话 */
     private Long modelConfigId;
 

@@ -16,8 +16,12 @@ import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantMemoryTurnService;
 import com.smartdock.assistant.service.AssistantMemoryService;
 import io.agentscope.core.permission.PermissionContextState;
+import com.smartdock.assistant.engine.tools.KnowledgeSearchGuard;
+import com.smartdock.assistant.engine.tools.KnowledgeSearchTools;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.engine.tools.WebSearchTools;
+import com.smartdock.assistant.domain.model.KbBinding;
+import com.smartdock.assistant.service.AssistantKbSearchService;
 import org.dromara.common.core.service.ConfigService;
 import com.smartdock.assistant.infrastructure.BillingModelDecorator;
 import org.dromara.common.core.exception.ServiceException;
@@ -163,6 +167,8 @@ public class AssistantAgentFactory {
     private final AssistantConversationMapper conversationMapper;
     /** 专家发布快照校验（专家模式一期） */
     private final AssistantExpertService expertService;
+    /** 外接知识库检索服务（二期之二 WP3：knowledge_search 工具数据源） */
+    private final AssistantKbSearchService kbSearchService;
 
     /**
      * 按显式登录用户建 agent（单测/内部调用入口，不依赖请求线程上下文）。
@@ -222,8 +228,10 @@ public class AssistantAgentFactory {
         // 会话文件归「会话行所在的租户」：提前解析，供专家快照读取与文件路径共用同一租户口径
         String fileTenantId = AssistantRuntimeContextResolver.resolveTenantId(user);
         // 专家模式一期：会话绑定专家时按已发布快照装配根会话（无 expert_id 走原默认路径）
-        ExpertSnapshot expertSnapshot =
-            resolveExpertSnapshot(conversationMapper, expertService, fileTenantId, aguiThreadId);
+        ResolvedExpert resolvedExpert =
+            resolveExpert(conversationMapper, expertService, fileTenantId, aguiThreadId);
+        ExpertSnapshot expertSnapshot = resolvedExpert == null ? null : resolvedExpert.snapshot();
+        Long expertId = resolvedExpert == null ? null : resolvedExpert.expertId();
         // 批7 Q5/Q12-④: 优先级链第一段=用户会话选择(自选开关开时), 失效/关闸回退默认链
         AiConfig cfg = expertSnapshot != null && expertSnapshot.modelConfigId() != null
             ? modelFactory.resolveConfigById(fileTenantId, expertSnapshot.modelConfigId())
@@ -366,8 +374,15 @@ public class AssistantAgentFactory {
             AssistantAutonomyHolder.autoAllows(aguiThreadId, "write_file"),
             cfg, AssistantThinkingTierHolder.get(aguiThreadId), memoryOn,
             threadWorkspace, workspaceManager.getWorkspace(), identity);
-        Set<String> registered = ToolRegistry.registerAll(toolkit, identity,
-            new ToolRegistry.ToolDeps(
+        // 外接知识库（WP3）：绑定生效才注册 knowledge_search 并注入只读依赖；守卫与中间件共用
+        KnowledgeSearchGuard knowledgeSearchGuard = new KnowledgeSearchGuard();
+        KbBinding kbBinding = expertSnapshot == null ? null : expertSnapshot.kbBinding();
+        KnowledgeSearchTools.Deps knowledgeSearchDeps =
+            kbBinding != null && kbBinding.effective()
+                ? new KnowledgeSearchTools.Deps(kbSearchService, expertId, kbBinding,
+                    knowledgeSearchGuard, aguiThreadId, fileTenantId)
+                : null;
+        ToolRegistry.ToolDeps toolDeps = new ToolRegistry.ToolDeps(
                 configService, piiFilter, attachmentService,
                 planSignal, memoryTurnService, memoryOn, aguiThreadId, user.getTenantId(), fileTenantId,
                 todoSignal, messageWriteService, webSearchQuota, quotaService, searchService, tenantCfg.toolGate(),
@@ -384,7 +399,9 @@ public class AssistantAgentFactory {
                 // 子智能体派活/收结果依赖（Provider/MCP 注册完成后回填父实际注册工具名终集）
                 new SubagentToolDeps(subagentRunnerService, subagentDefCatalog, subagentContext),
                 // 项目工作区批次：工具读写目录键 + 是否项目共享工作区（配额 / 文案按项目）
-                workspaceScope.workspaceKey(), workspaceScope.projectScope()), pb,
+                workspaceScope.workspaceKey(), workspaceScope.projectScope())
+            .withKnowledgeSearch(knowledgeSearchDeps);
+        Set<String> registered = ToolRegistry.registerAll(toolkit, identity, toolDeps, pb,
             // 批1 Q1=B：租户级工具开关矩阵（tool_gate JSON）随会话生效——同租户同闸，
             // 管理员改完下一轮建会话即生效（注册面即时消失）；Q8/Q19 按当前 activeScope 解析
             tenantCfg.toolGate(), activeScope);
@@ -434,6 +451,11 @@ public class AssistantAgentFactory {
             Set<String> expertAllowed = ExpertAssemblyPolicy
                 .allowedToolNames(registered, expertSnapshot.toolsMode(), expertSnapshot.allowedTools(),
                     expertReadOnlyToolNames(providerToolRegistry.readOnlyToolNames(identity)));
+            // 知识来源绑定生效时，knowledge_search 随绑定隐式启用（custom / readonly 模式也保留）
+            if (kbBinding != null && kbBinding.effective()) {
+                expertAllowed = ExpertAssemblyPolicy.retainImplicit(expertAllowed, registered,
+                    Set.of(KnowledgeSearchTools.TOOL_NAME));
+            }
             for (String name : new ArrayList<>(toolkit.getToolNames())) {
                 if (!expertAllowed.contains(name)) {
                     toolkit.removeTool(name);
@@ -504,6 +526,8 @@ public class AssistantAgentFactory {
                     io.agentscope.core.tool.AgentTool t = toolkit.getTool(name);
                     return t != null && t.isReadOnly();
                 }, aguiThreadId))
+            // 外接知识库（WP3）：BLOCK 后本轮不再继续推理——工具结果 BLOCKED 进前端，acting 批结束发停止事件
+            .middleware(new AssistantKnowledgeBlockMiddleware(knowledgeSearchGuard, aguiThreadId))
             // 运行环境与文档工具链板 R4-1（2026-12-08）：工具面按场景裁剪——紧跟 PlanGate 装
             // （PlanGate 先摘计划态写类，本中间件后摘场景无关类）；场景事实每轮重算（Supplier
             // 进 onReasoning 才取），scriptIntent（话里词表 + 上一轮调过 execute）由中间件从
@@ -675,6 +699,19 @@ public class AssistantAgentFactory {
         AssistantConversationMapper conversationMapper,
         AssistantExpertService expertService,
         String tenantId, String aguiThreadId) {
+        ResolvedExpert resolved = resolveExpert(conversationMapper, expertService, tenantId, aguiThreadId);
+        return resolved == null ? null : resolved.snapshot();
+    }
+
+    /** 会话绑定的专家：冻结快照 + 专家编号（WP3 knowledge_search 记录/审计用；无专家为 null） */
+    public record ResolvedExpert(ExpertSnapshot snapshot, Long expertId) {
+    }
+
+    /** 同 {@link #resolveExpertSnapshot}，但保留专家编号供知识库检索工具注入 */
+    public static ResolvedExpert resolveExpert(
+        AssistantConversationMapper conversationMapper,
+        AssistantExpertService expertService,
+        String tenantId, String aguiThreadId) {
         if (conversationMapper == null || expertService == null || tenantId == null || tenantId.isBlank()
             || aguiThreadId == null || aguiThreadId.isBlank()) {
             return null;
@@ -684,7 +721,8 @@ public class AssistantAgentFactory {
         if (conv == null || conv.getExpertId() == null) {
             return null;
         }
-        return expertService.verifySnapshot(tenantId, conv.getExpertId());
+        ExpertSnapshot snapshot = expertService.verifySnapshot(tenantId, conv.getExpertId());
+        return new ResolvedExpert(snapshot, conv.getExpertId());
     }
 
     /**
@@ -694,7 +732,8 @@ public class AssistantAgentFactory {
      * 业务侧只读工具、勾选的只读外部工具由各调用方按自己的口径并入。
      */
     static final Set<String> PLATFORM_READ_ONLY_TOOLS = Set.of(
-        "view_skill", "load_skill_through_path", "read_file", "grep_files", "glob_files");
+        "view_skill", "load_skill_through_path", "read_file", "grep_files", "glob_files",
+        "knowledge_search");
 
     /**
      * 专家「仅只读」模式的只读工具清单（专家模式一期，2026-12-22 收紧）：表单选「仅只读」原先被当成

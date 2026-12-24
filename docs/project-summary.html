@@ -894,7 +894,7 @@ svg text{font-family:var(--font);fill:var(--ink)}
         <div class="sgate"><span class="n">4</span><div><b>接口注解</b><small><code>@SaCheckPermission</code>；两段式匹配不上超管 <code>*:*:*</code>。</small></div></div>
         <div class="sgate"><span class="n">5</span><div><b>前端按钮</b><small><code>v-hasPermi</code> 用同一串；没权限就不渲染按钮。</small></div></div>
         <div class="sgate"><span class="n">6</span><div><b>数据归属</b><small><code>tenant_id</code> 行级隔离；按 id 取数校归属；<code>TenantHelper</code> 先存后还。</small></div></div>
-        <div class="sgate"><span class="n">7</span><div><b>字段加密</b><small><code>@EncryptField</code> 只写占位符；两把环境变量钥匙；未配置拒绝启动。</small></div></div>
+        <div class="sgate"><span class="n">7</span><div><b>字段加密</b><small><code>@EncryptField</code> 只写占位符；三把环境变量钥匙（AI / MCP 未配置拒绝启动；外接知识库第三把在存在已启用连接时缺失拒绝启动，无启用连接时可暂不配）。</small></div></div>
         <div class="sgate"><span class="n">8</span><div><b>出网防护</b><small>PII 脱敏、工具结果注入打标、16K 输入闸、工具开关矩阵。</small></div></div>
       </div>
       <div class="read">

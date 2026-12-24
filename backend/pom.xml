@@ -520,6 +520,7 @@
                     <systemPropertyVariables>
                         <SMARTDOCK_AI_CONFIG_KEY>0123456789abcdef0123456789abcdef</SMARTDOCK_AI_CONFIG_KEY>
                         <SMARTDOCK_MCP_HEADERS_KEY>fedcba9876543210fedcba9876543210</SMARTDOCK_MCP_HEADERS_KEY>
+                        <SMARTDOCK_KB_CREDENTIAL_KEY>aaaabbbbccccddddeeeeffff11112222</SMARTDOCK_KB_CREDENTIAL_KEY>
                         <!-- 测试进程不跑历史密文迁移，避免误改任何数据库 -->
                         <SMARTDOCK_ENCRYPT_MIGRATION_ENABLED>false</SMARTDOCK_ENCRYPT_MIGRATION_ENABLED>
                     </systemPropertyVariables>

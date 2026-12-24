@@ -95,11 +95,11 @@ class ToolScenePolicyTest {
         }
     }
 
-    /** given ∪ hidden = allToolNames（22 项，不掉工具；P2 新增 memory_read，子智能体批新增 dispatch/wait）；两边都不许冒出名册外的名字 */
+    /** given ∪ hidden = allToolNames（23 项，不掉工具；P2 新增 memory_read，子智能体批新增 dispatch/wait，WP3 新增 knowledge_search）；两边都不许冒出名册外的名字 */
     @Test
     void givenUnionHiddenCoversAllToolNamesForEveryScene() {
         Set<String> all = ToolRegistry.allToolNames();
-        assertEquals(22, all.size(), "注册表 22 项是三档对账的基准");
+        assertEquals(23, all.size(), "注册表 23 项是三档对账的基准");
         for (SceneFacts facts : List.of(
             full(false, false, false),
             full(true, false, false),
@@ -112,7 +112,7 @@ class ToolScenePolicyTest {
             assertTrue(all.containsAll(given), "given 里不许冒出名册外的工具");
             Set<String> union = new HashSet<>(given);
             union.addAll(scene.hidden());
-            assertEquals(all, union, "三档各自的 given ∪ hidden 必须等于 22 项全量");
+            assertEquals(all, union, "三档各自的 given ∪ hidden 必须等于 23 项全量");
         }
     }
 

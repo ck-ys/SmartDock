@@ -34,7 +34,7 @@ class AssistantAgentFactoryExpertToolsTest {
         Set<String> names = AssistantAgentFactory.expertReadOnlyToolNames(Set.of());
 
         assertThat(names).containsExactlyInAnyOrder("read_file", "grep_files", "glob_files",
-            "view_skill", "load_skill_through_path");
+            "view_skill", "load_skill_through_path", "knowledge_search");
     }
 
     @Test

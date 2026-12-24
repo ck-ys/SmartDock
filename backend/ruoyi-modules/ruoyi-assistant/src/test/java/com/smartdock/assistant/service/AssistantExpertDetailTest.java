@@ -436,10 +436,13 @@ class AssistantExpertDetailTest {
 
     @Test
     void 审核接口回包reviewerFull_非作者非管理员看非shared也回全量_canEdit仍按真实编辑权() {
-        AssistantExpertDetailVo vo = AssistantExpertService.toDetailVo(row("pending"), MEMBER, false,
+        AssistantSubagentDef row = row("pending");
+        row.setIcon("lucide:file-text");
+        AssistantExpertDetailVo vo = AssistantExpertService.toDetailVo(row, MEMBER, false,
             "张三", "上次驳回", true);
 
         assertThat(vo.publishStatus()).isEqualTo("pending");
+        assertThat(vo.icon()).isEqualTo("lucide:file-text");
         assertThat(vo.systemPrompt()).isEqualTo("完整人设正文");
         assertThat(vo.modelConfigId()).isEqualTo(55L);
         assertThat(vo.thinkTier()).isEqualTo("balanced");
@@ -462,7 +465,7 @@ class AssistantExpertDetailTest {
         when(defMapper.selectUserNicknames(eq(TENANT), any())).thenReturn(List.of());
         when(reviewMapper.selectLastRejectReason(TENANT, EXPERT_ID)).thenReturn("资料不完整");
         AssistantExpertWriteService write = new AssistantExpertWriteService(defMapper, reviewMapper,
-            mock(AiConfigMapper.class));
+            mock(AiConfigMapper.class), null, null);
 
         AssistantExpertDetailVo vo = write.review(TENANT, REVIEWER, false, EXPERT_ID,
             new AssistantExpertReviewBo("reject", "资料不完整", 4));
@@ -513,5 +516,74 @@ class AssistantExpertDetailTest {
         manual.setBuiltin("0");
         when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(manual);
         assertThat(service.detail(TENANT, MEMBER, false, EXPERT_ID).sourceKind()).isEqualTo("manual");
+    }
+
+    // ---- 2026-12-22 只读管理员可见全部详情 + 图标原样回显 ----
+
+    @Test
+    void 只读管理员看pending详情_全量字段且canEdit为false() {
+        AssistantSubagentDef row = row("pending");
+        row.setIcon("lucide:file-text");
+        when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(row);
+        when(defMapper.selectUserNicknames(eq(TENANT), any())).thenReturn(List.of(
+            Map.of("userid", AUTHOR, "nickname", "张三")));
+        when(reviewMapper.selectLastRejectReason(TENANT, EXPERT_ID)).thenReturn("上次驳回");
+
+        AssistantExpertDetailVo vo = service.detail(TENANT, MEMBER, false, true, EXPERT_ID);
+
+        assertThat(vo.publishStatus()).isEqualTo("pending");
+        assertThat(vo.canEdit()).isFalse();
+        assertThat(vo.icon()).isEqualTo("lucide:file-text");
+        assertThat(vo.systemPrompt()).isEqualTo("完整人设正文");
+        assertThat(vo.modelConfigId()).isEqualTo(55L);
+        assertThat(vo.thinkTier()).isEqualTo("balanced");
+        assertThat(vo.allowedTools()).containsExactly("read_file", "grep_files", "list_files");
+        assertThat(vo.injectConventions()).isTrue();
+        assertThat(vo.ownerId()).isEqualTo(AUTHOR);
+        assertThat(vo.ownerName()).isEqualTo("张三");
+        assertThat(vo.lockVersion()).isEqualTo(4);
+        assertThat(vo.publishedAt()).isEqualTo(LocalDateTime.of(2026, 12, 20, 9, 30));
+        assertThat(vo.lastRejectReason()).isEqualTo("上次驳回");
+        verify(defMapper, times(1)).selectUserNicknames(eq(TENANT), any());
+        verify(reviewMapper, times(1)).selectLastRejectReason(TENANT, EXPERT_ID);
+    }
+
+    @Test
+    void 成员canViewAll为false看pending详情仍按不存在404() {
+        when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(row("pending"));
+
+        assertServiceError(catchService(() -> service.detail(TENANT, MEMBER, false, false, EXPERT_ID)),
+            404, "专家不存在");
+        verify(defMapper, never()).selectUserNicknames(anyString(), any());
+        verify(reviewMapper, never()).selectLastRejectReason(anyString(), any());
+    }
+
+    @Test
+    void 旧4参详情重载行为不变_编辑权决定可见全部() {
+        AssistantSubagentDef row = row("pending");
+        row.setIcon("lucide:shield");
+        when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(row);
+        when(defMapper.selectUserNicknames(eq(TENANT), any())).thenReturn(List.of(
+            Map.of("userid", AUTHOR, "nickname", "张三")));
+        when(reviewMapper.selectLastRejectReason(TENANT, EXPERT_ID)).thenReturn(null);
+
+        AssistantExpertDetailVo admin = service.detail(TENANT, MEMBER, true, EXPERT_ID);
+        assertThat(admin.canEdit()).isTrue();
+        assertThat(admin.systemPrompt()).isEqualTo("完整人设正文");
+        assertThat(admin.icon()).isEqualTo("lucide:shield");
+
+        assertServiceError(catchService(() -> service.detail(TENANT, MEMBER, false, EXPERT_ID)),
+            404, "专家不存在");
+    }
+
+    @Test
+    void 详情_无图标保持null不回落默认值_成员看shared也回图标() {
+        AssistantSubagentDef row = row("shared");
+        row.setIcon(null);
+        when(defMapper.selectByIdTenant(TENANT, EXPERT_ID)).thenReturn(row);
+        assertThat(service.detail(TENANT, MEMBER, false, EXPERT_ID).icon()).isNull();
+
+        row.setIcon("📄");
+        assertThat(service.detail(TENANT, MEMBER, false, EXPERT_ID).icon()).isEqualTo("📄");
     }
 }

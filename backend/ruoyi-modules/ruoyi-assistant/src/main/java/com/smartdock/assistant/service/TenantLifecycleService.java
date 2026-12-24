@@ -9,6 +9,9 @@ import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentEventMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentRunMapper;
 import com.smartdock.assistant.mapper.AssistantWebSearchLogMapper;
+import com.smartdock.assistant.mapper.KbCallLogMapper;
+import com.smartdock.assistant.mapper.KbConnectionMapper;
+import com.smartdock.assistant.mapper.KbDocumentMapper;
 import com.smartdock.assistant.domain.model.Automation;
 import com.smartdock.mission.service.NoticeService;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
@@ -62,6 +65,10 @@ public class TenantLifecycleService {
     private final AssistantWebSearchLogMapper webSearchLogMapper;
     /** 专家模式一期：租户注销连审核记录一起物理清 */
     private final AssistantExpertReviewMapper expertReviewMapper;
+    /** 二期之二：租户注销连知识库连接 / 文档台账 / 调用日志一起物理清 */
+    private final KbDocumentMapper kbDocumentMapper;
+    private final KbCallLogMapper kbCallLogMapper;
+    private final KbConnectionMapper kbConnectionMapper;
 
     /** 用户生命周期事件入口。 */
     public void onUser(UserLifecycleEvent event) {
@@ -189,6 +196,8 @@ public class TenantLifecycleService {
         }
         // 2026-12-19 子智能体批：租户级兜底（含无用户租户的 2 个内置定义、逐用户失败残留）
         purgeTenantSubagentData(tenantId);
+        // 二期之二：知识库连接密文、文档台账与调用账本均为租户级数据，随注销物理清
+        purgeTenantKbData(tenantId);
     }
 
     /** 租户注销前停本实例持有的该租户全部子体（含逐用户清单未覆盖的运行） */
@@ -238,6 +247,30 @@ public class TenantLifecycleService {
         }
         log.info("[Lifecycle] 租户注销清理子智能体数据 tenant={} def={} run={} event={} webSearchLog={} expertReview={}",
             tenantId, defs, runs, events, searchLogs, reviews);
+    }
+
+    /** 租户注销：知识库文档台账、调用日志、连接逐表物理删除（单表失败不阻断其余表） */
+    private void purgeTenantKbData(String tenantId) {
+        int docs = 0;
+        int logs = 0;
+        int connections = 0;
+        try {
+            docs = kbDocumentMapper.deleteByTenant(tenantId);
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销清理知识库文档台账失败 tenant={}: {}", tenantId, e.toString());
+        }
+        try {
+            logs = kbCallLogMapper.deleteByTenant(tenantId);
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销清理知识库调用日志失败 tenant={}: {}", tenantId, e.toString());
+        }
+        try {
+            connections = kbConnectionMapper.deleteByTenant(tenantId);
+        } catch (Exception e) {
+            log.warn("[Lifecycle] 租户注销清理知识库连接失败 tenant={}: {}", tenantId, e.toString());
+        }
+        log.info("[Lifecycle] 租户注销清理知识库数据 tenant={} doc={} callLog={} connection={}",
+            tenantId, docs, logs, connections);
     }
 
     /**
