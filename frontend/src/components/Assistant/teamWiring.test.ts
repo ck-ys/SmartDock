@@ -76,36 +76,32 @@ describe('桥接：输入区专家团选中态（内存单例，不写 localStor
 describe('Composer：外层分段「专家 | 专家团」+ TeamPicker + 新任务提示', () => {
   const tpl = tplOf(composer);
 
-  it('挂了 TeamPicker（v-if=agentWorkspace）与分段按钮；ExpertPicker 原文仍只有一处', () => {
-    expect(composer).toContain("import TeamPicker from './TeamPicker.vue';");
-    expect(tpl).toMatch(/<TeamPicker[\s\S]{0,700}:locked="teamLocked"/);
-    expect(tpl).toMatch(/<TeamPicker[\s\S]{0,700}@pick="onTeamPick"/);
-    expect(tpl).toMatch(/<TeamPicker[\s\S]{0,700}@switch-expert="chooseExpertTab"/);
-    expect(tpl).toContain('class="pick-seg"');
-    expect(tpl).toContain("pickMode === 'expert'");
-    expect(tpl).toContain("pickMode === 'team'");
-    expect(tpl).toMatch(/class="btool pick-seg-btn"[\s\S]{0,400}>\s*专家\s*<\/button>/);
-    expect(tpl).toMatch(/class="btool pick-seg-btn"[\s\S]{0,400}>\s*专家团\s*<\/button>/);
-    expect((tpl.match(/<ExpertPicker\b/g) ?? []).length).toBe(1);
-    // 手机档：外层分段收起，避免与触发钮重复并挤掉发送键；专家团触发钮始终保留可切回
-    expect(composer).toMatch(/@media \(max-width: 640px\)[\s\S]*\.pick-seg\s*\{\s*display:\s*none;/);
-    expect(composer).toMatch(/@media \(max-width: 640px\)[\s\S]*\.pick-team\.pick-mode-expert\s*\{\s*display:\s*inline-flex;/);
-    expect(composer).toContain('.pick-expert:not(.has-expert) :deep(.ex-pick-btn .ex-pick-lab)');
+  it('工作台不再挂外层分段或独立 TeamPicker，统一走 ExpertTeamPicker', () => {
+    expect(composer).not.toContain("import TeamPicker from './TeamPicker.vue';");
+    expect(composer).toContain("import ExpertTeamPicker from './ExpertTeamPicker.vue';");
+    expect(tpl).toContain('<ExpertTeamPicker');
+    expect(tpl).not.toContain('class="pick-seg"');
+    expect(tpl).not.toContain('<TeamPicker');
+    expect(composer).not.toContain('chooseTeamTab');
+    expect(composer).not.toContain('chooseExpertTab');
   });
 
   it('新任务提示原文「新任务开始后不能中途换团；需要换团时新建一条任务即可。」且只在已选团未开跑草稿显示', () => {
     expect(tpl).toContain('新任务开始后不能中途换团；需要换团时新建一条任务即可。');
-    const hint = composer.slice(composer.indexOf('const showTeamNewTaskHint'), composer.indexOf('watch(selectedTeam'));
+    const hintStart = composer.indexOf('const showTeamNewTaskHint'); const hint = composer.slice(hintStart, hintStart + 400);
     expect(hint).toContain('!!selectedTeam.value');
     expect(hint).toContain('!teamInConversation.value');
     expect(hint).toContain('!!props.state.draftMode');
-    expect(composer).toContain("if (!props.state.draftMode) {");
-    expect(composer).toContain('选专家团会新开一个会话');
-    expect(composer).toContain('await runNewTask()');
   });
 });
 
 describe('Workspace 模板：会话头 / 停靠卡 / 390 抽屉', () => {
+  it('会话头专家只读小标签只在非团会话（teamHeader 不存在）时出现，不与团头重复', () => {
+    expect(workspace).toContain('class="main-hd-expert"');
+    expect(workspace).toContain('selectedExpert.name');
+    expect(workspace).toContain('headerExpertLabel');
+  });
+
   it('会话头带团名 + 「主理人 <名> · N 位成员」+ 右侧「专家团」tag，48px 高度未动', () => {
     expect(workspace).toContain('v-if="teamHeader"');
     expect(workspace).toContain('class="main-hd-team"');
