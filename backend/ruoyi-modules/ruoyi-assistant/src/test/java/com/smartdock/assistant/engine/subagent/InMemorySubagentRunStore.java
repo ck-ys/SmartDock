@@ -52,6 +52,20 @@ class InMemorySubagentRunStore implements SubagentRunStore {
     }
 
     @Override
+    public synchronized List<SubagentRunRow> listActiveByTeamRun(String tenantId, Long userId, Long teamRunId) {
+        if (userId == null || teamRunId == null) {
+            return List.of();
+        }
+        return rows.values().stream()
+            .filter(r -> equal(tenantId, r.tenantId())
+                && equal(userId, r.userId())
+                && equal(teamRunId, r.teamRunId())
+                && SubagentRunStatus.isActive(r.status()))
+            .sorted(Comparator.comparing(SubagentRunRow::id))
+            .collect(Collectors.toList());
+    }
+
+    @Override
     public synchronized List<SubagentRunRow> listActiveByParent(String tenantId, Long userId, String parentThreadId) {
         return rows.values().stream()
             .filter(r -> equal(tenantId, r.tenantId())

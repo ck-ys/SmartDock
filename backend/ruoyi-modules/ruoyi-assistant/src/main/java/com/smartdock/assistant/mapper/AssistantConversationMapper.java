@@ -24,9 +24,9 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
 
     /** thread 归属首绑（并发下唯一索引吸收竞态，同键异主由 service 校验拒 403）。
      *  folder_id / folder_task 一并写入；folder_task 缺失时落表默认值 '0'（防 NOT NULL 列报错）。 */
-    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, folder_id, folder_task, expert_id, create_time)"
+    @Insert("INSERT INTO assistant_conversation (id, tenant_id, user_id, thread_id, title, folder_id, folder_task, expert_id, team_id, create_time)"
         + " VALUES (#{c.id}, #{c.tenantId}, #{c.userId}, #{c.threadId}, #{c.title}, #{c.folderId},"
-        + " COALESCE(#{c.folderTask}, '0'), #{c.expertId,jdbcType=BIGINT}, CURRENT_TIMESTAMP)"
+        + " COALESCE(#{c.folderTask}, '0'), #{c.expertId,jdbcType=BIGINT}, #{c.teamId,jdbcType=BIGINT}, CURRENT_TIMESTAMP)"
         + " ON CONFLICT (tenant_id, thread_id) DO NOTHING")
     int insertIgnoreThread(@Param("c") AssistantConversation conversation);
 

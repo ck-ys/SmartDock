@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import com.smartdock.assistant.domain.model.AssistantMessage;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -89,6 +90,14 @@ public interface AssistantMessageMapper extends BaseMapper<AssistantMessage> {
         + " AND total_tokens IS NOT NULL ORDER BY id DESC LIMIT 1")
     Long selectLatestContextTokens(@Param("tenantId") String tenantId,
         @Param("conversationId") Long conversationId, @Param("userId") Long userId);
+
+    /** 专家团 leadTokens：本轮主理人出计划那条 assistant 消息的 total_tokens 求和（时间窗内；无则 null） */
+    @Select("SELECT SUM(total_tokens) FROM assistant_message WHERE tenant_id=#{tenantId}"
+        + " AND conversation_id=#{conversationId} AND user_id=#{userId} AND role='assistant'"
+        + " AND create_time >= #{from} AND create_time <= #{to}")
+    Long sumAssistantTokensBetween(@Param("tenantId") String tenantId,
+        @Param("conversationId") Long conversationId, @Param("userId") Long userId,
+        @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
     /** 本会话最新一条 user 提问（批5 Q7-3 回修：DESC LIMIT 1 单行单列——七席共识 P1，
      *  原实现借 selectPageOwned ASC 拉最旧 500 行倒扫，>500 条会话会取到远古问题） */

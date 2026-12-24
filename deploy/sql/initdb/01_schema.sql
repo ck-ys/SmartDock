@@ -489,7 +489,8 @@ CREATE TABLE public.assistant_conversation (
     is_pinned character varying(1) DEFAULT '0'::character varying NOT NULL,
     folder_task character varying(1) DEFAULT '0'::character varying NOT NULL,
     folder_id bigint,
-    expert_id bigint
+    expert_id bigint,
+    team_id bigint
 );
 
 
@@ -3691,6 +3692,7 @@ CREATE INDEX idx_asst_conv_list ON public.assistant_conversation USING btree (te
 CREATE INDEX idx_asst_conv_active_list ON public.assistant_conversation USING btree (tenant_id, user_id, status, last_message_time DESC, id DESC) WHERE ((del_flag = '0'::bpchar) AND (is_draft = '0'::character varying));
 CREATE INDEX idx_asst_conv_draft_cleanup ON public.assistant_conversation USING btree (create_time) WHERE ((is_draft = '1'::character varying) AND (del_flag = '0'::bpchar) AND (is_pinned = '0'::character varying));
 CREATE INDEX idx_asst_conv_folder ON public.assistant_conversation USING btree (tenant_id, user_id, folder_id, last_message_time DESC, id DESC);
+CREATE INDEX idx_asst_conversation_team ON public.assistant_conversation USING btree (tenant_id, team_id) WHERE (team_id IS NOT NULL);
 
 
 --
@@ -5471,6 +5473,7 @@ COMMENT ON COLUMN public.assistant_conversation.is_draft IS 'Q13 草稿会话标
 COMMENT ON COLUMN public.assistant_conversation.is_pinned IS 'Q13 置顶标记：1=置顶（保留期清理豁免），0=否';
 COMMENT ON COLUMN public.assistant_conversation.folder_task IS '项目任务标记：1=项目里的任务（挂了项目的都算），0=普通会话';
 COMMENT ON COLUMN public.assistant_conversation.folder_id IS '所属项目 id（assistant_folder.id）；NULL=普通任务；本项目任务 folder_task=1 且由回填迁移挂接';
+COMMENT ON COLUMN public.assistant_conversation.team_id IS '这场会话绑定的专家团 id（assistant_expert_team.id）；根会话选团时写入，开团后不可更换；NULL=未绑定专家团';
 COMMENT ON TABLE public.assistant_folder IS '项目（文件工作区）：同一项目下多条任务共享同一批文件；软归档不物理删；回填旧文件夹任务时 id 复用会话 id、workspace_key=旧 thread_id';
 COMMENT ON COLUMN public.assistant_folder.id IS '项目 id（雪花；回填旧文件夹任务时复用对应会话 id）';
 COMMENT ON COLUMN public.assistant_folder.tenant_id IS '租户 id（多租户隔离）';
@@ -5647,6 +5650,7 @@ CREATE TABLE public.assistant_subagent_run (
     ended_at timestamp without time zone,
     elapsed_ms bigint,
     error_message character varying(1024),
+    team_run_id bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
 );
@@ -5665,12 +5669,144 @@ CREATE INDEX idx_asst_subagent_run_status_hb
 -- 保留期清理（90 天；无租户谓词）：表达式索引命中 COALESCE(ended_at, update_time, create_time) < cutoff
 CREATE INDEX idx_asst_subagent_run_cleanup
     ON public.assistant_subagent_run USING btree ((COALESCE(ended_at, update_time, create_time)));
+CREATE INDEX idx_asst_subagent_run_team
+    ON public.assistant_subagent_run USING btree (tenant_id, team_run_id);
 
 COMMENT ON TABLE public.assistant_subagent_run IS '子智能体会话运行/目录：7 态（running/waiting/blocked/completed/failed/cancelled/lost）；保留 90 天';
 COMMENT ON COLUMN public.assistant_subagent_run.subagent_run_id IS '对外 runId（UUID 32 位），全局唯一';
 COMMENT ON COLUMN public.assistant_subagent_run.cancel_requested IS '1=父会话已请求停止，运行器尽快落 cancelled 终态';
 COMMENT ON COLUMN public.assistant_subagent_run.owner_instance IS '运行实例标识；跨实例停止接口据此返回 409';
 COMMENT ON COLUMN public.assistant_subagent_run.seq IS '事件序号高水位（与 assistant_subagent_event.seq 对应）';
+COMMENT ON COLUMN public.assistant_subagent_run.team_run_id IS '所属专家团开团记录 id（assistant_expert_team_run.id）；NULL=普通派活/专家子运行';
+
+--
+-- 专家团（第三期；2026-12-24，与 migration/20261224_expert_team.sql 同步）
+--
+
+-- 1. 专家团（租户级配置）
+-- Name: assistant_expert_team; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_expert_team (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    name character varying(40) NOT NULL,
+    description character varying(160),
+    lead_expert_id bigint NOT NULL,
+    sort integer DEFAULT 0 NOT NULL,
+    create_dept bigint,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    del_flag character(1) DEFAULT '0'::bpchar NOT NULL,
+    CONSTRAINT assistant_expert_team_pk PRIMARY KEY (id)
+);
+
+CREATE UNIQUE INDEX uk_asst_expert_team_name
+    ON public.assistant_expert_team USING btree (tenant_id, name)
+    WHERE (del_flag = '0'::bpchar);
+CREATE INDEX idx_asst_expert_team_tenant
+    ON public.assistant_expert_team USING btree (tenant_id, del_flag, sort, create_time);
+
+COMMENT ON TABLE public.assistant_expert_team IS '专家团（租户级配置）：1 位主理人 + 1–4 位成员（成员存 assistant_expert_team_member，不含主理人）；逻辑删 del_flag=1，历史会话/开团记录保留';
+COMMENT ON COLUMN public.assistant_expert_team.id IS '专家团 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_team.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_team.name IS '专家团名称（1–40 字；同租户未删团队唯一，部分唯一索引 uk_asst_expert_team_name）';
+COMMENT ON COLUMN public.assistant_expert_team.description IS '简介（≤160 字；可空）';
+COMMENT ON COLUMN public.assistant_expert_team.lead_expert_id IS '主理人专家 id（assistant_subagent_def.id；开团时作为会话专家）';
+COMMENT ON COLUMN public.assistant_expert_team.sort IS '排序（升序；常用分组取前 2）';
+COMMENT ON COLUMN public.assistant_expert_team.create_dept IS '创建部门 id';
+COMMENT ON COLUMN public.assistant_expert_team.create_by IS '创建人用户 id';
+COMMENT ON COLUMN public.assistant_expert_team.create_time IS '创建时间';
+COMMENT ON COLUMN public.assistant_expert_team.update_by IS '更新人用户 id';
+COMMENT ON COLUMN public.assistant_expert_team.update_time IS '更新时间';
+COMMENT ON COLUMN public.assistant_expert_team.del_flag IS '逻辑删除标记：0=未删，1=已删';
+
+-- 2. 团成员（不含主理人；1–4 位）
+-- Name: assistant_expert_team_member; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_expert_team_member (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    team_id bigint NOT NULL,
+    expert_id bigint NOT NULL,
+    sort integer DEFAULT 0 NOT NULL,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_expert_team_member_pk PRIMARY KEY (id)
+);
+
+CREATE UNIQUE INDEX uk_asst_expert_team_member
+    ON public.assistant_expert_team_member USING btree (tenant_id, team_id, expert_id);
+CREATE INDEX idx_asst_expert_team_member_team
+    ON public.assistant_expert_team_member USING btree (tenant_id, team_id, sort);
+
+COMMENT ON TABLE public.assistant_expert_team_member IS '专家团成员（不含主理人；1–4 位）：同团内专家不重复（uk_asst_expert_team_member）；更新团时按团整体重建';
+COMMENT ON COLUMN public.assistant_expert_team_member.id IS '成员行 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_team_member.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_team_member.team_id IS '所属专家团 id（assistant_expert_team.id；应用层校验归属）';
+COMMENT ON COLUMN public.assistant_expert_team_member.expert_id IS '成员专家 id（assistant_subagent_def.id）';
+COMMENT ON COLUMN public.assistant_expert_team_member.sort IS '成员排序（升序）';
+COMMENT ON COLUMN public.assistant_expert_team_member.create_time IS '创建时间';
+
+-- 3. 一次开团记录
+-- Name: assistant_expert_team_run; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.assistant_expert_team_run (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    user_id bigint NOT NULL,
+    team_id bigint,
+    team_name character varying(40),
+    parent_thread_id character varying(128) NOT NULL,
+    parent_run_id character varying(128),
+    question text,
+    plan_json jsonb,
+    member_snapshot_json jsonb,
+    status character varying(20) DEFAULT 'pending_confirm'::character varying NOT NULL,
+    cancel_reason character varying(120),
+    summary_message_id bigint,
+    summary_error character varying(512),
+    confirmed_at timestamp without time zone,
+    started_at timestamp without time zone,
+    ended_at timestamp without time zone,
+    lock_version integer DEFAULT 0 NOT NULL,
+    create_by bigint,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    update_by bigint,
+    update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_expert_team_run_pk PRIMARY KEY (id)
+);
+
+CREATE INDEX idx_asst_expert_team_run_thread
+    ON public.assistant_expert_team_run USING btree (tenant_id, parent_thread_id, create_time);
+CREATE INDEX idx_asst_expert_team_run_user
+    ON public.assistant_expert_team_run USING btree (tenant_id, user_id, create_time);
+CREATE INDEX idx_asst_expert_team_run_status
+    ON public.assistant_expert_team_run USING btree (tenant_id, status, started_at);
+
+COMMENT ON TABLE public.assistant_expert_team_run IS '专家团开团记录：一次「出计划 → 用户确认 → 并发派工 → 主理人汇总」全程一行；状态 pending_confirm/running/completed/partial/failed/cancelled；lock_version 乐观锁';
+COMMENT ON COLUMN public.assistant_expert_team_run.id IS '开团记录 id（雪花主键，应用生成）';
+COMMENT ON COLUMN public.assistant_expert_team_run.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_expert_team_run.user_id IS '发起人用户 id（仅发起人可确认/取消/停止/查看）';
+COMMENT ON COLUMN public.assistant_expert_team_run.team_id IS '专家团 id（assistant_expert_team.id；可空，团删除后历史记录保留）';
+COMMENT ON COLUMN public.assistant_expert_team_run.team_name IS '开团时团名快照（防团改名后历史记录对不上）';
+COMMENT ON COLUMN public.assistant_expert_team_run.parent_thread_id IS '所属父会话 thread_id';
+COMMENT ON COLUMN public.assistant_expert_team_run.parent_run_id IS '所属父运行 run_id（可空）';
+COMMENT ON COLUMN public.assistant_expert_team_run.question IS '用户问题（≤2000 字；可空）';
+COMMENT ON COLUMN public.assistant_expert_team_run.plan_json IS '派工计划快照（jsonb；{"members":[{expertId,name,color,icon,task,version}]}）';
+COMMENT ON COLUMN public.assistant_expert_team_run.member_snapshot_json IS '确认时冻结的专家版本快照（jsonb；{lead:{expertId,name,version,snapshotHash},members:[...]}）';
+COMMENT ON COLUMN public.assistant_expert_team_run.status IS '开团状态：pending_confirm=待确认，running=执行中，completed=全部完成，partial=部分完成，failed=失败，cancelled=已取消';
+COMMENT ON COLUMN public.assistant_expert_team_run.cancel_reason IS '取消/停止原因（如 用户取消 / 用户停止 / 已改计划；≤120 字）';
+COMMENT ON COLUMN public.assistant_expert_team_run.summary_message_id IS '主理人汇总消息 id（assistant_message.id；可空）';
+COMMENT ON COLUMN public.assistant_expert_team_run.summary_error IS '汇总失败原因（≤512 字；可空）';
+COMMENT ON COLUMN public.assistant_expert_team_run.confirmed_at IS '用户确认时间';
+COMMENT ON COLUMN public.assistant_expert_team_run.started_at IS '开始派工时间';
+COMMENT ON COLUMN public.assistant_expert_team_run.ended_at IS '终态时间';
+COMMENT ON COLUMN public.assistant_expert_team_run.lock_version IS '乐观锁版本号（状态 CAS 递增）';
+COMMENT ON COLUMN public.assistant_expert_team_run.create_by IS '创建人用户 id';
+COMMENT ON COLUMN public.assistant_expert_team_run.create_time IS '创建时间';
+COMMENT ON COLUMN public.assistant_expert_team_run.update_by IS '更新人用户 id';
+COMMENT ON COLUMN public.assistant_expert_team_run.update_time IS '更新时间';
 
 -- Name: assistant_subagent_event; Type: TABLE; Schema: public; Owner: -
 --

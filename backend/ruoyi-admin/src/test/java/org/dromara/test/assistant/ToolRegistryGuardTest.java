@@ -9,6 +9,7 @@ import com.smartdock.assistant.engine.core.AssistantAutonomyHolder;
 import com.smartdock.assistant.engine.core.ToolRegistry;
 import com.smartdock.assistant.engine.tools.KnowledgeSearchGuard;
 import com.smartdock.assistant.engine.tools.KnowledgeSearchTools;
+import com.smartdock.assistant.engine.tools.SubmitTeamPlanTools;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.domain.model.KbBinding;
 import com.smartdock.domain.vo.AiSearchServiceVo;
@@ -64,6 +65,9 @@ class ToolRegistryGuardTest {
     /** WP3：专家冻结快照带生效知识来源绑定时才注册 knowledge_search；默认无绑定不出现。 */
     private static final Set<String> KB_GATED = Set.of("knowledge_search");
 
+    /** 专家团第三期：仅绑定专家团且团可用的根会话回填 teamPlan 依赖后注册 submit_team_plan；默认不注册。 */
+    private static final Set<String> TEAM_GATED = Set.of("submit_team_plan");
+
     /** 题10 案1（2026-10-31）：联网默认可用——守卫测试用未登记停用的 thread-t 作对照；
      *  只有显式停用（thread-off 调 Holder.set(...,"false")）才少 web_search 一枚。 */
     private static void webOff(String threadId) {
@@ -91,7 +95,9 @@ class ToolRegistryGuardTest {
         // 子智能体派活/收结果（执行计划 §4.5/§5.2，2026-12-19）：主助手专属，ALLOW + 全角色
         "dispatch_subagent", "wait_subagents",
         // 外接知识库（WP3，二期之二）：专家绑定生效时注册的只读检索工具
-        "knowledge_search");
+        "knowledge_search",
+        // 专家团第三期（2026-12-24）：绑定团且团可用的根会话注册的派工计划工具
+        "submit_team_plan");
 
     /** 默认装配（运行环境没开、转换没开）时管理员能看到的全部工具 */
     private static final Set<String> EXPECTED_DEFAULT;
@@ -101,6 +107,7 @@ class ToolRegistryGuardTest {
         names.removeAll(CONVERSION_GATED);
         names.removeAll(CATALOG_GATED);
         names.removeAll(KB_GATED);
+        names.removeAll(TEAM_GATED);
         EXPECTED_DEFAULT = Set.copyOf(names);
     }
 
@@ -332,6 +339,26 @@ class ToolRegistryGuardTest {
             "thread-catalog", "000000", "000000", null, null, null, null, null, null,
             java.nio.file.Path.of("."), null, null, true, null,
             com.smartdock.assistant.service.AssistantConfigService.MEMORY_RECALL_CATALOG, readOnly);
+    }
+
+    /** 专家团第三期：submit_team_plan 只在回填 teamPlan 依赖且非只读时注册（默认不出现、只读运行不出现）。 */
+    @Test
+    void submitTeamPlanGateRequiresTeamPlanDepsAndNotReadOnly() {
+        assertFalse(ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            readyDeps(true), PermissionContextState.builder(), null).contains("submit_team_plan"),
+            "未绑定/未回填团依赖时不注册 submit_team_plan");
+
+        ToolRegistry.ToolDeps withTeam = readyDeps(true).withTeamPlan(
+            new SubmitTeamPlanTools.Deps(null, "run-1"));
+        assertTrue(ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            withTeam, PermissionContextState.builder(), null).contains("submit_team_plan"),
+            "回填团依赖且非只读时注册 submit_team_plan");
+
+        ToolRegistry.ToolDeps withTeamReadOnly = catalogDeps(true, true).withTeamPlan(
+            new SubmitTeamPlanTools.Deps(null, "run-1"));
+        assertFalse(ToolRegistry.registerAll(new Toolkit(), identity(ToolIdentity.LEVEL_ADMIN),
+            withTeamReadOnly, PermissionContextState.builder(), null).contains("submit_team_plan"),
+            "只读运行不注册 submit_team_plan");
     }
 
     /** WP3：knowledge_search 只在专家绑定生效时注册，且只读 ALLOW（默认无绑定不可见）。 */

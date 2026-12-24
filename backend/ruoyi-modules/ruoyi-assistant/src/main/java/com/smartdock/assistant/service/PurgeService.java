@@ -6,6 +6,7 @@ import com.smartdock.assistant.mapper.AssistantActionMapper;
 import com.smartdock.assistant.mapper.AssistantAttachmentMapper;
 import com.smartdock.assistant.mapper.AssistantCompactionMapper;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
+import com.smartdock.assistant.mapper.AssistantExpertTeamRunMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.mapper.AssistantRunIssueMapper;
 import com.smartdock.assistant.mapper.AssistantRunMapper;
@@ -28,6 +29,7 @@ import org.dromara.common.core.utils.SpringUtils;
 import org.dromara.common.redis.utils.RedisUtils;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.redisson.client.codec.StringCodec;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -169,6 +171,9 @@ public class PurgeService {
             subEvents = subagentEventTableExists() ? subagentEventMapper.deleteByUser(tenantId, userId) : 0;
             subRuns = subagentRunTableExists() ? subagentRunMapper.deleteByUser(tenantId, userId) : 0;
             searchLogs = webSearchLogTableExists() ? webSearchLogMapper.deleteByUser(tenantId, userId) : 0;
+            if (expertTeamRunMapper != null && subagentTableExists("assistant_expert_team_run")) {
+                expertTeamRunMapper.deleteByUser(tenantId, userId);
+            }
             // 项目工作区（契约 §4.3）：个人清除同步删 assistant_folder 行（先探表兼容先部署后迁移窗口）
             if (folderTableExists()) {
                 jdbcTemplate.update("DELETE FROM assistant_folder WHERE tenant_id=? AND user_id=?",
@@ -250,6 +255,13 @@ public class PurgeService {
     }
 
     /** 子智能体三表先探表防御（同上：先部署后迁移窗口里不让清人事务/每日 job 炸） */
+    private AssistantExpertTeamRunMapper expertTeamRunMapper;
+
+    @Autowired(required = false)
+    void setExpertTeamRunMapper(AssistantExpertTeamRunMapper mapper) {
+        this.expertTeamRunMapper = mapper;
+    }
+
     private boolean subagentTableExists(String tableName) {
         try {
             Boolean ok = jdbcTemplate.queryForObject(
@@ -414,8 +426,16 @@ public class PurgeService {
         }
         log.info("[AssistantPersist] 保留期清理 conversation={} run={} action={} attachment={} compaction={} 行(180 天) issue={} 行(90 天)",
             convs, runs, acts, atts, compacts, issues);
+        int teamRuns = 0;
+        if (expertTeamRunMapper != null && subagentTableExists("assistant_expert_team_run")) {
+            do {
+                n = expertTeamRunMapper.deleteExpired(subagentCutoff, batch);
+                teamRuns += n;
+            } while (n >= batch);
+        }
         log.info("[AssistantPersist] 保留期清理 subagent_event={} subagent_run={} web_search_log={} 行(90 天)",
             subEvents, subRuns, searchLogs);
+        log.info("[AssistantPersist] 保留期清理 expert_team_run={} 行(90 天)", teamRuns);
     }
 
     /** 080/ISSUE-R13-3 修配套：清人前的该用户 thread 清单（悬挂缓存/步骤缓冲按 thread

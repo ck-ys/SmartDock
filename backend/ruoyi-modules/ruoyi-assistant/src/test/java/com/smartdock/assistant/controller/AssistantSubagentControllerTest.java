@@ -112,7 +112,7 @@ class AssistantSubagentControllerTest {
             AssistantSubagentBehaviorBo.class).getAnnotation(PutMapping.class).value())
             .containsExactly("/behavior");
         assertThat(AssistantSubagentController.class.getMethod("runs", String.class, String.class,
-                Integer.class, Integer.class, String.class).getAnnotation(GetMapping.class).value())
+                Integer.class, Integer.class, String.class, Long.class).getAnnotation(GetMapping.class).value())
             .containsExactly("/runs");
         assertThat(AssistantSubagentController.class.getMethod("runDetail", String.class, String.class)
             .getAnnotation(GetMapping.class).value()).containsExactly("/runs/{runId}");
@@ -135,7 +135,7 @@ class AssistantSubagentControllerTest {
         SaCheckPermission behaviorPut = perm("saveBehavior", AssistantSubagentBehaviorBo.class);
         assertThat(behaviorPut.value()).containsExactlyInAnyOrder(edit, "smartdock:assistant:config");
         assertThat(behaviorPut.mode()).isEqualTo(SaMode.OR);
-        assertThat(perm("runs", String.class, String.class, Integer.class, Integer.class, String.class)
+        assertThat(perm("runs", String.class, String.class, Integer.class, Integer.class, String.class, Long.class)
             .value()).containsExactly(use);
         assertThat(perm("runDetail", String.class, String.class).value()).containsExactly(use);
         assertThat(perm("runEvents", String.class, String.class, Long.class, Integer.class)
@@ -269,19 +269,21 @@ class AssistantSubagentControllerTest {
         AssistantSubagentDirectoryVo dir = new AssistantSubagentDirectoryVo(List.of(), List.of(),
             0L, false, 1, 20, null);
         when(queryService.directory(TENANT, USER, "th-1", null, 1, 20, null)).thenReturn(dir);
-        R<AssistantSubagentDirectoryVo> runs = ctrl(true).runs("th-1", null, null, null, null);
+        R<AssistantSubagentDirectoryVo> runs = ctrl(true).runs("th-1", null, null, null, null, null);
         assertThat(runs.getData()).isSameAs(dir);
         verify(queryService).directory(TENANT, USER, "th-1", null, 1, 20, null);
 
         AssistantSubagentDirectoryVo single = new AssistantSubagentDirectoryVo(List.of(), List.of(),
             0L, false, 1, 0, null);
         when(queryService.directory(TENANT, USER, "th-1", null, 1, 20, "r1")).thenReturn(single);
-        assertThat(ctrl(true).runs("th-1", null, null, null, "r1").getData()).isSameAs(single);
+        assertThat(ctrl(true).runs("th-1", null, null, null, "r1", null).getData()).isSameAs(single);
         when(queryService.directory(TENANT, USER, "th-1", "ended", 2, 100, null)).thenReturn(dir);
-        assertThat(ctrl(true).runs("th-1", "ended", 2, 100, null).getData()).isSameAs(dir);
+        assertThat(ctrl(true).runs("th-1", "ended", 2, 100, null, null).getData()).isSameAs(dir);
+        when(queryService.directory(TENANT, USER, "th-1", "ended", 2, 100, null, 77L)).thenReturn(dir);
+        assertThat(ctrl(true).runs("th-1", "ended", 2, 100, null, 77L).getData()).isSameAs(dir);
 
         AssistantSubagentRunVo runVo = new AssistantSubagentRunVo("r1", 1L, "weekly", "周报", "#2f5fd0",
-            "th-1", null, "running", "任务", "一步", null, null, List.of(), List.of(),
+            "th-1", null, null, "running", "任务", "一步", null, null, List.of(), List.of(),
             LocalDateTime.now(), null, null, LocalDateTime.now());
         when(queryService.detail(TENANT, USER, "th-1", "r1")).thenReturn(runVo);
         assertThat(ctrl(true).runDetail("r1", "th-1").getData()).isSameAs(runVo);

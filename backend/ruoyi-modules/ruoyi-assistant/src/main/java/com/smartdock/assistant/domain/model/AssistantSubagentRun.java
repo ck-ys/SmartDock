@@ -51,6 +51,9 @@ public class AssistantSubagentRun implements Serializable {
     /** 定义显示名快照 */
     private String defName;
 
+    /** 专家团开团记录 id（无团队为 null；团队子体运行按此归组） */
+    private Long teamRunId;
+
     /** 状态：running|waiting|blocked|completed|failed|cancelled|lost */
     private String status;
 

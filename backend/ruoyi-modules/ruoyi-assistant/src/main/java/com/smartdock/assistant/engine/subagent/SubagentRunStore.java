@@ -25,6 +25,14 @@ public interface SubagentRunStore {
     List<SubagentRunRow> listActiveByParent(String tenantId, Long userId, String parentThreadId);
 
     /**
+     * 专家团停止级联：某次开团记录（归属租户+用户）下所有未终态运行行（running/waiting/blocked），
+     * 按创建顺序。默认空表（旧测试假件零改动），生产实现按 team_run_id 查询。
+     */
+    default List<SubagentRunRow> listActiveByTeamRun(String tenantId, Long userId, Long teamRunId) {
+        return List.of();
+    }
+
+    /**
      * 按父会话（归属租户+用户）+ 指定 runId 集合批量查（含终态；用于 wait_subagents 读取结果）。
      * runIds 为空返回空表。
      */

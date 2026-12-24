@@ -18,6 +18,7 @@ import com.smartdock.assistant.service.AssistantMemoryService;
 import io.agentscope.core.permission.PermissionContextState;
 import com.smartdock.assistant.engine.tools.KnowledgeSearchGuard;
 import com.smartdock.assistant.engine.tools.KnowledgeSearchTools;
+import com.smartdock.assistant.engine.tools.SubmitTeamPlanTools;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.engine.tools.WebSearchTools;
 import com.smartdock.assistant.domain.model.KbBinding;
@@ -56,7 +57,10 @@ import com.smartdock.assistant.support.ExpertSnapshot;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.service.AssistantExpertService;
+import com.smartdock.assistant.service.AssistantExpertTeamRunService;
+import com.smartdock.assistant.service.AssistantExpertTeamService;
 import com.smartdock.shared.module.domain.ModuleGate;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -169,6 +173,12 @@ public class AssistantAgentFactory {
     private final AssistantExpertService expertService;
     /** 外接知识库检索服务（二期之二 WP3：knowledge_search 工具数据源） */
     private final AssistantKbSearchService kbSearchService;
+    /** 专家团管理/可用性/上下文（第三期，计划 §7.5） */
+    private final AssistantExpertTeamService expertTeamService;
+    /** 父会话快照内存仓（第三期：根会话装配完成后入仓，确认开团时取用） */
+    private final SubagentParentSnapshotRegistry parentSnapshotRegistry;
+    /** 开团服务（ObjectProvider 惰性取，避开 工厂→开团→只读网关→工厂 的构造环） */
+    private final ObjectProvider<AssistantExpertTeamRunService> expertTeamRunServiceProvider;
 
     /**
      * 按显式登录用户建 agent（单测/内部调用入口，不依赖请求线程上下文）。
@@ -232,6 +242,9 @@ public class AssistantAgentFactory {
             resolveExpert(conversationMapper, expertService, fileTenantId, aguiThreadId);
         ExpertSnapshot expertSnapshot = resolvedExpert == null ? null : resolvedExpert.snapshot();
         Long expertId = resolvedExpert == null ? null : resolvedExpert.expertId();
+        // 专家团（第三期，计划 §7.5）：会话绑定团时解析团上下文（只读运行/未绑团为 null）
+        AssistantExpertTeamService.TeamContext teamContext = resolveTeamContextSafe(
+            readOnly, fileTenantId, aguiThreadId);
         // 批7 Q5/Q12-④: 优先级链第一段=用户会话选择(自选开关开时), 失效/关闸回退默认链
         AiConfig cfg = expertSnapshot != null && expertSnapshot.modelConfigId() != null
             ? modelFactory.resolveConfigById(fileTenantId, expertSnapshot.modelConfigId())
@@ -382,6 +395,11 @@ public class AssistantAgentFactory {
                 ? new KnowledgeSearchTools.Deps(kbSearchService, expertId, kbBinding,
                     knowledgeSearchGuard, aguiThreadId, fileTenantId)
                 : null;
+        // 专家团派工计划工具依赖：仅根会话 + 绑定团 + 团可用时回填（否则不注册 submit_team_plan）
+        SubmitTeamPlanTools.Deps teamPlanDeps = teamContext != null && teamContext.available() && !readOnly
+            && expertTeamRunServiceProvider != null && aguiThreadId != null && !aguiThreadId.isBlank()
+            ? new SubmitTeamPlanTools.Deps(expertTeamRunServiceProvider.getObject(), effectiveParentRunId)
+            : null;
         ToolRegistry.ToolDeps toolDeps = new ToolRegistry.ToolDeps(
                 configService, piiFilter, attachmentService,
                 planSignal, memoryTurnService, memoryOn, aguiThreadId, user.getTenantId(), fileTenantId,
@@ -400,7 +418,8 @@ public class AssistantAgentFactory {
                 new SubagentToolDeps(subagentRunnerService, subagentDefCatalog, subagentContext),
                 // 项目工作区批次：工具读写目录键 + 是否项目共享工作区（配额 / 文案按项目）
                 workspaceScope.workspaceKey(), workspaceScope.projectScope())
-            .withKnowledgeSearch(knowledgeSearchDeps);
+            .withKnowledgeSearch(knowledgeSearchDeps)
+            .withTeamPlan(teamPlanDeps);
         Set<String> registered = ToolRegistry.registerAll(toolkit, identity, toolDeps, pb,
             // 批1 Q1=B：租户级工具开关矩阵（tool_gate JSON）随会话生效——同租户同闸，
             // 管理员改完下一轮建会话即生效（注册面即时消失）；Q8/Q19 按当前 activeScope 解析
@@ -456,6 +475,11 @@ public class AssistantAgentFactory {
                 expertAllowed = ExpertAssemblyPolicy.retainImplicit(expertAllowed, registered,
                     Set.of(KnowledgeSearchTools.TOOL_NAME));
             }
+            // 专家团主理人工具不受主理人专家白名单裁剪：注册成功即补回（确认前不启动成员，纯计划信号）
+            if (teamPlanDeps != null && registered.contains(SubmitTeamPlanTools.TOOL_NAME)) {
+                expertAllowed = ExpertAssemblyPolicy.retainImplicit(expertAllowed, registered,
+                    Set.of(SubmitTeamPlanTools.TOOL_NAME));
+            }
             for (String name : new ArrayList<>(toolkit.getToolNames())) {
                 if (!expertAllowed.contains(name)) {
                     toolkit.removeTool(name);
@@ -463,8 +487,21 @@ public class AssistantAgentFactory {
             }
             registered.retainAll(expertAllowed);
         }
+        // 专家团主理人：确认前不允许直接派活绕过计划卡（工具层硬摘除，不只靠提示词软约束）
+        if (teamPlanDeps != null) {
+            toolkit.removeTool("dispatch_subagent");
+            toolkit.removeTool("wait_subagents");
+            registered.remove("dispatch_subagent");
+            registered.remove("wait_subagents");
+        }
         // 子智能体工具选择必须严格基于父实际注册终集（Provider/MCP 与只读裁剪后）
         subagentContext.setParentRegisteredTools(registered);
+        // 专家团（第三期，计划 §7.5）：根会话装配完成后把子体快照存入内存仓（确认开团时取用；
+        // 只读运行不入仓，防汇总轮只读工具集覆盖主会话快照）
+        if (!readOnly && parentSnapshotRegistry != null && expertTeamService != null) {
+            parentSnapshotRegistry.put(fileTenantId, user.getUserId(), aguiThreadId,
+                subagentContext.snapshot());
+        }
         // B 批装载替换（2026-10-27 题2=甲/题3=甲）：技能面迁官方 DynamicSkillMiddleware——
         // sysPrompt 不再拼自研目录（SkillAssets.catalog 摘除），每次调用由官方中间件按可见
         // 视图重组官方 <skills> 段；我们的子类 AssistantSkillGateMiddleware 管「谁能用哪个技能」
@@ -502,7 +539,8 @@ public class AssistantAgentFactory {
                         registered),
                     !readOnly && AssistantConfigService.MEMORY_RECALL_CATALOG.equals(tenantCfg.memoryRecallMode())),
                 expertSnapshot,
-                SubagentPrompts.readConventions(threadWorkspace)))
+                SubagentPrompts.readConventions(threadWorkspace),
+                teamSystemPromptSection(teamContext)))
             .model(model)
             .stateStore(stateStore)
             .toolkit(toolkit)
@@ -762,15 +800,87 @@ public class AssistantAgentFactory {
                 basePrompt, expertSnapshot.systemPrompt());
     }
 
-    /** 根会话系统提示词：基础提示词 → 专家人设 → 会话文件夹 AGENTS.md（只读，≤4KB；无则原样）。 */
+    /** 根会话系统提示词：基础提示词 → 专家人设 → 专家团主理人段 → 会话文件夹 AGENTS.md（只读，≤4KB）。 */
     static String rootSystemPrompt(String basePrompt, ExpertSnapshot expertSnapshot, String conventionsText) {
+        return rootSystemPrompt(basePrompt, expertSnapshot, conventionsText, "");
+    }
+
+    /** 根会话系统提示词（含专家团主理人段）：无团段/无 AGENTS.md 时与旧提示词逐字相同。 */
+    static String rootSystemPrompt(String basePrompt, ExpertSnapshot expertSnapshot, String conventionsText,
+                                   String teamSection) {
         String withExpert = expertSystemPrompt(basePrompt, expertSnapshot);
+        String head = withExpert == null ? "" : withExpert;
+        if (teamSection != null && !teamSection.isBlank()) {
+            head = head.isEmpty() ? teamSection : head + "\n\n" + teamSection;
+        }
         String clipped = SubagentPrompts.clipConventions(conventionsText);
         if (clipped == null) {
-            return withExpert;
+            return head;
         }
-        String head = withExpert == null || withExpert.isEmpty() ? "" : withExpert + "\n\n";
-        return head + "## 会话工作约定（AGENTS.md，只读，最多 4KB）\n" + clipped;
+        String sep = head.isEmpty() ? "" : head + "\n\n";
+        return sep + "## 会话工作约定（AGENTS.md，只读，最多 4KB）\n" + clipped;
+    }
+
+    /**
+     * 专家团主理人提示词段（第三期，计划 §7.5）：团名、主理人、成员清单（名字+分类+简介，最多 4 位）、
+     * 先调 submit_team_plan 的要求；团不可用时写明原因并让用户联系管理员（此时不注册工具）。
+     * 未绑团返回空串（模板原样）。
+     */
+    static String teamSystemPromptSection(AssistantExpertTeamService.TeamContext team) {
+        if (team == null) {
+            return "";
+        }
+        if (!team.available()) {
+            String reason = team.unavailableReason() == null ? "配置不完整" : team.unavailableReason();
+            return "## 专家团主理人\n当前专家团暂不可用：" + reason + "，请告知用户联系管理员。";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("## 专家团主理人\n");
+        sb.append("专家团：").append(nvlText(team.teamName())).append("\n");
+        sb.append("主理人：").append(nvlText(team.leadName())).append("\n");
+        if (team.teamId() != null) {
+            sb.append("专家团编号：").append(team.teamId()).append("\n");
+        }
+        sb.append("成员（最多 4 位，每人一项任务）：\n");
+        int i = 1;
+        for (AssistantExpertTeamService.TeamMember m : team.members()) {
+            sb.append(i++).append(". ").append(nvlText(m.name()));
+            if (m.category() != null && !m.category().isBlank()) {
+                sb.append("（").append(m.category()).append("）");
+            }
+            sb.append(" [专家编号 ").append(m.expertId()).append("]");
+            if (m.description() != null && !m.description().isBlank()) {
+                sb.append("：").append(m.description());
+            }
+            sb.append("\n");
+        }
+        sb.append("要求：先调用 submit_team_plan 给出每位成员的任务（每人一项、任务写清楚，expertId 用上面的专家编号），"
+            + "等用户确认后再由系统并发派工；确认前不会启动任何成员。"
+            + "你负责拆任务与汇总，不替成员执行具体分工；成员结果会以系统回填的形式给你汇总。");
+        return sb.toString();
+    }
+
+    private static String nvlText(String value) {
+        return value == null ? "" : value;
+    }
+
+    /** 解析会话绑定的专家团上下文（只读运行/未绑团/解析失败返回 null，不打断根会话装配）。 */
+    private AssistantExpertTeamService.TeamContext resolveTeamContextSafe(boolean readOnly, String tenantId,
+                                                                          String threadId) {
+        if (readOnly || expertTeamService == null || tenantId == null || tenantId.isBlank()
+            || threadId == null || threadId.isBlank()) {
+            return null;
+        }
+        try {
+            AssistantConversation conv = conversationMapper.selectByThread(tenantId, threadId);
+            if (conv == null || conv.getTeamId() == null) {
+                return null;
+            }
+            return expertTeamService.resolveTeamContext(tenantId, threadId);
+        } catch (RuntimeException e) {
+            log.warn("[ExpertTeam] 解析会话专家团失败 thread={}: {}", threadId, e.toString());
+            return null;
+        }
     }
 
     /** 运行期解析（无身份桥 scope 时）：解析器的 {@link WorkspaceFileException} 转成带状态码的 ServiceException */

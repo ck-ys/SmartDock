@@ -22,4 +22,9 @@ public class ReadOnlyAgentGatewayImpl implements ReadOnlyAgentGateway {
     public ReActAgent createReadOnly(LoginUser user, String threadId, Set<String> mcpSel, Set<String> mountedMcp) {
         return agentFactory.createReadOnly(user, threadId, mcpSel, mountedMcp);
     }
+
+    @Override
+    public void rebuildParentSnapshot(LoginUser user, String threadId) {
+        agentFactory.create(user, threadId);
+    }
 }

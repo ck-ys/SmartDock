@@ -196,7 +196,9 @@ class ModuleEntryGuardTest {
         // 子智能体运行器启动恢复：助手主链装配，不属于任何业务模块
         "com.smartdock.assistant.engine.subagent.SubagentRunnerService#start",
         // 预置专家启动补种（专家模式一期）：助手专家域的幂等种子，不属于五个业务模块
-        "com.smartdock.assistant.config.AssistantExpertSeedRunner#<runner>");
+        "com.smartdock.assistant.config.AssistantExpertSeedRunner#<runner>",
+        // 专家团终态收割与汇总（专家团第三期）：助手主链装配，不属于五个业务模块
+        "com.smartdock.assistant.service.ExpertTeamRunWatcher#start");
 
     // ---------------------------------------------------------------- 断言
 
@@ -220,9 +222,9 @@ class ModuleEntryGuardTest {
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
         assertEquals(17, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(47, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(48, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(17 + 1 + 47, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(17 + 1 + 48, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test

@@ -15,6 +15,7 @@ import com.smartdock.assistant.engine.tools.MemoryReadTool;
 import com.smartdock.assistant.engine.tools.ReportBlockedCapabilityTool;
 import com.smartdock.assistant.engine.tools.RuntimeExecTool;
 import com.smartdock.assistant.engine.tools.SkillLibrarySearchTool;
+import com.smartdock.assistant.engine.tools.SubmitTeamPlanTools;
 import com.smartdock.assistant.engine.tools.ToolIdentity;
 import com.smartdock.assistant.engine.tools.WorkspaceDocTools;
 import com.smartdock.assistant.engine.tools.WorkspaceReadTools;
@@ -116,7 +117,9 @@ public final class ToolRegistry {
         /** true=项目共享工作区（配额 / 文案按项目算；归档项目由工厂侧先拦截写操作） */
         boolean projectScope,
         /** WP3：知识库检索依赖（专家绑定生效时才非空；null=不注册 knowledge_search） */
-        KnowledgeSearchTools.Deps knowledgeSearch
+        KnowledgeSearchTools.Deps knowledgeSearch,
+        /** 专家团计划依赖（绑定团且可用时才非空；null=不注册 submit_team_plan） */
+        SubmitTeamPlanTools.Deps teamPlan
     ) {
         /** 兼容旧 19 参调用（默认字面打分、非只读 → memory_read 不注册，注册面与旧版一致） */
         public ToolDeps(ConfigService configService, AssistantPiiFilter piiFilter,
@@ -132,7 +135,7 @@ public final class ToolRegistry {
                 aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
                 quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
                 interactive, null, AssistantConfigService.MEMORY_RECALL_DIGEST, false,
-                null, aguiThreadId, false, null);
+                null, aguiThreadId, false, null, null);
         }
 
         /** 旧 20 参兼容构造（子智能体批）：默认记忆按字面打分、非只读，workspaceKey=threadId、projectScope=false */
@@ -152,7 +155,7 @@ public final class ToolRegistry {
                 aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
                 quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
                 interactive, null, AssistantConfigService.MEMORY_RECALL_DIGEST, false,
-                subagent, aguiThreadId, false, null);
+                subagent, aguiThreadId, false, null, null);
         }
 
         /** 记忆批 22 参兼容构造：显式 memory_read 三参，子智能体/工作区走默认 */
@@ -172,7 +175,7 @@ public final class ToolRegistry {
                 aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
                 quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
                 interactive, memoryReadService, memoryRecallMode, readOnly,
-                null, aguiThreadId, false, null);
+                null, aguiThreadId, false, null, null);
         }
 
         /** 旧 25 参兼容构造（WP3 前）：knowledge_search 依赖默认 null */
@@ -193,7 +196,7 @@ public final class ToolRegistry {
                 aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService, webSearchQuota,
                 quotaService, searchService, toolGate, workspaceRoot, askUserBridge, actionLedger,
                 interactive, memoryReadService, memoryRecallMode, readOnly,
-                subagent, workspaceKey, projectScope, null);
+                subagent, workspaceKey, projectScope, null, null);
         }
 
         /** 回填知识库检索依赖（其余字段原样） */
@@ -202,7 +205,16 @@ public final class ToolRegistry {
                 memoryEnabled, aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService,
                 webSearchQuota, quotaService, searchService, toolGate, workspaceRoot, askUserBridge,
                 actionLedger, interactive, memoryReadService, memoryRecallMode, readOnly,
-                subagent, workspaceKey, projectScope, knowledgeSearch);
+                subagent, workspaceKey, projectScope, knowledgeSearch, teamPlan);
+        }
+
+        /** 回填专家团计划依赖（其余字段原样） */
+        public ToolDeps withTeamPlan(SubmitTeamPlanTools.Deps teamPlan) {
+            return new ToolDeps(configService, piiFilter, attachmentService, planSignal, memoryService,
+                memoryEnabled, aguiThreadId, tenantId, fileTenantId, todoSignal, messageWriteService,
+                webSearchQuota, quotaService, searchService, toolGate, workspaceRoot, askUserBridge,
+                actionLedger, interactive, memoryReadService, memoryRecallMode, readOnly,
+                subagent, workspaceKey, projectScope, knowledgeSearch, teamPlan);
         }
     }
 
@@ -388,7 +400,15 @@ public final class ToolRegistry {
             (id, d) -> new WaitSubagentsTools(
                 d.subagent() == null ? null : d.subagent().dispatcher(),
                 d.subagent() == null ? null : d.subagent().context()),
-            null)
+            null),
+        // 专家团主理人派工计划（第三期，计划 §7.4）：只在绑定团且团可用的根会话注册（gate 由工厂回填
+        // teamPlan 依赖控制）；不受主理人专家白名单裁剪（工厂裁剪后 retainImplicit 补回）；子体安全带不含它。
+        new ToolSpec(Set.of("submit_team_plan"),
+            PermissionBehavior.ALLOW, ToolIdentity.LEVEL_MEMBER,
+            (id, d) -> new SubmitTeamPlanTools(
+                d.teamPlan() == null ? null : d.teamPlan().runService(), id, d.aguiThreadId(),
+                d.teamPlan() == null ? null : d.teamPlan().parentRunId()),
+            d -> d.teamPlan() != null && !d.readOnly())
     );
 
     /** 写 / 改 / 列目录三件共用（Q3-2 登记表三条：管理页各占一行，档位可分别收紧）。 */
@@ -653,6 +673,8 @@ public final class ToolRegistry {
         Map.entry("dispatch_subagent", new ToolMeta("派发子智能体", "交互", 2, "",
             "mid", "把独立任务交给子智能体并行执行")),
         Map.entry("wait_subagents", new ToolMeta("等待子智能体", "交互", 2, "",
-            "low", "等子智能体做完并收结果"))
+            "low", "等子智能体做完并收结果")),
+        Map.entry("submit_team_plan", new ToolMeta("专家团派工计划", "交互", 2, "仅在绑定专家团的会话可用",
+            "low", "给专家团成员分派任务并等你确认"))
     );
 }

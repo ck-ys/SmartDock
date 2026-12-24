@@ -6,6 +6,7 @@ import com.smartdock.assistant.engine.workspace.AssistantWorkspaceScopeResolver.
 import com.smartdock.assistant.support.AssistantWebSearchHolder;
 import com.smartdock.assistant.support.ExpertAssemblyPolicy;
 import com.smartdock.assistant.support.ExpertIdParser;
+import com.smartdock.assistant.support.TeamIdParser;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.agui.model.AguiMessage;
 import io.agentscope.core.agui.model.RunAgentInput;
@@ -18,6 +19,7 @@ import com.smartdock.assistant.infrastructure.AssistantDailyQuota;
 import com.smartdock.assistant.engine.security.AssistantInputGuard;
 import com.smartdock.assistant.service.AssistantConfigService;
 import com.smartdock.assistant.service.AssistantExpertService;
+import com.smartdock.assistant.service.AssistantExpertTeamService;
 import com.smartdock.assistant.service.AssistantFullAccessTicketService;
 import com.smartdock.assistant.service.AssistantModelSettingService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
@@ -101,6 +103,14 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
     @org.springframework.beans.factory.annotation.Autowired
     void setExpertService(AssistantExpertService expertService) {
         this.expertService = expertService;
+    }
+
+    /** 专家团服务（专家团第三期：forwardedProps.teamId 校验与主理人解析；用 setter 保持既有单测构造器不变） */
+    private AssistantExpertTeamService expertTeamService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setExpertTeamService(AssistantExpertTeamService expertTeamService) {
+        this.expertTeamService = expertTeamService;
     }
 
     /** 专家档位覆盖纯函数（专家模式一期）：快照档位非空优先，否则沿用请求上行值。 */
@@ -558,8 +568,22 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             throw new ServiceException("专家参数不合法，请重新选择专家", 400);
         }
         Long expertId = ExpertIdParser.parse(rawExpertId);
+        // 专家团第三期（计划 §7.6）：forwardedProps.teamId 严格解析；带了却解析不出明确 400，
+        // 不能静默按普通或单专家会话跑
+        Object rawTeamId = input.getForwardedProp("teamId");
+        if (TeamIdParser.isInvalid(rawTeamId)) {
+            throw new ServiceException("专家团参数不合法，请重新选择专家团", 400);
+        }
+        Long teamId = TeamIdParser.parse(rawTeamId);
         WorkspaceScope workspaceScope = null;
         try {
+            if (teamId != null) {
+                Long leadExpertId = expertTeamService.bindTeam(tenantId, teamId);
+                if (expertId != null && !expertId.equals(leadExpertId)) {
+                    throw new ServiceException("专家团参数与专家不一致，请重新选择", 400);
+                }
+                expertId = leadExpertId;
+            }
             String threadId = input.getThreadId();
             // ZCode 对齐 Q1：会话行不存在=首条消息，落库后触发标题侧车（AGUI 每轮重传全量
             // 历史，必须用「落库前查行」判首条，否则每轮都会重复起标题）
@@ -578,12 +602,17 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             // glm53 P2-3 回修：按码点截断（substring 会劈开边界代理对，与 shouldGenerate 的码点口径对齐）
             String initialTitle = title == null ? "新会话"
                 : title.substring(0, title.offsetByCodePoints(0, Math.min(30, title.codePointCount(0, title.length()))));
-            workspaceScope = expertId == null
-                ? runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
-                    initialTitle, resumeRound || current == null ? null : current.getTextContent(), folderId)
-                : runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
-                    initialTitle, resumeRound || current == null ? null : current.getTextContent(), folderId,
-                    expertId);
+            String roundContent = resumeRound || current == null ? null : current.getTextContent();
+            if (teamId != null) {
+                workspaceScope = runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
+                    initialTitle, roundContent, folderId, expertId, teamId);
+            } else if (expertId != null) {
+                workspaceScope = runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
+                    initialTitle, roundContent, folderId, expertId);
+            } else {
+                workspaceScope = runLedgerService.persistUserRound(tenantId, userId, threadId, input.getRunId(),
+                    initialTitle, roundContent, folderId);
+            }
             // 首条且够长：异步侧车把截断标题总结成短标题（CAS 防覆盖用户重命名）
             if (firstRound && title != null) {
                 titleService.tryStart(tenantId, userId, threadId, title, initialTitle);
@@ -594,6 +623,10 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
             if (folderId != null) {
                 // 带项目请求的 PG 故障必须 fail-closed（不静默落到无项目目录）
                 throw new ServiceException("项目工作区暂不可用，请稍后重试", 503);
+            }
+            if (teamId != null) {
+                // 专家团第三期：带团的 PG 故障 fail-closed（否则用户选了团却拿到通用助手回答）
+                throw new ServiceException("专家团配置暂不可用，请稍后重试", 503);
             }
             if (expertId != null) {
                 // 专家模式一期收紧：带专家请求的 PG 故障同样 fail-closed（否则用户选了专家却拿到通用助手回答）
