@@ -57,6 +57,20 @@ public interface AssistantExpertTeamRunMapper extends BaseMapper<AssistantExpert
     int countRunningByThread(@Param("tenantId") String tenantId, @Param("threadId") String threadId,
                              @Param("excludeId") Long excludeId);
 
+    /**
+     * 主理人回合真实累计 tokens（第三期 OCR high 回修）：按 ai_usage 计费台账逐次模型调用求和，
+     * 不再用 assistant_message.total_tokens（那是「本轮末次调用的上下文占用」，求和会虚高/失真）。
+     * 只认父会话主链调用：caller=ASSISTANT_CHAT、操作人=发起人、scene 尾部 :th&lt;threadId 后 8 位&gt;
+     * （侧车 / 子体 / 估算行 |est 自然排除）；窗口 [from, to] 由调用方按本轮提问与首条回复界定。
+     */
+    @Select("SELECT SUM(COALESCE(total_tokens, 0)) FROM ai_usage"
+        + " WHERE tenant_id=#{tenantId} AND operator_id=#{operatorId} AND caller='ASSISTANT_CHAT'"
+        + " AND scene LIKE 'assist:chat:seq%' AND right(scene, 11) = #{sceneSuffix}"
+        + " AND create_time >= #{from} AND create_time <= #{to}")
+    Long sumLeadTurnTokens(@Param("tenantId") String tenantId, @Param("operatorId") Long operatorId,
+                           @Param("sceneSuffix") String sceneSuffix,
+                           @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
     @Update("UPDATE assistant_expert_team_run SET status='cancelled', cancel_reason=#{reason},"
         + " lock_version=lock_version+1, ended_at=CURRENT_TIMESTAMP, update_time=CURRENT_TIMESTAMP"
         + " WHERE tenant_id=#{tenantId} AND parent_thread_id=#{threadId} AND status='pending_confirm'")

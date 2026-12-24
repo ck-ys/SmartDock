@@ -5783,6 +5783,9 @@ CREATE INDEX idx_asst_expert_team_run_user
     ON public.assistant_expert_team_run USING btree (tenant_id, user_id, create_time);
 CREATE INDEX idx_asst_expert_team_run_status
     ON public.assistant_expert_team_run USING btree (tenant_id, status, started_at);
+CREATE UNIQUE INDEX uk_asst_expert_team_run_running
+    ON public.assistant_expert_team_run USING btree (tenant_id, parent_thread_id)
+    WHERE status = 'running';
 
 COMMENT ON TABLE public.assistant_expert_team_run IS '专家团开团记录：一次「出计划 → 用户确认 → 并发派工 → 主理人汇总」全程一行；状态 pending_confirm/running/completed/partial/failed/cancelled；lock_version 乐观锁';
 COMMENT ON COLUMN public.assistant_expert_team_run.id IS '开团记录 id（雪花主键，应用生成）';

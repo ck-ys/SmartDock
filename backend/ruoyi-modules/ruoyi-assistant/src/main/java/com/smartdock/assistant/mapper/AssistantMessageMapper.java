@@ -91,13 +91,21 @@ public interface AssistantMessageMapper extends BaseMapper<AssistantMessage> {
     Long selectLatestContextTokens(@Param("tenantId") String tenantId,
         @Param("conversationId") Long conversationId, @Param("userId") Long userId);
 
-    /** 专家团 leadTokens：本轮主理人出计划那条 assistant 消息的 total_tokens 求和（时间窗内；无则 null） */
-    @Select("SELECT SUM(total_tokens) FROM assistant_message WHERE tenant_id=#{tenantId}"
-        + " AND conversation_id=#{conversationId} AND user_id=#{userId} AND role='assistant'"
-        + " AND create_time >= #{from} AND create_time <= #{to}")
-    Long sumAssistantTokensBetween(@Param("tenantId") String tenantId,
+    /** 专家团 leadTokens 窗口起点：本轮提问（开团记录创建前最近一条 user 消息）的时间（无则 null） */
+    @Select("SELECT create_time FROM assistant_message WHERE tenant_id=#{tenantId}"
+        + " AND conversation_id=#{conversationId} AND user_id=#{userId} AND role='user'"
+        + " AND create_time <= #{before} ORDER BY create_time DESC, id DESC LIMIT 1")
+    LocalDateTime selectLatestUserTimeBefore(@Param("tenantId") String tenantId,
         @Param("conversationId") Long conversationId, @Param("userId") Long userId,
-        @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+        @Param("before") LocalDateTime before);
+
+    /** 专家团 leadTokens 窗口终点：本轮首条 assistant 回复（开团记录创建后最近一条 assistant 消息）的时间（无则 null） */
+    @Select("SELECT create_time FROM assistant_message WHERE tenant_id=#{tenantId}"
+        + " AND conversation_id=#{conversationId} AND user_id=#{userId} AND role='assistant'"
+        + " AND create_time >= #{after} ORDER BY create_time ASC, id ASC LIMIT 1")
+    LocalDateTime selectFirstAssistantTimeAfter(@Param("tenantId") String tenantId,
+        @Param("conversationId") Long conversationId, @Param("userId") Long userId,
+        @Param("after") LocalDateTime after);
 
     /** 本会话最新一条 user 提问（批5 Q7-3 回修：DESC LIMIT 1 单行单列——七席共识 P1，
      *  原实现借 selectPageOwned ASC 拉最旧 500 行倒扫，>500 条会话会取到远古问题） */

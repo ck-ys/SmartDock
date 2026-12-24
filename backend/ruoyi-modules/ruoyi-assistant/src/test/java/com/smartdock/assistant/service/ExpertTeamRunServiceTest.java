@@ -33,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -64,7 +65,7 @@ class ExpertTeamRunServiceTest {
     private static final String TENANT = "t1";
     private static final Long USER = 7L;
     private static final Long OTHER = 8L;
-    private static final String THREAD = "th-team";
+    private static final String THREAD = "th-team-0001";
     private static final long RUN_ID = 55L;
     private static final long TEAM_ID = 10L;
 
@@ -348,6 +349,19 @@ class ExpertTeamRunServiceTest {
     }
 
     @Test
+    void 并发确认撞部分唯一索引_返回409不派工() {
+        registerParentSnapshot();
+        when(teamRunMapper.markRunning(eq(TENANT), eq(RUN_ID), eq(0), any(LocalDateTime.class), anyString()))
+            .thenThrow(new DuplicateKeyException("uk_asst_expert_team_run_running"));
+
+        assertThatThrownBy(() -> service.confirm(TENANT, USER, RUN_ID))
+            .isInstanceOf(ServiceException.class)
+            .hasMessageContaining("当前会话还有专家团在执行")
+            .hasFieldOrPropertyWithValue("code", 409);
+        verify(runnerService, never()).dispatch(any(), any(), anyString(), anyBoolean(), any());
+    }
+
+    @Test
     void 确认派工中途被停止_跳出循环并补扫停止成员() {
         registerParentSnapshot();
         when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID))
@@ -389,20 +403,43 @@ class ExpertTeamRunServiceTest {
     }
 
     @Test
-    void leadTokens窗口确认后截到确认时刻() {
+    void leadTokens按真实用量台账汇总_窗口取本轮提问到首条回复() {
         AssistantExpertTeamRun row = pendingRow();
         row.setStatus("partial");
         row.setConfirmedAt(LocalDateTime.of(2026, 12, 24, 10, 5));
         when(teamRunMapper.selectByIdTenant(TENANT, RUN_ID)).thenReturn(row);
         when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID)).thenReturn(List.of());
+        LocalDateTime userAt = LocalDateTime.of(2026, 12, 24, 9, 59);
+        LocalDateTime replyAt = LocalDateTime.of(2026, 12, 24, 10, 2);
+        when(messageMapper.selectLatestUserTimeBefore(TENANT, 77L, USER, row.getCreateTime())).thenReturn(userAt);
+        when(messageMapper.selectFirstAssistantTimeAfter(TENANT, 77L, USER, row.getCreateTime())).thenReturn(replyAt);
+        String suffix = ":th" + THREAD.substring(THREAD.length() - 8);
+        when(teamRunMapper.sumLeadTurnTokens(TENANT, USER, suffix, userAt, replyAt)).thenReturn(120L);
 
-        service.detail(TENANT, USER, RUN_ID);
+        AssistantExpertTeamRunVo vo = service.detail(TENANT, USER, RUN_ID);
 
-        ArgumentCaptor<LocalDateTime> from = ArgumentCaptor.forClass(LocalDateTime.class);
-        ArgumentCaptor<LocalDateTime> to = ArgumentCaptor.forClass(LocalDateTime.class);
-        verify(messageMapper).sumAssistantTokensBetween(eq(TENANT), eq(77L), eq(USER), from.capture(), to.capture());
-        assertThat(from.getValue()).isEqualTo(row.getCreateTime());
-        assertThat(to.getValue()).isEqualTo(row.getConfirmedAt());
+        assertThat(vo.leadTokens()).isEqualTo(120L);
+        verify(teamRunMapper).sumLeadTurnTokens(TENANT, USER, suffix, userAt, replyAt);
+    }
+
+    @Test
+    void leadTokens本轮无收尾回复时截到确认时刻_不把之后汇总当主理人() {
+        AssistantExpertTeamRun row = pendingRow();
+        row.setStatus("partial");
+        row.setConfirmedAt(LocalDateTime.of(2026, 12, 24, 10, 5));
+        when(teamRunMapper.selectByIdTenant(TENANT, RUN_ID)).thenReturn(row);
+        when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID)).thenReturn(List.of());
+        LocalDateTime userAt = LocalDateTime.of(2026, 12, 24, 9, 59);
+        LocalDateTime summaryAt = LocalDateTime.of(2026, 12, 24, 10, 8);
+        when(messageMapper.selectLatestUserTimeBefore(TENANT, 77L, USER, row.getCreateTime())).thenReturn(userAt);
+        when(messageMapper.selectFirstAssistantTimeAfter(TENANT, 77L, USER, row.getCreateTime())).thenReturn(summaryAt);
+        String suffix = ":th" + THREAD.substring(THREAD.length() - 8);
+        when(teamRunMapper.sumLeadTurnTokens(TENANT, USER, suffix, userAt, row.getConfirmedAt())).thenReturn(50L);
+
+        AssistantExpertTeamRunVo vo = service.detail(TENANT, USER, RUN_ID);
+
+        assertThat(vo.leadTokens()).isEqualTo(50L);
+        verify(teamRunMapper).sumLeadTurnTokens(TENANT, USER, suffix, userAt, row.getConfirmedAt());
     }
 
     // ------------------------------------------------------------------ cancel / stop
@@ -502,8 +539,14 @@ class ExpertTeamRunServiceTest {
         when(teamRunMapper.selectByIdTenant(TENANT, RUN_ID)).thenReturn(row);
         when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID))
             .thenReturn(List.of(runRow("r2", 2L, "合同专家", "completed"))); // 第 3 位未启动 → 合成行
-        when(messageMapper.sumAssistantTokensBetween(eq(TENANT), eq(77L), eq(USER), any(LocalDateTime.class),
-            any(LocalDateTime.class))).thenReturn(120L);
+        LocalDateTime userAt = LocalDateTime.of(2026, 12, 24, 9, 59);
+        LocalDateTime replyAt = LocalDateTime.of(2026, 12, 24, 10, 2);
+        when(messageMapper.selectLatestUserTimeBefore(eq(TENANT), eq(77L), eq(USER), any(LocalDateTime.class)))
+            .thenReturn(userAt);
+        when(messageMapper.selectFirstAssistantTimeAfter(eq(TENANT), eq(77L), eq(USER), any(LocalDateTime.class)))
+            .thenReturn(replyAt);
+        when(teamRunMapper.sumLeadTurnTokens(eq(TENANT), eq(USER), eq(":th" + THREAD.substring(THREAD.length() - 8)),
+            eq(userAt), eq(replyAt))).thenReturn(120L);
         AssistantMessage summaryMsg = new AssistantMessage();
         summaryMsg.setTotalTokens(30L);
         when(messageMapper.selectByIdOwned(TENANT, USER, 900L)).thenReturn(summaryMsg);

@@ -40,6 +40,7 @@ import org.dromara.common.core.exception.ServiceException;
 import org.dromara.system.domain.vo.SysUserVo;
 import org.dromara.system.service.ISysPermissionService;
 import org.dromara.system.service.ISysUserService;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -252,7 +253,13 @@ public class AssistantExpertTeamRunService {
         String memberSnapshotJson = buildMemberSnapshotJson(frozen);
         int lockVersion = run.getLockVersion() == null ? 0 : run.getLockVersion();
         LocalDateTime now = LocalDateTime.now();
-        int updated = teamRunMapper.markRunning(tenantId, id, lockVersion, now, memberSnapshotJson);
+        int updated;
+        try {
+            updated = teamRunMapper.markRunning(tenantId, id, lockVersion, now, memberSnapshotJson);
+        } catch (DuplicateKeyException e) {
+            // 并发确认撞 DB 部分唯一索引（uk_asst_expert_team_run_running）：应用层预检之后仍可能两请求同时通过
+            throw new ServiceException("当前会话还有专家团在执行，请先停止或等它完成", 409);
+        }
         if (updated == 0) {
             AssistantExpertTeamRun latest = teamRunMapper.selectByIdTenant(tenantId, id);
             if (latest == null) {
@@ -760,9 +767,26 @@ public class AssistantExpertTeamRunService {
         if (conv == null || conv.getId() == null) {
             return null;
         }
-        LocalDateTime from = run.getCreateTime();
-        LocalDateTime to = run.getConfirmedAt() != null ? run.getConfirmedAt() : run.getCreateTime();
-        Long sum = messageMapper.sumAssistantTokensBetween(tenantId, conv.getId(), userId, from, to);
+        LocalDateTime from = messageMapper.selectLatestUserTimeBefore(tenantId, conv.getId(), userId, run.getCreateTime());
+        if (from == null) {
+            from = run.getCreateTime();
+        }
+        LocalDateTime to = messageMapper.selectFirstAssistantTimeAfter(tenantId, conv.getId(), userId, run.getCreateTime());
+        if (to == null) {
+            to = run.getConfirmedAt() != null ? run.getConfirmedAt() : LocalDateTime.now();
+        } else if (run.getConfirmedAt() != null && to.isAfter(run.getConfirmedAt())) {
+            // 首条 assistant 消息是开团后的汇总消息（晚于确认时刻）：窗口截到确认时刻，避免把汇总算进主理人回合
+            to = run.getConfirmedAt();
+        }
+        if (to.isBefore(from)) {
+            to = from;
+        }
+        String threadId = run.getParentThreadId();
+        Long sum = null;
+        if (threadId != null && threadId.length() >= 8) {
+            String sceneSuffix = ":th" + threadId.substring(threadId.length() - 8);
+            sum = teamRunMapper.sumLeadTurnTokens(tenantId, userId, sceneSuffix, from, to);
+        }
         long total = sum == null ? 0L : sum;
         if (run.getSummaryMessageId() != null) {
             AssistantMessage summary = messageMapper.selectByIdOwned(tenantId, userId, run.getSummaryMessageId());
