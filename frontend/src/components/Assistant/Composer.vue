@@ -171,7 +171,6 @@
       </div>
       <!-- 工单 C：当前专家头像标签（输入区内容行左上角，占位文字之前）；
            只给智能体工作台宿主（agentWorkspace）——板上只授权了工作台输入框，业务页悬浮助手与旧抽屉不出 -->
-      <ExpertChip v-if="agentWorkspace" />
       <textarea
         ref="taRef"
         v-model="draft"
@@ -230,45 +229,10 @@
           </div>
         </span>
 
-        <!-- 工单 C：专家选择器（自主权按钮之后，样式同 .btool）；
-             同 ExpertChip：只给智能体工作台宿主，悬浮助手与旧抽屉保持原工具栏 -->
-        <!-- 专家团（第三期，2026-12-24 W4）：新任务外层分段「专家 | 专家团」；
-             专家分段沿用现有 ExpertPicker 原文挂载（不改它），专家团分段走 TeamPicker；
-             隐藏用外层 v-show，保持原有 ExpertPicker 挂载原文与触发行为 -->
-        <span v-if="showPickSeg" class="pick-seg" role="group" aria-label="选择专家或专家团">
-          <button
-            type="button"
-            class="btool pick-seg-btn"
-            :class="{ on: pickMode === 'expert' }"
-            :aria-pressed="pickMode === 'expert'"
-            @click="chooseExpertTab"
-          >
-            专家
-          </button>
-          <button
-            type="button"
-            class="btool pick-seg-btn"
-            :class="{ on: pickMode === 'team' }"
-            :aria-pressed="pickMode === 'team'"
-            @click="chooseTeamTab"
-          >
-            专家团
-          </button>
-        </span>
-        <span v-show="showExpertPicker" ref="expertWrapRef" class="pick-expert" :class="{ 'has-expert': !!selectedExpert }">
-          <ExpertPicker v-if="agentWorkspace" />
-        </span>
-        <TeamPicker
-          v-if="agentWorkspace"
-          v-show="showTeamPicker"
-          ref="teamPickerRef"
-          class="pick-team"
-          :class="{ 'pick-mode-expert': pickMode === 'expert' && !selectedTeam && !teamInConversation }"
-          :selected="selectedTeam"
-          :locked="teamLocked"
-          @pick="onTeamPick"
-          @switch-expert="chooseExpertTab"
-        />
+        <!-- 拍板 20261224-expert-entry-picker-board Q1-1 + Q2-1 + Q3-1 + Q4-1：
+             工作台只挂一颗统一透明幽灵钮（ExpertTeamPicker），页签收在弹层内；
+             锁定后由 ExpertTeamPicker 自隐藏，会话头接管角色只读展示 -->
+        <ExpertTeamPicker v-if="agentWorkspace" :draft-mode="state.draftMode" />
 
         <!-- Q5-B：聊天框工具栏不放联网搜索按钮（ZCode 无搜索 UI，联网由模型/提示词自动触发） -->
 
@@ -974,19 +938,8 @@ import { listAssistantAttachments, registerAssistantAttachment, removeAssistantA
 import { uploadWorkspaceFile } from '@/api/smartdock/assistant/workspaceFile';
 import { ElMessageBox } from 'element-plus';
 import ComposerFolderBar from './ComposerFolderBar.vue';
-import ExpertPicker from './ExpertPicker.vue';
-import ExpertChip from './ExpertChip.vue';
-import TeamPicker from './TeamPicker.vue';
-import type { ExpertTeamVo } from '@/api/smartdock/assistant/expertTeam';
-import {
-  runNewTask,
-  selectExpert,
-  selectTeam,
-  selectedExpert,
-  selectedTeam,
-  teamInConversation,
-  toTeamPick
-} from '@/views/smartdock/agent/bridge';
+import ExpertTeamPicker from './ExpertTeamPicker.vue';
+import { selectedTeam, teamInConversation } from '@/views/smartdock/agent/bridge';
 import FolderPickerMenu from './FolderPickerMenu.vue';
 import { folderWorkspace, type DraftChangeKind } from './folderWorkspaceStore';
 import {
@@ -1030,82 +983,11 @@ const props = defineProps<{
    *  旧 /ai/assistant 与旧后台抽屉保持原结构（默认 false） */
   agentWorkspace?: boolean;
 }>();
-/* ===== 专家团（第三期，2026-12-24 W4）：外层分段 + TeamPicker + 团徽标 ===== */
-const pickMode = ref<'expert' | 'team'>('expert');
-const teamPickerRef = ref<InstanceType<typeof TeamPicker> | null>(null);
-const expertWrapRef = ref<HTMLElement | null>(null);
-/** 会话已绑定团：只读徽标，不可换团 */
-const teamLocked = computed(() => !!props.agentWorkspace && !!selectedTeam.value && teamInConversation.value);
-/** 新任务外层分段「专家 | 专家团」：已选团或已绑定团时收起（与板面/真机图一致） */
-const showPickSeg = computed(() => !!props.agentWorkspace && !selectedTeam.value && !teamInConversation.value);
-const showExpertPicker = computed(
-  () => !!props.agentWorkspace && !selectedTeam.value && !teamInConversation.value && pickMode.value === 'expert'
-);
-const showTeamPicker = computed(
-  () =>
-    !!props.agentWorkspace &&
-    (teamLocked.value || !!selectedTeam.value || !teamInConversation.value)
-);
+/* ===== 专家 / 专家团入口（统一 ExpertTeamPicker 接管选择与锁定隐藏，这里只保留新任务换团提示） ===== */
 /** 新任务已选团、尚未开跑时的换团提示（开跑后不再显示） */
 const showTeamNewTaskHint = computed(
   () => !!props.agentWorkspace && !!selectedTeam.value && !teamInConversation.value && !!props.state.draftMode
 );
-
-watch(selectedTeam, (t) => {
-  if (t) pickMode.value = 'team';
-});
-
-function openExpertPopover() {
-  nextTick(() => {
-    const wrap = expertWrapRef.value;
-    if (!wrap) return;
-    // 弹层已开着就别再点（ExpertPicker 的按钮是 toggle，再点会关掉）
-    if (!wrap.querySelector('.expert-pop')) {
-      wrap.querySelector<HTMLButtonElement>('.ex-pick-btn')?.click();
-    }
-  });
-}
-
-/** 切到专家分段：新任务里若已选团先清团；ExpertPicker 自身不改，只点它的触发钮打开弹层 */
-function chooseExpertTab() {
-  if (selectedTeam.value) selectTeam(null);
-  pickMode.value = 'expert';
-  openExpertPopover();
-}
-
-/** 切到专家团分段：打开 TeamPicker 面板（顶部「专家 | 专家团 N」与这里同源） */
-function chooseTeamTab() {
-  pickMode.value = 'team';
-  nextTick(() => teamPickerRef.value?.open());
-}
-
-/** 选中专家团：新任务直接选中；已有会话里先确认再回新任务（与 ExpertPicker 换专家同款交互） */
-function onTeamPick(team: ExpertTeamVo) {
-  if (!props.agentWorkspace) return;
-  const pick = toTeamPick(team);
-  if (!props.state.draftMode) {
-    void (async () => {
-      try {
-        await ElMessageBox.confirm('选专家团会新开一个会话', '选专家团？', {
-          confirmButtonText: '新开会话',
-          cancelButtonText: '取消',
-          type: 'warning'
-        });
-      } catch {
-        return;
-      }
-      const ok = await runNewTask();
-      if (!ok) return;
-      selectExpert(null);
-      selectTeam(pick);
-      pickMode.value = 'team';
-    })();
-    return;
-  }
-  selectExpert(null);
-  selectTeam(pick);
-  pickMode.value = 'team';
-}
 
 /** Q11-3 状态胶囊：只有会话 TODO 有真实数据源；没有条目时整颗不画（不画 0 充数） */
 const todoCapsule = computed(() => {
@@ -6811,79 +6693,13 @@ html[data-palette='zcode'] .dcs-comp {
   margin-left: auto;
   margin-right: auto;
 }
-/* 专家团：新任务外层分段（专家 | 专家团），与自主权/专家按钮同规格 */
-.pick-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--el-fill-color-light);
-}
-.pick-seg-btn {
-  height: 24px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--dcs-radius-sm);
-  background: transparent;
-  color: var(--dcs-text-secondary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.pick-seg-btn:hover {
-  color: var(--dcs-text-primary);
-}
-.pick-seg-btn.on {
-  background: var(--color-card, var(--dcs-bg-card));
-  color: var(--dcs-text-primary);
-  box-shadow: var(--el-box-shadow-light);
-}
-.pick-seg-btn:focus-visible {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: 1px;
-}
-.pick-expert {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  max-width: 100%;
-}
-/* 外层分段已写明「专家」，未选专家时不再重复触发钮文字；已选时显示专家名 */
-.pick-expert:not(.has-expert) :deep(.ex-pick-btn .ex-pick-lab) {
-  display: none;
-}
-/* 桌面：外层分段已选「专家」时，专家团触发钮由分段按钮唤起，不重复占位 */
-.pick-team.pick-mode-expert {
-  display: none;
-}
+/* Q4-1（2026-12-24）：390 窄屏下专家名省略号优先，模型胶囊不收缩以免模型名被截成残词 */
 @media (max-width: 640px) {
-  /* 手机档：外层分段与触发钮重复且挤掉发送键——收起分段，保留紧凑触发钮（专家团面板内仍有分段可切） */
-  .pick-seg {
-    display: none;
+  .brow .combowrap {
+    flex-shrink: 0;
   }
-  .pick-team.pick-mode-expert {
-    display: inline-flex;
-  }
-  .pick-expert :deep(.ex-pick-btn) {
-    padding: 0 4px;
-    gap: 2px;
-  }
-  .pick-seg-btn {
-    position: relative;
-  }
-  /* 触屏点按热区 ≥44px：24px 观感 + 上下透明扩展层 */
-  .pick-seg-btn::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: -10px;
-    bottom: -10px;
+  .brow .combowrap .mpill .tlabel {
+    max-width: 124px;
   }
 }
 /* AU-32: 上传中 chip 呼吸闪烁 */

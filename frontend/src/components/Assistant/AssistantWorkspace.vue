@@ -288,6 +288,9 @@
             <span class="main-hd-team-sub" :title="teamHeader.sub">{{ teamHeader.sub }}</span>
           </span>
           <span v-else class="main-hd-title">{{ selected ? displayTitle(selected) : '新会话' }}</span>
+          <span v-if="!teamHeader && headerExpertLabel" class="main-hd-expert" :title="selectedExpert.name">
+            <IconSpan name="sparkles" :size="12" /><span class="main-hd-expert-tx">{{ selectedExpert.name }}</span>
+          </span>
           <div class="main-more-wrap">
             <button
               ref="moreBtnEl"
@@ -1786,6 +1789,11 @@ async function onFpRestore() {
 const agEmpty = computed(
   () => props.variant === 'agent' && !selected.value && state.turns.length === 0 && !state.sending && state.queue.length === 0
 );
+/** Q3-1：非团会话标题旁的只读专家名（团会话已由 teamHeader 展示，不重复加标签） */
+const headerExpertLabel = computed(() => {
+  if (teamHeader.value || !selectedExpert.value) return '';
+  return selectedExpert.value.name || '';
+});
 /** 2026-12-22 视觉改版：工作台列宽——草稿/空态 672，进入会话（有轮次）856；输入壳/正文同宽 840 */
 const agentColMax = computed(() => (state.turns.length > 0 ? 856 : 672));
 /** 左栏底部当前用户：首字圆标（与聊天气泡同口径）+ 身份。
@@ -4845,6 +4853,40 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
+}
+/* Q3-1：非团会话标题旁只读专家标签（无底色胶囊、无箭头、不可点，超出省略不挤右栏按钮） */
+.dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .main-hd-expert {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 120px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--dcs-text-secondary, #6b6b6b);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .main-hd-expert .main-hd-expert-tx {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  /* 390 标题栏总宽紧：标题保底 4 个汉字（56px），专家标签上限 64px 只作辅助标记 */
+  .dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .main-hd-title {
+    flex: 1 1 auto;
+    min-width: 56px;
+  }
+  .dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .main-hd-expert {
+    max-width: 52px;
+    flex: 0 0 auto;
+  }
+  .dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .main-hd-expert .iswap {
+    display: none;
+  }
 }
 /* 图标接线板 Q5：灰色线框文件夹 → ZCode 同款橙色文件夹图标（16px） */
 .dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .main-hd-ico {
