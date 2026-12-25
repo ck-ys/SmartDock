@@ -216,21 +216,35 @@ describe('ExpertTeamPicker · Q1-1 统一透明幽灵钮与互斥选中', () => 
   });
 });
 
-describe('ExpertTeamPicker · Q2-1 纯文字双行列表与权限统一', () => {
-  it('列表行无头像底座、无「已选」文字徽标，显示 13px 名字 + 12px 说明 + 勾选图标', async () => {
+describe('ExpertTeamPicker · Q2-1 纯文字双行列表与权限统一（专家行保留 20px 圆形 logo）', () => {
+  it('专家行左侧显示专家 logo（ExpertAvatar 圆形图标/首字），无「已选」文字徽标，保留 13px 名字 + 12px 说明 + 勾选图标', async () => {
     selectExpert({ id: 12, name: '周报助手', color: null } as never);
     mountPicker();
     btn().click();
     await flush();
     const p = pop()!;
-    expect(p.querySelector('.expert-av, .team-av')).toBeNull();
-    expect(p.querySelector('.etp-avatar')).toBeNull();
     expect(p.textContent).not.toContain('已选');
     const onRow = p.querySelector<HTMLElement>('.etp-row.on')!;
     expect(onRow.textContent).toContain('周报助手');
     expect(onRow.querySelector('.etp-name')).toBeTruthy();
     expect(onRow.querySelector('.etp-desc')?.textContent).toContain('把工作记录整理成周报');
     expect(onRow.querySelector('.etp-check')).toBeTruthy();
+    // 2026-12-25 用户反馈：点击专家弹层里要看到专家 logo（20px 圆形 ExpertAvatar，含 icon / 首字）
+    const av = onRow.querySelector<HTMLElement>('.etp-av');
+    expect(av, '专家行应有 .etp-av 头像').toBeTruthy();
+    expect(av!.getAttribute('style')).toContain('20px');
+    // 「通用助手」行也要有同尺寸的占位小圆标，保证左侧文字对齐
+    const general = Array.from(p.querySelectorAll<HTMLElement>('.etp-row')).find((r) => r.textContent?.includes('通用助手'))!;
+    expect(general.querySelector('.etp-av')).toBeTruthy();
+  });
+
+  it('切到专家团页签时团行不画专家头像（团行保持纯文字双行）', async () => {
+    mountPicker();
+    btn().click();
+    await flush();
+    Array.from(pop()!.querySelectorAll<HTMLButtonElement>('.etp-tab')).find((t) => t.textContent?.includes('专家团'))!.click();
+    await flush();
+    expect(pop()!.querySelector('.etp-av')).toBeNull();
   });
 
   it('团页签副行用现有「主理人 X · N 位成员」口径，不可用团置灰不可选并显示原因', async () => {

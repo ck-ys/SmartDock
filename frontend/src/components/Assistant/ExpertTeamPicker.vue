@@ -91,6 +91,18 @@
                 @focus="activeIdx = r.index"
                 @click="onPickExpertRow(r)"
               >
+                <ExpertAvatar
+                  v-if="r.expert"
+                  class="etp-av"
+                  :name="r.expert.name"
+                  :color="r.expert.color"
+                  :icon="r.expert.icon"
+                  :size="20"
+                  round
+                />
+                <span v-else class="etp-av etp-av-general" aria-hidden="true">
+                  <IconSpan name="sparkles" :size="12" />
+                </span>
                 <span class="etp-main">
                   <span class="etp-name" :title="r.title">{{ r.title }}</span>
                   <span class="etp-desc" :title="r.desc">{{ r.desc }}</span>
@@ -158,6 +170,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router';
 import { ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import ExpertAvatar from './ExpertAvatar.vue';
 import { useUserStore } from '@/store/modules/user';
 import {
   expertErrorMessage,
@@ -856,6 +869,19 @@ defineExpose({ open: openPop, close });
 }
 .etp-row.off:hover {
   background: transparent;
+}
+.etp-av {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.etp-av-general {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--el-fill-color-light, #f2f2f2);
+  color: var(--dcs-text-secondary);
 }
 .etp-main {
   display: flex;
