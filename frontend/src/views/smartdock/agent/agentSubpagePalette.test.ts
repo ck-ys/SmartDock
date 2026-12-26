@@ -643,9 +643,13 @@ describe('色板令牌块：同一块里不重复声明同一个令牌（浏览�
   }
 });
 
-describe('进门标题的字号令牌：30px（2026-12-25 纸墨紧凑版），不许悄悄改成别的值', () => {
-  it('--dcs-font-display 是 30px，且工作台进门标题读它', () => {
+describe('进门标题的字号令牌：基线 30px 兜底 + 五套主题变量 34/34/34/30/28', () => {
+  it('--dcs-font-display 是 30px 兜底，工作台进门标题优先读 --ws-home-title-size', () => {
     expect(read('assets/styles/dcs-tokens.scss')).toContain('--dcs-font-display: 30px;');
     expect(styleCode('views/smartdock/agent/index.vue')).toContain('font-size: var(--dcs-font-display);');
+    expect(styleCode('views/smartdock/agent/index.vue')).toContain('font-size: var(--ws-home-title-size');
+    expect(read('assets/styles/theme-palettes.scss')).toContain('--ws-home-title-size: 34px;');
+    expect(read('assets/styles/theme-palettes.scss')).toContain('--ws-home-title-size: 30px;');
+    expect(read('assets/styles/theme-palettes.scss')).toContain('--ws-home-title-size: 28px;');
   });
 });

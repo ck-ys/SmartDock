@@ -1,122 +1,138 @@
 /**
- * 色板轴（平台转向 Q4 起；2026-12-15 ZCode 配色拍板 Q1–Q8 收口）：
- * 工作台固定 ZCode 中性亮/暗令牌（来源：ZCode v4.0.0 packages/ui/src/styles.css .theme-zai-light / .theme-zai-dark）。
- *
- * 作用范围：色板只属于智能体工作台——html[data-palette='zcode'] 只在 /agent 及其子路由上挂
- * （utils/theme.ts 的 paletteAttrFor）。旧企业后台、登录页等其它页面不挂属性，仍走 theme-framed.scss 原令牌。
- * 本文件顶层规则只有两种合法护栏（themePaletteScope.test.ts 钉住）：
+ * 色板轴（平台转向 Q4 起；2026-12-15 ZCode 配色拍板 Q1–Q8 收口；2026-12-26 五套工作台主题）：
+ * 智能体工作台 5 套可选主题（html[data-palette='zcode'] 只在 /agent 及其子路由上挂，utils/theme.ts 的 paletteAttrFor）：
+ *   1. orig-light（默认）—— 改版前冷灰白浅色（来源 df8f7d1d:theme-palettes.scss）
+ *   2. orig-dark          —— 改版前冷灰白深色（来源同上；运行期只有这套带 html.dark）
+ *   3. scheme-1           —— 方案一 · 原版优化：冷灰底 + 柔和分类色（theme-orig.css）
+ *   4. scheme-2           —— 方案二 · 纸墨暖白（2026-12-25 设计板 Q1；五套并存后不再独占默认）
+ *   5. scheme-3           —— 方案三 · 冷白极简：纯白细线（theme-min.css）
+ * 属性未挂（首帧前/旧调用）时 html[data-palette='zcode'] 兜底 = 原版浅色；html[data-palette='zcode'].dark 兜底 = 原版深色。
+ * 顶层规则只有两种合法护栏（themePaletteScope.test.ts 钉住）：
  *   - html[data-palette='zcode']…（ZCode 令牌与工作台内修补）
  *   - body .agent-ws …（与色板无关、但只在工作台根节点内生效的修补）
- * 工作台以外的页面既没有 data-palette、也没有 .agent-ws，所以这些规则一条都不生效。
- *
- * 组合规则（特异性从低到高）：:root → html.dark → html[data-palette='zcode'] → html[data-palette='zcode'].dark。
+ * 组合规则（特异性从低到高）：:root → html.dark → html[data-palette='zcode'] → html[data-palette='zcode'].dark
+ *   → html[data-palette='zcode'][data-ws-theme='…']（属性块排在基块之后，同特异性时后者胜）。
  * 本文件在 index.scss 里排在 theme-framed.scss 之后、dcs-ui-kit.scss 之前。
+ *
+ * 令牌对比度口径（agentWorkspaceContrast.test.ts 钉死）：
+ *   --app-muted / --app-faint / --el-text-color-placeholder / --color-foreground-subtlest / --app-side-faint
+ *   在对应卡片 / 画布 / 凸起 / 选中底上 ≥ 4.5:1；相邻两档亮度比 ≥ 1.1。
+ *   注：原版浅/深与方案二的最淡档按此口径抬过（原版 --app-side-faint #666→#626262、
+ *   --color-foreground-subtlest 由 40%/30% 透明改为不透明可读值、原版深色 --color-foreground-subtle 0.6→0.66
+ *   以压住 --app-raised；方案二 subtlest 由 42% 透明改为 #5c554b，并补齐 --brand-ink / --el-mask-color /
+ *   --el-table-row-hover-bg-color 三个与其它主题同集的 EP 映射；提示条按 C6 收成安静细条）。
+ *
+ * 字号 / 列宽契约（D 席首页消费，只在这里定义）：
+ *   --ws-home-title-size：orig-light 34px / orig-dark 34px / scheme-1 34px / scheme-2 30px / scheme-3 28px
+ *   --ws-home-col-max：   orig-light 672px / orig-dark 672px / scheme-1 720px / scheme-2 720px / scheme-3 720px
  */
 
-/* ============================ ZCode · 浅色 ============================ */
+/* ============================ 原版 · 浅色（默认 / orig-light 兜底基块） ============================ */
 html[data-palette='zcode'] {
   color-scheme: light;
+  --ws-home-title-size: 34px;
+  --ws-home-col-max: 672px;
+  --brand-ink: #111418;
 
-  /* 外框 / 画布 / 侧栏 —— 方案二「纸墨暖白」（2026-12-25 设计板 Q1 拍板） */
-  --app-frame: #efebe4;
-  --app-sheet-bg: #fbfaf7;
-  --app-ground: #f6f4ef;
+  /* 外框 / 画布 / 侧栏（df8f7d1d 原版冷灰白） */
+  --app-frame: #ececee;
+  --app-sheet-bg: #ffffff;
+  --app-ground: #f8f8f8;
   --app-surface: #ffffff;
-  --app-raised: #fbfaf7;
-  --app-active: #e3dccf;
-  --app-border: #e6e0d5;
-  --app-rule: #ece7de;
-  --app-table-rule: #f0ece5;
-  --app-control: #d8d1c4;
-  --app-text: #171614;
-  /* 三档文字在卡片底 / 表面底 / 选中底上都 ≥4.5:1 且相邻亮度拉开 ≥1.1（contrast 测试钉死） */
-  --app-muted: #473f37;
-  --app-faint: #534c42;
+  --app-raised: #f0f0f0;
+  --app-active: #e9e9e9;
+  --app-border: rgba(13, 13, 13, 0.1);
+  --app-rule: rgba(13, 13, 13, 0.1);
+  --app-table-rule: rgba(13, 13, 13, 0.06);
+  --app-control: rgba(13, 13, 13, 0.15);
+  --app-text: #171717;
+  --app-muted: #484848;
+  --app-faint: #5a5a5a;
 
-  /* 动作色 = 墨色（纸墨的墨，不是纯黑） */
-  --app-accent: #171614;
-  --app-accent-soft: #eee9df;
-  --app-primary: #171614;
+  /* 动作色 = 文字色（ZCode 品牌黑 / 反白）；交互蓝只留给 ask/progress */
+  --app-accent: #171717;
+  --app-accent-soft: #ebebeb;
+  --app-primary: #000000;
   --app-primary-ink: #ffffff;
-  --app-primary-hover: #2c2924;
-  --app-primary-active: #3b3630;
+  --app-primary-hover: #262626;
+  --app-primary-active: #333333;
 
-  --app-chart-1: #3e6a7a;
-  --app-chart-2: #4c7a58;
-  --app-chart-3: #8a6b9c;
-  --app-fab: #171614;
+  --app-chart-1: #0b7fff;
+  --app-chart-2: #1e8a3e;
+  --app-chart-3: #9e77ed;
+  --app-fab: #171717;
   --app-fab-fg: #ffffff;
   --app-fab-border: transparent;
 
-  --app-shell: #efebe4;
-  --app-side-text: #3f3932;
-  --app-side-faint: #635c52;
-  --app-side-hover: #e7e1d6;
-  --app-side-active-bg: #e3dccf;
-  --app-side-active-text: #171614;
-  --app-side-active-bar: #171614;
+  --app-shell: #ececee;
+  --app-side-text: #3d3d3d;
+  --app-side-faint: #626262;
+  --app-side-hover: #e2e2e4;
+  --app-side-active-bg: #dedee0;
+  --app-side-active-text: #171717;
+  --app-side-active-bar: #171717;
 
-  --app-mark-bg: #171614;
+  --app-mark-bg: #171717;
   --app-mark-fg: #ffffff;
-  --app-ava: #b3aa9c;
+  --app-ava: #a3a3a3;
 
-  /* 暖色语义：琥珀 / 米纸 */
-  --app-warm-bg: #fbf4e6;
-  --app-warm-bg-top: #fdf8ee;
-  --app-warm-border: #efe0c4;
-  --app-warm-rule: #f5e9d3;
-  --app-warm-done-bg: #edf5ef;
-  --app-warm-done-border: #c5dccb;
-  --app-warm-ink: #b45309;
-  --app-warm-hover: #f6ead2;
+  /* 暖色卡片语义迁到 ZCode warning surface（保持变量名兼容） */
+  --app-warm-bg: #fdf1e3;
+  --app-warm-bg-top: #fff7ed;
+  --app-warm-border: #f3cfa2;
+  --app-warm-rule: #f6dfc6;
+  --app-warm-done-bg: #eaf7ee;
+  --app-warm-done-border: #b7e0c2;
+  --app-warm-ink: #914e00;
+  --app-warm-hover: #fae8d3;
 
-  --color-background: #f6f4ef;
-  --color-background-win-alt: #efebe4;
-  --color-border: #e6e0d5;
-  --color-border-hover: #d8d1c4;
-  --color-hover: rgba(23, 22, 20, 0.05);
-  --color-selected: rgba(23, 22, 20, 0.07);
-  --color-surface: rgba(23, 22, 20, 0.03);
-  --color-surface-hover: rgba(23, 22, 20, 0.05);
-  --color-user-message-bubble: rgba(23, 22, 20, 0.05);
+  /* ZCode 原始语义令牌（组件直接消费） */
+  --color-background: #f8f8f8;
+  --color-background-win-alt: #ececee;
+  --color-border: rgba(13, 13, 13, 0.1);
+  --color-border-hover: rgba(13, 13, 13, 0.15);
+  --color-hover: rgba(13, 13, 13, 0.05);
+  --color-selected: rgba(13, 13, 13, 0.05);
+  --color-surface: rgba(13, 13, 13, 0.03);
+  --color-surface-hover: rgba(13, 13, 13, 0.05);
+  --color-user-message-bubble: rgba(13, 13, 13, 0.05);
   --color-card: #ffffff;
   --color-input: #ffffff;
   --color-popover: #ffffff;
   --color-menu: #ffffff;
-  --color-menu-hover: #f6f4ef;
-  --color-tooltip: #171614;
-  --color-tooltip-foreground: #faf8f4;
+  --color-menu-hover: #f0f0f0;
+  --color-tooltip: #f0f0f0;
+  --color-tooltip-foreground: #0d0d0d;
   --color-header: #ffffff;
   --color-panel: #ffffff;
-  --color-sidebar: #efebe4;
-  --color-tag: #f0ece3;
-  --color-primary: #171614;
+  --color-sidebar: #f0f0f0;
+  --color-tag: #e6e6e6;
+  --color-primary: #000000;
   --color-primary-foreground: #ffffff;
-  --color-secondary: #ebe6dc;
-  --color-foreground: #171614;
-  --color-foreground-subtle: rgba(23, 22, 20, 0.68);
-  --color-foreground-subtlest: rgba(23, 22, 20, 0.42);
-  --color-remote-foreground-muted: #5c554b;
-  --color-success: #166b32;
+  --color-secondary: #e6e6e6;
+  --color-foreground: #171717;
+  --color-foreground-subtle: rgba(23, 23, 23, 0.7);
+  --color-foreground-subtlest: #676767;
+  --color-remote-foreground-muted: #595959;
+  --color-success: #1e8a3e;
   --color-success-surface: #eaf7ee;
   --color-success-surface-foreground: #166b32;
-  --color-warning: #914e00;
+  --color-warning: #e07b00;
   --color-warning-foreground: #ffffff;
-  --color-warning-surface: #fbf4e6;
+  --color-warning-surface: rgba(224, 123, 0, 0.12);
   --color-warning-surface-foreground: #914e00;
-  --color-destructive: #b42020;
+  --color-destructive: #e03131;
   --color-destructive-foreground: #ffffff;
-  --color-destructive-surface: #fbeaea;
+  --color-destructive-surface: rgba(224, 49, 49, 0.1);
   --color-destructive-surface-foreground: #b42020;
-  --color-usage-chart-1: #3e6a7a;
-  --color-accent: #fbf4e6;
-  --color-ask-surface: #fbf4e6;
-  --color-ask-foreground: #914e00;
-  --color-progress-surface: #f3efe8;
-  --color-progress-surface-foreground: #473f37;
-  --shadow-composer-soft: 0 1px 3px rgb(23 22 20 / 5%), 0 6px 18px rgb(23 22 20 / 5%);
-  --shadow-status-panel: 0 4px 20px rgb(23 22 20 / 8%);
-  /* 共享组件（Composer）在旧会话页走回退值，工作台用纸墨口径 */
+  --color-usage-chart-1: #0b7fff;
+  --color-accent: #ebf4ff;
+  --color-ask-surface: #ebf4ff;
+  --color-ask-foreground: #0066dd;
+  --color-progress-surface: #ebf4ff;
+  --color-progress-surface-foreground: #0066dd;
+  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
+  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 8%);
   --composer-border-w: 0.5px;
   --color-chip-bg: transparent;
   --color-chip-fg: var(--color-foreground-subtle);
@@ -139,7 +155,7 @@ html[data-palette='zcode'] {
   --el-text-color-primary: var(--app-text);
   --el-text-color-regular: var(--app-muted);
   --el-text-color-secondary: var(--app-faint);
-  --el-text-color-placeholder: #5c554b;
+  --el-text-color-placeholder: #676767;
   --el-input-text-color: var(--app-text);
   --el-border-color: var(--app-border);
   --el-border-color-light: var(--app-border);
@@ -149,6 +165,8 @@ html[data-palette='zcode'] {
   --el-fill-color-light: var(--app-ground);
   --el-fill-color-lighter: var(--app-ground);
   --el-fill-color-blank: var(--app-surface);
+  --el-mask-color: rgba(0, 0, 0, 0.72);
+  --el-table-row-hover-bg-color: var(--app-raised);
   --el-color-white: #ffffff;
 
   /* 成功 / 警告 / 危险 / 信息：阶梯方向与对比度由测试钉死 */
@@ -188,116 +206,119 @@ html[data-palette='zcode'] {
   --el-color-error-light-9: var(--el-color-danger-light-9);
   --el-color-error-dark-2: var(--el-color-danger-dark-2);
 
-  /* 主色 = 纸墨黑；阶梯向纸色过渡 */
-  --el-color-primary: #171614;
-  --el-color-primary-light-3: #4b453d;
-  --el-color-primary-light-5: #756e63;
-  --el-color-primary-light-7: #b0a99e;
-  --el-color-primary-light-8: #d2cbc0;
-  --el-color-primary-light-9: #ece6dc;
-  --el-color-primary-dark-2: #2c2924;
+  /* 主色 = ZCode brand 黑；阶梯向白过渡（浅底 / 描边） */
+  --el-color-primary: #000000;
+  --el-color-primary-light-3: #525252;
+  --el-color-primary-light-5: #7a7a7a;
+  --el-color-primary-light-7: #b3b3b3;
+  --el-color-primary-light-8: #d1d1d1;
+  --el-color-primary-light-9: #f0f0f0;
+  --el-color-primary-dark-2: #1a1a1a;
 }
 
+/* ============================ 原版 · 深色（运行期仅 orig-dark 带 html.dark；.dark 兜底基块） ============================ */
 html[data-palette='zcode'].dark {
   color-scheme: dark;
+  --ws-home-title-size: 34px;
+  --ws-home-col-max: 672px;
   /* 品牌标深底用奶油白，与 html.dark 同值（2026-12-20 Logo 重做 Q2-1） */
   --brand-ink: #f7f3e8;
 
-  --app-frame: #171614;
-  --app-sheet-bg: #171614;
-  --app-ground: #111110;
-  --app-surface: #1c1b19;
-  --app-raised: #25231f;
-  --app-active: #2c2a25;
-  --app-border: #302d28;
-  --app-rule: #2a2723;
-  --app-table-rule: #25231f;
-  --app-control: #3a3732;
-  --app-text: #f2efe9;
-  --app-muted: #d2ccc0;
-  --app-faint: #b1aa9e;
+  --app-frame: #2b2b2b;
+  --app-sheet-bg: #2b2b2b;
+  --app-ground: #161616;
+  --app-surface: #2b2b2b;
+  --app-raised: #363636;
+  --app-active: #2d2d2d;
+  --app-border: rgba(255, 255, 255, 0.1);
+  --app-rule: rgba(255, 255, 255, 0.1);
+  --app-table-rule: rgba(255, 255, 255, 0.06);
+  --app-control: rgba(255, 255, 255, 0.15);
+  --app-text: #f5f5f5;
+  --app-muted: #b3b3b3;
+  --app-faint: #a3a3a3;
 
-  --app-accent: #f2efe9;
-  --app-accent-soft: #2c2a25;
-  --app-primary: #f2efe9;
-  --app-primary-ink: #171614;
-  --app-primary-hover: #d8d4cb;
-  --app-primary-active: #c4beb2;
+  --app-accent: #f5f5f5;
+  --app-accent-soft: #363636;
+  --app-primary: #ffffff;
+  --app-primary-ink: #000000;
+  --app-primary-hover: #e6e6e6;
+  --app-primary-active: #cccccc;
 
-  --app-chart-1: #6f9dbb;
-  --app-chart-2: #7fb48f;
-  --app-chart-3: #b297c4;
-  --app-fab: #f2efe9;
-  --app-fab-fg: #171614;
+  --app-chart-1: #4099ff;
+  --app-chart-2: #46bf72;
+  --app-chart-3: #7b5ce5;
+  --app-fab: #f5f5f5;
+  --app-fab-fg: #161616;
   --app-fab-border: transparent;
 
-  --app-shell: #171614;
-  --app-side-text: #d8d2c6;
-  --app-side-faint: #b1aa9e;
-  --app-side-hover: #24221e;
-  --app-side-active-bg: #2c2a25;
-  --app-side-active-text: #f2efe9;
-  --app-side-active-bar: #f2efe9;
+  --app-shell: #2b2b2b;
+  --app-side-text: #d4d4d4;
+  --app-side-faint: #a3a3a3;
+  --app-side-hover: #363636;
+  --app-side-active-bg: #3a3a3a;
+  --app-side-active-text: #f5f5f5;
+  --app-side-active-bar: #f5f5f5;
 
-  --app-mark-bg: #f2efe9;
-  --app-mark-fg: #171614;
-  --app-ava: #7a7469;
+  --app-mark-bg: #f5f5f5;
+  --app-mark-fg: #161616;
+  --app-ava: #6b6b6b;
 
-  --app-warm-bg: #2a2114;
-  --app-warm-bg-top: #312618;
-  --app-warm-border: #54401f;
-  --app-warm-rule: #3e311c;
-  --app-warm-done-bg: #18281d;
-  --app-warm-done-border: #2d4a35;
-  --app-warm-ink: #f0a44b;
-  --app-warm-hover: #332817;
+  --app-warm-bg: #3a2f25;
+  --app-warm-bg-top: #403327;
+  --app-warm-border: #6b4a2c;
+  --app-warm-rule: #4d3a28;
+  --app-warm-done-bg: #1f3327;
+  --app-warm-done-border: #2f5a3d;
+  --app-warm-ink: #ffa159;
+  --app-warm-hover: #453425;
 
-  --color-background: #111110;
-  --color-background-win-alt: #171614;
-  --color-border: #302d28;
-  --color-border-hover: #3a3732;
-  --color-hover: rgba(242, 239, 233, 0.05);
-  --color-selected: rgba(242, 239, 233, 0.1);
-  --color-surface: rgba(242, 239, 233, 0.05);
-  --color-surface-hover: rgba(242, 239, 233, 0.1);
-  --color-user-message-bubble: rgba(242, 239, 233, 0.08);
-  --color-card: #1c1b19;
-  --color-input: #1c1b19;
-  --color-popover: #1c1b19;
-  --color-menu: #1c1b19;
-  --color-menu-hover: #25231f;
-  --color-tooltip: #25231f;
-  --color-tooltip-foreground: #f2efe9;
-  --color-header: #171614;
-  --color-panel: #1c1b19;
-  --color-sidebar: #171614;
-  --color-tag: #2c2a25;
-  --color-primary: #f2efe9;
-  --color-primary-foreground: #171614;
-  --color-secondary: #2c2a25;
-  --color-foreground: #f2efe9;
-  --color-foreground-subtle: rgba(242, 239, 233, 0.68);
-  --color-foreground-subtlest: rgba(242, 239, 233, 0.38);
-  --color-remote-foreground-muted: #b1aa9e;
-  --color-success: #7ec08f;
-  --color-success-surface: rgba(126, 192, 143, 0.16);
-  --color-success-surface-foreground: #9ad6a8;
-  --color-warning: #f0a44b;
-  --color-warning-foreground: #171614;
-  --color-warning-surface: rgba(240, 164, 75, 0.16);
-  --color-warning-surface-foreground: #f3b56f;
-  --color-destructive: #f08a7a;
-  --color-destructive-foreground: #171614;
-  --color-destructive-surface: rgba(240, 138, 122, 0.16);
-  --color-destructive-surface-foreground: #f6a99d;
-  --color-usage-chart-1: #6f9dbb;
-  --color-accent: #2a2114;
-  --color-ask-surface: #2a2114;
-  --color-ask-foreground: #f0a44b;
-  --color-progress-surface: rgba(111, 157, 187, 0.16);
-  --color-progress-surface-foreground: #9cc4de;
+  --color-background: #161616;
+  --color-background-win-alt: #2b2b2b;
+  --color-border: rgba(255, 255, 255, 0.1);
+  --color-border-hover: rgba(255, 255, 255, 0.15);
+  --color-hover: rgba(255, 255, 255, 0.05);
+  --color-selected: rgba(255, 255, 255, 0.1);
+  --color-surface: rgba(255, 255, 255, 0.05);
+  --color-surface-hover: rgba(255, 255, 255, 0.1);
+  --color-user-message-bubble: rgba(255, 255, 255, 0.08);
+  --color-card: #2b2b2b;
+  --color-input: #2b2b2b;
+  --color-popover: #2b2b2b;
+  --color-menu: #2b2b2b;
+  --color-menu-hover: #363636;
+  --color-tooltip: #2b2b2b;
+  --color-tooltip-foreground: #f8f8f8;
+  --color-header: #202020;
+  --color-panel: #202020;
+  --color-sidebar: #161616;
+  --color-tag: #363636;
+  --color-primary: #ffffff;
+  --color-primary-foreground: #000000;
+  --color-secondary: #363636;
+  --color-foreground: #f5f5f5;
+  --color-foreground-subtle: rgba(212, 212, 212, 0.66);
+  --color-foreground-subtlest: #adadad;
+  --color-remote-foreground-muted: #b3b3b3;
+  --color-success: #46bf72;
+  --color-success-surface: rgba(70, 191, 114, 0.16);
+  --color-success-surface-foreground: #87d9a4;
+  --color-warning: #ff8a30;
+  --color-warning-foreground: #000000;
+  --color-warning-surface: rgba(255, 138, 48, 0.16);
+  --color-warning-surface-foreground: #ffa159;
+  --color-destructive: #ff5c5c;
+  --color-destructive-foreground: #000000;
+  --color-destructive-surface: rgba(255, 92, 92, 0.16);
+  --color-destructive-surface-foreground: #ff8585;
+  --color-usage-chart-1: #4099ff;
+  --color-accent: #001d3d;
+  --color-ask-surface: #001d3d;
+  --color-ask-foreground: #80beff;
+  --color-progress-surface: rgba(70, 130, 240, 0.16);
+  --color-progress-surface-foreground: #80beff;
   --shadow-composer-soft: 0 0 #0000;
-  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 24%);
+  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 8%);
   --composer-border-w: 0.5px;
   --color-chip-bg: transparent;
   --color-chip-fg: var(--color-foreground-subtle);
@@ -319,7 +340,7 @@ html[data-palette='zcode'].dark {
   --el-text-color-primary: var(--app-text);
   --el-text-color-regular: var(--app-muted);
   --el-text-color-secondary: var(--app-faint);
-  --el-text-color-placeholder: #bcb5a9;
+  --el-text-color-placeholder: #adadad;
   --el-input-text-color: var(--app-text);
   --el-border-color: var(--app-border);
   --el-border-color-light: var(--app-border);
@@ -369,19 +390,1005 @@ html[data-palette='zcode'].dark {
   --el-color-error-light-9: var(--el-color-danger-light-9);
   --el-color-error-dark-2: var(--el-color-danger-dark-2);
 
-  /* 主色 = 纸墨白；阶梯向墨色过渡 */
-  --el-color-primary: #f2efe9;
-  --el-color-primary-light-3: #b6b0a5;
-  --el-color-primary-light-5: #817b70;
-  --el-color-primary-light-7: #4d4941;
-  --el-color-primary-light-8: #3a3732;
-  --el-color-primary-light-9: #2e2b26;
-  --el-color-primary-dark-2: #d8d4cb;
+  /* 主色 = ZCode brand 白；阶梯向黑压（暗底 / 描边） */
+  --el-color-primary: #ffffff;
+  --el-color-primary-light-3: #b3b3b3;
+  --el-color-primary-light-5: #7a7a7a;
+  --el-color-primary-light-7: #4d4d4d;
+  --el-color-primary-light-8: #3d3d3d;
+  --el-color-primary-light-9: #333333;
+  --el-color-primary-dark-2: #e6e6e6;
+}
+
+/* ============================ 主题属性块 · 原版浅色（orig-light，与兜底基块同值） ============================ */
+html[data-palette='zcode'][data-ws-theme='orig-light'] {
+  color-scheme: light;
+  --ws-home-title-size: 34px;
+  --ws-home-col-max: 672px;
+  --brand-ink: #111418;
+
+  --app-frame: #ececee;
+  --app-sheet-bg: #ffffff;
+  --app-ground: #f8f8f8;
+  --app-surface: #ffffff;
+  --app-raised: #f0f0f0;
+  --app-active: #e9e9e9;
+  --app-border: rgba(13, 13, 13, 0.1);
+  --app-rule: rgba(13, 13, 13, 0.1);
+  --app-table-rule: rgba(13, 13, 13, 0.06);
+  --app-control: rgba(13, 13, 13, 0.15);
+  --app-text: #171717;
+  --app-muted: #484848;
+  --app-faint: #5a5a5a;
+
+  --app-accent: #171717;
+  --app-accent-soft: #ebebeb;
+  --app-primary: #000000;
+  --app-primary-ink: #ffffff;
+  --app-primary-hover: #262626;
+  --app-primary-active: #333333;
+
+  --app-chart-1: #0b7fff;
+  --app-chart-2: #1e8a3e;
+  --app-chart-3: #9e77ed;
+  --app-fab: #171717;
+  --app-fab-fg: #ffffff;
+  --app-fab-border: transparent;
+
+  --app-shell: #ececee;
+  --app-side-text: #3d3d3d;
+  --app-side-faint: #626262;
+  --app-side-hover: #e2e2e4;
+  --app-side-active-bg: #dedee0;
+  --app-side-active-text: #171717;
+  --app-side-active-bar: #171717;
+
+  --app-mark-bg: #171717;
+  --app-mark-fg: #ffffff;
+  --app-ava: #a3a3a3;
+
+  --app-warm-bg: #fdf1e3;
+  --app-warm-bg-top: #fff7ed;
+  --app-warm-border: #f3cfa2;
+  --app-warm-rule: #f6dfc6;
+  --app-warm-done-bg: #eaf7ee;
+  --app-warm-done-border: #b7e0c2;
+  --app-warm-ink: #914e00;
+  --app-warm-hover: #fae8d3;
+
+  --color-background: #f8f8f8;
+  --color-background-win-alt: #ececee;
+  --color-border: rgba(13, 13, 13, 0.1);
+  --color-border-hover: rgba(13, 13, 13, 0.15);
+  --color-hover: rgba(13, 13, 13, 0.05);
+  --color-selected: rgba(13, 13, 13, 0.05);
+  --color-surface: rgba(13, 13, 13, 0.03);
+  --color-surface-hover: rgba(13, 13, 13, 0.05);
+  --color-user-message-bubble: rgba(13, 13, 13, 0.05);
+  --color-card: #ffffff;
+  --color-input: #ffffff;
+  --color-popover: #ffffff;
+  --color-menu: #ffffff;
+  --color-menu-hover: #f0f0f0;
+  --color-tooltip: #f0f0f0;
+  --color-tooltip-foreground: #0d0d0d;
+  --color-header: #ffffff;
+  --color-panel: #ffffff;
+  --color-sidebar: #f0f0f0;
+  --color-tag: #e6e6e6;
+  --color-primary: #000000;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #e6e6e6;
+  --color-foreground: #171717;
+  --color-foreground-subtle: rgba(23, 23, 23, 0.7);
+  --color-foreground-subtlest: #676767;
+  --color-remote-foreground-muted: #595959;
+  --color-success: #1e8a3e;
+  --color-success-surface: #eaf7ee;
+  --color-success-surface-foreground: #166b32;
+  --color-warning: #e07b00;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: rgba(224, 123, 0, 0.12);
+  --color-warning-surface-foreground: #914e00;
+  --color-destructive: #e03131;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-surface: rgba(224, 49, 49, 0.1);
+  --color-destructive-surface-foreground: #b42020;
+  --color-usage-chart-1: #0b7fff;
+  --color-accent: #ebf4ff;
+  --color-ask-surface: #ebf4ff;
+  --color-ask-foreground: #0066dd;
+  --color-progress-surface: #ebf4ff;
+  --color-progress-surface-foreground: #0066dd;
+  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
+  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 8%);
+  --composer-border-w: 0.5px;
+  --color-chip-bg: transparent;
+  --color-chip-fg: var(--color-foreground-subtle);
+  --color-chip-border: var(--color-border);
+  --color-chip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-chip-hover-fg: var(--color-foreground);
+  --color-chip-hover-border: var(--color-border-hover);
+  --color-fchip-bg: transparent;
+  --color-fchip-fg: var(--color-foreground-subtle);
+  --color-fchip-border: var(--color-border);
+  --color-fchip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-fchip-hover-fg: var(--color-foreground);
+  --color-fchip-hover-border: var(--color-border-hover);
+  --user-bubble-border: none;
+
+  --el-bg-color-page: var(--app-ground);
+  --el-bg-color: var(--app-surface);
+  --el-bg-color-overlay: var(--app-surface);
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-muted);
+  --el-text-color-secondary: var(--app-faint);
+  --el-text-color-placeholder: #676767;
+  --el-input-text-color: var(--app-text);
+  --el-border-color: var(--app-border);
+  --el-border-color-light: var(--app-border);
+  --el-border-color-lighter: var(--app-rule);
+  --el-border-color-extra-light: var(--app-rule);
+  --el-fill-color: var(--app-raised);
+  --el-fill-color-light: var(--app-ground);
+  --el-fill-color-lighter: var(--app-ground);
+  --el-fill-color-blank: var(--app-surface);
+  --el-mask-color: rgba(0, 0, 0, 0.72);
+  --el-table-row-hover-bg-color: var(--app-raised);
+  --el-color-white: #ffffff;
+
+  --el-color-success: #166b32;
+  --el-color-success-light-3: #5a9a6c;
+  --el-color-success-light-5: #8bb899;
+  --el-color-success-light-7: #bcd5c4;
+  --el-color-success-light-8: #d5e4da;
+  --el-color-success-light-9: #eaf7ee;
+  --el-color-success-dark-2: #0f4d24;
+  --el-color-warning: #914e00;
+  --el-color-warning-light-3: #b47b3d;
+  --el-color-warning-light-5: #cba06f;
+  --el-color-warning-light-7: #e0c4a3;
+  --el-color-warning-light-8: #ebd7c0;
+  --el-color-warning-light-9: #fdf1e3;
+  --el-color-warning-dark-2: #6e3b00;
+  --el-color-danger: #b42020;
+  --el-color-danger-light-3: #cb5a5a;
+  --el-color-danger-light-5: #d98a8a;
+  --el-color-danger-light-7: #e7b8b8;
+  --el-color-danger-light-8: #efd0d0;
+  --el-color-danger-light-9: #fbeaea;
+  --el-color-danger-dark-2: #8c1818;
+  --el-color-info: #595959;
+  --el-color-info-light-3: #8a8a8a;
+  --el-color-info-light-5: #a8a8a8;
+  --el-color-info-light-7: #c7c7c7;
+  --el-color-info-light-8: #d9d9d9;
+  --el-color-info-light-9: #f0f0f0;
+  --el-color-info-dark-2: #404040;
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
+
+  --el-color-primary: #000000;
+  --el-color-primary-light-3: #525252;
+  --el-color-primary-light-5: #7a7a7a;
+  --el-color-primary-light-7: #b3b3b3;
+  --el-color-primary-light-8: #d1d1d1;
+  --el-color-primary-light-9: #f0f0f0;
+  --el-color-primary-dark-2: #1a1a1a;
+}
+
+/* ============================ 主题属性块 · 原版深色（orig-dark，仅该主题运行期带 html.dark） ============================ */
+html[data-palette='zcode'][data-ws-theme='orig-dark'] {
+  color-scheme: dark;
+  --ws-home-title-size: 34px;
+  --ws-home-col-max: 672px;
+  --brand-ink: #f7f3e8;
+
+  --app-frame: #2b2b2b;
+  --app-sheet-bg: #2b2b2b;
+  --app-ground: #161616;
+  --app-surface: #2b2b2b;
+  --app-raised: #363636;
+  --app-active: #2d2d2d;
+  --app-border: rgba(255, 255, 255, 0.1);
+  --app-rule: rgba(255, 255, 255, 0.1);
+  --app-table-rule: rgba(255, 255, 255, 0.06);
+  --app-control: rgba(255, 255, 255, 0.15);
+  --app-text: #f5f5f5;
+  --app-muted: #b3b3b3;
+  --app-faint: #a3a3a3;
+
+  --app-accent: #f5f5f5;
+  --app-accent-soft: #363636;
+  --app-primary: #ffffff;
+  --app-primary-ink: #000000;
+  --app-primary-hover: #e6e6e6;
+  --app-primary-active: #cccccc;
+
+  --app-chart-1: #4099ff;
+  --app-chart-2: #46bf72;
+  --app-chart-3: #7b5ce5;
+  --app-fab: #f5f5f5;
+  --app-fab-fg: #161616;
+  --app-fab-border: transparent;
+
+  --app-shell: #2b2b2b;
+  --app-side-text: #d4d4d4;
+  --app-side-faint: #a3a3a3;
+  --app-side-hover: #363636;
+  --app-side-active-bg: #3a3a3a;
+  --app-side-active-text: #f5f5f5;
+  --app-side-active-bar: #f5f5f5;
+
+  --app-mark-bg: #f5f5f5;
+  --app-mark-fg: #161616;
+  --app-ava: #6b6b6b;
+
+  --app-warm-bg: #3a2f25;
+  --app-warm-bg-top: #403327;
+  --app-warm-border: #6b4a2c;
+  --app-warm-rule: #4d3a28;
+  --app-warm-done-bg: #1f3327;
+  --app-warm-done-border: #2f5a3d;
+  --app-warm-ink: #ffa159;
+  --app-warm-hover: #453425;
+
+  --color-background: #161616;
+  --color-background-win-alt: #2b2b2b;
+  --color-border: rgba(255, 255, 255, 0.1);
+  --color-border-hover: rgba(255, 255, 255, 0.15);
+  --color-hover: rgba(255, 255, 255, 0.05);
+  --color-selected: rgba(255, 255, 255, 0.1);
+  --color-surface: rgba(255, 255, 255, 0.05);
+  --color-surface-hover: rgba(255, 255, 255, 0.1);
+  --color-user-message-bubble: rgba(255, 255, 255, 0.08);
+  --color-card: #2b2b2b;
+  --color-input: #2b2b2b;
+  --color-popover: #2b2b2b;
+  --color-menu: #2b2b2b;
+  --color-menu-hover: #363636;
+  --color-tooltip: #2b2b2b;
+  --color-tooltip-foreground: #f8f8f8;
+  --color-header: #202020;
+  --color-panel: #202020;
+  --color-sidebar: #161616;
+  --color-tag: #363636;
+  --color-primary: #ffffff;
+  --color-primary-foreground: #000000;
+  --color-secondary: #363636;
+  --color-foreground: #f5f5f5;
+  --color-foreground-subtle: rgba(212, 212, 212, 0.66);
+  --color-foreground-subtlest: #adadad;
+  --color-remote-foreground-muted: #b3b3b3;
+  --color-success: #46bf72;
+  --color-success-surface: rgba(70, 191, 114, 0.16);
+  --color-success-surface-foreground: #87d9a4;
+  --color-warning: #ff8a30;
+  --color-warning-foreground: #000000;
+  --color-warning-surface: rgba(255, 138, 48, 0.16);
+  --color-warning-surface-foreground: #ffa159;
+  --color-destructive: #ff5c5c;
+  --color-destructive-foreground: #000000;
+  --color-destructive-surface: rgba(255, 92, 92, 0.16);
+  --color-destructive-surface-foreground: #ff8585;
+  --color-usage-chart-1: #4099ff;
+  --color-accent: #001d3d;
+  --color-ask-surface: #001d3d;
+  --color-ask-foreground: #80beff;
+  --color-progress-surface: rgba(70, 130, 240, 0.16);
+  --color-progress-surface-foreground: #80beff;
+  --shadow-composer-soft: 0 0 #0000;
+  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 8%);
+  --composer-border-w: 0.5px;
+  --color-chip-bg: transparent;
+  --color-chip-fg: var(--color-foreground-subtle);
+  --color-chip-border: var(--color-border);
+  --color-chip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-chip-hover-fg: var(--color-foreground);
+  --color-chip-hover-border: var(--color-border-hover);
+  --color-fchip-bg: transparent;
+  --color-fchip-fg: var(--color-foreground-subtle);
+  --color-fchip-border: var(--color-border);
+  --color-fchip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-fchip-hover-fg: var(--color-foreground);
+  --color-fchip-hover-border: var(--color-border-hover);
+  --user-bubble-border: none;
+
+  --el-bg-color-page: var(--app-ground);
+  --el-bg-color: var(--app-surface);
+  --el-bg-color-overlay: var(--app-surface);
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-muted);
+  --el-text-color-secondary: var(--app-faint);
+  --el-text-color-placeholder: #adadad;
+  --el-input-text-color: var(--app-text);
+  --el-border-color: var(--app-border);
+  --el-border-color-light: var(--app-border);
+  --el-border-color-lighter: var(--app-rule);
+  --el-border-color-extra-light: var(--app-rule);
+  --el-fill-color: var(--app-raised);
+  --el-fill-color-light: var(--app-ground);
+  --el-fill-color-lighter: var(--app-ground);
+  --el-fill-color-blank: var(--app-surface);
+  --el-mask-color: rgba(0, 0, 0, 0.72);
+  --el-table-row-hover-bg-color: var(--app-raised);
+  --el-color-white: #ffffff;
+
+  --el-color-success: #87d9a4;
+  --el-color-success-light-3: #5f9b72;
+  --el-color-success-light-5: #467257;
+  --el-color-success-light-7: #2f4f3b;
+  --el-color-success-light-8: #274333;
+  --el-color-success-light-9: #1f3327;
+  --el-color-success-dark-2: #a5e6bc;
+  --el-color-warning: #ffa159;
+  --el-color-warning-light-3: #b87843;
+  --el-color-warning-light-5: #865b35;
+  --el-color-warning-light-7: #5b4028;
+  --el-color-warning-light-8: #4a3523;
+  --el-color-warning-light-9: #3a2c1e;
+  --el-color-warning-dark-2: #ffb87d;
+  --el-color-danger: #ff8585;
+  --el-color-danger-light-3: #b56262;
+  --el-color-danger-light-5: #844b4b;
+  --el-color-danger-light-7: #5a3636;
+  --el-color-danger-light-8: #492e2e;
+  --el-color-danger-light-9: #3a2424;
+  --el-color-danger-dark-2: #ffa6a6;
+  --el-color-info: #b3b3b3;
+  --el-color-info-light-3: #858585;
+  --el-color-info-light-5: #646464;
+  --el-color-info-light-7: #4a4a4a;
+  --el-color-info-light-8: #3f3f3f;
+  --el-color-info-light-9: #333333;
+  --el-color-info-dark-2: #cccccc;
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
+
+  --el-color-primary: #ffffff;
+  --el-color-primary-light-3: #b3b3b3;
+  --el-color-primary-light-5: #7a7a7a;
+  --el-color-primary-light-7: #4d4d4d;
+  --el-color-primary-light-8: #3d3d3d;
+  --el-color-primary-light-9: #333333;
+  --el-color-primary-dark-2: #e6e6e6;
+}
+
+/* ============================ 主题属性块 · 方案一 原版优化（冷灰底 + 柔和分类色，theme-orig.css） ============================ */
+html[data-palette='zcode'][data-ws-theme='scheme-1'] {
+  color-scheme: light;
+  --ws-home-title-size: 34px;
+  --ws-home-col-max: 720px;
+  --brand-ink: #111418;
+
+  --app-frame: #edf0f6;
+  --app-sheet-bg: #ffffff;
+  --app-ground: #f3f5f9;
+  --app-surface: #ffffff;
+  --app-raised: #f7f9fc;
+  --app-active: #dfe6f1;
+  --app-border: #e0e5ee;
+  --app-rule: #e6eaf2;
+  --app-table-rule: #edf0f5;
+  --app-control: #ccd4e1;
+  --app-text: #141821;
+  --app-muted: #434d5e;
+  --app-faint: #546070;
+
+  --app-accent: #171614;
+  --app-accent-soft: #e9eef6;
+  --app-primary: #171614;
+  --app-primary-ink: #ffffff;
+  --app-primary-hover: #2c2924;
+  --app-primary-active: #3b3630;
+
+  --app-chart-1: #3f6b9e;
+  --app-chart-2: #3f7a5e;
+  --app-chart-3: #6b62a0;
+  --app-fab: #171614;
+  --app-fab-fg: #ffffff;
+  --app-fab-border: transparent;
+
+  --app-shell: #edf0f6;
+  --app-side-text: #2b3445;
+  --app-side-faint: #546070;
+  --app-side-hover: #e8edf5;
+  --app-side-active-bg: #dfe6f1;
+  --app-side-active-text: #141821;
+  --app-side-active-bar: #141821;
+
+  --app-mark-bg: #141821;
+  --app-mark-fg: #ffffff;
+  --app-ava: #a9b4c4;
+
+  --app-warm-bg: #fdf7ea;
+  --app-warm-bg-top: #fffbf3;
+  --app-warm-border: #f0e3ca;
+  --app-warm-rule: #f6ecd8;
+  --app-warm-done-bg: #ebf5ef;
+  --app-warm-done-border: #c3ddcd;
+  --app-warm-ink: #b45309;
+  --app-warm-hover: #f8eedb;
+
+  --color-background: #f3f5f9;
+  --color-background-win-alt: #edf0f6;
+  --color-border: #e0e5ee;
+  --color-border-hover: #ccd4e1;
+  --color-hover: rgba(20, 24, 33, 0.05);
+  --color-selected: rgba(20, 24, 33, 0.07);
+  --color-surface: rgba(20, 24, 33, 0.03);
+  --color-surface-hover: rgba(20, 24, 33, 0.05);
+  --color-user-message-bubble: rgba(20, 24, 33, 0.05);
+  --color-card: #ffffff;
+  --color-input: #ffffff;
+  --color-popover: #ffffff;
+  --color-menu: #ffffff;
+  --color-menu-hover: #f3f5f9;
+  --color-tooltip: #141821;
+  --color-tooltip-foreground: #f7f9fc;
+  --color-header: #ffffff;
+  --color-panel: #ffffff;
+  --color-sidebar: #edf0f6;
+  --color-tag: #eef1f7;
+  --color-primary: #171614;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #e9eef6;
+  --color-foreground: #141821;
+  --color-foreground-subtle: rgba(20, 24, 33, 0.68);
+  --color-foreground-subtlest: #5c6776;
+  --color-remote-foreground-muted: #546070;
+  --color-success: #166b32;
+  --color-success-surface: #eaf7ee;
+  --color-success-surface-foreground: #166b32;
+  --color-warning: #914e00;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: #fdf7ea;
+  --color-warning-surface-foreground: #914e00;
+  --color-destructive: #b42020;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-surface: #fbeaea;
+  --color-destructive-surface-foreground: #b42020;
+  --color-usage-chart-1: #3f6b9e;
+  --color-accent: #fdf7ea;
+  --color-ask-surface: #fdf7ea;
+  --color-ask-foreground: #914e00;
+  --color-progress-surface: #e9eef6;
+  --color-progress-surface-foreground: #434d5e;
+  --shadow-composer-soft: 0 1px 3px rgb(18 24 38 / 5%), 0 6px 18px rgb(18 24 38 / 6%);
+  --shadow-status-panel: 0 4px 20px rgb(18 24 38 / 10%);
+  --composer-border-w: 0.5px;
+  --color-chip-bg: transparent;
+  --color-chip-fg: var(--color-foreground-subtle);
+  --color-chip-border: var(--color-border);
+  --color-chip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-chip-hover-fg: var(--color-foreground);
+  --color-chip-hover-border: var(--color-border-hover);
+  --color-fchip-bg: transparent;
+  --color-fchip-fg: var(--color-foreground-subtle);
+  --color-fchip-border: var(--color-border);
+  --color-fchip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-fchip-hover-fg: var(--color-foreground);
+  --color-fchip-hover-border: var(--color-border-hover);
+  --user-bubble-border: none;
+
+  --el-bg-color-page: var(--app-ground);
+  --el-bg-color: var(--app-surface);
+  --el-bg-color-overlay: var(--app-surface);
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-muted);
+  --el-text-color-secondary: var(--app-faint);
+  --el-text-color-placeholder: #5c6776;
+  --el-input-text-color: var(--app-text);
+  --el-border-color: var(--app-border);
+  --el-border-color-light: var(--app-border);
+  --el-border-color-lighter: var(--app-rule);
+  --el-border-color-extra-light: var(--app-rule);
+  --el-fill-color: var(--app-raised);
+  --el-fill-color-light: var(--app-ground);
+  --el-fill-color-lighter: var(--app-ground);
+  --el-fill-color-blank: var(--app-surface);
+  --el-mask-color: rgba(0, 0, 0, 0.72);
+  --el-table-row-hover-bg-color: var(--app-raised);
+  --el-color-white: #ffffff;
+
+  --el-color-success: #166b32;
+  --el-color-success-light-3: #5a9a6c;
+  --el-color-success-light-5: #8bb899;
+  --el-color-success-light-7: #bcd5c4;
+  --el-color-success-light-8: #d5e4da;
+  --el-color-success-light-9: #eaf7ee;
+  --el-color-success-dark-2: #0f4d24;
+  --el-color-warning: #914e00;
+  --el-color-warning-light-3: #b47b3d;
+  --el-color-warning-light-5: #cba06f;
+  --el-color-warning-light-7: #e0c4a3;
+  --el-color-warning-light-8: #ebd7c0;
+  --el-color-warning-light-9: #fdf1e3;
+  --el-color-warning-dark-2: #6e3b00;
+  --el-color-danger: #b42020;
+  --el-color-danger-light-3: #cb5a5a;
+  --el-color-danger-light-5: #d98a8a;
+  --el-color-danger-light-7: #e7b8b8;
+  --el-color-danger-light-8: #efd0d0;
+  --el-color-danger-light-9: #fbeaea;
+  --el-color-danger-dark-2: #8c1818;
+  --el-color-info: #595959;
+  --el-color-info-light-3: #8a8a8a;
+  --el-color-info-light-5: #a8a8a8;
+  --el-color-info-light-7: #c7c7c7;
+  --el-color-info-light-8: #d9d9d9;
+  --el-color-info-light-9: #f0f0f0;
+  --el-color-info-dark-2: #404040;
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
+
+  --el-color-primary: #171614;
+  --el-color-primary-light-3: #474b52;
+  --el-color-primary-light-5: #72767e;
+  --el-color-primary-light-7: #adb1b8;
+  --el-color-primary-light-8: #ced2d9;
+  --el-color-primary-light-9: #e9edf3;
+  --el-color-primary-dark-2: #2c2924;
+}
+
+/* ============================ 主题属性块 · 方案二 纸墨暖白（以当前 master 为底；2026-12-26）
+   保留 master 纸墨主色；仅按全主题统一口径抬最淡档对比度、补齐 EP 映射令牌（见文件头注），不改主色。 ============================ */
+html[data-palette='zcode'][data-ws-theme='scheme-2'] {
+  color-scheme: light;
+  --ws-home-title-size: 30px;
+  --ws-home-col-max: 720px;
+  --brand-ink: #111418;
+
+  --app-frame: #efebe4;
+  --app-sheet-bg: #fbfaf7;
+  --app-ground: #f6f4ef;
+  --app-surface: #ffffff;
+  --app-raised: #fbfaf7;
+  --app-active: #e3dccf;
+  --app-border: #e6e0d5;
+  --app-rule: #ece7de;
+  --app-table-rule: #f0ece5;
+  --app-control: #d8d1c4;
+  --app-text: #171614;
+  --app-muted: #473f37;
+  --app-faint: #534c42;
+
+  --app-accent: #171614;
+  --app-accent-soft: #eee9df;
+  --app-primary: #171614;
+  --app-primary-ink: #ffffff;
+  --app-primary-hover: #2c2924;
+  --app-primary-active: #3b3630;
+
+  --app-chart-1: #3e6a7a;
+  --app-chart-2: #4c7a58;
+  --app-chart-3: #8a6b9c;
+  --app-fab: #171614;
+  --app-fab-fg: #ffffff;
+  --app-fab-border: transparent;
+
+  --app-shell: #efebe4;
+  --app-side-text: #3f3932;
+  --app-side-faint: #635c52;
+  --app-side-hover: #e7e1d6;
+  --app-side-active-bg: #e3dccf;
+  --app-side-active-text: #171614;
+  --app-side-active-bar: #171614;
+
+  --app-mark-bg: #171614;
+  --app-mark-fg: #ffffff;
+  --app-ava: #b3aa9c;
+
+  --app-warm-bg: #fbf4e6;
+  --app-warm-bg-top: #fdf8ee;
+  --app-warm-border: #efe0c4;
+  --app-warm-rule: #f5e9d3;
+  --app-warm-done-bg: #edf5ef;
+  --app-warm-done-border: #c5dccb;
+  --app-warm-ink: #b45309;
+  --app-warm-hover: #f6ead2;
+
+  --color-background: #f6f4ef;
+  --color-background-win-alt: #efebe4;
+  --color-border: #e6e0d5;
+  --color-border-hover: #d8d1c4;
+  --color-hover: rgba(23, 22, 20, 0.05);
+  --color-selected: rgba(23, 22, 20, 0.07);
+  --color-surface: rgba(23, 22, 20, 0.03);
+  --color-surface-hover: rgba(23, 22, 20, 0.05);
+  --color-user-message-bubble: rgba(23, 22, 20, 0.05);
+  --color-card: #ffffff;
+  --color-input: #ffffff;
+  --color-popover: #ffffff;
+  --color-menu: #ffffff;
+  --color-menu-hover: #f6f4ef;
+  --color-tooltip: #171614;
+  --color-tooltip-foreground: #faf8f4;
+  --color-header: #ffffff;
+  --color-panel: #ffffff;
+  --color-sidebar: #efebe4;
+  --color-tag: #f0ece3;
+  --color-primary: #171614;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #ebe6dc;
+  --color-foreground: #171614;
+  --color-foreground-subtle: rgba(23, 22, 20, 0.68);
+  --color-foreground-subtlest: #5c554b;
+  --color-remote-foreground-muted: #5c554b;
+  --color-success: #166b32;
+  --color-success-surface: #eaf7ee;
+  --color-success-surface-foreground: #166b32;
+  --color-warning: #914e00;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: #fbf4e6;
+  --color-warning-surface-foreground: #914e00;
+  --color-destructive: #b42020;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-surface: #fbeaea;
+  --color-destructive-surface-foreground: #b42020;
+  --color-usage-chart-1: #3e6a7a;
+  --color-accent: #fbf4e6;
+  --color-ask-surface: #fbf4e6;
+  --color-ask-foreground: #914e00;
+  --color-progress-surface: #f3efe8;
+  --color-progress-surface-foreground: #473f37;
+  --shadow-composer-soft: 0 1px 3px rgb(23 22 20 / 5%), 0 6px 18px rgb(23 22 20 / 5%);
+  --shadow-status-panel: 0 4px 20px rgb(23 22 20 / 8%);
+  --composer-border-w: 0.5px;
+  --color-chip-bg: transparent;
+  --color-chip-fg: var(--color-foreground-subtle);
+  --color-chip-border: var(--color-border);
+  --color-chip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-chip-hover-fg: var(--color-foreground);
+  --color-chip-hover-border: var(--color-border-hover);
+  --color-fchip-bg: transparent;
+  --color-fchip-fg: var(--color-foreground-subtle);
+  --color-fchip-border: var(--color-border);
+  --color-fchip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-fchip-hover-fg: var(--color-foreground);
+  --color-fchip-hover-border: var(--color-border-hover);
+  --user-bubble-border: none;
+
+  --el-bg-color-page: var(--app-ground);
+  --el-bg-color: var(--app-surface);
+  --el-bg-color-overlay: var(--app-surface);
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-muted);
+  --el-text-color-secondary: var(--app-faint);
+  --el-text-color-placeholder: #5c554b;
+  --el-input-text-color: var(--app-text);
+  --el-border-color: var(--app-border);
+  --el-border-color-light: var(--app-border);
+  --el-border-color-lighter: var(--app-rule);
+  --el-border-color-extra-light: var(--app-rule);
+  --el-fill-color: var(--app-raised);
+  --el-fill-color-light: var(--app-ground);
+  --el-fill-color-lighter: var(--app-ground);
+  --el-fill-color-blank: var(--app-surface);
+  --el-mask-color: rgba(0, 0, 0, 0.72);
+  --el-table-row-hover-bg-color: var(--app-raised);
+  --el-color-white: #ffffff;
+
+  --el-color-success: #166b32;
+  --el-color-success-light-3: #5a9a6c;
+  --el-color-success-light-5: #8bb899;
+  --el-color-success-light-7: #bcd5c4;
+  --el-color-success-light-8: #d5e4da;
+  --el-color-success-light-9: #eaf7ee;
+  --el-color-success-dark-2: #0f4d24;
+  --el-color-warning: #914e00;
+  --el-color-warning-light-3: #b47b3d;
+  --el-color-warning-light-5: #cba06f;
+  --el-color-warning-light-7: #e0c4a3;
+  --el-color-warning-light-8: #ebd7c0;
+  --el-color-warning-light-9: #fdf1e3;
+  --el-color-warning-dark-2: #6e3b00;
+  --el-color-danger: #b42020;
+  --el-color-danger-light-3: #cb5a5a;
+  --el-color-danger-light-5: #d98a8a;
+  --el-color-danger-light-7: #e7b8b8;
+  --el-color-danger-light-8: #efd0d0;
+  --el-color-danger-light-9: #fbeaea;
+  --el-color-danger-dark-2: #8c1818;
+  --el-color-info: #595959;
+  --el-color-info-light-3: #8a8a8a;
+  --el-color-info-light-5: #a8a8a8;
+  --el-color-info-light-7: #c7c7c7;
+  --el-color-info-light-8: #d9d9d9;
+  --el-color-info-light-9: #f0f0f0;
+  --el-color-info-dark-2: #404040;
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
+
+  --el-color-primary: #171614;
+  --el-color-primary-light-3: #4b453d;
+  --el-color-primary-light-5: #756e63;
+  --el-color-primary-light-7: #b0a99e;
+  --el-color-primary-light-8: #d2cbc0;
+  --el-color-primary-light-9: #ece6dc;
+  --el-color-primary-dark-2: #2c2924;
+}
+
+/* ============================ 主题属性块 · 方案三 冷白极简（纯白细线，theme-min.css） ============================ */
+html[data-palette='zcode'][data-ws-theme='scheme-3'] {
+  color-scheme: light;
+  --ws-home-title-size: 28px;
+  --ws-home-col-max: 720px;
+  --brand-ink: #111418;
+
+  --app-frame: #fbfbfb;
+  --app-sheet-bg: #ffffff;
+  --app-ground: #ffffff;
+  --app-surface: #ffffff;
+  --app-raised: #fafafa;
+  --app-active: #efeff0;
+  --app-border: #e9e9eb;
+  --app-rule: #efeff0;
+  --app-table-rule: #f3f3f4;
+  --app-control: #d8d9dc;
+  --app-text: #0b0b0c;
+  --app-muted: #515257;
+  --app-faint: #5e6066;
+
+  --app-accent: #0b0b0c;
+  --app-accent-soft: #f4f4f5;
+  --app-primary: #0b0b0c;
+  --app-primary-ink: #ffffff;
+  --app-primary-hover: #262627;
+  --app-primary-active: #363638;
+
+  --app-chart-1: #3e6a7a;
+  --app-chart-2: #4c7a58;
+  --app-chart-3: #8a6b9c;
+  --app-fab: #0b0b0c;
+  --app-fab-fg: #ffffff;
+  --app-fab-border: transparent;
+
+  --app-shell: #fbfbfb;
+  --app-side-text: #2e2f33;
+  --app-side-faint: #5e6066;
+  --app-side-hover: #f4f4f5;
+  --app-side-active-bg: #efeff0;
+  --app-side-active-text: #0b0b0c;
+  --app-side-active-bar: #0b0b0c;
+
+  --app-mark-bg: #0b0b0c;
+  --app-mark-fg: #ffffff;
+  --app-ava: #b4b4b8;
+
+  --app-warm-bg: #ffffff;
+  --app-warm-bg-top: #ffffff;
+  --app-warm-border: #e9e9eb;
+  --app-warm-rule: #efeff0;
+  --app-warm-done-bg: #f4f9f5;
+  --app-warm-done-border: #d7e6db;
+  --app-warm-ink: #8a6a3c;
+  --app-warm-hover: #f7f7f8;
+
+  --color-background: #ffffff;
+  --color-background-win-alt: #fbfbfb;
+  --color-border: #e9e9eb;
+  --color-border-hover: #d8d9dc;
+  --color-hover: rgba(11, 11, 12, 0.04);
+  --color-selected: rgba(11, 11, 12, 0.06);
+  --color-surface: rgba(11, 11, 12, 0.025);
+  --color-surface-hover: rgba(11, 11, 12, 0.045);
+  --color-user-message-bubble: rgba(11, 11, 12, 0.04);
+  --color-card: #ffffff;
+  --color-input: #ffffff;
+  --color-popover: #ffffff;
+  --color-menu: #ffffff;
+  --color-menu-hover: #fafafa;
+  --color-tooltip: #0b0b0c;
+  --color-tooltip-foreground: #f7f7f8;
+  --color-header: #ffffff;
+  --color-panel: #ffffff;
+  --color-sidebar: #fbfbfb;
+  --color-tag: #f4f4f5;
+  --color-primary: #0b0b0c;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #f4f4f5;
+  --color-foreground: #0b0b0c;
+  --color-foreground-subtle: rgba(11, 11, 12, 0.66);
+  --color-foreground-subtlest: #66686e;
+  --color-remote-foreground-muted: #5e6066;
+  --color-success: #166b32;
+  --color-success-surface: #eaf7ee;
+  --color-success-surface-foreground: #166b32;
+  --color-warning: #914e00;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: #fdf7ea;
+  --color-warning-surface-foreground: #914e00;
+  --color-destructive: #b42020;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-surface: #fbeaea;
+  --color-destructive-surface-foreground: #b42020;
+  --color-usage-chart-1: #3e6a7a;
+  --color-accent: #fdf7ea;
+  --color-ask-surface: #fdf7ea;
+  --color-ask-foreground: #914e00;
+  --color-progress-surface: #f4f4f5;
+  --color-progress-surface-foreground: #515257;
+  --shadow-composer-soft: 0 0 #0000;
+  --shadow-status-panel: 0 8px 28px rgb(0 0 0 / 8%);
+  --composer-border-w: 0.5px;
+  --color-chip-bg: transparent;
+  --color-chip-fg: var(--color-foreground-subtle);
+  --color-chip-border: var(--color-border);
+  --color-chip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-chip-hover-fg: var(--color-foreground);
+  --color-chip-hover-border: var(--color-border-hover);
+  --color-fchip-bg: transparent;
+  --color-fchip-fg: var(--color-foreground-subtle);
+  --color-fchip-border: var(--color-border);
+  --color-fchip-hover-bg: color-mix(in srgb, var(--color-input) 50%, transparent);
+  --color-fchip-hover-fg: var(--color-foreground);
+  --color-fchip-hover-border: var(--color-border-hover);
+  --user-bubble-border: none;
+
+  --el-bg-color-page: var(--app-ground);
+  --el-bg-color: var(--app-surface);
+  --el-bg-color-overlay: var(--app-surface);
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-muted);
+  --el-text-color-secondary: var(--app-faint);
+  --el-text-color-placeholder: #66686e;
+  --el-input-text-color: var(--app-text);
+  --el-border-color: var(--app-border);
+  --el-border-color-light: var(--app-border);
+  --el-border-color-lighter: var(--app-rule);
+  --el-border-color-extra-light: var(--app-rule);
+  --el-fill-color: var(--app-raised);
+  --el-fill-color-light: var(--app-ground);
+  --el-fill-color-lighter: var(--app-ground);
+  --el-fill-color-blank: var(--app-surface);
+  --el-mask-color: rgba(0, 0, 0, 0.72);
+  --el-table-row-hover-bg-color: var(--app-raised);
+  --el-color-white: #ffffff;
+
+  --el-color-success: #166b32;
+  --el-color-success-light-3: #5a9a6c;
+  --el-color-success-light-5: #8bb899;
+  --el-color-success-light-7: #bcd5c4;
+  --el-color-success-light-8: #d5e4da;
+  --el-color-success-light-9: #eaf7ee;
+  --el-color-success-dark-2: #0f4d24;
+  --el-color-warning: #914e00;
+  --el-color-warning-light-3: #b47b3d;
+  --el-color-warning-light-5: #cba06f;
+  --el-color-warning-light-7: #e0c4a3;
+  --el-color-warning-light-8: #ebd7c0;
+  --el-color-warning-light-9: #fdf1e3;
+  --el-color-warning-dark-2: #6e3b00;
+  --el-color-danger: #b42020;
+  --el-color-danger-light-3: #cb5a5a;
+  --el-color-danger-light-5: #d98a8a;
+  --el-color-danger-light-7: #e7b8b8;
+  --el-color-danger-light-8: #efd0d0;
+  --el-color-danger-light-9: #fbeaea;
+  --el-color-danger-dark-2: #8c1818;
+  --el-color-info: #595959;
+  --el-color-info-light-3: #8a8a8a;
+  --el-color-info-light-5: #a8a8a8;
+  --el-color-info-light-7: #c7c7c7;
+  --el-color-info-light-8: #d9d9d9;
+  --el-color-info-light-9: #f0f0f0;
+  --el-color-info-dark-2: #404040;
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+  --el-color-error-dark-2: var(--el-color-danger-dark-2);
+
+  --el-color-primary: #0b0b0c;
+  --el-color-primary-light-3: #49494c;
+  --el-color-primary-light-5: #737376;
+  --el-color-primary-light-7: #adadaf;
+  --el-color-primary-light-8: #cfcfd1;
+  --el-color-primary-light-9: #e9e9eb;
+  --el-color-primary-dark-2: #262628;
 }
 
 /* 智能体工作台自带一套局部色槽（--bd / --panel / --text / --acc…），不读 --app-*：
    固定 ZCode 令牌后整套对齐；选择器多带一层 body，压过页面 scoped 样式与旧皮肤覆盖。 */
 html[data-palette='zcode'] body .agent-ws {
+  --bd: rgba(13, 13, 13, 0.1);
+  --bg: #f8f8f8;
+  --panel: #ffffff;
+  --text: #171717;
+  --mut: #484848;
+  --faint: #5a5a5a;
+  --acc: #171717;
+  --acc-txt: #ffffff;
+  --warn: #914e00;
+  --fill: #f0f0f0;
+  --hover: #e9e9e9;
+  --well: #f0f0f0;
+}
+
+html[data-palette='zcode'].dark body .agent-ws {
+  --bd: rgba(255, 255, 255, 0.1);
+  --bg: #161616;
+  --panel: #2b2b2b;
+  --text: #f5f5f5;
+  --mut: #b3b3b3;
+  --faint: #a3a3a3;
+  --acc: #f5f5f5;
+  --acc-txt: #000000;
+  --warn: #ffa159;
+  --fill: #363636;
+  --hover: #2d2d2d;
+  --well: #363636;
+}
+
+html[data-palette='zcode'][data-ws-theme='orig-light'] body .agent-ws {
+  --bd: rgba(13, 13, 13, 0.1);
+  --bg: #f8f8f8;
+  --panel: #ffffff;
+  --text: #171717;
+  --mut: #484848;
+  --faint: #5a5a5a;
+  --acc: #171717;
+  --acc-txt: #ffffff;
+  --warn: #914e00;
+  --fill: #f0f0f0;
+  --hover: #e9e9e9;
+  --well: #f0f0f0;
+}
+
+html[data-palette='zcode'][data-ws-theme='orig-dark'] body .agent-ws {
+  --bd: rgba(255, 255, 255, 0.1);
+  --bg: #161616;
+  --panel: #2b2b2b;
+  --text: #f5f5f5;
+  --mut: #b3b3b3;
+  --faint: #a3a3a3;
+  --acc: #f5f5f5;
+  --acc-txt: #000000;
+  --warn: #ffa159;
+  --fill: #363636;
+  --hover: #2d2d2d;
+  --well: #363636;
+}
+
+html[data-palette='zcode'][data-ws-theme='scheme-1'] body .agent-ws {
+  --bd: #e0e5ee;
+  --bg: #f3f5f9;
+  --panel: #ffffff;
+  --text: #141821;
+  --mut: #434d5e;
+  --faint: #546070;
+  --acc: #171614;
+  --acc-txt: #ffffff;
+  --warn: #914e00;
+  --fill: #f7f9fc;
+  --hover: #e8edf5;
+  --well: #f7f9fc;
+}
+
+html[data-palette='zcode'][data-ws-theme='scheme-2'] body .agent-ws {
   --bd: #e6e0d5;
   --bg: #f6f4ef;
   --panel: #ffffff;
@@ -396,19 +1403,19 @@ html[data-palette='zcode'] body .agent-ws {
   --well: #fbfaf7;
 }
 
-html[data-palette='zcode'].dark body .agent-ws {
-  --bd: #302d28;
-  --bg: #111110;
-  --panel: #1c1b19;
-  --text: #f2efe9;
-  --mut: #d2ccc0;
-  --faint: #b1aa9e;
-  --acc: #f2efe9;
-  --acc-txt: #171614;
-  --warn: #ffa159;
-  --fill: #25231f;
-  --hover: #2c2a25;
-  --well: #25231f;
+html[data-palette='zcode'][data-ws-theme='scheme-3'] body .agent-ws {
+  --bd: #e9e9eb;
+  --bg: #ffffff;
+  --panel: #ffffff;
+  --text: #0b0b0c;
+  --mut: #515257;
+  --faint: #5e6066;
+  --acc: #0b0b0c;
+  --acc-txt: #ffffff;
+  --warn: #8a6a3c;
+  --fill: #f7f7f8;
+  --hover: #f4f4f5;
+  --well: #f7f7f8;
 }
 
 /* 助手抽屉 teleport 到 body：在工作台路由里放开旧「恒浅色」钉死，跟随 ZCode 亮/暗令牌。 */
@@ -478,6 +1485,17 @@ html[data-palette='zcode'] .el-button--primary.el-button--danger:not(.is-plain, 
   border-color: var(--el-color-danger-dark-2);
   color: var(--color-destructive-foreground);
   opacity: 1;
+}
+
+/* 原版深色：--el-color-primary 与 --el-color-white 同为 #ffffff，勾选 / 单选选中态会白底白勾、白圈白点。
+   不反转 --el-color-white（ExpertAvatar 等彩色头像白字也在用它），只把选中态图标色改读与主色成对的
+   --app-primary-ink（原版深色 #000000）——勾选对勾 / 不确定态横杠 / 单选圆点。 */
+html[data-palette='zcode'][data-ws-theme='orig-dark'] .el-checkbox {
+  --el-checkbox-checked-icon-color: var(--app-primary-ink);
+}
+
+html[data-palette='zcode'][data-ws-theme='orig-dark'] .el-radio__input.is-checked .el-radio__inner:after {
+  background-color: var(--app-primary-ink);
 }
 
 /* 工作台内弹窗标题收到 15px（六档内），旧后台弹窗保持原样。 */

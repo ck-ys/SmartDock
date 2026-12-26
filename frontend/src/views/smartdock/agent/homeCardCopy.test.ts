@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { homeCardView } from './homeCardCopy';
+import { homeCardView, isOriginalWorkbenchTheme } from './homeCardCopy';
+
+describe('5 套主题的建议卡分支（原版 vs 方案中文短句）', () => {
+  it('原版浅 / 原版深走改版前原样，方案一 / 二 / 三走中文短句', () => {
+    expect(isOriginalWorkbenchTheme('orig-light')).toBe(true);
+    expect(isOriginalWorkbenchTheme('orig-dark')).toBe(true);
+    expect(isOriginalWorkbenchTheme('scheme-1')).toBe(false);
+    expect(isOriginalWorkbenchTheme('scheme-2')).toBe(false);
+    expect(isOriginalWorkbenchTheme('scheme-3')).toBe(false);
+  });
+
+  it('缺失或未知主题按默认「原版 · 浅色」处理', () => {
+    expect(isOriginalWorkbenchTheme(undefined)).toBe(true);
+    expect(isOriginalWorkbenchTheme(null)).toBe(true);
+    expect(isOriginalWorkbenchTheme('')).toBe(true);
+    expect(isOriginalWorkbenchTheme('something-else')).toBe(true);
+  });
+});
 
 describe('首页四张建议卡展示短句（Q4 方案二）', () => {
   it('按 skill id 命中中文短句与线性图标', () => {

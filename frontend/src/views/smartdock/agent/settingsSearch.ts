@@ -131,8 +131,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     id: 'theme-mode',
     section: 'appearance',
     title: '主题',
-    desc: '跟随系统 / 浅色 / 深色，只影响本机；工作台固定 ZCode 色板',
-    keywords: 'theme 主题 外观 深色 浅色 跟随系统 dark light zcode'
+    desc: '5 套工作台外观主题，只保存本机；企业后台与登录页不跟随',
+    keywords: 'theme 主题 外观 深色 浅色 dark light zcode 原版 方案一 方案二 方案三 纸墨 冷白'
   },
   {
     id: 'memory-enabled',

@@ -12,11 +12,41 @@
     <script>
       (function () {
         try {
-          // 与 src/utils/theme.ts 的 readStoredThemeMode/resolveDarkForMode 同口径：
-          // 新键 app-theme-mode 优先（system 看系统明暗），老用户只有 useDarkKey 时兼容旧键。
+          // 与 src/utils/theme.ts 同口径：
+          // - /agent 及其子路由：先按本机 app-ws-theme 决定有效明暗（orig-dark 才是深色），
+          //   并提前挂 data-palette / data-ws-theme，避免首帧先画默认主题再闪；
+          //   新键缺失时按旧全局明暗偏好迁移（旧 dark → orig-dark），非法新键按 orig-light。
+          // - 根路径 /：冷启动要等接口回来才知道落在哪（能进工作台的落 /agent，其余落后台首页 / 登录页）。
+          //   本机有登录令牌、又显式选过工作台主题的，基本都是回工作台：先按工作台画，省掉首帧先亮后黑；
+          //   猜错的少数情况（令牌已过期 / 这个账号没有工作台权限）由路由同步纠正，只是那种情况仍会闪一下。
+          // - 其它页面（企业后台 / 登录页）：仍只按旧全局明暗键（app-theme-mode / useDarkKey）。
+          // 部署前缀：下面 base 这行的占位符由 Vite 构建时换成 VITE_APP_CONTEXT_PATH（与路由器 base 同一个值），
+          // 去掉它才是路由器眼里的路径，与 src/utils/workspaceNav.ts 的 pathWithinBase 同口径。
+          // 只做首帧兜底，不写回 localStorage；正式路由同步仍由 theme.ts 负责。
+          var base = '%BASE_URL%'.replace(/\/+$/, '');
+          var full = location.pathname || '/';
+          var path = full === base || full.indexOf(base + '/') === 0 ? full.slice(base.length) || '/' : full;
           var mode = localStorage.getItem('app-theme-mode');
-          var dark;
-          if (mode === 'system') {
+          var ws = localStorage.getItem('app-ws-theme');
+          var picked = ws === 'orig-light' || ws === 'orig-dark' || ws === 'scheme-1' || ws === 'scheme-2' || ws === 'scheme-3';
+          var onAgent =
+            path === '/agent' ||
+            path.indexOf('/agent/') === 0 ||
+            (path === '/' && picked && !!localStorage.getItem('Admin-Token'));
+          var dark = false;
+          var theme = 'orig-light';
+          if (picked) {
+            theme = ws;
+          } else if (ws === null) {
+            theme = mode === 'dark' || (mode !== 'system' && mode !== 'light' && localStorage.getItem('useDarkKey') === 'dark')
+              ? 'orig-dark'
+              : 'orig-light';
+          }
+          if (onAgent) {
+            dark = theme === 'orig-dark';
+            document.documentElement.setAttribute('data-palette', 'zcode');
+            document.documentElement.setAttribute('data-ws-theme', theme);
+          } else if (mode === 'system') {
             dark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
           } else if (mode === 'light' || mode === 'dark') {
             dark = mode === 'dark';

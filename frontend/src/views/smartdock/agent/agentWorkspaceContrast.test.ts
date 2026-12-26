@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { contrast, decl, findPrimaryOnTint, lineOf, ruleBlock, stripComments } from './paletteTestHelpers';
+import { contrast, decl, findPrimaryOnTint, lineOf, luminance, ruleBlock, stripComments } from './paletteTestHelpers';
 
 /**
  * 平台转向 WP3 多审回修（2026-12-14）：工作台里剩下的几处对比度旧账 + 来源弹窗取色——静态守卫。
@@ -33,12 +33,22 @@ function styleCode(rel: string): string {
   return [...stripComments(read(rel)).matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n');
 }
 
-/** 四套主题各自的令牌块：ZCode 两套在 theme-palettes.scss，旧后台两套沿用 theme-framed.scss。 */
+/** 五套工作台主题的属性块（2026-12-26 五套主题补全；基块仍保留给未挂属性的兜底与旧断言）。 */
+const WORKBENCH_THEME_BLOCKS: Array<[string, string]> = [
+  ['原版 · 浅色', "html[data-palette='zcode'][data-ws-theme='orig-light'] {"],
+  ['原版 · 深色', "html[data-palette='zcode'][data-ws-theme='orig-dark'] {"],
+  ['方案一 · 原版优化', "html[data-palette='zcode'][data-ws-theme='scheme-1'] {"],
+  ['方案二 · 纸墨暖白', "html[data-palette='zcode'][data-ws-theme='scheme-2'] {"],
+  ['方案三 · 冷白极简', "html[data-palette='zcode'][data-ws-theme='scheme-3'] {"]
+];
+
+/** 四套原有主题（ZCode 基块两套 + 旧后台两套）；下面把五套工作台主题属性块一并纳入检查。 */
 const THEMES: Array<[string, string, string]> = [
   ['ZCode 浅色', PALETTE, "html[data-palette='zcode'] {"],
   ['ZCode 深色', PALETTE, "html[data-palette='zcode'].dark {"],
   ['旧后台浅色', FRAMED, ':root {'],
-  ['旧后台深色', FRAMED, 'html.dark {']
+  ['旧后台深色', FRAMED, 'html.dark {'],
+  ...WORKBENCH_THEME_BLOCKS.map(([title, head]): [string, string, string] => [`工作台 ${title}`, PALETTE, head])
 ];
 
 /** 选中行标题：主色保留的比例（其余换成正文色）。 */
@@ -152,7 +162,8 @@ describe('危险实心按钮的悬停底：ZCode 两套都不低于 4.5:1', () =
   const palettes = read(PALETTE);
   const WARM: Array<[string, string]> = [
     ['ZCode 浅色', "html[data-palette='zcode'] {"],
-    ['ZCode 深色', "html[data-palette='zcode'].dark {"]
+    ['ZCode 深色', "html[data-palette='zcode'].dark {"],
+    ...WORKBENCH_THEME_BLOCKS
   ];
 
   it('theme-palettes.scss 里有一条只管工作台的覆盖：悬停底 / 描边走危险深档', () => {
@@ -176,7 +187,8 @@ describe('主色实心按钮的悬停底：ZCode 两套都不低于 4.5:1', () =
   const palettes = read(PALETTE);
   for (const [title, head] of [
     ['ZCode 浅色', "html[data-palette='zcode'] {"],
-    ['ZCode 深色', "html[data-palette='zcode'].dark {"]
+    ['ZCode 深色', "html[data-palette='zcode'].dark {"],
+    ...WORKBENCH_THEME_BLOCKS
   ] as Array<[string, string]>) {
     it(`${title} · --app-primary-hover 上的 --app-primary-ink`, () => {
       const css = ruleBlock(palettes, head);
@@ -197,7 +209,8 @@ describe('确认弹窗的复合危险按钮（ZCode，2026-12-15 多审终审 P2
     );
     for (const [title, head] of [
       ['ZCode 浅色', "html[data-palette='zcode'] {"],
-      ['ZCode 深色', "html[data-palette='zcode'].dark {"]
+      ['ZCode 深色', "html[data-palette='zcode'].dark {"],
+      ...WORKBENCH_THEME_BLOCKS
     ] as Array<[string, string]>) {
       const css = ruleBlock(palettes, head);
       const ink = themeColor(css, '--color-destructive-foreground');
@@ -207,6 +220,53 @@ describe('确认弹窗的复合危险按钮（ZCode，2026-12-15 多审终审 P2
       expect(hover, `${title}：危险实心按钮悬停底上只有 ${hover.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
     }
   });
+});
+
+/* ───────── 五套工作台主题（2026-12-26）：最淡文字在卡片 / 画布 / 凸起 / 选中底与侧栏各底上都不低于 4.5:1 ───────── */
+describe('五套工作台主题：最淡文字对比度（--app-muted / --app-faint / 占位 / subtlest / 侧栏 faint）', () => {
+  const TEXT_TOKENS: Array<[string, string]> = [
+    ['次级文字', '--app-muted'],
+    ['说明文字', '--app-faint'],
+    ['占位文字', '--el-text-color-placeholder'],
+    ['最淡文字', '--color-foreground-subtlest']
+  ];
+  const TEXT_BACKGROUNDS: Array<[string, string]> = [
+    ['卡片底', '--app-surface'],
+    ['画布底', '--app-ground'],
+    ['凸起底', '--app-raised'],
+    ['选中底', '--app-active']
+  ];
+  const SIDE_BACKGROUNDS: Array<[string, string]> = [
+    ['侧栏底', '--app-shell'],
+    ['侧栏悬停底', '--app-side-hover'],
+    ['侧栏选中底', '--app-side-active-bg']
+  ];
+
+  for (const [theme, head] of WORKBENCH_THEME_BLOCKS) {
+    const css = ruleBlock(read(PALETTE), head);
+    for (const [levelName, level] of TEXT_TOKENS) {
+      for (const [bgName, bg] of TEXT_BACKGROUNDS) {
+        it(`${theme} · ${levelName}（${level}）压在${bgName}（${bg}）上 ≥ 4.5:1`, () => {
+          const ratio = contrast(decl(css, level), decl(css, bg));
+          expect(ratio, `${theme}：${level} 压在 ${bg} 上只有 ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+        });
+      }
+    }
+    for (const [bgName, bg] of SIDE_BACKGROUNDS) {
+      it(`${theme} · 侧栏 faint 压在${bgName}上 ≥ 4.5:1`, () => {
+        const ratio = contrast(decl(css, '--app-side-faint'), decl(css, bg));
+        expect(ratio, `${theme}：--app-side-faint 压在 ${bg} 上只有 ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+      });
+    }
+    it(`${theme} · 相邻两档文字拉得开（亮度比 ≥ 1.1）`, () => {
+      const gap = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      const [second, note, placeholder] = ['--app-muted', '--app-faint', '--el-text-color-placeholder'].map((name) =>
+        luminance(decl(css, name))
+      );
+      expect(gap(second, note)).toBeGreaterThanOrEqual(1.1);
+      expect(gap(note, placeholder)).toBeGreaterThanOrEqual(1.1);
+    });
+  }
 });
 
 describe('OCR 终审回修（2026-12-15）：禁用态不被墨色规则吞掉、技能库图标样式不泄漏旧后台', () => {

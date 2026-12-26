@@ -63,6 +63,7 @@ vi.mock('element-plus/es', () => ({ ElMessage: { error: vi.fn() } }));
 import router from '@/router';
 import '@/permission';
 import { BusinessError } from '@/utils/businessError';
+import { syncRoutePalette } from '@/utils/theme';
 
 const AGENT_PERMISSION = 'agentws:workspace:use';
 
@@ -82,6 +83,33 @@ const justLoggedInAs = (permissions: string[]) => {
     mocks.userStore.roles = ['member'];
     mocks.userStore.permissions = [...permissions];
   });
+};
+
+/** 假页面根节点（node 环境没有 document）：属性表 + classList，够 theme.ts 的写入函数用 */
+const makeFakeDocument = () => {
+  const attrs = new Map<string, string>();
+  const classes = new Set<string>();
+  return {
+    attrs,
+    classes,
+    doc: {
+      documentElement: {
+        setAttribute: (k: string, v: string) => void attrs.set(k, String(v)),
+        getAttribute: (k: string) => (attrs.has(k) ? attrs.get(k)! : null),
+        removeAttribute: (k: string) => void attrs.delete(k),
+        classList: {
+          toggle: (cls: string, force?: boolean) => {
+            if (force === undefined) {
+              if (classes.has(cls)) classes.delete(cls);
+              else classes.add(cls);
+            } else if (force) classes.add(cls);
+            else classes.delete(cls);
+          },
+          contains: (cls: string) => classes.has(cls)
+        }
+      }
+    }
+  };
 };
 
 beforeEach(() => {
@@ -160,5 +188,31 @@ describe('首登被强制改密挡住时的路由守卫（平台转向 2026-12-1
     mocks.permissionStore.generateRoutes.mockRejectedValueOnce(new Error('getRouters 炸了'));
 
     await expect(router.push('/agent')).rejects.toThrow('getRouters 炸了');
+  });
+
+  it('首登被强制改密挡住 + 根路径冷启动时首帧按工作台猜过 → 工作台属性按当前地址重同步撤掉，改密门回到全局（第三轮审查 P2-1）', async () => {
+    const fake = makeFakeDocument();
+    vi.stubGlobal('document', fake.doc);
+    try {
+      // 先模拟 main.ts 启动同步来过（bootSynced 置位）；再照首帧脚本的样子写上根路径猜测留下的工作台属性
+      syncRoutePalette('/index', 'zcode', 'orig-light');
+      fake.doc.documentElement.setAttribute('data-ws-theme', 'scheme-3');
+      fake.doc.documentElement.setAttribute('data-palette', 'zcode');
+      fake.doc.documentElement.classList.toggle('dark', true);
+      justLoggedInAs([AGENT_PERMISSION]);
+      mocks.permissionStore.generateRoutes.mockRejectedValueOnce(
+        new BusinessError(403, '请先修改密码后再继续', { errorCode: 'PWD_CHANGE_REQUIRED' })
+      );
+
+      const failure = await router.push('/');
+
+      expect(failure).toBeTruthy();
+      // 导航中止在 /（不是工作台）：首帧猜的 data-ws-theme / data-palette 必须撤掉，html.dark 回到全局浅色
+      expect(fake.attrs.has('data-ws-theme')).toBe(false);
+      expect(fake.attrs.has('data-palette')).toBe(false);
+      expect(fake.classes.has('dark')).toBe(false);
+    } finally {
+      vi.stubGlobal('document', undefined);
+    }
   });
 });

@@ -1,7 +1,7 @@
 <template>
   <article
     class="ex-card"
-    :class="{ 'is-off': !callable, 'has-check': selectable === true }"
+    :class="{ 'is-off': !callable, 'has-check': selectable === true, 'is-list': list === true }"
     :data-expert-id="expert.id"
     tabindex="0"
     @click="emit('open', expert)"
@@ -70,6 +70,8 @@ const props = defineProps<{
   expert: ExpertVo;
   /** 管理员视角（超管或 subagent:edit）：召唤按钮文案「召唤」；成员「使用」 */
   canManage?: boolean;
+  /** 方案三冷白极简（C7）：列表视图一行一位，卡片横向排布 */
+  list?: boolean;
   /** 批量模式：卡片左上出勾选框 */
   selectable?: boolean;
   selected?: boolean;
@@ -329,6 +331,127 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   }
   .ex-card.has-check .ex-head {
     padding-left: 38px;
+  }
+}
+
+/* 方案三 · 冷白极简列表视图（2026-12-26 C7）：一行一位专家，横向排布头像 / 名称+分类来源 / 简介 / 标签 / 状态 / 召唤。
+   外框与行间细线由专家页 .ex-grid.is-list 容器画，卡片自身去框；保留批量勾选、停用灰显、召唤常驻与长文本省略。 */
+.ex-card.is-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, 0.9fr) minmax(max-content, auto);
+  grid-template-areas: 'head desc tags foot';
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 4px;
+  min-height: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: unset;
+  border-bottom: 1px solid var(--app-rule);
+  background: var(--app-surface);
+  box-shadow: none;
+}
+.ex-card.is-list:last-child {
+  border-bottom: 0;
+}
+.ex-card.is-list:hover {
+  border-color: var(--app-rule);
+  box-shadow: none;
+  background: var(--app-raised);
+}
+.ex-card.is-list.is-off {
+  background: var(--app-raised);
+}
+.ex-card.is-list > .ex-head {
+  grid-area: head;
+}
+.ex-card.is-list .ex-desc {
+  grid-area: desc;
+  min-height: 0;
+  -webkit-line-clamp: 1;
+}
+.ex-card.is-list .ex-tags {
+  grid-area: tags;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.ex-card.is-list .ex-tag:not(.ex-tag-ok):not(.ex-tag-warn) {
+  border: 1px solid var(--app-rule);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--app-surface);
+}
+.ex-card.is-list .ex-foot {
+  grid-area: foot;
+  margin-top: 0;
+  padding-top: 0;
+  /* 页脚列按内容最小宽保底：状态文字 + 召唤按钮不被前三列挤成窄条（1000px 容器探针：原来曾挤到 12px） */
+  flex-shrink: 0;
+  min-width: max-content;
+  white-space: nowrap;
+}
+.ex-card.is-list .ex-check {
+  top: 50%;
+  left: 4px;
+  transform: translateY(-50%);
+}
+.ex-card.is-list.has-check {
+  padding-left: 38px;
+}
+.ex-card.is-list.has-check > .ex-head {
+  padding-left: 0;
+}
+
+@media (max-width: 960px) {
+  .ex-card.is-list {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'head foot'
+      'desc desc'
+      'tags tags';
+  }
+  /* 堆叠后卡片变高，勾选框不再按整卡垂直居中（那会落到简介行旁边），改为与标题行居中对齐（12px 上内边距 + 38px 标题行 → 中心 31px，24px 框 → top 19px） */
+  .ex-card.is-list .ex-check {
+    top: 19px;
+    transform: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .ex-card.is-list {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'head'
+      'desc'
+      'tags'
+      'foot';
+    padding: 12px;
+  }
+  .ex-card.is-list .ex-check {
+    /* 手机档触控热区 44px：与标题行居中对齐 → 31 - 22 = 9px */
+    top: 9px;
+    left: 0;
+  }
+  .ex-card.is-list.has-check {
+    padding-left: 50px;
+  }
+}
+
+/* 2026-12-26 第三轮审查 P2-2：触屏设备（hover: none）宽于 640px 时，上面的通用媒体块已把勾选框放大到 44×44，
+   但列表几何的基础值（left 4 / padding-left 38 / 堆叠 top 19）是按 24px 框算的——
+   44px 框右缘 48 压住文字列 10px，641–960 档中心还比标题行低 10px。这里按 44px 重算，与 ≤640 手机档同一组数。 */
+@media (hover: none) {
+  .ex-card.is-list .ex-check {
+    left: 0;
+  }
+  .ex-card.is-list.has-check {
+    padding-left: 50px;
+  }
+}
+@media (hover: none) and (max-width: 960px) {
+  .ex-card.is-list .ex-check {
+    /* 堆叠 + 44px 框：与标题行居中对齐 → 31 - 22 = 9px（同 ≤640 手机档） */
+    top: 9px;
+    transform: none;
   }
 }
 </style>

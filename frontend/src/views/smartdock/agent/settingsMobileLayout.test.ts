@@ -273,3 +273,55 @@ describe('设置页手机档 v2 · 行为与工具（proto 2）', () => {
     expect(tpl).toContain('当前账号只读；修改行为开关请联系管理员。');
   });
 });
+
+describe('设置页 · 外观 5 张工作台主题卡（2026-12-26 五套主题补全 C5）', () => {
+  const settings = read('src/views/smartdock/agent/settings.vue');
+  const template = templateOf(settings);
+  const style = styleOf(settings);
+  const mobile = mobileBlock(style);
+  const start = template.indexOf("section === 'appearance'");
+  const end = template.indexOf('</section>', start);
+  const appearance = template.slice(start, end);
+
+  it('头部固定文案 + 5 张主题卡 radiogroup：按契约绑定 WORKBENCH_THEME_OPTIONS / workbenchTheme / setWorkbenchTheme', () => {
+    expect(appearance).toContain('<h1>外观</h1>');
+    expect(appearance).toContain('<p>工作台提供 5 套外观主题，切换后立即生效；只影响智能体工作台，企业后台与登录页不跟随。</p>');
+    expect(appearance).toContain('role="radiogroup" aria-label="工作台主题"');
+    expect(appearance).toContain('v-for="item in WORKBENCH_THEME_OPTIONS"');
+    expect(appearance).toContain(
+      '<button type="button" role="radio" :aria-checked="workbenchTheme === item.value" :class="{ on: workbenchTheme === item.value }" :data-ws-theme-option="item.value" @click="setWorkbenchTheme(item.value)">'
+    );
+    // 预览三槽全部走 item.preview，settings.vue 源码不写字面色值
+    expect(appearance).toContain('item.preview.bg');
+    expect(appearance).toContain('item.preview.shell');
+    expect(appearance).toContain('item.preview.card');
+    expect(appearance).toContain('{{ item.label }}');
+    expect(appearance).toContain('<p class="gen-foot">主题选择只保存在本机浏览器，不写入账号。</p>');
+  });
+
+  it('旧主题三选一已整体下线：不再引用 THEME_MODE_OPTIONS / themeMode / setThemeMode，搜索锚点保留', () => {
+    expect(settings).not.toContain('THEME_MODE_OPTIONS');
+    expect(settings).not.toContain('themeMode');
+    expect(settings).not.toContain('setThemeMode');
+    expect(template).not.toContain('工作台固定 ZCode 配色');
+    expect(template).not.toContain('主题可选跟随系统、浅色或深色');
+    expect(appearance).toContain('data-set-row="theme-mode"');
+  });
+
+  it('脚本接线：从 appearancePresets 引入 WORKBENCH_THEME_OPTIONS，经 settingsStore.workbenchTheme 读写', () => {
+    expect(settings).toContain("import { WORKBENCH_THEME_OPTIONS } from './appearancePresets';");
+    expect(settings).toContain("import type { WorkbenchTheme } from '@/utils/theme';");
+    expect(settings).toContain('const workbenchTheme = computed(() => settingsStore.workbenchTheme);');
+    expect(settings).toContain('function setWorkbenchTheme(theme: WorkbenchTheme) {');
+    expect(settings).toContain('settingsStore.setWorkbenchTheme(theme);');
+  });
+
+  it('样式：桌面一行 5 列网格、390 手机档两列且不横向溢出；只走令牌', () => {
+    expect(style).toMatch(/\.ws-theme-grid\s*\{[^}]*display:\s*grid/);
+    expect(style).toMatch(/\.ws-theme-grid\s*\{[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
+    expect(mobile).toMatch(/\.ws-theme-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+    expect(style).toMatch(/\.ws-theme-grid\s*>\s*button\s*\{[^}]*min-width:\s*0/);
+    expect(style).toMatch(/\.ws-theme-grid\s*>\s*button\.on\s*\{[^}]*border-color:\s*var\(--/);
+    expect(style).not.toContain('theme-seg');
+  });
+});

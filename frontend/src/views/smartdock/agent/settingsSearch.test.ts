@@ -29,11 +29,28 @@ describe('设置页搜索索引', () => {
   it('按说明与关键词命中，且不区分大小写', () => {
     expect(filterSettingsSearch('动画').map((e) => e.id)).toContain('motion');
     expect(filterSettingsSearch('DARK').map((e) => e.id)).toContain('theme-mode');
+    expect(filterSettingsSearch('企业后台').map((e) => e.id)).toContain('theme-mode');
+    expect(filterSettingsSearch('5 套').map((e) => e.id)).toContain('theme-mode');
+    expect(filterSettingsSearch('方案三').map((e) => e.id)).toContain('theme-mode');
+    expect(filterSettingsSearch('纸墨').map((e) => e.id)).toContain('theme-mode');
+    expect(filterSettingsSearch('冷白').map((e) => e.id)).toContain('theme-mode');
     expect(filterSettingsSearch('默认密码').map((e) => e.id)).toContain('default-pwd-reminder');
     expect(filterSettingsSearch('mcp').map((e) => e.id)).toContain('cap-mcp');
     expect(filterSettingsSearch('记忆 条数').map((e) => e.id)).toContain('memory-usage');
     expect(filterSettingsSearch('沙箱').map((e) => e.id)).toContain('cap-runtime');
     expect(filterSettingsSearch('过程明细').map((e) => e.id)).toContain('tools-open');
+  });
+
+  it('外观主题条目与 5 张主题卡口径一致：新描述 + 5 套关键词，不再写旧三选一', () => {
+    const entry = SETTINGS_SEARCH_INDEX.find((e) => e.id === 'theme-mode');
+    expect(entry?.section).toBe('appearance');
+    expect(entry?.title).toBe('主题');
+    expect(entry?.desc).toBe('5 套工作台外观主题，只保存本机；企业后台与登录页不跟随');
+    for (const kw of ['theme', '主题', '外观', '深色', '浅色', 'dark', 'light', 'zcode', '原版', '方案一', '方案二', '方案三', '纸墨', '冷白']) {
+      expect(entry?.keywords ?? '').toContain(kw);
+    }
+    expect(entry?.desc).not.toContain('跟随系统');
+    expect(entry?.keywords).not.toContain('跟随系统');
   });
 
   it('无匹配返回空数组；全部入口都在设置壳内分节，不再有离开设置壳的外链', () => {

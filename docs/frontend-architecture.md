@@ -416,7 +416,7 @@ sequenceDiagram
 | `app` | `store/modules/app.ts` | 壳层 UI | `sidebarStatus`、`sidebarOpenedMenus`、`size`、`language`、`device`、`locale`；`toggleSideBar`、`setOpenedMenus` |
 | `user` | `store/modules/user.ts` | 登录用户 | `token`、`name`、`userId`、`tenantId`、`avatar`、`roles`、`permissions`；`login`、`getInfo`、`logout` |
 | `permission` | `store/modules/permission.ts` | 动态路由/菜单 | `routes`、`addRoutes`、`defaultRoutes`、`topbarRouters`、`sidebarRouters`；`generateRoutes`、`filterAsyncRouter` |
-| `settings` | `store/modules/settings.ts` | 外观/布局 | `theme`、`themeMode`、`sideTheme`、`dark`、`skin`、`palette`、`tenantPalette`、`navType`、`radiusBase`；`setThemeMode`、`setDark`、`setSkin`、`setPalette`、`applyServerPalette` |
+| `settings` | `store/modules/settings.ts` | 外观/布局 | `theme`、`themeMode`、`sideTheme`、`dark`、`skin`、`palette`、`tenantPalette`、`navType`、`radiusBase`、`workbenchTheme`；`setThemeMode`、`setDark`、`setSkin`、`setPalette`、`applyServerPalette`、`setWorkbenchTheme` |
 | `tagsView` | `store/modules/tagsView.ts` | keep-alive 缓存 | `visitedViews`、`cachedViews`；`addView`、`delView` |
 | `dict` | `store/modules/dict.ts` | 字典缓存 | `Map<string, DictDataOption[]>` |
 | `notice` | `store/modules/notice.ts` | 通知中心 | `notices`、`unreadCount`；`refreshUnreadCount`、`addNotice`、`readAll` |
@@ -438,7 +438,8 @@ sequenceDiagram
 | 助手 | `smartdock-agent-prefs:v1:<tenantId>:<userId>:<scope>` | 八项偏好 |
 | 助手 | `smartdock-agent-drafts:v1:<tenantId>:<userId>:<scope>:<draftScope>` | 草稿（草稿态 `draftScope=draft`，发送后为 threadId） |
 | 助手 | `assistant:pins:<tenantId>:<userId>:<scope>` | 会话置顶 |
-| 外观 | `app-theme-mode` | 主题三选一：`system` / `light` / `dark`（默认浅色）；旧键 `useDarkKey` 只做迁移兼容 |
+| 外观 | `app-theme-mode` | 全局明暗（旧后台 / 登录页用）：`system` / `light` / `dark`（默认浅色）；旧键 `useDarkKey` 只做迁移兼容 |
+| 外观 | `app-ws-theme` | 工作台 5 套主题（仅 `/agent*` 生效）：`orig-light`（默认）/ `orig-dark` / `scheme-1` / `scheme-2` / `scheme-3`；缺失时旧深色迁 `orig-dark`，非法回 `orig-light` |
 | 外观 | `app-palette` | 色板偏好（固定 `zcode`；仅 `/agent*` 挂 `data-palette='zcode'`） |
 | 安全 | `smartdock:pwd-prompt-dismissed` | 默认密码提示条本次登录关闭（sessionStorage） |
 | 安全 | `smartdock:pwd-prompt-never:<userId>` | 默认密码提示条永久关闭（localStorage，按用户隔离；旧单槽键只读兼容） |
@@ -746,7 +747,7 @@ flowchart TB
 2. **SVG 样式用 `:style` CSS 对象**，不写 SVG 属性样式（项目铁律）。
 3. 改样式必须视觉验收：先 `getComputedStyle` 断言真实值，再截图原生读图；至少 2 个数据规模回归。
 
-主题应用链：`main.ts` 的 `applyInitialSkin()` 先定皮肤 → `App.vue` setup 同步 `applyThemeMode(settings.dark)` → 子组件 `useChartTokens()` 读 `:root` 变量。顺序错了图表不跟主题。
+主题应用链：`index.html` 内联脚本先剥掉部署前缀（`%BASE_URL%`），再按 `/agent` 路径 + `app-ws-theme` 定首帧明暗（根路径 `/` 冷启动、本机有登录令牌又显式选过主题时先按工作台画）→ `main.ts` 的 `applyInitialSkin()` 先定皮肤，再 `syncRoutePalette` 按 `data-palette` / `data-ws-theme` 定工作台主题（启动这一次不撤首帧脚本对根路径的猜测）→ `App.vue` setup 同步 `applyThemeMode(settings.dark)`（离开 `/agent` 时恢复全局明暗）→ 子组件 `useChartTokens()` 读 `:root` 变量。顺序错了图表不跟主题。
 
 ---
 
