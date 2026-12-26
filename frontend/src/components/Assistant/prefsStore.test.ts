@@ -15,7 +15,7 @@ const ID = { tenantId: 't1', userId: '1' };
 const raw = (identity: { tenantId: string; userId: string }) =>
   JSON.parse(store.get(scopedPrefsKey(identity, 'personal')) ?? '{}');
 
-describe('prefsStore（设置页「常规」七行）', () => {
+describe('prefsStore（设置页「常规」八项）', () => {
   it('默认值：Enter 发送、边生成边显示、提问 5 分钟自动继续', () => {
     const p = getAgentPrefs(ID);
     expect(p.sendKey).toBe('enter');
@@ -24,6 +24,7 @@ describe('prefsStore（设置页「常规」七行）', () => {
     expect(p.toolsOpen).toBe(false);
     expect(p.motion).toBe('system');
     expect(p.answerSize).toBe('standard');
+    expect(p.answerPreference).toBe('');
   });
 
   it('改一项立即落盘（按 tenantId:userId:scope 分 key），且不污染别人', async () => {

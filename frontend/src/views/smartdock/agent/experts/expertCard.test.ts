@@ -10,7 +10,7 @@ import type { App } from 'vue';
 import type { ExpertVo } from '@/api/smartdock/assistant/expert';
 import ExpertCard from './ExpertCard.vue';
 
-/** 工单 D：专家卡片（召唤按钮显隐 / 批量模式勾选框 / 停用态 / 文案 / 悬停渐隐源码守卫）。 */
+/** 工单 D：专家卡片（召唤按钮页脚常驻 / 批量模式勾选框 / 停用态 / 文案 / 源码守卫）。 */
 
 const SHARED: ExpertVo = {
   id: 1,
@@ -248,40 +248,12 @@ describe('专家卡片 · 专家包标签与来源小字（2026-12-23 工单 C �
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.resolve(HERE, 'ExpertCard.vue'), 'utf8');
 
-/** 按花括号配对取出 @media 块的内部文本（CSS 里无字符串花括号）。 */
-function mediaBlock(src: string, head: string): string {
-  const at = src.indexOf(head);
-  if (at < 0) throw new Error(`找不到媒体查询：${head}`);
-  const open = src.indexOf('{', at);
-  let depth = 0;
-  for (let i = open; i < src.length; i++) {
-    if (src[i] === '{') depth++;
-    else if (src[i] === '}') {
-      depth--;
-      if (depth === 0) return src.slice(open + 1, i);
-    }
-  }
-  throw new Error(`媒体查询括号不配对：${head}`);
-}
-
 describe('专家卡片 · 源码守卫', () => {
-  it('右缘渐隐规则（mask-image）只写在 @media (hover: hover) and (min-width: 641px) 里面', () => {
-    const head = '@media (hover: hover) and (min-width: 641px)';
-    const block = mediaBlock(SRC, head);
-    expect([...SRC.matchAll(/mask-image\s*:/g)].length).toBe(2);
-    expect(block).toContain('-webkit-mask-image: linear-gradient(to right, currentColor calc(100% - 72px), transparent)');
-    expect(block).toContain('mask-image: linear-gradient(to right, currentColor calc(100% - 72px), transparent)');
-    const outside = SRC.replace(block, '');
-    expect(outside).not.toContain('mask-image');
-  });
-
-  it('渐隐只给有「召唤」按钮的卡片：批量模式（has-check）没有按钮，悬停时名称不许无故变淡', () => {
-    const head = '@media (hover: hover) and (min-width: 641px)';
-    const block = mediaBlock(SRC, head);
-    // 取出这条规则的选择器部分（第一个 { 之前）
-    const selectors = block.slice(0, block.indexOf('{'));
-    expect(selectors).toContain('.ex-card:not(.is-off):not(.has-check):hover .ex-head-tx');
-    expect(selectors).toContain('.ex-card:not(.is-off):not(.has-check):focus-within .ex-head-tx');
-    expect(selectors).not.toMatch(/\.ex-card:not\(\.is-off\):(hover|focus-within)/);
+  it('纸墨中性卡：召唤按钮在卡片页脚常驻，不再用顶部绝对定位和右缘渐隐', () => {
+    expect(SRC).not.toContain('mask-image');
+    expect(SRC).not.toMatch(/\.ex-call\s*\{[^}]*position:\s*absolute/);
+    expect(SRC).toMatch(/\.ex-call\s*\{[^}]*background:\s*var\(--app-text\)/);
+    expect(SRC).toMatch(/\.ex-foot\s*\{[^}]*justify-content:\s*space-between/);
+    expect(SRC).toContain('tone="paper"');
   });
 });

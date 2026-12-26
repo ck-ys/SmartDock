@@ -210,7 +210,7 @@ html[data-palette='zcode'] .status-caps {
   justify-content: center;
   gap: 4px 8px;
   width: 100%;
-  max-width: calc(var(--dcs-col-max, 672px) - 16px);
+  max-width: calc(var(--dcs-col-max, 720px) - 16px);
   margin: 0 auto;
 }
 .cap {
@@ -236,7 +236,7 @@ html[data-palette='zcode'] .status-caps {
 .cap:hover,
 .cap.open {
   border-color: var(--color-border-hover, var(--text, #0d0d0d));
-  background: var(--color-hover, var(--bg, #f8f8f8));
+  background: var(--color-hover, var(--bg, #f6f4ef));
   color: var(--color-foreground, var(--text, #0d0d0d));
 }
 .cap.ok {

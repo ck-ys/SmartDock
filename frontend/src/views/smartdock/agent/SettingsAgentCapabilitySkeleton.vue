@@ -470,8 +470,10 @@ onBeforeUnmount(() => {
 
   h1 {
     margin: 0;
-    font-size: var(--dcs-font-2xl);
+    font-size: 26px;
+    line-height: 34px;
     font-weight: 600;
+    letter-spacing: -0.01em;
     color: var(--app-text);
   }
 }
@@ -509,7 +511,8 @@ onBeforeUnmount(() => {
 .sk-desc {
   margin: 0;
   color: var(--app-muted);
-  font-size: var(--dcs-font-xs);
+  font-size: 14px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .sk-bar {
@@ -581,6 +584,10 @@ onBeforeUnmount(() => {
 @media (max-width: 640px) {
   .sk {
     padding: 12px;
+  }
+  .sk-hd h1 {
+    font-size: 20px;
+    line-height: 28px;
   }
   .sk-tab {
     min-height: 44px;

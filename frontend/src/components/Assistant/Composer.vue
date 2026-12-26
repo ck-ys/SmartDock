@@ -976,7 +976,7 @@ const props = defineProps<{
   blocked?: boolean;
   /** 草稿作用域：草稿态传 'draft'，真实会话传 threadId；缺省用 state.threadId */
   draftScope?: string;
-  /** 宿主显式钉死内容列宽（px）。工作台 Q5-1 固定 672（ZCode 草稿列）；
+  /** 宿主显式钉死内容列宽（px）。工作台 Q5-1 纸墨紧凑版：草稿 720 / 有轮次 856；
    *  缺省沿用宿主宽档位（≥1380 → 1080，否则 900），业务会话页行为不变 */
   colMax?: number;
   /** 是否智能体工作台宿主：Q4 上下文浮层新结构/文案/剩余条只给工作台；
@@ -3253,7 +3253,7 @@ const rootEl = ref<HTMLElement | null>(null);
 const COL_STEP_HOST_W = 1380;
 let colHostObserver: ResizeObserver | null = null;
 let colHostEl: HTMLElement | null = null;
-/** 列宽唯一写入口：colMax 显式值优先（工作台 672），否则按宿主宽爬档 */
+/** 列宽唯一写入口：colMax 显式值优先（工作台草稿 720 / 有轮次 856），否则按宿主宽爬档 */
 function applyColMax(host: HTMLElement, w: number) {
   if (props.colMax) {
     host.style.setProperty('--dcs-col-max', `${props.colMax}px`);
@@ -4061,6 +4061,16 @@ function onSend() {
     }
   }
   emit('send', q, stampMap[THINK[thinkLevel.value].tier] ?? '', fwdProps(), sentAttachments.length ? sentAttachments : undefined);
+  // 须知门挂起（2026-12-25 设计板 Q7 方案二「草稿保留」）：宿主把消息放进 gatePendQ 没发出去——
+  // 输入框草稿 / 引用 / 附件胶囊全部原位保留；点「继续发送」由宿主调 clearGateHeld() 再清，取消则原样可改
+  if (!props.state.gateDone && !!props.state.gatePendQ) {
+    closeCmd();
+    return;
+  }
+  clearSentDraft();
+}
+/** 发送成功后的清理（也供须知门放行后宿主调用：清掉挂起时保留的那份草稿/引用/胶囊） */
+function clearSentDraft() {
   // Q13：发送时把就绪附件副本存入会话文件夹；胶囊与技能 chip 随本条消息消费后清空
   persistReadyCapsulesToFolder();
   uploadCapsules.value = [];
@@ -4073,6 +4083,18 @@ function onSend() {
   skillTrigger.value = null;
   closeCmd();
   nextTick(autoGrow);
+}
+/** 须知门同意后调用：只有输入框里仍是挂起那句时才清草稿，避免误删用户新打的内容。
+ *  挂起发送的是带文件引用前缀的整句（send 时的 composeSendTextWithQuotes 结果），
+ *  这里必须用同一套拼法再比——只比裸草稿会把带引用未改动的草稿误判成「已改」，草稿留在框里发第二遍。 */
+function clearGateHeld(pendingText?: string) {
+  const current = composeSendTextWithQuotes(draft.value.trim(), fileQuotes.value).trim();
+  if (pendingText && current !== pendingText.trim()) {
+    uploadCapsules.value = [];
+    fileQuotes.value = [];
+    return;
+  }
+  clearSentDraft();
 }
 
 /** / 与 @ 命令菜单（cmdPop） */
@@ -4519,6 +4541,7 @@ defineExpose({
   draftText: computed(() => draft.value),
   setDraft,
   clearDraft,
+  clearGateHeld,
   setGhostText,
   addFileQuote,
   focus: () => taRef.value?.focus(),
@@ -4603,7 +4626,7 @@ html[data-palette='zcode'] .dcs-comp {
     }
     /* 项目工作区输入卡两层：外层灰底圆角卡放顶行项目栏，内层白卡（.box）放输入区与底栏。
        外层底色用 --el-fill-color（工作台色板里是比页面底色深一档的 raised 层）：
-       --dcs-bg-fill-light 在工作台色板里就是页面底色本身（#f8f8f8），用它灰卡等于没画 */
+       --dcs-bg-fill-light 在工作台色板里就是页面底色本身（纸墨暖白 #f6f4ef），用它灰卡等于没画 */
     .folder-card.has-folder-bar {
       box-sizing: border-box;
       max-width: var(--dcs-col-max, 900px);

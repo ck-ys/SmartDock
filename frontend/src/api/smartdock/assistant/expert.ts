@@ -1117,7 +1117,7 @@ export function addExpertTag(tags: readonly string[], raw: string): { tags: stri
 export function validateExpertForm(form: ExpertFormModel): ExpertFormErrors {
   const errors: ExpertFormErrors = {};
   const name = (form.name ?? '').trim();
-  if (!name) errors.name = '请填写名称';
+  if (!name) errors.name = '请先填写名称，再保存';
   else if (name.length > EXPERT_LIMITS.nameMax) errors.name = `名称最多 ${EXPERT_LIMITS.nameMax} 个字`;
 
   const category = (form.category ?? '').trim();

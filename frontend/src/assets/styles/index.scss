@@ -39,9 +39,10 @@ html {
   box-sizing: border-box;
 }
 
-/* 只兜底层内联 <svg>：SvgIcon 组件靠 .svg-icon{fill:currentColor} 跟随父级文字色，
-   这条 (0,2,1) 会把它钉成灰，导致选中菜单白字配灰图标 */
-html.dark svg:not(.svg-icon) {
+/* 只兜底层内联 <svg>（且没有显式 fill 的）：SvgIcon 组件靠 .svg-icon{fill:currentColor} 跟随父级文字色，
+   这条 (0,2,1) 会把它钉成灰，导致选中菜单白字配灰图标；
+   IconSpan 的线性图标自带 fill="none" + stroke=currentColor，必须放行，否则深色下全部填成实心块（2026-12-25 顺手必修 1）。 */
+html.dark svg:not(.svg-icon):not([fill]) {
   fill: var(--el-text-color-regular);
 }
 

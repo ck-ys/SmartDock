@@ -5064,11 +5064,16 @@ html[data-palette='zcode'] .dcs-turn {
   border: none;
   background: none;
   cursor: pointer;
-  padding: 1px 2px;
+  /* 2026-12-25 设计板 Q7：操作钮点击热区补到 32×32（原 1px 2px 内边距只够点中 16px 小图标） */
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 4px;
   font-size: 13px;
   color: var(--dcs-text-secondary);
-  display: flex;
-  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
 
   &:hover {
     color: var(--el-color-primary);

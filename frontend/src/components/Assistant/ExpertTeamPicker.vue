@@ -367,6 +367,7 @@ const activeRows = computed<UnifiedRow[]>(() => (tab.value === 'expert' ? exFlat
 
 watch(query, () => {
   activeIdx.value = 0;
+  scrollActiveIntoView();
 });
 watch(
   () => activeRows.value.length,
@@ -390,6 +391,7 @@ async function loadExperts(): Promise<void> {
     await nextTick();
     const idx = selectedExpert.value ? exFlatRows.value.findIndex((r) => r.expert && String(r.expert.id) === String(selectedExpert.value?.id)) : -1;
     activeIdx.value = idx >= 0 ? idx : 0;
+    scrollActiveIntoView();
   } catch {
     experts.value = [];
     exLoaded.value = false;
@@ -415,6 +417,7 @@ async function loadTeams(): Promise<void> {
       ? teamRows.value.findIndex((r) => String(r.team?.id) === String(selectedTeam.value?.id))
       : teamRows.value.findIndex((r) => r.selectable);
     activeIdx.value = idx >= 0 ? idx : 0;
+    scrollActiveIntoView();
   } catch {
     teams.value = [];
     teamLoaded.value = false;
@@ -488,6 +491,7 @@ function switchTab(next: 'expert' | 'team'): void {
   nextTick(() => {
     searchRef.value?.focus();
     syncPosition();
+    scrollActiveIntoView();
   });
 }
 
@@ -505,7 +509,10 @@ function openPop(): void {
   if (!teamLoaded.value) void loadTeams();
   else if (tab.value === 'team') void loadTeams();
   if (tab.value === 'expert' && !exLoaded.value) void loadExperts();
-  nextTick(() => searchRef.value?.focus());
+  nextTick(() => {
+    searchRef.value?.focus();
+    scrollActiveIntoView();
+  });
 }
 
 function close(focusBtn = false): void {
@@ -529,9 +536,25 @@ function moveActive(delta: number): void {
     idx = (idx + delta + n) % n;
     if (list[idx].selectable) {
       activeIdx.value = idx;
+      scrollActiveIntoView();
       return;
     }
   }
+}
+
+/** 弹层打开 / 切换页签 / 键盘上下移动时，把当前高亮项滚进列表可见区（2026-12-25 Q3 拍板小修） */
+function scrollActiveIntoView(): void {
+  void nextTick(() => {
+    const pop = popRef.value;
+    if (!pop) return;
+    const list = pop.querySelector<HTMLElement>('.etp-list');
+    const row = pop.querySelector<HTMLElement>('.etp-row.active');
+    if (!list || !row) return;
+    const lr = list.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    if (rr.top < lr.top) list.scrollTop -= lr.top - rr.top;
+    else if (rr.bottom > lr.bottom) list.scrollTop += rr.bottom - lr.bottom;
+  });
 }
 
 function onPopKey(e: KeyboardEvent): void {

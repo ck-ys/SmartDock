@@ -12,7 +12,7 @@ import java.util.Date;
 /**
  * 助手「常规偏好」按人入库（批C Q8 案1，2026-11-15；2026-11-13 待办板已拍）。
  *
- * <p>这七行以前只存浏览器 localStorage（键带 userId），换电脑、换浏览器就回默认。
+ * <p>这些偏好（原七行 + 回答偏好，共八项）以前只存浏览器 localStorage（键带 userId），换电脑、换浏览器就回默认。
  * 本表是同一份偏好的账号层；localStorage 降级成离线兜底。缺行=全部默认值，不预插行。</p>
  *
  * <p>注意：租户级「默认模型 / 允不允许自选 / 自选清单」在 {@code assistant_model_setting}，
@@ -55,6 +55,9 @@ public class AssistantUserPref implements Serializable {
 
     /** 1=提问 5 分钟没答自动继续 */
     private String askAutoContinue;
+
+    /** 回答偏好（本人填写的风格/格式偏好，最多 200 字；空=默认风格） */
+    private String answerPreference;
 
     private Date createTime;
 

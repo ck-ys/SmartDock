@@ -20,19 +20,19 @@ export const THEME_MODE_OPTIONS: readonly ThemeModeOption[] = [
     value: 'system',
     label: '跟随系统',
     desc: '跟随系统外观自动切换浅色 / 深色',
-    preview: { shell: '#ececee', bg: '#f8f8f8', card: '#ffffff' }
+    preview: { shell: '#efebe4', bg: '#f6f4ef', card: '#ffffff' }
   },
   {
     value: 'light',
     label: '浅色',
-    desc: '浅色：外框 #ececee / 画布 #f8f8f8 / 卡片 #ffffff',
-    preview: { shell: '#ececee', bg: '#f8f8f8', card: '#ffffff' }
+    desc: '浅色：外框 #efebe4 / 画布 #f6f4ef / 卡片 #ffffff',
+    preview: { shell: '#efebe4', bg: '#f6f4ef', card: '#ffffff' }
   },
   {
     value: 'dark',
     label: '深色',
-    desc: '深色：外框 #2b2b2b / 画布 #161616 / 卡片 #2b2b2b',
-    preview: { shell: '#2b2b2b', bg: '#161616', card: '#2b2b2b' }
+    desc: '深色：外框 #171614 / 画布 #111110 / 卡片 #1c1b19',
+    preview: { shell: '#171614', bg: '#111110', card: '#1c1b19' }
   }
 ];
 

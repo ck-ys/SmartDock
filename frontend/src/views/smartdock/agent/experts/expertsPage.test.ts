@@ -159,11 +159,11 @@ afterEach(() => {
 });
 
 describe('专家页 · 加载骨架 → 列表', () => {
-  it('加载中：6 个封面骨架 + 15 个卡片骨架；完成后渲染卡片、分类封面与筛选选项', async () => {
+  it('加载中：15 个卡片骨架（不再有分类封面）；完成后渲染卡片与筛选选项', async () => {
     let resolveList: (v: unknown) => void = () => {};
     listExpertsMock.mockReturnValueOnce(new Promise((resolve) => (resolveList = resolve)));
     const root = await mount();
-    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(6);
+    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(0);
     expect(root.querySelectorAll('.ex-skeleton-card').length).toBe(15);
 
     resolveList({ code: 200, msg: 'ok', data: { items: ITEMS } });
@@ -171,7 +171,7 @@ describe('专家页 · 加载骨架 → 列表', () => {
 
     expect(root.querySelector('.ex-skeleton-card')).toBeNull();
     expect(root.textContent ?? '').toContain('专家');
-    expect(root.textContent ?? '').toContain('点卡片看详情，悬停卡片可直接召唤');
+    expect(root.textContent ?? '').toContain('点卡片看详情，卡片页脚可直接召唤');
     // 页签：专家中心 + 我的专家（管理员带数量徽标）+ 专家团（第三页签）；不出现 专家/技能/连接器 那种顶部页签
     const tabs = Array.from(root.querySelectorAll('[role="tab"]')).map((t) => (t.textContent ?? '').trim());
     expect(tabs.length).toBe(3);
@@ -196,9 +196,8 @@ describe('专家页 · 加载骨架 → 列表', () => {
     const off = root.querySelector('.ex-card[data-expert-id="4"]') as HTMLElement;
     expect(off.querySelector('.ex-status')?.textContent ?? '').toContain('已停用');
     expect(off.querySelector('.ex-call')).toBeNull();
-    // 分类封面（按已有分类动态生成：法务合规 / 办公效率）
-    const covers = Array.from(root.querySelectorAll<HTMLElement>('.ex-cover')).map((el) => el.getAttribute('data-category'));
-    expect(covers).toEqual(['法务合规', '办公效率']);
+    // 中性纸墨版去掉分类封面，分类筛选走工具栏下拉
+    expect(root.querySelectorAll('.ex-cover').length).toBe(0);
     // 分类下拉选项来自数据去重
     const opts = Array.from(root.querySelectorAll<HTMLOptionElement>('.ex-filter select[aria-label="按分类筛选"] option')).map((o) =>
       o.textContent?.trim()
@@ -237,8 +236,8 @@ describe('专家页 · 加载骨架 → 列表', () => {
   });
 });
 
-describe('专家页 · 搜索 / 筛选 / 空态 / 封面', () => {
-  it('搜索 300ms 防抖：无结果文案带关键词 + 清除筛选恢复；分类封面点击 = 选中该分类', async () => {
+describe('专家页 · 搜索 / 筛选 / 空态 / 分类下拉', () => {
+  it('搜索 300ms 防抖：无结果文案带关键词 + 清除筛选恢复；分类下拉 = 选中该分类', async () => {
     vi.useFakeTimers();
     const root = await mount();
     expect(cards(root).length).toBe(4);
@@ -258,13 +257,15 @@ describe('专家页 · 搜索 / 筛选 / 空态 / 封面', () => {
     await flush();
     expect(cards(root).length).toBe(4);
 
-    // 封面点击 → 分类筛选
-    const coverOffice = root.querySelector<HTMLButtonElement>('.ex-cover[data-category="办公效率"]') as HTMLButtonElement;
-    coverOffice.click();
+    // 分类下拉 → 分类筛选
+    const catSel = root.querySelector<HTMLSelectElement>('select[aria-label="按分类筛选"]') as HTMLSelectElement;
+    catSel.value = '办公效率';
+    catSel.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
     expect(cards(root).map((c) => c.getAttribute('data-expert-id'))).toEqual(['3']);
-    // 再点一次取消筛选
-    coverOffice.click();
+    // 清空下拉恢复全部
+    catSel.value = '';
+    catSel.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
     expect(cards(root).length).toBe(4);
   });
@@ -305,7 +306,7 @@ describe('专家页 · 搜索 / 筛选 / 空态 / 封面', () => {
 });
 
 describe('专家页 · 召唤与权限', () => {
-  it('管理员：悬停按钮文案「召唤 ↗」，点击后回到 /agent 并写入待选专家（预填通道）', async () => {
+  it('管理员：页脚按钮文案「召唤 ↗」，点击后回到 /agent 并写入待选专家（预填通道）', async () => {
     const root = await mount();
     const call = root.querySelector<HTMLButtonElement>('.ex-card[data-expert-id="1"] .ex-call') as HTMLButtonElement;
     expect(call).not.toBeNull();
@@ -331,7 +332,7 @@ describe('专家页 · 召唤与权限', () => {
     expect(buttons.some((t) => /新建专家|管理专家|编辑/.test(t))).toBe(false);
     expect(root.querySelector('[data-expert-manage]')).toBeNull();
     expect(root.textContent ?? '').toContain('成员视角 · 只读使用');
-    expect(root.textContent ?? '').toContain('点卡片看详情，悬停卡片可直接使用');
+    expect(root.textContent ?? '').toContain('点卡片看详情，卡片页脚可直接使用');
     expect(root.querySelector('select[aria-label="按状态筛选"]')).toBeNull();
     expect(root.querySelector('.ex-bulk-trigger')).toBeNull();
     const tabs = Array.from(root.querySelectorAll('[role="tab"]')).map((t) => (t.textContent ?? '').trim());
@@ -360,10 +361,10 @@ describe('专家页 · 数字不骗人 / 批量模式（2026-12-22 真机矩阵�
     expect(root.querySelector('.ex-tab-badge')).toBeNull();
   });
 
-  it('加载中：15 张卡片骨架每张都有头像块（.ex-sk-av 共 15 个），封面骨架 6 个，两个页签都不出数字徽标', async () => {
+  it('加载中：15 张卡片骨架每张都有头像块（.ex-sk-av 共 15 个），无封面骨架，页签都不出数字徽标', async () => {
     listExpertsMock.mockReturnValueOnce(new Promise(() => {}));
     const root = await mount();
-    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(6);
+    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(0);
     const cards = Array.from(root.querySelectorAll('.ex-skeleton-card'));
     expect(cards.length).toBe(15);
     expect(root.querySelectorAll('.ex-sk-av').length).toBe(15);

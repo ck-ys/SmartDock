@@ -435,7 +435,7 @@ sequenceDiagram
 | 助手 | `assistant:webOn:v2:<tenantId>:<userId>:<scope>:<threadId>` | 旧联网开关存取（模块保留未接线；2026-12-19 起输入框已无开关，内置 `web_search` 默认可用） |
 | 助手 | `assistant:skill:<tenantId>:<userId>:<scope>:<threadId>` | 会话级技能 |
 | 助手 | `assistant:autoLevel:<tenantId>:<userId>:<scope>` | 自主权档位 |
-| 助手 | `smartdock-agent-prefs:v1:<tenantId>:<userId>:<scope>` | 七项偏好 |
+| 助手 | `smartdock-agent-prefs:v1:<tenantId>:<userId>:<scope>` | 八项偏好 |
 | 助手 | `smartdock-agent-drafts:v1:<tenantId>:<userId>:<scope>:<draftScope>` | 草稿（草稿态 `draftScope=draft`，发送后为 threadId） |
 | 助手 | `assistant:pins:<tenantId>:<userId>:<scope>` | 会话置顶 |
 | 外观 | `app-theme-mode` | 主题三选一：`system` / `light` / `dark`（默认浅色）；旧键 `useDarkKey` 只做迁移兼容 |
@@ -531,7 +531,7 @@ flowchart LR
 | `md.ts` | Markdown 渲染（含代码高亮、表格、链接安全） |
 | `toolJson.ts` | 工具参数/结果的 JSON 折叠展示 |
 | `draftStore.ts` / `favStore.ts` / `conversationPins.ts` | 草稿、收藏、会话置顶 |
-| `prefsStore.ts` / `skillState.ts` / `webOnState.ts` / `nameState.ts` | 七项偏好、会话级技能/联网、会话命名 |
+| `prefsStore.ts` / `skillState.ts` / `webOnState.ts` / `nameState.ts` | 八项偏好、会话级技能/联网、会话命名 |
 | `planDock.ts` | 计划坞的展开/选择状态 |
 | `toastStore.ts` / `helpModal.ts` / `useTour.ts` | 轻提示、帮助弹窗、新手引导 |
 | `icons.ts` / `time.ts` / `util.ts` | 图标、相对时间、杂项 |

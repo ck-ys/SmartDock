@@ -38,8 +38,8 @@ describe('工单 D 接线守卫 · 专家页挂载与页签权限', () => {
 
   it('成员视角：角色标签、状态筛选仅管理员、页头说明按角色', () => {
     expect(page).toContain('成员视角 · 只读使用');
-    expect(page).toContain('点卡片看详情，悬停卡片可直接召唤');
-    expect(page).toContain('点卡片看详情，悬停卡片可直接使用');
+    expect(page).toContain('点卡片看详情，卡片页脚可直接召唤');
+    expect(page).toContain('点卡片看详情，卡片页脚可直接使用');
     expect(page).toMatch(/v-if="canManage"[\s\S]{0,220}全部状态/);
     expect(page).toContain('全部来源');
     expect(page).toContain('位 · 已启用');
