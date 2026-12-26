@@ -27,9 +27,13 @@ describe('按地址进来的分节纠偏（P2-04）', () => {
     expect(clampSettingsSection('runtime', ctx({ runtimeAccess: 'hidden', fallback: 'tenant' }))).toBe('tenant');
   });
 
-  it('没有审计 / 模型权限：落所在作用域的默认分节', () => {
+  it('没有审计权限：落所在作用域的默认分节', () => {
     expect(clampSettingsSection('audit', ctx({ canAudit: false, fallback: 'skills' }))).toBe('skills');
-    expect(clampSettingsSection('model', ctx({ canManageModels: false, fallback: 'skills' }))).toBe('skills');
+  });
+
+  it('Q4-1 有意变更：普通成员 canManageModels=false 时 model 不再落回 fallback（成员可看只读模型页）', () => {
+    expect(clampSettingsSection('model', ctx({ canManageModels: false, fallback: 'skills' }))).toBe('model');
+    expect(clampSettingsSection('model', ctx({ canManageModels: false, sectionAllowed: (k) => k !== 'model', fallback: 'skills' }))).toBe('skills');
   });
 
   it('手输 ?s=skills&scope=tenant：分节不属于当前作用域，落默认分节，不许绕过左栏规则', () => {

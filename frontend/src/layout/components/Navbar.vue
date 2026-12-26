@@ -95,6 +95,7 @@ import { ElMessage } from 'element-plus';
 import { NavTypeEnum } from '@/enums/NavTypeEnum';
 import Logo from '@/layout/components/Sidebar/Logo.vue';
 import TopBar from './TopBar/index.vue';
+import { resolveNavType } from './Sidebar/memberNav';
 
 const appStore = useAppStore();
 const userStore = useUserStore();
@@ -134,7 +135,7 @@ watch(
   { immediate: true }
 );
 
-const navType = computed(() => settingsStore.navType);
+const navType = computed(() => resolveNavType(settingsStore.navType, userStore.roles));
 const showLogo = computed(() => settingsStore.sidebarLogo);
 
 // 搜索入口：桌面是一条假输入框，点击开命令面板；徽标按平台显示 ⌘K / Ctrl K

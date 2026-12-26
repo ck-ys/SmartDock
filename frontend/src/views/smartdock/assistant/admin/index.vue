@@ -913,7 +913,7 @@
               <template #label>
                 <span class="moved-slot-label">后台 AI 默认</span>
               </template>
-              <div class="moved-slot-note">画像/评分/字段生成等后台 AI 的模型与参数，已统一搬到「用户画像 → 画像设置」里管理。</div>
+              <div class="moved-slot-note">画像/评分/字段生成等后台 AI 暂沿用接口默认模型；本页只管助手自己的默认模型。</div>
             </el-descriptions-item>
 
             <!-- 该模型能力（只读带出——Q13: 目录事实, 改动走✎覆盖；方案A: 并入描述列表，操作右对齐收口在虚线分隔下） -->

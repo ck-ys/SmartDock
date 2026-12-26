@@ -2,7 +2,11 @@
   <div class="app-container announcement-page">
     <!-- 列表 -->
     <template v-if="!active">
-      <support-page-head eyebrow="系统支持" title="公告" description="版本发布、维护安排与使用提醒都会在这里说明；点开卡片可查看全文。" />
+      <support-page-head eyebrow="系统支持" title="公告" description="版本发布、维护安排与使用提醒都会在这里说明；点开卡片可查看全文。">
+        <template #aside>
+          <el-button v-hasPermi="['system:notice:list']" type="primary" plain @click="goNoticeManage">发布 / 管理</el-button>
+        </template>
+      </support-page-head>
 
       <section class="ui-kpi-strip an-kpis" aria-label="公告概览">
         <div class="ui-kpi">
@@ -113,7 +117,12 @@ import type { AnnouncementRow } from '@/api/smartdock/announcement/types';
 import { useAnnouncementStore } from '@/store/modules/announcement';
 import SupportPageHead from '@/views/smartdock/support/components/SupportPageHead.vue';
 
+const router = useRouter();
 const announcementStore = useAnnouncementStore();
+
+const goNoticeManage = () => {
+  router.push('/system/notice');
+};
 
 const loading = ref(false);
 const rows = ref<AnnouncementRow[]>([]);

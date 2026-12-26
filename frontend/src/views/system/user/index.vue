@@ -1,6 +1,10 @@
 <template>
-  <div class="p-2">
-    <OperationsPageHeader title="用户管理" subtitle="账号、部门与角色维护" />
+  <div class="dcs-ops-page">
+    <OperationsPageHeader title="用户管理" subtitle="账号、部门与角色维护">
+      <template #actions>
+        <el-button v-has-permi="['system:user:add']" type="primary" icon="Plus" @click="handleAdd()">新增用户</el-button>
+      </template>
+    </OperationsPageHeader>
     <el-row :gutter="20">
       <!-- 部门树 -->
       <el-col :lg="4" :xs="24" class="user-dept-col">
@@ -29,34 +33,51 @@
         <transition :enter-active-class="proxy?.animate.searchAnimate.enter" :leave-active-class="proxy?.animate.searchAnimate.leave">
           <div v-show="showSearch" class="mb-[10px]">
             <el-card shadow="hover">
-              <el-form ref="queryFormRef" :model="queryParams" :inline="true">
+              <!-- 2026-12-26 Q6-1：筛选一条——主条只留登录账号/状态，其余条件收进「更多筛选」 -->
+              <el-form ref="queryFormRef" :model="queryParams" :inline="true" class="ops-filter-form">
                 <!-- 业务批9 Q5(2026-10-14): 搜索区叫法与表单字段统一为"登录账号"(原"用户名称"三处叫法不一) -->
                 <el-form-item label="登录账号" prop="userName">
                   <el-input v-model="queryParams.userName" placeholder="请输入登录账号" clearable @keyup.enter="handleQuery" />
                 </el-form-item>
-                <el-form-item label="用户昵称" prop="nickName">
-                  <el-input v-model="queryParams.nickName" placeholder="请输入用户昵称" clearable @keyup.enter="handleQuery" />
-                </el-form-item>
-                <el-form-item label="手机号码" prop="phonenumber">
-                  <el-input v-model="queryParams.phonenumber" placeholder="请输入手机号码" clearable @keyup.enter="handleQuery" />
-                </el-form-item>
-
                 <el-form-item label="状态" prop="status">
                   <el-select v-model="queryParams.status" placeholder="用户状态" clearable>
                     <el-option v-for="dict in sys_normal_disable" :key="dict.value" :label="dict.label" :value="dict.value" />
                   </el-select>
                 </el-form-item>
-                <el-form-item label="创建时间">
-                  <el-date-picker
-                    v-model="dateRange"
-                    value-format="YYYY-MM-DD HH:mm:ss"
-                    type="daterange"
-                    range-separator="-"
-                    start-placeholder="开始日期"
-                    end-placeholder="结束日期"
-                    :default-time="[new Date(2000, 1, 1, 0, 0, 0), new Date(2000, 1, 1, 23, 59, 59)]"
-                  ></el-date-picker>
-                </el-form-item>
+                <span class="more-filter-trigger-wrap">
+                  <el-popover ref="moreFilterPopoverRef" placement="bottom-start" :width="320" trigger="click">
+                    <template #reference>
+                      <el-button plain :type="moreFilterCount ? 'primary' : ''">
+                        更多筛选<span v-if="moreFilterCount" class="more-filter-badge">{{ moreFilterCount }}</span>
+                      </el-button>
+                    </template>
+                    <div class="more-filter-panel">
+                      <div class="more-filter-grid">
+                        <el-form-item label="用户昵称" prop="nickName" label-position="top">
+                          <el-input v-model="queryParams.nickName" placeholder="请输入用户昵称" clearable @keyup.enter="handleQuery" />
+                        </el-form-item>
+                        <el-form-item label="手机号码" prop="phonenumber" label-position="top">
+                          <el-input v-model="queryParams.phonenumber" placeholder="请输入手机号码" clearable @keyup.enter="handleQuery" />
+                        </el-form-item>
+                        <el-form-item label="创建时间" class="more-filter-date" label-position="top">
+                          <el-date-picker
+                            v-model="dateRange"
+                            value-format="YYYY-MM-DD HH:mm:ss"
+                            type="daterange"
+                            range-separator="-"
+                            start-placeholder="开始日期"
+                            end-placeholder="结束日期"
+                            :default-time="[new Date(2000, 1, 1, 0, 0, 0), new Date(2000, 1, 1, 23, 59, 59)]"
+                          ></el-date-picker>
+                        </el-form-item>
+                      </div>
+                      <div class="more-filter-actions">
+                        <el-button @click="resetMoreFilters">重置</el-button>
+                        <el-button type="primary" @click="applyMoreFilters">查询</el-button>
+                      </div>
+                    </div>
+                  </el-popover>
+                </span>
                 <el-form-item>
                   <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
                   <el-button icon="Refresh" @click="resetQuery">重置</el-button>
@@ -69,9 +90,6 @@
         <el-card shadow="hover">
           <template #header>
             <el-row :gutter="10">
-              <el-col :span="1.5">
-                <el-button v-has-permi="['system:user:add']" type="primary" plain icon="Plus" @click="handleAdd()">新增</el-button>
-              </el-col>
               <el-col :span="1.5">
                 <el-button v-has-permi="['system:user:add']" type="primary" plain icon="UserFilled" @click="openInviteDialog">邀请成员</el-button>
               </el-col>
@@ -110,7 +128,7 @@
           <ListState :loading="loading && !userList.length" :error="listError" :empty="false" @retry="getList">
           <div class="dcs-ops-table-wrap">
             <el-table v-loading="loading" class="ui-table dcs-table-only" :data="userList" @selection-change="handleSelectionChange">
-              <el-table-column type="selection" width="50" align="center" :selectable="(row: UserVO) => !isProtectedUser(row)" />
+              <el-table-column type="selection" width="46" align="center" :selectable="(row: UserVO) => !isProtectedUser(row)" />
               <el-table-column v-if="columns[0].visible" key="userId" label="用户编号" align="center" prop="userId" />
               <el-table-column
                 v-if="columns[1].visible"
@@ -118,6 +136,7 @@
                 label="登录账号"
                 align="center"
                 prop="userName"
+                min-width="96"
                 :show-overflow-tooltip="true"
               />
               <el-table-column
@@ -126,6 +145,7 @@
                 label="用户昵称"
                 align="center"
                 prop="nickName"
+                min-width="96"
                 :show-overflow-tooltip="true"
               />
               <!-- UI八条Q6(2026-09-17): 只显示末级(如"26级")看不出部门归属, 用左侧部门树拼"父级 / 本级"; 树里找不到(数据权限裁剪)回退末级名。
@@ -143,7 +163,7 @@
                 </template>
               </el-table-column>
               <!-- 2026-11-01 视觉评审 ⑤：空值显示「—」，别让整列看着像坏了 -->
-              <el-table-column v-if="columns[4].visible" key="phonenumber" label="手机号码" align="center" prop="phonenumber" width="120">
+              <el-table-column v-if="columns[4].visible" key="phonenumber" label="手机号码" align="center" prop="phonenumber" width="112">
                 <template #default="scope">{{ scope.row.phonenumber || '—' }}</template>
               </el-table-column>
               <el-table-column v-if="columns[5].visible" key="userLevel" label="级别" align="center" prop="userLevel" width="80">
@@ -152,9 +172,20 @@
                   <span v-else>—</span>
                 </template>
               </el-table-column>
-              <el-table-column v-if="columns[6].visible" key="status" label="状态" align="center">
+              <el-table-column v-if="columns[6].visible" key="status" label="状态" align="center" min-width="110">
                 <template #default="scope">
-                  <el-switch v-model="scope.row.status" active-value="0" inactive-value="1" :disabled="isProtectedUser(scope.row)" @change="handleStatusChange(scope.row)"></el-switch>
+                  <div class="user-status-cell">
+                    <el-switch
+                      v-model="scope.row.status"
+                      active-value="0"
+                      inactive-value="1"
+                      :disabled="isProtectedUser(scope.row)"
+                      @change="handleStatusChange(scope.row)"
+                    ></el-switch>
+                    <span class="status-text" :class="`status-text--${userStatusMeta(scope.row.status).tone}`">
+                      <span class="status-dot" aria-hidden="true" />{{ userStatusMeta(scope.row.status).label }}
+                    </span>
+                  </div>
                 </template>
               </el-table-column>
 
@@ -164,42 +195,45 @@
                 </template>
               </el-table-column>
 
-              <el-table-column label="操作" fixed="right" width="190" class-name="small-padding fixed-width">
+              <!-- 176 = 单元格内边距 24 + 编辑 34 + 删除 34 + 更多 53 + 两个间距 16 = 161 再留 15：160 时差 1px，「更多」会折到第二行（2026-12-26 真机量的） -->
+              <el-table-column label="操作" width="176" class-name="small-padding fixed-width">
                 <template #default="scope">
-                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="修改" placement="top">
-                    <el-button v-hasPermi="['system:user:edit']" link type="primary" icon="Edit" @click="handleUpdate(scope.row)"></el-button>
-                  </el-tooltip>
-                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="删除" placement="top">
-                    <el-button v-hasPermi="['system:user:remove']" link type="primary" icon="Delete" @click="handleDelete(scope.row)"></el-button>
-                  </el-tooltip>
-
-                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="重置密码" placement="top">
-                    <el-button v-hasPermi="['system:user:resetPwd']" link type="primary" icon="Key" @click="handleResetPwd(scope.row)"></el-button>
-                  </el-tooltip>
-
-                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="分配角色" placement="top">
-                    <el-button
-                      v-hasPermi="['system:user:edit']"
-                      link
-                      type="primary"
-                      icon="CircleCheck"
-                      @click="handleAuthRole(scope.row)"
-                    ></el-button>
-                  </el-tooltip>
-
-                  <el-tooltip v-if="canTransferRow(scope.row)" content="转交负责人" placement="top">
-                    <el-button v-hasPermi="['system:user:edit']" link type="warning" icon="Switch" @click="openTransferDialog()"></el-button>
-                  </el-tooltip>
-
-                  <el-tooltip v-if="!isProtectedUser(scope.row)" content="离场清理" placement="top">
-                    <el-button
-                      v-hasPermi="['smartdock:assistant:session:manage']"
-                      link
-                      type="warning"
-                      icon="Warning"
-                      @click="openCleanupDialog(scope.row)"
-                    ></el-button>
-                  </el-tooltip>
+                  <div class="user-row-actions">
+                    <template v-if="!isProtectedUser(scope.row)">
+                      <el-button v-hasPermi="['system:user:edit']" link type="primary" @click="handleUpdate(scope.row)">编辑</el-button>
+                      <el-button v-hasPermi="['system:user:remove']" link type="danger" @click="handleDelete(scope.row)">删除</el-button>
+                    </template>
+                    <el-dropdown v-if="hasUserRowMoreActions(scope.row)" trigger="click">
+                      <el-button link type="primary">
+                        更多
+                        <el-icon class="el-icon--right"><arrow-down /></el-icon>
+                      </el-button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item
+                            v-if="!isProtectedUser(scope.row) && checkPermi(['system:user:edit'])"
+                            @click="handleAuthRole(scope.row)"
+                            >分配角色</el-dropdown-item
+                          >
+                          <el-dropdown-item
+                            v-if="!isProtectedUser(scope.row) && checkPermi(['system:user:resetPwd'])"
+                            @click="handleResetPwd(scope.row)"
+                            >重置密码</el-dropdown-item
+                          >
+                          <el-dropdown-item
+                            v-if="canTransferRow(scope.row) && checkPermi(['system:user:edit'])"
+                            @click="openTransferDialog()"
+                            >转交负责人</el-dropdown-item
+                          >
+                          <el-dropdown-item
+                            v-if="!isProtectedUser(scope.row) && checkPermi(['smartdock:assistant:session:manage'])"
+                            @click="openCleanupDialog(scope.row)"
+                            >离场清理</el-dropdown-item
+                          >
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </div>
                 </template>
               </el-table-column>
               <template #empty>
@@ -211,13 +245,18 @@
             <mobile-row-list :rows="userList" row-key="userId" :loading="loading" empty-text="暂无用户">
               <template #title="{ row }">{{ row.nickName || row.userName }}</template>
               <template #badge="{ row }">
-                <el-switch
-                  v-model="row.status"
-                  active-value="0"
-                  inactive-value="1"
-                  :disabled="isProtectedUser(row)"
-                  @change="handleStatusChange(row)"
-                />
+                <span class="mobile-status">
+                  <span class="status-text" :class="`status-text--${userStatusMeta(row.status).tone}`">
+                    <span class="status-dot" aria-hidden="true" />{{ userStatusMeta(row.status).label }}
+                  </span>
+                  <el-switch
+                    v-model="row.status"
+                    active-value="0"
+                    inactive-value="1"
+                    :disabled="isProtectedUser(row)"
+                    @change="handleStatusChange(row)"
+                  />
+                </span>
               </template>
               <template #meta="{ row }">
                 <span>{{ row.userName }}</span>
@@ -579,6 +618,8 @@ import MobileRowList from '@/components/MobileRowList/index.vue';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import ListState from '@/components/ListState/index.vue';
 import { buildLoginNameChangeConfirmMessage, shouldConfirmLoginNameChange } from './utils/userNameChangePolicy';
+import { countUserMoreFilters } from './filterBar';
+import { defaultUserColumnVisibility, hasUserRowMoreActions as hasUserRowMoreActionsPolicy, userStatusMeta } from './utils/tablePolicy';
 import {
   buildInviteLink,
   canShowTransferOwner,
@@ -601,6 +642,21 @@ const isProtectedUser = (row: { userId?: string | number | null }) =>
 /** 仅当前部署 owner 在 owner 行看到「转交负责人」入口 */
 const canTransferRow = (row: { userId?: string | number | null }) => {
   return canShowTransferOwner(row, deployment.value, useUserStore().userId);
+};
+/**
+ * 操作列「更多」是否有可见项：四个下拉项的条件与模板逐条对齐。
+ * 「分配角色」只看编辑权限——漏算它，只有编辑权限的自定义角色会整个丢掉这个入口（旧版是独立按钮）。
+ */
+const hasUserRowMoreActions = (row: UserVO) => {
+  const protectedUser = isProtectedUser(row);
+  const canEdit = checkPermi(['system:user:edit']);
+  return hasUserRowMoreActionsPolicy({
+    protectedUser,
+    canAuthRole: !protectedUser && canEdit,
+    canTransfer: canTransferRow(row) && canEdit,
+    canResetPwd: !protectedUser && checkPermi(['system:user:resetPwd']),
+    canCleanup: !protectedUser && checkPermi(['smartdock:assistant:session:manage'])
+  });
 };
 const loading = ref(true);
 // 2026-11-01 Q3=乙：手机档默认收起筛选区（否则表格/行卡要滚过一整屏表单才看得到）
@@ -635,24 +691,26 @@ const upload = reactive<ImportOption>({
 // 列显隐信息
 // U-04(2026-10-26 拍板A)：表格可用宽 ≈ (视口-侧栏-页边距)×20/24，全列最小合计约 920px，1440 才勉强放下；
 // 更窄档手机号码列会被固定操作列的 sticky 浮层盖成 ~51px 窄条，故 <1440 默认收起 部门/角色/级别 三个低优先列（列设置里可随时开回）
-const narrowViewport = window.innerWidth < 1440;
+// 样板页列宽预算：编号/创建时间/级别默认收起，状态列加宽到 110、操作列只留编辑/删除 + 更多，默认列宽合计 900px
+const columnVisibility = defaultUserColumnVisibility(window.innerWidth);
 const columns = ref<FieldOption[]>([
-  { key: 0, label: `用户编号`, visible: false, children: [] },
-  { key: 1, label: `登录账号`, visible: true, children: [] },
-  { key: 2, label: `用户昵称`, visible: true, children: [] },
-  { key: 3, label: `部门`, visible: !narrowViewport, children: [] },
-  { key: 4, label: `手机号码`, visible: true, children: [] },
-  { key: 5, label: `级别`, visible: !narrowViewport, children: [] },
-  { key: 6, label: `状态`, visible: true, children: [] },
+  { key: 0, label: `用户编号`, visible: columnVisibility.userId, children: [] },
+  { key: 1, label: `登录账号`, visible: columnVisibility.userName, children: [] },
+  { key: 2, label: `用户昵称`, visible: columnVisibility.nickName, children: [] },
+  { key: 3, label: `部门`, visible: columnVisibility.deptName, children: [] },
+  { key: 4, label: `手机号码`, visible: columnVisibility.phonenumber, children: [] },
+  { key: 5, label: `级别`, visible: columnVisibility.userLevel, children: [] },
+  { key: 6, label: `状态`, visible: columnVisibility.status, children: [] },
   // 默认收起：1440 下内容区只有 920px，这一列会把操作列挤出卡片（列设置里可随时打开）
-  { key: 7, label: `创建时间`, visible: false, children: [] },
+  { key: 7, label: `创建时间`, visible: columnVisibility.createTime, children: [] },
   // 业务批9 Q6(2026-10-14 拍板A): 角色列——列表直判谁是管理员/发布人/成员(原只能点编辑弹窗看);
   // 后端分页已按 userIds 聚合 roles; 追加在数组尾部避免重排既有下标绑定
-  { key: 8, label: `角色`, visible: !narrowViewport, children: [] }
+  { key: 8, label: `角色`, visible: columnVisibility.roleNames, children: [] }
 ]);
 
 const deptTreeRef = ref<ElTreeInstance>();
 const queryFormRef = ref<ElFormInstance>();
+const moreFilterPopoverRef = ref();
 const userFormRef = ref<ElFormInstance>();
 const uploadRef = ref<ElUploadInstance>();
 const formDialogRef = ref<ElDialogInstance>();
@@ -800,6 +858,15 @@ const data = reactive<PageData<UserForm, UserQuery>>(initData);
 
 const { queryParams, form, rules } = toRefs<PageData<UserForm, UserQuery>>(data);
 
+/** 已收起的生效条件数量：用户昵称 / 手机号码 / 创建时间（主条已有登录账号+状态） */
+const moreFilterCount = computed(() =>
+  countUserMoreFilters({
+    nickName: queryParams.value.nickName,
+    phonenumber: queryParams.value.phonenumber,
+    dateRange: dateRange.value
+  })
+);
+
 /** 通过条件过滤节点  */
 const filterNode = (value: string, data: any) => {
   if (!value) return true;
@@ -862,10 +929,16 @@ const deptDisplay = (row: UserVO): string => {
 
 /** 查询部门下拉树结构 */
 const getDeptTree = async () => {
-  const res = await api.deptTreeSelect();
-  deptOptions.value = res.data;
-  buildDeptFlatMap(res.data);
-  enabledDeptOptions.value = filterDisabledDept(res.data);
+  try {
+    const res = await api.deptTreeSelect();
+    deptOptions.value = res.data ?? [];
+    buildDeptFlatMap(deptOptions.value);
+    enabledDeptOptions.value = filterDisabledDept(deptOptions.value);
+  } catch (e) {
+    console.warn('[system/user] 部门树加载失败:', e);
+    deptOptions.value = [];
+    enabledDeptOptions.value = [];
+  }
 };
 
 /**
@@ -901,10 +974,25 @@ const handleQuery = () => {
 const resetQuery = () => {
   dateRange.value = ['', ''];
   queryFormRef.value?.resetFields();
+  // 弹层首次打开前收起项尚未挂载，resetFields 不一定覆盖到，显式清空保证重置完整
+  queryParams.value.nickName = '';
+  queryParams.value.phonenumber = '';
   queryParams.value.pageNum = 1;
   queryParams.value.deptId = undefined;
   deptTreeRef.value?.setCurrentKey(undefined);
   handleQuery();
+};
+
+/** 更多筛选弹层：查询复用主条 handleQuery 并收起弹层 */
+const applyMoreFilters = () => {
+  handleQuery();
+  moreFilterPopoverRef.value?.hide?.();
+};
+
+/** 更多筛选弹层：重置清空全部条件并回到第一页 */
+const resetMoreFilters = () => {
+  resetQuery();
+  moreFilterPopoverRef.value?.hide?.();
 };
 
 /** 删除按钮操作 */
@@ -1331,6 +1419,18 @@ async function handleDeptChange(value: number | string) {
 </script>
 
 <style lang="scss" scoped>
+/* 页头一行：标题/副标题与主操作同排，窄屏自动换行 */
+.dcs-ops-page :deep(.dcs-ops-header) {
+  margin-bottom: 12px;
+}
+.dcs-ops-page :deep(.dcs-ops-header__title-row) {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 /* 数据权限裁剪后补齐的祖先部门仅作层级展示(disabled): 置灰且不可点(点击行为由 el-tree disabled 拦截) */
 /* 2026-11-01 Q3=乙：手机档部门树占满整屏，先让位给行卡片 */
 @media (max-width: 992px) {
@@ -1342,6 +1442,48 @@ async function handleDeptChange(value: number | string) {
 .dept-tree-node.is-ancestor-only {
   color: var(--el-text-color-placeholder);
   cursor: not-allowed;
+}
+
+/* 状态用「文字 + 小圆点」，操作列文字按钮 + 更多 */
+.user-status-cell,
+.mobile-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--app-faint);
+  white-space: nowrap;
+}
+.status-text--success {
+  color: var(--app-success-text, var(--el-color-success));
+}
+.status-text--muted {
+  color: var(--app-faint);
+}
+.status-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.user-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.user-row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 /* 业务批9 Q6: 角色列多标签排开(一人多角色时不撑爆行高) */
 .role-tags {
@@ -1463,5 +1605,80 @@ async function handleDeptChange(value: number | string) {
   color: var(--dcs-text-secondary);
   font-size: var(--dcs-font-xs);
   line-height: 1.5;
+}
+
+/* 2026-12-26 Q6-1：筛选一条 + 更多筛选弹层（沿用 --app-* / --dcs-* 令牌） */
+.more-filter-trigger-wrap {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 12px 18px 0;
+}
+.more-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: var(--dcs-pill-radius);
+  background: var(--el-color-primary);
+  color: var(--el-color-white);
+  font-size: var(--dcs-font-xs);
+  line-height: 1;
+}
+.more-filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcs-space-md);
+}
+.more-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dcs-space-md);
+}
+.more-filter-grid :deep(.el-form-item) {
+  margin-bottom: 0;
+  margin-right: 0;
+  min-width: 0;
+}
+.more-filter-grid :deep(.el-select),
+.more-filter-grid :deep(.el-input),
+.more-filter-grid :deep(.el-date-editor) {
+  width: 100%;
+}
+.more-filter-date {
+  grid-column: 1 / -1;
+}
+.more-filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--dcs-space-sm);
+}
+@media (max-width: 640px) {
+  .more-filter-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 576px) {
+  .ops-filter-form :deep(.el-form-item) {
+    display: flex;
+    width: 100%;
+    margin-right: 0;
+  }
+  .ops-filter-form :deep(.el-form-item__content) {
+    flex: 1;
+    min-width: 0;
+  }
+  .ops-filter-form :deep(.el-input),
+  .ops-filter-form :deep(.el-select),
+  .ops-filter-form :deep(.el-date-editor) {
+    width: 100%;
+  }
+  .more-filter-trigger-wrap {
+    width: 100%;
+    margin-right: 0;
+  }
 }
 </style>

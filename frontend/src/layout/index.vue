@@ -1,8 +1,8 @@
 <template>
   <div :class="classObj" class="app-wrapper" :style="{ '--current-color': theme }">
     <div v-if="device === 'mobile' && sidebar.opened" class="drawer-bg" @click="handleClickOutside" />
-    <side-bar v-if="!sidebar.hide" class="sidebar-container" @set-layout="setLayout" @feedback="openFeedback" />
-    <div :class="{ sidebarHide: sidebar.hide }" class="main-container">
+    <side-bar v-if="!sidebarHidden" class="sidebar-container" @set-layout="setLayout" @feedback="openFeedback" />
+    <div :class="{ sidebarHide: sidebarHidden }" class="main-container">
       <!-- <el-scrollbar>
         <div :class="{ 'fixed-header': fixedHeader }">
           <navbar ref="navbarRef" @setLayout="setLayout" />
@@ -40,16 +40,19 @@ const CommandPalette = defineAsyncComponent(() => import('@/components/CommandPa
 import { useAppStore } from '@/store/modules/app';
 import { useSettingsStore } from '@/store/modules/settings';
 import { useTagsViewStore } from '@/store/modules/tagsView';
-import { NavTypeEnum } from '@/enums/NavTypeEnum';
+import { useUserStore } from '@/store/modules/user';
+import { isMemberOnly } from './components/Sidebar/memberNav';
 import { initWebSocket } from '@/utils/websocket';
 import { initSSE } from '@/utils/sse';
 
 const settingsStore = useSettingsStore();
+const userStore = useUserStore();
 const theme = computed(() => settingsStore.theme);
 const sidebar = computed(() => useAppStore().sidebar);
 const device = computed(() => useAppStore().device);
 const fixedHeader = computed(() => settingsStore.fixedHeader);
-const layout = computed(() => settingsStore.navType);
+const memberOnly = computed(() => isMemberOnly(userStore.roles));
+const sidebarHidden = computed(() => (memberOnly.value ? false : sidebar.value.hide));
 
 // 2026-10-27 重构拍板 Q6=乙：页签栏下线后，cachedViews / visitedViews 的唯一写入点迁到这里。
 // 必须在 layout（父组件）里同步执行——它早于 AppMain 的 router-view 渲染，keep-alive 才能在第一
@@ -67,12 +70,6 @@ watch(
   },
   { immediate: true }
 );
-
-// 根据布局模式判断是否显示侧边栏
-const showSidebar = computed(() => {
-  if (sidebar.value.hide) return false;
-  return layout.value === NavTypeEnum.LEFT || layout.value === NavTypeEnum.MIX;
-});
 
 const classObj = computed(() => ({
   hideSidebar: !sidebar.value.opened,

@@ -246,8 +246,9 @@ export const constantRoutes: RouteRecordRaw[] = [
   // 2026-12-10 UI 批 1：旧直达地址兜底（消息/审核在「任务中心」下、积分套餐在「平台运营」下）
   // 2026-12-14 平台转向：「我的消息」是核心菜单（任务模块关了也要能看历史通知），随迁移从任务中心
   // 搬到「系统管理」下（sys_menu 9020 path=my-notice）；旧址与通知里的 refUrl 仍可能指向老地址，兜底到新址
-  { path: '/notice', redirect: '/system/my-notice', hidden: true },
-  { path: '/smartdock/notice', redirect: '/system/my-notice', hidden: true },
+  // （2026-12-26 菜单重构：该菜单归回「任务中心」，新址为 /smartdock/my-notice，兜底不变）
+  { path: '/notice', redirect: '/smartdock/my-notice', hidden: true },
+  { path: '/smartdock/notice', redirect: '/smartdock/my-notice', hidden: true },
   { path: '/audit', redirect: '/smartdock/audit', hidden: true },
   { path: '/ai-credit', redirect: '/tenant/ai-credit', hidden: true },
   // 2026-12-11 批 1 审查：原「系统支持」一级路径 /support/* 并入「系统 → 支持与反馈」；

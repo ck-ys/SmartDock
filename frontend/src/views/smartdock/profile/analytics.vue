@@ -2,7 +2,7 @@
   <div class="app-container analytics-page">
     <OperationsPageHeader
       eyebrow="画像与分析"
-      title="数据分析中心"
+      title="数据分析"
       subtitle="事件账本 → 会话重建 → 日汇总 → 漏斗/留存/下钻。任何业务系统的操作事件都能接进来分析。"
     >
       <template #actions>

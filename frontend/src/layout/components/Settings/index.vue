@@ -13,7 +13,7 @@
         </div>
       </el-tooltip>
 
-      <el-tooltip content="混合菜单" placement="bottom">
+      <el-tooltip v-if="!memberOnly" content="混合菜单" placement="bottom">
         <div
           class="item mix"
           @click="handleNavType(NavTypeEnum.MIX)"
@@ -23,7 +23,7 @@
           <b></b><b></b>
         </div>
       </el-tooltip>
-      <el-tooltip content="顶部菜单" placement="bottom">
+      <el-tooltip v-if="!memberOnly" content="顶部菜单" placement="bottom">
         <div
           class="item top"
           @click="handleNavType(NavTypeEnum.TOP)"
@@ -81,6 +81,8 @@ import { useDynamicTitle } from '@/utils/dynamicTitle';
 import { useAppStore } from '@/store/modules/app';
 import { useSettingsStore } from '@/store/modules/settings';
 import { usePermissionStore } from '@/store/modules/permission';
+import { useUserStore } from '@/store/modules/user';
+import { isMemberOnly } from '@/layout/components/Sidebar/memberNav';
 import { NavTypeEnum } from '@/enums/NavTypeEnum';
 import defaultSettings from '@/settings';
 import { DARK_STORAGE_KEY, THEME_MODE_STORAGE_KEY } from '@/utils/theme';
@@ -89,6 +91,8 @@ const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const appStore = useAppStore();
 const settingsStore = useSettingsStore();
 const permissionStore = usePermissionStore();
+const userStore = useUserStore();
+const memberOnly = computed(() => isMemberOnly(userStore.roles));
 
 const showSettings = ref(false);
 const storeSettings = computed(() => settingsStore);
@@ -118,6 +122,17 @@ const handleNavType = (val: NavTypeEnum) => {
   settingsStore.navType = val;
   navType.value = val;
 };
+
+// 成员轻量后台只保留左侧菜单：把历史保存的 TOP/MIX 一律拉回 LEFT
+watch(
+  memberOnly,
+  (value) => {
+    if (value && settingsStore.navType !== NavTypeEnum.LEFT) {
+      handleNavType(NavTypeEnum.LEFT);
+    }
+  },
+  { immediate: true }
+);
 
 const dynamicTitleChange = () => {
   // 动态设置网页标题

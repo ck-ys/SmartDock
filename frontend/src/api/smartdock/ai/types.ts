@@ -30,6 +30,18 @@ export interface AiProviderTemplateVO {
   note?: string;
 }
 
+/** 工作台设置「模型设置」成员只读可用模型行（GET /ai-config/available；绝不包含钥匙掩码/接口地址/价格细项） */
+export interface AiConfigAvailableVo {
+  configId: number | string;
+  provider: string;
+  providerName: string;
+  modelName: string;
+  /** true=免费；false=按量计费 */
+  free: boolean;
+  /** 是否默认模型 */
+  defaultModel: boolean;
+}
+
 export interface AiConfigVO extends BaseEntity {
   configId: number | string;
   tenantId: number | string;

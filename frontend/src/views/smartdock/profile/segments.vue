@@ -2,7 +2,7 @@
   <div class="app-container segment-page">
     <OperationsPageHeader
       eyebrow="画像引擎"
-      title="标签分群"
+      title="画像分群"
       subtitle="动态分群按画像快照实时求值，静态分群按名单导入；成员与运行记录都可追溯。"
       :metrics="segmentMetrics"
     >
