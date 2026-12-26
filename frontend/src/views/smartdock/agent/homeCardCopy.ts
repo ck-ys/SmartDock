@@ -1,5 +1,7 @@
 /**
- * 首页四张建议卡的中文短句与线性图标（2026-12-25 设计板 Q4 方案二）。
+ * 首页四张建议卡的中文短句与线性图标（2026-12-25 设计板 Q4；2026-12-26 5 套主题补全）。
+ * - 原版 · 浅色 / 原版 · 深色：保留改版前（df8f7d1d）的名称 / 说明与名称首字字母图标，不套中文短句；
+ * - 方案一 / 二 / 三：用这里的中文短句与线性图标。
  * 技能目录里部分内置技能（xlsx / pptx / docx 等）描述是 SKILL.md 英文原文，直接摆上卡会被截断成半句；
  * 这里只做「展示层短句」，点卡/悬停预填仍走真实技能名与说明（prefill.ts），不改变技能本身。
  */
@@ -9,6 +11,14 @@ export interface HomeCardView {
   icon: string;
   title: string;
   desc: string;
+}
+
+/**
+ * 原版（orig-light / orig-dark）走改版前卡片原样，方案一 / 二 / 三走中文短句。
+ * 默认主题是原版 · 浅色：缺失 / 未知值按原版处理（与 C1 normalizeWorkbenchTheme 的兜底一致）。
+ */
+export function isOriginalWorkbenchTheme(theme: string | null | undefined): boolean {
+  return theme !== 'scheme-1' && theme !== 'scheme-2' && theme !== 'scheme-3';
 }
 
 interface CardCopy {

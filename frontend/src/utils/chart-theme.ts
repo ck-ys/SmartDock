@@ -75,15 +75,19 @@ export function readChartTokens(): ChartTokens {
   };
 }
 
-/** 主题/皮肤/色板切换后自动失效的取色器 */
+/** 主题/皮肤/色板/工作台主题切换后自动失效的取色器 */
 export function useChartTokens() {
   const settings = useSettingsStore();
   return computed<ChartTokens>(() => {
-    // 显式依赖明暗、皮肤与色板：html.dark / html[data-skin] / html[data-palette] 切换完成后让 computed 重算；
-    // 页面里的 option 引用本 computed，vue-echarts 监听 option 变化自动 setOption 换色
+    // 显式依赖明暗、皮肤、色板与工作台主题：html.dark / html[data-skin] / html[data-palette] /
+    // html[data-ws-theme] 切换完成后让 computed 重算；页面里的 option 引用本 computed，
+    // vue-echarts 监听 option 变化自动 setOption 换色。
+    // 工作台主题（orig-light ↔ orig-dark）只改 data-ws-theme 并在 /agent 内决定 html.dark，不写回 settings.dark，
+    // 所以必须单独读 workbenchTheme，否则会话里的 ECharts 刻度 / 网格还停在上一个浅色画布。
     void settings.dark;
     void settings.skin;
     void settings.palette;
+    void settings.workbenchTheme;
     return readChartTokens();
   });
 }

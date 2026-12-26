@@ -14,7 +14,7 @@ import { useTagsViewStore } from '@/store/modules/tagsView';
 import { restoreDynamicTenant } from '@/composables/tenantMirror';
 import { ElMessage } from 'element-plus/es';
 import { isAgentPath, landingPath, moduleOfPath, rememberBackendPath } from '@/utils/workspaceNav';
-import { requestRoutePalette } from '@/utils/theme';
+import { requestRoutePalette, syncRoutePalette } from '@/utils/theme';
 import { BusinessError } from '@/utils/businessError';
 
 NProgress.configure({ showSpinner: false });
@@ -130,6 +130,10 @@ router.beforeEach(async (to) => {
             : undefined;
           if (e instanceof BusinessError && e.code === 403 && bizCode === 'PWD_CHANGE_REQUIRED') {
             NProgress.done();
+            // 2026-12-26 第三轮审查 P2-1：根路径冷启动时首帧脚本可能已按工作台猜过（theme.ts rootAssumedAgent）；
+            // 首轮导航被改密门中止后不会再有成功的 afterEach 去纠正，这里按这次要去的地址重同步一次，
+            // 让改密门回到全局令牌与全局明暗（不在工作台就把首帧猜的 data-palette / data-ws-theme 摘掉）。
+            syncRoutePalette(to.path, useSettingsStore().palette, useSettingsStore().workbenchTheme);
             return false;
           }
           throw e;
@@ -204,9 +208,10 @@ router.afterEach((to, _from, failure) => {
   NProgress.done();
   // 平台转向 Q4 修订（2026-12-14）：色板只属于智能体工作台——每次导航后按「去的是不是工作台」发起同步
   //（跨产品那一次等新页面进场前才落地，免得正在淡出的旧页面先变一次色，见 requestRoutePalette）。
+  // 2026-12-26 工作台 5 套主题：同时带上当前工作台主题（data-ws-theme 与 /agent 内的 html.dark 一起同步）。
   // 没走完的导航（被取消 / 重复 / 被改道）不动：改道后的那次导航自己会同步
   if (!failure) {
-    requestRoutePalette(to.path, useSettingsStore().palette);
+    requestRoutePalette(to.path, useSettingsStore().palette, useSettingsStore().workbenchTheme);
   }
   // 平台转向（Q12）：记下最后一次在旧后台停留的页面——从智能体点「进入企业后台」回到这里
   if (getToken() && !isAgentPath(to.path)) {

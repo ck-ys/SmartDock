@@ -73,14 +73,14 @@ describe('P2-08 记忆「记住我的偏好」内外两个开关不再漂移', (
       expect(src, name).toContain('subscribeMemoryPref(');
       expect(src, name).toContain('broadcastMemoryPref(');
     }
-    const toggle = fnBody(settings, 'async function onToggleMemPref(', '/* ---------- 外观（2026-12-15 ZCode 配色 Q3-1）');
+    const toggle = fnBody(settings, 'async function onToggleMemPref(', '/* ---------- 外观（2026-12-26 五套主题补全 C5）');
     expect(toggle).toContain('broadcastMemoryPref(');
     const memToggle = fnBody(memory, 'async function onTogglePref(', 'function startEdit(');
     expect(memToggle).toContain('broadcastMemoryPref(');
   });
 
   it('广播用服务端返回后的开关值；订阅侧真的写回各自的开关；离开页面退订', () => {
-    const toggle = fnBody(settings, 'async function onToggleMemPref(', '/* ---------- 外观（2026-12-15 ZCode 配色 Q3-1）');
+    const toggle = fnBody(settings, 'async function onToggleMemPref(', '/* ---------- 外观（2026-12-26 五套主题补全 C5）');
     expect(toggle).toMatch(/memPrefOn\.value = r\?\.enabled !== false;\s*\/\/[^\n]*\n\s*broadcastMemoryPref\(memPrefOn\.value\);/);
     expect(settings).toMatch(/const offMemPrefSync = subscribeMemoryPref\(\(enabled\) => \{\s*memPrefOn\.value = enabled;\s*\}\);/);
     const settingsUnmount = fnBody(settings, 'onBeforeUnmount(() => {', '</script>');

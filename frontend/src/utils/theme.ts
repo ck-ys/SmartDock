@@ -11,6 +11,7 @@ export const DARK_STORAGE_KEY = 'useDarkKey';
 export const SKIN_STORAGE_KEY = 'app-skin';
 export const PALETTE_STORAGE_KEY = 'app-palette';
 export const THEME_MODE_STORAGE_KEY = 'app-theme-mode';
+export const WORKBENCH_THEME_STORAGE_KEY = 'app-ws-theme';
 export type AppSkin = 't1' | 't7';
 /**
  * 色板轴（2026-12-15 ZCode 配色拍板 Q3-1）：工作台固定 ZCode 中性令牌，不再提供暖纸 / 冷灰切换。
@@ -18,8 +19,23 @@ export type AppSkin = 't1' | 't7';
  * 只作用于智能体工作台（/agent 及其子路由）；其它页面不挂 data-palette，见 paletteAttrFor。
  */
 export type AppPalette = 'zcode';
-/** 工作台外观主题三选一：跟随系统 / 浅色 / 深色，默认浅色（有意不照搬 ZCode 默认深色）。 */
+/** 全局明暗三选一（旧后台 / 登录页与旧外观抽屉用；/agent 内的有效明暗改由 WorkbenchTheme 决定）。 */
 export type ThemeMode = 'system' | 'light' | 'dark';
+
+/**
+ * 智能体工作台 5 套外观主题（2026-12-26 超级计划 C1）：
+ * 原版 · 浅色 / 原版 · 深色 / 方案一 · 原版优化 / 方案二 · 纸墨暖白 / 方案三 · 冷白极简。
+ * 只作用于 /agent 及其子路由；只存本机浏览器，不写入账号/后端。
+ */
+export type WorkbenchTheme = 'orig-light' | 'orig-dark' | 'scheme-1' | 'scheme-2' | 'scheme-3';
+export const DEFAULT_WORKBENCH_THEME: WorkbenchTheme = 'orig-light';
+export const WORKBENCH_THEME_VALUES: readonly WorkbenchTheme[] = [
+  'orig-light',
+  'orig-dark',
+  'scheme-1',
+  'scheme-2',
+  'scheme-3'
+];
 
 export const normalizeSkin = (v: unknown): AppSkin => (v === 't7' ? 't7' : 't1');
 
@@ -53,6 +69,44 @@ export const readStoredThemeMode = (): ThemeMode => {
     return 'light';
   }
 };
+
+/** 工作台主题归一化：合法值原样返回，非法 / 缺失一律回默认（原版 · 浅色）。 */
+export const normalizeWorkbenchTheme = (v: unknown): WorkbenchTheme =>
+  WORKBENCH_THEME_VALUES.includes(v as WorkbenchTheme) ? (v as WorkbenchTheme) : DEFAULT_WORKBENCH_THEME;
+
+/**
+ * 读本机工作台主题：
+ * - 新键 app-ws-theme 有值：合法则用它，非法一律 orig-light（不迁移旧偏好）；
+ * - 新键缺失：老用户旧主题偏好为深色（app-theme-mode / 旧 useDarkKey）迁到 orig-dark，否则 orig-light。
+ */
+export const readStoredWorkbenchTheme = (): WorkbenchTheme => {
+  try {
+    const raw = localStorage.getItem(WORKBENCH_THEME_STORAGE_KEY);
+    if (raw !== null) return normalizeWorkbenchTheme(raw);
+    return readStoredThemeMode() === 'dark' ? 'orig-dark' : 'orig-light';
+  } catch {
+    return DEFAULT_WORKBENCH_THEME;
+  }
+};
+
+/** 持久化工作台主题（只写本机浏览器；非法值归一化后写入）。 */
+export const writeStoredWorkbenchTheme = (theme: WorkbenchTheme): void => {
+  try {
+    localStorage.setItem(WORKBENCH_THEME_STORAGE_KEY, normalizeWorkbenchTheme(theme));
+  } catch {
+    // 隐私模式下 localStorage 可能不可写，不阻断切换
+  }
+};
+
+/** 只有「原版 · 深色」在 /agent 内按深色渲染；其余 4 套固定浅色。 */
+export const isWorkbenchDark = (theme: WorkbenchTheme): boolean => theme === 'orig-dark';
+
+/**
+ * 给拿不到路由状态的共享组件用的纯函数：当前路径的有效明暗。
+ * /agent 内只看工作台主题（orig-dark 才深色），其它页面看全局明暗。
+ */
+export const isDarkForPath = (path: string, wsTheme: WorkbenchTheme, globalDark: boolean): boolean =>
+  isAgentPath(path) ? isWorkbenchDark(wsTheme) : globalDark;
 
 /** 系统当前是否偏好深色（node 环境无 window 时按浅色处理）。 */
 export const systemPrefersDark = (): boolean => {
@@ -100,8 +154,14 @@ export const ROUTE_PALETTE_FALLBACK_MS = 2500;
 
 /** 当前页面在不在智能体工作台里：换色板时据此决定写不写属性（人在别的页面时只记偏好、不落到页面上） */
 let routeOnAgent = false;
+/** 启动时那次同步来过没有（见 syncRoutePalette 的根路径猜测） */
+let bootSynced = false;
+/** 当前工作台主题（只在 routeOnAgent 时落到 html[data-ws-theme]，并在 /agent 内决定 html.dark） */
+let routeWsTheme: WorkbenchTheme = DEFAULT_WORKBENCH_THEME;
+/** 全局明暗（settingsStore.dark / 旧明暗三选一）：离开 /agent 时 html.dark 恢复成它；null = 还没初始化 */
+let globalDark: boolean | null = null;
 /** 跨产品那次导航压着的同步请求：等旧页面淡出、新页面进场前再落地（见 requestRoutePalette） */
-let pendingRoute: { path: string; preference: AppPalette } | null = null;
+let pendingRoute: { path: string; preference: AppPalette; wsTheme: WorkbenchTheme } | null = null;
 let routePaletteTimer: ReturnType<typeof setTimeout> | null = null;
 
 const writePaletteAttr = (attr: AppPalette | null) => {
@@ -115,20 +175,95 @@ const writePaletteAttr = (attr: AppPalette | null) => {
   }
 };
 
+/** 工作台主题属性：只在 /agent 路由作用域挂 html[data-ws-theme]，其它页摘掉。 */
+const writeWsThemeAttr = (theme: WorkbenchTheme | null) => {
+  if (typeof document === 'undefined') return;
+  if (theme) {
+    document.documentElement.setAttribute('data-ws-theme', theme);
+  } else {
+    document.documentElement.removeAttribute('data-ws-theme');
+  }
+};
+
+const writeDarkClass = (dark: boolean) => {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  if (root && root.classList && typeof root.classList.toggle === 'function') {
+    root.classList.toggle('dark', dark);
+  }
+};
+
+/** 当前路由的有效明暗：/agent 内由工作台主题决定，其余页面恢复全局明暗（未初始化时按旧主题偏好兜底）。 */
+const effectiveDarkForRoute = (): boolean => {
+  if (routeOnAgent) return isWorkbenchDark(routeWsTheme);
+  if (globalDark !== null) return globalDark;
+  return resolveDarkForMode(readStoredThemeMode());
+};
+
+/**
+ * 切换工作台主题（5 套）：持久化到本机；若当前在 /agent 立即更新 html[data-ws-theme] 与 html.dark，
+ * 不在 /agent 时只记偏好（等下次进工作台由路由同步落地）。
+ */
+export const applyWorkbenchTheme = (theme: WorkbenchTheme): void => {
+  writeStoredWorkbenchTheme(normalizeWorkbenchTheme(theme));
+  paintWorkbenchTheme(theme);
+};
+
+/**
+ * 只把工作台主题落到页面上（在 /agent 才改属性与有效明暗），不写本机存储。
+ * 给「从存储同步到内存」的路径用（另一标签页改过 / 清过键、恢复默认外观、没选过主题时全局明暗变了重算），
+ * 免得把刚清掉的键又写回去。
+ */
+export const paintWorkbenchTheme = (theme: WorkbenchTheme): void => {
+  const next = normalizeWorkbenchTheme(theme);
+  if (!routeOnAgent) return;
+  routeWsTheme = next;
+  writeWsThemeAttr(next);
+  writeDarkClass(isWorkbenchDark(next));
+};
+
+/**
+ * 根路径 `/` 冷启动的首帧猜测（与 index.html 首帧脚本同口径）：本机有登录令牌、又显式选过工作台主题的，
+ * 基本都是回工作台——首帧脚本已先按工作台画（html 上挂着 data-ws-theme）。真正落在哪要等接口回来才知道
+ * （能进工作台的落 /agent，其余落后台首页 / 登录页），在那之前启动时那次同步不撤这个猜测，免得先亮后黑；
+ * 落在别处时由那次导航的同步纠正。
+ */
+const rootAssumedAgent = (path: string): boolean => {
+  if (path !== '/' || typeof document === 'undefined') return false;
+  const root = document.documentElement;
+  return !!root && typeof root.getAttribute === 'function' && root.getAttribute('data-ws-theme') !== null;
+};
+
 /** 应用色板：工作台里挂 html[data-palette='zcode']；不在工作台里不写属性。 */
 export const applyPalette = (_preference: AppPalette = 'zcode') => {
   writePaletteAttr(routeOnAgent ? 'zcode' : null);
 };
 
-/** 立刻同步：首帧前（main.ts）与新页面进场前（App.vue 的 before-enter）调用——记下在不在工作台里，并按色板偏好重写属性 */
-export const syncRoutePalette = (path: string, preference: AppPalette) => {
+/**
+ * 立刻同步：首帧前（main.ts）与新页面进场前（App.vue 的 before-enter）调用——
+ * 记下在不在工作台里，并按色板偏好 / 工作台主题重写属性与有效明暗。
+ */
+export const syncRoutePalette = (
+  path: string,
+  preference: AppPalette,
+  wsTheme: WorkbenchTheme = readStoredWorkbenchTheme()
+) => {
   if (routePaletteTimer) {
     clearTimeout(routePaletteTimer);
     routePaletteTimer = null;
   }
   pendingRoute = null;
-  routeOnAgent = isAgentPath(path);
-  writePaletteAttr(paletteAttrFor(path, preference));
+  // 只有启动时那一次同步（main.ts，页面还没路由过）认首帧脚本的根路径猜测；之后 html 上有属性只说明当前就在工作台里
+  const assumedAgent = !bootSynced && rootAssumedAgent(path);
+  bootSynced = true;
+  routeOnAgent = isAgentPath(path) || assumedAgent;
+  const nextTheme = normalizeWorkbenchTheme(wsTheme);
+  routeWsTheme = nextTheme;
+  // 色板跟「在不在工作台里」走，而不是单看路径：根路径被猜成工作台时 data-palette 要和主题属性一起留住
+  // （paletteAttrFor 只认路径，按它写会先把 data-palette 摘掉、等路由落地再挂回，中间几帧落回旧后台令牌）
+  writePaletteAttr(routeOnAgent ? preference : null);
+  writeWsThemeAttr(routeOnAgent ? nextTheme : null);
+  writeDarkClass(effectiveDarkForRoute());
 };
 
 /**
@@ -139,27 +274,34 @@ export const syncRoutePalette = (path: string, preference: AppPalette) => {
  * 属性挂在整站根节点上，立刻换的话，正在淡出的旧页面会先变一次色。
  * 兜底：进场钩子没来时，过了 ROUTE_PALETTE_FALLBACK_MS 自己落地，保证最终一定对。
  */
-export const requestRoutePalette = (path: string, preference: AppPalette) => {
+export const requestRoutePalette = (
+  path: string,
+  preference: AppPalette,
+  wsTheme: WorkbenchTheme = readStoredWorkbenchTheme()
+) => {
   if (isAgentPath(path) === routeOnAgent) {
-    syncRoutePalette(path, preference);
+    syncRoutePalette(path, preference, wsTheme);
     return;
   }
   if (routePaletteTimer) {
     clearTimeout(routePaletteTimer);
     routePaletteTimer = null;
   }
-  const req = { path, preference };
+  const req = { path, preference, wsTheme };
   pendingRoute = req;
   routePaletteTimer = setTimeout(() => {
     routePaletteTimer = null;
-    if (pendingRoute === req) syncRoutePalette(req.path, req.preference);
+    if (pendingRoute === req) syncRoutePalette(req.path, req.preference, req.wsTheme);
   }, ROUTE_PALETTE_FALLBACK_MS);
 };
 
 /** 新页面进场前调用（App.vue 的 before-enter）：把压着的跨产品同步落地；没有压着的就什么都不做 */
-export const flushRoutePalette = (preference: AppPalette) => {
+export const flushRoutePalette = (
+  preference: AppPalette,
+  wsTheme: WorkbenchTheme = readStoredWorkbenchTheme()
+) => {
   if (!pendingRoute) return;
-  syncRoutePalette(pendingRoute.path, preference);
+  syncRoutePalette(pendingRoute.path, preference, wsTheme);
 };
 
 /** 应用皮肤：html[data-skin]（样式表据此选 4 套令牌之一；写属性即生效，无需算色阶） */
@@ -180,9 +322,11 @@ export const applyInitialSkin = () => {
  * 这里只搬类名与存储，不写任何内联颜色。
  */
 export const applyThemeMode = (dark: boolean) => {
+  // 记下全局明暗：离开 /agent 时 html.dark 要恢复成它；/agent 内仍由工作台主题决定有效明暗
+  globalDark = dark;
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  root.classList.toggle('dark', dark);
+  writeDarkClass(effectiveDarkForRoute());
   // 清掉旧版本遗留的内联主色/强调色（若有）：它们会压过皮肤令牌
   root.style.removeProperty('--el-color-primary');
   root.style.removeProperty('--app-accent');
