@@ -52,6 +52,15 @@ public interface IAiProviderAccessService {
     List<AiProviderAccessVo> listKeys(String tenantId, String provider);
 
     /**
+     * Q3 厂商并集（2026-12-26）：当前租户全部厂商的全部未删钥匙行，掩码出参，
+     * 按 provider、id 升序；守卫同 {@link #listKeys(String, String)}（本租户或平台管理员）。
+     *
+     * @param tenantId 租户编号（守卫：本租户或超管）
+     * @return 全部厂商钥匙行（不含明文 apiKey）
+     */
+    List<AiProviderAccessVo> listAllKeys(String tenantId);
+
+    /**
      * Q8 钥匙启停（禁用≠删除：保留历史与余额快照，选路跳过）。
      * 守卫：不能禁用该厂商最后一把 enabled 钥匙（会切断全部模型调用）。
      */

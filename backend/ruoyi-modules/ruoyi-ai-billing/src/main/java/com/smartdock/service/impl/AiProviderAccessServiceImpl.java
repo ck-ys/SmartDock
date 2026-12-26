@@ -32,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,6 +98,40 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
         Long primaryId = idOf(primaryOf(rows));
         List<AiProviderAccessVo> out = new ArrayList<>(rows.size());
         for (AiProviderAccess row : rows) {
+            AiProviderAccessVo vo = toVo(row);
+            vo.setPrimary(primaryId != null && primaryId.equals(row.getId()));
+            out.add(vo);
+        }
+        return out;
+    }
+
+    /** Q3 厂商并集（2026-12-26）：当前租户全部厂商全部未删钥匙行，按 provider/id 升序，掩码出参 */
+    @Override
+    public List<AiProviderAccessVo> listAllKeys(String tenantId) {
+        ensureCanAccess(tenantId);
+        List<AiProviderAccess> rows = selectAllRows(tenantId);
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        Map<String, Long> firstIdByProvider = new LinkedHashMap<>();
+        Map<String, Long> firstEnabledIdByProvider = new LinkedHashMap<>();
+        for (AiProviderAccess row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String provider = row.getProvider();
+            firstIdByProvider.putIfAbsent(provider, row.getId());
+            if (!"0".equals(row.getEnabled())) {
+                firstEnabledIdByProvider.putIfAbsent(provider, row.getId());
+            }
+        }
+        List<AiProviderAccessVo> out = new ArrayList<>(rows.size());
+        for (AiProviderAccess row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String provider = row.getProvider();
+            Long primaryId = firstEnabledIdByProvider.getOrDefault(provider, firstIdByProvider.get(provider));
             AiProviderAccessVo vo = toVo(row);
             vo.setPrimary(primaryId != null && primaryId.equals(row.getId()));
             out.add(vo);
@@ -598,11 +633,25 @@ public class AiProviderAccessServiceImpl implements IAiProviderAccessService {
 
     /** 按租户+厂商取全部未删行，id 升序（首行语义=最老钥匙） */
     private List<AiProviderAccess> selectRows(String tenantId, String provider) {
-        return TenantHelper.ignore(() -> accessMapper.selectList(
-            new LambdaQueryWrapper<AiProviderAccess>()
-                .eq(AiProviderAccess::getTenantId, tenantId)
-                .eq(AiProviderAccess::getProvider, provider)
-                .orderByAsc(AiProviderAccess::getId)));
+        return selectRows(tenantId, provider, true);
+    }
+
+    /** 按租户取全部厂商未删行，provider/id 升序（Q3 厂商并集） */
+    private List<AiProviderAccess> selectAllRows(String tenantId) {
+        return selectRows(tenantId, null, false);
+    }
+
+    private List<AiProviderAccess> selectRows(String tenantId, String provider, boolean filterProvider) {
+        LambdaQueryWrapper<AiProviderAccess> wrapper = new LambdaQueryWrapper<AiProviderAccess>()
+            .eq(AiProviderAccess::getTenantId, tenantId)
+            .eq(filterProvider, AiProviderAccess::getProvider, provider);
+        if (filterProvider) {
+            wrapper.orderByAsc(AiProviderAccess::getId);
+        } else {
+            wrapper.orderByAsc(AiProviderAccess::getProvider)
+                .orderByAsc(AiProviderAccess::getId);
+        }
+        return TenantHelper.ignore(() -> accessMapper.selectList(wrapper));
     }
 
     /** 主钥匙 = enabled 按 id 升序第一行；全停用时兜底 id 最小行（探测端点仍有钥可探） */

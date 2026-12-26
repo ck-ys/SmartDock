@@ -20,6 +20,7 @@ import com.smartdock.domain.bo.AiConfigBo;
 import org.springframework.dao.DuplicateKeyException;
 import com.smartdock.domain.bo.AiProbeBo;
 import com.smartdock.domain.vo.AiBalanceVo;
+import com.smartdock.domain.vo.AiConfigAvailableVo;
 import com.smartdock.domain.vo.AiConfigVo;
 import com.smartdock.domain.vo.AiModelVo;
 import com.smartdock.domain.vo.AiProviderPresetVo;
@@ -41,6 +42,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -136,7 +138,19 @@ public class AiConfigServiceImpl implements IAiConfigService {
      */
     @Override
     public List<AiConfigVo> listUsableWithPrice(String tenantId, String useType) {
-        List<AiConfigVo> rows = TenantHelper.ignore(() -> aiConfigMapper.selectVoList(
+        List<AiConfigVo> rows = listUsableRows(tenantId, useType);
+        enrichWithPrice(rows);
+        hydrateVo(rows);
+        rows.forEach(this::mask);
+        return rows;
+    }
+
+    /**
+     * 可用行本身（只查表）：管理端列表在它的基础上再补价格 / 接入信息；
+     * 成员只读接口只要六个展示字段，直接用它——不走逐行查价格、取钥匙（会解密 API Key）的那套补全。
+     */
+    private List<AiConfigVo> listUsableRows(String tenantId, String useType) {
+        return TenantHelper.ignore(() -> aiConfigMapper.selectVoList(
             new LambdaQueryWrapper<AiConfig>()
                 .eq(AiConfig::getTenantId, tenantId)
                 .eq(AiConfig::getEnabled, ENABLED)
@@ -148,10 +162,6 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 // is_default=NULL——orderByDesc 会把★沉底，与「默认行排最前」语义相反；普通行不进
                 // 索引取 NULL，须显式 NULLS LAST（常量串无注入面）
                 .last("ORDER BY is_default DESC NULLS LAST, update_time DESC")));
-        enrichWithPrice(rows);
-        hydrateVo(rows);
-        rows.forEach(this::mask);
-        return rows;
     }
 
     /**
@@ -179,6 +189,48 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 }
             })
             .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<AiConfigAvailableVo> listAvailableModels(String tenantId) {
+        if (StrUtil.isBlank(tenantId)) {
+            return List.of();
+        }
+        // 复用管理端可用口径的查询（enabled='1' + CHAT + Chat Completions，★默认行在前/update_time 倒序），
+        // 但只查行本身、不补价格 / 不取钥匙；出参只做展示白名单映射，apiKey/baseUrl/价格/接入状态都不出这条链路。
+        List<AiConfigVo> rows = listUsableRows(tenantId, "CHAT");
+        List<AiConfigAvailableVo> out = new ArrayList<>(rows.size());
+        for (AiConfigVo vo : rows) {
+            // SQL 已固定 enabled='1'，这里只防查询被替换 / mock 数据夹带停用行
+            if (vo == null || !ENABLED.equals(vo.getEnabled())) {
+                continue;
+            }
+            AiConfigAvailableVo available = new AiConfigAvailableVo();
+            available.setConfigId(vo.getConfigId());
+            available.setProvider(vo.getProvider());
+            available.setProviderName(resolveProviderName(vo));
+            available.setModelName(vo.getModelName());
+            Boolean free = vo.getFree();
+            if (free == null) {
+                free = AiModelRateMath.isFreeTier(vo.getBillingMode(), vo.getUnitPricePerCall());
+            }
+            available.setFree(free);
+            available.setDefaultModel("1".equals(vo.getIsDefault()));
+            out.add(available);
+        }
+        return out;
+    }
+
+    /** 厂商显示名：这条链路只查行本身、不走 mask 补全，行里没有显示名，直接按 AiProvider 枚举解析；库里存了枚举外的值就原样返回 */
+    private static String resolveProviderName(AiConfigVo vo) {
+        if (vo.getProvider() == null) {
+            return null;
+        }
+        try {
+            return AiProvider.valueOf(vo.getProvider()).getLabel();
+        } catch (IllegalArgumentException e) {
+            return vo.getProvider();
+        }
     }
 
     /** 价格目录透出（批4）：token 计费行补 input/output 单价与币种；免 key 展示安全。

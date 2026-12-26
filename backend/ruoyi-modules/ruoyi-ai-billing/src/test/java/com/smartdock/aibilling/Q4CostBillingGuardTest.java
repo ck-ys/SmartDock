@@ -205,7 +205,8 @@ class Q4CostBillingGuardTest {
             assertThat(sql).contains("rm.menu_id IN (9097, 11941)");
             assertThat(sql).contains("r.role_id <> 1");
             assertThat(sql).contains("r.role_key <> 'platform_admin'");
-            // 成本看板页面 + 本人权限给所有有效角色
+            // 历史迁移授权文本（2026-12-16）：2026-12-26 菜单重排已删除 12071/12072，
+            // 最终菜单态由 SysMenuStructureTest 钉住；这里只保证旧迁移回放仍自洽。
             assertThat(sql).contains("(9066), (12076), (12071), (6), (1)");
             // 本租户查看与充值申请给租户管理员/owner/平台 + admin
             assertThat(sql).contains("(12077), (12079), (9096), (12072)");

@@ -23,6 +23,7 @@ import com.smartdock.domain.bo.AiProbeBo;
 import com.smartdock.domain.bo.AiProviderAccessBo;
 import com.smartdock.domain.bo.DetectPriceBo;
 import com.smartdock.domain.vo.AiBalanceVo;
+import com.smartdock.domain.vo.AiConfigAvailableVo;
 import com.smartdock.domain.vo.AiConfigVo;
 import com.smartdock.domain.vo.AiModelVo;
 import com.smartdock.domain.vo.AiProviderAccessVo;
@@ -91,12 +92,22 @@ public class AiConfigController extends BaseController {
      * @param pageQuery 分页参数
      * @return 分页的 AI 配置列表
      */
-    /** Q2（2026-12-16）：设置壳「模型设置」普通成员只读——读权限与 ai-config:query 取或；
+    /** Q4-1（2026-12-26）：普通成员只走 /available 窄接口；管理端 /list 不再向仅有 ai-config:query 的成员开放。
      *  写/测试/探针仍 @OwnerOnly + ai:edit/add/remove。非超管租户行由 queryPageList 强制收窄到本租户。 */
-    @SaCheckPermission(value = {"smartdock:ai:list", "smartdock:ai-config:query"}, mode = SaMode.OR)
+    @SaCheckPermission("smartdock:ai:list")
     @GetMapping("/list")
     public TableDataInfo<AiConfigVo> list(AiConfigBo bo, PageQuery pageQuery) {
         return aiConfigService.queryPageList(bo, pageQuery);
+    }
+
+    /**
+     * 工作台「模型设置」普通成员只读可用模型（2026-12-26 拍板 Q4-1）：
+     * 仅当前登录租户可用行白名单出参（无钥匙/地址/价格/接入状态），成员凭 agentws:workspace:use 可读。
+     */
+    @SaCheckPermission(value = {"smartdock:ai:list", "smartdock:ai-config:query", "agentws:workspace:use"}, mode = SaMode.OR)
+    @GetMapping("/available")
+    public R<List<AiConfigAvailableVo>> available() {
+        return R.ok(aiConfigService.listAvailableModels(tenantContext.resolveTenantId()));
     }
 
     /**
@@ -398,12 +409,24 @@ public class AiConfigController extends BaseController {
     /**
      * AI 缺口批 Q8（2026-10-14）：某租户某厂商的钥匙列表（掩码+启停+主钥匙标记+余额快照）。
      */
-    /** Q2（2026-12-16）：同 /list，普通成员（ai-config:query）可在设置壳只读查看钥匙掩码与余额快照；写接口不变。 */
-    @SaCheckPermission(value = {"smartdock:ai:query", "smartdock:ai-config:query"}, mode = SaMode.OR)
+    /** Q4-1（2026-12-26）：钥匙掩码/余额快照仅管理端可读（ai:query 或 9060 页面权限 ai:list）；
+     *  普通成员只走 /available，不再凭 ai-config:query 读取。 */
+    @SaCheckPermission(value = {"smartdock:ai:query", "smartdock:ai:list"}, mode = SaMode.OR)
     @GetMapping("/access/list")
     public R<List<AiProviderAccessVo>> listAccessKeys(@RequestParam String tenantId,
                                                          @RequestParam String provider) {
         return R.ok(providerAccessService.listKeys(tenantContext.resolveTenantId(tenantId), provider));
+    }
+
+    /**
+     * Q3 厂商并集（2026-12-26）：当前租户全部厂商全部未删钥匙行（掩码出参，按 provider/id 升序）。
+     * 权限与 /access/list 同口径并纳入 9060 页面只读权限 smartdock:ai:list；
+     * tenantId 可选，统一走 TenantContext（非平台成员传别家租户 403）。
+     */
+    @SaCheckPermission(value = {"smartdock:ai:list", "smartdock:ai:query"}, mode = SaMode.OR)
+    @GetMapping("/access/list-all")
+    public R<List<AiProviderAccessVo>> listAllAccessKeys(@RequestParam(required = false) String tenantId) {
+        return R.ok(providerAccessService.listAllKeys(tenantContext.resolveTenantId(tenantId)));
     }
 
     /**
@@ -481,7 +504,7 @@ public class AiConfigController extends BaseController {
     /**
      * 厂商倍率查询（2026-12-17 模型倍率板 Q2-1）：未配置回 1.00，供厂商详情头部展示。
      */
-    @SaCheckPermission(value = {"smartdock:ai:list", "smartdock:ai:query", "smartdock:ai-config:query"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"smartdock:ai:list", "smartdock:ai:query"}, mode = SaMode.OR)
     @GetMapping("/provider-rate")
     public R<AiProviderRateVo> getProviderRate(@RequestParam String tenantId, @RequestParam String provider) {
         return R.ok(modelRateService.getProviderRate(tenantContext.resolveTenantId(tenantId), provider));

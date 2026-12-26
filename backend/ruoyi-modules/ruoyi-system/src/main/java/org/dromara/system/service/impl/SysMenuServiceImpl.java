@@ -36,11 +36,18 @@ import org.dromara.system.service.ISysMenuService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 菜单 业务层处理
@@ -205,6 +212,143 @@ public class SysMenuServiceImpl implements ISysMenuService {
         });
     }
 
+    private static final Pattern ENTRY_MENU_PATTERN = Pattern.compile("入口菜单=(\\d+)");
+
+    /**
+     * 从 remark 提取隐藏页的入口高亮路径（2026-12-26）。
+     *
+     * <p>约定两类 remark：以 {@code /} 开头时取第一个分隔符（{@code ；}、{@code ;}、空白或
+     * {@code 入口菜单=}）之前的路径；只含 {@code 入口菜单=<id>} 时从本次构建路由已查出的菜单 Map
+     * 推导入口菜单完整路由路径（父级 path 逐层拼到根）。找不到、成环或入口不是 M/C 时返回 null，
+     * 不抛异常。全程只用内存数据，不回查数据库（避免 N+1，且天然带当前租户/角色可见范围）。</p>
+     */
+    static String extractActiveMenu(String remark, Map<Long, SysMenu> menuById) {
+        if (remark == null || remark.isBlank()) {
+            return null;
+        }
+        String text = remark.trim();
+        if (text.startsWith("/")) {
+            int end = text.length();
+            int entryAt = text.indexOf("入口菜单=");
+            if (entryAt >= 0) {
+                end = Math.min(end, entryAt);
+            }
+            int sep = text.indexOf('；');
+            if (sep >= 0) {
+                end = Math.min(end, sep);
+            }
+            sep = text.indexOf(';');
+            if (sep >= 0) {
+                end = Math.min(end, sep);
+            }
+            for (int i = 0; i < end; i++) {
+                if (Character.isWhitespace(text.charAt(i))) {
+                    end = i;
+                    break;
+                }
+            }
+            // text 已 trim 且以 / 开头，end 至少到首字符：截出来的必然是绝对路径
+            return text.substring(0, end).trim();
+        }
+        Matcher matcher = ENTRY_MENU_PATTERN.matcher(text);
+        if (!matcher.find()) {
+            return null;
+        }
+        long entryId;
+        try {
+            entryId = Long.parseLong(matcher.group(1));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        return resolveEntryPath(entryId, menuById);
+    }
+
+    private static String resolveEntryPath(long entryId, Map<Long, SysMenu> menuById) {
+        if (menuById == null) {
+            return null;
+        }
+        SysMenu entry = menuById.get(entryId);
+        if (entry == null) {
+            return null;
+        }
+        String entryType = entry.getMenuType();
+        if (!SystemConstants.TYPE_DIR.equals(entryType) && !SystemConstants.TYPE_MENU.equals(entryType)) {
+            return null;
+        }
+        List<String> chain = new ArrayList<>();
+        Set<Long> visited = new HashSet<>();
+        SysMenu current = entry;
+        while (current != null) {
+            Long id = current.getMenuId();
+            if (id != null && !visited.add(id)) {
+                return null;
+            }
+            chain.add(current.getPath());
+            Long parentId = current.getParentId();
+            if (parentId == null || parentId == 0L) {
+                break;
+            }
+            SysMenu parent = menuById.get(parentId);
+            if (parent == null) {
+                return null;
+            }
+            current = parent;
+        }
+        Collections.reverse(chain);
+        List<String> segments = new ArrayList<>();
+        for (String raw : chain) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String path = raw.trim();
+            if ("#".equals(path) || path.startsWith("http://") || path.startsWith("https://")) {
+                continue;
+            }
+            for (String segment : path.split("/")) {
+                if (!segment.isBlank()) {
+                    segments.add(segment);
+                }
+            }
+        }
+        if (segments.isEmpty()) {
+            return null;
+        }
+        return "/" + String.join("/", segments);
+    }
+
+    /** 把本次要构建路由的菜单树摊平成 id -> menu，供 remark 里 入口菜单= 推导路径，避免额外查询。 */
+    static Map<Long, SysMenu> indexMenus(List<SysMenu> menus) {
+        Map<Long, SysMenu> index = new HashMap<>();
+        if (CollUtil.isEmpty(menus)) {
+            return index;
+        }
+        Deque<SysMenu> stack = new ArrayDeque<>();
+        // ArrayDeque 不收 null：逐个入队并跳过，根列表混进 null 时下面的判空才走得通
+        for (SysMenu root : menus) {
+            if (root != null) {
+                stack.add(root);
+            }
+        }
+        while (!stack.isEmpty()) {
+            SysMenu menu = stack.pop();
+            if (menu == null) {
+                continue;
+            }
+            if (menu.getMenuId() != null) {
+                index.put(menu.getMenuId(), menu);
+            }
+            List<SysMenu> children = menu.getChildren();
+            if (CollUtil.isNotEmpty(children)) {
+                for (SysMenu child : children) {
+                    if (child != null) {
+                        stack.push(child);
+                    }
+                }
+            }
+        }
+        return index;
+    }
+
     /**
      * 构建前端路由所需要的菜单
      * 路由name命名规则 path首字母转大写 + id
@@ -214,6 +358,10 @@ public class SysMenuServiceImpl implements ISysMenuService {
      */
     @Override
     public List<RouterVo> buildMenus(List<SysMenu> menus) {
+        return buildMenus(menus, indexMenus(menus));
+    }
+
+    private List<RouterVo> buildMenus(List<SysMenu> menus, Map<Long, SysMenu> menuById) {
         List<RouterVo> routers = new LinkedList<>();
         for (SysMenu menu : menus) {
             String name = menu.getRouteName() + menu.getMenuId();
@@ -223,14 +371,15 @@ public class SysMenuServiceImpl implements ISysMenuService {
             router.setPath(menu.getRouterPath());
             router.setComponent(menu.getComponentInfo());
             router.setQuery(menu.getQueryParam());
-            MetaVo meta = new MetaVo(menu.getMenuName(), menu.getIcon(), StringUtils.equals("1", menu.getIsCache()), menu.getPath(), menu.getRemark());
+            MetaVo meta = new MetaVo(menu.getMenuName(), menu.getIcon(), StringUtils.equals("1", menu.getIsCache()), menu.getPath(),
+                extractActiveMenu(menu.getRemark(), menuById));
             meta.setMenuType(menu.getMenuType());
             router.setMeta(meta);
             List<SysMenu> cMenus = menu.getChildren();
             if (CollUtil.isNotEmpty(cMenus) && SystemConstants.TYPE_DIR.equals(menu.getMenuType())) {
                 router.setAlwaysShow(true);
                 router.setRedirect("noRedirect");
-                router.setChildren(buildMenus(cMenus));
+                router.setChildren(buildMenus(cMenus, menuById));
             } else if (menu.isMenuFrame()) {
                 String frameName = StringUtils.capitalize(menu.getPath()) + menu.getMenuId();
                 router.setMeta(null);
@@ -239,7 +388,8 @@ public class SysMenuServiceImpl implements ISysMenuService {
                 children.setPath(menu.getPath());
                 children.setComponent(menu.getComponent());
                 children.setName(frameName);
-                children.setMeta(new MetaVo(menu.getMenuName(), menu.getIcon(), StringUtils.equals("1", menu.getIsCache()), menu.getPath(), menu.getRemark()));
+                children.setMeta(new MetaVo(menu.getMenuName(), menu.getIcon(), StringUtils.equals("1", menu.getIsCache()), menu.getPath(),
+                    extractActiveMenu(menu.getRemark(), menuById)));
                 children.setQuery(menu.getQueryParam());
                 childrenList.add(children);
                 router.setChildren(childrenList);
