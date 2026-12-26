@@ -245,15 +245,18 @@ onBeforeUnmount(() => {
 
   h1 {
     margin: 0;
-    font-size: var(--dcs-font-2xl);
+    font-size: 26px;
+    line-height: 34px;
     font-weight: 600;
+    letter-spacing: -0.01em;
     color: var(--app-text);
   }
 }
 .bp-desc {
   margin: 0;
   color: var(--app-muted);
-  font-size: var(--dcs-font-xs);
+  font-size: 14px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .bp-state {
@@ -443,8 +446,8 @@ onBeforeUnmount(() => {
   .bp-desc {
     margin-top: 4px;
     color: var(--color-foreground-subtle, var(--app-muted));
-    font-size: var(--dcs-font-base);
-    line-height: 1.55;
+    font-size: 14px;
+    line-height: 1.5;
   }
   .bp-state {
     padding: 36px 16px;

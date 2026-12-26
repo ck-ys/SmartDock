@@ -58,6 +58,13 @@ export const SETTINGS_SECTION_LABEL: Record<SettingsSearchSection, string> = {
 
 export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   {
+    id: 'answer-preference',
+    section: 'general',
+    title: '回答偏好',
+    desc: '告诉主助手平时怎么回答你（最多 200 字），写进主助手提示词',
+    keywords: '人设 persona 偏好 风格 语气 格式 简短 提示词'
+  },
+  {
     id: 'send-key',
     section: 'general',
     title: '发送键',

@@ -13,44 +13,96 @@
       <button v-if="canEnterBackend" type="button" class="set-enter-backend" @click="goEnterpriseBackend">
         进入企业后台<IconSpan name="arrow-up-right" :size="14" />
       </button>
-      <!-- 2026-12-19 设置页手机档 v2（Q1-1 / Q2-1）：<640 单行顶栏（对齐 ZCode compact-web），
-           返回图标 / 搜索图标 / 横滑分节条 / 管理员企业后台都在一行；641+ 桌面保持原组件不动 -->
+      <!-- 2026-12-25 设计板 Q8（四套共用）：<640 两行顶栏——第一行返回 / 标题「设置」/ 两个 36px 图标钮（进入企业后台、展开侧栏），
+           第二行文字分节条独立横滑（不再被按钮盖住）；641+ 桌面保持原组件不动 -->
       <div class="set-mobile-bar">
-        <button type="button" class="set-mobile-icon" aria-label="返回工作台" @click="backToWorkbench">
-          <IconSpan name="arrow-left" :size="16" />
-        </button>
-        <button type="button" class="set-mobile-icon bordered" aria-label="搜索设置" @click="openSearch">
-          <IconSpan name="search" :size="16" />
-        </button>
+        <div class="set-mh-row">
+          <button type="button" class="set-mh-back" aria-label="返回工作台" @click="backToWorkbench">
+            <IconSpan name="arrow-left" :size="18" />
+          </button>
+          <span class="set-mh-title">设置</span>
+          <span class="set-mh-sp"></span>
+          <button
+            v-if="canEnterBackend"
+            type="button"
+            class="set-mh-btn"
+            aria-label="进入企业后台"
+            title="进入企业后台"
+            @click="goEnterpriseBackend"
+          >
+            <IconSpan name="arrow-up-right" :size="15" />
+          </button>
+          <button
+            ref="mobileNavBtnRef"
+            type="button"
+            class="set-mh-btn"
+            :aria-label="mobileNavOpen ? '收起侧栏' : '展开侧栏'"
+            :aria-expanded="mobileNavOpen ? 'true' : 'false'"
+            aria-controls="set-mnav-panel"
+            :title="mobileNavOpen ? '收起侧栏' : '展开侧栏'"
+            @click="toggleMobileNav"
+          >
+            <IconSpan name="panel-left" :size="15" />
+          </button>
+        </div>
         <nav ref="mobileNavRef" class="set-mnav-scroll" aria-label="设置分节">
           <div class="set-mnav-track">
-            <template v-for="(g, gi) in navGroups" :key="g.key">
-              <span v-if="gi > 0" class="set-mnav-sep" aria-hidden="true"></span>
-              <div class="set-mnav-group">
-                <template v-for="it in g.items" :key="it.key">
-                  <button
-                    v-if="it.ready !== false"
-                    type="button"
-                    class="set-mnav-item"
-                    :class="{ on: section === it.section && !it.to }"
-                    :aria-current="section === it.section && !it.to ? 'page' : undefined"
-                    :data-nav-key="it.key"
-                    @click="onNavClick(it)"
-                  >
-                    <IconSpan :name="it.icon" :size="16" />
-                    <span class="set-mnav-label">{{ it.label }}</span>
-                    <span v-if="it.to" class="set-ext" aria-hidden="true"><IconSpan name="arrow-up-right" :size="12" /></span>
-                  </button>
-                </template>
-              </div>
+            <template v-for="g in navGroups" :key="g.key">
+              <template v-for="it in g.items" :key="it.key">
+                <button
+                  v-if="it.ready !== false"
+                  type="button"
+                  class="set-mnav-item"
+                  :class="{ on: section === it.section && !it.to }"
+                  :aria-current="section === it.section && !it.to ? 'page' : undefined"
+                  :data-nav-key="it.key"
+                  @click="onNavClick(it)"
+                >
+                  <span class="set-mnav-label">{{ it.label }}</span>
+                </button>
+              </template>
             </template>
           </div>
         </nav>
-        <button v-if="canEnterBackend" type="button" class="set-mobile-enter" @click="goEnterpriseBackend">
-          进入企业后台<IconSpan name="arrow-up-right" :size="14" />
-        </button>
       </div>
     </header>
+
+    <!-- Q8：第二枚图标钮展开的全部设置分节侧栏（<640 才显示；点分节/遮罩/Esc 收起） -->
+    <div v-if="mobileNavOpen" class="set-mnav-mask" role="presentation" @click.self="closeMobileNav()">
+      <aside
+        id="set-mnav-panel"
+        ref="mobileNavPanelRef"
+        class="set-mnav-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="设置分节"
+        @keydown="onMobileNavKeydown"
+      >
+        <div class="set-mnav-phead">
+          <b>设置分节</b>
+          <button type="button" class="set-mnav-close" aria-label="收起侧栏" @click="closeMobileNav()">
+            <IconSpan name="x" :size="16" />
+          </button>
+        </div>
+        <button type="button" class="set-mnav-search" aria-label="搜索设置" @click="openSearchFromMobile">
+          <IconSpan name="search" :size="15" /><span>搜索设置</span>
+        </button>
+        <template v-for="g in navGroups" :key="g.key">
+          <div class="set-mnav-pg">{{ g.label }}</div>
+          <button
+            v-for="it in g.items"
+            v-show="it.ready !== false"
+            :key="it.key"
+            type="button"
+            class="set-mnav-pitem"
+            :class="{ on: section === it.section && !it.to }"
+            @click="onNavClick(it)"
+          >
+            {{ it.label }}
+          </button>
+        </template>
+      </aside>
+    </div>
 
     <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时顶栏下多一条「用量照记，不扣费，限额不生效」；
          .set-ws 是纵向 flex、.set-body 吃余高，所以这一条不用手算高度 -->
@@ -63,7 +115,7 @@
           <IconSpan name="arrow-left" :size="16" /> 返回工作台
         </button>
 
-        <button type="button" class="set-search" aria-label="搜索设置" @click="openSearch">
+        <button type="button" class="set-search" aria-label="搜索设置" @click="openSearch()">
           <IconSpan name="search" :size="16" /><span class="set-search-tx">搜索设置</span><kbd>Ctrl K</kbd>
         </button>
 
@@ -87,7 +139,7 @@
       </aside>
 
       <main class="set-main">
-        <!-- ============ 常规（C 七行）：只影响本人的聊天手感（按账号同步、本机 localStorage 兜底） ============ -->
+        <!-- ============ 常规（原七行 + 回答偏好，共八项）：只影响本人的聊天手感（按账号同步、本机 localStorage 兜底） ============ -->
         <section v-if="section === 'general'" class="set-sheet general" aria-label="常规">
           <div class="gen-head">
             <h1>常规</h1>
@@ -95,6 +147,28 @@
           </div>
 
           <div class="gen-scroll">
+            <div class="gen-card">
+              <div class="gen-grp">回答偏好</div>
+              <div class="gen-row gen-row-answer" data-set-row="answer-preference">
+                <div class="gen-main">
+                  <b>主助手怎么回答你</b>
+                  <small>写清你喜欢的语气、格式与长度（最多 200 字）；保存后写进主助手提示词，跟着账号走。留空按默认风格。</small>
+                </div>
+                <div class="gen-ctl gen-ctl-answer">
+                  <el-input
+                    v-model="prefs.answerPreference"
+                    type="textarea"
+                    :rows="3"
+                    maxlength="200"
+                    show-word-limit
+                    resize="vertical"
+                    placeholder="比如：先给结论再展开；少用术语；中文回答……"
+                    aria-label="回答偏好"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div class="gen-card">
 <div class="gen-grp">输入</div>
             <div class="gen-row" data-set-row="send-key">
@@ -589,7 +663,7 @@
     </div>
 
     <!-- ZCode 参考模仿 Q3-1：搜索只定位、不改值；选中后跳分节、滚动到行并高亮约 2 秒 -->
-    <div v-if="searchOpen" class="ss-mask" role="presentation" @click.self="closeSearch">
+    <div v-if="searchOpen" class="ss-mask" role="presentation" @click.self="closeSearch()">
       <div class="ss-dialog" role="dialog" aria-modal="true" aria-label="搜索设置">
         <div class="ss-bar">
           <IconSpan name="search" :size="15" />
@@ -603,7 +677,7 @@
             autocomplete="off"
             @keydown="onSearchKey"
           />
-          <button type="button" class="ss-esc" @click="closeSearch">Esc</button>
+          <button type="button" class="ss-esc" @click="closeSearch()">Esc</button>
         </div>
         <div class="ss-list" role="listbox" aria-label="设置搜索结果">
           <button
@@ -873,8 +947,57 @@ function goEnterpriseBackend() {
 }
 const section = ref<SettingsSectionKey>('general');
 const mobileNavRef = ref<HTMLElement | null>(null);
+const mobileNavOpen = ref(false);
+const mobileNavPanelRef = ref<HTMLElement | null>(null);
+const mobileNavBtnRef = ref<HTMLButtonElement | null>(null);
+function closeMobileNav(restoreFocus = true) {
+  if (!mobileNavOpen.value) return;
+  mobileNavOpen.value = false;
+  if (restoreFocus) void nextTick(() => mobileNavBtnRef.value?.focus());
+}
+function toggleMobileNav() {
+  if (mobileNavOpen.value) closeMobileNav();
+  else mobileNavOpen.value = true;
+}
+/** 手机侧栏内键盘：Esc 收起并还焦点给开启钮；Tab / Shift+Tab 锁在抽屉可聚焦按钮内 */
+function onMobileNavKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeMobileNav();
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const panel = mobileNavPanelRef.value;
+  if (!panel) return;
+  const items = Array.from(panel.querySelectorAll<HTMLElement>('button:not([disabled])')).filter(
+    (el) => el.style.display !== 'none'
+  );
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (e.shiftKey) {
+    if (active === first || !active || !panel.contains(active)) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else if (active === last || !active || !panel.contains(active)) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+watch(mobileNavOpen, (open) => {
+  if (open) {
+    void nextTick(() => {
+      mobileNavPanelRef.value?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
+    });
+  }
+});
 let mobileMq: MediaQueryList | null = null;
 function onMobileBreakpointChange() {
+  // 从手机档拉宽到 641+：侧栏是 <640 专用层，不能留在桌面遮住内容
+  if (mobileMq && !mobileMq.matches) closeMobileNav(false);
   void nextTick(scrollMobileNavToActive);
 }
 function scrollMobileNavToActive() {
@@ -888,6 +1011,7 @@ function scrollMobileNavToActive() {
   scroller.scrollLeft = Math.max(0, scroller.scrollLeft + ar.left - sr.left - 8);
 }
 watch(section, () => {
+  mobileNavOpen.value = false;
   void nextTick(scrollMobileNavToActive);
 });
 const currentLabel = computed(() => SECTION_LABEL[section.value]);
@@ -1083,6 +1207,7 @@ watch(
 );
 
 function onNavClick(it: SettingsNavItem) {
+  mobileNavOpen.value = false;
   if (it.to) {
     goTenantLink(it.to);
     return;
@@ -1340,15 +1465,34 @@ watch(searchQuery, () => {
   searchIdx.value = 0;
 });
 
-function openSearch() {
+/** 搜索关闭后焦点归还目标（2026-12-26 活体审查 P2：手机侧栏开搜索→Esc 曾丢到 BODY）。
+ * 默认记住打开前的聚焦元素；从手机侧栏进入时显式归还给顶栏「展开侧栏」钮。 */
+let searchReturnFocus: HTMLElement | null = null;
+function openSearch(returnFocus?: HTMLElement | null) {
   if (!allowed.value) return;
+  searchReturnFocus =
+    returnFocus === undefined
+      ? document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+      : returnFocus;
   searchOpen.value = true;
   searchQuery.value = '';
   searchIdx.value = 0;
   void nextTick(() => searchInputRef.value?.focus());
 }
-function closeSearch() {
+function closeSearch(restoreFocus = true) {
+  if (!searchOpen.value) return;
   searchOpen.value = false;
+  const target = searchReturnFocus;
+  searchReturnFocus = null;
+  if (restoreFocus && target?.isConnected) void nextTick(() => target.focus());
+}
+/** 手机侧栏里的搜索入口：先收起侧栏再开搜索弹层（顶栏按 Q8 只保留两枚图标钮） */
+function openSearchFromMobile() {
+  const returnTo = mobileNavBtnRef.value;
+  closeMobileNav(false);
+  openSearch(returnTo);
 }
 function onSearchKey(e: KeyboardEvent) {
   const list = searchResults.value;
@@ -1392,6 +1536,10 @@ function chooseSearch(r: SettingsSearchEntry) {
   });
 }
 function onSearchHotkey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && mobileNavOpen.value) {
+    closeMobileNav();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (searchOpen.value) closeSearch();
@@ -1765,6 +1913,26 @@ onBeforeUnmount(() => {
   font-size: 11px;
   color: var(--mut);
   white-space: nowrap;
+}
+/* 回答偏好（2026-12-25 顺手必修 6）：多行输入独占一行，最长 200 字 */
+.gen-row-answer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.gen-ctl-answer {
+  margin-left: 0;
+  align-items: stretch;
+  width: 100%;
+
+  :deep(.el-textarea) {
+    width: 100%;
+  }
+  :deep(.el-textarea__inner) {
+    font-size: var(--dcs-font-base);
+    line-height: 20px;
+    border-radius: var(--dcs-radius-md);
+  }
 }
 .gen-seg {
   flex: none;
@@ -3112,15 +3280,20 @@ onBeforeUnmount(() => {
 .set-mobile-bar {
   display: none;
 }
+.set-mnav-mask {
+  display: none;
+}
 @media (max-width: 640px) {
   .set-top {
-    height: 52px;
-    min-height: 52px;
+    height: auto;
+    min-height: 0;
     padding: 0;
+    flex-direction: column;
     flex-wrap: nowrap;
+    align-items: stretch;
     gap: 0;
     background: transparent;
-    border-bottom: 1px solid var(--color-border, var(--app-border));
+    border-bottom: 0;
   }
   .set-top > .set-crumb,
   .set-top > .sp,
@@ -3129,63 +3302,88 @@ onBeforeUnmount(() => {
   }
   .set-mobile-bar {
     display: flex;
-    align-items: center;
-    gap: 2px;
+    flex-direction: column;
     width: 100%;
-    height: 52px;
+    height: auto;
     min-width: 0;
-    padding: 0 6px;
+    padding: 0;
   }
-  .set-mobile-icon {
-    position: relative;
+  /* 第一行：返回 / 标题「设置」/ 两个 36px 图标钮（去企业后台、展开侧栏） */
+  .set-mh-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 48px;
+    padding: 0 10px;
+  }
+  .set-mh-back {
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     border: 0;
     border-radius: var(--dcs-radius-md);
     background: transparent;
-    color: var(--color-foreground, var(--app-text));
-    cursor: pointer;
-    isolation: isolate;
-  }
-  .set-mobile-icon::before {
-    content: '';
-    position: absolute;
-    inset: 5px;
-    border-radius: var(--dcs-radius-md);
-    background: var(--color-surface, var(--app-raised));
-  }
-  .set-mobile-icon > * {
-    position: relative;
-    z-index: 1;
-  }
-  .set-mobile-icon.bordered::before {
-    border: 1px solid var(--color-border, var(--app-border));
-    background: var(--color-card, var(--app-surface));
-  }
-  .set-mobile-icon.bordered {
     color: var(--color-foreground-subtle, var(--app-muted));
+    cursor: pointer;
   }
-  .set-mobile-icon:hover::before {
+  .set-mh-back:hover {
     background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
   }
-  .set-mobile-icon:focus-visible {
+  .set-mh-back:focus-visible,
+  .set-mh-btn:focus-visible {
     outline: 2px solid var(--color-foreground, var(--app-text));
     outline-offset: 2px;
   }
-  .set-mnav-scroll {
-    position: relative;
+  .set-mh-title {
+    min-width: 0;
+    color: var(--color-foreground, var(--app-text));
+    font-size: var(--dcs-font-xl);
+    font-weight: 600;
+    line-height: 20px;
+  }
+  .set-mh-sp {
     flex: 1;
     min-width: 0;
-    height: 52px;
-    display: flex;
+  }
+  .set-mh-btn {
+    flex: none;
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid var(--color-border, var(--app-border));
+    border-radius: var(--dcs-radius-md);
+    background: var(--color-card, var(--app-surface));
+    color: var(--color-foreground-subtle, var(--app-muted));
+    cursor: pointer;
+  }
+  .set-mh-btn:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  .set-mh-btn[aria-expanded='true'] {
+    background: var(--color-surface-hover, var(--app-active));
+    color: var(--color-foreground, var(--app-text));
+  }
+  /* 第二行：文字分节条独立一行、横向滑动（无图标，当前项底部 2px 下划线） */
+  .set-mnav-scroll {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    padding: 0 10px;
     overflow-x: auto;
     overflow-y: hidden;
+    border-bottom: 1px solid var(--color-border, var(--app-border));
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
@@ -3194,36 +3392,21 @@ onBeforeUnmount(() => {
   }
   .set-mnav-track {
     display: flex;
-    align-items: center;
-    gap: 2px;
+    align-items: stretch;
+    gap: 18px;
     width: max-content;
     height: 100%;
     padding: 0 4px;
     white-space: nowrap;
   }
-  .set-mnav-group {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex: none;
-  }
-  .set-mnav-sep {
-    flex: none;
-    width: 1px;
-    height: 16px;
-    margin: 0 3px;
-    background: var(--color-border, var(--app-border));
-  }
   .set-mnav-item {
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
     flex: none;
-    height: 32px;
-    padding: 0 9px;
+    height: 44px;
+    padding: 0 8px;
     border: 0;
-    border-radius: var(--dcs-radius-md);
     background: transparent;
     color: var(--color-foreground-subtle, var(--app-muted));
     font: inherit;
@@ -3232,65 +3415,135 @@ onBeforeUnmount(() => {
     white-space: nowrap;
     cursor: pointer;
   }
-  /* 视觉 32px 保持板面规格，热区上下各外扩 6px 到 44px（不改布局、不吃相邻 chip） */
-  .set-mnav-item::after {
-    content: '';
-    position: absolute;
-    inset: -6px 0;
-  }
-  .set-mnav-item :deep(.iswap) {
-    color: var(--color-foreground, var(--app-text));
-  }
   .set-mnav-item:hover {
-    background: var(--color-surface-hover, var(--app-raised));
     color: var(--color-foreground, var(--app-text));
   }
   .set-mnav-item:focus-visible {
     outline: 2px solid var(--color-foreground, var(--app-text));
-    outline-offset: -2px;
+    outline-offset: -3px;
   }
   .set-mnav-item.on {
-    background: var(--color-surface-hover, var(--app-active));
     color: var(--color-foreground, var(--app-text));
-    font-weight: 500;
+    font-weight: 600;
   }
-  .set-mnav-item .set-ext {
-    display: inline-flex;
+  .set-mnav-item.on::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--color-foreground, var(--app-text));
+  }
+  /* 第二枚图标钮展开的全部设置分节侧栏 */
+  .set-mnav-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    background: var(--el-overlay-color-lighter);
+  }
+  .set-mnav-panel {
+    display: flex;
+    flex-direction: column;
+    width: min(296px, 84vw);
+    height: 100%;
+    padding: 10px 10px 20px;
+    overflow-y: auto;
+    background: var(--color-card, var(--app-surface));
+    border-right: 1px solid var(--color-border, var(--app-border));
+    box-shadow: var(--shadow-status-panel);
+  }
+  .set-mnav-phead {
+    display: flex;
     align-items: center;
-    color: var(--color-foreground-subtlest, var(--app-faint));
+    justify-content: space-between;
+    height: 40px;
+    padding: 0 4px 0 10px;
   }
-  .set-mobile-enter {
-    position: relative;
+  .set-mnav-phead b {
+    color: var(--color-foreground, var(--app-text));
+    font-size: var(--dcs-font-lg);
+    font-weight: 600;
+  }
+  .set-mnav-close {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    flex: none;
-    height: 30px;
-    padding: 0 6px;
-    border: 1px solid var(--color-border, var(--app-border));
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    color: var(--color-foreground-subtle, var(--app-muted));
+    cursor: pointer;
+  }
+  .set-mnav-close:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  .set-mnav-close:focus-visible {
+    outline: 2px solid var(--color-foreground, var(--app-text));
+    outline-offset: 2px;
+  }
+  .set-mnav-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    margin: 2px 0 4px;
+    padding: 0 10px;
+    border: 0;
     border-radius: var(--dcs-radius-md);
     background: transparent;
     color: var(--color-foreground-subtle, var(--app-muted));
     font: inherit;
-    font-size: var(--dcs-font-xs);
-    font-weight: 500;
-    white-space: nowrap;
+    font-size: var(--dcs-font-lg);
+    text-align: left;
     cursor: pointer;
   }
-  /* 视觉 30px 保持板面规格，热区上下各外扩 7px 到 44px */
-  .set-mobile-enter::after {
-    content: '';
-    position: absolute;
-    inset: -7px 0;
-  }
-  .set-mobile-enter:hover {
+  .set-mnav-search:hover {
     background: var(--color-surface-hover, var(--app-raised));
     color: var(--color-foreground, var(--app-text));
   }
-  .set-mobile-enter:focus-visible {
+  .set-mnav-search:focus-visible {
     outline: 2px solid var(--color-foreground, var(--app-text));
-    outline-offset: 2px;
+    outline-offset: -2px;
+  }
+  .set-mnav-pg {
+    padding: 12px 10px 4px;
+    color: var(--color-foreground-subtlest, var(--app-faint));
+    font-size: var(--dcs-font-xs);
+  }
+  .set-mnav-pitem {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    color: var(--color-foreground-subtle, var(--app-muted));
+    font: inherit;
+    font-size: var(--dcs-font-lg);
+    text-align: left;
+    cursor: pointer;
+  }
+  .set-mnav-pitem:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  .set-mnav-pitem:focus-visible {
+    outline: 2px solid var(--color-foreground, var(--app-text));
+    outline-offset: -2px;
+  }
+  .set-mnav-pitem.on {
+    background: var(--color-selected, var(--app-active));
+    color: var(--color-foreground, var(--app-text));
+    font-weight: 500;
   }
   .set-nav {
     display: none;

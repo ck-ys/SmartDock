@@ -87,7 +87,7 @@ const buttons = computed(() => {
 <style lang="scss" scoped>
 .nmg {
   width: 100%;
-  max-width: var(--dcs-col-max, 672px);
+  max-width: var(--dcs-col-max, 720px);
   margin-inline: auto;
   padding: 0 24px;
   box-sizing: border-box;
@@ -111,7 +111,7 @@ const buttons = computed(() => {
 }
 .nmg-h1 {
   margin: 0;
-  /* 与工作台进门主标题同档（34px 展示级；暖纸两套由 theme-palettes 挂衬线，冷灰保持无衬线） */
+  /* 与工作台进门主标题同档（30px 展示级；暖纸两套由 theme-palettes 挂衬线，冷灰保持无衬线） */
   font-size: var(--dcs-font-display);
   line-height: 44px;
   font-weight: 500;
@@ -216,7 +216,7 @@ const buttons = computed(() => {
   background: var(--el-fill-color-light, #f5f5f5);
 }
 .nmg-c-bar {
-  max-width: var(--dcs-col-max, 672px);
+  max-width: var(--dcs-col-max, 720px);
   margin: 0 auto;
   display: flex;
   align-items: center;

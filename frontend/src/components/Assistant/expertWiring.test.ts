@@ -152,7 +152,7 @@ describe('工单 C 接线守卫 · 专家页 / 卡片 / 选择器 / 标签', () 
   const picker = read('components/Assistant/ExpertPicker.vue');
   const chip = read('components/Assistant/ExpertChip.vue');
 
-  it('专家页：权限 / 搜索防抖 / 骨架数量 / 空态失败文案 / 封面与召唤 / 第三页签「专家团」挂 TeamTab', () => {
+  it('专家页：权限 / 搜索防抖 / 骨架数量 / 空态失败文案 / 三列卡片与召唤 / 第三页签「专家团」挂 TeamTab', () => {
     expect(page).toContain('smartdock:assistant:use');
     expect(page).toContain('专家中心');
     expect(page).toContain('专家团');
@@ -161,7 +161,6 @@ describe('工单 C 接线守卫 · 专家页 / 卡片 / 选择器 / 标签', () 
     expect(page).not.toContain('连接器');
     expect(page).toContain('placeholder="搜索专家"');
     expect(page).toContain('300');
-    expect(page).toContain('v-for="i in 6"');
     expect(page).toContain('v-for="i in 15"');
     expect(page).toContain('还没有可用的专家');
     expect(page).toContain('没有找到');
@@ -171,12 +170,11 @@ describe('工单 C 接线守卫 · 专家页 / 卡片 / 选择器 / 标签', () 
     expect(page).toContain('setPendingExpert');
     expect(page).toContain("router.push('/agent')");
     expect(page).toContain('<ExpertCard');
-    expect(page).toMatch(/grid-template-columns:\s*repeat\(5,/);
     expect(page).toMatch(/grid-template-columns:\s*repeat\(3,/);
     expect(page).toMatch(/grid-template-columns:\s*repeat\(2,/);
   });
 
-  it('卡片：只渲染约定字段，悬停「召唤/使用」，停用不出按钮', () => {
+  it('卡片：只渲染约定字段，页脚常驻「召唤/使用」，停用不出按钮', () => {
     expect(card).toContain('emit(\'summon\'');
     expect(card).toContain('class="ex-call"');
     expect(card).toContain('expertStatusText(');

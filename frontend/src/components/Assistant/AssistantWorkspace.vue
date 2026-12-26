@@ -506,7 +506,7 @@
            与原型 D3 同序（标题 → 输入框 → 技能卡）；会话页不传该槽位，什么都不渲染 -->
       <slot v-if="agEmpty" name="intro-foot" />
 
-      <gate-card v-if="showGate" @ok="onGateOk" />
+      <gate-card v-if="showGate" :message="state.gatePendQ" @ok="onGateOk" @cancel="onGateCancel" />
 
       <!-- 统计面板（DP-3：会话页=全屏形态，对齐原型 statdock 挂 fp-main 右上）
            2026-12-22 视觉改版后工作台列宽以 agentColMax 为准（会话 856 / 输入与正文 840；
@@ -773,6 +773,7 @@ import {
 import AskUserCard from '@/components/Assistant/AskUserCard.vue';
 import Composer from '@/components/Assistant/Composer.vue';
 import GateCard from '@/components/Assistant/GateCard.vue';
+import { clearGatePending, gatePending } from '@/components/Assistant/gatePending';
 import StatPanel from '@/components/Assistant/StatPanel.vue';
 import FilePanel from '@/components/Assistant/FilePanel.vue';
 import WorkspaceSidePane from '@/components/Assistant/WorkspaceSidePane.vue';
@@ -1794,8 +1795,8 @@ const headerExpertLabel = computed(() => {
   if (teamHeader.value || !selectedExpert.value) return '';
   return selectedExpert.value.name || '';
 });
-/** 2026-12-22 视觉改版：工作台列宽——草稿/空态 672，进入会话（有轮次）856；输入壳/正文同宽 840 */
-const agentColMax = computed(() => (state.turns.length > 0 ? 856 : 672));
+/** 2026-12-25 纸墨紧凑版：工作台列宽——草稿/空态 720，进入会话（有轮次）856；输入壳/正文同宽 840 */
+const agentColMax = computed(() => (state.turns.length > 0 ? 856 : 720));
 /** 左栏底部当前用户：首字圆标（与聊天气泡同口径）+ 身份。
  *  角色只从真实角色码翻译（superadmin→管理员，其余→成员）；昵称本身就叫「管理员」时不再重复，
  *  退回账号名。这里刻意不取租户名——/agent 是独立分区，不经业务壳，tenantName 不会加载，
@@ -1977,8 +1978,17 @@ const todoJumpId = computed(
 );
 const follow = ref(true);
 /** 须知门（与 Drawer 同构）：派生态（AU-17）——单例 gatePendQ 非空且未同意即弹，
- * 双宿主不再各持本地 ref（旧路径：打开有消息会话静默置 gateDone，门卡滞留误补发） */
-const showGate = computed(() => !state.gateDone && !!state.gatePendQ);
+ * 双宿主不再各持本地 ref（旧路径：打开有消息会话静默置 gateDone，门卡滞留误补发）。
+ * keep-alive 缓存下切到别的路由只 deactivate 不卸载：门卡 Teleport 仍挂 body 会与抽屉门卡
+ * 同时出现两张（2026-12-26 活体审查 P1）——失活时隐藏，回到本页再交还工作区。 */
+const workspaceActive = ref(true);
+onActivated(() => {
+  workspaceActive.value = true;
+});
+onDeactivated(() => {
+  workspaceActive.value = false;
+});
+const showGate = computed(() => workspaceActive.value && !state.gateDone && !!state.gatePendQ);
 let flowEl: HTMLElement | null = null;
 function onScrollLock(el: HTMLElement | null) {
   if (flowEl) {
@@ -2012,7 +2022,13 @@ function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}, attach
   }
   follow.value = true;
   if (!state.gateDone) {
+    // 门卡挂起期间未发出的请求级标记（思考档位/模型 pin/技能/戳）先暂存，放行时原样重发；
+    // 专家/专家团仍按放行时的草稿态合并（见 onGateOk）
+    gatePending.fwd = { ...fwd };
+    gatePending.stamp = stamp;
     state.gatePendQ = q; // 须知门派生态：gatePendQ 非空即弹（AU-17）
+    gatePending.attachments = attachments; // 挂起期间附件随放行一起发，取消则留在输入框
+    gatePending.clearHeld = () => composerRef.value?.clearGateHeld(q); // 另一宿主放行时也要清本宿主输入框
     return;
   }
   // 工单 C：仅新会话首条消息带专家 id；会话建立后的后续消息、已清空专家都不带
@@ -2030,24 +2046,40 @@ function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}, attach
     if (selectedTeam.value) setTeamInConversation(true);
   }
 }
+/** 须知门挂起时暂存的附件与请求标记（2026-12-25 Q7 方案二：挂起期间草稿/附件原位保留，放行才一起发出；
+ * 2026-12-26 双宿主改共读 gatePending，切路由后由抽屉接手放行也不丢请求上下文） */
 function onGateOk() {
   // 交接提示词被须知门挂起时，输入框里还留着同一句；放行后 gateOk 会把 pending 发出去，
   // 草稿必须同步清掉，否则用户再按回车就是第二条（三席审查 P1-2 的门控分支）
   const pending = state.gatePendQ;
+  const att = gatePending.attachments;
+  const heldFwd = gatePending.fwd ?? {};
+  const stamp = gatePending.stamp;
+  const clearHeld = gatePending.clearHeld;
+  clearGatePending();
   // 专家模式一期（2026-12-22 12 真机补）：首次使用须知门晚于 onSend 的 fwd 拼装（gatePending 提前 return），
   // 不放行时重算会把首条 expertId 丢掉——新用户首选专家后首问变普通会话。按当前草稿态补带并标成已绑会话
   const fwd: AssistantForwardedProps | undefined =
     state.draftMode && selectedTeam.value
-      ? { teamId: String(selectedTeam.value.id) }
+      ? { ...heldFwd, teamId: String(selectedTeam.value.id) }
       : state.draftMode && selectedExpert.value
-        ? { expertId: selectedExpert.value.id }
-        : undefined;
-  gateOk(fwd);
-  if (pending && composerRef.value?.draftText === pending) composerRef.value?.clearDraft();
+        ? { ...heldFwd, expertId: selectedExpert.value.id }
+        : heldFwd;
+  if (fwd && state.draftMode && selectedTeam.value) {
+    delete fwd.expertId;
+  }
+  gateOk(fwd, att, stamp);
+  clearHeld?.();
   if (pending && fwd && !state.gatePendQ && !state.draftMode) {
     setExpertInConversation(true);
     if (selectedTeam.value) setTeamInConversation(true);
   }
+}
+/** 须知门取消（Esc / 点遮罩 / 取消按钮）：只收起门卡并回焦点，输入框草稿与附件原样保留 */
+function onGateCancel() {
+  state.gatePendQ = '';
+  clearGatePending();
+  void nextTick(() => composerRef.value?.focus());
 }
 function onStop() {
   stop(true);
@@ -2773,6 +2805,7 @@ function onPageEsc(e: KeyboardEvent) {
       composerRef.value?.escClosePop();
       return;
     case 'gate':
+      onGateCancel();
       return;
     case 'stop':
       onStop();
@@ -3942,8 +3975,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
 
   /* Q5-1（2026-12-11）：工作台独立壳——整页平铺，左栏贴窗口边、主区不再套一张带边框的白卡。
      只挂在 .ws-in-agent 上，业务会话页（/ai/assistant）仍用原来的 12px 呼吸位 + 白卡。
-     侧栏底色用 --el-fill-color：亮色正好 #f0f0f0，深色各皮肤自动跟（T7 #1a1a1a / 深色 #2b2b2b），
-     不写死 #f0f0f0 是为了不把深色档刷成浅色板。字号 14 是 Q5 基准（13 只留给元信息）。 */
+     侧栏底色用 --el-fill-color：亮色跟 --app-raised（#fbfaf7）、深色 #25231f，随色板自动切，
+     不写死颜色是为了不把深色档刷成浅色板。字号 14 是 Q5 基准（13 只留给元信息）。 */
   &.ws-in-agent {
     padding: 0;
     gap: 0;
@@ -3959,8 +3992,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
          留着还会多一条档外字面量（令牌门禁抓的就是这种） */
       background: transparent;
     }
-    /* 2026-12-22 视觉改版：工作台会话阅读列收窄到 840（会话列 856，输入壳/正文同宽），
-       空态草稿列 672 不变；长答案不再横跨整块面板 */
+    /* 2026-12-22 视觉改版：工作台会话阅读列收窄到 840（会话列 856，输入壳/正文同宽）；
+       2026-12-25 纸墨紧凑版草稿列 720（有轮次 856）；长答案不再横跨整块面板 */
     :deep(.dcs-comp.full) {
       padding: 8px 8px 16px;
     }

@@ -1,5 +1,5 @@
 <template>
-  <span class="ea" :class="[sizeClass, { 'is-round': round }]" :style="rootStyle" aria-hidden="true">
+  <span class="ea" :class="[sizeClass, { 'is-round': round, 'is-paper': tone === 'paper' }]" :style="rootStyle" aria-hidden="true">
     <ProjectIcon v-if="hasIcon" class="ea-icon" :icon="info.value" :size="iconSize" />
     <span v-else class="ea-initial">{{ initial }}</span>
   </span>
@@ -19,7 +19,7 @@
 import { computed } from 'vue';
 import ProjectIcon from './ProjectIcon.vue';
 import { classifyProjectIcon } from './projectIcon';
-import { expertAvatarBg, expertInitial } from '@/api/smartdock/assistant/expert';
+import { expertAvatarBg, expertAvatarSafeColor, expertColorOr, expertInitial, DEFAULT_EXPERT_COLOR } from '@/api/smartdock/assistant/expert';
 
 const props = withDefaults(
   defineProps<{
@@ -29,8 +29,10 @@ const props = withDefaults(
     size?: number;
     /** 圆形头像（输入框标签 / 选择器）；默认方块圆角 --dcs-radius-md */
     round?: boolean;
+    /** 纸墨风格：低饱和浅底 + 深字（专家页卡片 2026-12-25 Q5 方案二）；默认沿用原样 */
+    tone?: 'vivid' | 'paper';
   }>(),
-  { color: null, icon: null, size: 36, round: false }
+  { color: null, icon: null, size: 36, round: false, tone: 'vivid' }
 );
 
 const info = computed(() => classifyProjectIcon(props.icon));
@@ -43,11 +45,17 @@ const sizeClass = computed(() => {
   if (props.size <= 40) return 'ea-md';
   return 'ea-lg';
 });
-const rootStyle = computed(() => ({
-  width: `${props.size}px`,
-  height: `${props.size}px`,
-  background: expertAvatarBg(props.color)
-}));
+const rootStyle = computed(() => {
+  const safe = expertAvatarSafeColor(expertColorOr(props.color, '') || DEFAULT_EXPERT_COLOR);
+  return {
+    width: `${props.size}px`,
+    height: `${props.size}px`,
+    background:
+      props.tone === 'paper'
+        ? `color-mix(in srgb, ${safe} 16%, var(--app-surface, #ffffff))`
+        : expertAvatarBg(props.color)
+  };
+});
 </script>
 
 <style lang="scss" scoped>
@@ -94,5 +102,15 @@ const rootStyle = computed(() => ({
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.ea.is-paper {
+  color: var(--app-text);
+
+  :deep(.pico),
+  :deep(.pico.is-lucide),
+  :deep(.pico.is-default) {
+    color: var(--app-text);
+  }
 }
 </style>

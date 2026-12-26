@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { expertPackageSourceLabel, expertSourceLabel, expertTypeLabel } from '@/api/smartdock/assistant/expert';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
-const read = (rel: string): string => fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
+const read = (rel: string): string => fs.readFileSync(path.resolve(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
 const PANEL = 'src/views/smartdock/agent/expertPackage/ExpertPackagePanel.vue';
 const IMPORT = 'src/views/smartdock/agent/expertPackage/PackageImportDialog.vue';

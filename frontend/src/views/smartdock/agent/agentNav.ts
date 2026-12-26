@@ -82,7 +82,7 @@ export function buildAgentNav(input: AgentNavInput): AgentNavGroups {
       key: 'caps',
       label: '能力中心',
       icon: 'sparkles',
-      to: `${CAPS_PATH}?s=skills`,
+      to: CAPS_PATH,
       title: '技能、工具与 MCP'
     });
   }

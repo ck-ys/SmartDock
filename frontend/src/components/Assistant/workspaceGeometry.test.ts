@@ -2,7 +2,7 @@
  * 聊天区几何接线守卫。
  * 2026-12-15 Q10-1：对齐 ZCode 原始几何（会话列 1152 / 输入壳 1136 / 轮正文 1104）。
  * 2026-12-22 视觉改版：工作台长答案横跨整块面板，阅读列收窄到 840——
- *   草稿列 672；有轮次后列 856、输入壳/正文同宽 840（列宽 − 16）；
+ *   草稿列 720；有轮次后列 856、输入壳/正文同宽 840（列宽 − 16）；
  *   390 手机：输入 374（左右 8）、正文 358（左右 16）、
  *   顶栏 44 / 子标题 48 / 侧栏任务行 32 / 列表头 28。
  *
@@ -21,9 +21,9 @@ const msgFlow = read('MsgFlow.vue');
 const pwdNotice = read('../PwdChangeGate/DefaultPwdNotice.vue');
 const capsuleRow = read('StatusCapsuleRow.vue');
 
-describe('桌面几何：草稿 672 / 会话 856 / 输入壳与正文 840', () => {
-  it('列宽按有无轮次切换 672 ↔ 856，并传给 Composer', () => {
-    expect(ws).toContain('const agentColMax = computed(() => (state.turns.length > 0 ? 856 : 672));');
+describe('桌面几何：草稿 720 / 会话 856 / 输入壳与正文 840', () => {
+  it('列宽按有无轮次切换 720 ↔ 856，并传给 Composer', () => {
+    expect(ws).toContain('const agentColMax = computed(() => (state.turns.length > 0 ? 856 : 720));');
     expect(ws).toContain(':col-max="variant === \'agent\' ? agentColMax : undefined"');
   });
   it('输入 dock 左右 8、底部 16；会话态输入壳 = 列宽 − 16', () => {
@@ -46,7 +46,7 @@ describe('桌面几何：草稿 672 / 会话 856 / 输入壳与正文 840', () =
     expect(composer).toContain('max-height: 160px;');
   });
   it('胶囊行/错误横幅与输入壳同宽（列宽 − 16），不再沿用旧的 672/900 上限', () => {
-    expect(capsuleRow).toContain('max-width: calc(var(--dcs-col-max, 672px) - 16px);');
+    expect(capsuleRow).toContain('max-width: calc(var(--dcs-col-max, 720px) - 16px);');
     expect(ws).toMatch(/\.ws-dock-banner \{[\s\S]{0,220}max-width: calc\(var\(--dcs-col-max, 856px\) - 16px\);/);
   });
   it('胶囊行居中、弹层在行中间向上展开（对齐 ZCode justify-center 几何）', () => {

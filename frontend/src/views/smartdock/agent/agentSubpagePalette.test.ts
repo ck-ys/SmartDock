@@ -613,7 +613,7 @@ describe('错误提示：ZCode 亮/暗两套把 --el-color-error 整套转发到
 /* ───────── 三维审查（2026-12-14）补的三类存活变异 ─────────
    A4/A5：字面色值写成 rgb()/hsl()/命名色，hex 扫描看不见；
    A10：同一令牌块里块尾再声明一次，浏览器取后者、守卫取首条；
-   A15：--dcs-font-display 是档外字号令牌（34px），改大也没人管。 */
+   A15：--dcs-font-display 是空态标题的字号令牌，改大也没人管。 */
 describe('工作台子页：颜色字面量不只查 hex', () => {
   const FUNC_LITERAL = /(?:^|[;{\s])(?:color|background|background-color|border-color|border-top-color|border-bottom-color)\s*:\s*(?:rgba?|hsla?)\(/g;
   for (const rel of FILES) {
@@ -643,9 +643,9 @@ describe('色板令牌块：同一块里不重复声明同一个令牌（浏览�
   }
 });
 
-describe('进门标题的字号令牌：34px 是档外特例，不许悄悄改成别的值', () => {
-  it('--dcs-font-display 是 34px，且工作台进门标题读它', () => {
-    expect(read('assets/styles/dcs-tokens.scss')).toContain('--dcs-font-display: 34px;');
+describe('进门标题的字号令牌：30px（2026-12-25 纸墨紧凑版），不许悄悄改成别的值', () => {
+  it('--dcs-font-display 是 30px，且工作台进门标题读它', () => {
+    expect(read('assets/styles/dcs-tokens.scss')).toContain('--dcs-font-display: 30px;');
     expect(styleCode('views/smartdock/agent/index.vue')).toContain('font-size: var(--dcs-font-display);');
   });
 });

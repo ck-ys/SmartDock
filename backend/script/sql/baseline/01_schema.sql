@@ -944,8 +944,8 @@ CREATE TABLE public.assistant_user_quota (
 -- Name: assistant_user_pref; Type: TABLE; Schema: public; Owner: -
 --
 
--- 助手「常规偏好」按人入库（批C Q8 案1，2026-11-15）：这七行以前只存浏览器 localStorage，
--- 换电脑/换浏览器就回默认。缺行=全部默认值（不预插行）。
+-- 助手「常规偏好」按人入库（批C Q8 案1，2026-11-15：原七项；2026-12-25 加回答偏好，共八项）：
+-- 以前只存浏览器 localStorage，换电脑/换浏览器就回默认。缺行=全部默认值（不预插行）。
 CREATE TABLE public.assistant_user_pref (
     id bigint NOT NULL,
     tenant_id character varying(20) DEFAULT '000000'::character varying NOT NULL,
@@ -957,11 +957,14 @@ CREATE TABLE public.assistant_user_pref (
     motion character varying(16) DEFAULT 'system'::character varying NOT NULL,
     answer_size character varying(16) DEFAULT 'standard'::character varying NOT NULL,
     ask_auto_continue character(1) DEFAULT '1'::bpchar NOT NULL,
+    answer_preference character varying(200) DEFAULT ''::character varying NOT NULL,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     update_time timestamp without time zone,
     CONSTRAINT pk_assistant_user_pref PRIMARY KEY (id),
     CONSTRAINT uk_asst_user_pref UNIQUE (tenant_id, user_id)
 );
+
+COMMENT ON COLUMN public.assistant_user_pref.answer_preference IS '回答偏好：用户自填的风格/格式说明（最多 200 字，空串=默认风格），写进主助手系统提示词';
 
 
 --

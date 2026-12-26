@@ -127,6 +127,7 @@ describe('后台编辑专家弹窗：字段顺序与工作台一致，按钮只�
       'tools',
       'kbEnabled',
       'kbConnectionId',
+      'kbIds',
       'kbTopK',
       'kbScoreThreshold',
       'kbFailurePolicy'
@@ -160,6 +161,7 @@ describe('后台编辑专家弹窗：字段顺序与工作台一致，按钮只�
       'tools',
       'kbEnabled',
       'kbConnectionId',
+      'kbIds',
       'kbTopK',
       'kbScoreThreshold',
       'kbFailurePolicy'
@@ -183,6 +185,7 @@ describe('后台编辑专家弹窗：字段顺序与工作台一致，按钮只�
       'tools',
       'kbEnabled',
       'kbConnectionId',
+      'kbIds',
       'kbTopK',
       'kbScoreThreshold',
       'kbFailurePolicy'

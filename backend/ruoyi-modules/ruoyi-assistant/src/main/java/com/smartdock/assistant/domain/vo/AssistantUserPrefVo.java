@@ -33,4 +33,7 @@ public class AssistantUserPrefVo implements Serializable {
     private String answerSize;
 
     private boolean askAutoContinue;
+
+    /** 回答偏好（最多 200 字；空=默认风格） */
+    private String answerPreference;
 }

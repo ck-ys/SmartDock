@@ -181,6 +181,8 @@ export interface AssistantUserPref {
   motion: 'system' | 'full' | 'reduced';
   answerSize: 'standard' | 'large';
   askAutoContinue: boolean;
+  /** 回答偏好（最多 200 字；空=默认风格）；老后端未返回时按空串兜底 */
+  answerPreference: string;
 }
 
 export function getAssistantUserPref() {
@@ -190,7 +192,12 @@ export function getAssistantUserPref() {
   });
 }
 
-export function saveAssistantUserPref(data: Omit<AssistantUserPref, 'saved'>) {
+/** 保存入参：回答偏好可省略——没改过时不传，后端按「沿用库中原值」处理；显式空串才清空。 */
+export type AssistantUserPrefSave = Omit<AssistantUserPref, 'saved' | 'answerPreference'> & {
+  answerPreference?: string;
+};
+
+export function saveAssistantUserPref(data: AssistantUserPrefSave) {
   return request<void>({
     url: '/assistant/user-pref',
     method: 'put',

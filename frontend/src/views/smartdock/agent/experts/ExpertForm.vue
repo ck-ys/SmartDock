@@ -1,5 +1,5 @@
 <template>
-  <form class="ef-form" @submit.prevent>
+  <form ref="formRef" class="ef-form" @submit.prevent>
     <header class="ef-head">
       <button type="button" class="ef-back" aria-label="返回专家列表" @click="emit('cancel')">
         <IconSpan name="arrow-left" :size="16" />
@@ -16,6 +16,7 @@
 
     <p v-if="showPendingNotice" class="ef-notice" role="status">保存后会回到待审核，审核通过前大家暂时用不了这位专家</p>
 
+    <div class="ef-layout">
     <div class="ef-body">
       <section class="ef-sec" aria-labelledby="ef-sec-basic">
         <div class="ef-sec-hd">
@@ -26,7 +27,7 @@
         <div class="ef-grid ef-grid-2">
       <div class="ef-field">
         <label class="ef-label" for="ef-name">名称</label>
-        <input id="ef-name" v-model="form.name" class="ef-input" data-field="name" type="text" maxlength="30" placeholder="专家名称（必填，≤30 字）" :disabled="readonly" />
+        <input id="ef-name" v-model="form.name" class="ef-input" :class="{ 'is-invalid': !!errors.name }" data-field="name" type="text" maxlength="30" placeholder="专家名称（必填，≤30 字）" :disabled="readonly" />
         <p v-if="errors.name" class="ef-err" data-field="name">{{ errors.name }}</p>
       </div>
 
@@ -36,6 +37,7 @@
           id="ef-category"
           v-model="form.category"
           class="ef-input"
+          :class="{ 'is-invalid': !!errors.category }"
           data-field="category"
           type="text"
           list="ef-category-list"
@@ -115,6 +117,7 @@
               id="ef-quick"
               v-model="form.quickPrompts"
               class="ef-textarea"
+              :class="{ 'is-invalid': !!errors.quickPrompts }"
               data-field="quickPrompts"
               rows="4"
               placeholder="每行一条，最多 5 条"
@@ -125,7 +128,7 @@
 
           <div class="ef-field">
             <label class="ef-label" for="ef-desc">简介</label>
-            <textarea id="ef-desc" v-model="form.description" class="ef-textarea" data-field="description" rows="2" maxlength="120" placeholder="一句话说清这位专家做什么（≤120 字）" :disabled="readonly"></textarea>
+            <textarea id="ef-desc" v-model="form.description" class="ef-textarea" :class="{ 'is-invalid': !!errors.description }" data-field="description" rows="2" maxlength="120" placeholder="一句话说清这位专家做什么（≤120 字）" :disabled="readonly"></textarea>
             <p v-if="errors.description" class="ef-err" data-field="description">{{ errors.description }}</p>
           </div>
         </div>
@@ -143,12 +146,17 @@
         id="ef-system"
         v-model="form.systemPrompt"
         class="ef-textarea ef-system"
+        :class="{ 'is-invalid': !!errors.systemPrompt }"
         data-field="systemPrompt"
         rows="8"
         maxlength="4000"
         placeholder="写清角色、边界与输出要求（必填，≤4000 字）"
         :disabled="readonly"
       ></textarea>
+      <div class="ef-system-foot">
+        <span class="ef-count">{{ form.systemPrompt.length }} / 4000 字</span>
+        <span v-if="templateFilled" class="ef-tpl-note">· 已按四段模板填入</span>
+      </div>
       <p v-if="errors.systemPrompt" class="ef-err" data-field="systemPrompt">{{ errors.systemPrompt }}</p>
     </div>
 
@@ -252,6 +260,7 @@
                       type="checkbox"
                       :checked="form.kb.kbIds.includes(kb.id)"
                       :data-kb-id="kb.id"
+                      data-field="kbIds"
                       @change="toggleKb(kb.id)"
                     />
                     <span class="ef-kb-name">{{ kb.name }}</span>
@@ -309,6 +318,25 @@
       </section>
     </div>
 
+      <aside v-if="!readonly" class="ef-tpl" aria-label="人设四段模板">
+        <div class="ef-tpl-card">
+          <div class="ef-tpl-hd">
+            <h3>人设四段模板</h3>
+            <p>照着填，比对着空白框发呆快得多</p>
+          </div>
+          <ol class="ef-tpl-list">
+            <li><b>① 你是谁</b><span>你的角色与专业背景</span></li>
+            <li><b>② 做什么</b><span>负责处理哪类任务</span></li>
+            <li><b>③ 边界</b><span>哪些情况先别下结论</span></li>
+            <li><b>④ 输出</b><span>格式、长度与语气</span></li>
+          </ol>
+          <button type="button" class="ef-tpl-fill" :disabled="readonly" @click="fillTemplate">
+            <IconSpan name="pencil" :size="13" /> 填入四段模板
+          </button>
+        </div>
+      </aside>
+    </div>
+
     <footer class="ef-foot">
       <p class="ef-foot-hint">草稿保存后可继续编辑，提交后进入待审核</p>
       <div class="ef-foot-ops">
@@ -341,7 +369,7 @@
  * 知识来源（2026-12-23 二期之二 Q3-1 / Q6-1）：连接 / 可用知识库 / 每次最多取 / 相似度门槛 / 故障策略；
  * 启用且选库才提交 kbBinding，否则提交 null；成员只读时只展示概要、不渲染写控件。
  */
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import ExpertAvatar from '@/components/Assistant/ExpertAvatar.vue';
 import ProjectIconPicker from '@/components/Assistant/ProjectIconPicker.vue';
@@ -393,7 +421,23 @@ const emit = defineEmits<{
 }>();
 
 const form = reactive<ExpertFormModel>(props.detail ? expertDetailToForm(props.detail) : emptyExpertForm());
+const formRef = ref<HTMLFormElement | null>(null);
 const errors = reactive<ExpertFormErrors>({});
+/** 四段模板（2026-12-25 设计板 Q6 方案一）：点右侧卡片一键填入；已有内容时追加在后，不覆盖用户原稿。 */
+const SYSTEM_TEMPLATE = [
+  '你是……（写清角色与专业背景）。',
+  '你负责……（写清处理哪类任务、面对什么输入）。',
+  '边界：遇到信息不足或超出职责的情况，先说明「需人工确认」，不要猜测。',
+  '输出：……（写清格式、长度与语气）。'
+].join('\n');
+const templateFilled = computed(() => (form.systemPrompt || '').trim() === SYSTEM_TEMPLATE);
+
+function fillTemplate() {
+  if (props.readonly) return;
+  const cur = (form.systemPrompt || '').trim();
+  form.systemPrompt = cur && cur !== SYSTEM_TEMPLATE ? `${cur}\n\n${SYSTEM_TEMPLATE}` : SYSTEM_TEMPLATE;
+  delete errors.systemPrompt;
+}
 const tagDraft = ref('');
 const tagError = ref('');
 const saveError = ref('');
@@ -566,6 +610,35 @@ function clearErrors() {
   }
 }
 
+const ERROR_FIELD_ORDER: Array<keyof ExpertFormErrors> = [
+  'name',
+  'category',
+  'tags',
+  'quickPrompts',
+  'description',
+  'systemPrompt',
+  'kbConnectionId',
+  'kbIds',
+  'kbTopK',
+  'kbScoreThreshold',
+  'kbFailurePolicy',
+  'allowedTools'
+];
+
+/** 校验失败后把光标送回第一个出错的输入框（2026-12-25 Q6：名称没填时红框 + 行内提示，光标回到名称框） */
+function focusFirstError(nextErrors: ExpertFormErrors) {
+  const first = ERROR_FIELD_ORDER.find((key) => !!nextErrors[key]);
+  if (!first) return;
+  void nextTick(() => {
+    // 标签错误的展示位 data-field="tags"，真正的输入框是 data-field="tagInput"（2026-12-26 回归审查 P2-3）；
+    // 其余字段的 data-field 与校验键同名
+    const field = first === 'tags' ? 'tagInput' : first;
+    const el = formRef.value?.querySelector<HTMLElement>(`input[data-field="${field}"], textarea[data-field="${field}"], select[data-field="${field}"]`);
+    el?.focus?.();
+    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  });
+}
+
 async function onSave(submitAfter: boolean) {
   if (busy.value || props.readonly) return;
   clearErrors();
@@ -579,6 +652,7 @@ async function onSave(submitAfter: boolean) {
   const nextErrors = validateExpertForm(form);
   if (Object.keys(nextErrors).length > 0) {
     Object.assign(errors, nextErrors);
+    focusFirstError(nextErrors);
     return;
   }
   busy.value = true;
@@ -619,7 +693,7 @@ async function onSave(submitAfter: boolean) {
   flex-direction: column;
   gap: 14px;
   width: 100%;
-  max-width: 960px;
+  max-width: 1120px;
   min-width: 0;
   margin: 0 auto;
   padding: 4px 0 0;
@@ -686,11 +760,120 @@ async function onSave(submitAfter: boolean) {
   line-height: 1.5;
 }
 
+.ef-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  align-items: start;
+  gap: 14px;
+  min-width: 0;
+}
 .ef-body {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+}
+.ef-tpl {
+  position: sticky;
+  top: 12px;
+  min-width: 0;
+}
+.ef-tpl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--dcs-radius-lg);
+  background: var(--app-surface);
+}
+.ef-tpl-hd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  h3 {
+    margin: 0;
+    color: var(--app-text);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 20px;
+  }
+  p {
+    margin: 0;
+    color: var(--app-faint);
+    font-size: 12px;
+    line-height: 17px;
+  }
+}
+.ef-tpl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 8px 10px;
+    border: 1px solid var(--app-rule);
+    border-radius: 8px;
+    background: var(--app-ground);
+  }
+  b {
+    color: var(--app-text);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+  span {
+    color: var(--app-muted);
+    font-size: 12px;
+    line-height: 17px;
+  }
+}
+.ef-tpl-fill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--app-text);
+  color: var(--app-surface);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    opacity: 0.9;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--app-text);
+    outline-offset: 2px;
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+.ef-system-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--app-faint);
+  font-size: 12px;
+  line-height: 17px;
+}
+.ef-tpl-note {
+  color: var(--app-muted);
 }
 .ef-sec {
   display: flex;
@@ -777,6 +960,10 @@ async function onSave(submitAfter: boolean) {
     outline: none;
     border-color: color-mix(in srgb, var(--app-text) 42%, transparent);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-text) 8%, transparent);
+  }
+  &.is-invalid {
+    border-color: var(--el-color-danger);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--el-color-danger) 12%, transparent);
   }
 }
 .ef-textarea {
@@ -1128,6 +1315,16 @@ async function onSave(submitAfter: boolean) {
   }
 }
 
+@media (max-width: 960px) {
+  .ef-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ef-tpl {
+    position: static;
+    order: 2;
+  }
+}
+
 @media (max-width: 640px) {
   .ef-form {
     gap: 12px;
@@ -1175,6 +1372,9 @@ async function onSave(submitAfter: boolean) {
   .ef-tag-x {
     width: 44px;
     height: 44px;
+  }
+  .ef-tpl-fill {
+    min-height: 44px;
   }
   .ef-foot {
     padding: 10px 0 12px;

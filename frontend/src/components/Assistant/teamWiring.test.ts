@@ -161,15 +161,21 @@ describe('Workspace 发送链路：首条 fwd.teamId / 会话恢复 / 计划事�
     expect(fn).toContain('if (selectedTeam.value) setTeamInConversation(true);');
   });
 
-  it('onGateOk：须知门放行同样带 teamId 或 expertId，放行后标会话已绑团', () => {
+  it('onGateOk：须知门放行同样带 teamId 或 expertId，并保留挂起时的 fwd/stamp，放行后标会话已绑团', () => {
     const fn = fnOf(workspace, 'function onGateOk(');
     expect(fn).toContain('state.draftMode && selectedTeam.value');
     expect(fn).toContain('teamId: String(selectedTeam.value.id)');
     expect(fn).toContain('state.draftMode && selectedExpert.value');
     expect(fn).toContain('expertId: selectedExpert.value.id');
-    expect(fn).toMatch(/gateOk\(fwd\)/);
+    expect(fn).toContain('...heldFwd');
+    expect(fn).toContain('gateOk(fwd, att, stamp)');
     expect(fn).toContain('if (selectedTeam.value) setTeamInConversation(true);');
     expect(fn).toContain('setExpertInConversation(true)');
+  });
+
+  it('onGateOk：已选团时删掉可能残留的 expertId（与 onSend 同口径）', () => {
+    const fn = fnOf(workspace, 'function onGateOk(');
+    expect(fn).toContain('delete fwd.expertId;');
   });
 
   it('onNewSession：清团队选中态 / 会话绑定 / 运行缓存 / 目录过滤', () => {

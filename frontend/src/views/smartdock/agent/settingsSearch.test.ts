@@ -14,6 +14,12 @@ describe('设置页搜索索引', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('回答偏好进入搜索：按标题/说明/人设关键词命中', () => {
+    expect(filterSettingsSearch('回答偏好').map((e) => e.id)).toContain('answer-preference');
+    expect(filterSettingsSearch('人设').map((e) => e.id)).toContain('answer-preference');
+    expect(filterSettingsSearch('语气 格式').map((e) => e.id)).toContain('answer-preference');
+  });
+
   it('按标题命中并保持索引顺序', () => {
     const hits = filterSettingsSearch('发送');
     expect(hits[0].id).toBe('send-key');

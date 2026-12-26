@@ -39,7 +39,7 @@
               noun="技能"
               @enabled="onSkillsEnabled"
             />
-            <div v-if="cando.length" class="ag-cards">
+            <div v-if="canUseAssistant && cando.length" class="ag-cards">
               <button
                 v-for="s in cando"
                 :key="s.id"
@@ -47,29 +47,48 @@
                 class="ag-card"
                 :class="{ 'is-unavailable': !s.available }"
                 :aria-disabled="!s.available"
-                :aria-label="s.available ? `用「${s.name}」开个头：${s.desc}` : `「${s.name}」暂不可用：${s.disabledReason}，点击查看详情`"
-                :title="s.available ? (s.desc ? `${s.name}：${s.desc}` : s.name) : `${s.name}：${s.disabledReason}`"
+                :aria-label="s.available ? `用「${homeCardView(s).title}」开个头：${homeCardView(s).desc}` : `「${homeCardView(s).title}」暂不可用：${s.disabledReason}，点击查看详情`"
+                :title="s.available ? `${homeCardView(s).title}：${homeCardView(s).desc}` : `${homeCardView(s).title}：${s.disabledReason}`"
                 @click="pick(s)"
                 @mouseenter="onCardEnter(s)"
                 @mouseleave="onCardLeave(s)"
               >
-                <span class="ag-card-ico" aria-hidden="true">{{ s.name.slice(0, 1) }}</span>
+                <span class="ag-card-ico" aria-hidden="true">
+                  <IconSpan :name="homeCardView(s).icon" :size="14" />
+                </span>
                 <span class="ag-card-main">
-                  <span class="ag-card-title">{{ s.name }}</span>
+                  <span class="ag-card-title">{{ homeCardView(s).title }}</span>
                   <span v-if="!s.available" class="ag-card-reason">暂不可用 · {{ s.disabledReason }}</span>
-                  <span v-else-if="s.desc" class="ag-card-desc">{{ s.desc }}</span>
+                  <span v-else class="ag-card-desc">{{ homeCardView(s).desc }}</span>
                 </span>
                 <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
               </button>
+            </div>
+            <div v-else-if="!canUseAssistant" class="ag-strip-empty" role="status">
+              当前账号没有使用 AI 助手的权限——找管理员开通后再试。
+            </div>
+            <template v-else-if="loading">
+              <div class="ag-cards ag-cards-skeleton" aria-busy="true" aria-hidden="true">
+                <span v-for="n in 4" :key="n" class="ag-card ag-card-skeleton">
+                  <span class="ag-sk-ico" />
+                  <span class="ag-sk-line" />
+                  <span class="ag-sk-line short" />
+                </span>
+              </div>
+              <p class="ag-strip-empty" role="status">{{ stripEmptyText }}</p>
+            </template>
+            <div v-else-if="failed" class="ag-strip-error" role="alert">
+              <span>{{ stripEmptyText }}</span>
+              <button type="button" class="ag-retry" @click="loadSkillStrip()">重试</button>
             </div>
             <p v-else class="ag-strip-empty">{{ stripEmptyText }}</p>
             <!-- 坏数据只在真有坏的时候说一句；没有就一个字都不占 -->
             <p v-if="skillFailed > 0" class="ui-error ag-strip-warn">
               技能库里有 {{ skillFailed }} 个加载失败，已按其余技能继续——多半是那条数据的「名称」或「说明」为空。
             </p>
-            <p class="ag-chips-meta">
+            <p v-if="canUseAssistant" class="ag-chips-meta">
               技能库 · {{ catalog.length }} 个技能<template v-if="unavailableSkillCount > 0"> · {{ unavailableSkillCount }} 个暂不可用</template> ·
-              <button type="button" class="ag-chips-more" @click="go('/agent/caps?s=skills')">全部技能 →</button>
+              <button type="button" class="ag-chips-more" @click="go('/agent/caps')">全部技能 →</button>
             </p>
           </section>
         </div>
@@ -109,6 +128,7 @@ import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
 import { getConversationByThread, getAssistantStatus } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
+import { homeCardView } from './homeCardCopy';
 import { isAgentNavTarget } from './agentNav';
 import { canConfigureModels, modelGateOf, routeReachable } from './modelGate';
 import NoModelGuide from './NoModelGuide.vue';
@@ -125,8 +145,10 @@ const moduleStore = useModuleStore();
 const wsRef = ref<InstanceType<typeof AssistantWorkspace>>();
 
 /** 技能条（Q5）：三路取数、合并、空态文案都在 useSkillStrip；模块开关后自动重读 */
-const { cando, stripEmptyText, skillFailed, unavailableCount: unavailableSkillCount, catalog, load: loadSkillStrip, followModuleChanges } =
+const { cando, stripEmptyText, skillFailed, loading: skillLoading, failed: skillFailedState, unavailableCount: unavailableSkillCount, catalog, load: loadSkillStrip, followModuleChanges } =
   useSkillStrip();
+const loading = skillLoading;
+const failed = skillFailedState;
 followModuleChanges();
 /** 一键开启模块后重读技能条（可见性来自后端最新状态） */
 function onSkillsEnabled() {
@@ -136,6 +158,8 @@ function onSkillsEnabled() {
 const deepLinkError = ref('');
 
 const allowed = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('agentws:workspace:use'));
+/** 技能目录接口要 smartdock:assistant:use；没有权限时直接把原因说清楚，不让用户对着空卡猜 */
+const canUseAssistant = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('smartdock:assistant:use'));
 /**
  * Q12：「进入企业后台」按旧后台菜单权限显示——一个后台菜单都没有的人看不到这个按钮。
  * 取 topbar 路由（后端按权限下发的菜单树）。不能取 defaultRoutes：那一份是「常量路由 + 菜单」拼起来的，
@@ -393,7 +417,7 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 </script>
 
 <style lang="scss" scoped>
-/* 工作台外框（Q8-1）：外框/侧栏 #ececee（暗 #2b2b2b），主区圆角面板在 AssistantWorkspace 内。
+/* 工作台外框（2026-12-25 Q1 纸墨暖白）：外框/侧栏 #efebe4（暗 #171614），主区圆角面板在 AssistantWorkspace 内。
    这里只负责根层、提示条与进门内容；顶栏已按 Q7-1 收进会话面板内。 */
 .agent-ws {
   --bd: var(--app-border);
@@ -447,32 +471,32 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   height: calc(100dvh - var(--notice-h, 0px));
 }
 
-/* 进门内容：与输入框同一条列几何。工作台固定 672。 */
+/* 进门内容：与输入框同一条列几何。纸墨紧凑版 720（2026-12-25 设计板 Q2 拍板）。 */
 .ag-dcol {
   width: 100%;
-  max-width: var(--dcs-col-max, 672px);
+  max-width: var(--dcs-col-max, 720px);
   margin-inline: auto;
   font-size: 14px;
 }
 .ag-h1 {
   margin: 0;
   font-size: var(--dcs-font-display);
-  line-height: 44px;
-  font-weight: 500;
+  line-height: 38px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   text-align: center;
 }
 .ag-sub {
-  margin: 8px 0 0;
-  font-size: 14px;
-  line-height: 20px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 18px;
   color: var(--mut);
   text-align: center;
 }
 
-/* 建议卡：白卡保留（ZCode 卡片本就白），图标去陶土，hover/边框走 ZCode 令牌。 */
+/* 建议卡：纸墨卡片 —— 白底细边、线性小图标、中文短句两行内（Q4 方案二） */
 .ag-chips-wrap {
-  margin-top: 16px;
+  margin-top: 14px;
 }
 .ag-cards {
   display: grid;
@@ -480,15 +504,16 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   gap: 10px;
 }
 .ag-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  min-height: 106px;
-  padding: 12px 12px 10px;
+  min-height: 100px;
+  padding: 11px 12px 9px;
   border: 1px solid var(--bd);
-  border-radius: 12px;
+  border-radius: var(--dcs-radius-lg);
   background: var(--panel);
   color: var(--text);
   font-family: inherit;
@@ -497,11 +522,13 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   cursor: pointer;
   transition:
     border-color 0.16s,
-    background-color 0.16s;
+    box-shadow 0.16s,
+    transform 0.16s;
 }
 .ag-card:hover {
-  border-color: var(--color-border-hover);
-  background: var(--color-surface);
+  border-color: var(--app-control);
+  box-shadow: var(--shadow-status-panel);
+  transform: translateY(-1px);
 }
 .ag-enable-guide {
   margin-bottom: 10px;
@@ -511,6 +538,8 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 }
 .ag-card.is-unavailable:hover {
   border-color: var(--bd);
+  box-shadow: none;
+  transform: none;
   background: var(--app-raised);
 }
 .ag-card.is-unavailable .ag-card-title,
@@ -526,22 +555,22 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   flex: none;
+  border: 1px solid var(--bd);
   border-radius: 8px;
-  background: var(--app-raised);
+  background: var(--panel);
   color: var(--app-muted);
-  font-size: 12px;
-  font-weight: 600;
   line-height: 1;
 }
 .ag-card-main {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
+  padding-right: 16px;
 }
 .ag-card-title {
   font-size: 14px;
@@ -562,14 +591,52 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   line-clamp: 2;
 }
 .ag-card-go {
-  align-self: flex-end;
-  margin-top: auto;
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
   color: var(--faint);
   transition: transform 0.16s, color 0.16s;
 }
 .ag-card:hover .ag-card-go {
   color: var(--text);
   transform: translateX(2px);
+}
+.ag-cards-skeleton {
+  pointer-events: none;
+}
+.ag-card-skeleton {
+  cursor: default;
+  background: var(--panel);
+}
+.ag-sk-ico,
+.ag-sk-line {
+  display: block;
+  border-radius: 4px;
+  background: var(--fill);
+  animation: ag-sk-pulse 1.2s ease-in-out infinite;
+}
+.ag-sk-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+}
+.ag-sk-line {
+  width: 68%;
+  height: 12px;
+  margin-top: 2px;
+}
+.ag-sk-line.short {
+  width: 48%;
+  margin-top: 0;
+}
+@keyframes ag-sk-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 .ag-chips-meta {
   margin: 10px 0 0;
@@ -592,6 +659,33 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   margin-top: 12px;
   text-align: center;
 }
+.ag-strip-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--mut);
+  font-size: 13px;
+  line-height: 19px;
+  text-align: center;
+}
+.ag-retry {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ag-retry:hover {
+  background: var(--color-surface);
+}
 .ag-strip-empty {
   margin: 12px 0 0;
   font-size: 13px;
@@ -610,8 +704,8 @@ async function applyDeepLink(row: DeepLinkRow | null) {
     height: calc(100dvh - var(--notice-h, 0px));
   }
   .ag-h1 {
-    font-size: 20px;
-    line-height: 26px;
+    font-size: var(--dcs-font-2xl);
+    line-height: 30px;
   }
   .ag-dcol {
     padding: 0 16px;
@@ -620,7 +714,7 @@ async function applyDeepLink(row: DeepLinkRow | null) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ag-card {
-    min-height: 98px;
+    min-height: 96px;
   }
 }
 </style>
