@@ -83,7 +83,7 @@ import { useSettingsStore } from '@/store/modules/settings';
 import { usePermissionStore } from '@/store/modules/permission';
 import { NavTypeEnum } from '@/enums/NavTypeEnum';
 import defaultSettings from '@/settings';
-import { DARK_STORAGE_KEY, THEME_MODE_STORAGE_KEY } from '@/utils/theme';
+import { DARK_STORAGE_KEY, THEME_MODE_STORAGE_KEY, WORKBENCH_THEME_STORAGE_KEY } from '@/utils/theme';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const appStore = useAppStore();
@@ -156,6 +156,7 @@ const resetSetting = () => {
   useStorage<any>('layout-setting', null).value = null;
   localStorage.removeItem(DARK_STORAGE_KEY);
   localStorage.removeItem(THEME_MODE_STORAGE_KEY);
+  localStorage.removeItem(WORKBENCH_THEME_STORAGE_KEY);
   setTimeout(() => window.location.reload(), 1000);
 };
 const openSetting = () => {

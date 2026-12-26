@@ -338,37 +338,30 @@
           </div>
         </section>
 
-        <!-- ============ 外观：固定 ZCode 色板 + 主题三选一（2026-12-15 ZCode 配色 Q3-1） ============ -->
+        <!-- ============ 外观：5 套工作台主题卡（2026-12-26 五套主题补全 C5） ============ -->
         <section v-else-if="section === 'appearance'" class="set-sheet general" aria-label="外观">
           <div class="gen-head">
             <h1>外观</h1>
-            <p>工作台固定 ZCode 配色（企业后台、登录页不跟 ZCode 色板）；主题可选跟随系统、浅色或深色，明暗为整站共用。</p>
+            <p>工作台提供 5 套外观主题，切换后立即生效；只影响智能体工作台，企业后台与登录页不跟随。</p>
           </div>
 
           <div class="gen-scroll">
             <div class="gen-card">
               <div class="gen-grp">主题</div>
-              <div class="gen-row" data-set-row="theme-mode">
-                <div class="gen-main">
-                  <b>主题</b>
-                  <small>跟随系统会随操作系统浅色 / 深色自动切换；只保存在本机浏览器。</small>
-                </div>
-                <div class="gen-seg theme-seg" role="radiogroup" aria-label="主题">
-                  <button
-                    v-for="item in THEME_MODE_OPTIONS"
-                    :key="item.value"
-                    type="button"
-                    role="radio"
-                    :aria-checked="themeMode === item.value"
-                    :class="{ on: themeMode === item.value }"
-                    @click="setThemeMode(item.value)"
-                  >
-                    {{ item.label }}
+              <div class="ws-theme-grid" role="radiogroup" aria-label="工作台主题" data-set-row="theme-mode">
+                <template v-for="item in WORKBENCH_THEME_OPTIONS" :key="item.value">
+                  <button type="button" role="radio" :aria-checked="workbenchTheme === item.value" :class="{ on: workbenchTheme === item.value }" :data-ws-theme-option="item.value" @click="setWorkbenchTheme(item.value)">
+                    <span class="ws-theme-preview" aria-hidden="true" :style="{ background: item.preview.bg }">
+                      <span class="ws-theme-preview-shell" :style="{ background: item.preview.shell }">
+                        <span class="ws-theme-preview-card" :style="{ background: item.preview.card }"></span>
+                      </span>
+                    </span>
+                    <span class="ws-theme-name">{{ item.label }}</span>
                   </button>
-                </div>
+                </template>
               </div>
             </div>
-            <p class="gen-foot">工作台配色固定为 ZCode 中性色板；主题选择只影响本机，不写入账号。</p>
+            <p class="gen-foot">主题选择只保存在本机浏览器，不写入账号。</p>
           </div>
         </section>
 
@@ -742,7 +735,7 @@ import { getAgentPrefs } from '@/components/Assistant/prefsStore';
 import { ensureAssistantScope, identityFromUser } from '@/components/Assistant/assistantScope';
 import { getAssistant } from '@/components/Assistant/useAssistant';
 import { resolveTenantAdminLinks } from './tenantAdminLinks';
-import { THEME_MODE_OPTIONS } from './appearancePresets';
+import { WORKBENCH_THEME_OPTIONS } from './appearancePresets';
 import ModelSettingsPanel from './ModelSettingsPanel.vue';
 import MemoryPage from '@/views/smartdock/assistant/memory/index.vue';
 import ResetPwd from '@/views/system/user/profile/resetPwd.vue';
@@ -798,7 +791,7 @@ import {
   resolveSettingsRouteSection,
   type SettingsNavGroupView
 } from './settingsNavGroups';
-import type { ThemeMode } from '@/utils/theme';
+import type { WorkbenchTheme } from '@/utils/theme';
 import {
   filterSettingsSearch,
   SETTINGS_SEARCH_INDEX,
@@ -1381,10 +1374,10 @@ async function onToggleMemAuto(val: boolean | string | number) {
   }
 }
 
-/* ---------- 外观（2026-12-15 ZCode 配色 Q3-1）：固定 ZCode，只留主题三选一 ---------- */
-const themeMode = computed(() => settingsStore.themeMode);
-function setThemeMode(mode: ThemeMode) {
-  settingsStore.setThemeMode(mode);
+/* ---------- 外观（2026-12-26 五套主题补全 C5）：5 张工作台主题卡 ---------- */
+const workbenchTheme = computed(() => settingsStore.workbenchTheme);
+function setWorkbenchTheme(theme: WorkbenchTheme) {
+  settingsStore.setWorkbenchTheme(theme);
 }
 /** 默认密码提醒开关：打开恢复提醒，关闭永久不再提醒（只存本机） */
 function onToggleDefaultPwdReminder(val: boolean | string | number) {
@@ -2973,8 +2966,83 @@ onBeforeUnmount(() => {
     }
   }
 }
-.theme-seg {
-  flex-wrap: wrap;
+/* 2026-12-26 五套主题补全 C5：外观 5 张主题卡（桌面一行 5 列；窄屏 3 / 2 列不溢出）。
+   预览块的三槽色值由模板 :style 内联绑定（来自 appearancePresets，不在本文件写字面色值）。 */
+.ws-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+.ws-theme-grid > button {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-md);
+  background: var(--color-card, var(--app-surface));
+  color: var(--color-foreground, var(--app-text));
+  font: inherit;
+  font-size: var(--dcs-font-base);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.ws-theme-grid > button:hover {
+  border-color: var(--color-border-hover, var(--app-muted));
+}
+.ws-theme-grid > button:focus-visible {
+  outline: 2px solid var(--color-foreground, var(--app-text));
+  outline-offset: 2px;
+}
+.ws-theme-grid > button.on {
+  border-color: var(--color-primary, var(--app-text));
+  box-shadow: 0 0 0 1px var(--color-primary, var(--app-text));
+}
+.ws-theme-preview {
+  display: block;
+  height: 56px;
+  padding: 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-sm);
+  overflow: hidden;
+}
+.ws-theme-preview-shell {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: var(--dcs-radius-sm);
+}
+.ws-theme-preview-card {
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-sm);
+}
+.ws-theme-name {
+  display: block;
+  min-width: 0;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.4;
+  color: var(--color-foreground, var(--app-text));
+  overflow-wrap: anywhere;
+}
+.ws-theme-grid > button.on .ws-theme-name {
+  font-weight: 600;
+}
+@media (max-width: 992px) {
+  .ws-theme-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .gen-foot {
   margin: 16px 0 0;
@@ -3619,6 +3687,12 @@ onBeforeUnmount(() => {
   }
   .ss-foot {
     display: none;
+  }
+  /* 2026-12-26 五套主题补全 C5：外观 5 张主题卡在 390 手机档两列，不横向溢出 */
+  .ws-theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 12px;
   }
 }
 

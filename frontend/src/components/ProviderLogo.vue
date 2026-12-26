@@ -20,7 +20,9 @@
  * 尺寸口径：左栏导航 26 / 详情头 40 / 下拉菜单 16。
  */
 import { computed } from 'vue';
+import { useRoute } from 'vue-router';
 import { useSettingsStore } from '@/store/modules/settings';
+import { isDarkForPath } from '@/utils/theme';
 import deepseekPng from '@/assets/icons/providers/zcode/model-provider-deepseek.png';
 import qwenPng from '@/assets/icons/providers/zcode/model-provider-alibaba-cloud.png';
 import zhipuSvg from '@/assets/icons/providers/zcode/logo-bigmodel.svg';
@@ -66,9 +68,15 @@ const DARK_ICONS: Record<string, string> = {
 
 const props = withDefaults(defineProps<{ provider: string; size?: number }>(), { size: 26 });
 const settingsStore = useSettingsStore();
+const route = useRoute();
 
 const key = computed(() => (props.provider || '').toUpperCase());
-const iconSrc = computed(() => (settingsStore.dark ? DARK_ICONS[key.value] || ICONS[key.value] : ICONS[key.value]) || '');
+// /agent 的有效明暗由工作台主题决定，不能只看全局 settingsStore.dark；
+// 否则原版深色 + 全局浅色时 OpenCode / OpenRouter 的浅色图标会压在深色卡片上近不可见（反之亦然）。
+const iconSrc = computed(() => {
+  const dark = isDarkForPath(route?.path || '', settingsStore.workbenchTheme, settingsStore.dark);
+  return (dark ? DARK_ICONS[key.value] || ICONS[key.value] : ICONS[key.value]) || '';
+});
 const boxStyle = computed(() => ({
   width: `${props.size}px`,
   height: `${props.size}px`

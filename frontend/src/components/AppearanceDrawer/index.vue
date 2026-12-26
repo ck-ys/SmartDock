@@ -213,6 +213,9 @@ const setSize = (next: SizeMode) => {
 const resetAll = () => {
   setSkin('t1');
   setTheme(false);
+  // 工作台 5 套主题也存本机：恢复默认外观时清掉本机键、内存里的主题一起回原版 · 浅色——
+  // 只清存储不动内存的话，不刷新直接回 /agent 仍会按内存里的旧主题渲染（2026-12-26 第二轮审查）
+  settingsStore.resetWorkbenchTheme();
   setDensity('comfortable');
   setLanguage('zh_CN');
   setSize('default');

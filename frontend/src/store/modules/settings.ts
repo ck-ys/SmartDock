@@ -9,19 +9,25 @@ import {
   applyThemeMode,
   applySkin,
   applyPalette,
+  applyWorkbenchTheme,
   DARK_STORAGE_KEY,
   DEFAULT_ACCENT,
   PALETTE_STORAGE_KEY,
   readStoredPalette,
   readStoredSkin,
   readStoredThemeMode,
+  readStoredWorkbenchTheme,
   resolveDarkForMode,
   SKIN_STORAGE_KEY,
   THEME_MODE_STORAGE_KEY,
+  WORKBENCH_THEME_STORAGE_KEY,
   watchSystemTheme,
+  normalizeWorkbenchTheme,
+  paintWorkbenchTheme,
   type AppPalette,
   type AppSkin,
-  type ThemeMode
+  type ThemeMode,
+  type WorkbenchTheme
 } from '@/utils/theme';
 
 /**
@@ -60,7 +66,8 @@ export const useSettingsStore = defineStore('setting', () => {
   const dynamicTitle = ref<boolean>(storageSetting.value.dynamicTitle);
   const animationEnable = ref<boolean>(defaultSettings.animationEnable);
   const accent = ref<string>(storageSetting.value.accent || defaultSettings.accent || DEFAULT_ACCENT);
-  // 外观三选一（跟随系统 / 浅色 / 深色，默认浅色）：html.dark 与 localStorage 由 applyThemeMode 同步
+  // 全局明暗三选一（跟随系统 / 浅色 / 深色，默认浅色）：旧后台 / 登录页用；
+  // html.dark 与 localStorage 由 applyThemeMode 同步，/agent 内会被工作台主题覆盖有效明暗
   const themeMode = ref<ThemeMode>(readStoredThemeMode());
   const dark = ref<boolean>(resolveDarkForMode(themeMode.value));
   // 皮肤（U-24 双主题）：html[data-skin] 与 localStorage 都由 setSkin 同步；boot 时 main.ts 已先行应用过
@@ -68,6 +75,9 @@ export const useSettingsStore = defineStore('setting', () => {
   // 色板（固定 ZCode）：localStorage 由 setPalette 写入；html[data-palette] 只在智能体工作台里写，
   // 由 utils/theme.ts 的 applyPalette 按当前路由判断；boot 时 main.ts 先按地址同步一次
   const palette = ref<AppPalette>(readStoredPalette());
+  // 工作台外观主题（5 套）：只作用于 /agent 及其子路由；localStorage 由 setWorkbenchTheme 写入，
+  // html[data-ws-theme] 与 /agent 内的 html.dark 由 utils/theme.ts 按路由同步（不动原 themeMode / dark 语义）
+  const workbenchTheme = ref<WorkbenchTheme>(readStoredWorkbenchTheme());
   /** 单位默认色板（兼容旧字段；固定 ZCode） */
   const tenantPalette = ref<AppPalette>('zcode');
   /** 兼容旧字段：固定 ZCode 后不再有实际切换意义 */
@@ -88,7 +98,7 @@ export const useSettingsStore = defineStore('setting', () => {
     }
   };
 
-  /** 外观三选一（设置页唯一入口）：跟随系统时监听系统明暗变化 */
+  /** 全局明暗三选一（旧后台外观抽屉 / 兼容入口；工作台设置页改用 setWorkbenchTheme）：跟随系统时监听系统明暗变化 */
   const setThemeMode = (value: ThemeMode) => {
     themeMode.value = value;
     persistThemeMode(value);
@@ -96,6 +106,7 @@ export const useSettingsStore = defineStore('setting', () => {
     dark.value = resolved;
     sideTheme.value = resolved ? SideThemeEnum.DARK : SideThemeEnum.LIGHT;
     applyThemeMode(resolved);
+    syncWorkbenchThemeFromStorage();
   };
 
   /** 切换明暗（兼容旧入口：导航栏按钮、旧外观抽屉）；会同时把偏好记为浅色 / 深色 */
@@ -111,6 +122,30 @@ export const useSettingsStore = defineStore('setting', () => {
     dark.value = resolved;
     sideTheme.value = resolved ? SideThemeEnum.DARK : SideThemeEnum.LIGHT;
     applyThemeMode(resolved);
+    syncWorkbenchThemeFromStorage();
+  };
+
+  /**
+   * 把本机存储里的工作台主题同步进内存与页面，不写回存储（刚清掉的键不能又被写回去）。
+   * 没显式选过主题（本机没有 app-ws-theme）时，工作台主题是从旧全局明暗迁出来的：全局明暗一变就按同一条规则重算，
+   * 和冷启动读出来的结果保持一致；选过了读到的是选的那个，等于没变化。
+   */
+  const syncWorkbenchThemeFromStorage = () => {
+    const next = readStoredWorkbenchTheme();
+    if (next === workbenchTheme.value) return;
+    workbenchTheme.value = next;
+    paintWorkbenchTheme(next);
+  };
+
+  /** 恢复默认外观用：清掉本机的工作台主题键（回到「没选过」），内存与页面同步成按迁移规则算出的默认值 */
+  const resetWorkbenchTheme = () => {
+    try {
+      localStorage.removeItem(WORKBENCH_THEME_STORAGE_KEY);
+    } catch {
+      // 隐私模式下 localStorage 可能不可写：键清不掉，下面按实际读到的值同步（不报错）
+    }
+    workbenchTheme.value = readStoredWorkbenchTheme();
+    paintWorkbenchTheme(workbenchTheme.value);
   };
 
   if (typeof window !== 'undefined') {
@@ -123,6 +158,7 @@ export const useSettingsStore = defineStore('setting', () => {
     // 多标签页同步：另一标签改了 app-theme-mode / 旧 useDarkKey，这里跟着切，避免旧标签写回覆盖
     window.addEventListener('storage', (e) => {
       if (e.key === THEME_MODE_STORAGE_KEY || e.key === DARK_STORAGE_KEY) syncThemeFromStorage();
+      if (e.key === WORKBENCH_THEME_STORAGE_KEY) syncWorkbenchThemeFromStorage();
     });
   }
 
@@ -154,6 +190,13 @@ export const useSettingsStore = defineStore('setting', () => {
     } catch {
       // 隐私模式下 localStorage 可能不可写，不阻断换色板
     }
+  };
+
+  /** 切换工作台主题（5 套）：写本机存储；若当前在 /agent 立即更新属性与有效明暗（见 applyWorkbenchTheme） */
+  const setWorkbenchTheme = (value: WorkbenchTheme) => {
+    const next = normalizeWorkbenchTheme(value);
+    workbenchTheme.value = next;
+    applyWorkbenchTheme(next);
   };
 
   /** 清掉本机缓存的色板偏好：下次冷启动按包默认画，登录后仍由服务端偏好覆盖 */
@@ -208,6 +251,7 @@ export const useSettingsStore = defineStore('setting', () => {
     accent,
     skin,
     palette,
+    workbenchTheme,
     tenantPalette,
     paletteFollowsTenant,
     navType,
@@ -217,6 +261,9 @@ export const useSettingsStore = defineStore('setting', () => {
     setDark,
     setSkin,
     setPalette,
+    setWorkbenchTheme,
+    syncWorkbenchThemeFromStorage,
+    resetWorkbenchTheme,
     setPaletteChoice,
     followTenantPalette,
     applyServerPalette,

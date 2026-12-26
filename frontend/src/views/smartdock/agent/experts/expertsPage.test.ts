@@ -41,6 +41,7 @@ vi.mock('vue-router', async (importOriginal) => {
 });
 
 import { useUserStore } from '@/store/modules/user';
+import { useSettingsStore } from '@/store/modules/settings';
 import { resetExpertBridge, takePendingExpert } from '@/views/smartdock/agent/bridge';
 import ExpertsPage from './index.vue';
 
@@ -125,6 +126,13 @@ function setPerms(perms: string[]): void {
   useUserStore().permissions = perms;
 }
 
+type WsTheme = 'orig-light' | 'orig-dark' | 'scheme-1' | 'scheme-2' | 'scheme-3';
+
+/** 工作台主题（C1/C2/C7）：A 席在 settings store 里暴露 workbenchTheme，这里直接赋值切换 */
+function setTheme(theme: WsTheme): void {
+  useSettingsStore().workbenchTheme = theme;
+}
+
 async function mount(): Promise<HTMLElement> {
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -144,6 +152,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   routeMock.query = {};
   setPerms(['*:*:*']);
+  // 默认主题按 C1 口径 = 原版 · 浅色（显示分类封面）
+  setTheme('orig-light');
   listExpertsMock.mockResolvedValue({ code: 200, msg: 'ok', data: { items: ITEMS } });
   getExpertMock.mockImplementation((id: number) => Promise.resolve({ ...(ITEMS.find((e) => e.id === id) ?? E_CONTRACT), lockVersion: 1 }));
 });
@@ -159,11 +169,11 @@ afterEach(() => {
 });
 
 describe('专家页 · 加载骨架 → 列表', () => {
-  it('加载中：15 个卡片骨架（不再有分类封面）；完成后渲染卡片与筛选选项', async () => {
+  it('加载中（原版）：6 个封面骨架 + 15 个卡片骨架；完成后渲染分类封面、卡片与筛选选项', async () => {
     let resolveList: (v: unknown) => void = () => {};
     listExpertsMock.mockReturnValueOnce(new Promise((resolve) => (resolveList = resolve)));
     const root = await mount();
-    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(0);
+    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(6);
     expect(root.querySelectorAll('.ex-skeleton-card').length).toBe(15);
 
     resolveList({ code: 200, msg: 'ok', data: { items: ITEMS } });
@@ -196,8 +206,16 @@ describe('专家页 · 加载骨架 → 列表', () => {
     const off = root.querySelector('.ex-card[data-expert-id="4"]') as HTMLElement;
     expect(off.querySelector('.ex-status')?.textContent ?? '').toContain('已停用');
     expect(off.querySelector('.ex-call')).toBeNull();
-    // 中性纸墨版去掉分类封面，分类筛选走工具栏下拉
-    expect(root.querySelectorAll('.ex-cover').length).toBe(0);
+    // 原版（默认）显示分类封面：法务合规（3 位）、办公效率（1 位）
+    const coverEls = Array.from(root.querySelectorAll<HTMLButtonElement>('.ex-cover'));
+    expect(coverEls.map((el) => el.getAttribute('data-category'))).toEqual(['法务合规', '办公效率']);
+    expect(coverEls[0].querySelector('.ex-cover-exp')?.textContent?.trim()).toBe('合同审阅');
+    expect(coverEls[0].querySelectorAll('.ex-cover-exp').length).toBe(3);
+    expect(coverEls[0].querySelector('.ex-cover-more')).toBeNull();
+    expect(root.querySelectorAll('.ex-cover[aria-pressed="true"]').length).toBe(0);
+    // 三列卡片墙（非方案三列表）
+    expect(root.querySelector('.ex-grid')?.classList.contains('is-list')).toBe(false);
+    expect(root.querySelector('.ex-card')?.classList.contains('is-list')).toBe(false);
     // 分类下拉选项来自数据去重
     const opts = Array.from(root.querySelectorAll<HTMLOptionElement>('.ex-filter select[aria-label="按分类筛选"] option')).map((o) =>
       o.textContent?.trim()
@@ -233,6 +251,136 @@ describe('专家页 · 加载骨架 → 列表', () => {
     listExpertsMock.mockRejectedValueOnce({});
     const root = await mount();
     expect(root.textContent ?? '').toContain('专家列表加载失败');
+  });
+});
+
+describe('专家页 · 主题变体（2026-12-26 C7）', () => {
+  it('封面最多列 3 位专家名，多出来的用 +N 标出（不改分类筛选结果）', async () => {
+    const many: ExpertVo[] = [
+      ...ITEMS,
+      { ...E_CONTRACT, id: 5, slug: 'extra', name: '额外专家', category: '法务合规' }
+    ];
+    listExpertsMock.mockResolvedValueOnce({ code: 200, msg: 'ok', data: { items: many } });
+    const root = await mount();
+    const legal = root.querySelector<HTMLButtonElement>('.ex-cover[data-category="法务合规"]') as HTMLButtonElement;
+    expect(legal.querySelectorAll('.ex-cover-exp').length).toBe(3);
+    expect(legal.querySelector('.ex-cover-more')?.textContent?.trim()).toBe('+1');
+    legal.click();
+    await flush();
+    expect(cards(root).length).toBe(4);
+  });
+
+  it('原版浅色（orig-light）：显示分类封面；点击封面按分类筛选，再点同一个取消；分类下拉同步', async () => {
+    const root = await mount();
+    // 主题属性只挂 html 根节点（utils/theme.ts），页面根节点不再重复挂 data-ws-theme
+    expect(root.querySelector('.ex-page')?.getAttribute('data-ws-theme')).toBeNull();
+    expect(root.querySelectorAll('.ex-cover').length).toBe(2);
+
+    const legal = root.querySelector<HTMLButtonElement>('.ex-cover[data-category="法务合规"]') as HTMLButtonElement;
+    legal.click();
+    await flush();
+    expect(cards(root).map((c) => c.getAttribute('data-expert-id'))).toEqual(['1', '2', '4']);
+    expect(legal.getAttribute('aria-pressed')).toBe('true');
+    expect(legal.classList.contains('on')).toBe(true);
+    expect((root.querySelector('select[aria-label="按分类筛选"]') as HTMLSelectElement).value).toBe('法务合规');
+
+    legal.click();
+    await flush();
+    expect(cards(root).length).toBe(4);
+    expect(legal.getAttribute('aria-pressed')).toBe('false');
+
+    const office = root.querySelector<HTMLButtonElement>('.ex-cover[data-category="办公效率"]') as HTMLButtonElement;
+    office.click();
+    await flush();
+    expect(cards(root).map((c) => c.getAttribute('data-expert-id'))).toEqual(['3']);
+  });
+
+  it.each(['orig-dark', 'scheme-1'] as const)('%s：同样显示分类封面（方案一降饱和色走样式，不改结构）', async (theme) => {
+    setTheme(theme);
+    const root = await mount();
+    expect(root.querySelector('.ex-page')?.getAttribute('data-ws-theme')).toBeNull();
+    expect(Array.from(root.querySelectorAll('.ex-cover')).map((el) => el.getAttribute('data-category'))).toEqual([
+      '法务合规',
+      '办公效率'
+    ]);
+    // 封面色不是方案三列表
+    expect(root.querySelector('.ex-grid')?.classList.contains('is-list')).toBe(false);
+  });
+
+  it('方案一（scheme-1）加载中也有 6 个封面骨架', async () => {
+    setTheme('scheme-1');
+    listExpertsMock.mockReturnValueOnce(new Promise(() => {}));
+    const root = await mount();
+    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(6);
+  });
+
+  it('方案二（scheme-2）：无封面（加载中无封面骨架）、卡片三列非列表，保持 master 现状', async () => {
+    setTheme('scheme-2');
+    listExpertsMock.mockReturnValueOnce(new Promise(() => {}));
+    const loadingRoot = await mount();
+    expect(loadingRoot.querySelectorAll('.ex-skeleton-cover').length).toBe(0);
+    app?.unmount();
+    app = null;
+    host?.remove();
+    host = null;
+
+    listExpertsMock.mockResolvedValueOnce({ code: 200, msg: 'ok', data: { items: ITEMS } });
+    const root = await mount();
+    expect(root.querySelector('.ex-page')?.getAttribute('data-ws-theme')).toBeNull();
+    expect(root.querySelectorAll('.ex-cover').length).toBe(0);
+    expect(root.querySelector('.ex-grid')?.classList.contains('is-list')).toBe(false);
+    expect(cards(root).length).toBe(4);
+    expect(cards(root).every((c) => !c.classList.contains('is-list'))).toBe(true);
+  });
+
+  it('方案三（scheme-3）：无封面、专家中心改单列列表（.ex-grid.is-list + 卡片 is-list），召唤 / 批量勾选仍可用', async () => {
+    setTheme('scheme-3');
+    const root = await mount();
+    expect(root.querySelector('.ex-page')?.getAttribute('data-ws-theme')).toBeNull();
+    expect(root.querySelectorAll('.ex-cover').length).toBe(0);
+    const grid = root.querySelector('.ex-grid') as HTMLElement;
+    expect(grid.classList.contains('is-list')).toBe(true);
+    expect(cards(root).length).toBe(4);
+    expect(cards(root).every((c) => c.classList.contains('is-list'))).toBe(true);
+
+    // 列表视图仍能召唤（成员文案 / 管理员文案与页脚常驻不回退）
+    const call = root.querySelector<HTMLButtonElement>('.ex-card[data-expert-id="1"] .ex-call') as HTMLButtonElement;
+    expect(call.textContent ?? '').toContain('召唤');
+    call.click();
+    await flush();
+    expect(pushMock).toHaveBeenCalledWith('/agent');
+    expect(takePendingExpert()?.id).toBe(1);
+
+    // 批量模式：卡片带 has-check 且不出召唤
+    (root.querySelector('.ex-bulk-trigger') as HTMLButtonElement).click();
+    await flush();
+    const item = Array.from(root.querySelectorAll<HTMLButtonElement>('.ex-bulk-item')).find(
+      (b) => (b.textContent ?? '').trim() === '批量停用'
+    );
+    item?.click();
+    await flush();
+    expect(root.querySelectorAll('.ex-card.is-list.has-check').length).toBeGreaterThan(0);
+    expect(root.querySelectorAll('.ex-card .ex-call').length).toBe(0);
+  });
+
+  it('方案三（scheme-3）加载中：无封面骨架，骨架网格也走单列列表容器', async () => {
+    setTheme('scheme-3');
+    listExpertsMock.mockReturnValueOnce(new Promise(() => {}));
+    const root = await mount();
+    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(0);
+    expect(root.querySelectorAll('.ex-skeleton-card').length).toBe(15);
+    expect(root.querySelector('.ex-grid')?.classList.contains('is-list')).toBe(true);
+  });
+
+  it('方案三（scheme-3）搜索 / 分类筛选照常工作', async () => {
+    setTheme('scheme-3');
+    const root = await mount();
+    const catSel = root.querySelector<HTMLSelectElement>('select[aria-label="按分类筛选"]') as HTMLSelectElement;
+    catSel.value = '办公效率';
+    catSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    expect(cards(root).map((c) => c.getAttribute('data-expert-id'))).toEqual(['3']);
+    expect(root.querySelector('.ex-grid')?.classList.contains('is-list')).toBe(true);
   });
 });
 
@@ -361,10 +509,10 @@ describe('专家页 · 数字不骗人 / 批量模式（2026-12-22 真机矩阵�
     expect(root.querySelector('.ex-tab-badge')).toBeNull();
   });
 
-  it('加载中：15 张卡片骨架每张都有头像块（.ex-sk-av 共 15 个），无封面骨架，页签都不出数字徽标', async () => {
+  it('加载中（原版）：15 张卡片骨架每张都有头像块（.ex-sk-av 共 15 个），封面骨架 6 个，页签都不出数字徽标', async () => {
     listExpertsMock.mockReturnValueOnce(new Promise(() => {}));
     const root = await mount();
-    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(0);
+    expect(root.querySelectorAll('.ex-skeleton-cover').length).toBe(6);
     const cards = Array.from(root.querySelectorAll('.ex-skeleton-card'));
     expect(cards.length).toBe(15);
     expect(root.querySelectorAll('.ex-sk-av').length).toBe(15);
@@ -425,6 +573,7 @@ describe('专家页 · 数字不骗人 / 批量模式（2026-12-22 真机矩阵�
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PAGE_SRC = fs.readFileSync(path.resolve(HERE, 'index.vue'), 'utf8');
+const CARD_SRC = fs.readFileSync(path.resolve(HERE, 'ExpertCard.vue'), 'utf8');
 
 /** 取出某条选择器规则的花括号内部文本（先去掉注释，免得注释里的字样把守卫骗过去）。 */
 function ruleBody(src: string, selector: string): string {
@@ -436,6 +585,24 @@ function ruleBody(src: string, selector: string): string {
   return css.slice(open + 1, close);
 }
 
+/** 取出同名 @media 查询的全部块（同名媒体头在文件里可能有好几个，按花括号配对逐个截到块尾）。 */
+function mediaBlocks(src: string, query: string): string[] {
+  const css = src.replace(/\/\*[\s\S]*?\*\//g, '');
+  const head = `@media (${query}) {`;
+  const out: string[] = [];
+  for (let at = css.indexOf(head); at >= 0; at = css.indexOf(head, at + head.length)) {
+    let depth = 0;
+    for (let i = css.indexOf('{', at); i < css.length; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}' && --depth === 0) {
+        out.push(css.slice(at, i + 1));
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 describe('专家页 · 源码守卫', () => {
   it('「批量操作」那一组靠自己贴到工具条右边（.ex-actions 带 margin-left: auto）：数量行不在时它原来会跳到左边（2026-12-22 真机）', () => {
     expect(ruleBody(PAGE_SRC, '.ex-actions {')).toMatch(/margin-left:\s*auto/);
@@ -443,5 +610,74 @@ describe('专家页 · 源码守卫', () => {
 
   it('搜索框铺满外框高度（手机档外框 44px，V1 复核实测输入框只有 20px 高）：外框内任意一点都能点进去输入', () => {
     expect(ruleBody(PAGE_SRC, '.ex-search-input {')).toMatch(/align-self:\s*stretch/);
+  });
+
+  it('方案三列表：.ex-grid.is-list 单列（覆盖 768 三列）；外层容器有细线框，不改其它主题的网格', () => {
+    expect(ruleBody(PAGE_SRC, '.ex-grid.is-list {')).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+    // 基础网格仍保留 2 列 / 768 三列（方案一 / 方案二口径）
+    expect(ruleBody(PAGE_SRC, '.ex-grid {')).toMatch(/grid-template-columns:\s*repeat\(2,/);
+  });
+
+  it('方案三列表容器：卡片焦点框内缩，不被列表容器的 overflow: hidden 裁掉（第三轮审查 P2-3）', () => {
+    expect(ruleBody(PAGE_SRC, '.ex-grid.is-list {')).toMatch(/overflow:\s*hidden\s*;/);
+    // 容器带圆角要裁剪；卡片原本的 outline 2px + offset 2px 外扩 4px 会被裁掉（左右与首末行上下）→
+    // 列表卡片改画内缩描边（offset -2px），四边都落在容器可见区域内
+    expect(ruleBody(PAGE_SRC, '.ex-grid.is-list .ex-card:focus-visible {')).toMatch(/outline-offset:\s*-2px\s*;/);
+  });
+
+  it('原版 · 浅色 / 深色恢复改版前断点：768–959 两列、≥960 三列、≥1280 五列', () => {
+    // 2026-12-26 第二轮审查：原先按 indexOf 找媒体头、再往后切一大段，先命中的是 .ex-covers 的同名媒体块，
+    // 把 .ex-grid 的断点值改坏也不会红。这里钉的是「这个媒体查询的块里，原版两套的 .ex-grid 是几列」。
+    const origGrid = (cols: number) =>
+      new RegExp(
+        `html\\[data-ws-theme='orig-light'\\] \\.ex-grid,\\s*html\\[data-ws-theme='orig-dark'\\] \\.ex-grid \\{\\s*grid-template-columns:\\s*repeat\\(${cols},`
+      );
+    const blocksWithOrigGrid = (query: string) =>
+      mediaBlocks(PAGE_SRC, query).filter((b) => /html\[data-ws-theme='orig-(light|dark)'\] \.ex-grid/.test(b));
+    for (const [query, cols] of [
+      ['min-width: 768px) and (max-width: 959px', 2],
+      ['min-width: 960px', 3],
+      ['min-width: 1280px', 5]
+    ] as Array<[string, number]>) {
+      const blocks = blocksWithOrigGrid(query);
+      expect(blocks, `${query} 里应有且只有一块带原版 .ex-grid 断点`).toHaveLength(1);
+      expect(blocks[0]).toMatch(origGrid(cols));
+    }
+    // 基础网格（方案一 / 方案二）只认 ≥768 三列；≥960 / ≥1280 两档里不许再出现不带主题前缀的 .ex-grid
+    const baseGrid = (query: string) => mediaBlocks(PAGE_SRC, query).filter((b) => /\n\s*\.ex-grid \{/.test(b));
+    expect(baseGrid('min-width: 768px')).toHaveLength(1);
+    expect(baseGrid('min-width: 768px')[0]).toMatch(/\n\s*\.ex-grid \{\s*grid-template-columns:\s*repeat\(3,/);
+    expect(baseGrid('min-width: 960px')).toHaveLength(0);
+    expect(baseGrid('min-width: 1280px')).toHaveLength(0);
+  });
+
+  it('方案一封面用降饱和柔和色（color-mix + 全局令牌），原版封面保留原分类配色', () => {
+    const scheme1 = PAGE_SRC.slice(PAGE_SRC.indexOf("html[data-ws-theme='scheme-1'] .ex-cover {"));
+    expect(scheme1).toContain('color-mix(');
+    expect(scheme1).toContain('var(--el-color-primary-light-9)');
+    expect(PAGE_SRC).toContain('var(--el-color-success-light-9)');
+    expect(PAGE_SRC).toContain('var(--color-ask-surface)');
+  });
+
+  it('手机档隐藏分类封面（原版规则：390 不让封面占首屏），分类筛选仍在下拉里', () => {
+    const media = PAGE_SRC.slice(PAGE_SRC.indexOf('@media (max-width: 640px)'));
+    expect(media).toMatch(/\.ex-covers\s*\{\s*display:\s*none;/);
+  });
+
+  it('主题接线：展示封面三主题（原版浅/原版深/方案一）与列表单主题（方案三）常量', () => {
+    expect(PAGE_SRC).toContain("['orig-light', 'orig-dark', 'scheme-1']");
+    expect(PAGE_SRC).toContain("wsTheme.value === 'scheme-3'");
+    expect(PAGE_SRC).toContain(':list="isList"');
+    // 主题先归一化再分支（与首页同口径），且不再在页面根节点重复挂 data-ws-theme
+    expect(PAGE_SRC).toContain('normalizeWorkbenchTheme(settingsStore.workbenchTheme)');
+    expect(PAGE_SRC).not.toContain(':data-ws-theme="wsTheme"');
+  });
+
+  it('专家页与卡片样式不写字面色值（hex / rgb / hsl 字面量）', () => {
+    for (const src of [PAGE_SRC, CARD_SRC]) {
+      const css = src.replace(/\/\*[\s\S]*?\*\//g, '');
+      expect(css.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
+      expect(css.match(/(?:color|background|background-color|border-color)\s*:\s*(?:rgba?|hsla?)\(/g) ?? []).toEqual([]);
+    }
   });
 });
