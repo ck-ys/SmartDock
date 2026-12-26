@@ -4,7 +4,7 @@
 
 - Docker 24+ / Docker Compose v2
 - 构建机：JDK 21 + Maven 3.8+（后端），Node 20.19+（前端）
-- 内存 ≥ 4G（JVM 默认 -Xmx2g 可在 compose 里调）
+- 内存：最低 ≥4G；生产目标 4C8G（compose 按 8G 档固定：JVM `-Xmx2g`、PG `shared_buffers=512MB`、Redis `maxmemory 256MB`）
 
 ## 2. 构建产物
 
@@ -42,29 +42,32 @@ docker compose up -d --build
 |---|---|---|
 | postgres | postgres:17-alpine | 数据目录为空时首次启动自动执行挂进 initdb 的基线：00 扩展 + 01..04（基线原文）+ 06/07 + 08（全部增量迁移合并）。**05 演示数据默认不执行**（要演示时手工 `psql -f`，见 `deploy/README.md`）。起来以后跑一次 `./scripts/verify-schema.sh`，表齐不齐以它为准 |
 | redis | redis:7-alpine | 会话/幂等/限流，AOF 开启（AOF：Redis 的追加式持久化文件，重启不丢已写入数据）|
-| minio | quay.io/minio（钉版）| 附件对象存储；9000 API / 9001 管理台（仅本机回环）|
-| backend | 自建（JDK21）| 8080；数据源/Redis 全走环境变量注入 |
-| frontend | nginx:1.27-alpine | 80；等保（网络安全等级保护测评的安全加固口径）加固头 + 登录限流 + SSE 直通代理 |
+| minio | pgsty/minio（钉 digest）| 附件对象存储；9000 API / 9001 管理台仅绑 127.0.0.1；浏览器附件走 nginx `/oss/` 只读代理（不裸露 9000）|
+| backend | 自建（JDK21）| 8080；数据源/Redis/加密钥匙/JWT 全走环境变量注入 |
+| frontend | nginx:1.27-alpine | ${HTTP_PORT:-80}；等保（网络安全等级保护测评的安全加固口径）加固头 + 登录限流 + SSE 直通代理 + `/oss/` 只读代理 |
 
 > 仓里的 `backend/script/docker/` 是上游 RuoYi 遗留的 MySQL 旧栈（`image: mysql:8.0.42`），与本仓 PostgreSQL 口径不符——**勿用**；一键起栈只认本目录 `deploy/`。
 
-PostgreSQL/Redis 默认口令为 `changeit`，MinIO 为 `minioadmin`，请用环境变量覆盖：
+`.env.example` 不再带默认口令；正式部署请用 `scripts/install.sh`（缺 `.env` 时自动生成随机强口令与密钥并写入 600 权限文件，不打印密钥），或手工 `cp .env.example .env` 后填齐以下必填项：
 
 ```bash
 POSTGRES_PASSWORD=... REDIS_PASSWORD=... MINIO_PASSWORD=... \
 SMARTDOCK_AI_CONFIG_KEY=$(openssl rand -base64 24) \
 SMARTDOCK_MCP_HEADERS_KEY=$(openssl rand -base64 24) \
 SMARTDOCK_KB_CREDENTIAL_KEY=$(openssl rand -base64 24) \
+SMARTDOCK_JWT_SECRET=$(openssl rand -hex 32) \
 SMARTDOCK_CONVERTER_TOKEN=$(openssl rand -base64 24) \
 SMARTDOCK_BOOTSTRAP_TOKEN=<请自行生成随机值，至少 16 位；不要提交真实值> \
 docker compose up -d
 ```
 
 > `SMARTDOCK_AI_CONFIG_KEY` / `SMARTDOCK_MCP_HEADERS_KEY` 是 AI 厂商 Key 与 MCP 请求头令牌的落库加密密钥：
-> 两把必填、必须不同、16/24/32 位；缺一个后端都会拒绝启动。`SMARTDOCK_KB_CREDENTIAL_KEY` 是第三把（外接知识库 API Key 加密用），
+> 两把必填、必须不同、16/24/32 位可见 ASCII；缺一个后端都会拒绝启动。`SMARTDOCK_KB_CREDENTIAL_KEY` 是第三把（外接知识库 API Key 加密用），
 > 配置外接知识库连接前必须配置且与另两把不同：存在已启用知识库连接时缺失会拒绝启动，尚无启用连接时可启动、但保存外接知识库连接会被拒。
 > 旧版内置钥匙加密的 AI / MCP 历史密文会在首次启动自动换锁（`EncryptKeyMigrationRunner`）；外接知识库表是新表、没有旧内置钥匙密文可迁，
 > 更换第三把后需在页面重新保存连接密钥。换完请到厂商后台把对应 Key/令牌也换新。
+>
+> `SMARTDOCK_JWT_SECRET` 是 Sa-Token JWT 签名密钥（`application.yml` 使用 `${SMARTDOCK_JWT_SECRET:...}`）；正式环境不得使用仓库演示默认值，建议 `openssl rand -hex 32`。
 >
 > 全新库还要设置 `SMARTDOCK_BOOTSTRAP_TOKEN`（至少 16 位随机值，可用 `openssl rand -hex 16` 生成；
 > 请自行生成随机值、不要提交真实值；也可写进 `deploy/.env`，Compose 会自动读取），第 4 步用它建第一个负责人；
@@ -80,11 +83,8 @@ docker compose up -d
    新装五个业务模块默认全关、只留核心，在企业后台「平台运营 → 平台设置 → 业务模块」按需打开，开关即时生效；
    老库升级按现有授权回填；企业后台首页的「开始使用」清单也会按权限给出业务模块、AI 模型与钥匙、邀请或管理成员、部署形态四步入口；
 3. 企业后台「平台运营 → 平台设置 → AI 模型与钥匙」录入供应商 API Key（基线刻意不带任何密钥）；
-4. 附件直连：若浏览器经宿主机访问 MinIO，把 `sys_oss_config` 中 minio 行的
-   `endpoint` 改为宿主机可达地址（如 `192.168.x.x:9000`）并在 MinIO 控制台为
-   后端机器创建桶策略（演示口径 minioadmin/minioadmin，生产必改）；
-5. 上生产前必改三处口令：compose 的 `POSTGRES_PASSWORD/REDIS_PASSWORD/MINIO_PASSWORD`
-   与 `backend/.../application.yml` 的 `jwt-secret-key`、`api-decrypt`（仓库内是可公开的演示默认值）；
+4. 附件访问：用 `scripts/install.sh` 首装时会自动创建 MinIO 桶 `smartdock`、设置匿名只读下载，并回写 `sys_oss_config`：`endpoint=minio:9000`、`domain=http://<公网基址>/oss`、`access_policy=1`、`status=0`；浏览器经 nginx `/oss/` 只读代理访问，不直接把 9000 暴露公网。手工配置时同样按此口径（`endpoint` 不能带 `http://`，`domain` 不带 `/oss` 时附件会 404）；
+5. 上生产前确认三处口令与默认密钥：`POSTGRES_PASSWORD` / `REDIS_PASSWORD` / `MINIO_PASSWORD`、`SMARTDOCK_JWT_SECRET` 均已由 `.env` 注入随机值（`scripts/verify.sh` 会扫描默认值 0 残留）。`api-decrypt` 的 RSA 接口加密密钥对前后端成对写死，本批暂未改，列上线前待确认；
 6. （可选）调低 JVM：编辑 compose 的 `JAVA_OPTS`。
 
 ### 运行环境（跑脚本，可选）
@@ -105,11 +105,10 @@ docker compose up -d
 `docker.sock`），后端用官方 Java SDK 和它说话。镜像、加固参数、挂哪个目录、任务限时都由后端决定，它只执行
 （`deploy/opensandbox/README.md`）。
 
-> **先看这条（2026-12-10 实测口径）**：单机/本机验证过的是 **server 在默认 bridge、发布 `0.0.0.0:8080`** 的形态。
+> **先看这条（2026-12-10 实测口径）**：单机/本机验证过的是 **server 在默认 bridge、发布 8080** 的形态。
 > 仓里默认的 `opensandbox` 服务在 `internal: true` 的 `tools_net` 上、不发布端口；后端虽然能通过
 > `http://opensandbox:8080` 连上它，但 server 报给后端的沙箱 endpoint 是 `host_ip:port`，后端/沙箱不一定够得到。
-> 下面步骤按验证过的 bridge 形态写，起服务时加 `deploy/docker-compose.local-sandbox.yml` 这份 override。
-> Windows 原生后端、`eip`、8080 防火墙和完整排错见 **[sandbox.md](sandbox.md)**。
+> 下面步骤按验证过的 bridge 形态写：本机原生后端用 `deploy/docker-compose.local-sandbox.yml`（发布 `0.0.0.0:8080`，需要宿主机防火墙封住公网）；云上单机用 `deploy/docker-compose.cloud-sandbox.yml`（`scripts/install.sh` 自动使用，8080 只绑 `172.17.0.1`，不监听公网）。Windows 原生后端、`eip`、8080 防火墙和完整排错见 **[sandbox.md](sandbox.md)**。
 
 **OpenSandbox 路线沙箱里实测有哪些墙**（2026-12-09 在测试机上量的，这个版本）：非 root、去掉系统权限——靠工具镜像的
 `USER 65534` 自带；内存上限 512 MiB（这个版本还给 1 GiB 交换分区）；进程数上限 4096。
@@ -365,12 +364,23 @@ Windows 上的 JVM 用系统自带的 Unicode 接口读写文件名，`LANG` / `
 
 ## 7. 升级
 
+正式交付包自带脚本（在 `deploy/` 下，服务器目录 `/opt/smartdock`）：
+
+```bash
+bash scripts/upgrade.sh deploy/update/smartdock-<tag>.tar.gz
+bash scripts/upgrade.sh --rollback <时间标签|latest>
+```
+
+`upgrade.sh` 会校验 `manifest.json` / `MANIFEST.md5`，备份数据库与旧 jar/dist/迁移目录到 `update/bak/<时间>/`，按 `state/applied-migrations.txt` 计算新增迁移并在单事务中执行，再换 jar/dist、重建启动并运行 `verify.sh`；失败保留快照并打印回滚命令。详见 `deploy/README.md`。
+
+手工步骤（无脚本时）：
+
 - 后端：重新 `mvn package` 后 `docker compose up -d --build backend`；
 - 前端：重新 `npm run build:prod` 后 `docker compose up -d --build frontend`（`dist/` 是打进镜像的，见 `deploy/frontend/Dockerfile`）；
 - 数据库：本基线之后的结构变更一律新增 `NNN_*.sql` 增量脚本，按序执行；
 - 老库升级（已有账号）：跳过 `/bootstrap`，也不用配 `SMARTDOCK_BOOTSTRAP_TOKEN`；模块开关与部署形态由 `2026-12-14_platform_pivot_module_gate.sql` 按现有授权与账号回填（owner 取第一个启用超管，没有则取最小 user_id），升级后到企业后台「平台运营 → 平台设置 → 业务模块」与工作台设置 → 部署形态 复核一次；
 - 演示数据：`05_demo_data.optional.sql` 默认不自动加载，新库老库同口径；要演示时手工 `psql -f`（命令见 `deploy/README.md`）；
-- 回滚：镜像钉版 + 数据卷常驻，`docker compose down`（不加 `-v`）可安全回退。
+- 回滚：镜像钉版 + 数据卷常驻，`docker compose down`（不加 `-v`）可安全回退；`scripts/upgrade.sh --rollback` 会恢复旧 jar/dist 并对库做 `restore-db.sh --yes --recreate`。
 
 **前端静态文件改用「绑定挂载」时的两个坑**（绑定挂载：把宿主机的 `dist/` 目录直接挂进 nginx 容器，容器读的就是宿主那份文件。一键起栈不是这种方式，以上一条为准）：
 
@@ -387,9 +397,15 @@ docker exec <前端容器> grep -o 'index-[A-Za-z0-9_-]*\.js' /usr/share/nginx/h
 
 ## 8. 健康检查
 
-调试/监控端点经 nginx 一律 404（等保口径，见 nginx.conf），健康状态看容器层：
+正式环境先跑统一验收脚本：
 
 ```bash
-docker compose ps                    # postgres/redis/minio 各自的 healthcheck 状态
+cd /opt/smartdock/deploy && bash scripts/verify.sh
+```
+
+覆盖密钥默认值、容器健康、PostgreSQL 表清单/时区、Redis PING、MinIO 桶与 `/oss/` 代理、后端 API、容器内 JWT 注入、监听端口（禁止公开 5432/6379/9000/9001/8080）、日志轮转/备份 cron、OpenSandbox 配置与 digest。调试/监控端点经 nginx 一律 404（等保口径，见 nginx.conf），健康状态看容器层：
+
+```bash
+docker compose ps                    # 各服务 healthcheck 状态
 docker logs -f smartdock-backend --tail 200   # 后端无独立探针, 看启动日志与 GC（垃圾回收）/异常
 ```

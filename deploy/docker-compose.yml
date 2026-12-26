@@ -1,22 +1,36 @@
 name: smartdock
 
-# SmartDock 一键部署（教科书口径）：postgres + redis + minio + backend + frontend
-# 首次启动前：先构建产物（backend: mvn package；frontend: npm run build:prod），
+# SmartDock 正式部署（单机 Docker Compose）：postgres + redis + minio + backend + frontend
+# 云上正式栈默认起核心五件；--profile tools 起 OpenSandbox（沙箱服务）；--profile conversion 起文档转换。
+# 首次启动前：先按固定提交打出交付包（backend jar + frontend dist + deploy 配方）。
 # PostgreSQL 首次初始化自动按文件名序执行挂进 /docker-entrypoint-initdb.d 的基线：
 # 00 扩展 + 01..04 基线 + 06/07 业务表 + 08 迁移合并版。
 # 05 演示数据（admin/admin123 等）**默认不挂进 initdb**：生产首装用「首次启动」页 +
 # SMARTDOCK_BOOTSTRAP_TOKEN 建第一个负责人（owner）；要演示数据时手工执行
 #   docker compose exec -T postgres psql -U postgres -d smartdock -f /opt/smartdock/demo/05_demo_data.optional.sql
-# 起来以后跑一次 scripts/verify-schema.sh：表齐不齐它说了算，别靠肉眼翻页面）。
+# 起来以后跑一次 scripts/verify.sh：容器、库表、时区、MinIO、端口与默认密钥由它统一验。
+# 正式环境由 scripts/install.sh 统一生成/校验 .env、建 MinIO 桶、回写 sys_oss_config 并验收。
 
 services:
   postgres:
     image: postgres:17-alpine
     container_name: smartdock-postgres
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1536MB
+      - -c
+      - max_connections=100
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
     environment:
       POSTGRES_DB: smartdock
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请设置 POSTGRES_PASSWORD（openssl rand -hex 24）}
       TZ: Asia/Shanghai
       PGTZ: Asia/Shanghai
     volumes:
@@ -38,43 +52,80 @@ services:
       timeout: 5s
       retries: 12
       start_period: 60s
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
     container_name: smartdock-redis
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-changeit}", "--appendonly", "yes"]
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD（openssl rand -hex 24）}
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - volatile-lru
     environment:
       TZ: Asia/Shanghai
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD（openssl rand -hex 24）}
     volumes:
       - ./data/redis:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-changeit} ping | grep PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli --no-auth-warning ping | grep PONG"]
       interval: 10s
       timeout: 5s
       retries: 12
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: unless-stopped
 
   minio:
-    # MinIO 2025-10 起撤下 Docker Hub 官方镜像，改用 quay.io 构建；版本钉死保证可复现
-    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+    # MinIO 2025-10 起撤下 Docker Hub 官方镜像；quay.io 在本机/目标云机不可达时用可达的固定镜像。
+    # 默认 pgsty/minio（内含 minio + mc，已实测云主机可拉取）；可在 .env 用 MINIO_IMAGE 覆盖。
+    image: ${MINIO_IMAGE:-pgsty/minio:latest}
     container_name: smartdock-minio
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: ${MINIO_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-minioadmin}   # 演示默认与基线 sys_oss_config 同口径, 生产必改
+      MINIO_ROOT_USER: ${MINIO_USER:?请设置 MINIO_USER（不要用 minioadmin）}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:?请设置 MINIO_PASSWORD（不要用 minioadmin）}
       TZ: Asia/Shanghai
     ports:
-      - "9000:9000"     # S3 API：浏览器直连下载附件
-      - "127.0.0.1:9001:9001"  # 管理台只绑本机回环
+      # S3 API 只绑本机回环：浏览器访问附件走 frontend nginx 的 /oss/ 同源代理，不把 9000 裸露公网。
+      - "127.0.0.1:9000:9000"
+      # 管理台只绑本机回环，运维用 SSH 隧道访问（ssh -L 9001:127.0.0.1:9001 ...）。
+      - "127.0.0.1:9001:9001"
     volumes:
       - ./data/minio:/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:9000/minio/health/live || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/minio/health/live || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 8
       start_period: 15s
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: unless-stopped
 
   backend:
@@ -82,11 +133,8 @@ services:
       context: ..
       dockerfile: deploy/backend/Dockerfile
       args:
-        # 后端镜像构建时会装 docker 客户端（「运行环境 / 跑脚本」要用；只装客户端，不装守护进程），
-        # 构建机要连得上至少一个 Docker 软件源。构建机不通外网、或不需要跑脚本：在 .env 里设
-        # INSTALL_DOCKER_CLI=false 再构建（这样出来的镜像用不了运行环境，管理台那页第一步会显示没找到 docker 命令）。
-        # 有自己的软件源：DOCKER_CE_MIRRORS 填一个或多个地址，按顺序试（多个地址用引号包住）。
-        INSTALL_DOCKER_CLI: ${INSTALL_DOCKER_CLI:-true}
+        # 走沙箱服务（OpenSandbox）路线时后端不需要 docker 客户端，正式默认关掉；旧路线才设 true。
+        INSTALL_DOCKER_CLI: ${INSTALL_DOCKER_CLI:-false}
         DOCKER_CE_MIRRORS: ${DOCKER_CE_MIRRORS:-https://mirrors.aliyun.com/docker-ce/linux/centos https://mirrors.tuna.tsinghua.edu.cn/docker-ce/linux/centos https://download.docker.com/linux/centos}
     container_name: smartdock-backend
     environment:
@@ -98,16 +146,20 @@ services:
       # 可执行 tmpfs），/tmp 继续保持 noexec。
       # D14：中文文件名需要 UTF-8 文件系统编码；JVM 参数与 LANG/LC_ALL 同时兜底。
       JAVA_OPTS: "-Xms512m -Xmx2g -Djava.io.tmpdir=/app/temp -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8"
+      # dev profile 里验证码默认关；正式部署用环境变量强制打开（Spring 环境变量优先于 yml）。
+      CAPTCHA_ENABLE: ${CAPTCHA_ENABLE:-true}
+      # dev profile 的 p6spy 默认开；正式部署关掉，避免 SQL 性能损耗。
+      SPRING_DATASOURCE_DYNAMIC_P6SPY: ${SPRING_DATASOURCE_DYNAMIC_P6SPY:-false}
       # JDBC 参数只留 PG 认识的 reWriteBatchedInserts(useUnicode/useSSL 是 MySQL 驱动参数, 全审 P1)
       SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_URL: jdbc:postgresql://postgres:5432/smartdock?reWriteBatchedInserts=true
       SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_USERNAME: postgres
-      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_PASSWORD: ${POSTGRES_PASSWORD:-changeit}
+      SPRING_DATASOURCE_DYNAMIC_DATASOURCE_MASTER_PASSWORD: ${POSTGRES_PASSWORD:?请设置 POSTGRES_PASSWORD（openssl rand -hex 24）}
       # P0(全审): dev profile 默认激活且自带 redis port/database, 只注入 host/password 会打到错误端口——
       # port/database 显式注入双保险(与 dev yml 已改回 6379/0 配套), boot-admin 客户端容器内无监控服务可连, 关闭
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_DATA_REDIS_DATABASE: 0
-      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-changeit}
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD（openssl rand -hex 24）}
       SPRING_BOOT_ADMIN_CLIENT_ENABLED: "false"
       # 2026-11-02 密钥整改：两把加密钥匙只从环境变量注入，缺一个都拒绝启动。
       # 生成：openssl rand -base64 24（各生成一次，两把必须不同；外接知识库第三把见下）
@@ -115,6 +167,8 @@ services:
       SMARTDOCK_MCP_HEADERS_KEY: ${SMARTDOCK_MCP_HEADERS_KEY:?请设置 SMARTDOCK_MCP_HEADERS_KEY（openssl rand -base64 24）}
       # 外接知识库凭据加密钥匙：必须与上面两把不同；尚无已启用知识库连接时可暂不配（可启动，但保存连接被拒），存在已启用连接时缺失拒绝启动
       SMARTDOCK_KB_CREDENTIAL_KEY: ${SMARTDOCK_KB_CREDENTIAL_KEY:-}
+      # Sa-Token JWT 签名密钥：仓库默认值是公开演示值，正式部署必须由 .env 注入随机值。
+      SMARTDOCK_JWT_SECRET: ${SMARTDOCK_JWT_SECRET:?请设置 SMARTDOCK_JWT_SECRET（openssl rand -hex 32）}
       # 首启建 owner 的初始化口令（可选；不配时首启页显示 configured=false）。
       # 生成：openssl rand -hex 16（至少 16 位）；只在首次建号时用，建完可以从 .env 删掉。
       SMARTDOCK_BOOTSTRAP_TOKEN: ${SMARTDOCK_BOOTSTRAP_TOKEN:-}
@@ -126,7 +180,7 @@ services:
       SMARTDOCK_ASSISTANT_STICKY_REQUIRE_HEADER: ${SMARTDOCK_ASSISTANT_STICKY_REQUIRE_HEADER:-false}
       # 文档转换（设计页第一期，2026-12-06）：默认关。要开时在 .env 里设
       # SMARTDOCK_CONVERSION_ENABLED=true 并生成一个 SMARTDOCK_CONVERTER_TOKEN
-      # （openssl rand -base64 24），再 `docker compose --profile conversion up -d --build`。
+      # （openssl rand -hex 24），再 `docker compose --profile conversion up -d --build`。
       SMARTDOCK_CONVERSION_ENABLED: ${SMARTDOCK_CONVERSION_ENABLED:-false}
       SMARTDOCK_CONVERSION_QUEUE_PROVIDER: ${SMARTDOCK_CONVERSION_QUEUE_PROVIDER:-redis}
       # 转换运行时运营参数（默认 120 秒租约 / 3 次 / 60 秒工人窗口）：想调时在 .env 里设
@@ -142,12 +196,12 @@ services:
       # 开法：cp opensandbox/config.toml.example opensandbox/config.toml 并改好（api_key / allowed_host_paths），
       # .env 里填 SMARTDOCK_RUNTIME_SANDBOX_API_KEY（和 config.toml 的 api_key 同一把）、
       # SMARTDOCK_RUNTIME_SANDBOX_IMAGE（sha256:<64 位>，查法见 docs/deploy.md）、
-      # SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE（宿主机会话文件夹的绝对路径），
-      # 再 `docker compose --profile tools up -d --build`（docs/deploy.md）。
-      SMARTDOCK_RUNTIME_SANDBOX_URL: ${SMARTDOCK_RUNTIME_SANDBOX_URL:-http://opensandbox:8080}
+      # SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE（宿主机目录的绝对路径），
+      # 再 `docker compose --profile tools -f docker-compose.yml -f docker-compose.cloud-sandbox.yml up -d --build`。
+      SMARTDOCK_RUNTIME_SANDBOX_URL: ${SMARTDOCK_RUNTIME_SANDBOX_URL:-http://172.17.0.1:8080}
       SMARTDOCK_RUNTIME_SANDBOX_API_KEY: ${SMARTDOCK_RUNTIME_SANDBOX_API_KEY:-}
       SMARTDOCK_RUNTIME_SANDBOX_IMAGE: ${SMARTDOCK_RUNTIME_SANDBOX_IMAGE:-}
-      SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE: ${SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE:-}
+      SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE: ${SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE:-./data/assistant-workspace}
       # 一趟脚本在小房间里的东西最多能比刚拷进去时多出多少（MB；两条路线都管，超了强拆、结果不交回）。不填 = 1024。
       SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB: ${SMARTDOCK_RUNTIME_SCRIPT_DISK_LIMIT_MB:-1024}
     networks:
@@ -182,6 +236,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 120s
     # 波 A 第 29 件（2026-12-07）：后端容器按转换工人的标准加固——它才是能起小房间的那个。
     # 只读根：可写的只有日志（挂载）、会话文件夹（/app/data 卷，或接控制通道时换成宿主目录）和 /tmp。
     # 保留 CHOWN + DAC_OVERRIDE 两个能力：跑脚本的小房间要交给容器账号 nobody（65534），
@@ -201,6 +263,14 @@ services:
       - no-new-privileges:true
     init: true
     stop_grace_period: 30s
+    mem_limit: 2560m
+    cpus: 2.0
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: unless-stopped
 
   # 文档转换工人（设计页第一期，2026-12-06）：默认不起。`--profile conversion` 才启动；
@@ -212,7 +282,7 @@ services:
     profiles: ["conversion"]
     environment:
       BACKEND_URL: http://backend:8080
-      SMARTDOCK_CONVERTER_TOKEN: ${SMARTDOCK_CONVERTER_TOKEN:?请设置 SMARTDOCK_CONVERTER_TOKEN（openssl rand -base64 24）}
+      SMARTDOCK_CONVERTER_TOKEN: ${SMARTDOCK_CONVERTER_TOKEN:?请设置 SMARTDOCK_CONVERTER_TOKEN（openssl rand -hex 24）}
       CONVERTER_JOBS_PER_LIFE: ${CONVERTER_JOBS_PER_LIFE:-20}
       TZ: Asia/Shanghai
     networks:
@@ -230,12 +300,18 @@ services:
       - no-new-privileges:true
     init: true
     stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: unless-stopped
 
   # 沙箱服务（OpenSandbox，运行环境与工具链板 R16-2 / R13，2026-12-09）：默认不起，`--profile tools` 才启动。
   # 它是这套栈里唯一能控制宿主机 Docker 的服务：后端不装 docker 客户端、不接控制通道，
   # 体检和跑脚本都通过官方 SDK 经 tools_net 交给它。镜像、加固参数、挂哪个目录都由后端决定，它只执行
-  #（deploy/opensandbox/README.md）。安全边界靠这里：只接 tools_net（internal，没有外网）、只挂 Docker socket。
+  #（deploy/opensandbox/README.md）。安全边界靠这里：base 只接 tools_net（internal，没有外网）、只挂 Docker socket；
+  # 云上单机再用 docker-compose.cloud-sandbox.yml 把它移到默认 bridge，并把 8080 只绑 172.17.0.1（不对公网）。
   opensandbox:
     image: ${OPENSANDBOX_SERVER_IMAGE:-opensandbox/server:release-1.1.0}
     container_name: smartdock-opensandbox
@@ -250,6 +326,20 @@ services:
       - ${OPENSANDBOX_CONFIG:-./opensandbox/config.toml}:/etc/opensandbox/config.toml:ro
       # 全机只有它握这个 socket；后端没有。
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+    mem_limit: 768m
+    cpus: 0.8
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: unless-stopped
 
   # 工具镜像（跑脚本的小房间和体检都在它里面跑）：只负责构建，不常驻（replicas: 0 = 不起容器）。
@@ -271,6 +361,11 @@ services:
     deploy:
       replicas: 0
     command: ["python3", "/opt/smartdock/check_tools.py"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: "no"
 
   frontend:
@@ -283,7 +378,24 @@ services:
     volumes:
       - ./logs/nginx:/var/log/nginx
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 10s
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: unless-stopped
 
 volumes:
