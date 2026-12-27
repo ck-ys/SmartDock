@@ -58,6 +58,8 @@ export interface AssistantConversation {
   teamId?: number | string | null;
   /** 最新 run 派生状态（RUNNING / SUCCESS / FAILED / null=无 run 记录）；与 running 同源 */
   lastRunStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | null;
+  /** Q6（2026-12-27）：归档时间（归档时写入；存量归档行回填 update_time） */
+  archivedAt?: string;
 }
 
 export interface AssistantMessage {
@@ -509,12 +511,19 @@ export function setAssistantQuotaUnlimited(userId: number | string, unlimited: b
   return request({ url: '/assistant/quota/unlimited', method: 'post', data: { userId, unlimited, confirm } });
 }
 
+/** Q6（2026-12-27）：会话列表排序取值 */
+export type ConversationSort = 'lastMsgDesc' | 'lastMsgAsc' | 'createDesc' | 'createAsc' | 'archivedDesc' | 'archivedAsc';
+
 /** status：ACTIVE=默认（抽屉/悬浮球兼容）；ARCHIVED=归档折叠条；ALL=会话页本地分组（批H P1-1）；folderId 可选=只列该项目下的任务（契约 §3.8） */
 export function listConversations(params: {
   pageNum?: number;
   pageSize?: number;
   status?: 'ACTIVE' | 'ARCHIVED' | 'ALL';
   folderId?: number | string;
+  /** Q6：标题模糊命中（可空） */
+  keyword?: string;
+  /** Q6：排序；默认 lastMsgDesc；归档管理页用 archivedDesc / archivedAsc */
+  sort?: ConversationSort;
 }) {
   return request({ url: '/assistant/conversation/list', method: 'get', params });
 }
@@ -1434,4 +1443,26 @@ export function publishAssistantAnnouncement(data: { id?: string; title: string;
 
 export function revokeAssistantAnnouncement(id: string) {
   return request({ url: '/assistant/announcement/admin/revoke', method: 'post', params: { id } });
+}
+
+/* ===== Q6 会话管理 ===== */
+
+/** 删除会话（子计划 §5：POST /conversation/{id}/delete 软删 del_flag='2'，列表 / 归档 / by-thread 不再返回） */
+export function deleteConversation(conversationId: number | string) {
+  return request({ url: `/assistant/conversation/${conversationId}/delete`, method: 'post' });
+}
+
+/** 批量恢复已归档会话（POST /conversation/batch-restore，body { ids }，返回成功条数） */
+export function batchRestoreConversations(ids: Array<number | string>) {
+  return request<number>({ url: '/assistant/conversation/batch-restore', method: 'post', data: { ids } });
+}
+
+/** 批量删除会话（POST /conversation/batch-delete，body { ids }，软删，返回软删条数） */
+export function batchDeleteConversations(ids: Array<number | string>) {
+  return request<number>({ url: '/assistant/conversation/batch-delete', method: 'post', data: { ids } });
+}
+
+/** 删除本人全部已归档会话（POST /conversation/delete-all-archived，返回软删条数） */
+export function deleteAllArchivedConversations() {
+  return request<number>({ url: '/assistant/conversation/delete-all-archived', method: 'post' });
 }
