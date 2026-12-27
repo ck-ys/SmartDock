@@ -978,7 +978,7 @@ html[data-ws-theme='scheme-1'] .ex-cover {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-/* 原版 · 浅色 / 深色：恢复改版前（df8f7d1d）的断点——768–959 仍两列、≥960 三列、≥1280 五列 */
+/* 经典浅色 / 深色：恢复改版前（df8f7d1d）的断点——768–959 仍两列、≥960 三列、≥1280 五列 */
 @media (min-width: 768px) and (max-width: 959px) {
   html[data-ws-theme='orig-light'] .ex-grid,
   html[data-ws-theme='orig-dark'] .ex-grid {
@@ -998,7 +998,7 @@ html[data-ws-theme='scheme-1'] .ex-cover {
   }
 }
 
-/* 方案三 · 冷白极简：一行一位专家（单列容器 + 行间细线），卡片横排在 ExpertCard 里 */
+/* 冷白极简：一行一位专家（单列容器 + 行间细线），卡片横排在 ExpertCard 里 */
 .ex-grid.is-list {
   grid-template-columns: minmax(0, 1fr);
   gap: 0;

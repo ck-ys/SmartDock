@@ -62,7 +62,7 @@ describe('settings store：工作台主题的恢复默认 / 存储同步 / 跟�
     vi.unstubAllGlobals();
   });
 
-  it('恢复默认外观：选了方案三 → 清掉本机键、内存与页面一起回原版 · 浅色（不刷新也生效）', () => {
+  it('恢复默认外观：选了方案三 → 清掉本机键、内存与页面一起回经典浅色（不刷新也生效）', () => {
     mem.set('app-theme-mode', 'light');
     const store = boot();
     store.setWorkbenchTheme('scheme-3');
@@ -75,7 +75,7 @@ describe('settings store：工作台主题的恢复默认 / 存储同步 / 跟�
     expect(classes.has('dark')).toBe(false);
   });
 
-  it('恢复默认外观回到「没选过」：之后全局明暗是深色的老用户，默认就是迁过来的原版 · 深色', () => {
+  it('恢复默认外观回到「没选过」：之后全局明暗是深色的老用户，默认就是迁过来的经典深色', () => {
     mem.set('app-theme-mode', 'dark');
     const store = boot();
     store.setWorkbenchTheme('orig-light');

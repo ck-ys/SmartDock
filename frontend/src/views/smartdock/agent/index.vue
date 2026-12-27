@@ -42,7 +42,7 @@
               @enabled="onSkillsEnabled"
             />
             <div v-if="canUseAssistant && cando.length" class="ag-cards">
-              <!-- 原版 · 浅色 / 原版 · 深色：恢复改版前（df8f7d1d）的四张卡片 DOM 与文案（字母图标 + 原名 + 原说明） -->
+              <!-- 经典浅色 / 经典深色：恢复改版前（df8f7d1d）的四张卡片 DOM 与文案（字母图标 + 原名 + 原说明） -->
               <template v-if="originalTheme">
                 <button
                   v-for="s in cando"
@@ -732,10 +732,10 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 }
 
 /* ───────── 5 套主题首页变体（2026-12-26；只作用于本组件，按 html[data-ws-theme] 区分） ─────────
-   基线 = 方案二 · 纸墨暖白（保持现状）；字号 / 列宽只消费 B 席在主题块定义的 --ws-home-title-size /
+   基线 = 纸墨暖白（保持现状）；字号 / 列宽只消费 B 席在主题块定义的 --ws-home-title-size /
    --ws-home-col-max，本文件不定义这两个变量。 */
 
-/* 原版 · 浅色 / 原版 · 深色：恢复 df8f7d1d 首页卡片 DOM 样式（白卡、字母图标、箭头随流右下） */
+/* 经典浅色 / 经典深色：恢复 df8f7d1d 首页卡片 DOM 样式（白卡、字母图标、箭头随流右下） */
 html[data-ws-theme='orig-light'],
 html[data-ws-theme='orig-dark'] {
   .ag-h1 {
@@ -804,7 +804,7 @@ html[data-ws-theme='orig-dark'] {
   }
 }
 
-/* 方案一 · 原版优化：34px 居中、留白收紧、四张白卡中文短句、顶部提示条安静细条 */
+/* 清爽灰蓝：34px 居中、留白收紧、四张白卡中文短句、顶部提示条安静细条 */
 html[data-ws-theme='scheme-1'] {
   .ag-h1 {
     font-size: var(--ws-home-title-size, 34px);
@@ -859,7 +859,7 @@ html[data-ws-theme='scheme-1'] {
   }
 }
 
-/* 方案二 · 纸墨暖白：保持当前 master 卡片与版面，只把字号 / 列宽接到主题变量、提示条收成安静细条 */
+/* 纸墨暖白：保持当前 master 卡片与版面，只把字号 / 列宽接到主题变量、提示条收成安静细条 */
 html[data-ws-theme='scheme-2'] {
   .ag-h1 {
     font-size: var(--ws-home-title-size, 30px);
@@ -882,7 +882,7 @@ html[data-ws-theme='scheme-2'] {
   }
 }
 
-/* 方案三 · 冷白极简：28px 居中、1440 四列细线卡（白底 1px 边、无阴影）、顶部一条细线 */
+/* 冷白极简：28px 居中、1440 四列细线卡（白底 1px 边、无阴影）、顶部一条细线 */
 html[data-ws-theme='scheme-3'] {
   .ag-h1 {
     font-size: var(--ws-home-title-size, 28px);

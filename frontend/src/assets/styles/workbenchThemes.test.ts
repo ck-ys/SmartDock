@@ -70,7 +70,7 @@ interface ThemeExpect {
 const THEMES: ThemeExpect[] = [
   {
     key: 'orig-light',
-    label: '原版 · 浅色',
+    label: '经典浅色',
     title: '34px',
     col: '672px',
     scheme: 'light',
@@ -84,7 +84,7 @@ const THEMES: ThemeExpect[] = [
   },
   {
     key: 'orig-dark',
-    label: '原版 · 深色',
+    label: '经典深色',
     title: '34px',
     col: '672px',
     scheme: 'dark',
@@ -98,7 +98,7 @@ const THEMES: ThemeExpect[] = [
   },
   {
     key: 'scheme-1',
-    label: '方案一 · 原版优化',
+    label: '清爽灰蓝',
     title: '34px',
     col: '720px',
     scheme: 'light',
@@ -112,7 +112,7 @@ const THEMES: ThemeExpect[] = [
   },
   {
     key: 'scheme-2',
-    label: '方案二 · 纸墨暖白',
+    label: '纸墨暖白',
     title: '30px',
     col: '720px',
     scheme: 'light',
@@ -126,7 +126,7 @@ const THEMES: ThemeExpect[] = [
   },
   {
     key: 'scheme-3',
-    label: '方案三 · 冷白极简',
+    label: '冷白极简',
     title: '28px',
     col: '720px',
     scheme: 'light',

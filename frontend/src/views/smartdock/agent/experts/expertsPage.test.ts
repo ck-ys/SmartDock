@@ -152,7 +152,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   routeMock.query = {};
   setPerms(['*:*:*']);
-  // 默认主题按 C1 口径 = 原版 · 浅色（显示分类封面）
+  // 默认主题按 C1 口径 = 经典浅色（显示分类封面）
   setTheme('orig-light');
   listExpertsMock.mockResolvedValue({ code: 200, msg: 'ok', data: { items: ITEMS } });
   getExpertMock.mockImplementation((id: number) => Promise.resolve({ ...(ITEMS.find((e) => e.id === id) ?? E_CONTRACT), lockVersion: 1 }));
@@ -625,7 +625,7 @@ describe('专家页 · 源码守卫', () => {
     expect(ruleBody(PAGE_SRC, '.ex-grid.is-list .ex-card:focus-visible {')).toMatch(/outline-offset:\s*-2px\s*;/);
   });
 
-  it('原版 · 浅色 / 深色恢复改版前断点：768–959 两列、≥960 三列、≥1280 五列', () => {
+  it('经典浅色 / 深色恢复改版前断点：768–959 两列、≥960 三列、≥1280 五列', () => {
     // 2026-12-26 第二轮审查：原先按 indexOf 找媒体头、再往后切一大段，先命中的是 .ex-covers 的同名媒体块，
     // 把 .ex-grid 的断点值改坏也不会红。这里钉的是「这个媒体查询的块里，原版两套的 .ex-grid 是几列」。
     const origGrid = (cols: number) =>

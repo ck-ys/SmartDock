@@ -2,6 +2,9 @@
  * @vitest-environment jsdom
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import TurnBlock from './TurnBlock.vue';
 import type { AssistantStep, AssistantTurn, ThinkSeg } from './useAssistant';
@@ -309,5 +312,12 @@ describe('过程行时间线折叠头', () => {
     vi.advanceTimersByTime(1200);
     await flush();
     expect(root.querySelector('.dcs-turn')!.getAttribute('data-folded')).toBe('0');
+  });
+
+  it('展开态状态条不吸顶：tstat 规则里不得写 position: sticky（滚出回合时会浮在顶部盖住追问）', () => {
+    const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'TurnBlock.vue'), 'utf8');
+    const style = src.slice(src.indexOf('<style'));
+    const stickyTstat = /[^{}]*\.tstat[^{}]*\{[^}]*position\s*:\s*sticky/s;
+    expect(style).not.toMatch(stickyTstat);
   });
 });
