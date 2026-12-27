@@ -45,8 +45,17 @@ public class AssistantConversation implements Serializable {
     /** 最后消息时间（列表排序键） */
     private Date lastMessageTime;
 
+    /** 创建时间（Q6 列表按创建时间排序） */
+    private Date createTime;
+
     /** ACTIVE/ARCHIVED（本人归档=软通道） */
     private String status;
+
+    /** 归档时间（Q6 归档管理：按归档时间排序；恢复时清空） */
+    private Date archivedAt;
+
+    /** 最近已读时间（Q10 未读：last_message_time > last_read_at 且后台轮次完成才算未读） */
+    private Date lastReadAt;
 
     /** 会话 TODO 清单 JSON 数组（ZCode 对齐 Q2，批A；todo_write 工具整表替换） */
     /** 任务清单 JSON（ZCode 对齐 Q2 批A）；恢复走 GET /conversation/todo 专用端点，
@@ -89,4 +98,8 @@ public class AssistantConversation implements Serializable {
     /** 最近一轮 run 状态（列表/任务行回填瞬态：RUNNING / SUCCESS / FAILED / null） */
     @TableField(exist = false)
     private String lastRunStatus;
+
+    /** 未读标记（Q10 列表/by-thread 回填瞬态：后台跑完的轮次晚于已读时间为 true；null=未计算） */
+    @TableField(exist = false)
+    private Boolean unread;
 }

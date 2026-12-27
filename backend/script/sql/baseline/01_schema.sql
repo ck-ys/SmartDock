@@ -490,8 +490,40 @@ CREATE TABLE public.assistant_conversation (
     folder_task character varying(1) DEFAULT '0'::character varying NOT NULL,
     folder_id bigint,
     expert_id bigint,
-    team_id bigint
+    team_id bigint,
+    archived_at timestamp without time zone,
+    last_read_at timestamp without time zone
 );
+
+
+--
+-- Name: assistant_conversation_share; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.assistant_conversation_share (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    owner_user_id bigint NOT NULL,
+    conversation_id bigint NOT NULL,
+    title character varying(200) NOT NULL,
+    token character varying(64) NOT NULL,
+    permission character varying(16) NOT NULL,
+    turn_indexes text,
+    expires_at timestamp without time zone,
+    revoked_at timestamp without time zone,
+    last_access_time timestamp without time zone,
+    access_count integer DEFAULT 0,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_conversation_share_pkey PRIMARY KEY (id),
+    CONSTRAINT assistant_conversation_share_permission_check CHECK (permission IN ('view', 'import'))
+);
+
+
+--
+-- Q8-S（2026-12-27）：公开分享 token 唯一 + 我的分享列表（创建时间倒序）
+--
+CREATE UNIQUE INDEX IF NOT EXISTS uk_asst_conv_share_token ON public.assistant_conversation_share USING btree (token);
+CREATE INDEX IF NOT EXISTS idx_asst_conv_share_owner ON public.assistant_conversation_share USING btree (tenant_id, owner_user_id, create_time DESC, id DESC);
 
 
 --
@@ -735,7 +767,8 @@ CREATE TABLE public.assistant_message (
     end_reason character varying(16),
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     tool_steps text,
-    followup_suggestions text
+    followup_suggestions text,
+    superseded_at timestamp without time zone
 );
 
 
@@ -6209,3 +6242,24 @@ COMMENT ON COLUMN public.assistant_subagent_def.package_version IS '来源专家
 COMMENT ON COLUMN public.assistant_skill.package_id IS '来源专家包 id（可空；NULL=非包导入的技能）';
 COMMENT ON COLUMN public.assistant_skill.package_version IS '来源专家包版本（可空；与 package_id 成对）';
 COMMENT ON COLUMN public.assistant_skill.origin_sha256 IS '导入时的正文内容哈希（可空；与当前 sha256 不同即本地已修改；更新包不覆盖）';
+
+--
+-- 2026-12-27 智能体工作台对齐 ZCode（Q6 / Q8-E / Q8-S / Q10；与迁移 20261227_*.sql 同步）
+--
+COMMENT ON COLUMN public.assistant_conversation.archived_at IS '归档时间（Q6 归档管理：归档时写入，恢复时清空；按归档时间排序）';
+COMMENT ON COLUMN public.assistant_conversation.last_read_at IS '最近已读时间（Q10 未读：最后消息晚于已读时间且最后一轮为后台自动轮次才算未读）';
+COMMENT ON COLUMN public.assistant_message.superseded_at IS '退出当前对话时间（Q8-E append-only 回退：非空=已被编辑退出，历史/分享不再返回，行不物理删除）';
+COMMENT ON TABLE public.assistant_conversation_share IS '会话分享记录（Q8-S）：一条记录=一个公开只读/可导入链接；撤销写 revoked_at，删除为物理删；token 全局唯一';
+COMMENT ON COLUMN public.assistant_conversation_share.id IS '分享记录 id（雪花主键）';
+COMMENT ON COLUMN public.assistant_conversation_share.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_conversation_share.owner_user_id IS '分享创建者（会话归属用户）';
+COMMENT ON COLUMN public.assistant_conversation_share.conversation_id IS '被分享的会话 id';
+COMMENT ON COLUMN public.assistant_conversation_share.title IS '分享标题（快照；导入后新会话标题=原标题+（来自分享））';
+COMMENT ON COLUMN public.assistant_conversation_share.token IS '32 位随机分享 token（唯一索引，公开访问只按 token 查）';
+COMMENT ON COLUMN public.assistant_conversation_share.permission IS '访问权限：view=仅查看，import=可导入继续';
+COMMENT ON COLUMN public.assistant_conversation_share.turn_indexes IS '选中的回合编号 JSON 数组文本；NULL/空=全部已完成回合';
+COMMENT ON COLUMN public.assistant_conversation_share.expires_at IS '过期时间；NULL=永久有效';
+COMMENT ON COLUMN public.assistant_conversation_share.revoked_at IS '撤销时间；非空=已撤销失效';
+COMMENT ON COLUMN public.assistant_conversation_share.last_access_time IS '最近一次访问时间';
+COMMENT ON COLUMN public.assistant_conversation_share.access_count IS '累计访问/导入次数';
+COMMENT ON COLUMN public.assistant_conversation_share.create_time IS '创建时间';
