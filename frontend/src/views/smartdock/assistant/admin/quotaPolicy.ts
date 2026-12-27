@@ -7,6 +7,6 @@ export const QUOTA_POLICY_COPY = {
   billingOff: '计费关闭只是不扣钱（须自带钥匙）',
   safetyBrake: '安全刹车永远生效',
   noPersonalCap: '个人 / 团队·公司不设按人上限，跟随租户钱闸与安全刹车',
-  unlimited: '「无限」仅 owner 或平台管理员可指定成员，只免按人回合/积分上限，照常记账扣费（二次确认 + 审计留痕 + 可撤销）',
+  unlimited: '「无限」仅负责人或平台管理员可指定成员，只免按人回合/积分上限，照常记账扣费（二次确认 + 审计留痕 + 可撤销）',
   safetyScope: '租户急停（0）、用户禁用、模块关闭、联网限额在任何作用域都拦'
 } as const;

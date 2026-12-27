@@ -52,9 +52,11 @@ describe('设置页新左栏分组（Q1-1）', () => {
     const groups = buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit' });
     expect(groups.map((g) => g.label)).toEqual(['个人', '工作区', '智能体']);
     expect(groups.map((g) => g.key)).toEqual(['personal', 'workspace', 'agent']);
-    expect(groups[0].items.map((i) => i.label)).toEqual(['常规', '外观', '记忆', '账号与安全', '用量与成本（本人）']);
+    expect(groups[0].items.map((i) => i.label)).toEqual(['常规', '外观', '记忆', '账号与安全', '用量与成本']);
     expect(groups[0].items.map((i) => i.key)).toEqual(['general', 'appearance', 'memory', 'security', 'usage-self']);
     expect(groups[0].items.find((i) => i.key === 'usage-self')?.to).toBe('/tenant/ai-usage');
+    // WS-12：管理员视角叫「用量与成本」并标注将在企业后台打开
+    expect(groups[0].items.find((i) => i.key === 'usage-self')?.hint).toBe('将在企业后台打开');
     const workspace = groups[1];
     expect(workspace.items).toHaveLength(1);
     expect(workspace.items[0]).toMatchObject({
@@ -123,6 +125,10 @@ describe('按角色分层（Q7-1）：成员只读可见，管理员可操作', 
     const agent = groups[2];
     expect(agent.items.map((i) => i.label)).toEqual(['子智能体', '行为与工具', '技能', '工具', 'MCP', '知识库', '沙箱环境']);
     expect(agent.items.every((i) => i.readOnly === true)).toBe(true);
+    // WS-12：成员视角仍叫「用量与成本（本人）」，不带管理员的外链标注
+    const usage = groups[0].items.find((i) => i.key === 'usage-self');
+    expect(usage?.label).toBe('用量与成本（本人）');
+    expect(usage?.hint).toBeUndefined();
   });
 
   it('平台超管七项都可操作；Org 平台管理员可操作六项，MCP 按现有超管口径只读', () => {

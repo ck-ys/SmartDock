@@ -5,6 +5,8 @@ import { findMenuItemByPath, type SidebarMenuItem } from './sidebarMenu';
 export interface MemberNavGroup {
   key: string;
   title: string;
+  /** 侧栏分组图标：现有 svg 图标名（assets/icons/svg/<icon>.svg），与后台菜单图标体系一致 */
+  icon: string;
   paths: string[];
 }
 
@@ -16,16 +18,19 @@ export const MEMBER_NAV_GROUPS: readonly MemberNavGroup[] = [
   {
     key: 'work',
     title: '我的工作',
+    icon: 'my-task',
     paths: ['/smartdock/todo', '/smartdock/my-notice', '/smartdock/dashboard']
   },
   {
     key: 'usage',
     title: '用量',
+    icon: 'money',
     paths: ['/tenant/ai-usage']
   },
   {
     key: 'notice',
     title: '公告与帮助',
+    icon: 'notification',
     paths: ['/system/announcement', '/system/changelog']
   }
 ];
@@ -58,7 +63,7 @@ export const buildMemberSidebarRoutes = (sidebarRouters: RouteRecordRaw[]): Rout
       path: '#',
       name: `MemberNav${spec.key}`,
       alwaysShow: true,
-      meta: { title: spec.title, icon: 'folder', menuType: 'M' },
+      meta: { title: spec.title, icon: spec.icon, menuType: 'M' },
       children
     } as unknown as RouteRecordRaw);
   }

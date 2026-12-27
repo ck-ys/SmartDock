@@ -555,6 +555,50 @@ describe('KnowledgePanel：Q4 状态规则与保存二次确认', () => {
   });
 });
 
+describe('KnowledgePanel：连接设置底部「取消」按钮（WS-08）', () => {
+  it('已配置：展开连接设置后出现「取消」，点击关闭连接设置并恢复折叠条', async () => {
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    const cancel = root.querySelector('.kp-cancel') as HTMLButtonElement | null;
+    expect(cancel).not.toBeNull();
+    expect((cancel!.textContent ?? '').trim()).toBe('取消');
+    cancel!.click();
+    await flush();
+    expect(root.querySelector('.kp-conn-card')).toBeNull();
+    expect(root.querySelector('.kp-fold')).not.toBeNull();
+  });
+
+  it('已配置：改了表单点「取消」后重新展开，恢复已保存值、不留下未保存草稿', async () => {
+    const root = await mount();
+    openConnectionForm(root);
+    await flush();
+    setValue(root.querySelector('input.kp-input-base') as HTMLInputElement, 'http://2.2.2.2:18080');
+    setValue(root.querySelector('input.kp-input-key') as HTMLInputElement, 'sk-draft');
+    await flush();
+    (root.querySelector('.kp-cancel') as HTMLButtonElement).click();
+    await flush();
+    openConnectionForm(root);
+    await flush();
+    expect((root.querySelector('input.kp-input-base') as HTMLInputElement).value).toBe(CONN.baseUrl);
+    expect((root.querySelector('input.kp-input-key') as HTMLInputElement).value).toBe('');
+  });
+
+  it('未配置：点「配置连接」展开表单后点「取消」回到未配置空态', async () => {
+    kbApi.getKbConnection.mockResolvedValue(null);
+    const root = await mount();
+    buttonByText(root, '配置连接')!.click();
+    await flush();
+    expect(root.querySelector('.kp-conn-card')).not.toBeNull();
+    const cancel = root.querySelector('.kp-cancel') as HTMLButtonElement | null;
+    expect(cancel).not.toBeNull();
+    cancel!.click();
+    await flush();
+    expect(root.querySelector('.kp-conn-card')).toBeNull();
+    expect(root.querySelector('.kp-empty-card')).not.toBeNull();
+  });
+});
+
 describe('KnowledgePanel：未配置空态（Q5-1）', () => {
   it('未配置：只给说明 + 两步 + 配置连接按钮；点配置后才出精简表单', async () => {
     kbApi.getKbConnection.mockResolvedValue(null);

@@ -150,7 +150,7 @@ describe('项目图标弹框：结构', () => {
 
     const input = modal.querySelector('.pip-search-in') as HTMLInputElement;
     expect(input.getAttribute('placeholder')).toBe('搜索图标...');
-    expect(buttonByText('清空')).toBeTruthy();
+    expect(buttonByText('清除')).toBeTruthy();
     expect(buttonByText('恢复默认')).toBeTruthy();
     expect(buttonByText('取消')).toBeTruthy();
     expect(buttonByText('应用图标')).toBeTruthy();
@@ -210,7 +210,7 @@ describe('项目图标弹框：搜索 / 选中 / 应用', () => {
     expect(document.querySelector('.pip-empty')?.textContent).toContain('没有找到匹配的图标');
   });
 
-  it('切换页签时清空搜索词；已选值保留（点「清空」才清）', async () => {
+  it('切换页签时清空搜索词；已选值保留（点「清除」才清）', async () => {
     mountPicker({ folderIcon: null });
     await flush();
     await typeSearch('火箭');
@@ -227,12 +227,12 @@ describe('项目图标弹框：搜索 / 选中 / 应用', () => {
     expect(cellByIcon('🚀').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('「清空」只清当前选择、不关弹框；之后应用提交 null', async () => {
+  it('「清除」只清当前选择、不关弹框；之后应用提交 null', async () => {
     const ctx = mountPicker({ folderIcon: 'lucide:hammer' });
     await flush();
     expect(cellByIcon('lucide:hammer').getAttribute('aria-pressed')).toBe('true');
 
-    await click(buttonByText('清空'));
+    await click(buttonByText('清除'));
     expect(ctx.modal()).not.toBeNull();
     expect(ctx.visible.value).toBe(true);
     expect(ctx.applyIcon).not.toHaveBeenCalled();

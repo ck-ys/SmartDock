@@ -11,6 +11,7 @@
           <span v-if="poolReadonly" class="rt-note">当前部署形态只读查看状态与实时指标；与平台使用同一沙箱池口径。</span>
         </div>
         <div class="rt-links">
+          <el-button size="small" :loading="refreshingAll" @click="refreshAll">刷新</el-button>
           <el-button size="small" text @click="goBackend">高级配置 ↗</el-button>
           <el-button size="small" text @click="goLogs">运行日志 ↗</el-button>
         </div>
@@ -55,7 +56,7 @@
               <span class="rt-state-tx">{{ runtime.enabled ? '已开启' : '已关闭' }}</span>
               <el-button size="small" :loading="checking" @click="onRecheck">重新检测</el-button>
             </template>
-            <span v-else class="rt-state-tx">只读：总开关与检测由平台超管 / Org 平台管理员操作</span>
+            <span v-else class="rt-state-tx">只读：总开关与检测由平台管理员操作</span>
           </div>
           <p v-if="runtimeError" class="rt-error-line" role="alert">{{ runtimeError }}</p>
 
@@ -110,7 +111,7 @@
         <header class="rt-card-hd">
           <h2>资源参数</h2>
           <span class="rt-spacer" />
-          <span class="rt-note">保存后只对新建沙箱生效；运行中的沙箱保持启动时配置</span>
+          <span class="rt-note">只对新建沙箱生效；运行中的沙箱保持启动时配置</span>
         </header>
 
         <div v-if="configLoading && !configLoaded" class="rt-state">正在读取资源参数…</div>
@@ -145,16 +146,16 @@
               />
             </label>
             <label class="rt-field">
-              <span>工作区磁盘 watchdog 软上限（MiB）</span>
+              <span>磁盘上限（MiB）</span>
               <el-input-number
                 v-model="form.diskWatchdogMiB"
                 :min="128"
                 :max="1048576"
                 :step="128"
                 :disabled="readOnly || degradedActive || savingConfig"
-                aria-label="磁盘 watchdog 软上限 MiB"
+                aria-label="磁盘上限 MiB"
               />
-              <small class="rt-field-note">软上限 · 非硬配额（只限制工作区脚本写入，不是磁盘 cgroup 硬配额）</small>
+              <small class="rt-field-note">以上是软上限：容器环境可能另有更严的限制。</small>
             </label>
           </div>
           <p v-if="configErrors.length" class="rt-error-line" role="alert">{{ configErrors.join('；') }}</p>
@@ -170,8 +171,8 @@
             >
               保存参数
             </el-button>
-            <span v-else class="rt-state-tx">只读：参数由平台超管 / Org 平台管理员修改</span>
-            <span v-if="!readOnly && !degradedActive" class="rt-state-tx">保存后只对新建沙箱生效</span>
+            <span v-else class="rt-state-tx">只读：参数由平台管理员修改</span>
+            <span v-if="!readOnly && !degradedActive" class="rt-state-tx">只对新建沙箱生效</span>
           </div>
         </template>
       </section>
@@ -182,10 +183,9 @@
           <h2>实时监控</h2>
           <span class="rt-spacer" />
           <span class="rt-note">每 5 秒刷新 · 最近采样 {{ lastSampleText }}</span>
-          <el-button size="small" :loading="metricsLoading" @click="refreshMetrics(true)">手动刷新</el-button>
         </header>
         <p class="rt-note">
-          数据来源：OpenSandbox Sandbox.getMetrics()；磁盘用量来自 watchdog / 工作区采样，上限取配置的磁盘 watchdog 软上限（软上限 · 非硬配额）。
+          数据来源：沙箱运行监控；磁盘用量取自工作区采样，上限取上面配置的磁盘上限。
         </p>
         <p v-if="metricsError" class="rt-error-line" role="alert">
           {{ metricsError }}<template v-if="metrics.length">（保留上次采样值）</template>
@@ -218,12 +218,12 @@
                 <dt>磁盘</dt>
                 <dd>
                   {{ formatMiB(m.diskUsedMiB) }} / {{ formatMiB(diskLimitOf(m)) }}
-                  <span class="rt-soft">软上限 · 非硬配额</span>
+                  <span class="rt-soft">软上限</span>
                 </dd>
               </div>
               <div v-if="m.diskSource">
                 <dt>磁盘来源</dt>
-                <dd>{{ m.diskSource }}</dd>
+                <dd>{{ diskSourceText(m.diskSource) }}</dd>
               </div>
               <div>
                 <dt>采样时间</dt>
@@ -279,6 +279,7 @@ import {
 import {
   applyMetricsFailure,
   DEFAULT_SANDBOX_CONFIG,
+  diskSourceText,
   formatMetricTime,
   formatMiB,
   formatPercent,
@@ -339,6 +340,7 @@ const configLoading = ref(false);
 const configError = ref('');
 const configErrors = ref<string[]>([]);
 const savingConfig = ref(false);
+const refreshingAll = ref(false);
 
 const metrics = ref<SandboxMetricItem[]>([]);
 const metricsLoaded = ref(false);
@@ -629,6 +631,17 @@ function goBackend() {
 }
 function goLogs() {
   void router.push(RUNTIME_LOG_PATH);
+}
+
+/** 页头唯一刷新入口（WS-07）：一次拉齐状态、资源参数与实时指标。 */
+async function refreshAll() {
+  if (access.value === 'hidden' || refreshingAll.value) return;
+  refreshingAll.value = true;
+  try {
+    await Promise.all([loadRuntime(), loadConfig(), refreshMetrics(true)]);
+  } finally {
+    refreshingAll.value = false;
+  }
 }
 
 function isAccessHidden() {

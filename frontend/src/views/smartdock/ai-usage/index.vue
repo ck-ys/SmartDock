@@ -188,12 +188,12 @@
                     </div>
                     <div class="more-filter-actions">
                       <el-button @click="resetMoreFilters">重置</el-button>
-                      <el-button type="primary" @click="applyMoreFilters">查询</el-button>
+                      <el-button type="primary" @click="applyMoreFilters">搜索</el-button>
                     </div>
                   </div>
                 </el-popover>
               </span>
-              <el-button type="primary" :icon="Search" @click="handleQuery">查询</el-button>
+              <el-button type="primary" :icon="Search" @click="handleQuery">搜索</el-button>
               <el-button :icon="RefreshLeft" @click="resetQuery">重置</el-button>
               <!-- AI 缺口批 Q7：按当前筛选导出明细 Excel -->
               <el-button :icon="Download" :loading="exporting" @click="exportUsage">导出 Excel</el-button>
@@ -312,7 +312,7 @@
               <template #empty>
                 <div class="ui-empty">
                   <p class="ui-empty__title">当前筛选下没有调用明细</p>
-                  <p class="ui-empty__hint">换个调用方或清空筛选后再看；有调用发生后这里会逐条列出 Token 与成本</p>
+                  <p class="ui-empty__hint">换个调用方或重置筛选后再看；有调用发生后这里会逐条列出 Token 与成本</p>
                 </div>
               </template>
             </el-table>
@@ -325,7 +325,7 @@
             <template v-else>
               <div v-if="usageList.length === 0" class="ui-empty">
                 <p class="ui-empty__title">当前筛选下没有调用明细</p>
-                <p class="ui-empty__hint">换个调用方或清空筛选后再看；有调用发生后这里会逐条列出 Token 与成本</p>
+                <p class="ui-empty__hint">换个调用方或重置筛选后再看；有调用发生后这里会逐条列出 Token 与成本</p>
               </div>
               <div v-for="row in usageList" :key="row.usageId" class="dcs-mobile-card" :class="{ 'usage-card--fail': row.success !== '1' }">
                 <div class="dcs-card-head">
@@ -384,7 +384,7 @@
                 style="width: 260px"
                 :clearable="false"
               />
-              <el-button type="primary" :icon="Search" @click="loadAnalysis">查询</el-button>
+              <el-button type="primary" :icon="Search" @click="loadAnalysis">搜索</el-button>
               <el-button :icon="Download" :loading="exporting" @click="exportAnalysis">导出分析报表</el-button>
               <div v-if="analysis?.summary" class="analysis-summary">
                 <span

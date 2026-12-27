@@ -450,7 +450,7 @@
               style="width: 240px"
               @change="onSearch"
             />
-            <el-button :icon="Refresh" @click="onSearch">查询</el-button>
+            <el-button :icon="Refresh" @click="onSearch">搜索</el-button>
             <el-button @click="resetLedgerFilter">重置</el-button>
             <!-- AI 缺口批 Q7：按当前筛选导出流水 Excel（与列表同口径，上限 1 万行） -->
             <el-button :icon="Download" @click="exportLedger">导出 Excel</el-button>
@@ -1639,12 +1639,11 @@ onMounted(() => {
   border: 1px solid var(--app-primary);
   z-index: 2;
 }
-/* 「最受欢迎」走统一药丸；本类只负责悬浮定位 */
+/* 「最受欢迎」走统一药丸，放在卡片内部右上角，避免骑在卡片上沿被裁 */
 .plan-hot-badge {
   position: absolute;
-  top: -10px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 8px;
+  right: 12px;
   white-space: nowrap;
 }
 /* 档位名统一主文字色：不再用三阶蓝表达档次（契约 §2.6 禁止自造蓝阶） */

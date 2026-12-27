@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  buildProviderNav,
   formatContextWindow,
   pickInitialProvider,
   providerConfigured,
@@ -48,6 +49,50 @@ describe('模型设置纯函数', () => {
     expect(useTypeText('CHAT')).toBe('AI 调用');
     expect(useTypeText('EMBEDDING')).toBe('向量化');
     expect(useTypeText(undefined)).toBe('AI 调用');
+  });
+});
+
+describe('WS-11 厂商列表排序、已接入标注与自定义合并', () => {
+  const presets = [
+    { provider: 'DEEPSEEK', providerName: 'DeepSeek', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' },
+    { provider: 'QWEN', providerName: '通义千问', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' },
+    { provider: 'OPENAI', providerName: 'OpenAI', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' },
+    { provider: 'CUSTOM', providerName: '自定义', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' },
+    { provider: 'CUSTOM2', providerName: '自定义', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' }
+  ] as any;
+
+  it('已接入的排在同组前面并标 configured；未接入排后；组内保持原顺序', () => {
+    const nav = buildProviderNav(presets, (p) => p === 'QWEN' || p === 'CUSTOM2');
+    expect(nav.builtin.map((p) => p.provider)).toEqual(['QWEN', 'DEEPSEEK', 'OPENAI']);
+    expect(nav.builtin.map((p) => p.configured)).toEqual([true, false, false]);
+    expect(nav.custom).toHaveLength(1);
+    expect(nav.custom[0].configured).toBe(true);
+    expect(nav.custom[0].providerName).toBe('自定义');
+  });
+
+  it('两个同名「自定义」合并为一条并保留名称', () => {
+    const nav = buildProviderNav(presets, () => false);
+    expect(nav.custom).toHaveLength(1);
+    expect(nav.custom[0].provider).toBe('CUSTOM');
+    expect(nav.custom[0].providerName).toBe('自定义');
+    const nav2 = buildProviderNav(
+      [
+        { provider: 'A', providerName: '自定义', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' },
+        { provider: 'B', providerName: '自定义', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' }
+      ] as any,
+      () => false
+    );
+    expect(nav2.custom).toHaveLength(1);
+    expect(nav2.custom[0].providerName).toBe('自定义');
+  });
+
+  it('面板接线：左栏与下拉用 buildProviderNav，已接入厂商标注「已接入」文字', () => {
+    const panelSource = readFileSync(resolve(__dirname, 'ModelSettingsPanel.vue'), 'utf8');
+    expect(panelSource).toContain('buildProviderNav');
+    expect(panelSource).toContain('navOptions');
+    expect(panelSource).toMatch(/v-for="p in navOptions"/);
+    expect(panelSource).toContain('已接入');
+    expect(panelSource).toMatch(/v-for="p in groups\.builtin"[\s\S]{0,900}p\.configured/);
   });
 });
 

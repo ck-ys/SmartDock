@@ -34,6 +34,10 @@ describe('被挡记录管理台统计卡', () => {
     expect(card).toContain('被挡记录没读出来');
     expect(card).not.toContain('needText');
     expect(card).not.toContain('need_text');
+    // WS-07：嵌入设置页时隐藏卡片内刷新按钮（企业后台默认仍显示）；对外暴露 refresh
+    expect(card).toContain('hideRefresh');
+    expect(card).toContain('v-if="!hideRefresh"');
+    expect(card).toContain('defineExpose({ refresh: load })');
   });
 
   it('设置页「沙箱环境」只给管理员分支接入，成员只读分支不渲染统计', () => {

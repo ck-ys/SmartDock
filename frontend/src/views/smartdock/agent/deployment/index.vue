@@ -22,9 +22,9 @@
         <div class="dep-banner">
           <IconSpan name="info" :size="14" />
           <span v-if="canChange"
-            ><b>切换规则：</b>升级随时可做；降级只在还没有多成员 / 第二租户 / owner 之外角色时可用。降级只改显示，不删数据；不满足时按钮置灰并写明原因。</span
+            ><b>切换规则：</b>升级随时可做；降级只在还没有多成员 / 第二租户 / 负责人之外角色时可用。降级只改显示，不删数据；不满足时按钮置灰并写明原因。</span
           >
-          <span v-else>形态由 owner 或平台超管调整；你能看到哪些管理入口，以当前形态为准。</span>
+          <span v-else>形态由负责人或平台管理员调整；你能看到哪些管理入口，以当前形态为准。</span>
         </div>
 
         <div class="dep-grid">
@@ -111,7 +111,7 @@
             <p v-else-if="canChange" class="dep-check-reason">还不满足，先处理上面标红的项。</p>
           </template>
         </section>
-        <p v-else class="dep-ro-note"><IconSpan name="lock" :size="14" /> 只有 owner 或平台超管能改部署形态。</p>
+        <p v-else class="dep-ro-note"><IconSpan name="lock" :size="14" /> 只有负责人或平台管理员能改部署形态。</p>
       </template>
     </main>
   </div>

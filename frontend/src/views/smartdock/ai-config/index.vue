@@ -1,6 +1,6 @@
 <template>
   <div class="dcs-ops-page ai-config-page">
-    <OperationsPageHeader title="AI 模型与钥匙" subtitle="">
+    <OperationsPageHeader title="AI 模型与钥匙" subtitle="管理 AI 模型配置、厂商接入与加密钥匙；保存即对助手生效">
       <template #actions>
         <el-button plain icon="DataAnalysis" @click="goUsageDetail">用量明细</el-button>
         <el-button icon="Refresh" @click="getList">刷新</el-button>
@@ -72,14 +72,14 @@
                 </label>
               </div>
               <div class="vc-filter-actions">
-                <el-button text @click="clearModelFilters">清空</el-button>
-                <el-button type="primary" @click="applyModelFilters">应用筛选</el-button>
+                <el-button text @click="clearModelFilters">重置</el-button>
+                <el-button type="primary" @click="applyModelFilters">搜索</el-button>
               </div>
             </div>
           </el-popover>
           <span v-if="activeFilterCount" class="vc-filter-tags">
             <span class="vc-filter-tag" :title="filterSummaryText">已筛选：{{ filterSummaryText }}</span>
-            <el-button link type="primary" @click="clearModelFilters">清空筛选</el-button>
+            <el-button link type="primary" @click="clearModelFilters">重置筛选</el-button>
           </span>
         </div>
 
@@ -134,13 +134,16 @@
                 <div class="vc-nav-main">
                   <div class="vc-nav-name" :title="getProviderName(g.provider)">{{ getProviderName(g.provider) }}</div>
                   <div class="vc-nav-meta">{{ vendorNavMetaText(g) }}</div>
+                  <div class="vc-nav-status">{{ vendorStatusOf(g) }}</div>
                 </div>
                 <!-- 8+=B(2026-10-15)：钥匙健康角标——不点开钥匙管理也能扫一眼每家厂商几把钥匙、健康与否 -->
                 <el-tooltip v-if="keyBadgeOf(g).total > 0" :content="keyBadgeOf(g).tip" placement="top">
-                  <span class="ui-pill vc-key-chip" :class="keyPillClass(keyBadgeOf(g).level)">🔑{{ keyBadgeOf(g).own }}{{ keyBadgeOf(g).others ? '+' + keyBadgeOf(g).others : '' }}</span>
+                  <span class="ui-pill vc-key-chip" :class="keyPillClass(keyBadgeOf(g).level)">
+                    <el-icon class="vc-key-icon" aria-hidden="true"><Key /></el-icon>{{ keyBadgeOf(g).own }}{{ keyBadgeOf(g).others ? '+' + keyBadgeOf(g).others : '' }}
+                  </span>
                 </el-tooltip>
-                <el-tooltip :content="vendorDotTip(g)" placement="top">
-                  <span class="vc-dot" :class="vendorDotClass(g)"></span>
+                <el-tooltip :content="vendorStatusOf(g)" placement="top">
+                  <span class="vc-dot" aria-hidden="true"></span>
                 </el-tooltip>
               </div>
             </div>
@@ -210,7 +213,7 @@
                       <el-button plain icon="MoreFilled" aria-label="厂商更多操作" title="厂商更多操作" />
                       <template #dropdown>
                         <el-dropdown-menu>
-                          <el-dropdown-item command="delete">删除这个厂商…</el-dropdown-item>
+                          <el-dropdown-item command="delete" class="vc-danger-item">删除这个厂商…</el-dropdown-item>
                         </el-dropdown-menu>
                       </template>
                     </el-dropdown>
@@ -253,12 +256,8 @@
                     >
                     <span
                       class="vc-rate-tip"
-                      :title="
-                        activeGroupTenants.length > 1
-                          ? `该厂商组含多个租户：${activeGroupTenants.join('、')}；当前保存到 ${activeGroupKeysTenantId}`
-                          : ''
-                      "
-                      >最终倍率 = 厂商倍率 × 模型倍率 · 租户 {{ activeGroupKeysTenantId }} · 多把钥匙共用 · 只展示，不改扣费</span
+                      :title="activeGroupTenants.length > 1 ? '该厂商组含多个单位，倍率按当前选中单位保存' : ''"
+                      >最终倍率 = 厂商倍率 × 模型倍率 · 多把钥匙共用 · 只展示，不改扣费</span
                     >
                   </div>
                 </div>
@@ -303,7 +302,7 @@
                   <el-button v-hasPermi="['smartdock:ai:add']" type="primary" icon="Plus" @click="handleQuickAdd(activeGroup.provider)"
                     >添加模型</el-button
                   >
-                  <el-button v-hasPermi="['smartdock:ai:remove']" plain @click="openVendorDelete()">删除这个厂商…</el-button>
+                  <el-button v-hasPermi="['smartdock:ai:remove']" type="danger" plain @click="openVendorDelete()">删除这个厂商…</el-button>
                 </div>
               </div>
 
@@ -363,7 +362,7 @@
                             <el-dropdown-item v-hasPermi="['smartdock:ai:edit']" command="default" :disabled="row.isDefault === '1'"
                               >设为默认</el-dropdown-item
                             >
-                            <el-dropdown-item v-hasPermi="['smartdock:ai:remove']" command="delete" divided>删除模型</el-dropdown-item>
+                            <el-dropdown-item v-hasPermi="['smartdock:ai:remove']" command="delete" divided class="vc-danger-item">删除模型</el-dropdown-item>
                           </el-dropdown-menu>
                         </template>
                       </el-dropdown>
@@ -488,12 +487,17 @@
             </el-table-column>
             <el-table-column label="启用" width="70" align="center">
               <template #default="{ row }">
-                <el-switch
-                  :model-value="row.enabled !== '0'"
-                  :aria-label="(row.label || '钥匙') + ' 启停'"
-                  v-hasPermi="['smartdock:ai:edit']"
-                  @change="onToggleKey(row)"
-                />
+                <el-tooltip :content="lastKeyTip(row)" :disabled="!lastKeyTip(row)" placement="top">
+                  <span class="keys-switch-wrap">
+                    <el-switch
+                      :model-value="row.enabled !== '0'"
+                      :aria-label="(row.label || '钥匙') + ' 启停'"
+                      :disabled="isLastEnabledKey(row)"
+                      v-hasPermi="['smartdock:ai:edit']"
+                      @change="onToggleKey(row)"
+                    />
+                  </span>
+                </el-tooltip>
               </template>
             </el-table-column>
             <el-table-column label="名称" min-width="170">
@@ -528,7 +532,19 @@
                 <el-button v-if="ownerGate" v-hasPermi="['smartdock:ai:query']" link type="primary" size="small" :loading="balanceRefreshingId === row.id" @click="onRefreshKeyBalance(row)"
                   >查余额</el-button
                 >
-                <el-button link type="danger" size="small" v-hasPermi="['smartdock:ai:remove']" @click="onDeleteKey(row)">删除</el-button>
+                <el-tooltip :content="lastKeyTip(row)" :disabled="!lastKeyTip(row)" placement="top">
+                  <span>
+                    <el-button
+                      link
+                      type="danger"
+                      size="small"
+                      v-hasPermi="['smartdock:ai:remove']"
+                      :disabled="isLastEnabledKey(row)"
+                      @click="onDeleteKey(row)"
+                      >删除</el-button
+                    >
+                  </span>
+                </el-tooltip>
               </template>
             </el-table-column>
             <template #empty>
@@ -646,9 +662,8 @@
       </el-tab-pane>
     </el-tabs>
 
-    <!-- 2026-11-11：这一页是全站字段最多的配置表单（基础信息 + 两张卡片 + 官方价格面板），
-         760 那一档装不下「110px 标签 + 可读数值」。单独放宽到 980，并用 min() 保证窄屏不出横向滚动
-         （全站其它弹窗仍走 480/640/760 三档，不受影响）。 -->
+    <!-- 2026-12-27 Q3-1：按「给厂商再加一个模型」的走法重排——模型厂商 + 租户编号 → 模型名称 + 获取模型 → 使用类型 + 接口格式 →
+         两个折叠「接入设置」「参数与计费（高级）」→ 可用性 + 备注。字段一个不少，保存仍走原接口、校验不变；编辑模式共用同一套 v-if/联动。 -->
     <el-dialog
       v-model="dialog.visible"
       :title="dialog.title"
@@ -656,16 +671,21 @@
       append-to-body
       class="ai-config-dialog"
     >
-      <el-alert type="info" :closable="false" show-icon class="mb-4">
-        <template #title>
-          API Key 已加密存储在「厂商接入」里——同厂商加第二个模型不用再填 Key；已有密钥可直接获取模型、查询余额和测速。换 Key
-          一处改，同厂全部模型即时生效。
-        </template>
-      </el-alert>
-
       <el-form ref="configFormRef" :model="form" :rules="rules" label-width="110px">
-        <el-divider content-position="left" class="section-title">基础信息</el-divider>
         <el-row :gutter="20">
+          <el-col :xs="24" :span="12">
+            <el-form-item label="模型厂商" prop="provider">
+              <el-select v-model="form.provider" placeholder="请选择模型厂商" style="width: 100%" @change="applyPreset">
+                <el-option v-for="item in providerOptions" :key="item.provider" :label="item.providerName" :value="item.provider" />
+              </el-select>
+              <!-- 快刀批 Q9：选 MiniMax 提醒先申请钥匙（钥匙管理里没有 MiniMax 钥匙时选完也跑不通） -->
+              <div v-if="form.provider === 'MINIMAX'" class="field-hint">
+                国内站接口地址已预填 api.minimax.cn；使用前需先到
+                <a href="https://platform.minimax.cn" target="_blank" rel="noopener">MiniMax 开放平台</a>
+                申请 API 钥匙并在此录入，否则模型会显示不可用。国际站(api.minimax.io)请改走「自定义」。
+              </div>
+            </el-form-item>
+          </el-col>
           <el-col :xs="24" :span="12">
             <el-form-item label="租户编号" prop="tenantId">
               <el-select
@@ -683,43 +703,43 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
-            <el-form-item label="模型厂商" prop="provider">
-              <el-select v-model="form.provider" placeholder="请选择模型厂商" style="width: 100%" @change="applyPreset">
-                <el-option v-for="item in providerOptions" :key="item.provider" :label="item.providerName" :value="item.provider" />
-              </el-select>
-              <!-- 快刀批 Q9：选 MiniMax 提醒先申请钥匙（钥匙管理里没有 MiniMax 钥匙时选完也跑不通） -->
-              <div v-if="form.provider === 'MINIMAX'" class="field-hint">
-                国内站接口地址已预填 api.minimax.cn；使用前需先到
-                <a href="https://platform.minimax.cn" target="_blank" rel="noopener">MiniMax 开放平台</a>
-                申请 API 钥匙并在此录入，否则模型会显示不可用。国际站(api.minimax.io)请改走「自定义」。
-              </div>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :span="12">
-            <el-form-item label="接入模板">
-              <!-- Q5(2026-10-23)：厂商模板（2026-12-09 加 Magpie 后 21 条）=官方地址+接口格式+候选模型一次带出；
-                   国内站/国际站、opencode 网关等变体都在这里，选完仍可手改 -->
-              <el-select
-                v-model="selectedTemplateId"
-                filterable
-                clearable
-                placeholder="选模板一键带出地址/格式/模型（可选）"
-                style="width: 100%"
-                @change="applyTemplate"
-              >
-                <el-option v-for="t in filteredTemplates" :key="t.templateId" :label="t.label" :value="t.templateId">
-                  <span class="tpl-opt-row">
-                    <span class="tpl-opt-name">{{ t.label }}</span>
-                    <el-tag size="small" effect="plain" :type="t.apiFormat === 'CHAT_COMPLETIONS' ? 'info' : 'warning'">{{
-                      apiFormatShort(t.apiFormat)
-                    }}</el-tag>
-                  </span>
-                </el-option>
-              </el-select>
-              <div v-if="activeTemplate?.note" class="field-hint">{{ activeTemplate.note }}</div>
-            </el-form-item>
-          </el-col>
+        </el-row>
+        <el-form-item label="模型名称" prop="modelName">
+          <div class="model-name-row">
+            <el-select
+              v-model="form.modelName"
+              filterable
+              allow-create
+              default-first-option
+              placeholder="先获取模型，或手动输入模型名"
+              class="model-name-select"
+              @change="onModelNameChange"
+            >
+              <!-- 业务批4 Q16-A（2026-10-13 拍板）：免费模型置顶成组＋FREE 徽标；无免费标记时单组回落原形态 -->
+              <template v-if="freeModelOptions.length > 0">
+                <el-option-group :label="`免费（${freeModelOptions.length}）`">
+                  <el-option v-for="item in freeModelOptions" :key="item.modelId" :label="modelLabel(item)" :value="item.modelId">
+                    <span class="probe-opt-row">
+                      <span class="probe-opt-name">{{ modelLabel(item) }}</span>
+                      <el-tag size="small" type="success" effect="plain">FREE</el-tag>
+                    </span>
+                  </el-option>
+                </el-option-group>
+                <!-- 回修 dspro P2-8：第二组只含非免费行，标题「付费（N）」名副其实；全免费时不渲染空组 -->
+                <el-option-group v-if="paidModelOptions.length > 0" :label="`付费（${paidModelOptions.length}）`">
+                  <el-option v-for="item in paidModelOptions" :key="item.modelId" :label="modelLabel(item)" :value="item.modelId" />
+                </el-option-group>
+              </template>
+              <template v-else>
+                <el-option v-for="item in modelOptions" :key="item.modelId" :label="modelLabel(item)" :value="item.modelId" />
+              </template>
+            </el-select>
+            <el-button icon="List" :loading="probeLoading.models" :disabled="isNonChatFormat" @click="handleProbeModels">获取模型</el-button>
+          </div>
+          <div class="field-hint">点「获取模型」从该厂商拉取可选模型（分免费 / 付费），也可以直接输入模型名</div>
+          <div class="field-hint">下拉内输入即筛选；厂商报了 0 价的免费模型自动置顶并标 FREE</div>
+        </el-form-item>
+        <el-row :gutter="20">
           <el-col :xs="24" :span="12">
             <el-form-item label="使用类型" prop="useType">
               <el-radio-group v-model="form.useType">
@@ -727,22 +747,6 @@
                 <el-radio value="EMBEDDING">向量化</el-radio>
               </el-radio-group>
               <div class="field-hint">AI 调用: 画像诊断、AI字段、评分、规则推荐; 向量化: Phase 4 相似用户检索</div>
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :xs="24" :span="12">
-            <el-form-item label="Base URL" prop="baseUrl">
-              <!-- 批1：标准厂商按官方地址自动接入（applyPreset 已随厂商切换预填）；无预置地址的厂商
-                   （自定义 / Magpie 本地网关）必须手填；已有厂商接入时维持只读展示（地址由接入层统一管理） -->
-              <el-input
-                v-if="providerNeedsBaseUrl(form.provider) || accessInfo"
-                v-model="form.baseUrl"
-                :disabled="!!accessInfo"
-                placeholder="请输入 OpenAI 兼容接口地址"
-              />
-              <div v-else class="field-hint">{{ form.baseUrl || presetBaseUrl(form.provider) }} · 已按厂商官方地址自动接入，无需手填</div>
-              <div v-if="accessInfo" class="field-hint">接口地址由厂商接入统一管理，如需修改请点「管理钥匙」</div>
             </el-form-item>
           </el-col>
           <el-col :xs="24" :span="12">
@@ -755,95 +759,137 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <div v-if="apiPathPreview" class="api-path-preview">
-          <span class="api-path-label">实际请求</span>
-          <code>{{ apiPathPreview }}</code>
-          <span v-if="isNonChatFormat" class="ui-pill ui-pill--warn">仅连通测试</span>
-        </div>
-        <el-row :gutter="20">
-          <el-col :xs="24" :span="12">
-            <!-- 批B(多模型改造): 该厂商已有接入 → 钥匙由接入层统一提供, 表单不再出现 Key 输入框 -->
-            <el-form-item v-if="accessInfo" label="API Key">
-              <div class="access-provided">
-                <span class="ui-pill ui-pill--pos">由厂商接入统一提供 ✓</span>
-                <span class="access-mask">{{ accessInfo.apiKeyMask }}</span>
-                <el-button v-hasPermi="['smartdock:ai:edit']" link type="primary" @click="openAccessDialog()">管理钥匙</el-button>
-              </div>
-              <div class="field-hint">钥匙已加密保存在「厂商接入」里，同厂加模型不用再填；换钥匙一处改全厂生效</div>
-            </el-form-item>
-            <el-form-item v-else label="API Key" prop="apiKey">
-              <el-input v-model="form.apiKey" type="password" show-password placeholder="请输入 API Key（落库加密；本厂以后加模型不用再填）" />
-              <div v-if="form.configId && form.apiKeyMask" class="field-hint">当前密钥：{{ form.apiKeyMask }}。留空保存时沿用原密钥。</div>
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :span="12">
-            <el-form-item label="模型名称" prop="modelName">
-              <el-select
-                v-model="form.modelName"
-                filterable
-                allow-create
-                default-first-option
-                placeholder="先获取模型，或手动输入模型名"
-                style="width: 100%"
-                @change="onModelNameChange"
-              >
-                <!-- 业务批4 Q16-A（2026-10-13 拍板）：免费模型置顶成组＋FREE 徽标；无免费标记时单组回落原形态 -->
-                <template v-if="freeModelOptions.length > 0">
-                  <el-option-group :label="`免费（${freeModelOptions.length}）`">
-                    <el-option v-for="item in freeModelOptions" :key="item.modelId" :label="modelLabel(item)" :value="item.modelId">
-                      <span class="probe-opt-row">
-                        <span class="probe-opt-name">{{ modelLabel(item) }}</span>
-                        <el-tag size="small" type="success" effect="plain">FREE</el-tag>
+
+        <!-- 折叠一：接入设置（默认收起；地址/钥匙/模板/连通探测） -->
+        <el-collapse v-model="accessOpen" class="ai-config-adv">
+          <el-collapse-item name="access">
+            <template #title>
+              <span class="ai-config-adv__title">接入设置</span>
+              <span class="ai-config-adv__summary">{{
+                accessInfo
+                  ? `地址、钥匙沿用「${getProviderName(form.provider || '')}」厂商接入 · 查询余额 · 测速`
+                  : '地址、接口模板与 API 钥匙 · 查询余额 · 测速'
+              }}</span>
+            </template>
+            <el-row :gutter="20">
+              <el-col :xs="24" :span="12">
+                <el-form-item label="接入模板">
+                  <!-- Q5(2026-10-23)：厂商模板（2026-12-09 加 Magpie 后 21 条）=官方地址+接口格式+候选模型一次带出；
+                       国内站/国际站、opencode 网关等变体都在这里，选完仍可手改 -->
+                  <el-select
+                    v-model="selectedTemplateId"
+                    filterable
+                    clearable
+                    placeholder="选模板一键带出地址/格式/模型（可选）"
+                    style="width: 100%"
+                    @change="applyTemplate"
+                  >
+                    <el-option v-for="t in filteredTemplates" :key="t.templateId" :label="t.label" :value="t.templateId">
+                      <span class="tpl-opt-row">
+                        <span class="tpl-opt-name">{{ t.label }}</span>
+                        <el-tag size="small" effect="plain" :type="t.apiFormat === 'CHAT_COMPLETIONS' ? 'info' : 'warning'">{{
+                          apiFormatShort(t.apiFormat)
+                        }}</el-tag>
                       </span>
                     </el-option>
-                  </el-option-group>
-                  <!-- 回修 dspro P2-8：第二组只含非免费行，标题「付费（N）」名副其实；全免费时不渲染空组 -->
-                  <el-option-group v-if="paidModelOptions.length > 0" :label="`付费（${paidModelOptions.length}）`">
-                    <el-option v-for="item in paidModelOptions" :key="item.modelId" :label="modelLabel(item)" :value="item.modelId" />
-                  </el-option-group>
-                </template>
-                <template v-else>
-                  <el-option v-for="item in modelOptions" :key="item.modelId" :label="modelLabel(item)" :value="item.modelId" />
-                </template>
-              </el-select>
-              <div class="field-hint">下拉内输入即筛选；厂商报了 0 价的免费模型自动置顶并标 FREE</div>
-            </el-form-item>
-          </el-col>
-        </el-row>
+                  </el-select>
+                  <div v-if="activeTemplate?.note" class="field-hint">{{ activeTemplate.note }}</div>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :span="12">
+                <el-form-item label="Base URL" prop="baseUrl">
+                  <!-- 批1：标准厂商按官方地址自动接入（applyPreset 已随厂商切换预填）；无预置地址的厂商
+                       （自定义 / Magpie 本地网关）必须手填；已有厂商接入时维持只读展示（地址由接入层统一管理） -->
+                  <el-input
+                    v-if="providerNeedsBaseUrl(form.provider) || accessInfo"
+                    v-model="form.baseUrl"
+                    :disabled="!!accessInfo"
+                    placeholder="请输入 OpenAI 兼容接口地址"
+                  />
+                  <div v-else class="field-hint">{{ form.baseUrl || presetBaseUrl(form.provider) }} · 已按厂商官方地址自动接入，无需手填</div>
+                  <div v-if="accessInfo" class="field-hint">接口地址由厂商接入统一管理，如需修改请点「管理钥匙」</div>
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <div v-if="apiPathPreview" class="api-path-preview">
+              <span class="api-path-label">实际请求</span>
+              <code>{{ apiPathPreview }}</code>
+              <span v-if="isNonChatFormat" class="ui-pill ui-pill--warn">仅连通测试</span>
+            </div>
+            <el-row :gutter="20">
+              <el-col :xs="24" :span="12">
+                <!-- 批B(多模型改造): 该厂商已有接入 → 钥匙由接入层统一提供, 表单不再出现 Key 输入框 -->
+                <el-form-item v-if="accessInfo" label="API Key">
+                  <template #label>
+                    <span class="api-key-label">
+                      API Key
+                      <el-tooltip
+                        placement="top"
+                        content="API Key 已加密存储在「厂商接入」里——同厂商加第二个模型不用再填 Key；已有密钥可直接拉取模型列表、查询余额和测速。换 Key 一处改，同厂全部模型即时生效。"
+                      >
+                        <el-icon class="api-key-help" aria-label="关于 API 钥匙"><QuestionFilled /></el-icon>
+                      </el-tooltip>
+                    </span>
+                  </template>
+                  <div class="access-provided">
+                    <span class="ui-pill ui-pill--pos">由厂商接入统一提供 ✓</span>
+                    <span class="access-mask">{{ accessInfo.apiKeyMask }}</span>
+                    <el-button v-hasPermi="['smartdock:ai:edit']" link type="primary" @click="openAccessDialog()">管理钥匙</el-button>
+                  </div>
+                  <div class="field-hint">钥匙已加密保存在「厂商接入」里，同厂加模型不用再填；换钥匙一处改全厂生效</div>
+                </el-form-item>
+                <el-form-item v-else label="API Key" prop="apiKey">
+                  <template #label>
+                    <span class="api-key-label">
+                      API Key
+                      <el-tooltip
+                        placement="top"
+                        content="API Key 已加密存储在「厂商接入」里——同厂商加第二个模型不用再填 Key；已有密钥可直接拉取模型列表、查询余额和测速。换 Key 一处改，同厂全部模型即时生效。"
+                      >
+                        <el-icon class="api-key-help" aria-label="关于 API 钥匙"><QuestionFilled /></el-icon>
+                      </el-tooltip>
+                    </span>
+                  </template>
+                  <el-input v-model="form.apiKey" type="password" show-password placeholder="请输入 API Key（落库加密；本厂以后加模型不用再填）" />
+                  <div v-if="form.configId && form.apiKeyMask" class="field-hint">当前密钥：{{ form.apiKeyMask }}。留空保存时沿用原密钥。</div>
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <div class="probe-actions">
+              <span class="probe-label">连通探测</span>
+              <el-button v-if="ownerGate" v-hasPermi="['smartdock:ai:edit']" icon="Wallet" :loading="probeLoading.balance" @click="handleProbeBalance">查询余额</el-button>
+              <el-button icon="Connection" :loading="probeLoading.speed" :disabled="isNonChatFormat" @click="handleProbeSpeed">测速</el-button>
+              <span class="probe-tip">{{
+                isNonChatFormat ? '当前接口格式仅支持保存后的连通测试（模型列表/测速按 OpenAI 兼容协议实现）' : '测速会发起一次极小模型调用'
+              }}</span>
+            </div>
+            <el-descriptions v-if="balanceInfo || speedInfo" :column="2" border class="probe-result">
+              <el-descriptions-item v-if="balanceInfo" label="余额状态">
+                <span class="ui-pill" :class="balanceInfo.available ? 'ui-pill--pos' : 'ui-pill--warn'">{{ balanceInfo.message || '已返回' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item v-if="balanceInfo && balanceInfo.balances?.length" label="余额">
+                <span v-for="item in balanceInfo.balances" :key="`${item.currency}-${item.totalBalance}`" class="mr-2">
+                  {{ item.currency || 'CNY' }} {{ item.totalBalance || '-' }}
+                </span>
+              </el-descriptions-item>
+              <el-descriptions-item v-if="speedInfo" label="测速">
+                <span class="ui-pill" :class="speedInfo.success ? 'ui-pill--pos' : 'ui-pill--neg'">{{
+                  speedInfo.latencyMs ? `${speedInfo.latencyMs} ms` : speedInfo.message
+                }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item v-if="speedInfo" label="模型响应" :span="2">
+                <span class="probe-message">{{ speedInfo.message }}</span>
+              </el-descriptions-item>
+            </el-descriptions>
+          </el-collapse-item>
+        </el-collapse>
 
-        <el-divider content-position="left" class="section-title">连通探测</el-divider>
-        <div class="probe-actions">
-          <el-button icon="List" :loading="probeLoading.models" :disabled="isNonChatFormat" @click="handleProbeModels">获取模型</el-button>
-          <el-button v-if="ownerGate" v-hasPermi="['smartdock:ai:edit']" icon="Wallet" :loading="probeLoading.balance" @click="handleProbeBalance">查询余额</el-button>
-          <el-button icon="Connection" :loading="probeLoading.speed" :disabled="isNonChatFormat" @click="handleProbeSpeed">测速</el-button>
-          <span class="probe-tip">{{
-            isNonChatFormat ? '当前接口格式仅支持保存后的连通测试（模型列表/测速按 OpenAI 兼容协议实现）' : '测速会发起一次极小模型调用'
-          }}</span>
-        </div>
-        <el-descriptions v-if="balanceInfo || speedInfo" :column="2" border class="probe-result">
-          <el-descriptions-item v-if="balanceInfo" label="余额状态">
-            <span class="ui-pill" :class="balanceInfo.available ? 'ui-pill--pos' : 'ui-pill--warn'">{{ balanceInfo.message || '已返回' }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item v-if="balanceInfo && balanceInfo.balances?.length" label="余额">
-            <span v-for="item in balanceInfo.balances" :key="`${item.currency}-${item.totalBalance}`" class="mr-2">
-              {{ item.currency || 'CNY' }} {{ item.totalBalance || '-' }}
-            </span>
-          </el-descriptions-item>
-          <el-descriptions-item v-if="speedInfo" label="测速">
-            <span class="ui-pill" :class="speedInfo.success ? 'ui-pill--pos' : 'ui-pill--neg'">{{
-              speedInfo.latencyMs ? `${speedInfo.latencyMs} ms` : speedInfo.message
-            }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item v-if="speedInfo" label="模型响应" :span="2">
-            <span class="probe-message">{{ speedInfo.message }}</span>
-          </el-descriptions-item>
-        </el-descriptions>
-
-        <!-- K 批二期：技术参数收进高级折叠（一般不用动；有自定义值时自动展开并亮徽标） -->
+        <!-- 折叠二：参数与计费（高级）：模型参数 + 计费与余额 -->
         <el-collapse v-model="advancedOpen" class="ai-config-adv">
-          <el-collapse-item name="adv">
+          <el-collapse-item name="advanced">
             <template #title>
-              <span class="ai-config-adv__title">高级设置：模型默认参数（一般不用动）</span>
+              <span class="ai-config-adv__title">参数与计费（高级）</span>
+              <span class="ai-config-adv__summary">模型参数 · 计费与余额</span>
               <span v-if="advancedCustomCount > 0" class="ui-pill ui-pill--warn ai-config-adv__badge">已自定义 {{ advancedCustomCount }} 项</span>
               <el-tooltip
                 placement="top"
@@ -892,7 +938,7 @@
                         >
                           {{ c >= 1024 ? c / 1024 + 'K' : c }}
                         </el-button>
-                        <el-button size="small" text @click="form.maxTokens = undefined">清空</el-button>
+                        <el-button size="small" text @click="form.maxTokens = undefined">恢复默认</el-button>
                       </div>
                       <div class="field-hint">单次回答最多吐多少 token；长报告/大表格调大，防截断</div>
                     </el-form-item>
@@ -1105,9 +1151,8 @@
           </el-collapse-item>
         </el-collapse>
 
-        <el-divider content-position="left" class="section-title">其它</el-divider>
         <el-row :gutter="20">
-          <el-col :xs="24" :span="8">
+          <el-col :xs="24" :span="12">
             <el-form-item label="可用性" prop="enabled">
               <el-radio-group v-model="form.enabled">
                 <el-radio label="1">可用（保存即可被调用）</el-radio>
@@ -1118,7 +1163,7 @@
               </div>
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="16">
+          <el-col :xs="24" :span="12">
             <el-form-item label="备注" prop="remark">
               <el-input v-model="form.remark" placeholder="可记录账号用途、额度或模型选择原因" />
             </el-form-item>
@@ -1365,6 +1410,7 @@
       class="ai-config-dialog vendor-del-dialog"
       :close-on-click-modal="false"
       append-to-body
+      @opened="focusVendorDeleteCancel"
     >
       <template #header>
         <div class="vd-head"><span class="vd-warn">!</span>删除这个厂商：{{ vendorDelete.providerName }}？</div>
@@ -1397,9 +1443,10 @@
         </div>
       </div>
       <template #footer>
-        <el-button @click="vendorDelete.open = false">取消</el-button>
+        <el-button ref="vendorDeleteCancelRef" @click="vendorDelete.open = false">取消</el-button>
         <el-button
           type="danger"
+          plain
           :disabled="vendorDelete.blocked || vendorDelete.previewing || vendorDelete.previewError"
           :loading="vendorDelete.submitting"
           @click="confirmVendorDelete()"
@@ -1425,7 +1472,7 @@
  * - 编辑态 apiKey 留空表示沿用原密钥, 探测按钮走 probeSaved* 系列接口用服务端已存密钥
  * - refreshBalances 轮询失败不再降级逐卡探测(防 403 风暴); 手动「查余额」为单卡 probe(handleProbeBalance), 不经此函数
  */
-import { InfoFilled, Loading, Plus } from '@element-plus/icons-vue';
+import { InfoFilled, Key, Loading, Plus, QuestionFilled } from '@element-plus/icons-vue';
 import { h } from 'vue';
 import { isBusinessErrorCode } from '@/utils/businessError';
 import ProviderLogo from './ProviderLogo.vue';
@@ -1520,7 +1567,9 @@ import {
   probeTonePillClass,
   resolveKeyTenants,
   summarizeKeyProbes,
+  dialogSectionsToOpenOnInvalid,
   vendorNavMetaText,
+  vendorStatusOf,
   type KeyTenantResult,
   type VendorGroup
 } from './aiConfigPure';
@@ -1862,9 +1911,30 @@ const onToggleSearch = async (row: SearchRow) => {
     proxy?.$modal.msgError('操作失败');
   }
 };
+const focusDangerCancel = () => {
+  nextTick(() => {
+    setTimeout(() => {
+      document.querySelector<HTMLButtonElement>('.el-message-box .ai-confirm-cancel')?.focus();
+    }, 0);
+  });
+};
+/** Q4：删除确认默认焦点落「取消」、确认按钮红字红边，防回车误删 */
+const confirmDanger = async (message: any, title = '系统提示') => {
+  const pending = ElMessageBox.confirm(message, title, {
+    type: 'warning',
+    confirmButtonText: '确认删除',
+    cancelButtonText: '取消',
+    confirmButtonType: 'danger',
+    confirmButtonClass: 'ai-confirm-danger is-plain',
+    cancelButtonClass: 'ai-confirm-cancel',
+    autofocus: false
+  });
+  focusDangerCancel();
+  await pending;
+};
 const onRemoveSearch = async (row: SearchRow) => {
   try {
-    await proxy?.$modal.confirm(`删除搜索服务「${row.label || providerNameOfSearch(row.provider)}」？联网搜索会回落到系统参数里的 key（如果有）。`);
+    await confirmDanger(`删除搜索服务「${row.label || providerNameOfSearch(row.provider)}」？联网搜索会回落到系统参数里的 key（如果有）。`);
   } catch {
     return;
   }
@@ -2014,8 +2084,34 @@ const reloadKeysView = async () => {
   }
 };
 
+/** 同厂商同租户的全部钥匙行（厂商组并集 ∪ 当前页签列表，按 id 去重） */
+const sameVendorKeyRows = (row: AiProviderAccessVO) => {
+  const g = vendorGroups.value.find((x) => x.provider === row.provider);
+  const seen = new Set<string | number>();
+  const rows: AiProviderAccessVO[] = [];
+  for (const k of [...(g?.keyRows ?? []), ...keyList.value]) {
+    if (k.provider !== row.provider || String(k.tenantId) !== String(row.tenantId)) continue;
+    const key = k.id ?? `${k.tenantId}-${k.apiKeyMask}-${k.label}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(k);
+  }
+  return rows;
+};
+/** 最后一把启用中的钥匙不能停用/删除；悬停与禁用都走这把尺 */
+const isLastEnabledKey = (row: AiProviderAccessVO) => {
+  if (row.enabled === '0') return false;
+  const enabled = sameVendorKeyRows(row).filter((k) => k.enabled !== '0');
+  return enabled.length <= 1;
+};
+const lastKeyTip = (row: AiProviderAccessVO) => (isLastEnabledKey(row) ? '最后一把启用中的钥匙不能删除或停用' : '');
+
 /** 钥匙启停（不能停最后一把启用中的——后端 409 人话兜底） */
 const onToggleKey = async (row: AiProviderAccessVO) => {
+  if (isLastEnabledKey(row)) {
+    proxy?.$modal.msgWarning('最后一把启用中的钥匙不能删除或停用');
+    return;
+  }
   const next = row.enabled === '0' ? '1' : '0';
   try {
     await changeAiKeyStatus(row.id!, next as '0' | '1');
@@ -2029,8 +2125,12 @@ const onToggleKey = async (row: AiProviderAccessVO) => {
 
 /** 删除钥匙（软删，不能删最后一把启用中的） */
 const onDeleteKey = async (row: AiProviderAccessVO) => {
+  if (isLastEnabledKey(row)) {
+    proxy?.$modal.msgWarning('最后一把启用中的钥匙不能删除或停用');
+    return;
+  }
   try {
-    await proxy?.$modal.confirm(`确认删除钥匙「${row.label || row.apiKeyMask}」？该厂模型将不再使用它调用。`);
+    await confirmDanger(`确认删除钥匙「${row.label || row.apiKeyMask}」？该厂模型将不再使用它调用。`);
   } catch {
     return;
   }
@@ -2639,9 +2739,8 @@ const onModelMoreCommand = (cmd: string, row: AiConfigVO) => {
 const modelRowTip = (row: AiConfigVO) => {
   const parts = [
     useTypeLabel(row.useType),
-    row.tenantId === '000000' ? '平台默认租户' : `租户 ${row.tenantId}`,
     `计费：${billingModeLabel(row.billingMode)}`,
-    row.accessConfigured ? '🔑 厂商钥匙' : row.apiKey === '****' ? '🔑 行内钥匙（存量）' : '未设钥匙',
+    row.accessConfigured ? '厂商钥匙' : row.apiKey === '****' ? '行内钥匙（存量）' : '未设钥匙',
     `温度 ${row.temperature ?? '-'} · 超时 ${row.timeoutSeconds ?? '-'} 秒`,
     `更新于 ${row.updateTime || '-'}`
   ];
@@ -2851,6 +2950,7 @@ watch(activeTab, (tab) => {
 
 // ===== K 批二期：高级折叠（技术参数不出现在默认视线，有自定义值自动展开+徽标） =====
 const advancedOpen = ref<string[]>([]);
+const accessOpen = ref<string[]>([]);
 // 与 initFormData 缺省值逐项对比，差一项算一项；价格面板只对与缺省不同的数值字段计数
 // （k3 七审 P2：priceId 存在本身不算自定义——编辑老配置时价格行总会回填，按 priceId 计数
 // 会让所有配过价格的配置永远亮徽标）
@@ -3089,7 +3189,11 @@ const submitPriceForm = async () => {
 };
 
 const handleDeletePrice = async (row: AiModelPriceVO) => {
-  await proxy?.$modal.confirm(`确认删除价格参数「${row.provider}/${row.modelName}」？`);
+  try {
+    await confirmDanger(`确认删除价格参数「${row.provider}/${row.modelName}」？`);
+  } catch {
+    return;
+  }
   await delAiModelPrice(row.priceId);
   proxy?.$modal.msgSuccess('删除成功');
   await loadPriceList();
@@ -3318,14 +3422,7 @@ watch(activeGroup, (g) => {
   }
 });
 function mobileVendorLabel(g: VendorGroup) {
-  return `${getProviderName(g.provider)}（${vendorNavMetaText(g)}）`;
-}
-function vendorDotClass(g: VendorGroup) {
-  return g.models.length === 0 && g.hasKeys ? 'warn' : g.accessConfigured ? 'on' : 'off';
-}
-function vendorDotTip(g: VendorGroup) {
-  if (g.models.length === 0 && g.hasKeys) return '这个厂商暂无模型，钥匙仍保留（可继续加模型或删除厂商）';
-  return g.accessConfigured ? '已配置厂商接入（钥匙一处改全厂生效）' : '未配置厂商接入（行内存量钥匙回退）';
+  return `${getProviderName(g.provider)} · ${vendorNavMetaText(g)}`;
 }
 
 /* ===== 厂商详情租户口径（2026-12-15 K-1 保留；Q3-1 起租户并集含钥匙行） ===== */
@@ -3463,6 +3560,13 @@ const vendorDelete = reactive({
   blocked: false,
   blockers: [] as string[]
 });
+const vendorDeleteCancelRef = ref<any>(null);
+function focusVendorDeleteCancel() {
+  nextTick(() => {
+    const el = vendorDeleteCancelRef.value?.$el ?? vendorDeleteCancelRef.value;
+    (el as HTMLElement | undefined)?.focus?.();
+  });
+}
 function tenantOptionLabel(t: string) {
   return t === String(myTenantId.value) ? `本租户（${t}）` : `租户 ${t}`;
 }
@@ -3621,7 +3725,7 @@ function keyBadgeOf(g: VendorGroup): KeyBadgeInfo {
     own,
     others,
     enabled: enabledKeys.length,
-    text: `🔑 ${own}${others ? `+${others}` : ''} · ${suffix}`,
+    text: `${own}${others ? `+${others}` : ''} · ${suffix}`,
     tip: `${total} 把钥匙${shared}：${tenantBreak}——${tip}`
   };
 }
@@ -3672,6 +3776,7 @@ const reset = () => {
   inlinePriceForm.value = { ...initPriceFormData };
   resetProbeState();
   advancedOpen.value = [];
+  accessOpen.value = [];
   capabilityMatched.value = false;
   // N1 回修：模板选择态跟着表单一起清，否则上次「国际站」模板残留会盖掉手动选的厂商/地址
   selectedTemplateId.value = '';
@@ -3738,7 +3843,7 @@ const handleUpdate = async (row?: AiConfigVO) => {
   // 编辑态 contextWindow 用库中已存值(历史配置可能早于能力目录), 不重新匹配覆盖
   capabilityMatched.value = false;
   // K 批二期：有自定义技术参数/已配价格 → 高级折叠自动展开亮徽标；全默认 → 收起
-  advancedOpen.value = countAdvancedCustom(form.value, inlinePriceForm.value) > 0 ? ['adv'] : [];
+  advancedOpen.value = countAdvancedCustom(form.value, inlinePriceForm.value) > 0 ? ['advanced'] : [];
   if (!tenantOptions.value.some((item) => item.tenantId === form.value.tenantId)) {
     tenantOptions.value.unshift({
       tenantId: form.value.tenantId,
@@ -3879,8 +3984,14 @@ const handleProbeSpeed = async () => {
 
 // 模型配置保存: 校验通过后, 有 configId 走 update 否则 add; apiKey 留空时后端沿用原密钥; 成功后刷新列表
 const submitForm = () => {
-  configFormRef.value?.validate(async (valid: boolean) => {
-    if (!valid) return;
+  configFormRef.value?.validate(async (valid: boolean, invalidFields?: Record<string, unknown>) => {
+    if (!valid) {
+      // Q3 两块折叠默认收起：出错字段若在折叠区里，自动展开，避免必填错误看不见
+      const toOpen = dialogSectionsToOpenOnInvalid(invalidFields);
+      if (toOpen.includes('access')) accessOpen.value = Array.from(new Set([...accessOpen.value, 'access']));
+      if (toOpen.includes('advanced')) advancedOpen.value = Array.from(new Set([...advancedOpen.value, 'advanced']));
+      return;
+    }
     buttonLoading.value = true;
     try {
       if (form.value.configId) {
@@ -3955,14 +4066,13 @@ const handleDelete = async (row?: AiConfigVO) => {
     keysUnknown
   });
   try {
-    await ElMessageBox.confirm(
+    await confirmDanger(
       h(
         'div',
         { class: 'ai-del-confirm' },
         result.lines.map((line) => h('p', { style: { margin: '4px 0', lineHeight: '1.6' } }, line))
       ),
-      result.title,
-      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+      result.title
     );
   } catch {
     return;
@@ -4444,6 +4554,16 @@ onUnmounted(() => {
 /* 8+=B：钥匙健康角标——形态统一走 .ui-pill，类内只保留 nav 行的不可压缩 */
 .vc-key-chip {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.vc-key-icon {
+  font-size: var(--dcs-font-xs);
+  line-height: 1;
+}
+.vc-danger-item {
+  color: var(--el-color-danger) !important;
 }
 /* 业务批(1015) Q1 拆星：.vc-star-chip/.vc-default-tag 随主页面星标一起移除 */
 .vc-dot {
@@ -4451,15 +4571,15 @@ onUnmounted(() => {
   height: 8px;
   border-radius: 50%;
   flex: none;
-  &.on {
-    background: var(--el-color-success);
-  }
-  &.off {
-    background: var(--el-border-color);
-  }
-  &.warn {
-    background: var(--el-color-warning);
-  }
+  background: var(--app-faint);
+}
+.vc-nav-status {
+  margin-top: 1px;
+  font-size: var(--dcs-font-xs);
+  color: var(--app-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .vc-nav-add-wrap {
   margin-top: 8px;
@@ -4863,11 +4983,25 @@ onUnmounted(() => {
 
   &__title {
     font-size: 13px;
+    color: var(--el-text-color-primary);
+    font-weight: 600;
+    flex: none;
+  }
+
+  &__summary {
+    flex: 1;
+    min-width: 0;
+    margin-left: 10px;
+    font-size: var(--dcs-font-xs);
     color: var(--el-text-color-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   &__badge {
     margin-left: 10px;
+    flex: none;
   }
 
   :deep(.el-collapse-item__header) {
@@ -5045,7 +5179,7 @@ onUnmounted(() => {
 
 .config-section-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -5095,6 +5229,8 @@ onUnmounted(() => {
 
 /* 数值参数行下方的单位/取值范围提示，让标签更短、对齐更整齐 */
 .field-hint {
+  flex: 0 0 100%;
+  width: 100%;
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-text-color-secondary);
@@ -5219,10 +5355,55 @@ onUnmounted(() => {
   gap: 12px;
   padding-left: 110px;
 
+  .probe-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+  }
+
   .probe-tip {
     font-size: 12px;
     color: var(--el-text-color-secondary);
   }
+}
+
+.model-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+
+  .model-name-select {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.api-key-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.api-key-help {
+  font-size: 14px;
+  color: var(--el-color-primary);
+  cursor: help;
+}
+
+.keys-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+:global(.el-message-box .ai-confirm-cancel:focus-visible) {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+:global(.el-message-box .ai-confirm-danger.is-plain) {
+  color: var(--el-color-danger);
+  border-color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
 }
 
 .probe-result {

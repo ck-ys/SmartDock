@@ -40,7 +40,7 @@
         <el-select v-model="query.status" class="fb-filters__select" clearable placeholder="全部状态" @change="reload">
           <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
-        <el-button @click="reload">查询</el-button>
+        <el-button @click="reload">搜索</el-button>
         <!-- P8③(2026-10-27 拍板A)：重置掉成纯文本样式与别页描边款漂移，去 text 恢复统一 -->
         <el-button @click="resetFilters">重置</el-button>
       </div>
@@ -88,7 +88,7 @@
               <p class="ui-empty__title">{{ emptyTitle }}</p>
               <p class="ui-empty__hint">{{ emptyHint }}</p>
               <div class="ui-empty__actions">
-                <el-button v-if="hasFilter" @click="resetFilters">清空筛选</el-button>
+                <el-button v-if="hasFilter" @click="resetFilters">重置筛选</el-button>
                 <el-button v-else @click="dialogVisible = true">提交第一条反馈</el-button>
               </div>
             </div>
@@ -102,7 +102,7 @@
           <p class="ui-empty__title">{{ emptyTitle }}</p>
           <p class="ui-empty__hint">{{ emptyHint }}</p>
           <div class="ui-empty__actions">
-            <el-button v-if="hasFilter" @click="resetFilters">清空筛选</el-button>
+            <el-button v-if="hasFilter" @click="resetFilters">重置筛选</el-button>
             <el-button v-else @click="dialogVisible = true">提交第一条反馈</el-button>
           </div>
         </div>
@@ -274,7 +274,7 @@ const totalAll = computed(() => Object.values(summary.value).reduce((sum, value)
 const hasFilter = computed(() => Boolean(query.title || query.feedbackType || query.status));
 const emptyTitle = computed(() => (hasFilter.value ? '没有匹配的反馈' : '还没有反馈'));
 const emptyHint = computed(() =>
-  hasFilter.value ? '换个关键词或状态试试，也可以清空筛选查看全部反馈。' : '遇到问题或有改进建议，点右上角「提交反馈」；处理进度会回到这里。'
+  hasFilter.value ? '换个关键词或状态试试，也可以重置筛选查看全部反馈。' : '遇到问题或有改进建议，点右上角「提交反馈」；处理进度会回到这里。'
 );
 
 const drawerVisible = ref(false);

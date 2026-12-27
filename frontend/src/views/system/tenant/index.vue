@@ -29,39 +29,68 @@
     <el-card shadow="hover">
       <template #header>
         <el-row :gutter="10" class="mb8">
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:tenant:add']" type="primary" plain icon="Plus" @click="handleAdd">新增</el-button>
-          </el-col>
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:tenant:edit']" type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()"
-              >修改</el-button
-            >
-          </el-col>
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:tenant:remove']" type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()">
-              删除
-            </el-button>
-          </el-col>
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:tenant:export']" type="warning" plain icon="Download" @click="handleExport">导出</el-button>
-          </el-col>
-          <el-col :span="1.5">
-            <el-button v-if="userId === 1" type="success" plain icon="Refresh" @click="handleSyncTenantDict">同步租户字典</el-button>
-          </el-col>
-          <el-col :span="1.5">
-            <el-button v-if="userId === 1" type="success" plain icon="Refresh" @click="handleSyncTenantConfig">同步租户参数配置</el-button>
-          </el-col>
+          <template v-if="!isMobile">
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:tenant:add']" type="primary" plain icon="Plus" @click="handleAdd">新增</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:tenant:edit']" type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()"
+                >修改</el-button
+              >
+            </el-col>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:tenant:remove']" type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()">
+                删除
+              </el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:tenant:export']" type="warning" plain icon="Download" @click="handleExport">导出</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-button v-if="userId === 1" type="success" plain icon="Refresh" @click="handleSyncTenantDict">同步租户字典</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-button v-if="userId === 1" type="success" plain icon="Refresh" @click="handleSyncTenantConfig">同步租户参数配置</el-button>
+            </el-col>
+          </template>
+          <template v-else>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:tenant:add']" type="primary" plain icon="Plus" @click="handleAdd">新增</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-dropdown trigger="click">
+                <el-button plain type="info">
+                  更多
+                  <el-icon class="el-icon--right"><arrow-down /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="checkPermi(['system:tenant:edit'])" icon="Edit" :disabled="single" @click="handleUpdate()">
+                      修改
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="checkPermi(['system:tenant:remove'])" icon="Delete" :disabled="multiple" @click="handleDelete()">
+                      删除
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="checkPermi(['system:tenant:export'])" icon="Download" @click="handleExport">导出</el-dropdown-item>
+                    <el-dropdown-item v-if="userId === 1" icon="Refresh" @click="handleSyncTenantDict">同步租户字典</el-dropdown-item>
+                    <el-dropdown-item v-if="userId === 1" icon="Refresh" @click="handleSyncTenantConfig">同步租户参数配置</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </el-col>
+          </template>
           <right-toolbar v-model:show-search="showSearch" @query-table="getList"></right-toolbar>
         </el-row>
       </template>
 
+      <p class="mobile-scroll-hint">← 左右滑动看更多 →</p>
       <div class="dcs-ops-table-wrap">
         <el-table v-loading="loading" border class="ui-table" :data="tenantList" @selection-change="handleSelectionChange">
           <el-table-column type="selection" width="55" align="center" />
           <el-table-column v-if="false" label="id" align="center" prop="id" />
           <el-table-column label="租户编号" align="center" prop="tenantId" />
           <el-table-column label="联系人" align="center" prop="contactUserName" />
-          <el-table-column label="联系电话" align="center" prop="contactPhone" />
+          <el-table-column label="联系电话" align="center" prop="contactPhone" min-width="130" />
           <el-table-column label="企业名称" align="center" prop="companyName" />
           <el-table-column label="社会信用代码" align="center" prop="licenseNumber" />
           <el-table-column label="过期时间" align="center" prop="expireTime" width="180">
@@ -178,8 +207,13 @@ import { useUserStore } from '@/store/modules/user';
 import { TenantForm, TenantQuery, TenantVO } from '@/api/system/tenant/types';
 import { TenantPkgVO } from '@/api/system/tenantPackage/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { checkPermi } from '@/utils/permission';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
+const { width: viewportWidth } = useWindowSize();
+/** 2026-12-27 M390-03：手机档工具条收成一行 +「更多」下拉；1440 桌面照旧平铺 */
+const isMobile = computed(() => Number(viewportWidth.value ?? 1440) <= 992);
 
 const userStore = useUserStore();
 const userId = ref(userStore.userId);
@@ -189,6 +223,7 @@ const buttonLoading = ref(false);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref<Array<string | number>>([]);
+const selectedRows = ref<TenantVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
@@ -306,6 +341,7 @@ const resetQuery = () => {
 // 多选框选中数据
 const handleSelectionChange = (selection: TenantVO[]) => {
   ids.value = selection.map((item) => item.id);
+  selectedRows.value = selection;
   single.value = selection.length != 1;
   multiple.value = !selection.length;
 };
@@ -349,7 +385,11 @@ const submitForm = () => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: TenantVO) => {
   const _ids = row?.id || ids.value;
-  await proxy?.$modal.confirm('是否确认删除租户编号为"' + _ids + '"的数据项？');
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.id,
+    name: item.companyName || item.tenantId
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('租户', targets));
   loading.value = true;
   await delTenant(_ids).finally(() => (loading.value = false));
   await getList();

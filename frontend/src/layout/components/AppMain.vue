@@ -13,6 +13,8 @@
     <!-- 平台转向（2026-12-14）：业务模块关着时，页面里的接口回 403 MODULE_DISABLED，
          这里淡入一张「功能未开启」内联空态盖住内容区（顶栏与左栏不动） -->
     <ModuleDisabledHost variant="backend" />
+    <!-- 工单5 BALL-01：内容区最末预留悬浮球位 + 16px 安全间距，滚到底时末行/操作按钮不压球 -->
+    <div v-if="fabSpace" class="app-main-fab-space" aria-hidden="true" />
   </section>
 </template>
 
@@ -23,9 +25,12 @@ import { useTagsViewStore } from '@/store/modules/tagsView';
 import IframeToggle from './IframeToggle/index.vue';
 import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';
 import DemoNotice from '@/components/DemoNotice/index.vue';
+import { needsFabReserve } from './fabYield';
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const route = useRoute();
 const tagsViewStore = useTagsViewStore();
+// 工单5 BALL-01：悬浮球隐藏的页面（/ai/assistant*、/agent）不留底部空白
+const fabSpace = computed(() => needsFabReserve(route.path));
 
 // 随机动画集合
 const animate = ref<string>('');
@@ -82,6 +87,13 @@ function addIframe() {
    兄弟节点 .fixed-header 在父组件，不需要带 scope 属性 */
 .fixed-header + .app-main {
   margin-top: calc(var(--app-chrome) + var(--sp-top, 0px));
+}
+
+/* 工单5 BALL-01：悬浮球固定右下（球高 56/60 + 底距 24 = --app-fab-yield），
+   内容区末尾预留球位 + 16px 安全间距：滚到底时最后一行/操作按钮完全高于球、不与球相交 */
+.app-main-fab-space {
+  height: calc(var(--app-fab-yield, 80px) + var(--dcs-space-lg, 16px));
+  pointer-events: none;
 }
 
 .hasTagsView {

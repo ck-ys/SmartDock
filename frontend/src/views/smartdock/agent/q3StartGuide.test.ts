@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveTenantAdminLinks, TENANT_ADMIN_LINKS } from './tenantAdminLinks';
-import { resolveStartGuide, START_GUIDE_STEPS } from './startGuide';
+import {
+  isHomeAdminActor,
+  MEMBER_START_CARDS,
+  resolveMemberStartCards,
+  resolveStartGuide,
+  START_GUIDE_STEPS
+} from './startGuide';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -54,18 +60,59 @@ describe('Q3-1 企业后台开始使用与租户入口', () => {
     expect(resolveTenantAdminLinks([]).every((l) => !l.allowed)).toBe(true);
   });
 
-  it('首页渲染：无权限只显示「找管理员 / 联系 owner」并隐藏按钮；设置页左栏分个人 / 智能体两组', () => {
+  it('首页渲染：管理员无权限步骤只显示「找管理员」；旧文案「联系 owner」已清零；设置页同样只叫「找管理员」', () => {
     const index = fs.readFileSync(path.resolve(HERE, '../../index.vue'), 'utf8');
     expect(index).toContain('v-if="step.allowed"');
-    expect(index).toContain('找管理员 / 联系 owner');
+    expect(index).toContain('找管理员');
+    expect(index).not.toContain('联系 owner');
     expect(index).toContain('resolveStartGuide(userStore.permissions || [])');
     const settings = fs.readFileSync(path.resolve(HERE, 'settings.vue'), 'utf8');
+    expect(settings).toContain('找管理员');
+    expect(settings).not.toContain('联系 owner');
     const template = settings.slice(0, settings.indexOf('</main>'));
     expect(template).not.toContain('set-scope-seg');
     expect(template).not.toContain('set-navfoot');
     expect(template).toContain('v-for="g in navGroups"');
     expect(settings).toContain('buildSettingsNavGroups(');
     expect(settings).toContain('const next = resolveSettingsRouteSection(rawS)');
+  });
+
+  it('Q2 方案 1：成员首页三件事卡固定指向成员能进的真实页面', () => {
+    expect(MEMBER_START_CARDS.map((c) => c.title)).toEqual(['问 AI 助手', '看我的待办', '查我的用量']);
+    expect(MEMBER_START_CARDS.map((c) => c.to)).toEqual(['/agent', '/smartdock/todo', '/tenant/ai-usage']);
+    expect(MEMBER_START_CARDS.map((c) => c.action)).toEqual(['打开工作台', '去看待办', '去看用量']);
+    expect(MEMBER_START_CARDS.map((c) => c.permission)).toEqual([
+      'agentws:workspace:use',
+      'smartdock:submission:submit',
+      'smartdock:usage:view'
+    ]);
+    expect(MEMBER_START_CARDS.every((c) => !!c.desc)).toBe(true);
+  });
+
+  it('Q2 方案 1：成员三件事按真实权限收放；有权限才显示入口', () => {
+    expect(resolveMemberStartCards(['*:*:*']).map((c) => c.allowed)).toEqual([true, true, true]);
+    expect(resolveMemberStartCards(['smartdock:submission:submit', 'smartdock:usage:view']).map((c) => c.allowed)).toEqual([
+      false,
+      true,
+      true
+    ]);
+    expect(resolveMemberStartCards([]).map((c) => c.allowed)).toEqual([false, false, false]);
+  });
+
+  it('Q2 方案 1：管理员与成员判定——超管/管理角色/管理首页权限算管理员，普通成员不算', () => {
+    expect(isHomeAdminActor({ permissions: ['*:*:*'], roles: ['superadmin'] })).toBe(true);
+    expect(isHomeAdminActor({ permissions: [], roles: ['superadmin'] })).toBe(true);
+    expect(isHomeAdminActor({ permissions: [], roles: ['admin'] })).toBe(true);
+    expect(isHomeAdminActor({ permissions: ['smartdock:ai:list'], roles: ['member'] })).toBe(true);
+    expect(isHomeAdminActor({ permissions: ['smartdock:module:edit'], roles: ['member'] })).toBe(true);
+    expect(isHomeAdminActor({ permissions: ['system:user:list'], roles: ['member'] })).toBe(true);
+    expect(
+      isHomeAdminActor({
+        permissions: ['agentws:workspace:use', 'smartdock:submission:submit', 'smartdock:usage:view', 'smartdock:assistant:use'],
+        roles: ['member']
+      })
+    ).toBe(false);
+    expect(isHomeAdminActor({ permissions: [], roles: [] })).toBe(false);
   });
 
   it('后台「系统设置」菜单落地页立刻转部署形态页，不复制第二套表单', () => {

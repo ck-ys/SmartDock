@@ -153,8 +153,8 @@ describe('Q3-1 厂商并集与删除保护', () => {
 describe('原来仍有效的钥匙卡守卫（ProviderKeysCard 留给工作台用，不动它）', () => {
   it('最后一把启用的钥匙前端提前拦住停用与删除并给出人话原因', () => {
     expect(card).toContain('isLastEnabled(row)');
-    expect(card).toContain('最后一把启用的钥匙不能停用');
-    expect(card).toContain('最后一把启用的钥匙不能删除');
+    expect(card).toContain('最后一把启用中的钥匙不能删除或停用');
+    expect(card).toMatch(/toggleTip[\s\S]{0,220}最后一把启用中的钥匙不能删除或停用/);
     expect(card).toContain('ElMessage.warning');
     expect(card).toContain('canEdit');
     expect(card).toContain('canDelete');

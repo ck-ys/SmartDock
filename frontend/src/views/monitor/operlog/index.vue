@@ -4,10 +4,10 @@
     <transition :enter-active-class="proxy?.animate.searchAnimate.enter" :leave-active-class="proxy?.animate.searchAnimate.leave">
       <div v-show="showSearch" class="mb-[10px]">
         <el-card shadow="hover">
-          <!-- 2026-12-26 Q6-1：筛选一条——主条只留操作人员/操作时间，其余条件收进「更多筛选」 -->
+          <!-- 2026-12-26 Q6-1：筛选一条——主条只留操作人/操作时间，其余条件收进「更多筛选」 -->
           <el-form ref="queryFormRef" :model="queryParams" :inline="true" class="ops-filter-form">
-            <el-form-item label="操作人员" prop="operName">
-              <el-input v-model="queryParams.operName" placeholder="请输入操作人员" clearable @keyup.enter="handleQuery" />
+            <el-form-item label="操作人" prop="operName">
+              <el-input v-model="queryParams.operName" placeholder="请输入操作人" clearable @keyup.enter="handleQuery" />
             </el-form-item>
             <el-form-item label="操作时间">
               <el-date-picker
@@ -49,7 +49,7 @@
                   </div>
                   <div class="more-filter-actions">
                     <el-button @click="resetMoreFilters">重置</el-button>
-                    <el-button type="primary" @click="applyMoreFilters">查询</el-button>
+                    <el-button type="primary" @click="applyMoreFilters">搜索</el-button>
                   </div>
                 </div>
               </el-popover>
@@ -72,7 +72,7 @@
             </el-button>
           </el-col>
           <el-col :span="1.5">
-            <el-button v-hasPermi="['monitor:operlog:remove']" type="danger" plain icon="WarnTriangleFilled" @click="handleClean">清空</el-button>
+            <el-button v-hasPermi="['monitor:operlog:remove']" type="danger" plain icon="WarnTriangleFilled" @click="handleClean">清空日志</el-button>
           </el-col>
           <el-col :span="1.5">
             <el-button v-hasPermi="['monitor:operlog:export']" type="warning" plain icon="Download" @click="handleExport">导出</el-button>
@@ -113,7 +113,7 @@
           </el-table-column>
           <el-table-column
             v-if="columns[3].visible"
-            label="操作人员"
+            label="操作人"
             align="center"
             width="100"
             prop="operName"
@@ -179,6 +179,7 @@ import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import ListState from '@/components/ListState/index.vue';
 import { defaultOperlogColumnVisibility, operlogStatusMeta } from './operlogDisplay';
 import { countOperLogMoreFilters } from './filterBar';
+import { buildDeleteConfirmMessage } from '../../system/deleteConfirm';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_oper_type, sys_common_status } = toRefs<any>(proxy?.useDict('sys_oper_type', 'sys_common_status'));
@@ -195,18 +196,19 @@ const loading = ref(true);
 const listError = ref(false);
 const showSearch = ref(true);
 const ids = ref<Array<number | string>>([]);
+const selectedRows = ref<OperLogVO[]>([]);
 const multiple = ref(true);
 const total = ref(0);
 const dateRange = ref<[string, string]>(['', '']);
 const defaultSort = ref<any>({ prop: 'operTime', order: 'descending' });
 
-/** 默认列显隐：日志编号为低价值列默认收起（列设置可开回） */
+/** 默认列显隐：日志编号属低价值列默认收起（列设置可开回） */
 const columnVisibility = defaultOperlogColumnVisibility();
 const columns = ref<FieldOption[]>([
   { key: 0, label: '日志编号', visible: columnVisibility.logId, children: [] },
   { key: 1, label: '系统模块', visible: columnVisibility.title, children: [] },
   { key: 2, label: '操作类型', visible: columnVisibility.businessType, children: [] },
-  { key: 3, label: '操作人员', visible: columnVisibility.operName, children: [] },
+  { key: 3, label: '操作人', visible: columnVisibility.operName, children: [] },
   { key: 4, label: '部门', visible: columnVisibility.deptName, children: [] },
   { key: 5, label: '操作地址', visible: columnVisibility.operIp, children: [] },
   { key: 6, label: '操作状态', visible: columnVisibility.status, children: [] },
@@ -256,7 +258,7 @@ const data = reactive<PageData<OperLogForm, OperLogQuery>>({
 
 const { queryParams, form } = toRefs(data);
 
-/** 已收起的生效条件数量：操作地址 / 系统模块 / 类型 / 状态（主条已有操作人员+操作时间） */
+/** 已收起的生效条件数量：操作地址 / 系统模块 / 类型 / 状态（主条已有操作人+操作时间） */
 const moreFilterCount = computed(() =>
   countOperLogMoreFilters({
     operIp: queryParams.value.operIp,
@@ -269,6 +271,7 @@ const moreFilterCount = computed(() =>
 /** 清空勾选：表格被错误态卸载时 selection-change 不会触发，避免 ids 残留导致误删 */
 const clearSelection = () => {
   ids.value = [];
+  selectedRows.value = [];
   multiple.value = true;
 };
 /** 查询登录日志 */
@@ -333,6 +336,7 @@ const resetMoreFilters = () => {
 /** 多选框选中数据 */
 const handleSelectionChange = (selection: OperLogVO[]) => {
   ids.value = selection.map((item) => item.operId);
+  selectedRows.value = selection;
   multiple.value = !selection.length;
 };
 /** 排序触发事件 */
@@ -351,7 +355,11 @@ const handleView = (row: OperLogVO) => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: OperLogVO) => {
   const operIds = row?.operId || ids.value;
-  await proxy?.$modal.confirm('是否确认删除日志编号为"' + operIds + '"的数据项?');
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.operId,
+    name: item.operName || item.title
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('操作日志', targets));
   await delOperlog(operIds);
   await getList();
   proxy?.$modal.msgSuccess('删除成功');

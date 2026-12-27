@@ -155,6 +155,8 @@ export interface SettingsNavItem {
   to?: string;
   platform?: boolean;
   badge?: string;
+  /** 导航行补充说明（用户可见短句，如「将在企业后台打开」；非后端作用域概念） */
+  hint?: string;
   ready?: boolean;
 }
 
@@ -225,7 +227,7 @@ export function resolveTenantSensitiveRows(input: SettingsActorInput): TenantSen
     {
       key: 'quota',
       title: '额度设计',
-      desc: '租户默认额度与每人每天上限（企业后台「助手管理 → 规则与预算」）',
+      desc: '租户默认额度与每人每天上限（企业后台「AI 助手管理 → 规则与预算」）',
       to: '/ai/assistant-admin?tab=rules',
       permission: 'smartdock:assistant:config'
     },
@@ -262,7 +264,7 @@ export function resolveTenantExtraRows(input: SettingsActorInput): TenantExtraRo
     rows.push({
       key: 'caps',
       title: '能力权限（三档开关）',
-      desc: '每项能力「成员可用 / 仅管理员 / 停用」（企业后台「助手管理 → 能力权限」）',
+      desc: '每项能力「成员可用 / 仅管理员 / 停用」（企业后台「AI 助手管理 → 能力权限」）',
       to: '/ai/assistant-admin?tab=caps',
       allowed: true
     });
@@ -308,11 +310,13 @@ export function buildSettingsNav(input: SettingsNavInput): SettingsNavGroup[] {
       { key: 'security', label: '账号与安全', icon: 'lock', scope: 'personal', section: 'security', badge: '个人' },
       {
         key: 'usage-self',
-        label: '用量与成本（本人）',
+        // WS-12 / Q8 方案 1：管理员点开是全员用量并跳出工作台 → 改叫「用量与成本」并标注将在企业后台打开
+        label: c.canUsageTenant ? '用量与成本' : '用量与成本（本人）',
         icon: 'chart',
         scope: 'personal',
         to: '/tenant/ai-usage',
-        badge: '个人'
+        badge: '个人',
+        hint: c.canUsageTenant ? '将在企业后台打开' : undefined
       }
     ]
   };

@@ -24,7 +24,7 @@
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button icon="Search" @click="onSearch">查询</el-button>
+          <el-button icon="Search" @click="onSearch">搜索</el-button>
           <el-button icon="Refresh" @click="reset">重置</el-button>
         </el-form-item>
       </el-form>
@@ -67,7 +67,7 @@
               <p class="ui-empty__hint">
                 {{ hasFilter ? `当前筛选 ${total} 条；全部任务还有 ${totalAll} 条。` : '还没有建过任务，新建一个就能开始分派。' }}
               </p>
-              <el-button v-if="hasFilter" type="primary" plain @click="reset">清空筛选，看全部</el-button>
+              <el-button v-if="hasFilter" type="primary" plain @click="reset">重置筛选，看全部</el-button>
               <el-button v-else v-hasPermi="['smartdock:task:add']" type="primary" @click="openCreate">新建任务</el-button>
             </div>
           </template>
@@ -80,7 +80,7 @@
           <p class="ui-empty__hint">
             {{ hasFilter ? `当前筛选 ${total} 条；全部任务还有 ${totalAll} 条。` : '还没有建过任务，新建一个就能开始分派。' }}
           </p>
-          <el-button v-if="hasFilter" type="primary" plain @click="reset">清空筛选，看全部</el-button>
+          <el-button v-if="hasFilter" type="primary" plain @click="reset">重置筛选，看全部</el-button>
           <el-button v-else v-hasPermi="['smartdock:task:add']" type="primary" @click="openCreate">新建任务</el-button>
         </div>
         <div v-for="row in rows" :key="row.id" class="dcs-mobile-card">

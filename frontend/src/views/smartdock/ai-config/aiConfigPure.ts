@@ -163,6 +163,49 @@ export function vendorNavMetaText(g: Pick<VendorGroup, 'models' | 'keyCount' | '
   return g.keyCount > 0 ? `${modelText} · ${g.keyCount} 把钥匙` : modelText;
 }
 
+/**
+ * 厂商状态文字（Q4-1）：圆点统一中性色后，状态用文字说清——不再靠橙红报警色暗示。
+ * 无钥匙=未设置钥匙；有钥匙但全部还没探测=还没探测过余额；其余（含探测正常/失败明细）写到「已接入」。
+ */
+export function vendorStatusOf(
+  g: Pick<VendorGroup, 'keyRows' | 'hasKeys' | 'accessConfigured'>
+): string {
+  const keys = g.keyRows || [];
+  if (!keys.length) {
+    return g.accessConfigured ? '已接入' : '未设置钥匙';
+  }
+  const probe = summarizeKeyProbes(keys);
+  if (probe.untested === probe.total) return '还没探测过余额';
+  if (probe.failed > 0) return `已接入 · ${probe.text}`;
+  return '已接入';
+}
+
+const ACCESS_COLLAPSE_FIELDS = ['apiKey', 'baseUrl'];
+const ADVANCED_COLLAPSE_FIELDS = [
+  'contextWindow',
+  'maxTokens',
+  'temperature',
+  'timeoutSeconds',
+  'billingMode',
+  'unitPricePerCall',
+  'serviceFeeRate',
+  'balanceQueryEnabled'
+];
+
+/**
+ * 模型弹窗校验失败时，按出错的字段决定要展开哪个折叠区（板 Q3 默认收起两块折叠；
+ * API Key / Base URL 在「接入设置」、上下文/温度/计费在「参数与计费（高级）」，不展开就看不见错误）。
+ */
+export function dialogSectionsToOpenOnInvalid(
+  fields?: Record<string, unknown> | null
+): Array<'access' | 'advanced'> {
+  const names = Object.keys(fields || {});
+  const open: Array<'access' | 'advanced'> = [];
+  if (names.some((name) => ACCESS_COLLAPSE_FIELDS.includes(name))) open.push('access');
+  if (names.some((name) => ADVANCED_COLLAPSE_FIELDS.includes(name))) open.push('advanced');
+  return open;
+}
+
 /** 厂商头/只读摘要的钥匙数文案 */
 export function formatKeyCountSummary(keys: Array<Pick<AiProviderAccessVO, 'enabled'>>): string {
   if (!keys.length) return '还没有钥匙';

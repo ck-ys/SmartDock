@@ -11,7 +11,7 @@
     </OperationsPageHeader>
 
     <el-card shadow="never" class="risk-list-card">
-      <el-form :inline="true" :model="query" class="ui-toolbar filter-form">
+      <el-form :inline="true" :model="query" label-position="top" class="ui-toolbar filter-form">
         <el-form-item label="处置状态">
           <el-select v-model="query.status" clearable placeholder="全部状态" class="filter-w-140">
             <el-option label="生效中" value="ACTIVE" />
@@ -30,7 +30,7 @@
           <el-input v-model="query.userId" clearable placeholder="输入完整ID" class="filter-w-160" @keyup.enter="onSearch" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :icon="Search" @click="onSearch">查询</el-button>
+          <el-button type="primary" :icon="Search" @click="onSearch">搜索</el-button>
           <el-button :icon="RefreshLeft" @click="onReset">重置</el-button>
         </el-form-item>
       </el-form>
@@ -326,6 +326,8 @@ onUnmounted(() => timer && clearInterval(timer));
 }
 
 .filter-form {
+  align-items: flex-end;
+
   :deep(.el-form-item) {
     margin-right: 0;
     margin-bottom: 0;

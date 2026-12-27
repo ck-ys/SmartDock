@@ -16,7 +16,7 @@
           <template #header>
             <div class="panel-head">
               <span>PII 字段清单</span>
-              <span class="muted small">命中键名的值在查询出参里打码；持有「看联系方式」权限者见原文</span>
+              <span class="muted small">命中键名的值在查询结果里打码；持有「看联系方式」权限者见原文</span>
             </div>
           </template>
           <div class="row-between" style="margin-bottom: 10px">
@@ -27,7 +27,7 @@
             <template #empty>
               <div class="ui-empty">
                 <p class="ui-empty__title">还没有 PII 字段规则</p>
-                <p class="ui-empty__hint">新增字段后，命中键名的值会在查询出参里打码</p>
+                <p class="ui-empty__hint">新增字段后，命中键名的值会在查询结果里打码</p>
               </div>
             </template>
             <el-table-column label="键名" prop="fieldKey" min-width="110" />

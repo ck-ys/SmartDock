@@ -99,7 +99,7 @@
         <header class="wallet-card__head">
           <div class="wallet-card__name">
             <span class="wallet-card__tenant">{{ row.tenantName || `租户 ${row.tenantId}` }}</span>
-            <span class="wallet-card__id">{{ row.tenantId }}{{ row.remark ? ` · ${row.remark}` : '' }}</span>
+            <span class="wallet-card__id">{{ row.tenantId }}<template v-if="walletRemarkText(row.remark)"> · {{ walletRemarkText(row.remark) }}</template></span>
           </div>
           <span class="wallet-card__badges">
             <span class="ui-pill" :class="walletStatusPill(row.status)">{{ walletStatusText(row.status).label }}</span>
@@ -217,6 +217,7 @@ import { Plus, Search, Refresh, RefreshLeft, CaretBottom } from '@element-plus/i
 import type { OperationsMetric } from '@/components/OperationsPageHeader/index.vue';
 import { checkPermi } from '@/utils/permission';
 import { LOW_BALANCE, walletStatusPill, walletStatusText } from '@/utils/walletStatus';
+import { walletRemarkText } from '../walletDisplay';
 import {
   listTenantWallet,
   initMainWallet,
@@ -423,12 +424,13 @@ const isLowBalance = (row: TenantWalletVO) => {
 const emitMetrics = () => {
   if (metricsDisposed) return;
   if (!summary.value) {
-    // 汇总取不到时整条 KPI 会消失，看着像页面坏了；保留三格占位写「—」，数字位不撒谎也不让版面塌成一张空卡
+    // 汇总取不到时整条 KPI 会消失，看着像页面坏了；保留四格占位写「—」，数字位不撒谎也不让版面塌成一张空卡
     if (summaryError.value) {
       emit('metrics', [
         { label: '钱包总数', value: '—', hint: '汇总取数失败，点表格上方「刷新」重试', tone: 'danger' },
         { label: '总余额', value: '—', hint: '', tone: 'neutral' },
-        { label: '总冻结', value: '—', hint: '', tone: 'neutral' }
+        { label: '总冻结', value: '—', hint: '', tone: 'neutral' },
+        { label: '低于阈值', value: '—', hint: '', tone: 'neutral' }
       ]);
     }
     return;
@@ -438,8 +440,12 @@ const emitMetrics = () => {
     { label: '钱包总数', value: s.walletCount, hint: '全量口径·不受筛选分页影响', tone: 'primary' },
     { label: '总余额', value: money(s.totalBalance), hint: '全部钱包余额合计', tone: 'success' },
     { label: '总冻结', value: money(s.totalFrozen), hint: '冻结中资金合计', tone: 'warning' },
-    { label: '低于阈值', value: s.belowThreshold, hint: '余额 < 各自低余额阈值', tone: s.belowThreshold > 0 ? 'danger' : 'neutral' },
-    { label: '异常钱包', value: s.abnormal, hint: '冻结/停用状态', tone: s.abnormal > 0 ? 'danger' : 'neutral' }
+    {
+      label: '低于阈值',
+      value: s.belowThreshold,
+      hint: s.abnormal > 0 ? `余额 < 各自低余额阈值 · 异常钱包 ${s.abnormal}` : '余额 < 各自低余额阈值',
+      tone: s.belowThreshold > 0 || s.abnormal > 0 ? 'danger' : 'neutral'
+    }
   ]);
 };
 

@@ -25,15 +25,23 @@ vi.mock('@/store/modules/module', () => ({ useModuleStore: () => mocks.moduleSto
 vi.mock('@/store/modules/deployment', () => ({ useDeploymentStore: () => mocks.deploymentStore }));
 vi.mock('@/store/modules/tagsView', () => ({ useTagsViewStore: () => mocks.tagsViewStore }));
 vi.mock('element-plus/es', () => ({ ElMessage: { error: vi.fn() } }));
+vi.mock('@/utils/theme', () => ({ requestRoutePalette: vi.fn(), syncRoutePalette: vi.fn() }));
 
 import './permission';
 
 type Guard = (to: Record<string, any>, from: Record<string, any>) => unknown;
+type AfterGuard = (to: Record<string, any>, from: Record<string, any>, failure?: unknown) => void;
 
 const registeredGuard = (): Guard => {
   const call = mocks.router.beforeEach.mock.calls.at(-1);
   expect(call).toBeDefined();
   return call![0] as Guard;
+};
+
+const registeredAfterGuard = (): AfterGuard => {
+  const call = mocks.router.afterEach.mock.calls.at(-1);
+  expect(call).toBeDefined();
+  return call![0] as AfterGuard;
 };
 
 /** 已登录、角色已加载时的一次普通导航（不走首屏拉用户信息那条分支） */
@@ -142,5 +150,67 @@ describe('平台转向（2026-12-14）：两个产品一个登录', () => {
     expect(await guard(page('/agent'), {})).toBe(true);
     expect(await guard(page('/agent/modules'), {})).toBe(true);
     expect(await guard(page('/tenant/ai-config'), {})).toBe(true);
+  });
+});
+
+describe('未命中路由：404 与 403 区分（工单5 N-05）', () => {
+  const catchAll = [{ path: '/:pathMatch(.*)*' }];
+
+  it('真不存在的网址：留在原地址走兜底路由渲染 404，不再一律改道 /403', async () => {
+    mocks.getToken.mockReturnValue('token');
+    const guard = registeredGuard();
+    expect(await guard(page('/no-such-page-xyz', { matched: catchAll }), {})).toBe(true);
+    expect(await guard(page('/foo/bar/baz', { matched: catchAll }), {})).toBe(true);
+  });
+
+  it('命中应用已知命名空间/旧地址前缀但当前账号路由表没有：仍进 /403（可能是没权限）', async () => {
+    mocks.getToken.mockReturnValue('token');
+    const guard = registeredGuard();
+    expect(await guard(page('/system/no-such-menu', { matched: catchAll }), {})).toEqual({ path: '/403', replace: true });
+    expect(await guard(page('/ai/assistant-admin', { matched: catchAll }), {})).toEqual({ path: '/403', replace: true });
+    expect(await guard(page('/profile-studio/extra', { matched: catchAll }), {})).toEqual({ path: '/403', replace: true });
+    expect(await guard(page('/workbench', { matched: catchAll }), {})).toEqual({ path: '/403', replace: true });
+  });
+
+  it('模块关闭说明优先于 404/403 判定（关闭模块的旧地址仍落功能未开启页）', async () => {
+    mocks.getToken.mockReturnValue('token');
+    mocks.moduleStore.loaded = true;
+    mocks.moduleStore.isEnabled.mockReturnValue(false);
+    const guard = registeredGuard();
+    expect(await guard(page('/insight/profile', { matched: catchAll }), {})).toEqual({
+      path: '/403',
+      query: { module: 'profile' },
+      replace: true
+    });
+  });
+});
+
+describe('标签页标题跟着页面变（工单5 N-07）', () => {
+  it('afterEach 写 document.title：<页面标题> - SmartDock；取不到页面名回退 SmartDock', () => {
+    const fakeDoc = { title: '' };
+    vi.stubGlobal('document', fakeDoc);
+    try {
+      const after = registeredAfterGuard();
+      after(page('/system/user', { meta: { title: '用户管理' }, fullPath: '/system/user' }), {}, undefined);
+      expect(fakeDoc.title).toBe('用户管理 - SmartDock');
+      after(page('/no-such-page-xyz', { meta: { title: '页面不存在' }, fullPath: '/no-such-page-xyz' }), {}, undefined);
+      expect(fakeDoc.title).toBe('页面不存在 - SmartDock');
+      after(page('/x', { meta: {}, fullPath: '/x' }), {}, undefined);
+      expect(fakeDoc.title).toBe('SmartDock');
+    } finally {
+      vi.stubGlobal('document', undefined);
+    }
+  });
+
+  it('被取消 / 改道的导航（failure 非空）不改标题', () => {
+    const fakeDoc = { title: '保持不变' };
+    vi.stubGlobal('document', fakeDoc);
+    try {
+      const after = registeredAfterGuard();
+      after(page('/system/user', { meta: { title: '用户管理' }, fullPath: '/system/user' }), {}, { type: 4 });
+      expect(fakeDoc.title).toBe('保持不变');
+    } finally {
+      vi.stubGlobal('document', undefined);
+    }
   });
 });

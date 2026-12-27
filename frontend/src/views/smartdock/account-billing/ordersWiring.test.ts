@@ -35,6 +35,10 @@ describe('充值订单页签 · add / confirm 接线', () => {
     expect(ordersTab).toMatch(/async \(row: WalletPaymentOrderVO\) => \{[\s\S]{0,500}\$modal\.confirm\([\s\S]{0,260}confirmWalletPaymentOrder\(row\.orderId\)/);
     expect(ordersTab).toContain('confirmWalletPaymentOrder(row.orderId)');
   });
+  it('当前页越界时夹回末页再读，避免空态与总数并存', () => {
+    expect(ordersTab).toContain('const lastPage = Math.max(1, Math.ceil(total.value / (queryParams.pageSize || 10)));');
+    expect(ordersTab).toMatch(/queryParams\.pageNum > lastPage[\s\S]{0,120}queryParams\.pageNum = lastPage/);
+  });
   it('关闭按钮仍按 smartdock:payment-order:close 显隐', () => {
     expect(ordersTab).toContain("v-hasPermi=\"['smartdock:payment-order:close']\"");
   });

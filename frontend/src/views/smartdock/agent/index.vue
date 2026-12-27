@@ -51,8 +51,8 @@
                   class="ag-card"
                   :class="{ 'is-unavailable': !s.available }"
                   :aria-disabled="!s.available"
-                  :aria-label="s.available ? `用「${s.name}」开个头：${s.desc}` : `「${s.name}」暂不可用：${s.disabledReason}，点击查看详情`"
-                  :title="s.available ? (s.desc ? `${s.name}：${s.desc}` : s.name) : `${s.name}：${s.disabledReason}`"
+                  :aria-label="s.available ? `用「${s.name}」开个头：${homeCardDesc(s)}` : `「${s.name}」暂不可用：${s.disabledReason}，点击查看详情`"
+                  :title="s.available ? (homeCardDesc(s) ? `${s.name}：${homeCardDesc(s)}` : s.name) : `${s.name}：${s.disabledReason}`"
                   @click="pick(s)"
                   @mouseenter="onCardEnter(s)"
                   @mouseleave="onCardLeave(s)"
@@ -61,7 +61,7 @@
                   <span class="ag-card-main">
                     <span class="ag-card-title">{{ s.name }}</span>
                     <span v-if="!s.available" class="ag-card-reason">暂不可用 · {{ s.disabledReason }}</span>
-                    <span v-else-if="s.desc" class="ag-card-desc">{{ s.desc }}</span>
+                    <span v-else-if="homeCardDesc(s)" class="ag-card-desc">{{ homeCardDesc(s) }}</span>
                   </span>
                   <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
                 </button>
@@ -160,7 +160,7 @@ import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
 import { getConversationByThread, getAssistantStatus } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
-import { homeCardView, isOriginalWorkbenchTheme } from './homeCardCopy';
+import { homeCardDesc, homeCardView, isOriginalWorkbenchTheme } from './homeCardCopy';
 import { isAgentNavTarget } from './agentNav';
 import { canConfigureModels, modelGateOf, routeReachable } from './modelGate';
 import NoModelGuide from './NoModelGuide.vue';

@@ -132,6 +132,7 @@
 import { listConfig, getConfig, delConfig, addConfig, updateConfig, refreshCache } from '@/api/system/config';
 import { ConfigForm, ConfigQuery, ConfigVO } from '@/api/system/config/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_yes_no } = toRefs<any>(proxy?.useDict('sys_yes_no'));
@@ -140,6 +141,7 @@ const configList = ref<ConfigVO[]>([]);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref<Array<number | string>>([]);
+const selectedRows = ref<ConfigVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
@@ -209,6 +211,7 @@ const resetQuery = () => {
 /** 多选框选中数据 */
 const handleSelectionChange = (selection: ConfigVO[]) => {
   ids.value = selection.map((item) => item.configId);
+  selectedRows.value = selection;
   single.value = selection.length != 1;
   multiple.value = !selection.length;
 };
@@ -241,7 +244,11 @@ const submitForm = () => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: ConfigVO) => {
   const configIds = row?.configId || ids.value;
-  await proxy?.$modal.confirm('是否确认删除参数编号为"' + configIds + '"的数据项？');
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.configId,
+    name: item.configName
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('参数', targets));
   await delConfig(configIds);
   await getList();
   proxy?.$modal.msgSuccess('删除成功');

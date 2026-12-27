@@ -39,7 +39,7 @@ describe('C6 首页主题响应式来源（C1/C2 契约）', () => {
   });
 
   it('主题判定来自纯函数 homeCardCopy，不在页面里重复硬编码主题串', () => {
-    expect(script).toContain("import { homeCardView, isOriginalWorkbenchTheme } from './homeCardCopy';");
+    expect(script).toContain("import { homeCardDesc, homeCardView, isOriginalWorkbenchTheme } from './homeCardCopy';");
     expect(template).not.toContain("=== 'orig-light'");
     expect(template).not.toContain("=== 'scheme-3'");
   });
@@ -59,7 +59,7 @@ describe('C6 原版分支（orig-light / orig-dark）恢复 df8f7d1d 卡片 DOM 
   it('原版用名称首字字母图标 + s.name + s.desc，不显示中文短句 / 线性图标', () => {
     expect(origTpl).toContain('{{ s.name.slice(0, 1) }}');
     expect(origTpl).toContain('{{ s.name }}');
-    expect(origTpl).toContain('{{ s.desc }}');
+    expect(origTpl).toContain('{{ homeCardDesc(s) }}');
     expect(origTpl).not.toContain('homeCardView');
     expect(origTpl).not.toContain('<IconSpan :name=');
   });

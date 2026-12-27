@@ -60,26 +60,53 @@
         <el-card shadow="hover">
           <template #header>
             <el-row :gutter="10" class="mb8">
-              <el-col :span="1.5">
-                <el-button v-hasPermi="['system:post:add']" type="primary" plain icon="Plus" @click="handleAdd">新增</el-button>
-              </el-col>
-              <el-col :span="1.5">
-                <el-button v-hasPermi="['system:post:edit']" type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()"
-                  >修改</el-button
-                >
-              </el-col>
-              <el-col :span="1.5">
-                <el-button v-hasPermi="['system:post:remove']" type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()">
-                  删除
-                </el-button>
-              </el-col>
-              <el-col :span="1.5">
-                <el-button v-hasPermi="['system:post:export']" type="warning" plain icon="Download" @click="handleExport">导出</el-button>
-              </el-col>
+              <template v-if="!isMobile">
+                <el-col :span="1.5">
+                  <el-button v-hasPermi="['system:post:add']" type="primary" plain icon="Plus" @click="handleAdd">新增</el-button>
+                </el-col>
+                <el-col :span="1.5">
+                  <el-button v-hasPermi="['system:post:edit']" type="success" plain icon="Edit" :disabled="single" @click="handleUpdate()"
+                    >修改</el-button
+                  >
+                </el-col>
+                <el-col :span="1.5">
+                  <el-button v-hasPermi="['system:post:remove']" type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()">
+                    删除
+                  </el-button>
+                </el-col>
+                <el-col :span="1.5">
+                  <el-button v-hasPermi="['system:post:export']" type="warning" plain icon="Download" @click="handleExport">导出</el-button>
+                </el-col>
+              </template>
+              <template v-else>
+                <el-col :span="1.5">
+                  <el-button v-hasPermi="['system:post:add']" type="primary" plain icon="Plus" @click="handleAdd">新增</el-button>
+                </el-col>
+                <el-col :span="1.5">
+                  <el-dropdown trigger="click">
+                    <el-button plain type="info">
+                      更多
+                      <el-icon class="el-icon--right"><arrow-down /></el-icon>
+                    </el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item v-if="checkPermi(['system:post:edit'])" icon="Edit" :disabled="single" @click="handleUpdate()">
+                          修改
+                        </el-dropdown-item>
+                        <el-dropdown-item v-if="checkPermi(['system:post:remove'])" icon="Delete" :disabled="multiple" @click="handleDelete()">
+                          删除
+                        </el-dropdown-item>
+                        <el-dropdown-item v-if="checkPermi(['system:post:export'])" icon="Download" @click="handleExport">导出</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </el-col>
+              </template>
               <right-toolbar v-model:show-search="showSearch" @query-table="getList"></right-toolbar>
             </el-row>
           </template>
-          <div class="dcs-ops-table-wrap">
+          <p class="mobile-scroll-hint">← 左右滑动看更多 →</p>
+      <div class="dcs-ops-table-wrap">
             <el-table v-loading="loading" border class="ui-table" :data="postList" @selection-change="handleSelectionChange">
               <el-table-column type="selection" width="55" align="center" />
               <el-table-column v-if="false" label="岗位编号" align="center" prop="postId" />
@@ -174,14 +201,20 @@ import { listPost, addPost, delPost, getPost, updatePost, deptTreeSelect } from 
 import { PostForm, PostQuery, PostVO } from '@/api/system/post/types';
 import { DeptTreeVO, DeptVO } from '@/api/system/dept/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { checkPermi } from '@/utils/permission';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
+const { width: viewportWidth } = useWindowSize();
+/** 2026-12-27 M390-03：手机档工具条收成一行 +「更多」下拉；1440 桌面照旧平铺 */
+const isMobile = computed(() => Number(viewportWidth.value ?? 1440) <= 992);
 const { sys_normal_disable } = toRefs<any>(proxy?.useDict('sys_normal_disable'));
 
 const postList = ref<PostVO[]>([]);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref<Array<number | string>>([]);
+const selectedRows = ref<PostVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
@@ -302,6 +335,7 @@ const resetQuery = () => {
 /** 多选框选中数据 */
 const handleSelectionChange = (selection: PostVO[]) => {
   ids.value = selection.map((item) => item.postId);
+  selectedRows.value = selection;
   single.value = selection.length != 1;
   multiple.value = !selection.length;
 };
@@ -338,7 +372,11 @@ const submitForm = () => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: PostVO) => {
   const postIds = row?.postId || ids.value;
-  await proxy?.$modal.confirm('是否确认删除岗位编号为"' + postIds + '"的数据项？');
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.postId,
+    name: item.postName
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('岗位', targets));
   await delPost(postIds);
   await getList();
   proxy?.$modal.msgSuccess('删除成功');

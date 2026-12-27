@@ -47,6 +47,8 @@ vi.mock('vue-router', async (importOriginal) => {
 vi.mock('@/layout/index.vue', () => ({ default: { name: 'Layout', render: () => null } }));
 vi.mock('@/views/index.vue', () => ({ default: { name: 'Index', render: () => null } }));
 vi.mock('@/views/smartdock/agent/index.vue', () => ({ default: { name: 'AgentWorkspace', render: () => null } }));
+vi.mock('@/views/error/404.vue', () => ({ default: { name: 'NotFound', render: () => null } }));
+vi.mock('@/views/error/403.vue', () => ({ default: { name: 'Forbidden', render: () => null } }));
 vi.mock('nprogress', () => ({ default: { configure: vi.fn(), start: vi.fn(), done: vi.fn() } }));
 vi.mock('nprogress/nprogress.css', () => ({}));
 vi.mock('@/utils/auth', () => ({ getToken: mocks.getToken }));
@@ -211,6 +213,45 @@ describe('首登被强制改密挡住时的路由守卫（平台转向 2026-12-1
       expect(fake.attrs.has('data-ws-theme')).toBe(false);
       expect(fake.attrs.has('data-palette')).toBe(false);
       expect(fake.classes.has('dark')).toBe(false);
+    } finally {
+      vi.stubGlobal('document', undefined);
+    }
+  });
+});
+
+describe('不存在的网址 vs 没权限（工单5 N-05）', () => {
+  it('真不存在的网址留在原地址走 404 兜底路由，不再改道 /403，并带「页面不存在」标题', async () => {
+    signedInAs([AGENT_PERMISSION]);
+    await router.push('/definitely-not-a-page-xyz');
+    expect(router.currentRoute.value.path).toBe('/definitely-not-a-page-xyz');
+    expect(router.currentRoute.value.matched.some((r) => r.path === '/:pathMatch(.*)*')).toBe(true);
+    expect(router.currentRoute.value.meta.title).toBe('页面不存在');
+  });
+
+  it('命中应用已知命名空间（/system/...）但当前账号路由表没有 → 仍落 /403', async () => {
+    signedInAs([AGENT_PERMISSION]);
+    await router.push('/system/definitely-not-a-menu');
+    expect(router.currentRoute.value.path).toBe('/403');
+  });
+
+  it('旧地址命名空间也算已知（/profile-studio/extra 未命中 → /403）', async () => {
+    signedInAs([AGENT_PERMISSION]);
+    await router.push('/profile-studio/extra');
+    expect(router.currentRoute.value.path).toBe('/403');
+  });
+});
+
+describe('标签页标题跟着页面变（工单5 N-07）', () => {
+  it('真路由 + 真守卫：afterEach 把 document.title 写成 <页面标题> - SmartDock，404 也有标题', async () => {
+    const fake = makeFakeDocument();
+    (fake.doc as Record<string, unknown>).title = '';
+    vi.stubGlobal('document', fake.doc);
+    try {
+      signedInAs([AGENT_PERMISSION]);
+      await router.push('/index');
+      expect((fake.doc as Record<string, unknown>).title).toBe('首页 - SmartDock');
+      await router.push('/definitely-not-a-page-xyz');
+      expect((fake.doc as Record<string, unknown>).title).toBe('页面不存在 - SmartDock');
     } finally {
       vi.stubGlobal('document', undefined);
     }

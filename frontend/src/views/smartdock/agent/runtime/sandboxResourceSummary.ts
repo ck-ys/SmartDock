@@ -2,13 +2,16 @@
  * 设置页「沙箱环境」管理员只读资源摘要（2026-12-17 三张板并行 · Q2-1 / Q5-1 / 07 STEP 3）。
  *
  * - 读取 GET /assistant/runtime/sandbox/config，字段与后端 AssistantSandboxVo.ConfigVo 逐字一致；
- * - 只读展示已返回的核心项：CPU 核数 / 内存 MiB / 磁盘 watchdog 软上限（不编造超时等后端没有的字段）；
+ * - 只读展示已返回的核心项：CPU 核数 / 内存 MiB / 磁盘上限（不编造超时等后端没有的字段）；
  * - 缺核心字段或接口失败统一返回「暂时读不到资源参数」，不套默认值、不阻塞状态卡与试跑；
  * - 仅管理员视图调用（getSandboxConfig 对非平台管理员可能返回 403，非管理员分支不得调用）。
  */
 import type { SandboxConfigVo } from '@/api/smartdock/assistant/runtime';
 
 export const RESOURCE_SUMMARY_UNAVAILABLE = '暂时读不到资源参数';
+
+/** 后端 diskNote 带开发黑话（watchdog / 非硬配额 / issue 号），展示层统一换成人话（WS-07） */
+export const DISK_NOTE_HUMAN = '以上是软上限：容器环境可能另有更严的限制。';
 
 export interface SandboxResourceSummaryItem {
   key: 'cpu' | 'memory' | 'disk';
@@ -67,9 +70,9 @@ export function parseSandboxResourceSummary(raw: unknown): SandboxResourceSummar
     items: [
       { key: 'cpu', label: 'CPU 核数', value: `${cpu} 核` },
       { key: 'memory', label: '内存', value: `${memoryMiB} MiB` },
-      { key: 'disk', label: '磁盘 watchdog 软上限', value: `${diskWatchdogMiB} MiB` }
+      { key: 'disk', label: '磁盘上限', value: `${diskWatchdogMiB} MiB` }
     ],
-    diskNote: typeof cur.diskNote === 'string' ? cur.diskNote.trim() : '',
+    diskNote: typeof cur.diskNote === 'string' && cur.diskNote.trim() ? DISK_NOTE_HUMAN : '',
     appliesToNewOnly: cur.appliesToNewSandboxesOnly === true,
     error: ''
   };

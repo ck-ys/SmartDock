@@ -4,7 +4,7 @@
       <header class="stp-hd">
         <h3>实时监控</h3>
         <span class="stp-note">每 5 秒刷新 · 最近采样 {{ lastSampleText }}</span>
-        <el-button size="small" :loading="metricsLoading && !trialRunning" @click="refreshMetrics(true)">刷新</el-button>
+        <el-button v-if="!hideRefresh" size="small" :loading="metricsLoading && !trialRunning" @click="refreshMetrics(true)">刷新</el-button>
       </header>
       <p v-if="metricsError" class="stp-err" role="alert">
         {{ metricsError }}<template v-if="metrics.length">（保留上次采样值）</template>
@@ -33,7 +33,7 @@
               <dt>磁盘</dt>
               <dd>
                 {{ formatMiB(m.diskUsedMiB) }} / {{ formatMiB(m.diskLimitMiB) }}
-                <span class="stp-tag">软上限 · 非硬配额</span>
+                <span class="stp-tag">软上限</span>
               </dd>
             </div>
             <div>
@@ -102,7 +102,7 @@
       <div class="stp-recent">
         <header class="stp-hd">
           <h4>最近试跑结果</h4>
-          <el-button size="small" text :loading="recentLoading" @click="loadRecent">刷新</el-button>
+          <el-button v-if="!hideRefresh" size="small" text :loading="recentLoading" @click="loadRecent">刷新</el-button>
         </header>
         <p v-if="recentError" class="stp-err" role="alert">{{ recentError }}</p>
         <p v-if="recentLoading && !recent.length && !recentError" class="stp-state">正在读取最近试跑结果…</p>
@@ -166,8 +166,10 @@ const props = withDefaults(
     canTrial?: boolean;
     disabledReason?: string;
     scopeEpoch?: number;
+    /** 嵌入设置页时隐藏卡片内刷新按钮，由页头统一刷新（WS-07） */
+    hideRefresh?: boolean;
   }>(),
-  { canTrial: false, disabledReason: '', scopeEpoch: 0 }
+  { canTrial: false, disabledReason: '', scopeEpoch: 0, hideRefresh: false }
 );
 
 const metrics = ref<SandboxMetricItem[]>([]);
@@ -262,6 +264,12 @@ async function loadRecent() {
     if (alive) recentLoading.value = false;
   }
 }
+
+function refresh() {
+  return Promise.all([refreshMetrics(true), loadRecent()]);
+}
+
+defineExpose({ refresh });
 
 function startTrialPolling() {
   stopTrialPolling();

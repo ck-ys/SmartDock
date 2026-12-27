@@ -2,9 +2,9 @@
   <div class="bcs" aria-label="被挡记录统计">
     <div class="bcs-top">
       <p class="bcs-note">
-        管理台按天、按租户看被挡记录条数；平台超管的「今日」按全部租户汇总，租户管理员只统计本租户。这里只统计条数，不展示需求原文。
+        管理台按天、按租户看被挡记录条数；平台管理员的「今日」按全部租户汇总，租户管理员只统计本租户。这里只统计条数，不展示需求原文。
       </p>
-      <el-button size="small" :loading="loading" @click="load">刷新</el-button>
+      <el-button v-if="!hideRefresh" size="small" :loading="loading" @click="load">刷新</el-button>
     </div>
 
     <div v-if="loading && !stats" class="bcs-state">正在读取被挡记录…</div>
@@ -81,8 +81,10 @@ const props = withDefaults(
   defineProps<{
     days?: number;
     scopeEpoch?: number;
+    /** 嵌入设置页时隐藏卡片内刷新按钮，由页头统一刷新（WS-07）；企业后台默认仍显示 */
+    hideRefresh?: boolean;
   }>(),
-  { days: BLOCKED_STATS_DAYS, scopeEpoch: 0 }
+  { days: BLOCKED_STATS_DAYS, scopeEpoch: 0, hideRefresh: false }
 );
 
 const stats = ref<BlockedCapabilityStatsView | null>(null);
@@ -122,6 +124,8 @@ async function load() {
     if (alive && my === seq) loading.value = false;
   }
 }
+
+defineExpose({ refresh: load });
 
 watch(
   () => [props.days, props.scopeEpoch],

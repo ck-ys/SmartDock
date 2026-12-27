@@ -40,8 +40,8 @@ describe('用户管理 · 筛选一条 + 更多筛选接线', () => {
     expect(popover).toMatch(/label="创建时间"[\s\S]{0,320}v-model="dateRange"/);
   });
 
-  it('弹层「查询 / 重置」复用原 handleQuery / resetQuery，重置清空全部条件回第一页', () => {
-    expect(popover).toMatch(/@click="applyMoreFilters"[^>]*>\s*查询\s*<\/el-button>/);
+  it('弹层「搜索 / 重置」复用原 handleQuery / resetQuery，重置清空全部条件回第一页', () => {
+    expect(popover).toMatch(/@click="applyMoreFilters"[^>]*>\s*搜索\s*<\/el-button>/);
     expect(popover).toMatch(/@click="resetMoreFilters"[^>]*>\s*重置\s*<\/el-button>/);
     const apply = page.slice(page.indexOf('const applyMoreFilters ='), page.indexOf('const resetMoreFilters ='));
     expect(apply).toContain('handleQuery()');

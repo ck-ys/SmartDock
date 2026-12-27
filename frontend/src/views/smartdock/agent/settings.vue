@@ -101,7 +101,8 @@
             :class="{ on: section === it.section && !it.to }"
             @click="onNavClick(it)"
           >
-            {{ it.label }}
+            <span>{{ it.label }}</span>
+            <small v-if="it.hint" class="set-mnav-pitem-hint">{{ it.hint }}</small>
           </button>
         </template>
       </aside>
@@ -135,6 +136,7 @@
               @click="onNavClick(it)"
             >
               <IconSpan :name="it.icon" :size="16" /><span class="set-row-label">{{ it.label }}</span>
+              <span v-if="it.hint" class="set-row-hint">{{ it.hint }}</span>
               <span v-if="it.to" class="set-ext" aria-hidden="true"><IconSpan name="arrow-up-right" :size="14" /></span>
             </button>
           </template>
@@ -155,7 +157,7 @@
               <div class="gen-row gen-row-answer" data-set-row="answer-preference">
                 <div class="gen-main">
                   <b>主助手怎么回答你</b>
-                  <small>写清你喜欢的语气、格式与长度（最多 200 字）；保存后写进主助手提示词，跟着账号走。留空按默认风格。</small>
+                  <small>写清你喜欢的语气、格式与长度（最多 200 字）；改完即生效，写进主助手提示词，跟着账号走。留空按默认风格。</small>
                 </div>
                 <div class="gen-ctl gen-ctl-answer">
                   <el-input
@@ -477,7 +479,7 @@
                   <small>只清当前浏览器里你的个人偏好、草稿、收藏和上次现场；不影响服务端数据，也不影响其他账号。</small>
                 </div>
                 <div class="gen-ctl">
-                  <el-button size="small" data-action="clear-scope-cache" @click="onClearScopeCache">清空…</el-button>
+                  <el-button size="small" type="danger" plain data-action="clear-scope-cache" @click="onClearScopeCache">清空…</el-button>
                 </div>
               </div>
               <div class="gen-row" data-set-row="data-retention">
@@ -508,7 +510,7 @@
         <section v-else-if="section === 'tenant'" class="set-sheet general" aria-label="租户管理" data-set-row="tenant-admin-links">
           <div class="gen-head">
             <h1>租户管理</h1>
-            <p>团队·公司=公司共享层、租户=管理配置层；会话、记忆与偏好仍归本人。平台级部署与环境由 owner / 平台超管管理，敏感配置由管理员管理。</p>
+            <p>团队·公司=公司共享层、租户=管理配置层；会话、记忆与偏好仍归本人。平台级部署与环境由负责人或平台管理员管理，敏感配置由管理员管理。</p>
           </div>
           <div class="gen-scroll">
             <div class="gen-card">
@@ -516,7 +518,7 @@
               <div class="gen-row">
                 <div class="gen-main">
                   <b>部署形态 <span class="scope-tag">平台级</span></b>
-                  <small>当前：{{ deployModeLabel }} · 平台级 · 仅 owner / 平台超管可改</small>
+                  <small>当前：{{ deployModeLabel }} · 平台级 · 仅负责人或平台管理员可改</small>
                 </div>
                 <div class="gen-ctl">
                   <el-button size="small" @click="goSection('deployment')">查看部署形态</el-button>
@@ -540,7 +542,7 @@
                 <div class="gen-ctl">
                   <el-button v-if="link.allowed" size="small" @click="goTenantLink(link.to)">{{ link.action }}</el-button>
                   <span v-else-if="link.key === 'ai' || link.key === 'members'" class="gen-state">由管理员管理</span>
-                  <span v-else class="gen-state">找管理员 / 联系 owner</span>
+                  <span v-else class="gen-state">找管理员</span>
                 </div>
               </div>
               <div v-for="row in tenantSensitiveExtra" :key="row.key" class="gen-row">
@@ -612,12 +614,16 @@
 
         <!-- ============ 智能体七项（Q1-1 / Q7-1 + 2026-12-19 子智能体批 + 2026-12-23 外接知识库批）：子智能体/行为与工具/知识库/沙箱环境/技能/工具/MCP 都是一级分节 ============ -->
         <section v-else-if="section === 'runtime'" class="set-sheet runtime-sheet" aria-label="沙箱环境">
-          <div class="gen-head">
-            <h1>沙箱环境</h1>
-            <p>查看沙箱状态、试跑一次与最近结果；这里管用，总开关与资源参数在企业后台管配。</p>
+          <div class="gen-head runtime-head">
+            <div class="runtime-head__main">
+              <h1>沙箱环境</h1>
+              <p>查看沙箱状态、试跑一次与最近结果；总开关与资源参数请到企业后台配置。</p>
+            </div>
+            <el-button size="small" :loading="runtimeRefreshing" @click="refreshRuntime">刷新</el-button>
           </div>
           <div class="runtime-body" data-set-row="cap-runtime">
             <SettingsSandboxPanel
+              ref="sandboxPanelRef"
               :runtime-access="effectiveRuntimeAccess"
               :degraded="runtimeDegraded"
               :scope-epoch="scopeEpoch"
@@ -885,12 +891,24 @@ const tenantSensitiveExtra = computed(() =>
 const tenantExtraRows = computed(() => resolveTenantExtraRows(actorInput.value));
 const deployModeLabel = computed(() => {
   const mode = deployStore.vo?.mode || deployStore.mode;
-  return mode === 'solo' ? 'Solo' : mode === 'shared' ? 'Shared' : mode === 'org' ? 'Org' : '—';
+  return mode === 'solo' ? '单人部署' : mode === 'shared' ? '团队部署' : mode === 'org' ? '组织部署' : '—';
 });
 
 /* ---------- 作用域状态（顶部三段切换 / 默认落点 / 旧 key 迁移） ---------- */
 const scope = ref<ScopeKey>('personal');
 const scopeEpoch = ref(currentScopeEpoch());
+/** 沙箱环境页头唯一刷新按钮：面板暴露 refreshAll，按钮 loading 跟着 Promise 走 */
+const sandboxPanelRef = ref<{ refreshAll: () => Promise<unknown> } | null>(null);
+const runtimeRefreshing = ref(false);
+async function refreshRuntime() {
+  if (runtimeRefreshing.value) return;
+  runtimeRefreshing.value = true;
+  try {
+    await sandboxPanelRef.value?.refreshAll();
+  } finally {
+    runtimeRefreshing.value = false;
+  }
+}
 const scopeOptions = computed(() => availableScopes(deployStore.mode));
 /** 个人组里的外观/安全保留既有导航文案与图标（旧守卫测试与现有入口共用） */
 const PERSONAL_NAV_LEGACY: Record<string, { key: string; label: string; icon: string; ready: boolean }> = {
@@ -2855,6 +2873,11 @@ onBeforeUnmount(() => {
     align-items: center;
     color: var(--color-foreground-subtlest, var(--app-faint));
   }
+  .set-row-hint {
+    color: var(--color-foreground-subtlest, var(--app-faint));
+    font-size: 12px;
+    white-space: nowrap;
+  }
 }
 .set-navfoot {
   padding: 10px 10px 2px;
@@ -2890,6 +2913,16 @@ onBeforeUnmount(() => {
     line-height: 1.5;
     color: var(--color-foreground-subtle, var(--app-faint));
   }
+}
+.runtime-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.runtime-head__main {
+  min-width: 0;
 }
 .gen-scroll {
   padding: 0 24px 24px;
@@ -3604,6 +3637,12 @@ onBeforeUnmount(() => {
     background: var(--color-selected, var(--app-active));
     color: var(--color-foreground, var(--app-text));
     font-weight: 500;
+  }
+  .set-mnav-pitem-hint {
+    margin-left: 8px;
+    color: var(--color-foreground-subtlest, var(--app-faint));
+    font-size: 12px;
+    font-weight: 400;
   }
   .set-nav {
     display: none;

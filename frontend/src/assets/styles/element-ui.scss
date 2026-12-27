@@ -166,6 +166,32 @@
   box-shadow: var(--app-shadow-md);
 }
 
+/* 2026-12-27 Q4：删除/清空确认框的确认按钮为红字红边（只加在危险确认上，普通确认仍用主色）
+   双写类名提高优先级，压过工作台 zcode 调色板对 .el-button--primary 的亮黑/暗白主按钮规则；
+   同时覆盖 --el-button-* 变量，避免 hover/active 回到主色。 */
+.el-message-box .el-button.sd-msgbox-danger.sd-msgbox-danger {
+  --el-button-text-color: var(--el-color-danger);
+  --el-button-border-color: var(--el-color-danger);
+  --el-button-bg-color: var(--el-color-danger-light-9);
+  --el-button-hover-text-color: #fff;
+  --el-button-hover-bg-color: var(--el-color-danger);
+  --el-button-hover-border-color: var(--el-color-danger);
+  --el-button-active-text-color: #fff;
+  --el-button-active-bg-color: var(--el-color-danger);
+  --el-button-active-border-color: var(--el-color-danger);
+  color: var(--el-color-danger);
+  border-color: var(--el-color-danger);
+  background-color: var(--el-color-danger-light-9);
+}
+
+.el-message-box .el-button.sd-msgbox-danger.sd-msgbox-danger:hover,
+.el-message-box .el-button.sd-msgbox-danger.sd-msgbox-danger:focus,
+.el-message-box .el-button.sd-msgbox-danger.sd-msgbox-danger:active {
+  color: #fff;
+  border-color: var(--el-color-danger);
+  background-color: var(--el-color-danger);
+}
+
 .el-message,
 .el-notification,
 .el-alert {
@@ -290,4 +316,18 @@
   background: transparent;
   border: none;
   border-radius: 0;
+}
+
+/* 2026-12-27 Q5 M390-03 回修：手机档宽表统一给横滑提示（同角色页口径），桌面不显示 */
+.mobile-scroll-hint {
+  display: none;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+@media (max-width: 992px) {
+  .mobile-scroll-hint {
+    display: block;
+  }
 }
