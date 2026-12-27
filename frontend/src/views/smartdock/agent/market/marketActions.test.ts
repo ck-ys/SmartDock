@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MarketItem } from '@/api/smartdock/market';
-import { buildUpdateBar, cardAction, confirmText, emptyHint, filterTab, kindLabel } from './marketActions';
+import { buildUpdateBar, cardAction, confirmText, emptyHint, filterTab, kindLabel, type MarketAction } from './marketActions';
 
 /**
  * 工单 F3 §5：marketActions 纯函数逐条钉住 §3.4 / §3.5 / §3.8 的口径。
@@ -177,14 +177,16 @@ describe('confirmText 确认文案（§3.5，七种都带扩展名）', () => {
     const c = confirmText('install', itemOf({ kind: 'CONNECTOR', name: 'PostgreSQL 连接器' }));
     expect(c.title).toContain('安装连接器「PostgreSQL 连接器」');
     expect(c.title).toContain('停用');
-    expect(c.title).toContain('能力中心 → MCP');
+    expect(c.title).toContain('设置 → MCP');
     expect(c.title).toContain('对所有单位生效');
   });
 
-  it('安装主题：写清工作台固定 ZCode 配色，安装不改变外观', () => {
+  // 2026-12-27 对齐 ZCode 工作包 B（Q3-2）：主题卡不再说「工作台固定 ZCode 配色」（12-26 起已有 5 套主题）
+  it('安装主题：写明主题已统一在设置 → 外观管理，本卡仅保留记录', () => {
     const c = confirmText('install', itemOf({ kind: 'THEME', name: '暖纸主题' }));
-    expect(c.title).toContain('ZCode 配色');
-    expect(c.title).toContain('安装不会改变工作台');
+    expect(c.title).toContain('安装主题「暖纸主题」');
+    expect(c.title).toContain('主题已统一在设置 → 外观管理，本卡仅保留记录');
+    expect(c.title).not.toContain('ZCode 配色');
   });
 
   it('停用 / 启用：停用说明技能会隐藏、记录保留；启用只问一句', () => {
@@ -202,7 +204,7 @@ describe('confirmText 确认文案（§3.5，七种都带扩展名）', () => {
     expect(c.title).toContain('1.0.0 → 1.1.0');
   });
 
-  it('卸载按类型分三种：技能包写移除几个技能且记录保留；连接器写删 MCP 行；主题写固定 ZCode 不变——确认按钮都标红', () => {
+  it('卸载按类型分三种：技能包写移除几个技能且记录保留；连接器写删 MCP 行；主题写已统一到设置——确认按钮都标红', () => {
     const skill = confirmText('uninstall', itemOf({ installed: true, enabled: true }), 3);
     expect(skill.title).toContain('卸载「周报生成」');
     expect(skill.title).toContain('3 个技能');
@@ -216,7 +218,7 @@ describe('confirmText 确认文案（§3.5，七种都带扩展名）', () => {
 
     const theme = confirmText('uninstall', itemOf({ kind: 'THEME', name: '暖纸主题', installed: true, enabled: true }));
     expect(theme.title).toContain('卸载主题「暖纸主题」');
-    expect(theme.title).toContain('仍固定 ZCode 配色');
+    expect(theme.title).toContain('主题已统一在设置 → 外观管理，本卡仅保留记录');
     expect(theme.danger).toBe(true);
   });
 
@@ -236,41 +238,32 @@ describe('F-4 确认文案按类别说话', () => {
     expect(c.title).toContain('对所有单位生效');
   });
 
-  it('停用主题：固定 ZCode 配色，停用不改变外观', () => {
-    const c = confirmText('toggle-off', itemOf({ kind: 'THEME', name: '暖纸主题', installed: true, enabled: true }));
-    expect(c.title).toContain('停用主题「暖纸主题」');
-    expect(c.title).toContain('固定 ZCode 配色');
-    expect(c.title).toContain('停用不会改变外观');
+  // 2026-12-27 工作包 B（Q3-2 / Q4）：主题四个动作都指向「设置 → 外观管理」；连接器指路改「设置 → MCP」（MCP 管理已收进设置分节）
+  it('主题四个动作（安装 / 停用 / 启用 / 卸载）：都写明主题已统一在设置 → 外观管理，不再提固定配色', () => {
+    const theme = (installed: boolean, enabled: boolean) => itemOf({ kind: 'THEME', name: '暖纸主题', installed, enabled });
+    const cases: Array<[MarketAction, string]> = [
+      ['install', '安装主题「暖纸主题」'],
+      ['toggle-off', '停用主题「暖纸主题」'],
+      ['toggle-on', '启用主题「暖纸主题」'],
+      ['uninstall', '卸载主题「暖纸主题」']
+    ];
+    for (const [action, head] of cases) {
+      const c = confirmText(action, theme(true, action !== 'toggle-on'));
+      expect(c.title, action).toContain(head);
+      expect(c.title, action).toContain('主题已统一在设置 → 外观管理，本卡仅保留记录');
+      expect(c.title, action).not.toContain('ZCode 配色');
+    }
+    expect(confirmText('uninstall', theme(true, true)).danger).toBe(true);
+    expect(confirmText('toggle-off', theme(true, true)).danger).toBeUndefined();
   });
 
-  it('启用连接器：挂进助手工具面、对所有单位生效、先到能力中心 MCP 配好', () => {
+  it('启用连接器：挂进助手工具面、对所有单位生效、先到设置 MCP 配好', () => {
     const c = confirmText('toggle-on', itemOf({ kind: 'CONNECTOR', name: 'PostgreSQL 连接器', installed: true, enabled: false }));
     expect(c.title).toContain('启用连接器「PostgreSQL 连接器」');
     expect(c.title).toContain('工具面');
     expect(c.title).toContain('对所有单位生效');
-    expect(c.title).toContain('能力中心 → MCP');
-  });
-
-  it('启用主题：固定 ZCode 配色，启用不改变外观', () => {
-    const c = confirmText('toggle-on', itemOf({ kind: 'THEME', name: '暖纸主题', installed: true, enabled: false }));
-    expect(c.title).toContain('启用主题「暖纸主题」');
-    expect(c.title).toContain('固定 ZCode 配色');
-    expect(c.title).toContain('启用不会改变外观');
-  });
-
-  it('安装主题：点明工作台固定 ZCode 配色，企业后台和登录页不变', () => {
-    const c = confirmText('install', itemOf({ kind: 'THEME', name: '暖纸主题' }));
-    expect(c.title).toContain('工作台');
-    expect(c.title).toContain('ZCode 配色');
-    expect(c.title).toContain('企业后台和登录页');
-  });
-
-  it('卸载主题：固定 ZCode 配色不变，只移除扩展记录', () => {
-    const c = confirmText('uninstall', itemOf({ kind: 'THEME', name: '暖纸主题', installed: true, enabled: true }));
-    expect(c.title).toContain('卸载主题「暖纸主题」');
-    expect(c.title).toContain('固定 ZCode 配色');
-    expect(c.title).toContain('移除这条主题扩展记录');
-    expect(c.danger).toBe(true);
+    expect(c.title).toContain('设置 → MCP');
+    expect(c.title).not.toContain('能力中心 → MCP');
   });
 
   it('更新连接器：只更新版本记录，地址和钥匙保持不变', () => {

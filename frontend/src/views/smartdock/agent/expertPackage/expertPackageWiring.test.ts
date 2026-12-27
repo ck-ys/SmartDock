@@ -275,14 +275,15 @@ describe('专家来源标签接线（来自专家包 · vX）', () => {
     expect(src).toContain("if (e.sourceKind === 'package') return '专家包';");
   });
 
-  it('纯函数行为：专家包版本 / 无版本 / 旧来源不变', () => {
+  // 2026-12-27 工作包 B（Q3-4）：手工专家的来源小字去作用域词「同租户共享」→「自建」（与来源筛选同词）
+  it('纯函数行为：专家包版本 / 无版本 / 其余来源', () => {
     expect(expertPackageSourceLabel({ sourceKind: 'package', builtin: false, packageVersion: '1.0.0' })).toBe('来自专家包 · v1.0.0');
     expect(expertPackageSourceLabel({ sourceKind: 'package', builtin: false, packageVersion: 'v2.0' })).toBe('来自专家包 · v2.0');
     expect(expertPackageSourceLabel({ sourceKind: 'package', builtin: false, packageVersion: null })).toBe('来自专家包');
     expect(expertPackageSourceLabel({ sourceKind: 'manual', builtin: false, packageVersion: '1.0.0' })).toBe('');
     expect(expertSourceLabel({ sourceKind: 'package', builtin: false, packageVersion: '1.0.0' })).toBe('来自专家包 · v1.0.0');
     expect(expertSourceLabel({ sourceKind: 'builtin', builtin: true })).toBe('预置专家');
-    expect(expertSourceLabel({ sourceKind: 'manual', builtin: false })).toBe('同租户共享');
+    expect(expertSourceLabel({ sourceKind: 'manual', builtin: false })).toBe('自建');
     expect(expertTypeLabel({ sourceKind: 'package', builtin: false })).toBe('专家包');
     expect(expertTypeLabel({ sourceKind: 'builtin', builtin: true })).toBe('预置专家');
     expect(expertTypeLabel({ sourceKind: 'manual', builtin: false })).toBe('自建');

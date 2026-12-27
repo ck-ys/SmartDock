@@ -1,9 +1,9 @@
 /**
  * 设置旧地址兼容重定向（Q4-1 / 2026-12-18 大批次 2 Q8-1）。
  *
- * - `/agent/caps?s=skills|tools|mcp` → `/agent/settings?s=<分节>`（保留非敏感附加参数，如 `skill`）；
+ * - `/agent/caps?s=skills|tools|mcp|knowledge` → `/agent/settings?s=<分节>`（保留非敏感附加参数，如 `skill`）；
  * - `/agent/caps?s=automation` → `/agent/automation`（原行为不变）；
- * - `/agent/caps` 其它分节 / 空值不拦截（旧能力中心独立页原样承接）；
+ * - `/agent/caps` 其它分节 / 空值不拦截（能力中心独立页 / 工作台概览页承接）；
  * - `/agent/deployment` 保持独立页，不拦截。
  * 敏感参数（token / password / secret / cookie 等）一律丢弃，不带到新地址。
  */
@@ -12,7 +12,7 @@ export interface SettingsRedirectTarget {
   query?: Record<string, string>;
 }
 
-const CAPS_SETTINGS_SECTIONS = new Set(['skills', 'tools', 'mcp']);
+const CAPS_SETTINGS_SECTIONS = new Set(['skills', 'tools', 'mcp', 'knowledge']);
 
 const SENSITIVE_QUERY_KEYS = new Set([
   'token',

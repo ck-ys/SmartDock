@@ -229,7 +229,7 @@ describe('专家卡片 · 专家包标签与来源小字（2026-12-23 工单 C �
     }
   });
 
-  it('预置 / 手工专家现有标签不变：无「专家包」标签，小字仍为 分类 · 来源', async () => {
+  it('预置 / 手工专家现有标签不变：无「专家包」标签，小字仍为 分类 · 来源（手工 = 自建）', async () => {
     const builtinRoot = await mount({ expert: SHARED });
     expect(builtinRoot.querySelector('.ex-tag-pkg')).toBeNull();
     expect(builtinRoot.querySelector('.ex-tag-ok')).toBeNull();
@@ -241,7 +241,8 @@ describe('专家卡片 · 专家包标签与来源小字（2026-12-23 工单 C �
       expert: { ...SHARED, sourceKind: 'manual', builtin: false, publishStatus: 'draft' }
     });
     expect(manualRoot.querySelector('.ex-tag-pkg')).toBeNull();
-    expect(manualRoot.querySelector('.ex-meta')?.textContent?.trim() ?? '').toBe('法务合规 · 同租户共享');
+    // 2026-12-27 工作包 B（Q3-4）：来源小字去作用域词
+    expect(manualRoot.querySelector('.ex-meta')?.textContent?.trim() ?? '').toBe('法务合规 · 自建');
   });
 });
 
@@ -257,7 +258,8 @@ describe('专家卡片 · 方案三列表视图（2026-12-26 C7）', () => {
     expect(card.querySelector('.ex-meta')?.textContent?.trim()).toBe('法务合规 · 预置专家');
     expect(card.querySelector('.ex-desc')?.textContent ?? '').toContain('逐条审合同条款');
     expect(card.querySelectorAll('.ex-tag').length).toBe(2);
-    expect(card.querySelector('.ex-status')?.textContent ?? '').toContain('已启用 · 同租户可用');
+    // 2026-12-27 工作包 B（Q3-4）：页脚只留「已启用」
+    expect(card.querySelector('.ex-status')?.textContent ?? '').toBe('已启用');
     const btn = card.querySelector('.ex-call') as HTMLButtonElement;
     expect(btn).not.toBeNull();
     btn.click();

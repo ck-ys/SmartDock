@@ -7,7 +7,7 @@ import { legacySettingsRedirect } from './settingsRedirects';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 describe('设置旧地址兼容重定向（2026-12-18 大批次 2 Q8-1）', () => {
-  it('/agent/caps?s=skills|tools|mcp 重定向到设置页对应分节，并保留非敏感附加参数', () => {
+  it('/agent/caps?s=skills|tools|mcp|knowledge 重定向到设置页对应分节，并保留非敏感附加参数', () => {
     expect(legacySettingsRedirect('/agent/caps', { s: 'skills' })).toEqual({
       path: '/agent/settings',
       query: { s: 'skills' }
@@ -19,6 +19,10 @@ describe('设置旧地址兼容重定向（2026-12-18 大批次 2 Q8-1）', () =
     expect(legacySettingsRedirect('/agent/caps', { s: 'mcp' })).toEqual({
       path: '/agent/settings',
       query: { s: 'mcp' }
+    });
+    expect(legacySettingsRedirect('/agent/caps', { s: 'knowledge' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'knowledge' }
     });
     expect(legacySettingsRedirect('/agent/caps', { s: 'skills', skill: 'sk-1' })).toEqual({
       path: '/agent/settings',
