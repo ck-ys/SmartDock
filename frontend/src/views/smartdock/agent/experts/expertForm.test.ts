@@ -134,7 +134,7 @@ describe('ExpertForm · 校验', () => {
     const root = await mount();
     click(root, '.ef-save');
     await flush();
-    expect(root.querySelector('.ef-err[data-field="name"]')?.textContent ?? '').toContain('请填写名称');
+    expect(root.querySelector('.ef-err[data-field="name"]')?.textContent ?? '').toContain('请先填写名称，再保存');
     expect(root.querySelector('.ef-err[data-field="systemPrompt"]')?.textContent ?? '').toContain('请填写人设');
     expect(api.createExpert).not.toHaveBeenCalled();
     expect(api.updateExpert).not.toHaveBeenCalled();
@@ -175,6 +175,42 @@ describe('ExpertForm · 校验', () => {
     await flush();
     expect(root.querySelectorAll('.ef-tag').length).toBe(6);
     expect(errorsText(root)).toContain('标签最多 6 个');
+  });
+
+  it('四段模板：点「填入四段模板」写进四行并显示已填提示；已有原稿时追加在后不覆盖', async () => {
+    const root = await mount();
+    const ta = input(root, '[data-field="systemPrompt"]') as HTMLTextAreaElement;
+    click(root, '.ef-tpl-fill');
+    await flush();
+    expect(ta.value.split('\n')).toHaveLength(4);
+    expect(ta.value).toContain('你是……');
+    expect(ta.value).toContain('输出：……');
+    expect(root.querySelector('.ef-tpl-note')?.textContent ?? '').toContain('已按四段模板填入');
+
+    setValue(ta, '我的人设原稿');
+    await flush();
+    click(root, '.ef-tpl-fill');
+    await flush();
+    expect(ta.value.startsWith('我的人设原稿\n\n')).toBe(true);
+    expect(ta.value.split('\n')).toHaveLength(6);
+    expect(ta.value.match(/你是……/g)).toHaveLength(1);
+  });
+
+  it('校验失败把焦点送回第一个出错输入框：名称为空聚焦名称框；标签超限聚焦标签输入框（data-field=tagInput）', async () => {
+    const root = await mount();
+    click(root, '.ef-save');
+    await flush();
+    expect(document.activeElement).toBe(input(root, '[data-field="name"]'));
+    app?.unmount();
+    host?.remove();
+
+    // 前序字段都合规、只有标签超限：错误提示挂在 data-field=tags，焦点必须落到 tagInput
+    // （详情回填会按最多 6 个截断，所以用超长标签触发 errors.tags）
+    const tagged = await mount({ detail: { ...SHARED_DETAIL, tags: ['正常标签', '这是一个超过十二个字的标签'] } });
+    click(tagged, '.ef-save');
+    await flush();
+    expect(tagged.querySelector('.ef-err[data-field="tags"]')?.textContent ?? '').toContain('每个标签最多 12 个字');
+    expect(document.activeElement).toBe(input(tagged, '[data-field="tagInput"]'));
   });
 });
 
@@ -741,7 +777,7 @@ describe('ExpertForm · 知识来源（2026-12-23 二期之二 Q3-1 / Q6-1）', 
     });
   });
 
-  it('启用但未选库 / 参数越界：前端校验逐字段红字提示，不发请求', async () => {
+  it('启用但未选库 / 参数越界：前端校验逐字段红字提示并把焦点送回第一个知识库复选框，不发请求', async () => {
     const root = await mount();
     setValue(input(root, '[data-field="name"]'), '制度问答');
     setValue(input(root, '[data-field="systemPrompt"]'), '你是制度问答专家');
@@ -754,6 +790,8 @@ describe('ExpertForm · 知识来源（2026-12-23 二期之二 Q3-1 / Q6-1）', 
     expect(root.querySelector('.ef-err[data-field="kbIds"]')?.textContent ?? '').toBe('请至少选择一个知识库');
     expect(root.querySelector('.ef-err[data-field="kbTopK"]')?.textContent ?? '').toContain('1–10');
     expect(root.querySelector('.ef-err[data-field="kbScoreThreshold"]')?.textContent ?? '').toContain('0 到 1');
+    // 2026-12-26 活体审查 P2：kbIds 校验失败时 focusFirstError 必须找到知识库复选框（此前无 data-field 丢到保存钮）
+    expect(document.activeElement).toBe(root.querySelector('.ef-kb-check input'));
     expect(api.createExpert).not.toHaveBeenCalled();
 
     setValue(input(root, '[data-field="kbTopK"]'), '0');

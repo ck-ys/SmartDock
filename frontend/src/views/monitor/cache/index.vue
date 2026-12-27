@@ -1,5 +1,6 @@
 <template>
-  <div class="p-2">
+  <div class="dcs-ops-page">
+    <OperationsPageHeader title="缓存监控" subtitle="缓存状态与清理" />
     <el-row :gutter="10">
       <el-col :span="24" class="card-box">
         <el-card shadow="hover">
@@ -138,6 +139,7 @@ import { getCache } from '@/api/monitor/cache';
 import * as echarts from 'echarts';
 import { CacheVO } from '@/api/monitor/cache/types';
 import { useChartTokens } from '@/utils/chart-theme';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 const cache = ref<Partial<CacheVO>>({});
 const commandstats = ref();

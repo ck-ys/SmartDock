@@ -18,7 +18,7 @@ function fnBody(source: string, start: string, end: string): string {
   return source.slice(from, to);
 }
 
-describe('设置页左栏两组（个人 / 智能体，2026-12-17 三张板并行 Q1-1 / Q7-1）', () => {
+describe('设置页左栏分组（2026-12-17 Q1-1/Q7-1；2026-12-26 Q4-1 恢复「工作区 → 模型设置」为个人/工作区/智能体三组）', () => {
   const settings = read('src/views/smartdock/agent/settings.vue');
 
   it('顶部不再有三段作用域切换或作用域后缀；只留一个轻量进入企业后台按钮', () => {
@@ -35,7 +35,7 @@ describe('设置页左栏两组（个人 / 智能体，2026-12-17 三张板并�
     expect(template).toContain('进入企业后台');
   });
 
-  it('左栏分「个人 / 智能体」两组，不渲染作用域徽标；旧管理入口不再渲染在设置页', () => {
+  it('左栏经 buildSettingsNavGroups 渲染分组（Q4-1 三组），不渲染作用域徽标；旧管理入口不再渲染在设置页', () => {
     expect(settings).toContain('const navGroups = computed<SettingsNavGroupView[]>');
     expect(settings).toContain('buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })');
     const template = settings.slice(0, settings.indexOf('</main>'));
@@ -47,17 +47,17 @@ describe('设置页左栏两组（个人 / 智能体，2026-12-17 三张板并�
     expect(template).not.toContain('it.badge');
     expect(settings).not.toContain('.set-row-badge');
     expect(template).not.toContain('v-for="it in navItems"');
-    // 旧管理分节（部署形态 / 模型 / 租户 / 审计）不进入左栏，也不从部署形态拉回设置壳
+    // 旧管理分节 deployment 不进左栏（model 已于 Q4-1 经工作区组恢复）
     expect(settings).not.toContain("section: 'deployment'");
     expect(settings).not.toContain("to: '/agent/deployment'");
   });
 
-  it('搜索覆盖个人四项 + 智能体六项，旧管理分节不进设置搜索', () => {
+  it('搜索覆盖个人项 + 模型设置（Q4-1 恢复）+ 智能体项，deployment/tenant/audit 不进设置搜索', () => {
     const visible = fnBody(settings, 'const VISIBLE_SEARCH_SECTIONS = new Set([', ']);');
-    for (const key of ['general', 'appearance', 'memory', 'security', 'runtime', 'skills', 'tools', 'mcp']) {
+    for (const key of ['general', 'model', 'appearance', 'memory', 'security', 'runtime', 'skills', 'tools', 'mcp']) {
       expect(visible).toContain(`'${key}'`);
     }
-    for (const key of ['deployment', 'model', 'tenant', 'audit']) {
+    for (const key of ['deployment', 'tenant', 'audit']) {
       expect(visible).not.toContain(`'${key}'`);
     }
     expect(settings).toContain('}).filter((r) => VISIBLE_SEARCH_SECTIONS.has(r.section))');
@@ -101,12 +101,12 @@ describe('设置页左栏两组（个人 / 智能体，2026-12-17 三张板并�
 describe('个人设置分节与回退后的独立路由', () => {
   const settings = read('src/views/smartdock/agent/settings.vue');
 
-  it('个人页保留常规 / 外观 / 记忆 / 账号与安全；路由只接受个人四项与智能体六项，其余旧地址落「常规」', () => {
+  it('个人页保留常规 / 外观 / 记忆 / 账号与安全；路由接受个人项 + 模型（Q4-1）+ 智能体项，其余旧地址落「常规」', () => {
     expect(settings).toContain('<MemoryPage />');
     expect(settings).toContain('<ResetPwd embedded @close="pwdOpen = false" />');
     expect(settings).toContain('data-set-row="theme-mode"');
     expect(settings).toContain('data-set-row="data-retention"');
-    // 路由同步只接受个人四项 + 智能体六项（resolveSettingsRouteSection），旧管理分节/未知值一律落「常规」
+    // 路由同步经 resolveSettingsRouteSection（含 Q4-1 恢复的 model），其余旧管理分节/未知值落「常规」
     expect(settings).toContain('const next = resolveSettingsRouteSection(rawS)');
     expect(settings).toContain("scope.value = 'personal'");
   });
@@ -124,6 +124,19 @@ describe('个人设置分节与回退后的独立路由', () => {
   it('设置页不再保留未用的 SECTION_KEYS 常量（类型别名供模型接线守卫保留）', () => {
     expect(settings).not.toContain('const SECTION_KEYS');
     expect(settings).toContain("type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant'");
+  });
+
+  it('Q4-1：model 分节直接挂载 ModelSettingsPanel（不按 canManageModels 隐藏），移除「由管理员管理」假占位', () => {
+    const modelSection = fnBody(settings, `<section v-else-if="section === 'model'"`, `<!-- ============ 租户管理`);
+    expect(modelSection).toContain('data-set-row="model-settings"');
+    expect(modelSection).toContain('<h1>模型设置</h1>');
+    expect(modelSection).toContain('<ModelSettingsPanel :tenant-id="identity.tenantId" />');
+    expect(modelSection).not.toContain('v-if="canManageModels"');
+    expect(modelSection).not.toContain('由管理员管理');
+    expect(modelSection).toContain("canManageModels ? '维护可用模型与厂商配置。'");
+    expect(modelSection).toContain('查看当前可用模型；需要调整请联系管理员。');
+    expect(settings).not.toContain("if (key === 'model' && !canManageModels.value) return false;");
+    expect(settings).toContain('进入企业后台');
   });
 });
 

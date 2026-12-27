@@ -107,10 +107,10 @@
 
         <!-- 三态：骨架（封面 6 + 卡片 15）/ 失败 / 空 -->
         <template v-if="loading && !loaded">
-          <div class="ex-covers" aria-hidden="true">
+          <div v-if="showCovers" class="ex-covers" aria-hidden="true">
             <div v-for="i in 6" :key="'sc' + i" class="ex-skeleton-cover" />
           </div>
-          <div class="ex-grid" aria-label="正在读取专家列表">
+          <div class="ex-grid" :class="{ 'is-list': isList }" aria-label="正在读取专家列表">
             <!-- 卡片骨架照示意图 hy-loading：头像块 + 两行短线条 + 两行长线条 + 两个标签块 + 一行状态（原来是空灰块） -->
             <div v-for="i in 15" :key="'sk' + i" class="ex-skeleton-card" aria-hidden="true">
               <div class="ex-sk-head">
@@ -143,7 +143,7 @@
         </div>
 
         <template v-else>
-          <section v-if="covers.length" class="ex-covers" aria-label="按分类筛选">
+          <section v-if="showCovers && covers.length" class="ex-covers" aria-label="按分类筛选">
             <button
               v-for="c in covers"
               :key="c.category"
@@ -171,12 +171,13 @@
             <button class="ex-btn ex-clear" type="button" @click="clearFilters">清除筛选</button>
           </div>
 
-          <div v-else class="ex-grid">
+          <div v-else class="ex-grid" :class="{ 'is-list': isList }">
             <ExpertCard
               v-for="it in filtered"
               :key="it.id"
               :expert="it"
               :can-manage="canManage"
+              :list="isList"
               :selectable="bulkMode !== null"
               :selected="bulkSelected.includes(it.id)"
               :select-disabled="!bulkEligible(it)"
@@ -218,7 +219,7 @@
 /**
  * 专家页 /agent/experts（2026-12-21 工单 C；2026-12-22 工单 D 扩展）：
  * 两个页内页签：「专家中心」恒有；「我的专家」带数量徽标，仅 subagent:edit 或超管可见。
- * 专家中心：同租户可用专家列表 + 分类封面 + 搜索（300ms 防抖，前端过滤）+ 来源 / 分类 / 状态筛选 + 批量启停 + 悬停召唤；
+ * 专家中心：同租户可用专家列表（卡片墙）+ 搜索（300ms 防抖，前端过滤）+ 来源 / 分类 / 状态筛选 + 批量启停 + 卡片页脚召唤；
  * 草稿 / 待审核 / 已驳回只在「我的专家」；管理员额外看到已停用（灰显、无召唤按钮），成员看不到已停用。
  * 权限口径：超管（*:*:*）或 smartdock:assistant:use；管理入口用 smartdock:assistant:subagent:edit。
  * 无 smartdock:assistant:use（且非超管）不渲染，跳 /403（与扩展市场页面同口径）。
@@ -227,7 +228,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import { useSettingsStore } from '@/store/modules/settings';
 import { useUserStore } from '@/store/modules/user';
+import { normalizeWorkbenchTheme } from '@/utils/theme';
 import {
   batchToggleExperts,
   canManageExperts,
@@ -260,6 +263,13 @@ type BulkMode = 'disable' | 'enable';
 const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
+const settingsStore = useSettingsStore();
+
+/** 工作台主题（C7）：原版浅 / 原版深 / 方案一显示分类封面；方案二无封面纸墨三列；方案三冷白列表 */
+// 与首页同一口径：非法 / 缺失值先归一化到 orig-light，避免首页按原版、专家页按方案二分支
+const wsTheme = computed(() => normalizeWorkbenchTheme(settingsStore.workbenchTheme));
+const showCovers = computed(() => ['orig-light', 'orig-dark', 'scheme-1'].includes(wsTheme.value));
+const isList = computed(() => wsTheme.value === 'scheme-3');
 
 const perms = computed<string[]>(() => userStore.permissions || []);
 const allowed = computed(() => canUseExperts(perms.value));
@@ -362,7 +372,7 @@ const headHint = computed(() => {
   if (activeTab.value === 'teams') {
     return '把常用专家组成一个专家团：选 1 位主理人、最多配 4 位成员；开团后主理人拆任务、成员并行执行、主理人汇总';
   }
-  return canManage.value ? '点卡片看详情，悬停卡片可直接召唤' : '点卡片看详情，悬停卡片可直接使用';
+  return canManage.value ? '点卡片看详情，卡片页脚可直接召唤' : '点卡片看详情，卡片页脚可直接使用';
 });
 
 /** 数量行：读完之前不写「0 位」这种假数字——读取中写「正在加载专家…」（同示意图 hy-loading），失败时整行不出 */
@@ -392,6 +402,11 @@ const covers = computed<CategoryCover[]>(() => {
   }));
 });
 
+/** 点分类封面切换筛选：再点同一个取消（与分类下拉共用 cat） */
+function toggleCategory(c: string) {
+  cat.value = cat.value === c ? '' : c;
+}
+
 const filterEmptyText = computed(() => {
   const kw = q.value.trim();
   if (kw) {
@@ -402,10 +417,6 @@ const filterEmptyText = computed(() => {
   }
   return '没有符合筛选条件的专家';
 });
-
-function toggleCategory(c: string) {
-  cat.value = cat.value === c ? '' : c;
-}
 
 function clearFilters() {
   if (qTimer) {
@@ -833,7 +844,8 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 
-/* 分类封面：每行最多 6 个；390 两列 */
+/* 分类封面（2026-12-26 C7，恢复自 df8f7d1d）：原版 / 原版深 / 方案一显示；手机档隐藏（分类筛选仍在下拉里）。
+   原版用原分类配色；方案一用降饱和柔和色（color-mix 混入卡面色，不写字面色值）。 */
 .ex-covers {
   margin-top: 14px;
   display: grid;
@@ -896,6 +908,23 @@ onBeforeUnmount(() => {
     box-shadow: inset 0 0 0 1px var(--text);
   }
 }
+html[data-ws-theme='scheme-1'] .ex-cover {
+  &:nth-child(6n + 1) {
+    background: color-mix(in srgb, var(--el-color-primary-light-9) 45%, var(--app-surface));
+  }
+  &:nth-child(6n + 2) {
+    background: color-mix(in srgb, var(--color-ask-surface) 45%, var(--app-surface));
+  }
+  &:nth-child(6n + 3) {
+    background: color-mix(in srgb, var(--el-color-success-light-9) 45%, var(--app-surface));
+  }
+  &:nth-child(6n + 4) {
+    background: color-mix(in srgb, var(--el-color-warning-light-9) 45%, var(--app-surface));
+  }
+  &:nth-child(6n + 5) {
+    background: color-mix(in srgb, var(--el-color-danger-light-9) 45%, var(--app-surface));
+  }
+}
 .ex-cover-hd {
   display: flex;
   align-items: center;
@@ -929,8 +958,14 @@ onBeforeUnmount(() => {
   color: var(--mut);
   font-size: 12px;
 }
+.ex-skeleton-cover {
+  height: 92px;
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--dcs-radius-lg);
+  background: var(--well);
+}
 
-/* 卡片墙：≥1280 五列、≥960 三列、否则两列 */
+/* 卡片墙：方案一 / 方案二 ≥768 三列、否则两列；方案三改单列列表（见 .ex-grid.is-list） */
 .ex-grid {
   margin-top: 14px;
   display: grid;
@@ -938,23 +973,55 @@ onBeforeUnmount(() => {
   gap: 10px;
   align-items: stretch;
 }
-@media (min-width: 960px) {
+@media (min-width: 768px) {
   .ex-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+/* 原版 · 浅色 / 深色：恢复改版前（df8f7d1d）的断点——768–959 仍两列、≥960 三列、≥1280 五列 */
+@media (min-width: 768px) and (max-width: 959px) {
+  html[data-ws-theme='orig-light'] .ex-grid,
+  html[data-ws-theme='orig-dark'] .ex-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 960px) {
+  html[data-ws-theme='orig-light'] .ex-grid,
+  html[data-ws-theme='orig-dark'] .ex-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 @media (min-width: 1280px) {
-  .ex-grid {
+  html[data-ws-theme='orig-light'] .ex-grid,
+  html[data-ws-theme='orig-dark'] .ex-grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
-.ex-skeleton-cover {
-  height: 92px;
-  border: 1px solid var(--bd-soft);
+/* 方案三 · 冷白极简：一行一位专家（单列容器 + 行间细线），卡片横排在 ExpertCard 里 */
+.ex-grid.is-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border: 1px solid var(--bd);
   border-radius: var(--dcs-radius-lg);
-  background: var(--well);
+  background: var(--panel);
+  overflow: hidden;
 }
+/* 2026-12-26 第三轮审查 P2-3：列表容器 overflow: hidden 会裁掉卡片 outline 2px + offset 2px 外扩的 4px
+   （左右两侧与首末行上下）；列表卡片改画内缩焦点框（outline-offset: -2px），四边都落在容器可见区域内 */
+.ex-grid.is-list .ex-card:focus-visible {
+  outline-offset: -2px;
+}
+.ex-grid.is-list .ex-skeleton-card {
+  height: auto;
+  border: 0;
+  border-radius: unset;
+  border-bottom: 1px solid var(--bd-soft);
+}
+.ex-grid.is-list .ex-skeleton-card:last-child {
+  border-bottom: 0;
+}
+
 .ex-skeleton-card {
   display: flex;
   flex-direction: column;
@@ -1036,7 +1103,7 @@ onBeforeUnmount(() => {
     }
   }
   /* 手机档照模拟图收紧（2026-12-22 真机：原来首屏一张卡片都看不到）：
-     标题 + 搜索 + 新建同一行；不出说明文字与分类封面（分类筛选还在）；三个筛选一行；卡片直接进首屏。
+     标题 + 搜索 + 新建同一行；不出说明文字；三个筛选一行；卡片直接进首屏。
      页签 / 数量 / 批量入口保留——计划矩阵要求手机档也能进「我的专家 / 表单 / 审核 / 批量」 */
   .ex-head {
     flex-direction: row;
@@ -1071,6 +1138,7 @@ onBeforeUnmount(() => {
   .ex-toolbar {
     margin-top: 10px;
   }
+  /* 原版规则：手机档隐藏分类封面（分类筛选仍走下拉），卡片直接进首屏；方案三列表卡片在 ExpertCard 内改纵向堆叠 */
   .ex-covers {
     display: none;
   }
@@ -1099,9 +1167,6 @@ onBeforeUnmount(() => {
   .ex-btn,
   .ex-bulk-item {
     min-height: 44px;
-  }
-  .ex-cover {
-    min-height: 88px;
   }
 }
 </style>

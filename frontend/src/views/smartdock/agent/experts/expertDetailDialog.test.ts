@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApp, h, nextTick } from 'vue';
+import { createApp, h, nextTick, reactive } from 'vue';
 import type { App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import type { ExpertDetailVo } from '@/api/smartdock/assistant/expert';
@@ -319,6 +319,44 @@ describe('ExpertDetailDialog · 复制与召唤', () => {
     (root.querySelector('.exd-close') as HTMLElement).click();
     await flush();
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('焦点圈与归还：打开聚焦详情弹窗、Tab/Shift+Tab 圈内循环，Esc 关闭后焦点回到触发钮', async () => {
+    const trigger = document.createElement('button');
+    trigger.textContent = '打开详情';
+    document.body.appendChild(trigger);
+    trigger.focus();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    const state = reactive<{ expertId: number | string | null }>({ expertId: DETAIL.id });
+    app = createApp({
+      render: () =>
+        h(ExpertDetailDialog, { expertId: state.expertId, canManage: true, onClose: () => (state.expertId = null) })
+    });
+    app.mount(host);
+    await flush();
+    const dialog = host.querySelector('.exd-dialog') as HTMLElement;
+    expect(document.activeElement).toBe(dialog);
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    );
+    expect(focusables.length).toBeGreaterThan(1);
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    last.focus();
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(first);
+    first.focus();
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(last);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flush();
+    expect(state.expertId).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
   });
 
   it('Esc 关弹窗；提示词展开时第一次 Esc 只收起提示词', async () => {

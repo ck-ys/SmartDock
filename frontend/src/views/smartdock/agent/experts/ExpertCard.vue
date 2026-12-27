@@ -1,7 +1,7 @@
 <template>
   <article
     class="ex-card"
-    :class="{ 'is-off': !callable, 'has-check': selectable === true }"
+    :class="{ 'is-off': !callable, 'has-check': selectable === true, 'is-list': list === true }"
     :data-expert-id="expert.id"
     tabindex="0"
     @click="emit('open', expert)"
@@ -17,7 +17,7 @@
       />
     </label>
     <div class="ex-head">
-      <ExpertAvatar class="ex-av" :name="expert.name" :color="expert.color" :icon="expert.icon" :size="36" />
+      <ExpertAvatar class="ex-av" :name="expert.name" :color="expert.color" :icon="expert.icon" :size="36" tone="paper" />
       <div class="ex-head-tx">
         <b class="ex-name" :title="expert.name">{{ expert.name }}</b>
         <span v-if="metaText" class="ex-meta" :title="metaText">{{ metaText }}</span>
@@ -33,17 +33,17 @@
     </div>
     <div class="ex-foot">
       <span class="ex-status" :class="{ off: !isShared }"><i class="ex-dot" aria-hidden="true" />{{ statusText }}</span>
+      <!-- 批量模式不出「召唤」：批量时点卡片是勾选，不是召唤（2026-12-22 真机读图） -->
+      <button
+        v-if="callable && selectable !== true"
+        type="button"
+        class="ex-call"
+        :aria-label="`${callLabel}专家 ${expert.name}`"
+        @click.stop="emit('summon', expert)"
+      >
+        {{ callLabel }} <IconSpan name="arrow-up-right" :size="11" />
+      </button>
     </div>
-    <!-- 批量模式不出「召唤」：勾选框把名字往右挤，按钮会盖住名字；批量时点卡片是勾选，不是召唤（2026-12-22 真机读图） -->
-    <button
-      v-if="callable && selectable !== true"
-      type="button"
-      class="ex-call"
-      :aria-label="`${callLabel}专家 ${expert.name}`"
-      @click.stop="emit('summon', expert)"
-    >
-      {{ callLabel }} <IconSpan name="arrow-up-right" :size="11" />
-    </button>
   </article>
 </template>
 
@@ -52,7 +52,7 @@
  * 专家卡片（2026-12-21 工单 C；2026-12-22 工单 D 扩展）：
  * 只显示头像色块 + 名称 + 分类 · 来源（预置专家 / 同租户共享）+ 两行简介 + 标签 + 状态；
  * 不显示使用量 / 排名 / 版本号 / 专家 ID / 付费标签。
- * 悬停出「召唤」（成员文案「使用」），手机 / 无悬停设备常驻；停用专家不出按钮。
+ * 页脚常驻「召唤」（成员文案「使用」），停用专家不出按钮。
  * 工单 D：点卡片主体 emit open 打开详情弹窗；管理员批量模式卡片左上出勾选框（selectable / selected / selectDisabled）。
  */
 import { computed } from 'vue';
@@ -70,6 +70,8 @@ const props = defineProps<{
   expert: ExpertVo;
   /** 管理员视角（超管或 subagent:edit）：召唤按钮文案「召唤」；成员「使用」 */
   canManage?: boolean;
+  /** 方案三冷白极简（C7）：列表视图一行一位，卡片横向排布 */
+  list?: boolean;
   /** 批量模式：卡片左上出勾选框 */
   selectable?: boolean;
   selected?: boolean;
@@ -111,15 +113,16 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
 </script>
 
 <style lang="scss" scoped>
-/* 配色只用工作台现有令牌（--app-* / --el-color-* / --dcs-*），不写字面色值；字号档位内、圆角 2/4/8/12/999。 */
+/* 配色只用工作台现有令牌（--app-* / --el-color-* / --dcs-*），不写字面色值；字号档位内、圆角 2/4/8/12/999。
+   纸墨中性卡片（2026-12-25 设计板 Q5 方案二）：去掉分类封面，头像低饱和，召唤移到卡片右下常驻。 */
 .ex-card {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  min-height: 168px;
-  padding: 14px;
+  min-height: 152px;
+  padding: 16px;
   border: 1px solid var(--app-border);
   border-radius: var(--dcs-radius-lg);
   background: var(--app-surface);
@@ -131,15 +134,15 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
     box-shadow 0.15s ease;
 
   &:hover {
-    border-color: var(--app-faint);
+    border-color: var(--app-control);
     box-shadow: var(--shadow-status-panel);
   }
   &:focus-visible {
-    outline: 2px solid var(--el-color-primary);
+    outline: 2px solid var(--app-text);
     outline-offset: 2px;
   }
   &.is-off {
-    background: var(--app-ground);
+    background: var(--app-raised);
   }
 }
 
@@ -177,8 +180,6 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   align-items: center;
   gap: 10px;
   min-width: 0;
-  /* 桌面端不给「召唤」预留位置：它只在悬停时盖到右上角（同模拟图）。常驻右边距会把五列卡片里的
-     「分类 · 来源」挤成省略号（2026-12-22 真机）；无悬停档按钮常驻，那边再留（见下方媒体查询） */
 }
 
 .ex-head-tx {
@@ -208,10 +209,10 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
 
 .ex-desc {
   margin: 0;
-  min-height: 34px;
+  min-height: 38px;
   color: var(--app-muted);
   font-size: 13px;
-  line-height: 17px;
+  line-height: 19px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -231,7 +232,7 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   align-items: center;
   max-width: 100%;
   height: 20px;
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: 999px;
   background: var(--app-raised);
   color: var(--app-muted);
@@ -242,8 +243,8 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   white-space: nowrap;
 }
 .ex-tag-pkg {
-  background: var(--el-color-primary-light-9);
-  color: color-mix(in srgb, var(--el-color-primary) 82%, var(--el-text-color-primary));
+  background: var(--app-raised);
+  color: var(--app-muted);
 }
 .ex-tag-ok {
   background: var(--el-color-success-light-9);
@@ -259,6 +260,8 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   padding-top: 4px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -288,9 +291,7 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
 }
 
 .ex-call {
-  position: absolute;
-  top: 10px;
-  right: 10px;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -306,54 +307,21 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
   transition: opacity 0.15s ease;
 
   &:hover {
     opacity: 0.9;
   }
   &:focus-visible {
-    outline: 2px solid var(--el-color-primary);
+    outline: 2px solid var(--app-text);
     outline-offset: 2px;
-  }
-}
-
-/* 悬停 / 键盘聚焦才出「召唤」；触屏或窄屏（无 hover）常驻，触控目标 ≥44px */
-.ex-card:hover .ex-call,
-.ex-card:focus-within .ex-call {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* 桌面端悬停时，名称 / 分类那一列的右缘渐隐：五列卡片里五个字以上的名称会被右上角「召唤」压住，
-   硬切像坏字；渐隐让它看起来是给按钮让位（2026-12-22 真机读图）。只对有按钮的卡片、只在悬停时生效，平时名称占满整行。
-   批量模式（has-check）没有「召唤」按钮，名称不会被压——所以不渐隐（2026-12-22 真机：批量勾选时悬停，名称无故变淡） */
-@media (hover: hover) and (min-width: 641px) {
-  .ex-card:not(.is-off):not(.has-check):hover .ex-head-tx,
-  .ex-card:not(.is-off):not(.has-check):focus-within .ex-head-tx {
-    /* 遮罩色用 currentColor（不透明文字色），不写字面色值——本页在「字面色值已清零」门禁的清单里 */
-    -webkit-mask-image: linear-gradient(to right, currentColor calc(100% - 72px), transparent);
-    mask-image: linear-gradient(to right, currentColor calc(100% - 72px), transparent);
   }
 }
 
 @media (hover: none), (max-width: 640px) {
   .ex-call {
-    opacity: 1;
-    pointer-events: auto;
     min-height: 44px;
     padding: 0 12px;
-  }
-  .ex-head {
-    /* 常驻的「召唤」有 44px 高，和头像同一行放在右上角；名称与分类另起一行占满卡片宽。
-       原来给按钮预留 78px 右边距，两列卡片里名称只剩一个字（2026-12-22 真机） */
-    flex-wrap: wrap;
-    row-gap: 6px;
-    padding-right: 0;
-  }
-  .ex-head-tx {
-    flex: 1 1 100%;
   }
   .ex-check {
     top: 0;
@@ -363,6 +331,127 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   }
   .ex-card.has-check .ex-head {
     padding-left: 38px;
+  }
+}
+
+/* 方案三 · 冷白极简列表视图（2026-12-26 C7）：一行一位专家，横向排布头像 / 名称+分类来源 / 简介 / 标签 / 状态 / 召唤。
+   外框与行间细线由专家页 .ex-grid.is-list 容器画，卡片自身去框；保留批量勾选、停用灰显、召唤常驻与长文本省略。 */
+.ex-card.is-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, 0.9fr) minmax(max-content, auto);
+  grid-template-areas: 'head desc tags foot';
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 4px;
+  min-height: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: unset;
+  border-bottom: 1px solid var(--app-rule);
+  background: var(--app-surface);
+  box-shadow: none;
+}
+.ex-card.is-list:last-child {
+  border-bottom: 0;
+}
+.ex-card.is-list:hover {
+  border-color: var(--app-rule);
+  box-shadow: none;
+  background: var(--app-raised);
+}
+.ex-card.is-list.is-off {
+  background: var(--app-raised);
+}
+.ex-card.is-list > .ex-head {
+  grid-area: head;
+}
+.ex-card.is-list .ex-desc {
+  grid-area: desc;
+  min-height: 0;
+  -webkit-line-clamp: 1;
+}
+.ex-card.is-list .ex-tags {
+  grid-area: tags;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.ex-card.is-list .ex-tag:not(.ex-tag-ok):not(.ex-tag-warn) {
+  border: 1px solid var(--app-rule);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--app-surface);
+}
+.ex-card.is-list .ex-foot {
+  grid-area: foot;
+  margin-top: 0;
+  padding-top: 0;
+  /* 页脚列按内容最小宽保底：状态文字 + 召唤按钮不被前三列挤成窄条（1000px 容器探针：原来曾挤到 12px） */
+  flex-shrink: 0;
+  min-width: max-content;
+  white-space: nowrap;
+}
+.ex-card.is-list .ex-check {
+  top: 50%;
+  left: 4px;
+  transform: translateY(-50%);
+}
+.ex-card.is-list.has-check {
+  padding-left: 38px;
+}
+.ex-card.is-list.has-check > .ex-head {
+  padding-left: 0;
+}
+
+@media (max-width: 960px) {
+  .ex-card.is-list {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'head foot'
+      'desc desc'
+      'tags tags';
+  }
+  /* 堆叠后卡片变高，勾选框不再按整卡垂直居中（那会落到简介行旁边），改为与标题行居中对齐（12px 上内边距 + 38px 标题行 → 中心 31px，24px 框 → top 19px） */
+  .ex-card.is-list .ex-check {
+    top: 19px;
+    transform: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .ex-card.is-list {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'head'
+      'desc'
+      'tags'
+      'foot';
+    padding: 12px;
+  }
+  .ex-card.is-list .ex-check {
+    /* 手机档触控热区 44px：与标题行居中对齐 → 31 - 22 = 9px */
+    top: 9px;
+    left: 0;
+  }
+  .ex-card.is-list.has-check {
+    padding-left: 50px;
+  }
+}
+
+/* 2026-12-26 第三轮审查 P2-2：触屏设备（hover: none）宽于 640px 时，上面的通用媒体块已把勾选框放大到 44×44，
+   但列表几何的基础值（left 4 / padding-left 38 / 堆叠 top 19）是按 24px 框算的——
+   44px 框右缘 48 压住文字列 10px，641–960 档中心还比标题行低 10px。这里按 44px 重算，与 ≤640 手机档同一组数。 */
+@media (hover: none) {
+  .ex-card.is-list .ex-check {
+    left: 0;
+  }
+  .ex-card.is-list.has-check {
+    padding-left: 50px;
+  }
+}
+@media (hover: none) and (max-width: 960px) {
+  .ex-card.is-list .ex-check {
+    /* 堆叠 + 44px 框：与标题行居中对齐 → 31 - 22 = 9px（同 ≤640 手机档） */
+    top: 9px;
+    transform: none;
   }
 }
 </style>

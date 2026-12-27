@@ -1,6 +1,7 @@
 import request from '@/utils/request';
 import { AxiosPromise } from 'axios';
 import {
+  AiConfigAvailableVo,
   AiConfigForm,
   AiConfigQuery,
   AiConfigVO,
@@ -104,6 +105,11 @@ export const resetAiCapability = (params: { provider: string; model: string }): 
 
 export const listAiConfig = (query?: AiConfigQuery): AxiosPromise<AiConfigVO[]> =>
   request({ url: `${CONFIG_BASE}/list`, method: 'get', params: query });
+
+/** Q4-1（2026-12-26）：工作台设置「模型设置」成员只读列表——仅启用可用模型，无钥匙掩码/baseUrl/价格细项 */
+export function listAvailableAiModels(): AxiosPromise<AiConfigAvailableVo[]> {
+  return request({ url: `${CONFIG_BASE}/available`, method: 'get' });
+}
 
 export const getAiConfig = (configId: number | string): AxiosPromise<AiConfigVO> =>
   request({ url: `${CONFIG_BASE}/${configId}`, method: 'get' });

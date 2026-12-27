@@ -1,5 +1,6 @@
 <template>
-  <div class="p-2">
+  <div class="dcs-ops-page">
+    <OperationsPageHeader title="分配角色" subtitle="为账号分配角色" />
     <div class="panel">
       <h4 class="panel-title">基本信息</h4>
       <el-form :model="form" :inline="true">
@@ -94,6 +95,7 @@ import { getAuthRole, updateAuthRole } from '@/api/system/user';
 import { UserForm } from '@/api/system/user/types';
 import { RouteLocationRaw } from 'vue-router';
 import { parseTime } from '@/utils/ruoyi';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 const route = useRoute();
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;

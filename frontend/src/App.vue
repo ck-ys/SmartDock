@@ -34,9 +34,10 @@ applyThemeMode(settingsStore.dark);
  * 新的顶层页面进场前（平台转向 Q4 修订，2026-12-14）：把跨产品那次导航压着的色板同步落地。
  * 色板只属于智能体工作台；属性挂在整站根节点上，等旧页面淡出、新页面进场前才换，
  * 两个产品都不会在过渡途中变色。没有压着的同步（同一个产品里换页）就什么都不做。
+ * 2026-12-26：工作台主题一并落地（data-ws-theme 与 /agent 内的 html.dark）。
  */
 function flushPalette() {
-  flushRoutePalette(settingsStore.palette);
+  flushRoutePalette(settingsStore.palette, settingsStore.workbenchTheme);
 }
 </script>
 

@@ -31,7 +31,7 @@ import {
 } from './teamHelpers';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const read = (name: string) => fs.readFileSync(path.join(HERE, name), 'utf8');
+const read = (name: string) => fs.readFileSync(path.join(HERE, name), 'utf8').replace(/\r\n/g, '\n');
 
 const INDEX = read('index.vue');
 const TAB = read('TeamTab.vue');

@@ -23,7 +23,7 @@ import com.smartdock.assistant.service.AssistantUserPrefService;
  * <p>只操作本人的数据（租户+用户双谓词在 Mapper 里），所以权限沿用
  * {@code smartdock:assistant:use}——不新增权限串、不新增菜单。</p>
  */
-@Tag(name = "助手常规偏好", description = "本人七项常规设置（换设备仍在）")
+@Tag(name = "助手常规偏好", description = "本人常规设置与回答偏好（换设备仍在）")
 @RestController
 @RequestMapping("/assistant/user-pref")
 @RequiredArgsConstructor
@@ -38,9 +38,9 @@ public class AssistantUserPrefController {
         return R.ok(prefService.load(LoginHelper.getTenantId(), LoginHelper.getUserId()));
     }
 
-    /** 全量覆盖保存（七项一起交；不传的按默认值） */
+    /** 八项常规偏好保存；回答偏好不传时沿用原值，显式空串清空 */
     @SaCheckPermission("smartdock:assistant:use")
-    @Log(title = "助手-常规偏好", businessType = BusinessType.UPDATE)
+    @Log(title = "助手-常规偏好", businessType = BusinessType.UPDATE, excludeParamNames = "answerPreference")
     @PutMapping
     public R<Void> save(@RequestBody AssistantUserPrefBo bo) {
         // 枚举外的值：抛业务异常走全局处理（人话回前端，操作日志记 FAIL——不再吃掉异常记成 SUCCESS）

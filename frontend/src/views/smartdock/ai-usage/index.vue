@@ -14,7 +14,7 @@
          页头下面说清楚，免得用户对着成本数字以为在被扣费 -->
     <BillingClosedNotice />
 
-    <!-- Q22-1 租户上下文：平台管理员选中租户贯穿全部 7 个接口（总览/按人汇总/明细/汇总/分析/两个导出） -->
+    <!-- 租户上下文：平台管理员选中租户贯穿全部读接口与导出 -->
     <div v-if="viewPerms.canSelectTenant" class="tenant-bar">
       <span class="section-title">查看租户</span>
       <el-select
@@ -29,7 +29,7 @@
       >
         <el-option v-for="t in tenantOptions" :key="String(t.tenantId)" :label="tenantLabel(t)" :value="String(t.tenantId)" />
       </el-select>
-      <span class="usage-hint">{{ selectedTenantId ? '总览、按人汇总、明细、汇总、分析、两个导出均跟随所选租户' : '未选租户：按当前登录租户' }}</span>
+      <span class="usage-hint">{{ selectedTenantId ? '总览、按人汇总、明细、分析与导出均跟随所选租户' : '未选租户：按当前登录租户' }}</span>
       <span v-if="tenantFailed" class="usage-hint">租户列表暂时读不到，刷新后再试</span>
     </div>
 
@@ -62,6 +62,7 @@
           <span class="ui-kpi__hint">{{ overview?.billingEnabled === true ? '按当前计费配置扣费' : '不扣费，用量照记' }}</span>
         </div>
       </div>
+      <p v-if="!viewPerms.canViewDetail" class="usage-member-hint">按人汇总与调用明细仅管理员可见</p>
     </el-card>
 
     <el-card v-if="viewPerms.canViewByOperator" shadow="never" class="operator-card">
@@ -127,7 +128,7 @@
         <el-card shadow="never" class="dcs-ops-table-card">
           <template #header>
             <div class="filter-row">
-              <el-select v-model="queryParams.caller" clearable placeholder="调用方" style="width: 160px" @change="handleQuery">
+              <el-select v-model="queryParams.caller" class="usage-caller" clearable placeholder="调用方" @change="handleQuery">
                 <el-option v-for="[value, label] in callerOptions" :key="value" :label="label" :value="value" />
               </el-select>
               <!-- 2026-10-30 题15（方案A）：副标题承诺「定位失败请求」，就得有状态与时间两个筛选 -->
@@ -135,43 +136,68 @@
                 <el-option label="成功" value="1" />
                 <el-option label="失败" value="0" />
               </el-select>
-              <!-- 2026-10-31 题6：板上题15 方案 A 承诺过的两个预留筛选，之前只有查询参数、界面上没有入口。
-                   场景用下拉（选项取自下面 sceneLabel 的同一套已知段），避免用户照着中文列名去输英文原文却筛不到 -->
-              <el-select
-                v-model="queryParams.scene"
-                class="usage-scene"
-                clearable
-                placeholder="场景"
-                aria-label="按场景筛选"
-                @change="handleQuery"
-              >
-                <el-option v-for="[value, label] in sceneOptions" :key="value" :label="label" :value="value" />
-              </el-select>
-              <el-input
-                v-model="queryParams.configId"
-                class="usage-config"
-                clearable
-                placeholder="配置 ID（19 位数字）"
-                aria-label="按配置 ID 精确筛选"
-                @input="queryParams.configId = String(queryParams.configId ?? '').replace(/\D/g, '')"
-                @keyup.enter="handleQuery"
-                @clear="handleQuery"
-              />
-              <el-date-picker
-                v-model="timeRange"
-                class="usage-range"
-                type="daterange"
-                value-format="YYYY-MM-DD"
-                range-separator="~"
-                start-placeholder="开始日期"
-                end-placeholder="结束日期"
-                aria-label="按调用时间范围筛选"
-                @change="handleQuery"
-              />
+              <!-- 2026-12-26 Q6-1：筛选一条——主条只留调用方/状态，场景/配置 ID/时间范围收进「更多筛选」 -->
+              <span class="more-filter-trigger-wrap">
+                <el-popover ref="moreFilterPopoverRef" placement="bottom-start" :width="320" trigger="click">
+                  <template #reference>
+                    <el-button plain :type="moreFilterCount ? 'primary' : ''">
+                      更多筛选<span v-if="moreFilterCount" class="more-filter-badge">{{ moreFilterCount }}</span>
+                    </el-button>
+                  </template>
+                  <div class="more-filter-panel">
+                    <div class="more-filter-grid">
+                      <el-form-item prop="scene">
+                        <!-- 2026-10-31 题6：板上题15 方案 A 承诺过的两个预留筛选，之前只有查询参数、界面上没有入口。
+                             场景用下拉（选项取自下面 sceneLabel 的同一套已知段），避免用户照着中文列名去输英文原文却筛不到 -->
+                        <el-select
+                          v-model="queryParams.scene"
+                          class="usage-scene"
+                          clearable
+                          placeholder="场景"
+                          aria-label="按场景筛选"
+                          @change="handleQuery"
+                        >
+                          <el-option v-for="[value, label] in sceneOptions" :key="value" :label="label" :value="value" />
+                        </el-select>
+                      </el-form-item>
+                      <el-form-item prop="configId">
+                        <el-input
+                          v-model="queryParams.configId"
+                          class="usage-config"
+                          clearable
+                          placeholder="配置 ID"
+                          aria-label="按配置 ID 精确筛选"
+                          @input="queryParams.configId = String(queryParams.configId ?? '').replace(/\D/g, '')"
+                          @keyup.enter="handleQuery"
+                          @clear="handleQuery"
+                        />
+                      </el-form-item>
+                      <el-form-item class="more-filter-date">
+                        <el-date-picker
+                          v-model="timeRange"
+                          class="usage-range"
+                          type="daterange"
+                          value-format="YYYY-MM-DD"
+                          range-separator="~"
+                          start-placeholder="开始日期"
+                          end-placeholder="结束日期"
+                          aria-label="按调用时间范围筛选"
+                          @change="handleQuery"
+                        />
+                      </el-form-item>
+                    </div>
+                    <div class="more-filter-actions">
+                      <el-button @click="resetMoreFilters">重置</el-button>
+                      <el-button type="primary" @click="applyMoreFilters">查询</el-button>
+                    </div>
+                  </div>
+                </el-popover>
+              </span>
               <el-button type="primary" :icon="Search" @click="handleQuery">查询</el-button>
               <el-button :icon="RefreshLeft" @click="resetQuery">重置</el-button>
               <!-- AI 缺口批 Q7：按当前筛选导出明细 Excel -->
               <el-button :icon="Download" :loading="exporting" @click="exportUsage">导出 Excel</el-button>
+              <TableColumnSettings v-model="hiddenColumns" :columns="detailColumnOptions" storage-key="ai-usage-detail" />
             </div>
           </template>
           <div v-if="listError && !loading" class="usage-state">
@@ -181,25 +207,25 @@
           <template v-else>
           <div class="usage-table-wrap">
             <el-table v-loading="loading" :data="usageList" class="ui-table dcs-table-only usage-detail-table" :row-class-name="rowClassName">
-              <el-table-column label="时间" prop="createTime" width="170" />
-              <el-table-column label="调用方" width="120">
+              <el-table-column v-if="isDetailColVisible('createTime')" label="时间" prop="createTime" width="168" />
+              <el-table-column v-if="isDetailColVisible('caller')" label="调用方" width="118">
                 <template #default="{ row }">
                   <span class="ui-pill ui-pill--muted">{{ callerLabel(row.caller) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column width="150" show-overflow-tooltip>
+              <el-table-column v-if="isDetailColVisible('scene')" width="116" show-overflow-tooltip>
                 <template #header>
                   场景
-                  <el-tooltip placement="top" content="这次调用在业务里的位置：第几轮会话、自动起标题、追问建议等；保留原文的是未收录的新场景">
+                  <el-tooltip placement="top" content="这次调用在业务里的位置：第几轮会话、标题生成、追问建议等">
                     <span class="col-info">ⓘ</span>
                   </el-tooltip>
                 </template>
                 <template #default="{ row }">{{ sceneLabel(row.scene) }}</template>
               </el-table-column>
-              <el-table-column label="模型" prop="modelName" min-width="150" show-overflow-tooltip />
+              <el-table-column v-if="isDetailColVisible('modelName')" label="模型" prop="modelName" min-width="120" show-overflow-tooltip />
               <!-- 2026-10-31 题1：配置 ID 在界面上一直没有出处，筛选框成了「得先知道值才能用」的死入口。
                    这里只显示尾 6 位（19 位整串会把列撑破），悬停看全串，点一下复制，直接粘到上方筛选框 -->
-              <el-table-column width="118" align="center">
+              <el-table-column v-if="isDetailColVisible('configId')" width="118" align="center">
                 <template #header>
                   配置
                   <el-tooltip placement="top" content="这条调用用的是哪一条模型配置；点尾号复制完整 ID，粘到上方「配置 ID」筛选框即可">
@@ -213,14 +239,14 @@
                   <span v-else class="muted">--</span>
                 </template>
               </el-table-column>
-              <el-table-column label="计费模式" width="120" align="center">
+              <el-table-column v-if="isDetailColVisible('billingMode')" label="计费模式" width="110" align="center">
                 <template #default="{ row }">
                   <span class="ui-pill ui-pill--muted">{{ billingModeLabel(row.billingMode) }}</span>
                 </template>
               </el-table-column>
               <!-- 2026-10-31 题5 案1：Token 拆三列（输入/输出/缓存）——费用翻倍时一眼看出是
                    输入变大还是缓存没命中；缓存为 0 显示 --（无信息量不占视线） -->
-              <el-table-column width="100" align="right" class-name="ui-num">
+              <el-table-column v-if="isDetailColVisible('promptTokens')" width="96" align="right" class-name="ui-num">
                 <template #header>
                   输入
                   <el-tooltip placement="top" content="发送给模型的全部 Token（系统提示词 + 历史 + 本轮输入）">
@@ -229,7 +255,7 @@
                 </template>
                 <template #default="{ row }">{{ fmtNum(row.promptTokens) }}</template>
               </el-table-column>
-              <el-table-column width="100" align="right" class-name="ui-num">
+              <el-table-column v-if="isDetailColVisible('completionTokens')" width="96" align="right" class-name="ui-num">
                 <template #header>
                   输出
                   <el-tooltip placement="top" content="模型生成的 Token（回答 + 工具调用参数）">
@@ -238,7 +264,7 @@
                 </template>
                 <template #default="{ row }">{{ fmtNum(row.completionTokens) }}</template>
               </el-table-column>
-              <el-table-column width="100" align="right" class-name="ui-num">
+              <el-table-column v-if="isDetailColVisible('cachedPromptTokens')" width="96" align="right" class-name="ui-num">
                 <template #header>
                   缓存
                   <el-tooltip placement="top" content="命中缓存的输入部分（更便宜）；0 表示这次没命中缓存">
@@ -249,33 +275,33 @@
                   <span :class="{ muted: !row.cachedPromptTokens }">{{ row.cachedPromptTokens ? fmtNum(row.cachedPromptTokens) : '--' }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="耗时(ms)" prop="latencyMs" width="100" align="right" class-name="ui-num" />
-              <el-table-column label="基础成本" width="105" align="right" class-name="ui-num">
+              <el-table-column v-if="isDetailColVisible('latencyMs')" label="耗时(ms)" prop="latencyMs" width="78" align="right" class-name="ui-num" />
+              <el-table-column v-if="isDetailColVisible('baseCost')" label="基础成本" width="105" align="right" class-name="ui-num">
                 <template #default="{ row }">{{ money(row.baseCostAmount ?? row.unitPrice, row.currency, row.costKnown) }}</template>
               </el-table-column>
-              <el-table-column label="服务费" width="105" align="right" class-name="ui-num">
+              <el-table-column v-if="isDetailColVisible('serviceFee')" label="服务费" width="105" align="right" class-name="ui-num">
                 <template #default="{ row }">
                   <span>{{ money(row.serviceFeeAmount, row.currency) }}</span>
                   <span v-if="row.serviceFeeRate" class="fee-rate">({{ Number(row.serviceFeeRate).toFixed(2) }}%)</span>
                 </template>
               </el-table-column>
-              <el-table-column label="最终消耗" width="110" align="right" class-name="ui-num">
+              <el-table-column v-if="isDetailColVisible('costAmount')" label="最终消耗" width="100" align="right" class-name="ui-num">
                 <template #default="{ row }">
                   <span :class="{ 'cost-zero': row.costAmount != null && Number(row.costAmount) === 0 }">{{ money(row.costAmount, row.currency, row.costKnown) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="状态" width="90" align="center">
+              <el-table-column v-if="isDetailColVisible('status')" label="状态" width="78" align="center">
                 <template #default="{ row }">
-                  <span class="ui-pill" :class="row.success === '1' ? 'ui-pill--pos' : 'ui-pill--neg'">{{
-                    row.success === '1' ? '成功' : '失败'
-                  }}</span>
+                  <span class="status-text" :class="`status-text--${usageStatusMeta(row.success).tone}`">
+                    <span class="status-dot" aria-hidden="true" />{{ usageStatusMeta(row.success).label }}
+                  </span>
                 </template>
               </el-table-column>
               <!-- 业务反馈批1015c Q9(拍板A)：错误列不再裸出库内英文原文（管理员满屏英文吓人）——
                    全站公共映射 humanizeAiError 归类成中文短语（与聊天错误卡同表），悬停看原文。
                    title 直接挂原文（detail 就是原文），单行只调一次映射（三审 P2：原写法 3 次/行）；
                    nowrap+ellipsis 防长原文换行撑高行 -->
-              <el-table-column label="错误" prop="errorMsg" min-width="200">
+              <el-table-column v-if="isDetailColVisible('errorMsg')" label="错误" prop="errorMsg" min-width="132">
                 <template #default="{ row }">
                   <span v-if="row.errorMsg" :title="row.errorMsg" class="error-ellipsis">
                     {{ humanizeAiError(row.errorMsg).title }}
@@ -291,40 +317,47 @@
               </template>
             </el-table>
           </div>
-          <!-- U-09：≤992 调用明细表改卡片（15 列 min-width 1838px，手机上不再整表横滑；加列/改列宽要同步这里与 .usage-table-wrap 的 min-width） -->
+          <!-- U-09：≤992 调用明细表改卡片（手机上不再整表横滑；列宽预算改了要同步这里与 .usage-table-wrap 的说明） -->
           <div class="dcs-mobile-list">
-            <div v-if="usageList.length === 0" class="ui-empty">
-              <p class="ui-empty__title">当前筛选下没有调用明细</p>
-              <p class="ui-empty__hint">换个调用方或清空筛选后再看；有调用发生后这里会逐条列出 Token 与成本</p>
+            <div v-if="loading && !usageList.length" class="ui-empty">
+              <p class="ui-empty__title">正在读取调用明细…</p>
             </div>
-            <div v-for="row in usageList" :key="row.usageId" class="dcs-mobile-card" :class="{ 'usage-card--fail': row.success !== '1' }">
-              <div class="dcs-card-head">
-                <span class="dcs-card-title">{{ sceneLabel(row.scene) }}</span>
-                <span class="dcs-card-badge"
-                  ><span class="ui-pill" :class="row.success === '1' ? 'ui-pill--pos' : 'ui-pill--neg'">{{ row.success === '1' ? '成功' : '失败' }}</span></span
-                >
+            <template v-else>
+              <div v-if="usageList.length === 0" class="ui-empty">
+                <p class="ui-empty__title">当前筛选下没有调用明细</p>
+                <p class="ui-empty__hint">换个调用方或清空筛选后再看；有调用发生后这里会逐条列出 Token 与成本</p>
               </div>
-              <div class="dcs-card-meta">
-                <span class="ui-pill ui-pill--muted">{{ callerLabel(row.caller) }}</span>
-                <span>{{ row.modelName || '--' }}</span>
-                <span>{{ billingModeLabel(row.billingMode) }}</span>
+              <div v-for="row in usageList" :key="row.usageId" class="dcs-mobile-card" :class="{ 'usage-card--fail': row.success !== '1' }">
+                <div class="dcs-card-head">
+                  <span class="dcs-card-title">{{ sceneLabel(row.scene) }}</span>
+                  <span class="dcs-card-badge">
+                    <span class="status-text" :class="`status-text--${usageStatusMeta(row.success).tone}`">
+                      <span class="status-dot" aria-hidden="true" />{{ usageStatusMeta(row.success).label }}
+                    </span>
+                  </span>
+                </div>
+                <div class="dcs-card-meta">
+                  <span class="ui-pill ui-pill--muted">{{ callerLabel(row.caller) }}</span>
+                  <span>{{ row.modelName || '--' }}</span>
+                  <span>{{ billingModeLabel(row.billingMode) }}</span>
+                </div>
+                <div class="dcs-card-meta">
+                  <span>Token {{ tokenText(row) }}</span>
+                  <span>{{ row.latencyMs }}ms</span>
+                  <span :class="{ 'cost-zero': row.costAmount != null && Number(row.costAmount) === 0 }">消耗 {{ money(row.costAmount, row.currency, row.costKnown) }}</span>
+                </div>
+                <!-- 2026-11-01：桌面有「配置」列，卡片也得看得见尾号并能复制，否则手机上方的配置 ID 筛选框只能靠先知值 -->
+                <div v-if="row.configId" class="dcs-card-meta">
+                  <span>配置 <span class="cfg-id" @click="copyConfigId(row.configId)">…{{ configTail(row.configId) }}</span></span>
+                </div>
+                <div v-if="row.errorMsg" class="dcs-card-foot">
+                  <span class="dcs-card-time" :title="row.errorMsg">错误：{{ humanizeAiError(row.errorMsg).title }}</span>
+                </div>
+                <div class="dcs-card-foot">
+                  <span class="dcs-card-time">{{ row.createTime }}</span>
+                </div>
               </div>
-              <div class="dcs-card-meta">
-                <span>Token {{ tokenText(row) }}</span>
-                <span>{{ row.latencyMs }}ms</span>
-                <span :class="{ 'cost-zero': row.costAmount != null && Number(row.costAmount) === 0 }">消耗 {{ money(row.costAmount, row.currency, row.costKnown) }}</span>
-              </div>
-              <!-- 2026-11-01：桌面有「配置」列，卡片也得看得见尾号并能复制，否则手机上方的配置 ID 筛选框只能靠先知值 -->
-              <div v-if="row.configId" class="dcs-card-meta">
-                <span>配置 <span class="cfg-id" @click="copyConfigId(row.configId)">…{{ configTail(row.configId) }}</span></span>
-              </div>
-              <div v-if="row.errorMsg" class="dcs-card-foot">
-                <span class="dcs-card-time" :title="row.errorMsg">错误：{{ humanizeAiError(row.errorMsg).title }}</span>
-              </div>
-              <div class="dcs-card-foot">
-                <span class="dcs-card-time">{{ row.createTime }}</span>
-              </div>
-            </div>
+            </template>
           </div>
           </template>
           <pagination
@@ -387,11 +420,11 @@
               <div ref="modelRef" class="chart" />
             </el-col>
             <el-col :xs="24" :sm="12">
-              <div class="chart-title">Top 10 用户（按消耗，含部门）</div>
+              <div class="chart-title">消耗前 10 用户（含部门）</div>
               <div ref="userRef" class="chart" />
             </el-col>
             <el-col :span="24">
-              <div class="chart-title">部门消耗分布（观测口径：只看不管，拦截不在本期）</div>
+              <div class="chart-title">部门消耗分布</div>
               <div ref="deptRef" class="chart" />
             </el-col>
           </el-row>
@@ -408,6 +441,8 @@ import { Search, Refresh, RefreshLeft, Download } from '@element-plus/icons-vue'
 import { humanizeAiError } from '@/utils/aiErrorText';
 import { useChartTokens } from '@/utils/chart-theme';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
+import TableColumnSettings from '@/components/TableColumnSettings/index.vue';
+import { readHiddenColumns, TABLE_COLUMN_STORAGE_PREFIX, type TableColumnOption } from '@/components/TableColumnSettings/table-columns';
 import {
   listAiUsage,
   getAiUsageSummary,
@@ -430,6 +465,12 @@ import {
   usageViewPermissions,
   type OperatorSummaryViewRow
 } from './usage';
+import {
+  USAGE_DETAIL_DEFAULT_HIDDEN_COLUMNS,
+  isUsageDetailColumnVisible,
+  usageStatusMeta
+} from './usagePolicy';
+import { countUsageMoreFilters } from './filterBar';
 
 defineOptions({ name: 'AiUsage' });
 
@@ -565,6 +606,47 @@ const queryParams = reactive({
 });
 /** 日期控件值；提交时补成全天的起止时刻，避免只查到 00:00:00 那一秒 */
 const timeRange = ref<[string, string] | []>([]);
+const moreFilterPopoverRef = ref();
+/** 已收起的生效条件数量：场景 / 配置 ID / 时间范围（主条已有调用方+状态） */
+const moreFilterCount = computed(() =>
+  countUsageMoreFilters({
+    scene: queryParams.scene,
+    configId: queryParams.configId,
+    timeRange: timeRange.value
+  })
+);
+
+// 明细列显隐：低价值列首次进入默认收起（本地无设置时用默认隐藏列表），列设置里可随时开回
+const DETAIL_COLUMN_STORAGE_KEY = 'ai-usage-detail';
+const detailColumnOptions: TableColumnOption[] = [
+  { key: 'createTime', label: '时间' },
+  { key: 'caller', label: '调用方' },
+  { key: 'scene', label: '场景' },
+  { key: 'modelName', label: '模型' },
+  { key: 'configId', label: '配置' },
+  { key: 'billingMode', label: '计费模式' },
+  { key: 'promptTokens', label: '输入' },
+  { key: 'completionTokens', label: '输出' },
+  { key: 'cachedPromptTokens', label: '缓存' },
+  { key: 'latencyMs', label: '耗时(ms)' },
+  { key: 'baseCost', label: '基础成本' },
+  { key: 'serviceFee', label: '服务费' },
+  { key: 'costAmount', label: '最终消耗' },
+  { key: 'status', label: '状态' },
+  { key: 'errorMsg', label: '错误' }
+];
+const readInitialHiddenColumns = (): string[] => {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(`${TABLE_COLUMN_STORAGE_PREFIX}${DETAIL_COLUMN_STORAGE_KEY}`) != null) {
+      return readHiddenColumns(DETAIL_COLUMN_STORAGE_KEY);
+    }
+  } catch {
+    // 存储不可用时退回默认收列
+  }
+  return [...USAGE_DETAIL_DEFAULT_HIDDEN_COLUMNS];
+};
+const hiddenColumns = ref<string[]>(readInitialHiddenColumns());
+const isDetailColVisible = (key: string) => isUsageDetailColumnVisible(key, hiddenColumns.value);
 const buildQuery = () => {
   const [begin, end] = timeRange.value || [];
   // 2026-10-31 题6：配置 ID 是输入框，清空后是空串；后端 BO 的 configId 是 Long，空串/非数字都会绑定失败。
@@ -748,6 +830,18 @@ const resetQuery = () => {
   timeRange.value = [];
   queryParams.pageNum = 1;
   loadList();
+};
+
+/** 更多筛选弹层：查询复用主条 handleQuery 并收起弹层 */
+const applyMoreFilters = () => {
+  handleQuery();
+  moreFilterPopoverRef.value?.hide?.();
+};
+
+/** 更多筛选弹层：重置清空全部条件并回到第一页 */
+const resetMoreFilters = () => {
+  resetQuery();
+  moreFilterPopoverRef.value?.hide?.();
 };
 
 const loadData = () => {
@@ -968,6 +1062,17 @@ onMounted(() => {
 </script>
 
 <style scoped>
+/* 页头一行：标题/副标题与主操作同排，窄屏自动换行 */
+.dcs-ops-page :deep(.dcs-ops-header) {
+  margin-bottom: 12px;
+}
+.dcs-ops-page :deep(.dcs-ops-header__title-row) {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
 .page-header {
   display: flex;
   justify-content: space-between;
@@ -1000,6 +1105,37 @@ onMounted(() => {
 }
 .usage-overview-strip {
   margin-top: 0;
+}
+.usage-overview-strip .ui-kpi__value {
+  overflow-wrap: anywhere;
+}
+.usage-member-hint {
+  margin: 10px 0 0;
+  color: var(--app-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--app-faint);
+  white-space: nowrap;
+}
+.status-text--success {
+  color: var(--app-success-text, var(--el-color-success));
+}
+.status-text--danger {
+  color: var(--app-danger-text, var(--el-color-danger));
+}
+.status-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
 }
 .usage-state {
   display: flex;
@@ -1091,16 +1227,20 @@ onMounted(() => {
   background-color: var(--dcs-pill-neg-bg);
 }
 
+.usage-caller {
+  width: 130px;
+}
+
 .usage-status {
-  width: 120px;
+  width: 100px;
 }
 
 .usage-scene {
-  width: 150px;
+  width: 120px;
 }
 
 .usage-config {
-  width: 120px;
+  width: 110px;
 }
 
 /* 题1：表内配置尾号——等宽、弱化，点一下复制 */
@@ -1126,10 +1266,8 @@ onMounted(() => {
 }
 
 .usage-table-wrap :deep(.usage-detail-table) {
-  /* 列宽之和：外层容器一处横滚，避免与 el-table 内部滚动条叠加
-     （2026-10-31 题1 加「配置」118px；题5 单列 Token 拆输入/输出/缓存 3×100=+110px）
-     只作用于 15 列调用明细；按人汇总只有 4 列，套 1838px 会把后三列推到屏幕外 */
-  min-width: 1838px;
+  /* 默认可见列宽合计 1120px（低价值列进列设置默认收起），表格随容器自适应；
+     列设置全开时在 .usage-table-wrap 内横滚，不动固定列 */
   /* 只覆盖 EP 表格 CSS 变量，不重写组件（契约 §2.5） */
   --el-table-header-bg-color: transparent;
   --el-table-tr-bg-color: var(--app-surface);
@@ -1206,5 +1344,58 @@ onMounted(() => {
 }
 .chart-lg {
   height: 320px;
+}
+
+/* 2026-12-26 Q6-1：筛选一条 + 更多筛选弹层（沿用 --app-* / --dcs-* 令牌） */
+.more-filter-trigger-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+.more-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: var(--dcs-pill-radius);
+  background: var(--el-color-primary);
+  color: var(--el-color-white);
+  font-size: var(--dcs-font-xs);
+  line-height: 1;
+}
+.more-filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcs-space-md);
+}
+.more-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dcs-space-md);
+}
+.more-filter-grid :deep(.el-form-item) {
+  margin-bottom: 0;
+  margin-right: 0;
+  min-width: 0;
+}
+.more-filter-grid :deep(.el-select),
+.more-filter-grid :deep(.el-input),
+.more-filter-grid :deep(.el-date-editor) {
+  width: 100%;
+}
+.more-filter-date {
+  grid-column: 1 / -1;
+}
+.more-filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--dcs-space-sm);
+}
+@media (max-width: 640px) {
+  .more-filter-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

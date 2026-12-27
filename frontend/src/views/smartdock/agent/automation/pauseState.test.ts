@@ -123,10 +123,14 @@ describe('matchesAutomationFilter · 五筛选与暂停口径', () => {
     expect(matchesAutomationFilter(row({ enabled: '0' }), 'PAUSED', allOpen)).toBe(true);
     expect(matchesAutomationFilter(row(), 'PAUSED', allOpen)).toBe(false);
   });
-  it('其余三档照旧，内置项只在「全部」里', () => {
+  it('其余三档照旧，内置项按自身状态归入筛选（不再被排除）', () => {
     expect(matchesAutomationFilter(marked, 'ALL', missionClosed)).toBe(true);
     expect(matchesAutomationFilter(row({ lastStatus: 'SUCCESS' }), 'SUCCESS', allOpen)).toBe(true);
     expect(matchesAutomationFilter(row({ lastStatus: 'FAILED' }), 'FAILED', allOpen)).toBe(true);
+    expect(matchesAutomationFilter(row({ builtin: '1', lastStatus: 'SUCCESS' }), 'SUCCESS', allOpen)).toBe(true);
+    expect(matchesAutomationFilter(row({ builtin: '1', lastStatus: 'SUCCESS' }), 'ENABLED', allOpen)).toBe(true);
+    expect(matchesAutomationFilter(row({ builtin: '1', enabled: '0' }), 'PAUSED', allOpen)).toBe(true);
+    expect(matchesAutomationFilter(row({ builtin: '1', lastStatus: 'FAILED' }), 'FAILED', allOpen)).toBe(true);
     expect(matchesAutomationFilter(row({ builtin: '1' }), 'PAUSED', allOpen)).toBe(false);
   });
 });

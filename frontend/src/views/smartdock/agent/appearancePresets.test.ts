@@ -2,70 +2,80 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { THEME_MODE_OPTIONS, themeModeOptionOf } from './appearancePresets';
+import { WORKBENCH_THEME_OPTIONS, workbenchThemeOptionOf } from './appearancePresets';
+import { DEFAULT_WORKBENCH_THEME, WORKBENCH_THEME_VALUES } from '@/utils/theme';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PALETTE_SCSS = fs.readFileSync(path.join(HERE, '../../../assets/styles/theme-palettes.scss'), 'utf8');
+
+/** 取某个主题属性块里的令牌值（只读源码，防止预览色与主题令牌各改各的） */
+function themeToken(theme: string, name: string): string {
+  const start = PALETTE_SCSS.indexOf(`html[data-palette='zcode'][data-ws-theme='${theme}']`);
+  expect(start, `theme-palettes.scss 里找不到 ${theme} 属性块`).toBeGreaterThan(-1);
+  const block = PALETTE_SCSS.slice(start, PALETTE_SCSS.indexOf('\n}', start));
+  const m = block.match(new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;]+);`));
+  expect(m, `${theme} 块里找不到 ${name}`).not.toBeNull();
+  return m![1].trim();
+}
 
 /**
- * 2026-12-15 ZCode 配色 Q3-1：外观主题三选一（跟随系统 / 浅色 / 深色），默认浅色；
- * 三张暖纸/冷灰预设卡与「跟随单位默认」行已移除，工作台固定 ZCode 色板。
+ * 2026-12-26 智能体工作台 5 套主题（超级计划 C3）：设置 → 外观的选项数据。
+ * 顺序、显示名、预览色按契约固定；旧明暗三选一（跟随系统 / 浅色 / 深色）已移除。
  */
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FRONTEND_SRC = path.join(HERE, '..', '..', '..');
-const read = (rel: string) => fs.readFileSync(path.join(FRONTEND_SRC, rel), 'utf8');
-
-function selectorBlock(src: string, selector: string): string {
-  const at = src.indexOf(selector);
-  if (at < 0) throw new Error(`找不到选择器 ${selector}`);
-  const open = src.indexOf('{', at);
-  let depth = 0;
-  for (let i = open; i < src.length; i++) {
-    if (src[i] === '{') depth += 1;
-    else if (src[i] === '}') {
-      depth -= 1;
-      if (depth === 0) return src.slice(open + 1, i);
-    }
-  }
-  throw new Error(`选择器 ${selector} 的花括号没有闭合`);
-}
-function token(block: string, name: string): string {
-  const m = new RegExp(`(?:^|\\n)\\s*${name}\\s*:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(block);
-  if (!m) throw new Error(`缺少令牌 ${name}`);
-  return m[1].toLowerCase();
-}
-
-describe('主题三选一清单', () => {
-  it('顺序固定：跟随系统 / 浅色 / 深色', () => {
-    expect(THEME_MODE_OPTIONS.map((o) => o.value)).toEqual(['system', 'light', 'dark']);
-    expect(THEME_MODE_OPTIONS.map((o) => o.label)).toEqual(['跟随系统', '浅色', '深色']);
+describe('工作台 5 套主题选项清单', () => {
+  it('顺序固定：原版浅 / 原版深 / 方案一 / 方案二 / 方案三，与主题枚举一一对应', () => {
+    expect(WORKBENCH_THEME_OPTIONS.map((o) => o.value)).toEqual([
+      'orig-light',
+      'orig-dark',
+      'scheme-1',
+      'scheme-2',
+      'scheme-3'
+    ]);
+    expect(WORKBENCH_THEME_OPTIONS.map((o) => o.value)).toEqual([...WORKBENCH_THEME_VALUES]);
+    expect(WORKBENCH_THEME_OPTIONS[0].value).toBe(DEFAULT_WORKBENCH_THEME);
   });
 
-  it('每个选项都有三槽缩略图色值', () => {
-    for (const o of THEME_MODE_OPTIONS) {
-      expect(o.preview.shell).toMatch(/^#[0-9a-f]{6}$/i);
-      expect(o.preview.bg).toMatch(/^#[0-9a-f]{6}$/i);
-      expect(o.preview.card).toMatch(/^#[0-9a-f]{6}$/i);
+  it('显示名与超级计划 C3 逐字一致', () => {
+    expect(WORKBENCH_THEME_OPTIONS.map((o) => o.label)).toEqual([
+      '原版 · 浅色',
+      '原版 · 深色',
+      '方案一 · 原版优化',
+      '方案二 · 纸墨暖白',
+      '方案三 · 冷白极简'
+    ]);
+  });
+
+  it('每项都有说明文案与三槽预览色', () => {
+    for (const o of WORKBENCH_THEME_OPTIONS) {
+      expect(o.desc.length, o.value).toBeGreaterThan(0);
+      for (const slot of ['shell', 'bg', 'card'] as const) {
+        expect(o.preview[slot], `${o.value}.${slot}`).toMatch(/^#[0-9a-f]{6}$/i);
+      }
     }
   });
 
-  it('缩略图色值与 ZCode 亮 / 暗令牌对账', () => {
-    const palettes = read('assets/styles/theme-palettes.scss');
-    const light = selectorBlock(palettes, "\nhtml[data-palette='zcode'] {");
-    const dark = selectorBlock(palettes, "\nhtml[data-palette='zcode'].dark {");
-    const lightExpected = {
-      shell: token(light, '--app-frame'),
-      bg: token(light, '--app-ground'),
-      card: token(light, '--color-card')
-    };
-    const darkExpected = {
-      shell: token(dark, '--app-frame'),
-      bg: token(dark, '--app-ground'),
-      card: token(dark, '--color-card')
-    };
-    expect(themeModeOptionOf('system').preview).toEqual(lightExpected);
-    expect(themeModeOptionOf('light').preview).toEqual(lightExpected);
-    expect(themeModeOptionOf('dark').preview).toEqual(darkExpected);
+  it('预览色与超级计划 C3 约定一致', () => {
+    const previewOf = (v: string) => workbenchThemeOptionOf(v as never).preview;
+    expect(previewOf('orig-light')).toEqual({ shell: '#ececee', bg: '#f8f8f8', card: '#ffffff' });
+    expect(previewOf('orig-dark')).toEqual({ shell: '#2b2b2b', bg: '#161616', card: '#2b2b2b' });
+    expect(previewOf('scheme-1')).toEqual({ shell: '#edf0f6', bg: '#f3f5f9', card: '#ffffff' });
+    expect(previewOf('scheme-2')).toEqual({ shell: '#efebe4', bg: '#f6f4ef', card: '#ffffff' });
+    expect(previewOf('scheme-3')).toEqual({ shell: '#fbfbfb', bg: '#ffffff', card: '#ffffff' });
   });
 
-  it('themeModeOptionOf 找不到时回退浅色', () => {
-    expect(themeModeOptionOf('bogus' as never).value).toBe('light');
+  it('预览色与 theme-palettes.scss 的 frame / ground / surface 逐主题对账', () => {
+    for (const o of WORKBENCH_THEME_OPTIONS) {
+      expect(o.preview.shell, `${o.value}.shell`).toBe(themeToken(o.value, '--app-frame'));
+      expect(o.preview.bg, `${o.value}.bg`).toBe(themeToken(o.value, '--app-ground'));
+      expect(o.preview.card, `${o.value}.card`).toBe(themeToken(o.value, '--app-surface'));
+    }
+  });
+
+  it('workbenchThemeOptionOf：按值取回，找不到回退第一项（orig-light）', () => {
+    for (const o of WORKBENCH_THEME_OPTIONS) {
+      expect(workbenchThemeOptionOf(o.value)).toBe(o);
+    }
+    expect(workbenchThemeOptionOf('bogus' as never)).toBe(WORKBENCH_THEME_OPTIONS[0]);
+    expect(workbenchThemeOptionOf(undefined as never).value).toBe('orig-light');
   });
 });

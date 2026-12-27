@@ -1,5 +1,9 @@
 package com.smartdock.assistant.engine.core;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -190,6 +194,28 @@ public final class AssistantModelChoiceHolder {
             return fingerprint;
         }
         return fingerprint + "|expert:" + expertKey;
+    }
+
+    /**
+     * 在装配面指纹末尾带一段用户回答偏好（2026-12-25 Q8 顺手必修 6）：用户在设置里改了回答偏好，
+     * 下一请求命中缓存 agent 也要重建，把新偏好写进系统提示词。空偏好原样返回（既有指纹逐字不变）。
+     */
+    public static String withAnswerPreferenceSegment(String fingerprint, String answerPreference) {
+        if (answerPreference == null || answerPreference.isBlank()) {
+            return fingerprint;
+        }
+        String t = answerPreference.strip();
+        // SHA-256 而不是 String.hashCode：后者存在同长度碰撞（如 "Aa"/"BB"），偏好改了指纹却不变会继续用旧提示词
+        return fingerprint + "|ansPref:" + t.length() + ":" + sha256Hex(t);
+    }
+
+    private static String sha256Hex(String text) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
+        }
     }
 
     public static void markConfigBuilt(String threadId, String fingerprint) {

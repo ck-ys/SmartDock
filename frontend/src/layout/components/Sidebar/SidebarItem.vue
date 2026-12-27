@@ -1,20 +1,35 @@
 <template>
   <div v-if="!item.hidden">
-    <!-- 分组标题（Q9-1 meta.menuType='L' 或旧数据 path='#'）：只做视觉分组，不可点、不展开；
-         Q9-1 起文字分隔子页直接挂同一父级目录，由 order 排在标题之后，不再靠 path='#' 猜。 -->
-    <template v-if="item.meta?.menuType === 'L' || item.path === '#'">
-      <!-- 折叠成 48px 轨时一级分组标题无处可放（一排文字会撑破图标轨），隐藏；
-           二级弹层里的标题照常显示（弹层有 202px 宽） -->
+    <!-- L 型分组标题：纯文字标签，不可点、不展开；M 型 path='#' 走下方可折叠小组 -->
+    <template v-if="isLabel">
       <div v-if="isNest || !sidebarCollapsed" class="menu-group-label" :class="{ 'menu-group-label-root': !isNest }" :title="item.meta?.title">{{ item.meta?.title }}</div>
       <sidebar-item
         v-for="(child, index) in item.children"
         :key="child.path + index"
         :is-nest="true"
         :item="child"
-        :base-path="child.path === '#' ? basePath : resolvePath(child.path)"
+        :base-path="childBasePath(child)"
         class="nest-menu"
       />
     </template>
+
+    <!-- M 型 path='#' 小组（系统下：后台管理 / 运行监控 / 支持与反馈；成员轻量分组）：
+         可折叠 el-sub-menu，标题带条目数，索引 group: 前缀不与路由 URL 冲突，子项仍挂父级 basePath -->
+    <el-sub-menu v-else-if="isHashGroup" :index="hashGroupIndex" teleported popper-class="dcs-sidebar-popper">
+      <template v-if="item.meta" #title>
+        <svg-icon v-if="item.meta.icon" :icon-class="item.meta.icon" />
+        <span class="menu-title group-title" :title="hasTitle(item.meta?.title)">{{ item.meta?.title }}</span>
+        <span class="group-count">{{ hashGroupCount }}</span>
+      </template>
+      <sidebar-item
+        v-for="(child, index) in item.children"
+        :key="child.path + index"
+        :is-nest="true"
+        :item="child"
+        :base-path="childBasePath(child)"
+        class="nest-menu"
+      />
+    </el-sub-menu>
 
     <template v-else-if="hasOneShowingChild(item, item.children) && (!onlyOneChild.children || onlyOneChild.noShowingChildren) && !item.alwaysShow">
       <app-link v-if="onlyOneChild.meta" :to="resolvePath(onlyOneChild.path, onlyOneChild.query)">
@@ -47,7 +62,7 @@
         :key="child.path + index"
         :is-nest="true"
         :item="child"
-        :base-path="child.path === '#' ? basePath : resolvePath(child.path)"
+        :base-path="childBasePath(child)"
         class="nest-menu"
       />
     </el-sub-menu>
@@ -57,11 +72,11 @@
 <script setup lang="ts">
 import { isExternal } from '@/utils/validate';
 import AppLink from './Link.vue';
-import { getNormalPath } from '@/utils/ruoyi';
 import { RouteRecordRaw } from 'vue-router';
 import type { PropType } from 'vue';
 import { useFileReviewBadgeStore } from '@/store/modules/fileReviewBadge';
 import { useAppStore } from '@/store/modules/app';
+import { countGroupItems, groupIndex, isHashGroupItem, isLabelItem, resolveMenuPath } from './sidebarMenu';
 
 const props = defineProps({
   item: {
@@ -89,6 +104,13 @@ const sidebarCollapsed = computed(() => !appStore.sidebar.opened);
 const badgeKey = computed(() => (onlyOneChild.value?.meta as Record<string, unknown> | undefined)?.badge as string | undefined || '');
 const badgeValue = computed(() => fileReviewBadge.badgeCount(badgeKey.value));
 onMounted(() => fileReviewBadge.ensureStarted());
+
+const isLabel = computed(() => isLabelItem(props.item));
+const isHashGroup = computed(() => isHashGroupItem(props.item));
+const hashGroupIndex = computed(() => groupIndex(props.basePath, props.item));
+const hashGroupCount = computed(() => countGroupItems(props.item.children));
+
+const childBasePath = (child: RouteRecordRaw): string => (child.path === '#' ? props.basePath : resolvePath(child.path));
 
 const hasOneShowingChild = (parent: RouteRecordRaw, children?: RouteRecordRaw[]) => {
   if (!children) {
@@ -123,17 +145,18 @@ const resolvePath = (routePath: string, routeQuery?: string): any => {
   if (isExternal(props.basePath as string)) {
     return props.basePath;
   }
+  const fullPath = routePath === '' ? resolveMenuPath('', props.basePath) : resolveMenuPath(routePath, props.basePath);
   if (routeQuery) {
     try {
       const query = JSON.parse(routeQuery);
-      return { path: getNormalPath(props.basePath + '/' + routePath), query: query };
+      return { path: fullPath, query: query };
     } catch {
       // 题3-① 菜单参数填了非 JSON（如 tab=1）时 JSON.parse 抛错会让整条菜单渲染失败凭空消失：
       // 容错退化为无参跳转，控制台留痕便于排查配置
-      console.warn(`[menu] 菜单参数不是合法 JSON，已按无参跳转处理：${props.basePath}/${routePath}（query=${routeQuery}）`);
+      console.warn(`[menu] 菜单参数不是合法 JSON，已按无参跳转处理：${fullPath}（query=${routeQuery}）`);
     }
   }
-  return getNormalPath(props.basePath + '/' + routePath);
+  return fullPath;
 };
 
 const hasTitle = (title: string | undefined): string => {
@@ -163,10 +186,25 @@ const hasTitle = (title: string | undefined): string => {
   pointer-events: none;
 }
 
-/* 顶级分组（parent_id=0）：未来若出现，文字按一级菜单左缘 38 对齐。
-   现有分组都在第二层，本规则不命中任何菜单。 */
+/* 顶级分组（parent_id=0）：未来若出现，文字按一级菜单左缘 38 对齐。 */
 .menu-group-label.menu-group-label-root {
   padding-left: 32px;
+}
+
+/* 可折叠小组标题右侧条目数（「后台管理 9」） */
+.group-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--app-side-faint);
+  font-size: var(--dcs-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 12b 文件审核待审徽标：随菜单标题内联，去掉 EP 默认右上角位移 */

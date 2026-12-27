@@ -15,50 +15,43 @@
 /* ============================ T1 · 浅色（默认） ============================ */
 :root {
   color-scheme: light;
-  /* 结构（2026-11-04 题三+题六甲：底 #fafafa / 浮起 #f5f5f5 / 卡 #fff / 线 rgba(13,13,13,.1) / 不投阴影） */
-  --app-frame: #fafafa;
+  /* 2026-12-26 企业蓝灰秩序（配色调研 A）：灰画布 / 白卡 / 深蓝灰侧栏；只换企业后台 T1 */
+  --app-frame: #f3f5f8;
   --app-sheet-bg: #ffffff;
-  --app-ground: #fafafa;
+  --app-ground: #f3f5f8;
   --app-surface: #ffffff;
-  --app-raised: #f5f5f5;
-  --app-active: #e8f0fe; /* 内容面选中底 = accSoft；侧栏选中另有 side-active-* 令牌 */
-  --app-border: rgba(13,13,13,.1);
-  --app-rule: rgba(13,13,13,.1);
-  /* 2026-11-01 Q4=甲：表格行分隔线比卡片描边再淡一档 */
-  --app-table-rule: rgba(13,13,13,.06);
-  --app-control: rgba(13,13,13,.12);
-  --app-text: #14202d;
-  /* 2026-11-01 Q1=乙 三档排位（灰画布口径）：正文 16.5 > 常规 10.2 > 次要 7.6 > 占位 4.8
-     原 muted #5f7083 只有 5.1，比次要还浅一档，次序是反的 */
-  --app-muted: #374151;
-  /* 次要档：7.56:1（白底）/ 6.86:1（灰画布），仍比常规浅一档 */
-  --app-faint: #4b5563;
+  --app-raised: #f8fafc;
+  --app-active: #e8effe; /* 内容面选中底 = accSoft；侧栏选中另有 side-active-* 令牌 */
+  --app-border: #dde3ec;
+  --app-rule: #e8edf4;
+  --app-table-rule: #f0f3f8;
+  --app-control: #858d9d;
+  --app-text: #172033;
+  --app-muted: #3e4c61;
+  --app-faint: #5a687d;
 
-  /* 数据与主操作（acc #2f6feb；主按钮即 acc，墨色 accFg） */
-  --app-accent: #2f6feb;
-  --app-accent-soft: #e8f0fe;
-  --app-primary: #2f6feb;
+  /* 数据与主操作（主按钮即 acc，墨色 accFg） */
+  --app-accent: #2563eb;
+  --app-accent-soft: #e8effe;
+  --app-primary: #2563eb;
   --app-primary-ink: #ffffff;
-  --app-primary-hover: #4983ed;
-  --app-primary-active: #2a64d4;
+  --app-primary-hover: #1d4ed8;
+  --app-primary-active: #1e40af;
 
   /* 图表三色（c1/c2/c3）与 FAB（fab/fabFg/fabBorder） */
-  --app-chart-1: #2f6feb;
-  --app-chart-2: #64748b;
-  --app-chart-3: #a9b6c4;
-  --app-fab: #1e2a38;
+  --app-chart-1: #2563eb;
+  --app-chart-2: #0d9488;
+  --app-chart-3: #7c3aed;
+  --app-fab: #162233;
   --app-fab-fg: #ffffff;
   --app-fab-border: transparent;
 
-  /* 侧栏一族（shell/sideText/activeBg/activeText/activeBar；hover 档在 shell 与 activeBg 之间取）
-     2026-10-27 重构（拍板 Q1=乙 + Q4=甲）：侧栏保持深色锚点，但选中不再是整块主色——
-     改成「浅一档底 + 白字 + 左侧 2px 蓝短条」。整块蓝是整屏面积最大的彩色块，
-     和主按钮抢同一块注意力；短条足够回答“我在哪”，把蓝色留给操作 */
-  --app-shell: #1e2a38;
-  --app-side-text: #c7d2de;
-  --app-side-faint: #94a3b8;
-  --app-side-hover: #263545;
-  --app-side-active-bg: #2c3b4d;
+  /* 侧栏：深蓝灰锚点，浅一档底 + 白字 + 左侧蓝短条；蓝只留给操作与当前定位 */
+  --app-shell: #162233;
+  --app-side-text: #c5d0de;
+  --app-side-faint: #92a2b6;
+  --app-side-hover: #1f3047;
+  --app-side-active-bg: #243b5a;
   --app-side-active-text: #ffffff;
   --app-side-active-bar: var(--app-accent);
 
@@ -161,14 +154,83 @@
      元素级声明必压过继承值，写 :root 等于死声明（2026-11-01 Q4 审查实锤）。
      唯一声明点 = dcs-ui-kit.scss 的 .el-table 块。 */
 
-  /* EP 主色 = 皮肤 acc 及其衍生档（acc #2f6feb；浅色阶梯向白混 N*10%） */
-  --el-color-primary: #2f6feb;
-  --el-color-primary-light-3: #6d9af1;
-  --el-color-primary-light-5: #97b7f5;
-  --el-color-primary-light-7: #c0d3f9;
-  --el-color-primary-light-8: #d5e2fb;
-  --el-color-primary-light-9: #eaf0fd;
-  --el-color-primary-dark-2: #2558bc;
+  /* EP 主色 = 皮肤 acc 及其衍生档（企业蓝 #2563eb；浅色阶梯向白混，hover/active 用深档） */
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #5f8ef0;
+  --el-color-primary-light-5: #8daef5;
+  --el-color-primary-light-7: #b5cbf9;
+  --el-color-primary-light-8: #d6e2fc;
+  --el-color-primary-light-9: #e8effe;
+  --el-color-primary-dark-2: #1d4ed8;
+}
+
+/* 企业蓝灰秩序只作用于企业后台 T1 浅色：暗色、T7 与工作台 ZCode 色板保持原值。
+   这些令牌与 EP 状态阶梯不写回 :root，避免继承到 html.dark / data-skin='t7' /
+   data-palette='zcode'（2026-12-26 一致性审 P1-01）。 */
+:root:not(.dark):not([data-skin='t7']):not([data-palette='zcode']) {
+  --app-link: #1d4ed8;
+  --app-link-hover: #1e40af;
+  --app-focus-ring: rgba(37, 99, 235, 0.25);
+
+  /* 侧栏选中短条 / 键盘焦点轮廓：企业蓝灰只在 T1 取这个蓝；暗色、T7 与工作台色板沿用各自的值 */
+  --app-side-active-bar: #4c92ff;
+
+  /* 状态语义（soft 底 + 深字；显示文字一律深档，保证 4.5:1） */
+  --app-success: #15803d;
+  --app-success-text: #166534;
+  --app-success-soft: #eaf7ee;
+  --app-success-border: #bbf7d0;
+  --app-warning: #b45309;
+  --app-warning-text: #92400e;
+  --app-warning-soft: #fef4e0;
+  --app-warning-border: #fde3b3;
+  --app-danger: #dc2626;
+  --app-danger-text: #b91c1c;
+  --app-danger-soft: #fdeeee;
+  --app-danger-border: #fecaca;
+  --app-info: #475569;
+  --app-info-text: #334155;
+  --app-info-soft: #eef2f6;
+  --app-info-border: #d8e0e8;
+
+  --el-color-success: #15803d;
+  --el-color-success-light-3: #2d9a58;
+  --el-color-success-light-5: #6fc18a;
+  --el-color-success-light-7: #b6e3c4;
+  --el-color-success-light-8: #d2eedb;
+  --el-color-success-light-9: #eaf7ee;
+  --el-color-success-dark-2: #166534;
+  --el-color-warning: #b45309;
+  --el-color-warning-light-3: #c6711e;
+  --el-color-warning-light-5: #e49a4d;
+  --el-color-warning-light-7: #fbcf84;
+  --el-color-warning-light-8: #fde3b3;
+  --el-color-warning-light-9: #fef4e0;
+  --el-color-warning-dark-2: #92400e;
+  --el-color-danger: #dc2626;
+  --el-color-danger-light-3: #e44a4a;
+  --el-color-danger-light-5: #f27a7a;
+  --el-color-danger-light-7: #fdbdbd;
+  --el-color-danger-light-8: #fed9d9;
+  --el-color-danger-light-9: #fdeeee;
+  --el-color-danger-dark-2: #b91c1c;
+  --el-color-error: #dc2626;
+  --el-color-error-light-3: #e44a4a;
+  --el-color-error-light-5: #f27a7a;
+  --el-color-error-light-7: #fdbdbd;
+  --el-color-error-light-8: #fed9d9;
+  --el-color-error-light-9: #fdeeee;
+  --el-color-error-dark-2: #b91c1c;
+  --el-color-info: #475569;
+  --el-color-info-light-3: #627287;
+  --el-color-info-light-5: #8a99ab;
+  --el-color-info-light-7: #c0ccd8;
+  --el-color-info-light-8: #d8e0e8;
+  --el-color-info-light-9: #eef2f6;
+  --el-color-info-dark-2: #334155;
+  --el-link-text-color: var(--app-link);
+  --el-link-hover-link: var(--app-link-hover);
+  --el-menu-active-color: var(--app-link);
 }
 
 /* ============================ 常亮页：登录 / 注册 / 协议 / 旧页助手抽屉 ============================ */
@@ -179,28 +241,30 @@
 :is(.login-page, .register-page, .agreement-page, .forgot-pwd, .login-tenant-popper, .tenant-picker),
 :where(html:not([data-palette='zcode'])) .dcs-dw {
   color-scheme: light;
-  --app-frame: #fafafa;
+  --app-frame: #f3f5f8;
   --app-sheet-bg: #ffffff;
-  --app-ground: #fafafa;
+  --app-ground: #f3f5f8;
   --app-surface: #ffffff;
-  --app-raised: #f5f5f5;
-  --app-active: #e8f0fe;
-  --app-border: rgba(13,13,13,.1);
-  --app-rule: rgba(13,13,13,.1);
-  /* 2026-11-01 Q4=甲：表格行分隔线比卡片描边再淡一档 */
-  --app-table-rule: rgba(13,13,13,.06);
-  --app-control: rgba(13,13,13,.12);
-  --app-text: #14202d;
-  --app-muted: #374151;
-  --app-faint: #4b5563;
-  --app-accent: #2f6feb;
-  --app-accent-soft: #e8f0fe;
-  --app-primary: #2f6feb;
+  --app-raised: #f8fafc;
+  --app-active: #e8effe;
+  --app-border: #dde3ec;
+  --app-rule: #e8edf4;
+  --app-table-rule: #f0f3f8;
+  --app-control: #858d9d;
+  --app-text: #172033;
+  --app-muted: #3e4c61;
+  --app-faint: #5a687d;
+  --app-link: #1d4ed8;
+  --app-link-hover: #1e40af;
+  --app-focus-ring: rgba(37, 99, 235, 0.25);
+  --app-accent: #2563eb;
+  --app-accent-soft: #e8effe;
+  --app-primary: #2563eb;
   --app-primary-ink: #ffffff;
-  --app-primary-hover: #4983ed;
-  --app-primary-active: #2a64d4;
-  --app-mark-bg: #f0f0f0;
-  --app-mark-fg: #1e2a38;
+  --app-primary-hover: #1d4ed8;
+  --app-primary-active: #1e40af;
+  --app-mark-bg: #eef2f6;
+  --app-mark-fg: #162233;
   --app-card-radius: 8px;
   --app-sheet-radius: 8px;
   --app-control-radius: 8px;
@@ -214,14 +278,14 @@
   --app-warm-done-border: #c2e7b0;
   /* 暖卡里的字段名（深褐）：深色暖底上要换成亮砂色，不能沿用同一个褐 */
   --app-warm-ink: #6b5900;
-  /* 登录家族控件的主色阶梯：皮肤 acc（T1 档） */
-  --el-color-primary: #2f6feb;
-  --el-color-primary-light-3: #6d9af1;
-  --el-color-primary-light-5: #97b7f5;
-  --el-color-primary-light-7: #c0d3f9;
-  --el-color-primary-light-8: #d5e2fb;
-  --el-color-primary-light-9: #eaf0fd;
-  --el-color-primary-dark-2: #2558bc;
+  /* 登录家族控件的主色阶梯：皮肤 acc（T1 档，2026-12-26 企业蓝灰） */
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #5f8ef0;
+  --el-color-primary-light-5: #8daef5;
+  --el-color-primary-light-7: #b5cbf9;
+  --el-color-primary-light-8: #d6e2fc;
+  --el-color-primary-light-9: #e8effe;
+  --el-color-primary-dark-2: #1d4ed8;
 }
 
 /* T7 皮肤下，常亮页整体换成 T7 浅色口径（含主色阶梯） */
@@ -273,66 +337,92 @@ html[data-skin='t7'] .login-page {
    登录/注册/协议页本身也常亮，--el-color-white 必须钉回白，否则深色下勾选框对勾是黑色 */
 :is(.login-page, .register-page, .agreement-page, .forgot-pwd, .login-tenant-popper, .tenant-picker),
 :where(html:not([data-palette='zcode'])) .dcs-dw {
-  --el-text-color-primary: #131416;
-  --el-text-color-regular: #5d5f60;
-  --el-text-color-secondary: #6b6b6b;
+  --el-text-color-primary: #172033;
+  --el-text-color-regular: #3e4c61;
+  --el-text-color-secondary: #5a687d;
   --el-text-color-placeholder: #667085;
-  --el-text-color-disabled: #c0c4cc;
+  --el-text-color-disabled: #858d9d;
   --el-bg-color: #ffffff;
   --el-bg-color-page: var(--app-ground);
   --el-bg-color-overlay: #ffffff;
-  --el-fill-color: #f0f0f0;
-  --el-fill-color-light: #f5f5f5;
-  --el-fill-color-lighter: #fafafa;
+  --el-fill-color: #f0f3f8;
+  --el-fill-color-light: #f8fafc;
+  --el-fill-color-lighter: #f3f5f8;
   --el-fill-color-blank: #ffffff;
-  --el-border-color: rgba(13,13,13,.1);
-  --el-border-color-light: rgba(13,13,13,.1);
-  --el-border-color-lighter: rgba(13,13,13,.08);
-  --el-border-color-extra-light: rgba(13,13,13,.08);
+  --el-border-color: #dde3ec;
+  --el-border-color-light: #dde3ec;
+  --el-border-color-lighter: #e8edf4;
+  --el-border-color-extra-light: #f0f3f8;
   --el-color-white: #ffffff;
-  --dcs-text-primary: #131416;
-  --dcs-text-regular: #5d5f60;
-  --dcs-text-secondary: #6b6b6b;
+  --el-link-text-color: #1d4ed8;
+  --el-link-hover-link: #1e40af;
+  --dcs-text-primary: #172033;
+  --dcs-text-regular: #3e4c61;
+  --dcs-text-secondary: #5a687d;
   --dcs-text-placeholder: #667085;
-  --dcs-bg-page: #fafafa;
+  --dcs-bg-page: #f3f5f8;
   --dcs-bg-card: #ffffff;
-  --dcs-bg-fill-light: #f5f5f5;
-  --dcs-bg-fill-lighter: #fafafa;
-  --dcs-border-color: rgba(13,13,13,.1);
-  --dcs-border-color-light: rgba(13,13,13,.1);
-  --dcs-border-color-lighter: rgba(13,13,13,.08);
-  --dcs-color-success-light-9: #f0f9eb;
-  --dcs-color-warning-light-9: #fdf6ec;
-  --dcs-color-danger-light-9: #fef0f0;
-  --dcs-color-info-light-9: #f4f4f5;
+  --dcs-bg-fill-light: #f8fafc;
+  --dcs-bg-fill-lighter: #f3f5f8;
+  --dcs-border-color: #dde3ec;
+  --dcs-border-color-light: #dde3ec;
+  --dcs-border-color-lighter: #e8edf4;
+  --dcs-color-success-light-9: #eaf7ee;
+  --dcs-color-warning-light-9: #fef4e0;
+  --dcs-color-danger-light-9: #fdeeee;
+  --dcs-color-info-light-9: #eef2f6;
   /* 语义色基色也必须钉：抽屉里“确认催办/退回”按钮是彩色底 + 白字，
      深色基色是亮琥珀/亮红，白字压上去只有 1.7:1；状态文字同理 */
-  --el-color-success: #1e7b4f;
-  --el-color-warning: #92400e;
-  --el-color-danger: #c4242a;
-  --el-color-info: #5d5f60;
-  --el-color-success-light-3: #4a9d74;
-  --el-color-warning-light-3: #b0632a;
-  --el-color-danger-light-3: #d45b60;
-  --el-color-success-light-9: #f0f9eb;
-  --el-color-warning-light-9: #fdf6ec;
-  --el-color-danger-light-9: #fef0f0;
-  --el-color-info-light-9: #f4f4f5;
-  --dcs-color-success: #1e7b4f;
-  --dcs-color-warning: #92400e;
-  --dcs-color-danger: #c4242a;
-  --dcs-color-info: #5d5f60;
+  --el-color-success: #15803d;
+  --el-color-success-light-3: #2d9a58;
+  --el-color-success-light-5: #6fc18a;
+  --el-color-success-light-7: #b6e3c4;
+  --el-color-success-light-8: #d2eedb;
+  --el-color-success-light-9: #eaf7ee;
+  --el-color-success-dark-2: #166534;
+  --el-color-warning: #b45309;
+  --el-color-warning-light-3: #c6711e;
+  --el-color-warning-light-5: #e49a4d;
+  --el-color-warning-light-7: #fbcf84;
+  --el-color-warning-light-8: #fde3b3;
+  --el-color-warning-light-9: #fef4e0;
+  --el-color-warning-dark-2: #92400e;
+  --el-color-danger: #dc2626;
+  --el-color-danger-light-3: #e44a4a;
+  --el-color-danger-light-5: #f27a7a;
+  --el-color-danger-light-7: #fdbdbd;
+  --el-color-danger-light-8: #fed9d9;
+  --el-color-danger-light-9: #fdeeee;
+  --el-color-danger-dark-2: #b91c1c;
+  --el-color-error: #dc2626;
+  --el-color-error-light-3: #e44a4a;
+  --el-color-error-light-5: #f27a7a;
+  --el-color-error-light-7: #fdbdbd;
+  --el-color-error-light-8: #fed9d9;
+  --el-color-error-light-9: #fdeeee;
+  --el-color-error-dark-2: #b91c1c;
+  --el-color-info: #475569;
+  --el-color-info-light-3: #627287;
+  --el-color-info-light-5: #8a99ab;
+  --el-color-info-light-7: #c0ccd8;
+  --el-color-info-light-8: #d8e0e8;
+  --el-color-info-light-9: #eef2f6;
+  --el-color-info-dark-2: #334155;
+  --dcs-color-success: #15803d;
+  --dcs-color-warning: #b45309;
+  --dcs-color-danger: #dc2626;
+  --dcs-color-info: #475569;
 }
 
 /* 登录家族的弹窗会被 teleport 到 body，脱离 .login-page 的主色作用域，
    必须单独把 EP 主色阶梯钉回皮肤 acc；否则深色下主色被全局换肤后，
    下拉选中行和对勾与皮肤脱节。助手抽屉由自身 scoped 样式管理，不含在内 */
 :is(.forgot-pwd, .login-tenant-popper, .tenant-picker) {
-  --el-color-primary: #2f6feb;
-  --el-color-primary-light-3: #6d9af1;
-  --el-color-primary-light-5: #97b7f5;
-  --el-color-primary-light-9: #eaf0fd;
-  --el-color-primary-dark-2: #2558bc;
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #5f8ef0;
+  --el-color-primary-light-5: #8daef5;
+  --el-color-primary-light-9: #e8effe;
+  --el-color-primary-dark-2: #1d4ed8;
 }
 
 html[data-skin='t7'] :is(.forgot-pwd, .login-tenant-popper, .tenant-picker) {
@@ -903,6 +993,32 @@ html.dark .el-card {
   background-color: var(--app-raised);
 }
 
+/* 企业蓝灰秩序：链接/文字按钮只在 T1 浅色换成企业蓝，暗色/T7/工作台保持原值 */
+:where(html:not(.dark):not([data-skin='t7']):not([data-palette='zcode'])) {
+  .el-button--primary.is-plain,
+  .el-button--primary.is-text,
+  .el-button--primary.is-link {
+    color: var(--app-link);
+  }
+
+  .el-button--primary.is-plain:hover {
+    background-color: var(--app-accent-soft);
+    border-color: var(--app-primary);
+    color: var(--app-link-hover);
+  }
+
+  .el-button.is-link,
+  .el-button.is-text {
+    color: var(--app-link);
+  }
+
+  .el-button.is-link:hover,
+  .el-button.is-text:hover {
+    color: var(--app-link-hover);
+    background-color: var(--app-accent-soft);
+  }
+}
+
 /* 工具栏里的「修改/删除/邀请」默认是彩色的（成/危/警），在纸面与纯黑下都太吵；
    统一成中性描边，只给删除保留红字警示，其余用图标和文案区分 */
 .el-button--success.is-plain,
@@ -961,6 +1077,23 @@ html.dark .el-card {
 .el-select__wrapper.is-focused,
 .el-textarea__inner:focus {
   box-shadow: 0 0 0 1px var(--app-primary) inset;
+}
+
+/* 企业蓝灰秩序：焦点外环只在 T1 浅色启用，暗色/T7/工作台保持原值 */
+:where(html:not(.dark):not([data-skin='t7']):not([data-palette='zcode'])) {
+  .el-input__wrapper.is-focus,
+  .el-select__wrapper.is-focused,
+  .el-textarea__inner:focus {
+    box-shadow: 0 0 0 1px var(--app-primary) inset, 0 0 0 3px var(--app-focus-ring);
+  }
+
+  .el-button:focus-visible,
+  .el-tabs__item:focus-visible,
+  .el-menu-item:focus-visible,
+  .el-sub-menu__title:focus-visible {
+    outline: 2px solid var(--app-focus-ring);
+    outline-offset: 1px;
+  }
 }
 
 .el-input__inner,
@@ -1124,6 +1257,41 @@ html.dark .el-switch {
   font-size: 12px;
   font-weight: 500;
   background-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+/* 状态胶囊用明确的浅底 + 深字（不再用 currentColor 12% 混色：亮色下只有 4.0~4.3:1）；
+   只作用于企业后台 T1 浅色，暗色/T7/工作台保持原值 */
+:where(html:not(.dark):not([data-skin='t7']):not([data-palette='zcode'])) {
+  .el-table .el-tag {
+    background-color: var(--app-info-soft);
+    color: var(--app-info-text);
+  }
+
+  .el-table .el-tag.el-tag--primary {
+    background-color: var(--app-accent-soft);
+    color: var(--app-link);
+  }
+
+  .el-table .el-tag.el-tag--success {
+    background-color: var(--app-success-soft);
+    color: var(--app-success-text);
+  }
+
+  .el-table .el-tag.el-tag--warning {
+    background-color: var(--app-warning-soft);
+    color: var(--app-warning-text);
+  }
+
+  .el-table .el-tag.el-tag--danger,
+  .el-table .el-tag.el-tag--error {
+    background-color: var(--app-danger-soft);
+    color: var(--app-danger-text);
+  }
+
+  .el-table .el-tag.el-tag--info {
+    background-color: var(--app-info-soft);
+    color: var(--app-info-text);
+  }
 }
 
 .el-table th.el-table__cell {
@@ -1297,6 +1465,21 @@ html.dark .el-dialog {
   background-color: var(--app-text);
 }
 
+/* 企业蓝灰秩序：页签选中/悬停只在 T1 浅色换成企业蓝，暗色/T7/工作台保持原值 */
+:where(html:not(.dark):not([data-skin='t7']):not([data-palette='zcode'])) {
+  .el-tabs__item:hover {
+    color: var(--app-link-hover);
+  }
+
+  .el-tabs__item.is-active {
+    color: var(--app-link);
+  }
+
+  .el-tabs__active-bar {
+    background-color: var(--app-primary);
+  }
+}
+
 .el-tabs__nav-wrap::after {
   height: 1px;
   background-color: var(--app-rule);
@@ -1311,6 +1494,40 @@ html.dark .el-dialog {
 
 .el-tag {
   border-radius: var(--app-control-radius);
+}
+
+/* 企业蓝灰秩序：状态标签只在 T1 浅色换成明确浅底深字，暗色/T7/工作台保持原值 */
+:where(html:not(.dark):not([data-skin='t7']):not([data-palette='zcode'])) {
+  .el-tag--success {
+    --el-tag-bg-color: var(--app-success-soft);
+    --el-tag-text-color: var(--app-success-text);
+    --el-tag-border-color: var(--app-success-border);
+  }
+
+  .el-tag--warning {
+    --el-tag-bg-color: var(--app-warning-soft);
+    --el-tag-text-color: var(--app-warning-text);
+    --el-tag-border-color: var(--app-warning-border);
+  }
+
+  .el-tag--danger,
+  .el-tag--error {
+    --el-tag-bg-color: var(--app-danger-soft);
+    --el-tag-text-color: var(--app-danger-text);
+    --el-tag-border-color: var(--app-danger-border);
+  }
+
+  .el-tag--info {
+    --el-tag-bg-color: var(--app-info-soft);
+    --el-tag-text-color: var(--app-info-text);
+    --el-tag-border-color: var(--app-info-border);
+  }
+
+  .el-tag--primary {
+    --el-tag-bg-color: var(--app-accent-soft);
+    --el-tag-text-color: var(--app-link);
+    --el-tag-border-color: #b5cbf9;
+  }
 }
 
 .el-divider--horizontal {

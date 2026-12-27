@@ -27,13 +27,15 @@ const permissionTs = read('permission.ts');
 const settingsStore = read('store/modules/settings.ts');
 const userStore = read('store/modules/user.ts');
 const drawer = read('components/AppearanceDrawer/index.vue');
+const providerLogo = read('components/ProviderLogo.vue');
+const layoutSettings = read('layout/components/Settings/index.vue');
 const agentSettings = read('views/smartdock/agent/settings.vue');
 const paletteScss = read('assets/styles/theme-palettes.scss');
 
 describe('首帧前：main.ts 按当前地址判一次', () => {
-  it('挂载前同步一次，地址取自地址栏并去掉部署前缀', () => {
+  it('挂载前同步一次，地址取自地址栏并去掉部署前缀，同时带上工作台主题', () => {
     const syncAt = mainTs.indexOf(
-      'syncRoutePalette(pathWithinBase(window.location.pathname, router.options.history.base), readStoredPalette())'
+      'syncRoutePalette(pathWithinBase(window.location.pathname, router.options.history.base), readStoredPalette(), readStoredWorkbenchTheme())'
     );
     const mountAt = mainTs.indexOf("app.mount('#app')");
     expect(syncAt).toBeGreaterThan(-1);
@@ -50,9 +52,9 @@ describe('每次导航后：permission.ts 的 afterEach 发起同步', () => {
   const hookAt = permissionTs.indexOf('router.afterEach(');
   const hook = permissionTs.slice(hookAt);
 
-  it('按「去的是不是工作台地址」+ 当前色板偏好发起', () => {
+  it('按「去的是不是工作台地址」+ 当前色板偏好 + 当前工作台主题发起', () => {
     expect(hookAt).toBeGreaterThan(-1);
-    expect(hook).toMatch(/requestRoutePalette\(to\.path,\s*useSettingsStore\(\)\.palette\)/);
+    expect(hook).toMatch(/requestRoutePalette\(to\.path,\s*useSettingsStore\(\)\.palette,\s*useSettingsStore\(\)\.workbenchTheme\)/);
   });
 
   it('导航没走完（被取消 / 重复 / 被改道）不动——改道后的那次导航自己会同步', () => {
@@ -61,9 +63,9 @@ describe('每次导航后：permission.ts 的 afterEach 发起同步', () => {
 });
 
 describe('新页面进场前：App.vue 的过渡钩子把跨产品那一次落地', () => {
-  it('顶层过渡挂了 before-enter，处理函数把当前色板偏好交给 flushRoutePalette', () => {
+  it('顶层过渡挂了 before-enter，处理函数把当前色板偏好与工作台主题交给 flushRoutePalette', () => {
     expect(appVue).toMatch(/<transition name="shell-fade" mode="out-in" @before-enter="flushPalette">/);
-    expect(appVue).toMatch(/function flushPalette\(\)\s*\{\s*flushRoutePalette\(settingsStore\.palette\);/);
+    expect(appVue).toMatch(/function flushPalette\(\)\s*\{\s*flushRoutePalette\(settingsStore\.palette,\s*settingsStore\.workbenchTheme\);/);
   });
 });
 
@@ -85,6 +87,29 @@ describe('换色板：store 仍走 applyPalette，偏好照旧存服务端', () 
   });
 });
 
+describe('工作台主题：settings store 的读写与多标签页同步接线', () => {
+  it('store 暴露 workbenchTheme 与 setWorkbenchTheme，切换走 applyWorkbenchTheme', () => {
+    expect(settingsStore).toMatch(/const workbenchTheme = ref<WorkbenchTheme>\(\s*readStoredWorkbenchTheme\(\)\s*\);/);
+    const setAt = settingsStore.indexOf('const setWorkbenchTheme = ');
+    expect(setAt).toBeGreaterThan(-1);
+    expect(settingsStore.slice(setAt, setAt + 400)).toContain('applyWorkbenchTheme(next)');
+    const ret = settingsStore.slice(settingsStore.indexOf('\n  return {'));
+    expect(ret).toMatch(/\bworkbenchTheme\b/);
+    expect(ret).toMatch(/\bsetWorkbenchTheme\b/);
+  });
+
+  it('storage 事件监听 app-ws-theme 并同步（多标签页一致）', () => {
+    expect(settingsStore).toContain('e.key === WORKBENCH_THEME_STORAGE_KEY');
+    expect(settingsStore).toContain('syncWorkbenchThemeFromStorage');
+  });
+
+  it('旧 themeMode / dark / setThemeMode / setDark 语义未动', () => {
+    expect(settingsStore).toContain('const themeMode = ref<ThemeMode>(readStoredThemeMode())');
+    expect(settingsStore).toContain('const setThemeMode = (value: ThemeMode) =>');
+    expect(settingsStore).toContain('const setDark = (value: boolean) =>');
+  });
+});
+
 describe('写 data-palette 的地方只有一处', () => {
   it('全前端源码里 setAttribute(\'data-palette\') 只出现在 utils/theme.ts——别处不许自己往根节点挂', () => {
     const hits: string[] = [];
@@ -103,6 +128,55 @@ describe('写 data-palette 的地方只有一处', () => {
   });
 });
 
+describe('写 data-ws-theme 的地方只有一处', () => {
+  // src 之外的唯一例外是 index.html 的首帧内联脚本（它跑在 bundle 之前，只能自己写），由 firstPaintTheme.test.ts 钉住
+  it('src 下 setAttribute(\'data-ws-theme\') 只出现在 utils/theme.ts——路由作用域统一走 theme.ts', () => {
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|vue|js|mjs)$/.test(entry.name) && !/\.test\.(ts|js|mjs)$/.test(entry.name)) {
+          if (fs.readFileSync(full, 'utf8').includes("setAttribute('data-ws-theme'")) hits.push(path.relative(SRC, full).replace(/\\/g, '/'));
+        }
+      }
+    };
+    walk(SRC);
+    expect(hits).toEqual(['utils/theme.ts']);
+  });
+});
+
+describe('恢复默认外观不漏工作台主题', () => {
+  it('旧后台「重置配置」清 app-ws-theme；外观抽屉「恢复默认外观」走 store 的 resetWorkbenchTheme（存储与内存一起回默认）', () => {
+    expect(layoutSettings).toContain('WORKBENCH_THEME_STORAGE_KEY');
+    expect(layoutSettings).toContain('localStorage.removeItem(WORKBENCH_THEME_STORAGE_KEY)');
+    // 抽屉不能只清存储：route 同步读的是 store 内存里的主题，不刷新直接回 /agent 会继续按旧主题渲染
+    expect(drawer).not.toContain('localStorage.removeItem(WORKBENCH_THEME_STORAGE_KEY)');
+    expect(drawer).toContain('settingsStore.resetWorkbenchTheme()');
+    // store 里这个动作真的清键 + 同步内存（行为见 settings.workbenchTheme.test.ts）
+    expect(settingsStore).toContain('localStorage.removeItem(WORKBENCH_THEME_STORAGE_KEY)');
+    expect(settingsStore).toMatch(/const resetWorkbenchTheme = \(\) => \{[\s\S]*?workbenchTheme\.value = readStoredWorkbenchTheme\(\);/);
+  });
+
+  it('从存储同步主题的路径不写回存储（paintWorkbenchTheme），否则刚清掉的键又会被写回去', () => {
+    const start = settingsStore.indexOf('const syncWorkbenchThemeFromStorage = () => {');
+    const end = settingsStore.indexOf('\n  };', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(settingsStore.slice(start, end)).toContain('paintWorkbenchTheme(next)');
+    expect(settingsStore.slice(start, end)).not.toContain('applyWorkbenchTheme(');
+  });
+});
+
+describe('ProviderLogo 按路由有效明暗选图标', () => {
+  it('/agent 内跟工作台主题，不再只看全局 settingsStore.dark', () => {
+    expect(providerLogo).toContain("import { isDarkForPath } from '@/utils/theme'");
+    expect(providerLogo).toContain("import { useRoute } from 'vue-router'");
+    expect(providerLogo).toContain('isDarkForPath(route?.path');
+    expect(providerLogo).not.toContain('settingsStore.dark ?');
+  });
+});
+
 describe('色板选择器只在智能体设置页', () => {
   it('旧后台「外观」抽屉：没有色板节，也不再往账号写色板（与转向前同一份内容）', () => {
     expect(drawer).not.toContain('dcs-appearance-palette');
@@ -114,12 +188,19 @@ describe('色板选择器只在智能体设置页', () => {
     expect(drawer).toContain('选择会保存在本机浏览器，下次打开自动生效。');
   });
 
-  it('智能体设置页：左栏有「外观」行，主区用主题三选一（跟随系统 / 浅色 / 深色）', () => {
+  it('智能体设置页：左栏有「外观」行，主区是工作台 5 套主题卡', () => {
     expect(agentSettings).toMatch(/\{ key: 'appearance', label: '外观', icon: '[a-z-]+', ready: true \}/);
     expect(agentSettings).toContain(`v-else-if="section === 'appearance'"`);
     expect(agentSettings).toContain('aria-label="外观"');
     expect(agentSettings).toContain("from './appearancePresets'");
-    expect(agentSettings).toContain('THEME_MODE_OPTIONS');
+    expect(agentSettings).toContain('WORKBENCH_THEME_OPTIONS');
+    expect(agentSettings).not.toContain('THEME_MODE_OPTIONS');
+    expect(agentSettings).not.toContain('themeModeOptionOf');
+    expect(agentSettings).not.toContain('setThemeMode');
+    expect(agentSettings).toContain('workbenchTheme');
+    expect(agentSettings).toContain('setWorkbenchTheme');
+    expect(agentSettings).toContain('data-ws-theme-option');
+    expect(agentSettings).toContain('aria-label="工作台主题"');
     expect(agentSettings).not.toContain('PRESET_OPTIONS');
     expect(agentSettings).not.toContain('followTenantPalette');
     expect(agentSettings).not.toContain('updateThemePalette');
@@ -127,13 +208,15 @@ describe('色板选择器只在智能体设置页', () => {
     expect(agentSettings).toContain("type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant'");
   });
 
-  it('设置页写明工作台固定 ZCode 配色、主题只影响本机，且不再有暖纸 / 冷灰预设与跟随单位行', () => {
-    expect(agentSettings).toContain('工作台固定 ZCode 配色');
-    expect(agentSettings).toContain('主题可选跟随系统、浅色或深色');
+  it('设置页写明 5 套主题只作用于工作台与本机，且不再有暖纸 / 冷灰预设与跟随单位行', () => {
+    expect(agentSettings).toContain('工作台提供 5 套外观主题，切换后立即生效；只影响智能体工作台，企业后台与登录页不跟随。');
+    expect(agentSettings).toContain('主题选择只保存在本机浏览器，不写入账号。');
     const noComments = agentSettings.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
     expect(noComments).not.toContain('暖纸');
     expect(noComments).not.toContain('冷灰');
     expect(noComments).not.toContain('跟随单位默认');
+    expect(noComments).not.toContain('工作台固定 ZCode 配色');
+    expect(noComments).not.toContain('主题可选跟随系统、浅色或深色');
   });
 
   it('设置页有「账号与安全」分节：默认密码提醒开关与修改密码入口', () => {

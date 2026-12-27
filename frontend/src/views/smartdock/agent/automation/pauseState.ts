@@ -82,14 +82,13 @@ export function scheduleLine(row: AutomationRow, moduleOpen: ModuleOpen): Schedu
 /**
  * 五筛选。与页面原来的差别只有一处：被模块挡住的（enabled 仍是 1）不算「进行中」、
  * 算「已暂停」——它到点不会运行，摆在「进行中」里是在骗人。
- * 其余口径不动：四个状态档都只筛自建项，内置项只在「全部」里出现。
+ * 内置项与自建项同口径：按它当前的状态归入对应筛选（2026-12-25 顺手必修 3：不再把内置项从状态筛选里排除）。
  */
 export function matchesAutomationFilter(
   row: AutomationRow,
   key: 'ALL' | 'ENABLED' | 'SUCCESS' | 'PAUSED' | 'FAILED',
   moduleOpen: ModuleOpen
 ): boolean {
-  if (key !== 'ALL' && row.builtin === '1') return false;
   if (key === 'ENABLED') return row.enabled === '1' && blockedModule(row, moduleOpen) === null;
   if (key === 'SUCCESS') return row.lastStatus === 'SUCCESS';
   if (key === 'PAUSED') return row.enabled !== '1' || blockedModule(row, moduleOpen) !== null;

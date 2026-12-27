@@ -1,7 +1,7 @@
 <template>
   <div class="dcs-ops-page risk-events">
     <OperationsPageHeader
-      title="风险事件流水"
+      title="事件流水"
       subtitle="用户/行为的每一次风险记分留痕；可用风险分下限滤掉低分噪音，点开详情查看完整原文。"
       eyebrow="风控与审计"
     >

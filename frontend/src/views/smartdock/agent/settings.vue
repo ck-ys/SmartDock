@@ -13,47 +13,100 @@
       <button v-if="canEnterBackend" type="button" class="set-enter-backend" @click="goEnterpriseBackend">
         进入企业后台<IconSpan name="arrow-up-right" :size="14" />
       </button>
-      <!-- 2026-12-19 设置页手机档 v2（Q1-1 / Q2-1）：<640 单行顶栏（对齐 ZCode compact-web），
-           返回图标 / 搜索图标 / 横滑分节条 / 管理员企业后台都在一行；641+ 桌面保持原组件不动 -->
+      <!-- 2026-12-25 设计板 Q8（四套共用）：<640 两行顶栏——第一行返回 / 标题「设置」/ 两个 36px 图标钮（进入企业后台、展开侧栏），
+           第二行文字分节条独立横滑（不再被按钮盖住）；641+ 桌面保持原组件不动 -->
       <div class="set-mobile-bar">
-        <button type="button" class="set-mobile-icon" aria-label="返回工作台" @click="backToWorkbench">
-          <IconSpan name="arrow-left" :size="16" />
-        </button>
-        <button type="button" class="set-mobile-icon bordered" aria-label="搜索设置" @click="openSearch">
-          <IconSpan name="search" :size="16" />
-        </button>
+        <div class="set-mh-row">
+          <button type="button" class="set-mh-back" aria-label="返回工作台" @click="backToWorkbench">
+            <IconSpan name="arrow-left" :size="18" />
+          </button>
+          <span class="set-mh-title">设置</span>
+          <span class="set-mh-sp"></span>
+          <button
+            v-if="canEnterBackend"
+            type="button"
+            class="set-mh-btn"
+            aria-label="进入企业后台"
+            title="进入企业后台"
+            @click="goEnterpriseBackend"
+          >
+            <IconSpan name="arrow-up-right" :size="15" />
+          </button>
+          <button
+            ref="mobileNavBtnRef"
+            type="button"
+            class="set-mh-btn"
+            :aria-label="mobileNavOpen ? '收起侧栏' : '展开侧栏'"
+            :aria-expanded="mobileNavOpen ? 'true' : 'false'"
+            aria-controls="set-mnav-panel"
+            :title="mobileNavOpen ? '收起侧栏' : '展开侧栏'"
+            @click="toggleMobileNav"
+          >
+            <IconSpan name="panel-left" :size="15" />
+          </button>
+        </div>
         <nav ref="mobileNavRef" class="set-mnav-scroll" aria-label="设置分节">
           <div class="set-mnav-track">
-            <template v-for="(g, gi) in navGroups" :key="g.key">
-              <span v-if="gi > 0" class="set-mnav-sep" aria-hidden="true"></span>
-              <div class="set-mnav-group">
-                <template v-for="it in g.items" :key="it.key">
-                  <button
-                    v-if="it.ready !== false"
-                    type="button"
-                    class="set-mnav-item"
-                    :class="{ on: section === it.section && !it.to }"
-                    :aria-current="section === it.section && !it.to ? 'page' : undefined"
-                    :data-nav-key="it.key"
-                    @click="onNavClick(it)"
-                  >
-                    <IconSpan :name="it.icon" :size="16" />
-                    <span class="set-mnav-label">{{ it.label }}</span>
-                    <span v-if="it.to" class="set-ext" aria-hidden="true"><IconSpan name="arrow-up-right" :size="12" /></span>
-                  </button>
-                </template>
-              </div>
+            <template v-for="g in navGroups" :key="g.key">
+              <template v-for="it in g.items" :key="it.key">
+                <button
+                  v-if="it.ready !== false"
+                  type="button"
+                  class="set-mnav-item"
+                  :class="{ on: section === it.section && !it.to }"
+                  :aria-current="section === it.section && !it.to ? 'page' : undefined"
+                  :data-nav-key="it.key"
+                  @click="onNavClick(it)"
+                >
+                  <span class="set-mnav-label">{{ it.label }}</span>
+                </button>
+              </template>
             </template>
           </div>
         </nav>
-        <button v-if="canEnterBackend" type="button" class="set-mobile-enter" @click="goEnterpriseBackend">
-          进入企业后台<IconSpan name="arrow-up-right" :size="14" />
-        </button>
       </div>
     </header>
 
     <!-- 演示模式板 Q7-1（2026-12-24）：演示账号登录时的常驻细条；.set-ws 是纵向 flex，同下一条不用手算高度 -->
     <DemoNotice />
+
+    <!-- Q8：第二枚图标钮展开的全部设置分节侧栏（<640 才显示；点分节/遮罩/Esc 收起） -->
+    <div v-if="mobileNavOpen" class="set-mnav-mask" role="presentation" @click.self="closeMobileNav()">
+      <aside
+        id="set-mnav-panel"
+        ref="mobileNavPanelRef"
+        class="set-mnav-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="设置分节"
+        @keydown="onMobileNavKeydown"
+      >
+        <div class="set-mnav-phead">
+          <b>设置分节</b>
+          <button type="button" class="set-mnav-close" aria-label="收起侧栏" @click="closeMobileNav()">
+            <IconSpan name="x" :size="16" />
+          </button>
+        </div>
+        <button type="button" class="set-mnav-search" aria-label="搜索设置" @click="openSearchFromMobile">
+          <IconSpan name="search" :size="15" /><span>搜索设置</span>
+        </button>
+        <template v-for="g in navGroups" :key="g.key">
+          <div class="set-mnav-pg">{{ g.label }}</div>
+          <button
+            v-for="it in g.items"
+            v-show="it.ready !== false"
+            :key="it.key"
+            type="button"
+            class="set-mnav-pitem"
+            :class="{ on: section === it.section && !it.to }"
+            @click="onNavClick(it)"
+          >
+            {{ it.label }}
+          </button>
+        </template>
+      </aside>
+    </div>
+
     <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时顶栏下多一条「用量照记，不扣费，限额不生效」；
          .set-ws 是纵向 flex、.set-body 吃余高，所以这一条不用手算高度 -->
     <BillingClosedNotice />
@@ -65,7 +118,7 @@
           <IconSpan name="arrow-left" :size="16" /> 返回工作台
         </button>
 
-        <button type="button" class="set-search" aria-label="搜索设置" @click="openSearch">
+        <button type="button" class="set-search" aria-label="搜索设置" @click="openSearch()">
           <IconSpan name="search" :size="16" /><span class="set-search-tx">搜索设置</span><kbd>Ctrl K</kbd>
         </button>
 
@@ -89,7 +142,7 @@
       </aside>
 
       <main class="set-main">
-        <!-- ============ 常规（C 七行）：只影响本人的聊天手感（按账号同步、本机 localStorage 兜底） ============ -->
+        <!-- ============ 常规（原七行 + 回答偏好，共八项）：只影响本人的聊天手感（按账号同步、本机 localStorage 兜底） ============ -->
         <section v-if="section === 'general'" class="set-sheet general" aria-label="常规">
           <div class="gen-head">
             <h1>常规</h1>
@@ -97,6 +150,28 @@
           </div>
 
           <div class="gen-scroll">
+            <div class="gen-card">
+              <div class="gen-grp">回答偏好</div>
+              <div class="gen-row gen-row-answer" data-set-row="answer-preference">
+                <div class="gen-main">
+                  <b>主助手怎么回答你</b>
+                  <small>写清你喜欢的语气、格式与长度（最多 200 字）；保存后写进主助手提示词，跟着账号走。留空按默认风格。</small>
+                </div>
+                <div class="gen-ctl gen-ctl-answer">
+                  <el-input
+                    v-model="prefs.answerPreference"
+                    type="textarea"
+                    :rows="3"
+                    maxlength="200"
+                    show-word-limit
+                    resize="vertical"
+                    placeholder="比如：先给结论再展开；少用术语；中文回答……"
+                    aria-label="回答偏好"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div class="gen-card">
 <div class="gen-grp">输入</div>
             <div class="gen-row" data-set-row="send-key">
@@ -266,37 +341,30 @@
           </div>
         </section>
 
-        <!-- ============ 外观：固定 ZCode 色板 + 主题三选一（2026-12-15 ZCode 配色 Q3-1） ============ -->
+        <!-- ============ 外观：5 套工作台主题卡（2026-12-26 五套主题补全 C5） ============ -->
         <section v-else-if="section === 'appearance'" class="set-sheet general" aria-label="外观">
           <div class="gen-head">
             <h1>外观</h1>
-            <p>工作台固定 ZCode 配色（企业后台、登录页不跟 ZCode 色板）；主题可选跟随系统、浅色或深色，明暗为整站共用。</p>
+            <p>工作台提供 5 套外观主题，切换后立即生效；只影响智能体工作台，企业后台与登录页不跟随。</p>
           </div>
 
           <div class="gen-scroll">
             <div class="gen-card">
               <div class="gen-grp">主题</div>
-              <div class="gen-row" data-set-row="theme-mode">
-                <div class="gen-main">
-                  <b>主题</b>
-                  <small>跟随系统会随操作系统浅色 / 深色自动切换；只保存在本机浏览器。</small>
-                </div>
-                <div class="gen-seg theme-seg" role="radiogroup" aria-label="主题">
-                  <button
-                    v-for="item in THEME_MODE_OPTIONS"
-                    :key="item.value"
-                    type="button"
-                    role="radio"
-                    :aria-checked="themeMode === item.value"
-                    :class="{ on: themeMode === item.value }"
-                    @click="setThemeMode(item.value)"
-                  >
-                    {{ item.label }}
+              <div class="ws-theme-grid" role="radiogroup" aria-label="工作台主题" data-set-row="theme-mode">
+                <template v-for="item in WORKBENCH_THEME_OPTIONS" :key="item.value">
+                  <button type="button" role="radio" :aria-checked="workbenchTheme === item.value" :class="{ on: workbenchTheme === item.value }" :data-ws-theme-option="item.value" @click="setWorkbenchTheme(item.value)">
+                    <span class="ws-theme-preview" aria-hidden="true" :style="{ background: item.preview.bg }">
+                      <span class="ws-theme-preview-shell" :style="{ background: item.preview.shell }">
+                        <span class="ws-theme-preview-card" :style="{ background: item.preview.card }"></span>
+                      </span>
+                    </span>
+                    <span class="ws-theme-name">{{ item.label }}</span>
                   </button>
-                </div>
+                </template>
               </div>
             </div>
-            <p class="gen-foot">工作台配色固定为 ZCode 中性色板；主题选择只影响本机，不写入账号。</p>
+            <p class="gen-foot">主题选择只保存在本机浏览器，不写入账号。</p>
           </div>
         </section>
 
@@ -425,26 +493,14 @@
           </div>
         </section>
 
-        <!-- ============ 模型设置（2026-12-16 业务走向板 Q2-1）：ZCode 同款，同壳接入/管理，不跳企业后台 ============ -->
+        <!-- ============ 模型设置（2026-12-26 拍板 Q4-1 恢复）：管理员复用企业后台同一套面板，普通成员只读可用模型 ============ -->
         <section v-else-if="section === 'model'" class="set-sheet general model" aria-label="模型设置" data-set-row="model-settings">
           <div class="gen-head">
             <h1>模型设置</h1>
-            <p>选厂商、填钥匙、拉取或添加模型；保存即生效，不用重启。普通成员看不到钥匙与具体配置，只显示「由管理员管理」。</p>
+            <p>{{ canManageModels ? '维护可用模型与厂商配置。' : '查看当前可用模型；需要调整请联系管理员。' }}</p>
           </div>
-          <div v-if="canManageModels" class="model-wrap">
+          <div class="model-wrap">
             <ModelSettingsPanel :tenant-id="identity.tenantId" />
-          </div>
-          <div v-else class="gen-scroll">
-            <div class="gen-card">
-              <div class="gen-grp">模型与钥匙</div>
-              <div class="gen-row">
-                <div class="gen-main">
-                  <b>模型钥匙与厂商配置</b>
-                  <small>敏感配置只对管理员开放；需要调整请联系管理员。</small>
-                </div>
-                <span class="gen-state">由管理员管理</span>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -591,7 +647,7 @@
     </div>
 
     <!-- ZCode 参考模仿 Q3-1：搜索只定位、不改值；选中后跳分节、滚动到行并高亮约 2 秒 -->
-    <div v-if="searchOpen" class="ss-mask" role="presentation" @click.self="closeSearch">
+    <div v-if="searchOpen" class="ss-mask" role="presentation" @click.self="closeSearch()">
       <div class="ss-dialog" role="dialog" aria-modal="true" aria-label="搜索设置">
         <div class="ss-bar">
           <IconSpan name="search" :size="15" />
@@ -605,7 +661,7 @@
             autocomplete="off"
             @keydown="onSearchKey"
           />
-          <button type="button" class="ss-esc" @click="closeSearch">Esc</button>
+          <button type="button" class="ss-esc" @click="closeSearch()">Esc</button>
         </div>
         <div class="ss-list" role="listbox" aria-label="设置搜索结果">
           <button
@@ -645,10 +701,10 @@
  *   取消旧作用域在途请求、epoch 丢弃迟到结果），切到目标作用域按新作用域重新加载，切走不弹窗；
  * - 分作用域场景（上次分节）按 tenantId:userId:scope 保存，切回自动回上次现场；
  * - 手动「清空本机缓存」二次确认，只清当前用户当前作用域本机缓存，不动服务端与别的格子；
- * - 左栏分「个人 / 智能体」两组，不显示作用域徽标（后端作用域概念不上界面）；普通成员敏感项只留「由管理员管理」；
+ * - 左栏分「个人 / 工作区 / 智能体」三组（Q4-1 恢复工作区→模型设置），不显示作用域徽标（后端作用域概念不上界面）；普通成员敏感项只留「由管理员管理」；
  * - 旧 key 迁移只迁本人键到 personal，全局键不归第一个登录账号。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
@@ -671,7 +727,7 @@ import { getAgentPrefs } from '@/components/Assistant/prefsStore';
 import { ensureAssistantScope, identityFromUser } from '@/components/Assistant/assistantScope';
 import { getAssistant } from '@/components/Assistant/useAssistant';
 import { resolveTenantAdminLinks } from './tenantAdminLinks';
-import { THEME_MODE_OPTIONS } from './appearancePresets';
+import { WORKBENCH_THEME_OPTIONS } from './appearancePresets';
 import ModelSettingsPanel from './ModelSettingsPanel.vue';
 import MemoryPage from '@/views/smartdock/assistant/memory/index.vue';
 import ResetPwd from '@/views/system/user/profile/resetPwd.vue';
@@ -706,7 +762,6 @@ import {
 } from '@/utils/scopeContext';
 import {
   buildSettingsNav,
-  clampSettingsSection,
   hasSettingsPerm,
   isCapabilitySection,
   isPlatformAdminActor,
@@ -727,7 +782,7 @@ import {
   resolveSettingsRouteSection,
   type SettingsNavGroupView
 } from './settingsNavGroups';
-import type { ThemeMode } from '@/utils/theme';
+import type { WorkbenchTheme } from '@/utils/theme';
 import {
   filterSettingsSearch,
   SETTINGS_SEARCH_INDEX,
@@ -739,6 +794,7 @@ defineOptions({ name: 'AgentWorkspaceSettings' });
 
 const route = useRoute();
 const router = useRouter();
+provide('smartdock-memory-embedded', true);
 const userStore = useUserStore();
 const deployStore = useDeploymentStore();
 const settingsStore = useSettingsStore();
@@ -842,8 +898,8 @@ const PERSONAL_NAV_LEGACY: Record<string, { key: string; label: string; icon: st
   security: { key: 'security', label: '账号与安全', icon: 'lock', ready: true }
 };
 /**
- * 左栏两组（Q1-1）：个人（常规 / 外观 / 记忆 / 账号与安全 / 用量与成本）
- * + 智能体（子智能体 / 行为与工具 / 沙箱环境 / 技能 / 工具 / MCP）；成员只读可见、管理员可操作（Q7-1）。
+ * 左栏三组（Q1-1 + Q4-1）：个人（常规 / 外观 / 记忆 / 账号与安全 / 用量与成本）
+ * + 工作区（模型设置）+ 智能体七项；成员只读可见、管理员可操作。
  */
 const navGroups = computed<SettingsNavGroupView[]>(() =>
   buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value }).map((g) => ({
@@ -876,8 +932,57 @@ function goEnterpriseBackend() {
 }
 const section = ref<SettingsSectionKey>('general');
 const mobileNavRef = ref<HTMLElement | null>(null);
+const mobileNavOpen = ref(false);
+const mobileNavPanelRef = ref<HTMLElement | null>(null);
+const mobileNavBtnRef = ref<HTMLButtonElement | null>(null);
+function closeMobileNav(restoreFocus = true) {
+  if (!mobileNavOpen.value) return;
+  mobileNavOpen.value = false;
+  if (restoreFocus) void nextTick(() => mobileNavBtnRef.value?.focus());
+}
+function toggleMobileNav() {
+  if (mobileNavOpen.value) closeMobileNav();
+  else mobileNavOpen.value = true;
+}
+/** 手机侧栏内键盘：Esc 收起并还焦点给开启钮；Tab / Shift+Tab 锁在抽屉可聚焦按钮内 */
+function onMobileNavKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeMobileNav();
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const panel = mobileNavPanelRef.value;
+  if (!panel) return;
+  const items = Array.from(panel.querySelectorAll<HTMLElement>('button:not([disabled])')).filter(
+    (el) => el.style.display !== 'none'
+  );
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (e.shiftKey) {
+    if (active === first || !active || !panel.contains(active)) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else if (active === last || !active || !panel.contains(active)) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+watch(mobileNavOpen, (open) => {
+  if (open) {
+    void nextTick(() => {
+      mobileNavPanelRef.value?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
+    });
+  }
+});
 let mobileMq: MediaQueryList | null = null;
 function onMobileBreakpointChange() {
+  // 从手机档拉宽到 641+：侧栏是 <640 专用层，不能留在桌面遮住内容
+  if (mobileMq && !mobileMq.matches) closeMobileNav(false);
   void nextTick(scrollMobileNavToActive);
 }
 function scrollMobileNavToActive() {
@@ -891,6 +996,7 @@ function scrollMobileNavToActive() {
   scroller.scrollLeft = Math.max(0, scroller.scrollLeft + ar.left - sr.left - 8);
 }
 watch(section, () => {
+  mobileNavOpen.value = false;
   void nextTick(scrollMobileNavToActive);
 });
 const currentLabel = computed(() => SECTION_LABEL[section.value]);
@@ -957,12 +1063,11 @@ function defaultSectionForScope(target: ScopeKey): SettingsSectionKey {
 }
 
 function isSectionAllowedFor(target: ScopeKey, key: SettingsSectionKey): boolean {
-  // 设置页固定个人壳：个人四项 + 智能体七项按各自口径放行（成员只读可见沙箱环境等）
+  // 设置页固定个人壳：个人四项 + 模型设置（Q4-1）+ 智能体七项按各自口径放行（成员只读可见）
   if (resolveSettingsRouteSection(key) === key) return target === 'personal';
   if (sectionScope(key, deployStore.mode) !== target) return false;
   if (key === 'runtime' && effectiveRuntimeAccess.value === 'hidden') return false;
   if (key === 'audit' && !canAudit.value) return false;
-  if (key === 'model' && !canManageModels.value) return false;
   return true;
 }
 
@@ -1040,7 +1145,7 @@ async function onClearScopeCache() {
  */
 let pendingRouteSync: (() => void) | null = null;
 
-/** 分节状态跟地址：设置页接受个人四项 + 智能体七项（?s=subagents|behavior|skills|tools|mcp|knowledge|runtime 可直达）；其余旧地址落「常规」 */
+/** 分节状态跟地址：设置页接受个人四项 + 模型设置（Q4-1，?s=model）+ 智能体七项直达；其余旧管理地址落「常规」 */
 function syncFromRoute(rawS: unknown) {
   const next = resolveSettingsRouteSection(rawS);
   if (next !== section.value) section.value = next;
@@ -1086,6 +1191,7 @@ watch(
 );
 
 function onNavClick(it: SettingsNavItem) {
+  mobileNavOpen.value = false;
   if (it.to) {
     goTenantLink(it.to);
     return;
@@ -1097,7 +1203,7 @@ function goSection(key: SettingsSectionKey, targetScope?: ScopeKey) {
   if (!isSettingsSection(key)) return;
   // 用户已经手动切了：之前因形态未加载而记下的地址意图作废
   pendingRouteSync = null;
-  // 个人四项与智能体七项都挂在固定个人壳里；其余旧管理分节仍按原作用域归属
+  // 个人四项、模型设置（Q4-1）与智能体七项都挂在固定个人壳里；其余旧管理分节仍按原作用域归属
   const own = resolveSettingsRouteSection(key) === key ? 'personal' : targetScope ?? sectionScope(key, deployStore.mode);
   const nextScope = scopeOptions.value.includes(own) ? own : 'personal';
   if (nextScope !== scope.value) {
@@ -1259,10 +1365,10 @@ async function onToggleMemAuto(val: boolean | string | number) {
   }
 }
 
-/* ---------- 外观（2026-12-15 ZCode 配色 Q3-1）：固定 ZCode，只留主题三选一 ---------- */
-const themeMode = computed(() => settingsStore.themeMode);
-function setThemeMode(mode: ThemeMode) {
-  settingsStore.setThemeMode(mode);
+/* ---------- 外观（2026-12-26 五套主题补全 C5）：5 张工作台主题卡 ---------- */
+const workbenchTheme = computed(() => settingsStore.workbenchTheme);
+function setWorkbenchTheme(theme: WorkbenchTheme) {
+  settingsStore.setWorkbenchTheme(theme);
 }
 /** 默认密码提醒开关：打开恢复提醒，关闭永久不再提醒（只存本机） */
 function onToggleDefaultPwdReminder(val: boolean | string | number) {
@@ -1313,6 +1419,7 @@ const searchIdx = ref(0);
 const searchInputRef = ref<HTMLInputElement | null>(null);
 const VISIBLE_SEARCH_SECTIONS = new Set([
   'general',
+  'model',
   'appearance',
   'memory',
   'security',
@@ -1343,15 +1450,34 @@ watch(searchQuery, () => {
   searchIdx.value = 0;
 });
 
-function openSearch() {
+/** 搜索关闭后焦点归还目标（2026-12-26 活体审查 P2：手机侧栏开搜索→Esc 曾丢到 BODY）。
+ * 默认记住打开前的聚焦元素；从手机侧栏进入时显式归还给顶栏「展开侧栏」钮。 */
+let searchReturnFocus: HTMLElement | null = null;
+function openSearch(returnFocus?: HTMLElement | null) {
   if (!allowed.value) return;
+  searchReturnFocus =
+    returnFocus === undefined
+      ? document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+      : returnFocus;
   searchOpen.value = true;
   searchQuery.value = '';
   searchIdx.value = 0;
   void nextTick(() => searchInputRef.value?.focus());
 }
-function closeSearch() {
+function closeSearch(restoreFocus = true) {
+  if (!searchOpen.value) return;
   searchOpen.value = false;
+  const target = searchReturnFocus;
+  searchReturnFocus = null;
+  if (restoreFocus && target?.isConnected) void nextTick(() => target.focus());
+}
+/** 手机侧栏里的搜索入口：先收起侧栏再开搜索弹层（顶栏按 Q8 只保留两枚图标钮） */
+function openSearchFromMobile() {
+  const returnTo = mobileNavBtnRef.value;
+  closeMobileNav(false);
+  openSearch(returnTo);
 }
 function onSearchKey(e: KeyboardEvent) {
   const list = searchResults.value;
@@ -1395,6 +1521,10 @@ function chooseSearch(r: SettingsSearchEntry) {
   });
 }
 function onSearchHotkey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && mobileNavOpen.value) {
+    closeMobileNav();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (searchOpen.value) closeSearch();
@@ -1768,6 +1898,26 @@ onBeforeUnmount(() => {
   font-size: 11px;
   color: var(--mut);
   white-space: nowrap;
+}
+/* 回答偏好（2026-12-25 顺手必修 6）：多行输入独占一行，最长 200 字 */
+.gen-row-answer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.gen-ctl-answer {
+  margin-left: 0;
+  align-items: stretch;
+  width: 100%;
+
+  :deep(.el-textarea) {
+    width: 100%;
+  }
+  :deep(.el-textarea__inner) {
+    font-size: var(--dcs-font-base);
+    line-height: 20px;
+    border-radius: var(--dcs-radius-md);
+  }
 }
 .gen-seg {
   flex: none;
@@ -2808,8 +2958,83 @@ onBeforeUnmount(() => {
     }
   }
 }
-.theme-seg {
-  flex-wrap: wrap;
+/* 2026-12-26 五套主题补全 C5：外观 5 张主题卡（桌面一行 5 列；窄屏 3 / 2 列不溢出）。
+   预览块的三槽色值由模板 :style 内联绑定（来自 appearancePresets，不在本文件写字面色值）。 */
+.ws-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+.ws-theme-grid > button {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-md);
+  background: var(--color-card, var(--app-surface));
+  color: var(--color-foreground, var(--app-text));
+  font: inherit;
+  font-size: var(--dcs-font-base);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.ws-theme-grid > button:hover {
+  border-color: var(--color-border-hover, var(--app-muted));
+}
+.ws-theme-grid > button:focus-visible {
+  outline: 2px solid var(--color-foreground, var(--app-text));
+  outline-offset: 2px;
+}
+.ws-theme-grid > button.on {
+  border-color: var(--color-primary, var(--app-text));
+  box-shadow: 0 0 0 1px var(--color-primary, var(--app-text));
+}
+.ws-theme-preview {
+  display: block;
+  height: 56px;
+  padding: 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-sm);
+  overflow: hidden;
+}
+.ws-theme-preview-shell {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: var(--dcs-radius-sm);
+}
+.ws-theme-preview-card {
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-sm);
+}
+.ws-theme-name {
+  display: block;
+  min-width: 0;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.4;
+  color: var(--color-foreground, var(--app-text));
+  overflow-wrap: anywhere;
+}
+.ws-theme-grid > button.on .ws-theme-name {
+  font-weight: 600;
+}
+@media (max-width: 992px) {
+  .ws-theme-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .gen-foot {
   margin: 16px 0 0;
@@ -3115,15 +3340,20 @@ onBeforeUnmount(() => {
 .set-mobile-bar {
   display: none;
 }
+.set-mnav-mask {
+  display: none;
+}
 @media (max-width: 640px) {
   .set-top {
-    height: 52px;
-    min-height: 52px;
+    height: auto;
+    min-height: 0;
     padding: 0;
+    flex-direction: column;
     flex-wrap: nowrap;
+    align-items: stretch;
     gap: 0;
     background: transparent;
-    border-bottom: 1px solid var(--color-border, var(--app-border));
+    border-bottom: 0;
   }
   .set-top > .set-crumb,
   .set-top > .sp,
@@ -3132,63 +3362,88 @@ onBeforeUnmount(() => {
   }
   .set-mobile-bar {
     display: flex;
-    align-items: center;
-    gap: 2px;
+    flex-direction: column;
     width: 100%;
-    height: 52px;
+    height: auto;
     min-width: 0;
-    padding: 0 6px;
+    padding: 0;
   }
-  .set-mobile-icon {
-    position: relative;
+  /* 第一行：返回 / 标题「设置」/ 两个 36px 图标钮（去企业后台、展开侧栏） */
+  .set-mh-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 48px;
+    padding: 0 10px;
+  }
+  .set-mh-back {
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     border: 0;
     border-radius: var(--dcs-radius-md);
     background: transparent;
-    color: var(--color-foreground, var(--app-text));
-    cursor: pointer;
-    isolation: isolate;
-  }
-  .set-mobile-icon::before {
-    content: '';
-    position: absolute;
-    inset: 5px;
-    border-radius: var(--dcs-radius-md);
-    background: var(--color-surface, var(--app-raised));
-  }
-  .set-mobile-icon > * {
-    position: relative;
-    z-index: 1;
-  }
-  .set-mobile-icon.bordered::before {
-    border: 1px solid var(--color-border, var(--app-border));
-    background: var(--color-card, var(--app-surface));
-  }
-  .set-mobile-icon.bordered {
     color: var(--color-foreground-subtle, var(--app-muted));
+    cursor: pointer;
   }
-  .set-mobile-icon:hover::before {
+  .set-mh-back:hover {
     background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
   }
-  .set-mobile-icon:focus-visible {
+  .set-mh-back:focus-visible,
+  .set-mh-btn:focus-visible {
     outline: 2px solid var(--color-foreground, var(--app-text));
     outline-offset: 2px;
   }
-  .set-mnav-scroll {
-    position: relative;
+  .set-mh-title {
+    min-width: 0;
+    color: var(--color-foreground, var(--app-text));
+    font-size: var(--dcs-font-xl);
+    font-weight: 600;
+    line-height: 20px;
+  }
+  .set-mh-sp {
     flex: 1;
     min-width: 0;
-    height: 52px;
-    display: flex;
+  }
+  .set-mh-btn {
+    flex: none;
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid var(--color-border, var(--app-border));
+    border-radius: var(--dcs-radius-md);
+    background: var(--color-card, var(--app-surface));
+    color: var(--color-foreground-subtle, var(--app-muted));
+    cursor: pointer;
+  }
+  .set-mh-btn:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  .set-mh-btn[aria-expanded='true'] {
+    background: var(--color-surface-hover, var(--app-active));
+    color: var(--color-foreground, var(--app-text));
+  }
+  /* 第二行：文字分节条独立一行、横向滑动（无图标，当前项底部 2px 下划线） */
+  .set-mnav-scroll {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    padding: 0 10px;
     overflow-x: auto;
     overflow-y: hidden;
+    border-bottom: 1px solid var(--color-border, var(--app-border));
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
@@ -3197,36 +3452,21 @@ onBeforeUnmount(() => {
   }
   .set-mnav-track {
     display: flex;
-    align-items: center;
-    gap: 2px;
+    align-items: stretch;
+    gap: 18px;
     width: max-content;
     height: 100%;
     padding: 0 4px;
     white-space: nowrap;
   }
-  .set-mnav-group {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex: none;
-  }
-  .set-mnav-sep {
-    flex: none;
-    width: 1px;
-    height: 16px;
-    margin: 0 3px;
-    background: var(--color-border, var(--app-border));
-  }
   .set-mnav-item {
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
     flex: none;
-    height: 32px;
-    padding: 0 9px;
+    height: 44px;
+    padding: 0 8px;
     border: 0;
-    border-radius: var(--dcs-radius-md);
     background: transparent;
     color: var(--color-foreground-subtle, var(--app-muted));
     font: inherit;
@@ -3235,65 +3475,135 @@ onBeforeUnmount(() => {
     white-space: nowrap;
     cursor: pointer;
   }
-  /* 视觉 32px 保持板面规格，热区上下各外扩 6px 到 44px（不改布局、不吃相邻 chip） */
-  .set-mnav-item::after {
-    content: '';
-    position: absolute;
-    inset: -6px 0;
-  }
-  .set-mnav-item :deep(.iswap) {
-    color: var(--color-foreground, var(--app-text));
-  }
   .set-mnav-item:hover {
-    background: var(--color-surface-hover, var(--app-raised));
     color: var(--color-foreground, var(--app-text));
   }
   .set-mnav-item:focus-visible {
     outline: 2px solid var(--color-foreground, var(--app-text));
-    outline-offset: -2px;
+    outline-offset: -3px;
   }
   .set-mnav-item.on {
-    background: var(--color-surface-hover, var(--app-active));
     color: var(--color-foreground, var(--app-text));
-    font-weight: 500;
+    font-weight: 600;
   }
-  .set-mnav-item .set-ext {
-    display: inline-flex;
+  .set-mnav-item.on::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--color-foreground, var(--app-text));
+  }
+  /* 第二枚图标钮展开的全部设置分节侧栏 */
+  .set-mnav-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    background: var(--el-overlay-color-lighter);
+  }
+  .set-mnav-panel {
+    display: flex;
+    flex-direction: column;
+    width: min(296px, 84vw);
+    height: 100%;
+    padding: 10px 10px 20px;
+    overflow-y: auto;
+    background: var(--color-card, var(--app-surface));
+    border-right: 1px solid var(--color-border, var(--app-border));
+    box-shadow: var(--shadow-status-panel);
+  }
+  .set-mnav-phead {
+    display: flex;
     align-items: center;
-    color: var(--color-foreground-subtlest, var(--app-faint));
+    justify-content: space-between;
+    height: 40px;
+    padding: 0 4px 0 10px;
   }
-  .set-mobile-enter {
-    position: relative;
+  .set-mnav-phead b {
+    color: var(--color-foreground, var(--app-text));
+    font-size: var(--dcs-font-lg);
+    font-weight: 600;
+  }
+  .set-mnav-close {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    flex: none;
-    height: 30px;
-    padding: 0 6px;
-    border: 1px solid var(--color-border, var(--app-border));
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    color: var(--color-foreground-subtle, var(--app-muted));
+    cursor: pointer;
+  }
+  .set-mnav-close:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  .set-mnav-close:focus-visible {
+    outline: 2px solid var(--color-foreground, var(--app-text));
+    outline-offset: 2px;
+  }
+  .set-mnav-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    margin: 2px 0 4px;
+    padding: 0 10px;
+    border: 0;
     border-radius: var(--dcs-radius-md);
     background: transparent;
     color: var(--color-foreground-subtle, var(--app-muted));
     font: inherit;
-    font-size: var(--dcs-font-xs);
-    font-weight: 500;
-    white-space: nowrap;
+    font-size: var(--dcs-font-lg);
+    text-align: left;
     cursor: pointer;
   }
-  /* 视觉 30px 保持板面规格，热区上下各外扩 7px 到 44px */
-  .set-mobile-enter::after {
-    content: '';
-    position: absolute;
-    inset: -7px 0;
-  }
-  .set-mobile-enter:hover {
+  .set-mnav-search:hover {
     background: var(--color-surface-hover, var(--app-raised));
     color: var(--color-foreground, var(--app-text));
   }
-  .set-mobile-enter:focus-visible {
+  .set-mnav-search:focus-visible {
     outline: 2px solid var(--color-foreground, var(--app-text));
-    outline-offset: 2px;
+    outline-offset: -2px;
+  }
+  .set-mnav-pg {
+    padding: 12px 10px 4px;
+    color: var(--color-foreground-subtlest, var(--app-faint));
+    font-size: var(--dcs-font-xs);
+  }
+  .set-mnav-pitem {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--dcs-radius-md);
+    background: transparent;
+    color: var(--color-foreground-subtle, var(--app-muted));
+    font: inherit;
+    font-size: var(--dcs-font-lg);
+    text-align: left;
+    cursor: pointer;
+  }
+  .set-mnav-pitem:hover {
+    background: var(--color-surface-hover, var(--app-raised));
+    color: var(--color-foreground, var(--app-text));
+  }
+  .set-mnav-pitem:focus-visible {
+    outline: 2px solid var(--color-foreground, var(--app-text));
+    outline-offset: -2px;
+  }
+  .set-mnav-pitem.on {
+    background: var(--color-selected, var(--app-active));
+    color: var(--color-foreground, var(--app-text));
+    font-weight: 500;
   }
   .set-nav {
     display: none;
@@ -3369,6 +3679,12 @@ onBeforeUnmount(() => {
   }
   .ss-foot {
     display: none;
+  }
+  /* 2026-12-26 五套主题补全 C5：外观 5 张主题卡在 390 手机档两列，不横向溢出 */
+  .ws-theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 12px;
   }
 }
 

@@ -34,7 +34,7 @@ export interface SettingsSearchFilterOptions {
   canAudit?: boolean;
   /** 环境与运行：hidden 时从搜索隐藏（租户管理员 / 普通成员） */
   runtimeAccess?: 'edit' | 'readonly' | 'hidden';
-  /** 模型设置：无模型管理权限时从搜索隐藏，避免普通成员搜到假入口 */
+  /** Q4-1 起模型设置对普通成员也是真实只读页，不再按 canManageModels 过滤；保留字段兼容调用方 */
   canManageModels?: boolean;
 }
 
@@ -57,6 +57,13 @@ export const SETTINGS_SECTION_LABEL: Record<SettingsSearchSection, string> = {
 };
 
 export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
+  {
+    id: 'answer-preference',
+    section: 'general',
+    title: '回答偏好',
+    desc: '告诉主助手平时怎么回答你（最多 200 字），写进主助手提示词',
+    keywords: '人设 persona 偏好 风格 语气 格式 简短 提示词'
+  },
   {
     id: 'send-key',
     section: 'general',
@@ -117,15 +124,15 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     id: 'model-settings',
     section: 'model',
     title: '模型设置',
-    desc: '按厂商配 API 钥匙、拉取或添加模型、启停模型；保存即生效',
+    desc: '管理员可配钥匙、拉取或添加模型、启停模型；普通成员只读查看可用模型',
     keywords: 'model provider api key 模型 厂商 钥匙 接入 上下文'
   },
   {
     id: 'theme-mode',
     section: 'appearance',
     title: '主题',
-    desc: '跟随系统 / 浅色 / 深色，只影响本机；工作台固定 ZCode 色板',
-    keywords: 'theme 主题 外观 深色 浅色 跟随系统 dark light zcode'
+    desc: '5 套工作台外观主题，只保存本机；企业后台与登录页不跟随',
+    keywords: 'theme 主题 外观 深色 浅色 dark light zcode 原版 方案一 方案二 方案三 纸墨 冷白'
   },
   {
     id: 'memory-enabled',
@@ -245,9 +252,6 @@ export function filterSettingsSearch(
   }
   if (options.runtimeAccess === 'hidden') {
     pool = pool.filter((e) => e.section !== 'runtime' && e.id !== 'cap-runtime');
-  }
-  if (options.canManageModels === false) {
-    pool = pool.filter((e) => e.section !== 'model' && e.id !== 'model-settings');
   }
   const q = String(query ?? '').trim().toLowerCase();
   if (!q) return [...pool];

@@ -28,18 +28,26 @@ public interface AssistantUserPrefMapper extends BaseMapper<AssistantUserPref> {
     @Delete("DELETE FROM assistant_user_pref WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
     int purgeUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
-    /** 全量覆盖写（并发安全 UPSERT） */
+    /**
+     * 全量覆盖写（并发安全 UPSERT）；回答偏好三态也在同一条 SQL 内完成：
+     * 插入时 null→''（默认风格）；冲突更新时 null（旧客户端未传）→保留库中原值、空串→显式清空。
+     */
     @Update("INSERT INTO assistant_user_pref (id, tenant_id, user_id, send_key, stream_output, tools_open,"
-        + " auto_retry, motion, answer_size, ask_auto_continue, create_time, update_time)"
+        + " auto_retry, motion, answer_size, ask_auto_continue, answer_preference, create_time, update_time)"
         + " VALUES (#{id}, #{tenantId}, #{userId}, #{sendKey}, #{streamOutput}, #{toolsOpen},"
-        + " #{autoRetry}, #{motion}, #{answerSize}, #{askAutoContinue}, #{now}, #{now})"
+        + " #{autoRetry}, #{motion}, #{answerSize}, #{askAutoContinue},"
+        + " COALESCE(#{answerPreference,jdbcType=VARCHAR}, ''), #{now}, #{now})"
         + " ON CONFLICT (tenant_id, user_id) DO UPDATE SET"
         + " send_key=EXCLUDED.send_key, stream_output=EXCLUDED.stream_output, tools_open=EXCLUDED.tools_open,"
         + " auto_retry=EXCLUDED.auto_retry, motion=EXCLUDED.motion, answer_size=EXCLUDED.answer_size,"
-        + " ask_auto_continue=EXCLUDED.ask_auto_continue, update_time=EXCLUDED.update_time")
+        + " ask_auto_continue=EXCLUDED.ask_auto_continue,"
+        + " answer_preference=CASE WHEN #{answerPreference,jdbcType=VARCHAR} IS NULL"
+        + " THEN assistant_user_pref.answer_preference ELSE EXCLUDED.answer_preference END,"
+        + " update_time=EXCLUDED.update_time")
     int upsertOwn(@Param("id") Long id, @Param("tenantId") String tenantId, @Param("userId") Long userId,
                   @Param("sendKey") String sendKey, @Param("streamOutput") String streamOutput,
                   @Param("toolsOpen") String toolsOpen, @Param("autoRetry") String autoRetry,
                   @Param("motion") String motion, @Param("answerSize") String answerSize,
-                  @Param("askAutoContinue") String askAutoContinue, @Param("now") java.util.Date now);
+                  @Param("askAutoContinue") String askAutoContinue,
+                  @Param("answerPreference") String answerPreference, @Param("now") java.util.Date now);
 }

@@ -1,0 +1,21 @@
+# 云上单机 OpenSandbox override（2026-12-24 云部署板 Q6-1）
+#
+# base compose 里的 opensandbox 在 internal: true 的 tools_net 上且不发布端口；云上单机按
+# 2026-12-10 实测通过的 bridge 形态运行：
+#   - server 移到默认 bridge 网络；
+#   - 8080 只绑 docker0 网关 172.17.0.1（不监听公网 IP，云安全组仍只放 22/80）；
+#   - 后端容器与沙箱里的 execd 都经 http://172.17.0.1:8080 访问 server。
+#
+# 用法（在 deploy/ 下）：
+#   ./scripts/install.sh --public-url http://<公网IP>
+# 或手工：
+#   docker compose --profile tools -f docker-compose.yml -f docker-compose.cloud-sandbox.yml up -d opensandbox
+services:
+  opensandbox:
+    network_mode: bridge
+    networks: !reset []
+    ports:
+      - "${SANDBOX_BIND_IP:-172.17.0.1}:8080:8080"
+    volumes:
+      - ${OPENSANDBOX_CONFIG:-./opensandbox/config.toml}:/etc/opensandbox/config.toml:ro
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock

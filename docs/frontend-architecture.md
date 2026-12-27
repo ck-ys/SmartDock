@@ -168,7 +168,7 @@ sequenceDiagram
 
 | 页面族 | 作用 |
 |---|---|
-| `agent` | 智能体工作台（`index.vue`）、工作台设置（`settings.vue`，个人五项 + 智能体六项）、专家中心与我的专家（`experts/`：专家中心、我的专家、新建 / 编辑表单、审核面板、详情弹窗、专家卡；输入框上的「专家 ▾」选择器与头像标签是共用件 `components/Assistant/ExpertPicker.vue` / `ExpertChip.vue`，接口封装 `api/smartdock/assistant/expert.ts`）、自动化（`automation/`）、业务模块（`modules/`）、独立部署形态页（`deployment/`）、扩展市场（`market/`）、待审收件箱（`reviewInbox/`）、MCP（`mcp/`）、深链辅助（`bridge.ts`/`prefill.ts`；专家页「召唤」经 `bridge.ts` 的 `pendingExpert` 带到工作台新任务） |
+| `agent` | 智能体工作台（`index.vue`）、工作台设置（`settings.vue`，个人四项 + 工作区模型设置 + 智能体七项）、专家中心与我的专家（`experts/`：专家中心、我的专家、新建 / 编辑表单、审核面板、详情弹窗、专家卡；输入框上的「专家 ▾」选择器与头像标签是共用件 `components/Assistant/ExpertPicker.vue` / `ExpertChip.vue`，接口封装 `api/smartdock/assistant/expert.ts`）、自动化（`automation/`）、业务模块（`modules/`）、独立部署形态页（`deployment/`）、扩展市场（`market/`）、待审收件箱（`reviewInbox/`）、MCP（`mcp/`）、深链辅助（`bridge.ts`/`prefill.ts`；专家页「召唤」经 `bridge.ts` 的 `pendingExpert` 带到工作台新任务） |
 | `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页、`caps` 能力中心页（旧后台菜单 12063 的路由 `/ai/assistant-caps`，六节；工作台设置壳内技能 / 工具 / MCP 在 `/agent/settings?s=…`，子智能体 / 行为与工具同属六项；自动化在 `/agent/automation`，旧 `/agent/caps?s=skills\|tools\|mcp` 重定向到设置壳） |
 | `profile` | 用户画像：首页、详情、分析、RFM、分群、工作室、合规、运维、审核 |
 | `mission` / `todo` / `audit` / `notice` / `dashboard` | 采集 demo：任务、待办、审核、通知、统计 |
@@ -221,7 +221,7 @@ sequenceDiagram
 | 路由 | 说明 |
 |---|---|
 | `/agent` | 智能体工作台，`views/smartdock/agent/index.vue`，`hidden: true`，**不套业务 Layout**（独立全屏） |
-| `/agent/modules` / `/agent/market` / `/agent/review-inbox` | 工作台主区子路由（`hidden: true`）；扩展市场从左栏进入，部署形态页 `/agent/deployment` 保持独立子路由，业务模块入口在企业后台，待审收件箱只保留深链；企业后台「系统设置」由 `SettingsGateway` 转到 `/agent/deployment`；旧 `/agent/caps?s=skills\|tools\|mcp` 重定向到 `/agent/settings?s=<分节>`（缺省/未知不拦截），`s=automation` 重定向到 `/agent/automation`（`router/settingsRedirects.ts`） |
+| `/agent/modules` / `/agent/market` / `/agent/review-inbox` | 工作台主区子路由（`hidden: true`）；扩展市场从左栏进入，部署形态页 `/agent/deployment` 保持独立子路由，业务模块入口在企业后台，待审收件箱只保留深链；企业后台头像菜单「部署形态」由 `SettingsGateway` 转到 `/agent/deployment`；旧 `/agent/caps?s=skills\|tools\|mcp` 重定向到 `/agent/settings?s=<分节>`（缺省/未知不拦截），`s=automation` 重定向到 `/agent/automation`（`router/settingsRedirects.ts`） |
 | `/agent/settings` | 工作台设置，顶层全屏路由 |
 | `/agent/experts` | 专家中心（专家中心 / 我的专家两个页签、新建与编辑、审核、详情弹窗），`views/smartdock/agent/experts/index.vue`，`hidden: true`，工作台主区子路由；入口是左栏第一行「专家」（`agentNav.ts` 的 `canSeeExperts`：有 `smartdock:assistant:use` 就显示）；成员只看到已共享的专家，没有新建 / 批量 / 状态筛选 / 「我的专家」 |
 | `/bootstrap` | 首启建 owner，未登录可达；空库还没有账号时由登录页引导过来 |
@@ -416,7 +416,7 @@ sequenceDiagram
 | `app` | `store/modules/app.ts` | 壳层 UI | `sidebarStatus`、`sidebarOpenedMenus`、`size`、`language`、`device`、`locale`；`toggleSideBar`、`setOpenedMenus` |
 | `user` | `store/modules/user.ts` | 登录用户 | `token`、`name`、`userId`、`tenantId`、`avatar`、`roles`、`permissions`；`login`、`getInfo`、`logout` |
 | `permission` | `store/modules/permission.ts` | 动态路由/菜单 | `routes`、`addRoutes`、`defaultRoutes`、`topbarRouters`、`sidebarRouters`；`generateRoutes`、`filterAsyncRouter` |
-| `settings` | `store/modules/settings.ts` | 外观/布局 | `theme`、`themeMode`、`sideTheme`、`dark`、`skin`、`palette`、`tenantPalette`、`navType`、`radiusBase`；`setThemeMode`、`setDark`、`setSkin`、`setPalette`、`applyServerPalette` |
+| `settings` | `store/modules/settings.ts` | 外观/布局 | `theme`、`themeMode`、`sideTheme`、`dark`、`skin`、`palette`、`tenantPalette`、`navType`、`radiusBase`、`workbenchTheme`；`setThemeMode`、`setDark`、`setSkin`、`setPalette`、`applyServerPalette`、`setWorkbenchTheme` |
 | `tagsView` | `store/modules/tagsView.ts` | keep-alive 缓存 | `visitedViews`、`cachedViews`；`addView`、`delView` |
 | `dict` | `store/modules/dict.ts` | 字典缓存 | `Map<string, DictDataOption[]>` |
 | `notice` | `store/modules/notice.ts` | 通知中心 | `notices`、`unreadCount`；`refreshUnreadCount`、`addNotice`、`readAll` |
@@ -435,10 +435,11 @@ sequenceDiagram
 | 助手 | `assistant:webOn:v2:<tenantId>:<userId>:<scope>:<threadId>` | 旧联网开关存取（模块保留未接线；2026-12-19 起输入框已无开关，内置 `web_search` 默认可用） |
 | 助手 | `assistant:skill:<tenantId>:<userId>:<scope>:<threadId>` | 会话级技能 |
 | 助手 | `assistant:autoLevel:<tenantId>:<userId>:<scope>` | 自主权档位 |
-| 助手 | `smartdock-agent-prefs:v1:<tenantId>:<userId>:<scope>` | 七项偏好 |
+| 助手 | `smartdock-agent-prefs:v1:<tenantId>:<userId>:<scope>` | 八项偏好 |
 | 助手 | `smartdock-agent-drafts:v1:<tenantId>:<userId>:<scope>:<draftScope>` | 草稿（草稿态 `draftScope=draft`，发送后为 threadId） |
 | 助手 | `assistant:pins:<tenantId>:<userId>:<scope>` | 会话置顶 |
-| 外观 | `app-theme-mode` | 主题三选一：`system` / `light` / `dark`（默认浅色）；旧键 `useDarkKey` 只做迁移兼容 |
+| 外观 | `app-theme-mode` | 全局明暗（旧后台 / 登录页用）：`system` / `light` / `dark`（默认浅色）；旧键 `useDarkKey` 只做迁移兼容 |
+| 外观 | `app-ws-theme` | 工作台 5 套主题（仅 `/agent*` 生效）：`orig-light`（默认）/ `orig-dark` / `scheme-1` / `scheme-2` / `scheme-3`；缺失时旧深色迁 `orig-dark`，非法回 `orig-light` |
 | 外观 | `app-palette` | 色板偏好（固定 `zcode`；仅 `/agent*` 挂 `data-palette='zcode'`） |
 | 安全 | `smartdock:pwd-prompt-dismissed` | 默认密码提示条本次登录关闭（sessionStorage） |
 | 安全 | `smartdock:pwd-prompt-never:<userId>` | 默认密码提示条永久关闭（localStorage，按用户隔离；旧单槽键只读兼容） |
@@ -531,7 +532,7 @@ flowchart LR
 | `md.ts` | Markdown 渲染（含代码高亮、表格、链接安全） |
 | `toolJson.ts` | 工具参数/结果的 JSON 折叠展示 |
 | `draftStore.ts` / `favStore.ts` / `conversationPins.ts` | 草稿、收藏、会话置顶 |
-| `prefsStore.ts` / `skillState.ts` / `webOnState.ts` / `nameState.ts` | 七项偏好、会话级技能/联网、会话命名 |
+| `prefsStore.ts` / `skillState.ts` / `webOnState.ts` / `nameState.ts` | 八项偏好、会话级技能/联网、会话命名 |
 | `planDock.ts` | 计划坞的展开/选择状态 |
 | `toastStore.ts` / `helpModal.ts` / `useTour.ts` | 轻提示、帮助弹窗、新手引导 |
 | `icons.ts` / `time.ts` / `util.ts` | 图标、相对时间、杂项 |
@@ -746,7 +747,7 @@ flowchart TB
 2. **SVG 样式用 `:style` CSS 对象**，不写 SVG 属性样式（项目铁律）。
 3. 改样式必须视觉验收：先 `getComputedStyle` 断言真实值，再截图原生读图；至少 2 个数据规模回归。
 
-主题应用链：`main.ts` 的 `applyInitialSkin()` 先定皮肤 → `App.vue` setup 同步 `applyThemeMode(settings.dark)` → 子组件 `useChartTokens()` 读 `:root` 变量。顺序错了图表不跟主题。
+主题应用链：`index.html` 内联脚本先剥掉部署前缀（`%BASE_URL%`），再按 `/agent` 路径 + `app-ws-theme` 定首帧明暗（根路径 `/` 冷启动、本机有登录令牌又显式选过主题时先按工作台画）→ `main.ts` 的 `applyInitialSkin()` 先定皮肤，再 `syncRoutePalette` 按 `data-palette` / `data-ws-theme` 定工作台主题（启动这一次不撤首帧脚本对根路径的猜测）→ `App.vue` setup 同步 `applyThemeMode(settings.dark)`（离开 `/agent` 时恢复全局明暗）→ 子组件 `useChartTokens()` 读 `:root` 变量。顺序错了图表不跟主题。
 
 ---
 

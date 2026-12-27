@@ -22,7 +22,7 @@
     <section v-if="allClosed" class="ov-panel ov-closed" role="status">
       <div class="ov-closed__txt">
         <b>业务模块都还没开</b>
-        <p>日常问答、写文档、盯自动化在智能体工作台；要用画像、任务、账单这些业务功能，到企业后台「平台设置 → 业务模块」里打开，这里会跟着出现。</p>
+        <p>日常问答、写文档、盯自动化在智能体工作台；要用画像、任务、账单这些业务功能，到企业后台「平台运营 → 业务模块」里打开，这里会跟着出现。</p>
       </div>
       <el-button type="primary" @click="go('/agent')">去智能体工作台</el-button>
     </section>
@@ -156,7 +156,7 @@
         </header>
         <!-- 平台转向：任务模块关着时不发任务接口，两个任务数字位改说一句「未开启」；
              未读消息属于核心页，任务模块关着也照常显示（取通知接口的未读数） -->
-        <p v-if="!missionOn" class="ov-empty">任务中心还没开启——到企业后台「平台设置 → 业务模块」里可以打开。</p>
+        <p v-if="!missionOn" class="ov-empty">任务中心还没开启——到企业后台「平台运营 → 业务模块」里可以打开。</p>
         <ul class="ov-rows">
           <template v-if="missionOn">
             <li>

@@ -14,7 +14,8 @@ const h = vi.hoisted(() => ({
     autoRetry: false,
     motion: 'reduced',
     answerSize: 'large',
-    askAutoContinue: false
+    askAutoContinue: false,
+    answerPreference: '先给结论再展开'
   }
 }));
 
@@ -46,11 +47,12 @@ const settle = async () => {
 };
 
 describe('prefsStore 账号层同步', () => {
-  it('拉到已存值：七项照服务端，但不反向推回（防自激回环）', async () => {
+  it('拉到已存值：八项照服务端，但不反向推回（防自激回环）', async () => {
     const p = getAgentPrefs('q8-a');
     await settle();
     expect(p.answerSize).toBe('large');
     expect(p.sendKey).toBe('ctrl-enter');
+    expect(p.answerPreference).toBe('先给结论再展开');
     expect(h.save.length).toBe(0);
   });
 
@@ -62,6 +64,12 @@ describe('prefsStore 账号层同步', () => {
     p.answerSize = 'standard';
     await settle();
     expect(h.save.length - before).toBe(1);
-    expect((h.save[h.save.length - 1] as { answerSize: string }).answerSize).toBe('standard');
+    expect((h.save[h.save.length - 1] as { answerSize: string; answerPreference?: string }).answerSize).toBe('standard');
+    // 只改别的项：回答偏好没动过就不带该字段（后端沿用库中原值，防陈旧标签页/首屏竞态清空云端）
+    expect('answerPreference' in (h.save[h.save.length - 1] as object)).toBe(false);
+    // 明确改回答偏好才带新值
+    p.answerPreference = '分点回答';
+    await settle();
+    expect((h.save[h.save.length - 1] as { answerPreference: string }).answerPreference).toBe('分点回答');
   });
 });

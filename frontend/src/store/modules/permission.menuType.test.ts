@@ -9,12 +9,13 @@ import { createPinia, setActivePinia } from 'pinia';
 
 const mocks = vi.hoisted(() => ({
   getRouters: vi.fn(),
-  addRoute: vi.fn()
+  addRoute: vi.fn(),
+  constantRoutes: [] as any[]
 }));
 
 vi.mock('@/router', () => ({
   default: { addRoute: mocks.addRoute },
-  constantRoutes: [],
+  constantRoutes: mocks.constantRoutes,
   dynamicRoutes: []
 }));
 vi.mock('@/store', () => ({ default: {} }));
@@ -63,6 +64,7 @@ beforeEach(() => {
   setActivePinia(createPinia());
   mocks.getRouters.mockReset();
   mocks.addRoute.mockReset();
+  mocks.constantRoutes.length = 0;
 });
 
 describe('菜单 L 型文字分隔（Q9-1）', () => {
@@ -82,5 +84,24 @@ describe('菜单 L 型文字分隔（Q9-1）', () => {
     expect(sidebarL.component).toBeUndefined();
     expect(sidebarL.children).toBeUndefined();
     expect(sidebarL.redirect).toBeUndefined();
+  });
+});
+
+/**
+ * 命令面板 / 顶栏搜索的数据源只能用 getTopbarRoutes()：只有它不拼前端常驻路由。
+ * getDefaultRoutes() 与侧栏树都会在前面拼上常驻路由，里面的隐藏页（首次启动 / 403 / 工作台子页…）没有菜单权限，
+ * 放开「隐藏但有权限的页面可搜」后会被一起搜出来（2026-12-26 活体断言实测 12 条泄漏）。
+ */
+describe('三个取路由口的差别（命令面板只认后端菜单树）', () => {
+  it('只有 getTopbarRoutes 不含常量路由；getDefaultRoutes 与 getSidebarRoutes 都在前面拼了常量路由', async () => {
+    mocks.constantRoutes.push({ path: '/bootstrap', name: 'Bootstrap', component: 'x', meta: { title: '首次启动', noCache: false } });
+    mocks.getRouters.mockResolvedValue({ data: menusWithLabel() });
+    const store = usePermissionStore();
+
+    await store.generateRoutes();
+
+    expect(store.getTopbarRoutes().map((r: any) => r.path)).toEqual(['/system']);
+    expect(store.getDefaultRoutes().map((r: any) => r.path)).toEqual(['/bootstrap', '/system']);
+    expect(store.getSidebarRoutes().map((r: any) => r.path)).toEqual(['/bootstrap', '/system']);
   });
 });

@@ -2,7 +2,7 @@
   <div class="app-container rfm-page">
     <OperationsPageHeader
       eyebrow="画像引擎"
-      title="RFM 分层与通用评分模型"
+      title="画像 RFM"
       subtitle="指标 → 分箱 → 加权 → 快照：同一套模型协议既能跑 RFM，也能跑订单、供应链、工程等任意主体。"
       :metrics="rfmMetrics"
     >

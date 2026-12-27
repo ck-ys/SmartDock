@@ -1,7 +1,7 @@
 <template>
   <div class="dcs-ops-page risk-whitelist">
     <OperationsPageHeader
-      title="白名单管理"
+      title="白名单"
       subtitle="白名单内的 IP / 用户不参与风控、不触发验证码；IP 支持精确 IPv4/IPv6，USER 使用数字 ID，域名白名单接入后开放。"
       eyebrow="风控与审计"
     >

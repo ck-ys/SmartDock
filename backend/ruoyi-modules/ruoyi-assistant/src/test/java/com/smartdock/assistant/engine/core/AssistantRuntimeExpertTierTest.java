@@ -13,6 +13,7 @@ import com.smartdock.assistant.service.AssistantFullAccessTicketService;
 import com.smartdock.assistant.service.AssistantModelSettingService;
 import com.smartdock.assistant.service.AssistantSkillUsageService;
 import com.smartdock.assistant.service.AssistantTitleService;
+import com.smartdock.assistant.service.AssistantUserPrefService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.support.ExpertAssemblyPolicy;
@@ -392,6 +393,33 @@ class AssistantRuntimeExpertTierTest {
             resolver().currentAssemblyFingerprint(TENANT, TENANT, "th-version", v3, 0L))).isTrue();
     }
 
+    @Test
+    void 回答偏好进装配指纹_改偏好后指纹变化_绑定专家时不读取偏好() {
+        AiConfig userDefault = aiConfig(128_000, 8_192);
+        AiConfig expertModel = aiConfig(200_000, 16_384);
+        ExpertSnapshot pinned = snapshotOf(5L, "deep", "all", List.of(), "人设");
+        AssistantUserPrefService pref = mock(AssistantUserPrefService.class);
+        when(pref.answerPreference(TENANT, USER)).thenReturn("  先给结论  ");
+        when(configService.effective(TENANT)).thenReturn(tenantCfg());
+        when(modelFactory.resolveConfigWithUserChoice(TENANT, "th-pref")).thenReturn(userDefault);
+        when(modelFactory.resolveConfigById(TENANT, 5L)).thenReturn(expertModel);
+
+        AssistantRuntimeContextResolver r = resolver();
+        r.setAnswerPreferenceService(pref);
+        String base = factorySideFingerprint(tenantCfg(), userDefault, null);
+        assertThat(r.currentAssemblyFingerprint(TENANT, TENANT, "th-pref", null, USER, 0L))
+            .isEqualTo(AssistantModelChoiceHolder.withAnswerPreferenceSegment(base, "先给结论"));
+
+        when(pref.answerPreference(TENANT, USER)).thenReturn("分点回答");
+        assertThat(r.currentAssemblyFingerprint(TENANT, TENANT, "th-pref", null, USER, 0L))
+            .isNotEqualTo(AssistantModelChoiceHolder.withAnswerPreferenceSegment(base, "先给结论"));
+
+        // 专家会话（expertSnapshot 非空）：即使库里有偏好也不进指纹，与工厂侧只写主助手同口径
+        String expertBase = factorySideFingerprint(tenantCfg(), expertModel, pinned);
+        assertThat(r.currentAssemblyFingerprint(TENANT, TENANT, "th-pref-expert", pinned, USER, 0L))
+            .isEqualTo(expertBase);
+    }
+
     // ---------------------------------------------------------------- 源码守卫
 
     @Test
@@ -403,7 +431,7 @@ class AssistantRuntimeExpertTierTest {
         // 源码已去掉全部空白再比，期望串里也不能带空格
         assertThat(compact).contains(
             "ExpertSnapshotexpertSnapshot=applyExpertThinkTier(tenantId,aguiThreadId,forwardedThinkTier,input,limits);");
-        assertThat(compact).contains("currentAssemblyFingerprint(tenantId,user.getTenantId(),aguiThreadId,expertSnapshot,moduleVersion)");
+        assertThat(compact).contains("currentAssemblyFingerprint(tenantId,user.getTenantId(),aguiThreadId,expertSnapshot,user.getUserId(),moduleVersion)");
     }
 
     private static Path repoFile(String rel) {

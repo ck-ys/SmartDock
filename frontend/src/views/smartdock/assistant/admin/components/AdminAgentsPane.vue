@@ -647,7 +647,7 @@
                     <p v-else-if="editVisibleKbList.length === 0" class="ag-ef-kb-state" data-kb-state="list-empty">暂无可用的知识库，请联系管理员</p>
                     <div v-else class="ag-ef-kb-list">
                       <label v-for="kb in editVisibleKbList" :key="kb.id" class="ag-ef-kb-check" :class="{ on: editForm.kb.kbIds.includes(kb.id) }">
-                        <input type="checkbox" :checked="editForm.kb.kbIds.includes(kb.id)" :data-kb-id="kb.id" @change="toggleEditKb(kb.id)" />
+                        <input type="checkbox" :checked="editForm.kb.kbIds.includes(kb.id)" :data-kb-id="kb.id" data-field="kbIds" @change="toggleEditKb(kb.id)" />
                         <span class="ag-ef-kb-name">{{ kb.name }}</span>
                         <span v-if="kb.documentCount !== null" class="ag-ef-kb-count">{{ kb.documentCount }} 份</span>
                       </label>

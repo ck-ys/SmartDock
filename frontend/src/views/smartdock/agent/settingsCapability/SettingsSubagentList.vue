@@ -734,8 +734,10 @@ async function submitForm() {
 
   h1 {
     margin: 0;
-    font-size: var(--dcs-font-2xl);
+    font-size: 26px;
+    line-height: 34px;
     font-weight: 600;
+    letter-spacing: -0.01em;
     color: var(--app-text);
   }
 }

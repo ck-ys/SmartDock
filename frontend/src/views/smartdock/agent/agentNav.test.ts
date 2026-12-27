@@ -43,7 +43,7 @@ describe('buildAgentNav · ZCode 极简四行（专家 / 自动化 / 能力中�
     expect(nav.primary[1].to).toBe('/agent/automation');
     expect(SETTINGS_PATH).toBe('/agent/settings');
     expect(CAPS_PATH).toBe('/agent/caps');
-    expect(nav.primary[2].to).toBe('/agent/caps?s=skills');
+    expect(nav.primary[2].to).toBe('/agent/caps');
     expect(nav.primary[3].to).toBe(MARKET_PATH);
   });
 
@@ -141,9 +141,10 @@ describe('activeNavKey · 当前亮哪一行', () => {
     expect(activeNavKey('/agent/settings', undefined)).toBe('');
   });
 
-  it('左栏能力中心指向独立页 /agent/caps?s=skills；设置整页不再顶替能力中心', () => {
+  it('左栏能力中心指向独立页 /agent/caps（不再带 ?s=skills 被重定向到设置页）；设置整页不再顶替能力中心', () => {
     const nav = buildAgentNav(input());
-    expect(JSON.stringify(nav.primary)).toContain('/agent/caps?s=skills');
+    expect(JSON.stringify(nav.primary)).toContain('/agent/caps');
+    expect(JSON.stringify(nav.primary)).not.toContain('?s=skills');
     expect(JSON.stringify(nav.primary)).not.toContain('/agent/settings');
     expect(JSON.stringify(nav.primary)).not.toContain('/agent/deployment');
   });

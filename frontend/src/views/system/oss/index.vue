@@ -1,5 +1,15 @@
 <template>
-  <div class="p-2">
+  <div class="dcs-ops-page">
+    <OperationsPageHeader title="文件管理" subtitle="文件上传记录与存储配置" />
+    <el-tabs v-model="activeTab" @tab-change="onTabChange">
+      <el-tab-pane label="文件管理" name="files" />
+      <el-tab-pane v-if="canSeeConfig" label="文件配置" name="config" />
+    </el-tabs>
+
+    <template v-if="activeTab === 'config' && canSeeConfig">
+      <oss-config-panel embedded />
+    </template>
+    <template v-else>
     <transition :enter-active-class="proxy?.animate.searchAnimate.enter" :leave-active-class="proxy?.animate.searchAnimate.leave">
       <div v-show="showSearch" class="mb-[10px]">
         <el-card shadow="hover">
@@ -119,6 +129,7 @@
 
       <pagination v-show="total > 0" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" :total="total" @pagination="getList" />
     </el-card>
+    </template>
     <!-- 添加或修改OSS对象存储对话框 -->
     <el-dialog v-model="dialog.visible" :title="dialog.title" width="480px" append-to-body>
       <el-form ref="ossFormRef" :model="form" :rules="rules" label-width="80px">
@@ -141,9 +152,21 @@
 import { listOss, delOss, previewUrl } from '@/api/system/oss';
 import ImagePreview from '@/components/ImagePreview/index.vue';
 import { OssForm, OssQuery, OssVO } from '@/api/system/oss/types';
+import OssConfigPanel from './config.vue';
+import { checkPermi } from '@/utils/permission';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 const router = useRouter();
+const route = useRoute();
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
+
+// Q5-1：文件配置收为文件管理内页签；?tab=config 直达时落在配置页签（没有配置页签权限时仍回文件管理）
+const canSeeConfig = computed(() => checkPermi(['system:ossConfig:list']));
+const activeTab = ref(route.query.tab === 'config' && canSeeConfig.value ? 'config' : 'files');
+const onTabChange = (name: string | number) => {
+  const query = name === 'config' ? { ...route.query, tab: 'config' } : Object.fromEntries(Object.entries(route.query).filter(([k]) => k !== 'tab'));
+  router.replace({ path: route.path, query });
+};
 
 const ossList = ref<OssVO[]>([]);
 const showTable = ref(true);
@@ -288,9 +311,9 @@ const handleOrderChange = (prop: string, order: string) => {
   queryParams.value.isAsc = isAscArr.join(',');
   getList();
 };
-/** 任务日志列表查询 */
+/** 配置管理按钮切到页内「文件配置」页签 */
 const handleOssConfig = () => {
-  router.push('/system/oss-config/index');
+  activeTab.value = 'config';
 };
 /** 文件按钮操作 */
 const handleFile = () => {

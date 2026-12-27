@@ -130,7 +130,7 @@ async function logout(page) {
 }
 
 async function clickGateIfAny(page) {
-  const gate = page.getByRole('button', { name: /同意并继续/ });
+  const gate = page.getByRole('button', { name: /继续发送|同意并继续/ });
   if (await gate.count()) {
     await gate.first().click();
     log('gate accepted');

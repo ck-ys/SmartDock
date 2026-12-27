@@ -937,6 +937,33 @@ describe('停止与门', () => {
     expect(lastInput!.forwardedProps?.expertId).toBe(88);
   });
 
+  it('须知门放行保留挂起时的 stamp 与全部 fwd（思考档位/模型 pin/本条技能不因门卡丢失）', async () => {
+    const { a } = setup();
+    a.send('帮我审这份合同', '⚡ 快速', { thinkTier: 'fast', modelConfigId: 7, mentionedSkillIds: ['contract-review'] });
+    expect(a.state.turns).toHaveLength(0);
+    // 专家补带与门卡前暂存的 fwd 合并，不覆盖已存的 thinkTier/modelConfigId/mentionedSkillIds
+    a.gateOk({ expertId: 88, thinkTier: 'fast', modelConfigId: 7, mentionedSkillIds: ['contract-review'] }, undefined, '⚡ 快速');
+    await Promise.resolve();
+    expect(a.cur()!.stamp).toBe('⚡ 快速');
+    expect(lastInput!.forwardedProps).toMatchObject({
+      expertId: 88,
+      thinkTier: 'fast',
+      modelConfigId: 7,
+      mentionedSkillIds: ['contract-review']
+    });
+  });
+
+  it('须知门放行带附件：gateOk 的 attachments 随 send/runTurn 落到本回合，不被丢掉（2026-12-26 活体审查 P2）', async () => {
+    const { a } = setup();
+    a.send('帮我审这份合同');
+    expect(a.state.turns).toHaveLength(0);
+    const att = [{ name: '合同.pdf', size: 1024 }];
+    a.gateOk({ expertId: 88 }, att, '⚡ 快速');
+    await Promise.resolve();
+    expect(a.cur()!.attachments).toEqual(att);
+    expect(lastInput).toBeTruthy();
+  });
+
   it('会话重置清理点：先清队列再停回合', async () => {
     const { a } = setup();
     a.state.gateDone = true;

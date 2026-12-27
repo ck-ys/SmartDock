@@ -1,7 +1,7 @@
 <template>
   <div
     class="dcs-fab"
-    :class="{ dragging, gray, flip: menuFlip }"
+    :class="{ dragging, gray, flip: menuFlip, 'is-peek': peeking, 'peek-left': peeking && dockedEdge === 'left' }"
     :style="fabStyle"
     @pointerdown="onDown"
     @pointermove="onMove"
@@ -76,6 +76,7 @@
  */
 import { pushToast } from './toastStore';
 import IconSpan from './IconSpan.vue';
+import { FAB_PEEK_SIZE, fabDockEdge, fabPeekShift, isFabPeek } from './floatingBallPeek';
 
 export interface BallMenuItem {
   icon: string;
@@ -100,6 +101,22 @@ const STORAGE_KEY = 'assistant:ball-pos';
 const pos = ref({ x: 24, y: 24 });
 const dragging = ref(false);
 const menuOpen = ref(false);
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1024);
+const isMobileViewport = ref(viewportWidth.value <= 640);
+/** 与 CSS 同口径：≤992 球径 60，其余 56（半收位移、贴边落点、拖拽夹取都用实际球径） */
+function ballSize(): number {
+  return viewportWidth.value <= 992 ? FAB_PEEK_SIZE : 56;
+}
+const dockedEdge = computed(() => fabDockEdge(pos.value.x, viewportWidth.value, 30, ballSize()));
+const peeking = computed(() =>
+  isFabPeek({
+    mobile: isMobileViewport.value,
+    dragging: dragging.value,
+    menuOpen: menuOpen.value,
+    proactive: !!props.proactive,
+    edge: dockedEdge.value
+  })
+);
 
 /* AU-08(1007拍板Q9)：快捷菜单点外部/Esc 关闭——此前仅"再点球/快捷问"两条关闭路径（审查实测悬停不消） */
 function onDocDown(e: MouseEvent) {
@@ -138,9 +155,10 @@ try {
   if (saved) {
     const p = JSON.parse(saved);
     if (typeof p?.x === 'number' && typeof p?.y === 'number') {
+      const size = ballSize();
       pos.value = {
-        x: Math.max(0, Math.min(Math.max(p.x, 0), window.innerWidth - 64)),
-        y: Math.max(0, Math.min(Math.max(p.y, 0), window.innerHeight - 64))
+        x: Math.max(0, Math.min(Math.max(p.x, 0), window.innerWidth - size)),
+        y: Math.max(0, Math.min(Math.max(p.y, 0), window.innerHeight - size))
       };
     }
   }
@@ -159,7 +177,8 @@ const menuFlip = computed(() => pos.value.x > window.innerWidth / 2);
 /** 球底距叠加安全区，iPhone 手势条不压球 */
 const fabStyle = computed(() => ({
   right: `${pos.value.x}px`,
-  bottom: `calc(${pos.value.y}px + env(safe-area-inset-bottom, 0px))`
+  bottom: `calc(${pos.value.y}px + env(safe-area-inset-bottom, 0px))`,
+  '--fab-peek-shift': `${fabPeekShift(pos.value.x, viewportWidth.value, ballSize())}px`
 }));
 
 function onDown(e: PointerEvent) {
@@ -197,9 +216,10 @@ function onMove(e: PointerEvent) {
   moved = Math.max(moved, Math.abs(dx) + Math.abs(dy));
   if (moved > 6) {
     dragging.value = true;
+    const size = ballSize();
     pos.value = {
-      x: Math.min(Math.max(window.innerWidth - e.clientX - 28, 0), window.innerWidth - 64),
-      y: Math.min(Math.max(window.innerHeight - e.clientY - 28, 0), window.innerHeight - 64)
+      x: Math.min(Math.max(window.innerWidth - e.clientX - size / 2, 0), window.innerWidth - size),
+      y: Math.min(Math.max(window.innerHeight - e.clientY - size / 2, 0), window.innerHeight - size)
     };
   }
 }
@@ -212,14 +232,15 @@ function onUp(e: PointerEvent) {
   } else if (downPt) {
     // 拖动松手：贴边 24px（按球中心判定左/右）+toast（原型 280ms 缓动后吸附）
     pushToast('位置已记住');
-    const cx = window.innerWidth - pos.value.x - 28;
+    const size = ballSize();
+    const cx = window.innerWidth - pos.value.x - size / 2;
     // AU-22: 存句柄——280ms 内再次拖动会被旧回调覆写位置；新拖动即取消未触发的吸附
     if (snapTimer !== null) {
       window.clearTimeout(snapTimer);
     }
     snapTimer = window.setTimeout(() => {
       snapTimer = null;
-      pos.value = { x: cx > window.innerWidth / 2 ? 24 : window.innerWidth - 64 - 24, y: pos.value.y };
+      pos.value = { x: cx > window.innerWidth / 2 ? 24 : window.innerWidth - size - 24, y: pos.value.y };
       savePos();
     }, 280);
   }
@@ -243,8 +264,11 @@ function onCancel() {
 /** 窗口变窄（分屏/DevTools/换屏/抽屉开关联动滚动条）时把球拉回屏幕内并持久化——
     此前仅组件挂载时钳制一次，贴左停靠遇变窄球整体出屏且跨路由持续不可见，只有整页刷新才救得回 */
 function onResize() {
-  const x = Math.max(0, Math.min(Math.max(pos.value.x, 0), window.innerWidth - 64));
-  const y = Math.max(0, Math.min(Math.max(pos.value.y, 0), window.innerHeight - 64));
+  viewportWidth.value = window.innerWidth;
+  isMobileViewport.value = window.innerWidth <= 640;
+  const size = ballSize();
+  const x = Math.max(0, Math.min(Math.max(pos.value.x, 0), window.innerWidth - size));
+  const y = Math.max(0, Math.min(Math.max(pos.value.y, 0), window.innerHeight - size));
   if (x !== pos.value.x || y !== pos.value.y) {
     pos.value = { x, y };
     savePos();
@@ -302,6 +326,17 @@ defineExpose({ closeMenu });
   user-select: none;
   touch-action: none;
   cursor: pointer;
+  transition: transform 0.24s ease;
+
+  /* 2026-12-25 顺手必修 7：手机上贴边半收（露出半个球身，不挡首页 KPI）；拖动/菜单/主动卡/聚焦时展开。
+     位移由 fabPeekShift 按实际边距算好（半宽 + 边距），保证真的只露一半，不是只挪半个球宽。 */
+  &.is-peek {
+    transform: translateX(var(--fab-peek-shift, 54px));
+  }
+  /* 只在键盘焦点可见时展开（键盘用户需要看见落点）；鼠标点球后关菜单不留下 :focus-within 常驻展开 */
+  &.is-peek:has(:focus-visible) {
+    transform: none;
+  }
 
   &.dragging {
     cursor: grabbing;
@@ -615,6 +650,7 @@ defineExpose({ closeMenu });
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .dcs-fab,
   .fab-core,
   .fab-halo {
     transition: none;

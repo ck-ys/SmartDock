@@ -193,8 +193,21 @@
       height: var(--app-nav-row-h);
       // 选中状态的菜单
       &.is-active {
+        position: relative;
         background-color: var(--app-side-active-bg) !important;
         color: var(--app-side-active-text) !important;
+        &::before {
+          content: '';
+          position: absolute;
+          left: 6px;
+          top: 50%;
+          width: 2px;
+          height: 16px;
+          margin-top: -8px;
+          border-radius: 999px;
+          background: var(--app-side-active-bar, var(--app-accent));
+          pointer-events: none;
+        }
       }
 
       .el-tooltip {
@@ -211,10 +224,24 @@
       }
 
       // 选中状态的菜单。折叠态父级给实心块是**有意**与展开态不同：
-      // 收起后父级那一行是唯一可见的入口，它就是「代理选中」；展开时父级只给轻底，蓝色只留给真正的子项
-      &.is-active .el-sub-menu__title.el-tooltip__trigger {
+      // 收起后父级那一行是唯一可见的入口，它就是「代理选中」；展开时父级只给轻底，蓝色只留给真正的子项。
+      // 折叠轨没有展开态那条 2px 亮蓝短条，补一条左侧短条当位置信号（底色 #243b5a 与侧栏 #162233 对比只有 1.41:1）
+      &.is-active > .el-sub-menu__title.el-tooltip__trigger {
+        position: relative;
         background-color: var(--app-side-active-bg) !important;
         color: var(--app-side-active-text) !important;
+        &::before {
+          content: '';
+          position: absolute;
+          left: 6px;
+          top: 50%;
+          width: 2px;
+          height: 16px;
+          margin-top: -8px;
+          border-radius: 999px;
+          background: var(--app-side-active-bar, var(--app-accent));
+          pointer-events: none;
+        }
       }
 
       & > .el-sub-menu__title {
@@ -331,4 +358,36 @@
   border-radius: 1px;
   background: var(--app-side-active-bar, var(--app-accent));
   pointer-events: none;
+}
+
+/* 2026-12-26 企业后台侧栏结构与交互（拍板 Q1-1）：
+   1) 只高亮当前叶子：展开态下父级 is-active 不铺选中背景（theme-framed 在侧栏规则之后加载，这里用更高特异性覆盖）；
+      收起态（图标轨 / 手机档）父级是唯一可见入口，保留上面那条实心选中块，所以这里排除 .el-menu--collapse
+   2) hover 统一消费 --app-side-hover，不再叠 rgba 黑
+   3) focus-visible 清晰轮廓，键盘可聚焦 .el-sub-menu__title */
+#app .sidebar-container .el-menu:not(.el-menu--collapse) .el-sub-menu.is-active > .el-sub-menu__title,
+#app .sidebar-container .el-menu:not(.el-menu--collapse) .el-sub-menu.is-active > .el-sub-menu__title:hover {
+  background-color: transparent !important;
+  color: var(--app-side-text) !important;
+  box-shadow: none;
+}
+
+#app .sidebar-container .el-menu .el-menu-item:not(.is-active):hover,
+#app .sidebar-container .el-menu .el-sub-menu__title:hover,
+.dcs-sidebar-popper .el-menu .el-menu-item:not(.is-active):hover,
+.dcs-sidebar-popper .el-menu .el-sub-menu__title:hover {
+  background-color: var(--app-side-hover) !important;
+  color: var(--app-side-text) !important;
+}
+
+#app .sidebar-container .el-sub-menu .el-sub-menu__title {
+  min-width: 0 !important;
+}
+
+#app .sidebar-container .el-sub-menu__title:focus-visible,
+#app .sidebar-container .el-menu-item:focus-visible,
+.dcs-sidebar-popper .el-sub-menu__title:focus-visible,
+.dcs-sidebar-popper .el-menu-item:focus-visible {
+  outline: 2px solid var(--app-side-active-bar);
+  outline-offset: -2px;
 }

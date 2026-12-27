@@ -2,8 +2,6 @@
   <section class="app-main">
     <!-- 演示模式（板 Q7-1，2026-12-24）：演示账号登录时的「演示环境」细条（不挡路、点开看规则） -->
     <DemoNotice />
-    <!-- 平台转向 B5（2026-12-14）：账号还在用出厂默认密码时的软提示条（可关、不拦路），两个产品各挂一条 -->
-    <DefaultPwdNotice />
     <router-view v-slot="{ Component, route }">
       <transition :enter-active-class="animate" mode="out-in">
         <keep-alive :include="tagsViewStore.cachedViews">
@@ -24,7 +22,6 @@ import { useTagsViewStore } from '@/store/modules/tagsView';
 
 import IframeToggle from './IframeToggle/index.vue';
 import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';
-import DefaultPwdNotice from '@/components/PwdChangeGate/DefaultPwdNotice.vue';
 import DemoNotice from '@/components/DemoNotice/index.vue';
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const route = useRoute();

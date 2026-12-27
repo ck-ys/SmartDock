@@ -15,14 +15,15 @@ import java.util.Set;
 /**
  * 助手「常规偏好」按人读写（批C Q8 案1，2026-11-15；2026-11-13 待办板已拍）。
  *
- * <p>口径：全量覆盖式保存（不传的项落默认值）；缺行返回默认值且 {@code saved=false}。
+ * <p>口径：八项全量覆盖式保存（其余七项不传落默认值；回答偏好不传沿用原值、显式空串才清空）；
+ * 缺行返回默认值且 {@code saved=false}。
  * 非法枚举值直接拒绝，不静默改成默认——静默改会把用户的错设置变成"看起来保存成功了"。</p>
  */
 @Service
 @RequiredArgsConstructor
 public class AssistantUserPrefService {
 
-    /** 七项默认值：与前端 prefsStore 的 DEFAULTS 一一对应，改一处必须改两处 */
+    /** 八项默认值：与前端 prefsStore 的 DEFAULTS 一一对应，改一处必须改两处 */
     public static final String DEF_SEND_KEY = "enter";
     public static final boolean DEF_STREAM_OUTPUT = true;
     public static final boolean DEF_TOOLS_OPEN = false;
@@ -30,6 +31,9 @@ public class AssistantUserPrefService {
     public static final String DEF_MOTION = "system";
     public static final String DEF_ANSWER_SIZE = "standard";
     public static final boolean DEF_ASK_AUTO_CONTINUE = true;
+    /** 回答偏好默认空串；上限 200 字（与库列 varchar(200) 一致） */
+    public static final String DEF_ANSWER_PREFERENCE = "";
+    public static final int MAX_ANSWER_PREFERENCE = 200;
 
     private static final Set<String> SEND_KEYS = Set.of("enter", "ctrl-enter");
     private static final Set<String> MOTIONS = Set.of("system", "full", "reduced");
@@ -50,6 +54,7 @@ public class AssistantUserPrefService {
             vo.setMotion(DEF_MOTION);
             vo.setAnswerSize(DEF_ANSWER_SIZE);
             vo.setAskAutoContinue(DEF_ASK_AUTO_CONTINUE);
+            vo.setAnswerPreference(DEF_ANSWER_PREFERENCE);
             return vo;
         }
         vo.setSaved(true);
@@ -60,11 +65,12 @@ public class AssistantUserPrefService {
         vo.setMotion(row.getMotion());
         vo.setAnswerSize(row.getAnswerSize());
         vo.setAskAutoContinue(flag(row.getAskAutoContinue()));
+        vo.setAnswerPreference(row.getAnswerPreference() == null ? "" : row.getAnswerPreference().strip());
         return vo;
     }
 
     /**
-     * 全量覆盖保存。
+     * 全量覆盖保存（八项）；回答偏好缺省(null)按「未传」处理、沿用库里原有值，兼容旧前端/旧标签页。
      *
      * @throws ServiceException 枚举值不合法（全局异常处理回 code=500 的人话报错，操作日志记 FAIL）
      */
@@ -73,6 +79,10 @@ public class AssistantUserPrefService {
             String sendKey = pick(bo == null ? null : bo.getSendKey(), DEF_SEND_KEY, SEND_KEYS, "发送键");
             String motion = pick(bo == null ? null : bo.getMotion(), DEF_MOTION, MOTIONS, "动效强度");
             String answerSize = pick(bo == null ? null : bo.getAnswerSize(), DEF_ANSWER_SIZE, ANSWER_SIZES, "回答字号");
+            // null（旧前端/旧标签页缺省）原样交给 SQL：仅插入时按 ''，冲突更新时用 CASE 保留库中原值，
+            // 与主写入同一条 UPSERT 原子完成——不再先 SELECT 再写（消除读-改-写并发窗口）。
+            String rawAnswerPreference = bo == null ? null : bo.getAnswerPreference();
+            String answerPreference = rawAnswerPreference == null ? null : normalizeAnswerPreference(rawAnswerPreference);
             mapper.upsertOwn(IdWorker.getId(), tenantId, userId,
                 sendKey,
                 bit(bo == null ? null : bo.getStreamOutput(), DEF_STREAM_OUTPUT),
@@ -81,11 +91,39 @@ public class AssistantUserPrefService {
                 motion,
                 answerSize,
                 bit(bo == null ? null : bo.getAskAutoContinue(), DEF_ASK_AUTO_CONTINUE),
+                answerPreference,
                 new Date());
         } catch (IllegalArgumentException e) {
             // pick 保持纯函数（单测不依赖 Spring）；在这里换成业务异常，好让全局处理与操作日志都认
             throw new ServiceException(e.getMessage());
         }
+    }
+
+    /**
+     * 回答偏好规整：空白（含全角空格 U+3000，与指纹侧 isBlank 同口径）=空串（默认风格）；
+     * 超 200 字直接拒绝，不静默截断。
+     */
+    public static String normalizeAnswerPreference(String raw) {
+        if (raw == null) {
+            return DEF_ANSWER_PREFERENCE;
+        }
+        String t = raw.strip();
+        if (t.length() > MAX_ANSWER_PREFERENCE) {
+            throw new IllegalArgumentException("回答偏好最多 " + MAX_ANSWER_PREFERENCE + " 字，当前 " + t.length() + " 字");
+        }
+        return t;
+    }
+
+    /** 写进主助手提示词的偏好（没存过或没填=空串；老数据空白同样按空处理） */
+    public String answerPreference(String tenantId, Long userId) {
+        if (tenantId == null || userId == null) {
+            return DEF_ANSWER_PREFERENCE;
+        }
+        AssistantUserPref row = mapper.selectOwn(tenantId, userId);
+        if (row == null || row.getAnswerPreference() == null) {
+            return DEF_ANSWER_PREFERENCE;
+        }
+        return row.getAnswerPreference().strip();
     }
 
     /** 库里的 '0' 才算关；缺值/老数据按开（与前端 flag 语义一致） */

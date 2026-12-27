@@ -1,5 +1,5 @@
 import { nextTick, reactive, ref, watch } from 'vue';
-import type { AssistantUserPref } from '@/api/smartdock/assistant';
+import type { AssistantUserPref, AssistantUserPrefSave } from '@/api/smartdock/assistant';
 import { resolveScope, resolveStoreIdentity, type IdentityInput } from './assistantScope';
 import {
   scopeKey,
@@ -9,7 +9,7 @@ import {
   type ScopeKey
 } from '@/utils/scopeContext';
 
-/** 常规 · 聊天行为（C 七行）：按 tenantId:userId:scope 分格 localStorage，改完立即生效。 */
+/** 常规 · 聊天行为（2026-12-25 起八项：原 C 七行 + 回答偏好）：按 tenantId:userId:scope 分格 localStorage，改完立即生效。 */
 export type SendKey = 'enter' | 'ctrl-enter';
 /** 动效强度：跟随系统 / 始终标准 / 始终减弱 */
 export type MotionLevel = 'system' | 'full' | 'reduced';
@@ -30,6 +30,8 @@ export interface AgentPrefs {
   answerSize: AnswerSize;
   /** 提问自动继续：5 分钟没答就继续（关=一直等） */
   askAutoContinue: boolean;
+  /** 回答偏好（2026-12-25 顺手必修 6）：主助手回答风格/格式，最多 200 字；空=默认风格 */
+  answerPreference: string;
 }
 
 /** 「上次使用时间」键：按作用域格分开——全局键会让甲看到乙的使用时间（E-10）。 */
@@ -44,7 +46,8 @@ const DEFAULTS: AgentPrefs = {
   autoRetry: true,
   motion: 'system',
   answerSize: 'standard',
-  askAutoContinue: true
+  askAutoContinue: true,
+  answerPreference: ''
 };
 
 const cache = new Map<string, AgentPrefs>();
@@ -93,6 +96,7 @@ export function getAgentPrefs(identityInput?: IdentityInput, scopeInput?: ScopeK
     return hit;
   }
   const prefs = reactive<AgentPrefs>({ ...DEFAULTS, ...readCell(identity, scope) });
+  lastAnswerPref.set(cell, prefs.answerPreference ?? '');
   // detached scope：watch 不能挂在「首个调用它的组件」上——那个组件卸载后 watch 会停，
   // cache 里的这份 reactive 就成了哑对象（改了不落盘、不上云）。模块级 scope 与组件同生共死。
   syncScope.run(() => {
@@ -106,6 +110,11 @@ export function getAgentPrefs(identityInput?: IdentityInput, scopeInput?: ScopeK
         }
         if (applyingRemote.has(cell)) {
           return; // 服务端赋回的值：不回推、不算本机改动
+        }
+        const nextAnswerPref = v.answerPreference ?? '';
+        if (nextAnswerPref !== (lastAnswerPref.get(cell) ?? '')) {
+          lastAnswerPref.set(cell, nextAnswerPref);
+          answerPrefTouched.add(cell);
         }
         localEditSeq.set(cell, (localEditSeq.get(cell) ?? 0) + 1);
         // 批C Q8：改动防抖推账号层（断网时静默——localStorage 已存，下次改动或再次进页面时再推）
@@ -126,11 +135,13 @@ export function getAgentPrefs(identityInput?: IdentityInput, scopeInput?: ScopeK
   return prefs;
 }
 
-/* ===== 批C Q8（2026-11-15，2026-11-13 待办板已拍）：七行上账号 =====
+/* ===== 批C Q8（2026-11-15，2026-11-13 待办板已拍）：常规偏好（现八项）上账号 =====
    本机 localStorage 保留为离线兜底；登录用户额外与服务端同步：
    - 第一次取到某用户 → 异步拉一次；服务端没存过 → 把本机存量推上去（首次上云不丢设置）
-   - 之后每次改动 800ms 防抖推服务端（全量覆盖，不合并——两台机器各改一半时以最后一次保存为准；
-     这是板上写明的取舍：仅靠整份 PUT，不做逐字段合并/冲突检测）
+   - 之后每次改动 800ms 防抖推服务端（其余七项全量覆盖，不合并——两台机器各改一半时以最后一次保存为准；
+     这是板上写明的取舍：仅靠整份 PUT，不做逐字段合并/冲突检测）；回答偏好例外：只有本人本次改过
+     （含显式清空）才带该字段，未改过时省略、由后端沿用库中原值——首屏拉取未完成/失败或陈旧标签页
+     改别的开关时，不会把云端已填偏好顺手清空。
    - 从服务端赋回来的值不再反向推一次（applyingRemote 按格子记），避免自激回环
    匿名用户（未登录）只走 localStorage，不推服务端。 */
 const SYNC_DELAY_MS = 800;
@@ -144,10 +155,17 @@ const syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** 本机改动计数（按格）：拉取在途时用户改了东西，回来的旧值不许覆盖 */
 const localEditSeq = new Map<string, number>();
 /** 推送失败后待补推的那一份（带格子与 userId，换账号/作用域不会串到别人名下） */
-let pendingPush: { cell: string; userId: string; payload: Omit<AssistantUserPref, 'saved'> } | null = null;
+let pendingPush: { cell: string; userId: string; payload: AssistantUserPrefSave } | null = null;
+/** 每格最多一条保存在途；在途时的新改动只留最近一份排队，等前一条结束再发（防旧请求后落库盖新值） */
+const pushInFlight = new Set<string>();
+const queuedPush = new Map<string, { userId: string; payload: AssistantUserPrefSave }>();
+/** 每格回答偏好是否由用户改过（或本机非空存量待首次上云）：没改过时整份 PUT 省略该字段 */
+const answerPrefTouched = new Set<string>();
+/** 每格上次见到的回答偏好值：区分「改了回答偏好」与「只改了别的字段」 */
+const lastAnswerPref = new Map<string, string>();
 
-function toPayload(p: AgentPrefs): Omit<AssistantUserPref, 'saved'> {
-  return {
+function toPayload(p: AgentPrefs, cell: string): AssistantUserPrefSave {
+  const payload: AssistantUserPrefSave = {
     sendKey: p.sendKey,
     streamOutput: p.streamOutput,
     toolsOpen: p.toolsOpen,
@@ -156,6 +174,40 @@ function toPayload(p: AgentPrefs): Omit<AssistantUserPref, 'saved'> {
     answerSize: p.answerSize,
     askAutoContinue: p.askAutoContinue
   };
+  if (answerPrefTouched.has(cell)) {
+    payload.answerPreference = (p.answerPreference ?? '').slice(0, 200);
+  }
+  return payload;
+}
+
+function sendPrefs(cell: string, userId: string, payload: AssistantUserPrefSave) {
+  pushInFlight.add(cell);
+  // 动态 import：本模块在 node 单测里也要能加载（静态 import 会把 axios/request 链一起拉进来）
+  void import('@/api/smartdock/assistant')
+    .then(({ saveAssistantUserPref }) => saveAssistantUserPref(payload))
+    .then(() => {
+      // 这次成功了：本人的待补推作废（同格更晚的请求在串行队列里，不会先失败再被这条误清）
+      if (pendingPush?.cell === cell && pendingPush.userId === userId) {
+        pendingPush = null;
+      }
+      // 带回答偏好保存成功且期间没有再改：后续改别的开关重新回到「省略该字段」
+      const cur = (cache.get(cell)?.answerPreference ?? '').slice(0, 200);
+      if (payload.answerPreference !== undefined && cur === payload.answerPreference) {
+        answerPrefTouched.delete(cell);
+      }
+    })
+    .catch(() => {
+      // 断网 / 接口暂不可用（含动态 chunk 加载失败）：本机已存；记下来，下次进页面补推
+      pendingPush = { cell, userId, payload };
+    })
+    .finally(() => {
+      pushInFlight.delete(cell);
+      const next = queuedPush.get(cell);
+      if (next) {
+        queuedPush.delete(cell);
+        sendPrefs(cell, next.userId, next.payload);
+      }
+    });
 }
 
 function pushPrefs(p: AgentPrefs, cell: string, userId: string) {
@@ -167,21 +219,12 @@ function pushPrefs(p: AgentPrefs, cell: string, userId: string) {
     cell,
     setTimeout(() => {
       syncTimers.delete(cell);
-      const fail = () => {
-        // 断网 / 接口暂不可用（含动态 chunk 加载失败）：本机已存；记下来，下次进页面补推
-        pendingPush = { cell, userId, payload: toPayload(p) };
-      };
-      // 动态 import：本模块在 node 单测里也要能加载（静态 import 会把 axios/request 链一起拉进来）
-      void import('@/api/smartdock/assistant')
-        .then(({ saveAssistantUserPref }) =>
-          saveAssistantUserPref(toPayload(p)).then(() => {
-            // 这次成功了：同一格的待补推作废（别的格子名下的不动）
-            if (pendingPush?.cell === cell) {
-              pendingPush = null;
-            }
-          })
-        )
-        .catch(fail); // import 自己和请求失败都走这里——外层不兜会变成 unhandledRejection
+      const payload = toPayload(p, cell);
+      if (pushInFlight.has(cell)) {
+        queuedPush.set(cell, { userId, payload });
+        return;
+      }
+      sendPrefs(cell, userId, payload);
     }, SYNC_DELAY_MS)
   );
 }
@@ -209,18 +252,36 @@ async function pullPrefs(cell: string, identity: ScopeIdentity, scope: ScopeKey,
     const remote = (((raw as { data?: AssistantUserPref })?.data ?? raw) as AssistantUserPref);
     if (!remote.saved) {
       // 服务端还没有这人的行：把本机存量推上去（换设备前在这台机器设过的，第一次登录不丢）
+      // 回答偏好本机为空就不带（后端落默认空串）；本机非空才显式带上，避免首次上云丢存量
+      if ((prefs.answerPreference ?? '') !== '') {
+        answerPrefTouched.add(cell);
+      }
       pushPrefs(prefs, cell, identity.userId);
       return;
     }
+    const sameCell = cellIdentity.get(cell)?.identity.userId === identity.userId;
+    const remoteAnswerPref = remote.answerPreference ?? '';
     if ((localEditSeq.get(cell) ?? 0) !== seq0) {
-      // 拉取在途时用户自己改过：本地优先，这次回来的旧值直接作废（本地改动已触发推送）
+      // 拉取在途时用户自己改过别的项：本地其它项优先，这次回来的旧值作废；
+      // 但回答偏好若本次没动过，仍接住云端值（不回推），免得界面显示空串而云端其实有值
+      if (sameCell && !answerPrefTouched.has(cell)) {
+        applyingRemote.add(cell);
+        lastAnswerPref.set(cell, remoteAnswerPref);
+        try {
+          prefs.answerPreference = remoteAnswerPref;
+        } finally {
+          await nextTick();
+          applyingRemote.delete(cell);
+        }
+      }
       return;
     }
     // 作用域已切换 / 用户已切换：回来的旧值作废
-    if (cellIdentity.get(cell)?.identity.userId !== identity.userId) {
+    if (!sameCell) {
       return;
     }
     applyingRemote.add(cell);
+    lastAnswerPref.set(cell, remoteAnswerPref);
     try {
       prefs.sendKey = remote.sendKey;
       prefs.streamOutput = remote.streamOutput;
@@ -229,6 +290,7 @@ async function pullPrefs(cell: string, identity: ScopeIdentity, scope: ScopeKey,
       prefs.motion = remote.motion;
       prefs.answerSize = remote.answerSize;
       prefs.askAutoContinue = remote.askAutoContinue;
+      prefs.answerPreference = remoteAnswerPref;
     } finally {
       // watch 默认 flush='pre'，回调在微任务里跑：同步块内撤闸等于没设过——
       // 必须等这一拍 watcher 真跑完再撤闸，否则每次拉取都会把刚拉到的值原样推回去。

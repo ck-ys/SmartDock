@@ -1,6 +1,6 @@
 <template>
   <div v-if="expertId !== null" class="exd-mask" role="presentation" @click.self="emit('close')">
-    <div class="exd-dialog" role="dialog" aria-modal="true" aria-label="专家详情">
+    <div ref="dialogEl" class="exd-dialog" role="dialog" aria-modal="true" aria-label="专家详情" tabindex="-1" @keydown="onDialogKeydown">
       <!-- 读取中 / 失败态的关闭钮：正常态的关闭在头部操作区，这两个态没有头部，所以要单独放一个（右上角） -->
       <button v-if="!detail" type="button" class="exd-close exd-close-float" aria-label="关闭" @click="emit('close')">
         <IconSpan name="x" :size="14" />
@@ -104,7 +104,7 @@
  * 正文：简介、标签、三格说明（类型 / 能力 / 可见范围）、专家帮你做（示例问法 + 复制按钮；文字不可点）。
  * 底部一行：示例问法 N 条 · 状态徽标 · 同租户可见；不显示专家编号 / 使用量 / 排名 / 付费标签（来自专家包的只多一个来源标签）。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
@@ -189,6 +189,56 @@ watch(
   { immediate: true }
 );
 
+const dialogEl = ref<HTMLElement | null>(null);
+let previouslyFocused: HTMLElement | null = null;
+
+/** 弹窗打开时把焦点放进弹窗、关闭后还给原来那个按钮（2026-12-25 顺手必修 4：焦点不能落在页面上） */
+watch(
+  () => props.expertId,
+  (id, prev) => {
+    if (id !== null && id !== undefined) {
+      if (prev === null || prev === undefined) previouslyFocused = document.activeElement as HTMLElement | null;
+      void nextTick(() => dialogEl.value?.focus?.());
+    } else if (prev !== null && prev !== undefined) {
+      restoreFocus();
+    }
+  },
+  { immediate: true }
+);
+
+function restoreFocus() {
+  const target = previouslyFocused;
+  previouslyFocused = null;
+  if (target && target.isConnected) target.focus?.();
+}
+
+/** Tab 焦点圈在弹窗里：焦点不能在弹窗打开时跑到背后的页面上 */
+function onDialogKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Tab') return;
+  const root = dialogEl.value;
+  if (!root) return;
+  const items = Array.from(
+    root.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+  );
+  if (!items.length) {
+    e.preventDefault();
+    root.focus?.();
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (e.shiftKey) {
+    if (active === first || active === root || !root.contains(active)) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else if (active === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 /** Esc 关弹窗；提示词展开时第一次 Esc 只收起提示词。挂在 document 上——弹窗里不一定有焦点元素 */
 function onDocKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || props.expertId === null || props.expertId === undefined) return;
@@ -205,6 +255,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocKeydown);
+  restoreFocus();
 });
 
 const isAdmin = computed(() => props.canManage === true);

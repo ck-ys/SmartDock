@@ -6,6 +6,7 @@ import com.smartdock.domain.AiConfig;
 import com.smartdock.domain.bo.AiConfigBo;
 import com.smartdock.domain.bo.AiProbeBo;
 import com.smartdock.domain.vo.AiBalanceVo;
+import com.smartdock.domain.vo.AiConfigAvailableVo;
 import com.smartdock.domain.vo.AiConfigVo;
 import com.smartdock.domain.vo.AiModelVo;
 import com.smartdock.domain.vo.AiProviderPresetVo;
@@ -144,6 +145,16 @@ public interface IAiConfigService {
      * @return 可用且过闸行(★默认行排最前), Key 已 mask
      */
     List<AiConfigVo> listAssistantSelectableWithPrice(String tenantId, String useType);
+
+    /**
+     * 工作台「模型设置」普通成员只读可用模型（2026-12-26 拍板 Q4-1）：
+     * 当前登录租户 enabled='1' 且可用于聊天（CHAT + Chat Completions）的可用行，
+     * 只映射展示白名单字段（无钥匙/地址/价格）。
+     *
+     * @param tenantId 当前登录租户（由 Controller 通过 TenantContext 解析平台管理员动态租户）
+     * @return 当前租户可用模型（默认行在前，同级 update_time 倒序）
+     */
+    List<AiConfigAvailableVo> listAvailableModels(String tenantId);
 
     /**
      * 设为默认(批3 星标化): 同租户同 use_type 旧默认摘星, 目标行置星(is_default='1'),

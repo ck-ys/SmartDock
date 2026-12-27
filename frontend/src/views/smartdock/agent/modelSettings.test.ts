@@ -59,11 +59,15 @@ describe('模型设置接线（Q2-1 / K-1）', () => {
   const workbench = readFileSync(resolve(__dirname, 'index.vue'), 'utf8');
   const composer = readFileSync(resolve(root, '../../components/Assistant/Composer.vue'), 'utf8');
 
-  it('设置壳新增「模型设置」节并挂载同一面板', () => {
+  it('设置壳「模型设置」节对所有可进设置页用户直接挂载同一面板（Q4-1 恢复，不再给成员假占位）', () => {
     expect(settings).toContain("type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant'");
-    // 2026-12-17（设置与作用域板 Q7）：面板跟设置页解析后的实际租户走——平台管理员 = 选中租户镜像，不再直接读 userStore.tenantId
     expect(settings).toContain('<ModelSettingsPanel :tenant-id="identity.tenantId" />');
     expect(settings).toContain('data-set-row="model-settings"');
+    const modelStart = settings.indexOf(`<section v-else-if="section === 'model'"`);
+    expect(modelStart).toBeGreaterThan(-1);
+    const modelBlock = settings.slice(modelStart, settings.indexOf('</section>', modelStart));
+    expect(modelBlock).not.toContain('v-if="canManageModels"');
+    expect(modelBlock).not.toContain('由管理员管理');
   });
 
   it('面板复用共用钥匙列表卡与现有 /ai-config 接口', () => {
@@ -96,5 +100,71 @@ describe('模型设置接线（Q2-1 / K-1）', () => {
     expect(panel).toMatch(/finally \{\s*if \(my === modelsSeq\) modelsLoading\.value = false;\s*\}/);
     expect(panel).toMatch(/async function init\(\) \{[\s\S]{0,200}const my = \+\+initSeq;[\s\S]{0,700}if \(my !== initSeq\) return;/);
     expect(panel).toMatch(/finally \{\s*if \(my === initSeq\) loading\.value = false;\s*\}/);
+  });
+});
+
+describe('Q4-1 普通成员只读模型列表接线', () => {
+  const apiIndex = readFileSync(resolve(__dirname, '../../../api/smartdock/ai/index.ts'), 'utf8');
+  const apiTypes = readFileSync(resolve(__dirname, '../../../api/smartdock/ai/types.ts'), 'utf8');
+  const panel = readFileSync(resolve(__dirname, 'ModelSettingsPanel.vue'), 'utf8');
+  const template = panel.slice(0, panel.indexOf('<script setup'));
+
+  it('API wrapper：listAvailableAiModels 走 GET /ai-config/available；VO 只含六个展示字段', () => {
+    expect(apiIndex).toContain('AiConfigAvailableVo');
+    expect(apiIndex).toMatch(/export function listAvailableAiModels\(\)[\s\S]{0,200}url: `\$\{CONFIG_BASE\}\/available`, method: 'get'/);
+    const voStart = apiTypes.indexOf('export interface AiConfigAvailableVo');
+    expect(voStart).toBeGreaterThanOrEqual(0);
+    const voBody = apiTypes.slice(voStart, apiTypes.indexOf('}', voStart));
+    for (const f of ['configId', 'provider', 'providerName', 'modelName', 'free', 'defaultModel']) {
+      expect(voBody).toContain(f);
+    }
+    for (const banned of ['apiKey', 'baseUrl', 'price', 'access']) {
+      expect(voBody).not.toContain(banned);
+    }
+  });
+
+  it('canWrite=false 走只读分支：调 listAvailableAiModels、显示名称/厂商/免费按量/默认与空态失败态，不渲染钥匙卡或写操作', () => {
+    expect(template).toContain('v-if="!canWrite"');
+    const roStart = template.indexOf('<template v-if="!canWrite">');
+    expect(roStart).toBeGreaterThanOrEqual(0);
+    const roEnd = template.indexOf('<template v-else>', roStart);
+    expect(roEnd).toBeGreaterThan(roStart);
+    const roBlock = template.slice(roStart, roEnd);
+    expect(roBlock).not.toContain('ProviderKeysCard');
+    expect(roBlock).not.toContain('baseUrl');
+    expect(roBlock).not.toContain('apiKey');
+    expect(roBlock).not.toContain('el-switch');
+    expect(roBlock).not.toContain('openEditModel');
+    expect(roBlock).not.toContain('onDeleteModel');
+    expect(roBlock).not.toContain('openPull');
+    expect(roBlock).not.toContain('openAddModel');
+    expect(roBlock).toContain('row.modelName');
+    expect(roBlock).toContain('row.providerName');
+    expect(roBlock).toContain('row.free');
+    expect(roBlock).toContain('row.defaultModel');
+    expect(roBlock).toContain('还没有可用模型，请联系管理员。');
+    expect(roBlock).toContain('roError');
+    expect(roBlock).toContain('重试');
+    // 钥匙卡自身也有 v-if="canWrite" 双保险
+    const pkPos = template.indexOf('<ProviderKeysCard');
+    expect(template.slice(pkPos, template.indexOf('/>', pkPos))).toContain('v-if="canWrite"');
+  });
+
+  it('init 在非 canWrite 时提前走只读请求，不请求 presets/list/formats；只读请求有迟到响应代数守卫', () => {
+    const initStart = panel.indexOf('async function init() {');
+    expect(initStart).toBeGreaterThanOrEqual(0);
+    const initBody = panel.slice(initStart, panel.indexOf('\n}\n', initStart));
+    const roGate = initBody.indexOf('if (!canWrite.value)');
+    expect(roGate).toBeGreaterThanOrEqual(0);
+    expect(initBody.indexOf('listAiProviderPresets()')).toBeGreaterThan(roGate);
+    expect(initBody.indexOf('listAiApiFormats()')).toBeGreaterThan(roGate);
+
+    const roFnStart = panel.indexOf('async function loadAvailableModels()');
+    expect(roFnStart).toBeGreaterThanOrEqual(0);
+    const roFn = panel.slice(roFnStart, panel.indexOf('\n}\n', roFnStart));
+    expect(roFn).toContain('listAvailableAiModels()');
+    expect(roFn).not.toContain('listAiConfig(');
+    expect(roFn).toContain('++modelsSeq');
+    expect(roFn).toContain('my !== modelsSeq');
   });
 });

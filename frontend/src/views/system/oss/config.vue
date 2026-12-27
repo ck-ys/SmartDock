@@ -1,5 +1,6 @@
 <template>
-  <div class="p-2">
+  <div class="dcs-ops-page" :class="{ 'oss-config-embedded': props.embedded }">
+    <OperationsPageHeader v-if="!props.embedded" title="文件配置管理" subtitle="存储桶与访问配置" />
     <transition :enter-active-class="proxy?.animate.searchAnimate.enter" :leave-active-class="proxy?.animate.searchAnimate.leave">
       <div v-show="showSearch" class="mb-[10px]">
         <el-card shadow="hover">
@@ -149,6 +150,10 @@
 <script setup name="OssConfig" lang="ts">
 import { listOssConfig, getOssConfig, delOssConfig, addOssConfig, updateOssConfig, changeOssConfigStatus } from '@/api/system/ossConfig';
 import { OssConfigForm, OssConfigQuery, OssConfigVO } from '@/api/system/ossConfig/types';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+
+/** 作为文件管理页内签嵌入时不重复页头、不叠加页边距；独立访问时仍显示页头 */
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_yes_no } = toRefs<any>(proxy?.useDict('sys_yes_no'));
@@ -349,6 +354,10 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
+.oss-config-embedded {
+  padding: 0;
+}
+
 .prefix-protocol {
   color: var(--app-faint);
 }

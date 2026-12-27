@@ -133,7 +133,8 @@ export interface ClampSettingsSectionCtx {
 
 /**
  * 按地址进来的分节纠偏（?s= 来自手输 / 外部链接 / 浏览器前进后退，不经左栏）：
- * 环境页不可见落租户分节；没权限的审计 / 模型落默认分节；分节不属于当前作用域也落默认分节——
+ * 环境页不可见落租户分节；没权限的审计落默认分节；分节不属于当前作用域也落默认分节——
+ * （Q4-1 起模型分节普通成员也可看只读列表，不再因 canManageModels=false 落回默认分节）
  * 否则手输 ?s=skills&scope=tenant 就能把团队·公司的技能分节摆到租户作用域下，绕过左栏的分区规则。
  * 只管显示与导航，接口权限仍以后端为准。
  */
@@ -141,7 +142,6 @@ export function clampSettingsSection(requested: SettingsSectionKey, ctx: ClampSe
   let next = requested;
   if (next === 'runtime' && ctx.runtimeAccess === 'hidden') next = 'tenant';
   if (next === 'audit' && !ctx.canAudit) next = ctx.fallback;
-  if (next === 'model' && !ctx.canManageModels) next = ctx.fallback;
   if (!ctx.sectionAllowed(next)) next = ctx.fallback;
   return next;
 }

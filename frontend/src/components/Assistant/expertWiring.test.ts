@@ -15,34 +15,25 @@ describe('工单 C 接线守卫 · 输入框两处挂载', () => {
   const composer = read('components/Assistant/Composer.vue');
   const tpl = composer.slice(composer.indexOf('<template>'), composer.lastIndexOf('</template>'));
 
-  it('Composer 真的挂了 ExpertPicker 与 ExpertChip，且各只有一处', () => {
-    expect(composer).toContain("import ExpertPicker from './ExpertPicker.vue';");
-    expect(composer).toContain("import ExpertChip from './ExpertChip.vue';");
-    expect((tpl.match(/<ExpertPicker\b/g) ?? []).length).toBe(1);
-    expect((tpl.match(/<ExpertChip\b/g) ?? []).length).toBe(1);
+  it('Composer 工作台分支只挂统一 ExpertTeamPicker，不再挂 ExpertPicker / ExpertChip / TeamPicker', () => {
+    expect(composer).toContain("import ExpertTeamPicker from './ExpertTeamPicker.vue';");
+    expect(composer).not.toContain("import ExpertChip from './ExpertChip.vue';");
+    expect(composer).not.toContain("import ExpertPicker from './ExpertPicker.vue';");
+    expect(composer).not.toContain("import TeamPicker from './TeamPicker.vue';");
+    expect((tpl.match(/<ExpertTeamPicker\b/g) ?? []).length).toBe(1);
+    expect((tpl.match(/<ExpertChip\b/g) ?? []).length).toBe(0);
+    expect((tpl.match(/<ExpertPicker\b/g) ?? []).length).toBe(0);
+    expect((tpl.match(/<TeamPicker\b/g) ?? []).length).toBe(0);
   });
 
-  it('ExpertPicker 在自主权按钮之后、spacer 之前；ExpertChip 在输入区内容行（textarea 之前）', () => {
+  it('ExpertTeamPicker 在自主权按钮之后、spacer 之前，且只给智能体工作台宿主（v-if="agentWorkspace"）', () => {
     const mode = tpl.indexOf('class="modewrap"');
-    const picker = tpl.indexOf('<ExpertPicker');
+    const picker = tpl.indexOf('<ExpertTeamPicker');
     const spacer = tpl.indexOf('<span class="spacer" />');
     expect(mode).toBeGreaterThan(-1);
     expect(picker).toBeGreaterThan(mode);
     expect(picker).toBeLessThan(spacer);
-
-    const box = tpl.indexOf('ref="boxEl"');
-    const chip = tpl.indexOf('<ExpertChip');
-    const ta = tpl.indexOf('<textarea');
-    expect(box).toBeGreaterThan(-1);
-    expect(chip).toBeGreaterThan(box);
-    expect(chip).toBeLessThan(ta);
-  });
-
-  it('两处挂载都只给智能体工作台宿主（v-if="agentWorkspace"）：悬浮助手与旧抽屉不出专家入口', () => {
-    // 板上只授权了工作台输入框的「专家 ▾」与头像标签；Composer 由 /ai 业务页悬浮助手共用，
-    // 去掉这个条件专家按钮就会出现在未授权的位置（构建与行为测试都不会红，只有这条会）。
-    expect(tpl).toMatch(/<ExpertPicker v-if="agentWorkspace" \/>/);
-    expect(tpl).toMatch(/<ExpertChip v-if="agentWorkspace" \/>/);
+    expect(tpl).toMatch(/<ExpertTeamPicker[\s\S]{0,200}v-if="agentWorkspace"/);
   });
 });
 
@@ -161,7 +152,7 @@ describe('工单 C 接线守卫 · 专家页 / 卡片 / 选择器 / 标签', () 
   const picker = read('components/Assistant/ExpertPicker.vue');
   const chip = read('components/Assistant/ExpertChip.vue');
 
-  it('专家页：权限 / 搜索防抖 / 骨架数量 / 空态失败文案 / 封面与召唤 / 第三页签「专家团」挂 TeamTab', () => {
+  it('专家页：权限 / 搜索防抖 / 骨架数量 / 空态失败文案 / 三列卡片与召唤 / 第三页签「专家团」挂 TeamTab', () => {
     expect(page).toContain('smartdock:assistant:use');
     expect(page).toContain('专家中心');
     expect(page).toContain('专家团');
@@ -170,7 +161,6 @@ describe('工单 C 接线守卫 · 专家页 / 卡片 / 选择器 / 标签', () 
     expect(page).not.toContain('连接器');
     expect(page).toContain('placeholder="搜索专家"');
     expect(page).toContain('300');
-    expect(page).toContain('v-for="i in 6"');
     expect(page).toContain('v-for="i in 15"');
     expect(page).toContain('还没有可用的专家');
     expect(page).toContain('没有找到');
@@ -180,12 +170,11 @@ describe('工单 C 接线守卫 · 专家页 / 卡片 / 选择器 / 标签', () 
     expect(page).toContain('setPendingExpert');
     expect(page).toContain("router.push('/agent')");
     expect(page).toContain('<ExpertCard');
-    expect(page).toMatch(/grid-template-columns:\s*repeat\(5,/);
     expect(page).toMatch(/grid-template-columns:\s*repeat\(3,/);
     expect(page).toMatch(/grid-template-columns:\s*repeat\(2,/);
   });
 
-  it('卡片：只渲染约定字段，悬停「召唤/使用」，停用不出按钮', () => {
+  it('卡片：只渲染约定字段，页脚常驻「召唤/使用」，停用不出按钮', () => {
     expect(card).toContain('emit(\'summon\'');
     expect(card).toContain('class="ex-call"');
     expect(card).toContain('expertStatusText(');

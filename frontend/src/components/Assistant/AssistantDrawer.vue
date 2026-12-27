@@ -299,8 +299,9 @@
             @compacted="reloadCurrentConv"
           />
 
-          <!-- 须知门（首次发问前；同意后原问题自动继续） -->
-          <gate-card v-if="showGate" @ok="onGateOk" />
+          <!-- 须知门（首次发问前；同意后原问题自动继续）。与会话页互斥：/ai/assistant 自带工作区门卡，
+               本组件常驻全局且门卡 Teleport 到 body，不互斥会两张真模态同时弹（回归审查 P1） -->
+          <gate-card v-if="showGateInDrawer" :message="state.gatePendQ" @ok="onGateOk" @cancel="onGateCancel" />
 
           <!-- 统计面板（DP-3：对齐原型 statdock 只在全屏形态渲染；抽屉形态无面板） -->
           <stat-panel
@@ -338,7 +339,7 @@
         </div>
         <h4>三步上手</h4>
         <ol class="help-steps">
-          <li>第一次打开先过「三条承诺」——只查权限内的数据、按运行模式档位确认、答不了明说</li>
+          <li>第一次发送前先过一次确认门卡——只查权限内的数据、按运行模式档位确认、答不了明说</li>
           <li>用大白话问（例：「我有哪些待办？」），它会自己查库；默认「先问」档弹确认卡，其它档按运行模式档位放行</li>
           <li>顺着每条回答底部的建议点下去，或照下面的词典自己打一句</li>
         </ol>
@@ -447,6 +448,7 @@ import IconSpan from './IconSpan.vue';
 import AskUserCard from './AskUserCard.vue';
 import Composer from './Composer.vue';
 import GateCard from './GateCard.vue';
+import { clearGatePending, gatePending } from './gatePending';
 import AssistantToasts from './AssistantToasts.vue';
 import StatPanel from './StatPanel.vue';
 import { findVisibleHitlDock, unwrap } from './util';
@@ -1302,6 +1304,11 @@ watch(
 /** 须知门（AU-17 派生态）：单例 gatePendQ 非空且未同意即弹——双宿主不再各持本地 ref
  * （旧路径：会话页 OK 后本页门卡滞留 / 打开有消息会话静默置 gateDone 后误补发 pendQ） */
 const showGate = computed(() => !state.gateDone && !!state.gatePendQ);
+/** 抽屉形态下只有抽屉真的展开时才接手门卡：别的路由切走时抽屉通常关着，
+ *  此时弹一张盖全页的门卡等于孤儿模态（工作区缓存里的门卡已由 workspaceActive 隐藏） */
+const showGateInDrawer = computed(
+  () => showGate.value && !isAssistantSessionRoute.value && (modelValue.value || full.value)
+);
 
 // 单例多宿主绑定（AU-37）：仅抽屉可见时入栈——抽屉常驻但隐身时若占住栈顶，
 // 会话页（后挂载/后打开）的草稿会被 getDraft 归到看不见的抽屉 composer 上；
@@ -1449,7 +1456,12 @@ function onSend(q: string, stamp: string, fwd: Record<string, unknown> = {}, att
     state.banner = '';
   }
   if (!state.gateDone) {
+    // 门卡挂起期间未发出的请求级标记（思考档位/模型 pin/技能/戳）先暂存，放行时原样重发
+    gatePending.fwd = { ...fwd };
+    gatePending.stamp = stamp;
     state.gatePendQ = q; // 须知门派生态：gatePendQ 非空即弹（AU-17）
+    gatePending.attachments = attachments; // 挂起期间附件随放行一起发，取消则留在输入框
+    gatePending.clearHeld = () => composerRef.value?.clearGateHeld(q); // 另一宿主放行时也要清本宿主输入框
     return;
   }
   send(q, stamp, fwd, attachments);
@@ -1514,10 +1526,25 @@ function onBranch(turn: AssistantTurn) {
   resetEarlierState();
   composerRef.value?.focus();
 }
+/** 须知门挂起时暂存的附件与请求标记（2026-12-25 Q7 方案二：挂起期间草稿/附件原位保留，放行才一起发出；
+ * 2026-12-26 双宿主改共读 gatePending，切路由后由抽屉接手放行也不丢请求上下文） */
 function onGateOk() {
-  gateOk();
+  const pending = state.gatePendQ;
+  const att = gatePending.attachments;
+  const heldFwd = gatePending.fwd;
+  const heldStamp = gatePending.stamp;
+  const clearHeld = gatePending.clearHeld;
+  clearGatePending();
+  gateOk(heldFwd ?? {}, att, heldStamp);
+  clearHeld?.();
   // 焦点归还（批G 无障碍：同意须知后直接落输入框，继续刚才的问题）
   composerRef.value?.focus();
+}
+/** 须知门取消（Esc / 点遮罩 / 取消按钮）：只收起门卡并回焦点，输入框草稿与附件原样保留 */
+function onGateCancel() {
+  state.gatePendQ = '';
+  clearGatePending();
+  void nextTick(() => composerRef.value?.focus());
 }
 function retryLast() {
   state.banner = '';
@@ -1630,7 +1657,7 @@ function onKeydown(e: KeyboardEvent) {
     taskMenuOpen: taskMenuOpen.value,
     sessionMenuOpen: !!sessMenuId.value,
     composerPopOpen: !!composerRef.value?.hasOpenPop?.(),
-    gateOpen: showGate.value,
+    gateOpen: showGateInDrawer.value,
     sending: state.sending
   });
   switch (action) {
@@ -1659,6 +1686,7 @@ function onKeydown(e: KeyboardEvent) {
       composerRef.value?.escClosePop();
       return;
     case 'gate':
+      onGateCancel();
       return;
     case 'stop':
       onStop();

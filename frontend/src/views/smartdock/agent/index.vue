@@ -41,37 +41,83 @@
               noun="技能"
               @enabled="onSkillsEnabled"
             />
-            <div v-if="cando.length" class="ag-cards">
-              <button
-                v-for="s in cando"
-                :key="s.id"
-                type="button"
-                class="ag-card"
-                :class="{ 'is-unavailable': !s.available }"
-                :aria-disabled="!s.available"
-                :aria-label="s.available ? `用「${s.name}」开个头：${s.desc}` : `「${s.name}」暂不可用：${s.disabledReason}，点击查看详情`"
-                :title="s.available ? (s.desc ? `${s.name}：${s.desc}` : s.name) : `${s.name}：${s.disabledReason}`"
-                @click="pick(s)"
-                @mouseenter="onCardEnter(s)"
-                @mouseleave="onCardLeave(s)"
-              >
-                <span class="ag-card-ico" aria-hidden="true">{{ s.name.slice(0, 1) }}</span>
-                <span class="ag-card-main">
-                  <span class="ag-card-title">{{ s.name }}</span>
-                  <span v-if="!s.available" class="ag-card-reason">暂不可用 · {{ s.disabledReason }}</span>
-                  <span v-else-if="s.desc" class="ag-card-desc">{{ s.desc }}</span>
+            <div v-if="canUseAssistant && cando.length" class="ag-cards">
+              <!-- 原版 · 浅色 / 原版 · 深色：恢复改版前（df8f7d1d）的四张卡片 DOM 与文案（字母图标 + 原名 + 原说明） -->
+              <template v-if="originalTheme">
+                <button
+                  v-for="s in cando"
+                  :key="s.id"
+                  type="button"
+                  class="ag-card"
+                  :class="{ 'is-unavailable': !s.available }"
+                  :aria-disabled="!s.available"
+                  :aria-label="s.available ? `用「${s.name}」开个头：${s.desc}` : `「${s.name}」暂不可用：${s.disabledReason}，点击查看详情`"
+                  :title="s.available ? (s.desc ? `${s.name}：${s.desc}` : s.name) : `${s.name}：${s.disabledReason}`"
+                  @click="pick(s)"
+                  @mouseenter="onCardEnter(s)"
+                  @mouseleave="onCardLeave(s)"
+                >
+                  <span class="ag-card-ico" aria-hidden="true">{{ s.name.slice(0, 1) }}</span>
+                  <span class="ag-card-main">
+                    <span class="ag-card-title">{{ s.name }}</span>
+                    <span v-if="!s.available" class="ag-card-reason">暂不可用 · {{ s.disabledReason }}</span>
+                    <span v-else-if="s.desc" class="ag-card-desc">{{ s.desc }}</span>
+                  </span>
+                  <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
+                </button>
+              </template>
+              <!-- 方案一 / 方案二 / 方案三：中文短句 + 线性图标（homeCardCopy.ts） -->
+              <template v-else>
+                <button
+                  v-for="s in cando"
+                  :key="s.id"
+                  type="button"
+                  class="ag-card"
+                  :class="{ 'is-unavailable': !s.available }"
+                  :aria-disabled="!s.available"
+                  :aria-label="s.available ? `用「${homeCardView(s).title}」开个头：${homeCardView(s).desc}` : `「${homeCardView(s).title}」暂不可用：${s.disabledReason}，点击查看详情`"
+                  :title="s.available ? `${homeCardView(s).title}：${homeCardView(s).desc}` : `${homeCardView(s).title}：${s.disabledReason}`"
+                  @click="pick(s)"
+                  @mouseenter="onCardEnter(s)"
+                  @mouseleave="onCardLeave(s)"
+                >
+                  <span class="ag-card-ico" aria-hidden="true">
+                    <IconSpan :name="homeCardView(s).icon" :size="14" />
+                  </span>
+                  <span class="ag-card-main">
+                    <span class="ag-card-title">{{ homeCardView(s).title }}</span>
+                    <span v-if="!s.available" class="ag-card-reason">暂不可用 · {{ s.disabledReason }}</span>
+                    <span v-else class="ag-card-desc">{{ homeCardView(s).desc }}</span>
+                  </span>
+                  <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
+                </button>
+              </template>
+            </div>
+            <div v-else-if="!canUseAssistant" class="ag-strip-empty" role="status">
+              当前账号没有使用 AI 助手的权限——找管理员开通后再试。
+            </div>
+            <template v-else-if="loading">
+              <div class="ag-cards ag-cards-skeleton" aria-busy="true" aria-hidden="true">
+                <span v-for="n in 4" :key="n" class="ag-card ag-card-skeleton">
+                  <span class="ag-sk-ico" />
+                  <span class="ag-sk-line" />
+                  <span class="ag-sk-line short" />
                 </span>
-                <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
-              </button>
+              </div>
+              <p class="ag-strip-empty" role="status">{{ stripEmptyText }}</p>
+            </template>
+            <div v-else-if="failed" class="ag-strip-error" role="alert">
+              <span>{{ stripEmptyText }}</span>
+              <button type="button" class="ag-retry" @click="loadSkillStrip()">重试</button>
             </div>
             <p v-else class="ag-strip-empty">{{ stripEmptyText }}</p>
             <!-- 坏数据只在真有坏的时候说一句；没有就一个字都不占 -->
             <p v-if="skillFailed > 0" class="ui-error ag-strip-warn">
               技能库里有 {{ skillFailed }} 个加载失败，已按其余技能继续——多半是那条数据的「名称」或「说明」为空。
             </p>
-            <p class="ag-chips-meta">
+            <p v-if="canUseAssistant" class="ag-chips-meta">
               技能库 · {{ catalog.length }} 个技能<template v-if="unavailableSkillCount > 0"> · {{ unavailableSkillCount }} 个暂不可用</template> ·
-              <button type="button" class="ag-chips-more" @click="go('/agent/caps?s=skills')">全部技能 →</button>
+              <button type="button" class="ag-chips-more" @click="go('/agent/caps')">全部技能 →</button>
             </p>
           </section>
         </div>
@@ -109,10 +155,12 @@ import { shouldShowDemoNotice } from '@/components/DemoNotice/demoNotice';
 import { useUserStore } from '@/store/modules/user';
 import { usePermissionStore } from '@/store/modules/permission';
 import { useModuleStore } from '@/store/modules/module';
+import { useSettingsStore } from '@/store/modules/settings';
 import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
 import { getConversationByThread, getAssistantStatus } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
+import { homeCardView, isOriginalWorkbenchTheme } from './homeCardCopy';
 import { isAgentNavTarget } from './agentNav';
 import { canConfigureModels, modelGateOf, routeReachable } from './modelGate';
 import NoModelGuide from './NoModelGuide.vue';
@@ -126,11 +174,18 @@ const router = useRouter();
 const route = useRoute();
 const userStore = useUserStore();
 const moduleStore = useModuleStore();
+const settingsStore = useSettingsStore();
 const wsRef = ref<InstanceType<typeof AssistantWorkspace>>();
 
+/** 5 套主题（C1/C2 契约）：原版浅 / 原版深恢复改版前卡片 DOM，方案一 / 二 / 三走中文短句与线性图标 */
+const wsTheme = computed(() => settingsStore.workbenchTheme);
+const originalTheme = computed(() => isOriginalWorkbenchTheme(wsTheme.value));
+
 /** 技能条（Q5）：三路取数、合并、空态文案都在 useSkillStrip；模块开关后自动重读 */
-const { cando, stripEmptyText, skillFailed, unavailableCount: unavailableSkillCount, catalog, load: loadSkillStrip, followModuleChanges } =
+const { cando, stripEmptyText, skillFailed, loading: skillLoading, failed: skillFailedState, unavailableCount: unavailableSkillCount, catalog, load: loadSkillStrip, followModuleChanges } =
   useSkillStrip();
+const loading = skillLoading;
+const failed = skillFailedState;
 followModuleChanges();
 /** 一键开启模块后重读技能条（可见性来自后端最新状态） */
 function onSkillsEnabled() {
@@ -140,6 +195,8 @@ function onSkillsEnabled() {
 const deepLinkError = ref('');
 
 const allowed = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('agentws:workspace:use'));
+/** 技能目录接口要 smartdock:assistant:use；没有权限时直接把原因说清楚，不让用户对着空卡猜 */
+const canUseAssistant = computed(() => userStore.permissions.includes('*:*:*') || userStore.permissions.includes('smartdock:assistant:use'));
 /**
  * Q12：「进入企业后台」按旧后台菜单权限显示——一个后台菜单都没有的人看不到这个按钮。
  * 取 topbar 路由（后端按权限下发的菜单树）。不能取 defaultRoutes：那一份是「常量路由 + 菜单」拼起来的，
@@ -398,7 +455,7 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 </script>
 
 <style lang="scss" scoped>
-/* 工作台外框（Q8-1）：外框/侧栏 #ececee（暗 #2b2b2b），主区圆角面板在 AssistantWorkspace 内。
+/* 工作台外框（2026-12-25 Q1 纸墨暖白）：外框/侧栏 #efebe4（暗 #171614），主区圆角面板在 AssistantWorkspace 内。
    这里只负责根层、提示条与进门内容；顶栏已按 Q7-1 收进会话面板内。 */
 .agent-ws {
   --bd: var(--app-border);
@@ -452,32 +509,32 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   height: calc(100dvh - var(--notice-h, 0px));
 }
 
-/* 进门内容：与输入框同一条列几何。工作台固定 672。 */
+/* 进门内容：与输入框同一条列几何。纸墨紧凑版 720（2026-12-25 设计板 Q2 拍板）。 */
 .ag-dcol {
   width: 100%;
-  max-width: var(--dcs-col-max, 672px);
+  max-width: var(--dcs-col-max, 720px);
   margin-inline: auto;
   font-size: 14px;
 }
 .ag-h1 {
   margin: 0;
   font-size: var(--dcs-font-display);
-  line-height: 44px;
-  font-weight: 500;
+  line-height: 38px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   text-align: center;
 }
 .ag-sub {
-  margin: 8px 0 0;
-  font-size: 14px;
-  line-height: 20px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 18px;
   color: var(--mut);
   text-align: center;
 }
 
-/* 建议卡：白卡保留（ZCode 卡片本就白），图标去陶土，hover/边框走 ZCode 令牌。 */
+/* 建议卡：纸墨卡片 —— 白底细边、线性小图标、中文短句两行内（Q4 方案二） */
 .ag-chips-wrap {
-  margin-top: 16px;
+  margin-top: 14px;
 }
 .ag-cards {
   display: grid;
@@ -485,15 +542,16 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   gap: 10px;
 }
 .ag-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  min-height: 106px;
-  padding: 12px 12px 10px;
+  min-height: 100px;
+  padding: 11px 12px 9px;
   border: 1px solid var(--bd);
-  border-radius: 12px;
+  border-radius: var(--dcs-radius-lg);
   background: var(--panel);
   color: var(--text);
   font-family: inherit;
@@ -502,11 +560,13 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   cursor: pointer;
   transition:
     border-color 0.16s,
-    background-color 0.16s;
+    box-shadow 0.16s,
+    transform 0.16s;
 }
 .ag-card:hover {
-  border-color: var(--color-border-hover);
-  background: var(--color-surface);
+  border-color: var(--app-control);
+  box-shadow: var(--shadow-status-panel);
+  transform: translateY(-1px);
 }
 .ag-enable-guide {
   margin-bottom: 10px;
@@ -516,6 +576,8 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 }
 .ag-card.is-unavailable:hover {
   border-color: var(--bd);
+  box-shadow: none;
+  transform: none;
   background: var(--app-raised);
 }
 .ag-card.is-unavailable .ag-card-title,
@@ -531,22 +593,22 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   flex: none;
+  border: 1px solid var(--bd);
   border-radius: 8px;
-  background: var(--app-raised);
+  background: var(--panel);
   color: var(--app-muted);
-  font-size: 12px;
-  font-weight: 600;
   line-height: 1;
 }
 .ag-card-main {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
+  padding-right: 16px;
 }
 .ag-card-title {
   font-size: 14px;
@@ -567,14 +629,52 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   line-clamp: 2;
 }
 .ag-card-go {
-  align-self: flex-end;
-  margin-top: auto;
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
   color: var(--faint);
   transition: transform 0.16s, color 0.16s;
 }
 .ag-card:hover .ag-card-go {
   color: var(--text);
   transform: translateX(2px);
+}
+.ag-cards-skeleton {
+  pointer-events: none;
+}
+.ag-card-skeleton {
+  cursor: default;
+  background: var(--panel);
+}
+.ag-sk-ico,
+.ag-sk-line {
+  display: block;
+  border-radius: 4px;
+  background: var(--fill);
+  animation: ag-sk-pulse 1.2s ease-in-out infinite;
+}
+.ag-sk-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+}
+.ag-sk-line {
+  width: 68%;
+  height: 12px;
+  margin-top: 2px;
+}
+.ag-sk-line.short {
+  width: 48%;
+  margin-top: 0;
+}
+@keyframes ag-sk-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 .ag-chips-meta {
   margin: 10px 0 0;
@@ -597,11 +697,264 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   margin-top: 12px;
   text-align: center;
 }
+.ag-strip-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--mut);
+  font-size: 13px;
+  line-height: 19px;
+  text-align: center;
+}
+.ag-retry {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ag-retry:hover {
+  background: var(--color-surface);
+}
 .ag-strip-empty {
   margin: 12px 0 0;
   font-size: 13px;
   color: var(--faint);
   text-align: center;
+}
+
+/* ───────── 5 套主题首页变体（2026-12-26；只作用于本组件，按 html[data-ws-theme] 区分） ─────────
+   基线 = 方案二 · 纸墨暖白（保持现状）；字号 / 列宽只消费 B 席在主题块定义的 --ws-home-title-size /
+   --ws-home-col-max，本文件不定义这两个变量。 */
+
+/* 原版 · 浅色 / 原版 · 深色：恢复 df8f7d1d 首页卡片 DOM 样式（白卡、字母图标、箭头随流右下） */
+html[data-ws-theme='orig-light'],
+html[data-ws-theme='orig-dark'] {
+  .ag-h1 {
+    font-size: var(--ws-home-title-size, 34px);
+    line-height: 44px;
+    font-weight: 500;
+  }
+  .ag-sub {
+    margin-top: 8px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .ag-chips-wrap {
+    margin-top: 16px;
+  }
+  .ag-dcol {
+    max-width: var(--ws-home-col-max, 672px);
+  }
+  .ag-cards {
+    gap: 10px;
+  }
+  .ag-card {
+    gap: 8px;
+    min-height: 106px;
+    padding: 12px 12px 10px;
+    border: 1px solid var(--bd);
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: none;
+    transition:
+      border-color 0.16s,
+      background-color 0.16s;
+  }
+  .ag-card:hover {
+    border-color: var(--color-border-hover);
+    background: var(--color-surface);
+    box-shadow: none;
+    transform: none;
+  }
+  .ag-card-ico {
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--app-raised);
+    color: var(--app-muted);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .ag-card-main {
+    gap: 3px;
+    padding-right: 0;
+  }
+  .ag-card-go {
+    position: static;
+    align-self: flex-end;
+    margin-top: auto;
+  }
+  .ag-card.is-unavailable {
+    background: var(--app-raised);
+  }
+  .ag-card.is-unavailable:hover {
+    border-color: var(--bd);
+    background: var(--app-raised);
+  }
+}
+
+/* 方案一 · 原版优化：34px 居中、留白收紧、四张白卡中文短句、顶部提示条安静细条 */
+html[data-ws-theme='scheme-1'] {
+  .ag-h1 {
+    font-size: var(--ws-home-title-size, 34px);
+    line-height: 40px;
+    font-weight: 650;
+  }
+  .ag-sub {
+    margin-top: 6px;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .ag-chips-wrap {
+    margin-top: 12px;
+  }
+  .ag-dcol {
+    max-width: var(--ws-home-col-max, 720px);
+  }
+  .ag-cards {
+    gap: 10px;
+  }
+  .ag-card {
+    min-height: 106px;
+    padding: 12px 12px 10px;
+    border-radius: var(--dcs-radius-lg);
+    background: var(--panel);
+    box-shadow: 0 1px 2px var(--app-border);
+    transition:
+      border-color 0.16s,
+      box-shadow 0.16s;
+  }
+  .ag-card:hover {
+    border-color: var(--app-control);
+    box-shadow: var(--shadow-composer-soft);
+    transform: none;
+  }
+  .ag-card-ico {
+    border-color: var(--app-border);
+    background: var(--app-raised);
+  }
+  .agent-ws :deep(.dpn),
+  .agent-ws :deep(.bcn),
+  .ag-alert {
+    background: var(--app-raised);
+    border-bottom: 1px solid var(--app-border);
+    color: var(--app-muted);
+  }
+  .agent-ws :deep(.dpn-act),
+  .agent-ws :deep(.bcn-act) {
+    border-color: var(--app-border);
+    background: var(--app-surface);
+    color: var(--app-text);
+  }
+}
+
+/* 方案二 · 纸墨暖白：保持当前 master 卡片与版面，只把字号 / 列宽接到主题变量、提示条收成安静细条 */
+html[data-ws-theme='scheme-2'] {
+  .ag-h1 {
+    font-size: var(--ws-home-title-size, 30px);
+  }
+  .ag-dcol {
+    max-width: var(--ws-home-col-max, 720px);
+  }
+  .agent-ws :deep(.dpn),
+  .agent-ws :deep(.bcn),
+  .ag-alert {
+    background: var(--app-raised);
+    border-bottom: 1px solid var(--app-border);
+    color: var(--app-muted);
+  }
+  .agent-ws :deep(.dpn-act),
+  .agent-ws :deep(.bcn-act) {
+    border-color: var(--app-border);
+    background: var(--app-surface);
+    color: var(--app-text);
+  }
+}
+
+/* 方案三 · 冷白极简：28px 居中、1440 四列细线卡（白底 1px 边、无阴影）、顶部一条细线 */
+html[data-ws-theme='scheme-3'] {
+  .ag-h1 {
+    font-size: var(--ws-home-title-size, 28px);
+    line-height: 34px;
+    font-weight: 600;
+  }
+  .ag-sub {
+    margin-top: 8px;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .ag-chips-wrap {
+    margin-top: 14px;
+  }
+  .ag-dcol {
+    max-width: var(--ws-home-col-max, 720px);
+  }
+  .ag-cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .ag-card {
+    gap: 8px;
+    min-height: 112px;
+    padding: 14px;
+    border: 1px solid var(--app-border);
+    border-radius: var(--dcs-radius-lg);
+    background: var(--app-surface);
+    box-shadow: none;
+    transition: border-color 0.16s;
+  }
+  .ag-card:hover {
+    border-color: var(--color-border-hover);
+    background: var(--app-surface);
+    box-shadow: none;
+    transform: none;
+  }
+  .ag-card-ico {
+    border: 0;
+    background: transparent;
+    color: var(--app-muted);
+  }
+  .ag-card-title {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .ag-card-desc {
+    color: var(--app-muted);
+  }
+  .ag-card-go {
+    color: var(--app-faint);
+  }
+  .agent-ws :deep(.dpn),
+  .agent-ws :deep(.bcn),
+  .ag-alert {
+    background: var(--app-surface);
+    border-bottom: 1px solid var(--app-border);
+    color: var(--app-muted);
+  }
+  .agent-ws :deep(.dpn-act),
+  .agent-ws :deep(.bcn-act) {
+    border-color: var(--app-border);
+    background: var(--app-surface);
+    color: var(--app-text);
+  }
+}
+
+/* 方案一留白收紧（桌面档）：空态整组下沉量比默认小一档；手机档由 AssistantWorkspace 归零，这里不覆盖 */
+@media (min-width: 993px) {
+  html[data-ws-theme='scheme-1'] .agent-ws :deep(.main.ag-empty) {
+    --ag-lift: clamp(0px, 1.8vh, 20px);
+  }
 }
 
 .agent-ws :is(button, [role='button']):focus-visible {
@@ -615,8 +968,17 @@ async function applyDeepLink(row: DeepLinkRow | null) {
     height: calc(100dvh - var(--notice-h, 0px));
   }
   .ag-h1 {
-    font-size: 20px;
-    line-height: 26px;
+    font-size: var(--dcs-font-2xl);
+    line-height: 30px;
+  }
+  /* 主题块里的标题字号特异性更高；手机档仍统一收到小一号，不把 34/30/28px 带到 390 */
+  html[data-ws-theme='orig-light'] .ag-h1,
+  html[data-ws-theme='orig-dark'] .ag-h1,
+  html[data-ws-theme='scheme-1'] .ag-h1,
+  html[data-ws-theme='scheme-2'] .ag-h1,
+  html[data-ws-theme='scheme-3'] .ag-h1 {
+    font-size: var(--dcs-font-2xl);
+    line-height: 30px;
   }
   .ag-dcol {
     padding: 0 16px;
@@ -624,8 +986,17 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   .ag-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  /* 方案三：1440 四列细线卡，390 保持两列 */
+  html[data-ws-theme='scheme-3'] .ag-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .ag-card {
-    min-height: 98px;
+    min-height: 96px;
+  }
+  /* 主题块里的 .ag-card 特异性更高（html[data-ws-theme] .ag-card），
+     手机档统一收到 96px，避免原版 / 方案一 106px、方案三 112px 压过移动规则 */
+  html[data-ws-theme] .ag-card {
+    min-height: 96px;
   }
 }
 </style>

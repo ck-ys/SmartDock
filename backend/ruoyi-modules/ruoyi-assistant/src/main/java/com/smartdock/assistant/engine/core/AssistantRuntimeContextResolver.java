@@ -22,6 +22,7 @@ import com.smartdock.assistant.service.AssistantExpertService;
 import com.smartdock.assistant.service.AssistantExpertTeamService;
 import com.smartdock.assistant.service.AssistantFullAccessTicketService;
 import com.smartdock.assistant.service.AssistantModelSettingService;
+import com.smartdock.assistant.service.AssistantUserPrefService;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.RunLedgerService;
 import com.smartdock.assistant.service.SubagentReadOnlyGuard;
@@ -107,6 +108,13 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
 
     /** 专家团服务（专家团第三期：forwardedProps.teamId 校验与主理人解析；用 setter 保持既有单测构造器不变） */
     private AssistantExpertTeamService expertTeamService;
+    /** 回答偏好服务（2026-12-25 顺手必修 6）：只用于比对装配指纹，setter 注入以保持既有单测构造器不变 */
+    private AssistantUserPrefService answerPreferenceService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAnswerPreferenceService(AssistantUserPrefService answerPreferenceService) {
+        this.answerPreferenceService = answerPreferenceService;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setExpertTeamService(AssistantExpertTeamService expertTeamService) {
@@ -416,7 +424,8 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
         // 平台转向（2026-12-14）：模块版本同入指纹（与 Factory 同源），开关一次下一请求即按新工具面重建
         long moduleVersion = moduleVersion(user.getTenantId());
         boolean configChanged = AssistantModelChoiceHolder.needsConfigRebuild(aguiThreadId,
-            currentAssemblyFingerprint(tenantId, user.getTenantId(), aguiThreadId, expertSnapshot, moduleVersion));
+            currentAssemblyFingerprint(tenantId, user.getTenantId(), aguiThreadId, expertSnapshot,
+                user.getUserId(), moduleVersion));
         boolean moduleVersionChanged = AssistantModelChoiceHolder.moduleVersionChanged(aguiThreadId, moduleVersion);
         boolean rebuildNeeded = AssistantModelChoiceHolder.needsRebuild(aguiThreadId)
             || AssistantWebSearchHolder.needsRebuild(aguiThreadId)
@@ -503,13 +512,30 @@ public class AssistantRuntimeContextResolver implements AguiRuntimeContextResolv
      */
     String currentAssemblyFingerprint(String tenantId, String loginTenantId, String aguiThreadId,
                                       ExpertSnapshot expertSnapshot, long moduleVersion) {
-        return AssistantModelChoiceHolder.withExpertSegment(
-            AssistantModelChoiceHolder.assemblyFingerprint(assistantConfigService.effective(loginTenantId),
-                derivedTriggerTokens(tenantId, loginTenantId, aguiThreadId, expertSnapshot),
-                webSearchFingerprintReady(AssistantWebSearchHolder.isOn(aguiThreadId),
-                    loginTenantId, sysConfigService, searchService),
-                moduleVersion),
-            ExpertAssemblyPolicy.assemblyKey(expertSnapshot));
+        return currentAssemblyFingerprint(tenantId, loginTenantId, aguiThreadId, expertSnapshot, null, moduleVersion);
+    }
+
+    /** 含用户回答偏好的装配指纹（与 AssistantAgentFactory 建侧同公式）：改偏好后缓存会话下一请求即重建。 */
+    String currentAssemblyFingerprint(String tenantId, String loginTenantId, String aguiThreadId,
+                                      ExpertSnapshot expertSnapshot, Long userId, long moduleVersion) {
+        String answerPreference = "";
+        if (expertSnapshot == null && answerPreferenceService != null && userId != null) {
+            try {
+                String p = answerPreferenceService.answerPreference(loginTenantId, userId);
+                answerPreference = p == null ? "" : p.strip();
+            } catch (Exception e) {
+                answerPreference = "";
+            }
+        }
+        return AssistantModelChoiceHolder.withAnswerPreferenceSegment(
+            AssistantModelChoiceHolder.withExpertSegment(
+                AssistantModelChoiceHolder.assemblyFingerprint(assistantConfigService.effective(loginTenantId),
+                    derivedTriggerTokens(tenantId, loginTenantId, aguiThreadId, expertSnapshot),
+                    webSearchFingerprintReady(AssistantWebSearchHolder.isOn(aguiThreadId),
+                        loginTenantId, sysConfigService, searchService),
+                    moduleVersion),
+                ExpertAssemblyPolicy.assemblyKey(expertSnapshot)),
+            answerPreference);
     }
 
     /** 与 AssistantAgentFactory 建侧同源的压缩触发线（解析失败按兜底窗口，不阻断会话） */
