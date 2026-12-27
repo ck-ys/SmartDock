@@ -153,11 +153,11 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
   if (action === 'install') {
     if (item.kind === 'CONNECTOR') {
       return {
-        title: `安装连接器「${name}」？装好后是停用状态：到「能力中心 → MCP」填好地址和钥匙再启用。连接器由平台统一配置，对所有单位生效。`
+        title: `安装连接器「${name}」？装好后是停用状态：到「设置 → MCP」填好地址和钥匙再启用。连接器由平台统一配置，对所有单位生效。`
       };
     }
     if (item.kind === 'THEME') {
-      return { title: `安装主题「${name}」？主题会装到本单位；工作台当前固定 ZCode 配色，安装不会改变工作台、企业后台和登录页的外观。` };
+      return { title: `安装主题「${name}」？主题已统一在设置 → 外观管理，本卡仅保留记录。` };
     }
     return { title: `安装「${name}」？会往本单位的技能库里加 ${skillN}，装上即可用。` };
   }
@@ -174,18 +174,18 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
       };
     }
     if (item.kind === 'THEME') {
-      return { title: `停用主题「${name}」？工作台当前固定 ZCode 配色，停用不会改变外观；只记录扩展已停用。` };
+      return { title: `停用主题「${name}」？主题已统一在设置 → 外观管理，本卡仅保留记录。` };
     }
     return { title: `停用「${name}」？技能库里的这些技能会隐藏，使用记录保留。` };
   }
   if (action === 'toggle-on') {
     if (item.kind === 'CONNECTOR') {
       return {
-        title: `启用连接器「${name}」？对应的外部服务会挂进助手的工具面，对所有单位生效。启用前请确认地址和钥匙已在「能力中心 → MCP」配好。`
+        title: `启用连接器「${name}」？对应的外部服务会挂进助手的工具面，对所有单位生效。启用前请确认地址和钥匙已在「设置 → MCP」配好。`
       };
     }
     if (item.kind === 'THEME') {
-      return { title: `启用主题「${name}」？工作台当前固定 ZCode 配色，启用不会改变外观；只记录扩展已启用。` };
+      return { title: `启用主题「${name}」？主题已统一在设置 → 外观管理，本卡仅保留记录。` };
     }
     return { title: `启用「${name}」？` };
   }
@@ -194,7 +194,7 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
     return { title: `卸载连接器「${name}」？会删除对应的 MCP 服务行；调用审计保留。`, danger: true };
   }
   if (item.kind === 'THEME') {
-    return { title: `卸载主题「${name}」？工作台仍固定 ZCode 配色；会移除这条主题扩展记录。`, danger: true };
+    return { title: `卸载主题「${name}」？主题已统一在设置 → 外观管理，本卡仅保留记录。`, danger: true };
   }
   return { title: `卸载「${name}」？会从技能库里移除它的 ${skillN}；使用记录保留。`, danger: true };
 }

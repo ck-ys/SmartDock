@@ -36,19 +36,10 @@
           <span class="sk-doc-attr">{{ docSkillAttrText(d) }}</span>
         </div>
       </div>
-      <div class="sk-doc-head sk-viewer-head">
-        <b>文档查看器</b>
-        <span class="sk-cnt">{{ NOT_PORTED_VIEWERS.length }} 个</span>
-        <span class="sk-doc-sub">依赖桌面端查看宿主，本仓暂不移植</span>
-      </div>
-      <div class="sk-doc-grid">
-        <div v-for="v in NOT_PORTED_VIEWERS" :key="v.id" class="sk-doc-item is-viewer">
-          <div class="sk-doc-line">
-            <b>{{ v.name }}</b>
-            <el-tag size="small" type="info" effect="plain">{{ NOT_PORTED_REASON }}</el-tag>
-          </div>
-          <p>{{ v.detail }}</p>
-        </div>
+      <div class="sk-doc-fold">
+        <IconSpan name="file" :size="14" />
+        <b>文档查看器 {{ NOT_PORTED_VIEWERS.length }} 项 · {{ NOT_PORTED_REASON }}</b>
+        <span>Word / PDF / PPT / 表格查看器依赖桌面端查看宿主，本机没有查看面板，装上也打不开；这里只保留一行说明，不再摆占位卡。</span>
       </div>
     </section>
     <SkillInstallPanel :can-manage="true" :navigate-on-creator="!inWorkspace" @changed="onInstallChanged" />
@@ -833,6 +824,26 @@ void load();
   /* 技能目录裸列化：去外框去底色，悬停 / 选中底保留（ZCode 左栏克制） */
   border-color: transparent;
   background: transparent;
+}
+
+.sk-doc-fold {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: var(--dcs-radius-md);
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 18px;
+
+  b {
+    color: var(--el-text-color-primary);
+    font-weight: 600;
+  }
 }
 
 @media (max-width: 900px) {

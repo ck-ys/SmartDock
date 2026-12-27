@@ -30,7 +30,7 @@
         <div class="mem-state-ico">⊘</div>
         <h2 class="mem-state-title">记忆未开启</h2>
         <p class="mem-state-sub">
-          当前租户的长期记忆总开关由管理员控制；未开启时不能保存或读取长期记忆，已经记下的数据不会删除。
+          长期记忆由管理员统一管理；未开启时不能保存或读取长期记忆，已经记下的数据不会删除。
         </p>
         <!-- 仅有配置权限者可直达管理页（批H P2-8：无权限跳转会被动态路由拦成 404） -->
         <el-button v-if="canAdmin" type="primary" plain @click="goAdmin">去管理页开启</el-button>

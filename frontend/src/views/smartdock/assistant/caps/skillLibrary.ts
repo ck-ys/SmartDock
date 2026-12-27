@@ -51,7 +51,19 @@ export function docSkillAttrText(skill: Pick<DocSkillMeta, 'hasScripts' | 'hasRe
   return parts.length ? parts.join(' · ') : '仅说明文档';
 }
 
-export const NOT_PORTED_REASON = '未移植（缺宿主）';
+export const NOT_PORTED_REASON = '暂未提供';
+
+/**
+ * 技能版本只显示可读版本号：内置内容哈希（如 builtin_sha256_938ec9…）与
+ * 内部标记（builtin / 纯长十六进制）不外露，返回空串表示不显示版本。
+ */
+export function readableSkillVersion(raw: unknown): string {
+  const v = typeof raw === 'string' ? raw.trim() : '';
+  if (!v) return '';
+  if (/sha256/i.test(v) || /^builtin$/i.test(v)) return '';
+  if (/^[0-9a-f]{16,}$/i.test(v)) return '';
+  return v;
+}
 
 export interface NotPortedViewer {
   id: string;

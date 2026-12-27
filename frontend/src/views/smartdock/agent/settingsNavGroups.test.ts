@@ -52,7 +52,8 @@ describe('设置页新左栏分组（Q1-1）', () => {
     const groups = buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit' });
     expect(groups.map((g) => g.label)).toEqual(['个人', '工作区', '智能体']);
     expect(groups.map((g) => g.key)).toEqual(['personal', 'workspace', 'agent']);
-    expect(groups[0].items.map((i) => i.label)).toEqual(['常规', '外观', '记忆', '账号与安全', '用量与成本（本人）']);
+    // 2026-12-27 对齐 ZCode 工作包 B（Q3-6）：用量项去「（本人）」作用域后缀（作用域词不上界面）
+    expect(groups[0].items.map((i) => i.label)).toEqual(['常规', '外观', '记忆', '账号与安全', '用量与成本']);
     expect(groups[0].items.map((i) => i.key)).toEqual(['general', 'appearance', 'memory', 'security', 'usage-self']);
     expect(groups[0].items.find((i) => i.key === 'usage-self')?.to).toBe('/tenant/ai-usage');
     const workspace = groups[1];
