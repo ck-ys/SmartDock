@@ -33,7 +33,8 @@ describe('P2-04 手输地址不能绕过分节归属', () => {
     expect(sync).not.toContain('clampSettingsSection(requested, {');
     expect(sync).not.toContain("next === 'audit' && !canAudit.value");
     const nav = read('src/views/smartdock/agent/settingsNavGroups.ts');
-    expect(nav).toContain("const PERSONAL_ROUTE_SECTIONS: readonly SettingsSectionKey[] = ['general', 'appearance', 'memory', 'security']");
+    // 2026-12-27 对齐 ZCode 板 Q8：数据与统计（data）进个人直达白名单
+    expect(nav).toContain("const PERSONAL_ROUTE_SECTIONS: readonly SettingsSectionKey[] = ['general', 'appearance', 'memory', 'security', 'data']");
     expect(nav).toContain('if (PERSONAL_ROUTE_SECTIONS.includes(requested)) return requested;');
     // Q4-1 有意恢复：工作区模型设置（model）也走白名单直达，不回常规
     expect(nav).toMatch(/WORKSPACE_ROUTE_SECTIONS[^\n]*'model'/);

@@ -155,6 +155,14 @@ export const constantRoutes: RouteRecordRaw[] = [
     hidden: true,
     meta: { title: '首次启动' }
   },
+  // 会话分享公开只读页（2026-12-27 对齐 ZCode 板 Q8）：拿到链接的人免登可看；/s/* 在路由白名单里
+  {
+    path: '/s/:token',
+    name: 'PublicShare',
+    component: () => import('@/views/smartdock/agent/share/PublicShare.vue'),
+    hidden: true,
+    meta: { title: '分享的对话', noCache: true }
+  },
   // 工作台设置（2026-11-05 拍板 A3）：左栏点「设置」整页跳到这里（真路由：地址变、
   // 浏览器返回可用），技能/工具/审计都收在这一页；不套业务壳、不新增业务菜单。
   // 权限与工作台同源（agentws:workspace:use），页面内自检，未授权统一 /403。

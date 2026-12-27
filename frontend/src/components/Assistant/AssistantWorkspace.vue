@@ -333,6 +333,29 @@
         <span class="sp" />
         <span v-if="teamHeader" class="ag-team-tag">专家团</span>
         <el-tag v-if="selected?.status === 'ARCHIVED' && !agEmpty" size="small" type="warning">已归档（只读回放，发消息前先恢复）</el-tag>
+        <!-- Q8 会话分享（板 2026-12-27 Q8 ★ 方案 1，照 ZCode）：有真实会话且有回合才出入口；点开浮层
+             （分享标题 / 内容 / 权限 / 有效期 / 敏感信息确认 → 链接），挑回合时浮层左侧出勾选面板 -->
+        <div v-if="shareEnabled" ref="shareWrapEl" class="share-wrap" @click.stop>
+          <button
+            class="main-hd-more share-btn"
+            type="button"
+            title="分享对话"
+            aria-label="分享对话"
+            aria-haspopup="dialog"
+            :aria-expanded="shareOpen"
+            @click="shareOpen = !shareOpen"
+          >
+            <IconSpan name="share" :size="16" />
+          </button>
+          <share-popover
+            v-if="shareOpen"
+            :conversation-id="shareConvId"
+            :conversation-title="shareTitle"
+            :turns="state.turns"
+            @close="closeShare"
+            @locate="onShareLocate"
+          />
+        </div>
         <button v-if="props.canEnterBackend" class="hd-back" type="button" title="进入企业后台" aria-label="进入企业后台" @click="emit('enterBackend')">
           <IconSpan name="arrow-up-right" :size="16" /><span class="hd-back-tx">进入企业后台</span><span class="hd-back-m">企业后台</span>
         </button>
@@ -410,6 +433,8 @@
         :active-plan-id="planCardActionable ? (activePlan?.planId ?? '') : ''"
         :hide-last-error="!!dockSource"
         :subagent-mode="variant === 'agent'"
+        :edit-enabled="editEnabled"
+        @edit-begin="onEditBegin"
         @open-subagent="onOpenSubagent"
         @plan-confirm="onPlanConfirm"
         @plan-adjust="onPlanAdjust"
@@ -502,6 +527,8 @@
         :col-max="variant === 'agent' ? agentColMax : undefined"
         @draft-change="draftText = $event"
         @send="onSend"
+        @edit-submit="onEditSubmit"
+        @edit-cancel="onEditCancel"
         @stop="onStop"
         @queue-edit="onQueueEdit"
         @queue-go="onQueueGo"
@@ -800,6 +827,7 @@ import {
 } from '@/views/smartdock/agent/bridge';
 import AskUserCard from '@/components/Assistant/AskUserCard.vue';
 import Composer from '@/components/Assistant/Composer.vue';
+import SharePopover from './share/SharePopover.vue';
 import GateCard from '@/components/Assistant/GateCard.vue';
 import { clearGatePending, gatePending } from '@/components/Assistant/gatePending';
 import StatPanel from '@/components/Assistant/StatPanel.vue';
@@ -2088,6 +2116,74 @@ function onScrollEvt() {
   }
 }
 
+/* ===== Q8 消息编辑（板 2026-12-27 Q8 ★ 方案 1，照 ZCode）：只有最后一条用户消息能编辑 ===== */
+/** 消息流出不出「编辑」：归档会话只读、没接入模型时不出 */
+const editEnabled = computed(() => !state.curConvArchived && selected.value?.status !== 'ARCHIVED' && !props.noModel);
+/** 进入编辑的那一回合：提交时把原消息的附件卡片带给新消息（文件本身一直挂在会话上，不重复上传） */
+let editingTurn: AssistantTurn | null = null;
+function onEditBegin(turn: AssistantTurn) {
+  if (state.editing?.turnId === turn.id) return;
+  void getAssistant(userStore.userId).beginEdit(turn).then((ok) => {
+    if (!ok) return;
+    editingTurn = turn;
+    // 输入框载入原文（当前草稿已在 beginEdit 里暂存）；取消或提交成功后再放回
+    composerRef.value?.setDraft(turn.question);
+    nextTick(() => composerRef.value?.focus());
+  });
+}
+function onEditCancel() {
+  const stash = getAssistant(userStore.userId).cancelEdit();
+  editingTurn = null;
+  composerRef.value?.setDraft(stash);
+  nextTick(() => composerRef.value?.focus());
+}
+async function onEditSubmit(
+  q: string,
+  stamp = '',
+  fwd: Record<string, unknown> = {},
+  attachments?: Array<{ name: string; size?: number }>
+) {
+  const origin = editingTurn?.attachments ?? [];
+  const merged = [...origin, ...(attachments ?? []).filter((a) => !origin.some((o) => o.name === a.name))];
+  const res = await getAssistant(userStore.userId).submitEdit(q, merged);
+  if (!res.ok) return; // 后端拦住了：留在编辑态，原因显示在编辑条上
+  editingTurn = null;
+  // 回退成功才发新消息——仍走 onSend：归档闸 / 须知门 / 专家首条都在那里
+  onSend(q, stamp, fwd, merged.length ? merged : undefined);
+  // 清掉输入框里刚发出去的那句，再把进编辑前打的草稿放回去（字永远不丢）；须知门挂起时只放回草稿
+  if (state.gateDone) composerRef.value?.finishEditSend(res.stash);
+  else composerRef.value?.setDraft(res.stash);
+}
+
+/* ===== Q8 会话分享（板 2026-12-27 Q8 ★ 方案 1）：顶栏入口 + 浮层 ===== */
+const shareOpen = ref(false);
+const shareWrapEl = ref<HTMLElement | null>(null);
+/** 只在智能体工作台、打开了真实会话且已有回合时出（草稿 / 空会话没东西可分） */
+const shareEnabled = computed(
+  () => props.variant === 'agent' && !!selected.value && !agEmpty.value && state.turns.length > 0 && !state.draftMode
+);
+const shareConvId = computed(() => (selected.value ? String(selected.value.id) : ''));
+const shareTitle = computed(() => (selected.value ? displayTitle(selected.value) : ''));
+function closeShare() {
+  shareOpen.value = false;
+}
+function onShareDocClick(e: Event) {
+  if (!shareOpen.value) return;
+  if (e.target instanceof Element && e.target.closest('.share-wrap')) return;
+  shareOpen.value = false;
+}
+/** 勾选面板「定位」：把这一轮滚到眼前 */
+function onShareLocate(index: number) {
+  const t = state.turns[index];
+  if (t) msgFlowRef.value?.jumpToTurn(t.id);
+}
+watch(
+  () => [selected.value?.id ?? '', state.draftMode] as const,
+  () => {
+    shareOpen.value = false;
+  }
+);
+
 function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}, attachments?: Array<{ name: string; size?: number }>) {
   // B2（2026-12-16）：会话历史还在加载时，发送入口一律拦下（不带旧 threadId 发出去）
   if (shouldBlockSendForOpening(state.opening)) {
@@ -2844,6 +2940,11 @@ onBeforeUnmount(() => {
 /** BN-10 原型 Esc 分层（B3 统一纯函数）：重命名 → pendingAsk/help → 菜单/侧栏/输入区弹层 → gate → 生成中 stop */
 function onPageEsc(e: KeyboardEvent) {
   if (e.key !== 'Escape') {
+    return;
+  }
+  // Q8：分享浮层（含左侧勾选面板）盖在最上面，Esc 先收它
+  if (shareOpen.value) {
+    shareOpen.value = false;
     return;
   }
   // 上传弹框整块开在页面上时 Esc 归弹框管：确认态 = 取消、结束态 = 关闭、上传中不可关。
@@ -3757,8 +3858,14 @@ watch(moreOpen, async (open) => {
   await nextTick();
   moreMenuEl.value?.querySelector<HTMLButtonElement>('button')?.focus();
 });
-onMounted(() => document.addEventListener('pointerdown', onMoreDocClick));
-onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick));
+onMounted(() => {
+  document.addEventListener('pointerdown', onMoreDocClick);
+  document.addEventListener('pointerdown', onShareDocClick);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onMoreDocClick);
+  document.removeEventListener('pointerdown', onShareDocClick);
+});
 </script>
 
 <style lang="scss" scoped>
@@ -5042,6 +5149,26 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
 .dcs-as-session.ws-in-agent .main-more-wrap {
   position: relative;
   flex: none;
+}
+/* Q8 会话分享：浮层（含左侧勾选面板）贴在分享按钮下方、右缘对齐；z-index 压过右栏与消息流 */
+.dcs-as-session.ws-in-agent .share-wrap {
+  position: relative;
+  flex: none;
+}
+.dcs-as-session.ws-in-agent .share-wrap > .share-row {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+}
+@media (max-width: 640px) {
+  .dcs-as-session.ws-in-agent .share-wrap > .share-row {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    top: 56px;
+    z-index: 60;
+  }
 }
 .dcs-as-session.ws-in-agent .main-more-menu {
   position: absolute;

@@ -20,7 +20,8 @@ import { BusinessError } from '@/utils/businessError';
 NProgress.configure({ showSpinner: false });
 // /agreement/*: 用户协议/隐私政策页(2026-09-07 合规批)——必须免登录可达(未登录可读是合规红线)
 // /bootstrap: 首启建 owner(2026-12-14 平台转向)——空库还没有账号，本来就没法登录
-const whiteList = ['/login', '/register', '/social-callback', '/register*', '/register/*', '/agreement', '/agreement/*', '/bootstrap'];
+// /s/*: 会话分享公开只读页(2026-12-27 对齐 ZCode 板 Q8)——拿到链接的人免登可看；导入要登录，页面内自己引去登录
+const whiteList = ['/login', '/register', '/social-callback', '/register*', '/register/*', '/agreement', '/agreement/*', '/bootstrap', '/s/*'];
 
 const isWhiteList = (path: string) => {
   return whiteList.some((pattern) => isPathMatch(pattern, path));

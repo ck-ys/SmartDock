@@ -9,7 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const read = (rel: string) => fs.readFileSync(path.resolve(HERE, rel), 'utf8');
+// Windows 工作区 checkout 是 CRLF，断言写的是 LF 多行片段：读进来统一换行再比
+const read = (rel: string) => fs.readFileSync(path.resolve(HERE, rel), 'utf8').replace(/\r\n/g, '\n');
 
 const ws = read('AssistantWorkspace.vue');
 const tree = read('FolderProjectTree.vue');
