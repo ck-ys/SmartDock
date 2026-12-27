@@ -4,6 +4,7 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.smartdock.assistant.domain.bo.ShareCreateBo;
 import com.smartdock.assistant.domain.vo.AssistantConversationShareVo;
 import com.smartdock.assistant.domain.vo.ShareCreateVo;
+import com.smartdock.assistant.domain.vo.ShareTurnOptionVo;
 import com.smartdock.assistant.service.ConversationShareService;
 import com.smartdock.assistant.support.ActiveScopeResolver;
 import com.smartdock.assistant.support.ShareUrlBuilder;
@@ -47,6 +48,14 @@ public class AssistantShareController extends BaseController {
             ShareUrlBuilder.frontendBase(request)));
     }
 
+    /** 分享可选回合（服务端权威回合序号：与公开页/分享过滤同一口径）。 */
+    @SaCheckPermission("smartdock:assistant:use")
+    @GetMapping("/turns")
+    public R<List<ShareTurnOptionVo>> turns(@RequestParam(required = false) Long conversationId) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        return R.ok(conversationShareService.listShareTurns(ctx.tenantId(), ctx.userId(), conversationId));
+    }
+
     /** 我的分享列表（分页夹紧：pageSize 上限 100）。 */
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/mine")
@@ -55,7 +64,8 @@ public class AssistantShareController extends BaseController {
         @RequestParam(defaultValue = "1") int pageNum,
         @RequestParam(defaultValue = "20") int pageSize) {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
-        int safePage = Math.max(1, pageNum);
+        // D-04：pageNum 设上界，防 (safePage-1)*safeSize int 溢出成负 OFFSET（PG 语法错 500）
+        int safePage = Math.min(Math.max(1, pageNum), 100_000);
         int safeSize = Math.min(Math.max(1, pageSize), 100);
         List<AssistantConversationShareVo> rows = conversationShareService.listMine(
             ctx.tenantId(), ctx.userId(), keyword, safeSize, (safePage - 1) * safeSize);

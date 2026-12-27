@@ -720,6 +720,12 @@ public class AssistantAutomationService {
     private Automation ensureBuiltin(String tenantId) {
         Automation exists = automationMapper.selectBuiltin(tenantId);
         if (exists != null) {
+            // Q5（2026-12-27）：存量内置行还留着旧「每日未交摘要」文案时回写为平台通用文案
+            if (!BUILTIN_TITLE.equals(exists.getTitle()) || !BUILTIN_PROMPT.equals(exists.getPrompt())) {
+                automationMapper.updateBuiltinCopy(tenantId, BUILTIN_TITLE, BUILTIN_PROMPT);
+                exists.setTitle(BUILTIN_TITLE);
+                exists.setPrompt(BUILTIN_PROMPT);
+            }
             return exists;
         }
         Automation a = new Automation();

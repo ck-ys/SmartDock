@@ -10,6 +10,7 @@ import org.apache.ibatis.annotations.Update;
 import com.smartdock.assistant.domain.model.AssistantMessage;
 
 import java.time.LocalDateTime;
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -40,8 +41,10 @@ public interface AssistantMessageMapper extends BaseMapper<AssistantMessage> {
         @Param("conversationId") Long conversationId, @Param("userId") Long userId,
         @Param("limit") int limit);
 
-    /** Q8-S 公开分享读取：本会话未退出消息（按 id 升序=时间序），显式租户+会话+用户谓词。 */
-    @Select("SELECT * FROM assistant_message WHERE tenant_id=#{tenantId} AND conversation_id=#{conversationId}"
+    /** Q8-S 公开分享读取：本会话未退出消息（按 id 升序=时间序），显式租户+会话+用户谓词；
+     *  D-05：只取分享所需列，不带 tool_steps / followup_suggestions 大字段。 */
+    @Select("SELECT id, role, content, end_reason, create_time, superseded_at FROM assistant_message"
+        + " WHERE tenant_id=#{tenantId} AND conversation_id=#{conversationId}"
         + " AND user_id=#{userId} AND superseded_at IS NULL ORDER BY id ASC")
     List<AssistantMessage> selectActiveByConversation(@Param("tenantId") String tenantId,
         @Param("conversationId") Long conversationId, @Param("userId") Long userId);
@@ -158,4 +161,14 @@ public interface AssistantMessageMapper extends BaseMapper<AssistantMessage> {
     @Delete("DELETE FROM assistant_message WHERE id=#{id} AND tenant_id=#{tenantId}"
         + " AND role='assistant' AND end_reason='partial' AND superseded_at IS NULL")
     int deletePartial(@Param("id") Long id, @Param("tenantId") String tenantId);
+
+    /** 每日工作摘要（Q5）：某租户 [from, to) 内新增消息条数 */
+    @Select("SELECT count(1) FROM assistant_message WHERE tenant_id=#{tenantId}"
+        + " AND create_time >= #{from} AND create_time < #{to}")
+    long countBetween(@Param("tenantId") String tenantId, @Param("from") Date from, @Param("to") Date to);
+
+    /** 每日工作摘要（Q5）：某租户 [from, to) 内发过消息的活跃成员数 */
+    @Select("SELECT count(DISTINCT user_id) FROM assistant_message WHERE tenant_id=#{tenantId}"
+        + " AND create_time >= #{from} AND create_time < #{to}")
+    long countActiveUsersBetween(@Param("tenantId") String tenantId, @Param("from") Date from, @Param("to") Date to);
 }

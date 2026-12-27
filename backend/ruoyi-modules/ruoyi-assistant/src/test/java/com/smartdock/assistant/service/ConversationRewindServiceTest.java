@@ -2,7 +2,6 @@ package com.smartdock.assistant.service;
 
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.model.AssistantMessage;
-import com.smartdock.assistant.domain.model.AssistantRun;
 import com.smartdock.assistant.domain.vo.RewindPreflightVo;
 import com.smartdock.assistant.domain.vo.RewindResultVo;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
@@ -13,15 +12,20 @@ import io.agentscope.spring.boot.agui.common.ThreadSessionManager;
 import org.dromara.common.core.exception.ServiceException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -30,10 +34,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * Q8-E 消息回退报价与执行单测：preflight 永远 supported=false + blocked=true + 可读 reason；
- * rewind 校验最后一条用户消息；preserve 路径标记 superseded + 同步清 AgentScope 线程记忆/会话缓存；
- * workspaceMode=rewind 直接 400 且不碰任何状态（文件与对话不变）；RUNNING 中 409；markSuperseded=0 409；
- * 记忆删除失败向上抛（事务回滚语义，不吞错）。
+ * Q8-E 消息回退单测：preflight 永远 supported=false + blocked=true + 可读 reason；
+ * rewind 校验最后一条用户消息；preserve 路径先取会话发送锁再查在途 run、标记 superseded，
+ * 并清 AgentScope 线程记忆/会话缓存（有事务同步时延后到 afterCommit，无同步时直接执行）；
+ * workspaceMode=rewind 直接 400 且不碰任何状态（文件与对话不变）；在途 run 409；markSuperseded=0 409；
+ * 无事务同步时记忆删除失败向上抛（不吞错）。
  */
 @Tag("local")
 class ConversationRewindServiceTest {
@@ -71,13 +76,6 @@ class ConversationRewindServiceTest {
         m.setUserId(userId);
         m.setRole(role);
         return m;
-    }
-
-    private static AssistantRun run(String status) {
-        AssistantRun r = new AssistantRun();
-        r.setStatus(status);
-        r.setThreadId(THREAD);
-        return r;
     }
 
     private void validLastUserMessage() {
@@ -151,31 +149,34 @@ class ConversationRewindServiceTest {
     }
 
     @Test
-    void rewind_preserve标记该条及之后消息并同步清AgentScope持久化记忆与缓存会话() {
+    void rewind_preserve取锁后检查在途run_标记该条及之后消息并清AgentScope持久化记忆与缓存会话() {
         validLastUserMessage();
-        when(runMapper.selectByThread(T, THREAD, U, 1)).thenReturn(List.of(run("COMPLETED")));
+        when(runMapper.countOtherRunning(T, THREAD, U, null)).thenReturn(0);
         when(messageMapper.markSuperseded(T, CID, U, MID)).thenReturn(3);
 
         RewindResultVo result = svc.rewind(T, U, CID, MID, "preserve");
 
         assertThat(result.isOk()).isTrue();
         assertThat(result.getCutCount()).isEqualTo(3);
-        verify(runMapper).selectByThread(T, THREAD, U, 1);
-        verify(messageMapper).markSuperseded(T, CID, U, MID);
-        verify(stateStore).delete(RC_USER, THREAD);
-        verify(threadSessionManager).removeSession(RC_USER, THREAD);
+        InOrder order = inOrder(runMapper, messageMapper);
+        order.verify(runMapper).acquireThreadSendLock(T, U, THREAD);
+        order.verify(runMapper).countOtherRunning(T, THREAD, U, null);
+        order.verify(messageMapper).markSuperseded(T, CID, U, MID);
         verify(messageMapper, never()).deleteById(anyLong());
         verify(messageMapper, never()).deletePartial(anyLong(), anyString());
+        verify(stateStore).delete(RC_USER, THREAD);
+        verify(threadSessionManager).removeSession(RC_USER, THREAD);
     }
 
     @Test
     void rewind_workspaceMode空或空白默认preserve() {
         validLastUserMessage();
-        when(runMapper.selectByThread(T, THREAD, U, 1)).thenReturn(List.of());
+        when(runMapper.countOtherRunning(T, THREAD, U, null)).thenReturn(0);
         when(messageMapper.markSuperseded(T, CID, U, MID)).thenReturn(1);
 
         assertThat(svc.rewind(T, U, CID, MID, null).isOk()).isTrue();
         assertThat(svc.rewind(T, U, CID, MID, "   ").getCutCount()).isEqualTo(1);
+        verify(runMapper, times(2)).acquireThreadSendLock(T, U, THREAD);
         verify(messageMapper, times(2)).markSuperseded(T, CID, U, MID);
         verify(stateStore, times(2)).delete(RC_USER, THREAD);
         verify(threadSessionManager, times(2)).removeSession(RC_USER, THREAD);
@@ -206,14 +207,15 @@ class ConversationRewindServiceTest {
     }
 
     @Test
-    void rewind_最新run仍在生成中409且不写任何状态() {
+    void rewind_存在在途run409且不写任何状态() {
         validLastUserMessage();
-        when(runMapper.selectByThread(T, THREAD, U, 1)).thenReturn(List.of(run("RUNNING")));
+        when(runMapper.countOtherRunning(T, THREAD, U, null)).thenReturn(1);
 
         ServiceException e = catchServiceException(() -> svc.rewind(T, U, CID, MID, "preserve"));
 
         assertThat(e.getCode()).isEqualTo(409);
         assertThat(e.getMessage()).contains("生成中");
+        verify(runMapper).acquireThreadSendLock(T, U, THREAD);
         verifyNoInteractions(stateStore, threadSessionManager);
         verify(messageMapper, never()).markSuperseded(anyString(), anyLong(), anyLong(), anyLong());
     }
@@ -221,7 +223,7 @@ class ConversationRewindServiceTest {
     @Test
     void rewind_命中0条409且不清记忆() {
         validLastUserMessage();
-        when(runMapper.selectByThread(T, THREAD, U, 1)).thenReturn(List.of(run("SUCCESS")));
+        when(runMapper.countOtherRunning(T, THREAD, U, null)).thenReturn(0);
         when(messageMapper.markSuperseded(T, CID, U, MID)).thenReturn(0);
 
         ServiceException e = catchServiceException(() -> svc.rewind(T, U, CID, MID, "preserve"));
@@ -231,12 +233,51 @@ class ConversationRewindServiceTest {
     }
 
     @Test
-    void rewind_删除持久化记忆异常向上抛不吞错_供事务回滚() {
+    void rewind_有事务同步时记忆清理延后到afterCommit() {
         validLastUserMessage();
-        when(runMapper.selectByThread(T, THREAD, U, 1)).thenReturn(List.of(run("COMPLETED")));
+        when(runMapper.countOtherRunning(T, THREAD, U, null)).thenReturn(0);
         when(messageMapper.markSuperseded(T, CID, U, MID)).thenReturn(2);
-        org.mockito.Mockito.doThrow(new IllegalStateException("state store down"))
-            .when(stateStore).delete(RC_USER, THREAD);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            RewindResultVo result = svc.rewind(T, U, CID, MID, "preserve");
+
+            assertThat(result.getCutCount()).isEqualTo(2);
+            verify(stateStore, never()).delete(RC_USER, THREAD);
+            verify(threadSessionManager, never()).removeSession(RC_USER, THREAD);
+            List<TransactionSynchronization> syncs = TransactionSynchronizationManager.getSynchronizations();
+            assertThat(syncs).hasSize(1);
+            syncs.forEach(TransactionSynchronization::afterCommit);
+            verify(stateStore).delete(RC_USER, THREAD);
+            verify(threadSessionManager).removeSession(RC_USER, THREAD);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void rewind_afterCommit记忆清理异常不向外抛且不删缓存会话() {
+        validLastUserMessage();
+        when(runMapper.countOtherRunning(T, THREAD, U, null)).thenReturn(0);
+        when(messageMapper.markSuperseded(T, CID, U, MID)).thenReturn(2);
+        doThrow(new IllegalStateException("state store down")).when(stateStore).delete(RC_USER, THREAD);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            svc.rewind(T, U, CID, MID, "preserve");
+
+            assertThatCode(() -> TransactionSynchronizationManager.getSynchronizations()
+                .forEach(TransactionSynchronization::afterCommit)).doesNotThrowAnyException();
+            verify(threadSessionManager, never()).removeSession(RC_USER, THREAD);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void rewind_无事务同步时记忆清理异常直接上抛不吞错() {
+        validLastUserMessage();
+        when(runMapper.countOtherRunning(T, THREAD, U, null)).thenReturn(0);
+        when(messageMapper.markSuperseded(T, CID, U, MID)).thenReturn(2);
+        doThrow(new IllegalStateException("state store down")).when(stateStore).delete(RC_USER, THREAD);
 
         assertThatThrownBy(() -> svc.rewind(T, U, CID, MID, "preserve"))
             .isInstanceOf(IllegalStateException.class).hasMessage("state store down");

@@ -19,6 +19,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -52,6 +54,7 @@ public class PublicShareService {
     private final RunLedgerService runLedgerService;
     private final MessageWriteService messageWriteService;
     private final PublicShareRateLimiter rateLimiter;
+    private final PublicShareAccessRecorder accessRecorder;
 
     /** 公开匿名读取分享内容；先限流，再按统一 404 口径校验可访问性。 */
     public PublicShareVo getPublic(String token, String clientIp) {
@@ -103,7 +106,8 @@ public class PublicShareService {
                     turn.content(), null, null);
             }
         }
-        recordAccessQuietly(share);
+        // D-01：访问计数移出导入事务——afterCommit 里经 REQUIRES_NEW 独立事务写，失败不污染已提交的导入
+        recordAccessAfterCommit(share);
         ShareImportVo vo = new ShareImportVo();
         vo.setConversationId(conversationId);
         vo.setThreadId(threadId);
@@ -161,9 +165,26 @@ public class PublicShareService {
     /** 访问计数是辅助统计，异常不影响公开读取/导入；日志不输出 token。 */
     private void recordAccessQuietly(AssistantConversationShare share) {
         try {
-            shareMapper.recordAccess(share.getId(), share.getTenantId());
+            accessRecorder.recordAccess(share.getId(), share.getTenantId());
         } catch (Exception e) {
             log.warn("[PublicShare] 访问计数失败 id={}: {}", share.getId(), e.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * 导入事务内调用：有事务同步时延后到提交成功后的 afterCommit 执行（独立 REQUIRES_NEW 事务，
+     * 避免计数语句异常把导入事务打成 aborted 后静默回滚）；无同步（单测/非事务调用）时直接执行。
+     */
+    private void recordAccessAfterCommit(AssistantConversationShare share) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    recordAccessQuietly(share);
+                }
+            });
+        } else {
+            recordAccessQuietly(share);
         }
     }
 

@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
@@ -194,4 +195,10 @@ public interface AssistantConversationMapper extends BaseMapper<AssistantConvers
      *  按_thread_键驻留，与行可见性无关）；purgeUser 删行后据此逐 thread 清内存缓存 */
     @Select("SELECT thread_id FROM assistant_conversation WHERE tenant_id=#{tenantId} AND user_id=#{userId}")
     List<String> threadIdsOfUser(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
+    /** 每日工作摘要（Q5）：某租户 [from, to) 内新建的正式会话数（草稿不算） */
+    @Select("SELECT count(1) FROM assistant_conversation WHERE tenant_id=#{tenantId}"
+        + " AND del_flag='0' AND is_draft='0' AND create_time >= #{from} AND create_time < #{to}")
+    long countCreatedBetween(@Param("tenantId") String tenantId,
+                             @Param("from") Date from, @Param("to") Date to);
 }

@@ -21,6 +21,10 @@ public final class ShareTurns {
     private static final String ROLE_USER = "user";
     private static final String ROLE_ASSISTANT = "assistant";
     private static final String END_REASON_PARTIAL = "partial";
+    /** D-06：单次创建分享最多选择的回合数（防超大数组写库与公开读取时整段解析）。 */
+    private static final int MAX_SELECTED_TURNS = 1000;
+    /** D-06：允许的最大回合编号（与分页上界同量级）。 */
+    private static final int MAX_TURN_INDEX = 100_000;
 
     private ShareTurns() {
     }
@@ -29,14 +33,23 @@ public final class ShareTurns {
     public record TurnMessage(int index, String role, String content, Date createTime) {
     }
 
-    /** 规范化创建分享时传入的回合编号：null/空→空表；null 元素或负数→400；去重升序。 */
+    /** 分享可选回合（契约 P1：服务端权威回合序号，供前端勾选面板直接使用；messageId=用户消息行 id）。 */
+    public record TurnOption(int index, Long messageId, String prompt, String summary, boolean completed) {
+    }
+
+    private static final int SUMMARY_MAX_LENGTH = 120;
+
+    /** 规范化创建分享时传入的回合编号：null/空→空表；null 元素、负数或超上限→400；去重升序。 */
     public static List<Integer> normalizeIndexes(List<Integer> input) {
         if (input == null || input.isEmpty()) {
             return List.of();
         }
+        if (input.size() > MAX_SELECTED_TURNS) {
+            throw new ServiceException("回合编号不合法", 400);
+        }
         TreeSet<Integer> sorted = new TreeSet<>();
         for (Integer index : input) {
-            if (index == null || index < 0) {
+            if (index == null || index < 0 || index > MAX_TURN_INDEX) {
                 throw new ServiceException("回合编号不合法", 400);
             }
             sorted.add(index);
@@ -113,6 +126,42 @@ public final class ShareTurns {
         return out;
     }
 
+    /**
+     * 列出全部回合（含未完成）的权威序号与摘要：与 {@link #select} 同一套 buildTurns 口径，
+     * 前端勾选面板据此发 turnIndexes，避免 UI 合成轮/失败发送轮/截断历史造成序号错位。
+     */
+    public static List<TurnOption> summarize(List<AssistantMessage> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return List.of();
+        }
+        List<TurnBuilder> turns = buildTurns(messages);
+        if (turns.isEmpty()) {
+            return List.of();
+        }
+        List<TurnOption> out = new ArrayList<>(turns.size());
+        for (TurnBuilder turn : turns) {
+            out.add(new TurnOption(turn.index, turn.userMessageId, turn.user.content(),
+                summarizeAssistants(turn.assistants), turn.completed()));
+        }
+        return out;
+    }
+
+    private static String summarizeAssistants(List<TurnMessage> assistants) {
+        if (assistants.isEmpty()) {
+            return "";
+        }
+        StringBuilder raw = new StringBuilder();
+        for (TurnMessage assistant : assistants) {
+            if (raw.length() > 0) {
+                raw.append(' ');
+            }
+            raw.append(assistant.content());
+        }
+        String normalized = raw.toString().replaceAll("\\s+", " ").trim();
+        return normalized.length() > SUMMARY_MAX_LENGTH
+            ? normalized.substring(0, SUMMARY_MAX_LENGTH) + "…" : normalized;
+    }
+
     private static List<TurnBuilder> buildTurns(List<AssistantMessage> messages) {
         List<TurnBuilder> turns = new ArrayList<>();
         TurnBuilder current = null;
@@ -123,8 +172,9 @@ public final class ShareTurns {
             }
             String role = message.getRole();
             if (ROLE_USER.equals(role)) {
-                current = new TurnBuilder(nextIndex++,
-                    toTurnMessage(nextIndex - 1, ROLE_USER, message));
+                current = new TurnBuilder(nextIndex, message.getId(),
+                    toTurnMessage(nextIndex, ROLE_USER, message));
+                nextIndex++;
                 turns.add(current);
             } else if (ROLE_ASSISTANT.equals(role)) {
                 if (current == null) {
@@ -150,11 +200,13 @@ public final class ShareTurns {
 
     private static final class TurnBuilder {
         private final int index;
+        private final Long userMessageId;
         private final TurnMessage user;
         private final List<TurnMessage> assistants = new ArrayList<>();
 
-        private TurnBuilder(int index, TurnMessage user) {
+        private TurnBuilder(int index, Long userMessageId, TurnMessage user) {
             this.index = index;
+            this.userMessageId = userMessageId;
             this.user = user;
         }
 

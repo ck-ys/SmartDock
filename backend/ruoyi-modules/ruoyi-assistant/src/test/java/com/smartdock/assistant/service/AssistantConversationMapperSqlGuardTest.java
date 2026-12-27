@@ -209,6 +209,11 @@ class AssistantConversationMapperSqlGuardTest {
                 require(sql, problems, method, "GROUP BY tenant_id, user_id");
                 require(sql, problems, method, "LIMIT #{batch}");
             }
+            case "countCreatedBetween" -> {
+                // 每日工作摘要计数（Q5）：只数正式未删会话，草稿与软删不计
+                requireRegex(sql, problems, method, "del_flag\\s*=\\s*'0'", "del_flag='0'");
+                requireRegex(sql, problems, method, "is_draft\\s*=\\s*'0'", "is_draft='0'");
+            }
             case "threadIdsOfUser" -> {
                 // 清内存缓存用：含已归档/软删行，加 del_flag 过滤会让悬挂缓存漏清
                 if (sql.toLowerCase(Locale.ROOT).contains("del_flag")) {

@@ -217,4 +217,16 @@ public interface AutomationMapper extends BaseMapper<Automation> {
     @Update("UPDATE automation SET enabled='0', next_run_at=NULL, update_time=CURRENT_TIMESTAMP"
         + " WHERE id=#{id} AND tenant_id=#{tenantId} AND builtin='0'")
     int disable(@Param("tenantId") String tenantId, @Param("id") Long id);
+
+    /** 每日工作摘要（Q5）：某租户 [from, to) 内计划运行的自建启用项条数 */
+    @Select("SELECT count(1) FROM automation WHERE tenant_id=#{tenantId} AND del_flag='0'"
+        + " AND builtin='0' AND enabled='1' AND next_run_at >= #{from} AND next_run_at < #{to}")
+    long countOwnScheduledBetween(@Param("tenantId") String tenantId,
+                                  @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    /** 内置「每日工作摘要」存量行文案回写（Q5：旧任务摘要文案 → 平台通用文案，仅在文案不一致时调） */
+    @Update("UPDATE automation SET title=#{title}, prompt=#{prompt}, update_time=CURRENT_TIMESTAMP"
+        + " WHERE tenant_id=#{tenantId} AND builtin='1' AND del_flag='0'")
+    int updateBuiltinCopy(@Param("tenantId") String tenantId,
+                          @Param("title") String title, @Param("prompt") String prompt);
 }

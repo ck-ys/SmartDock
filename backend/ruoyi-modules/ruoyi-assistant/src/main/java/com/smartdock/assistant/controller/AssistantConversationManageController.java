@@ -31,7 +31,7 @@ public class AssistantConversationManageController extends BaseController {
     private final ActiveScopeResolver scopeResolver;
     private final ConversationMetaService conversationMetaService;
 
-    /** 软删本人会话（del_flag=2，可恢复）。 */
+    /** 软删本人会话（del_flag=2，不可恢复；恢复接口只恢复已归档 status/archived_at）。 */
     @SaCheckPermission("smartdock:assistant:use")
     @Log(title = "AI助手-删除会话", businessType = BusinessType.DELETE)
     @PostMapping("/conversation/{id}/delete")

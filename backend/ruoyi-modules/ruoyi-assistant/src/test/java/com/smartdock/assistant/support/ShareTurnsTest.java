@@ -48,6 +48,26 @@ class ShareTurnsTest {
     }
 
     @Test
+    void 参数归一化_数量与编号有上限() {
+        List<Integer> atLimit = new ArrayList<>();
+        for (int i = 0; i < 1000; i++) {
+            atLimit.add(i);
+        }
+        assertThat(ShareTurns.normalizeIndexes(atLimit)).hasSize(1000);
+
+        List<Integer> tooMany = new ArrayList<>(atLimit);
+        tooMany.add(1000);
+        assertThatThrownBy(() -> ShareTurns.normalizeIndexes(tooMany))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
+
+        assertThat(ShareTurns.normalizeIndexes(List.of(100_000))).containsExactly(100_000);
+        assertThatThrownBy(() -> ShareTurns.normalizeIndexes(List.of(100_001)))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
+    }
+
+    @Test
     void 回合编号JSON编解码_脏数据按空处理() {
         assertThat(ShareTurns.encodeIndexes(null)).isNull();
         assertThat(ShareTurns.encodeIndexes(List.of())).isNull();
@@ -122,6 +142,54 @@ class ShareTurnsTest {
         assertThat(ShareTurns.select(null, null)).isEmpty();
         assertThat(ShareTurns.select(List.of(), null)).isEmpty();
         assertThat(ShareTurns.select(List.of(msg(1, "assistant", "orphan", "normal", null)), null)).isEmpty();
+    }
+
+    @Test
+    void 权威回合列表_序号完成判定与摘要与select同口径() {
+        List<AssistantMessage> messages = List.of(
+            msg(11, "user", "q1", null, null),
+            msg(12, "assistant", "a1  ", "normal", null),
+            msg(13, "user", "q2-no-answer", null, null),
+            msg(14, "user", "q3-partial", null, null),
+            msg(15, "assistant", "partial-a", "partial", null),
+            msg(16, "system", "{\"type\":\"compaction\"}", null, null),
+            msg(17, "user", "q4", null, null),
+            msg(18, "assistant", "a4", "stop", null));
+
+        List<ShareTurns.TurnOption> options = ShareTurns.summarize(messages);
+
+        assertThat(options).extracting(ShareTurns.TurnOption::index).containsExactly(0, 1, 2, 3);
+        assertThat(options).extracting(ShareTurns.TurnOption::messageId).containsExactly(11L, 13L, 14L, 17L);
+        assertThat(options).extracting(ShareTurns.TurnOption::prompt)
+            .containsExactly("q1", "q2-no-answer", "q3-partial", "q4");
+        assertThat(options).extracting(ShareTurns.TurnOption::completed).containsExactly(true, false, false, true);
+        assertThat(options.get(0).summary()).isEqualTo("a1");
+        assertThat(options.get(1).summary()).isEmpty();
+        assertThat(options.get(3).summary()).isEqualTo("a4");
+        assertThat(ShareTurns.summarize(null)).isEmpty();
+        assertThat(ShareTurns.summarize(List.of())).isEmpty();
+    }
+
+    @Test
+    void 权威回合列表_多段回答合并摘要并截断120字_已退出回合不占序号() {
+        String longAnswer = "字".repeat(130);
+        List<AssistantMessage> messages = List.of(
+            msg(1, "user", "q1-retired", null, T),
+            msg(2, "assistant", "a1-retired", "normal", T),
+            msg(3, "user", "q2", null, null),
+            msg(4, "assistant", "第一段", "normal", null),
+            msg(5, "assistant", "第二段", "stop", null),
+            msg(6, "user", "q3", null, null),
+            msg(7, "assistant", longAnswer, "normal", null));
+
+        List<ShareTurns.TurnOption> options = ShareTurns.summarize(messages);
+
+        assertThat(options).extracting(ShareTurns.TurnOption::index).containsExactly(0, 1);
+        assertThat(options).extracting(ShareTurns.TurnOption::messageId).containsExactly(3L, 6L);
+        assertThat(options.get(0).summary()).isEqualTo("第一段 第二段");
+        assertThat(options.get(1).summary()).hasSize(121).endsWith("…");
+        assertThat(ShareTurns.select(messages, List.of(0))).extracting(ShareTurns.TurnMessage::content)
+            .containsExactly("q2", "第一段", "第二段");
     }
 
     @Test

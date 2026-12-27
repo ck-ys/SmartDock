@@ -12,6 +12,7 @@ import com.smartdock.assistant.domain.vo.RewindPreflightVo;
 import com.smartdock.assistant.domain.vo.RewindResultVo;
 import com.smartdock.assistant.domain.vo.ShareCreateVo;
 import com.smartdock.assistant.domain.vo.ShareImportVo;
+import com.smartdock.assistant.domain.vo.ShareTurnOptionVo;
 import com.smartdock.assistant.service.ConversationMetaService;
 import com.smartdock.assistant.service.ConversationRewindService;
 import com.smartdock.assistant.service.ConversationShareService;
@@ -138,6 +139,7 @@ class AssistantConversationManageEndpointContractTest {
         assertClassMapping(c, "/assistant/share");
         assertEndpoint(c, "create", PostMapping.class, "", true);
         assertEndpoint(c, "mine", GetMapping.class, "/mine", true);
+        assertEndpoint(c, "turns", GetMapping.class, "/turns", true);
         assertEndpoint(c, "revoke", PostMapping.class, "/{id}/revoke", true);
         assertEndpoint(c, "restore", PostMapping.class, "/{id}/restore", true);
         assertEndpoint(c, "delete", DeleteMapping.class, "/{id}", true);
@@ -250,12 +252,28 @@ class AssistantConversationManageEndpointContractTest {
         assertThat(page.getTotal()).isEqualTo(1L);
         verify(shareService).listMine(T, U, "kw", 100, 200);
 
+        // D-04：pageNum 极大值时夹到上界 100_000，offset 不溢出成负数
+        when(shareService.listMine(T, U, "kw", 20, 1_999_980)).thenReturn(List.of());
+        ctrl.mine("kw", Integer.MAX_VALUE, 20);
+        verify(shareService).listMine(T, U, "kw", 20, 1_999_980);
+
         ctrl.revoke(9L);
         verify(shareService).revoke(T, U, 9L);
         ctrl.restore(9L);
         verify(shareService).restore(T, U, 9L);
         ctrl.delete(9L);
         verify(shareService).delete(T, U, 9L);
+
+        // 契约 P1：分享可选回合走服务端权威列表（index=数据库活跃回合序号）
+        ShareTurnOptionVo option = new ShareTurnOptionVo();
+        option.setIndex(0);
+        option.setMessageId(11L);
+        option.setPrompt("q1");
+        option.setSummary("a1");
+        option.setCompleted(true);
+        when(shareService.listShareTurns(T, U, 100L)).thenReturn(List.of(option));
+        assertThat(ctrl.turns(100L).getData()).containsExactly(option);
+        verify(shareService).listShareTurns(T, U, 100L);
     }
 
     @Test

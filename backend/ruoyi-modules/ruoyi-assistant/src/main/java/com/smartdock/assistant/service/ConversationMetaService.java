@@ -15,7 +15,7 @@ import java.util.Set;
 
 /**
  * 会话元数据写（批 7 · 7B，2026-11-20 拍板 Q2 ★ 按用途三分）。
- * 归档 / 重命名 / 恢复 / 置顶：先 selectOwned 归属校验，再按 (tenant_id, id) 条件更新。
+ * 归档 / 重命名 / 恢复 / 置顶：先 selectOwned 归属校验，再按 (tenant_id, user_id, id, del_flag) 条件更新。
  */
 @Service
 @RequiredArgsConstructor
@@ -25,11 +25,17 @@ public class ConversationMetaService {
 
     public void archiveConversation(String tenantId, Long userId, Long conversationId) {
         requireOwned(tenantId, userId, conversationId);
-        conversationMapper.update(null, new LambdaUpdateWrapper<AssistantConversation>()
+        // D-07：更新也带归属+未删谓词并校验影响行数，防校验后被并发软删仍返回成功
+        int updated = conversationMapper.update(null, new LambdaUpdateWrapper<AssistantConversation>()
             .eq(AssistantConversation::getTenantId, tenantId)
+            .eq(AssistantConversation::getUserId, userId)
             .eq(AssistantConversation::getId, conversationId)
+            .eq(AssistantConversation::getDelFlag, "0")
             .set(AssistantConversation::getStatus, "ARCHIVED")
             .set(AssistantConversation::getArchivedAt, new Date()));
+        if (updated == 0) {
+            throw new ServiceException("会话不存在或无权访问", 404);
+        }
     }
 
     public void renameConversation(String tenantId, Long userId, Long conversationId, String title) {
@@ -50,11 +56,17 @@ public class ConversationMetaService {
             // Q20-1：会话已按保留策略清理时恢复应跳过并给明确提示，不误报「无权」
             throw new ServiceException("会话已按保留策略清理，恢复已跳过", 410);
         }
-        conversationMapper.update(null, new LambdaUpdateWrapper<AssistantConversation>()
+        // D-07：更新也带归属+未删谓词并校验影响行数；校验后被清理/软删按已清理 410 返回
+        int updated = conversationMapper.update(null, new LambdaUpdateWrapper<AssistantConversation>()
             .eq(AssistantConversation::getTenantId, tenantId)
+            .eq(AssistantConversation::getUserId, userId)
             .eq(AssistantConversation::getId, conversationId)
+            .eq(AssistantConversation::getDelFlag, "0")
             .set(AssistantConversation::getStatus, "ACTIVE")
             .set(AssistantConversation::getArchivedAt, null));
+        if (updated == 0) {
+            throw new ServiceException("会话已按保留策略清理，恢复已跳过", 410);
+        }
     }
 
     /** 置顶/取消置顶（Q20-1：置顶会话豁免 180 天保留清理；草稿不可置顶；Q6 异主统一 404）。 */

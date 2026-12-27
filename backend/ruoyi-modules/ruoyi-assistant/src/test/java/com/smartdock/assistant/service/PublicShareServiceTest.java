@@ -17,6 +17,8 @@ import org.dromara.common.core.exception.ServiceException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -60,8 +63,9 @@ class PublicShareServiceTest {
     private final RunLedgerService runLedgerService = mock(RunLedgerService.class);
     private final MessageWriteService messageWriteService = mock(MessageWriteService.class);
     private final PublicShareRateLimiter rateLimiter = mock(PublicShareRateLimiter.class);
+    private final PublicShareAccessRecorder accessRecorder = new PublicShareAccessRecorder(shareMapper);
     private final PublicShareService svc = new PublicShareService(shareMapper, conversationMapper,
-        messageMapper, runLedgerService, messageWriteService, rateLimiter);
+        messageMapper, runLedgerService, messageWriteService, rateLimiter, accessRecorder);
 
     private static AssistantConversationShare share(String permission, Date expiresAt, Date revokedAt,
                                                      String turnIndexes) {
@@ -322,6 +326,50 @@ class PublicShareServiceTest {
         ShareImportVo vo = svc.importShare(TOKEN, TB, IMPORTER, IP);
 
         assertThat(vo.getConversationId()).isEqualTo(9001L);
+    }
+
+    @Test
+    void 导入_有事务同步时访问计数延后到afterCommit执行() {
+        Date future = new Date(System.currentTimeMillis() + 60_000);
+        when(shareMapper.selectByToken(TOKEN)).thenReturn(share("import", future, null, "[0]"));
+        when(conversationMapper.selectOwned(T, CID, OWNER)).thenReturn(conv());
+        when(messageMapper.selectActiveByConversation(T, CID, OWNER)).thenReturn(twoTurns());
+        when(runLedgerService.ensureConversation(eq(TB), eq(IMPORTER), anyString(), eq("原会话（来自分享）")))
+            .thenReturn(9001L);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            ShareImportVo vo = svc.importShare(TOKEN, TB, IMPORTER, IP);
+
+            assertThat(vo.getConversationId()).isEqualTo(9001L);
+            verify(shareMapper, never()).recordAccess(anyLong(), anyString());
+            List<TransactionSynchronization> syncs = TransactionSynchronizationManager.getSynchronizations();
+            assertThat(syncs).hasSize(1);
+            syncs.forEach(TransactionSynchronization::afterCommit);
+            verify(shareMapper).recordAccess(SID, T);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void 导入_afterCommit访问计数异常不向外抛() {
+        Date future = new Date(System.currentTimeMillis() + 60_000);
+        when(shareMapper.selectByToken(TOKEN)).thenReturn(share("import", future, null, "[0]"));
+        when(conversationMapper.selectOwned(T, CID, OWNER)).thenReturn(conv());
+        when(messageMapper.selectActiveByConversation(T, CID, OWNER)).thenReturn(twoTurns());
+        when(runLedgerService.ensureConversation(eq(TB), eq(IMPORTER), anyString(), eq("原会话（来自分享）")))
+            .thenReturn(9001L);
+        when(shareMapper.recordAccess(SID, T)).thenThrow(new IllegalStateException("audit db down"));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            svc.importShare(TOKEN, TB, IMPORTER, IP);
+
+            assertThatCode(() -> TransactionSynchronizationManager.getSynchronizations()
+                .forEach(TransactionSynchronization::afterCommit)).doesNotThrowAnyException();
+            verify(shareMapper).recordAccess(SID, T);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     private static Set<String> toSet(Iterator<String> it) {

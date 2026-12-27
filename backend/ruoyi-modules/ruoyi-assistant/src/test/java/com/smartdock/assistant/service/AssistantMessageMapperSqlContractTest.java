@@ -108,6 +108,9 @@ class AssistantMessageMapperSqlContractTest {
         assertThat(sql).containsPattern("user_id\\s*=\\s*#\\{userId\\}");
         assertThat(sql).containsPattern("superseded_at\\s+IS\\s+NULL");
         assertThat(sql).contains("ORDER BY id ASC");
+        assertThat(sql).as("D-05：公开分享读取只取所需列，不拉大字段").doesNotContain("SELECT *")
+            .doesNotContain("tool_steps").doesNotContain("followup_suggestions");
+        assertThat(sql).contains("id, role, content, end_reason, create_time, superseded_at");
         assertThat(paramNames("selectActiveByConversation"))
             .containsExactlyInAnyOrder("tenantId", "conversationId", "userId");
     }

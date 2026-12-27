@@ -208,7 +208,8 @@ public class AssistantConversationController extends BaseController {
         @RequestParam(value = "folderId", required = false) Long folderId,
         @RequestParam(required = false) String keyword,
         @RequestParam(required = false) String sort) {
-        int safePage = Math.max(1, pageNum);
+        // D-04：pageNum 设上界，防 (safePage-1)*safeSize int 溢出成负 OFFSET（PG 语法错 500）
+        int safePage = Math.min(Math.max(1, pageNum), 100_000);
         int safeSize = Math.min(Math.max(1, pageSize), 100);
         String safeStatus = clampStatus(status);
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
@@ -299,7 +300,8 @@ public class AssistantConversationController extends BaseController {
         // AU-39(1008)：limit/pageNum 夹紧同 list 端点口径——0/负数直传会让 offset 为负，
         // PG LIMIT..OFFSET 语法错 500（用户看不出原因）
         int safeLimit = Math.min(Math.max(1, limit), 100);
-        int safePage = Math.max(1, pageNum);
+        // D-04：pageNum 上界同 list 端点口径，防乘法溢出成负 OFFSET
+        int safePage = Math.min(Math.max(1, pageNum), 100_000);
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         // 2026-12-01 查漏板 G11：「加载更早的消息」按 id 游标向前翻（优先于 tail/分页——
         // 长会话尾部 100 条之外的历史，此前界面上没有任何入口）

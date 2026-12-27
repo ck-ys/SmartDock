@@ -179,6 +179,24 @@ class ConversationListFolderTest {
     }
 
     @Test
+    void 极大pageNum夹到上界_列表与消息offset不溢出() {
+        when(query.listConversations(TA, MEMBER, 20, 1_999_980, "ACTIVE", null, null, null))
+            .thenReturn(List.of());
+        when(query.countConversations(TA, MEMBER, "ACTIVE", null, null)).thenReturn(0L);
+
+        var data = controller.conversations(Integer.MAX_VALUE, 20, null, null, null, null);
+
+        assertThat(data.getRows()).isEmpty();
+        verify(query).listConversations(TA, MEMBER, 20, 1_999_980, "ACTIVE", null, null, null);
+
+        when(query.listMessages(TA, MEMBER, 55L, 50, 4_999_950)).thenReturn(List.of());
+        var msgs = controller.messages(55L, 50, Integer.MAX_VALUE, false, null);
+
+        assertThat(msgs.getData()).isEmpty();
+        verify(query).listMessages(TA, MEMBER, 55L, 50, 4_999_950);
+    }
+
+    @Test
     void 分页与状态夹紧仍生效_folderId原样下传() {
         AssistantFolder folder = new AssistantFolder();
         when(folderService.requireOwned(TA, MEMBER, FOLDER_ID)).thenReturn(folder);

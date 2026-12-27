@@ -4,10 +4,13 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.smartdock.assistant.domain.bo.ShareCreateBo;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.model.AssistantConversationShare;
+import com.smartdock.assistant.domain.model.AssistantMessage;
 import com.smartdock.assistant.domain.vo.AssistantConversationShareVo;
 import com.smartdock.assistant.domain.vo.ShareCreateVo;
+import com.smartdock.assistant.domain.vo.ShareTurnOptionVo;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantConversationShareMapper;
+import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.support.ShareTitle;
 import com.smartdock.assistant.support.ShareTokenGenerator;
 import com.smartdock.assistant.support.ShareTurns;
@@ -40,6 +43,7 @@ public class ConversationShareService {
 
     private final AssistantConversationMapper conversationMapper;
     private final AssistantConversationShareMapper shareMapper;
+    private final AssistantMessageMapper messageMapper;
 
     /** 创建分享：参数校验全部先于查库；异主/不存在 404；返回分享记录与公开链接。 */
     public ShareCreateVo createShare(String tenantId, Long userId, ShareCreateBo bo, String frontendBase) {
@@ -88,6 +92,33 @@ public class ConversationShareService {
         vo.setToken(row.getToken());
         vo.setUrl(ShareUrlBuilder.publicUrl(frontendBase, row.getToken()));
         return vo;
+    }
+
+    /**
+     * 分享可选回合列表（契约 P1）：回合序号与完成判定完全由服务端 {@link ShareTurns} 给出，
+     * 前端勾选面板直接回传这些序号；异主/不存在 404，缺会话 ID 400。
+     */
+    public List<ShareTurnOptionVo> listShareTurns(String tenantId, Long userId, Long conversationId) {
+        if (conversationId == null) {
+            throw new ServiceException("会话 ID 不能为空", BAD_REQUEST);
+        }
+        AssistantConversation conversation = conversationMapper.selectOwned(tenantId, conversationId, userId);
+        if (conversation == null) {
+            throw new ServiceException("会话不存在或无权访问", NOT_FOUND);
+        }
+        List<AssistantMessage> messages = messageMapper.selectActiveByConversation(tenantId, conversationId, userId);
+        List<ShareTurns.TurnOption> options = ShareTurns.summarize(messages);
+        List<ShareTurnOptionVo> out = new ArrayList<>(options.size());
+        for (ShareTurns.TurnOption option : options) {
+            ShareTurnOptionVo vo = new ShareTurnOptionVo();
+            vo.setIndex(option.index());
+            vo.setMessageId(option.messageId());
+            vo.setPrompt(option.prompt());
+            vo.setSummary(option.summary());
+            vo.setCompleted(option.completed());
+            out.add(vo);
+        }
+        return out;
     }
 
     /** 我的分享分页列表。 */

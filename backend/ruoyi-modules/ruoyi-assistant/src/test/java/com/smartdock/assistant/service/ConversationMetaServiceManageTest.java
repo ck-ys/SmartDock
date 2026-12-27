@@ -155,6 +155,8 @@ class ConversationMetaServiceManageTest {
         svc.archiveConversation(T, U, CID);
         LambdaUpdateWrapper<AssistantConversation> archive = captureUpdate();
         assertThat(archive.getSqlSet()).startsWith("status=").contains("archived_at=");
+        assertThat(archive.getSqlSegment()).contains("tenant_id").contains("user_id")
+            .containsPattern("\\bid\\b").contains("del_flag");
         assertThat(archive.getParamNameValuePairs().values()).contains("ARCHIVED")
             .anyMatch(Date.class::isInstance);
         org.mockito.Mockito.clearInvocations(mapper);
@@ -162,8 +164,24 @@ class ConversationMetaServiceManageTest {
         svc.restoreConversation(T, U, CID);
         LambdaUpdateWrapper<AssistantConversation> restore = captureUpdate();
         assertThat(restore.getSqlSet()).startsWith("status=").contains("archived_at=");
+        assertThat(restore.getSqlSegment()).contains("tenant_id").contains("user_id")
+            .containsPattern("\\bid\\b").contains("del_flag");
         assertThat(restore.getParamNameValuePairs().values()).contains("ACTIVE")
             .anyMatch(v -> v == null);
+    }
+
+    @Test
+    void 归档与恢复更新0行分别404与410_不返回虚假成功() {
+        when(mapper.selectOwned(T, CID, U)).thenReturn(conv(U));
+        when(mapper.update(isNull(), any())).thenReturn(0);
+
+        ServiceException archiveMiss = catchServiceException(() -> svc.archiveConversation(T, U, CID));
+        assertThat(archiveMiss.getCode()).isEqualTo(404);
+        assertThat(archiveMiss.getMessage()).isEqualTo("会话不存在或无权访问");
+
+        ServiceException restoreMiss = catchServiceException(() -> svc.restoreConversation(T, U, CID));
+        assertThat(restoreMiss.getCode()).isEqualTo(410);
+        assertThat(restoreMiss.getMessage()).isEqualTo("会话已按保留策略清理，恢复已跳过");
     }
 
     @Test

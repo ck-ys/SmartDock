@@ -3,10 +3,13 @@ package com.smartdock.assistant.service;
 import com.smartdock.assistant.domain.bo.ShareCreateBo;
 import com.smartdock.assistant.domain.model.AssistantConversation;
 import com.smartdock.assistant.domain.model.AssistantConversationShare;
+import com.smartdock.assistant.domain.model.AssistantMessage;
 import com.smartdock.assistant.domain.vo.AssistantConversationShareVo;
 import com.smartdock.assistant.domain.vo.ShareCreateVo;
+import com.smartdock.assistant.domain.vo.ShareTurnOptionVo;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantConversationShareMapper;
+import com.smartdock.assistant.mapper.AssistantMessageMapper;
 import com.smartdock.assistant.support.ShareTokenGenerator;
 import org.dromara.common.core.exception.ServiceException;
 import org.junit.jupiter.api.Tag;
@@ -47,7 +50,9 @@ class ConversationShareServiceTest {
 
     private final AssistantConversationMapper conversationMapper = mock(AssistantConversationMapper.class);
     private final AssistantConversationShareMapper shareMapper = mock(AssistantConversationShareMapper.class);
-    private final ConversationShareService svc = new ConversationShareService(conversationMapper, shareMapper);
+    private final AssistantMessageMapper messageMapper = mock(AssistantMessageMapper.class);
+    private final ConversationShareService svc =
+        new ConversationShareService(conversationMapper, shareMapper, messageMapper);
 
     private static ShareCreateBo validBo() {
         ShareCreateBo bo = new ShareCreateBo();
@@ -186,6 +191,47 @@ class ConversationShareServiceTest {
         assertThat(e.getCode()).isEqualTo(404);
         assertThat(e.getMessage()).isEqualTo("会话不存在或无权访问");
         verifyNoInteractions(shareMapper);
+    }
+
+    @Test
+    void 分享可选回合_服务端权威序号_缺id400_异主404() {
+        assertThat(catchServiceException(() -> svc.listShareTurns(T, U, null)).getCode()).isEqualTo(400);
+
+        when(conversationMapper.selectOwned(T, CID, OTHER)).thenReturn(null);
+        ServiceException nf = catchServiceException(() -> svc.listShareTurns(T, OTHER, CID));
+        assertThat(nf.getCode()).isEqualTo(404);
+        assertThat(nf.getMessage()).isEqualTo("会话不存在或无权访问");
+        verifyNoInteractions(messageMapper);
+
+        when(conversationMapper.selectOwned(T, CID, U)).thenReturn(conv(U, "会话"));
+        AssistantMessage u1 = new AssistantMessage();
+        u1.setId(11L);
+        u1.setRole("user");
+        u1.setContent("q1");
+        AssistantMessage a1 = new AssistantMessage();
+        a1.setId(12L);
+        a1.setRole("assistant");
+        a1.setContent("a1");
+        a1.setEndReason("normal");
+        AssistantMessage u2 = new AssistantMessage();
+        u2.setId(13L);
+        u2.setRole("user");
+        u2.setContent("q2");
+        when(messageMapper.selectActiveByConversation(T, CID, U)).thenReturn(List.of(u1, a1, u2));
+
+        List<ShareTurnOptionVo> turns = svc.listShareTurns(T, U, CID);
+
+        assertThat(turns).hasSize(2);
+        assertThat(turns.get(0).getIndex()).isEqualTo(0);
+        assertThat(turns.get(0).getMessageId()).isEqualTo(11L);
+        assertThat(turns.get(0).getPrompt()).isEqualTo("q1");
+        assertThat(turns.get(0).getSummary()).isEqualTo("a1");
+        assertThat(turns.get(0).getCompleted()).isTrue();
+        assertThat(turns.get(1).getIndex()).isEqualTo(1);
+        assertThat(turns.get(1).getMessageId()).isEqualTo(13L);
+        assertThat(turns.get(1).getCompleted()).isFalse();
+        assertThat(turns.get(1).getSummary()).isEmpty();
+        verify(messageMapper).selectActiveByConversation(T, CID, U);
     }
 
     @Test

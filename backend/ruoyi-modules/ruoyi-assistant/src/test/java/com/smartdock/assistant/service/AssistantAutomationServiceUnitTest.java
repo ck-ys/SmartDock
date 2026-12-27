@@ -579,6 +579,36 @@ class AssistantAutomationServiceUnitTest {
     }
 
     @Test
+    void 列表_存量内置行旧文案回写为平台通用文案() {
+        Automation legacy = auto(9L, 0L, "1"); // title=自动化9 / prompt=提示9 = 旧「每日未交摘要」文案
+        when(automationMapper.selectBuiltin(TENANT)).thenReturn(legacy);
+        when(automationMapper.selectVisible(TENANT, USER, "ALL")).thenReturn(List.of(legacy));
+        when(tenantConfig.digestEnabled(TENANT)).thenReturn(true);
+        when(runMapper.countByAutomation(TENANT, 9L)).thenReturn(0);
+        when(runMapper.countSuccess(TENANT, 9L)).thenReturn(0);
+
+        AutomationVo vo = svc().list(TENANT, USER, "ALL", false).get(0);
+        verify(automationMapper).updateBuiltinCopy(TENANT, "每日工作摘要",
+            "（系统内置）每天 08:00 把昨天的工作进展和今天要关注的重点汇总成一段摘要，推到通知和会话。");
+        assertEquals("每日工作摘要", vo.getTitle(), "存量内置行回写后返回的也是新文案");
+    }
+
+    @Test
+    void 列表_内置行已是平台通用文案_不重复回写() {
+        Automation fresh = auto(9L, 0L, "1");
+        fresh.setTitle("每日工作摘要");
+        fresh.setPrompt("（系统内置）每天 08:00 把昨天的工作进展和今天要关注的重点汇总成一段摘要，推到通知和会话。");
+        when(automationMapper.selectBuiltin(TENANT)).thenReturn(fresh);
+        when(automationMapper.selectVisible(TENANT, USER, "ALL")).thenReturn(List.of(fresh));
+        when(tenantConfig.digestEnabled(TENANT)).thenReturn(true);
+        when(runMapper.countByAutomation(TENANT, 9L)).thenReturn(0);
+        when(runMapper.countSuccess(TENANT, 9L)).thenReturn(0);
+
+        svc().list(TENANT, USER, "ALL", false);
+        verify(automationMapper, never()).updateBuiltinCopy(anyString(), anyString(), anyString());
+    }
+
+    @Test
     void 列表_连续失败次数空值补0() {
         Automation a = auto(1L, USER, "0");
         a.setConsecutiveFailures(null);
