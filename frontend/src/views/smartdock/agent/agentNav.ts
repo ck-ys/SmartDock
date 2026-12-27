@@ -12,6 +12,8 @@ export const MODULES_PATH = '/agent/modules';
 export const MARKET_PATH = '/agent/market';
 /** 待审收件箱（文件安全模块关着也保留的最小页，F4）；入口已不在左栏，路由保留可深链 */
 export const INBOX_PATH = '/agent/review-inbox';
+/** Q6 会话管理（2026-12-27）：归档管理页 */
+export const ARCHIVE_PATH = '/agent/archive';
 
 export interface AgentNavRow {
   key: string;
@@ -113,6 +115,7 @@ export function agentSubviewLabel(path: string): string {
   if (path.startsWith(MODULES_PATH)) return '业务模块';
   if (path.startsWith(MARKET_PATH)) return '扩展市场';
   if (path.startsWith(INBOX_PATH)) return '待审文件';
+  if (path.startsWith(ARCHIVE_PATH)) return '归档管理';
   return '';
 }
 
