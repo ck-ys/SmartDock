@@ -74,8 +74,13 @@
         <IconSpan name="warn" :size="13" />
         {{ blockedText(turn.compactionBlockedBefore) }}
       </div>
-      <!-- Q4-B：用户气泡右对齐、无头像；气泡 hover/focus 出复制/复制到输入框（照 ZCode 阅读节奏） -->
-      <div class="mrow-me" :class="{ first: ti === 0 }">
+      <!-- Q9-13：模型切换分隔线——只在不同模型相邻回合之间出现（第一轮不显示） -->
+      <div v-if="showModelMark(ti)" class="model-mark" role="separator" :aria-label="`切换模型：${turn.model}`">
+        <span>已切换模型 · {{ turn.model }}</span>
+      </div>
+      <!-- Q4-B：用户气泡右对齐、无头像；气泡 hover/focus 出复制/复制到输入框（照 ZCode 阅读节奏）
+           Q9-22：确认 / 取消确认补跑轮不再多冒一条用户气泡 -->
+      <div v-if="!turn.confirmResume" class="mrow-me" :class="{ first: ti === 0 }">
         <div class="me-wrap">
           <div class="bub" :data-tid="turn.id" :class="{ clamp: clampAble.has(turn.id) && !expandSet.has(turn.id) }">
             {{ turn.question }}
@@ -90,7 +95,7 @@
               <span class="me-att-n">{{ a.name }}</span>
             </span>
           </div>
-          <span class="ts">{{ fmtTime(turn.startedAt) }}</span>
+          <span v-if="fmtTime(turn.startedAt)" class="ts">{{ fmtTime(turn.startedAt) }}</span>
           <!-- Q8 消息编辑（板 20261227 Q8 ★ 方案 1，照 ZCode）：宿主开了入口时，只有最后一条用户消息把
                「复制到输入框」换成「编辑」（编辑 = 载入原文可改再发，包含复制到输入框）；更早的消息操作不变。
                正在编辑的那条不出操作按钮，改为常显「正在下方编辑」 -->
@@ -191,7 +196,7 @@
       >
         <div class="rail-in">
           <button
-            v-for="(t, i) in state.turns"
+            v-for="(t, i) in railTurns"
             :key="t.id"
             type="button"
             class="rail-b"
@@ -207,8 +212,8 @@
           </button>
         </div>
         <!-- 预览卡在 .rail 内部按视口坐标定位（top 由脚本按刻度按钮的 rect 算），不随滚动平移 -->
-        <div v-if="railCardAt >= 0 && state.turns[railCardAt]" class="rail-card" :style="{ top: `${railCardTop}px` }">
-          <p class="rc-q">{{ state.turns[railCardAt].question }}</p>
+        <div v-if="railCardAt >= 0 && railTurns[railCardAt]" class="rail-card" :style="{ top: `${railCardTop}px` }">
+          <p class="rc-q">{{ railTurns[railCardAt].question }}</p>
           <p class="rc-a" :class="{ ph: !railPreview(railCardAt) }">{{ railPreview(railCardAt) || '还没有回答' }}</p>
         </div>
       </nav>
@@ -235,6 +240,7 @@ import IconSpan from './IconSpan.vue';
 import { findVisibleHitlDock } from './util';
 import { turnStateWord } from './assistantCtx';
 import { userMessageActions } from './editState';
+import { formatTurnTime } from './trace';
 
 const props = defineProps<{
   state: AssistantState;
@@ -472,7 +478,7 @@ function onFlowScroll() {
 const railH = ref(0);
 /** 消息列左缘的可用留白（px）——刻度 22px 轨要完整放进去，否则会压到正文 */
 const railGutter = ref(0);
-/** 容器宽度：ZCode 的硬门槛是 864px（CONVERSATION_TURN_NAVIGATOR_MIN_WIDTH_PX），窄于它整条不渲染 */
+/** 容器宽度：Q9-11 对齐 ZCode 的 800px 硬门槛（原 864px 偏窄） */
 const railW = ref(0);
 const railHover = ref(-1);
 const railCardAt = ref(-1);
@@ -483,8 +489,10 @@ const railEl = ref<HTMLElement>();
 let railCardTimer: ReturnType<typeof setTimeout> | undefined;
 /** 合帧：滚动事件每帧可能来好几次，逐条 getBoundingClientRect 会强制同步布局 */
 let railRaf = 0;
-/** ZCode：items.length < 2 直接不渲染；容器窄于 864px 整条隐藏。这里再加"留白放得下 22px 轨" */
-const railOn = computed(() => props.state.turns.length >= 2 && railW.value >= 864 && railGutter.value >= 24);
+/** Q9-22：确认 / 取消确认补跑轮不算新提问，不进回合刻度 */
+const railTurns = computed(() => props.state.turns.filter((t) => !t.confirmResume));
+/** ZCode：items.length < 2 直接不渲染；容器窄于 800px 整条隐藏。这里再加"留白放得下 22px 轨" */
+const railOn = computed(() => railTurns.value.length >= 2 && railW.value >= 800 && railGutter.value >= 24);
 function syncRail() {
   if (railRaf) {
     return;
@@ -572,17 +580,33 @@ function railLeave() {
 }
 /** 预览卡回答段：优先正文纯文本，其次流式缓冲；压成单段便于 3 行截断 */
 function railPreview(i: number): string {
-  const t = props.state.turns[i];
+  const t = railTurns.value[i];
   if (!t) {
     return '';
   }
   const raw = t.answerHtml ? t.answerHtml.replace(/<[^>]+>/g, ' ') : t.bufText || '';
   return raw.replace(/\s+/g, ' ').trim();
 }
+/** Q9-21：跳转滚动尊重系统「减少动态效果」偏好（开启时直接跳，不播平滑动画） */
+function scrollBehavior(): ScrollBehavior {
+  try {
+    return typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth';
+  } catch {
+    return 'smooth';
+  }
+}
 function railGoto(t: AssistantTurn) {
   const el = flowRef.value?.querySelector(`[data-tid="${t.id}"]`);
-  el?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  el?.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
   railLeave();
+}
+/** Q9-21：展开大工具组后高度变化，重算当前回合定位 */
+function onFlowLayoutChange() {
+  nextTick(syncRail);
 }
 watch(
   () => props.state.turns.length,
@@ -601,6 +625,7 @@ watch(
 onMounted(() => {
   cardRO = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => syncCardCovered());
   contentRO = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => stickToBottom());
+  window.addEventListener('dcs-layout-change', onFlowLayoutChange);
   nextTick(() => {
     watchActiveCards();
     syncCardCovered();
@@ -614,6 +639,7 @@ watch(
   () => nextTick(watchContentHeight)
 );
 onBeforeUnmount(() => {
+  window.removeEventListener('dcs-layout-change', onFlowLayoutChange);
   cardRO?.disconnect();
   cardRO = null;
   contentRO?.disconnect();
@@ -731,10 +757,23 @@ function onSelAsk() {
 }
 
 function fmtTime(ts: number): string {
-  const d = new Date(ts);
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `今天 ${hh}:${mm}`;
+  // Q9-19：自然日分档（今天只显时分 / 昨天 / M月D日 / 跨年完整日期），不再伪造「今天 + 打开时刻」
+  return formatTurnTime(ts);
+}
+/** Q9-13：相邻两个已提交回合模型不同才出分隔线；首轮静默；确认补跑轮沿用上一回合并跳过 */
+function showModelMark(ti: number): boolean {
+  const cur = props.state.turns[ti];
+  if (!cur || cur.confirmResume || !cur.model) {
+    return false;
+  }
+  let prev: AssistantTurn | undefined;
+  for (let j = ti - 1; j >= 0; j--) {
+    if (!props.state.turns[j].confirmResume) {
+      prev = props.state.turns[j];
+      break;
+    }
+  }
+  return !!prev?.model && prev.model !== cur.model;
 }
 
 /* 批A 回修（三审 P1）+ 二审 P2：压缩警示条人话——三种形态各一句白话 + 兜底 */
@@ -1047,7 +1086,7 @@ function flashTo(el: HTMLElement) {
   el.classList.remove('flash');
   void el.offsetWidth;
   el.classList.add('flash');
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
   window.setTimeout(() => el.classList.remove('flash'), 1500);
 }
 function jumpToStep(stepId: string) {
@@ -1101,14 +1140,14 @@ function jumpToConfirm() {
   }
   const el = findVisibleHitlDock();
   if (el) {
-    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    el.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() });
     el.focus({ preventScroll: true });
   }
 }
 /** Q8 会话分享：勾选面板「定位」——按回合 id 找到这条用户消息的气泡，滚到视野中间 */
 function jumpToTurn(turnId: string) {
   const el = flowRef.value?.querySelector<HTMLElement>(`.mrow-me .bub[data-tid="${turnId}"]`);
-  el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
 }
 defineExpose({ jumpToStep, jumpToConfirm, jumpToTurn });
 </script>
@@ -1463,6 +1502,23 @@ defineExpose({ jumpToStep, jumpToConfirm, jumpToTurn });
     &::after {
       border-top-color: var(--el-color-warning-light-5, #f3d19e);
     }
+  }
+}
+
+/* Q9-13：模型切换分隔线（中性灰，和压缩条区分） */
+.model-mark {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 2px;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-placeholder);
+  &::before,
+  &::after {
+    content: '';
+    flex: 1;
+    border-top: 1px solid var(--dcs-border-color-light);
   }
 }
 

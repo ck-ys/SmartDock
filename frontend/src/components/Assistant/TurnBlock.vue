@@ -19,7 +19,8 @@
       :title="hasProcess ? (folded ? '展开过程明细' : '收起过程明细') : undefined"
       @click="onStatClick"
     >
-      <span v-if="live" class="px" aria-hidden="true"><i v-for="n in 9" :key="n" /></span>
+      <IconSpan v-if="awaitingAsk" name="help" />
+      <span v-else-if="live" class="px" aria-hidden="true"><i v-for="n in 9" :key="n" /></span>
       <IconSpan v-else-if="turn.phase === 'error'" name="circle-x" cls="fail-ic" />
       <IconSpan v-else-if="emptyFail" name="circle-x" cls="fail-ic" />
       <IconSpan v-else-if="turn.phase === 'stopped'" name="square" />
@@ -73,8 +74,9 @@
             class="tk-h"
             role="button"
             tabindex="0"
+            :aria-expanded="segIsOpen(it.seg)"
             @click="onSegToggle(it.seg)"
-            @keydown.enter="onSegToggle(it.seg)"
+            @keydown.enter.prevent="onSegToggle(it.seg)"
             @keydown.space.prevent="onSegToggle(it.seg)"
           >
             <span class="tk-t" :class="{ run: !it.seg.done, cut: segCut(it.seg) }">{{ segLabel(it.seg) }}</span>
@@ -82,16 +84,14 @@
               <span class="tk-c" :class="{ on: segIsOpen(it.seg) }"><IconSpan :name="segIsOpen(it.seg) ? 'chevron-up' : 'chevron-down'" :size="12" /></span>
             </span>
           </div>
+          <!-- Q9-14：收起态只显示最新一行摘要（不再 90px 多行滚动窗跳动） -->
           <div
             v-if="!it.seg.done && !segIsOpen(it.seg) && it.seg.text"
-            :ref="(el) => setTkLive(el, it.seg)"
             class="tk-live"
-            :class="{ 'fade-t': !tkAtTop, 'fade-b': !tkAtBottom }"
-            title="展开完整思考"
-            @scroll.passive="onTkScroll"
+            :title="thinkLatestLine(it.seg.text)"
             @click="onSegToggle(it.seg)"
           >
-            {{ it.seg.text.slice(-400) }}
+            {{ thinkLatestLine(it.seg.text) }}
           </div>
           <div
             v-if="segIsOpen(it.seg)"
@@ -120,36 +120,35 @@
           @open-subagent="(id) => emit('open-subagent', id)"
         />
 
-        <!-- 合并过程行（Q1-1/Q3-1/Q5-1/Q6-1/Q7-1）：相邻普通工具 ≥2 一行；点一行原地展开限高明细 -->
+        <!-- 合并过程行（Q1-1/Q3-1/Q5-1/Q6-1/Q7-1；Q9-04 连续思考 + 普通工具并组）：点一行原地展开限高明细 -->
         <div v-else-if="it.kind === 'group' && !folded" class="titem">
           <button
             type="button"
             class="prow"
-            :class="{ 'is-open': isRowOpen(it.gid), running: !!groupRunningStep(it) }"
+            :class="{ 'is-open': isRowOpen(it.gid), running: !isGroupClosed(it) && !!groupRunningStep(it) }"
             :aria-expanded="isRowOpen(it.gid)"
             @click="toggleRow(it.gid)"
           >
             <IconSpan :name="groupIconName(it)" :size="16" class="prow-ic" />
             <span class="prow-txt">
-              <template v-if="groupRunningStep(it) && !isRowOpen(it.gid)">
+              <template v-if="!isGroupClosed(it) && groupRunningStep(it) && !isRowOpen(it.gid)">
                 <span class="shimmer prow-main">{{ runningStepText(groupRunningStep(it)!) }}</span>
                 <span v-if="fileRowDiff(groupRunningStep(it)!)" class="kdiff">
                   <b class="add">+{{ fileRowDiff(groupRunningStep(it)!)?.added }}</b>
                   <b class="del">−{{ fileRowDiff(groupRunningStep(it)!)?.removed }}</b>
                 </span>
               </template>
-              <!-- 非直播相位（停止/报错/等确认/历史回放）里 status 仍为 run：不扫光不转圈，静态显示中性当前步骤 -->
+              <!-- 非直播相位（停止/报错/等确认/历史回放）里 status 仍为 run：不扫光不转圈，静态显示状态 + 当前步骤 -->
               <template v-else-if="groupPausedStep(it)">
                 <span class="prow-main">{{ runningStepText(groupPausedStep(it)!) }}</span>
                 <span v-if="fileRowDiff(groupPausedStep(it)!)" class="kdiff">
                   <b class="add">+{{ fileRowDiff(groupPausedStep(it)!)?.added }}</b>
                   <b class="del">−{{ fileRowDiff(groupPausedStep(it)!)?.removed }}</b>
                 </span>
-                <span v-if="groupFailCount(it.steps)" class="prow-fail">{{ groupFailCount(it.steps) }} 步失败</span>
+                <span v-if="pausedStepWord(groupPausedStep(it)!)" class="prow-state">{{ pausedStepWord(groupPausedStep(it)!) }}</span>
               </template>
               <template v-else>
                 <span class="prow-main">{{ groupStatsText(it) }}</span>
-                <span v-if="groupFailCount(it.steps)" class="prow-fail">{{ groupFailCount(it.steps) }} 步失败</span>
               </template>
             </span>
             <span
@@ -174,72 +173,178 @@
             /></span>
           </button>
           <div v-if="isRowOpen(it.gid)" class="prow-detail">
-            <template v-for="s in it.steps" :key="s.id">
-              <div
-                class="kid"
-                :class="['st-' + s.status, { kfail: s.status === 'err', clickable: canOpenStep(s) }]"
-                :data-step-id="s.id"
-                @click="onKidClick(s)"
-              >
-                <template v-if="isFileRowStep(s)">
-                  <IconSpan
-                    :name="s.name === 'read_file' || isDocToolboxReadAction(s) ? 'search' : 'pencil'"
-                    :size="16"
-                    class="kic"
-                  />
-                  <span class="kv">{{ kidVerbText(s) }}</span>
-                  <span v-if="filePathOfStep(s)" class="fchip" :title="filePathOfStep(s)">
-                    <img class="fchip-ic" :src="fileIconUrl(filePathOfStep(s))" alt="" aria-hidden="true" />
-                    <span class="fchip-n">{{ leafName(filePathOfStep(s)) }}</span>
-                  </span>
-                  <span v-if="fileRowDiff(s)" class="kdiff">
-                    <b class="add">+{{ fileRowDiff(s)?.added }}</b>
-                    <b class="del">−{{ fileRowDiff(s)?.removed }}</b>
-                  </span>
-                  <template v-if="s.status === 'err'">
-                    <span class="kv">失败</span>
-                    <span class="kerr" :title="stepErrReason(s)">{{ shortErrReason(s) }}</span>
-                  </template>
-                </template>
-                <template v-else>
-                  <IconSpan :name="kidIconName(s)" :size="16" class="kic" />
-                  <span class="kv">{{ kidVerbText(s) }}</span>
-                  <code v-if="toolCategory(s.name) === 'exec'" class="kc" :title="stepTargetText(s)">{{ stepTargetText(s) }}</code>
-                  <span v-else class="kn" :title="stepTargetText(s)">{{ stepTargetText(s) }}</span>
-                  <template v-if="s.status === 'err'">
-                    <span v-if="toolCategory(s.name) !== 'exec'" class="kv">失败</span>
-                    <span class="kerr" :title="stepErrReason(s)">{{ shortErrReason(s) }}</span>
-                  </template>
-                </template>
-              </div>
-              <div v-if="openSteps.has(s.id)" class="s-det kid-det" :class="{ 'has-dc': isRowsStep(s) }" @click.stop>
-                <div v-if="s.name !== 'ask_user' && toolParams(s).length" class="sd">
-                  <div class="sd-h">参数</div>
-                  <div class="sd-kv">
-                    <span v-for="p in toolParams(s)" :key="p.raw" class="sd-p"><i>{{ p.k }}</i>{{ p.v }}</span>
+            <template v-for="entry in it.items" :key="entry.kind === 'think' ? 'th-' + entry.seg.id : entry.step.id">
+              <!-- Q9-04：组内思考项——一行「思考 持续了 N 秒」，点开看全文 -->
+              <template v-if="entry.kind === 'think'">
+                <button
+                  type="button"
+                  class="kid kthink"
+                  :class="{ clickable: !!entry.seg.text }"
+                  :data-think-id="entry.seg.id"
+                  :aria-expanded="entry.seg.text ? openSteps.has(entry.seg.id) : undefined"
+                  @click="entry.seg.text && toggleStep(entry.seg.id)"
+                >
+                  <IconSpan name="brain" :size="16" class="kic" />
+                  <span class="kv">{{ segLabel(entry.seg) }}</span>
+                  <span v-if="!entry.seg.done" class="ksum">{{ thinkLatestLine(entry.seg.text) }}</span>
+                </button>
+                <div v-if="openSteps.has(entry.seg.id) && entry.seg.text" class="s-det kid-det" @click.stop>
+                  <div class="sd">
+                    <div class="sd-h">思考</div>
+                    <div class="sd-t">{{ entry.seg.text }}</div>
                   </div>
                 </div>
-                <div v-if="s.status === 'err'" class="sd sd-err">
-                  <div class="sd-h">错误</div>
-                  <div class="sd-t">{{ toolErrorText(s) }}</div>
-                  <button type="button" class="sd-copy" @click.stop="copyFail(s)">复制错误</button>
+              </template>
+              <template v-else>
+                <div
+                  class="kid"
+                  :class="['st-' + entry.step.status, { kfail: entry.step.status === 'err', clickable: canOpenStep(entry.step) }]"
+                  :data-step-id="entry.step.id"
+                  role="button"
+                  tabindex="0"
+                  :aria-expanded="canOpenStep(entry.step) ? openSteps.has(entry.step.id) : undefined"
+                  :aria-disabled="canOpenStep(entry.step) ? undefined : 'true'"
+                  @click="onKidClick(entry.step)"
+                  @keydown.enter.prevent="onKidClick(entry.step)"
+                  @keydown.space.prevent="onKidClick(entry.step)"
+                >
+                  <template v-if="isFileRowStep(entry.step)">
+                    <IconSpan
+                      :name="isStepRunning(entry.step) ? 'loader-circle' : kidIconName(entry.step)"
+                      :cls="isStepRunning(entry.step) ? 'spin mini' : ''"
+                      :size="16"
+                      class="kic"
+                    />
+                    <span class="kv">{{ kidVerbText(entry.step) }}</span>
+                    <span v-if="filePathOfStep(entry.step)" class="fchip" :title="filePathOfStep(entry.step)">
+                      <img class="fchip-ic" :src="fileIconUrl(filePathOfStep(entry.step))" alt="" aria-hidden="true" />
+                      <span class="fchip-n">{{ leafName(filePathOfStep(entry.step)) }}</span>
+                    </span>
+                    <span v-if="fileRowDiff(entry.step)" class="kdiff">
+                      <b class="add">+{{ fileRowDiff(entry.step)?.added }}</b>
+                      <b class="del">−{{ fileRowDiff(entry.step)?.removed }}</b>
+                    </span>
+                  </template>
+                  <template v-else>
+                    <IconSpan
+                      :name="isStepRunning(entry.step) ? 'loader-circle' : kidIconName(entry.step)"
+                      :cls="isStepRunning(entry.step) ? 'spin mini' : ''"
+                      :size="16"
+                      class="kic"
+                    />
+                    <span class="kv">{{ kidVerbText(entry.step) }}</span>
+                    <code v-if="toolCategory(entry.step.name) === 'exec'" class="kc" :title="stepTargetText(entry.step)">{{ stepTargetText(entry.step) }}</code>
+                    <span v-else class="kn" :title="stepTargetText(entry.step)">{{ stepTargetText(entry.step) }}</span>
+                  </template>
+                  <!-- Q9-03/15：失败 / 已停止 / 已拒绝 / 进行中 用文字标识，不仅靠颜色 -->
+                  <template v-if="entry.step.status === 'err'">
+                    <span class="kv">失败</span>
+                    <span class="kerr" :title="stepErrReason(entry.step)">{{ shortErrReason(entry.step) }}</span>
+                  </template>
+                  <template v-else-if="isStoppedStep(entry.step)">
+                    <span class="kv kstate">已停止</span>
+                  </template>
+                  <template v-else-if="entry.step.status === 'denied'">
+                    <span class="kv kstate">已拒绝</span>
+                  </template>
+                  <template v-else-if="isStepRunning(entry.step)">
+                    <span class="kv kstate krun">进行中</span>
+                  </template>
                 </div>
-                <div v-if="s.resultFull && s.status !== 'err'" class="sd">
-                  <div class="sd-h">{{ isRowsStep(s) ? '数据结果' : '结果' }}</div>
-                  <data-card v-if="isRowsStep(s)" :step="s" @pgoto="(p) => emit('pgoto', p)" />
-                  <div v-else class="sd-t">{{ toolResultBrief(s) }}</div>
+                <div v-if="openSteps.has(entry.step.id)" class="s-det kid-det" :class="{ 'has-dc': isRowsStep(entry.step) }" @click.stop>
+                  <div v-if="entry.step.name !== 'ask_user' && toolParams(entry.step).length" class="sd">
+                    <div class="sd-h">参数</div>
+                    <div class="sd-kv">
+                      <span v-for="p in toolParams(entry.step)" :key="p.raw" class="sd-p"><i>{{ p.k }}</i>{{ p.v }}</span>
+                    </div>
+                  </div>
+                  <!-- Q9-06：编辑 / 写入行内 diff（带行号 + 文件名可点） -->
+                  <div v-if="inlineDiffOf(entry.step)" class="kdiff-card">
+                    <div class="kdc-h">
+                      <button
+                        v-if="inlineDiffOf(entry.step)!.path && !isNarrow"
+                        type="button"
+                        class="kdc-file"
+                        :title="inlineDiffOf(entry.step)!.path"
+                        @click.stop="openTurnFile(inlineDiffOf(entry.step)!.path)"
+                      >
+                        <img class="fchip-ic" :src="fileIconUrl(inlineDiffOf(entry.step)!.path)" alt="" aria-hidden="true" />
+                        <span>{{ leafName(inlineDiffOf(entry.step)!.path) }}</span>
+                      </button>
+                      <span v-else class="kdc-file">{{ leafName(inlineDiffOf(entry.step)!.path) || '改动' }}</span>
+                      <span class="kdiff">
+                        <b class="add">+{{ inlineDiffOf(entry.step)!.added }}</b>
+                        <b class="del">−{{ inlineDiffOf(entry.step)!.removed }}</b>
+                      </span>
+                      <button
+                        v-if="inlineDiffOf(entry.step)!.path && !isNarrow"
+                        type="button"
+                        class="kdc-full"
+                        @click.stop="openTurnFile(inlineDiffOf(entry.step)!.path)"
+                      >查看完整差异</button>
+                    </div>
+                    <div class="kdc-rows">
+                      <div v-for="(r, ri) in inlineDiffOf(entry.step)!.rows" :key="ri" class="kdc-row" :class="'kdc-' + r.type">
+                        <span class="kdc-ln">{{ r.oldNo ?? '' }}</span>
+                        <span class="kdc-ln">{{ r.newNo ?? '' }}</span>
+                        <span class="kdc-sign">{{ r.type === 'add' ? '+' : r.type === 'del' ? '−' : ' ' }}</span>
+                        <span class="kdc-tx">{{ r.text }}</span>
+                      </div>
+                      <div v-if="inlineDiffOf(entry.step)!.truncated" class="kdc-more">仅显示前 400 行，查看完整差异看全文</div>
+                    </div>
+                  </div>
+                  <div v-if="entry.step.status === 'err'" class="sd sd-err">
+                    <div class="sd-h">错误</div>
+                    <div class="sd-t">{{ toolErrorText(entry.step) }}</div>
+                    <button type="button" class="sd-copy" @click.stop="copyFail(entry.step)">复制错误</button>
+                  </div>
+                  <div v-else-if="entry.step.status === 'denied' || isStoppedStep(entry.step)" class="sd">
+                    <div class="sd-h">{{ entry.step.status === 'denied' ? '已拒绝' : '已停止' }}</div>
+                    <div class="sd-t">{{ toolResultFull(entry.step) || '这一步没有返回结果' }}</div>
+                  </div>
+                  <div v-else-if="isExecStep(entry.step)" class="sd sd-exec">
+                    <div class="sd-h">输出</div>
+                    <div v-if="execOutput(entry.step).noOutput" class="sd-t sd-empty">
+                      {{ isStepRunning(entry.step) ? '等待结果…' : '无输出' }}
+                    </div>
+                    <template v-else>
+                      <pre class="sd-out">{{ execOutput(entry.step).text }}</pre>
+                      <div class="sd-foot">
+                        <span v-if="execOutput(entry.step).exitCode !== null" class="sd-meta">退出码 {{ execOutput(entry.step).exitCode }}</span>
+                        <button type="button" class="sd-copy" @click.stop="copyResult(entry.step)">复制输出</button>
+                      </div>
+                    </template>
+                  </div>
+                  <div v-else-if="hasResult(entry.step)" class="sd">
+                    <div class="sd-h">{{ isRowsStep(entry.step) ? '数据结果' : '结果' }}</div>
+                    <data-card v-if="isRowsStep(entry.step)" :step="entry.step" @pgoto="(p) => emit('pgoto', p)" />
+                    <template v-else>
+                      <div class="sd-t sd-full">{{ toolResultFull(entry.step) }}</div>
+                      <div v-if="!isStepRunning(entry.step)" class="sd-foot">
+                        <button type="button" class="sd-copy" @click.stop="copyResult(entry.step)">复制结果</button>
+                      </div>
+                    </template>
+                  </div>
+                  <div v-else-if="isStepRunning(entry.step)" class="sd">
+                    <div class="sd-h">结果</div>
+                    <div class="sd-t sd-empty">等待结果…</div>
+                  </div>
+                  <div v-else class="sd">
+                    <div class="sd-h">结果</div>
+                    <div class="sd-t sd-empty">暂无结果</div>
+                  </div>
+                  <details v-if="entry.step.argsText || entry.step.resultFull" class="sd-raw">
+                    <summary>查看调用详情</summary>
+                    <pre>{{ toolRaw(entry.step) }}</pre>
+                  </details>
                 </div>
-                <details v-if="s.argsText || s.resultFull" class="sd-raw">
-                  <summary>展开原始 JSON</summary>
-                  <pre>{{ toolRaw(s) }}</pre>
-                </details>
-              </div>
+              </template>
             </template>
           </div>
         </div>
 
-        <!-- 单步行（Q7-1）：文件行「已读取/已写入/已编辑 + 文件名」；非文件行「已执行 1 命令」等；
-             命令/参数收进点开后的明细；点一行 1 次点击展开 -->
+        <!-- 单步行（Q7-1 / Q9-01）：文件行「已读取/已写入/已编辑 + 文件名」；非文件行保留目标；
+             点一行 1 次点击展开明细（Q9-17 运行中也可展开） -->
         <template v-else-if="it.kind === 'single' && !folded">
           <blocked-capability-card
             v-if="blockedCardOf(it.step)"
@@ -263,9 +368,10 @@
             :open="isRowOpen(it.step.id)"
             :duration="stepDur(it.step)"
             :params="toolParams(it.step)"
-            :brief="toolResultBrief(it.step)"
+            :brief="toolResultFull(it.step)"
             :raw="toolRaw(it.step)"
             :error-text="toolErrorText(it.step)"
+            :state-word="pausedStepWord(it.step)"
             @toggle="toggleRow(it.step.id)"
           />
           <div
@@ -301,12 +407,20 @@
                       <b class="add">+{{ fileRowDiff(it.step)?.added }}</b>
                       <b class="del">−{{ fileRowDiff(it.step)?.removed }}</b>
                     </span>
+                    <span v-if="pausedStepWord(it.step)" class="prow-state">{{ pausedStepWord(it.step) }}</span>
                   </template>
                   <template v-else>
                     <span class="prow-main">{{ singleSummaryText(it.step) }}</span>
                     <span v-if="filePathOfStep(it.step)" class="fchip" :title="filePathOfStep(it.step)">
                       <img class="fchip-ic" :src="fileIconUrl(filePathOfStep(it.step))" alt="" aria-hidden="true" />
-                      <span class="fchip-n">{{ leafName(filePathOfStep(it.step)) }}</span>
+                      <span
+                        class="fchip-n"
+                        :class="{ clickable: !isNarrow }"
+                        :role="isNarrow ? undefined : 'link'"
+                        :tabindex="isNarrow ? undefined : 0"
+                        @click.stop="onChipClick($event, filePathOfStep(it.step))"
+                        @keydown.enter.stop="onChipClick($event, filePathOfStep(it.step))"
+                      >{{ leafName(filePathOfStep(it.step)) }}</span>
                     </span>
                     <span v-if="fileRowDiff(it.step)" class="kdiff">
                       <b class="add">+{{ fileRowDiff(it.step)?.added }}</b>
@@ -326,6 +440,12 @@
                   >
                   <span class="s-why" :title="stepErrReason(it.step)">{{ shortErrReason(it.step) }}</span>
                 </template>
+                <template v-else-if="isStoppedStep(it.step)">
+                  <span class="prow-state">已停止</span>
+                </template>
+                <template v-else-if="it.step.status === 'denied'">
+                  <span class="prow-state">已拒绝</span>
+                </template>
               </template>
               <template v-else>
                 <IconSpan v-if="isStepRunning(it.step)" name="loader-circle" cls="spin mini" :size="16" />
@@ -336,6 +456,7 @@
                   </template>
                   <template v-else-if="it.step.status === 'run'">
                     <span class="prow-main">{{ runningStepText(it.step) }}</span>
+                    <span v-if="pausedStepWord(it.step)" class="prow-state">{{ pausedStepWord(it.step) }}</span>
                   </template>
                   <template v-else>
                     <span class="prow-main">{{ singleSummaryText(it.step) }}</span>
@@ -367,6 +488,12 @@
                   >
                   <span class="s-why" :title="stepErrReason(it.step)">{{ shortErrReason(it.step) }}</span>
                 </template>
+                <template v-else-if="isStoppedStep(it.step)">
+                  <span class="prow-state">已停止</span>
+                </template>
+                <template v-else-if="it.step.status === 'denied'">
+                  <span class="prow-state">已拒绝</span>
+                </template>
               </template>
               <span v-if="canOpenStep(it.step)" class="prow-chev"
                 ><IconSpan :name="isRowOpen(it.step.id) ? 'chevron-up' : 'chevron-right'" :size="16"
@@ -380,18 +507,83 @@
                   <span v-for="p in toolParams(it.step)" :key="p.raw" class="sd-p"><i>{{ p.k }}</i>{{ p.v }}</span>
                 </div>
               </div>
+              <!-- Q9-06：编辑 / 写入行内 diff（带行号 + 文件名可点） -->
+              <div v-if="inlineDiffOf(it.step)" class="kdiff-card">
+                <div class="kdc-h">
+                  <button
+                    v-if="inlineDiffOf(it.step)!.path && !isNarrow"
+                    type="button"
+                    class="kdc-file"
+                    :title="inlineDiffOf(it.step)!.path"
+                    @click.stop="openTurnFile(inlineDiffOf(it.step)!.path)"
+                  >
+                    <img class="fchip-ic" :src="fileIconUrl(inlineDiffOf(it.step)!.path)" alt="" aria-hidden="true" />
+                    <span>{{ leafName(inlineDiffOf(it.step)!.path) }}</span>
+                  </button>
+                  <span v-else class="kdc-file">{{ leafName(inlineDiffOf(it.step)!.path) || '改动' }}</span>
+                  <span class="kdiff">
+                    <b class="add">+{{ inlineDiffOf(it.step)!.added }}</b>
+                    <b class="del">−{{ inlineDiffOf(it.step)!.removed }}</b>
+                  </span>
+                  <button
+                    v-if="inlineDiffOf(it.step)!.path && !isNarrow"
+                    type="button"
+                    class="kdc-full"
+                    @click.stop="openTurnFile(inlineDiffOf(it.step)!.path)"
+                  >查看完整差异</button>
+                </div>
+                <div class="kdc-rows">
+                  <div v-for="(r, ri) in inlineDiffOf(it.step)!.rows" :key="ri" class="kdc-row" :class="'kdc-' + r.type">
+                    <span class="kdc-ln">{{ r.oldNo ?? '' }}</span>
+                    <span class="kdc-ln">{{ r.newNo ?? '' }}</span>
+                    <span class="kdc-sign">{{ r.type === 'add' ? '+' : r.type === 'del' ? '−' : ' ' }}</span>
+                    <span class="kdc-tx">{{ r.text }}</span>
+                  </div>
+                  <div v-if="inlineDiffOf(it.step)!.truncated" class="kdc-more">仅显示前 400 行，查看完整差异看全文</div>
+                </div>
+              </div>
               <div v-if="it.step.status === 'err'" class="sd sd-err">
                 <div class="sd-h">错误</div>
                 <div class="sd-t">{{ toolErrorText(it.step) }}</div>
                 <button type="button" class="sd-copy" @click.stop="copyFail(it.step)">复制错误</button>
               </div>
-              <div v-if="it.step.resultFull && it.step.status !== 'err'" class="sd">
+              <div v-else-if="it.step.status === 'denied' || isStoppedStep(it.step)" class="sd">
+                <div class="sd-h">{{ it.step.status === 'denied' ? '已拒绝' : '已停止' }}</div>
+                <div class="sd-t">{{ toolResultFull(it.step) || '这一步没有返回结果' }}</div>
+              </div>
+              <div v-else-if="isExecStep(it.step)" class="sd sd-exec">
+                <div class="sd-h">输出</div>
+                <div v-if="execOutput(it.step).noOutput" class="sd-t sd-empty">
+                  {{ isStepRunning(it.step) ? '等待结果…' : '无输出' }}
+                </div>
+                <template v-else>
+                  <pre class="sd-out">{{ execOutput(it.step).text }}</pre>
+                  <div class="sd-foot">
+                    <span v-if="execOutput(it.step).exitCode !== null" class="sd-meta">退出码 {{ execOutput(it.step).exitCode }}</span>
+                    <button type="button" class="sd-copy" @click.stop="copyResult(it.step)">复制输出</button>
+                  </div>
+                </template>
+              </div>
+              <div v-else-if="hasResult(it.step)" class="sd">
                 <div class="sd-h">{{ isRowsStep(it.step) ? '数据结果' : '结果' }}</div>
                 <data-card v-if="isRowsStep(it.step)" :step="it.step" @pgoto="(p) => emit('pgoto', p)" />
-                <div v-else class="sd-t">{{ toolResultBrief(it.step) }}</div>
+                <template v-else>
+                  <div class="sd-t sd-full">{{ toolResultFull(it.step) }}</div>
+                  <div v-if="!isStepRunning(it.step)" class="sd-foot">
+                    <button type="button" class="sd-copy" @click.stop="copyResult(it.step)">复制结果</button>
+                  </div>
+                </template>
+              </div>
+              <div v-else-if="isStepRunning(it.step)" class="sd">
+                <div class="sd-h">结果</div>
+                <div class="sd-t sd-empty">等待结果…</div>
+              </div>
+              <div v-else class="sd">
+                <div class="sd-h">结果</div>
+                <div class="sd-t sd-empty">暂无结果</div>
               </div>
               <details v-if="it.step.argsText || it.step.resultFull" class="sd-raw">
-                <summary>展开原始 JSON</summary>
+                <summary>查看调用详情</summary>
                 <pre>{{ toolRaw(it.step) }}</pre>
               </details>
             </div>
@@ -773,7 +965,14 @@ ${it.url}`"
       <button class="fua-b" title="分支：从这轮分叉，带着前文开新会话（原会话保留）" aria-label="分支" @click="onBranch">
         <IconSpan name="arrow-up-right" />
       </button>
-      <button class="fua-b emj" :class="{ on: voted === 'UP' }" title="这轮回答有帮助" aria-label="点赞" @click="onVote('UP')">
+      <button
+        class="fua-b emj"
+        :class="{ on: voted === 'UP' }"
+        title="这轮回答有帮助"
+        aria-label="点赞"
+        :aria-pressed="voted === 'UP'"
+        @click="onVote('UP')"
+      >
         <IconSpan name="thumbs-up" />
       </button>
       <div class="fb-host">
@@ -782,8 +981,9 @@ ${it.url}`"
           :class="{ on: voted === 'DOWN' }"
           title="没帮助，告诉我怎么改"
           aria-label="点踩"
+          :aria-pressed="voted === 'DOWN'"
           :aria-expanded="fbOpen"
-          @click="fbOpen = !fbOpen"
+          @click="onDownClick"
         >
           <IconSpan name="thumbs-down" />
         </button>
@@ -930,11 +1130,34 @@ import { buildRollbackPrecheck, rollbackPrecheckNeedsVersions, type RollbackPrec
 import RollbackPrecheckDialog from './RollbackPrecheckDialog.vue';
 import SkillInstallConfirmCard from './SkillInstallConfirmCard.vue';
 import { skillInstallCardOfStep as skillInstallCardOf } from './skillInstallCard';
-import { toolCategory } from './trace';
+import {
+  buildInlineDiff,
+  execOutputOf,
+  formatTurnTime,
+  readVote,
+  toggleVote,
+  toolCategory,
+  voteStorageKey,
+  writeVote,
+  type InlineDiff,
+  type VoteRating
+} from './trace';
 import SubagentSummaryRow from './subagent/SubagentSummaryRow.vue';
 import { parseDispatchArgs, parseDispatchBrief, parseDispatchResult } from './subagent/subagentStore';
 import { buildTurnStats, formatTurnStats, stepFilePath } from './turnStats';
-import { buildTimeline, groupFailCount, groupFilePaths, groupIconKind, isFileRowStep, isPureFileGroup, kidVerbOf, runningVerbOf, singleSummaryText, stepTargetText } from './turnTimeline';
+import {
+  buildTimeline,
+  groupFailCount,
+  groupFilePaths,
+  groupIconKind,
+  isFileRowStep,
+  isPureFileGroup,
+  kidVerbOf,
+  runningVerbOf,
+  singleSummaryText,
+  stepTargetText,
+  thinkLatestLine
+} from './turnTimeline';
 import { buildTextSegViews, normalizeTextSegs } from './textSegs';
 import { fileIconUrl, fileLeafName } from './fileIcon';
 import { ensureMcpCatalog, mcpServerOf, resetMcpCatalog } from './mcpCatalog';
@@ -992,15 +1215,33 @@ onMounted(() => {
 function mcpServerFor(s: AssistantStep): string {
   return ACT[s.name] ? '' : mcpServerOf(s.name);
 }
+/** Q9-07：MCP 行由元数据驱动——目录首次没命中（首调）或账本拉取失败时补拉一次（按 工具名:运行态 去重，不循环打接口） */
+const mcpRefreshSeen = new Set<string>();
+watch(
+  () => props.turn.steps.map((s) => `${s.name}:${s.status}`).join('|') + ':' + props.turn.steps.length,
+  () => {
+    let need = false;
+    for (const s of props.turn.steps) {
+      if (ACT[s.name] || mcpServerOf(s.name)) {
+        continue;
+      }
+      const key = `${s.name}:${s.status === 'run' ? 'run' : 'done'}`;
+      if (mcpRefreshSeen.has(key)) {
+        continue;
+      }
+      mcpRefreshSeen.add(key);
+      need = true;
+    }
+    if (need) {
+      void ensureMcpCatalog(true);
+    }
+  },
+  { immediate: true }
+);
 function isSpecialTrace(s: AssistantStep): boolean {
-  // 被挡说明卡 / 技能安装确认卡独立渲染（有专门卡面），不并进普通工具组
-  return (
-    s.name === 'todo_write' ||
-    (props.subagentMode && s.name === 'dispatch_subagent') ||
-    !!blockedCardOf(s) ||
-    !!skillInstallCardOf(s) ||
-    !!mcpServerFor(s)
-  );
+  // 被挡说明卡 / 技能安装确认卡独立渲染（有专门卡面），不并进普通工具组；
+  // Q9-08：子智能体摘要行一律单独成行（不再只在 agent 工作台生效）
+  return s.name === 'todo_write' || s.name === 'dispatch_subagent' || !!blockedCardOf(s) || !!skillInstallCardOf(s) || !!mcpServerFor(s);
 }
 /** WP-E：dispatch_subagent 步骤 → SubagentSummaryRow 的 props（runId 从工具结果 JSON 解析；取不到回退 args 静态展示） */
 function dispatchRowOf(step: AssistantStep) {
@@ -1123,6 +1364,7 @@ function onSegToggle(seg: ThinkSeg) {
     thinkOpenByThread.clear(); // 同页面生命周期内的会话数有限，兜底防无界
   }
   thinkOpenByThread.set(sessionThreadId, next);
+  notifyLayoutChange();
 }
 watch(
   () => props.showThink,
@@ -1132,53 +1374,10 @@ watch(
     }
   }
 );
-// 流式摘要小窗跟随滚底（R3：多段只有一个在流，函数 ref 只挂进行中段；内容尾部增量，
-// 不抢用户滚动——只在已贴底时跟随）
-/* Q13 跟随状态机：初值 true（首帧就贴底），只有用户真实上滚才置 false，回到距底 4px 内自动恢复。
-   原判据 `sh-st-h < 24` 在首帧 gap=142 时永不成立 → scrollTop 恒 17，加高后只是显示更多旧内容 */
-const tkLiveEl = ref<HTMLElement | null>(null);
-const tkFollowing = ref(true);
-/* Q16 动态遮罩：贴底时不该再把最新一行压暗（原来 55% 起的静态渐隐正好吃掉正在看的行）。
-   上下两端各一把开关，只在「那一侧还有内容」时才渐隐。 */
-const tkAtTop = ref(true);
-const tkAtBottom = ref(true);
-function syncTkEdges(el: HTMLElement) {
-  tkAtTop.value = el.scrollTop <= 2;
-  tkAtBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
-}
-function setTkLive(el: unknown, seg: ThinkSeg) {
-  const node = seg.done ? null : ((el as HTMLElement | null) ?? null);
-  if (node === tkLiveEl.value) return;
-  tkLiveEl.value = node;
-  if (!node) return;
-  tkFollowing.value = true;
-  nextTick(() => {
-    node.scrollTop = node.scrollHeight;
-    syncTkEdges(node);
-  });
-}
-function onTkScroll(e: Event) {
-  const el = e.target as HTMLElement | null;
-  if (!el) return;
-  tkFollowing.value = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
-  syncTkEdges(el);
-}
-watch(
-  () => (props.turn.thinkSegs.length ? props.turn.thinkSegs.map((s) => s.text.length).join(',') : props.turn.thinkText.length),
-  () => {
-    if (!tkFollowing.value) return;
-    const el = tkLiveEl.value;
-    if (!el) return;
-    // flush:'pre' 下回调早于 DOM 更新，必须等一帧再量 scrollHeight
-    nextTick(() => {
-      el.scrollTop = el.scrollHeight;
-      syncTkEdges(el);
-    });
-  }
-);
-
-/* 点开态（.tk-b）只做上下动态遮罩；不显示剩余字数统计（ZCode 没有这个提示，展开不靠字数猜）。 */
+/* Q9-14：收起态只显示最新一行摘要（模板直接取 thinkLatestLine），不再有 90px 滚动小窗；
+   Q9-18：点开态思考正文流式追加时自动贴底跟随，用户上滚暂停跟随、回到底部 4px 内恢复 */
 const tkbEl = ref<HTMLElement | null>(null);
+const tkbFollowing = ref(true);
 const tkbAtTop = ref(true);
 const tkbAtBottom = ref(true);
 function syncTkb() {
@@ -1193,21 +1392,60 @@ function setTkB(el: unknown) {
   if (node === tkbEl.value) return;
   tkbEl.value = node;
   if (!node) return;
-  nextTick(syncTkb);
+  tkbFollowing.value = true;
+  nextTick(() => {
+    node.scrollTop = node.scrollHeight;
+    syncTkb();
+  });
 }
 let tkbScrollRaf = 0;
 function onTkBScroll() {
   if (tkbScrollRaf) return;
   tkbScrollRaf = window.requestAnimationFrame(() => {
     tkbScrollRaf = 0;
+    const el = tkbEl.value;
+    if (el) {
+      tkbFollowing.value = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
+    }
     syncTkb();
   });
 }
+watch(
+  () => (props.turn.thinkSegs.length ? props.turn.thinkSegs.map((s) => s.text.length).join(',') : props.turn.thinkText.length),
+  () => {
+    if (!tkbFollowing.value) return;
+    const el = tkbEl.value;
+    if (!el) return;
+    // flush:'pre' 下回调早于 DOM 更新，必须等一帧再量 scrollHeight
+    nextTick(() => {
+      el.scrollTop = el.scrollHeight;
+      syncTkb();
+    });
+  }
+);
 const openSteps = ref(new Set<string>());
 const srcOpen = ref(false);
 const copied = ref(false);
-const voted = ref<'' | 'UP' | 'DOWN'>('');
+const voted = ref<VoteRating>('');
 const fbOpen = ref(false);
+const voteBusy = ref(false);
+/** Q9-09：赞踩按 会话 + 问题 + 回答 落本地存储（刷新后恢复）；失败回滚高亮 */
+function voteStore(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+const voteKey = computed(() =>
+  voteStorageKey(props.threadId, props.turn.question, props.turn.bufText || props.turn.answerHtml || '')
+);
+function restoreVote() {
+  if (voteBusy.value) return;
+  voted.value = readVote(voteStore(), voteKey.value);
+  fbOpen.value = false;
+}
+watch([() => props.threadId, () => props.turn.id], restoreVote, { immediate: true });
 /** 计费批 Q5：本轮扣费明细弹层（来源 / 积分 / 钱包金额） */
 const costOpen = ref(false);
 const hasCostMeta = computed(
@@ -1253,6 +1491,13 @@ function toggleRow(key: string) {
   const s = new Map(rowOpen.value);
   s.set(key, !isRowOpen(key));
   rowOpen.value = s;
+  notifyLayoutChange();
+}
+/** Q9-21：明细开合/整轮折叠改变高度后，通知消息流重算右侧轨道当前定位 */
+function notifyLayoutChange() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('dcs-layout-change'));
+  }
 }
 watch(
   () => prefs.value.toolsOpen,
@@ -1264,6 +1509,7 @@ watch(
 function onStatClick() {
   if (!hasProcess.value) return;
   folded.value = !folded.value;
+  notifyLayoutChange();
 }
 /** DP-3：统计面板跳步骤命中本回合（MsgFlow 派发）——整轮展开 */
 function onExpandFold() {
@@ -1284,6 +1530,7 @@ function onExpandRow(e: Event) {
   }
   s.set(stepId, true);
   rowOpen.value = s;
+  notifyLayoutChange();
   nextTick(() => {
     const el = rootEl.value?.querySelector<HTMLElement>(`[data-step-id="${stepId}"]`);
     if (typeof el?.scrollIntoView === 'function') {
@@ -1323,6 +1570,7 @@ function autoOpenFailures() {
     return;
   }
   rowOpen.value = s;
+  notifyLayoutChange();
   if (initial) {
     // 多审 P2-2：挂载即终态（历史回放）只展开不滚动/闪烁，别把视口从最新消息拉回旧失败行
     return;
@@ -1335,6 +1583,15 @@ function autoOpenFailures() {
     const failed = root.querySelector<HTMLElement>('.prow-detail .kid.kfail, .prow-single.st-err');
     if (!failed) {
       return;
+    }
+    // Q9-25：用户上滚在看旧内容时，失败自动展开不能把视口抢走——失败行不在视口内就不滚/不闪
+    if (typeof failed.getBoundingClientRect === 'function') {
+      const rect = failed.getBoundingClientRect();
+      const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
+      const inView = rect.bottom > 0 && rect.top < (vh || 800);
+      if (!inView) {
+        return;
+      }
     }
     if (typeof failed.scrollIntoView === 'function') {
       failed.scrollIntoView({ block: 'nearest' });
@@ -1425,7 +1682,9 @@ function handleScopeChange() {
 const offScopeChange = subscribeScopeChange(handleScopeChange);
 const faved = computed(() => has(props.turn.question));
 
-const live = computed(() => ['thinking', 'acting', 'writing'].includes(props.turn.phase));
+/** Q9-12：反问等待作答期间不是「正在调用工具·工作中」——状态行显示「等你回答」且不计时 */
+const awaitingAsk = computed(() => (props.turn.askUsers?.length ?? 0) > 0);
+const live = computed(() => !awaitingAsk.value && ['thinking', 'acting', 'writing'].includes(props.turn.phase));
 
 /** Q16 流式正文：打字机长度不变（shownLen 逐帧增长），但每帧渲染的是「行内已闭合」的 HTML；
  *  时间线按正文分段渲染（textSegs.ts 纯函数），每段可见字数由 shownLen 按累计偏移折算。 */
@@ -2115,11 +2374,8 @@ function fileRowDiff(step: AssistantStep): { added: number; removed: number } | 
   return editArgsDiff(step);
 }
 function fmtTurnTime(ms: number): string {
-  if (!ms) {
-    return '';
-  }
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  // Q9-19：按自然日分档（今天 HH:mm / 昨天 HH:mm / M月D日 HH:mm / YYYY年M月D日 HH:mm）
+  return formatTurnTime(ms);
 }
 /** 悬停来源 → 反过来高亮正文里所有同号 [n]（v-html 里的节点只能直接操作类名；多段正文都在 root 内） */
 watch(hotRef, (n) => {
@@ -2257,6 +2513,9 @@ function stepDur(s: { durMs?: number }): string {
 
 const statText = computed(() => {
   const t = props.turn;
+  if (awaitingAsk.value) {
+    return '等你回答';
+  }
   switch (t.phase) {
     case 'thinking':
     case 'acting':
@@ -2311,6 +2570,9 @@ onBeforeUnmount(stopLiveTimer);
 
 const durText = computed(() => {
   const t = props.turn;
+  if (awaitingAsk.value) {
+    return '';
+  }
   const ms = t.durMs > 0 ? t.durMs : live.value ? Math.max(0, liveTick.value - t.startedAt) : 0;
   if (!live.value && ms < 2100) {
     return ''; // 终态口径：≥2.1s 才显示；live 从 0.0 秒起跳
@@ -2384,21 +2646,48 @@ function isStepRunning(s: AssistantStep): boolean {
   // status 仍是 run 的步骤不再转圈/扫光，改走中性当前步骤文案（不带「已」也不冒充完成）
   return live.value && s.status === 'run';
 }
+/** Q9-03 / Q9-15：停止 / 拒绝的步骤有独立状态词，不冒充运行中或完成 */
+function isStoppedStep(s: AssistantStep): boolean {
+  return s.status === 'stopped' || (props.turn.phase === 'stopped' && s.status === 'run');
+}
+function pausedStepWord(s: AssistantStep): string {
+  if (s.status === 'denied') return '已拒绝';
+  if (isStoppedStep(s)) return '已停止';
+  if (props.turn.phase === 'waiting') return '等待中';
+  return '';
+}
+/** Q9-20：组是否已关闭——整轮终态或后面已有更晚可见项（不再因为 live 就永远算进行中） */
+const trailingItemKey = computed(() => {
+  const list = timeline.value;
+  const last = list[list.length - 1];
+  return last ? itemKey(last) : '';
+});
+function isGroupClosed(it: { gid: string }): boolean {
+  return isTerminal.value || it.gid !== trailingItemKey.value;
+}
 function groupStatsText(it: { steps: AssistantStep[]; gid: string }): string {
   const stats = buildTurnStats(it.steps);
-  const running = live.value && it.steps.some((s) => s.status === 'run');
+  const running = !isGroupClosed(it) && it.steps.some((s) => s.status === 'run');
   const text = formatTurnStats(stats, { running });
   if (text) {
+    // 全失败纯改文件组：失败写入不计入「修改 N 文件」，但失败数要保留（「已修改 0 文件，其中失败 2」）
+    if (isPureFileGroup(it.steps) && stats.read === 0 && stats.exec === 0 && stats.edit === 0) {
+      return `${running ? '修改' : '已修改'} 0 文件，其中失败 ${stats.fail}`;
+    }
     return text;
   }
   // 多审 P2-3：全失败纯改文件组不退回「工具」（失败步不计数但仍是改文件语义）
   return isPureFileGroup(it.steps) && groupFailCount(it.steps) > 0 ? '已修改 0 文件' : '工具';
 }
-function groupRunningStep(it: { steps: AssistantStep[] }): AssistantStep | undefined {
-  return live.value ? it.steps.find((s) => s.status === 'run') : undefined;
+function groupRunningStep(it: { steps: AssistantStep[]; gid: string }): AssistantStep | undefined {
+  if (isGroupClosed(it) || !live.value) return undefined;
+  // Q9-20：并行调用时取最新一条运行中的步骤（倒序找），不是第一条
+  return [...it.steps].reverse().find((s) => s.status === 'run');
 }
-function groupPausedStep(it: { steps: AssistantStep[] }): AssistantStep | undefined {
-  return live.value ? undefined : it.steps.find((s) => s.status === 'run');
+function groupPausedStep(it: { steps: AssistantStep[]; gid: string }): AssistantStep | undefined {
+  // Q9-03：终态/等待态的残留 run 步骤仍要显示中性状态 +「已停止 / 已拒绝 / 等待中」
+  if (live.value) return undefined;
+  return [...it.steps].reverse().find((s) => s.status === 'run');
 }
 function groupIconName(it: { steps: AssistantStep[] }): string {
   return groupIconKind(it.steps);
@@ -2420,6 +2709,13 @@ function kidIconName(s: AssistantStep): string {
   if (s.status === 'err') {
     return 'circle-x';
   }
+  // Q9-03：已拒绝 / 已停止用中性状态图标，不冒充完成也不冒充失败
+  if (s.status === 'denied') {
+    return 'ban';
+  }
+  if (isStoppedStep(s)) {
+    return 'square';
+  }
   if (toolCategory(s.name) === 'exec') {
     return 'terminal';
   }
@@ -2431,6 +2727,12 @@ function kidIconName(s: AssistantStep): string {
 function singleIconName(s: AssistantStep): string {
   if (s.status === 'err') {
     return 'circle-x';
+  }
+  if (s.status === 'denied') {
+    return 'ban';
+  }
+  if (isStoppedStep(s)) {
+    return 'square';
   }
   const cat = toolCategory(s.name);
   if (cat === 'exec') {
@@ -2445,7 +2747,8 @@ function singleIconName(s: AssistantStep): string {
   return 'wrench';
 }
 function canOpenStep(s: AssistantStep): boolean {
-  return isTerminal.value && !!(s.resultFull || s.argsText);
+  // Q9-17：运行中也能点开看（参数/进度），不再要求终态
+  return !!(s.resultFull || s.argsText) || s.status === 'run' || s.status === 'stopped' || s.status === 'denied';
 }
 function toggleStep(id: string) {
   const s = new Set(openSteps.value);
@@ -2513,6 +2816,7 @@ function expandAllSteps() {
     }
   }
   rowOpen.value = s;
+  notifyLayoutChange();
 }
 
 /** 失败原因（Q10：虚线下划线 + 原因，不静默变完成）：优先工具返回里的 message，再退回原文 */
@@ -2528,26 +2832,18 @@ function stepErrReason(step: AssistantStep): string {
   const parsed = parseToolJson(step.resultFull || '') as (Record<string, unknown> & { message?: unknown }) | null;
   const msg = parsed && typeof parsed.message === 'string' ? parsed.message : '';
   const raw = msg || (step.brief || step.resultFull || '').replace(/\s+/g, ' ').trim();
-  return raw ? raw.slice(0, 300) : '执行失败（没有返回错误详情）';
+  // Q9-02：完整错误不截 300 字（列表里的短原因另由 shortErrReason 负责省略）
+  return raw || '执行失败（没有返回错误详情）';
 }
 function shortErrReason(step: AssistantStep): string {
   const s = stepErrReason(step).replace(/^错误[:：]\s*/, '');
   return s.length > 46 ? s.slice(0, 46) + '…' : s;
 }
-/** 三段式详情：参数段（键值对，最多 8 对） */
+/** 三段式详情：参数段（Q9-02 全部参数都展示；写文件正文改走行内 diff，不再把 content 换成「N 字」占位） */
 function toolParams(step: AssistantStep) {
-  const pairs = argPairs(step.argsText);
-  if (!isFileWriteStep(step)) {
-    return pairs;
-  }
-  // 文件正文不进参数区（10 MB 的 content 铺进 span 会把页面卡死）：只报字数
-  return pairs.map((p) =>
-    p.raw === 'content' || p.raw === 'old_text' || p.raw === 'new_text'
-      ? { ...p, v: `${p.v.length} 字（正文在文件里，不在这里铺开）` }
-      : p
-  );
+  return argPairs(step.argsText);
 }
-/** 失败行的错误正文：ask_user 有专门的人话口径，其它工具原样截 300 字 */
+/** 失败行的错误正文：ask_user 有专门的人话口径，其它工具完整展示（Q9-02 不截 300 字） */
 function toolErrorText(step: AssistantStep): string {
   if (step.name === 'ask_user') {
     return askFailReason(step);
@@ -2556,15 +2852,51 @@ function toolErrorText(step: AssistantStep): string {
     return stepErrReason(step);
   }
   const raw = (step.resultFull || step.brief || '').replace(/\s+/g, ' ').trim();
-  return raw ? raw.slice(0, 300) : '这一步没有返回错误详情';
+  return raw || '这一步没有返回错误详情';
 }
-/** 结果段摘要：优先用后端给的 brief（rows 型走数据卡，不经过这里） */
-function toolResultBrief(step: AssistantStep): string {
+/** 结果段全文（Q9-02）：完整返回不截断；知识库只给固定摘要不暴露库 id / 地址 */
+function toolResultFull(step: AssistantStep): string {
   if (step.name === 'knowledge_search') {
     return knowledgeStepSummary(step.resultFull || '', step.name);
   }
-  const b = (step.brief || '').replace(/\s+/g, ' ').trim();
-  return b || '已执行完成（展开原始 JSON 看返回）';
+  return step.resultFull || step.brief || '';
+}
+/** 是否有可展示的结果（失败走错误区；运行中/拒绝/停止走各自占位） */
+function hasResult(step: AssistantStep): boolean {
+  return step.status !== 'err' && !!(step.resultFull || step.brief);
+}
+function isExecStep(step: AssistantStep): boolean {
+  return toolCategory(step.name) === 'exec';
+}
+function execOutput(step: AssistantStep) {
+  return execOutputOf(step.resultFull || step.brief || '');
+}
+/** Q9-06：编辑 / 写入行内 diff——按步骤 id 缓存，模板里多次读不重复算 */
+const inlineDiffMap = computed(() => {
+  const m = new Map<string, InlineDiff>();
+  for (const s of props.turn.steps) {
+    if (s.name !== 'edit_file' && s.name !== 'write_file') continue;
+    const d = buildInlineDiff(s);
+    if (d) {
+      m.set(s.id, d);
+    }
+  }
+  return m;
+});
+function inlineDiffOf(step: AssistantStep): InlineDiff | null {
+  return inlineDiffMap.value.get(step.id) ?? null;
+}
+/** Q9-02：展开明细「复制结果 / 复制输出 / 复制错误」共用 */
+function copyResult(step: AssistantStep): void {
+  const text = step.status === 'err' ? toolErrorText(step) : toolResultFull(step);
+  if (!text) {
+    pushToast('这一步没有可复制的输出', 'info');
+    return;
+  }
+  writeClipboard(text).then(
+    () => pushToast('已复制', 'ok'),
+    () => pushToast('复制失败，请手动选择内容复制', 'err')
+  );
 }
 /** 原始 JSON：参数与结果拼在一起，收进第二层折叠 */
 function toolRaw(step: AssistantStep): string {
@@ -2609,7 +2941,12 @@ function isRowsStep(s: { name: string; resultFull: string }): boolean {
  *  业务批(1015) Q5：图标静变 1.2s 太含蓄（用户实锤"点了没反应"）——补「已复制」toast；
  *  剪贴板 API 不可用/写入失败时如实报失败，不再假装复制成功 */
 function onCopy() {
-  const text = props.turn.bufText || props.turn.question;
+  // Q9-10：只复制这轮回答；空回答/纯工具轮没有正文时不拿用户问题冒充回答
+  const text = (props.turn.bufText || '').trim() ? props.turn.bufText : '';
+  if (!text) {
+    pushToast('这轮还没有可复制的回答', 'info');
+    return;
+  }
   if (navigator.clipboard?.writeText) {
     navigator.clipboard
       .writeText(text)
@@ -2660,23 +2997,50 @@ async function exportReport(format: 'docx' | 'xlsx') {
   }
 }
 
-/** 👍/👎 落库（assistant_feedback；👎带问卷 reason+补充） */
+/** 👍/👎 落库（assistant_feedback；👎带问卷 reason+补充）
+ *  Q9-09：同向再点撤销（清本地记录）；异向切换先乐观高亮，提交失败回滚并提示 */
 async function onVote(rating: 'UP' | 'DOWN') {
-  // AU-26 防重：同向重复点（连点/提交中再点）直接忽略；voted 同步置先于 await，天然挡并发双击
-  if (voted.value === rating) {
+  if (voteBusy.value) return;
+  const next = toggleVote(voted.value, rating);
+  const prev = voted.value;
+  if (next === '') {
+    // 同向再点 = 撤销本地评价
+    voted.value = '';
+    writeVote(voteStore(), voteKey.value, '');
     fbOpen.value = false;
+    pushToast('已取消你的评价', 'info');
     return;
   }
   const note = rating === 'DOWN' ? [fbReason.value, fbNote.value.trim()].filter(Boolean).join('：') : undefined;
   voted.value = rating;
   fbOpen.value = false;
+  voteBusy.value = true;
   // messageId 契约：后端只收真实消息表 Long id（turn.id 是前端回合号会被 400「消息 ID 不合法」）；
   // 惰性两跳解析 threadId→会话→最后一条 assistant 消息；解析不到降级整会话评价（后端允许空）
   const mid = await resolveMessageId();
   submitFeedback({ messageId: mid, rating, note }).then(
-    () => pushToast(rating === 'UP' ? '已记录你的反馈' : '已收到，我们会改进', 'ok'),
-    () => pushToast('反馈提交失败，稍后再试', 'err')
+    () => {
+      voteBusy.value = false;
+      writeVote(voteStore(), voteKey.value, rating);
+      pushToast(rating === 'UP' ? '已记录你的反馈' : '已收到，我们会改进', 'ok');
+    },
+    () => {
+      voteBusy.value = false;
+      // 提交失败：高亮回滚到先前状态（不留假选中）
+      voted.value = prev;
+      writeVote(voteStore(), voteKey.value, prev);
+      pushToast('反馈提交失败，稍后再试', 'err');
+    }
   );
+}
+
+/** Q9-09：点踩——已踩再点=撤销；否则打开原因问卷（选完提交才落库） */
+function onDownClick() {
+  if (voted.value === 'DOWN') {
+    void onVote('DOWN');
+    return;
+  }
+  fbOpen.value = !fbOpen.value;
 }
 
 /** AU-56(1008 拍板B)：反馈按「回合序号配对走位」精确归属——消息列表 user→assistant
@@ -3574,18 +3938,13 @@ html[data-palette='zcode'] .dcs-turn {
   }
   .tk-live {
     margin: 2px 0 3px 22px;
-    max-height: 90px;
-    overflow-y: auto;
+    overflow: hidden;
     font-size: 12px;
     line-height: 18px;
     color: var(--dcs-text-secondary);
-    white-space: pre-wrap;
-    word-break: break-word;
-    scrollbar-width: none;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     cursor: pointer;
-    &::-webkit-scrollbar {
-      display: none;
-    }
   }
   .tk-live.fade-b,
   .tk-b.fade-b {
@@ -4057,6 +4416,193 @@ html[data-palette='zcode'] .dcs-turn {
   border-bottom: 1px dotted var(--dcs-color-danger);
   cursor: copy;
   flex: none;
+}
+/* Q9-03 / Q9-15：步骤状态词（进行中 / 已停止 / 已拒绝）——文字标识，不仅靠颜色；中性灰不冒充失败或完成 */
+.prow-state,
+.kid .kstate {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--dcs-radius-sm);
+  background: var(--el-fill-color-light);
+  color: var(--dcs-text-placeholder);
+  font-size: var(--dcs-font-xs);
+  line-height: 20px;
+  white-space: nowrap;
+}
+.kid .krun {
+  color: var(--dcs-text-secondary);
+}
+.prow-single.st-stopped .prow,
+.prow-single.st-denied .prow,
+.kid.st-stopped,
+.kid.st-denied {
+  color: var(--dcs-text-placeholder);
+}
+.kid.st-run .kic {
+  color: var(--dcs-text-secondary);
+}
+/* Q9-04：组内思考项（按钮化）与最新一行摘要 */
+.kid.kthink {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+  &.clickable {
+    cursor: pointer;
+  }
+}
+.kid .ksum {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-placeholder);
+}
+/* Q9-06：编辑 / 写入行内 diff 卡（行号 + 增删底色；文件名可点开全文） */
+.kdiff-card {
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--el-fill-color-lighter);
+  overflow: hidden;
+  min-width: 0;
+}
+.kdc-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--dcs-border-color-light);
+  font-size: var(--dcs-font-xs);
+}
+.kdc-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--dcs-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  .fchip-ic {
+    width: 16px;
+    height: 16px;
+  }
+}
+.kdc-full {
+  margin-left: auto;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--dcs-text-secondary);
+  cursor: pointer;
+  &:hover {
+    color: var(--dcs-text-primary);
+    text-decoration: underline;
+  }
+}
+.kdc-rows {
+  max-height: 260px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 0;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.6;
+}
+.kdc-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 8px;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--dcs-text-secondary);
+}
+.kdc-same {
+  color: var(--dcs-text-placeholder);
+}
+.kdc-add {
+  background: var(--dcs-color-success-light-9);
+  color: var(--dcs-text-primary);
+}
+.kdc-del {
+  background: var(--dcs-color-danger-light-9);
+  color: var(--dcs-text-primary);
+}
+.kdc-ln {
+  flex: none;
+  width: 28px;
+  text-align: right;
+  color: var(--dcs-text-placeholder);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.kdc-sign {
+  flex: none;
+  width: 10px;
+  color: var(--dcs-text-placeholder);
+}
+.kdc-tx {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.kdc-more {
+  padding: 4px 8px 0;
+  color: var(--dcs-text-placeholder);
+  font-size: var(--dcs-font-xs);
+}
+/* Q9-02：展开明细——执行输出卡 / 全文结果 / 等待占位 / 复制按钮 */
+.sd-exec .sd-out {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 200px;
+  overflow: auto;
+  border-radius: var(--dcs-radius-sm);
+  background: var(--el-fill-color-lighter);
+  color: var(--dcs-text-secondary);
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: var(--dcs-font-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.sd-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.sd-meta {
+  color: var(--dcs-text-placeholder);
+  font-size: var(--dcs-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+.sd-foot .sd-copy {
+  margin-top: 0;
+}
+.sd-full {
+  max-height: 240px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sd-empty {
+  color: var(--dcs-text-placeholder);
+}
+.sd .sd-copy {
+  align-self: flex-start;
 }
 /* 定位高亮（MsgFlow 跳步骤 / 失败自动展开） */
 .prow.flash,

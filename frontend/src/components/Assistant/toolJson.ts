@@ -99,13 +99,11 @@ export function argPairs(raw: string): Array<{ k: string; raw: string; v: string
     const s = trimmed.replace(/\s+/g, ' ');
     return [{ k: '参数', raw: '参数', v: s }];
   }
-  return Object.entries(parsed as Record<string, unknown>)
-    .slice(0, 8)
-    .map(([k, v]) => ({
-      k: ARG_KEY_CN[k] ?? k,
-      raw: k,
-      v: v === null || v === undefined ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v)
-    }));
+  return Object.entries(parsed as Record<string, unknown>).map(([k, v]) => ({
+    k: ARG_KEY_CN[k] ?? k,
+    raw: k,
+    v: v === null || v === undefined ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v)
+  }));
 }
 
 export function summarizeArgs(raw: string): string {

@@ -25,16 +25,16 @@ const toolVerbs = read('../toolVerbs.ts');
 const tplOf = (src: string) => src.slice(src.indexOf('<template>'), src.indexOf('<script'));
 
 describe('WP-E 接线：TurnBlock dispatch_subagent → SubagentSummaryRow', () => {
-  it('只在 subagentMode 且步骤名 dispatch_subagent 时渲染摘要行，且不进入普通工具组', () => {
+  it('Q9-08：dispatch_subagent 一律渲染摘要行（不再限 subagentMode），且不进入普通工具组', () => {
     expect(turnBlock).toContain('import SubagentSummaryRow from');
-    // 2026-12-20 过程行时间线（Q1）：时间线条目改由 buildTimeline 产出 kind='subagent'（内部条件仍是
-    // subagentMode && step.name==='dispatch_subagent'，见 turnTimeline.test.ts），模板按 kind 渲染
+    // Q9-08：时间线条目由 buildTimeline 产出 kind='subagent'（dispatch_subagent 无条件特殊，见 turnTimeline.test.ts），模板按 kind 渲染
     expect(turnBlock).toContain(`v-else-if="it.kind === 'subagent'"`);
     expect(turnBlock).toContain('v-bind="dispatchRowOf(it.step)"');
     expect(turnBlock).toContain('@open-subagent="(id) => emit(\'open-subagent\', id)"');
-    expect(turnBlock).toContain('(props.subagentMode && s.name === \'dispatch_subagent\')');
+    expect(turnBlock).not.toContain('(props.subagentMode && s.name === \'dispatch_subagent\')');
+    expect(turnBlock).toContain("s.name === 'todo_write' || s.name === 'dispatch_subagent'");
   });
-  it('subagentMode 默认 false（普通会话页 / 悬浮抽屉不渲染摘要行）', () => {
+  it('subagentMode 默认 false（保留宿主兼容，摘要行已不再依赖它）', () => {
     expect(turnBlock).toMatch(/\{\s*autoLoadDiffs: true, threadBusy: false, subagentMode: false\s*\}/);
     expect(turnBlock).toContain('subagentMode?: boolean;');
   });

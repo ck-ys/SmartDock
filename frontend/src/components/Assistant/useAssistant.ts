@@ -184,7 +184,8 @@ export interface AssistantStep {
   brief: string;
   /** 全量工具结果（批C：业务卡/来源折叠条/图表卡渲染地基；20KB 封顶防长回合内存膨胀） */
   resultFull: string;
-  status: 'run' | 'ok' | 'err';
+  /** Q9-03：拒绝 / 已停止独立于失败（tool_denied → denied；停止时残留 run → stopped） */
+  status: 'run' | 'ok' | 'err' | 'denied' | 'stopped';
   /** ckys3 题1：执行中工具的真实进度小字（后端 tool_progress 帧按 toolCallId 对行回填；
    *  只在 status==='run' 期间渲染，终态定格不动——慢工具不再干转圈无解释） */
   progress?: string;
@@ -308,6 +309,10 @@ export interface AssistantTurn {
   /** Q8 消息编辑：这条用户消息在消息表里的行 id（历史回放从消息行取；本页刚发出的回合没有=null，
    *  进编辑时现查）。编辑回退只能用真实行 id，前端回合号不行。 */
   msgId?: string | number | null;
+  /** Q9-13：历史消息行的模型名（消息表 model 字段；用来在相邻轮模型变化时画分隔线，活体轮暂无） */
+  model?: string;
+  /** Q9-22：确认 / 取消确认卡触发的补跑轮——不画用户气泡、不建导航刻度 */
+  confirmResume?: boolean;
   question: string;
   phase: 'thinking' | 'acting' | 'writing' | 'waiting' | 'done' | 'stopped' | 'error';
   /** 思考行（档位只改请求参数，展示数据驱动：模型真返回 reasoning 才有内容） */
@@ -535,7 +540,9 @@ function parsePersistedTurnSteps(raw: unknown): { steps: AssistantStep[]; thinks
             argsText: typeof s.argsText === 'string' ? s.argsText : '',
             brief: typeof s.brief === 'string' ? s.brief : '',
             resultFull: '',
-            status: (s.status === 'ok' || s.status === 'err' ? s.status : 'run') as AssistantStep['status'],
+            status: (s.status === 'ok' || s.status === 'err' || s.status === 'denied' || s.status === 'stopped'
+              ? s.status
+              : 'run') as AssistantStep['status'],
             startedAt: 0,
             durMs: 0,
             seq: typeof s.seq === 'number' ? s.seq : undefined
@@ -1081,10 +1088,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         if (!s) {
           return;
         }
-        // 2026-12-21 多审 P1-2：edit_file/write_file 运行中要按完整 JSON 取路径与行差
-        // （stepFilePath / editArgsDiff），400 字展示上限会把常规编辑参数截成非法 JSON；
-        // 文件写类放宽到 64K（详情原文展示另由 toolRaw 截 2000 字），其余工具仍 400 封顶。
-        const cap = s.name === 'edit_file' || s.name === 'write_file' ? 64_000 : 400;
+        // Q9-17：运行中也要能核对完整参数（参数详情不再只取前 8 个、不截 400 字）——
+        // 所有工具统一放宽到 64K（流式入参正常远小于此；详情原文展示另有 UI 限制）。
+        const cap = 64_000;
         if (s.argsText.length < cap) {
           s.argsText = (s.argsText + delta).slice(0, cap);
         }
@@ -1107,7 +1113,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
             s.status = resultFailed(content) ? 'err' : 'ok';
           }
           s.brief = content.slice(0, 120);
-          s.resultFull = content.length <= 20000 ? content : content.slice(0, 20000) + '…';
+          // Q9-02：展开结果要看完整输出（错误全文 / 执行输出 / 写入结果）——上限放宽到 200KB 防极端内存膨胀
+          s.resultFull = content.length <= 200_000 ? content : content.slice(0, 200_000) + '…';
           // Q10 单步耗时：终态结算（startedAt 0=回放/跨轮回填行无真值，保持 0 不显示）
           s.durMs = s.startedAt > 0 ? Date.now() - s.startedAt : 0;
           // 外接知识库（二期之二 WP4-B）：解析 knowledge_search 结构化结果；只在 OK 时合并引用，
@@ -1331,7 +1338,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
             }
           }
           if (ds) {
-            ds.status = 'err';
+            ds.status = 'denied';
             ds.brief = dmsg;
             ds.resultFull = dmsg;
             ds.durMs = ds.startedAt > 0 ? Date.now() - ds.startedAt : 0;
@@ -1343,7 +1350,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
               argsText: '',
               brief: dmsg,
               resultFull: dmsg,
-              status: 'err',
+              status: 'denied',
               startedAt: Date.now(),
               durMs: 0,
               seq: evSeq++
@@ -2141,6 +2148,12 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       turn.phase = wasStopped ? 'stopped' : turn.phase;
       if (wasStopped) {
         clearRunProgress(turn); // 停止时挂起工具的进度小字同步清（三审席2 P2）
+        // Q9-03：停止后残留的 run 步骤标「已停止」，不再冒充运行中或已完成
+        for (const s of turn.steps) {
+          if (s.status === 'run') {
+            s.status = 'stopped';
+          }
+        }
       }
       turn.streamDone = true;
       ensureTypingLoop();
@@ -2682,7 +2695,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
     const resumeTurn = reactive<AssistantTurn>({
       ...emptyTurn(turn.question),
-      question: (approved ? '（确认执行）' : '（已取消）') + turn.question
+      question: (approved ? '（确认执行）' : '（已取消）') + turn.question,
+      // Q9-22：补跑轮沿用原轮用户气泡归属，不新增气泡 / 导航刻度
+      confirmResume: true
     });
     state.turns.push(resumeTurn);
     state.sending = true;
@@ -2811,6 +2826,11 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     if (result === 'stopped') {
       resumeTurn.phase = 'stopped';
       clearRunProgress(resumeTurn); // 停止/断线时挂起工具进度小字清掉（三审席2 P2，同主轮）
+      for (const s of [...resumeTurn.steps, ...turn.steps]) {
+        if (s.status === 'run') {
+          s.status = 'stopped';
+        }
+      }
     } else if (result === 'finished' && !['done', 'waiting', 'error', 'stopped'].includes(resumeTurn.phase)) {
       resumeTurn.phase = 'done';
       resumeTurn.streamDone = true;
@@ -3144,11 +3164,26 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     toolSteps?: string | null;
     followupSuggestions?: string | null;
     endReason?: string | null;
+    createTime?: string | null;
+    model?: string | null;
   };
   let rawHistory: HistoryMsg[] = [];
   /** G11（2026-12-01 多审 P2）：rawHistory 属于哪个会话——抽屉与工作台共用单例，
    *  游标必须按会话核对；不核会把 A 会话的游标拿去翻 B 会话（翻出错会话的更早消息）。 */
   let rawHistoryConvId: string | null = null;
+
+  /** Q9-19：历史消息 createTime（后端 GMT+8 墙上时间字符串）→ 毫秒；缺失 / 解析失败返回 0（不冒充打开页面的时刻） */
+  function parseHistoryTime(raw?: string | null): number {
+    if (!raw || typeof raw !== 'string') {
+      return 0;
+    }
+    const s = raw.trim();
+    if (!s) {
+      return 0;
+    }
+    const t = Date.parse(s.includes('T') ? s : s.replace(' ', 'T'));
+    return Number.isFinite(t) ? t : 0;
+  }
 
   function rebuildFromHistory(
     messages: Array<{
@@ -3159,6 +3194,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       toolSteps?: string | null;
       followupSuggestions?: string | null;
       endReason?: string | null;
+      createTime?: string | null;
+      model?: string | null;
     }>,
     threadId?: string,
     issues?: AssistantRunIssue[],
@@ -3216,6 +3253,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         cur.phase = 'done';
         cur.bufText = '';
         cur.msgId = m.id ?? null;
+        // Q9-19：历史回合时间取消息行 createTime（缺省 0 不显示，不拿打开页面的时刻冒充）
+        cur.startedAt = parseHistoryTime(m.createTime);
         // 2026-11-11 拍板 Q3-2：问题行按 messageId 挂回本回合——刷新/换设备后
         // 「这轮为什么没回答」与活体同一句话（空回合 endReason 恒空，此前无从还原）
         const iss = issueMap.get(String(m.id ?? ''));
@@ -3239,6 +3278,13 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         cur.bufText = cur.bufText ? cur.bufText + '\n\n' + content : content;
         cur.shownLen = cur.bufText.length;
         cur.streamDone = true;
+        // Q9-13 / Q9-19：历史行带模型名与时间（模型切换分隔线 / 时间分档的数据源）
+        if (m.model) {
+          cur.model = m.model;
+        }
+        if (!cur.startedAt) {
+          cur.startedAt = parseHistoryTime(m.createTime);
+        }
         // 批6-#2：中断回答可判（end_reason=partial/truncated）——徽标+不再假装完整答案
         cur.interrupted = cur.interrupted || m.endReason === 'partial' || m.endReason === 'truncated';
         // m3 P0-1 回修：渲染合并后全文——首条 message 时 renderMd(content) 与 bufText 等价，

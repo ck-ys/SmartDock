@@ -5,6 +5,7 @@
  * <p>边界：事件没有 display / progress.fraction / parentToolCallId，这里只做分类、
  * 待办入参解析、MCP 工具名→服务名映射；不编造进度百分比与父子关系。</p>
  */
+import { ACT } from './toolVerbs';
 
 export type ToolCat = 'read' | 'exec' | 'write' | 'other';
 
@@ -111,4 +112,291 @@ export function buildToolServerMap(rows: McpMemberLike[]): Record<string, string
     }
   }
   return map;
+}
+
+/* ===== Q9 过程行重构（2026-12-27 拍板 Q9 ★ 方案 1）纯函数 ===== */
+
+/** Q9-24：MCP 行主文案——平台 ACT 中文名优先；未登记按机械标识符格式化（下划线/连字符换空格），
+ *  绝不剩「调用工具」或把原样 step.name 当主文案。 */
+export function mcpActionLabel(name: string, verb?: string): string {
+  const n = (name || '').trim();
+  if (!n) {
+    return '调用工具';
+  }
+  if (ACT[n]) {
+    return ACT[n];
+  }
+  const v = (verb || '').trim();
+  if (v && v !== n && v !== '调用工具') {
+    return v;
+  }
+  return n.replace(/[_\-\s]+/g, ' ').trim() || '调用工具';
+}
+
+/** Q9-03 / Q9-15：步骤终态词（ok 不挂词，由正常行样式承载） */
+export function stepStatusWord(status: string | null | undefined): string {
+  switch (status) {
+    case 'err':
+      return '失败';
+    case 'denied':
+      return '已拒绝';
+    case 'stopped':
+      return '已停止';
+    case 'run':
+      return '进行中';
+    default:
+      return '';
+  }
+}
+
+/** Q9-19：历史时间按自然日分档——当天只显时分；昨天「昨天 HH:mm」；当年更早「M月D日 HH:mm」；
+ *  跨年「YYYY年M月D日 HH:mm」；无效 / 0 返回空串（不拿打开页面时刻冒充历史时间）。 */
+export function formatTurnTime(ts: number, now = Date.now()): string {
+  if (!Number.isFinite(ts) || ts <= 0) {
+    return '';
+  }
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) {
+    return '';
+  }
+  const n = new Date(now);
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const dayDiff = Math.round((startOfDay(n) - startOfDay(d)) / 86_400_000);
+  if (dayDiff === 0) {
+    return hm;
+  }
+  if (dayDiff === 1) {
+    return `昨天 ${hm}`;
+  }
+  if (d.getFullYear() === n.getFullYear()) {
+    return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+  }
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
+/** Q9-02 / Q9-06：执行类工具输出解析——兼容后端 JSON（stdout/stderr/exitCode/error）与纯文本 */
+export function execOutputOf(raw: string | null | undefined): { text: string; exitCode: string | null; noOutput: boolean } {
+  const s = String(raw ?? '').trim();
+  if (!s) {
+    return { text: '', exitCode: null, noOutput: true };
+  }
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(s);
+  } catch {
+    parsed = null;
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const o = parsed as Record<string, unknown>;
+    const exitRaw = o.exitCode ?? o.exit_code ?? o.code;
+    const exitCode = exitRaw === null || exitRaw === undefined || exitRaw === '' ? null : String(exitRaw);
+    const str = (k: string): string => (typeof o[k] === 'string' ? (o[k] as string).trim() : '');
+    const stdout = str('stdout') || str('output');
+    const stderr = str('stderr');
+    const errMsg = str('error') || str('message');
+    const parts: string[] = [];
+    if (stdout) parts.push(stdout);
+    if (stderr) parts.push(stderr);
+    if (!stdout && !stderr && errMsg) parts.push(errMsg);
+    const text = parts.join('\n');
+    return { text, exitCode, noOutput: text.trim() === '' };
+  }
+  return { text: s, exitCode: null, noOutput: false };
+}
+
+export interface InlineDiffRow {
+  type: 'same' | 'add' | 'del';
+  oldNo?: number;
+  newNo?: number;
+  text: string;
+}
+
+export interface InlineDiff {
+  path: string;
+  added: number;
+  removed: number;
+  rows: InlineDiffRow[];
+  truncated: boolean;
+}
+
+function splitDiffLinesForInline(text: string): string[] {
+  const normalized = (text ?? '').replace(/\r\n?/g, '\n');
+  if (!normalized) {
+    return [];
+  }
+  const lines = normalized.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines;
+}
+
+function diffRowsFor(oldLines: string[], newLines: string[]): InlineDiffRow[] {
+  const rows: InlineDiffRow[] = [];
+  let head = 0;
+  while (head < oldLines.length && head < newLines.length && oldLines[head] === newLines[head]) {
+    rows.push({ type: 'same', oldNo: head + 1, newNo: head + 1, text: oldLines[head] });
+    head += 1;
+  }
+  let tailOld = oldLines.length - 1;
+  let tailNew = newLines.length - 1;
+  while (tailOld >= head && tailNew >= head && oldLines[tailOld] === newLines[tailNew]) {
+    tailOld -= 1;
+    tailNew -= 1;
+  }
+  const midOld = oldLines.slice(head, tailOld + 1);
+  const midNew = newLines.slice(head, tailNew + 1);
+  const n = midOld.length;
+  const m = midNew.length;
+  if (n > 0 && m > 0 && n * m <= 40_000) {
+    const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        dp[i][j] = midOld[i] === midNew[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (midOld[i] === midNew[j]) {
+        rows.push({ type: 'same', oldNo: head + i + 1, newNo: head + j + 1, text: midOld[i] });
+        i += 1;
+        j += 1;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        rows.push({ type: 'del', oldNo: head + i + 1, text: midOld[i] });
+        i += 1;
+      } else {
+        rows.push({ type: 'add', newNo: head + j + 1, text: midNew[j] });
+        j += 1;
+      }
+    }
+    while (i < n) {
+      rows.push({ type: 'del', oldNo: head + i + 1, text: midOld[i] });
+      i += 1;
+    }
+    while (j < m) {
+      rows.push({ type: 'add', newNo: head + j + 1, text: midNew[j] });
+      j += 1;
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      rows.push({ type: 'del', oldNo: head + i + 1, text: midOld[i] });
+    }
+    for (let j = 0; j < m; j++) {
+      rows.push({ type: 'add', newNo: head + j + 1, text: midNew[j] });
+    }
+  }
+  const tailCount = oldLines.length - 1 - tailOld;
+  for (let k = 0; k < tailCount; k++) {
+    rows.push({
+      type: 'same',
+      oldNo: tailOld + 2 + k,
+      newNo: tailNew + 2 + k,
+      text: oldLines[tailOld + 1 + k]
+    });
+  }
+  return rows;
+}
+
+function parseArgsForDiff(raw: string | undefined): Record<string, unknown> | null {
+  try {
+    const o = JSON.parse(raw || '{}');
+    return o && typeof o === 'object' && !Array.isArray(o) ? (o as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Q9-06：编辑 / 写入行内 diff——入参 old_text/new_text 或 content 生成带行号的行差（≤400 行） */
+export function buildInlineDiff(step: {
+  name?: string;
+  argsText?: string;
+  resultFull?: string;
+  brief?: string;
+}): InlineDiff | null {
+  const name = step.name || '';
+  if (name !== 'edit_file' && name !== 'write_file') {
+    return null;
+  }
+  const args = parseArgsForDiff(step.argsText);
+  if (!args) {
+    return null;
+  }
+  const pathRaw = [args.path, args.file_path, args.filePath, args.file].find((v) => typeof v === 'string' && v.trim());
+  let path = typeof pathRaw === 'string' ? pathRaw.trim() : '';
+  if (!path) {
+    try {
+      const res = JSON.parse(step.resultFull || step.brief || '{}') as { path?: unknown };
+      if (typeof res?.path === 'string') {
+        path = res.path;
+      }
+    } catch {
+      /* 结果不是 JSON：路径留空 */
+    }
+  }
+  let rows: InlineDiffRow[];
+  if (name === 'edit_file') {
+    if (typeof args.old_text !== 'string' || typeof args.new_text !== 'string') {
+      return null;
+    }
+    rows = diffRowsFor(splitDiffLinesForInline(args.old_text), splitDiffLinesForInline(args.new_text));
+  } else {
+    if (typeof args.content !== 'string') {
+      return null;
+    }
+    rows = splitDiffLinesForInline(args.content).map((line, i) => ({ type: 'add' as const, newNo: i + 1, text: line }));
+  }
+  const added = rows.filter((r) => r.type === 'add').length;
+  const removed = rows.filter((r) => r.type === 'del').length;
+  const truncated = rows.length > 400;
+  return { path, added, removed, rows: truncated ? rows.slice(0, 400) : rows, truncated };
+}
+
+/** Q9-09：赞踩本地持久化（按会话 + 问题 + 回答做稳定键，刷新后仍能恢复） */
+export type VoteRating = '' | 'UP' | 'DOWN';
+
+export interface VoteStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+export function voteStorageKey(threadId: string | undefined, question: string, answer: string): string {
+  const raw = `${threadId || 'local'}\u0001${question || ''}\u0001${answer || ''}`;
+  let h = 5381;
+  for (let i = 0; i < raw.length; i++) {
+    h = ((h << 5) + h + raw.charCodeAt(i)) | 0;
+  }
+  return `sd_assistant_vote_${(h >>> 0).toString(36)}_${raw.length}`;
+}
+
+export function toggleVote(current: VoteRating, rating: 'UP' | 'DOWN'): VoteRating {
+  return current === rating ? '' : rating;
+}
+
+export function readVote(storage: VoteStorage | null | undefined, key: string): VoteRating {
+  try {
+    const v = storage?.getItem(key);
+    return v === 'UP' || v === 'DOWN' ? v : '';
+  } catch {
+    return '';
+  }
+}
+
+export function writeVote(storage: VoteStorage | null | undefined, key: string, vote: VoteRating): void {
+  try {
+    if (!storage) {
+      return;
+    }
+    if (vote === 'UP' || vote === 'DOWN') {
+      storage.setItem(key, vote);
+    } else if (storage.removeItem) {
+      storage.removeItem(key);
+    } else {
+      storage.setItem(key, '');
+    }
+  } catch {
+    /* 存储不可用忽略：赞踩仍按内存态展示 */
+  }
 }
