@@ -25,8 +25,24 @@ describe('resolveEscAction: Esc 分层优先级', () => {
     expect(resolveEscAction({ ...allLower, renaming: false })).toBe('pending-ask');
   });
 
-  it('help 关闭优先于菜单 / gate / stop', () => {
+  it('帮助层关闭优先于菜单 / gate / stop', () => {
     expect(resolveEscAction({ ...allLower, renaming: false, pendingAsk: false })).toBe('help');
+  });
+
+  it('Q10-02 状态胶囊浮层优先于 stop：按 Esc 先关浮层，不停止正在生成/暂停队列', () => {
+    expect(resolveEscAction({ capsuleOpen: true, sending: true, inputFocused: true })).toBe('capsule');
+    expect(resolveEscAction({ ...allLower, renaming: false, pendingAsk: false, helpOpen: false, capsuleOpen: true })).toBe('capsule');
+  });
+
+  it('Q10-02 顶栏 ⋯ 菜单打开且生成中：Esc 只关菜单，不落到 stop', () => {
+    expect(resolveEscAction({ moreOpen: true, sending: true, inputFocused: false })).toBe('more-menu');
+    expect(resolveEscAction({ moreOpen: true, sending: true, inputFocused: true })).toBe('more-menu');
+  });
+
+  it('Q10-26 查找条打开且生成中：Esc 先关查找条，不落到 stop；胶囊浮层仍高于查找条', () => {
+    expect(resolveEscAction({ findOpen: true, sending: true, inputFocused: true })).toBe('find');
+    expect(resolveEscAction({ ...allLower, renaming: false, pendingAsk: false, helpOpen: false, findOpen: true })).toBe('find');
+    expect(resolveEscAction({ capsuleOpen: true, findOpen: true, sending: true })).toBe('capsule');
   });
 
   it('菜单/侧栏逐层：taskFilter → more → taskMenu → sessionMenu → side', () => {

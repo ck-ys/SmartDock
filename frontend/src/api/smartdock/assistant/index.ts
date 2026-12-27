@@ -60,6 +60,14 @@ export interface AssistantConversation {
   lastRunStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | null;
   /** Q6（2026-12-27）：归档时间（归档时写入；存量归档行回填 update_time） */
   archivedAt?: string;
+  /** Q10-16：置顶（服务端返回字符串 '1'/'0'，兼容布尔）；置顶行排在普通行之前 */
+  isPinned?: string | boolean;
+  /** Q10-17：未读（服务端按 lastMessageTime > lastReadAt 且有自动运行派生；仅列表/by-thread 返回） */
+  unread?: boolean;
+  /** Q10-17：最近已读时间（未读过为 null/缺省） */
+  lastReadAt?: string | null;
+  /** Q10-19：创建时间（按创建时间排序 / 分组用） */
+  createTime?: string;
 }
 
 export interface AssistantMessage {
@@ -1594,6 +1602,27 @@ export function importPublicShare(token: string) {
   return request<{ conversationId: number | string; threadId?: string }>({
     url: `/assistant/public/share/${encodeURIComponent(token)}/import`,
     method: 'post',
+    custom: { silent: true }
+  });
+}
+
+/* ===== Q10 置顶与未读 ===== */
+/** 置顶 / 取消置顶本人会话（服务端持久化，跨设备生效；草稿会话不允许置顶） */
+export function pinConversation(id: number | string, pinned: boolean) {
+  return request({ url: `/assistant/conversation/${id}/pin`, method: 'post', data: { pinned }, custom: { silent: true } });
+}
+
+/** 标记本人会话已读（打开会话 / 清除未读点；服务端更新 last_read_at） */
+export function markConversationRead(id: number | string) {
+  return request({ url: `/assistant/conversation/${id}/read`, method: 'post', custom: { silent: true } });
+}
+
+/** Q10-06：刷新恢复按 threadId 拉回不在首屏 50 条里的会话——找不到不弹全局错误，由调用方降级新草稿 */
+export function getConversationByThreadSilent(threadId: string) {
+  return request({
+    url: '/assistant/conversation/by-thread',
+    method: 'get',
+    params: { threadId },
     custom: { silent: true }
   });
 }

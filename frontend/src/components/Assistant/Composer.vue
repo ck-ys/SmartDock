@@ -28,9 +28,9 @@
         :key="c.id"
         class="chip fchip att-cap"
         :class="['ph-' + c.phase, { failed: c.phase === 'failed' }]"
-        :title="c.error || `${c.name} · ${capsuleStatusText(c)}`"
+        :title="c.error || `${pastedTextChipLabel(c.name) || shortName(c.name)} · ${capsuleStatusText(c)}`"
       >
-        {{ shortName(c.name) }}
+        {{ pastedTextChipLabel(c.name) || shortName(c.name) }}
         <em class="att-st">{{ capsuleStatusText(c) }}</em>
         <button
           v-if="c.phase === 'failed'"
@@ -70,16 +70,39 @@
       <div class="qb-hd">
         <!-- BN-18 原型口径：头部带操作图例；「立即」= 不排队，停当前轮马上发（对齐 ZCode） -->
         <span>排队 {{ state.queue.length }} 条 · 答完自动逐条发送</span>
-        <span class="qb-tip">✎ 改 · 立即 插队 · ✕ 移除</span>
+        <span class="qb-tip">✎ 改 · ↑↓ 调序 · 立即 插队 · ✕ 移除</span>
         <button v-if="state.queuePaused" class="qb-go" @click="emit('queue-resume')">继续发送</button>
       </div>
       <div v-if="state.queuePaused" class="qb-p">你中断了本轮回答，队列已暂停</div>
-      <div v-for="(q, i) in state.queue" :key="q.pendingId" class="qb-it">
+      <div v-for="(q, i) in state.queue" :key="q.pendingId" class="qb-it" :class="{ editing: isQueueEditing(q) }">
         <span class="q-n">{{ QN[i] ?? i + 1 }}</span>
         <!-- AU-33: 截 18 字必带 :title 全文（长问句悬停可读全文） -->
         <span class="q-t" :title="q.text">{{ q.text.length > 18 ? q.text.slice(0, 18) + '…' : q.text }}</span>
-        <span class="q-ops">
-          <button title="撤回修改" @click="emit('queue-edit', i)">✎</button>
+        <span v-if="isQueueEditing(q)" class="q-editing">正在下方编辑</span>
+        <span v-else class="q-ops">
+          <button
+            title="上移"
+            :aria-label="'上移第 ' + (i + 1) + ' 条'"
+            :disabled="queueMoveDisabled(i, -1)"
+            @click="emit('queue-move', i, -1)"
+          >
+            ↑
+          </button>
+          <button
+            title="下移"
+            :aria-label="'下移第 ' + (i + 1) + ' 条'"
+            :disabled="queueMoveDisabled(i, 1)"
+            @click="emit('queue-move', i, 1)"
+          >
+            ↓
+          </button>
+          <button
+            title="编辑排队消息"
+            :disabled="!!state.queueEditing"
+            @click="emit('queue-edit', i)"
+          >
+            ✎
+          </button>
           <button
             class="q-now"
             :title="sending ? '立即：停掉当前回答，马上发这条' : '立即发送'"
@@ -122,6 +145,23 @@
         </span>
         <span v-if="edit.submitError" class="eb-err" role="alert">{{ edit.submitError }}</span>
         <span v-if="rewindOpt.reason" class="eb-why">{{ rewindOpt.reason }}</span>
+      </div>
+      <!-- Q10-01：编辑排队消息——原草稿已暂存在编辑态里（不入队），取消 / 提交后恢复 -->
+      <div v-if="state.queueEditing" class="edit-bar queue-edit-bar" role="status" aria-live="polite">
+        <span class="eb-tx"><IconSpan name="pencil" :size="13" /> 正在编辑排队消息</span>
+        <span class="eb-note">原草稿已暂存，取消后恢复</span>
+        <span class="eb-ops">
+          <button type="button" class="eb-cancel" title="取消编辑" @click="emit('queue-edit-cancel')">取消</button>
+          <button
+            type="button"
+            class="eb-save"
+            :disabled="!draft.trim()"
+            title="保存并重发"
+            @click="emit('queue-edit-submit')"
+          >
+            保存并重发
+          </button>
+        </span>
       </div>
       <!-- / 命令、@ 引用任务、$ 技能面板（Q12：全宽锚定输入区容器、默认向上 sideOffset=0，空间不足翻下、限高内滚） -->
       <div
@@ -198,6 +238,7 @@
         @focus="focused = true"
         @blur="focused = false"
         @input="onInput"
+        @paste="onPaste"
         @compositionstart="onCompositionStart"
         @compositionend="onCompositionEnd"
         @keydown="onKey"
@@ -915,10 +956,13 @@ import {
   validateAttachmentFile,
   type UploadCapsule
 } from './attachmentQueue';
+import { buildPastedTextMeta, isLongPasteText, pastedTextChipLabel } from './pasteText';
+import { PROMPT_HISTORY_MAX, appendPromptHistory, promptHistoryDown, promptHistoryUp, readPromptHistory } from './composerHistory';
+import { conversationAddRows, fileAddRows } from './composerAddMenu';
 import { choosePopupSide, clampOpenWidth, popupMaxHeight } from './popupGeometry';
 import { formatFinalMultiplier } from '@/utils/modelRate';
 import { matchAiCapability } from '@/api/smartdock/ai';
-import { mentionTasks } from '@/api/smartdock/assistant';
+import { listConversations, mentionTasks, type AssistantConversation } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
 import { useModuleStore } from '@/store/modules/module';
 import { roleOf } from './assistantCtx';
@@ -1027,6 +1071,9 @@ const emit = defineEmits<{
   send: [text: string, stamp: string, fwd: Record<string, unknown>, attachments?: SentAttachmentCard[]];
   stop: [];
   'queue-edit': [i: number];
+  'queue-edit-submit': [];
+  'queue-edit-cancel': [];
+  'queue-move': [i: number, delta: number];
   'queue-go': [i: number];
   'queue-drop': [i: number];
   'queue-resume': [];
@@ -1036,6 +1083,8 @@ const emit = defineEmits<{
   'new-session': [payload?: { folderId?: string | null }];
   /** 项目工作区：打开「上传文件夹」弹框（Composer 只发 null = 新建项目） */
   'folder-upload': [folderId: string | null];
+  /** Q10-14：+ 面板「会话」段点击 → 宿主打开对应会话 */
+  'open-conversation': [threadId: string];
   /** 顶行「查看文件」：打开右侧文件面板并切到文件页签 */
   'view-files': [];
   /** 自动压缩被检测到（上下文占用大幅回落）——宿主重拉会话消息，
@@ -1050,6 +1099,19 @@ const emit = defineEmits<{
 }>();
 
 const QN = '①②③④⑤⑥⑦⑧⑨';
+/** Q10-01 / Q10-21：编辑态指示与调序边界（冻结项及其相邻项不可调序） */
+function isQueueEditing(q: { pendingId: number }): boolean {
+  return props.state.queueEditing?.pendingId === q.pendingId;
+}
+function queueMoveDisabled(i: number, delta: number): boolean {
+  const cur = props.state.queue[i];
+  const target = props.state.queue[i + delta];
+  if (!cur || !target) {
+    return true;
+  }
+  const editingId = props.state.queueEditing?.pendingId;
+  return editingId === cur.pendingId || editingId === target.pendingId;
+}
 
 /* 作用域集成（Q2/Q3/Q7）：身份/偏好/草稿/技能/收藏按 tenantId:userId:scope 分格 */
 const userStore = useUserStore();
@@ -1063,12 +1125,61 @@ ensureAssistantScope(identity.value);
 const prefs = computed(() => getAgentPrefs(identity.value, getActiveScope()));
 
 /* 会话资料（Q13：附件/会话文件夹统一上传胶囊；未发送附件只在内存，不落 localStorage） */
-const ATTACH_MAX_COUNT = 3;
+const ATTACH_MAX_COUNT = 8;
 const attachments = ref<AssistantAttachmentItem[]>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 /** 本次输入区选中的待发送资料胶囊（等待会话/上传中%/就绪/失败重试/×移除） */
 const uploadCapsules = ref<UploadCapsule[]>([]);
 const uploadBusy = computed(() => isUploadsBusy(uploadCapsules.value));
+/** 答案区文件引用条（按会话保存在下方 convSlots 里；切换会话恢复，不再清空） */
+const fileQuotes = ref<FileQuoteRef[]>([]);
+
+/** Q10-05：输入区附件 / 上传胶囊 / 文件引用按会话分槽（内存态，未发送不落 localStorage）。
+ *  切走先存旧槽、切回恢复旧槽；在途上传按胶囊所属槽位写状态，不串到当前打开的会话。 */
+interface ComposerConvSlot {
+  threadId: string;
+  attachments: AssistantAttachmentItem[];
+  uploadCapsules: UploadCapsule[];
+  fileQuotes: FileQuoteRef[];
+}
+const convSlots = new Map<string, ComposerConvSlot>();
+const capsuleOwners = new Map<string, string>();
+const attSlotSeq = new Map<string, number>();
+let currentConvSlotKey = '';
+
+function convSlotKey(): string {
+  return `${identity.value.tenantId}:${identity.value.userId}:${getActiveScope()}:${props.state.threadId || 'draft'}`;
+}
+function slotOf(key: string, threadId?: string): ComposerConvSlot {
+  let slot = convSlots.get(key);
+  if (!slot) {
+    slot = { threadId: threadId ?? props.state.threadId ?? '', attachments: [], uploadCapsules: [], fileQuotes: [] };
+    convSlots.set(key, slot);
+  }
+  return slot;
+}
+function saveCurrentSlot(): void {
+  if (!currentConvSlotKey) {
+    return;
+  }
+  const slot = slotOf(currentConvSlotKey, props.state.threadId);
+  slot.attachments = attachments.value.slice();
+  slot.uploadCapsules = uploadCapsules.value.slice();
+  slot.fileQuotes = fileQuotes.value.slice();
+}
+function restoreSlot(key: string, threadId: string): void {
+  const slot = slotOf(key, threadId);
+  currentConvSlotKey = key;
+  attachments.value = slot.attachments.slice();
+  uploadCapsules.value = slot.uploadCapsules.slice();
+  fileQuotes.value = slot.fileQuotes.slice();
+}
+function setSlotCapsules(key: string, list: UploadCapsule[]): void {
+  slotOf(key).uploadCapsules = list.slice();
+  if (key === currentConvSlotKey) {
+    uploadCapsules.value = list.slice();
+  }
+}
 
 function attStatus(a: AssistantAttachmentItem): string {
   switch (a.parseStatus) {
@@ -1100,25 +1211,44 @@ function amActive(): boolean {
 }
 
 /** E-9（2026-11-06）：附件拉取代次——晚归的旧会话响应不得写进新会话的附件条 */
-let attSeq = 0;
-async function refreshAttachments() {
-  const tid = props.state.threadId;
-  if (!tid || !amActive()) {
-    // 没有会话/不可见时清空——否则切到新任务后还挂着上一会话的附件 chips
-    attachments.value = [];
-    stopAttachPolling();
+async function refreshAttachmentsForSlot(slotKey: string, tid: string) {
+  if (!tid) {
+    const slot = slotOf(slotKey, tid);
+    slot.attachments = [];
+    if (slotKey === currentConvSlotKey) {
+      attachments.value = [];
+      stopAttachPolling();
+    }
     return;
   }
-  const mySeq = ++attSeq;
+  const mySeq = (attSlotSeq.get(slotKey) ?? 0) + 1;
+  attSlotSeq.set(slotKey, mySeq);
   try {
     const res: any = await listAssistantAttachments(tid);
-    if (mySeq !== attSeq || props.state.threadId !== tid) {
+    if (attSlotSeq.get(slotKey) !== mySeq) {
       return;
     }
-    attachments.value = unwrap<AssistantAttachmentItem[]>(res);
+    const list = unwrap<AssistantAttachmentItem[]>(res);
+    const slot = slotOf(slotKey, tid);
+    slot.attachments = list;
+    if (slotKey === currentConvSlotKey) {
+      attachments.value = list.slice();
+    }
   } catch {
     /* 挂载时失败不打扰（发消息不受影响） */
   }
+}
+async function refreshAttachments() {
+  const tid = props.state.threadId;
+  const key = currentConvSlotKey || convSlotKey();
+  if (!tid || !amActive()) {
+    // 没有会话/不可见时清空当前展示——否则切到新任务后还挂着上一会话的附件 chips
+    attachments.value = [];
+    stopAttachPolling();
+    slotOf(key, tid).attachments = [];
+    return;
+  }
+  await refreshAttachmentsForSlot(key, tid);
 }
 
 /* 批E(AU-21 A)：解析异步化后有 PENDING 终态轮询——2s 一次，全到终态即停；
@@ -1178,6 +1308,7 @@ function draftFolderIdForUpload(): string | null {
 /** Q13：确保上传目标会话已落库。草稿态首次上传先建草稿会话行（避免会话文件夹 404），
  *  并发上传用同一个在途 Promise 合并，成功后 mark state.draftCreated。 */
 let draftCreating: Promise<string> | null = null;
+let draftCreatingTid = '';
 async function ensureUploadThread(): Promise<string> {
   const tid = props.state.threadId;
   if (!tid) {
@@ -1186,7 +1317,8 @@ async function ensureUploadThread(): Promise<string> {
   if (!props.state.draftMode || props.state.draftCreated) {
     return tid;
   }
-  if (!draftCreating) {
+  if (!draftCreating || draftCreatingTid !== tid) {
+    draftCreatingTid = tid;
     draftCreating = (async () => {
       try {
         const draftFolderId = draftFolderIdForUpload();
@@ -1197,7 +1329,9 @@ async function ensureUploadThread(): Promise<string> {
           throw { status: res?.code && Number(res.code) !== 200 ? res.code : 409, msg: res?.msg || '接口未返回会话行' };
         }
         // eslint-disable-next-line vue/no-mutating-props
-        props.state.draftCreated = true;
+        if (props.state.threadId === tid && props.state.draftMode) {
+          props.state.draftCreated = true;
+        }
         return tid;
       } catch (err: any) {
         const st = err?.response?.status ?? err?.status;
@@ -1207,6 +1341,7 @@ async function ensureUploadThread(): Promise<string> {
         throw { status: 404, msg: `草稿会话未创建：${err?.msg || err?.message || '接口未就绪'}` };
       } finally {
         draftCreating = null;
+        draftCreatingTid = '';
       }
     })();
   }
@@ -1279,7 +1414,15 @@ async function uploadWorkspaceWithProgress(
 }
 
 function patchCap(id: string, patch: Partial<UploadCapsule>) {
-  uploadCapsules.value = patchCapsule(uploadCapsules.value, id, patch);
+  const key = capsuleOwners.get(id) ?? (currentConvSlotKey || convSlotKey());
+  if (key === currentConvSlotKey) {
+    const next = patchCapsule(uploadCapsules.value, id, patch);
+    uploadCapsules.value = next;
+    slotOf(key).uploadCapsules = next.slice();
+  } else {
+    const slot = slotOf(key);
+    slot.uploadCapsules = patchCapsule(slot.uploadCapsules, id, patch);
+  }
 }
 
 /** 每个胶囊在途上传的取消句柄：移除胶囊时 abort，避免后台继续上传/登记 */
@@ -1292,7 +1435,9 @@ function abortCapsuleUpload(id: string) {
   }
 }
 function capsuleAlive(id: string): boolean {
-  return uploadCapsules.value.some((x) => x.id === id);
+  const key = capsuleOwners.get(id) ?? (currentConvSlotKey || convSlotKey());
+  const list = key === currentConvSlotKey ? uploadCapsules.value : slotOf(key).uploadCapsules;
+  return list.some((x) => x.id === id);
 }
 
 /** 胶囊上传前校验：附件走附件白名单（docx/xlsx/pptx/pdf/txt），会话文件夹走 SERVED_EXT（md/csv/json/py/zip…） */
@@ -1307,6 +1452,9 @@ async function runCapsule(c: UploadCapsule) {
   if (!c.file) {
     return;
   }
+  // Q10-05：归属会话槽位在入队时锁定——切走后继续传完并写回原会话，不串到当前会话
+  const ownerKey = capsuleOwners.get(c.id) ?? (currentConvSlotKey || convSlotKey());
+  capsuleOwners.set(c.id, ownerKey);
   const valid = validateCapsuleFile(c);
   if (!valid.ok) {
     const bad = valid as { kind: 'type' | 'oversize'; message: string };
@@ -1317,6 +1465,7 @@ async function runCapsule(c: UploadCapsule) {
   if (c.kind === 'attachment') {
     const claimed = claimAttachmentSlot(uploadCapsules.value, c.id, attachments.value.length, ATTACH_MAX_COUNT);
     uploadCapsules.value = claimed.list;
+    slotOf(ownerKey, props.state.threadId).uploadCapsules = claimed.list.slice();
     if (!claimed.ok) {
       patchCap(c.id, { phase: 'failed', error: `每个会话最多挂 ${ATTACH_MAX_COUNT} 个附件`, errorKind: 'oversize' });
       return;
@@ -1362,7 +1511,7 @@ async function runCapsule(c: UploadCapsule) {
           return;
         }
         patchCap(c.id, { phase: 'ready', progress: 100, attachmentId: row?.id });
-        await refreshAttachments();
+        await refreshAttachmentsForSlot(ownerKey, tid);
       } else {
         const vo = await uploadWorkspaceWithProgress(
           tid,
@@ -1398,8 +1547,14 @@ async function runCapsule(c: UploadCapsule) {
 
 function enqueueCapsules(entries: Array<{ name: string; size: number; file: File }>, kind: UploadCapsule['kind']): Promise<void>[] {
   const needSession = props.state.draftMode && !props.state.draftCreated;
+  const ownerKey = currentConvSlotKey || convSlotKey();
+  slotOf(ownerKey, props.state.threadId);
   const created = createCapsules(entries, kind, { needSession });
+  for (const c of created) {
+    capsuleOwners.set(c.id, ownerKey);
+  }
   uploadCapsules.value = [...uploadCapsules.value, ...created];
+  slotOf(ownerKey).uploadCapsules = uploadCapsules.value.slice();
   // 前置类型/大小校验立即标失败（胶囊可见可移除/重试），不静默丢文件
   for (const c of created) {
     const v = validateCapsuleFile(c);
@@ -1428,7 +1583,14 @@ function retryCapsule(c: UploadCapsule) {
 
 function removeCapsule(c: UploadCapsule) {
   abortCapsuleUpload(c.id);
-  uploadCapsules.value = uploadCapsules.value.filter((x) => x.id !== c.id);
+  const ownerKey = capsuleOwners.get(c.id) ?? (currentConvSlotKey || convSlotKey());
+  capsuleOwners.delete(c.id);
+  if (ownerKey === currentConvSlotKey) {
+    uploadCapsules.value = uploadCapsules.value.filter((x) => x.id !== c.id);
+    slotOf(ownerKey).uploadCapsules = uploadCapsules.value.slice();
+  } else {
+    slotOf(ownerKey).uploadCapsules = slotOf(ownerKey).uploadCapsules.filter((x) => x.id !== c.id);
+  }
 }
 
 /** 多选文件并发入队（不再串行链；每个胶囊独立进度/重试/移除） */
@@ -1560,20 +1722,40 @@ function persistReadyCapsulesToFolder() {
   }
 }
 
-/* 回放/重进：挂载即拉本会话附件（threadId 变化=换会话也要刷新） */
+/* Q10-05：切会话不再清空附件 / 胶囊 / 引用——先存旧会话槽，再恢复目标会话槽（切走再回来还在）；
+   在途上传继续写到它所属会话的槽位，不中止也不串会话 */
 watch(
   () => props.state.threadId,
-  () => {
-    // E-9：换会话先清旧 chips（拉取失败也不能让上一会话的附件留在输入框上方）
-    attachments.value = [];
-    // 胶囊跟着会话走：换会话/新建任务时中止在途上传并清空，避免重试或发送把上一会话的文件落到当前会话（审查 P1 回修）
-    for (const c of uploadCapsules.value) abortCapsuleUpload(c.id);
-    uploadCapsules.value = [];
+  (tid, prev) => {
+    if (prev !== undefined && prev !== tid) {
+      saveCurrentSlot();
+    }
+    const key = convSlotKey();
+    restoreSlot(key, tid);
     stopAttachPolling();
+    if (attachments.value.some(isAttActive)) {
+      ensureAttachPolling();
+    }
     void refreshAttachments();
   },
   { immediate: true }
 );
+/** 附件 / 引用变动即时落回当前槽位，切走时 saveCurrentSlot 再兜底一次 */
+watch(attachments, (list) => {
+  if (currentConvSlotKey) {
+    slotOf(currentConvSlotKey, props.state.threadId).attachments = list.slice();
+  }
+});
+watch(uploadCapsules, (list) => {
+  if (currentConvSlotKey) {
+    slotOf(currentConvSlotKey, props.state.threadId).uploadCapsules = list.slice();
+  }
+});
+watch(fileQuotes, (list) => {
+  if (currentConvSlotKey) {
+    slotOf(currentConvSlotKey, props.state.threadId).fileQuotes = list.slice();
+  }
+});
 
 /* 我的常用（⭐ 收藏；点击直接发问，✕ 移除） */
 const { favs, remove: removeFav } = useFavs(identity.value, getActiveScope());
@@ -1632,13 +1814,55 @@ const roleKey = computed(() => roleOf(userStore.roles, userStore.permissions));
 const roleChips = computed(() => composerChips(missionOn.value));
 
 const draft = ref('');
-const fileQuotes = ref<FileQuoteRef[]>([]);
-watch(
-  () => props.state.threadId,
-  () => {
-    fileQuotes.value = [];
+/* Q10-13：↑↓ 多步提问历史（按身份 / 作用域 / 项目工作区分格存 localStorage；连续重复只留一条，最多 30 条） */
+let historyNav: { index: number; savedDraft: string } = { index: -1, savedDraft: '' };
+let promptHistoryCache: string[] = [];
+let promptHistoryCacheKey = '';
+function promptHistoryStorageKey(): string {
+  const workspace = props.agentWorkspace
+    ? String(folderWorkspace.currentFolderId ?? folderWorkspace.draftFolderId ?? '')
+    : '';
+  return scopedAssistantKey('promptHistory', identity.value, getActiveScope(), workspace);
+}
+function resetHistoryNav(): void {
+  historyNav = { index: -1, savedDraft: '' };
+}
+function loadPromptHistory(): string[] {
+  try {
+    return readPromptHistory(localStorage.getItem(promptHistoryStorageKey()));
+  } catch {
+    return [];
   }
-);
+}
+function currentPromptHistory(): string[] {
+  const key = promptHistoryStorageKey();
+  if (key !== promptHistoryCacheKey) {
+    promptHistoryCacheKey = key;
+    promptHistoryCache = loadPromptHistory();
+  }
+  return promptHistoryCache;
+}
+function rememberPrompt(text: string): void {
+  const key = promptHistoryStorageKey();
+  const list = currentPromptHistory();
+  const next = appendPromptHistory(list, text);
+  if (next === list) return;
+  promptHistoryCache = next;
+  try {
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    /* 存储不可用忽略 */
+  }
+}
+function promptHistoryEntries(): string[] {
+  const stored = currentPromptHistory();
+  if (stored.length) return stored;
+  // 本地暂无历史（换设备 / 首次升级）：用当前会话已问过的问题兜底（仍是多步，不只最后一条）
+  return (props.state.turns ?? [])
+    .map((t) => String(t.question ?? '').trim())
+    .filter(Boolean)
+    .slice(-PROMPT_HISTORY_MAX);
+}
 function addFileQuote(ref: FileQuoteRef) {
   fileQuotes.value = upsertFileQuote(fileQuotes.value, ref);
   nextTick(() => taRef.value?.focus());
@@ -1664,6 +1888,9 @@ watch(draft, (v) => writeDraft(draftCell.identity, draftScope, v, draftCell.scop
 watch(
   () => [props.draftScope, props.state.threadId] as const,
   () => {
+    // Q10-03：切会话 / 切换草稿作用域先关掉输入区全部弹层（添加 / @ / 自主权 / 上下文环 / 风险确认等）
+    closeAllPops();
+    resetHistoryNav();
     const next = draftScopeOf();
     if (next === draftScope) {
       return;
@@ -1702,6 +1929,27 @@ function readThinkLevel(): number {
 }
 const thinkLevel = ref(readThinkLevel());
 const addOpen = ref(false);
+/** Q10-14：+ 面板「会话」段候选（打开面板时拉最近会话；60s 缓存；失败静默隐藏该段） */
+const addConvRows = ref<AssistantConversation[]>([]);
+let addConvLoading = false;
+let addConvFetchedAt = 0;
+const ADD_CONV_TTL_MS = 60_000;
+async function loadAddConversations(force = false): Promise<void> {
+  if (addConvLoading) return;
+  if (!force && addConvFetchedAt > 0 && Date.now() - addConvFetchedAt < ADD_CONV_TTL_MS) return;
+  addConvLoading = true;
+  try {
+    const res = (await listConversations({ pageNum: 1, pageSize: 20, status: 'ACTIVE' })) as unknown as {
+      rows?: AssistantConversation[];
+    };
+    addConvRows.value = Array.isArray(res?.rows) ? res.rows : [];
+    addConvFetchedAt = Date.now();
+  } catch {
+    /* 拉不到候选就隐藏「会话」段，不打断 + 面板 */
+  } finally {
+    addConvLoading = false;
+  }
+}
 /** Q13：会话文件夹子菜单（顶层只两项，文件夹入口收在二级，不算独立顶层入口） */
 const wsSub = ref(false);
 const dragover = ref(false);
@@ -2660,6 +2908,9 @@ type AddRow = {
   run?: () => void;
 };
 type AddGroup = { key: string; label: string; rows: AddRow[] };
+/** Q10-14：+ 面板「文件 / 会话」段候选（文件取当前会话文件清单；会话取最近会话） */
+const addFileRows = computed(() => fileAddRows(filePanel.state.files ?? []));
+const addConversationRows = computed(() => conversationAddRows(addConvRows.value, props.state.threadId));
 const addGroups = computed<AddGroup[]>(() => {
   const groups: AddGroup[] = [];
   // Q13-1：顶层只留两项（给对话用附件 / 上传到会话文件夹）；文件夹不单独占入口，进二级选择
@@ -2717,6 +2968,28 @@ const addGroups = computed<AddGroup[]>(() => {
         }
       ];
   groups.push({ key: 'data', label: wsSub.value ? '上传到会话文件夹' : '资料', rows: dataRows });
+  if (!wsSub.value) {
+    const fileRows: AddRow[] = addFileRows.value.map((f) => ({
+      id: 'add-file-' + f.path,
+      kind: 'action',
+      icon: 'file',
+      label: f.label,
+      sub: f.path,
+      title: `引用文件：${f.path}`,
+      run: () => addFileQuote({ path: f.path, version: f.version })
+    }));
+    if (fileRows.length) groups.push({ key: 'file', label: '文件', rows: fileRows });
+    const convRows: AddRow[] = addConversationRows.value.map((c) => ({
+      id: 'add-conv-' + c.threadId,
+      kind: 'action',
+      icon: 'message-circle-plus',
+      label: c.title,
+      sub: '打开会话',
+      title: `打开会话：${c.title}`,
+      run: () => emit('open-conversation', c.threadId)
+    }));
+    if (convRows.length) groups.push({ key: 'conversation', label: '会话', rows: convRows });
+  }
   const skillRows: AddRow[] = [];
   if (skillLoading.value) {
     for (let i = 0; i < 4; i += 1) {
@@ -3050,7 +3323,10 @@ async function refreshStatus() {
 /* ===== 作用域集成（Q2/Q3/Q7）：切换作用域/身份时保存旧格草稿、切新格重读草稿/思考档/模型 pin，
  * 清旧格技能提及并重载技能目录、状态、配额与模型选择；旧在途响应由 epoch 丢弃 ===== */
 function handleScopeChange() {
+  // Q10-05：换作用域前先把当前会话的附件 / 胶囊 / 引用存回原格槽位，再切到新身份对应槽位
+  saveCurrentSlot();
   scopeTick.value += 1;
+  restoreSlot(convSlotKey(), props.state.threadId);
   const nextIdentity = identityFromUser(userStore);
   const nextScope = getActiveScope();
   try {
@@ -3060,6 +3336,10 @@ function handleScopeChange() {
   }
   draftCell = { identity: nextIdentity, scope: nextScope };
   draft.value = readDraft(nextIdentity, draftScope, nextScope);
+  resetHistoryNav();
+  promptHistoryCacheKey = '';
+  addConvRows.value = [];
+  addConvFetchedAt = 0;
   thinkLevel.value = readThinkLevel();
   mentionChips.value = [];
   skillTrigger.value = null;
@@ -3384,6 +3664,7 @@ function onCompositionEnd() {
 }
 function onInput() {
   autoGrow();
+  if (historyNav.index >= 0) resetHistoryNav();
   if (composing) {
     return;
   }
@@ -3705,6 +3986,10 @@ function toggleAddPop() {
     closePops('add');
     addActive.value = 0;
     wsSub.value = false;
+    void loadAddConversations();
+    if (props.state.threadId && !filePanel.state.listLoaded && !filePanel.state.listError) {
+      void filePanel.refreshList();
+    }
     nextTick(() => {
       syncAddPosition();
     });
@@ -4065,6 +4350,7 @@ function onSend() {
     closeCmd();
     return;
   }
+  rememberPrompt(q0);
   clearSentDraft();
 }
 /** 发送成功后的清理（也供须知门放行后宿主调用：清掉挂起时保留的那份草稿/引用/胶囊） */
@@ -4078,6 +4364,7 @@ function clearSentDraft() {
     mentionChips.value = [];
     fileQuotes.value = [];
   }
+  resetHistoryNav();
   skillTrigger.value = null;
   closeCmd();
   nextTick(autoGrow);
@@ -4092,6 +4379,7 @@ function clearGateHeld(pendingText?: string) {
     fileQuotes.value = [];
     return;
   }
+  rememberPrompt(draft.value);
   clearSentDraft();
 }
 
@@ -4436,12 +4724,39 @@ function onKey(e: KeyboardEvent) {
         onSend();
       }
     }
-  } else if (e.key === 'ArrowUp' && draft.value === '' && !e.isComposing) {
-    // 召回最近一问（原型口径）
-    const turns = props.state.turns;
-    if (turns.length > 0) {
-      draft.value = turns[turns.length - 1].question;
-      nextTick(autoGrow);
+  } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.isComposing && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    // Q10-13：↑↓ 多步提问历史——只在空输入或已进入历史浏览态接管（不破坏非空草稿的光标移动）
+    const browsing = historyNav.index >= 0;
+    if (e.key === 'ArrowUp' && (draft.value === '' || browsing)) {
+      const res = promptHistoryUp(promptHistoryEntries(), historyNav, draft.value);
+      if (res.text !== null) {
+        historyNav = res.nav;
+        draft.value = res.text;
+        e.preventDefault();
+        nextTick(() => {
+          autoGrow();
+          const ta = taRef.value;
+          if (ta) {
+            const pos = ta.value.length;
+            ta.setSelectionRange?.(pos, pos);
+          }
+        });
+      }
+    } else if (e.key === 'ArrowDown' && browsing) {
+      const res = promptHistoryDown(promptHistoryEntries(), historyNav, draft.value);
+      if (res.text !== null) {
+        historyNav = res.nav;
+        draft.value = res.text;
+        e.preventDefault();
+        nextTick(() => {
+          autoGrow();
+          const ta = taRef.value;
+          if (ta) {
+            const pos = ta.value.length;
+            ta.setSelectionRange?.(pos, pos);
+          }
+        });
+      }
     }
   }
 }
@@ -4450,6 +4765,31 @@ function folderDropHint(): string {
   return props.agentWorkspace
     ? '拖入的文件夹请用「+ → 上传到会话文件夹 → 选择文件夹」上传副本（会新建项目）'
     : '拖入的文件夹请用「+ → 上传到会话文件夹 → 选择文件夹」上传副本';
+}
+/** Q10-12：长文本粘贴转附件（>=5120 UTF-16 code units；剪贴板带文件时文件优先；不改输入框草稿） */
+function onPaste(e: ClipboardEvent) {
+  const cd = e.clipboardData;
+  if (!cd) return;
+  const files = Array.from(cd.files ?? []);
+  if (files.length > 0) {
+    e.preventDefault();
+    enqueueCapsules(
+      files.map((f) => ({ name: f.name, size: f.size, file: f })),
+      'attachment'
+    );
+    return;
+  }
+  const text = cd.getData('text/plain') ?? '';
+  if (!isLongPasteText(text, false)) return;
+  // 命中长文本：先拦截默认粘贴，后面任何失败都不回退把长文本塞进正文
+  e.preventDefault();
+  try {
+    const meta = buildPastedTextMeta(text, new Date());
+    const file = new File([text], meta.name, { type: 'text/plain' });
+    enqueueCapsules([{ name: file.name, size: file.size, file }], 'attachment');
+  } catch {
+    pushToast('长文本转附件失败，请重试或缩短内容后再粘贴', 'err');
+  }
 }
 function onDrop(e: DragEvent) {
   dragover.value = false;
@@ -4484,6 +4824,41 @@ function clearDraft() {
 }
 /** AU-29 Esc 链：宿主（抽屉/会话页）全局 Esc 先问这里——命令/输入区弹层任一开着就收它并吞掉事件
  *  （优先级高于「停止生成/收面板」），返回 false=没有弹层，宿主继续自己的 Esc 分层 */
+/** Q10-03：切会话时把输入区打开的弹层一次性关干净（不回焦、不弹 toast） */
+function closeAllPops() {
+  if (folderPickerOpen.value) {
+    closeFolderPicker();
+  }
+  if (cmd.open) {
+    closeCmd();
+  } else {
+    skillTrigger.value = null;
+  }
+  if (addOpen.value) {
+    closeAddPop(false);
+  } else {
+    wsSub.value = false;
+  }
+  if (autoPopTimer) {
+    clearTimeout(autoPopTimer);
+    autoPopTimer = null;
+  }
+  autoPopOpen.value = false;
+  if (comboPopOpen.value) {
+    closeComboPop();
+  } else {
+    providerMenuOpen.value = false;
+    providerHoverOpened = false;
+  }
+  if (providerMenuOpen.value) {
+    closeProviderMenu(false);
+  }
+  fullRiskOpen.value = false;
+  riskAck.value = false;
+  ringCardOpen.value = false;
+  ctxDetailOpen.value = false;
+}
+
 function hasOpenPop(): boolean {
   return (
     folderPickerOpen.value ||
@@ -4543,6 +4918,7 @@ defineExpose({
   setGhostText,
   addFileQuote,
   focus: () => taRef.value?.focus(),
+  closeAllPops,
   hasOpenPop,
   escClosePop,
   /** Q8：编辑提交成功、新消息已发出后由宿主调用——清掉刚发出去的那句，再把进入编辑时暂存的草稿放回输入框 */
@@ -5018,6 +5394,37 @@ html[data-palette='zcode'] .dcs-comp {
     color: var(--el-color-danger);
   }
 }
+/* Q10-01：编辑排队消息的编辑条（暂存说明 + 取消 / 保存并重发） */
+.queue-edit-bar {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: var(--dcs-radius-sm);
+  background: color-mix(in srgb, var(--el-color-warning) 8%, transparent);
+  color: var(--el-color-warning);
+  .eb-note {
+    font-size: 12px;
+    color: var(--dcs-text-secondary);
+  }
+  .eb-save {
+    height: 22px;
+    padding: 0 10px;
+    border: 1px solid var(--el-color-primary);
+    border-radius: var(--dcs-radius-sm);
+    background: var(--el-color-primary);
+    color: var(--el-color-white);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    &:hover:not(:disabled) {
+      background: var(--el-color-primary-light-3);
+    }
+    &:disabled {
+      cursor: not-allowed;
+      opacity: 0.6;
+    }
+  }
+}
 .draft-hint {
   margin: 0 2px 6px;
   font-size: 12px;
@@ -5110,9 +5517,13 @@ html[data-palette='zcode'] .dcs-comp {
         padding: 2px 5px;
         border-radius: 5px;
 
-        &:hover {
+        &:hover:not(:disabled) {
           color: var(--el-color-primary);
           background: var(--el-color-primary-light-9);
+        }
+        &:disabled {
+          cursor: not-allowed;
+          opacity: 0.35;
         }
 
         /* 「立即」是这条的主操作：给它一圈细边，别和 ✎/✕ 混成一个图标组 */
@@ -5129,6 +5540,11 @@ html[data-palette='zcode'] .dcs-comp {
           }
         }
       }
+    }
+    .q-editing {
+      flex: none;
+      font-size: 12px;
+      color: var(--el-color-warning);
     }
   }
 }

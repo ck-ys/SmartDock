@@ -90,12 +90,57 @@ describe('状态胶囊行：数据派生', () => {
     expect(items[0].details.map((d) => d.label)).toEqual(['已完成', '处理中', '待处理']);
     expect(items[0].details.map((d) => d.state)).toEqual(['done', 'active', 'pending']);
     expect(items[1]).toMatchObject({ label: '待你确认', summary: '1 项', tone: 'warn' });
-    expect(items[1].details[0]).toMatchObject({ label: 'act_remind', text: '要给 3 人发催办' });
+    expect(items[1].details[0]).toMatchObject({ label: '发催办', text: '要给 3 人发催办' });
+    expect(items[1].details[0].label).not.toContain('act_remind');
     expect(items[2]).toMatchObject({ label: '活跃中', summary: '1 项' });
   });
 
-  it('真实写文件时插入「文件变更」胶囊（按路径去重，不编造增删数字）', () => {
-    const fileStep = (path: string, version: number) => ({
+  it('真实写文件时插入「文件变更」胶囊：新建行数 + 编辑入参行差累加为 +N −M，按路径去重', () => {
+    const writeStep = (path: string, content: string, version: number) => ({
+      id: `s-${path}-w${version}`,
+      name: 'write_file',
+      verb: '写文件',
+      argsText: JSON.stringify({ path, content }),
+      brief: '',
+      resultFull: JSON.stringify({ ok: true, path, version, bytes: content.length, lines: content.split('\n').length }),
+      status: 'ok',
+      startedAt: 0,
+      durMs: 0
+    });
+    const editStep = (path: string, oldText: string, newText: string, version: number) => ({
+      id: `s-${path}-e${version}`,
+      name: 'edit_file',
+      verb: '改文件',
+      argsText: JSON.stringify({ path, old_text: oldText, new_text: newText }),
+      brief: '',
+      resultFull: JSON.stringify({ ok: true, path, version, bytes: 10, lines: 3 }),
+      status: 'ok',
+      startedAt: 0,
+      durMs: 0
+    });
+    const items = buildStatusCapsules({
+      turns: [
+        turn({
+          steps: [
+            writeStep('docs/a.md', '第一行\n第二行\n第三行', 1),
+            editStep('docs/a.md', '第二行', '改后1\n改后2', 2),
+            editStep('docs/b.ts', 'a\nb', 'a\nc\nd', 2)
+          ] as never
+        })
+      ],
+      todoItems: [],
+      sending: false,
+      subagentRuns: []
+    });
+    const files = items.find((i) => i.id === 'files')!;
+    expect(files).toMatchObject({ label: '文件变更', summary: '2 个 · +7 −2' });
+    expect(files.details.map((d) => d.text)).toEqual(['docs/a.md', 'docs/b.ts']);
+    expect(files.details[0]).toMatchObject({ label: '新建 · 第 2 版', path: 'docs/a.md', version: 2, added: 5, removed: 1 });
+    expect(files.details[1]).toMatchObject({ label: '修改 · 第 2 版', path: 'docs/b.ts', version: 2, added: 2, removed: 1 });
+  });
+
+  it('文件变更算不出真实行差时不编数字：覆盖写 / 参数不可解析只报文件数', () => {
+    const writeStep = (path: string, version: number) => ({
       id: `s-${path}-${version}`,
       name: 'write_file',
       verb: '写文件',
@@ -109,11 +154,7 @@ describe('状态胶囊行：数据派生', () => {
     const items = buildStatusCapsules({
       turns: [
         turn({
-          steps: [
-            fileStep('docs/a.md', 1),
-            fileStep('docs/a.md', 2),
-            fileStep('docs/b.ts', 2)
-          ] as never
+          steps: [writeStep('docs/a.md', 1), writeStep('docs/a.md', 2), writeStep('docs/b.ts', 2), writeStep('docs/c.md', 1)] as never
         })
       ],
       todoItems: [],
@@ -121,11 +162,14 @@ describe('状态胶囊行：数据派生', () => {
       subagentRuns: []
     });
     const files = items.find((i) => i.id === 'files')!;
-    expect(files).toMatchObject({ label: '文件变更', summary: '2 个' });
-    expect(files.details.map((d) => d.text)).toEqual(['docs/a.md', 'docs/b.ts']);
+    // 有任一文件算不出：胶囊总数不报 +/−，算得出的文件仍标自己的真实数字
+    expect(files).toMatchObject({ label: '文件变更', summary: '3 个' });
+    expect(files.details.map((d) => d.text)).toEqual(['docs/a.md', 'docs/b.ts', 'docs/c.md']);
     expect(files.details[0]).toMatchObject({ label: '新建 · 第 2 版', path: 'docs/a.md', version: 2 });
-    expect(files.details[1]).toMatchObject({ label: '修改 · 第 2 版', path: 'docs/b.ts', version: 2 });
-    expect(JSON.stringify(files)).not.toMatch(/\+\d+|−\d+/);
+    expect(files.details[0].added).toBeUndefined();
+    expect(files.details[1].added).toBeUndefined();
+    expect(files.details[2]).toMatchObject({ label: '新建 · 第 1 版', added: 2, removed: 0 });
+    expect(files.summary).not.toMatch(/\+\d+|−\d+/);
   });
 
   it('待办全部完成时用成功色；仍保留待办胶囊到清单被替换', () => {
@@ -155,7 +199,61 @@ describe('状态胶囊行：数据派生', () => {
     });
     const hitl = items.find((i) => i.id === 'hitl')!;
     expect(hitl.summary).toBe('2 项');
-    expect(hitl.details.map((d) => d.label)).toEqual(['act_audit', '追问']);
+    expect(hitl.details.map((d) => d.label)).toEqual(['审核提交', '追问']);
+    expect(hitl.details[0].label).not.toContain('act_audit');
+  });
+
+  it('Q9-26：待确认浮层提示不再说「输入框下方」（待确认时输入框已收起）；未知工具名也不直出英文', () => {
+    const items = buildStatusCapsules({
+      turns: [
+        turn({
+          phase: 'acting',
+          hitl: { interruptId: 'i1', pendingIds: ['i1'], toolName: 'some_internal_tool', cardState: 'pending' } as never
+        })
+      ],
+      todoItems: [],
+      sending: false,
+      subagentRuns: []
+    });
+    const hitl = items.find((i) => i.id === 'hitl')!;
+    expect(hitl.hint).toBe('请在下方卡片里处理');
+    expect(hitl.hint).not.toContain('输入框');
+    expect(hitl.details[0].label).toBe('调用工具');
+    expect(JSON.stringify(hitl)).not.toContain('some_internal_tool');
+  });
+
+  it('Q9-12：ask_user 挂起（回合仍是 acting、sending 未落）不算活跃，不出「正在调用工具」也不计时', () => {
+    const items = buildStatusCapsules({
+      turns: [
+        turn({
+          phase: 'acting',
+          askUsers: [
+            {
+              id: 'ask1',
+              questions: [{ question: '选哪个？', header: '请选择', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }]
+            }
+          ],
+          steps: [
+            { id: 's1', name: 'ask_user', verb: '请用户选择', argsText: '', brief: '', resultFull: '', status: 'run', startedAt: 0, durMs: 0 }
+          ]
+        } as never)
+      ],
+      todoItems: [],
+      sending: true,
+      askPending: true,
+      subagentRuns: []
+    });
+    expect(items.map((i) => i.id)).toEqual(['hitl']);
+    const hitl = items.find((i) => i.id === 'hitl')!;
+    expect(hitl.details.map((d) => d.label)).toEqual(['追问']);
+    // 即使没有回合数据，只要反问待答也不出「正在处理」占位
+    const onlyAsk = buildStatusCapsules({ turns: [], todoItems: [], sending: true, askPending: true, subagentRuns: [] });
+    expect(onlyAsk.map((i) => i.id)).toEqual(['hitl']);
+    const all = JSON.stringify(items);
+    expect(all).not.toContain('正在调用工具');
+    expect(all).not.toContain('活跃中');
+    expect(all).not.toContain('正在处理');
+    expect(all).not.toContain('startedAt');
   });
 
   it('活跃胶囊带出正在运行的工具名', () => {
@@ -296,7 +394,8 @@ async function mountWithEmits(items: ReturnType<typeof buildStatusCapsules>) {
         items,
         onOpenSubagent: (runId: string) => (emitted['open-subagent'] ??= []).push([runId]),
         onStopSubagent: (runId: string) => (emitted['stop-subagent'] ??= []).push([runId]),
-        onOpenDirectory: () => (emitted['open-directory'] ??= []).push([])
+        onOpenDirectory: () => (emitted['open-directory'] ??= []).push([]),
+        onOpenFileDiff: (path: string) => (emitted['open-file-diff'] ??= []).push([path])
       })
   });
   app.mount(host);
@@ -334,11 +433,75 @@ describe('状态胶囊行：交互', () => {
       expect(caps[0].getAttribute('aria-expanded')).toBe('false');
       expect(caps[1].getAttribute('aria-expanded')).toBe('true');
       expect(host.querySelectorAll('.cap-pop').length).toBe(1);
-      expect(host.querySelector('.cap-pop')?.textContent).toContain('act_remind');
+      expect(host.querySelector('.cap-pop')?.textContent).toContain('发催办');
+      expect(host.querySelector('.cap-pop')?.textContent).not.toContain('act_remind');
 
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await flush();
       expect(host.querySelector('.cap-pop')).toBeNull();
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('Q9-26：Esc 关闭浮层时吃掉按键（defaultPrevented）并把焦点还给胶囊按钮', async () => {
+    const items = buildStatusCapsules({
+      turns: [turn()],
+      todoItems: [todo('查名单', 'in_progress')],
+      sending: false,
+      subagentRuns: []
+    });
+    const { host, app } = await mount(items);
+    try {
+      const cap = host.querySelector<HTMLButtonElement>('.cap')!;
+      cap.focus();
+      cap.click();
+      await flush();
+      expect(host.querySelector('.cap-pop')).not.toBeNull();
+      const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      document.dispatchEvent(ev);
+      await flush();
+      expect(ev.defaultPrevented).toBe(true);
+      expect(host.querySelector('.cap-pop')).toBeNull();
+      expect(document.activeElement).toBe(cap);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('Q10-15：文件变更明细显示真实 +N −M，点击直达该文件的改动审查', async () => {
+    const editStep = (path: string, oldText: string, newText: string) => ({
+      id: `s-${path}`,
+      name: 'edit_file',
+      verb: '改文件',
+      argsText: JSON.stringify({ path, old_text: oldText, new_text: newText }),
+      brief: '',
+      resultFull: JSON.stringify({ ok: true, path, version: 2, bytes: 10, lines: 3 }),
+      status: 'ok',
+      startedAt: 0,
+      durMs: 0
+    });
+    const items = buildStatusCapsules({
+      turns: [turn({ steps: [editStep('docs/a.md', 'a\nb', 'a\nc\nd')] as never })],
+      todoItems: [],
+      sending: false,
+      subagentRuns: []
+    });
+    const { host, app, emitted } = await mountWithEmits(items);
+    try {
+      const cap = host.querySelector<HTMLButtonElement>('.cap')!;
+      cap.click();
+      await flush();
+      expect(cap.textContent).toContain('+2');
+      expect(cap.textContent).toContain('−1');
+      expect(host.querySelector('.cap-diff')?.textContent).toMatch(/\+\s*2.*−\s*1/);
+      const fileBtn = host.querySelector<HTMLButtonElement>('.cap-li-main.is-clickable')!;
+      expect(fileBtn.getAttribute('aria-label')).toContain('docs/a.md');
+      fileBtn.click();
+      await flush();
+      expect(emitted['open-file-diff']).toEqual([['docs/a.md']]);
     } finally {
       app.unmount();
       host.remove();

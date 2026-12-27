@@ -80,6 +80,29 @@ export function toggleConvPin(id: string) {
   }
 }
 
+/**
+ * Q10-16：服务端列表回包（isPinned）为准同步本地置顶表（去重保序写盘）。
+ * 未初始化身份键前不读写——不是本人格就不碰存储。
+ */
+export function syncConvPins(ids: ReadonlyArray<string | number>) {
+  if (!PIN_KEY) {
+    return;
+  }
+  const next: string[] = [];
+  for (const raw of ids ?? []) {
+    const key = String(raw ?? '').trim();
+    if (key && !next.includes(key)) {
+      next.push(key);
+    }
+  }
+  convPins.value = next;
+  try {
+    localStorage.setItem(PIN_KEY, JSON.stringify(next));
+  } catch {
+    // 隐私模式/配额满：内存态仍生效
+  }
+}
+
 // 另一标签页改了置顶 → 本页同步（同页双宿主由上面的单例 ref 保证）
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {

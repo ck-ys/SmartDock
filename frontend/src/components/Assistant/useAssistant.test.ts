@@ -856,18 +856,34 @@ describe('队列六条（v3.18）', () => {
     expect(toasts.some((t) => t.includes('队列已清空'))).toBe(true);
   });
 
-  it('④✎ 撤回取回文本；「立即」= 抢占：从队列摘掉、停当前轮后马上发', async () => {
+  it('④✎ 编辑排队消息：目标原位冻结，原草稿暂存不入队；保存原位替换 / 取消恢复；「立即」= 抢占', async () => {
     const { a, toasts } = setup();
     a.state.gateDone = true;
     a.send('第一问');
     await Promise.resolve();
     a.send('q1');
     a.send('q2');
-    expect(a.queueEdit(0)).toBe('q1');
-    a.send('q1b');
-    a.queueGo(1); // sending 中：q1b 不排队，停当前轮后抢在前面发
+    expect(a.queueEdit(0, '原草稿')).toBe('q1');
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2']);
+    expect(a.state.queueEditing?.stashDraft).toBe('原草稿');
+    // 编辑态冻结：不能立即发 / 调序越过正在编辑的那条
+    a.queueGo(0);
+    a.queueMove(0, 1);
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2']);
+    // 取消：队列不变、恢复暂存草稿
+    expect(a.queueEditCancel()).toBe('原草稿');
+    expect(a.state.queueEditing).toBeNull();
+    // 再次编辑并原位提交：不落到队尾，恢复暂存草稿
+    a.queueEdit(1, '第二份草稿');
+    expect(a.queueEditSubmit('q2 改')).toBe('第二份草稿');
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2 改']);
+    expect(a.state.queueEditing).toBeNull();
+    // 调序上移 / 立即抢占
+    a.queueMove(1, -1);
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q2 改', 'q1']);
+    a.queueGo(1); // sending 中：q1 不排队，停当前轮后抢在前面发
     expect(toasts.some((t) => t.includes('已停当前回答'))).toBe(true);
-    expect(a.state.queue.map((q) => q.text)).toEqual(['q2']);
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q2 改']);
   });
 });
 
