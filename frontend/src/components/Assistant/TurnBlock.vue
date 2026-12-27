@@ -4178,6 +4178,10 @@ html[data-palette='zcode'] .dcs-turn {
   min-width: 0;
   scrollbar-width: thin;
   scrollbar-color: var(--dcs-border-color) transparent;
+  /* 限高滚动容器里的子项不许被 flex 压缩：否则展开多张明细卡时后几张被挤成几像素高（实测 8.9px） */
+  > * {
+    flex: none;
+  }
 }
 .kid {
   display: flex;
