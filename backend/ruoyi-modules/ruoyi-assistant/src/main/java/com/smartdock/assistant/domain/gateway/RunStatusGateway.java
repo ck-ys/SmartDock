@@ -32,4 +32,12 @@ public interface RunStatusGateway {
      * 无 run 记录的 thread 不放入 map（调用方 get 得 null）。空 / null threadIds 返回空可变 Map。</p>
      */
     Map<String, String> latestRunStatusByThreads(String tenantId, Long userId, Collection<String> threadIds);
+
+    /**
+     * 按 thread 批量返回最新一条 run 的 runId，供会话列表 Q10 判定「后台跑完」未读
+     * （自动化 run 的 runId 以 {@code auto-} 开头）。
+     *
+     * <p>无 run 记录的 thread 不放入 map；空 / null threadIds 返回空可变 Map。</p>
+     */
+    Map<String, String> latestRunIdsByThreads(String tenantId, Long userId, Collection<String> threadIds);
 }

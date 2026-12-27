@@ -8621,6 +8621,168 @@ ALTER TABLE public.assistant_user_pref
 COMMENT ON COLUMN public.assistant_user_pref.answer_preference IS '回答偏好：用户自填的风格/格式说明（最多 200 字，空串=默认风格），写进主助手系统提示词';
 
 COMMIT;
+-- ===================== 20261227_assistant_conversation_read.sql =====================
+-- 2026-12-27 智能体工作台对齐 ZCode · Q6 归档时间 + Q10 已读时间 DDL：
+--   assistant_conversation 新增 archived_at（Q6 归档排序 / 恢复清空）与 last_read_at（Q10 未读判定）
+--   工单只指定三份 20261227_*.sql，故 Q6 与 Q10 两列合并在本迁移（baseline/01_schema.sql 已同步）。
+--
+-- 覆盖清单（与 baseline/01_schema.sql 同步）：
+--   assistant_conversation 新增：
+--     archived_at timestamp without time zone  归档时间；归档时写当前时间，恢复时清空
+--     last_read_at timestamp without time zone 最近已读时间；Q10 未读判定用
+--   回填：
+--     既有 status='ARCHIVED' 且 archived_at IS NULL 的行回填 COALESCE(update_time, create_time)
+--
+-- 可重复执行：ADD COLUMN IF NOT EXISTS；COMMENT ON 幂等；回填只命中 archived_at IS NULL，
+--   重跑不会覆盖已有归档时间。不删除/不改名/不改既有列类型。
+-- 方言：PostgreSQL 17。
+--
+-- 影响面预检查（只读；执行前跑，记录结果）：
+--   SELECT column_name, data_type, is_nullable
+--     FROM information_schema.columns
+--    WHERE table_schema = 'public' AND table_name = 'assistant_conversation'
+--      AND column_name IN ('archived_at', 'last_read_at');
+--   SELECT count(*) FILTER (WHERE status = 'ARCHIVED' AND archived_at IS NULL) AS to_backfill,
+--          count(*) AS total_rows
+--     FROM public.assistant_conversation;
+--   -- 执行后复核：预期 to_backfill = 0，且 ARCHIVED 行 archived_at 非空
+--   SELECT count(*) FILTER (WHERE status = 'ARCHIVED' AND archived_at IS NULL) AS still_missing,
+--          count(*) FILTER (WHERE status = 'ARCHIVED' AND archived_at IS NOT NULL) AS archived_filled
+--     FROM public.assistant_conversation;
+--
+-- 锁影响：PostgreSQL 11+ ADD COLUMN 无 DEFAULT 为元数据级操作；回填 UPDATE 会写存量 ARCHIVED 行，
+--   SET LOCAL lock_timeout = '3s' 等锁超过 3 秒直接失败（可重复执行，重跑即可）。
+--
+-- 回滚（仅删本迁移新增列；本批不执行）：
+--   ALTER TABLE public.assistant_conversation DROP COLUMN IF EXISTS archived_at;
+--   ALTER TABLE public.assistant_conversation DROP COLUMN IF EXISTS last_read_at;
+
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
+ALTER TABLE public.assistant_conversation
+    ADD COLUMN IF NOT EXISTS archived_at timestamp without time zone;
+
+ALTER TABLE public.assistant_conversation
+    ADD COLUMN IF NOT EXISTS last_read_at timestamp without time zone;
+
+-- 存量已归档会话回填归档时间：优先 update_time（最后一次写入时间），缺失回落 create_time
+UPDATE public.assistant_conversation
+SET archived_at = COALESCE(update_time, create_time)
+WHERE status = 'ARCHIVED' AND archived_at IS NULL;
+
+COMMENT ON COLUMN public.assistant_conversation.archived_at IS '归档时间（Q6 归档管理：归档时写入，恢复时清空；按归档时间排序）';
+COMMENT ON COLUMN public.assistant_conversation.last_read_at IS '最近已读时间（Q10 未读：最后消息晚于已读时间且最后一轮为后台自动轮次才算未读）';
+
+COMMIT;
+-- ===================== 20261227_assistant_conversation_share.sql =====================
+-- 2026-12-27 智能体工作台对齐 ZCode · Q8-S 会话分享（assistant_conversation_share）DDL：
+--   新增分享记录表：一条记录=一个公开只读/可导入链接
+--
+-- 覆盖清单（与 baseline/01_schema.sql 同步）：
+--   assistant_conversation_share 新表：
+--     id / tenant_id / owner_user_id / conversation_id / title / token / permission /
+--     turn_indexes / expires_at / revoked_at / last_access_time / access_count / create_time
+--     主键 PRIMARY KEY (id)；CHECK (permission IN ('view', 'import'))
+--   新索引：
+--     uk_asst_conv_share_token（token 全局唯一）
+--     idx_asst_conv_share_owner（tenant_id, owner_user_id, create_time DESC, id DESC）
+--
+-- 可重复执行：CREATE TABLE IF NOT EXISTS / CREATE INDEX IF NOT EXISTS / COMMENT ON 幂等。
+--   不删除/不改名/不改既有表。
+-- 方言：PostgreSQL 17。
+--
+-- 影响面预检查（只读；执行前跑，记录结果）：
+--   SELECT to_regclass('public.assistant_conversation_share') AS share_table;
+--   SELECT indexname FROM pg_indexes
+--    WHERE schemaname = 'public' AND tablename = 'assistant_conversation_share';
+--   -- 执行后复核：预期表存在且两个索引存在
+--   SELECT count(*) AS share_rows FROM public.assistant_conversation_share;
+--
+-- 锁影响：新表创建/建索引只锁新表，不影响既有会话表；SET LOCAL lock_timeout = '3s' 防阻塞。
+--
+-- 回滚（仅删本迁移新增对象；本批不执行）：
+--   DROP TABLE IF EXISTS public.assistant_conversation_share;
+
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
+CREATE TABLE IF NOT EXISTS public.assistant_conversation_share (
+    id bigint NOT NULL,
+    tenant_id character varying(20) NOT NULL,
+    owner_user_id bigint NOT NULL,
+    conversation_id bigint NOT NULL,
+    title character varying(200) NOT NULL,
+    token character varying(64) NOT NULL,
+    permission character varying(16) NOT NULL,
+    turn_indexes text,
+    expires_at timestamp without time zone,
+    revoked_at timestamp without time zone,
+    last_access_time timestamp without time zone,
+    access_count integer DEFAULT 0,
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT assistant_conversation_share_pkey PRIMARY KEY (id),
+    CONSTRAINT assistant_conversation_share_permission_check CHECK (permission IN ('view', 'import'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_asst_conv_share_token ON public.assistant_conversation_share USING btree (token);
+CREATE INDEX IF NOT EXISTS idx_asst_conv_share_owner ON public.assistant_conversation_share USING btree (tenant_id, owner_user_id, create_time DESC, id DESC);
+
+COMMENT ON TABLE public.assistant_conversation_share IS '会话分享记录（Q8-S）：一条记录=一个公开只读/可导入链接；撤销写 revoked_at，删除为物理删；token 全局唯一';
+COMMENT ON COLUMN public.assistant_conversation_share.id IS '分享记录 id（雪花主键）';
+COMMENT ON COLUMN public.assistant_conversation_share.tenant_id IS '租户 id（多租户隔离）';
+COMMENT ON COLUMN public.assistant_conversation_share.owner_user_id IS '分享创建者（会话归属用户）';
+COMMENT ON COLUMN public.assistant_conversation_share.conversation_id IS '被分享的会话 id';
+COMMENT ON COLUMN public.assistant_conversation_share.title IS '分享标题（快照；导入后新会话标题=原标题+（来自分享））';
+COMMENT ON COLUMN public.assistant_conversation_share.token IS '32 位随机分享 token（唯一索引，公开访问只按 token 查）';
+COMMENT ON COLUMN public.assistant_conversation_share.permission IS '访问权限：view=仅查看，import=可导入继续';
+COMMENT ON COLUMN public.assistant_conversation_share.turn_indexes IS '选中的回合编号 JSON 数组文本；NULL/空=全部已完成回合';
+COMMENT ON COLUMN public.assistant_conversation_share.expires_at IS '过期时间；NULL=永久有效';
+COMMENT ON COLUMN public.assistant_conversation_share.revoked_at IS '撤销时间；非空=已撤销失效';
+COMMENT ON COLUMN public.assistant_conversation_share.last_access_time IS '最近一次访问时间';
+COMMENT ON COLUMN public.assistant_conversation_share.access_count IS '累计访问/导入次数';
+COMMENT ON COLUMN public.assistant_conversation_share.create_time IS '创建时间';
+
+COMMIT;
+-- ===================== 20261227_assistant_message_superseded.sql =====================
+-- 2026-12-27 智能体工作台对齐 ZCode · Q8-E 消息回退（append-only superseded_at）DDL：
+--   assistant_message 新增 1 列 superseded_at（退出当前对话时间；非空=已被编辑退出，行不物理删）
+--
+-- 覆盖清单（与 baseline/01_schema.sql 同步）：
+--   assistant_message 新增：
+--     superseded_at timestamp without time zone  空=有效消息；非空=历史回放/最新读取/分享均不再返回
+--
+-- 可重复执行：ADD COLUMN IF NOT EXISTS；COMMENT ON 幂等。不删除/不改名/不改既有列类型，
+--   存量行保持 NULL（既有消息行为不变）；回退走 UPDATE 标记，不物理删除任何消息。
+-- 方言：PostgreSQL 17。
+--
+-- 影响面预检查（只读；执行前跑，记录结果）：
+--   SELECT column_name, data_type, is_nullable
+--     FROM information_schema.columns
+--    WHERE table_schema = 'public' AND table_name = 'assistant_message'
+--      AND column_name = 'superseded_at';
+--   SELECT count(*) AS assistant_message_rows FROM public.assistant_message;
+--   -- 执行后复核：预期所有存量行 superseded_at IS NULL
+--   SELECT count(*) FILTER (WHERE superseded_at IS NOT NULL) AS superseded_rows,
+--          count(*) AS total_rows
+--     FROM public.assistant_message;
+--
+-- 锁影响：PostgreSQL 11+ ADD COLUMN 无 DEFAULT 为元数据级操作、不重写表；仍取
+--   ACCESS EXCLUSIVE 锁至 COMMIT。assistant_message 可能较大，SET LOCAL lock_timeout = '3s'
+--   等锁超过 3 秒直接失败（可重复执行，重跑即可）。
+--
+-- 回滚（仅删本迁移新增列；本批不执行）：
+--   ALTER TABLE public.assistant_message DROP COLUMN IF EXISTS superseded_at;
+
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
+ALTER TABLE public.assistant_message
+    ADD COLUMN IF NOT EXISTS superseded_at timestamp without time zone;
+
+COMMENT ON COLUMN public.assistant_message.superseded_at IS '退出当前对话时间（Q8-E append-only 回退：非空=已被编辑退出，历史回放/最新读取/分享不再返回，行不物理删除）';
+
+COMMIT;
 -- ===================== 20261227_automation_interval.sql =====================
 -- 2026-12-27 Q5（智能体工作台对齐 ZCode）自动化调度补间隔 DDL：
 --   automation 新增 2 列 + 放宽日程类型约束：
