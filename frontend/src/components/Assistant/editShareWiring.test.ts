@@ -46,7 +46,7 @@ describe('Q8 编辑：状态机（useAssistant）', () => {
   });
 
   it('beginEdit / cancelEdit / submitEdit 三个入口都导出给宿主', () => {
-    const ret = fnBody(src, '\n  return {\n    state,\n    cur,', '    historyRef: history');
+    const ret = fnBody(src, '\n  return {\n    state,\n', '    historyRef: history');
     for (const name of ['beginEdit', 'cancelEdit', 'submitEdit']) {
       expect(ret, `返回对象缺 ${name}`).toContain(`    ${name},\n`);
     }
