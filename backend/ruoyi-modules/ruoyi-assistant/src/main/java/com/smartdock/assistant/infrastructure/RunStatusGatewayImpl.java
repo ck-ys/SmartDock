@@ -77,6 +77,40 @@ public class RunStatusGatewayImpl implements RunStatusGateway {
         return out;
     }
 
+    @Override
+    public Map<String, String> latestRunIdsByThreads(String tenantId, Long userId,
+                                                     Collection<String> threadIds) {
+        Map<String, String> out = new HashMap<>();
+        if (threadIds == null || threadIds.isEmpty()) {
+            return out;
+        }
+        List<String> unique = threadIds.stream()
+            .filter(Objects::nonNull)
+            .map(String::trim)
+            .filter(s -> !s.isEmpty())
+            .distinct()
+            .toList();
+        if (unique.isEmpty()) {
+            return out;
+        }
+        List<AssistantRun> rows = runMapper.selectLatestByThreads(tenantId, userId, unique);
+        if (rows == null) {
+            return out;
+        }
+        for (AssistantRun row : rows) {
+            if (row == null || row.getThreadId() == null || row.getRunId() == null
+                || row.getRunId().isBlank()) {
+                continue;
+            }
+            String key = row.getThreadId().trim();
+            if (key.isEmpty()) {
+                continue;
+            }
+            out.put(key, row.getRunId().trim());
+        }
+        return out;
+    }
+
     /** run 表原始状态 → 契约三态（Q7：INTERRUPTED 归 FAILED；未知状态不编造，返回 null 不入 map） */
     private static String mapRunStatus(String status) {
         if (status == null) {

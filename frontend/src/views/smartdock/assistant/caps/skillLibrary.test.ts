@@ -54,7 +54,8 @@ describe('Q14 文档技能与查看器口径', () => {
     expect(docSkillAttrText(docSkillMeta('pptx')!)).not.toContain('脚本');
   });
 
-  it('4 个查看器使用板图注同款显示名，显式标「未移植（缺宿主）」且不提供安装', () => {
+  // 2026-12-27 对齐 ZCode 工作包 B（Q3-5）：原因常量改「暂未提供」，占位卡折成一行说明；显示名与不提供安装不变
+  it('4 个查看器使用板图注同款显示名，显式标「暂未提供」且不提供安装', () => {
     expect(NOT_PORTED_VIEWERS.map((v) => v.id)).toEqual(['docx-viewer', 'pdf-viewer', 'pptx-viewer', 'xlsx-viewer']);
     expect(NOT_PORTED_VIEWERS.map((v) => v.name)).toEqual([
       'Word 查看器（docx-viewer）',
@@ -63,11 +64,11 @@ describe('Q14 文档技能与查看器口径', () => {
       '表格查看器（xlsx-viewer）'
     ]);
     for (const v of NOT_PORTED_VIEWERS) {
-      expect(v.reason).toBe('未移植（缺宿主）');
+      expect(v.reason).toBe('暂未提供');
       expect(v.detail).toContain('宿主');
     }
-    expect(NOT_PORTED_REASON).toBe('未移植（缺宿主）');
-    expect(notPortedViewer('pdf-viewer')?.reason).toBe('未移植（缺宿主）');
+    expect(NOT_PORTED_REASON).toBe('暂未提供');
+    expect(notPortedViewer('pdf-viewer')?.reason).toBe('暂未提供');
     expect(notPortedViewer('docx')).toBeNull();
   });
 
@@ -225,7 +226,7 @@ describe('Q14/Q16 页面接线与 API 契约', () => {
   const panel = read('./SkillInstallPanel.vue');
   const api = fs.readFileSync(path.resolve(HERE, '../../../../api/smartdock/assistant/skillLibrary.ts'), 'utf8');
 
-  it('技能库展示 4 个文档技能 + 4 个查看器「未移植（缺宿主）」+ 如实脚本/参考徽标 + 模块未开原因', () => {
+  it('技能库展示 4 个文档技能 + 4 个查看器折成一行「暂未提供」说明 + 如实脚本/参考徽标 + 模块未开原因', () => {
     expect(library).toContain('DOC_SKILLS');
     expect(library).toContain('NOT_PORTED_VIEWERS');
     expect(library).toContain('NOT_PORTED_REASON');
@@ -246,7 +247,8 @@ describe('Q14/Q16 页面接线与 API 契约', () => {
     expect(panel).toContain('允许成员自助安装');
     expect(panel).toContain('来源白名单');
     expect(panel).toContain('安装与启停记录');
-    expect(panel).toContain('sha256');
+    // D-13：界面不展示 sha256 内部字段（只展示操作人 / 来源 / 版本 / 时间）
+    expect(panel).not.toContain('sha256');
     expect(panel).toContain('operator');
     expect(caps).toContain('SkillInstallPanel');
   });

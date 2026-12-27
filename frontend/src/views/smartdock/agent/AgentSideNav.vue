@@ -23,23 +23,38 @@
  * 业务模块 / 待审文件 / 模型与钥匙 / 成员 / 租户 / 套餐 / 权限矩阵等全部回企业后台。
  * 行有哪些、去哪、亮哪行全在 agentNav.ts（纯函数、有单测）；这里只负责跳转后通知外层收起手机抽屉。
  */
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useUserStore } from '@/store/modules/user';
-import { activeNavKey, buildAgentNav, type AgentNavRow } from './agentNav';
+import { activeNavKey, buildAgentNav, shouldHideAgentNav, type AgentNavRow } from './agentNav';
 
 const emit = defineEmits<{ navigate: [] }>();
 
 const router = useRouter();
 const userStore = useUserStore();
 
-const rows = computed<AgentNavRow[]>(() =>
-  buildAgentNav({
+/** Q10-09：手机档（≤992）左栏变抽屉，收起管理导航，避免 4 行入口占掉半屏任务列表 */
+const mqMobile =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(max-width: 992px)')
+    : null;
+const isMobile = ref(mqMobile ? mqMobile.matches : false);
+const onMq = (e: MediaQueryListEvent) => {
+  isMobile.value = e.matches;
+};
+onMounted(() => mqMobile?.addEventListener?.('change', onMq));
+onBeforeUnmount(() => mqMobile?.removeEventListener?.('change', onMq));
+
+const rows = computed<AgentNavRow[]>(() => {
+  if (shouldHideAgentNav(isMobile.value)) {
+    return [];
+  }
+  return buildAgentNav({
     permissions: userStore.permissions,
     marketReady: !userStore.demoAccount
-  }).primary
-);
+  }).primary;
+});
 
 const activeKey = computed(() => activeNavKey(router.currentRoute.value.path));
 

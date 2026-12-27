@@ -63,8 +63,9 @@ const TASK_CARD_RE = new RegExp('^\\[([^\\]\\n]{1,120})\\]\\((\\/smartdock\\/mis
 const FILE_LINK_RE = /(?<!!)\[([^\]\n]{1,120})\]\((?:(?:sandbox|file):)?([A-Za-z0-9_\-./]+\.(?:md|markdown|txt|csv|tsv|json|pdf|docx|xlsx|pptx|html?))\)/g;
 
 /** 行内白名单：行内代码 / 粗体 / 站内链（先转义后替换，替换产物不受再转义影响；
- *  行内代码先换成 \x00N\x00 占位符，链/粗体替换不吞 code 内容，最后还原成 <code>） */
-function inline(s: string, keepOpenMarks = false): string {
+ *  行内代码先换成 \x00N\x00 占位符，链/粗体替换不吞 code 内容，最后还原成 <code>）
+ *  staticMode（GLM54 P2-6）：无宿主委托的只读页（公开分享页）——站内链 / 文件引用降级纯文本 */
+function inline(s: string, keepOpenMarks = false, staticMode = false): string {
   const codes: string[] = [];
   const masks: string[] = [];
   const stashMask = (m: string) => {
@@ -93,14 +94,14 @@ function inline(s: string, keepOpenMarks = false): string {
   if (!keepOpenMarks) out = out.replace(/\*\*/g, '');
   return out
     .replace(DCS_LINK_RE, (_m, text: string, url: string, meta?: string) =>
-      meta
-        ? `<a class="dcs-link" role="link" tabindex="0" data-dcs-link="${url}" title="${meta}">${text}</a>`
-        : `<a class="dcs-link" role="link" tabindex="0" data-dcs-link="${url}">${text}</a>`
+      staticMode
+        ? text
+        : meta
+          ? `<a class="dcs-link" role="link" tabindex="0" data-dcs-link="${url}" title="${meta}">${text}</a>`
+          : `<a class="dcs-link" role="link" tabindex="0" data-dcs-link="${url}">${text}</a>`
     )
     .replace(FILE_LINK_RE, (m, text: string, path: string) =>
-      path.includes('..')
-        ? m
-        : `<a class="file-ref" role="link" tabindex="0" data-file-ref="${path}">${text}</a>`
+      path.includes('..') ? m : staticMode ? text : `<a class="file-ref" role="link" tabindex="0" data-file-ref="${path}">${text}</a>`
     )
     .replace(/\x00(\d+)\x00/g, (_m, i: string) => `<code>${codes[Number(i)]}</code>`)
     .replace(/\x01(\d+)\x01/g, (_m, i: string) => masks[Number(i)]);
@@ -214,8 +215,16 @@ function isRow(line: string): boolean {
   return t.length > 0 && t.includes('|') && cells(t).length >= 1;
 }
 
+/** GLM54 P2-6：静态只读模式（公开分享页等无宿主事件委托/挂载逻辑的场景）——
+ *  不输出复制/表格操作按钮、不产 .dcs-chart / .mermaid-src 挂载占位（降级代码块）、
+ *  站内链与任务卡降级纯文本。默认模式行为不变。 */
+export interface RenderMdOptions {
+  static?: boolean;
+}
+
 /** 渲染为 HTML 片段（流式期不用此函数——完成态才全量解析，S-23） */
-export function renderMd(text: string): string {
+export function renderMd(text: string, opts?: RenderMdOptions): string {
+  const staticMode = !!opts?.static;
   const lines = esc(text ?? '').split('\n');
   const out: string[] = [];
   let inCode = false;
@@ -253,9 +262,14 @@ export function renderMd(text: string): string {
             j++;
           }
           const src = unesc(body.join('\n'));
-          out.push(
-            `<div class="mermaid-src" data-mermaid="${encodeSafe(src)}"><pre><code>${body.join('\n')}</code></pre></div>`
-          );
+          if (staticMode) {
+            // GLM54 P2-6：公开页无 Mermaid 挂载宿主，降级为源码代码块（不出占位）
+            out.push(`<div class="cc"><div class="cc-bar"><span>mermaid</span></div><pre><code>${body.join('\n')}</code></pre></div>`);
+          } else {
+            out.push(
+              `<div class="mermaid-src" data-mermaid="${encodeSafe(src)}"><pre><code>${body.join('\n')}</code></pre></div>`
+            );
+          }
           i = j;
           continue;
         }
@@ -280,12 +294,17 @@ export function renderMd(text: string): string {
           } catch {
             spec = undefined;
           }
-          if (spec && typeof spec === 'object') {
+          if (spec && typeof spec === 'object' && !staticMode) {
             out.push(`<div class="dcs-chart" data-chart="${esc(JSON.stringify(spec))}"></div>`);
+          } else if (spec && typeof spec === 'object') {
+            // GLM54 P2-6：公开页无 ECharts 挂载宿主，图表降级为源码代码块（不出空占位）
+            out.push(`<div class="cc"><div class="cc-bar"><span>chart</span></div><pre><code>${body.join('\n')}</code></pre></div>`);
           } else {
             // 回修 P2：补复制钮（与普通代码卡同款）——畸形场景正是用户最需要抄原文修正的时候
             out.push(
-              `<div class="cc"><div class="cc-bar"><span>chart（格式错误）</span><button class="cc-copy" type="button">复制</button></div><pre><code>`
+              staticMode
+                ? `<div class="cc"><div class="cc-bar"><span>chart（格式错误）</span></div><pre><code>`
+                : `<div class="cc"><div class="cc-bar"><span>chart（格式错误）</span><button class="cc-copy" type="button">复制</button></div><pre><code>`
             );
             out.push(...body);
             out.push('</code></pre></div>');
@@ -294,8 +313,11 @@ export function renderMd(text: string): string {
           continue;
         }
         // 代码卡（批C）：围栏首行语言名上卡条，配「复制」钮（点击由宿主事件委托处理）
+        // GLM54 P2-6：静态只读模式无宿主委托，不出复制钮
         out.push(
-          `<div class="cc"><div class="cc-bar"><span>${lang || '代码'}</span><button class="cc-copy" type="button">复制</button></div><pre><code>`
+          staticMode
+            ? `<div class="cc"><div class="cc-bar"><span>${lang || '代码'}</span></div><pre><code>`
+            : `<div class="cc"><div class="cc-bar"><span>${lang || '代码'}</span><button class="cc-copy" type="button">复制</button></div><pre><code>`
         );
         inCode = true;
       }
@@ -325,9 +347,9 @@ export function renderMd(text: string): string {
         const col = rows.map((r) => r[ci] ?? '').filter((c) => c.trim() !== '');
         return col.length > 0 && col.every((c) => NUM_CELL.test(c));
       });
-      const ths = head.map((c, ci) => `<th${numCols[ci] ? ' class="num"' : ''}>${inline(c)}</th>`).join('');
+      const ths = head.map((c, ci) => `<th${numCols[ci] ? ' class="num"' : ''}>${inline(c, false, staticMode)}</th>`).join('');
       const trs = rows
-        .map((r) => `<tr>${r.map((c, ci) => `<td${numCols[ci] ? ' class="num"' : ''}>${cell(inline(c), head[ci] ?? '')}</td>`).join('')}</tr>`)
+        .map((r) => `<tr>${r.map((c, ci) => `<td${numCols[ci] ? ' class="num"' : ''}>${cell(inline(c, false, staticMode), head[ci] ?? '')}</td>`).join('')}</tr>`)
         .join('');
       // 表格优化（参考 ZCode markdown-table）：宽度由内容决定（fit-content 动态收缩，
       // 窄表不再 width:100% 强拉出大片空白），外层 .tbl-scroll 独立承载横向滚动——
@@ -336,9 +358,16 @@ export function renderMd(text: string): string {
       const mdTable = [head.map(unesc), head.map(() => '---'), ...rows.map((r) => r.map(unesc))]
         .map((r) => `| ${r.join(' | ')} |`)
         .join('\n');
-      out.push(
-        `<div class="tbl" data-md="${encodeSafe(mdTable)}"><div class="tbl-bar"><span>表格</span><span class="tbl-ops"><button class="tbl-copy tbl-act" data-act="md" type="button">复制 Markdown</button><button class="tbl-act" data-act="csv" type="button">CSV</button><button class="tbl-act" data-act="zoom" type="button">放大</button></span></div><div class="tbl-scroll"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div></div>`
-      );
+      if (staticMode) {
+        // GLM54 P2-6：静态只读模式不出表格操作条（复制/CSV/放大按钮无宿主委托），保留横滚容器
+        out.push(
+          `<div class="tbl"><div class="tbl-scroll"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div></div>`
+        );
+      } else {
+        out.push(
+          `<div class="tbl" data-md="${encodeSafe(mdTable)}"><div class="tbl-bar"><span>表格</span><span class="tbl-ops"><button class="tbl-copy tbl-act" data-act="md" type="button">复制 Markdown</button><button class="tbl-act" data-act="csv" type="button">CSV</button><button class="tbl-act" data-act="zoom" type="button">放大</button></span></div><div class="tbl-scroll"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div></div>`
+        );
+      }
       i = j - 1;
       continue;
     }
@@ -347,7 +376,7 @@ export function renderMd(text: string): string {
       closeList();
       closeQuote();
       const level = Math.max(4, Math.min(5, h[1].length + 3)); // 原型降档：h4/h5
-      out.push(`<h${level}>${inline(h[2])}</h${level}>`);
+      out.push(`<h${level}>${inline(h[2], false, staticMode)}</h${level}>`);
       continue;
     }
     const li = /^[-*]\s+(.*)$/.exec(line);
@@ -357,7 +386,7 @@ export function renderMd(text: string): string {
         out.push('<ul>');
         inList = true;
       }
-      out.push(`<li>${inline(li[1])}</li>`);
+      out.push(`<li>${inline(li[1], false, staticMode)}</li>`);
       continue;
     }
     const bq = /^>\s?(.*)$/.exec(line);
@@ -367,7 +396,7 @@ export function renderMd(text: string): string {
         out.push('<blockquote>');
         inQuote = true;
       }
-      out.push(inline(bq[1]));
+      out.push(inline(bq[1], false, staticMode));
       continue;
     }
     closeList();
@@ -379,6 +408,11 @@ export function renderMd(text: string): string {
     // 任务卡（Q7-1）：整段恰好一条任务详情链（可带 title 元信息）→ 块级卡片+「打开详情」钮
     const card = TASK_CARD_RE.exec(line.trim());
     if (card) {
+      if (staticMode) {
+        // GLM54 P2-6：静态只读模式无站内跳转宿主，任务卡降级为纯文本
+        out.push(`<p>${card[1]}</p>`);
+        continue;
+      }
       const meta = card[3] ? `<div class="tc-meta">${card[3]}</div>` : '';
       out.push(
         `<div class="task-card"><div class="tc-info"><div class="tc-head"><span class="tc-dot"></span>` +
@@ -387,7 +421,7 @@ export function renderMd(text: string): string {
       );
       continue;
     }
-    out.push(`<p>${inline(line)}</p>`);
+    out.push(`<p>${inline(line, false, staticMode)}</p>`);
   }
   if (inCode) {
     out.push('</code></pre></div>');

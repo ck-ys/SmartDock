@@ -1,7 +1,7 @@
 /**
  * 设置页新左栏分组（2026-12-17 三张板并行 Q1-1 / Q7-1；2026-12-19 子智能体批 Q2/Q5/Q10 扩为六项；
  * 2026-12-23 外接知识库批 Q1-1 在 MCP 后、沙箱环境前插入第 7 项「知识库」）：
- * 「个人」保留常规 / 外观 / 记忆 / 账号与安全 / 用量与成本；
+ * 「个人」保留常规 / 外观 / 记忆 / 账号与安全 / 用量与成本（2026-12-27 对齐 ZCode 板 Q8 加「数据与统计」放分享管理）；
  * 「工作区」放「模型设置」（2026-12-26 拍板 Q4-1 恢复：管理员可改，普通成员只读可见）；
  * 「智能体」按 mock 顺序放子智能体 / 行为与工具 / 技能 / 工具 / MCP / 知识库 / 沙箱环境。
  * 只做显示与导航决策（成员只读可见、管理员可操作）；接口权限仍然后端校验；
@@ -22,7 +22,7 @@ export type AgentSettingsSection = 'subagents' | 'behavior' | 'skills' | 'tools'
 
 export const AGENT_SETTINGS_SECTIONS: readonly AgentSettingsSection[] = ['subagents', 'behavior', 'skills', 'tools', 'mcp', 'knowledge', 'runtime'];
 
-const PERSONAL_ROUTE_SECTIONS: readonly SettingsSectionKey[] = ['general', 'appearance', 'memory', 'security'];
+const PERSONAL_ROUTE_SECTIONS: readonly SettingsSectionKey[] = ['general', 'appearance', 'memory', 'security', 'data'];
 const WORKSPACE_ROUTE_SECTIONS: readonly SettingsSectionKey[] = ['model'];
 
 export interface AgentSettingsNavItem extends SettingsNavItem {
@@ -40,7 +40,7 @@ export function isAgentSettingsSection(value: unknown): value is AgentSettingsSe
   return typeof value === 'string' && (AGENT_SETTINGS_SECTIONS as readonly string[]).includes(value);
 }
 
-/** 地址里的 ?s= 只接受设置页现有分节（个人四项 + 工作区模型设置 + 智能体七项，Q4-1）；其余旧管理分节与未知值落回常规 */
+/** 地址里的 ?s= 只接受设置页现有分节（个人五项 + 工作区模型设置 + 智能体七项，Q4-1）；其余旧管理分节与未知值落回常规 */
 export function resolveSettingsRouteSection(rawS: unknown): SettingsSectionKey {
   const requested = resolveSettingsSection(rawS, undefined);
   if (PERSONAL_ROUTE_SECTIONS.includes(requested)) return requested;

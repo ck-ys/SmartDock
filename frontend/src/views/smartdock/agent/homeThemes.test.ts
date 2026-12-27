@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const read = (rel: string) => fs.readFileSync(path.join(HERE, rel), 'utf8');
+const read = (rel: string) => fs.readFileSync(path.join(HERE, rel), 'utf8').replace(/\r\n/g, '\n');
 
 const vue = read('index.vue');
 const template = vue.slice(0, vue.indexOf('<script'));
@@ -30,53 +30,61 @@ function blockOf(selector: string): string {
   return next === -1 ? rest : rest.slice(0, next);
 }
 
-describe('C6 首页主题响应式来源（C1/C2 契约）', () => {
-  it('读 settingsStore.workbenchTheme 并用 isOriginalWorkbenchTheme 分支', () => {
-    expect(script).toContain("import { useSettingsStore } from '@/store/modules/settings';");
-    expect(script).toContain('const settingsStore = useSettingsStore();');
-    expect(script).toContain('const wsTheme = computed(() => settingsStore.workbenchTheme);');
-    expect(script).toContain('const originalTheme = computed(() => isOriginalWorkbenchTheme(wsTheme.value));');
-  });
-
-  it('主题判定来自纯函数 homeCardCopy，不在页面里重复硬编码主题串', () => {
-    expect(script).toContain("import { homeCardDesc, homeCardView, isOriginalWorkbenchTheme } from './homeCardCopy';");
+describe('C6 首页主题：5 套主题共用一套中文短句卡片（2026-12-27 Q1-1）', () => {
+  it('模板不再按原版 / 方案分叉，主题判定不再参与卡片渲染', () => {
+    expect(script).toContain("import { homeCardView } from './homeCardCopy';");
+    expect(script).not.toContain('isOriginalWorkbenchTheme');
+    expect(script).not.toContain('originalTheme');
     expect(template).not.toContain("=== 'orig-light'");
     expect(template).not.toContain("=== 'scheme-3'");
   });
 });
 
-describe('C6 原版分支（orig-light / orig-dark）恢复 df8f7d1d 卡片 DOM 与文案', () => {
-  const origStart = template.indexOf('<template v-if="originalTheme">');
-  const elseStart = template.indexOf('<template v-else>', origStart);
-  it('原版 / 方案两个模板分支都存在', () => {
-    expect(origStart).toBeGreaterThan(-1);
-    expect(elseStart).toBeGreaterThan(origStart);
-  });
-  const origTpl = origStart > -1 && elseStart > origStart ? template.slice(origStart, elseStart) : '';
-  const schemeEnd = elseStart > -1 ? template.indexOf('</template>', elseStart) : -1;
-  const schemeTpl = elseStart > -1 && schemeEnd > elseStart ? template.slice(elseStart, schemeEnd) : '';
+describe('Q1 首页卡片统一：5 套主题走 homeCardView，副标题改实话，加换一批（2026-12-27）', () => {
+  const cardsStart = template.indexOf('<section class="ag-chips-wrap"');
+  const cardsEnd = template.indexOf('</section>', cardsStart);
+  const cardsTpl = cardsStart > -1 && cardsEnd > cardsStart ? template.slice(cardsStart, cardsEnd) : '';
 
-  it('原版用名称首字字母图标 + s.name + s.desc，不显示中文短句 / 线性图标', () => {
-    expect(origTpl).toContain('{{ s.name.slice(0, 1) }}');
-    expect(origTpl).toContain('{{ s.name }}');
-    expect(origTpl).toContain('{{ homeCardDesc(s) }}');
-    expect(origTpl).not.toContain('homeCardView');
-    expect(origTpl).not.toContain('<IconSpan :name=');
+  it('卡片区 5 套主题共用同一份 DOM：一律 homeCardView 中文短句 + 线性图标，不再有字母图标 / 原文说明分支', () => {
+    expect(cardsTpl).toContain('<IconSpan :name="homeCardView(s).icon" :size="14" />');
+    expect(cardsTpl).toContain('{{ homeCardView(s).title }}');
+    expect(cardsTpl).toContain('{{ homeCardView(s).desc }}');
+    expect(cardsTpl).not.toContain('s.name.slice(0, 1)');
+    expect(cardsTpl).not.toContain('{{ s.desc }}');
+    expect(cardsTpl).not.toContain('v-if="originalTheme"');
   });
 
-  it('原版保留不可用原因、aria/title 文案与点击/悬停预填接线', () => {
-    expect(origTpl).toContain('暂不可用 · {{ s.disabledReason }}');
-    expect(origTpl).toContain('@click="pick(s)"');
-    expect(origTpl).toContain('@mouseenter="onCardEnter(s)"');
-    expect(origTpl).toContain('@mouseleave="onCardLeave(s)"');
-    expect(origTpl).toContain('aria-disabled="!s.available"');
+  it('卡片保留不可用原因、aria/title 文案与点击/悬停预填接线', () => {
+    expect(cardsTpl).toContain('暂不可用 · {{ s.disabledReason }}');
+    expect(cardsTpl).toContain('@click="pick(s)"');
+    expect(cardsTpl).toContain('@mouseenter="onCardEnter(s)"');
+    expect(cardsTpl).toContain('@mouseleave="onCardLeave(s)"');
+    expect(cardsTpl).toContain('aria-disabled="!s.available"');
   });
 
-  it('方案一 / 二 / 三沿用 homeCardView 中文短句与线性图标', () => {
-    expect(schemeTpl).toContain('<IconSpan :name="homeCardView(s).icon" :size="14" />');
-    expect(schemeTpl).toContain('{{ homeCardView(s).title }}');
-    expect(schemeTpl).toContain('{{ homeCardView(s).desc }}');
-    expect(schemeTpl).not.toContain('s.name.slice(0, 1)');
+  it('副标题改成实话：@ 引用任务、/ 调技能，不再说 @ 带文件', () => {
+    expect(template).toContain('选一张卡，或直接说要做的事；@ 引用任务、/ 调技能。卡片只帮填进输入框，不会自动发送。');
+    expect(template).not.toContain('@ 带文件');
+    expect(template).toContain('今天帮你做点什么');
+  });
+
+  it('卡片只填进输入框、不自动发送；技能库入口保留', () => {
+    expect(script).toContain('wsRef.value?.setDraft(sentenceOf(s));');
+    expect(script).not.toMatch(/function pick\(s: SkillCandoRow\)[\s\S]{0,400}?emit\('send'/);
+    expect(template).toContain("@click=\"go('/agent/caps')\"");
+  });
+
+  it('卡片区有「换一批」：只轮换卡片池，不引入分时问候和插件推荐', () => {
+    // DSFlash D-09：删除未授权分组标题「试试这些」，只保留板上列出的「换一批」
+    expect(cardsTpl).not.toContain('试试这些');
+    expect(cardsTpl).toContain('@click="nextCardBatch"');
+    expect(cardsTpl).toContain('换一批');
+    expect(cardsTpl).toContain('v-for="s in visibleCards"');
+    expect(script).toContain("import { buildCardPool, cardBatch, nextCardOffset, hasNextCardBatch } from '@/components/Assistant/homeCards';");
+    expect(script).toContain('buildCardPool(');
+    expect(script).toContain('cardBatch(');
+    expect(script).toContain('nextCardOffset(');
+    expect(vue).not.toMatch(/早上好|下午好|晚上好|分时问候|插件推荐/);
   });
 });
 
@@ -84,7 +92,7 @@ describe('C6 共用逻辑不回退（v9 权限 / 三态 / 预填）', () => {
   it('权限守卫与无权限说明仍在', () => {
     expect(vue).toContain('canUseAssistant');
     expect(vue).toContain('当前账号没有使用 AI 助手的权限——找管理员开通后再试。');
-    expect(vue).toContain('v-if="canUseAssistant && cando.length"');
+    expect(vue).toContain('v-if="canUseAssistant && visibleCards.length"');
   });
   it('加载骨架屏 / 失败重试 / 空态仍在', () => {
     expect(template).toContain('ag-cards-skeleton');

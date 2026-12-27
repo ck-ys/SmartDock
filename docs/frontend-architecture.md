@@ -169,7 +169,7 @@ sequenceDiagram
 | 页面族 | 作用 |
 |---|---|
 | `agent` | 智能体工作台（`index.vue`）、工作台设置（`settings.vue`，个人四项 + 工作区模型设置 + 智能体七项）、专家中心与我的专家（`experts/`：专家中心、我的专家、新建 / 编辑表单、审核面板、详情弹窗、专家卡；输入框上的「专家 ▾」选择器与头像标签是共用件 `components/Assistant/ExpertPicker.vue` / `ExpertChip.vue`，接口封装 `api/smartdock/assistant/expert.ts`）、自动化（`automation/`）、业务模块（`modules/`）、独立部署形态页（`deployment/`）、扩展市场（`market/`）、待审收件箱（`reviewInbox/`）、MCP（`mcp/`）、深链辅助（`bridge.ts`/`prefill.ts`；专家页「召唤」经 `bridge.ts` 的 `pendingExpert` 带到工作台新任务） |
-| `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页、`caps` 能力中心页（旧后台菜单 12063 的路由 `/ai/assistant-caps`，六节；工作台设置壳内技能 / 工具 / MCP 在 `/agent/settings?s=…`，子智能体 / 行为与工具同属六项；自动化在 `/agent/automation`，旧 `/agent/caps?s=skills\|tools\|mcp` 重定向到设置壳） |
+| `assistant` | AI 助手管理域：`admin` 运营台、`audit` 动作审计、`memory` 记忆管理、`session` 会话页、`caps` 能力中心页（旧后台菜单 12063 的路由 `/ai/assistant-caps` 已统一改道设置分节 / 概览页；工作台设置壳内技能 / 工具 / MCP / 知识库在 `/agent/settings?s=…`，子智能体 / 行为与工具同属六项；自动化在 `/agent/automation`，旧 `/agent/caps?s=skills\|tools\|mcp\|knowledge` 重定向到设置壳） |
 | `profile` | 用户画像：首页、详情、分析、RFM、分群、工作室、合规、运维、审核 |
 | `mission` / `todo` / `audit` / `notice` / `dashboard` | 采集 demo：任务、待办、审核、通知、统计 |
 | `risk` | 风控：仪表盘、事件、规则、白名单、处置、内容配置、敏感词、验证码弹窗 |
@@ -221,7 +221,7 @@ sequenceDiagram
 | 路由 | 说明 |
 |---|---|
 | `/agent` | 智能体工作台，`views/smartdock/agent/index.vue`，`hidden: true`，**不套业务 Layout**（独立全屏） |
-| `/agent/modules` / `/agent/market` / `/agent/review-inbox` | 工作台主区子路由（`hidden: true`）；扩展市场从左栏进入，部署形态页 `/agent/deployment` 保持独立子路由，业务模块入口在企业后台，待审收件箱只保留深链；企业后台头像菜单「部署形态」由 `SettingsGateway` 转到 `/agent/deployment`；旧 `/agent/caps?s=skills\|tools\|mcp` 重定向到 `/agent/settings?s=<分节>`（缺省/未知不拦截），`s=automation` 重定向到 `/agent/automation`（`router/settingsRedirects.ts`） |
+| `/agent/modules` / `/agent/market` / `/agent/review-inbox` | 工作台主区子路由（`hidden: true`）；扩展市场从左栏进入，部署形态页 `/agent/deployment` 保持独立子路由，业务模块入口在企业后台，待审收件箱只保留深链；企业后台头像菜单「部署形态」由 `SettingsGateway` 转到 `/agent/deployment`；旧 `/agent/caps?s=skills\|tools\|mcp\|knowledge` 重定向到 `/agent/settings?s=<分节>`（缺省/未知不拦截），`s=automation` 重定向到 `/agent/automation`（`router/settingsRedirects.ts`）；旧后台 `/ai/assistant-caps` 同样由全局守卫改道设置分节 / 概览页（`permission.ts`） |
 | `/agent/settings` | 工作台设置，顶层全屏路由 |
 | `/agent/experts` | 专家中心（专家中心 / 我的专家两个页签、新建与编辑、审核、详情弹窗），`views/smartdock/agent/experts/index.vue`，`hidden: true`，工作台主区子路由；入口是左栏第一行「专家」（`agentNav.ts` 的 `canSeeExperts`：有 `smartdock:assistant:use` 就显示）；成员只看到已共享的专家，没有新建 / 批量 / 状态筛选 / 「我的专家」 |
 | `/bootstrap` | 首启建 owner，未登录可达；空库还没有账号时由登录页引导过来 |

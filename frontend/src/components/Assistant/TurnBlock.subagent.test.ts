@@ -107,7 +107,7 @@ async function mount(turn: AssistantTurn, opts: { subagentMode?: boolean } = {})
   return { host, emitted };
 }
 
-describe('TurnBlock：dispatch_subagent 特殊渲染（仅 agent 工作台）', () => {
+describe('TurnBlock：dispatch_subagent 特殊渲染（Q9-08 所有宿主都生效）', () => {
   it('subagentMode=true：渲染单行摘要（名称/任务/状态），不渲染普通工具行；点击 emit open-subagent(runId)', async () => {
     const { host, emitted } = await mount(turnWithDispatch(), { subagentMode: true });
     const sr = host.querySelector('.sr')!;
@@ -116,7 +116,10 @@ describe('TurnBlock：dispatch_subagent 特殊渲染（仅 agent 工作台）', 
     expect(sr.getAttribute('tabindex')).toBe('0');
     expect(sr.textContent).toContain('查数');
     expect(sr.textContent).toContain('查一下本周新增');
-    expect(sr.textContent).toContain('已完成');
+    // Q9-23：完成态用绿勾 + aria-label，不再在勾旁重复「已完成」文字
+    expect(sr.textContent).not.toContain('已完成');
+    expect(sr.querySelector('.sr-dot')?.classList.contains('is-done')).toBe(true);
+    expect(sr.querySelector('.sr-dot')?.getAttribute('aria-label')).toBe('已完成');
     expect(sr.querySelector('[aria-expanded]')).toBeNull();
     expect(sr.outerHTML).not.toContain('chevron');
     // 普通工具行（含步骤 id）不出现
@@ -127,12 +130,10 @@ describe('TurnBlock：dispatch_subagent 特殊渲染（仅 agent 工作台）', 
     expect(emitted).toEqual([['r1']]);
   });
 
-  it('subagentMode=false（普通会话页 / 悬浮抽屉）：不渲染摘要行，仍是普通工具行', async () => {
+  it('subagentMode=false（普通会话页 / 悬浮抽屉）：同样渲染摘要行，不再退回普通工具行（Q9-08）', async () => {
     const { host, emitted } = await mount(turnWithDispatch(), { subagentMode: false });
-    expect(host.querySelector('.sr')).toBeNull();
-    const tool = host.querySelector('.tool[data-step-id="d1"]')!;
-    expect(tool).toBeTruthy();
-    expect(tool.textContent).toContain('派活');
+    expect(host.querySelector('.sr')).toBeTruthy();
+    expect(host.querySelector('.tool[data-step-id="d1"]')).toBeNull();
     expect(emitted).toEqual([]);
   });
 
@@ -160,7 +161,8 @@ describe('TurnBlock：dispatch_subagent 特殊渲染（仅 agent 工作台）', 
     const sr = host.querySelector('.sr')!;
     expect(sr.textContent).toContain('查数');
     expect(sr.textContent).toContain('查到 12 条新增');
-    expect(sr.textContent).toContain('已完成');
+    expect(sr.textContent).not.toContain('已完成');
+    expect(sr.querySelector('.sr-dot')?.getAttribute('aria-label')).toBe('已完成');
     expect(sr.getAttribute('data-run-id')).toBe('r-double');
     sr.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();

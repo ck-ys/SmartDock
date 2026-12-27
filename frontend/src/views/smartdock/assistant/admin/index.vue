@@ -815,8 +815,8 @@
               </el-select>
               <span class="sadm-val">{{ !memoryOn ? '先开长期记忆' : memoryConsolidateMode === 'auto' ? '自动应用' : '只出不改' }}</span>
             </SettingRow>
-            <!-- 五需求批 R4b / Q7-C：每日摘要——08:00 给发布人推未交摘要通知（复用站内通知+SSE） -->
-            <SettingRow title="每日摘要" desc="每天 08:00 给有进行中任务的发布人推送未交摘要；安静日不打扰">
+            <!-- Q5（2026-12-27）：每日工作摘要——08:00 汇总昨天助手使用与自动化运行，推给租户管理员（复用站内通知+SSE） -->
+            <SettingRow title="每日摘要" desc="每天 08:00 汇总昨天的助手使用与自动化运行情况，推送给管理员；没有新活动时不打扰">
               <el-switch v-model="digestOn" :loading="saving" @change="onDigestToggle" />
               <span class="sadm-val">{{ digestOn ? '已开启' : '未开启' }}</span>
             </SettingRow>
@@ -2526,7 +2526,7 @@ async function onDigestToggle() {
   saving.value = true;
   try {
     await updateAssistantConfig({ digestEnabled: cfg.value.digestEnabled === '1' ? '1' : '0' });
-    ElMessage.success(digestOn.value ? '每日摘要已开启——明早 08:00 起给发布人推送未交摘要' : '每日摘要已关闭');
+    ElMessage.success(digestOn.value ? '每日摘要已开启——明早 08:00 起向管理员推送每日工作摘要' : '每日摘要已关闭');
   } catch {
     ElMessage.error('保存失败，请稍后再试');
     cfg.value.digestEnabled = digestOn.value ? '0' : '1';

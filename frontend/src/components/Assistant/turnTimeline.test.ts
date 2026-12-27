@@ -13,6 +13,7 @@ import {
   type TlItem
 } from './turnTimeline';
 import type { AssistantStep, TextSeg, ThinkSeg } from './useAssistant';
+import { toolCategory } from './trace';
 
 /**
  * 过程行时间线（2026-12-20 拍板 Q1–Q4/Q7）：纯函数。
@@ -43,7 +44,7 @@ function thinkSeg(id: string, seq: number): ThinkSeg {
 const never = () => false;
 
 describe('buildTimeline 时间线排布', () => {
-  it('相邻普通工具 ≥2 并成一行；中间夹正文/思考/待办就断开；单步不合并', () => {
+  it('连续「思考 + 普通工具」并成一行；中间夹待办/正文断开；单步不合并', () => {
     const steps: AssistantStep[] = [
       step({ id: 'a', name: 'read_file', seq: 2, argsText: '{"path":"a.md"}' }),
       step({ id: 'b', name: 'read_file', seq: 3, argsText: '{"path":"b.md"}' }),
@@ -59,10 +60,11 @@ describe('buildTimeline 时间线排布', () => {
       steps,
       isSpecial: (s) => s.name === 'todo_write'
     });
-    expect(items.map((i) => i.kind)).toEqual(['think', 'group', 'todo', 'text', 'group']);
-    const g1 = items[1] as Extract<TlItem, { kind: 'group' }>;
+    expect(items.map((i) => i.kind)).toEqual(['group', 'todo', 'text', 'group']);
+    const g1 = items[0] as Extract<TlItem, { kind: 'group' }>;
     expect(g1.steps.map((s) => s.id)).toEqual(['a', 'b', 'c']);
-    const g2 = items[4] as Extract<TlItem, { kind: 'group' }>;
+    expect(g1.items.map((e) => e.kind)).toEqual(['think', 'step', 'step', 'step']);
+    const g2 = items[3] as Extract<TlItem, { kind: 'group' }>;
     expect(g2.steps.map((s) => s.id)).toEqual(['e', 'f', 'g']);
   });
 
@@ -78,7 +80,7 @@ describe('buildTimeline 时间线排布', () => {
     expect((items[1] as Extract<TlItem, { kind: 'single' }>).step.id).toBe('mcp');
   });
 
-  it('子智能体模式：派活是单独一项、两边工具不合并；普通模式按普通工具走', () => {
+  it('Q9-08：派发子智能体一律单独成行（不再只在 agent 工作台生效），两边工具不合并', () => {
     const steps: AssistantStep[] = [
       step({ id: 'a', name: 'read_file', seq: 1 }),
       step({ id: 'd1', name: 'dispatch_subagent', seq: 2 }),
@@ -87,8 +89,7 @@ describe('buildTimeline 时间线排布', () => {
     const sub = buildTimeline({ steps, subagentMode: true, isSpecial: (s) => s.name === 'dispatch_subagent' });
     expect(sub.map((i) => i.kind)).toEqual(['single', 'subagent', 'single']);
     const plain = buildTimeline({ steps, subagentMode: false, isSpecial: never });
-    expect(plain.map((i) => i.kind)).toEqual(['group']);
-    expect((plain[0] as Extract<TlItem, { kind: 'group' }>).steps).toHaveLength(3);
+    expect(plain.map((i) => i.kind)).toEqual(['single', 'subagent', 'single']);
   });
 
   it('无 seq 的旧行排在最后（稳定保序）；老数据正文兜底段（seq=MAX）排末尾', () => {
@@ -109,7 +110,7 @@ describe('buildTimeline 时间线排布', () => {
     expect(withLegacyText.map((i) => i.kind)).toEqual(['single', 'text']);
   });
 
-  it('思考段按 seq 与工具交错（思考两边不合并）', () => {
+  it('Q9-04：思考段按 seq 与工具并进同组（不再切开工具组）', () => {
     const items = buildTimeline({
       thinkSegs: [thinkSeg('th1', 1), thinkSeg('th2', 4)],
       steps: [
@@ -119,7 +120,14 @@ describe('buildTimeline 时间线排布', () => {
       ],
       isSpecial: never
     });
-    expect(items.map((i) => i.kind)).toEqual(['think', 'group', 'think', 'single']);
+    expect(items.map((i) => i.kind)).toEqual(['group']);
+    expect((items[0] as Extract<TlItem, { kind: 'group' }>).items.map((e) => e.kind)).toEqual([
+      'think',
+      'step',
+      'step',
+      'think',
+      'step'
+    ]);
   });
 
   it('组键 gid 只按首个步骤 id，不随排序下标漂移（前面插入正文/思考后不变）', () => {
@@ -197,9 +205,13 @@ describe('过程行文案与分组判定', () => {
     expect(runningVerbOf(step({ id: '1', name: 'query_my_todos' }))).toBe('查阅');
   });
 
-  it('单步行字样：已执行 1 命令 / 已查阅 1 项 / 文件行动词；目标文本取命令或参数', () => {
-    expect(singleSummaryText(step({ id: '1', name: 'execute' }))).toBe('已执行 1 命令');
-    expect(singleSummaryText(step({ id: '1', name: 'query_my_todos' }))).toBe('已查阅 1 项');
+  it('单步行字样（Q9-01）：保留目标（已执行 命令 / 已搜索 关键词），文件行只写动词；目标文本取命令或参数', () => {
+    expect(singleSummaryText(step({ id: '1', name: 'execute' }))).toBe('已执行');
+    expect(singleSummaryText(step({ id: '1', name: 'query_my_todos' }))).toBe('已查阅');
+    expect(singleSummaryText(step({ id: '1', name: 'execute', argsText: '{"command":"node gate.cjs --vw 1440"}' }))).toBe(
+      '已执行 node gate.cjs --vw 1440'
+    );
+    expect(singleSummaryText(step({ id: '1', name: 'web_search', argsText: '{"query":"长图"}' }))).toBe('已搜索 长图');
     expect(singleSummaryText(step({ id: '1', name: 'write_file' }))).toBe('已写入');
     expect(singleSummaryText(step({ id: '1', name: 'read_file' }))).toBe('已读取');
     expect(stepTargetText(step({ id: '1', name: 'execute', argsText: '{"command":"node gate.cjs --vw 1440"}' }))).toBe(
@@ -208,6 +220,24 @@ describe('过程行文案与分组判定', () => {
     expect(stepTargetText(step({ id: '1', name: 'web_search', argsText: '{"query":"长图"}' }))).toBe('长图');
     expect(stepTargetText(step({ id: '1', name: 'knowledge_search', argsText: '{"query":"年假"}' }))).toBe('年假');
     expect(stepTargetText(step({ id: '1', name: 'query_audit_log', verb: '查询审计' }))).toBe('查询审计');
+  });
+
+  it('DSFlash D-02：grep/glob/memory/技能读取类工具按查阅归类，目标取搜索关键词（pattern/glob）而不是目录', () => {
+    expect(toolCategory('grep_files')).toBe('read');
+    expect(toolCategory('glob_files')).toBe('read');
+    expect(toolCategory('memory_read')).toBe('read');
+    expect(toolCategory('load_skill_through_path')).toBe('read');
+    expect(toolCategory('view_skill')).toBe('read');
+    const grep = step({ id: '1', name: 'grep_files', argsText: '{"pattern":"纪要","path":"notes"}' });
+    expect(stepTargetText(grep)).toBe('纪要');
+    expect(singleSummaryText(grep)).toBe('已查阅 纪要');
+    expect(kidVerbOf(grep)).toBe('已查阅');
+    const glob = step({ id: '1', name: 'glob_files', argsText: '{"pattern":"**/*.md","path":"docs"}' });
+    expect(stepTargetText(glob)).toBe('**/*.md');
+    expect(stepTargetText(step({ id: '1', name: 'glob_files', argsText: '{"glob":"*.ts","path":"src"}' }))).toBe('*.ts');
+    // 只有 path 时退回 path；都没有时退回动词，不把工具名当目标
+    expect(stepTargetText(step({ id: '1', name: 'grep_files', argsText: '{"path":"notes"}' }))).toBe('notes');
+    expect(stepTargetText(step({ id: '1', name: 'grep_files', argsText: '{}' }))).toBe('grep_files');
   });
 
   it('知识库检索工具显示「查询知识库」与命中条数，不暴露库 id / 连接地址', () => {

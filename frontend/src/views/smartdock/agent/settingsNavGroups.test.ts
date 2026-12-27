@@ -48,12 +48,14 @@ const OWNER_SOLO = {
 };
 
 describe('设置页新左栏分组（Q1-1）', () => {
-  it('分「个人」「工作区」「智能体」三组（Q4-1 恢复工作区组）；个人 5 项与智能体 7 项顺序不变', () => {
+  it('分「个人」「工作区」「智能体」三组（Q4-1 恢复工作区组）；个人 6 项（2026-12-27 Q8 加数据与统计）与智能体 7 项顺序不变', () => {
     const groups = buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit' });
     expect(groups.map((g) => g.label)).toEqual(['个人', '工作区', '智能体']);
     expect(groups.map((g) => g.key)).toEqual(['personal', 'workspace', 'agent']);
-    expect(groups[0].items.map((i) => i.label)).toEqual(['常规', '外观', '记忆', '账号与安全', '用量与成本']);
-    expect(groups[0].items.map((i) => i.key)).toEqual(['general', 'appearance', 'memory', 'security', 'usage-self']);
+    // 2026-12-27 对齐 ZCode 工作包 B（Q3-6）：用量项去「（本人）」作用域后缀（作用域词不上界面）
+    // 2026-12-27 对齐 ZCode 板 Q8：分享管理收进「数据与统计」，个人组在账号与安全之后插入一项
+    expect(groups[0].items.map((i) => i.label)).toEqual(['常规', '外观', '记忆', '账号与安全', '数据与统计', '用量与成本']);
+    expect(groups[0].items.map((i) => i.key)).toEqual(['general', 'appearance', 'memory', 'security', 'data', 'usage-self']);
     expect(groups[0].items.find((i) => i.key === 'usage-self')?.to).toBe('/tenant/ai-usage');
     // WS-12：管理员视角叫「用量与成本」并标注将在企业后台打开
     expect(groups[0].items.find((i) => i.key === 'usage-self')?.hint).toBe('将在企业后台打开');
@@ -125,9 +127,9 @@ describe('按角色分层（Q7-1）：成员只读可见，管理员可操作', 
     const agent = groups[2];
     expect(agent.items.map((i) => i.label)).toEqual(['子智能体', '行为与工具', '技能', '工具', 'MCP', '知识库', '沙箱环境']);
     expect(agent.items.every((i) => i.readOnly === true)).toBe(true);
-    // WS-12：成员视角仍叫「用量与成本（本人）」，不带管理员的外链标注
+    // WS-12：成员视角同样去作用域后缀（Q3-6），不带管理员的外链标注
     const usage = groups[0].items.find((i) => i.key === 'usage-self');
-    expect(usage?.label).toBe('用量与成本（本人）');
+    expect(usage?.label).toBe('用量与成本');
     expect(usage?.hint).toBeUndefined();
   });
 

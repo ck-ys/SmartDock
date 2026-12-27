@@ -1,6 +1,6 @@
 # 路线图
 
-> 最后更新：2026-12-27
+> 最后更新：2026-12-28
 >
 > **这不是承诺书。** 「在讨论」一档随时可能被否掉；只有「已完成」是既成事实。
 > 想知道每个关键口径**为什么**定成现在这样，看 [设计取舍](design-decisions.md)。
@@ -32,6 +32,7 @@
 
 | 批次 | 内容 |
 |---|---|
+| 智能体工作台对齐 ZCode（2026-12-27 拍板 / 2026-12-28 落地） | 拍板页 `.workshop/plans/20261227-agent-vs-zcode-board.html` v1.2.3 Q1–Q10 全按推荐：首页卡片 / 输入区问法统一、六处一致性、能力中心概览、自动化去 demo + 间隔调度、会话删除 + 归档管理、Cmd/Ctrl+K 命令面板、消息编辑回退 + 会话分享、过程行按 ZCode 重构、工作区 6 条 P1 + 壳层；后端会话域四份 20261227 迁移（share 表 / superseded_at / archived_at + last_read_at / automation 间隔两列与约束放宽，baseline 与 deploy 副本同步）；7 份审查报告（data-boundary / contract / consistency / regression / live-verification / glm54 / detail-ui）全部到达并逐条回修（P0 1 / P1 12 / P2 65；3 条登记待答、3 条证据缺口登记在总计划 §14.2）；对比页 `.workshop/plans/20261227-agent-vs-zcode-compare.html`（gate 24/24，12 段 GIF + 静态页）；已提交并推送；Gitee PR 与合并记录见仓库合并历史 |
 | 企业后台与工作台 46 处界面缺陷清零（2026-12-27）| 拍板页 `.workshop/plans/20261227-ui-defect-audit-board.html` v1.1（Q1–Q8 全按推荐，46 条：P1 8 / P2 21 / P3 17；O1–O7：不补默认密码横幅、不部署 12、不清探针会话、消息模板只改文字、真机截图 + 前后对比 + GIF）：工作台设置空态按钮与知识库取消、成员首页「从这里开始」三件事、后台新增模型折叠重排、危险确认默认焦点取消与红字红边（含直接 `ElMessageBox.confirm` 全局加固）、系统 14 页删除确认写名称、手机 390 五处、桌面 1440 十处（含 OSS 操作列遮挡/页签地址同步）、数据源显示名「业务事件」、市场版本读最新已发布更新日志、菜单 3 项改名 + 12 项图标（49 个可见 C 页 49 个不同图标）、标签页标题跟随页面、不存在地址 404、更新日志 v1.16.2；多审 6 线 + OCR delegation 回修完毕；门禁：`build:prod` 0 类型错、前端全量 392 文件 389 过（3 个 CRLF 环境基线文件 6 条红）、后端 local 1132/0/0、dev 162/0/0、p0probe 174（49 条已知红与基线一致）、打包 exit 0、`check:components` 79/79、对比页 gate PASS（37 PNG + 6 GIF）；**已合并 master（Gitee PR !58，合并提交 `795ee04d`）**；**未部署 12**（O7）。 |
 | 演示模式（专用演示账号 + 系统设置开关，2026-12-25） | ✅ 已落地并部署 12（开关默认关）：登录按钮下方浅色横条「演示环境 · 不用注册 ｜ 进入演示 →」（先勾协议，密码不外露、配置接口不吐密码）；开关放「系统 → 系统设置」落点页卡片拨动即生效不重启；顶部细条右端「退出演示」；改密码/资料/邮箱/第三方绑定/找回密码 5 路口锁死，管理员后台重置放行且不打强制改密死锁标记；菜单收窄为工作台「专家」与后台「画像与分析/任务中心/AI 助手」；每天 04:00 自动复原演示账号自身数据，专属额度 30 回合 + 10 次搜索。OCR delegation（43/43）+ 3 席多审的 F1–F9 高优先级问题已全部红绿回修（含复原口径对齐 PurgeService 全个人数据清理、15 人并发不互踢、同名非演示账号不误伤、部署页居中布局恢复），重部 12 验收开关保持默认关，已合并 master（Gitee PR !56，合并提交 `4acef5eb`）（拍板页 `.workshop/plans/20261225-demo-entry-board.html`，审查与回修报告 `.workshop/plans/20261225-demo-mode-review-summary.md`） |
 | 智能体工作台主题命名与状态条修复（2026-12-27）| 外观 5 张主题卡从内部方案编号改为产品名：经典浅色（默认）/ 经典深色 / 清爽灰蓝 / 纸墨暖白 / 冷白极简；主题值与本机键 `app-ws-theme` 不变，说明文案同步去内部叙述；展开态「已处理」状态条移除 `position: sticky`，修复回合滚出视口时浮在顶部盖住追问的问题，补源码守卫；红绿闭环 2 处撤回连跑两次必红→还原绿；前端全量 vitest 367 文件 / 4361 条通过、`build:prod` 0 类型错误（入口 `index-VTfYVCaj.js`）、`check:agents` 通过；12 真机前后探针 labelsOk / stickyOk 均为 true；对比页 `.workshop/plans/20261227-theme-names-tstat-compare.html`、人话日志 `.workshop/logs/20261227-theme-names-tstat.md`、证据 `.workshop/evidence/20261227-theme-names-tstat/`；已合并 master（Gitee PR !54，合并提交 `2e262c9c`），只换 12 前端 dist（备份 `dist.bak-20261227-theme-names-tstat` 保留），后端 jar 与正式库未动 |

@@ -69,7 +69,7 @@ describe('TurnBlock 过程行时间线守卫', () => {
     expect(singleDet![1]).toContain('overflow-y: auto;');
   });
 
-  it('Q5-1 失败自动展开：watch 时间线/phase/步骤状态触发并真的调用 autoOpenFailures，失败组与失败单步都默认打开并标红「N 步失败」', () => {
+  it('Q5-1 / Q9-25 失败自动展开：watch 时间线/phase/步骤状态触发并真的调用 autoOpenFailures，失败组与失败单步都默认打开，失败计入统计；视口外不抢滚动', () => {
     expect(src).toContain('function autoOpenFailures()');
     expect(src).toContain("it.kind === 'group' && it.steps.some((st) => st.status === 'err')");
     expect(src).toMatch(/it\.kind === 'single' && it\.step\.status === 'err'[\s\S]{0,160}s\.set\(it\.step\.id, true\)/);
@@ -77,8 +77,11 @@ describe('TurnBlock 过程行时间线守卫', () => {
     expect(src).toMatch(
       /watch\(\s*\[timeline,\s*\(\) => props\.turn\.phase,\s*\(\) => props\.turn\.steps\.map\(\(s\) => s\.status\)\.join\(','\)\],\s*\(\) => \{\s*nextTick\(autoOpenFailures\);\s*\},\s*\{ immediate: true \}\s*\)/
     );
-    expect(src).toContain('class="prow-fail"');
-    expect(src).toContain('{{ groupFailCount(it.steps) }} 步失败');
+    // Q9-05：旧「N 步失败」pill 下线，失败数进统计文案「其中失败 M」
+    expect(src).not.toContain('class="prow-fail"');
+    expect(read('turnStats.ts')).toContain('其中失败');
+    // Q9-25：滚动/闪烁前先判失败行是否在视口内，用户上滚时不抢视口
+    expect(src).toMatch(/getBoundingClientRect\(\)[\s\S]{0,260}inView/);
   });
 
   it('Q6-1 运行中当前步骤：扫光类 + 去「已」；单步文件行运行中也走扫光；底部工作中保留', () => {
@@ -94,7 +97,10 @@ describe('TurnBlock 过程行时间线守卫', () => {
     expect(fileRow).toMatch(/v-else-if="it\.step\.status === 'run'"[\s\S]{0,120}prow-main[\s\S]{0,80}runningStepText\(it\.step\)/);
     expect(src).toMatch(/<IconSpan v-if="isStepRunning\(it\.step\)" name="loader-circle"/);
     expect(src).toContain('v-if="isStepRunning(it.step) && it.step.progress"');
-    expect(src).toMatch(/function groupPausedStep\(it: \{ steps: AssistantStep\[\] \}\): AssistantStep \| undefined \{\s*return live\.value \? undefined : it\.steps\.find\(\(s\) => s\.status === 'run'\);/);
+    // Q9-03/15：暂停态（停止/等待确认/历史）残留 run 步骤显示中性当前步骤 + 状态词；倒序取最新并行步骤
+    expect(src).toMatch(/function groupPausedStep\(it: \{ steps: AssistantStep\[\]; gid: string \}\): AssistantStep \| undefined \{[\s\S]{0,160}\[\.\.\.it\.steps\]\.reverse\(\)\.find\(\(s\) => s\.status === 'run'\)/);
+    expect(src).toContain('pausedStepWord(it.step)');
+    expect(src).toContain('已停止');
   });
 
   it('多审 P2-1/P2-3/P2-6/P2-4 接线守卫：组键无下标、全失败纯文件组不空 chips、子智能体不算可折叠、卡片带 data-step-id', () => {
@@ -134,16 +140,109 @@ describe('TurnBlock 过程行时间线守卫', () => {
     expect(src).toMatch(/\.prow-chev \{[\s\S]{0,140}color: var\(--color-foreground-subtlest, var\(--dcs-text-placeholder\)\);/);
   });
 
-  it('单步/明细字样：已读取/已写入/已编辑/已执行/已查阅/已搜索/已修改 与 已执行 1 命令', () => {
+  it('Q9-01 单步/明细字样：六种动词仍在；单步不再只剩「已执行 1 命令」，保留目标；子步骤状态感知动词', () => {
     for (const w of ["'已读取'", "'已写入'", "'已编辑'", "'已搜索'", "'已执行'", "'已查阅'", "'已修改'"]) {
       expect(timeline).toContain(w);
     }
-    expect(timeline).toContain("'已执行 1 命令'");
-    expect(timeline).toContain("'已查阅 1 项'");
-    expect(timeline).toContain("'已修改 1 文件'");
+    expect(timeline).not.toContain("'已执行 1 命令'");
+    expect(timeline).not.toContain("'已查阅 1 项'");
+    expect(timeline).not.toContain("'已修改 1 文件'");
+    expect(timeline).toContain('`${verb} ${target}`');
+    expect(timeline).toContain('return runningVerbOf(step);');
+    expect(timeline).toContain('export function thinkLatestLine(text: string): string');
+    expect(timeline).toContain('lines[lines.length - 1]');
     expect(timeline).toContain("return '修改';");
     expect(timeline).toContain("return '写入';");
     expect(timeline).toContain("return '读取';");
+  });
+
+  it('Q9 过程行接线守卫：思考并组 / 组关闭 / 运行中可展开 / 完整结果与行内 diff / 复制结果不带问题 / 状态词 / 投票持久化 / 无障碍', () => {
+    // Q9-04：组内条目容器 items + 思考/工具并组
+    expect(timeline).toContain('items: TlGroupEntry[]');
+    expect(timeline).toContain('while (j < sorted.length && isMergeable(sorted[j]))');
+    expect(timeline).toContain("entries.push({ kind: 'think', seg: it.seg })");
+    expect(src).toContain('v-for="entry in it.items"');
+    expect(src).toContain('class="kid kthink"');
+    // Q9-17 / Q9-02：运行中可展开；完整参数不截 8 个；完整结果/错误不截 300；写文件正文不再换成占位文字
+    expect(src).not.toMatch(/function canOpenStep\(s: AssistantStep\): boolean \{\s*return isTerminal\.value/);
+    expect(src).toContain("return !!(s.resultFull || s.argsText) || s.status === 'run' || s.status === 'stopped' || s.status === 'denied';");
+    expect(read('toolJson.ts')).not.toContain('.slice(0, 8)');
+    expect(src).not.toContain('slice(0, 300)');
+    expect(src).not.toContain('字（正文在文件里');
+    expect(src).toContain('class="sd-t sd-full"');
+    expect(src).toContain('复制结果');
+    expect(src).toContain('复制输出');
+    expect(src).toContain('查看调用详情');
+    expect(src).toContain('class="kdiff-card"');
+    expect(src).toContain('buildInlineDiff');
+    expect(src).toContain('execOutputOf');
+    expect(read('useAssistant.ts')).toContain('const cap = 64_000;');
+    expect(read('useAssistant.ts')).toContain('200_000');
+    // Q9-10：复制回答不拿用户问题冒充
+    expect(src).not.toContain('props.turn.bufText || props.turn.question');
+    expect(src).toContain("pushToast('这轮还没有可复制的回答', 'info')");
+    // Q9-09：投票本地持久化 + 同向撤销 + 失败回滚 + aria-pressed
+    expect(src).toContain("readVote(voteStore(), voteKey.value)");
+    expect(src).toContain("writeVote(voteStore(), voteKey.value, rating)");
+    expect(src).toContain('toggleVote(voted.value, rating)');
+    expect(src).toContain('voted.value = prev;');
+    expect(src).toContain(':aria-pressed="voted === \'UP\'"');
+    expect(src).toContain(':aria-pressed="voted === \'DOWN\'"');
+    expect(src).toContain('@click="onDownClick"');
+    // Q9-12：等回答不写「工作中」不计时
+    expect(src).toContain("return '等你回答';");
+    expect(src).toContain('if (awaitingAsk.value)');
+    // Q9-14 / Q9-18：收起只显最新一行；展开流式贴底跟随
+    expect(src).toContain('thinkLatestLine(it.seg.text)');
+    expect(src).not.toContain('tkLiveEl');
+    expect(src).toContain('const tkbFollowing = ref(true);');
+    expect(src).toContain(':aria-expanded="segIsOpen(it.seg)"');
+    // Q9-16：子步骤键盘可达 + aria
+    expect(src).toContain('role="button"');
+    expect(src).toContain(':aria-expanded="canOpenStep(entry.step) ? openSteps.has(entry.step.id) : undefined"');
+    expect(src).toContain('@keydown.enter.prevent="onKidClick(entry.step)"');
+    expect(src).toContain('@keydown.space.prevent="onKidClick(entry.step)"');
+    // Q9-20：组关闭按结构 + 倒序取最新运行 + 失败计入统计
+    expect(src).toContain('function isGroupClosed(it: { gid: string }): boolean');
+    expect(src).toContain('const last = list[list.length - 1];');
+    expect(src).toContain('[...it.steps].reverse().find((s) => s.status === \'run\')');
+    // Q9-21：开合后通知重算轨 + 尊重 reduced-motion
+    expect(src).toContain("window.dispatchEvent(new CustomEvent('smartdock-layout-change'))");
+    const flow = read('MsgFlow.vue');
+    expect(flow).toContain("window.addEventListener('smartdock-layout-change', onFlowLayoutChange)");
+    expect(flow).toContain("window.removeEventListener('smartdock-layout-change', onFlowLayoutChange)");
+    expect(src).not.toContain('dcs-layout-change');
+    expect(flow).not.toContain('dcs-layout-change');
+    expect(flow).toContain("prefers-reduced-motion: reduce");
+    expect(flow).toContain('behavior: scrollBehavior()');
+    expect(flow).not.toContain('railW.value >= 864');
+    expect(flow).toContain('railW.value >= 800');
+    // Q9-22：确认/取消补跑轮不进导航轨、不画用户气泡
+    expect(flow).toContain('const railTurns = computed(() => props.state.turns.filter((t) => !t.confirmResume));');
+    expect(flow).toContain('v-if="!turn.confirmResume" class="mrow-me"');
+    expect(read('useAssistant.ts')).toContain('confirmResume: true');
+    // Q9-19 / Q9-13：自然日时间 + 模型切换分隔线
+    expect(flow).toContain('return formatTurnTime(ts);');
+    expect(flow).not.toContain('`今天 ${hh}:${mm}`');
+    expect(flow).toContain('function showModelMark(ti: number): boolean');
+    expect(flow).toContain('class="model-mark"');
+    expect(read('useAssistant.ts')).toContain('function parseHistoryTime');
+    expect(read('useAssistant.ts')).toContain('cur.model = m.model');
+    // Q9-08 / Q9-23 / Q9-24：子智能体全宿主生效、完成态不重复文字、取消/丢失符号区分、MCP 中文动作名
+    expect(src).toContain("s.name === 'todo_write' || s.name === 'dispatch_subagent'");
+    const row = read('subagent/SubagentSummaryRow.vue');
+    expect(row).toContain("case 'cancelled':");
+    expect(row).toContain("return 'square';");
+    expect(row).toContain("case 'lost':");
+    expect(row).toContain("return 'warn';");
+    expect(row).toContain('run.value.status === \'completed\' ? \'\' : statusLabel(run.value.status)');
+    expect(read('McpTrace.vue')).toContain('mcpActionLabel(props.step.name, props.step.verb)');
+    expect(read('McpTrace.vue')).toContain('等待结果…');
+    expect(read('McpTrace.vue')).toContain('复制结果');
+    // Q9-03：步骤状态独立 denied / stopped，tool_denied 不写 err，停止残留 run 标 stopped
+    expect(read('useAssistant.ts')).toContain("status: 'run' | 'ok' | 'err' | 'denied' | 'stopped'");
+    expect(read('useAssistant.ts')).toContain("ds.status = 'denied'");
+    expect(read('useAssistant.ts')).toContain("s.status = 'stopped'");
   });
 
   it('MsgFlow 跳步骤走 dcs-expand-row，并把 .prow/.kid 加入定位高亮', () => {

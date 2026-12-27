@@ -501,10 +501,12 @@ export function skillStatusView(
   return { text: '已启用', cls: 'is-ok' };
 }
 
-/** 行内版本号展示：去空白与多余的前导 v/V，非空统一成 vX（空串 = 不显示） */
+/** 行内版本号展示：去空白与多余的前导 v/V，非空统一成 vX（空串 = 不显示）；内置哈希 / builtin 标记不外露 */
 export function skillVersionTag(raw: unknown): string {
-  const v = str(raw).replace(/^[vV]/, '');
-  return v ? `v${v}` : '';
+  const text = str(raw);
+  const v = text.replace(/^[vV]/, '');
+  if (!v || /sha256/i.test(v) || /^builtin$/i.test(v) || /^[0-9a-f]{16,}$/i.test(v)) return '';
+  return `v${v}`;
 }
 
 /** 开关关掉时名字旁加「停用」小标签：仅已安装且当前停用的行（读现有 installed / enabled 字段，不新增数据） */

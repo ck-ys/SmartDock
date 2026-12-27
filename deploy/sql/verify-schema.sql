@@ -40,6 +40,7 @@ WITH expected(t) AS (VALUES
   ('public.assistant_compaction'),
   ('public.assistant_config'),
   ('public.assistant_conversation'),
+  ('public.assistant_conversation_share'),
   ('public.assistant_conversion_setting'),
   ('public.assistant_conversion_task'),
   ('public.assistant_conversion_worker'),

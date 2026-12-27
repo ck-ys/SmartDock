@@ -3,6 +3,7 @@ import {
   composeSendTextWithQuotes,
   formatFileQuote,
   removeFileQuoteAt,
+  splitLeadingFileQuotes,
   upsertFileQuote
 } from './fileQuote';
 
@@ -61,5 +62,51 @@ describe('fileQuote 引用格式与发送拼接', () => {
     ];
     expect(removeFileQuoteAt(list, 0)).toEqual([{ path: 'b.md', version: 2 }]);
     expect(removeFileQuoteAt(list, 5)).toBe(list);
+  });
+});
+
+/**
+ * Q8 审阅回修 D-04：进入编辑时把原消息正文前拼的引用行拆回引用条（原文原样进输入框、引用单独可删）。
+ * 只认整行就是 `引用：「文件 …」` 的前缀行；正文里零散提到「引用：」不算。
+ */
+describe('fileQuote 从已发送正文拆回引用条（编辑态载入原消息）', () => {
+  it('带版本号 / 不带版本号的引用行都拆回引用条，其余是正文', () => {
+    const raw = '引用：「文件 notes/weekly-report.md（第 3 版）」\n引用：「文件 plan.md」\n帮我改一下第 20 行';
+    expect(splitLeadingFileQuotes(raw)).toEqual({
+      quotes: [
+        { path: 'notes/weekly-report.md', version: 3 },
+        { path: 'plan.md', version: null }
+      ],
+      text: '帮我改一下第 20 行'
+    });
+  });
+
+  it('只有引用行时正文为空；compose → split 往返一致', () => {
+    const quotes = [
+      { path: 'a.md', version: 1 },
+      { path: 'b.md', version: null }
+    ];
+    const sent = composeSendTextWithQuotes('', quotes);
+    expect(splitLeadingFileQuotes(sent)).toEqual({ quotes, text: '' });
+    const sent2 = composeSendTextWithQuotes('一起看下', quotes);
+    expect(splitLeadingFileQuotes(sent2)).toEqual({ quotes, text: '一起看下' });
+  });
+
+  it('没有引用行时原样返回（空串 / 正文里零散出现「引用：」都不误拆）', () => {
+    expect(splitLeadingFileQuotes('')).toEqual({ quotes: [], text: '' });
+    expect(splitLeadingFileQuotes('普通正文')).toEqual({ quotes: [], text: '普通正文' });
+    expect(splitLeadingFileQuotes('第一行\n引用：「文件 a.md」')).toEqual({
+      quotes: [],
+      text: '第一行\n引用：「文件 a.md」'
+    });
+    expect(splitLeadingFileQuotes('引用：文件 a.md')).toEqual({ quotes: [], text: '引用：文件 a.md' });
+  });
+
+  it('正文里后续再出现引用样式行也不拆（只拆开头连续段）', () => {
+    const raw = '引用：「文件 a.md」\n正文\n引用：「文件 b.md」';
+    expect(splitLeadingFileQuotes(raw)).toEqual({
+      quotes: [{ path: 'a.md', version: null }],
+      text: '正文\n引用：「文件 b.md」'
+    });
   });
 });

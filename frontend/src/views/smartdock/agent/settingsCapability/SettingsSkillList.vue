@@ -15,7 +15,7 @@
         {{ g.title }}
         <span class="cap-group-count">{{ g.key === 'general' ? `${g.rows.length} 个` : g.rows.length }}</span>
       </h2>
-      <p v-if="g.key === 'general'" class="cap-group-desc">来自 MIT 许可的开源技能，随应用版本升级；租户不能改正文，只能停用和调最低角色。</p>
+      <p v-if="g.key === 'general'" class="cap-group-desc">来自 MIT 许可的开源技能，随应用版本升级；不能改正文，只能停用和调最低角色。</p>
       <ul class="cap-list">
         <CapabilityRow
           v-for="row in visibleRows(g)"
@@ -23,7 +23,7 @@
           :title="row.name"
           :code="row.id"
           :version="skillVersionTag(row.version)"
-          :desc="row.summary || row.description || '暂无说明'"
+          :desc="row.summary || skillDescText(row.description)"
           :meta="`来源：${row.sourceLabel || '未标注'} · 谁能用：${skillRoleText(row.minRole)}`"
           icon="sparkles"
           @open="openDetail(row)"
@@ -63,7 +63,7 @@
         </CapabilityRow>
       </ul>
       <div v-if="g.key === 'general'" class="cap-group-foot">
-        <span class="cap-group-note">只读 · 升级由应用版本带来，租户无需逐个安装</span>
+        <span class="cap-group-note">只读 · 升级由应用版本带来，无需逐个安装</span>
         <button
           v-if="g.rows.length > GENERAL_PREVIEW_COUNT"
           type="button"
@@ -96,7 +96,7 @@
             <dt>可用性</dt>
             <dd>{{ detail.available ? '当前可用' : `暂不可用：${detail.disabledReason || '需开启依赖的业务模块'}` }}</dd>
           </div>
-          <div><dt>一句话说明</dt><dd>{{ detail.summary || detail.description || '暂无说明' }}</dd></div>
+          <div><dt>一句话说明</dt><dd>{{ detail.summary || skillDescText(detail.description) }}</dd></div>
         </dl>
         <div class="cap-detail-block">
           <h3>技能正文</h3>
@@ -234,6 +234,7 @@ import { useRoute } from 'vue-router';
 import { getAssistantSkillDetailView, saveAssistantSkillAdmin } from '@/api/smartdock/assistant';
 import { importAssistantSkillLibrary, toggleAssistantSkillLibrary } from '@/api/smartdock/assistant/skillLibrary';
 import { normalizeSkillDetail } from '../availability';
+import { skillDesc } from '../prefill';
 import CapabilityRow from './CapabilityRow.vue';
 import CapabilityTag from './CapabilityTag.vue';
 import CapabilityDetailDrawer from './CapabilityDetailDrawer.vue';
@@ -293,6 +294,14 @@ const optimisticBusy = reactive<Record<string, boolean>>({});
 function displayEnabled(row: SkillListRow): boolean {
   if (Object.prototype.hasOwnProperty.call(rowOverrides, row.key)) return rowOverrides[row.key];
   return row.enabled;
+}
+
+/** DSFlash D-13：内置技能说明是英文 SKILL.md 原文时，界面给中文兜底（数据本身不改，保存仍回传原文） */
+function skillDescText(desc?: string): string {
+  const d = skillDesc((desc || '').trim());
+  // M1：技能描述原文「用户说「…」时，…」只留能力描述，触发词前缀不进界面（与首页技能卡同一口径）
+  if (!d) return '暂无说明';
+  return /use this skill/i.test(d) || !/[\u3400-\u9fff]/.test(d) ? '让助手按这个技能帮你做' : d;
 }
 
 async function onToggle(row: SkillListRow, v: boolean | string | number) {

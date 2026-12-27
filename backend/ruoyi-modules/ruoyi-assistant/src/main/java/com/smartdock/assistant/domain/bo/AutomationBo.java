@@ -5,8 +5,9 @@ import lombok.Data;
 /**
  * 新建/编辑自动化的提交体（2026-11-05 自动化批）。
  *
- * <p>日程只收「每天/每周几 + HH:mm」，不收 cron（题4 乙）。校验在 service 层做，
- * 以便返回中文错误而不是框架校验消息。</p>
+ * <p>日程支持每天/每周几 + HH:mm，以及 Q5（2026-12-27 对齐 ZCode）新增的间隔类型
+ * MINUTE / HOUR / DAY / WEEK / MONTH / YEAR（配 scheduleInterval 1–200），不收 cron。
+ * 校验在 service 层做，以便返回中文错误而不是框架校验消息。</p>
  */
 @Data
 public class AutomationBo {
@@ -16,8 +17,11 @@ public class AutomationBo {
     /** 一句话任务：模型到点自己挑技能/只读工具（题1 乙） */
     private String prompt;
 
-    /** DAILY / WEEKLY */
+    /** DAILY / WEEKLY；Q5（2026-12-27 对齐 ZCode）间隔类型 MINUTE / HOUR / DAY / WEEK / MONTH / YEAR */
     private String scheduleType;
+
+    /** Q5 间隔（1–200，仅间隔类型必填） */
+    private Integer scheduleInterval;
 
     /** HH:mm */
     private String scheduleTime;

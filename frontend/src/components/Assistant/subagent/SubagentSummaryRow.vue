@@ -11,16 +11,16 @@
     @keydown.enter.prevent="onActivate"
     @keydown.space.prevent="onActivate"
   >
-    <span class="sr-av" aria-hidden="true">
-      <span class="sr-av-t">{{ initial }}</span>
-      <span class="sr-dot" :class="'is-' + dotKind">
-        <IconSpan v-if="dotKind === 'done'" name="check" :size="8" />
+    <span class="sr-av">
+      <span class="sr-av-t" aria-hidden="true">{{ initial }}</span>
+      <span class="sr-dot" :class="'is-' + dotKind" role="img" :aria-label="ariaStatus">
+        <IconSpan v-if="dotSymbol" :name="dotSymbol" :size="8" />
       </span>
     </span>
     <span class="sr-name">{{ displayName }}</span>
     <span class="sr-sum">{{ summary }}</span>
     <span v-if="elapsedText" class="sr-elapsed">{{ elapsedText }}</span>
-    <span class="sr-status">{{ statusText }}</span>
+    <span v-if="statusText" class="sr-status">{{ statusText }}</span>
   </div>
 </template>
 
@@ -86,7 +86,8 @@ const clickable = computed(() => !!props.runId);
 
 const summary = computed(() => {
   if (run.value) {
-    return runSummaryText(run.value) || statusLabel(run.value.status);
+    // Q9-08：有 run 时用最新子步骤（latestAction）或结果/任务；空摘要不再回退状态词（否则「运行中」重复两遍）
+    return runSummaryText(run.value);
   }
   const task = (props.task || '').replace(/\s+/g, ' ').trim();
   if (task) return task;
@@ -107,16 +108,52 @@ const dotKind = computed(() => {
   return 'off';
 });
 
-const statusText = computed(() => {
+/** Q9-23：图标区用不同符号区分结局（完成✓ / 已取消□ / 已丢失⚠），不只靠圆点颜色 */
+const dotSymbol = computed(() => {
   if (run.value) {
-    return statusLabel(run.value.status);
+    switch (run.value.status) {
+      case 'completed':
+        return 'check';
+      case 'cancelled':
+        return 'square';
+      case 'lost':
+        return 'warn';
+      default:
+        return '';
+    }
   }
+  const s = props.result?.status;
+  if (s === 'DONE') return 'check';
+  if (props.stepStatus === 'stopped' || props.stepStatus === 'denied') return 'square';
+  return '';
+});
+
+const ariaStatus = computed(() => {
+  if (run.value) return statusLabel(run.value.status);
   if (props.stepStatus === 'run') return '运行中';
+  if (props.stepStatus === 'stopped') return '已取消';
+  if (props.stepStatus === 'denied') return '已拒绝';
   const s = props.result?.status;
   if (s === 'STARTED') return '运行中';
   if (s === 'REJECTED') return '已拒绝';
   if (s === 'ERROR') return '失败';
   if (s === 'DONE') return '已完成';
+  return '详情不可用';
+});
+
+const statusText = computed(() => {
+  // Q9-23：完成态绿勾已经说明结果，不再在勾旁重复写「已完成」
+  if (run.value) {
+    return run.value.status === 'completed' ? '' : statusLabel(run.value.status);
+  }
+  if (props.stepStatus === 'run') return '运行中';
+  if (props.stepStatus === 'stopped') return '已取消';
+  if (props.stepStatus === 'denied') return '已拒绝';
+  const s = props.result?.status;
+  if (s === 'STARTED') return '运行中';
+  if (s === 'REJECTED') return '已拒绝';
+  if (s === 'ERROR') return '失败';
+  if (s === 'DONE') return '';
   return '详情不可用';
 });
 
@@ -127,7 +164,7 @@ const elapsedText = computed(() => {
   return formatElapsed(runElapsedMs(run.value, now.value));
 });
 
-const fullTitle = computed(() => `${displayName.value} · ${statusText.value}${summary.value ? ' · ' + summary.value : ''}`);
+const fullTitle = computed(() => `${displayName.value} · ${ariaStatus.value}${summary.value ? ' · ' + summary.value : ''}`);
 
 function onActivate() {
   if (props.runId) {

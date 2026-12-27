@@ -54,10 +54,11 @@ public interface AutomationMapper extends BaseMapper<Automation> {
     @Select("SELECT pg_advisory_xact_lock(hashtextextended(#{tenantId} || ':automation:' || #{userId}, 0))")
     String lockUserSlot(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
-    @Insert("INSERT INTO automation (id, tenant_id, user_id, title, prompt, schedule_type, schedule_time,"
+    @Insert("INSERT INTO automation (id, tenant_id, user_id, title, prompt, schedule_type, schedule_interval, schedule_anchor_date, schedule_time,"
         + " weekdays, mcp_servers, time_zone, enabled, builtin, consecutive_failures, next_run_at,"
         + " budget_weekly_credits, budget_per_run_credits, approver_user_id, create_by, create_time, del_flag)"
-        + " VALUES (#{a.id}, #{a.tenantId}, #{a.userId}, #{a.title}, #{a.prompt}, #{a.scheduleType},"
+        + " VALUES (#{a.id}, #{a.tenantId}, #{a.userId}, #{a.title}, #{a.prompt}, #{a.scheduleType}, #{a.scheduleInterval},"
+        + " #{a.scheduleAnchorDate},"
         + " #{a.scheduleTime}, #{a.weekdays}, #{a.mcpServers}, #{a.timeZone}, #{a.enabled}, #{a.builtin}, 0,"
         + " #{a.nextRunAt}, #{a.budgetWeeklyCredits}, #{a.budgetPerRunCredits}, #{a.approverUserId},"
         + " #{a.createBy}, CURRENT_TIMESTAMP, '0')")
@@ -73,6 +74,7 @@ public interface AutomationMapper extends BaseMapper<Automation> {
 
     /** 编辑（仅本人自建项；builtin 不可编辑） */
     @Update("UPDATE automation SET title=#{a.title}, prompt=#{a.prompt}, schedule_type=#{a.scheduleType},"
+        + " schedule_interval=#{a.scheduleInterval}, schedule_anchor_date=#{a.scheduleAnchorDate},"
         + " schedule_time=#{a.scheduleTime}, weekdays=#{a.weekdays}, mcp_servers=#{a.mcpServers},"
         + " enabled=#{a.enabled},"
         + " budget_weekly_credits=#{a.budgetWeeklyCredits}, budget_per_run_credits=#{a.budgetPerRunCredits},"
@@ -215,4 +217,16 @@ public interface AutomationMapper extends BaseMapper<Automation> {
     @Update("UPDATE automation SET enabled='0', next_run_at=NULL, update_time=CURRENT_TIMESTAMP"
         + " WHERE id=#{id} AND tenant_id=#{tenantId} AND builtin='0'")
     int disable(@Param("tenantId") String tenantId, @Param("id") Long id);
+
+    /** 每日工作摘要（Q5）：某租户 [from, to) 内计划运行的自建启用项条数 */
+    @Select("SELECT count(1) FROM automation WHERE tenant_id=#{tenantId} AND del_flag='0'"
+        + " AND builtin='0' AND enabled='1' AND next_run_at >= #{from} AND next_run_at < #{to}")
+    long countOwnScheduledBetween(@Param("tenantId") String tenantId,
+                                  @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    /** 内置「每日工作摘要」存量行文案回写（Q5：旧任务摘要文案 → 平台通用文案，仅在文案不一致时调） */
+    @Update("UPDATE automation SET title=#{title}, prompt=#{prompt}, update_time=CURRENT_TIMESTAMP"
+        + " WHERE tenant_id=#{tenantId} AND builtin='1' AND del_flag='0'")
+    int updateBuiltinCopy(@Param("tenantId") String tenantId,
+                          @Param("title") String title, @Param("prompt") String prompt);
 }

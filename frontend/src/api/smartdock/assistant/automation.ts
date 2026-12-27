@@ -4,11 +4,19 @@
  */
 import request, { download } from '@/utils/request';
 
+/** 调度类型（Q5 2026-12-27 对齐 ZCode）：每天 / 每周 + 每 N 分钟 / 小时 / 天 / 周 / 月 / 年 */
+export type AutomationScheduleType = 'DAILY' | 'WEEKLY' | 'MINUTE' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | 'YEAR';
+
+/** 间隔单位类型（必带 scheduleInterval 1–200） */
+export type AutomationIntervalType = Exclude<AutomationScheduleType, 'DAILY' | 'WEEKLY'>;
+
 export interface AutomationRow {
   id: number | string;
   title: string;
   prompt: string;
-  scheduleType: 'DAILY' | 'WEEKLY' | 'BUILTIN';
+  scheduleType: AutomationScheduleType | 'BUILTIN';
+  /** Q5：「每 N」的 N（仅间隔类型有值） */
+  scheduleInterval?: number | null;
   scheduleTime: string | null;
   weekdays: string | null;
   /** 只读外部服务白名单（逗号分隔 serverName）；空=不挂 */
@@ -69,9 +77,11 @@ export interface AutomationRunRow {
 export interface AutomationPayload {
   title: string;
   prompt: string;
-  scheduleType: 'DAILY' | 'WEEKLY';
+  scheduleType: AutomationScheduleType;
   scheduleTime: string;
   weekdays?: string;
+  /** Q5：间隔（1–200，仅间隔类型必填） */
+  scheduleInterval?: number;
   /** 只读外部服务白名单（逗号分隔，后端 AutomationBo.mcpServers 同名字段） */
   mcpServers?: string;
   /** 计费批 Q8=1：每周 / 单次积分预算（null/0=不限）与超预算审批人 */
@@ -100,7 +110,7 @@ export interface AutomationTemplateItem {
 
 const BASE = '/assistant/automations';
 
-/** 定时任务模板列表（含模块可用性）；旧后端没有此端点时由页面回退静态目录，不弹全局错误通知 */
+/** 定时任务模板列表（平台通用四项）；页面当前走静态目录，接口保留供后续切换 */
 export function listAutomationTemplates() {
   return request<AutomationTemplateItem[]>({
     url: `${BASE}/templates`,
@@ -117,7 +127,17 @@ export function getAutomation(id: number | string) {
   return request({ url: `${BASE}/${id}`, method: 'get' });
 }
 
-export function previewSchedule(params: { scheduleType: string; scheduleTime: string; weekdays?: string }) {
+/**
+ * 未来 5 次预览（不落库）。Q5：间隔类型带 scheduleInterval；编辑页带 id——
+ * 调度没改时后端沿用它原来的节奏锚点日，预览与保存后一致。
+ */
+export function previewSchedule(params: {
+  scheduleType: string;
+  scheduleTime: string;
+  weekdays?: string;
+  scheduleInterval?: number;
+  id?: number | string;
+}) {
   return request({ url: `${BASE}/preview`, method: 'get', params });
 }
 

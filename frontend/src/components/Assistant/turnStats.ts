@@ -1,11 +1,14 @@
 /**
- * 过程行统计文案（Q6-B 拍板；2026-12-20 过程行 Q6-1/Q7-1 沿用）：已查阅 N 项，已执行 N 命令，已修改 N 文件。
+ * 过程行统计文案（Q6-B 拍板；2026-12-20 过程行 Q6-1/Q7-1 沿用；2026-12-27 Q9-05 修订）：
+ * 已查阅 N 项，已执行 N 命令，已修改 N 文件，其中失败 M。
  * 进行中（running=true）去掉「已」字。
  *
  * 数据只来自回合真实的 steps：
- * - 查阅 / 执行：按 trace.ts 的类别（read / exec）计数；
+ * - 查阅 / 执行：按 trace.ts 的类别（read / exec）计数（Q9-05：失败调用也计入总数）；
  * - 修改：只数真的落到文件上的路径（write_file / edit_file / doc_toolbox 的结果或入参 path），
- *   同一路径一轮写多次只算 1 个文件；发催办、存记忆这类非文件写操作不冒充「文件」。
+ *   同一路径一轮写多次只算 1 个文件；发催办、存记忆这类非文件写操作不冒充「文件」；
+ *   只认真正落盘的步骤：已拒绝 / 已停止 / 失败不算修改（也不叫失败）；运行中的写文件仍计入当前进度；
+ * - 失败：status==='err' 的步数单独在「其中失败 M」列（拒绝 / 已停止不叫失败）。
  * 没有任何数据时 hasData=false，界面不渲染统计行。
  */
 import { toolCategory } from './trace';
@@ -21,6 +24,7 @@ export interface TurnStats {
   read: number;
   exec: number;
   edit: number;
+  fail: number;
   hasData: boolean;
   hasEdit: boolean;
 }
@@ -80,9 +84,10 @@ export function buildTurnStats(steps: StepLike[] | null | undefined): TurnStats 
   const list = steps ?? [];
   let read = 0;
   let exec = 0;
+  let fail = 0;
   for (const s of list) {
     if (s.status === 'err') {
-      continue;
+      fail += 1;
     }
     if (s.name === 'doc_toolbox' && isDocToolboxReadAction(s)) {
       read += 1;
@@ -100,7 +105,14 @@ export function buildTurnStats(steps: StepLike[] | null | undefined): TurnStats 
     paths.add(f.path);
   }
   for (const s of list) {
-    if (!s.name || !FILE_TOOLS.has(s.name) || s.status === 'err') {
+    // 已拒绝 / 已停止 / 失败不算修改（同 turnFiles.collectTurnFiles 口径）；运行中的写文件仍计入当前进度
+    if (
+      !s.name ||
+      !FILE_TOOLS.has(s.name) ||
+      s.status === 'err' ||
+      s.status === 'denied' ||
+      s.status === 'stopped'
+    ) {
       continue;
     }
     if (!isTurnFileWriteStep(s)) {
@@ -112,11 +124,19 @@ export function buildTurnStats(steps: StepLike[] | null | undefined): TurnStats 
     }
   }
   const edit = paths.size;
-  return { read, exec, edit, hasData: read > 0 || exec > 0 || edit > 0, hasEdit: edit > 0 };
+  return {
+    read,
+    exec,
+    edit,
+    fail,
+    hasData: read > 0 || exec > 0 || edit > 0 || fail > 0,
+    hasEdit: edit > 0
+  };
 }
 
 /** 统计行文案：只写有数的段，段间用中文逗号（与 ZCode 的「已查阅 N 项，已执行 N 命令，已修改 N 文件」同序）。
- *  Q6-1：进行中（running=true）去掉「已」字——「查阅 N 项，执行 N 命令，修改 N 文件」。 */
+ *  Q6-1：进行中（running=true）去掉「已」字——「查阅 N 项，执行 N 命令，修改 N 文件」；
+ *  Q9-05：有失败时追加「，其中失败 M」。 */
 export function formatTurnStats(stats: TurnStats, opts?: { running?: boolean }): string {
   const pre = opts?.running ? '' : '已';
   const parts: string[] = [];
@@ -128,6 +148,9 @@ export function formatTurnStats(stats: TurnStats, opts?: { running?: boolean }):
   }
   if (stats.edit > 0) {
     parts.push(`${pre}修改 ${stats.edit} 文件`);
+  }
+  if (stats.fail > 0) {
+    parts.push(`其中失败 ${stats.fail}`);
   }
   return parts.join('，');
 }

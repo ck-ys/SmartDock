@@ -99,11 +99,11 @@ class AssistantConversationActiveScopeTest {
     void allScopesKeepMemberOwnConversations() {
         AssistantConversation row = memberRow();
         List<AssistantConversation> rows = List.of(row);
-        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", null)).thenReturn(rows);
-        when(query.countConversations(TA, MEMBER, "ACTIVE", null)).thenReturn(1L);
+        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", null, null, null)).thenReturn(rows);
+        when(query.countConversations(TA, MEMBER, "ACTIVE", null, null)).thenReturn(1L);
         for (String scope : new String[]{"personal", "company", "tenant"}) {
             headers(scope, TA);
-            var data = controller.conversations(1, 20, null, null);
+            var data = controller.conversations(1, 20, null, null, null, null);
             assertThat(data.getRows())
                 .as("作用域=" + scope + " 时当前成员自己的会话行必须原样返回（不能因作用域头被过滤成空）")
                 .hasSize(1)
@@ -112,9 +112,10 @@ class AssistantConversationActiveScopeTest {
             assertThat(data.getRows().get(0).getUserId()).isEqualTo(MEMBER);
             assertThat(data.getTotal()).isEqualTo(1L);
         }
-        verify(query, Mockito.times(3)).listConversations(TA, MEMBER, 20, 0, "ACTIVE", null);
+        verify(query, Mockito.times(3)).listConversations(TA, MEMBER, 20, 0, "ACTIVE", null, null, null);
         verify(query, Mockito.times(3)).markRunState(rows, TA, MEMBER);
-        verify(query, Mockito.times(3)).countConversations(TA, MEMBER, "ACTIVE", null);
+        verify(query, Mockito.times(3)).markUnread(rows, TA, MEMBER);
+        verify(query, Mockito.times(3)).countConversations(TA, MEMBER, "ACTIVE", null, null);
         Mockito.verifyNoMoreInteractions(query);
     }
 
@@ -122,7 +123,7 @@ class AssistantConversationActiveScopeTest {
     void 跨租户租户头在三种作用域下均403且不查会话() {
         for (String scope : new String[]{"personal", "company", "tenant"}) {
             headers(scope, TB);
-            assertThatThrownBy(() -> controller.conversations(1, 20, null, null))
+            assertThatThrownBy(() -> controller.conversations(1, 20, null, null, null, null))
                 .as("作用域=" + scope + " 时 X-Active-Tenant 与生效租户不一致必须 403")
                 .isInstanceOf(ServiceException.class)
                 .satisfies(e -> {
@@ -136,11 +137,11 @@ class AssistantConversationActiveScopeTest {
     @Test
     void illegalScopeAndTenantMismatchRejected() {
         headers("bad", TA);
-        assertThatThrownBy(() -> controller.conversations(1, 20, null, null))
+        assertThatThrownBy(() -> controller.conversations(1, 20, null, null, null, null))
             .isInstanceOf(ServiceException.class)
             .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
         headers("tenant", TB);
-        assertThatThrownBy(() -> controller.conversations(1, 20, null, null))
+        assertThatThrownBy(() -> controller.conversations(1, 20, null, null, null, null))
             .isInstanceOf(ServiceException.class)
             .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(403));
         verifyNoInteractions(query);
@@ -151,7 +152,7 @@ class AssistantConversationActiveScopeTest {
         when(tenantContext.resolveTenantId(null)).thenThrow(new ServiceException("disabled", 403));
         for (String scope : new String[]{"personal", "company", "tenant"}) {
             headers(scope, TA);
-            assertThatThrownBy(() -> controller.conversations(1, 20, null, null))
+            assertThatThrownBy(() -> controller.conversations(1, 20, null, null, null, null))
                 .isInstanceOf(ServiceException.class)
                 .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(403));
         }

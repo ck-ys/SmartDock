@@ -383,13 +383,14 @@
                 <div class="set-line" data-set-row="memory-enabled">
                   <div class="set-line-main">
                     <b>记住我的偏好</b>
-                    <span class="set-line-sub">关掉后：不再把记忆发给模型，也不再保存新的；已经记下的不会删除。</span>
+                    <span v-if="!memTenantEnabled" class="set-line-sub">长期记忆未开启：由管理员在后台开启后可用</span>
+                    <span v-else class="set-line-sub">关掉后：不再把记忆发给模型，也不再保存新的；已经记下的不会删除。</span>
                   </div>
                   <el-switch
                     v-model="memPrefOn"
                     size="small"
                     :loading="memPrefSaving"
-                    :disabled="!canManageMemory || memLoading"
+                    :disabled="!canManageMemory || memLoading || !memTenantEnabled"
                     :title="canManageMemory ? '' : '当前账号没有管理记忆的权限'"
                     @change="onToggleMemPref"
                   />
@@ -491,6 +492,20 @@
                   <el-button size="small" @click="openRetentionPage">查看说明</el-button>
                 </div>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 数据与统计（2026-12-27 对齐 ZCode 板 Q8）：分享管理 ============ -->
+        <section v-else-if="section === 'data'" class="set-sheet general" aria-label="数据与统计" data-set-row="settings-data">
+          <div class="gen-head">
+            <h1>数据与统计</h1>
+            <p>管理你分享出去的对话链接。</p>
+          </div>
+          <div class="gen-scroll">
+            <div class="gen-card">
+              <div class="gen-grp">分享</div>
+              <my-shares-panel />
             </div>
           </div>
         </section>
@@ -744,6 +759,7 @@ import SettingsSubagentList from './settingsCapability/SettingsSubagentList.vue'
 import SettingsBehaviorPanel from './settingsCapability/SettingsBehaviorPanel.vue';
 import KnowledgePanel from './knowledge/KnowledgePanel.vue';
 import SettingsSandboxPanel from './runtime/SettingsSandboxPanel.vue';
+import MySharesPanel from './share/MySharesPanel.vue';
 import { dropSkillDraft } from '@/views/smartdock/assistant/caps/skillDraftStash';
 import { broadcastMemoryPref, subscribeMemoryPref } from '@/views/smartdock/assistant/memory/memoryPrefSync';
 import { subscribeMemoryChanged } from '@/views/smartdock/assistant/memory/memoryChangedSync';
@@ -864,13 +880,13 @@ const canManageModels = computed(
 );
 
 /* ---------- 分节导航（设置壳内分节 + 左栏按作用域分区） ---------- */
-type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant';
 const SECTION_LABEL: Record<SettingsSectionKey, string> = {
   general: '常规',
   model: '模型设置',
   appearance: '外观',
   memory: '记忆',
   security: '账号与安全',
+  data: '数据与统计',
   tenant: '租户管理',
   deployment: '部署形态',
   subagents: '子智能体',
@@ -1262,7 +1278,7 @@ const memAutoQuota = computed(() => autoQuotaText(memAutoCalls.value, memAutoLim
 let memReq = 0;
 /** P2-08：壳内嵌入的记忆页里同一个开关保存成功时会广播，这里跟着变，两处显示一致 */
 const offMemPrefSync = subscribeMemoryPref((enabled) => {
-  memPrefOn.value = enabled;
+  memPrefOn.value = memTenantEnabled.value && enabled;
 });
 /** 2026-12-21：内嵌记忆页里改完 / 删完 / 撤销完 / 整理完会广播变更，这里把上方「长期记忆」概览条重新拉一次 */
 const offMemChangedSync = subscribeMemoryChanged(() => {
@@ -1315,9 +1331,9 @@ async function loadMemoryPanel() {
     }
     if (prefRes.status === 'fulfilled') {
       const pref = (prefRes.value as unknown as { data?: { enabled?: boolean } })?.data;
-      memPrefOn.value = pref?.enabled !== false;
+      memPrefOn.value = memTenantEnabled.value && pref?.enabled !== false;
     } else {
-      memPrefOn.value = true;
+      memPrefOn.value = memTenantEnabled.value;
     }
     if (configRes.status === 'fulfilled') {
       const cfgRaw = configRes.value as unknown as {
@@ -1441,6 +1457,7 @@ const VISIBLE_SEARCH_SECTIONS = new Set([
   'appearance',
   'memory',
   'security',
+  'data',
   'runtime',
   'subagents',
   'behavior',

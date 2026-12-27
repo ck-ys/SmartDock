@@ -1,9 +1,9 @@
 /**
- * 过程行时间线（2026-12-20 拍板 Q1–Q5/Q7）：纯函数。
+ * 过程行时间线（2026-12-20 拍板 Q1–Q5/Q7；2026-12-27 Q9 过程行重构）：纯函数。
  *
  * 一条时间线：正文段、思考段、工具步按事件 seq 升序交错；
- * 相邻普通工具 ≥2 并成一行（group），1 步单独成行（single）；
- * 遇到正文 / 思考 / 待办 / 子智能体 / 特殊工具即断开（不并组）。
+ * 连续「思考 + 普通工具」≥2 并成一行（group），组内保留原始先后顺序（items）；
+ * 遇到正文 / 待办 / 子智能体 / 特殊工具即断开（不并组）。
  * 旧数据无 seq 的排最后（稳定保序）；legacy 思考段 seq=-1 置顶。
  */
 import type { AssistantStep, TextSeg, ThinkSeg } from './useAssistant';
@@ -12,10 +12,14 @@ import { knowledgeStepSummary } from './knowledgeRefs';
 import { isDocToolboxReadAction, isTurnFileWriteStep } from './turnFiles';
 import { stepFilePath } from './turnStats';
 
+export type TlGroupEntry =
+  | { kind: 'think'; seg: ThinkSeg }
+  | { kind: 'step'; step: AssistantStep };
+
 export type TlItem =
   | { kind: 'text'; seg: TextSeg; seq: number }
   | { kind: 'think'; seg: ThinkSeg; seq: number }
-  | { kind: 'group'; gid: string; steps: AssistantStep[]; seq: number }
+  | { kind: 'group'; gid: string; steps: AssistantStep[]; items: TlGroupEntry[]; seq: number }
   | { kind: 'single'; step: AssistantStep; seq: number }
   | { kind: 'todo'; step: AssistantStep; seq: number }
   | { kind: 'subagent'; step: AssistantStep; seq: number };
@@ -24,7 +28,7 @@ export interface TimelineInput {
   textSegs?: TextSeg[] | null;
   thinkSegs?: ThinkSeg[] | null;
   steps: AssistantStep[];
-  /** agent 工作台：dispatch_subagent 渲染成摘要行（不并组、不断开两边） */
+  /** WP-E 旧入口保留兼容；Q9-08 起 dispatch_subagent 一律渲染摘要行（抽屉 / 会话页同样生效） */
   subagentMode?: boolean;
   /** 特殊工具（被挡卡 / 技能安装卡 / MCP）：单独成行且断开两边 */
   isSpecial: (s: AssistantStep) => boolean;
@@ -41,7 +45,7 @@ export function buildTimeline(input: TimelineInput): TlItem[] {
   }
   for (const step of input.steps) {
     const seq = seqOfStep(step);
-    if (input.subagentMode && step.name === 'dispatch_subagent') {
+    if (step.name === 'dispatch_subagent') {
       raw.push({ kind: 'subagent', step, seq });
     } else if (step.name === 'todo_write') {
       raw.push({ kind: 'todo', step, seq });
@@ -55,42 +59,60 @@ export function buildTimeline(input: TimelineInput): TlItem[] {
   }
   const sorted = raw.slice().sort((a, b) => a.seq - b.seq);
   const out: TlItem[] = [];
+  const isMergeable = (it: TlItem): boolean => {
+    if (it.kind === 'think') {
+      return true;
+    }
+    return it.kind === 'single' && !input.isSpecial(it.step) && it.step.name !== 'todo_write';
+  };
   for (let i = 0; i < sorted.length; ) {
     const cur = sorted[i];
-    const mergeable =
-      cur.kind === 'single' && !input.isSpecial(cur.step) && cur.step.name !== 'todo_write';
-    if (!mergeable) {
+    if (!isMergeable(cur)) {
       out.push(cur);
       i++;
       continue;
     }
-    // 收集连续普通工具（排序后相邻、中间没有正文/思考/待办/子智能体/特殊工具）
+    // 收集连续「思考或普通工具」（排序后相邻，中间没有正文 / 待办 / 子智能体 / 特殊工具）
     let j = i + 1;
-    while (j < sorted.length) {
-      const nx = sorted[j];
-      if (nx.kind !== 'single' || input.isSpecial(nx.step) || nx.step.name === 'todo_write') {
-        break;
-      }
+    while (j < sorted.length && isMergeable(sorted[j])) {
       j++;
+    }
+    const entries: TlGroupEntry[] = [];
+    const steps: AssistantStep[] = [];
+    for (let k = i; k < j; k++) {
+      const it = sorted[k];
+      if (it.kind === 'think') {
+        entries.push({ kind: 'think', seg: it.seg });
+      } else if (it.kind === 'single') {
+        entries.push({ kind: 'step', step: it.step });
+        steps.push(it.step);
+      }
     }
     const size = j - i;
     if (size === 1) {
       out.push(cur);
-    } else {
-      const steps: AssistantStep[] = [];
+    } else if (steps.length === 0) {
+      // 连续多个思考段（无工具）不并组，维持原逐段排在时间线
       for (let k = i; k < j; k++) {
-        const it = sorted[k];
-        if (it.kind === 'single') {
-          steps.push(it.step);
-        }
+        out.push(sorted[k]);
       }
+    } else {
       // 多审 P2-1：gid 不带排序下标——时间线前面插入/删除一项时组键不变，展开态与
       // autoFailOpened 记忆不会丢、DOM 不重建（同 thread 内步骤 id 唯一即可作键）
-      out.push({ kind: 'group', gid: `g:${steps[0].id}`, steps, seq: cur.seq });
+      out.push({ kind: 'group', gid: `g:${steps[0].id}`, steps, items: entries, seq: cur.seq });
     }
     i = j;
   }
   return out;
+}
+
+/** Q9-14：思考收起态只显最新一行非空摘要 */
+export function thinkLatestLine(text: string): string {
+  const lines = (text || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return lines.length ? lines[lines.length - 1] : '';
 }
 
 /** 文件类行（读取/写入/编辑）：单步文件行带文件图标 + 文件名 */
@@ -104,7 +126,7 @@ function isFileWriteStep(step: AssistantStep): boolean {
 
 /** 图标优先级（Q7-1）：有改文件 → pencil，否则有执行 → terminal，再否则 search；不用 layers */
 export function groupIconKind(steps: AssistantStep[]): 'pencil' | 'terminal' | 'search' {
-  const ok = steps.filter((s) => s.status !== 'err');
+  const ok = steps.filter((s) => s.status !== 'err' && s.status !== 'denied' && s.status !== 'stopped');
   if (ok.some((s) => isFileWriteStep(s))) {
     return 'pencil';
   }
@@ -147,8 +169,11 @@ export function groupFilePaths(steps: AssistantStep[], max = 3): { shown: string
   return { shown, rest: Math.max(0, all.length - shown.length) };
 }
 
-/** 步骤前动词（ZCode 字样）：已读取 / 已写入 / 已编辑 / 已执行 / 已查阅 / 已搜索 / 已修改 */
+/** 步骤前动词（ZCode 字样）：已完成态用「已…」；运行中 / 失败 / 已停止 / 已拒绝不冒充完成（Q9-15） */
 export function kidVerbOf(step: AssistantStep): string {
+  if (step.status === 'run' || step.status === 'err' || step.status === 'stopped' || step.status === 'denied') {
+    return runningVerbOf(step);
+  }
   if (step.name === 'read_file' || isDocToolboxReadAction(step)) {
     return '已读取';
   }
@@ -207,7 +232,8 @@ export function runningVerbOf(step: AssistantStep): string {
   return step.verb || step.name;
 }
 
-/** 单步行字样：文件行只写动词（文件名另列）；非文件行「已{类别} 1 {单位}」 */
+/** 单步行字样（Q9-01）：文件行只写动词（文件名另列）；非文件行保留目标（已执行 命令 / 已搜索 关键词），
+ *  不再只剩「已执行 1 命令」。查询知识库 / 询问保持专门口径。 */
 export function singleSummaryText(step: AssistantStep): string {
   if (isFileRowStep(step)) {
     return kidVerbOf(step);
@@ -218,17 +244,12 @@ export function singleSummaryText(step: AssistantStep): string {
   if (step.name === 'ask_user') {
     return '已询问';
   }
-  const cat = toolCategory(step.name);
-  if (cat === 'exec') {
-    return '已执行 1 命令';
+  const verb = kidVerbOf(step);
+  const target = stepTargetText(step);
+  if (target && target !== verb && target !== step.verb && target !== '调用工具') {
+    return `${verb} ${target}`;
   }
-  if (cat === 'read') {
-    return '已查阅 1 项';
-  }
-  if (cat === 'write') {
-    return '已修改 1 文件';
-  }
-  return step.verb || step.name;
+  return verb;
 }
 
 function parseArgsObj(argsText: string): Record<string, unknown> | null {
@@ -261,6 +282,13 @@ export function stepTargetText(step: AssistantStep): string {
   }
   if (step.name === 'knowledge_search' || step.name === 'web_search' || /^search_/.test(step.name)) {
     const q = pick('query', 'pattern', 'keyword');
+    if (q) {
+      return q;
+    }
+  }
+  // DSFlash D-02：grep/glob 的关键词在 pattern / glob 里，path 只是搜索目录，不能把目录当目标
+  if (/^(grep|glob)_/.test(step.name)) {
+    const q = pick('pattern', 'glob', 'query', 'keyword', 'path');
     if (q) {
       return q;
     }

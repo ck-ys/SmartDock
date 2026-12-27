@@ -727,18 +727,18 @@ export function expertPackageSourceLabel(
   return ver ? `来自专家包 · v${ver}` : '来自专家包';
 }
 
-/** 卡片副标题「分类 · 来源」里的来源文案：预置专家 / 同租户共享 / 来自专家包 · v1.0.0 */
+/** 卡片副标题「分类 · 来源」里的来源文案：预置专家 / 自建 / 来自专家包 · v1.0.0 */
 export function expertSourceLabel(e: Pick<ExpertVo, 'sourceKind' | 'builtin'> & { packageVersion?: string | null }): string {
   const pkgLabel = expertPackageSourceLabel(e);
   if (pkgLabel) return pkgLabel;
-  return isBuiltinExpert(e) ? '预置专家' : '同租户共享';
+  return isBuiltinExpert(e) ? '预置专家' : '自建';
 }
 
-/** 卡片底部状态文案（文字标识，不仅靠颜色）：已启用 · 同租户可用 / 已停用 */
+/** 卡片底部状态文案（文字标识，不仅靠颜色）：已启用 / 已停用 */
 export function expertStatusText(status: ExpertPublishStatus): string {
   switch (status) {
     case 'shared':
-      return '已启用 · 同租户可用';
+      return '已启用';
     case 'disabled':
       return '已停用';
     case 'pending':
@@ -789,10 +789,10 @@ export function expertCapabilityText(e: Pick<ExpertDetailVo, 'toolsMode' | 'tool
   return '全部工具';
 }
 
-/** 详情弹窗底部一行：示例问法 N 条 · 状态徽标 · 同租户可见 */
+/** 详情弹窗底部一行：示例问法 N 条 · 状态徽标 */
 export function expertDetailFooterText(e: Pick<ExpertDetailVo, 'quickPrompts' | 'publishStatus'>): string {
   const n = Array.isArray(e.quickPrompts) ? e.quickPrompts.filter(Boolean).length : 0;
-  return `示例问法：${n} 条 · ${expertBadgeText(e.publishStatus)} · 同租户可见`;
+  return `示例问法：${n} 条 · ${expertBadgeText(e.publishStatus)}`;
 }
 
 /** 能不能召唤：只对已共享且启用的专家出「召唤 / 使用」按钮 */

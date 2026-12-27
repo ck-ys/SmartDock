@@ -110,9 +110,10 @@
               >
                 <span class="kring" :class="'k-' + s.status">
                   <IconSpan v-if="s.status === 'err'" name="x" :size="10" />
+                  <IconSpan v-else-if="s.status === 'denied' || s.status === 'stopped'" name="minus" :size="11" />
                   <IconSpan v-else-if="s.status !== 'run'" name="check" :size="11" />
                 </span>
-                <span class="k-name">{{ s.verb }}{{ s.status === 'err' ? ' · 失败' : '' }}</span>
+                <span class="k-name">{{ s.verb }}{{ stepStateSuffix(s.status) }}</span>
               </div>
               <div v-if="detailKey === 'step:' + s.id" class="spdetail" :data-detail-key="'step:' + s.id">
                 <div class="sd-hd">
@@ -168,7 +169,7 @@
                 :data-detail-key="r.key"
                 @click="openDetail(r.key)"
               >
-                <span class="kring" :class="'k-' + r.status"><IconSpan v-if="r.status === 'err'" name="x" :size="10" /><IconSpan v-else-if="r.status !== 'run'" name="check" :size="11" /></span>
+                <span class="kring" :class="'k-' + r.status"><IconSpan v-if="r.status === 'err'" name="x" :size="10" /><IconSpan v-else-if="r.status === 'idle'" name="minus" :size="11" /><IconSpan v-else-if="r.status !== 'run'" name="check" :size="11" /></span>
                 <span class="k-name">{{ r.title }}</span>
               </button>
               <div v-if="detailKey === r.key" class="spdetail" :data-detail-key="r.key">
@@ -823,7 +824,8 @@ interface SecRow {
   key: string;
   title: string;
   body: string;
-  status: 'run' | 'ok' | 'err';
+  /** idle = 中性降级（已拒绝 / 已停止：不冒充完成也不冒充失败） */
+  status: 'run' | 'ok' | 'err' | 'idle';
 }
 /** 计划分区：整份计划一行（点开看逐步状态），不逐条塞行——面板窄，逐条会挤掉待办 */
 const planRows = computed<SecRow[]>(() => {
@@ -861,13 +863,28 @@ const fileRows = computed<SecRow[]>(() =>
     .filter((s) => FILE_TOOLS.has(s.name) || s.name.includes('file'))
     .map((s) => ({
       key: `file:${s.id}`,
-      title: `${s.verb}${s.status === 'err' ? ' · 失败' : ''}`,
+      title: `${s.verb}${stepStateSuffix(s.status)}`,
       body: `工具：${s.name}
 参数：${s.argsText || '—'}
 结果：${(s.resultFull || s.brief || '—').slice(0, 800)}`,
-      status: s.status
+      // Q9-03：已拒绝 / 已停止按中性态降级（不冒充完成也不冒充失败）
+      status: s.status === 'err' ? 'err' : s.status === 'run' ? 'run' : s.status === 'ok' ? 'ok' : 'idle'
     }))
 );
+
+/** 步骤状态后缀：失败 / 已拒绝 / 已停止用文字标识，不仅靠颜色（与 TurnBlock Q9-15 同词表） */
+function stepStateSuffix(status?: string): string {
+  if (status === 'err') {
+    return ' · 失败';
+  }
+  if (status === 'denied') {
+    return ' · 已拒绝';
+  }
+  if (status === 'stopped') {
+    return ' · 已停止';
+  }
+  return '';
+}
 
 /* 详情（行内）：唯一入口 openDetail / closeDetail——同一时刻只开一条，换行即替换。
  * 代码席 P1（2026-11-09）：正文必须是**现算**的——早先存字符串快照，点开运行中的步骤
@@ -900,7 +917,7 @@ function detailOf(key: string): { title: string; body: string } | null {
   }
   if (key.startsWith('step:')) {
     const s = (props.turn?.steps ?? []).find((x) => x.id === key.slice(5));
-    return s ? { title: `${s.verb}${s.status === 'err' ? ' · 失败' : ''}`, body: stepDetailBody(s) } : null;
+    return s ? { title: `${s.verb}${stepStateSuffix(s.status)}`, body: stepDetailBody(s) } : null;
   }
   const r = [...planRows.value, ...sourceRows.value, ...fileRows.value].find((x) => x.key === key);
   return r ? { title: r.title, body: r.body } : null;

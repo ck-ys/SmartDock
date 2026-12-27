@@ -126,6 +126,8 @@ describe('设置页搜索索引', () => {
   it('每个本页设置项在设置页/内嵌能力面板里都有 data-set-row 锚点（搜索定位不许落空）', () => {
     const source = fs.readFileSync(path.join(HERE, 'settings.vue'), 'utf8');
     const capSource = fs.readFileSync(path.join(HERE, 'SettingsCapabilityPanel.vue'), 'utf8');
+    // 2026-12-27 对齐 ZCode 板 Q8：分享管理是内嵌面板，锚点在 MySharesPanel.vue 根元素上
+    const sharesSource = fs.readFileSync(path.join(HERE, 'share/MySharesPanel.vue'), 'utf8');
     const hasAnchor = (id: string) => {
       if (id === 'cap-skills' || id === 'cap-tools' || id === 'cap-mcp') {
         // 智能体六项小样：技能 / 工具 / MCP 由设置页动态锚点定位（settings.vue 的 section 分支）
@@ -135,6 +137,7 @@ describe('设置页搜索索引', () => {
         return capSource.includes('const anchorId = computed(() => `cap-${props.section}`)') && capSource.includes(':data-set-row="anchorId"');
       }
       if (id === 'cap-runtime') return source.includes('data-set-row="cap-runtime"');
+      if (id === 'my-shares') return sharesSource.includes('data-set-row="my-shares"');
       return source.includes(`data-set-row="${id}"`);
     };
     const missing = SETTINGS_SEARCH_INDEX.filter((e) => !hasAnchor(e.id)).map((e) => e.id);
