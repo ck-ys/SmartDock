@@ -48,13 +48,13 @@ describe('billingNoticeAction', () => {
   it('有模块写权限但没有工作台权限：只写文字，不给走不到目标的链接', () => {
     expect(billingNoticeAction({ canEdit: true, canEnterWorkspace: false })).toEqual({
       kind: 'hint',
-      text: '由 owner 或平台管理员开启'
+      text: '由管理员开启'
     });
   });
   it('成员：说明由谁开，不给点不动的按钮', () => {
     expect(billingNoticeAction({ canEdit: false, canEnterWorkspace: false })).toEqual({
       kind: 'hint',
-      text: '由 owner 或平台管理员开启'
+      text: '由管理员开启'
     });
   });
 });

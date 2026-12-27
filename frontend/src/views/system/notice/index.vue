@@ -8,8 +8,8 @@
             <el-form-item label="公告标题" prop="noticeTitle">
               <el-input v-model="queryParams.noticeTitle" placeholder="请输入公告标题" clearable @keyup.enter="handleQuery" />
             </el-form-item>
-            <el-form-item label="操作人员" prop="createByName">
-              <el-input v-model="queryParams.createByName" placeholder="请输入操作人员" clearable @keyup.enter="handleQuery" />
+            <el-form-item label="操作人" prop="createByName">
+              <el-input v-model="queryParams.createByName" placeholder="请输入操作人" clearable @keyup.enter="handleQuery" />
             </el-form-item>
             <el-form-item label="类型" prop="noticeType">
               <el-select v-model="queryParams.noticeType" placeholder="公告类型" clearable>
@@ -163,6 +163,7 @@
 import { listNotice, getNotice, delNotice, addNotice, updateNotice } from '@/api/system/notice';
 import { NoticeForm, NoticeQuery, NoticeVO } from '@/api/system/notice/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_notice_status, sys_notice_type } = toRefs<any>(proxy?.useDict('sys_notice_status', 'sys_notice_type'));
@@ -171,6 +172,7 @@ const noticeList = ref<NoticeVO[]>([]);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref<Array<string | number>>([]);
+const selectedRows = ref<NoticeVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
@@ -244,6 +246,7 @@ const resetQuery = () => {
 /** 多选框选中数据 */
 const handleSelectionChange = (selection: NoticeVO[]) => {
   ids.value = selection.map((item) => item.noticeId);
+  selectedRows.value = selection;
   single.value = selection.length != 1;
   multiple.value = !selection.length;
 };
@@ -276,7 +279,11 @@ const submitForm = () => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: NoticeVO) => {
   const noticeIds = row?.noticeId || ids.value;
-  await proxy?.$modal.confirm('是否确认删除公告编号为"' + noticeIds + '"的数据项？');
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.noticeId,
+    name: item.noticeTitle
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('公告', targets));
   await delNotice(noticeIds);
   await getList();
   proxy?.$modal.msgSuccess('删除成功');

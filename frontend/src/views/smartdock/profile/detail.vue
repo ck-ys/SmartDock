@@ -1,20 +1,16 @@
 <template>
   <div class="app-container detail-page">
-    <div class="ui-page-head">
-      <div class="ui-page-head__main">
-        <div class="ui-page-head__eyebrow">画像引擎 · 主体详情</div>
-        <h1 class="ui-page-head__title">{{ subjectName }}</h1>
-        <div class="head-meta">
-          <el-tag effect="plain">{{ source }}</el-tag>
-          <el-tag effect="plain" type="info">{{ subjectType }}</el-tag>
-          <span class="mono">{{ subjectId }}</span>
-          <span v-if="detail?.risk" :class="['ui-pill', riskPillClass(detail.risk.color)]">{{ detail.risk.label }}</span>
-        </div>
-      </div>
-      <div class="ui-page-head__actions">
+    <OperationsPageHeader :title="subjectName" subtitle="画像引擎 · 主体详情">
+      <template #actions>
         <el-button @click="back">返回列表</el-button>
         <el-button type="primary" @click="load">刷新</el-button>
-      </div>
+      </template>
+    </OperationsPageHeader>
+    <div class="head-meta">
+      <el-tag effect="plain">{{ source }}</el-tag>
+      <el-tag effect="plain" type="info">{{ subjectType }}</el-tag>
+      <span class="mono">{{ subjectId }}</span>
+      <span v-if="detail?.risk" :class="['ui-pill', riskPillClass(detail.risk.color)]">{{ detail.risk.label }}</span>
     </div>
 
     <div v-if="detail" v-loading="loading" class="ui-kpi-strip">
@@ -192,6 +188,7 @@ import VChart from 'vue-echarts';
 import { useChartTokens, alpha } from '@/utils/chart-theme';
 import { formatScore, formatPercent } from '@/utils/score';
 import { getRiskBands, getScore, type ProfileDetail, type ProfileDimensionRow } from '@/api/smartdock/core/profile';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 use([CanvasRenderer, LineChart, RadarChart, GridComponent, LegendComponent, TooltipComponent]);
 
@@ -385,21 +382,15 @@ watch([source, subjectId, subjectType], ([s, i, t], [os, oi, ot]) => {
   gap: 12px;
   min-width: 0;
 }
-.detail-page > .ui-page-head {
+.detail-page :deep(.dcs-ops-header) {
   margin-bottom: 4px;
-}
-.detail-page .ui-page-head__title {
-  font-size: var(--dcs-font-page);
-}
-.detail-page .ui-page-head__sub {
-  font-size: var(--dcs-font-md);
 }
 .head-meta {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-top: 6px;
+  margin-top: 0;
   color: var(--app-muted);
   font-size: 12px;
 }

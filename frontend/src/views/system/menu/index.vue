@@ -25,21 +25,50 @@
     <el-card shadow="hover">
       <template #header>
         <el-row :gutter="10">
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:menu:add']" type="primary" plain icon="Plus" @click="handleAdd()">新增</el-button>
-          </el-col>
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:menu:remove']" type="danger" plain icon="Delete" @click="handleCascadeDelete" :loading="deleteLoading"
-              >级联删除</el-button
-            >
-          </el-col>
-          <el-col :span="1.5">
-            <el-button type="info" plain icon="Sort" @click="handleToggleExpandAll">展开/折叠</el-button>
-          </el-col>
+          <template v-if="!isMobile">
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:menu:add']" type="primary" plain icon="Plus" @click="handleAdd()">新增</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:menu:remove']" type="danger" plain icon="Delete" @click="handleCascadeDelete" :loading="deleteLoading"
+                >级联删除</el-button
+              >
+            </el-col>
+            <el-col :span="1.5">
+              <el-button type="info" plain icon="Sort" @click="handleToggleExpandAll">展开/折叠</el-button>
+            </el-col>
+          </template>
+          <template v-else>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:menu:add']" type="primary" plain icon="Plus" @click="handleAdd()">新增</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-dropdown trigger="click">
+                <el-button plain type="info">
+                  更多
+                  <el-icon class="el-icon--right"><arrow-down /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item
+                      v-if="checkPermi(['system:menu:remove'])"
+                      icon="Delete"
+                      :disabled="deleteLoading"
+                      @click="handleCascadeDelete"
+                    >
+                      级联删除
+                    </el-dropdown-item>
+                    <el-dropdown-item icon="Sort" @click="handleToggleExpandAll">展开/折叠</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </el-col>
+          </template>
           <right-toolbar v-model:show-search="showSearch" @query-table="getList"></right-toolbar>
         </el-row>
       </template>
 
+      <p class="mobile-scroll-hint">← 左右滑动看更多 →</p>
       <div class="dcs-ops-table-wrap">
         <el-table
           ref="menuTableRef"
@@ -330,6 +359,7 @@ import { MenuForm, MenuQuery, MenuVO } from '@/api/system/menu/types';
 import { MODULE_KEY_OPTIONS, moduleKeyLabel } from './moduleOptions';
 import { MenuTypeEnum } from '@/enums/MenuTypeEnum';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { checkPermi } from '@/utils/permission';
 
 interface MenuOptionsType {
   menuId: number;
@@ -338,6 +368,9 @@ interface MenuOptionsType {
 }
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
+const { width: viewportWidth } = useWindowSize();
+/** 2026-12-27 M390-03：手机档工具条收成一行 +「更多」下拉；1440 桌面照旧平铺 */
+const isMobile = computed(() => Number(viewportWidth.value ?? 1440) <= 992);
 const { sys_show_hide, sys_normal_disable } = toRefs<any>(proxy?.useDict('sys_show_hide', 'sys_normal_disable'));
 
 const menuList = ref<MenuVO[]>([]);

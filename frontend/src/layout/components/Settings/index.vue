@@ -62,13 +62,6 @@
       </span>
     </div>
 
-    <div class="drawer-item">
-      <span>动态标题</span>
-      <span class="comp-style">
-        <el-switch v-model="settingsStore.dynamicTitle" class="drawer-switch" @change="dynamicTitleChange" />
-      </span>
-    </div>
-
     <el-divider />
 
     <el-button type="primary" plain icon="DocumentAdd" @click="saveSetting">保存配置</el-button>
@@ -77,7 +70,6 @@
 </template>
 
 <script setup lang="ts">
-import { useDynamicTitle } from '@/utils/dynamicTitle';
 import { useAppStore } from '@/store/modules/app';
 import { useSettingsStore } from '@/store/modules/settings';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -133,11 +125,6 @@ watch(
   },
   { immediate: true }
 );
-
-const dynamicTitleChange = () => {
-  // 动态设置网页标题
-  useDynamicTitle();
-};
 
 const radiusBaseChange = (val: number) => {
   settingsStore.radiusBase = val;

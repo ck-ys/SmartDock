@@ -144,6 +144,7 @@ import {
   delServiceChargeRule,
   type ServiceChargeRuleVO
 } from '@/api/smartdock/service-charge-rule';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 defineOptions({ name: 'ServiceChargeRule' });
 

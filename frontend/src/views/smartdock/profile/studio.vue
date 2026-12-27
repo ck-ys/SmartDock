@@ -1088,7 +1088,7 @@ const DIM_TEMPLATES: DimTemplate[] = [
   {
     key: 'activity',
     name: '活跃度',
-    desc: '最近 30 天干活次数（dcs 内置同款思路）',
+    desc: '最近 30 天干活次数',
     patch: {
       dimCode: 'activity',
       dimName: '活跃度',
@@ -1106,7 +1106,7 @@ const DIM_TEMPLATES: DimTemplate[] = [
   {
     key: 'completion',
     name: '完成率',
-    desc: '审核通过 ÷ 任务发布（dcs 内置 completion 同款）',
+    desc: '审核通过 ÷ 任务发布',
     patch: {
       dimCode: 'completion_rate',
       dimName: '完成率',

@@ -444,6 +444,9 @@
 
           <div class="kp-actions">
             <span class="kp-note">保存前先测试；密钥保存后只回显掩码</span>
+            <button type="button" class="kp-btn kp-cancel" :disabled="testing || saving" @click="cancelConnectionForm">
+              取消
+            </button>
             <button type="button" class="kp-btn kp-btn-test" :disabled="testing || saving" @click="runTest(false)">
               {{ testing ? '测试中…' : '测试连接' }}
             </button>
@@ -970,6 +973,14 @@ function enterForm(): void {
   showProviderPicker.value = false;
   showAdvanced.value = false;
   void nextTick(() => baseInputRef.value?.focus());
+}
+
+function cancelConnectionForm(): void {
+  const wasCreating = creating.value;
+  creating.value = false;
+  connExpanded.value = false;
+  saveError.value = '';
+  applyConnToForm(wasCreating ? null : conn.value);
 }
 
 function onProviderChange(e: Event): void {

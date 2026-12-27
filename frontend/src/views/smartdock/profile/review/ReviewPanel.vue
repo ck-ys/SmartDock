@@ -47,7 +47,7 @@
           <span class="muted small">毫秒，连续事件只算一次</span>
         </div>
         <div class="config-item">
-          <span class="config-label">复核 SLA</span>
+          <span class="config-label">复核时限</span>
           <el-input-number v-model="config.reviewSlaDays" :min="1" :max="365" controls-position="right" style="width: 140px" />
           <span class="muted small">天，超时每天 09:10 提醒管理员</span>
         </div>
@@ -70,7 +70,7 @@
           <el-option label="低" value="LOW" />
         </el-select>
         <el-input v-model="query.keyword" placeholder="主体 ID / 名称" clearable style="width: 200px" @keyup.enter="search" />
-        <el-button @click="search">查询</el-button>
+        <el-button @click="search">搜索</el-button>
         <el-button @click="resetQuery">重置</el-button>
       </div>
 
@@ -117,7 +117,7 @@
         <el-table-column label="入队时间" width="170">
           <template #default="{ row }">{{ row.createTime || '—' }}</template>
         </el-table-column>
-        <el-table-column label="SLA" width="110">
+        <el-table-column label="处理时限" width="110">
           <template #default="{ row }">
             <el-tag v-if="row.status === 'PENDING' && Number(row.overdueDays) > 0" type="danger" effect="light" size="small">
               超时 {{ row.overdueDays }} 天

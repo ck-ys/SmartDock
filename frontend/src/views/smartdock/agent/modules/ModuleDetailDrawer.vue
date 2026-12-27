@@ -63,7 +63,7 @@
         <p>{{ meta.retention }}</p>
       </section>
 
-      <p v-if="!canEdit" class="mod-drawer-note">{{ editHint || '成员只读；由 owner 或平台管理员开启。' }} 每次开关写审计，可追溯。</p>
+      <p v-if="!canEdit" class="mod-drawer-note">{{ editHint || '成员只读；由管理员开启。' }} 每次开关写审计，可追溯。</p>
 
       <div class="mod-drawer-foot">
         <button class="mod-drawer-btn" type="button" @click="close">关闭</button>

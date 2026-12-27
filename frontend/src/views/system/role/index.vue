@@ -40,18 +40,49 @@
     <el-card shadow="hover">
       <template #header>
         <el-row :gutter="10">
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:role:add']" type="primary" plain icon="Plus" @click="handleAdd()">新增</el-button>
-          </el-col>
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:role:edit']" type="success" plain :disabled="single" icon="Edit" @click="handleUpdate()">修改</el-button>
-          </el-col>
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:role:remove']" type="danger" plain :disabled="ids.length === 0" @click="handleDelete()">删除</el-button>
-          </el-col>
-          <el-col :span="1.5">
-            <el-button v-hasPermi="['system:role:export']" type="warning" plain icon="Download" @click="handleExport">导出</el-button>
-          </el-col>
+          <template v-if="!isMobile">
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:role:add']" type="primary" plain icon="Plus" @click="handleAdd()">新增</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:role:edit']" type="success" plain :disabled="single" icon="Edit" @click="handleUpdate()">修改</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:role:remove']" type="danger" plain :disabled="ids.length === 0" @click="handleDelete()">删除</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:role:export']" type="warning" plain icon="Download" @click="handleExport">导出</el-button>
+            </el-col>
+          </template>
+          <template v-else>
+            <el-col :span="1.5">
+              <el-button v-hasPermi="['system:role:add']" type="primary" plain icon="Plus" @click="handleAdd()">新增</el-button>
+            </el-col>
+            <el-col :span="1.5">
+              <el-dropdown trigger="click">
+                <el-button plain type="info">
+                  更多
+                  <el-icon class="el-icon--right"><arrow-down /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="checkPermi(['system:role:edit'])" icon="Edit" :disabled="single" @click="handleUpdate()">
+                      修改
+                    </el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="checkPermi(['system:role:remove'])"
+                      icon="Delete"
+                      :disabled="ids.length === 0"
+                      @click="handleDelete()"
+                    >
+                      删除
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="checkPermi(['system:role:export'])" icon="Download" @click="handleExport">导出</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </el-col>
+          </template>
           <right-toolbar v-model:show-search="showSearch" @query-table="getList"></right-toolbar>
         </el-row>
       </template>
@@ -205,9 +236,14 @@ import { roleMenuTreeselect, treeselect as menuTreeselect } from '@/api/system/m
 import { RoleVO, RoleForm, RoleQuery, DeptTreeOption } from '@/api/system/role/types';
 import { MenuTreeOption, RoleMenuTree } from '@/api/system/menu/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { checkPermi } from '@/utils/permission';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 
 const router = useRouter();
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
+const { width: viewportWidth } = useWindowSize();
+/** 2026-12-27 M390-03：手机档工具条收成一行 +「更多」下拉；1440 桌面照旧平铺 */
+const isMobile = computed(() => Number(viewportWidth.value ?? 1440) <= 992);
 const { sys_normal_disable } = toRefs<any>(proxy?.useDict('sys_normal_disable'));
 
 const roleList = ref<RoleVO[]>();
@@ -226,6 +262,7 @@ watch(roleList, refreshScrollHint);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref<Array<string | number>>([]);
+const selectedRows = ref<RoleVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
@@ -319,7 +356,11 @@ const resetQuery = () => {
 /**删除按钮操作 */
 const handleDelete = async (row?: RoleVO) => {
   const roleids = row?.roleId || ids.value;
-  await proxy?.$modal.confirm('是否确认删除角色编号为' + roleids + '数据项目');
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.roleId,
+    name: item.roleName
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('角色', targets));
   await delRole(roleids);
   getList();
   proxy?.$modal.msgSuccess('删除成功');
@@ -338,6 +379,7 @@ const handleExport = () => {
 /** 多选框选中数据 */
 const handleSelectionChange = (selection: RoleVO[]) => {
   ids.value = selection.map((item: RoleVO) => item.roleId);
+  selectedRows.value = selection;
   single.value = selection.length != 1;
   multiple.value = !selection.length;
 };
@@ -550,14 +592,13 @@ onBeforeUnmount(() => {
     display: block;
   }
 
-  /* 2026-11-01 视觉评审 ⑥：手机档右侧工具图标会浮到第二行右边、左边空一大片，
-     改成换行后左对齐，和上面的操作按钮同一列起头 */
+  /* 2026-12-27 板 Q5 M390-03：工具条收成一行（新增 / 更多 + 右侧搜索、刷新），与其余四页同排 */
   :deep(.top-right-btn) {
     float: none;
     display: flex;
-    justify-content: flex-start;
-    width: 100%;
-    margin-top: 8px;
+    align-items: center;
+    margin-top: 0;
+    margin-left: auto;
   }
 }
 </style>

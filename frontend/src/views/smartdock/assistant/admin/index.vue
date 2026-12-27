@@ -3,7 +3,7 @@
     <!-- Q2-1（2026-12-13）：页头 + 顶部六项页签（总览 / 能力与权限 / 规则与预算 / 运行与存储 / 运营与审计 / 智能体与专家）。
          tab 值仍沿用旧 key（overview/caps/rules/runtime/ops/agents），地址参数与权限分支不变。 -->
     <AdminShell
-      title="管理"
+      title="AI 助手管理"
       desc="总览看现状 · 能力看它会什么、谁能用 · 规则定租户的规矩 · 运行与存储看接没接上、文件放哪 · 运营看出过什么事"
     >
       <template #badges>
@@ -1233,7 +1233,7 @@
             <el-select v-model="quotaQuery.disabledOnly" clearable placeholder="状态" style="width: 130px" @change="loadQuotaPage">
               <el-option label="已禁用" value="1" />
             </el-select>
-            <el-button type="primary" :loading="quotaLoading" @click="loadQuotaPage">查询</el-button>
+            <el-button type="primary" :loading="quotaLoading" @click="loadQuotaPage">搜索</el-button>
             <span class="qo-total">共 {{ quotaTotal }} 人（全量）</span>
           </div>
           <el-table :data="quotaRows" v-loading="quotaLoading">
@@ -1552,7 +1552,7 @@
               style="width: 260px"
               @change="onLogSearch"
             />
-            <el-button type="primary" :loading="logLoading" @click="onLogSearch">查询</el-button>
+            <el-button type="primary" :loading="logLoading" @click="onLogSearch">搜索</el-button>
             <el-button @click="onLogReset">重置</el-button>
           </div>
           <el-table :data="logRows" v-loading="logLoading" size="small">

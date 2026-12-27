@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { RouteRecordRaw } from 'vue-router';
 import { countGroupItems, findAncestorChain, findMenuItemByPath, groupIndex, isHashGroupItem, isLabelItem, resolveMenuPath } from './sidebarMenu';
@@ -155,6 +155,21 @@ describe('成员轻量侧栏 memberNav（Q7-1）', () => {
     // 分组本身用 M + '#'（可折叠小组），子项是带完整绝对路径的叶子
     expect(result.every((g) => g.path === '#' && g.meta?.menuType === 'M' && !isLabelItem(g))).toBe(true);
     expect(findAncestorChain(result, '/smartdock/todo')).toHaveLength(1);
+  });
+
+  it('成员侧栏 3 个分组各有图标：现有 svg 图标名、互不相同、不是不存在的 folder', () => {
+    const result = getSidebarRoutersForUser(adminTree(), ['member']);
+    const icons = result.map((g) => g.meta?.icon);
+    expect(icons.every((i) => typeof i === 'string' && (i as string).length > 0)).toBe(true);
+    expect(new Set(icons).size).toBe(icons.length);
+    expect(icons).not.toContain('folder');
+    for (const icon of icons) {
+      const file = resolve(__dirname, `../../../assets/icons/svg/${icon}.svg`);
+      expect(existsSync(file), `缺少图标文件 ${icon}.svg`).toBe(true);
+    }
+    // SidebarItem 的 M 型分组（path='#'）标题会渲染 meta.icon
+    const item = read('SidebarItem.vue');
+    expect(item).toMatch(/el-sub-menu v-else-if="isHashGroup"[\s\S]*?<svg-icon v-if="item\.meta\.icon" :icon-class="item\.meta\.icon" \/>/);
   });
 
   it('空分组不显示：缺用量页权限时不出现「用量」组', () => {

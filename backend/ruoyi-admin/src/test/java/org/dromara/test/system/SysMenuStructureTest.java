@@ -76,10 +76,13 @@ class SysMenuStructureTest {
     private static final String Q3_MIGRATION = "20261216_q3_system_settings_menu.sql";
     private static final String Q9_MIGRATION = "20261216_q9_menu_rules.sql";
     private static final String NEW_MIGRATION = "20261226_admin_menu_refactor.sql";
+    private static final String NAMES_ICONS_MIGRATION = "20261227_menu_names_icons.sql";
     private static final String MARK_START = "-- ==== Q3_Q9_MENU_START";
     private static final String MARK_END = "-- ==== Q3_Q9_MENU_END ====";
     private static final String NEW_MARK_START = "-- ==== 20261226_ADMIN_MENU_START";
     private static final String NEW_MARK_END = "-- ==== 20261226_ADMIN_MENU_END ====";
+    private static final String NAMES_ICONS_MARK_START = "-- ==== 20261227_MENU_NAMES_ICONS_START";
+    private static final String NAMES_ICONS_MARK_END = "-- ==== 20261227_MENU_NAMES_ICONS_END ====";
 
     private static final List<Long> PLATFORM_OPS_PAGES =
         List.of(121L, 122L, 12074L, 9060L, 9066L, 9069L, 11940L, 9067L);
@@ -582,16 +585,22 @@ class SysMenuStructureTest {
         assertTrue(baselineRef.contains(MARK_END), "基线 02 缺 Q3/Q9 标记结束");
         assertTrue(baselineRef.contains(NEW_MARK_START), "基线 02 缺 20261226 菜单块标记开始");
         assertTrue(baselineRef.contains(NEW_MARK_END), "基线 02 缺 20261226 菜单块标记结束");
+        assertTrue(baselineRef.contains(NAMES_ICONS_MARK_START), "基线 02 缺 20261227 菜单改名/图标块标记开始");
+        assertTrue(baselineRef.contains(NAMES_ICONS_MARK_END), "基线 02 缺 20261227 菜单改名/图标块标记结束");
 
         Map<Long, MenuRow> baseline = loadMenus(baselineRef, baselineAnalytics);
-        String beforeMigration = stripMarkedBlock(baselineRef, NEW_MARK_START, NEW_MARK_END);
+        String beforeMigration = stripMarkedBlock(baselineRef, NAMES_ICONS_MARK_START, NAMES_ICONS_MARK_END);
+        beforeMigration = stripMarkedBlock(beforeMigration, NEW_MARK_START, NEW_MARK_END);
         beforeMigration = stripMarkedBlock(beforeMigration, MARK_START, MARK_END);
         Map<Long, MenuRow> migrated = loadMenus(beforeMigration, baselineAnalytics);
-        assertFalse(migrated.containsKey(SETTINGS_MENU_ID), "去掉 Q3/Q9 与 20261226 块后的基线不应已有 12075");
+        assertFalse(migrated.containsKey(SETTINGS_MENU_ID), "去掉 Q3/Q9、20261226 与 20261227 块后的基线不应已有 12075");
         assertTrue(migrated.containsKey(LOG_DIR_ID) && migrated.containsKey(ENGINE_OPS_DIR_ID),
             "迁移前状态应仍含 108/12018");
         assertTrue(migrated.containsKey(12071L) && migrated.containsKey(12072L) && migrated.containsKey(RISK_CONFIG_ID),
             "迁移前状态应仍含 12071/12072/11910");
+        assertEquals("管理", migrated.get(11927L).get("menu_name"), "迁移前 11927 仍是旧名「管理」");
+        assertEquals("内容安全词库", migrated.get(9091L).get("menu_name"), "迁移前 9091 仍是旧名「内容安全词库」");
+        assertEquals("内容机检", migrated.get(11911L).get("menu_name"), "迁移前 11911 仍是旧名「内容机检」");
 
         applySql(read("backend/script/sql/migration/" + Q3_MIGRATION), migrated);
         applySql(read("backend/script/sql/migration/" + Q9_MIGRATION), migrated);
@@ -599,6 +608,10 @@ class SysMenuStructureTest {
         applySql(newMigration, migrated);
         // 可重复执行：再重放一次新迁移，终态不变
         applySql(newMigration, migrated);
+        String namesIconsMigration = read("backend/script/sql/migration/" + NAMES_ICONS_MIGRATION);
+        applySql(namesIconsMigration, migrated);
+        // 可重复执行：改名/图标迁移再重放一次，终态不变
+        applySql(namesIconsMigration, migrated);
 
         assertEquals(new LinkedHashSet<>(baseline.keySet()), new LinkedHashSet<>(migrated.keySet()),
             "基线与迁移后的菜单 ID 集合不一致");
@@ -610,6 +623,69 @@ class SysMenuStructureTest {
                     "菜单 " + id + "（" + e.getValue().get("menu_name") + "）字段 " + field + " 基线与迁移不一致");
             }
         }
+    }
+
+    @Test
+    void menu20261227_改名与图标终态且可见页图标无重复() throws IOException {
+        Map<Long, MenuRow> menus = baselineMenus();
+        assertEquals("AI 助手管理", menus.get(11927L).get("menu_name"));
+        assertEquals("敏感词库", menus.get(9091L).get("menu_name"));
+        assertEquals("机检开关", menus.get(11911L).get("menu_name"));
+
+        // 只改名与图标：perms / path 保持原样
+        assertEquals("smartdock:assistant:config", menus.get(11927L).get("perms"));
+        assertEquals("assistant-admin", menus.get(11927L).get("path"));
+        assertEquals("smartdock:sensitive-word:list", menus.get(9091L).get("perms"));
+        assertEquals("sensitive-word", menus.get(9091L).get("path"));
+        assertEquals("smartdock:risk:config", menus.get(11911L).get("perms"));
+        assertEquals("content-config", menus.get(11911L).get("path"));
+
+        List<MenuRow> visiblePages = menus.values().stream()
+            .filter(r -> "C".equals(r.get("menu_type")) && "0".equals(r.get("visible")) && "0".equals(r.get("status")))
+            .sorted(Comparator.comparingLong(MenuRow::id))
+            .toList();
+        assertEquals(49, visiblePages.size(), "可见菜单页应为 49 个");
+        Map<String, List<Long>> idsByIcon = new TreeMap<>();
+        for (MenuRow page : visiblePages) {
+            idsByIcon.computeIfAbsent(page.get("icon"), k -> new ArrayList<>()).add(page.id());
+        }
+        List<String> duplicated = idsByIcon.entrySet().stream()
+            .filter(e -> e.getValue().size() > 1)
+            .map(e -> e.getKey() + "=" + e.getValue())
+            .toList();
+        assertEquals(List.of(), duplicated, "可见菜单页仍存在共用图标");
+        assertEquals(49, idsByIcon.size(), "49 个可见菜单页应各用不同图标");
+        assertEquals("people", menus.get(9070L).get("icon"));
+        assertEquals("user-group", menus.get(11981L).get("icon"));
+        assertEquals("magic", menus.get(11979L).get("icon"));
+        assertEquals("shield", menus.get(9007L).get("icon"));
+        assertEquals("shopping", menus.get(122L).get("icon"));
+        assertEquals("chat", menus.get(9170L).get("icon"));
+        assertEquals("data-line", menus.get(9040L).get("icon"));
+        assertEquals("rate", menus.get(11980L).get("icon"));
+        assertEquals("coin", menus.get(11940L).get("icon"));
+        assertEquals("ai-brain", menus.get(11927L).get("icon"));
+        assertEquals("documentation", menus.get(9160L).get("icon"));
+        assertEquals("checkbox", menus.get(9086L).get("icon"));
+    }
+
+    @Test
+    void menu20261227_迁移带逆操作且只改名字和图标() throws IOException {
+        String migration = read("backend/script/sql/migration/" + NAMES_ICONS_MIGRATION);
+        String norm = normalized(migration);
+        assertTrue(migration.contains("逆操作"), "迁移文件要带改回旧名/旧图标的逆操作");
+        assertTrue(norm.contains("menu_name = '内容安全词库'"), "逆操作要能把 9091 改回旧名「内容安全词库」");
+        assertTrue(norm.contains("menu_name = '内容机检'"), "逆操作要能把 11911 改回旧名「内容机检」");
+        assertTrue(norm.contains("menu_name = '管理'"), "逆操作要能把 11927 改回旧名「管理」");
+        assertTrue(norm.contains("icon = 'user'") && norm.contains("icon = 'peoples'")
+            && norm.contains("icon = 'edit'") && norm.contains("icon = 'upload'")
+            && norm.contains("icon = 'form'") && norm.contains("icon = 'email'")
+            && norm.contains("icon = 'chart'") && norm.contains("icon = 'money'")
+            && norm.contains("icon = 'tool'") && norm.contains("icon = 'log'")
+            && norm.contains("icon = 'lock'"), "逆操作要能把共用图标改回旧值");
+        assertFalse(norm.contains("UPDATE public.sys_menu SET perms"), "迁移不改权限串");
+        assertFalse(norm.contains("INSERT INTO public.sys_menu"), "迁移不插行");
+        assertFalse(norm.contains("DELETE FROM public.sys_menu"), "迁移不删行");
     }
 
     @Test

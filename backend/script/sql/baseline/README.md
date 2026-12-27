@@ -27,7 +27,7 @@ psql -v ON_ERROR_STOP=1 -d smartdock -f ../../../../deploy/sql/initdb/08_migrati
 说明：
 
 - 批 9（2026-11-21）起 `01..07` 已是全量结构（分析中心 / 画像 / 自动化 / 记忆等全部表都在），表集合与 `deploy/sql/verify-schema.sql` 的清单一致。
-- `08_migrations.sql` 是 `backend/script/sql/migration/*.sql` 按文件名顺序的合并版；在全新基线上当前预期全部幂等 no-op，仍需按序执行，保证以后新增的增量迁移不会漏。
+- `08_migrations.sql` 是 `backend/script/sql/migration/*.sql` 按文件名顺序的合并版；在全新基线上当前预期全部可重复执行（多数为 no-op，菜单改名/图标与更新日志等迁移会幂等写入少量数据），仍需按序执行，保证以后新增的增量迁移不会漏。
 - 装完执行自检（在仓库根目录）：
 
 ```bash

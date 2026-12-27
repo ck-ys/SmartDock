@@ -23,18 +23,15 @@
       </div>
     </div>
 
-    <!-- 零数据降级摘要条：没有订单时不摆四格 0 的统计带，改一条人话提示 -->
-    <el-alert
-      v-if="!loading && total === 0"
-      type="info"
-      :closable="false"
-      show-icon
-      class="ab-empty-strip"
-      title="尚未产生任何充值申请"
-      description="点右上角「申请充值」填写金额与付款凭证号，提交后由负责人或平台管理员确认入账；确认前不会加钱。"
-    />
+    <div v-if="!loading && orderList.length === 0" class="ui-empty">
+      <p class="ui-empty__title">暂无充值申请</p>
+      <p class="ui-empty__hint">可先提交一笔充值申请，填写金额与付款凭证号，等待负责人或平台管理员确认入账。</p>
+      <div class="ui-empty__actions">
+        <el-button :icon="Plus" @click="openCreate">申请充值</el-button>
+      </div>
+    </div>
 
-    <div class="ui-table-wrap">
+    <div v-if="loading || orderList.length > 0" class="ui-table-wrap">
       <el-table v-loading="loading" :data="orderList" class="ui-table dcs-table-only">
         <el-table-column label="订单号" prop="orderNo" min-width="200" show-overflow-tooltip />
         <el-table-column label="租户ID" prop="tenantId" min-width="150" show-overflow-tooltip />
@@ -83,27 +80,11 @@
             <span v-else class="text-muted">--</span>
           </template>
         </el-table-column>
-        <template #empty>
-          <div class="ui-empty">
-            <p class="ui-empty__title">暂无充值申请</p>
-            <p class="ui-empty__hint">可先提交一笔充值申请，填写金额与付款凭证号，等待负责人或平台管理员确认入账。</p>
-            <div class="ui-empty__actions">
-              <el-button :icon="Plus" @click="openCreate">申请充值</el-button>
-            </div>
-          </div>
-        </template>
       </el-table>
     </div>
 
     <!-- U-09：≤992 充值订单表格改卡片（9 列约 1370px） -->
-    <div class="dcs-mobile-list">
-      <div v-if="orderList.length === 0" class="ui-empty">
-        <p class="ui-empty__title">暂无充值申请</p>
-        <p class="ui-empty__hint">可先提交一笔充值申请，填写金额与付款凭证号，等待负责人或平台管理员确认入账。</p>
-        <div class="ui-empty__actions">
-          <el-button :icon="Plus" @click="openCreate">申请充值</el-button>
-        </div>
-      </div>
+    <div v-if="orderList.length > 0" class="dcs-mobile-list">
       <div v-for="row in orderList" :key="row.orderId" class="dcs-mobile-card">
         <div class="dcs-card-head">
           <span class="dcs-card-title">{{ row.orderNo }}</span>
@@ -231,11 +212,6 @@ const money = (value?: number) => `¥${Number(value || 0).toLocaleString('zh-CN'
 
 const emitMetrics = () => {
   if (metricsDisposed) return;
-  // 零数据降级：不摆四格 0，摘要条在模板里给出解释
-  if (total.value === 0) {
-    emit('metrics', []);
-    return;
-  }
   const rows = orderList.value;
   emit('metrics', [
     { label: '订单总数', value: total.value, hint: '符合当前筛选条件', tone: 'primary' },
@@ -253,9 +229,18 @@ const emitMetrics = () => {
 const getList = async () => {
   loading.value = true;
   try {
-    const res: any = await listWalletPaymentOrder(queryParams);
-    orderList.value = res.rows || [];
-    total.value = res.total || 0;
+    // 当前页最后一条被删/关单后，页码可能落在末页之后：夹回末页再读，避免空态与总数并存
+    for (;;) {
+      const res: any = await listWalletPaymentOrder(queryParams);
+      orderList.value = res.rows || [];
+      total.value = res.total || 0;
+      const lastPage = Math.max(1, Math.ceil(total.value / (queryParams.pageSize || 10)));
+      if (orderList.value.length === 0 && total.value > 0 && queryParams.pageNum > lastPage) {
+        queryParams.pageNum = lastPage;
+        continue;
+      }
+      break;
+    }
     emitMetrics();
   } finally {
     loading.value = false;
@@ -381,9 +366,6 @@ onMounted(getList);
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
-}
-.ab-empty-strip {
-  margin: 12px 16px;
 }
 .form-hint {
   margin: 0 0 12px;

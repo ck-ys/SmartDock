@@ -3,7 +3,7 @@
     <OperationsPageHeader
       eyebrow="钱包与计费"
       title="账户与账单"
-      subtitle="平台侧钱包资金、两本账流水与充值订单的一站式对账入口（原「租户钱包 / 钱包流水 / 充值订单」三菜单合并）。"
+      subtitle="查看各单位的钱包余额、资金流水与充值订单。"
       :metrics="metrics"
     />
 

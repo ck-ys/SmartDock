@@ -1,4 +1,4 @@
-import modal from './modal';
+import modal, { installDangerConfirmGuard } from './modal';
 import tab from './tab';
 import download from './download';
 import cache from './cache';
@@ -14,6 +14,8 @@ import { parseTime, addDateRange, handleTree, selectDictLabel, selectDictLabels 
 import { App } from 'vue';
 
 export default function installPlugin(app: App) {
+  // 危险确认全局加固：直接调用 ElMessageBox.confirm 的页面也默认把焦点放到「取消」
+  installDangerConfirmGuard();
   // 页签操作
   app.config.globalProperties.$tab = tab;
 

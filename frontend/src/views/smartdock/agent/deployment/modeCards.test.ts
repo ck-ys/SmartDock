@@ -23,7 +23,7 @@ describe('部署形态卡片与升降级', () => {
     for (const mode of MODE_ORDER) {
       const card = MODE_CARDS[mode];
       expect(card.mode).toBe(mode);
-      expect(card.shortLabel).toMatch(/^(Solo|Shared|Org)$/);
+      expect(card.shortLabel).toMatch(/^(单人部署|团队部署|组织部署)$/);
       for (const field of [card.title, card.human, card.init, card.upgradeNote, card.downgradeNote] as string[]) {
         expect(field.trim().length).toBeGreaterThan(0);
       }

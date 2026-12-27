@@ -136,7 +136,7 @@ public class ProfileToolProvider implements BizToolProvider {
         ));
 
         BizToolSpec review = BizToolSpec.readOnly(TOOL_REVIEW_OVERVIEW, "低分复核概况",
-            "查低分复核队列概况: 待处理数、超时(SLA)数、最老一条入队时间。只看概况, 处理复核请到画像页面。");
+            "查低分复核队列概况: 待处理数、已超时数、最老一条入队时间。只看概况, 处理复核请到画像页面。");
         review.setRequiredPermission(PERM_REVIEW);
         review.setParams(List.of(
             BizParamSpec.string("source", "兼容参数, 可不填(不传=全部)", false)

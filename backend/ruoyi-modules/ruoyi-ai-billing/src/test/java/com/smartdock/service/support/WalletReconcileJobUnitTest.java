@@ -165,7 +165,7 @@ class WalletReconcileJobUnitTest {
             net(SEED_WALLET, "000000", "0.3202", "0.3200")));   // 漂移0.0002
         when(reconcileMapper.selectChainBreaks()).thenReturn(List.of(
             breakRow(2088000000000000001L)));                    // 新断裂(900001)
-        when(reconcileMapper.selectDeductNullByTenant()).thenReturn(List.of(deduct("000000", 1306L)));
+        when(reconcileMapper.selectDeductNullByTenant()).thenReturn(List.of(deduct("000000", 1307L)));
         when(reconcileMapper.selectAssistantUsageLedgerDiff(org.mockito.ArgumentMatchers.any()))
             .thenReturn(List.of());
 
@@ -175,9 +175,15 @@ class WalletReconcileJobUnitTest {
         ArgumentCaptor<Map<String, Object>> extra = ArgumentCaptor.forClass(Map.class);
         verify(walletAlertService).publishReconcileAlert(eq("000000"), eq("钱包对账发现新差异"),
             content.capture(), extra.capture());
-        assertThat(content.getValue()).contains("0.0002").contains("已知基线 0.0001");
-        // extra 计数按租户分桶(批2 拍板Q7-⑤): 000000 只带自己的 1 条余额差额, 不掺 900001 的断裂
-        assertThat(extra.getValue()).containsEntry("balanceDiffs", 1).containsEntry("chainBreaks", 0);
+        assertThat(content.getValue())
+            .startsWith("对账发现以下差异（只提醒，不会自动改账，请核查）：")
+            .contains("0.0002").contains("已登记的历史差额 0.0001")
+            .contains("扣费流水缺少业务单号 1307 条（已登记的历史条数 1306 条）")
+            .doesNotContain("白名单").doesNotContain("只报警不动账")
+            .doesNotContain("DEDUCT").doesNotContain("biz_id");
+        // extra 计数按租户分桶(批2 拍板Q7-⑤): 000000 只带自己的 1 条余额差额 + 1 条空单号漂移, 不掺 900001 的断裂
+        assertThat(extra.getValue()).containsEntry("balanceDiffs", 1).containsEntry("chainBreaks", 0)
+            .containsEntry("deductNullTenants", 1);
         verify(walletAlertService).publishReconcileAlert(eq("900001"), anyString(), anyString(), anyMap());
     }
 

@@ -29,7 +29,7 @@
           </el-table-column>
           <el-table-column label="内容" min-width="280">
             <template #default="{ row }">
-              <span class="notice-cell">{{ row.content }}</span>
+              <span class="notice-cell notice-cell--content">{{ row.content }}</span>
             </template>
           </el-table-column>
           <el-table-column label="状态" width="80">
@@ -39,8 +39,9 @@
           </el-table-column>
           <el-table-column prop="createTime" label="时间" width="170" />
           <!-- 2026-10-30 题11（方案A）：标已是显式动作，不再绑在整行点击上（避免误触把没看的标掉） -->
-          <el-table-column label="操作" width="90" align="right">
+          <el-table-column label="操作" width="140" align="right">
             <template #default="{ row }">
+              <el-button link type="primary" @click.stop="openDetail(row)">查看全文</el-button>
               <el-button v-if="row.readFlag === '0'" link type="primary" :disabled="markingAll" @click.stop="read(row)">标已读</el-button>
               <span v-else class="notice-read-done">已读</span>
             </template>
@@ -51,7 +52,7 @@
               <p class="ui-empty__hint">
                 {{ hasFilter ? `当前筛选 ${total} 条；全部消息还有 ${totalAll} 条。` : '任务分派、审核结果与系统提醒都会显示在这里。' }}
               </p>
-              <el-button v-if="hasFilter" type="primary" plain @click="clearFilter">清空筛选，看全部</el-button>
+              <el-button v-if="hasFilter" type="primary" plain @click="clearFilter">重置筛选，看全部</el-button>
               <el-button v-else plain @click="load">刷新</el-button>
             </div>
           </template>
@@ -64,7 +65,7 @@
           <p class="ui-empty__hint">
             {{ hasFilter ? `当前筛选 ${total} 条；全部消息还有 ${totalAll} 条。` : '任务分派、审核结果与系统提醒都会显示在这里。' }}
           </p>
-          <el-button v-if="hasFilter" type="primary" plain @click="clearFilter">清空筛选，看全部</el-button>
+          <el-button v-if="hasFilter" type="primary" plain @click="clearFilter">重置筛选，看全部</el-button>
           <el-button v-else plain @click="load">刷新</el-button>
         </div>
         <div v-for="row in rows" :key="row.id" class="dcs-mobile-card notice-card">
@@ -75,17 +76,30 @@
             </span>
           </div>
           <div class="dcs-card-field">
-            <span class="dcs-card-field__value">{{ row.content }}</span>
+            <span class="dcs-card-field__value notice-card-content">{{ row.content }}</span>
           </div>
           <div class="dcs-card-time">{{ row.createTime }}</div>
-          <div v-if="row.readFlag === '0'" class="dcs-card-foot">
-            <el-button link type="primary" :disabled="markingAll" @click.stop="read(row)">标已读</el-button>
+          <div class="dcs-card-foot">
+            <el-button link type="primary" @click="openDetail(row)">查看全文</el-button>
+            <el-button v-if="row.readFlag === '0'" link type="primary" :disabled="markingAll" @click.stop="read(row)">标已读</el-button>
           </div>
         </div>
       </div>
 
       <pagination v-show="total > 0" v-model:page="query.pageNum" v-model:limit="query.pageSize" :total="total" @pagination="load" />
     </el-card>
+
+    <!-- 工单5 MSG-02：列表正文两行截断，点「查看全文」在这里看完整标题 / 正文 / 时间 -->
+    <el-dialog v-model="detailVisible" title="消息详情" width="min(560px, 92vw)" append-to-body>
+      <template v-if="viewing">
+        <h3 class="notice-detail-title">{{ typeBadge(viewing.noticeType) }} {{ viewing.title }}</h3>
+        <p class="notice-detail-time">时间：{{ viewing.createTime }}</p>
+        <div class="notice-detail-body">{{ viewing.content }}</div>
+      </template>
+      <template #footer>
+        <el-button type="primary" @click="detailVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -101,6 +115,18 @@ const rows = ref<NoticeRow[]>([]);
 const total = ref(0);
 const query = reactive<any>({ pageNum: 1, pageSize: 20, readFlag: '' });
 const unreadCount = computed(() => rows.value.filter((r) => r.readFlag === '0').length);
+
+/* 工单5 MSG-02：查看全文对话框 */
+const viewing = ref<NoticeRow | null>(null);
+const detailVisible = computed({
+  get: () => !!viewing.value,
+  set: (v: boolean) => {
+    if (!v) viewing.value = null;
+  }
+});
+const openDetail = (row: NoticeRow) => {
+  viewing.value = row;
+};
 
 /* 2026-11-01 Q6=乙：「消息总数」必须是全量，不能跟着筛选走。
    筛选态下另起一次 pageSize=1 的请求取全量数（列表接口的 total 是筛选后的），
@@ -244,6 +270,18 @@ onMounted(load);
   text-overflow: ellipsis;
 }
 
+/* 工单5 MSG-02：正文最多两行（原来单行省略看不到内容）；完整内容点「查看全文」看对话框 */
+.notice-cell--content {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
 /* 主体列（消息标题）用主文字色，未读再加重 */
 .notice-cell--title {
   color: var(--app-text);
@@ -262,6 +300,18 @@ onMounted(load);
   padding: 12px 16px 0;
 }
 
+/* 工单5 MSG-02：手机卡片正文最多三行，长文不撑爆卡片 */
+.notice-card-content {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
 /* 2026-10-30 题11：筛选与「全部已读」同一行，批量出口靠右 */
 .notice-toolbar {
   display: flex;
@@ -273,5 +323,29 @@ onMounted(load);
 .notice-read-done {
   color: var(--app-faint);
   font-size: 12px;
+}
+
+/* 工单5 MSG-02：查看全文对话框（teleport 到 body 的插槽内容仍带 scoped 属性） */
+.notice-detail-title {
+  margin: 0 0 8px;
+  font-size: var(--dcs-font-xl);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--app-text);
+  overflow-wrap: anywhere;
+}
+.notice-detail-time {
+  margin: 0 0 12px;
+  font-size: var(--dcs-font-xs);
+  color: var(--dcs-text-secondary);
+}
+.notice-detail-body {
+  max-height: 55vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--dcs-font-base);
+  line-height: 1.7;
+  color: var(--app-text);
 }
 </style>

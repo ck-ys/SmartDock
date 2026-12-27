@@ -56,8 +56,8 @@
             </button>
           </template>
           <div v-else-if="query.trim()" class="fpm-empty">
-            <span>没有匹配的项目，试试清空搜索</span>
-            <button type="button" class="fpm-link" @click="emit('update:query', '')">清空搜索</button>
+            <span>没有匹配的项目，试试重置搜索</span>
+            <button type="button" class="fpm-link" @click="emit('update:query', '')">重置搜索</button>
           </div>
         </template>
 

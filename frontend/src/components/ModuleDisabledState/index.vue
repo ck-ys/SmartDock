@@ -7,7 +7,7 @@
       <div class="mds-acts">
         <button v-if="canEdit" class="mds-btn mds-btn-primary" type="button" @click="goModules">去业务模块开启</button>
         <template v-else>
-          <span class="mds-hint">由 owner 或平台管理员开启</span>
+          <span class="mds-hint">由管理员开启</span>
           <button class="mds-btn" type="button" @click="copyRequest">复制申请话术</button>
         </template>
       </div>
@@ -53,7 +53,7 @@ async function copyRequest() {
   const text = requestText(meta.value?.shortLabel || '这个');
   const ok = await copyText(text);
   if (ok) {
-    ElMessage.success('已复制，发给 owner 即可');
+    ElMessage.success('已复制，发给管理员即可');
   } else {
     ElMessage.warning(`复制没成功，请手动复制：${text}`);
   }

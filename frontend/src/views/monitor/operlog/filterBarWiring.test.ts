@@ -16,8 +16,9 @@ const beforePopover = filterForm.slice(0, popoverStart);
 const popover = filterForm.slice(popoverStart);
 
 describe('操作日志 · 筛选一条 + 更多筛选接线', () => {
-  it('主筛选条只留操作人员 + 操作时间；其余条件收进「更多筛选」弹层', () => {
-    expect(beforePopover).toContain('label="操作人员"');
+  it('主筛选条只留操作人 + 操作时间；其余条件收进「更多筛选」弹层', () => {
+    expect(beforePopover).toContain('label="操作人"');
+    expect(beforePopover).not.toContain('操作人员');
     expect(beforePopover).toContain('v-model="queryParams.operName"');
     expect(beforePopover).toContain('label="操作时间"');
     expect(beforePopover).toContain('v-model="dateRange"');
@@ -41,8 +42,8 @@ describe('操作日志 · 筛选一条 + 更多筛选接线', () => {
     expect(popover).toContain('v-for="dict in sys_common_status"');
   });
 
-  it('弹层「查询 / 重置」复用原 handleQuery / resetQuery，重置清空全部条件回第一页', () => {
-    expect(popover).toMatch(/@click="applyMoreFilters"[^>]*>\s*查询\s*<\/el-button>/);
+  it('弹层「搜索 / 重置」复用原 handleQuery / resetQuery，重置清空全部条件回第一页', () => {
+    expect(popover).toMatch(/@click="applyMoreFilters"[^>]*>\s*搜索\s*<\/el-button>/);
     expect(popover).toMatch(/@click="resetMoreFilters"[^>]*>\s*重置\s*<\/el-button>/);
     const apply = page.slice(page.indexOf('const applyMoreFilters ='), page.indexOf('const resetMoreFilters ='));
     expect(apply).toContain('handleQuery()');

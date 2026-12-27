@@ -53,10 +53,10 @@
           <el-table-column v-if="columns[1].visible" label="配置key" align="center" prop="configKey" />
           <el-table-column v-if="columns[2].visible" label="访问站点" align="center" prop="endpoint" width="200" />
           <el-table-column v-if="columns[3].visible" label="自定义域名" align="center" prop="domain" width="200" />
-          <el-table-column v-if="columns[4].visible" label="桶名称" align="center" prop="bucketName" />
+          <el-table-column v-if="columns[4].visible" label="桶名称" align="center" prop="bucketName" min-width="120" class-name="oss-bucket-col" />
           <el-table-column v-if="columns[5].visible" label="前缀" align="center" prop="prefix" />
           <el-table-column v-if="columns[6].visible" label="域" align="center" prop="region" />
-          <el-table-column v-if="columns[7].visible" label="桶权限类型" align="center" prop="accessPolicy">
+          <el-table-column v-if="columns[7].visible" label="桶权限类型" align="center" prop="accessPolicy" width="120" class-name="oss-policy-col">
             <template #default="scope">
               <span v-if="scope.row.accessPolicy === '0'" class="ui-pill ui-pill--warn">private</span>
               <span v-if="scope.row.accessPolicy === '1'" class="ui-pill ui-pill--pos">public</span>
@@ -68,7 +68,7 @@
               <el-switch v-model="scope.row.status" active-value="0" inactive-value="1" @change="handleStatusChange(scope.row)"></el-switch>
             </template>
           </el-table-column>
-          <el-table-column label="操作" fixed="right" align="center" width="150" class-name="small-padding">
+          <el-table-column label="操作" align="center" width="150" class-name="small-padding">
             <template #default="scope">
               <el-tooltip content="修改" placement="top">
                 <el-button v-hasPermi="['system:ossConfig:edit']" link type="primary" icon="Edit" @click="handleUpdate(scope.row)"></el-button>
@@ -151,6 +151,7 @@
 import { listOssConfig, getOssConfig, delOssConfig, addOssConfig, updateOssConfig, changeOssConfigStatus } from '@/api/system/ossConfig';
 import { OssConfigForm, OssConfigQuery, OssConfigVO } from '@/api/system/ossConfig/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 
 /** 作为文件管理页内签嵌入时不重复页头、不叠加页边距；独立访问时仍显示页头 */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
@@ -163,6 +164,7 @@ const buttonLoading = ref(false);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref<Array<number | string>>([]);
+const selectedRows = ref<OssConfigVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
@@ -290,6 +292,7 @@ const resetQuery = () => {
 /** 选择条数  */
 const handleSelectionChange = (selection: OssConfigVO[]) => {
   ids.value = selection.map((item) => item.ossConfigId);
+  selectedRows.value = selection;
   single.value = selection.length != 1;
   multiple.value = !selection.length;
 };
@@ -341,7 +344,11 @@ const handleStatusChange = async (row: OssConfigVO) => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: OssConfigVO) => {
   const ossConfigIds = row?.ossConfigId || ids.value;
-  await proxy?.$modal.confirm('是否确认删除OSS配置编号为"' + ossConfigIds + '"的数据项?');
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.ossConfigId,
+    name: item.bucketName || item.configKey
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('OSS配置', targets));
   loading.value = true;
   await delOssConfig(ossConfigIds).finally(() => (loading.value = false));
   await getList();
@@ -364,5 +371,11 @@ onMounted(() => {
 
 .dcs-ops-table-wrap :deep(.el-table) {
   min-width: 860px;
+}
+
+/* 2026-12-27 板 Q6 OSS-01：桶名称与「桶权限类型」表头不折行 */
+.dcs-ops-table-wrap :deep(.oss-bucket-col .cell),
+.dcs-ops-table-wrap :deep(.oss-policy-col .cell) {
+  white-space: nowrap;
 }
 </style>

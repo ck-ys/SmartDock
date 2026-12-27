@@ -22,20 +22,20 @@
             <p class="ui-empty__hint">选择时间窗发起一次回放，完成后这里会显示前后对账数字</p>
           </div>
         </template>
-        <el-table-column label="任务" width="170">
+        <el-table-column label="任务" width="150">
           <template #default="{ row }">
             <span class="mono">{{ shortId(row.replayId) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="窗口" width="200">
+        <el-table-column label="窗口" width="180">
           <template #default="{ row }"> {{ day(row.fromDay) }} ~ {{ day(row.toDay) }} </template>
         </el-table-column>
-        <el-table-column label="链" width="180">
+        <el-table-column label="链" width="160">
           <template #default="{ row }">
             <el-tag v-for="c in row.chains.split(',')" :key="c" size="small" class="chain-tag" type="info">{{ c }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="进度" min-width="160">
+        <el-table-column label="进度" min-width="140">
           <template #default="{ row }">
             <el-progress
               :percentage="row.daysTotal ? Math.round((row.daysDone / row.daysTotal) * 100) : 0"
@@ -48,12 +48,12 @@
             >
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column label="状态" width="90">
           <template #default="{ row }">
             <el-tag :type="statusType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="对账（前 → 后）" min-width="220">
+        <el-table-column label="对账（前 → 后）" min-width="200">
           <template #default="{ row }">
             <template v-if="row.status === 'DONE'">
               <span class="small"
@@ -65,7 +65,7 @@
             <span v-else class="muted small">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="90">
           <template #default="{ row }">
             <el-button v-if="row.status === 'RUNNING'" v-hasPermi="['profile:replay:edit']" link type="warning" size="small" @click="pause(row)"
               >暂停</el-button
@@ -412,6 +412,8 @@ onMounted(async () => {
 }
 /* el-table 走 CSS 变量：表头无底带、行线走令牌、正文灰阶（不重写组件） */
 .ops-pane :deep(.el-table) {
+  width: 100%;
+  max-width: 100%;
   --el-table-header-bg-color: transparent;
   --el-table-header-text-color: var(--app-faint);
   --el-table-text-color: var(--app-muted);

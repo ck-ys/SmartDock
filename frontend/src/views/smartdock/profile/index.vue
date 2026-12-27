@@ -56,7 +56,7 @@
           @keyup.enter="search"
         />
         <div class="filter-actions">
-          <el-button @click="search">查询</el-button>
+          <el-button @click="search">搜索</el-button>
           <el-button @click="resetQuery">重置</el-button>
           <TableColumnSettings v-model="hiddenColumns" :columns="columnOptions" storage-key="profile-mainview" />
         </div>

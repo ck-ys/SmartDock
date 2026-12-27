@@ -3,7 +3,7 @@
     <section class="boot-card" aria-labelledby="boot-title">
       <span class="boot-kicker">首次启动</span>
       <h1 id="boot-title">创建负责人账号</h1>
-      <p class="boot-lede">第一个账号就是 owner（负责人）：什么都能配，密码第一次登录后要改。</p>
+      <p class="boot-lede">第一个账号就是管理员（负责人）：什么都能配，密码第一次登录后要改。</p>
 
       <div v-if="statusLoading" class="boot-state">正在检查启动状态…</div>
 

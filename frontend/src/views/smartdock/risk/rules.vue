@@ -19,13 +19,13 @@
         </div>
       </el-alert>
 
-      <div class="dcs-ops-table-wrap">
+      <div v-if="!isMobile" class="dcs-ops-table-wrap">
         <el-table v-loading="loading" :data="rules" class="ui-table risk-table" :row-class-name="rowClassName">
           <el-table-column label="事件类型" min-width="140">
             <template #default="{ row }">
               <span v-if="row._dirty" class="dirty-dot" title="有未保存的修改"></span>
               <span class="ui-pill ui-pill--muted">{{ EVENT_TYPE_LABELS[row.eventType] || row.eventType }}</span>
-              <div class="rule-scope">{{ row.ruleScope === 'GLOBAL' ? '聚合兜底策略' : row.eventType }}</div>
+              <div class="rule-scope">{{ row.ruleScope === 'GLOBAL' ? '聚合兜底策略' : '按事件类型累计' }}</div>
             </template>
           </el-table-column>
           <el-table-column label="说明" min-width="180" prop="description" show-overflow-tooltip />
@@ -103,6 +103,72 @@
             </div>
           </template>
         </el-table>
+      </div>
+
+      <!-- 2026-12-27 M390-02：手机档固定操作列会把「说明」夹成一两个字，改成卡片逐项展示；桌面 1440 仍用上表 -->
+      <div v-else v-loading="loading" class="rule-cards">
+        <div v-if="!loading && rules.length === 0" class="ui-empty">
+          <p class="ui-empty__title">暂无风控规则</p>
+          <p class="ui-empty__hint">新增规则后，命中事件会按分值累计并逐级定风险</p>
+        </div>
+        <article v-for="row in rules" :key="row.ruleId" class="rule-card">
+          <div class="rule-card__head">
+            <span v-if="row._dirty" class="dirty-dot" title="有未保存的修改"></span>
+            <span class="ui-pill ui-pill--muted">{{ EVENT_TYPE_LABELS[row.eventType] || row.eventType }}</span>
+            <span class="rule-scope">{{ row.ruleScope === 'GLOBAL' ? '聚合兜底策略' : '按事件类型累计' }}</span>
+            <button
+              type="button"
+              class="ui-pill rule-toggle"
+              :class="row.enabled === '1' ? 'ui-pill--pos' : 'ui-pill--muted'"
+              :disabled="row._toggling"
+              :aria-label="row.enabled === '1' ? '停用规则' : '启用规则'"
+              @click="onToggleEnabled(row, row.enabled === '1' ? '0' : '1')"
+            >
+              {{ row.enabled === '1' ? '已启用' : '已停用' }}
+            </button>
+          </div>
+          <p class="rule-card__desc">{{ row.description || '—' }}</p>
+          <div class="rule-card__grid">
+            <div class="rule-card__field">
+              <span>单次分值</span>
+              <span v-if="row.ruleScope === 'GLOBAL'" class="rule-na">不适用</span>
+              <el-input-number v-else v-model="row.weight" :min="1" :max="20" :controls="false" @change="markDirty(row)" />
+            </div>
+            <div class="rule-card__field">
+              <span>窗口(分钟)</span>
+              <el-input-number v-model="row.windowMinutes" :min="1" :max="10080" :controls="false" @change="markDirty(row)" />
+            </div>
+            <div v-for="f in ['thresholdL1', 'thresholdL2', 'thresholdL3', 'thresholdL4']" :key="f" class="rule-card__field">
+              <span>L{{ f.slice(-1) }} 阈值</span>
+              <el-input-number
+                v-model="row[f]"
+                :min="1"
+                :max="100"
+                :controls="false"
+                :placeholder="f === 'thresholdL1' ? '≥1' : '> ' + (row['thresholdL' + (Number(f.slice(-1)) - 1)] ?? '—')"
+                :class="{ 'threshold-error': !!thresholdError(row) }"
+                @change="markDirty(row)"
+              />
+            </div>
+          </div>
+          <div class="rule-card__actions">
+            <el-tooltip v-if="thresholdError(row)" :content="thresholdError(row)" placement="top">
+              <el-icon class="threshold-warn"><WarningFilled /></el-icon>
+            </el-tooltip>
+            <el-button
+              v-hasPermi="['smartdock:risk:rule:edit']"
+              :type="row._dirty ? 'primary' : 'default'"
+              link
+              :disabled="!row._dirty || !!thresholdError(row)"
+              :loading="row._saving"
+              @click="onSave(row)"
+              >保存</el-button
+            >
+            <el-button v-if="row.ruleScope !== 'GLOBAL'" v-hasPermi="['smartdock:risk:rule:edit']" type="danger" link @click="onDelete(row)">
+              删除
+            </el-button>
+          </div>
+        </article>
       </div>
 
       <!-- Req 7.2: 新增规则对话框; 事件类型改可建词下拉(2026-08-23, 替代手输英文枚举) -->
@@ -183,6 +249,10 @@ import HelpHint from '@/components/HelpHint/index.vue';
 defineOptions({ name: 'RiskRules' });
 
 const { proxy } = getCurrentInstance() as any;
+
+/** 2026-12-27 M390-02：手机档（≤992）改卡片展示，桌面 1440 保持原表格 */
+const { width: viewportWidth } = useWindowSize();
+const isMobile = computed(() => Number(viewportWidth.value ?? 1440) <= 992);
 
 type RuleRow = RiskRuleVO & { _saving?: boolean; _toggling?: boolean; _dirty?: boolean; _orig?: Record<string, any> };
 const rules = ref<RuleRow[]>([]);
@@ -432,5 +502,67 @@ onMounted(loadRules);
   color: var(--dcs-color-danger);
   margin-right: 4px;
   vertical-align: middle;
+}
+
+/* 2026-12-27 M390-02：手机档规则卡片（只在窄屏条件渲染出 DOM，桌面不出现） */
+.rule-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcs-space-md);
+  padding: var(--dcs-space-md);
+}
+
+.rule-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcs-space-sm);
+  min-width: 0;
+  padding: var(--dcs-space-md);
+  border: 1px solid var(--app-border);
+  border-radius: var(--dcs-radius-md);
+  background: transparent;
+}
+
+.rule-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dcs-space-sm);
+}
+
+.rule-card__desc {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: var(--dcs-font-base);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.rule-card__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dcs-space-sm) var(--dcs-space-md);
+}
+
+.rule-card__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcs-space-xs);
+  min-width: 0;
+  color: var(--app-faint);
+  font-size: var(--dcs-font-sm);
+}
+
+.rule-card__field :deep(.el-input-number) {
+  width: 100%;
+}
+
+.rule-card__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--dcs-space-sm);
+  padding-top: var(--dcs-space-sm);
+  border-top: 1px solid var(--app-rule);
 }
 </style>

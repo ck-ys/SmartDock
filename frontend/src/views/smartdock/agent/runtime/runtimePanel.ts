@@ -336,3 +336,10 @@ export function formatPercent(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(Number(value))) return '—';
   return `${Number(value)}%`;
 }
+
+/** 磁盘采样来源展示：后端原值 workspace-watchdog-sample 属内部词，展示层换成人话（WS-07） */
+export function diskSourceText(source: string | null | undefined): string {
+  const s = String(source ?? '').trim();
+  if (!s) return '';
+  return /watchdog/i.test(s) ? '工作区定时采样' : s;
+}

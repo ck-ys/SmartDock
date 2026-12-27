@@ -40,7 +40,7 @@
             aria-label="搜索图标"
             autocomplete="off"
           />
-          <button type="button" class="pip-clear" @click="onClear">清空</button>
+          <button type="button" class="pip-clear" @click="onClear">清除</button>
         </div>
 
         <div class="pip-body">
@@ -109,11 +109,11 @@
 /**
  * 项目图标弹框（项目工作区批次 FE-4，Q7-1，2026-12-20）。
  *
- * 结构照 Q7-1 推荐案：标题「项目图标 · 项目名」、页签「表情 / 图标」、搜索框 +「清空」、
+ * 结构照 Q7-1 推荐案：标题「项目图标 · 项目名」、页签「表情 / 图标」、搜索框 +「清除」、
  * 7 列网格（选中高亮）、底部「恢复默认 / 取消 / 应用图标」。
  * 应用链路：前端先过 normalizeProjectIcon（与后端同口径）→ 调用 applyIcon(folderId, icon)；
  * 成功 emit applied(icon) 并关闭；失败在弹框内显示人话原因、保持打开并保留当前选择。
- * 「恢复默认」= 选择清成 null 再走同一条应用流程；「清空」只清当前选择；取消 / Esc / 点遮罩不改。
+ * 「恢复默认」= 选择清成 null 再走同一条应用流程；「清除」只清当前选择；取消 / Esc / 点遮罩不改。
  * 390 宽度退成贴底全宽面板，网格区自滚、底部按钮固定且 ≥44px。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';

@@ -143,7 +143,7 @@
           <template #header>
             <div class="panel-head">
               <span>批量发布事件</span>
-              <span class="muted">接入调试用：粘贴事件数组（事件信封格式），逐条校验幂等；不要用它造演示数据——产品里每个数字都应来自真实业务操作</span>
+              <span class="muted">接入调试用：粘贴事件数组（事件信封格式），逐条校验幂等；不要用它伪造业务数据——产品里每个数字都应来自真实业务操作</span>
             </div>
           </template>
           <div class="filter-bar">

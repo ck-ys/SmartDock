@@ -175,8 +175,8 @@ describe('FolderPickerMenu.vue 接线守卫', () => {
 
   it('文案齐全且底部动作同时发 upload 与 pick(null)', () => {
     expect(src).toContain('在已有项目里新开任务');
-    expect(src).toContain('没有匹配的项目，试试清空搜索');
-    expect(src).toContain('清空搜索');
+    expect(src).toContain('没有匹配的项目，试试重置搜索');
+    expect(src).toContain('重置搜索');
     expect(src).toContain('不在项目中工作（只提问）');
     expect(src).toContain('上传文件夹，创建项目并新开任务…');
     expect(src).toContain('只传副本，原目录不变 · 配额上限 50 MB');

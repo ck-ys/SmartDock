@@ -5,6 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick } from 'vue';
 import type { App } from 'vue';
 import AdminNav from './components/AdminNav.vue';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const NAV_SRC = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'components/AdminNav.vue'), 'utf8');
 
 interface NavItem {
   key: string;
@@ -97,5 +102,85 @@ describe('AdminNav · 可选数字角标', () => {
     await flush();
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith('overview');
+  });
+});
+
+describe('AdminNav · 手机页签左右箭头（工单5 M390-04）', () => {
+  const six: NavItem[] = [
+    { key: 'overview', label: '总览' },
+    { key: 'caps', label: '能力与权限' },
+    { key: 'rules', label: '规则与预算' },
+    { key: 'runtime', label: '运行与存储' },
+    { key: 'ops', label: '运营与审计' },
+    { key: 'agents', label: '智能体与专家' }
+  ];
+
+  function setScroll(nav: HTMLElement, m: { scrollLeft: number; scrollWidth: number; clientWidth: number }): void {
+    Object.defineProperty(nav, 'scrollWidth', { configurable: true, value: m.scrollWidth });
+    Object.defineProperty(nav, 'clientWidth', { configurable: true, value: m.clientWidth });
+    Object.defineProperty(nav, 'scrollLeft', { configurable: true, writable: true, value: m.scrollLeft });
+  }
+
+  it('左右箭头有无障碍名字；不溢出时隐藏且禁用，溢出时按位置启用', async () => {
+    const root = await mount(six);
+    const left = root.querySelector<HTMLButtonElement>('button[aria-label="向左滚动页签"]');
+    const right = root.querySelector<HTMLButtonElement>('button[aria-label="向右滚动页签"]');
+    expect(left).not.toBeNull();
+    expect(right).not.toBeNull();
+    expect(left!.getAttribute('title')).toBe('向左滚动页签');
+    expect(right!.getAttribute('title')).toBe('向右滚动页签');
+    expect(left!.disabled).toBe(true);
+    expect(right!.disabled).toBe(true);
+    const wrap = root.querySelector<HTMLElement>('.sadm-nav-wrap')!;
+    expect(wrap).not.toBeNull();
+    expect(wrap.classList.contains('is-overflow')).toBe(false);
+
+    const nav = root.querySelector<HTMLElement>('.sadm-nav')!;
+    setScroll(nav, { scrollLeft: 0, scrollWidth: 640, clientWidth: 320 });
+    nav.dispatchEvent(new Event('scroll'));
+    await flush();
+    expect(wrap.classList.contains('is-overflow')).toBe(true);
+    expect(left!.disabled).toBe(true);
+    expect(right!.disabled).toBe(false);
+
+    setScroll(nav, { scrollLeft: 160, scrollWidth: 640, clientWidth: 320 });
+    nav.dispatchEvent(new Event('scroll'));
+    await flush();
+    expect(left!.disabled).toBe(false);
+    expect(right!.disabled).toBe(false);
+
+    setScroll(nav, { scrollLeft: 320, scrollWidth: 640, clientWidth: 320 });
+    nav.dispatchEvent(new Event('scroll'));
+    await flush();
+    expect(left!.disabled).toBe(false);
+    expect(right!.disabled).toBe(true);
+  });
+
+  it('点箭头横向滚动一屏的 80%（至少 120px），左右都能点到', async () => {
+    const root = await mount(six);
+    const nav = root.querySelector<HTMLElement>('.sadm-nav')!;
+    const scrollBy = vi.fn();
+    Object.defineProperty(nav, 'scrollBy', { configurable: true, value: scrollBy });
+    setScroll(nav, { scrollLeft: 0, scrollWidth: 640, clientWidth: 320 });
+    nav.dispatchEvent(new Event('scroll'));
+    await flush();
+
+    const right = root.querySelector<HTMLButtonElement>('button[aria-label="向右滚动页签"]')!;
+    const left = root.querySelector<HTMLButtonElement>('button[aria-label="向左滚动页签"]')!;
+    right.click();
+    await flush();
+    expect(scrollBy).toHaveBeenCalledWith({ left: 256, behavior: 'smooth' });
+
+    setScroll(nav, { scrollLeft: 320, scrollWidth: 640, clientWidth: 320 });
+    nav.dispatchEvent(new Event('scroll'));
+    await flush();
+    left.click();
+    await flush();
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: -256, behavior: 'smooth' });
+  });
+
+  it('箭头默认隐藏（1440 不溢出时观感不变），只有 is-overflow 才显示', () => {
+    expect(NAV_SRC).toMatch(/\.sadm-nav-arrow\s*\{[^}]*display:\s*none;/);
+    expect(NAV_SRC).toMatch(/\.sadm-nav-wrap\.is-overflow .sadm-nav-arrow\s*\{[^}]*display:\s*inline-flex;/);
   });
 });

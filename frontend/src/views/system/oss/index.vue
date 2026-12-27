@@ -155,6 +155,7 @@ import { OssForm, OssQuery, OssVO } from '@/api/system/oss/types';
 import OssConfigPanel from './config.vue';
 import { checkPermi } from '@/utils/permission';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 
 const router = useRouter();
 const route = useRoute();
@@ -162,7 +163,15 @@ const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 
 // Q5-1：文件配置收为文件管理内页签；?tab=config 直达时落在配置页签（没有配置页签权限时仍回文件管理）
 const canSeeConfig = computed(() => checkPermi(['system:ossConfig:list']));
-const activeTab = ref(route.query.tab === 'config' && canSeeConfig.value ? 'config' : 'files');
+const resolveTab = (tab: unknown) => (tab === 'config' && canSeeConfig.value ? 'config' : 'files');
+const activeTab = ref(resolveTab(route.query.tab));
+// 旧地址重定向到同组件 + ?tab=config 时实例会复用：query 变了要同步页签，不能只认初始化那一次
+watch(
+  () => route.query.tab,
+  (tab) => {
+    activeTab.value = resolveTab(tab);
+  }
+);
 const onTabChange = (name: string | number) => {
   const query = name === 'config' ? { ...route.query, tab: 'config' } : Object.fromEntries(Object.entries(route.query).filter(([k]) => k !== 'tab'));
   router.replace({ path: route.path, query });
@@ -174,6 +183,7 @@ const buttonLoading = ref(false);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref<Array<string | number>>([]);
+const selectedRows = ref<OssVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
@@ -263,6 +273,7 @@ function resetQuery() {
 /** 选择条数  */
 function handleSelectionChange(selection: OssVO[]) {
   ids.value = selection.map((item) => item.ossId);
+  selectedRows.value = selection;
   single.value = selection.length != 1;
   multiple.value = !selection.length;
 }
@@ -314,6 +325,7 @@ const handleOrderChange = (prop: string, order: string) => {
 /** 配置管理按钮切到页内「文件配置」页签 */
 const handleOssConfig = () => {
   activeTab.value = 'config';
+  router.replace({ path: route.path, query: { ...route.query, tab: 'config' } });
 };
 /** 文件按钮操作 */
 const handleFile = () => {
@@ -353,7 +365,11 @@ const handlePreviewListResource = async (preview: boolean) => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: OssVO) => {
   const ossIds = row?.ossId || ids.value;
-  await proxy?.$modal.confirm('是否确认删除OSS对象存储编号为"' + ossIds + '"的数据项?');
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.ossId,
+    name: item.fileName
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('文件', targets));
   loading.value = true;
   await delOss(ossIds).finally(() => (loading.value = false));
   await getList();

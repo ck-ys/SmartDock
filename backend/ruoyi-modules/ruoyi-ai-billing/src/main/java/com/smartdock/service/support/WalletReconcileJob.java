@@ -152,30 +152,30 @@ public class WalletReconcileJob {
                 BigDecimal diff = row.getBalanceAmount().subtract(row.getLedgerNet());
                 // 2026-10-30 题4：金额走人话格式化（10.0000 → 10.00；分以下差额保留位数，别报「差 0.00」）
                 addFinding(tenantFindings, tenantBalanceDiffs, row.getTenantId(), String.format(
-                    "钱包 %d 余额 %s 元，与流水净额差 %s 元（已知基线 %s 元）", row.getWalletId(),
+                    "钱包 %d 余额 %s 元，与流水净额差 %s 元（已登记的历史差额 %s 元）", row.getWalletId(),
                     HumanText.money(row.getBalanceAmount()), HumanText.money(diff),
                     HumanText.money(knownBalanceDiffs.getOrDefault(row.getWalletId(), BigDecimal.ZERO))));
             }
             for (WalletReconcileChainBreakVo row : newBreaks) {
                 addFinding(tenantFindings, tenantChainBreaks, row.getTenantId(), String.format(
-                    "流水链断裂：ledger %d 期初 %s 元 ≠ 前笔期末 %s 元", row.getLedgerId(),
+                    "流水链断裂：流水 #%d 期初 %s 元 ≠ 前一笔期末 %s 元", row.getLedgerId(),
                     HumanText.money(row.getBalanceBefore()), HumanText.money(row.getPrevAfter())));
             }
             for (WalletReconcileDeductNullVo row : newDeductNulls) {
                 addFinding(tenantFindings, tenantDeductNulls, row.getTenantId(), String.format(
-                    "DEDUCT 空 biz_id 流水 %d 条（基线 %d 条）", row.getNullBizCount(),
+                    "扣费流水缺少业务单号 %d 条（已登记的历史条数 %d 条）", row.getNullBizCount(),
                     deductBaseline.getOrDefault(row.getTenantId(), 0L)));
             }
             for (WalletReconcileAssistantVo row : assistantDiffs) {
                 addFinding(tenantFindings, tenantAssistantDiffs, row.getTenantId(), String.format(
-                    "助手计费不平：单据 %d 笔 / 漏扣 %d 笔 / 非本币免扣 %d 笔 / 单据合计 %s 元 vs 流水合计 %s 元",
+                    "助手计费不平：单据 %d 笔、漏扣 %d 笔、外币免扣 %d 笔；单据合计 %s 元，流水合计 %s 元",
                     row.getUsageCount(), row.getDeductMissing(),
                     row.getNonCnyExempt() == null ? 0 : row.getNonCnyExempt(),
                     HumanText.money(row.getUsageSum()), HumanText.money(row.getLedgerSum())));
             }
             for (WalletReconcileCoverageVo row : coverageDiffs) {
                 addFinding(tenantFindings, tenantCoverageDiffs, row.getTenantId(), String.format(
-                    "两层覆盖缺口：%d 笔成功调用在积分与钱包两本账都找不到流水（可能两边都没扣）",
+                    "扣费记账缺口：%d 笔成功调用在积分和钱包两边都找不到流水（可能两边都没扣）",
                     row.getMissingCount()));
             }
             for (WalletReconcileRequestIdVo row : idIssues) {
@@ -184,7 +184,7 @@ public class WalletReconcileJob {
             }
             tenantFindings.keySet().forEach(tenantId -> walletAlertService.publishReconcileAlert(
                 tenantId, "钱包对账发现新差异",
-                "巡检发现以下白名单外差异(只报警不动账, 请核查):\n" + String.join("\n", tenantFindings.get(tenantId)),
+                "对账发现以下差异（只提醒，不会自动改账，请核查）：\n" + String.join("\n", tenantFindings.get(tenantId)),
                 Map.of("balanceDiffs", tenantBalanceDiffs.getOrDefault(tenantId, 0),
                     "chainBreaks", tenantChainBreaks.getOrDefault(tenantId, 0),
                     "deductNullTenants", tenantDeductNulls.getOrDefault(tenantId, 0),
