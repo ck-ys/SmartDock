@@ -1,80 +1,59 @@
 package org.dromara.test.assistant;
 
 import com.smartdock.assistant.domain.vo.AutomationTemplateVo;
+import com.smartdock.assistant.service.AutomationSchedule;
 import com.smartdock.assistant.service.AutomationTemplateCatalog;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 平台转向 Q6-1（2026-12-15）：定时任务模板列表的模块可用性。
+ * Q5（2026-12-27 对齐 ZCode）：定时任务模板换成平台通用四项，不再依赖任务 demo。
  *
- * <p>钉住：4 个模板都依赖任务模块（任务硬依赖画像）；默认五模块全关 → 0/4 可运行、4/4 标灰且写明依赖；
- * 开任务 + 画像 → 4/4 可运行；只开画像未开任务时原因只提任务，不误导成「含画像」。</p>
+ * <p>钉住：四条的 key / 标题与前端 {@code agent/automation/templates.ts} 逐字一致、顺序一致；
+ * 每条都能过日程校验（预填到新建页不会 400）；全部可用、无标灰原因、不挂任何业务模块；
+ * 文案里不再出现「任务」 demo 的话。</p>
  */
 @Tag("local")
 class AutomationTemplateCatalogTest {
 
-    private static final Set<String> ALL_CLOSED = Set.of(
-        "profile", "billing", "risk", "mission", "file_security");
-    private static final Set<String> PROFILE_MISSION_OPEN = Set.of(
-        "billing", "risk", "file_security");
-
     @Test
     void 四个模板契约与前端一致() {
-        List<AutomationTemplateVo> all = AutomationTemplateCatalog.list(Set.of());
+        List<AutomationTemplateVo> all = AutomationTemplateCatalog.list();
 
-        assertEquals(List.of("weekly", "overdue", "digest", "docsync"),
+        assertEquals(List.of("weekly", "digest", "docsync", "review"),
             all.stream().map(AutomationTemplateVo::getKey).toList());
-        assertEquals(List.of("写周报", "查逾期", "每日摘要", "文档同步"),
+        assertEquals(List.of("写周报", "每日工作摘要", "文档同步", "每周回顾"),
             all.stream().map(AutomationTemplateVo::getTitle).toList());
         for (AutomationTemplateVo t : all) {
-            assertEquals(List.of("mission"), t.getRequiredModules(), "四个模板都查任务: " + t.getKey());
-            assertTrue(t.isAvailable(), "模块全开时模板可运行: " + t.getKey());
-            assertEquals("", t.getDisabledReason(), "可运行模板不给原因: " + t.getKey());
+            assertTrue(t.isAvailable(), "模板不依赖业务模块，任何租户都可用: " + t.getKey());
+            assertEquals("", t.getDisabledReason(), "可用模板不给原因: " + t.getKey());
+            assertEquals(List.of(), t.getRequiredModules(), "不挂任何业务模块: " + t.getKey());
+            assertTrue(!t.getPrompt().isBlank() && !t.getDesc().isBlank(), "文案齐全: " + t.getKey());
         }
     }
 
     @Test
-    void 默认全关_模板零可运行四项标灰且写明依赖() {
-        List<AutomationTemplateVo> all = AutomationTemplateCatalog.list(ALL_CLOSED);
-
-        assertEquals(4, all.size());
-        assertEquals(0, all.stream().filter(AutomationTemplateVo::isAvailable).count(),
-            "默认全关：0/4 可运行");
-        assertEquals(4, all.stream().filter(t -> !t.isAvailable()).count(),
-            "默认全关：4/4 标灰");
-        for (AutomationTemplateVo t : all) {
-            assertTrue(t.getDisabledReason().contains("任务"), "要写明依赖任务: " + t.getKey());
-            assertTrue(t.getDisabledReason().contains("画像"),
-                "任务硬依赖画像，两者都关时要说含画像: " + t.getKey());
+    void 模板日程都能过校验_预填不会400() {
+        for (AutomationTemplateCatalog.Template t : AutomationTemplateCatalog.all()) {
+            AutomationSchedule.validate(t.scheduleType(), t.scheduleTime(),
+                t.weekdays().isEmpty() ? null : t.weekdays().stream().map(String::valueOf)
+                    .reduce((x, y) -> x + "," + y).orElse(null));
         }
     }
 
     @Test
-    void 开任务与画像后_四个模板全部可运行() {
-        List<AutomationTemplateVo> all = AutomationTemplateCatalog.list(PROFILE_MISSION_OPEN);
-
-        assertEquals(4, all.size());
-        assertEquals(4, all.stream().filter(AutomationTemplateVo::isAvailable).count(),
-            "开启任务 + 画像后 4/4 可运行");
-        assertTrue(all.stream().allMatch(t -> t.getDisabledReason().isEmpty()));
-    }
-
-    @Test
-    void 只开画像未开任务_原因只提任务() {
-        List<AutomationTemplateVo> all = AutomationTemplateCatalog.list(
-            Set.of("billing", "risk", "mission", "file_security"));
-
-        assertTrue(all.stream().noneMatch(AutomationTemplateVo::isAvailable));
-        for (AutomationTemplateVo t : all) {
-            assertEquals("需开启任务模块", t.getDisabledReason(),
-                "画像已经开着时不应再说含画像: " + t.getKey());
+    void 模板文案不再说任务demo的话() {
+        for (AutomationTemplateVo t : AutomationTemplateCatalog.list()) {
+            assertTrue(!t.getTitle().contains("任务") && !t.getDesc().contains("任务")
+                    && !t.getPrompt().contains("任务"),
+                "平台通用模板不该再提任务 demo: " + t.getKey() + " → " + t.getTitle());
+            assertTrue(!t.getPrompt().contains("同步到") && !t.getPrompt().contains("发给"),
+                "prompt 只承诺自动化真实具备的能力: " + t.getKey());
         }
     }
 }

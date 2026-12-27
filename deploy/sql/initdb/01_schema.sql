@@ -998,6 +998,8 @@ CREATE TABLE public.automation (
     title character varying(120) NOT NULL,
     prompt text NOT NULL,
     schedule_type character varying(16) NOT NULL,
+    schedule_interval integer,
+    schedule_anchor_date date,
     schedule_time character varying(5),
     weekdays character varying(20),
     mcp_servers character varying(500),
@@ -1021,7 +1023,13 @@ CREATE TABLE public.automation (
     update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     del_flag character(1) DEFAULT '0'::bpchar NOT NULL,
     CONSTRAINT ck_automation_enabled CHECK (((enabled)::text = ANY ((ARRAY['0'::character varying, '1'::character varying])::text[]))),
-    CONSTRAINT ck_automation_schedule CHECK (((schedule_type)::text = ANY ((ARRAY['DAILY'::character varying, 'WEEKLY'::character varying, 'BUILTIN'::character varying])::text[])))
+    CONSTRAINT ck_automation_schedule CHECK (
+        ((schedule_type)::text = ANY ((ARRAY['DAILY'::character varying, 'WEEKLY'::character varying, 'BUILTIN'::character varying, 'MINUTE'::character varying, 'HOUR'::character varying, 'DAY'::character varying, 'WEEK'::character varying, 'MONTH'::character varying, 'YEAR'::character varying])::text[]))
+        AND (
+            ((schedule_type)::text = ANY ((ARRAY['DAILY'::character varying, 'WEEKLY'::character varying, 'BUILTIN'::character varying])::text[]))
+            OR (schedule_interval IS NOT NULL AND schedule_interval >= 1 AND schedule_interval <= 200)
+        )
+    )
 );
 
 
