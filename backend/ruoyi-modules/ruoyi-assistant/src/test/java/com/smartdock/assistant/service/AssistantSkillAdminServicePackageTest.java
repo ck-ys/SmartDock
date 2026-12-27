@@ -3,6 +3,7 @@ package com.smartdock.assistant.service;
 import com.smartdock.assistant.controller.AssistantSkillAdminController;
 import com.smartdock.assistant.controller.AssistantStatusController;
 import com.smartdock.assistant.domain.model.AssistantSkill;
+import com.smartdock.assistant.engine.core.DocumentSkillCatalog;
 import com.smartdock.assistant.engine.core.SkillCacheBroadcaster;
 import com.smartdock.assistant.engine.core.SkillAssets;
 import com.smartdock.assistant.engine.persist.AssistantRunRecorder;
@@ -246,9 +247,9 @@ class AssistantSkillAdminServicePackageTest {
              MockedStatic<SkillAssets> assets = Mockito.mockStatic(SkillAssets.class)) {
             tenant.when(TenantHelper::getTenantId).thenReturn(T1);
             assets.when(() -> SkillAssets.skillsForCatalog(T1)).thenReturn(List.of(
-                new SkillAssets.LoadedSkill("brainstorming", "头脑风暴", "说明", 0, "正文"),
+                new SkillAssets.LoadedSkill("brainstorming", "头脑风暴", "说明", 0, "正文", null, "通用技能摘要"),
                 new SkillAssets.LoadedSkill("xlsx", "表格", "说明", 0, "正文"),
-                new SkillAssets.LoadedSkill("create-mission", "创建任务", "说明", 0, "正文")));
+                new SkillAssets.LoadedSkill("create-mission", "创建任务", "说明", 0, "正文", null, "")));
             R<List<Map<String, Object>>> result = admin.list();
             Map<String, Map<String, Object>> byId = new java.util.LinkedHashMap<>();
             for (Map<String, Object> row : result.getData()) {
@@ -256,9 +257,13 @@ class AssistantSkillAdminServicePackageTest {
             }
             assertThat(byId.get("brainstorming")).containsKey("generalBuiltin");
             assertThat(byId.get("brainstorming").get("generalBuiltin")).isEqualTo(true);
+            assertThat(byId.get("brainstorming").get("summary")).isEqualTo("通用技能摘要");
             assertThat(byId.get("xlsx").get("generalBuiltin")).isEqualTo(false);
+            assertThat(byId.get("xlsx").get("summary")).isEqualTo(DocumentSkillCatalog.summaryOf("xlsx"));
             assertThat(byId.get("create-mission").get("generalBuiltin")).isEqualTo(false);
+            assertThat(byId.get("create-mission").get("summary")).isEqualTo("");
             assertThat(byId.get("first-principles").get("generalBuiltin")).isEqualTo(true);
+            assertThat(byId.get("first-principles").get("summary")).isEqualTo("");
         }
 
         AssistantConfigService configService = mock(AssistantConfigService.class);
@@ -285,19 +290,22 @@ class AssistantSkillAdminServicePackageTest {
             login.when(() -> LoginHelper.isSuperAdmin(7L)).thenReturn(false);
             assets.when(SkillAssets::catalogSkills).thenReturn(List.of(
                 new SkillAssets.CatalogSkill("brainstorming", "头脑风暴", "说明", 0, "正文",
-                    "core", true, ""),
+                    "core", true, "", null, "通用技能摘要"),
                 new SkillAssets.CatalogSkill("xlsx", "表格", "说明", 0, "正文",
                     "core", true, ""),
                 new SkillAssets.CatalogSkill("create-mission", "创建任务", "说明", 0, "正文",
-                    "core", true, "")));
+                    "core", true, "", null, "")));
             R<List<Map<String, Object>>> catalog = status.skillCatalog();
             Map<String, Map<String, Object>> byId = new java.util.LinkedHashMap<>();
             for (Map<String, Object> row : catalog.getData()) {
                 byId.put((String) row.get("id"), row);
             }
             assertThat(byId.get("brainstorming").get("generalBuiltin")).isEqualTo(true);
+            assertThat(byId.get("brainstorming").get("summary")).isEqualTo("通用技能摘要");
             assertThat(byId.get("xlsx").get("generalBuiltin")).isEqualTo(false);
+            assertThat(byId.get("xlsx").get("summary")).isEqualTo(DocumentSkillCatalog.summaryOf("xlsx"));
             assertThat(byId.get("create-mission").get("generalBuiltin")).isEqualTo(false);
+            assertThat(byId.get("create-mission").get("summary")).isEqualTo("");
         }
     }
 

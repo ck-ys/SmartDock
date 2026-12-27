@@ -58,6 +58,7 @@ describe('技能可用性归一化', () => {
       id: 'task',
       name: '任务',
       desc: 'd',
+      summary: '',
       minRole: 'publisher',
       available: false,
       disabledReason: '需开启任务模块（含画像）',
@@ -81,12 +82,35 @@ describe('技能可用性归一化', () => {
       id: 'plain',
       name: '普通',
       desc: 'd',
+      summary: '',
       minRole: 'member',
       available: true,
       disabledReason: '',
       moduleKey: '',
       version: ''
     });
+  });
+
+  it('normalizeSkillCatalog / normalizeSkillDetail 透传 summary 并去空白，缺省给空串', () => {
+    const [a, b] = normalizeSkillCatalog([
+      { id: 'xlsx', name: '表格（Excel）', desc: 'English', summary: '  读写表格  ', minRole: 'member' },
+      { id: 'plain', name: '普通', desc: 'd', minRole: 'member' }
+    ]);
+    expect(a.summary).toBe('读写表格');
+    expect(b.summary).toBe('');
+    expect(
+      normalizeSkillDetail({
+        id: 'xlsx',
+        name: '表格（Excel）',
+        desc: 'English',
+        summary: ' 读写表格 ',
+        minRole: 'member',
+        body: 'b'
+      })?.summary
+    ).toBe('读写表格');
+    expect(
+      normalizeSkillDetail({ id: 'plain', name: '普通', desc: 'd', minRole: 'member', body: 'b' })?.summary
+    ).toBe('');
   });
 
   it('normalizeSkillDetail 保留可用性字段，旧后端缺字段按可用', () => {

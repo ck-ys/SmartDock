@@ -22,6 +22,11 @@ describe('设置壳能力分节宿主适配', () => {
     expect(source).toContain('() => route.query.skill');
   });
 
+  it('只读技能列表与详情优先展示后端 summary，空时回落技能自己的说明', () => {
+    expect(source).toContain("s.summary || s.desc || '暂无说明'");
+    expect(source).toContain("readSkill.summary || readSkill.desc || '暂无说明'");
+  });
+
   it('嵌入可编辑 SkillLibrary：传入 workspaceMode 并暴露 confirmLeave 给设置壳', () => {
     expect(source).toContain('ref="skillLib"');
     expect(source).toContain(':workspace-mode="true"');

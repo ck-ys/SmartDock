@@ -39,12 +39,19 @@ public final class AssistantSkillSource {
 
     /** 目录端点/装饰器/工具共用的技能视图（元数据已归一为强类型；5b 题7 甲起无触发词）。
      *  平台转向 B2（2026-12-14）：{@code moduleKey} = 所属业务模块（空=核心技能，不随模块开关）。
-     *  补充工单 C1：{@code version} = 在线行填写的版本号（未填/非在线层为 null）。 */
+     *  补充工单 C1：{@code version} = 在线行填写的版本号（未填/非在线层为 null）。
+     *  2026-12-27：{@code summary} = 展示用一句话摘要（元数据可选 summary → 文档技能目录兜底 → 空串），
+     *  与模型触发用的 {@code description} 分离。 */
     public record SkillView(String id, String displayName, String description, int minRole, String body,
-                            String moduleKey, String version) {
+                            String moduleKey, String version, String summary) {
+        public SkillView(String id, String displayName, String description, int minRole, String body,
+                         String moduleKey, String version) {
+            this(id, displayName, description, minRole, body, moduleKey, version, "");
+        }
+
         public SkillView(String id, String displayName, String description, int minRole, String body,
                          String moduleKey) {
-            this(id, displayName, description, minRole, body, moduleKey, null);
+            this(id, displayName, description, minRole, body, moduleKey, null, "");
         }
     }
 
@@ -238,6 +245,28 @@ public final class AssistantSkillSource {
         return text.isEmpty() ? null : text;
     }
 
+    /**
+     * 展示用一句话摘要（2026-12-27，通用机制）：
+     * 元数据（SKILL.md frontmatter / 在线层 metadata）可选 {@code summary} 优先（去首尾空白）→
+     * 文档技能目录兜底 → 空串。{@code description} 保持原样，模型触发不受影响。
+     */
+    public static String summaryOf(AgentSkill skill) {
+        if (skill == null) {
+            return "";
+        }
+        if (skill.getMetadata() != null) {
+            Object v = skill.getMetadata().get("summary");
+            if (v != null) {
+                String text = String.valueOf(v).trim();
+                if (!text.isEmpty()) {
+                    return text;
+                }
+            }
+        }
+        String docSummary = DocumentSkillCatalog.summaryOf(skill.getName());
+        return docSummary == null ? "" : docSummary;
+    }
+
     private static List<AgentSkillRepository> buildStack() {
         List<AgentSkillRepository> out = new ArrayList<>(2);
         try {
@@ -306,7 +335,7 @@ public final class AssistantSkillSource {
         for (AgentSkill s : byName.values()) {
             out.add(new SkillView(s.getName(), displayNameOf(s), s.getDescription(),
                 effectiveMinRole(s, byName), s.getSkillContent().strip(), moduleKeyOf(s),
-                versionOf(s)));
+                versionOf(s), summaryOf(s)));
         }
         return List.copyOf(out);
     }

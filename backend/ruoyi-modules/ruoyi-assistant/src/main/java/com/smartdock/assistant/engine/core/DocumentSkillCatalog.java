@@ -43,10 +43,16 @@ public final class DocumentSkillCatalog {
         }
     }
 
-    /** 一个已切换的文档技能（sourceVersion 取源仓库提交短哈希）。 */
+    /** 一个已切换的文档技能（sourceVersion 取源仓库提交短哈希；summary=中文一句话摘要）。 */
     public record DocSkill(String id, String displayName, String sourcePlugin,
                            String sourceVersion, String license,
-                           SmokeStatus smokeStatus, String smokeReason) {
+                           SmokeStatus smokeStatus, String smokeReason, String summary) {
+        /** 兼容旧 7 参构造（未填摘要时为空串） */
+        public DocSkill(String id, String displayName, String sourcePlugin, String sourceVersion,
+                        String license, SmokeStatus smokeStatus, String smokeReason) {
+            this(id, displayName, sourcePlugin, sourceVersion, license, smokeStatus, smokeReason, "");
+        }
+
         /** 冒烟是否实测通过（只有 PASSED 才算通过；UNVERIFIED 不许标可用） */
         public boolean smokePassed() {
             return smokeStatus == SmokeStatus.PASSED;
@@ -72,13 +78,13 @@ public final class DocumentSkillCatalog {
 
     public static final List<DocSkill> DOC_SKILLS = List.of(
         new DocSkill("docx", "文档（Word）", "document-skills", "c82f95bc", "Apache-2.0",
-            SmokeStatus.PASSED, ""),
+            SmokeStatus.PASSED, "", "读写 Word 文档（.docx），整理内容、样式与排版"),
         new DocSkill("pdf", "PDF", "document-skills", "c82f95bc", "Apache-2.0",
-            SmokeStatus.PASSED, ""),
+            SmokeStatus.PASSED, "", "读取、合并、拆分与生成 PDF，支持 OCR、填表与加水印"),
         new DocSkill("pptx", "演示文稿（PPT）", "document-skills", "c82f95bc", "Apache-2.0",
-            SmokeStatus.PASSED, ""),
+            SmokeStatus.PASSED, "", "制作和修改演示文稿（.pptx），生成幻灯片与讲稿"),
         new DocSkill("xlsx", "表格（Excel）", "document-skills", "c82f95bc", "Apache-2.0",
-            SmokeStatus.PASSED, "")
+            SmokeStatus.PASSED, "", "读写表格（.xlsx、.csv），公式重算、图表与数据整理")
     );
 
     /** Claude 官方四技能无桌面查看器：保留空清单仅供存量签名兼容。 */
@@ -105,6 +111,22 @@ public final class DocumentSkillCatalog {
 
     public static String displayNameOf(String id) {
         return find(id).map(DocSkill::displayName).orElse(null);
+    }
+
+    /** 文档技能的中文一句话摘要；非文档技能返回 null。 */
+    public static String summaryOf(String id) {
+        return find(id).map(DocSkill::summary)
+            .filter(s -> s != null && !s.isBlank())
+            .orElse(null);
+    }
+
+    /** 接口兜底：显式摘要非空优先，否则文档技能目录摘要，再否则空串。 */
+    public static String resolveSummary(String skillId, String explicit) {
+        if (explicit != null && !explicit.isBlank()) {
+            return explicit.trim();
+        }
+        String doc = summaryOf(skillId);
+        return doc == null ? "" : doc;
     }
 
     /**

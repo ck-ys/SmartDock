@@ -26,6 +26,8 @@ export type NormalizedSkillCatalogItem = AssistantSkillCatalogItem &
     generalBuiltin?: boolean;
     /** 后端补充 C1：版本号；缺省空串 */
     version: string;
+    /** 展示用一句话摘要；缺省空串 */
+    summary: string;
   };
 
 export interface AvailabilitySource {
@@ -64,6 +66,7 @@ export function normalizeSkillCatalog(raw: unknown): NormalizedSkillCatalogItem[
       name: typeof row.name === 'string' ? row.name : row.id,
       desc: typeof row.desc === 'string' ? row.desc : '',
       minRole: normalizeRole(row.minRole),
+      summary: typeof row.summary === 'string' ? row.summary.trim() : '',
       ...(generalBuiltin ? { generalBuiltin: true } : {}),
       version: typeof row.version === 'string' ? row.version.trim() : '',
       ...availabilityOf(row)
@@ -73,7 +76,9 @@ export function normalizeSkillCatalog(raw: unknown): NormalizedSkillCatalogItem[
 }
 
 /** 技能详情归一化（标灰技能详情同样可读，带可用性与原因；旧后端缺字段按可用） */
-export function normalizeSkillDetail(raw: unknown): (AssistantSkillDetailView & SkillAvailabilityFields) | null {
+export function normalizeSkillDetail(
+  raw: unknown
+): (AssistantSkillDetailView & SkillAvailabilityFields & { summary: string }) | null {
   if (!raw || typeof raw !== 'object') return null;
   const row = raw as Partial<AssistantSkillDetailView>;
   if (typeof row.id !== 'string' || !row.id) return null;
@@ -81,6 +86,7 @@ export function normalizeSkillDetail(raw: unknown): (AssistantSkillDetailView & 
     id: row.id,
     name: typeof row.name === 'string' ? row.name : row.id,
     desc: typeof row.desc === 'string' ? row.desc : '',
+    summary: typeof row.summary === 'string' ? row.summary.trim() : '',
     minRole: normalizeRole(row.minRole),
     body: typeof row.body === 'string' ? row.body : '',
     ...availabilityOf(row)

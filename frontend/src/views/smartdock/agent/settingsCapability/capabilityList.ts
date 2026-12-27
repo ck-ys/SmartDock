@@ -259,6 +259,8 @@ export interface SkillCatalogLike {
   id: string;
   name: string;
   desc: string;
+  /** 展示用一句话摘要（后端下发；缺省空串） */
+  summary?: string;
   minRole?: string;
   available?: boolean;
   disabledReason?: string;
@@ -274,6 +276,8 @@ export interface SkillAdminRowView {
   skillId: string;
   displayName: string;
   description: string;
+  /** 展示用一句话摘要（后端下发；缺省空串） */
+  summary?: string;
   minRole: SkillMinRole;
   body: string;
   source: string;
@@ -299,6 +303,7 @@ export function normalizeSkillAdminRows(raw: unknown): SkillAdminRowView[] {
       skillId,
       displayName: str(item.displayName, item.display_name, item.name, skillId),
       description: str(item.description, item.desc),
+      summary: str(item.summary),
       minRole: normalizeMinRole(item.minRole),
       body: str(item.body),
       source: str(item.source),
@@ -320,6 +325,8 @@ export interface SkillListRow {
   id: string;
   name: string;
   description: string;
+  /** 展示用一句话摘要（目录优先，其次管理行，缺省空串） */
+  summary: string;
   minRole: SkillMinRole;
   available: boolean;
   disabledReason: string;
@@ -406,6 +413,7 @@ export function buildSkillRows(input: BuildSkillRowsInput): SkillListRow[] {
     const name = str(admin?.displayName, cat?.name, lib?.name, id);
     const generalBuiltin = cat?.generalBuiltin === true || admin?.generalBuiltin === true;
     const description = str(admin?.description, cat?.desc, lib?.description);
+    const summary = str(cat?.summary, admin?.summary);
     const minRole = normalizeMinRole(admin?.minRole ?? cat?.minRole);
     const available = cat ? cat.available !== false : true;
     const disabledReason = !available ? str(cat?.disabledReason, '需开启依赖的业务模块') : '';
@@ -456,6 +464,7 @@ export function buildSkillRows(input: BuildSkillRowsInput): SkillListRow[] {
       id,
       name,
       description,
+      summary,
       minRole,
       available,
       disabledReason,
@@ -546,6 +555,7 @@ export function skillSearchText(row: SkillListRow): string {
     row.name,
     row.id,
     row.description,
+    row.summary,
     row.sourceLabel,
     row.sourceCode,
     row.toggleBlockedReason,
