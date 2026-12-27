@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../../..');
-const read = (rel: string) => fs.readFileSync(path.resolve(HERE, rel), 'utf8');
-const readRepo = (rel: string) => fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
+// Windows 工作区 checkout 是 CRLF，断言写的是 LF 多行片段：读进来统一换行再比
+const read = (rel: string) => fs.readFileSync(path.resolve(HERE, rel), 'utf8').replace(/\r\n/g, '\n');
+const readRepo = (rel: string) => fs.readFileSync(path.resolve(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
 describe('项目工作区 F3/F5/F6/F7 前端：左栏项目树 + 上传编排 + 文件面板共享文件', () => {
   const ws = read('AssistantWorkspace.vue');

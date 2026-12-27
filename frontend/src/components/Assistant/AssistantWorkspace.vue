@@ -28,6 +28,12 @@
           <button class="ag-new" :class="{ on: !subView }" type="button" @click="onNewSession()"><IconSpan name="message-circle-plus" :size="16" /> 新任务</button>
           <button class="side-close" type="button" aria-label="关闭会话列表" @click="sideOpen = false"><IconSpan name="x" /></button>
         </div>
+        <!-- Q7（ZCode 同序）：新任务 → 搜索 → 专家 / 自动化 / 能力中心 / 扩展市场 -->
+        <button class="ag-search" type="button" :title="`搜索会话或命令（${paletteKeyLabel}）`" @click="openPalette">
+          <IconSpan name="search" :size="16" />
+          <span class="ag-search-tx">搜索</span>
+          <span class="ag-search-key">{{ paletteKeyLabel }}</span>
+        </button>
         <AgentSideNav @navigate="sideOpen = false" />
         <!-- Q6-1：任务列表头（14px/500 + 搜索/筛选图标）；任务计数并入这里，不再叠第二个「任务」折叠条 -->
         <div class="ag-list-hd">
@@ -93,6 +99,14 @@
       </template>
 
       <div class="side-body">
+        <!-- Q6：归档区入口——归档管理页（/agent/archive），搜索 / 按项目筛选 / 批量恢复或删除 */
+        <div v-if="variant === 'agent' && taskFilter === 'archived'" class="ag-archive-entry">
+          <button type="button" class="ag-archive-link" @click="openArchivePage">
+            <IconSpan name="folder" :size="14" />
+            <span>归档管理</span>
+            <IconSpan class="ag-archive-go" name="arrow-right" :size="12" />
+          </button>
+        </div>
         <!-- 项目工作区 F3：左栏项目树（项目分组标题 → 项目行 → 展开任务 → 草稿行 → 已归档项目折叠区）；
              只在 agent 壳「最近更新」视图出现，筛选视图（已置顶 / 进行中 / 已归档）沿用原平铺列表 -->
         <folder-project-tree
@@ -226,7 +240,9 @@
               <div class="c-title">{{ displayTitle(c) }}</div>
             </div>
             <span class="c-time">{{ dayTime(c.lastMessageTime) }}</span>
-            <span class="c-ops"><button title="恢复会话" @click.stop="restoreConv(c)">↩</button></span>
+            <span class="c-ops">
+              <button title="恢复会话" @click.stop="restoreConv(c)">↩</button>
+            </span>
           </div>
         </template>
 
@@ -308,6 +324,7 @@
               <button v-if="selected" type="button" role="menuitem" @click="moreRename">重命名</button>
               <button v-if="selected" type="button" role="menuitem" @click="morePin">{{ pins.includes(String(selected.id)) ? '取消置顶' : '置顶' }}</button>
               <button v-if="selected" type="button" role="menuitem" @click="moreArchive">归档</button>
+              <button v-if="selected" type="button" role="menuitem" @click="moreDelete">删除</button>
               <button type="button" role="menuitem" @click="moreNew">新任务</button>
               <button type="button" role="menuitem" data-action="my-actions" @click="openMyActions">我的动作</button>
             </div>
@@ -316,6 +333,29 @@
         <span class="sp" />
         <span v-if="teamHeader" class="ag-team-tag">专家团</span>
         <el-tag v-if="selected?.status === 'ARCHIVED' && !agEmpty" size="small" type="warning">已归档（只读回放，发消息前先恢复）</el-tag>
+        <!-- Q8 会话分享（板 2026-12-27 Q8 ★ 方案 1，照 ZCode）：有真实会话且有回合才出入口；点开浮层
+             （分享标题 / 内容 / 权限 / 有效期 / 敏感信息确认 → 链接），挑回合时浮层左侧出勾选面板 -->
+        <div v-if="shareEnabled" ref="shareWrapEl" class="share-wrap" @click.stop>
+          <button
+            class="main-hd-more share-btn"
+            type="button"
+            title="分享对话"
+            aria-label="分享对话"
+            aria-haspopup="dialog"
+            :aria-expanded="shareOpen"
+            @click="shareOpen = !shareOpen"
+          >
+            <IconSpan name="share" :size="16" />
+          </button>
+          <share-popover
+            v-if="shareOpen"
+            :conversation-id="shareConvId"
+            :conversation-title="shareTitle"
+            :turns="state.turns"
+            @close="closeShare"
+            @locate="onShareLocate"
+          />
+        </div>
         <button v-if="props.canEnterBackend" class="hd-back" type="button" title="进入企业后台" aria-label="进入企业后台" @click="emit('enterBackend')">
           <IconSpan name="arrow-up-right" :size="16" /><span class="hd-back-tx">进入企业后台</span><span class="hd-back-m">企业后台</span>
         </button>
@@ -393,6 +433,8 @@
         :active-plan-id="planCardActionable ? (activePlan?.planId ?? '') : ''"
         :hide-last-error="!!dockSource"
         :subagent-mode="variant === 'agent'"
+        :edit-enabled="editEnabled"
+        @edit-begin="onEditBegin"
         @open-subagent="onOpenSubagent"
         @plan-confirm="onPlanConfirm"
         @plan-adjust="onPlanAdjust"
@@ -485,6 +527,8 @@
         :col-max="variant === 'agent' ? agentColMax : undefined"
         @draft-change="draftText = $event"
         @send="onSend"
+        @edit-submit="onEditSubmit"
+        @edit-cancel="onEditCancel"
         @stop="onStop"
         @queue-edit="onQueueEdit"
         @queue-go="onQueueGo"
@@ -688,6 +732,13 @@
       @applied="onProjectIconApplied"
     />
     <input ref="folderDirInputRef" type="file" hidden webkitdirectory multiple :accept="folderAccept" @change="onFolderDirChange" />
+    <!-- Q7：工作台命令面板（Cmd/Ctrl+K / 左栏「搜索」入口） -->
+    <AgentCommandPalette
+      v-if="variant === 'agent'"
+      v-model="paletteOpen"
+      @new-task="onPaletteNewTask"
+      @open-conversation="onPaletteOpenConversation"
+    />
   </div>
 </template>
 
@@ -709,6 +760,7 @@ import { ASSISTANT_ADMIN_PATH } from '@/router';
 import {
   archiveConversation,
   createFolderTask,
+  deleteConversation,
   getConversationByThread,
   listActions,
   listConversationIssues,
@@ -759,6 +811,9 @@ import { startTour } from '@/components/Assistant/useTour';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import AgentSideNav from '@/views/smartdock/agent/AgentSideNav.vue';
+import AgentCommandPalette from '@/components/Assistant/AgentCommandPalette.vue';
+import { paletteShortcutLabel } from '@/components/Assistant/agentPalette';
+import { deleteConversationConfirm } from '@/components/Assistant/conversationManagement';
 import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';
 import { agentSubviewLabel, isAgentSubview } from '@/views/smartdock/agent/agentNav';
 import { findExpertById, listExperts, unwrapExperts } from '@/api/smartdock/assistant/expert';
@@ -772,6 +827,7 @@ import {
 } from '@/views/smartdock/agent/bridge';
 import AskUserCard from '@/components/Assistant/AskUserCard.vue';
 import Composer from '@/components/Assistant/Composer.vue';
+import SharePopover from './share/SharePopover.vue';
 import GateCard from '@/components/Assistant/GateCard.vue';
 import { clearGatePending, gatePending } from '@/components/Assistant/gatePending';
 import StatPanel from '@/components/Assistant/StatPanel.vue';
@@ -884,6 +940,12 @@ const selected = ref<AssistantConversation | null>(null);
 const selectedId = ref<number | string>('');
 const kw = ref('');
 const archOpen = ref(false);
+/** Q7：工作台命令面板开关（Cmd/Ctrl+K 或左栏「搜索」入口打开） */
+const paletteOpen = ref(false);
+const paletteKeyLabel = paletteShortcutLabel(/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent));
+function openPalette() {
+  paletteOpen.value = true;
+}
 // ≤992 左侧会话栏改成「历史会话」抽屉
 const sideOpen = ref(false);
 const sideEl = ref<HTMLElement | null>(null);
@@ -978,6 +1040,53 @@ async function restoreConv(c: AssistantConversation) {
   }
 }
 
+/** Q6：删除会话（二次确认写清标题；与归档区分：归档可恢复，删除不可恢复） */
+async function deleteConv(c: AssistantConversation) {
+  if (c.id === 'tmp') {
+    return;
+  }
+  const copy = deleteConversationConfirm(displayTitle(c));
+  try {
+    await ElMessageBox.confirm(copy.message, copy.title, {
+      confirmButtonText: copy.confirmButtonText,
+      cancelButtonText: copy.cancelButtonText,
+      type: 'warning'
+    });
+  } catch {
+    return;
+  }
+  try {
+    await deleteConversation(c.id);
+    conversations.value = conversations.value.filter((x) => String(x.id) !== String(c.id));
+    if (String(selectedId.value) === String(c.id)) {
+      newSession();
+      selected.value = null;
+      selectedId.value = '';
+      folderWorkspace.startDraft(null);
+    }
+    ElMessage.success('已删除');
+  } catch {
+    ElMessage.error('删除失败，请稍后再试');
+  }
+}
+
+/** Q6：归档管理页入口（归档区顶部） */
+function openArchivePage() {
+  void router.push('/agent/archive');
+}
+
+/** Q7：面板「新任务」→ 与左栏新任务同一入口（含草稿 / 中断确认与子页切回） */
+async function onPaletteNewTask() {
+  paletteOpen.value = false;
+  await onNewSession();
+}
+
+/** Q7：面板选中会话 → 与侧栏点会话同一打开路径（子页先切回 /agent） */
+async function onPaletteOpenConversation(c: AssistantConversation) {
+  paletteOpen.value = false;
+  await openConversation(c, { navigate: true });
+}
+
 /** 列表视图：置顶优先 → 今天/昨天/更早；归档独立折叠
  *  2026-11-01：搜索同时认原始标题与兜底显示名——脏标题在列表里显示「（未命名会话）」，只搜原文就搜不到。 */
 const filtered = computed(() =>
@@ -1059,6 +1168,10 @@ function morePin() {
 function moreArchive() {
   moreOpen.value = false;
   if (selected.value) void archiveConv(selected.value);
+}
+function moreDelete() {
+  moreOpen.value = false;
+  if (selected.value) void deleteConv(selected.value);
 }
 function moreNew() {
   moreOpen.value = false;
@@ -2003,6 +2116,74 @@ function onScrollEvt() {
   }
 }
 
+/* ===== Q8 消息编辑（板 2026-12-27 Q8 ★ 方案 1，照 ZCode）：只有最后一条用户消息能编辑 ===== */
+/** 消息流出不出「编辑」：归档会话只读、没接入模型时不出 */
+const editEnabled = computed(() => !state.curConvArchived && selected.value?.status !== 'ARCHIVED' && !props.noModel);
+/** 进入编辑的那一回合：提交时把原消息的附件卡片带给新消息（文件本身一直挂在会话上，不重复上传） */
+let editingTurn: AssistantTurn | null = null;
+function onEditBegin(turn: AssistantTurn) {
+  if (state.editing?.turnId === turn.id) return;
+  void getAssistant(userStore.userId).beginEdit(turn).then((ok) => {
+    if (!ok) return;
+    editingTurn = turn;
+    // 输入框载入原文（当前草稿已在 beginEdit 里暂存）；取消或提交成功后再放回
+    composerRef.value?.setDraft(turn.question);
+    nextTick(() => composerRef.value?.focus());
+  });
+}
+function onEditCancel() {
+  const stash = getAssistant(userStore.userId).cancelEdit();
+  editingTurn = null;
+  composerRef.value?.setDraft(stash);
+  nextTick(() => composerRef.value?.focus());
+}
+async function onEditSubmit(
+  q: string,
+  stamp = '',
+  fwd: Record<string, unknown> = {},
+  attachments?: Array<{ name: string; size?: number }>
+) {
+  const origin = editingTurn?.attachments ?? [];
+  const merged = [...origin, ...(attachments ?? []).filter((a) => !origin.some((o) => o.name === a.name))];
+  const res = await getAssistant(userStore.userId).submitEdit(q, merged);
+  if (!res.ok) return; // 后端拦住了：留在编辑态，原因显示在编辑条上
+  editingTurn = null;
+  // 回退成功才发新消息——仍走 onSend：归档闸 / 须知门 / 专家首条都在那里
+  onSend(q, stamp, fwd, merged.length ? merged : undefined);
+  // 清掉输入框里刚发出去的那句，再把进编辑前打的草稿放回去（字永远不丢）；须知门挂起时只放回草稿
+  if (state.gateDone) composerRef.value?.finishEditSend(res.stash);
+  else composerRef.value?.setDraft(res.stash);
+}
+
+/* ===== Q8 会话分享（板 2026-12-27 Q8 ★ 方案 1）：顶栏入口 + 浮层 ===== */
+const shareOpen = ref(false);
+const shareWrapEl = ref<HTMLElement | null>(null);
+/** 只在智能体工作台、打开了真实会话且已有回合时出（草稿 / 空会话没东西可分） */
+const shareEnabled = computed(
+  () => props.variant === 'agent' && !!selected.value && !agEmpty.value && state.turns.length > 0 && !state.draftMode
+);
+const shareConvId = computed(() => (selected.value ? String(selected.value.id) : ''));
+const shareTitle = computed(() => (selected.value ? displayTitle(selected.value) : ''));
+function closeShare() {
+  shareOpen.value = false;
+}
+function onShareDocClick(e: Event) {
+  if (!shareOpen.value) return;
+  if (e.target instanceof Element && e.target.closest('.share-wrap')) return;
+  shareOpen.value = false;
+}
+/** 勾选面板「定位」：把这一轮滚到眼前 */
+function onShareLocate(index: number) {
+  const t = state.turns[index];
+  if (t) msgFlowRef.value?.jumpToTurn(t.id);
+}
+watch(
+  () => [selected.value?.id ?? '', state.draftMode] as const,
+  () => {
+    shareOpen.value = false;
+  }
+);
+
 function onSend(q: string, stamp = '', fwd: Record<string, unknown> = {}, attachments?: Array<{ name: string; size?: number }>) {
   // B2（2026-12-16）：会话历史还在加载时，发送入口一律拦下（不带旧 threadId 发出去）
   if (shouldBlockSendForOpening(state.opening)) {
@@ -2692,9 +2873,13 @@ async function consumePendingExpert() {
 // 从专家子页点「召唤」回到 /agent（或从其它子页回到聊天主区）时消费预填通道
 watch(
   () => route.path,
-  (p) => {
+  (p, prev) => {
     if (!isAgentSubview(p)) {
       void consumePendingExpert();
+    }
+    // Q6：从归档管理页回到工作台时静默重拉列表（恢复 / 删除后的状态同步）
+    if (prev && prev.startsWith('/agent/archive')) {
+      void loadConversations();
     }
   },
   { immediate: true }
@@ -2755,6 +2940,11 @@ onBeforeUnmount(() => {
 /** BN-10 原型 Esc 分层（B3 统一纯函数）：重命名 → pendingAsk/help → 菜单/侧栏/输入区弹层 → gate → 生成中 stop */
 function onPageEsc(e: KeyboardEvent) {
   if (e.key !== 'Escape') {
+    return;
+  }
+  // Q8：分享浮层（含左侧勾选面板）盖在最上面，Esc 先收它
+  if (shareOpen.value) {
+    shareOpen.value = false;
     return;
   }
   // 上传弹框整块开在页面上时 Esc 归弹框管：确认态 = 取消、结束态 = 关闭、上传中不可关。
@@ -3668,8 +3858,14 @@ watch(moreOpen, async (open) => {
   await nextTick();
   moreMenuEl.value?.querySelector<HTMLButtonElement>('button')?.focus();
 });
-onMounted(() => document.addEventListener('pointerdown', onMoreDocClick));
-onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick));
+onMounted(() => {
+  document.addEventListener('pointerdown', onMoreDocClick);
+  document.addEventListener('pointerdown', onShareDocClick);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onMoreDocClick);
+  document.removeEventListener('pointerdown', onShareDocClick);
+});
 </script>
 
 <style lang="scss" scoped>
@@ -4954,6 +5150,26 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
   position: relative;
   flex: none;
 }
+/* Q8 会话分享：浮层（含左侧勾选面板）贴在分享按钮下方、右缘对齐；z-index 压过右栏与消息流 */
+.dcs-as-session.ws-in-agent .share-wrap {
+  position: relative;
+  flex: none;
+}
+.dcs-as-session.ws-in-agent .share-wrap > .share-row {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+}
+@media (max-width: 640px) {
+  .dcs-as-session.ws-in-agent .share-wrap > .share-row {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    top: 56px;
+    z-index: 60;
+  }
+}
 .dcs-as-session.ws-in-agent .main-more-menu {
   position: absolute;
   top: calc(100% + 4px);
@@ -5176,5 +5392,76 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onMoreDocClick
   .dcs-as-session.ws-in-agent .main .main-hd.ag-main-hd .ag-team-tag {
     display: none;
   }
+}
+
+/* Q7（2026-12-27）：左栏「搜索」行——与 AgentSideNav 导航行同规格（32px / 圆角 8 / 14px），
+   位于「新任务」之后、导航之前；右侧显示快捷键。 */
+.dcs-as-session.ws-in-agent .ag-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 16px);
+  height: 32px;
+  margin: 0 8px 4px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.dcs-as-session.ws-in-agent .ag-search:hover {
+  background: var(--color-surface-hover, color-mix(in srgb, var(--app-text) 6%, transparent));
+  color: var(--color-foreground, var(--dcs-text-primary));
+}
+.dcs-as-session.ws-in-agent .ag-search:focus-visible {
+  outline: 2px solid var(--color-ask-foreground, var(--el-color-primary));
+  outline-offset: 2px;
+}
+.dcs-as-session.ws-in-agent .ag-search-tx {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dcs-as-session.ws-in-agent .ag-search-key {
+  flex: none;
+  color: var(--app-faint);
+  font-size: 12px;
+}
+/* Q6：归档区「归档管理」入口（已归档筛选视图顶部） */
+.dcs-as-session.ws-in-agent .ag-archive-entry {
+  padding: 0 8px 4px;
+}
+.dcs-as-session.ws-in-agent .ag-archive-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.dcs-as-session.ws-in-agent .ag-archive-link:hover {
+  background: var(--color-surface-hover, color-mix(in srgb, var(--app-text) 6%, transparent));
+  color: var(--color-foreground, var(--dcs-text-primary));
+}
+.dcs-as-session.ws-in-agent .ag-archive-link:focus-visible {
+  outline: 2px solid var(--color-ask-foreground, var(--el-color-primary));
+  outline-offset: 2px;
+}
+.dcs-as-session.ws-in-agent .ag-archive-go {
+  margin-left: auto;
 }
 </style>

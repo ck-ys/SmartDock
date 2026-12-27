@@ -18,7 +18,9 @@ describe('知识库对话引用接线守卫', () => {
     expect(src).toContain('parseKnowledgeSearchResult');
     expect(src).toContain('mergeKnowledgeReferences');
     expect(src).toContain('knowledgeStatusFromRunError');
-    expect(src).toContain("knowledge_search: '查询知识库'");
+    // 2026-12-27 对齐 ZCode 工作包 B：ACT 词典挪到 toolVerbs.ts 纯模块，useAssistant 原样转出
+    expect(read('toolVerbs.ts')).toContain("knowledge_search: '查询知识库'");
+    expect(src).toContain('export { ACT };');
     expect(src).toContain("s.name === 'knowledge_search'");
     expect(src).toContain("kRes.status === 'OK'");
     expect(src).toContain("kRes.status === 'BLOCKED'");
@@ -89,7 +91,7 @@ describe('知识库对话引用接线守卫', () => {
     expect(backend).toContain('TOOL_NAME = "knowledge_search"');
     expect(backend).toContain('@Tool(name = TOOL_NAME');
     expect(refs).toContain("KNOWLEDGE_TOOL = 'knowledge_search'");
-    expect(read('useAssistant.ts')).toContain("knowledge_search: '查询知识库'");
+    expect(read('toolVerbs.ts')).toContain("knowledge_search: '查询知识库'");
     expect(read('trace.ts')).toContain('/^knowledge_search$/');
 
     for (const status of ['OK', 'EMPTY', 'DEGRADED', 'BLOCKED']) {

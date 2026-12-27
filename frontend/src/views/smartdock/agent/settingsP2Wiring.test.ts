@@ -33,7 +33,8 @@ describe('P2-04 手输地址不能绕过分节归属', () => {
     expect(sync).not.toContain('clampSettingsSection(requested, {');
     expect(sync).not.toContain("next === 'audit' && !canAudit.value");
     const nav = read('src/views/smartdock/agent/settingsNavGroups.ts');
-    expect(nav).toContain("const PERSONAL_ROUTE_SECTIONS: readonly SettingsSectionKey[] = ['general', 'appearance', 'memory', 'security']");
+    // 2026-12-27 对齐 ZCode 板 Q8：数据与统计（data）进个人直达白名单
+    expect(nav).toContain("const PERSONAL_ROUTE_SECTIONS: readonly SettingsSectionKey[] = ['general', 'appearance', 'memory', 'security', 'data']");
     expect(nav).toContain('if (PERSONAL_ROUTE_SECTIONS.includes(requested)) return requested;');
     // Q4-1 有意恢复：工作区模型设置（model）也走白名单直达，不回常规
     expect(nav).toMatch(/WORKSPACE_ROUTE_SECTIONS[^\n]*'model'/);
@@ -85,7 +86,8 @@ describe('P2-08 记忆「记住我的偏好」内外两个开关不再漂移', (
   it('广播用服务端返回后的开关值；订阅侧真的写回各自的开关；离开页面退订', () => {
     const toggle = fnBody(settings, 'async function onToggleMemPref(', '/* ---------- 外观（2026-12-26 五套主题补全 C5）');
     expect(toggle).toMatch(/memPrefOn\.value = r\?\.enabled !== false;\s*\/\/[^\n]*\n\s*broadcastMemoryPref\(memPrefOn\.value\);/);
-    expect(settings).toMatch(/const offMemPrefSync = subscribeMemoryPref\(\(enabled\) => \{\s*memPrefOn\.value = enabled;\s*\}\);/);
+    // 2026-12-27 对齐 ZCode 工作包 B（Q3-1）：租户总开关关着时，订阅侧不许再把开关点亮（跟租户开关走）
+    expect(settings).toMatch(/const offMemPrefSync = subscribeMemoryPref\(\(enabled\) => \{\s*memPrefOn\.value = memTenantEnabled\.value && enabled;\s*\}\);/);
     const settingsUnmount = fnBody(settings, 'onBeforeUnmount(() => {', '</script>');
     expect(settingsUnmount).toContain('offMemPrefSync();');
 

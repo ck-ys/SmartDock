@@ -141,6 +141,8 @@ security:
     # 业务反馈批1015c Q6：favicon 代理——<img> 标签带不了 sa-token 头，必须匿名可达
     # （controller 已加 IP 限流兜底，miss 一律 404 不泄内容）
     - /ai/favicon
+    # Q8-S（2026-12-27）：公开分享匿名读取；import 端点虽在此前缀下，controller 内手动校验登录 + use 权限
+    - /assistant/public/share/**
 
 # 多租户配置
 tenant:

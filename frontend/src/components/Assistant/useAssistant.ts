@@ -16,6 +16,16 @@
 import { reactive } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { autoResolveAllowed } from './hitlAuto';
+import { ACT, toolVerb } from './toolVerbs';
+import {
+  canSubmitEdit,
+  cutHistoryForEdit,
+  cutTurnsForEdit,
+  editErrorMessage,
+  matchEditTarget,
+  workspaceRewindOption,
+  type EditSession
+} from './editState';
 import { getAgentPrefs, lastUseKey } from './prefsStore';
 import { resolveStoreIdentity, type IdentityInput } from './assistantScope';
 import {
@@ -35,6 +45,10 @@ import {
   getRunIssue,
   revokeAssistantAction,
   getAssistantPlanState,
+  getConversationByThread,
+  listMessages,
+  rewindPreflight,
+  rewindConversation,
   type AssistantRunIssue,
   type PendingHitlItem
 } from '@/api/smartdock/assistant';
@@ -143,61 +157,9 @@ export function retryAfterFromMessage(msg?: string): number | undefined {
 /** 计划停靠区「开始执行」发的固定文案（后端只认 planDecision+planId，文案给人看） */
 export const PLAN_CONFIRM_TEXT = '按刚才的计划开始执行';
 
-/** 工具名 → 人话动词（前端展示层映射；未知工具退化为去下划线）。
- *  二站① AU-52 起导出共用——管理端「运行记录」动作列与回合步骤行同词典（批I 账本列同源） */
-export const ACT: Record<string, string> = {
-  // T-1(1008 拍板B)：工具中文名统一「动词+宾语 3~5 字」——去掉"你的/情况"水分
-  // （数据范围本就是用户自己的）；read_attachment 为补漏新增。新工具上线须同步登记此处，
-  // 否则 fallback name.replace(/_/g,' ') 英文直出（AU 词典漏登记教训）
-  query_my_todos: '查待办',
-  query_my_missions: '查任务',
-  query_mission_detail: '查任务详情',
-  query_submission_status: '查提交进度',
-  query_deadline_alerts: '查逾期',
-  query_unsubmitted: '查未交名单',
-  web_search: '联网搜索',
-  // 外接知识库（二期之二 WP4-B）：单一检索工具的人类可读名；不暴露库 id / 连接地址
-  knowledge_search: '查询知识库',
-  act_remind: '发催办',
-  read_attachment: '读附件',
-  // 题7（2026-10-31）：工作区回读，漏登记会英文直出 read file
-  read_file: '读归档',
-  query_unsubmitted_by_dept: '查未交汇总',
-  submit_plan: '出计划',
-  // 题12（2026-10-31）：结构化反问卡（漏登记会英文直出 ask user）
-  ask_user: '请用户选择',
-  save_memory: '存记忆',
-  // 三批④（2026-11-01）：业务写工具落账本/完成通知卡显示用——漏登记会英文直出 dcs create task
-  create_task: '建任务',
-  // ZCode 对齐 Q2 批A 引入（k3 P1-2 回修：漏登记致面板步骤行英文 todo write 直出）
-  todo_write: '更新清单',
-  // 批W1 写工具三件（2026-10-12）：同上漏登记=英文直出教训
-  query_pending_reviews: '查待审批次',
-  act_forward: '转发任务',
-  act_audit: '审核提交',
-  // 批F2 二站表单卡（2026-10-12）：建任务草稿
-  act_create_mission: '创建任务',
-  // 同族 TemplateCard 早就在用，但步骤行/账本一直英文直出（漏登记教训）
-  act_create_template: '创建模板',
-  // 写文件拍板板（2026-12-04）Q3：文件三件进词典，漏登记=步骤行英文直出 write file
-  write_file: '写文件',
-  edit_file: '改文件',
-  list_files: '列目录',
-  // 写文件总板 v1.2 Q6-1：文档工具箱进词典，漏登记=步骤行英文直出 doc toolbox
-  doc_toolbox: '文档工具箱',
-  // 写文件总板 v1.2 Q14-1：跑脚本进词典
-  execute: '运行脚本',
-  // 运行环境板 v2.3 三层时钟（2026-12-09）：按任务号查后台脚本结果
-  job_output: '查任务结果',
-  // 文档转换（设计页第一期）
-  convert_document: '转成 PDF',
-  // 三张板并行大批次 1（2026-12-17）：被挡能力登记与技能库只读查询
-  report_blocked_capability: '登记用不了',
-  search_skill_library: '查技能库',
-  // 子智能体批（2026-12-19）：派活与收结果，漏登记=步骤行英文直出
-  dispatch_subagent: '派发子智能体',
-  wait_subagents: '等待子智能体'
-};
+/** 工具名 → 人话动词词典 ACT 与查表函数 toolVerb：2026-12-27 对齐 ZCode 工作包 B 挪到 ./toolVerbs 纯模块
+ *  （node 环境的守卫测试要直接引用）。这里原样转出 ACT，TurnBlock / audit / admin 三处的 import 不变 */
+export { ACT };
 
 /** 账本状态→中文（批I 账本两列：真实落库值 DONE/EXECUTING/FAILED/REJECTED/PENDING/REVOKED——
  *  会话页旧按不存在的 SUCCESS 判色永不命中+英文直出；admin 页与 session 页共用此表） */
@@ -343,6 +305,9 @@ export interface AssistantAskReceipt {
 
 export interface AssistantTurn {
   id: string;
+  /** Q8 消息编辑：这条用户消息在消息表里的行 id（历史回放从消息行取；本页刚发出的回合没有=null，
+   *  进编辑时现查）。编辑回退只能用真实行 id，前端回合号不行。 */
+  msgId?: string | number | null;
   question: string;
   phase: 'thinking' | 'acting' | 'writing' | 'waiting' | 'done' | 'stopped' | 'error';
   /** 思考行（档位只改请求参数，展示数据驱动：模型真返回 reasoning 才有内容） */
@@ -501,6 +466,8 @@ export interface AssistantState {
   lastCompaction?: { beforeTokens?: number | null; afterTokens?: number | null } | null;
   /** 批A 回修（三审 P1）：尾部悬挂的「自动压缩已暂停」标记（同 lastCompaction 机制） */
   lastCompactionBlocked?: { reason?: string } | null;
+  /** Q8 消息编辑（照 ZCode）：底栏编辑态会话；null = 普通输入。只有最后一条用户消息能进。 */
+  editing: EditSession | null;
 }
 
 export interface UseAssistantOptions extends AguiClientOptions {
@@ -564,7 +531,7 @@ function parsePersistedTurnSteps(raw: unknown): { steps: AssistantStep[]; thinks
           .map((s) => ({
             id: typeof s.id === 'string' && s.id ? s.id : 'h-' + Math.random().toString(36).slice(2),
             name: String(s.name),
-            verb: ACT[String(s.name)] ?? String(s.name).replace(/_/g, ' '),
+            verb: toolVerb(String(s.name)),
             argsText: typeof s.argsText === 'string' ? s.argsText : '',
             brief: typeof s.brief === 'string' ? s.brief : '',
             resultFull: '',
@@ -771,7 +738,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     showThink: (() => (persistKey ? safeGet(persistKey.replace(':thread:', ':thinkShow:')) === '1' : false))(),
     // ZCode 对齐 Q2（批B）：会话 TODO 清单（todo CUSTOM 帧/打开会话恢复写）
     todoItems: [],
-    curConvArchived: false
+    curConvArchived: false,
+    editing: null
   });
   if (persistKey) {
     try {
@@ -1097,7 +1065,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         turn.steps.push({
           id,
           name,
-          verb: ACT[name] ?? name.replace(/_/g, ' '),
+          verb: toolVerb(name),
           argsText: '',
           brief: '',
           resultFull: '',
@@ -1371,7 +1339,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
             turn.steps.push({
               id: did || `denied-${evSeq}`,
               name: dname,
-              verb: ACT[dname] ?? dname.replace(/_/g, ' '),
+              verb: toolVerb(dname),
               argsText: '',
               brief: dmsg,
               resultFull: dmsg,
@@ -2276,6 +2244,157 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     return null;
   }
 
+  /**
+   * Q8 消息编辑（板 20261227 Q8 ★ 方案 1，照 ZCode editUserQuery）：只有最后一条用户消息能编辑。
+   * 进入 = 底栏进编辑态（原消息下方「正在下方编辑」）、暂存当前草稿；提交 = 回退到这条并按新输入重跑，
+   * 之后的回答退出当前对话（库里 append-only 保留旧记录、不物理删）。
+   * 返回 false = 当前不让编辑（发送中 / 加载中 / 待确认 / 不是最后一轮 / 正在回答），宿主不用提示。
+   */
+  async function beginEdit(turn: AssistantTurn): Promise<boolean> {
+    if (!turn || state.editing) {
+      return false;
+    }
+    if (state.sending || state.opening) return false;
+    if (pendingHitlTurn()) return false;
+    if (cutTurnsForEdit(state.turns, turn.id) === null) return false;
+    const running = state.turns.at(-1);
+    if (running && (running.phase === 'thinking' || running.phase === 'acting' || running.phase === 'writing' || running.phase === 'waiting')) {
+      return false;
+    }
+    const gen = convGen;
+    state.editing = {
+      turnId: turn.id,
+      question: turn.question,
+      messageId: turn.msgId ?? null,
+      conversationId: null,
+      existingAttachments: turn.attachments?.length ?? 0,
+      draftStash: bindings.getDraft?.() ?? '',
+      workspaceMode: 'preserve',
+      preflight: null,
+      preflightLoading: true,
+      preflightError: '',
+      submitting: false,
+      submitError: '',
+      loadedConfig: null
+    };
+    // 现查会话 id / 最后一条用户消息行 id + 「同时重置文件」预检；查不到只影响提交，不拦进入编辑
+    void loadEditTarget(gen);
+    return true;
+  }
+
+  /** 现查这条会话在库里的会话 id 与最后一条用户消息行 id，并核对就是要编辑的那条（见 matchEditTarget）；
+   *  顺带拉「同时重置文件」预检。切了会话（代数变了）或已退出编辑的晚归结果一律丢弃。 */
+  async function loadEditTarget(gen: number) {
+    const edit = state.editing;
+    if (!edit) {
+      return;
+    }
+    try {
+      const convBody = (await getConversationByThread(state.threadId)) as unknown as { data?: { id?: string | number } | null };
+      const convId = convBody?.data?.id ?? null;
+      if (gen !== convGen || state.editing !== edit) {
+        return;
+      }
+      edit.conversationId = convId === undefined ? null : convId;
+      if (edit.conversationId === null || edit.conversationId === '') {
+        edit.preflightError = '没找到这段对话，请刷新页面后再编辑';
+        return;
+      }
+      const msgs = (await listMessages(edit.conversationId, { limit: 100, tail: true })) as unknown as {
+        data?: Array<{ id?: string | number; role: string; content: string }>;
+      };
+      if (gen !== convGen || state.editing !== edit) {
+        return;
+      }
+      const match = matchEditTarget(msgs?.data ?? [], { msgId: edit.messageId, question: edit.question });
+      if (match.ok === false) {
+        edit.preflightError = match.reason;
+        return;
+      }
+      edit.messageId = match.messageId;
+      const pf = (await rewindPreflight(edit.conversationId, match.messageId)) as unknown as {
+        data?: { supported: boolean; reason?: string; blocked: boolean; files?: Array<{ path: string; safe: boolean; reason?: string }> };
+      };
+      if (gen !== convGen || state.editing !== edit) {
+        return;
+      }
+      edit.preflight = pf?.data ? { ...pf.data, files: pf.data.files ?? [] } : null;
+    } catch (e) {
+      if (gen !== convGen || state.editing !== edit) {
+        return;
+      }
+      edit.preflightError = editErrorMessage(e);
+    } finally {
+      if (gen === convGen && state.editing === edit) {
+        edit.preflightLoading = false;
+      }
+    }
+  }
+
+  /** 取消编辑：退出编辑态，把进入时暂存的草稿交还给宿主放回输入框 */
+  function cancelEdit(): string {
+    const stash = state.editing?.draftStash ?? '';
+    state.editing = null;
+    return stash;
+  }
+
+  /**
+   * 提交编辑：先让后端把这条及其后的回答标出当前对话（旧记录不物理删），成功才切掉本地旧回合；
+   * 后端失败 = 整体拦住，留在编辑态并把原因显示在编辑条上（对话和文件都不变）。
+   * 返回 ok=true 时编辑态已退出，新文本由宿主走自己的发送入口发出（归档闸 / 须知门 / 专家首条都在那边）；
+   * stash = 进入时暂存的草稿，由宿主放回输入框。
+   */
+  async function submitEdit(
+    text: string,
+    attachments?: Array<{ name: string; size?: number }>
+  ): Promise<{ ok: boolean; stash: string }> {
+    const edit = state.editing;
+    if (!edit) {
+      return { ok: false, stash: '' };
+    }
+    const q = text.trim();
+    if (!canSubmitEdit({ text: q, attachmentCount: attachments?.length ?? 0 })) return { ok: false, stash: edit.draftStash };
+    if (edit.submitting) {
+      return { ok: false, stash: edit.draftStash };
+    }
+    if (edit.conversationId === null || edit.conversationId === '' || edit.messageId === null) {
+      edit.submitError = edit.preflightError || '没找到这条消息，请刷新页面后再编辑';
+      return { ok: false, stash: edit.draftStash };
+    }
+    // 本地再核一次「还是最后一轮」：等预检的工夫里又发了消息就不许退
+    if (cutTurnsForEdit(state.turns, edit.turnId) === null) {
+      edit.submitError = '这段对话里有了新消息，请刷新后再编辑';
+      return { ok: false, stash: edit.draftStash };
+    }
+    if (edit.workspaceMode === 'rewind' && workspaceRewindOption(edit).disabled) {
+      // 勾选框本身已禁用，这里只兜住程序化提交：任一文件不可安全回退就整体拦住
+      edit.submitError = workspaceRewindOption(edit).reason || '存在无法安全回退的文件，这次没有重置';
+      return { ok: false, stash: edit.draftStash };
+    }
+    edit.submitting = true;
+    edit.submitError = '';
+    try {
+      await rewindConversation(edit.conversationId, edit.messageId, edit.workspaceMode);
+    } catch (e) {
+      edit.submitting = false;
+      edit.submitError = editErrorMessage(e);
+      return { ok: false, stash: edit.draftStash };
+    }
+    const cut = cutTurnsForEdit(state.turns, edit.turnId);
+    if (cut) {
+      state.turns = cut.kept;
+    }
+    // 本地 history 镜像 / 原始消息镜像同步截断：旧回答不再随下一轮上行，也不会被当成「更早一页」
+    const h = cutHistoryForEdit(history);
+    history.length = 0;
+    history.push(...h.kept);
+    rawHistory = cutHistoryForEdit(rawHistory).kept;
+    edit.submitting = false;
+    const stash = edit.draftStash;
+    state.editing = null;
+    return { ok: true, stash };
+  }
+
   function consumeQueue(wasStoppedTurn = false) {
     // 待确认期间冻结队列——否则 interrupt 刚挂起就被下一条消息冲掉
     if (hasPendingHitl()) {
@@ -2824,6 +2943,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     state.curConvArchived = false;
     state.draftMode = true;
     state.draftCreated = false;
+    // Q8：编辑态只属于当时那个会话——切走 / 新会话即退出（暂存草稿不跨会话带回，同队列口径）
+    state.editing = null;
   }
 
   /** 三档自主权切换（批I-2 原型 autoPop）：切档即重置同类积累（原型 autoDid=false 同义） */
@@ -3094,6 +3215,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
         cur = reactive<AssistantTurn>(emptyTurn(content));
         cur.phase = 'done';
         cur.bufText = '';
+        cur.msgId = m.id ?? null;
         // 2026-11-11 拍板 Q3-2：问题行按 messageId 挂回本回合——刷新/换设备后
         // 「这轮为什么没回答」与活体同一句话（空回合 endReason 恒空，此前无从还原）
         const iss = issueMap.get(String(m.id ?? ''));
@@ -3443,6 +3565,10 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     setThinkShow,
     newSession,
     loadTodo,
+    /** Q8 消息编辑：进入 / 取消 / 提交（见各函数注释） */
+    beginEdit,
+    cancelEdit,
+    submitEdit,
     branchFrom,
     resetForNewSession,
     dispose,

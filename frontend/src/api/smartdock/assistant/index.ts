@@ -58,6 +58,8 @@ export interface AssistantConversation {
   teamId?: number | string | null;
   /** 最新 run 派生状态（RUNNING / SUCCESS / FAILED / null=无 run 记录）；与 running 同源 */
   lastRunStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | null;
+  /** Q6（2026-12-27）：归档时间（归档时写入；存量归档行回填 update_time） */
+  archivedAt?: string;
 }
 
 export interface AssistantMessage {
@@ -509,12 +511,19 @@ export function setAssistantQuotaUnlimited(userId: number | string, unlimited: b
   return request({ url: '/assistant/quota/unlimited', method: 'post', data: { userId, unlimited, confirm } });
 }
 
+/** Q6（2026-12-27）：会话列表排序取值 */
+export type ConversationSort = 'lastMsgDesc' | 'lastMsgAsc' | 'createDesc' | 'createAsc' | 'archivedDesc' | 'archivedAsc';
+
 /** status：ACTIVE=默认（抽屉/悬浮球兼容）；ARCHIVED=归档折叠条；ALL=会话页本地分组（批H P1-1）；folderId 可选=只列该项目下的任务（契约 §3.8） */
 export function listConversations(params: {
   pageNum?: number;
   pageSize?: number;
   status?: 'ACTIVE' | 'ARCHIVED' | 'ALL';
   folderId?: number | string;
+  /** Q6：标题模糊命中（可空） */
+  keyword?: string;
+  /** Q6：排序；默认 lastMsgDesc；归档管理页用 archivedDesc / archivedAsc */
+  sort?: ConversationSort;
 }) {
   return request({ url: '/assistant/conversation/list', method: 'get', params });
 }
@@ -1434,4 +1443,157 @@ export function publishAssistantAnnouncement(data: { id?: string; title: string;
 
 export function revokeAssistantAnnouncement(id: string) {
   return request({ url: '/assistant/announcement/admin/revoke', method: 'post', params: { id } });
+}
+
+/* ===== Q6 会话管理 ===== */
+
+/** 删除会话（子计划 §5：POST /conversation/{id}/delete 软删 del_flag='2'，列表 / 归档 / by-thread 不再返回） */
+export function deleteConversation(conversationId: number | string) {
+  return request({ url: `/assistant/conversation/${conversationId}/delete`, method: 'post' });
+}
+
+/** 批量恢复已归档会话（POST /conversation/batch-restore，body { ids }，返回成功条数） */
+export function batchRestoreConversations(ids: Array<number | string>) {
+  return request<number>({ url: '/assistant/conversation/batch-restore', method: 'post', data: { ids } });
+}
+
+/** 批量删除会话（POST /conversation/batch-delete，body { ids }，软删，返回软删条数） */
+export function batchDeleteConversations(ids: Array<number | string>) {
+  return request<number>({ url: '/assistant/conversation/batch-delete', method: 'post', data: { ids } });
+}
+
+/** 删除本人全部已归档会话（POST /conversation/delete-all-archived，返回软删条数） */
+export function deleteAllArchivedConversations() {
+  return request<number>({ url: '/assistant/conversation/delete-all-archived', method: 'post' });
+}
+
+/* ===== Q8 编辑与分享 ===== */
+// 2026-12-27 对齐 ZCode 工作包 E（契约见子计划 §5）。统一前缀 /assistant；写操作只作用于本人会话，异主 404。
+
+export type EditWorkspaceMode = 'preserve' | 'rewind';
+
+/** 回退预检：平台没有安全回退机制时 supported=false + 用户可读原因 */
+export interface RewindPreflightVo {
+  supported: boolean;
+  reason?: string;
+  blocked: boolean;
+  files: Array<{ path: string; safe: boolean; reason?: string }>;
+}
+
+/** 回退预检（不改任何状态）：messageId 必须是该会话最后一条用户消息 */
+export function rewindPreflight(conversationId: number | string, messageId: number | string) {
+  return request<RewindPreflightVo>({
+    url: `/assistant/conversation/${conversationId}/rewind/preflight`,
+    method: 'post',
+    data: { messageId },
+    custom: { silent: true }
+  });
+}
+
+/** 执行回退：该条及其后消息标记退出当前对话（append-only，不物理删）；workspaceMode=rewind 当前会被后端拒绝 */
+export function rewindConversation(
+  conversationId: number | string,
+  messageId: number | string,
+  workspaceMode: EditWorkspaceMode
+) {
+  return request<{ ok: boolean; cutCount: number }>({
+    url: `/assistant/conversation/${conversationId}/rewind`,
+    method: 'post',
+    data: { messageId, workspaceMode },
+    custom: { silent: true }
+  });
+}
+
+export type SharePermissionVo = 'view' | 'import';
+
+export interface ShareCreatePayload {
+  conversationId: number | string;
+  title?: string;
+  permission: SharePermissionVo;
+  expiresInDays?: 1 | 7 | 30 | 90;
+  turnIndexes?: number[];
+  confirmedNoSensitive: true;
+}
+
+export interface ConversationShareRow {
+  id: number | string;
+  conversationId: number | string;
+  title: string;
+  token: string;
+  permission: string;
+  turnIndexes?: number[] | null;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  lastAccessTime?: string | null;
+  accessCount?: number | null;
+  createTime?: string;
+  revoked: boolean;
+  expired: boolean;
+}
+
+/** 创建分享链接：返回 id / token / 公开页绝对地址 */
+export function createConversationShare(data: ShareCreatePayload) {
+  return request<{ id: number | string; token: string; url: string }>({
+    url: '/assistant/share',
+    method: 'post',
+    data,
+    custom: { silent: true }
+  });
+}
+
+/** 我的分享（分页）：返回 { rows, total } */
+export function listMyShares(params?: { keyword?: string; pageNum?: number; pageSize?: number }) {
+  return request<{ rows: ConversationShareRow[]; total: number }>({
+    url: '/assistant/share/mine',
+    method: 'get',
+    params
+  });
+}
+
+/** 撤销分享（链接立即失效；未过期可恢复） */
+export function revokeConversationShare(id: number | string) {
+  return request({ url: `/assistant/share/${id}/revoke`, method: 'post', custom: { silent: true } });
+}
+
+/** 恢复已撤销且未过期的分享 */
+export function restoreConversationShare(id: number | string) {
+  return request({ url: `/assistant/share/${id}/restore`, method: 'post', custom: { silent: true } });
+}
+
+/** 删除分享记录（不可恢复） */
+export function deleteConversationShare(id: number | string) {
+  return request({ url: `/assistant/share/${id}`, method: 'delete', custom: { silent: true } });
+}
+
+export interface PublicShareTurn {
+  index: number;
+  role: 'user' | 'assistant';
+  content: string;
+  createTime?: string;
+}
+
+export interface PublicShareVo {
+  title: string;
+  permission: string;
+  expiresAt?: string | null;
+  ownerNickname?: string;
+  turns: PublicShareTurn[];
+}
+
+/** 公开只读页取数（免登；撤销 / 过期 / 不存在一律失败，不区分原因） */
+export function getPublicShare(token: string) {
+  return request<PublicShareVo>({
+    url: `/assistant/public/share/${encodeURIComponent(token)}`,
+    method: 'get',
+    custom: { silent: true }
+  });
+}
+
+/** 登录后导入分享（仅 permission=import 可用）：复制选中回合为我的新会话；threadId 用于工作台 ?thread= 深链直接打开 */
+export function importPublicShare(token: string) {
+  return request<{ conversationId: number | string; threadId?: string }>({
+    url: `/assistant/public/share/${encodeURIComponent(token)}/import`,
+    method: 'post',
+    custom: { silent: true }
+  });
 }

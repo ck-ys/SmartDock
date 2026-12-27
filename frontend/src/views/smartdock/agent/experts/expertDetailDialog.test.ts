@@ -210,12 +210,14 @@ describe('ExpertDetailDialog · 管理员开关', () => {
 });
 
 describe('ExpertDetailDialog · 三格说明与文案', () => {
-  it('all / readonly / custom 三种能力文案与类型、可见范围', async () => {
+  it('all / readonly / custom 三种能力文案与类型、可用范围', async () => {
     const root = await mount({ canManage: true });
     expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('全部工具');
     expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('自建');
-    expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('同租户');
-    expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('可见范围');
+    // 2026-12-27 工作包 B（Q3-4）：去作用域词「同租户」——范围格写「全单位共用 / 可用范围」
+    expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('全单位共用');
+    expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('可用范围');
+    expect(root.querySelector('.exd-facts')?.textContent ?? '').not.toContain('同租户');
 
     app?.unmount();
     host?.remove();
@@ -233,12 +235,13 @@ describe('ExpertDetailDialog · 三格说明与文案', () => {
     expect(facts3).not.toContain('· 能力');
   });
 
-  it('底部一行：示例问法 N 条 · 状态徽标 · 可见范围', async () => {
+  it('底部一行：示例问法 N 条 · 状态徽标（去「同租户可见」）', async () => {
     const root = await mount({ canManage: true });
     const foot = root.querySelector('.exd-foot')?.textContent ?? '';
     expect(foot).toContain('示例问法：2 条');
     expect(foot).toContain('已共享');
-    expect(foot).toContain('同租户可见');
+    // 2026-12-27 工作包 B（Q3-4）：底部不再写「同租户可见」
+    expect(foot).not.toContain('同租户');
   });
 
   it('作者（非管理员）也能看到「查看提示词」并展开提示词', async () => {
