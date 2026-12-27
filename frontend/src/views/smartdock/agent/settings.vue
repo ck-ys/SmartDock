@@ -494,6 +494,20 @@
           </div>
         </section>
 
+        <!-- ============ 数据与统计（2026-12-27 对齐 ZCode 板 Q8）：分享管理 ============ -->
+        <section v-else-if="section === 'data'" class="set-sheet general" aria-label="数据与统计" data-set-row="settings-data">
+          <div class="gen-head">
+            <h1>数据与统计</h1>
+            <p>管理你分享出去的对话链接。</p>
+          </div>
+          <div class="gen-scroll">
+            <div class="gen-card">
+              <div class="gen-grp">分享</div>
+              <my-shares-panel />
+            </div>
+          </div>
+        </section>
+
         <!-- ============ 模型设置（2026-12-26 拍板 Q4-1 恢复）：管理员复用企业后台同一套面板，普通成员只读可用模型 ============ -->
         <section v-else-if="section === 'model'" class="set-sheet general model" aria-label="模型设置" data-set-row="model-settings">
           <div class="gen-head">
@@ -739,6 +753,7 @@ import SettingsSubagentList from './settingsCapability/SettingsSubagentList.vue'
 import SettingsBehaviorPanel from './settingsCapability/SettingsBehaviorPanel.vue';
 import KnowledgePanel from './knowledge/KnowledgePanel.vue';
 import SettingsSandboxPanel from './runtime/SettingsSandboxPanel.vue';
+import MySharesPanel from './share/MySharesPanel.vue';
 import { dropSkillDraft } from '@/views/smartdock/assistant/caps/skillDraftStash';
 import { broadcastMemoryPref, subscribeMemoryPref } from '@/views/smartdock/assistant/memory/memoryPrefSync';
 import { subscribeMemoryChanged } from '@/views/smartdock/assistant/memory/memoryChangedSync';
@@ -866,6 +881,7 @@ const SECTION_LABEL: Record<SettingsSectionKey, string> = {
   appearance: '外观',
   memory: '记忆',
   security: '账号与安全',
+  data: '数据与统计',
   tenant: '租户管理',
   deployment: '部署形态',
   subagents: '子智能体',

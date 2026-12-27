@@ -108,6 +108,21 @@
       @dragleave.prevent="dragover = false"
       @drop.prevent="onDrop"
     >
+      <!-- Q8 消息编辑（板 20261227 Q8 ★ 方案 1，照 ZCode）：底栏编辑条——正在编辑上一条消息 +
+           「同时重置文件」（默认不勾；后端说不能安全回退时禁用并把原因写在下面）+ 取消。
+           Esc 不退出编辑，只能点「取消」；提交失败留在编辑态，原因也显示在这里 -->
+      <div v-if="edit" class="edit-bar" role="status" aria-live="polite">
+        <span class="eb-tx"><IconSpan name="pencil" :size="13" /> 正在编辑上一条消息</span>
+        <span class="eb-ops">
+          <label class="eb-rew" :class="{ off: rewindOpt.disabled }">
+            <input v-model="rewindChecked" type="checkbox" :disabled="rewindOpt.disabled || edit.submitting" />
+            同时重置文件
+          </label>
+          <button type="button" class="eb-cancel" :disabled="edit.submitting" title="取消" @click="emit('edit-cancel')">取消</button>
+        </span>
+        <span v-if="edit.submitError" class="eb-err" role="alert">{{ edit.submitError }}</span>
+        <span v-if="rewindOpt.reason" class="eb-why">{{ rewindOpt.reason }}</span>
+      </div>
       <!-- / 命令、@ 引用任务、$ 技能面板（Q12：全宽锚定输入区容器、默认向上 sideOffset=0，空间不足翻下、限高内滚） -->
       <div
         v-if="cmd.open"
@@ -911,6 +926,7 @@ import { composerChips, composerHints, slashAskCommands, slashPinyin, quickAbili
 import { pushToast } from './toastStore';
 import { ensureFullAccessTicket } from './fullAccessTicket';
 import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
+import { canSubmitEdit, workspaceRewindOption } from './editState';
 import { assistantName } from './nameState';
 import { useFavs, initFavsScope, reloadFavs } from './favStore';
 import { ensureAssistantScope, identityFromUser } from './assistantScope';
@@ -1027,6 +1043,10 @@ const emit = defineEmits<{
   compacted: [];
   /** 草稿变化（含恢复/清空）——宿主据此判断计划停靠区要不要让位给输入框 */
   'draft-change': [text: string];
+  /** Q8 消息编辑：编辑态下点发送 = 提交编辑（宿主先让后端回退，成功再发）；参数与 send 同款 */
+  'edit-submit': [text: string, stamp: string, fwd: Record<string, unknown>, attachments?: SentAttachmentCard[]];
+  /** Q8 消息编辑：编辑条上的「取消」 */
+  'edit-cancel': [];
 }>();
 
 const QN = '①②③④⑤⑥⑦⑧⑨';
@@ -3250,7 +3270,36 @@ const showChips = computed(() => chipsVisible.value);
 /** B2（2026-12-16）：会话加载历史期间禁发（状态由宿主的 opening 守卫维护） */
 const opening = computed(() => props.state.opening === true);
 /** Q13：资料上传中禁发（避免首条消息与草稿会话创建/附件登记并发抢跑）；按钮 title 说明原因 */
-const canSend = computed(() => !opening.value && !props.blocked && draft.value.trim().length > 0 && !uploadBusy.value);
+/* ===== Q8 消息编辑（板 20261227 Q8 ★ 方案 1）：底栏编辑条 ===== */
+const edit = computed(() => props.state.editing ?? null);
+const editSending = computed(() => !!props.state.editing?.submitting);
+/** 「同时重置文件」能不能勾：后端声明支持且没有不安全文件才放行；禁用时带一句原因 */
+const rewindOpt = computed(() =>
+  workspaceRewindOption({
+    preflight: props.state.editing?.preflight ?? null,
+    loading: props.state.editing?.preflightLoading,
+    error: props.state.editing?.preflightError
+  })
+);
+/** 默认不勾；勾选框禁用时勾不上 */
+const rewindChecked = computed({
+  get: () => props.state.editing?.workspaceMode === 'rewind',
+  set: (v: boolean) => {
+    const e = props.state.editing;
+    if (e && !rewindOpt.value.disabled) {
+      e.workspaceMode = v ? 'rewind' : 'preserve';
+    }
+  }
+});
+const canSend = computed(() => !opening.value && !props.blocked && draft.value.trim().length > 0 && !uploadBusy.value &&
+    (!props.state.editing ||
+      (!editSending.value &&
+        canSubmitEdit({
+          text: draft.value.trim(),
+          attachmentCount: uploadCapsules.value.filter((c) => c.phase === 'ready').length + attachments.value.length,
+          quoteCount: fileQuotes.value.length
+        })))
+);
 /** Q14 单按钮：生成中且没在打字才显示「停止」；一打字立刻变回排队——不然想排队却把回答停了 */
 const stopMode = computed(() => !opening.value && props.sending && draft.value.trim() === '');
 const phPool = computed(() => composerHints(missionOn.value));
@@ -4003,6 +4052,12 @@ function onSend() {
       }
     }
   }
+  // Q8：编辑态下发送 = 提交编辑——只把整句交给宿主（宿主先让后端回退、成功再发）。这里先不清草稿：
+  // 回退失败时用户改的字还在输入框里
+  if (props.state.editing) {
+    emit('edit-submit', q, stampMap[THINK[thinkLevel.value].tier] ?? '', fwdProps(), sentAttachments.length ? sentAttachments : undefined);
+    return;
+  }
   emit('send', q, stampMap[THINK[thinkLevel.value].tier] ?? '', fwdProps(), sentAttachments.length ? sentAttachments : undefined);
   // 须知门挂起（2026-12-25 设计板 Q7 方案二「草稿保留」）：宿主把消息放进 gatePendQ 没发出去——
   // 输入框草稿 / 引用 / 附件胶囊全部原位保留；点「继续发送」由宿主调 clearGateHeld() 再清，取消则原样可改
@@ -4489,7 +4544,15 @@ defineExpose({
   addFileQuote,
   focus: () => taRef.value?.focus(),
   hasOpenPop,
-  escClosePop
+  escClosePop,
+  /** Q8：编辑提交成功、新消息已发出后由宿主调用——清掉刚发出去的那句，再把进入编辑时暂存的草稿放回输入框 */
+  finishEditSend: (stash: string) => {
+    clearSentDraft();
+    if (stash) {
+      draft.value = stash;
+      nextTick(autoGrow);
+    }
+  }
 });
 </script>
 
@@ -4883,6 +4946,76 @@ html[data-palette='zcode'] .dcs-comp {
         background: var(--el-color-primary-light-8);
       }
     }
+  }
+}
+/* Q8 消息编辑：输入壳内第一行的编辑条（照 ZCode：左边一句说明，右边 勾选 + 取消） */
+.edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px 12px 0;
+  font-size: 13px;
+  color: var(--dcs-text-secondary);
+
+  .eb-tx {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .eb-ops {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .eb-rew {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    cursor: pointer;
+
+    input {
+      margin: 0;
+      accent-color: var(--el-color-primary);
+    }
+    &.off {
+      color: var(--dcs-text-placeholder);
+      cursor: not-allowed;
+    }
+  }
+  .eb-cancel {
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--dcs-border-color-light);
+    border-radius: var(--dcs-radius-sm);
+    background: var(--el-fill-color-light);
+    color: var(--dcs-text-regular);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      color: var(--el-color-primary);
+      border-color: var(--el-color-primary-light-5);
+    }
+    &:disabled {
+      cursor: not-allowed;
+      opacity: 0.6;
+    }
+  }
+  .eb-why,
+  .eb-err {
+    flex-basis: 100%;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--dcs-text-placeholder);
+  }
+  .eb-err {
+    color: var(--el-color-danger);
   }
 }
 .draft-hint {

@@ -48,13 +48,14 @@ const OWNER_SOLO = {
 };
 
 describe('设置页新左栏分组（Q1-1）', () => {
-  it('分「个人」「工作区」「智能体」三组（Q4-1 恢复工作区组）；个人 5 项与智能体 7 项顺序不变', () => {
+  it('分「个人」「工作区」「智能体」三组（Q4-1 恢复工作区组）；个人 6 项（2026-12-27 Q8 加数据与统计）与智能体 7 项顺序不变', () => {
     const groups = buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit' });
     expect(groups.map((g) => g.label)).toEqual(['个人', '工作区', '智能体']);
     expect(groups.map((g) => g.key)).toEqual(['personal', 'workspace', 'agent']);
     // 2026-12-27 对齐 ZCode 工作包 B（Q3-6）：用量项去「（本人）」作用域后缀（作用域词不上界面）
-    expect(groups[0].items.map((i) => i.label)).toEqual(['常规', '外观', '记忆', '账号与安全', '用量与成本']);
-    expect(groups[0].items.map((i) => i.key)).toEqual(['general', 'appearance', 'memory', 'security', 'usage-self']);
+    // 2026-12-27 对齐 ZCode 板 Q8：分享管理收进「数据与统计」，个人组在账号与安全之后插入一项
+    expect(groups[0].items.map((i) => i.label)).toEqual(['常规', '外观', '记忆', '账号与安全', '数据与统计', '用量与成本']);
+    expect(groups[0].items.map((i) => i.key)).toEqual(['general', 'appearance', 'memory', 'security', 'data', 'usage-self']);
     expect(groups[0].items.find((i) => i.key === 'usage-self')?.to).toBe('/tenant/ai-usage');
     const workspace = groups[1];
     expect(workspace.items).toHaveLength(1);

@@ -91,11 +91,20 @@
             </span>
           </div>
           <span class="ts">{{ fmtTime(turn.startedAt) }}</span>
-          <div class="me-ops">
+          <!-- Q8 消息编辑（板 20261227 Q8 ★ 方案 1，照 ZCode）：宿主开了入口时，只有最后一条用户消息把
+               「复制到输入框」换成「编辑」（编辑 = 载入原文可改再发，包含复制到输入框）；更早的消息操作不变。
+               正在编辑的那条不出操作按钮，改为常显「正在下方编辑」 -->
+          <span v-if="editEnabled && meActs(ti, turn).editingHere" class="me-editing">
+            <IconSpan name="pencil" :size="13" /> 正在下方编辑
+          </span>
+          <div v-else class="me-ops">
             <button type="button" class="me-op" :title="copiedId === turn.id ? '已复制' : '复制问题'" :aria-label="copiedId === turn.id ? '已复制' : '复制问题'" @click="copyQuestion(turn)">
               <IconSpan :name="copiedId === turn.id ? 'check' : 'clipboard'" :size="13" />
             </button>
-            <button type="button" class="me-op" title="复制到输入框" aria-label="复制到输入框" @click="copyQuestionToDraft(turn)">
+            <button v-if="!(editEnabled && meActs(ti, turn).canEdit)" type="button" class="me-op" title="复制到输入框" aria-label="复制到输入框" @click="copyQuestionToDraft(turn)">
+              <IconSpan name="pencil" :size="13" />
+            </button>
+            <button v-if="editEnabled && meActs(ti, turn).canEdit" type="button" class="me-op" title="编辑" aria-label="编辑" @click="emit('edit-begin', turn)">
               <IconSpan name="pencil" :size="13" />
             </button>
           </div>
@@ -225,6 +234,7 @@ import TurnBlock from './TurnBlock.vue';
 import IconSpan from './IconSpan.vue';
 import { findVisibleHitlDock } from './util';
 import { turnStateWord } from './assistantCtx';
+import { userMessageActions } from './editState';
 
 const props = defineProps<{
   state: AssistantState;
@@ -248,6 +258,8 @@ const props = defineProps<{
   hideLastError?: boolean;
   /** WP-E：agent 工作台启用子智能体单行摘要（普通会话页 / 悬浮抽屉不渲染） */
   subagentMode?: boolean;
+  /** Q8 消息编辑：宿主是否接了「编辑」（接了才出入口；没接的宿主消息操作一行不变） */
+  editEnabled?: boolean;
 }>();
 
 /** 原型 .avatar：用户气泡右端首字圆标（昵称>账号兜底） */
@@ -288,6 +300,8 @@ const emit = defineEmits<{
   'plan-collapse': [];
   /** WP-E：子智能体摘要行点击（TurnBlock 转发宿主打开右栏只读子会话页签） */
   'open-subagent': [runId: string];
+  /** Q8 消息编辑：最后一条用户消息的「编辑」（宿主让共享状态机进编辑态） */
+  'edit-begin': [turn: AssistantTurn];
 }>();
 
 const flowRef = ref<HTMLElement>();
@@ -335,6 +349,15 @@ async function copyQuestion(turn: AssistantTurn) {
 /** Q4-B：气泡 hover 复制到输入框——把原问题写进输入框（覆盖草稿，不发请求，不改原消息） */
 function copyQuestionToDraft(turn: AssistantTurn) {
   emit('draft-set', turn.question, false);
+}
+/** Q8 消息编辑：这条用户消息出哪些操作（只有最后一条有「编辑」；正在编辑的那条显示标记） */
+function meActs(index: number, turn: AssistantTurn) {
+  return userMessageActions({
+    index,
+    total: props.state.turns.length,
+    turnId: turn.id,
+    editingTurnId: props.state.editing?.turnId ?? null
+  });
 }
 onBeforeUnmount(() => {
   if (copiedTimer) {
@@ -1082,7 +1105,12 @@ function jumpToConfirm() {
     el.focus({ preventScroll: true });
   }
 }
-defineExpose({ jumpToStep, jumpToConfirm });
+/** Q8 会话分享：勾选面板「定位」——按回合 id 找到这条用户消息的气泡，滚到视野中间 */
+function jumpToTurn(turnId: string) {
+  const el = flowRef.value?.querySelector<HTMLElement>(`.mrow-me .bub[data-tid="${turnId}"]`);
+  el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+defineExpose({ jumpToStep, jumpToConfirm, jumpToTurn });
 </script>
 
 <style lang="scss" scoped>
@@ -1334,6 +1362,18 @@ defineExpose({ jumpToStep, jumpToConfirm });
   .me-wrap:focus-within .me-ops {
     opacity: 1;
     pointer-events: auto;
+  }
+  /* Q8 消息编辑：正在编辑的那条常显一行（不用悬停），排在气泡下方靠右 */
+  .me-editing {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 18px;
+    font-style: italic;
+    color: var(--dcs-text-placeholder);
+    white-space: nowrap;
   }
   .bexp {
     /* 业务批4 Q8（ZCode 口径）：居中胶囊钮叠在渐隐末端（原右下 ⋯ 圆钮易被当气泡装饰） */

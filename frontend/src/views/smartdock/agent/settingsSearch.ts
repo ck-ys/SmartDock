@@ -10,6 +10,7 @@ export type SettingsSearchSection =
   | 'appearance'
   | 'memory'
   | 'security'
+  | 'data'
   | 'tenant'
   | 'deployment'
   | 'subagents'
@@ -44,6 +45,7 @@ export const SETTINGS_SECTION_LABEL: Record<SettingsSearchSection, string> = {
   appearance: '外观',
   memory: '记忆',
   security: '账号与安全',
+  data: '数据与统计',
   tenant: '租户管理',
   deployment: '部署',
   subagents: '子智能体',
@@ -168,6 +170,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     title: '我的数据保留多久',
     desc: '消息、会话、写操作记录和工作区文件的保留期，以及导出或删除我的数据',
     keywords: 'retention 保留 过期 清理 导出 删除 我的数据 安全 隐私'
+  },
+  {
+    id: 'my-shares',
+    section: 'data',
+    title: '分享',
+    desc: '管理分享出去的对话链接：停止、恢复或删除',
+    keywords: 'share 分享 链接 导入 只读 撤销 停止 对话'
   },
   {
     id: 'tenant-admin-links',
