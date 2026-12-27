@@ -16,16 +16,17 @@ import com.smartdock.market.domain.vo.MarketCheckVo;
 import com.smartdock.market.domain.vo.MarketDetailVo;
 import com.smartdock.market.domain.vo.MarketItemVo;
 import com.smartdock.market.domain.vo.MarketSourceVo;
+import com.smartdock.market.mapper.MarketChangelogMapper;
 import com.smartdock.market.mapper.SysExtensionInstallMapper;
 import com.smartdock.market.mapper.SysExtensionMapper;
 import com.smartdock.market.mapper.SysExtensionSourceMapper;
 import com.smartdock.market.support.ExtensionManifestValidator;
 import com.smartdock.market.support.MarketAccessChecker;
 import com.smartdock.market.support.MarketVersions;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,7 +55,6 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class ExtensionMarketService {
 
     /** 官方来源固定标识 */
@@ -66,10 +66,53 @@ public class ExtensionMarketService {
     private final List<ExtensionKindHandler> handlers;
     private final ObjectProvider<ExtensionCatalogRefresher> catalogRefresher;
     private final MarketAccessChecker accessChecker;
+    /** 更新日志最新已发布版本（板 Q7 MKT-01：市场版本号与更新日志页同一来源） */
+    private final MarketChangelogMapper marketChangelogMapper;
 
-    /** 做兼容性判断的当前应用版本（application.yml smartdock.market.app-version） */
+    /** 做兼容性判断的当前应用版本（更新日志查不到时回退 application.yml smartdock.market.app-version） */
     @Value("${smartdock.market.app-version:1.12.0}")
     private String appVersion;
+
+    /** Spring 注入构造：显式 @Autowired——类里另有一个纯单测兼容构造，避免 Spring 构造歧义 */
+    @Autowired
+    public ExtensionMarketService(SysExtensionSourceMapper sourceMapper, SysExtensionMapper extensionMapper,
+                                  SysExtensionInstallMapper installMapper, List<ExtensionKindHandler> handlers,
+                                  ObjectProvider<ExtensionCatalogRefresher> catalogRefresher,
+                                  MarketAccessChecker accessChecker, MarketChangelogMapper marketChangelogMapper) {
+        this.sourceMapper = sourceMapper;
+        this.extensionMapper = extensionMapper;
+        this.installMapper = installMapper;
+        this.handlers = handlers;
+        this.catalogRefresher = catalogRefresher;
+        this.accessChecker = accessChecker;
+        this.marketChangelogMapper = marketChangelogMapper;
+    }
+
+    /** 兼容既有纯单测构造：不传更新日志查询器时只走配置版本兜底 */
+    public ExtensionMarketService(SysExtensionSourceMapper sourceMapper, SysExtensionMapper extensionMapper,
+                                  SysExtensionInstallMapper installMapper, List<ExtensionKindHandler> handlers,
+                                  ObjectProvider<ExtensionCatalogRefresher> catalogRefresher,
+                                  MarketAccessChecker accessChecker) {
+        this(sourceMapper, extensionMapper, installMapper, handlers, catalogRefresher, accessChecker, null);
+    }
+
+    /**
+     * 当前应用版本：优先读更新日志最新已发布版本（与更新日志页 latest.version 一致，如 v1.16.1），
+     * 查不到（无已发布版本 / 查询失败 / 纯单测未注入）时回退配置 smartdock.market.app-version。
+     */
+    String resolveAppVersion() {
+        if (marketChangelogMapper != null) {
+            try {
+                String latest = marketChangelogMapper.selectLatestPublishedVersion();
+                if (latest != null && !latest.isBlank()) {
+                    return latest.trim();
+                }
+            } catch (Exception e) {
+                log.warn("扩展市场：读取更新日志最新版本失败，回退配置版本 {}：{}", appVersion, e.getMessage());
+            }
+        }
+        return appVersion;
+    }
 
     /** kind → 处理器；缺处理器（理论不可能）安装时报人话错 */
     private Map<String, ExtensionKindHandler> handlerByKind;
@@ -88,6 +131,7 @@ public class ExtensionMarketService {
 
     /** 目录 + 来源 + 我的安装态；q 搜名称 / 摘要 / 标签（忽略大小写），kind 过滤三值 */
     public MarketCatalogVo catalog(String q, String kind, String tenantId, Long userId) {
+        String currentVersion = resolveAppVersion();
         List<SysExtensionSource> sources = sourceMapper.selectList(null);
         Map<Long, SysExtensionSource> sourceById = sources.stream()
             .collect(Collectors.toMap(SysExtensionSource::getId, Function.identity()));
@@ -105,7 +149,8 @@ public class ExtensionMarketService {
             if (kind != null && !kind.isBlank() && !kind.equals(ext.getKind())) {
                 continue;
             }
-            items.add(toItem(ext, sourceById.get(ext.getSourceId()), installed.get(ext.getExtKey()), userId));
+            items.add(toItem(ext, sourceById.get(ext.getSourceId()), installed.get(ext.getExtKey()),
+                userId, currentVersion));
         }
         // 目录数据已不在、但还装着的兜底渲染（v1 正常流程到不了这里：删源只删来源行）
         for (SysExtensionInstall inst : installed.values()) {
@@ -115,7 +160,7 @@ public class ExtensionMarketService {
         }
 
         MarketCatalogVo vo = new MarketCatalogVo();
-        vo.setAppVersion(appVersion);
+        vo.setAppVersion(currentVersion);
         vo.setSources(sources.stream().map(s -> toSourceVo(s, countBySource)).toList());
         vo.setItems(items);
         return vo;
@@ -130,7 +175,7 @@ public class ExtensionMarketService {
         }
         SysExtensionSource source = sourceMapper.selectById(ext.getSourceId());
         MarketDetailVo vo = new MarketDetailVo();
-        copyItem(toItem(ext, source, installedByExtKey(tenantId).get(extKey), userId), vo);
+        copyItem(toItem(ext, source, installedByExtKey(tenantId).get(extKey), userId, resolveAppVersion()), vo);
         vo.setDescription(ext.getDescription());
         vo.setChangelog(ext.getChangelog());
         vo.setPayloadSummary(payloadSummary(ext));
@@ -182,8 +227,9 @@ public class ExtensionMarketService {
         if (source == null) {
             throw new ServiceException("「" + ext.getName() + "」的来源已被删除，不能安装（已装过的不受影响）");
         }
-        if (!MarketVersions.isCompatible(appVersion, ext.getMinAppVersion())) {
-            throw new ServiceException(MarketVersions.incompatibleReason(appVersion, ext.getMinAppVersion())
+        String currentVersion = resolveAppVersion();
+        if (!MarketVersions.isCompatible(currentVersion, ext.getMinAppVersion())) {
+            throw new ServiceException(MarketVersions.incompatibleReason(currentVersion, ext.getMinAppVersion())
                 + "，暂不能安装「" + ext.getName() + "」");
         }
         SysExtensionInstall existing = installOne(tenantId, extKey);
@@ -237,8 +283,9 @@ public class ExtensionMarketService {
         if (MarketVersions.compare(ext.getVersion(), inst.getVersion()) <= 0) {
             return "已是最新版本（" + inst.getVersion() + "）";
         }
-        if (!MarketVersions.isCompatible(appVersion, ext.getMinAppVersion())) {
-            throw new ServiceException(MarketVersions.incompatibleReason(appVersion, ext.getMinAppVersion())
+        String currentVersion = resolveAppVersion();
+        if (!MarketVersions.isCompatible(currentVersion, ext.getMinAppVersion())) {
+            throw new ServiceException(MarketVersions.incompatibleReason(currentVersion, ext.getMinAppVersion())
                 + "，暂不能更新「" + ext.getName() + "」");
         }
         SysExtensionSource source = sourceMapper.selectById(ext.getSourceId());
@@ -512,7 +559,7 @@ public class ExtensionMarketService {
     }
 
     private MarketItemVo toItem(SysExtension ext, SysExtensionSource source,
-                                SysExtensionInstall inst, Long userId) {
+                                SysExtensionInstall inst, Long userId, String currentVersion) {
         MarketItemVo vo = new MarketItemVo();
         vo.setExtKey(ext.getExtKey());
         vo.setKind(ext.getKind());
@@ -521,8 +568,8 @@ public class ExtensionMarketService {
         vo.setTags(splitTags(ext.getTags()));
         vo.setVersion(ext.getVersion());
         vo.setMinAppVersion(ext.getMinAppVersion());
-        vo.setCompatible(MarketVersions.isCompatible(appVersion, ext.getMinAppVersion()));
-        vo.setIncompatibleReason(MarketVersions.incompatibleReason(appVersion, ext.getMinAppVersion()));
+        vo.setCompatible(MarketVersions.isCompatible(currentVersion, ext.getMinAppVersion()));
+        vo.setIncompatibleReason(MarketVersions.incompatibleReason(currentVersion, ext.getMinAppVersion()));
         boolean installed = inst != null;
         vo.setInstalled(installed);
         if (installed) {

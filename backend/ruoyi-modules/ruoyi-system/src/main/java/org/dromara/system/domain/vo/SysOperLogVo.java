@@ -78,7 +78,7 @@ public class SysOperLogVo implements Serializable {
     /**
      * 操作人员
      */
-    @ExcelProperty(value = "操作人员")
+    @ExcelProperty(value = "操作人")
     private String operName;
 
     /**

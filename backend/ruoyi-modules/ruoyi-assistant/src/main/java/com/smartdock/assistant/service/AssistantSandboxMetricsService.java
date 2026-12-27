@@ -39,7 +39,7 @@ public class AssistantSandboxMetricsService {
         }
         if (runner == null) {
             return new AssistantSandboxVo.MetricsVo(false, false, List.of(), List.of(), sampledAt,
-                "未配置沙箱服务（assistant.runtime.sandbox-url / sandbox-api-key），实时指标不可用");
+                "未配置沙箱服务，实时指标不可用");
         }
         try {
             List<SandboxRunner.LiveMetric> live = runner.liveMetrics(Duration.ofSeconds(3));

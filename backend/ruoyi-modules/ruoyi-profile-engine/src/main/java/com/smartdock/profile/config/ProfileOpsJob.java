@@ -193,10 +193,29 @@ public class ProfileOpsJob {
      * 告警是给人看的，日期不能写成 {@code Mon Oct 19 23:08:19 GMT+08:00 2026}。
      *
      * <p>原句「已超过 7 天未处理（SLA 7 天）」把同一个数说了两遍，三审 P2 回修时合并成一句。</p>
+     *
+     * <p>2026-12-27（板 Q7 MSG-01）：去掉内部代号 {@code dcs} 与术语 {@code SLA}，
+     * 来源显示名统一走 {@link #sourceDisplayName(String)}（历史源 dcs 显示「业务事件」）。</p>
      */
     static String slaReminderContent(String source, long overdueCount, int slaDays, Date earliest) {
-        String head = "业务源 " + source + " 有 " + overdueCount + " 条复核已超过 SLA " + slaDays + " 天未处理，请尽快处理。";
+        String head = sourceDisplayName(source) + "有 " + overdueCount + " 条低分复核已超过 " + slaDays + " 天未处理，请尽快处理。";
         return earliest == null ? head : head + "最早一条入队于 " + HumanText.dateTime(earliest) + "。";
+    }
+
+    /** 健康告警正文（2026-12-27 板 Q7 MSG-01：同样用显示名，不出现内部代号） */
+    static String healthAlertContent(String source, Object message) {
+        return sourceDisplayName(source) + " " + message;
+    }
+
+    /**
+     * 来源显示名：历史内置源 {@code dcs}（空值同义）显示为「业务事件」，
+     * 其它自定义源保留原值并写成「数据源「X」」。
+     */
+    static String sourceDisplayName(String source) {
+        if (source == null || source.isBlank() || "dcs".equalsIgnoreCase(source.trim())) {
+            return "业务事件";
+        }
+        return "数据源「" + source.trim() + "」";
     }
 
     /** 复核 / 健康告警收件人：默认租户有部署 owner 时发给 owner，否则沿用 1 号账号 */
@@ -257,7 +276,7 @@ public class ProfileOpsJob {
                         String metric = String.valueOf(alert.get("metric"));
                         TenantHelper.dynamic(tenantId, () ->
                             reachService.sendToUser(adminRecipient(tenantId), "引擎健康告警",
-                                "业务源 " + source + " " + alert.get("message"),
+                                healthAlertContent(source, alert.get("message")),
                                 "health:" + source + ":" + day + ":" + metric));
                     }
                     log.warn("[Profile] health alerts source={} count={}", source, alerts.size());
