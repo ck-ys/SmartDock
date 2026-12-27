@@ -38,7 +38,8 @@
           @click="selectItem(item)"
         >
           <span class="dcs-command__icon" aria-hidden="true">
-            <svg-icon v-if="item.icon" :icon-class="item.icon" />
+            <!-- 图标名来自后端菜单；没有对应 SVG 文件时退回通用图标，避免空占位把文字顶歪 -->
+            <svg-icon v-if="hasSvgIcon(item.icon)" :icon-class="item.icon" />
             <el-icon v-else><Menu /></el-icon>
           </span>
           <span class="dcs-command__body">
@@ -54,7 +55,10 @@
       </div>
 
       <div class="dcs-command__footer">
-        <span>共 {{ filteredItems.length }} 个可跳转页面</span>
+        <span v-if="matchedItems.length > filteredItems.length">
+          显示前 {{ filteredItems.length }} 个，共 {{ matchedItems.length }} 个，输入关键词可缩小范围
+        </span>
+        <span v-else>共 {{ filteredItems.length }} 个可跳转页面</span>
         <span class="dcs-command__keys"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭</span>
       </div>
     </div>
@@ -63,23 +67,21 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRouter, type RouteRecordRaw } from 'vue-router';
+import { useRouter } from 'vue-router';
 import { Menu, Search } from '@element-plus/icons-vue';
 import { usePermissionStore } from '@/store/modules/permission';
+import { useUserStore } from '@/store/modules/user';
 import { isExternal } from '@/utils/validate';
-import { getNormalPath } from '@/utils/ruoyi';
 import { checkPermi } from '@/utils/permission';
+import { buildCommandItems, type CommandItem } from './commandItems';
+import requireIcons from '@/components/IconSelect/requireIcons';
 
-interface CommandItem {
-  path: string;
-  title: string;
-  group: string;
-  icon?: string;
-  haystack: string;
-}
+const SVG_ICON_NAMES = new Set(requireIcons);
+const hasSvgIcon = (name?: string) => !!name && SVG_ICON_NAMES.has(name);
 
 const router = useRouter();
 const permissionStore = usePermissionStore();
+const userStore = useUserStore();
 
 const visible = ref(false);
 const keyword = ref('');
@@ -87,68 +89,19 @@ const activeIndex = ref(0);
 const inputRef = ref<{ focus: () => void }>();
 const listRef = ref<HTMLElement>();
 
-/** 菜单树 → 扁平可跳转项：后端下发的路由已按权限过滤，这里只做隐藏项剔除与路径拼接 */
-const collectItems = (routes: RouteRecordRaw[], basePath = '', parents: string[] = []): CommandItem[] => {
-  const items: CommandItem[] = [];
-  routes.forEach((route) => {
-    if (route.hidden) {
-      return;
-    }
-    const rawPath = String(route.path || '');
-    // '#' 是分组标题占位（UI 批 1）：它不占 URL 段，子项仍挂在上一级路径下；
-    // 若按普通路由拼接会生成 /system/#/user（# 之后被当成 hash，点开跳错页）
-    const isGroup = rawPath === '#';
-    // 根路由的 path 可能为空字符串（仅作 Layout 容器），不能直接丢弃，否则子路由（如 /index）会一起丢
-    const fullPath = isGroup ? basePath : isExternal(rawPath) ? rawPath : getNormalPath(rawPath.startsWith('/') ? rawPath : `${basePath}/${rawPath}`);
-    const title = typeof route.meta?.title === 'string' ? route.meta.title : '';
-    const icon = typeof route.meta?.icon === 'string' ? route.meta.icon : undefined;
-
-    if (route.children?.length) {
-      items.push(...collectItems(route.children, fullPath, title ? [...parents, title] : parents));
-      return;
-    }
-    if (!title || route.redirect === 'noRedirect') {
-      return;
-    }
-    const group = parents.join(' / ');
-    items.push({
-      path: fullPath,
-      title,
-      group,
-      icon,
-      haystack: `${title} ${group} ${fullPath}`.toLowerCase()
-    });
-  });
-  return items;
-};
-
-const allItems = computed<CommandItem[]>(() => {
-  const seen = new Set<string>();
-  const items = collectItems(permissionStore.getSidebarRoutes()).filter((item) => {
-    if (seen.has(item.path)) {
-      return false;
-    }
-    seen.add(item.path);
-    return true;
-  });
-  // /agent 是独立壳的隐藏常驻路由，不在侧栏树里；命令面板补一条，保证工作台可搜到。
-  // 权限与工作台页面内自检同源：无 agentws:workspace:use 的账号不显示，避免点进去才吃 /403
-  if (!seen.has('/agent') && checkPermi(['agentws:workspace:use'])) {
-    items.push({
-      path: '/agent',
-      title: '智能体工作台',
-      group: '独立工作台',
-      haystack: '智能体工作台 独立工作台 /agent'
-    });
-  }
-  return items;
-});
-
-const filteredItems = computed<CommandItem[]>(() => {
+/** 一次最多列出这么多条；超出时页脚写明总数，靠关键词缩小范围（列表本身可滚动） */
+const MAX_LISTED_ITEMS = 200;
+const allItems = computed<CommandItem[]>(() =>
+  // 数据源只认后端按权限下发的菜单树（getTopbarRoutes）。侧栏那棵是「前端常驻 + 后端菜单」合并树，
+  // 常驻里的隐藏页（工作台子页 / 首次启动 / 403 等）没有菜单权限，放开「隐藏页可搜」后会被一起搜出来；
+  // 注意别用同名家族里带 default 的那个取法：它同样拼了常驻路由（2026-12-26 活体断言抓到过一次接错）
+  buildCommandItems(permissionStore.getTopbarRoutes(), userStore.roles, checkPermi(['agentws:workspace:use']))
+);
+const matchedItems = computed<CommandItem[]>(() => {
   const query = keyword.value.trim().toLowerCase();
-  const items = query ? allItems.value.filter((item) => item.haystack.includes(query)) : allItems.value;
-  return items.slice(0, 60);
+  return query ? allItems.value.filter((item) => item.haystack.includes(query)) : allItems.value;
 });
+const filteredItems = computed<CommandItem[]>(() => matchedItems.value.slice(0, MAX_LISTED_ITEMS));
 
 watch(filteredItems, () => {
   activeIndex.value = 0;

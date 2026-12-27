@@ -1,7 +1,5 @@
 <template>
   <section class="app-main">
-    <!-- 平台转向 B5（2026-12-14）：账号还在用出厂默认密码时的软提示条（可关、不拦路），两个产品各挂一条 -->
-    <DefaultPwdNotice />
     <router-view v-slot="{ Component, route }">
       <transition :enter-active-class="animate" mode="out-in">
         <keep-alive :include="tagsViewStore.cachedViews">
@@ -22,7 +20,6 @@ import { useTagsViewStore } from '@/store/modules/tagsView';
 
 import IframeToggle from './IframeToggle/index.vue';
 import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';
-import DefaultPwdNotice from '@/components/PwdChangeGate/DefaultPwdNotice.vue';
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const route = useRoute();
 const tagsViewStore = useTagsViewStore();

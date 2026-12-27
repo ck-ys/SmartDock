@@ -12,10 +12,13 @@
 <script setup lang="ts">
 import { RouteLocationMatched } from 'vue-router';
 import { usePermissionStore } from '@/store/modules/permission';
+import { useUserStore } from '@/store/modules/user';
+import { isMemberOnly, memberGroupTitleForPath } from '@/layout/components/Sidebar/memberNav';
 
 const route = useRoute();
 const router = useRouter();
 const permissionStore = usePermissionStore();
+const userStore = useUserStore();
 const levelList = ref<RouteLocationMatched[]>([]);
 
 const getBreadcrumb = () => {
@@ -36,6 +39,16 @@ const getBreadcrumb = () => {
   // 判断是否为首页
   if (!isDashboard(matched[0])) {
     matched = [{ path: '/index', meta: { title: '首页' } }].concat(matched);
+  }
+  // 成员的侧栏被重排成 3 个小组：面包屑父级同步用小组名，别露出成员侧栏里已看不到的旧父级名
+  if (isMemberOnly(userStore.roles) && matched.length >= 2) {
+    const groupTitle = memberGroupTitleForPath(route.path);
+    if (groupTitle) {
+      const parentIdx = matched.length - 2;
+      matched = matched.map((item, idx) =>
+        idx === parentIdx ? { ...item, meta: { ...(item.meta || {}), title: groupTitle } } : item
+      );
+    }
   }
   levelList.value = matched.filter((item) => item.meta && item.meta.title && item.meta.breadcrumb !== false);
 };

@@ -1,5 +1,6 @@
 ﻿<template>
-  <div class="p-2 dict-page">
+  <div class="dcs-ops-page dict-page">
+    <OperationsPageHeader title="字典管理" subtitle="系统字典与字典项维护" />
     <el-row :gutter="16" class="dict-grid">
       <!-- 字典类型 -->
       <el-col :xs="24" :lg="12">
@@ -290,6 +291,7 @@ import { listType, getType, delType, addType, updateType, refreshCache } from '@
 import { listData, getData, delData, addData, updateData } from '@/api/system/dict/data';
 import { DictTypeForm, DictTypeQuery, DictTypeVO } from '@/api/system/dict/type/types';
 import { DictDataForm, DictDataQuery, DictDataVO } from '@/api/system/dict/data/types';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 

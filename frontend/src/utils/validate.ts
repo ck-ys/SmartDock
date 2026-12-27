@@ -24,6 +24,22 @@ export const isHttp = (url: string): boolean => {
 };
 
 /**
+ * 只接受完整的 http(s) 绝对地址，其余（空值、同源相对路径、任意字符串）一律回空串。
+ * 给 iframe 类「外部控制台」入口用：填相对路径会嵌回本站 SPA，落 403 或同源嵌套。
+ */
+export const toExternalHttpUrl = (url: unknown): string => {
+  const value = String(url ?? '').trim();
+  // 必须是「协议://主机/…」的完整形态：new URL('http:///x') 会按规范补成 http://x/，所以先看字面、再解析
+  if (!/^https?:\/\/[^\s/?#]+/i.test(value)) return '';
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname ? value : '';
+  } catch {
+    return '';
+  }
+};
+
+/**
  * 判断path是否为外链
  * @param {string} path
  * @returns {Boolean}

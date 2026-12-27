@@ -1,5 +1,6 @@
 <template>
-  <div class="p-2">
+  <div class="dcs-ops-page">
+    <OperationsPageHeader title="岗位管理" subtitle="岗位与用户归属" />
     <el-row :gutter="20">
       <!-- 部门树 -->
       <el-col :lg="4" :xs="24" style="">
@@ -172,6 +173,7 @@
 import { listPost, addPost, delPost, getPost, updatePost, deptTreeSelect } from '@/api/system/post';
 import { PostForm, PostQuery, PostVO } from '@/api/system/post/types';
 import { DeptTreeVO, DeptVO } from '@/api/system/dept/types';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_normal_disable } = toRefs<any>(proxy?.useDict('sys_normal_disable'));

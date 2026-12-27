@@ -1,5 +1,6 @@
 <template>
-  <div class="p-2">
+  <div class="dcs-ops-page">
+    <OperationsPageHeader title="在线用户" subtitle="当前登录会话与强制下线" />
     <div class="mb-[10px]">
       <el-card shadow="hover">
         <el-form ref="queryFormRef" :model="queryParams" :inline="true">
@@ -87,6 +88,7 @@ import { forceLogout, list as initData } from '@/api/monitor/online';
 import { OnlineQuery, OnlineVO } from '@/api/monitor/online/types';
 import api from '@/api/system/user';
 import { to } from 'await-to-js';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_device_type } = toRefs<any>(proxy?.useDict('sys_device_type'));

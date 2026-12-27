@@ -1,5 +1,6 @@
 <template>
-  <div class="p-2">
+  <div class="dcs-ops-page">
+    <OperationsPageHeader title="通知公告" subtitle="系统公告与通知发布" />
     <transition :enter-active-class="proxy?.animate.searchAnimate.enter" :leave-active-class="proxy?.animate.searchAnimate.leave">
       <div v-show="showSearch" class="mb-[10px]">
         <el-card shadow="hover">
@@ -161,6 +162,7 @@
 <script setup name="Notice" lang="ts">
 import { listNotice, getNotice, delNotice, addNotice, updateNotice } from '@/api/system/notice';
 import { NoticeForm, NoticeQuery, NoticeVO } from '@/api/system/notice/types';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_notice_status, sys_notice_type } = toRefs<any>(proxy?.useDict('sys_notice_status', 'sys_notice_type'));
@@ -286,10 +288,8 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
-.dcs-ops-table-wrap :deep(.el-table) {
-  min-width: 760px;
-}
-
+/* 表格宽度交给 el-table 自身（列宽合计超过容器时内部横向滚动）；
+   不要在根节点写 min-width：会把空态块一起撑宽，390 下「暂无公告」被推到屏外 */
 /* 字典状态标签统一成药丸形（共用 DictTag 渲染的 el-tag 只调形状，不换组件） */
 :deep(.el-tag) {
   height: 22px;

@@ -499,4 +499,39 @@ watch(
   color: var(--el-text-color-secondary, #909399);
   line-height: 1.5;
 }
+/* 窄屏：钥匙行拆两行——第一行开关+标签+操作图标（固定靠右），第二行掩码+余额+状态；
+   避免 390 宽度下掩码与删除图标被卡片裁切 */
+@media (max-width: 640px) {
+  .pkc-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .pkc-switch {
+    order: 0;
+  }
+  .pkc-label {
+    order: 1;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .pkc-acts {
+    order: 2;
+  }
+  .pkc-mask {
+    order: 3;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pkc-bal {
+    order: 4;
+    margin-left: 0;
+  }
+  .pkc-st {
+    order: 5;
+    width: auto;
+    margin-left: auto;
+  }
+}
 </style>

@@ -490,26 +490,14 @@
           </div>
         </section>
 
-        <!-- ============ 模型设置（2026-12-16 业务走向板 Q2-1）：ZCode 同款，同壳接入/管理，不跳企业后台 ============ -->
+        <!-- ============ 模型设置（2026-12-26 拍板 Q4-1 恢复）：管理员复用企业后台同一套面板，普通成员只读可用模型 ============ -->
         <section v-else-if="section === 'model'" class="set-sheet general model" aria-label="模型设置" data-set-row="model-settings">
           <div class="gen-head">
             <h1>模型设置</h1>
-            <p>选厂商、填钥匙、拉取或添加模型；保存即生效，不用重启。普通成员看不到钥匙与具体配置，只显示「由管理员管理」。</p>
+            <p>{{ canManageModels ? '维护可用模型与厂商配置。' : '查看当前可用模型；需要调整请联系管理员。' }}</p>
           </div>
-          <div v-if="canManageModels" class="model-wrap">
+          <div class="model-wrap">
             <ModelSettingsPanel :tenant-id="identity.tenantId" />
-          </div>
-          <div v-else class="gen-scroll">
-            <div class="gen-card">
-              <div class="gen-grp">模型与钥匙</div>
-              <div class="gen-row">
-                <div class="gen-main">
-                  <b>模型钥匙与厂商配置</b>
-                  <small>敏感配置只对管理员开放；需要调整请联系管理员。</small>
-                </div>
-                <span class="gen-state">由管理员管理</span>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -710,10 +698,10 @@
  *   取消旧作用域在途请求、epoch 丢弃迟到结果），切到目标作用域按新作用域重新加载，切走不弹窗；
  * - 分作用域场景（上次分节）按 tenantId:userId:scope 保存，切回自动回上次现场；
  * - 手动「清空本机缓存」二次确认，只清当前用户当前作用域本机缓存，不动服务端与别的格子；
- * - 左栏分「个人 / 智能体」两组，不显示作用域徽标（后端作用域概念不上界面）；普通成员敏感项只留「由管理员管理」；
+ * - 左栏分「个人 / 工作区 / 智能体」三组（Q4-1 恢复工作区→模型设置），不显示作用域徽标（后端作用域概念不上界面）；普通成员敏感项只留「由管理员管理」；
  * - 旧 key 迁移只迁本人键到 personal，全局键不归第一个登录账号。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
@@ -770,7 +758,6 @@ import {
 } from '@/utils/scopeContext';
 import {
   buildSettingsNav,
-  clampSettingsSection,
   hasSettingsPerm,
   isCapabilitySection,
   isPlatformAdminActor,
@@ -803,6 +790,7 @@ defineOptions({ name: 'AgentWorkspaceSettings' });
 
 const route = useRoute();
 const router = useRouter();
+provide('smartdock-memory-embedded', true);
 const userStore = useUserStore();
 const deployStore = useDeploymentStore();
 const settingsStore = useSettingsStore();
@@ -906,8 +894,8 @@ const PERSONAL_NAV_LEGACY: Record<string, { key: string; label: string; icon: st
   security: { key: 'security', label: '账号与安全', icon: 'lock', ready: true }
 };
 /**
- * 左栏两组（Q1-1）：个人（常规 / 外观 / 记忆 / 账号与安全 / 用量与成本）
- * + 智能体（子智能体 / 行为与工具 / 沙箱环境 / 技能 / 工具 / MCP）；成员只读可见、管理员可操作（Q7-1）。
+ * 左栏三组（Q1-1 + Q4-1）：个人（常规 / 外观 / 记忆 / 账号与安全 / 用量与成本）
+ * + 工作区（模型设置）+ 智能体七项；成员只读可见、管理员可操作。
  */
 const navGroups = computed<SettingsNavGroupView[]>(() =>
   buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value }).map((g) => ({
@@ -1071,12 +1059,11 @@ function defaultSectionForScope(target: ScopeKey): SettingsSectionKey {
 }
 
 function isSectionAllowedFor(target: ScopeKey, key: SettingsSectionKey): boolean {
-  // 设置页固定个人壳：个人四项 + 智能体七项按各自口径放行（成员只读可见沙箱环境等）
+  // 设置页固定个人壳：个人四项 + 模型设置（Q4-1）+ 智能体七项按各自口径放行（成员只读可见）
   if (resolveSettingsRouteSection(key) === key) return target === 'personal';
   if (sectionScope(key, deployStore.mode) !== target) return false;
   if (key === 'runtime' && effectiveRuntimeAccess.value === 'hidden') return false;
   if (key === 'audit' && !canAudit.value) return false;
-  if (key === 'model' && !canManageModels.value) return false;
   return true;
 }
 
@@ -1154,7 +1141,7 @@ async function onClearScopeCache() {
  */
 let pendingRouteSync: (() => void) | null = null;
 
-/** 分节状态跟地址：设置页接受个人四项 + 智能体七项（?s=subagents|behavior|skills|tools|mcp|knowledge|runtime 可直达）；其余旧地址落「常规」 */
+/** 分节状态跟地址：设置页接受个人四项 + 模型设置（Q4-1，?s=model）+ 智能体七项直达；其余旧管理地址落「常规」 */
 function syncFromRoute(rawS: unknown) {
   const next = resolveSettingsRouteSection(rawS);
   if (next !== section.value) section.value = next;
@@ -1212,7 +1199,7 @@ function goSection(key: SettingsSectionKey, targetScope?: ScopeKey) {
   if (!isSettingsSection(key)) return;
   // 用户已经手动切了：之前因形态未加载而记下的地址意图作废
   pendingRouteSync = null;
-  // 个人四项与智能体七项都挂在固定个人壳里；其余旧管理分节仍按原作用域归属
+  // 个人四项、模型设置（Q4-1）与智能体七项都挂在固定个人壳里；其余旧管理分节仍按原作用域归属
   const own = resolveSettingsRouteSection(key) === key ? 'personal' : targetScope ?? sectionScope(key, deployStore.mode);
   const nextScope = scopeOptions.value.includes(own) ? own : 'personal';
   if (nextScope !== scope.value) {
@@ -1428,6 +1415,7 @@ const searchIdx = ref(0);
 const searchInputRef = ref<HTMLInputElement | null>(null);
 const VISIBLE_SEARCH_SECTIONS = new Set([
   'general',
+  'model',
   'appearance',
   'memory',
   'security',

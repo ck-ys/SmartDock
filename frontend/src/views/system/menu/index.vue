@@ -1,5 +1,6 @@
 <template>
-  <div class="p-2">
+  <div class="dcs-ops-page">
+    <OperationsPageHeader title="菜单管理" subtitle="后台菜单、按钮权限与入口配置" />
     <transition :enter-active-class="proxy?.animate.searchAnimate.enter" :leave-active-class="proxy?.animate.searchAnimate.leave">
       <div v-show="showSearch" class="mb-[10px]">
         <el-card shadow="hover">
@@ -328,6 +329,7 @@ import { addMenu, cascadeDelMenu, delMenu, getMenu, listMenu, updateMenu } from 
 import { MenuForm, MenuQuery, MenuVO } from '@/api/system/menu/types';
 import { MODULE_KEY_OPTIONS, moduleKeyLabel } from './moduleOptions';
 import { MenuTypeEnum } from '@/enums/MenuTypeEnum';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 interface MenuOptionsType {
   menuId: number;

@@ -35,6 +35,9 @@ describe('P2-04 手输地址不能绕过分节归属', () => {
     const nav = read('src/views/smartdock/agent/settingsNavGroups.ts');
     expect(nav).toContain("const PERSONAL_ROUTE_SECTIONS: readonly SettingsSectionKey[] = ['general', 'appearance', 'memory', 'security']");
     expect(nav).toContain('if (PERSONAL_ROUTE_SECTIONS.includes(requested)) return requested;');
+    // Q4-1 有意恢复：工作区模型设置（model）也走白名单直达，不回常规
+    expect(nav).toMatch(/WORKSPACE_ROUTE_SECTIONS[^\n]*'model'/);
+    expect(nav).toContain('WORKSPACE_ROUTE_SECTIONS.includes(requested)');
     expect(nav).toContain('if (isAgentSettingsSection(requested)) return requested;');
     expect(nav).toContain("return 'general';");
   });

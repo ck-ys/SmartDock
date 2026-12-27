@@ -34,7 +34,7 @@ export interface SettingsSearchFilterOptions {
   canAudit?: boolean;
   /** 环境与运行：hidden 时从搜索隐藏（租户管理员 / 普通成员） */
   runtimeAccess?: 'edit' | 'readonly' | 'hidden';
-  /** 模型设置：无模型管理权限时从搜索隐藏，避免普通成员搜到假入口 */
+  /** Q4-1 起模型设置对普通成员也是真实只读页，不再按 canManageModels 过滤；保留字段兼容调用方 */
   canManageModels?: boolean;
 }
 
@@ -124,7 +124,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     id: 'model-settings',
     section: 'model',
     title: '模型设置',
-    desc: '按厂商配 API 钥匙、拉取或添加模型、启停模型；保存即生效',
+    desc: '管理员可配钥匙、拉取或添加模型、启停模型；普通成员只读查看可用模型',
     keywords: 'model provider api key 模型 厂商 钥匙 接入 上下文'
   },
   {
@@ -252,9 +252,6 @@ export function filterSettingsSearch(
   }
   if (options.runtimeAccess === 'hidden') {
     pool = pool.filter((e) => e.section !== 'runtime' && e.id !== 'cap-runtime');
-  }
-  if (options.canManageModels === false) {
-    pool = pool.filter((e) => e.section !== 'model' && e.id !== 'model-settings');
   }
   const q = String(query ?? '').trim().toLowerCase();
   if (!q) return [...pool];

@@ -5,19 +5,22 @@ import { ElMessageBox } from 'element-plus';
 import type { ElMessageBoxOptions } from 'element-plus/es/components/message-box/src/message-box.type';
 import { useSettingsStore } from '@/store/modules/settings';
 import { useUserStore } from '@/store/modules/user';
+import { usePermissionStore } from '@/store/modules/permission';
 import { useWorkspace } from '@/composables/useWorkspace';
 import { useTenantSwitch } from '@/composables/useTenantSwitch';
+import { showDefaultPwdNotice } from '@/components/PwdChangeGate/pwdChangeFlag';
+import { hasMenuRoutePath } from '@/layout/components/Sidebar/sidebarMenu';
 
 /**
- * 账号菜单动作（2026-10-25 从 UserMenu 抽出）：顶栏头像下拉与左下工作区面板共用同一份，
- * 改一处两处同步。个人中心 / 退出在这里自处理；布局设置和反馈交给宿主
- * （一个要开设置抽屉，一个要弹反馈框）。
+ * 账号菜单动作（2026-10-25 从 UserMenu 抽出）：顶栏头像下拉使用。
+ * 个人中心 / 退出 / 部署形态 / 默认密码修改在这里自处理；布局设置和反馈交给宿主。
  */
 export const useAccountMenu = (options: { hideProfile?: boolean } = {}) => {
   const router = useRouter();
   const { t } = useI18n();
   const settingsStore = useSettingsStore();
   const userStore = useUserStore();
+  const permissionStore = usePermissionStore();
 
   const { tenantSwitched } = useWorkspace();
   const { forget } = useTenantSwitch();
@@ -25,8 +28,19 @@ export const useAccountMenu = (options: { hideProfile?: boolean } = {}) => {
   // 切到非默认租户后不再给「个人中心」入口（与旧顶栏同口径：那里看到的是默认租户的人）
   const showProfile = computed(() => !options.hideProfile && !tenantSwitched.value);
 
+  // 「部署形态」只在后端确实下发了 /system/settings 菜单路由时显示（12075 已授给管理角色/owner，成员收回）。
+  // 不能仅凭 agentws:workspace:use 判断——有工作台权限的普通成员也会误看到它。
+  const canDeploy = computed(() => hasMenuRoutePath(permissionStore.getSidebarRoutes(), '/system/settings'));
+  const showDefaultPwd = computed(() => showDefaultPwdNotice(userStore));
+
   const goProfile = () => {
     router.push('/user/profile');
+  };
+  const goDeployment = () => {
+    router.push('/system/settings');
+  };
+  const goResetPwd = () => {
+    router.push('/user/profile?tab=resetPwd');
   };
 
   const logout = async () => {
@@ -40,15 +54,11 @@ export const useAccountMenu = (options: { hideProfile?: boolean } = {}) => {
       return; // 点了取消：EP 以 'cancel' 拒绝，不吞成未处理异常
     }
     userStore.logout().then(() => {
-      // 服务端登出会清动态租户，本地镜像同步清
       forget();
-      // 换账号弹回无权页面修复(2026-09-29): 主动退出=换人/收工, 整页跳登录页且不带 redirect——
-      // 整页刷新一次性清掉上个账号的内存残留(页签卡片/动态路由/字典与通知缓存), 免挨个手工清;
-      // 同时清掉 401 场景可能遗留的 redirect 归属章, 防上个账号的章误伤本次登录
       sessionStorage.removeItem('login-redirect-owner');
       location.href = import.meta.env.VITE_APP_CONTEXT_PATH + 'login';
     });
   };
 
-  return { showLayout, showProfile, goProfile, logout, t };
+  return { showLayout, showProfile, goProfile, logout, canDeploy, goDeployment, showDefaultPwd, goResetPwd, t };
 };

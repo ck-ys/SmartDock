@@ -173,10 +173,10 @@ class ModuleSqlContractTest {
 
     @Test
     void 核心页AI用量明细_不挂在计费目录下() throws IOException {
-        // 「AI用量明细」(9066) 是核心页（AI 基础设施留核心，计费关闭时用量照记），却挂在计费模块的目录
-        // 「租户账单与用量」(12072) 下：计费一关，它跟着目录一起从菜单里消失（2026-12-14 活体实测，主审回修）；
-        // 而「AI 模型与钥匙」页头的「用量明细」按钮写死跳 /tenant/ai-usage，点了落到空页。
-        // 处理与「我的消息」同一类：挪到核心目录「平台设置」(12071)。两个目录路径都是 #、同在「平台运营」下，路由不变。
+        // 历史迁移契约（2026-12-14）：当时「AI用量明细」(9066) 挂在计费目录「租户账单与用量」(12072) 下，
+        // 计费一关就跟着目录从菜单里消失；处理是挪到核心目录「平台设置」(12071)。
+        // 2026-12-26 菜单重排已删除 12071/12072，9066 平铺直挂「平台运营」(6)；最终态由 SysMenuStructureTest 钉住，
+        // 这里保留历史迁移文本的回归契约，避免清理旧段时误伤。
         long usage = 9066L;
         long billingDir = 12072L;
         long settingsDir = 12071L;
@@ -191,6 +191,12 @@ class ModuleSqlContractTest {
         // 拿过这一页的角色要跟着拿到新父目录：菜单树只下发「父亲也在授权里」的节点
         assertTrue(parentGrantCovers(grants, settingsDir, usage), "基线 04：授过「AI用量明细」的角色要补授「平台设置」");
         assertTrue(parentGrantCovers(migration, settingsDir, usage), "迁移：授过「AI用量明细」的角色要补授「平台设置」");
+
+        String current = read("migration/20261226_admin_menu_refactor.sql");
+        assertTrue(current.contains("parent_id = 6") && current.contains("9066"),
+            "2026-12-26 终态：9066 平铺直挂平台运营(6)");
+        assertTrue(current.contains("DELETE FROM public.sys_menu WHERE menu_id IN (12071, 12072)"),
+            "2026-12-26 终态：旧目录 12071/12072 已删除");
     }
 
     private static String withoutComments(String sql) {

@@ -1,7 +1,7 @@
 <template>
   <div class="dcs-ops-page risk-rules">
     <OperationsPageHeader
-      title="风控规则配置"
+      title="规则配置"
       subtitle="按事件类型配置单次分值、统计窗口与 L1-L4 阈值；累计分达到阈值即定级，阈值须逐级递增。"
       eyebrow="风控与审计"
     >

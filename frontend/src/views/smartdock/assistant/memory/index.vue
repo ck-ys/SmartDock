@@ -1,5 +1,6 @@
 <template>
-  <div class="app-container dcs-as-memory">
+  <div class="app-container dcs-ops-page dcs-as-memory">
+    <OperationsPageHeader v-if="!embedded" title="记忆" subtitle="长期记忆开关、查看与导出" />
     <!-- 无权限：给出明确文案，不只靠隐藏按钮 -->
     <div v-if="!canManage" class="mem-state">
       <div class="mem-state-ico">⊘</div>
@@ -409,7 +410,7 @@
  * <p>保留既有约束：个人开关仍走 memoryPrefSync 广播（设置页同款开关同步；settingsP2Wiring 守卫钉住
  * onTogglePref 到 startEdit 之间的函数体与订阅写法）；隐私文案由 memoryCopy 守卫钉住。</p>
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ASSISTANT_ADMIN_PATH } from '@/router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -480,7 +481,10 @@ import {
   hasConsolidationChanges,
   type ConsolidationAction
 } from './memoryView';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
+/** 嵌在设置页记忆节里时由外层提供：不重复页头（外层已有「记忆」H1） */
+const embedded = inject<boolean>('smartdock-memory-embedded', false);
 const router = useRouter();
 /** 有 config 权限才给直达按钮；普通用户给联系管理员的文案（菜单 11927 perms=smartdock:assistant:config） */
 const canAdmin = checkPermi(['smartdock:assistant:config']);
@@ -978,6 +982,8 @@ onBeforeUnmount(() => {
 
 .dcs-as-memory {
   --mem-card-gap: var(--dcs-space-md);
+  /* 与 .dcs-ops-page 同口径；盖过 .app-container 的 16px（加载顺序在其后） */
+  padding: 20px;
 
   .mem-head {
     display: flex;
@@ -1640,6 +1646,8 @@ onBeforeUnmount(() => {
 /* 窄屏（断点 992px）：筛选收进弹出层、卡片与「为什么记｜何时用」单列 */
 @media (max-width: 992px) {
   .dcs-as-memory {
+    padding: 14px;
+
     .mem-filter {
       .mem-filter-selects {
         display: none;

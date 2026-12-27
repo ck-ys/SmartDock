@@ -115,10 +115,11 @@ describe('设置页搜索索引', () => {
     expect(member).toContain('cap-runtime');
   });
 
-  it('搜索按 canManageModels 过滤：普通成员搜不到模型设置假入口，管理员可见', () => {
-    const noModel = filterSettingsSearch('', SETTINGS_SEARCH_INDEX, { canManageModels: false });
-    expect(noModel.some((e) => e.id === 'model-settings' || e.section === 'model')).toBe(false);
-    expect(filterSettingsSearch('模型设置', SETTINGS_SEARCH_INDEX, { canManageModels: false }).map((e) => e.id)).not.toContain('model-settings');
+  it('Q4-1 有意变更：模型设置是真实可进分节，普通成员（canManageModels=false）搜「模型」也能定位到 model-settings', () => {
+    const memberAll = filterSettingsSearch('', SETTINGS_SEARCH_INDEX, { canManageModels: false });
+    expect(memberAll.some((e) => e.id === 'model-settings' && e.section === 'model')).toBe(true);
+    expect(filterSettingsSearch('模型', SETTINGS_SEARCH_INDEX, { canManageModels: false }).map((e) => e.id)).toContain('model-settings');
+    expect(filterSettingsSearch('模型设置', SETTINGS_SEARCH_INDEX, { canManageModels: false }).map((e) => e.id)).toContain('model-settings');
     expect(filterSettingsSearch('', SETTINGS_SEARCH_INDEX, { canManageModels: true }).map((e) => e.id)).toContain('model-settings');
   });
 
@@ -140,7 +141,7 @@ describe('设置页搜索索引', () => {
     expect(missing).toEqual([]);
   });
 
-  it('部署形态不回设置左栏：左栏只分个人 / 智能体两组，旧管理分节不再进左栏', () => {
+  it('部署形态不回设置左栏：左栏分个人 / 工作区 / 智能体三组（Q4-1），旧管理分节 deployment 不回左栏', () => {
     const source = fs.readFileSync(path.join(HERE, 'settings.vue'), 'utf8');
     expect(source).not.toContain("section: 'deployment'");
     expect(source).not.toContain("to: '/agent/deployment'");
@@ -149,7 +150,7 @@ describe('设置页搜索索引', () => {
     expect(source).toContain('const next = resolveSettingsRouteSection(rawS)');
   });
 
-  it('搜索入口与弹层已接线（按钮 + 弹层 + 定位高亮），并按权限过滤审计/环境/模型', () => {
+  it('搜索入口与弹层已接线（按钮 + 弹层 + 定位高亮），并按权限过滤审计/环境（模型 Q4-1 起全员可见）', () => {
     const source = fs.readFileSync(path.join(HERE, 'settings.vue'), 'utf8');
     expect(source).toContain('class="set-search"');
     expect(source).toContain('class="ss-dialog"');

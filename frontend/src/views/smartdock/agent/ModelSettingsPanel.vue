@@ -1,47 +1,84 @@
 <template>
   <section class="msp" aria-label="模型设置">
+    <template v-if="!canWrite">
+      <div v-if="roLoading || loading" class="msp-state">正在读取可用模型…</div>
+      <div v-else-if="roError" class="msp-state msp-err">
+        <span>可用模型暂时打不开：{{ roError }}</span>
+        <el-button size="small" @click="init">重试</el-button>
+      </div>
+      <div v-else class="msp-ro">
+        <div v-if="!availableModels.length" class="msp-ro-empty">还没有可用模型，请联系管理员。</div>
+        <template v-if="availableModels.length">
+          <div class="msp-list">
+            <div v-for="row in availableModels" :key="String(row.configId)" class="msp-row">
+              <div class="msp-row-main">
+                <b class="msp-mname" :title="row.modelName">{{ row.modelName }}</b>
+                <span class="msp-ro-provider">{{ row.providerName || row.provider }}</span>
+              </div>
+              <span class="msp-pill" :class="{ pos: row.free }">{{ row.free ? '免费' : '按量' }}</span>
+              <span v-if="row.defaultModel" class="msp-pill on">默认</span>
+            </div>
+          </div>
+        </template>
+      </div>
+    </template>
+    <template v-else>
     <div v-if="loading && !presets.length" class="msp-state">正在读取模型与厂商…</div>
     <div v-else-if="loadError" class="msp-state msp-err">
       <span>模型设置暂时打不开：{{ loadError }}</span>
       <el-button size="small" @click="init">重试</el-button>
     </div>
     <div v-else class="msp-body">
-      <!-- 左栏：预置厂商 / 自定义供应商两组（带真标 + 绿点=已接入） -->
+      <!-- 左栏：预置厂商 / 自定义供应商两组（带真标 + 绿点=已接入）；窄屏退化成下拉选择器 -->
       <aside class="msp-nav" aria-label="模型厂商">
-        <div class="msp-grp">预置厂商</div>
-        <button
-          v-for="p in groups.builtin"
-          :key="p.provider"
-          type="button"
-          class="msp-vendor"
-          :class="{ on: activeProvider === p.provider }"
-          :aria-current="activeProvider === p.provider ? 'true' : undefined"
-          @click="activeProvider = p.provider"
-        >
-          <ProviderLogo :provider="p.provider" :size="20" />
-          <span class="msp-vname">{{ p.providerName }}</span>
-          <span
-            class="msp-dot"
-            :class="{ on: isConfigured(p.provider) }"
-            :title="isConfigured(p.provider) ? '已接入' : '未接入'"
-            :aria-label="isConfigured(p.provider) ? '已接入' : '未接入'"
-          />
-        </button>
-        <div class="msp-grp">自定义供应商</div>
-        <button
-          v-for="p in groups.custom"
-          :key="p.provider"
-          type="button"
-          class="msp-vendor"
-          :class="{ on: activeProvider === p.provider }"
-          :aria-current="activeProvider === p.provider ? 'true' : undefined"
-          @click="activeProvider = p.provider"
-        >
-          <ProviderLogo :provider="p.provider" :size="20" />
-          <span class="msp-vname">{{ p.providerName }}</span>
-          <span class="msp-dot" :class="{ on: isConfigured(p.provider) }" :title="isConfigured(p.provider) ? '已接入' : '未接入'" />
-        </button>
-        <div v-if="!groups.custom.length" class="msp-nav-note">没有自定义供应商</div>
+        <div class="msp-nav-mobile">
+          <el-select
+            :model-value="activeProvider"
+            filterable
+            placeholder="选择厂商"
+            aria-label="选择厂商"
+            class="msp-vendor-select"
+            @change="selectVendor"
+          >
+            <el-option v-for="p in presets" :key="p.provider" :label="p.providerName" :value="p.provider" />
+          </el-select>
+        </div>
+        <div class="msp-nav-list">
+          <div class="msp-grp">预置厂商</div>
+          <button
+            v-for="p in groups.builtin"
+            :key="p.provider"
+            type="button"
+            class="msp-vendor"
+            :class="{ on: activeProvider === p.provider }"
+            :aria-current="activeProvider === p.provider ? 'true' : undefined"
+            @click="activeProvider = p.provider"
+          >
+            <ProviderLogo :provider="p.provider" :size="20" />
+            <span class="msp-vname">{{ p.providerName }}</span>
+            <span
+              class="msp-dot"
+              :class="{ on: isConfigured(p.provider) }"
+              :title="isConfigured(p.provider) ? '已接入' : '未接入'"
+              :aria-label="isConfigured(p.provider) ? '已接入' : '未接入'"
+            />
+          </button>
+          <div class="msp-grp">自定义供应商</div>
+          <button
+            v-for="p in groups.custom"
+            :key="p.provider"
+            type="button"
+            class="msp-vendor"
+            :class="{ on: activeProvider === p.provider }"
+            :aria-current="activeProvider === p.provider ? 'true' : undefined"
+            @click="activeProvider = p.provider"
+          >
+            <ProviderLogo :provider="p.provider" :size="20" />
+            <span class="msp-vname">{{ p.providerName }}</span>
+            <span class="msp-dot" :class="{ on: isConfigured(p.provider) }" :title="isConfigured(p.provider) ? '已接入' : '未接入'" />
+          </button>
+          <div v-if="!groups.custom.length" class="msp-nav-note">没有自定义供应商</div>
+        </div>
       </aside>
 
       <!-- 右栏：厂商详情 + 多钥匙列表卡（与后台共用） + 模型列表 -->
@@ -59,9 +96,8 @@
           </div>
         </div>
 
-        <p v-if="!canWrite" class="msp-ro-note">仅负责人（或平台管理员）可修改模型与钥匙；当前为只读视图。</p>
-
         <ProviderKeysCard
+          v-if="canWrite"
           :tenant-id="props.tenantId"
           :provider="activeProvider"
           compact
@@ -220,6 +256,7 @@
         </el-button>
       </template>
     </el-dialog>
+    </template>
   </section>
 </template>
 
@@ -228,7 +265,9 @@
  * 工作台设置壳「模型设置」分节内容（2026-12-16 业务走向板 Q2-1 / Q2 附 K-1）。
  *
  * - 左栏两组：预置厂商 / 自定义供应商；右栏厂商详情（与后台共用 ProviderKeysCard + 模型列表）。
- * - 读写走现有 /ai-config 接口；写接口后端 @OwnerOnly + smartdock:ai:*，普通成员只读（ai-config:query）。
+ * - 读写走现有 /ai-config 接口；写接口后端 @OwnerOnly + smartdock:ai:*。
+ *   普通成员只读走 /ai-config/available（agentws:workspace:use / ai-config:query / ai:list 任一），
+ *   不碰 /list、presets 或钥匙接口。
  * - 模型列表四等分信息：名称/类型、上下文窗口、编辑/删除、启停开关；拉取与添加都复用现有探测/保存接口。
  * - 保存即生效，不重启；每个失败都给明确回执，不谎报全成功。
  */
@@ -242,12 +281,13 @@ import {
   delAiConfig,
   listAiApiFormats,
   listAiConfig,
+  listAvailableAiModels,
   listAiProviderPresets,
   matchAiCapability,
   probeAiModels,
   updateAiConfig
 } from '@/api/smartdock/ai';
-import type { AiConfigForm, AiConfigVO, AiModelVO, AiProviderAccessVO, AiProviderPresetVO } from '@/api/smartdock/ai/types';
+import type { AiConfigAvailableVo, AiConfigForm, AiConfigVO, AiModelVO, AiProviderAccessVO, AiProviderPresetVO } from '@/api/smartdock/ai/types';
 import {
   formatContextWindow,
   pickInitialProvider,
@@ -280,6 +320,9 @@ let initSeq = 0;
 let modelsSeq = 0;
 const presets = ref<AiProviderPresetVO[]>([]);
 const models = ref<AiConfigVO[]>([]);
+const availableModels = ref<AiConfigAvailableVo[]>([]);
+const roLoading = ref(false);
+const roError = ref('');
 const formats = ref<FormatOpt[]>([
   { value: 'CHAT_COMPLETIONS', label: 'Chat Completions（OpenAI 兼容）' },
   { value: 'ANTHROPIC_MESSAGES', label: 'Anthropic Messages（Claude 格式）' },
@@ -311,6 +354,9 @@ const activeApiFormat = computed(() => {
 function isConfigured(provider: string) {
   return providerConfigured(provider, models.value, enabledKeyCount.value);
 }
+function selectVendor(provider: string) {
+  if (provider) activeProvider.value = provider;
+}
 function applyTip(what: string): string {
   if (!canWrite.value) return '仅负责人（或平台管理员）可改';
   if (activeEnabledKeys.value <= 0) return '先在上方 API 钥匙卡里添加一把启用中的钥匙';
@@ -328,7 +374,7 @@ async function onKeysChanged() {
 }
 
 async function loadModels() {
-  if (!props.tenantId) return;
+  if (!props.tenantId || !canWrite.value) return;
   const my = ++modelsSeq;
   const tenantId = props.tenantId;
   modelsLoading.value = true;
@@ -353,6 +399,24 @@ async function loadModels() {
   }
 }
 
+/** Q4-1：普通成员只读——只调 /ai-config/available，不碰 /list、presets 或钥匙接口 */
+async function loadAvailableModels() {
+  const my = ++modelsSeq;
+  roLoading.value = true;
+  roError.value = '';
+  try {
+    const res = await listAvailableAiModels();
+    if (my !== modelsSeq) return;
+    availableModels.value = res?.data ?? [];
+  } catch (e: any) {
+    if (my !== modelsSeq) return;
+    availableModels.value = [];
+    roError.value = e?.message || '请求失败';
+  } finally {
+    if (my === modelsSeq) roLoading.value = false;
+  }
+}
+
 async function init() {
   const my = ++initSeq;
   loading.value = true;
@@ -360,6 +424,10 @@ async function init() {
   try {
     if (!deployStore.loaded) await deployStore.fetch();
     if (my !== initSeq) return;
+    if (!canWrite.value) {
+      await loadAvailableModels();
+      return;
+    }
     const [presetRes, fmtRes]: any[] = await Promise.all([
       listAiProviderPresets(),
       listAiApiFormats().catch(() => null)
@@ -396,6 +464,8 @@ watch(
     if (!props.tenantId) return;
     modelsSeq += 1;
     models.value = [];
+    availableModels.value = [];
+    roError.value = '';
     activeKeys.value = [];
     enabledKeyCount.value = {};
     modelsLoading.value = false;
@@ -684,6 +754,9 @@ onMounted(() => {
   border-radius: var(--dcs-radius-md);
   background: var(--color-card, var(--app-surface));
 }
+.msp-nav-mobile {
+  display: none;
+}
 .msp-grp {
   padding: 9px 8px 4px;
   font-size: var(--dcs-font-xs);
@@ -796,13 +869,23 @@ onMounted(() => {
     color: var(--color-foreground-subtle, var(--app-faint));
   }
 }
-.msp-ro-note {
-  margin: 10px 0 0;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--color-surface, var(--app-raised));
+.msp-ro {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 24px;
+}
+.msp-ro-empty {
+  padding: 28px 16px;
+  border: 1px dashed var(--color-border, var(--app-border));
+  border-radius: var(--dcs-radius-md);
+  text-align: center;
+  font-size: 13px;
   color: var(--color-foreground-subtle, var(--app-faint));
+}
+.msp-ro-provider {
   font-size: 12px;
+  color: var(--color-foreground-subtle, var(--app-faint));
 }
 .msp-models {
   margin-top: 16px;
@@ -955,13 +1038,37 @@ onMounted(() => {
   .msp-nav {
     width: auto;
     margin: 10px 12px 0;
-    max-height: 168px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+  }
+  .msp-nav-mobile {
+    display: block;
+  }
+  .msp-nav-list {
+    display: none;
+  }
+  .msp-vendor-select {
+    width: 100%;
   }
   .msp-detail {
     overflow: visible;
     padding: 14px 12px 20px;
   }
+  .msp-detail .msp-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .msp-detail .msp-row-main {
+    flex-basis: 100%;
+  }
   .msp-ctx {
+    width: auto;
+    flex: 1;
+    text-align: left;
+  }
+  .msp-row-acts {
     width: auto;
   }
 }
