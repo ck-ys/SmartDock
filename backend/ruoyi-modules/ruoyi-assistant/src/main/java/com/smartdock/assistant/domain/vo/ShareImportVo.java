@@ -16,4 +16,7 @@ public class ShareImportVo implements Serializable {
 
     /** 导入后新建的会话 id */
     private Long conversationId;
+
+    /** 新会话的 threadId（前端按 ?thread= 深链直接打开这段对话） */
+    private String threadId;
 }

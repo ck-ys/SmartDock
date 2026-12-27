@@ -284,6 +284,8 @@ class PublicShareServiceTest {
         ArgumentCaptor<String> threadCap = ArgumentCaptor.forClass(String.class);
         verify(runLedgerService).ensureConversation(eq(TB), eq(IMPORTER), threadCap.capture(), eq("原会话（来自分享）"));
         assertThat(threadCap.getValue()).startsWith("share-");
+        // 导入结果带回新会话的 threadId：公开页导入后要按 ?thread= 深链直接打开这段对话
+        assertThat(vo.getThreadId()).isEqualTo(threadCap.getValue());
         verify(messageWriteService).appendUserMessage(TB, 9001L, IMPORTER, "问题一");
         verify(messageWriteService).appendAssistantMessage(TB, 9001L, IMPORTER, "回答一", null, null);
         verify(messageWriteService, never()).appendUserMessage(TB, 9001L, IMPORTER, "问题二");

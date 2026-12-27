@@ -106,6 +106,7 @@ public class PublicShareService {
         recordAccessQuietly(share);
         ShareImportVo vo = new ShareImportVo();
         vo.setConversationId(conversationId);
+        vo.setThreadId(threadId);
         return vo;
     }
 
