@@ -163,7 +163,7 @@ const meta = computed(() => {
   if (props.section === 'skills') {
     return {
       title: '技能',
-      desc: '助手按需取用的操作手册；本租户共享，成员只读可见，管理员可管理。',
+      desc: '助手按需取用的操作手册；成员只读可见，管理员可管理。',
       icon: 'sparkles',
       searchPlaceholder: '搜索技能…'
     };

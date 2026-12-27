@@ -547,7 +547,7 @@
         :cur="cur"
         :follow="follow"
         full
-        :hide-welcome="agEmpty"
+        :hide-welcome="agEmpty || variant === 'agent'"
         @scroll-lock="onScrollLock"
         @resolve-hitl="resolveHitl"
         @pick="(p) => onSend(p, '')"
@@ -1051,7 +1051,7 @@ import { buildDockState, type DockActionKey } from '@/components/Assistant/works
 import { latestPendingPlan } from '@/components/Assistant/planDock';
 import { collectPlanDirectory, planOpenBus, type PlanDirectoryItem } from '@/components/Assistant/planDirectory';
 import { convPins, initConvPins, syncConvPins } from '@/components/Assistant/conversationPins';
-import { filterUnreadConversations, pinnedIdsFromRows, rowIsPinned, rowIsUnread } from './conversationSync';
+import { filterUnreadConversations, loadLocalUnread, mergeLocalUnread, pinnedIdsFromRows, rowIsPinned, rowIsUnread, saveLocalUnread } from './conversationSync';
 import { ensureAssistantScope, identityFromUser } from '@/components/Assistant/assistantScope';
 import { initFavsScope } from '@/components/Assistant/favStore';
 import { resetSkillCatalog } from '@/components/Assistant/skillState';
@@ -1365,11 +1365,26 @@ function logoutFromMenu() {
 /** 分钟级心跳：相对时间与「今天/昨天」分组要自己走，不能停在首次渲染 */
 const nowTick = ref(Date.now());
 let nowTimer: ReturnType<typeof setInterval> | null = null;
+/** D-06：本机未读标记（后端只有「已读」没有未读反向接口）——按 identity:scope 落 localStorage，仅本机生效 */
+let localUnreadIds = new Set<string>();
+function unreadStoreParts(): { identity: string; scope: string } {
+  const id = identity.value;
+  return { identity: `${id.tenantId}:${id.userId}`, scope: getActiveScope() };
+}
+function reloadLocalUnread(): void {
+  const { identity: id, scope } = unreadStoreParts();
+  localUnreadIds = new Set(loadLocalUnread(id, scope));
+}
+function persistLocalUnread(): void {
+  const { identity: id, scope } = unreadStoreParts();
+  saveLocalUnread(id, scope, localUnreadIds);
+}
 /** 置顶（2026-11-04 批C：收进 conversationPins 单例，与抽屉共用同一份内存态）
  *  Q10-16：改为服务端为准——先乐观改本行与置顶表，再调 pin 接口；失败回滚并提示 */
 const pins = convPins;
 function syncPinsFromRows(rows: AssistantConversation[]) {
-  syncConvPins(pinnedIdsFromRows(rows));
+  // GLM54 P2-5：带迁移回调——首次同步把本地存量旧置顶补写服务端
+  syncConvPins(pinnedIdsFromRows(rows), (id) => pinConversation(id, true));
 }
 /** Q10-17：打开会话即标记已读（清本行未读点 + 服务端更新 last_read_at；失败不挡打开） */
 function markOpenedRead(c: AssistantConversation) {
@@ -1377,6 +1392,10 @@ function markOpenedRead(c: AssistantConversation) {
   c.unread = false;
   const row = conversations.value.find((x) => String(x.id) === String(c.id));
   if (row && row !== c) row.unread = false;
+  // D-06：打开会话同时清掉本机未读标记（否则刷新后本机标记又把已读行顶成未读）
+  if (localUnreadIds.delete(String(c.id))) {
+    persistLocalUnread();
+  }
   void markConversationRead(c.id).catch(() => {});
 }
 async function togglePin(c: AssistantConversation) {
@@ -1454,8 +1473,11 @@ function markConvUnread(c: AssistantConversation) {
   if (c.id === 'tmp') {
     return;
   }
-  // 后端只有「已读」没有反向接口：标为未读只改当前页内存态（刷新后以服务端未读判定为准）
+  // D-06：后端只有「已读」没有反向接口——本地未读集合按 identity:scope 落 localStorage，刷新后仍保留（仅本机生效）
+  localUnreadIds.add(String(c.id));
+  persistLocalUnread();
   c.unread = true;
+  pushToast('已标为未读（仅本机生效，换设备不同步）', 'info');
 }
 function onConvMenuAction(action: ConvMenuAction) {
   const c = convMenu.value?.c;
@@ -1496,12 +1518,15 @@ const findTotal = computed(() =>
   findScope.value === 'all' ? findAllRows.value.length : findMatches.value.length
 );
 function onFindShortcut(e: KeyboardEvent) {
+  // DSFlash D-15：子页（自动化 / 能力中心 / 归档 / 专家 / 设置）不接管，交还浏览器默认查找
+  if (subView.value) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
     e.preventDefault();
     openFindBar();
   }
 }
 function openFindBar() {
+  if (subView.value) return;
   findOpen.value = true;
   nextTick(() => {
     findInputEl.value?.focus();
@@ -1591,6 +1616,9 @@ function pickFindScope(scope: FindScope) {
   }
   nextTick(() => findInputEl.value?.focus());
 }
+watch(subView, (v) => {
+  if (v) closeFindBar();
+});
 watch(findQuery, () => {
   findIndex.value = 0;
   if (findScope.value === 'all') {
@@ -2865,22 +2893,19 @@ function onScrollEvt() {
 /* ===== Q8 消息编辑（板 2026-12-27 Q8 ★ 方案 1，照 ZCode）：只有最后一条用户消息能编辑 ===== */
 /** 消息流出不出「编辑」：归档会话只读、没接入模型时不出 */
 const editEnabled = computed(() => !state.curConvArchived && selected.value?.status !== 'ARCHIVED' && !props.noModel);
-/** 进入编辑的那一回合：提交时把原消息的附件卡片带给新消息（文件本身一直挂在会话上，不重复上传） */
-let editingTurn: AssistantTurn | null = null;
+/** 进入编辑：输入框走编辑缓冲载入原消息（引用拆回引用条 + 原消息附件卡片 + 记录里的配置）；当前草稿已整套暂存，取消或提交成功后再放回 */
 function onEditBegin(turn: AssistantTurn) {
   if (state.editing?.turnId === turn.id) return;
   void getAssistant(userStore.userId).beginEdit(turn).then((ok) => {
     if (!ok) return;
-    editingTurn = turn;
-    // 输入框载入原文（当前草稿已在 beginEdit 里暂存）；取消或提交成功后再放回
-    composerRef.value?.setDraft(turn.question);
+    composerRef.value?.beginEditInput(turn.question, turn.attachments ?? []);
     nextTick(() => composerRef.value?.focus());
   });
 }
 function onEditCancel() {
-  const stash = getAssistant(userStore.userId).cancelEdit();
-  editingTurn = null;
-  composerRef.value?.setDraft(stash);
+  getAssistant(userStore.userId).cancelEdit();
+  // 退出编辑态后把进编辑前暂存的整套草稿放回输入区（字永远不丢）
+  composerRef.value?.restoreEditInput();
   nextTick(() => composerRef.value?.focus());
 }
 async function onEditSubmit(
@@ -2889,16 +2914,16 @@ async function onEditSubmit(
   fwd: Record<string, unknown> = {},
   attachments?: Array<{ name: string; size?: number }>
 ) {
-  const origin = editingTurn?.attachments ?? [];
-  const merged = [...origin, ...(attachments ?? []).filter((a) => !origin.some((o) => o.name === a.name))];
-  const res = await getAssistant(userStore.userId).submitEdit(q, merged);
-  if (!res.ok) return; // 后端拦住了：留在编辑态，原因显示在编辑条上
-  editingTurn = null;
+  const res = await getAssistant(userStore.userId).submitEdit(q, attachments ?? []);
+  if (!res.ok) {
+    // 后端拦住了：留在编辑态（原因显示在编辑条上），输入区保持编辑内容
+    composerRef.value?.editSubmitFailed();
+    return;
+  }
   // 回退成功才发新消息——仍走 onSend：归档闸 / 须知门 / 专家首条都在那里
-  onSend(q, stamp, fwd, merged.length ? merged : undefined);
-  // 清掉输入框里刚发出去的那句，再把进编辑前打的草稿放回去（字永远不丢）；须知门挂起时只放回草稿
+  onSend(q, stamp, fwd, attachments && attachments.length ? attachments : undefined);
+  // 清掉输入框里刚发出去的那句，再把进编辑前暂存的整套草稿放回输入区（字永远不丢）；须知门挂起时暂存保留，放行后由 clearGateHeld 恢复
   if (state.gateDone) composerRef.value?.finishEditSend(res.stash);
-  else composerRef.value?.setDraft(res.stash);
 }
 
 /* ===== Q8 会话分享（板 2026-12-27 Q8 ★ 方案 1）：顶栏入口 + 浮层 ===== */
@@ -2918,10 +2943,9 @@ function onShareDocClick(e: Event) {
   if (e.target instanceof Element && e.target.closest('.share-wrap')) return;
   shareOpen.value = false;
 }
-/** 勾选面板「定位」：把这一轮滚到眼前 */
-function onShareLocate(index: number) {
-  const t = state.turns[index];
-  if (t) msgFlowRef.value?.jumpToTurn(t.id);
+/** 勾选面板「定位」：把这一轮滚到眼前（服务端权威序号已在浮层里换算成界面 turnId） */
+function onShareLocate(turnId: string) {
+  if (turnId) msgFlowRef.value?.jumpToTurn(turnId);
 }
 watch(
   () => [selected.value?.id ?? '', state.draftMode] as const,
@@ -3284,7 +3308,9 @@ async function doLoadConversations(silent: boolean) {
       total?: number;
     };
     if (stale()) return;
-    const head = ensureCurRow(res?.rows ?? []);
+    // D-06：本机未读标记与列表回包合并展示（按 identity:scope 读本地集合）
+    reloadLocalUnread();
+    const head = mergeLocalUnread(ensureCurRow(res?.rows ?? []), localUnreadIds);
     // Q10-16：服务端 isPinned 为准同步置顶表（首屏/静默刷新都以最新回包为准）
     syncPinsFromRows(head);
     if (silent) {
@@ -3373,7 +3399,7 @@ async function loadMoreConversations() {
     for (const c of incoming) {
       map.set(c.id, c);
     }
-    conversations.value = [...map.values()];
+    conversations.value = mergeLocalUnread([...map.values()], localUnreadIds);
     syncPinsFromRows(conversations.value);
     if (res?.total != null) {
       convTotal.value = res.total;
@@ -3783,6 +3809,7 @@ function onPageEsc(e: KeyboardEvent) {
   }
   const t = e.target as HTMLElement | null;
   const action = resolveEscAction({
+    paletteOpen: paletteOpen.value,
     renaming: renamingId.value !== '' && renamingId.value !== null,
     pendingAsk: !!pendingAsk.value,
     helpOpen: help.open.value,
@@ -3802,6 +3829,9 @@ function onPageEsc(e: KeyboardEvent) {
     e.preventDefault();
   }
   switch (action) {
+    case 'palette':
+      paletteOpen.value = false;
+      return;
     case 'cancel-rename':
       renamingId.value = '';
       return;
@@ -6592,7 +6622,8 @@ onBeforeUnmount(() => {
 /* Q10-26：Ctrl/Cmd+F 查找条（居中顶部，窄屏可折行） */
 .ws-find {
   position: fixed;
-  top: 12px;
+  /* DSFlash D-15：避开顶部全局提示条（--notice-h 由工作台外框按提示条高度注入，非工作台回退 0px） */
+  top: calc(var(--notice-h, 0px) + 12px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 3000;

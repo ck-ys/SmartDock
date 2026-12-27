@@ -47,7 +47,7 @@ describe('Q6 API 约定（子计划 §5）', () => {
     expect(api).toMatch(/keyword\?: string;/);
     expect(api).toMatch(/sort\?:/);
     expect(api).toMatch(/archivedDesc/);
-    expect(api).toMatch(/archivedAt\?: string;/);
+    expect(api).toMatch(/archivedAt\?: string \| null;/);
   });
 
   it('Q6 四个新函数按契约路径与 body 追加在文件末尾分节', () => {
@@ -116,5 +116,58 @@ describe('Q6 归档管理页', () => {
     expect(page).toContain('归档会话没读出来');
     expect(page).toContain('重试');
     expect(page).toContain('archiveEmptyText(');
+  });
+});
+
+
+describe('契约 P2-4 / P2-6：归档页 / 分享面板权限与可空类型', () => {
+  it('归档页与分享面板按 smartdock:assistant:use 守卫（只持 workspace 的自定义角色不再打开撞 403）', () => {
+    expect(page).toContain('canUseConversationManage(perms)');
+    expect(page).not.toContain("perms.includes('agentws:workspace:use')");
+    expect(page).toContain("router.replace('/403')");
+    const shares = readFileSync(resolve(HERE, '../../views/smartdock/agent/share/MySharesPanel.vue'), 'utf8');
+    expect(shares).toContain('canUseConversationManage(userStore.permissions)');
+    expect(shares).toContain('当前账号没有使用 AI 助手的权限——分享记录需要该权限。');
+    expect(shares).toContain('if (allowed.value) {');
+  });
+
+  it('纯函数权限组合：只 workspace 不放行；workspace + assistant:use / 仅 assistant:use / 超管放行', () => {
+    const cm = readFileSync(resolve(HERE, 'conversationManagement.ts'), 'utf8');
+    expect(cm).toContain("list.includes('smartdock:assistant:use')");
+    expect(cm).toContain("list.includes('*:*:*')");
+    expect(cm).not.toContain("list.includes('agentws:workspace:use')");
+  });
+});
+
+describe('DSFlash D-19：归档页加载更多 / 兜底项目名 / 未归项目筛选范围', () => {
+  it('加载更多是真按钮（Enter / Space 均可），不再用 div role=button 只绑 Enter', () => {
+    expect(page).not.toContain('@keydown.enter="loadMore"');
+    expect(page).not.toContain('class="arc-more" role="button"');
+    expect(page).toMatch(/<button[^>]*type="button"[^>]*class="arc-more"[^>]*@click="loadMore"/);
+    expect(page).toContain(':disabled="loadingMore"');
+    const css = page.slice(page.indexOf('.arc-more {'));
+    expect(css).toContain('border: 0;');
+    expect(css).toContain('background: transparent;');
+    expect(css).toContain('font-family: inherit;');
+    expect(css).toContain(':focus-visible');
+  });
+
+  it('未知 folderId 的兜底名改为「未命名项目」，下拉不再出现「项目：项目」', () => {
+    expect(page).toContain("seen.set(id, '未命名项目')");
+    expect(page).not.toContain("seen.set(id, '项目')");
+    const cm = readFileSync(resolve(HERE, 'conversationManagement.ts'), 'utf8');
+    expect(cm).toContain("folderNames[id] || '未命名项目'");
+  });
+
+  it('未归项目只筛已载入分页：有更多时提示范围，空结果也能继续加载更多', () => {
+    expect(page).toContain('const noneFilterHint = computed(');
+    expect(page).toContain('projectFilter.value !== ARCHIVE_FILTER_NONE || !hasMore.value');
+    expect(page).toContain('「未归项目」只在已加载的');
+    const emptyBranch = page.slice(page.indexOf('shownRows.length === 0'), page.indexOf('<template v-else>'));
+    expect(emptyBranch).toContain('noneFilterHint');
+    expect(emptyBranch).toContain('class="arc-more"');
+    expect(emptyBranch).toContain('@click="loadMore"');
+    const listBranch = page.slice(page.indexOf('<ul class="arc-list"'), page.indexOf('<footer class="arc-batch">'));
+    expect(listBranch).toContain('noneFilterHint');
   });
 });

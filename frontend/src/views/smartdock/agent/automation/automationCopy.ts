@@ -1,9 +1,9 @@
 /**
  * 自动化卡片文案（Q5 · 2026-12-27 对齐 ZCode）：内置卡是平台通用「每日工作摘要」，不再写任务 demo 文案。
  *
- * 后端内置行（automation.builtin='1'）的 title / prompt 仍是旧 demo 文案（本工单后端只读，
- * 由后端席改 AutomationService.BUILTIN_TITLE / BUILTIN_PROMPT）；列表页展示统一走这里，
- * 后端补齐后两处自然一致。「只能开关，不能改提示词」的规则不变。
+ * 后端内置行（automation.builtin='1'）的 title / prompt 已同步为
+ * AssistantAutomationService.BUILTIN_TITLE / BUILTIN_PROMPT，存量旧文案行在读取时自动回写；
+ * 列表页展示统一走这里，与后端两处一致。「只能开关，不能改提示词」的规则不变。
  */
 export const BUILTIN_TITLE = '每日工作摘要';
 

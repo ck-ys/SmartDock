@@ -5,8 +5,10 @@ import {
   cutTurnsForEdit,
   editErrorMessage,
   loadedConfigFields,
+  loadedConfigOfTurn,
   matchEditTarget,
   userMessageActions,
+  visibleUserTurnPosition,
   workspaceRewindOption,
   type RewindPreflight
 } from './editState';
@@ -33,6 +35,20 @@ describe('Q8 消息编辑：用户消息动作入口', () => {
     const other = userMessageActions({ index: 1, total: 2, turnId: 't2', editingTurnId: 't9' });
     expect(other.canEdit).toBe(true);
     expect(other.editingHere).toBe(false);
+  });
+
+  it('GLM54 P2-8 补跑轮不占位：最后一条真实用户消息之后跟着 confirmResume 轮时仍有编辑入口', () => {
+    const turns = [{ id: 't1' }, { id: 'r1', confirmResume: true }];
+    const pos = visibleUserTurnPosition(turns, 't1');
+    expect(pos).toEqual({ index: 0, total: 1 });
+    expect(userMessageActions({ index: pos.index, total: pos.total, turnId: 't1' }).canEdit).toBe(true);
+    // 补跑轮不是用户消息：不出编辑入口
+    expect(userMessageActions({ index: 0, total: 1, turnId: 'r1', confirmResume: true }).canEdit).toBe(false);
+    // 后面已有新真实消息：旧消息没有编辑入口，新消息有
+    const more = [{ id: 't1' }, { id: 'r1', confirmResume: true }, { id: 't2' }];
+    expect(visibleUserTurnPosition(more, 't1')).toEqual({ index: 0, total: 2 });
+    expect(visibleUserTurnPosition(more, 't2')).toEqual({ index: 1, total: 2 });
+    expect(visibleUserTurnPosition(more, 'nope')).toEqual({ index: -1, total: 2 });
   });
 });
 
@@ -118,6 +134,23 @@ describe('Q8 消息编辑：提交回退只切掉目标及其之后', () => {
     expect(cutTurnsForEdit(turns, 't2')).toBeNull();
   });
 
+  it('GLM54 P2-8 补跑轮不挡编辑：目标后只跟补跑轮时可切（连同补跑轮一起移除），补跑轮本身不可切', () => {
+    const withResume = [
+      { id: 't1' },
+      { id: 'r1', confirmResume: true },
+      { id: 'r2', confirmResume: true }
+    ];
+    const cut = cutTurnsForEdit(withResume, 't1');
+    expect(cut).not.toBeNull();
+    expect(cut!.kept).toEqual([]);
+    expect(cut!.removed.map((t) => t.id)).toEqual(['t1', 'r1', 'r2']);
+    expect(cutTurnsForEdit(withResume, 'r1')).toBeNull();
+    // 后面已有新真实消息：旧消息仍不给切；切新消息时保留前面的补跑轮
+    const later = [{ id: 't1' }, { id: 'r1', confirmResume: true }, { id: 't2' }];
+    expect(cutTurnsForEdit(later, 't1')).toBeNull();
+    expect(cutTurnsForEdit(later, 't2')!.kept.map((t) => t.id)).toEqual(['t1', 'r1']);
+  });
+
   it('history 镜像从最后一条 user 消息起截断（旧回答不再随重跑上行）', () => {
     const history = [
       { role: 'user', content: '第一问' },
@@ -142,12 +175,14 @@ describe('Q8 消息编辑：回合配置只在有记录时载入', () => {
   it('没有任何记录：全部返回 null（调用方保留输入框当前设置）', () => {
     expect(loadedConfigFields(null)).toEqual({
       modelConfigId: null,
+      modelName: null,
       thinkTier: null,
       autoLevel: null,
       planEnabled: null
     });
     expect(loadedConfigFields(undefined)).toEqual({
       modelConfigId: null,
+      modelName: null,
       thinkTier: null,
       autoLevel: null,
       planEnabled: null
@@ -157,19 +192,34 @@ describe('Q8 消息编辑：回合配置只在有记录时载入', () => {
   it('有记录的字段原样取出，空字符串 / 非法档位不采用', () => {
     const got = loadedConfigFields({
       modelConfigId: '12',
+      modelName: 'deepseek-chat',
       thinkTier: 'deep',
       autoLevel: 'self',
       planEnabled: true
     });
-    expect(got).toEqual({ modelConfigId: '12', thinkTier: 'deep', autoLevel: 'self', planEnabled: true });
+    expect(got).toEqual({
+      modelConfigId: '12',
+      modelName: 'deepseek-chat',
+      thinkTier: 'deep',
+      autoLevel: 'self',
+      planEnabled: true
+    });
     expect(
       loadedConfigFields({
         modelConfigId: '  ',
+        modelName: '   ',
         thinkTier: 'unknown',
         autoLevel: 'weird' as never,
         planEnabled: false
       })
-    ).toEqual({ modelConfigId: null, thinkTier: null, autoLevel: null, planEnabled: false });
+    ).toEqual({ modelConfigId: null, modelName: null, thinkTier: null, autoLevel: null, planEnabled: false });
+  });
+
+  it('回合记录只有模型名时才载入（当前消息表唯一落库的配置列）；空 / 缺失返回 null', () => {
+    expect(loadedConfigOfTurn({ model: 'deepseek-chat' })).toEqual({ modelName: 'deepseek-chat' });
+    expect(loadedConfigOfTurn({ model: '  ' })).toBeNull();
+    expect(loadedConfigOfTurn({ model: null })).toBeNull();
+    expect(loadedConfigOfTurn({})).toBeNull();
   });
 });
 

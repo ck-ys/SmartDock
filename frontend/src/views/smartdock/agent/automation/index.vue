@@ -4,7 +4,6 @@
       <!-- 行1：标题 + 副标题（不叫「工作流」——文案写我们真正有的功能） -->
       <div class="auto-head">
         <div>
-          <h1>自动化</h1>
           <p>按计划跑一段只读查询，结果进通知和会话</p>
         </div>
         <!-- 行3 右上：刷新图标 + 深色「创建新任务 ▾」下拉（新建定时任务 / 从模板建） -->
@@ -260,7 +259,7 @@ const failed = ref(false);
 /** 批 A Q3：五筛选（补「已完成」=最近一次 SUCCESS）；页签只剩「定时任务」（G13 撤闲时） */
 const filter = ref<'ALL' | 'ENABLED' | 'SUCCESS' | 'PAUSED' | 'FAILED'>('ALL');
 const createOpen = ref(false);
-/** Q5：模板用平台通用静态目录（不依赖任务 demo 模块）；旧后端 /templates 的任务 demo 四卡不再消费 */
+/** Q5：模板用平台通用静态目录（不依赖任务 demo 模块）；后端 /templates 已同步为通用四项，页面仍走静态目录 */
 const templates: AutomationTemplate[] = AUTOMATION_TEMPLATES;
 const toggling = ref<number | string | null>(null);
 /** 单行「立即运行」的提交闸：请求在途时按钮不能再点（连点会排出两条运行记录） */

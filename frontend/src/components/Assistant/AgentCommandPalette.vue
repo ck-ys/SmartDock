@@ -10,7 +10,12 @@
             class="acp-input"
             type="text"
             placeholder="搜索会话、命令…"
+            role="combobox"
             aria-label="搜索会话或命令"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-controls="acp-listbox"
+            :aria-activedescendant="activeOptionId"
             autocomplete="off"
             @keydown.down.prevent="moveActive(1)"
             @keydown.up.prevent="moveActive(-1)"
@@ -20,13 +25,13 @@
           <span class="acp-esc">Esc 关闭</span>
         </div>
 
-        <div ref="bodyRef" class="acp-body" role="listbox" aria-label="搜索结果">
+        <div id="acp-listbox" ref="bodyRef" class="acp-body" role="listbox" aria-label="搜索结果">
           <template v-if="commandItems.length">
             <div class="acp-grp">命令</div>
-            <button
+            <div
               v-for="(cmd, idx) in commandItems"
+              :id="'acp-opt-' + idx"
               :key="cmd.key"
-              type="button"
               class="acp-item"
               :class="{ on: activeIndex === idx }"
               role="option"
@@ -37,15 +42,15 @@
               <IconSpan class="acp-ico" :name="cmd.icon" :size="16" />
               <span class="acp-label">{{ cmd.label }}</span>
               <span class="acp-hint">{{ cmd.hint }}</span>
-            </button>
+            </div>
           </template>
 
           <template v-if="convItems.length">
             <div class="acp-grp">{{ keyword.trim() ? '任务' : '最近任务' }}</div>
-            <button
+            <div
               v-for="(c, i) in convItems"
+              :id="'acp-opt-' + (activeOffset + i)"
               :key="String(c.id)"
-              type="button"
               class="acp-item"
               :class="{ on: activeOffset + i === activeIndex }"
               role="option"
@@ -56,7 +61,7 @@
               <IconSpan class="acp-ico" name="message" :size="16" />
               <span class="acp-label" :title="displayTitle(c)">{{ displayTitle(c) }}</span>
               <span class="acp-hint">{{ dateLabel(c.lastMessageTime) }}</span>
-            </button>
+            </div>
           </template>
 
           <div v-if="loadingConvs" class="acp-state" role="status">{{ loadingText }}</div>
@@ -131,6 +136,8 @@ const commandItems = computed(() => filterPaletteCommands(commands.value, keywor
 const convItems = computed(() => filterPaletteConversations(convs.value, keyword.value));
 const activeOffset = computed(() => commandItems.value.length);
 const flatCount = computed(() => commandItems.value.length + convItems.value.length);
+/** DSFlash D-21：combobox 的 aria-activedescendant 指向当前高亮项（与选项 id 同一套扁平序号） */
+const activeOptionId = computed(() => (flatCount.value > 0 ? `acp-opt-${activeIndex.value}` : undefined));
 const loadingText = computed(() => (keyword.value.trim() ? '正在搜索会话…' : '正在读取最近任务…'));
 
 let seq = 0;
@@ -170,12 +177,33 @@ function dateLabel(t?: string): string {
 }
 
 let skipKeywordWatch = false;
+let previousFocus: HTMLElement | null = null;
+
+/** DSFlash D-21：关闭后把焦点还给打开前的触发元素（已卸载或不可聚焦就放弃） */
+function restoreFocus() {
+  const target = previousFocus;
+  previousFocus = null;
+  if (!target) {
+    return;
+  }
+  nextTick(() => {
+    if (target.isConnected && typeof target.focus === 'function') {
+      target.focus();
+    }
+  });
+}
+
 watch(
   () => props.modelValue,
   (open) => {
     if (!open) {
+      restoreFocus();
       return;
     }
+    previousFocus =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     if (keyword.value !== '') {
       skipKeywordWatch = true;
       keyword.value = '';

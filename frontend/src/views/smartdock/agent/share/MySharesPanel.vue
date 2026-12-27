@@ -1,6 +1,7 @@
 <template>
   <div class="msp" data-set-row="my-shares">
-    <div v-if="loading" class="msp-tip">正在读取…</div>
+    <div v-if="!allowed" class="msp-tip">当前账号没有使用 AI 助手的权限——分享记录需要该权限。</div>
+    <div v-else-if="loading" class="msp-tip">正在读取…</div>
     <div v-else-if="error" class="msp-err" role="alert">
       {{ error }}
       <button type="button" class="msp-act" @click="load">重试</button>
@@ -31,9 +32,11 @@
  * Q8 会话分享管理（板 20261227 Q8 ★ 方案 1：设置 → 数据与统计 → 分享）：
  * 列出我分享过的对话链接，可停止（链接立即失效）/ 恢复（未过期的才可）/ 删除（记录不可恢复）。
  */
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { parseTime } from '@/utils/ruoyi';
+import { useUserStore } from '@/store/modules/user';
+import { canUseConversationManage } from '@/components/Assistant/conversationManagement';
 import {
   deleteConversationShare,
   listMyShares,
@@ -42,6 +45,10 @@ import {
   type ConversationShareRow
 } from '@/api/smartdock/assistant';
 import { shareActionAvailability, sharePermissionLabel, shareStatusLabel } from '@/components/Assistant/share/shareState';
+
+const userStore = useUserStore();
+/** 契约 P2-4：分享接口全部要求 smartdock:assistant:use；无权限时不发请求 */
+const allowed = computed(() => canUseConversationManage(userStore.permissions));
 
 const PAGE_SIZE = 50;
 const rows = ref<ConversationShareRow[]>([]);
@@ -115,7 +122,11 @@ async function removeOne(row: ConversationShareRow) {
   void run(row.id, () => deleteConversationShare(row.id), '已删除');
 }
 
-onMounted(load);
+onMounted(() => {
+  if (allowed.value) {
+    void load();
+  }
+});
 </script>
 
 <style lang="scss" scoped>

@@ -239,7 +239,7 @@ import TurnBlock from './TurnBlock.vue';
 import IconSpan from './IconSpan.vue';
 import { findVisibleHitlDock } from './util';
 import { turnStateWord } from './assistantCtx';
-import { userMessageActions } from './editState';
+import { userMessageActions, visibleUserTurnPosition } from './editState';
 import { formatTurnTime } from './trace';
 
 const props = defineProps<{
@@ -356,11 +356,13 @@ async function copyQuestion(turn: AssistantTurn) {
 function copyQuestionToDraft(turn: AssistantTurn) {
   emit('draft-set', turn.question, false);
 }
-/** Q8 消息编辑：这条用户消息出哪些操作（只有最后一条有「编辑」；正在编辑的那条显示标记） */
+/** Q8 消息编辑：这条用户消息出哪些操作（只有最后一条有「编辑」；正在编辑的那条显示标记）
+ *  GLM54 P2-8：补跑轮（confirmResume）不渲染用户气泡也不占用户消息序号，序号按可见用户回合算 */
 function meActs(index: number, turn: AssistantTurn) {
+  const pos = visibleUserTurnPosition(props.state.turns, turn.id);
   return userMessageActions({
-    index,
-    total: props.state.turns.length,
+    index: pos.index >= 0 ? pos.index : index,
+    total: pos.total,
     turnId: turn.id,
     editingTurnId: props.state.editing?.turnId ?? null
   });
@@ -625,7 +627,7 @@ watch(
 onMounted(() => {
   cardRO = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => syncCardCovered());
   contentRO = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => stickToBottom());
-  window.addEventListener('dcs-layout-change', onFlowLayoutChange);
+  window.addEventListener('smartdock-layout-change', onFlowLayoutChange);
   nextTick(() => {
     watchActiveCards();
     syncCardCovered();
@@ -639,7 +641,7 @@ watch(
   () => nextTick(watchContentHeight)
 );
 onBeforeUnmount(() => {
-  window.removeEventListener('dcs-layout-change', onFlowLayoutChange);
+  window.removeEventListener('smartdock-layout-change', onFlowLayoutChange);
   cardRO?.disconnect();
   cardRO = null;
   contentRO?.disconnect();

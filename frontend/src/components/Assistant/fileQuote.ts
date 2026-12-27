@@ -49,3 +49,28 @@ export function composeSendTextWithQuotes(text: string, quotes: FileQuoteRef[]):
   const head = quotes.map(formatFileQuote).join('\n');
   return text ? `${head}\n${text}` : head;
 }
+
+/** 已发送正文拆回「引用条 + 正文」（Q8 编辑态载入原消息）：只拆开头连续的整行引用，正文原样保留 */
+export function splitLeadingFileQuotes(text: string): { quotes: FileQuoteRef[]; text: string } {
+  const src = String(text ?? '');
+  const lines = src.split('\n');
+  const quotes: FileQuoteRef[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const m = /^引用：「文件 (.+?)(?:（第 (\d+) 版）)?」$/.exec(lines[i]);
+    if (!m) {
+      break;
+    }
+    const path = m[1];
+    if (!path) {
+      break;
+    }
+    const version = m[2] ? Number(m[2]) : null;
+    quotes.push({ path, version: version && version > 0 ? version : null });
+    i += 1;
+  }
+  if (i === 0) {
+    return { quotes: [], text: src };
+  }
+  return { quotes, text: lines.slice(i).join('\n') };
+}

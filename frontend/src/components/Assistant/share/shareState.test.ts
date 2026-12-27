@@ -5,7 +5,7 @@ import {
   SHARE_EXPIRY_OPTIONS,
   SHARE_PERMISSIONS,
   buildShareCreatePayload,
-  buildShareTurns,
+  buildShareTurnsFromServer,
   canCreateShare,
   canRestoreShare,
   defaultShareSelection,
@@ -18,10 +18,15 @@ import {
   type ShareTurnOption
 } from './shareState';
 
-const TURNS_INPUT = [
-  { id: 't1', question: '第一问', bufText: '第一答', phase: 'done' },
-  { id: 't2', question: '第二问', bufText: '第二答还在写', phase: 'writing' },
-  { id: 't3', question: '第三问', bufText: '第三答', phase: 'done' }
+const SERVER_TURNS = [
+  { index: 0, messageId: 11, prompt: '第一问', summary: '第一答', completed: true },
+  { index: 1, messageId: 13, prompt: '第二问', summary: '第二答还在写', completed: false },
+  { index: 2, messageId: 14, prompt: '第三问', summary: '第三答', completed: true }
+];
+const UI_TURNS = [
+  { id: 't1', msgId: 11, question: '第一问' },
+  { id: 't2', msgId: 13, question: '第二问' },
+  { id: 't3', msgId: 14, question: '第三问' }
 ];
 
 describe('Q8 会话分享：权限 / 有效期选项', () => {
@@ -36,11 +41,74 @@ describe('Q8 会话分享：权限 / 有效期选项', () => {
 });
 
 describe('Q8 会话分享：回合列表与选择摘要', () => {
-  it('只把已完成回合标为可选（运行中不可选）', () => {
-    const turns = buildShareTurns(TURNS_INPUT);
+  it('回合序号 / 可勾选 / 摘要都取服务端权威列表，界面回合只用来对出定位用 turnId', () => {
+    const turns = buildShareTurnsFromServer(SERVER_TURNS, UI_TURNS);
     expect(turns.map((t) => t.index)).toEqual([0, 1, 2]);
+    expect(turns.map((t) => t.turnId)).toEqual(['t1', 't2', 't3']);
     expect(turns.map((t) => t.completed)).toEqual([true, false, true]);
+    expect(turns.map((t) => t.summary)).toEqual(['第一答', '第二答还在写', '第三答']);
     expect(defaultShareSelection(turns)).toEqual([0, 2]);
+  });
+
+  it('界面夹着 HITL 合成轮 / 发送失败轮 / 只加载了后段历史：服务端序号照旧，turnId 按 msgId 对回', () => {
+    // 界面：t0(第 0 轮) + h1(合成轮，无 msgId) + t1(第 1 轮) + f1(失败发送轮，服务端没有) + t2(第 2 轮)
+    const ui = [
+      { id: 't0', msgId: 10, question: '第 0 轮' },
+      { id: 'h1', msgId: null, question: '' },
+      { id: 't1', msgId: 12, question: '第 1 轮' },
+      { id: 'f1', msgId: null, question: '发失败了' },
+      { id: 't2', msgId: 15, question: '第 2 轮' }
+    ];
+    const server = [
+      { index: 0, messageId: 10, prompt: '第 0 轮', summary: '答 0', completed: true },
+      { index: 1, messageId: 12, prompt: '第 1 轮', summary: '答 1', completed: true },
+      { index: 2, messageId: 15, prompt: '第 2 轮', summary: '答 2', completed: true }
+    ];
+    const turns = buildShareTurnsFromServer(server, ui);
+    expect(turns.map((t) => t.index)).toEqual([0, 1, 2]);
+    expect(turns.map((t) => t.turnId)).toEqual(['t0', 't1', 't2']);
+    // 部分选择第 1、2 轮：turnIndexes 必须是服务端序号 [1,2]，不是界面下标 [2,4]
+    const payload = buildShareCreatePayload({
+      conversationId: 9,
+      permission: 'import',
+      expiresInDays: 7,
+      selectedTurnIndexes: [turns[1].index, turns[2].index],
+      allCompletedIndexes: [0, 1, 2],
+      confirmed: true
+    });
+    expect(payload?.turnIndexes).toEqual([1, 2]);
+  });
+
+  it('界面历史被截断只剩最近几轮：服务端 index 保留原值，turnId 对不上的为空串', () => {
+    const server = [
+      { index: 95, messageId: 901, prompt: '很早就问的', summary: '早答', completed: true },
+      { index: 96, messageId: 905, prompt: '最近问的', summary: '近答', completed: true }
+    ];
+    const ui = [{ id: 'u-last', msgId: 905, question: '最近问的' }];
+    const turns = buildShareTurnsFromServer(server, ui);
+    expect(turns.map((t) => t.index)).toEqual([95, 96]);
+    expect(turns.map((t) => t.turnId)).toEqual(['', 'u-last']);
+  });
+
+  it('msgId 缺失时按提问原文兜底对 turnId；摘要原样透传不二次截断', () => {
+    const longSummary = '答'.repeat(120) + '…';
+    const server = [
+      { index: 0, messageId: null, prompt: '同一句', summary: longSummary, completed: true },
+      { index: 1, messageId: '', prompt: '对不上', summary: '', completed: false }
+    ];
+    const ui = [
+      { id: 'a', msgId: null, question: '同一句' },
+      { id: 'b', msgId: null, question: '另一句' }
+    ];
+    const turns = buildShareTurnsFromServer(server, ui);
+    expect(turns[0].turnId).toBe('a');
+    expect(turns[0].summary).toBe(longSummary);
+    expect(turns[1].turnId).toBe('');
+  });
+
+  it('空服务端列表 / 空界面列表都不炸', () => {
+    expect(buildShareTurnsFromServer([], UI_TURNS)).toEqual([]);
+    expect(buildShareTurnsFromServer(SERVER_TURNS, [])[0].turnId).toBe('');
   });
 
   it('全部已完成内容被选中显示「全部已完成内容 · N 轮」，部分选中显示「已选 N 轮」', () => {
@@ -203,7 +271,7 @@ describe('Q8 会话分享：链接用哪个地址', () => {
     expect(resolveShareLink('https://dock.example.com/s/abc123', 'abc123', 'https://dock.example.com/')).toBe(
       'https://dock.example.com/s/abc123'
     );
-    expect(resolveShareLink('http://10.0.0.8:8090/s/abc123', 'abc123', 'https://dock.example.com')).toBe(
+    expect(resolveShareLink('https://other.example.invalid:8090/s/abc123', 'abc123', 'https://dock.example.com')).toBe(
       'https://dock.example.com/s/abc123'
     );
   });

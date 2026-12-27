@@ -247,7 +247,8 @@ describe('Q14/Q16 页面接线与 API 契约', () => {
     expect(panel).toContain('允许成员自助安装');
     expect(panel).toContain('来源白名单');
     expect(panel).toContain('安装与启停记录');
-    expect(panel).toContain('sha256');
+    // D-13：界面不展示 sha256 内部字段（只展示操作人 / 来源 / 版本 / 时间）
+    expect(panel).not.toContain('sha256');
     expect(panel).toContain('operator');
     expect(caps).toContain('SkillInstallPanel');
   });

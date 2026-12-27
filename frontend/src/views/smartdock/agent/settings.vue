@@ -874,7 +874,6 @@ const canManageModels = computed(
 );
 
 /* ---------- 分节导航（设置壳内分节 + 左栏按作用域分区） ---------- */
-type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant';
 const SECTION_LABEL: Record<SettingsSectionKey, string> = {
   general: '常规',
   model: '模型设置',
@@ -1440,6 +1439,7 @@ const VISIBLE_SEARCH_SECTIONS = new Set([
   'appearance',
   'memory',
   'security',
+  'data',
   'runtime',
   'subagents',
   'behavior',

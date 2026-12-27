@@ -117,8 +117,8 @@ describe('SettingsSkillList · 内置通用技能分组', () => {
     const general = groups[0];
     expect(general.querySelector('.cap-group-title')?.textContent).toContain('内置通用技能');
     expect(general.querySelector('.cap-group-count')?.textContent?.trim()).toBe('16 个');
-    expect(general.textContent).toContain('来自 MIT 许可的开源技能，随应用版本升级；租户不能改正文，只能停用和调最低角色。');
-    expect(general.textContent).toContain('只读 · 升级由应用版本带来，租户无需逐个安装');
+    expect(general.textContent).toContain('来自 MIT 许可的开源技能，随应用版本升级；不能改正文，只能停用和调最低角色。');
+    expect(general.textContent).toContain('只读 · 升级由应用版本带来，无需逐个安装');
     expect(general.querySelectorAll('.cap-row').length).toBe(5);
 
     const more = general.querySelector<HTMLButtonElement>('.cap-group-more');
@@ -149,7 +149,7 @@ describe('SettingsSkillList · 内置通用技能分组', () => {
     // 非 general 组不显示组说明与折叠，15 条全部渲染
     const installed = groups[1];
     expect(installed.textContent).not.toContain('来自 MIT 许可的开源技能');
-    expect(installed.textContent).not.toContain('租户无需逐个安装');
+    expect(installed.textContent).not.toContain('无需逐个安装');
     expect(installed.querySelector('.cap-group-more')).toBeNull();
     expect(installed.querySelectorAll('.cap-row').length).toBe(15);
   });

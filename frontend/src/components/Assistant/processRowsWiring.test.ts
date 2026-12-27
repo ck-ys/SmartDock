@@ -207,10 +207,12 @@ describe('TurnBlock 过程行时间线守卫', () => {
     expect(src).toContain('const last = list[list.length - 1];');
     expect(src).toContain('[...it.steps].reverse().find((s) => s.status === \'run\')');
     // Q9-21：开合后通知重算轨 + 尊重 reduced-motion
-    expect(src).toContain("window.dispatchEvent(new CustomEvent('dcs-layout-change'))");
+    expect(src).toContain("window.dispatchEvent(new CustomEvent('smartdock-layout-change'))");
     const flow = read('MsgFlow.vue');
-    expect(flow).toContain("window.addEventListener('dcs-layout-change', onFlowLayoutChange)");
-    expect(flow).toContain("window.removeEventListener('dcs-layout-change', onFlowLayoutChange)");
+    expect(flow).toContain("window.addEventListener('smartdock-layout-change', onFlowLayoutChange)");
+    expect(flow).toContain("window.removeEventListener('smartdock-layout-change', onFlowLayoutChange)");
+    expect(src).not.toContain('dcs-layout-change');
+    expect(flow).not.toContain('dcs-layout-change');
     expect(flow).toContain("prefers-reduced-motion: reduce");
     expect(flow).toContain('behavior: scrollBehavior()');
     expect(flow).not.toContain('railW.value >= 864');

@@ -482,6 +482,53 @@ describe('Q5-1：失败行红字「N 步失败」+ 自动展开停在失败步�
     }
   });
 
+  it('DSFlash D-07：失败 exec 的摘要与错误正文解析 stderr/退出码，不直出原始 JSON（原文留在调用详情）', async () => {
+    const rawJson = JSON.stringify({
+      stdout: '',
+      stderr: 'cat: /workspace/missing.txt: No such file or directory',
+      exitCode: 1
+    });
+    const execErr: AssistantStep = {
+      id: 'exec-json-err',
+      name: 'execute',
+      verb: '执行命令',
+      argsText: JSON.stringify({ command: 'cat /workspace/missing.txt' }),
+      brief: rawJson,
+      resultFull: rawJson,
+      status: 'err',
+      startedAt: 0,
+      durMs: 10,
+      seq: 1
+    };
+    const turn: AssistantTurn = {
+      ...turnFixture,
+      phase: 'done',
+      steps: [execErr],
+      thinkSegs: [],
+      thinkText: '',
+      textSegs: [],
+      bufText: '',
+      shownLen: 0,
+      streamDone: true,
+      answerHtml: '',
+      toolCalls: 1
+    };
+    const root = await mount(turn);
+    const single = root.querySelector('.prow-single') as HTMLElement;
+    // 失败行默认自动展开
+    expect(single.classList.contains('is-open')).toBe(true);
+    const why = txt(single.querySelector('.s-why'));
+    expect(why).toContain('cat: /workspace/missing.txt');
+    expect(why).not.toContain('{"stdout"');
+    expect(single.querySelector('.failword')!.getAttribute('title')).toContain('退出码 1');
+    const errText = txt(single.querySelector('.sd-err .sd-t'));
+    expect(errText).toContain('cat: /workspace/missing.txt');
+    expect(errText).toContain('退出码 1');
+    expect(errText).not.toContain('{"stdout"');
+    // 原始 JSON 仍保留在「查看调用详情」
+    expect(txt(single.querySelector('.sd-raw pre'))).toContain('"exitCode":1');
+  });
+
   it('全失败纯改文件组：不渲染空 chips，标题不退回「工具」', async () => {
     const failedEdit = (id: string, path: string, seq: number): AssistantStep => ({
       id,

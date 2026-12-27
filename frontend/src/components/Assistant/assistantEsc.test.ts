@@ -17,6 +17,11 @@ const allLower = {
 
 /** B3：Esc 分层优先级——重命名 → pendingAsk/help → 菜单/侧栏/输入区弹层 → gate → 无弹层且生成中 stop */
 describe('resolveEscAction: Esc 分层优先级', () => {
+  it('GLM54 P2-7 命令面板在最上层：打开时 Esc 只关面板，不落到重命名/菜单/停止', () => {
+    expect(resolveEscAction({ ...allLower, paletteOpen: true })).toBe('palette');
+    expect(resolveEscAction({ paletteOpen: true, sending: true, inputFocused: true })).toBe('palette');
+  });
+
   it('重命名输入框优先：只取消重命名，不停生成也不关其它层', () => {
     expect(resolveEscAction({ ...allLower, renaming: true })).toBe('cancel-rename');
   });

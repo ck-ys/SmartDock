@@ -46,7 +46,9 @@ describe('Composer 四处问法接同一份清单（Q2-1）', () => {
     expect(script).toContain("label: '/用量'");
     expect(script).toContain("label: '/说明'");
     expect(script).toContain('mentionSkillCatalog.value.map');
-    expect(template).toContain("it.grp === 'fn' ? '功能命令' : it.grp === 'skill' ? '技能（仅本条消息生效）' : '任务模块（已启用）'");
+    // DSFlash D-10：分组头用板上用户语言「任务问句」，不写「任务模块（已启用）」
+    expect(template).toContain("it.grp === 'fn' ? '功能命令' : it.grp === 'skill' ? '技能（仅本条消息生效）' : '任务问句'");
+    expect(template).not.toContain('任务模块（已启用）');
     expect(template).not.toContain('/db→待办');
     expect(template).toContain('/sm→说明');
   });

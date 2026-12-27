@@ -39,11 +39,18 @@ export function isArchiveUnassigned(c: Pick<AssistantConversation, 'folderId' | 
   return folderIdOf(c) === null && c.folderTask !== '1';
 }
 
-/** 行副标题里的项目名：项目名 / 未归项目 / 项目（项目列表还没读到时兜底） */
+/** 契约 P2-4：归档页 / 分享管理依赖的接口全部要求 smartdock:assistant:use；超管 *:*:* 放行。
+ *  只持工作台入口权限（agentws:workspace:use）的自定义角色不放行，避免页面打开后所有请求 403。 */
+export function canUseConversationManage(perms: readonly string[] | null | undefined): boolean {
+  const list = perms || [];
+  return list.includes('*:*:*') || list.includes('smartdock:assistant:use');
+}
+
+/** 行副标题里的项目名：项目名 / 未归项目 / 未命名项目（项目列表还没读到时兜底） */
 export function archiveProjectLabel(c: Pick<AssistantConversation, 'folderId' | 'folderTask'>, folderNames: Readonly<Record<string, string>>): string {
   const id = folderIdOf(c);
   if (id) {
-    return folderNames[id] || '项目';
+    return folderNames[id] || '未命名项目';
   }
   return c.folderTask === '1' ? '项目' : '未归项目';
 }

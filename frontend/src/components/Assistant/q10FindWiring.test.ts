@@ -44,7 +44,11 @@ describe('Q10-26 Ctrl/Cmd+F 查找条接线', () => {
     expect(fn).toContain("e.key.toLowerCase() === 'f'");
     expect(fn).toContain('e.preventDefault()');
     expect(fn).toContain('openFindBar()');
+    // DSFlash D-15：子页不接管 Ctrl/Cmd+F（guard 必须在 preventDefault 之前）
+    expect(fn).toContain('if (subView.value) return;');
+    expect(fn.indexOf('if (subView.value) return;')).toBeLessThan(fn.indexOf('e.preventDefault()'));
     const open = fnBody(ws, 'function openFindBar()', 'function closeFindBar(');
+    expect(open).toContain('if (subView.value) return;');
     expect(open).toContain('findOpen.value = true');
     expect(open).toContain('findInputEl.value?.focus()');
     expect(ws).toContain("document.addEventListener('keydown', onFindShortcut)");
@@ -72,6 +76,8 @@ describe('Q10-26 Ctrl/Cmd+F 查找条接线', () => {
     expect(css).toMatch(/\.ws-find\s*\{[^}]*position:\s*fixed/);
     expect(css).toMatch(/\.ws-find\s*\{[^}]*left:\s*50%/);
     expect(css).toMatch(/\.ws-find\s*\{[^}]*transform:\s*translateX\(-50%\)/);
+    // DSFlash D-15：top 避开顶部全局提示条（--notice-h 由工作台外框注入，非工作台回退 0px）
+    expect(css).toMatch(/\.ws-find\s*\{[^}]*top:\s*calc\(var\(--notice-h, 0px\) \+ 12px\)/);
   });
 
   it('全部会话范围：走现有 listConversations({ keyword }) 标题检索并防旧回包覆盖', () => {
@@ -80,6 +86,10 @@ describe('Q10-26 Ctrl/Cmd+F 查找条接线', () => {
     expect(search).toContain('keyword: q');
     expect(search).toContain('findSeq');
     expect(ws).toContain('findScope === \'all\'');
+  });
+
+  it('DSFlash D-15：进入子页时自动收起查找条', () => {
+    expect(ws).toMatch(/watch\(subView, \(v\) => \{\s*if \(v\) closeFindBar\(\);\s*\}\);/);
   });
 
   it('Esc 分层：查找条打开时优先关查找条，不落到 stop；输入框自身处理也走 preventDefault', () => {

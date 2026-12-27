@@ -11,6 +11,7 @@ import path from 'node:path';
 const dir = path.resolve(__dirname);
 const read = (name: string) => fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n');
 const ws = read('AssistantWorkspace.vue');
+const drawer = read('AssistantDrawer.vue');
 const pinsSrc = read('conversationPins.ts');
 const apiSrc = fs
   .readFileSync(path.resolve(dir, '../../api/smartdock/assistant/index.ts'), 'utf8')
@@ -37,7 +38,7 @@ describe('Q10-16 服务端置顶同步接线', () => {
   });
 
   it('列表回包按 isPinned 同步 convPins（首屏与加载更多都同步）', () => {
-    expect(ws).toContain("import { filterUnreadConversations, pinnedIdsFromRows, rowIsPinned, rowIsUnread } from './conversationSync';");
+    expect(ws).toContain("import { filterUnreadConversations, loadLocalUnread, mergeLocalUnread, pinnedIdsFromRows, rowIsPinned, rowIsUnread, saveLocalUnread } from './conversationSync';");
     expect(ws).toContain('syncConvPins(');
     expect(ws).toContain('syncPinsFromRows(head);');
     // 加载更多也按服务端字段同步
@@ -55,6 +56,24 @@ describe('Q10-16 服务端置顶同步接线', () => {
     expect(fn).toContain("pushToast(next ? '置顶失败，请稍后再试' : '取消置顶失败，请稍后再试', 'err')");
     expect(apiSrc).toContain('export function pinConversation');
     expect(apiSrc).toContain('`/assistant/conversation/${id}/pin`');
+  });
+
+  it('GLM54 P2-5：抽屉置顶也走服务端 pinConversation（乐观 + 失败回滚），不再只写 localStorage', () => {
+    expect(drawer).toContain('pinConversation');
+    expect(drawer).not.toMatch(/import \{[^}]*toggleConvPin[^}]*\} from '\.\/conversationPins'/);
+    const fn = fnBody(drawer, 'async function togglePin(c: FpConv)', 'async function archiveConv');
+    expect(fn).toContain('await pinConversation(c.id, next);');
+    expect(fn).toContain("c.isPinned = next ? '1' : '0';");
+    expect(fn).toContain('syncConvPins(prevPins)');
+    expect(fn).toContain("pushToast(next ? '置顶失败，请稍后再试' : '取消置顶失败，请稍后再试', 'err')");
+    // 抽屉列表回包也按服务端 isPinned 同步（带存量迁移回调）
+    const load = fnBody(drawer, 'async function loadFpConvs(', 'async function loadMoreFpConvs');
+    expect(load).toContain('syncConvPins(pinnedIdsFromRows(head), (id) => pinConversation(id, true));');
+  });
+
+  it('GLM54 P2-5：工作台首屏同步带存量迁移回调（本地旧置顶补写服务端）', () => {
+    const fn = fnBody(ws, 'function syncPinsFromRows(rows: AssistantConversation[])', 'function markOpenedRead');
+    expect(fn).toContain('syncConvPins(pinnedIdsFromRows(rows), (id) => pinConversation(id, true));');
   });
 });
 
@@ -86,6 +105,21 @@ describe('Q10-17 服务端未读同步接线', () => {
   });
 
   it('未读计数/筛选走纯函数模块 conversationSync.ts', () => {
-    expect(ws).toContain("import { filterUnreadConversations, pinnedIdsFromRows, rowIsPinned, rowIsUnread } from './conversationSync';");
+    expect(ws).toContain("import { filterUnreadConversations, loadLocalUnread, mergeLocalUnread, pinnedIdsFromRows, rowIsPinned, rowIsUnread, saveLocalUnread } from './conversationSync';");
+  });
+});
+
+describe('DSFlash D-06：标为未读本机持久化兜底（后端无反向接口）', () => {
+  it('工作台按 identity:scope 读写本地未读集合、与列表回包合并，并明确提示仅本机生效', () => {
+    expect(ws).toContain('loadLocalUnread');
+    expect(ws).toContain('saveLocalUnread');
+    expect(ws).toContain('mergeLocalUnread');
+    const mark = fnBody(ws, 'function markConvUnread(c: AssistantConversation)');
+    expect(mark).toContain('persistLocalUnread()');
+    expect(mark).toContain('仅本机');
+    const read = fnBody(ws, 'function markOpenedRead(c: AssistantConversation)');
+    expect(read).toContain('localUnreadIds.delete');
+    const parts = fnBody(ws, 'function unreadStoreParts()');
+    expect(parts).toContain('${id.tenantId}:${id.userId}');
   });
 });

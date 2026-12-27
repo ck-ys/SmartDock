@@ -56,6 +56,25 @@ describe('Q7 命令面板', () => {
     expect(palette).toContain('selectActive');
   });
 
+  it('DSFlash D-21：combobox ARIA（aria-controls / aria-activedescendant）+ 选项 id 与扁平序号一致 + 关闭还原焦点', () => {
+    expect(palette).toContain('role="combobox"');
+    expect(palette).toContain('aria-controls="acp-listbox"');
+    expect(palette).toContain(':aria-activedescendant="activeOptionId"');
+    expect(palette).toContain('id="acp-listbox"');
+    expect(palette).toContain('const activeOptionId = computed(');
+    expect(palette).toContain('`acp-opt-${activeIndex.value}`');
+    expect(palette).toContain(`:id="'acp-opt-' + idx"`);
+    expect(palette).toContain(`:id="'acp-opt-' + (activeOffset + i)"`);
+    // 选项不再用可聚焦 button 嵌在 listbox 里：统一由输入框处理键盘，选项只做 role=option
+    expect(palette).not.toMatch(/<button[^>]*role="option"/);
+    expect(palette.match(/role="option"/g)?.length).toBe(2);
+    expect(palette).toContain('document.activeElement instanceof HTMLElement');
+    expect(palette).toContain('function restoreFocus()');
+    expect(palette).toContain("if (target.isConnected && typeof target.focus === 'function')");
+    const watchOpen = scriptOf(palette).slice(scriptOf(palette).indexOf('() => props.modelValue'));
+    expect(watchOpen).toContain('restoreFocus();');
+  });
+
   it('会话搜索复用会话列表接口（带 keyword，只列 ACTIVE），命令走纯函数按权限生成', () => {
     const script = scriptOf(palette);
     expect(script).toContain('listConversations(');

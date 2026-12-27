@@ -41,3 +41,62 @@ export function filterUnreadConversations<T extends Pick<AssistantConversation, 
 export function unreadCount(rows: readonly Pick<AssistantConversation, 'unread'>[] | null | undefined): number {
   return (rows ?? []).filter((c) => rowIsUnread(c)).length;
 }
+
+/** D-06：标为未读没有后端反向接口——本地未读集合按 identity:scope 落 localStorage（仅本机生效），
+ *  与列表回包的服务端 unread 合并展示；打开会话时清掉本机标记。 */
+export function unreadLocalKey(identity: string, scope: string): string {
+  return `smartdock.convUnreadLocal:${identity}:${scope}`;
+}
+
+export function loadLocalUnread(identity: string, scope: string): string[] {
+  try {
+    const raw = localStorage.getItem(unreadLocalKey(identity, scope));
+    const arr = raw ? (JSON.parse(raw) as unknown) : [];
+    if (!Array.isArray(arr)) {
+      return [];
+    }
+    const out: string[] = [];
+    for (const v of arr) {
+      const id = String(v ?? '').trim();
+      if (id && !out.includes(id)) {
+        out.push(id);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalUnread(identity: string, scope: string, ids: Iterable<string>): void {
+  const out: string[] = [];
+  for (const v of ids) {
+    const id = String(v ?? '').trim();
+    if (id && !out.includes(id)) {
+      out.push(id);
+    }
+  }
+  try {
+    localStorage.setItem(unreadLocalKey(identity, scope), JSON.stringify(out));
+  } catch {
+    // 隐私模式 / 配额满：内存态仍生效
+  }
+}
+
+/** 服务端列表行 + 本机未读集合 → 展示用行（并集；不改原行；临时行不参与） */
+export function mergeLocalUnread(
+  rows: readonly AssistantConversation[],
+  localIds: Iterable<string>
+): AssistantConversation[] {
+  const set = new Set<string>();
+  for (const v of localIds) {
+    const id = String(v ?? '').trim();
+    if (id) {
+      set.add(id);
+    }
+  }
+  if (!set.size) {
+    return [...rows];
+  }
+  return rows.map((c) => (c && c.id !== 'tmp' && set.has(String(c.id)) ? { ...c, unread: true } : c));
+}

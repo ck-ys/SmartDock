@@ -83,4 +83,37 @@ describe('conversationPins', () => {
     initConvPins(U1, 'personal');
     expect(convPins.value).toEqual(['p1']);
   });
+
+  it('GLM54 P2-5 存量迁移：本地有、服务端没有的置顶 id 首次同步时补 POST /pin，只迁一次', () => {
+    toggleConvPin('9');
+    toggleConvPin('8'); // 本地 ['8','9']
+    const posted: string[] = [];
+    const pin = (id: string) => {
+      posted.push(id);
+      return Promise.resolve();
+    };
+    syncConvPins(['7'], pin);
+    expect(posted).toEqual(['8', '9']);
+    // 本地表合并服务端 + 存量，等下次服务端回包带上 isPinned
+    expect(convPins.value).toEqual(['7', '8', '9']);
+    // 第二次同步不再重复补写，完全以服务端为准
+    syncConvPins(['7'], pin);
+    expect(posted).toEqual(['8', '9']);
+    expect(convPins.value).toEqual(['7']);
+  });
+
+  it('GLM54 P2-5 迁移每格只做一次：换用户后新格仍会迁移自己的存量', () => {
+    toggleConvPin('a');
+    const posted: string[] = [];
+    const pin = (id: string) => {
+      posted.push(id);
+      return Promise.resolve();
+    };
+    syncConvPins([], pin);
+    expect(posted).toEqual(['a']);
+    initConvPins(U2, 'personal');
+    toggleConvPin('b');
+    syncConvPins([], pin);
+    expect(posted).toEqual(['a', 'b']);
+  });
 });

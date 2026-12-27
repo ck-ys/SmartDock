@@ -286,6 +286,13 @@ export function stepTargetText(step: AssistantStep): string {
       return q;
     }
   }
+  // DSFlash D-02：grep/glob 的关键词在 pattern / glob 里，path 只是搜索目录，不能把目录当目标
+  if (/^(grep|glob)_/.test(step.name)) {
+    const q = pick('pattern', 'glob', 'query', 'keyword', 'path');
+    if (q) {
+      return q;
+    }
+  }
   if (isFileRowStep(step)) {
     const p = stepFilePath(step) || pick('path', 'file_path', 'filePath', 'file');
     if (p) {

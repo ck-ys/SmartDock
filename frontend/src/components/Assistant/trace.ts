@@ -24,7 +24,21 @@ const WRITE_RE = [
   /^convert_document$/
 ];
 const EXEC_RE = [/^execute$/, /^job_output$/, /^run_/];
-const READ_RE = [/^query_/, /^read_/, /^list_/, /^search_/, /^get_/, /^web_search$/, /^knowledge_search$/, /^wait_subagents$/];
+const READ_RE = [
+  /^query_/,
+  /^read_/,
+  /^list_/,
+  /^search_/,
+  /^get_/,
+  /^grep_/,
+  /^glob_/,
+  /^memory_read$/,
+  /^load_skill_through_path$/,
+  /^view_skill$/,
+  /^web_search$/,
+  /^knowledge_search$/,
+  /^wait_subagents$/
+];
 
 export function toolCategory(name: string): ToolCat {
   const n = (name || '').trim();
@@ -116,21 +130,46 @@ export function buildToolServerMap(rows: McpMemberLike[]): Record<string, string
 
 /* ===== Q9 过程行重构（2026-12-27 拍板 Q9 ★ 方案 1）纯函数 ===== */
 
-/** Q9-24：MCP 行主文案——平台 ACT 中文名优先；未登记按机械标识符格式化（下划线/连字符换空格），
- *  绝不剩「调用工具」或把原样 step.name 当主文案。 */
+/** D-22 / 一致性 P2-3：外部 MCP 工具动作名的中文映射（平台 ACT 未登记时用）：
+ *  常见动词前缀 + 常见宾语词拼成「列目录 / 读文件 / 获取文件信息」这类短词；
+ *  拼不出来退回中文动词，仍不认识统一「调用外部工具」——不再把 list_directory 机械直出成英文。
+ *  Q3 口径：未知工具不直出英文；原始 name 仍在步骤数据里，不丢。 */
+const MCP_VERB_CN: Record<string, string> = {
+  list: '列', read: '读', write: '写', edit: '改', create: '建', update: '更新', delete: '删', remove: '删',
+  move: '移动', copy: '复制', rename: '重命名', search: '搜索', find: '找', query: '查询', get: '获取',
+  fetch: '获取', open: '打开', close: '关闭', run: '运行', execute: '执行', exec: '执行', call: '调用',
+  check: '检查', test: '测试', show: '查看', view: '查看', describe: '查看'
+};
+const MCP_NOUN_CN: Record<string, string> = {
+  directory: '目录', directories: '目录', dir: '目录', dirs: '目录', folder: '目录', folders: '目录',
+  file: '文件', files: '文件', content: '内容', contents: '内容', text: '文本', info: '信息',
+  tree: '目录树', allowed: '允许的', size: '大小', sizes: '大小', media: '媒体', search: '搜索',
+  result: '结果', results: '结果', data: '数据', item: '条目', items: '条目', status: '状态',
+  config: '配置', settings: '设置', record: '记录', records: '记录'
+};
+
 export function mcpActionLabel(name: string, verb?: string): string {
   const n = (name || '').trim();
   if (!n) {
-    return '调用工具';
+    return '调用外部工具';
   }
   if (ACT[n]) {
     return ACT[n];
   }
   const v = (verb || '').trim();
-  if (v && v !== n && v !== '调用工具') {
+  if (v && v !== n && v !== '调用工具' && /[一-鿿]/.test(v)) {
     return v;
   }
-  return n.replace(/[_\-\s]+/g, ' ').trim() || '调用工具';
+  const tokens = n.toLowerCase().split(/[_\-\s]+/).filter(Boolean);
+  const headCn = MCP_VERB_CN[tokens[0] || ''];
+  if (!headCn) {
+    return '调用外部工具';
+  }
+  const rest = tokens.slice(1).map((t) => MCP_NOUN_CN[t]);
+  if (rest.length && rest.every(Boolean)) {
+    return headCn + rest.join('');
+  }
+  return headCn.length > 1 ? headCn : '调用外部工具';
 }
 
 /** Q9-03 / Q9-15：步骤终态词（ok 不挂词，由正常行样式承载） */

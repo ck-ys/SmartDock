@@ -3,7 +3,6 @@
     <main class="arc-main">
       <header class="arc-head">
         <div class="arc-head-tx">
-          <h1>归档管理</h1>
           <p>已归档的会话都在这里：搜索、按项目筛选、恢复或清理。</p>
         </div>
         <button
@@ -51,6 +50,12 @@
       </div>
       <div v-else-if="shownRows.length === 0" class="arc-state">
         <p>{{ archiveEmptyText(keyword, projectFilter) }}</p>
+        <template v-if="hasMore">
+          <p v-if="noneFilterHint" class="arc-scope-hint">{{ noneFilterHint }}</p>
+          <button type="button" class="arc-more" :disabled="loadingMore" @click="loadMore">
+            {{ loadingMore ? '加载中…' : `加载更多（已显示 ${rows.length}/${total}）` }}
+          </button>
+        </template>
       </div>
       <template v-else>
         <ul class="arc-list" aria-label="已归档的会话">
@@ -72,9 +77,10 @@
             </div>
           </li>
         </ul>
-        <div v-if="hasMore" class="arc-more" role="button" :tabindex="loadingMore ? -1 : 0" @click="loadMore" @keydown.enter="loadMore">
+        <p v-if="noneFilterHint" class="arc-scope-hint">{{ noneFilterHint }}</p>
+        <button v-if="hasMore" type="button" class="arc-more" :disabled="loadingMore" @click="loadMore">
           {{ loadingMore ? '加载中…' : `加载更多（已显示 ${rows.length}/${total}）` }}
-        </div>
+        </button>
         <footer class="arc-batch">
           <button type="button" class="arc-btn" :disabled="busy || selectedCount === 0" @click="onBatchRestore">批量恢复</button>
           <button type="button" class="arc-btn arc-btn-danger" :disabled="busy || selectedCount === 0" @click="onBatchDelete">批量删除</button>
@@ -116,6 +122,7 @@ import {
   archiveFolderFilterValue,
   archiveMetaText,
   batchDeleteConfirm,
+  canUseConversationManage,
   deleteAllArchivedConfirm,
   deleteConversationConfirm,
   filterArchiveRows,
@@ -134,7 +141,8 @@ const userStore = useUserStore();
 
 const allowed = computed(() => {
   const perms: string[] = userStore.permissions || [];
-  return perms.includes('*:*:*') || perms.includes('agentws:workspace:use');
+  // 契约 P2-4：归档页所有接口都要求 smartdock:assistant:use；只持工作台入口权限的角色不放进来撞 403
+  return canUseConversationManage(perms);
 });
 
 const keyword = ref('');
@@ -167,7 +175,8 @@ const projectOptions = computed(() => {
   for (const c of rows.value) {
     const id = folderIdOf(c);
     if (id && !seen.has(id)) {
-      seen.set(id, '项目');
+      // DSFlash D-19：项目列表还没读到（或已删除）时给可辨认的兜底名，别让下拉显示「项目：项目」
+      seen.set(id, '未命名项目');
     }
   }
   return Array.from(seen, ([id, name]) => ({ id, name }));
@@ -176,6 +185,13 @@ const projectOptions = computed(() => {
 const shownRows = computed(() => sortArchiveRows(filterArchiveRows(rows.value, projectFilter.value), sort.value));
 const selectedCount = computed(() => selected.value.length);
 const hasMore = computed(() => rows.value.length < total.value);
+/** DSFlash D-19：后端 folderId 只支持具体项目 id，「未归项目」只能筛已载入的分页——有更多时把范围写明 */
+const noneFilterHint = computed(() => {
+  if (projectFilter.value !== ARCHIVE_FILTER_NONE || !hasMore.value) {
+    return '';
+  }
+  return `「未归项目」只在已加载的 ${rows.value.length} / ${total.value} 条里筛选，点下方加载更多继续找`;
+});
 
 watch(shownRows, (list) => {
   const pruned = pruneArchiveSelection(selected.value, list);
@@ -663,17 +679,36 @@ onBeforeUnmount(() => {
   }
 }
 
+.arc-scope-hint {
+  margin: 12px 0 0;
+  text-align: center;
+  color: var(--mut);
+  font-size: 12px;
+}
+
 .arc-more {
+  display: block;
+  width: 100%;
   margin-top: 12px;
   padding: 8px 0;
-  text-align: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-2);
+  font-family: inherit;
   font-size: 12px;
+  text-align: center;
   cursor: pointer;
-  user-select: none;
 
-  &:hover {
+  &:hover:not(:disabled) {
     color: var(--text);
+  }
+  &:disabled {
+    cursor: not-allowed;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: 1px;
   }
 }
 

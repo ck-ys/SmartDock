@@ -12,14 +12,6 @@ export interface HomeCardView {
   desc: string;
 }
 
-/**
- * 原版（orig-light / orig-dark）走改版前卡片原样，方案一 / 二 / 三走中文短句。
- * 默认主题是经典浅色：缺失 / 未知值按原版处理（与 C1 normalizeWorkbenchTheme 的兜底一致）。
- */
-export function isOriginalWorkbenchTheme(theme: string | null | undefined): boolean {
-  return theme !== 'scheme-1' && theme !== 'scheme-2' && theme !== 'scheme-3';
-}
-
 interface CardCopy {
   icon: string;
   title?: string;

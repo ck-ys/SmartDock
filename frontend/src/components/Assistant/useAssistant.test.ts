@@ -885,6 +885,50 @@ describe('队列六条（v3.18）', () => {
     expect(toasts.some((t) => t.includes('已停当前回答'))).toBe(true);
     expect(a.state.queue.map((q) => q.text)).toEqual(['q2 改']);
   });
+
+  it('GLM54 P2：答完时队首正在编辑 → 自动续跑冻结；保存后自动续上队首，暂存草稿排回队尾', async () => {
+    const { a, toasts, setDraft } = setup();
+    a.state.gateDone = true;
+    a.send('第一问');
+    await Promise.resolve();
+    a.send('q1');
+    a.send('q2');
+    // 进入编辑：宿主把目标原文回填输入框
+    setDraft(a.queueEdit(0, '原草稿'));
+    liveHandlers!.onFinished?.(undefined);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    await new Promise((r) => setTimeout(r, 260));
+    // 队首正在编辑 → 冻结不续跑
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2']);
+    expect(a.state.sending).toBe(false);
+    // 保存并重发：原位替换，宿主回填暂存草稿；自动续跑队首（编辑正文不被当草稿再排一遍）
+    setDraft(a.queueEditSubmit('q1 改'));
+    await vi.waitFor(() => expect(a.state.sending).toBe(true));
+    expect(a.cur()!.question).toBe('q1 改');
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q2', '原草稿']);
+    expect(toasts.some((t) => t.includes('已自动排队，不会丢'))).toBe(true);
+  });
+
+  it('GLM54 P2：编辑中点取消 → 同样自动续跑队首，暂存草稿排回队尾', async () => {
+    const { a, setDraft } = setup();
+    a.state.gateDone = true;
+    a.send('第一问');
+    await Promise.resolve();
+    a.send('q1');
+    a.send('q2');
+    setDraft(a.queueEdit(0, '原草稿'));
+    liveHandlers!.onFinished?.(undefined);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    await new Promise((r) => setTimeout(r, 260));
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2']);
+    // 取消：队列不变，宿主回填暂存草稿 → 续跑队首 q1
+    setDraft(a.queueEditCancel());
+    await vi.waitFor(() => expect(a.state.sending).toBe(true));
+    expect(a.cur()!.question).toBe('q1');
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q2', '原草稿']);
+  });
 });
 
 describe('停止与门', () => {

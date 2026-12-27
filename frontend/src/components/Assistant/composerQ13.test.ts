@@ -89,7 +89,7 @@ describe('Q13 上传资料流程接线（源码守卫）', () => {
     expect(comp).toContain('!uploadBusy.value');
     expect(comp).toContain('uploadWorkspaceFile(tid, c.file as File)');
     // 发送带附件卡片：Composer 把已就绪附件随 send 事件传给回合；MsgFlow 渲染卡片；历史由后端数据决定
-    expect(comp).toContain('const sentAttachments: SentAttachmentCard[]');
+    expect(comp).toContain('let sentAttachments: SentAttachmentCard[];');
     expect(comp).toContain("emit('send', q, stampMap[THINK[thinkLevel.value].tier] ?? '', fwdProps(), sentAttachments.length ? sentAttachments : undefined);");
     const MSGFLOW = read(path.resolve(HERE, 'MsgFlow.vue'));
     const USE = read(path.resolve(HERE, 'useAssistant.ts'));
@@ -133,7 +133,8 @@ function fnBody(src: string, name: string): string {
 describe('Q13 上传缺陷修复接线（源码守卫）', () => {
   it('多选附件按已领取名额计数，不把同批兄弟误判超限', () => {
     const comp = scriptOf(COMPOSER);
-    expect(comp).toMatch(/const claimed = claimAttachmentSlot\(uploadCapsules\.value, c\.id, attachments\.value\.length, ATTACH_MAX_COUNT\);/);
+    expect(comp).toContain('const attCount = sameSlot && !editBufferActive ? attachments.value.length : slot.attachments.length;');
+    expect(comp).toMatch(/const claimed = claimAttachmentSlot\(baseList, c\.id, attCount, ATTACH_MAX_COUNT\);/);
     expect(comp).toContain('uploadCapsules.value = claimed.list;');
     expect(comp).toContain('if (!claimed.ok) {');
     expect(comp).not.toContain("x.id !== c.id && x.kind === 'attachment' && x.phase !== 'failed'");

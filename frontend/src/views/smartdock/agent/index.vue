@@ -44,7 +44,6 @@
             <template v-if="canUseAssistant && visibleCards.length">
               <!-- 5 套主题统一走 homeCardView（中文短句 + 线性图标）；卡片区有「换一批」轮换下一组 -->
               <div class="ag-cards-head">
-                <span class="ag-cards-label">试试这些</span>
                 <button v-if="canShuffleCards" type="button" class="ag-cards-shuffle" @click="nextCardBatch">
                   <IconSpan name="refresh" :size="12" /> 换一批
                 </button>
@@ -545,6 +544,7 @@ async function applyDeepLink(row: DeepLinkRow | null) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
   padding: 0;
   border: 0;
   background: none;

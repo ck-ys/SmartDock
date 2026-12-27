@@ -4,7 +4,6 @@
     <template v-if="embedded">
       <header class="caps-h">
         <div class="caps-ht">
-          <h1>能力中心</h1>
           <p>技能、工具、MCP、知识库、自动化——数量一览，要改到「设置」里。</p>
         </div>
       </header>
@@ -55,7 +54,7 @@
         <section v-if="section === 'skills'" class="caps-sec" aria-label="技能">
           <SkillLibrary v-if="editableSkills" ref="skillLib" @count="skillCount = $event" />
           <template v-else>
-            <!-- Q14：成员只读路径同样明确展示 4 个文档技能已启用 + 4 个查看器未移植（缺宿主） -->
+            <!-- Q14：成员只读路径同样明确展示 4 个文档技能已启用 + 4 个查看器暂未提供 -->
             <section class="caps-doc" aria-label="文档技能与查看器">
               <div class="caps-doc-head">
                 <b>文档技能</b>
@@ -342,8 +341,10 @@
  * 左栏六节；技能节在具备配置权时复用原管理页技能库编辑器（SkillLibrary），
  * 其余分节只做清单/入口，开关仍回「管理」，避免两处都能改。
  *
- * 平台转向 Q12（2026-12-14）：同一份页面挂两个地址——旧后台 /ai/assistant-caps（原样）与
+ * 平台转向 Q12（2026-12-14）：同一份页面挂两个地址——旧后台 /ai/assistant-caps 与
  * 智能体工作台子路由 /agent/caps（路由 meta.agentChild=true，就地换工作台主区）。
+ * Q4 对齐（2026-12-27，一致性 P2-2）：/agent/caps 只做概览；旧后台 /ai/assistant-caps 由
+ * permission.ts 守卫改道设置对应分节 / 概览页，不再落到本页的旧六节管理分支。
  * 换分节时只改 query、路径取当前地址（route.path），在哪个产品里就留在哪个产品里。
  */
 import { computed, onMounted, ref, watch } from 'vue';
@@ -393,7 +394,7 @@ import {
 import { listAutomations, type AutomationRow } from '@/api/smartdock/assistant/automation';
 import { auditCardCount, normalizeCapSection, shouldPrefetchSkillCount, type CapSection } from './capsSections';
 import { buildCapsOverviewItems, type CapsOverviewCounts } from './capsOverview';
-import { listKbKnowledgeBases } from '@/api/smartdock/assistant/knowledge';
+import { getKbConnection, listKbKnowledgeBases } from '@/api/smartdock/assistant/knowledge';
 
 const route = useRoute();
 const router = useRouter();
@@ -409,7 +410,7 @@ const canAudit = computed(() => can('smartdock:assistant:audit:query'));
 const canAutomation = computed(() => can('smartdock:assistant:automation'));
 const editableSkills = computed(() => canConfig.value && canEditSkills.value);
 const allowed = computed(() => isSuper.value || can('smartdock:assistant:caps'));
-const scopeText = computed(() => (canConfig.value ? '本页改下一轮新会话生效' : '个人可见 · 改动找管理员'));
+const scopeText = computed(() => (canConfig.value ? '本页改下一轮新会话生效' : '改动找管理员'));
 
 /** /agent/caps 概览（Q4 方案 1）：只摆数量与入口，数字来自现有接口 */
 const ovCounts = ref<CapsOverviewCounts>({ skills: null, tools: null, mcp: null, knowledge: null, automation: null });
@@ -456,8 +457,14 @@ async function loadOverviewCounts() {
       const data = (res as { data?: unknown[] } | null)?.data;
       ovCounts.value.mcp = Array.isArray(data) ? data.length : 0;
     }),
-    run(listKbKnowledgeBases(), (res) => {
-      ovCounts.value.knowledge = Array.isArray(res) ? res.length : 0;
+    run(canConfig.value ? listKbKnowledgeBases() : getKbConnection(), (res) => {
+      if (canConfig.value) {
+        ovCounts.value.knowledge = Array.isArray(res) ? res.length : 0;
+      } else {
+        // 成员没有列库权限（调管理员接口会 403）：用连接里保存的可用库数量
+        const ids = (res as { allowedKbIds?: unknown } | null)?.allowedKbIds;
+        ovCounts.value.knowledge = Array.isArray(ids) ? ids.length : 0;
+      }
     })
   ]);
   if (canAutomation.value) {

@@ -23,6 +23,18 @@ function fnBody(src: string, name: string): string {
  * 胶囊自己的 document 监听必须 preventDefault，宿主 onPageEsc 必须尊重 defaultPrevented。
  */
 describe('Q10-02 Esc 分层接线守卫', () => {
+  it('GLM54 P2-7 命令面板在最上层：paletteOpen 置首，Workspace 把面板开关交进去并能关掉', () => {
+    expect(esc).toContain('paletteOpen?: boolean');
+    expect(esc).toContain("'palette'");
+    const at = esc.indexOf('if (ctx.paletteOpen)');
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(esc.indexOf('if (ctx.renaming)'));
+    const body = fnBody(ws, 'onPageEsc');
+    expect(body).toContain('paletteOpen: paletteOpen.value');
+    expect(body).toContain("case 'palette'");
+    expect(body).toContain('paletteOpen.value = false');
+  });
+
   it('assistantEsc 上下文带 capsuleOpen 且排在 stop 之前', () => {
     expect(esc).toContain('capsule');
     expect(esc).toContain('capsuleOpen?: boolean');

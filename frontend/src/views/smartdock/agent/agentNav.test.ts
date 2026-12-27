@@ -148,4 +148,10 @@ describe('activeNavKey · 当前亮哪一行', () => {
     expect(JSON.stringify(nav.primary)).not.toContain('/agent/settings');
     expect(JSON.stringify(nav.primary)).not.toContain('/agent/deployment');
   });
+
+  it('DSFlash D-12：左栏 tooltip 不写作用域词（专家 tooltip 改为「可用的专家」）', () => {
+    const nav = buildAgentNav(input());
+    expect(nav.primary[0].title).toBe('可用的专家');
+    expect(JSON.stringify(nav)).not.toContain('同租户');
+  });
 });

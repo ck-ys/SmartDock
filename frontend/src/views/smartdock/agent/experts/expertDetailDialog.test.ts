@@ -214,10 +214,13 @@ describe('ExpertDetailDialog · 三格说明与文案', () => {
     const root = await mount({ canManage: true });
     expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('全部工具');
     expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('自建');
-    // 2026-12-27 工作包 B（Q3-4）：去作用域词「同租户」——范围格写「全单位共用 / 可用范围」
-    expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('全单位共用');
-    expect(root.querySelector('.exd-facts')?.textContent ?? '').toContain('可用范围');
-    expect(root.querySelector('.exd-facts')?.textContent ?? '').not.toContain('同租户');
+    // DSFlash D-11：去词不是换词——去掉「可用范围」整格，不再换成「全单位共用 / 可用范围」等新作用域词
+    const factsText = root.querySelector('.exd-facts')?.textContent ?? '';
+    expect(factsText).not.toContain('同租户');
+    expect(factsText).not.toContain('可见范围');
+    expect(factsText).not.toContain('可用范围');
+    expect(factsText).not.toContain('全单位共用');
+    expect(root.querySelectorAll('.exd-fact').length).toBe(2);
 
     app?.unmount();
     host?.remove();

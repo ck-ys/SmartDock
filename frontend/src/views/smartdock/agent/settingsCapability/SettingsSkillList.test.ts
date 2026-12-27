@@ -118,8 +118,10 @@ describe('设置页技能分节原生列表接线（Q3-1 / Q7-1）', () => {
   it('内置通用技能组：标题计数、组说明、默认 5 行、只读脚注与展开/收起按钮（Q3-1 / Q8-1）', () => {
     const src = skillList();
     expect(src).toContain("g.key === 'general'");
-    expect(src).toContain('来自 MIT 许可的开源技能，随应用版本升级；租户不能改正文，只能停用和调最低角色。');
-    expect(src).toContain('只读 · 升级由应用版本带来，租户无需逐个安装');
+    // DSFlash D-13：去作用域词（不写「租户」），说明改任务语言
+    expect(src).toContain('来自 MIT 许可的开源技能，随应用版本升级；不能改正文，只能停用和调最低角色。');
+    expect(src).toContain('只读 · 升级由应用版本带来，无需逐个安装');
+    expect(src).not.toContain('租户');
     expect(src).toContain('查看其余');
     expect(src).toContain('收起');
     expect(src).toContain('type="button"');

@@ -9,6 +9,7 @@ import {
   archiveMetaText,
   archiveProjectLabel,
   batchDeleteConfirm,
+  canUseConversationManage,
   deleteAllArchivedConfirm,
   deleteConversationConfirm,
   filterArchiveRows,
@@ -31,7 +32,7 @@ describe('Q6 归档管理页纯逻辑', () => {
   it('项目标签：项目名 / 未知项目兜底 / 未归项目 / folderTask 标记', () => {
     const names = { '12': '会议纪要' };
     expect(archiveProjectLabel(conv({ id: 1, folderId: 12 }), names)).toBe('会议纪要');
-    expect(archiveProjectLabel(conv({ id: 2, folderId: 34 }), names)).toBe('项目');
+    expect(archiveProjectLabel(conv({ id: 2, folderId: 34 }), names)).toBe('未命名项目');
     expect(archiveProjectLabel(conv({ id: 3, folderId: null }), names)).toBe('未归项目');
     expect(archiveProjectLabel(conv({ id: 4, folderId: null, folderTask: '1' }), names)).toBe('项目');
     expect(isArchiveUnassigned(conv({ id: 5, folderId: null }))).toBe(true);
@@ -112,5 +113,14 @@ describe('Q6 归档管理页纯逻辑', () => {
     expect(archiveEmptyText('  周报 ', ARCHIVE_FILTER_ALL)).toBe('没有匹配「周报」的已归档会话');
     expect(archiveEmptyText('', archiveFolderFilterValue(12))).toBe('这个筛选下没有已归档的会话');
     expect(archiveEmptyText('', ARCHIVE_FILTER_ALL)).toBe('还没有已归档的会话');
+  });
+
+  it('契约 P2-4 权限组合：只 workspace 不放行；含 assistant:use 或超管放行', () => {
+    expect(canUseConversationManage(['agentws:workspace:use'])).toBe(false);
+    expect(canUseConversationManage(['agentws:workspace:use', 'smartdock:assistant:use'])).toBe(true);
+    expect(canUseConversationManage(['smartdock:assistant:use'])).toBe(true);
+    expect(canUseConversationManage(['*:*:*'])).toBe(true);
+    expect(canUseConversationManage([])).toBe(false);
+    expect(canUseConversationManage(null)).toBe(false);
   });
 });

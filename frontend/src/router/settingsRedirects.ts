@@ -4,6 +4,8 @@
  * - `/agent/caps?s=skills|tools|mcp|knowledge` → `/agent/settings?s=<分节>`（保留非敏感附加参数，如 `skill`）；
  * - `/agent/caps?s=automation` → `/agent/automation`（原行为不变）；
  * - `/agent/caps` 其它分节 / 空值不拦截（能力中心独立页 / 工作台概览页承接）；
+ * - `/ai/assistant-caps`（旧后台能力中心六节管理页）按 Q4 统一到设置：技能/工具/MCP/记忆 → 设置分节，
+ *   自动化 → `/agent/automation`，审计 / 空值 / 未知 → `/agent/caps` 概览页；
  * - `/agent/deployment` 保持独立页，不拦截。
  * 敏感参数（token / password / secret / cookie 等）一律丢弃，不带到新地址。
  */
@@ -75,6 +77,23 @@ export function legacySettingsRedirect(
       safe[key] = value;
     }
     return { path: '/agent/settings', query: { ...safe, s: q.s } };
+  }
+
+  // 一致性 P2-2（Q4 统一到设置）：旧后台 /ai/assistant-caps 六节管理页不再保留
+  if (cleanPath === '/ai/assistant-caps') {
+    if (q.s === 'automation') {
+      return { path: '/agent/automation' };
+    }
+    if (q.s && (CAPS_SETTINGS_SECTIONS.has(q.s) || q.s === 'memory')) {
+      const safe: Record<string, string> = {};
+      for (const [key, value] of Object.entries(q)) {
+        if (key === 's' || isSensitiveKey(key)) continue;
+        safe[key] = value;
+      }
+      return { path: '/agent/settings', query: { ...safe, s: q.s } };
+    }
+    // audit 没有独立设置分节：去概览页（审计卡仍指到 /ai/assistant-audit）
+    return { path: '/agent/caps' };
   }
 
   return null;

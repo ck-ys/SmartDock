@@ -110,7 +110,7 @@ export interface AutomationTemplateItem {
 
 const BASE = '/assistant/automations';
 
-/** 定时任务模板列表（含模块可用性）；旧后端没有此端点时由页面回退静态目录，不弹全局错误通知 */
+/** 定时任务模板列表（平台通用四项）；页面当前走静态目录，接口保留供后续切换 */
 export function listAutomationTemplates() {
   return request<AutomationTemplateItem[]>({
     url: `${BASE}/templates`,

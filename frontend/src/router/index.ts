@@ -138,7 +138,8 @@ export const constantRoutes: RouteRecordRaw[] = [
         meta: { title: '待审文件', noCache: true }
       },
       // 平台转向 Q12：能力中心同一份页面挂第二个地址——左栏「技能 / 工具 / MCP / 审计」就地换主区，
-      // 不跳回旧后台；旧后台的 /ai/assistant-caps（菜单动态路由）原样不动。meta.agentChild 让页面按主区高度自滚
+      // 不跳回旧后台；旧后台 /ai/assistant-caps 已按 Q4 统一改道设置分节 / 概览页（permission.ts 守卫）。
+      // meta.agentChild 让页面按主区高度自滚
       {
         path: 'caps',
         component: () => import('@/views/smartdock/assistant/caps/index.vue'),

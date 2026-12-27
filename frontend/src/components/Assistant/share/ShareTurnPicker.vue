@@ -2,7 +2,6 @@
   <div class="stp" role="dialog" aria-label="选择要分享的回合">
     <div class="stp-hd">
       <button type="button" class="stp-all" :aria-pressed="allOn" @click="toggleAll">{{ allOn ? '取消全选' : '全选' }}</button>
-      <span class="stp-n">已选 {{ draft.length }} 轮</span>
     </div>
     <div class="stp-list">
       <label v-for="t in turns" :key="t.turnId" class="stp-it" :class="{ off: !t.completed, on: draftSet.has(t.index) }">
@@ -16,6 +15,7 @@
       <p v-if="turns.some((t) => !t.completed)" class="stp-tip">还没完成的回合不能分享</p>
     </div>
     <div class="stp-ft">
+      <span class="stp-n">已选 {{ draft.length }} 轮</span>
       <button type="button" class="stp-cancel" @click="emit('cancel')">取消</button>
       <span class="stp-dot">·</span>
       <button type="button" class="stp-ok" :disabled="draft.length === 0" @click="emit('confirm', [...draft])">确认</button>
@@ -110,6 +110,7 @@ function toggleAll() {
 }
 
 .stp-n {
+  margin-right: auto;
   color: var(--dcs-text-secondary);
   font-size: var(--dcs-font-xs);
 }

@@ -18,7 +18,7 @@
       noun="技能"
       @enabled="onGuideEnabled"
     />
-    <!-- Q14：4 个 ZCode 文档处理技能已启用（按实物标注脚本与参考）；4 个查看器显式标「未移植（缺宿主）」 -->
+    <!-- Q14：4 个 ZCode 文档处理技能已启用（按实物标注脚本与参考）；4 个查看器显式标「暂未提供」 -->
     <section class="sk-doc" aria-label="文档技能与查看器">
       <div class="sk-doc-head">
         <b>文档技能</b>

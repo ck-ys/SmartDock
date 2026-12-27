@@ -19,6 +19,8 @@ export interface RewindPreflight {
 
 export interface EditLoadedConfig {
   modelConfigId?: string;
+  /** 回合记录里当时的模型名（消息表 model 列） */
+  modelName?: string;
   thinkTier?: string;
   autoLevel?: 'ask' | 'self' | 'plan' | 'full';
   planEnabled?: boolean;
@@ -32,6 +34,8 @@ export interface EditSession {
   conversationId: string | number | null;
   /** 原消息已带附件数量（live 回合有；历史回放无记录） */
   existingAttachments: number;
+  /** 原消息附件卡片（进入编辑时载入输入区、可逐个移除；历史回放无记录） */
+  originalAttachments: Array<{ name: string; size?: number }>;
   /** 进入编辑那一刻输入框里的草稿（板上口径：取消或提交成功后恢复，字永远不丢） */
   draftStash: string;
   workspaceMode: EditWorkspaceMode;
@@ -40,7 +44,7 @@ export interface EditSession {
   preflightError: string;
   submitting: boolean;
   submitError: string;
-  /** 仅当回合数据里有记录时才有值（当前历史表无对应列，缺省 null） */
+  /** 仅当回合数据里有记录时才有值（当前消息表只落模型名一列；思考档位 / 权限模式 / Plan 无列，缺省 null） */
   loadedConfig: EditLoadedConfig | null;
 }
 
@@ -57,13 +61,30 @@ export function userMessageActions(input: {
   total: number;
   turnId: string;
   editingTurnId?: string | null;
+  /** GLM54 P2-8：补跑轮（HITL 确认/取消后的隐藏轮）不是用户消息，不出编辑入口 */
+  confirmResume?: boolean;
 }): UserMessageActions {
   const ed = input.editingTurnId ?? null;
   return {
     canCopy: true,
-    canEdit: input.total > 0 && input.index === input.total - 1 && ed !== input.turnId,
+    canEdit: !input.confirmResume && input.total > 0 && input.index === input.total - 1 && ed !== input.turnId,
     editingHere: ed === input.turnId
   };
+}
+
+/** GLM54 P2-8：可见用户回合里的位置（跳过 confirmResume 补跑轮——它不渲染用户气泡也不占用户消息序号） */
+export function visibleUserTurnPosition<T extends { id: string; confirmResume?: boolean }>(
+  turns: T[],
+  turnId: string
+): { index: number; total: number } {
+  let index = -1;
+  let total = 0;
+  for (const t of turns) {
+    if (t.confirmResume) continue;
+    if (t.id === turnId) index = total;
+    total += 1;
+  }
+  return { index, total };
 }
 
 /** 空文本且无附件（也无文件引用）不能发送 */
@@ -115,13 +136,18 @@ export function workspaceRewindOption(input: {
   return { disabled: false, reason: '', supported: true };
 }
 
-/** 仅保留目标之前的数据；目标必须是最后一条（否则返回 null 不给提交） */
-export function cutTurnsForEdit<T extends { id: string }>(
+/** 仅保留目标之前的数据；目标必须是最后一条真实用户轮（GLM54 P2-8：其后只允许跟 confirmResume
+ *  补跑轮——它们不渲染用户气泡，一并移除；补跑轮本身不可切。否则返回 null 不给提交） */
+export function cutTurnsForEdit<T extends { id: string; confirmResume?: boolean }>(
   turns: T[],
   turnId: string
 ): { kept: T[]; removed: T[] } | null {
   const idx = turns.findIndex((t) => t.id === turnId);
-  if (idx < 0 || idx !== turns.length - 1) {
+  if (idx < 0 || turns[idx]?.confirmResume) {
+    return null;
+  }
+  const after = turns.slice(idx + 1);
+  if (after.some((t) => !t.confirmResume)) {
     return null;
   }
   return { kept: turns.slice(0, idx), removed: turns.slice(idx) };
@@ -140,12 +166,14 @@ export function cutHistoryForEdit<T extends { role: string }>(history: T[]): { k
 /** 回合数据里若记录了当时的配置才取出；没有记录/非法值一律 null（调用方保留当前设置） */
 export function loadedConfigFields(config?: EditLoadedConfig | null): {
   modelConfigId: string | null;
+  modelName: string | null;
   thinkTier: string | null;
   autoLevel: 'ask' | 'self' | 'plan' | 'full' | null;
   planEnabled: boolean | null;
 } {
   const c = config ?? {};
   const model = typeof c.modelConfigId === 'string' ? c.modelConfigId.trim() : '';
+  const modelName = typeof c.modelName === 'string' ? c.modelName.trim() : '';
   const tier = typeof c.thinkTier === 'string' ? c.thinkTier.trim() : '';
   const tierOk = /^(fast|balanced|deep)$/.test(tier) ? tier : null;
   const autoOk =
@@ -154,10 +182,17 @@ export function loadedConfigFields(config?: EditLoadedConfig | null): {
       : null;
   return {
     modelConfigId: model || null,
+    modelName: modelName || null,
     thinkTier: tierOk,
     autoLevel: autoOk,
     planEnabled: typeof c.planEnabled === 'boolean' ? c.planEnabled : null
   };
+}
+
+/** 从回合记录取可载入的配置（当前消息表只落模型名一列；没有记录返回 null） */
+export function loadedConfigOfTurn(turn: { model?: string | null }): EditLoadedConfig | null {
+  const modelName = typeof turn?.model === 'string' ? turn.model.trim() : '';
+  return modelName ? { modelName } : null;
 }
 
 /** 错误对象 → 给用户看的一句原因（优先后端 msg） */

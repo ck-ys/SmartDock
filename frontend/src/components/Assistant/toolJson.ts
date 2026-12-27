@@ -79,7 +79,29 @@ const ARG_KEY_CN: Record<string, string> = {
   attachment_id: '附件',
   days: '天数',
   dept: '部门',
-  college: '部门'
+  college: '部门',
+  // DSFlash D-08：编辑 / 执行 / 检索类工具常用键（确定含义，不乱猜）
+  path: '路径',
+  file_path: '路径',
+  filePath: '路径',
+  file: '文件',
+  filename: '文件名',
+  old_text: '原内容',
+  new_text: '新内容',
+  content: '正文',
+  command: '命令',
+  script: '脚本',
+  pattern: '匹配',
+  glob: '文件模式',
+  limit: '上限',
+  offset: '偏移',
+  dir: '目录',
+  cwd: '工作目录',
+  url: '网址',
+  name: '名称',
+  task: '任务说明',
+  prompt: '提示词',
+  timeout: '超时'
 };
 
 /** Q6 甲（2026-11-07 拍板）：工具详情「参数」段——拆成键值对（中文键名 + 完整值），

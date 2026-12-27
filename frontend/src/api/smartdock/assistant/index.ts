@@ -58,16 +58,16 @@ export interface AssistantConversation {
   teamId?: number | string | null;
   /** 最新 run 派生状态（RUNNING / SUCCESS / FAILED / null=无 run 记录）；与 running 同源 */
   lastRunStatus?: 'RUNNING' | 'SUCCESS' | 'FAILED' | null;
-  /** Q6（2026-12-27）：归档时间（归档时写入；存量归档行回填 update_time） */
-  archivedAt?: string;
+  /** Q6（2026-12-27）：归档时间（归档时写入；存量归档行回填 update_time；活跃会话为 null，契约 P2-6） */
+  archivedAt?: string | null;
   /** Q10-16：置顶（服务端返回字符串 '1'/'0'，兼容布尔）；置顶行排在普通行之前 */
   isPinned?: string | boolean;
   /** Q10-17：未读（服务端按 lastMessageTime > lastReadAt 且有自动运行派生；仅列表/by-thread 返回） */
   unread?: boolean;
   /** Q10-17：最近已读时间（未读过为 null/缺省） */
   lastReadAt?: string | null;
-  /** Q10-19：创建时间（按创建时间排序 / 分组用） */
-  createTime?: string;
+  /** Q10-19：创建时间（按创建时间排序 / 分组用；DDL 可空，契约 P2-6） */
+  createTime?: string | null;
 }
 
 export interface AssistantMessage {
@@ -385,7 +385,7 @@ export interface AssistantEffectiveConfig {
   compactionTriggerTokens: number;
   /** 每人每日联网搜索次数上限（业务批3-④；后端 effective 记录序列化，缺省平台 20） */
   websearchLimitPerUser?: number;
-  /** 每日摘要开关（五需求批 R4b：'1'=每日 08:00 给发布人推未交摘要，'0'=关） */
+  /** 每日摘要开关（Q5：'1'=每日 08:00 汇总昨天助手使用与自动化运行推给管理员，'0'=关） */
   digestEnabled?: string;
   /** 助手对外称呼（快刀批 Q6；后端合并平台默认，非空=租户已自定义） */
   assistantName?: string;
@@ -429,7 +429,7 @@ export interface AssistantConfigUpdate {
   memoryEnabled?: string;
   /** @deprecated 批A-1 起不再生效（触发线按模型窗口自动派生）；保留字段仅为兼容旧客户端 */
   compactionTriggerTokens?: number;
-  /** 五需求批 R4b：每日摘要开关（'1'=每日 08:00 发布人未交摘要通知） */
+  /** Q5：每日摘要开关（'1'=每日 08:00 向管理员推送每日工作摘要） */
   digestEnabled?: '1' | '0';
   /** 快刀批 Q6：助手称呼——非空=改；''=清除回落平台默认；不发/undefined=保持现值 */
   assistantName?: string;
@@ -1534,7 +1534,7 @@ export interface ConversationShareRow {
   revokedAt?: string | null;
   lastAccessTime?: string | null;
   accessCount?: number | null;
-  createTime?: string;
+  createTime?: string | null;
   revoked: boolean;
   expired: boolean;
 }
@@ -1555,6 +1555,24 @@ export function listMyShares(params?: { keyword?: string; pageNum?: number; page
     url: '/assistant/share/mine',
     method: 'get',
     params
+  });
+}
+
+/** 分享可选回合（服务端权威回合序号，与公开页/分享过滤同一口径） */
+export interface ShareTurnOptionRow {
+  index: number;
+  messageId: number | string;
+  prompt: string;
+  summary: string;
+  completed: boolean;
+}
+
+export function listConversationShareTurns(conversationId: number | string) {
+  return request<ShareTurnOptionRow[]>({
+    url: '/assistant/share/turns',
+    method: 'get',
+    params: { conversationId },
+    custom: { silent: true }
   });
 }
 

@@ -23,32 +23,54 @@ export const DEFAULT_SHARE_PERMISSION: SharePermission = 'import';
 export const DEFAULT_SHARE_EXPIRY_DAYS: ShareExpiryDays = 7;
 
 export interface ShareTurnOption {
-  /** 会话内回合序号（0 基，含未完成回合；契约 turnIndexes 按此口径） */
+  /** 服务端回合序号（0 基，按未 superseded 的活跃 user 回合编号；契约 turnIndexes 按此口径） */
   index: number;
+  /** 对应界面回合 id（只用于「定位」滚动；服务端有、界面没加载到的回合为空串） */
   turnId: string;
   prompt: string;
   summary: string;
-  /** 运行中的回合可定位但不可勾选 */
+  /** 有非 partial 的 assistant 回复才可勾选 */
   completed: boolean;
 }
 
-const COMPLETED_PHASES = new Set(['done', 'stopped', 'error']);
-
-function summarize(text?: string): string {
-  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
-  return s.length > 120 ? s.slice(0, 120) + '…' : s;
+export interface ServerShareTurn {
+  index: number;
+  messageId?: string | number | null;
+  prompt: string;
+  summary: string;
+  completed: boolean;
 }
 
-export function buildShareTurns(
-  turns: Array<{ id: string; question: string; bufText?: string; phase?: string }>
+/**
+ * Q8-S 契约 P1（2026-12-27）：回合序号以服务端为准（与公开页/分享过滤同一口径）。
+ * 界面 state.turns 会夹带 HITL 合成轮、发送失败轮，且历史可能只加载最近 N 条，
+ * 拿界面数组下标当 turnIndexes 会错轮/漏轮；turnId 仅用于把服务端回合对回界面回合做定位。
+ */
+export function buildShareTurnsFromServer(
+  serverTurns: ServerShareTurn[],
+  uiTurns: Array<{ id: string; question: string; msgId?: string | number | null }>
 ): ShareTurnOption[] {
-  return turns.map((t, index) => ({
-    index,
-    turnId: t.id,
-    prompt: String(t.question ?? ''),
-    summary: summarize(t.bufText),
-    completed: COMPLETED_PHASES.has(String(t.phase ?? ''))
-  }));
+  const byMsgId = new Map<string, string>();
+  const byPrompt = new Map<string, string>();
+  for (const t of uiTurns ?? []) {
+    if (t.msgId !== null && t.msgId !== undefined && t.msgId !== '') {
+      byMsgId.set(String(t.msgId), t.id);
+    }
+    const key = String(t.question ?? '');
+    if (key && !byPrompt.has(key)) {
+      byPrompt.set(key, t.id);
+    }
+  }
+  return (serverTurns ?? []).map((s) => {
+    const msgKey = s.messageId === null || s.messageId === undefined ? '' : String(s.messageId);
+    return {
+      index: s.index,
+      turnId: byMsgId.get(msgKey) ?? byPrompt.get(String(s.prompt ?? '')) ?? '',
+      prompt: String(s.prompt ?? ''),
+      summary: String(s.summary ?? ''),
+      completed: !!s.completed
+    };
+  });
 }
 
 /** 默认选中全部已完成回合 */

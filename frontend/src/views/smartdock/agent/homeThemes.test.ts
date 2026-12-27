@@ -75,7 +75,8 @@ describe('Q1 首页卡片统一：5 套主题走 homeCardView，副标题改实�
   });
 
   it('卡片区有「换一批」：只轮换卡片池，不引入分时问候和插件推荐', () => {
-    expect(cardsTpl).toContain('试试这些');
+    // DSFlash D-09：删除未授权分组标题「试试这些」，只保留板上列出的「换一批」
+    expect(cardsTpl).not.toContain('试试这些');
     expect(cardsTpl).toContain('@click="nextCardBatch"');
     expect(cardsTpl).toContain('换一批');
     expect(cardsTpl).toContain('v-for="s in visibleCards"');

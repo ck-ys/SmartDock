@@ -103,4 +103,15 @@ describe('Q10-10 / Q10-11 右栏多页签接线守卫', () => {
     expect(planCard).toContain("done: '已完成'");
     expect(planCard).toContain('@click="onCardClick"');
   });
+
+  it('DSFlash D-16：无 planId 的旧卡不挂按钮语义；计划目录空态说明历史不保留；详情查不到给兜底文案', () => {
+    expect(planCard).toContain("const clickable = computed(() => !props.full && !!String(props.plan?.planId || '').trim());");
+    expect(planCard).toContain(`:role="clickable ? 'button' : undefined"`);
+    expect(planCard).toContain(':tabindex="clickable ? 0 : undefined"');
+    expect(planCard).toContain(`:aria-label="clickable ? '查看计划详情' : undefined"`);
+    expect(planCard).toContain('if (!clickable.value) return;');
+    expect(pane).toContain('暂无计划（历史会话不保留计划步骤）');
+    expect(pane).toContain('class="sp-plan-missing"');
+    expect(pane).toContain('这条计划已不在当前会话里，请回到「计划」目录重新选择。');
+  });
 });

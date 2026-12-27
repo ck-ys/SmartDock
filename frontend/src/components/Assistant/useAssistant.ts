@@ -22,6 +22,7 @@ import {
   cutHistoryForEdit,
   cutTurnsForEdit,
   editErrorMessage,
+  loadedConfigOfTurn,
   matchEditTarget,
   workspaceRewindOption,
   type EditSession
@@ -2287,6 +2288,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       messageId: turn.msgId ?? null,
       conversationId: null,
       existingAttachments: turn.attachments?.length ?? 0,
+      originalAttachments: (turn.attachments ?? []).slice(),
       draftStash: bindings.getDraft?.() ?? '',
       workspaceMode: 'preserve',
       preflight: null,
@@ -2294,7 +2296,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       preflightError: '',
       submitting: false,
       submitError: '',
-      loadedConfig: null
+      loadedConfig: loadedConfigOfTurn(turn)
     };
     // 现查会话 id / 最后一条用户消息行 id + 「同时重置文件」预检；查不到只影响提交，不拦进入编辑
     void loadEditTarget(gen);
@@ -2392,11 +2394,19 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
     edit.submitting = true;
     edit.submitError = '';
+    const gen = convGen;
     try {
       await rewindConversation(edit.conversationId, edit.messageId, edit.workspaceMode);
     } catch (e) {
+      if (gen !== convGen || state.editing !== edit) {
+        return { ok: false, stash: edit.draftStash };
+      }
       edit.submitting = false;
       edit.submitError = editErrorMessage(e);
+      return { ok: false, stash: edit.draftStash };
+    }
+    // 审阅回修 P2-4：等回退接口的工夫里切了会话或退出了编辑 → 晚归结果丢弃（别切错当前会话的回合）
+    if (gen !== convGen || state.editing !== edit) {
       return { ok: false, stash: edit.draftStash };
     }
     const cut = cutTurnsForEdit(state.turns, edit.turnId);
@@ -2581,6 +2591,20 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     toast('正在编辑排队消息（原草稿已暂存，取消后恢复）', 'info');
     return r.editText;
   }
+  /** GLM54 P2-3：编辑收尾后队列空闲（不在生成、未暂停）就自动续跑队首。
+   *  延到微任务：宿主在本函数返回后才 setDraft(恢复暂存草稿)，同步 consumeQueue 会把输入框里
+   *  还在的编辑正文当新草稿再排一遍（consumeQueue 读 bindings.getDraft()）。 */
+  function resumeQueueAfterEdit() {
+    if (state.sending || state.queuePaused) {
+      return;
+    }
+    queueMicrotask(() => {
+      if (state.sending || state.queuePaused) {
+        return;
+      }
+      consumeQueue();
+    });
+  }
   /** Q10-01：保存对排队消息的修改——原位替换并恢复进入编辑前暂存的草稿 */
   function queueEditSubmit(text: string): string {
     if (!state.queueEditing) {
@@ -2590,12 +2614,17 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     state.queue = r.queue;
     state.queueEditing = null;
     toast('已更新排队消息', 'ok');
+    resumeQueueAfterEdit();
     return r.restoredDraft;
   }
   /** Q10-01：取消编辑——队列不变，恢复暂存草稿 */
   function queueEditCancel(): string {
+    const had = !!state.queueEditing;
     const r = cancelQueueEdit(state.queueEditing);
     state.queueEditing = null;
+    if (had) {
+      resumeQueueAfterEdit();
+    }
     return r.restoredDraft;
   }
   /** Q10-21：排队消息上移 / 下移；正在编辑的那条冻结不可调序 */
@@ -3044,7 +3073,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     state.curConvArchived = false;
     state.draftMode = true;
     state.draftCreated = false;
-    // Q8：编辑态只属于当时那个会话——切走 / 新会话即退出（暂存草稿不跨会话带回，同队列口径）
+    // Q8：编辑态只属于当时那个会话——切走 / 新会话即退出；进入编辑时暂存的草稿由输入框按原会话还原（见 Composer 编辑缓冲）
     state.editing = null;
   }
 

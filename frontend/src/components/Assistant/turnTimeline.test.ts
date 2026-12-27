@@ -13,6 +13,7 @@ import {
   type TlItem
 } from './turnTimeline';
 import type { AssistantStep, TextSeg, ThinkSeg } from './useAssistant';
+import { toolCategory } from './trace';
 
 /**
  * 过程行时间线（2026-12-20 拍板 Q1–Q4/Q7）：纯函数。
@@ -219,6 +220,24 @@ describe('过程行文案与分组判定', () => {
     expect(stepTargetText(step({ id: '1', name: 'web_search', argsText: '{"query":"长图"}' }))).toBe('长图');
     expect(stepTargetText(step({ id: '1', name: 'knowledge_search', argsText: '{"query":"年假"}' }))).toBe('年假');
     expect(stepTargetText(step({ id: '1', name: 'query_audit_log', verb: '查询审计' }))).toBe('查询审计');
+  });
+
+  it('DSFlash D-02：grep/glob/memory/技能读取类工具按查阅归类，目标取搜索关键词（pattern/glob）而不是目录', () => {
+    expect(toolCategory('grep_files')).toBe('read');
+    expect(toolCategory('glob_files')).toBe('read');
+    expect(toolCategory('memory_read')).toBe('read');
+    expect(toolCategory('load_skill_through_path')).toBe('read');
+    expect(toolCategory('view_skill')).toBe('read');
+    const grep = step({ id: '1', name: 'grep_files', argsText: '{"pattern":"纪要","path":"notes"}' });
+    expect(stepTargetText(grep)).toBe('纪要');
+    expect(singleSummaryText(grep)).toBe('已查阅 纪要');
+    expect(kidVerbOf(grep)).toBe('已查阅');
+    const glob = step({ id: '1', name: 'glob_files', argsText: '{"pattern":"**/*.md","path":"docs"}' });
+    expect(stepTargetText(glob)).toBe('**/*.md');
+    expect(stepTargetText(step({ id: '1', name: 'glob_files', argsText: '{"glob":"*.ts","path":"src"}' }))).toBe('*.ts');
+    // 只有 path 时退回 path；都没有时退回动词，不把工具名当目标
+    expect(stepTargetText(step({ id: '1', name: 'grep_files', argsText: '{"path":"notes"}' }))).toBe('notes');
+    expect(stepTargetText(step({ id: '1', name: 'grep_files', argsText: '{}' }))).toBe('grep_files');
   });
 
   it('知识库检索工具显示「查询知识库」与命中条数，不暴露库 id / 连接地址', () => {

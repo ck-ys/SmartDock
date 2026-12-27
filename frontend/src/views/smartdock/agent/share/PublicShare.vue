@@ -24,7 +24,7 @@
             :class="t.role === 'user' ? 'is-user' : 'is-ai'"
           >
             <div v-if="t.role === 'user'" class="ps-q">{{ t.content }}</div>
-            <div v-else class="ps-a md-body" v-html="renderMd(t.content)"></div>
+            <div v-else class="ps-a md-body" v-html="renderMd(t.content, { static: true })"></div>
           </li>
         </ol>
         <div v-else class="ps-state">这段分享没有可显示的内容</div>
@@ -33,7 +33,7 @@
           <button type="button" class="ps-btn" :disabled="importing" @click="doImport">
             {{ importing ? '正在导入…' : '导入并继续' }}
           </button>
-          <p class="ps-hint">登录后把这段对话复制成你的新会话，接着往下问；原分享不受影响。</p>
+          <p class="ps-hint">{{ loggedIn ? '把这段对话复制成你的新会话，接着往下问；原分享不受影响。' : '登录后把这段对话复制成你的新会话，接着往下问；原分享不受影响。' }}</p>
           <p v-if="importError" class="ps-err" role="alert">{{ importError }}</p>
         </footer>
       </template>
@@ -64,6 +64,8 @@ const failure = ref('');
 const share = ref<PublicShareVo | null>(null);
 const importing = ref(false);
 const importError = ref('');
+/** DSFlash D-18：已登录时提示不再写「登录后」（初始读一次、挂载后再对一次） */
+const loggedIn = ref(!!getToken());
 
 const token = computed(() => String(route.params.token ?? '').trim());
 const canImport = computed(() => !!share.value && publicShareCanImport(share.value.permission));
@@ -156,6 +158,7 @@ watch(token, (t, old) => {
 });
 
 onMounted(() => {
+  loggedIn.value = !!getToken();
   mountNoindex();
   void load();
 });
@@ -276,6 +279,39 @@ onBeforeUnmount(unmountNoindex);
   :deep(table) {
     border-collapse: collapse;
     font-size: 13px;
+  }
+  :deep(.tbl) {
+    margin: 10px 0;
+    max-width: 100%;
+  }
+  :deep(.tbl-scroll) {
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  :deep(th),
+  :deep(td) {
+    padding: 4px 8px;
+    border: 1px solid var(--ps-line);
+    text-align: left;
+  }
+  :deep(.cc) {
+    margin: 10px 0;
+  }
+  :deep(.cc-bar) {
+    padding: 4px 10px;
+    border: 1px solid var(--ps-line);
+    border-bottom: 0;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    background: var(--ps-page);
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--ps-ink-2);
+  }
+  :deep(.cc pre) {
+    margin-top: 0;
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
   }
   :deep(img) {
     max-width: 100%;

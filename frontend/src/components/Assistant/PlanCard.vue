@@ -1,9 +1,9 @@
 <template>
   <CardShell
-    :class="{ 'pcard-clickable': !full }"
-    :role="full ? undefined : 'button'"
-    :tabindex="full ? undefined : 0"
-    :aria-label="full ? undefined : '查看计划详情'"
+    :class="{ 'pcard-clickable': clickable }"
+    :role="clickable ? 'button' : undefined"
+    :tabindex="clickable ? 0 : undefined"
+    :aria-label="clickable ? '查看计划详情' : undefined"
     @click="onCardClick"
     @keydown.enter.prevent="onCardClick"
     @keydown.space.prevent="onCardClick"
@@ -79,9 +79,12 @@ function stepStateLabel(state: string): string {
   )[state] ?? '待执行';
 }
 
+/** DSFlash D-16：只有紧凑态且带 planId 的正式计划才挂按钮语义（无 planId 的旧卡点击是死按钮） */
+const clickable = computed(() => !props.full && !!String(props.plan?.planId || '').trim());
+
 /** 消息流只读卡点击 → 通知 Workspace 打开右栏计划详情页签（仅带 planId 的正式计划） */
 function onCardClick(): void {
-  if (props.full) return;
+  if (!clickable.value) return;
   requestPlanDetailOpen(String(props.plan?.planId || ''));
 }
 

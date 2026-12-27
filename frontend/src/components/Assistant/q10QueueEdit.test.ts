@@ -9,6 +9,7 @@ const read = (name: string) => fs.readFileSync(path.resolve(HERE, name), 'utf8')
 const USE = read('useAssistant.ts');
 const COMPOSER = read('Composer.vue');
 const WORKSPACE = read('AssistantWorkspace.vue');
+const DRAWER = read('AssistantDrawer.vue');
 
 const queue = () => [
   { text: '第一条', pendingId: 1 },
@@ -104,5 +105,36 @@ describe('Q10-01/Q10-21 接线守卫', () => {
     expect(WORKSPACE).toContain('function onQueueMove');
     const edit = WORKSPACE.slice(WORKSPACE.indexOf('function onQueueEdit('), WORKSPACE.indexOf('function onQueueGo('));
     expect(edit).toContain('queueEdit(i, composerRef.value?.draftText ?? \'\')');
+  });
+
+  it('GLM54 P2-2：队列编辑态下回车 / 发送键 = 保存并重发，不能把编辑正文当新消息 emit send', () => {
+    const onSend = COMPOSER.slice(COMPOSER.indexOf('function onSend()'), COMPOSER.indexOf('function clearSentDraft'));
+    expect(onSend).toContain('if (props.state.queueEditing)');
+    expect(onSend).toContain("emit('queue-edit-submit')");
+    // 分流必须在 emit('send') 之前，且直接 return
+    expect(onSend.indexOf('props.state.queueEditing')).toBeLessThan(onSend.indexOf("emit('send',"));
+    expect(onSend.slice(onSend.indexOf('props.state.queueEditing'), onSend.indexOf("emit('send',"))).toContain('return;');
+  });
+
+  it('GLM54 P2-3：保存 / 取消编辑后自动续跑队列（延到微任务，让宿主先回填暂存草稿）', () => {
+    expect(USE).toContain('function resumeQueueAfterEdit(');
+    const helper = USE.slice(USE.indexOf('function resumeQueueAfterEdit('), USE.indexOf('function queueEditSubmit('));
+    expect(helper).toContain('queueMicrotask(');
+    expect(helper).toContain('consumeQueue()');
+    expect(helper).toMatch(/state\.sending \|\| state\.queuePaused/);
+    const submit = USE.slice(USE.indexOf('function queueEditSubmit('), USE.indexOf('function queueEditCancel('));
+    expect(submit).toContain('resumeQueueAfterEdit()');
+    const cancel = USE.slice(USE.indexOf('function queueEditCancel('), USE.indexOf('function queueMove('));
+    expect(cancel).toContain('resumeQueueAfterEdit()');
+  });
+
+  it('GLM54 P2-2：抽屉也接上编辑提交 / 取消 / 调序（不能点 ✎ 后卡死在编辑态）', () => {
+    expect(DRAWER).toContain('@queue-edit-submit="onQueueEditSubmit"');
+    expect(DRAWER).toContain('@queue-edit-cancel="onQueueEditCancel"');
+    expect(DRAWER).toContain('@queue-move="onQueueMove"');
+    expect(DRAWER).toMatch(/queueEdit,\s*queueEditSubmit,\s*queueEditCancel,\s*queueMove,\s*queueGo/);
+    expect(DRAWER).toContain('function onQueueEditSubmit');
+    expect(DRAWER).toContain('function onQueueEditCancel');
+    expect(DRAWER).toContain('function onQueueMove');
   });
 });

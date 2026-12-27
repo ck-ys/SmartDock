@@ -23,6 +23,8 @@ const capsIndex = read('src/views/smartdock/assistant/caps/index.vue');
 const skillLibraryVue = read('src/views/smartdock/assistant/caps/SkillLibrary.vue');
 const skillInstallVue = read('src/views/smartdock/assistant/caps/SkillInstallPanel.vue');
 const skillLibraryTs = read('src/views/smartdock/assistant/caps/skillLibrary.ts');
+const skillListVue = read('src/views/smartdock/agent/settingsCapability/SettingsSkillList.vue');
+const capabilitySkeletonVue = read('src/views/smartdock/agent/SettingsAgentCapabilitySkeleton.vue');
 
 function fnBody(source: string, start: string, end: string): string {
   const from = source.indexOf(start);
@@ -31,6 +33,13 @@ function fnBody(source: string, start: string, end: string): string {
   expect(to).toBeGreaterThan(from);
   return source.slice(from, to);
 }
+
+describe('DSFlash D-01：智能体工作台打开空会话时不回退旧欢迎页', () => {
+  const workspace = read('src/components/Assistant/AssistantWorkspace.vue');
+  it('agent 变体一律隐藏旧 HeroWelcome（含已选中会话但还没有回合时）', () => {
+    expect(workspace).toMatch(/:hide-welcome="[^"]*variant === 'agent'[^"]*"/);
+  });
+});
 
 describe('Q3-1 记忆页开关跟随租户总开关', () => {
   it('关闭时开关禁用并显示长期记忆未开启说明', () => {
@@ -64,10 +73,19 @@ describe('Q3-2 扩展市场主题卡文案', () => {
 });
 
 describe('Q3-4 专家页去作用域词 / 去重', () => {
-  it('卡片与详情状态文案去掉「同租户共享 / 同租户可用 / 同租户可见」', () => {
+  it('卡片与详情状态文案去掉「同租户共享 / 同租户可用 / 同租户可见」，也不再换成新作用域词', () => {
     expect(expertsIndex).not.toContain('同租户');
     expect(expertDialog).not.toContain('同租户');
-    expect(expertDialog).not.toContain('可见范围');
+    // DSFlash D-11：去词不是换词（全单位共用 / 可用范围 / 可见范围 / 共用 均不得出现）
+    expect(expertDialog).not.toMatch(/可见范围|可用范围|全单位共用|共用/);
+    expect(expertDialog).not.toMatch(/租户/);
+  });
+
+  it('DSFlash 回归 P2-4：左栏专家导航悬停文案不再带作用域词', () => {
+    const nav = read('src/views/smartdock/agent/agentNav.ts');
+    const sideNav = read('src/views/smartdock/agent/AgentSideNav.vue');
+    expect(nav).not.toContain('同租户');
+    expect(sideNav).not.toContain('同租户');
   });
 
   it('页头不再重复 h1「专家」，分类封面条与骨架不渲染', () => {
@@ -99,6 +117,17 @@ describe('Q3-5 能力中心：查看器折成一行 / 去平台级 / 去哈希�
     expect(skillInstallVue).not.toContain('跨租户不可见');
     expect(skillLibraryTs).toContain('export function readableSkillVersion(');
   });
+
+  it('DSFlash D-13：安装列表 / 审批卡 / 审计表不再展示 sha256；设置技能页去租户词、英文说明给中文兜底', () => {
+    const installTpl = skillInstallVue.slice(0, skillInstallVue.indexOf('<script'));
+    expect(installTpl).not.toContain('sha256');
+    expect(installTpl).not.toContain('shortHash');
+    expect(skillListVue).not.toMatch(/租户/);
+    expect(skillListVue).toContain('function skillDescText(');
+    expect(skillListVue).toContain('skillDescText(row.description)');
+    expect(skillListVue).toContain('skillDesc((desc');
+    expect(capabilitySkeletonVue).not.toContain('本租户共享');
+  });
 });
 
 describe('Q3-6 模型设置页脚与左栏用量项', () => {
@@ -126,5 +155,28 @@ describe('Q4 能力中心概览页（/agent/caps）接线', () => {
     expect(capsIndex).toContain('buildCapsOverviewItems(');
     // 数字来自现有接口
     expect(capsIndex).toContain('listKbKnowledgeBases(');
+  });
+
+  it('概览知识库数量按权限分流：管理员列全部库，成员读连接 allowedKbIds（不调管理员接口防 403）', () => {
+    expect(capsIndex).toContain("import { getKbConnection, listKbKnowledgeBases } from '@/api/smartdock/assistant/knowledge';");
+    const fn = fnBody(capsIndex, 'async function loadOverviewCounts()', '\ntype SecKey');
+    expect(fn).toContain('canConfig.value ? listKbKnowledgeBases() : getKbConnection()');
+    expect(fn).toContain('allowedKbIds');
+  });
+});
+
+describe('DSFlash D-14：子页嵌入壳层时不重复渲染同名 h1', () => {
+  it('归档 / 自动化页内不再写 h1（壳层已显示页面标题）', () => {
+    const archive = read('src/views/smartdock/agent/archive/index.vue');
+    const automation = read('src/views/smartdock/agent/automation/index.vue');
+    expect(archive).not.toMatch(/<h1\b/);
+    expect(automation).not.toMatch(/<h1\b/);
+  });
+
+  it('能力中心嵌入分支不写 h1，旧后台独立地址仍保留页头 h1', () => {
+    const tpl = capsIndex.slice(capsIndex.indexOf('<template>'), capsIndex.indexOf('<script'));
+    const embeddedBranch = tpl.slice(tpl.indexOf('v-if="embedded"'), tpl.indexOf('<template v-else>'));
+    expect(embeddedBranch).not.toMatch(/<h1\b/);
+    expect(tpl).toMatch(/<template v-else>[\s\S]*<h1>能力中心<\/h1>/);
   });
 });

@@ -5,7 +5,8 @@
  * - 内置卡与 4 个模板换成平台通用（每日工作摘要 / 写周报 / 文档同步 / 每周回顾），不依赖任务 demo，
  *   标题 / 说明 / 提示词不得出现任务 demo 词；
  * - 副标题只渲染一处（header 下），tabs 下的重复提示行撤掉；
- * - 旧后端 /assistant/automations/templates 仍是任务 demo 四卡，本批页面直接使用静态通用目录。
+ * - 后端 GET /assistant/automations/templates（AutomationTemplateCatalog）已同步为平台通用四项，
+ *   与静态目录逐字一致；本批页面直接使用静态通用目录。
  */
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';

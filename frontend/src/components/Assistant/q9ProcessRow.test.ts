@@ -189,13 +189,16 @@ describe('Q9-09 赞踩本地持久化', () => {
 });
 
 describe('Q9-24 MCP 动作名接 ACT 中文映射', () => {
-  it('平台词典命中用中文；未登记按机械标识符格式化，不剩「调用工具」', () => {
+  it('D-22：平台词典命中用中文；未登记 MCP 工具名走中文动作映射或统一兜底，不直出英文', () => {
     expect(mcpActionLabel('read_file')).toBe('读归档');
-    expect(mcpActionLabel('read_directory')).toBe('read directory');
-    expect(mcpActionLabel('weird__tool-name')).toBe('weird tool name');
-    expect(mcpActionLabel('read_directory', 'read directory')).toBe('read directory');
-    expect(mcpActionLabel('read_directory', '调用工具')).toBe('read directory');
-    expect(mcpActionLabel('')).toBe('调用工具');
+    expect(mcpActionLabel('read_directory')).toBe('读目录');
+    expect(mcpActionLabel('list_directory')).toBe('列目录');
+    expect(mcpActionLabel('get_file_info')).toBe('获取文件信息');
+    expect(mcpActionLabel('weird__tool-name')).toBe('调用外部工具');
+    expect(mcpActionLabel('read_directory', 'read directory')).toBe('读目录');
+    expect(mcpActionLabel('read_directory', '调用工具')).toBe('读目录');
+    expect(mcpActionLabel('list_directory_with_sizes')).toBe('调用外部工具');
+    expect(mcpActionLabel('')).toBe('调用外部工具');
   });
 });
 

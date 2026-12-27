@@ -96,7 +96,7 @@ describe('Q10 MCP 轨迹行', () => {
     document.body.innerHTML = '';
   });
 
-  it('行头显示服务名与动作名（Q9-24 走 ACT 中文 / 可读词，不直出下划线英文原名）；展开显示完整结果卡 + 复制按钮', async () => {
+  it('行头显示服务名与动作名（Q9-24 / D-22 走中文动作映射，不直出英文原名）；展开显示完整结果卡 + 复制按钮', async () => {
     const root = await mount(McpTrace, {
       step: step({ name: 'read_directory', verb: 'read directory', status: 'ok', durMs: 1200 }),
       server: 'filesystem',
@@ -108,7 +108,8 @@ describe('Q10 MCP 轨迹行', () => {
       errorText: ''
     });
     expect(root.textContent).toContain('MCP · filesystem');
-    expect(root.textContent).toContain('read directory');
+    expect(root.textContent).toContain('读目录');
+    expect(root.textContent).not.toContain('read directory');
     expect(root.textContent).not.toContain('read_directory');
     expect(root.textContent).toContain('1.2 秒');
     expect(root.querySelector('.mcp-out')?.textContent).toContain('共 3 个文件');
@@ -163,5 +164,18 @@ describe('Q10 MCP 轨迹行', () => {
     expect(root.querySelector('.mcp-err')?.textContent).toContain('连接超时');
     expect(root.querySelector('.mcp-copy')?.textContent).toContain('复制错误');
     expect(root.querySelector('.mcp-out')).toBeNull();
+  });
+});
+
+describe('Q9-03 StatPanel 状态图标：已拒绝 / 已停止中性降级（不冒充完成对勾）', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, 'StatPanel.vue'), 'utf8');
+
+  it('步骤行与文件行对 denied/stopped 用中性图标与状态词，不给 check', () => {
+    expect(src).toMatch(/s\.status === 'denied' \|\| s\.status === 'stopped'" name="minus"/);
+    expect(src).toContain('stepStateSuffix(s.status)');
+    expect(src).toMatch(/function stepStateSuffix\(status\?: string\): string \{[\s\S]*?status === 'denied'[\s\S]*?' · 已拒绝'[\s\S]*?status === 'stopped'[\s\S]*?' · 已停止'/);
+    // 文件分区映射：denied / stopped 落 idle（中性），不再归 ok 给绿勾
+    expect(src).toMatch(/status: s\.status === 'err' \? 'err' : s\.status === 'run' \? 'run' : s\.status === 'ok' \? 'ok' : 'idle'/);
+    expect(src).toMatch(/r\.status === 'idle'" name="minus"/);
   });
 });

@@ -1496,7 +1496,7 @@ function toggleRow(key: string) {
 /** Q9-21：明细开合/整轮折叠改变高度后，通知消息流重算右侧轨道当前定位 */
 function notifyLayoutChange() {
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('dcs-layout-change'));
+    window.dispatchEvent(new CustomEvent('smartdock-layout-change'));
   }
 }
 watch(
@@ -2819,6 +2819,36 @@ function expandAllSteps() {
   notifyLayoutChange();
 }
 
+/** D-07：失败 exec 的 JSON 结果解析成人话（优先 stderr，其次 stdout / 错误信息，再退出码）；原始 JSON 留在「查看调用详情」 */
+function execErrText(step: AssistantStep): string {
+  const raw = (step.resultFull || step.brief || '').trim();
+  if (!raw) {
+    return '';
+  }
+  const out = execOutputOf(raw);
+  let stderr = '';
+  let stdout = '';
+  let errMsg = '';
+  try {
+    const o = JSON.parse(raw) as Record<string, unknown>;
+    if (o && typeof o === 'object' && !Array.isArray(o)) {
+      stderr = typeof o.stderr === 'string' ? o.stderr.trim() : '';
+      stdout = typeof o.stdout === 'string' ? o.stdout.trim() : '';
+      errMsg =
+        (typeof o.error === 'string' ? o.error.trim() : '') || (typeof o.message === 'string' ? o.message.trim() : '');
+    }
+  } catch {
+    // 纯文本输出
+  }
+  const text = stderr || stdout || errMsg || (out.noOutput ? '' : out.text);
+  if (text) {
+    return out.exitCode !== null ? `${text}（退出码 ${out.exitCode}）` : text;
+  }
+  if (out.exitCode !== null) {
+    return `退出码 ${out.exitCode}`;
+  }
+  return '';
+}
 /** 失败原因（Q10：虚线下划线 + 原因，不静默变完成）：优先工具返回里的 message，再退回原文 */
 function stepErrReason(step: AssistantStep): string {
   if (step.name === 'ask_user') {
@@ -2828,6 +2858,12 @@ function stepErrReason(step: AssistantStep): string {
     // 外接知识库：只显示固定人话提示，不把外库报错 / 连接地址铺给用户
     const k = parseKnowledgeSearchResult(step.resultFull || '', step.name);
     return k?.status === 'BLOCKED' ? KNOWLEDGE_BLOCKED_TEXT : KNOWLEDGE_UNAVAILABLE_TEXT;
+  }
+  if (isExecStep(step)) {
+    const t = execErrText(step);
+    if (t) {
+      return t;
+    }
   }
   const parsed = parseToolJson(step.resultFull || '') as (Record<string, unknown> & { message?: unknown }) | null;
   const msg = parsed && typeof parsed.message === 'string' ? parsed.message : '';
@@ -2850,6 +2886,9 @@ function toolErrorText(step: AssistantStep): string {
   }
   if (step.name === 'knowledge_search') {
     return stepErrReason(step);
+  }
+  if (isExecStep(step)) {
+    return execErrText(step) || '这一步没有返回错误详情';
   }
   const raw = (step.resultFull || step.brief || '').replace(/\s+/g, ' ').trim();
   return raw || '这一步没有返回错误详情';
@@ -4630,6 +4669,7 @@ html[data-palette='zcode'] .dcs-turn {
     flex-wrap: wrap;
   }
   .prow-txt {
+    flex: 1 1 0;
     flex-wrap: wrap;
     row-gap: 2px;
   }

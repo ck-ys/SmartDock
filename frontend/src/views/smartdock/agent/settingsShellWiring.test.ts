@@ -54,7 +54,7 @@ describe('设置页左栏分组（2026-12-17 Q1-1/Q7-1；2026-12-26 Q4-1 恢复�
 
   it('搜索覆盖个人项 + 模型设置（Q4-1 恢复）+ 智能体项，deployment/tenant/audit 不进设置搜索', () => {
     const visible = fnBody(settings, 'const VISIBLE_SEARCH_SECTIONS = new Set([', ']);');
-    for (const key of ['general', 'model', 'appearance', 'memory', 'security', 'runtime', 'skills', 'tools', 'mcp']) {
+    for (const key of ['general', 'model', 'appearance', 'memory', 'security', 'data', 'runtime', 'skills', 'tools', 'mcp']) {
       expect(visible).toContain(`'${key}'`);
     }
     for (const key of ['deployment', 'tenant', 'audit']) {
@@ -121,9 +121,9 @@ describe('个人设置分节与回退后的独立路由', () => {
     expect(router).not.toMatch(/path: 'caps',\s*redirect: \(to\) => legacySettingsRedirect/);
   });
 
-  it('设置页不再保留未用的 SECTION_KEYS 常量（类型别名供模型接线守卫保留）', () => {
+  it('设置页不再保留未用的 SECTION_KEYS 常量与旧 SectionKey 类型（统一用 SettingsSectionKey）', () => {
     expect(settings).not.toContain('const SECTION_KEYS');
-    expect(settings).toContain("type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant'");
+    expect(settings).not.toContain('type SectionKey =');
   });
 
   it('Q4-1：model 分节直接挂载 ModelSettingsPanel（不按 canManageModels 隐藏），移除「由管理员管理」假占位', () => {

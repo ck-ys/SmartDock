@@ -7,6 +7,7 @@
  * - 查阅 / 执行：按 trace.ts 的类别（read / exec）计数（Q9-05：失败调用也计入总数）；
  * - 修改：只数真的落到文件上的路径（write_file / edit_file / doc_toolbox 的结果或入参 path），
  *   同一路径一轮写多次只算 1 个文件；发催办、存记忆这类非文件写操作不冒充「文件」；
+ *   只认真正落盘的步骤：已拒绝 / 已停止 / 失败不算修改（也不叫失败）；运行中的写文件仍计入当前进度；
  * - 失败：status==='err' 的步数单独在「其中失败 M」列（拒绝 / 已停止不叫失败）。
  * 没有任何数据时 hasData=false，界面不渲染统计行。
  */
@@ -104,7 +105,14 @@ export function buildTurnStats(steps: StepLike[] | null | undefined): TurnStats 
     paths.add(f.path);
   }
   for (const s of list) {
-    if (!s.name || !FILE_TOOLS.has(s.name) || s.status === 'err') {
+    // 已拒绝 / 已停止 / 失败不算修改（同 turnFiles.collectTurnFiles 口径）；运行中的写文件仍计入当前进度
+    if (
+      !s.name ||
+      !FILE_TOOLS.has(s.name) ||
+      s.status === 'err' ||
+      s.status === 'denied' ||
+      s.status === 'stopped'
+    ) {
       continue;
     }
     if (!isTurnFileWriteStep(s)) {

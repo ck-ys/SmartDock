@@ -6,7 +6,7 @@
       :selected="selected"
       @confirm="onPick"
       @cancel="pickerOpen = false"
-      @locate="(i) => emit('locate', i)"
+      @locate="onLocate"
     />
     <div class="sp-card" role="dialog" aria-label="分享对话">
       <div class="sp-hd">
@@ -23,6 +23,8 @@
         <p class="sp-note">{{ createdNote }}</p>
         <p v-if="notice" class="sp-note" role="status">{{ notice }}</p>
         <div class="sp-foot">
+          <button type="button" class="sp-linkbtn" @click="startEdit">修改设置</button>
+          <button type="button" class="sp-linkbtn sp-danger" @click="stopShare">停止分享</button>
           <a class="sp-view" :href="created.link" target="_blank" rel="noopener noreferrer">浏览器查看</a>
         </div>
       </template>
@@ -63,6 +65,7 @@
         </template>
         <p v-if="notice" class="sp-note" role="status">{{ notice }}</p>
         <p v-if="error" class="sp-err" role="alert">{{ error }}</p>
+        <p v-if="turnsError" class="sp-err" role="alert">{{ turnsError }}</p>
         <div class="sp-foot">
           <button type="button" class="sp-go" :disabled="!canGo" @click="create">{{ permission === 'private' ? '设为仅自己' : '生成分享链接' }}</button>
         </div>
@@ -80,7 +83,7 @@
  * 打开时先查这段对话有没有有效的分享，有就直接显示那条链接（不会重复生成）。
  */
 import { computed, onMounted, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '../IconSpan.vue';
 import ShareTurnPicker from './ShareTurnPicker.vue';
 import {
@@ -89,17 +92,19 @@ import {
   SHARE_EXPIRY_OPTIONS,
   SHARE_PERMISSIONS,
   buildShareCreatePayload,
-  buildShareTurns,
+  buildShareTurnsFromServer,
   canCreateShare,
   completedTurnIndexes,
   defaultShareSelection,
   resolveShareLink,
   shareScopeLabel,
+  type ServerShareTurn,
   type ShareExpiryDays,
   type SharePermission
 } from './shareState';
 import {
   createConversationShare,
+  listConversationShareTurns,
   listMyShares,
   revokeConversationShare,
   type ConversationShareRow
@@ -108,13 +113,13 @@ import {
 const props = defineProps<{
   conversationId: string | number;
   conversationTitle: string;
-  turns: Array<{ id: string; question: string; bufText?: string; phase?: string }>;
+  turns: Array<{ id: string; question: string; msgId?: string | number | null; bufText?: string; phase?: string }>;
 }>();
 
 const emit = defineEmits<{
   close: [];
-  /** 勾选面板「定位」：宿主把这一轮滚到眼前 */
-  locate: [index: number];
+  /** 勾选面板「定位」：宿主把这一轮滚到眼前（turnId 为空表示界面还没加载到这一轮） */
+  locate: [turnId: string];
 }>();
 
 const title = ref('');
@@ -129,15 +134,27 @@ const notice = ref('');
 const created = ref<{ id: string | number; link: string; permission: string; expiresInDays: ShareExpiryDays } | null>(null);
 /** 这段对话现有的分享（打开时查一次；「仅自己」要靠它找到该停哪条） */
 let mine: ConversationShareRow[] = [];
+/** 服务端权威回合列表（契约 turnIndexes 口径；未加载到前不能生成） */
+const serverTurns = ref<ServerShareTurn[] | null>(null);
+const turnsLoading = ref(true);
+const turnsError = ref('');
 
-const turnOptions = computed(() => buildShareTurns(props.turns));
+const turnOptions = computed(() =>
+  serverTurns.value ? buildShareTurnsFromServer(serverTurns.value, props.turns) : []
+);
 const completedIndexes = computed(() => completedTurnIndexes(turnOptions.value));
-const scopeLabel = computed(() => shareScopeLabel(selected.value.length, completedIndexes.value.length));
+const scopeLabel = computed(() => {
+  if (turnsLoading.value) return '加载中…';
+  if (turnsError.value) return '分享内容加载失败';
+  return shareScopeLabel(selected.value.length, completedIndexes.value.length);
+});
 const defaultTitle = computed(() => props.conversationTitle || '');
 const canGo = computed(() =>
   permission.value === 'private'
     ? !submitting.value
-    : canCreateShare({ confirmed: confirmed.value, selectedCount: selected.value.length, submitting: submitting.value })
+    : !turnsLoading.value &&
+      !turnsError.value &&
+      canCreateShare({ confirmed: confirmed.value, selectedCount: selected.value.length, submitting: submitting.value })
 );
 const createdNote = computed(() => {
   if (!created.value) return '';
@@ -151,7 +168,7 @@ function isActive(row: ConversationShareRow): boolean {
 }
 
 onMounted(async () => {
-  selected.value = defaultShareSelection(turnOptions.value);
+  void loadTurns();
   try {
     const body = (await listMyShares({ pageNum: 1, pageSize: 100 })) as unknown as { rows?: ConversationShareRow[] };
     mine = Array.isArray(body?.rows) ? body.rows : [];
@@ -169,6 +186,32 @@ onMounted(async () => {
   }
 });
 
+/** 服务端权威回合（Q8-S 契约 P1）：序号/可勾选/摘要与公开页过滤同一口径，不再按界面下标推算 */
+async function loadTurns() {
+  turnsLoading.value = true;
+  turnsError.value = '';
+  try {
+    const body = (await listConversationShareTurns(props.conversationId)) as unknown as {
+      data?: ServerShareTurn[];
+    };
+    const rows = Array.isArray(body?.data) ? body.data : [];
+    serverTurns.value = rows;
+    selected.value = defaultShareSelection(turnOptions.value);
+  } catch {
+    serverTurns.value = null;
+    turnsError.value = '分享内容加载失败，请关闭后重试';
+  } finally {
+    turnsLoading.value = false;
+  }
+}
+
+function onLocate(index: number) {
+  const hit = turnOptions.value.find((t) => t.index === index);
+  if (hit?.turnId) {
+    emit('locate', hit.turnId);
+  }
+}
+
 /** 列表接口不回地址，按本站 /s/令牌 拼（后端创建接口才回 url） */
 function buildUrl(token: string): string {
   return `${window.location.origin}/s/${encodeURIComponent(String(token ?? ''))}`;
@@ -185,21 +228,99 @@ function onPick(indexes: number[]) {
   pickerOpen.value = false;
 }
 
+function liveShares(): ConversationShareRow[] {
+  return mine.filter(isActive);
+}
+
+/** DSFlash D-17：已有有效分享 → 回到表单改标题 / 权限 / 有效期 / 回合（重新生成后旧链接自动停止） */
+function startEdit() {
+  const live = liveShares()[0];
+  if (!live) {
+    created.value = null;
+    return;
+  }
+  title.value = live.title || '';
+  permission.value = live.permission === 'view' ? 'view' : live.permission === 'import' ? 'import' : DEFAULT_SHARE_PERMISSION;
+  expiry.value = expiryDaysOf(live);
+  const picked = Array.isArray(live.turnIndexes) ? live.turnIndexes : null;
+  if (picked && picked.length) {
+    const valid = new Set(completedIndexes.value);
+    const kept = picked.filter((i) => valid.has(i));
+    selected.value = kept.length ? kept : defaultShareSelection(turnOptions.value);
+  } else {
+    selected.value = defaultShareSelection(turnOptions.value);
+  }
+  confirmed.value = false;
+  notice.value = '';
+  error.value = '';
+  created.value = null;
+}
+
+/** DSFlash D-17：停止分享前先确认，链接立即失效 */
+async function stopShare() {
+  const live = liveShares();
+  if (!live.length) {
+    created.value = null;
+    return;
+  }
+  try {
+    await ElMessageBox.confirm('停止后链接会立即失效，已经发出去的链接将无法打开。', '停止分享', {
+      type: 'warning',
+      confirmButtonText: '停止分享',
+      cancelButtonText: '取消'
+    });
+  } catch {
+    return;
+  }
+  error.value = '';
+  try {
+    for (const row of live) {
+      await revokeConversationShare(row.id);
+      row.revoked = true;
+    }
+    created.value = null;
+    notice.value = '已停止分享，链接已失效';
+  } catch (e) {
+    const err = e as { msg?: unknown; message?: unknown };
+    error.value = String(err?.msg || err?.message || '停止分享失败，请稍后重试');
+  }
+}
+
 async function create() {
   if (!canGo.value) return;
   error.value = '';
   notice.value = '';
-  submitting.value = true;
-  try {
-    if (permission.value === 'private') {
-      const live = mine.filter(isActive);
+  if (permission.value === 'private') {
+    const live = liveShares();
+    // DSFlash D-17：批量撤销外链前先确认，不把「设为仅自己」做成无提示的销毁动作
+    if (live.length) {
+      try {
+        await ElMessageBox.confirm(`将停止当前 ${live.length} 条有效分享链接，链接会立即失效。`, '设为仅自己', {
+          type: 'warning',
+          confirmButtonText: '停止并设为仅自己',
+          cancelButtonText: '取消'
+        });
+      } catch {
+        return;
+      }
+    }
+    submitting.value = true;
+    try {
       for (const row of live) {
         await revokeConversationShare(row.id);
         row.revoked = true;
       }
       notice.value = live.length ? '已设为仅自己可见，之前的链接已失效' : '当前就是仅自己可见';
-      return;
+    } catch (e) {
+      const err = e as { msg?: unknown; message?: unknown };
+      error.value = String(err?.msg || err?.message || '操作失败，请稍后重试');
+    } finally {
+      submitting.value = false;
     }
+    return;
+  }
+  submitting.value = true;
+  try {
     const payload = buildShareCreatePayload({
       conversationId: props.conversationId,
       title: title.value,
@@ -216,12 +337,26 @@ async function create() {
       error.value = '生成失败，请稍后重试';
       return;
     }
+    // DSFlash D-17：同会话只保留一条有效链接——新链接生成成功后停止旧的（失败则提示去分享管理手动停止）
+    let stale = 0;
+    for (const row of liveShares()) {
+      if (String(row.id) === String(d.id)) continue;
+      try {
+        await revokeConversationShare(row.id);
+        row.revoked = true;
+      } catch {
+        stale += 1;
+      }
+    }
     created.value = {
       id: d.id,
       link: resolveShareLink(d.url, d.token, window.location.origin),
       permission: permission.value,
       expiresInDays: expiry.value
     };
+    if (stale > 0) {
+      notice.value = `新链接已生成，但有 ${stale} 条旧链接未停止，请到「设置 → 数据与统计 → 分享」手动停止`;
+    }
   } catch (e) {
     const err = e as { msg?: unknown; message?: unknown };
     error.value = String(err?.msg || err?.message || '生成失败，请稍后重试');
@@ -459,8 +594,36 @@ async function copyLink() {
 
 .sp-foot {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   margin-top: 12px;
+}
+
+.sp-view {
+  margin-left: auto;
+}
+
+.sp-linkbtn {
+  flex: none;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--dcs-text-secondary);
+  font-family: inherit;
+  font-size: var(--dcs-font-sm);
+  cursor: pointer;
+}
+
+.sp-linkbtn:hover {
+  background: var(--dcs-bg-fill-light);
+  color: var(--dcs-text-primary);
+}
+
+.sp-linkbtn.sp-danger:hover {
+  color: var(--el-color-danger);
 }
 
 .sp-go {

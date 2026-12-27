@@ -72,7 +72,7 @@ export function buildAgentNav(input: AgentNavInput): AgentNavGroups {
       label: '专家',
       icon: 'user',
       to: EXPERTS_PATH,
-      title: '同租户可用的专家'
+      title: '可用的专家'
     });
   }
   if (can('smartdock:assistant:automation')) {

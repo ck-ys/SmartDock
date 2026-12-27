@@ -44,7 +44,7 @@
         <slot name="file" :tab="fileTab" />
       </div>
       <div v-if="activeKind === 'plans'" class="sp-plans" data-testid="plans-directory">
-        <div v-if="planItems.length === 0" class="sp-plan-empty">暂无计划</div>
+        <div v-if="planItems.length === 0" class="sp-plan-empty">暂无计划（历史会话不保留计划步骤）</div>
         <button
           v-for="p in planItems"
           :key="p.key"
@@ -62,6 +62,7 @@
       </div>
       <div v-else-if="activeKind === 'plan'" class="sp-plan-detail" data-testid="plan-detail">
         <plan-card v-if="activePlan" :plan="activePlan" full />
+        <div v-else class="sp-plan-missing">这条计划已不在当前会话里，请回到「计划」目录重新选择。</div>
       </div>
       <subagent-directory-pane
         v-else-if="activeKind === 'directory'"
@@ -559,5 +560,11 @@ watch(
   min-height: 0;
   overflow-y: auto;
   padding: 8px;
+}
+.sp-plan-missing {
+  padding: 20px 8px;
+  text-align: center;
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-sm);
 }
 </style>

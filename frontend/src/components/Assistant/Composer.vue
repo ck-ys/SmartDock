@@ -21,7 +21,7 @@
     </div>
 
     <!-- 附件/资料胶囊条（Q13：选完文件立即显示等待会话/上传中%/就绪/失败重试/×移除） -->
-    <div v-if="uploadCapsules.length || attachments.length" class="attbar" aria-label="待发送资料">
+    <div v-if="uploadCapsules.length || attachments.length || editAttachments.length" class="attbar" aria-label="待发送资料">
       <span class="flab"><IconSpan name="paperclip" /> 资料</span>
       <span
         v-for="c in uploadCapsules"
@@ -49,6 +49,11 @@
       <span v-for="a in attachments" :key="a.id" class="chip fchip" :title="attTitle(a)"
         >{{ shortName(a.fileName) }}<em class="att-st">{{ attStatus(a) }}</em
         ><button class="att-x" type="button" title="移除附件" :aria-label="'移除附件 ' + a.fileName" @click="removeAttachment(a)">
+          <IconSpan name="x" :size="10" /></button
+      ></span>
+      <span v-for="(a, ai) in editAttachments" :key="'edit-' + a.name + '-' + ai" class="chip fchip" :title="a.name"
+        >{{ shortName(a.name) }}<em class="att-st">原消息</em
+        ><button class="att-x" type="button" title="移除原消息附件" :aria-label="'移除原消息附件 ' + a.name" @click="removeEditAttachment(ai)">
           <IconSpan name="x" :size="10" /></button
       ></span>
     </div>
@@ -185,7 +190,7 @@
         </div>
         <template v-for="(it, i) in cmd.items" :key="it.label">
           <div v-if="(i === 0 || cmd.items[i - 1].grp !== it.grp) && it.grp" class="cmd-grp">
-            {{ it.grp === 'fn' ? '功能命令' : it.grp === 'skill' ? '技能（仅本条消息生效）' : '任务模块（已启用）' }}
+            {{ it.grp === 'fn' ? '功能命令' : it.grp === 'skill' ? '技能（仅本条消息生效）' : '任务问句' }}
           </div>
           <button
             class="cmd-it"
@@ -970,7 +975,7 @@ import { composerChips, composerHints, slashAskCommands, slashPinyin, quickAbili
 import { pushToast } from './toastStore';
 import { ensureFullAccessTicket } from './fullAccessTicket';
 import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
-import { canSubmitEdit, workspaceRewindOption } from './editState';
+import { canSubmitEdit, loadedConfigFields, workspaceRewindOption } from './editState';
 import { assistantName } from './nameState';
 import { useFavs, initFavsScope, reloadFavs } from './favStore';
 import { ensureAssistantScope, identityFromUser } from './assistantScope';
@@ -981,14 +986,16 @@ import {
   isScopeEpochCurrent,
   registerInflight,
   scopedAssistantKey,
-  subscribeScopeChange
+  subscribeScopeChange,
+  type ScopeIdentity,
+  type ScopeKey
 } from '@/utils/scopeContext';
 import IconSpan from './IconSpan.vue';
 import StatusCapsule from './StatusCapsule.vue';
 import type { AssistantState } from './useAssistant';
 import { unwrap } from './util';
 import { readDraft, writeDraft, removeDraft, migrateDraft } from './draftStore';
-import { composeSendTextWithQuotes, removeFileQuoteAt, upsertFileQuote, type FileQuoteRef } from './fileQuote';
+import { composeSendTextWithQuotes, removeFileQuoteAt, splitLeadingFileQuotes, upsertFileQuote, type FileQuoteRef } from './fileQuote';
 import { defaultOutsideScopeName, effortIndexFromPointer, filterPickerModels, pickerTriggerLabel, visionBadgeOn } from './modelPicker';
 import ProviderLogo from '@/components/ProviderLogo.vue';
 import { BILLING_CLOSED_HINT, BILLING_CLOSED_TEXT } from '@/components/BillingClosedNotice/billingNotice';
@@ -1134,6 +1141,29 @@ const uploadBusy = computed(() => isUploadsBusy(uploadCapsules.value));
 /** 答案区文件引用条（按会话保存在下方 convSlots 里；切换会话恢复，不再清空） */
 const fileQuotes = ref<FileQuoteRef[]>([]);
 
+/** Q8 审阅回修 D-03 / D-04 / D-05：底栏编辑缓冲。
+ *  进入编辑时把输入区整套（草稿文本 / 附件 / 胶囊 / 引用 / 提及 / 思考档 / 模型 pin）暂存到 editStash，
+ *  原会话槽保持原样（在途上传继续写回原槽）；编辑条里只显示原消息正文（引用拆回引用条）与原消息附件卡片。
+ *  退出 / 切会话 / 提交成功后整套放回原处，字永远不丢；提交失败留在编辑态。 */
+interface EditInputStash {
+  slotKey: string;
+  threadId: string;
+  draftScope: string;
+  identity: ScopeIdentity;
+  scope: ScopeKey;
+  text: string;
+  attachments: AssistantAttachmentItem[];
+  uploadCapsules: UploadCapsule[];
+  fileQuotes: FileQuoteRef[];
+  mentionChips: MentionSkill[];
+  thinkLevel: number;
+  modelPin: string | null;
+}
+const editAttachments = ref<SentAttachmentCard[]>([]);
+let editStash: EditInputStash | null = null;
+let editBufferActive = false;
+let editSubmitPending = false;
+
 /** Q10-05：输入区附件 / 上传胶囊 / 文件引用按会话分槽（内存态，未发送不落 localStorage）。
  *  切走先存旧槽、切回恢复旧槽；在途上传按胶囊所属槽位写状态，不串到当前打开的会话。 */
 interface ComposerConvSlot {
@@ -1216,7 +1246,9 @@ async function refreshAttachmentsForSlot(slotKey: string, tid: string) {
     const slot = slotOf(slotKey, tid);
     slot.attachments = [];
     if (slotKey === currentConvSlotKey) {
-      attachments.value = [];
+      if (!editBufferActive) {
+        attachments.value = [];
+      }
       stopAttachPolling();
     }
     return;
@@ -1231,7 +1263,7 @@ async function refreshAttachmentsForSlot(slotKey: string, tid: string) {
     const list = unwrap<AssistantAttachmentItem[]>(res);
     const slot = slotOf(slotKey, tid);
     slot.attachments = list;
-    if (slotKey === currentConvSlotKey) {
+    if (slotKey === currentConvSlotKey && !editBufferActive) {
       attachments.value = list.slice();
     }
   } catch {
@@ -1243,7 +1275,9 @@ async function refreshAttachments() {
   const key = currentConvSlotKey || convSlotKey();
   if (!tid || !amActive()) {
     // 没有会话/不可见时清空当前展示——否则切到新任务后还挂着上一会话的附件 chips
-    attachments.value = [];
+    if (!editBufferActive) {
+      attachments.value = [];
+    }
     stopAttachPolling();
     slotOf(key, tid).attachments = [];
     return;
@@ -1416,6 +1450,11 @@ async function uploadWorkspaceWithProgress(
 function patchCap(id: string, patch: Partial<UploadCapsule>) {
   const key = capsuleOwners.get(id) ?? (currentConvSlotKey || convSlotKey());
   if (key === currentConvSlotKey) {
+    if (editBufferActive) {
+      const slot = slotOf(key, props.state.threadId);
+      slot.uploadCapsules = patchCapsule(slot.uploadCapsules, id, patch);
+      return;
+    }
     const next = patchCapsule(uploadCapsules.value, id, patch);
     uploadCapsules.value = next;
     slotOf(key).uploadCapsules = next.slice();
@@ -1436,7 +1475,12 @@ function abortCapsuleUpload(id: string) {
 }
 function capsuleAlive(id: string): boolean {
   const key = capsuleOwners.get(id) ?? (currentConvSlotKey || convSlotKey());
-  const list = key === currentConvSlotKey ? uploadCapsules.value : slotOf(key).uploadCapsules;
+  const list =
+    key === currentConvSlotKey
+      ? editBufferActive
+        ? slotOf(key, props.state.threadId).uploadCapsules
+        : uploadCapsules.value
+      : slotOf(key).uploadCapsules;
   return list.some((x) => x.id === id);
 }
 
@@ -1463,9 +1507,17 @@ async function runCapsule(c: UploadCapsule) {
   }
   const draftFolderId = draftFolderIdForUpload();
   if (c.kind === 'attachment') {
-    const claimed = claimAttachmentSlot(uploadCapsules.value, c.id, attachments.value.length, ATTACH_MAX_COUNT);
-    uploadCapsules.value = claimed.list;
-    slotOf(ownerKey, props.state.threadId).uploadCapsules = claimed.list.slice();
+    const slot = slotOf(ownerKey, props.state.threadId);
+    const sameSlot = ownerKey === currentConvSlotKey;
+    const baseList = sameSlot && !editBufferActive ? uploadCapsules.value : slot.uploadCapsules;
+    const attCount = sameSlot && !editBufferActive ? attachments.value.length : slot.attachments.length;
+    const claimed = claimAttachmentSlot(baseList, c.id, attCount, ATTACH_MAX_COUNT);
+    if (sameSlot && !editBufferActive) {
+      uploadCapsules.value = claimed.list;
+      slot.uploadCapsules = claimed.list.slice();
+    } else {
+      slot.uploadCapsules = claimed.list.slice();
+    }
     if (!claimed.ok) {
       patchCap(c.id, { phase: 'failed', error: `每个会话最多挂 ${ATTACH_MAX_COUNT} 个附件`, errorKind: 'oversize' });
       return;
@@ -1548,13 +1600,18 @@ async function runCapsule(c: UploadCapsule) {
 function enqueueCapsules(entries: Array<{ name: string; size: number; file: File }>, kind: UploadCapsule['kind']): Promise<void>[] {
   const needSession = props.state.draftMode && !props.state.draftCreated;
   const ownerKey = currentConvSlotKey || convSlotKey();
-  slotOf(ownerKey, props.state.threadId);
+  const slot = slotOf(ownerKey, props.state.threadId);
   const created = createCapsules(entries, kind, { needSession });
   for (const c of created) {
     capsuleOwners.set(c.id, ownerKey);
   }
-  uploadCapsules.value = [...uploadCapsules.value, ...created];
-  slotOf(ownerKey).uploadCapsules = uploadCapsules.value.slice();
+  if (editBufferActive && ownerKey === currentConvSlotKey) {
+    // Q8 编辑缓冲期间：新上传的胶囊落回原会话槽，退出编辑后恢复可见
+    slot.uploadCapsules = [...slot.uploadCapsules, ...created];
+  } else {
+    uploadCapsules.value = [...uploadCapsules.value, ...created];
+    slot.uploadCapsules = uploadCapsules.value.slice();
+  }
   // 前置类型/大小校验立即标失败（胶囊可见可移除/重试），不静默丢文件
   for (const c of created) {
     const v = validateCapsuleFile(c);
@@ -1586,6 +1643,10 @@ function removeCapsule(c: UploadCapsule) {
   const ownerKey = capsuleOwners.get(c.id) ?? (currentConvSlotKey || convSlotKey());
   capsuleOwners.delete(c.id);
   if (ownerKey === currentConvSlotKey) {
+    if (editBufferActive) {
+      slotOf(ownerKey).uploadCapsules = slotOf(ownerKey).uploadCapsules.filter((x) => x.id !== c.id);
+      return;
+    }
     uploadCapsules.value = uploadCapsules.value.filter((x) => x.id !== c.id);
     slotOf(ownerKey).uploadCapsules = uploadCapsules.value.slice();
   } else {
@@ -1722,16 +1783,108 @@ function persistReadyCapsulesToFolder() {
   }
 }
 
+/** Q8 审阅回修 D-03：退出编辑缓冲——把进入编辑前暂存的整套放回它所属的会话槽与草稿格。
+ *  restoreActive=true 时同时把当前输入区恢复成暂存值（取消编辑 / 提交成功 / 外部清掉编辑态）；
+ *  false 时只写回原草稿格（切会话 / 切作用域由随后的 restoreSlot 恢复目标会话）。
+ *  编辑期间原会话槽一直保持实时（在途上传继续写回原槽），这里用槽的当前值而不是旧快照。 */
+function dropEditBufferToOrigin(restoreActive: boolean): void {
+  const s = editStash;
+  editStash = null;
+  editBufferActive = false;
+  editSubmitPending = false;
+  editAttachments.value = [];
+  if (!s) {
+    return;
+  }
+  writeDraft(s.identity, s.draftScope, s.text, s.scope);
+  const slot = slotOf(s.slotKey, s.threadId);
+  if (restoreActive && s.slotKey === currentConvSlotKey) {
+    draft.value = s.text;
+    attachments.value = slot.attachments.slice();
+    uploadCapsules.value = slot.uploadCapsules.slice();
+    fileQuotes.value = slot.fileQuotes.slice();
+    mentionChips.value = s.mentionChips.slice();
+    thinkLevel.value = s.thinkLevel;
+    modelPin.value = s.modelPin;
+    nextTick(autoGrow);
+  }
+}
+function restoreEditStashToOrigin(): void {
+  dropEditBufferToOrigin(true);
+}
+/** Q8 审阅回修 D-03 / D-04 / D-05：进入编辑缓冲——暂存当前整套输入（只在首次进入时存，重复进入不覆盖），
+ *  再把原消息正文拆回「引用条 + 正文」、原消息附件载入卡片，按回合记录恢复配置（有记录才改）。 */
+function beginEditInput(text: string, originAttachments?: SentAttachmentCard[]): void {
+  if (!editBufferActive) {
+    const slotKey = currentConvSlotKey || convSlotKey();
+    const slot = slotOf(slotKey, props.state.threadId);
+    slot.attachments = attachments.value.slice();
+    slot.uploadCapsules = uploadCapsules.value.slice();
+    slot.fileQuotes = fileQuotes.value.slice();
+    editStash = {
+      slotKey,
+      threadId: props.state.threadId,
+      draftScope,
+      identity: draftCell.identity,
+      scope: draftCell.scope,
+      text: draft.value,
+      attachments: attachments.value.slice(),
+      uploadCapsules: uploadCapsules.value.slice(),
+      fileQuotes: fileQuotes.value.slice(),
+      mentionChips: mentionChips.value.slice(),
+      thinkLevel: thinkLevel.value,
+      modelPin: modelPin.value
+    };
+  }
+  editBufferActive = true;
+  editSubmitPending = false;
+  const parsed = splitLeadingFileQuotes(text);
+  draft.value = parsed.text;
+  fileQuotes.value = parsed.quotes;
+  uploadCapsules.value = [];
+  attachments.value = [];
+  mentionChips.value = [];
+  editAttachments.value = (originAttachments ?? []).map((a) => ({ name: a.name, size: a.size }));
+  skillTrigger.value = null;
+  closeCmd();
+  const cfg = loadedConfigFields(props.state.editing?.loadedConfig);
+  if (cfg.thinkTier) {
+    const idx = THINK.findIndex((t) => t.tier === cfg.thinkTier);
+    if (idx >= 0) {
+      thinkLevel.value = idx;
+    }
+  }
+  if (cfg.modelName && choiceOn.value) {
+    const hit = modelOptions.value.find((o) => String(o.modelName) === cfg.modelName);
+    if (hit) {
+      modelPin.value = String(hit.configId);
+    }
+  }
+  // cfg.autoLevel / cfg.planEnabled 当前后端没有列落库，暂不应用（待后端落列后接入）
+  nextTick(autoGrow);
+}
+function removeEditAttachment(i: number): void {
+  editAttachments.value = editAttachments.value.filter((_, idx) => idx !== i);
+}
+
 /* Q10-05：切会话不再清空附件 / 胶囊 / 引用——先存旧会话槽，再恢复目标会话槽（切走再回来还在）；
    在途上传继续写到它所属会话的槽位，不中止也不串会话 */
 watch(
   () => props.state.threadId,
   (tid, prev) => {
-    if (prev !== undefined && prev !== tid) {
+    // Q8 审阅回修 D-03：编辑态切会话 = 退出编辑，暂存整套写回进入编辑时所属会话槽与草稿格（不丢字）
+    let editStashText: string | null = null;
+    if (editBufferActive) {
+      editStashText = editStash?.text ?? null;
+      dropEditBufferToOrigin(false);
+    } else if (prev !== undefined && prev !== tid) {
       saveCurrentSlot();
     }
     const key = convSlotKey();
     restoreSlot(key, tid);
+    if (editStashText !== null) {
+      draft.value = editStashText;
+    }
     stopAttachPolling();
     if (attachments.value.some(isAttActive)) {
       ensureAttachPolling();
@@ -1742,20 +1895,44 @@ watch(
 );
 /** 附件 / 引用变动即时落回当前槽位，切走时 saveCurrentSlot 再兜底一次 */
 watch(attachments, (list) => {
+  if (editBufferActive) return;
   if (currentConvSlotKey) {
     slotOf(currentConvSlotKey, props.state.threadId).attachments = list.slice();
   }
 });
 watch(uploadCapsules, (list) => {
+  if (editBufferActive) return;
   if (currentConvSlotKey) {
     slotOf(currentConvSlotKey, props.state.threadId).uploadCapsules = list.slice();
   }
 });
 watch(fileQuotes, (list) => {
+  if (editBufferActive) return;
   if (currentConvSlotKey) {
     slotOf(currentConvSlotKey, props.state.threadId).fileQuotes = list.slice();
   }
 });
+/** Q8 审阅回修 D-03：编辑态退出（取消 / 切会话重建）——非提交成功路径把暂存整套恢复回输入区 */
+watch(
+  () => props.state.editing,
+  (ed) => {
+    if (ed) {
+      editSubmitPending = false;
+      return;
+    }
+    if (editBufferActive && !editSubmitPending) {
+      dropEditBufferToOrigin(true);
+    }
+  }
+);
+watch(
+  () => props.state.editing?.submitting,
+  (sub, prev) => {
+    if (prev && !sub && props.state.editing) {
+      editSubmitPending = false;
+    }
+  }
+);
 
 /* 我的常用（⭐ 收藏；点击直接发问，✕ 移除） */
 const { favs, remove: removeFav } = useFavs(identity.value, getActiveScope());
@@ -1884,18 +2061,36 @@ let draftCell = { identity: identity.value, scope: getActiveScope() };
     draft.value = saved;
   }
 }
-watch(draft, (v) => writeDraft(draftCell.identity, draftScope, v, draftCell.scope));
+watch(draft, (v) => writeDraft(draftCell.identity, draftScope, draftTextForCell(v), draftCell.scope));
+/** Q8 审阅回修 D-03：编辑缓冲期间草稿格保持进编辑前的原文，不把编辑条里的文字写进草稿格 */
+function draftTextForCell(v: string): string {
+  if (editBufferActive) return editStash?.text ?? v;
+  return v;
+}
 watch(
   () => [props.draftScope, props.state.threadId] as const,
   () => {
     // Q10-03：切会话 / 切换草稿作用域先关掉输入区全部弹层（添加 / @ / 自主权 / 上下文环 / 风险确认等）
     closeAllPops();
     resetHistoryNav();
+    // Q8 审阅回修 D-03：编辑态切草稿格 = 退出编辑，暂存整套写回原格（不丢字）
+    const hadEditBuffer = editBufferActive;
+    let stashText: string | null = null;
+    if (hadEditBuffer) {
+      stashText = editStash?.text ?? null;
+      dropEditBufferToOrigin(false);
+    }
     const next = draftScopeOf();
     if (next === draftScope) {
+      if (stashText !== null) {
+        draft.value = stashText;
+        nextTick(autoGrow);
+      }
       return;
     }
-    writeDraft(draftCell.identity, draftScope, draft.value, draftCell.scope);
+    if (!hadEditBuffer) {
+      writeDraft(draftCell.identity, draftScope, draft.value, draftCell.scope);
+    }
     const prev = draftScope;
     draftScope = next;
     if (prev === 'draft' && next !== 'draft') {
@@ -3324,15 +3519,23 @@ async function refreshStatus() {
  * 清旧格技能提及并重载技能目录、状态、配额与模型选择；旧在途响应由 epoch 丢弃 ===== */
 function handleScopeChange() {
   // Q10-05：换作用域前先把当前会话的附件 / 胶囊 / 引用存回原格槽位，再切到新身份对应槽位
-  saveCurrentSlot();
+  const hadEditBuffer = editBufferActive;
+  if (hadEditBuffer) {
+    // Q8 审阅回修 D-03：编辑态换作用域 = 退出编辑，暂存整套写回原格（不丢字）
+    dropEditBufferToOrigin(false);
+  } else {
+    saveCurrentSlot();
+  }
   scopeTick.value += 1;
   restoreSlot(convSlotKey(), props.state.threadId);
   const nextIdentity = identityFromUser(userStore);
   const nextScope = getActiveScope();
-  try {
-    writeDraft(draftCell.identity, draftScope, draft.value, draftCell.scope);
-  } catch {
-    /* 草稿落盘失败不阻断切换 */
+  if (!hadEditBuffer) {
+    try {
+      writeDraft(draftCell.identity, draftScope, draft.value, draftCell.scope);
+    } catch {
+      /* 草稿落盘失败不阻断切换 */
+    }
   }
   draftCell = { identity: nextIdentity, scope: nextScope };
   draft.value = readDraft(nextIdentity, draftScope, nextScope);
@@ -3571,15 +3774,15 @@ const rewindChecked = computed({
     }
   }
 });
-const canSend = computed(() => !opening.value && !props.blocked && draft.value.trim().length > 0 && !uploadBusy.value &&
-    (!props.state.editing ||
-      (!editSending.value &&
-        canSubmitEdit({
-          text: draft.value.trim(),
-          attachmentCount: uploadCapsules.value.filter((c) => c.phase === 'ready').length + attachments.value.length,
-          quoteCount: fileQuotes.value.length
-        })))
-);
+const editCanSend = computed(() => {
+  if (!props.state.editing) return true;
+  return !editSending.value && canSubmitEdit({
+    text: draft.value.trim(),
+    attachmentCount: uploadCapsules.value.filter((c) => c.phase === 'ready').length + attachments.value.length + editAttachments.value.length,
+    quoteCount: fileQuotes.value.length
+  });
+});
+const canSend = computed(() => !opening.value && !props.blocked && !uploadBusy.value && (props.state.editing ? editCanSend.value : draft.value.trim().length > 0));
 /** Q14 单按钮：生成中且没在打字才显示「停止」；一打字立刻变回排队——不然想排队却把回答停了 */
 const stopMode = computed(() => !opening.value && props.sending && draft.value.trim() === '');
 const phPool = computed(() => composerHints(missionOn.value));
@@ -4315,8 +4518,18 @@ function onSend() {
     pushToast('资料还在上传，请稍候再发送', 'info');
     return;
   }
+  // Q10-01 / GLM54 P2-2：队列编辑态下回车 / 发送键 = 保存并重发这条排队消息，不是发新消息
+  if (props.state.queueEditing) {
+    if (draft.value.trim()) {
+      emit('queue-edit-submit');
+    }
+    return;
+  }
   const q0 = draft.value.trim();
-  if (!q0 && !fileQuotes.value.length) {
+  const editAttachmentCount = props.state.editing
+    ? editAttachments.value.length + attachments.value.length + uploadCapsules.value.filter((c) => c.kind === 'attachment' && c.phase === 'ready').length
+    : 0;
+  if (!q0 && !fileQuotes.value.length && editAttachmentCount === 0) {
     // BN-9 原型口径：空点发送键=续发暂停的队列（键永不 disabled）
     if (props.state.queuePaused && props.state.queue.length > 0) {
       emit('queue-resume');
@@ -4326,20 +4539,37 @@ function onSend() {
   const q = composeSendTextWithQuotes(q0, fileQuotes.value);
   // 档位 stamp（原型 aiSay 同款：⚡快速/🧠深入；平衡不带章）
   const stampMap: Record<string, string> = { fast: '⚡ 快速', deep: '🧠 深入' };
-  // Q13：发送时带附件卡片（当前已就绪附件；消息展示随本条消息，历史回放由后端数据决定）
-  const sentAttachments: SentAttachmentCard[] = uploadCapsules.value
+  // Q13：发送时带附件卡片（编辑态 = 原消息附件卡片 + 本次新上传就绪附件，按名字去重；普通态同旧逻辑）
+  const readyCaps: SentAttachmentCard[] = uploadCapsules.value
     .filter((c) => c.kind === 'attachment' && c.phase === 'ready')
     .map((c) => ({ name: c.name, size: c.size }));
-  if (!sentAttachments.length && attachments.value.length) {
-    for (const a of attachments.value) {
-      if (!sentAttachments.some((x) => x.name === a.fileName)) {
-        sentAttachments.push({ name: a.fileName });
+  let sentAttachments: SentAttachmentCard[];
+  if (props.state.editing) {
+    sentAttachments = [];
+    const seen = new Set<string>();
+    const pushAtt = (a: SentAttachmentCard) => {
+      if (a?.name && !seen.has(a.name)) {
+        seen.add(a.name);
+        sentAttachments.push({ name: a.name, size: a.size });
+      }
+    };
+    for (const a of editAttachments.value) pushAtt(a);
+    for (const c of readyCaps) pushAtt(c);
+    for (const a of attachments.value) pushAtt({ name: a.fileName });
+  } else {
+    sentAttachments = readyCaps;
+    if (!sentAttachments.length && attachments.value.length) {
+      for (const a of attachments.value) {
+        if (!sentAttachments.some((x) => x.name === a.fileName)) {
+          sentAttachments.push({ name: a.fileName });
+        }
       }
     }
   }
   // Q8：编辑态下发送 = 提交编辑——只把整句交给宿主（宿主先让后端回退、成功再发）。这里先不清草稿：
   // 回退失败时用户改的字还在输入框里
   if (props.state.editing) {
+    editSubmitPending = true;
     emit('edit-submit', q, stampMap[THINK[thinkLevel.value].tier] ?? '', fwdProps(), sentAttachments.length ? sentAttachments : undefined);
     return;
   }
@@ -4381,6 +4611,8 @@ function clearGateHeld(pendingText?: string) {
   }
   rememberPrompt(draft.value);
   clearSentDraft();
+  // Q8 审阅回修 D-03：编辑态提交经须知门挂起后放行——清掉挂起消息，把编辑缓冲暂存的整套草稿放回输入框
+  if (editStash) restoreEditStashToOrigin();
 }
 
 /** / 与 @ 命令菜单（cmdPop） */
@@ -4868,7 +5100,9 @@ function hasOpenPop(): boolean {
     comboPopOpen.value ||
     providerMenuOpen.value ||
     fullRiskOpen.value ||
-    ringCardOpen.value
+    ringCardOpen.value ||
+    // DSFlash D-20：上下文明细展开也是输入区弹层（closeAllPops 已含），不能由 hasOpenPop 漏项隐式决定
+    ctxDetailOpen.value
   );
 }
 function escClosePop(): boolean {
@@ -4902,6 +5136,11 @@ function escClosePop(): boolean {
     fullRiskOpen.value = false;
     return true;
   }
+  // DSFlash D-20：明细展开在环卡内层——Esc 先收起明细，再按一次才关整张环卡
+  if (ctxDetailOpen.value) {
+    ctxDetailOpen.value = false;
+    return true;
+  }
   // 五审回修（step5 P1-4）：上下文环卡进 Esc 链
   if (ringCardOpen.value) {
     ringCardOpen.value = false;
@@ -4921,12 +5160,29 @@ defineExpose({
   closeAllPops,
   hasOpenPop,
   escClosePop,
-  /** Q8：编辑提交成功、新消息已发出后由宿主调用——清掉刚发出去的那句，再把进入编辑时暂存的草稿放回输入框 */
+  /** Q8：编辑提交成功、新消息已发出后由宿主调用——清掉刚发出去的那句，再把进入编辑时暂存的整套草稿放回输入框 */
   finishEditSend: (stash: string) => {
     clearSentDraft();
-    if (stash) {
+    editSubmitPending = false;
+    if (editStash) {
+      dropEditBufferToOrigin(true);
+    } else if (stash) {
       draft.value = stash;
       nextTick(autoGrow);
+    }
+  },
+  /** Q8 审阅回修 D-03 / D-04：进入编辑缓冲（原消息正文拆回引用条 + 原消息附件卡片 + 记录里的配置） */
+  beginEditInput,
+  /** Q8 审阅回修 D-03：取消编辑 / 外部退出编辑——把暂存整套草稿放回输入框 */
+  restoreEditInput: () => {
+    dropEditBufferToOrigin(true);
+    nextTick(autoGrow);
+  },
+  /** Q8 审阅回修 D-03：编辑提交失败——留在编辑态（暂存不丢）；若编辑态已被外部清掉则恢复草稿 */
+  editSubmitFailed: () => {
+    editSubmitPending = false;
+    if (!props.state.editing && editBufferActive) {
+      dropEditBufferToOrigin(true);
     }
   }
 });

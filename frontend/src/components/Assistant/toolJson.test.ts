@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseToolJson, summarizeArgs } from './toolJson';
+import { argPairs, parseToolJson, summarizeArgs } from './toolJson';
 
 describe('parseToolJson 批C-2', () => {
   it('双层 JSON 解包：字符串字面量包一层也能取出 rows', () => {
@@ -59,5 +59,45 @@ describe('summarizeArgs 批I 零技术词', () => {
   });
   it('非 JSON 原样返回（截断归调用方）', () => {
     expect(summarizeArgs('plain text')).toBe('plain text');
+  });
+});
+
+describe('DSFlash D-08：参数区常用键映射中文，未知键保留原名', () => {
+  it('argPairs：编辑 / 执行 / 检索类常用参数键全部中文，raw 仍保留原键', () => {
+    const pairs = argPairs(
+      JSON.stringify({
+        path: 'report.md',
+        old_text: '#周报',
+        new_text: '#周报（新）',
+        content: '正文',
+        command: 'cat report.md',
+        script: 'echo hi',
+        pattern: '纪要',
+        glob: '**/*.md',
+        limit: 20,
+        offset: 0,
+        dir: 'notes',
+        custom_key: 'x'
+      })
+    );
+    const byRaw = Object.fromEntries(pairs.map((p) => [p.raw, p.k]));
+    expect(byRaw).toMatchObject({
+      path: '路径',
+      old_text: '原内容',
+      new_text: '新内容',
+      content: '正文',
+      command: '命令',
+      script: '脚本',
+      pattern: '匹配',
+      glob: '文件模式',
+      limit: '上限',
+      offset: '偏移',
+      dir: '目录',
+      custom_key: 'custom_key'
+    });
+  });
+
+  it('summarizeArgs 同样走中文映射', () => {
+    expect(summarizeArgs('{"file_path":"a.md","old_text":"x","new_text":"y"}')).toBe('路径 a.md，原内容 x，新内容 y');
   });
 });
