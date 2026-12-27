@@ -1,5 +1,6 @@
 package org.dromara.system.service.impl;
 
+import com.smartdock.shared.demo.service.DemoAccountService;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.convert.Convert;
 import cn.hutool.core.lang.tree.Tree;
@@ -10,7 +11,6 @@ import com.smartdock.shared.module.domain.ModuleGate;
 import com.smartdock.shared.module.domain.ModuleGateException;
 import com.smartdock.shared.module.domain.ModuleRegistry;
 import com.smartdock.shared.module.support.ModuleMenuTree;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.constant.Constants;
 import org.dromara.common.core.constant.SystemConstants;
@@ -33,6 +33,7 @@ import org.dromara.system.mapper.SysRoleMapper;
 import org.dromara.system.mapper.SysRoleMenuMapper;
 import org.dromara.system.mapper.SysTenantPackageMapper;
 import org.dromara.system.service.ISysMenuService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,7 +49,6 @@ import java.util.Set;
  * @author Lion Li
  */
 @Slf4j
-@RequiredArgsConstructor
 @Service
 public class SysMenuServiceImpl implements ISysMenuService {
 
@@ -58,6 +58,27 @@ public class SysMenuServiceImpl implements ISysMenuService {
     private final SysTenantPackageMapper tenantPackageMapper;
     private final ModuleGate moduleGate;
     private final DeploymentService deploymentService;
+    private final DemoAccountService demoAccountService;
+
+    /** 保留 6 参构造兼容既有单测：不注入演示账号服务时不做演示菜单收窄 */
+    public SysMenuServiceImpl(SysMenuMapper baseMapper, SysRoleMapper roleMapper, SysRoleMenuMapper roleMenuMapper,
+                              SysTenantPackageMapper tenantPackageMapper, ModuleGate moduleGate,
+                              DeploymentService deploymentService) {
+        this(baseMapper, roleMapper, roleMenuMapper, tenantPackageMapper, moduleGate, deploymentService, null);
+    }
+
+    @Autowired
+    public SysMenuServiceImpl(SysMenuMapper baseMapper, SysRoleMapper roleMapper, SysRoleMenuMapper roleMenuMapper,
+                              SysTenantPackageMapper tenantPackageMapper, ModuleGate moduleGate,
+                              DeploymentService deploymentService, DemoAccountService demoAccountService) {
+        this.baseMapper = baseMapper;
+        this.roleMapper = roleMapper;
+        this.roleMenuMapper = roleMenuMapper;
+        this.tenantPackageMapper = tenantPackageMapper;
+        this.moduleGate = moduleGate;
+        this.deploymentService = deploymentService;
+        this.demoAccountService = demoAccountService;
+    }
 
     /** 管理员（账号 1 或部署 owner）看全部菜单；部署 owner 在 Solo / Shared 下就是平台管理员 */
     private boolean seesAllMenus(Long userId) {
@@ -147,6 +168,10 @@ public class SysMenuServiceImpl implements ISysMenuService {
         // 平台转向（2026-12-14）：关着的业务模块，菜单不进路由。只在这一处过滤——
         // 菜单管理 / 角色授权 / 套餐编辑仍看全量，否则模块关着时保存一次角色，授权就被删了
         menus = ModuleMenuTree.dropClosed(menus, closedModuleKeys());
+        // 演示模式 Q7-1：演示账号业务后台菜单只留画像与分析 / 任务中心 / AI 助手
+        if (demoAccountService != null && demoAccountService.isCurrentLoginDemo()) {
+            menus = DemoAccountService.filterDemoMenus(menus);
+        }
         List<SysMenu> tree = getChildPerms(menus, Constants.TOP_PARENT_ID);
         ModuleMenuTree.dropEmptyDirectories(tree);
         return tree;

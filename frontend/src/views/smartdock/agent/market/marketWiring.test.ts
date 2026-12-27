@@ -26,9 +26,9 @@ describe('扩展市场接线', () => {
     expect(source).toContain('@/views/smartdock/agent/market/index.vue');
   });
 
-  it('左栏入口开着：AgentSideNav 里 marketReady 是 true', () => {
+  it('左栏入口：普通用户开着（marketReady=true），演示账号关掉（!userStore.demoAccount）', () => {
     const source = read('views/smartdock/agent/AgentSideNav.vue');
-    expect(source).toContain('marketReady: true');
+    expect(source).toContain('marketReady: !userStore.demoAccount');
     expect(source).not.toContain('marketReady: false');
   });
 

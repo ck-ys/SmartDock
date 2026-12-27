@@ -60,6 +60,26 @@
           </article>
         </div>
 
+        <!-- 演示模式开关（简化板 v2.0 Q1 用户回执微调：放「系统设置」里） -->
+        <section v-if="canEditDemoSwitch" class="dep-demo-card" aria-label="演示模式">
+          <div class="dep-demo-main">
+            <h2>演示模式</h2>
+            <p class="dep-human">
+              开启后，登录页会出现「进入演示」横条，访客不用注册就能进团队演示环境体验对话、任务与画像分析；演示数据每天 04:00 自动复原，不能改密码。关闭后登录页入口立即消失，不重启后端。
+            </p>
+          </div>
+          <div class="dep-demo-ctrl">
+            <span class="dep-badge" :class="demoEnabled ? 'is-ok' : 'is-off'">{{ demoEnabled ? '已开启' : '已关闭' }}</span>
+            <el-switch
+              v-model="demoEnabled"
+              :loading="demoBusy"
+              :disabled="demoBusy"
+              aria-label="演示模式开关"
+              @change="onDemoSwitchChange"
+            />
+          </div>
+        </section>
+
         <!-- 降级检查只给能改形态的人看：检查项里有「当前有几个租户」这类数字，成员改不了也不必看到
              （2026-12-14 读图审查） -->
         <section v-if="canChange" class="dep-check" aria-label="降级检查">
@@ -110,6 +130,8 @@ import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useDeploymentStore } from '@/store/modules/deployment';
 import { changeDeploymentMode, type DeploymentVo, type DeployMode } from '@/api/smartdock/deployment';
 import { MODE_CARDS, MODE_ORDER } from './modeCards';
+import { getDemoSwitch, updateDemoSwitch } from '@/api/smartdock/demo';
+import { checkPermi } from '@/utils/permission';
 
 /** embedded=true 时嵌入设置壳（Q4-1），去掉整页高度/最大宽度，保留原有三张卡与权限分支 */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
@@ -224,8 +246,38 @@ async function onDowngrade(target: DeployMode | null) {
   await applyMode(target);
 }
 
+// ===== 演示模式开关（只改 sys_config.demo.enabled，后端缓存即时刷新，不重启） =====
+const canEditDemoSwitch = computed(() => checkPermi(['system:config:edit']));
+const demoEnabled = ref(false);
+const demoBusy = ref(false);
+
+async function loadDemoSwitch() {
+  if (!canEditDemoSwitch.value) return;
+  try {
+    const res = await getDemoSwitch();
+    demoEnabled.value = (res as unknown as { data?: { enabled?: boolean } })?.data?.enabled === true;
+  } catch {
+    // 读取失败保持默认关，不弹错影响部署形态主功能
+  }
+}
+
+async function onDemoSwitchChange(val: boolean | string | number) {
+  const on = val === true;
+  demoBusy.value = true;
+  try {
+    await updateDemoSwitch(on);
+    ElMessage.success(on ? '演示模式已开启，登录页已出现「进入演示」横条' : '演示模式已关闭，登录页入口已隐藏');
+  } catch (e: any) {
+    demoEnabled.value = !on;
+    ElMessage.error(e?.message || '开关保存失败，请稍后再试');
+  } finally {
+    demoBusy.value = false;
+  }
+}
+
 onMounted(() => {
   void store.fetch();
+  void loadDemoSwitch();
 });
 </script>
 
@@ -273,6 +325,49 @@ onMounted(() => {
   height: auto;
   flex: 1;
   background: transparent;
+}
+.dep-demo-card {
+  margin-top: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 18px 20px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.dep-demo-main {
+  min-width: 0;
+}
+.dep-demo-main h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.dep-demo-main .dep-human {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--mut);
+  line-height: 1.6;
+}
+.dep-demo-ctrl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dep-badge.is-off {
+  color: var(--mut);
+  background: var(--bg);
+}
+@media (max-width: 640px) {
+  .dep-demo-card {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
 }
 .dep-ws.is-embedded .dep-main {
   max-width: none;

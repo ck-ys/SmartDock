@@ -41,6 +41,15 @@ export interface LoginResult {
 }
 
 /**
+ * 演示模式（演示模式板 Q1，2026-12-24）：登录页用的演示配置。
+ * 后端开关关着时只有 enabled=false；开关开着时只下发登录名，永不包含密码（访客一键进入不验密码）
+ */
+export interface DemoConfig {
+  enabled: boolean;
+  username?: string;
+}
+
+/**
  * 验证码返回
  */
 export interface VerifyCodeResult {

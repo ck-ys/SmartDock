@@ -310,7 +310,7 @@ WHERE NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 1 AND x
 -- 菜单授权照抄超级管理员角色此刻的授权（含 smartdock:module:edit），拿到角色就能进模块设置。
 -- 没有任何账号默认带这个角色：要谁当平台管理员，由超管在角色管理里分配。
 INSERT INTO public.sys_role (role_id, tenant_id, role_name, role_key, role_sort, data_scope, menu_check_strictly, dept_check_strictly, status, del_flag, create_dept, create_by, create_time, update_by, update_time, remark)
-SELECT 8, '000000', '平台管理员', 'platform_admin', 2, '1', false, false, '0', '0', 103, 1, now(), NULL, NULL,
+SELECT 8, '000000', '平台管理员', 'platform_admin', 2, '1', false, false, '0', '0', (SELECT d.dept_id FROM public.sys_dept d WHERE d.tenant_id = '000000' AND d.status = '0' ORDER BY d.dept_id LIMIT 1), 1, now(), NULL, NULL,
        '平台管理员（组织形态）：可改各租户的业务模块开关与平台配置'
 WHERE NOT EXISTS (SELECT 1 FROM public.sys_role WHERE role_id = 8 OR role_key = 'platform_admin');
 INSERT INTO public.sys_role_menu (role_id, menu_id)
@@ -559,4 +559,13 @@ SELECT r.role_id, x.menu_id
 FROM public.sys_role r CROSS JOIN (SELECT DISTINCT menu_id FROM public.sys_role_menu WHERE role_id = 1) x
 WHERE r.role_key = 'platform_admin' AND r.del_flag = '0'
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu y WHERE y.role_id = r.role_id AND y.menu_id = x.menu_id)
+ON CONFLICT DO NOTHING;
+
+-- 演示模式「演示成员」角色与收窄授权（2026-12-25，与 migration/20261225_demo_mode.sql 同一显式 menu_id 白名单；08 迁移会重算授权并补齐 07 之后创建的菜单）
+INSERT INTO public.sys_role (role_id, tenant_id, role_name, role_key, role_sort, data_scope, menu_check_strictly, dept_check_strictly, status, del_flag, create_dept, create_by, create_time, remark)
+VALUES (9100000101, '000000', '演示成员', 'demo_member', 9, '5', 'f', 'f', '0', '0', (SELECT d.dept_id FROM public.sys_dept d WHERE d.tenant_id = '000000' AND d.status = '0' ORDER BY d.dept_id LIMIT 1), 1, now(), '演示模式专用角色：画像与分析只读、任务中心基础、AI 助手会话；不能改登录方式')
+ON CONFLICT (role_id) DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 9100000101, m.menu_id FROM public.sys_menu m
+WHERE m.menu_id = ANY(ARRAY[12000,11986,9070,11979,11980,11981,9000,9005,9020,9040,11930,11920,11921,11928,12060,12081,9150,11960]::bigint[]) AND m.status = '0'
 ON CONFLICT DO NOTHING;

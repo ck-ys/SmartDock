@@ -222,6 +222,14 @@ smartdock:
     # 全新空库首次创建负责人口令（≥16 位）；外部 YAML 可覆盖 smartdock.bootstrap.token
     token: ${SMARTDOCK_BOOTSTRAP_TOKEN:}
 
+  # 演示模式（简化板 v2.0，2026-12-25 回执）：总开关优先读参数设置 demo.enabled（系统设置页网页改、不用重启），
+  # 没配参数时回退这里的启动默认值。关着时登录页没有演示入口、演示登录接口一律拒绝。
+  demo:
+    enabled: ${DEMO_MODE:false}
+    # 演示账号的登录名（团队默认租户内），必须同时带「演示成员」角色（demo_member）才能免验证码登录。
+    # 密码不再进配置、不下发页面；演示账号的密码由建号脚本生成随机串，管理员可在后台「用户管理」重置
+    username: ${DEMO_USERNAME:demo}
+
 # api接口加密
 api-decrypt:
   # 是否开启全局接口加密

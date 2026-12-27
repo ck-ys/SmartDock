@@ -2,6 +2,7 @@ package com.smartdock.shared.security.web;
 
 import cn.hutool.crypto.digest.BCrypt;
 import com.smartdock.shared.deployment.service.OwnerTransferService;
+import com.smartdock.shared.demo.service.DemoAccountService;
 import com.smartdock.shared.invite.service.UserInviteService;
 import com.smartdock.shared.security.domain.DefaultPasswordDetector;
 import com.smartdock.shared.security.service.PwdChangeFlagService;
@@ -58,7 +59,7 @@ class PwdChangeInfoTest {
     private final SysUserController controller = new SysUserController(
         userService, roleService, postService, deptService, tenantService,
         themePaletteService, mock(PwdChangeFlagService.class), new DefaultPasswordDetector(),
-        mock(UserInviteService.class), mock(OwnerTransferService.class));
+        mock(UserInviteService.class), mock(OwnerTransferService.class), mock(DemoAccountService.class));
 
     @Test
     void getInfo下发两个布尔_四种组合() {

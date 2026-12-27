@@ -205,6 +205,27 @@ public class TenantHelper {
     }
 
     /**
+     * 只读当前线程内的动态租户（不回读 Redis 全局切换值），供「先存后还」保存现场用。
+     */
+    public static String getLocalDynamic() {
+        return isEnable() ? TEMP_DYNAMIC_TENANT.get() : null;
+    }
+
+    /**
+     * 只写/清当前线程内的动态租户（tenantId 为空则移除），绝不触碰 Redis / SaHolder 里的全局持久值。
+     */
+    public static void setLocalDynamic(String tenantId) {
+        if (!isEnable()) {
+            return;
+        }
+        if (StringUtils.isBlank(tenantId)) {
+            TEMP_DYNAMIC_TENANT.remove();
+        } else {
+            TEMP_DYNAMIC_TENANT.set(tenantId);
+        }
+    }
+
+    /**
      * 清除动态租户
      */
     public static void clearDynamic() {

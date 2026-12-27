@@ -13,6 +13,9 @@ import com.smartdock.shared.deployment.domain.OwnerOnly;
 import com.smartdock.shared.deployment.domain.bo.TransferOwnerBo;
 import com.smartdock.shared.deployment.domain.vo.TransferOwnerVo;
 import com.smartdock.shared.deployment.service.OwnerTransferService;
+import com.smartdock.shared.demo.service.DemoAccountService;
+import org.dromara.system.domain.vo.SysUserVo;
+import java.util.Set;
 import com.smartdock.shared.invite.domain.vo.InviteCreateVo;
 import com.smartdock.shared.invite.domain.vo.InviteListItemVo;
 import com.smartdock.shared.invite.service.UserInviteService;
@@ -76,6 +79,7 @@ public class SysUserController extends BaseController {
     private final DefaultPasswordDetector defaultPasswordDetector;
     private final UserInviteService userInviteService;
     private final OwnerTransferService ownerTransferService;
+    private final DemoAccountService demoAccountService;
 
     /**
      * 获取用户列表
@@ -149,6 +153,8 @@ public class SysUserController extends BaseController {
         userInfoVo.setRoles(loginUser.getRolePermission());
         // 平台转向 Q4：前端按「用户选择 → 租户默认 → 包默认暖纸」算出生效色板
         userInfoVo.setThemePaletteDefault(themePaletteService.tenantDefault());
+        // 演示模式板 Q7（2026-12-24）：顶部演示细条按账号判断，这个标志同样只随登录人信息下发
+        userInfoVo.setDemoAccount(demoAccountService.isDemoAccount(user.getTenantId(), user.getUserName(), user.getUserId(), loginUser.getRolePermission()));
         return R.ok(userInfoVo);
     }
 
@@ -293,7 +299,16 @@ public class SysUserController extends BaseController {
         int rows = userService.resetUserPwd(user.getUserId(), user.getPassword());
         if (rows > 0) {
             // 平台转向 B5：管理员重置后强制下次登录改密（旧会话本来就要踢，标记对重新登录同样生效）
-            pwdChangeFlagService.mark(user.getUserId());
+            // 演示账号防盗锁（Q6-1）不允许它自助改密码：若给演示账号打「下次登录强制改密」标记，
+            // 它下次一键进演示后所有接口都会被强制改密拦截器拦死（死锁）。演示账号改走清标记：
+            // 只更新密码哈希（游客入口本就不查密码），保持一键进入可用。
+            SysUserVo resetTarget = userService.selectUserById(user.getUserId());
+            Set<String> resetRoles = resetTarget == null ? Set.of() : roleService.selectRolePermissionByUserId(user.getUserId());
+            if (resetTarget != null && demoAccountService.isDemoAccount(resetTarget.getTenantId(), resetTarget.getUserName(), resetTarget.getUserId(), resetRoles)) {
+                pwdChangeFlagService.clear(user.getUserId());
+            } else {
+                pwdChangeFlagService.mark(user.getUserId());
+            }
             // 深挖审核登记项补修（2026-09-29 用户拍板）：管理员重置是盗号处置动作，旧会话不踢
             // 则攻击者凭旧 token 最长续到过期（sa-token 默认 30 天）——与「忘记密码」「自己改密」
             // 两扇门同口径（SysPwdResetService P1-2 / SysProfileController.updatePwd Q8②）

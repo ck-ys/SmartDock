@@ -6,9 +6,10 @@ import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.crypto.digest.BCrypt;
 import com.smartdock.shared.security.service.PwdChangeFlagService;
+import com.smartdock.shared.demo.service.DemoLoginGuard;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.smartdock.shared.ui.ThemePalettes;
 import com.smartdock.shared.ui.domain.bo.UserThemePaletteBo;
-import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.utils.StringUtils;
 import org.dromara.common.core.utils.file.MimeTypeUtils;
@@ -42,7 +43,6 @@ import java.util.Arrays;
  * @author Lion Li
  */
 @Validated
-@RequiredArgsConstructor
 @RestController
 @RequestMapping("/system/user/profile")
 public class SysProfileController extends BaseController {
@@ -51,6 +51,17 @@ public class SysProfileController extends BaseController {
     private final ISysOssService ossService;
     private final ISysDeptService deptService;
     private final PwdChangeFlagService pwdChangeFlagService;
+    private final DemoLoginGuard demoLoginGuard;
+
+    @Autowired
+    public SysProfileController(ISysUserService userService, ISysOssService ossService, ISysDeptService deptService,
+                                PwdChangeFlagService pwdChangeFlagService, DemoLoginGuard demoLoginGuard) {
+        this.userService = userService;
+        this.ossService = ossService;
+        this.deptService = deptService;
+        this.pwdChangeFlagService = pwdChangeFlagService;
+        this.demoLoginGuard = demoLoginGuard;
+    }
 
     /**
      * 个人信息
@@ -96,6 +107,8 @@ public class SysProfileController extends BaseController {
     @Log(title = "个人信息", businessType = BusinessType.UPDATE)
     @PutMapping
     public R<Void> updateProfile(@Validated @RequestBody SysUserProfileBo profile) {
+        // 演示模式 Q6-1：手机号是找回通道，演示账号不许改
+        demoLoginGuard.requireNotCurrentDemo();
         SysUserBo user = BeanUtil.toBean(profile, SysUserBo.class);
         user.setUserId(LoginHelper.getUserId());
         // 邮箱是「忘记密码」的找回通道（批B Q2-B），变更必须走收件验证的
@@ -140,6 +153,7 @@ public class SysProfileController extends BaseController {
     @Log(title = "个人信息", businessType = BusinessType.UPDATE)
     @PutMapping("/updatePwd")
     public R<Void> updatePwd(@Validated @RequestBody SysUserPasswordBo bo) {
+        demoLoginGuard.requireNotCurrentDemo();
         SysUserVo user = userService.selectUserById(LoginHelper.getUserId());
         String password = user.getPassword();
         if (!BCrypt.checkpw(bo.getOldPassword(), password)) {

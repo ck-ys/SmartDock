@@ -1,5 +1,6 @@
 package org.dromara.web.controller;
 
+import com.smartdock.shared.demo.service.DemoLoginGuard;
 import cn.dev33.satoken.annotation.SaIgnore;
 import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.stp.StpUtil;
@@ -76,6 +77,7 @@ public class AuthController {
     private final ISysClientService clientService;
     private final SysPwdResetService pwdResetService;
     private final UserInviteService userInviteService;
+    private final DemoLoginGuard demoLoginGuard;
 
 
     /**
@@ -118,6 +120,9 @@ public class AuthController {
     @GetMapping("/binding/{source}")
     public R<String> authBinding(@PathVariable("source") String source,
                                  @RequestParam String tenantId, @RequestParam String domain) {
+        if (StpUtil.isLogin()) {
+            demoLoginGuard.requireNotCurrentDemo();
+        }
         SocialLoginConfigProperties obj = socialProperties.getType().get(source);
         if (ObjectUtil.isNull(obj)) {
             return R.fail(source + "平台账号暂不支持");
@@ -141,6 +146,7 @@ public class AuthController {
     public R<Void> socialCallback(@RequestBody SocialLoginBody loginBody) {
         // 校验token
         StpUtil.checkLogin();
+        demoLoginGuard.requireNotCurrentDemo();
         // 获取第三方登录信息
         AuthResponse<AuthUser> response = SocialUtils.loginAuth(
             loginBody.getSource(), loginBody.getSocialCode(),
@@ -164,6 +170,7 @@ public class AuthController {
     public R<Void> unlockSocial(@PathVariable Long socialId) {
         // 校验token
         StpUtil.checkLogin();
+        demoLoginGuard.requireNotCurrentDemo();
         Boolean rows = socialUserService.deleteWithValidById(socialId);
         return rows ? R.ok() : R.fail("取消授权失败");
     }

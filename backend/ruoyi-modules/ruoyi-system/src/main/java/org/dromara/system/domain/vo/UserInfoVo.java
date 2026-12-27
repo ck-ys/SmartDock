@@ -51,4 +51,10 @@ public class UserInfoVo {
      */
     private String themePaletteDefault;
 
+    /**
+     * true = 当前登录人是演示账号（演示模式板 Q7，2026-12-24）：前端据此显示顶部演示细条。
+     * 按账号判断、不按租户；只随「当前登录人信息」下发
+     */
+    private boolean demoAccount;
+
 }

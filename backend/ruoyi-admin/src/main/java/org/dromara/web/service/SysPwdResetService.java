@@ -3,7 +3,7 @@ package org.dromara.web.service;
 import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.crypto.digest.BCrypt;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.constant.CacheConstants;
 import org.dromara.common.core.constant.Constants;
 import org.dromara.common.core.constant.GlobalConstants;
@@ -24,7 +24,10 @@ import org.dromara.system.domain.vo.SysUserVo;
 import org.dromara.system.mapper.SysTenantMapper;
 import org.dromara.system.mapper.SysUserMapper;
 import org.dromara.system.service.ISysUserService;
+import com.smartdock.shared.demo.service.DemoAccountService;
+import com.smartdock.shared.demo.service.DemoLoginGuard;
 import org.dromara.system.service.SysTenantLoginChecker;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
@@ -44,7 +47,7 @@ import java.util.List;
  *
  * @author smartdock
  */
-@RequiredArgsConstructor
+@Slf4j
 @Service
 public class SysPwdResetService {
 
@@ -77,6 +80,20 @@ public class SysPwdResetService {
 
     private final SysUserMapper userMapper;
     private final ISysUserService userService;
+    private final DemoLoginGuard demoLoginGuard;
+
+    public SysPwdResetService(SysTenantMapper tenantMapper, SysUserMapper userMapper, ISysUserService userService) {
+        this(tenantMapper, userMapper, userService, null);
+    }
+
+    @Autowired
+    public SysPwdResetService(SysTenantMapper tenantMapper, SysUserMapper userMapper, ISysUserService userService,
+                              DemoLoginGuard demoLoginGuard) {
+        this.tenantMapper = tenantMapper;
+        this.userMapper = userMapper;
+        this.userService = userService;
+        this.demoLoginGuard = demoLoginGuard;
+    }
 
     /**
      * 发送验证码到账号绑定邮箱
@@ -84,6 +101,11 @@ public class SysPwdResetService {
      * @return 打码后的邮箱（如 a***@qq.com），前端 toast 提示用
      */
     public String sendCode(String tenantId, String loginId) {
+        if (demoLoginGuard != null) {
+            // 演示账号防盗锁（Q6-1）：预检放在 mail.enabled / Redis 之前，纯单测与未配 SMTP 环境同样精确拒绝；
+            // 预检只是早拒（非演示目标内部不查角色库），下面 locateUser 后还有复用结果的兜底判定。
+            guardDemoCandidatesBeforeMail(tenantId, loginId);
+        }
         // SMTP 配置自检（未挂载 secret 时 mail.enabled=false 占位）——必须在任何账号态判断【之前】
         // （glm53 P1-3）：与输入无关的配置性检查放最后会让"账号存在且已绑邮箱"走非中性报错、
         // 不存在账号走中性文案，未配 SMTP 的部署形态下两句可直接区分账号存在性
@@ -98,6 +120,10 @@ public class SysPwdResetService {
             throwNeutral(tenantId, loginId);
         }
         SysUserVo user = locateUser(tenantId, loginId);
+        if (demoLoginGuard != null) {
+            // 复用 locateUser 已查出的用户对象（不重复查用户表）
+            demoLoginGuard.requireNotDemoUserInTargetTenant(tenantId, user.getUserName(), user.getUserId());
+        }
         if (StringUtils.isBlank(user.getEmail())) {
             // 中性化（grill Q3-B）：原"该账号未绑定邮箱"可被探测者用来区分账号存在性
             throwNeutral(tenantId, loginId);
@@ -131,6 +157,11 @@ public class SysPwdResetService {
      * 校验验证码并重置密码（成功后验证码立即失效防重放）
      */
     public void resetPassword(String tenantId, String loginId, String code, String password) {
+        if (demoLoginGuard != null) {
+            // 演示账号防盗锁（Q6-1）：预检放在 mail.enabled / Redis 之前，纯单测与未配 SMTP 环境同样精确拒绝；
+            // 预检只是早拒（非演示目标内部不查角色库），下面 locateUser 后还有复用结果的兜底判定。
+            guardDemoCandidatesBeforeMail(tenantId, loginId);
+        }
         if (StringUtils.isBlank(code)) {
             throw new ServiceException("请输入邮箱验证码");
         }
@@ -160,6 +191,9 @@ public class SysPwdResetService {
         // cas==1：消费成功，清容错计数
         RedisUtils.deleteObject(FAIL_KEY + tenantId + ":" + loginId);
         SysUserVo user = locateUser(tenantId, loginId);
+        if (demoLoginGuard != null) {
+            demoLoginGuard.requireNotDemoUserInTargetTenant(tenantId, user.getUserName(), user.getUserId());
+        }
         // resetUserPwd 裸 set，调用方负责 BCrypt（SysUserController.resetPwd 同款）。
         // 匿名上下文两件套（E2E C4 实证缺一即炸）：
         // ① dynamic——UPDATE 需要租户条件，无登录态时靠 ThreadLocal 提供租户；
@@ -186,6 +220,32 @@ public class SysPwdResetService {
             RedisUtils.deleteObject(CacheConstants.PWD_ERR_CNT_KEY + tenantId + ":" + loginId);
         });
         recordLogininfor(tenantId, loginId, Constants.SUCCESS, "忘记密码-邮箱验证码重置成功");
+    }
+
+    /** 找回密码预检：只对目标租户的候选账号判演示锁；查询异常记告警交后续 locateUser 兜底，不静默放行也不裸 500 */
+    private void guardDemoCandidatesBeforeMail(String tenantId, String loginId) {
+        String key = loginId == null ? null : loginId.trim();
+        if (tenantId == null || key == null || key.isEmpty()) {
+            return;
+        }
+        try {
+            List<SysUserVo> found = DemoAccountService.callInTenantPreserving(tenantId, () -> DataPermissionHelper.ignore(() ->
+                userMapper.selectVoList(new LambdaQueryWrapper<SysUser>()
+                    .eq(SysUser::getTenantId, tenantId)
+                    .and(w -> w.eq(SysUser::getUserName, key).or().eq(SysUser::getPhonenumber, key)))));
+            if (found == null) {
+                return;
+            }
+            for (SysUserVo candidate : found) {
+                demoLoginGuard.requireNotDemoUserInTargetTenant(tenantId, candidate.getUserName(), candidate.getUserId());
+            }
+        } catch (ServiceException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("演示账号找回密码预检查询异常: {}", e.getMessage());
+            // 查询失败既不静默放行也不冒泡裸 500：抛原有中性提示，不给探测者区分数据库故障与账号状态的机会
+            throw new ServiceException(NEUTRAL_MSG);
+        }
     }
 
     /**

@@ -52,6 +52,8 @@
       </div>
     </header>
 
+    <!-- 演示模式板 Q7-1（2026-12-24）：演示账号登录时的常驻细条；.set-ws 是纵向 flex，同下一条不用手算高度 -->
+    <DemoNotice />
     <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时顶栏下多一条「用量照记，不扣费，限额不生效」；
          .set-ws 是纵向 flex、.set-body 吃余高，所以这一条不用手算高度 -->
     <BillingClosedNotice />
@@ -651,6 +653,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
+import DemoNotice from '@/components/DemoNotice/index.vue';
 import { useUserStore } from '@/store/modules/user';
 import { useSettingsStore } from '@/store/modules/settings';
 import { useDeploymentStore } from '@/store/modules/deployment';

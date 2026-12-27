@@ -1,9 +1,11 @@
 <template>
   <div class="agent-ws" :style="{ '--notice-h': noticeHeight }">
+    <!-- 演示模式板 Q7-1（2026-12-24）：演示账号登录时的常驻细条（按账号判断），放在最上面；旧后台同一条挂在 AppMain -->
+    <DemoNotice />
     <!-- 平台转向 B5（2026-12-14）：账号还在用出厂默认密码时的软提示条（可关、不拦路）；旧后台同一条挂在 AppMain -->
     <DefaultPwdNotice @confirming-change="pwdNoticeConfirming = $event" />
     <!-- 平台转向 §3.4.5（2026-12-14）：计费模块关着时的提示条（计费类限额不生效、联网日限额仍生效）；
-         设置页与用量页同一条。三条提示条的高度由 --notice-h 统一扣（见下方 .dcs-as-session） -->
+         设置页与用量页同一条。上面这几条提示条（含演示环境细条）的高度由 --notice-h 统一扣（见下方 .dcs-as-session） -->
     <BillingClosedNotice />
 
     <div v-if="deepLinkError" class="ag-alert" role="alert">
@@ -102,6 +104,8 @@ import DefaultPwdNotice from '@/components/PwdChangeGate/DefaultPwdNotice.vue';
 import { showDefaultPwdNotice } from '@/components/PwdChangeGate/pwdChangeFlag';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
 import { shouldShowBillingNotice } from '@/components/BillingClosedNotice/billingNotice';
+import DemoNotice from '@/components/DemoNotice/index.vue';
+import { shouldShowDemoNotice } from '@/components/DemoNotice/demoNotice';
 import { useUserStore } from '@/store/modules/user';
 import { usePermissionStore } from '@/store/modules/permission';
 import { useModuleStore } from '@/store/modules/module';
@@ -152,13 +156,14 @@ const billingNotice = computed(() =>
     billingEnabled: moduleStore.isEnabled('billing')
   })
 );
-/** 顶栏下面的提示条一共多高（每条 34px）：深链落地失败 / 默认密码（含确认态）/ 计费关闭，三条可叠加 */
+/** 顶栏上面的提示条一共多高：深链落地失败 / 默认密码（含确认态）/ 计费关闭每条 34px，演示环境细条 36px，可叠加 */
 const noticeHeight = computed(() =>
   noticeHeightPx({
     deepLinkError: !!deepLinkError.value,
     pwdNotice: showDefaultPwdNotice(userStore),
     pwdConfirming: pwdNoticeConfirming.value,
-    billingNotice: billingNotice.value
+    billingNotice: billingNotice.value,
+    demoNotice: shouldShowDemoNotice(userStore)
   })
 );
 
