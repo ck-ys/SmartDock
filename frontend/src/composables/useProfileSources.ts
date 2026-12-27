@@ -8,7 +8,7 @@ import { listProfileSources } from '@/api/smartdock/core/profile';
  * 真实源恰好撞名时显示原始名, 不再冒出「xx 演示站点」。
  */
 export const SOURCE_LABELS: Record<string, string> = {
-  dcs: 'dcs 数据采集',
+  dcs: '业务事件',
   risk: 'risk 风控'
 };
 

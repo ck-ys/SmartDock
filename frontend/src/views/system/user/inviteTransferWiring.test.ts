@@ -51,8 +51,8 @@ describe('用户管理：owner 行转交负责人', () => {
   });
 
   it('弹窗说明后果，候选经 filterTransferCandidates 过滤并写明数据来源限制', () => {
-    expect(page).toContain('旧负责人立即失去 owner 配置权限');
-    expect(page).toContain('Org 形态下同时移除旧负责人的平台管理员角色');
+    expect(page).toContain('旧负责人立即失去负责人配置权限');
+    expect(page).toContain('组织部署形态下同时移除旧负责人的平台管理员角色');
     expect(page).toContain('新负责人需要重新登录才能拿到权限');
     expect(page).toContain('filterTransferCandidates');
     expect(page).toContain('最多加载前 200');

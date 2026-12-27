@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { homeCardView } from './homeCardCopy';
+import { homeCardDesc, homeCardView } from './homeCardCopy';
 
 describe('首页四张建议卡展示短句（Q4 方案二）', () => {
   it('按 skill id 命中中文短句与线性图标', () => {
@@ -31,5 +31,18 @@ describe('首页四张建议卡展示短句（Q4 方案二）', () => {
 
   it('没有名字时给占位标题，空说明不抛错', () => {
     expect(homeCardView({})).toMatchObject({ icon: 'sparkles', title: '未命名技能' });
+  });
+});
+
+describe('首页原版主题建议卡说明 homeCardDesc（WS-05）', () => {
+  it('内置技能按 id / 中文展示名命中中文短句，不把英文原文摆上卡', () => {
+    expect(homeCardDesc({ id: 'xlsx', name: '表格工具', desc: 'Create Excel files' })).toBe('从数据到可下载的表格');
+    expect(homeCardDesc({ id: 'new-id', name: '写周报', desc: 'raw' })).toBe('把一周进展整理成稿');
+    expect(homeCardDesc({ id: 'meeting-minutes', name: '会议纪要' })).toBe('把会议内容整理成结论与待办');
+  });
+
+  it('未收录技能保留原说明，空说明返回空串不抛错', () => {
+    expect(homeCardDesc({ id: 'custom-skill', name: '临时技能', desc: '自定义说明' })).toBe('自定义说明');
+    expect(homeCardDesc({})).toBe('');
   });
 });

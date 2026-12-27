@@ -192,3 +192,16 @@ describe('390 不裁切（2026-12-12 视觉复查 + 2026-12-13 页签化回归�
     expect(SRC).toMatch(/\.dcs-as-admin \.cap-tbl\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;[^}]*min-width:\s*0;/);
   });
 });
+
+describe('页头与文案（工单5 N-03/N-01）', () => {
+  it('页头是「AI 助手管理 + 一行说明」，不再叫旧的「管理」', () => {
+    expect(SRC).toContain('title="AI 助手管理"');
+    expect(SRC).not.toMatch(/<AdminShell[^>]*\stitle="管理"/);
+    expect(SRC).toMatch(/<AdminShell[\s\S]{0,300}\sdesc="[^"]+"/);
+    expect(SHELL).toContain('$slots.actions');
+  });
+  it('筛选按钮统一叫「搜索」，不再写「查询」', () => {
+    expect(SRC).not.toMatch(/>查询<\/el-button>/);
+    expect((SRC.match(/>搜索<\/el-button>/g) || []).length).toBeGreaterThanOrEqual(2);
+  });
+});

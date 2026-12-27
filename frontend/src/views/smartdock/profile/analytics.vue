@@ -67,7 +67,7 @@
             <input ref="csvFileInput" type="file" accept=".csv,text/csv" style="display: none" @change="onCsvFileChosen" />
             <el-button @click="pickCsvFile">选择文件</el-button>
             <el-button @click="fillCsvSample">填入示例</el-button>
-            <el-button @click="csvText = ''">清空</el-button>
+            <el-button @click="csvText = ''">清除文本</el-button>
             <el-button v-hasPermi="['analytics:center:edit']" type="primary" :loading="importing" @click="submitCsv">导入</el-button>
           </div>
         </el-card>
@@ -571,7 +571,7 @@
               :clearable="true"
               @change="onSessionRangeChange"
             />
-            <el-button type="primary" :loading="sessionLoading" @click="searchSessions">查询</el-button>
+            <el-button type="primary" :loading="sessionLoading" @click="searchSessions">搜索</el-button>
             <el-button @click="resetSessions">重置</el-button>
             <el-button v-hasPermi="['analytics:center:export']" :loading="exporting" @click="exportSessionsCsv"> 导出 CSV </el-button>
           </div>

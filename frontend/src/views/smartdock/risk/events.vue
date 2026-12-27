@@ -12,7 +12,7 @@
 
     <el-card shadow="never" class="risk-list-card">
       <!-- 筛选 -->
-      <el-form :inline="true" :model="query" class="ui-toolbar filter-form">
+      <el-form :inline="true" :model="query" label-position="top" class="ui-toolbar filter-form">
         <el-form-item label="事件类型">
           <el-select v-model="query.eventType" placeholder="全部" clearable class="filter-w-160">
             <el-option v-for="(label, key) in EVENT_TYPE_LABELS" :key="key" :label="label" :value="key" />
@@ -44,7 +44,7 @@
           />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :icon="Search" @click="onSearch">查询</el-button>
+          <el-button type="primary" :icon="Search" @click="onSearch">搜索</el-button>
           <el-button :icon="RefreshLeft" @click="onReset">重置</el-button>
         </el-form-item>
       </el-form>
@@ -283,6 +283,8 @@ onMounted(loadEvents);
 }
 
 .filter-form {
+  align-items: flex-end;
+
   :deep(.el-form-item) {
     margin-right: 0;
     margin-bottom: 0;

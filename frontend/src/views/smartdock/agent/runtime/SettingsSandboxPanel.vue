@@ -7,7 +7,6 @@
           <span class="ssp-badge" :class="`is-${statusView.tone}`">{{ statusView.stateText }}</span>
           <span class="ssp-spacer" />
           <span class="ssp-note">上次检测：{{ statusView.lastCheckText }}</span>
-          <el-button size="small" :loading="statusLoading" @click="loadAdminStatus">刷新</el-button>
         </header>
         <div v-if="statusLoading && !status" class="ssp-state">正在读取沙箱状态…</div>
         <div v-else-if="statusError && !status" class="ssp-error" role="alert">
@@ -32,7 +31,6 @@
           <h2>资源摘要</h2>
           <span class="ssp-badge">只读</span>
           <span class="ssp-spacer" />
-          <el-button size="small" :loading="resourceLoading" @click="loadResourceSummary">刷新</el-button>
         </header>
         <p v-if="(resourceLoading || !resourceChecked) && !resource" class="ssp-state">正在读取资源参数…</p>
         <div v-else-if="!resource || !resource.ok" class="ssp-error" role="alert">
@@ -48,7 +46,7 @@
             </div>
           </dl>
           <p v-if="resource.diskNote" class="ssp-note">{{ resource.diskNote }}</p>
-          <p v-if="resource.appliesToNewOnly" class="ssp-note">保存后只对新建沙箱生效。</p>
+          <p v-if="resource.appliesToNewOnly" class="ssp-note">只对新建沙箱生效。</p>
         </template>
       </section>
 
@@ -58,11 +56,11 @@
           <h2>被挡记录</h2>
           <span class="ssp-badge">仅管理员可见</span>
         </header>
-        <BlockedCapabilityStats :scope-epoch="scopeEpoch" />
+        <BlockedCapabilityStats ref="blockedRef" :scope-epoch="scopeEpoch" hide-refresh />
       </section>
 
       <section class="ssp-card" aria-label="实时监控与试跑">
-        <SandboxTrialPanel :can-trial="true" :disabled-reason="trialDisabledReason" :scope-epoch="scopeEpoch" />
+        <SandboxTrialPanel ref="trialRef" :can-trial="true" :disabled-reason="trialDisabledReason" :scope-epoch="scopeEpoch" hide-refresh />
       </section>
     </template>
 
@@ -72,7 +70,6 @@
         <span class="ssp-badge" :class="`is-${memberView.tone}`">{{ memberView.stateText }}</span>
         <span v-if="viewer === 'readonly'" class="ssp-badge">只读</span>
         <span class="ssp-spacer" />
-        <el-button size="small" :loading="memberLoading" @click="loadMemberStatus">刷新</el-button>
       </header>
       <p v-if="memberLoading && !memberLoaded" class="ssp-state">正在读取沙箱摘要…</p>
       <template v-else>
@@ -129,6 +126,8 @@ const props = withDefaults(
 
 const router = useRouter();
 const viewer = computed(() => resolveSandboxViewer(props.runtimeAccess));
+const blockedRef = ref<{ refresh: () => unknown } | null>(null);
+const trialRef = ref<{ refresh: () => unknown } | null>(null);
 
 const status = ref<SandboxStatusVo | null>(null);
 const statusLoading = ref(false);
@@ -258,6 +257,21 @@ function loadByViewer() {
 function goBackend() {
   void router.push(RUNTIME_BACKEND_PATH);
 }
+
+/** 页头唯一刷新入口：管理员刷新四块，非管理员刷新成员只读摘要（WS-07）。 */
+function refreshAll() {
+  if (viewer.value === 'admin') {
+    return Promise.all([
+      loadAdminStatus(),
+      loadResourceSummary(),
+      blockedRef.value?.refresh(),
+      trialRef.value?.refresh()
+    ]);
+  }
+  return loadMemberStatus();
+}
+
+defineExpose({ refreshAll });
 
 watch(viewer, () => {
   status.value = null;

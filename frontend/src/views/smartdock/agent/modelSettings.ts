@@ -9,6 +9,18 @@ export interface ProviderGroups {
   custom: AiProviderPresetVO[];
 }
 
+export interface ProviderNavItem {
+  provider: string;
+  providerName: string;
+  configured: boolean;
+  preset: AiProviderPresetVO;
+}
+
+export interface ProviderNav {
+  builtin: ProviderNavItem[];
+  custom: ProviderNavItem[];
+}
+
 export function splitProviderGroups(presets: AiProviderPresetVO[]): ProviderGroups {
   const builtin: AiProviderPresetVO[] = [];
   const custom: AiProviderPresetVO[] = [];
@@ -17,6 +29,54 @@ export function splitProviderGroups(presets: AiProviderPresetVO[]): ProviderGrou
     else builtin.push(p);
   }
   return { builtin, custom };
+}
+
+/**
+ * WS-11 厂商导航：已接入的排前面并标「已接入」，未接入排后（组内保持原顺序）；
+ * 自定义里两个同名「自定义」合并成一条（只要其中任一条已接入就算已接入），保留展示名。
+ */
+export function buildProviderNav(
+  presets: AiProviderPresetVO[],
+  isConfigured: (provider: string) => boolean
+): ProviderNav {
+  const all = presets.map((preset) => ({
+    provider: preset.provider,
+    providerName: preset.providerName || preset.provider,
+    configured: isConfigured(preset.provider),
+    preset
+  }));
+  const sortConfigured = (items: ProviderNavItem[]) =>
+    items.map((item, idx) => ({ item, idx })).sort((a, b) => {
+      const diff = Number(b.item.configured) - Number(a.item.configured);
+      return diff || a.idx - b.idx;
+    }).map((x) => x.item);
+
+  const builtinRaw = all.filter((x) => !isCustomPreset(x.preset));
+  const customRaw = all.filter((x) => isCustomPreset(x.preset));
+
+  const mergedCustom = new Map<string, ProviderNavItem[]>();
+  for (const item of customRaw) {
+    const key = item.providerName || item.provider;
+    const list = mergedCustom.get(key) || [];
+    list.push(item);
+    mergedCustom.set(key, list);
+  }
+  const custom = [...mergedCustom.values()].map((list) => {
+    const configuredList = list.filter((x) => x.configured);
+    const picked = configuredList[0] || list[0];
+    return {
+      provider: picked.provider,
+      providerName: picked.providerName,
+      configured: configuredList.length > 0,
+      preset: picked.preset
+    };
+  });
+
+  return { builtin: sortConfigured(builtinRaw), custom: sortConfigured(custom) };
+}
+
+function isCustomPreset(p: AiProviderPresetVO): boolean {
+  return p.provider === 'CUSTOM' || p.providerName === '自定义';
 }
 
 /** 上下文窗口人话格式：1M/128K；空/0/负数=未设置（不编默认值） */

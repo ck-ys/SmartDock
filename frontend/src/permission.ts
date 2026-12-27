@@ -15,6 +15,8 @@ import { restoreDynamicTenant } from '@/composables/tenantMirror';
 import { ElMessage } from 'element-plus/es';
 import { isAgentPath, landingPath, moduleOfPath, rememberBackendPath } from '@/utils/workspaceNav';
 import { requestRoutePalette, syncRoutePalette } from '@/utils/theme';
+import { isKnownAppPath } from '@/router/unmatchedPath';
+import { useDynamicTitle } from '@/utils/dynamicTitle';
 import { BusinessError } from '@/utils/businessError';
 import { legacySettingsRedirect } from './router/settingsRedirects';
 
@@ -112,6 +114,10 @@ router.beforeEach(async (to) => {
     } else if (isWhiteList(to.path)) {
       return true;
     } else {
+      // 板 Q8 N-08：旧隐藏地址（文件配置管理）归到「文件管理 → 文件配置」页签，面包屑与侧栏高亮都落在本页
+      if (to.path === '/system/oss-config/index') {
+        return { path: '/system/oss', query: { ...to.query, tab: 'config' }, replace: true };
+      }
       if (useUserStore().roles.length === 0) {
         isRelogin.show = true;
         // 判断当前用户是否已拉取完user_info信息
@@ -182,16 +188,18 @@ router.beforeEach(async (to) => {
         }
         // 批3.5 · 题3（2026-11-03 拍板撤改道）：菜单「AI 助手会话」恢复直达会话页；
         // 进工作台唯一路径 = 顶栏右上「工作台 ▾」下拉。原批3 的 /ai/assistant→/agent 劫持删除。
-        // 批一 P0-3：有登录但导航只命中 404 兜底通配（NOT_FOUND_ROUTE_PATH，与 router/index.ts
-        // 共享常量），说明动态路由表里没有这条路径。后端 getRouters 按权限过滤菜单，前端拿不到
-        // 全量菜单清单，无法区分「系统有但本人无权」与「真不存在」——统一进 /403 说明页
-        // （壳层保留，比整屏 404 温和），页面文案按「不存在或无权」双口径给指引；
-        // 该落地取舍记入施工计划批一节（2026-10-26 施工修订）：计划原文「真不存在仍 404」
-        // 在纯前端约束下不可判定，撤销该半句
+        // 工单5 N-05：有登录但导航只命中 404 兜底通配（NOT_FOUND_ROUTE_PATH，与 router/index.ts 共享常量）。
+        // 后端 getRouters 按权限过滤菜单，前端拿不到全量菜单清单；但应用已知命名空间（后台菜单目录 /
+        // 静态路由前缀 / 旧地址兜底，见 router/unmatchedPath.ts）是稳定的：
+        //   · 命中已知命名空间却没匹配到路由 → 可能是没权限或菜单被关 → 仍进壳层内 /403 说明页；
+        //   · 不在任何已知命名空间里 → 真不存在的网址 → 留在兜底路由渲染 404 页（不改道 /403）。
         const last = to.matched[to.matched.length - 1];
         if (last && last.path === NOT_FOUND_ROUTE_PATH) {
           NProgress.done();
-          return { path: '/403', replace: true };
+          if (isKnownAppPath(to.path)) {
+            return { path: '/403', replace: true };
+          }
+          return true;
         }
         return true;
       }
@@ -221,6 +229,8 @@ router.afterEach((to, _from, failure) => {
   // 没走完的导航（被取消 / 重复 / 被改道）不动：改道后的那次导航自己会同步
   if (!failure) {
     requestRoutePalette(to.path, useSettingsStore().palette, useSettingsStore().workbenchTheme);
+    // 工单5 N-07：标签页标题跟着页面名变（<页面标题> - SmartDock；无页面名回退 SmartDock）
+    useDynamicTitle(typeof to.meta?.title === 'string' ? to.meta.title : '');
   }
   // 平台转向（Q12）：记下最后一次在旧后台停留的页面——从智能体点「进入企业后台」回到这里
   if (getToken() && !isAgentPath(to.path)) {

@@ -216,7 +216,7 @@
     <el-drawer v-model="memberVisible" :title="`成员 · ${activeSegment?.segmentName || ''}`" size="640px" destroy-on-close>
       <div class="drawer-toolbar">
         <el-input v-model="memberQuery.keyword" placeholder="主体 ID / 名称" clearable style="width: 220px" @keyup.enter="loadMembers" />
-        <el-button type="primary" @click="loadMembers">查询</el-button>
+        <el-button type="primary" @click="loadMembers">搜索</el-button>
         <span class="muted small">当前分群 {{ activeSegment?.memberCount ?? 0 }} 人</span>
       </div>
       <el-table v-loading="memberLoading" class="ui-table" :data="members" :row-class-name="memberRowClass">

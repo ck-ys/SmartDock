@@ -48,7 +48,7 @@ export function noModelActions(input: { canConfigure: boolean; canEnterBackend: 
   }
   return {
     primary: input.canEnterBackend ? 'backend' : null,
-    hint: '由 owner 在「模型设置」里接入模型；接好后点「我已配好」。'
+    hint: '由管理员在「模型设置」里接入模型；接好后点「我已配好」。'
   };
 }
 

@@ -1,223 +1,66 @@
 <template>
-  <div class="wscn-http404-container">
-    <div class="wscn-http404">
-      <div class="pic-404">
-        <img class="pic-404__parent" src="@/assets/404_images/404.png" alt="404" />
-        <img class="pic-404__child left" src="@/assets/404_images/404_cloud.png" alt="404" />
-        <img class="pic-404__child mid" src="@/assets/404_images/404_cloud.png" alt="404" />
-        <img class="pic-404__child right" src="@/assets/404_images/404_cloud.png" alt="404" />
-      </div>
-      <div class="bullshit">
-        <div class="bullshit__oops">404错误!</div>
-        <div class="bullshit__headline">
-          {{ message }}
-        </div>
-        <div class="bullshit__info">
-          对不起，您正在寻找的页面不存在。尝试检查URL的错误，然后按浏览器上的刷新按钮或尝试在我们的应用程序中找到其他内容。
-        </div>
-        <router-link to="/index" class="bullshit__return-home"> 返回首页 </router-link>
-      </div>
-    </div>
+  <div class="err-404">
+    <div class="err-404__code" aria-hidden="true">404</div>
+    <h1 class="err-404__title">页面不存在</h1>
+    <p class="err-404__desc">这个地址没有对应的页面，可能是网址输错了，或者页面已经搬走。请检查地址，或回到首页继续浏览。</p>
+    <el-button type="primary" class="err-404__back" @click="goHome">返回首页</el-button>
   </div>
 </template>
 
 <script setup lang="ts">
-const message = computed(() => {
-  return '找不到网页！';
-});
+/**
+ * 404 页（工单5 N-05）：路由守卫确认「地址不属于应用任何已知命名空间」后，留在兜底路由渲染本页
+ * （不再改道 /403）。文案只说地址不存在，不写权限口吻；整屏居中，不套业务壳层。
+ * 403（壳层内说明权限 / 已关闭模块）与 401 仍是各自独立页面。
+ */
+import { useRouter } from 'vue-router';
+import { landingPath } from '@/utils/workspaceNav';
+import { useUserStore } from '@/store/modules/user';
+
+const router = useRouter();
+const userStore = useUserStore();
+
+/** 回首页与路由守卫同一条落地规则：能进智能体的回工作台，其余回旧后台首页（不写死 /index） */
+function goHome() {
+  router.push(landingPath(userStore.permissions));
+}
 </script>
 
 <style lang="scss" scoped>
-.wscn-http404-container {
-  transform: translate(-50%, -50%);
-  position: absolute;
-  top: 40%;
-  left: 50%;
+.err-404 {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: 24px;
+  text-align: center;
+  background: var(--app-ground, var(--el-bg-color-page));
+  color: var(--app-text);
 }
-.wscn-http404 {
-  position: relative;
-  width: 1200px;
-  padding: 0 50px;
-  overflow: hidden;
-  .pic-404 {
-    position: relative;
-    float: left;
-    width: 600px;
-    overflow: hidden;
-    &__parent {
-      width: 100%;
-    }
-    &__child {
-      position: absolute;
-      &.left {
-        width: 80px;
-        top: 17px;
-        left: 220px;
-        opacity: 0;
-        animation-name: cloudLeft;
-        animation-duration: 2s;
-        animation-timing-function: linear;
-        animation-fill-mode: forwards;
-        animation-delay: 1s;
-      }
-      &.mid {
-        width: 46px;
-        top: 10px;
-        left: 420px;
-        opacity: 0;
-        animation-name: cloudMid;
-        animation-duration: 2s;
-        animation-timing-function: linear;
-        animation-fill-mode: forwards;
-        animation-delay: 1.2s;
-      }
-      &.right {
-        width: 62px;
-        top: 100px;
-        left: 500px;
-        opacity: 0;
-        animation-name: cloudRight;
-        animation-duration: 2s;
-        animation-timing-function: linear;
-        animation-fill-mode: forwards;
-        animation-delay: 1s;
-      }
-      @keyframes cloudLeft {
-        0% {
-          top: 17px;
-          left: 220px;
-          opacity: 0;
-        }
-        20% {
-          top: 33px;
-          left: 188px;
-          opacity: 1;
-        }
-        80% {
-          top: 81px;
-          left: 92px;
-          opacity: 1;
-        }
-        100% {
-          top: 97px;
-          left: 60px;
-          opacity: 0;
-        }
-      }
-      @keyframes cloudMid {
-        0% {
-          top: 10px;
-          left: 420px;
-          opacity: 0;
-        }
-        20% {
-          top: 40px;
-          left: 360px;
-          opacity: 1;
-        }
-        70% {
-          top: 130px;
-          left: 180px;
-          opacity: 1;
-        }
-        100% {
-          top: 160px;
-          left: 120px;
-          opacity: 0;
-        }
-      }
-      @keyframes cloudRight {
-        0% {
-          top: 100px;
-          left: 500px;
-          opacity: 0;
-        }
-        20% {
-          top: 120px;
-          left: 460px;
-          opacity: 1;
-        }
-        80% {
-          top: 180px;
-          left: 340px;
-          opacity: 1;
-        }
-        100% {
-          top: 200px;
-          left: 300px;
-          opacity: 0;
-        }
-      }
-    }
-  }
-  .bullshit {
-    position: relative;
-    float: left;
-    width: 300px;
-    padding: 30px 0;
-    overflow: hidden;
-    &__oops {
-      font-size: 32px;
-      font-weight: bold;
-      line-height: 40px;
-      color: var(--el-color-primary);
-      opacity: 0;
-      margin-bottom: 20px;
-      animation-name: slideUp;
-      animation-duration: 0.5s;
-      animation-fill-mode: forwards;
-    }
-    &__headline {
-      font-size: 20px;
-      line-height: 24px;
-      color: var(--app-text);
-      font-weight: bold;
-      opacity: 0;
-      margin-bottom: 10px;
-      animation-name: slideUp;
-      animation-duration: 0.5s;
-      animation-delay: 0.1s;
-      animation-fill-mode: forwards;
-    }
-    &__info {
-      font-size: 13px;
-      line-height: 21px;
-      color: grey;
-      opacity: 0;
-      margin-bottom: 30px;
-      animation-name: slideUp;
-      animation-duration: 0.5s;
-      animation-delay: 0.2s;
-      animation-fill-mode: forwards;
-    }
-    &__return-home {
-      display: block;
-      float: left;
-      width: 110px;
-      height: 36px;
-      background: var(--el-color-primary);
-      border-radius: var(--dcs-pill-radius);
-      text-align: center;
-      color: var(--app-primary-ink);
-      opacity: 0;
-      font-size: 14px;
-      line-height: 36px;
-      cursor: pointer;
-      animation-name: slideUp;
-      animation-duration: 0.5s;
-      animation-delay: 0.3s;
-      animation-fill-mode: forwards;
-    }
-    @keyframes slideUp {
-      0% {
-        transform: translateY(60px);
-        opacity: 0;
-      }
-      100% {
-        transform: translateY(0);
-        opacity: 1;
-      }
-    }
-  }
+.err-404__code {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--el-color-primary);
+}
+.err-404__title {
+  margin: 18px 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+.err-404__desc {
+  margin: 0 0 24px;
+  max-width: 460px;
+  font-size: var(--dcs-font-base);
+  line-height: 1.7;
+  color: var(--dcs-text-secondary);
+  overflow-wrap: anywhere;
+}
+.err-404__back {
+  min-width: 110px;
+  border-radius: var(--dcs-pill-radius);
 }
 </style>

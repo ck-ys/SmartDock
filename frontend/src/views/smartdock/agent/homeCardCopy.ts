@@ -63,3 +63,9 @@ export function homeCardView(skill: { id?: string; name?: string; desc?: string 
     desc: hit?.desc || fallback
   };
 }
+
+/** 技能入口卡展示说明（含原版主题）：内置技能目录是英文原文，这里统一给中文短句 */
+export function homeCardDesc(skill: { id?: string; name?: string; desc?: string }): string {
+  const hit = COPY[String(skill?.id || '')] || COPY[String(skill?.name || '')];
+  return hit?.desc || skill?.desc || '';
+}

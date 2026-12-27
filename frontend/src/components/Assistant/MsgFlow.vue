@@ -241,6 +241,7 @@ import { findVisibleHitlDock } from './util';
 import { turnStateWord } from './assistantCtx';
 import { userMessageActions, visibleUserTurnPosition } from './editState';
 import { formatTurnTime } from './trace';
+import { isWelcomeFlow, shouldStickToBottom } from './flowFollow';
 
 const props = defineProps<{
   state: AssistantState;
@@ -421,7 +422,14 @@ function stickToBottom() {
   }
   stickRaf = requestAnimationFrame(() => {
     stickRaf = 0;
-    if (!props.follow) {
+    // 工单5 M390-05：欢迎态（没有回合也没有排队）不自动贴底，打开/新会话停在顶部
+    if (
+      !shouldStickToBottom({
+        follow: props.follow,
+        turnCount: props.state.turns.length,
+        queueCount: props.state.queue.length
+      })
+    ) {
       return;
     }
     const el = flowRef.value;
@@ -429,6 +437,20 @@ function stickToBottom() {
       el.scrollTop = el.scrollHeight;
     }
   });
+}
+/** 工单5 M390-05：欢迎态 / 新会话把滚动位置设回 0，顶栏不盖住欢迎语第一行 */
+function resetWelcomeScroll() {
+  if (!isWelcomeFlow(props.state.turns.length, props.state.queue.length)) {
+    return;
+  }
+  if (stickRaf) {
+    cancelAnimationFrame(stickRaf);
+    stickRaf = 0;
+  }
+  const el = flowRef.value;
+  if (el) {
+    el.scrollTop = 0;
+  }
 }
 function watchContentHeight() {
   if (!contentRO) {
@@ -632,13 +654,18 @@ onMounted(() => {
     watchActiveCards();
     syncCardCovered();
     watchContentHeight();
+    resetWelcomeScroll();
     syncRail();
   });
 });
 /** 回合增删/换会话后子节点变了，重新挂观察（RO 本身不感知「新增节点」） */
 watch(
   () => [props.state.turns.length, props.state.threadId],
-  () => nextTick(watchContentHeight)
+  () =>
+    nextTick(() => {
+      watchContentHeight();
+      resetWelcomeScroll();
+    })
 );
 onBeforeUnmount(() => {
   window.removeEventListener('smartdock-layout-change', onFlowLayoutChange);
@@ -1029,6 +1056,16 @@ watch(
     props.state.turns.at(-1)?.plan?.status ?? ''
   ],
   () => {
+    // 工单5 M390-05：切回欢迎态（清空回合 / 新会话）直接回顶，不再滚到底把欢迎语藏到顶栏下面
+    if (isWelcomeFlow(props.state.turns.length, props.state.queue.length)) {
+      nextTick(() => {
+        const el = flowRef.value;
+        if (el) {
+          el.scrollTop = 0;
+        }
+      });
+      return;
+    }
     const last = props.state.turns.at(-1);
     // HITL 卡到达=回合以「等待用户动作」收尾，即使此前上滚阅读历史（follow=false）
     // 也拉回底部——否则确认按钮不在首屏，用户不知道要确认（k3 终审 P2-2）

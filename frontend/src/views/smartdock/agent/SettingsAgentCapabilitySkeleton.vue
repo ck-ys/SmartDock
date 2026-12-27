@@ -48,10 +48,10 @@
         </template>
         <el-button v-if="canCreateNow" size="small" @click="triggerCreate">新建技能</el-button>
       </template>
-      <template v-if="section === 'mcp' && canManage">
+      <template v-if="section === 'mcp' && canManage && totalCount > 0">
         <el-button size="small" @click="triggerRegister">注册外部服务</el-button>
       </template>
-      <span class="sk-count">{{ filteredCount }} / {{ totalCount }} 项</span>
+      <span v-if="totalCount > 0" class="sk-count">{{ filteredCount }} / {{ totalCount }} 项</span>
     </div>
 
     <p v-if="section === 'skills' && libraryNotice" class="sk-note">{{ libraryNotice }}</p>
@@ -62,10 +62,17 @@
       <p>{{ error }}</p>
       <el-button size="small" @click="load">重试</el-button>
     </div>
+    <!-- MCP 空列表：管理员看到引导卡（主按钮直接开注册表单）；成员只读由 emptyText 说明 -->
+    <div v-else-if="!totalCount && section === 'mcp' && canManage" class="sk-guide">
+      <h3>还没有连接外部服务</h3>
+      <p>连上之后，助手就能用这个服务提供的工具，比如查单位资料、调企业系统。由管理员统一注册，注册后全单位可用。</p>
+      <el-button type="primary" size="small" @click="triggerRegister">注册外部服务</el-button>
+    </div>
     <p v-else-if="!totalCount" class="sk-state">{{ emptyText }}</p>
     <p v-else-if="!filteredCount" class="sk-state">没有匹配「{{ query.trim() }}」的{{ meta.title }}。</p>
+    <!-- 列表组件保持挂载（v-show）：空列表 / 搜索无结果时表单抽屉的 ref 仍可用 -->
     <SettingsSkillList
-      v-else-if="section === 'skills'"
+      v-show="listVisible && section === 'skills'"
       ref="skillListRef"
       :rows="filteredSkills"
       :sources="librarySources"
@@ -74,16 +81,16 @@
       :can-edit-skills="canEditSkillPerm"
       @changed="load"
     />
-    <SettingsToolList v-else-if="section === 'tools'" :rows="filteredTools" />
+    <SettingsToolList v-show="listVisible && section === 'tools'" :rows="filteredTools" />
     <SettingsMcpList
-      v-else
+      v-show="listVisible && section === 'mcp'"
       ref="mcpListRef"
       :rows="filteredMcp"
       :can-manage="canManage"
       @changed="load"
     />
 
-    <p class="sk-foot">{{ countText }}</p>
+    <p v-if="totalCount > 0" class="sk-foot">{{ countText }}</p>
     </template>
     <template v-if="section === 'skills'">
       <ExpertPackagePanel :key="`expert-package:${scope}:${scopeEpoch}`" v-show="skillTab === 'package'" :can-manage="canEditSkillPerm" @switch-to-skills="skillTab = 'library'" @count="packageCount = $event" />
@@ -101,6 +108,7 @@
  * - 角色：成员只读可见，管理员显示写操作入口；后端接口权限仍是唯一权威。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
 import { useUserStore } from '@/store/modules/user';
 import { useDeploymentStore } from '@/store/modules/deployment';
 import {
@@ -292,14 +300,28 @@ const countText = computed(() => {
   return mcpCountText(mcpRows.value);
 });
 
+const listVisible = computed(() => totalCount.value > 0 && filteredCount.value > 0);
+
 function triggerImport() {
-  skillListRef.value?.openImport();
+  if (!skillListRef.value) {
+    ElMessage.warning('技能清单还没准备好，请稍后再试');
+    return;
+  }
+  skillListRef.value.openImport();
 }
 function triggerCreate() {
-  skillListRef.value?.openCreate();
+  if (!skillListRef.value) {
+    ElMessage.warning('技能清单还没准备好，请稍后再试');
+    return;
+  }
+  skillListRef.value.openCreate();
 }
 function triggerRegister() {
-  mcpListRef.value?.openRegister();
+  if (!mcpListRef.value) {
+    ElMessage.warning('外部服务清单还没准备好，请稍后再试');
+    return;
+  }
+  mcpListRef.value.openRegister();
 }
 
 let alive = true;
@@ -553,6 +575,31 @@ onBeforeUnmount(() => {
   color: var(--app-muted);
   font-size: var(--dcs-font-xs);
   overflow-wrap: anywhere;
+}
+.sk-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--dcs-radius-md);
+  background: var(--app-ground);
+  color: var(--app-text);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+
+  h3 {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.4;
+    font-weight: 600;
+  }
+  p {
+    margin: 0;
+    color: var(--app-muted);
+  }
 }
 .sk-error {
   display: flex;

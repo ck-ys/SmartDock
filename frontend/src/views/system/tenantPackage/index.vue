@@ -40,7 +40,14 @@
         </el-row>
       </template>
 
-      <div class="dcs-ops-table-wrap">
+      <div v-if="!loading && tenantPackageList.length === 0" class="ui-empty tenant-package-empty">暂无租户套餐数据</div>
+      <span v-if="scrollHint" class="tenant-scroll-hint">← 左右滑动看更多 →</span>
+      <div
+        v-show="loading || tenantPackageList.length > 0"
+        ref="tableWrapRef"
+        class="dcs-ops-table-wrap"
+        @scroll.passive="updateScrollHint"
+      >
         <el-table v-loading="loading" border class="ui-table" :data="tenantPackageList" @selection-change="handleSelectionChange">
           <el-table-column type="selection" width="55" align="center" />
           <el-table-column v-if="false" label="租户套餐id" align="center" prop="packageId" />
@@ -67,9 +74,6 @@
               </el-tooltip>
             </template>
           </el-table-column>
-          <template #empty>
-            <div class="ui-empty">暂无租户套餐</div>
-          </template>
         </el-table>
       </div>
 
@@ -125,6 +129,7 @@ import { TenantPkgForm, TenantPkgQuery, TenantPkgVO } from '@/api/system/tenantP
 import { MenuTreeOption } from '@/api/system/menu/types';
 import to from 'await-to-js';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 
@@ -133,9 +138,21 @@ const buttonLoading = ref(false);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref<Array<string | number>>([]);
+const selectedRows = ref<TenantPkgVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
+
+/* M390-01：宽表能横滑但没提示（参照角色页 role-scroll-hint），滑到最右自动收起 */
+const tableWrapRef = ref<HTMLElement>();
+const scrollHint = ref(false);
+const updateScrollHint = () => {
+  const el = tableWrapRef.value;
+  if (!el || !el.isConnected) return;
+  scrollHint.value = (tenantPackageList.value?.length ?? 0) > 0 && el.scrollWidth - el.clientWidth - el.scrollLeft > 8;
+};
+const refreshScrollHint = () => nextTick(updateScrollHint);
+watch(tenantPackageList, refreshScrollHint);
 const menuExpand = ref(false);
 const menuNodeAll = ref(false);
 const menuOptions = ref<MenuTreeOption[]>([]);
@@ -241,6 +258,7 @@ const resetQuery = () => {
 // 多选框选中数据
 const handleSelectionChange = (selection: TenantPkgVO[]) => {
   ids.value = selection.map((item) => item.packageId);
+  selectedRows.value = selection;
   single.value = selection.length != 1;
   multiple.value = !selection.length;
 };
@@ -316,7 +334,11 @@ const submitForm = () => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: TenantPkgVO) => {
   const _packageIds = row?.packageId || ids.value;
-  await proxy?.$modal.confirm('是否确认删除租户套餐编号为"' + _packageIds + '"的数据项？').finally(() => {
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.packageId,
+    name: item.packageName
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('租户套餐', targets)).finally(() => {
     loading.value = false;
   });
   await delTenantPackage(_packageIds);
@@ -338,11 +360,37 @@ const handleExport = () => {
 
 onMounted(() => {
   getList();
+  refreshScrollHint();
+  window.addEventListener('resize', refreshScrollHint);
+});
+
+onActivated(refreshScrollHint);
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', refreshScrollHint);
 });
 </script>
 
 <style lang="scss" scoped>
 .dcs-ops-table-wrap :deep(.el-table) {
   min-width: 640px;
+}
+
+/* M390-01：表头不折行，窄屏横滑不被 th 挤坏 */
+.dcs-ops-table-wrap :deep(th.el-table__cell .cell) {
+  white-space: nowrap;
+}
+
+.tenant-scroll-hint {
+  display: none;
+  margin: 0 0 8px;
+  font-size: var(--dcs-font-xs);
+  color: var(--el-text-color-secondary);
+}
+
+@media (max-width: 992px) {
+  .tenant-scroll-hint {
+    display: block;
+  }
 }
 </style>

@@ -9,9 +9,9 @@ describe('首启向导文案', () => {
       expect(Object.hasOwn(IC, card.icon)).toBe(true);
     }
   });
-  it('三种形态各一张卡，顺序为 Solo / Shared / Org', () => {
+  it('三种形态各一张卡，顺序为单人部署 / 团队部署 / 组织部署', () => {
     expect(SETUP_MODES.map((c) => c.mode)).toEqual(['solo', 'shared', 'org']);
-    expect(SETUP_MODES.map((c) => c.shortLabel)).toEqual(['Solo', 'Shared', 'Org']);
+    expect(SETUP_MODES.map((c) => c.shortLabel)).toEqual(['单人部署', '团队部署', '组织部署']);
   });
 
   it('每张卡都有标题 / 标签 / 说明 / 初始化说明 / 按钮文字，且没有空串', () => {
@@ -24,9 +24,9 @@ describe('首启向导文案', () => {
   });
 
   it('标题随形态变，使用设计稿的「使用规模：已选 X」句式', () => {
-    expect(setupTitle('solo')).toBe('使用规模：已选 Solo');
-    expect(setupTitle('shared')).toBe('使用规模：已选 Shared');
-    expect(setupTitle('org')).toBe('使用规模：已选 Org');
+    expect(setupTitle('solo')).toBe('使用规模：已选 单人部署');
+    expect(setupTitle('shared')).toBe('使用规模：已选 团队部署');
+    expect(setupTitle('org')).toBe('使用规模：已选 组织部署');
   });
 
   it('按形态取卡：未知形态回落 Solo，不抛错', () => {

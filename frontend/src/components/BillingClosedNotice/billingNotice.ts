@@ -33,5 +33,5 @@ export function billingNoticeAction(input: { canEdit: boolean; canEnterWorkspace
 } {
   return input.canEdit && input.canEnterWorkspace
     ? { kind: 'link', text: '去开启' }
-    : { kind: 'hint', text: '由 owner 或平台管理员开启' };
+    : { kind: 'hint', text: '由管理员开启' };
 }

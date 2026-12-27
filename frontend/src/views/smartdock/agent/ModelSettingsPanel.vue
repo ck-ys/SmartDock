@@ -40,7 +40,7 @@
             class="msp-vendor-select"
             @change="selectVendor"
           >
-            <el-option v-for="p in presets" :key="p.provider" :label="p.providerName" :value="p.provider" />
+            <el-option v-for="p in navOptions" :key="p.provider" :label="p.configured ? `${p.providerName} · 已接入` : p.providerName" :value="p.provider" />
           </el-select>
         </div>
         <div class="msp-nav-list">
@@ -56,12 +56,8 @@
           >
             <ProviderLogo :provider="p.provider" :size="20" />
             <span class="msp-vname">{{ p.providerName }}</span>
-            <span
-              class="msp-dot"
-              :class="{ on: isConfigured(p.provider) }"
-              :title="isConfigured(p.provider) ? '已接入' : '未接入'"
-              :aria-label="isConfigured(p.provider) ? '已接入' : '未接入'"
-            />
+            <span v-if="p.configured" class="msp-conn-tag">已接入</span>
+            <span class="msp-dot" :class="{ on: p.configured }" :title="p.configured ? '已接入' : '未接入'" :aria-label="p.configured ? '已接入' : '未接入'" />
           </button>
           <div class="msp-grp">自定义供应商</div>
           <button
@@ -75,7 +71,8 @@
           >
             <ProviderLogo :provider="p.provider" :size="20" />
             <span class="msp-vname">{{ p.providerName }}</span>
-            <span class="msp-dot" :class="{ on: isConfigured(p.provider) }" :title="isConfigured(p.provider) ? '已接入' : '未接入'" />
+            <span v-if="p.configured" class="msp-conn-tag">已接入</span>
+            <span class="msp-dot" :class="{ on: p.configured }" :title="p.configured ? '已接入' : '未接入'" />
           </button>
           <div v-if="!groups.custom.length" class="msp-nav-note">没有自定义供应商</div>
         </div>
@@ -230,7 +227,7 @@
           <span>共 {{ pull.models.length }} 个，已添加 {{ existingModelNames.size }} 个；勾选要新增的模型</span>
           <div>
             <el-button link type="primary" :disabled="!selectablePull.length" @click="pull.selected = selectablePull.map((m) => m.modelId)">全选可添加</el-button>
-            <el-button link :disabled="!pull.selected.length" @click="pull.selected = []">清空</el-button>
+            <el-button link :disabled="!pull.selected.length" @click="pull.selected = []">取消全选</el-button>
           </div>
         </div>
         <div v-if="!pull.models.length" class="msp-empty">厂商返回了空列表——确认钥匙有效，或手动「添加模型」。</div>
@@ -287,10 +284,10 @@ import {
 } from '@/api/smartdock/ai';
 import type { AiConfigAvailableVo, AiConfigForm, AiConfigVO, AiModelVO, AiProviderAccessVO, AiProviderPresetVO } from '@/api/smartdock/ai/types';
 import {
+  buildProviderNav,
   formatContextWindow,
   pickInitialProvider,
   providerConfigured,
-  splitProviderGroups,
   useTypeText
 } from './modelSettings';
 
@@ -330,7 +327,8 @@ const activeProvider = ref('');
 const enabledKeyCount = ref<Record<string, number>>({});
 const activeKeys = ref<AiProviderAccessVO[]>([]);
 
-const groups = computed(() => splitProviderGroups(presets.value));
+const groups = computed(() => buildProviderNav(presets.value, isConfigured));
+const navOptions = computed(() => [...groups.value.builtin, ...groups.value.custom]);
 const activePreset = computed(() => presets.value.find((p) => p.provider === activeProvider.value) || null);
 const activeModels = computed(() => models.value.filter((m) => m.provider === activeProvider.value));
 const activeEnabledKeys = computed(() => activeKeys.value.filter((k) => k.enabled !== '0').length);
@@ -793,6 +791,12 @@ onMounted(() => {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msp-conn-tag {
+  flex: none;
+  font-size: var(--dcs-font-xs);
+  color: var(--color-foreground-subtle, var(--app-faint));
   white-space: nowrap;
 }
 .msp-dot {

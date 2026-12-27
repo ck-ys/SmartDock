@@ -1,7 +1,7 @@
 <template>
   <div class="dcs-ops-page sensitive-word-page">
     <OperationsPageHeader
-      title="内容安全词库"
+      title="敏感词库"
       subtitle="配置替换、阻断和复核规则，按场景（表单/文件/聊天）生效；列表打码，编辑抽屉内看原文。聊天入口现已暂停，仅表单与文件场景在实际生效。"
       eyebrow="风控与审计"
       :metrics="headerMetrics"
@@ -41,7 +41,7 @@
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button :icon="Search" @click="onSearch">查询</el-button>
+          <el-button :icon="Search" @click="onSearch">搜索</el-button>
           <el-button :icon="RefreshLeft" @click="resetQuery">重置</el-button>
         </el-form-item>
       </el-form>
@@ -207,7 +207,7 @@
       />
       <div class="test-actions">
         <el-button type="primary" :loading="testForm.loading" :disabled="!testForm.text.trim()" @click="submitTest">开始测试</el-button>
-        <el-button v-if="testForm.result" @click="Object.assign(testForm, { text: '', result: null })">清空</el-button>
+        <el-button v-if="testForm.result" @click="Object.assign(testForm, { text: '', result: null })">清除</el-button>
       </div>
       <template v-if="testForm.result">
         <el-alert v-if="testForm.result.blocked" title="含阻断词：真实发送该文本会被直接拦截" type="error" :closable="false" show-icon class="mb-2" />

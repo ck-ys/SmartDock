@@ -1,6 +1,6 @@
 <template>
   <div class="dcs-ops-page content-config-page">
-    <OperationsPageHeader title="内容机检" subtitle="表单/在线批量/Excel 导入与追加记录四个入口的文本敏感词检测开关。" eyebrow="风控与审计">
+    <OperationsPageHeader title="机检开关" subtitle="表单/在线批量/Excel 导入与追加记录四个入口的文本敏感词检测开关。" eyebrow="风控与审计">
       <template #actions>
         <span class="ui-pill ui-pill--muted">运行时开关</span>
       </template>
@@ -15,7 +15,7 @@
         <div class="switch-row">
           <div class="switch-info">
             <div class="switch-name">
-              内容机检总开关
+              机检总开关
               <div class="switch-sub">表单填写 / 在线批量 / Excel 导入 / 追加记录 四个入口的文本机检</div>
             </div>
           </div>
@@ -69,7 +69,7 @@ const state = reactive<ContentConfigState>({
 /** 开关中文名与后果文案(二次确认弹窗用) */
 const LABELS: Record<string, { name: string; on: string; off: string }> = {
   contentModerationEnabled: {
-    name: '内容机检总开关',
+    name: '机检总开关',
     on: '开启后，表单/在线批量/Excel 导入/追加记录的文本字段将做敏感词机检',
     off: '关闭后，四个入口不再做任何机检（已产生的标记与事件保留）'
   },

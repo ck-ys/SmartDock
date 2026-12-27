@@ -56,13 +56,13 @@ describe('noModelActions · 引导页给谁什么按钮', () => {
   });  it('成员进不了配置页、但能进企业后台：主按钮换成进后台', () => {
     expect(noModelActions({ canConfigure: false, canEnterBackend: true })).toEqual({
       primary: 'backend',
-      hint: '由 owner 在「模型设置」里接入模型；接好后点「我已配好」。'
+      hint: '由管理员在「模型设置」里接入模型；接好后点「我已配好」。'
     });
   });
   it('两样都不行：没有主按钮，只留说明（不摆一个点不动的按钮）', () => {
     expect(noModelActions({ canConfigure: false, canEnterBackend: false })).toEqual({
       primary: null,
-      hint: '由 owner 在「模型设置」里接入模型；接好后点「我已配好」。'
+      hint: '由管理员在「模型设置」里接入模型；接好后点「我已配好」。'
     });
   });
 });

@@ -189,7 +189,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     id: 'deployment-mode',
     section: 'deployment',
     title: '部署形态',
-    desc: '在设置壳内切换 Solo / Shared / Org，查看升级与降级条件',
+    desc: '在设置壳内切换单人部署 / 团队部署 / 组织部署，查看升级与降级条件',
     keywords: 'deploy 部署 形态 solo shared org 升级 降级 平台级'
   },
   {

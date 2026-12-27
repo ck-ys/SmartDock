@@ -119,7 +119,7 @@ public class ProfileEngineConfigService {
         }
         if (bo.getReviewSlaDays() != null) {
             if (bo.getReviewSlaDays() < 1 || bo.getReviewSlaDays() > 365) {
-                throw new ServiceException("复核 SLA 天数必须在 1~365 之间");
+                throw new ServiceException("复核时限（天）必须在 1~365 之间");
             }
             config.setReviewSlaDays(bo.getReviewSlaDays());
             uw.set(ProfileEngineConfig::getReviewSlaDays, bo.getReviewSlaDays());

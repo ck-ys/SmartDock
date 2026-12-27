@@ -7,7 +7,7 @@
       <el-button size="small" @click="loadConfig">重试</el-button>
     </div>
     <template v-else>
-      <p class="srf-note">保存后只对新建沙箱生效；运行中的沙箱保持启动时配置。</p>
+      <p class="srf-note">只对新建沙箱生效；运行中的沙箱保持启动时配置。</p>
       <div class="srf-form">
         <label class="srf-field">
           <span>CPU（核）</span>
@@ -33,16 +33,16 @@
           />
         </label>
         <label class="srf-field">
-          <span>工作区磁盘 watchdog 软上限（MiB）</span>
+          <span>磁盘上限（MiB）</span>
           <el-input-number
             v-model="form.diskWatchdogMiB"
             :min="SANDBOX_LIMITS.diskWatchdogMiB.min"
             :max="SANDBOX_LIMITS.diskWatchdogMiB.max"
             :step="128"
             :disabled="disabled"
-            aria-label="磁盘 watchdog 软上限 MiB"
+            aria-label="磁盘上限 MiB"
           />
-          <small class="srf-field-note">软上限 · 非硬配额（只限制工作区脚本写入，不是磁盘 cgroup 硬配额）</small>
+          <small class="srf-field-note">以上是软上限：容器环境可能另有更严的限制。</small>
         </label>
       </div>
       <p v-if="errors.length" class="srf-error-line" role="alert">{{ errors.join('；') }}</p>
@@ -51,8 +51,8 @@
         <el-button v-if="!disabled" size="small" type="primary" plain :loading="saving" @click="onSave">
           保存参数
         </el-button>
-        <span v-else class="srf-note">只读：参数由平台超管 / Org 平台管理员修改</span>
-        <span v-if="!disabled" class="srf-note">保存后只对新建沙箱生效</span>
+        <span v-else class="srf-note">只读：参数由平台管理员修改</span>
+        <span v-if="!disabled" class="srf-note">只对新建沙箱生效</span>
       </div>
     </template>
   </div>

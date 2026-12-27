@@ -19,13 +19,13 @@ const configMock = getSandboxConfig as unknown as ReturnType<typeof vi.fn>;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 describe('沙箱资源摘要字段映射（只读）', () => {
-  it('按后端 ConfigVo 字段逐字映射 CPU / 内存 / 磁盘 watchdog 软上限，不编字段', () => {
+  it('按后端 ConfigVo 字段逐字映射 CPU / 内存 / 磁盘上限，不编字段；开发黑话不展示给用户', () => {
     const view = parseSandboxResourceSummary({
       cpu: 2,
       memoryMiB: 1024,
       diskWatchdogMiB: 2048,
       diskSoftLimit: true,
-      diskNote: '软上限·非硬配额',
+      diskNote: '软上限·非硬配额（Docker 后端可能忽略 resource 限制，issue #2632）',
       appliesToNewSandboxesOnly: true,
       updatedBy: 1,
       updatedAt: 1765970000000
@@ -35,10 +35,20 @@ describe('沙箱资源摘要字段映射（只读）', () => {
     expect(view.items).toEqual([
       { key: 'cpu', label: 'CPU 核数', value: '2 核' },
       { key: 'memory', label: '内存', value: '1024 MiB' },
-      { key: 'disk', label: '磁盘 watchdog 软上限', value: '2048 MiB' }
+      { key: 'disk', label: '磁盘上限', value: '2048 MiB' }
     ]);
-    expect(view.diskNote).toBe('软上限·非硬配额');
+    expect(view.diskNote).toBe('以上是软上限：容器环境可能另有更严的限制。');
+    expect(view.diskNote).not.toContain('issue');
+    expect(view.diskNote).not.toContain('watchdog');
+    expect(view.diskNote).not.toContain('非硬配额');
     expect(view.appliesToNewOnly).toBe(true);
+  });
+
+  it('后端没给 diskNote 时不硬造说明；给了就统一换成人话', () => {
+    expect(parseSandboxResourceSummary({ cpu: 1, memoryMiB: 512, diskWatchdogMiB: 1024 }).diskNote).toBe('');
+    expect(
+      parseSandboxResourceSummary({ cpu: 1, memoryMiB: 512, diskWatchdogMiB: 1024, diskNote: '软上限·非硬配额' }).diskNote
+    ).toBe('以上是软上限：容器环境可能另有更严的限制。');
   });
 
   it('兼容 data 包装 / config 嵌套 / 数字字符串；缺字段不套默认值', () => {
@@ -112,6 +122,11 @@ describe('设置页沙箱环境资源摘要接线（Q5-1 / Q7-1）', () => {
     expect(sandbox).toContain('resource.items');
     expect(sandbox).toContain('只读摘要；总开关与资源参数在企业后台配置。');
     expect(sandbox).toContain('去企业后台管理 ↗');
+    // WS-07：只读资源卡去掉「保存后」；卡片内刷新按钮全部收敛到设置页页头
+    expect(sandbox).not.toContain('保存后只对新建沙箱生效');
+    expect(sandbox).toContain('只对新建沙箱生效');
+    expect(sandbox).not.toContain('>刷新');
+    expect(sandbox).toContain('hide-refresh');
     const idxStatus = sandbox.indexOf('aria-label="沙箱状态"');
     const idxRes = sandbox.indexOf('aria-label="资源摘要"');
     const idxTrial = sandbox.indexOf('aria-label="实时监控与试跑"');

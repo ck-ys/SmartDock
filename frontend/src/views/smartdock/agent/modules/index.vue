@@ -138,7 +138,7 @@
         </p>
         <p v-if="!canEdit" class="mod-note">
           <IconSpan name="info" :size="14" />
-          <span> 成员视角：{{ catalog?.editHint || '开关只读，由 owner 或平台管理员开启' }}。v1 不做审批流：想用哪个没开的模块，点那一行的「复制申请话术」发给 owner 即可。 </span>
+          <span> 成员视角：{{ catalog?.editHint || '开关只读，由管理员开启' }}。v1 不做审批流：想用哪个没开的模块，点那一行的「复制申请话术」发给管理员即可。 </span>
         </p>
 
         <section v-if="canAudit" class="mod-audit">
@@ -583,7 +583,7 @@ async function copyRequest(target: ModuleVo) {
   const text = requestText(meta?.shortLabel || target.label);
   const ok = await copyText(text);
   if (ok) {
-    ElMessage.success('已复制，发给 owner 即可');
+    ElMessage.success('已复制，发给管理员即可');
   } else {
     ElMessage.warning(`复制没成功，请手动复制：${text}`);
   }

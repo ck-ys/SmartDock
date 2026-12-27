@@ -57,12 +57,18 @@ describe('沙箱环境分节接线（Q2-1 / Q5-1 / Q7-1）', () => {
     expect(sandbox).toContain('statusView.idleExplain');
   });
 
-  it('管理员：只做日常使用（试跑/最近结果/状态），总开关与资源参数只给企业后台提示与链接', () => {
-    expect(sandbox).toContain('<SandboxTrialPanel :can-trial="true" :disabled-reason="trialDisabledReason" :scope-epoch="scopeEpoch" />');
+  it('管理员：只做日常使用（试跑/最近结果/状态），总开关与资源参数只给企业后台提示与链接；卡片刷新收敛到页头', () => {
+    expect(sandbox).toContain('<SandboxTrialPanel ref="trialRef" :can-trial="true" :disabled-reason="trialDisabledReason" :scope-epoch="scopeEpoch" hide-refresh />');
     expect(sandbox).toContain('trialBlockedReasonFromStatus');
     expect(sandbox).toContain('总开关与资源参数在企业后台配置。');
     expect(sandbox).toContain('去企业后台管理 ↗');
     expect(sandbox).toContain('void router.push(RUNTIME_BACKEND_PATH)');
+    expect(sandbox).toContain('<BlockedCapabilityStats ref="blockedRef" :scope-epoch="scopeEpoch" hide-refresh />');
+    expect(sandbox).toContain('defineExpose({ refreshAll })');
+    expect(sandbox).not.toContain('>刷新');
+    expect(sandbox).toContain('仅管理员可见');
+    expect(sandbox).not.toContain('保存后只对新建沙箱生效');
+    expect(sandbox).toContain('只对新建沙箱生效');
     // 设置页不出现总开关 / 资源参数编辑接口；只读资源摘要统一经 sandboxResourceSummary.ts 读取（2026-12-18 守卫语义更新）
     expect(sandbox).not.toContain('el-switch');
     expect(sandbox).toContain('fetchSandboxResourceSummary');
@@ -104,6 +110,10 @@ describe('沙箱环境分节接线（Q2-1 / Q5-1 / Q7-1）', () => {
     expect(trial).toContain('formatTrialDuration(trialResult.durationMs)');
     expect(trial).toContain('空闲是正常的');
     expect(trial).toContain('if (!props.canTrial) return;');
+    // WS-07：嵌入设置页时卡片内不显示刷新按钮，由页头统一刷新；对外仍暴露 refresh
+    expect(trial).toContain('hideRefresh');
+    expect(trial).toContain('v-if="!hideRefresh"');
+    expect(trial).toContain('defineExpose({ refresh })');
   });
 });
 

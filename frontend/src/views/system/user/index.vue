@@ -73,7 +73,7 @@
                       </div>
                       <div class="more-filter-actions">
                         <el-button @click="resetMoreFilters">重置</el-button>
-                        <el-button type="primary" @click="applyMoreFilters">查询</el-button>
+                        <el-button type="primary" @click="applyMoreFilters">搜索</el-button>
                       </div>
                     </div>
                   </el-popover>
@@ -493,8 +493,8 @@
         <div class="transfer-dialog__notice">
           <div class="transfer-dialog__notice-title">转交后会发生什么</div>
           <ul>
-            <li>旧负责人立即失去 owner 配置权限，当前会话会被下线；</li>
-            <li>Org 形态下同时移除旧负责人的平台管理员角色；</li>
+            <li>旧负责人立即失去负责人配置权限，当前会话会被下线；</li>
+            <li>组织部署形态下同时移除旧负责人的平台管理员角色；</li>
             <li>新负责人需要重新登录才能拿到权限。</li>
           </ul>
         </div>
@@ -514,7 +514,7 @@
               />
             </el-select>
             <div class="transfer-dialog__hint">
-              仅列出当前租户已启用成员（不含本人与当前 owner）；候选来自用户列表，最多加载前 200 条{{
+              仅列出当前租户已启用成员（不含本人与当前负责人）；候选来自用户列表，最多加载前 200 条{{
                 transferDialog.candidatesFallback ? '（本次加载失败，已回退为当前页列表）' : ''
               }}。
             </div>
@@ -588,7 +588,7 @@
           <el-radio value="export">导出：导出该成员的清理报告与保留口径摘要（不含私聊正文），不删除数据</el-radio>
           <el-radio value="clear">清除：按清理清单清除个人内容，不可恢复；财务与审计匿名保留</el-radio>
         </el-radio-group>
-        <p class="cleanup-dialog__tip">确认前会再次弹出二次确认；导出仅 owner 或平台管理员可执行，需输入确认词「确认导出」，导出与清除由后端校验权限并写入审计。</p>
+        <p class="cleanup-dialog__tip">确认前会再次弹出二次确认；导出仅负责人或平台管理员可执行，需输入确认词「确认导出」，导出与清除由后端校验权限并写入审计。</p>
       </div>
       <template #footer>
         <div class="dialog-footer">
@@ -619,6 +619,7 @@ import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import ListState from '@/components/ListState/index.vue';
 import { buildLoginNameChangeConfirmMessage, shouldConfirmLoginNameChange } from './utils/userNameChangePolicy';
 import { countUserMoreFilters } from './filterBar';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 import { defaultUserColumnVisibility, hasUserRowMoreActions as hasUserRowMoreActionsPolicy, userStatusMeta } from './utils/tablePolicy';
 import {
   buildInviteLink,
@@ -662,6 +663,7 @@ const loading = ref(true);
 // 2026-11-01 Q3=乙：手机档默认收起筛选区（否则表格/行卡要滚过一整屏表单才看得到）
 const showSearch = ref(!window.matchMedia('(max-width: 992px)').matches);
 const ids = ref<Array<number | string>>([]);
+const selectedRows = ref<UserVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const total = ref(0);
@@ -887,6 +889,7 @@ const listError = ref(false);
 /** 清空勾选：表格被空态/错误态卸载时 EP 不会发 selection-change，ids 会留着旧用户导致误删 */
 const clearSelection = () => {
   ids.value = [];
+  selectedRows.value = [];
   single.value = true;
   multiple.value = true;
 };
@@ -998,7 +1001,11 @@ const resetMoreFilters = () => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: UserVO) => {
   const userIds = row?.userId || ids.value;
-  const [err] = await to(proxy?.$modal.confirm('是否确认删除用户编号为"' + userIds + '"的数据项？') as any);
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.userId,
+    name: item.userName || item.nickName
+  }));
+  const [err] = await to(proxy?.$modal.confirm(buildDeleteConfirmMessage('用户', targets)) as any);
   if (!err) {
     await api.delUser(userIds);
     await getList();
@@ -1056,8 +1063,8 @@ const confirmCleanup = async () => {
     } else if (choice === 'export') {
       try {
         await ElMessageBox.prompt(
-          `成员离场导出仅 owner 或平台管理员可执行，且导出的是清理报告与保留口径摘要（不含私聊正文）。请输入「确认导出」继续。`,
-          'owner 二次确认',
+          `成员离场导出仅负责人或平台管理员可执行，且导出的是清理报告与保留口径摘要（不含私聊正文）。请输入「确认导出」继续。`,
+          '负责人二次确认',
           {
             confirmButtonText: '确认导出',
             cancelButtonText: '取消',
@@ -1114,6 +1121,7 @@ const handleResetPwd = async (row: UserVO) => {
 /** 选择条数  */
 const handleSelectionChange = (selection: UserVO[]) => {
   ids.value = selection.map((item) => item.userId);
+  selectedRows.value = selection;
   single.value = selection.length != 1;
   multiple.value = !selection.length;
 };

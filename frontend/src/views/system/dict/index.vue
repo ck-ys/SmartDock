@@ -292,6 +292,7 @@ import { listData, getData, delData, addData, updateData } from '@/api/system/di
 import { DictTypeForm, DictTypeQuery, DictTypeVO } from '@/api/system/dict/type/types';
 import { DictDataForm, DictDataQuery, DictDataVO } from '@/api/system/dict/data/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { buildDeleteConfirmMessage } from '../deleteConfirm';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 
@@ -299,6 +300,7 @@ const typeList = ref<DictTypeVO[]>([]);
 const typeLoading = ref(true);
 const showTypeSearch = ref(true);
 const typeIds = ref<Array<number | string>>([]);
+const selectedTypeRows = ref<DictTypeVO[]>([]);
 const typeSingle = ref(true);
 const typeMultiple = ref(true);
 const typeTotal = ref(0);
@@ -347,6 +349,7 @@ const dataList = ref<DictDataVO[]>([]);
 const dataLoading = ref(false);
 const showDataSearch = ref(true);
 const dataIds = ref<Array<string | number>>([]);
+const selectedDataRows = ref<DictDataVO[]>([]);
 const dataSingle = ref(true);
 const dataMultiple = ref(true);
 const dataTotal = ref(0);
@@ -462,6 +465,7 @@ const handleTypeAdd = () => {
 
 const handleTypeSelectionChange = (selection: DictTypeVO[]) => {
   typeIds.value = selection.map((item) => item.dictId);
+  selectedTypeRows.value = selection;
   typeSingle.value = selection.length != 1;
   typeMultiple.value = !selection.length;
 };
@@ -488,7 +492,11 @@ const submitTypeForm = () => {
 
 const handleTypeDelete = async (row?: DictTypeVO) => {
   const dictIds = row?.dictId || typeIds.value;
-  await proxy?.$modal.confirm('是否确认删除字典编号为"' + dictIds + '"的数据项？');
+  const targets = (row ? [row] : selectedTypeRows.value).map((item) => ({
+    id: item.dictId,
+    name: item.dictName || item.dictType
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('字典类型', targets));
   await delType(dictIds);
   getTypeList();
   proxy?.$modal.msgSuccess('删除成功');
@@ -559,6 +567,7 @@ const handleDataAdd = () => {
 
 const handleDataSelectionChange = (selection: DictDataVO[]) => {
   dataIds.value = selection.map((item) => item.dictCode);
+  selectedDataRows.value = selection;
   dataSingle.value = selection.length != 1;
   dataMultiple.value = !selection.length;
 };
@@ -594,7 +603,11 @@ const handleDataDelete = async (row?: DictDataVO) => {
     return;
   }
   const dictCodes = row?.dictCode || dataIds.value;
-  await proxy?.$modal.confirm('是否确认删除字典编码为"' + dictCodes + '"的数据项？');
+  const targets = (row ? [row] : selectedDataRows.value).map((item) => ({
+    id: item.dictCode,
+    name: item.dictLabel
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('字典数据', targets));
   await delData(dictCodes);
   await getDataList();
   proxy?.$modal.msgSuccess('删除成功');

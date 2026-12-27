@@ -47,10 +47,10 @@ describe('用量与成本 · 明细筛选收拢 + 更多筛选接线', () => {
     expect(popover).toContain('aria-label="按调用时间范围筛选"');
   });
 
-  it('查询 / 重置走原 handleQuery / resetQuery；导出与列设置仍留在筛选条上', () => {
+  it('搜索 / 重置走原 handleQuery / resetQuery；导出与列设置仍留在筛选条上', () => {
     expect(detailHeader).toContain('exportUsage');
     expect(detailHeader).toContain('TableColumnSettings');
-    expect(popover).toMatch(/@click="applyMoreFilters"[^>]*>\s*查询\s*<\/el-button>/);
+    expect(popover).toMatch(/@click="applyMoreFilters"[^>]*>\s*搜索\s*<\/el-button>/);
     expect(popover).toMatch(/@click="resetMoreFilters"[^>]*>\s*重置\s*<\/el-button>/);
     const apply = page.slice(page.indexOf('const applyMoreFilters ='), page.indexOf('const resetMoreFilters ='));
     expect(apply).toContain('handleQuery()');

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   applyMetricsFailure,
   DEFAULT_SANDBOX_CONFIG,
+  diskSourceText,
   formatMetricTime,
   METRICS_POLL_INTERVAL_MS,
   normalizeSandboxConfig,
@@ -16,6 +17,14 @@ import {
 } from './runtimePanel';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+describe('沙箱指标磁盘来源展示（WS-07 回归）', () => {
+  it('后端内部词 watchdog 不直接上页面，换成工作区定时采样；其它原值照旧', () => {
+    expect(diskSourceText('workspace-watchdog-sample')).toBe('工作区定时采样');
+    expect(diskSourceText('')).toBe('');
+    expect(diskSourceText('workspace-scan')).toBe('workspace-scan');
+  });
+});
 
 describe('Q17 沙箱配置字段与校验', () => {
   it('按固定契约解析 config；兼容嵌套 data / 常见别名 / Mi 后缀', () => {
@@ -223,13 +232,21 @@ describe('Q17 实时指标解析与轮询/失败保留', () => {
     expect(formatMetricTime(null)).toBe('—');
   });
 
-  it('面板源码钉住固定契约、5 秒轮询、隐藏暂停、软上限文案与后台链接', () => {
+  it('面板源码钉住固定契约、5 秒轮询、隐藏暂停、人话软上限文案与后台链接；刷新收敛到页头一个', () => {
     const src = fs.readFileSync(path.join(HERE, 'SettingsRuntimePanel.vue'), 'utf8');
     expect(src).toContain("getSandboxConfig");
     expect(src).toContain("saveSandboxConfig");
     expect(src).toContain("getSandboxMetrics");
-    expect(src).toContain('软上限 · 非硬配额');
+    expect(src).toContain('以上是软上限');
+    expect(src).not.toContain('软上限 · 非硬配额');
+    expect(src).not.toContain('非硬配额');
+    expect(src).not.toContain('watchdog 软上限');
+    expect(src).not.toContain('issue #2632');
     expect(src).toContain('只对新建沙箱生效');
+    expect(src).not.toContain('保存后只对新建沙箱生效');
+    expect(src).not.toContain('手动刷新');
+    expect(src).toContain('function refreshAll');
+    expect(src).toContain('@click="refreshAll"');
     expect(src).toContain('visibilitychange');
     expect(src).toContain('shouldPollMetrics');
     expect(src).toContain('RUNTIME_BACKEND_PATH');
@@ -239,6 +256,17 @@ describe('Q17 实时指标解析与轮询/失败保留', () => {
     const pure = fs.readFileSync(path.join(HERE, 'runtimePanel.ts'), 'utf8');
     expect(pure).toContain("RUNTIME_BACKEND_PATH = '/ai/assistant-admin?tab=runtime'");
     expect(pure).toContain("RUNTIME_LOG_PATH = '/ai/assistant-audit'");
+  });
+
+  it('WS-07 资源参数块（企业后台复用）同步去掉 watchdog / 非硬配额 / 保存后只对新建', () => {
+    const form = fs.readFileSync(path.join(HERE, 'SandboxResourceForm.vue'), 'utf8');
+    expect(form).toContain('磁盘上限（MiB）');
+    expect(form).toContain('aria-label="磁盘上限 MiB"');
+    expect(form).not.toContain('watchdog 软上限');
+    expect(form).not.toContain('非硬配额');
+    expect(form).toContain('以上是软上限');
+    expect(form).toContain('只对新建沙箱生效');
+    expect(form).not.toContain('保存后只对新建沙箱生效');
   });
 
   it('API 模块钉住固定后端契约路径与请求方法', () => {

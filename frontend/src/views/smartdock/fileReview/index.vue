@@ -48,7 +48,7 @@
             />
           </el-form-item>
           <el-form-item>
-            <el-button icon="Search" @click="handleQuery">查询</el-button>
+            <el-button icon="Search" @click="handleQuery">搜索</el-button>
             <el-button icon="Refresh" @click="resetQuery">重置</el-button>
           </el-form-item>
         </el-form>
@@ -153,7 +153,7 @@
                 <p class="ui-empty__title">没有待审核的文件</p>
                 <p class="ui-empty__hint">调整筛选条件，或等成员上传新文件后再来</p>
                 <div class="ui-empty__actions">
-                  <el-button @click="resetQuery">清空筛选条件</el-button>
+                  <el-button @click="resetQuery">重置筛选</el-button>
                 </div>
               </div>
             </template>

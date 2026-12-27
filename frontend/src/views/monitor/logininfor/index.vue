@@ -45,7 +45,7 @@
             </el-button>
           </el-col>
           <el-col :span="1.5">
-            <el-button v-hasPermi="['monitor:logininfor:remove']" type="danger" plain icon="Delete" @click="handleClean">清空</el-button>
+            <el-button v-hasPermi="['monitor:logininfor:remove']" type="danger" plain icon="Delete" @click="handleClean">清空日志</el-button>
           </el-col>
           <el-col :span="1.5">
             <el-button v-hasPermi="['monitor:logininfor:unlock']" type="primary" plain icon="Unlock" :disabled="single" @click="handleUnlock">
@@ -71,34 +71,24 @@
           @selection-change="handleSelectionChange"
           @sort-change="handleSortChange"
         >
-          <el-table-column type="selection" width="55" align="center" />
-          <!-- 2026-11-13 题 2（P1-13）：≤992 收列（访问编号/客户端/设备类型/登录地点/操作系统/浏览器 6 列隐藏），
-               保留 用户名称/地址/登录状态/描述/访问时间——本页没有「详细」弹窗，所以地址这类判断信息留下 -->
-          <el-table-column v-if="!isNarrow" label="访问编号" align="center" prop="infoId" width="160" :show-overflow-tooltip="true" />
+          <el-table-column type="selection" width="46" align="center" />
+          <!-- 2026-12-27 LOG-01：桌面只留关键 5 列（用户名称/地址/登录状态/描述/访问时间），
+               低价值列（访问编号/客户端/设备类型/登录地点/操作系统/浏览器）不再展示；关键词给够宽度不省略 -->
           <el-table-column
             label="用户名称"
             align="center"
             prop="userName"
-            :show-overflow-tooltip="true"
+            width="130"
             sortable="custom"
             :sort-orders="['descending', 'ascending']"
           />
-          <el-table-column v-if="!isNarrow" label="客户端" align="center" prop="clientKey" :show-overflow-tooltip="true" />
-          <el-table-column v-if="!isNarrow" label="设备类型" align="center">
-            <template #default="scope">
-              <dict-tag :options="sys_device_type" :value="scope.row.deviceType" />
-            </template>
-          </el-table-column>
-          <el-table-column label="地址" align="center" prop="ipaddr" :show-overflow-tooltip="true" />
-          <el-table-column v-if="!isNarrow" label="登录地点" align="center" prop="loginLocation" :show-overflow-tooltip="true" />
-          <el-table-column v-if="!isNarrow" label="操作系统" align="center" prop="os" :show-overflow-tooltip="true" />
-          <el-table-column v-if="!isNarrow" label="浏览器" align="center" prop="browser" :show-overflow-tooltip="true" />
-          <el-table-column label="登录状态" align="center" prop="status">
+          <el-table-column label="地址" align="center" prop="ipaddr" width="150" />
+          <el-table-column label="登录状态" align="center" prop="status" width="96">
             <template #default="scope">
               <dict-tag :options="sys_common_status" :value="scope.row.status" />
             </template>
           </el-table-column>
-          <el-table-column label="描述" align="center" prop="msg" :show-overflow-tooltip="true" />
+          <el-table-column label="描述" align="center" prop="msg" min-width="260" />
           <el-table-column label="访问时间" align="center" prop="loginTime" sortable="custom" :sort-orders="['descending', 'ascending']" width="180">
             <template #default="scope">
               <span>{{ proxy.parseTime(scope.row.loginTime) }}</span>
@@ -119,10 +109,11 @@
 import { list, delLoginInfo, cleanLoginInfo, unlockLoginInfo } from '@/api/monitor/loginInfo';
 import { LoginInfoQuery, LoginInfoVO } from '@/api/monitor/loginInfo/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { buildDeleteConfirmMessage } from '../../system/deleteConfirm';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 
-/** 2026-11-13 题 2：≤992 收列（配合模板里的 v-if="!isNarrow"） */
+/** 2026-11-13 题 2：≤992 显示横滑提示（列宽合计超过容器时表格内部滚动） */
 const { width: viewportWidth } = useWindowSize();
 const isNarrow = computed(() => Number(viewportWidth.value ?? 1440) <= 992);
 const { sys_device_type } = toRefs<any>(proxy?.useDict('sys_device_type'));
@@ -132,6 +123,7 @@ const loginInfoList = ref<LoginInfoVO[]>([]);
 const loading = ref(true);
 const showSearch = ref(true);
 const ids = ref<Array<number | string>>([]);
+const selectedRows = ref<LoginInfoVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
 const selectName = ref<Array<string>>([]);
@@ -176,6 +168,7 @@ const resetQuery = () => {
 /** 多选框选中数据 */
 const handleSelectionChange = (selection: LoginInfoVO[]) => {
   ids.value = selection.map((item) => item.infoId);
+  selectedRows.value = selection;
   multiple.value = !selection.length;
   single.value = selection.length != 1;
   selectName.value = selection.map((item) => item.userName);
@@ -191,7 +184,11 @@ const handleSortChange = (column: any) => {
 /** 删除按钮操作 */
 const handleDelete = async (row?: LoginInfoVO) => {
   const infoIds = row?.infoId || ids.value;
-  await proxy?.$modal.confirm('是否确认删除访问编号为"' + infoIds + '"的数据项?');
+  const targets = (row ? [row] : selectedRows.value).map((item) => ({
+    id: item.infoId,
+    name: item.userName
+  }));
+  await proxy?.$modal.confirm(buildDeleteConfirmMessage('登录日志', targets));
   await delLoginInfo(infoIds);
   await getList();
   proxy?.$modal.msgSuccess('删除成功');
@@ -231,7 +228,7 @@ onMounted(() => {
 /* 2026-11-13 题 2：980px 是桌面 12 列的总宽；≤992 已收掉 6 列，再钉这个宽度等于白收 */
 @media (min-width: 993px) {
   .dcs-ops-table-wrap :deep(.el-table) {
-    min-width: 980px;
+    min-width: 862px;
   }
 }
 

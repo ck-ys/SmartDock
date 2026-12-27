@@ -156,6 +156,8 @@ export interface SettingsNavItem {
   to?: string;
   platform?: boolean;
   badge?: string;
+  /** 导航行补充说明（用户可见短句，如「将在企业后台打开」；非后端作用域概念） */
+  hint?: string;
   ready?: boolean;
 }
 
@@ -226,7 +228,7 @@ export function resolveTenantSensitiveRows(input: SettingsActorInput): TenantSen
     {
       key: 'quota',
       title: '额度设计',
-      desc: '租户默认额度与每人每天上限（企业后台「助手管理 → 规则与预算」）',
+      desc: '租户默认额度与每人每天上限（企业后台「AI 助手管理 → 规则与预算」）',
       to: '/ai/assistant-admin?tab=rules',
       permission: 'smartdock:assistant:config'
     },
@@ -263,7 +265,7 @@ export function resolveTenantExtraRows(input: SettingsActorInput): TenantExtraRo
     rows.push({
       key: 'caps',
       title: '能力权限（三档开关）',
-      desc: '每项能力「成员可用 / 仅管理员 / 停用」（企业后台「助手管理 → 能力权限」）',
+      desc: '每项能力「成员可用 / 仅管理员 / 停用」（企业后台「AI 助手管理 → 能力权限」）',
       to: '/ai/assistant-admin?tab=caps',
       allowed: true
     });
@@ -319,11 +321,13 @@ export function buildSettingsNav(input: SettingsNavInput): SettingsNavGroup[] {
       {
         key: 'usage-self',
         // 2026-12-27 对齐 ZCode 工作包 B（Q3-6）：去「（本人）」作用域后缀（作用域词不上界面，2026-12-19 已拍）
+        // WS-12：管理员点开是全员用量并跳出工作台 → 标注将在企业后台打开（hint，见下）
         label: '用量与成本',
         icon: 'chart',
         scope: 'personal',
         to: '/tenant/ai-usage',
-        badge: '个人'
+        badge: '个人',
+        hint: c.canUsageTenant ? '将在企业后台打开' : undefined
       }
     ]
   };

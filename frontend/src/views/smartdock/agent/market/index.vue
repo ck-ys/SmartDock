@@ -74,7 +74,7 @@
       <div v-else-if="filtered.length === 0" class="mkt-state">
         <b>没有匹配的扩展</b>
         <p>{{ emptyHint(q) }}</p>
-        <button class="mkt-btn" type="button" @click="clearFilters">清空筛选</button>
+        <button class="mkt-btn" type="button" @click="clearFilters">重置筛选</button>
       </div>
 
       <template v-else>

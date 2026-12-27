@@ -21,7 +21,7 @@
                 v-model="queryParams.keyword"
                 clearable
                 placeholder="成员昵称（模糊）"
-                style="width: 180px"
+                style="width: 160px"
                 @keyup.enter="handleQuery"
                 @clear="handleQuery"
               />
@@ -31,7 +31,7 @@
                 filterable
                 allow-create
                 placeholder="工具"
-                style="width: 170px"
+                style="width: 150px"
                 @change="handleQuery"
               >
                 <el-option v-for="t in TOOL_OPTIONS" :key="t.value" :label="t.label" :value="t.value" />
@@ -40,7 +40,7 @@
                 v-model="queryParams.releaseMode"
                 clearable
                 placeholder="放行方式"
-                style="width: 150px"
+                style="width: 130px"
                 @change="handleQuery"
               >
                 <el-option v-for="[value, label] in RELEASE_OPTIONS" :key="value" :label="label" :value="value" />
@@ -52,10 +52,10 @@
                 range-separator="至"
                 start-placeholder="开始时间"
                 end-placeholder="结束时间"
-                style="width: 340px"
+                style="width: 320px"
                 @change="handleQuery"
               />
-              <el-button type="primary" :icon="Search" @click="handleQuery">查询</el-button>
+              <el-button type="primary" :icon="Search" @click="handleQuery">搜索</el-button>
               <el-button :icon="RefreshLeft" @click="resetQuery">重置</el-button>
               <el-button v-hasPermi="['smartdock:assistant:audit:query']" :icon="Download" :loading="exporting" @click="handleExport">
                 导出 CSV
@@ -77,10 +77,10 @@
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column label="登录租户" width="130" show-overflow-tooltip>
+              <el-table-column label="登录租户" width="160" show-overflow-tooltip>
                 <template #default="{ row }">{{ auditLoginTenantLabel(row) }}</template>
               </el-table-column>
-              <el-table-column label="目标租户" width="130" show-overflow-tooltip>
+              <el-table-column label="目标租户" width="160" show-overflow-tooltip>
                 <template #default="{ row }">{{ auditTargetTenantLabel(row) }}</template>
               </el-table-column>
               <el-table-column label="工具" width="140">
@@ -181,10 +181,10 @@
                 range-separator="至"
                 start-placeholder="开始时间"
                 end-placeholder="结束时间"
-                style="width: 340px"
+                style="width: 320px"
                 @change="handleReportQuery"
               />
-              <el-button type="primary" :icon="Search" @click="handleReportQuery">查询</el-button>
+              <el-button type="primary" :icon="Search" @click="handleReportQuery">搜索</el-button>
               <el-button :icon="RefreshLeft" @click="resetReportQuery">重置</el-button>
               <el-button
                 v-hasPermi="['smartdock:assistant:audit:query']"
@@ -293,6 +293,7 @@ import {
 } from '@/api/smartdock/assistant/retention';
 import { ACT, logSt } from '@/components/Assistant/useAssistant';
 import { fmtIsoTime } from '@/components/Assistant/util';
+import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import {
   auditLoginTenantLabel,
   auditOperatorLabel,
@@ -484,6 +485,16 @@ onMounted(() => loadRows());
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.filter-row :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 .audit-state {
   display: flex;

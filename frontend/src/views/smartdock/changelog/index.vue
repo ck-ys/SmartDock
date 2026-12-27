@@ -103,7 +103,7 @@
               />
             </el-select>
             <el-button text @click="selectAllTenants">全选</el-button>
-            <el-button text @click="form.targetTenantList = []">清空</el-button>
+            <el-button text @click="form.targetTenantList = []">清除</el-button>
             <el-button v-if="tenantError" text type="primary" @click="loadTenants">重试</el-button>
           </div>
           <p v-if="tenantError" class="cl-form__hint is-error">单位列表暂时取不到，这里选不了人，点上面「重试」。</p>

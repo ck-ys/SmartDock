@@ -27,8 +27,9 @@
       <el-button type="primary" @click="go('/agent')">去智能体工作台</el-button>
     </section>
 
-    <!-- 业务走向板 Q3-1（2026-12-16）：新 owner 打开企业后台先看到「下一步做什么」；每步按真实菜单权限串收放 -->
-    <section class="ov-panel ov-start" aria-label="开始使用">
+    <!-- 业务走向板 Q3-1（2026-12-16）：新 owner 打开企业后台先看到「下一步做什么」；每步按真实菜单权限串收放。
+         Q2 方案 1：这四步与部署形态入口只给管理员；成员看到下方「从这里开始」三件事 -->
+    <section v-if="homeAdmin" class="ov-panel ov-start" aria-label="开始使用">
       <header class="ov-panel__head">
         <h2>开始使用<span>四步把系统跑起来</span></h2>
       </header>
@@ -40,9 +41,25 @@
             <p>{{ step.desc }}</p>
           </div>
           <el-button v-if="step.allowed" size="small" @click="go(step.to)">{{ step.action }}</el-button>
-          <span v-else class="ov-start__lock">找管理员 / 联系 owner</span>
+          <span v-else class="ov-start__lock">找管理员</span>
         </li>
       </ol>
+    </section>
+
+    <!-- Q2 方案 1：成员版首页第一块「从这里开始」三件事；按真实权限收放，没权限的卡片不渲染 -->
+    <section v-if="!homeAdmin && memberCards.length" class="ov-panel ov-member-start" aria-label="从这里开始">
+      <header class="ov-panel__head">
+        <h2>从这里开始<span>三件事，现在就能做</span></h2>
+      </header>
+      <div class="ov-member-start__grid">
+        <article v-for="card in memberCards" :key="card.key" class="ov-member-start__card">
+          <b>{{ card.title }}</b>
+          <p>{{ card.desc }}</p>
+          <el-button size="small" :type="card.key === 'ask' ? 'primary' : undefined" @click="go(card.to)">
+            {{ card.action }}
+          </el-button>
+        </article>
+      </div>
     </section>
 
     <!-- KPI 条：一个容器按 1px 分隔，数字右对齐等宽，不给每格配彩色条 -->
@@ -59,7 +76,7 @@
       </div>
     </section>
 
-    <div class="ov-grid" :class="{ 'is-single': !canAnalytics }">
+    <div v-if="homeAdmin || canAnalytics" class="ov-grid" :class="{ 'is-single': !canAnalytics || !homeAdmin }">
       <!-- 主图：近 7 天使用次数（墨青是整屏唯一的数据色）——E 片单源换算后口径与分析中心一致 -->
       <section v-if="canAnalytics" class="ov-panel">
         <header class="ov-panel__head">
@@ -94,8 +111,8 @@
         </footer>
       </section>
 
-      <!-- 右栏：引擎与任务状态，每行一条 1px 规则（不再重复出处已在别处的「待我完成」「来源」） -->
-      <section class="ov-panel">
+      <!-- 右栏：引擎与任务状态，每行一条 1px 规则（不再重复出处已在别处的「待我完成」「来源」）；成员首页不摆这块 -->
+      <section v-if="homeAdmin" class="ov-panel">
         <header class="ov-panel__head">
           <h2>引擎与任务</h2>
         </header>
@@ -127,9 +144,9 @@
             <span class="v">{{ pulseSourceLabel || noSourceText(eventSourcesEmpty) }}</span>
           </li>
         </ul>
-        <footer v-if="profileOn || missionOn" class="ov-panel__foot">
-          <button v-if="profileOn" type="button" class="ov-link" @click="go('/insight/profile')">用户画像 →</button>
-          <button v-if="missionOn" type="button" class="ov-link" @click="go('/smartdock/todo')">任务中心 →</button>
+        <footer v-if="(profileOn && canProfile) || (missionOn && homeAdmin)" class="ov-panel__foot">
+          <button v-if="profileOn && canProfile" type="button" class="ov-link" @click="go('/insight/profile')">用户画像 →</button>
+          <button v-if="missionOn && homeAdmin" type="button" class="ov-link" @click="go('/smartdock/todo')">任务中心 →</button>
         </footer>
       </section>
     </div>
@@ -149,14 +166,14 @@
         </div>
       </section>
 
-      <!-- 任务采集（内置 demo）：三个数字，不抢主图的位置 -->
+      <!-- 任务采集（内置 demo）：三个数字，不抢主图的位置；成员视角同一组数字叫「我的概览」 -->
       <section class="ov-panel">
         <header class="ov-panel__head">
-          <h2>任务采集<span>内置示例</span></h2>
+          <h2>{{ homeAdmin ? '任务采集' : '我的概览' }}<span v-if="homeAdmin">内置示例</span></h2>
         </header>
         <!-- 平台转向：任务模块关着时不发任务接口，两个任务数字位改说一句「未开启」；
-             未读消息属于核心页，任务模块关着也照常显示（取通知接口的未读数） -->
-        <p v-if="!missionOn" class="ov-empty">任务中心还没开启——到企业后台「平台运营 → 业务模块」里可以打开。</p>
+             未读消息属于核心页，任务模块关着也照常显示（取通知接口的未读数）。成员不看管理员引导语 -->
+        <p v-if="!missionOn && homeAdmin" class="ov-empty">任务中心还没开启——到企业后台「平台运营 → 业务模块」里可以打开。</p>
         <ul class="ov-rows">
           <template v-if="missionOn">
             <li>
@@ -211,7 +228,7 @@ import { autoPickSource, useSourceEmpty, useSourceOptions } from '@/composables/
 import { useWindowSize } from '@vueuse/core';
 import { useModuleStore } from '@/store/modules/module';
 import { useUserStore } from '@/store/modules/user';
-import { resolveStartGuide } from '@/views/smartdock/agent/startGuide';
+import { isHomeAdminActor, resolveMemberStartCards, resolveStartGuide } from '@/views/smartdock/agent/startGuide';
 
 const router = useRouter();
 const { width: viewportWidth } = useWindowSize();
@@ -255,9 +272,10 @@ const canAnalyticsBase = computed(() => checkPermi(['analytics:center:query']));
 const canReviewBase = computed(() => checkPermi(['profile:review:query']));
 /** 首页直问是发 window 事件给壳层助手抽屉；没这个权限抽屉不会接，卡片摆出来就是死按钮 */
 const canAsk = computed(() => checkPermi(['smartdock:assistant:use']));
-/** 业务走向板 Q3-1：企业后台首页「开始使用」4 步，按真实权限串收放 */
+/** 业务走向板 Q3-1：企业后台首页「开始使用」4 步，按真实权限串收放；Q2 方案 1：只给管理员，成员看三件事卡 */
 const userStore = useUserStore();
 const startSteps = computed(() => resolveStartGuide(userStore.permissions || []));
+const homeAdmin = computed(() => isHomeAdminActor({ permissions: userStore.permissions || [], roles: userStore.roles || [] }));
 
 /** 平台转向（2026-12-14）：首页三块业务数据按模块开关取——关着的模块不发请求（后端会回
  *  403 MODULE_DISABLED，把首页盖成「功能未开启」空态），对应面板改说「未开启」。
@@ -269,6 +287,12 @@ const allClosed = computed(() => moduleStore.loaded && moduleStore.isAllClosed);
 const canProfile = computed(() => canProfileBase.value && profileOn.value);
 const canAnalytics = computed(() => canAnalyticsBase.value && profileOn.value);
 const canReview = computed(() => canReviewBase.value && profileOn.value);
+/** 成员三件事卡：按真实权限收放；待办入口还要任务模块开着，否则目标页不可用 */
+const memberCards = computed(() =>
+  resolveMemberStartCards(userStore.permissions || []).filter(
+    (card) => card.allowed && (card.key !== 'todo' || missionOn.value)
+  )
+);
 // 2026-10-30 题1：按钮数字跟复核队列走（抽屉里排几条就显示几），不再拿低分人数冒充
 const reviewCount = computed(() => Number(profile.value?.pendingReviewCount ?? 0));
 
@@ -812,6 +836,39 @@ onMounted(loadAll);
     color: var(--app-faint);
   }
 }
+.ov-member-start__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.ov-member-start__card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--app-rule);
+  border-radius: var(--app-control-radius);
+  background: var(--app-surface);
+
+  b {
+    display: block;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--app-text);
+    line-height: 1.45;
+  }
+  p {
+    flex: 1;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--app-faint);
+    overflow-wrap: anywhere;
+  }
+}
 .ov-start__lock {
   font-size: 12px;
   line-height: 1.5;
@@ -956,10 +1013,14 @@ onMounted(loadAll);
   .ov-start__list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .ov-member-start__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 768px) {
-  .ov-start__list {
+  .ov-start__list,
+  .ov-member-start__grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .cockpit {

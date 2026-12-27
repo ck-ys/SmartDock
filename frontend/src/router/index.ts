@@ -53,23 +53,27 @@ export const constantRoutes: RouteRecordRaw[] = [
   {
     path: '/login',
     component: () => import('@/views/login.vue'),
-    hidden: true
+    hidden: true,
+    meta: { title: '登录' }
   },
   {
     path: '/register',
     component: () => import('@/views/register.vue'),
-    hidden: true
+    hidden: true,
+    meta: { title: '注册' }
   },
   // 协议页(2026-09-07 合规批): 免登录可达——顶层平铺不进 Layout(Layout onMounted 会拉起 SSE/WS, 协议页不应触发)
   {
     path: '/agreement/user',
     component: () => import('@/views/agreement/UserAgreement.vue'),
-    hidden: true
+    hidden: true,
+    meta: { title: '用户协议' }
   },
   {
     path: '/agreement/privacy',
     component: () => import('@/views/agreement/PrivacyPolicy.vue'),
-    hidden: true
+    hidden: true,
+    meta: { title: '隐私政策' }
   },
   // 智能体工作台（批3 · V8 纸面进门）：独立分区——不套业务壳层（自带 264 左栏与品牌）。
   // 权限串 agentws:workspace:use 由页面内自检（角色绑定走 sys_menu 12060 按钮行，不生成动态路由，
@@ -176,7 +180,8 @@ export const constantRoutes: RouteRecordRaw[] = [
   {
     path: '/401',
     component: () => import('@/views/error/401.vue'),
-    hidden: true
+    hidden: true,
+    meta: { title: '登录已过期' }
   },
   // 403 说明页（批一 P0-3）：Layout 包裹保壳层（菜单/顶栏）在——区别于 401/404 整屏页；
   // 不取 name，TagsView.addTags 按 route.name 门控，错误页不留页签
@@ -323,7 +328,7 @@ export const constantRoutes: RouteRecordRaw[] = [
   // 注: 工作台 (/workbench) 已改由后端菜单驱动 (sys_menu menu_id=9009),
   //     见 backend/script/sql/baseline/02_reference.sql（sys_menu 权限基线）
 
-  // 菜单IA重组批2（2026-10-16）：租户钱包/钱包流水/充值订单 三菜单合并为「账户与账单」，
+  // 菜单IA重组批2（2026-10-16）：租户钱包/钱包流水/充值订单 文件管理页签整合为「账户与账单」，
   // 旧收藏/通知深链地址兜底跳转（对应 sys_menu 9067/9068/9096，页面本体由后端菜单驱动）
   {
     path: '/tenant/tenant-wallet',
@@ -367,7 +372,8 @@ export const constantRoutes: RouteRecordRaw[] = [
   {
     path: NOT_FOUND_ROUTE_PATH,
     component: () => import('@/views/error/404.vue'),
-    hidden: true
+    hidden: true,
+    meta: { title: '页面不存在' }
   }
 ];
 

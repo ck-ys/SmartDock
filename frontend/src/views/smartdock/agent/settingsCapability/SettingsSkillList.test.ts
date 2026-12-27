@@ -25,13 +25,13 @@ describe('设置页技能分节原生列表接线（Q3-1 / Q7-1）', () => {
     expect(src).toContain(':can-manage="canManage"');
     expect(src).toContain(':can-edit-skills="canEditSkillPerm"');
     expect(src).toContain('@changed="load"');
-    expect(src).toContain('<SettingsToolList v-else-if="section === \'tools\'" :rows="filteredTools" />');
+    expect(src).toContain('<SettingsToolList v-show="listVisible && section === \'tools\'" :rows="filteredTools" />');
     expect(src).toContain('<SettingsMcpList');
     expect(src).toContain(':rows="filteredMcp"');
-    // 工具栏按钮按权限与策略显隐（成员没有写按钮）
+    // 工具栏按钮按权限与策略显隐（成员没有写按钮）；MCP 空态隐藏工具栏注册按钮，只留引导卡主按钮（2026-12-27 多审 P2-3）
     expect(src).toContain('v-if="canImportNow"');
     expect(src).toContain('v-if="canCreateNow"');
-    expect(src).toContain('v-if="section === \'mcp\' && canManage"');
+    expect(src).toContain("v-if=\"section === 'mcp' && canManage && totalCount > 0\"");
     expect(src).toContain('const canImportNow = computed(() => canImportSkills(libraryPolicy.value));');
     expect(src).toContain('const canCreateNow = computed(() => canEditSkillPerm.value);');
     // 底部计数与空态文案

@@ -59,7 +59,7 @@
     </div>
 
     <div class="pkc-foot">
-      多把钥匙自动轮询 · 失败/限流自动冷却切下一把 · 余额耗尽自动跳过 · 最后一把启用的钥匙不能停用或删除 · 只有负责人可改
+      多把钥匙自动轮询 · 失败/限流自动冷却切下一把 · 余额耗尽自动跳过 · 最后一把启用中的钥匙不能删除或停用 · 只有负责人可改
     </div>
 
     <el-drawer v-model="drawer.visible" :title="drawer.title" size="480px" append-to-body class="ai-key-drawer">
@@ -102,7 +102,7 @@
  * 同一组 /ai-config/access* 接口、同一张 ai_provider_access 多行表——两页天然同步。
  *
  * 权限：写操作后端 @OwnerOnly + smartdock:ai:edit/remove，前端按同一权限串提前禁用/隐藏；
- * 「最后一把启用的钥匙不能停用或删除」后端 409 兜底，前端提前禁用并写明原因。
+ * 「最后一把启用中的钥匙不能删除或停用」后端 409 兜底，前端提前禁用并写明原因。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useUserStore } from '@/store/modules/user';
@@ -152,12 +152,12 @@ function isLastEnabled(row: AiProviderAccessVO) {
 }
 function toggleTip(row: AiProviderAccessVO) {
   if (!canEdit.value) return '只有负责人可改';
-  if (row.enabled !== '0' && isLastEnabled(row)) return '最后一把启用的钥匙不能停用';
+  if (row.enabled !== '0' && isLastEnabled(row)) return '最后一把启用中的钥匙不能删除或停用';
   return row.enabled === '0' ? '启用这把钥匙' : '停用这把钥匙';
 }
 function deleteTip(row: AiProviderAccessVO) {
   if (!canDelete.value) return '当前账号没有删除钥匙的权限';
-  if (isLastEnabled(row)) return '最后一把启用的钥匙不能删除';
+  if (isLastEnabled(row)) return '最后一把启用中的钥匙不能删除或停用';
   return '删除钥匙';
 }
 function balanceText(row: AiProviderAccessVO) {
@@ -197,7 +197,7 @@ async function load() {
 async function onToggle(row: AiProviderAccessVO, nextOn: boolean) {
   if (!canEdit.value || row.id == null) return;
   if (!nextOn && isLastEnabled(row)) {
-    ElMessage.warning('最后一把启用的钥匙不能停用；如要替换，请先添加新钥匙');
+    ElMessage.warning('最后一把启用中的钥匙不能删除或停用；如要替换，请先添加新钥匙');
     return;
   }
   switchingId.value = row.id;
@@ -217,7 +217,7 @@ async function onToggle(row: AiProviderAccessVO, nextOn: boolean) {
 async function onDelete(row: AiProviderAccessVO) {
   if (!canDelete.value || row.id == null) return;
   if (isLastEnabled(row)) {
-    ElMessage.warning('最后一把启用的钥匙不能删除');
+    ElMessage.warning('最后一把启用中的钥匙不能删除或停用');
     return;
   }
   try {
