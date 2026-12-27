@@ -34,26 +34,34 @@
       <section v-else-if="tab === 'set'" class="edit-card" aria-label="自动化设置">
         <div class="field">
           <label for="auto-title">任务标题</label>
-          <el-input id="auto-title" v-model="form.title" maxlength="60" show-word-limit placeholder="例如：每周一 9 点的逾期清单" />
+          <el-input id="auto-title" v-model="form.title" maxlength="60" show-word-limit placeholder="例如：每天 9 点的工作摘要" />
         </div>
 
         <div class="field">
           <label for="auto-time">调度</label>
           <div class="sched-row">
-            <div class="seg" role="group" aria-label="频率">
-              <button
-                type="button"
-                :class="{ on: form.scheduleType === 'DAILY' }"
-                :aria-pressed="form.scheduleType === 'DAILY'"
-                @click="setType('DAILY')"
-              >每天</button>
-              <button
-                type="button"
-                :class="{ on: form.scheduleType === 'WEEKLY' }"
-                :aria-pressed="form.scheduleType === 'WEEKLY'"
-                @click="setType('WEEKLY')"
-              >每周</button>
-            </div>
+            <el-select
+              id="auto-schedule-type"
+              v-model="form.scheduleType"
+              aria-label="多久跑一次"
+              style="width: 140px"
+            >
+              <el-option v-for="opt in SCHEDULE_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
+            </el-select>
+            <template v-if="isIntervalType(form.scheduleType)">
+              <span class="field-hint" style="margin: 0">间隔</span>
+              <el-input-number
+                v-model="form.scheduleInterval"
+                :min="INTERVAL_MIN"
+                :max="INTERVAL_MAX"
+                :step="1"
+                :precision="0"
+                controls-position="right"
+                aria-label="间隔"
+                style="width: 110px"
+              />
+              <span class="field-hint" style="margin: 0">{{ unitLabelOf(form.scheduleType) }}</span>
+            </template>
             <!-- id/aria-label 会透传到内层 input（EP 的 picker 是 inheritAttrs:false + v-bind="attrs"） -->
             <el-time-picker
               id="auto-time"
@@ -67,6 +75,7 @@
             />
             <span class="field-hint" style="margin: 0">北京时间</span>
           </div>
+          <p class="field-hint" style="margin-top: 6px">可选：每 N 分钟 / 小时 / 天 / 周 / 月 / 年（N 填 1–200）</p>
           <div v-if="form.scheduleType === 'WEEKLY'" class="day-chips" style="margin-top: 10px">
             <button
               v-for="d in week"
@@ -101,7 +110,7 @@
             :rows="7"
             maxlength="2000"
             show-word-limit
-            placeholder="写一句人话，例如：把上周还没提交的人列出来，按截止日排序，标出超期天数。"
+            placeholder="写一句人话，例如：把昨天的工作进展和今天的重点整理成摘要。"
           />
           <p class="field-hint">到点后模型会自己挑合适的技能和只读工具；写操作一律不执行。</p>
         </div>
@@ -279,7 +288,6 @@ import {
   getAutomation,
   listAutomationApprovers,
   listAutomationRuns,
-  listAutomationTemplates,
   listAutomations,
   previewAutomationBudget,
   previewSchedule,
@@ -287,13 +295,25 @@ import {
   updateAutomation,
   type AutomationApprover,
   type AutomationBudgetPreview,
+  type AutomationPayload,
   type AutomationRow,
   type AutomationRunRow
 } from '@/api/smartdock/assistant/automation';
 import { listAssistantMcpMembers, type AssistantMcpMemberRow } from '@/api/smartdock/assistant';
-import { AUTOMATION_TEMPLATES, normalizeAutomationTemplates, templateByKey, type AutomationTemplate } from './templates';
+import { AUTOMATION_TEMPLATES, templateByKey } from './templates';
 import { BILLING_OFF_BUDGET_TEXT, isBillingOff } from './budgetState';
 import BudgetPreviewDialog from './BudgetPreviewDialog.vue';
+import {
+  INTERVAL_MAX,
+  INTERVAL_MIN,
+  SCHEDULE_OPTIONS,
+  intervalError,
+  isIntervalType,
+  scheduleFromRow,
+  toSchedulePayload,
+  unitLabelOf,
+  type ScheduleKind
+} from './scheduleForm';
 
 const route = useRoute();
 const router = useRouter();
@@ -328,8 +348,9 @@ const billingOff = ref(false);
 const form = reactive({
   title: '',
   prompt: '',
-  scheduleType: 'DAILY' as 'DAILY' | 'WEEKLY',
+  scheduleType: 'DAILY' as ScheduleKind,
   scheduleTime: '09:00',
+  scheduleInterval: 1 as number | null,
   weekdays: [1] as number[],
   /** 只读外部服务白名单（默认空=一个不挂；题3 乙 三条硬规矩①） */
   mcpServers: [] as string[],
@@ -405,6 +426,10 @@ const invalidHint = computed(() => {
   if (!form.title.trim()) return '先起个名字';
   if (!form.prompt.trim()) return '写一句要它做什么';
   if (!form.scheduleTime) return '选一个运行时间';
+  if (isIntervalType(form.scheduleType)) {
+    const intervalErr = intervalError(form.scheduleInterval);
+    if (intervalErr) return intervalErr;
+  }
   if (form.scheduleType === 'WEEKLY' && form.weekdays.length === 0) return '至少选一天';
   if (budgetInvalidHint.value) return budgetInvalidHint.value;
   return '';
@@ -418,18 +443,10 @@ const budgetInvalidHint = computed(() => {
   return '';
 });
 
-function setType(t: 'DAILY' | 'WEEKLY') {
-  form.scheduleType = t;
-}
-
 function toggleDay(d: number) {
   const i = form.weekdays.indexOf(d);
   if (i >= 0) form.weekdays.splice(i, 1);
   else form.weekdays.push(d);
-}
-
-function weekdayParam(): string {
-  return [...form.weekdays].sort((a, b) => a - b).join(',');
 }
 
 let previewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -440,16 +457,23 @@ function schedulePreview() {
       preview.value = [];
       return;
     }
+    if (isIntervalType(form.scheduleType) && intervalError(form.scheduleInterval) !== '') {
+      preview.value = [];
+      return;
+    }
     if (form.scheduleType === 'WEEKLY' && form.weekdays.length === 0) {
       preview.value = [];
       return;
     }
     try {
-      const res = await previewSchedule({
+      const params = toSchedulePayload({
         scheduleType: form.scheduleType,
         scheduleTime: form.scheduleTime,
-        weekdays: form.scheduleType === 'WEEKLY' ? weekdayParam() : undefined
+        weekdays: form.weekdays,
+        scheduleInterval: form.scheduleInterval
       });
+      // 编辑页带上 id：调度没改时后端沿用它原来的节奏锚点日，预览与保存后一致（每 N 天 / 周 / 月 / 年）
+      const res = await previewSchedule({ ...params, id: isNew.value ? undefined : id.value });
       preview.value = ((res as unknown as { data?: string[] })?.data ?? []) as string[];
     } catch {
       preview.value = [];
@@ -457,7 +481,7 @@ function schedulePreview() {
   }, 250);
 }
 
-watch(() => [form.scheduleType, form.scheduleTime, form.weekdays.join(',')], schedulePreview);
+watch(() => [form.scheduleType, form.scheduleTime, form.weekdays.join(','), form.scheduleInterval], schedulePreview);
 
 function statusText(s: string): string {
   if (s === 'SUCCESS') return '成功';
@@ -508,28 +532,18 @@ function openThread(threadId: string | null) {
   router.push({ path: '/agent', query: { thread: threadId } });
 }
 
-/** 批 A Q3：模板预填——/agent/automation/new?tpl=weekly 带 title/prompt/调度进表单。
- *  Q6：以 GET /assistant/automations/templates 为准（旧后端/失败回退静态模板）；不可用模板不预填，回列表。 */
-async function applyTemplate() {
+/** 批 A Q3 + Q5：模板预填——/agent/automation/new?tpl=weekly 带 title/prompt/调度进表单。
+ *  模板用平台通用静态目录（不依赖旧后端任务 demo 模板接口）。 */
+function applyTemplate() {
   const key = route.query.tpl;
   if (!key) return;
-  let tpl: AutomationTemplate | null = null;
-  try {
-    const res = (await listAutomationTemplates()) as unknown as { data?: unknown };
-    tpl = templateByKey(key, normalizeAutomationTemplates(res?.data)) ?? templateByKey(key, AUTOMATION_TEMPLATES);
-  } catch {
-    tpl = templateByKey(key, AUTOMATION_TEMPLATES);
-  }
+  const tpl = templateByKey(key, AUTOMATION_TEMPLATES);
   if (!tpl) return;
-  if (!tpl.available) {
-    ElMessage.warning(tpl.disabledReason || '这个模板暂时用不了，请先开启依赖的业务模块');
-    goList();
-    return;
-  }
   form.title = tpl.title;
   form.prompt = tpl.prompt;
   form.scheduleType = tpl.scheduleType;
   form.scheduleTime = tpl.scheduleTime;
+  form.scheduleInterval = 1;
   if (tpl.scheduleType === 'WEEKLY' && tpl.weekdays.length) {
     form.weekdays = [...tpl.weekdays];
   }
@@ -539,7 +553,7 @@ async function load() {
   if (isNew.value) {
     row.value = null;
     runs.value = [];
-    await applyTemplate();
+    applyTemplate();
     schedulePreview();
     await checkQuota();
     return;
@@ -559,12 +573,11 @@ async function load() {
     billingOff.value = isBillingOff(data);
     form.title = data.title;
     form.prompt = data.prompt;
-    form.scheduleType = data.scheduleType === 'WEEKLY' ? 'WEEKLY' : 'DAILY';
-    form.scheduleTime = data.scheduleTime || '09:00';
-    form.weekdays = (data.weekdays || '1')
-      .split(',')
-      .map((v) => Number(v))
-      .filter((v) => v >= 1 && v <= 7);
+    const sched = scheduleFromRow(data);
+    form.scheduleType = sched.scheduleType;
+    form.scheduleTime = sched.scheduleTime;
+    form.scheduleInterval = sched.scheduleInterval;
+    form.weekdays = sched.weekdays;
     form.mcpServers = (data.mcpServers || '')
       .split(',')
       .map((v) => v.trim())
@@ -577,7 +590,6 @@ async function load() {
         { userId: data.approverUserId, nickName: data.approverName, userName: '' }
       ];
     }
-    if (form.weekdays.length === 0) form.weekdays = [1];
     await loadRuns();
   } catch {
     failed.value = true;
@@ -615,12 +627,16 @@ async function loadRuns() {
 async function save() {
   if (!valid.value || saving.value) return;
   saving.value = true;
-  const payload = {
-    title: form.title.trim(),
-    prompt: form.prompt.trim(),
+  const schedule = toSchedulePayload({
     scheduleType: form.scheduleType,
     scheduleTime: form.scheduleTime,
-    weekdays: form.scheduleType === 'WEEKLY' ? weekdayParam() : undefined,
+    weekdays: form.weekdays,
+    scheduleInterval: form.scheduleInterval
+  });
+  const payload: AutomationPayload = {
+    title: form.title.trim(),
+    prompt: form.prompt.trim(),
+    ...schedule,
     // 只读外部服务：没勾就传空串（后端清洗成 null，与默认不挂一致）
     mcpServers: form.mcpServers.length ? form.mcpServers.join(',') : '',
     // 计费批 Q8=1：预算（null=不限）与审批人（null=不审批）

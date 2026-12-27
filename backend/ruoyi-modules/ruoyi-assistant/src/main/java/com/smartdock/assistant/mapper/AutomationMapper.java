@@ -54,10 +54,11 @@ public interface AutomationMapper extends BaseMapper<Automation> {
     @Select("SELECT pg_advisory_xact_lock(hashtextextended(#{tenantId} || ':automation:' || #{userId}, 0))")
     String lockUserSlot(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
-    @Insert("INSERT INTO automation (id, tenant_id, user_id, title, prompt, schedule_type, schedule_time,"
+    @Insert("INSERT INTO automation (id, tenant_id, user_id, title, prompt, schedule_type, schedule_interval, schedule_anchor_date, schedule_time,"
         + " weekdays, mcp_servers, time_zone, enabled, builtin, consecutive_failures, next_run_at,"
         + " budget_weekly_credits, budget_per_run_credits, approver_user_id, create_by, create_time, del_flag)"
-        + " VALUES (#{a.id}, #{a.tenantId}, #{a.userId}, #{a.title}, #{a.prompt}, #{a.scheduleType},"
+        + " VALUES (#{a.id}, #{a.tenantId}, #{a.userId}, #{a.title}, #{a.prompt}, #{a.scheduleType}, #{a.scheduleInterval},"
+        + " #{a.scheduleAnchorDate},"
         + " #{a.scheduleTime}, #{a.weekdays}, #{a.mcpServers}, #{a.timeZone}, #{a.enabled}, #{a.builtin}, 0,"
         + " #{a.nextRunAt}, #{a.budgetWeeklyCredits}, #{a.budgetPerRunCredits}, #{a.approverUserId},"
         + " #{a.createBy}, CURRENT_TIMESTAMP, '0')")
@@ -73,6 +74,7 @@ public interface AutomationMapper extends BaseMapper<Automation> {
 
     /** 编辑（仅本人自建项；builtin 不可编辑） */
     @Update("UPDATE automation SET title=#{a.title}, prompt=#{a.prompt}, schedule_type=#{a.scheduleType},"
+        + " schedule_interval=#{a.scheduleInterval}, schedule_anchor_date=#{a.scheduleAnchorDate},"
         + " schedule_time=#{a.scheduleTime}, weekdays=#{a.weekdays}, mcp_servers=#{a.mcpServers},"
         + " enabled=#{a.enabled},"
         + " budget_weekly_credits=#{a.budgetWeeklyCredits}, budget_per_run_credits=#{a.budgetPerRunCredits},"
