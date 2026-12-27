@@ -68,4 +68,7 @@ public class AssistantMessage implements Serializable {
 
     /** 创建时间 */
     private Date createTime;
+
+    /** 退出当前对话时间（Q8-E append-only 回退：非空=已被用户编辑退出，历史回放不再返回，行不物理删除） */
+    private Date supersededAt;
 }

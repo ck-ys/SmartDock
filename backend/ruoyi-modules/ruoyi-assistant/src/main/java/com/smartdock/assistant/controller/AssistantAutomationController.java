@@ -54,22 +54,28 @@ public class AssistantAutomationController extends BaseController {
     }
 
     /**
-     * 定时任务模板列表（平台转向 Q6-1，2026-12-15）：模块未开的模板不隐藏，
-     * available=false + disabledReason 让前端标灰并说明依赖（写周报/查逾期/每日摘要/文档同步都依赖任务模块）。
+     * 定时任务模板列表（Q5 2026-12-27 对齐 ZCode）：平台通用四项（写周报 / 每日工作摘要 / 文档同步 / 每周回顾），
+     * 不依赖任何业务模块，全部可用；保留 available / disabledReason 字段兼容旧前端。
      */
     @SaCheckPermission("smartdock:assistant:automation")
     @GetMapping("/templates")
     public R<List<AutomationTemplateVo>> templates() {
-        return R.ok(automationService.listTemplates(tenantContext.resolveTenantId()));
+        return R.ok(automationService.listTemplates());
     }
 
-    /** 未来 5 次预览（新建/编辑页日程卡；不落库） */
+    /**
+     * 未来 5 次预览（新建/编辑页日程卡；不落库）。Q5：间隔类型带 scheduleInterval（1–200）；
+     * 编辑页带 id —— 调度没改时沿用它原来的节奏锚点日，预览与保存后一致。
+     */
     @SaCheckPermission("smartdock:assistant:automation")
     @GetMapping("/preview")
     public R<List<String>> preview(@RequestParam String scheduleType,
+                                   @RequestParam(required = false) Integer scheduleInterval,
                                    @RequestParam String scheduleTime,
-                                   @RequestParam(required = false) String weekdays) {
-        return R.ok(automationService.preview(scheduleType, scheduleTime, weekdays));
+                                   @RequestParam(required = false) String weekdays,
+                                   @RequestParam(required = false) Long id) {
+        return R.ok(automationService.preview(tenantContext.resolveTenantId(), LoginHelper.getUserId(), id,
+            scheduleType, scheduleInterval, scheduleTime, weekdays));
     }
 
     /** 最近运行（跨本人自建项 + 内置摘要） */

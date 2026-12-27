@@ -20,6 +20,7 @@ const childView = read('./SubagentChildView.vue');
 const directoryPane = read('./SubagentDirectoryPane.vue');
 const polling = read('./useSubagentPolling.ts');
 const useAssistant = read('../useAssistant.ts');
+const toolVerbs = read('../toolVerbs.ts');
 
 const tplOf = (src: string) => src.slice(src.indexOf('<template>'), src.indexOf('<script'));
 
@@ -145,8 +146,9 @@ describe('WP-E 约束：只读子会话无输入/无停止；摘要行永不展�
     expect(childView).toContain('只读回看：子智能体自己设置待办、改文件的过程实时可见；没有输入框，不能替它改待办或停止，停止回主对话活跃中胶囊；手机档不提供子智能体目录。');
   });
   it('步骤行工具中文名与管理工具名册 / 后端元数据一致', () => {
-    expect(useAssistant).toContain("dispatch_subagent: '派发子智能体'");
-    expect(useAssistant).toContain("wait_subagents: '等待子智能体'");
+    // 2026-12-27 对齐 ZCode 工作包 B：ACT 词典挪到 toolVerbs.ts 纯模块
+    expect(toolVerbs).toContain("dispatch_subagent: '派发子智能体'");
+    expect(toolVerbs).toContain("wait_subagents: '等待子智能体'");
   });
   it('活跃中胶囊子体行动作单行省略 + title 全量', () => {
     expect(capsuleRow).toContain(':title="d.text"');

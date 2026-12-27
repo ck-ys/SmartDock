@@ -126,7 +126,9 @@ describe('工单 C 接线守卫 · 专家 API 与预填通道', () => {
     expect(api).toContain('quickPrompts');
     expect(api).toContain('canEdit');
     // 状态与召唤文案的唯一口径（卡片只调函数，不在模板里另写一份）
-    expect(api).toContain('已启用 · 同租户可用');
+    // 2026-12-27 对齐 ZCode 工作包 B（Q3）：作用域词不上界面，共享态只显示「已启用」
+    expect(api).toContain("return '已启用';");
+    expect(api).not.toContain('同租户');
     expect(api).toContain('已停用');
     expect(api).toContain("'召唤'");
     expect(api).toContain("'使用'");

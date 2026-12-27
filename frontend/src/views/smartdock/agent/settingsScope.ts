@@ -5,7 +5,7 @@
 import type { DeployModeLike, ScopeKey } from '@/utils/scopeContext';
 import { usageViewPermissions } from '@/views/smartdock/ai-usage/usage';
 
-export type BaseSettingsSection = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant';
+export type BaseSettingsSection = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'data' | 'tenant';
 
 export type SettingsSectionKey =
   | BaseSettingsSection
@@ -24,6 +24,7 @@ export const ALL_SETTINGS_SECTIONS: readonly SettingsSectionKey[] = [
   'appearance',
   'memory',
   'security',
+  'data',
   'model',
   'tenant',
   'deployment',
@@ -307,8 +308,18 @@ export function buildSettingsNav(input: SettingsNavInput): SettingsNavGroup[] {
       { key: 'memory', label: '记忆', icon: 'brain', scope: 'personal', section: 'memory', badge: '个人' },
       { key: 'security', label: '账号与安全', icon: 'lock', scope: 'personal', section: 'security', badge: '个人' },
       {
+        // 2026-12-27 对齐 ZCode 板 Q8：分享管理收在「数据与统计」分节（个人数据，人人可进）
+        key: 'data',
+        label: '数据与统计',
+        icon: 'database',
+        scope: 'personal',
+        section: 'data',
+        badge: '个人'
+      },
+      {
         key: 'usage-self',
-        label: '用量与成本（本人）',
+        // 2026-12-27 对齐 ZCode 工作包 B（Q3-6）：去「（本人）」作用域后缀（作用域词不上界面，2026-12-19 已拍）
+        label: '用量与成本',
         icon: 'chart',
         scope: 'personal',
         to: '/tenant/ai-usage',

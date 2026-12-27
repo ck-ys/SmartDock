@@ -1,14 +1,39 @@
 <template>
   <div v-if="allowed" class="caps" :class="{ 'caps--embedded': embedded }">
-    <header class="caps-h">
-      <div class="caps-ht">
-        <h1>能力中心</h1>
-        <p>技能、工具、MCP、记忆、审计、自动化——一个地址六件事；改完对下一轮新会话生效。</p>
+    <!-- 智能体工作台 /agent/caps（Q4 方案 1）：只摆能力数量与入口，管理统一到设置分节 -->
+    <template v-if="embedded">
+      <header class="caps-h">
+        <div class="caps-ht">
+          <h1>能力中心</h1>
+          <p>技能、工具、MCP、知识库、自动化——数量一览，要改到「设置」里。</p>
+        </div>
+      </header>
+      <div v-if="ovFailed" class="caps-ov-error" role="status">
+        <span>部分数量没读出来。</span>
+        <el-button size="small" @click="loadOverviewCounts">重试</el-button>
       </div>
-      <span class="caps-scope">{{ scopeText }}</span>
-    </header>
+      <div class="caps-ov-grid">
+        <article v-for="it in overviewItems" :key="it.key" class="caps-ov-card">
+          <div class="caps-ov-head">
+            <IconSpan :name="it.icon" :size="16" />
+            <b>{{ it.label }}</b>
+          </div>
+          <div class="caps-ov-count">{{ it.countText }}</div>
+          <el-button size="small" @click="router.push(it.to)">{{ it.actionLabel }}</el-button>
+        </article>
+      </div>
+    </template>
 
-    <div class="caps-body">
+    <template v-else>
+      <header class="caps-h">
+        <div class="caps-ht">
+          <h1>能力中心</h1>
+          <p>技能、工具、MCP、记忆、审计、自动化——一个地址六件事；改完对下一轮新会话生效。</p>
+        </div>
+        <span class="caps-scope">{{ scopeText }}</span>
+      </header>
+
+      <div class="caps-body">
       <nav class="caps-nav" aria-label="能力分节">
         <button
           v-for="s in sections"
@@ -47,18 +72,10 @@
                   <span class="caps-doc-attr">{{ docSkillAttrText(d) }}</span>
                 </div>
               </div>
-              <div class="caps-doc-head caps-viewer-head">
-                <b>文档查看器</b>
-                <span class="caps-doc-sub">{{ NOT_PORTED_VIEWERS.length }} 个 · 依赖桌面端查看宿主，本仓暂不移植</span>
-              </div>
-              <div class="caps-doc-grid">
-                <div v-for="v in NOT_PORTED_VIEWERS" :key="v.id" class="caps-doc-item is-viewer">
-                  <div class="caps-doc-line">
-                    <b>{{ v.name }}</b>
-                    <el-tag size="small" type="info" effect="plain">{{ NOT_PORTED_REASON }}</el-tag>
-                  </div>
-                  <p>{{ v.detail }}</p>
-                </div>
+              <div class="caps-doc-fold">
+                <IconSpan name="file" :size="14" />
+                <b>文档查看器 {{ NOT_PORTED_VIEWERS.length }} 项 · {{ NOT_PORTED_REASON }}</b>
+                <span>Word / PDF / PPT / 表格查看器依赖桌面端查看宿主，本机没有查看面板，装上也打不开；这里只保留一行说明，不再摆占位卡。</span>
               </div>
             </section>
             <SkillInstallPanel :can-manage="canEditSkills" @changed="onSkillsPanelChanged" />
@@ -315,6 +332,7 @@
         </section>
       </main>
     </div>
+    </template>
   </div>
 </template>
 
@@ -374,6 +392,8 @@ import {
 } from '@/api/smartdock/assistant';
 import { listAutomations, type AutomationRow } from '@/api/smartdock/assistant/automation';
 import { auditCardCount, normalizeCapSection, shouldPrefetchSkillCount, type CapSection } from './capsSections';
+import { buildCapsOverviewItems, type CapsOverviewCounts } from './capsOverview';
+import { listKbKnowledgeBases } from '@/api/smartdock/assistant/knowledge';
 
 const route = useRoute();
 const router = useRouter();
@@ -389,7 +409,71 @@ const canAudit = computed(() => can('smartdock:assistant:audit:query'));
 const canAutomation = computed(() => can('smartdock:assistant:automation'));
 const editableSkills = computed(() => canConfig.value && canEditSkills.value);
 const allowed = computed(() => isSuper.value || can('smartdock:assistant:caps'));
-const scopeText = computed(() => (canConfig.value ? '平台级 · 本页改下一轮新会话生效' : '个人可见 · 改动找管理员'));
+const scopeText = computed(() => (canConfig.value ? '本页改下一轮新会话生效' : '个人可见 · 改动找管理员'));
+
+/** /agent/caps 概览（Q4 方案 1）：只摆数量与入口，数字来自现有接口 */
+const ovCounts = ref<CapsOverviewCounts>({ skills: null, tools: null, mcp: null, knowledge: null, automation: null });
+const ovLoading = ref(false);
+const ovFailed = ref(false);
+const overviewItems = computed(() =>
+  buildCapsOverviewItems({
+    counts: ovCounts.value,
+    loading: ovLoading.value,
+    canAutomation: canAutomation.value,
+    // 与旧六节页同口径：审计节对 audit:query 或 config 权限都开放（config 权限能看调用记录）
+    canAudit: canAudit.value || canConfig.value
+  })
+);
+
+async function loadOverviewCounts() {
+  ovLoading.value = true;
+  ovFailed.value = false;
+  let failed = false;
+  const run = async (p: Promise<unknown>, apply: (v: unknown) => void) => {
+    try {
+      apply(await p);
+    } catch {
+      failed = true;
+    }
+  };
+  const skillsReq: Promise<unknown> = editableSkills.value
+    ? listAssistantSkillsAdmin()
+    : getAssistantSkillCatalog();
+  await Promise.all([
+    run(skillsReq, (res) => {
+      const raw = (res as { data?: unknown } | null)?.data;
+      ovCounts.value.skills = editableSkills.value
+        ? Array.isArray(raw)
+          ? raw.length
+          : 0
+        : normalizeSkillCatalog(raw).length;
+    }),
+    run(getAssistantToolCatalog(), (res) => {
+      const data = (res as { data?: AssistantToolRow[] } | null)?.data;
+      ovCounts.value.tools = Array.isArray(data) ? data.length : 0;
+    }),
+    run(canConfig.value ? listAssistantMcpServers() : listAssistantMcpMembers(), (res) => {
+      const data = (res as { data?: unknown[] } | null)?.data;
+      ovCounts.value.mcp = Array.isArray(data) ? data.length : 0;
+    }),
+    run(listKbKnowledgeBases(), (res) => {
+      ovCounts.value.knowledge = Array.isArray(res) ? res.length : 0;
+    })
+  ]);
+  if (canAutomation.value) {
+    try {
+      const res = (await listAutomations()) as unknown as { data?: AutomationRow[] };
+      ovCounts.value.automation = res?.data?.length ?? 0;
+    } catch {
+      ovCounts.value.automation = null;
+      failed = true;
+    }
+  } else {
+    ovCounts.value.automation = 0;
+  }
+  ovFailed.value = failed;
+  ovLoading.value = false;
+}
 
 type SecKey = CapSection;
 const section = ref<SecKey>('skills');
@@ -738,6 +822,10 @@ onMounted(async () => {
   }
   // 开启引导要按 moduleStore.canEdit 决定是否给一键开启按钮（成员只给找管理员文案）
   if (!moduleStore.loaded) void moduleStore.fetch();
+  if (embedded.value) {
+    await loadOverviewCounts();
+    return;
+  }
   const first = normalizeSec(route.query.s);
   await loadCounts(!shouldPrefetchSkillCount(first ?? section.value, editableSkills.value));
   if (first) {
@@ -791,6 +879,59 @@ onMounted(async () => {
   font-size: 12px;
   color: var(--el-text-color-secondary);
   white-space: nowrap;
+}
+.caps-ov-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+}
+.caps-ov-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--dcs-radius-lg);
+  background: var(--el-bg-color);
+}
+.caps-ov-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.caps-ov-count {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1;
+}
+.caps-ov-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.caps-doc-fold {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: var(--dcs-radius-md);
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 18px;
+
+  b {
+    color: var(--el-text-color-primary);
+    font-weight: 600;
+  }
 }
 .caps-body {
   display: grid;

@@ -7,6 +7,7 @@ import lombok.Data;
 
 import java.io.Serial;
 import java.io.Serializable;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
@@ -36,8 +37,14 @@ public class Automation implements Serializable {
     /** 一句话任务（喂给模型的原文） */
     private String prompt;
 
-    /** DAILY / WEEKLY / BUILTIN */
+    /** DAILY / WEEKLY / BUILTIN；Q5（2026-12-27 对齐 ZCode）间隔类型 MINUTE / HOUR / DAY / WEEK / MONTH / YEAR */
     private String scheduleType;
+
+    /** Q5 间隔（1–200，仅间隔类型有值；每天 / 每周 / 内置为 null） */
+    private Integer scheduleInterval;
+
+    /** Q5 天 / 周 / 月 / 年的节奏锚点日（新建 = 当天；改了调度 = 改的那天；内置 / 每天 / 每周 / 分钟 / 小时为 null） */
+    private LocalDate scheduleAnchorDate;
 
     /** HH:mm（GMT+8 墙上时间） */
     private String scheduleTime;
