@@ -856,18 +856,78 @@ describe('队列六条（v3.18）', () => {
     expect(toasts.some((t) => t.includes('队列已清空'))).toBe(true);
   });
 
-  it('④✎ 撤回取回文本；「立即」= 抢占：从队列摘掉、停当前轮后马上发', async () => {
+  it('④✎ 编辑排队消息：目标原位冻结，原草稿暂存不入队；保存原位替换 / 取消恢复；「立即」= 抢占', async () => {
     const { a, toasts } = setup();
     a.state.gateDone = true;
     a.send('第一问');
     await Promise.resolve();
     a.send('q1');
     a.send('q2');
-    expect(a.queueEdit(0)).toBe('q1');
-    a.send('q1b');
-    a.queueGo(1); // sending 中：q1b 不排队，停当前轮后抢在前面发
+    expect(a.queueEdit(0, '原草稿')).toBe('q1');
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2']);
+    expect(a.state.queueEditing?.stashDraft).toBe('原草稿');
+    // 编辑态冻结：不能立即发 / 调序越过正在编辑的那条
+    a.queueGo(0);
+    a.queueMove(0, 1);
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2']);
+    // 取消：队列不变、恢复暂存草稿
+    expect(a.queueEditCancel()).toBe('原草稿');
+    expect(a.state.queueEditing).toBeNull();
+    // 再次编辑并原位提交：不落到队尾，恢复暂存草稿
+    a.queueEdit(1, '第二份草稿');
+    expect(a.queueEditSubmit('q2 改')).toBe('第二份草稿');
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2 改']);
+    expect(a.state.queueEditing).toBeNull();
+    // 调序上移 / 立即抢占
+    a.queueMove(1, -1);
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q2 改', 'q1']);
+    a.queueGo(1); // sending 中：q1 不排队，停当前轮后抢在前面发
     expect(toasts.some((t) => t.includes('已停当前回答'))).toBe(true);
-    expect(a.state.queue.map((q) => q.text)).toEqual(['q2']);
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q2 改']);
+  });
+
+  it('GLM54 P2：答完时队首正在编辑 → 自动续跑冻结；保存后自动续上队首，暂存草稿排回队尾', async () => {
+    const { a, toasts, setDraft } = setup();
+    a.state.gateDone = true;
+    a.send('第一问');
+    await Promise.resolve();
+    a.send('q1');
+    a.send('q2');
+    // 进入编辑：宿主把目标原文回填输入框
+    setDraft(a.queueEdit(0, '原草稿'));
+    liveHandlers!.onFinished?.(undefined);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    await new Promise((r) => setTimeout(r, 260));
+    // 队首正在编辑 → 冻结不续跑
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2']);
+    expect(a.state.sending).toBe(false);
+    // 保存并重发：原位替换，宿主回填暂存草稿；自动续跑队首（编辑正文不被当草稿再排一遍）
+    setDraft(a.queueEditSubmit('q1 改'));
+    await vi.waitFor(() => expect(a.state.sending).toBe(true));
+    expect(a.cur()!.question).toBe('q1 改');
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q2', '原草稿']);
+    expect(toasts.some((t) => t.includes('已自动排队，不会丢'))).toBe(true);
+  });
+
+  it('GLM54 P2：编辑中点取消 → 同样自动续跑队首，暂存草稿排回队尾', async () => {
+    const { a, setDraft } = setup();
+    a.state.gateDone = true;
+    a.send('第一问');
+    await Promise.resolve();
+    a.send('q1');
+    a.send('q2');
+    setDraft(a.queueEdit(0, '原草稿'));
+    liveHandlers!.onFinished?.(undefined);
+    finishTurn();
+    await vi.waitFor(() => expect(a.state.sending).toBe(false));
+    await new Promise((r) => setTimeout(r, 260));
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q1', 'q2']);
+    // 取消：队列不变，宿主回填暂存草稿 → 续跑队首 q1
+    setDraft(a.queueEditCancel());
+    await vi.waitFor(() => expect(a.state.sending).toBe(true));
+    expect(a.cur()!.question).toBe('q1');
+    expect(a.state.queue.map((q) => q.text)).toEqual(['q2', '原草稿']);
   });
 });
 
@@ -2355,8 +2415,8 @@ describe('过程行时间线（2026-12-20 拍板 Q1-1）：正文分段 textSegs
   });
 });
 
-describe('多审 P1-2：运行中 edit_file 长参数不被 400 字截断（文件名与行差可解析）', () => {
-  it('超过 400 字的 edit_file 入参流式到达后仍是完整 JSON；普通工具仍按 400 字封顶', async () => {
+describe('Q9-17：运行中长参数不再按 400 字截断（所有工具统一 64K 上限，运行中也能看完整参数）', () => {
+  it('超过 400 字的 edit_file 入参流式到达后仍是完整 JSON；普通工具 1000 字也保留（≤64K 封顶）', async () => {
     const { a } = setup();
     a.state.gateDone = true;
     a.send('改文件');
@@ -2381,7 +2441,69 @@ describe('多审 P1-2：运行中 edit_file 长参数不被 400 字截断（文�
     liveHandlers!.onToolStart?.('tc-query', 'query_my_todos');
     liveHandlers!.onToolArgs?.('tc-query', 'x'.repeat(1000));
     const q = turn.steps.find((s) => s.id === 'tc-query')!;
-    expect(q.argsText.length).toBeLessThanOrEqual(400);
+    expect(q.argsText.length).toBe(1000);
+    // 超 64K 才封顶
+    liveHandlers!.onToolStart?.('tc-huge', 'execute');
+    liveHandlers!.onToolArgs?.('tc-huge', 'y'.repeat(70_000));
+    const huge = turn.steps.find((s) => s.id === 'tc-huge')!;
+    expect(huge.argsText.length).toBe(64_000);
+  });
+});
+
+describe('Q9-03 / Q9-19 / Q9-22：tool_denied 独立状态、历史时间与模型、确认补跑轮标记', () => {
+  it('tool_denied 把对应步骤标 denied（不是 err），找不到步骤也补一条 denied', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('写文件');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onToolStart?.('tc-deny', 'write_file');
+    liveHandlers!.onToolArgs?.('tc-deny', '{"path":"a.md"}');
+    liveHandlers!.onCustom?.('tool_denied', { toolCallId: 'tc-deny', toolName: 'write_file', message: '计划阶段不执行写操作' });
+    const ds = turn.steps.find((s) => s.id === 'tc-deny')!;
+    expect(ds.status).toBe('denied');
+    expect(ds.resultFull).toBe('计划阶段不执行写操作');
+    liveHandlers!.onCustom?.('tool_denied', { toolCallId: 'tc-missing', toolName: 'execute', message: '被拒' });
+    const added = turn.steps.find((s) => s.id === 'tc-missing')!;
+    expect(added.status).toBe('denied');
+    expect(added.resultFull).toBe('被拒');
+  });
+
+  it('点停止后残留 run 步骤标 stopped（不冒充运行中/完成）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('跑命令');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onToolStart?.('tc-run', 'execute');
+    liveHandlers!.onToolArgs?.('tc-run', '{"command":"node long.cjs"}');
+    expect(turn.steps[0].status).toBe('run');
+    a.stop();
+    stopTurn();
+    await vi.waitFor(() => expect(turn.phase).toBe('stopped'));
+    expect(turn.steps[0].status).toBe('stopped');
+  });
+
+  it('历史重建：startedAt 取消息 createTime（缺失为 0 不伪造），模型从 assistant 行回填', async () => {
+    const { a } = setup();
+    const created = '2026-12-26 09:05:00';
+    a.rebuildFromHistory(
+      [
+        { role: 'user', content: '昨天的问题', createTime: created },
+        { role: 'assistant', content: '昨天的回答', createTime: created, model: 'model-a' },
+        { role: 'user', content: '今天的问题', createTime: '2026-12-27 10:00:00' },
+        { role: 'assistant', content: '今天的回答', createTime: '2026-12-27 10:00:01', model: 'model-b' }
+      ],
+      'thread-history-1'
+    );
+    expect(a.state.turns).toHaveLength(2);
+    expect(a.state.turns[0].startedAt).toBe(new Date(2026, 11, 26, 9, 5, 0).getTime());
+    expect(a.state.turns[0].model).toBe('model-a');
+    expect(a.state.turns[1].startedAt).toBe(new Date(2026, 11, 27, 10, 0, 0).getTime());
+    expect(a.state.turns[1].model).toBe('model-b');
+    // 没有 createTime 的历史行不伪造当前时刻
+    a.rebuildFromHistory([{ role: 'user', content: '无时间' }, { role: 'assistant', content: '答' }], 'thread-history-2');
+    expect(a.state.turns[0].startedAt).toBe(0);
   });
 });
 

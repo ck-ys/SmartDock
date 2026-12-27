@@ -1,132 +1,109 @@
 /**
- * 平台转向 Q6（默认装「所见即能用」）· 自动化模板纯函数 + 接线守卫。
+ * 自动化模板 + 内置卡文案 + 接线守卫（Q5 · 2026-12-27 智能体工作台对齐 ZCode）。
  *
- * 模板由后端 GET /assistant/automations/templates 下发，带 available/disabledReason/requiredModules；
- * 页面不再拿静态目录当唯一权威，读取失败或旧后端时回退静态目录并标为可用（不把整页留空）。
+ * 口径：
+ * - 内置卡与 4 个模板换成平台通用（每日工作摘要 / 写周报 / 文档同步 / 每周回顾），不依赖任务 demo，
+ *   标题 / 说明 / 提示词不得出现任务 demo 词；
+ * - 副标题只渲染一处（header 下），tabs 下的重复提示行撤掉；
+ * - 后端 GET /assistant/automations/templates（AutomationTemplateCatalog）已同步为平台通用四项，
+ *   与静态目录逐字一致；本批页面直接使用静态通用目录。
  */
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_UNAVAILABLE_REASON } from '../availability';
-import { AUTOMATION_TEMPLATES, normalizeAutomationTemplates, templateByKey } from './templates';
+import { AUTOMATION_TEMPLATES, templateByKey } from './templates';
+import { BUILTIN_DESC, BUILTIN_TITLE, automationDesc, automationTitle } from './automationCopy';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => fs.readFileSync(path.join(HERE, rel), 'utf8');
 
-describe('自动化模板归一化与旧接口兜底', () => {
-  it('后端模板保留 available / disabledReason / requiredModules / weekdays', () => {
-    const rows = normalizeAutomationTemplates([
-      {
-        key: 'weekly',
-        title: '写周报',
-        desc: 'd',
-        prompt: 'p',
-        scheduleType: 'WEEKLY',
-        scheduleTime: '17:00',
-        weekdays: [5],
-        requiredModules: ['mission'],
-        available: false,
-        disabledReason: '需开启任务模块（含画像）'
-      }
-    ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      key: 'weekly',
-      scheduleType: 'WEEKLY',
-      weekdays: [5],
-      requiredModules: ['mission'],
-      available: false,
-      disabledReason: '需开启任务模块（含画像）'
-    });
+/** 任务 demo 词：模板与内置卡文案里一个都不能出现 */
+const DEMO_WORDS = /未交任务|任务发布人|查逾期|逾期|任务/;
+
+describe('自动化模板（Q5）：平台通用四项、不依赖任务 demo', () => {
+  it('四个模板为 写周报 / 每日工作摘要 / 文档同步 / 每周回顾', () => {
+    expect(AUTOMATION_TEMPLATES.map((t) => t.key)).toEqual(['weekly', 'digest', 'docsync', 'review']);
+    expect(AUTOMATION_TEMPLATES.map((t) => t.title)).toEqual(['写周报', '每日工作摘要', '文档同步', '每周回顾']);
   });
 
-  it('旧后端缺 available 按可用处理；标灰但缺原因给默认原因', () => {
-    const oldRows = normalizeAutomationTemplates([
-      {
-        key: 'overdue',
-        title: '查逾期',
-        desc: 'd',
-        prompt: 'p',
-        scheduleType: 'DAILY',
-        scheduleTime: '09:00',
-        weekdays: []
-      }
-    ] as unknown);
-    expect(oldRows[0]).toMatchObject({ available: true, disabledReason: '', requiredModules: [] });
-
-    const noReason = normalizeAutomationTemplates([
-      {
-        key: 'digest',
-        title: '每日摘要',
-        desc: 'd',
-        prompt: 'p',
-        scheduleType: 'DAILY',
-        scheduleTime: '08:00',
-        weekdays: [],
-        available: false
-      }
-    ] as unknown);
-    expect(noReason[0].disabledReason).toBe(DEFAULT_UNAVAILABLE_REASON);
-  });
-
-  it('接口非数组 / 空列表 / 全坏行时回退静态 AUTOMATION_TEMPLATES，且全部标为可用', () => {
-    for (const raw of [null, undefined, {}, [], [{ nope: 1 }]]) {
-      const rows = normalizeAutomationTemplates(raw);
-      expect(rows.map((r) => r.key)).toEqual(AUTOMATION_TEMPLATES.map((r) => r.key));
-      expect(rows.every((r) => r.available === true && r.disabledReason === '')).toBe(true);
+  it('标题 / 说明 / 提示词都不含任务 demo 词', () => {
+    for (const t of AUTOMATION_TEMPLATES) {
+      expect(`${t.title}\n${t.desc}\n${t.prompt}`, `模板 ${t.key} 仍有任务 demo 词`).not.toMatch(DEMO_WORDS);
     }
-    expect(templateByKey('weekly')).toMatchObject({ key: 'weekly', available: true });
+  });
+
+  it('排程口径：写周报周五 17:00 / 每日工作摘要每天 08:00 / 文档同步周一 09:00 / 每周回顾周五 18:00', () => {
+    expect(templateByKey('weekly')).toMatchObject({ scheduleType: 'WEEKLY', scheduleTime: '17:00', weekdays: [5] });
+    expect(templateByKey('digest')).toMatchObject({ scheduleType: 'DAILY', scheduleTime: '08:00', weekdays: [] });
+    expect(templateByKey('docsync')).toMatchObject({ scheduleType: 'WEEKLY', scheduleTime: '09:00', weekdays: [1] });
+    expect(templateByKey('review')).toMatchObject({ scheduleType: 'WEEKLY', scheduleTime: '18:00', weekdays: [5] });
+    expect(templateByKey('overdue')).toBeNull();
     expect(templateByKey('nope')).toBeNull();
-    expect(templateByKey('weekly', normalizeAutomationTemplates([])).available).toBe(true);
+    expect(templateByKey('weekly', AUTOMATION_TEMPLATES)?.title).toBe('写周报');
   });
 });
 
-describe('自动化模板接线：新接口为权威、失败回退静态、不可用不跳编辑', () => {
-  const api = fs.readFileSync(path.resolve(HERE, '../../../../api/smartdock/assistant/automation.ts'), 'utf8');
+describe('内置卡文案（Q5）：每日工作摘要、平台通用', () => {
+  it('内置标题与说明不含任务 demo 词，且保留「只能开关，不能改提示词」说明', () => {
+    expect(BUILTIN_TITLE).toBe('每日工作摘要');
+    expect(BUILTIN_TITLE).not.toMatch(DEMO_WORDS);
+    expect(BUILTIN_DESC).not.toMatch(DEMO_WORDS);
+    expect(BUILTIN_DESC).toContain('只能开关，不能改提示词');
+    expect(BUILTIN_DESC).toContain('每天 08:00');
+  });
+
+  it('内置行用通用文案；自建行照旧用接口返回的标题与提示词', () => {
+    expect(automationTitle({ builtin: '1', title: '旧版摘要' })).toBe(BUILTIN_TITLE);
+    expect(automationDesc({ builtin: '1', prompt: '旧版提示词' })).toBe(BUILTIN_DESC);
+    expect(automationTitle({ builtin: '0', title: '自建巡检' })).toBe('自建巡检');
+    expect(automationDesc({ builtin: '0', prompt: '汇总本周进展' })).toBe('汇总本周进展');
+  });
+});
+
+describe('页面接线守卫（Q5）', () => {
   const page = read('./index.vue');
   const edit = read('./edit.vue');
+  const templateSource = read('./templates.ts');
 
-  it('API 新增 GET /assistant/automations/templates 与 camelCase 字段', () => {
-    expect(api).toContain('listAutomationTemplates');
-    expect(api).toContain('`${BASE}/templates`');
-    expect(api).toMatch(/available\?: boolean/);
-    expect(api).toMatch(/disabledReason\?: string/);
-    expect(api).toMatch(/requiredModules\?: string\[\]/);
-    expect(api).toMatch(/scheduleType: 'DAILY' \| 'WEEKLY'/);
-    expect(api).toMatch(/scheduleTime: string/);
-    expect(api).toContain('weekdays: number[]');
+  it('列表页副标题只渲染一处（header），tabs 下的重复提示行已移除', () => {
+    const subtitle = '按计划跑一段只读查询，结果进通知和会话';
+    expect(page.split(subtitle).length - 1).toBe(1);
+    expect(page).not.toContain('到点跑一轮，结果进通知和会话');
+    expect(page).not.toContain('class="tip-line"');
   });
 
-  it('列表页从新接口拉模板，失败或旧后端回退静态并标可用', () => {
-    expect(page).toContain('listAutomationTemplates()');
-    expect(page).toContain('normalizeAutomationTemplates(');
-    expect(page).toContain('AUTOMATION_TEMPLATES');
-    expect(page).toContain('templatesFromFallback');
-    expect(page).not.toContain('const templates = AUTOMATION_TEMPLATES;');
+  it('列表页内置卡标题与说明走 automationCopy，不写死旧 demo 文案', () => {
+    expect(page).toContain("import { automationDesc, automationTitle } from './automationCopy'");
+    expect(page).toContain('titleOf(row)');
+    expect(page).toContain('automationDesc(');
+    expect(page).not.toContain('每日未交摘要');
+    expect(page).not.toContain('未交任务');
+    expect(page).not.toContain('任务发布人');
   });
 
-  it('不可用模板仍显示标灰与原因，点击不跳编辑页', () => {
-    expect(page).toContain("'is-unavailable': !t.available");
-    expect(page).toContain('t.disabledReason');
-    expect(page).toContain('if (!t.available)');
-    expect(page).toContain('ElMessage.warning(');
-    expect(page).toContain('@click="goTemplate(t)"');
-    expect(page).not.toContain('@click="goTemplate(t.key)"');
+  it('列表页模板区直接用平台通用静态目录（不再被旧 /templates 的任务 demo 模板覆盖）', () => {
+    expect(page).toContain("import { AUTOMATION_TEMPLATES");
+    expect(page).not.toContain('listAutomationTemplates');
+    expect(page).not.toContain('normalizeAutomationTemplates');
+    expect(page).toContain('v-for="t in templates"');
+    expect(page).toContain("weekly: 'file'");
+    expect(page).toContain("digest: 'clipboard'");
+    expect(page).toContain("docsync: 'repeat'");
+    expect(page).toContain("review: 'history'");
   });
 
-  it('模板区顶部挂开启引导，开启后重读模板；模块变化时也重读', () => {
-    expect(page).toContain('<ModuleEnableGuide');
-    expect(page).toContain(':count="unavailableTemplateCount"');
-    expect(page).toContain('@enabled="onTemplatesEnabled"');
-    expect(page).toMatch(/async function onTemplatesEnabled\(\)\s*\{[\s\S]{0,80}await loadTemplates\(\)/);
-    expect(page).toMatch(/useOnModuleChange\(\(\) => \{[\s\S]{0,200}loadTemplates\(\)/);
+  it('新建页模板预填也走静态通用目录，且不再请求旧模板接口', () => {
+    expect(edit).toContain('templateByKey(key, AUTOMATION_TEMPLATES)');
+    expect(edit).not.toContain('listAutomationTemplates');
+    expect(edit).not.toContain('normalizeAutomationTemplates');
   });
 
-  it('新建页预填也读后端模板（旧后端回退静态），不可用模板不预填并回列表', () => {
-    expect(edit).toContain('listAutomationTemplates()');
-    expect(edit).toContain('normalizeAutomationTemplates(');
-    expect(edit).toContain('if (!tpl.available)');
-    expect(edit).toContain('goList()');
+  it('模板定义与页面源码里不落旧 demo 句（防回潮）', () => {
+    for (const old of ['把还没交任务的人汇总', '推给任务发布人', '查逾期', '汇总本周任务完成与延期', '列出过了截止时间还没完成的任务']) {
+      expect(templateSource).not.toContain(old);
+      expect(page).not.toContain(old);
+      expect(edit).not.toContain(old);
+    }
   });
 });

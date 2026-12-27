@@ -227,10 +227,12 @@ class AssistantAutomationLifecycleUnitTest {
     }
 
     @Test
-    void 列表模板_未开模块给不可用原因() {
-        when(moduleGuard.closedModules(TENANT)).thenReturn(Set.of("mission"));
-        var list = svc().listTemplates(TENANT);
-        assertThat(list).isNotEmpty();
-        assertThat(list).anySatisfy(t -> assertThat(t.isAvailable()).isFalse());
+    void 列表模板_平台通用四项不依赖模块_全部可用() {
+        var list = svc().listTemplates();
+        assertThat(list).extracting(t -> t.getKey()).containsExactly("weekly", "digest", "docsync", "review");
+        assertThat(list).allSatisfy(t -> {
+            assertThat(t.isAvailable()).isTrue();
+            assertThat(t.getDisabledReason()).isEmpty();
+        });
     }
 }

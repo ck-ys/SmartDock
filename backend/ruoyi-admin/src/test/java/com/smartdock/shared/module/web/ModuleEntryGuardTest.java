@@ -70,8 +70,9 @@ class ModuleEntryGuardTest {
 
     // ---------------------------------------------------------------- 三类名单
 
-    /** 已接闸：17 条（@ModuleEntry(key) + 方法体真调 ModuleGate）——B1 接的 11 条画像 / 分析 / 任务摘要 /
-     *  风控事件入口，加 B3 接的 6 条计费入口（主审合并时从待接闸名单挪过来）。 */
+    /** 已接闸：16 条（@ModuleEntry(key) + 方法体真调 ModuleGate）——B1 接的 10 条画像 / 分析 /
+     *  风控事件入口，加 B3 接的 6 条计费入口（主审合并时从待接闸名单挪过来）。
+     *  Q5（2026-12-27）：每日摘要改平台通用后移出本名单、进核心白名单。 */
     private static final Set<String> GATED_ENTRIES = Set.of(
         "com.smartdock.analytics.config.AnalyticsDailyBackfillJob#backfillRecentDays",
         "com.smartdock.analytics.engine.AnalyticsRollupTrigger#onEvent",
@@ -83,7 +84,6 @@ class ModuleEntryGuardTest {
         "com.smartdock.profile.engine.ProfileRecalcTrigger#onEvent",
         "com.smartdock.profile.monitor.ProfileSelfMonitorListener#onLogin",
         "com.smartdock.risk.service.RiskEventCollector#record",
-        "com.smartdock.assistant.service.AssistantDailyDigestJob#push",
         "com.smartdock.service.support.CreditAlertScheduler#scanCreditState",
         "com.smartdock.service.support.CreditAlertScheduler#catchUpOnStartup",
         "com.smartdock.service.support.WalletAlertScheduler#scanLowBalance",
@@ -200,7 +200,9 @@ class ModuleEntryGuardTest {
         // 预置专家启动补种（专家模式一期）：助手专家域的幂等种子，不属于五个业务模块
         "com.smartdock.assistant.config.AssistantExpertSeedRunner#<runner>",
         // 专家团终态收割与汇总（专家团第三期）：助手主链装配，不属于五个业务模块
-        "com.smartdock.assistant.service.ExpertTeamRunWatcher#start");
+        "com.smartdock.assistant.service.ExpertTeamRunWatcher#start",
+        // 每日工作摘要（Q5 · 2026-12-27）：助手平台能力（助手使用 + 自动化运行），不依赖任务 demo 模块
+        "com.smartdock.assistant.service.AssistantDailyDigestJob#push");
 
     // ---------------------------------------------------------------- 断言
 
@@ -222,11 +224,11 @@ class ModuleEntryGuardTest {
         assertTrue(problems.isEmpty(),
             "这些后台入口没有登记（或登记方式不对）——要么补 @ModuleEntry + ModuleGate，要么进核心白名单，"
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
-        assertEquals(17, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
+        assertEquals(16, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(49, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(50, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(17 + 1 + 49, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(16 + 1 + 50, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test
@@ -247,7 +249,7 @@ class ModuleEntryGuardTest {
         assertTrue(disjoint(gated, CORE_ENTRIES), "已接闸与核心白名单重叠：" + overlap(gated, CORE_ENTRIES));
         assertTrue(disjoint(gated, PENDING_ENTRIES), "已接闸与待接闸重叠：" + overlap(gated, PENDING_ENTRIES));
         assertTrue(disjoint(CORE_ENTRIES, PENDING_ENTRIES), "核心白名单与待接闸重叠：" + overlap(CORE_ENTRIES, PENDING_ENTRIES));
-        assertEquals(GATED_ENTRIES, gated, "扫描出的已接闸入口与本单登记的 11 条不一致");
+        assertEquals(GATED_ENTRIES, gated, "扫描出的已接闸入口与本单登记的 16 条不一致");
         assertEquals(CORE_ENTRIES, core, "扫描出的核心入口与白名单不一致");
         assertEquals(PENDING_ENTRIES, pending, "扫描出的待接闸入口与名单不一致");
     }

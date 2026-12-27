@@ -12,6 +12,8 @@ export const MODULES_PATH = '/agent/modules';
 export const MARKET_PATH = '/agent/market';
 /** 待审收件箱（文件安全模块关着也保留的最小页，F4）；入口已不在左栏，路由保留可深链 */
 export const INBOX_PATH = '/agent/review-inbox';
+/** Q6 会话管理（2026-12-27）：归档管理页 */
+export const ARCHIVE_PATH = '/agent/archive';
 
 export interface AgentNavRow {
   key: string;
@@ -50,6 +52,11 @@ export function canSeeInbox(permissions: readonly string[]): boolean {
   return permissions.includes('*:*:*') || permissions.includes('smartdock:fileReview:list');
 }
 
+/** Q10-09：手机档（≤992 左栏抽屉）收起管理导航（专家 / 自动化 / 能力中心 / 扩展市场），把抽屉让给任务列表 */
+export function shouldHideAgentNav(isMobile: boolean): boolean {
+  return Boolean(isMobile);
+}
+
 /** 工作台自己的地址（子路由 + 顶层设置页），不用问菜单权限 */
 export function isAgentNavTarget(to: string): boolean {
   return to === '/agent' || to.startsWith('/agent/');
@@ -65,7 +72,7 @@ export function buildAgentNav(input: AgentNavInput): AgentNavGroups {
       label: '专家',
       icon: 'user',
       to: EXPERTS_PATH,
-      title: '同租户可用的专家'
+      title: '可用的专家'
     });
   }
   if (can('smartdock:assistant:automation')) {
@@ -113,6 +120,7 @@ export function agentSubviewLabel(path: string): string {
   if (path.startsWith(MODULES_PATH)) return '业务模块';
   if (path.startsWith(MARKET_PATH)) return '扩展市场';
   if (path.startsWith(INBOX_PATH)) return '待审文件';
+  if (path.startsWith(ARCHIVE_PATH)) return '归档管理';
   return '';
 }
 

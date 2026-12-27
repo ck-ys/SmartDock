@@ -121,35 +121,37 @@ class ConversationListFolderTest {
         folder.setUserId(MEMBER);
         when(folderService.requireOwned(TA, MEMBER, FOLDER_ID)).thenReturn(folder);
         List<AssistantConversation> rows = List.of(row("th-1"), row("th-2"));
-        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", FOLDER_ID)).thenReturn(rows);
-        when(query.countConversations(TA, MEMBER, "ACTIVE", FOLDER_ID)).thenReturn(7L);
+        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", FOLDER_ID, null, null)).thenReturn(rows);
+        when(query.countConversations(TA, MEMBER, "ACTIVE", FOLDER_ID, null)).thenReturn(7L);
 
-        var data = controller.conversations(1, 20, null, FOLDER_ID);
+        var data = controller.conversations(1, 20, null, FOLDER_ID, null, null);
 
         assertThat(data.getRows()).isSameAs(rows);
         assertThat(data.getTotal()).isEqualTo(7L);
         InOrder order = inOrder(folderService, query);
         order.verify(folderService).requireOwned(TA, MEMBER, FOLDER_ID);
-        order.verify(query).listConversations(TA, MEMBER, 20, 0, "ACTIVE", FOLDER_ID);
+        order.verify(query).listConversations(TA, MEMBER, 20, 0, "ACTIVE", FOLDER_ID, null, null);
         verify(query).markRunState(rows, TA, MEMBER);
+        verify(query).markUnread(rows, TA, MEMBER);
         verify(query, never()).markRunning(any(), anyString(), anyLong());
         verify(query, never()).markLastRunStatus(any(), anyString(), anyLong());
-        verify(query).countConversations(TA, MEMBER, "ACTIVE", FOLDER_ID);
+        verify(query).countConversations(TA, MEMBER, "ACTIVE", FOLDER_ID, null);
         verify(folderService, never()).requireOwned(anyString(), anyLong(), eq(0L));
     }
 
     @Test
     void folderId为空_不校验项目_列表计数带null_仍只调markRunState() {
         List<AssistantConversation> rows = List.of(row("th-1"));
-        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", null)).thenReturn(rows);
-        when(query.countConversations(TA, MEMBER, "ACTIVE", null)).thenReturn(1L);
+        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", null, null, null)).thenReturn(rows);
+        when(query.countConversations(TA, MEMBER, "ACTIVE", null, null)).thenReturn(1L);
 
-        var data = controller.conversations(1, 20, null, null);
+        var data = controller.conversations(1, 20, null, null, null, null);
 
         assertThat(data.getRows()).isSameAs(rows);
         assertThat(data.getTotal()).isEqualTo(1L);
         verifyNoInteractions(folderService);
         verify(query).markRunState(rows, TA, MEMBER);
+        verify(query).markUnread(rows, TA, MEMBER);
         verify(query, never()).markRunning(any(), anyString(), anyLong());
         verify(query, never()).markLastRunStatus(any(), anyString(), anyLong());
     }
@@ -158,7 +160,7 @@ class ConversationListFolderTest {
     void folderId非法400或不存在404_任何查询都不发生() {
         when(folderService.requireOwned(TA, MEMBER, 0L))
             .thenThrow(new ServiceException("项目编号不正确", 400));
-        assertThatThrownBy(() -> controller.conversations(1, 20, null, 0L))
+        assertThatThrownBy(() -> controller.conversations(1, 20, null, 0L, null, null))
             .isInstanceOf(ServiceException.class)
             .satisfies(e -> {
                 assertThat(((ServiceException) e).getCode()).isEqualTo(400);
@@ -167,7 +169,7 @@ class ConversationListFolderTest {
 
         when(folderService.requireOwned(TA, MEMBER, 999L))
             .thenThrow(new ServiceException("项目不存在或无权访问", 404));
-        assertThatThrownBy(() -> controller.conversations(1, 20, null, 999L))
+        assertThatThrownBy(() -> controller.conversations(1, 20, null, 999L, null, null))
             .isInstanceOf(ServiceException.class)
             .satisfies(e -> {
                 assertThat(((ServiceException) e).getCode()).isEqualTo(404);
@@ -177,41 +179,78 @@ class ConversationListFolderTest {
     }
 
     @Test
+    void 极大pageNum夹到上界_列表与消息offset不溢出() {
+        when(query.listConversations(TA, MEMBER, 20, 1_999_980, "ACTIVE", null, null, null))
+            .thenReturn(List.of());
+        when(query.countConversations(TA, MEMBER, "ACTIVE", null, null)).thenReturn(0L);
+
+        var data = controller.conversations(Integer.MAX_VALUE, 20, null, null, null, null);
+
+        assertThat(data.getRows()).isEmpty();
+        verify(query).listConversations(TA, MEMBER, 20, 1_999_980, "ACTIVE", null, null, null);
+
+        when(query.listMessages(TA, MEMBER, 55L, 50, 4_999_950)).thenReturn(List.of());
+        var msgs = controller.messages(55L, 50, Integer.MAX_VALUE, false, null);
+
+        assertThat(msgs.getData()).isEmpty();
+        verify(query).listMessages(TA, MEMBER, 55L, 50, 4_999_950);
+    }
+
+    @Test
     void 分页与状态夹紧仍生效_folderId原样下传() {
         AssistantFolder folder = new AssistantFolder();
         when(folderService.requireOwned(TA, MEMBER, FOLDER_ID)).thenReturn(folder);
         List<AssistantConversation> rows = List.of(row("th-archived"));
-        when(query.listConversations(TA, MEMBER, 100, 200, "ARCHIVED", FOLDER_ID)).thenReturn(rows);
-        when(query.countConversations(TA, MEMBER, "ARCHIVED", FOLDER_ID)).thenReturn(3L);
+        when(query.listConversations(TA, MEMBER, 100, 200, "ARCHIVED", FOLDER_ID, null, null)).thenReturn(rows);
+        when(query.countConversations(TA, MEMBER, "ARCHIVED", FOLDER_ID, null)).thenReturn(3L);
 
-        var data = controller.conversations(3, 500, "archived", FOLDER_ID);
+        var data = controller.conversations(3, 500, "archived", FOLDER_ID, null, null);
 
         assertThat(data.getRows()).hasSize(1).containsExactly(rows.get(0));
         assertThat(data.getRows().get(0).getThreadId()).isEqualTo("th-archived");
         assertThat(data.getTotal()).isEqualTo(3L);
         verify(query).markRunState(rows, TA, MEMBER);
-        verify(query).listConversations(TA, MEMBER, 100, 200, "ARCHIVED", FOLDER_ID);
-        verify(query).countConversations(TA, MEMBER, "ARCHIVED", FOLDER_ID);
+        verify(query).markUnread(rows, TA, MEMBER);
+        verify(query).listConversations(TA, MEMBER, 100, 200, "ARCHIVED", FOLDER_ID, null, null);
+        verify(query).countConversations(TA, MEMBER, "ARCHIVED", FOLDER_ID, null);
+    }
+
+    @Test
+    void keyword与sort原样下传列表与计数_并触发unread回填() {
+        List<AssistantConversation> rows = List.of(row("th-kw"));
+        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", null, "abc", "createAsc")).thenReturn(rows);
+        when(query.countConversations(TA, MEMBER, "ACTIVE", null, "abc")).thenReturn(1L);
+
+        var data = controller.conversations(1, 20, null, null, "abc", "createAsc");
+
+        assertThat(data.getRows()).containsExactly(rows.get(0));
+        assertThat(data.getTotal()).isEqualTo(1L);
+        verify(query).listConversations(TA, MEMBER, 20, 0, "ACTIVE", null, "abc", "createAsc");
+        verify(query).markRunState(rows, TA, MEMBER);
+        verify(query).markUnread(rows, TA, MEMBER);
+        verify(query).countConversations(TA, MEMBER, "ACTIVE", null, "abc");
+        verifyNoMoreInteractions(query);
     }
 
     @Test
     void 三种作用域带folderId_归属校验与列表查询始终用当前登录成员() {
         when(folderService.requireOwned(TA, MEMBER, FOLDER_ID)).thenReturn(new AssistantFolder());
         List<AssistantConversation> rows = List.of(row("th-scope"));
-        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", FOLDER_ID)).thenReturn(rows);
-        when(query.countConversations(TA, MEMBER, "ACTIVE", FOLDER_ID)).thenReturn(1L);
+        when(query.listConversations(TA, MEMBER, 20, 0, "ACTIVE", FOLDER_ID, null, null)).thenReturn(rows);
+        when(query.countConversations(TA, MEMBER, "ACTIVE", FOLDER_ID, null)).thenReturn(1L);
 
         for (String scope : new String[]{"personal", "company", "tenant"}) {
             headers(scope, TA);
-            var data = controller.conversations(1, 20, null, FOLDER_ID);
+            var data = controller.conversations(1, 20, null, FOLDER_ID, null, null);
             assertThat(data.getRows()).as("作用域=" + scope + " 时项目任务列表必须返回当前成员可见的行")
                 .hasSize(1).containsExactly(rows.get(0));
             assertThat(data.getTotal()).isEqualTo(1L);
         }
         verify(folderService, times(3)).requireOwned(TA, MEMBER, FOLDER_ID);
-        verify(query, times(3)).listConversations(TA, MEMBER, 20, 0, "ACTIVE", FOLDER_ID);
+        verify(query, times(3)).listConversations(TA, MEMBER, 20, 0, "ACTIVE", FOLDER_ID, null, null);
         verify(query, times(3)).markRunState(rows, TA, MEMBER);
-        verify(query, times(3)).countConversations(TA, MEMBER, "ACTIVE", FOLDER_ID);
+        verify(query, times(3)).markUnread(rows, TA, MEMBER);
+        verify(query, times(3)).countConversations(TA, MEMBER, "ACTIVE", FOLDER_ID, null);
         verifyNoMoreInteractions(query);
     }
 }

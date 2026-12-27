@@ -20,7 +20,7 @@ public interface TenantConfigGateway {
     /** 日预算（对应 EffectiveConfig.dailyBudgetAmount） */
     BigDecimal dailyBudget(String tenantId);
 
-    /** 内置「每日未交摘要」开关（租户配置 digest_enabled = "1"） */
+    /** 内置「每日工作摘要」开关（租户配置 digest_enabled = "1"；Q5 起为平台通用摘要） */
     boolean digestEnabled(String tenantId);
 
     /** 打开了摘要开关的租户 ID 清单（08:00 job 扫描用） */

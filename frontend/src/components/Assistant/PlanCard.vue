@@ -1,6 +1,31 @@
 <template>
-  <CardShell>
-    <div class="pcard">
+  <CardShell
+    :class="{ 'pcard-clickable': clickable }"
+    :role="clickable ? 'button' : undefined"
+    :tabindex="clickable ? 0 : undefined"
+    :aria-label="clickable ? '查看计划详情' : undefined"
+    @click="onCardClick"
+    @keydown.enter.prevent="onCardClick"
+    @keydown.space.prevent="onCardClick"
+  >
+    <div v-if="full" class="pcard pcard-full">
+      <div class="phead">
+        <div class="pt card-title">{{ plan.title ?? `这个任务我打算分 ${plan.steps.length} 步做` }}</div>
+        <span v-if="badge" class="pbadge card-badge" :class="statusKey">{{ badge }}</span>
+      </div>
+      <ol class="pfull-steps">
+        <li v-for="(s, i) in plan.steps" :key="i" class="pstep-full" :class="s.state">
+          <span class="pstep-idx">{{ i + 1 }}</span>
+          <span class="pstep-label">{{ s.label }}</span>
+          <span class="pstep-state">{{ stepStateLabel(s.state) }}</span>
+        </li>
+      </ol>
+      <div v-if="plan.steps.length === 0" class="pfull-empty">暂无步骤</div>
+      <div class="pfoot" :class="statusKey">
+        <span>{{ footerText }}</span>
+      </div>
+    </div>
+    <div v-else class="pcard">
       <div class="phead">
         <div class="pt card-title">{{ plan.title ?? `这个任务我打算分 ${plan.steps.length} 步做` }}</div>
         <span v-if="badge" class="pbadge card-badge" :class="statusKey">{{ badge }}</span>
@@ -29,6 +54,7 @@
 import IconSpan from './IconSpan.vue';
 import CardShell from './CardShell.vue';
 import { emoToSvgHtml } from './icons';
+import { requestPlanDetailOpen } from './planDirectory';
 
 const props = defineProps<{
   plan: {
@@ -37,7 +63,30 @@ const props = defineProps<{
     steps: Array<{ label: string; state: 'pending' | 'run' | 'done' | 'edit' }>;
     status?: 'pending' | 'confirmed' | 'cancelled' | 'adjusted' | 'expired';
   };
+  /** Q10-11：右栏计划完整详情模式（完整列出全部步骤与中文状态，不重复作为「点击打开详情」入口） */
+  full?: boolean;
 }>();
+
+/** 完整详情模式下的步骤状态文字（不只靠颜色区分） */
+function stepStateLabel(state: string): string {
+  return (
+    {
+      pending: '待执行',
+      run: '进行中',
+      done: '已完成',
+      edit: '修改中'
+    } as Record<string, string>
+  )[state] ?? '待执行';
+}
+
+/** DSFlash D-16：只有紧凑态且带 planId 的正式计划才挂按钮语义（无 planId 的旧卡点击是死按钮） */
+const clickable = computed(() => !props.full && !!String(props.plan?.planId || '').trim());
+
+/** 消息流只读卡点击 → 通知 Workspace 打开右栏计划详情页签（仅带 planId 的正式计划） */
+function onCardClick(): void {
+  if (!clickable.value) return;
+  requestPlanDetailOpen(String(props.plan?.planId || ''));
+}
 
 const QN = '①②③④⑤⑥⑦⑧';
 // 编辑态前缀 ✏️=U+270F（EMO2IC→pencil；此前 ✎ U+270E 无映射，Q2 口径统一原型）
@@ -161,6 +210,72 @@ const footerText = computed(() => {
   &.adjusted {
     color: var(--el-color-primary);
   }
+}
+.pcard-clickable {
+  cursor: pointer;
+}
+.pcard-clickable:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+  border-radius: var(--dcs-radius-lg);
+}
+.pfull-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pstep-full {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--el-bg-color);
+  color: var(--dcs-text-regular);
+  font-size: var(--dcs-font-base);
+}
+.pstep-full.done {
+  border-color: var(--dcs-color-success);
+  color: var(--dcs-color-success);
+}
+.pstep-full.run {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+}
+.pstep-full.edit {
+  border-style: dashed;
+  border-color: var(--dcs-color-warning);
+}
+.pstep-idx {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--dcs-bg-fill-light);
+  font-size: var(--dcs-font-sm);
+  font-weight: 600;
+}
+.pstep-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pstep-state {
+  flex: none;
+  font-size: var(--dcs-font-sm);
+  color: var(--dcs-text-secondary);
+}
+.pfull-empty {
+  padding: 8px 0;
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-sm);
 }
 @keyframes dcs-ppp {
   50% {

@@ -66,10 +66,6 @@
             <b>{{ expertCapabilityText(detail) }}</b>
             <span>能力</span>
           </div>
-          <div class="exd-fact">
-            <b>同租户</b>
-            <span>可见范围</span>
-          </div>
         </div>
 
         <section class="exd-prompts" aria-label="专家帮你做">
@@ -101,8 +97,8 @@
  * 专家详情弹窗（2026-12-22 工单 D）：
  * 头部：头像 + 名称 + 分类 + 「召唤 / 使用」；管理员对已共享 / 已停用的专家（含预置）显示启用开关；
  * 「查看提示词」仅作者与管理员可见（成员没有入口，数据里也拿不到）；关闭。
- * 正文：简介、标签、三格说明（类型 / 能力 / 可见范围）、专家帮你做（示例问法 + 复制按钮；文字不可点）。
- * 底部一行：示例问法 N 条 · 状态徽标 · 同租户可见；不显示专家编号 / 使用量 / 排名 / 付费标签（来自专家包的只多一个来源标签）。
+ * 正文：简介、标签、两格说明（类型 / 能力；不写作用域词）、专家帮你做（示例问法 + 复制按钮；文字不可点）。
+ * 底部一行：示例问法 N 条 · 状态徽标；不显示专家编号 / 使用量 / 排名 / 付费标签（来自专家包的只多一个来源标签）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -582,7 +578,7 @@ async function onCopy(text: string) {
 
 .exd-facts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-top: 14px;
   padding: 12px 0;

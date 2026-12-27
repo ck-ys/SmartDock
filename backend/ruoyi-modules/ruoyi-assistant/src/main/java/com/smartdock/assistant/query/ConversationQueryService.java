@@ -11,6 +11,8 @@ import com.smartdock.assistant.domain.model.AssistantMessage;
 import com.smartdock.assistant.mapper.AssistantCompactionMapper;
 import com.smartdock.assistant.mapper.AssistantConversationMapper;
 import com.smartdock.assistant.mapper.AssistantMessageMapper;
+import com.smartdock.assistant.support.ConversationSort;
+import com.smartdock.assistant.support.UnreadRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
@@ -19,9 +21,11 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 会话与消息的只读查询（批 7 · 7B，2026-11-20 拍板 Q2 ★ 按用途三分）。
@@ -61,12 +65,39 @@ public class ConversationQueryService {
     public List<AssistantConversation> listConversations(String tenantId, Long userId,
                                                             int limit, int offset, String status,
                                                             Long folderId) {
-        return conversationMapper.selectList(conversationQuery(tenantId, userId, status, folderId)
-            // id 决胜（AU-19）：last_message_time 并列（PG DESC NULLS FIRST + 同秒多行）时
-            // 排序不稳定，跨页会漂移——前端「加载更多」按页追加会漏行/重行
-            .orderByDesc(AssistantConversation::getLastMessageTime)
-            .orderByDesc(AssistantConversation::getId)
-            .last("LIMIT " + limit + " OFFSET " + offset));
+        return listConversations(tenantId, userId, limit, offset, status, folderId, null, null);
+    }
+
+    /**
+     * 会话列表（Q6，2026-12-27）：在旧过滤上叠加标题关键字 ILIKE（trim 后非空才生效）与六种排序；
+     * 置顶永远排在第一位，未知排序回落默认 lastMsgDesc。
+     */
+    public List<AssistantConversation> listConversations(String tenantId, Long userId,
+                                                            int limit, int offset, String status,
+                                                            Long folderId, String keyword, String sort) {
+        LambdaQueryWrapper<AssistantConversation> q = conversationQuery(tenantId, userId, status, folderId);
+        applyKeyword(q, keyword);
+        q.orderByDesc(AssistantConversation::getIsPinned);
+        ConversationSort resolved = ConversationSort.parse(sort);
+        switch (resolved) {
+            case LAST_MSG_DESC -> q.orderByDesc(AssistantConversation::getLastMessageTime)
+                .orderByDesc(AssistantConversation::getId)
+                .last("LIMIT " + limit + " OFFSET " + offset);
+            case LAST_MSG_ASC -> q.orderByAsc(AssistantConversation::getLastMessageTime)
+                .orderByAsc(AssistantConversation::getId)
+                .last("LIMIT " + limit + " OFFSET " + offset);
+            case CREATE_DESC -> q.orderByDesc(AssistantConversation::getCreateTime)
+                .orderByDesc(AssistantConversation::getId)
+                .last("LIMIT " + limit + " OFFSET " + offset);
+            case CREATE_ASC -> q.orderByAsc(AssistantConversation::getCreateTime)
+                .orderByAsc(AssistantConversation::getId)
+                .last("LIMIT " + limit + " OFFSET " + offset);
+            case ARCHIVED_DESC -> q.orderByDesc(AssistantConversation::getArchivedAt)
+                .last("NULLS LAST, id DESC LIMIT " + limit + " OFFSET " + offset);
+            case ARCHIVED_ASC -> q.orderByAsc(AssistantConversation::getArchivedAt)
+                .last(", id ASC LIMIT " + limit + " OFFSET " + offset);
+        }
+        return conversationMapper.selectList(q);
     }
 
     /** 会话总数（列表分页 total 真值；dsflash P2-6 修——恒 rows.size() 会让翻页失真） */
@@ -76,8 +107,25 @@ public class ConversationQueryService {
 
     /** 会话总数（带 folderId 过滤；folderId=null 与旧 3 参重载一致） */
     public long countConversations(String tenantId, Long userId, String status, Long folderId) {
-        Long n = conversationMapper.selectCount(conversationQuery(tenantId, userId, status, folderId));
+        return countConversations(tenantId, userId, status, folderId, null);
+    }
+
+    /** 会话总数（Q6：带 folderId 与 keyword 同口径过滤） */
+    public long countConversations(String tenantId, Long userId, String status, Long folderId, String keyword) {
+        LambdaQueryWrapper<AssistantConversation> q = conversationQuery(tenantId, userId, status, folderId);
+        applyKeyword(q, keyword);
+        Long n = conversationMapper.selectCount(q);
         return n == null ? 0 : n;
+    }
+
+    private static void applyKeyword(LambdaQueryWrapper<AssistantConversation> q, String keyword) {
+        if (keyword == null) {
+            return;
+        }
+        String trimmed = keyword.trim();
+        if (!trimmed.isEmpty()) {
+            q.apply("title ILIKE {0}", "%" + trimmed + "%");
+        }
     }
 
     /**
@@ -137,6 +185,55 @@ public class ConversationQueryService {
             row.setRunning("RUNNING".equals(status));
             row.setLastRunStatus(status);
         }
+    }
+
+    /**
+     * 回填 Q10 未读标志（契约 §5 Q10）：仅「最后消息晚于已读时间」的行才需要查最新 runId；
+     * 无已读记录（last_read_at 为空）不算未读；候选为空时不触碰网关。
+     */
+    public void markUnread(List<AssistantConversation> rows, String tenantId, Long userId) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        Set<String> candidateKeys = new HashSet<>();
+        List<String> candidateThreads = new ArrayList<>();
+        for (AssistantConversation row : rows) {
+            if (row == null) {
+                continue;
+            }
+            row.setUnread(Boolean.FALSE);
+            if (isUnreadTimeCandidate(row)) {
+                String key = row.getThreadId().trim();
+                if (candidateKeys.add(key)) {
+                    candidateThreads.add(key);
+                }
+            }
+        }
+        if (candidateThreads.isEmpty()) {
+            return;
+        }
+        Map<String, String> latestRunIds =
+            runStatusGateway.latestRunIdsByThreads(tenantId, userId, candidateThreads);
+        Map<String, String> safe = latestRunIds == null ? new HashMap<>() : latestRunIds;
+        for (AssistantConversation row : rows) {
+            if (row == null || !isUnreadTimeCandidate(row)) {
+                continue;
+            }
+            String key = row.getThreadId().trim();
+            row.setUnread(UnreadRules.isUnread(row.getLastMessageTime(), row.getLastReadAt(),
+                safe.get(key), row.getThreadId()));
+        }
+    }
+
+    private static boolean isUnreadTimeCandidate(AssistantConversation row) {
+        String threadId = row.getThreadId();
+        if (threadId == null || threadId.isBlank()) {
+            return false;
+        }
+        if (row.getLastMessageTime() == null || row.getLastReadAt() == null) {
+            return false;
+        }
+        return row.getLastMessageTime().after(row.getLastReadAt());
     }
 
     /** 查库时 threadId 统一 trim 后下发，回填也按 trim 后的键取，两侧对称（库行带首尾空格时不会查得到却对不上） */

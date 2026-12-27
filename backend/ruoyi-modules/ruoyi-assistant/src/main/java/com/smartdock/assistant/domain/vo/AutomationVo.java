@@ -15,6 +15,8 @@ public class AutomationVo {
     private String title;
     private String prompt;
     private String scheduleType;
+    /** Q5 间隔（1–200；仅间隔类型有值） */
+    private Integer scheduleInterval;
     private String scheduleTime;
     private String weekdays;
 

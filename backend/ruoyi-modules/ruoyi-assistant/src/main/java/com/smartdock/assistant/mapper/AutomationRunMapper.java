@@ -174,4 +174,28 @@ public interface AutomationRunMapper extends BaseMapper<AutomationRun> {
                                         @Param("automationId") Long automationId,
                                         @Param("status") String status,
                                         @Param("limit") int limit);
+
+    /** 每日工作摘要（Q5）：某租户 [from, to) 内自建自动化的运行次数（按实际开始时间归属） */
+    @Select("SELECT count(1) FROM automation_run r"
+        + " JOIN automation a ON a.id = r.automation_id AND a.tenant_id = r.tenant_id"
+        + " WHERE r.tenant_id=#{tenantId} AND a.builtin='0'"
+        + " AND COALESCE(r.started_at, r.create_time) >= #{from} AND COALESCE(r.started_at, r.create_time) < #{to}")
+    long countOwnRunsBetween(@Param("tenantId") String tenantId,
+                             @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    /** 每日工作摘要（Q5）：某租户 [from, to) 内自建自动化成功次数 */
+    @Select("SELECT count(1) FROM automation_run r"
+        + " JOIN automation a ON a.id = r.automation_id AND a.tenant_id = r.tenant_id"
+        + " WHERE r.tenant_id=#{tenantId} AND a.builtin='0' AND r.status='SUCCESS'"
+        + " AND COALESCE(r.started_at, r.create_time) >= #{from} AND COALESCE(r.started_at, r.create_time) < #{to}")
+    long countOwnSuccessBetween(@Param("tenantId") String tenantId,
+                                @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    /** 每日工作摘要（Q5）：某租户 [from, to) 内自建自动化失败次数 */
+    @Select("SELECT count(1) FROM automation_run r"
+        + " JOIN automation a ON a.id = r.automation_id AND a.tenant_id = r.tenant_id"
+        + " WHERE r.tenant_id=#{tenantId} AND a.builtin='0' AND r.status='FAILED'"
+        + " AND COALESCE(r.started_at, r.create_time) >= #{from} AND COALESCE(r.started_at, r.create_time) < #{to}")
+    long countOwnFailedBetween(@Param("tenantId") String tenantId,
+                               @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 }

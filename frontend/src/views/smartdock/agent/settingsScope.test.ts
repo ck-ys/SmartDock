@@ -123,9 +123,9 @@ describe('左栏按作用域分区（Q5/Q6）', () => {
     // 部署形态仍然可见（只读提示在面板内），标平台级
     const deploy = tenant.items.find((i) => i.section === 'deployment');
     expect(deploy?.platform).toBe(true);
-    // 个人用量与成本（本人）不隐藏；管理员视角另叫「用量与成本」并标注将在企业后台打开（WS-12）
+    // 个人用量与成本入口不隐藏；Q3-6 去作用域后缀 → 成员与管理员都叫「用量与成本」，成员无外链标注
     const usageSelf = nav[0].items.find((i) => i.key === 'usage-self');
-    expect(usageSelf?.label).toBe('用量与成本（本人）');
+    expect(usageSelf?.label).toBe('用量与成本');
     expect(usageSelf?.hint).toBeUndefined();
     // 审计不在左栏/搜索显示（无权限）
     expect(nav.flatMap((g) => g.items).some((i) => i.section === 'audit')).toBe(false);

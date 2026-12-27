@@ -1,7 +1,6 @@
 /**
- * 首页四张建议卡的中文短句与线性图标（2026-12-25 设计板 Q4；2026-12-26 5 套主题补全）。
- * - 经典浅色 / 经典深色：保留改版前（df8f7d1d）的名称 / 说明与名称首字字母图标，不套中文短句；
- * - 方案一 / 二 / 三：用这里的中文短句与线性图标。
+ * 首页四张建议卡的中文短句与线性图标（2026-12-25 设计板 Q4；2026-12-26 5 套主题补全；
+ * 2026-12-27 Q1-1 起 5 套主题统一走这里，原版主题不再露出技能原文）。
  * 技能目录里部分内置技能（xlsx / pptx / docx 等）描述是 SKILL.md 英文原文，直接摆上卡会被截断成半句；
  * 这里只做「展示层短句」，点卡/悬停预填仍走真实技能名与说明（prefill.ts），不改变技能本身。
  */
@@ -11,14 +10,6 @@ export interface HomeCardView {
   icon: string;
   title: string;
   desc: string;
-}
-
-/**
- * 原版（orig-light / orig-dark）走改版前卡片原样，方案一 / 二 / 三走中文短句。
- * 默认主题是经典浅色：缺失 / 未知值按原版处理（与 C1 normalizeWorkbenchTheme 的兜底一致）。
- */
-export function isOriginalWorkbenchTheme(theme: string | null | undefined): boolean {
-  return theme !== 'scheme-1' && theme !== 'scheme-2' && theme !== 'scheme-3';
 }
 
 interface CardCopy {
@@ -58,10 +49,14 @@ function shorten(text: string, max = 26): string {
   return `${s.slice(0, max)}…`;
 }
 
+/** 未收录且说明是英文原文（SKILL.md 常见写法）时的中文兜底：卡片上不露出整段英文 */
+const FALLBACK_DESC = '让助手按这个技能帮你做';
+
 export function homeCardView(skill: { id?: string; name?: string; desc?: string }): HomeCardView {
   const title = (skill.name || '').trim() || '未命名技能';
   const hit = (skill.id && COPY[skill.id]) || COPY[title];
-  const fallback = shorten(skillDesc(skill.desc || ''));
+  const raw = shorten(skillDesc(skill.desc || ''));
+  const fallback = !raw ? '' : /use this skill/i.test(raw) || !/[\u3400-\u9fff]/.test(raw) ? FALLBACK_DESC : raw;
   return {
     icon: hit?.icon || 'sparkles',
     title: hit?.title || title,

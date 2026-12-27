@@ -7,7 +7,7 @@ import { legacySettingsRedirect } from './settingsRedirects';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 describe('设置旧地址兼容重定向（2026-12-18 大批次 2 Q8-1）', () => {
-  it('/agent/caps?s=skills|tools|mcp 重定向到设置页对应分节，并保留非敏感附加参数', () => {
+  it('/agent/caps?s=skills|tools|mcp|knowledge 重定向到设置页对应分节，并保留非敏感附加参数', () => {
     expect(legacySettingsRedirect('/agent/caps', { s: 'skills' })).toEqual({
       path: '/agent/settings',
       query: { s: 'skills' }
@@ -19,6 +19,10 @@ describe('设置旧地址兼容重定向（2026-12-18 大批次 2 Q8-1）', () =
     expect(legacySettingsRedirect('/agent/caps', { s: 'mcp' })).toEqual({
       path: '/agent/settings',
       query: { s: 'mcp' }
+    });
+    expect(legacySettingsRedirect('/agent/caps', { s: 'knowledge' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'knowledge' }
     });
     expect(legacySettingsRedirect('/agent/caps', { s: 'skills', skill: 'sk-1' })).toEqual({
       path: '/agent/settings',
@@ -80,6 +84,36 @@ describe('设置旧地址兼容重定向（2026-12-18 大批次 2 Q8-1）', () =
   it('/agent/caps?s=automation 仍回工作台自动化页', () => {
     expect(legacySettingsRedirect('/agent/caps', { s: 'automation' })).toEqual({ path: '/agent/automation' });
     expect(legacySettingsRedirect('/agent/caps', { s: 'automation', token: 'x' })).toEqual({ path: '/agent/automation' });
+  });
+
+  it('一致性 P2-2：旧后台 /ai/assistant-caps 改道设置对应分节 / 自动化 / 概览页，并丢弃敏感参数', () => {
+    expect(legacySettingsRedirect('/ai/assistant-caps', { s: 'skills' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'skills' }
+    });
+    expect(legacySettingsRedirect('/ai/assistant-caps', { s: 'tools', skill: 'sk-1' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'tools', skill: 'sk-1' }
+    });
+    expect(legacySettingsRedirect('/ai/assistant-caps', { s: 'mcp' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'mcp' }
+    });
+    expect(legacySettingsRedirect('/ai/assistant-caps', { s: 'memory', token: 'x' })).toEqual({
+      path: '/agent/settings',
+      query: { s: 'memory' }
+    });
+    expect(legacySettingsRedirect('/ai/assistant-caps', { s: 'automation' })).toEqual({ path: '/agent/automation' });
+    expect(legacySettingsRedirect('/ai/assistant-caps', { s: 'audit' })).toEqual({ path: '/agent/caps' });
+    expect(legacySettingsRedirect('/ai/assistant-caps', {})).toEqual({ path: '/agent/caps' });
+    expect(legacySettingsRedirect('/ai/assistant-caps/', { s: 'bogus', password: 'p' })).toEqual({ path: '/agent/caps' });
+  });
+
+  it('全局导航守卫对 /ai/assistant-caps 调 legacySettingsRedirect 改道（旧六节管理页不再可达）', () => {
+    const permission = fs.readFileSync(path.join(HERE, '../permission.ts'), 'utf8');
+    expect(permission).toContain("import { legacySettingsRedirect } from './router/settingsRedirects';");
+    expect(permission).toContain('const legacyCaps = legacySettingsRedirect(to.path, to.query);');
+    expect(permission).toContain('return { path: legacyCaps.path, query: legacyCaps.query, replace: true };');
   });
 
   it('保留 /ai/memory 与 /user/profile?tab=resetPwd 给其它入口，不拦截', () => {

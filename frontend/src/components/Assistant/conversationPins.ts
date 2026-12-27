@@ -80,6 +80,58 @@ export function toggleConvPin(id: string) {
   }
 }
 
+/**
+ * Q10-16：服务端列表回包（isPinned）为准同步本地置顶表（去重保序写盘）。
+ * 未初始化身份键前不读写——不是本人格就不碰存储。
+ * GLM54 P2-5：带 pin 回调时做一次性存量迁移——本地有、服务端没有的旧置顶补 POST /pin，
+ * 迁完在该格写标记，之后完全以服务端为准（不重复补写）。
+ */
+export function syncConvPins(ids: ReadonlyArray<string | number>, pin?: (id: string) => Promise<unknown>) {
+  if (!PIN_KEY) {
+    return;
+  }
+  const server: string[] = [];
+  for (const raw of ids ?? []) {
+    const key = String(raw ?? '').trim();
+    if (key && !server.includes(key)) {
+      server.push(key);
+    }
+  }
+  let localOnly: string[] = [];
+  if (pin) {
+    const migratedKey = `${PIN_KEY}:migrated`;
+    let migrated = false;
+    try {
+      migrated = localStorage.getItem(migratedKey) === '1';
+    } catch {
+      migrated = true; // 存储不可用：不迁移，直接按服务端为准
+    }
+    if (!migrated) {
+      localOnly = convPins.value.filter((x) => !server.includes(x));
+      try {
+        localStorage.setItem(migratedKey, '1');
+      } catch {
+        // 写不了标记：本次仍补写，下次重试
+      }
+      for (const id of localOnly) {
+        void pin(id).catch(() => undefined);
+      }
+    }
+  }
+  const next = [...server];
+  for (const id of localOnly) {
+    if (!next.includes(id)) {
+      next.push(id);
+    }
+  }
+  convPins.value = next;
+  try {
+    localStorage.setItem(PIN_KEY, JSON.stringify(next));
+  } catch {
+    // 隐私模式/配额满：内存态仍生效
+  }
+}
+
 // 另一标签页改了置顶 → 本页同步（同页双宿主由上面的单例 ref 保证）
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {

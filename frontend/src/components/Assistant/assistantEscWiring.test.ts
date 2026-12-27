@@ -75,6 +75,15 @@ describe('B3 Esc 停止与提示一致：两宿主共用 resolveEscAction', () =
     expect(key).toMatch(/e\.key === 'Escape'[\s\S]{0,180}e\.preventDefault\(\);[\s\S]{0,180}e\.stopPropagation\(\);[\s\S]{0,120}closeCmd\(\)/);
   });
 
+  it('DSFlash D-20：上下文明细展开纳入 hasOpenPop / escClosePop，Esc 先收起明细再关环卡', () => {
+    const has = fnBody(composer, 'hasOpenPop');
+    expect(has).toContain('ctxDetailOpen.value');
+    const esc = fnBody(composer, 'escClosePop');
+    expect(esc).toContain('if (ctxDetailOpen.value)');
+    expect(esc).toContain('ctxDetailOpen.value = false;');
+    expect(esc.indexOf('if (ctxDetailOpen.value)')).toBeLessThan(esc.indexOf('if (ringCardOpen.value)'));
+  });
+
   it('保留 Q2 已改的模型管理跳转（不碰计费关闭文案）', () => {
     expect(composer).toContain("void router.push('/tenant/ai-config')");
     expect(composer).toContain('BILLING_CLOSED_HINT');

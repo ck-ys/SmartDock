@@ -14,12 +14,12 @@ const TURN = read('TurnBlock.vue');
 describe('Q7 方案二：须知门挂起保留草稿/附件，取消不回滚，放行才清（源码守卫）', () => {
   it('Composer：宿主把消息挂进 gatePendQ 时，emit 后不清草稿/引用/胶囊，只收命令面板', () => {
     const s = COMPOSER.slice(COMPOSER.indexOf("emit('send',"));
-    expect(s).toMatch(/emit\('send'[\s\S]*?if \(!props\.state\.gateDone && !!props\.state\.gatePendQ\) \{\s*closeCmd\(\);\s*return;\s*\}\s*clearSentDraft\(\);/);
+    expect(s).toMatch(/emit\('send'[\s\S]*?if \(!props\.state\.gateDone && !!props\.state\.gatePendQ\) \{\s*closeCmd\(\);\s*return;\s*\}[\s\S]{0,80}?rememberPrompt\(q0\);\s*clearSentDraft\(\);/);
     expect(COMPOSER).toContain('function clearSentDraft()');
     expect(COMPOSER).toContain('function clearGateHeld(pendingText?: string)');
     // 2026-12-26 回修：挂起句带文件引用前缀，比较时必须用同一套拼法，否则带引用草稿被误判成已修改而不清
     expect(COMPOSER).toMatch(
-      /function clearGateHeld\(pendingText\?: string\) \{\s*const current = composeSendTextWithQuotes\(draft\.value\.trim\(\), fileQuotes\.value\)\.trim\(\);\s*if \(pendingText && current !== pendingText\.trim\(\)\) \{\s*uploadCapsules\.value = \[\];\s*fileQuotes\.value = \[\];\s*return;\s*\}\s*clearSentDraft\(\);/
+      /function clearGateHeld\(pendingText\?: string\) \{\s*const current = composeSendTextWithQuotes\(draft\.value\.trim\(\), fileQuotes\.value\)\.trim\(\);\s*if \(pendingText && current !== pendingText\.trim\(\)\) \{\s*uploadCapsules\.value = \[\];\s*fileQuotes\.value = \[\];\s*return;\s*\}\s*rememberPrompt\(draft\.value\);\s*clearSentDraft\(\);/
     );
     expect(COMPOSER).not.toMatch(/if \(pendingText && draft\.value\.trim\(\) !== pendingText\.trim\(\)\)/);
     expect(COMPOSER).toMatch(/defineExpose\(\{[\s\S]*clearGateHeld/);

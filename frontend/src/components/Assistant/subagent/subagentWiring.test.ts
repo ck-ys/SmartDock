@@ -20,20 +20,21 @@ const childView = read('./SubagentChildView.vue');
 const directoryPane = read('./SubagentDirectoryPane.vue');
 const polling = read('./useSubagentPolling.ts');
 const useAssistant = read('../useAssistant.ts');
+const toolVerbs = read('../toolVerbs.ts');
 
 const tplOf = (src: string) => src.slice(src.indexOf('<template>'), src.indexOf('<script'));
 
 describe('WP-E 接线：TurnBlock dispatch_subagent → SubagentSummaryRow', () => {
-  it('只在 subagentMode 且步骤名 dispatch_subagent 时渲染摘要行，且不进入普通工具组', () => {
+  it('Q9-08：dispatch_subagent 一律渲染摘要行（不再限 subagentMode），且不进入普通工具组', () => {
     expect(turnBlock).toContain('import SubagentSummaryRow from');
-    // 2026-12-20 过程行时间线（Q1）：时间线条目改由 buildTimeline 产出 kind='subagent'（内部条件仍是
-    // subagentMode && step.name==='dispatch_subagent'，见 turnTimeline.test.ts），模板按 kind 渲染
+    // Q9-08：时间线条目由 buildTimeline 产出 kind='subagent'（dispatch_subagent 无条件特殊，见 turnTimeline.test.ts），模板按 kind 渲染
     expect(turnBlock).toContain(`v-else-if="it.kind === 'subagent'"`);
     expect(turnBlock).toContain('v-bind="dispatchRowOf(it.step)"');
     expect(turnBlock).toContain('@open-subagent="(id) => emit(\'open-subagent\', id)"');
-    expect(turnBlock).toContain('(props.subagentMode && s.name === \'dispatch_subagent\')');
+    expect(turnBlock).not.toContain('(props.subagentMode && s.name === \'dispatch_subagent\')');
+    expect(turnBlock).toContain("s.name === 'todo_write' || s.name === 'dispatch_subagent'");
   });
-  it('subagentMode 默认 false（普通会话页 / 悬浮抽屉不渲染摘要行）', () => {
+  it('subagentMode 默认 false（保留宿主兼容，摘要行已不再依赖它）', () => {
     expect(turnBlock).toMatch(/\{\s*autoLoadDiffs: true, threadBusy: false, subagentMode: false\s*\}/);
     expect(turnBlock).toContain('subagentMode?: boolean;');
   });
@@ -145,8 +146,9 @@ describe('WP-E 约束：只读子会话无输入/无停止；摘要行永不展�
     expect(childView).toContain('只读回看：子智能体自己设置待办、改文件的过程实时可见；没有输入框，不能替它改待办或停止，停止回主对话活跃中胶囊；手机档不提供子智能体目录。');
   });
   it('步骤行工具中文名与管理工具名册 / 后端元数据一致', () => {
-    expect(useAssistant).toContain("dispatch_subagent: '派发子智能体'");
-    expect(useAssistant).toContain("wait_subagents: '等待子智能体'");
+    // 2026-12-27 对齐 ZCode 工作包 B：ACT 词典挪到 toolVerbs.ts 纯模块
+    expect(toolVerbs).toContain("dispatch_subagent: '派发子智能体'");
+    expect(toolVerbs).toContain("wait_subagents: '等待子智能体'");
   });
   it('活跃中胶囊子体行动作单行省略 + title 全量', () => {
     expect(capsuleRow).toContain(':title="d.text"');

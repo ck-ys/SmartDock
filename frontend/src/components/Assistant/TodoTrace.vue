@@ -5,7 +5,7 @@
     variant="todo"
     :main="mainText"
     :meta="metaText"
-    :status="step.status"
+    :status="rowStatus"
     :open="open"
     :clickable="!!items"
     :title="items ? '展开 / 收起清单' : '这一步的入参不是合法清单'"
@@ -40,6 +40,10 @@ import { parseTodoArgs } from './trace';
 
 const props = defineProps<{ step: AssistantStep; open: boolean }>();
 defineEmits<{ toggle: [] }>();
+/** Q9-03：TraceRow 只认 run/ok/err，已拒绝 / 已停止按中性态降级（不冒充失败） */
+const rowStatus = computed<'run' | 'ok' | 'err'>(() =>
+  props.step.status === 'err' ? 'err' : props.step.status === 'run' ? 'run' : 'ok'
+);
 
 const items = computed(() => parseTodoArgs(props.step.argsText));
 const done = computed(() => (items.value ?? []).filter((t) => t.status === 'completed').length);

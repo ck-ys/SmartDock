@@ -290,6 +290,9 @@
             @send="onSend"
             @stop="onStop"
             @queue-edit="onQueueEdit"
+            @queue-edit-submit="onQueueEditSubmit"
+            @queue-edit-cancel="onQueueEditCancel"
+            @queue-move="onQueueMove"
             @queue-go="onQueueGo"
             @queue-drop="onQueueDrop"
             @queue-resume="onQueueResume"
@@ -406,6 +409,7 @@ import {
   listMessages,
   listConversationIssues,
   archiveConversation,
+  pinConversation,
   renameConversation,
   restoreConversation,
   type AssistantRunIssue
@@ -426,7 +430,8 @@ import { resolveEscAction } from './assistantEsc';
 import { useEarlierMessages, type HistoryRow } from './useEarlierMessages';
 import { displayTitle, renameSeed, shouldRename } from '@/utils/assistantTitle';
 import { assistantName } from './nameState';
-import { convPins, initConvPins, toggleConvPin } from './conversationPins';
+import { convPins, initConvPins, syncConvPins } from './conversationPins';
+import { pinnedIdsFromRows, rowIsPinned } from './conversationSync';
 import { ensureAssistantScope, identityFromUser } from './assistantScope';
 import { initFavsScope } from './favStore';
 import { resetSkillCatalog } from './skillState';
@@ -583,7 +588,7 @@ function toggleWide() {
 }
 
 const fpKw = ref('');
-type FpConv = { id: number | string; threadId: string; title: string; lastMessageTime?: string; status?: string; running?: boolean };
+type FpConv = { id: number | string; threadId: string; title: string; lastMessageTime?: string; status?: string; running?: boolean; isPinned?: string | boolean };
 const fpConvs = ref<FpConv[]>([]);
 // 与会话页共用同一份置顶（2026-11-04 批C：模块级单例，两个宿主不再各持一份内存副本）
 const pins = convPins;
@@ -715,15 +720,26 @@ async function commitRename(c: FpConv) {
     pushToast('重命名失败，稍后再试', 'err');
   }
 }
-function togglePin(c: FpConv) {
+async function togglePin(c: FpConv) {
   if (c.id === 'tmp') {
     return;
   }
   sessMenuId.value = null;
   const key = String(c.id);
-  const has = pins.value.includes(key);
-  toggleConvPin(key);
-  pushToast(has ? '已取消置顶' : '已置顶', 'ok');
+  const prevPins = [...pins.value];
+  const prevPinned = rowIsPinned(c) || prevPins.includes(key);
+  const next = !prevPinned;
+  // Q10-16 / GLM54 P2-5：与服务端为准对齐——先乐观改本行与置顶表，再调 pin 接口；失败回滚并提示
+  c.isPinned = next ? '1' : '0';
+  syncConvPins(next ? [key, ...prevPins.filter((x) => x !== key)] : prevPins.filter((x) => x !== key));
+  try {
+    await pinConversation(c.id, next);
+    pushToast(next ? '已置顶' : '已取消置顶', 'ok');
+  } catch {
+    c.isPinned = prevPinned ? '1' : '0';
+    syncConvPins(prevPins);
+    pushToast(next ? '置顶失败，请稍后再试' : '取消置顶失败，请稍后再试', 'err');
+  }
 }
 async function archiveConv(c: FpConv) {
   if (c.id === 'tmp') {
@@ -845,6 +861,8 @@ async function loadFpConvs(silent = false) {
     };
     if (stale()) return;
     const head = ensureCurRow(convs?.rows ?? []);
+    // Q10-16 / GLM54 P2-5：抽屉列表回包也按服务端 isPinned 同步置顶表（带存量迁移回调）
+    syncConvPins(pinnedIdsFromRows(head), (id) => pinConversation(id, true));
     // F5/重进：持久化的 threadId 已是真实会话时，草稿态随真实行到达结束
     if (state.draftMode && (convs?.rows ?? []).some((c) => c.threadId === state.threadId)) {
       state.draftMode = false;
@@ -894,6 +912,7 @@ async function loadMoreFpConvs() {
       map.set(c.id, c);
     }
     fpConvs.value = [...map.values()];
+    syncConvPins(pinnedIdsFromRows(fpConvs.value), (id) => pinConversation(id, true));
     if (convs?.total != null) {
       fpTotal.value = convs.total;
     }
@@ -1152,6 +1171,9 @@ const {
   removeElicitationCard,
   setAutoLevel,
   queueEdit,
+  queueEditSubmit,
+  queueEditCancel,
+  queueMove,
   queueGo,
   queueDrop,
   queueResume,
@@ -1478,6 +1500,19 @@ function onQueueEdit(i: number) {
   const text = queueEdit(i, composerRef.value?.draftText ?? '');
   composerRef.value?.setDraft(text);
   composerRef.value?.focus();
+}
+function onQueueEditSubmit() {
+  const d = queueEditSubmit(composerRef.value?.draftText ?? '');
+  composerRef.value?.setDraft(d);
+  composerRef.value?.focus();
+}
+function onQueueEditCancel() {
+  const d = queueEditCancel();
+  composerRef.value?.setDraft(d);
+  composerRef.value?.focus();
+}
+function onQueueMove(i: number, delta: number) {
+  queueMove(i, delta);
 }
 function onQueueGo(i: number) {
   queueGo(i);

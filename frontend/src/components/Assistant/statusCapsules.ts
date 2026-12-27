@@ -1,6 +1,8 @@
 import type { AssistantTodoItem } from '@/api/smartdock/assistant';
 import type { AssistantTurn } from './useAssistant';
-import { collectTurnFiles } from './turnFiles';
+import { collectTurnFiles, lineDiff } from './turnFiles';
+import { stepFilePath } from './turnStats';
+import { toolVerb } from './toolVerbs';
 import { canStopRun, isActiveStatus, runElapsedMs, runSummaryText, statusLabel } from './subagent/subagentStore';
 import type { RunVo } from './subagent/subagentTypes';
 
@@ -28,6 +30,9 @@ export interface StatusCapsuleDetail {
   /** 文件类明细（路径 + 当前版本）：弹层据此画扩展名图标与版本 */
   path?: string;
   version?: number;
+  /** Q10-15：真实行差（新建行数 + 编辑入参行差）；任一文件算不出时该文件不填，界面不编数字 */
+  added?: number;
+  removed?: number;
   /** 子体明细：点击整行 emit open-subagent（runId 必填） */
   action?: 'open' | 'stop';
   runId?: string;
@@ -73,6 +78,89 @@ function phaseOf(t: AssistantTurn): string {
 
 function isActiveTurn(t: AssistantTurn): boolean {
   return t.phase === 'thinking' || t.phase === 'acting' || t.phase === 'writing';
+}
+
+/** Q9-12：ask_user 在飞挂起时回合仍是 acting、sending 也没落——此时在等用户回答，不算「活跃中」 */
+function hasPendingAsk(t: AssistantTurn): boolean {
+  return Array.isArray(t.askUsers) && t.askUsers.length > 0;
+}
+
+/** HITL 浮层标题：走中文动词表，未知工具统一兜底「调用工具」，不把英文工具名直出给用户 */
+function hitlDetailLabel(toolName?: string): string {
+  const raw = String(toolName ?? '').trim();
+  return raw ? toolVerb(raw) : '待确认';
+}
+
+interface FileDiffStat {
+  added: number;
+  removed: number;
+}
+
+/**
+ * Q10-15：按回合步骤算每个文件真实增删行（与 TurnBlock 同口径：只认成功步骤 + 步骤入参）。
+ * - write_file 新建（version=1）按工具返回总行数记新增；
+ * - edit_file 按入参 old_text/new_text 的 lineDiff 累加；
+ * - 覆盖写（version>1）、doc_toolbox 写入、参数截断/超大文件算不出 → null（不知道就说不知道，不填 0）。
+ */
+function collectFileStats(turns: AssistantTurn[]): Map<string, FileDiffStat | null> {
+  const stats = new Map<string, FileDiffStat | null>();
+  const addKnown = (path: string, added: number, removed: number) => {
+    if (stats.get(path) === null) {
+      return;
+    }
+    const prev = stats.get(path);
+    if (!prev) {
+      stats.set(path, { added, removed });
+      return;
+    }
+    prev.added += added;
+    prev.removed += removed;
+  };
+  const markUnknown = (path: string) => {
+    stats.set(path, null);
+  };
+  for (const t of turns) {
+    for (const step of t.steps ?? []) {
+      if (step.status !== 'ok' || !step.name) {
+        continue;
+      }
+      if (step.name === 'edit_file') {
+        const path = stepFilePath(step);
+        if (!path) {
+          continue;
+        }
+        let counted = false;
+        try {
+          const a = JSON.parse(step.argsText || '{}') as { old_text?: unknown; new_text?: unknown };
+          if (typeof a.old_text === 'string' && typeof a.new_text === 'string') {
+            const d = lineDiff(a.old_text, a.new_text);
+            if (d.added !== null && d.removed !== null) {
+              addKnown(path, d.added, d.removed);
+              counted = true;
+            }
+          }
+        } catch {
+          /* 入参不可解析：按未知处理 */
+        }
+        if (!counted) {
+          markUnknown(path);
+        }
+        continue;
+      }
+      if (step.name === 'write_file' || step.name === 'doc_toolbox') {
+        const file = collectTurnFiles([step]).files[0];
+        if (!file) {
+          continue;
+        }
+        if (step.name === 'write_file' && file.created === true && typeof file.last.lines === 'number') {
+          addKnown(file.path, file.last.lines, 0);
+        } else {
+          markUnknown(file.path);
+        }
+      }
+    }
+  }
+  return stats;
 }
 
 function subagentDetailState(active: boolean, status: string): 'active' | 'done' | 'pending' {
@@ -147,12 +235,13 @@ export function buildStatusCapsules(input: StatusCapsuleInput): StatusCapsuleIte
   const items: StatusCapsuleItem[] = [];
   const now = Date.now();
 
-  const activeTurns = turns.filter(isActiveTurn);
+  const activeTurns = turns.filter((t) => isActiveTurn(t) && !hasPendingAsk(t));
   const pendingHitls = turns
     .map((t, idx) => ({ turn: t, idx: idx + 1 }))
     .filter(({ turn }) => turn.hitl?.cardState === 'pending');
   const pendingTotal = pendingHitls.length + (input.askPending ? 1 : 0);
-  const parentActiveCount = activeTurns.length + (input.sending && activeTurns.length === 0 ? 1 : 0);
+  const parentActiveCount =
+    activeTurns.length + (input.sending && !input.askPending && activeTurns.length === 0 ? 1 : 0);
   const activeSubs = subagentRuns.filter((r) => r && isActiveStatus(r.status));
   const endedSubs = subagentRuns.filter((r) => r && !isActiveStatus(r.status));
   const activeCount = parentActiveCount + activeSubs.length;
@@ -184,7 +273,7 @@ export function buildStatusCapsules(input: StatusCapsuleInput): StatusCapsuleIte
     });
   }
 
-  // 2) 文件变更：来自回合真实成功写入的文件，按路径去重；行差数字不在这里编
+  // 2) 文件变更：来自回合真实成功写入的文件，按路径去重；+N −M 走真实步骤入参（算不出就只报文件数）
   const fileMap = new Map<string, { writes: number; created: boolean | null; version?: number }>();
   for (const t of turns) {
     for (const f of collectTurnFiles(t.steps ?? []).files) {
@@ -198,21 +287,36 @@ export function buildStatusCapsules(input: StatusCapsuleInput): StatusCapsuleIte
   }
   if (fileMap.size > 0) {
     const created = [...fileMap.values()].filter((f) => f.created === true).length;
-    items.push({
-      id: 'files',
-      label: '文件变更',
-      summary: `${fileMap.size} 个`,
-      tone: 'default',
-      title: `会话改动 ${fileMap.size} 个文件`,
-      hint: created > 0 ? `新建 ${created} 个文件` : undefined,
-      details: [...fileMap.entries()].map(([path, f]) => ({
+    const fileStats = collectFileStats(turns);
+    let addedTotal = 0;
+    let removedTotal = 0;
+    let unknown = 0;
+    const fileDetails: StatusCapsuleDetail[] = [...fileMap.entries()].map(([path, f]) => {
+      const st = fileStats.get(path);
+      if (st) {
+        addedTotal += st.added;
+        removedTotal += st.removed;
+      } else {
+        unknown += 1;
+      }
+      return {
         key: `file-${path}`,
         label: fileDetailLabel(f),
         text: path,
         state: 'done',
         path,
-        version: f.version
-      }))
+        version: f.version,
+        ...(st ? { added: st.added, removed: st.removed } : {})
+      };
+    });
+    items.push({
+      id: 'files',
+      label: '文件变更',
+      summary: unknown === 0 ? `${fileMap.size} 个 · +${addedTotal} −${removedTotal}` : `${fileMap.size} 个`,
+      tone: 'default',
+      title: `会话改动 ${fileMap.size} 个文件`,
+      hint: created > 0 ? `新建 ${created} 个文件` : undefined,
+      details: fileDetails
     });
   }
 
@@ -220,7 +324,7 @@ export function buildStatusCapsules(input: StatusCapsuleInput): StatusCapsuleIte
   if (pendingTotal > 0) {
     const details: StatusCapsuleDetail[] = pendingHitls.map(({ turn, idx }) => ({
       key: `hitl-${turn.id || idx}`,
-      label: turn.hitl?.toolName || '待确认',
+      label: hitlDetailLabel(turn.hitl?.toolName),
       text: turn.hitl?.reason || turn.hitl?.message || '这一步需要你确认',
       state: 'pending'
     }));
@@ -233,7 +337,7 @@ export function buildStatusCapsules(input: StatusCapsuleInput): StatusCapsuleIte
       summary: `${pendingTotal} 项`,
       tone: 'warn',
       title: `有 ${pendingTotal} 项需要你确认`,
-      hint: '请在输入框下方的卡片里处理',
+      hint: '请在下方卡片里处理',
       details
     });
   }

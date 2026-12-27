@@ -78,9 +78,8 @@
                   </el-tag>
                 </div>
                 <div class="si-desc">{{ item.description || '（没有一句话说明）' }}</div>
-                <div v-if="item.version || item.sha256" class="si-meta">
-                  <span v-if="item.version">版本 {{ item.version }}</span>
-                  <span v-if="item.sha256" class="si-sha" :title="item.sha256">sha256 {{ shortHash(item.sha256) }}</span>
+                <div v-if="readableSkillVersion(item.version)" class="si-meta">
+                  <span>版本 {{ readableSkillVersion(item.version) }}</span>
                 </div>
               </div>
               <div class="si-acts">
@@ -141,10 +140,9 @@
               <div class="si-desc">{{ p.description || p.riskNote || '等待管理员确认来源与内容安全' }}</div>
               <div class="si-meta">
                 <span v-if="p.source">来源 {{ p.source }}</span>
-                <span v-if="p.version">版本 {{ p.version }}</span>
+                <span v-if="readableSkillVersion(p.version)">版本 {{ readableSkillVersion(p.version) }}</span>
                 <span v-if="p.requestedBy">申请人 {{ p.requestedBy }}</span>
                 <span v-if="p.requestedAt">{{ p.requestedAt }}</span>
-                <span v-if="p.sha256" class="si-sha" :title="p.sha256">sha256 {{ shortHash(p.sha256) }}</span>
               </div>
             </div>
             <div v-if="canManage" class="si-acts">
@@ -210,7 +208,7 @@
         <div class="si-box-head">
           <b>安装与启停记录</b>
           <span class="si-cnt">{{ audit.length }} 条</span>
-          <span class="si-hint">操作人 / 来源 / 版本 / sha256 / 时间，跨租户不可见</span>
+          <span class="si-hint">操作人 / 来源 / 版本 / 时间</span>
         </div>
         <div v-if="!audit.length" class="si-state si-empty">还没有安装或启停记录。</div>
         <div v-else class="si-audit-wrap">
@@ -223,7 +221,6 @@
                 <th>技能</th>
                 <th>来源</th>
                 <th>版本</th>
-                <th>sha256</th>
               </tr>
             </thead>
             <tbody>
@@ -236,8 +233,7 @@
                   <span v-if="r.skillId && r.name" class="si-id">{{ r.skillId }}</span>
                 </td>
                 <td>{{ r.source || '—' }}</td>
-                <td>{{ r.version || '—' }}</td>
-                <td class="si-sha" :title="r.sha256 || undefined">{{ r.sha256 || '—' }}</td>
+                <td>{{ readableSkillVersion(r.version) || '—' }}</td>
               </tr>
             </tbody>
           </table>
@@ -331,6 +327,7 @@ import {
   normalizeSkillAudit,
   normalizeSources,
   parseSkillMarkdown,
+  readableSkillVersion,
   skillAssetAttrText,
   validateSkillImportForm,
   type NormalizedAvailableSkill,
@@ -381,9 +378,6 @@ function pickDefaultSource() {
   if (selectedSourceId.value && enabledSources.value.some((s) => s.sourceId === selectedSourceId.value)) return;
   const firstAllowed = enabledSources.value.find((s) => isSourceAllowed(policy.value, s.sourceId));
   selectedSourceId.value = firstAllowed?.sourceId ?? enabledSources.value[0]?.sourceId ?? '';
-}
-function shortHash(v: string): string {
-  return v.length > 16 ? `${v.slice(0, 12)}…` : v;
 }
 function actionLabel(action: string): string {
   const map: Record<string, string> = {

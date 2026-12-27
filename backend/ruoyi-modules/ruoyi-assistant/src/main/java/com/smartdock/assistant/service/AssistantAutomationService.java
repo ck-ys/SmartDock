@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 自动化业务层（2026-11-05 拍板 题3 甲/题4 乙/题5 甲/题6 甲/题8 甲）。
@@ -50,9 +52,10 @@ public class AssistantAutomationService {
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
-    private static final String BUILTIN_TITLE = "每日未交摘要";
+    /** Q5（2026-12-27 对齐 ZCode）：内置卡换成平台通用的「每日工作摘要」，不再写任务 demo 的话 */
+    private static final String BUILTIN_TITLE = "每日工作摘要";
     private static final String BUILTIN_PROMPT =
-        "（系统内置）每天 08:00 汇总还没交任务的人，推送给任务发布人。";
+        "（系统内置）每天 08:00 把昨天的工作进展和今天要关注的重点汇总成一段摘要，推到通知和会话。";
 
     private final AutomationMapper automationMapper;
     private final AutomationRunMapper runMapper;
@@ -91,12 +94,9 @@ public class AssistantAutomationService {
         return toVo(requireVisible(tenantId, userId, id), canManageBuiltin);
     }
 
-    /**
-     * 定时任务模板列表（平台转向 Q6-1，2026-12-15）：模块未开的模板不隐藏，
-     * 下发 available=false + disabledReason（依赖任务模块，含画像闭包说明）。
-     */
-    public List<AutomationTemplateVo> listTemplates(String tenantId) {
-        return AutomationTemplateCatalog.list(moduleGuard.closedModules(tenantId));
+    /** 定时任务模板列表（Q5 2026-12-27 对齐 ZCode）：平台通用四项，不依赖业务模块，全部可用 */
+    public List<AutomationTemplateVo> listTemplates() {
+        return AutomationTemplateCatalog.list();
     }
 
     /**
@@ -161,15 +161,29 @@ public class AssistantAutomationService {
         return vo;
     }
 
-    /** 未来 5 次预览（新建/编辑页日程卡） */
-    public List<String> preview(String scheduleType, String scheduleTime, String weekdays) {
+    /**
+     * 未来 5 次预览（新建/编辑页日程卡；不落库）。编辑时带 {@code id}：调度没改就沿用它原来的锚点日，
+     * 这样预览和保存后算出来的「下次」一致（Q5 天 / 周 / 月 / 年按锚点数节奏）。
+     */
+    public List<String> preview(String tenantId, Long userId, Long id, String scheduleType, Integer scheduleInterval,
+                                String scheduleTime, String weekdays) {
         try {
-            AutomationSchedule.validate(scheduleType, scheduleTime, weekdays);
+            AutomationSchedule.validate(scheduleType, scheduleTime, weekdays, scheduleInterval);
         } catch (IllegalArgumentException e) {
             throw new ServiceException(e.getMessage(), 400);
         }
+        LocalDateTime now = now();
+        LocalDate anchor = now.toLocalDate();
+        if (id != null && AutomationSchedule.needsAnchor(scheduleType)) {
+            Automation a = requireOwn(tenantId, userId, id);
+            if (a.getScheduleAnchorDate() != null
+                && sameSchedule(a, scheduleType, scheduleInterval, scheduleTime, weekdays)) {
+                anchor = a.getScheduleAnchorDate();
+            }
+        }
         List<String> out = new ArrayList<>();
-        for (LocalDateTime t : AutomationSchedule.preview(now(), scheduleType, scheduleTime, weekdays, 5)) {
+        for (LocalDateTime t : AutomationSchedule.preview(now, scheduleType, scheduleTime, weekdays,
+            scheduleInterval, anchor, 5)) {
             out.add(t.format(MINUTE));
         }
         return out;
@@ -206,6 +220,8 @@ public class AssistantAutomationService {
         a.setTitle(bo.getTitle().trim());
         a.setPrompt(bo.getPrompt().trim());
         a.setScheduleType(bo.getScheduleType());
+        a.setScheduleInterval(intervalOf(bo));
+        a.setScheduleAnchorDate(AutomationSchedule.needsAnchor(bo.getScheduleType()) ? now().toLocalDate() : null);
         a.setScheduleTime(bo.getScheduleTime());
         a.setWeekdays(AutomationSchedule.WEEKLY.equals(bo.getScheduleType())
             ? joinDays(bo.getWeekdays()) : null);
@@ -214,7 +230,7 @@ public class AssistantAutomationService {
         a.setTimeZone("Asia/Shanghai");
         a.setEnabled("1");
         a.setBuiltin("0");
-        a.setNextRunAt(AutomationSchedule.next(now(), a.getScheduleType(), a.getScheduleTime(), a.getWeekdays()));
+        a.setNextRunAt(nextOf(a, now()));
         a.setCreateBy(userId);
         automationMapper.insertOne(a);
         return toVo(a, false);
@@ -224,17 +240,26 @@ public class AssistantAutomationService {
     public AutomationVo update(String tenantId, Long userId, Long id, AutomationBo bo) {
         validateBo(bo);
         Automation a = requireOwn(tenantId, userId, id);
+        boolean scheduleChanged = !sameSchedule(a, bo.getScheduleType(), bo.getScheduleInterval(),
+            bo.getScheduleTime(), bo.getWeekdays());
         a.setTitle(bo.getTitle().trim());
         a.setPrompt(bo.getPrompt().trim());
         a.setScheduleType(bo.getScheduleType());
+        a.setScheduleInterval(intervalOf(bo));
+        // Q5：改了调度才把节奏锚点换成今天；没改就沿用原来的（预览同口径，见 preview）
+        if (AutomationSchedule.needsAnchor(a.getScheduleType())) {
+            if (scheduleChanged || a.getScheduleAnchorDate() == null) {
+                a.setScheduleAnchorDate(now().toLocalDate());
+            }
+        } else {
+            a.setScheduleAnchorDate(null);
+        }
         a.setScheduleTime(bo.getScheduleTime());
         a.setWeekdays(AutomationSchedule.WEEKLY.equals(bo.getScheduleType())
             ? joinDays(bo.getWeekdays()) : null);
         a.setMcpServers(sanitizeMcpServers(bo.getMcpServers()));
         applyBudget(a, bo);
-        a.setNextRunAt("1".equals(a.getEnabled())
-            ? AutomationSchedule.next(now(), a.getScheduleType(), a.getScheduleTime(), a.getWeekdays())
-            : null);
+        a.setNextRunAt("1".equals(a.getEnabled()) ? nextOf(a, now()) : null);
         a.setUpdateBy(userId);
         if (automationMapper.updateOwn(a) == 0) {
             throw new ServiceException("自动化不存在或无权修改", 404);
@@ -257,9 +282,7 @@ public class AssistantAutomationService {
                 throw new ServiceException("租户级暂停需由租户负责人确认恢复", 403);
             }
         }
-        LocalDateTime next = enabled
-            ? AutomationSchedule.next(now(), a.getScheduleType(), a.getScheduleTime(), a.getWeekdays())
-            : null;
+        LocalDateTime next = enabled ? nextOf(a, now()) : null;
         if (automationMapper.toggleOwn(tenantId, userId, id, enabled ? "1" : "0", next) == 0) {
             throw new ServiceException("自动化不存在或无权操作", 404);
         }
@@ -293,8 +316,7 @@ public class AssistantAutomationService {
         String closedModule = moduleGuard.firstClosedModule(tenantId, a.getUsedModules());
         if (closedModule != null) {
             if (!closedModule.equals(a.getPausedByModule())) {
-                LocalDateTime next = AutomationSchedule.next(now(), a.getScheduleType(),
-                    a.getScheduleTime(), a.getWeekdays());
+                LocalDateTime next = nextOf(a, now());
                 if (automationMapper.markPaused(tenantId, a.getId(), closedModule, next) > 0) {
                     notifier.modulePaused(a, closedModule);
                 }
@@ -302,8 +324,7 @@ public class AssistantAutomationService {
             throw new ServiceException(AutomationModuleGuard.pausedMessage(closedModule), 400);
         }
         if (a.getPausedByModule() != null) {
-            automationMapper.clearPaused(tenantId, a.getId(),
-                AutomationSchedule.next(now(), a.getScheduleType(), a.getScheduleTime(), a.getWeekdays()));
+            automationMapper.clearPaused(tenantId, a.getId(), nextOf(a, now()));
             notifier.moduleResumed(a, a.getPausedByModule());
         }
         LocalDateTime now = now();
@@ -610,8 +631,7 @@ public class AssistantAutomationService {
             }
             LocalDateTime slot = a.getNextRunAt();
             LocalDateTime base = slot.isBefore(now.minus(AutomationSchedule.CATCH_UP_WINDOW)) ? now : slot;
-            LocalDateTime next = AutomationSchedule.next(base, a.getScheduleType(),
-                a.getScheduleTime(), a.getWeekdays());
+            LocalDateTime next = nextOf(a, base);
             // 平台转向 B2（门禁 #26）：引用了已关模块 → 暂停一次，不执行、不计失败、不生成失败记录。
             // markPaused 条件更新返回 1 才通知——同一次暂停在多实例/多轮扫描里只发一条。
             String closedModule = moduleGuard.firstClosedModule(a.getTenantId(), a.getUsedModules());
@@ -660,8 +680,7 @@ public class AssistantAutomationService {
             if (moduleGuard.firstClosedModule(a.getTenantId(), a.getUsedModules()) != null) {
                 continue;
             }
-            LocalDateTime next = AutomationSchedule.next(now(), a.getScheduleType(),
-                a.getScheduleTime(), a.getWeekdays());
+            LocalDateTime next = nextOf(a, now());
             if (automationMapper.clearPaused(a.getTenantId(), a.getId(), next) > 0) {
                 notifier.moduleResumed(a, a.getPausedByModule());
                 resumed++;
@@ -701,6 +720,12 @@ public class AssistantAutomationService {
     private Automation ensureBuiltin(String tenantId) {
         Automation exists = automationMapper.selectBuiltin(tenantId);
         if (exists != null) {
+            // Q5（2026-12-27）：存量内置行还留着旧「每日未交摘要」文案时回写为平台通用文案
+            if (!BUILTIN_TITLE.equals(exists.getTitle()) || !BUILTIN_PROMPT.equals(exists.getPrompt())) {
+                automationMapper.updateBuiltinCopy(tenantId, BUILTIN_TITLE, BUILTIN_PROMPT);
+                exists.setTitle(BUILTIN_TITLE);
+                exists.setPrompt(BUILTIN_PROMPT);
+            }
             return exists;
         }
         Automation a = new Automation();
@@ -790,7 +815,8 @@ public class AssistantAutomationService {
             throw new ServiceException("任务描述最多 2000 个字", 400);
         }
         try {
-            AutomationSchedule.validate(bo.getScheduleType(), bo.getScheduleTime(), bo.getWeekdays());
+            AutomationSchedule.validate(bo.getScheduleType(), bo.getScheduleTime(), bo.getWeekdays(),
+                bo.getScheduleInterval());
         } catch (IllegalArgumentException e) {
             throw new ServiceException(e.getMessage(), 400);
         }
@@ -828,6 +854,30 @@ public class AssistantAutomationService {
         return days.stream().map(String::valueOf).reduce((x, y) -> x + "," + y).orElse("");
     }
 
+    /** 按行配置算下一次（Q5：间隔类型带间隔 + 节奏锚点日）；TenantLifecycleService 同包复用 */
+    static LocalDateTime nextOf(Automation a, LocalDateTime after) {
+        return AutomationSchedule.next(after, a.getScheduleType(), a.getScheduleTime(), a.getWeekdays(),
+            a.getScheduleInterval(), a.getScheduleAnchorDate());
+    }
+
+    /** Q5：仅间隔类型带间隔，其余类型落 null */
+    private static Integer intervalOf(AutomationBo bo) {
+        return intervalOf(bo.getScheduleType(), bo.getScheduleInterval());
+    }
+
+    /** 提交的调度和行里存的是否一致（改名字 / 指令 / 预算不算改调度；须在 validate 之后调用） */
+    private boolean sameSchedule(Automation a, String type, Integer interval, String time, String weekdays) {
+        return Objects.equals(a.getScheduleType(), type)
+            && Objects.equals(a.getScheduleInterval(), intervalOf(type, interval))
+            && Objects.equals(a.getScheduleTime(), time)
+            && Objects.equals(a.getWeekdays(),
+                AutomationSchedule.WEEKLY.equals(type) ? joinDays(weekdays) : null);
+    }
+
+    private static Integer intervalOf(String type, Integer interval) {
+        return AutomationSchedule.isInterval(type) ? interval : null;
+    }
+
     private String normalizeFilter(String filter) {
         if (filter == null) {
             return "ALL";
@@ -859,13 +909,15 @@ public class AssistantAutomationService {
         vo.setTitle(a.getTitle());
         vo.setPrompt(a.getPrompt());
         vo.setScheduleType(a.getScheduleType());
+        vo.setScheduleInterval(a.getScheduleInterval());
         vo.setScheduleTime(a.getScheduleTime());
         vo.setWeekdays(a.getWeekdays());
         vo.setMcpServers(a.getMcpServers());
         // 平台转向 B2：前端据此显示「已暂停：模块未开启」
         vo.setUsedModules(AutomationModuleGuard.parse(a.getUsedModules()));
         vo.setPausedByModule(a.getPausedByModule());
-        vo.setScheduleText(AutomationSchedule.describe(a.getScheduleType(), a.getScheduleTime(), a.getWeekdays()));
+        vo.setScheduleText(AutomationSchedule.describe(a.getScheduleType(), a.getScheduleTime(),
+            a.getWeekdays(), a.getScheduleInterval()));
         boolean builtin = "1".equals(a.getBuiltin());
         // 内置项状态以租户配置为准（管理员在管理页改过也同步）
         vo.setEnabled(builtin ? (tenantConfig.digestEnabled(a.getTenantId()) ? "1" : "0") : a.getEnabled());

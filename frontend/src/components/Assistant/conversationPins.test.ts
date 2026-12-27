@@ -8,7 +8,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => store.delete(k)
 });
 
-const { convPins, initConvPins, loadPins, toggleConvPin } = await import('./conversationPins');
+const { convPins, initConvPins, loadPins, syncConvPins, toggleConvPin } = await import('./conversationPins');
 
 const U1 = { tenantId: 't1', userId: '1' };
 const U2 = { tenantId: 't1', userId: '2' };
@@ -58,6 +58,15 @@ describe('conversationPins', () => {
     expect(store.get('assistant:pins')).toBe(JSON.stringify(['global']));
   });
 
+  it('Q10-16 syncConvPins：以服务端为准去重保序写盘，空列表清空', () => {
+    syncConvPins([9, '3', 9, '', '7']);
+    expect(convPins.value).toEqual(['9', '3', '7']);
+    expect(JSON.parse(store.get(scopedPinsKey(U1, 'personal')) ?? '[]')).toEqual(['9', '3', '7']);
+    syncConvPins([]);
+    expect(convPins.value).toEqual([]);
+    expect(JSON.parse(store.get(scopedPinsKey(U1, 'personal')) ?? '[]')).toEqual([]);
+  });
+
   it('换账号看不到上一个人的置顶', () => {
     initConvPins(U1, 'personal');
     toggleConvPin('mine');
@@ -73,5 +82,38 @@ describe('conversationPins', () => {
     expect(JSON.parse(store.get(scopedPinsKey(U1, 'company')) ?? '[]')).toEqual(['c1']);
     initConvPins(U1, 'personal');
     expect(convPins.value).toEqual(['p1']);
+  });
+
+  it('GLM54 P2-5 存量迁移：本地有、服务端没有的置顶 id 首次同步时补 POST /pin，只迁一次', () => {
+    toggleConvPin('9');
+    toggleConvPin('8'); // 本地 ['8','9']
+    const posted: string[] = [];
+    const pin = (id: string) => {
+      posted.push(id);
+      return Promise.resolve();
+    };
+    syncConvPins(['7'], pin);
+    expect(posted).toEqual(['8', '9']);
+    // 本地表合并服务端 + 存量，等下次服务端回包带上 isPinned
+    expect(convPins.value).toEqual(['7', '8', '9']);
+    // 第二次同步不再重复补写，完全以服务端为准
+    syncConvPins(['7'], pin);
+    expect(posted).toEqual(['8', '9']);
+    expect(convPins.value).toEqual(['7']);
+  });
+
+  it('GLM54 P2-5 迁移每格只做一次：换用户后新格仍会迁移自己的存量', () => {
+    toggleConvPin('a');
+    const posted: string[] = [];
+    const pin = (id: string) => {
+      posted.push(id);
+      return Promise.resolve();
+    };
+    syncConvPins([], pin);
+    expect(posted).toEqual(['a']);
+    initConvPins(U2, 'personal');
+    toggleConvPin('b');
+    syncConvPins([], pin);
+    expect(posted).toEqual(['a', 'b']);
   });
 });

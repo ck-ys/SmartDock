@@ -43,7 +43,9 @@ describe('工单 D 接线守卫 · 专家页挂载与页签权限', () => {
     expect(page).toMatch(/v-if="canManage"[\s\S]{0,220}全部状态/);
     expect(page).toContain('全部来源');
     expect(page).toContain('位 · 已启用');
-    expect(page).toContain('位 · 同租户共享');
+    // 2026-12-27 工作包 B（Q3-4）：成员视角计数去「同租户共享」作用域词
+    expect(page).not.toContain('同租户');
+    expect(page).toContain('return `${list.length} 位`;');
   });
 
   it('批量：管理员入口、勾选规则、确认框与部分失败提示接线', () => {

@@ -89,7 +89,7 @@ describe('Q13 上传资料流程接线（源码守卫）', () => {
     expect(comp).toContain('!uploadBusy.value');
     expect(comp).toContain('uploadWorkspaceFile(tid, c.file as File)');
     // 发送带附件卡片：Composer 把已就绪附件随 send 事件传给回合；MsgFlow 渲染卡片；历史由后端数据决定
-    expect(comp).toContain('const sentAttachments: SentAttachmentCard[]');
+    expect(comp).toContain('let sentAttachments: SentAttachmentCard[];');
     expect(comp).toContain("emit('send', q, stampMap[THINK[thinkLevel.value].tier] ?? '', fwdProps(), sentAttachments.length ? sentAttachments : undefined);");
     const MSGFLOW = read(path.resolve(HERE, 'MsgFlow.vue'));
     const USE = read(path.resolve(HERE, 'useAssistant.ts'));
@@ -107,8 +107,11 @@ describe('Q13 上传资料流程接线（源码守卫）', () => {
     expect(COMPOSER).toContain('未发送附件只在内存，不落 localStorage');
   });
 
-  it('审查回修：换会话清空胶囊并中止在途上传；批量只统计本批失败；拖入目录提示后直接返回', () => {
-    expect(COMPOSER).toContain('for (const c of uploadCapsules.value) abortCapsuleUpload(c.id);');
+  it('Q10-05 回修：换会话保留附件胶囊槽位（不中止在途上传）；批量只统计本批失败；拖入目录提示后直接返回', () => {
+    expect(COMPOSER).toContain('slot.uploadCapsules');
+    expect(COMPOSER).toContain('capsuleOwners');
+    expect(COMPOSER).toContain('refreshAttachmentsForSlot(ownerKey, tid)');
+    expect(COMPOSER).not.toContain('for (const c of uploadCapsules.value) abortCapsuleUpload(c.id);');
     expect(COMPOSER).toContain('const beforeIds = new Set(uploadCapsules.value.map((c) => c.id));');
     expect(COMPOSER).toContain("(c) => c.kind === 'folder' && c.phase === 'failed' && !beforeIds.has(c.id)");
     expect(COMPOSER).toContain('const canCount = !props.state.draftMode || props.state.draftCreated;');
@@ -130,7 +133,8 @@ function fnBody(src: string, name: string): string {
 describe('Q13 上传缺陷修复接线（源码守卫）', () => {
   it('多选附件按已领取名额计数，不把同批兄弟误判超限', () => {
     const comp = scriptOf(COMPOSER);
-    expect(comp).toMatch(/const claimed = claimAttachmentSlot\(uploadCapsules\.value, c\.id, attachments\.value\.length, ATTACH_MAX_COUNT\);/);
+    expect(comp).toContain('const attCount = sameSlot && !editBufferActive ? attachments.value.length : slot.attachments.length;');
+    expect(comp).toMatch(/const claimed = claimAttachmentSlot\(baseList, c\.id, attCount, ATTACH_MAX_COUNT\);/);
     expect(comp).toContain('uploadCapsules.value = claimed.list;');
     expect(comp).toContain('if (!claimed.ok) {');
     expect(comp).not.toContain("x.id !== c.id && x.kind === 'attachment' && x.phase !== 'failed'");

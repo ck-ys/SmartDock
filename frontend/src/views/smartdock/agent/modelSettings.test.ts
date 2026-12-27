@@ -105,7 +105,7 @@ describe('模型设置接线（Q2-1 / K-1）', () => {
   const composer = readFileSync(resolve(root, '../../components/Assistant/Composer.vue'), 'utf8');
 
   it('设置壳「模型设置」节对所有可进设置页用户直接挂载同一面板（Q4-1 恢复，不再给成员假占位）', () => {
-    expect(settings).toContain("type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant'");
+    expect(settings).not.toContain('type SectionKey =');
     expect(settings).toContain('<ModelSettingsPanel :tenant-id="identity.tenantId" />');
     expect(settings).toContain('data-set-row="model-settings"');
     const modelStart = settings.indexOf(`<section v-else-if="section === 'model'"`);

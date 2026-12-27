@@ -385,3 +385,53 @@ describe('Q11-3 表格三件套 / Mermaid / FileRef', () => {
     expect(renderMd('[没有扩展名](notes/report)')).not.toContain('data-file-ref');
   });
 });
+
+describe('GLM54 P2-6 静态只读模式（公开分享页无宿主委托）', () => {
+  it('代码块不出复制按钮（保留语言标签与源码）', () => {
+    const html = renderMd('```js\nconst a = 1;\n```', { static: true });
+    expect(html).toContain('<div class="cc"><div class="cc-bar"><span>js</span></div><pre><code>');
+    expect(html).not.toContain('cc-copy');
+    expect(html).toContain('const a = 1;');
+  });
+
+  it('chart 围栏退化成代码块（不出空占位 .dcs-chart / data-chart）', () => {
+    const html = renderMd('```chart\n{"type":"bar","data":[1,2]}\n```', { static: true });
+    expect(html).not.toContain('dcs-chart');
+    expect(html).not.toContain('data-chart');
+    expect(html).toContain('<span>chart</span>');
+    expect(html).toContain('type');
+    // 正常模式仍出挂载占位（阳性对照）
+    expect(renderMd('```chart\n{"type":"bar"}\n```')).toContain('class="dcs-chart"');
+  });
+
+  it('mermaid 围栏退化成代码块（不出挂载占位）', () => {
+    const html = renderMd('```mermaid\ngraph TD; A-->B;\n```', { static: true });
+    expect(html).not.toContain('mermaid-src');
+    expect(html).not.toContain('data-mermaid');
+    expect(html).toContain('<span>mermaid</span>');
+    expect(html).toContain('graph TD; A--&gt;B;');
+  });
+
+  it('表格不出操作条按钮（无 tbl-bar / tbl-act / data-md），保留 .tbl-scroll 横向滚动容器', () => {
+    const html = renderMd('| 任务 | 数量 |\n| --- | --- |\n| 周报 | 3 |', { static: true });
+    expect(html).toContain('<div class="tbl-scroll"><table>');
+    expect(html).not.toContain('tbl-bar');
+    expect(html).not.toContain('tbl-act');
+    expect(html).not.toContain('data-md');
+  });
+
+  it('站内链接 / 文件引用 / 任务卡降级纯文本（不出 data-dcs-link / data-file-ref / 按钮）', () => {
+    const html = renderMd('看 [任务](/smartdock/mission) 和 [周报](notes/weekly.md)\n\n[详情任务](/smartdock/mission/detail/123456)', { static: true });
+    expect(html).not.toContain('data-dcs-link');
+    expect(html).not.toContain('data-file-ref');
+    expect(html).not.toContain('task-card');
+    expect(html).not.toContain('<button');
+    expect(html).toContain('看 任务 和 周报');
+    expect(html).toContain('详情任务');
+  });
+
+  it('静态模式产物不含任何 button（公开页无宿主委托，所有按钮都是死控件）', () => {
+    const html = renderMd('```chart\n{bad}\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |', { static: true });
+    expect(html).not.toContain('<button');
+  });
+});

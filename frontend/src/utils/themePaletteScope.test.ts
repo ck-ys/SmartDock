@@ -205,7 +205,7 @@ describe('色板选择器只在智能体设置页', () => {
     expect(agentSettings).not.toContain('followTenantPalette');
     expect(agentSettings).not.toContain('updateThemePalette');
     expect(agentSettings).toContain("appearance: '外观'");
-    expect(agentSettings).toContain("type SectionKey = 'general' | 'model' | 'appearance' | 'memory' | 'security' | 'tenant'");
+    expect(agentSettings).not.toContain('type SectionKey =');
   });
 
   it('设置页写明 5 套主题只作用于工作台与本机，且不再有暖纸 / 冷灰预设与跟随单位行', () => {

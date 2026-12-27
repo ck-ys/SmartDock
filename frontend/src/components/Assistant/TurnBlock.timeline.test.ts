@@ -131,17 +131,15 @@ afterEach(() => {
 });
 
 describe('Q1–Q4/Q7：15 项固定样本按先后穿插（正文夹在过程行之间）', () => {
-  it('时间线 15 项顺序与板面一致：思考→合并→待办→合并→正文→纯改文件→待办→思考→合并→正文→单步→待办→合并→正文→单步读取', async () => {
+  it('Q9-04 时间线 13 项顺序与板面一致：思考并进工具组→待办→合并→正文→纯改文件→待办→思考并组→正文→单步→待办→合并→正文→单步读取', async () => {
     const root = await mount(turnInterleavedFixture);
     expect(tlKinds(root)).toEqual([
-      'think',
       'group',
       'todo',
       'group',
       'text',
       'group',
       'todo',
-      'think',
       'group',
       'text',
       'single',
@@ -151,48 +149,45 @@ describe('Q1–Q4/Q7：15 项固定样本按先后穿插（正文夹在过程行
       'single'
     ]);
     const items = Array.from(root.querySelector('.tl')!.children);
-    // 1 思考
-    expect(txt(items[0])).toContain('思考 持续了 6 秒');
-    // 2 合并 A：10 查 2 跑 4 改，铅笔图标，不带文件名
-    expect(txt(items[1].querySelector('.prow-main'))).toBe('已查阅 10 项，已执行 2 命令，已修改 4 文件');
-    expect(iconSvg(items[1])).toContain(iconPath('pencil'));
-    expect(items[1].querySelector('.chips')).toBeNull();
-    // 3 待办 2/7
-    expect(txt(items[2].querySelector('.trow-cat'))).toBe('待办');
-    expect(txt(items[2].querySelector('.trow-main'))).toContain('重出 21 张最佳方案 UI 图');
-    expect(txt(items[2].querySelector('.trow-meta'))).toBe('2/7');
-    // 4 合并 B：11 查 3 跑 1 改
-    expect(txt(items[3].querySelector('.prow-main'))).toBe('已查阅 11 项，已执行 3 命令，已修改 1 文件');
-    expect(items[3].querySelector('.chips')).toBeNull();
-    // 5 正文 p1
-    expect(txt(items[4])).toContain('先把改法定下来');
-    // 6 纯改文件行：3 个文件名
-    expect(txt(items[5].querySelector('.prow-main'))).toBe('已修改 3 文件');
-    expect(Array.from(items[5].querySelectorAll('.fchip-n')).map((el) => txt(el))).toEqual([
+    // 1 合并 A（思考 1 并入组）：10 查 2 跑 4 改，铅笔图标，不带文件名
+    expect(txt(items[0].querySelector('.prow-main'))).toBe('已查阅 10 项，已执行 2 命令，已修改 4 文件');
+    expect(iconSvg(items[0])).toContain(iconPath('pencil'));
+    expect(items[0].querySelector('.chips')).toBeNull();
+    // 2 待办 2/7
+    expect(txt(items[1].querySelector('.trow-cat'))).toBe('待办');
+    expect(txt(items[1].querySelector('.trow-main'))).toContain('重出 21 张最佳方案 UI 图');
+    expect(txt(items[1].querySelector('.trow-meta'))).toBe('2/7');
+    // 3 合并 B：11 查 3 跑 1 改
+    expect(txt(items[2].querySelector('.prow-main'))).toBe('已查阅 11 项，已执行 3 命令，已修改 1 文件');
+    expect(items[2].querySelector('.chips')).toBeNull();
+    // 4 正文 p1
+    expect(txt(items[3])).toContain('先把改法定下来');
+    // 5 纯改文件行：3 个文件名
+    expect(txt(items[4].querySelector('.prow-main'))).toBe('已修改 3 文件');
+    expect(Array.from(items[4].querySelectorAll('.fchip-n')).map((el) => txt(el))).toEqual([
       'guide-header.html',
       'guide-terms.html',
       'guide-best.html'
     ]);
-    expect(items[5].querySelector('.fchip-more')).toBeNull();
-    // 7 待办 4/7；8 思考 9 秒
-    expect(txt(items[6].querySelector('.trow-meta'))).toBe('4/7');
-    expect(txt(items[7])).toContain('思考 持续了 9 秒');
-    // 9 合并 D：3 查 3 跑 7 改
-    expect(txt(items[8].querySelector('.prow-main'))).toBe('已查阅 3 项，已执行 3 命令，已修改 7 文件');
-    // 10 正文 p2
-    expect(txt(items[9])).toContain('正文已经全部换完');
-    // 11 单步「已执行 1 命令」
-    expect(txt(items[10].querySelector('.prow-main'))).toBe('已执行 1 命令');
-    // 12 待办 5/7
-    expect(txt(items[11].querySelector('.trow-meta'))).toBe('5/7');
-    // 13 合并 H：2 跑 1 改
-    expect(txt(items[12].querySelector('.prow-main'))).toBe('已执行 2 命令，已修改 1 文件');
-    // 14 正文 p3
-    expect(txt(items[13])).toContain('检查已全部通过');
-    // 15 单步「已读取 guide-1440-rev.png」
-    expect(txt(items[14].querySelector('.prow-main'))).toBe('已读取');
-    expect(txt(items[14].querySelector('.fchip-n'))).toBe('guide-1440-rev.png');
-    expect(iconSvg(items[14])).toContain(iconPath('search'));
+    expect(items[4].querySelector('.fchip-more')).toBeNull();
+    // 6 待办 4/7
+    expect(txt(items[5].querySelector('.trow-meta'))).toBe('4/7');
+    // 7 合并 D（思考 2 并入组）：3 查 3 跑 7 改
+    expect(txt(items[6].querySelector('.prow-main'))).toBe('已查阅 3 项，已执行 3 命令，已修改 7 文件');
+    // 8 正文 p2
+    expect(txt(items[7])).toContain('正文已经全部换完');
+    // 9 单步执行（Q9-01 保留命令目标）
+    expect(txt(items[8].querySelector('.prow-main'))).toBe('已执行 node gate.cjs --mut break-anchor');
+    // 10 待办 5/7
+    expect(txt(items[9].querySelector('.trow-meta'))).toBe('5/7');
+    // 11 合并 H：2 跑 1 改
+    expect(txt(items[10].querySelector('.prow-main'))).toBe('已执行 2 命令，已修改 1 文件');
+    // 12 正文 p3
+    expect(txt(items[11])).toContain('检查已全部通过');
+    // 13 单步「已读取 guide-1440-rev.png」
+    expect(txt(items[12].querySelector('.prow-main'))).toBe('已读取');
+    expect(txt(items[12].querySelector('.fchip-n'))).toBe('guide-1440-rev.png');
+    expect(iconSvg(items[12])).toContain(iconPath('search'));
     // 不再有整轮统计行 / 中段折叠 / 另外 N 步
     expect(root.querySelector('.proc-stats')).toBeNull();
     expect(root.querySelector('.midfold')).toBeNull();
@@ -210,7 +205,7 @@ describe('Q1–Q4/Q7：15 项固定样本按先后穿插（正文夹在过程行
     }
   });
 
-  it('点一行 1 次原地展开全部明细（16 步的 A 组一次出 16 个 .kid），再点收回', async () => {
+  it('点一行 1 次原地展开全部明细（16 步的 A 组 + 组内思考项），再点收回', async () => {
     const root = await mount(turnInterleavedFixture);
     const groupA = root.querySelectorAll('.titem')[0];
     const head = groupA.querySelector('.prow') as HTMLElement;
@@ -219,10 +214,19 @@ describe('Q1–Q4/Q7：15 项固定样本按先后穿插（正文夹在过程行
     expect(head.getAttribute('aria-expanded')).toBe('true');
     const detail = groupA.querySelector('.prow-detail') as HTMLElement;
     expect(detail).toBeTruthy();
-    expect(detail.querySelectorAll('.kid')).toHaveLength(16);
+    // Q9-04：思考项是组内 button.kid.kthink；工具步仍 16 个
+    expect(detail.querySelectorAll('.kid[data-step-id]')).toHaveLength(16);
+    const thinkKid = detail.querySelector('.kid.kthink') as HTMLElement;
+    expect(thinkKid.tagName).toBe('BUTTON');
+    expect(thinkKid.getAttribute('aria-expanded')).toBe('false');
+    expect(txt(thinkKid)).toContain('思考 持续了 6 秒');
+    thinkKid.click();
+    await flush();
+    expect(thinkKid.getAttribute('aria-expanded')).toBe('true');
+    expect(txt(detail.querySelector('.kid-det'))).toContain('先确认范围与要改的图，再逐节动手。');
     expect(txt(head.querySelector('.prow-main'))).toBe('已查阅 10 项，已执行 2 命令，已修改 4 文件');
     // 明细里第 1 步：已读取 + 文件 chip
-    const first = detail.querySelectorAll('.kid')[0];
+    const first = detail.querySelector('.kid[data-step-id="a-r0"]') as HTMLElement;
     expect(txt(first.querySelector('.kv'))).toBe('已读取');
     expect(txt(first.querySelector('.fchip-n'))).toBe('guide.md');
     // 明细里执行步骤：terminal 图标 + 等宽命令
@@ -293,17 +297,32 @@ describe('Q1–Q4/Q7：15 项固定样本按先后穿插（正文夹在过程行
     stat.click();
     await flush();
     expect(root.querySelector('.dcs-turn')!.getAttribute('data-folded')).toBe('0');
-    expect(root.querySelectorAll('.think')).toHaveLength(2);
+    // Q9-04：两段思考都并进了工具组，顶层不再有独立 .think
+    expect(root.querySelectorAll('.think')).toHaveLength(0);
     expect(root.querySelectorAll('.titem')).toHaveLength(5);
   });
 
-  it('思考行单独一行：默认不展开正文，点「思考」标题才出内容', async () => {
-    const root = await mount(turnInterleavedFixture);
+  it('思考行单独一行（无工具/正文断开时）：默认不展开正文，点「思考」标题才出内容（aria-expanded 联动）', async () => {
+    const turn: AssistantTurn = {
+      ...turnInterleavedFixture,
+      steps: [],
+      thinkSegs: [turnInterleavedFixture.thinkSegs[0]],
+      thinkText: turnInterleavedFixture.thinkSegs[0].text,
+      textSegs: [],
+      toolCalls: 0,
+      bufText: '',
+      shownLen: 0,
+      answerHtml: ''
+    };
+    const root = await mount(turn);
+    expect(root.querySelectorAll('.think')).toHaveLength(1);
     expect(root.querySelectorAll('.tk-b')).toHaveLength(0);
     const head = root.querySelector('.tk-h') as HTMLElement;
     expect(head.getAttribute('role')).toBe('button');
+    expect(head.getAttribute('aria-expanded')).toBe('false');
     head.click();
     await flush();
+    expect(head.getAttribute('aria-expanded')).toBe('true');
     expect(txt(root.querySelector('.tk-b'))).toBe('先确认范围与要改的图，再逐节动手。');
   });
 
@@ -318,10 +337,10 @@ describe('Q1–Q4/Q7：15 项固定样本按先后穿插（正文夹在过程行
 });
 
 describe('Q5-1：失败行红字「N 步失败」+ 自动展开停在失败步骤', () => {
-  it('9 步样例：含 2 步失败的混合组 → 默认自动展开，失败步骤标红，统计不数失败步', async () => {
+  it('9 步样例：含 2 步失败的混合组 → 默认自动展开，失败步骤标红，失败计入统计并单列「其中失败」', async () => {
     const root = await mount(turnFixture);
     const groups = root.querySelectorAll('.titem');
-    const group = groups[1] as HTMLElement; // 第 1 组是查阅/执行组（无失败），第 2 组是改文件组（含失败）
+    const group = groups[1] as HTMLElement; // 第 1 组是查阅/执行组（思考并入），第 2 组是改文件组（含失败）
     expect(group).toBeTruthy();
     const head = group.querySelector('.prow') as HTMLElement;
     // 失败组默认已自动展开（Q5-1），用户可手动收起
@@ -329,14 +348,15 @@ describe('Q5-1：失败行红字「N 步失败」+ 自动展开停在失败步�
     const detail = group.querySelector('.prow-detail') as HTMLElement;
     expect(detail).toBeTruthy();
     // 改文件 4 步 + 末尾查询审计失败步：相邻普通工具并成一行（5 步），含 2 步失败
-    expect(detail.querySelectorAll('.kid')).toHaveLength(5);
+    expect(detail.querySelectorAll('.kid[data-step-id]')).toHaveLength(5);
     const failedKids = Array.from(detail.querySelectorAll('.kid.kfail')) as HTMLElement[];
     expect(failedKids.map((el) => el.getAttribute('data-step-id'))).toEqual(['s-5d', 's-6']);
     expect(txt(failedKids[0].querySelector('.kerr'))).toContain('磁盘配额已满');
     expect(txt(failedKids[1].querySelector('.kerr'))).toContain('权限不足');
-    // 统计行：失败步不计数（3 个成功写里 weekly-report 重复只算 1 个 + meeting = 2 个文件）
-    expect(txt(head.querySelector('.prow-main'))).toBe('已修改 2 文件');
-    expect(txt(head.querySelector('.prow-fail'))).toBe('2 步失败');
+    // 统计行（Q9-05）：失败写入不增加修改文件数（成功写去重后 weekly-report + meeting = 2 文件）；
+    // 失败查阅计入「已查阅 1 项」，失败总数单列「其中失败 2」，不再另挂旧 .prow-fail
+    expect(txt(head.querySelector('.prow-main'))).toBe('已查阅 1 项，已修改 2 文件，其中失败 2');
+    expect(head.querySelector('.prow-fail')).toBeNull();
     // 混了查询步的组不是纯改文件行：不列文件名（Q3-1 只有纯改文件行才列）
     expect(head.querySelector('.chips')).toBeNull();
     // 另一组（非失败）保持收起
@@ -360,10 +380,13 @@ describe('Q5-1：失败行红字「N 步失败」+ 自动展开停在失败步�
     expect(root.querySelector('.prow-detail')).toBeNull();
   });
 
-  it('多审 P2-2：历史回放挂载只自动展开不抢滚动；直播中转失败才滚动定位', async () => {
-    const orig = Element.prototype.scrollIntoView;
+  it('多审 P2-2：历史回放挂载只自动展开不抢滚动；直播中转失败且失败行在视口内才滚动定位', async () => {
+    const origScroll = Element.prototype.scrollIntoView;
+    const origRect = Element.prototype.getBoundingClientRect;
     const scrollSpy = vi.fn();
     (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = scrollSpy;
+    (Element.prototype as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = () =>
+      ({ top: 100, bottom: 140, left: 0, right: 100, width: 100, height: 40, x: 0, y: 100, toJSON: () => ({}) }) as DOMRect;
     try {
       const history = await mount(turnFixture);
       await flush();
@@ -407,8 +430,103 @@ describe('Q5-1：失败行红字「N 步失败」+ 自动展开停在失败步�
       expect(liveRoot.querySelector('.prow-single.st-err .s-det')).toBeTruthy();
       expect(scrollSpy).toHaveBeenCalled();
     } finally {
-      (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = orig;
+      (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = origScroll;
+      (Element.prototype as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = origRect;
     }
+  });
+
+  it('Q9-25：失败行在视口外（用户上滚阅读）时自动展开不抢滚动', async () => {
+    const origScroll = Element.prototype.scrollIntoView;
+    const origRect = Element.prototype.getBoundingClientRect;
+    const scrollSpy = vi.fn();
+    (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = scrollSpy;
+    // 视口外（top 远超窗口底部）
+    (Element.prototype as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = () =>
+      ({ top: 4000, bottom: 4040, left: 0, right: 100, width: 100, height: 40, x: 0, y: 4000, toJSON: () => ({}) }) as DOMRect;
+    try {
+      const liveStep: AssistantStep = {
+        id: 'off-err',
+        name: 'execute',
+        verb: '执行命令',
+        argsText: '{"command":"node x.cjs"}',
+        brief: '',
+        resultFull: '',
+        status: 'run',
+        startedAt: 0,
+        durMs: 0,
+        seq: 1
+      };
+      const liveTurn = reactive<AssistantTurn>({
+        ...turnFixture,
+        phase: 'acting',
+        steps: [liveStep],
+        thinkSegs: [],
+        thinkText: '',
+        textSegs: [],
+        bufText: '',
+        shownLen: 0,
+        answerHtml: '',
+        toolCalls: 1
+      });
+      await mount(liveTurn);
+      liveTurn.steps[0].status = 'err';
+      liveTurn.steps[0].resultFull = '{"error":"boom"}';
+      liveTurn.phase = 'done';
+      await flush();
+      // 自动展开照常发生，但不滚走用户视口
+      expect(host?.querySelector('.prow-single.st-err .s-det')).toBeTruthy();
+      expect(scrollSpy).not.toHaveBeenCalled();
+    } finally {
+      (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = origScroll;
+      (Element.prototype as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = origRect;
+    }
+  });
+
+  it('DSFlash D-07：失败 exec 的摘要与错误正文解析 stderr/退出码，不直出原始 JSON（原文留在调用详情）', async () => {
+    const rawJson = JSON.stringify({
+      stdout: '',
+      stderr: 'cat: /workspace/missing.txt: No such file or directory',
+      exitCode: 1
+    });
+    const execErr: AssistantStep = {
+      id: 'exec-json-err',
+      name: 'execute',
+      verb: '执行命令',
+      argsText: JSON.stringify({ command: 'cat /workspace/missing.txt' }),
+      brief: rawJson,
+      resultFull: rawJson,
+      status: 'err',
+      startedAt: 0,
+      durMs: 10,
+      seq: 1
+    };
+    const turn: AssistantTurn = {
+      ...turnFixture,
+      phase: 'done',
+      steps: [execErr],
+      thinkSegs: [],
+      thinkText: '',
+      textSegs: [],
+      bufText: '',
+      shownLen: 0,
+      streamDone: true,
+      answerHtml: '',
+      toolCalls: 1
+    };
+    const root = await mount(turn);
+    const single = root.querySelector('.prow-single') as HTMLElement;
+    // 失败行默认自动展开
+    expect(single.classList.contains('is-open')).toBe(true);
+    const why = txt(single.querySelector('.s-why'));
+    expect(why).toContain('cat: /workspace/missing.txt');
+    expect(why).not.toContain('{"stdout"');
+    expect(single.querySelector('.failword')!.getAttribute('title')).toContain('退出码 1');
+    const errText = txt(single.querySelector('.sd-err .sd-t'));
+    expect(errText).toContain('cat: /workspace/missing.txt');
+    expect(errText).toContain('退出码 1');
+    expect(errText).not.toContain('{"stdout"');
+    // 原始 JSON 仍保留在「查看调用详情」
+    expect(txt(single.querySelector('.sd-raw pre'))).toContain('"exitCode":1');
   });
 
   it('全失败纯改文件组：不渲染空 chips，标题不退回「工具」', async () => {
@@ -439,8 +557,8 @@ describe('Q5-1：失败行红字「N 步失败」+ 自动展开停在失败步�
     };
     const root = await mount(turn);
     const head = root.querySelector('.prow') as HTMLElement;
-    expect(txt(head.querySelector('.prow-main'))).toBe('已修改 0 文件');
-    expect(txt(head.querySelector('.prow-fail'))).toBe('2 步失败');
+    expect(txt(head.querySelector('.prow-main'))).toBe('已修改 0 文件，其中失败 2');
+    expect(head.querySelector('.prow-fail')).toBeNull();
     expect(head.querySelector('.chips')).toBeNull();
   });
 });
@@ -534,8 +652,8 @@ describe('Q3-1 手机档文件 chips：≤430px 只留 1 个文件名，其余�
     });
     try {
       const root = await mount(turnInterleavedFixture);
-      const items = Array.from(root.querySelector('.tl')!.children);
-      const pure = items[5] as HTMLElement;
+      // 纯改文件组在 .titem 里仍排第 3（A/B/C/D/H）
+      const pure = root.querySelectorAll('.titem')[2] as HTMLElement;
       expect(Array.from(pure.querySelectorAll('.fchip-n')).map((el) => txt(el))).toEqual(['guide-header.html']);
       expect(txt(pure.querySelector('.fchip-more'))).toBe('+2');
     } finally {
@@ -569,7 +687,7 @@ describe('多审 P1-1：非直播相位（停止/等待确认/历史）不再显
     expect(iconSvg(errRoot.querySelector('.prow-single'))).not.toContain(iconPath('terminal'));
   });
 
-  it('stopped 回合里 status=run 的组：无扫光无转圈，组行显示中性当前步骤', async () => {
+  it('stopped 回合里 status=run 的组：无扫光无转圈，组行显示中性当前步骤 +「已停止」', async () => {
     const stopped: AssistantTurn = { ...turnLiveFixture, phase: 'stopped' };
     const root = await mount(stopped);
     expect(root.querySelector('.shimmer')).toBeNull();
@@ -579,6 +697,7 @@ describe('多审 P1-1：非直播相位（停止/等待确认/历史）不再显
     const main = txt(last.querySelector('.prow-main'));
     expect(main).toBe('修改 zh-CN.ts');
     expect(main).not.toContain('已');
+    expect(txt(last.querySelector('.prow-state'))).toBe('已停止');
   });
 
   it('waiting 回合的单步运行中命令：无转圈无扫光，显示中性「执行 <命令>」', async () => {
@@ -613,6 +732,7 @@ describe('多审 P1-1：非直播相位（停止/等待确认/历史）不再显
     const single = root.querySelector('.prow-single') as HTMLElement;
     expect(single).toBeTruthy();
     expect(txt(single.querySelector('.prow-main'))).toBe('执行 node gate.cjs --all');
+    expect(txt(single.querySelector('.prow-state'))).toBe('等待中');
     expect(txt(single)).not.toContain('已执行');
   });
 });

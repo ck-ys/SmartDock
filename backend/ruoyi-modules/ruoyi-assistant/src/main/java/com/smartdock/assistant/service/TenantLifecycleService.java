@@ -176,8 +176,7 @@ public class TenantLifecycleService {
         List<Automation> paused = automationMapper.selectTenantPaused(tenantId);
         int resumed = 0;
         for (Automation a : paused) {
-            LocalDateTime next = AutomationSchedule.next(LocalDateTime.now(ZONE), a.getScheduleType(),
-                a.getScheduleTime(), a.getWeekdays());
+            LocalDateTime next = AssistantAutomationService.nextOf(a, LocalDateTime.now(ZONE));
             if (automationMapper.resumeTenantPaused(tenantId, a.getId(), next, actorUserId) > 0) {
                 resumed++;
             }

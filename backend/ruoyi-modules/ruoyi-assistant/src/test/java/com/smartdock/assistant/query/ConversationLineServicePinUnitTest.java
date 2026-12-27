@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -116,6 +117,7 @@ class ConversationLineServicePinUnitTest {
     void 归档写入的状态值逐字为ARCHIVED() {
         AssistantConversationMapper mapper = mock(AssistantConversationMapper.class);
         when(mapper.selectOwned(anyString(), anyLong(), anyLong())).thenReturn(owned());
+        when(mapper.update(isNull(), any())).thenReturn(1);
         new ConversationMetaService(mapper).archiveConversation(TENANT, USER_ID, CONV_ID);
 
         LambdaUpdateWrapper<AssistantConversation> wrapper = captureUpdate(mapper);
@@ -123,20 +125,23 @@ class ConversationLineServicePinUnitTest {
         assertThat(wrapper.getParamNameValuePairs().values())
             .as("归档写的值必须是 ARCHIVED").contains("ARCHIVED").doesNotContain("ACTIVE");
         assertThat(wrapper.getSqlSegment())
-            .as("归档条件必须带租户与会话 id").contains("tenant_id").containsPattern("\\bid\\b");
+            .as("归档条件必须带租户、归属、会话 id 与未删标志").contains("tenant_id").contains("user_id")
+            .contains("del_flag").containsPattern("\\bid\\b");
     }
 
     @Test
     void 恢复写入的状态值逐字为ACTIVE() {
         AssistantConversationMapper mapper = mock(AssistantConversationMapper.class);
         when(mapper.selectOwned(anyString(), anyLong(), anyLong())).thenReturn(owned());
+        when(mapper.update(isNull(), any())).thenReturn(1);
         new ConversationMetaService(mapper).restoreConversation(TENANT, USER_ID, CONV_ID);
 
         LambdaUpdateWrapper<AssistantConversation> wrapper = captureUpdate(mapper);
         assertTrue(wrapper.getSqlSet().startsWith("status="), "恢复 set 的列必须是 status，实际: " + wrapper.getSqlSet());
         assertThat(wrapper.getParamNameValuePairs().values())
             .as("恢复写的值必须是 ACTIVE").contains("ACTIVE").doesNotContain("ARCHIVED");
-        assertThat(wrapper.getSqlSegment()).contains("tenant_id").containsPattern("\\bid\\b");
+        assertThat(wrapper.getSqlSegment()).contains("tenant_id").contains("user_id")
+            .contains("del_flag").containsPattern("\\bid\\b");
     }
 
     /** 重命名写的是 trim 后的值（防「存了带空格的原串」这类静默漂移） */
