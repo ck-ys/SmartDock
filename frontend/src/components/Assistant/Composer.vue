@@ -122,7 +122,7 @@
         <div class="cmd-tip">
           {{
             cmd.mode === 'slash'
-              ? '命令 · ↑↓ 选择 · Tab 补全 · Enter 确认 · 支持拼音首字母（如 /db→待办）'
+              ? '命令 · ↑↓ 选择 · Tab 补全 · Enter 确认 · 支持拼音首字母（如 /sm→说明）'
               : cmd.mode === 'skill'
                 ? '技能 · ↑↓ 选择 · Enter 插入本条消息 · Esc 关闭'
                 : '引用任务 · ↑↓ 选择，Enter 回填'
@@ -130,7 +130,7 @@
         </div>
         <template v-for="(it, i) in cmd.items" :key="it.label">
           <div v-if="(i === 0 || cmd.items[i - 1].grp !== it.grp) && it.grp" class="cmd-grp">
-            {{ it.grp === 'fn' ? '功能命令' : it.grp === 'skill' ? '技能（仅本条消息生效）' : '快捷问句' }}
+            {{ it.grp === 'fn' ? '功能命令' : it.grp === 'skill' ? '技能（仅本条消息生效）' : '任务模块（已启用）' }}
           </div>
           <button
             class="cmd-it"
@@ -905,7 +905,9 @@ import { formatFinalMultiplier } from '@/utils/modelRate';
 import { matchAiCapability } from '@/api/smartdock/ai';
 import { mentionTasks } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
+import { useModuleStore } from '@/store/modules/module';
 import { roleOf } from './assistantCtx';
+import { composerChips, composerHints, slashAskCommands, slashPinyin, quickAbilities, missionModuleVisible } from './composerSuggestions';
 import { pushToast } from './toastStore';
 import { ensureFullAccessTicket } from './fullAccessTicket';
 import { OPENING_BLOCKED_MSG, shouldBlockSendForOpening } from './assistantOpening';
@@ -1031,6 +1033,7 @@ const QN = '①②③④⑤⑥⑦⑧⑨';
 
 /* 作用域集成（Q2/Q3/Q7）：身份/偏好/草稿/技能/收藏按 tenantId:userId:scope 分格 */
 const userStore = useUserStore();
+const moduleStore = useModuleStore();
 const scopeTick = ref(0);
 const identity = computed(() => {
   scopeTick.value;
@@ -1564,62 +1567,23 @@ const THINK = [
 /** 思考强度最深档的气泡（仅 CSS 视觉，对齐 ZCode；不参与档位语义） */
 const EFFORT_BUBBLES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
-/** 身份化快捷 chips（成员面无催办词——v12:76 断言守护口径） */
-const CHIPS_BY_ROLE: Record<string, Array<{ label: string; prompt: string }>> = {
-  publisher: [
-    { label: '我的待办', prompt: '我今天有哪些待办？' },
-    { label: '谁逾期了', prompt: '我名下的任务有谁逾期了吗？' },
-    { label: '任务进度', prompt: '我发布的任务提交进度怎么样？' },
-    { label: '怎么操作', prompt: '退回重做该怎么操作？' }
-  ],
-  admin: [
-    { label: '我的待办', prompt: '我今天有哪些待办？' },
-    { label: '谁逾期了', prompt: '我名下的任务有谁逾期了吗？' },
-    { label: '任务进度', prompt: '我发布的任务提交进度怎么样？' },
-    { label: '怎么操作', prompt: '退回重做该怎么操作？' }
-  ],
-  member: [
-    { label: '我的待办', prompt: '我今天有哪些待办？' },
-    { label: '截止提醒', prompt: '最近三天有哪些任务要截止了？' },
-    { label: '怎么操作', prompt: '退回重做该怎么操作？' },
-    { label: '查我的提交', prompt: '帮我查一下我的提交状态。' }
-  ]
-};
-/** 占位轮换词典（PHINT 三身份；有字/生成中不轮换） */
-const PHINT: Record<string, string[]> = {
-  publisher: [
-    '试试问：我有哪些待办？',
-    '试试问：谁逾期了？',
-    '试试问：怎么给未交的成员发催办？',
-    '试试问：广播任务是什么？',
-    '试试问：最近三天要截止什么？'
-  ],
-  admin: [
-    '试试问：我有哪些待办？',
-    '试试问：看板的「已提交」怎么算的？',
-    '试试问：追加类任务怎么拆批？',
-    '试试问：谁逾期了？',
-    '试试问：怎么撤回转发？'
-  ],
-  member: ['试试问：我有哪些待办？', '试试问：我交了吗？', '试试问：退回重做怎么操作？']
-};
-/** / 命令词典（批17 Q3 重组：功能命令=动作，快捷问句=替你说话；成员隐藏 /催办）。
+/** 输入区四处问法唯一清单（Q2-1）：通用问句固定给，任务问句只在后台真的打开任务演示模块时追加 */
+const missionOn = computed(() => missionModuleVisible({ loaded: moduleStore.loaded, enabled: moduleStore.isEnabled('mission') }));
+onMounted(() => {
+  if (!moduleStore.loaded) void moduleStore.fetch();
+});
+/** / 命令词典（批17 Q3 重组：功能命令=动作，快捷问句=替你说话）。
  *  act 系命令在 cmdPick 走本地动作分支（压缩/模型/用量/说明/新会话），不回填输入框；
- *  CMD_PINYIN=首字母缩写表——/db 也能筛出 /待办（cherry-studio 同款思路，中文输入刚需）。 */
+ *  CMD_PINYIN=首字母缩写表——/sm 也能筛出 /说明（cherry-studio 同款思路，中文输入刚需）。 */
 const CMD_PINYIN: Record<string, string> = {
-  '/待办': 'db',
-  '/逾期': 'yq',
-  '/进度': 'jd',
-  '/看板': 'kb',
-  '/催办': 'cb',
-  '/退修': 'tx',
   '/说明': 'sm',
   '/新会话': 'xhh',
   '/模型': 'mx',
   '/用量': 'yl'
 };
+const cmdPinyin = computed(() => ({ ...CMD_PINYIN, ...slashPinyin(missionOn.value) }));
 const matchCmd = (label: string, kw: string) =>
-  !kw || label.slice(1).startsWith(kw) || label.slice(1).includes(kw) || (CMD_PINYIN[label] ?? '').startsWith(kw);
+  !kw || label.slice(1).startsWith(kw) || label.slice(1).includes(kw) || (cmdPinyin.value[label] ?? '').startsWith(kw);
 const SLASH_CMDS = computed(() => {
   const fn = [
     { icon: 'sparkles', label: '/新会话', sub: '清空重开一段对话', text: '__NEW__' },
@@ -1627,17 +1591,7 @@ const SLASH_CMDS = computed(() => {
     { icon: 'receipt', label: '/用量', sub: '额度·次数·缓存明细', text: '__USAGE__' },
     { icon: 'file', label: '/说明', sub: '打开使用说明', text: '__HELP__' }
   ];
-  const ask = [
-    { icon: 'clipboard', label: '/待办', sub: '今天要处理什么', text: '我今天有哪些待办？' },
-    { icon: 'alarm', label: '/逾期', sub: '名下逾期情况', text: '我名下的任务有谁逾期了吗？' },
-    { icon: 'map-pin', label: '/进度', sub: '我发布的任务进度', text: '我发布的任务提交进度怎么样？' },
-    // BN-17 原型 PHINT/EXT_SUG 高频问句补 /看板 /退修
-    { icon: 'chart', label: '/看板', sub: '今日整体概况', text: '今日看板概况' },
-    { icon: 'undo', label: '/退修', sub: '退回重做怎么操作', text: '退回重做的任务该怎么操作？' }
-  ];
-  if (roleKey.value !== 'member') {
-    ask.splice(3, 0, { icon: 'megaphone', label: '/催办', sub: '给未交的人提个醒', text: '怎么给还没提交的成员发催办？' });
-  }
+  const ask = slashAskCommands(missionOn.value).map((c) => ({ icon: c.icon, label: c.label, sub: c.sub, text: c.text }));
   // Q15（2026-12-15 拍板）：/ 面板技能段复用 $ 面板同一目录与同一动作——选中插入本条消息的技能 chip，
   // 只列 available && enabled，不再挂会话级
   const skill = mentionSkillCatalog.value.map((sk) => ({
@@ -1646,7 +1600,7 @@ const SLASH_CMDS = computed(() => {
     sub: '技能 · 仅本条消息生效',
     text: '__MENTION__:' + sk.id
   }));
-  // fn 组在前、技能居中、快捷问句在后——syncCmd 过滤保序，模板按 grp 变化插组头
+  // fn 组在前、技能居中、任务问句在后——syncCmd 过滤保序，模板按 grp 变化插组头
   return [
     ...fn.map((c) => ({ ...c, grp: 'fn' as const })),
     ...skill.map((c) => ({ ...c, grp: 'skill' as const })),
@@ -1655,7 +1609,7 @@ const SLASH_CMDS = computed(() => {
 });
 
 const roleKey = computed(() => roleOf(userStore.roles, userStore.permissions));
-const roleChips = computed(() => CHIPS_BY_ROLE[roleKey.value] ?? CHIPS_BY_ROLE.teacher);
+const roleChips = computed(() => composerChips(missionOn.value));
 
 const draft = ref('');
 const fileQuotes = ref<FileQuoteRef[]>([]);
@@ -2776,26 +2730,15 @@ const addGroups = computed<AddGroup[]>(() => {
     groups.push({
       key: 'quick',
       label: '快捷能力',
-      rows: [
-        {
-          id: 'quick-todo',
-          kind: 'action',
-          tile: '办',
-          tileCls: 'todo',
-          label: '待办速览',
-          sub: '今天要处理什么',
-          run: () => quickSend('我的待办')
-        },
-        {
-          id: 'quick-urge',
-          kind: 'action',
-          tile: '催',
-          tileCls: 'urge',
-          label: '该催谁了？',
-          sub: '按截止和未交排序，挑一个催',
-          run: () => quickSend('最近哪个任务该催了？')
-        }
-      ]
+      rows: quickAbilities(missionOn.value).map((q) => ({
+        id: 'quick-' + q.id,
+        kind: 'action' as const,
+        tile: q.tile,
+        tileCls: q.tileCls,
+        label: q.label,
+        sub: q.sub,
+        run: () => quickSend(q.send)
+      }))
     });
   }
   groups.push({
@@ -3310,7 +3253,7 @@ const opening = computed(() => props.state.opening === true);
 const canSend = computed(() => !opening.value && !props.blocked && draft.value.trim().length > 0 && !uploadBusy.value);
 /** Q14 单按钮：生成中且没在打字才显示「停止」；一打字立刻变回排队——不然想排队却把回答停了 */
 const stopMode = computed(() => !opening.value && props.sending && draft.value.trim() === '');
-const phPool = computed(() => PHINT[roleKey.value] ?? PHINT.teacher);
+const phPool = computed(() => composerHints(missionOn.value));
 const placeholder = computed(() => {
   if (opening.value) {
     return OPENING_BLOCKED_MSG;

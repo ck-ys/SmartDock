@@ -21,7 +21,7 @@
         <NoModelGuide v-if="noModel" :can-configure="canConfigureModel" :can-enter-backend="canEnterBackend" @configure="goConfigureModel" @backend="goBackend" @refresh="refreshModelGate" />
         <div v-else class="ag-dcol">
           <h1 class="ag-h1">今天帮你做点什么</h1>
-          <p class="ag-sub">选一张卡，或直接说要做的事；@ 带文件、/ 调技能。卡片只帮填进输入框，不会自动发送。</p>
+          <p class="ag-sub">选一张卡，或直接说要做的事；@ 引用任务、/ 调技能。卡片只帮填进输入框，不会自动发送。</p>
         </div>
       </template>
 
@@ -41,35 +41,17 @@
               noun="技能"
               @enabled="onSkillsEnabled"
             />
-            <div v-if="canUseAssistant && cando.length" class="ag-cards">
-              <!-- 经典浅色 / 经典深色：恢复改版前（df8f7d1d）的四张卡片 DOM 与文案（字母图标 + 原名 + 原说明） -->
-              <template v-if="originalTheme">
-                <button
-                  v-for="s in cando"
-                  :key="s.id"
-                  type="button"
-                  class="ag-card"
-                  :class="{ 'is-unavailable': !s.available }"
-                  :aria-disabled="!s.available"
-                  :aria-label="s.available ? `用「${s.name}」开个头：${s.desc}` : `「${s.name}」暂不可用：${s.disabledReason}，点击查看详情`"
-                  :title="s.available ? (s.desc ? `${s.name}：${s.desc}` : s.name) : `${s.name}：${s.disabledReason}`"
-                  @click="pick(s)"
-                  @mouseenter="onCardEnter(s)"
-                  @mouseleave="onCardLeave(s)"
-                >
-                  <span class="ag-card-ico" aria-hidden="true">{{ s.name.slice(0, 1) }}</span>
-                  <span class="ag-card-main">
-                    <span class="ag-card-title">{{ s.name }}</span>
-                    <span v-if="!s.available" class="ag-card-reason">暂不可用 · {{ s.disabledReason }}</span>
-                    <span v-else-if="s.desc" class="ag-card-desc">{{ s.desc }}</span>
-                  </span>
-                  <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
+            <template v-if="canUseAssistant && visibleCards.length">
+              <!-- 5 套主题统一走 homeCardView（中文短句 + 线性图标）；卡片区有「换一批」轮换下一组 -->
+              <div class="ag-cards-head">
+                <span class="ag-cards-label">试试这些</span>
+                <button v-if="canShuffleCards" type="button" class="ag-cards-shuffle" @click="nextCardBatch">
+                  <IconSpan name="refresh" :size="12" /> 换一批
                 </button>
-              </template>
-              <!-- 方案一 / 方案二 / 方案三：中文短句 + 线性图标（homeCardCopy.ts） -->
-              <template v-else>
+              </div>
+              <div class="ag-cards">
                 <button
-                  v-for="s in cando"
+                  v-for="s in visibleCards"
                   :key="s.id"
                   type="button"
                   class="ag-card"
@@ -91,8 +73,8 @@
                   </span>
                   <IconSpan class="ag-card-go" name="arrow-right" :size="13" />
                 </button>
-              </template>
-            </div>
+              </div>
+            </template>
             <div v-else-if="!canUseAssistant" class="ag-strip-empty" role="status">
               当前账号没有使用 AI 助手的权限——找管理员开通后再试。
             </div>
@@ -155,12 +137,12 @@ import { shouldShowDemoNotice } from '@/components/DemoNotice/demoNotice';
 import { useUserStore } from '@/store/modules/user';
 import { usePermissionStore } from '@/store/modules/permission';
 import { useModuleStore } from '@/store/modules/module';
-import { useSettingsStore } from '@/store/modules/settings';
 import { NOT_FOUND_ROUTE_PATH } from '@/router';
 import { BACKEND_HOME_PATH, hasBackendMenus, readBackendPath } from '@/utils/workspaceNav';
 import { getConversationByThread, getAssistantStatus } from '@/api/smartdock/assistant';
 import { buildSkillDraft, shouldGhostOnHover } from './prefill';
-import { homeCardView, isOriginalWorkbenchTheme } from './homeCardCopy';
+import { homeCardView } from './homeCardCopy';
+import { buildCardPool, cardBatch, nextCardOffset, hasNextCardBatch } from '@/components/Assistant/homeCards';
 import { isAgentNavTarget } from './agentNav';
 import { canConfigureModels, modelGateOf, routeReachable } from './modelGate';
 import NoModelGuide from './NoModelGuide.vue';
@@ -174,12 +156,7 @@ const router = useRouter();
 const route = useRoute();
 const userStore = useUserStore();
 const moduleStore = useModuleStore();
-const settingsStore = useSettingsStore();
 const wsRef = ref<InstanceType<typeof AssistantWorkspace>>();
-
-/** 5 套主题（C1/C2 契约）：原版浅 / 原版深恢复改版前卡片 DOM，方案一 / 二 / 三走中文短句与线性图标 */
-const wsTheme = computed(() => settingsStore.workbenchTheme);
-const originalTheme = computed(() => isOriginalWorkbenchTheme(wsTheme.value));
 
 /** 技能条（Q5）：三路取数、合并、空态文案都在 useSkillStrip；模块开关后自动重读 */
 const { cando, stripEmptyText, skillFailed, loading: skillLoading, failed: skillFailedState, unavailableCount: unavailableSkillCount, catalog, load: loadSkillStrip, followModuleChanges } =
@@ -187,6 +164,22 @@ const { cando, stripEmptyText, skillFailed, loading: skillLoading, failed: skill
 const loading = skillLoading;
 const failed = skillFailedState;
 followModuleChanges();
+/** 首页卡片池（Q1-3 换一批）：最近用过的排前 + 整份技能目录补足；换一批顺延下一组 */
+const cardOffset = ref(0);
+const cardPool = computed<SkillCandoRow[]>(() =>
+  buildCardPool(
+    cando.value,
+    catalog.value.map((s) => ({ ...s, source: 'catalog' as const, count: 0 }))
+  )
+);
+const visibleCards = computed(() => cardBatch(cardPool.value, cardOffset.value));
+const canShuffleCards = computed(() => hasNextCardBatch(cardPool.value.length));
+watch([catalog, cando], () => {
+  cardOffset.value = 0;
+});
+function nextCardBatch() {
+  cardOffset.value = nextCardOffset(cardPool.value.length, cardOffset.value);
+}
 /** 一键开启模块后重读技能条（可见性来自后端最新状态） */
 function onSkillsEnabled() {
   void loadSkillStrip();
@@ -535,6 +528,34 @@ async function applyDeepLink(row: DeepLinkRow | null) {
 /* 建议卡：纸墨卡片 —— 白底细边、线性小图标、中文短句两行内（Q4 方案二） */
 .ag-chips-wrap {
   margin-top: 14px;
+}
+.ag-cards-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+.ag-cards-label {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--mut);
+}
+.ag-cards-shuffle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mut);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 17px;
+  cursor: pointer;
+}
+.ag-cards-shuffle:hover {
+  color: var(--text);
 }
 .ag-cards {
   display: grid;
