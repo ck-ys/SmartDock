@@ -8,7 +8,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => store.delete(k)
 });
 
-const { convPins, initConvPins, loadPins, toggleConvPin } = await import('./conversationPins');
+const { convPins, initConvPins, loadPins, syncConvPins, toggleConvPin } = await import('./conversationPins');
 
 const U1 = { tenantId: 't1', userId: '1' };
 const U2 = { tenantId: 't1', userId: '2' };
@@ -56,6 +56,15 @@ describe('conversationPins', () => {
     expect(loadPins()).toEqual([]);
     expect(store.has('dcs:assistant:pins')).toBe(false);
     expect(store.get('assistant:pins')).toBe(JSON.stringify(['global']));
+  });
+
+  it('Q10-16 syncConvPins：以服务端为准去重保序写盘，空列表清空', () => {
+    syncConvPins([9, '3', 9, '', '7']);
+    expect(convPins.value).toEqual(['9', '3', '7']);
+    expect(JSON.parse(store.get(scopedPinsKey(U1, 'personal')) ?? '[]')).toEqual(['9', '3', '7']);
+    syncConvPins([]);
+    expect(convPins.value).toEqual([]);
+    expect(JSON.parse(store.get(scopedPinsKey(U1, 'personal')) ?? '[]')).toEqual([]);
   });
 
   it('换账号看不到上一个人的置顶', () => {

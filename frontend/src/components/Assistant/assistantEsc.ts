@@ -5,11 +5,12 @@
  * 1. 重命名输入框 → 只取消重命名（不停生成）
  * 2. pending 确认卡 → 聚焦/提示确认卡（不停止、不关面板）
  * 3. 帮助弹层 → 关帮助
- * 4. 各菜单/侧栏（任务筛选 / 更多 / 任务菜单 / 会话菜单 / 侧栏）
- * 5. 输入区弹层（命令 / 组合 / auto / ring / 风险确认等）
- * 6. 须知门 → 吞掉 Esc
- * 7. 无任何弹层且生成中 → 停止生成（输入框聚焦也算，和停止按钮 title「Esc 同效」一致）
- * 8. 其它 → none（宿主可自行决定是否收起面板）
+ * 4. 状态胶囊浮层（Q10-02）→ 只关浮层并回焦胶囊
+ * 5. 各菜单/侧栏（个人菜单 / 任务筛选 / 更多 / 任务菜单 / 会话菜单 / 侧栏）
+ * 6. 输入区弹层（命令 / 组合 / auto / ring / 风险确认等）
+ * 7. 须知门 → 吞掉 Esc
+ * 8. 无任何弹层且生成中 → 停止生成（输入框聚焦也算，和停止按钮 title「Esc 同效」一致）
+ * 9. 其它 → none（宿主可自行决定是否收起面板）
  *
  * 注意：inputFocused 只是上下文，不作为提前拦截条件——只有重命名这类输入弹层才优先。
  */
@@ -17,6 +18,9 @@ export type EscAction =
   | 'cancel-rename'
   | 'pending-ask'
   | 'help'
+  | 'capsule'
+  | 'find'
+  | 'user-menu'
   | 'task-filter'
   | 'more-menu'
   | 'task-menu'
@@ -31,6 +35,12 @@ export interface EscContext {
   renaming?: boolean;
   pendingAsk?: boolean;
   helpOpen?: boolean;
+  /** Q10-02：状态胶囊浮层正在展开 */
+  capsuleOpen?: boolean;
+  /** Q10-26：会话内查找条正在展开 */
+  findOpen?: boolean;
+  /** Q10-08：左下个人菜单正在展开 */
+  userMenuOpen?: boolean;
   taskFilterOpen?: boolean;
   moreOpen?: boolean;
   taskMenuOpen?: boolean;
@@ -47,6 +57,9 @@ export function resolveEscAction(ctx: EscContext): EscAction {
   if (ctx.renaming) return 'cancel-rename';
   if (ctx.pendingAsk) return 'pending-ask';
   if (ctx.helpOpen) return 'help';
+  if (ctx.capsuleOpen) return 'capsule';
+  if (ctx.findOpen) return 'find';
+  if (ctx.userMenuOpen) return 'user-menu';
   if (ctx.taskFilterOpen) return 'task-filter';
   if (ctx.moreOpen) return 'more-menu';
   if (ctx.taskMenuOpen) return 'task-menu';

@@ -6,6 +6,7 @@
       type="button"
       class="cap"
       :class="[it.tone, { open: openId === it.id }]"
+      :data-cap-id="it.id"
       :aria-expanded="openId === it.id ? 'true' : 'false'"
       :aria-controls="openId === it.id ? 'status-cap-pop' : undefined"
       :title="it.title"
@@ -42,9 +43,25 @@
             </span>
             <span v-if="detailElapsed(d)" class="cap-elapsed">{{ detailElapsed(d) }}</span>
           </button>
+          <button
+            v-else-if="d.path"
+            type="button"
+            class="cap-li-main is-clickable"
+            :aria-label="`查看 ${d.text} 的改动`"
+            :title="`查看 ${d.text} 的改动`"
+            @click="openFileDiff(d)"
+          >
+            <img class="cap-ficon" :src="fileIconUrl(d.path)" alt="" aria-hidden="true" />
+            <span class="cap-dt">
+              <b v-if="d.label">{{ d.label }}</b>
+              <span>{{ d.text }}</span>
+            </span>
+            <span v-if="typeof d.added === 'number' && typeof d.removed === 'number'" class="cap-diff">
+              <b class="cap-add">+{{ d.added }}</b> <b class="cap-del">−{{ d.removed }}</b>
+            </span>
+          </button>
           <div v-else class="cap-li-main">
-            <img v-if="d.path" class="cap-ficon" :src="fileIconUrl(d.path)" alt="" aria-hidden="true" />
-            <span v-else class="cap-dot" aria-hidden="true">
+            <span class="cap-dot" aria-hidden="true">
               <IconSpan v-if="d.state === 'done'" name="check" :size="11" />
             </span>
             <span class="cap-dt">
@@ -81,7 +98,7 @@
  * 子智能体明细支持点击打开只读子会话、行尾停止（请求上浮父会话处理），
  * 底部目录按钮打开「子智能体目录」页签；运行中耗时用独立秒级时钟刷新。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import IconSpan from './IconSpan.vue';
 import { fileIconUrl } from './fileIcon';
 import { filePanel } from './filePanel';
@@ -94,6 +111,7 @@ const emit = defineEmits<{
   'open-subagent': [runId: string];
   'stop-subagent': [runId: string];
   'open-directory': [];
+  'open-file-diff': [path: string];
 }>();
 
 const rootEl = ref<HTMLElement | null>(null);
@@ -116,23 +134,45 @@ function iconOf(id: StatusCapsuleId): string {
 function toggle(id: StatusCapsuleId) {
   openId.value = openId.value === id ? '' : id;
 }
+/** Q10-02 / Q9-26：关闭胶囊浮层；refocus=true 时把焦点还给打开它的胶囊按钮，Esc 关闭后焦点不丢 */
+function closePop(refocus = false) {
+  if (!openId.value) return;
+  const id = openId.value;
+  openId.value = '';
+  if (refocus) {
+    void nextTick(() => {
+      rootEl.value?.querySelector<HTMLElement>(`[data-cap-id="${id}"]`)?.focus();
+    });
+  }
+}
+function hasOpenPop(): boolean {
+  return !!openId.value;
+}
+function escClosePop(): boolean {
+  if (!openId.value) return false;
+  closePop(true);
+  return true;
+}
 function onDocPointer(e: Event) {
   if (!openId.value) return;
   const el = rootEl.value;
   if (el && e.target instanceof Node && el.contains(e.target)) return;
-  openId.value = '';
+  closePop();
 }
 function onDocKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !openId.value) return;
-  openId.value = '';
+  if (e.key !== 'Escape' || !openId.value || e.defaultPrevented) return;
+  // 先关浮层并吃掉按键：宿主 onPageEsc 看到 defaultPrevented 就不再落到 stop
+  e.preventDefault();
+  e.stopPropagation();
+  closePop(true);
 }
 function closeIfGone() {
   if (openId.value && !props.items.some((i) => i.id === openId.value)) {
-    openId.value = '';
+    closePop();
   }
 }
 function openAllFiles() {
-  openId.value = '';
+  closePop();
   filePanel.openList();
 }
 function openSubagent(d: StatusCapsuleDetail) {
@@ -146,8 +186,15 @@ function stopSubagent(d: StatusCapsuleDetail) {
   }
 }
 function openDirectory() {
-  openId.value = '';
+  closePop();
   emit('open-directory');
+}
+/** Q10-15：文件变更明细点击 → 右栏审查页签直达该文件的改动 */
+function openFileDiff(d: StatusCapsuleDetail) {
+  if (d.path) {
+    closePop();
+    emit('open-file-diff', d.path);
+  }
 }
 
 /** 运行中子体的耗时：startedAt 存在时每秒重算；已结束用 elapsedMs 定格 */
@@ -182,6 +229,8 @@ function syncElapsedTimer() {
 }
 
 watch(() => props.items.map((i) => i.id).join(','), closeIfGone);
+
+defineExpose({ hasOpenPop, escClosePop });
 watch(hasActiveElapsed, syncElapsedTimer, { immediate: true });
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointer);
@@ -370,6 +419,22 @@ html[data-palette='zcode'] .status-caps {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.cap-diff {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cap-add {
+  color: var(--dcs-color-success);
+  font-weight: 600;
+}
+.cap-del {
+  color: var(--dcs-color-danger);
+  font-weight: 600;
 }
 .cap-stop {
   flex: none;

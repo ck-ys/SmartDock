@@ -26,6 +26,7 @@ import {
   workspaceRewindOption,
   type EditSession
 } from './editState';
+import { beginQueueEdit, cancelQueueEdit, moveQueueItem, submitQueueEdit, type QueueEditState } from './queueEdit';
 import { getAgentPrefs, lastUseKey } from './prefsStore';
 import { resolveStoreIdentity, type IdentityInput } from './assistantScope';
 import {
@@ -441,6 +442,8 @@ export interface AssistantState {
   /** 队列（v3.18）：排队消息同时上屏灰气泡（Q2A），pending=尚未转正 */
   queue: { text: string; pendingId: number }[];
   queuePaused: boolean;
+  /** Q10-01：正在编辑的排队消息（目标项原位冻结；草稿暂存在编辑态里，不入队） */
+  queueEditing: QueueEditState | null;
   /** R1（2026-10-13）：disabled=管理员已停用该用户的助手（批③ 用户额度禁用闸）——
    *  后端 /status 早已返回 quotaDisabled，此前前端零消费（被禁用户打开助手零提示） */
   banner: '' | 'offline' | 'auth' | 'quota' | 'degraded' | 'disabled';
@@ -706,6 +709,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
   };
   const savedThread = persistKey ? safeGet(persistKey) : null;
+  /** Q10-06：初始 threadId 来自本地持久化（刷新恢复）——首屏 50 条外要拉回历史或清成新草稿 */
+  const restoredFromStorage = Boolean(savedThread && savedThread.length > 8);
   let prefs = scopedMode
     ? getAgentPrefs(currentIdentity, currentScope)
     : getAgentPrefs(currentIdentity.userId || 'anon');
@@ -731,6 +736,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     opening: false,
     queue: [],
     queuePaused: false,
+    queueEditing: null,
     banner: '',
     gateDone: (() => (persistKey ? safeGet(persistKey.replace(':thread:', ':gateOk:')) === '1' : false))(),
     gatePendQ: '',
@@ -2431,14 +2437,21 @@ export function useAssistant(options: UseAssistantOptions = {}) {
       qDrained = 0;
       return;
     }
-    // ①答完补发队首前，输入框草稿自动排进队尾（字永远不丢）
-    const draft = (bindings.getDraft?.() ?? '').trim();
+    // Q10-01：正在编辑的排队项原位冻结——轮到它时暂停自动续跑，后面的项保持顺序等待
+    const editingId = state.queueEditing?.pendingId;
+    if (editingId != null && state.queue[0]?.pendingId === editingId) {
+      return;
+    }
+    // ①答完补发队首前，输入框草稿自动排进队尾（字永远不丢）；
+    //    编辑排队消息时输入框里是编辑正文（不是用户新草稿），不能把它当草稿再排一遍
+    const draft = editingId != null ? '' : (bindings.getDraft?.() ?? '').trim();
     if (draft) {
       state.queue.push({ text: draft, pendingId: pendingIdSeq++ });
       bindings.clearDraft?.();
       toast(`你打的「${draft.slice(0, 16)}」已自动排队，不会丢`);
     }
     const next = state.queue.shift()!;
+    syncQueueEditing();
     qDrained += 1;
     const myGen = convGen;
     setTimeout(() => {
@@ -2553,18 +2566,60 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     send(t.question);
   }
 
-  /** 队列条三项操作：✎ 撤回改 / ↗ 提前（回答中=挪队首）/ ✕ 移除；②暂停态收敛 */
+  /** 队列条三项操作：✎ 进入编辑（原位冻结、草稿暂存，不再把草稿 push 进队列） /
+   *  ↗ 提前 / ✕ 移除；②暂停态收敛 */
   function queueEdit(i: number, draft = ''): string {
-    const [item] = state.queue.splice(i, 1);
-    collapsePausedIfEmpty();
-    // BN-4 原型口径：回填前先护住用户正在打的字（入队不丢）
-    const d = draft.trim();
-    if (d) {
-      state.queue.push({ text: d, pendingId: pendingIdSeq++ });
-      toast('你打的「' + d.slice(0, 10) + (d.length > 10 ? '…' : '') + '」已自动排队，不会丢', 'ok');
+    if (state.queueEditing) {
+      toast('请先保存或取消正在编辑的排队消息', 'info');
+      return '';
     }
-    toast('已撤回到输入框——改完再发', 'ok');
-    return item.text;
+    const r = beginQueueEdit(state.queue, i, draft);
+    if (!r.editing) {
+      return '';
+    }
+    state.queueEditing = r.editing;
+    toast('正在编辑排队消息（原草稿已暂存，取消后恢复）', 'info');
+    return r.editText;
+  }
+  /** Q10-01：保存对排队消息的修改——原位替换并恢复进入编辑前暂存的草稿 */
+  function queueEditSubmit(text: string): string {
+    if (!state.queueEditing) {
+      return '';
+    }
+    const r = submitQueueEdit(state.queue, state.queueEditing, text);
+    state.queue = r.queue;
+    state.queueEditing = null;
+    toast('已更新排队消息', 'ok');
+    return r.restoredDraft;
+  }
+  /** Q10-01：取消编辑——队列不变，恢复暂存草稿 */
+  function queueEditCancel(): string {
+    const r = cancelQueueEdit(state.queueEditing);
+    state.queueEditing = null;
+    return r.restoredDraft;
+  }
+  /** Q10-21：排队消息上移 / 下移；正在编辑的那条冻结不可调序 */
+  function queueMove(i: number, delta: number) {
+    const editing = state.queueEditing;
+    if (editing) {
+      const targetIndex = i + delta;
+      const frozenIndex = state.queue.findIndex((x) => x.pendingId === editing.pendingId);
+      if (frozenIndex === i || frozenIndex === targetIndex) {
+        toast('正在编辑的排队消息暂不能调序，请先保存或取消', 'info');
+        return;
+      }
+    }
+    const next = moveQueueItem(state.queue, i, delta);
+    if (next === state.queue) {
+      return;
+    }
+    state.queue = next;
+    if (editing) {
+      const at = next.findIndex((x) => x.pendingId === editing.pendingId);
+      if (at >= 0) {
+        state.queueEditing = { ...editing, index: at };
+      }
+    }
   }
   /**
    * 队列「立即」：不排了，马上发这条——正在生成就先停掉当前轮再发。
@@ -2572,6 +2627,10 @@ export function useAssistant(options: UseAssistantOptions = {}) {
    */
   function queueGo(i: number) {
     if (i < 0 || i >= state.queue.length) {
+      return;
+    }
+    if (state.queueEditing && state.queue[i]?.pendingId === state.queueEditing.pendingId) {
+      toast('正在编辑的排队消息暂不能立即发送，请先保存或取消', 'info');
       return;
     }
     // B2：会话加载中不允许队列插队触发新回合
@@ -2582,6 +2641,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     // 注意：这里不拦 pending 确认卡——「弃卡改问」是既有防御路径（旧卡由 runTurn 入口
     // sweepStaleHitlCards 收掉，E2E 2026-10-10 实证），拦了会让队列消息永远发不出去
     const [item] = state.queue.splice(i, 1);
+    syncQueueEditing();
     state.queuePaused = false;
     if (!state.sending) {
       collapsePausedIfEmpty();
@@ -2594,11 +2654,31 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     toast('已停当前回答，马上发这条', 'ok');
   }
   function queueDrop(i: number) {
+    if (state.queueEditing && state.queue[i]?.pendingId === state.queueEditing.pendingId) {
+      toast('正在编辑的排队消息暂不能移除，请先保存或取消', 'info');
+      return;
+    }
     state.queue.splice(i, 1);
+    syncQueueEditing();
     collapsePausedIfEmpty();
     // BN-18 原型口径：移除有回执（队列清空恢复的 toast 由 collapsePausedIfEmpty 出）
     if (state.queue.length > 0) {
       toast('已从队列移除', 'ok');
+    }
+  }
+  /** 队列增删 / 调序后，按 pendingId 把编辑态下标重新对齐（条目被移走则退出编辑态） */
+  function syncQueueEditing() {
+    const e = state.queueEditing;
+    if (!e) {
+      return;
+    }
+    const at = state.queue.findIndex((x) => x.pendingId === e.pendingId);
+    if (at < 0) {
+      state.queueEditing = null;
+      return;
+    }
+    if (at !== e.index) {
+      state.queueEditing = { ...e, index: at };
     }
   }
   function queueResume() {
@@ -2949,6 +3029,7 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     }
     state.queue = [];
     state.queuePaused = false;
+    state.queueEditing = null;
     preemptText = null;
     qDrained = 0;
     if (!opts?.skipStop) {
@@ -3578,6 +3659,8 @@ export function useAssistant(options: UseAssistantOptions = {}) {
 
   return {
     state,
+    /** Q10-06：刷新初始化时 threadId 是否来自持久化（工作台据此处理首屏 50 条外恢复） */
+    restoredFromStorage,
     cur,
     send,
     stop,
@@ -3597,6 +3680,9 @@ export function useAssistant(options: UseAssistantOptions = {}) {
     /** ②（2026-10-31）：宿主取消计划卡时当场清服务端闸（失败静默，planDecision 仍兜底） */
     cancelPlanOnServer,
     queueEdit,
+    queueEditSubmit,
+    queueEditCancel,
+    queueMove,
     queueGo,
     queueDrop,
     queueResume,

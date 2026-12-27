@@ -7,20 +7,27 @@
     <!-- 左：会话列表（搜索/新会话/置顶/时间分组/归档折叠）；≤992 变历史会话抽屉 -->
     <div v-if="sideOpen" class="side-mask" @click="sideOpen = false"></div>
     <aside
+      v-show="variant !== 'agent' || isMobile || !sideCollapsed"
       ref="sideEl"
       class="side"
       :class="{ 'mobile-open': sideOpen }"
+      :style="sideStyle"
       aria-label="会话列表"
       :role="isMobile && sideOpen ? 'dialog' : undefined"
       :aria-modal="isMobile && sideOpen ? 'true' : undefined"
       :aria-hidden="isMobile && !sideOpen ? 'true' : undefined"
       :inert="(isMobile && !sideOpen) || undefined"
+      @keydown="onSideFocusKeydown"
     >
       <!-- 批3.6：agent 壳左栏 = 新任务 + 导航 + 搜索；会话页走下面旧分支，一行不变。
            2026-12-15 左栏按 ZCode 极简重做：业务与后台管理入口回企业后台，左栏只留智能体自己的导航。 -->
       <template v-if="variant === 'agent'">
         <!-- Q7-1（ZCode 同构）：品牌在侧栏顶部 48px；header 收进右侧会话面板内 -->
         <div class="ag-brand">
+          <!-- Q10-07：收起入口（桌面；手机档左栏已是抽屉，用侧栏里的关闭按钮） -->
+          <button class="side-collapse" type="button" title="收起侧栏" aria-label="收起侧栏" aria-expanded="true" @click="collapseSide">
+            <IconSpan name="panel-left" :size="16" />
+          </button>
           <BrandMark :size="22" />
           <span class="ag-brand-tx">智能体工作台</span>
         </div>
@@ -77,6 +84,21 @@
               >
                 <span>{{ v.label }}</span>
                 <IconSpan v-if="taskFilter === v.key" name="check" :size="12" />
+              </button>
+              <div class="ag-filter-sep" role="separator" />
+              <span class="ag-filter-hd">排序</span>
+              <button
+                v-for="s in CONVERSATION_SORT_OPTIONS"
+                :key="s.key"
+                type="button"
+                class="ag-filter-it"
+                :class="{ on: convSort === s.key }"
+                role="menuitemradio"
+                :aria-checked="convSort === s.key"
+                @click="pickSort(s.key)"
+              >
+                <span>{{ s.label }}</span>
+                <IconSpan v-if="convSort === s.key" name="check" :size="12" />
               </button>
             </div>
           </div>
@@ -137,7 +159,7 @@
           class="ag-side-empty"
         >
           <IconSpan name="message" :size="18" />
-          <p>{{ kw.trim() ? `没有匹配「${kw.trim()}」的会话` : taskFilter === 'archived' ? '还没有已归档的任务' : taskFilter === 'pinned' ? '还没有置顶任务' : taskFilter === 'running' ? '当前没有进行中的任务' : '还没有会话——点上面「新任务」开始' }}</p>
+          <p>{{ kw.trim() ? `没有匹配「${kw.trim()}」的会话` : taskFilter === 'archived' ? '还没有已归档的任务' : taskFilter === 'pinned' ? '还没有置顶任务' : taskFilter === 'unread' ? '没有未读任务' : taskFilter === 'running' ? '当前没有进行中的任务' : '还没有会话——点上面「新任务」开始' }}</p>
         </div>
         <el-empty
           v-else-if="!loading && emptyList"
@@ -168,7 +190,12 @@
                 :tabindex="0"
                 @keydown.enter.prevent="openFromList(c)"
                 @keydown.space.prevent="openFromList(c)"
-                @click="openFromList(c)"
+                @click="onConvItemClick(c)"
+                @contextmenu.prevent="openConvMenu($event, c)"
+                @pointerdown="onConvPointerDown($event, c)"
+                @pointerup="cancelConvLongPress"
+                @pointercancel="cancelConvLongPress"
+                @pointerleave="cancelConvLongPress"
               >
                 <!-- Q9-A：左侧 16px 槽只放「置顶 / 运行 / 出错」；图标接线板 Q1补-1：筛选视图平铺的文件夹任务行首保留文件夹图标 -->
                 <span v-if="c.folderTask === '1'" class="s-folder" aria-hidden="true"><IconSpan name="folder" :size="16" /></span>
@@ -177,21 +204,22 @@
                 <span v-else-if="rowStatus(c) === 'answering'" class="sspin" title="正在回答…"><IconSpan name="loader-circle" :size="14" /></span>
                 <span v-else class="sslot" aria-hidden="true" />
                 <div class="c-main">
-                  <div class="c-title" @dblclick.stop="startRename(c)">
+                  <div class="c-title" :title="displayTitle(c)" @dblclick.stop="startRename(c)">
                     <template v-if="renamingId === c.id">
                       <input
                         ref="renameRef"
                         v-model="renameVal"
                         class="c-rename"
                         maxlength="60"
-                        @keydown.enter="saveRename(c)"
-                        @keydown.esc.stop="renamingId = ''"
+                        @keydown.enter.stop.prevent="saveRename(c)"
+                        @keydown.esc.stop.prevent="renamingId = ''"
                         @blur="saveRename(c)"
                       />
                     </template>
                     <template v-else>{{ displayTitle(c) }}</template>
                   </div>
                 </div>
+                <span v-if="rowIsUnread(c) && String(c.id) !== String(selectedId)" class="c-unread" role="img" aria-label="未读" title="未读" />
                 <span class="c-time">{{ dayTime(c.lastMessageTime) }}</span>
                 <span v-if="renamingId !== c.id && c.id !== 'tmp'" class="c-ops">
                   <button title="重命名" aria-label="重命名" @click.stop="startRename(c)"><IconSpan name="pencil" :size="14" /></button>
@@ -237,7 +265,7 @@
           >
             <span v-if="c.folderTask === '1'" class="s-folder" aria-hidden="true"><IconSpan name="folder" :size="16" /></span>
             <div class="c-main">
-              <div class="c-title">{{ displayTitle(c) }}</div>
+              <div class="c-title" :title="displayTitle(c)">{{ displayTitle(c) }}</div>
             </div>
             <span class="c-time">{{ dayTime(c.lastMessageTime) }}</span>
             <span class="c-ops">
@@ -262,16 +290,118 @@
       </div>
 
       <!-- 批3.6：agent 壳左栏底部=当前用户（首字圆标 + 昵称 + 身份）；会话页不加这一块 -->
-      <div v-if="variant === 'agent'" class="ag-user">
-        <span class="ag-uav" aria-hidden="true">{{ userInitial }}</span>
-        <div class="ag-umeta">
-          <b>{{ userStore.nickname || userStore.name || '当前用户' }}</b>
-        </div>
+      <div v-if="variant === 'agent'" ref="userMenuEl" class="ag-user">
+        <!-- Q10-08：左下个人菜单（主题 / 语言 / 用量与成本 / 设置 / 退出登录） -->
+        <button
+          ref="userMenuBtnEl"
+          class="ag-user-btn"
+          type="button"
+          title="个人菜单"
+          aria-label="个人菜单"
+          aria-haspopup="menu"
+          :aria-expanded="userMenuOpen"
+          @click.stop="toggleUserMenu"
+        >
+          <span class="ag-uav" aria-hidden="true">{{ userInitial }}</span>
+          <span class="ag-umeta">
+            <b>{{ userStore.nickname || userStore.name || '当前用户' }}</b>
+          </span>
+        </button>
         <button class="ag-uset" type="button" title="设置" aria-label="设置" @click="openSettings">
           <IconSpan name="settings" :size="16" />
         </button>
+        <div v-if="userMenuOpen" class="ag-user-menu" role="menu" aria-label="个人菜单" @click.stop>
+          <button
+            type="button"
+            class="ag-um-row"
+            role="menuitem"
+            aria-haspopup="menu"
+            :aria-expanded="userMenuSub === 'theme'"
+            @click="toggleUserMenuSub('theme')"
+          >
+            <span>主题</span>
+            <span class="ag-um-val">{{ currentThemeLabel }}</span>
+          </button>
+          <div v-if="userMenuSub === 'theme'" class="ag-um-sub" role="group" aria-label="主题">
+            <button
+              v-for="t in WORKBENCH_THEME_OPTIONS"
+              :key="t.value"
+              type="button"
+              class="ag-um-opt"
+              :class="{ on: settingsStore.workbenchTheme === t.value }"
+              role="menuitemradio"
+              :aria-checked="settingsStore.workbenchTheme === t.value"
+              @click="pickWorkbenchTheme(t.value)"
+            >
+              <span>{{ t.label }}</span>
+              <IconSpan v-if="settingsStore.workbenchTheme === t.value" name="check" :size="12" />
+            </button>
+          </div>
+          <button
+            type="button"
+            class="ag-um-row"
+            role="menuitem"
+            aria-haspopup="menu"
+            :aria-expanded="userMenuSub === 'lang'"
+            @click="toggleUserMenuSub('lang')"
+          >
+            <span>语言</span>
+            <span class="ag-um-val">{{ appStore.language === 'en_US' ? 'English' : '简体中文' }}</span>
+          </button>
+          <div v-if="userMenuSub === 'lang'" class="ag-um-sub" role="group" aria-label="语言">
+            <button
+              type="button"
+              class="ag-um-opt"
+              :class="{ on: appStore.language === 'zh_CN' }"
+              role="menuitemradio"
+              :aria-checked="appStore.language === 'zh_CN'"
+              @click="pickLanguage('zh_CN')"
+            >
+              <span>简体中文</span>
+              <IconSpan v-if="appStore.language === 'zh_CN'" name="check" :size="12" />
+            </button>
+            <button
+              type="button"
+              class="ag-um-opt"
+              :class="{ on: appStore.language === 'en_US' }"
+              role="menuitemradio"
+              :aria-checked="appStore.language === 'en_US'"
+              @click="pickLanguage('en_US')"
+            >
+              <span>English</span>
+              <IconSpan v-if="appStore.language === 'en_US'" name="check" :size="12" />
+            </button>
+          </div>
+          <div class="ag-um-sep" role="separator"></div>
+          <button type="button" class="ag-um-row" role="menuitem" @click="openUsageFromMenu">用量与成本</button>
+          <button type="button" class="ag-um-row" role="menuitem" @click="openSettingsFromMenu">设置</button>
+          <div class="ag-um-sep" role="separator"></div>
+          <button type="button" class="ag-um-row ag-um-danger" role="menuitem" @click="logoutFromMenu">退出登录</button>
+        </div>
       </div>
+      <!-- Q10-07：桌面左栏收起后左上角保留展开 + 新任务入口（不把恢复入口一起藏掉） -->
+      <div
+        v-if="!isMobile && !sideCollapsed"
+        class="side-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整侧栏宽度"
+        :aria-valuemin="SIDE_MIN_WIDTH"
+        :aria-valuemax="SIDE_MAX_WIDTH"
+        :aria-valuenow="sideWidth"
+        :tabindex="0"
+        @pointerdown="startSideResize"
+        @keydown="onSideResizeKey"
+      />
     </aside>
+    <div v-if="variant === 'agent' && !isMobile && sideCollapsed" class="side-reopen" role="group" aria-label="侧栏已收起">
+      <button type="button" class="side-reopen-btn" title="展开侧栏" aria-label="展开侧栏" :aria-expanded="false" @click="expandSide">
+        <IconSpan name="panel-left" :size="16" />
+      </button>
+      <button type="button" class="side-reopen-btn" title="新任务" aria-label="新任务" @click="onNewSession()">
+        <IconSpan name="message-circle-plus" :size="16" />
+      </button>
+    </div>
 
     <!-- 右：对话区（单例 store 接管——与抽屉/全屏同一状态机，可继续对话） -->
     <!-- Q8/Q9/三反馈②：廊位由 StatPanel 解算写 --sp-strip 变量（面板贴内容列右缘），
@@ -288,11 +418,19 @@
           <IconSpan name="arrow-up-right" :size="16" /><span class="hd-back-tx">进入企业后台</span><span class="hd-back-m">企业后台</span>
         </button>
       </div>
+      <!-- Q10-04：子页期间聊天区 v-show 保活（不再整块卸载），有会话/运行中时给一条返回当前对话的入口 -->
+      <div v-if="subViewHasChat" class="sub-return-bar" role="status">
+        <span class="srb-tx">
+          <IconSpan :name="state.sending ? 'loader-circle' : 'message-circle'" :size="14" />
+          {{ state.sending ? '当前会话运行中' : '当前会话已保留' }}
+        </span>
+        <button type="button" class="srb-go" @click="backToChat">返回当前对话</button>
+      </div>
       <router-view />
       <!-- 已关闭模块的内联空态（接口回 MODULE_DISABLED 时淡入）：铺满主区，不遮顶栏与左栏 -->
       <ModuleDisabledHost variant="agent" />
     </section>
-    <section v-else ref="mainRef" class="main" :style="fpVars" :inert="(isMobile && sideOpen) || undefined" :class="{ 'ag-empty': agEmpty, 'ag-has-turns': variant === 'agent' && state.turns.length > 0, 'has-fp': filePanel.state.open && fpWide, 'fp-resizing': filePanel.state.resizing }">
+    <section v-show="!subView" ref="mainRef" class="main" :style="fpVars" :inert="(isMobile && sideOpen) || undefined" :class="{ 'ag-empty': agEmpty, 'ag-has-turns': variant === 'agent' && state.turns.length > 0, 'has-fp': filePanel.state.open && fpWide, 'fp-resizing': filePanel.state.resizing }">
       <!-- Q7-1（ZCode 同构）：工作台 header 在会话面板内：文件夹图标 + 标题 + ⋯ 更多菜单 + 右侧动作；
            draft/空态保留 48px 行放右侧动作，不渲染标题、无下边框 -->
       <div v-if="variant === 'agent'" class="main-hd ag-main-hd" :class="{ 'is-draft': agEmpty }">
@@ -446,10 +584,12 @@
            放在消息流与停靠区之间，HITL/反问出现时输入框收起、这一行仍保留待确认提示。 -->
       <div v-if="capsuleItems.length" class="ws-caps">
         <status-capsule-row
+          ref="capsuleRef"
           :items="capsuleItems"
           @open-subagent="onOpenSubagent"
           @stop-subagent="onStopSubagent"
           @open-directory="openSubagentDirectory"
+          @open-file-diff="onOpenFileDiff"
         />
       </div>
 
@@ -531,12 +671,16 @@
         @edit-cancel="onEditCancel"
         @stop="onStop"
         @queue-edit="onQueueEdit"
+        @queue-edit-submit="onQueueEditSubmit"
+        @queue-edit-cancel="onQueueEditCancel"
+        @queue-move="onQueueMove"
         @queue-go="onQueueGo"
         @queue-drop="onQueueDrop"
         @queue-resume="onQueueResume"
         @auto-level="setAutoLevel"
         @open-help="help.show()"
         @new-session="onNewSession($event)"
+        @open-conversation="onOpenConversationFromAddMenu"
         @folder-upload="openFolderUpload($event)"
         @view-files="onViewFiles"
         @compacted="onCompacted"
@@ -577,6 +721,7 @@
       <div v-if="fpWide && filePanel.state.open" class="fp-host">
         <workspace-side-pane
           :turns="state.turns"
+          :plans="planDirectory"
           :show-directory="variant === 'agent' ? undefined : false"
           @close="filePanel.close()"
           @retry="subagentPolling.refresh()"
@@ -624,6 +769,7 @@
         <workspace-side-pane
           v-if="filePanel.state.open"
           :turns="state.turns"
+          :plans="planDirectory"
           :show-directory="variant === 'agent' ? undefined : false"
           @close="filePanel.close()"
           @retry="subagentPolling.refresh()"
@@ -739,6 +885,81 @@
       @new-task="onPaletteNewTask"
       @open-conversation="onPaletteOpenConversation"
     />
+    <!-- Q10-26：Ctrl/Cmd+F 查找条（居中顶部；当前会话 / 全部会话标题） -->
+    <div v-if="findOpen" class="ws-find" role="search" aria-label="会话内查找">
+      <input
+        v-if="findScope === 'current'"
+        ref="findInputEl"
+        v-model="findQuery"
+        class="ws-find-in"
+        type="text"
+        aria-label="查找内容"
+        placeholder="在当前会话中查找"
+        @keydown.enter.prevent="stepFind($event.shiftKey ? -1 : 1)"
+        @keydown.esc.stop.prevent="closeFindBar"
+      />
+      <input
+        v-else
+        ref="findInputEl"
+        v-model="findQuery"
+        class="ws-find-in"
+        type="text"
+        aria-label="查找内容"
+        placeholder="在全部会话标题中查找"
+        @keydown.enter.prevent="stepFind($event.shiftKey ? -1 : 1)"
+        @keydown.esc.stop.prevent="closeFindBar"
+      />
+      <span class="ws-find-cnt" aria-live="polite">{{ findCountText(findIndex, findTotal) }}</span>
+      <div class="ws-find-nav">
+        <button type="button" class="ws-find-btn" aria-label="上一个匹配" title="上一个" @click="stepFind(-1)">↑</button>
+        <button type="button" class="ws-find-btn" aria-label="下一个匹配" title="下一个" @click="stepFind(1)">↓</button>
+      </div>
+      <div class="ws-find-scope" role="group" aria-label="查找范围">
+        <button
+          type="button"
+          class="ws-find-scope-btn"
+          :class="{ on: findScope === 'current' }"
+          :aria-pressed="findScope === 'current'"
+          @click="pickFindScope('current')"
+        >
+          当前会话
+        </button>
+        <button
+          type="button"
+          class="ws-find-scope-btn"
+          :class="{ on: findScope === 'all' }"
+          :aria-pressed="findScope === 'all'"
+          @click="pickFindScope('all')"
+        >
+          全部会话
+        </button>
+      </div>
+      <button type="button" class="ws-find-btn ws-find-x" aria-label="关闭查找" title="关闭" @click="closeFindBar">×</button>
+    </div>
+    <!-- Q10-18：会话行右键 / 长按菜单（Teleport 到 body、fixed 定位，不被左栏滚动容器裁掉） -->
+    <Teleport to="body">
+      <div
+        v-if="convMenu"
+        ref="convMenuEl"
+        class="conv-ctx"
+        role="menu"
+        aria-label="会话操作"
+        :style="{ left: convMenu.left + 'px', top: convMenu.top + 'px' }"
+        @click.stop
+        @keydown.stop
+      >
+        <button
+          v-for="it in convMenuItemsFor(convMenu.c)"
+          :key="it.key"
+          type="button"
+          role="menuitem"
+          class="conv-ctx-it"
+          @click="onConvMenuAction(it.key)"
+        >
+          {{ it.label }}
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -762,10 +983,13 @@ import {
   createFolderTask,
   deleteConversation,
   getConversationByThread,
+  getConversationByThreadSilent,
   listActions,
   listConversationIssues,
   listConversations,
   listMessages,
+  markConversationRead,
+  pinConversation,
   renameConversation,
   restoreConversation,
   type AssistantAction,
@@ -774,11 +998,41 @@ import {
   type AssistantRunIssue
 } from '@/api/smartdock/assistant';
 import { useUserStore } from '@/store/modules/user';
+import { useSettingsStore } from '@/store/modules/settings';
+import { useAppStore } from '@/store/modules/app';
+import { useI18n } from 'vue-i18n';
+import { useAccountMenu } from '@/composables/useAccountMenu';
+import { WORKBENCH_THEME_OPTIONS, workbenchThemeOptionOf } from '@/views/smartdock/agent/appearancePresets';
+import type { WorkbenchTheme } from '@/utils/theme';
+import {
+  SIDE_COLLAPSED_STORAGE_KEY,
+  SIDE_DEFAULT_WIDTH,
+  SIDE_MAX_WIDTH,
+  SIDE_MIN_WIDTH,
+  SIDE_WIDTH_STORAGE_KEY,
+  clampSideWidth,
+  dragSideWidth,
+  nextFocusIndex,
+  resizeSideWidthByKey,
+  resolveResizeAutoCollapse
+} from '@/components/Assistant/workspaceLayout';
 import { getAgentPrefs, motionReduced } from '@/components/Assistant/prefsStore';
 import { getAssistant, tryAcquireRemoteWatch, releaseRemoteWatch, PLAN_CONFIRM_TEXT, ASSISTANT_ISSUE_COPY } from '@/components/Assistant/useAssistant';
 import type { AssistantBindings } from '@/components/Assistant/useAssistant';
 import { useHelpModal } from '@/components/Assistant/helpModal';
-import { relTime, cnDayDiff } from '@/components/Assistant/time';
+import { relTime } from '@/components/Assistant/time';
+import {
+  CONVERSATION_SORT_OPTIONS,
+  groupConversationsByTime,
+  type ConversationSortKey
+} from './conversationTimeGroup';
+import {
+  LONG_PRESS_MS,
+  clampConvMenuPosition,
+  convMenuItems,
+  type ConvMenuAction
+} from './conversationMenu';
+import { cycleFindIndex, findCountText, findTurnMatches, type FindScope } from './conversationFind';
 import { displayTitle, renameSeed, shouldRename } from '@/utils/assistantTitle';
 import { BusinessError } from '@/utils/businessError';
 import { pushToast } from '@/components/Assistant/toastStore';
@@ -795,7 +1049,9 @@ import StatusCapsuleRow from '@/components/Assistant/StatusCapsuleRow.vue';
 import { buildStatusCapsules } from '@/components/Assistant/statusCapsules';
 import { buildDockState, type DockActionKey } from '@/components/Assistant/workspaceDock';
 import { latestPendingPlan } from '@/components/Assistant/planDock';
-import { convPins, initConvPins, toggleConvPin } from '@/components/Assistant/conversationPins';
+import { collectPlanDirectory, planOpenBus, type PlanDirectoryItem } from '@/components/Assistant/planDirectory';
+import { convPins, initConvPins, syncConvPins } from '@/components/Assistant/conversationPins';
+import { filterUnreadConversations, pinnedIdsFromRows, rowIsPinned, rowIsUnread } from './conversationSync';
 import { ensureAssistantScope, identityFromUser } from '@/components/Assistant/assistantScope';
 import { initFavsScope } from '@/components/Assistant/favStore';
 import { resetSkillCatalog } from '@/components/Assistant/skillState';
@@ -911,11 +1167,19 @@ const emit = defineEmits<{ enterBackend: [] }>();
 const router = useRouter();
 const route = useRoute();
 const userStore = useUserStore();
+const settingsStore = useSettingsStore();
+const appStore = useAppStore();
+const { locale } = useI18n();
+const { logout: logoutAccount } = useAccountMenu();
 /** 批 A Q3（2026-11-14 拍板案1）：主区换子页开关——左栏/顶栏原地不动、不出面包屑（ZCode 交互）。
  *  平台转向 Q12（2026-12-14）：从「只有自动化」放宽到 /agent 下全部子路由
  *  （自动化 / 业务模块 / 部署形态 / 能力中心）；设置页是另一个顶层页面，走不到这里。 */
 const subView = computed(() => props.variant === 'agent' && isAgentSubview(route.path));
 const subViewLabel = computed(() => agentSubviewLabel(route.path) || '工作台子页');
+/** Q10-04：子页时是否还有需要保留/可返回的会话（运行中、有队列、有回合或非草稿） */
+const subViewHasChat = computed(
+  () => state.sending || state.queue.length > 0 || state.turns.length > 0 || !state.draftMode
+);
 // 作用域集成（Q2/Q3/Q7）：身份/持久化键按 tenantId:userId:scope 分格，进入即同步并迁移旧键
 const scopeTick = ref(0);
 const identity = computed(() => {
@@ -955,19 +1219,384 @@ const isMobile = ref(mqMobile.matches);
 const syncMobile = (e: MediaQueryListEvent) => {
   isMobile.value = e.matches;
 };
+/** Q10-07：桌面左栏可收起、可拖宽；宽度夹 264–480，收起 / 宽度记本机（手机档不套这一套） */
+function readStoredSideWidth(): number {
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(SIDE_WIDTH_STORAGE_KEY);
+    if (raw == null || raw === '') return SIDE_DEFAULT_WIDTH;
+    return clampSideWidth(Number(raw));
+  } catch {
+    return SIDE_DEFAULT_WIDTH;
+  }
+}
+function readStoredSideCollapsed(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(SIDE_COLLAPSED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+const sideWidth = ref(readStoredSideWidth());
+const sideCollapsed = ref(readStoredSideCollapsed());
+const sideDragging = ref(false);
+const sideStyle = computed<Record<string, string> | undefined>(() =>
+  isMobile.value ? undefined : { width: `${sideWidth.value}px` }
+);
+watch(sideCollapsed, (v) => {
+  try {
+    localStorage.setItem(SIDE_COLLAPSED_STORAGE_KEY, v ? '1' : '0');
+  } catch {
+    /* 隐私模式下写不了：至少本次页面里收起/展开照常生效 */
+  }
+});
+function collapseSide() {
+  sideCollapsed.value = true;
+}
+function expandSide() {
+  sideCollapsed.value = false;
+}
+let sideDragStartX = 0;
+let sideDragStartWidth = SIDE_DEFAULT_WIDTH;
+function persistSideWidth() {
+  try {
+    localStorage.setItem(SIDE_WIDTH_STORAGE_KEY, String(sideWidth.value));
+  } catch {
+    /* 隐私模式下写不了：宽度本次会话内照常生效 */
+  }
+}
+function onSideDragMove(e: PointerEvent) {
+  if (!sideDragging.value) return;
+  sideWidth.value = dragSideWidth(sideDragStartWidth, e.clientX - sideDragStartX);
+}
+function stopSideDrag() {
+  window.removeEventListener('pointermove', onSideDragMove);
+  window.removeEventListener('pointerup', onSideDragEnd);
+  window.removeEventListener('pointercancel', onSideDragEnd);
+}
+function onSideDragEnd() {
+  if (!sideDragging.value) return;
+  sideDragging.value = false;
+  stopSideDrag();
+  persistSideWidth();
+}
+function startSideResize(e: PointerEvent) {
+  if (isMobile.value || sideCollapsed.value || e.button !== 0) return;
+  e.preventDefault();
+  sideDragStartX = e.clientX;
+  sideDragStartWidth = sideWidth.value;
+  sideDragging.value = true;
+  window.addEventListener('pointermove', onSideDragMove);
+  window.addEventListener('pointerup', onSideDragEnd);
+  window.addEventListener('pointercancel', onSideDragEnd);
+}
+function onSideResizeKey(e: KeyboardEvent) {
+  if (isMobile.value) return;
+  const next = resizeSideWidthByKey(sideWidth.value, e.key);
+  if (next == null) return;
+  e.preventDefault();
+  sideWidth.value = next;
+  persistSideWidth();
+}
+/** Q10-22：手机抽屉打开时 Tab / Shift+Tab 圈在侧栏内，不穿到底层对话区 */
+function onSideFocusKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Tab' || !isMobile.value || !sideOpen.value) return;
+  const root = sideEl.value;
+  if (!root) return;
+  const items = Array.from(
+    root.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true');
+  if (items.length === 0) {
+    e.preventDefault();
+    return;
+  }
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const activeIndex = active ? items.indexOf(active) : -1;
+  const next = nextFocusIndex(activeIndex, items.length, e.shiftKey);
+  e.preventDefault();
+  items[next]?.focus();
+}
+/** Q10-08：左下个人菜单（主题 / 语言 / 用量与成本 / 设置 / 退出登录） */
+const userMenuOpen = ref(false);
+const userMenuSub = ref<'' | 'theme' | 'lang'>('');
+const userMenuEl = ref<HTMLElement | null>(null);
+const userMenuBtnEl = ref<HTMLElement | null>(null);
+const currentThemeLabel = computed(() => workbenchThemeOptionOf(settingsStore.workbenchTheme).label);
+function closeUserMenu(refocus = false) {
+  if (!userMenuOpen.value) return;
+  userMenuOpen.value = false;
+  userMenuSub.value = '';
+  if (refocus) {
+    void nextTick(() => userMenuBtnEl.value?.focus());
+  }
+}
+function toggleUserMenu() {
+  if (userMenuOpen.value) {
+    closeUserMenu();
+    return;
+  }
+  userMenuOpen.value = true;
+  userMenuSub.value = '';
+}
+function toggleUserMenuSub(sub: 'theme' | 'lang') {
+  userMenuSub.value = userMenuSub.value === sub ? '' : sub;
+}
+function pickWorkbenchTheme(theme: WorkbenchTheme) {
+  settingsStore.setWorkbenchTheme(theme);
+}
+function pickLanguage(lang: string) {
+  locale.value = lang;
+  appStore.changeLanguage(lang);
+}
+function openUsageFromMenu() {
+  closeUserMenu();
+  void router.push('/tenant/ai-usage');
+}
+function openSettingsFromMenu() {
+  closeUserMenu();
+  openSettings();
+}
+function logoutFromMenu() {
+  closeUserMenu();
+  void logoutAccount();
+}
 
 /** 分钟级心跳：相对时间与「今天/昨天」分组要自己走，不能停在首次渲染 */
 const nowTick = ref(Date.now());
 let nowTimer: ReturnType<typeof setInterval> | null = null;
-/** 置顶（2026-11-04 批C：收进 conversationPins 单例，与抽屉共用同一份内存态） */
+/** 置顶（2026-11-04 批C：收进 conversationPins 单例，与抽屉共用同一份内存态）
+ *  Q10-16：改为服务端为准——先乐观改本行与置顶表，再调 pin 接口；失败回滚并提示 */
 const pins = convPins;
-function togglePin(c: AssistantConversation) {
+function syncPinsFromRows(rows: AssistantConversation[]) {
+  syncConvPins(pinnedIdsFromRows(rows));
+}
+/** Q10-17：打开会话即标记已读（清本行未读点 + 服务端更新 last_read_at；失败不挡打开） */
+function markOpenedRead(c: AssistantConversation) {
+  if (!c || c.id === 'tmp') return;
+  c.unread = false;
+  const row = conversations.value.find((x) => String(x.id) === String(c.id));
+  if (row && row !== c) row.unread = false;
+  void markConversationRead(c.id).catch(() => {});
+}
+async function togglePin(c: AssistantConversation) {
   // 自查回修：临时行不可操作（假 ID 置顶=僵尸 pin，永远匹配不到真实会话）
   if (c.id === 'tmp') {
     return;
   }
-  toggleConvPin(String(c.id));
+  const id = String(c.id);
+  const prevPins = [...pins.value];
+  const prevPinned = rowIsPinned(c) || prevPins.includes(id);
+  const next = !prevPinned;
+  c.isPinned = next ? '1' : '0';
+  syncConvPins(next ? [id, ...prevPins.filter((x) => x !== id)] : prevPins.filter((x) => x !== id));
+  try {
+    await pinConversation(c.id, next);
+  } catch {
+    c.isPinned = prevPinned ? '1' : '0';
+    syncConvPins(prevPins);
+    pushToast(next ? '置顶失败，请稍后再试' : '取消置顶失败，请稍后再试', 'err');
+  }
 }
+
+/* ---- Q10-18：会话行右键 / 触摸长按菜单（Teleport fixed 定位，复用既有处理函数） ---- */
+const convMenu = ref<{ left: number; top: number; c: AssistantConversation } | null>(null);
+const convMenuEl = ref<HTMLElement | null>(null);
+let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+let longPressFiredAt = 0;
+function openConvMenuAt(x: number, y: number, c: AssistantConversation) {
+  if (!c || c.id === 'tmp') {
+    return;
+  }
+  const vw = typeof window === 'undefined' ? 1024 : window.innerWidth;
+  const vh = typeof window === 'undefined' ? 768 : window.innerHeight;
+  convMenu.value = { ...clampConvMenuPosition(x, y, vw, vh), c };
+}
+function openConvMenu(e: MouseEvent, c: AssistantConversation) {
+  openConvMenuAt(e.clientX, e.clientY, c);
+}
+function closeConvMenu() {
+  convMenu.value = null;
+}
+function cancelConvLongPress() {
+  if (longPressTimer) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+  }
+}
+function onConvPointerDown(e: PointerEvent, c: AssistantConversation) {
+  if (e.pointerType === 'mouse' || c.id === 'tmp') {
+    return;
+  }
+  if (e.target instanceof Element && e.target.closest('button, input')) {
+    return;
+  }
+  cancelConvLongPress();
+  const x = e.clientX;
+  const y = e.clientY;
+  longPressTimer = setTimeout(() => {
+    longPressTimer = null;
+    longPressFiredAt = Date.now();
+    openConvMenuAt(x, y, c);
+  }, LONG_PRESS_MS);
+}
+function onConvItemClick(c: AssistantConversation) {
+  // 长按刚弹过菜单：同一次触摸的 click 不再误开会话
+  if (Date.now() - longPressFiredAt < 900) {
+    return;
+  }
+  return openFromList(c);
+}
+function convMenuItemsFor(c: AssistantConversation) {
+  return convMenuItems(rowIsPinned(c) || pins.value.includes(String(c.id)));
+}
+function markConvUnread(c: AssistantConversation) {
+  if (c.id === 'tmp') {
+    return;
+  }
+  // 后端只有「已读」没有反向接口：标为未读只改当前页内存态（刷新后以服务端未读判定为准）
+  c.unread = true;
+}
+function onConvMenuAction(action: ConvMenuAction) {
+  const c = convMenu.value?.c;
+  closeConvMenu();
+  if (!c) {
+    return;
+  }
+  switch (action) {
+    case 'pin':
+      void togglePin(c);
+      break;
+    case 'rename':
+      startRename(c);
+      break;
+    case 'unread':
+      markConvUnread(c);
+      break;
+    case 'archive':
+      void archiveConv(c);
+      break;
+    case 'delete':
+      void deleteConv(c);
+      break;
+  }
+}
+
+/* ---- Q10-26：Ctrl/Cmd+F 查找条（当前会话匹配走 conversationFind + jumpToTurn；全部会话走标题模糊检索） ---- */
+const findOpen = ref(false);
+const findQuery = ref('');
+const findScope = ref<FindScope>('current');
+const findIndex = ref(0);
+const findInputEl = ref<HTMLInputElement | null>(null);
+const findAllRows = ref<AssistantConversation[]>([]);
+let findSeq = 0;
+let findTimer: ReturnType<typeof setTimeout> | null = null;
+const findMatches = computed(() => findTurnMatches(state.turns, findQuery.value));
+const findTotal = computed(() =>
+  findScope.value === 'all' ? findAllRows.value.length : findMatches.value.length
+);
+function onFindShortcut(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    openFindBar();
+  }
+}
+function openFindBar() {
+  findOpen.value = true;
+  nextTick(() => {
+    findInputEl.value?.focus();
+    findInputEl.value?.select();
+  });
+}
+function closeFindBar() {
+  if (findTimer) {
+    clearTimeout(findTimer);
+    findTimer = null;
+  }
+  findOpen.value = false;
+}
+async function runFindAllSearch() {
+  const q = findQuery.value.trim();
+  const seq = ++findSeq;
+  if (!q) {
+    findAllRows.value = [];
+    return;
+  }
+  try {
+    const res = (await listConversations({
+      pageNum: 1,
+      pageSize: 50,
+      status: 'ALL',
+      keyword: q,
+      sort: convSort.value
+    })) as unknown as { rows?: AssistantConversation[] };
+    if (seq !== findSeq) return;
+    findAllRows.value = res?.rows ?? [];
+    if (findIndex.value >= findAllRows.value.length) {
+      findIndex.value = 0;
+    }
+  } catch {
+    if (seq === findSeq) {
+      findAllRows.value = [];
+    }
+  }
+}
+function scheduleFindAllSearch() {
+  if (findTimer) {
+    clearTimeout(findTimer);
+  }
+  findTimer = setTimeout(() => {
+    findTimer = null;
+    if (findScope.value === 'all') {
+      void runFindAllSearch();
+    }
+  }, 250);
+}
+function applyFindCurrent() {
+  const total = findTotal.value;
+  if (total <= 0) {
+    return;
+  }
+  const idx = cycleFindIndex(findIndex.value, total, 0);
+  findIndex.value = idx;
+  if (findScope.value === 'all') {
+    const row = findAllRows.value[idx];
+    if (row) {
+      void openConversation(row, { navigate: true });
+    }
+    return;
+  }
+  const match = findMatches.value[idx];
+  if (match) {
+    msgFlowRef.value?.jumpToTurn(match.turnId);
+  }
+}
+function stepFind(delta: number) {
+  const total = findTotal.value;
+  if (total <= 0) {
+    findIndex.value = 0;
+    return;
+  }
+  findIndex.value = cycleFindIndex(findIndex.value, total, delta);
+  applyFindCurrent();
+}
+function pickFindScope(scope: FindScope) {
+  if (findScope.value === scope) {
+    return;
+  }
+  findScope.value = scope;
+  findIndex.value = 0;
+  if (scope === 'all') {
+    void runFindAllSearch();
+  }
+  nextTick(() => findInputEl.value?.focus());
+}
+watch(findQuery, () => {
+  findIndex.value = 0;
+  if (findScope.value === 'all') {
+    scheduleFindAllSearch();
+  }
+});
 
 /** 重命名（PATCH title；行内编辑 Enter/失焦保存，Esc 取消） */
 const renamingId = ref<number | string>('');
@@ -1098,6 +1727,8 @@ const filtered = computed(() =>
 );
 const archived = computed(() => filtered.value.filter((c) => c.status === 'ARCHIVED'));
 const archivedExpanded = computed(() => (archOpen.value ? archived.value : []));
+/** Q10-19：排序键与后端 listConversations 的 sort 枚举逐字一致 */
+const convSort = ref<ConversationSortKey>('lastMsgDesc');
 const grouped = computed(() => {
   void nowTick.value;
   // 项目工作区 F3：项目任务（folderId 非空或 folderTask === '1'）归左栏「项目」树，不进下方普通任务列表；
@@ -1124,14 +1755,8 @@ const grouped = computed(() => {
   if (pin.length > 0) {
     g.push({ key: '已置顶', items: pin });
   }
-  const byDay = new Map<string, AssistantConversation[]>();
-  rest.forEach((c) => {
-    byDay.set(dayBucket(c.lastMessageTime), [...(byDay.get(dayBucket(c.lastMessageTime)) ?? []), c]);
-  });
-  ['今天', '昨天', '更早'].forEach((k) => {
-    if (byDay.has(k)) {
-      g.push({ key: k, items: byDay.get(k)! });
-    }
+  groupConversationsByTime(rest, { now: nowTick.value, sort: convSort.value }).forEach((grp) => {
+    g.push({ key: grp.key, items: grp.items });
   });
   return g;
 });
@@ -1142,11 +1767,12 @@ watch(filtered, (list) => {
     archOpen.value = true;
   }
 });
-/** Q9-A：任务列表四视图——只认现有真实字段（更新时间 / 置顶 / 运行中 / 已归档），不造项目或未读 */
-type TaskView = 'recent' | 'pinned' | 'running' | 'archived';
+/** Q9-A：任务列表五视图——只认现有真实字段（更新时间 / 置顶 / 未读 / 运行中 / 已归档），不造项目 */
+type TaskView = 'recent' | 'pinned' | 'unread' | 'running' | 'archived';
 const TASK_VIEWS: Array<{ key: TaskView; label: string }> = [
   { key: 'recent', label: '最近更新' },
   { key: 'pinned', label: '已置顶' },
+  { key: 'unread', label: '只看未读' },
   { key: 'running', label: '进行中' },
   { key: 'archived', label: '已归档' }
 ];
@@ -1227,7 +1853,30 @@ function pickTaskView(k: TaskView) {
   taskFilter.value = k;
   taskFilterOpen.value = false;
 }
+/** Q10-19：切换排序 → 回到第一页并按新 sort 重拉（服务端排序） */
+function pickSort(k: ConversationSortKey) {
+  taskFilterOpen.value = false;
+  if (convSort.value === k) {
+    return;
+  }
+  convSort.value = k;
+  convPageNum.value = 1;
+  convLoadInFlight = null;
+  void loadConversations();
+}
 function onDocPointerDown(e: Event) {
+  if (convMenu.value) {
+    const menu = convMenuEl.value;
+    if (!menu || !(e.target instanceof Node) || !menu.contains(e.target)) {
+      closeConvMenu();
+    }
+  }
+  if (userMenuOpen.value) {
+    const wrap = userMenuEl.value;
+    if (!wrap || !(e.target instanceof Node) || !wrap.contains(e.target)) {
+      closeUserMenu();
+    }
+  }
   if (!taskFilterOpen.value) {
     return;
   }
@@ -1245,6 +1894,10 @@ const agentGroups = computed(() => {
   if (taskFilter.value === 'pinned') {
     const list = act.filter((c) => pins.value.includes(String(c.id)));
     return list.length ? [{ key: '已置顶', items: list }] : [];
+  }
+  if (taskFilter.value === 'unread') {
+    const list = filterUnreadConversations(act);
+    return list.length ? [{ key: '未读', items: list }] : [];
   }
   if (taskFilter.value === 'running') {
     const list = act.filter((c) => rowStatus(c) === 'answering');
@@ -1274,17 +1927,7 @@ const emptyList = computed(() => {
   }
   return true;
 });
-/** 批A 审查回修 P1-2：分组日界改北京自然日（cnDayDiff=now−item 天数），与 relTime 的
- *  「今天/昨天」判定同一套口径——修前浏览器本地零点与北京零点在时差窗内错开，会出现
- *  「行内显示昨天 22:00 却挂在今天分组」的自相矛盾 */
-function dayBucket(t?: string): string {
-  void nowTick.value;
-  const diff = cnDayDiff(t);
-  if (diff === null) {
-    return '更早';
-  }
-  return diff <= 0 ? '今天' : diff === 1 ? '昨天' : '更早';
-}
+/** 批A 审查回修 P1-2：分组日界改北京自然日（与 relTime 同口径）；Q10-19 起分组到周/月走 conversationTimeGroup */
 /** 批A Q12（拍板 2026-10-11）：与抽屉 fpDayTime 一并收敛到共用 relTime（修无时区串
  *  本地解析负差恒「刚刚」+ 补「X 分钟前」档），两宿主口径单一真源 */
 function dayTime(t?: string): string {
@@ -1328,6 +1971,9 @@ const {
   resolveHitl,
   setAutoLevel,
   queueEdit,
+  queueEditSubmit,
+  queueEditCancel,
+  queueMove,
   queueGo,
   queueDrop,
   queueResume,
@@ -1338,8 +1984,11 @@ const {
   recoverInterrupt,
   newSession,
   loadTodo,
-  branchFrom
+  branchFrom,
+  restoredFromStorage
 } = getAssistant(userStore.userId);
+/** Q10-06：刷新恢复的 threadId 若不在首屏 50 条里，由 doLoadConversations 拉回历史或清成新草稿 */
+let pendingRestoreThread = restoredFromStorage ? state.threadId : '';
 /* G11（2026-12-01 查漏板）：长会话只载入尾部 100 条——顶部「加载更早的消息」按最早一条 id 向前
  * 翻一页（100 条）并前插重放。逻辑与守卫在 useEarlierMessages，这里只把宿主能力接进去。 */
 const { earlierBusy, hasEarlier, applyHistory, resetEarlierState, loadEarlier } = useEarlierMessages({
@@ -1420,6 +2069,31 @@ const mainWidth = ref(0);
 let mainRO: ResizeObserver | null = null;
 const FP_MIN_CHAT = 360;
 const fpMaxWidth = computed(() => (mainWidth.value > 0 ? Math.max(240, mainWidth.value - FP_MIN_CHAT) : 720));
+/** Q10-25：窗口变窄自动收起右栏 / 左栏（只监听 window resize；只收不放；右栏只隐藏容器不关页签） */
+const sidePaneVisible = computed(() => fpWide.value && filePanel.state.open);
+const sidePaneActiveWidth = computed(() =>
+  sidePaneVisible.value ? Math.min(filePanel.state.width, fpMaxWidth.value) : 0
+);
+function onWindowResize() {
+  const el = mainRef.value;
+  if (!el) return;
+  const result = resolveResizeAutoCollapse({
+    mainWidth: el.clientWidth,
+    sidePaneOpen: sidePaneVisible.value,
+    sidePaneWidth: sidePaneActiveWidth.value,
+    sidebarCollapsed: sideCollapsed.value,
+    isMobile: isMobile.value
+  });
+  if (result.collapseSidePane) {
+    // 只隐藏容器：保留 mode/path 与页签状态（清空路径的关闭方法会丢页签上下文，不能在这里用）
+    filePanel.state.open = false;
+  }
+  if (result.collapseSidebar) {
+    sideCollapsed.value = true;
+  }
+}
+onMounted(() => window.addEventListener('resize', onWindowResize));
+onBeforeUnmount(() => window.removeEventListener('resize', onWindowResize));
 onMounted(() => {
   const el = mainRef.value;
   if (!el) {
@@ -1563,6 +2237,73 @@ function isTeamMemberRun(runId: string): boolean {
   const id = String(runId || '');
   return !!id && (run.members ?? []).some((m) => String(m.runId) === id);
 }
+
+/** Q10-14：+ 面板「会话」段点某会话 → 列表有行直接开；首屏 50 条外先按 threadId 拉回再开 */
+async function onOpenConversationFromAddMenu(threadId: string) {
+  const id = String(threadId || '').trim();
+  if (!id || id === state.threadId) return;
+  let row: AssistantConversation | null = conversations.value.find((c) => String(c.threadId) === id) ?? null;
+  if (!row) {
+    try {
+      const res = (await getConversationByThreadSilent(id)) as unknown as
+        | { data?: AssistantConversation }
+        | AssistantConversation;
+      const data = (res as { data?: AssistantConversation })?.data ?? (res as AssistantConversation);
+      if (data && typeof data === 'object' && String(data.threadId ?? '') === id) {
+        row = data;
+      }
+    } catch {
+      row = null;
+    }
+  }
+  if (!row) {
+    pushToast('会话不存在或暂时打不开', 'err');
+    return;
+  }
+  if (!conversations.value.some((c) => String(c.threadId) === String(row!.threadId))) {
+    conversations.value = [row, ...conversations.value];
+  }
+  await openConversation(row);
+}
+
+/** 右栏整体打开（不清文件页签与预览状态；仅把容器翻出来，供目录/子会话/计划页签直达） */
+function ensureSidePaneOpen() {
+  if (!filePanel.state.open) {
+    filePanel.state.open = true;
+  }
+}
+
+/** Q10-15：文件变更胶囊明细点击 → 右栏审查页签直达该文件的改动 */
+function onOpenFileDiff(path: string) {
+  if (!path) return;
+  ensureSidePaneOpen();
+  siderTabs.show('review');
+  filePanel.openReview();
+}
+
+/** Q10-10：打开/复用文件页签并让 FilePanel 拉对应文件 */
+function openFileTab(path: string, version?: number | null) {
+  if (!path) return;
+  siderTabs.openFile(path, { version: version ?? null });
+  filePanel.openSaved({ path, version: version ?? null });
+}
+
+/** Q10-11：打开计划完整详情页签 */
+function openPlanDetail(item: PlanDirectoryItem) {
+  if (!item?.key) return;
+  ensureSidePaneOpen();
+  siderTabs.openPlan(item.key, { label: item.title || '计划' });
+}
+
+watch(
+  () => planOpenBus.state.seq,
+  () => {
+    const planId = planOpenBus.state.planId;
+    if (!planId) return;
+    const item = planDirectory.value.find((p) => p.planId === planId);
+    if (item) openPlanDetail(item);
+  }
+);
 
 /** 摘要行 / 活动胶囊点开子体：桌面确保右栏宿主打开再切到该 run 的只读页签；<768px 团队成员走全屏成员抽屉 */
 function onOpenSubagent(runId: string) {
@@ -1837,20 +2578,22 @@ function onToggleFiles() {
   if (filePanel.state.open) {
     filePanel.close();
   } else {
+    siderTabs.show('files');
     filePanel.openList();
   }
 }
 function onFpPick(path: string) {
-  filePanel.openSaved({ path });
+  openFileTab(path);
 }
 /** Q1（板上原型 ppBack）：预览头返回箭头回到本会话文件清单 */
 function onFpBack() {
   filePanel.openList();
+  siderTabs.show('files');
 }
 function onFpVersion(version: number) {
   const path = filePanel.state.path;
   if (path) {
-    filePanel.openSaved({ path, version });
+    openFileTab(path, version);
   }
 }
 function onFpDownload() {
@@ -1887,7 +2630,7 @@ async function onFpRestore() {
     ElMessage.success(`已恢复成第 ${version} 版（当前内容先留了底）`);
     await filePanel.refreshList();
     // 恢复=写回成新版本；回到「当前版」看结果
-    filePanel.openSaved({ path: s.path });
+    openFileTab(s.path);
     await loadFpContent();
   } catch (e) {
     ElMessage.error(await fileErrorMessage(e, '恢复失败，请稍后再试'));
@@ -2018,6 +2761,8 @@ function dismissDockError() {
 /** 最新一张待确认计划（Q5-A：旧卡只读，只有最新一张可操作） */
 const pendingPlan = computed(() => latestPendingPlan(state.turns));
 const activePlan = computed(() => pendingPlan.value?.plan ?? null);
+/** Q10-11：会话全部计划目录（最新在前），右栏「计划」页签与详情页签的数据源 */
+const planDirectory = computed(() => collectPlanDirectory(state.turns));
 /** Composer 草稿（题四甲：有草稿时不藏输入框，草稿不能丢） */
 const draftText = ref('');
 /** 草稿作用域：新建态固定 draft（不跟临时 uuid 走），真实会话用 threadId */
@@ -2072,6 +2817,7 @@ watch(pendingAsk, (v, old) => {
   }
 });
 const composerRef = ref<InstanceType<typeof Composer>>();
+const capsuleRef = ref<{ hasOpenPop?: () => boolean; escClosePop?: () => boolean } | null>(null);
 // 反问卡答完/超时后把焦点还给输入框（与确认卡同口径；卡与 composer 共用同一块 dock）
 watch(askCard, (v, old) => {
   if (old && !v && !pendingAsk.value && !planCardShown.value) {
@@ -2270,12 +3016,25 @@ function onResume() {
   resumeSay();
 }
 function onQueueEdit(i: number) {
-  // BN-4 原型口径：撤回的条目回填前，先护住用户正在打的草稿（queueEdit 内入队+toast）
+  // Q10-01：进入编辑态——原草稿暂存在编辑态里（不入队、不自动发），输入框回填目标原文
   const t = queueEdit(i, composerRef.value?.draftText ?? '');
   if (t) {
     composerRef.value?.setDraft(t);
     composerRef.value?.focus();
   }
+}
+function onQueueEditSubmit() {
+  const d = queueEditSubmit(composerRef.value?.draftText ?? '');
+  composerRef.value?.setDraft(d);
+  composerRef.value?.focus();
+}
+function onQueueEditCancel() {
+  const d = queueEditCancel();
+  composerRef.value?.setDraft(d);
+  composerRef.value?.focus();
+}
+function onQueueMove(i: number, delta: number) {
+  queueMove(i, delta);
 }
 function onQueueGo(i: number) {
   queueGo(i);
@@ -2379,6 +3138,10 @@ async function ensureChatView(navigate: boolean) {
     await router.push('/agent');
   }
 }
+/** Q10-04：子页「返回当前对话」条——显式切回 /agent，聊天区 v-show 保活、运行态不丢 */
+function backToChat() {
+  void ensureChatView(true);
+}
 
 async function onNewSession(payload?: { folderId?: string | null }) {
   if (!(await interruptGuard.proceed('new'))) {
@@ -2460,6 +3223,46 @@ function loadConversations(silent = false): Promise<void> {
   convLoadInFlight = p;
   return p;
 }
+/** Q10-06：刷新恢复的 threadId 不在首屏 50 条里——按 threadId 拉回历史；找不到 / 加载失败则清成真正新草稿，
+ *  不允许停在「草稿壳 + 旧 threadId」（否则发新消息会混进旧会话）。 */
+async function restorePendingRestoredThread(threadId: string, stale: () => boolean) {
+  pendingRestoreThread = '';
+  if (stale() || state.threadId !== threadId || state.turns.length > 0 || state.sending) {
+    return;
+  }
+  let row: AssistantConversation | null = null;
+  try {
+    const res = (await getConversationByThreadSilent(threadId)) as unknown as { data?: AssistantConversation } | AssistantConversation;
+    if (stale() || state.threadId !== threadId) {
+      return;
+    }
+    const data = (res as { data?: AssistantConversation })?.data ?? (res as AssistantConversation);
+    if (data && typeof data === 'object' && String(data.threadId ?? '') === threadId) {
+      row = data;
+    }
+  } catch {
+    /* 会话不存在（被删 / 跨租户）或网络失败：走新草稿降级 */
+  }
+  if (!row) {
+    if (!stale() && state.threadId === threadId) {
+      newSession();
+      selected.value = null;
+      selectedId.value = '';
+    }
+    return;
+  }
+  if (!conversations.value.some((c) => String(c.threadId) === String(row!.threadId))) {
+    conversations.value = [row, ...conversations.value];
+  }
+  await openConversation(row, { skipDraftGuard: true });
+  if (!stale() && state.draftMode && state.threadId === threadId) {
+    // 历史加载失败：不能停在草稿壳 + 旧 threadId
+    newSession();
+    selected.value = null;
+    selectedId.value = '';
+  }
+}
+
 async function doLoadConversations(silent: boolean) {
   const seq = ++convLoadSeq;
   const epoch = currentScopeEpoch();
@@ -2476,29 +3279,14 @@ async function doLoadConversations(silent: boolean) {
   try {
     // status=ALL（批H P1-1）：活跃+归档一起拉回由前端分组——后端默认只回 ACTIVE 会让
     // 归档折叠条刷新后恒空、恢复入口永不可达
-    const res = (await listConversations({ pageNum: 1, pageSize: 50, status: 'ALL' })) as unknown as {
+    const res = (await listConversations({ pageNum: 1, pageSize: 50, status: 'ALL', sort: convSort.value })) as unknown as {
       rows?: AssistantConversation[];
       total?: number;
     };
     if (stale()) return;
     const head = ensureCurRow(res?.rows ?? []);
-    // 草稿态第一句发出后：服务端已落库的真实行一出现就接管当前会话（标题/高亮跟上），
-    // 不再靠临时行；只认 threadId 相同的行，避免把别人的会话选中。
-    if (!selected.value) {
-      const cur = head.find((c) => c.id !== 'tmp' && c.threadId === state.threadId);
-      if (cur) {
-        selected.value = cur;
-        selectedId.value = cur.id;
-        state.draftMode = false;
-        // 题5 甲根因（2026-11-07）：刷新后左栏/顶栏已指向这个会话，正文却还是欢迎页（0 条消息）。
-        // 标题、正文、读数必须同源——没有在飞回合时把历史拉回来；发送后的静默补刷 turns 非空，不会再拉。
-        // 2026-11-15 批A Q3 补正：子页视图（subView，原只有自动化）里不自动重开——直开/刷新 /agent/automation
-        // 时单例还记着上次会话，这里一开就走 openConversation 的「回 /agent」守卫，页面被弹回工作台。
-        if (!subView.value && state.turns.length === 0 && !state.sending) {
-          await openConversation(cur);
-        }
-      }
-    }
+    // Q10-16：服务端 isPinned 为准同步置顶表（首屏/静默刷新都以最新回包为准）
+    syncPinsFromRows(head);
     if (silent) {
       // 自查回修(dspro P2)：静默补刷只换首页，已「加载更多」的尾段保留——此前整表替换把
       // 列表压回 50 条，刚翻到第 2 页的用户被无声打断；同 id 以新数据为准，临时行一律丢弃
@@ -2512,11 +3300,39 @@ async function doLoadConversations(silent: boolean) {
       convTotal.value = res?.total ?? head.length;
       convPageNum.value = 1;
     }
+    // 草稿态第一句发出后：服务端已落库的真实行一出现就接管当前会话（标题/高亮跟上），
+    // 不再靠临时行；只认 threadId 相同的行，避免把别人的会话选中。
+    if (!selected.value) {
+      const cur = conversations.value.find((c) => c.id !== 'tmp' && c.threadId === state.threadId);
+      if (cur) {
+        pendingRestoreThread = '';
+        selected.value = cur;
+        selectedId.value = cur.id;
+        state.draftMode = false;
+        // 题5 甲根因（2026-11-07）：刷新后左栏/顶栏已指向这个会话，正文却还是欢迎页（0 条消息）。
+        // 标题、正文、读数必须同源——没有在飞回合时把历史拉回来；发送后的静默补刷 turns 非空，不会再拉。
+        // 2026-11-15 批A Q3 补正：子页视图（subView，原只有自动化）里不自动重开——直开/刷新 /agent/automation
+        // 时单例还记着上次会话，这里一开就走 openConversation 的「回 /agent」守卫，页面被弹回工作台。
+        if (!subView.value && state.turns.length === 0 && !state.sending) {
+          await openConversation(cur);
+        }
+      } else if (pendingRestoreThread && pendingRestoreThread === state.threadId && restoredFromStorage) {
+        // Q10-06：刷新恢复了持久化 threadId 但不在首屏 50 条——拉回历史或降级新草稿
+        await restorePendingRestoredThread(pendingRestoreThread, stale);
+      }
+    }
     // 项目工作区 F3：会话列表刷新后项目任务缓存作废；草稿转正后以真实行的 folderId 为准再对齐一次
     folderTreeRef.value?.invalidateTasks();
     syncFolderFromConversationList();
   } catch {
     /* 失败保持现有列表（request 层已 toast），勿变 unhandled rejection */
+    // Q10-06：列表都没拉回来时也不能留草稿壳 + 旧 threadId 混搭
+    if (pendingRestoreThread && pendingRestoreThread === state.threadId && !selected.value && !state.sending) {
+      pendingRestoreThread = '';
+      newSession();
+      selected.value = null;
+      selectedId.value = '';
+    }
   } finally {
     if (!stale()) {
       loading.value = false;
@@ -2543,7 +3359,7 @@ async function loadMoreConversations() {
   });
   const stale = () => cancelled || seq !== convMoreSeq || !isScopeEpochCurrent(epoch);
   try {
-    const res = (await listConversations({ pageNum: convPageNum.value, pageSize: 50, status: 'ALL' })) as unknown as {
+    const res = (await listConversations({ pageNum: convPageNum.value, pageSize: 50, status: 'ALL', sort: convSort.value })) as unknown as {
       rows?: AssistantConversation[];
       total?: number;
     };
@@ -2558,6 +3374,7 @@ async function loadMoreConversations() {
       map.set(c.id, c);
     }
     conversations.value = [...map.values()];
+    syncPinsFromRows(conversations.value);
     if (res?.total != null) {
       convTotal.value = res.total;
     }
@@ -2571,6 +3388,10 @@ async function loadMoreConversations() {
 
 /** 左侧列表的显式点击入口：子页下需要先切回聊天主区 */
 function openFromList(c: AssistantConversation) {
+  // Q10-03：点左栏别的会话先立刻收掉输入区弹层（不等历史加载 / 草稿确认）
+  if (c.threadId !== state.threadId || c.id !== selectedId.value) {
+    composerRef.value?.closeAllPops?.();
+  }
   return openConversation(c, { navigate: true });
 }
 
@@ -2578,6 +3399,10 @@ function openFromList(c: AssistantConversation) {
  *  opts.skipDraftGuard：程序自动打开刚新建的任务（上传完成）时跳过草稿确认——草稿文字跟着带进新任务
  *  opts.navigate=true 表示左侧列表的显式点击，子页下要先切回 /agent；静默恢复保持 false。 */
 async function openConversation(c: AssistantConversation, opts: { skipDraftGuard?: boolean; navigate?: boolean } = {}) {
+  // Q10-03：切到别的会话时先关输入区弹层（同会话重开不关）
+  if (c.threadId !== state.threadId || c.id !== selectedId.value) {
+    composerRef.value?.closeAllPops?.();
+  }
   // 自查回修(dspro P2)：临时行=当前正在用的会话本身，点它只对齐选中态即可——
   // 走下方真实加载会拿 'tmp' 打 messages 接口报"会话加载失败"
   if (c.id === 'tmp') {
@@ -2587,6 +3412,8 @@ async function openConversation(c: AssistantConversation, opts: { skipDraftGuard
     selectedId.value = c.id;
     return;
   }
+  // Q10-17：打开即已读（服务端 last_read_at + 清本行未读点）
+  markOpenedRead(c);
   // 业务批10 #2 P1：点开"正在生成的当前会话"不掐流——stop+重放会把消息区替换成 DB 快照，
   // 正在生成的部分丢失、尾部转圈直到收割；同 threadId 在飞时只对齐选中态，本地流继续播
   if (state.sending && state.threadId === c.threadId) {
@@ -2727,7 +3554,7 @@ function watchPageRemote(c: AssistantConversation) {
       return;
     }
     try {
-      const convs = (await listConversations({ pageNum: 1, pageSize: 50, status: 'ALL' })) as unknown as {
+      const convs = (await listConversations({ pageNum: 1, pageSize: 50, status: 'ALL', sort: convSort.value })) as unknown as {
         rows?: AssistantConversation[];
       };
       const row = (convs?.rows ?? []).find((x) => x.threadId === c.threadId);
@@ -2931,6 +3758,7 @@ watch(
 );
 onBeforeUnmount(() => {
   convRefreshTimers.forEach((t) => clearTimeout(t));
+  cancelConvLongPress();
   if (nowTimer) {
     clearInterval(nowTimer);
     nowTimer = null;
@@ -2939,7 +3767,7 @@ onBeforeUnmount(() => {
 
 /** BN-10 原型 Esc 分层（B3 统一纯函数）：重命名 → pendingAsk/help → 菜单/侧栏/输入区弹层 → gate → 生成中 stop */
 function onPageEsc(e: KeyboardEvent) {
-  if (e.key !== 'Escape') {
+  if (e.key !== 'Escape' || e.defaultPrevented) {
     return;
   }
   // Q8：分享浮层（含左侧勾选面板）盖在最上面，Esc 先收它
@@ -2958,14 +3786,21 @@ function onPageEsc(e: KeyboardEvent) {
     renaming: renamingId.value !== '' && renamingId.value !== null,
     pendingAsk: !!pendingAsk.value,
     helpOpen: help.open.value,
+    capsuleOpen: !!capsuleRef.value?.hasOpenPop?.(),
+    findOpen: findOpen.value,
+    userMenuOpen: userMenuOpen.value,
     taskFilterOpen: taskFilterOpen.value,
     moreOpen: moreOpen.value,
+    sessionMenuOpen: !!convMenu.value,
     sideOpen: sideOpen.value,
     composerPopOpen: !!composerRef.value?.hasOpenPop?.(),
     gateOpen: showGate.value,
     sending: state.sending,
     inputFocused: !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
   });
+  if (action !== 'none') {
+    e.preventDefault();
+  }
   switch (action) {
     case 'cancel-rename':
       renamingId.value = '';
@@ -2980,6 +3815,15 @@ function onPageEsc(e: KeyboardEvent) {
     }
     case 'help':
       help.hide();
+      return;
+    case 'capsule':
+      capsuleRef.value?.escClosePop?.();
+      return;
+    case 'find':
+      closeFindBar();
+      return;
+    case 'user-menu':
+      closeUserMenu(true);
       return;
     case 'task-filter':
       taskFilterOpen.value = false;
@@ -3002,6 +3846,8 @@ function onPageEsc(e: KeyboardEvent) {
       return;
     case 'task-menu':
     case 'session-menu':
+      closeConvMenu();
+      return;
     case 'none':
       return;
   }
@@ -3020,13 +3866,20 @@ onMounted(() => {
     nowTick.value = Date.now();
   }, 60_000);
   document.addEventListener('keydown', onPageEsc);
+  document.addEventListener('keydown', onFindShortcut);
   document.addEventListener('pointerdown', onDocPointerDown);
   mqMobile.addEventListener('change', syncMobile);
 });
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onPageEsc);
+  document.removeEventListener('keydown', onFindShortcut);
   document.removeEventListener('pointerdown', onDocPointerDown);
+  if (findTimer) {
+    clearTimeout(findTimer);
+    findTimer = null;
+  }
   mqMobile.removeEventListener('change', syncMobile);
+  stopSideDrag();
 });
 // 路由离开弹栈归还绑定（批H P1-5）：抽屉 layout 常驻不重挂，不清会永久占用失效的 composerRef
 onUnmounted(() => {
@@ -3885,6 +4738,7 @@ onBeforeUnmount(() => {
   .side {
     width: 264px;
     flex: none;
+    position: relative;
     display: flex;
     flex-direction: column;
     /* 题七甲（2026-11-04）：ZCode 同款——左栏是贴着窗口的一块浅灰面板，不是白卡；
@@ -4040,6 +4894,7 @@ onBeforeUnmount(() => {
       font-family: inherit;
       font-size: 13px;
       text-align: left;
+
       cursor: pointer;
 
       &:hover {
@@ -4050,6 +4905,16 @@ onBeforeUnmount(() => {
         font-weight: 500;
         background: color-mix(in srgb, var(--app-text, #181818) 6%, transparent);
       }
+    }
+    .ag-filter-sep {
+      height: 1px;
+      margin: 3px 2px;
+      background: var(--color-border, var(--dcs-border-color-lighter));
+    }
+    .ag-filter-hd {
+      padding: 2px 8px;
+      color: var(--dcs-text-placeholder);
+      font-size: 12px;
     }
     .ag-search-row {
       padding: 0 8px 4px;
@@ -4086,6 +4951,7 @@ onBeforeUnmount(() => {
        2026-11-13 视觉批 F5b：去掉上方那条 border-top——左栏本来就没有别处横线，
        单独一条把底部分成一个「工具栏」；ZCode 同位置也没有分隔线。 */
     .ag-user {
+      position: relative;
       flex: none;
       display: flex;
       align-items: center;
@@ -4259,7 +5125,9 @@ onBeforeUnmount(() => {
     }
     /* 时间与操作同一个右槽：hover 只藏时间（保宽不横跳），操作绝对定位盖在同一位置 */
     &:hover.has-ops .c-time,
-    &:focus-within.has-ops .c-time {
+    &:focus-within.has-ops .c-time,
+    &:hover.has-ops .c-unread,
+    &:focus-within.has-ops .c-unread {
       visibility: hidden;
     }
     &:focus-within .c-ops {
@@ -4343,6 +5211,14 @@ onBeforeUnmount(() => {
       align-items: center;
       gap: 4px;
     }
+    /* Q10-17：未读蓝点（只认服务端 unread；不只靠颜色，title/aria-label 写明「未读」） */
+    .c-unread {
+      flex: none;
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--el-color-primary);
+    }
     .c-rename {
       width: 100%;
       font: inherit;
@@ -4371,6 +5247,12 @@ onBeforeUnmount(() => {
         border-radius: var(--dcs-radius-sm);
 
         &:hover {
+          background: var(--el-fill-color);
+        }
+        /* Q10-24：悬停操作按钮键盘聚焦可见（不只靠悬停） */
+        &:focus-visible {
+          outline: 2px solid var(--el-color-primary);
+          outline-offset: 1px;
           background: var(--el-fill-color);
         }
       }
@@ -4541,6 +5423,41 @@ onBeforeUnmount(() => {
       &::after {
         display: none;
       }
+    }
+    /* Q10-04：子页顶部的返回当前对话条（会话运行/保留时可见） */
+    .sub-return-bar {
+      display: flex;
+      flex: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 16px;
+      border-bottom: 1px solid var(--dcs-border-color-lighter);
+      background: var(--el-fill-color-light);
+      font-size: 13px;
+      color: var(--dcs-text-secondary);
+    }
+    .sub-return-bar .srb-tx {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .sub-return-bar .srb-go {
+      flex: none;
+      height: 26px;
+      padding: 0 10px;
+      border: 1px solid var(--dcs-border-color-light);
+      border-radius: var(--dcs-radius-sm);
+      background: var(--el-bg-color);
+      color: var(--dcs-text-primary);
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .sub-return-bar .srb-go:hover {
+      border-color: var(--el-color-primary);
+      color: var(--el-color-primary);
     }
     /* Q8/Q9/三反馈② 廊位：StatPanel 按容器宽解算（fills P+4 / capped 2P+956-W / 0 贴列）写
        --sp-strip，本层消费——胶囊与面板始终贴内容列右缘，宽屏不再漂在空档；
@@ -4983,6 +5900,180 @@ onBeforeUnmount(() => {
 .dcs-as-session.ws-in-agent .ag-brand-tx {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Q10-07：侧栏收起入口 / 拖宽手柄 / 收起后的展开栏 */
+.dcs-as-session.ws-in-agent .ag-brand .side-collapse {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
+  cursor: pointer;
+}
+.dcs-as-session.ws-in-agent .ag-brand .side-collapse:hover {
+  background: var(--color-hover, var(--dcs-bg-fill-light));
+  color: var(--color-foreground, var(--dcs-text-primary));
+}
+.dcs-as-session.ws-in-agent .ag-brand .side-collapse:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 1px;
+}
+.side-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 4px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+}
+.side-resizer:hover,
+.side-resizer:focus-visible {
+  background: var(--dcs-border-color);
+  outline: none;
+}
+.side-reopen {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 44px;
+  padding: 12px 0 8px;
+}
+.side-reopen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--color-foreground-subtle, var(--dcs-text-secondary));
+  cursor: pointer;
+}
+.side-reopen-btn:hover {
+  background: var(--color-hover, var(--dcs-bg-fill-light));
+  color: var(--color-foreground, var(--dcs-text-primary));
+}
+.side-reopen-btn:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 1px;
+}
+/* Q10-08：左下个人菜单 */
+.ag-user-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ag-user-btn:hover {
+  background: color-mix(in srgb, var(--app-text, #181818) 6%, transparent);
+}
+.ag-user-btn:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 1px;
+}
+.ag-user-menu {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 4px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: var(--dcs-radius-md);
+  background: var(--dcs-bg-card);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+.ag-um-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--dcs-text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ag-um-row:hover {
+  background: var(--dcs-bg-fill-light);
+}
+.ag-um-row:focus-visible,
+.ag-um-opt:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -2px;
+}
+.ag-um-val {
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+}
+.ag-um-sub {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 0 4px 8px;
+}
+.ag-um-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--dcs-text-regular);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ag-um-opt:hover {
+  background: var(--dcs-bg-fill-light);
+}
+.ag-um-opt.on {
+  color: var(--dcs-color-primary);
+}
+.ag-um-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--dcs-border-color-light);
+}
+.ag-um-danger {
+  color: var(--dcs-color-danger);
+}
+@media (max-width: 992px) {
+  .dcs-as-session.ws-in-agent .ag-brand .side-collapse {
+    display: none;
+  }
 }
 .dcs-as-session.ws-in-agent .ag-side-hd {
   padding: 4px 8px 4px;
@@ -5462,6 +6553,135 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 .dcs-as-session.ws-in-agent .ag-archive-go {
+  margin-left: auto;
+}
+/* Q10-18：会话右键 / 长按菜单（Teleport 到 body） */
+.conv-ctx {
+  position: fixed;
+  z-index: 3000;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--color-border, var(--dcs-border-color-light));
+  border-radius: var(--dcs-radius-md);
+  background: var(--color-menu, var(--dcs-bg-card));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.conv-ctx-it {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--dcs-radius-sm);
+  background: transparent;
+  color: var(--dcs-text-regular);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.conv-ctx-it:hover {
+  background: var(--color-menu-hover, var(--el-fill-color-light));
+}
+.conv-ctx-it:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -2px;
+}
+/* Q10-26：Ctrl/Cmd+F 查找条（居中顶部，窄屏可折行） */
+.ws-find {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: min(640px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  padding: 6px 8px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: var(--dcs-radius-md);
+  background: var(--dcs-bg-card);
+  color: var(--dcs-text-regular);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  box-sizing: border-box;
+}
+.ws-find-in {
+  flex: 1 1 160px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--dcs-border-color-light);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--dcs-bg-card);
+  color: var(--dcs-text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.ws-find-in:focus {
+  border-color: var(--el-color-primary);
+}
+.ws-find-cnt {
+  flex: 0 0 auto;
+  min-width: 34px;
+  color: var(--dcs-text-secondary);
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ws-find-nav,
+.ws-find-scope {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ws-find-scope {
+  flex-wrap: wrap;
+}
+.ws-find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--dcs-radius-xs);
+  background: transparent;
+  color: var(--dcs-text-regular);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ws-find-btn:hover {
+  background: var(--el-fill-color-light);
+}
+.ws-find-btn:focus-visible,
+.ws-find-scope-btn:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 1px;
+}
+.ws-find-scope-btn {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--dcs-radius-xs);
+  background: transparent;
+  color: var(--dcs-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ws-find-scope-btn.on {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+}
+.ws-find-x {
   margin-left: auto;
 }
 </style>

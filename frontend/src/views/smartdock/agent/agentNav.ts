@@ -52,6 +52,11 @@ export function canSeeInbox(permissions: readonly string[]): boolean {
   return permissions.includes('*:*:*') || permissions.includes('smartdock:fileReview:list');
 }
 
+/** Q10-09：手机档（≤992 左栏抽屉）收起管理导航（专家 / 自动化 / 能力中心 / 扩展市场），把抽屉让给任务列表 */
+export function shouldHideAgentNav(isMobile: boolean): boolean {
+  return Boolean(isMobile);
+}
+
 /** 工作台自己的地址（子路由 + 顶层设置页），不用问菜单权限 */
 export function isAgentNavTarget(to: string): boolean {
   return to === '/agent' || to.startsWith('/agent/');

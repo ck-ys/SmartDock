@@ -107,8 +107,11 @@ describe('Q13 上传资料流程接线（源码守卫）', () => {
     expect(COMPOSER).toContain('未发送附件只在内存，不落 localStorage');
   });
 
-  it('审查回修：换会话清空胶囊并中止在途上传；批量只统计本批失败；拖入目录提示后直接返回', () => {
-    expect(COMPOSER).toContain('for (const c of uploadCapsules.value) abortCapsuleUpload(c.id);');
+  it('Q10-05 回修：换会话保留附件胶囊槽位（不中止在途上传）；批量只统计本批失败；拖入目录提示后直接返回', () => {
+    expect(COMPOSER).toContain('slot.uploadCapsules');
+    expect(COMPOSER).toContain('capsuleOwners');
+    expect(COMPOSER).toContain('refreshAttachmentsForSlot(ownerKey, tid)');
+    expect(COMPOSER).not.toContain('for (const c of uploadCapsules.value) abortCapsuleUpload(c.id);');
     expect(COMPOSER).toContain('const beforeIds = new Set(uploadCapsules.value.map((c) => c.id));');
     expect(COMPOSER).toContain("(c) => c.kind === 'folder' && c.phase === 'failed' && !beforeIds.has(c.id)");
     expect(COMPOSER).toContain('const canCount = !props.state.draftMode || props.state.draftCreated;');
