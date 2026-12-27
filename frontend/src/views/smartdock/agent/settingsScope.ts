@@ -308,7 +308,8 @@ export function buildSettingsNav(input: SettingsNavInput): SettingsNavGroup[] {
       { key: 'security', label: '账号与安全', icon: 'lock', scope: 'personal', section: 'security', badge: '个人' },
       {
         key: 'usage-self',
-        label: '用量与成本（本人）',
+        // 2026-12-27 对齐 ZCode 工作包 B（Q3-6）：去「（本人）」作用域后缀（作用域词不上界面，2026-12-19 已拍）
+        label: '用量与成本',
         icon: 'chart',
         scope: 'personal',
         to: '/tenant/ai-usage',

@@ -16,8 +16,11 @@ public class AutomationBo {
     /** 一句话任务：模型到点自己挑技能/只读工具（题1 乙） */
     private String prompt;
 
-    /** DAILY / WEEKLY */
+    /** DAILY / WEEKLY；Q5（2026-12-27 对齐 ZCode）间隔类型 MINUTE / HOUR / DAY / WEEK / MONTH / YEAR */
     private String scheduleType;
+
+    /** Q5 间隔（1–200，仅间隔类型必填） */
+    private Integer scheduleInterval;
 
     /** HH:mm */
     private String scheduleTime;

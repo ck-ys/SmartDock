@@ -381,13 +381,14 @@
                 <div class="set-line" data-set-row="memory-enabled">
                   <div class="set-line-main">
                     <b>记住我的偏好</b>
-                    <span class="set-line-sub">关掉后：不再把记忆发给模型，也不再保存新的；已经记下的不会删除。</span>
+                    <span v-if="!memTenantEnabled" class="set-line-sub">长期记忆未开启：由管理员在后台开启后可用</span>
+                    <span v-else class="set-line-sub">关掉后：不再把记忆发给模型，也不再保存新的；已经记下的不会删除。</span>
                   </div>
                   <el-switch
                     v-model="memPrefOn"
                     size="small"
                     :loading="memPrefSaving"
-                    :disabled="!canManageMemory || memLoading"
+                    :disabled="!canManageMemory || memLoading || !memTenantEnabled"
                     :title="canManageMemory ? '' : '当前账号没有管理记忆的权限'"
                     @change="onToggleMemPref"
                   />
@@ -1244,7 +1245,7 @@ const memAutoQuota = computed(() => autoQuotaText(memAutoCalls.value, memAutoLim
 let memReq = 0;
 /** P2-08：壳内嵌入的记忆页里同一个开关保存成功时会广播，这里跟着变，两处显示一致 */
 const offMemPrefSync = subscribeMemoryPref((enabled) => {
-  memPrefOn.value = enabled;
+  memPrefOn.value = memTenantEnabled.value && enabled;
 });
 /** 2026-12-21：内嵌记忆页里改完 / 删完 / 撤销完 / 整理完会广播变更，这里把上方「长期记忆」概览条重新拉一次 */
 const offMemChangedSync = subscribeMemoryChanged(() => {
@@ -1297,9 +1298,9 @@ async function loadMemoryPanel() {
     }
     if (prefRes.status === 'fulfilled') {
       const pref = (prefRes.value as unknown as { data?: { enabled?: boolean } })?.data;
-      memPrefOn.value = pref?.enabled !== false;
+      memPrefOn.value = memTenantEnabled.value && pref?.enabled !== false;
     } else {
-      memPrefOn.value = true;
+      memPrefOn.value = memTenantEnabled.value;
     }
     if (configRes.status === 'fulfilled') {
       const cfgRaw = configRes.value as unknown as {

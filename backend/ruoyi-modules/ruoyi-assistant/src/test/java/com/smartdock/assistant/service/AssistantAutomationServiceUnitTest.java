@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
@@ -171,6 +172,73 @@ class AssistantAutomationServiceUnitTest {
         assertEquals(USER, a.getCreateBy());
         assertTrue(a.getNextRunAt() != null && a.getNextRunAt().isAfter(LocalDateTime.now()),
             "下次执行必须算在将来，实际：" + a.getNextRunAt());
+        assertNull(a.getScheduleInterval(), "每天不带间隔");
+        assertNull(a.getScheduleAnchorDate(), "每天不需要节奏锚点");
+    }
+
+    @Test
+    void 新建_间隔类型落间隔与锚点_分钟不需要锚点() {
+        when(automationMapper.countOwn(TENANT, USER)).thenReturn(0);
+        ArgumentCaptor<Automation> cap = ArgumentCaptor.forClass(Automation.class);
+
+        AutomationBo every3Days = bo("标题", "提示", "DAY", "09:00", null);
+        every3Days.setScheduleInterval(3);
+        svc().create(TENANT, USER, every3Days);
+        verify(automationMapper).insertOne(cap.capture());
+        assertEquals(Integer.valueOf(3), cap.getValue().getScheduleInterval());
+        assertEquals(LocalDate.now(AssistantAutomationService.ZONE), cap.getValue().getScheduleAnchorDate(),
+            "天 / 周 / 月 / 年：新建当天 = 节奏第 0 期");
+        assertTrue(cap.getValue().getNextRunAt() != null
+                && cap.getValue().getNextRunAt().isAfter(LocalDateTime.now()));
+
+        AutomationBo every20Min = bo("标题", "提示", "MINUTE", "09:00", null);
+        every20Min.setScheduleInterval(20);
+        svc().create(TENANT, USER, every20Min);
+        verify(automationMapper, org.mockito.Mockito.times(2)).insertOne(cap.capture());
+        assertEquals(Integer.valueOf(20), cap.getValue().getScheduleInterval());
+        assertNull(cap.getValue().getScheduleAnchorDate(), "分钟 / 小时是固定格子，不存锚点");
+        assertTrue(cap.getValue().getNextRunAt() != null
+                && cap.getValue().getNextRunAt().isAfter(LocalDateTime.now()));
+    }
+
+    @Test
+    void 新建_间隔类型缺间隔或超范围400_不落库() {
+        when(automationMapper.countOwn(TENANT, USER)).thenReturn(0);
+        for (Integer bad : java.util.Arrays.asList(null, 0, 201)) {
+            AutomationBo b = bo("标题", "提示", "HOUR", "09:00", null);
+            b.setScheduleInterval(bad);
+            assertEquals(Integer.valueOf(400), assertThrows(ServiceException.class,
+                () -> svc().create(TENANT, USER, b)).getCode(), "间隔 " + bad + " 必须 400");
+        }
+        verify(automationMapper, never()).insertOne(any(Automation.class));
+    }
+
+    @Test
+    void 编辑_改调度才换锚点_没改沿用_改回每天清空() {
+        Automation row = auto(1L, USER, "0");
+        row.setScheduleType("DAY");
+        row.setScheduleInterval(3);
+        row.setScheduleAnchorDate(LocalDate.of(2026, 11, 1));
+        when(automationMapper.selectOne(TENANT, 1L)).thenReturn(row);
+        when(automationMapper.updateOwn(any(Automation.class))).thenReturn(1);
+
+        // 只改名字：调度没动，锚点保持 11-01
+        AutomationBo rename = bo("新名字", "提示", "DAY", "09:00", null);
+        rename.setScheduleInterval(3);
+        svc().update(TENANT, USER, 1L, rename);
+        assertEquals(LocalDate.of(2026, 11, 1), row.getScheduleAnchorDate(), "没改调度不该重置节奏");
+
+        // 改间隔：锚点换成今天
+        AutomationBo every5 = bo("新名字", "提示", "DAY", "09:00", null);
+        every5.setScheduleInterval(5);
+        svc().update(TENANT, USER, 1L, every5);
+        assertEquals(LocalDate.now(AssistantAutomationService.ZONE), row.getScheduleAnchorDate(), "改了调度从今天重新起算");
+        assertEquals(Integer.valueOf(5), row.getScheduleInterval());
+
+        // 改回每天：间隔与锚点都清空
+        svc().update(TENANT, USER, 1L, bo("新名字", "提示", "DAILY", "09:00", null));
+        assertNull(row.getScheduleInterval());
+        assertNull(row.getScheduleAnchorDate(), "每天 / 每周 / 分钟 / 小时不留旧锚点");
     }
 
     @Test
@@ -526,8 +594,39 @@ class AssistantAutomationServiceUnitTest {
     @Test
     void 预览_非法日程400_合法返回5次() {
         assertEquals(Integer.valueOf(400), assertThrows(ServiceException.class,
-            () -> svc().preview("DAILY", "25:00", null)).getCode(), "非法时间必须 400");
-        assertEquals(5, svc().preview("DAILY", "09:00", null).size(), "默认给未来 5 次");
+            () -> svc().preview(TENANT, USER, null, "DAILY", null, "25:00", null)).getCode(), "非法时间必须 400");
+        assertEquals(5, svc().preview(TENANT, USER, null, "DAILY", null, "09:00", null).size(), "默认给未来 5 次");
+    }
+
+    @Test
+    void 预览_间隔类型缺间隔或超范围400_合法按间隔出5次() {
+        for (String type : List.of("MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "YEAR")) {
+            assertEquals(Integer.valueOf(400), assertThrows(ServiceException.class,
+                () -> svc().preview(TENANT, USER, null, type, null, "09:00", null)).getCode(),
+                type + " 缺间隔必须 400（否则到点算不出下次，静默永不执行）");
+            assertEquals(Integer.valueOf(400), assertThrows(ServiceException.class,
+                () -> svc().preview(TENANT, USER, null, type, 201, "09:00", null)).getCode(),
+                type + " 超过 200 必须 400");
+        }
+        List<String> out = svc().preview(TENANT, USER, null, "MINUTE", 15, "09:00", null);
+        assertEquals(5, out.size());
+        assertTrue(out.get(0).endsWith(":00") || out.get(0).endsWith(":15") || out.get(0).endsWith(":30")
+                || out.get(0).endsWith(":45"), "每 15 分钟必须落在 09:00 起的格子上，实际：" + out.get(0));
+    }
+
+    @Test
+    void 预览_编辑时调度没改沿用原锚点_改了用今天() {
+        Automation row = auto(1L, USER, "0");
+        row.setScheduleType("DAY");
+        row.setScheduleInterval(3);
+        row.setScheduleAnchorDate(LocalDate.of(2026, 11, 1));
+        when(automationMapper.selectOne(TENANT, 1L)).thenReturn(row);
+
+        List<String> kept = svc().preview(TENANT, USER, 1L, "DAY", 3, "09:00", null);
+        List<String> fresh = svc().preview(TENANT, USER, 1L, "DAY", 5, "09:00", null);
+        assertTrue(!kept.equals(fresh),
+            "没改调度要沿用 11-01 的节奏、改了间隔要按今天重新起算，两者不该相同：" + kept + " vs " + fresh);
+        assertEquals(5, svc().preview(TENANT, USER, 1L, "DAY", 5, "09:00", null).size());
     }
 
     // ══════════════════════════════════════════════════════════════════
@@ -596,21 +695,21 @@ class AssistantAutomationServiceUnitTest {
     // ══════════════════════════════════════════════════════════════════
 
     @Test
-    void 模板列表_默认全关四项标灰_开任务与画像后全部可运行() {
+    void 模板列表_平台通用四项_不按模块标灰() {
         when(moduleGuard.closedModules(TENANT))
             .thenReturn(Set.of("profile", "billing", "risk", "mission", "file_security"));
-        List<AutomationTemplateVo> closed = svc().listTemplates(TENANT);
-        assertEquals(4, closed.size());
-        assertEquals(0, closed.stream().filter(AutomationTemplateVo::isAvailable).count(),
-            "默认全关：0/4 可运行");
-        assertTrue(closed.stream().allMatch(t -> !t.getDisabledReason().isBlank()),
-            "标灰模板必须写明依赖");
 
-        when(moduleGuard.closedModules(TENANT))
-            .thenReturn(Set.of("billing", "risk", "file_security"));
-        List<AutomationTemplateVo> open = svc().listTemplates(TENANT);
-        assertEquals(4, open.stream().filter(AutomationTemplateVo::isAvailable).count(),
-            "开任务 + 画像后 4/4 可运行");
+        List<AutomationTemplateVo> list = svc().listTemplates();
+        assertEquals(List.of("weekly", "digest", "docsync", "review"),
+            list.stream().map(AutomationTemplateVo::getKey).toList(), "顺序与前端 templates.ts 一致");
+        assertEquals(List.of("写周报", "每日工作摘要", "文档同步", "每周回顾"),
+            list.stream().map(AutomationTemplateVo::getTitle).toList());
+        assertTrue(list.stream().allMatch(AutomationTemplateVo::isAvailable),
+            "四条模板都不依赖业务模块：全部模块关着也要可用");
+        assertTrue(list.stream().allMatch(t -> t.getDisabledReason().isEmpty()));
+        assertTrue(list.stream().noneMatch(t -> t.getPrompt().contains("任务")),
+            "模板文案不再说任务 demo 的话");
+        verify(moduleGuard, never()).closedModules(anyString());
     }
 
     // ══════════════════════════════════════════════════════════════════

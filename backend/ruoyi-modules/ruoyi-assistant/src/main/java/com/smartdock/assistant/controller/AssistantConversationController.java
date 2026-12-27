@@ -199,13 +199,15 @@ public class AssistantConversationController extends BaseController {
         }
     }
 
-    /** 会话列表（180 天语义=清理 job 保证；perm=use；status=ACTIVE/ARCHIVED/ALL，默认 ACTIVE；folderId 可选=项目任务过滤） */
+    /** 会话列表（180 天语义=清理 job 保证；perm=use；status=ACTIVE/ARCHIVED/ALL，默认 ACTIVE；folderId 可选=项目任务过滤；Q6 增 keyword/sort；Q10 增 unread） */
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/conversation/list")
     public TableDataInfo<AssistantConversation> conversations(
         @RequestParam(defaultValue = "1") int pageNum, @RequestParam(defaultValue = "20") int pageSize,
         @RequestParam(required = false) String status,
-        @RequestParam(value = "folderId", required = false) Long folderId) {
+        @RequestParam(value = "folderId", required = false) Long folderId,
+        @RequestParam(required = false) String keyword,
+        @RequestParam(required = false) String sort) {
         int safePage = Math.max(1, pageNum);
         int safeSize = Math.min(Math.max(1, pageSize), 100);
         String safeStatus = clampStatus(status);
@@ -215,16 +217,19 @@ public class AssistantConversationController extends BaseController {
             assistantFolderService.requireOwned(ctx.tenantId(), ctx.userId(), folderId);
         }
         List<AssistantConversation> rows = conversationQueryService.listConversations(
-            ctx.tenantId(), ctx.userId(), safeSize, (safePage - 1) * safeSize, safeStatus, folderId);
+            ctx.tenantId(), ctx.userId(), safeSize, (safePage - 1) * safeSize, safeStatus, folderId,
+            keyword, sort);
         // 业务批4 Q4：回填 running（在途轮的会话刷新后仍标"生成中"）；与 lastRunStatus 同一次查询同源
         conversationQueryService.markRunState(rows, ctx.tenantId(), ctx.userId());
+        // Q10：回填未读（仅后台轮次且晚于已读时间）
+        conversationQueryService.markUnread(rows, ctx.tenantId(), ctx.userId());
         TableDataInfo<AssistantConversation> data = TableDataInfo.build(rows);
         data.setTotal(conversationQueryService.countConversations(
-            ctx.tenantId(), ctx.userId(), safeStatus, folderId));
+            ctx.tenantId(), ctx.userId(), safeStatus, folderId, keyword));
         return data;
     }
 
-    /** 按 threadId 取本人会话（自动化通知深链：不在首屏 50 条里也能打开） */
+    /** 按 threadId 取本人会话（自动化通知深链：不在首屏 50 条里也能打开；Q10 回填 unread） */
     @SaCheckPermission("smartdock:assistant:use")
     @GetMapping("/conversation/by-thread")
     public R<AssistantConversation> byThread(@RequestParam String threadId) {
@@ -232,7 +237,11 @@ public class AssistantConversationController extends BaseController {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         AssistantConversation row = conversationQueryService.conversationByThreadOwned(
             ctx.tenantId(), ctx.userId(), threadId);
-        return row == null ? R.fail("会话不存在或已清理") : R.ok(row);
+        if (row == null) {
+            return R.fail("会话不存在或已清理");
+        }
+        conversationQueryService.markUnread(List.of(row), ctx.tenantId(), ctx.userId());
+        return R.ok(row);
     }
 
     /** status 合法值收敛（批H P1-1）：ACTIVE/ARCHIVED/ALL 之外的输入一律按 ACTIVE */

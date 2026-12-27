@@ -3,7 +3,6 @@
     <main class="ex-main" :class="{ 'is-editing': editorOpen }">
       <div v-if="!editorOpen" class="ex-head">
         <div class="ex-head-txt">
-          <h1>专家</h1>
           <p>{{ headHint }}</p>
         </div>
         <span v-if="!canManage" class="ex-role-tag">成员视角 · 只读使用</span>
@@ -105,11 +104,8 @@
           </label>
         </div>
 
-        <!-- 三态：骨架（封面 6 + 卡片 15）/ 失败 / 空 -->
+        <!-- 三态：骨架（卡片 15）/ 失败 / 空 -->
         <template v-if="loading && !loaded">
-          <div v-if="showCovers" class="ex-covers" aria-hidden="true">
-            <div v-for="i in 6" :key="'sc' + i" class="ex-skeleton-cover" />
-          </div>
           <div class="ex-grid" :class="{ 'is-list': isList }" aria-label="正在读取专家列表">
             <!-- 卡片骨架照示意图 hy-loading：头像块 + 两行短线条 + 两行长线条 + 两个标签块 + 一行状态（原来是空灰块） -->
             <div v-for="i in 15" :key="'sk' + i" class="ex-skeleton-card" aria-hidden="true">
@@ -139,32 +135,10 @@
 
         <div v-else-if="centerItems.length === 0" class="ex-state">
           <b>还没有可用的专家</b>
-          <p>同租户共享的专家会出现在这里。</p>
+          <p>可用的专家会出现在这里。</p>
         </div>
 
         <template v-else>
-          <section v-if="showCovers && covers.length" class="ex-covers" aria-label="按分类筛选">
-            <button
-              v-for="c in covers"
-              :key="c.category"
-              type="button"
-              class="ex-cover"
-              :class="{ on: cat === c.category }"
-              :data-category="c.category"
-              :aria-pressed="cat === c.category ? 'true' : 'false'"
-              @click="toggleCategory(c.category)"
-            >
-              <span class="ex-cover-hd">
-                <b>{{ c.category }}</b>
-                <IconSpan name="grid" :size="14" />
-              </span>
-              <span class="ex-cover-exps">
-                <span v-for="nm in c.names" :key="nm" class="ex-cover-exp" :title="nm">{{ nm }}</span>
-                <span v-if="c.count > c.names.length" class="ex-cover-more">+{{ c.count - c.names.length }}</span>
-              </span>
-            </button>
-          </section>
-
           <div v-if="filtered.length === 0" class="ex-state">
             <b>{{ filterEmptyText }}</b>
             <p>换个关键词，或清除筛选看看全部专家。</p>
@@ -219,7 +193,7 @@
 /**
  * 专家页 /agent/experts（2026-12-21 工单 C；2026-12-22 工单 D 扩展）：
  * 两个页内页签：「专家中心」恒有；「我的专家」带数量徽标，仅 subagent:edit 或超管可见。
- * 专家中心：同租户可用专家列表（卡片墙）+ 搜索（300ms 防抖，前端过滤）+ 来源 / 分类 / 状态筛选 + 批量启停 + 卡片页脚召唤；
+ * 专家中心：可用专家列表（卡片墙）+ 搜索（300ms 防抖，前端过滤）+ 来源 / 分类 / 状态筛选 + 批量启停 + 卡片页脚召唤；
  * 草稿 / 待审核 / 已驳回只在「我的专家」；管理员额外看到已停用（灰显、无召唤按钮），成员看不到已停用。
  * 权限口径：超管（*:*:*）或 smartdock:assistant:use；管理入口用 smartdock:assistant:subagent:edit。
  * 无 smartdock:assistant:use（且非超管）不渲染，跳 /403（与扩展市场页面同口径）。
@@ -251,12 +225,6 @@ import MyExperts from './MyExperts.vue';
 import ExpertDetailDialog from './ExpertDetailDialog.vue';
 import TeamTab from './TeamTab.vue';
 
-interface CategoryCover {
-  category: string;
-  names: string[];
-  count: number;
-}
-
 type ExpertTab = 'center' | 'mine' | 'teams';
 type BulkMode = 'disable' | 'enable';
 
@@ -265,10 +233,10 @@ const router = useRouter();
 const userStore = useUserStore();
 const settingsStore = useSettingsStore();
 
-/** 工作台主题（C7）：原版浅 / 原版深 / 方案一显示分类封面；方案二无封面纸墨三列；方案三冷白列表 */
+/** 工作台主题（C7）：卡片墙按主题走三列 / 两列；方案三冷白列表。
+ *  2026-12-27 工作包 B（Q3-4）：分类封面与重复标题已去重删除（分类筛选仍在下拉里） */
 // 与首页同一口径：非法 / 缺失值先归一化到 orig-light，避免首页按原版、专家页按方案二分支
 const wsTheme = computed(() => normalizeWorkbenchTheme(settingsStore.workbenchTheme));
-const showCovers = computed(() => ['orig-light', 'orig-dark', 'scheme-1'].includes(wsTheme.value));
 const isList = computed(() => wsTheme.value === 'scheme-3');
 
 const perms = computed<string[]>(() => userStore.permissions || []);
@@ -384,28 +352,8 @@ const countText = computed(() => {
     const enabled = list.filter((e) => e.enabled === true && e.publishStatus !== 'disabled').length;
     return `${list.length} 位 · 已启用 ${enabled}`;
   }
-  return `${list.length} 位 · 同租户共享`;
+  return `${list.length} 位`;
 });
-
-const covers = computed<CategoryCover[]>(() => {
-  const groups = new Map<string, string[]>();
-  for (const e of centerItems.value) {
-    const c = (e.category || '').trim();
-    if (!c) continue;
-    if (!groups.has(c)) groups.set(c, []);
-    groups.get(c)!.push(e.name);
-  }
-  return [...groups.entries()].map(([category, names]) => ({
-    category,
-    names: names.slice(0, 3),
-    count: names.length
-  }));
-});
-
-/** 点分类封面切换筛选：再点同一个取消（与分类下拉共用 cat） */
-function toggleCategory(c: string) {
-  cat.value = cat.value === c ? '' : c;
-}
 
 const filterEmptyText = computed(() => {
   const kw = q.value.trim();
@@ -844,127 +792,6 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 
-/* 分类封面（2026-12-26 C7，恢复自 df8f7d1d）：原版 / 原版深 / 方案一显示；手机档隐藏（分类筛选仍在下拉里）。
-   原版用原分类配色；方案一用降饱和柔和色（color-mix 混入卡面色，不写字面色值）。 */
-.ex-covers {
-  margin-top: 14px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-@media (min-width: 768px) {
-  .ex-covers {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-@media (min-width: 960px) {
-  .ex-covers {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-@media (min-width: 1280px) {
-  .ex-covers {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-}
-.ex-cover {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  min-height: 92px;
-  padding: 10px 12px;
-  border: 1px solid var(--bd-soft);
-  border-radius: var(--dcs-radius-lg);
-  background: var(--well);
-  color: var(--text);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background-color 0.15s ease;
-
-  &:nth-child(6n + 1) {
-    background: var(--el-color-primary-light-9);
-  }
-  &:nth-child(6n + 2) {
-    background: var(--color-ask-surface);
-  }
-  &:nth-child(6n + 3) {
-    background: var(--el-color-success-light-9);
-  }
-  &:nth-child(6n + 4) {
-    background: var(--el-color-warning-light-9);
-  }
-  &:nth-child(6n + 5) {
-    background: var(--el-color-danger-light-9);
-  }
-  &:hover,
-  &.on {
-    border-color: var(--faint);
-  }
-  &.on {
-    box-shadow: inset 0 0 0 1px var(--text);
-  }
-}
-html[data-ws-theme='scheme-1'] .ex-cover {
-  &:nth-child(6n + 1) {
-    background: color-mix(in srgb, var(--el-color-primary-light-9) 45%, var(--app-surface));
-  }
-  &:nth-child(6n + 2) {
-    background: color-mix(in srgb, var(--color-ask-surface) 45%, var(--app-surface));
-  }
-  &:nth-child(6n + 3) {
-    background: color-mix(in srgb, var(--el-color-success-light-9) 45%, var(--app-surface));
-  }
-  &:nth-child(6n + 4) {
-    background: color-mix(in srgb, var(--el-color-warning-light-9) 45%, var(--app-surface));
-  }
-  &:nth-child(6n + 5) {
-    background: color-mix(in srgb, var(--el-color-danger-light-9) 45%, var(--app-surface));
-  }
-}
-.ex-cover-hd {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  justify-content: space-between;
-  min-width: 0;
-
-  b {
-    font-size: 13px;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-.ex-cover-exps {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.ex-cover-exp {
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ex-cover-more {
-  color: var(--mut);
-  font-size: 12px;
-}
-.ex-skeleton-cover {
-  height: 92px;
-  border: 1px solid var(--bd-soft);
-  border-radius: var(--dcs-radius-lg);
-  background: var(--well);
-}
-
 /* 卡片墙：方案一 / 方案二 ≥768 三列、否则两列；方案三改单列列表（见 .ex-grid.is-list） */
 .ex-grid {
   margin-top: 14px;
@@ -1137,10 +964,6 @@ html[data-ws-theme='scheme-1'] .ex-cover {
   }
   .ex-toolbar {
     margin-top: 10px;
-  }
-  /* 原版规则：手机档隐藏分类封面（分类筛选仍走下拉），卡片直接进首屏；方案三列表卡片在 ExpertCard 内改纵向堆叠 */
-  .ex-covers {
-    display: none;
   }
   .ex-filters {
     flex-wrap: nowrap;
