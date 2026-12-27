@@ -23,7 +23,7 @@ function themeToken(theme: string, name: string): string {
  * 顺序、显示名、预览色按契约固定；旧明暗三选一（跟随系统 / 浅色 / 深色）已移除。
  */
 describe('工作台 5 套主题选项清单', () => {
-  it('顺序固定：原版浅 / 原版深 / 方案一 / 方案二 / 方案三，与主题枚举一一对应', () => {
+  it('顺序固定：经典浅 / 经典深 / 清爽灰蓝 / 纸墨暖白 / 冷白极简，与主题枚举一一对应', () => {
     expect(WORKBENCH_THEME_OPTIONS.map((o) => o.value)).toEqual([
       'orig-light',
       'orig-dark',
@@ -35,14 +35,18 @@ describe('工作台 5 套主题选项清单', () => {
     expect(WORKBENCH_THEME_OPTIONS[0].value).toBe(DEFAULT_WORKBENCH_THEME);
   });
 
-  it('显示名与超级计划 C3 逐字一致', () => {
+  it('显示名用产品化主题名，不出现内部方案编号', () => {
     expect(WORKBENCH_THEME_OPTIONS.map((o) => o.label)).toEqual([
-      '原版 · 浅色',
-      '原版 · 深色',
-      '方案一 · 原版优化',
-      '方案二 · 纸墨暖白',
-      '方案三 · 冷白极简'
+      '经典浅色',
+      '经典深色',
+      '清爽灰蓝',
+      '纸墨暖白',
+      '冷白极简'
     ]);
+    for (const o of WORKBENCH_THEME_OPTIONS) {
+      expect(o.label, `${o.value} 显示名`).not.toMatch(/原版|方案[一二三123]/);
+      expect(o.desc, `${o.value} 说明`).not.toMatch(/原版|方案[一二三123]|改版前/);
+    }
   });
 
   it('每项都有说明文案与三槽预览色', () => {

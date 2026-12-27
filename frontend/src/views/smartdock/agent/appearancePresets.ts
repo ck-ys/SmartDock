@@ -1,9 +1,9 @@
 /**
- * 智能体工作台外观主题 5 套（2026-12-26 超级计划 C3）。
+ * 智能体工作台外观主题 5 套。
  *
- * 原版 · 浅色 / 原版 · 深色 / 方案一 · 原版优化 / 方案二 · 纸墨暖白 / 方案三 · 冷白极简。
+ * 经典浅色 / 经典深色 / 清爽灰蓝 / 纸墨暖白 / 冷白极简。
  * 只作用于智能体工作台（/agent 及其子路由）；只存本机浏览器，不写入账号。
- * 这里只放选项数据与文案，设置页负责摆。
+ * 这里只放选项数据与文案，设置页负责摆；显示名用产品化主题名，不出现内部方案编号。
  */
 import type { WorkbenchTheme } from '@/utils/theme';
 
@@ -16,35 +16,35 @@ export interface WorkbenchThemeOption {
   preview: { shell: string; bg: string; card: string };
 }
 
-/** 顺序即主题卡顺序；色值抄各套主题主视觉（超级计划 C3） */
+/** 顺序即主题卡顺序；色值抄各套主题主视觉 */
 export const WORKBENCH_THEME_OPTIONS: readonly WorkbenchThemeOption[] = [
   {
     value: 'orig-light',
-    label: '原版 · 浅色',
-    desc: '改版前的冷灰白浅色，工作台默认外观',
+    label: '经典浅色',
+    desc: '经典冷灰白浅色外观，工作台默认主题',
     preview: { shell: '#ececee', bg: '#f8f8f8', card: '#ffffff' }
   },
   {
     value: 'orig-dark',
-    label: '原版 · 深色',
-    desc: '改版前的冷灰白深色',
+    label: '经典深色',
+    desc: '经典冷灰白深色外观，夜间更护眼',
     preview: { shell: '#2b2b2b', bg: '#161616', card: '#2b2b2b' }
   },
   {
     value: 'scheme-1',
-    label: '方案一 · 原版优化',
-    desc: '冷灰底配柔和分类色，保留原版版面',
+    label: '清爽灰蓝',
+    desc: '冷灰底配柔和分类色，版面清爽通透',
     preview: { shell: '#edf0f6', bg: '#f3f5f9', card: '#ffffff' }
   },
   {
     value: 'scheme-2',
-    label: '方案二 · 纸墨暖白',
+    label: '纸墨暖白',
     desc: '暖纸底配墨色字，紧凑居中版式',
     preview: { shell: '#efebe4', bg: '#f6f4ef', card: '#ffffff' }
   },
   {
     value: 'scheme-3',
-    label: '方案三 · 冷白极简',
+    label: '冷白极简',
     desc: '纯白细线，卡片并排、专家列表呈现',
     preview: { shell: '#fbfbfb', bg: '#ffffff', card: '#ffffff' }
   }

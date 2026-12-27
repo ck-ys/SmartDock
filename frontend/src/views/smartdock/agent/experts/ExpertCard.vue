@@ -334,7 +334,7 @@ const tags = computed(() => (Array.isArray(props.expert.tags) ? props.expert.tag
   }
 }
 
-/* 方案三 · 冷白极简列表视图（2026-12-26 C7）：一行一位专家，横向排布头像 / 名称+分类来源 / 简介 / 标签 / 状态 / 召唤。
+/* 冷白极简列表视图（2026-12-26 C7）：一行一位专家，横向排布头像 / 名称+分类来源 / 简介 / 标签 / 状态 / 召唤。
    外框与行间细线由专家页 .ex-grid.is-list 容器画，卡片自身去框；保留批量勾选、停用灰显、召唤常驻与长文本省略。 */
 .ex-card.is-list {
   display: grid;

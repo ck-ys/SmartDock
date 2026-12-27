@@ -10,7 +10,7 @@ describe('5 套主题的建议卡分支（原版 vs 方案中文短句）', () =
     expect(isOriginalWorkbenchTheme('scheme-3')).toBe(false);
   });
 
-  it('缺失或未知主题按默认「原版 · 浅色」处理', () => {
+  it('缺失或未知主题按默认「经典浅色」处理', () => {
     expect(isOriginalWorkbenchTheme(undefined)).toBe(true);
     expect(isOriginalWorkbenchTheme(null)).toBe(true);
     expect(isOriginalWorkbenchTheme('')).toBe(true);

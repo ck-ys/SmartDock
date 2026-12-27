@@ -3,10 +3,10 @@
  * 智能体工作台 5 套可选主题（html[data-palette='zcode'] 只在 /agent 及其子路由上挂，utils/theme.ts 的 paletteAttrFor）：
  *   1. orig-light（默认）—— 改版前冷灰白浅色（来源 df8f7d1d:theme-palettes.scss）
  *   2. orig-dark          —— 改版前冷灰白深色（来源同上；运行期只有这套带 html.dark）
- *   3. scheme-1           —— 方案一 · 原版优化：冷灰底 + 柔和分类色（theme-orig.css）
- *   4. scheme-2           —— 方案二 · 纸墨暖白（2026-12-25 设计板 Q1；五套并存后不再独占默认）
- *   5. scheme-3           —— 方案三 · 冷白极简：纯白细线（theme-min.css）
- * 属性未挂（首帧前/旧调用）时 html[data-palette='zcode'] 兜底 = 原版浅色；html[data-palette='zcode'].dark 兜底 = 原版深色。
+ *   3. scheme-1           —— 清爽灰蓝：冷灰底 + 柔和分类色（theme-orig.css）
+ *   4. scheme-2           —— 纸墨暖白（2026-12-25 设计板 Q1；五套并存后不再独占默认）
+ *   5. scheme-3           —— 冷白极简：纯白细线（theme-min.css）
+ * 属性未挂（首帧前/旧调用）时 html[data-palette='zcode'] 兜底 = 经典浅色；html[data-palette='zcode'].dark 兜底 = 经典深色。
  * 顶层规则只有两种合法护栏（themePaletteScope.test.ts 钉住）：
  *   - html[data-palette='zcode']…（ZCode 令牌与工作台内修补）
  *   - body .agent-ws …（与色板无关、但只在工作台根节点内生效的修补）
@@ -17,8 +17,8 @@
  * 令牌对比度口径（agentWorkspaceContrast.test.ts 钉死）：
  *   --app-muted / --app-faint / --el-text-color-placeholder / --color-foreground-subtlest / --app-side-faint
  *   在对应卡片 / 画布 / 凸起 / 选中底上 ≥ 4.5:1；相邻两档亮度比 ≥ 1.1。
- *   注：原版浅/深与方案二的最淡档按此口径抬过（原版 --app-side-faint #666→#626262、
- *   --color-foreground-subtlest 由 40%/30% 透明改为不透明可读值、原版深色 --color-foreground-subtle 0.6→0.66
+ *   注：经典浅/深与方案二的最淡档按此口径抬过（原版 --app-side-faint #666→#626262、
+ *   --color-foreground-subtlest 由 40%/30% 透明改为不透明可读值、经典深色 --color-foreground-subtle 0.6→0.66
  *   以压住 --app-raised；方案二 subtlest 由 42% 透明改为 #5c554b，并补齐 --brand-ink / --el-mask-color /
  *   --el-table-row-hover-bg-color 三个与其它主题同集的 EP 映射；提示条按 C6 收成安静细条）。
  *
@@ -27,7 +27,7 @@
  *   --ws-home-col-max：   orig-light 672px / orig-dark 672px / scheme-1 720px / scheme-2 720px / scheme-3 720px
  */
 
-/* ============================ 原版 · 浅色（默认 / orig-light 兜底基块） ============================ */
+/* ============================ 经典浅色（默认 / orig-light 兜底基块） ============================ */
 html[data-palette='zcode'] {
   color-scheme: light;
   --ws-home-title-size: 34px;
@@ -216,7 +216,7 @@ html[data-palette='zcode'] {
   --el-color-primary-dark-2: #1a1a1a;
 }
 
-/* ============================ 原版 · 深色（运行期仅 orig-dark 带 html.dark；.dark 兜底基块） ============================ */
+/* ============================ 经典深色（运行期仅 orig-dark 带 html.dark；.dark 兜底基块） ============================ */
 html[data-palette='zcode'].dark {
   color-scheme: dark;
   --ws-home-title-size: 34px;
@@ -400,7 +400,7 @@ html[data-palette='zcode'].dark {
   --el-color-primary-dark-2: #e6e6e6;
 }
 
-/* ============================ 主题属性块 · 原版浅色（orig-light，与兜底基块同值） ============================ */
+/* ============================ 主题属性块 · 经典浅色（orig-light，与兜底基块同值） ============================ */
 html[data-palette='zcode'][data-ws-theme='orig-light'] {
   color-scheme: light;
   --ws-home-title-size: 34px;
@@ -582,7 +582,7 @@ html[data-palette='zcode'][data-ws-theme='orig-light'] {
   --el-color-primary-dark-2: #1a1a1a;
 }
 
-/* ============================ 主题属性块 · 原版深色（orig-dark，仅该主题运行期带 html.dark） ============================ */
+/* ============================ 主题属性块 · 经典深色（orig-dark，仅该主题运行期带 html.dark） ============================ */
 html[data-palette='zcode'][data-ws-theme='orig-dark'] {
   color-scheme: dark;
   --ws-home-title-size: 34px;
@@ -764,7 +764,7 @@ html[data-palette='zcode'][data-ws-theme='orig-dark'] {
   --el-color-primary-dark-2: #e6e6e6;
 }
 
-/* ============================ 主题属性块 · 方案一 原版优化（冷灰底 + 柔和分类色，theme-orig.css） ============================ */
+/* ============================ 主题属性块 · 清爽灰蓝（冷灰底 + 柔和分类色，theme-orig.css） ============================ */
 html[data-palette='zcode'][data-ws-theme='scheme-1'] {
   color-scheme: light;
   --ws-home-title-size: 34px;
@@ -946,7 +946,7 @@ html[data-palette='zcode'][data-ws-theme='scheme-1'] {
   --el-color-primary-dark-2: #2c2924;
 }
 
-/* ============================ 主题属性块 · 方案二 纸墨暖白（以当前 master 为底；2026-12-26）
+/* ============================ 主题属性块 · 纸墨暖白（以当前 master 为底；2026-12-26）
    保留 master 纸墨主色；仅按全主题统一口径抬最淡档对比度、补齐 EP 映射令牌（见文件头注），不改主色。 ============================ */
 html[data-palette='zcode'][data-ws-theme='scheme-2'] {
   color-scheme: light;
@@ -1129,7 +1129,7 @@ html[data-palette='zcode'][data-ws-theme='scheme-2'] {
   --el-color-primary-dark-2: #2c2924;
 }
 
-/* ============================ 主题属性块 · 方案三 冷白极简（纯白细线，theme-min.css） ============================ */
+/* ============================ 主题属性块 · 冷白极简（纯白细线，theme-min.css） ============================ */
 html[data-palette='zcode'][data-ws-theme='scheme-3'] {
   color-scheme: light;
   --ws-home-title-size: 28px;
@@ -1487,9 +1487,9 @@ html[data-palette='zcode'] .el-button--primary.el-button--danger:not(.is-plain, 
   opacity: 1;
 }
 
-/* 原版深色：--el-color-primary 与 --el-color-white 同为 #ffffff，勾选 / 单选选中态会白底白勾、白圈白点。
+/* 经典深色：--el-color-primary 与 --el-color-white 同为 #ffffff，勾选 / 单选选中态会白底白勾、白圈白点。
    不反转 --el-color-white（ExpertAvatar 等彩色头像白字也在用它），只把选中态图标色改读与主色成对的
-   --app-primary-ink（原版深色 #000000）——勾选对勾 / 不确定态横杠 / 单选圆点。 */
+   --app-primary-ink（经典深色 #000000）——勾选对勾 / 不确定态横杠 / 单选圆点。 */
 html[data-palette='zcode'][data-ws-theme='orig-dark'] .el-checkbox {
   --el-checkbox-checked-icon-color: var(--app-primary-ink);
 }
