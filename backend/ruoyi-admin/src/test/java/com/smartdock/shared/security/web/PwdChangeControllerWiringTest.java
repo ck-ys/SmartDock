@@ -3,6 +3,7 @@ package com.smartdock.shared.security.web;
 import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.crypto.digest.BCrypt;
 import com.smartdock.shared.deployment.service.OwnerTransferService;
+import com.smartdock.shared.demo.service.DemoAccountService;
 import com.smartdock.shared.invite.service.UserInviteService;
 import com.smartdock.shared.security.domain.DefaultPasswordDetector;
 import com.smartdock.shared.security.service.PwdChangeFlagService;
@@ -77,7 +78,8 @@ class PwdChangeControllerWiringTest {
             login.when(LoginHelper::getLoginUser).thenReturn(loginUser);
 
             SysProfileController controller = new SysProfileController(
-                userService, ossService, deptService, flagService);
+                userService, ossService, deptService, flagService,
+                mock(com.smartdock.shared.demo.service.DemoLoginGuard.class));
             R<Void> response = controller.updatePwd(bo);
 
             assertEquals(200, response.getCode());
@@ -100,7 +102,7 @@ class PwdChangeControllerWiringTest {
         SysUserController controller = new SysUserController(
             userService, roleService, postService, deptService, tenantService,
             themePaletteService, flagService, new DefaultPasswordDetector(),
-            mock(UserInviteService.class), mock(OwnerTransferService.class));
+            mock(UserInviteService.class), mock(OwnerTransferService.class), mock(DemoAccountService.class));
 
         try (MockedStatic<StpUtil> stp = Mockito.mockStatic(StpUtil.class)) {
             R<Void> response = controller.resetPwd(bo);

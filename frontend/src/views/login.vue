@@ -333,6 +333,18 @@ onMounted(async () => {
     padding: 8px 0 12px;
   }
 }
+/* 演示模式（板 Q1-1，2026-12-24）：卡片底部多一组「先体验演示账号」后整体更高，桌面矮视口下会超出可用高度
+   （真机量：带验证码时视口高 621–880 之间会超 2–90px）。620px 以下已有「顶对齐 + 滚动」兜底，这里补上中间这段：
+   放得下时照旧居中、不出滚动条（演示开关关着时与现在完全一致）；放不下时顶对齐并可滚动，卡片底部不被裁掉。
+   safe center 不被旧浏览器认识时整条不生效，保持原样（那时宁可裁底部，也不能让居中溢出把卡片顶部裁到滚不到） */
+@media (min-width: 1001px) and (min-height: 621px) and (max-height: 880px) {
+  @supports (align-items: safe center) {
+    .login-panel__body {
+      align-items: safe center;
+      overflow-y: auto;
+    }
+  }
+}
 @media (max-width: 1000px) {
   // 手机端保留品牌带但压到 120–150px（原实现为 186–252px 的场景 hero）
   .login-page {
@@ -369,6 +381,12 @@ onMounted(async () => {
   }
   .login-panel__logo {
     margin-bottom: 10px;
+  }
+}
+/* 演示入口简化板 v2.0：手机档带演示横条时品牌带收 30px（150→120），让横条完整落在首屏内不被底边裁切 */
+@media (max-width: 1000px) and (max-height: 900px) {
+  .login-page:has(.login-demo) .login-page__scene {
+    height: 120px;
   }
 }
 @media (max-width: 1000px) and (max-height: 560px) {

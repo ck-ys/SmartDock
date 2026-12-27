@@ -17,6 +17,8 @@ export interface UserInfo {
   themePalette?: string;
   /** 平台转向 Q4：租户默认外观色板（warm / cool）；没配或旧版后端不下发 */
   themePaletteDefault?: string;
+  /** 演示模式板 Q7（2026-12-24）：true = 当前登录人是演示账号，界面显示顶部演示细条；旧版后端不下发 */
+  demoAccount?: boolean;
 }
 
 export interface AvatarUploadVO {

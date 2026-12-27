@@ -8,6 +8,7 @@ import org.dromara.common.idempotent.annotation.RepeatSubmit;
 import org.dromara.common.log.annotation.Log;
 import org.dromara.common.log.enums.BusinessType;
 import org.dromara.common.web.core.BaseController;
+import com.smartdock.shared.demo.service.DemoLoginGuard;
 import org.dromara.web.service.SysEmailBindService;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class SysProfileEmailController extends BaseController {
 
     private final SysEmailBindService emailBindService;
+    private final DemoLoginGuard demoLoginGuard;
 
     /**
      * 发送邮箱绑定验证码（登录态，验证新邮箱所有权，60 秒限发）
@@ -42,6 +44,7 @@ public class SysProfileEmailController extends BaseController {
     @RepeatSubmit
     @GetMapping("/code")
     public R<String> code(@Email(message = "邮箱格式不正确") @RequestParam String email) {
+        demoLoginGuard.requireNotCurrentDemo();
         return R.ok("验证码已发送", emailBindService.sendCode(email.trim()));
     }
 
@@ -54,6 +57,7 @@ public class SysProfileEmailController extends BaseController {
     @Log(title = "个人信息", businessType = BusinessType.UPDATE)
     @PostMapping("/bind")
     public R<String> bind(@Validated @RequestBody EmailBindBody body) {
+        demoLoginGuard.requireNotCurrentDemo();
         return R.ok("绑定成功", emailBindService.bind(body.email().trim(), body.code().trim()));
     }
 

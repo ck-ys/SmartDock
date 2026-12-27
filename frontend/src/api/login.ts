@@ -1,6 +1,6 @@
 import request from '@/utils/request';
 import { AxiosPromise } from 'axios';
-import { LoginData, LoginResult, VerifyCodeResult, TenantInfo, TenantVO, InviteInfoVO } from './types';
+import { DemoConfig, LoginData, LoginResult, VerifyCodeResult, TenantInfo, TenantVO, InviteInfoVO } from './types';
 import { UserInfo } from '@/api/system/user/types';
 
 // pc端固定客户端授权id
@@ -25,6 +25,31 @@ export function login(data: LoginData): AxiosPromise<LoginResult> {
     },
     method: 'post',
     data: params
+  });
+}
+
+/**
+ * 演示模式（演示模式板 Q1，2026-12-24 回执）：登录页问一句「演示模式开没开」。
+ * 后端开关关着时只回 enabled=false；读不到 / 出错由调用方当「没开」处理。
+ */
+export function getDemoConfig(): AxiosPromise<DemoConfig> {
+  return request({
+    url: '/auth/demo/config',
+    headers: { isToken: false },
+    method: 'get'
+  });
+}
+
+/**
+ * 一键进演示账号：不传账号密码验证码，演示账号由后端按配置自己认（免验证码，后端按 IP 限流）。
+ * 返回与普通登录同一套凭证。
+ */
+export function demoLogin(): AxiosPromise<LoginResult> {
+  return request({
+    url: '/auth/demo/login',
+    headers: { isToken: false, repeatSubmit: false },
+    method: 'post',
+    data: { clientId }
   });
 }
 

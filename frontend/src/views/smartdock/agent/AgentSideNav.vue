@@ -37,7 +37,7 @@ const userStore = useUserStore();
 const rows = computed<AgentNavRow[]>(() =>
   buildAgentNav({
     permissions: userStore.permissions,
-    marketReady: true
+    marketReady: !userStore.demoAccount
   }).primary
 );
 

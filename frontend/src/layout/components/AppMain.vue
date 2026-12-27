@@ -1,5 +1,7 @@
 <template>
   <section class="app-main">
+    <!-- 演示模式（板 Q7-1，2026-12-24）：演示账号登录时的「演示环境」细条（不挡路、点开看规则） -->
+    <DemoNotice />
     <router-view v-slot="{ Component, route }">
       <transition :enter-active-class="animate" mode="out-in">
         <keep-alive :include="tagsViewStore.cachedViews">
@@ -20,6 +22,7 @@ import { useTagsViewStore } from '@/store/modules/tagsView';
 
 import IframeToggle from './IframeToggle/index.vue';
 import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';
+import DemoNotice from '@/components/DemoNotice/index.vue';
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const route = useRoute();
 const tagsViewStore = useTagsViewStore();

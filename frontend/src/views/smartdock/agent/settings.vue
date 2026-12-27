@@ -67,6 +67,9 @@
       </div>
     </header>
 
+    <!-- 演示模式板 Q7-1（2026-12-24）：演示账号登录时的常驻细条；.set-ws 是纵向 flex，同下一条不用手算高度 -->
+    <DemoNotice />
+
     <!-- Q8：第二枚图标钮展开的全部设置分节侧栏（<640 才显示；点分节/遮罩/Esc 收起） -->
     <div v-if="mobileNavOpen" class="set-mnav-mask" role="presentation" @click.self="closeMobileNav()">
       <aside
@@ -706,6 +709,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
+import DemoNotice from '@/components/DemoNotice/index.vue';
 import { useUserStore } from '@/store/modules/user';
 import { useSettingsStore } from '@/store/modules/settings';
 import { useDeploymentStore } from '@/store/modules/deployment';

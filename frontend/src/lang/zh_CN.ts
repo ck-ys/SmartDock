@@ -30,6 +30,11 @@ export default {
     code: '验证码',
     rememberPassword: '记住我',
     switchRegisterPage: '立即注册',
+    // 演示模式（演示模式板 Q1，2026-12-24 回执）：登录页一键进演示账号
+    demoEnter: '进入演示 →',
+    demoLogging: '正在进入演示…',
+    demoTag: '演示环境',
+    demoHint: '不用注册',
     // 批4 忘记密码（2026-09-26 拍板 8A）：邮箱验证码三步重置
     forgotPassword: '忘记密码？',
     forgotTitle: '重置密码',

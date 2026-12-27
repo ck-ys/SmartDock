@@ -56,6 +56,8 @@ export const useUserStore = defineStore('user', () => {
   const defaultPwdDismissed = ref(false);
   /** 是否勾过「以后不再提醒」（设置页「默认密码提醒」开关据此显示开 / 关） */
   const defaultPwdPermanentlyDismissed = ref(false);
+  /** 演示模式板 Q7（2026-12-24）：true = 当前登录人是演示账号（后端按账号判定），界面显示顶部演示细条 */
+  const demoAccount = ref(false);
 
   /**
    * 登录
@@ -71,6 +73,15 @@ export const useUserStore = defineStore('user', () => {
       return Promise.resolve();
     }
     return Promise.reject(err);
+  };
+
+  /**
+   * 演示模式板 Q1（2026-12-24）：凭证已由演示登录接口拿到，这里只落本地登录态。
+   * 不写「记住的账号」——演示账号不该覆盖用户记住的正式账号。之后与普通登录同路：路由守卫会去取登录人信息。
+   */
+  const acceptToken = (accessToken: string): void => {
+    setToken(accessToken);
+    token.value = accessToken;
   };
 
   // 获取用户信息
@@ -102,6 +113,8 @@ export const useUserStore = defineStore('user', () => {
       // 后端没给这两个字段时按 false（旧版后端 / 字段还没上），门不生效
       pwdChangeRequired.value = data.pwdChangeRequired === true;
       defaultPwdPrompt.value = data.defaultPwdPrompt === true;
+      // 演示模式板 Q7：后端说 true 才算演示账号；旧版后端没这个字段时按 false（细条不出现）
+      demoAccount.value = data.demoAccount === true;
       // 「不再提醒」按人记：换了账号就不算数；本次登录与永久关闭分开存
       const uid = String(user.userId ?? '');
       defaultPwdPermanentlyDismissed.value = readPwdPromptNever(uid);
@@ -134,6 +147,8 @@ export const useUserStore = defineStore('user', () => {
     defaultPwdPrompt.value = false;
     defaultPwdDismissed.value = false;
     defaultPwdPermanentlyDismissed.value = false;
+    // 换账号不继承演示身份：A 的演示细条不能挂到下一个登录的正式账号上
+    demoAccount.value = false;
     try {
       sessionStorage.removeItem(PWD_PROMPT_DISMISSED_KEY);
     } catch {
@@ -216,10 +231,12 @@ export const useUserStore = defineStore('user', () => {
     defaultPwdPrompt,
     defaultPwdDismissed,
     defaultPwdPermanentlyDismissed,
+    demoAccount,
     dismissDefaultPwdPrompt,
     dismissDefaultPwdPromptForever,
     restoreDefaultPwdPrompt,
     login,
+    acceptToken,
     getInfo,
     logout,
     clearSession,

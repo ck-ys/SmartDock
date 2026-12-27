@@ -103,6 +103,8 @@ class ModuleEntryGuardTest {
      * {@code 类全名#<runner>}（一个类只登记一条，方法名无关）。
      */
     private static final Set<String> CORE_ENTRIES = Set.of(
+        // 演示账号每日 04:00 数据复原：平台演示开关自身的运维调度，不属于任何业务模块（找不到演示账号时不执行）
+        "com.smartdock.shared.demo.service.DemoDataResetJob#resetDaily",
         // 钥匙余额刷新：计费关着也要跑，否则模型调用直接断供
         "com.smartdock.service.impl.AiProviderAccessServiceImpl#scheduledBalanceRefresh",
         // 模型健康巡检：平台能力，不随业务模块开关
@@ -222,9 +224,9 @@ class ModuleEntryGuardTest {
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
         assertEquals(17, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(48, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(49, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(17 + 1 + 48, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(17 + 1 + 49, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test

@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { getCodeImg, getTenantList, getTenantsByLoginId } from '@/api/login';
+import { demoLogin, getCodeImg, getDemoConfig, getTenantList, getTenantsByLoginId } from '@/api/login';
 import { authRouterUrl } from '@/api/system/social/auth';
 import { useUserStore } from '@/store/modules/user';
-import { LoginData, TenantVO } from '@/api/types';
+import { DemoConfig, LoginData, TenantVO } from '@/api/types';
 import { to } from 'await-to-js';
 import { HttpStatus } from '@/enums/RespEnum';
 import { useI18n } from 'vue-i18n';
 import { Hide, View } from '@element-plus/icons-vue';
 import AgreementCheckbox from '@/components/AgreementCheckbox/index.vue';
 import ForgotPwdDialog from './ForgotPwdDialog.vue';
+import { resolveDemoEntry } from './demoEntry';
 import { readRememberedLogin, saveRememberedLogin } from './rememberedLogin';
 
 const userStore = useUserStore();
@@ -228,10 +229,40 @@ const doSocialLogin = (type: string) => {
   });
 };
 
+// ===== 演示模式（演示模式板 Q1-1，2026-12-24 回执）：登录卡片底部的「先体验演示账号」 =====
+/** 后端演示开关开着才有值；关着 / 读不到 / 出错都是 null，整个入口不渲染（正式站登录页与现在一致） */
+const demo = ref<DemoConfig | null>(null);
+const demoLoading = ref(false);
+
+const initDemo = async () => {
+  demo.value = null;
+  const [err, res] = await to(getDemoConfig());
+  // 演示入口是可选的一层：读不到就不显示，不弹错、不影响正常登录
+  if (err) return;
+  demo.value = resolveDemoEntry(res?.data);
+};
+
+const handleDemoLogin = async () => {
+  if (demoLoading.value || !demo.value) return;
+  // 与「登录」同一道协议勾选门禁（2026-09-07 合规批）：演示入口不能绕过。
+  // 同 handleLogin：verify() 同步返回 false 时已自行弹提示，此处必须在 loading 置位前 return
+  if (!agreementRef.value?.verify()) return;
+  demoLoading.value = true;
+  try {
+    const [err, res] = await to(demoLogin());
+    if (err) return;
+    userStore.acceptToken(res.data.access_token);
+    await router.push(redirect.value || '/');
+  } finally {
+    demoLoading.value = false;
+  }
+};
+
 onMounted(() => {
   getCode();
   initTenantList();
   getLoginData();
+  initDemo();
 });
 </script>
 
@@ -339,6 +370,20 @@ onMounted(() => {
     <el-button class="login-submit" :loading="loading" :disabled="loading" size="large" type="primary" native-type="submit">
       {{ loading ? t('login.logging') : t('login.login') }}
     </el-button>
+    <!-- 演示入口简化板 v2.0（Q2-1 / Q4-1，2026-12-25 回执）：登录按钮下方一条浅色横条，不写账号密码 -->
+    <div v-if="demo" class="login-demo">
+      <button
+        type="button"
+        class="login-demo__strip"
+        :disabled="demoLoading"
+        @click="handleDemoLogin"
+      >
+        <span class="login-demo__left">
+          <i class="login-demo__dot" aria-hidden="true"></i>{{ t('login.demoTag') }} · {{ t('login.demoHint') }}
+        </span>
+        <span class="login-demo__go">{{ demoLoading ? t('login.demoLogging') : t('login.demoEnter') }}</span>
+      </button>
+    </div>
     <div v-if="register" class="login-form__register">
       <router-link class="link-type" to="/register">{{ t('login.switchRegisterPage') }}</router-link>
     </div>
@@ -720,6 +765,62 @@ onMounted(() => {
 .login-form__register {
   margin-top: 16px;
   text-align: right;
+}
+/* 演示入口简化板 v2.0 Q2-1（2026-12-25）：浅色细横条，不抢蓝色主按钮，也不写任何账号密码 */
+.login-demo {
+  margin-top: 12px;
+}
+.login-demo__strip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid #dce3f0;
+  border-radius: 8px;
+  background: #f5f7fc;
+  color: var(--login-navy, #1f2a44);
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+
+  &:hover:not(:disabled) {
+    background: #edf1fa;
+    border-color: #c7d2e8;
+  }
+  &:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+  }
+  &:focus-visible {
+    outline: 2px solid #3b62d9;
+    outline-offset: 2px;
+  }
+}
+.login-demo__left {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.login-demo__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #4b7be5;
+}
+.login-demo__go {
+  flex: none;
+  font-weight: 600;
+  color: #2f54c4;
+  white-space: nowrap;
 }
 .login-form--captcha {
   :deep(.el-form-item) {

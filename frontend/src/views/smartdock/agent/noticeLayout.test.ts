@@ -10,6 +10,11 @@ describe('工作台提示条高度（Q9 确认态不能把页面顶出 34px）',
     expect(noticeHeightPx({ deepLinkError: false, pwdNotice: false, pwdConfirming: true, billingNotice: false })).toBe('34px');
     expect(noticeHeightPx({ deepLinkError: true, pwdNotice: true, pwdConfirming: true, billingNotice: true })).toBe('102px');
   });
+  it('演示环境细条是 36px（拍板页 Q7-1 定的高度，与其它三条的 34px 不同），可与其它提示条叠加', () => {
+    expect(noticeHeightPx({ deepLinkError: false, pwdNotice: false, billingNotice: false, demoNotice: false })).toBe('0px');
+    expect(noticeHeightPx({ deepLinkError: false, pwdNotice: false, billingNotice: false, demoNotice: true })).toBe('36px');
+    expect(noticeHeightPx({ deepLinkError: true, pwdNotice: true, billingNotice: true, demoNotice: true })).toBe('138px');
+  });
 });
 
 const HERE = __dirname;
