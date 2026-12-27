@@ -100,17 +100,19 @@ describe('SubagentSummaryRow：静态回退 + 无展开箭头', () => {
     }
   });
 
-  it('步骤结束但 run 没取到：按 result.status 映射状态词（已完成 / 已拒绝 / 失败 / 详情不可用）', async () => {
-    for (const [result, stepStatus, expected] of [
-      [{ status: 'DONE', resultSummary: '新增 12 条' }, 'ok', '已完成'],
-      [{ status: 'REJECTED', message: '超出配额' }, 'ok', '已拒绝'],
-      [{ status: 'ERROR', message: '模型超时' }, 'ok', '失败'],
-      [{ status: 'RUNNING' }, 'ok', '详情不可用']
+  it('步骤结束但 run 没取到：按 result.status 映射状态词（DONE 用绿勾 aria-label；已拒绝 / 失败 / 详情不可用）', async () => {
+    for (const [result, stepStatus, expected, label] of [
+      [{ status: 'DONE', resultSummary: '新增 12 条' }, 'ok', '', '已完成'],
+      [{ status: 'REJECTED', message: '超出配额' }, 'ok', '已拒绝', '已拒绝'],
+      [{ status: 'ERROR', message: '模型超时' }, 'ok', '失败', '失败'],
+      [{ status: 'RUNNING' }, 'ok', '详情不可用', '详情不可用']
     ] as const) {
       const { host, app } = await mount({ runId: 'missing-2', name: '查数', task: '', result, stepStatus });
       try {
         const root = host.querySelector('.sr')!;
-        expect(root.querySelector('.sr-status')?.textContent).toBe(expected);
+        // Q9-23：DONE 不再重复写「已完成」文字，用绿勾 + aria-label 表达
+        expect(root.querySelector('.sr-status')?.textContent ?? '').toBe(expected);
+        expect(root.querySelector('.sr-dot')?.getAttribute('aria-label')).toBe(label);
         expect(root.querySelector('.sr-elapsed')).toBeNull();
       } finally {
         app.unmount();
@@ -218,7 +220,10 @@ describe('SubagentSummaryRow：store run 实时展示 + 独立秒级时钟', () 
       );
       await flush();
       const root = host.querySelector('.sr')!;
-      expect(root.textContent).toContain('已完成');
+      // Q9-23：完成态绿勾已说明结果，不再在勾旁重复「已完成」文字
+      expect(root.textContent).not.toContain('已完成');
+      expect(root.querySelector('.sr-status')).toBeNull();
+      expect(root.querySelector('.sr-dot')?.getAttribute('aria-label')).toBe('已完成');
       expect(root.textContent).toContain('查到 12 条新增');
       expect(root.querySelector('.sr-dot')?.classList.contains('is-done')).toBe(true);
       expect(root.querySelector('.sr-elapsed')?.textContent).toBe('3 秒');
@@ -260,6 +265,84 @@ describe('SubagentSummaryRow：store run 实时展示 + 独立秒级时钟', () 
         app.unmount();
         host.remove();
       }
+    }
+  });
+
+  it('Q9-23：取消 / 丢失用不同符号 + 文字区分，不只靠圆点颜色', async () => {
+    for (const [status, label, expectedStatus, kind] of [
+      ['cancelled', '已取消', '已取消', 'square'],
+      ['lost', '已丢失', '已丢失', 'warn']
+    ] as const) {
+      subagentStore.reset();
+      subagentStore.applyDirectory({
+        running: [],
+        ended: [subRun({ runId: 'r1', status, startedAt: 1000, endedAt: 2000, elapsedMs: 1000 })],
+        endedTotal: 0,
+        hasMoreEnded: false,
+        page: 1,
+        pageSize: 20
+      });
+      const { host, app } = await mount({ runId: 'r1', name: '查数', task: 't' });
+      try {
+        const root = host.querySelector('.sr')!;
+        expect(root.querySelector('.sr-status')?.textContent).toBe(expectedStatus);
+        const dot = root.querySelector('.sr-dot')!;
+        expect(dot.getAttribute('aria-label')).toBe(label);
+        const svg = dot.querySelector('svg');
+        expect(svg, status).toBeTruthy();
+        if (kind === 'square') {
+          expect(svg!.innerHTML).toContain('<rect');
+        } else {
+          expect(svg!.innerHTML).toContain('m21.73 18');
+        }
+      } finally {
+        app.unmount();
+        host.remove();
+      }
+    }
+  });
+});
+
+describe('SubagentSummaryRow：Q9-08 空摘要不重复状态词 / 最新子步骤', () => {
+  it('运行中 run 的 latestAction 为空时用任务文本，不出现两个「运行中」', async () => {
+    subagentStore.applyDirectory({
+      running: [subRun({ runId: 'r1', status: 'running', latestAction: '', taskText: '查一下本周新增', startedAt: 1000 })],
+      ended: [],
+      endedTotal: 0,
+      hasMoreEnded: false,
+      page: 1,
+      pageSize: 20
+    });
+    const { host, app } = await mount({ runId: 'r1', name: '查数', task: '', stepStatus: 'run' });
+    try {
+      const root = host.querySelector('.sr')!;
+      const sum = root.querySelector('.sr-sum')?.textContent ?? '';
+      const statusCount = (root.textContent?.match(/运行中/g) ?? []).length;
+      expect(sum).toBe('查一下本周新增');
+      expect(statusCount).toBe(1);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('运行中显示最新子步骤（latestAction），状态栏只出现一次「运行中」', async () => {
+    subagentStore.applyDirectory({
+      running: [subRun({ runId: 'r1', status: 'running', latestAction: '正在读 uploads/周报模板.docx', taskText: '查一下本周新增', startedAt: 1000 })],
+      ended: [],
+      endedTotal: 0,
+      hasMoreEnded: false,
+      page: 1,
+      pageSize: 20
+    });
+    const { host, app } = await mount({ runId: 'r1', name: '查数', task: '', stepStatus: 'run' });
+    try {
+      const root = host.querySelector('.sr')!;
+      expect(root.querySelector('.sr-sum')?.textContent).toBe('正在读 uploads/周报模板.docx');
+      expect((root.textContent?.match(/运行中/g) ?? []).length).toBe(1);
+    } finally {
+      app.unmount();
+      host.remove();
     }
   });
 });

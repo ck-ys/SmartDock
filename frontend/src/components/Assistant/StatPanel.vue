@@ -865,7 +865,8 @@ const fileRows = computed<SecRow[]>(() =>
       body: `工具：${s.name}
 参数：${s.argsText || '—'}
 结果：${(s.resultFull || s.brief || '—').slice(0, 800)}`,
-      status: s.status
+      // Q9-03：面板行只分 run/ok/err 三档，已拒绝 / 已停止按中性降级（不冒充失败）
+      status: s.status === 'err' ? 'err' : s.status === 'run' ? 'run' : 'ok'
     }))
 );
 

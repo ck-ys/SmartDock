@@ -2355,8 +2355,8 @@ describe('过程行时间线（2026-12-20 拍板 Q1-1）：正文分段 textSegs
   });
 });
 
-describe('多审 P1-2：运行中 edit_file 长参数不被 400 字截断（文件名与行差可解析）', () => {
-  it('超过 400 字的 edit_file 入参流式到达后仍是完整 JSON；普通工具仍按 400 字封顶', async () => {
+describe('Q9-17：运行中长参数不再按 400 字截断（所有工具统一 64K 上限，运行中也能看完整参数）', () => {
+  it('超过 400 字的 edit_file 入参流式到达后仍是完整 JSON；普通工具 1000 字也保留（≤64K 封顶）', async () => {
     const { a } = setup();
     a.state.gateDone = true;
     a.send('改文件');
@@ -2381,7 +2381,69 @@ describe('多审 P1-2：运行中 edit_file 长参数不被 400 字截断（文�
     liveHandlers!.onToolStart?.('tc-query', 'query_my_todos');
     liveHandlers!.onToolArgs?.('tc-query', 'x'.repeat(1000));
     const q = turn.steps.find((s) => s.id === 'tc-query')!;
-    expect(q.argsText.length).toBeLessThanOrEqual(400);
+    expect(q.argsText.length).toBe(1000);
+    // 超 64K 才封顶
+    liveHandlers!.onToolStart?.('tc-huge', 'execute');
+    liveHandlers!.onToolArgs?.('tc-huge', 'y'.repeat(70_000));
+    const huge = turn.steps.find((s) => s.id === 'tc-huge')!;
+    expect(huge.argsText.length).toBe(64_000);
+  });
+});
+
+describe('Q9-03 / Q9-19 / Q9-22：tool_denied 独立状态、历史时间与模型、确认补跑轮标记', () => {
+  it('tool_denied 把对应步骤标 denied（不是 err），找不到步骤也补一条 denied', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('写文件');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onToolStart?.('tc-deny', 'write_file');
+    liveHandlers!.onToolArgs?.('tc-deny', '{"path":"a.md"}');
+    liveHandlers!.onCustom?.('tool_denied', { toolCallId: 'tc-deny', toolName: 'write_file', message: '计划阶段不执行写操作' });
+    const ds = turn.steps.find((s) => s.id === 'tc-deny')!;
+    expect(ds.status).toBe('denied');
+    expect(ds.resultFull).toBe('计划阶段不执行写操作');
+    liveHandlers!.onCustom?.('tool_denied', { toolCallId: 'tc-missing', toolName: 'execute', message: '被拒' });
+    const added = turn.steps.find((s) => s.id === 'tc-missing')!;
+    expect(added.status).toBe('denied');
+    expect(added.resultFull).toBe('被拒');
+  });
+
+  it('点停止后残留 run 步骤标 stopped（不冒充运行中/完成）', async () => {
+    const { a } = setup();
+    a.state.gateDone = true;
+    a.send('跑命令');
+    await Promise.resolve();
+    const turn = a.cur()!;
+    liveHandlers!.onToolStart?.('tc-run', 'execute');
+    liveHandlers!.onToolArgs?.('tc-run', '{"command":"node long.cjs"}');
+    expect(turn.steps[0].status).toBe('run');
+    a.stop();
+    stopTurn();
+    await vi.waitFor(() => expect(turn.phase).toBe('stopped'));
+    expect(turn.steps[0].status).toBe('stopped');
+  });
+
+  it('历史重建：startedAt 取消息 createTime（缺失为 0 不伪造），模型从 assistant 行回填', async () => {
+    const { a } = setup();
+    const created = '2026-12-26 09:05:00';
+    a.rebuildFromHistory(
+      [
+        { role: 'user', content: '昨天的问题', createTime: created },
+        { role: 'assistant', content: '昨天的回答', createTime: created, model: 'model-a' },
+        { role: 'user', content: '今天的问题', createTime: '2026-12-27 10:00:00' },
+        { role: 'assistant', content: '今天的回答', createTime: '2026-12-27 10:00:01', model: 'model-b' }
+      ],
+      'thread-history-1'
+    );
+    expect(a.state.turns).toHaveLength(2);
+    expect(a.state.turns[0].startedAt).toBe(new Date(2026, 11, 26, 9, 5, 0).getTime());
+    expect(a.state.turns[0].model).toBe('model-a');
+    expect(a.state.turns[1].startedAt).toBe(new Date(2026, 11, 27, 10, 0, 0).getTime());
+    expect(a.state.turns[1].model).toBe('model-b');
+    // 没有 createTime 的历史行不伪造当前时刻
+    a.rebuildFromHistory([{ role: 'user', content: '无时间' }, { role: 'assistant', content: '答' }], 'thread-history-2');
+    expect(a.state.turns[0].startedAt).toBe(0);
   });
 });
 

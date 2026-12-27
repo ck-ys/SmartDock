@@ -96,7 +96,7 @@ describe('Q10 MCP 轨迹行', () => {
     document.body.innerHTML = '';
   });
 
-  it('行头显示服务名与工具名；展开显示短结果卡', async () => {
+  it('行头显示服务名与动作名（Q9-24 走 ACT 中文 / 可读词，不直出下划线英文原名）；展开显示完整结果卡 + 复制按钮', async () => {
     const root = await mount(McpTrace, {
       step: step({ name: 'read_directory', verb: 'read directory', status: 'ok', durMs: 1200 }),
       server: 'filesystem',
@@ -104,16 +104,51 @@ describe('Q10 MCP 轨迹行', () => {
       duration: '1.2 秒',
       params: [{ k: '路径', raw: 'path', v: '/work' }],
       brief: '共 3 个文件',
-      raw: '',
+      raw: '{"files":[]}',
       errorText: ''
     });
     expect(root.textContent).toContain('MCP · filesystem');
-    expect(root.textContent).toContain('read_directory');
+    expect(root.textContent).toContain('read directory');
+    expect(root.textContent).not.toContain('read_directory');
     expect(root.textContent).toContain('1.2 秒');
     expect(root.querySelector('.mcp-out')?.textContent).toContain('共 3 个文件');
+    expect(root.querySelector('.mcp-copy')?.textContent).toContain('复制结果');
+    expect(root.querySelector('.mcp-raw summary')?.textContent).toBe('查看调用详情');
   });
 
-  it('失败：行头红态 + 展开显示错误原文，不显示结果卡', async () => {
+  it('Q9-24：ACT 词典命中的 MCP 工具主文案用中文；运行中空结果显示等待占位', async () => {
+    const root = await mount(McpTrace, {
+      step: step({ name: 'read_file', verb: '调用工具', status: 'run' }),
+      server: 'filesystem',
+      open: true,
+      duration: '',
+      params: [],
+      brief: '',
+      raw: '',
+      errorText: ''
+    });
+    expect(root.textContent).toContain('读归档');
+    expect(root.querySelector('.mcp-empty')?.textContent).toContain('等待结果…');
+    expect(root.querySelector('.mcp-copy')).toBeNull();
+  });
+
+  it('Q9-03 / Q9-24：已拒绝 / 已停止用状态词标识并显示在行头 meta', async () => {
+    const root = await mount(McpTrace, {
+      step: step({ name: 'read_directory', verb: 'read directory', status: 'run' }),
+      server: 'filesystem',
+      open: false,
+      duration: '',
+      params: [],
+      brief: '',
+      raw: '',
+      errorText: '',
+      stateWord: '已停止'
+    });
+    expect(root.querySelector('.trow-meta')?.textContent).toContain('已停止');
+    expect(root.querySelector('.trow')?.className).not.toContain('st-err');
+  });
+
+  it('失败：行头红态 + 展开显示错误原文（可复制），不显示结果卡', async () => {
     const root = await mount(McpTrace, {
       step: step({ name: 'read_directory', verb: 'read directory', status: 'err' }),
       server: 'filesystem',
@@ -126,6 +161,7 @@ describe('Q10 MCP 轨迹行', () => {
     });
     expect(root.querySelector('.trow')?.className).toContain('st-err');
     expect(root.querySelector('.mcp-err')?.textContent).toContain('连接超时');
+    expect(root.querySelector('.mcp-copy')?.textContent).toContain('复制错误');
     expect(root.querySelector('.mcp-out')).toBeNull();
   });
 });
