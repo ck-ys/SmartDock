@@ -3383,14 +3383,8 @@ html[data-palette='zcode'] .dcs-turn {
     color: var(--dcs-text-placeholder);
   }
 }
-/* 展开态长过程滚动时状态条钉顶——Q4-B 全宽分隔条，白底盖住下面过程行 */
-.dcs-turn:not([data-folded='1']) .tstat {
-  position: sticky;
-  top: -6px;
-  z-index: 6;
-  background: var(--color-background, var(--el-bg-color));
-  box-shadow: none;
-}
+/* 展开态状态条随回合正常滚动（2026-12-27 用户实锤：此前 position: sticky 钉顶，
+   回合快滚出视口时状态条会浮在顶部盖住追问/下一条消息，像样式垮掉；守卫见 TurnBlock.fold.test.ts） */
 /* 原型 L374：折叠时 chevron 旋 -90° 指右；UI 专项批1：展开态旋 180° 指上（暗示「点击收起」，
    视觉评审 ui3 实锤：展开仍朝下读作「还有下文」） */
 .dcs-turn:not([data-folded='1']) .tstat .ts-fold .iswap {

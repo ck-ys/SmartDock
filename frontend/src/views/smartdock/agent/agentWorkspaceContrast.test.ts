@@ -35,11 +35,11 @@ function styleCode(rel: string): string {
 
 /** 五套工作台主题的属性块（2026-12-26 五套主题补全；基块仍保留给未挂属性的兜底与旧断言）。 */
 const WORKBENCH_THEME_BLOCKS: Array<[string, string]> = [
-  ['原版 · 浅色', "html[data-palette='zcode'][data-ws-theme='orig-light'] {"],
-  ['原版 · 深色', "html[data-palette='zcode'][data-ws-theme='orig-dark'] {"],
-  ['方案一 · 原版优化', "html[data-palette='zcode'][data-ws-theme='scheme-1'] {"],
-  ['方案二 · 纸墨暖白', "html[data-palette='zcode'][data-ws-theme='scheme-2'] {"],
-  ['方案三 · 冷白极简', "html[data-palette='zcode'][data-ws-theme='scheme-3'] {"]
+  ['经典浅色', "html[data-palette='zcode'][data-ws-theme='orig-light'] {"],
+  ['经典深色', "html[data-palette='zcode'][data-ws-theme='orig-dark'] {"],
+  ['清爽灰蓝', "html[data-palette='zcode'][data-ws-theme='scheme-1'] {"],
+  ['纸墨暖白', "html[data-palette='zcode'][data-ws-theme='scheme-2'] {"],
+  ['冷白极简', "html[data-palette='zcode'][data-ws-theme='scheme-3'] {"]
 ];
 
 /** 四套原有主题（ZCode 基块两套 + 旧后台两套）；下面把五套工作台主题属性块一并纳入检查。 */

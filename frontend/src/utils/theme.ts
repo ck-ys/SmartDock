@@ -24,7 +24,7 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 /**
  * 智能体工作台 5 套外观主题（2026-12-26 超级计划 C1）：
- * 原版 · 浅色 / 原版 · 深色 / 方案一 · 原版优化 / 方案二 · 纸墨暖白 / 方案三 · 冷白极简。
+ * 经典浅色 / 经典深色 / 清爽灰蓝 / 纸墨暖白 / 冷白极简。
  * 只作用于 /agent 及其子路由；只存本机浏览器，不写入账号/后端。
  */
 export type WorkbenchTheme = 'orig-light' | 'orig-dark' | 'scheme-1' | 'scheme-2' | 'scheme-3';
@@ -70,7 +70,7 @@ export const readStoredThemeMode = (): ThemeMode => {
   }
 };
 
-/** 工作台主题归一化：合法值原样返回，非法 / 缺失一律回默认（原版 · 浅色）。 */
+/** 工作台主题归一化：合法值原样返回，非法 / 缺失一律回默认（经典浅色）。 */
 export const normalizeWorkbenchTheme = (v: unknown): WorkbenchTheme =>
   WORKBENCH_THEME_VALUES.includes(v as WorkbenchTheme) ? (v as WorkbenchTheme) : DEFAULT_WORKBENCH_THEME;
 
@@ -98,7 +98,7 @@ export const writeStoredWorkbenchTheme = (theme: WorkbenchTheme): void => {
   }
 };
 
-/** 只有「原版 · 深色」在 /agent 内按深色渲染；其余 4 套固定浅色。 */
+/** 只有「经典深色」在 /agent 内按深色渲染；其余 4 套固定浅色。 */
 export const isWorkbenchDark = (theme: WorkbenchTheme): boolean => theme === 'orig-dark';
 
 /**
