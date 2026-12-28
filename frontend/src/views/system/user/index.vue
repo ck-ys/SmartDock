@@ -89,21 +89,21 @@
 
         <el-card shadow="hover">
           <template #header>
-            <el-row :gutter="10">
-              <el-col :span="1.5">
+            <el-row :gutter="10" class="user-toolbar" :class="{ 'is-mobile-selecting': mobileSelectMode }">
+              <el-col :span="1.5" class="user-toolbar-main">
                 <el-button v-has-permi="['system:user:add']" type="primary" plain icon="UserFilled" @click="openInviteDialog">邀请成员</el-button>
               </el-col>
-              <el-col :span="1.5">
+              <el-col :span="1.5" class="user-toolbar-main">
                 <el-button v-has-permi="['system:user:edit']" type="success" plain :disabled="single" icon="Edit" @click="handleUpdate()">
                   修改
                 </el-button>
               </el-col>
-              <el-col :span="1.5">
+              <el-col :span="1.5" class="user-toolbar-main">
                 <el-button v-has-permi="['system:user:remove']" type="danger" plain :disabled="multiple" icon="Delete" @click="handleDelete()">
                   删除
                 </el-button>
               </el-col>
-              <el-col :span="1.5">
+              <el-col :span="1.5" class="user-toolbar-main">
                 <el-dropdown class="mt-[1px]">
                   <el-button plain type="info">
                     更多
@@ -118,6 +118,16 @@
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
+              </el-col>
+              <!-- Q7 手机档选择模式入口：桌面已有勾选列，只在 ≤992 显示；权限与删除按钮同口径 -->
+              <el-col v-if="!mobileSelectMode" :span="1.5" class="user-mobile-only user-mobile-select-entry">
+                <el-button v-has-permi="['system:user:remove']" plain icon="Select" @click="enterMobileSelectMode">选择</el-button>
+              </el-col>
+              <el-col v-if="mobileSelectMode" :span="1.5" class="user-mobile-only">
+                <el-button plain @click="exitMobileSelectMode">取消</el-button>
+              </el-col>
+              <el-col v-if="mobileSelectMode" :span="1.5" class="user-mobile-only">
+                <el-button plain :disabled="!mobileSelectableCount" @click="toggleMobileSelectAll">{{ mobileAllSelected ? '取消全选' : '全选' }}</el-button>
               </el-col>
               <right-toolbar v-model:show-search="showSearch" :columns="columns" :search="true" @query-table="getList"></right-toolbar>
             </el-row>
@@ -242,45 +252,66 @@
             </el-table>
 
             <!-- 2026-11-01 Q3=乙：手机档两行列表，替代 560px 宽表的横滑 -->
-            <mobile-row-list :rows="userList" row-key="userId" :loading="loading" empty-text="暂无用户">
-              <template #title="{ row }">{{ row.nickName || row.userName }}</template>
-              <template #badge="{ row }">
-                <span class="mobile-status">
-                  <span class="status-text" :class="`status-text--${userStatusMeta(row.status).tone}`">
-                    <span class="status-dot" aria-hidden="true" />{{ userStatusMeta(row.status).label }}
+            <div class="user-mobile-list-wrap" :class="{ 'is-selecting': mobileSelectMode }">
+              <mobile-row-list :rows="userList" row-key="userId" :loading="loading" empty-text="暂无用户">
+                <template #title="{ row }">
+                  <span class="user-mobile-title">
+                    <el-checkbox
+                      v-if="mobileSelectMode"
+                      class="user-mobile-check"
+                      :model-value="isMobileUserSelected(mobileSelectedIds, row)"
+                      :disabled="isMobileSelectProtected(row)"
+                      :title="isMobileSelectProtected(row) ? '受保护账号不可选择' : ''"
+                      :aria-label="`选择 ${row.nickName || row.userName}`"
+                      @change="handleMobileRowCheck(row, $event === true)"
+                    />
+                    <span class="user-mobile-name">{{ row.nickName || row.userName }}</span>
+                    <span v-if="mobileRoleTags(row).length" class="role-tags mobile-role-tags">
+                      <el-tag v-for="role in mobileRoleTags(row)" :key="role.roleId" effect="plain">{{ role.roleName }}</el-tag>
+                    </span>
+                    <span v-if="mobileSelectMode && isMobileSelectProtected(row)" class="user-mobile-protected-tip">不可选</span>
                   </span>
-                  <el-switch
-                    v-model="row.status"
-                    active-value="0"
-                    inactive-value="1"
-                    :disabled="isProtectedUser(row)"
-                    @change="handleStatusChange(row)"
-                  />
-                </span>
-              </template>
-              <template #meta="{ row }">
-                <span>{{ row.userName }}</span>
-                <span v-if="row.phonenumber">{{ row.phonenumber }}</span>
-                <span v-if="row.deptName">{{ deptDisplay(row) }}</span>
-              </template>
-              <template #foot="{ row }">{{ row.createTime }}</template>
-              <template #actions="{ row }">
-                <el-button v-if="!isProtectedUser(row)" v-hasPermi="['system:user:edit']" size="small" @click="handleUpdate(row)">编辑</el-button>
-                <el-button v-if="!isProtectedUser(row)" v-hasPermi="['system:user:remove']" size="small" type="danger" plain @click="handleDelete(row)">删除</el-button>
-                <el-button v-if="canTransferRow(row)" v-hasPermi="['system:user:edit']" size="small" type="warning" plain @click="openTransferDialog()"
-                  >转交负责人</el-button
-                >
-                <el-button
-                  v-if="!isProtectedUser(row)"
-                  v-hasPermi="['smartdock:assistant:session:manage']"
-                  size="small"
-                  type="warning"
-                  plain
-                  @click="openCleanupDialog(row)"
-                  >离场清理</el-button
-                >
-              </template>
-            </mobile-row-list>
+                </template>
+                <template #badge="{ row }">
+                  <span class="mobile-status">
+                    <span class="status-text" :class="`status-text--${userStatusMeta(row.status).tone}`">
+                      <span class="status-dot" aria-hidden="true" />{{ userStatusMeta(row.status).label }}
+                    </span>
+                    <el-switch
+                      v-model="row.status"
+                      active-value="0"
+                      inactive-value="1"
+                      :disabled="isProtectedUser(row)"
+                      @change="handleStatusChange(row)"
+                    />
+                  </span>
+                </template>
+                <template #meta="{ row }">
+                  <span>{{ row.userName }}</span>
+                  <span v-if="row.phonenumber">{{ row.phonenumber }}</span>
+                  <span v-if="row.deptName">{{ deptDisplay(row) }}</span>
+                </template>
+                <template #foot="{ row }">{{ row.createTime }}</template>
+                <template #actions="{ row }">
+                  <template v-if="!mobileSelectMode">
+                    <el-button v-if="!isProtectedUser(row)" v-hasPermi="['system:user:edit']" size="small" @click="handleUpdate(row)">编辑</el-button>
+                    <el-button v-if="!isProtectedUser(row)" v-hasPermi="['system:user:remove']" size="small" type="danger" plain @click="handleDelete(row)">删除</el-button>
+                    <el-button v-if="canTransferRow(row)" v-hasPermi="['system:user:edit']" size="small" type="warning" plain @click="openTransferDialog()"
+                      >转交负责人</el-button
+                    >
+                    <el-button
+                      v-if="!isProtectedUser(row)"
+                      v-hasPermi="['smartdock:assistant:session:manage']"
+                      size="small"
+                      type="warning"
+                      plain
+                      @click="openCleanupDialog(row)"
+                      >离场清理</el-button
+                    >
+                  </template>
+                </template>
+              </mobile-row-list>
+            </div>
           </div>
           </ListState>
 
@@ -291,6 +322,14 @@
             :total="total"
             @pagination="getList"
           />
+
+          <!-- Q7 手机档底部固定条：已选 N 人 + 批量删除；桌面 1440 不显示 -->
+          <div v-if="mobileSelectMode" class="user-mobile-select-bar">
+            <span class="user-mobile-select-count">已选 {{ mobileSelectedCount }} 人</span>
+            <el-button v-has-permi="['system:user:remove']" type="danger" plain :disabled="mobileSelectedCount === 0" @click="handleMobileBatchDelete">
+              批量删除
+            </el-button>
+          </div>
         </el-card>
       </el-col>
     </el-row>
@@ -622,6 +661,15 @@ import { countUserMoreFilters } from './filterBar';
 import { buildDeleteConfirmMessage } from '../deleteConfirm';
 import { defaultUserColumnVisibility, hasUserRowMoreActions as hasUserRowMoreActionsPolicy, userStatusMeta } from './utils/tablePolicy';
 import {
+  buildMobileBatchDeletePayload,
+  countMobileSelection,
+  isAllMobileSelectableSelected,
+  isMobileUserSelected,
+  mobileRoleTags,
+  selectableMobileUserIds,
+  toggleMobileUserSelection
+} from './utils/mobileSelect';
+import {
   buildInviteLink,
   canShowTransferOwner,
   filterTransferCandidates,
@@ -640,6 +688,9 @@ const ownerUserId = ref<number | string | null>(null);
 const deployment = ref<DeploymentVo | null>(null);
 const isProtectedUser = (row: { userId?: string | number | null }) =>
   row.userId === 1 || (ownerUserId.value != null && String(row.userId) === String(ownerUserId.value));
+/** Q7 手机批量选择额外排除当前登录人：后端删自己会拒绝整批，勾上只会白点一次 */
+const isMobileSelectProtected = (row: { userId?: string | number | null }) =>
+  isProtectedUser(row) || (row.userId != null && String(row.userId) === String(useUserStore().userId ?? ''));
 /** 仅当前部署 owner 在 owner 行看到「转交负责人」入口 */
 const canTransferRow = (row: { userId?: string | number | null }) => {
   return canShowTransferOwner(row, deployment.value, useUserStore().userId);
@@ -666,6 +717,9 @@ const ids = ref<Array<number | string>>([]);
 const selectedRows = ref<UserVO[]>([]);
 const single = ref(true);
 const multiple = ref(true);
+/** Q7 手机档选择模式：与桌面勾选列分开维护，进入后隐藏卡片单条按钮、底部批量删除 */
+const mobileSelectMode = ref(false);
+const mobileSelectedIds = ref<Array<number | string>>([]);
 const total = ref(0);
 const dateRange = ref<[string, string]>(['', '']);
 const deptName = ref('');
@@ -869,6 +923,11 @@ const moreFilterCount = computed(() =>
   })
 );
 
+/** Q7 手机档：当前页可勾选 / 已选 / 全选判定，只认当前页仍存在的非受保护用户 */
+const mobileSelectableCount = computed(() => selectableMobileUserIds(userList.value, isMobileSelectProtected).length);
+const mobileSelectedCount = computed(() => countMobileSelection(userList.value, mobileSelectedIds.value, isMobileSelectProtected));
+const mobileAllSelected = computed(() => isAllMobileSelectableSelected(userList.value, mobileSelectedIds.value, isMobileSelectProtected));
+
 /** 通过条件过滤节点  */
 const filterNode = (value: string, data: any) => {
   if (!value) return true;
@@ -886,12 +945,22 @@ watchEffect(
 
 /** 查询用户列表 */
 const listError = ref(false);
+/** Q7 手机档：退出选择模式并清空已选，切换分页 / 刷新后不残留旧 ids（同时清掉桌面勾选态，防取消确认后误删） */
+const resetMobileSelect = () => {
+  mobileSelectMode.value = false;
+  mobileSelectedIds.value = [];
+  ids.value = [];
+  selectedRows.value = [];
+  single.value = true;
+  multiple.value = true;
+};
 /** 清空勾选：表格被空态/错误态卸载时 EP 不会发 selection-change，ids 会留着旧用户导致误删 */
 const clearSelection = () => {
   ids.value = [];
   selectedRows.value = [];
   single.value = true;
   multiple.value = true;
+  resetMobileSelect();
 };
 const getList = async () => {
   loading.value = true;
@@ -1005,12 +1074,52 @@ const handleDelete = async (row?: UserVO) => {
     id: item.userId,
     name: item.userName || item.nickName
   }));
-  const [err] = await to(proxy?.$modal.confirm(buildDeleteConfirmMessage('用户', targets)) as any);
+  const confirmMessage = buildDeleteConfirmMessage('用户', targets);
+  // Q7：批量删除（桌面勾选 / 手机选择模式）确认文案写清人数
+  const confirmWithCount = !row && targets.length ? `${confirmMessage}（共 ${targets.length} 人）` : confirmMessage;
+  const [err] = await to(proxy?.$modal.confirm(confirmWithCount) as any);
   if (!err) {
     await api.delUser(userIds);
     await getList();
     proxy?.$modal.msgSuccess('删除成功');
   }
+};
+
+/** Q7 手机档：进入选择模式（清空上次残留，工具栏切「取消 / 全选」） */
+const enterMobileSelectMode = () => {
+  mobileSelectedIds.value = [];
+  mobileSelectMode.value = true;
+};
+/** Q7 手机档：退出选择模式，恢复原工具栏与卡片单条按钮 */
+const exitMobileSelectMode = () => {
+  resetMobileSelect();
+};
+/** Q7 手机档：单个勾选（受保护账号由纯函数拦截） */
+const handleMobileRowCheck = (row: UserVO, checked: boolean) => {
+  mobileSelectedIds.value = toggleMobileUserSelection(mobileSelectedIds.value, row, isMobileSelectProtected, checked);
+};
+/** Q7 手机档：全选 / 取消全选（只选当前页可勾选的非受保护用户） */
+const toggleMobileSelectAll = () => {
+  if (mobileAllSelected.value) {
+    mobileSelectedIds.value = [];
+    return;
+  }
+  mobileSelectedIds.value = selectableMobileUserIds(userList.value, isMobileSelectProtected);
+};
+/** Q7 手机档批量删除：写入 ids / selectedRows 后调用无参 handleDelete（沿用同一套确认与请求） */
+const handleMobileBatchDelete = async () => {
+  const payload = buildMobileBatchDeletePayload<UserVO>(userList.value, mobileSelectedIds.value, isMobileSelectProtected);
+  if (!payload.rows.length) return;
+  ids.value = payload.ids;
+  selectedRows.value = payload.rows;
+  single.value = payload.rows.length !== 1;
+  multiple.value = payload.rows.length === 0;
+  await handleDelete();
+  // 取消确认时 handleDelete 不会刷新列表：立刻清掉临时写入的桌面勾选态，避免退出选择模式后残留 ids 误删
+  ids.value = [];
+  selectedRows.value = [];
+  single.value = true;
+  multiple.value = true;
 };
 
 /** 用户状态修改  */
@@ -1499,6 +1608,84 @@ async function handleDeptChange(value: number | string) {
   flex-wrap: wrap;
   gap: 4px;
   justify-content: center;
+}
+
+/* Q7 手机档用户管理：角色标签 / 选择模式 / 底部批量删除（桌面 1440 保持原样） */
+.user-mobile-only {
+  display: none;
+}
+.user-mobile-list-wrap {
+  min-width: 0;
+}
+.user-mobile-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--dcs-space-xs) var(--dcs-space-sm);
+  min-width: 0;
+}
+.user-mobile-check {
+  flex: 0 0 auto;
+  height: 22px;
+  margin-right: 0;
+}
+.user-mobile-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-role-tags {
+  justify-content: flex-start;
+}
+.user-mobile-protected-tip {
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-xs);
+  white-space: nowrap;
+}
+.user-mobile-select-bar {
+  display: none;
+}
+
+@media (max-width: 992px) {
+  .user-mobile-only {
+    display: block;
+  }
+  /* 选择模式下工具栏由「邀请成员 / 修改 / 删除 / 更多」切为「取消 / 全选」，右侧搜索 / 刷新 / 列设置保留 */
+  .user-toolbar.is-mobile-selecting .user-toolbar-main {
+    display: none;
+  }
+  .user-mobile-list-wrap :deep(.dcs-card-title) {
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+  }
+  .user-mobile-list-wrap.is-selecting {
+    padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  }
+  .user-mobile-select-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 900;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dcs-space-md);
+    /* 右侧给悬浮助手球留位，避免 390 下遮住「批量删除」 */
+    padding: var(--dcs-space-md) calc(var(--dcs-space-lg) + 80px) calc(var(--dcs-space-md) + env(safe-area-inset-bottom, 0px)) var(--dcs-space-lg);
+    border-top: 1px solid var(--dcs-border-color-lighter);
+    background: var(--dcs-bg-card);
+  }
+  .user-mobile-select-count {
+    color: var(--dcs-text-primary);
+    font-size: var(--dcs-font-base);
+    font-weight: 600;
+    white-space: nowrap;
+  }
 }
 
 /* 字典状态标签统一成药丸形（共用 DictTag 渲染的 el-tag 只调形状，不换组件） */

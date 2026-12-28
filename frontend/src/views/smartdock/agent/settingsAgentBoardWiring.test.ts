@@ -63,7 +63,7 @@ describe('沙箱环境分节接线（Q2-1 / Q5-1 / Q7-1）', () => {
     expect(sandbox).toContain('总开关与资源参数在企业后台配置。');
     expect(sandbox).toContain('去企业后台管理 ↗');
     expect(sandbox).toContain('void router.push(RUNTIME_BACKEND_PATH)');
-    expect(sandbox).toContain('<BlockedCapabilityStats ref="blockedRef" :scope-epoch="scopeEpoch" hide-refresh />');
+    expect(sandbox).toContain('<BlockedCapabilityStats ref="blockedRef" :scope-epoch="scopeEpoch" hide-refresh compact />');
     expect(sandbox).toContain('defineExpose({ refreshAll })');
     expect(sandbox).not.toContain('>刷新');
     expect(sandbox).toContain('仅管理员可见');

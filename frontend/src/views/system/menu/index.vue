@@ -83,31 +83,31 @@
           :load="getChildrenList"
           :expand-change="expandMenuHandle"
         >
-          <el-table-column prop="menuName" label="菜单名称" :show-overflow-tooltip="true" width="160"></el-table-column>
-          <el-table-column prop="icon" label="图标" align="center" width="100">
+          <el-table-column prop="menuName" label="菜单名称" :show-overflow-tooltip="true" min-width="160"></el-table-column>
+          <el-table-column prop="icon" label="图标" align="center" width="80">
             <template #default="scope">
               <svg-icon :icon-class="scope.row.icon" />
             </template>
           </el-table-column>
-          <el-table-column prop="orderNum" label="排序" width="60" align="right" class-name="ui-num"></el-table-column>
-          <el-table-column prop="moduleKey" label="所属" width="100">
+          <el-table-column prop="orderNum" label="排序" width="55" align="right" class-name="ui-num"></el-table-column>
+          <el-table-column prop="moduleKey" label="所属" width="85">
             <template #default="scope">
               {{ moduleKeyLabel(scope.row.moduleKey) }}
             </template>
           </el-table-column>
-          <el-table-column prop="perms" label="权限标识" :show-overflow-tooltip="true"></el-table-column>
-          <el-table-column prop="component" label="组件路径" :show-overflow-tooltip="true"></el-table-column>
+          <el-table-column prop="perms" label="权限标识" :show-overflow-tooltip="true" min-width="150"></el-table-column>
+          <el-table-column prop="component" label="组件路径" :show-overflow-tooltip="true" min-width="150"></el-table-column>
           <el-table-column prop="status" label="状态" width="80">
             <template #default="scope">
               <dict-tag :options="sys_normal_disable" :value="scope.row.status" />
             </template>
           </el-table-column>
-          <el-table-column label="创建时间" align="center" prop="createTime">
+          <el-table-column label="创建时间" align="center" prop="createTime" width="180" :show-overflow-tooltip="true">
             <template #default="scope">
               <span>{{ scope.row.createTime }}</span>
             </template>
           </el-table-column>
-          <el-table-column fixed="right" label="操作" width="180">
+          <el-table-column fixed="right" label="操作" width="155">
             <template #default="scope">
               <el-tooltip content="修改" placement="top">
                 <el-button v-hasPermi="['system:menu:edit']" link type="primary" icon="Edit" @click="handleUpdate(scope.row)" />
@@ -635,7 +635,7 @@ onMounted(() => {
 }
 
 .dcs-ops-table-wrap :deep(.el-table) {
-  min-width: 860px;
+  min-width: 1095px;
 }
 
 .menu-module-hint {

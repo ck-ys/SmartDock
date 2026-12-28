@@ -32,8 +32,17 @@
     <section v-if="homeAdmin" class="ov-panel ov-start" aria-label="开始使用">
       <header class="ov-panel__head">
         <h2>开始使用<span>四步把系统跑起来</span></h2>
+        <button
+          type="button"
+          class="ov-link"
+          :aria-expanded="!startGuideCollapsed"
+          aria-controls="ov-start-list"
+          @click="startGuideCollapsed = !startGuideCollapsed"
+        >
+          {{ startGuideCollapsed ? '展开' : '收起' }}
+        </button>
       </header>
-      <ol class="ov-start__list">
+      <ol v-if="!startGuideCollapsed" id="ov-start-list" class="ov-start__list">
         <li v-for="(step, idx) in startSteps" :key="step.key">
           <span class="ov-start__num" aria-hidden="true">{{ idx + 1 }}</span>
           <div class="ov-start__main">
@@ -275,6 +284,8 @@ const canAsk = computed(() => checkPermi(['smartdock:assistant:use']));
 /** 业务走向板 Q3-1：企业后台首页「开始使用」4 步，按真实权限串收放；Q2 方案 1：只给管理员，成员看三件事卡 */
 const userStore = useUserStore();
 const startSteps = computed(() => resolveStartGuide(userStore.permissions || []));
+/** Q8B：管理员 4 步引导可收起；刷新恢复默认展开，不改步骤与链接 */
+const startGuideCollapsed = ref(false);
 const homeAdmin = computed(() => isHomeAdminActor({ permissions: userStore.permissions || [], roles: userStore.roles || [] }));
 
 /** 平台转向（2026-12-14）：首页三块业务数据按模块开关取——关着的模块不发请求（后端会回
