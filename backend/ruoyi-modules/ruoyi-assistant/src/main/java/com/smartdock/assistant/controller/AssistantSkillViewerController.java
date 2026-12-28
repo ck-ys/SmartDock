@@ -62,6 +62,7 @@ public class AssistantSkillViewerController extends BaseController {
             out.put("id", s.id());
             out.put("name", s.name());
             out.put("desc", s.description());
+            out.put("summary", DocumentSkillCatalog.resolveSummary(s.id(), s.summary()));
             out.put("minRole", s.minRole() == 0 ? "member" : s.minRole() == 2 ? "admin" : "publisher");
             out.put("body", s.body());
             // 平台转向 Q6-1（2026-12-15）：标灰技能的详情同样可读，带可用性与原因

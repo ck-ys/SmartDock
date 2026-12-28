@@ -200,11 +200,17 @@ public final class SkillAssets {
     }
 
     /** 加载后的技能（body=最终生效正文，按三层叠加定；5b 起 description=模型触发唯一依据）
-     *  补充工单 C1：version=在线行填写的版本号（空白/非在线层为 null）。 */
+     *  补充工单 C1：version=在线行填写的版本号（空白/非在线层为 null）。
+     *  2026-12-27：summary=展示用一句话摘要（缺省空串）。 */
     public record LoadedSkill(String id, String name, String description, int minRole, String body,
-                              String version) {
+                              String version, String summary) {
+        public LoadedSkill(String id, String name, String description, int minRole, String body,
+                           String version) {
+            this(id, name, description, minRole, body, version, "");
+        }
+
         public LoadedSkill(String id, String name, String description, int minRole, String body) {
-            this(id, name, description, minRole, body, null);
+            this(id, name, description, minRole, body, null, "");
         }
     }
 
@@ -212,13 +218,20 @@ public final class SkillAssets {
      * 目录 / 详情端点视图（平台转向 Q6-1，2026-12-15）：带所属模块与可用性，模块未开的技能
      * 不再被隐藏，而是 available=false + disabledReason 人话原因（如「需开启任务模块（含画像）」）。
      * 补充工单 C1：version=在线行填写的版本号（空白/非在线层为 null）。
+     * 2026-12-27：summary=展示用一句话摘要（缺省空串）。
      */
     public record CatalogSkill(String id, String name, String description, int minRole, String body,
                                String moduleKey, boolean available, String disabledReason,
-                               String version) {
+                               String version, String summary) {
+        public CatalogSkill(String id, String name, String description, int minRole, String body,
+                            String moduleKey, boolean available, String disabledReason,
+                            String version) {
+            this(id, name, description, minRole, body, moduleKey, available, disabledReason, version, "");
+        }
+
         public CatalogSkill(String id, String name, String description, int minRole, String body,
                             String moduleKey, boolean available, String disabledReason) {
-            this(id, name, description, minRole, body, moduleKey, available, disabledReason, null);
+            this(id, name, description, minRole, body, moduleKey, available, disabledReason, null, "");
         }
     }
 
@@ -252,7 +265,7 @@ public final class SkillAssets {
                 continue;
             }
             out.add(new LoadedSkill(v.id(), v.displayName(), v.description(), v.minRole(), v.body(),
-                v.version()));
+                v.version(), v.summary() == null ? "" : v.summary()));
         }
         return List.copyOf(out);
     }
@@ -280,7 +293,8 @@ public final class SkillAssets {
             }
             ModuleAvailability.Result avail = SkillModuleGate.availability(v.moduleKey(), closedModules);
             out.add(new CatalogSkill(v.id(), v.displayName(), v.description(), v.minRole(), v.body(),
-                v.moduleKey(), avail.available(), avail.disabledReason(), v.version()));
+                v.moduleKey(), avail.available(), avail.disabledReason(), v.version(),
+                v.summary() == null ? "" : v.summary()));
         }
         return List.copyOf(out);
     }

@@ -40,6 +40,16 @@ class DocumentSkillCatalogTest {
     }
 
     @Test
+    void 四个文档技能带中文一句话摘要且未知技能返回null() {
+        assertThat(DocumentSkillCatalog.summaryOf("docx")).isEqualTo("读写 Word 文档（.docx），整理内容、样式与排版");
+        assertThat(DocumentSkillCatalog.summaryOf("pdf")).isEqualTo("读取、合并、拆分与生成 PDF，支持 OCR、填表与加水印");
+        assertThat(DocumentSkillCatalog.summaryOf("pptx")).isEqualTo("制作和修改演示文稿（.pptx），生成幻灯片与讲稿");
+        assertThat(DocumentSkillCatalog.summaryOf("xlsx")).isEqualTo("读写表格（.xlsx、.csv），公式重算、图表与数据整理");
+        assertThat(DocumentSkillCatalog.summaryOf("brainstorming")).isNull();
+        assertThat(DocumentSkillCatalog.summaryOf(null)).isNull();
+    }
+
+    @Test
     void 文档技能关键文件与共享脚本随classpath打包并可读取() {
         for (String id : List.of("docx", "pdf", "pptx", "xlsx")) {
             String skill = resourceText("skills/" + id + "/SKILL.md");
@@ -78,6 +88,7 @@ class DocumentSkillCatalogTest {
         for (String id : List.of("docx", "pdf", "pptx", "xlsx")) {
             SkillAssets.LoadedSkill sk = loaded.stream().filter(x -> id.equals(x.id())).findFirst().orElseThrow();
             assertThat(sk.name()).isEqualTo(DocumentSkillCatalog.displayNameOf(id));
+            assertThat(sk.summary()).isEqualTo(DocumentSkillCatalog.summaryOf(id));
             assertThat(sk.body()).isNotBlank();
             assertThat(sk.minRole()).isEqualTo(com.smartdock.assistant.engine.tools.ToolIdentity.LEVEL_MEMBER);
         }

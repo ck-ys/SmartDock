@@ -242,6 +242,8 @@ export interface AssistantSkillCatalogItem {
   id: string;
   name: string;
   desc: string;
+  /** 展示用一句话摘要（后端下发：SKILL.md 元数据 summary 优先，其次内置文档技能目录，缺省空串） */
+  summary?: string;
   minRole: 'member' | 'publisher' | 'admin';
   /** 平台转向 Q6-1：依赖模块未开时 false（不隐藏、前端标灰）；旧后端不下发，按可用处理 */
   available?: boolean;
@@ -287,6 +289,8 @@ export interface AssistantSkillDetailView {
   id: string;
   name: string;
   desc: string;
+  /** 展示用一句话摘要（后端下发；缺省空串） */
+  summary?: string;
   minRole: 'member' | 'publisher' | 'admin';
   /** 技能说明书原文（SKILL.md 正文）；页面只取第一条编号清单做「它会怎么带你做」 */
   body: string;
@@ -311,6 +315,8 @@ export interface AssistantSkillAdminRow {
   displayName: string;
   /** 一句话说明——助手判断什么时候用这个技能的唯一依据（题7甲） */
   description: string;
+  /** 展示用一句话摘要（后端下发；缺省空串） */
+  summary?: string;
   minRole: 'member' | 'publisher' | 'admin';
   body: string;
   /** builtin=随版内置 / online-overwrite=在线覆写 / online-new=在线新增 / builtin-disabled=内置已停用 / online-disabled=新增已停用 */

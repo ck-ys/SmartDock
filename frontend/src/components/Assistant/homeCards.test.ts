@@ -53,9 +53,12 @@ describe('首页卡片文案硬口径（Q1-4）：默认主题不再露出 用�
     }
   });
 
-  it('已收录技能走中文短句与线性图标；未收录英文说明退中文兜底', () => {
-    expect(homeCardView(samples[0])).toEqual({ icon: 'square-check', title: '创建任务', desc: '把零散请求变成清晰待办' });
-    expect(homeCardView(samples[1])).toEqual({ icon: 'grid', title: '表格（Excel）', desc: '从数据到可下载的表格' });
+  it('有后端 summary 时优先展示 summary；没有时按中文兜底（不露英文 / 触发词前缀）', () => {
+    expect(homeCardView(samples[0])).toEqual({ icon: 'square-check', title: '创建任务', desc: '帮我创建任务并拆清责任人' });
+    expect(homeCardView(samples[1])).toEqual({ icon: 'grid', title: '表格（Excel）', desc: '让助手按这个技能帮你做' });
+    expect(
+      homeCardView({ ...samples[1], summary: '读写表格（.xlsx、.csv），公式重算、图表与数据整理' })
+    ).toEqual({ icon: 'grid', title: '表格（Excel）', desc: '读写表格（.xlsx、.csv），公式重算、图表与数据整理' });
     expect(homeCardView(samples[2]).desc).toBe('让助手按这个技能帮你做');
     expect(homeCardView(samples[3]).desc).toBe('让助手按这个技能帮你做');
   });

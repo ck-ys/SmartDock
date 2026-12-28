@@ -23,7 +23,7 @@
           :title="row.name"
           :code="row.id"
           :version="skillVersionTag(row.version)"
-          :desc="skillDisplayDesc(row) || skillDescText(row.description)"
+          :desc="row.summary || skillDescText(row.description)"
           :meta="`来源：${row.sourceLabel || '未标注'} · 谁能用：${skillRoleText(row.minRole)}`"
           icon="sparkles"
           @open="openDetail(row)"
@@ -96,7 +96,7 @@
             <dt>可用性</dt>
             <dd>{{ detail.available ? '当前可用' : `暂不可用：${detail.disabledReason || '需开启依赖的业务模块'}` }}</dd>
           </div>
-          <div><dt>一句话说明</dt><dd>{{ skillDisplayDesc(detail) || skillDescText(detail.description) }}</dd></div>
+          <div><dt>一句话说明</dt><dd>{{ detail.summary || skillDescText(detail.description) }}</dd></div>
         </dl>
         <div class="cap-detail-block">
           <h3>技能正文</h3>
@@ -276,17 +276,6 @@ const emit = defineEmits<{ (e: 'changed'): void }>();
 const route = useRoute();
 
 const groups = computed(() => groupSkillRows(props.rows));
-const SKILL_DISPLAY_DESC: Record<string, string> = {
-  xlsx: '读写表格（.xlsx），公式重算与数据整理',
-  docx: '读写 Word 文档（.docx），整理内容与排版',
-  pptx: '制作和修改演示文稿（.pptx）',
-  pdf: '读取、合并与拆分 PDF 文件'
-};
-
-/** 展示层中文说明：内置技能的 SKILL.md 描述是英文原文，界面不直接摆英文长文 */
-function skillDisplayDesc(row: { id?: string; name?: string; description?: string }): string {
-  return SKILL_DISPLAY_DESC[String(row?.id || '').trim().toLowerCase()] || '';
-}
 
 const canImport = computed(() => canImportSkills(props.policy));
 

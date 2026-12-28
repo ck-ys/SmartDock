@@ -149,6 +149,7 @@ public class AssistantStatusController extends BaseController {
             row.put("generalBuiltin", BuiltinSkillCatalog.GENERAL_SKILL_IDS.contains(s.id()));
             row.put("name", s.name());
             row.put("desc", s.description());
+            row.put("summary", DocumentSkillCatalog.resolveSummary(s.id(), s.summary()));
             row.put("version", resolveVersion(s.id(), s.version()));
             // 三审回修 P2（dsflash）：admin 档如实透出（旧二元映射会把 admin 压成 publisher）
             row.put("minRole", s.minRole() == 0 ? "member" : s.minRole() == 2 ? "admin" : "publisher");

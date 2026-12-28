@@ -335,6 +335,7 @@ public class AssistantSkillAdminController extends BaseController {
         row.put("skillId", s.id());
         row.put("displayName", s.name());
         row.put("description", s.description());
+        row.put("summary", DocumentSkillCatalog.resolveSummary(s.id(), s.summary()));
         row.put("minRole", DatabaseSkillRepository.minRoleName(s.minRole()));
         row.put("version", resolveVersion(s.id(), s.version()));
         row.put("body", s.body());

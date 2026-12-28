@@ -115,6 +115,15 @@ describe('设置页技能分节原生列表接线（Q3-1 / Q7-1）', () => {
     expect(src).toContain('技能尚未安装');
   });
 
+  it('技能说明改由后端 summary 提供，不再按技能 id 写死展示对照表', () => {
+    const src = skillList();
+    expect(src).not.toContain('SKILL_DISPLAY_DESC');
+    expect(src).not.toContain('skillDisplayDesc');
+    expect(src).not.toContain('读写表格（.xlsx），公式重算与数据整理');
+    expect(src).toContain('row.summary || skillDescText(row.description)');
+    expect(src).toContain('detail.summary || skillDescText(detail.description)');
+  });
+
   it('内置通用技能组：标题计数、组说明、默认 5 行、只读脚注与展开/收起按钮（Q3-1 / Q8-1）', () => {
     const src = skillList();
     expect(src).toContain("g.key === 'general'");

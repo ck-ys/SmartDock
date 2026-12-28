@@ -56,7 +56,7 @@
                 <code>{{ s.id }}</code>
                 <span v-if="!s.available" class="cap-tag cap-tag-warn">暂不可用 · {{ s.disabledReason }}</span>
                 <span v-else class="cap-tag">可用</span>
-                <p>{{ s.desc || '暂无说明' }}</p>
+                <p>{{ s.summary || s.desc || '暂无说明' }}</p>
               </div>
             </button>
           </li>
@@ -68,7 +68,7 @@
             <span v-if="!readSkill.available" class="cap-tag cap-tag-warn">暂不可用 · {{ readSkill.disabledReason }}</span>
             <span v-else class="cap-tag">可用</span>
           </header>
-          <p class="cap-desc">{{ readSkill.desc || '暂无说明' }}</p>
+          <p class="cap-desc">{{ readSkill.summary || readSkill.desc || '暂无说明' }}</p>
           <pre v-if="readSkill.body" class="cap-body">{{ readSkill.body }}</pre>
           <p v-else class="cap-state">这个技能还没写正文。</p>
         </article>

@@ -17,6 +17,8 @@ export interface SkillCatalogRow {
   id: string;
   name: string;
   desc: string;
+  /** 展示用一句话摘要（后端下发；缺省空串） */
+  summary?: string;
   minRole: 'member' | 'publisher' | 'admin';
   /** 依赖模块都开着=true；false 时卡片标灰并显示 disabledReason */
   available: boolean;

@@ -190,15 +190,17 @@ describe('技能库响应归一化：兼容 {available,pendingRequests,audit,pol
     });
   });
 
-  it('管理列表行归一化：兼容 {data:[]} 与字段缺省', () => {
+  it('管理列表行归一化：兼容 {data:[]} 与字段缺省，透传 summary', () => {
     const rows = normalizeSkillAdminRows({
       data: [
-        { skillId: 's1', displayName: '', description: '说明', minRole: 'admin', body: 'B', source: 'online-new', useCount: 3, lastUsedAt: '2026-12-17' },
+        { skillId: 's1', displayName: '', description: '说明', summary: '  一句话摘要  ', minRole: 'admin', body: 'B', source: 'online-new', useCount: 3, lastUsedAt: '2026-12-17' },
+        { skillId: 's2', displayName: '技能二', description: '说明二', minRole: 'member', body: 'B', source: 'builtin' },
         { displayName: '无 id' }
       ]
     });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ skillId: 's1', displayName: 's1', description: '说明', minRole: 'admin', body: 'B', source: 'online-new', useCount: 3 });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ skillId: 's1', displayName: 's1', description: '说明', summary: '一句话摘要', minRole: 'admin', body: 'B', source: 'online-new', useCount: 3 });
+    expect(rows[1].summary).toBe('');
   });
 });
 
@@ -226,6 +228,27 @@ describe('技能行合并、可用性/权限归一与启停判定', () => {
       adminBody: '内置正文'
     });
     expect(skillStatusView(rows[0])).toEqual({ text: '已启用', cls: 'is-ok' });
+  });
+
+  it('说明摘要 summary：目录优先，其次管理行，缺省空串；搜索文本包含摘要', () => {
+    const rows = buildSkillRows({
+      catalog: [catalog({ id: 'xlsx', name: '表格（Excel）', desc: 'English description', summary: '读写表格' })],
+      library: [],
+      adminRows: [
+        adminRow({ skillId: 'xlsx', displayName: '表格（Excel）', description: 'English description', summary: '管理行摘要' }),
+        adminRow({ skillId: 'weekly-report', displayName: '周报助手', description: '生成周报', summary: '周报摘要' }),
+        adminRow({ skillId: 'plain', displayName: '普通', description: '说明', summary: '' })
+      ],
+      adminLoaded: true,
+      canManage: true,
+      canEditSkills: true,
+      canConfig: true
+    });
+    const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+    expect(byId.xlsx.summary).toBe('读写表格');
+    expect(byId['weekly-report'].summary).toBe('周报摘要');
+    expect(byId.plain.summary).toBe('');
+    expect(skillSearchText(byId.xlsx)).toContain('读写表格');
   });
 
   it('技能库已安装项被停用：管理员用 library 启停；成员只见只读与原因', () => {
