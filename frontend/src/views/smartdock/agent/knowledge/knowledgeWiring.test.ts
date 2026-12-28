@@ -300,3 +300,130 @@ describe('KnowledgePanel.vue：390 手机档无横向溢出关键样式守卫', 
     expect(m640).toMatch(/\.kp-doc-head\s*\{[^}]*flex-wrap:\s*wrap/);
   });
 });
+
+describe('检索与引用区接线守卫（2026-12-28 专家、知识库与专门领域正式化 · W6-F2）', () => {
+  const api = read(path.join(FRONTEND, 'src/api/smartdock/assistant/knowledge.ts'));
+  const panel = read(path.join(HERE, 'KnowledgePanel.vue'));
+  const view = read(path.join(HERE, 'knowledgeView.ts'));
+  const sectionPath = path.join(HERE, 'KbCallLogSection.vue');
+  const section = fs.existsSync(sectionPath) ? read(sectionPath) : '';
+  const sectionTpl = section.slice(0, section.lastIndexOf('</template>'));
+  const sectionCode = section.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
+
+  function blockOf(src: string, head: string): string {
+    const at = src.indexOf(head);
+    if (at < 0) throw new Error(`找不到样式块：${head}`);
+    const open = src.indexOf('{', at);
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}') {
+        depth--;
+        if (depth === 0) return src.slice(open + 1, i);
+      }
+    }
+    throw new Error(`括号不配对：${head}`);
+  }
+
+  it('API：call-logs 端点 / 类型 / normalize / 403 识别走项目既有 businessError，不裸用 axios', () => {
+    for (const name of [
+      'export type KbCallLogStatus',
+      'export interface KbCallLogVo',
+      'export interface KbCallLogSummaryVo',
+      'export interface KbCallLogPageVo',
+      'export function unwrapKbCallLogPage',
+      'export function buildKbCallLogParams',
+      'export async function listKbCallLogs',
+      'export function isKbForbiddenError'
+    ]) {
+      expect(api).toContain(name);
+    }
+    expect(api).toContain('`${ROOT}/call-logs`');
+    expect(api).toContain("from '@/utils/businessError'");
+    expect(api).not.toMatch(/from 'axios'|axios\./);
+    // 既有导出不得被删
+    expect(api).toContain('export async function listKbDocuments');
+    expect(api).toContain('export async function uploadKbDocument');
+  });
+
+  it('KbCallLogSection：标题 / 说明 / 六列 / 指标 / 口径 / 状态与分页 / 权限占位全部接线', () => {
+    expect(section).not.toBe('');
+    for (const text of [
+      '检索与引用',
+      '检索日志保留 90 天 · 每条引用可追溯到文档片段',
+      '时间',
+      '问题',
+      '知识库连接',
+      '引用条数',
+      '延迟',
+      '结果',
+      '引用命中率',
+      '回答带出处的比例',
+      '正在读取检索日志…',
+      '还没有检索日志',
+      '没有查看检索日志的权限',
+      '重试',
+      '上一页',
+      '下一页'
+    ]) {
+      expect(sectionTpl).toContain(text);
+    }
+    expect(section).toContain('acceptance.text');
+    expect(section).toContain("from '@/api/smartdock/assistant/knowledge'");
+    expect(section).toContain("from './knowledgeView'");
+    for (const fn of ['listKbCallLogs', 'isKbForbiddenError', 'kbErrorMessage']) {
+      expect(section).toContain(fn);
+    }
+    expect(sectionCode).not.toMatch(/from 'axios'|axios\./);
+    expect(sectionCode).not.toContain('smartdock:');
+    expect(sectionCode).not.toContain('v-hasPermi');
+    // 无来源的额外界面（筛选器 / 自动刷新 / 导出）不出现
+    for (const extra of ['el-select', 'el-date-picker', '导出', '自动刷新', '定时刷新']) {
+      expect(sectionTpl).not.toContain(extra);
+    }
+  });
+
+  it('纯函数接线：状态人话 / 仅哈希 / 验收与命中率口径 / 分页', () => {
+    expect(view).toContain('（仅哈希）');
+    expect(view).toContain("OK: '成功'");
+    expect(view).toContain("EMPTY: '无命中'");
+    expect(view).toContain("DEGRADED: '降级'");
+    expect(view).toContain("BLOCKED: '被拦截'");
+    expect(view).toContain("ERROR: '失败'");
+    expect(view).toContain('检索验收题');
+    expect(view).toContain('回答带出处的比例（近 30 天命中数 ÷ 全部检索）');
+    expect(view).toContain('export function callLogPageMeta');
+  });
+
+  it('KnowledgePanel：仅管理端已配置时挂载检索与引用区；成员分支不出现该区', () => {
+    expect(panel).toContain("import KbCallLogSection from './KbCallLogSection.vue';");
+    expect(panel).toContain('<KbCallLogSection');
+    expect(panel).toContain('v-if="canWrite && conn && !creating"');
+    expect(panel).toContain(':scope-epoch="scopeEpoch"');
+    const memberBranch = panel.slice(panel.indexOf('v-else-if="!canWrite"'), panel.indexOf('<!-- 管理员：工作台'));
+    expect(memberBranch).not.toContain('KbCallLogSection');
+    // 原有工作台 / 文档 / 连接设置 / 空态继续保留
+    for (const keep of ['class="kp-work"', 'class="kp-doc-table"', 'class="kp-fold"', 'class="kp-empty-card"']) {
+      expect(panel).toContain(keep);
+    }
+  });
+
+  it('样式守卫：390 手机档表格在容器内横向滚动，卡片不撑破页面，字号圆角走令牌', () => {
+    expect(section).not.toBe('');
+    const style = section.slice(section.indexOf('<style'));
+    const wrap = blockOf(style, '.kbcl-table-wrap {');
+    expect(wrap).toMatch(/overflow-x:\s*auto/);
+    expect(wrap).toMatch(/max-width:\s*100%/);
+    expect(wrap).toMatch(/min-width:\s*0/);
+    const card = blockOf(style, '.kbcl-card {');
+    expect(card).toMatch(/min-width:\s*0/);
+    expect(card).toMatch(/box-sizing:\s*border-box/);
+    const table = blockOf(style, '.kbcl-table {');
+    expect(table).toMatch(/table-layout:\s*fixed/);
+    const m640 = blockOf(style, '@media (max-width: 640px) {');
+    expect(m640).toMatch(/\.kbcl-card\s*\{[^}]*padding:\s*14px/);
+    expect(m640).toMatch(/\.kbcl-btn\s*\{[^}]*min-height:\s*44px/);
+    // 无渐变辉光
+    expect(style).not.toContain('gradient');
+  });
+});

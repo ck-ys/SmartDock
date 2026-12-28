@@ -33,6 +33,7 @@ import {
   normalizeScanResult,
   normalizeUpdatePreview,
   packageCategoryLabel,
+  packageCertificationLabel,
   packageErrorMessage,
   packageSourceKindLabel,
   packageUpdateStatusText,
@@ -673,5 +674,120 @@ describe('专家包 API 契约', () => {
     }
     const endpoints = src.match(/url: `\$\{ROOT\}\/[^`]+`/g) ?? [];
     expect(new Set(endpoints).size).toBe(8);
+  });
+});
+
+describe('专家包正式化契约（W6 F1）', () => {
+  it('推荐列表 / 已装列表归一 certification/quality/disclaimer/prohibited/source*（兼容 camel 与 snake）', () => {
+    const res = normalizeListResult({
+      recommendedPackages: [
+        {
+          package_id: 'finance-accounting',
+          name: '金融与财务',
+          version: '1.0.0',
+          certification: 'official',
+          source_repo: 'JoelLewis/finance_skills',
+          source_commit: 'abc123',
+          source_path: 'skills/',
+          cautious: true,
+          disclaimer: '仅供参考',
+          prohibited: ['不推荐个股', '不承诺收益'],
+          kb_binding_required: true,
+          quality_checked_at: '2026-12-28',
+          quality: {
+            acceptance_passed: 10,
+            acceptance_total: 10,
+            acceptance_method: '发布前要点覆盖核对',
+            acceptance_checked_at: '2026-12-28',
+            self_check_passed: 7,
+            self_check_total: 7,
+            self_check_checked_at: '2026-12-28',
+            self_checks: [{ id: 'structure', label: '包结构符合标准', ok: true, applicable: true, detail: 'ok' }],
+            updates: [{ version: '1.0.0', date: '2026-12-28', acceptance: '10/10', self_check: '7/7', changes: ['初始版本'] }]
+          }
+        }
+      ],
+      installedPackages: [
+        { packageId: 'zip-1', name: '自导入包', sourceKind: 'zip', certification: 'self', cautious: false }
+      ]
+    });
+    const p = res.recommendedPackages[0];
+    expect(p.certification).toBe('official');
+    expect(p.sourceRepo).toBe('JoelLewis/finance_skills');
+    expect(p.sourceCommit).toBe('abc123');
+    expect(p.sourcePath).toBe('skills/');
+    expect(p.disclaimer).toBe('仅供参考');
+    expect(p.prohibited).toEqual(['不推荐个股', '不承诺收益']);
+    expect(p.kbBindingRequired).toBe(true);
+    expect(p.quality?.acceptancePassed).toBe(10);
+    expect(p.quality?.selfCheckPassed).toBe(7);
+    expect(p.quality?.selfChecks[0]).toMatchObject({ id: 'structure', label: '包结构符合标准', ok: true, applicable: true });
+    expect(p.quality?.updates[0]).toEqual({
+      version: '1.0.0',
+      date: '2026-12-28',
+      acceptance: '10/10',
+      selfCheck: '7/7',
+      changes: ['初始版本']
+    });
+    expect(res.installedPackages[0].certification).toBe('self');
+  });
+
+  it('certification 缺省 / 未知值：builtin 回 official，zip 回 self', () => {
+    const res = normalizeListResult({
+      recommendedPackages: [{ packageId: 'a', name: 'A' }],
+      installedPackages: [{ packageId: 'z', name: 'Z', sourceKind: 'zip' }]
+    });
+    expect(res.recommendedPackages[0].certification).toBe('official');
+    expect(res.installedPackages[0].certification).toBe('self');
+  });
+
+  it('normalizeDetail：installed 显式 false 不被 currentVersion 误判为已装；未装推荐预览不补当前版本快照', () => {
+    const d = normalizeDetail({
+      packageId: 'finance-accounting',
+      name: '金融与财务',
+      currentVersion: '1.0.0',
+      installed: false,
+      certification: 'official',
+      sourceRepo: 'JoelLewis/finance_skills',
+      sourceCommit: 'deadbeef',
+      sourcePath: 'skills/',
+      cautious: true,
+      disclaimer: '仅作参考',
+      prohibited: ['不推荐个股'],
+      kbBindingRequired: true,
+      quality: null
+    });
+    expect(d?.installed).toBe(false);
+    expect(d?.versions).toEqual([]);
+    expect(d?.certification).toBe('official');
+    expect(d?.quality).toBeNull();
+
+    const legacyInstalled = normalizeDetail({ packageId: 'old', currentVersion: '1.2.0' });
+    expect(legacyInstalled?.installed).toBe(true);
+    expect(legacyInstalled?.versions.length).toBe(1);
+  });
+
+  it('normalizeUpdatePreview 读 targetQuality / targetQualityCheckedAt（含 snake_case），缺省 null', () => {
+    const p = normalizeUpdatePreview({
+      package_id: 'health-medical',
+      current_version: '1.0.0',
+      new_version: '1.1.0',
+      target_quality_checked_at: '2026-12-28',
+      target_quality: {
+        acceptancePassed: 10,
+        acceptanceTotal: 10,
+        selfCheckPassed: 7,
+        selfCheckTotal: 7,
+        updates: [{ version: '1.1.0', date: '2026-12-28', acceptance: '10/10', selfCheck: '7/7', changes: ['+1 位专家'] }]
+      }
+    });
+    expect(p.targetQuality?.acceptancePassed).toBe(10);
+    expect(p.targetQuality?.updates[0].changes).toEqual(['+1 位专家']);
+    expect(p.targetQualityCheckedAt).toBe('2026-12-28');
+    expect(normalizeUpdatePreview({ packageId: 'x' }).targetQuality).toBeNull();
+    expect(packageCertificationLabel('official')).toBe('官方精选');
+    expect(packageCertificationLabel('verified')).toBe('社区验证');
+    expect(packageCertificationLabel('self')).toBe('自导入');
+    expect(packageCertificationLabel('other')).toBe('自导入');
   });
 });

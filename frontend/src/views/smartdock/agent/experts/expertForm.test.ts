@@ -111,7 +111,7 @@ function errorsText(root: HTMLElement): string {
 beforeEach(() => {
   vi.clearAllMocks();
   subagentApi.getSubagentOptions.mockResolvedValue(OPTIONS);
-  kbApi.getKbConnection.mockResolvedValue({ id: 123, displayName: '公司制度库', provider: 'WEKNORA' });
+  kbApi.getKbConnection.mockResolvedValue({ id: 123, displayName: '公司制度库', provider: 'WEKNORA', enabled: true, allowedKbIds: ['kb-1', 'kb-2'] });
   kbApi.listKbKnowledgeBases.mockResolvedValue([
     { id: 'kb-1', name: '制度手册', documentCount: 48 },
     { id: 'kb-2', name: '合同模板', documentCount: 23 }
@@ -872,6 +872,7 @@ describe('ExpertForm · 知识来源只列管理员允许范围', () => {
       id: 123,
       displayName: '公司制度库',
       provider: 'WEKNORA',
+      enabled: true,
       allowedKbIds: ['kb-2']
     });
     const root = await mount();
@@ -881,5 +882,104 @@ describe('ExpertForm · 知识来源只列管理员允许范围', () => {
     expect(checks.length).toBe(1);
     expect(checks[0].textContent ?? '').toContain('合同模板');
     expect(checks[0].textContent ?? '').not.toContain('制度手册');
+  });
+});
+
+describe('ExpertForm · 审慎专家知识库提示（W6 F1）', () => {
+  function cautiousDetail(extra: Partial<ExpertDetailVo> = {}): ExpertDetailVo {
+    return {
+      ...SHARED_DETAIL,
+      cautious: true,
+      kbEnforced: true,
+      kbBinding: null,
+      ...extra
+    } as ExpertDetailVo;
+  }
+
+  it('kbEnforced=true 且未满足绑定：显示「需绑定知识库并选择『知识库不可用时拒绝回答』」与未达标状态；表单改达标后实时变通过', async () => {
+    const root = await mount({ detail: cautiousDetail() });
+    const box = root.querySelector('[data-cautious-kb]') as HTMLElement;
+    expect(box).not.toBeNull();
+    expect(box.textContent).toContain('需绑定知识库并选择「不回答并提示稍后重试」');
+    expect(box.getAttribute('data-cautious-kb-ok')).toBe('false');
+
+    // 勾选启用 + 选 kb-1 + failurePolicy=BLOCK
+    const enable = input(root, 'input[data-field="kbEnabled"]') as HTMLInputElement;
+    enable.checked = true;
+    enable.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush(4);
+    const kb1 = input(root, 'input[data-kb-id="kb-1"]') as HTMLInputElement;
+    kb1.checked = true;
+    kb1.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush(4);
+    expect(root.querySelector('[data-cautious-kb]')?.getAttribute('data-cautious-kb-ok')).toBe('false');
+
+    const policy = root.querySelector('select[data-field="kbFailurePolicy"]') as HTMLSelectElement;
+    policy.value = 'BLOCK';
+    policy.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush(4);
+    const okBox = root.querySelector('[data-cautious-kb]') as HTMLElement;
+    expect(okBox.getAttribute('data-cautious-kb-ok')).toBe('true');
+    expect(okBox.textContent).toContain('已满足');
+  });
+
+  it('连接已停用：即使已勾库且选 BLOCK，也不判为已满足', async () => {
+    kbApi.getKbConnection.mockResolvedValue({ id: 123, displayName: '公司制度库', provider: 'WEKNORA', enabled: false, allowedKbIds: ['kb-1', 'kb-2'] });
+    const root = await mount({
+      detail: cautiousDetail({
+        kbEnforced: true,
+        kbBinding: { enabled: true, connectionId: 123, kbIds: ['kb-1'], topK: 5, scoreThreshold: 0.3, failurePolicy: 'BLOCK' }
+      })
+    });
+    expect(root.querySelector('[data-cautious-kb]')?.getAttribute('data-cautious-kb-ok')).toBe('false');
+  });
+
+  it('所选知识库超出管理员允许范围：不判为已满足', async () => {
+    kbApi.getKbConnection.mockResolvedValue({ id: 123, displayName: '公司制度库', provider: 'WEKNORA', enabled: true, allowedKbIds: ['kb-1'] });
+    const root = await mount({
+      detail: cautiousDetail({
+        kbEnforced: true,
+        kbBinding: { enabled: true, connectionId: 123, kbIds: ['kb-1', 'kb-2'], topK: 5, scoreThreshold: 0.3, failurePolicy: 'BLOCK' }
+      })
+    });
+    expect(root.querySelector('[data-cautious-kb]')?.getAttribute('data-cautious-kb-ok')).toBe('false');
+  });
+
+  it('连接未给 allowedKbIds：不判为已满足', async () => {
+    kbApi.getKbConnection.mockResolvedValue({ id: 123, displayName: '公司制度库', provider: 'WEKNORA', enabled: true });
+    const root = await mount({
+      detail: cautiousDetail({
+        kbEnforced: true,
+        kbBinding: { enabled: true, connectionId: 123, kbIds: ['kb-1'], topK: 5, scoreThreshold: 0.3, failurePolicy: 'BLOCK' }
+      })
+    });
+    expect(root.querySelector('[data-cautious-kb]')?.getAttribute('data-cautious-kb-ok')).toBe('false');
+  });
+
+  it('kbEnforced=true 但存量 failurePolicy 为 DEGRADE：判为未达标', async () => {
+    const root = await mount({
+      detail: cautiousDetail({
+        kbEnforced: true,
+        kbBinding: { enabled: true, connectionId: 123, kbIds: ['kb-1'], topK: 5, scoreThreshold: 0.3, failurePolicy: 'DEGRADE' }
+      })
+    });
+    const box = root.querySelector('[data-cautious-kb]') as HTMLElement;
+    expect(box.getAttribute('data-cautious-kb-ok')).toBe('false');
+  });
+
+  it('kbEnforced=false 的存量审慎专家：显示「升级并绑定知识库后强制生效」提示（不显示强制状态块）', async () => {
+    const root = await mount({ detail: cautiousDetail({ kbEnforced: false }) });
+    const box = root.querySelector('[data-cautious-legacy]') as HTMLElement;
+    expect(box).not.toBeNull();
+    expect(box.textContent).toContain('升级并绑定知识库后强制生效');
+    expect(root.querySelector('[data-cautious-kb]')).toBeNull();
+  });
+
+  it('非审慎专家：不显示审慎 KB 提示，保留原有知识库 UI 与文案', async () => {
+    const root = await mount({ detail: { ...SHARED_DETAIL, cautious: false, kbEnforced: false } });
+    expect(root.querySelector('[data-cautious-kb]')).toBeNull();
+    expect(root.querySelector('[data-cautious-legacy]')).toBeNull();
+    expect(root.textContent).toContain('启用知识来源');
+    expect(root.textContent).toContain('让这位专家在回答前查指定的知识库');
   });
 });

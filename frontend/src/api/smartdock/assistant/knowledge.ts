@@ -6,6 +6,7 @@
  * KbDocumentVo / KbBinding / KbConnectionBo。凭据只回掩码（credentialMask），前端不持有明文与密文。
  */
 import request from '@/utils/request';
+import { getBusinessErrorCode } from '@/utils/businessError';
 
 const ROOT = '/assistant/knowledge';
 
@@ -133,6 +134,54 @@ export interface KbTestPayload {
   workspaceRef?: string;
   allowPrivateNetwork: boolean;
   apiKey?: string;
+}
+
+/* ---------- 检索日志（GET /call-logs，管理员 smartdock:assistant:config 权限；字段与后端 KbCallLogPageVo 逐字一致） ---------- */
+
+export type KbCallLogStatus = 'OK' | 'EMPTY' | 'DEGRADED' | 'BLOCKED' | 'ERROR';
+
+export interface KbCallLogVo {
+  id: string | number;
+  connectionId: string | number | null;
+  connectionName: string | null;
+  expertId: string | number | null;
+  queryText: string | null;
+  queryHash: string | null;
+  hitCount: number;
+  durationMs: number | null;
+  status: KbCallLogStatus;
+  errorType: string | null;
+  createTime: string | null;
+}
+
+export interface KbCallLogSummaryVo {
+  totalCalls: number;
+  citationHitCount: number;
+  citationHitRate: number | null;
+  acceptancePassed: number | null;
+  acceptanceTotal: number | null;
+  acceptanceCheckedAt: string | null;
+  acceptanceMethod: string | null;
+}
+
+export interface KbCallLogPageVo {
+  total: number;
+  pageNum: number;
+  pageSize: number;
+  retentionDays: number;
+  items: KbCallLogVo[];
+  summary: KbCallLogSummaryVo;
+}
+
+/** 查询入参：pageNum 默认 1、pageSize 默认 20 上限 100；其余筛选项可选（status 取值 OK/EMPTY/DEGRADED/BLOCKED/ERROR，非法值不发送） */
+export interface KbCallLogQuery {
+  pageNum?: number;
+  pageSize?: number;
+  status?: string | null;
+  connectionId?: string | number | null;
+  keyword?: string | null;
+  from?: string | null;
+  to?: string | null;
 }
 
 /* ---------- 解包与归一（兼容 R 包装 / AxiosResponse 套 R / 裸对象） ---------- */
@@ -360,6 +409,125 @@ export function unwrapKbDocuments(raw: unknown): KbDocumentVo[] {
   return out;
 }
 
+/* ---------- 检索日志解包（camelCase 为主，兼容 snake_case 旧壳） ---------- */
+
+const CALL_LOG_STATUSES: readonly KbCallLogStatus[] = ['OK', 'EMPTY', 'DEGRADED', 'BLOCKED', 'ERROR'];
+
+function pickField(obj: Record<string, unknown>, camel: string, snake: string): unknown {
+  return obj[camel] !== undefined ? obj[camel] : obj[snake];
+}
+
+function idValue(v: unknown): string | number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  const s = str(v);
+  return s ? s : null;
+}
+
+function intOrNull(v: unknown): number | null {
+  const n = num(v);
+  return n === null ? null : Math.trunc(n);
+}
+
+function normalizeCallLogStatus(raw: unknown): KbCallLogStatus {
+  const s = str(raw).toUpperCase();
+  return (CALL_LOG_STATUSES as readonly string[]).includes(s) ? (s as KbCallLogStatus) : 'ERROR';
+}
+
+function normalizeCallLogItem(raw: unknown): KbCallLogVo | null {
+  const obj = asRecord(raw);
+  if (!obj) return null;
+  const hit = num(pickField(obj, 'hitCount', 'hit_count'));
+  const dur = num(pickField(obj, 'durationMs', 'duration_ms'));
+  return {
+    id: idValue(obj.id) ?? '',
+    connectionId: idValue(pickField(obj, 'connectionId', 'connection_id')),
+    connectionName: nullableStr(pickField(obj, 'connectionName', 'connection_name')),
+    expertId: idValue(pickField(obj, 'expertId', 'expert_id')),
+    queryText: nullableStr(pickField(obj, 'queryText', 'query_text')),
+    queryHash: nullableStr(pickField(obj, 'queryHash', 'query_hash')),
+    hitCount: hit === null ? 0 : Math.max(0, Math.trunc(hit)),
+    durationMs: dur === null ? null : Math.max(0, Math.round(dur)),
+    status: normalizeCallLogStatus(obj.status),
+    errorType: nullableStr(pickField(obj, 'errorType', 'error_type')),
+    createTime: nullableStr(pickField(obj, 'createTime', 'create_time'))
+  };
+}
+
+function normalizeCallLogSummary(raw: unknown): KbCallLogSummaryVo {
+  const obj = asRecord(raw) ?? {};
+  const total = num(pickField(obj, 'totalCalls', 'total_calls'));
+  const citation = num(pickField(obj, 'citationHitCount', 'citation_hit_count'));
+  return {
+    totalCalls: total === null ? 0 : Math.max(0, Math.trunc(total)),
+    citationHitCount: citation === null ? 0 : Math.max(0, Math.trunc(citation)),
+    citationHitRate: num(pickField(obj, 'citationHitRate', 'citation_hit_rate')),
+    acceptancePassed: intOrNull(pickField(obj, 'acceptancePassed', 'acceptance_passed')),
+    acceptanceTotal: intOrNull(pickField(obj, 'acceptanceTotal', 'acceptance_total')),
+    acceptanceCheckedAt: nullableStr(pickField(obj, 'acceptanceCheckedAt', 'acceptance_checked_at')),
+    acceptanceMethod: nullableStr(pickField(obj, 'acceptanceMethod', 'acceptance_method'))
+  };
+}
+
+function emptyCallLogPage(): KbCallLogPageVo {
+  return {
+    total: 0,
+    pageNum: 1,
+    pageSize: 20,
+    retentionDays: 90,
+    items: [],
+    summary: normalizeCallLogSummary(null)
+  };
+}
+
+export function unwrapKbCallLogPage(raw: unknown): KbCallLogPageVo {
+  const obj = asRecord(unwrapEnvelope(raw));
+  if (!obj) return emptyCallLogPage();
+  const rawItems = Array.isArray(obj.items)
+    ? obj.items
+    : Array.isArray(obj.records)
+      ? obj.records
+      : Array.isArray(obj.list)
+        ? obj.list
+        : [];
+  const items = rawItems.map(normalizeCallLogItem).filter((x): x is KbCallLogVo => x !== null);
+  const totalRaw = num(obj.total);
+  const total = totalRaw === null ? items.length : Math.max(0, Math.trunc(totalRaw));
+  const pageNumRaw = num(pickField(obj, 'pageNum', 'page_num'));
+  const pageNum = pageNumRaw !== null && pageNumRaw >= 1 ? Math.trunc(pageNumRaw) : 1;
+  const pageSizeRaw = num(pickField(obj, 'pageSize', 'page_size'));
+  const pageSize = pageSizeRaw !== null && pageSizeRaw >= 1 ? Math.min(100, Math.trunc(pageSizeRaw)) : 20;
+  const retentionRaw = num(pickField(obj, 'retentionDays', 'retention_days'));
+  const retentionDays = retentionRaw !== null && retentionRaw > 0 ? Math.trunc(retentionRaw) : 90;
+  return {
+    total,
+    pageNum,
+    pageSize,
+    retentionDays,
+    items,
+    summary: normalizeCallLogSummary(obj.summary)
+  };
+}
+
+/** 查询参数组装：默认 pageNum=1 / pageSize=20（上限 100）；空筛选项不发送，非法状态不发送 */
+export function buildKbCallLogParams(query: KbCallLogQuery = {}): Record<string, string | number> {
+  const params: Record<string, string | number> = {};
+  const pn = num(query.pageNum);
+  params.pageNum = pn !== null && pn >= 1 ? Math.trunc(pn) : 1;
+  const ps = num(query.pageSize);
+  params.pageSize = ps !== null && ps >= 1 ? Math.min(100, Math.trunc(ps)) : 20;
+  const status = str(query.status).toUpperCase();
+  if ((CALL_LOG_STATUSES as readonly string[]).includes(status)) params.status = status;
+  const connectionId = idValue(query.connectionId);
+  if (connectionId !== null) params.connectionId = connectionId;
+  const keyword = str(query.keyword);
+  if (keyword) params.keyword = keyword;
+  const from = str(query.from);
+  if (from) params.from = from;
+  const to = str(query.to);
+  if (to) params.to = to;
+  return params;
+}
+
 /* ---------- 入参组装 ---------- */
 
 export function buildKbConnectionPayload(input: KbConnectionInput): KbConnectionPayload {
@@ -499,6 +667,17 @@ export async function deleteKbDocument(id: string | number): Promise<void> {
   });
 }
 
+/** 检索日志分页（GET /assistant/knowledge/call-logs；后端权限 smartdock:assistant:config；silent，失败由面板处置） */
+export async function listKbCallLogs(query: KbCallLogQuery = {}): Promise<KbCallLogPageVo> {
+  const res = await request({
+    url: `${ROOT}/call-logs`,
+    method: 'get',
+    params: buildKbCallLogParams(query),
+    custom: { ...SILENT }
+  });
+  return unwrapKbCallLogPage(res);
+}
+
 /* ---------- 错误识别与人话 ---------- */
 
 function collectErrorText(err: unknown): string {
@@ -525,6 +704,16 @@ function collectErrorText(err: unknown): string {
 
 export function isPrivateNetworkConfirmRequired(err: unknown): boolean {
   return collectErrorText(err).includes('PRIVATE_NETWORK_CONFIRM_REQUIRED');
+}
+
+/** 接口无权（HTTP 403 或业务码 403）：检索日志等管理员接口据此外显无权限占位，不弹通用错误 */
+export function isKbForbiddenError(err: unknown): boolean {
+  if (getBusinessErrorCode(err) === 403) return true;
+  const obj = asRecord(err);
+  if (!obj) return false;
+  const resp = asRecord(obj.response);
+  if (resp && Number(resp.status) === 403) return true;
+  return Number(obj.status) === 403;
 }
 
 /** 后端原话优先（response.data.msg / msg / message），没有就用兜底人话 */

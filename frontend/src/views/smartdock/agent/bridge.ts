@@ -81,15 +81,27 @@ export interface ExpertPick {
   color: string | null;
   /** 专家图标（表情或 lucide:<name>）；null = 无图标（输入框标签回落色块 + 首字） */
   icon?: string | null;
+  /** 审慎专家元数据（W6 F1；普通专家不带这两个键） */
+  cautious?: boolean;
+  disclaimer?: string | null;
+  prohibited?: string[];
 }
 
-export function toExpertPick(e: Pick<ExpertVo, 'id' | 'name' | 'color' | 'icon'>): ExpertPick {
+export function toExpertPick(
+  e: Pick<ExpertVo, 'id' | 'name' | 'color' | 'icon'> & Partial<Pick<ExpertVo, 'cautious' | 'disclaimer' | 'prohibited'>>
+): ExpertPick {
   const pick: ExpertPick = { id: e.id, name: e.name, color: e.color ?? null };
   // 无图标时不带 icon 字段（保持既有 toExpertPick 形状；输入框标签按无图标回落首字）
   // 空串 / 纯空白也按无图标处理（2026-12-22 WP5 审计：'' 不得混进 icon 键）
   const icon = typeof e.icon === 'string' ? e.icon.trim() : e.icon;
   if (icon !== null && icon !== undefined && icon !== '') {
     pick.icon = icon;
+  }
+  // 审慎元数据：只在源对象真的带这些键时透传（旧调用方 / 测试的精确形状不变）
+  if (e.cautious !== undefined) pick.cautious = e.cautious === true;
+  if (typeof e.disclaimer === 'string' && e.disclaimer.trim()) pick.disclaimer = e.disclaimer.trim();
+  if (Array.isArray(e.prohibited) && e.prohibited.length) {
+    pick.prohibited = e.prohibited.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
   }
   return pick;
 }

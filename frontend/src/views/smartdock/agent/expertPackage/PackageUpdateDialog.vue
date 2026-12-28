@@ -80,6 +80,13 @@
           </li>
         </ul>
 
+        <QualitySection
+          v-if="preview.targetQuality"
+          :quality="preview.targetQuality"
+          :checked-at="preview.targetQualityCheckedAt || ''"
+          records-title="版本更新记录"
+        />
+
         <p v-if="localModified.length" class="epu-tip">本地已修改的技能：旧内容保留在旧版本快照里，需要时可在详情里回滚取回。</p>
         <p v-if="publishedCount > 0" class="epu-tip">已发布专家不会被直接替换：会生成新草稿，审核通过后才生效。</p>
 
@@ -137,6 +144,7 @@ import {
 } from '@/api/smartdock/assistant/expertPackage';
 import type { ExpertPackageSourceKind, UpdatePreviewResult } from '@/api/smartdock/assistant/expertPackage';
 import { findingPlain } from './findingPlain';
+import QualitySection from './QualitySection.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -152,7 +160,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'close'): void;
-  (e: 'confirmed'): void;
+  (e: 'confirmed', info: { packageName: string; fromVersion: string; toVersion: string }): void;
 }>();
 
 const selected = ref<File | null>(null);
@@ -275,7 +283,11 @@ async function doConfirm(): Promise<void> {
       })
     );
     if (!alive) return;
-    emit('confirmed');
+    emit('confirmed', {
+      packageName: props.packageName || props.packageId,
+      fromVersion: p.currentVersion || '',
+      toVersion: p.newVersion || ''
+    });
     emit('close');
   } catch (e) {
     if (!alive) return;
@@ -332,11 +344,18 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 .epu-head {
+  position: sticky;
+  top: -16px;
+  z-index: 2;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
+  margin: -16px -16px 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--app-rule);
+  background: var(--app-surface);
 }
 .epu-head-tx {
   display: flex;
@@ -617,13 +636,15 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 640px) {
   .epu-mask {
-    align-items: flex-end;
+    align-items: stretch;
     padding: 0;
   }
   .epu-dialog {
     width: 100%;
-    max-height: 92vh;
-    border-radius: var(--dcs-radius-lg);
+    max-height: 100vh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: var(--dcs-radius-none);
   }
   .epu-close {
     width: 44px;

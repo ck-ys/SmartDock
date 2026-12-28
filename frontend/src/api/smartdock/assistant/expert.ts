@@ -48,6 +48,14 @@ export interface ExpertVo {
   canEdit: boolean;
   ownerId?: number | string | null;
   ownerName?: string | null;
+  /** 审慎专家元数据（W6 F1；普通 / 手工专家为 false） */
+  cautious?: boolean;
+  /** 审慎专家强制绑定知识库（新装 / 升级为 true；存量 false） */
+  kbEnforced?: boolean;
+  /** 审慎免责声明（详情有；列表可缺省） */
+  disclaimer?: string | null;
+  /** 禁止项（详情有；列表可缺省） */
+  prohibited?: string[] | null;
 }
 
 /** 专家详情（列表字段 + 详情专有字段；systemPrompt 等编辑字段仅作者与管理员有值，成员为 null） */
@@ -235,13 +243,51 @@ function unwrapPayload(raw: unknown, key: string): unknown {
   return undefined;
 }
 
+function cautionBool(raw: unknown, fallback = false): boolean {
+  if (raw === true || raw === 1 || raw === '1' || raw === 'true' || raw === 'TRUE') return true;
+  if (raw === false || raw === 0 || raw === '0' || raw === 'false' || raw === 'FALSE') return false;
+  return fallback;
+}
+
+function cautionStringList(raw: unknown): string[] {
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    return s ? [s] : [];
+  }
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const s = item.trim();
+      if (s) out.push(s);
+    }
+  }
+  return out;
+}
+
+/** 审慎字段兼容 camel / snake；旧对象没有这些键时原样返回（不改变既有相等断言） */
+function normalizeExpertCaution<T>(item: T): T {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+  const obj = item as Record<string, unknown>;
+  const hasCaution = ['cautious', 'kbEnforced', 'kb_enforced', 'disclaimer', 'prohibited'].some((k) => k in obj);
+  if (!hasCaution) return item;
+  const disclaimerRaw = obj.disclaimer;
+  return {
+    ...obj,
+    cautious: cautionBool(obj.cautious, false),
+    kbEnforced: cautionBool(obj.kbEnforced ?? obj.kb_enforced, false),
+    disclaimer: typeof disclaimerRaw === 'string' ? disclaimerRaw.trim() : '',
+    prohibited: cautionStringList(obj.prohibited ?? obj.prohibitedList ?? obj.prohibited_list)
+  } as T;
+}
+
 export function unwrapExpertDetail(res: unknown): ExpertDetailVo | null {
   let cur: unknown = res;
   for (let i = 0; i < 4; i++) {
     if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return null;
     const obj = cur as Record<string, unknown>;
     if ('id' in obj && (typeof obj.id === 'number' || typeof obj.id === 'string')) {
-      return obj as unknown as ExpertDetailVo;
+      return normalizeExpertCaution(obj as unknown as ExpertDetailVo);
     }
     cur = obj.data;
   }
@@ -324,11 +370,11 @@ export function unwrapExperts(res: unknown): ExpertVo[] {
     if (c && typeof c === 'object') {
       const items = (c as { items?: unknown }).items;
       if (Array.isArray(items)) {
-        return items as ExpertVo[];
+        return items.map((x) => normalizeExpertCaution(x)) as ExpertVo[];
       }
     }
     if (Array.isArray(c)) {
-      return c as ExpertVo[];
+      return c.map((x) => normalizeExpertCaution(x)) as ExpertVo[];
     }
   }
   return [];
@@ -569,6 +615,8 @@ export interface ExpertKbConnectionView {
   id: string;
   displayName: string;
   provider: string;
+  /** 连接是否启用；审慎专家要求连接启用（接口未给时按未启用处理，不判已满足） */
+  enabled?: boolean;
   /** 管理员允许专家使用的知识库 id 范围；null = 接口未给该字段（不额外过滤） */
   allowedKbIds?: string[] | null;
 }
@@ -602,10 +650,12 @@ export function normalizeKbConnection(raw: unknown): ExpertKbConnectionView | nu
       const allowedKbIds: string[] | null = Array.isArray(allowedRaw)
         ? Array.from(new Set(allowedRaw.map((x) => String(x ?? '').trim()).filter((x) => x !== '')))
         : null;
+      const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : undefined;
       return {
         id: String(id).trim(),
         displayName: firstNonEmptyString(obj.displayName, obj.name, obj.connectionName) || '知识库连接',
         provider: firstNonEmptyString(obj.provider, obj.providerType, obj.type),
+        enabled,
         allowedKbIds
       };
     }
