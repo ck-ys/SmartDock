@@ -82,7 +82,7 @@ class KbAuditGuardTest {
     }
 
     @Test
-    void 调用账本实体只存queryHash_不含原文片段凭据字段() {
+    void 调用账本只存queryHash与截断queryText_不含原文片段凭据字段() {
         List<String> fields = new ArrayList<>();
         for (Field f : KbCallLog.class.getDeclaredFields()) {
             if (Modifier.isStatic(f.getModifiers())) {
