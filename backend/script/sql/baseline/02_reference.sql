@@ -1305,6 +1305,7 @@ ON CONFLICT (menu_id) DO UPDATE SET
 -- 与 migration/20261226_admin_menu_refactor.sql 的菜单段严格同步
 -- 角色授权同步见 04_role_menu.sql 末尾：成员角色(5) 的旧路由授权 11920/11928/12063/11930 保持不动，
 -- 侧栏显示 6 页由前端 memberNav 过滤；本块只清理被删菜单 12071/12072/11910 的遗留菜单/角色绑定。
+-- 2026-12-28 Q5 更新：11928 已改授租户长期记忆页，并在文末 20261228_MEMORY_ROLE_MENU 块从成员角色收回；上句为 20261226 当时口径。
 -- 1) 顶层模块顺序
 UPDATE public.sys_menu SET order_num = 10, update_time = CURRENT_TIMESTAMP WHERE menu_id = 6;
 UPDATE public.sys_menu SET order_num = 20, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9080;
@@ -1437,6 +1438,18 @@ UPDATE public.sys_menu SET icon = 'ai-brain', update_time = CURRENT_TIMESTAMP WH
 UPDATE public.sys_menu SET icon = 'documentation', update_time = CURRENT_TIMESTAMP WHERE menu_id = 9160;
 UPDATE public.sys_menu SET icon = 'checkbox', update_time = CURRENT_TIMESTAMP WHERE menu_id = 9086;
 -- ==== 20261227_MENU_NAMES_ICONS_END ====
+
+-- ==== 20261228_MEMORY_MENU_START (2026-12-28 企业后台「记忆」菜单拆分；SysMenuStructureTest 按此标记还原迁移前状态，勿删) ====
+-- 与 migration/20261228_memory_menu_split.sql 的菜单段严格同步
+-- 11928 从个人记忆页改为租户长期记忆设置页：component 换 TenantMemoryAdmin，perms 改 smartdock:assistant:config，
+-- path 保持 memory（URL /ai/memory），remark 更新为租户长期记忆设置；角色/套餐同步见 04_role_menu.sql 末尾。
+UPDATE public.sys_menu
+SET component = 'smartdock/assistant/memory/TenantMemoryAdmin',
+    perms = 'smartdock:assistant:config',
+    remark = '租户长期记忆设置（长期记忆总开关/自动记/自动整理）',
+    update_time = CURRENT_TIMESTAMP
+WHERE menu_id = 11928;
+-- ==== 20261228_MEMORY_MENU_END ====
 
 -- ============================================================
 -- 2026-12-17 Q16 技能库内置种子（租户 000000；baseline/02_reference.sql 与 migration/2026-12-17_q8_q16_q17_q21_skill_library_sandbox_quota.sql 同步）

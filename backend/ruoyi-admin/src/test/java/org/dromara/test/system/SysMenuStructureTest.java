@@ -72,6 +72,7 @@ class SysMenuStructureTest {
     private static final long RISK_CONFIG_ID = 11910L;
     private static final long LOG_DIR_ID = 108L;
     private static final long ENGINE_OPS_DIR_ID = 12018L;
+    private static final long MEMORY_MENU_ID = 11928L;
 
     private static final String Q3_MIGRATION = "20261216_q3_system_settings_menu.sql";
     private static final String Q9_MIGRATION = "20261216_q9_menu_rules.sql";
@@ -83,6 +84,11 @@ class SysMenuStructureTest {
     private static final String NEW_MARK_END = "-- ==== 20261226_ADMIN_MENU_END ====";
     private static final String NAMES_ICONS_MARK_START = "-- ==== 20261227_MENU_NAMES_ICONS_START";
     private static final String NAMES_ICONS_MARK_END = "-- ==== 20261227_MENU_NAMES_ICONS_END ====";
+    private static final String MEMORY_MIGRATION = "20261228_memory_menu_split.sql";
+    private static final String MEMORY_MARK_START = "-- ==== 20261228_MEMORY_MENU_START";
+    private static final String MEMORY_MARK_END = "-- ==== 20261228_MEMORY_MENU_END ====";
+    private static final String MEMORY_ROLE_MARK_START = "-- ==== 20261228_MEMORY_ROLE_MENU_START";
+    private static final String MEMORY_ROLE_MARK_END = "-- ==== 20261228_MEMORY_ROLE_MENU_END ====";
 
     private static final List<Long> PLATFORM_OPS_PAGES =
         List.of(121L, 122L, 12074L, 9060L, 9066L, 9069L, 11940L, 9067L);
@@ -587,13 +593,16 @@ class SysMenuStructureTest {
         assertTrue(baselineRef.contains(NEW_MARK_END), "基线 02 缺 20261226 菜单块标记结束");
         assertTrue(baselineRef.contains(NAMES_ICONS_MARK_START), "基线 02 缺 20261227 菜单改名/图标块标记开始");
         assertTrue(baselineRef.contains(NAMES_ICONS_MARK_END), "基线 02 缺 20261227 菜单改名/图标块标记结束");
+        assertTrue(baselineRef.contains(MEMORY_MARK_START), "基线 02 缺 20261228 记忆菜单块标记开始");
+        assertTrue(baselineRef.contains(MEMORY_MARK_END), "基线 02 缺 20261228 记忆菜单块标记结束");
 
         Map<Long, MenuRow> baseline = loadMenus(baselineRef, baselineAnalytics);
-        String beforeMigration = stripMarkedBlock(baselineRef, NAMES_ICONS_MARK_START, NAMES_ICONS_MARK_END);
+        String beforeMigration = stripMarkedBlock(baselineRef, MEMORY_MARK_START, MEMORY_MARK_END);
+        beforeMigration = stripMarkedBlock(beforeMigration, NAMES_ICONS_MARK_START, NAMES_ICONS_MARK_END);
         beforeMigration = stripMarkedBlock(beforeMigration, NEW_MARK_START, NEW_MARK_END);
         beforeMigration = stripMarkedBlock(beforeMigration, MARK_START, MARK_END);
         Map<Long, MenuRow> migrated = loadMenus(beforeMigration, baselineAnalytics);
-        assertFalse(migrated.containsKey(SETTINGS_MENU_ID), "去掉 Q3/Q9、20261226 与 20261227 块后的基线不应已有 12075");
+        assertFalse(migrated.containsKey(SETTINGS_MENU_ID), "去掉 Q3/Q9、20261226、20261227 与 20261228 块后的基线不应已有 12075");
         assertTrue(migrated.containsKey(LOG_DIR_ID) && migrated.containsKey(ENGINE_OPS_DIR_ID),
             "迁移前状态应仍含 108/12018");
         assertTrue(migrated.containsKey(12071L) && migrated.containsKey(12072L) && migrated.containsKey(RISK_CONFIG_ID),
@@ -601,6 +610,12 @@ class SysMenuStructureTest {
         assertEquals("管理", migrated.get(11927L).get("menu_name"), "迁移前 11927 仍是旧名「管理」");
         assertEquals("内容安全词库", migrated.get(9091L).get("menu_name"), "迁移前 9091 仍是旧名「内容安全词库」");
         assertEquals("内容机检", migrated.get(11911L).get("menu_name"), "迁移前 11911 仍是旧名「内容机检」");
+        assertEquals("smartdock/assistant/memory/index", migrated.get(MEMORY_MENU_ID).get("component"),
+            "迁移前 11928 仍是个人记忆页组件");
+        assertEquals("smartdock:assistant:use", migrated.get(MEMORY_MENU_ID).get("perms"),
+            "迁移前 11928 仍是 smartdock:assistant:use");
+        assertEquals("本人记忆(试点期空态)", migrated.get(MEMORY_MENU_ID).get("remark"),
+            "迁移前 11928 仍是旧 remark");
 
         applySql(read("backend/script/sql/migration/" + Q3_MIGRATION), migrated);
         applySql(read("backend/script/sql/migration/" + Q9_MIGRATION), migrated);
@@ -612,6 +627,10 @@ class SysMenuStructureTest {
         applySql(namesIconsMigration, migrated);
         // 可重复执行：改名/图标迁移再重放一次，终态不变
         applySql(namesIconsMigration, migrated);
+        String memoryMigration = read("backend/script/sql/migration/" + MEMORY_MIGRATION);
+        applySql(memoryMigration, migrated);
+        // 可重复执行：记忆菜单迁移再重放一次，终态不变
+        applySql(memoryMigration, migrated);
 
         assertEquals(new LinkedHashSet<>(baseline.keySet()), new LinkedHashSet<>(migrated.keySet()),
             "基线与迁移后的菜单 ID 集合不一致");
@@ -741,7 +760,7 @@ class SysMenuStructureTest {
             assertHasGrantFromMenu(sql, RISK_DIR_ID, List.of(RISK_CONFIG_ID, 9082L, 9086L, 11911L));
             assertHasGrantFromMenu(sql, AI_ASSISTANT_ID, List.of(11920L, 12081L));
             assertFalse(normalized(sql).contains("DELETE FROM public.sys_role_menu WHERE role_id = 5"),
-                "成员角色(5) 旧路由授权保持不动（Q7-1/Q5-1：旧地址仍可直达，侧栏 6 页由前端 memberNav 过滤）");
+                "成员角色(5) 除 11928 外的旧路由授权保持不动（Q7-1：11920/12063 等旧地址仍可直达；Q5-1 收回后台记忆 11928）");
             assertFalse(normalized(sql).contains("(5, 107)"), "不把 107 通知公告管理页新增给成员");
             assertFalse(normalized(sql).contains("(5, 12081)"), "不把 12081 管理页显式新增给成员");
             assertTrue(normalized(sql).contains(
@@ -761,11 +780,13 @@ class SysMenuStructureTest {
                 "套餐 menu_ids 剔除 12071/12072/11910");
         }
 
-        // 真实模拟 baseline04 对角色 5 的授予/收回：保留旧路由授权，不删成员已有 AI 助手页面
+        // 真实模拟 baseline04 对角色 5 的授予/收回：保留旧路由授权（除 Q5-1 收回的 11928），不删成员已有 AI 助手页面
         Set<Long> grants = simulateRoleGrants(baselineGrants, 5L);
-        for (long retained : List.of(11920L, 11928L, 12063L, AI_ASSISTANT_ID)) {
-            assertTrue(grants.contains(retained), "成员角色必须保留旧路由/父级授权 " + retained + "（Q7-1/Q5-1）");
+        for (long retained : List.of(11920L, 12063L, AI_ASSISTANT_ID)) {
+            assertTrue(grants.contains(retained), "成员角色必须保留旧路由/父级授权 " + retained + "（Q7-1）");
         }
+        assertFalse(grants.contains(MEMORY_MENU_ID),
+            "成员角色(5) 不再持有 11928 后台记忆菜单（Q5-1：后台记忆只给管理员；个人记忆走工作台设置）");
         for (long sidebarPage : MEMBER_SIDEBAR_PAGES) {
             assertTrue(grants.contains(sidebarPage), "成员侧栏 6 页仍应持有授权：" + sidebarPage);
         }
@@ -776,10 +797,10 @@ class SysMenuStructureTest {
             .map(menus::get)
             .filter(r -> "C".equals(r.get("menu_type")) && "0".equals(r.get("visible")) && "0".equals(r.get("status")))
             .map(MenuRow::id).sorted().toList();
-        assertEquals(List.of(9005L, 9020L, 9040L, 9066L, 9150L, 9160L, 11928L, 12063L), backendVisible,
-            "后端保留成员旧路由授权（含 11928 记忆 / 12063 能力中心）；侧栏只显示 6 页由前端 memberNav 过滤，"
+        assertEquals(List.of(9005L, 9020L, 9040L, 9066L, 9150L, 9160L, 12063L), backendVisible,
+            "后端保留成员旧路由授权（含 12063 能力中心；11928 记忆已按 Q5-1 收回）；侧栏只显示 6 页由前端 memberNav 过滤，"
                 + "不是后端删 sys_role_menu");
-        for (long pageId : concat(MEMBER_SIDEBAR_PAGES, List.of(11928L, 12063L), List.of(11920L))) {
+        for (long pageId : concat(MEMBER_SIDEBAR_PAGES, List.of(12063L), List.of(11920L))) {
             long parentId = num(menus.get(pageId).get("parent_id"));
             assertTrue(grants.contains(pageId), "成员角色应持有旧路由页面 " + pageId);
             while (parentId != 0) {
@@ -789,6 +810,76 @@ class SysMenuStructureTest {
                 parentId = num(parent.get("parent_id"));
             }
         }
+    }
+
+    @Test
+    void memoryMenu20261228_后台记忆拆分与角色套餐同步() throws IOException {
+        Map<Long, MenuRow> menus = baselineMenus();
+        MenuRow memory = menus.get(MEMORY_MENU_ID);
+        assertNotNull(memory, "缺 11928 记忆菜单");
+        assertEquals("记忆", memory.get("menu_name"));
+        assertEquals("11930", memory.get("parent_id"));
+        assertEquals("10", memory.get("order_num"));
+        assertEquals("memory", memory.get("path"), "path 保持 memory（URL /ai/memory）");
+        assertEquals("smartdock/assistant/memory/TenantMemoryAdmin", memory.get("component"));
+        assertEquals("C", memory.get("menu_type"));
+        assertEquals("0", memory.get("visible"), "11928 仍是可见 C 页面");
+        assertEquals("0", memory.get("status"));
+        assertEquals("smartdock:assistant:config", memory.get("perms"));
+        assertEquals("租户长期记忆设置（长期记忆总开关/自动记/自动整理）", memory.get("remark"));
+        assertTrue(AI_VISIBLE_PAGES.contains(MEMORY_MENU_ID), "AI_VISIBLE_PAGES 仍含 11928");
+        assertEquals(new HashSet<>(AI_VISIBLE_PAGES), new HashSet<>(visibleDescendantPages(menus, AI_ASSISTANT_ID)));
+
+        String baselineRef = read("backend/script/sql/baseline/02_reference.sql");
+        String baselineGrants = read("backend/script/sql/baseline/04_role_menu.sql");
+        String migration = read("backend/script/sql/migration/" + MEMORY_MIGRATION);
+        assertTrue(baselineRef.contains(MEMORY_MARK_START) && baselineRef.contains(MEMORY_MARK_END),
+            "基线 02 缺 20261228 记忆菜单标记块");
+        assertTrue(baselineGrants.contains(MEMORY_ROLE_MARK_START) && baselineGrants.contains(MEMORY_ROLE_MARK_END),
+            "基线 04 缺 20261228 记忆角色/套餐标记块");
+
+        // 基线保留迁移前旧态（旧插入行 / 旧角色 5 绑定），终态由末尾标记块与迁移脚本给出
+        String memoryInsert = baselineRef.lines().filter(l -> l.contains("VALUES (11928,")).findFirst().orElse("");
+        assertTrue(memoryInsert.contains("'smartdock/assistant/memory/index'"), "基线 02 保留 11928 旧 component 插入行");
+        assertTrue(memoryInsert.contains("'smartdock:assistant:use'"), "基线 02 保留 11928 旧 perms 插入行");
+        assertTrue(normalized(baselineGrants).contains("(5, 11928)"), "基线 04 保留角色 5 对 11928 的旧绑定行");
+        assertTrue(normalized(baselineGrants).contains("(6, 11928)"), "基线 04 保留租户管理员角色 6 对 11928 的绑定");
+
+        // 角色 5：迁移前有 11928，终态没有；migration 重放后与 baseline 终态一致
+        String beforeMemoryBlock = stripMarkedBlock(baselineGrants, MEMORY_ROLE_MARK_START, MEMORY_ROLE_MARK_END);
+        Set<Long> before = simulateRoleGrants(beforeMemoryBlock, 5L);
+        assertTrue(before.contains(MEMORY_MENU_ID), "迁移前角色 5 应持有 11928");
+        Set<Long> after = simulateRoleGrants(baselineGrants, 5L);
+        assertFalse(after.contains(MEMORY_MENU_ID), "基线终态角色 5 不应再持有 11928");
+        Set<Long> viaMigration = simulateRoleGrants(beforeMemoryBlock + "\n" + migration, 5L);
+        assertFalse(viaMigration.contains(MEMORY_MENU_ID), "迁移脚本必须收回角色 5 的 11928 绑定");
+        assertEquals(after, viaMigration, "baseline 终态与 migration 对角色 5 的授权结果应一致");
+
+        for (String sql : List.of(baselineGrants, migration)) {
+            String norm = normalized(sql);
+            assertTrue(norm.contains("SELECT DISTINCT rm.role_id, 11928 FROM public.sys_role_menu rm WHERE rm.menu_id = 11927"),
+                "持 11927（AI 助手管理）的角色应幂等补授 11928");
+            assertTrue(norm.contains("SELECT 6, 11928"), "角色 6（租户管理员）应显式保留 11928");
+            assertTrue(norm.contains("rm.menu_id = 11928") && norm.contains("rm.role_id <> 6")
+                    && norm.contains("NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 11927)"),
+                "不持 11927 且非角色 6 的普通成员角色应收回 11928");
+            assertTrue(norm.contains("UPDATE public.sys_tenant_package p"), "租户套餐 menu_ids 要同步 11928");
+            assertTrue(norm.contains("UNION ALL SELECT '11928' WHERE (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\\s+', '', 'g') || ',') LIKE '%,11927,%'"),
+                "含 11927 的套餐应保留/补齐 11928（先去空白再匹配，兼容前导/尾随空白）");
+            assertTrue(norm.contains("(x <> '11928' OR (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\\s+', '', 'g') || ',') LIKE '%,11927,%')"),
+                "不含 11927 的套餐应移除 11928（先去空白再匹配）");
+        }
+
+        // 迁移文件末尾的逆操作（默认注释不执行）
+        String normMigration = normalized(migration);
+        assertTrue(migration.contains("逆操作"), "迁移文件要带逆操作/回滚 SQL");
+        assertTrue(normMigration.contains("-- UPDATE public.sys_menu SET component = 'smartdock/assistant/memory/index', perms = 'smartdock:assistant:use', remark = '本人记忆(试点期空态)', update_time = CURRENT_TIMESTAMP WHERE menu_id = 11928;"),
+            "逆操作要恢复 11928 旧 component/perms/remark");
+        assertTrue(normMigration.contains("-- SELECT 5, 11928"), "逆操作要恢复角色 5 对 11928 的绑定");
+        assertTrue(normMigration.contains("-- UPDATE public.sys_tenant_package p"), "逆操作要给出套餐 menu_ids 的回滚语句");
+        assertTrue(normMigration.contains("component = 'smartdock/assistant/memory/TenantMemoryAdmin'"), "迁移正文要设置新 component");
+        assertTrue(normMigration.contains("perms = 'smartdock:assistant:config'"), "迁移正文要设置新 perms");
+        assertTrue(normMigration.contains("remark = '租户长期记忆设置（长期记忆总开关/自动记/自动整理）'"), "迁移正文要更新 remark");
     }
 
     @Test

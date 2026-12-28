@@ -645,6 +645,7 @@ ON CONFLICT DO NOTHING;
 --     Q7-1：工作台已经能做的会话、记忆、能力中心不在侧栏重复，但旧地址仍可直达；
 --     因此不删除成员已有的 11920（会话）/ 11928（记忆）/ 12063（能力中心）及其父 11930。
 --     成员侧栏只显示 6 页由前端 memberNav.ts 过滤实现；本段也不新增 107 / 12081 等管理页授权。
+--     2026-12-28 Q5 更新：11928 已改授租户长期记忆页，并在文末 20261228_MEMORY_ROLE_MENU 块从成员角色收回；以上为 20261226 当时口径。
 
 -- 13) 删除被删菜单 12071/12072/11910 的遗留角色绑定
 DELETE FROM public.sys_role_menu WHERE menu_id IN (12071, 12072, 11910);
@@ -677,11 +678,50 @@ SET menu_ids = COALESCE((
 ), '')
 WHERE COALESCE(p.menu_ids, '') <> '';
 
--- 演示模式「演示成员」角色与收窄授权（2026-12-25，与 migration/20261225_demo_mode.sql 同一显式 menu_id 白名单；08 迁移会重算授权并补齐 07 之后创建的菜单）
+-- 演示模式「演示成员」角色与收窄授权（2026-12-25；与 migration/20261225_demo_mode.sql 同一显式 menu_id 白名单，2026-12-28 Q5 起两者均不含 11928；08 迁移会重算授权并补齐 07 之后创建的菜单）
 INSERT INTO public.sys_role (role_id, tenant_id, role_name, role_key, role_sort, data_scope, menu_check_strictly, dept_check_strictly, status, del_flag, create_dept, create_by, create_time, remark)
 VALUES (9100000101, '000000', '演示成员', 'demo_member', 9, '5', 'f', 'f', '0', '0', (SELECT d.dept_id FROM public.sys_dept d WHERE d.tenant_id = '000000' AND d.status = '0' ORDER BY d.dept_id LIMIT 1), 1, now(), '演示模式专用角色：画像与分析只读、任务中心基础、AI 助手会话；不能改登录方式')
 ON CONFLICT (role_id) DO NOTHING;
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT 9100000101, m.menu_id FROM public.sys_menu m
-WHERE m.menu_id = ANY(ARRAY[12000,11986,9070,11979,11980,11981,9000,9005,9020,9040,11930,11920,11921,11928,12060,12081,9150,11960]::bigint[]) AND m.status = '0'
+WHERE m.menu_id = ANY(ARRAY[12000,11986,9070,11979,11980,11981,9000,9005,9020,9040,11930,11920,11921,12060,12081,9150,11960]::bigint[]) AND m.status = '0'
 ON CONFLICT DO NOTHING;
+
+-- ==== 20261228_MEMORY_ROLE_MENU_START (2026-12-28 企业后台「记忆」菜单拆分角色/套餐同步；SysMenuStructureTest 按此标记还原迁移前状态，勿删) ====
+BEGIN;
+-- 与 migration/20261228_memory_menu_split.sql 的角色/套餐段严格同步
+-- 1) 持 11927（AI 助手管理）的角色幂等补授 11928；2) 角色 6（租户管理员）显式保留 11928；
+-- 3) 收回不持 11927 且非角色 6 的普通成员角色（角色 5、演示成员 9100000101 等）对 11928 的绑定；
+-- 4) 租户套餐 menu_ids：含 11927 的保留/补齐 11928，不含 11927 的移除 11928。
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT DISTINCT rm.role_id, 11928
+FROM public.sys_role_menu rm
+WHERE rm.menu_id = 11927
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 11928)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 11928)
+ON CONFLICT DO NOTHING;
+INSERT INTO public.sys_role_menu (role_id, menu_id)
+SELECT 6, 11928
+WHERE EXISTS (SELECT 1 FROM public.sys_role r WHERE r.role_id = 6)
+  AND EXISTS (SELECT 1 FROM public.sys_menu m WHERE m.menu_id = 11928)
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = 6 AND x.menu_id = 11928)
+ON CONFLICT DO NOTHING;
+DELETE FROM public.sys_role_menu rm
+USING public.sys_role r
+WHERE r.role_id = rm.role_id
+  AND rm.menu_id = 11928
+  AND rm.role_id <> 6
+  AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = rm.role_id AND x.menu_id = 11927);
+UPDATE public.sys_tenant_package p
+SET menu_ids = COALESCE((
+  SELECT string_agg(DISTINCT x, ',')
+  FROM (
+    SELECT trim(unnest(string_to_array(COALESCE(p.menu_ids, ''), ','))) AS x
+    UNION ALL SELECT '11928' WHERE (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') LIKE '%,11927,%'
+  ) u
+  WHERE x <> ''
+    AND (x <> '11928' OR (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') LIKE '%,11927,%')
+), '')
+WHERE COALESCE(p.menu_ids, '') <> '';
+COMMIT;
+-- ==== 20261228_MEMORY_ROLE_MENU_END ====

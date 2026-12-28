@@ -18,7 +18,7 @@ import { requestRoutePalette, syncRoutePalette } from '@/utils/theme';
 import { isKnownAppPath } from '@/router/unmatchedPath';
 import { useDynamicTitle } from '@/utils/dynamicTitle';
 import { BusinessError } from '@/utils/businessError';
-import { legacySettingsRedirect } from './router/settingsRedirects';
+import { legacySettingsRedirect, tenantMemoryRedirect } from './router/settingsRedirects';
 
 NProgress.configure({ showSpinner: false });
 // /agreement/*: 用户协议/隐私政策页(2026-09-07 合规批)——必须免登录可达(未登录可读是合规红线)
@@ -29,6 +29,12 @@ const whiteList = ['/login', '/register', '/social-callback', '/register*', '/re
 const isWhiteList = (path: string) => {
   return whiteList.some((pattern) => isPathMatch(pattern, path));
 };
+
+/** Q5：动态路由里有没有 /ai/memory（无 11928 菜单授权时落 404，应改道工作台设置） */
+function hasMemoryRoute(): boolean {
+  if (typeof router.resolve !== 'function') return true;
+  return router.resolve('/ai/memory').matched.some((r) => r.path !== NOT_FOUND_ROUTE_PATH);
+}
 
 /** 本次登录加进路由表的动态路由的撤销函数；模块开关后要全部撤掉再按新菜单重加 */
 let dynamicRouteRemovers: Array<() => void> = [];
@@ -175,10 +181,22 @@ router.beforeEach(async (to) => {
         if (to.path === '/') {
           return { path: landingPath(useUserStore().permissions), replace: true };
         }
+        // Q5：旧后台「记忆」链接 /ai/memory 在动态路由 addRoute 后按权限分流，避免成员被 403/404 截住
+        const memoryRedirect = tenantMemoryRedirect(to.path, useUserStore().permissions, hasMemoryRoute());
+        if (memoryRedirect) {
+          NProgress.done();
+          return { path: memoryRedirect.path, query: memoryRedirect.query, replace: true };
+        }
         return { path: to.path, replace: true, params: to.params, query: to.query, hash: to.hash, name: to.name as string };
       } else {
         if (to.path === '/') {
           return { path: landingPath(useUserStore().permissions), replace: true };
+        }
+        // Q5：已加载角色的成员直达旧 /ai/memory 时改道工作台设置记忆，不到 404→403 分支
+        const memoryRedirect = tenantMemoryRedirect(to.path, useUserStore().permissions, hasMemoryRoute());
+        if (memoryRedirect) {
+          NProgress.done();
+          return { path: memoryRedirect.path, query: memoryRedirect.query, replace: true };
         }
         // 平台转向：旧地址指向已关闭的业务模块 → 落「功能未开启」说明页（403 页按 query.module 换文案与入口）
         const closedModule = await closedModuleOf(to.path);

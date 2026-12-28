@@ -81,6 +81,13 @@ describe('阻断入口未配置空态（Admin监控 / 任务调度中心）', ()
     expect(src).toContain('v-if="url"');
   });
 
+  it('任务调度中心空态给出真实下一步：联系部署管理员配置地址，不写假「去配置」', () => {
+    const src = readRoot('views/monitor/snailjob/index.vue');
+    expect(src).toContain('当前部署未接入任务调度中心；请联系部署管理员配置地址。');
+    expect(src).not.toContain('配置对应地址后，控制台会在这里打开。');
+    expect(src).not.toContain('去配置');
+  });
+
   it.each(['.env.development', '.env.production'])('%s 两个监控地址默认置空', (envFile) => {
     const env = readFileSync(resolve(__dirname, '../../..', envFile), 'utf8');
     expect(env).toMatch(/VITE_APP_MONITOR_ADMIN\s*=\s*''/);

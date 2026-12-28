@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  router: { beforeEach: vi.fn(), afterEach: vi.fn(), addRoute: vi.fn(), currentRoute: { value: { path: '/', query: {} } } },
+  router: {
+    beforeEach: vi.fn(),
+    afterEach: vi.fn(),
+    addRoute: vi.fn(),
+    resolve: vi.fn((path: string) => ({ matched: [{ path }] })),
+    currentRoute: { value: { path: '/', query: {} } }
+  },
   nprogress: { configure: vi.fn(), start: vi.fn(), done: vi.fn() },
   getToken: vi.fn(),
   userStore: { roles: ['common'], permissions: ['agentws:workspace:use'], getInfo: vi.fn(), logout: vi.fn() },
@@ -49,6 +55,7 @@ const page = (path: string, extra: Record<string, any> = {}) => ({ path, fullPat
 
 beforeEach(() => {
   mocks.getToken.mockReset();
+  mocks.router.resolve.mockImplementation((path: string) => ({ matched: [{ path }] }));
   mocks.userStore.roles = ['common'];
   mocks.userStore.permissions = ['agentws:workspace:use'];
   mocks.moduleStore.reset.mockClear();
@@ -180,6 +187,61 @@ describe('未命中路由：404 与 403 区分（工单5 N-05）', () => {
     expect(await guard(page('/insight/profile', { matched: catchAll }), {})).toEqual({
       path: '/403',
       query: { module: 'profile' },
+      replace: true
+    });
+  });
+});
+
+describe('Q5 旧链接 /ai/memory 按权限分流（成员去个人记忆，管理员留租户记忆）', () => {
+  it('已登录、权限已加载：无 config 权限的成员去 /agent/settings?s=memory，有 config 权限 / 超管留在 /ai/memory', async () => {
+    mocks.getToken.mockReturnValue('token');
+    const guard = registeredGuard();
+
+    mocks.userStore.permissions = ['smartdock:assistant:use', 'smartdock:assistant:memory:manage'];
+    expect(await guard(page('/ai/memory', { query: {}, matched: [{ path: '/:pathMatch(.*)*' }] }), {})).toEqual({
+      path: '/agent/settings',
+      query: { s: 'memory' },
+      replace: true
+    });
+
+    mocks.userStore.permissions = ['smartdock:assistant:config'];
+    expect(await guard(page('/ai/memory', { query: {} }), {})).toBe(true);
+
+    mocks.userStore.permissions = ['*:*:*'];
+    expect(await guard(page('/ai/memory/', { query: {} }), {})).toBe(true);
+  });
+
+  it('冷启动首跳（角色还没加载）：先拉 getInfo、addRoute 动态路由后分流成员，避免成员落 403/404', async () => {
+    mocks.getToken.mockReturnValue('token');
+    mocks.userStore.roles = [];
+    mocks.userStore.permissions = [];
+    mocks.permissionStore.generateRoutes.mockResolvedValue([{ path: '/ai' }]);
+    mocks.userStore.getInfo.mockImplementation(async () => {
+      mocks.userStore.roles = ['common'];
+      mocks.userStore.permissions = ['smartdock:assistant:memory:manage'];
+    });
+    vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: () => {} });
+    let result: unknown;
+    try {
+      const guard = registeredGuard();
+      result = await guard(page('/ai/memory', { query: {}, name: undefined, matched: [{ path: '/:pathMatch(.*)*' }] }), {});
+    } finally {
+      vi.stubGlobal('sessionStorage', undefined);
+    }
+    expect(result).toEqual({ path: '/agent/settings', query: { s: 'memory' }, replace: true });
+    expect(mocks.permissionStore.generateRoutes).toHaveBeenCalled();
+    expect(mocks.router.addRoute).toHaveBeenCalledWith({ path: '/ai' });
+    mocks.userStore.roles = ['common'];
+  });
+
+  it('动态路由没有 /ai/memory（未授 11928）：超管也改道工作台设置，不落 403/404', async () => {
+    mocks.getToken.mockReturnValue('token');
+    mocks.userStore.permissions = ['*:*:*'];
+    mocks.router.resolve.mockReturnValueOnce({ matched: [{ path: '/:pathMatch(.*)*' }] });
+    const guard = registeredGuard();
+    expect(await guard(page('/ai/memory', { query: {} }), {})).toEqual({
+      path: '/agent/settings',
+      query: { s: 'memory' },
       replace: true
     });
   });

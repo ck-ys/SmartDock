@@ -4,7 +4,7 @@
 --   1) 不接收任何密码变量：新用户密码列固定写死一个随机口令的 BCrypt 哈希（明文已丢弃），访客一键进入不验密码；
 --      已存在的 demo 用户不会被改密码（ON CONFLICT DO NOTHING）。管理员要改密码在后台「用户管理 → 重置密码」。
 --   2) pwd_change_required 统一写 '0'（PostgreSQL 的 boolean 与 char 列都能收 '0'），无自定义变量。
---   3) 角色菜单与 migration/20261225_demo_mode.sql 完全相同的 18 个显式 menu_id 白名单。
+--   3) 角色菜单与 migration/20261225_demo_mode.sql 的显式 menu_id 白名单一致（2026-12-28 Q5 起两者均不含 11928，后台记忆仅管理员可见）。
 
 BEGIN;
 
@@ -19,7 +19,7 @@ ON CONFLICT (role_id) DO NOTHING;
 DELETE FROM public.sys_role_menu WHERE role_id = 9100000101;
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT 9100000101, m.menu_id FROM public.sys_menu m
-WHERE m.menu_id = ANY(ARRAY[12000,11986,9070,11979,11980,11981,9000,9005,9020,9040,11930,11920,11921,11928,12060,12081,9150,11960]::bigint[]) AND m.status = '0'
+WHERE m.menu_id = ANY(ARRAY[12000,11986,9070,11979,11980,11981,9000,9005,9020,9040,11930,11920,11921,12060,12081,9150,11960]::bigint[]) AND m.status = '0'
 ON CONFLICT DO NOTHING;
 
 -- 若 user_id=9100000004 曾被软删占坑（且当前没有同名活跃 demo），先复活该行为正常 demo，避免主键冲突被静默跳过

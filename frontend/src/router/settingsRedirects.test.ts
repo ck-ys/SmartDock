@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { legacySettingsRedirect } from './settingsRedirects';
+import { legacySettingsRedirect, tenantMemoryRedirect } from './settingsRedirects';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -111,16 +111,49 @@ describe('设置旧地址兼容重定向（2026-12-18 大批次 2 Q8-1）', () =
 
   it('全局导航守卫对 /ai/assistant-caps 调 legacySettingsRedirect 改道（旧六节管理页不再可达）', () => {
     const permission = fs.readFileSync(path.join(HERE, '../permission.ts'), 'utf8');
-    expect(permission).toContain("import { legacySettingsRedirect } from './router/settingsRedirects';");
+    expect(permission).toMatch(/import \{[^}]*legacySettingsRedirect[^}]*\} from '\.\/router\/settingsRedirects';/);
     expect(permission).toContain('const legacyCaps = legacySettingsRedirect(to.path, to.query);');
     expect(permission).toContain('return { path: legacyCaps.path, query: legacyCaps.query, replace: true };');
   });
 
-  it('保留 /ai/memory 与 /user/profile?tab=resetPwd 给其它入口，不拦截', () => {
+  it('legacySettingsRedirect 不拦截 /ai/memory（它由 tenantMemoryRedirect 按权限处理）与 /user/profile?tab=resetPwd', () => {
     expect(legacySettingsRedirect('/ai/memory', {})).toBeNull();
     expect(legacySettingsRedirect('/user/profile', { tab: 'resetPwd' })).toBeNull();
     expect(legacySettingsRedirect('/agent/automation', {})).toBeNull();
     expect(legacySettingsRedirect('/agent/settings', { s: 'skills' })).toBeNull();
+  });
+
+  it('Q5 旧后台记忆链接 /ai/memory：无 smartdock:assistant:config 权限的成员去工作台设置记忆，有权限者留在后台', () => {
+    const settingsTarget = { path: '/agent/settings', query: { s: 'memory' } };
+    // 普通成员 / 只有个人记忆权限或菜单旧权限：一律去工作台设置
+    expect(tenantMemoryRedirect('/ai/memory', [])).toEqual(settingsTarget);
+    expect(tenantMemoryRedirect('/ai/memory', undefined)).toEqual(settingsTarget);
+    expect(tenantMemoryRedirect('/ai/memory', ['smartdock:assistant:use', 'smartdock:assistant:memory:manage'])).toEqual(settingsTarget);
+    expect(tenantMemoryRedirect('/ai/memory/', ['agentws:workspace:use'])).toEqual(settingsTarget);
+    // 有租户配置权限或超管通配权限：留在 /ai/memory 新租户记忆页
+    expect(tenantMemoryRedirect('/ai/memory', ['smartdock:assistant:config'])).toBeNull();
+    expect(tenantMemoryRedirect('/ai/memory/', ['smartdock:assistant:config', 'smartdock:assistant:use'])).toBeNull();
+    expect(tenantMemoryRedirect('/ai/memory', ['*:*:*'])).toBeNull();
+    // 有权限但动态路由没有 /ai/memory（如 platform_admin 未授 11928）：也去工作台设置，不落 403
+    expect(tenantMemoryRedirect('/ai/memory', ['*:*:*'], false)).toEqual(settingsTarget);
+    expect(tenantMemoryRedirect('/ai/memory', ['smartdock:assistant:config'], false)).toEqual(settingsTarget);
+    // 其它路径一律不动
+    expect(tenantMemoryRedirect('/agent/settings', [])).toBeNull();
+    expect(tenantMemoryRedirect('/ai/assistant-admin', [])).toBeNull();
+  });
+
+  it('permission.ts 在角色/权限加载后、404/403 判定前调 tenantMemoryRedirect', () => {
+    const permission = fs.readFileSync(path.join(HERE, '../permission.ts'), 'utf8');
+    expect(permission).toContain('tenantMemoryRedirect');
+    const calls = [...permission.matchAll(/tenantMemoryRedirect\(to\.path, useUserStore\(\)\.permissions, hasMemoryRoute\(\)\)/g)];
+    // 首登拉取分支 + 已登录分支各一处
+    expect(calls).toHaveLength(2);
+    expect(permission).toContain('function hasMemoryRoute(): boolean {');
+    expect(permission).toContain("router.resolve('/ai/memory').matched.some((r) => r.path !== NOT_FOUND_ROUTE_PATH)");
+    const addRouteAt = permission.indexOf('router.addRoute(route)');
+    expect(calls[0]!.index).toBeGreaterThan(addRouteAt);
+    const notFoundAt = permission.indexOf('last.path === NOT_FOUND_ROUTE_PATH');
+    expect(notFoundAt).toBeGreaterThan(calls[1]!.index);
   });
 
   it('路由在 caps 路由上挂 beforeEnter 调旧地址重定向，旧能力中心组件与 deployment 独立路由都保留', () => {
