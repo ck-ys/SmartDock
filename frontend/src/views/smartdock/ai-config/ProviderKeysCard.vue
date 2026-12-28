@@ -34,7 +34,6 @@
         </el-tooltip>
         <span class="pkc-label">
           <b>{{ row.label || '未命名' }}</b>
-          <span v-if="row.primary" class="pkc-pill blue">主钥匙</span>
           <span v-if="row.enabled === '0'" class="pkc-pill">已停用</span>
         </span>
         <code class="pkc-mask">{{ row.apiKeyMask || '****' }}</code>
@@ -437,11 +436,6 @@ watch(
   border: 1px solid var(--el-border-color, #dcdfe6);
   color: var(--el-text-color-secondary, #606266);
   white-space: nowrap;
-  &.blue {
-    color: var(--el-color-primary, #409eff);
-    border-color: var(--el-color-primary-light-5, #b3d8ff);
-    background: var(--el-color-primary-light-9, #ecf5ff);
-  }
 }
 .pkc-mask {
   font-family: ui-monospace, Consolas, monospace;

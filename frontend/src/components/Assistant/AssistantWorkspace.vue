@@ -723,7 +723,9 @@
           :turns="state.turns"
           :plans="planDirectory"
           :show-directory="variant === 'agent' ? undefined : false"
+          :sandbox="sandboxBadge"
           @close="filePanel.close()"
+          @sandbox-settings="onSandboxSettings"
           @retry="subagentPolling.refresh()"
           @load-more="subagentPolling.loadMoreEnded()"
         >
@@ -739,6 +741,7 @@
               embedded
               :tab="tab"
               @update:tab="onSideTab"
+              @upload="onFpUpload"
               @quote="onFpQuote"
               @close="filePanel.close()"
               @back="onFpBack"
@@ -771,7 +774,9 @@
           :turns="state.turns"
           :plans="planDirectory"
           :show-directory="variant === 'agent' ? undefined : false"
+          :sandbox="sandboxBadge"
           @close="filePanel.close()"
+          @sandbox-settings="onSandboxSettings"
           @retry="subagentPolling.refresh()"
           @load-more="subagentPolling.loadMoreEnded()"
         >
@@ -787,6 +792,7 @@
               embedded
               :tab="tab"
               @update:tab="onSideTab"
+              @upload="onFpUpload"
               @quote="onFpQuote"
               @close="filePanel.close()"
               @back="onFpBack"
@@ -1118,7 +1124,8 @@ import {
   teamInConversation,
   toTeamPick
 } from '@/views/smartdock/agent/bridge';
-import { FILE_PANEL_HOST, filePanel } from '@/components/Assistant/filePanel';
+import { FILE_PANEL_HOST, filePanel, sandboxBadgeModel, type SandboxBadgeModel } from '@/components/Assistant/filePanel';
+import { getSandboxMemberStatus } from '@/api/smartdock/assistant/runtime';
 import { resetSessionOpened } from '@/components/Assistant/fileTree';
 import { createFileContentLoader } from '@/components/Assistant/filePanelLoader';
 import type { FileQuoteRef } from '@/components/Assistant/fileQuote';
@@ -2145,6 +2152,52 @@ const fpVars = computed<Record<string, string>>(() => {
   return { '--fp-w': `${Math.min(filePanel.state.width, fpMaxWidth.value)}px` };
 });
 
+/* ── 2026-12-28 拍板 Q1 案 1：右栏页签栏沙箱状态标签 ─────────────────────────
+   从 FilePanel 提升到宿主：桌面常驻栏与手机抽屉共用一份状态，只请求一次；
+   加载中 / 失败 / 未知状态为 null（不渲染标签，不闪假状态）。 */
+const sandboxBadge = ref<SandboxBadgeModel | null>(null);
+let sandboxSeq = 0;
+let sandboxUnmounted = false;
+async function refreshSandboxBadge(): Promise<void> {
+  const seq = ++sandboxSeq;
+  try {
+    const status = await getSandboxMemberStatus();
+    if (sandboxUnmounted || seq !== sandboxSeq) {
+      return;
+    }
+    sandboxBadge.value = sandboxBadgeModel(status);
+  } catch {
+    if (sandboxUnmounted || seq !== sandboxSeq) {
+      return;
+    }
+    sandboxBadge.value = null;
+  }
+}
+// 面板打开 / 切会话时刷新；面板关闭清空并作废迟到回包
+watch(
+  () => (filePanel.state.open ? `1:${state.threadId || ''}` : ''),
+  (key, old) => {
+    if (!key) {
+      sandboxSeq++;
+      sandboxBadge.value = null;
+      return;
+    }
+    if (key !== old) {
+      sandboxBadge.value = null;
+      void refreshSandboxBadge();
+    }
+  },
+  { immediate: true }
+);
+/** 2026-12-28 拍板 Q1 案 1：沙箱不可用「去设置」→ 现有设置页沙箱环境分节 */
+function onSandboxSettings(): void {
+  router.push('/agent/settings?s=runtime');
+}
+/** 2026-12-28 拍板 Q1 案 1：文件面板空态「上传附件」→ 复用 Composer 现有附件上传通道 */
+function onFpUpload(): void {
+  composerRef.value?.pickFile();
+}
+
 filePanel.registerLoaders({ list: listWorkspaceFiles });
 filePanel.setHosted(true);
 // 告诉本组件树里的确认卡 / 文件卡：这里有文件栏宿主（壳层抽屉那边 provide(false)）
@@ -2153,6 +2206,8 @@ onBeforeUnmount(() => {
   filePanel.setHosted(false);
   mqFpWide.removeEventListener('change', syncFpWide);
   mqNarrowTeam.removeEventListener('change', syncNarrowTeam);
+  sandboxUnmounted = true;
+  sandboxSeq++;
 });
 
 // Q13（2026-12-15 拍板）：草稿 threadId 在首次上传前会由 Composer 调 createDraftConversation 落库
@@ -2242,6 +2297,7 @@ watch(
 
 function onFpRetry() {
   void filePanel.refreshList();
+  void refreshSandboxBadge();
 }
 
 // ===== WP-E：子智能体目录 / 只读子会话（仅 agent 工作台启用；会话页传空线程即停轮询） =====

@@ -61,7 +61,8 @@ async function mount(props: Record<string, unknown> = {}): Promise<{ host: HTMLE
         onDownload: () => (emitted.download ??= []).push([]),
         onVersion: (v: number) => (emitted.version ??= []).push([v]),
         onPick: (p: string) => (emitted.pick ??= []).push([p]),
-        onRetry: () => (emitted.retry ??= []).push([])
+        onRetry: () => (emitted.retry ??= []).push([]),
+        onUpload: () => (emitted.upload ??= []).push([])
       })
   });
   app.mount(host);
@@ -460,14 +461,30 @@ describe('文件栏：清单在读取 / 没加载出来（多审 3 席 P2-1）',
     expect(emitted.retry).toHaveLength(1);
   });
 
-  it('加载成功且确实没有文件：才说「本会话还没有文件」', async () => {
+  it('加载成功且确实没有文件：才说「本会话还没有文件」，并给出「上传附件」主按钮 emit upload', async () => {
     filePanel.setThread('t-panel');
     filePanel.openList();
     filePanel.setFiles([]);
-    const { host } = await mount();
+    const { host, emitted } = await mount();
     expect(text(host)).toContain('本会话还没有文件');
+    expect(text(host)).toContain('让助手在对话里新建');
     expect(text(host)).not.toContain('正在读取');
     expect(host.querySelector('.fp-retry')).toBeNull();
+    const upload = host.querySelector('.fp-upload-btn') as HTMLButtonElement;
+    expect(upload).not.toBeNull();
+    expect(upload.textContent).toContain('上传附件');
+    upload.click();
+    expect(emitted.upload).toEqual([[]]);
+  });
+
+  it('沙箱状态不再占文件面板整行（收进宿主页签栏）', async () => {
+    filePanel.setThread('t-panel');
+    filePanel.openList();
+    filePanel.setFiles([
+      { path: 'compare.md', name: 'compare.md', ext: 'md', bytes: 300, lines: 10, version: 3, modifiedAt: Date.now() }
+    ]);
+    const { host } = await mount();
+    expect(host.querySelector('.fp-sandbox-line')).toBeNull();
   });
 });
 

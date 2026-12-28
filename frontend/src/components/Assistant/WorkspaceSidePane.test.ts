@@ -7,6 +7,8 @@
  * - 目录点击行打开子会话；目录 retry / load-more 转发给宿主。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createApp, h, nextTick } from 'vue';
 import WorkspaceSidePane from './WorkspaceSidePane.vue';
 import { subagentStore } from './subagent/subagentStore';
@@ -56,7 +58,8 @@ async function mountPane(props: Record<string, unknown> = {}) {
           ...props,
           onClose: () => (emitted.close ??= []).push([]),
           onRetry: () => (emitted.retry ??= []).push([]),
-          onLoadMore: () => (emitted['load-more'] ??= []).push([])
+          onLoadMore: () => (emitted['load-more'] ??= []).push([]),
+          onSandboxSettings: () => (emitted['sandbox-settings'] ??= []).push([])
         },
         {
           file: (scope: { tab?: string }) => h('div', { class: 'fake-file', 'data-tab': scope.tab }, `slot:${scope.tab}`)
@@ -308,5 +311,74 @@ describe('WorkspaceSidePane：子会话页签与目录联动', () => {
       app.unmount();
       host.remove();
     }
+  });
+});
+
+describe('WorkspaceSidePane：页签栏沙箱状态标签（2026-12-28 拍板 Q1 案 1）', () => {
+  const ok = { tone: 'ok' as const, text: '沙箱可用', title: '运行环境已就绪，可以运行脚本', showSettings: false };
+  const off = { tone: 'off' as const, text: '沙箱不可用', title: '管理员还没有配置运行环境', showSettings: true };
+
+  it('可用态：.sp-tabs 右侧渲染紧凑标签「● 沙箱可用」，title 用后端说明，不出现去设置', async () => {
+    const { host, app } = await mountPane({ showDirectory: true, sandbox: ok });
+    try {
+      const badge = host.querySelector('.sp-tabs .sp-sandbox') as HTMLElement;
+      expect(badge).not.toBeNull();
+      expect(badge.getAttribute('data-sandbox-badge')).toBe('ok');
+      expect(badge.getAttribute('title')).toBe(ok.title);
+      expect(badge.getAttribute('role')).toBe('status');
+      expect(badge.textContent).toContain('沙箱可用');
+      expect(badge.querySelector('.sp-sandbox-dot')).not.toBeNull();
+      expect(host.querySelector('.sp-sandbox-go')).toBeNull();
+      // 位于页签栏右侧（sp-grow 之后）、收起按钮之前
+      const tabs = host.querySelector('.sp-tabs')!;
+      const children = Array.from(tabs.children);
+      expect(children.indexOf(badge)).toBeGreaterThan(children.indexOf(host.querySelector('.sp-grow')!));
+      expect(children.indexOf(badge)).toBeLessThan(children.indexOf(host.querySelector('.sp-close')!));
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('不可用态：显示「● 沙箱不可用」+ 可点「去设置」emit sandbox-settings', async () => {
+    const { host, app, emitted } = await mountPane({ showDirectory: true, sandbox: off });
+    try {
+      const badge = host.querySelector('.sp-sandbox') as HTMLElement;
+      expect(badge).not.toBeNull();
+      expect(badge.getAttribute('data-sandbox-badge')).toBe('off');
+      expect(badge.textContent).toContain('沙箱不可用');
+      expect(badge.getAttribute('title')).toBe(off.title);
+      const go = host.querySelector('.sp-sandbox-go') as HTMLButtonElement;
+      expect(go).not.toBeNull();
+      expect(go.textContent).toContain('去设置');
+      go.click();
+      await flush();
+      expect(emitted['sandbox-settings']).toEqual([[]]);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('加载中 / 未知（未传 sandbox 或 null）：不渲染状态标签与去设置', async () => {
+    for (const sandbox of [undefined, null]) {
+      const { host, app } = await mountPane({ showDirectory: true, ...(sandbox === null ? { sandbox: null } : {}) });
+      try {
+        expect(host.querySelector('.sp-sandbox')).toBeNull();
+        expect(host.querySelector('.sp-sandbox-go')).toBeNull();
+      } finally {
+        app.unmount();
+        host.remove();
+      }
+    }
+  });
+
+  it('390 顶栏不挤压：.sp-tabs 保留横向滚动兜底，状态标签与去设置不收缩且单行', () => {
+    const src = fs.readFileSync(path.join(__dirname, 'WorkspaceSidePane.vue'), 'utf8');
+    const tabsCss = src.slice(src.indexOf('.sp-tabs {'), src.indexOf('.sp-tab-item {'));
+    expect(tabsCss).toContain('overflow-x: auto;');
+    const badgeCss = src.slice(src.indexOf('.sp-sandbox {'), src.indexOf('.sp-body {'));
+    expect(badgeCss).toContain('flex: none;');
+    expect(badgeCss).toContain('white-space: nowrap;');
   });
 });

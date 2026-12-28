@@ -32,6 +32,12 @@
       <template v-else-if="loaded">
         <section v-if="filtered.custom.length" class="sa-group" aria-label="本租户自定义">
           <h2 class="sa-group-title"><span class="sa-group-name">本租户自定义</span><span class="sa-group-count">&nbsp;· {{ filtered.custom.length }}</span></h2>
+          <div class="sa-col-head" aria-hidden="true">
+            <span>子智能体</span>
+            <span>模型</span>
+            <span>推理档</span>
+            <span>启用</span>
+          </div>
           <ul class="sa-list">
             <li v-for="row in filtered.custom" :key="String(row.id)" class="sa-row" :data-slug="row.slug">
               <button type="button" class="sa-row-hit" @click="openEdit(row)">
@@ -107,6 +113,12 @@
 
         <section v-if="filtered.builtin.length" class="sa-group" aria-label="内置子智能体">
           <h2 class="sa-group-title"><span class="sa-group-name">内置子智能体</span><span class="sa-group-count">&nbsp;· {{ filtered.builtin.length }}</span></h2>
+          <div class="sa-col-head" aria-hidden="true">
+            <span>子智能体</span>
+            <span>模型</span>
+            <span>推理档</span>
+            <span>启用</span>
+          </div>
           <ul class="sa-list">
             <li v-for="row in filtered.builtin" :key="String(row.id)" class="sa-row" :data-slug="row.slug">
               <button type="button" class="sa-row-hit" @click="openEdit(row)">
@@ -169,6 +181,7 @@
             </li>
           </ul>
         </section>
+        <p class="sa-inherit-note">『继承默认』= 跟随全局模型与推理档设置；要单独指定，直接在下拉里选。</p>
       </template>
 
       <p class="sa-readonly-note">普通成员打开这一页只读：能看清单与说明，不能新建、编辑工具或改提示词。</p>
@@ -865,6 +878,22 @@ async function submitForm() {
   color: inherit;
   font-weight: inherit;
 }
+.sa-col-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px 88px 32px 40px;
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
+  padding: 0 2px;
+  color: var(--app-muted);
+  font-size: var(--dcs-font-xs);
+  font-weight: 600;
+  line-height: 1.5;
+
+  span:nth-child(4) {
+    text-align: center;
+  }
+}
 .sa-list {
   display: flex;
   flex-direction: column;
@@ -874,10 +903,10 @@ async function submitForm() {
   border-top: 1px solid var(--app-rule);
 }
 .sa-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px 88px 32px 40px;
   align-items: center;
-  gap: 8px;
+  column-gap: 8px;
   min-width: 0;
   padding: 10px 2px;
   border-bottom: 1px solid var(--app-rule);
@@ -966,14 +995,11 @@ async function submitForm() {
   min-width: 0;
 }
 .sa-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  flex: none;
-  margin-left: auto;
+  display: contents;
   min-width: 0;
+}
+.sa-controls .sa-select {
+  width: 100%;
 }
 .sa-select {
   max-width: 100%;
@@ -1057,9 +1083,16 @@ async function submitForm() {
 }
 .sa-row-error,
 .sa-form-error {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
   margin: 0;
   color: var(--el-color-danger);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sa-inherit-note {
+  margin: 0;
+  color: var(--app-muted);
   font-size: var(--dcs-font-xs);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -1435,6 +1468,9 @@ async function submitForm() {
   }
   .sa-group {
     gap: 6px;
+  }
+  .sa-col-head {
+    display: none;
   }
   .sa-group-title {
     margin: 4px 0 0;

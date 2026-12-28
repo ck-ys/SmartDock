@@ -179,3 +179,15 @@ describe('原来仍有效的钥匙卡守卫（ProviderKeysCard 留给工作台�
     expect(loadFn).toContain('if (seq === loadSeq) loading.value = false;');
   });
 });
+
+describe('Q4 钥匙行去重（工作台模型设置共用钥匙卡）', () => {
+  it('钥匙行去掉重复的「主钥匙」徽标 pkc-pill blue，保留开关提示与状态文字', () => {
+    expect(card).not.toContain('pkc-pill blue');
+    expect(card).not.toContain('主钥匙');
+    expect(card).not.toContain('&.blue');
+    expect(card).toContain('toggleTip(row)');
+    expect(card).toContain('statusText(row)');
+    expect(card).toContain('已停用');
+    expect(card).toContain('isLastEnabled(row)');
+  });
+});

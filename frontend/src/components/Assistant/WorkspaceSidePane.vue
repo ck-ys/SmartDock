@@ -36,6 +36,26 @@
         </button>
       </div>
       <span class="sp-grow" />
+      <span
+        v-if="sandbox"
+        class="sp-sandbox"
+        :class="'is-' + sandbox.tone"
+        :data-sandbox-badge="sandbox.tone"
+        :title="sandbox.title"
+        role="status"
+      >
+        <span class="sp-sandbox-dot" aria-hidden="true"></span>
+        <span class="sp-sandbox-text">{{ sandbox.text }}</span>
+      </span>
+      <button
+        v-if="sandbox?.showSettings"
+        type="button"
+        class="sp-sandbox-go"
+        title="去设置里开启沙箱环境"
+        @click="emit('sandbox-settings')"
+      >
+        去设置
+      </button>
       <button type="button" class="sp-close" title="收起右侧面板" aria-label="收起右侧面板" @click="emit('close')">收起</button>
     </div>
 
@@ -111,6 +131,7 @@ import {
   type PlanStatus
 } from './planDirectory';
 import { filePanel } from './filePanel';
+import type { SandboxBadgeModel } from './filePanel';
 import { collectReviewRounds, reviewFileCount, type ReviewTurnLike } from './reviewGroups';
 
 const props = withDefaults(
@@ -120,14 +141,18 @@ const props = withDefaults(
     showDirectory?: boolean;
     /** Q10-11：会话计划目录（最新在前）；为空时不显示「计划」页签 */
     plans?: PlanDirectoryItem[];
+    /** 2026-12-28 拍板 Q1 案 1：页签栏紧凑沙箱状态标签；加载中 / 未知为 null（不渲染） */
+    sandbox?: SandboxBadgeModel | null;
   }>(),
-  { showDirectory: undefined }
+  { showDirectory: undefined, sandbox: null }
 );
 
 const emit = defineEmits<{
   close: [];
   retry: [];
   'load-more': [];
+  /** 2026-12-28 拍板 Q1 案 1：沙箱不可用时点「去设置」 */
+  'sandbox-settings': [];
 }>();
 
 const mq =
@@ -454,6 +479,49 @@ watch(
 }
 .sp-grow {
   flex: 1 1 auto;
+}
+.sp-sandbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 0 4px;
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-xs);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.sp-sandbox.is-ok .sp-sandbox-dot {
+  background: var(--dcs-color-success);
+}
+.sp-sandbox.is-off .sp-sandbox-dot {
+  background: var(--dcs-color-warning);
+}
+.sp-sandbox-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dcs-text-placeholder);
+}
+.sp-sandbox-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sp-sandbox-go {
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font: inherit;
+  font-size: var(--dcs-font-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sp-sandbox-go:hover {
+  text-decoration: underline;
 }
 .sp-close {
   flex: none;
