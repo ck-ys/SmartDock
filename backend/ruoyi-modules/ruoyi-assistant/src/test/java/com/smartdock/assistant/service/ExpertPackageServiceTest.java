@@ -9,7 +9,10 @@ import com.smartdock.assistant.domain.vo.ExpertPackageDetailVo;
 import com.smartdock.assistant.domain.vo.ExpertPackageGeneralSkillVo;
 import com.smartdock.assistant.domain.vo.ExpertPackageInstalledVo;
 import com.smartdock.assistant.domain.vo.ExpertPackageListVo;
+import com.smartdock.assistant.domain.vo.ExpertPackageQualityVo;
 import com.smartdock.assistant.domain.vo.ExpertPackageRecommendedVo;
+import com.smartdock.assistant.domain.vo.ExpertPackageSelfCheckVo;
+import com.smartdock.assistant.domain.vo.ExpertPackageUpdateRecordVo;
 import com.smartdock.assistant.mapper.AssistantExpertPackageMapper;
 import com.smartdock.assistant.mapper.AssistantExpertPackageVersionMapper;
 import com.smartdock.assistant.mapper.AssistantSkillMapper;
@@ -284,6 +287,17 @@ class ExpertPackageServiceTest {
         assertThat(detail.experts().get(0).published()).isTrue();
 
         assertThat(detail.findings()).isEmpty();
+        assertThat(detail.installed()).isTrue();
+        assertThat(detail.certification()).isEqualTo("self");
+        assertThat(detail.sourceRepo()).isNull();
+        assertThat(detail.sourceCommit()).isNull();
+        assertThat(detail.sourcePath()).isNull();
+        assertThat(detail.qualityCheckedAt()).isNull();
+        assertThat(detail.quality()).isNull();
+        assertThat(detail.cautious()).isFalse();
+        assertThat(detail.disclaimer()).isEmpty();
+        assertThat(detail.prohibited()).isEmpty();
+        assertThat(detail.kbBindingRequired()).isFalse();
 
         // 未安装 404
         when(packageMapper.selectByTenantAndPackage(T1, "missing")).thenReturn(null);
@@ -380,6 +394,227 @@ class ExpertPackageServiceTest {
     void 列表_租户参数无效拒绝() {
         assertThatThrownBy(() -> service.list(" "))
             .isInstanceOf(ServiceException.class).hasMessageContaining("租户");
+    }
+
+    @Test
+    void 详情_未安装推荐包返回200预览_元数据来自目录_技能专家来自扫描投影() {
+        ExpertPackageContentService.RecommendedMeta meta = new ExpertPackageContentService.RecommendedMeta(
+            "preview-pack", "预览包", "预览描述", "2.0.0", "MIT", 1, 2, false,
+            "official", "example/preview", "b".repeat(40), "skills/",
+            "", List.of(), false, "2026-12-28", sampleQuality());
+        when(contentService.recommendedMeta("preview-pack")).thenReturn(meta);
+        Map<String, byte[]> files = ExpertPackageTestSupport.validPackageFiles("preview-pack", "1.0.0");
+        ExpertPackageScanner.Outcome outcome = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(files));
+        when(contentService.scanBuiltinPack("preview-pack")).thenReturn(outcome);
+        when(packageMapper.selectByTenantAndPackage(T1, "preview-pack")).thenReturn(null);
+
+        ExpertPackageDetailVo detail = service.detail(T1, "preview-pack");
+
+        assertThat(detail.installed()).isFalse();
+        assertThat(detail.sourceKind()).isEqualTo("builtin");
+        assertThat(detail.sourceUrl()).isNull();
+        assertThat(detail.sourceRef()).isNull();
+        assertThat(detail.currentVersion()).isEqualTo("2.0.0");
+        assertThat(detail.latestBuiltinVersion()).isEqualTo("2.0.0");
+        assertThat(detail.hasUpdate()).isFalse();
+        assertThat(detail.versions()).isEmpty();
+        assertThat(detail.contentHash()).isEqualTo(outcome.contentHash());
+        assertThat(detail.expertCount()).isEqualTo(1);
+        assertThat(detail.skillCount()).isEqualTo(2);
+        assertThat(detail.skills()).hasSize(2);
+        assertThat(detail.skills()).allMatch(s -> !s.locallyModified() && !s.disabled());
+        assertThat(detail.experts()).hasSize(1);
+        assertThat(detail.experts().get(0).publishStatus()).isEqualTo("preview");
+        assertThat(detail.experts().get(0).published()).isFalse();
+        assertThat(detail.findings()).hasSameSizeAs(outcome.findings());
+        assertThat(detail.certification()).isEqualTo("official");
+        assertThat(detail.sourceRepo()).isEqualTo("example/preview");
+        assertThat(detail.sourceCommit()).isEqualTo("b".repeat(40));
+        assertThat(detail.sourcePath()).isEqualTo("skills/");
+        assertThat(detail.qualityCheckedAt()).isEqualTo("2026-12-28");
+        assertThat(detail.quality()).isEqualTo(sampleQuality());
+        assertThat(detail.cautious()).isFalse();
+        assertThat(detail.disclaimer()).isEmpty();
+        assertThat(detail.prohibited()).isEmpty();
+        assertThat(detail.kbBindingRequired()).isFalse();
+    }
+
+    @Test
+    void 详情_未安装推荐包但资源缺失_仍200且回落目录计数() {
+        ExpertPackageContentService.RecommendedMeta meta = new ExpertPackageContentService.RecommendedMeta(
+            "fallback-pack", "回落包", "回落描述", "1.0.0", "Apache-2.0", 3, 8, true,
+            "official", "example/fallback", "c".repeat(40), "skills/",
+            "仅供演示，不构成专业意见", List.of("不承诺结果", "不替代持证人员"), true,
+            "2026-12-28", null);
+        when(contentService.recommendedMeta("fallback-pack")).thenReturn(meta);
+        when(contentService.scanBuiltinPack("fallback-pack")).thenReturn(null);
+        when(packageMapper.selectByTenantAndPackage(T1, "fallback-pack")).thenReturn(null);
+
+        ExpertPackageDetailVo detail = service.detail(T1, "fallback-pack");
+
+        assertThat(detail.installed()).isFalse();
+        assertThat(detail.name()).isEqualTo("回落包");
+        assertThat(detail.description()).isEqualTo("回落描述");
+        assertThat(detail.expertCount()).isEqualTo(3);
+        assertThat(detail.skillCount()).isEqualTo(8);
+        assertThat(detail.license()).isEqualTo("Apache-2.0");
+        assertThat(detail.skills()).isEmpty();
+        assertThat(detail.experts()).isEmpty();
+        assertThat(detail.findings()).isEmpty();
+        assertThat(detail.cautious()).isTrue();
+        assertThat(detail.disclaimer()).isEqualTo("仅供演示，不构成专业意见");
+        assertThat(detail.prohibited()).containsExactly("不承诺结果", "不替代持证人员");
+        assertThat(detail.kbBindingRequired()).isTrue();
+    }
+
+    @Test
+    void 详情_未安装且非推荐包仍404() {
+        when(packageMapper.selectByTenantAndPackage(T1, "not-recommended")).thenReturn(null);
+        when(contentService.recommendedMeta("not-recommended")).thenReturn(null);
+        assertThatThrownBy(() -> service.detail(T1, "not-recommended"))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> {
+                assertThat(((ServiceException) e).getCode()).isEqualTo(404);
+                assertThat(e.getMessage()).contains("未安装");
+            });
+    }
+
+    @Test
+    void 列表_推荐与已装包带certification与质量元数据_zip已装回落self() {
+        ExpertPackageQualityVo quality = sampleQuality();
+        ExpertPackageContentService.RecommendedMeta meta = new ExpertPackageContentService.RecommendedMeta(
+            "meta-pack", "元数据包", "目录描述", "1.0.0", "MIT", 1, 2, false,
+            "official", "example/meta", "d".repeat(40), "skills/",
+            "", List.of(), false, "2026-12-28", quality);
+        when(contentService.recommendedCatalog()).thenReturn(List.of(meta));
+        Map<String, byte[]> files = ExpertPackageTestSupport.validPackageFiles("meta-pack", "1.0.0");
+        ExpertPackageScanner.Outcome outcome = ExpertPackageScanner.scan(ExpertPackageTestSupport.zip(files));
+        when(contentService.scanBuiltinPack("meta-pack")).thenReturn(outcome);
+        when(contentService.recommendedMeta("meta-pack")).thenReturn(meta);
+
+        AssistantExpertPackage builtinRow = packageRow("meta-pack", "1.0.0", outcome.contentHash());
+        builtinRow.setCertification(null);
+        builtinRow.setManifestJson(outcome.manifestJson());
+        AssistantExpertPackage zipRow = packageRow("zip-only", "1.0.0", "zip-hash");
+        zipRow.setSourceKind("zip");
+        zipRow.setCertification(null);
+        zipRow.setManifestJson("{\"name\":\"zip-only\",\"version\":\"1.0.0\",\"license\":\"MIT\"}");
+        when(packageMapper.selectByTenant(T1)).thenReturn(List.of(builtinRow, zipRow));
+        when(versionMapper.selectByHash(T1, "meta-pack", outcome.contentHash())).thenReturn(snapshotOf(
+            "meta-pack", "1.0.0", outcome.contentHash(), outcome.manifestJson(), outcome.filesJson()));
+        when(versionMapper.selectByHash(T1, "zip-only", "zip-hash")).thenReturn(snapshotOf(
+            "zip-only", "1.0.0", "zip-hash",
+            "{\"name\":\"zip-only\",\"version\":\"1.0.0\",\"license\":\"MIT\"}",
+            "{\"files\":[],\"localOverrides\":[]}"));
+        when(skillMapper.selectLocalByTenant(T1)).thenReturn(List.of());
+        when(contentService.generalSkills()).thenReturn(BuiltinSkillCatalog.generalSkills());
+
+        ExpertPackageListVo list = service.list(T1);
+
+        ExpertPackageRecommendedVo rec = list.recommendedPackages().get(0);
+        assertThat(rec.certification()).isEqualTo("official");
+        assertThat(rec.sourceRepo()).isEqualTo("example/meta");
+        assertThat(rec.sourceCommit()).isEqualTo("d".repeat(40));
+        assertThat(rec.sourcePath()).isEqualTo("skills/");
+        assertThat(rec.qualityCheckedAt()).isEqualTo("2026-12-28");
+        assertThat(rec.quality()).isEqualTo(quality);
+        assertThat(rec.disclaimer()).isEmpty();
+        assertThat(rec.prohibited()).isEmpty();
+        assertThat(rec.kbBindingRequired()).isFalse();
+        assertThat(rec.hasUpdate()).isFalse();
+
+        ExpertPackageInstalledVo metaInstalled = list.installedPackages().stream()
+            .filter(p -> p.packageId().equals("meta-pack")).findFirst().orElseThrow();
+        assertThat(metaInstalled.certification()).isEqualTo("official");
+        ExpertPackageInstalledVo zipInstalled = list.installedPackages().stream()
+            .filter(p -> p.packageId().equals("zip-only")).findFirst().orElseThrow();
+        assertThat(zipInstalled.certification()).isEqualTo("self");
+    }
+
+    @Test
+    void 已安装详情_内置包带目录来源质量与审慎声明_zip为self且quality为空() {
+        ExpertPackageContentService.RecommendedMeta meta = new ExpertPackageContentService.RecommendedMeta(
+            "meta-pack", "元数据包", "目录描述", "1.0.0", "MIT", 1, 2, true,
+            "official", "example/meta", "e".repeat(40), "skills/",
+            "仅供参考，不构成专业意见", List.of("不承诺结果", "不替代持证人员"), true,
+            "2026-12-28", sampleQuality());
+        when(contentService.recommendedMeta("meta-pack")).thenReturn(meta);
+        Map<String, byte[]> files = ExpertPackageTestSupport.validPackageFiles("meta-pack", "1.0.0");
+        ExpertPackageScanner.Outcome outcome = ExpertPackageScanner.scan(ExpertPackageTestSupport.zip(files));
+        when(contentService.scanBuiltinPack("meta-pack")).thenReturn(outcome);
+        AssistantExpertPackage pkg = packageRow("meta-pack", "1.0.0", outcome.contentHash());
+        pkg.setCertification(null);
+        pkg.setManifestJson(outcome.manifestJson());
+        when(packageMapper.selectByTenantAndPackage(T1, "meta-pack")).thenReturn(pkg);
+        when(versionMapper.selectByPackage(T1, "meta-pack")).thenReturn(List.of(snapshotOf(
+            "meta-pack", "1.0.0", outcome.contentHash(), outcome.manifestJson(), outcome.filesJson())));
+        when(skillMapper.selectLocalByTenant(T1)).thenReturn(List.of());
+        when(defMapper.selectPackageExperts(T1, "meta-pack")).thenReturn(List.of());
+
+        ExpertPackageDetailVo detail = service.detail(T1, "meta-pack");
+
+        assertThat(detail.installed()).isTrue();
+        assertThat(detail.certification()).isEqualTo("official");
+        assertThat(detail.sourceRepo()).isEqualTo("example/meta");
+        assertThat(detail.sourceCommit()).isEqualTo("e".repeat(40));
+        assertThat(detail.sourcePath()).isEqualTo("skills/");
+        assertThat(detail.qualityCheckedAt()).isEqualTo("2026-12-28");
+        assertThat(detail.quality()).isEqualTo(sampleQuality());
+        assertThat(detail.cautious()).isTrue();
+        assertThat(detail.disclaimer()).isEqualTo("仅供参考，不构成专业意见");
+        assertThat(detail.prohibited()).containsExactly("不承诺结果", "不替代持证人员");
+        assertThat(detail.kbBindingRequired()).isTrue();
+    }
+
+    @Test
+    void 列表_已装同名ZIP的推荐卡按实际来源显示self() {
+        ExpertPackageContentService.RecommendedMeta meta = new ExpertPackageContentService.RecommendedMeta(
+            "meta-pack", "元数据包", "目录描述", "1.0.0", "MIT", 1, 2, false,
+            "official", "example/meta", "f".repeat(40), "skills/",
+            "", List.of(), false, "2026-12-28", null);
+        when(contentService.recommendedCatalog()).thenReturn(List.of(meta));
+        Map<String, byte[]> files = ExpertPackageTestSupport.validPackageFiles("meta-pack", "1.0.0");
+        ExpertPackageScanner.Outcome outcome = ExpertPackageScanner.scan(ExpertPackageTestSupport.zip(files));
+        when(contentService.scanBuiltinPack("meta-pack")).thenReturn(outcome);
+        AssistantExpertPackage zipRow = packageRow("meta-pack", "1.0.0", outcome.contentHash());
+        zipRow.setSourceKind("zip");
+        zipRow.setCertification("self");
+        zipRow.setManifestJson(outcome.manifestJson());
+        when(packageMapper.selectByTenant(T1)).thenReturn(List.of(zipRow));
+        when(versionMapper.selectByHash(T1, "meta-pack", outcome.contentHash())).thenReturn(snapshotOf(
+            "meta-pack", "1.0.0", outcome.contentHash(), outcome.manifestJson(), outcome.filesJson()));
+        when(skillMapper.selectLocalByTenant(T1)).thenReturn(List.of());
+        when(contentService.generalSkills()).thenReturn(BuiltinSkillCatalog.generalSkills());
+
+        ExpertPackageListVo list = service.list(T1);
+
+        ExpertPackageRecommendedVo rec = list.recommendedPackages().get(0);
+        assertThat(rec.installed()).isTrue();
+        assertThat(rec.certification()).as("同名 ZIP 安装行不能被推荐卡包装成官方精选").isEqualTo("self");
+    }
+
+    private static ExpertPackageQualityVo sampleQuality() {
+        return new ExpertPackageQualityVo(10, 10, "发布前要点覆盖核对", "2026-12-28",
+            List.of(new com.smartdock.assistant.domain.vo.ExpertPackageAcceptanceQuestionVo(
+                "Q1", "样例验收题", List.of("要点甲", "要点乙"), true)),
+            7, 7, "2026-12-28",
+            List.of(new ExpertPackageSelfCheckVo("structure", "包结构符合标准", true, true, "ok")),
+            List.of(new ExpertPackageUpdateRecordVo("1.0.0", "2026-12-20", "10/10", "7/7",
+                List.of("初始版本"))));
+    }
+
+    private static AssistantExpertPackageVersion snapshotOf(String packageId, String version,
+                                                            String hash, String manifestJson,
+                                                            String filesJson) {
+        AssistantExpertPackageVersion snap = new AssistantExpertPackageVersion();
+        snap.setTenantId(T1);
+        snap.setPackageId(packageId);
+        snap.setVersion(version);
+        snap.setContentHash(hash);
+        snap.setManifestJson(manifestJson);
+        snap.setFilesJson(filesJson);
+        return snap;
     }
 
     private static AssistantExpertPackage packageRow(String packageId, String version, String hash) {

@@ -1,0 +1,188 @@
+{
+  "packageId": "thinking-decision",
+  "version": "1.0.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "我思路卡住了，不知道该用哪个思维模型：教练怎么帮选、什么时候宁可不用？",
+        "points": [
+          "澄清问题类型",
+          "只推荐 1-2 个最合适的模型",
+          "Short-circuit",
+          "Domain cheat-map"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "某个问题反复出现、单点修复总反弹：怎么用系统结构找干预点？",
+        "points": [
+          "找反馈回路",
+          "找杠杆点",
+          "Bound the system",
+          "Rank interventions by leverage"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "面对一个代价高、难撤回的决定：怎么做审查并判断可逆性？",
+        "points": [
+          "复述决策",
+          "可逆性设计",
+          "Score reversibility",
+          "Type 1.5"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "项目要开工了，怕出问题：事前验尸怎么做才不会流于形式？",
+        "points": [
+          "Prospective hindsight",
+          "Set the failure frame in past tense",
+          "Failure-first reverse analysis",
+          "A pre-mortem with no plan change is incomplete"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "别靠类比和行业惯例，从基本事实重新推导方案：第一步到第四步是什么？",
+        "points": [
+          "Identify the Problem's Essence",
+          "Challenge All Assumptions",
+          "Establish Ground Truths",
+          "Reason Upward"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "评估一个改动会不会带来没想到的后续反应：二阶思维怎么展开？",
+        "points": [
+          "Expand affected parties",
+          "Scale test",
+          "Prune and decide",
+          "first_order"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "需求说得含糊，先别急着动手：怎么用少量关键问题把问题问清？",
+        "points": [
+          "Name the gap",
+          "Ask the load-bearing question first",
+          "Resolve or branch",
+          "Stop at decision-ready clarity"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "准备否掉一个方案前，怎么先把对方最强版本说清再判断？",
+        "points": [
+          "Construct the strongest faithful case",
+          "State agreement / overturn conditions",
+          "Engage that strong version, then decide",
+          "overturn_if"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "对我们有权测试的系统做红队安全审查：从授权确认到给出修复怎么走？",
+        "points": [
+          "Confirm authorization and objective",
+          "Build the threat model",
+          "Trace exploit paths",
+          "Apply the anti-fabrication gate"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "时间和预算有限，多个机会只能选一个：怎么算机会成本和价值差？",
+        "points": [
+          "every commitment displaces its best alternative",
+          "best_forgone_value",
+          "value_delta",
+          "Future tradeoff / permanent forgone options"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json（version 1.0.0、license Apache-2.0）、LICENSE、NOTICE 与 agents/3 个专家、skills/10 个技能目录齐全"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "NOTICE 列明技能来源 awesome-skills/first-principles-skill @ 5623c2fa7c5a6ab47eee0d308431437f52c6ff1e 与 tjboudreaux/cc-thinking-skills @ 7b8fece345dfaa11773be7152ccd194589cb5437（均 MIT），3 位原创专家 Apache-2.0"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 3 个专家（decision-reviewer、systems-thinking-advisor、thinking-coach）frontmatter 含 name/displayName/description"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 10 个技能 SKILL.md frontmatter 含 name/description/version 1.0.0/displayName/minRole/license"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": false,
+        "detail": "非审慎包不强制绑定知识库"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-20",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,196 @@
+{
+  "packageId": "product-requirements",
+  "version": "1.1.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "需求只有一句模糊描述时，怎么在动手前问清范围与验收标准？",
+        "points": [
+          "复述理解",
+          "问清五件事",
+          "验收标准",
+          "待确认假设与问题"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "多个产品方向都想做，如何排出优先级与阶段路线图？",
+        "points": [
+          "明确当前阶段",
+          "机会评估",
+          "优先级取舍",
+          "路线图"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "方案定稿前如何做反方审查，找出最可能垮的假设与放弃标准？",
+        "points": [
+          "复述最强版本",
+          "事前验尸",
+          "可逆性判断",
+          "放弃标准"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "怎么选北极星指标，并拆成团队能直接影响的输入指标与护栏？",
+        "points": [
+          "北极星指标",
+          "核心动作",
+          "输入指标",
+          "质量护栏"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "定价该按什么收费、如何验证支付意愿并设计套餐分层？",
+        "points": [
+          "价值指标",
+          "支付意愿",
+          "套餐分层",
+          "6–12 个月"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "产品愿景怎么写才有画面感，并能指导日常取舍？",
+        "points": [
+          "情感隐喻",
+          "10 星体验",
+          "取舍准则",
+          "不做清单"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "一次重要发布前怎么做内部对齐、预热与发布后复盘？",
+        "points": [
+          "GACCS 简报",
+          "非目标",
+          "预热期",
+          "复盘"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "怎么判断产品是否达到 PMF，需求文档又该写清哪些内容？",
+        "points": [
+          "衡量产品市场匹配（PMF）",
+          "可验收的产品需求文档（PRD）",
+          "范围与不做"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "增长与发布策略师如何把增长目标、定价、愿景与发布串成一条策略？",
+        "points": [
+          "指标树",
+          "定价与打包",
+          "愿景与叙事",
+          "发布编排"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "既有产品技能如何配合覆盖实验、上线复盘与内部沟通？",
+        "points": [
+          "设计可验证的产品实验",
+          "结构化复盘与审查",
+          "清晰、可行动的内部沟通材料"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json（version 1.1.0、license Apache-2.0）、LICENSE、NOTICE 与 agents/4 个专家、skills/16 个技能目录齐全"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "NOTICE 列明 4 位原创专家（Apache-2.0）与 16 个技能均来自 RefoundAI/lenny-skills @ 13598cc54e09399bc1bc1398b0fca284110efb2f（MIT），并附 MIT 许可证原文"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 4 个专家（requirements-clarifier、product-strategist、decision-red-team、growth-launch-strategist）frontmatter 含 name/displayName/description"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 16 个技能 SKILL.md frontmatter 含 name/description/version/displayName/minRole/license；新增 4 个技能版本 1.1.0，既有 12 个为 1.0.0"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": false,
+        "detail": "非审慎包不强制绑定知识库"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.1.0",
+      "date": "2026-12-28",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "新增 1 位原创专家（growth-launch-strategist 增长与发布策略师）与 4 个技能（north-star-metrics、pricing-strategy、product-vision、launch-planning）",
+        "既有 3 位专家与 12 个技能未改"
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-12-20",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本"
+      ]
+    }
+  ]
+}

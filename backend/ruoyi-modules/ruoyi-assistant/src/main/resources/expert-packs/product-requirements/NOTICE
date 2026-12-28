@@ -1,14 +1,14 @@
 # NOTICE — 产品与需求专家包（product-requirements）
 
-- 包版本：1.0.0
-- 来源快照日期：2026-12-23
+- 包版本：1.1.0
+- 来源快照日期：2026-12-28
 - 包整体许可：Apache-2.0
 - 生成方式：内置推荐专家包（随应用提供，管理员确认安装后进入租户）
 
 ## 内容来源
 
 ### 专家定义
-3 位专家为本项目原创中文提示词（Apache-2.0），按「职责 + 方法框架 + 输出格式 + 边界与不做」设计，未从上游逐字复制。
+4 位专家为本项目原创中文提示词（Apache-2.0），按「职责 + 方法框架 + 输出格式 + 边界与不做」设计，未从上游逐字复制；v1.1.0 新增 1 位（`growth-launch-strategist` 增长与发布策略师），既有 3 位专家未改。
 
 ### 技能清单
 | 技能 | 来源 | 上游路径 | 许可 | 处理方式 |
@@ -25,10 +25,14 @@
 | `written-communication` | `RefoundAI/lenny-skills` | `skills/written-communication/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
 | `product-reviews` | `RefoundAI/lenny-skills` | `skills/product-reviews/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
 | `stakeholder-alignment` | `RefoundAI/lenny-skills` | `skills/stakeholder-alignment/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `north-star-metrics` | `RefoundAI/lenny-skills` | `skills/north-star-metrics/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写；未收录上游 references/evals） |
+| `pricing-strategy` | `RefoundAI/lenny-skills` | `skills/pricing-strategy/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写；未收录上游 references/evals） |
+| `product-vision` | `RefoundAI/lenny-skills` | `skills/product-vision/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写；未收录上游 references/evals） |
+| `launch-planning` | `RefoundAI/lenny-skills` | `skills/launch-planning/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写；未收录上游 references/evals） |
 
 ## 修改说明
 
-技能 frontmatter 重写为 SmartDock 格式；上游 evals/、scripts/ 未收录；references 仅复制 .md（去除上游参考文本中的零宽连接符）。原创专家不含上游文本。
+技能 frontmatter 重写为 SmartDock 格式；上游 evals/、scripts/ 未收录；references 仅复制 .md（去除上游参考文本中的零宽连接符）。原创专家不含上游文本。v1.1.0 新增 1 位原创专家（`growth-launch-strategist`）与 4 个技能（`north-star-metrics`、`pricing-strategy`、`product-vision`、`launch-planning`），新技能正文中文化改写并裁剪、未收录上游 references；既有 3 位专家与 12 个技能文件未改。
 
 ## 许可证说明
 

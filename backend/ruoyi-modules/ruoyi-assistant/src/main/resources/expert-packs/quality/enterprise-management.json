@@ -1,0 +1,187 @@
+{
+  "packageId": "enterprise-management",
+  "version": "1.0.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "企业管理专家包包含哪些专家，各自负责什么领域？",
+        "points": [
+          "战略与经营顾问",
+          "组织与流程顾问",
+          "董事会与汇报顾问"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "如何制定中长期战略规划并拆成 OKR 与路线图？",
+        "points": [
+          "使命",
+          "愿景",
+          "波特五力",
+          "OKR"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "董事会会议前如何准备议程、材料、执行摘要与问答预案？",
+        "points": [
+          "执行摘要",
+          "问答预案",
+          "治理检查清单",
+          "会后跟踪表"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "如何设计公司级 KPI 看板、记分卡与决策规则？",
+        "points": [
+          "经营记分卡",
+          "决策规则",
+          "领先指标",
+          "指标变更控制"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "竞争格局分析如何保证数据可比并评估护城河？",
+        "points": [
+          "行业关键指标",
+          "来源优先级",
+          "护城河评估",
+          "情景表"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "组织或系统变革如何评估影响、沟通、试点与处理阻力？",
+        "points": [
+          "影响评估",
+          "沟通计划",
+          "试点",
+          "阻力"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "如何做风险评估并输出分级风险登记表与缓解计划？",
+        "points": [
+          "风险登记表",
+          "剩余风险",
+          "缓解措施",
+          "触发信号"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "商业论证如何计算财务指标并对比备选方案？",
+        "points": [
+          "商业论证",
+          "净现值",
+          "回收期",
+          "备选方案"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "标准操作流程如何写清责任矩阵、审批链与例外处理？",
+        "points": [
+          "RACI",
+          "审批链",
+          "例外处理",
+          "版本"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "本包八个技能覆盖哪些管理主题？",
+        "points": [
+          "战略规划",
+          "变革管理",
+          "风险评估",
+          "标准操作流程"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json（name enterprise-management、version 1.0.0、license Apache-2.0）、LICENSE、NOTICE 与 agents/3 个专家、skills/8 个技能目录齐全"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "NOTICE 列明 3 位原创专家（Apache-2.0）与 8 个技能来源：w95/awesome-claude-corporate-skills @ fa794a30d7eb47037aac4b1e40e24c75bb8617af（MIT），MIT 许可证原文齐备"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 3 个专家（strategy-operations-advisor、organization-process-advisor、board-reporting-advisor）frontmatter 含 name/displayName/description"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 8 个技能 SKILL.md frontmatter 含 name/description/version/displayName/minRole/license，version 均为 1.0.0，license 均为 MIT"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": false,
+        "detail": "非审慎包不强制绑定知识库"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-28",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本：3 位原创专家（战略与经营顾问、组织与流程顾问、董事会与汇报顾问）+ 8 个企业管理与运营技能"
+      ]
+    }
+  ]
+}

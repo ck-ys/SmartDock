@@ -106,6 +106,9 @@ public class AssistantSubagentDef implements Serializable {
     /** 专家包（二期之三）：来源包版本 */
     private String packageVersion;
 
+    /** 审慎边界强制：1=新装/升级审慎包专家（发布/会话绑定强制绑定知识库且 BLOCK）；0=存量/非审慎不强制 */
+    private String kbEnforced;
+
     /** 专家版本号（发布递增） */
     private Integer version;
 

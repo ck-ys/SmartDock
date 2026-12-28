@@ -50,11 +50,12 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
     @Insert("INSERT INTO assistant_subagent_def"
         + " (id, tenant_id, slug, name, color, model_config_id, think_tier, description, tools_mode,"
         + " allowed_tools, system_prompt, inject_conventions, enabled, builtin, sort, del_flag,"
-        + " create_by, update_by, create_time, update_time)"
+        + " kb_enforced, create_by, update_by, create_time, update_time)"
         + " VALUES (#{d.id}, #{d.tenantId}, #{d.slug}, #{d.name}, #{d.color},"
         + " #{d.modelConfigId,jdbcType=BIGINT}, #{d.thinkTier,jdbcType=VARCHAR}, #{d.description},"
         + " #{d.toolsMode}, #{d.allowedTools}::jsonb, #{d.systemPrompt}, #{d.injectConventions},"
-        + " #{d.enabled}, #{d.builtin}, #{d.sort}, '0', #{d.createBy,jdbcType=BIGINT},"
+        + " #{d.enabled}, #{d.builtin}, #{d.sort}, '0',"
+        + " COALESCE(#{d.kbEnforced,jdbcType=VARCHAR}, '0'), #{d.createBy,jdbcType=BIGINT},"
         + " #{d.updateBy,jdbcType=BIGINT}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
         + " ON CONFLICT DO NOTHING")
     int insertDef(@Param("d") AssistantSubagentDef def);
@@ -63,10 +64,11 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
     @Insert("INSERT INTO assistant_subagent_def"
         + " (id, tenant_id, slug, name, color, model_config_id, think_tier, description, tools_mode,"
         + " allowed_tools, system_prompt, inject_conventions, enabled, builtin, sort, del_flag,"
-        + " source_kind, create_by, update_by, create_time, update_time)"
+        + " kb_enforced, source_kind, create_by, update_by, create_time, update_time)"
         + " VALUES (#{d.id}, #{d.tenantId}, #{d.slug}, #{d.name}, #{d.color}, NULL, NULL,"
         + " #{d.description}, #{d.toolsMode}, #{d.allowedTools}::jsonb, #{d.systemPrompt},"
-        + " #{d.injectConventions}, #{d.enabled}, '1', #{d.sort}, '0', 'builtin', NULL, NULL,"
+        + " #{d.injectConventions}, #{d.enabled}, '1', #{d.sort}, '0',"
+        + " COALESCE(#{d.kbEnforced,jdbcType=VARCHAR}, '0'), 'builtin', NULL, NULL,"
         + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
         + " ON CONFLICT DO NOTHING")
     int insertBuiltinIfAbsent(@Param("d") AssistantSubagentDef def);
@@ -78,12 +80,13 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
     @Insert("INSERT INTO assistant_subagent_def"
         + " (id, tenant_id, slug, name, color, model_config_id, think_tier, description, tools_mode,"
         + " allowed_tools, system_prompt, inject_conventions, enabled, builtin, sort, del_flag,"
-        + " category, tags, quick_prompts, publish_status, owner_id, source_kind, version,"
+        + " kb_enforced, category, tags, quick_prompts, publish_status, owner_id, source_kind, version,"
         + " published_snapshot, snapshot_sha256, lock_version, published_at,"
         + " create_by, update_by, create_time, update_time)"
         + " VALUES (#{d.id}, #{d.tenantId}, #{d.slug}, #{d.name}, #{d.color}, NULL, NULL,"
         + " #{d.description}, #{d.toolsMode}, #{d.allowedTools}::jsonb, #{d.systemPrompt},"
         + " #{d.injectConventions}, #{d.enabled}, #{d.builtin}, #{d.sort}, '0',"
+        + " COALESCE(#{d.kbEnforced,jdbcType=VARCHAR}, '0'),"
         + " #{d.category}, #{d.tags}::jsonb, #{d.quickPrompts}::jsonb, #{d.publishStatus},"
         + " #{d.ownerId,jdbcType=BIGINT}, #{d.sourceKind}, #{d.version},"
         + " #{d.publishedSnapshot}::jsonb, #{d.snapshotSha256}, #{d.lockVersion}, #{d.publishedAt},"
@@ -99,7 +102,9 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
         + " think_tier = #{d.thinkTier,jdbcType=VARCHAR}, description = #{d.description},"
         + " tools_mode = #{d.toolsMode}, allowed_tools = #{d.allowedTools}::jsonb,"
         + " system_prompt = #{d.systemPrompt}, inject_conventions = #{d.injectConventions},"
-        + " enabled = #{d.enabled}, update_by = #{d.updateBy,jdbcType=BIGINT},"
+        + " enabled = #{d.enabled},"
+        + " kb_enforced = COALESCE(#{d.kbEnforced,jdbcType=VARCHAR}, kb_enforced),"
+        + " update_by = #{d.updateBy,jdbcType=BIGINT},"
         + " update_time = CURRENT_TIMESTAMP"
         + " WHERE tenant_id = #{d.tenantId} AND id = #{d.id} AND del_flag = '0'"
         + " AND publish_status IS NULL")
@@ -140,6 +145,7 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
     @Insert("INSERT INTO assistant_subagent_def"
         + " (id, tenant_id, slug, name, color, icon, kb_binding, model_config_id, think_tier, description, tools_mode,"
         + " allowed_tools, system_prompt, inject_conventions, enabled, builtin, sort, del_flag,"
+        + " kb_enforced,"
         + " category, tags, quick_prompts, publish_status, owner_id, source_kind, version,"
         + " published_snapshot, snapshot_sha256, lock_version, published_at,"
         + " create_by, update_by, create_time, update_time)"
@@ -148,6 +154,7 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
         + " #{d.modelConfigId,jdbcType=BIGINT}, #{d.thinkTier,jdbcType=VARCHAR}, #{d.description},"
         + " #{d.toolsMode}, #{d.allowedTools}::jsonb, #{d.systemPrompt}, #{d.injectConventions},"
         + " #{d.enabled}, #{d.builtin}, #{d.sort}, '0',"
+        + " COALESCE(#{d.kbEnforced,jdbcType=VARCHAR}, '0'),"
         + " #{d.category,jdbcType=VARCHAR}, #{d.tags}::jsonb, #{d.quickPrompts}::jsonb,"
         + " #{d.publishStatus}, #{d.ownerId,jdbcType=BIGINT}, #{d.sourceKind}, #{d.version},"
         + " NULL, NULL, #{d.lockVersion}, NULL,"
@@ -169,6 +176,7 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
         + " quick_prompts = #{d.quickPrompts}::jsonb, tools_mode = #{d.toolsMode},"
         + " allowed_tools = #{d.allowedTools}::jsonb, system_prompt = #{d.systemPrompt},"
         + " inject_conventions = #{d.injectConventions}, publish_status = #{d.publishStatus},"
+        + " kb_enforced = COALESCE(#{d.kbEnforced,jdbcType=VARCHAR}, kb_enforced),"
         + " lock_version = #{d.lockVersion},"
         + " update_by = #{d.updateBy,jdbcType=BIGINT}, update_time = CURRENT_TIMESTAMP"
         + " WHERE tenant_id = #{d.tenantId} AND id = #{d.id} AND del_flag = '0'"
@@ -268,12 +276,14 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
     @Insert("INSERT INTO assistant_subagent_def"
         + " (id, tenant_id, slug, name, color, model_config_id, think_tier, description, tools_mode,"
         + " allowed_tools, system_prompt, inject_conventions, enabled, builtin, sort, del_flag,"
+        + " kb_enforced,"
         + " category, tags, quick_prompts, publish_status, owner_id, source_kind, version,"
         + " published_snapshot, snapshot_sha256, lock_version, published_at,"
         + " create_by, update_by, create_time, update_time, package_id, package_version)"
         + " VALUES (#{d.id}, #{d.tenantId}, #{d.slug}, #{d.name}, #{d.color}, NULL, NULL,"
         + " #{d.description}, #{d.toolsMode}, '[]'::jsonb, #{d.systemPrompt}, '0', '1',"
-        + " '0', #{d.sort}, '0', NULL, '[]'::jsonb, '[]'::jsonb, #{d.publishStatus},"
+        + " '0', #{d.sort}, '0', COALESCE(#{d.kbEnforced,jdbcType=VARCHAR}, '0'),"
+        + " NULL, '[]'::jsonb, '[]'::jsonb, #{d.publishStatus},"
         + " #{d.ownerId,jdbcType=BIGINT}, #{d.sourceKind}, #{d.version}, NULL, NULL,"
         + " #{d.lockVersion}, NULL, #{d.createBy,jdbcType=BIGINT}, #{d.updateBy,jdbcType=BIGINT},"
         + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, #{d.packageId,jdbcType=VARCHAR},"
@@ -288,6 +298,7 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
         + " slug = #{d.slug}, name = #{d.name}, description = #{d.description},"
         + " system_prompt = #{d.systemPrompt}, publish_status = #{d.publishStatus},"
         + " source_kind = #{d.sourceKind}, package_version = #{d.packageVersion,jdbcType=VARCHAR},"
+        + " kb_enforced = COALESCE(#{d.kbEnforced,jdbcType=VARCHAR}, kb_enforced),"
         + " lock_version = #{d.lockVersion},"
         + " update_by = #{d.updateBy,jdbcType=BIGINT}, update_time = CURRENT_TIMESTAMP"
         + " WHERE tenant_id = #{d.tenantId} AND id = #{d.id} AND del_flag = '0'"
@@ -296,8 +307,9 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
     int updatePackageExpert(@Param("d") AssistantSubagentDef def,
                             @Param("expectedLockVersion") Integer expectedLockVersion);
 
-    /** 包内专家正文未变（已发布行保留线上快照不重审）：只刷新来源包版本 */
+    /** 包内专家正文未变（已发布行保留线上快照不重审）：刷新来源包版本与审慎强制标记 */
     @Update("UPDATE assistant_subagent_def SET package_version = #{packageVersion,jdbcType=VARCHAR},"
+        + " kb_enforced = COALESCE(#{kbEnforced,jdbcType=VARCHAR}, kb_enforced),"
         + " update_by = #{updateBy,jdbcType=BIGINT}, update_time = CURRENT_TIMESTAMP"
         + " WHERE tenant_id = #{tenantId} AND id = #{id} AND del_flag = '0'"
         + " AND package_id = #{packageId} AND publish_status IS NOT NULL")
@@ -305,6 +317,7 @@ public interface AssistantSubagentDefMapper extends BaseMapper<AssistantSubagent
                                    @Param("packageId") String packageId,
                                    @Param("id") Long id,
                                    @Param("packageVersion") String packageVersion,
+                                   @Param("kbEnforced") String kbEnforced,
                                    @Param("updateBy") Long updateBy);
 
     /** 包内专家从新版本移除：只逻辑删草稿 / 已驳回行，已发布 / 待审行保留 */

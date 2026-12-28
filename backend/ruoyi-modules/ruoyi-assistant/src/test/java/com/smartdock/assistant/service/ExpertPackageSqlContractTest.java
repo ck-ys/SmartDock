@@ -395,9 +395,18 @@ class ExpertPackageSqlContractTest {
         String baseline = read(BASELINE);
         String migration = read(MIGRATION);
         for (String table : NEW_TABLES) {
+            String baselineBlock = flat(tableBlock(baseline, table));
+            if ("assistant_expert_package".equals(table)) {
+                // 20261228_expert_kb_formal.sql 给该表增列与 CHECK；基线含新列，旧迁移块保持历史原样
+                String certColumn = "certification character varying(16) DEFAULT 'self'::character varying NOT NULL";
+                String certCheck = "CONSTRAINT ck_asst_expert_package_certification CHECK (certification IN ('official', 'verified', 'self'))";
+                assertThat(baselineBlock).as("基线缺 20261228 增列 certification").contains(certColumn);
+                assertThat(baselineBlock).as("基线缺 20261228 约束 ck_asst_expert_package_certification").contains(certCheck);
+                baselineBlock = baselineBlock.replace(", " + certColumn, "").replace(", " + certCheck, "");
+            }
             assertThat(flat(tableBlock(migration, table)))
                 .as(table + " 的迁移建表块与基线不一致")
-                .isEqualTo(flat(tableBlock(baseline, table)));
+                .isEqualTo(baselineBlock);
         }
         try (Stream<Path> stream = Files.list(repoRoot().resolve("backend/script/sql/migration"))) {
             long migrations = stream.filter(p -> p.getFileName().toString().endsWith(".sql")).count();

@@ -145,7 +145,8 @@ class AssistantExpertPackageControllerTest {
 
         ExpertPackageDetailVo detailVo = new ExpertPackageDetailVo("demo", "demo", "demo", null,
             "zip", null, null, "1.0.0", "h", "MIT", USER, null, null, false, List.of(),
-            1, 2, null, false, List.of(), List.of(), List.of(), List.of());
+            1, 2, null, false, List.of(), List.of(), List.of(), List.of(),
+            true, "self", null, null, null, null, null, false, "", List.of(), false);
         when(packageService.detail(TENANT, "demo")).thenReturn(detailVo);
         assertThat(controller.detail("demo").getData()).isSameAs(detailVo);
         assertThatThrownBy(() -> controller.detail(" "))
