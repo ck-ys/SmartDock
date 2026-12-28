@@ -13,8 +13,8 @@
       <button v-if="canEnterBackend" type="button" class="set-enter-backend" @click="goEnterpriseBackend">
         进入企业后台<IconSpan name="arrow-up-right" :size="14" />
       </button>
-      <!-- 2026-12-25 设计板 Q8（四套共用）：<640 两行顶栏——第一行返回 / 标题「设置」/ 两个 36px 图标钮（进入企业后台、展开侧栏），
-           第二行文字分节条独立横滑（不再被按钮盖住）；641+ 桌面保持原组件不动 -->
+      <!-- 2026-12-25 设计板 Q8（四套共用）：<640 两行顶栏——第一行返回 / 标题「设置」/ 进入企业后台图标钮 + 「更多 ▾」按钮，
+           第二行文字分节条独立横滑（右端渐隐提示还有内容）；641+ 桌面保持原组件不动 -->
       <div class="set-mobile-bar">
         <div class="set-mh-row">
           <button type="button" class="set-mh-back" aria-label="返回工作台" @click="backToWorkbench">
@@ -32,45 +32,48 @@
           >
             <IconSpan name="arrow-up-right" :size="15" />
           </button>
+          <!-- 2026-12-28 Q6-1：原「展开侧栏」图标按钮改成带文字「更多 ▾」，仍打开同一 #set-mnav-panel 抽屉 -->
           <button
             ref="mobileNavBtnRef"
             type="button"
-            class="set-mh-btn"
-            :aria-label="mobileNavOpen ? '收起侧栏' : '展开侧栏'"
+            class="set-mh-btn set-mh-more"
+            :aria-label="mobileNavOpen ? '收起设置分节' : '更多设置分节'"
             :aria-expanded="mobileNavOpen ? 'true' : 'false'"
             aria-controls="set-mnav-panel"
-            :title="mobileNavOpen ? '收起侧栏' : '展开侧栏'"
+            :title="mobileNavOpen ? '收起设置分节' : '更多设置分节'"
             @click="toggleMobileNav"
           >
-            <IconSpan name="panel-left" :size="15" />
+            更多 ▾
           </button>
         </div>
-        <nav ref="mobileNavRef" class="set-mnav-scroll" aria-label="设置分节">
-          <div class="set-mnav-track">
-            <template v-for="g in navGroups" :key="g.key">
-              <template v-for="it in g.items" :key="it.key">
-                <button
-                  v-if="it.ready !== false"
-                  type="button"
-                  class="set-mnav-item"
-                  :class="{ on: section === it.section && !it.to }"
-                  :aria-current="section === it.section && !it.to ? 'page' : undefined"
-                  :data-nav-key="it.key"
-                  @click="onNavClick(it)"
-                >
-                  <span class="set-mnav-label">{{ it.label }}</span>
-                </button>
+        <div class="set-mnav-wrap" :class="{ 'at-end': mobileNavAtEnd }">
+          <nav ref="mobileNavRef" class="set-mnav-scroll" aria-label="设置分节">
+            <div class="set-mnav-track">
+              <template v-for="g in navGroups" :key="g.key">
+                <template v-for="it in g.items" :key="it.key">
+                  <button
+                    v-if="it.ready !== false"
+                    type="button"
+                    class="set-mnav-item"
+                    :class="{ on: section === it.section && !it.to }"
+                    :aria-current="section === it.section && !it.to ? 'page' : undefined"
+                    :data-nav-key="it.key"
+                    @click="onNavClick(it)"
+                  >
+                    <span class="set-mnav-label">{{ it.label }}</span>
+                  </button>
+                </template>
               </template>
-            </template>
-          </div>
-        </nav>
+            </div>
+          </nav>
+        </div>
       </div>
     </header>
 
     <!-- 演示模式板 Q7-1（2026-12-24）：演示账号登录时的常驻细条；.set-ws 是纵向 flex，同下一条不用手算高度 -->
     <DemoNotice />
 
-    <!-- Q8：第二枚图标钮展开的全部设置分节侧栏（<640 才显示；点分节/遮罩/Esc 收起） -->
+    <!-- Q8：顶栏「更多 ▾」按钮展开的全部设置分节侧栏（<640 才显示；点分节/遮罩/Esc 收起） -->
     <div v-if="mobileNavOpen" class="set-mnav-mask" role="presentation" @click.self="closeMobileNav()">
       <aside
         id="set-mnav-panel"
@@ -801,6 +804,7 @@ import {
   buildSettingsNavGroups,
   canManageAgentSection,
   isAgentSettingsSection,
+  isMobileNavAtEnd,
   resolveSettingsRouteSection,
   type SettingsNavGroupView
 } from './settingsNavGroups';
@@ -967,12 +971,23 @@ function goEnterpriseBackend() {
 const section = ref<SettingsSectionKey>('general');
 const mobileNavRef = ref<HTMLElement | null>(null);
 const mobileNavOpen = ref(false);
+const mobileNavAtEnd = ref(false);
 const mobileNavPanelRef = ref<HTMLElement | null>(null);
 const mobileNavBtnRef = ref<HTMLButtonElement | null>(null);
+/** 分节条是否已滚到最右：控制右端渐隐遮罩显隐（滚到末尾取消，避免遮住最后一项） */
+function syncMobileNavFade() {
+  const scroller = mobileNavRef.value;
+  if (!scroller) return;
+  mobileNavAtEnd.value = isMobileNavAtEnd(scroller.scrollLeft, scroller.clientWidth, scroller.scrollWidth);
+}
+function onMobileNavScroll() {
+  syncMobileNavFade();
+}
 function closeMobileNav(restoreFocus = true) {
   if (!mobileNavOpen.value) return;
   mobileNavOpen.value = false;
   if (restoreFocus) void nextTick(() => mobileNavBtnRef.value?.focus());
+  void nextTick(scrollMobileNavToActive);
 }
 function toggleMobileNav() {
   if (mobileNavOpen.value) closeMobileNav();
@@ -1022,15 +1037,20 @@ function onMobileBreakpointChange() {
 function scrollMobileNavToActive() {
   const scroller = mobileNavRef.value;
   if (!scroller || scroller.clientWidth === 0) return;
+  syncMobileNavFade();
   const active = scroller.querySelector<HTMLElement>('.set-mnav-item.on');
   if (!active) return;
   const sr = scroller.getBoundingClientRect();
   const ar = active.getBoundingClientRect();
   if (ar.left >= sr.left + 8 && ar.right <= sr.right - 8) return;
   scroller.scrollLeft = Math.max(0, scroller.scrollLeft + ar.left - sr.left - 8);
+  syncMobileNavFade();
 }
 watch(section, () => {
   mobileNavOpen.value = false;
+  void nextTick(scrollMobileNavToActive);
+});
+watch(navGroups, () => {
   void nextTick(scrollMobileNavToActive);
 });
 const currentLabel = computed(() => SECTION_LABEL[section.value]);
@@ -1486,7 +1506,7 @@ watch(searchQuery, () => {
 });
 
 /** 搜索关闭后焦点归还目标（2026-12-26 活体审查 P2：手机侧栏开搜索→Esc 曾丢到 BODY）。
- * 默认记住打开前的聚焦元素；从手机侧栏进入时显式归还给顶栏「展开侧栏」钮。 */
+ * 默认记住打开前的聚焦元素；从手机侧栏进入时显式归还给顶栏「更多 ▾」钮。 */
 let searchReturnFocus: HTMLElement | null = null;
 function openSearch(returnFocus?: HTMLElement | null) {
   if (!allowed.value) return;
@@ -1508,7 +1528,7 @@ function closeSearch(restoreFocus = true) {
   searchReturnFocus = null;
   if (restoreFocus && target?.isConnected) void nextTick(() => target.focus());
 }
-/** 手机侧栏里的搜索入口：先收起侧栏再开搜索弹层（顶栏按 Q8 只保留两枚图标钮） */
+/** 手机侧栏里的搜索入口：先收起侧栏再开搜索弹层（顶栏只保留进入企业后台图标钮与「更多 ▾」按钮） */
 function openSearchFromMobile() {
   const returnTo = mobileNavBtnRef.value;
   closeMobileNav(false);
@@ -1579,6 +1599,7 @@ onMounted(() => {
     mobileMq = window.matchMedia('(max-width: 640px)');
     mobileMq.addEventListener?.('change', onMobileBreakpointChange);
   }
+  mobileNavRef.value?.addEventListener('scroll', onMobileNavScroll, { passive: true });
   void nextTick(scrollMobileNavToActive);
 });
 onBeforeUnmount(() => {
@@ -1587,6 +1608,7 @@ onBeforeUnmount(() => {
   offMemChangedSync();
   window.removeEventListener('tenant-changed', syncScopeFromStore);
   document.removeEventListener('keydown', onSearchHotkey);
+  mobileNavRef.value?.removeEventListener('scroll', onMobileNavScroll);
   mobileMq?.removeEventListener?.('change', onMobileBreakpointChange);
   mobileMq = null;
   if (foundTimer) window.clearTimeout(foundTimer);
@@ -3418,12 +3440,13 @@ onBeforeUnmount(() => {
     min-width: 0;
     padding: 0;
   }
-  /* 第一行：返回 / 标题「设置」/ 两个 36px 图标钮（去企业后台、展开侧栏） */
+  /* 第一行：返回 / 标题「设置」/ 进入企业后台 36px 图标钮 / 「更多 ▾」按钮 */
   .set-mh-row {
     display: flex;
     align-items: center;
     gap: 6px;
     height: 48px;
+    min-width: 0;
     padding: 0 10px;
   }
   .set-mh-back {
@@ -3482,7 +3505,39 @@ onBeforeUnmount(() => {
     background: var(--color-surface-hover, var(--app-active));
     color: var(--color-foreground, var(--app-text));
   }
+  /* 2026-12-28 Q6-1：「更多 ▾」带文字按钮（同一抽屉入口），宽度随文案不挤压标题 */
+  .set-mh-more {
+    width: auto;
+    min-width: 52px;
+    height: 36px;
+    padding: 0 10px;
+    font: inherit;
+    font-size: var(--dcs-font-base);
+    line-height: 1;
+    white-space: nowrap;
+  }
   /* 第二行：文字分节条独立一行、横向滑动（无图标，当前项底部 2px 下划线） */
+  .set-mnav-wrap {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+  }
+  /* 右端渐隐：提示分节条还能继续横滑；滚到最右（at-end）后淡出，不遮最后一项 */
+  .set-mnav-wrap::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 1px;
+    width: 28px;
+    pointer-events: none;
+    opacity: 1;
+    background: linear-gradient(to right, transparent, var(--app-frame, var(--app-ground)) 85%);
+    transition: opacity 0.15s ease;
+  }
+  .set-mnav-wrap.at-end::after {
+    opacity: 0;
+  }
   .set-mnav-scroll {
     position: relative;
     display: flex;
@@ -3545,7 +3600,7 @@ onBeforeUnmount(() => {
     height: 2px;
     background: var(--color-foreground, var(--app-text));
   }
-  /* 第二枚图标钮展开的全部设置分节侧栏 */
+  /* 「更多 ▾」展开的全部设置分节侧栏 */
   .set-mnav-mask {
     position: fixed;
     inset: 0;

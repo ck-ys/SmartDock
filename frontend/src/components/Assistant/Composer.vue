@@ -5156,6 +5156,8 @@ defineExpose({
   clearGateHeld,
   setGhostText,
   addFileQuote,
+  /** 2026-12-28 拍板 Q1 案 1：右栏文件面板空态「上传附件」→ 宿主调这里打开现有文件选择器（复用现有上传通道） */
+  pickFile,
   focus: () => taRef.value?.focus(),
   closeAllPops,
   hasOpenPop,

@@ -506,7 +506,7 @@ flowchart LR
 | `/agent` | 独立全屏路由（不套业务 Layout） | 左会话列表 + 中消息流 + 右状态栏 | 完整工作台：模型、技能、联网、自主权、计划、TODO |
 | 会话管理页 | `views/smartdock/assistant/session/index.vue` | 业务 Layout 内 | 运营/审计视角看会话与消息 |
 
-> 路径说明：`/ai/assistant-admin` 是管理端的常量跳转目标（`router/index.ts:25`，工作台与记忆页用它跳助手管理端），不是会话页 URL；该常量对应哪个页面由 `sys_menu` 菜单数据决定，会话管理页也挂在动态菜单下，前端不写死。
+> 路径说明：`/ai/assistant-admin` 是管理端的常量跳转目标（`router/index.ts:25`，工作台等入口用它跳助手管理端），不是会话页 URL；该常量对应哪个页面由 `sys_menu` 菜单数据决定，会话管理页也挂在动态菜单下，前端不写死。2026-12-28 Q5 起记忆页的租户开关改到后台「记忆」`/ai/memory`，个人记忆页的 `goAdmin()` 也跳这里，不再跳 `/ai/assistant-admin`。
 
 `getAssistant(userId)`（`useAssistant.ts:2761`）按用户 ID 缓存实例：同一用户切三个宿主，消息、草稿、HITL 状态是同一份；换账号得到新实例，不会串台。
 

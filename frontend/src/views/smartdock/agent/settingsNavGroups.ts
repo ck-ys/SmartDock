@@ -84,6 +84,13 @@ export function canManageAgentSection(section: AgentSettingsSection, input: Sett
   return (input.roles ?? []).includes('superadmin') && canConfig;
 }
 
+/** 手机档顶部分节条是否已滚到最右（含无溢出）；用于切换右端渐隐遮罩，留 1px 容差兼容亚像素滚动 */
+export function isMobileNavAtEnd(scrollLeft: number, clientWidth: number, scrollWidth: number): boolean {
+  const max = scrollWidth - clientWidth;
+  if (max <= 1) return true;
+  return scrollLeft >= max - 1;
+}
+
 export function buildSettingsNavGroups(input: SettingsActorInput & { runtimeAccess: RuntimeAccess }): SettingsNavGroupView[] {
   const personal = buildSettingsNav(input).find((g) => g.scope === 'personal');
   // 2026-12-19 用户打回：设置左栏不显示作用域徽标（个人/本租户/平台级都是后端作用域概念，不上界面）

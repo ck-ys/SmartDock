@@ -33,30 +33,30 @@
             </template>
           </el-table-column>
           <!-- 2026-11-01 视觉评审 ②：列宽 103 装不下「…＋后 10 位」，编号被挤成两行、行高从 47 撑到 70 -->
-          <el-table-column label="会话编号" align="center" prop="tokenId" width="120">
+          <el-table-column label="会话编号" align="center" prop="tokenId" width="130">
             <template #default="scope">
               <el-tooltip :content="scope.row.tokenId" placement="top">
                 <span class="session-token">…{{ scope.row.tokenId.slice(-10) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column label="登录名称" align="center" prop="userName" :show-overflow-tooltip="true" />
-          <el-table-column label="设备类型" align="center">
+          <el-table-column label="登录名称" align="center" prop="userName" min-width="90" :show-overflow-tooltip="true" />
+          <el-table-column label="设备类型" align="center" width="80">
             <template #default="scope">
               <dict-tag :options="sys_device_type" :value="scope.row.deviceType" />
             </template>
           </el-table-column>
-          <el-table-column label="所属部门" align="center" prop="deptName" :show-overflow-tooltip="true" />
-          <el-table-column label="主机" align="center" prop="ipaddr" :show-overflow-tooltip="true" />
-          <el-table-column label="登录地点" align="center" prop="loginLocation" :show-overflow-tooltip="true" />
-          <el-table-column label="操作系统" align="center" prop="os" :show-overflow-tooltip="true" />
-          <el-table-column label="浏览器" align="center" prop="browser" :show-overflow-tooltip="true" />
-          <el-table-column label="登录时间" align="center" prop="loginTime" width="180">
+          <el-table-column label="所属部门" align="center" prop="deptName" min-width="100" :show-overflow-tooltip="true" />
+          <el-table-column label="主机" align="center" prop="ipaddr" min-width="120" :show-overflow-tooltip="true" />
+          <el-table-column label="登录地点" align="center" prop="loginLocation" min-width="90" :show-overflow-tooltip="true" />
+          <el-table-column label="操作系统" align="center" prop="os" min-width="110" :show-overflow-tooltip="true" />
+          <el-table-column label="浏览器" align="center" prop="browser" min-width="80" :show-overflow-tooltip="true" />
+          <el-table-column label="登录时间" align="center" prop="loginTime" width="180" :show-overflow-tooltip="true">
             <template #default="scope">
               <span>{{ proxy.parseTime(scope.row.loginTime) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" align="center" class-name="small-padding fixed-width">
+          <el-table-column label="操作" align="center" width="70" class-name="small-padding fixed-width">
             <template #default="scope">
               <el-tooltip content="强退" placement="top">
                 <el-button v-hasPermi="['monitor:online:forceLogout']" link type="primary" icon="CircleClose" @click="handleForceLogout(scope.row)">
@@ -147,7 +147,7 @@ onMounted(() => {
 
 <style lang="scss" scoped>
 .dcs-ops-table-wrap :deep(.el-table) {
-  min-width: 1050px;
+  min-width: 1100px;
 }
 
 /* 会话编号「…＋后 10 位」共 11 个字符，必须单行——折行会把整行高度从 47 撑到 70 */

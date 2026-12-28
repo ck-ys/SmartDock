@@ -98,3 +98,22 @@ export function legacySettingsRedirect(
 
   return null;
 }
+
+/**
+ * Q5（2026-12-28）：旧后台「记忆」地址 /ai/memory 按权限分流。
+ * - 无 smartdock:assistant:config（成员 / 只有个人记忆权限）：去工作台「设置 → 记忆」；
+ * - 有 smartdock:assistant:config 且动态路由里有 /ai/memory（含超管 *:*:*）：返回 null，留在新租户记忆页；
+ * - 有权限但菜单未授 11928、路由不存在（如 platform_admin 角色 8）：同样去工作台设置记忆，避免落 403。
+ * 需在守卫拿到 roles / permissions 与动态路由之后调用。
+ */
+export function tenantMemoryRedirect(
+  path: string,
+  permissions: readonly string[] | undefined,
+  memoryRouteAvailable = true
+): SettingsRedirectTarget | null {
+  const cleanPath = String(path || '').replace(/\/+$/, '') || '/';
+  if (cleanPath !== '/ai/memory') return null;
+  const perms = permissions ?? [];
+  if (memoryRouteAvailable && (perms.includes('*:*:*') || perms.includes('smartdock:assistant:config'))) return null;
+  return { path: '/agent/settings', query: { s: 'memory' } };
+}

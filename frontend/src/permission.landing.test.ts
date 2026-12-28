@@ -47,6 +47,7 @@ vi.mock('vue-router', async (importOriginal) => {
 vi.mock('@/layout/index.vue', () => ({ default: { name: 'Layout', render: () => null } }));
 vi.mock('@/views/index.vue', () => ({ default: { name: 'Index', render: () => null } }));
 vi.mock('@/views/smartdock/agent/index.vue', () => ({ default: { name: 'AgentWorkspace', render: () => null } }));
+vi.mock('@/views/smartdock/agent/settings.vue', () => ({ default: { name: 'AgentSettings', render: () => null } }));
 vi.mock('@/views/error/404.vue', () => ({ default: { name: 'NotFound', render: () => null } }));
 vi.mock('@/views/error/403.vue', () => ({ default: { name: 'Forbidden', render: () => null } }));
 vi.mock('nprogress', () => ({ default: { configure: vi.fn(), start: vi.fn(), done: vi.fn() } }));
@@ -255,5 +256,30 @@ describe('标签页标题跟着页面变（工单5 N-07）', () => {
     } finally {
       vi.stubGlobal('document', undefined);
     }
+  });
+});
+
+describe('Q5 旧后台 /ai/memory 真路由分流（真路由表 + 真守卫）', () => {
+  it('成员刚登录直达 /ai/memory（旧菜单已被 SQL 去掉）：在 addRoute 后去工作台设置记忆，不落 403/404', async () => {
+    justLoggedInAs([AGENT_PERMISSION, 'smartdock:assistant:memory:manage']);
+    await router.push('/ai/memory');
+    expect(router.currentRoute.value.path).toBe('/agent/settings');
+    expect(router.currentRoute.value.query.s).toBe('memory');
+  });
+
+  it('成员已登录点旧书签 /ai/memory：没有去后台记忆路由，也被改道工作台设置记忆', async () => {
+    signedInAs([AGENT_PERMISSION, 'smartdock:assistant:memory:manage']);
+    await router.push('/ai/memory');
+    expect(router.currentRoute.value.path).toBe('/agent/settings');
+    expect(router.currentRoute.value.query.s).toBe('memory');
+  });
+
+  it('管理员有 smartdock:assistant:config：动态路由含 11928 租户记忆组件时留在 /ai/memory', async () => {
+    justLoggedInAs(['*:*:*']);
+    mocks.permissionStore.generateRoutes.mockResolvedValueOnce([
+      { path: '/ai', component: { render: () => null }, children: [{ path: 'memory', component: { render: () => null } }] }
+    ] as any);
+    await router.push('/ai/memory');
+    expect(router.currentRoute.value.path).toBe('/ai/memory');
   });
 });

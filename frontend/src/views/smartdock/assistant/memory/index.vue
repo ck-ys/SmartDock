@@ -33,7 +33,7 @@
           长期记忆由管理员统一管理；未开启时不能保存或读取长期记忆，已经记下的数据不会删除。
         </p>
         <!-- 仅有配置权限者可直达管理页（批H P2-8：无权限跳转会被动态路由拦成 404） -->
-        <el-button v-if="canAdmin" type="primary" plain @click="goAdmin">去管理页开启</el-button>
+        <el-button v-if="canAdmin" type="primary" plain @click="goAdmin">去后台记忆页开启</el-button>
         <p v-else class="mem-state-sub">需要长期记忆的话，请联系管理员开通。</p>
       </div>
 
@@ -412,7 +412,6 @@
  */
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ASSISTANT_ADMIN_PATH } from '@/router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { checkPermi } from '@/utils/permission';
 import {
@@ -912,9 +911,9 @@ function goChat() {
 }
 
 function goAdmin() {
-  // 批一 P0-1：路由常量在 src/router/index.ts（对应菜单 11927 挂 11930「AI 助手」下），
-  // 不再手写死路径——旧值 '/assistant-admin' 缺父级目录段，动态路由匹配不上必落 404
-  router.push(ASSISTANT_ADMIN_PATH);
+  // Q5（2026-12-28）：租户长期记忆开关已搬到企业后台「记忆」页（/ai/memory），
+  // 不再跳「AI 助手管理」页（那里已移除三行开关，跳过去是死路）。
+  router.push('/ai/memory');
 }
 
 /* ===== P3：整理记录动作（应用 / 丢弃 / 撤销本次整理） ===== */

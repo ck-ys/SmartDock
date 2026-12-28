@@ -50,13 +50,13 @@
         </template>
       </section>
 
-      <!-- 被挡记录：只给管理员看（2026-12-18，OCR P1 回修：接上后端统计接口） -->
+      <!-- 被挡记录：只给管理员看（2026-12-18，OCR P1 回修：接上后端统计接口；Q3-1：工作台传 compact 压成一条线） -->
       <section class="ssp-card" aria-label="被挡记录">
         <header class="ssp-hd">
           <h2>被挡记录</h2>
           <span class="ssp-badge">仅管理员可见</span>
         </header>
-        <BlockedCapabilityStats ref="blockedRef" :scope-epoch="scopeEpoch" hide-refresh />
+        <BlockedCapabilityStats ref="blockedRef" :scope-epoch="scopeEpoch" hide-refresh compact />
       </section>
 
       <section class="ssp-card" aria-label="实时监控与试跑">

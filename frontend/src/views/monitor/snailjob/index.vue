@@ -7,7 +7,7 @@
     <div v-if="url" class="monitor-frame-wrap">
       <i-frame v-model:src="url" />
     </div>
-    <el-empty v-else class="monitor-frame-empty" description="配置对应地址后，控制台会在这里打开。" :image-size="96" />
+    <el-empty v-else class="monitor-frame-empty" description="当前部署未接入任务调度中心；请联系部署管理员配置地址。" :image-size="96" />
   </div>
 </template>
 

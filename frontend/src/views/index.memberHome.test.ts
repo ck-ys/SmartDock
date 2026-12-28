@@ -255,3 +255,42 @@ describe('Q2 方案 1：管理员首页未受影响', () => {
     expect(text).not.toContain('用户画像 →');
   });
 });
+
+describe('Q8B 管理员首页「开始使用」可收起 / 展开', () => {
+  it('默认展示 4 步；点「收起」隐藏步骤并保留「展开」入口，再点恢复且链接不变', async () => {
+    const root = await mount(['*:*:*'], ['superadmin']);
+    const start = root.querySelector('.ov-start') as HTMLElement | null;
+    expect(start).not.toBeNull();
+    expect(start!.querySelectorAll('.ov-start__list li')).toHaveLength(4);
+
+    const collapse = buttonByText(start!, '收起');
+    expect(collapse).not.toBeNull();
+    collapse!.click();
+    await flush();
+    expect(root.querySelector('.ov-start')).not.toBeNull();
+    expect(root.querySelector('.ov-start__list')).toBeNull();
+
+    const expanded = root.querySelector('.ov-start') as HTMLElement;
+    const expand = buttonByText(expanded, '展开');
+    expect(expand).not.toBeNull();
+    expand!.click();
+    await flush();
+    const list = root.querySelector('.ov-start__list') as HTMLElement | null;
+    expect(list).not.toBeNull();
+    expect(list!.querySelectorAll('li')).toHaveLength(4);
+
+    expect(buttonByText(list!, '去业务模块')).not.toBeNull();
+    expect(buttonByText(list!, '去 AI 模型与钥匙')).not.toBeNull();
+    expect(buttonByText(list!, '去用户管理')).not.toBeNull();
+    expect(buttonByText(list!, '去部署形态')).not.toBeNull();
+    buttonByText(list!, '去业务模块')!.click();
+    expect(api.push).toHaveBeenCalledWith('/tenant/business-modules');
+  });
+
+  it('成员视角不出现「收起」入口（三件事卡不动）', async () => {
+    const root = await mount(MEMBER_PERMS, ['member']);
+    expect(buttonByText(root, '收起')).toBeNull();
+    expect(root.querySelector('.ov-start')).toBeNull();
+    expect(root.querySelector('.ov-member-start')).not.toBeNull();
+  });
+});

@@ -2,7 +2,7 @@
  * 「模型设置」节的纯函数（2026-12-16 业务走向板 Q2-1）。
  * 只做分组/展示口径/初始选中这些确定性判断，便于纯函数单测。
  */
-import type { AiConfigVO, AiProviderPresetVO } from '@/api/smartdock/ai/types';
+import type { AiConfigVO, AiProviderPresetVO, AiTestResultVO } from '@/api/smartdock/ai/types';
 
 export interface ProviderGroups {
   builtin: AiProviderPresetVO[];
@@ -118,4 +118,90 @@ export function pickInitialProvider(presets: AiProviderPresetVO[], models: AiCon
   }
   if (names.includes('DEEPSEEK')) return 'DEEPSEEK';
   return names[0] || '';
+}
+
+/** Q4 左栏搜索：按厂商名 / provider 键不区分大小写筛选，保留分组结构 */
+export function filterProviderNav(nav: ProviderNav, keyword: string): ProviderNav {
+  const kw = (keyword || '').trim().toLowerCase();
+  if (!kw) return nav;
+  const match = (item: ProviderNavItem) =>
+    item.providerName.toLowerCase().includes(kw) || item.provider.toLowerCase().includes(kw);
+  return {
+    builtin: nav.builtin.filter(match),
+    custom: nav.custom.filter(match)
+  };
+}
+
+/** Q4 搜索筛掉当前厂商时自动选首个匹配（预置优先）；无匹配时保持原详情 */
+export function resolveFilteredActiveProvider(nav: ProviderNav, activeProvider: string, keyword: string): string {
+  const kw = (keyword || '').trim().toLowerCase();
+  if (!kw) return activeProvider;
+  const filtered = filterProviderNav(nav, keyword);
+  const visible = [...filtered.builtin, ...filtered.custom];
+  if (visible.some((p) => p.provider === activeProvider)) return activeProvider;
+  return visible[0]?.provider || activeProvider;
+}
+
+/** Q4 测试连接权限：与后台 ai-config 同口径 ownerGate && smartdock:ai:list（不是 canWrite 的 add/edit） */
+export function canTestAiConnection(ownerGate: boolean, permissions?: readonly string[] | null): boolean {
+  if (!ownerGate) return false;
+  const p = permissions || [];
+  return p.includes('*:*:*') || p.includes('smartdock:ai:list');
+}
+
+/** Q4 测试连接结果按 configId 对位（防筛选/下标错位）；老后端全无 configId 时才退回下标 */
+export function mapHealthResultsByConfigId(
+  models: readonly Pick<AiConfigVO, 'configId'>[],
+  results: readonly AiTestResultVO[]
+): Record<string, AiTestResultVO> {
+  const map: Record<string, AiTestResultVO> = {};
+  const missing = (r: AiTestResultVO) => r.configId == null || r.configId === '';
+  for (const r of results) {
+    if (r && !missing(r)) map[String(r.configId)] = r;
+  }
+  if (results.length > 0 && results.every((r) => r && missing(r))) {
+    models.forEach((m, i) => {
+      const r = results[i];
+      if (r) map[String(m.configId)] = r;
+    });
+  }
+  return map;
+}
+
+/** Q4 请求级失败（超时/网络/业务码非 200）：给本次所有目标模型写入失败结果，覆盖旧绿字并允许重试 */
+export function failedHealthResultsByConfigId(
+  models: readonly Pick<AiConfigVO, 'configId'>[],
+  message?: string | null
+): Record<string, AiTestResultVO> {
+  const msg = (message || '').trim() || '测试连接失败';
+  const map: Record<string, AiTestResultVO> = {};
+  for (const m of models) {
+    map[String(m.configId)] = { configId: m.configId, success: false, message: msg };
+  }
+  return map;
+}
+
+export interface HealthResultView {
+  tone: 'ok' | 'fail';
+  text: string;
+  title: string;
+}
+
+/** Q4 行内测试结果文案：成功显示延迟、失败显示原因；完整说明进 title */
+export function healthResultView(r?: AiTestResultVO | null): HealthResultView | null {
+  if (!r) return null;
+  if (r.success) {
+    const ms = r.latencyMs != null && Number.isFinite(Number(r.latencyMs)) ? Math.round(Number(r.latencyMs)) : null;
+    return {
+      tone: 'ok',
+      text: ms == null ? '连通' : `连通 ${ms}ms`,
+      title: r.message || (ms == null ? '连通' : `连通，延迟 ${ms}ms`)
+    };
+  }
+  const msg = (r.message || '').trim();
+  return {
+    tone: 'fail',
+    text: msg ? `失败：${msg}` : '失败',
+    title: msg || '测试连接失败'
+  };
 }

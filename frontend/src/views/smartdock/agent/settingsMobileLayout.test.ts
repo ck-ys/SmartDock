@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildSettingsNavGroups } from './settingsNavGroups';
 
 /**
  * 2026-12-19 设置页手机档 v2（拍板 Q1-1 / Q2-1 / Q3-1 / Q4-1 / Q5-1）接线守卫；
- * 2026-12-25 Q8-1 改为两行顶栏：
+ * 2026-12-25 Q8-1 改为两行顶栏；
+ * 2026-12-28 UI 审查 Q6-1：顶栏「展开侧栏」图标按钮改为带文字「更多 ▾」（同一抽屉），分节条右端渐隐遮罩 + 滚到末尾 at-end；
  * 1) 只允许 @media (max-width: 640px) 生效；641–992 与 1440 桌面不动；
- * 2) <640 第一行 返回 / 标题「设置」/ 两个 36px 图标钮（去企业后台、展开侧栏），第二行文字分节条独立横滑 + 当前分节自动滚入；
+ * 2) <640 第一行 返回 / 标题「设置」/ 进入企业后台 36px 图标钮 + 「更多 ▾」按钮，第二行文字分节条独立横滑 + 当前分节自动滚入；
  * 3) 搜索弹层手机档输入 16px、结果行触控 ≥44、隐藏键盘提示底栏；
  * 4) 子智能体列表 / 行为面板的 ZCode 规格与真实文案；
  * 5) 源码里「旧双继承默认标签」不再出现、只读原句与错误 / 加载 / 空态文案保留。
@@ -16,6 +18,12 @@ import { fileURLToPath } from 'node:url';
  */
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND = path.resolve(HERE, '../../../..');
+
+const SUPER = {
+  userId: 1,
+  roles: ['superadmin'],
+  permissions: ['*:*:*']
+};
 
 function read(...parts: string[]): string {
   return fs.readFileSync(path.join(FRONTEND, ...parts), 'utf8');
@@ -47,7 +55,7 @@ describe('设置页手机档 v2 · 顶栏与导航（Q1-1 / Q2-1）', () => {
   const style = styleOf(settings);
   const mobile = mobileBlock(style);
 
-  it('模板在顶栏内新增 <640 专用两行工具条：第一行返回 + 标题 + 两个 36px 图标钮；第二行纯文字分节条 + 全部侧栏', () => {
+  it('模板在顶栏内新增 <640 专用两行工具条：第一行返回 + 标题 + 企业后台图标钮 + 「更多 ▾」按钮；第二行纯文字分节条 + 全部侧栏', () => {
     expect(template).toContain('class="set-mobile-bar"');
     expect(template).toContain('class="set-mh-row"');
     // 按钮逐颗钉死在模板行上：删掉任一颗仍会被其它位置的文字蒙混过关
@@ -56,9 +64,12 @@ describe('设置页手机档 v2 · 顶栏与导航（Q1-1 / Q2-1）', () => {
     expect(template).toContain('class="set-mh-btn"');
     expect(template).toContain('aria-label="进入企业后台"');
     expect(template).toContain('title="进入企业后台"');
-    expect(template).toContain("mobileNavOpen ? '收起侧栏' : '展开侧栏'");
+    expect(template).toContain('class="set-mh-btn set-mh-more"');
+    expect(template).toContain("mobileNavOpen ? '收起设置分节' : '更多设置分节'");
     expect(template).toContain('aria-controls="set-mnav-panel"');
     expect(template).toContain('@click="toggleMobileNav"');
+    expect(template).toContain('class="set-mnav-wrap"');
+    expect(template).toContain(':class="{ \'at-end\': mobileNavAtEnd }"');
     expect(template).toContain('class="set-mnav-scroll"');
     expect(template).toContain('class="set-mnav-track"');
     expect(template).toContain('class="set-mnav-item"');
@@ -85,20 +96,112 @@ describe('设置页手机档 v2 · 顶栏与导航（Q1-1 / Q2-1）', () => {
     expect(template).toContain('ref="mobileNavRef"');
   });
 
+  it('Q6-1：顶栏「展开侧栏」图标按钮改为带文字「更多 ▾」，仍打开同一抽屉（不新增第二入口、顶栏不加搜索）', () => {
+    const barStart = template.indexOf('class="set-mobile-bar"');
+    const bar = template.slice(barStart, template.indexOf('</header>', barStart));
+    const moreStart = bar.lastIndexOf('<button', bar.indexOf('ref="mobileNavBtnRef"'));
+    const moreEnd = bar.indexOf('</button>', moreStart);
+    const moreBtn = bar.slice(moreStart, moreEnd);
+    expect(moreBtn).toContain('class="set-mh-btn set-mh-more"');
+    expect(moreBtn).toContain('更多 ▾');
+    expect(moreBtn).not.toContain('panel-left');
+    expect(moreBtn).toContain(':aria-label="mobileNavOpen ? \'收起设置分节\' : \'更多设置分节\'"');
+    expect(moreBtn).toContain(':title="mobileNavOpen ? \'收起设置分节\' : \'更多设置分节\'"');
+    expect(moreBtn).toContain(':aria-expanded="mobileNavOpen ? \'true\' : \'false\'"');
+    expect(moreBtn).toContain('aria-controls="set-mnav-panel"');
+    expect(moreBtn).toContain('@click="toggleMobileNav"');
+    // 同一抽屉：面板 id 与开启钮 ref 都只有一份；顶栏不出现搜索入口
+    expect(template.match(/id="set-mnav-panel"/g)).toHaveLength(1);
+    expect(template.match(/ref="mobileNavBtnRef"/g)).toHaveLength(1);
+    expect(bar).not.toContain('name="search"');
+    expect(bar).not.toContain('搜索设置');
+    // 点击开启钮 → toggleMobileNav 置 mobileNavOpen=true → 同一 #set-mnav-panel 渲染
+    const toggle = settings.slice(settings.indexOf('function toggleMobileNav()'), settings.indexOf('/** 手机侧栏内键盘'));
+    expect(toggle).toContain('if (mobileNavOpen.value) closeMobileNav();');
+    expect(toggle).toContain('else mobileNavOpen.value = true;');
+    expect(template).toMatch(/<aside\s+id="set-mnav-panel"/);
+  });
+
+  it('Q6-1：抽屉列出 navGroups 全部可见条目（当前 14 入口 = 13 分节 + 1 外链）与搜索入口', () => {
+    const drawerStart = template.indexOf('id="set-mnav-panel"');
+    const drawer = template.slice(drawerStart, template.indexOf('</aside>', drawerStart));
+    expect(drawer).toContain('class="set-mnav-search"');
+    expect(drawer).toContain('aria-label="搜索设置"');
+    expect(drawer).toContain('v-for="g in navGroups"');
+    expect(drawer).toContain('v-for="it in g.items"');
+    expect(drawer).toContain('v-show="it.ready !== false"');
+    expect(drawer).toContain('class="set-mnav-pitem"');
+    // 抽屉与顶栏分节条共用同一 navGroups（buildSettingsNavGroups 输出）
+    expect(settings).toContain('buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })');
+    const visible = buildSettingsNavGroups({ ...SUPER, mode: 'org', runtimeAccess: 'edit' })
+      .flatMap((g) => g.items)
+      .filter((it) => it.ready !== false);
+    expect(visible).toHaveLength(14);
+    expect(visible.filter((it) => it.to)).toHaveLength(1);
+    expect(visible.filter((it) => it.section)).toHaveLength(13);
+  });
+
   it('顶栏只在 <640 分成两行（第一行 48 + 第二行 44）；桌面与 641–992 保持原样（手机条默认隐藏）', () => {
     expect(style).toMatch(/\.set-mobile-bar\s*\{[^}]*display:\s*none/);
     expect(mobile).toMatch(/\.set-top\s*\{[^}]*height:\s*auto/);
     expect(mobile).toMatch(/\.set-top\s*\{[^}]*flex-direction:\s*column/);
     expect(mobile).toMatch(/\.set-mobile-bar\s*\{[^}]*display:\s*flex/);
     expect(mobile).toMatch(/\.set-mobile-bar\s*\{[^}]*flex-direction:\s*column/);
+    expect(mobile).toMatch(/\.set-mobile-bar\s*\{[^}]*min-width:\s*0/);
     expect(mobile).toMatch(/\.set-mh-row\s*\{[^}]*height:\s*48px/);
+    expect(mobile).toMatch(/\.set-mh-row\s*\{[^}]*min-width:\s*0/);
     expect(mobile).toMatch(/\.set-mh-btn\s*\{[^}]*width:\s*36px/);
     expect(mobile).toMatch(/\.set-mh-btn\s*\{[^}]*height:\s*36px/);
+    expect(mobile).toMatch(/\.set-mh-more\s*\{[^}]*width:\s*auto/);
+    expect(mobile).toMatch(/\.set-mh-more\s*\{[^}]*min-width:\s*52px/);
+    expect(mobile).toMatch(/\.set-mh-more\s*\{[^}]*white-space:\s*nowrap/);
+    expect(mobile).toMatch(/\.set-mh-more\s*\{[^}]*height:\s*36px/);
+    expect(mobile).toMatch(/\.set-mnav-wrap\s*\{[^}]*position:\s*relative/);
+    expect(mobile).toMatch(/\.set-mnav-wrap\s*\{[^}]*width:\s*100%/);
+    expect(mobile).toMatch(/\.set-mnav-wrap\s*\{[^}]*min-width:\s*0/);
     expect(mobile).toMatch(/\.set-mnav-scroll\s*\{[^}]*height:\s*44px/);
+    expect(mobile).toMatch(/\.set-mnav-scroll\s*\{[^}]*min-width:\s*0/);
+    expect(mobile).toMatch(/\.set-mnav-scroll\s*\{[^}]*width:\s*100%/);
     expect(mobile).toMatch(/\.set-nav\s*\{[^}]*display:\s*none/);
     expect(mobile).toMatch(/\.set-main\s*\{[^}]*border:\s*0/);
     // 旧 992 换行导航墙的规则仍在（641–992 走它），本批不删也不改
     expect(style.slice(0, style.lastIndexOf('@media (max-width: 640px)'))).toContain('@media (max-width: 992px)');
+  });
+
+  it('Q6-1：分节条右端渐隐遮罩用设计令牌/背景色，滚到最右 at-end 后消失且不遮最后一项', () => {
+    expect(mobile).toMatch(/\.set-mnav-wrap::after\s*\{[^}]*position:\s*absolute/);
+    expect(mobile).toMatch(/\.set-mnav-wrap::after\s*\{[^}]*right:\s*0/);
+    expect(mobile).toMatch(/\.set-mnav-wrap::after\s*\{[^}]*pointer-events:\s*none/);
+    expect(mobile).toMatch(/\.set-mnav-wrap::after\s*\{[^}]*background:\s*linear-gradient\([^}]*var\(--app-frame, var\(--app-ground\)\)/);
+    expect(mobile).toMatch(/\.set-mnav-wrap::after\s*\{[^}]*opacity:\s*1/);
+    expect(mobile).toMatch(/\.set-mnav-wrap\.at-end::after\s*\{[^}]*opacity:\s*0/);
+    // 滚动状态纯函数判定（含 1px 容差）接线
+    expect(settings).toContain('const mobileNavAtEnd = ref(false);');
+    expect(settings).toContain('function syncMobileNavFade()');
+    expect(settings).toContain('function onMobileNavScroll()');
+    expect(settings).toContain('isMobileNavAtEnd(scroller.scrollLeft, scroller.clientWidth, scroller.scrollWidth)');
+    expect(settings).toMatch(/mobileNavRef\.value\?\.addEventListener\('scroll', onMobileNavScroll, \{ passive: true \}\)/);
+    expect(settings).toMatch(/mobileNavRef\.value\?\.removeEventListener\('scroll', onMobileNavScroll\)/);
+    // 初始化 / 切分节 / 关闭抽屉后仍同步当前分节与渐隐
+    expect(settings).toMatch(/function scrollMobileNavToActive\(\)[\s\S]{0,240}syncMobileNavFade\(\)/);
+    expect(settings).toMatch(/function closeMobileNav\(restoreFocus = true\)[\s\S]{0,300}scrollMobileNavToActive/);
+    expect(settings).toMatch(/onMounted\(\(\) => \{[\s\S]{0,700}scrollMobileNavToActive/);
+  });
+
+  it('Q6-1：只改手机档顶栏/分节条；桌面设置左栏模板与桌面样式不动', () => {
+    const desktopNavStart = template.indexOf('<aside class="set-nav"');
+    const desktopNavEnd = template.indexOf('</aside>', desktopNavStart);
+    expect(desktopNavStart).toBeGreaterThan(0);
+    const desktopNav = template.slice(desktopNavStart, desktopNavEnd);
+    expect(desktopNav).toContain('<button class="set-back" type="button" @click="backToWorkbench">');
+    expect(desktopNav).toContain('class="set-search"');
+    expect(desktopNav).toContain('class="set-nav-group"');
+    expect(desktopNav).toContain('class="set-row"');
+    expect(desktopNav).toContain('<IconSpan :name="it.icon" :size="16" />');
+    expect(desktopNav).toContain('@click="onNavClick(it)"');
+    const desktopStyle = style.slice(0, style.lastIndexOf('@media (max-width: 640px)'));
+    expect(desktopStyle).not.toContain('.set-mh-more');
+    expect(desktopStyle).not.toContain('.set-mnav-wrap');
   });
 
   it('横滑分节条不换行、当前项自动滚入可见区；当前项 2px 下划线；侧栏抽屉可开可关', () => {
@@ -134,7 +237,7 @@ describe('设置页手机档 v2 · 顶栏与导航（Q1-1 / Q2-1）', () => {
     expect(settings).toContain("if (active === first || !active || !panel.contains(active))");
     expect(settings).toContain("else if (active === last || !active || !panel.contains(active))");
     expect(settings).toMatch(/function onMobileBreakpointChange\(\)[\s\S]{0,220}if \(mobileMq && !mobileMq\.matches\) closeMobileNav\(false\)/);
-    // 2026-12-26 活体审查 P2：手机侧栏开搜索后 Esc 关闭，焦点必须还回顶栏「展开侧栏」钮，不丢 BODY
+    // 2026-12-26 活体审查 P2：手机侧栏开搜索后 Esc 关闭，焦点必须还回顶栏「更多 ▾」钮，不丢 BODY
     expect(settings).toMatch(/let searchReturnFocus: HTMLElement \| null = null;/);
     expect(settings).toMatch(/function openSearchFromMobile\(\) \{\s*const returnTo = mobileNavBtnRef\.value;\s*closeMobileNav\(false\);\s*openSearch\(returnTo\);/);
     expect(settings).toMatch(/function closeSearch\(restoreFocus = true\)[\s\S]{0,300}if \(restoreFocus && target\?\.isConnected\) void nextTick\(\(\) => target\.focus\(\)\)/);

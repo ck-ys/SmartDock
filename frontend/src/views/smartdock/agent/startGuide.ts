@@ -1,6 +1,7 @@
 /**
  * 企业后台首页「开始使用」4 步（2026-12-16 业务走向板 Q3-1）。
  * 每步按真实菜单权限串收放：有权限给按钮，没权限只显示「找管理员」，不产生死链。
+ * 2026-12-28 拍板 Q8：4 步与链接保持不变，首页可收起 / 展开（状态留在 index.vue 本地）。
  */
 export interface StartGuideStep {
   key: 'modules' | 'ai' | 'members' | 'settings';
