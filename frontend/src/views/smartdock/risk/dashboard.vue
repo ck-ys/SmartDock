@@ -56,7 +56,7 @@
                 文件防线运行中
                 <span class="ui-pill ui-pill--pos">生效</span>
               </div>
-              <div class="banner-sub">fileguard 结构检测拒险于传 + 文件审核先审后可见</div>
+              <div class="banner-sub">文件安全检测（按扩展名、文件头与深度扫描拦截风险文件）+ 文件审核先审后可见</div>
             </div>
             <span class="banner-go"
               >去文件审核 <el-icon><ArrowRight /></el-icon
@@ -204,8 +204,8 @@
                 </div>
                 <div class="defense-row">
                   <div class="defense-name">
-                    fileguard 结构检测
-                    <div class="defense-sub">扩展名/魔数/深扫，拒险于传</div>
+                    文件安全检测
+                    <div class="defense-sub">按扩展名、文件头与深度扫描拦截风险文件</div>
                   </div>
                   <span class="ui-pill ui-pill--pos">生效</span>
                 </div>

@@ -109,7 +109,7 @@
         <div class="mb-4">
           <!-- 各调用方分布 -->
           <el-card v-if="summary && summary.costByCaller" shadow="never" class="caller-overview-card">
-            <template #header><span>调用方成本分布（全部调用，不随下方筛选）</span></template>
+            <template #header><span>本租户全部调用（不随下方筛选）</span></template>
             <div class="ui-kpi-strip caller-strip">
               <div v-for="(cost, caller) in summary.costByCaller" :key="caller" class="ui-kpi">
                 <span class="ui-kpi__label">{{ callerLabel(String(caller)) }}</span>
@@ -120,7 +120,7 @@
           </el-card>
           <!-- 汇总失败时整张卡会消失，像这个模块不存在；留一张说明卡，别让版面无声塌掉 -->
           <el-card v-else-if="summaryError" shadow="never" class="caller-overview-card">
-            <template #header><span>调用方成本分布（全部调用，不随下方筛选）</span></template>
+            <template #header><span>本租户全部调用（不随下方筛选）</span></template>
             <p class="ui-error">调用方成本暂时取不到，点右上角「刷新数据」重试。</p>
           </el-card>
         </div>

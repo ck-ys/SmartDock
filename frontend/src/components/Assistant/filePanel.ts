@@ -441,7 +441,7 @@ export interface SandboxLineModel {
 /**
  * Q5-3 文件栏顶部小字（沙箱板 Q5 ★ 案 3，2026-12-17）：文案与数据同源，
  * 只认后端返回的 state / canRunScripts / title / message，不自己编状态。
- * 空值或未知状态返回 null（界面不渲染该行）；加载中由组件保持 null，不闪假状态。
+ * 空值或未知状态返回 null（调用方不渲染；2026-12-28 Q1 起展示在右侧面板顶部 .sp-sandbox，文件面板不再渲染状态行）；加载中由组件保持 null，不闪假状态。
  */
 export function sandboxLineModel(
   status: SandboxMemberStatusVo | null | undefined
@@ -461,6 +461,36 @@ export function sandboxLineModel(
     tone: 'off',
     text: title ? `现在不能运行脚本：${title}` : '现在不能运行脚本',
     title: message || title
+  };
+}
+
+export interface SandboxBadgeModel {
+  tone: SandboxLineTone;
+  /** 页签栏紧凑标签文字：「沙箱可用」/「沙箱不可用」 */
+  text: string;
+  /** 悬停 title：后端 message / title（都为空时回落状态说明） */
+  title: string;
+  /** 不可用时提供「去设置」入口 */
+  showSettings: boolean;
+}
+
+/**
+ * 2026-12-28 拍板 Q1 案 1：右栏页签栏紧凑状态标签。
+ * 复用 sandboxLineModel 的 tone 判定（不改口径），只把整行文案压成短标签。
+ * 空值 / 未知状态仍返回 null（加载中不渲染，不闪假状态）。
+ */
+export function sandboxBadgeModel(
+  status: SandboxMemberStatusVo | null | undefined
+): SandboxBadgeModel | null {
+  const line = sandboxLineModel(status);
+  if (!line) {
+    return null;
+  }
+  return {
+    tone: line.tone,
+    text: line.tone === 'ok' ? '沙箱可用' : '沙箱不可用',
+    title: line.title || line.text,
+    showSettings: line.tone === 'off'
   };
 }
 

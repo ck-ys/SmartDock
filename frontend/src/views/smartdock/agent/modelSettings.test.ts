@@ -3,9 +3,15 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   buildProviderNav,
+  canTestAiConnection,
+  failedHealthResultsByConfigId,
+  filterProviderNav,
   formatContextWindow,
+  healthResultView,
+  mapHealthResultsByConfigId,
   pickInitialProvider,
   providerConfigured,
+  resolveFilteredActiveProvider,
   splitProviderGroups,
   useTypeText
 } from './modelSettings';
@@ -86,13 +92,13 @@ describe('WS-11 厂商列表排序、已接入标注与自定义合并', () => {
     expect(nav2.custom[0].providerName).toBe('自定义');
   });
 
-  it('面板接线：左栏与下拉用 buildProviderNav，已接入厂商标注「已接入」文字', () => {
+  it('面板接线：左栏与下拉用 buildProviderNav，厂商行只留单状态点（title/aria-label 已接入/未接入）', () => {
     const panelSource = readFileSync(resolve(__dirname, 'ModelSettingsPanel.vue'), 'utf8');
     expect(panelSource).toContain('buildProviderNav');
     expect(panelSource).toContain('navOptions');
     expect(panelSource).toMatch(/v-for="p in navOptions"/);
     expect(panelSource).toContain('已接入');
-    expect(panelSource).toMatch(/v-for="p in groups\.builtin"[\s\S]{0,900}p\.configured/);
+    expect(panelSource).toMatch(/v-for="p in filteredGroups\.builtin"[\s\S]{0,900}p\.configured/);
   });
 });
 
@@ -168,9 +174,9 @@ describe('Q4-1 普通成员只读模型列表接线', () => {
     }
   });
 
-  it('canWrite=false 走只读分支：调 listAvailableAiModels、显示名称/厂商/免费按量/默认与空态失败态，不渲染钥匙卡或写操作', () => {
-    expect(template).toContain('v-if="!canWrite"');
-    const roStart = template.indexOf('<template v-if="!canWrite">');
+  it('canViewConfig=false 走只读分支：调 listAvailableAiModels、显示名称/厂商/免费按量/默认与空态失败态，不渲染钥匙卡或写操作', () => {
+    expect(template).toContain('v-if="!canViewConfig"');
+    const roStart = template.indexOf('<template v-if="!canViewConfig">');
     expect(roStart).toBeGreaterThanOrEqual(0);
     const roEnd = template.indexOf('<template v-else>', roStart);
     expect(roEnd).toBeGreaterThan(roStart);
@@ -195,11 +201,11 @@ describe('Q4-1 普通成员只读模型列表接线', () => {
     expect(template.slice(pkPos, template.indexOf('/>', pkPos))).toContain('v-if="canWrite"');
   });
 
-  it('init 在非 canWrite 时提前走只读请求，不请求 presets/list/formats；只读请求有迟到响应代数守卫', () => {
+  it('init 在非 canViewConfig 时提前走只读请求，不请求 presets/list/formats；只读请求有迟到响应代数守卫', () => {
     const initStart = panel.indexOf('async function init() {');
     expect(initStart).toBeGreaterThanOrEqual(0);
     const initBody = panel.slice(initStart, panel.indexOf('\n}\n', initStart));
-    const roGate = initBody.indexOf('if (!canWrite.value)');
+    const roGate = initBody.indexOf('if (!canViewConfig.value)');
     expect(roGate).toBeGreaterThanOrEqual(0);
     expect(initBody.indexOf('listAiProviderPresets()')).toBeGreaterThan(roGate);
     expect(initBody.indexOf('listAiApiFormats()')).toBeGreaterThan(roGate);
@@ -211,5 +217,143 @@ describe('Q4-1 普通成员只读模型列表接线', () => {
     expect(roFn).not.toContain('listAiConfig(');
     expect(roFn).toContain('++modelsSeq');
     expect(roFn).toContain('my !== modelsSeq');
+  });
+});
+
+describe('Q4 模型设置：左栏搜索 / 单状态点 / 测试连接', () => {
+  const panel = readFileSync(resolve(__dirname, 'ModelSettingsPanel.vue'), 'utf8');
+  const pure = readFileSync(resolve(__dirname, 'modelSettings.ts'), 'utf8');
+  const template = panel.slice(0, panel.indexOf('<script setup'));
+  const presets = [
+    { provider: 'DEEPSEEK', providerName: 'DeepSeek', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' },
+    { provider: 'OPENCODE', providerName: 'OpenCode', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' },
+    { provider: 'QWEN', providerName: '通义千问', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' },
+    { provider: 'CUSTOM', providerName: '自定义', baseUrl: '', modelName: '', apiFormat: 'CHAT_COMPLETIONS' }
+  ] as any;
+
+  it('搜索筛选按 providerName / provider 不区分大小写，空关键词原样返回', () => {
+    const nav = buildProviderNav(presets, () => false);
+    const open = filterProviderNav(nav, 'open');
+    expect(open.builtin.map((p) => p.provider)).toEqual(['OPENCODE']);
+    expect(open.custom).toEqual([]);
+    const deep = filterProviderNav(nav, 'DEEPSEEK');
+    expect(deep.builtin.map((p) => p.provider)).toEqual(['DEEPSEEK']);
+    const cn = filterProviderNav(nav, '通义');
+    expect(cn.builtin.map((p) => p.provider)).toEqual(['QWEN']);
+    const custom = filterProviderNav(nav, '自定义');
+    expect(custom.builtin).toEqual([]);
+    expect(custom.custom.map((p) => p.provider)).toEqual(['CUSTOM']);
+    expect(filterProviderNav(nav, '  ').builtin).toHaveLength(3);
+    const none = filterProviderNav(nav, 'zzzz');
+    expect(none.builtin).toEqual([]);
+    expect(none.custom).toEqual([]);
+  });
+
+  it('筛掉当前厂商时自动选首个匹配；无匹配保持原详情；关键词为空不动', () => {
+    const nav = buildProviderNav(presets, () => false);
+    expect(resolveFilteredActiveProvider(nav, 'DEEPSEEK', 'open')).toBe('OPENCODE');
+    expect(resolveFilteredActiveProvider(nav, 'OPENCODE', 'open')).toBe('OPENCODE');
+    expect(resolveFilteredActiveProvider(nav, 'DEEPSEEK', '')).toBe('DEEPSEEK');
+    expect(resolveFilteredActiveProvider(nav, 'DEEPSEEK', 'zzzz')).toBe('DEEPSEEK');
+  });
+
+  it('面板接线：左栏顶部搜索框、无匹配空态、移动端 filterable select 保留', () => {
+    expect(template).toContain('placeholder="搜索厂商…"');
+    expect(template).toContain('v-model="vendorKeyword"');
+    expect(template).toContain('filteredGroups.builtin');
+    expect(template).toContain('filteredGroups.custom');
+    expect(template).toContain('没有匹配的厂商');
+    expect(panel).toContain('filterProviderNav(groups.value, vendorKeyword.value)');
+    expect(panel).toContain('resolveFilteredActiveProvider');
+    expect(template).toContain('filterable');
+    expect(template).toContain('msp-nav-mobile');
+  });
+
+  it('单状态点：去掉 msp-conn-tag，两组都只留 msp-dot 且带 title 与 aria-label', () => {
+    expect(template).not.toContain('msp-conn-tag');
+    expect(panel).not.toContain('.msp-conn-tag');
+    expect((template.match(/class="msp-dot"/g) || []).length).toBe(2);
+    const builtinStart = template.indexOf('v-for="p in filteredGroups.builtin"');
+    const builtinBlock = template.slice(builtinStart, template.indexOf('</button>', builtinStart));
+    expect(builtinBlock).toContain(':title="p.configured ? \'已接入\' : \'未接入\'"');
+    expect(builtinBlock).toContain(':aria-label="p.configured ? \'已接入\' : \'未接入\'"');
+    const customStart = template.indexOf('v-for="p in filteredGroups.custom"');
+    const customBlock = template.slice(customStart, template.indexOf('</button>', customStart));
+    expect(customBlock).toContain(':title="p.configured ? \'已接入\' : \'未接入\'"');
+    expect(customBlock).toContain(':aria-label="p.configured ? \'已接入\' : \'未接入\'"');
+  });
+
+  it('测试连接权限：ownerGate && smartdock:ai:list（不是 add/edit）；仅持 ai:list 的负责人也能看模型区并测试', () => {
+    expect(canTestAiConnection(false, ['*:*:*'])).toBe(false);
+    expect(canTestAiConnection(true, [])).toBe(false);
+    expect(canTestAiConnection(true, ['smartdock:ai:add', 'smartdock:ai:edit'])).toBe(false);
+    expect(canTestAiConnection(true, ['smartdock:ai:list'])).toBe(true);
+    expect(canTestAiConnection(true, ['*:*:*'])).toBe(true);
+    expect(canTestAiConnection(true, undefined)).toBe(false);
+    expect(pure).toContain("p.includes('smartdock:ai:list')");
+    expect(panel).toContain('canTestAiConnection(ownerGate.value, userStore.permissions)');
+    expect(panel).toContain('const canViewConfig = computed(() => canWrite.value || canTestConnection.value)');
+    expect(panel).toMatch(/async function loadModels\(\) \{\s*if \(!props\.tenantId \|\| !canViewConfig\.value\) return;/);
+  });
+
+  it('测试结果按 configId 对位；老后端全无 configId 才退回下标；行内文案含延迟/错误', () => {
+    const models = [{ configId: 11 }, { configId: 22 }];
+    const mapped = mapHealthResultsByConfigId(models, [
+      { configId: 22, success: false, message: '连接超时' },
+      { configId: 11, success: true, message: 'OK', latencyMs: 120 }
+    ]);
+    expect(mapped['11'].success).toBe(true);
+    expect(mapped['22'].success).toBe(false);
+    const fallback = mapHealthResultsByConfigId(models, [
+      { success: true, message: 'OK', latencyMs: 10 },
+      { success: false, message: 'err' }
+    ]);
+    expect(fallback['11'].success).toBe(true);
+    expect(fallback['22'].success).toBe(false);
+    expect(healthResultView({ configId: 11, success: true, message: 'OK', latencyMs: 120 })).toEqual({
+      tone: 'ok',
+      text: '连通 120ms',
+      title: 'OK'
+    });
+    expect(healthResultView({ configId: 11, success: true, message: '', latencyMs: 0 })?.text).toBe('连通 0ms');
+    expect(healthResultView({ configId: 11, success: false, message: '连接超时' })).toEqual({
+      tone: 'fail',
+      text: '失败：连接超时',
+      title: '连接超时'
+    });
+    expect(healthResultView(null)).toBeNull();
+    const failed = failedHealthResultsByConfigId(models, '请求超时');
+    expect(failed['11']).toEqual({ configId: 11, success: false, message: '请求超时' });
+    expect(failed['22']).toEqual({ configId: 22, success: false, message: '请求超时' });
+    expect(failedHealthResultsByConfigId(models, '')['11'].message).toBe('测试连接失败');
+  });
+
+  it('面板接线：模型区测试连接按钮、无模型置灰、确认框、取消不发请求、行内结果与重试', () => {
+    expect(panel).toContain('healthCheckAiConfigs');
+    expect(template).toContain('测试连接');
+    expect(template).toContain(':disabled="!activeModels.length"');
+    expect(template).toContain(':loading="healthCheckLoading"');
+    expect(template).toContain('@click="openHealthCheck()"');
+    expect(template).toContain('healthResultOf(row)');
+    expect(template).toContain('msp-health');
+    expect(template).toContain('重试');
+    expect(template).toContain('openHealthCheck([row])');
+    expect(panel).toContain('healthResults.value[String(row.configId)]');
+    const fnStart = panel.indexOf('async function openHealthCheck(');
+    expect(fnStart).toBeGreaterThanOrEqual(0);
+    const fnEnd = panel.indexOf('\n}\n', fnStart);
+    const fn = panel.slice(fnStart, fnEnd);
+    const confirmPos = fn.indexOf('ElMessageBox.confirm');
+    const callPos = fn.indexOf('healthCheckAiConfigs(');
+    expect(confirmPos).toBeGreaterThanOrEqual(0);
+    expect(callPos).toBeGreaterThan(confirmPos);
+    expect(fn.slice(confirmPos, callPos)).toMatch(/catch\s*\{\s*return;\s*\}/);
+    expect(fn).toContain('真实 API 调用');
+    expect(fn).toContain('可能耗时或产生费用');
+    expect(fn).toContain('healthCheckAiConfigs(rows.map((m) => m.configId))');
+    expect(fn).toContain('mapHealthResultsByConfigId(rows, results)');
+    expect(fn).toContain('failedHealthResultsByConfigId(rows, msg)');
+    expect(fn).toContain('ElMessage.error(msg)');
+    expect(template).toContain('当前账号只能查看，请联系管理员或负责人在后台添加');
   });
 });

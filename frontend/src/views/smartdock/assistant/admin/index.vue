@@ -9,7 +9,6 @@
       <template #badges>
         <StatusPill v-if="cfg.enabled" tone="ok" text="已开通" />
         <StatusPill v-else tone="muted" text="未开通" />
-        <StatusPill tone="info" text="试点期" />
       </template>
       <template #nav>
         <AdminNav :items="navItems" :model-value="tab" @select="jumpTo" />
@@ -36,11 +35,11 @@
           </ul>
         </SectionCard>
 
-        <!-- 第二块：数字是背景（有权限才看得到用量） -->
+        <!-- 第二块：最近在发生什么（有权限才看得到用量） -->
         <SectionCard
           v-if="checkPermi(['smartdock:assistant:config'])"
           title="最近在发生什么"
-          note="数字是背景：先确认有没有要处理的，再看量级"
+          note="先看要处理的事，再看数量"
         >
           <div class="stat-grid" v-loading="statsLoading">
             <div class="stat-card"><StatTile :value="stats?.conversations ?? '—'" label="会话" /></div>
@@ -59,7 +58,7 @@
             v-if="checkPermi(['smartdock:assistant:config'])"
             class="health-card"
             title="运行健康"
-            :note="`自本次启动累计（${healthSince} 起）· 服务重启后重新计数`"
+            note="本次服务启动以来（重启后重新计数）"
           >
             <div class="health-grid" v-loading="healthLoading">
               <div>
@@ -630,7 +629,7 @@
                   <span class="cap-sub">原因：{{ capCondition(row) }}</span>
                 </div>
                 <span class="risk-badge" :class="row.riskLevel">{{ RISK_LABEL[row.riskLevel] }}</span>
-                <el-button size="small" @click="goRuleMemory(row)">去规则段开启</el-button>
+                <el-button size="small" @click="goRuleMemory(row)">{{ row.toolNames[0] === 'save_memory' ? '去记忆页开启' : row.toolNames[0]?.startsWith('mcp:') ? '去外部服务开启' : '去规则段开启' }}</el-button>
               </div>
             </div>
           </div>
@@ -780,40 +779,6 @@
               >
                 <span class="hint-dot">ⓘ</span>
               </el-tooltip>
-            </SettingRow>
-            <SettingRow title="长期记忆" desc="开启后用户偏好跨会话生效；各人可在「记忆」页查看和删除自己的记忆">
-              <el-switch v-model="memoryOn" :loading="saving" @change="onMemoryToggle" />
-              <span class="sadm-val">{{ memoryOn ? '已开启' : '未开启' }}</span>
-            </SettingRow>
-            <SettingRow
-              title="回合结束后自动记"
-              desc="开启后，每段有内容的对话结束后会调用模型，把值得长期记住的偏好记下来（解析失败最多再试 1 次；默认开启；长期记忆关闭时不起作用）"
-            >
-              <el-switch
-                v-model="memoryAutoOn"
-                :loading="saving"
-                :disabled="!memoryOn || saving"
-                :title="memoryOn ? '' : '先开长期记忆'"
-                @change="onMemoryAutoToggle"
-              />
-              <span class="sadm-val">{{ !memoryOn ? '先开长期记忆' : memoryAutoOn ? '已开启' : '未开启' }}</span>
-            </SettingRow>
-            <SettingRow
-              title="自动整理"
-              desc="记忆多了以后由系统自动合并重复、归档不常用的；默认只出整理方案不改记忆（首周），可改成自动应用；长期记忆关闭时不起作用"
-            >
-              <el-select
-                v-model="memoryConsolidateMode"
-                size="small"
-                style="width: 168px"
-                :disabled="!memoryOn || saving"
-                :title="memoryOn ? '' : '先开长期记忆'"
-                @change="onMemoryConsolidateChange"
-              >
-                <el-option label="只出不改（推荐）" value="preview" />
-                <el-option label="自动应用" value="auto" />
-              </el-select>
-              <span class="sadm-val">{{ !memoryOn ? '先开长期记忆' : memoryConsolidateMode === 'auto' ? '自动应用' : '只出不改' }}</span>
             </SettingRow>
             <!-- Q5（2026-12-27）：每日工作摘要——08:00 汇总昨天助手使用与自动化运行，推给租户管理员（复用站内通知+SSE） -->
             <SettingRow title="每日摘要" desc="每天 08:00 汇总昨天的助手使用与自动化运行情况，推送给管理员；没有新活动时不打扰">
@@ -1963,8 +1928,6 @@ import { getWorkspaceAdminInfo, type WorkspaceAdminInfoVo } from '@/api/smartdoc
 import { getConversionOverview, type ConversionAdminVo } from '@/api/smartdock/assistant/conversion';
 import { checkRuntime, getRuntime, getSandboxStatus, toggleRuntime, type RuntimeVo, type SandboxStatusVo } from '@/api/smartdock/assistant/runtime';
 import { formatBytes } from '@/components/Assistant/fileCard';
-import { memoryAutoOptionEnabled } from '@/views/smartdock/assistant/memory/memoryView';
-import { memoryConsolidateModeOf } from '@/views/smartdock/assistant/memory/memoryView';
 import { listTenantWallet } from '@/api/smartdock/tenant-wallet';
 // 额度三级管控批（Q21=1）：档位按钮要读本周积分池（周池 ÷ 7 ÷ 在册人数 现算）
 import { getMyCreditSummary } from '@/api/smartdock/ai-credit';
@@ -2435,70 +2398,6 @@ async function openDisable() {
   }
   cfg.value.enabled = false;
   void onToggle();
-}
-
-/* ===== 长期记忆开关（二站④ AU-53）：码值串 '1'/'0' 同 enabled 口径 ===== */
-const memoryOn = computed({
-  get: () => cfg.value.memoryEnabled === '1',
-  set: (v: boolean) => {
-    cfg.value.memoryEnabled = v ? '1' : '0';
-  }
-});
-async function onMemoryToggle() {
-  saving.value = true;
-  try {
-    await updateAssistantConfig({ memoryEnabled: cfg.value.memoryEnabled });
-    ElMessage.success(memoryOn.value ? '长期记忆已开启——新会话即生效（进行中的旧会话需重开）' : '长期记忆已关闭');
-  } catch {
-    ElMessage.error('保存失败，请稍后再试');
-    cfg.value.memoryEnabled = memoryOn.value ? '0' : '1';
-  } finally {
-    saving.value = false;
-  }
-}
-
-/* ===== P1 / D14：回合结束后自动记（memoryOptions.auto，默认开；只提交 auto 键，后端合并其余键） ===== */
-const memoryAutoOn = computed({
-  get: () => memoryAutoOptionEnabled(cfg.value.memoryOptions),
-  set: (v: boolean) => {
-    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), auto: v ? '1' : '0' };
-  }
-});
-async function onMemoryAutoToggle() {
-  const want = memoryAutoOn.value;
-  saving.value = true;
-  try {
-    await updateAssistantConfig({ memoryOptions: JSON.stringify({ auto: want ? '1' : '0' }) });
-    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), auto: want ? '1' : '0' };
-    ElMessage.success(want ? '回合结束后自动记已开启' : '回合结束后自动记已关闭');
-  } catch {
-    ElMessage.error('保存失败，请稍后再试');
-    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), auto: want ? '0' : '1' };
-  } finally {
-    saving.value = false;
-  }
-}
-
-/* ===== P3 / D12：自动整理模式（memoryOptions.consolidate，默认 preview；只提交 consolidate 键，后端合并其余键） ===== */
-const memoryConsolidateMode = computed({
-  get: () => memoryConsolidateModeOf(cfg.value.memoryOptions),
-  set: (v: string) => {
-    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), consolidate: v === 'auto' ? 'auto' : 'preview' };
-  }
-});
-async function onMemoryConsolidateChange() {
-  const want = memoryConsolidateMode.value === 'auto' ? 'auto' : 'preview';
-  saving.value = true;
-  try {
-    await updateAssistantConfig({ memoryOptions: JSON.stringify({ consolidate: want }) });
-    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), consolidate: want };
-    ElMessage.success(want === 'auto' ? '自动整理已改为自动应用' : '自动整理已改为只出不改');
-  } catch {
-    ElMessage.error('保存失败，请稍后再试');
-    cfg.value.memoryOptions = { ...(cfg.value.memoryOptions ?? {}), consolidate: want === 'auto' ? 'preview' : 'auto' };
-  } finally {
-    saving.value = false;
-  }
 }
 
 /* ===== 批A-1：压缩策略=只读派生（后端 /config 下发 compaction 块；本页不提供写入口） ===== */
@@ -3375,7 +3274,6 @@ async function loadStats() {
 /* ===== 稳流② Q8②：运行健康卡（run 终态分布+追问失败分类；加载失败静默隐藏数字） ===== */
 const healthLoading = ref(false);
 const health = ref<AssistantHealthReport>({ since: '', runOutcomes: {}, followupOutcomes: {} });
-const healthSince = computed(() => (health.value.since ? health.value.since.replace('T', ' ').slice(0, 16) : '—'));
 async function loadHealth() {
   healthLoading.value = true;
   try {
@@ -3721,7 +3619,7 @@ const attentionItems = computed(() => {
       out.push({ level: 'bad', title: '助手是停用状态', desc: '所有用户看不到入口，发消息会被直接拒绝。', action: '去开通', tab: 'rules' });
     }
     if (cfg.value.memoryEnabled !== '1') {
-      out.push({ level: 'warn', title: '长期记忆是关闭的', desc: '保存长期记忆这项能力不会出现，用户偏好不会跨会话保留。', action: '去开启', tab: 'rules' });
+      out.push({ level: 'warn', title: '长期记忆是关闭的', desc: '保存长期记忆这项能力不会出现，用户偏好不会跨会话保留。', action: '去开启', tab: 'rules', route: '/ai/memory' });
     }
     const openHigh = tgRows.value.filter((r) => r.riskLevel === 'high' && capAvailable(r) && capTierOf(r, tgDraft.value) === 'member');
     if (openHigh.length) {
@@ -3744,14 +3642,14 @@ const attentionItems = computed(() => {
     }
     const offMcp = mcpRows.value.filter((s) => s.enabled !== '1');
     if (offMcp.length) {
-      // 三审 P2：MCP 已搬去 /ai/assistant-caps?s=mcp——能力段只剩工具闸，跳 caps 等于给了个改不了的入口
+      // 三审 P2：MCP 已搬去工作台设置 mcp 分节——能力段只剩工具闸，跳 caps 等于给了个改不了的入口
       out.push({
         level: 'info',
         title: `${offMcp.length} 个外部服务已停用`,
         desc: '对应的能力当前不会出现在会话里。',
         action: '去看看',
         tab: 'caps',
-        route: '/ai/assistant-caps?s=mcp'
+        route: '/agent/settings?s=mcp'
       });
     }
   }
@@ -4021,14 +3919,22 @@ const capOpenHigh = computed(() =>
 );
 /** 当前不会出现的配置缺项（含未开启的能力与服务已停的外部服务） */
 const capNaRows = computed(() => tgRows.value.filter((r) => !capAvailable(r)));
-/** 灰行的指路：长期记忆回规则段开，其余外部服务在本页下方启停 */
+/** 灰行的指路：长期记忆去后台「记忆」页，外部服务去工作台设置 mcp 分节，联网搜索去本页规则段 */
 function goRuleMemory(row: TgRowUi) {
-  if (row.toolNames[0] === 'save_memory') {
-    jumpTo('rules');
-    ElMessage.info('在「规则」页签打开长期记忆开关');
+  const first = row.toolNames[0] ?? '';
+  if (first === 'save_memory') {
+    router.push('/ai/memory');
     return;
   }
-  ElMessage.info('在下方「外部服务」里启用对应服务');
+  if (first.startsWith('mcp:')) {
+    router.push('/agent/settings?s=mcp');
+    return;
+  }
+  if (first === 'web_search') {
+    void jumpTo('rules');
+    return;
+  }
+  ElMessage.info('请到「能力中心」开启对应服务');
 }
 
 /* ===== 能力详情抽屉：技术名只在这里出现 ===== */

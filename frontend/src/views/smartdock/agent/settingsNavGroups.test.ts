@@ -4,6 +4,7 @@ import {
   buildSettingsNavGroups,
   canManageAgentSection,
   isAgentSettingsSection,
+  isMobileNavAtEnd,
   resolveSettingsRouteSection,
   settingsSectionQuery
 } from './settingsNavGroups';
@@ -191,5 +192,29 @@ describe('Q4-1 模型设置导航可见性与只读标记', () => {
     const memberGroups = buildSettingsNavGroups({ ...MEMBER, mode: 'org', runtimeAccess: 'hidden' });
     expect(memberGroups[1].items[0].readOnly).toBe(true);
     expect(memberGroups.every((g) => g.items.every((i) => i.badge === undefined))).toBe(true);
+  });
+});
+
+describe('Q6-1 手机档顶部分节条（2026-12-28）', () => {
+  it('抽屉可见入口共 14 个：个人 6 + 工作区 1 + 智能体 7（13 个分节 + 1 个外链）', () => {
+    for (const actor of [SUPER, MEMBER]) {
+      const groups = buildSettingsNavGroups({ ...actor, mode: 'org', runtimeAccess: actor === SUPER ? 'edit' : 'hidden' });
+      expect(groups.map((g) => g.items.length)).toEqual([6, 1, 7]);
+      const visible = groups.flatMap((g) => g.items).filter((it) => it.ready !== false);
+      expect(visible).toHaveLength(14);
+      expect(visible.filter((it) => it.to)).toHaveLength(1);
+      expect(visible.find((it) => it.to)?.key).toBe('usage-self');
+      expect(visible.filter((it) => it.section)).toHaveLength(13);
+    }
+  });
+
+  it('分节条滚到最右 / 无溢出时判定为末尾（1px 容差），用于切换右端渐隐', () => {
+    expect(isMobileNavAtEnd(0, 350, 800)).toBe(false);
+    expect(isMobileNavAtEnd(448, 350, 800)).toBe(false);
+    expect(isMobileNavAtEnd(449, 350, 800)).toBe(true);
+    expect(isMobileNavAtEnd(450, 350, 800)).toBe(true);
+    expect(isMobileNavAtEnd(0, 390, 390)).toBe(true);
+    expect(isMobileNavAtEnd(0, 390, 391)).toBe(true);
+    expect(isMobileNavAtEnd(0, 390, 392)).toBe(false);
   });
 });

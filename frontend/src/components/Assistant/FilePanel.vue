@@ -43,18 +43,7 @@
     </div>
 
     <template v-if="activeTab === 'files'">
-    <!-- 沙箱板 Q5-3：文件页签顶部常驻小字——同源 getSandboxMemberStatus，加载中/失败不显示 -->
-    <div
-      v-if="sandboxLine"
-      class="fp-sandbox-line"
-      :class="'is-' + sandboxLine.tone"
-      :data-sandbox-line="sandboxLine.tone"
-      :title="sandboxLine.title"
-      role="status"
-    >
-      <span class="fp-sandbox-dot" aria-hidden="true"></span>
-      <span class="fp-sandbox-text">{{ sandboxLine.text }}</span>
-    </div>
+    <!-- 2026-12-28 拍板 Q1 案 1：沙箱状态已收进宿主 WorkspaceSidePane 页签栏，文件面板不再占整行 -->
     <!-- 项目工作区 F7：项目任务的共享文件标题（普通任务不显示，保持原样） -->
     <div v-if="isProjectTask" class="fp-shared" :title="sharedTitle">{{ sharedTitle }}</div>
     <div class="fp-head">
@@ -427,7 +416,11 @@
       </p>
       <p v-else-if="listLoading" class="fp-loading">正在读取文件清单…</p>
       <p v-else-if="filterEmptyMessage" class="fp-empty">{{ filterEmptyMessage }}</p>
-      <p v-else class="fp-empty">本会话还没有文件。让助手写一个，或上传附件。</p>
+      <div v-else class="fp-empty fp-empty-upload">
+        <p class="fp-empty-title">本会话还没有文件</p>
+        <p class="fp-empty-desc">上传一个附件，或直接让助手在对话里新建。</p>
+        <button type="button" class="fp-b fp-b-main fp-upload-btn" @click="emit('upload')">上传附件</button>
+      </div>
       </template>
     </div>
 
@@ -796,7 +789,7 @@ import VueJsonPretty from 'vue-json-pretty';
 import 'vue-json-pretty/lib/styles.css';
 import { fileErrorMessage } from '@/api/smartdock/assistant/fileErrorMessage';
 import { isBusinessErrorCode } from '@/utils/businessError';
-import { filePanel, sandboxLineModel, type SandboxLineModel } from './filePanel';
+import { filePanel } from './filePanel';
 import { pickDisplayBytes } from './filePanelBytes';
 import {
   DELETE_CONFIRM_HINT,
@@ -814,7 +807,6 @@ import {
   validateNewFolderPath,
   validateRenameName
 } from './fileOrganize';
-import { getSandboxMemberStatus } from '@/api/smartdock/assistant/runtime';
 import { ARCHIVE_PREVIEW_HINT, docShapeLine, extOf, formatBytes, isDocPath, isImagePath, isZipPath } from './fileCard';
 import {
   csvPagerLabel,
@@ -917,6 +909,8 @@ const emit = defineEmits<{
   quote: [ref: FileQuoteRef];
   /** WP-E：嵌入模式下页签切换上浮给 WorkspaceSidePane（siderTabs） */
   'update:tab': [tab: 'files' | 'review'];
+  /** 2026-12-28 拍板 Q1 案 1：空态「上传附件」→ 宿主调 Composer 现有 pickFile 通道 */
+  upload: [];
 }>();
 
 const state = filePanel.state;
@@ -1708,27 +1702,6 @@ async function onRestoreTrash(item: WorkspaceTrashItemVo): Promise<void> {
   }
 }
 
-// ── 沙箱板 Q5-3：文件页签顶部小字（与成员状态接口同源；加载中/失败不显示，序号守卫丢迟到回包）──
-const sandboxLine = ref<SandboxLineModel | null>(null);
-let sandboxSeq = 0;
-let sandboxUnmounted = false;
-async function refreshSandboxLine(): Promise<void> {
-  const tid = state.threadId;
-  const seq = ++sandboxSeq;
-  try {
-    const status = await getSandboxMemberStatus();
-    if (sandboxUnmounted || seq !== sandboxSeq || state.threadId !== tid) {
-      return;
-    }
-    sandboxLine.value = sandboxLineModel(status);
-  } catch {
-    if (sandboxUnmounted || seq !== sandboxSeq || state.threadId !== tid) {
-      return;
-    }
-    sandboxLine.value = null;
-  }
-}
-
 // ── Q6-1：版本弹窗里的三个动作（弹窗不关，方便连点几版对比）───────────────
 function onVersionView(version: number): void {
   emit('version', version);
@@ -2046,7 +2019,6 @@ function onRefreshClick(): void {
   emit('retry');
   void loadTreeDirs();
   void loadDocShapes();
-  void refreshSandboxLine();
 }
 watch(
   () => state.threadId,
@@ -2071,8 +2043,6 @@ watch(
     trashError.value = '';
     trashNotice.value = '';
     trashSeq++;
-    sandboxLine.value = null;
-    void refreshSandboxLine();
     void loadTrash(true);
   }
 );
@@ -2175,8 +2145,6 @@ function onEsc(e: KeyboardEvent): void {
 onMounted(() => {
   document.addEventListener('click', onDocClick);
   window.addEventListener('keydown', onEsc);
-  sandboxUnmounted = false;
-  void refreshSandboxLine();
   if (state.threadId) {
     void loadTrash(true);
   }
@@ -2255,9 +2223,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', onDocClick);
   window.removeEventListener('keydown', onEsc);
   revokeImg();
-  // 沙箱板 Q5-3：卸载后迟到回包一律丢弃
-  sandboxUnmounted = true;
-  sandboxSeq++;
   trashSeq++;
 });
 </script>
@@ -3019,6 +2984,39 @@ export function filePanelUploadModel(batch: FolderUploadBatchLike | null | undef
   color: var(--dcs-text-secondary);
   font-size: var(--dcs-font-xs);
 }
+.fp-empty-upload {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 20px 10px;
+  text-align: center;
+}
+.fp-empty-title {
+  margin: 0;
+  color: var(--dcs-text-primary);
+  font-size: var(--dcs-font-md);
+  font-weight: 600;
+}
+.fp-empty-desc {
+  margin: 0;
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+}
+.fp-upload-btn {
+  margin-top: 4px;
+  padding: 4px 12px;
+  border: 1px solid var(--dcs-text-primary);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--dcs-text-primary);
+  color: var(--dcs-bg-card);
+  font-size: var(--dcs-font-sm);
+  cursor: pointer;
+}
+.fp-upload-btn:hover {
+  opacity: 0.88;
+}
 
 /* ── 答案区板 Q1-1 / Q2-1 / Q3-1 / Q5-1（2026-12-17）：双页签 + 审查页 + 工具栏 ── */
 .fp-tabs {
@@ -3574,38 +3572,6 @@ export function filePanelUploadModel(batch: FolderUploadBatchLike | null | undef
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--dcs-text-secondary);
-}
-.fp-sandbox-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--color-border, var(--app-warm-rule));
-  font-size: var(--dcs-font-xs);
-  line-height: 16px;
-  color: var(--dcs-text-secondary);
-  flex: none;
-  min-width: 0;
-
-  &.is-ok .fp-sandbox-dot {
-    background: var(--dcs-color-success);
-  }
-  &.is-off .fp-sandbox-dot {
-    background: var(--dcs-text-placeholder);
-  }
-}
-.fp-sandbox-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--dcs-text-placeholder);
-}
-.fp-sandbox-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .fp-organize-btn {
   flex: none;

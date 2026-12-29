@@ -12,14 +12,14 @@
       <template #header>
         <div class="panel-head">
           <span>回放任务</span>
-          <span class="muted small">断点续跑 · 重算幂等（事件账本 append-only）· 完成后对账数字前后对比</span>
+          <span class="muted small">断点续跑 · 重算幂等（事件账本只追加、不修改）· 完成后前后对比数字</span>
         </div>
       </template>
       <el-table v-loading="loading" class="ui-table" :data="tasks">
         <template #empty>
           <div class="ui-empty">
             <p class="ui-empty__title">还没有回放任务</p>
-            <p class="ui-empty__hint">选择时间窗发起一次回放，完成后这里会显示前后对账数字</p>
+            <p class="ui-empty__hint">选择时间窗发起一次回放，完成后这里会显示前后对比数字</p>
           </div>
         </template>
         <el-table-column label="任务" width="150">

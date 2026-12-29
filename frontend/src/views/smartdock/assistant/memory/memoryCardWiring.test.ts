@@ -96,18 +96,20 @@ describe('记忆页 P0：卡片带状态标签与最近使用；空态有去对�
     expect(card).toContain('最近使用');
   });
 
-  it('空态提供「去对话」按钮，跳工作台会话页', () => {
+  it('空态提供「去对话」按钮，跳工作台会话页；「去后台记忆页开启」指向后台记忆页', () => {
     const empty = fnBody(memory, '还没有长期记忆', 'v-else-if="shown.length === 0"');
     expect(empty).toContain('去对话');
     expect(memory).toContain('function goChat(');
     expect(memory).toContain("router.push('/agent')");
+    expect(memory).toContain("router.push('/ai/memory')");
+    expect(memory).not.toContain('ASSISTANT_ADMIN_PATH');
   });
 });
 
 describe('记忆页 P0：空态 / 加载 / 失败 / 无权限 / 满载都有文字标识', () => {
   it('五种状态都在模板里，不靠隐藏按钮代替无权限文案', () => {
     expect(memory).toContain('记忆未开启');
-    expect(memory).toContain('去管理页开启');
+    expect(memory).toContain('去后台记忆页开启');
     expect(memory).toContain('还没有长期记忆');
     expect(memory).toContain('正在加载');
     expect(memory).toContain('记忆加载失败');

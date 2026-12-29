@@ -121,4 +121,12 @@ describe('Q3-1 企业后台开始使用与租户入口', () => {
     expect(gateway).not.toContain('ProviderKeysCard');
     expect(gateway).not.toContain('el-form');
   });
+
+  it('Q8B：首页「开始使用」保留 4 步与链接，只增加收起 / 展开入口', () => {
+    const index = fs.readFileSync(path.resolve(HERE, '../../index.vue'), 'utf8');
+    expect(index).toContain('v-for="(step, idx) in startSteps"');
+    expect(index).toContain('startGuideCollapsed');
+    expect(index).toContain("startGuideCollapsed ? '展开' : '收起'");
+    expect(index).toContain('v-if="!startGuideCollapsed"');
+  });
 });

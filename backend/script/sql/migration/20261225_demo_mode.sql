@@ -22,9 +22,10 @@ ON CONFLICT (role_id) DO NOTHING;
 -- 3) 收窄该角色的菜单与权限（先删该角色旧授权再按显式 menu_id 白名单插，不用 perms 反查以免误带 9001/12075）
 DELETE FROM public.sys_role_menu WHERE role_id = 9100000101;
 
+-- 2026-12-28 Q5：11928（后台记忆）改为租户配置页，不再授予演示成员（与 20261228_memory_menu_split.sql 一致）
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT 9100000101, m.menu_id FROM public.sys_menu m
-WHERE m.menu_id = ANY(ARRAY[12000,11986,9070,11979,11980,11981,9000,9005,9020,9040,11930,11920,11921,11928,12060,12081,9150,11960]::bigint[]) AND m.status = '0'
+WHERE m.menu_id = ANY(ARRAY[12000,11986,9070,11979,11980,11981,9000,9005,9020,9040,11930,11920,11921,12060,12081,9150,11960]::bigint[]) AND m.status = '0'
 ON CONFLICT DO NOTHING;
 
 -- 若 user_id=9100000004 曾被软删占坑（且当前没有同名活跃 demo），先复活该行为正常 demo，避免主键冲突被静默跳过

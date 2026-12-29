@@ -9,11 +9,11 @@ import type {
   WorkspaceFileVo,
   WorkspaceTrashItemVo
 } from '@/api/smartdock/assistant/workspaceFile';
-import type { SandboxMemberStatusVo } from '@/api/smartdock/assistant/runtime';
 import type { ReviewTurnLike } from './reviewGroups';
 
 /**
- * 文件面板 · 文件整理 + 回收站 + busy 禁用 + Q5 小字 + 审查直达（沙箱板 Q1-1 / Q5-3，契约 §1.1 / §1.2）。
+ * 文件面板 · 文件整理 + 回收站 + busy 禁用 + 审查直达（沙箱板 Q1-1，契约 §1.1 / §1.2）。
+ * 沙箱状态标签已收进宿主页签栏（2026-12-28 拍板 Q1 案 1），不在本文件测。
  *
  * @vitest-environment jsdom
  */
@@ -34,9 +34,6 @@ vi.mock('@/api/smartdock/assistant/conversion', () => ({
   listConversionTasks: vi.fn(async () => []),
   retryConversion: vi.fn(async () => ({}))
 }));
-vi.mock('@/api/smartdock/assistant/runtime', () => ({
-  getSandboxMemberStatus: vi.fn()
-}));
 
 import {
   deleteWorkspaceFile,
@@ -49,7 +46,6 @@ import {
   renameWorkspaceFile,
   restoreWorkspaceTrash
 } from '@/api/smartdock/assistant/workspaceFile';
-import { getSandboxMemberStatus } from '@/api/smartdock/assistant/runtime';
 
 const dirsMock = listWorkspaceFilesWithDirs as unknown as ReturnType<typeof vi.fn>;
 const trashMock = listWorkspaceTrash as unknown as ReturnType<typeof vi.fn>;
@@ -58,26 +54,10 @@ const renameMock = renameWorkspaceFile as unknown as ReturnType<typeof vi.fn>;
 const moveMock = moveWorkspaceFile as unknown as ReturnType<typeof vi.fn>;
 const deleteMock = deleteWorkspaceFile as unknown as ReturnType<typeof vi.fn>;
 const restoreMock = restoreWorkspaceTrash as unknown as ReturnType<typeof vi.fn>;
-const sandboxMock = getSandboxMemberStatus as unknown as ReturnType<typeof vi.fn>;
 const contentMock = getWorkspaceFileContent as unknown as ReturnType<typeof vi.fn>;
 const versionsMock = listWorkspaceFileVersions as unknown as ReturnType<typeof vi.fn>;
 
 const DAY = 24 * 60 * 60 * 1000;
-
-const NOT_READY_STATUS: SandboxMemberStatusVo = {
-  state: 'NOT_READY',
-  canRunScripts: false,
-  reasonCategory: 'DISABLED',
-  title: '运行环境未开启',
-  message: '这项需要运行环境；管理员开启后可以运行脚本'
-};
-const READY_STATUS: SandboxMemberStatusVo = {
-  state: 'READY',
-  canRunScripts: true,
-  reasonCategory: 'NONE',
-  title: '运行环境可用',
-  message: '现在可以运行脚本'
-};
 
 let currentFiles: WorkspaceFileVo[] = [];
 let currentDirs: WorkspaceDirVo[] = [];
@@ -197,12 +177,11 @@ beforeEach(() => {
   filePanel.setThread(null);
   currentFiles = [];
   currentDirs = [];
-  for (const m of [dirsMock, trashMock, mkdirMock, renameMock, moveMock, deleteMock, restoreMock, sandboxMock, contentMock, versionsMock]) {
+  for (const m of [dirsMock, trashMock, mkdirMock, renameMock, moveMock, deleteMock, restoreMock, contentMock, versionsMock]) {
     m.mockReset();
   }
   dirsMock.mockImplementation(async () => listVo(currentFiles, currentDirs));
   trashMock.mockResolvedValue([]);
-  sandboxMock.mockResolvedValue({ ...NOT_READY_STATUS });
   versionsMock.mockResolvedValue([]);
   contentMock.mockResolvedValue(null);
   filePanel.registerLoaders({ list: async () => currentFiles.slice() });
@@ -600,95 +579,6 @@ describe('busy 禁用（助手运行中不能整理文件）', () => {
     resolveMkdir(listVo(currentFiles, currentDirs));
     await flush();
     expect((host.querySelector('.fp-mkdir') as HTMLButtonElement).disabled).toBe(false);
-  });
-});
-
-describe('Q5-3 文件栏顶部小字（同源状态，失败隐藏）', () => {
-  it('READY 且 canRunScripts → 现在可以运行脚本；title 属性是 message 完整说明', async () => {
-    await openWithFiles([file('notes/a.md')], [dir('notes')]);
-    sandboxMock.mockResolvedValue({ ...READY_STATUS, message: '运行环境已就绪，可以运行脚本' });
-    const host = await mount();
-    const line = host.querySelector('.fp-sandbox-line') as HTMLElement;
-    expect(line).not.toBeNull();
-    expect(line.getAttribute('data-sandbox-line')).toBe('ok');
-    expect(line.textContent).toContain('现在可以运行脚本');
-    expect(line.title).toBe('运行环境已就绪，可以运行脚本');
-  });
-
-  it('NOT_READY → 现在不能运行脚本：title；直到刷新再变', async () => {
-    await openWithFiles([file('notes/a.md')], [dir('notes')]);
-    sandboxMock.mockResolvedValue({ ...NOT_READY_STATUS });
-    const host = await mount();
-    const line = host.querySelector('.fp-sandbox-line') as HTMLElement;
-    expect(line.getAttribute('data-sandbox-line')).toBe('off');
-    expect(line.textContent).toContain('现在不能运行脚本：运行环境未开启');
-    expect(line.title).toBe(NOT_READY_STATUS.message);
-
-    sandboxMock.mockResolvedValue({ ...READY_STATUS });
-    (host.querySelector('.fp-refresh') as HTMLButtonElement).click();
-    await flush();
-    expect(host.querySelector('.fp-sandbox-line')?.textContent).toContain('现在可以运行脚本');
-    expect(sandboxMock).toHaveBeenCalledTimes(2);
-  });
-
-  it('加载中不闪假状态、请求失败隐藏该行', async () => {
-    await openWithFiles([file('notes/a.md')], [dir('notes')]);
-    sandboxMock.mockImplementationOnce(() => new Promise(() => {}));
-    let host = await mount();
-    expect(host.querySelector('.fp-sandbox-line')).toBeNull();
-    app!.unmount();
-    app = null;
-    document.body.innerHTML = '';
-
-    filePanel.setThread(null);
-    filePanel.setThread('t-org');
-    filePanel.setFiles([]);
-    filePanel.openList();
-    sandboxMock.mockRejectedValue(new Error('network'));
-    host = await mount();
-    expect(host.querySelector('.fp-sandbox-line')).toBeNull();
-    expect(host.textContent).not.toContain('现在可以运行脚本');
-    expect(host.textContent).not.toContain('现在不能运行脚本');
-  });
-
-  it('切会话丢弃迟到响应（序号守卫）', async () => {
-    await openWithFiles([file('notes/a.md')], [dir('notes')]);
-    let resolveOld: (v: unknown) => void = () => {};
-    let resolveNew: (v: unknown) => void = () => {};
-    sandboxMock
-      .mockImplementationOnce(() => new Promise((r) => (resolveOld = r)))
-      .mockImplementationOnce(() => new Promise((r) => (resolveNew = r)));
-    const host = await mount();
-    expect(sandboxMock).toHaveBeenCalledTimes(1);
-
-    filePanel.setThread('t-other');
-    filePanel.setFiles([]);
-    filePanel.openList();
-    await flush();
-    expect(sandboxMock).toHaveBeenCalledTimes(2);
-
-    resolveNew({ ...READY_STATUS });
-    await flush();
-    expect(host.querySelector('.fp-sandbox-line')?.textContent).toContain('现在可以运行脚本');
-
-    resolveOld({ ...NOT_READY_STATUS, title: '旧会话状态' });
-    await flush();
-    expect(host.querySelector('.fp-sandbox-line')?.textContent).toContain('现在可以运行脚本');
-    expect(host.textContent).not.toContain('旧会话状态');
-  });
-
-  it('不重复轮询：挂载后 10 秒内不额外请求', async () => {
-    await openWithFiles([file('notes/a.md')], [dir('notes')]);
-    sandboxMock.mockResolvedValue({ ...READY_STATUS });
-    vi.useFakeTimers();
-    try {
-      await mount();
-      expect(sandboxMock).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(sandboxMock).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

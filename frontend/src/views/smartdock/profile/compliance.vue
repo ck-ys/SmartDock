@@ -31,12 +31,12 @@
               </div>
             </template>
             <el-table-column label="键名" prop="fieldKey" min-width="110" />
-            <el-table-column label="规则" width="100">
+            <el-table-column label="规则" width="150" show-overflow-tooltip>
               <template #default="{ row }">
-                <el-tag size="small" effect="plain">{{ row.maskRule }}</el-tag>
+                <el-tag size="small" effect="plain">{{ maskRuleText(row.maskRule) }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="说明" prop="remark" min-width="120" show-overflow-tooltip />
+            <el-table-column label="说明" prop="remark" min-width="90" show-overflow-tooltip />
             <el-table-column label="启用" width="70" align="center">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.enabled === '1' ? 'success' : 'info'" effect="light">
@@ -44,7 +44,7 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column v-if="hasPiiEdit" label="操作" width="130" align="center">
+            <el-table-column v-if="hasPiiEdit" label="操作" width="100" align="center">
               <template #default="{ row }">
                 <el-button v-hasPermi="['profile:pii:edit']" link type="primary" size="small" @click="openPiiEdit(row)">编辑</el-button>
                 <el-button v-hasPermi="['profile:pii:edit']" link type="danger" size="small" @click="removePii(row)">删除</el-button>
@@ -230,6 +230,31 @@
   </div>
 </template>
 
+<script lang="ts">
+export interface MaskRuleOption {
+  value: string;
+  label: string;
+}
+
+/** PII 打码规则中文标签：表格与编辑下拉共用这一份，避免表格直接露出 MOBILE / EMAIL 等裸枚举 */
+export const MASK_RULES: MaskRuleOption[] = [
+  { value: 'MOBILE', label: '手机号（留前3后4）' },
+  { value: 'EMAIL', label: '邮箱（留首字符与域名）' },
+  { value: 'IP', label: 'IP（末两段打码）' },
+  { value: 'TERM', label: '整段打码' },
+  { value: 'EDGE', label: '留首尾各一字符' },
+  { value: 'FULL', label: '全打码' }
+];
+
+/** 已知规则转中文标签；未知值保留原值便于排查，空值给占位 */
+export function maskRuleLabel(rule?: string | null): string {
+  const raw = (rule ?? '').trim();
+  if (!raw) return '-';
+  const hit = MASK_RULES.find((o) => o.value === raw);
+  return hit ? hit.label : raw;
+}
+</script>
+
 <script setup lang="ts">
 import {
   listPiiFields,
@@ -255,14 +280,8 @@ const piiSaving = ref(false);
 const editingPii = ref(false);
 const piiForm = reactive<any>({ fieldKey: '', maskRule: 'MOBILE', remark: '', enabled: '1' });
 const hasPiiEdit = computed(() => checkPermi(['profile:pii:edit']));
-const maskRules = [
-  { value: 'MOBILE', label: '手机号（留前3后4）' },
-  { value: 'EMAIL', label: '邮箱（留首字符与域名）' },
-  { value: 'IP', label: 'IP（末两段打码）' },
-  { value: 'TERM', label: '整段打码' },
-  { value: 'EDGE', label: '留首尾各一字符' },
-  { value: 'FULL', label: '全打码' }
-];
+const maskRules = MASK_RULES;
+const maskRuleText = (rule?: string | null) => maskRuleLabel(rule);
 
 const delForm = reactive({ source: 'dcs', subjectType: 'user', subjectId: '' });
 const previewing = ref(false);

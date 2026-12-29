@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApp, h, nextTick, type App } from 'vue';
 
 const subagentApi = vi.hoisted(() => ({
@@ -398,5 +401,72 @@ describe('SettingsSubagentList：列表、只读与编辑表单', () => {
     expect(field).not.toBeNull();
     expect(field!.querySelector('.sa-search-ico')).not.toBeNull();
     expect(field!.querySelector('.sa-search-input')).not.toBeNull();
+  });
+});
+
+describe('SettingsSubagentList：列头与「继承默认」说明（Q2-1）', () => {
+  const HERE = path.dirname(fileURLToPath(import.meta.url));
+  const SFC = fs.readFileSync(path.join(HERE, 'SettingsSubagentList.vue'), 'utf8');
+
+  function norm(text: string | null | undefined): string {
+    return (text ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  it('两个分组各有一行列头（子智能体 / 模型 / 推理档 / 启用），位于组标题下、列表上方', async () => {
+    const root = await mount();
+    const groups = Array.from(root.querySelectorAll<HTMLElement>('.sa-group'));
+    expect(groups).toHaveLength(2);
+    for (const group of groups) {
+      const heads = group.querySelectorAll<HTMLElement>('.sa-col-head');
+      expect(heads).toHaveLength(1);
+      const labels = Array.from(heads[0].querySelectorAll('span')).map((s) => norm(s.textContent));
+      expect(labels).toEqual(['子智能体', '模型', '推理档', '启用']);
+      const title = group.querySelector<HTMLElement>('.sa-group-title')!;
+      const list = group.querySelector<HTMLElement>('.sa-list')!;
+      expect(title.compareDocumentPosition(heads[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(heads[0].compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('列表下方有一句「继承默认」说明；成员只读也能看到列头与说明', async () => {
+    const root = await mount();
+    const note = root.querySelector<HTMLElement>('.sa-inherit-note');
+    expect(note).not.toBeNull();
+    expect(norm(note!.textContent)).toBe('『继承默认』= 跟随全局模型与推理档设置；要单独指定，直接在下拉里选。');
+    const lists = root.querySelectorAll<HTMLElement>('.sa-list');
+    expect(lists).toHaveLength(2);
+    expect(lists[1].compareDocumentPosition(note!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const memberRoot = await mount({ canEdit: false });
+    expect(memberRoot.querySelectorAll('.sa-col-head')).toHaveLength(2);
+    expect(memberRoot.querySelector('.sa-inherit-note')).not.toBeNull();
+    expect(memberRoot.querySelector('.sa-new-btn')).toBeNull();
+  });
+
+  it('列头与行共用同一套网格列宽；手机档隐藏列头、保留 .sa-mobile-meta 标签与说明', () => {
+    const style = (SFC.match(/<style[^>]*>([\s\S]*?)<\/style>\s*$/) ?? [])[1] ?? '';
+    const mobileAt = style.lastIndexOf('@media (max-width: 640px)');
+    expect(mobileAt).toBeGreaterThan(0);
+    const desktopStyle = style.slice(0, mobileAt);
+    const mobileStyle = style.slice(mobileAt);
+    const gridCols = (css: string, sel: string): string => {
+      const re = new RegExp(`\\.${sel}\\s*\\{[^}]*grid-template-columns:\\s*([^;]+);`);
+      return norm(re.exec(css)?.[1] ?? '');
+    };
+    const rowCols = gridCols(desktopStyle, 'sa-row');
+    expect(rowCols).toContain('minmax(0, 1fr)');
+    expect(gridCols(desktopStyle, 'sa-col-head')).toBe(rowCols);
+    expect(desktopStyle).toMatch(/\.sa-col-head\s*\{[^}]*display:\s*grid/);
+    // 行内控件经 display:contents 直接落入同一网格列，select 填满列宽才能与列头对齐
+    expect(desktopStyle).toMatch(/\.sa-controls\s*\{[^}]*display:\s*contents/);
+    expect(desktopStyle).toMatch(/\.sa-controls\s+\.sa-select\s*\{[^}]*width:\s*100%/);
+    // 手机档隐藏列头，保留现有标签；说明不隐藏
+    expect(mobileStyle).toMatch(/\.sa-col-head\s*\{[^}]*display:\s*none/);
+    expect(desktopStyle).toMatch(/\.sa-mobile-meta\s*\{[^}]*display:\s*none/);
+    expect(mobileStyle).toMatch(/\.sa-mobile-meta\s*\{[^}]*display:\s*flex/);
+    expect(mobileStyle).not.toMatch(/\.sa-inherit-note\s*\{[^}]*display:\s*none/);
+    // 两个分组各渲染一次列头（模板里恰好两处，防只改一个分组）
+    expect(SFC.match(/class="sa-col-head"/g)).toHaveLength(2);
+    expect(SFC.match(/class="sa-inherit-note"/g)).toHaveLength(1);
   });
 });

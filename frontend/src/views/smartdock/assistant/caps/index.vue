@@ -222,7 +222,7 @@
               <h2>记忆</h2>
               <p>你告诉助手的偏好会沉淀下来，换会话也不会忘；开关与编辑都在这里和记忆页。</p>
             </div>
-            <el-button size="small" @click="router.push('/ai/memory')">打开记忆页</el-button>
+            <el-button size="small" @click="router.push({ path: '/agent/settings', query: { s: 'memory' } })">打开记忆页</el-button>
           </div>
           <div class="mem-card">
             <div class="mem-line">

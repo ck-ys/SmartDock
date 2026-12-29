@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createFilePanelState, sandboxLineModel } from './filePanel';
+import { createFilePanelState, sandboxBadgeModel, sandboxLineModel } from './filePanel';
 import type { WorkspaceFileVo } from '@/api/smartdock/assistant/workspaceFile';
 
 /**
@@ -164,5 +164,52 @@ describe('Q5 文件栏小字状态映射（同源：state + canRunScripts + titl
       message: '管理员还没有配置运行环境'
     });
     expect(off).toEqual({ tone: 'off', text: '现在不能运行脚本', title: '管理员还没有配置运行环境' });
+  });
+});
+
+describe('Q1 页签栏紧凑状态标签（2026-12-28 拍板 Q1 案 1，复用 sandboxLineModel 的 tone 判定）', () => {
+  const base = { reasonCategory: 'NONE' as const, title: '运行环境可用', message: '现在可以运行脚本' };
+
+  it('READY 且 canRunScripts=true → 沙箱可用，不显示去设置，title 用后端 message', () => {
+    expect(sandboxBadgeModel({ ...base, state: 'READY', canRunScripts: true })).toEqual({
+      tone: 'ok',
+      text: '沙箱可用',
+      title: '现在可以运行脚本',
+      showSettings: false
+    });
+  });
+
+  it('NOT_READY / ABNORMAL → 沙箱不可用，提供去设置，title 用后端 message', () => {
+    const off = sandboxBadgeModel({
+      state: 'NOT_READY',
+      canRunScripts: false,
+      reasonCategory: 'DISABLED',
+      title: '运行环境未开启',
+      message: '这项需要运行环境；管理员开启后可以运行脚本'
+    });
+    expect(off).toEqual({
+      tone: 'off',
+      text: '沙箱不可用',
+      title: '这项需要运行环境；管理员开启后可以运行脚本',
+      showSettings: true
+    });
+    expect(sandboxBadgeModel({ ...base, state: 'ABNORMAL', canRunScripts: false })?.showSettings).toBe(true);
+  });
+
+  it('空值 / 未知状态 → null（不渲染标签，不闪假状态）', () => {
+    expect(sandboxBadgeModel(null)).toBeNull();
+    expect(sandboxBadgeModel(undefined)).toBeNull();
+    expect(sandboxBadgeModel({ ...base, state: 'WHATEVER' as any, canRunScripts: true })).toBeNull();
+  });
+
+  it('后端 title / message 都为空时 title 回落状态说明', () => {
+    const off = sandboxBadgeModel({
+      state: 'NOT_READY',
+      canRunScripts: false,
+      reasonCategory: 'NOT_CONFIGURED',
+      title: '',
+      message: ''
+    });
+    expect(off?.title).toBe('现在不能运行脚本');
   });
 });

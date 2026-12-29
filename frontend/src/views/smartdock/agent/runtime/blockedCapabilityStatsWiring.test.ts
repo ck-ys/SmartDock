@@ -40,6 +40,20 @@ describe('被挡记录管理台统计卡', () => {
     expect(card).toContain('defineExpose({ refresh: load })');
   });
 
+  it('统计卡新增 compact（默认 false）：紧凑模式一条线 + 去企业后台看明细链接，完整模式保留三个数字框与明细', () => {
+    const card = read('src/views/smartdock/agent/runtime/BlockedCapabilityStats.vue');
+    expect(card).toContain('compact?: boolean');
+    expect(card).toContain('compact: false');
+    expect(card).toContain("import { ASSISTANT_ADMIN_PATH } from '@/router'");
+    expect(card).toContain("router.push({ path: ASSISTANT_ADMIN_PATH, query: { tab: 'runtime' } })");
+    expect(card).toContain('近 {{ statDays }} 天被挡');
+    expect(card).toContain('去企业后台看明细 ↗');
+    expect(card).toContain('bcs-compact-line');
+    // 共用组件不直接删内容：完整模式的三个数字框与按天/按租户明细仍在
+    expect(card).toContain('bcs-metrics');
+    expect(card).toContain('bcs-lists');
+  });
+
   it('设置页「沙箱环境」只给管理员分支接入，成员只读分支不渲染统计', () => {
     const sandbox = read('src/views/smartdock/agent/runtime/SettingsSandboxPanel.vue');
     expect(sandbox).toContain("import BlockedCapabilityStats from './BlockedCapabilityStats.vue'");
@@ -51,12 +65,19 @@ describe('被挡记录管理台统计卡', () => {
     const templateEnd = sandbox.indexOf('</template>', memberAt);
     expect(templateEnd).toBeGreaterThan(memberAt);
     expect(sandbox.slice(memberAt, templateEnd)).not.toContain('BlockedCapabilityStats');
+    // Q3-1：工作台传 compact（一条线），企业后台保持默认完整视图
+    expect(sandbox).toContain('<BlockedCapabilityStats ref="blockedRef" :scope-epoch="scopeEpoch" hide-refresh compact />');
   });
 
-  it('企业后台「运行环境」页给管理员接一张只读统计卡', () => {
+  it('企业后台「运行环境」页给管理员接一张只读统计卡，调用不传 compact（默认完整）', () => {
     const admin = read('src/views/smartdock/assistant/admin/index.vue');
     expect(admin).toContain("import BlockedCapabilityStats from '@/views/smartdock/agent/runtime/BlockedCapabilityStats.vue'");
     expect(admin).toContain('title="被挡记录"');
     expect(admin).toContain('<BlockedCapabilityStats');
+    const calls = admin.match(/<BlockedCapabilityStats\b[^>]*>/g) ?? [];
+    expect(calls.length).toBeGreaterThan(0);
+    for (const tag of calls) {
+      expect(tag).not.toContain('compact');
+    }
   });
 });
