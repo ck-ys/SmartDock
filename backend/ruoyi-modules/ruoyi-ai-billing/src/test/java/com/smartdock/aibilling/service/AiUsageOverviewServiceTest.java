@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -331,5 +333,53 @@ class AiUsageOverviewServiceTest {
                 .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(403));
         }
         verify(mapper, never()).selectUsageOverview(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 按人汇总_回显近30天窗口与调用合计数() {
+        tenantAdminSession();
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        when(mapper.selectUsageByOperator(eq(TENANT_A), isNull(), any(), any()))
+            .thenReturn(List.of(
+                map("operator_id", 1L, "operator_name", "成员甲",
+                    "calls", 400L, "tokens", 100L, "known_cost", new BigDecimal("1.0000"),
+                    "unknown_count", 0L),
+                map("operator_id", 2L, "operator_name", "成员乙",
+                    "calls", 74L, "tokens", 20L, "known_cost", new BigDecimal("0.2000"),
+                    "unknown_count", 0L)));
+
+        AiUsageByOperatorVo vo;
+        try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class)) {
+            login.when(LoginHelper::getUserId).thenReturn(TENANT_ADMIN_ID);
+            login.when(LoginHelper::getTenantId).thenReturn(TENANT_A);
+            vo = service.byOperator(null, null, null, null);
+        }
+
+        assertThat(vo.getBeginDate()).isEqualTo(today.minusDays(29).toString());
+        assertThat(vo.getEndDate()).isEqualTo(today.toString());
+        assertThat(vo.getWindowDays()).isEqualTo(30L);
+        assertThat(vo.getCallsTotal()).isEqualTo(474L);
+        assertThat(vo.getTotal()).isEqualTo(2L);
+    }
+
+    @Test
+    void 按人汇总_自定义窗口回显起止日期与天数() {
+        tenantAdminSession();
+        when(mapper.selectUsageByOperator(eq(TENANT_A), isNull(), any(), any()))
+            .thenReturn(List.of(map("operator_id", 3L, "operator_name", "成员丙",
+                "calls", 7L, "tokens", 10L, "known_cost", new BigDecimal("0.0100"),
+                "unknown_count", 0L)));
+
+        AiUsageByOperatorVo vo;
+        try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class)) {
+            login.when(LoginHelper::getUserId).thenReturn(TENANT_ADMIN_ID);
+            login.when(LoginHelper::getTenantId).thenReturn(TENANT_A);
+            vo = service.byOperator(null, null, "2026-12-01", "2026-12-07");
+        }
+
+        assertThat(vo.getBeginDate()).isEqualTo("2026-12-01");
+        assertThat(vo.getEndDate()).isEqualTo("2026-12-07");
+        assertThat(vo.getWindowDays()).isEqualTo(7L);
+        assertThat(vo.getCallsTotal()).isEqualTo(7L);
     }
 }

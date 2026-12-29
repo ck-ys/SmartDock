@@ -45,7 +45,7 @@ describe('BILL-01 账户与账单文案与指标卡', () => {
     expect(overview).not.toMatch(/row\.tenantId[^<]*row\.remark \?/);
   });
 
-  it('账户总览 / 钱包流水 / 充值订单三个页签都固定渲染 4 格指标（不再 5 → 4 → 0）', () => {
+  it('账户总览 / 钱包流水有数据时固定渲染 4 格指标；充值订单 0 条不出 4 张 0 卡', () => {
     const ov = metricArrays(overview);
     expect(ov.length).toBeGreaterThanOrEqual(2);
     for (const arr of ov) expect(labelCount(arr)).toBe(4);
@@ -56,10 +56,20 @@ describe('BILL-01 账户与账单文案与指标卡', () => {
     expect(lg.length).toBeGreaterThanOrEqual(2);
     for (const arr of lg) expect(labelCount(arr)).toBe(4);
 
-    const od = metricArrays(orders);
-    expect(od.length).toBeGreaterThanOrEqual(1);
-    for (const arr of od) expect(labelCount(arr)).toBe(4);
-    expect(orders).not.toMatch(/emit\('metrics',\s*\[\s*\]/);
+    // 充值订单指标改由纯函数 buildOrderMetrics 产出：0 条返回空数组，有数据时 4 格
+    expect(orders).toContain('buildOrderMetrics(');
+    expect(orders).not.toContain("label: '订单总数'");
+  });
+
+  it('钱包流水余额头副文案改「全部钱包合计」，不再声称合计按筛选算', () => {
+    expect(ledger).toContain('全部钱包合计');
+    expect(ledger).not.toContain('合计按当前筛选条件算');
+  });
+
+  it('账户总览按真实数据渲染（不隐藏钱包、不写死合计）', () => {
+    expect(overview).toContain('v-for="row in walletList"');
+    expect(overview).not.toContain('987311');
+    expect(overview).toContain('getWalletSummary()');
   });
 
   it('充值订单空提示只留一处，不再写「点右上角」，也不再额外弹摘要条', () => {

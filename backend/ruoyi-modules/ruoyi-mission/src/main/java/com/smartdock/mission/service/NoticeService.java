@@ -96,6 +96,7 @@ public class NoticeService {
         n.setContent(content != null && content.length() > 1000 ? content.substring(0, 1000) : content);
         n.setTaskId(taskId);
         n.setReadFlag("0");
+        n.setArchived("0");
         n.setRefUrl(refUrl);
         n.setCreateTime(new Date());
         return n;
@@ -105,6 +106,7 @@ public class NoticeService {
     public TableDataInfo<Notice> myNotices(String readFlag, PageQuery pq, Long userId) {
         Page<Notice> page = noticeMapper.selectPage(pq.build(), new LambdaQueryWrapper<Notice>()
             .eq(Notice::getUserId, userId)
+            .eq(Notice::getArchived, "0")
             .eq(readFlag != null && !readFlag.isBlank(), Notice::getReadFlag, readFlag)
             .orderByAsc(Notice::getReadFlag)
             .orderByDesc(Notice::getId));
@@ -128,6 +130,7 @@ public class NoticeService {
     public long unreadCount(Long userId) {
         return noticeMapper.selectCount(new LambdaQueryWrapper<Notice>()
             .eq(Notice::getUserId, userId)
+            .eq(Notice::getArchived, "0")
             .eq(Notice::getReadFlag, "0"));
     }
 

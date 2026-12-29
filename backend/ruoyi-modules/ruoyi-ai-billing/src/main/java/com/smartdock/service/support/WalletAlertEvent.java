@@ -40,7 +40,7 @@ public class WalletAlertEvent {
     /**
      * outbox 业务级幂等键(批2 2026-09-25, 拍板 Q6:A): null=legacy 键(outboxId 唯一, 低余额链
      * 保持不动——DB 日历天判重已兜); 非空则同键重发幂等重放(outbox 按键去重不双发), 对账告警用
-     * walletReconcile:{tenantId}:{yyyyMMdd} 实现"每租户每日一告"。
+     * walletReconcile:{tenantId}:{内容摘要} 实现"同一差异内容只告一次"（2026-12-29 Q6.3 去日期）。
      */
     private final String businessDedupKey;
 

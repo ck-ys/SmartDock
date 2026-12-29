@@ -60,7 +60,7 @@
           </el-table-column>
           <el-table-column label="分类" width="120">
             <template #default="{ row }">
-              <span class="ui-pill ui-pill--muted">{{ CATEGORY_LABELS[row.category] || row.category }}</span>
+              <span class="ui-pill ui-pill--muted">{{ EXTRA_CATEGORY_LABELS[row.category] || sensitiveCategoryLabel(row.category) }}</span>
             </template>
           </el-table-column>
           <el-table-column label="动作" width="110">
@@ -128,8 +128,8 @@
           <el-input v-model="form.wordText" :disabled="editingBuiltin" maxlength="100" show-word-limit placeholder="请输入敏感词" />
         </el-form-item>
         <el-form-item label="分类" prop="category">
-          <el-select v-model="form.category" filterable allow-create placeholder="GENERAL / POLITICS / ABUSE" style="width: 100%">
-            <el-option v-for="(label, key) in CATEGORY_LABELS" :key="key" :label="`${label} (${key})`" :value="key" />
+          <el-select v-model="form.category" filterable allow-create placeholder="请选择分类，或输入新分类" style="width: 100%">
+            <el-option v-for="(label, key) in CATEGORY_LABELS" :key="key" :label="label" :value="key" />
           </el-select>
         </el-form-item>
         <el-form-item label="处理动作" prop="action">
@@ -158,8 +158,8 @@
       <el-alert title="单次最多 500 条；批内与库内重复词条自动跳过，非法词条跳过并计数。" type="info" :closable="false" show-icon class="mb-4" />
       <el-form label-width="86px">
         <el-form-item label="分类">
-          <el-select v-model="importForm.category" filterable allow-create placeholder="GENERAL" style="width: 100%">
-            <el-option v-for="(label, key) in CATEGORY_LABELS" :key="key" :label="`${label} (${key})`" :value="key" />
+          <el-select v-model="importForm.category" filterable allow-create placeholder="请选择分类" style="width: 100%">
+            <el-option v-for="(label, key) in CATEGORY_LABELS" :key="key" :label="label" :value="key" />
           </el-select>
         </el-form-item>
         <el-form-item label="动作">
@@ -267,20 +267,24 @@ import {
 } from '@/api/smartdock/sensitive-word';
 import type { SensitiveWordForm, SensitiveWordQuery, SensitiveWordVO } from '@/api/smartdock/sensitive-word/types';
 import { maskToken } from './sensitiveMask';
+import { SENSITIVE_CATEGORY_LABELS, sensitiveCategoryLabel } from '@/utils/domainLabels';
 
 defineOptions({ name: 'SensitiveWord' });
 
 type ActionType = 'MASK' | 'BLOCK' | 'REVIEW';
 
-/** 分类中文标签(2026-08-23: 裸英文枚举改中文 tag; 未映射的分类原样展示) */
-const CATEGORY_LABELS: Record<string, string> = {
-  GENERAL: '通用',
-  POLITICS: '涉政',
-  ABUSE: '滥用',
+/** 本页历史扩展分类（共享字典只收通用三类；未映射的分类原样展示） */
+const EXTRA_CATEGORY_LABELS: Record<string, string> = {
   AD: '广告',
   PORNO: '违规内容',
   GAMBLE: '赌博',
   FRAUD: '诈骗'
+};
+
+/** 分类中文标签（2026-08-23: 裸英文枚举改中文 tag；通用三类走共享字典） */
+const CATEGORY_LABELS: Record<string, string> = {
+  ...SENSITIVE_CATEGORY_LABELS,
+  ...EXTRA_CATEGORY_LABELS
 };
 
 const loading = ref(false);
@@ -361,15 +365,15 @@ const rules = {
 };
 
 const editingBuiltin = computed(() => form.builtin === '1');
-/** 页头指标带：全量口径（旧版只算当前页有误导），数字统一主文字色 */
+/** 页头指标带：全量口径（旧版只算当前页有误导），数字统一主文字色；聊天入口已暂停，统计按当前生效规则口径 */
 const headerMetrics = computed<OperationsMetric[]>(() => {
   const s = stats.value;
-  const totalHint = statsError.value ? '词条统计暂时取不到，点右上角「刷新」重试' : '全量口径，非当前页';
+  const totalHint = statsError.value ? '词条统计暂时取不到，点右上角「刷新」重试' : '全部词条（含已暂停的聊天词）';
   return [
     { label: '词条总数', value: s?.total ?? '—', hint: totalHint },
-    { label: '启用规则', value: s?.enabled ?? '—', hint: '当前参与检测的词条' },
-    { label: '阻断规则', value: s?.actionBlock ?? '—', hint: '命中即拒绝提交' },
-    { label: '转人工复核', value: s?.actionReview ?? '—', hint: '命中后进入人工复核' }
+    { label: '当前生效规则数', value: s?.enabled ?? '—', hint: '仅表单与文件场景生效，聊天词已暂停不计入' },
+    { label: '阻断规则', value: s?.actionBlock ?? '—', hint: '当前观察模式未拦截（命中只记录，不拒绝提交）' },
+    { label: '转人工复核', value: s?.actionReview ?? '—', hint: '当前生效规则中命中后进入人工复核' }
   ];
 });
 

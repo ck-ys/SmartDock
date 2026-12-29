@@ -19,8 +19,7 @@
 
     <template v-if="ov">
       <p v-if="!ov.enabled" class="cv-hint">
-        文档转换默认关闭。管理员按部署文档起转换工人、并把 <code>assistant.conversion.enabled</code>
-        打开后，这里才会显示运行池；服务端不会自动装 Docker、也不会自动拉镜像。
+        文档转换功能未开启。管理员开启文档转换并启动转换服务后，这里才会显示运行池；系统不会自动安装运行所需的容器环境。
       </p>
 
       <section class="cv-stats">

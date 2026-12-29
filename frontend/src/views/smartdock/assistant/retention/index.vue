@@ -1,6 +1,7 @@
 <template>
-  <div class="dcs-ops-page retention-page">
+  <div :class="embedded ? 'retention-embed' : 'dcs-ops-page retention-page'" data-retention-content>
     <OperationsPageHeader
+      v-if="!embedded"
       title="数据保留说明"
       subtitle="消息、会话、写操作审计与工作区保留多久、到期怎么清理、如何导出或删除我的数据。便于内部审计与追溯，不构成合规认证。"
     >
@@ -8,6 +9,10 @@
         <el-button :icon="Refresh" :loading="loading" @click="loadPolicy">刷新</el-button>
       </template>
     </OperationsPageHeader>
+    <div v-else class="retention-embed-bar">
+      <span>保留多久、到期怎么清理，以及导出或删除我的数据。</span>
+      <el-button size="small" :loading="loading" @click="loadPolicy">刷新</el-button>
+    </div>
 
     <el-card shadow="never" class="retention-card">
       <div v-if="loading" class="retention-state">正在读取保留说明…</div>
@@ -69,6 +74,9 @@ import {
 import { buildRetentionPolicyView } from './retentionView';
 
 defineOptions({ name: 'AssistantRetention' });
+
+/** embedded=true 供工作台设置壳内抽屉复用：不重复渲染页头，只渲染说明与「我的数据」卡 */
+defineProps<{ embedded?: boolean }>();
 
 const loading = ref(false);
 const loadError = ref(false);
@@ -133,6 +141,18 @@ onMounted(loadPolicy);
 </script>
 
 <style scoped>
+.retention-embed {
+  min-width: 0;
+}
+.retention-embed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: var(--app-muted);
+  font-size: 13px;
+}
 .retention-card {
   margin-bottom: 12px;
   min-width: 0;

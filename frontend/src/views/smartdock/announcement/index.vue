@@ -115,13 +115,21 @@
 import { listAnnouncements, markAnnouncementRead } from '@/api/smartdock/announcement';
 import type { AnnouncementRow } from '@/api/smartdock/announcement/types';
 import { useAnnouncementStore } from '@/store/modules/announcement';
+import { usePermissionStore } from '@/store/modules/permission';
+import { hasMenuRoutePath } from '@/layout/components/Sidebar/sidebarMenu';
 import SupportPageHead from '@/views/smartdock/support/components/SupportPageHead.vue';
 
 const router = useRouter();
 const announcementStore = useAnnouncementStore();
+const permissionStore = usePermissionStore();
+
+/** 公告管理现行路由（WS-G 迁移 sys_menu 107 后生效）；未迁移前回退到旧地址，避免按钮变成死链 */
+const NOTICE_MANAGE_ROUTE = '/system/announcement-manage';
+const LEGACY_NOTICE_MANAGE_ROUTE = '/system/notice';
 
 const goNoticeManage = () => {
-  router.push('/system/notice');
+  const routes = permissionStore.getSidebarRoutes();
+  router.push(hasMenuRoutePath(routes, NOTICE_MANAGE_ROUTE) ? NOTICE_MANAGE_ROUTE : LEGACY_NOTICE_MANAGE_ROUTE);
 };
 
 const loading = ref(false);

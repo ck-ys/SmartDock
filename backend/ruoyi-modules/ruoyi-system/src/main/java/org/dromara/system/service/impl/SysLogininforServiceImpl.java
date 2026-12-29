@@ -76,7 +76,7 @@ public class SysLogininforServiceImpl implements ISysLogininforService {
         // 打印信息到日志
         log.info(s.toString(), logininforEvent.getArgs());
         // 获取客户端操作系统
-        String os = userAgent.getOs().getName();
+        String os = AddressUtils.readableOsName(userAgent.getOs().getName());
         // 获取客户端浏览器
         String browser = userAgent.getBrowser().getName();
         // 封装对象

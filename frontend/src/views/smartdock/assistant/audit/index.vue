@@ -65,11 +65,11 @@
 
           <div class="dcs-ops-table-wrap">
             <el-table v-loading="loading" :data="rows" class="ui-table dcs-table-only">
-              <el-table-column label="时间" width="170">
+              <el-table-column label="时间" width="156">
                 <template #default="{ row }">{{ fmtIsoTime(row.createTime) }}</template>
               </el-table-column>
               <!-- Q22-1 跨租户操作留痕：真实操作人 / 登录租户 / 目标租户；旧后端不下发字段时显示占位 -->
-              <el-table-column label="操作人" width="140" show-overflow-tooltip>
+              <el-table-column label="操作人" width="130" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="audit-operator">
                     <span>{{ auditOperatorLabel(row) }}</span>
@@ -77,16 +77,16 @@
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column label="登录租户" width="160" show-overflow-tooltip>
+              <el-table-column label="登录租户" width="140" show-overflow-tooltip>
                 <template #default="{ row }">{{ auditLoginTenantLabel(row) }}</template>
               </el-table-column>
-              <el-table-column label="目标租户" width="160" show-overflow-tooltip>
+              <el-table-column label="目标租户" width="140" show-overflow-tooltip>
                 <template #default="{ row }">{{ auditTargetTenantLabel(row) }}</template>
               </el-table-column>
-              <el-table-column label="工具" width="140">
+              <el-table-column label="工具" width="130" show-overflow-tooltip>
                 <template #default="{ row }">{{ toolLabel(row.toolName) }}</template>
               </el-table-column>
-              <el-table-column width="120">
+              <el-table-column width="110">
                 <template #header>
                   放行方式
                   <el-tooltip
@@ -101,12 +101,13 @@
                   <span :class="{ muted: !row.releaseMode }">{{ releaseLabel(row.releaseMode) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="状态" width="90" align="center">
+              <el-table-column label="状态" width="88" align="center">
                 <template #default="{ row }">
                   <el-tag :type="logSt(row.status).type" size="small">{{ logSt(row.status).label }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="结果摘要" min-width="200" show-overflow-tooltip>
+              <!-- Q7.2：固定列合计 894 + 最小宽 240 = 1134 ≤ 1440 桌面可见宽 1141，表头不越出视口 -->
+              <el-table-column label="结果摘要" min-width="240" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.resultSummary || '—' }}</template>
               </el-table-column>
               <template #empty>

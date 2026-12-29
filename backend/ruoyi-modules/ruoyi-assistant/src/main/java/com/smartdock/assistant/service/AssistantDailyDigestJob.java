@@ -150,10 +150,10 @@ public class AssistantDailyDigestJob {
         return "昨日工作摘要（" + day.getMonthValue() + "月" + day.getDayOfMonth() + "日）";
     }
 
-    /** 正文两行: 助手使用 + 自动化运行 */
+    /** 正文两行: 助手使用 + 自建任务运行（Q5.9：只数自建任务，不含内置任务） */
     static String contentOf(DigestStats s) {
         return "助手：新增会话 " + s.newConversations() + " 个，消息 " + s.messages() + " 条，活跃成员 " + s.activeUsers() + " 人\n"
-            + "自动化：昨天运行 " + s.runs() + " 次（成功 " + s.success() + "，失败 " + s.failed() + " 次）；今天计划运行 "
+            + "自建任务：昨天运行 " + s.runs() + " 次（成功 " + s.success() + "，失败 " + s.failed() + " 次）；今天计划运行 "
             + s.plannedToday() + " 条";
     }
 

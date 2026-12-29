@@ -1,6 +1,6 @@
 ---
 name: xlsx
-description: "Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .csv, or .tsv file (e.g., adding columns, computing formulas, formatting, charting, cleaning messy data); create a new spreadsheet from scratch or from other data sources; or convert between tabular file formats. Trigger especially when the user references a spreadsheet file by name or path — even casually (like \"the xlsx in my downloads\") — and wants something done to it or produced from it. Also trigger for cleaning or restructuring messy tabular data files (malformed rows, misplaced headers, junk data) into proper spreadsheets. The deliverable must be a spreadsheet file. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets API integration, even if tabular data is involved."
+description: "当表格文件是主要输入或输出时使用本技能：包括打开、读取、编辑或修复现有的 .xlsx、.xlsm、.xltx、.csv、.tsv 文件（如新增列、写公式、排版、做图表、清洗杂乱数据）；从零或从其他数据源新建电子表格；在不同表格格式之间转换。只要用户提到某个表格文件名或路径（哪怕是随口说的「下载目录里那个表格」）并希望处理它或产出表格，就应触发。也适用于把结构混乱的表格数据（错行、表头错位、夹杂无效内容）整理成规范表格。最终交付物必须是表格文件；若主要交付物是 Word 文档、网页报告、独立脚本、数据库处理流程或在线表格接口集成，即使涉及表格数据也不要触发。"
 license: Complete terms in LICENSE.txt
 ---
 

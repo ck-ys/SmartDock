@@ -15,7 +15,7 @@
         <el-card shadow="never" class="block-card">
           <template #header>
             <div class="panel-head">
-              <span>PII 字段清单</span>
+              <span>敏感字段清单</span>
               <span class="muted small">命中键名的值在查询结果里打码；持有「看联系方式」权限者见原文</span>
             </div>
           </template>
@@ -23,34 +23,37 @@
             <span class="muted small">规则 60 秒内全站生效</span>
             <el-button v-hasPermi="['profile:pii:edit']" type="primary" @click="openPiiEdit(null)">新增字段</el-button>
           </div>
-          <el-table v-loading="piiLoading" class="ui-table" :data="piiFields">
-            <template #empty>
-              <div class="ui-empty">
-                <p class="ui-empty__title">还没有 PII 字段规则</p>
-                <p class="ui-empty__hint">新增字段后，命中键名的值会在查询结果里打码</p>
-              </div>
-            </template>
-            <el-table-column label="键名" prop="fieldKey" min-width="110" />
-            <el-table-column label="规则" width="150" show-overflow-tooltip>
-              <template #default="{ row }">
-                <el-tag size="small" effect="plain">{{ maskRuleText(row.maskRule) }}</el-tag>
+          <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+          <div class="profile-table-scroll">
+            <el-table v-loading="piiLoading" class="ui-table" :data="piiFields">
+              <template #empty>
+                <div class="ui-empty">
+                  <p class="ui-empty__title">还没有敏感字段规则</p>
+                  <p class="ui-empty__hint">新增字段后，命中键名的值会在查询结果里打码</p>
+                </div>
               </template>
-            </el-table-column>
-            <el-table-column label="说明" prop="remark" min-width="90" show-overflow-tooltip />
-            <el-table-column label="启用" width="70" align="center">
-              <template #default="{ row }">
-                <el-tag size="small" :type="row.enabled === '1' ? 'success' : 'info'" effect="light">
-                  {{ row.enabled === '1' ? '启用' : '停用' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column v-if="hasPiiEdit" label="操作" width="100" align="center">
-              <template #default="{ row }">
-                <el-button v-hasPermi="['profile:pii:edit']" link type="primary" size="small" @click="openPiiEdit(row)">编辑</el-button>
-                <el-button v-hasPermi="['profile:pii:edit']" link type="danger" size="small" @click="removePii(row)">删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
+              <el-table-column label="键名" prop="fieldKey" min-width="110" />
+              <el-table-column label="规则" width="150" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <el-tag size="small" effect="plain">{{ maskRuleText(row.maskRule) }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="说明" prop="remark" min-width="90" show-overflow-tooltip />
+              <el-table-column label="启用" width="70" align="center">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="row.enabled === '1' ? 'success' : 'info'" effect="light">
+                    {{ row.enabled === '1' ? '启用' : '停用' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column v-if="hasPiiEdit" label="操作" width="100" align="center">
+                <template #default="{ row }">
+                  <el-button v-hasPermi="['profile:pii:edit']" link type="primary" size="small" @click="openPiiEdit(row)">编辑</el-button>
+                  <el-button v-hasPermi="['profile:pii:edit']" link type="danger" size="small" @click="removePii(row)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
         </el-card>
       </el-col>
 
@@ -127,28 +130,31 @@
           </template>
 
           <el-divider content-position="left">最近删除审计</el-divider>
-          <el-table v-loading="delLogLoading" class="ui-table" :data="deletionLogs" max-height="260">
-            <template #empty>
-              <div class="ui-empty">
-                <p class="ui-empty__title">还没有删除审计</p>
-              </div>
-            </template>
-            <el-table-column label="时间" width="140">
-              <template #default="{ row }">{{ fmtTime(row.executedAt) }}</template>
-            </el-table-column>
-            <el-table-column label="主体" min-width="100" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.subjectId }}（{{ row.subjectType }}）</template>
-            </el-table-column>
-            <el-table-column label="结果" width="82" align="center">
-              <template #default="{ row }">
-                <el-tag size="small" :type="row.status === 'EXECUTED' ? 'success' : 'danger'" effect="light">{{ row.status }}</el-tag>
+          <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+          <div class="profile-table-scroll">
+            <el-table v-loading="delLogLoading" class="ui-table" :data="deletionLogs" max-height="260">
+              <template #empty>
+                <div class="ui-empty">
+                  <p class="ui-empty__title">还没有删除审计</p>
+                </div>
               </template>
-            </el-table-column>
-            <el-table-column label="事件/会话" width="92" align="right">
-              <template #default="{ row }">{{ row.eventsDeleted }}/{{ row.sessionsDeleted }}</template>
-            </el-table-column>
-            <el-table-column label="错误" prop="errorMsg" min-width="90" show-overflow-tooltip />
-          </el-table>
+              <el-table-column label="时间" width="140">
+                <template #default="{ row }">{{ fmtTime(row.executedAt) }}</template>
+              </el-table-column>
+              <el-table-column label="主体" min-width="100" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.subjectId }}（{{ subjectTypeLabel(row.subjectType) }}）</template>
+              </el-table-column>
+              <el-table-column label="结果" width="82" align="center">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="row.status === 'EXECUTED' ? 'success' : 'danger'" effect="light">{{ deletionStatusLabel(row.status) }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="事件/会话" width="92" align="right">
+                <template #default="{ row }">{{ row.eventsDeleted }}/{{ row.sessionsDeleted }}</template>
+              </el-table-column>
+              <el-table-column label="错误" prop="errorMsg" min-width="90" show-overflow-tooltip />
+            </el-table>
+          </div>
         </el-card>
       </el-col>
     </el-row>
@@ -160,33 +166,36 @@
           <span class="muted small">每次分群成员 CSV 导出留一行（行数/是否明文/文件指纹），明文导出会通知管理员</span>
         </div>
       </template>
-      <el-table v-loading="exportLoading" class="ui-table" :data="exportLogs">
-        <template #empty>
-          <div class="ui-empty">
-            <p class="ui-empty__title">还没有导出记录</p>
-            <p class="ui-empty__hint">分群成员 CSV 导出会在这里留痕</p>
-          </div>
-        </template>
-        <el-table-column label="时间" width="160">
-          <template #default="{ row }">{{ fmtTime(row.exportAt) }}</template>
-        </el-table-column>
-        <el-table-column label="分群" min-width="160">
-          <template #default="{ row }">{{ row.segmentName || row.segmentId }}</template>
-        </el-table-column>
-        <el-table-column label="行数" prop="rowCount" width="80" align="right" />
-        <el-table-column label="口径" width="90" align="center">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.masked === '1' ? 'success' : 'danger'" effect="light">
-              {{ row.masked === '1' ? '脱敏' : '明文' }}
-            </el-tag>
+      <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+      <div class="profile-table-scroll">
+        <el-table v-loading="exportLoading" class="ui-table" :data="exportLogs">
+          <template #empty>
+            <div class="ui-empty">
+              <p class="ui-empty__title">还没有导出记录</p>
+              <p class="ui-empty__hint">分群成员 CSV 导出会在这里留痕</p>
+            </div>
           </template>
-        </el-table-column>
-        <el-table-column label="文件指纹" prop="fileHash" width="130" />
-        <el-table-column label="导出人" prop="exportBy" width="90" align="center" />
-      </el-table>
+          <el-table-column label="时间" width="160">
+            <template #default="{ row }">{{ fmtTime(row.exportAt) }}</template>
+          </el-table-column>
+          <el-table-column label="分群" min-width="160">
+            <template #default="{ row }">{{ row.segmentName || row.segmentId }}</template>
+          </el-table-column>
+          <el-table-column label="行数" prop="rowCount" width="80" align="right" />
+          <el-table-column label="口径" width="90" align="center">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.masked === '1' ? 'success' : 'danger'" effect="light">
+                {{ row.masked === '1' ? '脱敏' : '明文' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="文件指纹" prop="fileHash" width="130" />
+          <el-table-column label="导出人" prop="exportBy" width="90" align="center" />
+        </el-table>
+      </div>
     </el-card>
 
-    <el-dialog v-model="piiDialog" :title="editingPii ? '编辑 PII 字段' : '新增 PII 字段'" width="640px">
+    <el-dialog v-model="piiDialog" :title="editingPii ? '编辑敏感字段' : '新增敏感字段'" width="640px">
       <el-form :model="piiForm" label-width="80px">
         <el-form-item label="键名" required>
           <el-input v-model="piiForm.fieldKey" :disabled="editingPii" placeholder="如 phone / search_term" maxlength="64" />
@@ -268,6 +277,7 @@ import {
 import { checkPermi } from '@/utils/permission';
 import { useSourceOptions } from '@/composables/useProfileSources';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { deletionStatusLabel, subjectTypeLabel } from './profileView';
 const { list: sourceOpts, ensureSources } = useSourceOptions('subject');
 ensureSources();
 
@@ -343,7 +353,7 @@ const savePii = async () => {
 };
 
 const removePii = async (row: any) => {
-  await ElMessageBox.confirm(`删除字段「${row.fieldKey}」后，该键名将不再打码。`, '删除 PII 字段', { type: 'warning' });
+  await ElMessageBox.confirm(`删除字段「${row.fieldKey}」后，该键名将不再打码。`, '删除敏感字段', { type: 'warning' });
   await deletePiiField(row.fieldKey);
   ElMessage.success('已删除');
   await loadPii();
@@ -447,6 +457,9 @@ onMounted(() => {
 .block-card {
   margin-bottom: 0;
 }
+.profile-table-scroll {
+  min-width: 0;
+}
 .panel-head {
   display: flex;
   justify-content: space-between;
@@ -483,6 +496,11 @@ onMounted(() => {
 @media (max-width: 992px) {
   .compliance-page :deep(.el-col:first-child) .block-card {
     margin-bottom: 12px;
+  }
+  .profile-table-scroll {
+    overflow-x: auto;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
   }
 }
 </style>

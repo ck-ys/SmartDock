@@ -1212,7 +1212,8 @@ CREATE TABLE public.notice (
     read_flag character(1) DEFAULT '0'::bpchar NOT NULL,
     create_time timestamp without time zone,
     dedup_key character varying(128),
-    ref_url character varying(500)
+    ref_url character varying(500),
+    archived character(1) DEFAULT '0'::bpchar NOT NULL
 );
 
 
@@ -3938,6 +3939,8 @@ CREATE INDEX idx_file_review_tenant_status ON public.file_review USING btree (te
 --
 
 CREATE INDEX idx_notice_user ON public.notice USING btree (tenant_id, user_id, read_flag);
+
+CREATE INDEX idx_notice_user_archived ON public.notice USING btree (tenant_id, user_id, archived, read_flag);
 
 
 --

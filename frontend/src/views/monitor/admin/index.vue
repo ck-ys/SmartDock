@@ -1,13 +1,13 @@
 <template>
   <div class="p-2">
     <support-page-head
-      title="Admin监控"
-      :description="url ? '若长时间无法打开或空白，请确认 Spring Boot Admin 服务已部署并可访问。' : '当前部署未接入 Spring Boot Admin。'"
+      title="应用监控"
+      :description="url ? '若长时间无法打开或空白，请确认监控服务已部署并可访问。' : '当前部署未接入应用监控。'"
     />
     <div v-if="url" class="monitor-frame-wrap">
       <i-frame v-model:src="url" />
     </div>
-    <el-empty v-else class="monitor-frame-empty" description="配置对应地址后，监控页会在这里打开。" :image-size="96" />
+    <el-empty v-else class="monitor-frame-empty" description="接入应用监控后，监控页会在这里打开。" :image-size="96" />
   </div>
 </template>
 

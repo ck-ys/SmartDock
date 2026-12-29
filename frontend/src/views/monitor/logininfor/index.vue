@@ -88,7 +88,11 @@
               <dict-tag :options="sys_common_status" :value="scope.row.status" />
             </template>
           </el-table-column>
-          <el-table-column label="描述" align="center" prop="msg" min-width="260" />
+          <el-table-column label="描述" align="center" prop="msg" min-width="260">
+            <template #default="scope">
+              <span>{{ loginMsgText(scope.row.msg) }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="访问时间" align="center" prop="loginTime" sortable="custom" :sort-orders="['descending', 'ascending']" width="180">
             <template #default="scope">
               <span>{{ proxy.parseTime(scope.row.loginTime) }}</span>
@@ -110,6 +114,7 @@ import { list, delLoginInfo, cleanLoginInfo, unlockLoginInfo } from '@/api/monit
 import { LoginInfoQuery, LoginInfoVO } from '@/api/monitor/loginInfo/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import { buildDeleteConfirmMessage } from '../../system/deleteConfirm';
+import { loginMsgText } from './loginMsg';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 

@@ -5,6 +5,9 @@
 --      已存在的 demo 用户不会被改密码（ON CONFLICT DO NOTHING）。管理员要改密码在后台「用户管理 → 重置密码」。
 --   2) pwd_change_required 统一写 '0'（PostgreSQL 的 boolean 与 char 列都能收 '0'），无自定义变量。
 --   3) 角色菜单与 migration/20261225_demo_mode.sql 的显式 menu_id 白名单一致（2026-12-28 Q5 起两者均不含 11928，后台记忆仅管理员可见）。
+--   4) 2026-12-29 演示痕迹清理口径：本目录脚本不重建演示敏感词/client/信用代码/孤儿钱包/测试会话/转换任务；
+--      这些种子在 baseline 02_reference.sql / 03_identity.sql 已修正，存量库由 migration/20261229_pages_defect_audit_02/04 清理；
+--      客户端登录只按 client_id（e5cd7e4891bf95d1d19206ce24a7b32e）查客户端，baseline 中 client_secret 已改占位 ******，不影响演示登录与种子脚本。
 
 BEGIN;
 

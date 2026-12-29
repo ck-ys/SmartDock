@@ -58,9 +58,11 @@ export function kindIcon(kind: MarketKind): string {
  * 版本差距在详情抽屉的「要求」一行里警示（§3.6）。
  */
 export function cardAction(item: MarketItem): CardActionResult {
+  // 主题外观不在扩展市场维护（统一在设置 → 外观管理），本市场不再提供主题安装/启停入口
+  if (item.kind === 'THEME') return { secondary: [] };
   // 已装但没写权限：主 / 次按钮一律禁用（徽标照常显示真实状态）；已装项看 canManage，不看 canInstall
   const locked = item.installed && !item.canManage;
-  const lockReason = locked ? item.permissionHint || '没有管理权限' : undefined;
+  const lockReason = locked ? permissionHintText(item.permissionHint, '没有管理权限') : undefined;
   const uninstall: CardActionSecondary = locked
     ? { label: '卸载', action: 'uninstall', disabled: true }
     : { label: '卸载', action: 'uninstall' };
@@ -104,7 +106,7 @@ export function cardAction(item: MarketItem): CardActionResult {
     };
   }
   if (!item.canInstall) {
-    return { primary: { label: '安装', action: 'install', disabled: true, reason: item.permissionHint || '没有安装权限' }, secondary: [] };
+    return { primary: { label: '安装', action: 'install', disabled: true, reason: permissionHintText(item.permissionHint, '没有安装权限') }, secondary: [] };
   }
   return { primary: { label: '安装', action: 'install', disabled: false }, secondary: [] };
 }
@@ -116,9 +118,26 @@ export interface UpdateBar {
   text: string;
 }
 
+/** 当前市场展示的条目：主题卡本批下架，只保留技能包与连接器 */
+export function marketVisibleItems(items: MarketItem[]): MarketItem[] {
+  return (items || []).filter((i) => i.kind !== 'THEME');
+}
+
+/** 权限提示去权限编码：去掉括号里的 smartdock:* 与裸写的权限码，只留人话 */
+export function permissionHintText(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  const cleaned = raw
+    .replace(/[（(]\s*(?:smartdock:[\w:-]+\s*[、,，]?\s*)+[）)]/g, '')
+    .replace(/smartdock:[\w:-]+/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/[（(]\s*[）)]/g, '')
+    .trim();
+  return cleaned || fallback;
+}
+
 /** 更新条（§3.2）：已装 + 有更新的才进条；来源已删的进不了更新（cardAction 同一口径） */
 export function buildUpdateBar(items: MarketItem[]): UpdateBar {
-  const pending = items.filter((i) => i.installed && i.updateAvailable && !i.sourceMissing);
+  const pending = marketVisibleItems(items).filter((i) => i.installed && i.updateAvailable && !i.sourceMissing);
   const count = pending.length;
   if (count === 0) return { count: 0, text: '' };
   const shown = pending.slice(0, 3).map((i) => `${i.name} ${i.version}`);
@@ -128,9 +147,10 @@ export function buildUpdateBar(items: MarketItem[]): UpdateBar {
 
 /** 目录筛选（§3.1）：官方精选 = official 源；已安装 = installed；全部原样（保序） */
 export function filterTab(items: MarketItem[], tab: MarketTab): MarketItem[] {
-  if (tab === 'official') return items.filter((i) => i.sourceKey === 'official');
-  if (tab === 'installed') return items.filter((i) => i.installed === true);
-  return items;
+  const visible = marketVisibleItems(items);
+  if (tab === 'official') return visible.filter((i) => i.sourceKey === 'official');
+  if (tab === 'installed') return visible.filter((i) => i.installed === true);
+  return visible;
 }
 
 export interface MarketConfirm {
@@ -157,7 +177,7 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
       };
     }
     if (item.kind === 'THEME') {
-      return { title: `安装主题「${name}」？主题已统一在设置 → 外观管理，本卡仅保留记录。` };
+      return { title: `安装主题「${name}」？主题已统一在设置 → 外观管理，扩展市场不再提供主题安装。` };
     }
     return { title: `安装「${name}」？会往本单位的技能库里加 ${skillN}，装上即可用。` };
   }
@@ -174,7 +194,7 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
       };
     }
     if (item.kind === 'THEME') {
-      return { title: `停用主题「${name}」？主题已统一在设置 → 外观管理，本卡仅保留记录。` };
+      return { title: `停用主题「${name}」？主题外观请到「设置 → 外观管理」管理。` };
     }
     return { title: `停用「${name}」？技能库里的这些技能会隐藏，使用记录保留。` };
   }
@@ -185,7 +205,7 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
       };
     }
     if (item.kind === 'THEME') {
-      return { title: `启用主题「${name}」？主题已统一在设置 → 外观管理，本卡仅保留记录。` };
+      return { title: `启用主题「${name}」？主题外观请到「设置 → 外观管理」管理。` };
     }
     return { title: `启用「${name}」？` };
   }
@@ -194,7 +214,7 @@ export function confirmText(action: MarketAction, item: MarketItem, skillCount?:
     return { title: `卸载连接器「${name}」？会删除对应的 MCP 服务行；调用审计保留。`, danger: true };
   }
   if (item.kind === 'THEME') {
-    return { title: `卸载主题「${name}」？主题已统一在设置 → 外观管理，本卡仅保留记录。`, danger: true };
+    return { title: `卸载主题「${name}」？主题外观统一在设置 → 外观管理，扩展市场不再提供主题卸载。`, danger: true };
   }
   return { title: `卸载「${name}」？会从技能库里移除它的 ${skillN}；使用记录保留。`, danger: true };
 }

@@ -46,6 +46,17 @@ describe('充值订单页签 · add / confirm 接线', () => {
     expect(ordersTab).toContain('申请充值');
     expect(ordersTab).not.toContain('在「账户总览」页签直接点「充值」');
   });
+  it('申请充值弹窗改从钱包下拉选择，沿用现有钱包数据，不再手填钱包 ID', () => {
+    expect(ordersTab).toContain('listTenantWallet');
+    expect(ordersTab).toContain('walletOptionLabel');
+    expect(ordersTab).toMatch(/<el-form-item label="钱包" prop="walletId">[\s\S]{0,320}<el-select/);
+    expect(ordersTab).not.toContain('目标钱包ID（数字，可直接粘贴）');
+    expect(ordersTab).not.toContain('placeholder="目标钱包ID');
+  });
+  it('0 条订单不出 4 张 0 指标卡（指标由 buildOrderMetrics 产出）', () => {
+    expect(ordersTab).toContain('buildOrderMetrics(');
+    expect(ordersTab).not.toContain("label: '订单总数'");
+  });
 });
 
 describe('账户总览 · 直充/购买入口可见性', () => {

@@ -3,7 +3,7 @@
     <OperationsPageHeader
       eyebrow="画像引擎"
       title="引擎运维"
-      subtitle="画像引擎的运维都收在这一页：回放重算与数据保留、引擎健康巡检、协议 Schema 与测试发送。动作全部留痕可查。"
+      subtitle="画像引擎的运维都收在这一页：回放重算与数据保留、引擎健康巡检、协议格式与测试发送。动作全部留痕可查。"
     />
 
     <el-tabs v-model="tab" class="ops-tabs">

@@ -28,7 +28,8 @@ class ProfileOpsJobTextTest {
             "业务事件有 1 条低分复核已超过 7 天未处理，请尽快处理。最早一条入队于 2026-10-19 23:08。");
         // 英文星期/时区表述不许再出现；内部代号与术语不许出现
         assertThat(content).doesNotContain("GMT").doesNotContain("Mon ")
-            .doesNotContain("dcs").doesNotContain("SLA").doesNotContain("业务源");
+            .doesNotContain("dcs").doesNotContain("SLA").doesNotContain("业务源")
+            .doesNotContain("DEDUCT").doesNotContain("error").doesNotContain("{");
     }
 
     @Test
@@ -50,7 +51,8 @@ class ProfileOpsJobTextTest {
     void healthAlertUsesDisplayNameWithoutInternalCode() {
         String text = ProfileOpsJob.healthAlertContent("dcs", "任务失败率 6.25% 超过阈值 5%");
         assertThat(text).isEqualTo("业务事件 任务失败率 6.25% 超过阈值 5%");
-        assertThat(text).doesNotContain("dcs").doesNotContain("SLA").doesNotContain("业务源");
+        assertThat(text).doesNotContain("dcs").doesNotContain("SLA").doesNotContain("业务源")
+            .doesNotContain("DEDUCT").doesNotContain("error").doesNotContain("{");
 
         String other = ProfileOpsJob.healthAlertContent("web", "去抖队列积压 5000 条 超过阈值 1000 条");
         assertThat(other).isEqualTo("数据源「web」 去抖队列积压 5000 条 超过阈值 1000 条");

@@ -4,6 +4,43 @@ import { MODULE_META, MODULE_ORDER, moduleMetaOf, requestText } from '@/api/smar
 // 申请话术全站内联空态也要用，定义挪去了模块域目录；这里转出去，目录页与旧测试的引用不用改
 export { requestText };
 
+/** 业务模块默认开关口径：新装库五行 status='1' 全关；老库升级迁移按已有超管/角色菜单授权置开 */
+export const MODULE_DEFAULT_DESC = '新装默认全关，老库升级按原有授权开启';
+
+interface RouteLike {
+  path: string;
+  children?: RouteLike[];
+}
+
+function joinRoutePath(parent: string, child: string): string {
+  if (child.startsWith('/')) return child.replace(/\/+$/, '') || '/';
+  const joined = `${parent.replace(/\/+$/, '')}/${child}`.replace(/\/+/g, '/');
+  return joined.replace(/\/+$/, '') || '/';
+}
+
+/** 目标路径是否在当前账号已下发的路由树里（同时兼容绝对与相对子路径） */
+export function hasReachableRoute(routes: readonly RouteLike[], targetPath: string): boolean {
+  const target = String(targetPath || '').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  if (target === '/' || !target.startsWith('/') || target.includes('*')) return false;
+  const walk = (list: readonly RouteLike[], parent: string): boolean =>
+    (list || []).some((r) => {
+      if (!r || typeof r.path !== 'string' || !r.path) return false;
+      const full = joinRoutePath(parent, r.path);
+      if (full === target) return true;
+      return Array.isArray(r.children) ? walk(r.children, full) : false;
+    });
+  return walk(routes, '');
+}
+
+/** 「去使用」只在模块开着且入口路由当前账号可达时渲染 */
+export function canGoUseModule(
+  module: Pick<ModuleVo, 'enabled' | 'entryPath'>,
+  routes: readonly RouteLike[]
+): boolean {
+  if (!module.enabled || !module.entryPath) return false;
+  return hasReachableRoute(routes, module.entryPath);
+}
+
 /**
  * 业务模块目录的纯逻辑（工单 F1 §5）：排序、五个确认框的文案、默认原因、状态徽标。
  * 全部纯函数，可直接单测；不碰 DOM / 路由 / store。

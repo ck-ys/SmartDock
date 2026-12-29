@@ -184,13 +184,37 @@ public class SensitiveWordServiceImpl implements ISensitiveWordService {
                 .eq(SensitiveWord::getDelFlag, "0")));
         SensitiveWordStatsVo vo = new SensitiveWordStatsVo();
         vo.setTotal(rows.size());
-        rows.forEach(row -> {
-            if ("1".equals(row.getEnabled())) vo.setEnabled(vo.getEnabled() + 1);
+        for (SensitiveWord row : rows) {
+            if (!isEffectiveRule(row)) {
+                continue;
+            }
+            vo.setEnabled(vo.getEnabled() + 1);
             if (SensitiveWordMatcher.ACTION_MASK.equals(row.getAction())) vo.setActionMask(vo.getActionMask() + 1);
             if (SensitiveWordMatcher.ACTION_BLOCK.equals(row.getAction())) vo.setActionBlock(vo.getActionBlock() + 1);
             if (SensitiveWordMatcher.ACTION_REVIEW.equals(row.getAction())) vo.setActionReview(vo.getActionReview() + 1);
-        });
+        }
         return vo;
+    }
+
+    /**
+     * Q5.8：当前实际生效规则 = 已启用且场景含 FORM 或 FILE（聊天入口已暂停，CHAT 词不计入生效）。
+     * 与 {@link SensitiveWordFilterService} 的场景装载口径一致；未配置场景按存量默认 CHAT 处理。
+     */
+    static boolean isEffectiveRule(SensitiveWord row) {
+        if (row == null || !"1".equals(row.getEnabled())) {
+            return false;
+        }
+        String scene = row.getScene();
+        if (StrUtil.isBlank(scene)) {
+            return false;
+        }
+        for (String part : scene.split(",")) {
+            String s = part.trim();
+            if ("FORM".equalsIgnoreCase(s) || "FILE".equalsIgnoreCase(s)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

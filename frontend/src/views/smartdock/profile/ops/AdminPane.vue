@@ -13,7 +13,6 @@
           <template #header>
             <div class="panel-head">
               <span>经典评分链重算</span>
-              <span class="muted">ProfileScoreEngine → 画像列表 / 详情页生效</span>
             </div>
           </template>
           <el-alert
@@ -43,8 +42,8 @@
         </el-card>
       </el-tab-pane>
 
-      <!-- ---------------------------------------------------------- 协议与 Schema -->
-      <el-tab-pane label="协议与 Schema" name="protocol" lazy>
+      <!-- ---------------------------------------------------------- 协议格式 -->
+      <el-tab-pane label="协议格式" name="protocol" lazy>
         <el-card shadow="never" class="panel-card">
           <template #header>
             <div class="panel-head">
@@ -84,24 +83,27 @@
               <span>事件 Schema（{{ schemas.length }}）</span>
             </div>
           </template>
-          <el-table v-loading="schemaLoading" class="ui-table" :data="schemas">
-            <template #empty>
-              <div class="ui-empty">
-                <p class="ui-empty__title">该源还没有注册事件 Schema</p>
-                <p class="ui-empty__hint">未注册的事件走宽松校验；注册后按 Schema 严格校验</p>
-              </div>
-            </template>
-            <el-table-column prop="eventName" label="事件名" min-width="140" />
-            <el-table-column prop="schemaVersion" label="版本" width="100" />
-            <el-table-column prop="status" label="状态" width="100">
-              <template #default="{ row }">
-                <el-tag size="small" effect="light">{{ row.status || '—' }}</el-tag>
+          <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+          <div class="profile-table-scroll">
+            <el-table v-loading="schemaLoading" class="ui-table" :data="schemas">
+              <template #empty>
+                <div class="ui-empty">
+                  <p class="ui-empty__title">该源还没有注册事件 Schema</p>
+                  <p class="ui-empty__hint">未注册的事件走宽松校验；注册后按 Schema 严格校验</p>
+                </div>
               </template>
-            </el-table-column>
-            <el-table-column label="更新时间" width="170">
-              <template #default="{ row }">{{ formatTime(row.updateTime) }}</template>
-            </el-table-column>
-          </el-table>
+              <el-table-column prop="eventName" label="事件名" min-width="140" />
+              <el-table-column prop="schemaVersion" label="版本" width="100" />
+              <el-table-column prop="status" label="状态" width="100">
+                <template #default="{ row }">
+                  <el-tag size="small" effect="light">{{ row.status || '—' }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="更新时间" width="170">
+                <template #default="{ row }">{{ formatTime(row.updateTime) }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
 
           <div class="schema-form">
             <div class="drawer-section-title">注册 / 更新 Schema</div>
@@ -525,5 +527,15 @@ onBeforeUnmount(stopPoll);
 .mono {
   font-family: var(--el-font-family-mono, 'JetBrains Mono', Consolas, monospace);
   font-size: 12px;
+}
+.profile-table-scroll {
+  min-width: 0;
+}
+@media (max-width: 992px) {
+  .profile-table-scroll {
+    overflow-x: auto;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+  }
 }
 </style>

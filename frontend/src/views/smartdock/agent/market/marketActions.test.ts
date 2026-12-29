@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MarketItem } from '@/api/smartdock/market';
-import { buildUpdateBar, cardAction, confirmText, emptyHint, filterTab, kindLabel, type MarketAction } from './marketActions';
+import { buildUpdateBar, cardAction, confirmText, emptyHint, filterTab, kindLabel, permissionHintText, type MarketAction } from './marketActions';
 
 /**
  * 工单 F3 §5：marketActions 纯函数逐条钉住 §3.4 / §3.5 / §3.8 的口径。
@@ -122,10 +122,13 @@ describe('F-3 未装 + 来源已删', () => {
 });
 
 describe('kindLabel / buildUpdateBar / filterTab', () => {
-  it('kindLabel 三种类型的人话', () => {
+  it('kindLabel 人话标签与主题卡不渲染市场动作', () => {
     expect(kindLabel('SKILL_PACK')).toBe('技能包');
     expect(kindLabel('CONNECTOR')).toBe('连接器');
     expect(kindLabel('THEME')).toBe('主题');
+    const t = cardAction(itemOf({ kind: 'THEME', canInstall: true }));
+    expect(t.primary).toBeUndefined();
+    expect(t.secondary).toEqual([]);
   });
 
   it('buildUpdateBar：没有更新就是 0', () => {
@@ -162,6 +165,11 @@ describe('kindLabel / buildUpdateBar / filterTab', () => {
     expect(filterTab(items, 'official').map((i) => i.extKey)).toEqual(['a']);
     expect(filterTab(items, 'installed').map((i) => i.extKey)).toEqual(['c']);
     expect(filterTab(items, 'all').map((i) => i.extKey)).toEqual(['a', 'b', 'c']);
+    const withTheme = [...items, itemOf({ extKey: 'theme-1', kind: 'THEME', installed: true, updateAvailable: true })];
+    expect(filterTab(withTheme, 'all').map((i) => i.extKey)).toEqual(['a', 'b', 'c']);
+    expect(filterTab(withTheme, 'official').map((i) => i.extKey)).toEqual(['a']);
+    expect(filterTab(withTheme, 'installed').map((i) => i.extKey)).toEqual(['c']);
+    expect(buildUpdateBar(withTheme).count).toBe(0);
   });
 });
 
@@ -182,10 +190,9 @@ describe('confirmText 确认文案（§3.5，七种都带扩展名）', () => {
   });
 
   // 2026-12-27 对齐 ZCode 工作包 B（Q3-2）：主题卡不再说「工作台固定 ZCode 配色」（12-26 起已有 5 套主题）
-  it('安装主题：写明主题已统一在设置 → 外观管理，本卡仅保留记录', () => {
+  it('主题已下架：confirmText 兜底文案不再出现「仅保留记录」误导说法', () => {
     const c = confirmText('install', itemOf({ kind: 'THEME', name: '暖纸主题' }));
-    expect(c.title).toContain('安装主题「暖纸主题」');
-    expect(c.title).toContain('主题已统一在设置 → 外观管理，本卡仅保留记录');
+    expect(c.title).not.toContain('仅保留记录');
     expect(c.title).not.toContain('ZCode 配色');
   });
 
@@ -218,7 +225,7 @@ describe('confirmText 确认文案（§3.5，七种都带扩展名）', () => {
 
     const theme = confirmText('uninstall', itemOf({ kind: 'THEME', name: '暖纸主题', installed: true, enabled: true }));
     expect(theme.title).toContain('卸载主题「暖纸主题」');
-    expect(theme.title).toContain('主题已统一在设置 → 外观管理，本卡仅保留记录');
+    expect(theme.title).not.toContain('仅保留记录');
     expect(theme.danger).toBe(true);
   });
 
@@ -250,7 +257,7 @@ describe('F-4 确认文案按类别说话', () => {
     for (const [action, head] of cases) {
       const c = confirmText(action, theme(true, action !== 'toggle-on'));
       expect(c.title, action).toContain(head);
-      expect(c.title, action).toContain('主题已统一在设置 → 外观管理，本卡仅保留记录');
+      expect(c.title, action).not.toContain('仅保留记录');
       expect(c.title, action).not.toContain('ZCode 配色');
     }
     expect(confirmText('uninstall', theme(true, true)).danger).toBe(true);
@@ -283,5 +290,36 @@ describe('emptyHint 空态提示（§3.8）', () => {
     expect(emptyHint('画像')).toContain('业务模块请到企业后台「平台运营 → 业务模块」');
     expect(emptyHint('')).toContain('业务模块请到企业后台「平台运营 → 业务模块」');
     expect(emptyHint('')).not.toBe(emptyHint('画像'));
+  });
+});
+
+describe('Q1.5 成员权限提示不暴露原始权限串', () => {
+  it('permissionHintText 去掉括号与裸写的权限码，保留中文说明；全被删空时回退人话兜底', () => {
+    expect(permissionHintText('需要「技能编辑」权限（smartdock:assistant:skill:edit）', '没有安装权限')).toBe('需要「技能编辑」权限');
+    expect(permissionHintText('需要 smartdock:assistant:skill:edit 才能安装', '没有安装权限')).not.toContain('smartdock:');
+    expect(permissionHintText('smartdock:assistant:skill:edit', '没有安装权限')).toBe('没有安装权限');
+    expect(permissionHintText(undefined, '没有安装权限')).toBe('没有安装权限');
+    expect(permissionHintText('连接器由平台管理员安装', '没有安装权限')).toBe('连接器由平台管理员安装');
+  });
+
+  it('cardAction 的未装/已装锁定原因均不含原始权限串', () => {
+    const hint = '需要「技能编辑」权限（smartdock:assistant:skill:edit）';
+    const install = cardAction(itemOf({ canInstall: false, permissionHint: hint }));
+    expect(install.primary?.reason).toBe('需要「技能编辑」权限');
+    expect(install.primary?.reason).not.toContain('smartdock:');
+    const locked = cardAction(itemOf({ installed: true, canManage: false, enabled: true, permissionHint: hint }));
+    expect(locked.primary?.reason).not.toContain('smartdock:');
+  });
+
+  it('市场页与详情抽屉不再出现主题分类选项/主题文案；主题卡经 marketVisibleItems 剔除', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const index = fs.readFileSync(path.join(__dirname, 'index.vue'), 'utf8');
+    const drawer = fs.readFileSync(path.join(__dirname, 'MarketDetailDrawer.vue'), 'utf8');
+    expect(index).not.toContain('value="THEME"');
+    expect(index).not.toContain('搜技能、连接器或主题');
+    expect(index).not.toContain('（技能包、连接器、主题）');
+    expect(drawer).not.toContain('（技能包、连接器、主题）');
+    expect(index).toContain('marketVisibleItems(');
   });
 });

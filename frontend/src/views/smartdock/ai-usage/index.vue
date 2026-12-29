@@ -68,8 +68,9 @@
     <el-card v-if="viewPerms.canViewByOperator" shadow="never" class="operator-card">
       <template #header>
         <div class="filter-row operator-head">
-          <span class="section-title">{{ viewPerms.canSelectTenant ? '按人汇总（跟随所选租户）' : '本租户按人汇总' }}</span>
-          <span v-if="operatorTotal > 0" class="usage-hint">共 {{ operatorTotal }} 人</span>
+          <span class="section-title">{{ viewPerms.canSelectTenant ? '按人汇总（跟随所选租户）' : '本租户按人汇总' }} · {{ operatorWindowLabel }}</span>
+          <span v-if="operatorTotal > 0" class="usage-hint">共 {{ operatorTotal }} 人 · 合计 {{ formatCount(operatorCallsTotal) }} 次调用</span>
+          <span v-if="operatorTotal > 0 && operatorReconcileText" class="usage-hint">{{ operatorReconcileText }}</span>
         </div>
       </template>
       <div v-if="operatorLoading" class="usage-state">正在读取按人汇总…</div>
@@ -298,13 +299,13 @@
                 </template>
               </el-table-column>
               <!-- 业务反馈批1015c Q9(拍板A)：错误列不再裸出库内英文原文（管理员满屏英文吓人）——
-                   全站公共映射 humanizeAiError 归类成中文短语（与聊天错误卡同表），悬停看原文。
+                   全站公共映射 humanizeAiError 归类成中文短语（与聊天错误卡同表），Q4.23 再补模型流式异常，悬停看原文。
                    title 直接挂原文（detail 就是原文），单行只调一次映射（三审 P2：原写法 3 次/行）；
                    nowrap+ellipsis 防长原文换行撑高行 -->
               <el-table-column v-if="isDetailColVisible('errorMsg')" label="错误" prop="errorMsg" min-width="132">
                 <template #default="{ row }">
                   <span v-if="row.errorMsg" :title="row.errorMsg" class="error-ellipsis">
-                    {{ humanizeAiError(row.errorMsg).title }}
+                    {{ usageErrorTitle(row.errorMsg) }}
                   </span>
                   <template v-else>--</template>
                 </template>
@@ -351,7 +352,7 @@
                   <span>配置 <span class="cfg-id" @click="copyConfigId(row.configId)">…{{ configTail(row.configId) }}</span></span>
                 </div>
                 <div v-if="row.errorMsg" class="dcs-card-foot">
-                  <span class="dcs-card-time" :title="row.errorMsg">错误：{{ humanizeAiError(row.errorMsg).title }}</span>
+                  <span class="dcs-card-time" :title="row.errorMsg">错误：{{ usageErrorTitle(row.errorMsg) }}</span>
                 </div>
                 <div class="dcs-card-foot">
                   <span class="dcs-card-time">{{ row.createTime }}</span>
@@ -438,7 +439,6 @@
 import { ElMessage } from 'element-plus';
 import * as echarts from 'echarts';
 import { Search, Refresh, RefreshLeft, Download } from '@element-plus/icons-vue';
-import { humanizeAiError } from '@/utils/aiErrorText';
 import { useChartTokens } from '@/utils/chart-theme';
 import BillingClosedNotice from '@/components/BillingClosedNotice/index.vue';
 import TableColumnSettings from '@/components/TableColumnSettings/index.vue';
@@ -458,9 +458,13 @@ import { readSelectedTenantMirror } from '@/utils/scopeContext';
 import { useUserStore } from '@/store/modules/user';
 import {
   formatCost,
+  formatCount,
   formatTokens,
   initialUsageTenantId,
+  resolveOperatorCallsTotal,
+  resolveOperatorWindowLabel,
   toOperatorViewRows,
+  usageReconcileText,
   usageTenantParams,
   usageViewPermissions,
   type OperatorSummaryViewRow
@@ -471,6 +475,7 @@ import {
   usageStatusMeta
 } from './usagePolicy';
 import { countUsageMoreFilters } from './filterBar';
+import { sceneLabel, usageErrorTitle } from './usageLabels';
 
 defineOptions({ name: 'AiUsage' });
 
@@ -492,6 +497,8 @@ const overviewLoading = ref(false);
 const overviewError = ref(false);
 const operatorRows = ref<OperatorSummaryViewRow[]>([]);
 const operatorTotal = ref(0);
+const operatorCallsTotal = ref(0);
+const operatorWindowLabel = ref('近 30 天');
 const operatorLoading = ref(false);
 const operatorError = ref(false);
 const tenantOptions = ref<TenantVO[]>([]);
@@ -576,10 +583,14 @@ const loadByOperator = async () => {
     const rows = (payload?.rows ?? []) as AiUsageByOperatorRow[];
     operatorRows.value = toOperatorViewRows(rows);
     operatorTotal.value = Number.isFinite(Number(payload?.total)) ? Number(payload.total) : operatorRows.value.length;
+    operatorWindowLabel.value = resolveOperatorWindowLabel(payload);
+    operatorCallsTotal.value = resolveOperatorCallsTotal(payload, rows);
   } catch {
     if (seq !== operatorSeq) return;
     operatorRows.value = [];
     operatorTotal.value = 0;
+    operatorCallsTotal.value = 0;
+    operatorWindowLabel.value = '近 30 天';
     operatorError.value = true;
   } finally {
     if (seq === operatorSeq) operatorLoading.value = false;
@@ -615,6 +626,22 @@ const moreFilterCount = computed(() =>
     timeRange: timeRange.value
   })
 );
+/** Q5.7：明细是否被筛选——有筛选时对账文案只说当前筛选口径，不跟近 30 天按人汇总硬对 */
+const detailFiltered = computed(
+  () =>
+    !!(
+      queryParams.caller ||
+      queryParams.scene ||
+      queryParams.configId ||
+      queryParams.success ||
+      (timeRange.value && timeRange.value.length > 0)
+    )
+);
+/** Q5.7：按人汇总（近 30 天）与调用明细合计对齐展示（如 474 / 476 说明差 2 次） */
+const operatorReconcileText = computed(() => {
+  if (!viewPerms.value.canViewDetail || listError.value || loading.value) return '';
+  return usageReconcileText(operatorCallsTotal.value, total.value, detailFiltered.value);
+});
 
 // 明细列显隐：低价值列首次进入默认收起（本地无设置时用默认隐藏列表），列设置里可随时开回
 const DETAIL_COLUMN_STORAGE_KEY = 'ai-usage-detail';
@@ -714,22 +741,8 @@ const tokenText = (row: AiUsageVO) => {
 };
 
 /** 业务批5 Q6-A：场景列人话映射——库内存的是内部调试串（assist:chat:seq1|sidecar:title），
- *  裸出完全读不懂；分段翻译，未识别的段保留原文（不瞎翻译），null 显示 -- */
-const sceneLabel = (scene?: string): string => {
-  if (!scene) return '--';
-  return scene
-    .split('|')
-    .map((seg) => {
-      // 尾缀 :th+8位=会话留痕（提示词批 Q9 scene 拼接），语义仍归「会话第 N 轮」
-      const m = seg.match(/^assist:chat:seq(\d+)(?::th[0-9a-f]{8})?$/);
-      if (m) return `会话第 ${m[1]} 轮`;
-      if (seg === 'sidecar:title') return '标题生成';
-      if (seg === 'sidecar:followup') return '追问建议';
-      if (seg === 'est') return '费用预估';
-      return seg;
-    })
-    .join(' · ');
-};
+ *  裸出完全读不懂；分段翻译，未识别的段保留原文（不瞎翻译），null 显示 --。
+ *  2026-12-29 Q4.23：场景映射抽到 ./usageLabels（带 :th 后缀的会话串也识别）。 */
 
 /** 配置 ID 只露尾 6 位：19 位整串会把列撑破；完整值走悬停与点击复制 */
 const configTail = (id?: string | number | null) => String(id ?? '').slice(-6);

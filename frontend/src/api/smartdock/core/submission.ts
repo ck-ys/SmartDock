@@ -28,6 +28,7 @@ export interface AuditTrailRow {
   id: string;
   submissionId: string;
   auditorUserId: number;
+  auditorName?: string;
   decision: 'PASS' | 'REJECT';
   comment?: string;
   createTime?: string;

@@ -15,7 +15,7 @@
       <el-alert type="info" :closable="false" class="mb-3" show-icon title="计分规则说明">
         <div class="rule-guide">
           <p>单次分值=该事件每发生一次贡献的分；累计到窗口内上限后按 L1→L4 阈值逐级定风险（阈值须递增）。</p>
-          <p>窗口(分钟)=该事件类型的计数窗口；GLOBAL 行是全部事件总分的聚合窗口（兜底定级）。</p>
+          <p>窗口(分钟)=该事件类型的计数窗口；全局汇总策略行是全部事件总分的聚合窗口（兜底定级）。</p>
         </div>
       </el-alert>
 
@@ -24,11 +24,13 @@
           <el-table-column label="事件类型" min-width="140">
             <template #default="{ row }">
               <span v-if="row._dirty" class="dirty-dot" title="有未保存的修改"></span>
-              <span class="ui-pill ui-pill--muted">{{ EVENT_TYPE_LABELS[row.eventType] || row.eventType }}</span>
-              <div class="rule-scope">{{ row.ruleScope === 'GLOBAL' ? '聚合兜底策略' : '按事件类型累计' }}</div>
+              <span class="ui-pill ui-pill--muted">{{ riskRuleEventTypeText(row.eventType, row.ruleScope) }}</span>
+              <div class="rule-scope">{{ riskRuleScopeText(row.ruleScope) }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="说明" min-width="180" prop="description" show-overflow-tooltip />
+          <el-table-column label="说明" min-width="180" show-overflow-tooltip>
+            <template #default="{ row }">{{ riskRuleDescriptionText(row.description, row.ruleScope) }}</template>
+          </el-table-column>
 
           <el-table-column label="单次分值" width="110" align="center">
             <template #default="{ row }">
@@ -114,8 +116,8 @@
         <article v-for="row in rules" :key="row.ruleId" class="rule-card">
           <div class="rule-card__head">
             <span v-if="row._dirty" class="dirty-dot" title="有未保存的修改"></span>
-            <span class="ui-pill ui-pill--muted">{{ EVENT_TYPE_LABELS[row.eventType] || row.eventType }}</span>
-            <span class="rule-scope">{{ row.ruleScope === 'GLOBAL' ? '聚合兜底策略' : '按事件类型累计' }}</span>
+            <span class="ui-pill ui-pill--muted">{{ riskRuleEventTypeText(row.eventType, row.ruleScope) }}</span>
+            <span class="rule-scope">{{ riskRuleScopeText(row.ruleScope) }}</span>
             <button
               type="button"
               class="ui-pill rule-toggle"
@@ -127,7 +129,7 @@
               {{ row.enabled === '1' ? '已启用' : '已停用' }}
             </button>
           </div>
-          <p class="rule-card__desc">{{ row.description || '—' }}</p>
+          <p class="rule-card__desc">{{ riskRuleDescriptionText(row.description, row.ruleScope) }}</p>
           <div class="rule-card__grid">
             <div class="rule-card__field">
               <span>单次分值</span>
@@ -180,10 +182,10 @@
               filterable
               allow-create
               default-first-option
-              placeholder="选择已有类型, 或输入新英文枚举(大写)"
+              placeholder="选择已有类型，或输入新类型（大写字母、数字、下划线）"
               style="width: 100%"
             >
-              <el-option v-for="t in eventTypeOptions" :key="t" :label="`${EVENT_TYPE_LABELS[t] || t} (${t})`" :value="t" />
+              <el-option v-for="t in eventTypeOptions" :key="t" :label="riskRuleEventTypeText(t)" :value="t" />
             </el-select>
           </el-form-item>
           <el-form-item label="说明">
@@ -245,6 +247,7 @@ import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import { listRules, updateRule, addRule, deleteRule, toggleRuleEnabled } from '@/api/smartdock/risk';
 import { EVENT_TYPE_LABELS, type RiskRuleVO } from '@/api/smartdock/risk/types';
 import HelpHint from '@/components/HelpHint/index.vue';
+import { riskRuleDescriptionText, riskRuleEventTypeText, riskRuleScopeText } from './riskRulePresentation';
 
 defineOptions({ name: 'RiskRules' });
 
@@ -410,7 +413,7 @@ const submitAdd = async () => {
   }
 };
 const onDelete = async (row: RiskRuleVO) => {
-  await ElMessageBox.confirm(`确认删除规则「${EVENT_TYPE_LABELS[row.eventType] || row.eventType}」？`, '删除确认', { type: 'warning' });
+  await ElMessageBox.confirm(`确认删除规则「${riskRuleEventTypeText(row.eventType, row.ruleScope)}」？`, '删除确认', { type: 'warning' });
   const r: any = await deleteRule(row.ruleId);
   if (r.code === 200) {
     ElMessage.success('规则已删除');

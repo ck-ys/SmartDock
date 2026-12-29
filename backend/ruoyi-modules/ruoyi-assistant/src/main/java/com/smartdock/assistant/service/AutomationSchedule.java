@@ -78,15 +78,21 @@ public final class AutomationSchedule {
         if (time == null || !time.matches("^([01]\\d|2[0-3]):[0-5]\\d$")) {
             throw new IllegalArgumentException("执行时间格式须为 HH:mm");
         }
-        if (WEEKLY.equals(type)) {
-            Set<Integer> days = parseWeekdays(weekdays);
-            if (days.isEmpty()) {
-                throw new IllegalArgumentException("每周执行至少要选一天");
-            }
-        }
         if (isInterval(type) && !intervalOk(interval)) {
             throw new IllegalArgumentException("间隔要填 " + INTERVAL_MIN + "–" + INTERVAL_MAX + " 的整数");
         }
+        if (WEEKLY.equals(type) && parseWeekdays(weekdays).isEmpty()) {
+            throw new IllegalArgumentException("每周执行至少要选一天");
+        }
+        // Q1.6：每 N 周和每周一样必须选周几，否则保存后永远不跑
+        if (WEEK.equals(type) && parseWeekdays(weekdays).isEmpty()) {
+            throw new IllegalArgumentException("每 " + interval + " 周执行至少要选一天");
+        }
+    }
+
+    /** Q1.6：周类型（每周 / 每 N 周）要保留并校验周几 */
+    public static boolean needsWeekdays(String type) {
+        return WEEKLY.equals(type) || WEEK.equals(type);
     }
 
     /** Q5：间隔是否合法（1–200 的整数） */

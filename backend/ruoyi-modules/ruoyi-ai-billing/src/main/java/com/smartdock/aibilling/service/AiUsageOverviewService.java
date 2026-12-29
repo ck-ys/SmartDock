@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -121,6 +122,11 @@ public class AiUsageOverviewService {
         AiUsageByOperatorVo vo = new AiUsageByOperatorVo();
         vo.setRows(out);
         vo.setTotal(out.size());
+        // Q5.7：回显实际统计窗口（缺省近 30 天）与调用合计，供前端标注并与明细对账
+        vo.setBeginDate(range.begin().toString());
+        vo.setEndDate(range.end().toString());
+        vo.setWindowDays(ChronoUnit.DAYS.between(range.begin(), range.end()) + 1);
+        vo.setCallsTotal(out.stream().mapToLong(AiUsageByOperatorRowVo::getCalls).sum());
         return vo;
     }
 

@@ -39,7 +39,8 @@ describe('账号菜单、AppMain、公告入口与路由兜底（Q5-1 / Q1-1）'
     const src = readRoot('views/smartdock/announcement/index.vue');
     expect(src).toContain(`v-hasPermi="['system:notice:list']"`);
     expect(src).toContain('发布 / 管理');
-    expect(src).toContain("router.push('/system/notice')");
+    expect(src).toContain("const NOTICE_MANAGE_ROUTE = '/system/announcement-manage'");
+    expect(src).toContain('hasMenuRoutePath(routes, NOTICE_MANAGE_ROUTE) ? NOTICE_MANAGE_ROUTE : LEGACY_NOTICE_MANAGE_ROUTE');
     const articleSection = src.slice(src.indexOf('<article v-else-if="active"'));
     expect(articleSection).not.toContain('发布 / 管理');
   });
@@ -67,9 +68,9 @@ describe('账号菜单、AppMain、公告入口与路由兜底（Q5-1 / Q1-1）'
   });
 });
 
-describe('阻断入口未配置空态（Admin监控 / 任务调度中心）', () => {
+describe('阻断入口未配置空态（应用监控 / 任务调度中心）', () => {
   it.each([
-    ['monitor/admin/index.vue', 'VITE_APP_MONITOR_ADMIN', 'Admin监控'],
+    ['monitor/admin/index.vue', 'VITE_APP_MONITOR_ADMIN', '应用监控'],
     ['monitor/snailjob/index.vue', 'VITE_APP_SNAILJOB_ADMIN', '任务调度中心']
   ])('%s：无地址时不渲染 iframe、显示未接入说明，有地址才挂 iframe', (file, envKey, title) => {
     const src = readRoot(`views/${file}`);

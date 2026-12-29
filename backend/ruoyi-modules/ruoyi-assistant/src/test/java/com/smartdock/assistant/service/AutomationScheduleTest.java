@@ -108,14 +108,15 @@ class AutomationScheduleTest {
     @Test
     void intervalValidateRequiresOneToTwoHundred() {
         for (String type : List.of("MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "YEAR")) {
-            assertThatThrownBy(() -> AutomationSchedule.validate(type, "09:00", null, null))
+            String weekdays = "WEEK".equals(type) ? "1" : null;
+            assertThatThrownBy(() -> AutomationSchedule.validate(type, "09:00", weekdays, null))
                 .as(type + " 缺间隔").isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> AutomationSchedule.validate(type, "09:00", null, 0))
+            assertThatThrownBy(() -> AutomationSchedule.validate(type, "09:00", weekdays, 0))
                 .as(type + " 0").isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> AutomationSchedule.validate(type, "09:00", null, 201))
+            assertThatThrownBy(() -> AutomationSchedule.validate(type, "09:00", weekdays, 201))
                 .as(type + " 201").isInstanceOf(IllegalArgumentException.class);
-            AutomationSchedule.validate(type, "09:00", null, 1);
-            AutomationSchedule.validate(type, "09:00", null, 200);
+            AutomationSchedule.validate(type, "09:00", weekdays, 1);
+            AutomationSchedule.validate(type, "09:00", weekdays, 200);
         }
         // 每天 / 每周不带间隔
         AutomationSchedule.validate("DAILY", "09:00", null, null);
@@ -183,6 +184,24 @@ class AutomationScheduleTest {
         // 锚点缺省 = after 当天
         assertThat(AutomationSchedule.next(LocalDateTime.of(2026, 11, 5, 8, 0), "DAY", "09:00", null, 1, null))
             .isEqualTo(LocalDateTime.of(2026, 11, 5, 9, 0));
+    }
+
+    @Test
+    void weekIntervalRequiresSelectedWeekdays() {
+        // Q1.6：每 N 周必须选周几，否则保存后永远不跑
+        assertThatThrownBy(() -> AutomationSchedule.validate("WEEK", "09:00", null, 2))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("每 2 周");
+        assertThatThrownBy(() -> AutomationSchedule.validate("WEEK", "09:00", "", 2))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> AutomationSchedule.validate("WEEK", "09:00", "x,9", 2))
+            .isInstanceOf(IllegalArgumentException.class);
+        AutomationSchedule.validate("WEEK", "09:00", "1,3", 2);
+
+        // 选了周几后，节奏周内只落在所选周几上
+        LocalDate anchor = LocalDate.of(2026, 11, 2);
+        assertThat(AutomationSchedule.next(LocalDateTime.of(2026, 11, 5, 10, 0), "WEEK", "09:00", "1,3", 2, anchor))
+            .isEqualTo(LocalDateTime.of(2026, 11, 16, 9, 0));
     }
 
     @Test

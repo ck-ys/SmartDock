@@ -2,6 +2,21 @@ import { createWebHistory, createRouter, RouteRecordRaw } from 'vue-router';
 /* Layout */
 import Layout from '@/layout/index.vue';
 import { legacySettingsRedirect } from './settingsRedirects';
+import { useUserStore } from '@/store/modules/user';
+
+/** 权限检查（满足任一权限即可，与 auth.hasPermiOr 同口径） */
+export function hasRoutePermissions(permissions: readonly string[], required?: readonly string[]): boolean {
+  if (!required || required.length === 0) return true;
+  const perms = permissions || [];
+  if (perms.includes('*:*:*')) return true;
+  return required.some((p) => perms.includes(p));
+}
+
+/** 隐藏静态路由的直链权限守卫：无权限在渲染业务页之前直接落壳层内 /403 */
+const requireDirectRoutePerms = (required: string[]) => () => {
+  const perms = useUserStore().permissions || [];
+  return hasRoutePermissions(perms, required) ? true : { path: '/403', replace: true };
+};
 
 /**
  * Note: 路由配置项 (DCS 模块已集成)
@@ -252,6 +267,7 @@ export const constantRoutes: RouteRecordRaw[] = [
     component: Layout,
     hidden: true,
     permissions: ['profile:score:query'],
+    beforeEnter: requireDirectRoutePerms(['profile:score:query']),
     children: [
       {
         path: ':source/:subjectId',
@@ -272,6 +288,8 @@ export const constantRoutes: RouteRecordRaw[] = [
   { path: '/smartdock/notice', redirect: '/smartdock/my-notice', hidden: true },
   { path: '/audit', redirect: '/smartdock/audit', hidden: true },
   { path: '/ai-credit', redirect: '/tenant/ai-credit', hidden: true },
+  // 2026-12-29 页面缺陷 Q8.3：公告管理菜单 107 改 path=announcement-manage，旧地址兜底
+  { path: '/system/notice', redirect: '/system/announcement-manage', hidden: true },
   // 2026-12-11 批 1 审查：原「系统支持」一级路径 /support/* 并入「系统 → 支持与反馈」；
   // 通知里的 refUrl 与旧书签仍可能指向旧址，统一兜底（后端通知 URL 已同步新址）
   { path: '/support', redirect: '/system/announcement', hidden: true },
@@ -309,6 +327,7 @@ export const constantRoutes: RouteRecordRaw[] = [
   { path: '/profile-analytics', redirect: '/insight/profile-analytics', hidden: true },
   {
     path: '/profile-detail/:source/:subjectId',
+    beforeEnter: requireDirectRoutePerms(['profile:score:query']),
     redirect: (to) => ({ path: `/insight/profile-detail/${to.params.source}/${to.params.subjectId}`, query: to.query }),
     hidden: true
   },
@@ -316,12 +335,14 @@ export const constantRoutes: RouteRecordRaw[] = [
     path: '/review-task',
     component: Layout,
     hidden: true,
+    permissions: ['smartdock:audit:audit'],
+    beforeEnter: requireDirectRoutePerms(['smartdock:audit:audit']),
     children: [
       {
         path: '',
         component: () => import('@/views/smartdock/audit/index.vue'),
         name: 'DirectReviewTask',
-        meta: { title: '审核事项' }
+        meta: { title: '审核队列', activeMenu: '/smartdock/audit' }
       }
     ]
   },

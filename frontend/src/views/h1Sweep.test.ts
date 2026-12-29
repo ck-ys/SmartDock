@@ -55,7 +55,7 @@ const PAGES = [
   { file: 'views/smartdock/assistant/conversion/index.vue', title: '文档转换', subtitle: '转换任务与队列状态' },
   { file: 'views/system/role/authUser.vue', title: '分配用户', subtitle: '为角色添加或移除用户' },
   { file: 'views/system/user/authRole.vue', title: '分配角色', subtitle: '为账号分配角色' },
-  { file: 'views/system/notice/index.vue', title: '通知公告', subtitle: '系统公告与通知发布' }
+  { file: 'views/system/notice/index.vue', title: '公告管理', subtitle: '系统公告与通知发布' }
 ];
 
 describe('管理页统一页头 + 统一内容容器（19 页）', () => {

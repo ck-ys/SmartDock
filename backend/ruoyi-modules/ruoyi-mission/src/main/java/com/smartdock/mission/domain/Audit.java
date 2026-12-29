@@ -1,5 +1,6 @@
 package com.smartdock.mission.domain;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -33,6 +34,10 @@ public class Audit implements Serializable {
     private Long taskId;
 
     private Long auditorUserId;
+
+    /** 审核人显示名（Q5.6：查询时批量回填，不落库；无值由前端回退显示 auditorUserId） */
+    @TableField(exist = false)
+    private String auditorName;
 
     /** PASS / REJECT */
     private String decision;

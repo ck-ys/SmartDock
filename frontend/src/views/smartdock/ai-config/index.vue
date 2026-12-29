@@ -398,12 +398,16 @@
           <el-button v-hasPermi="['smartdock:ai:edit']" icon="Upload" @click="openImportDialog">JSON 导入</el-button>
           <el-button icon="Refresh" @click="loadPriceList">刷新</el-button>
           <span class="price-toolbar-hint"
-            >官方价来自 models.dev（同步不覆盖手工行）；币种非 CNY 的模型会被全系统统一拒用（钱包仅支持人民币）</span
+            >官方价来自 models.dev（同步不覆盖手工行）；钱包只支持人民币结算，其他币种的模型暂不参与结算</span
           >
         </div>
         <div class="price-table-wrap">
           <el-table v-loading="priceLoading" :data="priceList" class="ui-table">
-            <el-table-column label="租户" prop="tenantId" width="90" />
+            <el-table-column label="租户" prop="tenantId" width="150" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span>{{ priceTenantLabel(row.tenantId, tenantNameOf(String(row.tenantId || '')), myTenantId) }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="厂商" prop="provider" width="100">
               <template #default="{ row }">{{ getProviderName(row.provider) }}</template>
             </el-table-column>
@@ -417,7 +421,9 @@
                 </el-tooltip>
               </template>
             </el-table-column>
-            <el-table-column label="币种" prop="currency" width="66" align="center" />
+            <el-table-column label="币种" prop="currency" width="80" align="center">
+              <template #default="{ row }">{{ currencyLabel(row.currency) }}</template>
+            </el-table-column>
             <el-table-column label="输入/1M" width="100" align="right">
               <template #default="{ row }">{{ Number(row.inputPricePerMillion || 0).toFixed(6) }}</template>
             </el-table-column>
@@ -427,10 +433,10 @@
             <el-table-column label="输出/1M" width="100" align="right">
               <template #default="{ row }">{{ Number(row.outputPricePerMillion || 0).toFixed(6) }}</template>
             </el-table-column>
-            <el-table-column label="状态" width="70" align="center">
+            <el-table-column label="状态" width="100" align="center">
               <template #default="{ row }">
-                <span class="ui-pill" :class="row.enabled === '1' ? 'ui-pill--pos' : 'ui-pill--muted'">{{
-                  row.enabled === '1' ? '启用' : '停用'
+                <span class="ui-pill" :class="priceStatusMeta(row).tone === 'pos' ? 'ui-pill--pos' : 'ui-pill--muted'">{{
+                  priceStatusMeta(row).label
                 }}</span>
               </template>
             </el-table-column>
@@ -652,7 +658,7 @@
           </el-table>
           </div>
           <div class="keys-footnote">
-            余额走官方 <code>GET /v1/fund/remaining</code>；资源包次数厂商没有查询接口，是本地估算——如果你们在厂商后台或别的系统也直接调它，这里会偏乐观。
+            余额由厂商接口实时查询；资源包次数厂商没有提供查询接口，这里是本地估算——如果你们在厂商后台或别的系统也直接用了，这里可能偏乐观。
           </div>
         </div>
       </el-tab-pane>
@@ -1652,6 +1658,7 @@ import {
 import { listTenant } from '@/api/system/tenant';
 import { TenantVO } from '@/api/system/tenant/types';
 import { tenantLabel } from '@/utils/tenantLabel';
+import { currencyLabel, priceStatusMeta, priceTenantLabel } from './priceCatalog';
 import { useUserStore } from '@/store/modules/user';
 import { useModuleStore } from '@/store/modules/module';
 import { useDeploymentStore } from '@/store/modules/deployment';

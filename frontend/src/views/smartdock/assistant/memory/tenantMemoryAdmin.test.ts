@@ -83,9 +83,9 @@ describe('Q5 租户记忆管理页（TenantMemoryAdmin.vue）', () => {
     expect(src).toContain('仅负责人');
   });
 
-  it('底部说明「成员的个人记忆在工作台『设置 → 记忆』里查看、修改与导出」+ 按钮「去工作台设置 ↗」跳 /agent/settings?s=memory', () => {
+  it('底部说明与首行统一「成员在工作台『设置 → 记忆』查看和修改」+ 按钮「去工作台设置 ↗」跳 /agent/settings?s=memory', () => {
     const src = readIfExists(PAGE_PATH);
-    expect(src).toContain('成员的个人记忆在工作台『设置 → 记忆』里查看、修改与导出');
+    expect(src).toContain('成员在工作台『设置 → 记忆』查看和修改');
     expect(src).toContain('去工作台设置 ↗');
     expect(src).toContain("router.push({ path: '/agent/settings', query: { s: 'memory' } })");
   });

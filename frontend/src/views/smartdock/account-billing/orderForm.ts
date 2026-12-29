@@ -21,9 +21,25 @@ export interface RechargeApplyPayload {
 
 export function validateWalletId(value: unknown): string {
   const s = String(value ?? '').trim();
-  if (!s) return '请填写要充值的目标钱包 ID';
-  if (!/^[1-9]\d{0,19}$/.test(s)) return '钱包 ID 要填大于 0 的整数（不要带空格或符号）';
+  if (!s) return '请选择要充值的钱包';
+  if (!/^[1-9]\d{0,19}$/.test(s)) return '钱包 ID 格式不正确，请重新选择';
   return '';
+}
+
+export interface WalletOptionLike {
+  walletId?: number | string | null;
+  tenantId?: string | number | null;
+  tenantName?: string | null;
+}
+
+/** 钱包下拉选项：单位名（缺省用租户编号）+ 钱包 ID 尾 4 位，方便区分同租户多钱包 */
+export function walletOptionLabel(wallet: WalletOptionLike): string {
+  const tenantName = String(wallet.tenantName ?? '').trim();
+  const tenantId = String(wallet.tenantId ?? '').trim();
+  const owner = tenantName || `租户 ${tenantId || '未知'}`;
+  const id = String(wallet.walletId ?? '').trim();
+  const tail = id.length > 4 ? `…${id.slice(-4)}` : id;
+  return `${owner}（钱包 ${tail}）`;
 }
 
 export function validateApplyAmount(value: unknown): string {

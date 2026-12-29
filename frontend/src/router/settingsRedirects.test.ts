@@ -104,9 +104,15 @@ describe('设置旧地址兼容重定向（2026-12-18 大批次 2 Q8-1）', () =
       query: { s: 'memory' }
     });
     expect(legacySettingsRedirect('/ai/assistant-caps', { s: 'automation' })).toEqual({ path: '/agent/automation' });
-    expect(legacySettingsRedirect('/ai/assistant-caps', { s: 'audit' })).toEqual({ path: '/agent/caps' });
+    expect(legacySettingsRedirect('/ai/assistant-caps', { s: 'audit' })).toEqual({
+      path: '/ai/assistant-admin',
+      query: { tab: 'ops' }
+    });
     expect(legacySettingsRedirect('/ai/assistant-caps', {})).toEqual({ path: '/agent/caps' });
     expect(legacySettingsRedirect('/ai/assistant-caps/', { s: 'bogus', password: 'p' })).toEqual({ path: '/agent/caps' });
+    // Q2.3：审计不再被改道去概览页 / 能力中心；菜单 11936 期望 remark 指向 /ai/assistant-audit
+    expect(legacySettingsRedirect('/ai/assistant-audit', {})).toBeNull();
+    expect(legacySettingsRedirect('/ai/assistant-audit', { s: 'audit' })).toBeNull();
   });
 
   it('全局导航守卫对 /ai/assistant-caps 调 legacySettingsRedirect 改道（旧六节管理页不再可达）', () => {

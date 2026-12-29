@@ -1,6 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ModuleKey, ModuleRestorePoint, ModuleVo } from '@/api/smartdock/module';
 import {
+  MODULE_DEFAULT_DESC,
   breakerOff,
   buildCascadeCloseDialog,
   buildCascadeOpenDialog,
@@ -8,6 +11,8 @@ import {
   buildMinimalDialog,
   buildRestoreDialog,
   canViewAudit,
+  canGoUseModule,
+  hasReachableRoute,
   closeOrder,
   defaultReason,
   degradedBy,
@@ -258,5 +263,59 @@ describe('canViewAudit 开关记录入口', () => {
     expect(canViewAudit({ canEdit: false, hasEditPermission: false })).toBe(false);
     expect(canViewAudit(null)).toBe(false);
     expect(canViewAudit(undefined)).toBe(false);
+  });
+});
+
+describe('Q1.1 去使用按钮按当前账号可达路由收放', () => {
+  const adminRoutes = [
+    { path: '/insight', children: [{ path: '/insight/profile' }] },
+    { path: '/smartdock/audit' }
+  ];
+  const memberRoutes = [{ path: '/smartdock/todo' }];
+
+  it('hasReachableRoute 识别嵌套相对/绝对子路由与精确路径，不靠 matched 猜测', () => {
+    const nested = [{ path: '/insight', children: [{ path: 'profile' }] }];
+    expect(hasReachableRoute(nested, '/insight/profile')).toBe(true);
+    expect(hasReachableRoute(nested, '/insight/profile-detail')).toBe(false);
+    expect(hasReachableRoute([], '/insight/profile')).toBe(false);
+  });
+
+  it('成员 5 个入口均不可达：全部不渲染「去使用」；管理员可达时正常显示', () => {
+    const entries = [
+      '/insight/profile',
+      '/tenant/account-billing',
+      '/risk/dashboard',
+      '/smartdock/mission',
+      '/risk/file-review'
+    ];
+    const paths = [...entries.map((path) => ({ path })), { path: '/smartdock/mission' }];
+    expect(entries.filter((p) => hasReachableRoute(memberRoutes, p))).toEqual([]);
+    for (const entryPath of entries) {
+      const m = { ...makeModule('profile', true), entryPath };
+      expect(canGoUseModule(m, memberRoutes)).toBe(false);
+      expect(canGoUseModule(m, paths)).toBe(true);
+    }
+  });
+
+  it('模块关闭或入口为空时一律不显示「去使用」；源码模板确实接了 canUse', () => {
+    const m = makeModule('profile', false, { entryPath: '/insight/profile' });
+    expect(canGoUseModule(m, adminRoutes)).toBe(false);
+    expect(canGoUseModule(makeModule('profile', true, { entryPath: '' }), adminRoutes)).toBe(false);
+    const vue = fs.readFileSync(path.join(__dirname, 'index.vue'), 'utf8');
+    expect(vue).toMatch(/<button v-if="canUse\(m\)"[^>]*>去使用<\/button>/);
+  });
+});
+
+describe('Q5.12 业务模块默认态表述与真实行为一致', () => {
+  it('新装默认全关、老库升级按原有授权开启；不再写「默认全关」一刀切或「老库默认全开」', async () => {
+    expect(MODULE_DEFAULT_DESC).toContain('新装默认全关');
+    expect(MODULE_DEFAULT_DESC).toContain('老库升级');
+    expect(MODULE_DEFAULT_DESC).not.toContain('默认全部开着');
+    const { START_GUIDE_STEPS } = await import('../startGuide');
+    expect(START_GUIDE_STEPS[0].desc).toContain('新装默认全关');
+    expect(START_GUIDE_STEPS[0].desc).not.toContain('默认全关，随时可再关');
+    const vue = fs.readFileSync(path.join(__dirname, 'index.vue'), 'utf8');
+    expect(vue).toContain('MODULE_DEFAULT_DESC');
+    expect(vue).not.toContain('老库升级后默认全部开着');
   });
 });

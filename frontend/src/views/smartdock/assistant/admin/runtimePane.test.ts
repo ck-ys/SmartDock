@@ -66,20 +66,20 @@ describe('paneMode 路线判定', () => {
 /** 三句页面固定文案：sandbox 照施工计划 3.3 改写；本地沿用今天页面上的原句 */
 describe('三句话案（sandbox 照 3.3 改写 / 本地沿用今天原句）', () => {
   it('页头说明：sandbox 全绿句 / 缺件句（<n> 填后端下发的 count）/ 本地原句', () => {
-    expect(paneHeadNote('sandbox')).toBe('助手跑脚本时，每一趟起一个用完就删的小房间（默认 OpenSandbox 路线）：非 root、权限清零、内存与进程数有上限；当前不具备断网与只读根。各路线差异见 docs/sandbox.md。');
+    expect(paneHeadNote('sandbox')).toBe('助手跑脚本时，每一趟起一个用完就删的小房间（默认 OpenSandbox 路线）：非 root、权限清零、内存与进程数有上限；当前不具备断网与只读根。');
     expect(paneHeadNote('sandbox', 2)).toBe('跑脚本没问题；但有 2 样东西缺，遇到要用它们的任务会失败。');
     expect(paneHeadNote('sandbox', 0)).toBe(paneHeadNote('sandbox'));
-    expect(paneHeadNote('legacy')).toBe('跑脚本关在本地 Docker 小房间：断网、根目录只读、非 root、只挂本会话的文件、限时、限内存与进程数。默认关，只有超级管理员能开（各路线差异见 docs/sandbox.md）。');
+    expect(paneHeadNote('legacy')).toBe('跑脚本关在本地 Docker 小房间：断网、根目录只读、非 root、只挂本会话的文件、限时、限内存与进程数。默认关，只有超级管理员能开。');
     expect(paneHeadNote('legacy', 3)).toBe(paneHeadNote('legacy'));
     // 沙箱/HITL 对外安全口径（2026-12-16 首批止血）：两路线按实际能力写清，不互相冒充
     expect(paneHeadNote('sandbox')).toContain('默认 OpenSandbox 路线');
     expect(paneHeadNote('sandbox')).toContain('当前不具备断网与只读根');
-    expect(paneHeadNote('sandbox')).toContain('docs/sandbox.md');
+    expect(paneHeadNote('sandbox')).not.toContain('docs/sandbox.md');
     expect(paneHeadNote('legacy')).toContain('本地 Docker');
     expect(paneHeadNote('legacy')).toContain('断网');
     expect(paneHeadNote('legacy')).toContain('根目录只读');
     expect(paneHeadNote('legacy')).toContain('进程数');
-    expect(paneHeadNote('legacy')).toContain('docs/sandbox.md');
+    expect(paneHeadNote('legacy')).not.toContain('docs/sandbox.md');
   });
 
   it('开关说明', () => {
@@ -166,31 +166,26 @@ describe('index.vue 运行与存储页签的接线（板 B2/B4，2026-12-12）',
     expect(SRC.match(/class="rt-inst-row"/g)?.length).toBe(1);
   });
 
-  it('缺件卡与「已经能用的」卡、字形三态都接上了', () => {
+  it('缺件人话提示与「检测详情」折叠区接上（Q2.9：安装命令收进折叠区，主视图不再直接摆缺件卡）', () => {
     expect(SRC).toContain('v-if="rtMissing"');
     expect(SRC).toContain('rtMissing.command');
-    expect(SRC.match(/\{\{ rowGlyph\(/g)?.length).toBe(4);
+    expect(SRC).toContain('data-runtime-detail');
+    expect(SRC).toContain('<summary>展开检测详情</summary>');
+    // Q2.9：主卡统一用 rowGlyph 画状态字形（主卡循环 1 处 + 本地三步卡 1 处）
+    expect(SRC.match(/\{\{ rowGlyph\(/g)?.length).toBe(2);
   });
 
   /**
-   * 栏一「这台机器」的标签—值行也要能画出 ✗ / –（主审对账 2026-12-08）：后端给每行都带了状态，
-   * 以前这一栏只摆「标签—值」，docker 连不上那一行是 ✗ 还是 ✓ 在页面上看不出来。
-   * 全好的行（pass / plain）不画，和模拟界面 m1a 一致；没过、没测才画。
+   * 主视图状态行也要能画出 ✗ / –：没过 / 没测才画字形，全好的行不画。
+   * Q2.9 后主卡用 rtMainLayers 统一循环，只渲染过滤后的沙箱人话行。
    */
-  it('栏一的标签—值行：没过 / 没测才画字形，全好的行不画', () => {
-    const host = SRC.slice(SRC.indexOf('class="rt-kvs"'), SRC.indexOf('class="rt-rows"'));
+  it('主视图沙箱行的标签—值行：没过 / 没测才画字形，全好的行不画', () => {
+    const mainStart = SRC.indexOf('v-for="layer in rtMainLayers"');
+    const host = SRC.slice(SRC.indexOf('class="rt-card"', mainStart), SRC.indexOf('</SectionCard>', mainStart));
     expect(host.length).toBeGreaterThan(100);
     expect(host).toContain(`<span v-if="row.state === 'fail' || row.state === 'skip'" class="rt-glyph" :class="\`rt-glyph-\${row.state}\`">{{ rowGlyph(row.state) }}</span>`);
-    // pass / plain 不画：条件里不许出现 pass，也不许无条件渲染
     expect(host).not.toContain(`row.state === 'pass'`);
     expect(host).not.toMatch(/<span class="rt-glyph"/);
-    // 这一栏有字形行时，其余行留同样宽的空位（看不见），标签列 / 值列才逐行对齐；全好的状态一个位都不占
-    expect(host).toContain(`<span v-else-if="rtHostHasGlyph" class="rt-glyph rt-glyph-blank" aria-hidden="true"></span>`);
-    expect(SRC).toContain(`const rtHostHasGlyph = computed(() =>`);
-    expect(SRC).toContain(`.rows.some((row) => row.state === 'fail' || row.state === 'skip')`);
-    expect(SRC).toMatch(/\.rt-glyph-blank\s*\{\s*background:\s*transparent;/);
-    // 栏一仍然在「rt-cols」里、排在栏二前面
-    expect(SRC.indexOf('class="rt-kvs"')).toBeLessThan(SRC.indexOf('class="rt-rows"'));
   });
 
   /**

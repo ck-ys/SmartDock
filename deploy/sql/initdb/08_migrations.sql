@@ -8410,7 +8410,7 @@ UPDATE public.sys_menu SET order_num = 50,
   remark = '转换工人 / 队列 / 最近任务（Docker 转换运行时第一期）；入口菜单=11927（管理→文档转换）',
   update_time = CURRENT_TIMESTAMP WHERE menu_id = 11997;
 UPDATE public.sys_menu SET order_num = 60,
-  remark = '助手写操作审计(动作账本四维查询/CSV导出, 不含工具参数)；入口菜单=12063（能力中心→打开完整审计）',
+  remark = '/ai/assistant-admin；助手写操作审计(动作账本四维查询/CSV导出, 不含工具参数)；入口菜单=12063（能力中心→打开完整审计）',
   update_time = CURRENT_TIMESTAMP WHERE menu_id = 11936;
 
 -- 5) 系统(1)：12075 更名部署形态并隐藏；107 补入口 remark；三组恢复 M 可折叠容器
@@ -9216,5 +9216,360 @@ COMMENT ON COLUMN public.ai_config.credit_input_per_million IS '按量积分价�
 COMMENT ON COLUMN public.ai_config.credit_cached_input_per_million IS '按量积分价：缓存输入 每百万 token 扣多少积分（可空，空则同输入价）';
 COMMENT ON COLUMN public.ai_config.credit_output_per_million IS '按量积分价：输出 每百万 token 扣多少积分（credit_pricing_mode=TOKEN 时必填）';
 COMMENT ON COLUMN public.ai_config.credit_per_call IS '按次积分价：每次调用扣多少积分（credit_pricing_mode=PER_CALL 时必填）';
+
+COMMIT;
+-- ===================== 20261229_pages_defect_audit_01_menu_remark.sql =====================
+-- ============================================================
+-- 2026-12-29 页面缺陷巡查 · 批 A · Q2.3
+-- 写操作审计隐藏页（sys_menu 11936）的 activeMenu 入口改为有效可见叶子
+--   /ai/assistant-admin（11927「管理」，visible='0' 且非改道目标）。
+-- remark 约定：以 "/" 开头时，SysMenuServiceImpl.extractActiveMenu 直接取路径，
+-- 取到「；」/「入口菜单=」/ 空白为止；后续说明保留给 G5 门禁（入口菜单=12063 仍须存在）。
+--
+-- 幂等：WHERE remark IS DISTINCT FROM 新值；重复执行 0 行、不改 update_time。
+-- 回滚：
+--   UPDATE public.sys_menu SET remark = '助手写操作审计(动作账本四维查询/CSV导出, 不含工具参数)；入口菜单=12063（能力中心→打开完整审计）',
+--     update_time = CURRENT_TIMESTAMP WHERE menu_id = 11936;
+-- ============================================================
+
+BEGIN;
+
+UPDATE public.sys_menu
+SET remark = '/ai/assistant-admin；助手写操作审计(动作账本四维查询/CSV导出, 不含工具参数)；入口菜单=12063（能力中心→打开完整审计）',
+    update_time = CURRENT_TIMESTAMP
+WHERE menu_id = 11936
+  AND remark IS DISTINCT FROM '/ai/assistant-admin；助手写操作审计(动作账本四维查询/CSV导出, 不含工具参数)；入口菜单=12063（能力中心→打开完整审计）';
+
+COMMIT;
+-- ===================== 20261229_pages_defect_audit_02_reference_data.sql =====================
+-- ============================================================
+-- 2026-12-29 页面缺陷巡查 · 批 B/D · Q4.2 / Q4.9 / Q4.10 / Q8.6 / Q8.9 / Q8.5
+-- 参考数据与种子口径修正（仅改展示文案/占位，不改业务逻辑与登录依赖）：
+--   Q4.2  risk_rule GLOBAL 行英文描述 → 中文「全部事件总分兜底定级」
+--   Q4.9  sys_config 英文 remark → 中文；sys.user.initPassword 的 remark 去掉明文 123456
+--         （config_value 保持 123456 不动：账号初始化/重置密码校验依赖，改坏登录）
+--   Q4.10 sys_client 明文演示密钥 pc123/app123 → 占位 ******（client_id 不变；登录只按 client_id 查客户端）
+--   Q8.6  sensitive_word 4 条备注去「演示:」/「演示词条」
+--   Q8.9  ai_doc_domain 两条备注 + ai_model_price 一条备注去「快刀批 Q9」（不改历史 migration 2026-10-20_assistant_9req_quickfix.sql）
+--   Q8.5  sys_tenant 000000 的 license_number='0' → NULL（页面按未填写展示）
+--
+-- 幂等：全部条件带旧值匹配 / IS DISTINCT FROM；重复执行 0 行。
+-- 回滚（逐项还原旧值）：
+--   UPDATE public.risk_rule SET description='Global aggregate risk policy' WHERE rule_id=9500000000006 AND description='全部事件总分兜底定级';
+--   UPDATE public.ai_doc_domain SET remark='MiniMax 国内站 API（快刀批 Q9）' WHERE domain_id=2110200000000000001 AND remark='MiniMax 国内站 API';
+--   UPDATE public.ai_doc_domain SET remark='MiniMax 国内站开放平台（快刀批 Q9）' WHERE domain_id=2110200000000000002 AND remark='MiniMax 国内站开放平台';
+--   UPDATE public.ai_model_price SET remark='MiniMax 国内站定价种子（快刀批 Q9）；人民币计价是硬约束——计费链 CNY 闸会过滤非 CNY 行' WHERE price_id=900000000000003105 AND remark='MiniMax 国内站定价种子；人民币计价是硬约束——计费链 CNY 闸会过滤非 CNY 行';
+--   UPDATE public.sensitive_word SET remark='演示词条' WHERE word_id=2074080062421913601 AND remark='通用词条';
+--   UPDATE public.sensitive_word SET remark='演示: 营销诈骗类拦截' WHERE word_id=1910000000701 AND remark='营销诈骗类拦截';
+--   UPDATE public.sensitive_word SET remark='演示: 命中转人工复核' WHERE word_id=1910000000702 AND remark='命中转人工复核';
+--   UPDATE public.sensitive_word SET remark='演示: 命中打码' WHERE word_id=1910000000703 AND remark='命中打码';
+--   UPDATE public.sys_client SET client_secret='pc123' WHERE id=1 AND client_secret='******';
+--   UPDATE public.sys_client SET client_secret='app123' WHERE id=2 AND client_secret='******';
+--   UPDATE public.sys_config SET remark='初始化密码 123456' WHERE config_key='sys.user.initPassword' AND remark='初始化密码（默认值，页面不显示明文）';
+--   （stuck.warn.hours / stuck.remind.max.count / attachment.compare.max-mb / assistant.* 三条原文见 02_reference.sql 旧种子）
+--   UPDATE public.sys_tenant SET license_number='0' WHERE tenant_id='000000' AND license_number IS NULL;
+-- ============================================================
+
+BEGIN;
+
+-- Q4.2 风控 GLOBAL 规则描述中文化
+UPDATE public.risk_rule
+SET description = '全部事件总分兜底定级'
+WHERE rule_id = 9500000000006
+  AND description = 'Global aggregate risk policy';
+
+-- Q8.9 识别域名备注去掉内部批次尾注（历史 migration 保持原样，只修库内现值 + baseline）
+UPDATE public.ai_doc_domain
+SET remark = 'MiniMax 国内站 API'
+WHERE domain_id = 2110200000000000001
+  AND remark = 'MiniMax 国内站 API（快刀批 Q9）';
+
+UPDATE public.ai_doc_domain
+SET remark = 'MiniMax 国内站开放平台'
+WHERE domain_id = 2110200000000000002
+  AND remark = 'MiniMax 国内站开放平台（快刀批 Q9）';
+
+UPDATE public.ai_model_price
+SET remark = 'MiniMax 国内站定价种子；人民币计价是硬约束——计费链 CNY 闸会过滤非 CNY 行'
+WHERE price_id = 900000000000003105
+  AND remark = 'MiniMax 国内站定价种子（快刀批 Q9）；人民币计价是硬约束——计费链 CNY 闸会过滤非 CNY 行';
+
+-- Q8.6 敏感词演示备注去演示字样（保留业务含义）
+UPDATE public.sensitive_word
+SET remark = '通用词条'
+WHERE word_id = 2074080062421913601
+  AND remark = '演示词条';
+
+UPDATE public.sensitive_word
+SET remark = '营销诈骗类拦截'
+WHERE word_id = 1910000000701
+  AND remark = '演示: 营销诈骗类拦截';
+
+UPDATE public.sensitive_word
+SET remark = '命中转人工复核'
+WHERE word_id = 1910000000702
+  AND remark = '演示: 命中转人工复核';
+
+UPDATE public.sensitive_word
+SET remark = '命中打码'
+WHERE word_id = 1910000000703
+  AND remark = '演示: 命中打码';
+
+-- Q4.10 客户端演示密钥改占位（不改 client_id；前端与验收脚本用 client_id 登录，不校验 client_secret）
+UPDATE public.sys_client
+SET client_secret = '******'
+WHERE id IN (1, 2)
+  AND client_secret IN ('pc123', 'app123');
+
+-- Q4.9 sys_config 英文 remark 改中文（config_value 一律不动）
+UPDATE public.sys_config
+SET remark = '初始化密码（默认值，页面不显示明文）'
+WHERE config_key = 'sys.user.initPassword'
+  AND remark = '初始化密码 123456';
+
+UPDATE public.sys_config
+SET remark = '停滞预警阈值默认值（小时）；任务级配置可覆盖'
+WHERE config_key = 'stuck.warn.hours'
+  AND remark = 'Stuck warn threshold default; mission stuck_threshold_hours overrides';
+
+UPDATE public.sys_config
+SET remark = '停滞预警每人累计上限默认值；0=不限制，任务级配置可覆盖'
+WHERE config_key = 'stuck.remind.max.count'
+  AND remark = 'Stuck warn per-user cumulative cap; 0=unlimited, mission stuck_remind_max_count overrides';
+
+UPDATE public.sys_config
+SET remark = '附件文本对比大小上限（MB，5~50，默认 5）；超过 10MB 的文件走异步队列提取'
+WHERE config_key = 'attachment.compare.max-mb'
+  AND remark = 'Attachment text compare size cap in MB (5~50, default 5); files over 10MB go through async MQ extraction';
+
+UPDATE public.sys_config
+SET remark = '助手租户级并发上限：单个租户在滑动窗口内最多同时活跃的用户数'
+WHERE config_key = 'assistant.max-sessions-per-tenant'
+  AND remark = 'AI assistant admission: max active users per tenant (sliding window)';
+
+UPDATE public.sys_config
+SET remark = '助手全站并发上限：全站在滑动窗口内最多同时活跃的用户数'
+WHERE config_key = 'assistant.max-sessions-global'
+  AND remark = 'AI assistant admission: max active users site-wide (sliding window)';
+
+UPDATE public.sys_config
+SET remark = '助手活跃窗口（分钟）：窗口内无操作的用户自动移出统计'
+WHERE config_key = 'assistant.session-window-minutes'
+  AND remark = 'AI assistant admission: sliding window minutes; idle users leave window automatically';
+
+-- Q8.5 默认租户社会信用代码 '0' → NULL（页面由 WS-C licenseNumberText 显示「未填写」）
+UPDATE public.sys_tenant
+SET license_number = NULL
+WHERE tenant_id = '000000'
+  AND license_number = '0';
+
+COMMIT;
+-- ===================== 20261229_pages_defect_audit_03_notice_archive.sql =====================
+-- ============================================================
+-- 2026-12-29 页面缺陷巡查 · 批 C · Q6.1 / Q6.2 / Q6.3
+-- 历史通知归档（不物理删、保留未读原值、归档不计入消息页未读）：
+--   1) notice 新增 archived 列（'0'=正常展示，'1'=已归档），建 (tenant_id,user_id,archived,read_flag) 索引；
+--   2) 模型健康告警正文里的原始错误 JSON / 错误码改写成现行人话模板：
+--        401 → 接口返回 401（密钥无效或未配置）
+--        404 → 接口返回 404（模型不存在或不可用）
+--   3) 2026-12-29 12:00 前的历史通知按类型去重保留最新一条（模型告警按模型分别保留最新），
+--      其余置 archived='1'：钱包对账 49→留 1、低分复核 25→留 1、模型 9→留 5（每模型 1 条）、
+--      额度 4→留 1、摘要 1→留 1；88 条 → 展示 9 条，归档 79 条（read_flag 全部保持原值 '0'）。
+--      （scratch 演练库有 79 条不同构成：45/19/10/4+1 自动化 → 展示 10 条，归档 69 条）
+--
+-- 幂等：ADD COLUMN IF NOT EXISTS / CREATE INDEX IF NOT EXISTS；内容改写只命中仍含
+--       'AI调用失败:' 的行；归档只处理 archived='0' 且按 (notice_type, 模型) 排名 >1 的行；
+--       重复执行 0 行。
+-- 跨流依赖：WS-F 的 NoticeService.myNotices / unreadCount 查询需加 archived='0' 过滤，
+--       否则归档行仍会出现在消息页（本 SQL 只负责数据标记，不改 Java）。
+-- 回滚：
+--   -- 数据回滚：先恢复 content（需从执行前备份 notice 表恢复原始 JSON 文本），再取消归档：
+--   UPDATE public.notice SET archived='0' WHERE archived='1' AND create_time < TIMESTAMP '2026-12-29 12:00:00';
+--   -- 结构回滚（确认无代码读取 archived 后再执行）：
+--   DROP INDEX IF EXISTS public.idx_notice_user_archived;
+--   ALTER TABLE public.notice DROP COLUMN IF EXISTS archived;
+-- ============================================================
+
+BEGIN;
+
+ALTER TABLE public.notice ADD COLUMN IF NOT EXISTS archived character(1) NOT NULL DEFAULT '0';
+
+COMMENT ON COLUMN public.notice.archived IS '归档标记：0=正常展示；1=已归档（保留 read_flag 原值，不计入消息页未读）';
+
+CREATE INDEX IF NOT EXISTS idx_notice_user_archived
+  ON public.notice USING btree (tenant_id, user_id, archived, read_flag);
+
+-- 模型健康告警：原始错误 JSON / 状态码 → 人话原因（401 密钥无效、404 模型不存在）
+UPDATE public.notice
+SET content = regexp_replace(
+                regexp_replace(
+                  content,
+                  'AI调用失败: 401 - .*?），期间调用该模型',
+                  '接口返回 401（密钥无效或未配置）），期间调用该模型',
+                  'g'
+                ),
+                'AI调用失败: 404 - .*?），期间调用该模型',
+                '接口返回 404（模型不存在或不可用）），期间调用该模型',
+                'g'
+              )
+WHERE notice_type = 'MODEL_HEALTH_DOWN'
+  AND content LIKE '%AI调用失败:%'
+  AND create_time < TIMESTAMP '2026-12-29 12:00:00';
+
+-- 历史重复归档：按类型保留最新一条；模型告警按 dedup_key 第 3 段（模型 ID）分别保留最新一条
+WITH ranked AS (
+  SELECT id,
+         ROW_NUMBER() OVER (
+           PARTITION BY notice_type,
+                        CASE
+                          WHEN notice_type = 'MODEL_HEALTH_DOWN'
+                            THEN split_part(COALESCE(dedup_key, ''), ':', 3)
+                          ELSE ''
+                        END
+           ORDER BY create_time DESC NULLS LAST, id DESC
+         ) AS rn
+  FROM public.notice
+  WHERE archived = '0'
+    AND create_time < TIMESTAMP '2026-12-29 12:00:00'
+)
+UPDATE public.notice n
+SET archived = '1'
+FROM ranked r
+WHERE n.id = r.id
+  AND r.rn > 1;
+
+COMMIT;
+-- ===================== 20261229_pages_defect_audit_04_demo_cleanup.sql =====================
+-- ============================================================
+-- 2026-12-29 页面缺陷巡查 · 批 D · Q8.4 / Q8.12 / Q8.13 / Q8.14
+-- 演示/测试数据清理（先只读确认，全部逻辑打标/发布，不物理删除）：
+--   Q8.4  孤儿钱包 987311（wallet_id=2126145524781346818，sys_tenant 无此租户）：
+--         流水表有 107 条（1 笔充值 10.00 + 106 笔扣费 0.2954，余额 9.7046）、充值订单 0 条。
+--         有流水引用 → 按「打标不删」：tenant_wallet.del_flag='1'，同租户流水 del_flag='1'；
+--         页面与汇总（按 del_flag='0' 过滤）由 3 钱包 → 2 钱包，总余额 2,887.47 → 2,877.77。
+--   Q8.12 更新日志 13 个草稿（v1.11.3–v1.16.0）：逐条只读核对为对外可公开的产品更新文案
+--         （无 dcs/快刀/内网/内部代号），统一发布：status='1'、publish_time=当前时间；
+--         target_tenants 为空数组的补 ["000000"]（v1.11.3 原已含 000000 不动）。
+--         注：直接 SQL 发布不触发 ChangelogService 的站内通知；如需要通知由主代理另行处理。
+--   Q8.13 成员可见的 3 条测试会话：软删 del_flag='2'（ConversationMetaService 同口径）；
+--         消息行保留（audit/历史可追溯）。
+--   Q8.14 文档转换测试任务 source.ppt → source-转PDF.pdf：软删 del_flag='2'。
+--
+-- 幂等：全部带 del_flag='0' / status='0' 条件；重复执行 0 行。
+-- 回滚：
+--   UPDATE public.tenant_wallet SET del_flag='0' WHERE wallet_id=2126145524781346818 AND tenant_id='987311';
+--   UPDATE public.tenant_wallet_ledger SET del_flag='0' WHERE wallet_id=2126145524781346818 AND tenant_id='987311';
+--   UPDATE public.dcs_changelog SET status='0', publish_time=NULL,
+--     target_tenants = CASE WHEN version='v1.11.3' THEN '["000000"]' ELSE '[]' END
+--     WHERE version IN ('v1.11.3','v1.11.4','v1.11.5','v1.11.6','v1.11.7','v1.11.8','v1.11.9','v1.11.10','v1.12.0','v1.13.0','v1.14.0','v1.15.0','v1.16.0')
+--       AND del_flag='0' AND status='1' AND publish_time >= TIMESTAMP '2026-12-29 00:00:00';
+--   UPDATE public.assistant_conversation SET del_flag='0' WHERE id IN (2128661073876791298,2128673458876362753,2128673651927592962) AND del_flag='2';
+--   UPDATE public.assistant_conversion_task SET del_flag='0' WHERE id=2130904569614790657 AND del_flag='2';
+-- ============================================================
+
+BEGIN;
+
+-- Q8.4 孤儿钱包 987311 打标（双重确认：租户不存在且无充值订单；有则不动）
+UPDATE public.tenant_wallet w
+SET del_flag = '1'
+WHERE w.wallet_id = 2126145524781346818
+  AND w.tenant_id = '987311'
+  AND w.del_flag = '0'
+  AND NOT EXISTS (SELECT 1 FROM public.sys_tenant t WHERE t.tenant_id = w.tenant_id)
+  AND NOT EXISTS (SELECT 1 FROM public.wallet_payment_order o WHERE o.wallet_id = w.wallet_id);
+
+UPDATE public.tenant_wallet_ledger l
+SET del_flag = '1'
+WHERE l.tenant_id = '987311'
+  AND l.wallet_id = 2126145524781346818
+  AND l.del_flag = '0'
+  AND NOT EXISTS (SELECT 1 FROM public.sys_tenant t WHERE t.tenant_id = l.tenant_id);
+
+-- Q8.12 更新日志草稿发布（13 个版本；逐条核对为公开产品文案）
+UPDATE public.dcs_changelog
+SET status = '1',
+    publish_time = COALESCE(publish_time, CURRENT_TIMESTAMP),
+    target_tenants = CASE
+      WHEN target_tenants IS NULL OR btrim(target_tenants) = '' OR btrim(target_tenants) = '[]'
+        THEN '["000000"]'
+      ELSE target_tenants
+    END
+WHERE del_flag = '0'
+  AND status = '0'
+  AND version IN (
+    'v1.11.3', 'v1.11.4', 'v1.11.5', 'v1.11.6', 'v1.11.7', 'v1.11.8',
+    'v1.11.9', 'v1.11.10', 'v1.12.0', 'v1.13.0', 'v1.14.0', 'v1.15.0', 'v1.16.0'
+  );
+
+-- Q8.13 测试会话软删（成员 9100000001 名下 3 条；保留 assistant_message 行）
+UPDATE public.assistant_conversation
+SET del_flag = '2',
+    update_time = CURRENT_TIMESTAMP
+WHERE del_flag = '0'
+  AND id IN (2128661073876791298, 2128673458876362753, 2128673651927592962)
+  AND title IN (
+    '请调用 write_file 工具，把下面内容写入 comp',
+    '不要调用任何工具，只回复四个字：收到就好'
+  );
+
+-- Q8.14 文档转换测试任务软删
+UPDATE public.assistant_conversion_task
+SET del_flag = '2',
+    update_time = CURRENT_TIMESTAMP
+WHERE del_flag = '0'
+  AND id = 2130904569614790657
+  AND source_name = 'source.ppt'
+  AND result_path = 'source-转PDF.pdf';
+
+COMMIT;
+-- ===================== 20261229_pages_defect_audit_05_menu_public_naming.sql =====================
+-- ============================================================
+-- 2026-12-29 页面缺陷巡查 · Q4.12 / Q8.3 · 菜单名称与公告管理路由同步
+--   Q4.12 菜单 117「Admin监控」→「应用监控」（与页面 H1 同名）
+--   Q8.3  菜单 107「通知公告」→「公告管理」，path notice → announcement-manage
+--         （旧地址 /system/notice 由前端静态路由重定向到 /system/announcement-manage）
+-- 幂等：WHERE 带旧值 / IS DISTINCT FROM；重复执行 0 行。
+-- 回滚：
+--   UPDATE public.sys_menu SET menu_name='Admin监控', remark='Admin监控菜单' WHERE menu_id=117;
+--   UPDATE public.sys_menu SET menu_name='通知公告', path='notice', remark='通知公告菜单' WHERE menu_id=107;
+-- ============================================================
+
+BEGIN;
+
+UPDATE public.sys_menu
+SET menu_name = '应用监控',
+    remark = '应用监控菜单',
+    update_time = CURRENT_TIMESTAMP
+WHERE menu_id = 117
+  AND (menu_name IS DISTINCT FROM '应用监控' OR remark IS DISTINCT FROM '应用监控菜单');
+
+UPDATE public.sys_menu
+SET menu_name = '公告管理',
+    path = 'announcement-manage',
+    remark = '公告管理菜单（入口=9150 公告→发布 / 管理；旧地址 /system/notice 重定向）',
+    update_time = CURRENT_TIMESTAMP
+WHERE menu_id = 107
+  AND (menu_name IS DISTINCT FROM '公告管理'
+       OR path IS DISTINCT FROM 'announcement-manage'
+       OR remark IS DISTINCT FROM '公告管理菜单（入口=9150 公告→发布 / 管理；旧地址 /system/notice 重定向）');
+
+COMMIT;
+-- ===================== 20261229_pages_defect_audit_06_digest_label.sql =====================
+-- ============================================================
+-- 2026-12-29 页面缺陷巡查 · Q5.9 · 历史每日摘要通知口径补齐
+--   发端已把「自动化：昨天运行」改为「自建任务：昨天运行」；
+--   存量可见的 DAILY_DIGEST 通知仍是旧文案，按同一口径改写正文，不改统计口径。
+-- 幂等：只命中含旧文案的行；重复执行 0 行。
+-- 回滚：
+--   UPDATE public.notice SET content = replace(content, '自建任务：昨天运行', '自动化：昨天运行')
+--   WHERE notice_type = 'DAILY_DIGEST' AND content LIKE '%自建任务：昨天运行%';
+-- ============================================================
+
+BEGIN;
+
+UPDATE public.notice
+SET content = replace(content, '自动化：昨天运行', '自建任务：昨天运行')
+WHERE notice_type = 'DAILY_DIGEST'
+  AND content LIKE '%自动化：昨天运行%';
 
 COMMIT;

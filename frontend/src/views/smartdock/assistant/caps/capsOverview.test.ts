@@ -36,3 +36,38 @@ describe('能力中心概览（Q4 方案 1）纯函数', () => {
     expect(noAudit.some((i) => i.key === 'audit')).toBe(false);
   });
 });
+
+describe('Q1.2 知识库未配置不是读取失败', () => {
+  const base = { skills: 3, tools: 2, mcp: 1, knowledge: 0, automation: 1 };
+
+  it('knowledgeUnconfigured=true：知识库卡显示 0 个 · 尚未连接，按钮为「去配置」指向设置知识库分节，其余卡片不受影响', () => {
+    const items = buildCapsOverviewItems({
+      counts: base,
+      loading: false,
+      canAutomation: true,
+      canAudit: false,
+      knowledgeUnconfigured: true
+    });
+    const kb = items.find((i) => i.key === 'knowledge')!;
+    expect(kb.count).toBe(0);
+    expect(kb.countText).toBe('0 个 · 尚未连接');
+    expect(kb.actionLabel).toBe('去配置');
+    expect(kb.to).toBe('/agent/settings?s=knowledge');
+    expect(items[0].countText).toBe('3 个');
+  });
+
+  it('isKbUnconfiguredError / 接线守卫：code 400「尚未配置知识库连接」映射未配置态，不置 ovFailed，成员 getKbConnection 返回 null 也走未配置态', async () => {
+    const { isKbUnconfiguredError } = await import('./capsOverview');
+    expect(isKbUnconfiguredError({ code: 400, message: '尚未配置知识库连接' })).toBe(true);
+    expect(isKbUnconfiguredError({ code: 400, message: '请求参数错误' })).toBe(false);
+    expect(isKbUnconfiguredError({ code: 502, message: '尚未配置知识库连接' })).toBe(false);
+    expect(isKbUnconfiguredError(new Error('network'))).toBe(false);
+
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const vue = fs.readFileSync(path.join(__dirname, 'index.vue'), 'utf8');
+    expect(vue).toContain('knowledgeUnconfigured');
+    expect(vue).toContain('isKbUnconfiguredError(');
+    expect(vue).toMatch(/if \(!res\) \{[\s\S]*?knowledgeUnconfigured[\s\S]*?\} else \{[\s\S]*?allowedKbIds/);
+  });
+});

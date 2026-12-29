@@ -61,38 +61,45 @@
         </el-row>
       </template>
 
-      <div class="dcs-ops-table-wrap">
-        <el-table v-loading="loading" border class="ui-table" :data="configList" @selection-change="handleSelectionChange">
-          <el-table-column type="selection" width="55" align="center" />
-          <el-table-column v-if="false" label="参数主键" align="center" prop="configId" />
-          <el-table-column label="参数名称" align="center" prop="configName" min-width="175" :show-overflow-tooltip="true" />
-          <el-table-column label="参数键名" align="center" prop="configKey" min-width="195" :show-overflow-tooltip="true" />
-          <el-table-column label="参数键值" align="center" prop="configValue" min-width="115" :show-overflow-tooltip="true" />
-          <el-table-column label="系统内置" align="center" prop="configType" width="90">
-            <template #default="scope">
-              <dict-tag :options="sys_yes_no" :value="scope.row.configType" />
+      <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+      <div class="mobile-table-fade">
+        <div class="dcs-ops-table-wrap">
+          <el-table v-loading="loading" border class="ui-table" :data="configList" @selection-change="handleSelectionChange">
+            <el-table-column type="selection" width="55" align="center" />
+            <el-table-column v-if="false" label="参数主键" align="center" prop="configId" />
+            <el-table-column label="参数名称" align="center" prop="configName" min-width="175" :show-overflow-tooltip="true" />
+            <el-table-column label="参数键名" align="center" prop="configKey" min-width="195" :show-overflow-tooltip="true" />
+            <el-table-column label="参数键值" align="center" prop="configValue" min-width="115" :show-overflow-tooltip="true">
+              <template #default="scope">
+                <span>{{ configValueText(scope.row.configKey, scope.row.configValue) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="系统内置" align="center" prop="configType" width="90">
+              <template #default="scope">
+                <dict-tag :options="sys_yes_no" :value="scope.row.configType" />
+              </template>
+            </el-table-column>
+            <el-table-column label="备注" align="center" prop="remark" min-width="160" :show-overflow-tooltip="true" />
+            <el-table-column label="创建时间" align="center" prop="createTime" width="180">
+              <template #default="scope">
+                <span>{{ proxy.parseTime(scope.row.createTime) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" align="center" width="130" class-name="small-padding fixed-width">
+              <template #default="scope">
+                <el-tooltip content="修改" placement="top">
+                  <el-button v-hasPermi="['system:config:edit']" link type="primary" icon="Edit" @click="handleUpdate(scope.row)"></el-button>
+                </el-tooltip>
+                <el-tooltip content="删除" placement="top">
+                  <el-button v-hasPermi="['system:config:remove']" link type="primary" icon="Delete" @click="handleDelete(scope.row)"></el-button>
+                </el-tooltip>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <div class="ui-empty">暂无参数配置</div>
             </template>
-          </el-table-column>
-          <el-table-column label="备注" align="center" prop="remark" min-width="160" :show-overflow-tooltip="true" />
-          <el-table-column label="创建时间" align="center" prop="createTime" width="180">
-            <template #default="scope">
-              <span>{{ proxy.parseTime(scope.row.createTime) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" align="center" width="130" class-name="small-padding fixed-width">
-            <template #default="scope">
-              <el-tooltip content="修改" placement="top">
-                <el-button v-hasPermi="['system:config:edit']" link type="primary" icon="Edit" @click="handleUpdate(scope.row)"></el-button>
-              </el-tooltip>
-              <el-tooltip content="删除" placement="top">
-                <el-button v-hasPermi="['system:config:remove']" link type="primary" icon="Delete" @click="handleDelete(scope.row)"></el-button>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <div class="ui-empty">暂无参数配置</div>
-          </template>
-        </el-table>
+          </el-table>
+        </div>
       </div>
       <pagination v-show="total > 0" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" :total="total" @pagination="getList" />
     </el-card>
@@ -107,7 +114,14 @@
           <el-input v-model="form.configKey" placeholder="请输入参数键名" />
         </el-form-item>
         <el-form-item label="参数键值" prop="configValue">
-          <el-input v-model="form.configValue" type="textarea" placeholder="请输入参数键值" />
+          <el-input
+            v-if="isSecretConfigKey(form.configKey)"
+            v-model="form.configValue"
+            type="password"
+            show-password
+            placeholder="请输入参数键值"
+          />
+          <el-input v-else v-model="form.configValue" type="textarea" placeholder="请输入参数键值" />
         </el-form-item>
         <el-form-item label="系统内置" prop="configType">
           <el-radio-group v-model="form.configType">
@@ -133,6 +147,7 @@ import { listConfig, getConfig, delConfig, addConfig, updateConfig, refreshCache
 import { ConfigForm, ConfigQuery, ConfigVO } from '@/api/system/config/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import { buildDeleteConfirmMessage } from '../deleteConfirm';
+import { configValueText, isSecretConfigKey } from './configDisplay';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { sys_yes_no } = toRefs<any>(proxy?.useDict('sys_yes_no'));
@@ -277,6 +292,24 @@ onMounted(() => {
 <style lang="scss" scoped>
 .dcs-ops-table-wrap :deep(.el-table) {
   min-width: 1100px;
+}
+
+/* Q7.1：手机档宽表右侧渐隐，提示还有列可横滑 */
+.mobile-table-fade {
+  position: relative;
+}
+
+@media (max-width: 992px) {
+  .mobile-table-fade::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 24px;
+    pointer-events: none;
+    background: linear-gradient(to right, transparent, var(--app-surface));
+  }
 }
 
 /* 字典状态标签统一成药丸形（共用 DictTag 渲染的 el-tag 只调形状，不换组件） */

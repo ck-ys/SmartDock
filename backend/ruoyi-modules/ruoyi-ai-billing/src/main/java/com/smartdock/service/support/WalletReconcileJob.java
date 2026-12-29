@@ -55,7 +55,8 @@ import java.util.function.Function;
  * <p>告警链: 差异 → {@link WalletAlertService#publishReconcileAlert}(事务内) →
  * WalletAlertEvent(WALLET_RECONCILE_MISMATCH) → dcs 侧 WalletAlertNoticeAdapter 同步翻译 →
  * 站内信风险分组。该字面量被 NoticeMapper.xml/NoticeServiceImpl/前端 noticePresentation
- * 硬编码过滤, 禁改字。未处理差异每晚重复告警(有意设计, 对账守卫不静默)。</p>
+ * 硬编码过滤, 禁改字。2026-12-29 Q6.3: 同一差异内容只告一次（去重键按内容摘要，无日期），
+ * 差异变化或新增时才再提醒；正文全部人话，不出现内部口令/原始错误。</p>
  *
  * @author smartdock
  */
@@ -180,7 +181,7 @@ public class WalletReconcileJob {
             }
             for (WalletReconcileRequestIdVo row : idIssues) {
                 addFinding(tenantFindings, tenantIdIssues, row.getTenantId(),
-                    row.getDetail() + "：" + row.getCnt() + " 条");
+                    humanizeRequestIdDetail(row.getDetail()) + "：" + row.getCnt() + " 条");
             }
             tenantFindings.keySet().forEach(tenantId -> walletAlertService.publishReconcileAlert(
                 tenantId, "钱包对账发现新差异",
@@ -296,6 +297,21 @@ public class WalletReconcileJob {
         return rows.stream()
             .filter(row -> row.getMissingCount() != null && row.getMissingCount() > 0)
             .toList();
+    }
+
+    /**
+     * Q6.1: request_id 检查明细兜底人话化——旧模板/SQL 若带内部口令或字段名，进通知前统一替换，
+     * 保证用户看到的是「扣费流水」「请求编号」「业务单号」。SQL 本身也已同步改成人话（双保险）。
+     */
+    static String humanizeRequestIdDetail(String detail) {
+        if (detail == null || detail.isBlank()) {
+            return "流水请求编号异常";
+        }
+        String text = detail.replace("DEDUCT", "扣费")
+            .replace("request_id", "请求编号")
+            .replace("biz_id", "业务单号");
+        // 旧模板里英文词两侧带空格（「积分 DEDUCT 流水」），替换后收拢中文之间的空格
+        return text.replaceAll("(?<=[\\u4e00-\\u9fa5]) +(?=[\\u4e00-\\u9fa5])", "");
     }
 
     /** Q4 检查⑥：null/0 防御性过滤；每条正数异常都要进告警正文。 */

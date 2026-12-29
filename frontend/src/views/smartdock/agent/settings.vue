@@ -710,6 +710,19 @@
         <div class="ss-foot">↑↓ 选择 · Enter 打开 · Esc 关闭</div>
       </div>
     </div>
+    <el-drawer
+      v-model="retentionDrawerOpen"
+      title="数据保留说明"
+      :size="retentionDrawerNarrow ? '100%' : '560px'"
+      append-to-body
+      class="retention-drawer"
+      data-retention-drawer
+    >
+      <RetentionDrawerContent v-if="retentionDrawerOpen" embedded />
+      <template #footer>
+        <el-button type="primary" data-retention-drawer-close @click="closeRetentionDrawer">知道了</el-button>
+      </template>
+    </el-drawer>
   </div>
   <div v-else class="set-blocked" aria-hidden="true">
     <!-- 无权限时的占位根：v-if 为假只渲染注释节点，注释接不住过渡（见上方注释），这里留个真实元素 -->
@@ -754,6 +767,7 @@ import { resolveTenantAdminLinks } from './tenantAdminLinks';
 import { WORKBENCH_THEME_OPTIONS } from './appearancePresets';
 import ModelSettingsPanel from './ModelSettingsPanel.vue';
 import MemoryPage from '@/views/smartdock/assistant/memory/index.vue';
+import RetentionDrawerContent from '@/views/smartdock/assistant/retention/index.vue';
 import ResetPwd from '@/views/system/user/profile/resetPwd.vue';
 import DeploymentPanel from './deployment/index.vue';
 import SettingsCapabilityPanel from './SettingsCapabilityPanel.vue';
@@ -767,7 +781,6 @@ import { dropSkillDraft } from '@/views/smartdock/assistant/caps/skillDraftStash
 import { broadcastMemoryPref, subscribeMemoryPref } from '@/views/smartdock/assistant/memory/memoryPrefSync';
 import { subscribeMemoryChanged } from '@/views/smartdock/assistant/memory/memoryChangedSync';
 import { autoQuotaText, memoryAutoOptionEnabled, memoryErrorText } from '@/views/smartdock/assistant/memory/memoryView';
-import { ASSISTANT_RETENTION_PATH } from '@/router';
 import { resolveRuntimeDegraded } from './runtime/runtimePanel';
 import {
   availableScopes,
@@ -1433,9 +1446,14 @@ const pwdOpen = ref(false);
 function openPasswordForm() {
   pwdOpen.value = true;
 }
-/** 业务走向板 Q20-1 ⑤：数据保留说明页（AI 助手目录下，菜单 12081） */
+/** Q2.1：数据保留说明在设置壳内 560px 抽屉打开，关闭仍回「账号与安全」 */
+const retentionDrawerOpen = ref(false);
+const retentionDrawerNarrow = useMediaQuery('(max-width: 760px)');
 function openRetentionPage() {
-  void router.push(ASSISTANT_RETENTION_PATH);
+  retentionDrawerOpen.value = true;
+}
+function closeRetentionDrawer() {
+  retentionDrawerOpen.value = false;
 }
 
 watch(

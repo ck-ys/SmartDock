@@ -4,11 +4,11 @@
     <transition :enter-active-class="proxy?.animate.searchAnimate.enter" :leave-active-class="proxy?.animate.searchAnimate.leave">
       <div v-show="showSearch" class="search">
         <el-form ref="queryFormRef" :model="queryParams" :inline="true" label-width="85px">
-          <el-form-item label="客户端key" prop="clientKey">
-            <el-input v-model="queryParams.clientKey" placeholder="请输入客户端key" clearable @keyup.enter="handleQuery" />
+          <el-form-item label="客户端标识" prop="clientKey">
+            <el-input v-model="queryParams.clientKey" placeholder="请输入客户端标识" clearable @keyup.enter="handleQuery" />
           </el-form-item>
-          <el-form-item label="客户端秘钥" prop="clientSecret">
-            <el-input v-model="queryParams.clientSecret" placeholder="请输入客户端秘钥" clearable @keyup.enter="handleQuery" />
+          <el-form-item label="客户端密钥" prop="clientSecret">
+            <el-input v-model="queryParams.clientSecret" placeholder="请输入客户端密钥" clearable @keyup.enter="handleQuery" />
           </el-form-item>
           <el-form-item label="状态" prop="status">
             <el-select v-model="queryParams.status" placeholder="状态" clearable>
@@ -81,8 +81,12 @@
           <el-table-column type="selection" width="55" align="center" />
           <el-table-column v-if="true" label="id" align="center" prop="id" width="190" :show-overflow-tooltip="true" />
           <el-table-column label="客户端id" align="center" prop="clientId" width="160" :show-overflow-tooltip="true" />
-          <el-table-column label="客户端key" align="center" prop="clientKey" />
-          <el-table-column label="客户端秘钥" align="center" prop="clientSecret" />
+          <el-table-column label="客户端标识" align="center" prop="clientKey" />
+          <el-table-column label="客户端密钥" align="center" prop="clientSecret">
+            <template #default="scope">
+              <span>{{ maskClientSecret(scope.row.clientSecret) }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="授权类型" align="center">
             <template #default="scope">
               <dict-tag :options="sys_grant_type" :value="scope.row.grantTypeList" />
@@ -121,11 +125,17 @@
     <!-- 添加或修改客户端管理对话框 -->
     <el-dialog v-model="dialog.visible" :title="dialog.title" width="640px" append-to-body>
       <el-form ref="clientFormRef" :model="form" :rules="rules" label-width="100px">
-        <el-form-item label="客户端key" prop="clientKey">
-          <el-input v-model="form.clientKey" :disabled="form.id != null" placeholder="请输入客户端key" />
+        <el-form-item label="客户端标识" prop="clientKey">
+          <el-input v-model="form.clientKey" :disabled="form.id != null" placeholder="请输入客户端标识" />
         </el-form-item>
-        <el-form-item label="客户端秘钥" prop="clientSecret">
-          <el-input v-model="form.clientSecret" :disabled="form.id != null" placeholder="请输入客户端秘钥" />
+        <el-form-item label="客户端密钥" prop="clientSecret">
+          <el-input
+            v-model="form.clientSecret"
+            type="password"
+            show-password
+            :disabled="form.id != null"
+            placeholder="请输入客户端密钥"
+          />
         </el-form-item>
         <el-form-item label="授权类型" prop="grantTypeList">
           <el-select v-model="form.grantTypeList" multiple placeholder="请输入授权类型">
@@ -183,6 +193,7 @@ import { ClientVO, ClientQuery, ClientForm } from '@/api/system/client/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import { checkPermi } from '@/utils/permission';
 import { buildDeleteConfirmMessage } from '../deleteConfirm';
+import { maskClientSecret } from './clientDisplay';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { width: viewportWidth } = useWindowSize();
@@ -238,8 +249,8 @@ const data = reactive<PageData<ClientForm, ClientQuery>>({
   rules: {
     id: [{ required: true, message: 'id不能为空', trigger: 'blur' }],
     clientId: [{ required: true, message: '客户端id不能为空', trigger: 'blur' }],
-    clientKey: [{ required: true, message: '客户端key不能为空', trigger: 'blur' }],
-    clientSecret: [{ required: true, message: '客户端秘钥不能为空', trigger: 'blur' }],
+    clientKey: [{ required: true, message: '客户端标识不能为空', trigger: 'blur' }],
+    clientSecret: [{ required: true, message: '客户端密钥不能为空', trigger: 'blur' }],
     grantTypeList: [{ required: true, message: '授权类型不能为空', trigger: 'change' }],
     deviceType: [{ required: true, message: '设备类型不能为空', trigger: 'change' }]
   }

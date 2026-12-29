@@ -3,7 +3,7 @@
     <!-- 标题行：一屏先回答「今天有没有异常」，不做问候语大横幅 -->
     <header class="ov-head">
       <div class="ov-head__main">
-        <h1>总览</h1>
+        <h1>首页</h1>
         <p>{{ today }}<template v-if="updatedAt"> · 更新于 {{ updatedAt }}</template></p>
       </div>
       <div class="ov-head__actions">

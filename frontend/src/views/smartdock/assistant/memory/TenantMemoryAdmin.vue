@@ -6,7 +6,7 @@
     <section v-if="!canConfig" class="tma-card tma-state" aria-label="无权限">
       <b>没有权限查看或修改租户记忆设置</b>
       <p>当前账号没有查看或修改租户记忆设置的权限，不能查看或修改租户长期记忆开关。</p>
-      <p>如需修改请联系租户管理员；自己的个人记忆可在工作台「设置 → 记忆」里管理。</p>
+      <p>如需修改请联系租户管理员；你自己的个人记忆可在工作台『设置 → 记忆』查看和修改。</p>
     </section>
 
     <template v-else>
@@ -16,7 +16,7 @@
           {{ loadError }}
           <el-button link type="primary" size="small" @click="loadConfig">重试</el-button>
         </p>
-        <SettingRow title="长期记忆" desc="开启后用户偏好跨会话生效；各人可在「记忆」页查看和删除自己的记忆">
+        <SettingRow title="长期记忆" desc="开启后用户偏好跨会话生效；成员在工作台『设置 → 记忆』查看和修改">
           <el-switch v-model="memoryOn" :loading="saving" :disabled="!canEdit" :title="canEdit ? '' : '仅负责人可改'" @change="onMemoryToggle" />
           <span class="tma-val">{{ memoryOn ? '已开启' : '未开启' }}</span>
         </SettingRow>
@@ -55,7 +55,7 @@
       <section class="tma-card tma-personal" aria-label="成员的个人记忆">
         <div class="tma-personal-tx">
           <b>成员的个人记忆</b>
-          <p>成员的个人记忆在工作台『设置 → 记忆』里查看、修改与导出</p>
+          <p>成员在工作台『设置 → 记忆』查看和修改，也可以导出个人记忆</p>
         </div>
         <el-button @click="goWorkspaceMemory">去工作台设置 ↗</el-button>
       </section>

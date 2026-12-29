@@ -369,10 +369,10 @@ const walletQuery = reactive({
 /** Q3：按日期分组的账本视图（纯函数，见 utils/ledgerGroup.ts） */
 const walletDays = computed(() => groupByDay(ledgerList.value));
 
-/** 余额头副文案：口径跟着身份走——超管看到的是平台总量，不能标成「本单位」 */
+/** 余额头副文案：口径跟着身份走——超管看到的是平台总量，不能标成「本单位」；余额取全量汇总，不随筛选变化 */
 const walletHeroHint = computed(() => {
   if (walletAvailable.value === null) return '余额取数失败，点上方刷新重试';
-  return isSuperAdmin.value ? '全平台钱包余额合计；合计按当前筛选条件算' : '本单位的钱包余额；合计按当前筛选条件算';
+  return isSuperAdmin.value ? '全部钱包合计（全平台）' : '全部钱包合计（本单位）';
 });
 
 /** 服务码中文映射（与后端写入点一一对应；后端 ledger VO 下发 serviceCodeLabel，此处兜底） */

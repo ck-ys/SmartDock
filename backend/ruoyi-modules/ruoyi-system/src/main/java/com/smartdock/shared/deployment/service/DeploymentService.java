@@ -165,7 +165,7 @@ public class DeploymentService {
     /** 没权限就抛，消息给用户看 */
     public void assertCanManageModules(Long userId) {
         if (!canManageModules(userId)) {
-            throw new ServiceException("只有平台 owner 或平台管理员能修改业务模块开关");
+            throw new ServiceException("只有平台负责人或平台管理员能修改业务模块开关");
         }
     }
 
@@ -193,7 +193,7 @@ public class DeploymentService {
         }
         boolean owner = operatorId != null && operatorId.equals(row.getOwnerUserId());
         if (!owner && !LoginHelper.isSuperAdmin(operatorId) && !hasPlatformAdminRole(operatorId)) {
-            throw new ServiceException("只有平台 owner 或平台超管能修改部署形态");
+            throw new ServiceException("只有平台负责人或平台超管能修改部署形态");
         }
         if (bo.getExpectedVersion() != null && !bo.getExpectedVersion().equals(row.getVersion())) {
             throw new ServiceException("部署形态刚被别人改过，请刷新页面后重试");
@@ -214,7 +214,7 @@ public class DeploymentService {
         Long nextOwner = row.getOwnerUserId() != null ? row.getOwnerUserId() : operatorId;
         // Solo / Shared 的配置权只在这个账号手里：带过去的 owner 已停用/删除时不能切过去，否则权限锁死
         if (!DeploymentModes.ORG.equals(target) && (nextOwner == null || deploymentMapper.countActiveUser(nextOwner) == 0)) {
-            throw new ServiceException("部署 owner 账号已停用或不存在，请先恢复该账号，或先改为组织形态");
+            throw new ServiceException("部署负责人账号已停用或不存在，请先恢复该账号，或先改为组织部署");
         }
         int updated = deploymentMapper.switchMode(target, nextOwner, row.getVersion(), operatorId);
         if (updated != 1) {
@@ -263,7 +263,7 @@ public class DeploymentService {
             tenantsOk ? "" : "当前有 " + tenants + " 个租户。改回「" + targetLabel + "」前，请先处理其它租户"));
         List<String> roleNames = rolesBeyondOwner(row.getOwnerUserId());
         boolean rolesOk = roleNames.isEmpty();
-        checks.add(new DeploymentCheckVo(CHECK_ROLES, "owner 之外的角色 = 0", (long) roleNames.size(), rolesOk,
+        checks.add(new DeploymentCheckVo(CHECK_ROLES, "负责人之外的角色 = 0", (long) roleNames.size(), rolesOk,
             rolesOk ? "" : "还有账号挂着「" + String.join("」「", roleNames) + "」角色。改回「" + targetLabel
                 + "」前，请先把他们改成普通成员"));
         boolean allowed = checks.stream().allMatch(DeploymentCheckVo::isOk);

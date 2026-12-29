@@ -23,13 +23,13 @@
     </div>
 
     <div id="git-user-binding">
-      <h4 class="provider-desc">你可以绑定以下第三方帐号</h4>
+      <h4 class="provider-desc">你可以绑定以下第三方账号</h4>
       <div id="authlist" class="user-bind">
         <a class="third-app" href="#" title="使用 微信 账号授权登录" @click="authUrl('wechat')">
           <div class="git-other-login-icon">
             <svg-icon icon-class="wechat" />
           </div>
-          <span class="app-name">WeiXin</span>
+          <span class="app-name">微信</span>
         </a>
         <a class="third-app" href="#" title="使用 MaxKey 账号授权登录" @click="authUrl('maxkey')">
           <div class="git-other-login-icon">
@@ -37,11 +37,11 @@
           </div>
           <span class="app-name">MaxKey</span>
         </a>
-        <a class="third-app" href="#" title="使用 TopIam 账号授权登录" @click="authUrl('topiam')">
+        <a class="third-app" href="#" title="使用 TopIAM 账号授权登录" @click="authUrl('topiam')">
           <div class="git-other-login-icon">
             <svg-icon icon-class="topiam" />
           </div>
-          <span class="app-name">TopIam</span>
+          <span class="app-name">TopIAM</span>
         </a>
         <a class="third-app" href="#" title="使用 Gitee 账号授权登录" @click="authUrl('gitee')">
           <div class="git-other-login-icon">
@@ -53,7 +53,7 @@
           <div class="git-other-login-icon">
             <svg-icon icon-class="github" />
           </div>
-          <span class="app-name">Github</span>
+          <span class="app-name">GitHub</span>
         </a>
       </div>
     </div>

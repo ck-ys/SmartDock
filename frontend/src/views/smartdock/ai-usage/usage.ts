@@ -136,3 +136,36 @@ export function toOperatorViewRows(rows: readonly AiUsageByOperatorRow[] | null 
     };
   });
 }
+
+/** Q5.7：按人汇总接口缺省按近 30 天统计（后端 parseRange 默认 end-29 天）；后端补窗口字段时优先按字段展示 */
+export const OPERATOR_WINDOW_DEFAULT_DAYS = 30;
+
+export function resolveOperatorWindowLabel(payload?: any): string {
+  const days = Number(payload?.windowDays ?? payload?.days);
+  if (Number.isFinite(days) && days > 0) return `近 ${days} 天`;
+  const begin = String(payload?.beginDate ?? '').trim();
+  const end = String(payload?.endDate ?? '').trim();
+  if (begin && end) return `近 ${OPERATOR_WINDOW_DEFAULT_DAYS} 天（${begin} ~ ${end}）`;
+  return `近 ${OPERATOR_WINDOW_DEFAULT_DAYS} 天`;
+}
+
+/** Q5.7：按人合计调用数——后端新增 callsTotal / totalCalls 时优先用字段，缺省按行累加 */
+export function resolveOperatorCallsTotal(payload: any, rows: readonly AiUsageByOperatorRow[] | null | undefined): number {
+  const fromPayload = Number(payload?.callsTotal ?? payload?.totalCalls);
+  if (Number.isFinite(fromPayload) && fromPayload >= 0) return fromPayload;
+  return (rows ?? []).reduce((sum, row) => sum + (Number(row.calls) || 0), 0);
+}
+
+/** Q5.7：按人合计（近 30 天）与调用明细合计对账展示；明细有筛选或拿不到总数时不硬对 */
+export function usageReconcileText(operatorCalls: number, detailTotal: number | null | undefined, detailFiltered = false): string {
+  const operator = Number(operatorCalls);
+  if (!Number.isFinite(operator)) return '';
+  if (detailTotal === null || detailTotal === undefined) return '';
+  const total = Number(detailTotal);
+  if (!Number.isFinite(total)) return '';
+  if (detailFiltered) return `调用明细按当前筛选共 ${formatCount(total)} 次`;
+  const diff = total - operator;
+  if (diff === 0) return `与调用明细合计 ${formatCount(total)} 次一致`;
+  const sign = diff > 0 ? '多' : '少';
+  return `调用明细全部时间共 ${formatCount(total)} 次（比近 30 天${sign} ${formatCount(Math.abs(diff))} 次）`;
+}

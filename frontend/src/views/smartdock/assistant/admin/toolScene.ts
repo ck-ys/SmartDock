@@ -62,7 +62,7 @@ export const SCENE_TOOLS: ToolSceneTool[] = [
   { name: 'list_files', displayName: '列目录', category: '查询' },
   { name: 'doc_toolbox', displayName: '文档工具箱', category: '写操作' },
   { name: 'convert_document', displayName: '转成 PDF', category: '执行' },
-  { name: 'execute', displayName: '运行脚本', category: '执行' },
+  { name: 'execute', displayName: '运行命令', category: '执行' },
   { name: 'report_blocked_capability', displayName: '登记用不了', category: '交互' },
   { name: 'search_skill_library', displayName: '查询技能库', category: '查询' },
   { name: 'job_output', displayName: '查任务结果', category: '查询' },
@@ -115,6 +115,32 @@ export const SCENE_WHY: Record<SceneKey, Record<string, string>> = {
   script: {}
 };
 
+/** 工具内部名 → 中文业务名（与 SCENE_TOOLS 同源，未识别的保留原文） */
+export const TOOL_BUSINESS_LABELS: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(SCENE_TOOLS.map((t) => [t.name, t.displayName]))
+);
+
+/** 单个内部工具名换中文业务名；空值给占位 */
+export function toolBusinessLabel(name?: string | null): string {
+  const raw = String(name ?? '').trim();
+  if (!raw) return '—';
+  return TOOL_BUSINESS_LABELS[raw] || raw;
+}
+
+/**
+ * 工具面「不给原因」去英文前缀（后端 why 形如 `read_file：本会话…`）：
+ * 前缀命中已知工具就换成中文名，正文保留；未命中前缀时把正文里出现的已知内部工具名一并替换。
+ */
+export function toolWhyLabel(why?: string | null): string {
+  const raw = String(why ?? '').trim();
+  if (!raw) return '';
+  const m = raw.match(/^([a-z][a-z0-9_]*)：([\s\S]*)$/);
+  if (m && TOOL_BUSINESS_LABELS[m[1]]) {
+    return `${TOOL_BUSINESS_LABELS[m[1]]}：${m[2]}`;
+  }
+  return raw.replace(/\b[a-z][a-z0-9_]*\b/g, (word) => TOOL_BUSINESS_LABELS[word] || word);
+}
+
 /** 本地镜像档的一行（端点没应答时的兜底口径；与后端同一份词表） */
 export function sceneRows(scene: SceneKey): ToolSceneRow[] {
   const hidden = new Set(SCENE_HIDDEN[scene]);
@@ -124,7 +150,7 @@ export function sceneRows(scene: SceneKey): ToolSceneRow[] {
     displayName: t.displayName,
     category: t.category,
     given: !hidden.has(t.name),
-    why: hidden.has(t.name) ? why[t.name] ?? '' : ''
+    why: hidden.has(t.name) ? toolWhyLabel(why[t.name] ?? '') : ''
   }));
 }
 

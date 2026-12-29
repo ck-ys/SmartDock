@@ -23,9 +23,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.util.DigestUtils;
 
-import java.time.LocalDate;
-import java.time.ZoneId;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * ① 每小时 :05 分群保鲜巡检——refresh_mode=HOURLY/DAILY 且到期的动态分群自动评估
  *   （复用手动评估链路, run 记录可重跑可追溯; 完成后自动裁剪保留最近 30 次）。
  * ② 每日 09:10 复核 SLA 巡检——超时未处理的 PENDING 条目给复核负责人发站内提醒
- *   （dedupKey=review_sla:{source}:{yyyyMMdd}, 同一业务源每天最多提醒一次）。
+ *   （dedupKey=review_sla:{source}:{超时条数}, 无日期；同一状态只提醒一次，条数变化才再提醒）。
  *
  * <p>多实例部署下靠单 JVM AtomicBoolean 防重入（评估本身幂等, 重复执行无害;
  * 分布式锁统一在批 10 落地）。cron 按容器时区（GMT+8 铁律）。</p>
@@ -143,7 +143,6 @@ public class ProfileOpsJob {
                 configMapper.selectList(new LambdaQueryWrapper<ProfileEngineConfig>()
                     .eq(ProfileEngineConfig::getReviewEnabled, "1")));
             Date now = new Date();
-            String day = LocalDate.now(ZoneId.of("GMT+8")).toString().replace("-", "");
             for (ProfileEngineConfig config : configs) {
                 if (!open.contains(config.getTenantId())) {
                     continue;
@@ -172,7 +171,7 @@ public class ProfileOpsJob {
                     String content = slaReminderContent(config.getSource(), overdueCount, slaDays, firstIn);
                     TenantHelper.dynamic(config.getTenantId(), () ->
                         reachService.sendToUser(adminUserId, title, content,
-                            "review_sla:" + config.getSource() + ":" + day));
+                            reviewSlaDedupKey(config.getSource(), overdueCount)));
                     log.info("[Profile] review SLA remind source={} overdue={} slaDays={}",
                         config.getSource(), overdueCount, slaDays);
                 } catch (Exception e) {
@@ -200,6 +199,21 @@ public class ProfileOpsJob {
     static String slaReminderContent(String source, long overdueCount, int slaDays, Date earliest) {
         String head = sourceDisplayName(source) + "有 " + overdueCount + " 条低分复核已超过 " + slaDays + " 天未处理，请尽快处理。";
         return earliest == null ? head : head + "最早一条入队于 " + HumanText.dateTime(earliest) + "。";
+    }
+
+    /** 复核超时提醒去重键（Q6.3）：无日期，按来源+超时条数；同状态不重复提醒，条数变化才换键。 */
+    static String reviewSlaDedupKey(String source, long overdueCount) {
+        return "review_sla:" + source + ":" + overdueCount;
+    }
+
+    /**
+     * 健康告警去重键（Q6.3）：无日期，按来源+指标+告警内容摘要；同一告警内容不重复提醒，
+     * 指标恶化（内容变化）才换键再提醒。键长固定 12 位摘要，避免超 dedup_key 128 列宽。
+     */
+    static String healthDedupKey(String source, String metric, Object message) {
+        String digest = DigestUtils.md5DigestAsHex(
+            String.valueOf(message).getBytes(StandardCharsets.UTF_8)).substring(0, 12);
+        return "health:" + source + ":" + metric + ":" + digest;
     }
 
     /** 健康告警正文（2026-12-27 板 Q7 MSG-01：同样用显示名，不出现内部代号） */
@@ -235,7 +249,8 @@ public class ProfileOpsJob {
 
     /**
      * 引擎健康巡检(批10 Q5): 每小时 :15, 对近 24h 活跃源算四指标,
-     * 越线给租户管理员发站内告警(dedupKey=health:{source}:{day}:{metric}, 每源每天每指标一次)。
+     * 越线给租户管理员发站内告警(dedupKey=health:{source}:{metric}:{内容摘要}, 无日期，
+     * 同一告警内容只提醒一次，内容变化才再提醒)。
      */
     @Scheduled(cron = "0 15 * * * ?")
     @ModuleEntry(ModuleKeys.PROFILE)
@@ -258,7 +273,6 @@ public class ProfileOpsJob {
             Date since = new Date(System.currentTimeMillis() - 24 * 3600_000L);
             List<Map<String, Object>> sources = TenantHelper.ignore(() ->
                 eventMapper.selectActiveSources(since));
-            String day = LocalDate.now(ZoneId.of("GMT+8")).toString().replace("-", "");
             for (Map<String, Object> pair : sources) {
                 String tenantId = String.valueOf(pair.get("tenantId"));
                 String source = String.valueOf(pair.get("source"));
@@ -277,7 +291,7 @@ public class ProfileOpsJob {
                         TenantHelper.dynamic(tenantId, () ->
                             reachService.sendToUser(adminRecipient(tenantId), "引擎健康告警",
                                 healthAlertContent(source, alert.get("message")),
-                                "health:" + source + ":" + day + ":" + metric));
+                                healthDedupKey(source, metric, alert.get("message"))));
                     }
                     log.warn("[Profile] health alerts source={} count={}", source, alerts.size());
                 } catch (Exception e) {

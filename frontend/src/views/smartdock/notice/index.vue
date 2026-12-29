@@ -9,11 +9,25 @@
 
     <el-card shadow="never" class="notice-list-card">
       <div class="ui-toolbar notice-toolbar">
-        <el-radio-group v-model="query.readFlag" :disabled="markingAll" @change="onFilterChange">
-          <el-radio-button value="">全部</el-radio-button>
-          <el-radio-button value="0">未读</el-radio-button>
-          <el-radio-button value="1">已读</el-radio-button>
-        </el-radio-group>
+        <div class="notice-toolbar__filters">
+          <el-radio-group v-model="query.readFlag" :disabled="markingAll" @change="onFilterChange">
+            <el-radio-button value="">全部</el-radio-button>
+            <el-radio-button value="0">未读</el-radio-button>
+            <el-radio-button value="1">已读</el-radio-button>
+          </el-radio-group>
+          <el-select
+            v-model="query.noticeType"
+            class="notice-type-select"
+            placeholder="全部类型"
+            clearable
+            filterable
+            :disabled="markingAll"
+            aria-label="按消息类型筛选"
+            @change="onTypeChange"
+          >
+            <el-option v-for="opt in typeFilters" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+        </div>
         <!-- 2026-10-30 题11（方案A）：批量出口显式化；只作用本页未读（按钮文案已写明「本页」），量大再换批量接口 -->
         <el-button plain icon="Check" title="仅标记当前页的未读消息" :disabled="unreadCount === 0 || markingAll" :loading="markingAll" @click="markAllRead">本页全部已读</el-button>
       </div>
@@ -103,17 +117,102 @@
   </div>
 </template>
 
+<script lang="ts">
+/**
+ * 我的消息展示口径（Q6.1 / Q6.3）：
+ * - 类型徽标与筛选下拉只用中文标签，不把后端枚举码上屏；
+ * - 后端新增归档字段时兼容隐藏（归档消息不计入列表与本页未读）。
+ */
+export interface NoticeRowLike {
+  id?: string;
+  noticeType?: string;
+  readFlag?: string;
+  archived?: unknown;
+  archiveFlag?: unknown;
+  archive_flag?: unknown;
+}
+
+export const NOTICE_TYPE_LABELS: Record<string, string> = {
+  TASK_PUBLISHED: '[新任务]',
+  SUBMITTED: '[新提交]',
+  AUDIT_RESULT: '[审核结果]',
+  TASK_DIGEST: '[每日摘要]',
+  DAILY_DIGEST: '[每日摘要]',
+  FILE_REVIEW_REJECT: '[文件驳回]',
+  WALLET_LOW_BALANCE: '[余额]',
+  WALLET_EXHAUSTED: '[余额]',
+  WALLET_RECONCILE_MISMATCH: '[对账]',
+  MODEL_HEALTH_DOWN: '[模型异常]',
+  PROFILE_REACH: '[低分复核]',
+  CREDIT_SUBSCRIPTION_EXPIRING: '[订阅]',
+  CREDIT_WEEK_EXHAUSTED: '[额度]',
+  CREDIT_WEEK_LOW: '[额度]',
+  CREDIT_BOTH_ZERO: '[额度]',
+  CREDIT_TANK_LOW: '[额度]',
+  AUTOMATION: '[自动化]',
+  RETENTION: '[数据保留]',
+  TENANT_EXPIRY: '[租户到期]',
+  FEEDBACK_NEW: '[反馈]',
+  FEEDBACK_REPLY: '[反馈回复]',
+  CHANGELOG_PUBLISH: '[更新日志]',
+  PROFILE_EXPORT: '[导出]'
+};
+
+export const NOTICE_TYPE_FILTERS: Array<{ value: string; label: string }> = [
+  { value: 'PROFILE_REACH', label: '低分复核' },
+  { value: 'WALLET_RECONCILE_MISMATCH', label: '钱包对账' },
+  { value: 'MODEL_HEALTH_DOWN', label: '模型异常' },
+  { value: 'WALLET_LOW_BALANCE', label: '余额不足' },
+  { value: 'WALLET_EXHAUSTED', label: '余额用完' },
+  { value: 'DAILY_DIGEST', label: '每日摘要' },
+  { value: 'TASK_DIGEST', label: '任务摘要' },
+  { value: 'TASK_PUBLISHED', label: '新任务' },
+  { value: 'SUBMITTED', label: '新提交' },
+  { value: 'AUDIT_RESULT', label: '审核结果' },
+  { value: 'AUTOMATION', label: '自动化' },
+  { value: 'FILE_REVIEW_REJECT', label: '文件驳回' },
+  { value: 'CREDIT_SUBSCRIPTION_EXPIRING', label: '订阅到期' },
+  { value: 'CREDIT_WEEK_EXHAUSTED', label: '额度用完' },
+  { value: 'CREDIT_WEEK_LOW', label: '额度不足' },
+  { value: 'CREDIT_BOTH_ZERO', label: '额度用完' },
+  { value: 'CREDIT_TANK_LOW', label: '额度不足' },
+  { value: 'FEEDBACK_NEW', label: '新反馈' },
+  { value: 'FEEDBACK_REPLY', label: '反馈回复' },
+  { value: 'RETENTION', label: '数据保留' },
+  { value: 'TENANT_EXPIRY', label: '租户到期' },
+  { value: 'CHANGELOG_PUBLISH', label: '更新日志' },
+  { value: 'PROFILE_EXPORT', label: '画像导出' }
+];
+
+export function noticeTypeLabel(type?: string): string {
+  return (type && NOTICE_TYPE_LABELS[type]) || '[通知]';
+}
+
+export function isArchivedNotice(row: NoticeRowLike): boolean {
+  const raw = row as unknown as Record<string, unknown>;
+  return ['archived', 'archiveFlag', 'archive_flag'].some((key) => {
+    const v = raw[key];
+    return v === true || v === 1 || v === '1' || v === 'true';
+  });
+}
+
+export function filterNoticeRows<T extends NoticeRowLike>(rows: T[], opts: { type?: string }): T[] {
+  return (rows || []).filter((row) => !isArchivedNotice(row) && (!opts.type || row.noticeType === opts.type));
+}
+</script>
+
 <script setup name="Notice" lang="ts">
 import { myNotices, markNoticeRead, type NoticeRow } from '@/api/smartdock/core/notice';
 import { useNoticeStore } from '@/store/modules/notice';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 
 const noticeStore = useNoticeStore();
+const typeFilters = NOTICE_TYPE_FILTERS;
 
 const loading = ref(false);
 const rows = ref<NoticeRow[]>([]);
 const total = ref(0);
-const query = reactive<any>({ pageNum: 1, pageSize: 20, readFlag: '' });
+const query = reactive<any>({ pageNum: 1, pageSize: 20, readFlag: '', noticeType: '' });
 const unreadCount = computed(() => rows.value.filter((r) => r.readFlag === '0').length);
 
 /* 工单5 MSG-02：查看全文对话框 */
@@ -146,41 +245,42 @@ const headerMetrics = computed(() => {
 });
 const clearFilter = () => {
   query.readFlag = '';
+  query.noticeType = '';
   query.pageNum = 1;
   load();
 };
 
-const TYPE_LABEL: Record<string, string> = {
-  TASK_PUBLISHED: '[新任务]',
-  SUBMITTED: '[新提交]',
-  AUDIT_RESULT: '[审核结果]',
-  TASK_DIGEST: '[每日摘要]',
-  DAILY_DIGEST: '[每日摘要]',
-  FILE_REVIEW_REJECT: '[文件驳回]',
-  WALLET_LOW_BALANCE: '[余额]',
-  WALLET_EXHAUSTED: '[余额]',
-  WALLET_RECONCILE_MISMATCH: '[对账]',
-  CREDIT_SUBSCRIPTION_EXPIRING: '[订阅]',
-  CREDIT_WEEK_EXHAUSTED: '[额度]',
-  CREDIT_WEEK_LOW: '[额度]',
-  CREDIT_BOTH_ZERO: '[额度]',
-  CREDIT_TANK_LOW: '[额度]',
-  AUTOMATION: '[自动化]'
-};
-const typeBadge = (t: string) => TYPE_LABEL[t] || '[通知]';
+const typeBadge = (t: string) => noticeTypeLabel(t);
 const readPill = (row: NoticeRow) => (row.readFlag === '0' ? 'ui-pill--warn' : 'ui-pill--muted');
 
 /* 2026-11-01 Q6 深挖席 P1-3：连点/快切页签会并发，用序号丢弃过期响应 */
 let loadSeq = 0;
 const load = async () => {
   const seq = ++loadSeq;
-  appliedFilter.value = !!query.readFlag;
+  appliedFilter.value = !!(query.readFlag || query.noticeType);
   loading.value = true;
   try {
-    const res = await myNotices({ ...query, readFlag: query.readFlag || undefined });
+    const params: Record<string, unknown> = {
+      ...query,
+      readFlag: query.readFlag || undefined,
+      noticeType: query.noticeType || undefined
+    };
+    if (query.noticeType) {
+      // 按类型筛选：先按后端过滤取一页大集合，再本地筛一遍（后端暂未支持 noticeType 时同样可用）
+      params.pageNum = 1;
+      params.pageSize = 500;
+    }
+    const res = await myNotices(params);
     if (seq !== loadSeq) return;
-    rows.value = res.rows;
-    total.value = res.total;
+    if (query.noticeType) {
+      const visible = filterNoticeRows(res.rows as NoticeRow[], { type: query.noticeType });
+      total.value = visible.length;
+      const start = (query.pageNum - 1) * query.pageSize;
+      rows.value = visible.slice(start, start + query.pageSize);
+    } else {
+      rows.value = filterNoticeRows(res.rows as NoticeRow[], {});
+      total.value = res.total;
+    }
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
@@ -196,6 +296,10 @@ const load = async () => {
 };
 /* 切页签先回第 1 页：停在第 3 页切到「未读」常常只剩 0 条，看起来像筛选坏了 */
 const onFilterChange = () => {
+  query.pageNum = 1;
+  load();
+};
+const onTypeChange = () => {
   query.pageNum = 1;
   load();
 };
@@ -318,7 +422,20 @@ onMounted(load);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
+}
+
+.notice-toolbar__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.notice-type-select {
+  width: 150px;
 }
 
 .notice-read-done {

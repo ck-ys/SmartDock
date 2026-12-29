@@ -33,7 +33,7 @@
         <strong class="ui-kpi__value">{{ num('member', 'todo') }}</strong>
       </div>
       <div class="ui-kpi">
-        <span class="ui-kpi__label">待我审核</span>
+        <span class="ui-kpi__label">已提交待审</span>
         <strong class="ui-kpi__value">{{ num('member', 'pendingAudit') }}</strong>
       </div>
       <div class="ui-kpi">

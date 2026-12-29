@@ -98,19 +98,29 @@ describe('P2-08 记忆「记住我的偏好」内外两个开关不再漂移', (
   });
 });
 
-describe('Q20-1 ⑤ 数据保留说明页有入口', () => {
-  it('设置页「账号与安全」给一行入口，跳 AI 助手目录下的保留说明页；路由走常量不手写', () => {
+describe('Q20-1 ⑤ 数据保留说明页有入口（Q2.1 改为设置壳内 560px 抽屉）', () => {
+  it('设置页「账号与安全」给一行入口，在壳内抽屉打开保留说明，不跳路由甩出设置壳', () => {
     const settings = read('src/views/smartdock/agent/settings.vue');
     const row = fnBody(settings, 'data-set-row="data-retention"', '</section>');
     expect(row).toContain('我的数据保留多久');
     expect(row).toContain('@click="openRetentionPage"');
     const open = fnBody(settings, 'function openRetentionPage(', 'watch(');
-    expect(open).toContain('void router.push(ASSISTANT_RETENTION_PATH);');
+    expect(open).toContain('retentionDrawerOpen.value = true');
+    expect(open).not.toContain('router.push');
+    expect(settings).not.toContain('ASSISTANT_RETENTION_PATH');
     expect(settings).not.toContain("router.push('/ai/assistant-retention')");
-    // 常量与后端菜单 12081（11930「AI 助手」path=ai 下 assistant-retention）一致
-    const router = read('src/router/index.ts');
-    expect(router).toContain("export const ASSISTANT_RETENTION_PATH = '/ai/assistant-retention';");
-    expect(settings).toContain("import { ASSISTANT_RETENTION_PATH } from '@/router';");
+    // 壳内抽屉：560px、标题「数据保留说明」、内嵌复用 retention 说明组件、底部「知道了」、关掉仍在 security 分节
+    expect(settings).toContain('v-model="retentionDrawerOpen"');
+    expect(settings).toContain(`:size="retentionDrawerNarrow ? '100%' : '560px'"`);
+    expect(settings).toContain("useMediaQuery('(max-width: 760px)')");
+    expect(settings).toContain('title="数据保留说明"');
+    expect(settings).toContain('RetentionDrawerContent');
+    expect(settings).toContain('data-retention-drawer-close');
+    expect(settings).toContain('知道了');
+    const close = fnBody(settings, 'function closeRetentionDrawer(', 'watch(');
+    expect(close).toContain('retentionDrawerOpen.value = false');
+    expect(close).not.toContain('router.push');
+    expect(close).not.toContain('section.value =');
   });
 
   it('搜索也能搜到这一行，并且能定位到它', () => {

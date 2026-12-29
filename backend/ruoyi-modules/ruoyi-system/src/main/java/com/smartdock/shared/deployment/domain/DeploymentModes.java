@@ -70,9 +70,9 @@ public final class DeploymentModes {
 
     public static String label(String mode) {
         return switch (mode == null ? "" : mode) {
-            case SOLO -> "单人";
-            case SHARED -> "小团队";
-            case ORG -> "组织";
+            case SOLO -> "单人部署";
+            case SHARED -> "团队部署";
+            case ORG -> "组织部署";
             default -> "未设置";
         };
     }

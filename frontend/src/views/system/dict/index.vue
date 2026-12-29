@@ -63,16 +63,16 @@
             >
               <el-table-column type="selection" width="40" align="center" />
               <el-table-column v-if="false" label="字典编号" align="center" prop="dictId" />
-              <el-table-column label="字典名称" align="center" prop="dictName" width="90" :show-overflow-tooltip="true" />
-              <el-table-column label="字典类型" align="center" prop="dictType" min-width="135" :show-overflow-tooltip="true">
+              <el-table-column label="字典名称" align="center" prop="dictName" min-width="100" :show-overflow-tooltip="true" />
+              <el-table-column label="字典类型" align="center" prop="dictType" min-width="130" :show-overflow-tooltip="true">
                 <template #default="scope">
                   <span class="link-type" @click.stop="handleTypeRowClick(scope.row)">{{ scope.row.dictType }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="备注" align="center" prop="remark" min-width="70" :show-overflow-tooltip="true" />
-              <el-table-column label="创建时间" align="center" prop="createTime" width="115">
+              <el-table-column label="备注" align="center" prop="remark" min-width="100" :show-overflow-tooltip="true" />
+              <el-table-column label="创建时间" align="center" prop="createTime" width="140">
                 <template #default="scope">
-                  <span>{{ proxy.parseTime(scope.row.createTime, '{m}-{d} {h}:{i}') }}</span>
+                  <span>{{ proxy.parseTime(scope.row.createTime, '{y}-{m}-{d} {h}:{i}') }}</span>
                 </template>
               </el-table-column>
               <el-table-column label="操作" fixed="right" align="center" width="85" class-name="small-padding fixed-width">
@@ -163,7 +163,7 @@
             <el-table v-loading="dataLoading" border class="ui-table" :data="dataList" @selection-change="handleDataSelectionChange">
               <el-table-column type="selection" width="40" align="center" />
               <el-table-column v-if="false" label="字典编码" align="center" prop="dictCode" />
-              <el-table-column label="字典标签" align="center" prop="dictLabel" width="80">
+              <el-table-column label="字典标签" align="center" prop="dictLabel" min-width="100">
                 <template #default="scope">
                   <span
                     v-if="
@@ -179,12 +179,12 @@
                   >
                 </template>
               </el-table-column>
-              <el-table-column label="字典键值" align="center" prop="dictValue" width="80" />
+              <el-table-column label="字典键值" align="center" prop="dictValue" width="90" />
               <el-table-column label="字典排序" align="right" class-name="ui-num" prop="dictSort" width="80" />
-              <el-table-column label="备注" align="center" prop="remark" min-width="70" :show-overflow-tooltip="true" />
-              <el-table-column label="创建时间" align="center" prop="createTime" width="115">
+              <el-table-column label="备注" align="center" prop="remark" min-width="100" :show-overflow-tooltip="true" />
+              <el-table-column label="创建时间" align="center" prop="createTime" width="140">
                 <template #default="scope">
-                  <span>{{ proxy.parseTime(scope.row.createTime, '{m}-{d} {h}:{i}') }}</span>
+                  <span>{{ proxy.parseTime(scope.row.createTime, '{y}-{m}-{d} {h}:{i}') }}</span>
                 </template>
               </el-table-column>
               <el-table-column label="操作" fixed="right" align="center" width="85" class-name="small-padding fixed-width">

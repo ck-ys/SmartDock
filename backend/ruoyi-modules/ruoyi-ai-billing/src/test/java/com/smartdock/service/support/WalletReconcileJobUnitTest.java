@@ -1,5 +1,6 @@
 package com.smartdock.service.support;
 
+import com.smartdock.aibilling.domain.vo.WalletReconcileRequestIdVo;
 import com.smartdock.config.WalletReconcileProperties;
 import com.smartdock.domain.vo.WalletReconcileChainBreakVo;
 import com.smartdock.domain.vo.WalletReconcileDeductNullVo;
@@ -19,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +28,7 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -189,6 +192,33 @@ class WalletReconcileJobUnitTest {
 
     @Test
     @Tag("dev")
+    void requestIdIssueAlertBodyIsHumanizedNoJargonOrRawError() {
+        when(reconcileMapper.selectWalletNet()).thenReturn(List.of(
+            net(SEED_WALLET, "000000", "0.3201", "0.3200")));
+        when(reconcileMapper.selectChainBreaks()).thenReturn(List.of());
+        when(reconcileMapper.selectDeductNullByTenant()).thenReturn(List.of(deduct("000000", 1306L)));
+        when(reconcileMapper.selectAssistantUsageLedgerDiff(any())).thenReturn(List.of());
+        when(reconcileMapper.selectRequestIdSince()).thenReturn(new Date());
+        when(reconcileMapper.selectCoverageMissing(any())).thenReturn(List.of());
+        when(reconcileMapper.selectRequestIdIssues(any())).thenReturn(List.of(
+            requestIdIssue("000000", "积分 DEDUCT 流水缺 request_id", 2L),
+            requestIdIssue("000000", "同一 request_id 在积分账本重复: req-1", 1L)));
+
+        job().reconcile();
+
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        verify(walletAlertService).publishReconcileAlert(eq("000000"), eq("钱包对账发现新差异"),
+            content.capture(), anyMap());
+        assertThat(content.getValue())
+            .contains("积分扣费流水缺请求编号：2 条")
+            .contains("同一请求编号在积分账本重复: req-1：1 条")
+            .doesNotContain("DEDUCT").doesNotContain("request_id").doesNotContain("biz_id")
+            .doesNotContain("dcs").doesNotContain("SLA").doesNotContain("error")
+            .doesNotContain("{\"error\"");
+    }
+
+    @Test
+    @Tag("dev")
     void 尚无请求号流水_日志必须说跳过不能说完整() {
         // 2026-12-13 多审 P2：requestIdSince=null 时两项新检查根本没跑，旧日志却写「两层覆盖完整」
         when(reconcileMapper.selectWalletNet()).thenReturn(List.of(
@@ -255,6 +285,15 @@ class WalletReconcileJobUnitTest {
         WalletReconcileDeductNullVo vo = new WalletReconcileDeductNullVo();
         vo.setTenantId(tenantId);
         vo.setNullBizCount(count);
+        return vo;
+    }
+
+    private WalletReconcileRequestIdVo requestIdIssue(String tenantId, String detail, long count) {
+        WalletReconcileRequestIdVo vo = new WalletReconcileRequestIdVo();
+        vo.setTenantId(tenantId);
+        vo.setKind(detail.contains("缺") ? "NULL_ID" : "DUP");
+        vo.setDetail(detail);
+        vo.setCnt(count);
         return vo;
     }
 }
