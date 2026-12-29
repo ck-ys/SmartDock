@@ -889,7 +889,7 @@
           <el-collapse-item name="advanced">
             <template #title>
               <span class="ai-config-adv__title">参数与计费（高级）</span>
-              <span class="ai-config-adv__summary">模型参数 · 计费与余额</span>
+              <span class="ai-config-adv__summary">模型参数 · 计费 · 积分定价</span>
               <span v-if="advancedCustomCount > 0" class="ui-pill ui-pill--warn ai-config-adv__badge">已自定义 {{ advancedCustomCount }} 项</span>
               <el-tooltip
                 placement="top"
@@ -1025,7 +1025,7 @@
                       <div class="field-hint">第三方自定义或无余额接口的厂商可关闭</div>
                     </el-form-item>
                   </el-col>
-                  <el-col :span="24">
+                  <el-col v-if="!hasExplicitCreditPricing" :span="24">
                     <!-- 业务反馈批1015b Q13：积分倍率此前零编辑入口只能改库
                          额度三级管控批 Q13=1：**唯一能改的地方改到「积分套餐 → 模型倍率」**——
                          这里只读 + 「去调」，否则又出现两个地方能改、值不一样（板上点名的风险） -->
@@ -1036,6 +1036,82 @@
                       <el-button v-if="billingOn" link type="primary" size="small" @click="router.push('/tenant/ai-credit')">去调 →</el-button>
                       <span v-else class="field-hint" style="margin: 0">计费模块未开启，开启后可进积分套餐调倍率。</span>
                     </el-form-item>
+                  </el-col>
+                </el-row>
+              </div>
+
+              <div class="config-section-card">
+                <div class="section-card-title">积分定价</div>
+                <el-row :gutter="16">
+                  <el-col :span="24">
+                    <el-form-item label="积分定价方式" prop="creditPricingMode">
+                      <el-select v-model="form.creditPricingMode" placeholder="未填（按人民币价换算）" style="width: 100%">
+                        <el-option label="未填（按人民币价换算）" value="" />
+                        <el-option label="按量（每百万 token 积分）" value="TOKEN" />
+                        <el-option label="按次（每次调用积分）" value="PER_CALL" />
+                        <el-option label="免费（不扣积分）" value="FREE" />
+                      </el-select>
+                      <div v-if="hasExplicitCreditPricing" class="field-hint">
+                        积分价就是最终扣分，不再乘平台系数或手工倍率；纯钱包租户仍按人民币价扣。
+                      </div>
+                      <div v-else class="field-hint">
+                        有订阅的租户按这里的积分价扣分；留空则继续按人民币价 × 100 换算（旧模型账单不变）。纯钱包租户仍按人民币价扣。
+                      </div>
+                    </el-form-item>
+                  </el-col>
+                  <template v-if="form.creditPricingMode === 'TOKEN'">
+                    <el-col :xs="24" :sm="8">
+                      <el-form-item label="输入积分">
+                        <el-input-number
+                          v-model="form.creditInputPerMillion"
+                          :min="0"
+                          :step="1"
+                          controls-position="right"
+                          style="width: 100%"
+                        />
+                        <div class="field-hint">每百万输入 token 积分</div>
+                      </el-form-item>
+                    </el-col>
+                    <el-col :xs="24" :sm="8">
+                      <el-form-item label="缓存输入积分">
+                        <el-input-number
+                          v-model="form.creditCachedInputPerMillion"
+                          :min="0"
+                          :step="1"
+                          controls-position="right"
+                          placeholder="留空=同输入价"
+                          style="width: 100%"
+                        />
+                        <div class="field-hint">每百万缓存命中 token 积分</div>
+                      </el-form-item>
+                    </el-col>
+                    <el-col :xs="24" :sm="8">
+                      <el-form-item label="输出积分">
+                        <el-input-number
+                          v-model="form.creditOutputPerMillion"
+                          :min="0"
+                          :step="1"
+                          controls-position="right"
+                          style="width: 100%"
+                        />
+                        <div class="field-hint">每百万输出 token 积分</div>
+                      </el-form-item>
+                    </el-col>
+                  </template>
+                  <el-col v-else-if="form.creditPricingMode === 'PER_CALL'" :span="24">
+                    <el-form-item label="每次积分">
+                      <el-input-number
+                        v-model="form.creditPerCall"
+                        :min="0"
+                        :step="1"
+                        controls-position="right"
+                        style="width: 100%"
+                      />
+                      <div class="field-hint">每次调用扣多少积分</div>
+                    </el-form-item>
+                  </el-col>
+                  <el-col v-else-if="form.creditPricingMode === 'FREE'" :span="24">
+                    <div class="field-hint credit-free-hint">明确免费：有订阅的租户不扣积分，纯钱包租户也不扣人民币。</div>
                   </el-col>
                 </el-row>
               </div>
@@ -2319,6 +2395,11 @@ const initFormData: AiConfigForm = {
   billingMode: 'OFFICIAL_TOKEN',
   serviceFeeRate: 0,
   creditMultiplier: undefined as number | undefined,
+  creditPricingMode: '',
+  creditInputPerMillion: undefined as number | null | undefined,
+  creditCachedInputPerMillion: undefined as number | null | undefined,
+  creditOutputPerMillion: undefined as number | null | undefined,
+  creditPerCall: undefined as number | null | undefined,
   reasoningEffort: '',
   remark: ''
 };
@@ -2480,6 +2561,11 @@ const billingModeLabel = (mode?: string) => {
   };
   return map[mode || ''] || '官方Token';
 };
+/** v3.0 Q2-1：选了显式积分价（按量 / 按次 / 免费）就隐藏「积分倍率」行——积分价即最终价 */
+const hasExplicitCreditPricing = computed(() => {
+  const mode = form.value.creditPricingMode;
+  return mode === 'TOKEN' || mode === 'PER_CALL' || mode === 'FREE';
+});
 /** 业务批4 Q4-A：调用单价字段随计费模式换语义——OFFICIAL_PLUS_FEE 下=每次服务费 */
 const unitPriceHint = computed(() => {
   if (form.value.billingMode === 'OFFICIAL_PLUS_FEE') {
@@ -2964,6 +3050,11 @@ const countAdvancedCustom = (src: Partial<AiConfigForm>, price: Partial<AiModelP
   if (src.unitPricePerCall !== initFormData.unitPricePerCall) n++;
   if (src.serviceFeeRate !== initFormData.serviceFeeRate) n++;
   if (src.balanceQueryEnabled !== initFormData.balanceQueryEnabled) n++;
+  if ((src.creditPricingMode || '') !== '') n++;
+  if (src.creditInputPerMillion != null) n++;
+  if (src.creditCachedInputPerMillion != null) n++;
+  if (src.creditOutputPerMillion != null) n++;
+  if (src.creditPerCall != null) n++;
   if ((price.inputPricePerMillion ?? 0) !== initPriceFormData.inputPricePerMillion) n++;
   if ((price.cachedInputPricePerMillion ?? 0) !== initPriceFormData.cachedInputPricePerMillion) n++;
   if ((price.outputPricePerMillion ?? 0) !== initPriceFormData.outputPricePerMillion) n++;
@@ -3835,6 +3926,8 @@ const handleUpdate = async (row?: AiConfigVO) => {
   const configId = row?.configId || ids.value[0];
   const res = await getAiConfig(configId);
   Object.assign(form.value, res.data);
+  // 积分定价方式：后端 null=未填，下拉统一用 '' 表示（保存时发送 '' 让后端清空旧积分价）
+  form.value.creditPricingMode = res.data?.creditPricingMode || '';
   // 修改时清空 apiKey: 留空表示沿用原密钥，探测按钮会调用已保存密钥的后端接口。
   form.value.apiKey = '';
   // 批B: 显式拉接入状态（租户/厂商与上次弹窗态相同时 watch 不触发）
@@ -3994,12 +4087,14 @@ const submitForm = () => {
     }
     buttonLoading.value = true;
     try {
+      // 积分定价方式统一发字符串（''=未填），后端据此判定「这次提交要回写积分定价五列」
+      const creditPayload = { creditPricingMode: (form.value.creditPricingMode || '') as AiConfigForm['creditPricingMode'] };
       if (form.value.configId) {
         // 批C 回修（dsflash P2-2）：清空走显式信号——后端只认 clearMaxTokens=true 才落 NULL，
         // null 双关会让部分提交调用方静默清列
-        await updateAiConfig({ ...form.value, clearMaxTokens: form.value.maxTokens == null });
+        await updateAiConfig({ ...form.value, ...creditPayload, clearMaxTokens: form.value.maxTokens == null });
       } else {
-        await addAiConfig(form.value);
+        await addAiConfig({ ...form.value, ...creditPayload });
       }
       proxy?.$modal.msgSuccess('操作成功');
       dialog.visible = false;
@@ -5011,6 +5106,13 @@ onUnmounted(() => {
     line-height: 40px;
   }
 
+  :deep(.el-collapse-item__title) {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    overflow: hidden;
+  }
+
   :deep(.el-collapse-item__wrap) {
     background: transparent;
     border-bottom: none;
@@ -5093,12 +5195,22 @@ onUnmounted(() => {
   }
 }
 
-.ai-config-dialog {
-  :deep(.el-dialog__body) {
-    max-height: calc(100vh - 180px);
-    overflow-y: auto;
-    padding-top: 12px;
-  }
+:global(.ai-config-dialog .el-dialog__body) {
+  max-height: calc(100vh - 180px);
+  overflow-y: auto;
+  padding-top: 12px;
+}
+:global(.ai-config-dialog .el-form-item__content) {
+  min-width: 0;
+}
+:global(.ai-config-dialog .el-select) {
+  min-width: 0;
+}
+:global(.ai-config-dialog .el-select__selected-item) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 2026-12-09 Q3-1：厂商整厂删除确认框（破坏性句式照 ZCode，影响面/守卫为本仓新增） */
@@ -5235,6 +5347,9 @@ onUnmounted(() => {
   line-height: 1.5;
   color: var(--el-text-color-secondary);
   margin-top: 4px;
+}
+.credit-free-hint {
+  padding-bottom: 10px;
 }
 
 /* Q5：接入模板下拉行（名称 + 格式徽标） */
@@ -5412,7 +5527,7 @@ onUnmounted(() => {
 
 @media (max-width: 992px) {
   .config-section-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .probe-actions {

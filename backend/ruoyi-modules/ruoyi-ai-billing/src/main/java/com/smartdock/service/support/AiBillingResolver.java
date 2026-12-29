@@ -47,6 +47,14 @@ public class AiBillingResolver {
      * 返回 {@code PREPAID}/{@code WALLET_FALLBACK} 即放行；{@code blocked=true} 带人话原因。</p>
      */
     public Gate gate(String tenantId, long estimateCredits) {
+        return gate(tenantId, estimateCredits, true);
+    }
+
+    /**
+     * 主链进门闸重载：allowWalletFallback=false 用于「只有积分价、没有人民币价」的模型，
+     * 缺口不能拿钱包余额兜底（结算层也不允许），只能买加油包或等周额度恢复。
+     */
+    public Gate gate(String tenantId, long estimateCredits, boolean allowWalletFallback) {
         String blockedMessage = walletService.walletBlockedMessage(tenantId);
         if (blockedMessage != null) {
             return new Gate(true, blockedMessage, Gate.Source.WALLET_ONLY, 0, 0);
@@ -60,7 +68,7 @@ public class AiBillingResolver {
             return new Gate(false, null, Gate.Source.PREPAID, room, 0);
         }
         long gap = Math.max(0, estimateCredits - room);
-        boolean fallbackOn = walletFallbackEnabled(tenantId);
+        boolean fallbackOn = allowWalletFallback && walletFallbackEnabled(tenantId);
         if (fallbackOn) {
             // 1 积分=1 分钱：缺口积分换成现金就是 gap/100
             BigDecimal need = BigDecimal.valueOf(gap).movePointLeft(2).setScale(4, RoundingMode.HALF_UP);
@@ -73,7 +81,7 @@ public class AiBillingResolver {
                 + " 元不足以支付本回合预计 " + HumanText.money(need) + " 元，请充值后再试。";
             return new Gate(true, msg, Gate.Source.PREPAID, room, gap);
         }
-        return new Gate(true, prepaidExhaustedMessage(s, gap), Gate.Source.PREPAID, room, gap);
+        return new Gate(true, prepaidExhaustedMessage(s, gap, allowWalletFallback), Gate.Source.PREPAID, room, gap);
     }
 
     /**
@@ -105,6 +113,11 @@ public class AiBillingResolver {
 
     /** 预付费拦截话术：区分「周池用完」与「窗口顶格」，并明确告诉用户余额为什么没被动。 */
     private String prepaidExhaustedMessage(IAiCreditService.CreditSummary s, long gap) {
+        return prepaidExhaustedMessage(s, gap, true);
+    }
+
+    private String prepaidExhaustedMessage(IAiCreditService.CreditSummary s, long gap,
+                                           boolean allowWalletFallback) {
         String base;
         if (s.weeklyRemaining() <= 0) {
             base = "本周期积分已用完（" + s.weeklyCap() + " 积分/周，按订阅起算每 7 天恢复）";
@@ -113,6 +126,9 @@ public class AiBillingResolver {
         } else {
             base = "套餐额度不足（本周期剩 " + s.weeklyRemaining() + " 积分、加油包 "
                 + s.tankBalance() + " 积分，本回合预计还需 " + gap + " 积分）";
+        }
+        if (!allowWalletFallback) {
+            return base + "。当前模型只配置了积分价，不能用钱包余额兜底；请购买加油包或等待周额度恢复。";
         }
         return base + "。余额兜底未开启，当前不会扣钱包余额。三个可选出口：购买加油包、"
             + "开启余额兜底（开启后才扣钱包）、或联系管理员充值。";

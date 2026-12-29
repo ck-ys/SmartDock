@@ -57,6 +57,11 @@ CREATE TABLE public.ai_config (
     use_type character varying(16) DEFAULT 'CHAT'::character varying NOT NULL,
     is_default character(1),
     credit_multiplier numeric(6,2) DEFAULT 1 NOT NULL,
+    credit_pricing_mode character varying(16),
+    credit_input_per_million numeric(14,6),
+    credit_cached_input_per_million numeric(14,6),
+    credit_output_per_million numeric(14,6),
+    credit_per_call numeric(12,4),
     CONSTRAINT ck_ai_config_api_format CHECK (((api_format)::text = ANY (ARRAY[('CHAT_COMPLETIONS'::character varying)::text, ('ANTHROPIC_MESSAGES'::character varying)::text, ('RESPONSES'::character varying)::text]))),
     CONSTRAINT ck_ai_config_use_type CHECK (((use_type)::text = ANY (ARRAY[('CHAT'::character varying)::text, ('EMBEDDING'::character varying)::text])))
 );

@@ -3,6 +3,7 @@ package com.smartdock.assistant.infrastructure;
 import com.smartdock.assistant.service.AssistantUserQuotaService;
 import com.smartdock.assistant.service.AutomationBillingContext;
 
+import com.smartdock.aibilling.support.AiCreditPricing;
 import com.smartdock.assistant.service.AssistantCostLedger;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.TextBlock;
@@ -306,14 +307,14 @@ public class BillingModelDecorator implements Model {
         // 三元门槛: 静态最低 0.01 + 欠费地板价 + 本回合估算成本(glm53 P2-2: 低余额免费敞口闭环)
         BigDecimal turnFloor = billingOpenAtStart ? currentFloor() : BigDecimal.ZERO;
         BigDecimal estimate = billingOpenAtStart ? estimateTurnCost(promptChars) : BigDecimal.ZERO;
-        // 免费档(dspro 三审 P2): 无价行且按次单价 0(如 OPENCODE free 模型)——实扣恒 0 元,
-        // 0.01 静态门槛会把零余额租户挡在免费模型外且话术误导「额度不足」; 欠费地板价同理不惩罚
-        boolean zeroCostTier = estimate.signum() == 0;
+        // 积分优先（2026-12-29 拍板方案 A）：显式积分价租户按积分估算，不再拿人民币估值判门槛
+        boolean explicitCreditPrice = AiCreditPricing.hasExplicitPricing(config);
+        boolean explicitFreeTier = AiCreditPricing.isExplicitFree(config.getCreditPricingMode());
         // 两层账本批（2026-12-11，Q2=1/Q14=1）：有生效订阅=预付层优先；没有=纯钱包。
         // 不再读 consumeMode 的 WALLET/CREDIT 二选一——订阅与钱包分层并存，
         // 预付费额度用完后是否动钱包由租户「余额兜底开关」单独决定（默认关）。
         // 平台转向 §3.4.4：计费模块关闭时限额整段旁路（prepaidMode 也必须为 false）。
-        boolean prepaidMode = billingOpenAtStart && !zeroCostTier && billingResolver != null
+        boolean prepaidLayer = billingOpenAtStart && billingResolver != null
             && billingResolver.hasPrepaidLayer(config.getTenantId());
         // 自动化运行号在订阅时刻捕获（doFinally 可能换线程，不能到落账时再读 ThreadLocal）
         // 两层账本批 glm54 P1：优先用建 agent 时带入的实例字段——第二次及以后的模型调用
@@ -327,16 +328,33 @@ public class BillingModelDecorator implements Model {
          * 流水三列落 NULL 并在下面 WARN，绝不拿一个编出来的数充快照。
          */
         java.math.BigDecimal snap = null;
-        if (prepaidMode) {
-            try {
-                snap = creditService.platformFactor().multiply(creditMultiplier(config));
-            } catch (Exception e) {
-                log.warn("[AssistantBilling] 倍率快照取失败, 本笔流水快照列留空 tenant={} model={}",
-                    config.getTenantId(), config.getModelName(), e);
+        if (prepaidLayer) {
+            if (explicitCreditPrice) {
+                // 显式积分价即最终价：不再乘平台系数 / 手工倍率，流水快照记 1
+                snap = BigDecimal.ONE;
+            } else {
+                try {
+                    snap = creditService.platformFactor().multiply(creditMultiplier(config));
+                } catch (Exception e) {
+                    log.warn("[AssistantBilling] 倍率快照取失败, 本笔流水快照列留空 tenant={} model={}",
+                        config.getTenantId(), config.getModelName(), e);
+                }
             }
         }
         // lambda 里只能引 effectively-final——这里定成常量
         final java.math.BigDecimal multiplierSnapshot = snap;
+        // 本回合显式积分估算（-1=不走显式积分轨）
+        long explicitTurnCredits = -1L;
+        if (prepaidLayer && explicitCreditPrice) {
+            explicitTurnCredits = estimateExplicitTurnCredits(promptChars);
+        }
+        // 免费档(dspro 三审 P2): 无价行且按次单价 0(如 OPENCODE free 模型)——实扣恒 0 元,
+        // 0.01 静态门槛会把零余额租户挡在免费模型外且话术误导「额度不足」; 欠费地板价同理不惩罚
+        boolean zeroCostTier = explicitFreeTier
+            || (prepaidLayer && explicitCreditPrice
+                ? explicitTurnCredits <= 0 : estimate.signum() == 0);
+        // 显式积分价 + 预付订阅：即使估分为 0 也走积分轨（不能落到钱包扣人民币）
+        boolean prepaidMode = prepaidLayer && (!zeroCostTier || explicitCreditPrice);
         if (!billingOpenAtStart) {
             // Q21：计费关闭不再字面免限额——平台管理员可给关闭单位设每日调用次数兜底上限
             try {
@@ -358,12 +376,19 @@ public class BillingModelDecorator implements Model {
                 }
                 // 1 积分=1 分钱：回合门槛=估算元值×100 向上取整，只判门槛不预留；
                 // 业务批8 Q2 / Q22=1：乘「平台系数 × 手工系数」——与落账同一份快照，
-                // 两处口径必须一致（否则闸按 A 算、账按 B 扣）
-                long estCredits = Math.max(1, estimate.movePointRight(2)
-                    .multiply(multiplierSnapshot != null ? multiplierSnapshot : creditMultiplier(config))
-                    .setScale(0, RoundingMode.CEILING).longValue());
+                // 两处口径必须一致（否则闸按 A 算、账按 B 扣）。显式积分价直接按积分估算。
+                long estCredits;
+                if (explicitCreditPrice) {
+                    estCredits = Math.max(1L, explicitTurnCredits);
+                } else {
+                    estCredits = Math.max(1, estimate.movePointRight(2)
+                        .multiply(multiplierSnapshot != null ? multiplierSnapshot : creditMultiplier(config))
+                        .setScale(0, RoundingMode.CEILING).longValue());
+                }
+                // 只有积分价、没有人民币价的模型，预付不够时不能拿钱包兜底
+                boolean allowWalletFallback = !explicitCreditPrice || hasCnyPrice();
                 AiBillingResolver.Gate gate =
-                    billingResolver.gate(config.getTenantId(), estCredits);
+                    billingResolver.gate(config.getTenantId(), estCredits, allowWalletFallback);
                 if (gate.blocked()) {
                     log.warn("[AssistantBilling] 两层前置拦截: 租户 {} 估算 {} 积分 source={}",
                         config.getTenantId(), estCredits, gate.source());
@@ -515,9 +540,10 @@ public class BillingModelDecorator implements Model {
             + (estimated ? "|est" : "");
         String idempotencyKey = "ai-smartdock:assistant:" + config.getTenantId() + ":" + config.getConfigId()
             + ":" + instanceId + ":" + seq;
-        // 业务批8 Q2 / Q22=1：乘「平台系数 × 手工系数」（进门预检取好的快照，与前置闸同源）
-        final java.math.BigDecimal effectiveMultiplier = multiplierSnapshot != null
-            ? multiplierSnapshot : creditMultiplier(config);
+        // 显式积分价即最终价（倍率记 1）；旧人民币模型乘「平台系数 × 手工系数」
+        final java.math.BigDecimal effectiveMultiplier = AiCreditPricing.hasExplicitPricing(config)
+            ? BigDecimal.ONE
+            : (multiplierSnapshot != null ? multiplierSnapshot : creditMultiplier(config));
         // 两层账本批：请求号交给计费服务在生成 usageId 后统一派生「req-<usageId>」——
         // 预付层与钱包兜底两条流水同值，两层覆盖巡检才能把 usage 与流水对上
         // （计费运营闭环 Q4，2026-12-13；此前独立雪花号永远对不上 usageId）
@@ -542,7 +568,9 @@ public class BillingModelDecorator implements Model {
                     prepaidMode ? priceOf(snapshot) : null, automationRunId, billingOpenAtStart);
                 return null;
             });
-            if (billingOpenAtStart && !prepaidMode && !failed && estimateTurnCost(promptChars).signum() != 0) {
+            if (billingOpenAtStart && !prepaidMode && !failed
+                && !AiCreditPricing.isExplicitFree(config.getCreditPricingMode())
+                && estimateTurnCost(promptChars).signum() != 0) {
                 // AU-04: 地板价只针对「正常完成但没扣到钱」(真欠费/非本币)——上游故障
                 // (timeout/5xx/流中断, failed=true)同样无 ledger, 但不是租户欠钱,
                 // 抬门槛=一次模型商故障惩罚全租户 7 天(话术还会误导「额度不足」);
@@ -595,6 +623,9 @@ public class BillingModelDecorator implements Model {
      * 同口径, 消灭「预估 ¥0.0000 → 实扣 ¥0.0100」跳变观感。
      */
     private BigDecimal priceOf(AiTokenUsageSnapshot snapshot) {
+        if (AiCreditPricing.isExplicitFree(config.getCreditPricingMode())) {
+            return BigDecimal.ZERO;
+        }
         try {
             AiModelPrice price = priceService.findEffectivePrice(
                 config.getTenantId(), config.getProvider(), config.getModelName());
@@ -709,6 +740,23 @@ public class BillingModelDecorator implements Model {
             return estimateTokenCost(price, promptChars);
         } catch (Exception e) {
             return fixedUnitPrice();
+        }
+    }
+
+    /** 显式积分价的回合估算（与结算 usageCredits 同口径：promptTokens + EST_OUTPUT_FLOOR，无倍率） */
+    private long estimateExplicitTurnCredits(int promptChars) {
+        int promptTokens = Math.max(1, ceil(promptChars * CHARS_TO_TOKENS));
+        return AiCreditPricing.usageCredits(config, promptTokens, 0, EST_OUTPUT_FLOOR);
+    }
+
+    /** 模型是否有生效人民币价（显式积分价模型判断能否用钱包补缺口） */
+    private boolean hasCnyPrice() {
+        try {
+            AiModelPrice price = priceService.findEffectivePrice(
+                config.getTenantId(), config.getProvider(), config.getModelName());
+            return price != null && "CNY".equalsIgnoreCase(price.getCurrency());
+        } catch (Exception e) {
+            return false;
         }
     }
 

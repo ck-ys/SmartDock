@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.service.ConfigService;
 import org.dromara.common.tenant.helper.TenantHelper;
+import com.smartdock.aibilling.support.AiCreditPricing;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.domain.AiCreditLedger;
 import com.smartdock.domain.AiCreditPlan;
@@ -537,6 +538,8 @@ public class AiCreditServiceImpl implements IAiCreditService {
             .findFirst().orElse(configs.get(0));
         BigDecimal baselineCost = roundCostOf(baseline);
         BigDecimal platformFactor = platformFactor();
+        long baselinePerRound = perRoundFor(baseline, baselineCost, platformFactor,
+            resolveManualFactor(baseline.getCreditMultiplier()));
         List<Map<String, Object>> out = new ArrayList<>();
         for (AiConfig c : configs) {
             Map<String, Object> m = new HashMap<>();
@@ -545,22 +548,59 @@ public class AiCreditServiceImpl implements IAiCreditService {
             m.put("modelName", c.getModelName());
             m.put("isDefault", "1".equals(c.getIsDefault()));
             m.put("isBaseline", c.getConfigId() != null && c.getConfigId().equals(baseline.getConfigId()));
-            boolean free = c.getUnitPricePerCall() != null && c.getUnitPricePerCall().signum() == 0
-                && "FIXED_PER_CALL".equals(c.getBillingMode());
+            boolean free = AiCreditPricing.isFree(c.getCreditPricingMode(), c.getBillingMode(),
+                c.getUnitPricePerCall());
+            boolean explicitCredit = AiCreditPricing.hasExplicitPricing(c);
             m.put("free", free);
             BigDecimal cost = roundCostOf(c);
-            // 成本算不出来（价目表缺行）时不能显示 0——那是「免费」，会被读成「随便用」
-            m.put("costKnown", cost != null);
-            // 相对价（只给人看）：基准自己就是 1.00；算不出成本时 null，界面显示「—」而不是编个数
-            m.put("relativePrice", relativePriceOf(cost, baselineCost));
-            BigDecimal manual = resolveManualFactor(c.getCreditMultiplier());
+            // 成本算不出来（价目表缺行、且没填独立积分价）时不能显示 0——那是「免费」，会被读成「随便用」
+            m.put("costKnown", free || explicitCredit || cost != null);
+            // 显式积分价即最终价：不提供手工倍率；缺价目也无倍率可调；旧人民币换算行照旧
+            boolean manualAdjustable = !explicitCredit && cost != null;
+            BigDecimal manual = manualAdjustable ? resolveManualFactor(c.getCreditMultiplier()) : null;
+            // 相对价（只给人看）：积分价模型按积分/轮对比，旧模型按人民币成本对比；算不出时 null
+            Double relativePrice = relativePriceOf(cost, baselineCost);
+            if (explicitCredit && !free) {
+                relativePrice = relativePerRoundOf(
+                    perRoundFor(c, cost, platformFactor, manual), baselinePerRound);
+            }
+            m.put("relativePrice", relativePrice);
             m.put("manualFactor", manual);
-            // 扣分（真扣）：一轮成本 × 100 × 平台系数 × 手工系数；免费档 0
-            m.put("perRound", perRoundOf(cost, platformFactor, manual, free));
-            m.put("source", manual != null ? "manual" : "auto");
+            m.put("manualAdjustable", manualAdjustable);
+            // 扣分（真扣）：显式积分价按积分价（即最终价）；旧模型一轮人民币成本 × 100 × 平台系数 × 手工系数；免费档 0
+            long perRound = perRoundFor(c, cost, platformFactor, manual);
+            m.put("perRound", perRound);
+            m.put("pricingSource", free ? AiCreditPricing.SOURCE_FREE
+                : explicitCredit ? AiCreditPricing.SOURCE_CREDIT_PRICE
+                : cost != null ? AiCreditPricing.SOURCE_CNY_FALLBACK
+                : AiCreditPricing.SOURCE_MISSING);
+            m.put("source", manualAdjustable ? (manual != null ? "manual" : "auto") : "fixed");
             out.add(m);
         }
         return out;
+    }
+
+    /** 一轮扣分：显式积分价按积分价算，旧模型按人民币成本换算，免费档 0 */
+    private static long perRoundFor(AiConfig c, BigDecimal cost, BigDecimal platformFactor,
+                                    BigDecimal manualFactor) {
+        if (AiCreditPricing.isFree(c.getCreditPricingMode(), c.getBillingMode(), c.getUnitPricePerCall())) {
+            return 0L;
+        }
+        if (AiCreditPricing.hasExplicitPricing(c)) {
+            return AiCreditPricing.perRoundCredits(c.getCreditPricingMode(),
+                c.getCreditInputPerMillion(), c.getCreditCachedInputPerMillion(),
+                c.getCreditOutputPerMillion(), c.getCreditPerCall());
+        }
+        return perRoundOf(cost, platformFactor, manualFactor, false);
+    }
+
+    /** 积分价模型的相对价（只给人看）：该模型约积分/轮 ÷ 基准模型约积分/轮；不可比返回 null */
+    static Double relativePerRoundOf(long perRound, long baselinePerRound) {
+        if (perRound <= 0 || baselinePerRound <= 0) {
+            return null;
+        }
+        return BigDecimal.valueOf(perRound).divide(BigDecimal.valueOf(baselinePerRound), 2,
+            RoundingMode.HALF_UP).doubleValue();
     }
 
     /**
@@ -704,12 +744,20 @@ public class AiCreditServiceImpl implements IAiCreditService {
             if (origin == null || !tenantId.equals(origin.getTenantId())) {
                 throw new ServiceException("模型配置不存在或不属于本租户", 404);
             }
+            ensureManualMultiplierAllowed(origin);
             aiConfigMapper.update(null,
                 new LambdaUpdateWrapper<AiConfig>()
                     .eq(AiConfig::getConfigId, configId)
                     .set(AiConfig::getCreditMultiplier, value));
             return null;
         });
+    }
+
+    /** 显式积分价即最终价：有显式积分价的模型不允许再改手工倍率（接口兜底，页面已隐藏入口） */
+    static void ensureManualMultiplierAllowed(AiConfig origin) {
+        if (origin != null && AiCreditPricing.hasExplicitPricing(origin)) {
+            throw new ServiceException("该模型已填积分价，积分价就是最终扣分；要调价请直接修改积分价，不再乘手工系数", 400);
+        }
     }
 
     /** 行内回填消耗人昵称（一次批量查，空行跳过） */

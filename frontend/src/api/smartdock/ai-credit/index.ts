@@ -187,14 +187,18 @@ export interface ModelRateVO {
   free: boolean;
   /** 相对价：比基准模型贵多少倍；算不出成本时为 null（界面显示「—」） */
   relativePrice: number | null;
-  /** 约积分/轮（真扣 = 一轮成本 × 100 × 平台系数 × 手工系数）；免费/算不出时 0 */
+  /** 约积分/轮（真扣 = 显式积分价即最终价；旧模型 = 一轮成本 × 100 × 平台系数 × 手工系数）；免费/算不出时 0 */
   perRound: number;
-  /** 手工系数（null=自动）；1 与 null 等价 */
+  /** 手工系数（null=自动或不可调）；1 与 null 等价 */
   manualFactor: number | null;
-  /** auto / manual —— 改过的人带「恢复自动」 */
-  source: 'auto' | 'manual';
+  /** 能不能手工倍率编辑（false=显式积分价 / 显式免费 / 缺价行，页面只读） */
+  manualAdjustable?: boolean;
+  /** auto / manual —— 改过的人带「恢复自动」；fixed = 按积分价 / 免费 / 缺价，不可调倍率 */
+  source: 'auto' | 'manual' | 'fixed';
   /** 成本算不算得出来（false 时前端显示「—」而不是 0） */
   costKnown?: boolean;
+  /** 积分优先（2026-12-29）：这行约积分/轮的来源 —— CREDIT_PRICE / CNY_FALLBACK / FREE / MISSING */
+  pricingSource?: 'CREDIT_PRICE' | 'CNY_FALLBACK' | 'FREE' | 'MISSING' | string;
 }
 
 /** 倍率表整包（Q22=1：平台系数要跟着返回，否则表头解释不了扣分怎么来的） */

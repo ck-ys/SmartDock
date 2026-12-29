@@ -986,18 +986,32 @@
                       </template>
                     </template>
                   </el-table-column>
-                  <el-table-column label="单价" width="170">
-                    <template #default="{ row }">
-                      <span v-if="!row.__group">{{ optionPrice(row) }}</span>
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="用户侧" width="150">
+                  <el-table-column label="积分价" width="190">
                     <template #default="{ row }">
                       <template v-if="!row.__group">
-                        <el-tag v-if="userSelectable(row)" size="small" type="success" effect="plain">可选</el-tag>
-                        <el-tooltip v-else content="人民币价格未配置——用户选择器不显示此模型（计费闸只认 ¥ 价）" placement="top">
-                          <el-tag size="small" type="warning" effect="plain">⚠ 未定价不可选</el-tag>
+                        <div class="scope-credit-main">{{ creditPriceMain(row) }}</div>
+                        <div v-if="creditPriceSub(row)" class="scope-cell-sub">{{ creditPriceSub(row) }}</div>
+                      </template>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="人民币价（钱包用）" width="170">
+                    <template #default="{ row }">
+                      <template v-if="!row.__group">
+                        <div class="scope-credit-main">{{ cnyPriceMain(row) }}</div>
+                        <div v-if="cnyPriceSub(row)" class="scope-cell-sub">{{ cnyPriceSub(row) }}</div>
+                      </template>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="用户侧能不能选" width="190">
+                    <template #default="{ row }">
+                      <template v-if="!row.__group">
+                        <el-tag v-if="scopeSelectable(row)" size="small" type="success" effect="plain">可选</el-tag>
+                        <el-tooltip v-else :content="scopeBlockReason(row)" placement="top">
+                          <el-tag size="small" type="warning" effect="plain">{{ scopeBlockLabel(row) }}</el-tag>
                         </el-tooltip>
+                        <div class="scope-cell-sub">
+                          {{ scopeSelectable(row) ? scopeSelectableSub(row) : scopeBlockShort(row) }}
+                        </div>
                       </template>
                     </template>
                   </el-table-column>
@@ -2760,10 +2774,10 @@ const scopeGroupedRows = computed<ScopeRow[]>(() => {
   return out;
 });
 
-/** 组头行整行横跨 4 列（勾选/模型/单价/用户侧），其余列格子隐藏；数据行返回 undefined 走默认 [1,1] */
+/** 组头行整行横跨 5 列（勾选/模型/积分价/人民币价/用户侧），其余列格子隐藏；数据行返回 undefined 走默认 [1,1] */
 function scopeSpanMethod({ row, columnIndex }: { row: ScopeRow; columnIndex: number }): [number, number] | undefined {
   if (row.__group) {
-    return columnIndex === 0 ? [1, 4] : [0, 0];
+    return columnIndex === 0 ? [1, 5] : [0, 0];
   }
   return undefined;
 }
@@ -3021,12 +3035,74 @@ async function onAllowSwitch() {
 /** 勾选集（config_id 字串）；空=不限（全部可换）。保存节流：勾选变化即存 */
 const scopeChecked = ref(new Set<string>());
 const scopeSaving = ref(false);
-function userSelectable(o: AiConfigVO): boolean {
-  // 用户侧可选口径与后端 CNY 闸同源：人民币价 + 按量（FIXED_PER_CALL 也算有价）；
-  // step5 FE-6 回修：补 FIXED_PER_CALL 且按次单价 0 的真免费豁免支
-  //（enforceCnyGate/listAssistantSelectableWithPrice 都有此支，漏掉会把免费模型标"不可选"反向撒谎）
-  const fixedFree = o.billingMode === 'FIXED_PER_CALL' && Number(o.unitPricePerCall ?? 1) === 0;
-  return fixedFree || (o.currency === 'CNY' && (o.inputPricePerMillion != null || o.billingMode === 'FIXED_PER_CALL'));
+function isLegacyFixedFree(o: AiConfigVO): boolean {
+  return o.billingMode === 'FIXED_PER_CALL' && Number(o.unitPricePerCall ?? 1) === 0;
+}
+function scopeSelectable(o: AiConfigVO): boolean {
+  // 2026-12-29 积分优先：状态以服务端双轨判定（有订阅看积分价 / 免费 / 旧人民币价，钱包看人民币价）为准
+  if (o.selectable !== undefined && o.selectable !== null) return o.selectable;
+  return isLegacyFixedFree(o) || (o.currency === 'CNY' && (o.inputPricePerMillion != null || o.billingMode === 'FIXED_PER_CALL'));
+}
+function creditPriceMain(o: AiConfigVO): string {
+  if (o.creditPricingMode === 'FREE') return '免费';
+  if (o.creditPricingMode === 'PER_CALL' && o.creditPerCall != null) return `按次 ${trimPriceNum(o.creditPerCall)} 积分/次`;
+  if (o.creditPricingMode === 'TOKEN' && o.creditInputPerMillion != null && o.creditOutputPerMillion != null) return '按量';
+  if (isLegacyFixedFree(o)) return '免费';
+  if (o.currency === 'CNY') return '历史价换算';
+  return '未配置';
+}
+function creditPriceSub(o: AiConfigVO): string {
+  if (o.creditPricingMode === 'FREE') return '明确免费，不耗积分';
+  if (o.creditPricingMode === 'PER_CALL' && o.creditPerCall != null) return '每次调用扣';
+  if (o.creditPricingMode === 'TOKEN' && o.creditInputPerMillion != null && o.creditOutputPerMillion != null) {
+    const cached = o.creditCachedInputPerMillion != null ? ` / 缓存 ${trimPriceNum(o.creditCachedInputPerMillion)}` : '';
+    return `每百万输入 ${trimPriceNum(o.creditInputPerMillion)} / 输出 ${trimPriceNum(o.creditOutputPerMillion)}${cached} 积分`;
+  }
+  if (isLegacyFixedFree(o)) return '旧按次 0 元，不耗积分';
+  if (o.currency === 'CNY') return '沿用人民币价 × 100';
+  return '没填积分价，也没有人民币价';
+}
+function trimPriceNum(v: number | string | null | undefined): string {
+  if (v == null) return '';
+  const n = Number(v);
+  return Number.isFinite(n) ? String(n) : String(v);
+}
+function cnyPriceMain(o: AiConfigVO): string {
+  if (o.currency === 'CNY' && o.inputPricePerMillion != null) {
+    return `CNY ¥${trimPriceNum(o.inputPricePerMillion)} / ¥${trimPriceNum(o.outputPricePerMillion ?? 0)}`;
+  }
+  if (o.billingMode === 'FIXED_PER_CALL' && o.unitPricePerCall != null) return `¥${Number(o.unitPricePerCall).toFixed(4)}/次`;
+  if (o.currency && o.inputPricePerMillion != null) return `${o.currency} ${trimPriceNum(o.inputPricePerMillion)} / ${trimPriceNum(o.outputPricePerMillion ?? 0)}`;
+  return '无人民币价';
+}
+function cnyPriceSub(o: AiConfigVO): string {
+  if (o.currency === 'CNY' && o.inputPricePerMillion != null) return '每百万输入 / 输出';
+  if (o.billingMode === 'FIXED_PER_CALL' && o.unitPricePerCall != null) return '每次调用';
+  if (o.currency && o.inputPricePerMillion != null) return '非 CNY，钱包不可用';
+  return '';
+}
+function scopeBlockLabel(o: AiConfigVO): string {
+  if (o.blockReasonCode === 'CREDIT_PRICE_MISSING') return '缺积分价';
+  if (o.blockReasonCode === 'CNY_PRICE_MISSING') return '缺人民币价';
+  return '不可选';
+}
+function scopeBlockShort(o: AiConfigVO): string {
+  if (o.blockReasonCode === 'CREDIT_PRICE_MISSING') return '管理员还没填积分价';
+  if (o.blockReasonCode === 'CNY_PRICE_MISSING') return '管理员还没填人民币价';
+  return o.blockReasonText || '当前租户下不可用';
+}
+function scopeBlockReason(o: AiConfigVO): string {
+  return o.blockReasonText || '当前租户下这个模型不能选';
+}
+function scopeSelectableSub(o: AiConfigVO): string {
+  if (o.pricingSource === 'CREDIT_PRICE') return '按积分价扣';
+  if (o.pricingSource === 'CNY_PRICE') return '按人民币价扣';
+  if (o.pricingSource === 'CNY_FALLBACK') return '人民币价可换算';
+  if (o.pricingSource === 'FREE') return '免费';
+  if (o.creditPricingMode === 'FREE') return '免费';
+  if (o.creditPricingMode === 'TOKEN' || o.creditPricingMode === 'PER_CALL') return '按积分价扣';
+  if (isLegacyFixedFree(o)) return '免费';
+  return '人民币价可换算';
 }
 function toggleScope(configId: string, on: boolean) {
   const next = new Set(scopeChecked.value);
@@ -4869,6 +4945,18 @@ onMounted(() => {
     }
     .scope-table {
       width: 100%;
+
+      .scope-credit-main {
+        font-size: 13px;
+        color: var(--app-text);
+        line-height: 1.4;
+      }
+      .scope-cell-sub {
+        margin-top: 2px;
+        font-size: 12px;
+        color: var(--dcs-text-secondary);
+        line-height: 1.4;
+      }
 
       /* 业务批4 Q15-B：组头 banner（logo+厂名+数量）与悬停压制（组头=分组标题非交互行） */
       :deep(.grp-row) td.el-table__cell {
@@ -7676,6 +7764,15 @@ onMounted(() => {
   .dcs-as-admin .adm-desc :deep(.el-descriptions__body table > tbody > tr) {
     display: block;
     width: 100%;
+  }
+  /* 上面把描述列表里的所有 table 都拆成块级；模型开放表要保留表格布局并走自己的横向滚动 */
+  .dcs-as-admin .adm-desc :deep(.scope-table .el-table__body > tbody) {
+    display: table-row-group;
+    width: auto;
+  }
+  .dcs-as-admin .adm-desc :deep(.scope-table .el-table__body > tbody > tr) {
+    display: table-row;
+    width: auto;
   }
   .dcs-as-admin .adm-desc :deep(.el-descriptions__cell) {
     display: block;

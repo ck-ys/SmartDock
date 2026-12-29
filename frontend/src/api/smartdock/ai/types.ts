@@ -78,6 +78,24 @@ export interface AiConfigVO extends BaseEntity {
   serviceFeeRate?: number;
   /** 业务反馈批1015b Q13：积分消耗倍率（NULL/0 视同 1；订阅租户每回合扣分=基础分×此倍率） */
   creditMultiplier?: number;
+  /** 积分优先（2026-12-29 拍板方案 A）：积分定价方式 TOKEN=按量 / PER_CALL=按次 / FREE=免费；空=按人民币价换算 */
+  creditPricingMode?: 'TOKEN' | 'PER_CALL' | 'FREE' | '' | null;
+  /** 每百万输入 token 积分 */
+  creditInputPerMillion?: number | null;
+  /** 每百万缓存命中输入 token 积分（空=同输入价） */
+  creditCachedInputPerMillion?: number | null;
+  /** 每百万输出 token 积分 */
+  creditOutputPerMillion?: number | null;
+  /** 按次积分（每次调用扣多少积分） */
+  creditPerCall?: number | null;
+  /** 当前租户下这个模型能不能选（后端双轨判定） */
+  selectable?: boolean;
+  /** 不能选的原因代码：CREDIT_PRICE_MISSING / CNY_PRICE_MISSING */
+  blockReasonCode?: string | null;
+  /** 不能选的人话原因 */
+  blockReasonText?: string | null;
+  /** 双轨价格闸命中的定价来源：CREDIT_PRICE / CNY_FALLBACK / CNY_PRICE / FREE / MISSING */
+  pricingSource?: string | null;
   /** 模型倍率展示（2026-12-17 模型倍率板）：该厂商在本租户的厂商倍率（默认 1.00） */
   providerMultiplier?: number;
   /** 模型倍率展示：模型一轮成本 ÷ 平台标准轮成本（两位小数；免费 0.00；缺价 null） */
@@ -122,6 +140,16 @@ export interface AiConfigForm {
   serviceFeeRate?: number;
   /** 业务反馈批1015b Q13：积分消耗倍率（NULL/0 视同 1；订阅租户每回合扣分=基础分×此倍率） */
   creditMultiplier?: number;
+  /** 积分优先（2026-12-29 拍板方案 A）：积分定价方式 TOKEN / PER_CALL / FREE；空=按人民币价换算 */
+  creditPricingMode?: 'TOKEN' | 'PER_CALL' | 'FREE' | '';
+  /** 每百万输入 token 积分 */
+  creditInputPerMillion?: number | null;
+  /** 每百万缓存命中输入 token 积分（空=同输入价） */
+  creditCachedInputPerMillion?: number | null;
+  /** 每百万输出 token 积分 */
+  creditOutputPerMillion?: number | null;
+  /** 按次积分（每次调用扣多少积分） */
+  creditPerCall?: number | null;
   /** 思考模式强度(空=关闭/low/medium/high/max) */
   reasoningEffort?: string;
   remark?: string;

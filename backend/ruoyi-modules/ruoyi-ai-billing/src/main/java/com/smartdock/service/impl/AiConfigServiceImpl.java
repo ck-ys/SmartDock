@@ -32,8 +32,11 @@ import com.smartdock.mapper.AiModelHealthMapper;
 import com.smartdock.mapper.AiProviderAccessMapper;
 import com.smartdock.mapper.AiUsageMapper;
 import com.smartdock.aibilling.service.IAiModelRateService;
+import com.smartdock.aibilling.support.AiCreditPricing;
 import com.smartdock.aibilling.support.AiModelRateMath;
+import com.smartdock.aibilling.support.AiPricingGate;
 import com.smartdock.service.IAiConfigService;
+import com.smartdock.service.IAiCreditService;
 import com.smartdock.service.IAiModelPriceService;
 import com.smartdock.domain.AiModelPrice;
 import com.smartdock.service.support.AiChatClientFactory;
@@ -92,6 +95,8 @@ public class AiConfigServiceImpl implements IAiConfigService {
     private final PermissionService permissionService;
     /** 模型倍率展示（2026-12-17 模型倍率板）：标准轮成本 + 厂商倍率 + 最终倍率 */
     private final IAiModelRateService modelRateService;
+    /** 订阅态只读（2026-12-29 积分优先：有生效订阅的租户看积分价 / 免费 / 旧人民币价换算） */
+    private final IAiCreditService creditService;
 
     /**
      * 分页查询 AI 配置(忽略租户隔离, 列表自动 mask API Key)。
@@ -172,22 +177,9 @@ public class AiConfigServiceImpl implements IAiConfigService {
     @Override
     public List<AiConfigVo> listAssistantSelectableWithPrice(String tenantId, String useType) {
         List<AiConfigVo> rows = listUsableWithPrice(tenantId, useType);
+        // 可选判定已在 enrichWithPrice 里按租户双轨算好（selectable + 人话原因），这里只过滤
         return rows.stream()
-            .filter(vo -> {
-                boolean fixedFreeTier = BILLING_MODE_FIXED_PER_CALL.equalsIgnoreCase(
-                    vo.getBillingMode() == null ? "" : vo.getBillingMode())
-                    && vo.getUnitPricePerCall() != null && vo.getUnitPricePerCall().signum() == 0;
-                if (fixedFreeTier) {
-                    return true;
-                }
-                try {
-                    AiModelPrice price = TenantHelper.ignore(() -> modelPriceService.findEffectivePrice(
-                        vo.getTenantId(), vo.getProvider(), vo.getModelName()));
-                    return price != null && "CNY".equalsIgnoreCase(price.getCurrency());
-                } catch (Exception e) {
-                    return false;
-                }
-            })
+            .filter(vo -> Boolean.TRUE.equals(vo.getSelectable()))
             .collect(Collectors.toList());
     }
 
@@ -252,6 +244,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
             log.warn("[AiModelRate] 标准轮成本读取失败，按默认值 {} 兜底", standardRoundCost, e);
         }
         Map<String, Map<String, BigDecimal>> providerRatesByTenant = new LinkedHashMap<>();
+        Map<String, Boolean> creditTenantByTenant = new LinkedHashMap<>();
         for (AiConfigVo vo : rows) {
             if (vo == null) {
                 continue;
@@ -297,12 +290,40 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 log.warn("[AiModelRate] 模型倍率计算失败 configId={} tenant={} provider={}，按缺价显示",
                     vo.getConfigId(), vo.getTenantId(), vo.getProvider(), e);
                 vo.setProviderMultiplier(AiModelRateMath.DEFAULT_PROVIDER_MULTIPLIER);
-                vo.setFree(AiModelRateMath.isFreeTier(vo.getBillingMode(), vo.getUnitPricePerCall()));
+                vo.setFree(AiCreditPricing.isFree(vo.getCreditPricingMode(),
+                    vo.getBillingMode(), vo.getUnitPricePerCall()));
                 vo.setCostKnown(false);
                 vo.setModelMultiplier(null);
                 vo.setFinalMultiplier(null);
                 vo.setRateUnderflow(false);
             }
+            boolean creditTenant = creditTenantCached(creditTenantByTenant, vo.getTenantId());
+            AiPricingGate.Decision decision = AiPricingGate.evaluate(vo, creditTenant, price);
+            vo.setSelectable(decision.selectable());
+            vo.setBlockReasonCode(decision.blockReasonCode());
+            vo.setBlockReasonText(decision.blockReasonText());
+            vo.setPricingSource(decision.source());
+        }
+    }
+
+    /** 租户是否有生效订阅（积分模式）；按租户缓存，查询失败按钱包口径兜底并留痕 */
+    private boolean creditTenantCached(Map<String, Boolean> cache, String tenantId) {
+        if (tenantId == null) {
+            return false;
+        }
+        return cache.computeIfAbsent(tenantId, this::isCreditTenant);
+    }
+
+    /** 租户当前是否积分模式（active subscription present）；查询异常按钱包口径处理 */
+    private boolean isCreditTenant(String tenantId) {
+        if (creditService == null || StrUtil.isBlank(tenantId)) {
+            return false;
+        }
+        try {
+            return creditService.activeSubscription(tenantId).isPresent();
+        } catch (Exception e) {
+            log.warn("[AiPricingGate] 订阅状态查询失败，按钱包口径处理 tenant={}: {}", tenantId, e.getMessage());
+            return false;
         }
     }
 
@@ -312,7 +333,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
     public Long insertByBo(AiConfigBo bo) {
         // 新增未选格式时继承该厂商接入行的格式（钥匙抽屉一处设定，同厂新模型默认跟随）
         boolean apiFormatAbsent = StrUtil.isBlank(bo.getApiFormat());
-        normalize(bo, true);
+        normalize(bo, true, true);
         if (apiFormatAbsent) {
             AiProviderAccess access = TenantHelper.ignore(() -> accessMapper.selectOne(
                 new LambdaQueryWrapper<AiProviderAccess>()
@@ -333,6 +354,11 @@ public class AiConfigServiceImpl implements IAiConfigService {
             checkTenantProviderModelUnique(null, bo.getTenantId(), bo.getProvider(), bo.getModelName());
         });
         AiConfig entity = MapstructUtils.convert(bo, AiConfig.class);
+        // 显式积分价即最终价：不再保留旧手工系数，切回旧口径时从 ×1 起步（v3.0 Q4-1）
+        if (AiCreditPricing.hasExplicitPricing(bo.getCreditPricingMode(), bo.getCreditInputPerMillion(),
+            bo.getCreditOutputPerMillion(), bo.getCreditPerCall())) {
+            entity.setCreditMultiplier(BigDecimal.ONE);
+        }
         // 批3(Q4:A): enabled 语义=status 可用性,不再有「唯一启用」索引——配好即可用直接插入;
         // 默认星标与可用性解耦:新增行永不带星(is_default=NULL),换星走 activate 一步摘旧置新
         entity.setIsDefault(null);
@@ -351,7 +377,10 @@ public class AiConfigServiceImpl implements IAiConfigService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Boolean updateByBo(AiConfigBo bo) {
-        normalize(bo, false);
+        boolean creditFieldsProvided = bo.getCreditPricingMode() != null
+            || bo.getCreditInputPerMillion() != null || bo.getCreditCachedInputPerMillion() != null
+            || bo.getCreditOutputPerMillion() != null || bo.getCreditPerCall() != null;
+        normalize(bo, false, creditFieldsProvided);
         return TenantHelper.ignore(() -> {
             AiConfig origin = aiConfigMapper.selectById(bo.getConfigId());
             if (origin == null) {
@@ -388,6 +417,23 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 aiConfigMapper.update(null, new LambdaUpdateWrapper<AiConfig>()
                     .set(AiConfig::getMaxTokens, null)
                     .eq(AiConfig::getConfigId, bo.getConfigId()));
+            }
+            // 积分定价五列显式回写：updateById 忽略 null，切回「未填」或改模式时
+            // 必须把不用的列清空（否则旧模式下残留的数字会一直留在库里）
+            if (updated && creditFieldsProvided) {
+                LambdaUpdateWrapper<AiConfig> creditWrite = new LambdaUpdateWrapper<AiConfig>()
+                    .set(AiConfig::getCreditPricingMode, bo.getCreditPricingMode())
+                    .set(AiConfig::getCreditInputPerMillion, bo.getCreditInputPerMillion())
+                    .set(AiConfig::getCreditCachedInputPerMillion, bo.getCreditCachedInputPerMillion())
+                    .set(AiConfig::getCreditOutputPerMillion, bo.getCreditOutputPerMillion())
+                    .set(AiConfig::getCreditPerCall, bo.getCreditPerCall())
+                    .eq(AiConfig::getConfigId, bo.getConfigId());
+                // 显式积分价即最终价：旧手工系数归 1，避免切回旧口径时复活（v3.0 Q4-1）
+                if (AiCreditPricing.hasExplicitPricing(bo.getCreditPricingMode(), bo.getCreditInputPerMillion(),
+                    bo.getCreditOutputPerMillion(), bo.getCreditPerCall())) {
+                    creditWrite.set(AiConfig::getCreditMultiplier, BigDecimal.ONE);
+                }
+                aiConfigMapper.update(null, creditWrite);
             }
             return updated;
         });
@@ -815,7 +861,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 ? "租户 " + tenantId + " 未启用的 AI 模型配置"
                 : "租户 " + tenantId + " 未启用该用途(" + useType + ")的 AI 模型配置");
         }
-        enforceCnyGate(config);
+        enforcePricingGate(config);
         hydrate(config);
         return config;
     }
@@ -905,7 +951,7 @@ public class AiConfigServiceImpl implements IAiConfigService {
             return null;
         }
         try {
-            enforceCnyGate(config);
+            enforcePricingGate(config);
         } catch (ServiceException e) {
             return null;
         }
@@ -953,36 +999,36 @@ public class AiConfigServiceImpl implements IAiConfigService {
                 + com.smartdock.enums.AiApiFormat.of(config.getApiFormat()).getLabel()
                 + "」格式，仅支持连通测试；对话请改用 Chat Completions 兼容端点");
         }
-        enforceCnyGate(config);
+        enforcePricingGate(config);
         hydrate(config);
         return config;
     }
 
     /**
-     * CNY 闸（拍板 A 全系统统一）：钱包仅支持人民币计费，非 CNY 价格行拒；
-     * 唯一豁免=FIXED_PER_CALL 且按次单价显式为 0（真免费由单价 0 表达）。
+     * 价格闸（2026-12-29 拍板方案 A 双轨）：有生效订阅的租户看积分价 / 免费 / 旧人民币价可换算；
+     * 纯钱包租户仍看人民币价。免费（显式 FREE 或按次单价 0）不查价格表。
      */
-    private void enforceCnyGate(AiConfig config) {
-        // FIXED_PER_CALL 且单价 0 = 真免费豁免（与 AiBillingCalculator.fixed 同源语义）
-        boolean fixedFreeTier = BILLING_MODE_FIXED_PER_CALL.equalsIgnoreCase(
-            config.getBillingMode() == null ? "" : config.getBillingMode())
-            && config.getUnitPricePerCall() != null && config.getUnitPricePerCall().signum() == 0;
-        if (!fixedFreeTier) {
-            AiModelPrice price;
-            try {
-                price = TenantHelper.ignore(() -> modelPriceService.findEffectivePrice(
-                    config.getTenantId(), config.getProvider(), config.getModelName()));
-            } catch (Exception e) {
-                // 批8-3 回修（m3 P1-3）：价格目录 PG 闪断时降级为人话拒绝（与 enrichWithPrice 的
-                // 容忍口径不同——这是 AGUI 每请求必经的闸，裸 DataAccessException 会变 500）
-                log.warn("[CnyGate] 价格查询失败, 降级拒绝 tenant={} model={}: {}",
-                    config.getTenantId(), config.getModelName(), e.getMessage());
-                throw new ServiceException("模型 " + config.getModelName() + " 价格暂时查不到，请稍后重试");
-            }
-            if (price == null || !"CNY".equalsIgnoreCase(price.getCurrency())) {
-                throw new ServiceException("模型 " + config.getModelName()
-                    + " 未配置人民币价格，暂不能使用（钱包仅支持人民币计费），请管理员在「AI 配置」里切换模型");
-            }
+    private void enforcePricingGate(AiConfig config) {
+        boolean creditTenant = isCreditTenant(config.getTenantId());
+        // 先无价目判一次：免费与「积分租户+独立积分价」无需查价格表
+        AiPricingGate.Decision quick = AiPricingGate.evaluate(config, creditTenant, null);
+        if (quick.selectable()) {
+            return;
+        }
+        AiModelPrice price;
+        try {
+            price = TenantHelper.ignore(() -> modelPriceService.findEffectivePrice(
+                config.getTenantId(), config.getProvider(), config.getModelName()));
+        } catch (Exception e) {
+            // 批8-3 回修（m3 P1-3）：价格目录 PG 闪断时降级为人话拒绝（与 enrichWithPrice 的
+            // 容忍口径不同——这是 AGUI 每请求必经的闸，裸 DataAccessException 会变 500）
+            log.warn("[AiPricingGate] 价格查询失败, 降级拒绝 tenant={} model={}: {}",
+                config.getTenantId(), config.getModelName(), e.getMessage());
+            throw new ServiceException("模型 " + config.getModelName() + " 价格暂时查不到，请稍后重试");
+        }
+        AiPricingGate.Decision decision = AiPricingGate.evaluate(config, creditTenant, price);
+        if (!decision.selectable()) {
+            throw new ServiceException("模型 " + config.getModelName() + " " + decision.blockReasonText());
         }
     }
 
@@ -1171,8 +1217,8 @@ public class AiConfigServiceImpl implements IAiConfigService {
         return w;
     }
 
-    /** 规范化配置 BO 并校验合法性(厂商/temperature/超时/上下文窗口/计费模式/API Key) */
-    private void normalize(AiConfigBo bo, boolean add) {
+    /** 规范化配置 BO 并校验合法性(厂商/temperature/超时/上下文窗口/计费模式/积分定价/API Key) */
+    private void normalize(AiConfigBo bo, boolean add, boolean creditFieldsProvided) {
         if (!AiProvider.supported(bo.getProvider())) {
             throw new ServiceException("暂不支持该模型厂商");
         }
@@ -1231,8 +1277,49 @@ public class AiConfigServiceImpl implements IAiConfigService {
         if (bo.getServiceFeeRate().compareTo(BigDecimal.ZERO) < 0 || bo.getServiceFeeRate().compareTo(new BigDecimal("1000")) > 0) {
             throw new ServiceException("服务技术费率必须在 0 到 1000 之间");
         }
+        if (add || creditFieldsProvided) {
+            normalizeCreditPricing(bo);
+        }
         // 批B: API Key 是否必填改由 upsertAccessFromConfigBo 判定——该厂商已有接入行则加模型免填,
         // 首次配置必须填(引导语指向「同厂加模型不用再填」)
+    }
+
+    /** 积分定价校验：模式三选一或未填；非负；按量必须有输入/输出，按次必须有每次积分，免费不带数值 */
+    private void normalizeCreditPricing(AiConfigBo bo) {
+        String mode = AiCreditPricing.normalizeMode(bo.getCreditPricingMode());
+        if (mode != null && !AiCreditPricing.isKnownMode(mode)) {
+            throw new ServiceException("积分定价方式无效：只能选「按量」「按次」「免费」或留空（按人民币价换算）");
+        }
+        requireNonNegative(bo.getCreditInputPerMillion(), "输入积分价");
+        requireNonNegative(bo.getCreditCachedInputPerMillion(), "缓存输入积分价");
+        requireNonNegative(bo.getCreditOutputPerMillion(), "输出积分价");
+        requireNonNegative(bo.getCreditPerCall(), "按次积分价");
+        if (AiCreditPricing.MODE_TOKEN.equals(mode)) {
+            if (bo.getCreditInputPerMillion() == null || bo.getCreditOutputPerMillion() == null) {
+                throw new ServiceException("按量积分价必须填写「输入」和「输出」两个积分（每百万 token）");
+            }
+            bo.setCreditPerCall(null);
+        } else if (AiCreditPricing.MODE_PER_CALL.equals(mode)) {
+            if (bo.getCreditPerCall() == null) {
+                throw new ServiceException("按次积分价必须填写「每次扣多少积分」");
+            }
+            bo.setCreditInputPerMillion(null);
+            bo.setCreditCachedInputPerMillion(null);
+            bo.setCreditOutputPerMillion(null);
+        } else {
+            // FREE 或未填：不带数值，避免切换模式后旧数字残留
+            bo.setCreditInputPerMillion(null);
+            bo.setCreditCachedInputPerMillion(null);
+            bo.setCreditOutputPerMillion(null);
+            bo.setCreditPerCall(null);
+        }
+        bo.setCreditPricingMode(mode);
+    }
+
+    private static void requireNonNegative(BigDecimal value, String label) {
+        if (value != null && value.signum() < 0) {
+            throw new ServiceException(label + "不能为负数");
+        }
     }
 
     /** 规范化临时探测 BO 字段并校验温度/超时合法性 */
