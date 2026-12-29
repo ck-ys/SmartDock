@@ -303,6 +303,30 @@ class ExpertAssemblyPolicyTest {
     }
 
     @Test
+    void 装配键_kbEnforced为true才换键_false与旧键逐位一致() {
+        ExpertSnapshot base = snap("contract", null, "deep", "readonly", List.of("read_file"), "人设", "0");
+        String oldKey = ExpertAssemblyPolicy.assemblyKey(base);
+        ExpertSnapshot falseEnforced = withKbEnforced(base, null, false);
+        assertThat(ExpertAssemblyPolicy.assemblyKey(falseEnforced)).isEqualTo(oldKey);
+        ExpertSnapshot trueEnforced = withKbEnforced(base, null, true);
+        String newKey = ExpertAssemblyPolicy.assemblyKey(trueEnforced);
+        assertThat(newKey).isNotEqualTo(oldKey).hasSize(64);
+        ExpertSnapshot trueWithKb = withKbEnforced(base, kb(123L, List.of("kb-1"), 5, 0.3, "BLOCK"), true);
+        String falseWithKbKey = ExpertAssemblyPolicy.assemblyKey(
+            withKbEnforced(base, kb(123L, List.of("kb-1"), 5, 0.3, "BLOCK"), false));
+        assertThat(ExpertAssemblyPolicy.assemblyKey(trueWithKb)).isNotEqualTo(falseWithKbKey);
+        assertThat(ExpertAssemblyPolicy.assemblyKey(withKbEnforced(base, null, true))).isEqualTo(newKey);
+    }
+
+    private static ExpertSnapshot withKbEnforced(ExpertSnapshot base,
+                                                 com.smartdock.assistant.domain.model.KbBinding kb,
+                                                 boolean kbEnforced) {
+        return new ExpertSnapshot(base.slug(), base.name(), base.color(), base.description(), base.category(),
+            base.tags(), base.quickPrompts(), base.modelConfigId(), base.thinkTier(), base.toolsMode(),
+            base.allowedTools(), base.systemPrompt(), base.injectConventions(), base.icon(), kb, kbEnforced);
+    }
+
+    @Test
     void retainImplicit_只保留已注册的隐式工具_custom与readonly都不丢knowledge_search() {
         Set<String> registered = new java.util.LinkedHashSet<>(List.of("view_skill", "read_file", "knowledge_search", "write_file"));
         Set<String> customAllowed = ExpertAssemblyPolicy.allowedToolNames(registered, "custom",

@@ -208,6 +208,26 @@
           <p>让这位专家在回答前查指定的知识库</p>
         </div>
 
+        <div
+          v-if="cautiousExpert && cautiousKbEnforced"
+          class="ef-kb-cautious"
+          data-cautious-kb
+          :data-cautious-kb-ok="cautiousKbOk ? 'true' : 'false'"
+        >
+          <b>审慎专家知识库要求</b>
+          <p>
+            需绑定知识库并选择「不回答并提示稍后重试」
+            <span class="ef-kb-cautious-state">{{ cautiousKbOk ? '已满足' : '尚未满足' }}</span>
+          </p>
+        </div>
+        <p
+          v-else-if="cautiousExpert && !cautiousKbEnforced"
+          class="ef-kb-cautious ef-kb-cautious-legacy"
+          data-cautious-legacy
+        >
+          存量审慎专家暂不强制执行：升级并绑定知识库后强制生效。
+        </p>
+
         <p v-if="readonly" class="ef-kb-readonly" data-kb-readonly>{{ kbReadonlySummary }}</p>
 
         <template v-else>
@@ -450,6 +470,21 @@ const categories = computed(() => (Array.isArray(props.categories) ? props.categ
 const showPendingNotice = computed(() => {
   const s = props.detail?.publishStatus;
   return s === 'shared' || s === 'disabled';
+});
+
+/** 审慎专家知识库状态提示（W6 F1；板 Q5-1）：只对审慎专家显示，非审慎不显示这些额外文案 */
+const cautiousExpert = computed(() => props.detail?.cautious === true);
+const cautiousKbEnforced = computed(() => props.detail?.kbEnforced === true);
+const cautiousKbOk = computed(() => {
+  const kb = form.kb;
+  const kbIds = Array.isArray(kb.kbIds) ? kb.kbIds.filter((x) => String(x ?? '').trim() !== '') : [];
+  const conn = kbConnection.value;
+  const connectionId = String(kb.connectionId ?? '').trim();
+  const allowed = Array.isArray(conn?.allowedKbIds) ? conn!.allowedKbIds! : [];
+  const idsAllowed = conn !== null && allowed.length > 0 && kbIds.every((id) => allowed.includes(String(id)));
+  return kb.enabled === true && kbIds.length > 0 && kb.failurePolicy === 'BLOCK'
+    && connectionId !== '' && conn !== null && conn.id === connectionId
+    && conn.enabled === true && idsAllowed;
 });
 
 const statusText = computed(() => (props.detail ? expertBadgeText(props.detail.publishStatus) : ''));
@@ -1170,6 +1205,41 @@ async function onSave(submitAfter: boolean) {
     color: var(--app-text);
     font-weight: 600;
   }
+}
+.ef-kb-cautious {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--el-color-warning);
+  border-radius: var(--dcs-radius-md);
+  background: var(--el-color-warning-light-9);
+  color: var(--app-text);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+
+  b {
+    font-weight: 600;
+  }
+
+  p {
+    margin: 0;
+  }
+}
+.ef-kb-cautious[data-cautious-kb-ok='true'] {
+  border-color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+}
+.ef-kb-cautious-state {
+  margin-left: 4px;
+  font-weight: 600;
+}
+.ef-kb-cautious-legacy {
+  border-style: dashed;
+  background: var(--app-ground);
+  color: var(--app-muted);
 }
 .ef-kb-readonly,
 .ef-kb-state {

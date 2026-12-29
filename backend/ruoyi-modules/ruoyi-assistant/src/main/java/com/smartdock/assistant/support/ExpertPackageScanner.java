@@ -19,7 +19,8 @@ import java.util.regex.Pattern;
 public final class ExpertPackageScanner {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Set<String> CAUTIOUS_PACKAGES = Set.of("health-medical", "social-casework");
+    private static final Set<String> CAUTIOUS_PACKAGES = Set.of(
+        "health-medical", "social-casework", "finance-accounting");
     private static final Set<String> PRIVATE_MARKERS = Set.of(
         ".codebuddy-plugin", ".workbuddy", "codebuddy.json", "buddy-plugin.json",
         "workbuddy.json", "plugin.yaml", "manifest.yaml");
@@ -395,6 +396,11 @@ public final class ExpertPackageScanner {
     }
 
     private static boolean cautiousOf(String packageId) {
+        return isCautiousPackage(packageId);
+    }
+
+    /** 审慎包判定（按包标识常量；catalog 不可用时专家 VO / 导入路径的兜底口径）。 */
+    public static boolean isCautiousPackage(String packageId) {
         return packageId != null && CAUTIOUS_PACKAGES.contains(packageId);
     }
 

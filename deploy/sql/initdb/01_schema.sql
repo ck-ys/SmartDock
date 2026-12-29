@@ -5650,7 +5650,9 @@ CREATE TABLE public.assistant_subagent_def (
     published_at timestamp without time zone,
     kb_binding jsonb,
     package_id character varying(64),
-    package_version character varying(32)
+    package_version character varying(32),
+    kb_enforced character(1) DEFAULT '0'::bpchar NOT NULL,
+    CONSTRAINT ck_asst_subagent_def_kb_enforced CHECK (kb_enforced IN ('0', '1'))
 );
 
 ALTER TABLE ONLY public.assistant_subagent_def
@@ -6053,7 +6055,7 @@ CREATE INDEX idx_kb_document_external
 CREATE INDEX idx_kb_document_content_hash
     ON public.kb_document USING btree (tenant_id, connection_id, kb_id, content_hash);
 
--- 3. 检索调用账本（append-only；只存 query 哈希，不存问题全文/片段/凭据）
+-- 3. 检索调用账本（append-only；存截断后的问题文本与 query 哈希，不存回答/片段/凭据；保留 90 天）
 -- Name: kb_call_log; Type: TABLE; Schema: public; Owner: -
 --
 CREATE TABLE public.kb_call_log (
@@ -6063,6 +6065,7 @@ CREATE TABLE public.kb_call_log (
     expert_id bigint,
     user_id bigint,
     query_hash character varying(64) NOT NULL,
+    query_text character varying(200),
     hit_count integer DEFAULT 0 NOT NULL,
     duration_ms integer DEFAULT 0 NOT NULL,
     status character varying(32) NOT NULL,
@@ -6076,6 +6079,9 @@ CREATE INDEX idx_kb_call_log_tenant_time
     ON public.kb_call_log USING btree (tenant_id, create_time);
 CREATE INDEX idx_kb_call_log_conn_time
     ON public.kb_call_log USING btree (connection_id, create_time);
+-- 保留期清理（90 天；无租户谓词）：清理任务按 create_time 删旧行
+CREATE INDEX idx_kb_call_log_time
+    ON public.kb_call_log USING btree (create_time);
 
 -- 5. 中文注释（重复执行幂等）
 COMMENT ON TABLE public.kb_connection IS '外接知识库连接（租户级）：MVP 一租户一条 WeKnora（uk_kb_connection_tenant_provider）；凭据密文单独密钥加密，接口只回掩码';
@@ -6117,13 +6123,14 @@ COMMENT ON COLUMN public.kb_document.create_time IS '创建时间';
 COMMENT ON COLUMN public.kb_document.update_by IS '更新人用户 id';
 COMMENT ON COLUMN public.kb_document.update_time IS '更新时间';
 
-COMMENT ON TABLE public.kb_call_log IS '外接知识库检索调用账本（append-only）：只存 query 哈希，不存问题全文/片段/凭据';
+COMMENT ON TABLE public.kb_call_log IS '外接知识库检索调用账本（append-only）：存截断后的 query_text 与 query_hash，不存回答/片段/凭据；保留 90 天';
 COMMENT ON COLUMN public.kb_call_log.id IS '日志 id（雪花主键，应用生成）';
 COMMENT ON COLUMN public.kb_call_log.tenant_id IS '租户 id（多租户隔离）';
 COMMENT ON COLUMN public.kb_call_log.connection_id IS '连接 id（kb_connection.id）';
 COMMENT ON COLUMN public.kb_call_log.expert_id IS '专家 id（assistant_subagent_def.id；可空）';
 COMMENT ON COLUMN public.kb_call_log.user_id IS '调用用户 id';
-COMMENT ON COLUMN public.kb_call_log.query_hash IS '检索 query 的哈希（只存哈希，不存原文）';
+COMMENT ON COLUMN public.kb_call_log.query_hash IS '检索 query 的 SHA-256 哈希（与 query_text 并存；旧行 query_text 为 NULL 时仅哈希可查）';
+COMMENT ON COLUMN public.kb_call_log.query_text IS '检索问题文本（截断 200 字、去换行/控制字符后写入；可空，旧行 NULL；不存回答/片段/凭据；保留 90 天）';
 COMMENT ON COLUMN public.kb_call_log.hit_count IS '命中片段数';
 COMMENT ON COLUMN public.kb_call_log.duration_ms IS '调用耗时毫秒';
 COMMENT ON COLUMN public.kb_call_log.status IS '调用结果：OK|EMPTY|DEGRADED|BLOCKED|ERROR';
@@ -6131,6 +6138,7 @@ COMMENT ON COLUMN public.kb_call_log.error_type IS '错误类型（如 UNAUTHORI
 COMMENT ON COLUMN public.kb_call_log.create_time IS '调用时间（只追加，不更新）';
 
 COMMENT ON COLUMN public.assistant_subagent_def.kb_binding IS '专家知识来源绑定（jsonb；NULL=无知识来源；形状 {connectionId,kbIds,topK,scoreThreshold,failurePolicy,enabled}；不含地址/密钥）';
+COMMENT ON COLUMN public.assistant_subagent_def.kb_enforced IS '审慎专家知识库强制标记：1=审慎专家必须绑定知识库且知识库不可用时拒绝回答（failurePolicy=BLOCK），0=不强制（存量默认 0）';
 
 --
 -- 专家包导入（2026-12-23，与 migration/20261223_expert_package.sql 同步）
@@ -6148,6 +6156,7 @@ CREATE TABLE public.assistant_expert_package (
     source_kind character varying(16) NOT NULL,
     source_url character varying(500),
     source_ref character varying(500),
+    certification character varying(16) DEFAULT 'self'::character varying NOT NULL,
     current_version character varying(32) NOT NULL,
     content_hash character varying(64) NOT NULL,
     manifest_json jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -6156,7 +6165,8 @@ CREATE TABLE public.assistant_expert_package (
     update_by bigint,
     update_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT assistant_expert_package_pk PRIMARY KEY (id),
-    CONSTRAINT ck_asst_expert_package_source_kind CHECK (source_kind IN ('builtin', 'zip'))
+    CONSTRAINT ck_asst_expert_package_source_kind CHECK (source_kind IN ('builtin', 'zip')),
+    CONSTRAINT ck_asst_expert_package_certification CHECK (certification IN ('official', 'verified', 'self'))
 );
 
 CREATE UNIQUE INDEX uk_asst_expert_package_tenant
@@ -6204,7 +6214,7 @@ CREATE INDEX idx_asst_expert_package_import_tenant_time
     ON public.assistant_expert_package_import USING btree (tenant_id, created_at);
 
 -- 4. 中文注释（重复执行幂等）
-COMMENT ON TABLE public.assistant_expert_package IS '专家包（租户级已装包）：唯一键 (tenant_id, package_id)；重复安装/更新修改本行并切换 current_version，不新增行';
+COMMENT ON TABLE public.assistant_expert_package IS '专家包（租户级已装包）：唯一键 (tenant_id, package_id)；重复安装/更新修改本行并切换 current_version，不新增行；certification 记来源分级';
 COMMENT ON COLUMN public.assistant_expert_package.id IS '包记录 id（雪花主键，应用生成）';
 COMMENT ON COLUMN public.assistant_expert_package.tenant_id IS '租户 id（多租户隔离）';
 COMMENT ON COLUMN public.assistant_expert_package.package_id IS '包标识（plugin.json 的 name；租户内唯一）';
@@ -6213,6 +6223,7 @@ COMMENT ON COLUMN public.assistant_expert_package.description IS '包说明（�
 COMMENT ON COLUMN public.assistant_expert_package.source_kind IS '来源：builtin=内置推荐包，zip=管理员上传 ZIP';
 COMMENT ON COLUMN public.assistant_expert_package.source_url IS '来源地址（可空；内置包填上游仓库地址，不强制联网）';
 COMMENT ON COLUMN public.assistant_expert_package.source_ref IS '来源引用（可空；如 repo@commit 或上传文件名，可追溯用）';
+COMMENT ON COLUMN public.assistant_expert_package.certification IS '来源分级：official=官方精选，verified=社区验证，self=自导入；旧内置包回填 official，ZIP 自导入保持 self';
 COMMENT ON COLUMN public.assistant_expert_package.current_version IS '当前生效版本（对应版本快照的 version）';
 COMMENT ON COLUMN public.assistant_expert_package.content_hash IS '当前生效版本的内容指纹（SHA-256；判定是否同一版）';
 COMMENT ON COLUMN public.assistant_expert_package.manifest_json IS '当前生效版本的清单（jsonb；只含白名单字段，未知字段不落库）';

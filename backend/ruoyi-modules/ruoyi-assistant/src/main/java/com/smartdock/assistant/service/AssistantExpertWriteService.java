@@ -258,6 +258,11 @@ public class AssistantExpertWriteService {
         def.setColor(color == null ? fallbackColor : color);
         def.setIcon(icon);
         def.setKbBinding(kbBinding);
+        if ("pending".equalsIgnoreCase(nextStatus) && !"pending".equalsIgnoreCase(previousStatus)) {
+            // 已发布/停用专家保存后转待审核等于重新提交：先过审慎知识库门卫（深度审查 P1-1）
+            def.setKbEnforced(existing.getKbEnforced());
+            enforceCautiousOnPublish(tenantId, def);
+        }
         def.setModelConfigId(bo.modelConfigId());
         def.setThinkTier(thinkTier);
         def.setDescription(description);
@@ -325,6 +330,7 @@ public class AssistantExpertWriteService {
         }
         AssistantSubagentDef existing = requireOwnedExpert(tenantId, userId, canEdit, id);
         String next = ExpertStateMachine.onSubmit(existing.getPublishStatus());
+        enforceCautiousOnPublish(tenantId, existing);
         int expectedLock = lockOf(existing);
         appendReview(tenantId, id, "submit", null, userId, null);
         int rows = defMapper.submitExpert(transitionDef(existing, next, expectedLock, userId), expectedLock);
@@ -408,6 +414,7 @@ public class AssistantExpertWriteService {
         String sha = null;
         boolean approve = "approve".equals(decision);
         if (approve) {
+            enforceCautiousOnPublish(tenantId, existing);
             // 冻结快照：固定字段集规范 JSON + sha256（复用上一席 ExpertSnapshotCodec，不另写一套）
             String snapshotJson = ExpertSnapshotCodec.buildSnapshotJson(existing);
             sha = ExpertSnapshotCodec.sha256(ExpertSnapshotCodec.canonicalize(snapshotJson));
@@ -547,6 +554,20 @@ public class AssistantExpertWriteService {
 
     private static int lockOf(AssistantSubagentDef row) {
         return row.getLockVersion() == null ? 0 : row.getLockVersion();
+    }
+
+    /**
+     * 审慎专家边界门卫（提交审核 / 审核通过共用）：仅 kb_enforced=1 的行生效；
+     * 必须已绑定有效知识来源、failurePolicy=BLOCK、连接可查启用且 kbIds 在允许范围，否则 400。
+     * 存量 / 非审慎专家（kb_enforced=0 或空）不拦。
+     */
+    private void enforceCautiousOnPublish(String tenantId, AssistantSubagentDef row) {
+        if (!"1".equals(row.getKbEnforced())) {
+            return;
+        }
+        KbBinding binding = AssistantExpertService.parseKbBindingOrNull(row.getKbBinding());
+        AssistantExpertService.requireCautiousBinding(tenantId, row.getId(), binding,
+            kbConnectionService);
     }
 
     /** 状态跳转用的最小定义行（只带 SQL 需要更新的列；快照字段由调用方按需覆盖）。 */

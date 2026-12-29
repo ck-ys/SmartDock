@@ -1,0 +1,68 @@
+{
+  "checkedAt": "2026-12-28",
+  "passed": 10,
+  "total": 10,
+  "method": "本地模拟连接自动验收（固定 10 题要点命中）；真实 WeKnora 内容待部署环境复测",
+  "cases": [
+    {
+      "id": "Q01",
+      "question": "如何配置 WeKnora 知识库连接并保存 API Key？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    },
+    {
+      "id": "Q02",
+      "question": "上传文档后一直显示解析中怎么办？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    },
+    {
+      "id": "Q03",
+      "question": "检索返回未授权（401）如何排查？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    },
+    {
+      "id": "Q04",
+      "question": "如何调整专家绑定的检索取回条数与相关度门槛？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    },
+    {
+      "id": "Q05",
+      "question": "普通成员可以看到知识库连接里的 API Key 吗？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    },
+    {
+      "id": "Q06",
+      "question": "回答里的引用来源如何追溯到文档片段？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    },
+    {
+      "id": "Q07",
+      "question": "专家只能检索管理员允许的知识库吗？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    },
+    {
+      "id": "Q08",
+      "question": "知识库不可用时 BLOCK 和 DEGRADE 两种策略有什么区别？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    },
+    {
+      "id": "Q09",
+      "question": "检索日志保留多久，记录哪些内容？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    },
+    {
+      "id": "Q10",
+      "question": "知识库支持上传哪些文档格式？",
+      "passed": true,
+      "note": "本地模拟连接命中 expectKeywords 与 expectSource"
+    }
+  ]
+}

@@ -1,0 +1,187 @@
+{
+  "packageId": "software-engineering",
+  "version": "1.0.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "帮我审查这次代码变更：五维审查框架包含哪些维度，每个审阅发现怎么分级？",
+        "points": [
+          "five dimensions",
+          "从正确性、可读性、架构、安全与性能五维审查代码变更",
+          "Every review evaluates code across these dimensions"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "上线前要做安全审查与加固：安全审计应覆盖哪些面，加固前先做什么？",
+        "points": [
+          "Input Handling",
+          "OWASP Top 10",
+          "Threat Model First",
+          "STRIDE"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "线上报了一个 bug：怎么先写复现测试，并判断该写哪一层测试？",
+        "points": [
+          "Prove-It Pattern",
+          "Test at the Right Level",
+          "Write a failing test",
+          "Discover the Stack First"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "帮我给页面做无障碍审查：键盘与读屏重点检查什么，对比度门槛是多少？",
+        "points": [
+          "WCAG violations",
+          "Keyboard Navigation",
+          "Screen Reader Support",
+          "4.5:1 contrast ratio"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "帮我看网页性能：怎么区分测得的指标与只看源码的推断？",
+        "points": [
+          "Core Web Vitals",
+          "Metric-Honesty Rule",
+          "potential impact",
+          "Never fabricate metrics"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "设计一个新接口时，契约、错误语义和边界校验应该怎么定？",
+        "points": [
+          "Hyrum's Law",
+          "Contract First",
+          "Consistent Error Semantics",
+          "Validate at Boundaries"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "功能跑通后代码太绕：怎么在不改变行为的前提下简化，并用小步增量交付？",
+        "points": [
+          "Preserve Behavior Exactly",
+          "Prefer Clarity Over Cleverness",
+          "Vertical Slices",
+          "Increment Cycle"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "改代码中途构建挂了、提交记录也很乱：怎么止血排查并整理 Git 流程？",
+        "points": [
+          "Stop-the-Line Rule",
+          "Triage Checklist",
+          "Atomic Commits",
+          "Trunk-Based Development"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "架构选型要沉淀决策记录，顺便把大需求拆成可验收任务，怎么做？",
+        "points": [
+          "Architecture Decision Records (ADRs)",
+          "Alternatives Considered",
+          "Enter Plan Mode",
+          "Dependency Graph"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "需求还不清楚、又要做性能优化：先写规格还是先测量，怎么落地？",
+        "points": [
+          "Gated Workflow",
+          "ASSUMPTIONS I'M MAKING",
+          "Measure before optimizing",
+          "Core Web Vitals Targets"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json（schema、name、version 1.0.0、license MIT）、LICENSE、NOTICE 与 agents/5 个专家、skills/12 个技能目录齐全"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "NOTICE 列明来源 addyosmani/agent-skills @ 702dac3bb2282d8c88c003acb15070e21331cd08（MIT）及 12 个技能路径，LICENSE 为 MIT 原文"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 5 个专家（accessibility-auditor、code-reviewer、security-auditor、test-engineer、web-performance-auditor）frontmatter 含 name/displayName/description"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 12 个技能 SKILL.md frontmatter 含 name/description/version 1.0.0/displayName/minRole/license"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": false,
+        "detail": "非审慎包不强制绑定知识库"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-20",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本"
+      ]
+    }
+  ]
+}

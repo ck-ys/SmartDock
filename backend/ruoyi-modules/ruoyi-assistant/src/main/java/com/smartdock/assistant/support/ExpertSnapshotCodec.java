@@ -66,6 +66,10 @@ public final class ExpertSnapshotCodec {
                 }
             }
         }
+        // 审慎边界强制：仅 true 时写键（固定排在 kbBinding 之后）；false/缺省不写键，旧快照逐字节不变
+        if ("1".equals(d.getKbEnforced())) {
+            ordered.put("kbEnforced", true);
+        }
         try {
             return JSON.writeValueAsString(ordered);
         } catch (Exception e) {
@@ -108,6 +112,14 @@ public final class ExpertSnapshotCodec {
                     throw new ServiceException("专家快照格式非法", 500);
                 }
             }
+        }
+        // kbEnforced 可选：无键不补（旧快照逐字节不变）；有键必须是布尔值，原样保留参与哈希
+        if (root.has("kbEnforced")) {
+            JsonNode enforced = root.get("kbEnforced");
+            if (enforced == null || !enforced.isBoolean()) {
+                throw new ServiceException("专家快照格式非法", 500);
+            }
+            ordered.set("kbEnforced", enforced);
         }
         try {
             return JSON.writeValueAsString(ordered);
@@ -169,7 +181,13 @@ public final class ExpertSnapshotCodec {
             text(root, "systemPrompt"),
             text(root, "injectConventions"),
             text(root, "icon"),
-            kbBinding(root.get("kbBinding")));
+            kbBinding(root.get("kbBinding")),
+            bool(root.get("kbEnforced")));
+    }
+
+    /** 快照里 kbEnforced 键：缺失/null/false → false；true → true（canonicalize 已校验布尔类型）。 */
+    private static boolean bool(JsonNode n) {
+        return n != null && n.isBoolean() && n.asBoolean();
     }
 
     /** 校验后的快照里 kbBinding 键：缺失/null → null；否则按冻结形状解析（canonicalize 已校验过）。 */

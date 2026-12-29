@@ -2,12 +2,16 @@ package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
+import com.smartdock.assistant.domain.bo.KbCallLogQueryBo;
 import com.smartdock.assistant.domain.bo.KbConnectionBo;
+import com.smartdock.assistant.domain.vo.KbCallLogPageVo;
+import com.smartdock.assistant.domain.vo.KbCallLogSummaryVo;
 import com.smartdock.assistant.domain.vo.KbConnectionVo;
 import com.smartdock.assistant.domain.vo.KbDocumentVo;
 import com.smartdock.assistant.domain.vo.KbKnowledgeBaseVo;
 import com.smartdock.assistant.domain.vo.KbProviderVo;
 import com.smartdock.assistant.domain.vo.KbTestResultVo;
+import com.smartdock.assistant.service.AssistantKbCallLogService;
 import com.smartdock.assistant.service.AssistantKbConnectionService;
 import com.smartdock.assistant.service.AssistantKbDocumentService;
 import com.smartdock.assistant.service.AssistantKbProviderRegistry;
@@ -17,6 +21,7 @@ import org.dromara.common.log.annotation.Log;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -49,6 +54,7 @@ class AssistantKnowledgeControllerTest {
     private AssistantKbConnectionService connectionService;
     private AssistantKbDocumentService documentService;
     private AssistantKbProviderRegistry providerRegistry;
+    private AssistantKbCallLogService callLogService;
     private ActiveScopeResolver scopeResolver;
     private AssistantKnowledgeController controller;
 
@@ -57,11 +63,12 @@ class AssistantKnowledgeControllerTest {
         connectionService = mock(AssistantKbConnectionService.class);
         documentService = mock(AssistantKbDocumentService.class);
         providerRegistry = mock(AssistantKbProviderRegistry.class);
+        callLogService = mock(AssistantKbCallLogService.class);
         scopeResolver = mock(ActiveScopeResolver.class);
         when(scopeResolver.resolve()).thenReturn(new ActiveScopeResolver.Context(
             ActiveScopeResolver.Scope.TENANT, TENANT, USER, false, true));
         controller = new AssistantKnowledgeController(connectionService, documentService,
-            providerRegistry, scopeResolver);
+            providerRegistry, scopeResolver, callLogService);
     }
 
     @Test
@@ -120,6 +127,12 @@ class AssistantKnowledgeControllerTest {
         assertThat(delete.getAnnotation(SaCheckPermission.class).value())
             .containsExactly("smartdock:assistant:config");
 
+        var callLogs = AssistantKnowledgeController.class.getMethod("callLogs",
+            Integer.class, Integer.class, String.class, Long.class, String.class, String.class, String.class);
+        assertThat(callLogs.getAnnotation(GetMapping.class).value()).containsExactly("/call-logs");
+        assertThat(callLogs.getAnnotation(SaCheckPermission.class).value())
+            .containsExactly("smartdock:assistant:config");
+
         // 权限串全部三段式，且不新增权限
         for (var m : AssistantKnowledgeController.class.getDeclaredMethods()) {
             SaCheckPermission p = m.getAnnotation(SaCheckPermission.class);
@@ -172,6 +185,31 @@ class AssistantKnowledgeControllerTest {
         verify(documentService).retry(TENANT, USER, 5L);
         verify(documentService).delete(TENANT, USER, 5L);
         verify(providerRegistry).listProviders();
+    }
+
+    @Test
+    void callLogsPassesFiltersAndResolvedTenantToService() {
+        KbCallLogSummaryVo summary = new KbCallLogSummaryVo(10L, 9L, 90.0,
+            10, 10, "2026-12-28", "本地模拟连接自动验收（待部署环境复测）");
+        KbCallLogPageVo page = new KbCallLogPageVo(10L, 2, 20, 90, List.of(), summary);
+        when(callLogService.page(eq(TENANT), any(KbCallLogQueryBo.class))).thenReturn(page);
+
+        R<KbCallLogPageVo> resp = controller.callLogs(2, 20, "OK", 100L, "年假",
+            "2026-12-01", "2026-12-02T10:30:00");
+
+        assertThat(resp.getCode()).isEqualTo(R.SUCCESS);
+        assertThat(resp.getData().retentionDays()).isEqualTo(90);
+        assertThat(resp.getData().summary().citationHitRate()).isEqualTo(90.0);
+        ArgumentCaptor<KbCallLogQueryBo> cap = ArgumentCaptor.forClass(KbCallLogQueryBo.class);
+        verify(callLogService).page(eq(TENANT), cap.capture());
+        KbCallLogQueryBo sent = cap.getValue();
+        assertThat(sent.pageNum()).isEqualTo(2);
+        assertThat(sent.pageSize()).isEqualTo(20);
+        assertThat(sent.status()).isEqualTo("OK");
+        assertThat(sent.connectionId()).isEqualTo(100L);
+        assertThat(sent.keyword()).isEqualTo("年假");
+        assertThat(sent.from()).isEqualTo("2026-12-01");
+        assertThat(sent.to()).isEqualTo("2026-12-02T10:30:00");
     }
 
     @Test

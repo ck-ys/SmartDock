@@ -23,6 +23,7 @@ public record ExpertPackageInstalledVo(
     boolean localModified,
     Long installedBy,
     LocalDateTime installedAt,
-    LocalDateTime updateTime
+    LocalDateTime updateTime,
+    String certification
 ) {
 }

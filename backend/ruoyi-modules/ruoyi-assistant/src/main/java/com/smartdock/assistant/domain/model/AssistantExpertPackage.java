@@ -43,6 +43,9 @@ public class AssistantExpertPackage implements Serializable {
     /** 来源类型：builtin=内置推荐包安装 / zip=上传 ZIP 导入 */
     private String sourceKind;
 
+    /** 来源分级：official=官方精选（内置推荐包） / verified=社区验证（预留） / self=自导入（ZIP） */
+    private String certification;
+
     /** 来源地址（仅登记，不主动拉取） */
     private String sourceUrl;
 

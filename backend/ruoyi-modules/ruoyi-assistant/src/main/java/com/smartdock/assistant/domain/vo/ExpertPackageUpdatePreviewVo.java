@@ -5,6 +5,9 @@ import java.util.List;
 
 /**
  * 更新预览结果（POST /assistant/expert-package/update/preview）。
+ *
+ * <p>内置推荐包升级时带目标版本质量记录 targetQuality / targetQualityCheckedAt；
+ * ZIP 升级两者为 null。</p>
  */
 public record ExpertPackageUpdatePreviewVo(
     boolean rejected,
@@ -23,7 +26,9 @@ public record ExpertPackageUpdatePreviewVo(
     long expandedBytes,
     int entryCount,
     double maxCompressionRatio,
-    String license
+    String license,
+    ExpertPackageQualityVo targetQuality,
+    String targetQualityCheckedAt
 ) {
     public ExpertPackageUpdatePreviewVo(
         boolean rejected, boolean upToDate, boolean alreadyLatest, String packageId,
@@ -32,6 +37,6 @@ public record ExpertPackageUpdatePreviewVo(
         List<ExpertPackageFindingVo> findings, String message) {
         this(rejected, upToDate, alreadyLatest, packageId, currentVersion, newVersion,
             currentHash, targetHash, scanToken, expiresAt, summary, findings, message,
-            0L, 0, 0.0, null);
+            0L, 0, 0.0, null, null, null);
     }
 }

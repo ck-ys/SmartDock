@@ -132,7 +132,71 @@ class AssistantKbSearchServiceTest {
         assertThat(log.getErrorType()).isNull();
         assertThat(log.getQueryHash()).isEqualTo(AssistantKbSearchService.sha256Hex("年假有几天"));
         assertThat(log.getQueryHash()).doesNotContain("年假");
+        assertThat(log.getQueryText()).isEqualTo("年假有几天");
         assertThat(log.toString()).doesNotContain("年假有几天").doesNotContain("内容-1");
+    }
+
+    @Test
+    void queryTextSanitizedButHashStillUsesRawQuery() {
+        when(provider.search(eq(connection), eq(KEY), any())).thenReturn(new KbSearchOutcome(List.of(
+            hit("1", "员工手册.pdf", 0.8, "kb-1", 2))));
+        String raw = "  第一行\n第二行\t含\u0000控制\u0007字符  ";
+
+        service.search(TENANT, USER, EXPERT, degradeBinding(), raw);
+
+        ArgumentCaptor<KbCallLog> logCap = ArgumentCaptor.forClass(KbCallLog.class);
+        verify(callLogMapper).insert(logCap.capture());
+        KbCallLog log = logCap.getValue();
+        assertThat(log.getQueryText()).isEqualTo("第一行 第二行 含控制字符");
+        assertThat(log.getQueryText()).doesNotContain("\n").doesNotContain("\r").doesNotContain("\t")
+            .doesNotContain("\u0000").doesNotContain("\u0007");
+        assertThat(log.getQueryHash()).isEqualTo(AssistantKbSearchService.sha256Hex(raw));
+        assertThat(log.getQueryHash()).isNotEqualTo(AssistantKbSearchService.sha256Hex(log.getQueryText()));
+    }
+
+    @Test
+    void queryTextStripsUnicodeFormatControls() {
+        when(provider.search(eq(connection), eq(KEY), any())).thenReturn(new KbSearchOutcome(List.of(
+            hit("1", "员工手册.pdf", 0.8, "kb-1", 2))));
+        String raw = "前\u202E后\u2066文";
+
+        service.search(TENANT, USER, EXPERT, degradeBinding(), raw);
+
+        ArgumentCaptor<KbCallLog> logCap = ArgumentCaptor.forClass(KbCallLog.class);
+        verify(callLogMapper).insert(logCap.capture());
+        assertThat(logCap.getValue().getQueryText()).isEqualTo("前后文");
+    }
+
+    @Test
+    void queryTextTruncatedTo200Chars() {
+        when(provider.search(eq(connection), eq(KEY), any())).thenReturn(new KbSearchOutcome(List.of(
+            hit("1", "员工手册.pdf", 0.8, "kb-1", 2))));
+        String raw = "问".repeat(250);
+
+        service.search(TENANT, USER, EXPERT, degradeBinding(), raw);
+
+        ArgumentCaptor<KbCallLog> logCap = ArgumentCaptor.forClass(KbCallLog.class);
+        verify(callLogMapper).insert(logCap.capture());
+        KbCallLog log = logCap.getValue();
+        assertThat(log.getQueryText()).hasSize(200).isEqualTo("问".repeat(200));
+        assertThat(log.getQueryHash()).isEqualTo(AssistantKbSearchService.sha256Hex(raw));
+    }
+
+    @Test
+    void blankOrNullQueryStoresNullQueryText() {
+        when(provider.search(eq(connection), eq(KEY), any())).thenReturn(new KbSearchOutcome(List.of(
+            hit("1", "员工手册.pdf", 0.8, "kb-1", 2))));
+
+        service.search(TENANT, USER, EXPERT, degradeBinding(), "  \n\t \u0000 ");
+        service.search(TENANT, USER, EXPERT, degradeBinding(), null);
+
+        ArgumentCaptor<KbCallLog> logCap = ArgumentCaptor.forClass(KbCallLog.class);
+        verify(callLogMapper, times(2)).insert(logCap.capture());
+        assertThat(logCap.getAllValues()).allSatisfy(row -> assertThat(row.getQueryText()).isNull());
+        assertThat(logCap.getAllValues().get(0).getQueryHash())
+            .isEqualTo(AssistantKbSearchService.sha256Hex("  \n\t \u0000 "));
+        assertThat(logCap.getAllValues().get(1).getQueryHash())
+            .isEqualTo(AssistantKbSearchService.sha256Hex(null));
     }
 
     @Test

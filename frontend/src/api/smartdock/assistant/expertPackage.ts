@@ -18,7 +18,48 @@ const SILENT = { custom: { silent: true } } as const;
 export const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
 
 export type ExpertPackageSourceKind = 'builtin' | 'zip';
+export type ExpertPackageCertification = 'official' | 'verified' | 'self';
 export type FindingLevel = 'hard' | 'warn' | 'info';
+
+/** 质量记录里的基础自检项（与后端 ExpertPackageSelfCheckVo 逐字对齐） */
+export interface ExpertPackageSelfCheck {
+  id: string;
+  label: string;
+  ok: boolean;
+  applicable: boolean;
+  detail: string;
+}
+
+/** 质量记录里的版本更新条目（与后端 ExpertPackageUpdateRecordVo 逐字对齐） */
+export interface ExpertPackageUpdateRecord {
+  version: string;
+  date: string;
+  acceptance: string;
+  selfCheck: string;
+  changes: string[];
+}
+
+/** 单道验收题明细（与后端 ExpertPackageAcceptanceQuestionVo 对齐） */
+export interface ExpertPackageAcceptanceQuestion {
+  id: string;
+  question: string;
+  points: string[];
+  covered: boolean;
+}
+
+/** 包级质量记录（与后端 ExpertPackageQualityVo 逐字对齐） */
+export interface ExpertPackageQuality {
+  acceptancePassed: number;
+  acceptanceTotal: number;
+  acceptanceMethod: string;
+  acceptanceCheckedAt: string;
+  acceptanceQuestions: ExpertPackageAcceptanceQuestion[];
+  selfCheckPassed: number;
+  selfCheckTotal: number;
+  selfCheckCheckedAt: string;
+  selfChecks: ExpertPackageSelfCheck[];
+  updates: ExpertPackageUpdateRecord[];
+}
 
 /** 扫描 / 详情里的提示项：level=hard 整包拒收，warn 需用户确认，info 仅提示 */
 export interface Finding {
@@ -43,7 +84,7 @@ export interface ExpertPackageBuiltinSkills {
 
 /**
  * 推荐专家包（list 返回；含协调补充的安装状态字段）：
- * `{ packageId, name, description, version, license, expertCount, skillCount, installed, installedVersion, currentVersion, hasUpdate }`
+ * `{ packageId, name, description, version, license, expertCount, skillCount, installed, installedVersion, currentVersion, hasUpdate, certification, cautious, disclaimer, prohibited, kbBindingRequired, quality }`
  */
 export interface PackageSummary {
   packageId: string;
@@ -58,8 +99,18 @@ export interface PackageSummary {
   installedVersion: string;
   currentVersion: string;
   hasUpdate: boolean;
-  /** 健康 / 社工等审慎包：管理员点「安装」前需二次确认 */
+  /** 审慎包（由推荐目录元数据决定）：管理员点「安装」前需二次确认 */
   cautious: boolean;
+  /** 来源分级（板 Q2-1）：official=官方精选 / verified=社区验证 / self=自导入 */
+  certification?: ExpertPackageCertification;
+  sourceRepo?: string;
+  sourceCommit?: string;
+  sourcePath?: string;
+  qualityCheckedAt?: string;
+  quality?: ExpertPackageQuality | null;
+  disclaimer?: string;
+  prohibited?: string[];
+  kbBindingRequired?: boolean;
 }
 
 /** 已安装专家包（成员只读可见；回滚 / 更新仅管理员） */
@@ -72,6 +123,8 @@ export interface InstalledPackage {
   currentVersion: string;
   latestVersion: string;
   sourceKind: ExpertPackageSourceKind;
+  /** 来源分级（后端新增；旧数据按来源兜底） */
+  certification?: ExpertPackageCertification;
   sourceUrl: string;
   installedAt: string;
   installedBy: string;
@@ -122,6 +175,8 @@ export interface ExpertPackageExpert {
 }
 
 export interface ExpertPackageDetail {
+  /** 是否已安装（false=推荐包预览；旧后端缺省按已安装处理） */
+  installed?: boolean;
   packageId: string;
   name: string;
   displayName: string;
@@ -144,6 +199,16 @@ export interface ExpertPackageDetail {
   skills: ExpertPackageSkill[];
   experts: ExpertPackageExpert[];
   findings: Finding[];
+  certification?: ExpertPackageCertification;
+  sourceRepo?: string;
+  sourceCommit?: string;
+  sourcePath?: string;
+  qualityCheckedAt?: string;
+  quality?: ExpertPackageQuality | null;
+  cautious?: boolean;
+  disclaimer?: string;
+  prohibited?: string[];
+  kbBindingRequired?: boolean;
 }
 
 /** 导入扫描结果：不改业务数据表（会写扫描流水），scanToken 一次性有效 */
@@ -157,7 +222,7 @@ export interface ScanResult {
   sizeBytes: number;
   structureOk: boolean;
   rejected: boolean;
-  /** 审慎内容（健康 / 社工）：导入确认时需额外确认（Q3-1） */
+  /** 审慎内容（审慎包，如健康与医疗 / 社工与个案 / 金融与财务）：导入确认时需额外确认（Q3-1） */
   cautious: boolean;
   expertCount: number;
   skillCount: number;
@@ -181,7 +246,7 @@ export interface ImportConfirmBo {
 }
 
 export interface InstallExpertPackageOptions {
-  /** 审慎包（健康 / 社工）安装确认：只有显式 true 才带 cautiousConfirmed:true */
+  /** 审慎包安装确认：只有显式 true 才带 cautiousConfirmed:true */
   cautiousConfirmed?: boolean;
 }
 
@@ -232,6 +297,9 @@ export interface UpdatePreviewResult {
   maxCompressionRatio: number | null;
   findings: Finding[];
   summary: UpdateSummary;
+  /** 目标版本质量记录（内置推荐包升级时带，ZIP 升级 null） */
+  targetQuality?: ExpertPackageQuality | null;
+  targetQualityCheckedAt?: string;
 }
 
 export interface UpdateConfirmBo {
@@ -342,6 +410,85 @@ function normalizeSourceKind(raw: unknown, hasZipSource: boolean): ExpertPackage
   return hasZipSource ? 'zip' : 'builtin';
 }
 
+function normalizeCertification(raw: unknown, fallback: ExpertPackageCertification): ExpertPackageCertification {
+  const k = str(raw).toLowerCase();
+  if (k === 'official' || k === 'verified' || k === 'self') return k;
+  if (k === 'builtin') return 'official';
+  if (k === 'zip' || k === 'upload' || k === 'uploaded' || k === 'import' || k === 'imported') return 'self';
+  return fallback;
+}
+
+function normalizeStringArray(raw: unknown): string[] {
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    return s ? [s] : [];
+  }
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const t = item.trim();
+      if (t) out.push(t);
+      continue;
+    }
+    const obj = asRecord(item);
+    if (obj) {
+      const t = str(obj.label ?? obj.name ?? obj.text ?? obj.value);
+      if (t) out.push(t);
+    }
+  }
+  return out;
+}
+
+/** 质量记录归一：缺省 / 空返回 null；同时吃驼峰与下划线 */
+export function normalizeQuality(raw: unknown): ExpertPackageQuality | null {
+  const obj = asRecord(unwrapPackageEnvelope(raw));
+  if (!obj) return null;
+  const acceptanceQuestions = toRecordList(
+    obj.acceptanceQuestions ?? obj.acceptance_questions ?? obj.questions
+  ).map((r) => ({
+    id: str(r.id),
+    question: str(r.question),
+    points: normalizeStringArray(r.points),
+    covered: boolFlag(r.covered, false)
+  }));
+  const selfChecks = toRecordList(obj.selfChecks ?? obj.self_checks ?? obj.items).map((r) => ({
+    id: str(r.id),
+    label: str(r.label ?? r.name),
+    ok: boolFlag(r.ok, false),
+    applicable: boolFlag(r.applicable, true),
+    detail: str(r.detail ?? r.reason)
+  }));
+  const updates = toRecordList(
+    obj.updates ?? obj.updateRecords ?? obj.update_records ?? obj.versionHistory ?? obj.version_history
+  ).map((r) => ({
+    version: str(r.version),
+    date: str(r.date ?? r.checkedAt ?? r.checked_at ?? r.updatedAt ?? r.updated_at),
+    acceptance: str(r.acceptance ?? r.acceptanceResult ?? r.acceptance_result),
+    selfCheck: str(r.selfCheck ?? r.self_check ?? r.selfCheckResult ?? r.self_check_result),
+    changes: normalizeStringArray(r.changes ?? r.changeList ?? r.change_list)
+  }));
+  return {
+    acceptancePassed: num(obj.acceptancePassed ?? obj.acceptance_passed ?? obj.passed),
+    acceptanceTotal: num(obj.acceptanceTotal ?? obj.acceptance_total ?? obj.total),
+    acceptanceMethod: str(obj.acceptanceMethod ?? obj.acceptance_method ?? obj.method),
+    acceptanceCheckedAt: str(
+      obj.acceptanceCheckedAt ??
+        obj.acceptance_checked_at ??
+        obj.acceptanceDate ??
+        obj.acceptance_date ??
+        obj.checkedAt ??
+        obj.checked_at
+    ),
+    acceptanceQuestions,
+    selfCheckPassed: num(obj.selfCheckPassed ?? obj.self_check_passed),
+    selfCheckTotal: num(obj.selfCheckTotal ?? obj.self_check_total),
+    selfCheckCheckedAt: str(obj.selfCheckCheckedAt ?? obj.self_check_checked_at ?? obj.checkedAt ?? obj.checked_at),
+    selfChecks,
+    updates
+  };
+}
+
 /* ===== 纯函数：文件校验 / 展示文案 ===== */
 
 export interface PackageFileCheck {
@@ -433,6 +580,14 @@ export function packageSourceKindLabel(kind: ExpertPackageSourceKind | string | 
   if (k === 'builtin') return '随应用内置';
   if (k === 'zip' || k === 'upload' || k === 'uploaded') return '上传 ZIP';
   return '未知来源';
+}
+
+/** 来源分级显示名（板 Q2-1）：official=官方精选 / verified=社区验证 / self=自导入（未知按自导入） */
+export function packageCertificationLabel(cert: ExpertPackageCertification | string | null | undefined): string {
+  const k = String(cert ?? '').toLowerCase();
+  if (k === 'official') return '官方精选';
+  if (k === 'verified') return '社区验证';
+  return '自导入';
 }
 
 /** 更新状态文字（不仅靠颜色）：可更新 v1.2.0 / 已是最新 */
@@ -553,7 +708,16 @@ export function normalizePackageSummary(raw: unknown): PackageSummary | null {
     installedVersion,
     currentVersion,
     hasUpdate: boolFlag(obj.hasUpdate ?? obj.has_update ?? obj.updateAvailable ?? obj.update_available, false),
-    cautious: boolFlag(obj.cautious ?? obj.requiresConfirm ?? obj.requires_confirm ?? obj.sensitive, false)
+    cautious: boolFlag(obj.cautious ?? obj.requiresConfirm ?? obj.requires_confirm ?? obj.sensitive, false),
+    certification: normalizeCertification(obj.certification, 'official'),
+    sourceRepo: str(obj.sourceRepo ?? obj.source_repo),
+    sourceCommit: str(obj.sourceCommit ?? obj.source_commit),
+    sourcePath: str(obj.sourcePath ?? obj.source_path),
+    qualityCheckedAt: str(obj.qualityCheckedAt ?? obj.quality_checked_at),
+    quality: normalizeQuality(obj.quality ?? obj.qualityJson ?? obj.quality_json),
+    disclaimer: str(obj.disclaimer ?? obj.cautiousDisclaimer ?? obj.cautious_disclaimer),
+    prohibited: normalizeStringArray(obj.prohibited ?? obj.prohibitedList ?? obj.prohibited_list),
+    kbBindingRequired: boolFlag(obj.kbBindingRequired ?? obj.kb_binding_required, false)
   };
 }
 
@@ -576,6 +740,7 @@ export function normalizeInstalledPackage(raw: unknown): InstalledPackage | null
     currentVersion,
     latestVersion,
     sourceKind,
+    certification: normalizeCertification(obj.certification, sourceKind === 'zip' ? 'self' : 'official'),
     sourceUrl,
     installedAt: str(obj.installedAt ?? obj.installed_at ?? obj.installTime ?? obj.install_time),
     installedBy: str(obj.installedBy ?? obj.installed_by ?? obj.operator ?? obj.operatorName ?? obj.operator_name),
@@ -663,6 +828,8 @@ export function normalizeDetail(raw: unknown): ExpertPackageDetail | null {
   if (!obj) return null;
   const packageId = str(obj.packageId ?? obj.package_id ?? obj.id);
   if (!packageId) return null;
+  const installedRaw = obj.installed ?? obj.isInstalled ?? obj.is_installed;
+  const installed = installedRaw !== undefined && installedRaw !== null ? boolFlag(installedRaw, true) : true;
   const currentVersion = str(obj.currentVersion ?? obj.current_version ?? obj.version);
   const contentHash = str(obj.contentHash ?? obj.content_hash);
   const installedAt = str(obj.installedAt ?? obj.installed_at ?? obj.installTime ?? obj.install_time);
@@ -674,7 +841,7 @@ export function normalizeDetail(raw: unknown): ExpertPackageDetail | null {
   const versions: VersionSummary[] = toRecordList(versionsRaw)
     .map((v) => normalizeVersionSummary(v, currentVersion, contentHash))
     .filter((v): v is VersionSummary => v !== null);
-  if (currentVersion && !versions.some((v) => v.version === currentVersion)) {
+  if (installed && currentVersion && !versions.some((v) => v.version === currentVersion)) {
     versions.unshift({
       version: currentVersion,
       contentHash,
@@ -693,6 +860,7 @@ export function normalizeDetail(raw: unknown): ExpertPackageDetail | null {
     .map(normalizePackageExpert)
     .filter((x): x is ExpertPackageExpert => x !== null);
   return {
+    installed,
     packageId,
     name: str(obj.displayName ?? obj.display_name ?? obj.name ?? obj.title) || packageId,
     displayName: str(obj.displayName ?? obj.display_name ?? obj.name ?? obj.title) || packageId,
@@ -714,7 +882,17 @@ export function normalizeDetail(raw: unknown): ExpertPackageDetail | null {
     versions,
     skills,
     experts,
-    findings: normalizeFindings(obj.findings ?? obj.findings_json ?? obj.scanFindings ?? obj.scan_findings)
+    findings: normalizeFindings(obj.findings ?? obj.findings_json ?? obj.scanFindings ?? obj.scan_findings),
+    certification: normalizeCertification(obj.certification, sourceKind === 'zip' ? 'self' : 'official'),
+    sourceRepo: str(obj.sourceRepo ?? obj.source_repo),
+    sourceCommit: str(obj.sourceCommit ?? obj.source_commit),
+    sourcePath: str(obj.sourcePath ?? obj.source_path),
+    qualityCheckedAt: str(obj.qualityCheckedAt ?? obj.quality_checked_at),
+    quality: normalizeQuality(obj.quality ?? obj.qualityJson ?? obj.quality_json),
+    cautious: boolFlag(obj.cautious ?? obj.cautiousRequired ?? obj.cautious_required, false),
+    disclaimer: str(obj.disclaimer ?? obj.cautiousDisclaimer ?? obj.cautious_disclaimer),
+    prohibited: normalizeStringArray(obj.prohibited ?? obj.prohibitedList ?? obj.prohibited_list),
+    kbBindingRequired: boolFlag(obj.kbBindingRequired ?? obj.kb_binding_required, false)
   };
 }
 
@@ -898,7 +1076,13 @@ export function normalizeUpdatePreview(raw: unknown): UpdatePreviewResult {
       modifiedSkills: firstList(sources, ['modifiedSkills', 'modified_skills', 'updatedSkills', 'updated_skills']),
       localModifiedSkills: firstList(sources, ['localModifiedSkills', 'local_modified_skills', 'localModified', 'local_modified']),
       publishedExperts: firstList(sources, ['publishedExperts', 'published_experts', 'republishExperts', 'republish_experts'])
-    }
+    },
+    targetQuality: normalizeQuality(
+      obj.targetQuality ?? obj.target_quality ?? root.targetQuality ?? root.target_quality
+    ),
+    targetQualityCheckedAt: str(
+      obj.targetQualityCheckedAt ?? obj.target_quality_checked_at ?? root.targetQualityCheckedAt ?? root.target_quality_checked_at
+    )
   };
 }
 

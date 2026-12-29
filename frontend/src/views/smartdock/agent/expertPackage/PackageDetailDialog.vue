@@ -28,6 +28,11 @@
         </p>
         <p v-if="rollbackDone" class="epd-notice" role="status">{{ rollbackDone }}</p>
 
+        <div v-if="isPreview" class="epd-preview" data-preview-banner>
+          <p class="epd-preview-ttl">预览：尚未安装（可查看详情与验收记录）</p>
+          <p class="epd-preview-src">来源：内置推荐目录 · 随应用发版</p>
+        </div>
+
         <div class="epd-facts">
           <div class="epd-fact">
             <b>{{ packageSourceKindLabel(detail.sourceKind) }}</b>
@@ -35,7 +40,7 @@
           </div>
           <div class="epd-fact">
             <b>{{ packageVersionTag(detail.currentVersion) || '—' }}</b>
-            <span>当前版本</span>
+            <span>{{ isPreview ? '最新版本' : '当前版本' }}</span>
           </div>
           <div class="epd-fact">
             <b>{{ detail.license || '未标注' }}</b>
@@ -44,11 +49,56 @@
         </div>
 
         <div class="epd-meta">
-          <p class="epd-line">安装时间：{{ formatPackageDate(detail.installedAt) }}</p>
-          <!-- 不展示「安装人」：后端只回用户 id（裸数字），板上详情弹窗也没有这一行 -->
-          <p v-if="sourceRecord" class="epd-line" :title="sourceRecordFull">来源记录：<span class="epd-break">{{ sourceRecord }}</span></p>
-          <p class="epd-line">内容指纹：<code class="epd-hash" :title="detail.contentHash">{{ shortFingerprint(detail.contentHash) }}</code></p>
+          <template v-if="!isPreview">
+            <p class="epd-line">安装时间：{{ formatPackageDate(detail.installedAt) }}</p>
+            <!-- 不展示「安装人」：后端只回用户 id（裸数字），板上详情弹窗也没有这一行 -->
+            <p v-if="sourceRecord" class="epd-line" :title="sourceRecordFull">来源记录：<span class="epd-break">{{ sourceRecord }}</span></p>
+            <p class="epd-line">内容指纹：<code class="epd-hash" :title="detail.contentHash">{{ shortFingerprint(detail.contentHash) }}</code></p>
+          </template>
+          <p v-if="sourceRepoLine" class="epd-line" :title="sourceRepoFull">来源仓库：<span class="epd-break">{{ sourceRepoLine }}</span></p>
         </div>
+
+        <section class="epd-cert" aria-label="来源分级">
+          <h3 class="epd-subttl">来源分级 <span class="epd-tag epd-tag-ok">{{ certificationText }}</span></h3>
+          <ul class="epd-cert-list">
+            <li v-for="c in CERT_DEFS" :key="c.key" class="epd-cert-row">
+              <b>{{ c.label }}</b>
+              <span>{{ c.desc }}</span>
+            </li>
+          </ul>
+        </section>
+
+        <section class="epd-gates" aria-label="正式包门槛">
+          <h3 class="epd-subttl">正式包 6 项门槛</h3>
+          <ul class="epd-gates-list">
+            <li v-for="g in GATE_ITEMS" :key="g">{{ g }}</li>
+          </ul>
+        </section>
+
+        <section v-if="detail.cautious" class="epd-cautious" aria-label="审慎提示">
+          <div class="epd-cautious-hd">
+            <span class="epd-tag epd-tag-warn">审慎</span>
+            <b>审慎内容：仅作辅助参考</b>
+          </div>
+          <div v-if="detail.disclaimer" class="epd-cautious-block">
+            <b>免责声明</b>
+            <p>{{ detail.disclaimer }}</p>
+          </div>
+          <div v-if="prohibitedList.length" class="epd-cautious-block">
+            <b>禁止项</b>
+            <ul class="epd-cautious-list">
+              <li v-for="(item, i) in prohibitedList" :key="`${i}:${item}`">{{ item }}</li>
+            </ul>
+          </div>
+          <p v-if="detail.kbBindingRequired" class="epd-tip">安装后需绑定知识库，并选择「不回答并提示稍后重试」。</p>
+        </section>
+
+        <QualitySection
+          v-if="detail.quality"
+          :quality="detail.quality"
+          :checked-at="detail.qualityCheckedAt || ''"
+          records-title="版本更新记录"
+        />
 
         <div v-if="detail.localModified" class="epd-local">
           <span class="epd-tag epd-tag-warn">本地已修改</span>
@@ -85,7 +135,7 @@
           </template>
         </section>
 
-        <section ref="versionsRef" class="epd-versions" aria-label="版本快照">
+        <section v-if="!isPreview" ref="versionsRef" class="epd-versions" aria-label="版本快照">
           <h3 class="epd-subttl">版本快照 <span class="epd-cnt">{{ detail.versions.length }}</span></h3>
           <p v-if="!detail.versions.length" class="epd-state">还没有版本快照。</p>
           <ul v-else class="epd-ver-list">
@@ -115,7 +165,8 @@
               <p v-if="v.note" class="epd-ver-note">{{ v.note }}</p>
             </li>
           </ul>
-          <p v-if="canManage && detail.versions.length" class="epd-tip">回滚前会先给当前版本存一份快照；已发布专家保持线上快照，回滚后需重新审核才生效。</p>
+          <p v-if="canManage && detail.versions.length > 1" class="epd-tip">回滚前会先给当前版本存一份快照；已发布专家保持线上快照，回滚后需重新审核才生效。</p>
+          <p v-if="canManage && detail.versions.length === 1" class="epd-tip epd-ver-single">当前只有 1 个版本快照，暂无可回滚的历史版本。</p>
         </section>
 
         <!-- 回滚确认：独立小弹窗（不加通知管理员勾选） -->
@@ -172,6 +223,7 @@ import IconSpan from '@/components/Assistant/IconSpan.vue';
 import {
   formatPackageDate,
   getExpertPackageDetail,
+  packageCertificationLabel,
   packageErrorMessage,
   packageSourceKindLabel,
   packageVersionTag,
@@ -179,9 +231,27 @@ import {
   shortFingerprint
 } from '@/api/smartdock/assistant/expertPackage';
 import type { ExpertPackageDetail, VersionSummary } from '@/api/smartdock/assistant/expertPackage';
+import QualitySection from './QualitySection.vue';
 
 /** F1b：与应用内置技能同名的技能只沿用内置版本，包里这份不写入技能库 */
 const BUILTIN_SKILL_HINT = '与应用内置技能同名，沿用应用内置版本，包里这份不写入技能库';
+
+/** 来源分级三档定义（板 Q2-1） */
+const CERT_DEFS = [
+  { key: 'official', label: '官方精选', desc: '项目维护、内置推荐目录、通过 6 项正式门槛' },
+  { key: 'verified', label: '社区验证', desc: '外部维护、许可与扫描通过、人工复核 + ≥3 个租户试用反馈' },
+  { key: 'self', label: '自导入', desc: '租户管理员 ZIP 导入、未认证' }
+] as const;
+
+/** 正式包 6 项门槛（板 Q2-1） */
+const GATE_ITEMS = [
+  '包结构符合专家包标准（Agent Plugins 1.1.0）',
+  '根目录有许可文件，每个技能的许可在白名单里',
+  '来源说明（仓库 + 提交号 + 文件路径）',
+  '有版本号和更新说明',
+  '纯文字说明，不含脚本 / 钩子 / 外部工具',
+  '审慎包有标记和免责声明，10 道验收题全过（10/10）'
+] as const;
 
 const props = withDefaults(
   defineProps<{
@@ -205,6 +275,35 @@ const rollbackBusy = ref(false);
 const rollbackError = ref('');
 const rollbackDone = ref('');
 const versionsRef = ref<HTMLElement | null>(null);
+
+/** 未安装推荐包预览态（后端显式 installed=false） */
+const isPreview = computed(() => detail.value?.installed === false);
+
+/** 当前来源分级显示名（旧数据按来源兜底） */
+const certificationText = computed(() => {
+  const d = detail.value;
+  if (!d) return '';
+  return packageCertificationLabel(d.certification || (d.sourceKind === 'zip' ? 'self' : 'official'));
+});
+
+/** 来源仓库 + 提交 + 路径（有哪个显示哪个；完整值不截断，供核对） */
+const sourceRepoFull = computed(() => {
+  const d = detail.value;
+  if (!d) return '';
+  return [
+    d.sourceRepo || '',
+    d.sourceCommit ? `提交 ${d.sourceCommit}` : '',
+    d.sourcePath ? `路径 ${d.sourcePath}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ');
+});
+const sourceRepoLine = computed(() => sourceRepoFull.value);
+
+const prohibitedList = computed(() => {
+  const list = detail.value?.prohibited;
+  return Array.isArray(list) ? list.map((x) => String(x ?? '').trim()).filter(Boolean) : [];
+});
 
 /** 来源记录长串只显示前 12 位（完整值放 title） */
 const briefSourcePart = (s: string): string => (s.length > 12 ? shortFingerprint(s) : s);
@@ -374,11 +473,18 @@ onBeforeUnmount(() => {
   z-index: 1;
 }
 .epd-head {
+  position: sticky;
+  top: -16px;
+  z-index: 2;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
+  margin: -16px -16px 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--app-rule);
+  background: var(--app-surface);
 }
 .epd-head-tx {
   display: flex;
@@ -437,6 +543,126 @@ onBeforeUnmount(() => {
   color: var(--app-text);
   font-size: var(--dcs-font-xs);
   overflow-wrap: anywhere;
+}
+.epd-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--app-border);
+  border-radius: var(--dcs-radius-md);
+  background: var(--app-ground);
+}
+.epd-preview-ttl {
+  margin: 0;
+  color: var(--app-text);
+  font-size: var(--dcs-font-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.epd-preview-src {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: var(--dcs-font-xs);
+  overflow-wrap: anywhere;
+}
+.epd-cert,
+.epd-gates,
+.epd-cautious {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.epd-cert-list,
+.epd-gates-list,
+.epd-cautious-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.epd-cert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--app-rule);
+  border-radius: var(--dcs-radius-sm);
+  background: var(--app-ground);
+  font-size: var(--dcs-font-xs);
+
+  b {
+    color: var(--app-text);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  span {
+    color: var(--app-muted);
+    overflow-wrap: anywhere;
+  }
+}
+.epd-gates-list {
+  padding-left: 18px;
+  list-style: decimal;
+  color: var(--app-text);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.6;
+
+  li {
+    overflow-wrap: anywhere;
+  }
+}
+.epd-cautious {
+  padding: 10px 12px;
+  border: 1px solid var(--el-color-warning);
+  border-radius: var(--dcs-radius-md);
+  background: var(--el-color-warning-light-9);
+}
+.epd-cautious-hd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--app-text);
+  font-size: var(--dcs-font-sm);
+  font-weight: 600;
+}
+.epd-cautious-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  b {
+    color: var(--app-text);
+    font-size: var(--dcs-font-xs);
+    font-weight: 600;
+  }
+
+  p {
+    margin: 0;
+    color: var(--app-text);
+    font-size: var(--dcs-font-xs);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+}
+.epd-cautious-list {
+  color: var(--app-text);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+
+  li {
+    overflow-wrap: anywhere;
+  }
 }
 .epd-facts {
   display: grid;
@@ -815,13 +1041,15 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 640px) {
   .epd-mask {
-    align-items: flex-end;
+    align-items: stretch;
     padding: 0;
   }
   .epd-dialog {
     width: 100%;
-    max-height: 92vh;
-    border-radius: var(--dcs-radius-lg);
+    max-height: 100vh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: var(--dcs-radius-none);
   }
   .epd-close {
     width: 44px;

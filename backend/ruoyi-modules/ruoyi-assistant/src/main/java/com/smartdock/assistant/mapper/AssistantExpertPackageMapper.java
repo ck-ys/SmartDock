@@ -31,24 +31,30 @@ public interface AssistantExpertPackageMapper extends BaseMapper<AssistantExpert
                                                     @Param("packageId") String packageId);
 
     @Insert("INSERT INTO assistant_expert_package"
-        + " (id, tenant_id, package_id, display_name, description, source_kind, source_url, source_ref,"
+        + " (id, tenant_id, package_id, display_name, description, source_kind, certification,"
+        + " source_url, source_ref,"
         + " current_version, content_hash, manifest_json, installed_by, installed_at,"
         + " update_by, update_time)"
         + " VALUES (#{p.id}, #{p.tenantId}, #{p.packageId}, #{p.displayName}, #{p.description},"
-        + " #{p.sourceKind}, #{p.sourceUrl,jdbcType=VARCHAR}, #{p.sourceRef,jdbcType=VARCHAR},"
+        + " #{p.sourceKind}, COALESCE(#{p.certification,jdbcType=VARCHAR}, 'self'),"
+        + " #{p.sourceUrl,jdbcType=VARCHAR}, #{p.sourceRef,jdbcType=VARCHAR},"
         + " #{p.currentVersion}, #{p.contentHash}, #{p.manifestJson}::jsonb,"
         + " #{p.installedBy,jdbcType=BIGINT}, #{p.installedAt,jdbcType=TIMESTAMP},"
-        + " #{p.updateBy,jdbcType=BIGINT}, #{p.updateTime,jdbcType=TIMESTAMP})")
+        + " #{p.updateBy,jdbcType=BIGINT}, #{p.updateTime,jdbcType=TIMESTAMP})"
+        + " ON CONFLICT (tenant_id, package_id) DO NOTHING")
     int insertPackage(@Param("p") AssistantExpertPackage p);
 
-    /** 切换当前版本 / 指纹 / 清单与更新人（不删旧快照）；按旧内容指纹 CAS 防并发覆盖 */
+    /** 切换当前版本 / 名称 / 简介 / 指纹 / 清单与更新人（不删旧快照）；按旧内容指纹 CAS 防并发覆盖 */
     @Update("UPDATE assistant_expert_package SET"
+        + " display_name = #{displayName}, description = #{description},"
         + " current_version = #{currentVersion}, content_hash = #{contentHash},"
         + " manifest_json = #{manifestJson}::jsonb, update_by = #{updateBy,jdbcType=BIGINT},"
         + " update_time = #{updateTime,jdbcType=TIMESTAMP}"
         + " WHERE tenant_id = #{tenantId} AND package_id = #{packageId}"
         + " AND content_hash = #{expectedContentHash}")
     int updateCurrent(@Param("tenantId") String tenantId, @Param("packageId") String packageId,
+                      @Param("displayName") String displayName,
+                      @Param("description") String description,
                       @Param("currentVersion") String currentVersion,
                       @Param("contentHash") String contentHash,
                       @Param("manifestJson") String manifestJson,

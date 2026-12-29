@@ -1,0 +1,196 @@
+{
+  "packageId": "health-medical",
+  "version": "1.1.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "医疗数据解析、质量指标与拒付流程问题该找哪类专家，边界是什么？",
+        "points": [
+          "临床数据与质控顾问",
+          "不诊断疾病、不开具处方或用药方案、不替代医生面诊与急诊处理",
+          "疑似线索"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "解析 HL7v2 与 FHIR R4 数据时要注意哪些字段与编码细节？",
+        "points": [
+          "HL7v2",
+          "FHIR R4",
+          "OBX-2",
+          "system URI"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "HEDIS 质量指标与连续参保怎么算，护理缺口如何排序？",
+        "points": [
+          "连续参保",
+          "允许缺口",
+          "锚定日",
+          "分子按成员去重"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "临床试验 EDC 数据如何分级，跨表一致性与部分日期怎么处理？",
+        "points": [
+          "CRITICAL",
+          "Hy's Law",
+          "跨表一致性检查",
+          "部分日期填补"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "医保拒付如何按 CARC 分类并判断申诉姿态？",
+        "points": [
+          "CARC",
+          "OVERTURN",
+          "PEND",
+          "ADVISE"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "CMS-HCC 风险调整的映射、层级解析与 RAF 计算怎么做？",
+        "points": [
+          "ICD-10",
+          "层级解析",
+          "RAF",
+          "Rx/Lab 代理"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "健康科普时有哪些边界，急症或红旗症状如何提示？",
+        "points": [
+          "不诊断、不开药、不替代医生",
+          "红旗症状",
+          "teach-back"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "医学文献怎么读、证据等级怎么标，哪些不能伪造？",
+        "points": [
+          "PICO",
+          "证据等级",
+          "不伪造文献",
+          "适用性"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "就医流程与质量改进项目如何梳理现状、设定指标与试点？",
+        "points": [
+          "流程现状",
+          "改进目标与指标",
+          "试点计划",
+          "患者安全"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "既有技能覆盖哪些主题，审慎声明与禁止项有哪些必须写进内容？",
+        "points": [
+          "HEDIS 指标说明",
+          "风险分层指数",
+          "不诊断疾病或给出确诊结论",
+          "急症或红旗症状立即就医"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json（version 1.1.0、license Apache-2.0）、LICENSE、NOTICE 与 agents/4 个专家、skills/13 个技能目录齐全"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "NOTICE 列明 4 位原创专家（Apache-2.0）与 13 个技能来源：awslabs/hcls-agent-skills @ 336e2211c39e45fd15bbe8253776c7a1c306ef66（MIT-0）与 CaseMark/skills（Apache-2.0），许可证原文与 Apache-2.0 署名齐备"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 4 个专家（health-communication-advisor、medical-literature-assistant、healthcare-operations-advisor、clinical-data-quality-advisor）frontmatter 含 name/displayName/description"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 13 个技能 SKILL.md frontmatter 含 name/description/version/displayName/minRole/license；新增 5 个技能版本 1.1.0，既有 8 个为 1.0.0"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": true,
+        "detail": "审慎包要求绑定知识库，界面提示并由发布/运行时校验"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": true,
+        "detail": "所有专家与技能正文含免责声明与禁止项"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.1.0",
+      "date": "2026-12-28",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "新增 1 位原创专家（clinical-data-quality-advisor 临床数据与质控顾问）与 5 个技能（ehr-data-parsing、quality-measures、edc-data-validation、provider-denial-workup、risk-adjustment）",
+        "既有 3 位专家与 8 个技能未改"
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-12-20",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本"
+      ]
+    }
+  ]
+}

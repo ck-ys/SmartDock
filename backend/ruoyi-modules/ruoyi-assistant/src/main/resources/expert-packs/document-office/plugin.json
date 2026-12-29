@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "document-office",
+  "displayName": "文档与办公专家包",
+  "version": "1.0.0",
+  "description": "技术写作、文档质检与办公流程 3 位原创专家 + 4 个文档办公技能（通用办公技能复用应用内置）",
+  "license": "Apache-2.0",
+  "keywords": [
+    "文档",
+    "技术写作",
+    "中文润色",
+    "文档质检",
+    "模板选择",
+    "办公流程"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

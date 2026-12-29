@@ -39,7 +39,7 @@
         </ul>
       </section>
 
-      <!-- F3b 推荐专家包：桌面 4 列 / 手机 2 列；8 卡等高、底行按钮底对齐；成员只读不显示安装 / 更新 -->
+      <!-- F3b 推荐专家包：桌面 4 列 / 手机 2 列；12 卡等高（当前目录）、底行按钮底对齐；成员只读不显示安装 / 更新 -->
       <section ref="recommendedRef" class="ep-section" aria-label="推荐专家包">
         <div class="ep-sec-head">
           <b>推荐专家包</b>
@@ -52,11 +52,21 @@
               <span class="ep-pkg-ico" aria-hidden="true">
                 <component :is="packIconComponent(p.packageId)" />
               </span>
-              <b class="ep-pkg-name" :title="p.name">{{ p.name }}</b>
+              <button
+                type="button"
+                class="ep-pkg-name ep-pkg-name-btn"
+                :title="p.name"
+                @click="openDetail(p.packageId, 'detail')"
+              >
+                {{ p.name }}
+              </button>
             </div>
             <p v-if="pkgSubText(p)" class="ep-pkg-sub">{{ pkgSubText(p) }}</p>
             <p class="ep-pkg-desc" :title="p.description">{{ p.description || '暂无说明' }}</p>
             <div class="ep-pkg-tags">
+              <span v-if="p.certification" class="ep-tag ep-tag-cert">{{ packageCertificationLabel(p.certification) }}</span>
+              <span v-if="p.cautious" class="ep-tag ep-tag-warn">审慎</span>
+              <span v-if="p.version" class="ep-tag ep-tag-ver">{{ packageVersionTag(p.version) }}</span>
               <span class="ep-tag">{{ p.expertCount }} 位专家</span>
               <span class="ep-tag">{{ p.skillCount }} 个技能</span>
               <span class="ep-tag">{{ p.license || '许可未标注' }}</span>
@@ -114,7 +124,7 @@
             </div>
             <div class="ep-inst-side">
               <span class="ep-tag" :class="installedBadge(row).cls">{{ installedBadge(row).text }}</span>
-              <span class="ep-inst-ver">{{ packageVersionTag(row.currentVersion) || '—' }}</span>
+              <span class="ep-inst-ver">当前 {{ packageVersionTag(row.currentVersion) || '—' }}</span>
               <div class="ep-ops">
                 <button type="button" class="ep-btn ep-detail" @click="openDetail(row.packageId, 'detail')">详情</button>
                 <template v-if="canManage">
@@ -128,11 +138,22 @@
       </section>
     </template>
 
-    <!-- 审慎包（健康 / 社工）安装前二次确认（Q3-1） -->
+    <!-- 审慎包安装前二次确认：免责声明 / 禁止项来自包元数据，知识库要求为统一文案，不写死具体领域 -->
     <div v-if="cautiousTarget" class="ep-mask" role="presentation" @click.self="cautiousBusy || (cautiousTarget = null)">
       <div class="ep-dialog" role="dialog" aria-modal="true" aria-label="确认安装审慎专家包">
         <b class="ep-dialog-ttl">确认安装「{{ cautiousTarget.name }}」？</b>
-        <p class="ep-dialog-tx">这个专家包属于审慎内容（健康 / 社工）：只做辅助参考，不替代医生、持证社工或机构判断。安装后的专家先进入草稿，审核通过后才共享。</p>
+        <p class="ep-dialog-tx">这个专家包属于审慎内容：只做辅助参考，不能替代专业机构或持证人员的判断。安装后的专家先进入草稿，审核通过后才共享。</p>
+        <div v-if="cautiousDisclaimer" class="ep-dialog-block">
+          <b>免责声明</b>
+          <p class="ep-dialog-tx">{{ cautiousDisclaimer }}</p>
+        </div>
+        <div v-if="cautiousProhibited.length" class="ep-dialog-block">
+          <b>禁止项</b>
+          <ul class="ep-dialog-list">
+            <li v-for="(item, i) in cautiousProhibited" :key="`${i}:${item}`">{{ item }}</li>
+          </ul>
+        </div>
+        <p class="ep-dialog-req">安装后需要绑定知识库，并选择「不回答并提示稍后重试」；安装完成后到「专家」页编辑对应专家，在「知识来源」里完成绑定。</p>
         <div class="ep-dialog-foot">
           <button type="button" class="ep-btn" :disabled="cautiousBusy" @click="cautiousTarget = null">取消</button>
           <button type="button" class="ep-btn ep-btn-primary ep-cautious-ok" :disabled="cautiousBusy" @click="confirmCautious">
@@ -184,6 +205,7 @@ import {
   installExpertPackage,
   listExpertPackages,
   packageCategoryLabel,
+  packageCertificationLabel,
   packageErrorMessage,
   packageSourceKindLabel,
   packageUpdateStatusText,
@@ -222,6 +244,11 @@ const busyKey = ref('');
 const importOpen = ref(false);
 const cautiousTarget = ref<PackageSummary | null>(null);
 const cautiousBusy = ref(false);
+const cautiousDisclaimer = computed(() => (cautiousTarget.value?.disclaimer || '').trim());
+const cautiousProhibited = computed(() => {
+  const list = cautiousTarget.value?.prohibited;
+  return Array.isArray(list) ? list.map((x) => String(x ?? '').trim()).filter(Boolean) : [];
+});
 const detailId = ref('');
 const detailIntent = ref<'detail' | 'rollback'>('detail');
 const detailKey = ref('');
@@ -252,6 +279,7 @@ function pkgSubText(p: PackageSummary): string {
 function pkgFootNote(p: PackageSummary): string {
   if (p.hasUpdate === true) {
     const next = packageVersionTag(p.version);
+    if (!props.canManage) return next ? `管理员可更新 ${next}` : '管理员可更新';
     return next ? `可更新 ${next}` : '可更新';
   }
   if (p.installed) return `已装 ${packageVersionTag(p.installedVersion || p.currentVersion) || '—'}`;
@@ -378,8 +406,12 @@ function closeUpdate(): void {
   updateTarget.value = null;
 }
 
-function onUpdateConfirmed(): void {
-  notice.value = '已更新专家包';
+function onUpdateConfirmed(info?: { packageName?: string; fromVersion?: string; toVersion?: string }): void {
+  const name = info?.packageName || updateTarget.value?.name || '';
+  const from = packageVersionTag(info?.fromVersion);
+  const to = packageVersionTag(info?.toVersion);
+  const progress = to ? (from ? `（${from} → ${to}）` : `到 ${to}`) : '';
+  notice.value = name ? `已更新专家包「${name}」${progress}` : `已更新专家包${progress}`;
   void reload();
 }
 
@@ -473,6 +505,18 @@ onBeforeUnmount(() => {
     cursor: not-allowed;
   }
 }
+.ep-pkg-name-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
 .ep-btn-primary {
   border-color: var(--el-color-primary);
   background: var(--el-color-primary);
@@ -506,6 +550,13 @@ onBeforeUnmount(() => {
 }
 .ep-tag-mut {
   color: var(--app-muted);
+}
+.ep-tag-cert {
+  border-color: var(--app-rule);
+  color: var(--app-text);
+}
+.ep-tag-ver {
+  font-variant-numeric: tabular-nums;
 }
 .ep-link {
   padding: 0;
@@ -850,6 +901,40 @@ onBeforeUnmount(() => {
   color: var(--app-muted);
   font-size: var(--dcs-font-xs);
   line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ep-dialog-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+
+  b {
+    color: var(--app-text);
+    font-size: var(--dcs-font-xs);
+    font-weight: 600;
+  }
+}
+.ep-dialog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 16px;
+  color: var(--app-text);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ep-dialog-req {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--app-border);
+  border-radius: var(--dcs-radius-md);
+  background: var(--app-ground);
+  color: var(--app-text);
+  font-size: var(--dcs-font-xs);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .ep-dialog-foot {

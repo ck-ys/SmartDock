@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "enterprise-management",
+  "displayName": "企业管理专家包",
+  "version": "1.0.0",
+  "description": "战略规划、组织流程与经营汇报 3 位原创专家 + 8 个企业管理与运营技能",
+  "license": "Apache-2.0",
+  "keywords": [
+    "战略规划",
+    "董事会汇报",
+    "KPI 看板",
+    "竞争分析",
+    "变革管理",
+    "流程制度"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

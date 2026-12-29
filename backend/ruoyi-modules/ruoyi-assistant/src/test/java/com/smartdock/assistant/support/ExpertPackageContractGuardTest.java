@@ -52,7 +52,9 @@ class ExpertPackageContractGuardTest {
         assertTenant(pkg.get("deleteByTenant"), "deleteByTenant");
         assertThat(pkg.get("insertPackage")).contains("tenant_id")
             .contains("manifest_json").contains("::jsonb");
-        assertThat(pkg.get("updateCurrent")).contains("manifest_json = #{manifestJson}::jsonb");
+        assertThat(pkg.get("updateCurrent")).contains("manifest_json = #{manifestJson}::jsonb")
+            .contains("display_name = #{displayName}")
+            .contains("description = #{description}");
         assertThat(pkg.get("updateCurrent")).contains("AND content_hash = #{expectedContentHash}");
 
         Map<String, String> ver = sqlByMethod(AssistantExpertPackageVersionMapper.class);

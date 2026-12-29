@@ -12,19 +12,23 @@ vi.mock('@/utils/request', () => ({ default: vi.fn() }));
 
 import request from '@/utils/request';
 import {
+  buildKbCallLogParams,
   buildKbConnectionPayload,
   buildKbTestPayload,
   deleteKbDocument,
   getKbConnection,
+  isKbForbiddenError,
   isPrivateNetworkConfirmRequired,
   kbErrorMessage,
   kbUploadErrorMessage,
+  listKbCallLogs,
   listKbDocuments,
   listKbKnowledgeBases,
   listKbProviders,
   retryKbDocument,
   saveKbConnection,
   testKbConnection,
+  unwrapKbCallLogPage,
   unwrapKbConnection,
   unwrapKbDocument,
   unwrapKbDocuments,
@@ -238,7 +242,7 @@ describe('保存 / 测试连接入参（PUT /connection、POST /connection/test�
   it('测试连接入参不带 allowedKbIds / kbNames；带 allowPrivateNetwork 与可选 apiKey', () => {
     const inputWithExtras = {
       provider: 'WEKNORA',
-      baseUrl: 'http://192.168.3.12:18080',
+      baseUrl: 'http://kb.example.test:18080',
       apiKey: '',
       workspaceRef: 'ws-a',
       allowedKbIds: ['kb-1'],
@@ -248,7 +252,7 @@ describe('保存 / 测试连接入参（PUT /connection、POST /connection/test�
     const payload = buildKbTestPayload(inputWithExtras);
     expect(payload).toEqual({
       provider: 'WEKNORA',
-      baseUrl: 'http://192.168.3.12:18080',
+      baseUrl: 'http://kb.example.test:18080',
       workspaceRef: 'ws-a',
       allowPrivateNetwork: true
     });
@@ -462,5 +466,207 @@ describe('错误识别与人话文案', () => {
     expect(kbUploadErrorMessage({ message: '知识库服务暂时不可用' })).toBe('知识库服务暂时不可用');
     expect(kbUploadErrorMessage({ response: { data: { msg: '单个文件不能超过 50 MB' } } })).toBe('单个文件不能超过 50 MB');
     expect(kbUploadErrorMessage(null)).toBe('上传失败，请稍后重试');
+  });
+});
+
+const CALL_LOG_PAGE_CAMEL = {
+  total: 45,
+  pageNum: 1,
+  pageSize: 20,
+  retentionDays: 90,
+  items: [
+    {
+      id: '1888000000000000001',
+      connectionId: 100,
+      connectionName: '公司制度库',
+      expertId: 'expert-1',
+      queryText: '请假流程是什么',
+      queryHash: 'hash-abc',
+      hitCount: 2,
+      durationMs: 120,
+      status: 'OK',
+      errorType: null,
+      createTime: '2026-12-23 14:20:00'
+    }
+  ],
+  summary: {
+    totalCalls: 12,
+    citationHitCount: 8,
+    citationHitRate: 66.7,
+    acceptancePassed: 10,
+    acceptanceTotal: 10,
+    acceptanceCheckedAt: '2026-12-28',
+    acceptanceMethod: '本地模拟连接自动验收（固定 10 题要点命中）；真实 WeKnora 内容待部署环境复测'
+  }
+};
+
+describe('检索日志解包（GET /call-logs）', () => {
+  it('完整 camelCase：R 包装 / AxiosResponse 套 R / 裸对象解出同一份分页与汇总', () => {
+    for (const raw of [R(CALL_LOG_PAGE_CAMEL), { data: R(CALL_LOG_PAGE_CAMEL) }, CALL_LOG_PAGE_CAMEL]) {
+      const page = unwrapKbCallLogPage(raw);
+      expect(page.total).toBe(45);
+      expect(page.pageNum).toBe(1);
+      expect(page.pageSize).toBe(20);
+      expect(page.retentionDays).toBe(90);
+      expect(page.items).toHaveLength(1);
+      expect(page.items[0]).toEqual(CALL_LOG_PAGE_CAMEL.items[0]);
+      expect(page.summary).toEqual(CALL_LOG_PAGE_CAMEL.summary);
+    }
+  });
+
+  it('snake_case 兼容：旧行 queryText 为 null；字段逐个对位', () => {
+    const page = unwrapKbCallLogPage(
+      R({
+        total: '3',
+        page_num: '2',
+        page_size: '50',
+        retention_days: 90,
+        items: [
+          {
+            id: 9001,
+            connection_id: 'conn-9',
+            connection_name: null,
+            expert_id: 5,
+            query_text: null,
+            query_hash: 'only-hash',
+            hit_count: '0',
+            duration_ms: null,
+            status: 'blocked',
+            error_type: 'KB_BLOCKED',
+            create_time: '2026-12-22 09:05:00'
+          }
+        ],
+        summary: {
+          total_calls: 20,
+          citation_hit_count: 5,
+          citation_hit_rate: 25,
+          acceptance_passed: null,
+          acceptance_total: 10,
+          acceptance_checked_at: null,
+          acceptance_method: null
+        }
+      })
+    );
+    expect(page.total).toBe(3);
+    expect(page.pageNum).toBe(2);
+    expect(page.pageSize).toBe(50);
+    expect(page.items[0]).toMatchObject({
+      id: 9001,
+      connectionId: 'conn-9',
+      connectionName: null,
+      expertId: 5,
+      queryText: null,
+      queryHash: 'only-hash',
+      hitCount: 0,
+      durationMs: null,
+      status: 'BLOCKED',
+      errorType: 'KB_BLOCKED',
+      createTime: '2026-12-22 09:05:00'
+    });
+    expect(page.summary).toEqual({
+      totalCalls: 20,
+      citationHitCount: 5,
+      citationHitRate: 25,
+      acceptancePassed: null,
+      acceptanceTotal: 10,
+      acceptanceCheckedAt: null,
+      acceptanceMethod: null
+    });
+  });
+
+  it('缺省与异常输入回落安全默认值：空页、未知状态按失败、命中数缺省 0、分页封顶 100', () => {
+    const empty = unwrapKbCallLogPage(null);
+    expect(empty).toEqual({
+      total: 0,
+      pageNum: 1,
+      pageSize: 20,
+      retentionDays: 90,
+      items: [],
+      summary: {
+        totalCalls: 0,
+        citationHitCount: 0,
+        citationHitRate: null,
+        acceptancePassed: null,
+        acceptanceTotal: null,
+        acceptanceCheckedAt: null,
+        acceptanceMethod: null
+      }
+    });
+    const weird = unwrapKbCallLogPage(
+      R({
+        pageNum: 0,
+        pageSize: 500,
+        items: [{ id: 'x', status: 'weird', query_text: '  问题  ' }]
+      })
+    );
+    expect(weird.total).toBe(1);
+    expect(weird.pageNum).toBe(1);
+    expect(weird.pageSize).toBe(100);
+    expect(weird.items[0].status).toBe('ERROR');
+    expect(weird.items[0].hitCount).toBe(0);
+    expect(weird.items[0].queryText).toBe('问题');
+    expect(weird.retentionDays).toBe(90);
+  });
+
+  it('buildKbCallLogParams：默认值与封顶；可选筛选空值不发送，状态非法不发送', () => {
+    expect(buildKbCallLogParams()).toEqual({ pageNum: 1, pageSize: 20 });
+    expect(buildKbCallLogParams({ pageNum: 0, pageSize: 500 })).toEqual({ pageNum: 1, pageSize: 100 });
+    expect(buildKbCallLogParams({ pageNum: 3, pageSize: 10 })).toEqual({ pageNum: 3, pageSize: 10 });
+    expect(
+      buildKbCallLogParams({
+        pageNum: 2,
+        status: 'blocked',
+        connectionId: 100,
+        keyword: ' 请假 ',
+        from: '2026-12-01',
+        to: '2026-12-28'
+      })
+    ).toEqual({
+      pageNum: 2,
+      pageSize: 20,
+      status: 'BLOCKED',
+      connectionId: 100,
+      keyword: '请假',
+      from: '2026-12-01',
+      to: '2026-12-28'
+    });
+    expect(
+      buildKbCallLogParams({
+        status: 'NOPE',
+        connectionId: '',
+        keyword: '   ',
+        from: '',
+        to: ''
+      })
+    ).toEqual({ pageNum: 1, pageSize: 20 });
+    expect(buildKbCallLogParams({ connectionId: 'conn-9' })).toEqual({
+      pageNum: 1,
+      pageSize: 20,
+      connectionId: 'conn-9'
+    });
+  });
+
+  it('listKbCallLogs 走统一 request、GET /assistant/knowledge/call-logs、silent，并解包分页', async () => {
+    requestMock.mockResolvedValueOnce(R(CALL_LOG_PAGE_CAMEL) as never);
+    const page = await listKbCallLogs();
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/assistant/knowledge/call-logs',
+      method: 'get',
+      params: { pageNum: 1, pageSize: 20 },
+      custom: { silent: true }
+    });
+    expect(page.total).toBe(45);
+    expect(page.items[0].queryText).toBe('请假流程是什么');
+  });
+
+  it('isKbForbiddenError：业务码 403 / HTTP 403 / response.data.code=403 识别；其余不误判', () => {
+    expect(isKbForbiddenError({ code: 403 })).toBe(true);
+    expect(isKbForbiddenError({ response: { status: 403 } })).toBe(true);
+    expect(isKbForbiddenError({ response: { data: { code: 403 } } })).toBe(true);
+    expect(isKbForbiddenError({ status: 403 })).toBe(true);
+    expect(isKbForbiddenError({ code: 500 })).toBe(false);
+    expect(isKbForbiddenError({ response: { status: 500 } })).toBe(false);
+    expect(isKbForbiddenError(new Error('检索日志接口挂了'))).toBe(false);
+    expect(isKbForbiddenError(null)).toBe(false);
   });
 });

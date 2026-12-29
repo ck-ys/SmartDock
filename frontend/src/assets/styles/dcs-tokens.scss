@@ -51,6 +51,7 @@
   --dcs-gradient-warning: linear-gradient(135deg, var(--el-color-warning), var(--el-color-warning-light-3));
 
   // === 圆角 4 档(2026-10-17 画像五维批 Y1 收敛, 禁新增档外值) ===
+  --dcs-radius-none: 0; // 全屏弹层等需要直角复位处
   --dcs-radius-xs: 2px; // 徽标/进度条圆头内元素
   --dcs-radius-sm: 4px; // 按钮/输入框/胶囊(EP 默认对齐)
   --dcs-radius-md: 8px; // 卡片/弹层/抽屉内区块

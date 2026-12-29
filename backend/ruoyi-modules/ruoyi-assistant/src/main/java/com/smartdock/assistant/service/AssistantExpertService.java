@@ -6,6 +6,7 @@ import com.smartdock.assistant.domain.model.AssistantExpertPackage;
 import com.smartdock.assistant.domain.model.AssistantExpertReview;
 import com.smartdock.assistant.domain.model.AssistantSubagentDef;
 import com.smartdock.assistant.domain.model.KbBinding;
+import com.smartdock.assistant.domain.model.KbConnection;
 import com.smartdock.assistant.domain.vo.AssistantExpertDetailVo;
 import com.smartdock.assistant.domain.vo.AssistantExpertListVo;
 import com.smartdock.assistant.domain.vo.AssistantExpertReviewVo;
@@ -13,6 +14,7 @@ import com.smartdock.assistant.domain.vo.AssistantExpertVo;
 import com.smartdock.assistant.mapper.AssistantExpertPackageMapper;
 import com.smartdock.assistant.mapper.AssistantExpertReviewMapper;
 import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
+import com.smartdock.assistant.support.ExpertPackageScanner;
 import com.smartdock.assistant.support.ExpertSnapshot;
 import com.smartdock.assistant.support.ExpertSnapshotCodec;
 import com.smartdock.assistant.support.KbBindingCodec;
@@ -67,23 +69,38 @@ public class AssistantExpertService {
         "read_file", "grep_files", "glob_files", "list_files", "doc_toolbox");
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** 审慎专家约束未满足时的统一错误文案（提交 / 审核通过 / 会话绑定 / 快照装配共用） */
+    public static final String CAUTIOUS_KB_REQUIRED_MESSAGE =
+        "审慎专家必须绑定知识库，并选择「知识库不可用时拒绝回答」";
+
     private final AssistantSubagentDefMapper defMapper;
     private final AssistantExpertReviewMapper reviewMapper;
     private final AssistantExpertPackageMapper packageMapper;
+    /** 审慎边界校验用：查连接是否存在/启用与允许知识库范围（只读；单测兼容构造可为 null） */
+    private final AssistantKbConnectionService kbConnectionService;
 
     @Autowired
     public AssistantExpertService(AssistantSubagentDefMapper defMapper,
                                   AssistantExpertReviewMapper reviewMapper,
-                                  AssistantExpertPackageMapper packageMapper) {
+                                  AssistantExpertPackageMapper packageMapper,
+                                  AssistantKbConnectionService kbConnectionService) {
         this.defMapper = defMapper;
         this.reviewMapper = reviewMapper;
         this.packageMapper = packageMapper;
+        this.kbConnectionService = kbConnectionService;
+    }
+
+    /** 单测兼容构造：不查专家包表，来源包显示名留空。 */
+    public AssistantExpertService(AssistantSubagentDefMapper defMapper,
+                                  AssistantExpertReviewMapper reviewMapper,
+                                  AssistantExpertPackageMapper packageMapper) {
+        this(defMapper, reviewMapper, packageMapper, null);
     }
 
     /** 单测兼容构造：不查专家包表，来源包显示名留空。 */
     public AssistantExpertService(AssistantSubagentDefMapper defMapper,
                                   AssistantExpertReviewMapper reviewMapper) {
-        this(defMapper, reviewMapper, null);
+        this(defMapper, reviewMapper, null, null);
     }
 
     // ------------------------------------------------------------------
@@ -247,6 +264,10 @@ public class AssistantExpertService {
         if (sourceKind == null || sourceKind.isBlank()) {
             sourceKind = "1".equals(row.getBuiltin()) ? "builtin" : "manual";
         }
+        ExpertPackageContentService.RecommendedMeta meta =
+            ExpertPackageContentService.defaultRecommendedMeta(row.getPackageId());
+        boolean cautious = meta != null ? meta.cautious()
+            : ExpertPackageScanner.isCautiousPackage(row.getPackageId());
         return new AssistantExpertDetailVo(
             row.getId(),
             row.getSlug(),
@@ -277,7 +298,11 @@ public class AssistantExpertService {
             parseKbBindingOrNull(row.getKbBinding()),
             row.getPackageId(),
             row.getPackageVersion(),
-            row.getPackageId() == null ? null : packageDisplayName);
+            row.getPackageId() == null ? null : packageDisplayName,
+            cautious,
+            "1".equals(row.getKbEnforced()),
+            meta != null && meta.disclaimer() != null ? meta.disclaimer() : "",
+            meta != null ? meta.prohibited() : List.of());
     }
 
     /** 按来源包 id 批量取包显示名（同租户；包被移除时该 id 不在 map 中）。 */
@@ -448,6 +473,10 @@ public class AssistantExpertService {
         if (sourceKind == null || sourceKind.isBlank()) {
             sourceKind = "1".equals(row.getBuiltin()) ? "builtin" : "manual";
         }
+        ExpertPackageContentService.RecommendedMeta meta =
+            ExpertPackageContentService.defaultRecommendedMeta(row.getPackageId());
+        boolean cautious = meta != null ? meta.cautious()
+            : ExpertPackageScanner.isCautiousPackage(row.getPackageId());
         return new AssistantExpertVo(
             row.getId(),
             row.getSlug(),
@@ -467,7 +496,9 @@ public class AssistantExpertService {
             ownerName,
             row.getPackageId(),
             row.getPackageVersion(),
-            row.getPackageId() == null ? null : packageDisplayName);
+            row.getPackageId() == null ? null : packageDisplayName,
+            cautious,
+            "1".equals(row.getKbEnforced()));
     }
 
     /** 解析用户昵称查询结果（userid / nickname）；null 或非数字 id 跳过。包级可见供单测。 */
@@ -519,12 +550,66 @@ public class AssistantExpertService {
                 tenantId, expertId);
             throw unavailableExpert();
         }
+        if ("1".equals(def.getKbEnforced())) {
+            requireCautiousBinding(tenantId, expertId, parseKbBindingOrNull(def.getKbBinding()),
+                kbConnectionService);
+        }
         return expertId;
     }
 
     /** 绑定失败统一文案（400）：调用方据此明确提示用户重新选择。 */
     static ServiceException unavailableExpert() {
         return new ServiceException("这位专家已不可用，请重新选择", 400);
+    }
+
+    /**
+     * 审慎边界强制校验（kb_enforced=1 / 快照 kbEnforced=true 时调用）：有效绑定（enabled=true、
+     * kbIds 非空）、failurePolicy=BLOCK、connectionId 可查且启用、kbIds 在 allowedKbIds 内。
+     * 不通过记 {@code [CautiousGuard]} deny 并抛 400 统一人话文案；通过记 allow。
+     */
+    static void requireCautiousBinding(String tenantId, Object expertKey, KbBinding binding,
+                                       AssistantKbConnectionService connectionService) {
+        String reason = cautiousDenyReason(tenantId, binding, connectionService);
+        if (reason != null) {
+            log.info("[CautiousGuard] tenant={} expert={} action=deny reason={}",
+                tenantId, expertKey, reason);
+            throw new ServiceException(CAUTIOUS_KB_REQUIRED_MESSAGE, 400);
+        }
+        log.info("[CautiousGuard] tenant={} expert={} action=allow reason={}",
+            tenantId, expertKey, "binding_ok");
+    }
+
+    /** 审慎专家绑定不满足的原因码（null=满足）；不拼接任何知识库内容或凭据。 */
+    static String cautiousDenyReason(String tenantId, KbBinding binding,
+                                     AssistantKbConnectionService connectionService) {
+        if (binding == null) {
+            return "kb_binding_missing";
+        }
+        if (!binding.enabled()) {
+            return "kb_binding_disabled";
+        }
+        if (binding.kbIds().isEmpty()) {
+            return "kb_ids_empty";
+        }
+        if (!KbBinding.POLICY_BLOCK.equals(binding.failurePolicy())) {
+            return "failure_policy_not_block";
+        }
+        if (connectionService == null || binding.connectionId() == null) {
+            return "connection_unavailable";
+        }
+        KbConnection conn = connectionService.findConnection(tenantId, binding.connectionId());
+        if (conn == null) {
+            return "connection_unavailable";
+        }
+        if (!"1".equals(conn.getEnabled())) {
+            return "connection_disabled";
+        }
+        try {
+            KbBindingCodec.requireWithinAllowed(binding, connectionService.allowedKbIds(conn));
+        } catch (ServiceException e) {
+            return "kb_not_allowed";
+        }
+        return null;
     }
 
     /**
@@ -551,6 +636,10 @@ public class AssistantExpertService {
         }
         try {
             ExpertSnapshot snapshot = ExpertSnapshotCodec.verify(def.getPublishedSnapshot(), def.getSnapshotSha256());
+            // 审慎边界：快照带 kbEnforced=true 时装配前 fail-closed 校验绑定仍满足（BLOCK + 连接可用 + 范围合规）
+            if (snapshot.kbEnforced()) {
+                requireCautiousBinding(tenantId, expertId, snapshot.kbBinding(), kbConnectionService);
+            }
             if ("1".equals(def.getDelFlag())) {
                 log.info("[Expert] 专家已删除，历史会话继续按冻结快照运行 tenant={} expertId={} slug={}",
                     tenantId, expertId, def.getSlug());

@@ -1,0 +1,63 @@
+# NOTICE — 企业管理专家包（enterprise-management）
+
+- 包版本：1.0.0
+- 来源快照日期：2026-12-28
+- 包整体许可：Apache-2.0
+- 生成方式：内置推荐专家包（随应用提供，管理员确认安装后进入租户）
+
+## 内容来源
+
+### 专家定义
+3 位专家（战略与经营顾问、组织与流程顾问、董事会与汇报顾问）为本项目原创中文提示词（Apache-2.0），按「职责 + 方法框架 + 输出格式 + 边界与不做」设计，未从上游逐字复制。
+
+### 技能清单
+| 技能 | 来源 | 上游路径 | 许可 | 处理方式 |
+|---|---|---|---|---|
+| `strategic-planning` | `w95/awesome-claude-corporate-skills` | `01-executive-leadership/strategic-planning/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写 + 去除外部工具依赖） |
+| `board-meeting-prep` | `w95/awesome-claude-corporate-skills` | `01-executive-leadership/board-meeting-prep/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写 + 去除外部工具依赖） |
+| `kpi-dashboard` | `w95/awesome-claude-corporate-skills` | `01-executive-leadership/kpi-dashboard/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写 + 去除外部工具依赖） |
+| `competitive-analysis` | `w95/awesome-claude-corporate-skills` | `01-executive-leadership/competitive-analysis/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写 + 去除演示文稿/脚本工具依赖） |
+| `change-management` | `w95/awesome-claude-corporate-skills` | `01-executive-leadership/change-management/SKILL.md` | MIT | 正文中文化改写并扩充（frontmatter 重写 + 去除外部工具依赖） |
+| `risk-assessment` | `w95/awesome-claude-corporate-skills` | `01-executive-leadership/risk-assessment/SKILL.md` | MIT | 正文中文化改写并扩充（frontmatter 重写 + 去除外部工具依赖） |
+| `business-case-builder` | `w95/awesome-claude-corporate-skills` | `07-operations/business-case-builder/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写 + 去除外部工具依赖） |
+| `sop-builder` | `w95/awesome-claude-corporate-skills` | `07-operations/sop-builder/SKILL.md` | MIT | 正文中文化改写并裁剪（frontmatter 重写 + 去除外部工具依赖） |
+
+## 修改说明
+
+技能 frontmatter 重写为 SmartDock 格式（name / description / version / displayName / minRole / license）；上游仓库中未随技能附带脚本/钩子依赖，本包仅保留纯 Markdown 正文改写；技能正文全部中文化并按 SmartDock 篇幅裁剪或扩充，去掉对特定演示软件、外部系统或脚本的依赖，改为给出分析步骤、表格骨架与人工可执行检查；专家定义均为本项目原创中文，不含上游文本。所选 8 个技能在 `01-executive-leadership/` 与 `07-operations/` 下均无独立子目录许可文件。
+
+## 许可证说明
+
+本包整体与 3 位原创专家采用 Apache-2.0（全文见包根 LICENSE）。8 个技能均来自 MIT 许可仓库 `w95/awesome-claude-corporate-skills`，保留其 MIT 许可，许可证原文见下。
+
+## 上游仓库与 commit
+
+- `https://github.com/w95/awesome-claude-corporate-skills` @ `fa794a30d7eb47037aac4b1e40e24c75bb8617af`（MIT）
+
+## 第三方许可证原文
+
+### w95/awesome-claude-corporate-skills（MIT）
+
+```text
+MIT License
+
+Copyright (c) 2026 Enrike
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
