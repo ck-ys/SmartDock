@@ -1,11 +1,14 @@
 package com.smartdock.service.impl;
 
+import com.smartdock.domain.AiConfig;
+import org.dromara.common.core.exception.ServiceException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 额度三级管控批（2026-11-26 / Q13=1 + Q22=1）倍率换算纯函数单测（板 07「② 倍率换算」）。
@@ -92,6 +95,21 @@ class AiCreditRateMathUnitTest {
     void 手工系数非一的正数照收() {
         assertThat(AiCreditServiceImpl.resolveManualFactor(new BigDecimal("2.5")))
             .isEqualByComparingTo(new BigDecimal("2.5"));
+    }
+
+    @Test
+    void 显式积分价模型拒绝改手工倍率_旧人民币模型仍允许() {
+        AiConfig explicit = new AiConfig();
+        explicit.setCreditPricingMode("TOKEN");
+        explicit.setCreditInputPerMillion(new BigDecimal("5000"));
+        explicit.setCreditOutputPerMillion(new BigDecimal("10000"));
+        assertThatThrownBy(() -> AiCreditServiceImpl.ensureManualMultiplierAllowed(explicit))
+            .isInstanceOf(ServiceException.class)
+            .hasMessageContaining("积分价就是最终扣分");
+
+        AiConfig legacy = new AiConfig();
+        legacy.setBillingMode("OFFICIAL_TOKEN");
+        AiCreditServiceImpl.ensureManualMultiplierAllowed(legacy);
     }
 
     /* ===== ⑥ 写入口径（2026-11-26 活体实测缺陷回归） ===== */

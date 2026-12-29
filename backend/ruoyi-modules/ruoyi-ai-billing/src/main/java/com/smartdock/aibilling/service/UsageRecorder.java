@@ -3,6 +3,7 @@ package com.smartdock.aibilling.service;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.smartdock.aibilling.support.AiCreditPricing;
 import com.smartdock.aibilling.support.AiUsageCostSupport;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.domain.AiModelPrice;
@@ -117,9 +118,18 @@ public class UsageRecorder {
                     config.getTenantId(), caller, usage.getUsageId());
                 return;
             }
-            // 成功调用才扣；失败不扣
-            if (!(success && billing.costAmount() != null
-                && billing.costAmount().compareTo(BigDecimal.ZERO) > 0)) {
+            boolean prepaid = billingResolver != null && billingResolver.hasPrepaidLayer(config.getTenantId());
+            BigDecimal multiplier = prepaid ? effectiveMultiplier(config) : BigDecimal.ONE;
+            boolean explicitCredit = prepaid && AiCreditPricing.hasExplicitPricing(config);
+            long explicitCredits = explicitCredit && success
+                ? usageCreditsOf(config, usageSnapshot) : 0;
+            boolean explicitFree = AiCreditPricing.isExplicitFree(config.getCreditPricingMode());
+            // 成功调用才扣；失败不扣。积分优先：显式积分价按积分价算，不看人民币成本是否为 0；
+            // 显式免费（credit_pricing_mode=FREE）两种租户都不扣
+            boolean chargeable = success && !explicitFree && (explicitCredit
+                ? explicitCredits > 0
+                : billing.costAmount() != null && billing.costAmount().compareTo(BigDecimal.ZERO) > 0);
+            if (!chargeable) {
                 return;
             }
             try {
@@ -128,10 +138,8 @@ public class UsageRecorder {
                     + ":" + usage.getUsageId();
                 // 两层账本：同一轮两层流水共用一个请求号（usageId 天然唯一）
                 String requestId = "req-" + usage.getUsageId();
-                boolean prepaid = billingResolver != null && billingResolver.hasPrepaidLayer(config.getTenantId());
-                BigDecimal multiplier = prepaid ? effectiveMultiplier(config) : BigDecimal.ONE;
                 ChargeOutcome outcome = settleLayers(config, usage, billing, idempotencyKey, requestId,
-                    multiplier, prepaid, billing.costAmount(), null);
+                    multiplier, prepaid, billing.costAmount(), null, usageSnapshot, price);
                 if (outcome.replayed()) {
                     return;
                 }
@@ -353,8 +361,13 @@ public class UsageRecorder {
         if (requestId == null || requestId.isBlank()) {
             requestId = "req-" + usage.getUsageId();
         }
-        boolean chargeable = success && billing.costAmount() != null
-            && billing.costAmount().compareTo(BigDecimal.ZERO) > 0;
+        boolean prepaidExplicitCredit = prepaid && AiCreditPricing.hasExplicitPricing(config);
+        long explicitCredits = prepaidExplicitCredit && success
+            ? usageCreditsOf(config, usageSnapshot) : 0;
+        boolean explicitFree = AiCreditPricing.isExplicitFree(config.getCreditPricingMode());
+        boolean chargeable = success && !explicitFree && (prepaidExplicitCredit
+            ? explicitCredits > 0
+            : billing.costAmount() != null && billing.costAmount().compareTo(BigDecimal.ZERO) > 0);
         if (!chargeable) {
             usage.setPricingSnapshot(snapshot);
             usageMapper.insert(usage);
@@ -367,7 +380,7 @@ public class UsageRecorder {
             return new SettlementResult(usage.getUsageId(), "NONE", 0, null);
         }
         ChargeOutcome outcome = settleLayers(config, usage, billing, idempotencyKey, requestId,
-            multiplier, prepaid, unitPriceSnapshot, automationRunId);
+            multiplier, prepaid, unitPriceSnapshot, automationRunId, usageSnapshot, price);
         if (outcome.replayed()) {
             // 同事务内重放：不插 usage、不再扣钱包（ON CONFLICT 已吸收）
             return new SettlementResult(null, null, 0, null);
@@ -388,8 +401,11 @@ public class UsageRecorder {
         return new SettlementResult(usage.getUsageId(), source, outcome.credits(), outcome.walletAmount());
     }
 
-    /** 两层账本（Q2/Q4）：同一轮预付层与钱包层共用一个乘法口径——平台系数 × 手工系数 */
+    /** 两层账本（Q2/Q4）：旧人民币换算共用平台系数 × 手工系数；显式积分价即最终价，倍率记 1 */
     private BigDecimal effectiveMultiplier(AiConfig config) {
+        if (AiCreditPricing.hasExplicitPricing(config)) {
+            return BigDecimal.ONE;
+        }
         BigDecimal model = config.getCreditMultiplier();
         BigDecimal manual = (model == null || model.signum() <= 0) ? BigDecimal.ONE : model;
         try {
@@ -398,6 +414,17 @@ public class UsageRecorder {
             log.warn("[AiBilling] 平台系数读取失败, 按 1.0 × 手工系数结算: config={}", config.getConfigId());
             return manual;
         }
+    }
+
+    /** 显式积分价按实际 token 用量算分（免费/按次/按量走 AiCreditPricing；无显式积分价返回 0） */
+    private long usageCreditsOf(AiConfig config, AiTokenUsageSnapshot usageSnapshot) {
+        if (config == null || !AiCreditPricing.hasExplicitPricing(config)) {
+            return 0;
+        }
+        int prompt = usageSnapshot == null || usageSnapshot.promptTokens() == null ? 0 : usageSnapshot.promptTokens();
+        int cached = usageSnapshot == null || usageSnapshot.cachedPromptTokens() == null ? 0 : usageSnapshot.cachedPromptTokens();
+        int completion = usageSnapshot == null || usageSnapshot.completionTokens() == null ? 0 : usageSnapshot.completionTokens();
+        return AiCreditPricing.usageCredits(config, prompt, cached, completion);
     }
 
     /** 元值 × 100 × 倍率 → 积分（1 积分=1 分钱；付费调用最低 1 积分，与装饰器最终扣费同口径） */
@@ -416,19 +443,32 @@ public class UsageRecorder {
      */
     private ChargeOutcome settleLayers(AiConfig config, AiUsage usage, AiBillingCalculator.Result billing,
                                        String idempotencyKey, String requestId, BigDecimal multiplier,
-                                       boolean prepaid, BigDecimal unitPriceSnapshot, Long automationRunId) {
-        if (!"CNY".equalsIgnoreCase(billing.currency())) {
-            // 钱包单币种 CNY: 美元价直接扣=把美元当人民币花, 只记单据打免扣标记, 人工汇率结算
-            log.warn("[AiBilling] 非本币计费不入钱包(仅记 usage): tenant={} model={} currency={} cost={}",
-                config.getTenantId(), config.getModelName(), billing.currency(), billing.costAmount());
-            return new ChargeOutcome(null, "currency:" + billing.currency(), false, false, 0, null);
-        }
+                                       boolean prepaid, BigDecimal unitPriceSnapshot, Long automationRunId,
+                                       AiTokenUsageSnapshot usageSnapshot, AiModelPrice price) {
+        boolean explicitCredit = prepaid && AiCreditPricing.hasExplicitPricing(config);
+        boolean creditPriceOnly = explicitCredit
+            && !(price != null && "CNY".equalsIgnoreCase(price.getCurrency()));
         if (prepaid) {
-            long credits = creditsOf(billing.costAmount(), multiplier);
+            long credits;
+            if (explicitCredit) {
+                credits = usageCreditsOf(config, usageSnapshot);
+                if (credits <= 0) {
+                    // FREE 模式或积分为 0：不扣积分也不扣钱包
+                    return new ChargeOutcome(null, "free", false, false, 0, null);
+                }
+            } else {
+                if (!"CNY".equalsIgnoreCase(billing.currency())) {
+                    // 钱包单币种 CNY: 美元价直接扣=把美元当人民币花, 只记单据打免扣标记, 人工汇率结算
+                    log.warn("[AiBilling] 非本币计费不入钱包(仅记 usage): tenant={} model={} currency={} cost={}",
+                        config.getTenantId(), config.getModelName(), billing.currency(), billing.costAmount());
+                    return new ChargeOutcome(null, "currency:" + billing.currency(), false, false, 0, null);
+                }
+                credits = creditsOf(billing.costAmount(), multiplier);
+            }
             IAiCreditService.CreditDeduction deduction = creditService.deductTwoLayer(
                 config.getTenantId(), credits, usage.getScene(), idempotencyKey + ":credit",
-                usage.getOperatorId(), config.getModelName(), multiplier, unitPriceSnapshot, requestId,
-                automationRunId);
+                usage.getOperatorId(), config.getModelName(), explicitCredit ? BigDecimal.ONE : multiplier,
+                unitPriceSnapshot, requestId, automationRunId);
             if (deduction.replayed()) {
                 return new ChargeOutcome(null, null, false, true, 0, null);
             }
@@ -438,8 +478,11 @@ public class UsageRecorder {
             if (deduction.gap() <= 0) {
                 return new ChargeOutcome(null, "credits", false, false, prepaidDeducted, null);
             }
-            if (!billingResolver.walletFallbackEnabled(config.getTenantId())) {
-                return new ChargeOutcome(null, "fallback_off", false, false, prepaidDeducted, null);
+            boolean walletFallbackAllowed = !creditPriceOnly
+                && billingResolver.walletFallbackEnabled(config.getTenantId());
+            if (!walletFallbackAllowed) {
+                return new ChargeOutcome(null, creditPriceOnly ? "credit_price_only" : "fallback_off",
+                    false, false, prepaidDeducted, null);
             }
             // 缺口按 1 积分=1 分钱折现金；与预付层同一价格口径，避免倍率被绕过
             BigDecimal amount = BigDecimal.valueOf(deduction.gap()).movePointLeft(2)
@@ -456,6 +499,12 @@ public class UsageRecorder {
                 log.warn("[AiBilling] 余额兜底扣费不足 tenant={}: {}", config.getTenantId(), e.getMessage());
                 return new ChargeOutcome(null, "insufficient", false, false, prepaidDeducted, null);
             }
+        }
+        if (!"CNY".equalsIgnoreCase(billing.currency())) {
+            // 纯钱包单币种 CNY：美元价不扣钱包，只记单据打免扣标记
+            log.warn("[AiBilling] 非本币计费不入钱包(仅记 usage): tenant={} model={} currency={} cost={}",
+                config.getTenantId(), config.getModelName(), billing.currency(), billing.costAmount());
+            return new ChargeOutcome(null, "currency:" + billing.currency(), false, false, 0, null);
         }
         // 纯钱包租户：整笔按实价扣（不乘积分倍率，维持既有口径）
         BigDecimal amount = billing.costAmount().setScale(4, RoundingMode.HALF_UP);

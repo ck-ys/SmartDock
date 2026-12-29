@@ -2,6 +2,7 @@ package com.smartdock.service.support;
 
 import com.smartdock.aibilling.service.BillingGate;
 import com.smartdock.aibilling.service.UsageRecorder;
+import com.smartdock.aibilling.support.AiCreditPricing;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.domain.AiUsage;
 import com.smartdock.mapper.AiCreditLedgerMapper;
@@ -22,6 +23,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -135,5 +137,76 @@ class AiBillingSettlementLayersUnitTest {
         assertThat(settlement.credits()).isEqualTo(5);
         assertThat(settlement.walletYuan()).isNull();
         assertThat(settlement.source()).isEqualTo("PREPAID");
+    }
+
+    @Test
+    @Tag("local")
+    void explicitTokenCreditPriceDeductsByUsageWithoutCnyPrice() {
+        AiConfig config = config();
+        config.setCreditPricingMode(AiCreditPricing.MODE_TOKEN);
+        config.setCreditInputPerMillion(new BigDecimal("100000"));
+        config.setCreditOutputPerMillion(new BigDecimal("500000"));
+        // 积分价即最终价：手工倍率 2.00、平台系数 1.20、调用方传入 1.5，都不得影响显式价扣分
+        config.setCreditMultiplier(new BigDecimal("2"));
+        IAiCreditService creditService = creditService(new IAiCreditService.CreditDeduction(2400, 0, 0, false));
+        when(creditService.platformFactor()).thenReturn(new BigDecimal("1.20"));
+        AiBillingService.Settlement settlement = service(creditService, mock(AiBillingResolver.class),
+            mock(TenantWalletService.class))
+            .recordTransactionalUnifiedDetail(config, "ASSISTANT_CHAT", "scene",
+                new AiTokenUsageSnapshot(20000, 0, 800, 20800), 10, true, null, 1L,
+                "idem-credit-token", new BigDecimal("1.5"), true, "req-credit-token",
+                BigDecimal.ONE, null);
+
+        assertThat(settlement.credits()).isEqualTo(2400);
+        assertThat(settlement.walletYuan()).isNull();
+        assertThat(settlement.source()).isEqualTo("PREPAID");
+        verify(creditService).deductTwoLayer(eq("t1"), eq(2400L), eq("scene"),
+            eq("idem-credit-token:credit"), eq(1L), eq("fixed-call"), eq(BigDecimal.ONE), any(),
+            eq("req-credit-token"), isNull());
+    }
+
+    @Test
+    @Tag("local")
+    void explicitFreeCreditPriceNeverDeductsCreditsOrWallet() {
+        AiConfig config = config();
+        config.setCreditPricingMode(AiCreditPricing.MODE_FREE);
+        IAiCreditService creditService = creditService(new IAiCreditService.CreditDeduction(1, 0, 0, false));
+        TenantWalletService walletService = mock(TenantWalletService.class);
+        AiBillingService.Settlement settlement = service(creditService, mock(AiBillingResolver.class), walletService)
+            .recordTransactionalUnifiedDetail(config, "ASSISTANT_CHAT", "scene",
+                new AiTokenUsageSnapshot(20000, 0, 800, 20800), 10, true, null, 1L,
+                "idem-credit-free", BigDecimal.ONE, true, "req-credit-free",
+                BigDecimal.ONE, null);
+
+        assertThat(settlement.credits()).isZero();
+        assertThat(settlement.walletYuan()).isNull();
+        verify(creditService, never()).deductTwoLayer(anyString(), anyLong(), nullable(String.class),
+            anyString(), any(), anyString(), any(), any(), nullable(String.class), any());
+        verify(walletService, never()).deductForAiUsageJoinTx(anyString(), any(), anyString(), anyLong(),
+            anyString(), nullable(String.class), any());
+    }
+
+    @Test
+    @Tag("local")
+    void creditPriceOnlyModelDoesNotUseWalletFallbackForGap() {
+        AiConfig config = config();
+        config.setCreditPricingMode(AiCreditPricing.MODE_TOKEN);
+        config.setCreditInputPerMillion(new BigDecimal("100000"));
+        config.setCreditOutputPerMillion(new BigDecimal("500000"));
+        IAiCreditService creditService = creditService(new IAiCreditService.CreditDeduction(2, 0, 3, false));
+        AiBillingResolver resolver = mock(AiBillingResolver.class);
+        when(resolver.walletFallbackEnabled("t1")).thenReturn(true);
+        TenantWalletService walletService = mock(TenantWalletService.class);
+
+        AiBillingService.Settlement settlement = service(creditService, resolver, walletService)
+            .recordTransactionalUnifiedDetail(config, "ASSISTANT_CHAT", "scene",
+                new AiTokenUsageSnapshot(20000, 0, 800, 20800), 10, true, null, 1L,
+                "idem-credit-only", BigDecimal.ONE, true, "req-credit-only",
+                BigDecimal.ONE, null);
+
+        assertThat(settlement.credits()).isEqualTo(2);
+        assertThat(settlement.walletYuan()).isNull();
+        verify(walletService, never()).deductForAiUsageJoinTx(anyString(), any(), anyString(), anyLong(),
+            anyString(), nullable(String.class), any());
     }
 }

@@ -98,6 +98,33 @@ public class AiConfigVo implements Serializable {
      */
     private java.math.BigDecimal creditMultiplier;
 
+    /** 积分定价方式：TOKEN=按量 / PER_CALL=按次 / FREE=免费；空=未填（按旧人民币价换算） */
+    private String creditPricingMode;
+
+    /** 按量积分价：输入 每百万 token 多少积分 */
+    private java.math.BigDecimal creditInputPerMillion;
+
+    /** 按量积分价：缓存输入 每百万 token 多少积分（空=同输入价） */
+    private java.math.BigDecimal creditCachedInputPerMillion;
+
+    /** 按量积分价：输出 每百万 token 多少积分 */
+    private java.math.BigDecimal creditOutputPerMillion;
+
+    /** 按次积分价：每次调用多少积分 */
+    private java.math.BigDecimal creditPerCall;
+
+    /** 双轨价格闸：当前租户口径下用户侧能不能选（积分租户看积分价/免费/旧人民币价换算；钱包租户看人民币价） */
+    private Boolean selectable;
+
+    /** 不能选时的原因码：CREDIT_PRICE_MISSING / CNY_PRICE_MISSING；可选时为 null */
+    private String blockReasonCode;
+
+    /** 不能选时的人话原因（界面直接展示） */
+    private String blockReasonText;
+
+    /** 双轨价格闸命中的定价来源：CREDIT_PRICE / CNY_FALLBACK / CNY_PRICE / FREE / MISSING */
+    private String pricingSource;
+
     /** 模型倍率展示（2026-12-17 模型倍率板 Q1-1 / Q2-1）：该厂商在本租户的厂商倍率（默认 1.00） */
     private java.math.BigDecimal providerMultiplier;
 

@@ -90,6 +90,21 @@ public class AiConfig extends BaseEntity {
      */
     private BigDecimal creditMultiplier;
 
+    /** 积分定价方式：TOKEN=按量（每百万 token 积分）/ PER_CALL=按次积分 / FREE=免费；空=未填，按旧人民币价换算 */
+    private String creditPricingMode;
+
+    /** 按量积分价：输入 每百万 token 多少积分 */
+    private BigDecimal creditInputPerMillion;
+
+    /** 按量积分价：缓存输入 每百万 token 多少积分（空=同输入价） */
+    private BigDecimal creditCachedInputPerMillion;
+
+    /** 按量积分价：输出 每百万 token 多少积分 */
+    private BigDecimal creditOutputPerMillion;
+
+    /** 按次积分价：每次调用多少积分 */
+    private BigDecimal creditPerCall;
+
     /** 服务技术费率百分比, 如 10.00 表示加收 10% */
     private BigDecimal serviceFeeRate;
 

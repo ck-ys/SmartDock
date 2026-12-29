@@ -323,6 +323,19 @@ class AiModelRateServiceImplTest {
     }
 
     @Test
+    void fillRate_显式积分价覆盖旧免费_且不依赖人民币价目() {
+        AiConfigVo vo = config("FIXED_PER_CALL", BigDecimal.ZERO);
+        vo.setCreditPricingMode("PER_CALL");
+        vo.setCreditPerCall(new BigDecimal("15"));
+        service().fillRate(vo, null, new BigDecimal("0.05"), new BigDecimal("1.20"));
+        assertThat(vo.getFree()).isFalse();
+        assertThat(vo.getCostKnown()).isTrue();
+        assertThat(vo.getModelMultiplier()).isNull();
+        assertThat(vo.getFinalMultiplier()).isNull();
+        assertThat(vo.getProviderMultiplier()).isEqualByComparingTo(new BigDecimal("1.20"));
+    }
+
+    @Test
     void fillRate_缺价显示空_不编零() {
         AiConfigVo vo = config("OFFICIAL_TOKEN", null);
         service().fillRate(vo, null, new BigDecimal("0.05"), new BigDecimal("1.20"));

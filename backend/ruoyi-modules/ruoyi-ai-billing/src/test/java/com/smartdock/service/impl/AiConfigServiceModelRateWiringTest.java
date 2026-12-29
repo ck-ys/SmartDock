@@ -59,10 +59,13 @@ class AiConfigServiceModelRateWiringTest {
     @Mock private PermissionService permissionService;
     @Mock private IAiModelRateService modelRateService;
 
+    @Mock
+    private com.smartdock.service.IAiCreditService creditService;
+
     private AiConfigServiceImpl service() {
         return new AiConfigServiceImpl(aiConfigMapper, accessMapper, chatClientFactory,
             providerProbeClient, modelPriceService, keyPool, backendDefaultMapper,
-            healthMapper, usageMapper, permissionService, modelRateService);
+            healthMapper, usageMapper, permissionService, modelRateService, creditService);
     }
 
     @BeforeAll

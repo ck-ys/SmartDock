@@ -6,6 +6,7 @@ import com.smartdock.aibilling.domain.model.AiProviderRate;
 import com.smartdock.aibilling.domain.vo.AiProviderRateVo;
 import com.smartdock.aibilling.domain.vo.StandardRoundCostVo;
 import com.smartdock.aibilling.mapper.AiProviderRateMapper;
+import com.smartdock.aibilling.support.AiCreditPricing;
 import com.smartdock.aibilling.support.AiModelRateMath;
 import com.smartdock.domain.AiModelPrice;
 import com.smartdock.domain.vo.AiConfigVo;
@@ -224,12 +225,22 @@ public class AiModelRateServiceImpl implements IAiModelRateService {
         BigDecimal providerRate = AiModelRateMath.normalizeProviderMultiplier(providerMultiplier);
         vo.setProviderMultiplier(providerRate);
         String mode = vo.getBillingMode() == null ? "" : vo.getBillingMode().trim().toUpperCase(Locale.ROOT);
-        boolean free = AiModelRateMath.isFreeTier(mode, vo.getUnitPricePerCall());
+        boolean free = AiCreditPricing.isFree(vo.getCreditPricingMode(), vo.getBillingMode(),
+            vo.getUnitPricePerCall());
         vo.setFree(free);
         if (free) {
             vo.setCostKnown(true);
             vo.setModelMultiplier(new BigDecimal("0.00"));
             vo.setFinalMultiplier(new BigDecimal("0.00"));
+            vo.setRateUnderflow(false);
+            return;
+        }
+        // 积分优先（2026-12-29）：填了独立积分价的模型不依赖人民币价目，价格已知但人民币倍率不适用
+        if (AiCreditPricing.hasExplicitPricing(vo.getCreditPricingMode(), vo.getCreditInputPerMillion(),
+            vo.getCreditOutputPerMillion(), vo.getCreditPerCall())) {
+            vo.setCostKnown(true);
+            vo.setModelMultiplier(null);
+            vo.setFinalMultiplier(null);
             vo.setRateUnderflow(false);
             return;
         }

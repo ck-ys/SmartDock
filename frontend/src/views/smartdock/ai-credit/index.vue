@@ -322,7 +322,7 @@
               <span>模型</span>
               <span class="ta-r">相对价</span>
               <span class="ta-r">约积分/轮</span>
-              <span class="ta-r">来源</span>
+              <span class="ta-r">倍率</span>
             </div>
             <div class="rate-gbody">
               <div v-for="row in g.rows" :key="row.configId" class="rate-grow rate-grow-4">
@@ -333,21 +333,35 @@
                 </span>
                 <!-- 相对价（只给人看）：基准自己 1.00×；算不出成本时「—」，绝不编数 -->
                 <span class="rate-grel">
+                  <span class="rate-grel-k">相对价 </span>
                   <template v-if="row.relativePrice == null">—</template>
                   <template v-else>×{{ row.relativePrice.toFixed(2) }}</template>
                 </span>
-                <!-- 约积分/轮（真扣）：免费档 0；算不出成本「—」并说明原因（价目表缺这一行） -->
+                <!-- 约积分/轮（真扣）：免费档 0；积分价和人民币价都没有时显示「缺积分价」 -->
                 <span class="rate-gcost">
                   <template v-if="row.free">不耗积分</template>
-                  <template v-else-if="row.costKnown === false">
-                    <span class="rate-dash" :title="`价目表里没有「${row.modelName}」这一行，算不出一轮成本——去「价格目录」补上就有数了`">—</span>
-                    <span class="rate-gmiss">缺价目</span>
+                  <template v-else-if="isRateMissing(row)">
+                    <span
+                      class="rate-dash"
+                      :title="`「${row.modelName}」既没有独立积分价，也没有人民币价可换算——去「AI 模型与钥匙」补上就有数了`"
+                      >—</span
+                    >
+                    <span class="rate-gmiss">缺积分价</span>
                   </template>
-                  <template v-else>约 {{ row.perRound }} 积分/轮</template>
+                  <template v-else>
+                    <div>约 {{ row.perRound }} 积分/轮</div>
+                    <div class="rate-psrc">来源：{{ pricingSourceLabel(row) }}</div>
+                  </template>
                 </span>
-                <!-- 来源（Q13=1）：自动 / 手工 ×N +「恢复自动」——改过的人一眼看得出 -->
+                <!-- 倍率（v3.0 Q3-1）：显式积分价 / 显式免费 / 缺价行只读，不再露改倍率按钮；
+                     旧人民币价换算行保留「自动 / 手工 ×N + 改 / 恢复自动」 -->
                 <span class="rate-gsrc">
-                  <template v-if="row.source === 'manual'">
+                  <template v-if="row.manualAdjustable === false">
+                    <el-tag v-if="row.free" size="small" type="success" effect="plain">免费</el-tag>
+                    <span v-else-if="isRateMissing(row)" class="rate-auto">—</span>
+                    <span v-else class="rate-auto">按积分价</span>
+                  </template>
+                  <template v-else-if="row.source === 'manual'">
                     <el-tag size="small" type="warning" effect="plain">手工 ×{{ row.manualFactor }}</el-tag>
                     <el-button
                       v-if="checkPermi(['smartdock:aicredit:plan-edit'])"
@@ -943,10 +957,22 @@ const baselineIsFree = computed(() => {
   const base = modelRates.value.find((r) => r.isBaseline);
   return !!base && (base.free === true || base.perRound === 0);
 });
+function pricingSourceLabel(row: ModelRateVO): string {
+  if (row.pricingSource === 'FREE') return '免费';
+  if (row.pricingSource === 'CREDIT_PRICE') return '积分价';
+  if (row.pricingSource === 'CNY_FALLBACK' || row.pricingSource === 'CNY_PRICE') return '人民币价换算';
+  if (row.pricingSource === 'MISSING') return '缺积分价';
+  if (row.free) return '免费';
+  return row.costKnown === false ? '缺积分价' : '人民币价换算';
+}
+function isRateMissing(row: ModelRateVO): boolean {
+  return !row.free && (row.costKnown === false || row.pricingSource === 'MISSING');
+}
 /** 改手工系数（Q13=1） */
 const rateSavingId = ref<number | null>(null);
 const rateEdit = reactive({ open: false, configId: 0, modelName: '', value: 1 });
 const openRateEdit = (row: ModelRateVO) => {
+  if (row.manualAdjustable === false) return;
   rateEdit.open = true;
   rateEdit.configId = row.configId;
   rateEdit.modelName = row.modelName;
@@ -966,6 +992,7 @@ const onSaveRate = async () => {
   }
 };
 const onResetRate = async (row: ModelRateVO) => {
+  if (row.manualAdjustable === false) return;
   try {
     await ElMessageBox.confirm(
       `把「${row.modelName}」的手工系数清掉，回到按官方价自动算？（下一轮起生效）`,
@@ -1525,7 +1552,7 @@ onMounted(() => {
 /* Q13=1 + Q22=1：拆成四列——模型 / 相对价（给人看）/ 约积分/轮（真扣）/ 来源（自动·手工+改） */
 .rate-cols-4,
 .rate-grow-4 {
-  grid-template-columns: minmax(0, 1.6fr) 78px minmax(88px, 0.6fr) 132px;
+  grid-template-columns: minmax(0, 1.5fr) 76px minmax(112px, 0.8fr) 128px;
 }
 .rate-cols {
   padding: 6px 12px 2px;
@@ -1574,6 +1601,14 @@ onMounted(() => {
     font-size: 12px;
     color: var(--el-color-warning-dark-2, #b88230);
   }
+  .rate-grel-k {
+    display: none;
+  }
+  .rate-psrc {
+    font-size: 12px;
+    color: var(--app-faint);
+    line-height: 1.4;
+  }
   .rate-gsrc {
     display: flex;
     align-items: center;
@@ -1588,6 +1623,41 @@ onMounted(() => {
   .rate-base {
     background: var(--app-rule);
     color: var(--app-muted);
+  }
+}
+/* 手机档：四列（76+112+128+间距）超 390 容器，模型名列会被压成 0——改为两行卡片式 */
+@media (max-width: 640px) {
+  .rate-cols-4 {
+    display: none;
+  }
+  .rate-grow-4 {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name cost'
+      'rel src';
+    row-gap: 3px;
+    column-gap: 10px;
+  }
+  .rate-grow-4 .rate-gname {
+    grid-area: name;
+    align-self: start;
+  }
+  .rate-grow-4 .rate-grel {
+    grid-area: rel;
+    text-align: left;
+    font-size: 12px;
+    color: var(--app-muted);
+  }
+  .rate-grow-4 .rate-grel-k {
+    display: inline;
+    font-size: var(--dcs-font-xs);
+    color: var(--app-faint);
+  }
+  .rate-grow-4 .rate-gcost {
+    grid-area: cost;
+  }
+  .rate-grow-4 .rate-gsrc {
+    grid-area: src;
   }
 }
 .rate-edit-tip {

@@ -116,8 +116,9 @@ describe('Q3 新增/编辑模型弹窗按走法重排', () => {
       expect(formBlock).toContain(token);
     }
     expect(dialogBlock).toContain('@click="submitForm"');
-    expect(page).toContain('await addAiConfig(form.value)');
-    expect(page).toContain('await updateAiConfig({ ...form.value');
+    expect(page).toContain('const creditPayload = { creditPricingMode:');
+    expect(page).toContain('await addAiConfig({ ...form.value, ...creditPayload })');
+    expect(page).toContain('await updateAiConfig({ ...form.value, ...creditPayload, clearMaxTokens: form.value.maxTokens == null })');
   });
 });
 

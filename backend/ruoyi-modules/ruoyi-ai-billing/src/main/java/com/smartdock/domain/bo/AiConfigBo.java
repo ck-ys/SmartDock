@@ -94,6 +94,21 @@ public class AiConfigBo extends BaseEntity {
      */
     private java.math.BigDecimal creditMultiplier;
 
+    /** 积分定价方式：TOKEN=按量 / PER_CALL=按次 / FREE=免费；空=未填（按旧人民币价换算） */
+    private String creditPricingMode;
+
+    /** 按量积分价：输入 每百万 token 多少积分 */
+    private java.math.BigDecimal creditInputPerMillion;
+
+    /** 按量积分价：缓存输入 每百万 token 多少积分（可空，空=同输入价） */
+    private java.math.BigDecimal creditCachedInputPerMillion;
+
+    /** 按量积分价：输出 每百万 token 多少积分 */
+    private java.math.BigDecimal creditOutputPerMillion;
+
+    /** 按次积分价：每次调用多少积分 */
+    private java.math.BigDecimal creditPerCall;
+
     /** 思考模式强度(空=关闭/low/medium/high/max) */
     private String reasoningEffort;
 

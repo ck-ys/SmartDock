@@ -50,10 +50,13 @@ class AiConfigResolveHealthGateTest {
     @Mock private org.dromara.common.core.service.PermissionService permissionService;
     @Mock private com.smartdock.aibilling.service.IAiModelRateService modelRateService;
 
+    @Mock
+    private com.smartdock.service.IAiCreditService creditService;
+
     private AiConfigServiceImpl newService() {
         return new AiConfigServiceImpl(aiConfigMapper, accessMapper, chatClientFactory,
             providerProbeClient, modelPriceService, keyPool, backendDefaultMapper,
-            healthMapper, usageMapper, permissionService, modelRateService);
+            healthMapper, usageMapper, permissionService, modelRateService, creditService);
     }
 
     @BeforeAll
