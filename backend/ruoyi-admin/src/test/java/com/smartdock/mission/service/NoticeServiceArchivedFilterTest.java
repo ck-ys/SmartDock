@@ -44,14 +44,14 @@ class NoticeServiceArchivedFilterTest {
         when(mapper.selectCount(any(Wrapper.class))).thenReturn(0L);
         NoticeService service = new NoticeService(mapper);
 
-        service.myNotices(null, new PageQuery(10, 1), 7L);
+        service.myNotices(null, "PROFILE_REACH", new PageQuery(10, 1), 7L);
         service.unreadCount(7L);
 
         ArgumentCaptor<AbstractWrapper<Notice, String, ?>> pageCaptor = ArgumentCaptor.forClass(AbstractWrapper.class);
         verify(mapper).selectPage(any(Page.class), pageCaptor.capture());
         AbstractWrapper<Notice, String, ?> pageWrapper = pageCaptor.getValue();
-        assertThat(pageWrapper.getSqlSegment()).contains("archived");
-        assertThat(pageWrapper.getParamNameValuePairs().values()).contains(7L, "0");
+        assertThat(pageWrapper.getSqlSegment()).contains("archived").contains("notice_type");
+        assertThat(pageWrapper.getParamNameValuePairs().values()).contains(7L, "0", "PROFILE_REACH");
 
         ArgumentCaptor<AbstractWrapper<Notice, String, ?>> countCaptor = ArgumentCaptor.forClass(AbstractWrapper.class);
         verify(mapper).selectCount(countCaptor.capture());

@@ -34,8 +34,7 @@ import static org.mockito.Mockito.when;
  *   <li>全场景(null): 装载结果 = DB 词 + 2 条系统兜底词(词库页命中自测口径)</li>
  *   <li>FORM 场景 DB 词命中走 inspect 无副作用通道</li>
  * </ul>
- * 注: DB 行按 scene 列的 SQL 过滤(LIKE)属 SQL 层行为, 由真实库验证;
- * 单测用 mock mapper 只验证装载结果的构成(baseline 剔除/保留)。</p>
+ * 注: DB 行的场景匹配在 Java 层按 CSV 精确令牌（忽略大小写）过滤，单测用 mock mapper 返回多行验证精确匹配与大小写。</p>
  */
 @Tag("dev")
 class SensitiveWordSceneUnitTest {
@@ -90,6 +89,31 @@ class SensitiveWordSceneUnitTest {
             SensitiveWordMatcher.InspectionResult hit = service.inspect("包含占位词" + PLACEHOLDER_WORD + "的文本", "FORM");
             assertThat(hit.hits()).isEmpty();
             assertThat(hit.blocked()).isFalse();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void sceneLoadMatchesExactTokensIgnoringCase() throws Exception {
+        SensitiveWordMapper wordMapper = mock(SensitiveWordMapper.class);
+        when(wordMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(
+            wordRow("词A", "REVIEW", "FORM,CHAT"),
+            wordRow("词B", "REVIEW", "form"),
+            wordRow("词C", "REVIEW", "FORMATTED"),
+            wordRow("词D", "REVIEW", "FILE"),
+            wordRow("词E", "REVIEW", null)));
+        SensitiveWordFilterService service = new SensitiveWordFilterService(wordMapper);
+        try (MockedStatic<LoginHelper> login = mockStatic(LoginHelper.class);
+             MockedStatic<TenantHelper> tenant = mockStatic(TenantHelper.class)) {
+            login.when(LoginHelper::getTenantId).thenReturn("000000");
+            tenant.when(() -> TenantHelper.ignore(any(Supplier.class)))
+                .thenAnswer(inv -> ((Supplier<List<SensitiveWord>>) inv.getArgument(0)).get());
+            Method loadRules = SensitiveWordFilterService.class.getDeclaredMethod("loadRules", String.class);
+            loadRules.setAccessible(true);
+            assertThat((List<?>) loadRules.invoke(service, "FORM")).hasSize(2);
+            assertThat((List<?>) loadRules.invoke(service, "FILE")).hasSize(1);
+            assertThat((List<?>) loadRules.invoke(service, "CHAT")).hasSize(3);
+            assertThat((List<?>) loadRules.invoke(service, (Object) null)).hasSize(7);
         }
     }
 

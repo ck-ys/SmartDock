@@ -144,7 +144,7 @@
               <el-option label="任一满足" value="ANY" />
             </el-select>
             <el-button size="small" @click="addCondition">添加条件</el-button>
-            <span class="muted small">字段名：总分 / 事件数 / 距上次事件天数 / 维度.xxx / 属性.xxx</span>
+            <span class="muted small">字段名：总分 / 事件数 / 距上次事件天数 / dimension.xxx / property.xxx</span>
           </div>
           <div v-for="(cond, index) in form.conditions" :key="index" class="condition-row">
             <el-select v-model="cond.field" filterable allow-create default-first-option placeholder="字段" style="width: 220px">

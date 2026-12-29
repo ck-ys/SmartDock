@@ -144,6 +144,18 @@ class ModelHealthSchedulerUnitTest {
     }
 
     @Test
+    void humanizeProbeError_timeoutAndConnectionKeywordsWinOverStatusLikeNumbers() {
+        assertThat(ModelHealthScheduler.humanizeProbeError("request timed out after 500 ms"))
+            .isEqualTo("请求超时（网络或服务响应过慢）");
+        assertThat(ModelHealthScheduler.humanizeProbeError("connect timed out to 10.0.0.1:500"))
+            .isEqualTo("请求超时（网络或服务响应过慢）");
+        assertThat(ModelHealthScheduler.humanizeProbeError("connection refused (status 503)"))
+            .isEqualTo("无法连接接口（请检查网络与接口地址）");
+        assertThat(ModelHealthScheduler.humanizeProbeError("HTTP 429 too many requests"))
+            .isEqualTo("接口返回 429（请求过于频繁或额度不足）");
+    }
+
+    @Test
     void probeOne_repeatedFailAlertsUseSameKeyWithoutDate() {
         ModelHealthScheduler s = scheduler();
         when(aiConfigService.patrolProbe(9L)).thenReturn(new AiTestResultVo(false, "timeout"));

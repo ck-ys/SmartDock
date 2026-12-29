@@ -52,7 +52,7 @@ export const SETUP_MODES: SetupModeCopy[] = [
     shortLabel: '团队部署',
     icon: 'briefcase',
     title: '一个团队一起用',
-    tag: '团队部署 · 小团队',
+    tag: '团队部署 · 多人协作',
     desc: '一个工作空间、多人；只分负责人和成员；成员直接用，负责人管配置。',
     init: '初始化：成员角色；成员在「企业后台 → 用户管理」邀请或新增（邀请链接 24 小时一次性）；不建演示成员',
     keepBadge: '✓ 登录 · 确认 · 审计保留',

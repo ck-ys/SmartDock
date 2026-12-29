@@ -266,6 +266,7 @@ import {
   type SensitiveWordTestResult
 } from '@/api/smartdock/sensitive-word';
 import type { SensitiveWordForm, SensitiveWordQuery, SensitiveWordVO } from '@/api/smartdock/sensitive-word/types';
+import { getContentConfigState } from '@/api/smartdock/risk';
 import { maskToken } from './sensitiveMask';
 import { SENSITIVE_CATEGORY_LABELS, sensitiveCategoryLabel } from '@/utils/domainLabels';
 
@@ -305,6 +306,8 @@ const wordList = ref<SensitiveWordVO[]>([]);
 const stats = ref<{ total: number; enabled: number; actionMask: number; actionBlock: number; actionReview: number } | null>(null);
 /** 词条统计取不到时四格只剩「—」，必须说明是没取到而不是还没配词条 */
 const statsError = ref(false);
+/** OCR 回修：拦截总开关运行时读取，提示随实际状态变化 */
+const contentBlockEnabled = ref(false);
 const formRef = ref();
 
 const queryParams = reactive<SensitiveWordQuery>({
@@ -372,7 +375,13 @@ const headerMetrics = computed<OperationsMetric[]>(() => {
   return [
     { label: '词条总数', value: s?.total ?? '—', hint: totalHint },
     { label: '当前生效规则数', value: s?.enabled ?? '—', hint: '仅表单与文件场景生效，聊天词已暂停不计入' },
-    { label: '阻断规则', value: s?.actionBlock ?? '—', hint: '当前观察模式未拦截（命中只记录，不拒绝提交）' },
+    {
+      label: '阻断规则',
+      value: s?.actionBlock ?? '—',
+      hint: contentBlockEnabled.value
+        ? '拦截已启用（命中阻断词将拒绝提交）'
+        : '当前观察模式未拦截（命中只记录，不拒绝提交）'
+    },
     { label: '转人工复核', value: s?.actionReview ?? '—', hint: '当前生效规则中命中后进入人工复核' }
   ];
 });
@@ -431,8 +440,16 @@ const getList = async () => {
     loading.value = false;
   }
 };
+const loadContentBlockState = async () => {
+  try {
+    const res: any = await getContentConfigState();
+    contentBlockEnabled.value = !!res.data?.contentBlockEnabled;
+  } catch {
+    contentBlockEnabled.value = false;
+  }
+};
 const reload = async () => {
-  await Promise.all([getList(), loadStats()]);
+  await Promise.all([getList(), loadStats(), loadContentBlockState()]);
 };
 const onSearch = () => {
   queryParams.pageNum = 1;

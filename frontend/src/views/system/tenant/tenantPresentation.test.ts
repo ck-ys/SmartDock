@@ -27,6 +27,8 @@ describe('Q3.2 租户管理 · 套餐为空时同步套餐置灰并给引导', (
     expect(page).toContain("import { canSyncTenantPackage, licenseNumberText, syncTenantPackageTooltip } from './tenantPresentation';");
     expect(page).toMatch(/onMounted\(\(\) => \{[\s\S]{0,160}getTenantPackage\(\)/);
     expect(page).toContain('当前没有套餐');
+    expect(page).toContain('套餐列表暂时读不到');
+    expect(page).toContain('packageError');
     expect(page).toContain('去创建套餐');
     expect(page).toContain("router.push('/tenant/tenantPackage')");
     expect(page).toContain(':disabled="!canSyncTenantPackage(packageList.length, scope.row)"');

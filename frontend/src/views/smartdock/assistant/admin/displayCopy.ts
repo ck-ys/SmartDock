@@ -115,6 +115,7 @@ export function cnyPriceText(o: ModelPriceLike): { main: string; sub: string } {
  * - `auto/hy4flash-free` → 「自动免费模型」
  * - `openrouter/free` → 「OpenRouter 免费模型」
  * - 其它带 `/` 的路由串 → 「末段易读名（厂商前缀）」
+ * - 不带 `/` 的裸模型 ID（如 `deepseek-v4.1-flash`）→ 同样转成易读名
  */
 export function modelIdDisplayName(modelName?: string | null): string {
   const raw = String(modelName ?? '').trim();
@@ -122,9 +123,8 @@ export function modelIdDisplayName(modelName?: string | null): string {
   if (raw === 'openrouter/free') return 'OpenRouter 免费模型';
   if (raw === 'auto/hy4flash-free') return '自动免费模型';
   const slash = raw.indexOf('/');
-  if (slash < 0) return raw;
-  const prefix = raw.slice(0, slash);
-  const rest = raw.slice(slash + 1);
+  const prefix = slash >= 0 ? raw.slice(0, slash) : '';
+  const rest = slash >= 0 ? raw.slice(slash + 1) : raw;
   const pretty = rest
     .split(/[-_\s]+/)
     .filter(Boolean)
@@ -137,6 +137,8 @@ export function modelIdDisplayName(modelName?: string | null): string {
       return seg.charAt(0).toUpperCase() + seg.slice(1);
     })
     .join(' ');
+  if (!pretty) return raw;
+  if (!prefix) return pretty;
   if (prefix === 'auto') return `${pretty}（自动路由）`;
   return `${pretty}（${prefix}）`;
 }

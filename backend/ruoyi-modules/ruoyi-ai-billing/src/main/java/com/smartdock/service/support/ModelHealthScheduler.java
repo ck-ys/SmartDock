@@ -235,11 +235,20 @@ public class ModelHealthScheduler {
         if (StrUtil.isBlank(raw)) {
             return "接口调用失败（请检查模型配置、密钥与网络）";
         }
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (lower.contains("timeout") || lower.contains("timed out") || lower.contains("超时")) {
+            return "请求超时（网络或服务响应过慢）";
+        }
+        if (lower.contains("unknownhost") || lower.contains("unknown host")
+            || lower.contains("connection refused") || lower.contains("connect timed out")
+            || lower.contains("failed to connect") || lower.contains("连接失败")) {
+            return "无法连接接口（请检查网络与接口地址）";
+        }
         Matcher m = HTTP_STATUS.matcher(raw);
         if (m.find()) {
             int code = Integer.parseInt(m.group(1));
             if (code == 401) {
-                return "接口返回 401（密钥无效或未授权）";
+                return "接口返回 401（密钥无效或未配置）";
             }
             if (code == 403) {
                 return "接口返回 403（没有访问权限）";
@@ -254,15 +263,6 @@ public class ModelHealthScheduler {
                 return "接口返回 " + code + "（服务暂时不可用）";
             }
             return "接口返回 " + code + "（请求被拒绝，请检查模型配置）";
-        }
-        String lower = raw.toLowerCase(Locale.ROOT);
-        if (lower.contains("timeout") || lower.contains("timed out") || lower.contains("超时")) {
-            return "请求超时（网络或服务响应过慢）";
-        }
-        if (lower.contains("unknownhost") || lower.contains("unknown host")
-            || lower.contains("connection refused") || lower.contains("connect timed out")
-            || lower.contains("failed to connect") || lower.contains("连接失败")) {
-            return "无法连接接口（请检查网络与接口地址）";
         }
         return "接口调用失败（请检查模型配置、密钥与网络）";
     }

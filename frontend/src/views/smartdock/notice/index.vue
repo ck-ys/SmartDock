@@ -265,22 +265,10 @@ const load = async () => {
       readFlag: query.readFlag || undefined,
       noticeType: query.noticeType || undefined
     };
-    if (query.noticeType) {
-      // 按类型筛选：先按后端过滤取一页大集合，再本地筛一遍（后端暂未支持 noticeType 时同样可用）
-      params.pageNum = 1;
-      params.pageSize = 500;
-    }
     const res = await myNotices(params);
     if (seq !== loadSeq) return;
-    if (query.noticeType) {
-      const visible = filterNoticeRows(res.rows as NoticeRow[], { type: query.noticeType });
-      total.value = visible.length;
-      const start = (query.pageNum - 1) * query.pageSize;
-      rows.value = visible.slice(start, start + query.pageSize);
-    } else {
-      rows.value = filterNoticeRows(res.rows as NoticeRow[], {});
-      total.value = res.total;
-    }
+    rows.value = filterNoticeRows(res.rows as NoticeRow[], {});
+    total.value = res.total;
   } finally {
     if (seq === loadSeq) loading.value = false;
   }

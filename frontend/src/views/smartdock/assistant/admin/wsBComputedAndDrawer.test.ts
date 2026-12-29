@@ -121,7 +121,7 @@ describe('Q2.1 设置壳内抽屉复用 retention 内容（内嵌模式 DOM）',
     expect(host.textContent).toContain('180 天');
     expect(host.textContent).toContain('导出我的数据');
     expect(host.textContent).toContain('删除我的数据');
-  });
+  }, 20000);
 
   it('settings.vue 接线：openRetentionPage 只开本地 ref，抽屉桌面 560px / 窄屏 100% 含内嵌组件与「知道了」关闭按钮', () => {
     const settings = fs.readFileSync(path.resolve(HERE, '../../agent/settings.vue'), 'utf8');

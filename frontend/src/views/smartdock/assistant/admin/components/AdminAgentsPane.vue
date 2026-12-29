@@ -829,13 +829,13 @@ import {
 import SectionCard from './SectionCard.vue';
 import { modelIdDisplayName, subagentModelDisplayLabel } from '../displayCopy';
 
-/** 子智能体当前模型显示名：优先用中文配置名，回退 modelName 时把 auto/... 路由 ID 转成人话 */
+/** 子智能体当前模型显示名：优先用中文配置名，回退模型名时把路由 ID / 裸模型 ID 都转成人话 */
 function subagentRowModelLabel(
   row: { modelConfigId?: string | number | null; modelName?: string | null },
   models: Parameters<typeof modelOptionLabel>[2]
 ): string {
   const raw = modelOptionLabel(row.modelConfigId, row.modelName, models);
-  return raw.includes('/') ? modelIdDisplayName(raw) : raw;
+  return modelIdDisplayName(raw) || raw;
 }
 import StatusPill from './StatusPill.vue';
 

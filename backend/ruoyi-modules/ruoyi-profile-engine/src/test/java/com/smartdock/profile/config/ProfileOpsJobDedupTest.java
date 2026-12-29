@@ -35,7 +35,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Q6.3 画像运营告警去重键：去掉日期，按状态（超时条数 / 健康告警内容）变化才换键。
+ * Q6.3 画像运营告警去重键：去掉日期，按状态（超时条数 / 健康来源+指标）变化才换键。
  * 同一条提醒重复扫描键稳定 → 下游 notice 唯一索引拦截，不再每日重复落通知。
  *
  * @author smartdock
@@ -113,7 +113,7 @@ class ProfileOpsJobDedupTest {
     }
 
     @Test
-    void 健康告警去重键无日期_同内容同键_内容变化换键() {
+    void 健康告警去重键无日期_同来源指标同键_动态数值不换键() {
         when(moduleGate.openTenantIds(ModuleKeys.PROFILE)).thenReturn(List.of(A));
         when(eventMapper.selectActiveSources(any())).thenReturn(List.of(
             Map.of("tenantId", A, "source", "dcs")));
@@ -126,16 +126,22 @@ class ProfileOpsJobDedupTest {
         when(healthService.health(A, "dcs")).thenReturn(Map.of(
             "alerts", List.of(Map.of("metric", "failureRate", "message", "任务失败率 9.00% 超过阈值 5%"))));
         job.scanHealth();
+        when(healthService.health(A, "dcs")).thenReturn(Map.of(
+            "alerts", List.of(Map.of("metric", "backlog", "message", "去抖队列积压 20 条 超过阈值 10"))));
+        job.scanHealth();
 
         ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
-        verify(reachService, times(3)).sendToUser(anyLong(), anyString(), content.capture(), key.capture());
+        verify(reachService, times(4)).sendToUser(anyLong(), anyString(), content.capture(), key.capture());
         List<String> keys = key.getAllValues();
-        assertThat(keys.get(0)).matches("health:dcs:failureRate:[0-9a-f]{12}");
+        assertThat(keys.get(0)).isEqualTo("health:dcs:failureRate");
+        // 动态百分比变化不换键（同一指标只提醒一次，避免每小时重复告警）
         assertThat(keys.get(1)).isEqualTo(keys.get(0));
-        assertThat(keys.get(2)).isNotEqualTo(keys.get(0));
+        assertThat(keys.get(2)).isEqualTo(keys.get(0));
+        // 换了指标才换键
+        assertThat(keys.get(3)).isEqualTo("health:dcs:backlog");
         assertThat(content.getAllValues()).allSatisfy(text -> assertThat(text)
-            .contains("业务事件 任务失败率")
+            .contains("业务事件 ")
             .doesNotContain("dcs").doesNotContain("SLA").doesNotContain("DEDUCT")
             .doesNotContain("error").doesNotContain("{"));
     }

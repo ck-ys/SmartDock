@@ -126,6 +126,9 @@
           >
             <el-option v-for="w in walletOptions" :key="w.walletId" :label="walletOptionLabel(w)" :value="String(w.walletId)" />
           </el-select>
+          <p v-if="walletError" class="form-hint">
+            钱包列表暂时读不到，<el-button link type="primary" @click="loadWalletOptions">重试</el-button>
+          </p>
         </el-form-item>
         <el-form-item label="金额" prop="amount">
           <el-input-number v-model="createDialog.form.amount" :min="0.01" :precision="2" :step="100" controls-position="right" style="width: 100%" />
@@ -259,13 +262,24 @@ const resetQuery = () => {
 const formRef = ref<FormInstance>();
 const walletOptions = ref<TenantWalletVO[]>([]);
 const walletLoading = ref(false);
+const walletError = ref(false);
+const WALLET_PAGE_SIZE = 100;
 const loadWalletOptions = async () => {
   walletLoading.value = true;
+  walletError.value = false;
   try {
-    const res: any = await listTenantWallet({ pageNum: 1, pageSize: 100 });
-    walletOptions.value = res.rows || [];
+    const collected: TenantWalletVO[] = [];
+    for (let pageNum = 1; pageNum <= 1000; pageNum++) {
+      const res: any = await listTenantWallet({ pageNum, pageSize: WALLET_PAGE_SIZE });
+      const batch = res.rows || [];
+      collected.push(...batch);
+      const total = Number(res.total || 0);
+      if (batch.length < WALLET_PAGE_SIZE || (total > 0 && collected.length >= total)) break;
+    }
+    walletOptions.value = collected;
   } catch {
     walletOptions.value = [];
+    walletError.value = true;
   } finally {
     walletLoading.value = false;
   }

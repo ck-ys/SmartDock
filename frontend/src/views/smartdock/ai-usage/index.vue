@@ -299,12 +299,12 @@
                 </template>
               </el-table-column>
               <!-- 业务反馈批1015c Q9(拍板A)：错误列不再裸出库内英文原文（管理员满屏英文吓人）——
-                   全站公共映射 humanizeAiError 归类成中文短语（与聊天错误卡同表），Q4.23 再补模型流式异常，悬停看原文。
-                   title 直接挂原文（detail 就是原文），单行只调一次映射（三审 P2：原写法 3 次/行）；
+                   全站公共映射 humanizeAiError 归类成中文短语（与聊天错误卡同表），Q4.23 再补模型流式异常；
+                   悬停 title 同样走中文映射（不把库内英文原文露给用户），单行只调一次映射；
                    nowrap+ellipsis 防长原文换行撑高行 -->
               <el-table-column v-if="isDetailColVisible('errorMsg')" label="错误" prop="errorMsg" min-width="132">
                 <template #default="{ row }">
-                  <span v-if="row.errorMsg" :title="row.errorMsg" class="error-ellipsis">
+                  <span v-if="row.errorMsg" :title="usageErrorTitle(row.errorMsg)" class="error-ellipsis">
                     {{ usageErrorTitle(row.errorMsg) }}
                   </span>
                   <template v-else>--</template>
@@ -352,7 +352,7 @@
                   <span>配置 <span class="cfg-id" @click="copyConfigId(row.configId)">…{{ configTail(row.configId) }}</span></span>
                 </div>
                 <div v-if="row.errorMsg" class="dcs-card-foot">
-                  <span class="dcs-card-time" :title="row.errorMsg">错误：{{ usageErrorTitle(row.errorMsg) }}</span>
+                  <span class="dcs-card-time" :title="usageErrorTitle(row.errorMsg)">错误：{{ usageErrorTitle(row.errorMsg) }}</span>
                 </div>
                 <div class="dcs-card-foot">
                   <span class="dcs-card-time">{{ row.createTime }}</span>

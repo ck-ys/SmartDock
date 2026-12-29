@@ -52,6 +52,7 @@ describe('首启向导文案', () => {
     ].join('\n');
     expect(allCopy).not.toContain('成员与租户');
     expect(allCopy).not.toContain('成员页');
+    expect(allCopy).not.toContain('小团队');
     expect(allCopy).toContain('企业后台');
     expect(allCopy).toContain('用户管理');
   });

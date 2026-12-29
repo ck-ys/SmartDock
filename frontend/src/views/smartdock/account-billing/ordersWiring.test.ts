@@ -53,6 +53,12 @@ describe('充值订单页签 · add / confirm 接线', () => {
     expect(ordersTab).not.toContain('目标钱包ID（数字，可直接粘贴）');
     expect(ordersTab).not.toContain('placeholder="目标钱包ID');
   });
+  it('钱包下拉加载全部分页并在失败时给出重试入口，不把失败静默成空列表', () => {
+    expect(ordersTab).toContain('walletError');
+    expect(ordersTab).toContain('钱包列表暂时读不到');
+    expect(ordersTab).not.toContain('listTenantWallet({ pageNum: 1, pageSize: 100 })');
+    expect(ordersTab).toMatch(/for \(let pageNum = 1; pageNum <= 1000; pageNum\+\+\)[\s\S]{0,260}listTenantWallet\(\{ pageNum, pageSize: WALLET_PAGE_SIZE \}\)/);
+  });
   it('0 条订单不出 4 张 0 指标卡（指标由 buildOrderMetrics 产出）', () => {
     expect(ordersTab).toContain('buildOrderMetrics(');
     expect(ordersTab).not.toContain("label: '订单总数'");

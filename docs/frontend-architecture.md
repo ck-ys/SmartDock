@@ -228,10 +228,11 @@ sequenceDiagram
 | 根路径 | 不写 `redirect`，由守卫按 `landingPath` 落 `/agent` 或企业后台 `/index` |
 | `/mission/detail/:id` | 任务详情，`hidden: true` |
 | `/insight/profile-detail/:source/:subjectId` | 画像详情，`hidden: true` |
-| `/review-task` | 审核事项，`hidden: true` |
+| `/review-task` | 审核队列，`hidden: true`，`beforeEnter: requireDirectRoutePerms(['smartdock:audit:audit'])` |
+| `/system/notice` | 旧公告管理地址，`hidden: true`，重定向到 `/system/announcement-manage` |
 | 多条 legacy redirect | `/profile` → `/insight/profile`、`/tenant/tenant-wallet*` → `/tenant/account-billing?tab=...` |
 
-> 注意：静态隐藏路由上虽然写了 `permissions` 字段，但 `permission.ts` 的全局守卫**没有消费它**。实际访问控制靠页面自检 + 后端接口权限。这是代码事实，不是缺陷判断。
+> 注意：静态隐藏路由的访问控制：`/insight/profile-detail/:source/:subjectId`、`/profile-detail/:source/:subjectId` 与 `/review-task` 挂了 `beforeEnter: requireDirectRoutePerms([...])`，无权限直接改道 `/403`；其余静态隐藏路由仍靠页面自检 + 后端接口权限。
 >
 > 平台转向（2026-12-14）：动态路由生成前，后端会剔除本租户关闭的业务模块菜单；用户手里还留着旧地址时，守卫按路径前缀认出所属模块，落到 `/403?module=...` 的「功能未开启」说明页。
 

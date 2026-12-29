@@ -83,7 +83,11 @@
         </el-row>
       </template>
 
-      <div v-if="packageLoaded && packageList.length === 0" class="tenant-package-tip">
+      <div v-if="packageError" class="tenant-package-tip">
+        <span>套餐列表暂时读不到</span>
+        <el-button v-if="canViewTenantPackage" link type="primary" @click="getTenantPackage">重试</el-button>
+      </div>
+      <div v-else-if="packageLoaded && packageList.length === 0" class="tenant-package-tip">
         <span>当前没有套餐</span>
         <el-button v-if="canViewTenantPackage" link type="primary" @click="goCreatePackage">去创建套餐 →</el-button>
       </div>
@@ -239,6 +243,8 @@ const tenantList = ref<TenantVO[]>([]);
 const packageList = ref<TenantPkgVO[]>([]);
 /** 套餐列表是否已加载完（避免首屏未返回时误显示「当前没有套餐」） */
 const packageLoaded = ref(false);
+/** 套餐列表读取失败（与「确实没有套餐」区分，给重试入口而不是误导性空态） */
+const packageError = ref(false);
 const canViewTenantPackage = checkPermi(['system:tenantPackage:list']);
 const buttonLoading = ref(false);
 const loading = ref(true);
@@ -310,11 +316,13 @@ const { queryParams, form, rules } = toRefs(data);
 
 /** 查询所有租户套餐 */
 const getTenantPackage = async () => {
+  packageError.value = false;
   try {
     const res = await selectTenantPackage();
     packageList.value = res.data || [];
   } catch {
     packageList.value = [];
+    packageError.value = true;
   } finally {
     packageLoaded.value = true;
   }

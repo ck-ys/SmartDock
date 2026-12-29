@@ -154,6 +154,9 @@ describe('20261229 Q4.2/Q4.3/Q4.4/Q4.26/Q5.8/Q5.10 · 风控页人话与口径',
     const page = read('views/smartdock/risk/sensitive-word.vue');
     expect(page).toContain('当前生效规则数');
     expect(page).toContain('当前观察模式未拦截');
+    expect(page).toContain('拦截已启用（命中阻断词将拒绝提交）');
+    expect(page).toContain('getContentConfigState');
+    expect(page).toContain('contentBlockEnabled');
     expect(page).not.toContain('命中即拒绝提交');
   });
 

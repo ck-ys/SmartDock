@@ -22,6 +22,7 @@ import com.smartdock.risk.service.SensitiveWordFilterService;
 import com.smartdock.risk.service.ISensitiveWordService;
 import com.smartdock.risk.service.SensitiveWordInputPolicy;
 import com.smartdock.risk.support.SensitiveWordMatcher;
+import com.smartdock.risk.support.SensitiveWordScenes;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -180,7 +181,7 @@ public class SensitiveWordServiceImpl implements ISensitiveWordService {
         String tenantId = currentTenantId();
         List<SensitiveWord> rows = TenantHelper.ignore(() -> wordMapper.selectList(
             new LambdaQueryWrapper<SensitiveWord>()
-                .eq(SensitiveWord::getTenantId, tenantId)
+                .in(SensitiveWord::getTenantId, tenantId, "000000")
                 .eq(SensitiveWord::getDelFlag, "0")));
         SensitiveWordStatsVo vo = new SensitiveWordStatsVo();
         vo.setTotal(rows.size());
@@ -205,16 +206,7 @@ public class SensitiveWordServiceImpl implements ISensitiveWordService {
             return false;
         }
         String scene = row.getScene();
-        if (StrUtil.isBlank(scene)) {
-            return false;
-        }
-        for (String part : scene.split(",")) {
-            String s = part.trim();
-            if ("FORM".equalsIgnoreCase(s) || "FILE".equalsIgnoreCase(s)) {
-                return true;
-            }
-        }
-        return false;
+        return SensitiveWordScenes.sceneHas(scene, "FORM") || SensitiveWordScenes.sceneHas(scene, "FILE");
     }
 
     @Override

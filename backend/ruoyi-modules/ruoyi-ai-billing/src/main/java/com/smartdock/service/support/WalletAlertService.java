@@ -143,7 +143,7 @@ public class WalletAlertService {
             AlertRecipients recipients = resolveRecipients(tenantId);
             String noticeContent = recipients.degraded() ? tenantLabel(tenantId) + content : content;
             // Q6.3: 去重键按标题+正文摘要（无日期）——同一差异内容只告一次，差异变化才换键重告；
-            // 键用真实业务租户（降级收件不影响），下游 notice 唯一索引兜底 7 天内不重复发。
+            // 键用真实业务租户（降级收件不影响）；下游 notice 唯一索引永久兜底同一键不重复落库。
             String dedupKey = reconcileDedupKey(tenantId, title, content);
             eventPublisher.publishEvent(new WalletAlertEvent(recipients.noticeTenantId(), recipients.userIds(),
                 "WALLET_RECONCILE_MISMATCH", title, noticeContent, "/tenant/tenant-wallet", extra, dedupKey));

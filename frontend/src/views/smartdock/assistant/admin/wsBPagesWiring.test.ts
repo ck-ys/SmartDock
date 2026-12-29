@@ -180,11 +180,14 @@ describe('Q2.8 规则与预算 / 智能体与专家内部词改人话', () => {
     const autoDeep = modelIdDisplayName('auto/deepseek-v4.1-flash');
     expect(autoDeep).not.toContain('auto/');
     expect(autoDeep).toContain('DeepSeek');
+    expect(modelIdDisplayName('deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash');
     expect(subagentModelDisplayLabel({ label: 'auto/deepseek-v4.1-flash · MAGPIE', modelName: 'auto/deepseek-v4.1-flash', provider: 'MAGPIE' }))
       .not.toMatch(/auto\/|MAGPIE/);
     const src = agentsPaneSrc();
     expect(src).not.toContain('{{ m.label || m.modelName }}');
     expect(src).toContain('subagentModelDisplayLabel');
+    expect(src).toContain('return modelIdDisplayName(raw) || raw');
+    expect(src).not.toContain("raw.includes('/') ? modelIdDisplayName(raw) : raw");
   });
 });
 

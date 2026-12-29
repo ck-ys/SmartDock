@@ -21,11 +21,11 @@ WHERE menu_id = 117
 UPDATE public.sys_menu
 SET menu_name = '公告管理',
     path = 'announcement-manage',
-    remark = '公告管理菜单（入口=9150 公告→发布 / 管理；旧地址 /system/notice 重定向）',
+    remark = '入口菜单=9150（公告→发布 / 管理；旧地址 /system/notice 重定向）',
     update_time = CURRENT_TIMESTAMP
 WHERE menu_id = 107
   AND (menu_name IS DISTINCT FROM '公告管理'
        OR path IS DISTINCT FROM 'announcement-manage'
-       OR remark IS DISTINCT FROM '公告管理菜单（入口=9150 公告→发布 / 管理；旧地址 /system/notice 重定向）');
+       OR remark IS DISTINCT FROM '入口菜单=9150（公告→发布 / 管理；旧地址 /system/notice 重定向）');
 
 COMMIT;

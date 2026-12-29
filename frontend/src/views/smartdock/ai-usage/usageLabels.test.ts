@@ -34,6 +34,8 @@ describe('Q4.23 错误列人话映射', () => {
   it('页面接线：场景与错误列都走映射函数', () => {
     expect(page).toContain("from './usageLabels'");
     expect(page).toContain('usageErrorTitle(row.errorMsg)');
+    expect(page).toContain(':title="usageErrorTitle(row.errorMsg)"');
+    expect(page).not.toContain(':title="row.errorMsg"');
     expect(page).toContain('sceneLabel(row.scene)');
   });
 });

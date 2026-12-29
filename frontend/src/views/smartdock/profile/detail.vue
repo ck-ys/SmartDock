@@ -80,8 +80,7 @@
           <el-table-column label="维度" min-width="160">
             <template #default="{ row }">
               <div class="dim-cell">
-                <span class="dim-name">{{ row.dimName }}</span>
-                <span class="dim-code">{{ row.dimCode }}</span>
+                <span class="dim-name">{{ row.dimName || row.dimCode }}</span>
               </div>
             </template>
           </el-table-column>

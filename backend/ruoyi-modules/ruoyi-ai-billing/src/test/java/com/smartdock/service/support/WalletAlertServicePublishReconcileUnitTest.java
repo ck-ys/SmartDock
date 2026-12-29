@@ -97,7 +97,7 @@ class WalletAlertServicePublishReconcileUnitTest {
         ArgumentCaptor<WalletAlertEvent> captor = ArgumentCaptor.forClass(WalletAlertEvent.class);
         verify(eventPublisher, times(3)).publishEvent(captor.capture());
         List<WalletAlertEvent> events = captor.getAllValues();
-        // 同一内容（同一天或跨天）键稳定 → 下游 notice 唯一索引跳过，7 天内不重复发
+        // 同一内容（同一天或跨天）键稳定 → 下游 notice 唯一索引跳过，同一键不重复落库
         assertThat(events.get(1).getBusinessDedupKey()).isEqualTo(events.get(0).getBusinessDedupKey());
         assertThat(events.get(0).getBusinessDedupKey()).matches("walletReconcile:000000:[0-9a-f]{16}");
         // 差异内容变化（状态变了）→ 换键才能再次提醒

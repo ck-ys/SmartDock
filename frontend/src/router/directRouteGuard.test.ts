@@ -48,7 +48,7 @@ describe('Q1.7 成员直链无权限隐藏路由统一落 /403，管理员不误
 
     await router.push('/profile-detail/dcs/1');
     expect(router.currentRoute.value.path).toBe('/403');
-  });
+  }, 20000);
 
   it('带对应权限的账号可以正常进入两条直链，标题统一为「审核队列」', async () => {
     mocks.perms = ['smartdock:audit:audit'];

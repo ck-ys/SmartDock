@@ -23,9 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.util.DigestUtils;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -207,13 +205,11 @@ public class ProfileOpsJob {
     }
 
     /**
-     * 健康告警去重键（Q6.3）：无日期，按来源+指标+告警内容摘要；同一告警内容不重复提醒，
-     * 指标恶化（内容变化）才换键再提醒。键长固定 12 位摘要，避免超 dedup_key 128 列宽。
+     * 健康告警去重键（Q6.3）：无日期，按来源+指标；同一来源同一指标只提醒一次，
+     * 不把动态百分比 / 积压条数放进键里（否则阈值附近每小时都会生成新键重复告警）。
      */
-    static String healthDedupKey(String source, String metric, Object message) {
-        String digest = DigestUtils.md5DigestAsHex(
-            String.valueOf(message).getBytes(StandardCharsets.UTF_8)).substring(0, 12);
-        return "health:" + source + ":" + metric + ":" + digest;
+    static String healthDedupKey(String source, String metric) {
+        return "health:" + source + ":" + metric;
     }
 
     /** 健康告警正文（2026-12-27 板 Q7 MSG-01：同样用显示名，不出现内部代号） */
@@ -249,8 +245,8 @@ public class ProfileOpsJob {
 
     /**
      * 引擎健康巡检(批10 Q5): 每小时 :15, 对近 24h 活跃源算四指标,
-     * 越线给租户管理员发站内告警(dedupKey=health:{source}:{metric}:{内容摘要}, 无日期，
-     * 同一告警内容只提醒一次，内容变化才再提醒)。
+     * 越线给租户管理员发站内告警(dedupKey=health:{source}:{metric}, 无日期，
+     * 同一来源同一指标只提醒一次；动态数值不参与键，避免阈值波动每小时重复告警)。
      */
     @Scheduled(cron = "0 15 * * * ?")
     @ModuleEntry(ModuleKeys.PROFILE)
@@ -291,7 +287,7 @@ public class ProfileOpsJob {
                         TenantHelper.dynamic(tenantId, () ->
                             reachService.sendToUser(adminRecipient(tenantId), "引擎健康告警",
                                 healthAlertContent(source, alert.get("message")),
-                                healthDedupKey(source, metric, alert.get("message"))));
+                                healthDedupKey(source, metric)));
                     }
                     log.warn("[Profile] health alerts source={} count={}", source, alerts.size());
                 } catch (Exception e) {

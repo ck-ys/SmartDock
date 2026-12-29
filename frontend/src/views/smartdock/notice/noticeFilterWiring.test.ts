@@ -51,5 +51,7 @@ describe('我的消息按类型筛选 + 归档兼容（Q6.1 / Q6.3）', () => {
     expect(src).toContain('noticeType: query.noticeType || undefined');
     expect(src).toContain('全部类型');
     expect(src).toContain('onTypeChange');
+    expect(src).not.toContain('params.pageSize = 500');
+    expect(src).toContain('total.value = res.total');
   });
 });

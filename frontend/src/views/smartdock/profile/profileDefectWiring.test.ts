@@ -50,7 +50,8 @@ describe('Q4.5 / Q4.7 / Q4.27 / Q5.1 画像分群', () => {
     expect(src).toContain('segmentsRuleSummary(parseRule(');
     expect(src).not.toContain('`${c.field} ${c.op}');
     expect(tpl).not.toContain('字段支持 totalScore / eventCount / lastEventDays / property.xxx / dimension.xxx');
-    expect(tpl).toContain('字段名：总分 / 事件数 / 距上次事件天数 / 维度.xxx / 属性.xxx');
+    expect(tpl).toContain('字段名：总分 / 事件数 / 距上次事件天数 / dimension.xxx / property.xxx');
+    expect(tpl).not.toContain('维度.xxx / 属性.xxx');
   });
 
   it('主体显示改人话（管理员（用户 1）），不再拼接 raw subjectType', () => {
@@ -212,6 +213,11 @@ describe('Q4.16 画像详情', () => {
     expect(src).toContain('profileFactTagLabel(');
     expect(src).not.toContain('`${dim.dimName} · ${key}=${text}`');
     expect(src).not.toContain('${key}=${text}');
+  });
+
+  it('维度列不再直接渲染内部 dimCode，只显示中文维度名（无中文名时才回退）', () => {
+    expect(tpl).toContain('{{ row.dimName || row.dimCode }}');
+    expect(tpl).not.toContain('<span class="dim-code">{{ row.dimCode }}</span>');
   });
 });
 

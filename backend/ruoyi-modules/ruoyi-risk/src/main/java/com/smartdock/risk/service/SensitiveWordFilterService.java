@@ -8,6 +8,7 @@ import org.dromara.common.tenant.helper.TenantHelper;
 import com.smartdock.risk.domain.SensitiveWord;
 import com.smartdock.risk.mapper.SensitiveWordMapper;
 import com.smartdock.risk.support.SensitiveWordMatcher;
+import com.smartdock.risk.support.SensitiveWordScenes;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -88,10 +89,12 @@ public class SensitiveWordFilterService {
             .in(SensitiveWord::getTenantId, tenantId, "000000")
             .eq(SensitiveWord::getEnabled, ENABLED)
             .eq(SensitiveWord::getDelFlag, "0")
-            .apply(StrUtil.isNotBlank(scene), "scene LIKE '%' || {0} || '%'", scene)
             .orderByDesc(SensitiveWord::getAction)
             .orderByAsc(SensitiveWord::getWordId)));
         for (SensitiveWord row : rows) {
+            if (StrUtil.isNotBlank(scene) && !SensitiveWordScenes.sceneHas(row.getScene(), scene)) {
+                continue;
+            }
             rules.add(new SensitiveWordMatcher.WordRule(row.getWordText(), row.getAction(),
                 StrUtil.blankToDefault(row.getScene(), "CHAT")));
         }

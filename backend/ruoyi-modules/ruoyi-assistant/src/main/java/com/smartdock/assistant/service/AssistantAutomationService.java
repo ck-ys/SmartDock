@@ -849,7 +849,7 @@ public class AssistantAutomationService {
     private String joinDays(String weekdays) {
         List<Integer> days = new ArrayList<>(AutomationSchedule.parseWeekdays(weekdays));
         if (days.isEmpty()) {
-            throw new ServiceException("按周执行至少要选一天", 400);
+            throw new ServiceException("每周 / 每 N 周执行至少要选一天", 400);
         }
         return days.stream().map(String::valueOf).reduce((x, y) -> x + "," + y).orElse("");
     }
