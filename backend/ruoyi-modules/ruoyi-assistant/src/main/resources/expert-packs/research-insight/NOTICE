@@ -1,14 +1,14 @@
 # NOTICE — 研究与调研专家包（research-insight）
 
-- 包版本：1.0.0
-- 来源快照日期：2026-12-23
+- 包版本：1.1.0
+- 来源快照日期：2026-12-28
 - 包整体许可：Apache-2.0
 - 生成方式：内置推荐专家包（随应用提供，管理员确认安装后进入租户）
 
 ## 内容来源
 
 ### 专家定义
-3 位专家为本项目原创中文提示词（Apache-2.0）；技能来自 `Weizhena/Deep-Research-skills`（MIT）与 `RefoundAI/lenny-skills`（MIT）。
+4 位专家为本项目原创中文提示词（Apache-2.0）；技能来自 `Weizhena/Deep-Research-skills`（MIT）、`RefoundAI/lenny-skills`（MIT）与 `Aperivue/medsci-skills`（MIT）。v1.1.0 新增 1 位专家（`literature-methods-advisor` 研究方法与文献顾问），既有 3 位专家未改。
 
 ### 技能清单
 | 技能 | 来源 | 上游路径 | 许可 | 处理方式 |
@@ -21,10 +21,14 @@
 | `customer-interviews` | `RefoundAI/lenny-skills` | `skills/customer-interviews/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
 | `analyzing-user-feedback` | `RefoundAI/lenny-skills` | `skills/analyzing-user-feedback/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
 | `continuous-discovery` | `RefoundAI/lenny-skills` | `skills/continuous-discovery/SKILL.md` | MIT | 正文逐字（frontmatter 重写 + 中文说明） |
+| `design-study` | `Aperivue/medsci-skills` | `skills/design-study/SKILL.md` | MIT | 正文中文化改写并压缩（frontmatter 重写；去除脚本/外部工具依赖；未收录上游 scripts/、references/） |
+| `calc-sample-size` | `Aperivue/medsci-skills` | `skills/calc-sample-size/SKILL.md` | MIT | 正文中文化改写并压缩（frontmatter 重写；去除脚本/外部工具依赖；未收录上游 scripts/、references/） |
+| `verify-refs` | `Aperivue/medsci-skills` | `skills/verify-refs/SKILL.md` | MIT | 正文中文化改写并压缩（frontmatter 重写；去除脚本/外部工具依赖，改为人工核对步骤；未收录上游 scripts/、references/） |
+| `meta-analysis` | `Aperivue/medsci-skills` | `skills/meta-analysis/SKILL.md` | MIT | 正文中文化改写并压缩（frontmatter 重写；去除脚本/外部工具依赖，改为人工核对步骤；未收录上游 scripts/、references/） |
 
 ## 修改说明
 
-技能 frontmatter 重写为 SmartDock 格式；上游 scripts（含 validate_json.py）、evals/ 未收录；references 仅复制 .md；依赖本地文件/子代理工具的步骤加入中文适配说明。
+技能 frontmatter 重写为 SmartDock 格式；上游 scripts（含 validate_json.py）、evals/ 未收录；references 仅复制 .md；依赖本地文件/子代理工具的步骤加入中文适配说明。v1.1.0 新增 1 位原创专家（`literature-methods-advisor`）与 4 个技能（`design-study`、`calc-sample-size`、`verify-refs`、`meta-analysis`），新技能正文中文化改写并压缩、剥离脚本与外部工具依赖；既有 3 位专家与 8 个技能文件未改。
 
 ## 许可证说明
 
@@ -34,6 +38,7 @@
 
 - `https://github.com/Weizhena/Deep-Research-skills` @ `6ce38f60e3f8b22502c29873f96503a4e0c5addb`（MIT）
 - `https://github.com/RefoundAI/lenny-skills` @ `13598cc54e09399bc1bc1398b0fca284110efb2f`（MIT）
+- `https://github.com/Aperivue/medsci-skills` @ `24757c01af9cc1313692614e3b048ef619aac7a5`（MIT）
 
 ## 第三方许可证原文
 
@@ -69,6 +74,32 @@ SOFTWARE.
 MIT License
 
 Copyright (c) 2025 Refound AI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Aperivue/medsci-skills（MIT）
+
+```text
+MIT License
+
+Copyright (c) 2026 Aperivue (https://aperivue.com)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { KbConnectionVo, KbDocumentVo, KbProviderVo } from '@/api/smartdock/assistant/knowledge';
+import type { KbCallLogSummaryVo, KbCallLogVo, KbConnectionVo, KbDocumentVo, KbProviderVo } from '@/api/smartdock/assistant/knowledge';
 import {
+  acceptanceMetricView,
+  callLogPageMeta,
+  callLogRows,
+  callLogStatusText,
+  callLogStatusTone,
   connectionBadge,
   connectionBannerView,
   connectionDirtyState,
@@ -10,6 +15,12 @@ import {
   documentStatusText,
   documentStatusTone,
   failedDocReason,
+  formatAcceptanceDate,
+  formatCallLogDuration,
+  formatCallLogKbName,
+  formatCallLogQueryText,
+  formatCallLogTime,
+  formatCitationHitRate,
   formatTestTime,
   hasAnyDirty,
   isAllowedDirty,
@@ -17,6 +28,7 @@ import {
   isDocumentInProgress,
   isTestAffectingDirty,
   kbNamesFromList,
+  KB_CITATION_HIT_RATE_HINT,
   KB_MAX_FILE_BYTES,
   KB_PROVIDER_FALLBACK,
   memberKbSummary,
@@ -398,7 +410,7 @@ describe('连接表单校验（只做必填与协议提示，不替代后端校�
     expect(connectionFormError({ baseUrl: 'kb.example.com', apiKey: 'sk-1' }, false)).toContain('http://');
     expect(connectionFormError({ baseUrl: 'https://kb.example.com', apiKey: '' }, false)).toBe('请填写 API Key');
     expect(connectionFormError({ baseUrl: 'https://kb.example.com', apiKey: '' }, true)).toBe('');
-    expect(connectionFormError({ baseUrl: 'http://192.168.3.12:18080', apiKey: 'sk-1' }, false)).toBe('');
+    expect(connectionFormError({ baseUrl: 'http://kb.example.test:18080', apiKey: 'sk-1' }, false)).toBe('');
   });
 });
 
@@ -506,5 +518,171 @@ describe('多库、当前库与上传目标', () => {
       detail: '制度手册 48 份 · 合同模板 —'
     });
     expect(memberKbSummary(null)).toEqual({ names: '', total: null, detail: '' });
+  });
+});
+
+function summary(over: Partial<KbCallLogSummaryVo> = {}): KbCallLogSummaryVo {
+  return {
+    totalCalls: 12,
+    citationHitCount: 8,
+    citationHitRate: 66.7,
+    acceptancePassed: 10,
+    acceptanceTotal: 10,
+    acceptanceCheckedAt: '2026-12-28',
+    acceptanceMethod: '本地模拟连接自动验收（固定 10 题要点命中）；真实 WeKnora 内容待部署环境复测',
+    ...over
+  };
+}
+
+function callLog(over: Partial<KbCallLogVo> = {}): KbCallLogVo {
+  return {
+    id: 'log-1',
+    connectionId: 100,
+    connectionName: '公司制度库',
+    expertId: 'expert-1',
+    queryText: '请假流程是什么',
+    queryHash: 'hash-abc',
+    hitCount: 2,
+    durationMs: 120,
+    status: 'OK',
+    errorType: null,
+    createTime: '2026-12-23 14:20:00',
+    ...over
+  };
+}
+
+describe('检索与引用：状态人话与格式化（Q4-1 / W6-F2）', () => {
+  it('状态人话映射：OK=成功 / EMPTY=无命中 / DEGRADED=降级 / BLOCKED=被拦截 / ERROR=失败（文字 + 语气）', () => {
+    expect(callLogStatusText('OK')).toBe('成功');
+    expect(callLogStatusText('EMPTY')).toBe('无命中');
+    expect(callLogStatusText('DEGRADED')).toBe('降级');
+    expect(callLogStatusText('BLOCKED')).toBe('被拦截');
+    expect(callLogStatusText('ERROR')).toBe('失败');
+    expect(callLogStatusTone('OK')).toBe('success');
+    expect(callLogStatusTone('EMPTY')).toBe('info');
+    expect(callLogStatusTone('DEGRADED')).toBe('warning');
+    expect(callLogStatusTone('BLOCKED')).toBe('warning');
+    expect(callLogStatusTone('ERROR')).toBe('danger');
+    expect(callLogStatusText('weird')).toBe('失败');
+    expect(callLogStatusTone('weird')).toBe('danger');
+  });
+
+  it('引用命中率展示为百分比：保留一位小数、去掉多余 .0；空值给 —', () => {
+    expect(formatCitationHitRate(66.7)).toBe('66.7%');
+    expect(formatCitationHitRate(66.66)).toBe('66.7%');
+    expect(formatCitationHitRate(94)).toBe('94%');
+    expect(formatCitationHitRate(94.0)).toBe('94%');
+    expect(formatCitationHitRate(0)).toBe('0%');
+    expect(formatCitationHitRate(100)).toBe('100%');
+    expect(formatCitationHitRate(null)).toBe('—');
+    expect(formatCitationHitRate(undefined)).toBe('—');
+    expect(formatCitationHitRate(Number.NaN)).toBe('—');
+    expect(KB_CITATION_HIT_RATE_HINT).toBe('回答带出处的比例（近 30 天命中数 ÷ 全部检索）');
+  });
+
+  it('旧行 queryText 为空显示「（仅哈希）」；命中知识库优先名称再回退 id；延迟带单位', () => {
+    expect(formatCallLogQueryText('请假流程是什么')).toBe('请假流程是什么');
+    expect(formatCallLogQueryText('  请假流程  ')).toBe('请假流程');
+    expect(formatCallLogQueryText(null)).toBe('（仅哈希）');
+    expect(formatCallLogQueryText('')).toBe('（仅哈希）');
+    expect(formatCallLogQueryText('   ')).toBe('（仅哈希）');
+
+    expect(formatCallLogKbName({ connectionName: '公司制度库', connectionId: 100 })).toBe('公司制度库');
+    expect(formatCallLogKbName({ connectionName: '  ', connectionId: 100 })).toBe('100');
+    expect(formatCallLogKbName({ connectionName: null, connectionId: 'conn-9' })).toBe('conn-9');
+    expect(formatCallLogKbName({ connectionName: null, connectionId: null })).toBe('—');
+
+    expect(formatCallLogDuration(120)).toBe('120 ms');
+    expect(formatCallLogDuration(0)).toBe('0 ms');
+    expect(formatCallLogDuration(12.6)).toBe('13 ms');
+    expect(formatCallLogDuration(null)).toBe('—');
+    expect(formatCallLogDuration(undefined)).toBe('—');
+  });
+
+  it('时间格式化：YYYY-MM-DD HH:mm；空值给 —；解析不了原样返回', () => {
+    expect(formatCallLogTime('2026-12-23 14:20:00')).toBe('2026-12-23 14:20');
+    expect(formatCallLogTime('2026-12-23T14:20:00')).toBe('2026-12-23 14:20');
+    expect(formatCallLogTime(null)).toBe('—');
+    expect(formatCallLogTime('  ')).toBe('—');
+    expect(formatCallLogTime('刚刚')).toBe('刚刚');
+  });
+
+  it('验收指标：10/10 + 日期 + 方法；空 / 0 显示「暂无记录」；日期与 passed 缺失回退', () => {
+    expect(formatAcceptanceDate('2026-12-28')).toBe('2026-12-28');
+    expect(formatAcceptanceDate('2026-12-28 10:00:00')).toBe('2026-12-28');
+    expect(formatAcceptanceDate(null)).toBe('');
+
+    const ok = acceptanceMetricView(summary());
+    expect(ok).toEqual({
+      text: '检索验收题 10/10 · 2026-12-28',
+      method: '本地模拟连接自动验收（固定 10 题要点命中）；真实 WeKnora 内容待部署环境复测',
+      hasRecord: true
+    });
+    const noDate = acceptanceMetricView(summary({ acceptanceCheckedAt: null }));
+    expect(noDate.text).toBe('检索验收题 10/10');
+    expect(noDate.hasRecord).toBe(true);
+    const zeroTotal = acceptanceMetricView(summary({ acceptanceTotal: 0, acceptancePassed: 0 }));
+    expect(zeroTotal).toEqual({ text: '检索验收题 · 暂无记录', method: '', hasRecord: false });
+    const empty = acceptanceMetricView(summary({ acceptancePassed: null, acceptanceTotal: null, acceptanceMethod: 'x' }));
+    expect(empty).toEqual({ text: '检索验收题 · 暂无记录', method: '', hasRecord: false });
+    expect(acceptanceMetricView(null)).toEqual({ text: '检索验收题 · 暂无记录', method: '', hasRecord: false });
+    expect(acceptanceMetricView(summary({ acceptanceCheckedAt: '2026-12-28 08:00:00' })).text).toBe(
+      '检索验收题 10/10 · 2026-12-28'
+    );
+  });
+
+  it('分页逻辑：按 total 算总页数、上一页 / 下一页可用边界', () => {
+    expect(callLogPageMeta(45, 1, 20)).toEqual({
+      total: 45,
+      pageNum: 1,
+      pageSize: 20,
+      totalPages: 3,
+      hasPrev: false,
+      hasNext: true
+    });
+    expect(callLogPageMeta(45, 2, 20)).toMatchObject({ totalPages: 3, hasPrev: true, hasNext: true });
+    expect(callLogPageMeta(45, 3, 20)).toMatchObject({ totalPages: 3, hasPrev: true, hasNext: false });
+    expect(callLogPageMeta(40, 2, 20)).toMatchObject({ totalPages: 2, hasPrev: true, hasNext: false });
+    expect(callLogPageMeta(0, 1, 20)).toMatchObject({ total: 0, totalPages: 1, hasPrev: false, hasNext: false });
+    expect(callLogPageMeta(1, 1, 20)).toMatchObject({ totalPages: 1, hasPrev: false, hasNext: false });
+    expect(callLogPageMeta(50, 0, 20)).toMatchObject({ pageNum: 1, pageSize: 20, totalPages: 3 });
+    expect(callLogPageMeta(50, 1, 0)).toMatchObject({ pageSize: 20, totalPages: 3 });
+  });
+
+  it('日志行视图：字段合并成表格行；旧行显示「（仅哈希）」；状态带文字与语气', () => {
+    const rows = callLogRows([
+      callLog(),
+      callLog({
+        id: 'log-2',
+        queryText: null,
+        connectionName: null,
+        connectionId: 'conn-9',
+        hitCount: 0,
+        durationMs: null,
+        status: 'BLOCKED',
+        createTime: '2026-12-22 09:05:00'
+      })
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      timeText: '2026-12-23 14:20',
+      queryText: '请假流程是什么',
+      kbName: '公司制度库',
+      hitCountText: '2',
+      durationText: '120 ms',
+      statusText: '成功',
+      statusTone: 'success'
+    });
+    expect(rows[1]).toMatchObject({
+      timeText: '2026-12-22 09:05',
+      queryText: '（仅哈希）',
+      queryTitle: '（仅哈希）',
+      kbName: 'conn-9',
+      hitCountText: '0',
+      durationText: '—',
+      statusText: '被拦截',
+      statusTone: 'warning'
+    });
+    expect(callLogRows(null)).toEqual([]);
   });
 });

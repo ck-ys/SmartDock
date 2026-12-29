@@ -1,0 +1,188 @@
+{
+  "packageId": "marketing-content",
+  "version": "1.0.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "帮我规划下个季度的内容策略：内容支柱、日历和渠道复用怎么写？",
+        "points": [
+          "内容支柱",
+          "内容日历示例",
+          "Searchable vs Shareable",
+          "The information-gain gate"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "我们的产品定位说不清，怎么写出可验证的定位陈述？",
+        "points": [
+          "定位陈述",
+          "面向〈谁〉，在〈场景〉下",
+          "竞争参照",
+          "下一步验证"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "写一个落地页的标题、正文和 CTA，怎么保证有说服力又不夸大？",
+        "points": [
+          "每条卖点对应一个依据",
+          "问题 → 方案 → 证据 → 行动",
+          "Clarity Over Cleverness",
+          "The three-question gate"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "帮我精简润色这篇营销文案，去掉空话并提升可读性。",
+        "points": [
+          "Seven Sweeps Framework",
+          "Rule of One",
+          "So What test",
+          "Multiple focused passes"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "设计一套新用户邮件序列：每封邮件写什么、节奏怎么定？",
+        "points": [
+          "One Email, One Job",
+          "Value Before Ask",
+          "Relevance Over Volume",
+          "Email Sequence Strategy"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "产品要发布了：渠道怎么组合，社媒内容怎么起量？",
+        "points": [
+          "The ORB Framework",
+          "Owned Channels",
+          "Borrowed Channels",
+          "Hook Formulas"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "我的服务报价转化不好，怎么设计报价权益和定价层级？",
+        "points": [
+          "The Value Equation",
+          "The Anatomy of a Complete Offer",
+          "The Three Pricing Axes",
+          "Avoid the $9 trap"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "准备投付费广告并做 A/B 测试：投放前要确认什么，实验怎么设计？",
+        "points": [
+          "Campaign Goals",
+          "target CPA or ROAS",
+          "Start with a Hypothesis",
+          "Test One Thing"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "帮我设计事件埋点和指标口径，怎么避免统计口径错误？",
+        "points": [
+          "Track for Decisions, Not Data",
+          "Compute, Don't Eyeball",
+          "Match Observation Windows",
+          "Findings Are Observed, Causes Are Hypotheses"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "帮我审查网站 SEO：技术和页面内容按什么优先级查？",
+        "points": [
+          "Priority Order",
+          "Crawlability & Indexation",
+          "On-Page SEO Audit",
+          "E-E-A-T"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json（version 1.0.0、license Apache-2.0）、LICENSE、NOTICE 与 agents/3 个专家、skills/12 个技能目录齐全"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "NOTICE 列明技能来源 coreyhaines31/marketingskills @ 52e78c716af775e50b80f72025413872aa0b09b5（MIT），3 位原创专家 Apache-2.0，LICENSE 为 Apache-2.0 原文"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 3 个专家（content-strategist、conversion-copywriter、market-positioning-advisor）frontmatter 含 name/displayName/description"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 12 个技能 SKILL.md frontmatter 含 name/description/version 1.0.0/displayName/minRole/license"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": false,
+        "detail": "非审慎包不强制绑定知识库"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-20",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本"
+      ]
+    }
+  ]
+}

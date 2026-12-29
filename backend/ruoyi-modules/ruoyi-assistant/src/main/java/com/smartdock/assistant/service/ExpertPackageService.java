@@ -91,7 +91,7 @@ public class ExpertPackageService {
             int expertCount = available ? outcome.expertCount() : meta.expertCount();
             int skillCount = available ? outcome.skillCount() : meta.skillCount();
             String targetHash = available ? outcome.contentHash() : "";
-            boolean cautious = available ? outcome.cautious() : meta.cautious();
+            boolean cautious = meta.cautious() || (available && outcome.cautious());
             AssistantExpertPackage installedRow = installedById.get(meta.packageId());
             boolean isInstalled = installedRow != null;
             String installedVersion = isInstalled ? installedRow.getCurrentVersion() : null;
@@ -111,7 +111,17 @@ public class ExpertPackageService {
                 installedVersion,
                 currentVersion,
                 hasUpdate,
-                cautious));
+                cautious,
+                isInstalled && "zip".equalsIgnoreCase(installedRow.getSourceKind())
+                    ? certificationOf(installedRow, null) : meta.certification(),
+                meta.sourceRepo(),
+                meta.sourceCommit(),
+                meta.sourcePath(),
+                meta.qualityCheckedAt(),
+                meta.quality(),
+                meta.disclaimer(),
+                meta.prohibited(),
+                meta.kbBindingRequired()));
         }
 
         List<ExpertPackageGeneralSkillVo> generalSkillRows = new ArrayList<>();
@@ -159,7 +169,8 @@ public class ExpertPackageService {
         String pid = packageId.trim();
         AssistantExpertPackage pkg = packageMapper.selectByTenantAndPackage(tenantId, pid);
         if (pkg == null) {
-            throw new ServiceException("专家包未安装或不存在", 404);
+            // 未安装推荐包：按内置包扫描投影返回预览（installed=false）；非推荐包仍 404
+            return previewDetail(pid);
         }
         List<AssistantExpertPackageVersion> versions = versionMapper.selectByPackage(tenantId, pid);
         if (versions == null) {
@@ -292,6 +303,14 @@ public class ExpertPackageService {
         String latestBuiltinVersion = builtinAvailable ? builtin.version() : null;
         boolean hasUpdate = builtinAvailable
             && !Objects.equals(pkg.getContentHash(), builtin.contentHash());
+        ExpertPackageContentService.RecommendedMeta meta = contentService.recommendedMeta(pid);
+        boolean isZip = "zip".equalsIgnoreCase(pkg.getSourceKind());
+        boolean cautious = meta != null ? meta.cautious()
+            : (ExpertPackageScanner.isCautiousPackage(pid)
+                || (builtinAvailable && builtin.cautious()));
+        String disclaimer = meta != null ? meta.disclaimer() : "";
+        List<String> prohibited = meta != null ? meta.prohibited() : List.of();
+        boolean kbBindingRequired = meta != null ? meta.kbBindingRequired() : cautious;
 
         return new ExpertPackageDetailVo(
             pid,
@@ -318,7 +337,109 @@ public class ExpertPackageService {
             versionVos,
             skillVos,
             expertVos,
-            findings);
+            findings,
+            true,
+            certificationOf(pkg, meta),
+            isZip ? null : (meta == null ? null : meta.sourceRepo()),
+            isZip ? null : (meta == null ? null : meta.sourceCommit()),
+            isZip ? null : (meta == null ? null : meta.sourcePath()),
+            isZip ? null : (meta == null ? null : meta.qualityCheckedAt()),
+            isZip ? null : (meta == null ? null : meta.quality()),
+            cautious,
+            disclaimer,
+            prohibited,
+            kbBindingRequired);
+    }
+
+    /**
+     * 未安装推荐包预览详情：200、installed=false、currentVersion/latestBuiltinVersion=目录版本、
+     * hasUpdate=false、versions=[]；技能/专家来自内置包扫描投影（专家 publishStatus=preview）、
+     * findings 来自扫描结果；未安装且非推荐包 404。
+     */
+    private ExpertPackageDetailVo previewDetail(String pid) {
+        ExpertPackageContentService.RecommendedMeta meta = contentService.recommendedMeta(pid);
+        if (meta == null) {
+            throw new ServiceException("专家包未安装或不存在", 404);
+        }
+        ExpertPackageScanner.Outcome outcome = contentService.scanBuiltinPack(pid);
+        boolean available = outcome != null && !outcome.rejected();
+        ExpertPackageProjection.Projection projection = available ? outcome.projection() : null;
+        String displayName = available && outcome.displayName() != null && !outcome.displayName().isBlank()
+            ? outcome.displayName() : meta.name();
+        String description = available && outcome.description() != null && !outcome.description().isBlank()
+            ? outcome.description() : meta.description();
+        String license = available && outcome.license() != null && !outcome.license().isBlank()
+            ? outcome.license() : meta.license();
+        String contentHash = available && outcome.contentHash() != null ? outcome.contentHash() : "";
+        int expertCount = projection != null ? projection.expertCount() : meta.expertCount();
+        int skillCount = projection != null ? projection.skillCount() : meta.skillCount();
+        boolean cautious = meta.cautious() || (available && outcome.cautious());
+
+        List<ExpertPackageSkillVo> skillVos = new ArrayList<>();
+        List<ExpertPackageExpertVo> expertVos = new ArrayList<>();
+        if (projection != null) {
+            for (ExpertPackageProjection.ProjectedSkill skill : projection.skills()) {
+                skillVos.add(new ExpertPackageSkillVo(skill.skillId(), skill.displayName(),
+                    skill.description(), skill.minRole(), skill.version(), false, false,
+                    skill.hasScripts(), BuiltinSkillCatalog.isBuiltin(skill.skillId())));
+            }
+            for (ExpertPackageProjection.ProjectedExpert expert : projection.experts()) {
+                expertVos.add(new ExpertPackageExpertVo(expert.slug(), expert.name(),
+                    expert.description(), "preview", meta.version(), false));
+            }
+        }
+        List<ExpertPackageFindingVo> findings = outcome == null ? List.of()
+            : ExpertPackageScanService.toFindingVos(outcome.findings());
+
+        return new ExpertPackageDetailVo(
+            pid,
+            displayName,
+            displayName,
+            description,
+            "builtin",
+            null,
+            null,
+            meta.version(),
+            contentHash,
+            license,
+            null,
+            null,
+            null,
+            false,
+            List.of(),
+            expertCount,
+            skillCount,
+            meta.version(),
+            false,
+            List.of(),
+            skillVos,
+            expertVos,
+            findings,
+            false,
+            meta.certification(),
+            meta.sourceRepo(),
+            meta.sourceCommit(),
+            meta.sourcePath(),
+            meta.qualityCheckedAt(),
+            meta.quality(),
+            cautious,
+            meta.disclaimer(),
+            meta.prohibited(),
+            meta.kbBindingRequired());
+    }
+
+    private static String certificationOf(AssistantExpertPackage pkg,
+                                          ExpertPackageContentService.RecommendedMeta meta) {
+        if (pkg != null && pkg.getCertification() != null && !pkg.getCertification().isBlank()) {
+            return pkg.getCertification();
+        }
+        if (pkg != null && "zip".equalsIgnoreCase(pkg.getSourceKind())) {
+            return "self";
+        }
+        if (meta != null && meta.certification() != null && !meta.certification().isBlank()) {
+            return meta.certification();
+        }
+        return "official";
     }
 
     private ExpertPackageInstalledVo toInstalledVo(String tenantId, AssistantExpertPackage pkg,
@@ -353,6 +474,7 @@ public class ExpertPackageService {
             latestVersion = builtin.version();
             hasUpdate = !Objects.equals(pkg.getContentHash(), builtin.contentHash());
         }
+        ExpertPackageContentService.RecommendedMeta meta = contentService.recommendedMeta(pkg.getPackageId());
         return new ExpertPackageInstalledVo(
             pkg.getPackageId(),
             pkg.getDisplayName() == null || pkg.getDisplayName().isBlank()
@@ -373,7 +495,8 @@ public class ExpertPackageService {
             localModified,
             pkg.getInstalledBy(),
             pkg.getInstalledAt(),
-            pkg.getUpdateTime());
+            pkg.getUpdateTime(),
+            certificationOf(pkg, meta));
     }
 
     private static String licenseOf(AssistantExpertPackage pkg,

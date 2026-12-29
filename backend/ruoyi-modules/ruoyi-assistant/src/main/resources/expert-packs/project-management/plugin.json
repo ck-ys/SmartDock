@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "project-management",
+  "displayName": "计划与项目管理专家包",
+  "version": "1.0.0",
+  "description": "项目计划、范围控制与风险沟通 3 位原创专家 + 8 个项目计划与管理技能",
+  "license": "Apache-2.0",
+  "keywords": [
+    "项目管理",
+    "项目计划",
+    "里程碑",
+    "风险登记",
+    "干系人沟通",
+    "范围变更"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

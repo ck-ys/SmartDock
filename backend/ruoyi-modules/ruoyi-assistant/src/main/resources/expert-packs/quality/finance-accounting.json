@@ -1,0 +1,187 @@
+{
+  "packageId": "finance-accounting",
+  "version": "1.0.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "金融与财务专家包包含哪些专家，审慎边界是什么？",
+        "points": [
+          "财务分析顾问",
+          "管理会计顾问",
+          "投融资测算顾问",
+          "不承诺收益或保本"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "如何用货币时间价值计算贷款月供与项目 NPV、IRR？",
+        "points": [
+          "普通年金现值",
+          "净现值（NPV）",
+          "符号多次变化",
+          "摊还"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "金融数据统计检验与协方差估计要避免哪些错误？",
+        "points": [
+          "贝塞尔校正",
+          "Jarque-Bera",
+          "Ledoit-Wolf",
+          "bootstrap"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "收益率口径中 TWR、MWR 与修正 Dietz 有什么区别？",
+        "points": [
+          "修正 Dietz",
+          "时间加权收益（TWR）",
+          "资金加权收益（MWR / IRR）",
+          "波动拖累"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "比较组合业绩时如何选用风险调整指标？",
+        "points": [
+          "Sharpe 比率",
+          "Sortino 比率",
+          "信息比率（Information Ratio）",
+          "M 平方"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "三表联动模型如何搭建、平账并处理循环引用？",
+        "points": [
+          "余额检查行",
+          "循环引用",
+          "期初余额法",
+          "现金流量表（间接法）"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "公司财务深度分析要按什么顺序做数据归一化、比率与异动排查？",
+        "points": [
+          "数据归一化",
+          "杜邦分解",
+          "现金流质量",
+          "非经常性损益"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "如何用驱动因素搭建预算预测并做情景与敏感性分析？",
+        "points": [
+          "滚动预测",
+          "季节性",
+          "情景分析",
+          "敏感性"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "标准成本差异分析如何拆分材料、人工与制造费用差异？",
+        "points": [
+          "材料价格差异",
+          "人工效率差异",
+          "固定制造费用产量差异",
+          "有利/不利"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "审慎包对投资建议与专业替代有哪些统一声明？",
+        "points": [
+          "本内容仅作财务与会计分析辅助参考",
+          "不推荐个股、基金或其他具体投资标的",
+          "不替代持牌投资顾问、注册会计师或税务师的专业意见"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json（name finance-accounting、version 1.0.0、license Apache-2.0）、LICENSE、NOTICE 与 agents/3 个专家、skills/8 个技能目录齐全"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "NOTICE 列明 3 位原创专家（Apache-2.0）与 8 个技能来源：JoelLewis/finance_skills @ 90a62e205583062044697ad83d97fca1b12ad9b8（4 个，MIT）与 GAJETOso/financeskills @ f2850e897198d049b9b7400dc6e31ecb81b64501（4 个，MIT），两份 MIT 许可证原文齐备"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 3 个专家（financial-analysis-advisor、management-accounting-advisor、capital-budgeting-advisor）frontmatter 含 name/displayName/description，正文含审慎免责声明与禁止项"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 8 个技能 SKILL.md frontmatter 含 name/description/version/displayName/minRole/license，version 均为 1.0.0，license 均为 MIT，正文均含审慎免责声明与禁止项"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": true,
+        "detail": "审慎包要求绑定知识库，界面提示并由发布/运行时校验"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": true,
+        "detail": "所有专家与技能正文含免责声明与禁止项"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-28",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本：3 位原创专家（财务分析顾问、管理会计顾问、投融资测算顾问）+ 8 个财务与会计分析技能（审慎版）"
+      ]
+    }
+  ]
+}

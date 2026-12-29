@@ -23,15 +23,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 外接知识库（二期之二 WP5）日志 / 账本隐私守卫。
  *
  * <p>钉两件事：① KB 生产代码的日志语句不得打印 query 原文与任何凭据变量；
- * ② 调用账本实体只存 query 的 SHA-256 哈希，不存原文 / 片段 / 凭据。</p>
+ * ② 调用账本实体只存 query 的 SHA-256 哈希与截断后的问题文本（≤200 字符，Q4-1），
+ * 不存回答 / 片段 / 凭据。</p>
  */
 @Tag("local")
 class KbAuditGuardTest {
 
-    private static final Pattern LOG_CALL = Pattern.compile(
+    static final Pattern LOG_CALL = Pattern.compile(
         "(?s)\\blog\\.(?:trace|debug|info|warn|error)\\((.*?)\\);");
-    private static final Pattern SENSITIVE_LOG_ARG = Pattern.compile(
-        "(?i)\\b(?:query|plainkey|apikey|credentialciphertext|credential|secret|password|token|queryhash)\\b");
+    static final Pattern SENSITIVE_LOG_ARG = Pattern.compile(
+        "(?i)\\b(?:query\\w*|getquery\\w*|plainkey|apikey|credentialciphertext|credential|secret|password|token)\\b");
 
     private static Path backendRoot() {
         Path p = Paths.get("").toAbsolutePath();
@@ -81,7 +82,7 @@ class KbAuditGuardTest {
     }
 
     @Test
-    void 调用账本实体只存queryHash_不含原文片段凭据字段() {
+    void 调用账本只存queryHash与截断queryText_不含原文片段凭据字段() {
         List<String> fields = new ArrayList<>();
         for (Field f : KbCallLog.class.getDeclaredFields()) {
             if (Modifier.isStatic(f.getModifiers())) {
@@ -90,11 +91,12 @@ class KbAuditGuardTest {
             fields.add(f.getName());
         }
         assertThat(fields).as("调用账本必须有 queryHash 字段").contains("queryHash");
+        assertThat(fields).as("调用账本必须存截断后的问题文本 queryText（Q4-1）").contains("queryText");
         assertThat(fields).as("字段命名应与 kb_call_log 列一一对应").contains(
-            "id", "tenantId", "connectionId", "expertId", "userId", "queryHash", "hitCount",
-            "durationMs", "status", "errorType", "createTime");
+            "id", "tenantId", "connectionId", "expertId", "userId", "queryHash", "queryText",
+            "hitCount", "durationMs", "status", "errorType", "createTime");
         for (String name : fields) {
-            if ("queryHash".equals(name)) {
+            if ("queryHash".equals(name) || "queryText".equals(name)) {
                 continue;
             }
             String lower = name.toLowerCase(Locale.ROOT);
@@ -110,6 +112,18 @@ class KbAuditGuardTest {
                 .doesNotContain("password")
                 .doesNotContain("token")
                 .doesNotContain("url");
+        }
+    }
+
+    @Test
+    void 日志守卫正则命中queryText与getQueryText() {
+        for (String sample : new String[] {
+            "log.warn(\"q={}\", row.getQueryText());",
+            "log.info(\"q={}\", queryText);"}) {
+            Matcher m = LOG_CALL.matcher(sample);
+            assertThat(m.find()).as("示例必须被日志正则捕获: " + sample).isTrue();
+            assertThat(SENSITIVE_LOG_ARG.matcher(m.group(1)).find())
+                .as("敏感日志守卫必须命中 queryText: " + sample).isTrue();
         }
     }
 }

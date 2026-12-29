@@ -5,6 +5,9 @@
  * 所有文案与状态按知识库重构板 Q1-1 / Q2-1 / Q3-1 / Q4-1 / Q5-1 / Q6-1 的口径。
  */
 import type {
+  KbCallLogStatus,
+  KbCallLogSummaryVo,
+  KbCallLogVo,
   KbConnectionVo,
   KbDocumentStatus,
   KbDocumentVo,
@@ -539,4 +542,173 @@ export function memberKbSummary(
     .map((id, i) => `${names[i]} ${typeof counts[id] === 'number' ? `${counts[id]} 份` : '—'}`)
     .join(' · ');
   return { names: names.join('、'), total, detail };
+}
+
+/* ---------- 检索与引用（Q4-1 图面 + 工单口径：检索日志 / 引用命中率 / 检索验收题） ---------- */
+
+export type KbCallLogTone = 'info' | 'success' | 'warning' | 'danger';
+
+const CALL_LOG_STATUS_TEXT: Record<KbCallLogStatus, string> = {
+  OK: '成功',
+  EMPTY: '无命中',
+  DEGRADED: '降级',
+  BLOCKED: '被拦截',
+  ERROR: '失败'
+};
+
+const CALL_LOG_STATUS_TONE: Record<KbCallLogStatus, KbCallLogTone> = {
+  OK: 'success',
+  EMPTY: 'info',
+  DEGRADED: 'warning',
+  BLOCKED: 'warning',
+  ERROR: 'danger'
+};
+
+/** 状态显示人话（文字标识，不只看颜色）；未知状态按失败 */
+export function callLogStatusText(status: KbCallLogStatus | string | null | undefined): string {
+  const key = String(status ?? '').toUpperCase() as KbCallLogStatus;
+  return CALL_LOG_STATUS_TEXT[key] ?? '失败';
+}
+
+export function callLogStatusTone(status: KbCallLogStatus | string | null | undefined): KbCallLogTone {
+  const key = String(status ?? '').toUpperCase() as KbCallLogStatus;
+  return CALL_LOG_STATUS_TONE[key] ?? 'danger';
+}
+
+/** 引用命中率口径提示（悬停说明） */
+export const KB_CITATION_HIT_RATE_HINT = '回答带出处的比例（近 30 天命中数 ÷ 全部检索）';
+
+/** citationHitRate 为 0–100 的数字；展示为百分比（保留一位小数、去掉多余 .0），异常给 — */
+export function formatCitationHitRate(raw: number | string | null | undefined): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return '—';
+  const clamped = Math.min(100, Math.max(0, n));
+  const rounded = Math.round(clamped * 10) / 10;
+  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  return `${text}%`;
+}
+
+/** 旧行 queryText 为空 → 显示「（仅哈希）」 */
+export function formatCallLogQueryText(queryText: string | null | undefined): string {
+  const s = String(queryText ?? '').trim();
+  return s || '（仅哈希）';
+}
+
+/** 命中知识库：优先连接名称，缺失回落 connectionId，再缺失给 — */
+export function formatCallLogKbName(item: {
+  connectionName?: string | null;
+  connectionId?: string | number | null;
+} | null | undefined): string {
+  const name = String(item?.connectionName ?? '').trim();
+  if (name) return name;
+  const id = String(item?.connectionId ?? '').trim();
+  return id || '—';
+}
+
+/** 延迟：毫秒整数 + 单位；空值给 — */
+export function formatCallLogDuration(durationMs: number | null | undefined): string {
+  if (durationMs === null || durationMs === undefined) return '—';
+  const n = Number(durationMs);
+  if (!Number.isFinite(n)) return '—';
+  return `${Math.max(0, Math.round(n))} ms`;
+}
+
+/** 日志时间：YYYY-MM-DD HH:mm；空值 —；不是可识别时间原样返回 */
+export function formatCallLogTime(raw: string | null | undefined): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '—';
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s);
+  if (!m) return s;
+  return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}`;
+}
+
+export function formatAcceptanceDate(raw: string | null | undefined): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+  return m ? m[1] : s;
+}
+
+export interface KbAcceptanceMetricView {
+  text: string;
+  method: string;
+  hasRecord: boolean;
+}
+
+/** 检索验收题指标：「检索验收题 10/10 · 日期」+ 方法小字；空 / 0 给「暂无记录」空态 */
+export function acceptanceMetricView(summary: KbCallLogSummaryVo | null | undefined): KbAcceptanceMetricView {
+  const totalRaw = summary?.acceptanceTotal;
+  const passedRaw = summary?.acceptancePassed;
+  const total = typeof totalRaw === 'number' && Number.isFinite(totalRaw) ? Math.trunc(totalRaw) : null;
+  const passed = typeof passedRaw === 'number' && Number.isFinite(passedRaw) ? Math.trunc(passedRaw) : null;
+  if (total === null || total <= 0 || passed === null) {
+    return { text: '检索验收题 · 暂无记录', method: '', hasRecord: false };
+  }
+  const date = formatAcceptanceDate(summary?.acceptanceCheckedAt);
+  const method = String(summary?.acceptanceMethod ?? '').trim();
+  return {
+    text: `检索验收题 ${passed}/${total}${date ? ` · ${date}` : ''}`,
+    method,
+    hasRecord: true
+  };
+}
+
+export interface KbCallLogPageMeta {
+  total: number;
+  pageNum: number;
+  pageSize: number;
+  totalPages: number;
+  hasPrev: boolean;
+  hasNext: boolean;
+}
+
+/** 分页元信息：按 total 与 pageSize 算总页数，决定上一页 / 下一页可用 */
+export function callLogPageMeta(total: number, pageNum: number, pageSize: number): KbCallLogPageMeta {
+  const size = Number.isFinite(pageSize) && pageSize > 0 ? Math.trunc(pageSize) : 20;
+  const safeTotal = Number.isFinite(total) && total > 0 ? Math.trunc(total) : 0;
+  const totalPages = Math.max(1, Math.ceil(safeTotal / size));
+  const page = Number.isFinite(pageNum) && pageNum >= 1 ? Math.trunc(pageNum) : 1;
+  return {
+    total: safeTotal,
+    pageNum: page,
+    pageSize: size,
+    totalPages,
+    hasPrev: page > 1,
+    hasNext: page < totalPages
+  };
+}
+
+export interface KbCallLogRowView {
+  key: string;
+  timeText: string;
+  createTimeTitle: string;
+  queryText: string;
+  queryTitle: string;
+  kbName: string;
+  hitCountText: string;
+  durationText: string;
+  statusText: string;
+  statusTone: KbCallLogTone;
+}
+
+/** 表格行视图：把接口行转成显示文本（旧行 queryText 空 → 「（仅哈希）」） */
+export function callLogRows(items: readonly KbCallLogVo[] | null | undefined): KbCallLogRowView[] {
+  return (items ?? []).map((item, index) => {
+    const queryText = formatCallLogQueryText(item.queryText);
+    const hitRaw = Number(item.hitCount);
+    const hitCount = Number.isFinite(hitRaw) ? Math.max(0, Math.trunc(hitRaw)) : 0;
+    return {
+      key: `${String(item.id ?? '')}#${index}`,
+      timeText: formatCallLogTime(item.createTime),
+      createTimeTitle: String(item.createTime ?? '').trim(),
+      queryText,
+      queryTitle: String(item.queryText ?? '').trim() || queryText,
+      kbName: formatCallLogKbName(item),
+      hitCountText: String(hitCount),
+      durationText: formatCallLogDuration(item.durationMs),
+      statusText: callLogStatusText(item.status),
+      statusTone: callLogStatusTone(item.status)
+    };
+  });
 }

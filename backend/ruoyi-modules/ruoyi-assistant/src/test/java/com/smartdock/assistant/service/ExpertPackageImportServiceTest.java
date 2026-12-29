@@ -12,7 +12,10 @@ import com.smartdock.assistant.domain.model.AssistantSkillAudit;
 import com.smartdock.assistant.domain.model.AssistantSubagentDef;
 import com.smartdock.assistant.domain.vo.ExpertPackageActionVo;
 import com.smartdock.assistant.domain.vo.ExpertPackageChangeSummaryVo;
+import com.smartdock.assistant.domain.vo.ExpertPackageQualityVo;
+import com.smartdock.assistant.domain.vo.ExpertPackageSelfCheckVo;
 import com.smartdock.assistant.domain.vo.ExpertPackageUpdatePreviewVo;
+import com.smartdock.assistant.domain.vo.ExpertPackageUpdateRecordVo;
 import com.smartdock.assistant.engine.core.SkillCacheBroadcaster;
 import com.smartdock.assistant.mapper.AssistantExpertPackageImportMapper;
 import com.smartdock.assistant.mapper.AssistantExpertPackageMapper;
@@ -99,7 +102,7 @@ class ExpertPackageImportServiceTest {
 
         when(packageMapper.insertPackage(any())).thenReturn(1);
         when(packageMapper.updateCurrent(anyString(), anyString(), anyString(), anyString(),
-            anyString(), anyLong(), any(), anyString())).thenReturn(1);
+            anyString(), anyString(), anyString(), anyLong(), any(), anyString())).thenReturn(1);
         when(versionMapper.insertVersion(any())).thenReturn(1);
         when(versionMapper.updateFilesJson(anyString(), anyString(), anyLong(), anyString()))
             .thenReturn(1);
@@ -110,7 +113,7 @@ class ExpertPackageImportServiceTest {
         when(defMapper.insertPackageExpert(any())).thenReturn(1);
         when(defMapper.updatePackageExpert(any(), any())).thenReturn(1);
         when(defMapper.updatePackageExpertVersion(anyString(), anyString(), anyLong(), anyString(),
-            anyLong())).thenReturn(1);
+            anyString(), anyLong())).thenReturn(1);
         when(defMapper.softDeletePackageExpert(anyString(), anyString(), anyLong(), anyLong()))
             .thenReturn(1);
         when(defMapper.selectPackageExperts(anyString(), anyString())).thenReturn(List.of());
@@ -291,7 +294,7 @@ class ExpertPackageImportServiceTest {
             .hasMessageContaining("已安装");
         verifyNoInteractions(versionMapper, importMapper, skillMapper, defMapper, auditMapper);
         verify(packageMapper, never()).insertPackage(any());
-        assertThat(tokenStore.sizeForTest()).isZero();
+        assertThat(tokenStore.sizeForTest()).as("已安装时应先拒绝、不消费扫描令牌").isEqualTo(1);
     }
 
     // ------------------------------------------------------------------
@@ -353,7 +356,7 @@ class ExpertPackageImportServiceTest {
         verifyNoInteractions(versionMapper, importMapper, skillMapper, defMapper, auditMapper);
         verify(packageMapper, never()).insertPackage(any());
         verify(packageMapper, never()).updateCurrent(any(), any(), any(), any(), any(), any(), any(),
-            any());
+            any(), any(), any());
     }
 
     @Test
@@ -507,7 +510,7 @@ class ExpertPackageImportServiceTest {
             .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
         verify(packageMapper, never()).insertPackage(any());
         verify(packageMapper, never()).updateCurrent(any(), any(), any(), any(), any(), any(), any(),
-            any());
+            any(), any(), any());
         verifyNoInteractions(versionMapper, importMapper, skillMapper, defMapper, auditMapper);
 
         when(packageMapper.selectByTenantAndPackage(T1, "health-medical")).thenReturn(null);
@@ -548,8 +551,274 @@ class ExpertPackageImportServiceTest {
         assertThat(again.status()).isEqualTo("ALREADY_INSTALLED");
         verify(packageMapper, never()).insertPackage(any());
         verify(packageMapper, never()).updateCurrent(any(), any(), any(), any(), any(), any(), any(),
-            any());
+            any(), any(), any());
         verifyNoInteractions(versionMapper, importMapper, skillMapper, defMapper, auditMapper);
+    }
+
+    @Test
+    void 导入与安装_按来源写certification_审慎包专家kb_enforced为1且目录审慎兜底() {
+        // ZIP 自导入：certification=self，专家 kb_enforced=0
+        Map<String, byte[]> demoFiles = ExpertPackageTestSupport.validPackageFiles("demo-pack", "1.0.0");
+        byte[] demoZip = ExpertPackageTestSupport.zip(demoFiles);
+        ExpertPackageScanner.Outcome demoOutcome = ExpertPackageScanner.scan(demoZip);
+        String demoToken = tokenStore.issue(T1, U1, demoOutcome, "demo.zip", demoZip.length).scanToken();
+        when(packageMapper.selectByTenantAndPackage(T1, "demo-pack")).thenReturn(null);
+        when(skillMapper.selectLocalOne(anyString(), anyString())).thenReturn(null);
+        when(defMapper.selectBySlug(anyString(), anyString())).thenReturn(null);
+        service.confirmImport(T1, U1, new ExpertPackageImportConfirmBo(demoToken, true, null));
+        ArgumentCaptor<AssistantExpertPackage> pkgCap = ArgumentCaptor.forClass(AssistantExpertPackage.class);
+        verify(packageMapper).insertPackage(pkgCap.capture());
+        assertThat(pkgCap.getValue().getCertification()).isEqualTo("self");
+        ArgumentCaptor<AssistantSubagentDef> defCap = ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper).insertPackageExpert(defCap.capture());
+        assertThat(defCap.getValue().getKbEnforced()).isEqualTo("0");
+
+        // 内置审慎包 health-medical：certification=official，专家 kb_enforced=1
+        clearInvocations(packageMapper, versionMapper, importMapper, skillMapper, defMapper, auditMapper);
+        Map<String, byte[]> healthFiles = ExpertPackageTestSupport.validPackageFiles("health-medical", "1.0.0");
+        ExpertPackageScanner.Outcome healthOutcome = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(healthFiles));
+        when(contentService.scanBuiltinPack("health-medical")).thenReturn(healthOutcome);
+        when(packageMapper.selectByTenantAndPackage(T1, "health-medical")).thenReturn(null);
+        service.installBuiltin(T1, U1, new ExpertPackageInstallBo("health-medical", true));
+        ArgumentCaptor<AssistantExpertPackage> healthPkgCap =
+            ArgumentCaptor.forClass(AssistantExpertPackage.class);
+        verify(packageMapper).insertPackage(healthPkgCap.capture());
+        assertThat(healthPkgCap.getValue().getCertification()).isEqualTo("official");
+        ArgumentCaptor<AssistantSubagentDef> healthDefCap =
+            ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper).insertPackageExpert(healthDefCap.capture());
+        assertThat(healthDefCap.getValue().getKbEnforced()).isEqualTo("1");
+
+        // 目录声明审慎（即使扫描器夹具未命中常量）：仍需 cautiousConfirmed，落库 kb_enforced=1
+        clearInvocations(packageMapper, versionMapper, importMapper, skillMapper, defMapper, auditMapper);
+        Map<String, byte[]> catalogFiles = ExpertPackageTestSupport.validPackageFiles("catalog-cautious", "1.0.0");
+        ExpertPackageScanner.Outcome catalogOutcome = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(catalogFiles));
+        assertThat(catalogOutcome.cautious()).isFalse();
+        when(contentService.scanBuiltinPack("catalog-cautious")).thenReturn(catalogOutcome);
+        when(contentService.recommendedMeta("catalog-cautious")).thenReturn(
+            new ExpertPackageContentService.RecommendedMeta("catalog-cautious", "目录审慎包", "描述",
+                "1.0.0", "MIT", 1, 2, true, "official", "example/repo", "a".repeat(40),
+                "skills/", "仅供演示", List.of("不承诺结果"), true, "2026-12-28", null));
+        when(packageMapper.selectByTenantAndPackage(T1, "catalog-cautious")).thenReturn(null);
+        assertThatThrownBy(() -> service.installBuiltin(T1, U1,
+            new ExpertPackageInstallBo("catalog-cautious")))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
+        verify(packageMapper, never()).insertPackage(any());
+        service.installBuiltin(T1, U1, new ExpertPackageInstallBo("catalog-cautious", true));
+        ArgumentCaptor<AssistantSubagentDef> catalogDefCap =
+            ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper).insertPackageExpert(catalogDefCap.capture());
+        assertThat(catalogDefCap.getValue().getKbEnforced()).isEqualTo("1");
+    }
+
+    @Test
+    void 更新预览_内置升级带目标质量记录_ZIP覆盖内置包被拒() {
+        Map<String, byte[]> v1Files = ExpertPackageTestSupport.validPackageFiles("meta-pack", "1.0.0");
+        ExpertPackageScanner.Outcome v1 = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(v1Files));
+        Map<String, byte[]> v2Files = ExpertPackageTestSupport.validPackageFiles("meta-pack", "2.0.0");
+        ExpertPackageScanner.Outcome v2 = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(v2Files));
+        AssistantExpertPackage existing = installed("meta-pack", "1.0.0", v1.contentHash());
+        existing.setSourceKind("builtin");
+        when(packageMapper.selectByTenantAndPackage(T1, "meta-pack")).thenReturn(existing);
+        ExpertPackageQualityVo quality = sampleQuality();
+        when(contentService.recommendedMeta("meta-pack")).thenReturn(
+            new ExpertPackageContentService.RecommendedMeta("meta-pack", "元数据包", "描述",
+                "2.0.0", "MIT", 1, 2, false, "official", "example/meta", "f".repeat(40),
+                "skills/", "", List.of(), false, "2026-12-28", quality));
+        when(contentService.scanBuiltinPack("meta-pack")).thenReturn(v2);
+        when(versionMapper.selectByHash(T1, "meta-pack", v1.contentHash())).thenReturn(
+            snapshot("meta-pack", "1.0.0", v1.contentHash(), v1.manifestJson(), v1.filesJson()));
+        when(versionMapper.selectByHash(T1, "meta-pack", v2.contentHash())).thenReturn(null);
+        when(defMapper.selectPackageExperts(T1, "meta-pack")).thenReturn(List.of());
+
+        ExpertPackageUpdatePreviewVo builtin = service.previewUpdate(T1, U1, "meta-pack", null,
+            null, 0L);
+
+        assertThat(builtin.rejected()).isFalse();
+        assertThat(builtin.newVersion()).isEqualTo("2.0.0");
+        assertThat(builtin.targetQuality()).isEqualTo(quality);
+        assertThat(builtin.targetQualityCheckedAt()).isEqualTo("2026-12-28");
+
+        byte[] v2Zip = ExpertPackageTestSupport.zip(v2Files);
+        assertThatThrownBy(() -> service.previewUpdate(T1, U1, "meta-pack",
+            v2Zip, "v2.zip", v2Zip.length))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> {
+                ServiceException se = (ServiceException) e;
+                assertThat(se.getCode()).isEqualTo(400);
+                assertThat(se.getMessage()).contains("内置推荐包").contains("ZIP");
+            });
+    }
+
+    @Test
+    void 更新确认_审慎包专家kb_enforced从0升1_内容未变也强制转草稿() {
+        Map<String, byte[]> v1Files = ExpertPackageTestSupport.validPackageFiles("health-medical", "1.0.0");
+        ExpertPackageScanner.Outcome v1 = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(v1Files));
+        Map<String, byte[]> v2Files = ExpertPackageTestSupport.validPackageFiles("health-medical", "2.0.0");
+        ExpertPackageScanner.Outcome v2 = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(v2Files));
+        assertThat(v2.cautious()).isTrue();
+        AssistantExpertPackage existing = installed("health-medical", "1.0.0", v1.contentHash());
+        when(packageMapper.selectByTenantAndPackage(T1, "health-medical")).thenReturn(existing);
+        when(versionMapper.selectByHash(T1, "health-medical", v1.contentHash())).thenReturn(
+            snapshot("health-medical", "1.0.0", v1.contentHash(), v1.manifestJson(), v1.filesJson()));
+        when(versionMapper.selectByHash(T1, "health-medical", v2.contentHash())).thenReturn(null);
+        when(skillMapper.selectLocalOne(anyString(), anyString())).thenReturn(null);
+        AssistantSubagentDef existingExpert = new AssistantSubagentDef();
+        existingExpert.setId(601L);
+        existingExpert.setSlug("health-medical-reviewer");
+        existingExpert.setName("reviewer");
+        existingExpert.setDescription("代码审查专家");
+        existingExpert.setSystemPrompt(ExpertPackageTestSupport.expertBody(
+            "reviewer", "代码审查专家", "审查员"));
+        existingExpert.setPublishStatus("shared");
+        existingExpert.setPackageId("health-medical");
+        existingExpert.setLockVersion(5);
+        existingExpert.setKbEnforced("0");
+        when(defMapper.selectPackageExperts(T1, "health-medical"))
+            .thenReturn(List.of(existingExpert));
+
+        String token = tokenStore.issue(T1, U1, v2, "v2.zip", 100).scanToken();
+        ExpertPackageActionVo result = service.confirmUpdate(T1, U1,
+            new ExpertPackageUpdateConfirmBo("health-medical", token, true, null, null, true));
+
+        assertThat(result.status()).isEqualTo("UPDATED");
+        ArgumentCaptor<AssistantSubagentDef> defCap = ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper).updatePackageExpert(defCap.capture(), eq(5));
+        assertThat(defCap.getValue().getKbEnforced()).isEqualTo("1");
+        assertThat(defCap.getValue().getPublishStatus()).isEqualTo("draft");
+        verify(defMapper, never()).updatePackageExpertVersion(anyString(), anyString(), anyLong(),
+            anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void 回滚_审慎包专家仍写kb_enforced为1() {
+        Map<String, byte[]> v1Files = ExpertPackageTestSupport.validPackageFiles("health-medical", "1.0.0");
+        ExpertPackageScanner.Outcome v1 = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(v1Files));
+        Map<String, byte[]> v2Files = ExpertPackageTestSupport.validPackageFiles("health-medical", "2.0.0");
+        ExpertPackageScanner.Outcome v2 = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(v2Files));
+        AssistantExpertPackage existing = installed("health-medical", "2.0.0", v2.contentHash());
+        when(packageMapper.selectByTenantAndPackage(T1, "health-medical")).thenReturn(existing);
+        AssistantExpertPackageVersion target = snapshot("health-medical", "1.0.0", v1.contentHash(),
+            v1.manifestJson(), v1.filesJson());
+        target.setId(720L);
+        when(versionMapper.selectByPackage(T1, "health-medical")).thenReturn(List.of(target));
+        AssistantExpertPackageVersion current = snapshot("health-medical", "2.0.0", v2.contentHash(),
+            v2.manifestJson(), v2.filesJson());
+        current.setId(721L);
+        when(versionMapper.selectByHash(T1, "health-medical", v2.contentHash())).thenReturn(current);
+        when(skillMapper.selectLocalOne(anyString(), anyString())).thenReturn(null);
+        AssistantSubagentDef expert = new AssistantSubagentDef();
+        expert.setId(602L);
+        expert.setSlug("health-medical-reviewer");
+        expert.setPublishStatus("shared");
+        expert.setPackageId("health-medical");
+        expert.setLockVersion(2);
+        expert.setKbEnforced("1");
+        when(defMapper.selectPackageExperts(T1, "health-medical")).thenReturn(List.of(expert));
+
+        ExpertPackageActionVo result = service.rollback(T1, U1,
+            new ExpertPackageRollbackBo("health-medical", "1.0.0", null, null, true));
+
+        assertThat(result.status()).isEqualTo("ROLLED_BACK");
+        ArgumentCaptor<AssistantSubagentDef> defCap = ArgumentCaptor.forClass(AssistantSubagentDef.class);
+        verify(defMapper).updatePackageExpert(defCap.capture(), eq(2));
+        assertThat(defCap.getValue().getKbEnforced()).isEqualTo("1");
+        assertThat(defCap.getValue().getPublishStatus()).isEqualTo("draft");
+    }
+
+    @Test
+    void 更新预览与确认_审慎包kb_enforced升1内容未变_列入已发布专家并需确认() {
+        Map<String, byte[]> v1Files = ExpertPackageTestSupport.validPackageFiles("health-medical", "1.0.0");
+        ExpertPackageScanner.Outcome v1 = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(v1Files));
+        Map<String, byte[]> v2Files = ExpertPackageTestSupport.validPackageFiles("health-medical", "2.0.0");
+        ExpertPackageScanner.Outcome v2 = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(v2Files));
+        AssistantExpertPackage existing = installed("health-medical", "1.0.0", v1.contentHash());
+        when(packageMapper.selectByTenantAndPackage(T1, "health-medical")).thenReturn(existing);
+        when(versionMapper.selectByHash(T1, "health-medical", v1.contentHash())).thenReturn(
+            snapshot("health-medical", "1.0.0", v1.contentHash(), v1.manifestJson(), v1.filesJson()));
+        when(versionMapper.selectByHash(T1, "health-medical", v2.contentHash())).thenReturn(null);
+        when(skillMapper.selectLocalOne(anyString(), anyString())).thenReturn(null);
+        AssistantSubagentDef existingExpert = new AssistantSubagentDef();
+        existingExpert.setId(601L);
+        existingExpert.setSlug("health-medical-reviewer");
+        existingExpert.setName("reviewer");
+        existingExpert.setDescription("代码审查专家");
+        existingExpert.setSystemPrompt(ExpertPackageTestSupport.expertBody(
+            "reviewer", "代码审查专家", "审查员"));
+        existingExpert.setPublishStatus("shared");
+        existingExpert.setPackageId("health-medical");
+        existingExpert.setLockVersion(5);
+        existingExpert.setKbEnforced("0");
+        when(defMapper.selectPackageExperts(T1, "health-medical"))
+            .thenReturn(List.of(existingExpert));
+
+        byte[] v2Zip = ExpertPackageTestSupport.zip(v2Files);
+        ExpertPackageUpdatePreviewVo preview = service.previewUpdate(T1, U1, "health-medical",
+            v2Zip, "v2.zip", v2Zip.length);
+
+        assertThat(preview.rejected()).isFalse();
+        assertThat(preview.summary().publishedExperts())
+            .as("kb_enforced 0→1 会把已发布专家转草稿，预览必须列为已发布专家")
+            .contains("审查员");
+        assertThat(preview.scanToken()).isNotBlank();
+    }
+
+    @Test
+    void 确认导入已安装包_拒绝且不消费令牌() {
+        Map<String, byte[]> files = ExpertPackageTestSupport.validPackageFiles("demo-pack", "1.0.0");
+        ExpertPackageScanner.Outcome outcome = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(files));
+        String token = tokenStore.issue(T1, U1, outcome, "again.zip", 100).scanToken();
+        AssistantExpertPackage existing = installed("demo-pack", "1.0.0", outcome.contentHash());
+        when(packageMapper.selectByTenantAndPackage(T1, "demo-pack")).thenReturn(existing);
+
+        assertThatThrownBy(() -> service.confirmImport(T1, U1,
+            new ExpertPackageImportConfirmBo(token, true, null)))
+            .isInstanceOf(ServiceException.class)
+            .hasMessageContaining("已安装");
+        assertThat(tokenStore.sizeForTest()).as("拒绝已安装不应消费令牌").isEqualTo(1);
+        verifyNoInteractions(versionMapper, importMapper, skillMapper, defMapper, auditMapper);
+        verify(packageMapper, never()).insertPackage(any());
+    }
+
+    @Test
+    void 内置安装并发写入冲突_重查已装行返回ALREADY_INSTALLED() {
+        Map<String, byte[]> files = ExpertPackageTestSupport.validPackageFiles("demo-pack", "1.0.0");
+        ExpertPackageScanner.Outcome outcome = ExpertPackageScanner.scan(
+            ExpertPackageTestSupport.zip(files));
+        when(contentService.scanBuiltinPack("demo-pack")).thenReturn(outcome);
+        AssistantExpertPackage existing = installed("demo-pack", "1.0.0", outcome.contentHash());
+        existing.setSourceKind("builtin");
+        when(packageMapper.selectByTenantAndPackage(T1, "demo-pack"))
+            .thenReturn(null)
+            .thenReturn(existing);
+        when(packageMapper.insertPackage(any())).thenReturn(0);
+
+        ExpertPackageActionVo result = service.installBuiltin(T1, U1, installBo("demo-pack", null));
+
+        assertThat(result.status()).isEqualTo("ALREADY_INSTALLED");
+        assertThat(result.message()).contains("已安装");
+    }
+
+    private static ExpertPackageQualityVo sampleQuality() {
+        return new ExpertPackageQualityVo(10, 10, "发布前要点覆盖核对", "2026-12-28",
+            List.of(new com.smartdock.assistant.domain.vo.ExpertPackageAcceptanceQuestionVo(
+                "Q1", "样例验收题", List.of("要点甲", "要点乙"), true)),
+            7, 7, "2026-12-28",
+            List.of(new ExpertPackageSelfCheckVo("structure", "包结构符合标准", true, true, "ok")),
+            List.of(new ExpertPackageUpdateRecordVo("1.0.0", "2026-12-20", "10/10", "7/7",
+                List.of("初始版本"))));
     }
 
     private ExpertPackageInstallBo installBo(String packageId, Boolean cautiousConfirmed) {
@@ -849,9 +1118,9 @@ class ExpertPackageImportServiceTest {
         // 旧快照原内容仍保留（只追加 localOverrides）
         assertThat(oldSnapshot.getFilesJson()).contains("localOverrides");
         verify(versionMapper).insertVersion(any());
-        verify(packageMapper).updateCurrent(eq(T1), eq("demo-pack"), eq("2.0.0"),
-            eq(v2.contentHash()), eq(v2.manifestJson()), eq(U1), any(LocalDateTime.class),
-            eq(existing.getContentHash()));
+        verify(packageMapper).updateCurrent(eq(T1), eq("demo-pack"), eq("demo-pack 包"), eq("demo-pack 描述"),
+            eq("2.0.0"), eq(v2.contentHash()), eq(v2.manifestJson()), eq(U1),
+            any(LocalDateTime.class), eq(existing.getContentHash()));
 
         // 技能写入：本地修改被新版本覆盖，origin/sha 指向新包内容
         ArgumentCaptor<AssistantSkill> skillCap = ArgumentCaptor.forClass(AssistantSkill.class);
@@ -874,8 +1143,8 @@ class ExpertPackageImportServiceTest {
         assertThat(reviewer.getPublishedSnapshot()).isNull();
 
         // 已发布且内容未变：仅刷新 package_version，不动草稿/快照
-        verify(defMapper).updatePackageExpertVersion(T1, "demo-pack", 502L, "2.0.0", U1);
-        verify(defMapper, never()).updatePackageExpertVersion(T1, "demo-pack", 501L, "2.0.0", U1);
+        verify(defMapper).updatePackageExpertVersion(T1, "demo-pack", 502L, "2.0.0", "0", U1);
+        verify(defMapper, never()).updatePackageExpertVersion(T1, "demo-pack", 501L, "2.0.0", "0", U1);
 
         // 流水 + 审计
         ArgumentCaptor<AssistantExpertPackageImport> ledger =
@@ -954,7 +1223,7 @@ class ExpertPackageImportServiceTest {
         verify(versionMapper, never()).updateFilesJson(anyString(), anyString(), anyLong(), anyString());
         verify(versionMapper, never()).insertVersion(any());
         verify(packageMapper, never()).updateCurrent(anyString(), anyString(), anyString(), anyString(),
-            anyString(), anyLong(), any(), anyString());
+            anyString(), anyString(), anyString(), anyLong(), any(), anyString());
         verify(skillMapper, never()).insert(any(AssistantSkill.class));
         verify(importMapper, never()).insertImport(any());
         verify(auditMapper, never()).insert(any(AssistantSkillAudit.class));
@@ -973,9 +1242,9 @@ class ExpertPackageImportServiceTest {
         assertThat(result.version()).isEqualTo("2.0.0");
         assertThat(tokenStore.sizeForTest()).isZero();
         verify(versionMapper, never()).updateFilesJson(anyString(), anyString(), anyLong(), anyString());
-        verify(packageMapper).updateCurrent(eq(T1), eq("demo-pack"), eq("2.0.0"),
-            eq(v2.contentHash()), eq(v2.manifestJson()), eq(U1), any(LocalDateTime.class),
-            eq(existing.getContentHash()));
+        verify(packageMapper).updateCurrent(eq(T1), eq("demo-pack"), eq("demo-pack 包"), eq("demo-pack 描述"),
+            eq("2.0.0"), eq(v2.contentHash()), eq(v2.manifestJson()), eq(U1),
+            any(LocalDateTime.class), eq(existing.getContentHash()));
     }
 
     @Test
@@ -1113,13 +1382,14 @@ class ExpertPackageImportServiceTest {
     @Test
     void 同步专家_投影出现重复slug防御性抛400() throws Exception {
         Method method = ExpertPackageImportService.class.getDeclaredMethod("syncExperts",
-            String.class, Long.class, String.class, String.class, List.class, boolean.class);
+            String.class, Long.class, String.class, String.class, List.class, boolean.class,
+            String.class);
         method.setAccessible(true);
         List<ExpertPackageProjection.ProjectedExpert> experts = List.of(
             new ExpertPackageProjection.ProjectedExpert("a.md", "dup-slug", "专家A", "说明", "正文", "h1"),
             new ExpertPackageProjection.ProjectedExpert("b.md", "dup-slug", "专家B", "说明", "正文", "h2"));
         try {
-            method.invoke(service, T1, U1, "demo-pack", "1.0.0", experts, false);
+            method.invoke(service, T1, U1, "demo-pack", "1.0.0", experts, false, "0");
             org.junit.jupiter.api.Assertions.fail("重复 slug 应抛 400");
         } catch (java.lang.reflect.InvocationTargetException e) {
             assertThat(e.getCause()).isInstanceOf(ServiceException.class)
@@ -1183,7 +1453,7 @@ class ExpertPackageImportServiceTest {
             .isInstanceOf(ServiceException.class)
             .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(409));
         verify(packageMapper, never()).updateCurrent(any(), any(), any(), any(), any(), any(), any(),
-            any());
+            any(), any(), any());
         verifyNoInteractions(skillMapper, defMapper, auditMapper);
     }
 
@@ -1244,9 +1514,9 @@ class ExpertPackageImportServiceTest {
         // 回滚摘要按未备份的当前快照算：本地修改只进 localModifiedSkills，不得让 modifiedSkills 多出 demo-skill-b
         assertThat(result.summary().modifiedSkills()).doesNotContain("demo-skill-b");
         verify(versionMapper).updateFilesJson(eq(T1), eq("demo-pack"), eq(701L), anyString());
-        verify(packageMapper).updateCurrent(eq(T1), eq("demo-pack"), eq("1.0.0"),
-            eq(v1.contentHash()), eq(v1.manifestJson()), eq(U1), any(LocalDateTime.class),
-            eq(existing.getContentHash()));
+        verify(packageMapper).updateCurrent(eq(T1), eq("demo-pack"), eq("demo-pack 包"), eq("demo-pack 描述"),
+            eq("1.0.0"), eq(v1.contentHash()), eq(v1.manifestJson()), eq(U1),
+            any(LocalDateTime.class), eq(existing.getContentHash()));
 
         // 技能恢复目标快照并应用本地修改备份
         ArgumentCaptor<AssistantSkill> skillCap = ArgumentCaptor.forClass(AssistantSkill.class);
@@ -1266,8 +1536,9 @@ class ExpertPackageImportServiceTest {
         assertThat(defCap.getValue().getId()).isEqualTo(501L);
         assertThat(defCap.getValue().getPublishStatus()).isEqualTo("draft");
         assertThat(defCap.getValue().getPackageVersion()).isEqualTo("1.0.0");
+        assertThat(defCap.getValue().getKbEnforced()).isEqualTo("0");
         verify(defMapper, never()).updatePackageExpertVersion(anyString(), anyString(), anyLong(),
-            anyString(), anyLong());
+            anyString(), anyString(), anyLong());
         verify(defMapper, never()).softDeletePackageExpert(anyString(), anyString(), anyLong(),
             anyLong());
         verify(auditMapper).insert(any(AssistantSkillAudit.class));
@@ -1286,7 +1557,7 @@ class ExpertPackageImportServiceTest {
         verify(versionMapper, never()).updateFilesJson(anyString(), anyString(), anyLong(), anyString());
         verifyNoInteractions(skillMapper, defMapper, auditMapper);
         verify(packageMapper, never()).updateCurrent(any(), any(), any(), any(), any(), any(), any(),
-            any());
+            any(), any(), any());
     }
 
     // ------------------------------------------------------------------
@@ -1387,7 +1658,7 @@ class ExpertPackageImportServiceTest {
             .isNotEqualTo(v2.projection().experts().get(0).sha256());
 
         ExpertPackageChangeSummaryVo summary = service.computeSummary(T1, "demo-pack",
-            v1.projection(), v2.projection());
+            v1.projection(), v2.projection(), "0");
         assertThat(summary.modifiedExperts()).containsExactly("审查员2");
         assertThat(summary.addedExperts()).isEmpty();
         assertThat(summary.removedExperts()).isEmpty();

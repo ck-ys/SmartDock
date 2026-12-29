@@ -1,0 +1,188 @@
+{
+  "packageId": "project-management",
+  "version": "1.0.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "项目刚立项，怎么把范围变成可执行的计划，定阶段、里程碑、责任人和关键路径？",
+        "points": [
+          "可执行的计划",
+          "里程碑",
+          "责任人",
+          "关键路径"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "客户资料散在一堆邮件里，怎么整理成简报、标置信度、发现冲突并定范围基线？",
+        "points": [
+          "四档置信度",
+          "冲突检测",
+          "范围基线",
+          "未决问题清单"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "帮我把已确认范围拆成阶段、工作流计划，并设计任务编码与导出格式。",
+        "points": [
+          "五种模式",
+          "阶段门",
+          "工作包/任务编码",
+          "结构化导出"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "某审批要延期两周，会不会影响完工？要评估哪些里程碑受影响并给客户通知草稿。",
+        "points": [
+          "三情景",
+          "级联影响表",
+          "关键路径",
+          "浮动"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "根据本周邮件和会议纪要给出一份项目状态报告，判断 RAG 并写清缺口和催办。",
+        "points": [
+          "进展 ≠ 活动",
+          "RAG",
+          "每个行动都要有日期",
+          "催办"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "从邮件链里提取决策和风险，更新 RAID 登记册，区分风险和问题。",
+        "points": [
+          "RAID",
+          "隐含决策",
+          "风险 vs 问题",
+          "沉默是风险不是问题"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "多地域项目总部和区域都觉得自己是主联系人，怎么设计干系人登记与沟通计划？",
+        "points": [
+          "干系人登记表",
+          "沟通计划",
+          "汇报层级",
+          "主联系人"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "客户又提了新需求，怎么判断算不算范围外，并用 OOS 清单和变更控制处理？",
+        "points": [
+          "范围登记表",
+          "范围外清单",
+          "变更控制",
+          "OOS"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "给项目定日报、周报、待办和里程碑例会的节奏，怎么保证单一来源和可追溯？",
+        "points": [
+          "单一真相",
+          "待办清单",
+          "里程碑例会",
+          "结转"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "不同专家在边界上有什么分工：谁来拍板，隐含决策能不能当已确认？",
+        "points": [
+          "不替用户拍板范围、预算或优先级",
+          "不替负责人做关系谈判或正式决策",
+          "不替项目负责人或客户做决策",
+          "不在未确认前把隐含决策写成已确认"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json 符合 Agent Plugins 1.1.0（name=project-management、version=1.0.0、license=Apache-2.0、experts.dir=./agents），根目录含 LICENSE、NOTICE，agents/ 3 个专家，skills/ 8 个技能"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "包整体 Apache-2.0；NOTICE 逐技能列来源与许可：7 个技能来自 legalopsconsulting/lpm-skills @ 178ed52ac917b7490292aa2e6208d97f9799e937（Apache-2.0，含 Apache-2.0 署名节），project-reporting-cadence 来自 qiusuo0226/chrono-pm-skill @ 0584b64a3ee316b8d92b8dc95cf1c8adce4e5601（MIT，附 MIT 原文）"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 3 个专家文件 frontmatter 字段齐全：project-manager-coach（项目经理教练）、programme-coordination-advisor（项目群协调顾问）、risk-change-advisor（项目风险与变更顾问）"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 8 个技能目录均含 SKILL.md，name 与目录 id 一致，frontmatter 含 description/version/displayName/minRole/license，正文均 ≤20,000 字符"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": false,
+        "detail": "非审慎包不强制绑定知识库"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-28",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本：3 位原创专家（项目经理教练、项目群协调顾问、项目风险与变更顾问）+ 8 个技能（matter-intake-scoping、matter-plan-builder、timeline-generator、status-report-drafter、risk-and-issues-manager、stakeholder-comms-planner、scope-change-controller、project-reporting-cadence）"
+      ]
+    }
+  ]
+}

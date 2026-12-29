@@ -95,6 +95,10 @@ public final class ExpertAssemblyPolicy {
         if (snapshot.kbBinding() != null) {
             joined = joined + "\u0001" + KbBindingCodec.toCanonicalJson(snapshot.kbBinding());
         }
+        // 审慎边界强制（可选）：仅 true 时追加，false/缺省与旧装配键逐位一致
+        if (snapshot.kbEnforced()) {
+            joined = joined + "\u0001kbEnforced";
+        }
         // 只留摘要：指纹按会话常驻内存，不带人设原文
         return ExpertSnapshotCodec.sha256(joined);
     }

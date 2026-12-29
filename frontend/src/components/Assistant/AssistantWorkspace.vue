@@ -512,6 +512,8 @@
           <IconSpan :name="filePanel.state.open ? 'panel-right-close' : 'panel-right-open'" :size="16" />
         </button>
       </div>
+      <!-- W6 F1：选中审慎专家时在会话区顶部显示审慎横幅（内容见 CautiousExpertBanner；非审慎不渲染） -->
+      <CautiousExpertBanner v-if="variant === 'agent' && selectedExpert" :expert="selectedExpert" />
       <!-- 批3.5·题1/题5：agent 壳进门内容（hero + 能做什么）——空态渲染在会话区顶部，会话开始即让位。
            条件与 agEmpty 同一份（原来内联写了一遍，两处改一处忘一处就会「标题在、技能条不在」） -->
       <slot v-if="agEmpty" name="intro" />
@@ -539,6 +541,8 @@
         </button>
         <el-tag v-if="selected?.status === 'ARCHIVED'" size="small" type="warning">已归档（只读回放，发消息前先恢复）</el-tag>
       </div>
+
+      <CautiousExpertBanner v-if="variant !== 'agent' && selectedExpert" :expert="selectedExpert" />
 
       <!-- Q6-B（拍板 2026-10-10）：补 :full 统一口径（900 居中 24padding，与全屏一致；此前满宽 14padding 两套口径） -->
       <msg-flow
@@ -1074,6 +1078,7 @@ import IconSpan from '@/components/Assistant/IconSpan.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import AgentSideNav from '@/views/smartdock/agent/AgentSideNav.vue';
 import AgentCommandPalette from '@/components/Assistant/AgentCommandPalette.vue';
+import CautiousExpertBanner from './CautiousExpertBanner.vue';
 import { paletteShortcutLabel } from '@/components/Assistant/agentPalette';
 import { deleteConversationConfirm } from '@/components/Assistant/conversationManagement';
 import ModuleDisabledHost from '@/components/ModuleDisabledState/Host.vue';

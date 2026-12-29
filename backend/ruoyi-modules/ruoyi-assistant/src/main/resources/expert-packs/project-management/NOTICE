@@ -1,0 +1,68 @@
+# NOTICE — 计划与项目管理专家包（project-management）
+
+- 包版本：1.0.0
+- 来源快照日期：2026-12-28
+- 包整体许可：Apache-2.0
+- 生成方式：内置推荐专家包（随应用提供，管理员确认安装后进入租户）
+
+## 内容来源
+
+### 专家定义
+3 位专家（项目经理教练、项目群协调顾问、项目风险与变更顾问）为本项目原创中文提示词（Apache-2.0），按「职责 + 方法框架 + 输出格式 + 边界与不做」设计，未从上游逐字复制。
+
+### 技能清单
+| 技能 | 来源 | 上游路径 | 许可 | 处理方式 |
+|---|---|---|---|---|
+| `matter-intake-scoping` | `legalopsconsulting/lpm-skills` | `skills/matter-intake-scoping/SKILL.md` | Apache-2.0 | 基于上游原文改写（中文化、压缩至 20,000 字以内，去掉脚本与外部连接器依赖） |
+| `matter-plan-builder` | `legalopsconsulting/lpm-skills` | `skills/matter-plan-builder/SKILL.md` | Apache-2.0 | 基于上游原文改写（中文化、压缩，去掉脚本与外部连接器依赖） |
+| `timeline-generator` | `legalopsconsulting/lpm-skills` | `skills/timeline-generator/SKILL.md` | Apache-2.0 | 基于上游原文改写（中文化、压缩，去掉脚本与图形渲染依赖） |
+| `status-report-drafter` | `legalopsconsulting/lpm-skills` | `skills/status-report-drafter/SKILL.md` | Apache-2.0 | 基于上游原文改写（中文化、压缩，去掉外部连接器依赖） |
+| `risk-and-issues-manager` | `legalopsconsulting/lpm-skills` | `skills/risk-and-issues-manager/SKILL.md` | Apache-2.0 | 基于上游原文改写（中文化、压缩，去掉外部连接器依赖） |
+| `stakeholder-comms-planner` | `legalopsconsulting/lpm-skills` | `skills/stakeholder-comms-planner/SKILL.md` | Apache-2.0 | 基于上游原文改写（中文化、压缩，去掉外部连接器依赖） |
+| `scope-change-controller` | `legalopsconsulting/lpm-skills` | `skills/scope-change-controller/SKILL.md` | Apache-2.0 | 基于上游原文改写（中文化、压缩，去掉外部连接器依赖） |
+| `project-reporting-cadence` | `qiusuo0226/chrono-pm-skill` | `ChronoPM-Project/SKILL.md` | MIT | 按上游方法框架原创中文改写（日报、周报、待办、里程碑例会与变更确认），不逐字抄，去掉脚本与目录约束 |
+
+## 修改说明
+
+技能 frontmatter 重写为 SmartDock 格式（name / description / version / displayName / minRole / license）；上游 scripts/、hooks、MCP、references 与其他配套目录均未收录。7 个 `legalopsconsulting/lpm-skills` 技能原文 22–48 KB，本包基于上游原文做中文化改写与压缩（保留核心步骤、字段清单、表格与输出格式，删除外部连接器与脚本说明），正文均控制在 20,000 字符以内；`project-reporting-cadence` 按 `qiusuo0226/chrono-pm-skill` 的方法框架重写为通用项目报告节奏与闭环，未采用其目录结构、脚本与自动化钩子。本包内容面向通用项目与专业服务项目管理，已将上游法律项目语境中性化改写。
+
+## 许可证说明
+
+本包整体与 3 位原创专家采用 Apache-2.0（全文见包根 LICENSE）。来自 `legalopsconsulting/lpm-skills` 的 7 个技能保留 Apache-2.0 许可；来自 `qiusuo0226/chrono-pm-skill` 的 `project-reporting-cadence` 保留 MIT 许可，MIT 许可证原文见下。
+
+## Apache-2.0 署名
+
+- `legalopsconsulting/lpm-skills` @ `178ed52ac917b7490292aa2e6208d97f9799e937`，Copyright 归 legalopsconsulting/lpm-skills 作者所有（其 LICENSE 为 Apache License 2.0 标准全文，版权行保留模板 `Copyright [yyyy] [name of copyright owner]`，未填写具体版权人）；Apache License 2.0（全文见包根 LICENSE）。本包对其 7 个技能文件做了中文化改写与压缩，修改说明见上节。
+
+## 上游仓库与 commit
+
+- `https://github.com/qiusuo0226/chrono-pm-skill` @ `0584b64a3ee316b8d92b8dc95cf1c8adce4e5601`（MIT）
+- `https://github.com/legalopsconsulting/lpm-skills` @ `178ed52ac917b7490292aa2e6208d97f9799e937`（Apache-2.0）
+
+## 第三方许可证原文
+
+### qiusuo0226/chrono-pm-skill（MIT）
+
+```text
+MIT License
+
+Copyright (c) 2026 仇索
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

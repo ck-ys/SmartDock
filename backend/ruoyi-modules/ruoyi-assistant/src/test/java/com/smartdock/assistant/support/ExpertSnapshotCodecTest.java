@@ -756,4 +756,76 @@ class ExpertSnapshotCodecTest {
             .isInstanceOf(ServiceException.class)
             .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
     }
+
+    @Test
+    void kbEnforced非true_不写键_旧快照逐字节与sha256不变() {
+        AssistantSubagentDef d = oldFormatDef();
+        for (String value : new String[] {null, "", "0", " ", "false"}) {
+            d.setKbEnforced(value);
+            assertThat(ExpertSnapshotCodec.buildSnapshotJson(d)).isEqualTo(OLD_FORMAT_JSON);
+            assertThat(ExpertSnapshotCodec.sha256(ExpertSnapshotCodec.buildSnapshotJson(d)))
+                .isEqualTo(OLD_FORMAT_SHA);
+        }
+        ExpertSnapshot old = ExpertSnapshotCodec.verify(OLD_FORMAT_JSON, OLD_FORMAT_SHA);
+        assertThat(old.kbEnforced()).isFalse();
+        assertThat(old.kbBinding()).isNull();
+    }
+
+    @Test
+    void kbEnforced为true_键排在kbBinding之后_校验回读true且哈希改变() throws Exception {
+        AssistantSubagentDef d = oldFormatDef();
+        d.setKbBinding(KB_BINDING_JSON);
+        d.setKbEnforced("1");
+        String json = ExpertSnapshotCodec.buildSnapshotJson(d);
+        assertThat(json).endsWith(",\"kbBinding\":" + KB_BINDING_JSON + ",\"kbEnforced\":true}");
+        String sha = ExpertSnapshotCodec.sha256(json);
+        assertThat(sha).isNotEqualTo(OLD_FORMAT_SHA).hasSize(64);
+
+        ExpertSnapshot snap = ExpertSnapshotCodec.verify(json, sha);
+        assertThat(snap.kbEnforced()).isTrue();
+        assertThat(snap.kbBinding()).isNotNull();
+        assertThat(snap.kbBinding().failurePolicy()).isEqualTo("DEGRADE");
+
+        // 键顺序容忍：全字段倒序重排后 canonicalize 仍回同一串、sha 不变
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode node = mapper.readTree(json);
+        List<String> keys = new java.util.ArrayList<>();
+        node.fieldNames().forEachRemaining(keys::add);
+        java.util.Collections.reverse(keys);
+        Map<String, Object> shuffled = new LinkedHashMap<>();
+        for (String key : keys) {
+            shuffled.put(key, node.get(key));
+        }
+        String input = mapper.writeValueAsString(shuffled);
+        assertThat(ExpertSnapshotCodec.canonicalize(input)).isEqualTo(json);
+        assertThat(ExpertSnapshotCodec.sha256(ExpertSnapshotCodec.canonicalize(input))).isEqualTo(sha);
+    }
+
+    @Test
+    void kbEnforced为true且无kbBinding_键排在injectConventions之后_校验回读true() {
+        AssistantSubagentDef d = oldFormatDef();
+        d.setKbEnforced("1");
+        String json = ExpertSnapshotCodec.buildSnapshotJson(d);
+        assertThat(json).isEqualTo(OLD_FORMAT_JSON.replace("}", ",\"kbEnforced\":true}"));
+        assertThat(ExpertSnapshotCodec.sha256(json)).isNotEqualTo(OLD_FORMAT_SHA);
+        ExpertSnapshot snap = ExpertSnapshotCodec.verify(json, ExpertSnapshotCodec.sha256(json));
+        assertThat(snap.kbEnforced()).isTrue();
+        assertThat(snap.kbBinding()).isNull();
+    }
+
+    @Test
+    void kbEnforced键非布尔值_规范校验与验签一律500_旧签名配新键失配() {
+        String withTrue = OLD_FORMAT_JSON.replace("}", ",\"kbEnforced\":true}");
+        for (String bad : List.of(
+            OLD_FORMAT_JSON.replace("}", ",\"kbEnforced\":\"true\"}"),
+            OLD_FORMAT_JSON.replace("}", ",\"kbEnforced\":1}"),
+            OLD_FORMAT_JSON.replace("}", ",\"kbEnforced\":null}"))) {
+            assertThatThrownBy(() -> ExpertSnapshotCodec.canonicalize(bad))
+                .isInstanceOf(ServiceException.class)
+                .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+        }
+        assertThatThrownBy(() -> ExpertSnapshotCodec.verify(withTrue, OLD_FORMAT_SHA))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+    }
 }

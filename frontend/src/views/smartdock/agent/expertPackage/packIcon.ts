@@ -6,14 +6,18 @@
 import type { Component } from 'vue';
 import {
   Box,
+  Calendar,
   ChatDotRound,
   CopyDocument,
+  Document,
   FirstAidKit,
+  OfficeBuilding,
   Promotion,
   Reading,
   Search,
   Tools,
-  User
+  User,
+  Wallet
 } from '@element-plus/icons-vue';
 
 export type PackIconKey =
@@ -25,6 +29,10 @@ export type PackIconKey =
   | 'Search'
   | 'FirstAidKit'
   | 'User'
+  | 'Wallet'
+  | 'OfficeBuilding'
+  | 'Document'
+  | 'Calendar'
   | 'Box';
 
 const ICON_BY_PACKAGE: Record<string, PackIconKey> = {
@@ -35,7 +43,11 @@ const ICON_BY_PACKAGE: Record<string, PackIconKey> = {
   'academic-paper': 'Reading',
   'research-insight': 'Search',
   'health-medical': 'FirstAidKit',
-  'social-casework': 'User'
+  'social-casework': 'User',
+  'finance-accounting': 'Wallet',
+  'enterprise-management': 'OfficeBuilding',
+  'document-office': 'Document',
+  'project-management': 'Calendar'
 };
 
 const COMPONENTS: Record<PackIconKey, Component> = {
@@ -47,6 +59,10 @@ const COMPONENTS: Record<PackIconKey, Component> = {
   Search,
   FirstAidKit,
   User,
+  Wallet,
+  OfficeBuilding,
+  Document,
+  Calendar,
   Box
 };
 

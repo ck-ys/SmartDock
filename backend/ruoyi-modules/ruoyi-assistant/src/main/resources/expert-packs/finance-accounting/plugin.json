@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "finance-accounting",
+  "displayName": "金融与财务专家包",
+  "version": "1.0.0",
+  "description": "财务分析、管理会计与投融资测算 3 位原创专家 + 8 个财务与会计分析技能（审慎版）",
+  "license": "Apache-2.0",
+  "keywords": [
+    "财务分析",
+    "管理会计",
+    "货币时间价值",
+    "投资测算",
+    "预算预测",
+    "差异分析"
+  ],
+  "extensions": {
+    "com.smartdock.experts": {
+      "dir": "./agents"
+    }
+  }
+}

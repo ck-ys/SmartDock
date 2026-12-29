@@ -13,6 +13,7 @@ import com.smartdock.assistant.domain.model.AssistantSkillAudit;
 import com.smartdock.assistant.domain.model.AssistantSubagentDef;
 import com.smartdock.assistant.domain.vo.ExpertPackageActionVo;
 import com.smartdock.assistant.domain.vo.ExpertPackageChangeSummaryVo;
+import com.smartdock.assistant.domain.vo.ExpertPackageQualityVo;
 import com.smartdock.assistant.domain.vo.ExpertPackageUpdatePreviewVo;
 import com.smartdock.assistant.engine.core.SkillCacheBroadcaster;
 import com.smartdock.assistant.mapper.AssistantExpertPackageImportMapper;
@@ -24,6 +25,7 @@ import com.smartdock.assistant.mapper.AssistantSubagentDefMapper;
 import com.smartdock.assistant.support.BuiltinSkillCatalog;
 import com.smartdock.assistant.support.ExpertPackageFinding;
 import com.smartdock.assistant.support.ExpertPackageFingerprint;
+import com.smartdock.assistant.support.ExpertPackageManifest;
 import com.smartdock.assistant.support.ExpertPackageProjection;
 import com.smartdock.assistant.support.ExpertPackageScanner;
 import com.smartdock.assistant.support.ExpertPackageZipGuard;
@@ -88,7 +90,7 @@ public class ExpertPackageImportService {
         if (!bo.effectiveConfirmed()) {
             throw new ServiceException("请确认扫描结果后再导入", 400);
         }
-        ExpertPackageScanTokenStore.Pending pending = tokenStore.consume(bo.scanToken(), tenantId, operatorId);
+        ExpertPackageScanTokenStore.Pending pending = tokenStore.peek(bo.scanToken(), tenantId, operatorId);
         ExpertPackageScanner.Outcome outcome = pending.outcome();
         requireImportable(outcome);
         String packageId = outcome.packageId();
@@ -96,6 +98,7 @@ public class ExpertPackageImportService {
         if (existing != null) {
             throw new ServiceException("该专家包已安装，请使用检查更新 / 更新预览", 409);
         }
+        tokenStore.consume(bo.scanToken(), tenantId, operatorId);
         return persistNew(tenantId, operatorId, outcome, SOURCE_KIND_ZIP, null,
             "zip:" + outcome.zipSha256(), pending.originalFilename(), outcome.zipSha256(),
             "package_import");
@@ -123,7 +126,8 @@ public class ExpertPackageImportService {
             throw new ServiceException("内置专家包未通过结构检查：" + firstHardMessage(outcome), 400);
         }
         AssistantExpertPackage existing = packageMapper.selectByTenantAndPackage(tenantId, packageId);
-        if (outcome.cautious() && existing == null && !Boolean.TRUE.equals(bo.cautiousConfirmed())) {
+        if (cautiousPackage(packageId, outcome) && existing == null
+            && !Boolean.TRUE.equals(bo.cautiousConfirmed())) {
             throw new ServiceException("该内置专家包属于审慎类，请确认知悉风险后再安装", 400);
         }
         if (existing != null) {
@@ -161,15 +165,23 @@ public class ExpertPackageImportService {
         if (existing == null) {
             throw new ServiceException("专家包尚未安装：" + pid, 404);
         }
+        if (zipBytes != null && SOURCE_KIND_BUILTIN.equalsIgnoreCase(existing.getSourceKind())) {
+            throw new ServiceException("内置推荐包仅支持随应用版本升级，不能用 ZIP 覆盖", 400);
+        }
         ExpertPackageScanner.Outcome outcome;
         long size = declaredSize;
         String fileName = originalFilename;
+        // 内置推荐包升级的目标质量记录来自 catalog；ZIP 升级 targetQuality / targetQualityCheckedAt 恒为 null
+        ExpertPackageContentService.RecommendedMeta targetMeta =
+            zipBytes == null ? contentService.recommendedMeta(pid) : null;
+        ExpertPackageQualityVo targetQuality = targetMeta == null ? null : targetMeta.quality();
+        String targetQualityCheckedAt = targetMeta == null ? null : targetMeta.qualityCheckedAt();
         if (zipBytes != null) {
             if (zipBytes.length > ExpertPackageZipGuard.MAX_ARCHIVE_BYTES) {
                 return rejectedPreview(tenantId, operatorId, pid, existing, List.of(
                     ExpertPackageFinding.hard("ARCHIVE_TOO_LARGE", null, "压缩包超过 32 MB 上限")),
                     ExpertPackageScanService.sanitizeFilename(originalFilename),
-                    ExpertPackageFingerprint.sha256Hex(zipBytes), null, 0L, 0, 0.0);
+                    ExpertPackageFingerprint.sha256Hex(zipBytes), null, 0L, 0, 0.0, null, null);
             }
             outcome = ExpertPackageScanner.scan(zipBytes);
             if (size <= 0) {
@@ -188,7 +200,8 @@ public class ExpertPackageImportService {
                 ? ExpertPackageFingerprint.sha256Hex(zipBytes) : outcome.zipSha256();
             return rejectedPreview(tenantId, operatorId, pid, existing, outcome.findings(),
                 ExpertPackageScanService.sanitizeFilename(fileName), zipSha, outcome.license(),
-                outcome.expandedBytes(), outcome.entryCount(), outcome.maxCompressionRatio());
+                outcome.expandedBytes(), outcome.entryCount(), outcome.maxCompressionRatio(),
+                targetQuality, targetQualityCheckedAt);
         }
         if (!pid.equals(outcome.packageId())) {
             throw new ServiceException("ZIP 包内标识（" + outcome.packageId()
@@ -201,13 +214,14 @@ public class ExpertPackageImportService {
                 ExpertPackageChangeSummaryVo.empty(),
                 ExpertPackageScanService.toFindingVos(outcome.findings()),
                 "已是最新版本", outcome.expandedBytes(), outcome.entryCount(),
-                outcome.maxCompressionRatio(), outcome.license());
+                outcome.maxCompressionRatio(), outcome.license(),
+                targetQuality, targetQualityCheckedAt);
         }
         AssistantExpertPackageVersion currentSnapshot = versionMapper.selectByHash(tenantId, pid,
             existing.getContentHash());
         ExpertPackageProjection.Projection oldProjection = projectionOf(currentSnapshot);
         ExpertPackageChangeSummaryVo summary = computeSummary(tenantId, pid, oldProjection,
-            outcome.projection());
+            outcome.projection(), kbEnforcedFor(pid, outcome));
         ExpertPackageScanTokenStore.Issued issued = tokenStore.issue(tenantId, operatorId, outcome,
             fileName, size);
         return new ExpertPackageUpdatePreviewVo(
@@ -216,7 +230,8 @@ public class ExpertPackageImportService {
             ExpertPackageScanService.toLocal(issued.expiresAtMillis()), summary,
             ExpertPackageScanService.toFindingVos(outcome.findings()),
             "检测到新版本，请确认更新", outcome.expandedBytes(), outcome.entryCount(),
-            outcome.maxCompressionRatio(), outcome.license());
+            outcome.maxCompressionRatio(), outcome.license(),
+            targetQuality, targetQualityCheckedAt);
     }
 
     public ExpertPackageUpdatePreviewVo rejectOversizedPreview(String tenantId, Long operatorId,
@@ -237,7 +252,7 @@ public class ExpertPackageImportService {
         return rejectedPreview(tenantId, operatorId, pid, existing, List.of(
             ExpertPackageFinding.hard("ARCHIVE_TOO_LARGE", null, "压缩包超过 32 MB 上限")),
             ExpertPackageScanService.sanitizeFilename(originalFilename), sha, null,
-            0L, 0, 0.0);
+            0L, 0, 0.0, null, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -278,7 +293,7 @@ public class ExpertPackageImportService {
             existing.getContentHash());
         ExpertPackageProjection.Projection oldProjection = projectionOf(currentSnapshot);
         ExpertPackageChangeSummaryVo summary = computeSummary(tenantId, packageId, oldProjection,
-            outcome.projection());
+            outcome.projection(), kbEnforcedFor(packageId, outcome));
         if (!summary.publishedExperts().isEmpty()
             && !Boolean.TRUE.equals(bo.acknowledgedRepublish())) {
             throw new ServiceException("更新会改动已发布专家并生成新草稿，请确认知悉后再继续", 400);
@@ -288,8 +303,9 @@ public class ExpertPackageImportService {
             backupLocalOverrides(tenantId, packageId, currentSnapshot);
         }
         writeSnapshotIfAbsent(tenantId, packageId, outcome, operatorId, now);
-        int updated = packageMapper.updateCurrent(tenantId, packageId, outcome.version(),
-            outcome.contentHash(), outcome.manifestJson(), operatorId, now,
+        int updated = packageMapper.updateCurrent(tenantId, packageId,
+            limit(outcome.displayName(), 128), limit(outcome.description(), 1024),
+            outcome.version(), outcome.contentHash(), outcome.manifestJson(), operatorId, now,
             existing.getContentHash());
         if (updated == 0) {
             throw new ServiceException("专家包已被其他操作更新或移除，请刷新后重试", 409);
@@ -298,7 +314,7 @@ public class ExpertPackageImportService {
             outcome.projection().skills(), now);
         disableRemovedSkills(tenantId, operatorId, packageId, outcome.projection().skills());
         int draftCount = syncExperts(tenantId, operatorId, packageId, outcome.version(),
-            outcome.projection().experts(), false);
+            outcome.projection().experts(), false, kbEnforcedFor(packageId, outcome));
         int pendingScripts = countScriptSkills(outcome.projection().skills());
         writeLedger(tenantId, packageId, pending.originalFilename(), outcome.zipSha256(),
             STATUS_IMPORTED, ExpertPackageScanService.findingsJson(outcome.findings()),
@@ -354,11 +370,18 @@ public class ExpertPackageImportService {
         ExpertPackageProjection.Projection targetProjection = ExpertPackageProjection.fromSnapshot(
             target.getManifestJson(), target.getFilesJson());
         ExpertPackageChangeSummaryVo summary = computeSummary(tenantId, packageId, oldProjection,
-            targetProjection);
+            targetProjection, kbEnforcedFor(packageId, null));
         backupLocalOverrides(tenantId, packageId, currentSnapshot);
-        int updated = packageMapper.updateCurrent(tenantId, packageId, target.getVersion(),
-            target.getContentHash(), target.getManifestJson(), operatorId, now,
-            existing.getContentHash());
+        ExpertPackageManifest targetManifest =
+            ExpertPackageManifest.fromStorageJson(target.getManifestJson());
+        String targetDisplayName = targetManifest != null
+            && targetManifest.displayName() != null && !targetManifest.displayName().isBlank()
+            ? limit(targetManifest.displayName(), 128) : existing.getDisplayName();
+        String targetDescription = targetManifest != null && targetManifest.description() != null
+            ? limit(targetManifest.description(), 1024) : existing.getDescription();
+        int updated = packageMapper.updateCurrent(tenantId, packageId, targetDisplayName,
+            targetDescription, target.getVersion(), target.getContentHash(),
+            target.getManifestJson(), operatorId, now, existing.getContentHash());
         if (updated == 0) {
             throw new ServiceException("专家包已被其他操作更新或移除，请刷新后重试", 409);
         }
@@ -366,7 +389,7 @@ public class ExpertPackageImportService {
             targetProjection.skills(), now);
         disableRemovedSkills(tenantId, operatorId, packageId, targetProjection.skills());
         int draftCount = syncExperts(tenantId, operatorId, packageId, target.getVersion(),
-            targetProjection.experts(), true);
+            targetProjection.experts(), true, kbEnforcedFor(packageId, null));
         int pendingScripts = countScriptSkills(targetProjection.skills());
         writeAudit(tenantId, packageId, "package_rollback", existing.getSourceKind(),
             target.getVersion(), target.getContentHash(), operatorId,
@@ -428,6 +451,7 @@ public class ExpertPackageImportService {
         pkg.setDisplayName(limit(outcome.displayName(), 128));
         pkg.setDescription(limit(outcome.description(), 1024));
         pkg.setSourceKind(sourceKind);
+        pkg.setCertification(SOURCE_KIND_BUILTIN.equals(sourceKind) ? "official" : "self");
         pkg.setSourceUrl(sourceUrl);
         pkg.setSourceRef(limit(sourceRef, 500));
         pkg.setCurrentVersion(outcome.version());
@@ -439,12 +463,19 @@ public class ExpertPackageImportService {
         pkg.setUpdateTime(now);
         int inserted = packageMapper.insertPackage(pkg);
         if (inserted == 0) {
-            throw new ServiceException("专家包安装写入失败", 500);
+            AssistantExpertPackage raced = packageMapper.selectByTenantAndPackage(tenantId, packageId);
+            if (raced != null) {
+                return action(packageId, raced.getCurrentVersion(), "ALREADY_INSTALLED",
+                    "该专家包已安装最新版本", raced.getCurrentVersion(), raced.getContentHash(),
+                    true, true, true, 0, 0, 0, outcome.skillCount(), outcome.expertCount(),
+                    ExpertPackageChangeSummaryVo.empty());
+            }
+            throw new ServiceException("专家包安装写入失败，请刷新后重试", 409);
         }
         int writtenSkills = syncSkills(tenantId, operatorId, packageId, outcome.version(),
             outcome.projection().skills(), now);
         int draftCount = syncExperts(tenantId, operatorId, packageId, outcome.version(),
-            outcome.projection().experts(), false);
+            outcome.projection().experts(), false, kbEnforcedFor(packageId, outcome));
         int pendingScripts = countScriptSkills(outcome.projection().skills());
         writeLedger(tenantId, packageId, originalFilename, zipSha, STATUS_IMPORTED,
             ExpertPackageScanService.findingsJson(outcome.findings()),
@@ -617,7 +648,9 @@ public class ExpertPackageImportService {
      * @return 本轮处于草稿 / 被更新的专家数（用于回包 draftExperts）
      */
     private int syncExperts(String tenantId, Long operatorId, String packageId, String packageVersion,
-                            List<ExpertPackageProjection.ProjectedExpert> experts, boolean forceDraft) {
+                            List<ExpertPackageProjection.ProjectedExpert> experts, boolean forceDraft,
+                            String kbEnforced) {
+        String targetKb = "1".equals(kbEnforced) ? "1" : "0";
         List<AssistantSubagentDef> existingRows = defMapper.selectPackageExperts(tenantId, packageId);
         Map<String, AssistantSubagentDef> bySlug = new LinkedHashMap<>();
         if (existingRows != null) {
@@ -640,9 +673,12 @@ public class ExpertPackageImportService {
                 }
                 AssistantSubagentDef existing = bySlug.get(slug);
                 if (existing != null) {
+                    String currentKb = existing.getKbEnforced() == null || existing.getKbEnforced().isBlank()
+                        ? "0" : existing.getKbEnforced().trim();
                     boolean changed = !Objects.equals(existing.getName(), expert.name())
                         || !Objects.equals(existing.getDescription(), expert.description())
-                        || !Objects.equals(existing.getSystemPrompt(), expert.systemPrompt());
+                        || !Objects.equals(existing.getSystemPrompt(), expert.systemPrompt())
+                        || !Objects.equals(currentKb, targetKb);
                     String status = existing.getPublishStatus();
                     if (changed || forceDraft) {
                         AssistantSubagentDef def = new AssistantSubagentDef();
@@ -656,6 +692,7 @@ public class ExpertPackageImportService {
                         def.setSourceKind("package");
                         def.setPackageId(packageId);
                         def.setPackageVersion(limit(packageVersion, 32));
+                        def.setKbEnforced(targetKb);
                         def.setLockVersion((existing.getLockVersion() == null ? 0
                             : existing.getLockVersion()) + 1);
                         def.setUpdateBy(operatorId);
@@ -667,7 +704,7 @@ public class ExpertPackageImportService {
                         draftCount++;
                     } else {
                         defMapper.updatePackageExpertVersion(tenantId, packageId, existing.getId(),
-                            limit(packageVersion, 32), operatorId);
+                            limit(packageVersion, 32), targetKb, operatorId);
                         if ("draft".equalsIgnoreCase(status) || "rejected".equalsIgnoreCase(status)) {
                             draftCount++;
                         }
@@ -691,6 +728,7 @@ public class ExpertPackageImportService {
                     def.setSourceKind("package");
                     def.setPackageId(packageId);
                     def.setPackageVersion(limit(packageVersion, 32));
+                    def.setKbEnforced(targetKb);
                     def.setVersion(1);
                     def.setLockVersion(0);
                     def.setSort(0);
@@ -788,7 +826,8 @@ public class ExpertPackageImportService {
     /** 变更摘要（更新预览 / 更新确认 / 回滚共用；纯读）。 */
     ExpertPackageChangeSummaryVo computeSummary(String tenantId, String packageId,
                                                 ExpertPackageProjection.Projection oldProjection,
-                                                ExpertPackageProjection.Projection newProjection) {
+                                                ExpertPackageProjection.Projection newProjection,
+                                                String targetKbEnforced) {
         Map<String, String> oldSkills = skillsBySha(oldProjection);
         Map<String, String> newSkills = skillsBySha(newProjection);
         List<String> addedSkills = new ArrayList<>();
@@ -836,6 +875,7 @@ public class ExpertPackageImportService {
             }
         }
         List<String> publishedExperts = new ArrayList<>();
+        String targetKb = "1".equals(targetKbEnforced) ? "1" : "0";
         List<AssistantSubagentDef> expertRows = defMapper.selectPackageExperts(tenantId, packageId);
         if (expertRows != null) {
             for (AssistantSubagentDef row : expertRows) {
@@ -846,7 +886,10 @@ public class ExpertPackageImportService {
                     continue;
                 }
                 String oldSha = oldExperts.get(row.getSlug());
-                if (oldSha == null || !Objects.equals(oldSha, newExperts.get(row.getSlug()))) {
+                String rowKb = row.getKbEnforced() == null || row.getKbEnforced().isBlank()
+                    ? "0" : row.getKbEnforced().trim();
+                if (oldSha == null || !Objects.equals(oldSha, newExperts.get(row.getSlug()))
+                    || !Objects.equals(rowKb, targetKb)) {
                     publishedExperts.add(newExpertNames.getOrDefault(row.getSlug(), row.getSlug()));
                 }
             }
@@ -914,7 +957,9 @@ public class ExpertPackageImportService {
                                                          String originalFilename, String zipSha256,
                                                          String license, long expandedBytes,
                                                          int entryCount,
-                                                         double maxCompressionRatio) {
+                                                         double maxCompressionRatio,
+                                                         ExpertPackageQualityVo targetQuality,
+                                                         String targetQualityCheckedAt) {
         writeLedger(tenantId, packageId, originalFilename, zipSha256, STATUS_REJECTED,
             ExpertPackageScanService.findingsJson(findings), license, operatorId,
             LocalDateTime.now());
@@ -924,7 +969,26 @@ public class ExpertPackageImportService {
             ExpertPackageChangeSummaryVo.empty(),
             ExpertPackageScanService.toFindingVos(findings),
             "结构检查或安全检查未通过，已拒收", expandedBytes, entryCount,
-            maxCompressionRatio, license);
+            maxCompressionRatio, license, targetQuality, targetQualityCheckedAt);
+    }
+
+    /**
+     * 包是否审慎：扫描结果 / 包标识常量 / 推荐目录（cautious 或 kbBindingRequired）任一命中即审慎。
+     */
+    private boolean cautiousPackage(String packageId, ExpertPackageScanner.Outcome outcome) {
+        if (outcome != null && outcome.cautious()) {
+            return true;
+        }
+        if (ExpertPackageScanner.isCautiousPackage(packageId)) {
+            return true;
+        }
+        ExpertPackageContentService.RecommendedMeta meta = contentService.recommendedMeta(packageId);
+        return meta != null && (meta.cautious() || meta.kbBindingRequired());
+    }
+
+    /** 专家行 kb_enforced 落库值：审慎包=1（发布/绑定强制知识库且拒绝回答），非审慎/存量=0。 */
+    private String kbEnforcedFor(String packageId, ExpertPackageScanner.Outcome outcome) {
+        return cautiousPackage(packageId, outcome) ? "1" : "0";
     }
 
     private static void requireImportable(ExpertPackageScanner.Outcome outcome) {

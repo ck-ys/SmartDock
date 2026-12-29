@@ -1,0 +1,198 @@
+{
+  "packageId": "research-insight",
+  "version": "1.1.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "研究方案投稿前需要做哪些方法学核查？",
+        "points": [
+          "研究设计核查",
+          "样本量与效能",
+          "引用与证据核对",
+          "系统综述与元分析"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "诊断 AI 或临床预测模型的研究设计最容易出什么问题？",
+        "points": [
+          "分析单元",
+          "信息泄漏",
+          "参考标准",
+          "验证策略"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "前瞻性研究如何按主要结局选择检验并估算样本量？",
+        "points": [
+          "主要结局",
+          "决策树",
+          "脱落率",
+          "检验效能"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "参考文献里出现疑似编造或元数据错配的条目，该怎么审计？",
+        "points": [
+          "FABRICATED",
+          "MISMATCH",
+          "作者核对",
+          "只审计不改稿"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "系统综述与元分析从注册、检索筛选到统计合成与报告怎么做？",
+        "points": [
+          "PROSPERO",
+          "两名独立审阅者",
+          "GRADE",
+          "PRISMA-DTA"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "如何把模糊的研究目标转成可执行、可验证的研究设计？",
+        "points": [
+          "明确决策用途",
+          "定义研究问题",
+          "样本与执行",
+          "风险与伦理"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "用户访谈的提纲、追问与洞察提炼要注意什么？",
+        "points": [
+          "设计访谈提纲",
+          "追问",
+          "洞察卡片",
+          "探索性"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "多来源证据如何做主题综合，并标注证据强度与不确定性？",
+        "points": [
+          "主题综合",
+          "证据分级",
+          "不确定性",
+          "假设"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "深度调研与调研报告如何组织，并标明不确定项？",
+        "points": [
+          "调研总入口",
+          "深度调研",
+          "结构化中文报告",
+          "不确定项"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "新增的 4 个方法学技能分别解决哪类问题？",
+        "points": [
+          "研究设计核查",
+          "样本量与效能",
+          "引用核对",
+          "系统综述与元分析"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json（version 1.1.0、license Apache-2.0）、LICENSE、NOTICE 与 agents/4 个专家、skills/12 个技能目录齐全"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "NOTICE 列明 4 位原创专家（Apache-2.0）与 12 个技能来源：Weizhena/Deep-Research-skills、RefoundAI/lenny-skills、Aperivue/medsci-skills @ 24757c01af9cc1313692614e3b048ef619aac7a5（均 MIT），三套 MIT 原文齐备"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 4 个专家（research-designer、user-researcher、evidence-synthesis-advisor、literature-methods-advisor）frontmatter 含 name/displayName/description"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 12 个技能 SKILL.md frontmatter 含 name/description/version/displayName/minRole/license；新增 4 个技能版本 1.1.0，既有 8 个为 1.0.0"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": false,
+        "detail": "非审慎包不强制绑定知识库"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.1.0",
+      "date": "2026-12-28",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "新增 1 位原创专家（literature-methods-advisor 研究方法与文献顾问）与 4 个技能（design-study、calc-sample-size、verify-refs、meta-analysis）",
+        "既有 3 位专家与 8 个技能未改"
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-12-20",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本"
+      ]
+    }
+  ]
+}

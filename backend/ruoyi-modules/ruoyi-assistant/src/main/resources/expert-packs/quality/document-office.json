@@ -1,0 +1,181 @@
+{
+  "packageId": "document-office",
+  "version": "1.0.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "同事写的 README 太长太绕，怎么改得更平实、更像资深工程师写的？",
+        "points": [
+          "先想清楚读者是谁",
+          "一句只说一个意思",
+          "AI 腔清单"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "中文技术文档里中英文之间的空格、顿号、省略号和标点怎么写才规范？",
+        "points": [
+          "中文与英文、数字之间加一个半角空格",
+          "省略号写成",
+          "并列的词用顿号"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "把一段明显有 AI 腔的文案润色自然，同时保留事实、主张强度和作者语气。",
+        "points": [
+          "保持主张强度",
+          "不补造具体性",
+          "初稿 → 自检 → 终稿"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "文档里爱写「具有里程碑意义」「未来可期」「不是 A 而是 B」，这些怎么处理？",
+        "points": [
+          "过度强调意义",
+          "假对比",
+          "保留原有经历"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "文档对外发布前做一次质检，按什么清单逐项检查并分级？",
+        "points": [
+          "发布前质检清单",
+          "敏感信息",
+          "必须修改",
+          "建议修改"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "对外方案定稿前要核对事实数字、红线项和未覆盖范围，怎么输出审阅结论？",
+        "points": [
+          "事实与数字",
+          "红线项",
+          "已核对无问题项",
+          "未覆盖范围"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "团队审批乱、文档在邮件里来回改，怎么梳理文档流转、审批节点与留痕？",
+        "points": [
+          "文档流转",
+          "审批节点",
+          "留痕"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "写技术方案或操作手册该选哪个模板，按哪五个维度选型并裁剪？",
+        "points": [
+          "模板选择指南",
+          "五个维度",
+          "交付形态",
+          "裁剪"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "新项目的文档模板、命名与版本规则怎么统一，交付形态不同时怎么选？",
+        "points": [
+          "模板选型",
+          "命名与版本",
+          "交付形态"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "润色和质检能不能编数据、替代法律合规等专业审阅或技术事实？",
+        "points": [
+          "不编造事实",
+          "不替代法律、合规、财务、医疗等专业审阅",
+          "不编造技术事实"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json 符合 Agent Plugins 1.1.0（name=document-office、version=1.0.0、license=Apache-2.0、experts.dir=./agents），根目录含 LICENSE、NOTICE，agents/ 3 个专家，skills/ 4 个技能"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "包整体 Apache-2.0；NOTICE 逐技能列来源与许可：zh-tech-writing（MIT，leter/zh-tech-writing @ ffda9353768dece8aabd26ccb3a4978025e9437c）、humanizer-zh（MIT，Hyacehila/humanizer-zh-next @ 0c3ee9cbba7a54b8ae180554c95a0ff906a7b8fd）、document-qa-checklist 与 document-template-picker（本项目原创，Apache-2.0），并附上游 MIT 原文"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 3 个专家文件 frontmatter 字段齐全：tech-writing-coach（技术写作教练）、document-reviewer（文档质检员）、office-workflow-advisor（办公流程顾问）"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 4 个技能目录均含 SKILL.md，name 与目录 id 一致，frontmatter 含 description/version/displayName/minRole/license，正文均 ≤20,000 字符"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": false,
+        "detail": "非审慎包不强制绑定知识库"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": true,
+        "detail": "复用应用内置 docx/pdf/pptx/xlsx 转换能力；沙箱不可用时界面灰显提示"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-28",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本：3 位原创专家（技术写作教练、文档质检员、办公流程顾问）+ 4 个技能（zh-tech-writing、humanizer-zh、document-qa-checklist、document-template-picker）"
+      ]
+    }
+  ]
+}

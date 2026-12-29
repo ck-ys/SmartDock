@@ -13,6 +13,9 @@ import java.util.List;
  * {@code ownerId} / {@code ownerName} / {@code lockVersion} / {@code publishedAt} / {@code lastRejectReason}；
  * 作者与管理员见全量。{@code toolsMode} 与 {@code toolCount}（custom 时为白名单个数，其余 null）
  * 是人人可见的公开字段（详情弹窗「N 项 · 能力」用，不泄露白名单明细）。</p>
+ *
+ * <p>{@code cautious} / {@code disclaimer} / {@code prohibited} 来自推荐目录（手工 / ZIP 来源为
+ * false / 空）；{@code kbEnforced} 为库内 {@code kb_enforced=1}。</p>
  */
 public record AssistantExpertDetailVo(
     Long id,
@@ -48,6 +51,17 @@ public record AssistantExpertDetailVo(
     /** 专家包来源版本 */
     String packageVersion,
     /** 专家包来源显示名（列表/详情回填；写路径或无来源时为 null） */
-    String packageDisplayName
+    String packageDisplayName,
+    /** 是否审慎专家（来自推荐目录；手工 / ZIP 来源 false） */
+    boolean cautious,
+    /** 是否强制审慎边界（kb_enforced=1；发布/会话绑定须绑定知识库且 BLOCK） */
+    boolean kbEnforced,
+    /** 免责声明（推荐目录元数据；非审慎或未知来源为空串） */
+    String disclaimer,
+    /** 禁止项（推荐目录元数据；非审慎或未知来源为空列表） */
+    List<String> prohibited
 ) {
+    public AssistantExpertDetailVo {
+        prohibited = prohibited == null ? List.of() : List.copyOf(prohibited);
+    }
 }

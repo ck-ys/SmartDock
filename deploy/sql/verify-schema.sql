@@ -266,3 +266,27 @@ WHERE NOT EXISTS (
      WHERE col.table_schema || '.' || col.table_name || '.' || col.column_name = c
 )
 ORDER BY c;
+
+-- 专家、知识库与专门领域正式化（20261228）关键列自检：输出应为 0 行（没有 missing_column）
+-- 期望列 = 专家包来源分级列 + 专家知识库强制列 + 检索日志问题文本列；表本身已在上面的清单里；
+-- 存量库升级漏跑 20261228_expert_kb_formal.sql 时这里会报。
+SELECT c AS missing_column
+FROM unnest(ARRAY[
+    'public.assistant_expert_package.certification',
+    'public.assistant_subagent_def.kb_enforced',
+    'public.kb_call_log.query_text'
+]) AS c
+WHERE NOT EXISTS (
+    SELECT 1
+      FROM information_schema.columns col
+     WHERE col.table_schema || '.' || col.table_name || '.' || col.column_name = c
+)
+ORDER BY c;
+
+-- 检索日志保留期清理索引自检（20261228）：输出应为 0 行（没有 missing_index）
+SELECT 'public.idx_kb_call_log_time' AS missing_index
+WHERE NOT EXISTS (
+    SELECT 1
+      FROM pg_indexes
+     WHERE schemaname = 'public' AND indexname = 'idx_kb_call_log_time'
+);

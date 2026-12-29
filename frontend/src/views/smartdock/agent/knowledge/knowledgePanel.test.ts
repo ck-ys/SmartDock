@@ -11,7 +11,8 @@ const kbApi = vi.hoisted(() => ({
   listKbDocuments: vi.fn(),
   uploadKbDocument: vi.fn(),
   retryKbDocument: vi.fn(),
-  deleteKbDocument: vi.fn()
+  deleteKbDocument: vi.fn(),
+  listKbCallLogs: vi.fn()
 }));
 
 vi.mock('@/utils/request', () => ({ default: vi.fn() }));
@@ -115,6 +116,55 @@ const DOCS_KB1 = [
 ];
 const DOCS_KB2 = [makeDoc({ id: 3, kbId: 'kb-2', externalDocId: 'doc-3', fileName: '合同模板2026.docx' })];
 
+function EMPTY_CALL_LOG_SUMMARY() {
+  return {
+    totalCalls: 0,
+    citationHitCount: 0,
+    citationHitRate: null,
+    acceptancePassed: null,
+    acceptanceTotal: null,
+    acceptanceCheckedAt: null,
+    acceptanceMethod: null
+  };
+}
+
+function makeCallLog(over: Record<string, unknown> = {}) {
+  return {
+    id: 'log-1',
+    connectionId: 100,
+    connectionName: '公司制度库',
+    expertId: 'expert-1',
+    queryText: '请假流程是什么',
+    queryHash: 'hash-abc',
+    hitCount: 2,
+    durationMs: 120,
+    status: 'OK',
+    errorType: null,
+    createTime: '2026-12-23 14:20:00',
+    ...over
+  };
+}
+
+function makeCallLogPage(over: Record<string, unknown> = {}) {
+  return {
+    total: 1,
+    pageNum: 1,
+    pageSize: 20,
+    retentionDays: 90,
+    items: [makeCallLog()],
+    summary: {
+      totalCalls: 12,
+      citationHitCount: 8,
+      citationHitRate: 66.7,
+      acceptancePassed: 10,
+      acceptanceTotal: 10,
+      acceptanceCheckedAt: '2026-12-28',
+      acceptanceMethod: '本地模拟连接自动验收（固定 10 题要点命中）；真实 WeKnora 内容待部署环境复测'
+    },
+    ...over
+  };
+}
+
 let app: App | null = null;
 let host: HTMLElement | null = null;
 
@@ -204,6 +254,7 @@ beforeEach(() => {
   kbApi.uploadKbDocument.mockResolvedValue(makeDoc({ id: 10, externalDocId: 'doc-10', fileName: '员工手册.pdf', uploadStatus: 'PARSING' }));
   kbApi.retryKbDocument.mockResolvedValue(makeDoc({ id: 2, uploadStatus: 'PARSING', errorMessage: null }));
   kbApi.deleteKbDocument.mockResolvedValue(undefined);
+  kbApi.listKbCallLogs.mockResolvedValue(makeCallLogPage({ total: 0, items: [], summary: EMPTY_CALL_LOG_SUMMARY() }));
   ep.ElMessageBox.confirm.mockResolvedValue('confirm');
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 });
@@ -836,5 +887,184 @@ describe('KnowledgePanel：连接回参夹带明文 / 密文扩展字段也不�
     expect(root.innerHTML).not.toContain('sk-plain-LEAK');
     expect((root.querySelector('input.kp-input-key') as HTMLInputElement).value).toBe('');
     expect(textOf(root)).toContain('已保存：sk-****1234；留空表示不改密钥');
+  });
+});
+
+describe('KnowledgePanel：检索与引用区（Q4-1 / W6-F2）', () => {
+  it('管理员已配置：展示标题、说明、指标与日志表（列 / 旧行仅哈希 / 状态人话 / 口径 tooltip）', async () => {
+    kbApi.listKbCallLogs.mockResolvedValueOnce(
+      makeCallLogPage({
+        total: 2,
+        items: [
+          makeCallLog(),
+          makeCallLog({
+            id: 'log-2',
+            queryText: null,
+            connectionName: null,
+            connectionId: 'conn-9',
+            hitCount: 0,
+            durationMs: null,
+            status: 'BLOCKED',
+            createTime: '2026-12-22 09:05:00'
+          })
+        ]
+      })
+    );
+    const root = await mount();
+    expect(kbApi.listKbCallLogs).toHaveBeenCalledTimes(1);
+    expect(kbApi.listKbCallLogs).toHaveBeenCalledWith({ pageNum: 1, pageSize: 20 });
+
+    const section = root.querySelector('.kbcl-card') as HTMLElement;
+    expect(section).not.toBeNull();
+    const text = textOf(section);
+    expect(text).toContain('检索与引用');
+    expect(text).toContain('检索日志保留 90 天 · 每条引用可追溯到文档片段');
+    expect(text).toContain('检索验收题 10/10 · 2026-12-28');
+    expect(text).toContain('本地模拟连接自动验收');
+    expect(text).toContain('引用命中率 66.7%');
+    expect(text).toContain('回答带出处的比例');
+    const rateMetric = section.querySelector('.kbcl-metric--rate') as HTMLElement;
+    expect(rateMetric.getAttribute('title')).toBe('回答带出处的比例（近 30 天命中数 ÷ 全部检索）');
+
+    const headers = Array.from(section.querySelectorAll('th')).map((th) => (th.textContent ?? '').trim());
+    expect(headers).toEqual(['时间', '问题', '知识库连接', '引用条数', '延迟', '结果']);
+    const rows = Array.from(section.querySelectorAll('tr.kbcl-row'));
+    expect(rows).toHaveLength(2);
+    const first = Array.from(rows[0].querySelectorAll('td')).map((td) => (td.textContent ?? '').trim());
+    expect(first).toEqual(['2026-12-23 14:20', '请假流程是什么', '公司制度库', '2', '120 ms', '成功']);
+    const second = Array.from(rows[1].querySelectorAll('td')).map((td) => (td.textContent ?? '').trim());
+    expect(second).toEqual(['2026-12-22 09:05', '（仅哈希）', 'conn-9', '0', '—', '被拦截']);
+
+    // 原有工作台与文档区继续存在
+    expect(root.querySelector('.kp-work')).not.toBeNull();
+    expect(root.querySelector('.kp-doc-card')).not.toBeNull();
+  });
+
+  it('加载态：先显示「正在读取检索日志…」，返回后渲表格', async () => {
+    let resolveLogs: (v: unknown) => void = () => {};
+    kbApi.listKbCallLogs.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveLogs = resolve;
+      })
+    );
+    const root = await mount();
+    const section = root.querySelector('.kbcl-card') as HTMLElement;
+    expect(section).not.toBeNull();
+    expect(textOf(section)).toContain('正在读取检索日志…');
+    expect(section.querySelector('table')).toBeNull();
+
+    resolveLogs(makeCallLogPage());
+    await flush();
+    expect(textOf(section)).not.toContain('正在读取检索日志…');
+    expect(section.querySelectorAll('tr.kbcl-row')).toHaveLength(1);
+  });
+
+  it('空态：无日志显示「还没有检索日志」；验收 0/0 显示「暂无记录」，不报错', async () => {
+    kbApi.listKbCallLogs.mockResolvedValueOnce(
+      makeCallLogPage({
+        total: 0,
+        items: [],
+        summary: {
+          totalCalls: 0,
+          citationHitCount: 0,
+          citationHitRate: null,
+          acceptancePassed: 0,
+          acceptanceTotal: 0,
+          acceptanceCheckedAt: null,
+          acceptanceMethod: null
+        }
+      })
+    );
+    const root = await mount();
+    const section = root.querySelector('.kbcl-card') as HTMLElement;
+    const text = textOf(section);
+    expect(text).toContain('还没有检索日志');
+    expect(text).toContain('检索验收题 · 暂无记录');
+    expect(text).toContain('引用命中率 —');
+    expect(section.querySelector('table')).toBeNull();
+    expect(section.querySelector('.kbcl-pager')).toBeNull();
+  });
+
+  it('失败态：显示错误与重试；重试成功恢复表格，不影响知识库页其余内容', async () => {
+    kbApi.listKbCallLogs.mockRejectedValueOnce(new Error('检索日志接口挂了'));
+    const root = await mount();
+    const section = root.querySelector('.kbcl-card') as HTMLElement;
+    expect(textOf(section)).toContain('检索日志接口挂了');
+    expect(section.querySelector('.kbcl-error')).not.toBeNull();
+    expect(root.querySelector('.kp-error')).toBeNull();
+    expect(root.querySelector('.kp-work')).not.toBeNull();
+
+    kbApi.listKbCallLogs.mockResolvedValueOnce(makeCallLogPage());
+    (section.querySelector('.kbcl-retry') as HTMLButtonElement).click();
+    await flush();
+    expect(kbApi.listKbCallLogs).toHaveBeenCalledTimes(2);
+    expect(section.querySelectorAll('tr.kbcl-row')).toHaveLength(1);
+    expect(textOf(section)).not.toContain('检索日志接口挂了');
+  });
+
+  it('403：显示无权限占位、不弹错误提示、无重试按钮，知识库页其余部分正常', async () => {
+    kbApi.listKbCallLogs.mockRejectedValueOnce({ code: 403, message: '没有权限' });
+    ep.ElMessage.error.mockClear();
+    const root = await mount();
+    const section = root.querySelector('.kbcl-card') as HTMLElement;
+    expect(textOf(section)).toContain('没有查看检索日志的权限');
+    expect(section.querySelector('.kbcl-error')).toBeNull();
+    expect(section.querySelector('.kbcl-retry')).toBeNull();
+    expect(root.querySelector('.kp-work')).not.toBeNull();
+    expect(root.querySelector('.kp-error')).toBeNull();
+    expect(ep.ElMessage.error).not.toHaveBeenCalled();
+  });
+
+  it('分页：按 total 算页数，上一页 / 下一页按钮禁用边界与翻页请求参数正确', async () => {
+    kbApi.listKbCallLogs
+      .mockResolvedValueOnce(makeCallLogPage({ total: 45, pageNum: 1, pageSize: 20 }))
+      .mockResolvedValueOnce(makeCallLogPage({ total: 45, pageNum: 2, pageSize: 20, items: [makeCallLog({ id: 'log-21' })] }))
+      .mockResolvedValueOnce(makeCallLogPage({ total: 45, pageNum: 1, pageSize: 20 }));
+    const root = await mount();
+    const section = root.querySelector('.kbcl-card') as HTMLElement;
+    expect(textOf(section)).toContain('第 1 / 3 页 · 共 45 条');
+    let prev = section.querySelector('.kbcl-prev') as HTMLButtonElement;
+    let next = section.querySelector('.kbcl-next') as HTMLButtonElement;
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+
+    next.click();
+    await flush();
+    expect(kbApi.listKbCallLogs).toHaveBeenLastCalledWith({ pageNum: 2, pageSize: 20 });
+    expect(textOf(section)).toContain('第 2 / 3 页 · 共 45 条');
+    prev = section.querySelector('.kbcl-prev') as HTMLButtonElement;
+    next = section.querySelector('.kbcl-next') as HTMLButtonElement;
+    expect(prev.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+
+    prev.click();
+    await flush();
+    expect(kbApi.listKbCallLogs).toHaveBeenLastCalledWith({ pageNum: 1, pageSize: 20 });
+    expect(textOf(section)).toContain('第 1 / 3 页 · 共 45 条');
+  });
+
+  it('最后一页：下一页禁用；上一页可返回', async () => {
+    kbApi.listKbCallLogs.mockResolvedValueOnce(
+      makeCallLogPage({ total: 25, pageNum: 2, pageSize: 20, items: [makeCallLog({ id: 'log-25' })] })
+    );
+    const root = await mount();
+    const section = root.querySelector('.kbcl-card') as HTMLElement;
+    expect(textOf(section)).toContain('第 2 / 2 页 · 共 25 条');
+    expect((section.querySelector('.kbcl-next') as HTMLButtonElement).disabled).toBe(true);
+    expect((section.querySelector('.kbcl-prev') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('普通成员：不渲染检索与引用区，也不请求 call-logs 接口', async () => {
+    const root = await mount({ canManage: false });
+    expect(root.querySelector('.kbcl-card')).toBeNull();
+    expect(textOf(root)).not.toContain('检索与引用');
+    expect(kbApi.listKbCallLogs).not.toHaveBeenCalled();
+  });
+
+  it('未配置知识库：不渲染检索与引用区，也不请求 call-logs 接口', async () => {
+    kbApi.getKbConnection.mockResolvedValue(null);
+    const root = await mount();
+    expect(root.querySelector('.kbcl-card')).toBeNull();
+    expect(kbApi.listKbCallLogs).not.toHaveBeenCalled();
   });
 });

@@ -183,6 +183,8 @@ class ModuleEntryGuardTest {
         "com.smartdock.assistant.service.AutomationScanJob#scan",
         // MCP 调用日志保留期：助手 MCP 链路
         "com.smartdock.assistant.service.McpCallLogRetentionJob#sweepExpiredCallLogs",
+        // 知识库检索日志保留期：助手知识库链路（20261228 专家/知识库正式化）
+        "com.smartdock.assistant.service.KbCallLogRetentionJob#sweepExpiredCallLogs",
         // MCP 客户端孤儿清理：助手 MCP 链路
         "com.smartdock.assistant.service.McpPilotService#sweepOrphanMcpClients",
         // 记忆栅栏启动自检：助手记忆域
@@ -226,9 +228,9 @@ class ModuleEntryGuardTest {
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
         assertEquals(16, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(50, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(51, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(16 + 1 + 50, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(16 + 1 + 51, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test

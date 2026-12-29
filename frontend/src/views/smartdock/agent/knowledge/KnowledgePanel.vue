@@ -312,6 +312,9 @@
           </section>
         </div>
 
+        <!-- 检索与引用区（仅管理端已配置知识库时展示；成员不请求不渲染） -->
+        <KbCallLogSection v-if="canWrite && conn && !creating" :scope-epoch="scopeEpoch" />
+
         <!-- 连接设置折叠条 / 展开表单 -->
         <div
           v-if="conn && !creating && !connExpanded"
@@ -474,6 +477,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
+import KbCallLogSection from './KbCallLogSection.vue';
 import {
   deleteKbDocument,
   getKbConnection,

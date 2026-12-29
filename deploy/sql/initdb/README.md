@@ -55,13 +55,13 @@ docker compose exec -T postgres psql -U postgres -d smartdock -f - < ../sql/veri
 - **重新生成之后**：`00..08` 按序执行全部成功；public 118 + agentscope 8；`verify-schema.sql` 输出 0 行。
   这一轮真正补上的只有 `ai_search_service` 这 1 张（117 → 118）。转换 / 运行环境的 4 张表
   （`assistant_conversion_task` / `assistant_conversion_worker` / `assistant_conversion_setting` / `assistant_runtime_setting`）
-  修之前就在库里、修完还在——别把这 4 张读成「这次新增的」。另外 08 从 66 段补齐到 71 段（迁移目录现有的全部）。
+  修之前就在库里、修完还在——别把这 4 张读成「这次新增的」。另外 08 补齐了当时迁移目录缺失的段（段数 / 语句数以生成的 `08_migrations.sql` 文件为准，不在文档写死）。
 
 缺的那张表和少掉的迁移就是上面「怎么保持和权威 SQL 一致」那一节的来历。
 
 ## ✅ 实测记录（2026-11-21 批 9 重生成，本地 PG 全新库）
 
-`00..08` 按序执行**全部成功，零冲突**（08 共 559 条语句）。`verify-schema.sql`
+`00..08` 按序执行**全部成功，零冲突**（当时 08 共 559 条语句；当前语句数以文件为准）。`verify-schema.sql`
 输出 0 行缺失：期望 120 张全部建成。表名残留检查：`dcs_` 前缀表仅白名单
 `dcs_changelog` + 迁移自建的 `dcs_assistant_conversation_title_bak_*` 备份表；
 `sys_menu` 权限串/组件/路由 `dcs:`/`dcs/` 残留 0；`dcs_` 序列 0。

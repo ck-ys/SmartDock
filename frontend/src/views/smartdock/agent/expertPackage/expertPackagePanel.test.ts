@@ -55,9 +55,36 @@ function recommend(i: number, extra: Partial<ExpertPackageListResult['recommende
     currentVersion: '',
     hasUpdate: false,
     cautious: false,
+    certification: 'official' as const,
     ...extra
   };
 }
+
+const ACCEPTANCE_QUESTIONS = Array.from({ length: 10 }, (_, i) => ({
+  id: `Q${i + 1}`,
+  question: `验收题 ${i + 1}`,
+  points: ['要点甲', '要点乙'],
+  covered: true
+}));
+
+const QUALITY = {
+  acceptancePassed: 10,
+  acceptanceTotal: 10,
+  acceptanceMethod: '发布前要点覆盖核对',
+  acceptanceCheckedAt: '2026-12-28',
+  acceptanceQuestions: ACCEPTANCE_QUESTIONS,
+  selfCheckPassed: 7,
+  selfCheckTotal: 7,
+  selfCheckCheckedAt: '2026-12-28',
+  selfChecks: [
+    { id: 'structure', label: '包结构符合标准', ok: true, applicable: true, detail: 'plugin.json 通过' },
+    { id: 'docSandbox', label: '文档转换依赖', ok: true, applicable: false, detail: '不适用' }
+  ],
+  updates: [
+    { version: '1.1.0', date: '2026-12-28', acceptance: '10/10', selfCheck: '7/7', changes: ['+1 位专家', '+4 个技能'] },
+    { version: '1.0.0', date: '2026-12-20', acceptance: '10/10', selfCheck: '7/7', changes: ['初始版本'] }
+  ]
+};
 
 function makeList(): ExpertPackageListResult {
   return {
@@ -67,21 +94,39 @@ function makeList(): ExpertPackageListResult {
       recommend(2, {
         packageId: 'pkg-social',
         name: '社工服务',
-        version: '1.2.0',
         installed: true,
         installedVersion: '1.0.0',
         currentVersion: '1.0.0',
         hasUpdate: true,
         cautious: true,
         expertCount: 4,
-        skillCount: 2
+        skillCount: 2,
+        version: '1.1.0',
+        disclaimer: '个案内容仅作辅助参考，不替代持证社工判断',
+        prohibited: ['不替代持证社工做危机评估', '紧急情况请立即报警']
       }),
       recommend(3, { installed: true, installedVersion: '2.0.0', currentVersion: '2.0.0', license: 'Apache-2.0', expertCount: 3, skillCount: 2 }),
       recommend(4),
       recommend(5),
       recommend(6),
       recommend(7),
-      recommend(8, { packageId: 'pkg-cautious', name: '健康管理', cautious: true, license: '未授权', expertCount: 5, skillCount: 3 })
+      recommend(8, {
+        packageId: 'pkg-finance',
+        name: '金融与财务',
+        cautious: true,
+        license: 'MIT',
+        expertCount: 3,
+        skillCount: 8,
+        version: '1.0.0',
+        disclaimer: '内容仅作金融知识辅助参考，不构成投资建议',
+        prohibited: ['不推荐具体个股或基金', '不承诺任何收益', '不替代持牌投资顾问'],
+        kbBindingRequired: true,
+        quality: QUALITY
+      }),
+      recommend(9, { packageId: 'enterprise-management', name: '企业管理', expertCount: 3, skillCount: 8 }),
+      recommend(10, { packageId: 'document-office', name: '文档与办公', expertCount: 3, skillCount: 4 }),
+      recommend(11, { packageId: 'project-management', name: '计划与项目管理', expertCount: 3, skillCount: 8 }),
+      recommend(12, { packageId: 'pkg-extra', name: '补充专家包', expertCount: 2, skillCount: 2 })
     ],
     installedPackages: [
       {
@@ -123,6 +168,7 @@ function makeList(): ExpertPackageListResult {
 }
 
 const DETAIL: ExpertPackageDetail = {
+  installed: true,
   packageId: 'pkg-social',
   name: '社工服务',
   displayName: '社工服务专家包',
@@ -330,7 +376,7 @@ function mockHappyList(): void {
 }
 
 describe('ExpertPackagePanel · 管理员', () => {
-  it('F3a-F3c：内置通用技能 4 个 + 查看全部、8 个推荐包卡（图标/标签/底对齐）、已安装浅底行卡', async () => {
+  it('F3a-F3c：内置通用技能 4 个 + 查看全部、12 个推荐包卡（图标/标签/底对齐）、已安装浅底行卡', async () => {
     mockHappyList();
     const root = await mount({ canManage: true });
 
@@ -343,7 +389,7 @@ describe('ExpertPackagePanel · 管理员', () => {
     expect(q(root, '.ep-builtin-item').textContent).toContain('通用技能1');
     expect(q(root, '.ep-builtin-id').textContent?.trim()).toBe('generic-1');
 
-    expect(root.querySelectorAll('.ep-pkg').length).toBe(8);
+    expect(root.querySelectorAll('.ep-pkg').length).toBe(12);
     const office = q(root, '.ep-pkg[data-package-id="pkg-1"]');
     expect(office.querySelector('.ep-pkg-ico')).not.toBeNull();
     expect(office.textContent).toContain('2 位专家');
@@ -392,14 +438,22 @@ describe('ExpertPackagePanel · 管理员', () => {
     expect(pkg3Card.querySelector('.ep-tag')?.textContent?.trim()).not.toBe('已安装');
   });
 
-  it('F1a：审慎包安装前二次确认，取消不调接口，确认才带 cautiousConfirmed:true', async () => {
+  it('F1a：审慎包安装前二次确认按包元数据泛化（包名/disclaimer/prohibited/知识库要求，不写死健康社工），取消不调接口，确认带 cautiousConfirmed:true', async () => {
     mockHappyList();
     const root = await mount({ canManage: true });
-    const card = q(root, '.ep-pkg[data-package-id="pkg-cautious"]');
+    const card = q(root, '.ep-pkg[data-package-id="pkg-finance"]');
     q<HTMLButtonElement>(card, '.ep-install').click();
     await flush(2);
     expect(api.installExpertPackage).not.toHaveBeenCalled();
-    expect(root.querySelector('.ep-dialog[aria-label="确认安装审慎专家包"]')?.textContent).toContain('健康管理');
+    const dlg = q(root, '.ep-dialog[aria-label="确认安装审慎专家包"]');
+    expect(dlg.textContent).toContain('金融与财务');
+    expect(dlg.textContent).toContain('内容仅作金融知识辅助参考，不构成投资建议');
+    expect(dlg.textContent).toContain('不推荐具体个股或基金');
+    expect(dlg.textContent).toContain('不承诺任何收益');
+    expect(dlg.textContent).toContain('不替代持牌投资顾问');
+    expect(dlg.textContent).toContain('不回答并提示稍后重试');
+    expect(dlg.textContent).not.toContain('健康 / 社工');
+    expect(dlg.textContent).not.toContain('不替代医生');
 
     q<HTMLButtonElement>(root, '.ep-dialog .ep-btn').click(); // 取消
     await flush(2);
@@ -410,8 +464,8 @@ describe('ExpertPackagePanel · 管理员', () => {
     await flush(2);
     q<HTMLButtonElement>(root, '.ep-cautious-ok').click();
     await flush();
-    expect(api.installExpertPackage).toHaveBeenCalledWith('pkg-cautious', { cautiousConfirmed: true });
-    expect(root.textContent).toContain('已安装「健康管理」：导入技能 1 个 · 专家草稿 2 位');
+    expect(api.installExpertPackage).toHaveBeenCalledWith('pkg-finance', { cautiousConfirmed: true });
+    expect(root.textContent).toContain('已安装「金融与财务」：导入技能 1 个 · 专家草稿 2 位');
   });
 
   it('F1a：安装失败显示后端人话提示，不显示成功提示', async () => {
@@ -441,6 +495,7 @@ describe('ExpertPackagePanel · 成员只读 / 状态', () => {
     expect(root.querySelector('.ep-install')).toBeNull();
     expect(root.querySelector('.ep-update')).toBeNull();
     expect(root.querySelector('.ep-check-update')).toBeNull();
+    expect(q(root, '.ep-pkg[data-package-id="pkg-social"]').textContent).toContain('管理员可更新 v1.1.0');
     expect(root.querySelector('.ep-rollback')).toBeNull();
     expect(root.querySelector('.ep-toggle')).toBeNull();
     expect(q(root, '.ep-head').textContent).toContain('只读');
@@ -653,7 +708,7 @@ describe('导入向导（4 步）', () => {
     q<HTMLButtonElement>(root, '.epi-rescan').click();
     await flush();
     expect(api.scanExpertPackageImport).toHaveBeenCalledTimes(2);
-    expect(root.textContent).not.toContain('审慎内容（健康 / 社工）');
+    expect(root.textContent).not.toContain('健康 / 社工');
     expect(root.querySelector('.epi-cautious')).toBeNull();
     expect(q(root, '.epi-summary-bar').textContent?.trim()).toBe(
       '扫描完成：可以导入为草稿。没有硬性问题；0 条需要你确认。'
@@ -889,6 +944,7 @@ describe('更新预览 / 确认', () => {
     await flush();
     expect(root.querySelector('.epu-dialog')).toBeNull();
     expect(api.listExpertPackages).toHaveBeenCalledTimes(2);
+    expect(root.textContent).toContain('已更新专家包「社工服务」（v1.0.0 → v1.2.0）');
   });
 
   it('F6：更新预览被拒收时显示拒收原因、不出确认按钮（不当成可更新）', async () => {
@@ -1056,5 +1112,162 @@ describe('更新预览 / 确认', () => {
     await flush();
     expect(root.textContent).toContain('版本冲突，请刷新');
     expect(root.querySelector('.epu-dialog')).not.toBeNull();
+  });
+});
+
+describe('专家包正式化（W6 F1）', () => {
+  it('卡片显示来源分级、审慎与版本标签，保留专家/技能/许可/已装版本与安装按钮', async () => {
+    mockHappyList();
+    const root = await mount({ canManage: true });
+    const office = q(root, '.ep-pkg[data-package-id="pkg-1"]');
+    expect(office.textContent).toContain('官方精选');
+    expect(office.textContent).toContain('v1.0.0');
+    expect(office.querySelector('.ep-install')).not.toBeNull();
+
+    const social = q(root, '.ep-pkg[data-package-id="pkg-social"]');
+    expect(social.textContent).toContain('官方精选');
+    expect(social.textContent).toContain('审慎');
+    expect(social.textContent).toContain('v1.1.0');
+    expect(social.querySelector('.ep-update')).not.toBeNull();
+
+    const fin = q(root, '.ep-pkg[data-package-id="pkg-finance"]');
+    expect(fin.textContent).toContain('审慎');
+    expect(fin.querySelector('.ep-install')).not.toBeNull();
+  });
+
+  it('未安装推荐包点击卡片名称即可预览详情：预览提示/来源/仓库commit路径/三档分级/6门槛/审慎/质量区，且无安装时间与回滚', async () => {
+    mockHappyList();
+    api.getExpertPackageDetail.mockResolvedValueOnce({
+      ...DETAIL,
+      packageId: 'pkg-finance',
+      name: '金融与财务',
+      installed: false,
+      currentVersion: '1.0.0',
+      latestBuiltinVersion: '1.0.0',
+      installedAt: '',
+      contentHash: '',
+      sourceUrl: '',
+      sourceRef: '',
+      versions: [],
+      certification: 'official',
+      sourceRepo: 'JoelLewis/finance_skills',
+      sourceCommit: '0123456789abcdef0123456789abcdef01234567',
+      sourcePath: 'skills/',
+      cautious: true,
+      disclaimer: '内容仅作金融知识辅助参考，不构成投资建议',
+      prohibited: ['不推荐具体个股或基金', '不承诺任何收益'],
+      kbBindingRequired: true,
+      quality: QUALITY
+    });
+    const root = await mount({ canManage: true });
+    q<HTMLButtonElement>(root, '.ep-pkg[data-package-id="pkg-finance"] .ep-pkg-name-btn').click();
+    await flush();
+    expect(api.getExpertPackageDetail).toHaveBeenCalledWith('pkg-finance');
+    expect(api.installExpertPackage).not.toHaveBeenCalled();
+    const dialog = q(root, '.epd-detail');
+    expect(dialog.textContent).toContain('预览：尚未安装（可查看详情与验收记录）');
+    expect(dialog.textContent).toContain('来源：内置推荐目录 · 随应用发版');
+    expect(dialog.textContent).toContain('JoelLewis/finance_skills');
+    expect(dialog.textContent).toContain('0123456789abcdef0123456789abcdef01234567');
+    expect(dialog.textContent).toContain('skills/');
+    expect(dialog.textContent).toContain('官方精选');
+    expect(dialog.textContent).toContain('社区验证');
+    expect(dialog.textContent).toContain('自导入');
+    expect(q(dialog, '.epd-gates').querySelectorAll('li').length).toBe(6);
+    expect(dialog.textContent).toContain('免责声明');
+    expect(dialog.textContent).toContain('内容仅作金融知识辅助参考，不构成投资建议');
+    expect(dialog.textContent).toContain('不推荐具体个股或基金');
+    const quality = q(dialog, '.epd-quality');
+    expect(quality.textContent).toContain('10/10');
+    expect(quality.textContent).toContain('2026-12-28');
+    expect(quality.textContent).toContain('7/7');
+    expect(quality.textContent).toContain('包结构符合标准');
+    expect(quality.textContent).toContain('查看 10 道验收题与要点');
+    expect(quality.textContent).toContain('验收题 1');
+    expect(quality.querySelector('.epd-q-check[data-applicable="false"] .epd-q-detail')).toBeNull();
+    expect(quality.textContent).toContain('版本更新记录');
+    expect(quality.textContent).toContain('v1.1.0');
+    expect(quality.textContent).toContain('1.0.0');
+    expect(quality.textContent).toContain('+1 位专家');
+    expect(quality.textContent).toContain('初始版本');
+    expect(dialog.textContent).not.toContain('安装时间：');
+    expect(dialog.querySelector('.epd-versions')).toBeNull();
+    expect(dialog.querySelector('.epd-rollback-btn')).toBeNull();
+    expect(dialog.querySelector('.epd-rb-dialog')).toBeNull();
+    expect(dialog.querySelector('.epd-content')).not.toBeNull();
+  });
+
+  it('成员也能点开未装推荐包预览，但没有回滚等管理动作', async () => {
+    mockHappyList();
+    api.getExpertPackageDetail.mockResolvedValueOnce({
+      ...DETAIL,
+      installed: false,
+      installedAt: '',
+      versions: [],
+      quality: QUALITY
+    });
+    const memberRoot = await mount({ canManage: false });
+    q<HTMLButtonElement>(memberRoot, '.ep-pkg[data-package-id="pkg-1"] .ep-pkg-name-btn').click();
+    await flush();
+    const dialog = q(memberRoot, '.epd-detail');
+    expect(dialog.textContent).toContain('预览：尚未安装');
+    expect(dialog.querySelector('.epd-versions')).toBeNull();
+    expect(dialog.querySelector('.epd-rollback-btn')).toBeNull();
+  });
+
+  it('详情来源仓库不重复前缀；单版本快照给出「暂无可回滚」说明', async () => {
+    mockHappyList();
+    api.getExpertPackageDetail.mockResolvedValueOnce({
+      ...DETAIL,
+      sourceRepo: 'awslabs/hcls-agent-skills',
+      sourceCommit: '336e2211',
+      sourcePath: 'skills/',
+      versions: [
+        {
+          version: '1.0.0', contentHash: 'h1', createdAt: '2026-12-28T09:00:00+08:00',
+          createdBy: '管理员', current: true, localModified: false, findingCount: 0, note: ''
+        }
+      ],
+      quality: QUALITY
+    });
+    const root = await mount({ canManage: true });
+    q<HTMLButtonElement>(root, '.ep-row[data-package-id="pkg-social"] .ep-detail').click();
+    await flush();
+    const dialog = q(root, '.epd-detail');
+    const repoLine = Array.from(dialog.querySelectorAll('.epd-line')).find((el) =>
+      (el.textContent ?? '').includes('来源仓库：')
+    );
+    expect(repoLine?.textContent ?? '').toContain('来源仓库：awslabs/hcls-agent-skills');
+    expect(repoLine?.textContent ?? '').not.toContain('来源仓库：仓库');
+    expect(dialog.querySelector('.epd-ver-single')?.textContent ?? '').toContain('当前只有 1 个版本快照，暂无可回滚的历史版本');
+  });
+
+  it('已装包详情展示质量验收区与安装时间/版本快照', async () => {
+    mockHappyList();
+    api.getExpertPackageDetail.mockResolvedValueOnce({ ...DETAIL, quality: QUALITY, certification: 'official' });
+    const root = await mount({ canManage: true });
+    q<HTMLButtonElement>(root, '.ep-row[data-package-id="pkg-social"] .ep-detail').click();
+    await flush();
+    const dialog = q(root, '.epd-detail');
+    expect(dialog.textContent).not.toContain('预览：尚未安装');
+    expect(dialog.textContent).toContain('安装时间：');
+    expect(dialog.querySelector('.epd-versions')).not.toBeNull();
+    expect(q(dialog, '.epd-quality').textContent).toContain('10/10');
+  });
+
+  it('更新预览展示目标版本质量验收结果（targetQuality）', async () => {
+    mockHappyList();
+    api.previewExpertPackageUpdate.mockResolvedValueOnce(
+      makePreview({ targetQuality: QUALITY, targetQualityCheckedAt: '2026-12-28' })
+    );
+    const root = await mount({ canManage: true });
+    q<HTMLButtonElement>(root, '.ep-row[data-package-id="pkg-social"] .ep-check-update').click();
+    await flush(3);
+    const quality = q(root, '.epu-body .epd-quality');
+    expect(quality.textContent).toContain('10/10');
+    expect(quality.textContent).toContain('7/7');
+    expect(quality.textContent).toContain('2026-12-28');
+    expect(quality.textContent).toContain('v1.1.0');
+    expect(quality.textContent).toContain('+4 个技能');
   });
 });

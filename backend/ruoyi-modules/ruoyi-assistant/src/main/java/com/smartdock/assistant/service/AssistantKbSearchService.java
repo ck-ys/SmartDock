@@ -32,11 +32,15 @@ import java.util.Map;
  * <p>冻结口径：只返回结构化引用 {@code {index, fileName, snippet, page, kbName, score}}，
  * 不调外部问答 / chat 接口生成答案；片段截断并做不可信包裹；失败时引用恒为空，绝不伪造引用。
  * 范围校验：绑定中的知识库必须是连接 {@code allowedKbIds} 的子集（模型不能指定连接或库 id）。
- * 调用日志只存 query 的 SHA-256 哈希，不存原文 / 片段 / 凭据；熔断按连接独立。</p>
+ * 调用日志存 query 的 SHA-256 哈希与截断后的问题文本（≤200 字符，去换行 / 控制字符），
+ * 不存回答 / 片段 / 凭据；熔断按连接独立。</p>
  */
 @Slf4j
 @Service
 public class AssistantKbSearchService {
+
+    /** 调用日志问题文本上限（Q4-1：只存截断文本，不存回答 / 片段 / 凭据） */
+    public static final int MAX_QUERY_TEXT_CHARS = 200;
 
     private final AssistantKbConnectionService connectionService;
     private final AssistantKbProviderRegistry providerRegistry;
@@ -141,7 +145,7 @@ public class AssistantKbSearchService {
         }
     }
 
-    /** 查询词 SHA-256（小写 hex），调用日志只存这个值 */
+    /** 查询词 SHA-256（小写 hex），调用日志哈希口径不变 */
     public static String sha256Hex(String query) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -155,6 +159,33 @@ public class AssistantKbSearchService {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 不可用", e);
         }
+    }
+
+    /**
+     * 调用日志存的问题文本（Q4-1）：换行 / 制表符折叠为空格，其余控制字符丢弃，trim 后
+     * 截断到 200 字符；空白返回 null（旧行同样为 null，前端回落「（仅哈希）」）。
+     */
+    public static String sanitizeQueryText(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        StringBuilder clean = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\n' || c == '\r' || c == '\t') {
+                clean.append(' ');
+            } else if (!Character.isISOControl(c) && Character.getType(c) != Character.FORMAT) {
+                clean.append(c);
+            }
+        }
+        String trimmed = clean.toString().trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.codePointCount(0, trimmed.length()) <= MAX_QUERY_TEXT_CHARS) {
+            return trimmed;
+        }
+        return trimmed.substring(0, trimmed.offsetByCodePoints(0, MAX_QUERY_TEXT_CHARS));
     }
 
     private static String failureStatus(boolean blockPolicy) {
@@ -245,6 +276,7 @@ public class AssistantKbSearchService {
             row.setExpertId(expertId);
             row.setUserId(userId);
             row.setQueryHash(sha256Hex(query));
+            row.setQueryText(sanitizeQueryText(query));
             row.setHitCount(hitCount);
             row.setDurationMs((int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - startMs));
             row.setStatus(status);

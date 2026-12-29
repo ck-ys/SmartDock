@@ -797,24 +797,27 @@ describe('知识来源 · 表单模型 / 校验 / 请求体（2026-12-23 二期�
 
 describe('知识来源 · 连接 / 知识库回包规整与文案（2026-12-23 二期之二）', () => {
   it('normalizeKbConnection：R 包装 / 裸对象都取到 id、连接名称、类型；未配置返回 null', () => {
-    expect(normalizeKbConnection(R({ id: 123, displayName: '公司制度库', provider: 'WEKNORA' }))).toEqual({
+    expect(normalizeKbConnection(R({ id: 123, displayName: '公司制度库', provider: 'WEKNORA', enabled: true }))).toEqual({
       id: '123',
       displayName: '公司制度库',
       provider: 'WEKNORA',
+      enabled: true,
       allowedKbIds: null
     });
     expect(normalizeKbConnection({ id: '2135070493293998081', name: '合同库', providerType: 'WEKNORA' })).toEqual({
       id: '2135070493293998081',
       displayName: '合同库',
       provider: 'WEKNORA',
+      enabled: undefined,
       allowedKbIds: null
     });
     expect(
-      normalizeKbConnection({ id: 100, displayName: '公司制度库', provider: 'WEKNORA', allowedKbIds: ['kb-1', 'kb-1', '', ' kb-2 '] })
+      normalizeKbConnection({ id: 100, displayName: '公司制度库', provider: 'WEKNORA', enabled: false, allowedKbIds: ['kb-1', 'kb-1', '', ' kb-2 '] })
     ).toEqual({
       id: '100',
       displayName: '公司制度库',
       provider: 'WEKNORA',
+      enabled: false,
       allowedKbIds: ['kb-1', 'kb-2']
     });
     expect(normalizeKbConnection(R(null))).toBeNull();

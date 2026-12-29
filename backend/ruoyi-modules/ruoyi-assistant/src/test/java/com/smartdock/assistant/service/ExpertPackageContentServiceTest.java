@@ -1,9 +1,11 @@
 package com.smartdock.assistant.service;
 
+import com.smartdock.assistant.domain.vo.ExpertPackageQualityVo;
 import com.smartdock.assistant.support.BuiltinSkillCatalog;
 import com.smartdock.assistant.support.ExpertPackageFinding;
 import com.smartdock.assistant.support.ExpertPackageScanner;
 import com.smartdock.assistant.support.ExpertPackageTestSupport;
+import org.dromara.common.core.exception.ServiceException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -12,24 +14,32 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static com.smartdock.assistant.support.ExpertPackageTestSupport.find;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 内置内容读取（二期之三 WP2）：真实 classpath 8 推荐包与 16 通用技能可被扫描；
- * 自定义 ClassLoader 夹具验证 packsRoot / 兜底逻辑，不依赖数据库或 Spring 容器。
+ * 内置内容读取（二期之三 WP2 + 本批正式化）：真实 classpath 12 推荐包（catalog.json 唯一目录）、
+ * 质量记录读取、16 通用技能可被扫描；自定义 ClassLoader 夹具验证推荐目录 / 质量记录解析与
+ * 缺 file / 非法格式口径，不依赖数据库或 Spring 容器。
  */
 @Tag("local")
 class ExpertPackageContentServiceTest {
 
     @Test
-    void 真实classpath_8个推荐包全部可读取并扫描通过() {
+    void 真实classpath_12个推荐包全部可读取并扫描通过() {
         ExpertPackageContentService service = new ExpertPackageContentService();
         List<ExpertPackageContentService.RecommendedMeta> catalog = service.recommendedCatalog();
-        assertThat(catalog).hasSize(8);
+        assertThat(catalog).hasSize(12);
+        assertThat(catalog).extracting(ExpertPackageContentService.RecommendedMeta::packageId)
+            .containsExactly("software-engineering", "product-requirements", "marketing-content",
+                "thinking-decision", "academic-paper", "research-insight", "health-medical",
+                "social-casework", "finance-accounting", "enterprise-management",
+                "document-office", "project-management");
         for (ExpertPackageContentService.RecommendedMeta meta : catalog) {
             Map<String, byte[]> files = service.readBuiltinPack(meta.packageId());
             assertThat(files).as("包 %s 的 classpath 文件", meta.packageId()).isNotEmpty();
@@ -46,7 +56,25 @@ class ExpertPackageContentServiceTest {
             assertThat(outcome.cautious()).isEqualTo(meta.cautious());
             assertThat(meta.license()).as("包 %s 兜底许可应与 plugin.json 一致", meta.packageId())
                 .isEqualTo(outcome.license());
+            assertThat(meta.certification()).isEqualTo("official");
+            assertThat(meta.sourceRepo()).isNotBlank();
+            assertThat(meta.sourceCommit()).matches("[0-9a-f]{40}");
+            assertThat(meta.sourcePath()).isNotBlank();
+            assertThat(meta.qualityCheckedAt()).isEqualTo("2026-12-28");
+            assertThat(meta.quality()).as("包 %s 质量记录", meta.packageId()).isNotNull();
+            assertThat(meta.quality().acceptancePassed()).isEqualTo(10);
+            assertThat(meta.quality().acceptanceTotal()).isEqualTo(10);
+            assertThat(meta.quality().selfCheckPassed()).isEqualTo(7);
+            assertThat(meta.quality().selfCheckTotal()).isEqualTo(7);
+            assertThat(meta.quality().acceptanceCheckedAt()).isEqualTo("2026-12-28");
+            assertThat(meta.quality().selfCheckCheckedAt()).isEqualTo("2026-12-28");
+            assertThat(meta.quality().selfChecks()).hasSize(7);
+            assertThat(meta.quality().updates()).isNotEmpty();
+            assertThat(meta.kbBindingRequired() || !meta.cautious()).isTrue();
         }
+        assertThat(catalog).filteredOn(ExpertPackageContentService.RecommendedMeta::cautious)
+            .extracting(ExpertPackageContentService.RecommendedMeta::packageId)
+            .containsExactly("health-medical", "social-casework", "finance-accounting");
         ExpertPackageScanner.Outcome sw = service.scanBuiltinPack("software-engineering");
         assertThat(sw).isNotNull();
         assertThat(sw.expertCount()).isEqualTo(5);
@@ -181,6 +209,204 @@ class ExpertPackageContentServiceTest {
             assertThat(meta.minRole()).isEqualTo(2);
             assertThat(meta.version()).isEqualTo("2.0.0");
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 推荐目录 / 质量记录夹具解析（自定义 ClassLoader，避免读取真实 parent catalog）
+    // ------------------------------------------------------------------
+
+    private static final String QUALITY_FX = """
+        {
+          "packageId": "fx-pack",
+          "version": "1.0.0",
+          "checkedAt": "2026-12-28",
+          "acceptance": {"passed": 10, "total": 10, "method": "发布前要点覆盖核对",
+            "questions": [{"id": "Q1", "question": "问题", "points": ["要点"], "covered": true}]},
+          "selfCheck": {"passed": 7, "total": 7, "items": [
+            {"id": "structure", "label": "包结构符合标准", "ok": true, "applicable": true, "detail": "ok"},
+            {"id": "docSandbox", "label": "文档转换依赖", "ok": true, "applicable": false, "detail": "不适用"}
+          ]},
+          "updates": [{"version": "1.0.0", "date": "2026-12-20", "acceptance": "10/10",
+            "selfCheck": "7/7", "changes": ["初始版本"]}]
+        }
+        """;
+
+    private static String fxCatalogEntry(String packageId, boolean cautious) {
+        return """
+            {"packageId":"%s","name":"夹具包","description":"夹具描述","version":"1.0.0",
+             "license":"MIT","expertCount":1,"skillCount":2,"cautious":%s,"certification":"official",
+             "sourceRepo":"example/repo","sourceCommit":"%s","sourcePath":"skills/",
+             "disclaimer":"%s","prohibited":%s,"kbBindingRequired":%s,"qualityCheckedAt":"2026-12-28"}
+            """.formatted(packageId, cautious, "a".repeat(40),
+            cautious ? "仅供演示，不构成专业意见" : "",
+            cautious ? "[\"不承诺结果\",\"不替代持证人员\"]" : "[]",
+            cautious);
+    }
+
+    @Test
+    void 自定义classloader_夹具catalog与quality可解析_质量缺失返回null() throws Exception {
+        String rootName = "fixture-packs-parse";
+        Path root = tempRoot.resolve(rootName);
+        Path packs = root.resolve(rootName);
+        Files.createDirectories(packs.resolve("quality"));
+        Files.writeString(packs.resolve("catalog.json"),
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", false) + ","
+                + fxCatalogEntry("no-quality-pack", false) + "]}");
+        Files.writeString(packs.resolve("quality/fx-pack.json"), QUALITY_FX);
+        try (URLClassLoader cl = new URLClassLoader(new URL[] {root.toUri().toURL()},
+            getClass().getClassLoader())) {
+            ExpertPackageContentService service =
+                new ExpertPackageContentService(cl, rootName);
+            List<ExpertPackageContentService.RecommendedMeta> catalog = service.recommendedCatalog();
+            assertThat(catalog).hasSize(2);
+            ExpertPackageContentService.RecommendedMeta meta = service.recommendedMeta("fx-pack");
+            assertThat(meta).isNotNull();
+            assertThat(meta.name()).isEqualTo("夹具包");
+            assertThat(meta.certification()).isEqualTo("official");
+            assertThat(meta.sourceRepo()).isEqualTo("example/repo");
+            assertThat(meta.sourceCommit()).isEqualTo("a".repeat(40));
+            assertThat(meta.sourcePath()).isEqualTo("skills/");
+            assertThat(meta.qualityCheckedAt()).isEqualTo("2026-12-28");
+            assertThat(meta.kbBindingRequired()).isFalse();
+            ExpertPackageQualityVo quality = meta.quality();
+            assertThat(quality).isNotNull();
+            assertThat(quality.acceptancePassed()).isEqualTo(10);
+            assertThat(quality.acceptanceTotal()).isEqualTo(10);
+            assertThat(quality.acceptanceMethod()).isEqualTo("发布前要点覆盖核对");
+            assertThat(quality.acceptanceCheckedAt()).isEqualTo("2026-12-28");
+            assertThat(quality.selfCheckPassed()).isEqualTo(7);
+            assertThat(quality.selfCheckTotal()).isEqualTo(7);
+            assertThat(quality.selfCheckCheckedAt()).isEqualTo("2026-12-28");
+            assertThat(quality.selfChecks()).hasSize(2);
+            assertThat(quality.selfChecks().get(0).id()).isEqualTo("structure");
+            assertThat(quality.selfChecks().get(0).ok()).isTrue();
+            assertThat(quality.selfChecks().get(0).applicable()).isTrue();
+            assertThat(quality.selfChecks().get(1).applicable()).isFalse();
+            assertThat(quality.updates()).hasSize(1);
+            assertThat(quality.updates().get(0).version()).isEqualTo("1.0.0");
+            assertThat(quality.updates().get(0).acceptance()).isEqualTo("10/10");
+            assertThat(quality.updates().get(0).changes()).containsExactly("初始版本");
+            assertThat(service.recommendedMeta("no-quality-pack").quality()).isNull();
+            assertThat(service.recommendedMeta("missing-pack")).isNull();
+        }
+    }
+
+    @Test
+    void 自定义classloader_无catalog返回空列表() throws Exception {
+        String rootName = "fixture-packs-empty";
+        Path root = tempRoot.resolve(rootName);
+        Files.createDirectories(root.resolve(rootName));
+        Files.writeString(root.resolve(rootName).resolve("dummy.txt"), "x");
+        try (URLClassLoader cl = new URLClassLoader(new URL[] {root.toUri().toURL()},
+            getClass().getClassLoader())) {
+            ExpertPackageContentService service = new ExpertPackageContentService(cl, rootName);
+            assertThat(service.recommendedCatalog()).isEmpty();
+            assertThat(service.recommendedMeta("fx-pack")).isNull();
+        }
+    }
+
+    @Test
+    void 自定义classloader_catalog非法_一律500() throws Exception {
+        assertBadCatalog("fixture-packs-bad-json", "{oops");
+        assertBadCatalog("fixture-packs-bad-root", "[]");
+        assertBadCatalog("fixture-packs-no-list", "{}");
+        assertBadCatalog("fixture-packs-not-array", "{\"packages\":\"x\"}");
+        assertBadCatalog("fixture-packs-no-cert",
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", false).replace(
+                "\"official\"", "\"\"") + "]}");
+        assertBadCatalog("fixture-packs-bad-cert",
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", false).replace(
+                "\"official\"", "\"community\"") + "]}");
+        assertBadCatalog("fixture-packs-cautious-no-disclaimer",
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", true).replace(
+                "仅供演示，不构成专业意见", "") + "]}");
+        assertBadCatalog("fixture-packs-cautious-no-prohibited",
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", true).replace(
+                "[\"不承诺结果\",\"不替代持证人员\"]", "[]") + "]}");
+        assertBadCatalog("fixture-packs-cautious-no-kb",
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", true).replace(
+                "\"kbBindingRequired\":true", "\"kbBindingRequired\":false") + "]}");
+        assertBadCatalog("fixture-packs-no-source",
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", false).replace(
+                "\"sourceRepo\":\"example/repo\",", "") + "]}");
+        assertBadCatalog("fixture-packs-bad-count",
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", false).replace(
+                "\"expertCount\":1", "\"expertCount\":\"one\"") + "]}");
+        assertBadCatalog("fixture-packs-dup",
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", false) + ","
+                + fxCatalogEntry("fx-pack", false) + "]}");
+        assertBadCatalog("fixture-packs-bad-id",
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", false).replace(
+                "\"fx-pack\"", "\"../evil\"") + "]}");
+    }
+
+    private void assertBadCatalog(String rootName, String catalogJson) throws Exception {
+        Path root = tempRoot.resolve(rootName);
+        Path packs = root.resolve(rootName);
+        Files.createDirectories(packs);
+        Files.writeString(packs.resolve("catalog.json"), catalogJson);
+        try (URLClassLoader cl = new URLClassLoader(new URL[] {root.toUri().toURL()},
+            getClass().getClassLoader())) {
+            ExpertPackageContentService service = new ExpertPackageContentService(cl, rootName);
+            assertThatThrownBy(service::recommendedCatalog)
+                .as("非法目录 %s 应 500", rootName)
+                .isInstanceOf(ServiceException.class)
+                .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+        }
+    }
+
+    @Test
+    void 自定义classloader_quality格式非法或packageId不符_一律500() throws Exception {
+        assertBadQuality("fixture-packs-q-json", "{oops");
+        assertBadQuality("fixture-packs-q-mismatch",
+            QUALITY_FX.replace("\"packageId\": \"fx-pack\"", "\"packageId\": \"other-pack\""));
+        assertBadQuality("fixture-packs-q-no-acceptance",
+            QUALITY_FX.replace("\"acceptance\"", "\"acceptanceX\""));
+        assertBadQuality("fixture-packs-q-bad-item",
+            QUALITY_FX.replace("\"items\": [", "\"items\": [\"oops\", "));
+    }
+
+    private void assertBadQuality(String rootName, String qualityJson) throws Exception {
+        Path root = tempRoot.resolve(rootName);
+        Path packs = root.resolve(rootName);
+        Files.createDirectories(packs.resolve("quality"));
+        Files.writeString(packs.resolve("catalog.json"),
+            "{\"packages\":[" + fxCatalogEntry("fx-pack", false) + "]}");
+        Files.writeString(packs.resolve("quality/fx-pack.json"), qualityJson);
+        try (URLClassLoader cl = new URLClassLoader(new URL[] {root.toUri().toURL()},
+            getClass().getClassLoader())) {
+            ExpertPackageContentService service = new ExpertPackageContentService(cl, rootName);
+            assertThatThrownBy(service::recommendedCatalog)
+                .as("非法质量记录 %s 应 500", rootName)
+                .isInstanceOf(ServiceException.class)
+                .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+        }
+    }
+
+    @Test
+    void 默认目录静态元数据_审慎包带声明与禁止项_未知包返回null() {
+        ExpertPackageContentService.RecommendedMeta health =
+            ExpertPackageContentService.defaultRecommendedMeta("health-medical");
+        assertThat(health).isNotNull();
+        assertThat(health.cautious()).isTrue();
+        assertThat(health.kbBindingRequired()).isTrue();
+        assertThat(health.disclaimer()).isNotBlank();
+        assertThat(health.prohibited()).isNotEmpty();
+        assertThat(ExpertPackageContentService.defaultRecommendedMeta("finance-accounting").cautious())
+            .isTrue();
+        assertThat(ExpertPackageContentService.defaultRecommendedMeta("not-a-pack")).isNull();
+        assertThat(ExpertPackageContentService.defaultRecommendedMeta(null)).isNull();
+    }
+
+    @Test
+    void clearCacheForTest_同步清理默认静态目录缓存() throws Exception {
+        ExpertPackageContentService.defaultRecommendedMeta("health-medical");
+        java.lang.reflect.Field f = ExpertPackageContentService.class
+            .getDeclaredField("defaultCatalogCache");
+        f.setAccessible(true);
+        assertThat(f.get(null)).isNotNull();
+        new ExpertPackageContentService().clearCacheForTest();
+        assertThat(f.get(null)).as("clearCacheForTest 必须清掉默认静态目录缓存").isNull();
     }
 
     @TempDir

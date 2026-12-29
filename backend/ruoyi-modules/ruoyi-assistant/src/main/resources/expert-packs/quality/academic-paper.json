@@ -1,0 +1,188 @@
+{
+  "packageId": "academic-paper",
+  "version": "1.0.0",
+  "checkedAt": "2026-12-28",
+  "acceptance": {
+    "passed": 10,
+    "total": 10,
+    "method": "发布前要点覆盖核对",
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "我只有一个宽泛主题，要开始做文献综述：怎么先收敛成一个可检索的问题？",
+        "points": [
+          "综述问题",
+          "Three-Anchor Test",
+          "Question Patterns",
+          "Recommended Anchor"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q2",
+        "question": "我有了核心综述问题，怎么把它拆成 3-5 个不重叠的综述模块？",
+        "points": [
+          "Propose 3-5 modules",
+          "Module Design Rules",
+          "Coverage Check",
+          "Suggested Review Outline"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q3",
+        "question": "怎么比较几种研究方法路线，说明它们各自能回答什么、不能回答什么？",
+        "points": [
+          "three-column comparison",
+          "Method route",
+          "Because prior studies mainly",
+          "Boundary Statement"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q4",
+        "question": "文献结论互相打架，怎么区分真矛盾并做证据对照综合？",
+        "points": [
+          "Comb Method",
+          "Contradiction Matrix",
+          "Difference Dimensions To Check",
+          "Explanation Boundaries"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q5",
+        "question": "综述结尾要定位研究空白，怎么避免空泛的「未来研究」？",
+        "points": [
+          "Four Required Questions",
+          "Gap Types",
+          "Proposed Cut-In Point",
+          "Three-Minute Oral Test"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q6",
+        "question": "综述不知道卡在哪一步，总入口怎么按阶段路由到对应的技能？",
+        "points": [
+          "Skill Map",
+          "Recommended Sequence",
+          "Loading Stage Instructions",
+          "refine-literature-question -> decompose-review-modules -> compare-research-methods -> map-literature-contradictions -> locate-review-research-gap"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q7",
+        "question": "帮我把论文摘要、引言、方法和结论逐节打磨，怎么检查故事线和证据链？",
+        "points": [
+          "故事线",
+          "逐节诊断",
+          "Core Workflow",
+          "claim-evidence map"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q8",
+        "question": "我写中文论文要修改润色：怎么保持学术表达、又不编造数据和引用？",
+        "points": [
+          "Writing Principles",
+          "Manuscript Workflow",
+          "Default to Chinese academic expression",
+          "建议性扩展"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q9",
+        "question": "投稿前模拟审稿人自查：审稿四问问什么、返修意见怎么回复？",
+        "points": [
+          "审稿四问",
+          "返修回复策略",
+          "主要问题（Major）",
+          "次要问题（Minor）"
+        ],
+        "covered": true
+      },
+      {
+        "id": "Q10",
+        "question": "审稿意见回来了，怎么排修改优先级、并检查段落是否通顺？",
+        "points": [
+          "Paragraph Clarity Check",
+          "reverse outlining",
+          "修改优先级清单",
+          "逐节诊断"
+        ],
+        "covered": true
+      }
+    ]
+  },
+  "selfCheck": {
+    "passed": 7,
+    "total": 7,
+    "items": [
+      {
+        "id": "structure",
+        "label": "包结构符合标准",
+        "ok": true,
+        "applicable": true,
+        "detail": "plugin.json（version 1.0.0、license Apache-2.0）、LICENSE、NOTICE 与 agents/3 个专家、skills/8 个技能目录齐全"
+      },
+      {
+        "id": "licenseSource",
+        "label": "许可与来源说明",
+        "ok": true,
+        "applicable": true,
+        "detail": "NOTICE 列明技能来源 xingtaxueshu/literature-review-skills @ 5f6498d67a1a3642eafa4bb7c0a693e833d1aedb、Master-cai/Research-Paper-Writing-Skills @ 77e7c2c1ba06f7d71844873147665437a03aac1b、zLanqing/codex-claude-academic-skills @ 7ed6377f0efb6a38951b48ef03b19d996e454b1f（均 MIT），3 位原创专家 Apache-2.0"
+      },
+      {
+        "id": "expertsLoad",
+        "label": "专家能加载",
+        "ok": true,
+        "applicable": true,
+        "detail": "agents/ 下 3 个专家（literature-review-advisor、paper-writing-mentor、reviewer-perspective-coach）frontmatter 含 name/displayName/description"
+      },
+      {
+        "id": "skillsCall",
+        "label": "技能能调用",
+        "ok": true,
+        "applicable": true,
+        "detail": "skills/ 下 8 个技能 SKILL.md frontmatter 含 name/description/version 1.0.0/displayName/minRole/license"
+      },
+      {
+        "id": "kbBinding",
+        "label": "知识库绑定可用",
+        "ok": true,
+        "applicable": false,
+        "detail": "非审慎包不强制绑定知识库"
+      },
+      {
+        "id": "docSandbox",
+        "label": "文档转换依赖",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      },
+      {
+        "id": "cautiousDisclaimer",
+        "label": "审慎声明",
+        "ok": true,
+        "applicable": false,
+        "detail": "不适用"
+      }
+    ]
+  },
+  "updates": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-20",
+      "acceptance": "10/10",
+      "selfCheck": "7/7",
+      "changes": [
+        "初始版本"
+      ]
+    }
+  ]
+}

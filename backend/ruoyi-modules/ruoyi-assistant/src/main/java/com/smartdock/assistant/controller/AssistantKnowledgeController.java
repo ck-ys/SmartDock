@@ -2,12 +2,15 @@ package com.smartdock.assistant.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
+import com.smartdock.assistant.domain.bo.KbCallLogQueryBo;
 import com.smartdock.assistant.domain.bo.KbConnectionBo;
+import com.smartdock.assistant.domain.vo.KbCallLogPageVo;
 import com.smartdock.assistant.domain.vo.KbConnectionVo;
 import com.smartdock.assistant.domain.vo.KbDocumentVo;
 import com.smartdock.assistant.domain.vo.KbKnowledgeBaseVo;
 import com.smartdock.assistant.domain.vo.KbProviderVo;
 import com.smartdock.assistant.domain.vo.KbTestResultVo;
+import com.smartdock.assistant.service.AssistantKbCallLogService;
 import com.smartdock.assistant.service.AssistantKbConnectionService;
 import com.smartdock.assistant.service.AssistantKbDocumentService;
 import com.smartdock.assistant.service.AssistantKbProviderRegistry;
@@ -49,6 +52,7 @@ public class AssistantKnowledgeController extends BaseController {
     private final AssistantKbDocumentService documentService;
     private final AssistantKbProviderRegistry providerRegistry;
     private final ActiveScopeResolver scopeResolver;
+    private final AssistantKbCallLogService callLogService;
 
     /** 知识库类型与能力清单（5 家固定顺序，只有 WeKnora 可用） */
     @SaCheckPermission("smartdock:assistant:use")
@@ -132,5 +136,22 @@ public class AssistantKnowledgeController extends BaseController {
         ActiveScopeResolver.Context ctx = scopeResolver.resolve();
         documentService.delete(ctx.tenantId(), ctx.userId(), id);
         return R.ok();
+    }
+
+    /** 检索日志分页与最近 30 天引用命中率（仅配置管理员；租户取自登录态） */
+    @SaCheckPermission("smartdock:assistant:config")
+    @GetMapping("/call-logs")
+    public R<KbCallLogPageVo> callLogs(
+        @RequestParam(value = "pageNum", required = false) Integer pageNum,
+        @RequestParam(value = "pageSize", required = false) Integer pageSize,
+        @RequestParam(value = "status", required = false) String status,
+        @RequestParam(value = "connectionId", required = false) Long connectionId,
+        @RequestParam(value = "keyword", required = false) String keyword,
+        @RequestParam(value = "from", required = false) String from,
+        @RequestParam(value = "to", required = false) String to) {
+        ActiveScopeResolver.Context ctx = scopeResolver.resolve();
+        KbCallLogQueryBo query = new KbCallLogQueryBo(pageNum, pageSize, status, connectionId,
+            keyword, from, to);
+        return R.ok(callLogService.page(ctx.tenantId(), query));
     }
 }
