@@ -141,6 +141,7 @@ export default {
   },
   // 导航栏国际化
   navbar: {
+    search: 'Search pages',
     full: 'Full Screen',
     language: 'Language',
     dashboard: 'Dashboard',
