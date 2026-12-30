@@ -35,9 +35,9 @@
         <div v-if="!noModel" class="ag-dcol">
           <section class="ag-chips-wrap" aria-label="建议任务">
             <ModuleEnableGuide
-              v-if="unavailableSkillCount > 0"
+              v-if="moduleUnavailableSkillCount > 0"
               class="ag-enable-guide"
-              :count="unavailableSkillCount"
+              :count="moduleUnavailableSkillCount"
               noun="技能"
               @enabled="onSkillsEnabled"
             />
@@ -158,7 +158,7 @@ const moduleStore = useModuleStore();
 const wsRef = ref<InstanceType<typeof AssistantWorkspace>>();
 
 /** 技能条（Q5）：三路取数、合并、空态文案都在 useSkillStrip；模块开关后自动重读 */
-const { cando, stripEmptyText, skillFailed, loading: skillLoading, failed: skillFailedState, unavailableCount: unavailableSkillCount, catalog, load: loadSkillStrip, followModuleChanges } =
+const { cando, stripEmptyText, skillFailed, loading: skillLoading, failed: skillFailedState, unavailableCount: unavailableSkillCount, moduleUnavailableCount: moduleUnavailableSkillCount, catalog, load: loadSkillStrip, followModuleChanges } =
   useSkillStrip();
 const loading = skillLoading;
 const failed = skillFailedState;

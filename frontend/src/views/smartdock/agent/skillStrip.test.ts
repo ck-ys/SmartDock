@@ -102,6 +102,45 @@ describe('useSkillStrip', () => {
     expect(strip.unavailableCount.value).toBe(1);
   });
 
+  it('只有文档技能因运行环境不可用时，一键开启引导计数为 0（总不可用计数仍保留）', async () => {
+    catalogMock.mockResolvedValue({
+      data: [
+        skill('weekly-report'),
+        {
+          ...skill('xlsx'),
+          available: false,
+          disabledReason: '需要运行环境（管理员开启运行环境并检测通过后才可用）',
+          moduleKey: '',
+          docSkill: true
+        }
+      ]
+    } as never);
+    const strip = useSkillStrip();
+    await strip.load();
+    expect(strip.unavailableCount.value).toBe(1);
+    expect(strip.moduleUnavailableCount.value).toBe(0);
+  });
+
+  it('模块阻塞与运行环境不可用同时存在时，只把模块阻塞计入一键开启引导', async () => {
+    catalogMock.mockResolvedValue({
+      data: [
+        skill('weekly-report'),
+        { ...skill('mission-daily'), available: false, disabledReason: '需开启任务模块（含画像）', moduleKey: 'mission' },
+        {
+          ...skill('xlsx'),
+          available: false,
+          disabledReason: '需要运行环境（管理员开启运行环境并检测通过后才可用）',
+          moduleKey: '',
+          docSkill: true
+        }
+      ]
+    } as never);
+    const strip = useSkillStrip();
+    await strip.load();
+    expect(strip.unavailableCount.value).toBe(2);
+    expect(strip.moduleUnavailableCount.value).toBe(1);
+  });
+
   it('模块开关后自动重读目录（不可用技能不隐藏，只刷新可用性）', async () => {
     const strip = useSkillStrip();
     await strip.load();
