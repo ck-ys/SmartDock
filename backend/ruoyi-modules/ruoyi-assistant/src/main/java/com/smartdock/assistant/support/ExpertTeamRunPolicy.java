@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartdock.assistant.domain.vo.AssistantExpertTeamRunUsageVo;
 
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -53,6 +54,49 @@ public final class ExpertTeamRunPolicy {
             }
         }
         return true;
+    }
+
+    /**
+     * 解析 plan_json 里的计划成员 expertId（字符串与数字都认，去重、保持顺序，缺字段 / 非数字忽略）。
+     * 空串 / null / 非法 JSON / 结构不对一律返回空表——调用方拿到空表必须沿用旧行为，不能当成「没有计划成员」去收尾。
+     * 这是 plan_json 的第三处解析（另两处：AssistantExpertTeamRunService.parsePlan、
+     * ExpertTeamSummaryGatewayImpl.planSteps），改 plan_json 结构时三处一起改。
+     */
+    public static List<Long> plannedExpertIds(String planJson) {
+        if (planJson == null || planJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode root = JSON.readTree(planJson);
+            JsonNode members = root == null ? null : root.get("members");
+            if (members == null || !members.isArray()) {
+                return List.of();
+            }
+            LinkedHashSet<Long> ids = new LinkedHashSet<>();
+            for (JsonNode member : members) {
+                Long id = expertId(member == null ? null : member.get("expertId"));
+                if (id != null) {
+                    ids.add(id);
+                }
+            }
+            return List.copyOf(ids);
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private static Long expertId(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (node.isNumber()) {
+            return node.isIntegralNumber() && node.canConvertToLong() ? node.asLong() : null;
+        }
+        try {
+            return Long.parseLong(node.asText().trim());
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**

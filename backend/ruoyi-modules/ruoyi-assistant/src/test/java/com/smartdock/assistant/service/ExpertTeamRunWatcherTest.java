@@ -56,10 +56,18 @@ class ExpertTeamRunWatcherTest {
     }
 
     private static AssistantExpertTeamRun run(LocalDateTime startedAt) {
-        return run(RUN_ID, startedAt);
+        return run(RUN_ID, startedAt, null);
+    }
+
+    private static AssistantExpertTeamRun run(LocalDateTime startedAt, String planJson) {
+        return run(RUN_ID, startedAt, planJson);
     }
 
     private static AssistantExpertTeamRun run(long id, LocalDateTime startedAt) {
+        return run(id, startedAt, null);
+    }
+
+    private static AssistantExpertTeamRun run(long id, LocalDateTime startedAt, String planJson) {
         AssistantExpertTeamRun r = new AssistantExpertTeamRun();
         r.setId(id);
         r.setTenantId(TENANT);
@@ -68,14 +76,20 @@ class ExpertTeamRunWatcherTest {
         r.setLockVersion(1);
         r.setParentThreadId("th-team");
         r.setStartedAt(startedAt);
+        r.setPlanJson(planJson);
         return r;
     }
 
     private static AssistantSubagentRun member(String status) {
+        return member(status, null);
+    }
+
+    private static AssistantSubagentRun member(String status, Long defId) {
         AssistantSubagentRun m = new AssistantSubagentRun();
-        m.setSubagentRunId("r-" + status);
+        m.setSubagentRunId("r-" + status + "-" + defId);
         m.setTenantId(TENANT);
         m.setTeamRunId(RUN_ID);
+        m.setDefId(defId);
         m.setStatus(status);
         return m;
     }
@@ -257,5 +271,87 @@ class ExpertTeamRunWatcherTest {
         watcher(Runnable::run).tickOnce();
         verify(subagentRunMapper, never()).selectByTeamRunId(anyString(), any());
         verify(gateway, never()).summarize(anyString(), any());
+    }
+
+    // ---- Issue #1：计划成员没写出运行行时，watcher 必须按 plan_json 对账 ----
+
+    private static final String PLAN_AB =
+        "{\"members\":[{\"expertId\":\"1\",\"name\":\"A\"},{\"expertId\":\"2\",\"name\":\"B\"}]}";
+
+    @Test
+    void 计划成员缺行_超过60秒宽限_缺的按failed计入_终态partial并汇总() {
+        when(teamRunMapper.listRunningAfter(0L, 20)).thenReturn(List.of(run(T0.minusMinutes(2), PLAN_AB)));
+        when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID)).thenReturn(List.of(member("completed", 1L)));
+        when(teamRunMapper.finishRunning(eq(TENANT), eq(RUN_ID), eq("partial"), eq(1), any(), isNull()))
+            .thenReturn(1);
+
+        watcher(Runnable::run).tickOnce();
+
+        verify(teamRunMapper).finishRunning(eq(TENANT), eq(RUN_ID), eq("partial"), eq(1), any(), isNull());
+        verify(gateway).summarize(TENANT, RUN_ID);
+    }
+
+    @Test
+    void 计划成员缺行_未满60秒宽限_继续等待不收尾() {
+        when(teamRunMapper.listRunningAfter(0L, 20)).thenReturn(List.of(run(T0.minusSeconds(30), PLAN_AB)));
+        when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID)).thenReturn(List.of(member("completed", 1L)));
+
+        watcher(Runnable::run).tickOnce();
+
+        verify(teamRunMapper, never()).finishRunning(anyString(), any(), anyString(), anyInt(), any(), any());
+        verify(gateway, never()).summarize(anyString(), any());
+    }
+
+    @Test
+    void 计划成员全部缺行_超过60秒_团队failed不汇总() {
+        when(teamRunMapper.listRunningAfter(0L, 20)).thenReturn(List.of(run(T0.minusSeconds(61), PLAN_AB)));
+        when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID)).thenReturn(List.of());
+        when(teamRunMapper.finishRunning(eq(TENANT), eq(RUN_ID), eq("failed"), eq(1), any(), eq("成员未能启动")))
+            .thenReturn(1);
+
+        watcher(Runnable::run).tickOnce();
+
+        verify(teamRunMapper).finishRunning(eq(TENANT), eq(RUN_ID), eq("failed"), eq(1), any(), eq("成员未能启动"));
+        verify(gateway, never()).summarize(anyString(), any());
+    }
+
+    @Test
+    void 计划成员缺行_超过15分钟_无在跑成员_仍按partial收尾并汇总() {
+        when(teamRunMapper.listRunningAfter(0L, 20)).thenReturn(List.of(run(T0.minusMinutes(16), PLAN_AB)));
+        when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID)).thenReturn(List.of(member("completed", 1L)));
+        when(teamRunMapper.finishRunning(eq(TENANT), eq(RUN_ID), eq("partial"), eq(1), any(), isNull()))
+            .thenReturn(1);
+
+        watcher(Runnable::run).tickOnce();
+
+        verify(subagentRunMapper, never()).failActiveByTeamRun(anyString(), any(), anyString());
+        verify(teamRunMapper).finishRunning(eq(TENANT), eq(RUN_ID), eq("partial"), eq(1), any(), isNull());
+        verify(gateway).summarize(TENANT, RUN_ID);
+    }
+
+    @Test
+    void plan_json为空_沿用旧行为不按计划对账() {
+        when(teamRunMapper.listRunningAfter(0L, 20)).thenReturn(List.of(run(T0.minusMinutes(2), "")));
+        when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID)).thenReturn(List.of(member("completed", 1L)));
+        when(teamRunMapper.finishRunning(eq(TENANT), eq(RUN_ID), eq("completed"), eq(1), any(), isNull()))
+            .thenReturn(1);
+
+        watcher(Runnable::run).tickOnce();
+
+        verify(teamRunMapper).finishRunning(eq(TENANT), eq(RUN_ID), eq("completed"), eq(1), any(), isNull());
+        verify(gateway).summarize(TENANT, RUN_ID);
+    }
+
+    @Test
+    void 计划成员缺行_started_at为空_无法判宽限_沿用旧行为不按计划对账() {
+        when(teamRunMapper.listRunningAfter(0L, 20)).thenReturn(List.of(run(null, PLAN_AB)));
+        when(subagentRunMapper.selectByTeamRunId(TENANT, RUN_ID)).thenReturn(List.of(member("completed", 1L)));
+        when(teamRunMapper.finishRunning(eq(TENANT), eq(RUN_ID), eq("completed"), eq(1), any(), isNull()))
+            .thenReturn(1);
+
+        watcher(Runnable::run).tickOnce();
+
+        verify(teamRunMapper).finishRunning(eq(TENANT), eq(RUN_ID), eq("completed"), eq(1), any(), isNull());
+        verify(gateway).summarize(TENANT, RUN_ID);
     }
 }
