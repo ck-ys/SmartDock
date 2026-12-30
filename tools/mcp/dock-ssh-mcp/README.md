@@ -23,14 +23,14 @@ SmartDock **云服务器专用** SSH MCP server（stdio）。让 AI 助手通过
 
 ## 配置（由用户自己填账号密码）
 
-在仓库根 `.zcode/config.json` 的 `mcp.servers` 下已有 `cloud-ssh` 条目，填 `env` 里这几项：
+在仓库根 `.zcode/config.json` 的 `mcp.servers` 下已有 `cloud-ssh` 条目，填 `env` 里这几项（`args` 里的 `<仓库根目录>` 替换成你的实际仓库根目录，统一用正斜杠，指向构建过 `dist/` 的那份工作树或主仓）：
 
 ```json
 {
   "cloud-ssh": {
     "type": "stdio",
     "command": "node",
-    "args": ["D:\\Git\\git-gitee\\smart-dock\\tools\\mcp\\dock-ssh-mcp\\dist\\index.js"],
+    "args": ["<仓库根目录>/tools/mcp/dock-ssh-mcp/dist/index.js"],
     "env": {
       "CLOUD_SSH_HOST": "<云服务器公网 IP 或域名>",
       "CLOUD_SSH_PORT": "22",

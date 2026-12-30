@@ -35,8 +35,8 @@ OpenSandbox 服务路线的边界：
 - Docker Engine 24+ / Docker Compose **v2.24+**（override 里的 `!reset` 需要；更老的 Compose 请用 `docker run` 单独起 server）。
   Windows 用 Docker Desktop，并确认是 **Linux containers**（WSL2 后端）。
 - 端口 `8080` 空闲；本机演示建议内存 ≥ 4 GB，磁盘 ≥ 4 GB（三件镜像合计约 3 GB）。
-- 一个**宿主目录**给沙箱读写会话文件。本文示例：
-  - Windows：`E:\smartdock-sandbox`
+- 一个**宿主目录**给沙箱读写会话文件（不在仓库内）。下文一律写作 `<宿主目录>`，请替换成你的实际目录；形状示例：
+  - Windows：`X:\path\to\smartdock-sandbox`
   - Linux：`/srv/smartdock/assistant-workspace`
 - 一把随机钥匙：
 
@@ -121,14 +121,14 @@ network_mode = "bridge"
 host_ip = "172.17.0.1"
 
 [storage]
-# TOML 里反斜杠要写两个；解析后是 E:\smartdock-sandbox
-allowed_host_paths = ["E:\\smartdock-sandbox"]
+# 路径替换成你的 <宿主目录>；Windows 下 TOML 里反斜杠要写两个（如 "X:\\path\\to\\smartdock-sandbox"）
+allowed_host_paths = ["<宿主目录>"]
 ```
 
 创建宿主目录：
 
 ```powershell
-New-Item -ItemType Directory -Force E:\smartdock-sandbox
+New-Item -ItemType Directory -Force <宿主目录>
 ```
 
 > `config.toml` 里有钥匙，`deploy/.gitignore` 已忽略它；不要提交。
@@ -187,8 +187,8 @@ New-NetFirewallRule -DisplayName 'SmartDock OpenSandbox 8080 (block LAN)' `
 SMARTDOCK_RUNTIME_SANDBOX_URL=http://127.0.0.1:8080
 SMARTDOCK_RUNTIME_SANDBOX_API_KEY=<和 config.toml 的 api_key 一样>
 SMARTDOCK_RUNTIME_SANDBOX_IMAGE=sha256:<本机 docker image inspect 的输出>
-SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE=E:\smartdock-sandbox
-ASSISTANT_COMPACTION_WORKSPACE_DIR=E:\smartdock-sandbox
+SMARTDOCK_RUNTIME_SANDBOX_HOST_WORKSPACE=<宿主目录>
+ASSISTANT_COMPACTION_WORKSPACE_DIR=<宿主目录>
 ```
 
 三个路径必须是同一个目录：
@@ -213,7 +213,7 @@ ASSISTANT_COMPACTION_WORKSPACE_DIR=E:\smartdock-sandbox
 > 用脚本跑 `echo hello-from-sandbox`
 
 预期：工具卡片显示在沙箱里执行；输出 `hello-from-sandbox`；会话文件目录里能看到这次任务的临时文件。
-再让它写一个文件到会话目录，然后在 `E:\smartdock-sandbox` 下确认文件真的回来了。
+再让它写一个文件到会话目录，然后在 `<宿主目录>` 下确认文件真的回来了。
 
 ### 2.7 本机实测的六道墙（OpenSandbox 服务路线，2026-12-10）
 
