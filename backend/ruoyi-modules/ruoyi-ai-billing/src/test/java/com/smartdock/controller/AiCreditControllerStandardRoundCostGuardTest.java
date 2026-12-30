@@ -3,6 +3,7 @@ package com.smartdock.controller;
 import com.smartdock.aibilling.domain.bo.StandardRoundCostBo;
 import com.smartdock.aibilling.service.BillingMetricsService;
 import com.smartdock.aibilling.service.IAiModelRateService;
+import com.smartdock.aibilling.service.PricingCenterService;
 import com.smartdock.service.IAiCreditService;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.service.PermissionService;
@@ -35,8 +36,9 @@ class AiCreditControllerStandardRoundCostGuardTest {
     private final BillingMetricsService metricsService = mock(BillingMetricsService.class);
     private final PermissionService permissionService = mock(PermissionService.class);
     private final IAiModelRateService modelRateService = mock(IAiModelRateService.class);
+    private final PricingCenterService pricingCenterService = mock(PricingCenterService.class);
     private final AiCreditController controller = new AiCreditController(
-        creditService, metricsService, permissionService, modelRateService);
+        creditService, metricsService, permissionService, modelRateService, pricingCenterService);
 
     private static StandardRoundCostBo costBo(String value) {
         StandardRoundCostBo bo = new StandardRoundCostBo();

@@ -1032,15 +1032,22 @@
                     </el-form-item>
                   </el-col>
                   <el-col v-if="!hasExplicitCreditPricing" :span="24">
-                    <!-- 业务反馈批1015b Q13：积分倍率此前零编辑入口只能改库
-                         额度三级管控批 Q13=1：**唯一能改的地方改到「积分套餐 → 模型倍率」**——
-                         这里只读 + 「去调」，否则又出现两个地方能改、值不一样（板上点名的风险） -->
+                    <!-- 2026-12-30 定价中心：倍率唯一入口收口到「定价中心」（平台管理员），这里只读 + 指路 -->
                     <el-form-item label="积分倍率">
                       <div class="field-hint" style="margin: 0">
-                        改到「积分套餐 → 模型倍率」统一调了——那里按官方价自动带出相对价，手工系数也只有一个入口。
+                        已统一到「定价中心」维护——生效倍率 = 模型（有值）&gt; 厂商（有值）&gt; 默认 K，只取一层不相乘。
                       </div>
-                      <el-button v-if="billingOn" link type="primary" size="small" @click="router.push('/tenant/ai-credit')">去调 →</el-button>
-                      <span v-else class="field-hint" style="margin: 0">计费模块未开启，开启后可进积分套餐调倍率。</span>
+                      <el-button
+                        v-if="billingOn && canManagePricing"
+                        link
+                        type="primary"
+                        size="small"
+                        @click="router.push('/tenant/pricing-center')"
+                      >
+                        去定价中心 →
+                      </el-button>
+                      <span v-else-if="billingOn" class="field-hint" style="margin: 0">倍率由平台管理员在「定价中心」统一维护。</span>
+                      <span v-else class="field-hint" style="margin: 0">计费模块未开启，开启后由平台管理员在「定价中心」维护倍率。</span>
                     </el-form-item>
                   </el-col>
                 </el-row>
@@ -1767,6 +1774,8 @@ const KEYS_ALL_TENANTS = '__ALL__';
 const myTenantId = computed(() => useUserStore().tenantId || '');
 /** 工作台入口权限：没有工作台权限的账号只留文字提示，不给死链 */
 const canEnterWorkbench = computed(() => checkPermi(['agentws:workspace:use']));
+/** 定价中心入口权限：只有平台管理员能进；没权限只给文字提示，不给死链 */
+const canManagePricing = computed(() => checkPermi(['smartdock:pricing:manage']));
 const tenantNameOf = (tid: string) => {
   const hit = tenantOptions.value.find((t) => t.tenantId === tid);
   return hit ? hit.companyName || hit.contactUserName || tid : tid;

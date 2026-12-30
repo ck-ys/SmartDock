@@ -73,6 +73,7 @@ const MODULE_PATH_PREFIXES: ReadonlyArray<readonly [ModuleKey, ReadonlyArray<str
       '/tenant/service-charge-rule',
       '/tenant/wallet-payment-order',
       '/tenant/ai-credit',
+      '/tenant/pricing-center',
       '/ai-credit'
     ]
   ],

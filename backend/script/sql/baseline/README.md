@@ -80,6 +80,7 @@ done
 
 - 所有机构、人员、联系方式均为**合成演示数据**；OSS 密钥为占位符。
 - AI 供应商接入（`ai_provider_access` / `ai_config`）**不含种子**——装好后在
-  企业后台「平台运营 → AI 模型与钥匙」录入自己的 API Key；联网搜索 Key 走 `sys_config` 同样装后配置。
+  企业后台「平台运营 → 高级设置 → AI 模型与钥匙」录入自己的 API Key；联网搜索 Key 走 `sys_config` 同样装后配置；
+  倍率/成本价与套餐在「平台运营 → 定价中心」维护（旧「积分套餐」页改名「套餐与加油包」作为客户购买页）。
 - 应用启动对库的额外要求：`agentscope` schema（01 内已建）。
 - 文件分工：本目录 `01..07` + `05_demo_data.optional.sql` 是权威原文；`deploy/sql/initdb/` 是首启部署包（多一个 `00_extensions.sql` 和迁移合并版 `08_migrations.sql`）。两边的 `01..07` 由 `DeploySqlSyncTest` 保持一致。

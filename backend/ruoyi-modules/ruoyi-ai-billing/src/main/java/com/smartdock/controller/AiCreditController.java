@@ -16,9 +16,11 @@ import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.domain.bo.AiCreditPlanBo;
 import com.smartdock.aibilling.domain.bo.StandardRoundCostBo;
 import com.smartdock.aibilling.domain.vo.AiOverviewMetricsVo;
+import com.smartdock.aibilling.domain.vo.PriceNoteVo;
 import com.smartdock.aibilling.domain.vo.StandardRoundCostVo;
 import com.smartdock.aibilling.service.BillingMetricsService;
 import com.smartdock.aibilling.service.IAiModelRateService;
+import com.smartdock.aibilling.service.PricingCenterService;
 import com.smartdock.service.IAiCreditService;
 import com.smartdock.shared.module.web.ModuleEndpoint;
 import org.springframework.validation.annotation.Validated;
@@ -29,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +58,8 @@ public class AiCreditController extends BaseController {
     private final PermissionService permissionService;
     /** 模型倍率展示（2026-12-17 模型倍率板 Q1-1）：平台标准轮成本 */
     private final IAiModelRateService modelRateService;
+    /** 2026-12-30 定价中心 Q5：客户页「价格说明」（只读、无成本/利润） */
+    private final PricingCenterService pricingCenterService;
 
     /**
      * 账户总览四张本周卡（计费运营闭环 Q2）：套餐消耗 / 钱包兜底 / 充值 / 调用。
@@ -80,6 +85,25 @@ public class AiCreditController extends BaseController {
         List<AiCreditPlan> plans = superAdmin ? creditService.plansAll() : creditService.plans();
         IAiCreditService.CreditSummary summary = creditService.summary(tenantId);
         Optional<AiCreditSubscription> active = creditService.activeSubscription(tenantId);
+        // P1-6 回修（2026-12-30 预审）：旧套餐停售后在订租户仍需要当前档参与「升配差价」计算，
+        // 非超管响应里补上当前生效订阅对应的档位（即使 enabled=0）
+        if (!superAdmin && active.isPresent()) {
+            AiCreditPlan currentPlan = creditService.planById(active.get().getPlanId());
+            if (currentPlan != null) {
+                boolean present = false;
+                for (AiCreditPlan p : plans) {
+                    if (p != null && p.getId() != null && p.getId().equals(currentPlan.getId())) {
+                        present = true;
+                        break;
+                    }
+                }
+                if (!present) {
+                    List<AiCreditPlan> merged = new ArrayList<>(plans);
+                    merged.add(currentPlan);
+                    plans = merged;
+                }
+            }
+        }
         data.put("plans", plans);
         data.put("summary", summary);
         data.put("activeSubscription", active.orElse(null));
@@ -87,9 +111,23 @@ public class AiCreditController extends BaseController {
         data.put("walletFallbackEnabled", creditService.walletFallbackEnabled(tenantId));
         data.put("walletFallbackGlobalEnabled", creditService.walletFallbackGloballyEnabled());
         data.put("hasSubscription", active.isPresent());
+        // 2026-12-30 定价中心 Q5：客户页顶部钱包条余额（1 积分=1 分钱，钱包买套餐扣这里）
+        data.put("walletBalance", creditService.walletAvailable(tenantId));
+        // 2026-12-30 定价中心 Q5：到期即停状态（客户页显示「套餐已到期，已停止套餐积分；续费后恢复」）
+        data.put("subscriptionExpired", creditService.subscriptionExpired(tenantId));
         // dspro P2-3：跨租户在订计数只给超管（普通租管无权看全网档位热度）
         data.put("planActiveCounts", superAdmin ? creditService.activeTenantCountByPlan() : java.util.Map.of());
         return R.ok(data);
+    }
+
+    /**
+     * 2026-12-30 定价中心 Q5：租户侧价格说明（默认倍率、最低/最高生效倍率、最近调整时间/原因、
+     * 厂商/模型倍率表与规则；不含任何成本、利润、订阅人数）。
+     */
+    @SaCheckPermission("smartdock:aicredit:list")
+    @GetMapping("/price-note")
+    public R<PriceNoteVo> priceNote() {
+        return R.ok(pricingCenterService.priceNote());
     }
 
     /**
@@ -177,6 +215,8 @@ public class AiCreditController extends BaseController {
     @RepeatSubmit
     @PostMapping("/plan/save")
     public R<AiCreditPlan> savePlan(@RequestBody @jakarta.validation.Valid AiCreditPlanBo bo) {
+        // P2-6 回修（2026-12-30 预审）：即使角色被误授 plan-edit，也必须在服务入口前拦住非平台管理员
+        requirePlatformAdminForPlanEdit("修改套餐");
         return R.ok(creditService.savePlan(bo, LoginHelper.getUserId()));
     }
 
@@ -185,8 +225,15 @@ public class AiCreditController extends BaseController {
     @Log(title = "AI积分-套餐上下架", businessType = BusinessType.UPDATE)
     @PostMapping("/plan/change-status")
     public R<Void> changePlanStatus(@RequestParam Long id, @RequestParam String enabled) {
+        requirePlatformAdminForPlanEdit("套餐上下架");
         creditService.changePlanStatus(id, enabled, LoginHelper.getUserId());
         return R.ok();
+    }
+
+    private void requirePlatformAdminForPlanEdit(String action) {
+        if (!permissionService.isPlatformAdmin(LoginHelper.getUserId())) {
+            throw new ServiceException(action + "仅平台管理员可用。", 403);
+        }
     }
 
     /** grant=true 只放超级管理员（赠送=免费开通，租户管理员自赠=资损） */

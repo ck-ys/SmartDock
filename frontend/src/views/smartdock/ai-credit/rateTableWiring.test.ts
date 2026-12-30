@@ -1,6 +1,7 @@
 /**
- * 积分定价简化 v3.0（2026-12-29 拍板 20261229-credit-pricing-simplify-board Q2-1 / Q3-1）：
- * 显式积分价即最终价 → 积分页显式价行不能再露手工倍率入口；模型弹窗显式定价时隐藏积分倍率行。
+ * 定价中心批（20261230）：模型倍率表原在客户页，现迁到定价中心；
+ * 客户页「套餐与加油包」不再暴露倍率表 / 手工倍率编辑，API 旧导出保留兼容。
+ * （2026-12-29 简化 v3.0 的显式价只读规则随之由定价中心承接。）
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -10,30 +11,24 @@ const ratePage = readFileSync(resolve(__dirname, 'index.vue'), 'utf8');
 const rateApi = readFileSync(resolve(__dirname, '../../../api/smartdock/ai-credit/index.ts'), 'utf8');
 const configPage = readFileSync(resolve(__dirname, '../ai-config/index.vue'), 'utf8');
 
-describe('v3.0 Q3 积分页：显式价行只读、列头改为倍率', () => {
-  it('第四列列头叫「倍率」，不再叫「来源」', () => {
-    expect(ratePage).toContain('<span class="ta-r">倍率</span>');
-    expect(ratePage).not.toContain('<span class="ta-r">来源</span>');
+describe('定价中心批 客户页：倍率表与手工倍率编辑已迁走', () => {
+  it('客户页不再渲染模型倍率表与列头', () => {
+    expect(ratePage).not.toContain('class="rate-gsrc"');
+    expect(ratePage).not.toContain('模型倍率');
+    expect(ratePage).not.toContain('class="rate-groups"');
   });
 
-  it('显式价 / 显式免费 / 缺价行不显示手工倍率编辑入口，按 manualAdjustable 分支', () => {
-    const srcBlock = ratePage.slice(ratePage.indexOf('class="rate-gsrc"'), ratePage.indexOf('class="rate-gsrc"') + 2200);
-    expect(srcBlock).toContain("row.manualAdjustable === false");
-    expect(srcBlock).toContain('按积分价');
-    expect(srcBlock).toContain('免费');
-    // 旧人民币换算行仍保留自动/手工 + 改 / 恢复自动
-    expect(srcBlock).toContain('恢复自动');
-    expect(srcBlock).toContain('openRateEdit(row)');
+  it('客户页不再提供手工倍率编辑入口与对应 API 调用', () => {
+    expect(ratePage).not.toContain('openRateEdit');
+    expect(ratePage).not.toContain('onResetRate');
+    expect(ratePage).not.toContain('updateModelMultiplier');
+    expect(ratePage).not.toContain('updateStandardRoundCost');
+    expect(ratePage).not.toContain('getModelRates');
   });
 
-  it('ModelRateVO 下发 manualAdjustable 只读字段，source 可含 fixed', () => {
+  it('API 保留 ModelRateVO 旧导出兼容（manualAdjustable / source fixed）', () => {
     expect(rateApi).toContain('manualAdjustable?: boolean');
     expect(rateApi).toContain("'auto' | 'manual' | 'fixed'");
-  });
-
-  it('前端打开手工倍率编辑前有显式价守卫', () => {
-    expect(ratePage).toMatch(/const openRateEdit =[^}]*manualAdjustable === false/);
-    expect(ratePage).toMatch(/const onResetRate = async[^}]*manualAdjustable === false/);
   });
 });
 

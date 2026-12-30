@@ -84,10 +84,13 @@ describe('账户总览 · 直充/购买入口可见性', () => {
 });
 
 describe('积分套餐页与旧钱包订单页', () => {
-  it('积分套餐页购买按钮受自托管开关控制', () => {
-    expect(creditPage).toContain('canShowCommercialEntry');
-    expect(creditPage).toMatch(/v-if="showCommercial"[\s\S]{0,200}smartdock:aicredit:subscribe/);
-    expect(creditPage).toMatch(/v-if="canUpgrade\(p\) && showCommercial"/);
+  it('套餐与加油包购买/续费/升档/加油包按钮按权限与在售状态控制（按板 Q5-1，不再受自托管商用开关隐藏）', () => {
+    expect(creditPage).not.toContain('canShowCommercialEntry');
+    expect(creditPage).not.toContain('showCommercial');
+    expect(creditPage).toContain("v-hasPermi=\"['smartdock:aicredit:subscribe']\"");
+    expect(creditPage).toMatch(/v-hasPermi="\['smartdock:aicredit:subscribe'\]"[\s\S]{0,300}openBuyDialog\(p, 'buy'\)/);
+    expect(creditPage).toContain('v-if="canUpgrade(p)"');
+    expect(creditPage).toContain('v-if="canGoRecharge"');
   });
   it('旧钱包订单页仍可达时跳转新页签', () => {
     expect(oldOrders).toContain("path: '/tenant/account-billing'");

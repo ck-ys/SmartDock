@@ -21,10 +21,13 @@ SET row_security = off;
 -- Data for Name: ai_credit_plan; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210001, 'LITE', 'SUBSCRIBE', '轻量版 · 季度', 199.00, 2000, 400, 5, 12, '适合小团队：每周 2,000 积分（约 1,500 轮对话），5 小时内最多用 400', '1', '2026-10-14 02:16:47.260208', 50, NULL, 50);
-INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210002, 'PRO', 'SUBSCRIBE', '专业版 · 季度', 899.00, 9000, 1800, 5, 12, '部门主力档：每周 9,000 积分（约 6,900 轮对话），每人每天联网搜索 150 次', '1', '2026-10-14 02:16:47.260208', 150, NULL, 225);
-INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210003, 'MAX', 'SUBSCRIBE', '旗舰版 · 季度', 3599.00, 36000, 7200, 5, 12, '全组织规模：每周 36,000 积分（约 27,700 轮对话），每人每天联网搜索 400 次', '1', '2026-10-14 02:16:47.260208', 400, NULL, 900);
-INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210004, 'BOOST99', 'BOOST', '加油包 5000 积分', 50.00, 5000, 0, 5, 0, '一次性 5,000 积分，周池用尽时顶上，不受 5 小时窗口限制', '1', '2026-10-14 02:16:47.260208', 0, NULL, NULL);
+INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210001, 'LITE', 'SUBSCRIBE', '轻量版 · 季度', 199.00, 2000, 400, 5, 12, '适合小团队：每周 2,000 积分（约 1,500 轮对话），5 小时内最多用 400', '0', '2026-10-14 02:16:47.260208', 50, NULL, 50);
+INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210002, 'PRO', 'SUBSCRIBE', '专业版 · 季度', 899.00, 9000, 1800, 5, 12, '部门主力档：每周 9,000 积分（约 6,900 轮对话），每人每天联网搜索 150 次', '0', '2026-10-14 02:16:47.260208', 150, NULL, 225);
+INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210003, 'MAX', 'SUBSCRIBE', '旗舰版 · 季度', 3599.00, 36000, 7200, 5, 12, '全组织规模：每周 36,000 积分（约 27,700 轮对话），每人每天联网搜索 400 次', '0', '2026-10-14 02:16:47.260208', 400, NULL, 900);
+INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210004, 'BOOST99', 'BOOST', '加油包 5000 积分', 50.00, 5000, 0, 5, 0, '一次性 5,000 积分，周池用尽时顶上，不受 5 小时窗口限制', '0', '2026-10-14 02:16:47.260208', 0, NULL, NULL);
+INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210005, 'BOOST24', 'BOOST', '加油包 2000 积分', 24.00, 2000, 0, 5, 0, '1.2 倍价：一次性 2,000 积分，不受 5 小时窗口限制', '1', '2026-12-30 00:00:00', 0, NULL, NULL);
+INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210006, 'BOOST60', 'BOOST', '加油包 5000 积分', 60.00, 5000, 0, 5, 0, '1.2 倍价：一次性 5,000 积分，不受 5 小时窗口限制', '1', '2026-12-30 00:00:00', 0, NULL, NULL);
+INSERT INTO public.ai_credit_plan (id, plan_code, kind, plan_name, price_yuan, weekly_credits, window_credits, window_hours, duration_weeks, description, enabled, create_time, websearch_limit_per_user_daily, total_credits, suggested_daily_credit_per_user) VALUES (210007, 'BOOST144', 'BOOST', '加油包 12000 积分', 144.00, 12000, 0, 5, 0, '1.2 倍价：一次性 12,000 积分，不受 5 小时窗口限制', '1', '2026-12-30 00:00:00', 0, NULL, NULL);
 
 
 --
@@ -247,6 +250,7 @@ INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, co
 INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (2111260000000000001, '000000', '积分扣费-平台加价系数', 'ai.credit.platform-factor', '1.0', 'N', NULL, 1, '2026-11-26 09:00:00', NULL, NULL, '扣分 = 一轮成本（元）× 100 × 本系数 × 该模型手工系数。1.0 = 按成本价（老口径）；上调即产生毛利。改这里影响所有租户');
 INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (2112170000000000001, '000000', '模型倍率-标准轮成本（元/轮）', 'ai.rate.standard-round-cost', '0.05', 'N', NULL, 1, '2026-12-17 00:00:00', NULL, NULL, '模型倍率 = 一轮成本 ÷ 本值；一轮 = 输入 2 万 token + 输出 800 token，缓存折扣不计。');
 INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (2125500000000000001, '000000', '演示模式开关', 'demo.enabled', 'false', 'N', NULL, 1, '2026-12-25 18:30:00', NULL, NULL, '演示模式总开关：true 开（登录页显示进入演示横条），false 关（隐藏入口、拒绝演示登录）；在系统设置页拨动开关即改此项，不用重启');
+INSERT INTO public.sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, update_by, update_time, remark) VALUES (2126300000000000001, '000000', '定价中心-默认倍率', 'ai.credit.standard-multiplier', '1.666667', 'N', NULL, 1, '2026-12-30 00:00:00', NULL, NULL, '定价中心默认倍率 K（值必须 ≥1）；生效倍率只取一层（模型覆盖 > 厂商覆盖 > 默认），不相乘');
 
 
 --
@@ -1452,6 +1456,31 @@ SET component = 'smartdock/assistant/memory/TenantMemoryAdmin',
 WHERE menu_id = 11928;
 -- ==== 20261228_MEMORY_MENU_END ====
 
+-- ==== 20261230_PRICING_CENTER_MENU_START (2026-12-30 定价中心菜单与分组；SysMenuStructureTest 按此标记还原迁移前状态，勿删) ====
+-- 与 migration/20261230_pricing_center.sql 的菜单段严格同步
+-- 12084「高级设置」M 可折叠容器收纳旧页 9060「AI 模型与钥匙」/ 9069「余额兜底策略」；
+-- 12085「定价中心」C 页面 + 12086「定价管理」F 权限；11940 改名「套餐与加油包」；
+-- 平台运营(6) 直属可见页 order 10..70，隐藏页 9068=80 / 9096=90，高级设置组=100。
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+SELECT 12084, '高级设置', 6, 100, '#', 'ParentView', NULL, '1', '0', 'M', '0', '0', '', '#', 'core', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, '2026-12-30：侧栏可折叠分组（高级设置），收纳旧页 9060 AI 模型与钥匙 / 9069 余额兜底策略'
+WHERE NOT EXISTS (SELECT 1 FROM public.sys_menu WHERE menu_id = 12084);
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+SELECT 12085, '定价中心', 6, 40, 'pricing-center', 'pricing/center', NULL, '1', '0', 'C', '0', '0', 'smartdock:pricing:view', 'price-tag', 'billing', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, '2026-12-30：平台管理员定价中心（默认/厂商/模型倍率、成本与套餐运营；租户管理员不可见）'
+WHERE NOT EXISTS (SELECT 1 FROM public.sys_menu WHERE menu_id = 12085);
+INSERT INTO public.sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, module_key, create_dept, create_by, create_time, update_by, update_time, remark)
+SELECT 12086, '定价管理', 12085, 1, '', '', NULL, '1', '0', 'F', '0', '0', 'smartdock:pricing:manage', '#', 'billing', 103, 1, CURRENT_TIMESTAMP, NULL, NULL, '2026-12-30：定价中心写权限（保存倍率/成本、套餐上下架与发布）'
+WHERE NOT EXISTS (SELECT 1 FROM public.sys_menu WHERE menu_id = 12086);
+UPDATE public.sys_menu SET parent_id = 12084, order_num = 10, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9060;
+UPDATE public.sys_menu SET parent_id = 12084, order_num = 20, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9069;
+UPDATE public.sys_menu SET menu_name = '套餐与加油包', parent_id = 6, order_num = 50, update_time = CURRENT_TIMESTAMP WHERE menu_id = 11940;
+UPDATE public.sys_menu SET parent_id = 6, order_num = 10, update_time = CURRENT_TIMESTAMP WHERE menu_id = 121;
+UPDATE public.sys_menu SET parent_id = 6, order_num = 20, update_time = CURRENT_TIMESTAMP WHERE menu_id = 122;
+UPDATE public.sys_menu SET parent_id = 6, order_num = 30, update_time = CURRENT_TIMESTAMP WHERE menu_id = 12074;
+UPDATE public.sys_menu SET parent_id = 6, order_num = 60, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9066;
+UPDATE public.sys_menu SET parent_id = 6, order_num = 70, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9067;
+UPDATE public.sys_menu SET parent_id = 6, order_num = 80, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9068;
+UPDATE public.sys_menu SET parent_id = 6, order_num = 90, update_time = CURRENT_TIMESTAMP WHERE menu_id = 9096;
+-- ==== 20261230_PRICING_CENTER_MENU_END ====
 -- ============================================================
 -- 2026-12-17 Q16 技能库内置种子（租户 000000；baseline/02_reference.sql 与 migration/2026-12-17_q8_q16_q17_q21_skill_library_sandbox_quota.sql 同步）
 -- 1) official 虚拟源不插行（listSources/sourceNames 无行时自动补 kind='official'）；另插 team 自定义来源一行（kind='custom', enabled=1）

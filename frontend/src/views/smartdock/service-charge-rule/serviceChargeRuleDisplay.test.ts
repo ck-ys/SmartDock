@@ -55,9 +55,11 @@ describe('Q4.19/Q7.1/Q8.7 余额兜底策略页面接线', () => {
     expect(page).toMatch(/watch\(viewportWidth[\s\S]{0,60}updateTableAtEnd/);
   });
 
-  it('余额兜底策略与积分套餐的余额兜底开关叫法区分', () => {
+  it('余额兜底策略与套餐与加油包的余额兜底开关叫法区分', () => {
     expect(page).toContain('title="余额兜底策略"');
     expect(page).toContain('钱包余额不足时怎么办');
-    expect(page).toContain('「积分套餐」');
+    expect(page).toContain('「套餐与加油包」');
+    expect(page).toContain('「定价中心」');
+    expect(page).not.toContain('「积分套餐」');
   });
 });

@@ -82,7 +82,7 @@ docker compose up -d
    只决定展示哪些管理入口，不换代码、不迁数据；之后可在头像菜单 → 部署形态 调整，回退逐级检查。
    新装五个业务模块默认全关、只留核心，在企业后台「平台运营 → 业务模块」按需打开，开关即时生效；
    老库升级按现有授权回填；企业后台首页的「开始使用」清单也会按权限给出业务模块、AI 模型与钥匙、邀请或管理成员、部署形态四步入口；
-3. 企业后台「平台运营 → AI 模型与钥匙」录入供应商 API Key（基线刻意不带任何密钥）；
+3. 企业后台「平台运营 → 高级设置 → AI 模型与钥匙」录入供应商 API Key（基线刻意不带任何密钥）；再到「平台运营 → 定价中心」核对默认倍率、成本价并上架套餐；
 4. 附件访问：用 `scripts/install.sh` 首装时会自动创建 MinIO 桶 `smartdock`、设置匿名只读下载，并回写 `sys_oss_config`：`endpoint=minio:9000`、`domain=http://<公网基址>/oss`、`access_policy=1`、`status=0`；浏览器经 nginx `/oss/` 只读代理访问，不直接把 9000 暴露公网。手工配置时同样按此口径（`endpoint` 不能带 `http://`，`domain` 不带 `/oss` 时附件会 404）；
 5. 上生产前确认三处口令与默认密钥：`POSTGRES_PASSWORD` / `REDIS_PASSWORD` / `MINIO_PASSWORD`、`SMARTDOCK_JWT_SECRET` 均已由 `.env` 注入随机值（`scripts/verify.sh` 会扫描默认值 0 残留）。`api-decrypt` 的 RSA 接口加密密钥对前后端成对写死，本批暂未改，列上线前待确认；
 6. （可选）调低 JVM：编辑 compose 的 `JAVA_OPTS`。

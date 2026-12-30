@@ -87,6 +87,10 @@ export interface CreditPlansData {
   hasSubscription?: boolean;
   /** 业务批8 Q4：各档位当前生效订阅租户数（planCode → count，改价影响提示） */
   planActiveCounts?: Record<string, number>;
+  /** 定价中心批：当前租户可用钱包余额（元） */
+  walletBalance?: number;
+  /** 定价中心批：最近一次订阅已到期（无 active 订阅且曾订阅 → true） */
+  subscriptionExpired?: boolean;
 }
 
 export interface MyCreditData {
@@ -110,9 +114,50 @@ export interface CreditPlanSaveBO {
   suggestedDailyCreditPerUser?: number | null;
   description?: string;
   totalCredits?: number | null;
+  /** 定价中心批：套餐利润 0–20% 需确认（旧调用不传，保持兼容） */
+  confirmLowMargin?: boolean;
+  /** 定价中心批：已有在订租户时修改条款需确认（旧调用不传，保持兼容） */
+  confirmExistingSubscribers?: boolean;
 }
 
 export const getCreditPlans = (): AxiosPromise<CreditPlansData> => request({ url: `${BASE}/plans`, method: 'get' });
+
+/** 客户页价格说明：厂商倍率行（不含成本 / 利润字段） */
+export interface PriceNoteProviderMultiplierVO {
+  provider: string;
+  /** 厂商中文名 */
+  label?: string | null;
+  multiplier: number;
+}
+
+/** 客户页价格说明：模型覆盖行 */
+export interface PriceNoteModelOverrideVO {
+  provider: string;
+  modelName: string;
+  multiplier: number;
+}
+
+/** 客户页价格说明：最近调整摘要（时间 + 人话摘要） */
+export interface PriceNoteChangeVO {
+  time?: string | null;
+  summary?: string | null;
+}
+
+/** 客户页价格说明 VO（GET /ai-credit/price-note；不含成本 / 利润 / 在订明细） */
+export interface PriceNoteVO {
+  defaultMultiplier: number;
+  minEffectiveMultiplier: number | null;
+  maxEffectiveMultiplier: number | null;
+  lastAdjustedAt?: string | null;
+  lastReason?: string | null;
+  recentChanges?: PriceNoteChangeVO[];
+  providerMultipliers?: PriceNoteProviderMultiplierVO[];
+  modelOverrides?: PriceNoteModelOverrideVO[];
+  rules?: string[];
+}
+
+/** 定价中心批：客户页价格说明（smartdock:aicredit:list） */
+export const getPriceNote = (): AxiosPromise<PriceNoteVO> => request({ url: `${BASE}/price-note`, method: 'get' });
 
 /** 计费运营闭环 Q2：账户总览「本周钱花在哪」四张卡（自然周，周一 00:00 GMT+8 起） */
 export interface AiOverviewMetrics {
@@ -126,8 +171,7 @@ export interface AiOverviewMetrics {
   weekCalls: number;
 }
 
-export const getOverviewMetrics = (): AxiosPromise<AiOverviewMetrics> =>
-  request({ url: `${BASE}/overview-metrics`, method: 'get' });
+export const getOverviewMetrics = (): AxiosPromise<AiOverviewMetrics> => request({ url: `${BASE}/overview-metrics`, method: 'get' });
 
 /** 业务批8 Q4：grant=true 赠送开通（不扣钱包），仅超管 */
 export const subscribeCreditPlan = (planCode: string, grant = false) =>
@@ -146,11 +190,9 @@ export interface WalletFallbackState {
   hasSubscription: boolean;
 }
 
-export const getWalletFallback = (): AxiosPromise<WalletFallbackState> =>
-  request({ url: `${BASE}/wallet-fallback`, method: 'get' });
+export const getWalletFallback = (): AxiosPromise<WalletFallbackState> => request({ url: `${BASE}/wallet-fallback`, method: 'get' });
 
-export const setWalletFallback = (enabled: boolean) =>
-  request({ url: `${BASE}/wallet-fallback`, method: 'post', params: { enabled } });
+export const setWalletFallback = (enabled: boolean) => request({ url: `${BASE}/wallet-fallback`, method: 'post', params: { enabled } });
 
 /** 业务批8 Q4：套餐新增/编辑（任何参数可改，仅超管权限） */
 export const saveCreditPlan = (data: CreditPlanSaveBO) => request({ url: `${BASE}/plan/save`, method: 'post', data });

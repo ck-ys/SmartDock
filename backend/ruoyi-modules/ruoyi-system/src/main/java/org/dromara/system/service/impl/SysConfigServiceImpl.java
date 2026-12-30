@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.constant.CacheNames;
 import org.dromara.common.core.utils.DateUtils;
 
+import java.math.BigDecimal;
 import java.util.Date;
 import org.dromara.common.core.constant.SystemConstants;
 import org.dromara.common.core.exception.ServiceException;
@@ -44,7 +45,85 @@ import java.util.Map;
 @Service
 public class SysConfigServiceImpl implements ISysConfigService, ConfigService {
 
+    private static final String PRICING_DENIED_MESSAGE = "定价配置请在定价中心维护";
+    private static final String STANDARD_MULTIPLIER_KEY = "ai.credit.standard-multiplier";
+    private static final String PROVIDER_MULTIPLIER_PREFIX = "ai.credit.provider-multiplier.";
+    private static final String MODEL_MULTIPLIER_PREFIX = "ai.credit.model-multiplier.";
+    private static final String COST_PREFIX = "ai.credit.cost.";
+
     private final SysConfigMapper baseMapper;
+
+    /**
+     * 是否定价中心专用配置键（默认/厂商/模型倍率与成本价，含 .pending 预约键）。
+     * 这些键只能由定价中心通过 SysConfigMapper 显式直查直写，通用参数配置一律拒绝。
+     */
+    public static boolean isPricingKey(String configKey) {
+        if (StringUtils.isBlank(configKey)) {
+            return false;
+        }
+        String key = configKey.trim();
+        return key.equals(STANDARD_MULTIPLIER_KEY)
+            || key.startsWith(STANDARD_MULTIPLIER_KEY + ".")
+            || key.startsWith(PROVIDER_MULTIPLIER_PREFIX)
+            || key.startsWith(MODEL_MULTIPLIER_PREFIX)
+            || key.startsWith(COST_PREFIX);
+    }
+
+    private static boolean isMultiplierKey(String configKey) {
+        String key = configKey.trim();
+        return key.equals(STANDARD_MULTIPLIER_KEY)
+            || key.startsWith(STANDARD_MULTIPLIER_KEY + ".")
+            || key.startsWith(PROVIDER_MULTIPLIER_PREFIX)
+            || key.startsWith(MODEL_MULTIPLIER_PREFIX);
+    }
+
+    /**
+     * 定价键值格式与倍率下限校验（防御性下沉：即使有调用绕过 Controller 也拦住非法值）。
+     */
+    private static void validatePricingValue(String configKey, String configValue) {
+        if (!isPricingKey(configKey)) {
+            return;
+        }
+        String value = configValue == null ? "" : configValue.trim();
+        if (value.isEmpty()) {
+            throw new ServiceException("定价配置值不能为空", 400);
+        }
+        String[] parts = value.split("\\|", -1);
+        if (isMultiplierKey(configKey)) {
+            BigDecimal multiplier;
+            try {
+                multiplier = new BigDecimal(parts[0].trim());
+            } catch (Exception e) {
+                throw new ServiceException("倍率格式不正确", 400);
+            }
+            if (multiplier.compareTo(BigDecimal.ONE) < 0) {
+                throw new ServiceException("倍率不能小于 1", 400);
+            }
+        } else if (configKey.trim().startsWith(COST_PREFIX)) {
+            if (parts.length < 4 || !"CNY".equals(parts[0].trim())) {
+                throw new ServiceException("成本价格式不正确", 400);
+            }
+            for (int i = 1; i <= 3; i++) {
+                try {
+                    BigDecimal price = new BigDecimal(parts[i].trim());
+                    if (price.signum() < 0) {
+                        throw new NumberFormatException("negative");
+                    }
+                } catch (Exception e) {
+                    throw new ServiceException("成本价格式不正确", 400);
+                }
+            }
+        }
+    }
+
+    private static void excludePricingKeys(LambdaQueryWrapper<SysConfig> lqw) {
+        lqw.apply("(config_key IS NULL OR (config_key <> {0} AND config_key NOT LIKE {1} AND config_key NOT LIKE {2} AND config_key NOT LIKE {3} AND config_key NOT LIKE {4}))",
+            STANDARD_MULTIPLIER_KEY,
+            STANDARD_MULTIPLIER_KEY + ".%",
+            PROVIDER_MULTIPLIER_PREFIX + "%",
+            MODEL_MULTIPLIER_PREFIX + "%",
+            COST_PREFIX + "%");
+    }
 
     /**
      * 分页查询参数配置列表
@@ -68,7 +147,11 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigService {
      */
     @Override
     public SysConfigVo selectConfigById(Long configId) {
-        return baseMapper.selectVoById(configId);
+        SysConfigVo vo = baseMapper.selectVoById(configId);
+        if (vo != null && isPricingKey(vo.getConfigKey())) {
+            throw new ServiceException(PRICING_DENIED_MESSAGE, 403);
+        }
+        return vo;
     }
 
     /**
@@ -80,6 +163,9 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigService {
     @Cacheable(cacheNames = CacheNames.SYS_CONFIG, key = "#configKey")
     @Override
     public String selectConfigByKey(String configKey) {
+        if (isPricingKey(configKey)) {
+            throw new ServiceException(PRICING_DENIED_MESSAGE, 403);
+        }
         SysConfig retConfig = baseMapper.selectOne(new LambdaQueryWrapper<SysConfig>()
             .eq(SysConfig::getConfigKey, configKey));
         return ObjectUtils.notNullGetter(retConfig, SysConfig::getConfigValue, StringUtils.EMPTY);
@@ -121,6 +207,7 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigService {
         lqw.like(StringUtils.isNotBlank(bo.getConfigKey()), SysConfig::getConfigKey, bo.getConfigKey());
         lqw.between(beginTime != null && endTime != null,
             SysConfig::getCreateTime, beginTime, endTime);
+        excludePricingKeys(lqw);
         lqw.orderByAsc(SysConfig::getConfigId);
         return lqw;
     }
@@ -134,6 +221,10 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigService {
     @CachePut(cacheNames = CacheNames.SYS_CONFIG, key = "#bo.configKey")
     @Override
     public String insertConfig(SysConfigBo bo) {
+        if (isPricingKey(bo.getConfigKey())) {
+            validatePricingValue(bo.getConfigKey(), bo.getConfigValue());
+            throw new ServiceException(PRICING_DENIED_MESSAGE, 403);
+        }
         SysConfig config = MapstructUtils.convert(bo, SysConfig.class);
         int row = baseMapper.insert(config);
         if (row > 0) {
@@ -151,11 +242,21 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigService {
     @CachePut(cacheNames = CacheNames.SYS_CONFIG, key = "#bo.configKey")
     @Override
     public String updateConfig(SysConfigBo bo) {
+        if (isPricingKey(bo.getConfigKey())) {
+            validatePricingValue(bo.getConfigKey(), bo.getConfigValue());
+            throw new ServiceException(PRICING_DENIED_MESSAGE, 403);
+        }
+        SysConfig temp = null;
+        if (bo.getConfigId() != null) {
+            temp = baseMapper.selectById(bo.getConfigId());
+            if (temp != null && isPricingKey(temp.getConfigKey())) {
+                throw new ServiceException(PRICING_DENIED_MESSAGE, 403);
+            }
+        }
         int row = 0;
         SysConfig config = MapstructUtils.convert(bo, SysConfig.class);
         if (config.getConfigId() != null) {
-            SysConfig temp = baseMapper.selectById(config.getConfigId());
-            if (!StringUtils.equals(temp.getConfigKey(), config.getConfigKey())) {
+            if (temp != null && !StringUtils.equals(temp.getConfigKey(), config.getConfigKey())) {
                 CacheUtils.evict(CacheNames.SYS_CONFIG, temp.getConfigKey());
             }
             row = baseMapper.updateById(config);
@@ -179,6 +280,9 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigService {
     public void deleteConfigByIds(List<Long> configIds) {
         List<SysConfig> list = baseMapper.selectByIds(configIds);
         list.forEach(config -> {
+            if (isPricingKey(config.getConfigKey())) {
+                throw new ServiceException(PRICING_DENIED_MESSAGE, 403);
+            }
             if (StringUtils.equals(SystemConstants.YES, config.getConfigType())) {
                 throw new ServiceException("内置参数【{}】不能删除", config.getConfigKey());
             }
@@ -203,6 +307,9 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigService {
      */
     @Override
     public boolean checkConfigKeyUnique(SysConfigBo config) {
+        if (isPricingKey(config.getConfigKey())) {
+            throw new ServiceException(PRICING_DENIED_MESSAGE, 403);
+        }
         boolean exist = baseMapper.exists(new LambdaQueryWrapper<SysConfig>()
             .eq(SysConfig::getConfigKey, config.getConfigKey())
             .ne(ObjectUtil.isNotNull(config.getConfigId()), SysConfig::getConfigId, config.getConfigId()));

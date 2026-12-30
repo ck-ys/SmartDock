@@ -175,7 +175,8 @@ sequenceDiagram
 | `risk` | 风控：仪表盘、事件、规则、白名单、处置、内容配置、敏感词、验证码弹窗 |
 | `fileReview` | 文件审查中心：列表、待审、通过/驳回、配置、安全检测统计/日志 |
 | `account-billing` / `tenant-wallet` / `tenant-wallet-ledger` / `wallet-payment-order` | 账户与账单；旧三个页面已重定向到 `account-billing`，文件仍保留 |
-| `ai-config` / `ai-credit` / `ai-usage` / `ai-doc-domain` | 模型配置、额度套餐、用量、文档域名 |
+| `ai-config` / `ai-credit` / `ai-usage` / `ai-doc-domain` | 模型配置、套餐与加油包（客户页）、用量、文档域名 |
+| `pricing` | 定价中心（平台管理员：三层倍率、成本价、套餐双利润护栏、改价留痕/预约） |
 | `feedback` / `announcement` / `changelog` | 反馈、公告、更新日志 |
 | `service-charge-rule` | 服务费规则 |
 | `support` | 只有共享 `SupportPageHead.vue`，没有独立页面 |
@@ -464,7 +465,8 @@ sequenceDiagram
 | 分析 | `api/smartdock/core/analytics.ts` | `/analytics/*` | `AnalyticsController` 等 |
 | 任务/待办/审核 | `api/smartdock/core/task.ts`、`submission.ts`、`notice.ts` | `/task/*`、`/submission/*`、`/audit/*`、`/notice/*` | `TaskController` 等 |
 | 账户与账单 | `api/smartdock/account-billing/*` | `/tenant-wallet/summary` + 旧三组 | `TenantWalletController` 等 |
-| AI 额度 | `api/smartdock/ai-credit/*` | `/ai-credit/*` | `AiCreditController` |
+| 套餐与加油包 | `api/smartdock/ai-credit/*` | `/ai-credit/*` | `AiCreditController` |
+| 定价中心 | `api/pricing/center.ts` | `/pricing-center/*` | `PricingCenterController` |
 | AI 配置/用量 | `api/smartdock/ai/*` | `/ai-config/*`、`/ai-price/*`、`/ai-usage/*` | `AiConfigController` 等 |
 | 风控 | `api/smartdock/risk/*`、`api/smartdock/sensitive-word/*` | `/risk/*`、`/sensitive-word/*`、`/captcha/*` | 8 个 risk Controller |
 | 文件审查 | `api/smartdock/fileReview/*` | `/fileReview/*` | `FileReviewController` |

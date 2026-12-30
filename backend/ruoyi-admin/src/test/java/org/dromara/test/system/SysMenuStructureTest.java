@@ -44,8 +44,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link #TRUE_HIDDEN_PAGES} 为空——新增隐藏页必须显式归类，漏写入口即红。</p>
  *
  * <p><b>R2/G3 的 F 口径：</b>菜单类型 F 是权限按钮行（不生成路由、不进侧栏），G3 只对导航节点 M/C/L 判混排，
- * 不与 F 混算。2026-12-26 起系统(1) 下三个分组恢复为 M/path='#'/ParentView 可折叠容器，与 5 个隐藏直接页
- * 同父；G3 允许「M + 隐藏 C」这种不改变侧栏可见项的形态，但仍拦截 M + 可见 C、M + L。</p>
+ * 不与 F 混算。2026-12-26 起系统(1) 下三个分组、2026-12-30 起平台运营(6) 下「高级设置」12084 均为
+ * M/path='#'/component='ParentView'/visible='0' 可折叠容器；G3 允许这类容器 M 与 C 页面同父，
+ * 但非容器 M（path 不是 #）与 C/L 混排、以及容器 M 与 L 混排仍拦截。</p>
  *
  * <p><b>G4 深度口径：</b>可点层级 = 从页面向上数「可点的导航节点」：页面本身算 1 层；
  * M 目录且 {@code path != '#'} 算 1 层；文字分隔 L、以及 {@code path='#'} 的折叠容器（前端渲染成可展开分组、
@@ -73,6 +74,9 @@ class SysMenuStructureTest {
     private static final long LOG_DIR_ID = 108L;
     private static final long ENGINE_OPS_DIR_ID = 12018L;
     private static final long MEMORY_MENU_ID = 11928L;
+    private static final long ADVANCED_SETTINGS_MENU_ID = 12084L;
+    private static final long PRICING_CENTER_MENU_ID = 12085L;
+    private static final long PRICING_MANAGE_MENU_ID = 12086L;
 
     private static final String Q3_MIGRATION = "20261216_q3_system_settings_menu.sql";
     private static final String Q9_MIGRATION = "20261216_q9_menu_rules.sql";
@@ -89,9 +93,19 @@ class SysMenuStructureTest {
     private static final String MEMORY_MARK_END = "-- ==== 20261228_MEMORY_MENU_END ====";
     private static final String MEMORY_ROLE_MARK_START = "-- ==== 20261228_MEMORY_ROLE_MENU_START";
     private static final String MEMORY_ROLE_MARK_END = "-- ==== 20261228_MEMORY_ROLE_MENU_END ====";
+    private static final String PRICING_CENTER_MIGRATION = "20261230_pricing_center.sql";
+    private static final String PRICING_MENU_MARK_START = "-- ==== 20261230_PRICING_CENTER_MENU_START";
+    private static final String PRICING_MENU_MARK_END = "-- ==== 20261230_PRICING_CENTER_MENU_END ====";
+    private static final String PRICING_ROLE_MARK_START = "-- ==== 20261230_PRICING_CENTER_ROLE_MENU_START";
+    private static final String PRICING_ROLE_MARK_END = "-- ==== 20261230_PRICING_CENTER_ROLE_MENU_END ====";
 
+    /** 平台运营(6) 直属的 7 个可见页（10..70）；9060/9069 收进 12084 高级设置分组，9068/9096 隐藏 */
     private static final List<Long> PLATFORM_OPS_PAGES =
-        List.of(121L, 122L, 12074L, 9060L, 9066L, 9069L, 11940L, 9067L);
+        List.of(121L, 122L, 12074L, 12085L, 11940L, 9066L, 9067L);
+    private static final List<Long> PLATFORM_OPS_SETTINGS_PAGES = List.of(9060L, 9069L);
+    /** 平台运营(6) 可见后代页共 9 个：直属 7 页 + 高级设置分组下 2 页 */
+    private static final List<Long> PLATFORM_OPS_VISIBLE_PAGES =
+        List.of(121L, 122L, 12074L, 12085L, 11940L, 9066L, 9067L, 9060L, 9069L);
     private static final List<Long> GROUP_ADMIN_PAGES =
         List.of(100L, 101L, 102L, 103L, 104L, 105L, 106L, 118L, 123L);
     private static final List<Long> GROUP_MONITOR_PAGES =
@@ -182,8 +196,10 @@ class SysMenuStructureTest {
     }
 
     /**
-     * G3 + R2：同一父节点不许混导航类型；例外是「M 与隐藏 C 同父」——2026-12-26 系统(1) 下三个 M 可折叠
-     * 容器与 5 个隐藏直达 C 页面同父，隐藏 C 不进侧栏，不破坏导航层级。可见 C 与 M 同父、L 与 M 同父仍红。
+     * G3 + R2：同一父节点不许混导航类型；例外是可折叠容器 M 与 C 页面同父——
+     * 可折叠容器 = menu_type='M' 且 path='#'、component='ParentView'、visible='0'
+     * （2026-12-26 系统(1) 三组、2026-12-30 平台运营(6)「高级设置」12084）。
+     * 非容器 M（path 非 '#'）与 C/L 混排仍红；容器 M 与 L 混排仍红（L 只能与 C 同父）。
      * L 仅与 C 同父允许，且库里每个 L 节点必须真的是文字分隔（无子项、path='#'、component/query_param 为 NULL、
      * perms 空、visible/status 正常、module_key='core'、icon='#'）。F 按钮行不参与导航类型判定。
      */
@@ -197,10 +213,13 @@ class SysMenuStructureTest {
             Set<String> types = navChildren.stream().map(r -> r.get("menu_type"))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
             if (types.contains("M") && types.size() > 1) {
-                boolean onlyHiddenCPages = navChildren.stream()
+                boolean containerMWithC = navChildren.stream()
+                    .filter(r -> "M".equals(r.get("menu_type")))
+                    .allMatch(SysMenuStructureTest::isCollapsibleContainer)
+                    && navChildren.stream()
                     .filter(r -> !"M".equals(r.get("menu_type")))
-                    .allMatch(r -> "C".equals(r.get("menu_type")) && "1".equals(r.get("visible")));
-                if (!onlyHiddenCPages) {
+                    .allMatch(r -> "C".equals(r.get("menu_type")));
+                if (!containerMWithC) {
                     violations.add("同父节点 " + e.getKey() + " 混用类型 " + types + "："
                         + navChildren.stream().map(r -> r.id() + ":" + r.get("menu_type") + ":" + r.get("visible"))
                         .collect(Collectors.joining(", ")));
@@ -440,12 +459,66 @@ class SysMenuStructureTest {
         assertFalse(menus.containsKey(12072L), "12072 账户与账单中间目录已删除");
 
         assertParentAndOrder(menus, "6", PLATFORM_OPS_PAGES, 10, 10);
-        assertEquals("90", menus.get(9068L).get("order_num"));
+        assertEquals("80", menus.get(9068L).get("order_num"));
         assertEquals("1", menus.get(9068L).get("visible"));
         assertEquals("6", menus.get(9068L).get("parent_id"));
-        assertEquals("100", menus.get(9096L).get("order_num"));
+        assertEquals("90", menus.get(9096L).get("order_num"));
         assertEquals("1", menus.get(9096L).get("visible"));
         assertEquals("6", menus.get(9096L).get("parent_id"));
+
+        // 12084 高级设置可折叠容器（M/path=#/ParentView/visible=0），收纳 9060/9069
+        MenuRow advanced = menus.get(ADVANCED_SETTINGS_MENU_ID);
+        assertNotNull(advanced, "缺 12084 高级设置菜单");
+        assertEquals("高级设置", advanced.get("menu_name"));
+        assertEquals("6", advanced.get("parent_id"));
+        assertEquals("100", advanced.get("order_num"));
+        assertEquals("M", advanced.get("menu_type"));
+        assertEquals("#", advanced.get("path"));
+        assertEquals("ParentView", advanced.get("component"));
+        assertNull(advanced.get("query_param"));
+        assertEquals("1", advanced.get("is_frame"));
+        assertEquals("0", advanced.get("is_cache"));
+        assertEquals("0", advanced.get("visible"));
+        assertEquals("0", advanced.get("status"));
+        assertEquals("", advanced.get("perms"));
+        assertEquals("#", advanced.get("icon"));
+        assertEquals("core", advanced.get("module_key"));
+        assertTrue(advanced.get("remark").contains("收纳旧页"), "12084 remark 要写明收纳旧页");
+        assertParentAndOrder(menus, "12084", PLATFORM_OPS_SETTINGS_PAGES, 10, 10);
+
+        // 12085 定价中心 C + 12086 定价管理 F
+        MenuRow pricing = menus.get(PRICING_CENTER_MENU_ID);
+        assertNotNull(pricing, "缺 12085 定价中心菜单");
+        assertEquals("定价中心", pricing.get("menu_name"));
+        assertEquals("6", pricing.get("parent_id"));
+        assertEquals("40", pricing.get("order_num"));
+        assertEquals("pricing-center", pricing.get("path"));
+        assertEquals("pricing/center", pricing.get("component"));
+        assertEquals("C", pricing.get("menu_type"));
+        assertEquals("0", pricing.get("visible"));
+        assertEquals("0", pricing.get("status"));
+        assertEquals("smartdock:pricing:view", pricing.get("perms"));
+        assertEquals("price-tag", pricing.get("icon"));
+        assertEquals("billing", pricing.get("module_key"));
+        MenuRow pricingManage = menus.get(PRICING_MANAGE_MENU_ID);
+        assertNotNull(pricingManage, "缺 12086 定价管理按钮");
+        assertEquals("定价管理", pricingManage.get("menu_name"));
+        assertEquals("12085", pricingManage.get("parent_id"));
+        assertEquals("1", pricingManage.get("order_num"));
+        assertEquals("F", pricingManage.get("menu_type"));
+        assertEquals("smartdock:pricing:manage", pricingManage.get("perms"));
+        assertEquals("billing", pricingManage.get("module_key"));
+
+        // 11940 改名「套餐与加油包」
+        MenuRow plans = menus.get(11940L);
+        assertEquals("套餐与加油包", plans.get("menu_name"));
+        assertEquals("6", plans.get("parent_id"));
+        assertEquals("50", plans.get("order_num"));
+        assertEquals("ai-credit", plans.get("path"));
+        assertEquals("smartdock/ai-credit/index", plans.get("component"));
+        assertEquals("smartdock:aicredit:list", plans.get("perms"));
+        assertEquals("coin", plans.get("icon"));
+        assertEquals("billing", plans.get("module_key"));
 
         // 12073 按钮改挂 12074（业务模块），module_key 保持 core
         MenuRow moduleSwitch = menus.get(12073L);
@@ -455,21 +528,29 @@ class SysMenuStructureTest {
         assertEquals("F", moduleSwitch.get("menu_type"));
         assertEquals("smartdock:module:edit", moduleSwitch.get("perms"));
 
-        // 平铺页的权限串与模块归属保持原样
+        // 平铺页与旧页的权限串/模块/组件保持原样
         assertPageFields(menus, 121L, "system:tenant:list", "core");
         assertPageFields(menus, 122L, "system:tenantPackage:list", "core");
         assertPageFields(menus, 12074L, "smartdock:module:edit", "core");
         assertPageFields(menus, 9060L, "smartdock:ai:list", "core");
+        assertEquals("smartdock/ai-config/index", menus.get(9060L).get("component"));
+        assertEquals("12084", menus.get(9060L).get("parent_id"), "9060 应挂到 12084 高级设置分组");
         assertPageFields(menus, 9066L, "smartdock:usage:view", "core");
         assertPageFields(menus, 9069L, "smartdock:service-charge-rule:list", "billing");
+        assertEquals("smartdock/service-charge-rule/index", menus.get(9069L).get("component"));
+        assertEquals("12084", menus.get(9069L).get("parent_id"));
         assertPageFields(menus, 11940L, "smartdock:aicredit:list", "billing");
         assertPageFields(menus, 9067L, "smartdock:wallet:list", "billing");
         assertPageFields(menus, 9068L, "smartdock:wallet-ledger:list", "billing");
         assertPageFields(menus, 9096L, "smartdock:payment-order:list", "billing");
 
-        assertEquals(PLATFORM_OPS_PAGES.size() + 2, menus.values().stream()
-            .filter(r -> "6".equals(r.get("parent_id"))).count(), "平台运营(6) 下 8 可见页 + 2 隐藏页");
-        assertEquals(PLATFORM_OPS_PAGES.size(), visibleDescendantPages(menus, PLATFORM_OPS_ID).size());
+        assertEquals(PLATFORM_OPS_PAGES.size() + 2 + 1, menus.values().stream()
+            .filter(r -> "6".equals(r.get("parent_id"))).count(),
+            "平台运营(6) 下 7 可见页 + 2 隐藏页 + 12084 高级设置分组");
+        assertEquals(PLATFORM_OPS_VISIBLE_PAGES.size(), visibleDescendantPages(menus, PLATFORM_OPS_ID).size(),
+            "平台运营(6) 可见后代页共 9 页");
+        assertEquals(new HashSet<>(PLATFORM_OPS_VISIBLE_PAGES),
+            new HashSet<>(visibleDescendantPages(menus, PLATFORM_OPS_ID)));
     }
 
     @Test
@@ -573,7 +654,8 @@ class SysMenuStructureTest {
             assertEquals(String.valueOf(topOrders.get(i)), top.get("order_num"));
             assertEquals(topPaths.get(i), top.get("path"));
         }
-        assertEquals(new HashSet<>(PLATFORM_OPS_PAGES), new HashSet<>(visibleDescendantPages(menus, PLATFORM_OPS_ID)));
+        assertEquals(new HashSet<>(PLATFORM_OPS_VISIBLE_PAGES),
+            new HashSet<>(visibleDescendantPages(menus, PLATFORM_OPS_ID)));
         assertEquals(new HashSet<>(RISK_VISIBLE_PAGES), new HashSet<>(visibleDescendantPages(menus, RISK_DIR_ID)));
         assertEquals(new HashSet<>(AI_VISIBLE_PAGES), new HashSet<>(visibleDescendantPages(menus, AI_ASSISTANT_ID)));
         assertEquals(Set.of(9001L, 9005L, 9020L, 11970L, 9040L),
@@ -595,14 +677,20 @@ class SysMenuStructureTest {
         assertTrue(baselineRef.contains(NAMES_ICONS_MARK_END), "基线 02 缺 20261227 菜单改名/图标块标记结束");
         assertTrue(baselineRef.contains(MEMORY_MARK_START), "基线 02 缺 20261228 记忆菜单块标记开始");
         assertTrue(baselineRef.contains(MEMORY_MARK_END), "基线 02 缺 20261228 记忆菜单块标记结束");
+        assertTrue(baselineRef.contains(PRICING_MENU_MARK_START), "基线 02 缺 20261230 定价中心菜单块标记开始");
+        assertTrue(baselineRef.contains(PRICING_MENU_MARK_END), "基线 02 缺 20261230 定价中心菜单块标记结束");
 
         Map<Long, MenuRow> baseline = loadMenus(baselineRef, baselineAnalytics);
         String beforeMigration = stripMarkedBlock(baselineRef, MEMORY_MARK_START, MEMORY_MARK_END);
+        beforeMigration = stripMarkedBlock(beforeMigration, PRICING_MENU_MARK_START, PRICING_MENU_MARK_END);
         beforeMigration = stripMarkedBlock(beforeMigration, NAMES_ICONS_MARK_START, NAMES_ICONS_MARK_END);
         beforeMigration = stripMarkedBlock(beforeMigration, NEW_MARK_START, NEW_MARK_END);
         beforeMigration = stripMarkedBlock(beforeMigration, MARK_START, MARK_END);
         Map<Long, MenuRow> migrated = loadMenus(beforeMigration, baselineAnalytics);
-        assertFalse(migrated.containsKey(SETTINGS_MENU_ID), "去掉 Q3/Q9、20261226、20261227 与 20261228 块后的基线不应已有 12075");
+        assertFalse(migrated.containsKey(SETTINGS_MENU_ID), "去掉 Q3/Q9、20261226、20261227、20261228 与 20261230 块后的基线不应已有 12075");
+        assertFalse(migrated.containsKey(ADVANCED_SETTINGS_MENU_ID), "迁移前不应已有 12084 高级设置");
+        assertFalse(migrated.containsKey(PRICING_CENTER_MENU_ID), "迁移前不应已有 12085 定价中心");
+        assertFalse(migrated.containsKey(PRICING_MANAGE_MENU_ID), "迁移前不应已有 12086 定价管理");
         assertTrue(migrated.containsKey(LOG_DIR_ID) && migrated.containsKey(ENGINE_OPS_DIR_ID),
             "迁移前状态应仍含 108/12018");
         assertTrue(migrated.containsKey(12071L) && migrated.containsKey(12072L) && migrated.containsKey(RISK_CONFIG_ID),
@@ -631,6 +719,10 @@ class SysMenuStructureTest {
         applySql(memoryMigration, migrated);
         // 可重复执行：记忆菜单迁移再重放一次，终态不变
         applySql(memoryMigration, migrated);
+        String pricingMigration = read("backend/script/sql/migration/" + PRICING_CENTER_MIGRATION);
+        applySql(pricingMigration, migrated);
+        // 可重复执行：定价中心迁移再重放一次，终态不变
+        applySql(pricingMigration, migrated);
 
         assertEquals(new LinkedHashSet<>(baseline.keySet()), new LinkedHashSet<>(migrated.keySet()),
             "基线与迁移后的菜单 ID 集合不一致");
@@ -663,7 +755,7 @@ class SysMenuStructureTest {
             .filter(r -> "C".equals(r.get("menu_type")) && "0".equals(r.get("visible")) && "0".equals(r.get("status")))
             .sorted(Comparator.comparingLong(MenuRow::id))
             .toList();
-        assertEquals(49, visiblePages.size(), "可见菜单页应为 49 个");
+        assertEquals(50, visiblePages.size(), "可见菜单页应为 50 个");
         Map<String, List<Long>> idsByIcon = new TreeMap<>();
         for (MenuRow page : visiblePages) {
             idsByIcon.computeIfAbsent(page.get("icon"), k -> new ArrayList<>()).add(page.id());
@@ -673,7 +765,9 @@ class SysMenuStructureTest {
             .map(e -> e.getKey() + "=" + e.getValue())
             .toList();
         assertEquals(List.of(), duplicated, "可见菜单页仍存在共用图标");
-        assertEquals(49, idsByIcon.size(), "49 个可见菜单页应各用不同图标");
+        assertEquals(50, idsByIcon.size(), "50 个可见菜单页应各用不同图标");
+        assertEquals("price-tag", menus.get(PRICING_CENTER_MENU_ID).get("icon"),
+            "12085 定价中心使用 price-tag（svg 资产已存在）");
         assertEquals("people", menus.get(9070L).get("icon"));
         assertEquals("user-group", menus.get(11981L).get("icon"));
         assertEquals("magic", menus.get(11979L).get("icon"));
@@ -745,9 +839,8 @@ class SysMenuStructureTest {
         String migration = read("backend/script/sql/migration/" + NEW_MIGRATION);
         Map<Long, MenuRow> menus = baselineMenus();
 
-        List<Long> platformSources = new ArrayList<>(List.of(12071L, 12072L));
-        platformSources.addAll(PLATFORM_OPS_PAGES);
-        platformSources.add(12073L);
+        List<Long> platformSources = new ArrayList<>(List.of(12071L, 12072L,
+            121L, 122L, 12074L, 9060L, 9066L, 9069L, 11940L, 9067L, 12073L));
         List<Long> systemSources = new ArrayList<>(List.of(12075L, 107L, 133L, 131L, 130L,
             GROUP_ADMIN_ID, GROUP_MONITOR_ID, GROUP_SUPPORT_ID));
         systemSources.addAll(concat(GROUP_ADMIN_PAGES, GROUP_MONITOR_PAGES, GROUP_SUPPORT_PAGES));
@@ -883,6 +976,104 @@ class SysMenuStructureTest {
     }
 
     @Test
+    void pricingCenter20261230_菜单角色套餐与迁移同步() throws IOException {
+        Map<Long, MenuRow> menus = baselineMenus();
+        MenuRow pricing = menus.get(PRICING_CENTER_MENU_ID);
+        assertNotNull(pricing, "缺 12085 定价中心菜单");
+        assertEquals("定价中心", pricing.get("menu_name"));
+        assertEquals("6", pricing.get("parent_id"));
+        assertEquals("40", pricing.get("order_num"));
+        assertEquals("pricing-center", pricing.get("path"));
+        assertEquals("pricing/center", pricing.get("component"));
+        assertNull(pricing.get("query_param"));
+        assertEquals("C", pricing.get("menu_type"));
+        assertEquals("0", pricing.get("visible"));
+        assertEquals("0", pricing.get("status"));
+        assertEquals("smartdock:pricing:view", pricing.get("perms"));
+        assertEquals("price-tag", pricing.get("icon"));
+        assertEquals("billing", pricing.get("module_key"));
+        MenuRow manage = menus.get(PRICING_MANAGE_MENU_ID);
+        assertNotNull(manage, "缺 12086 定价管理权限点");
+        assertEquals("定价管理", manage.get("menu_name"));
+        assertEquals("12085", manage.get("parent_id"));
+        assertEquals("1", manage.get("order_num"));
+        assertEquals("F", manage.get("menu_type"));
+        assertEquals("smartdock:pricing:manage", manage.get("perms"));
+        assertEquals("billing", manage.get("module_key"));
+
+        MenuRow plans = menus.get(11940L);
+        assertEquals("套餐与加油包", plans.get("menu_name"));
+        assertEquals("6", plans.get("parent_id"));
+        assertEquals("50", plans.get("order_num"));
+        assertEquals("ai-credit", plans.get("path"));
+        assertEquals("smartdock/ai-credit/index", plans.get("component"));
+        assertEquals("smartdock:aicredit:list", plans.get("perms"));
+        assertEquals("coin", plans.get("icon"));
+        assertEquals("billing", plans.get("module_key"));
+        for (long oldPage : List.of(9060L, 9069L)) {
+            assertEquals("12084", menus.get(oldPage).get("parent_id"), "旧页 " + oldPage + " 应收进 12084 高级设置分组");
+            assertEquals("0", menus.get(oldPage).get("visible"));
+        }
+        assertEquals("smartdock:ai:list", menus.get(9060L).get("perms"));
+        assertEquals("core", menus.get(9060L).get("module_key"));
+        assertEquals("smartdock/ai-config/index", menus.get(9060L).get("component"));
+        assertEquals("smartdock:service-charge-rule:list", menus.get(9069L).get("perms"));
+        assertEquals("billing", menus.get(9069L).get("module_key"));
+        assertEquals("smartdock/service-charge-rule/index", menus.get(9069L).get("component"));
+
+        String baselineRef = read("backend/script/sql/baseline/02_reference.sql");
+        String baselineGrants = read("backend/script/sql/baseline/04_role_menu.sql");
+        String migration = read("backend/script/sql/migration/" + PRICING_CENTER_MIGRATION);
+        assertTrue(baselineRef.contains(PRICING_MENU_MARK_START) && baselineRef.contains(PRICING_MENU_MARK_END),
+            "基线 02 缺 20261230 定价中心菜单标记块");
+        assertTrue(baselineGrants.contains(PRICING_ROLE_MARK_START) && baselineGrants.contains(PRICING_ROLE_MARK_END),
+            "基线 04 缺 20261230 定价中心角色/套餐标记块");
+        String normBaselineRef = normalized(baselineRef);
+        String normGrants = normalized(baselineGrants);
+        String normMigration = normalized(migration);
+        for (String key : List.of("'BOOST24'", "'BOOST60'", "'BOOST144'", "ai.credit.standard-multiplier")) {
+            assertTrue(normBaselineRef.contains(key), "基线 02 缺定价种子 " + key);
+            assertTrue(normMigration.contains(key), "迁移缺定价种子 " + key);
+        }
+        assertTrue(normBaselineRef.contains("VALUES (210001, 'LITE', 'SUBSCRIBE', '轻量版 · 季度', 199.00, 2000, 400, 5, 12, '适合小团队：每周 2,000 积分（约 1,500 轮对话），5 小时内最多用 400', '0'"),
+            "基线 02 旧 LITE 应已停售 enabled='0'");
+        assertTrue(normBaselineRef.contains("VALUES (210004, 'BOOST99', 'BOOST', '加油包 5000 积分', 50.00, 5000, 0, 5, 0, '一次性 5,000 积分，周池用尽时顶上，不受 5 小时窗口限制', '0'"),
+            "基线 02 旧 BOOST99 应已停售 enabled='0'");
+        assertTrue(normMigration.contains("UPDATE public.ai_credit_plan SET enabled = '0' WHERE plan_code IN ('LITE', 'PRO', 'MAX', 'BOOST99')"),
+            "迁移应停售旧套餐与 BOOST99");
+        assertTrue(normMigration.contains("ON CONFLICT (plan_code) DO NOTHING"), "新增加油包按 plan_code 幂等");
+        assertTrue(migration.contains("逆操作"), "迁移文件要带逆操作/回滚说明");
+        assertTrue(normMigration.contains("DELETE FROM public.ai_credit_plan WHERE plan_code IN ('BOOST24', 'BOOST60', 'BOOST144')"),
+            "逆操作要能删除新增加油包");
+
+        for (String sql : List.of(baselineGrants, migration)) {
+            String norm = normalized(sql);
+            assertTrue(norm.contains("SELECT 1, m.menu_id FROM (VALUES (6), (12084), (12085), (12086), (11940), (11941)) AS m(menu_id)"),
+                "超管(1) 要显式授 6/12084/12085/12086/11940/11941");
+            assertTrue(norm.contains("CROSS JOIN (VALUES (6), (12084), (12085), (12086), (11940), (11941)) AS m(menu_id) WHERE r.role_key = 'platform_admin' AND r.del_flag = '0'"),
+                "platform_admin（含 role 8）要授 6/12084/12085/12086/11940/11941");
+            assertTrue(norm.contains("CROSS JOIN (VALUES (6), (11940), (11941)) AS m(menu_id) WHERE r.role_key = 'tenant_admin' AND r.del_flag = '0' AND r.status = '0'"),
+                "启用的 tenant_admin 要授 6/11940/11941");
+            assertHasGrantFromMenu(sql, ADVANCED_SETTINGS_MENU_ID, List.of(9060L, 9069L));
+            assertHasGrantFromMenu(sql, PLATFORM_OPS_ID, List.of(9060L, 9069L));
+            assertFalse(norm.contains("SELECT DISTINCT rm.role_id, 12085"), "12085 不按旧页持有者派生，仅超管+platform_admin 显式授");
+            assertFalse(norm.contains("SELECT DISTINCT rm.role_id, 12086"), "12086 不按旧页持有者派生，仅超管+platform_admin 显式授");
+            assertTrue(norm.contains("UPDATE public.sys_tenant_package p SET menu_ids = COALESCE(p.menu_ids, '') || ',11941'"),
+                "租户套餐含 11940 的要幂等追加 11941");
+            assertTrue(norm.contains("LIKE '%,11940,%'") && norm.contains("NOT LIKE '%,11941,%'"),
+                "套餐 menu_ids 追加 11941 需避免重复");
+            // 2026-12-30 回归审查 P1-2：含旧页 9060/9069 的租户套餐要补父节点 6 与定价中心 12084，否则新父节点不可见
+            assertTrue(norm.contains("UPDATE public.sys_tenant_package p SET menu_ids = COALESCE(p.menu_ids, '') || ',6'"),
+                "租户套餐含旧页 9060/9069 的要幂等追加父节点 6");
+            assertTrue(norm.contains("UPDATE public.sys_tenant_package p SET menu_ids = COALESCE(p.menu_ids, '') || ',12084'"),
+                "租户套餐含旧页 9060/9069 的要幂等追加 12084");
+            assertTrue(norm.contains("NOT LIKE '%,6,%'") && norm.contains("NOT LIKE '%,12084,%'"),
+                "套餐 menu_ids 追加 6/12084 需避免重复");
+        }
+        assertTrue(normGrants.contains(PRICING_ROLE_MARK_START) && normGrants.contains(PRICING_ROLE_MARK_END));
+    }
+
+    @Test
     void q9_超管菜单查询保留文字分隔L兼容() throws IOException {
         String mapper = read("backend/ruoyi-modules/ruoyi-system/src/main/java/org/dromara/system/mapper/SysMenuMapper.java");
         String selectAll = mapper.substring(mapper.indexOf("selectMenuTreeAll()"), mapper.indexOf("selectMenuListByRoleId"));
@@ -909,12 +1100,17 @@ class SysMenuStructureTest {
         g3Bad.put(1L, menuRow(1, 0, 1, "M", "0", "system", null, "", "#", "系统"));
         g3Bad.put(2L, menuRow(2, 1, 10, "M", "0", "monitor", null, "", "#", "运行监控"));
         g3Bad.put(100L, menuRow(100, 1, 11, "C", "0", "user", "system/user/index", "system:user:list", "user", "用户管理"));
-        assertFalse(g3Violations(g3Bad).isEmpty(), "G3 同父混 M 与可见 C 必须能红");
+        assertFalse(g3Violations(g3Bad).isEmpty(), "G3 同父混普通 M（path 非 #）与 C 必须能红");
         Map<Long, MenuRow> g3Allowed = new LinkedHashMap<>();
         g3Allowed.put(1L, menuRow(1, 0, 1, "M", "0", "system", null, "", "#", "系统"));
         g3Allowed.put(2L, menuRow(2, 1, 10, "M", "0", "#", "ParentView", "", "#", "运行监控"));
         g3Allowed.put(100L, menuRow(100, 1, 11, "C", "1", "user", "system/user/index", "system:user:list", "user", "用户管理"));
-        assertTrue(g3Violations(g3Allowed).isEmpty(), "G3 允许 M 与隐藏 C 同父（系统三组 + 隐藏直达页）");
+        assertTrue(g3Violations(g3Allowed).isEmpty(), "G3 允许可折叠容器 M 与隐藏 C 同父（系统三组 + 隐藏直达页）");
+        Map<Long, MenuRow> g3ContainerVisibleC = new LinkedHashMap<>();
+        g3ContainerVisibleC.put(6L, menuRow(6, 0, 10, "M", "0", "tenant", null, "", "chart", "平台运营"));
+        g3ContainerVisibleC.put(12084L, menuRow(12084, 6, 100, "M", "0", "#", "ParentView", "", "#", "高级设置"));
+        g3ContainerVisibleC.put(12085L, menuRow(12085, 6, 40, "C", "0", "pricing-center", "pricing/center", "smartdock:pricing:view", "price-tag", "定价中心"));
+        assertTrue(g3Violations(g3ContainerVisibleC).isEmpty(), "G3 允许可折叠容器 M 与可见 C 同父（平台运营 + 高级设置）");
         Map<Long, MenuRow> g3BadLabel = new LinkedHashMap<>();
         g3BadLabel.put(1L, menuRow(1, 0, 1, "M", "0", "system", null, "", "#", "系统"));
         g3BadLabel.put(200L, menuRow(200, 1, 10, "L", "0", "not-hash", null, "", "#", "假分隔"));
@@ -1541,6 +1737,14 @@ class SysMenuStructureTest {
             }
         }
         throw new AssertionError("缺授权派生：持有菜单 " + sourceMenuIds + " 中任一页面的角色应补授 " + grantedMenuId);
+    }
+
+    /** 可折叠容器 M：path='#' + component='ParentView' + visible='0'（前端渲染为可展开分组，不计可点层数）。 */
+    private static boolean isCollapsibleContainer(MenuRow row) {
+        return "M".equals(row.get("menu_type"))
+            && "#".equals(row.get("path"))
+            && "ParentView".equals(row.get("component"))
+            && "0".equals(row.get("visible"));
     }
 
     private static void checkField(List<String> violations, MenuRow row, String field, String expected) {
