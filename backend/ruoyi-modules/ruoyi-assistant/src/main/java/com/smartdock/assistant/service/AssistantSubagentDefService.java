@@ -672,7 +672,7 @@ public class AssistantSubagentDefService {
         general.setSlug(BUILTIN_GENERAL_PURPOSE);
         general.setName("通用执行");
         general.setColor(SubagentLimits.DEFAULT_COLOR);
-        general.setDescription("通用点子智能体：按父会话工具与权限完成交给你的任务");
+        general.setDescription("通用执行子智能体：按父会话工具与权限完成交给你的任务");
         general.setToolsMode(TOOLS_MODE_ALL);
         general.setAllowedTools("[]");
         general.setSystemPrompt("你是子智能体，只完成交给你的任务");
