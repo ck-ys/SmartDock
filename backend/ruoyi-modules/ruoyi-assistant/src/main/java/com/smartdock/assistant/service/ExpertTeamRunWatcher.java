@@ -17,7 +17,9 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -32,6 +34,7 @@ import java.util.function.Supplier;
  * 全部成员终态 → CAS 计算终态（completed / partial / failed）→ 异步触发只读模型汇总。
  *
  * <p>边界：0 成员超过 60 秒 → failed + summary_error「成员未能启动」（不汇总）；
+ * 计划成员缺行（派工失败没写出运行行）宽限 60 秒后按 failed 计入终态，不再误判成「全部完成」；
  * running 超过 15 分钟 → 非终态成员置 failed（error_message「团队运行超时」）后再算终态；
  * 汇总线程拒绝 → summary_error「系统繁忙」+ 确定性兜底消息；CAS 失败不重复触发。</p>
  */
@@ -183,6 +186,25 @@ public class ExpertTeamRunWatcher {
         List<String> statuses = new ArrayList<>();
         for (AssistantSubagentRun m : members) {
             statuses.add(m.getStatus());
+        }
+        // 按 plan_json 对账计划成员：有人派工失败没写出运行行时，只看运行行会把团队误判成「全部完成」。
+        // 宽限期内缺行先等（派工可能还没写完）；过了宽限仍缺行按 failed 计入。
+        // plan_json 为空 / 损坏、或 started_at 为空（判不了宽限）时不做对账，沿用只看运行行的旧行为。
+        Set<Long> missingPlanned = new LinkedHashSet<>(ExpertTeamRunPolicy.plannedExpertIds(run.getPlanJson()));
+        if (!missingPlanned.isEmpty() && startedAt != null) {
+            for (AssistantSubagentRun m : members) {
+                if (m != null && m.getDefId() != null) {
+                    missingPlanned.remove(m.getDefId());
+                }
+            }
+            if (!missingPlanned.isEmpty()) {
+                if (Duration.between(startedAt, now).toMillis() <= NO_START_GRACE_MS) {
+                    return;
+                }
+                for (int i = missingPlanned.size(); i > 0; i--) {
+                    statuses.add("failed");
+                }
+            }
         }
         if (!ExpertTeamRunPolicy.allTerminal(statuses)) {
             return;

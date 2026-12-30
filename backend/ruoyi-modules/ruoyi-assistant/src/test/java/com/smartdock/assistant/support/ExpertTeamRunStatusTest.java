@@ -46,4 +46,22 @@ class ExpertTeamRunStatusTest {
         assertThat(ExpertTeamRunPolicy.allTerminal(List.of())).isFalse();
         assertThat(ExpertTeamRunPolicy.allTerminal(null)).isFalse();
     }
+
+    @Test
+    void 计划成员解析_字符串与数字都认_去重_缺字段忽略() {
+        assertThat(ExpertTeamRunPolicy.plannedExpertIds(
+            "{\"members\":[{\"expertId\":\"1\"},{\"expertId\":2},{\"expertId\":\"1\"},{\"name\":\"无id\"},{\"expertId\":\" \"}]}"))
+            .containsExactly(1L, 2L);
+    }
+
+    @Test
+    void 计划成员解析_空串null坏JSON或结构不对_一律返回空表() {
+        assertThat(ExpertTeamRunPolicy.plannedExpertIds(null)).isEmpty();
+        assertThat(ExpertTeamRunPolicy.plannedExpertIds("")).isEmpty();
+        assertThat(ExpertTeamRunPolicy.plannedExpertIds("   ")).isEmpty();
+        assertThat(ExpertTeamRunPolicy.plannedExpertIds("{bad")).isEmpty();
+        assertThat(ExpertTeamRunPolicy.plannedExpertIds("{\"members\":{}}")).isEmpty();
+        assertThat(ExpertTeamRunPolicy.plannedExpertIds("{\"members\":[{\"expertId\":\"abc\"}]}")).isEmpty();
+        assertThat(ExpertTeamRunPolicy.plannedExpertIds("[]")).isEmpty();
+    }
 }
