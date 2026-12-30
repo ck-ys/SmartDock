@@ -1390,7 +1390,9 @@ const confirmPreviewSave = async (): Promise<void> => {
     const reason = previewDialog.reason.trim();
     const effectiveAt = previewScheduleState.value.iso;
     const confirmLowMargin = previewNeedsConfirm.value ? previewDialog.confirmLowMargin : false;
-    const results: Array<{ recompute?: { tenants?: number; updated?: number; skipped?: number; warnings?: string[] } }> = [];
+    const results: Array<{
+      recompute?: { tenants?: number; updated?: number; skipped?: number; failed?: number; warnings?: string[] } | null;
+    }> = [];
     for (const item of previewDialog.items) {
       const payload: PricingChangeSaveBo = {
         ...item.change,
@@ -1407,10 +1409,11 @@ const confirmPreviewSave = async (): Promise<void> => {
         acc.tenants += Number(r.recompute?.tenants || 0);
         acc.updated += Number(r.recompute?.updated || 0);
         acc.skipped += Number(r.recompute?.skipped || 0);
+        acc.failed += Number(r.recompute?.failed || 0);
         if (r.recompute?.warnings?.length) acc.warnings.push(...r.recompute.warnings);
         return acc;
       },
-      { tenants: 0, updated: 0, skipped: 0, warnings: [] as string[] }
+      { tenants: 0, updated: 0, skipped: 0, failed: 0, warnings: [] as string[] }
     );
     if (effectiveAt) {
       ElMessage.success(`已预约生效（${formatDateTime(effectiveAt)}）`);
@@ -1419,7 +1422,11 @@ const confirmPreviewSave = async (): Promise<void> => {
         `已保存并发布：重算 ${summary.tenants} 个租户，更新 ${summary.updated} 项${summary.skipped ? `，跳过 ${summary.skipped} 项` : ''}`
       );
     }
-    if (summary.warnings.length) {
+    if (summary.failed > 0) {
+      ElMessage.warning(
+        `配置已保存，但有 ${summary.failed} 个租户重算失败：${summary.warnings[0] || '请稍后重试或排查日志'}${summary.warnings.length > 1 ? ` 等 ${summary.warnings.length} 条` : ''}`
+      );
+    } else if (summary.warnings.length) {
       ElMessage.warning(`部分项已跳过：${summary.warnings[0]}${summary.warnings.length > 1 ? ` 等 ${summary.warnings.length} 条` : ''}`);
     }
     previewDialog.visible = false;

@@ -77,6 +77,7 @@ describe('moduleOfPath', () => {
     expect(moduleOfPath('/profile-detail/dcs/1')).toBe('profile');
     expect(moduleOfPath('/tenant/account-billing?tab=ledger')).toBe('billing');
     expect(moduleOfPath('/tenant/ai-credit')).toBe('billing');
+    expect(moduleOfPath('/tenant/pricing-center')).toBe('billing');
     expect(moduleOfPath('/risk/dashboard')).toBe('risk');
     expect(moduleOfPath('/risk/config/content-config')).toBe('risk');
     expect(moduleOfPath('/smartdock/mission')).toBe('mission');

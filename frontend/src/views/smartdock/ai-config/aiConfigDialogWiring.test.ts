@@ -90,6 +90,11 @@ describe('Q3 新增/编辑模型弹窗按走法重排', () => {
     }
     expect(page).not.toContain('高级设置：模型默认参数');
     expect(page).not.toContain('模型默认参数');
+    // 2026-12-30 定价中心：倍率入口必须指向定价中心且按平台管理员权限展示，不再跳旧积分套餐页
+    expect(page).toContain("router.push('/tenant/pricing-center')");
+    expect(page).toContain("checkPermi(['smartdock:pricing:manage'])");
+    expect(page).not.toContain("router.push('/tenant/ai-credit')");
+    expect(page).not.toContain('积分套餐 → 模型倍率');
   });
 
   it('字段一个不少：租户能力/接入/钥匙/参数/计费/可用性/备注都在同一张表单内', () => {

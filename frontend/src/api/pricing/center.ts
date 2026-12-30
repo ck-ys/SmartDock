@@ -222,6 +222,8 @@ export interface PricingRecomputeVo {
   tenants: number;
   updated: number;
   skipped: number;
+  /** 重算失败的租户数（与缺成本跳过区分） */
+  failed?: number;
   warnings: string[];
 }
 
@@ -229,7 +231,8 @@ export interface PricingChangeSaveVo {
   applied: boolean;
   scheduled: boolean;
   effectiveAt?: string | null;
-  recompute: PricingRecomputeVo;
+  /** 预约生效（scheduled=true）时不返回重算结果 */
+  recompute?: PricingRecomputeVo | null;
   preview?: PricingChangePreviewVo;
 }
 

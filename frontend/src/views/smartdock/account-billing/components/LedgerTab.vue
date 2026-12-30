@@ -203,7 +203,7 @@
             <el-button :icon="RefreshLeft" @click="resetQuery">重置</el-button>
           </el-form-item>
           <el-form-item>
-            <span class="ab-dim-hint">完整套餐档位/倍率在「积分套餐」菜单</span>
+            <span class="ab-dim-hint">完整套餐档位在「套餐与加油包」菜单</span>
           </el-form-item>
         </el-form>
       </div>

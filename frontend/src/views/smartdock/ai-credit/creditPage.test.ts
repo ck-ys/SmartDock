@@ -59,18 +59,22 @@ describe('客户页纯函数', () => {
     expect(planDiscountLabel(120, 10000)).toBe('按量原价');
   });
 
-  it('金额格式固定两位，空值不显示 ¥0', () => {
+  it('金额格式固定两位，空值不显示 ¥0；后端 BigDecimal 字符串同样可格式化', () => {
     expect(formatMoney(500)).toBe('500.00');
     expect(formatMoney(200)).toBe('200.00');
     expect(formatMoney(0)).toBe('0.00');
+    expect(formatMoney('200.00')).toBe('200.00');
+    expect(formatMoney('40.5')).toBe('40.50');
     expect(formatMoney(null)).toBe('--');
     expect(formatMoney(undefined)).toBe('--');
     expect(formatMoney(Number.NaN)).toBe('--');
   });
 
-  it('倍率格式保留两位，空值显示 --', () => {
+  it('倍率格式保留两位，空值显示 --；字符串输入同样可格式化', () => {
     expect(formatMultiplier(1.666667)).toBe('1.67');
     expect(formatMultiplier(1.3)).toBe('1.30');
+    expect(formatMultiplier('1.666667')).toBe('1.67');
+    expect(formatMultiplier('1.30')).toBe('1.30');
     expect(formatMultiplier(null)).toBe('--');
     expect(formatMultiplier(undefined)).toBe('--');
   });
@@ -172,6 +176,11 @@ describe('客户页接线守卫', () => {
     expect(page).not.toContain('onGrantBoost');
     expect(page).toMatch(/v-hasPermi="\['smartdock:aicredit:subscribe'\]"[\s\S]{0,300}openBuyDialog\(p, 'buy'\)/);
     expect(page).toMatch(/v-if="canUpgrade\(p\)"/);
+    // 2026-12-30 审查回修：升档按每周单价比较（跨周期旧档可升），订阅中当前档即使停售也可见，其他档不再显示「购买」
+    expect(page).toContain('planWeeklyPrice(p) > planWeeklyPrice(cur)');
+    expect(page).toContain('p.enabled !== \'0\' || (summary.value.subscribed && summary.value.planCode === p.planCode)');
+    expect(page).toContain('!isCurrentPlan(p) && !canUpgrade(p) && !summary.subscribed');
+    expect(page).not.toContain('Number(p.priceYuan) > Number(cur.priceYuan)');
   });
 
   it('购买确认弹窗：整期价 / 一期积分 / 扣款方式 / 余额→扣后余额 / 四条规则小字', () => {

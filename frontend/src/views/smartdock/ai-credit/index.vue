@@ -111,7 +111,7 @@
         <el-col v-for="(p, idx) in visibleSubscribePlans" :key="p.planCode" :xs="24" :sm="12" :md="8">
           <div class="plan-card" :class="{ current: isCurrentPlan(p), hot: p.planCode === recommendedPlanCode, off: p.enabled === '0' }">
             <span v-if="p.planCode === recommendedPlanCode" class="ui-pill ui-pill--warn plan-hot-badge">最受欢迎</span>
-            <span v-if="p.enabled === '0'" class="ui-pill ui-pill--muted plan-off-tag">已下架 · 仅超管可见</span>
+            <span v-if="p.enabled === '0'" class="ui-pill ui-pill--muted plan-off-tag">已下架{{ isPlatformAdmin ? ' · 仅超管可见' : ' · 当前订阅' }}</span>
             <div class="plan-name" :class="`plan-name-${idx}`">{{ p.planName }}</div>
             <div class="plan-price">
               ¥{{ formatMoney(p.priceYuan) }}<span class="plan-per"> / {{ p.durationWeeks }} 周</span>
@@ -129,7 +129,7 @@
             <div class="plan-tech">突发用量保护：{{ p.windowHours }} 小时窗口上限 {{ fmt(p.windowCredits) }} 积分</div>
             <div class="plan-actions">
               <el-button
-                v-show="!isCurrentPlan(p) && !canUpgrade(p)"
+                v-show="!isCurrentPlan(p) && !canUpgrade(p) && !summary.subscribed"
                 v-hasPermi="['smartdock:aicredit:subscribe']"
                 class="plan-buy"
                 :type="p.planCode === recommendedPlanCode ? 'primary' : 'default'"
@@ -494,7 +494,7 @@ export function planDiscountLabel(priceYuan: number, totalCredits: number): stri
 }
 
 /** 金额格式：固定两位小数；空值显示 -- 不编 0 */
-export function formatMoney(n?: number | null): string {
+export function formatMoney(n?: number | string | null): string {
   if (n === null || n === undefined) return '--';
   const num = Number(n);
   if (!Number.isFinite(num)) return '--';
@@ -502,7 +502,7 @@ export function formatMoney(n?: number | null): string {
 }
 
 /** 倍率格式：两位小数；空值显示 -- */
-export function formatMultiplier(n?: number | null): string {
+export function formatMultiplier(n?: number | string | null): string {
   if (n === null || n === undefined) return '--';
   const num = Number(n);
   if (!Number.isFinite(num)) return '--';
@@ -659,7 +659,13 @@ const canGoRecharge = computed(() =>
 );
 
 const subscribePlans = computed(() => plans.value.filter((p) => p.kind === 'SUBSCRIBE'));
-const visibleSubscribePlans = computed(() => (isPlatformAdmin.value ? subscribePlans.value : subscribePlans.value.filter((p) => p.enabled !== '0')));
+const visibleSubscribePlans = computed(() =>
+  isPlatformAdmin.value
+    ? subscribePlans.value
+    : subscribePlans.value.filter(
+        (p) => p.enabled !== '0' || (summary.value.subscribed && summary.value.planCode === p.planCode)
+      )
+);
 const boostPlans = computed(() => plans.value.filter((p) => p.kind === 'BOOST'));
 const visibleBoostPlans = computed(() => (isPlatformAdmin.value ? boostPlans.value : boostPlans.value.filter((p) => p.enabled !== '0')));
 /** 中间档「最受欢迎」锚定（三档及以上时生效） */
@@ -669,7 +675,12 @@ const recommendedPlanCode = computed(() => {
 });
 
 const isCurrentPlan = (p: CreditPlanVO) => summary.value.subscribed && summary.value.planCode === p.planCode;
-/** 已订阅且目标档价格更高且在售 → 可升档补差价 */
+/** 每周单价（与后端 changePlan 口径一致：缺失周期按 12 周、四舍五入 4 位） */
+const planWeeklyPrice = (p: CreditPlanVO) => {
+  const weeks = Number(p.durationWeeks) > 0 ? Number(p.durationWeeks) : 12;
+  return Math.round((Number(p.priceYuan) / weeks) * 10000) / 10000;
+};
+/** 已订阅且目标档每周单价更高且在售 → 可升档补差价（跨周期旧档也能按每周价比较） */
 const canUpgrade = (p: CreditPlanVO) => {
   const cur = plans.value.find((x) => x.planCode === summary.value.planCode);
   return (
@@ -678,7 +689,7 @@ const canUpgrade = (p: CreditPlanVO) => {
     p.enabled !== '0' &&
     p.planCode !== summary.value.planCode &&
     !!cur &&
-    Number(p.priceYuan) > Number(cur.priceYuan)
+    planWeeklyPrice(p) > planWeeklyPrice(cur)
   );
 };
 
