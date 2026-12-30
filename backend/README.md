@@ -7,12 +7,15 @@ Java 21 · Spring Boot 3.5 · Sa-Token · MyBatis-Plus · Redisson · PostgreSQL
 | 模块 | 职责 |
 |---|---|
 | `ruoyi-admin` | 启动入口与运行配置 |
-| `ruoyi-modules/ruoyi-dcs` | 微核心：任务 / 填报 / 审核 / 通知 / 统计 |
+| `ruoyi-modules/ruoyi-system` | 系统管理：用户 / 角色 / 菜单 / 租户 / 字典 |
+| `ruoyi-modules/ruoyi-mission` | 内置任务 demo：任务 / 待办 / 审计最小闭环 |
 | `ruoyi-modules/ruoyi-profile-engine` | 画像引擎：事件源 + 维度评分 + 快照 |
 | `ruoyi-modules/ruoyi-assistant` | AI 助手：SSE 对话 + 工具 SPI + 技能资产 |
+| `ruoyi-modules/ruoyi-assistant-spi` | 助手工具 SPI 契约 |
 | `ruoyi-modules/ruoyi-file-security` | 文件安全：上传守卫 + 审核队列 |
 | `ruoyi-modules/ruoyi-risk` | 风控：事件 / 规则 / 白名单 / 行动 |
 | `ruoyi-modules/ruoyi-ai-billing` | 计费：钱包 / 积分 / 模型目录 |
+| `ruoyi-modules/ruoyi-job` | 定时任务：SnailJob 接入 |
 
 ## 构建与测试
 

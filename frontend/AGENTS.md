@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file provides guidance to AI coding agents when working with code in this repository. 设计参照内部母仓的同名文件（只读；母仓定位只记录在 `.workshop/` 内部资料，绝不写入 git）并按 smart-dock 开源版实况改写。
+This file provides guidance to AI coding agents when working with code in this repository.
 
 ## Project Overview
 
@@ -12,11 +12,11 @@ Node >= 20.19.0 required。
 
 ## Build & Run
 
-- **开发服务**：`npx vite --port 5188 --host` **直起**——⚠️ 不要用 npm run dev 脚本（本机有卡死历史）；**前端端口统一 5188**（不存在 5189 口径），80 留给其它窗口
+- **开发服务**：`npx vite --port 5188 --host` **直起**——**注意：不要用 npm run dev 脚本（有卡死历史）**；**前端端口统一 5188**（不存在 5189 口径），80 留给其它窗口
 - **生产构建**：`npm run build:prod`（交付前必过）
 - **Lint**：`npm run lint:eslint` / `lint:eslint:fix`；**Format**：`npm run prettier`
 - **单测**：`npm run test`（Vitest，`vitest.config.ts`）——已有测试集中在助手 API 客户端（`api/**/assistant/aguiClient.test.ts`）与 AI 助手组件（`components/*Assistant*/*.test.ts`）；新增纯函数逻辑优先补 Vitest
-- **组件解析守卫**：`SHOTS_PASS=<演示账号口令> npm run check:components`——登录后把全部路由巡一遍，控制台出现「Failed to resolve component」就判失败（带阳性对照；要前后端都起着）。**改过壳层 / 模板标签 / 批量改名后必跑**：这类错 `build:prod` 和单测都不报，页面上只是少一块——批 9 改名后壳层 `layout/index.vue` 的 `<smartdock-assistant />` 对不上变量 `Assistant`，助手悬浮球静默消失了 6 天。带参数的详情页不在巡检范围内
+- **组件解析守卫**：`SHOTS_PASS=<演示账号口令> npm run check:components`——登录后把全部路由巡一遍，控制台出现「Failed to resolve component」就判失败（带阳性对照；要前后端都起着）。**改过壳层 / 模板标签 / 批量改名后必跑**：这类错 `build:prod` 和单测都不报，页面上只是少一块——壳层 `layout/index.vue` 的 `<smartdock-assistant />` 曾对不上变量 `Assistant`，助手悬浮球静默消失而构建与单测全绿。带参数的详情页不在巡检范围内
 
 ## Auto-Import Behavior
 
@@ -98,9 +98,9 @@ API 文件在 `src/api/**`（core/assistant/…，子目录含 `index.ts` 与类
 2. **SVG 样式一律用 `:style` CSS 对象**，禁止 `:stroke`/`:opacity` 等 Vue attribute 绑定 SVG presentation attribute（浏览器会把数值错误缩放导致视觉不可见）：
 
 ```vue
-<!-- ❌ 禁止 -->
+<!-- 禁止 -->
 <line :stroke="color" :opacity="0.65" />
-<!-- ✅ 正确 -->
+<!-- 正确 -->
 <line :style="{ stroke: color, strokeOpacity: '0.65' }" />
 ```
 
@@ -110,13 +110,13 @@ API 文件在 `src/api/**`（core/assistant/…，子目录含 `index.ts` 与类
 ## 风格与组件参照（观感锚点，非依赖）
 
 - **Vercel Geist**：<https://vercel.com/geist/introduction> —— 「简洁科技风」的组件观感锚点：黑白灰 + 一个强调色、1px 细线分区、按钮/输入框/表格的克制范式。做壳层与基础组件的间距、字号、线色拿不出手时，量它定值。**只参照观感，不引入任何 Geist 依赖**（我们的组件库仍是 Element Plus）。
-- 完整的参照清单（shadcn-admin、vue-pure-admin、Soybean、TDesign、Grafana 等，按风格分类）与拍板结论见 `.workshop/plans/20261024-shell-redesign-board.html`；后台界面的排版规矩以本机 taste-skill（`design-taste-frontend`）`references/app-screens.md` 的实测中位数为准。
+- 完整的参照清单（shadcn-admin、vue-pure-admin、Soybean、TDesign、Grafana 等，按风格分类）；后台界面的排版规矩以 `design-taste-frontend` 的 `references/app-screens.md` 实测中位数为准。
 
-## 更新日志铁律（用户硬性要求）
+## 更新日志铁律
 
-**任何修复类提交，必须在更新日志页补一条人话版记录（≤3 条），并验收它在日志页首位正常渲染（含「本次更新」徽标）。** 操作口径（数据库驱动，2026-10-23 起）：
+**任何修复类提交，必须在更新日志页补一条人话版记录（≤3 条），并验收它在日志页首位正常渲染（含「本次更新」徽标）。** 操作口径（日志是数据库驱动）：
 
-1. 用超级管理员登录 → 系统支持 → 更新日志 → 「新建版本」（或「编辑」本批已有草稿）；
+1. 用超级管理员登录 → 系统支持 → 更新日志 → 「新建版本」（或「编辑」已有草稿）；
 2. 版本号按 `vX.Y.Z`；条目选类型（新增 / 优化 / 修复）并用大白话说用户能感知的变化；
 3. 推送单位至少勾选本租户（发布时会通知该单位管理员），保存并发布；
 4. 刷新日志页确认该版本在首位、带徽标；首页「最近更新」卡片同步读到。
@@ -127,7 +127,7 @@ API 文件在 `src/api/**`（core/assistant/…，子目录含 `index.ts` 与类
 
 可能有其它窗口正在改壳层文件（`index.html` / 全局样式 / layout / changelog / AI 助手组件 / `vite.wave0.config.ts`）——**只 git add 自己改的文件，禁 `git add -A`**，不碰他人文件。
 
-## E2E 已知坑（跑浏览器验收前必读，全量移植自母仓实战沉淀）
+## E2E 已知坑（跑浏览器验收前必读）
 
 ### 登录与账号
 
@@ -153,7 +153,7 @@ API 文件在 `src/api/**`（core/assistant/…，子目录含 `index.ts` 与类
 
 ### 响应式验收口径
 
-- 断点 = **992px**（壳层响应式定案）；界面验收固定三档：大屏 **1920×1080**、桌面 **1440×900**、手机 **390×844**，均无横向溢出（2026-12-28 加 1920 大屏档）
+- 断点 = **992px**（壳层响应式定案）；界面验收固定三档：大屏 **1920×1080**、桌面 **1440×900**、手机 **390×844**，均无横向溢出
 
 ## Code Style
 
@@ -162,8 +162,7 @@ API 文件在 `src/api/**`（core/assistant/…，子目录含 `index.ts` 与类
 - ESLint flat config（`eslint.config.ts`）+ Prettier
 - SFC 里展示 `</script>` 字符串必须 `'</' + 'script>'` 拼，否则 Vue 解析炸
 
-## 与后端结构治理的边界（2026-11-17）
+## 与后端结构治理的边界
 
 - 后端四层是后端的事，前端不照搬（不建 domain/gateway 目录）
 - 唯一联动：Bo/Vo 字段增删 → `src/api/**` 的 TS 类型同步；接口路径与权限串不变
-- 本批（结构批 1）前端零改动，不需要前端验收
