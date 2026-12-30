@@ -58,7 +58,7 @@ async function mountPane(props: Record<string, unknown> = {}) {
           ...props,
           onClose: () => (emitted.close ??= []).push([]),
           onRetry: () => (emitted.retry ??= []).push([]),
-          onLoadMore: () => (emitted['load-more'] ??= []).push([]),
+          onLoadMore: (done: () => void) => (emitted['load-more'] ??= []).push([done]),
           onSandboxSettings: () => (emitted['sandbox-settings'] ??= []).push([])
         },
         {
@@ -259,12 +259,16 @@ describe('WorkspaceSidePane：子会话页签与目录联动', () => {
       expect(tabLabels(host)).toEqual(['文件', '审查', '子智能体目录', '查数']);
       expect(activeTabLabel(host)).toBe('查数');
 
-      // 目录 load-more 按钮 → 宿主收到 load-more
+      // 目录 load-more 按钮 → 宿主收到 load-more，且「请求结束」回调原样转发（不是被这层吞掉）
       dirTab.click();
       await flush();
       host.querySelector<HTMLButtonElement>('.sd-more')!.click();
       await flush();
-      expect(emitted['load-more']).toEqual([[]]);
+      expect(emitted['load-more']).toHaveLength(1);
+      expect(typeof emitted['load-more'][0][0]).toBe('function');
+      (emitted['load-more'][0][0] as () => void)();
+      await flush();
+      expect(host.querySelector<HTMLButtonElement>('.sd-more')!.disabled).toBe(false);
 
       // 目录错误态的重试 → 宿主收到 retry
       subagentStore.setLoadError('加载失败');
@@ -272,6 +276,26 @@ describe('WorkspaceSidePane：子会话页签与目录联动', () => {
       host.querySelector<HTMLButtonElement>('.sd-retry')!.click();
       await flush();
       expect(emitted.retry).toEqual([[]]);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('子会话详情未回显示「正在加载子会话…」，详情失败显示失败原因', async () => {
+    siderTabs.showChild('ghost', { label: '幽灵' });
+    const { host, app } = await mountPane({ showDirectory: true });
+    try {
+      const loading = host.querySelector('.sc-state');
+      expect(loading?.getAttribute('data-state')).toBe('loading');
+      expect(loading?.textContent).toContain('正在加载子会话…');
+
+      subagentStore.setDetailError('ghost', '网络错误');
+      await flush();
+      const err = host.querySelector('.sc-state');
+      expect(err?.getAttribute('data-state')).toBe('error');
+      expect(err?.getAttribute('role')).toBe('alert');
+      expect(err?.textContent).toContain('子会话加载失败：网络错误');
     } finally {
       app.unmount();
       host.remove();

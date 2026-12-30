@@ -99,6 +99,13 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     return f ? String(f) : undefined;
   }
 
+  /** 已打开但详情还没回来（在飞或仍可重试）的新开 run：目录刷新时保护其页签不被误剪 */
+  function pendingDetailIds(): string[] {
+    return subagentStore.state.openedRunIds.filter(
+      (id) => !subagentStore.findRun(id) && (inFlightDetail.has(id) || (detailFailures[id] ?? 0) < DETAIL_MAX_ATTEMPTS)
+    );
+  }
+
   async function fetchDirectory(tid: string, mine: number): Promise<void> {
     if (inFlightDir) {
       return;
@@ -160,19 +167,24 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
       }
       const ended = [...firstEnded, ...extra];
       const hasMoreEnded = total != null ? ended.length < total : !!dir?.hasMoreEnded;
-      subagentStore.applyDirectory({
-        ...dir,
-        running: firstRunning,
-        ended,
-        hasMoreEnded
-      });
+      subagentStore.applyDirectory(
+        {
+          ...dir,
+          running: firstRunning,
+          ended,
+          hasMoreEnded
+        },
+        { pendingDetailIds: pendingDetailIds() }
+      );
     } catch (e) {
       if (disposed || mine !== epoch) {
         return;
       }
       subagentStore.setLoadError(errorText(e));
     } finally {
-      inFlightDir = false;
+      if (mine === epoch) {
+        inFlightDir = false;
+      }
     }
   }
 
@@ -375,7 +387,7 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
           page: nextPage,
           pageSize: dir?.pageSize ?? subagentStore.state.pageSize ?? 20
         },
-        { appendEnded: true, keepRunning: true }
+        { appendEnded: true, keepRunning: true, pendingDetailIds: pendingDetailIds() }
       );
       loadedEndedPage = nextPage;
     } catch (e) {
@@ -384,7 +396,9 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
       }
       subagentStore.setLoadError(errorText(e));
     } finally {
-      inFlightMore = false;
+      if (mine === epoch) {
+        inFlightMore = false;
+      }
     }
   }
 

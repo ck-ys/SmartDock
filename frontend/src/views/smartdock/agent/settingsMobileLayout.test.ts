@@ -340,11 +340,13 @@ describe('设置页手机档 v2 · 子智能体列表（Q3-1 / Q4-1 / Q5-1）', 
     expect(mobile).toMatch(/\.sa-state\s*\{[^}]*text-align:\s*center/);
     expect(mobile).toMatch(/\.sa-error\s*\{[^}]*border-radius:\s*var\(--dcs-radius-md\)/);
     expect(mobile).toMatch(/\.sa-error\s*\{[^}]*background:\s*var\(--color-destructive-surface/);
-    // 源码文案逐字保留
+    // 源码文案逐字保留（Q1-①：只读说明改为仅成员可见的新句，管理员不显示）
     expect(tpl).toContain('正在读取子智能体清单…');
     expect(tpl).toContain('子智能体清单没读出来');
     expect(tpl).toContain('没有匹配「{{ query.trim() }}」的子智能体。');
-    expect(tpl).toContain('普通成员打开这一页只读：能看清单与说明，不能新建、编辑工具或改提示词。');
+    expect(tpl).toContain('当前为只读：可以查看清单与说明，不能新建或修改。');
+    expect(tpl).toContain('v-if="!canManage" class="sa-readonly-note"');
+    expect(tpl).not.toContain('普通成员打开这一页只读：能看清单与说明，不能新建、编辑工具或改提示词。');
     expect(tpl).toContain('＋ 新建子智能体');
     // 成员只读：隐藏新建 / 开关禁用
     expect(tpl).toContain('v-if="canManage" type="button" class="sa-new-btn"');

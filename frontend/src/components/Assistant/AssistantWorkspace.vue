@@ -731,7 +731,7 @@
           @close="filePanel.close()"
           @sandbox-settings="onSandboxSettings"
           @retry="subagentPolling.refresh()"
-          @load-more="subagentPolling.loadMoreEnded()"
+          @load-more="onDirectoryLoadMore"
         >
           <template #file="{ tab }">
             <file-panel
@@ -782,7 +782,7 @@
           @close="filePanel.close()"
           @sandbox-settings="onSandboxSettings"
           @retry="subagentPolling.refresh()"
-          @load-more="subagentPolling.loadMoreEnded()"
+          @load-more="onDirectoryLoadMore"
         >
           <template #file="{ tab }">
             <file-panel
@@ -2424,18 +2424,31 @@ function onSideTab(tab: 'files' | 'review') {
   siderTabs.show(tab);
 }
 
-/** 活动胶囊行尾「停止」→ 停止接口 + 人话提示 + 立即刷新目录 */
-async function onStopSubagent(runId: string) {
+/** 活动胶囊行尾「停止」→ 停止接口 + 人话提示 + 立即刷新目录；done(ok) 告诉胶囊行请求结果（失败时放开按钮） */
+async function onStopSubagent(runId: string, done?: (ok: boolean) => void) {
   if (!runId || !state.threadId) {
+    done?.(false);
     return;
   }
+  let ok = false;
   try {
     const res = await stopSubagentRun(runId, state.threadId);
+    ok = true;
     ElMessage.success(res?.message || '已停止子智能体');
   } catch (e) {
     ElMessage.error(await fileErrorMessage(e, '停止失败，请稍后再试'));
   } finally {
+    done?.(ok);
     subagentPolling.refresh();
+  }
+}
+/** 目录「再显示 20 个」：请求结束（成功 / 失败 / 被忽略）由 done 回调放开按钮；轮询层的 loadMoreEnded（拉「已结束」列表的下一页）
+ *  自己兜住异常，Promise 一定会完成 */
+async function onDirectoryLoadMore(done?: () => void) {
+  try {
+    await subagentPolling.loadMoreEnded();
+  } finally {
+    done?.();
   }
 }
 /* ===== 专家团（第三期，2026-12-24 W4）：会话内计划卡 / 成员运行卡 / 用量卡 / 成员面板 ===== */

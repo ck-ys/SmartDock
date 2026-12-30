@@ -359,7 +359,7 @@ describe('TeamPicker / TeamPlanCard / TeamRunCard / TeamUsageCard / TeamMemberDr
     expect(tpl).toContain('aria-modal="true"');
     expect(tpl).toContain('aria-label="成员过程"');
     expect(tpl).toContain('class="tm-back"');
-    expect(tpl).toContain('<SubagentChildView :run-id="runId" />');
+    expect(tpl).toContain('<SubagentChildView :run-id="runId" :loading="detailLoading" :error="detailError" />');
     expect(tpl).toContain('返回会话看汇总');
     expect(memberDrawer).not.toContain('WorkspaceSidePane');
     expect(memberDrawer).toContain('position: fixed;');

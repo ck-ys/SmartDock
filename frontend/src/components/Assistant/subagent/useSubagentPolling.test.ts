@@ -77,6 +77,16 @@ function eventsResp(events: EventVo[], extra: Partial<EventsVo> = {}): EventsVo 
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 async function flush(n = 8) {
   for (let i = 0; i < n; i++) {
     await Promise.resolve();
@@ -501,6 +511,43 @@ describe('useSubagentPolling：目录多页合并与详情重试', () => {
     }
   });
 
+  it('「再显示」请求失败：loadMoreEnded 正常结束不抛、写 loadError、保留已加载页；再点一次重发同一页（审查回修：目录「再显示」回调化）', async () => {
+    const tid = ref('t1');
+    const page1 = Array.from({ length: 20 }, (_, i) =>
+      subRun(`e${i + 1}`, { status: 'completed', endedAt: 1_000 + (20 - i), elapsedMs: 1_000 })
+    );
+    const page2 = [subRun('e21', { status: 'completed', endedAt: 500, elapsedMs: 1_000 })];
+    let failMore = true;
+    runsMock.mockImplementation(async (params) => {
+      if (params.group === 'ended') {
+        if (failMore) {
+          throw new Error('网关超时');
+        }
+        return dir([], page2, { endedTotal: 21, hasMoreEnded: false, page: params.page ?? 2, pageSize: 20 });
+      }
+      return dir([], page1, { endedTotal: 21, hasMoreEnded: true, page: 1, pageSize: 20 });
+    });
+    eventsMock.mockResolvedValue(eventsResp([], { status: 'completed' }));
+    const { app, host, api } = await mountPoller(tid);
+    try {
+      // 宿主靠 Promise 完成来调 done 放开按钮：失败也必须「完成」，不能变成未处理的拒绝
+      await expect(api.loadMoreEnded()).resolves.toBeUndefined();
+      expect(subagentStore.state.loadError).toBe('网关超时');
+      expect(subagentStore.state.ended.map((r) => r.runId)).toEqual(page1.map((r) => r.runId));
+
+      failMore = false;
+      await api.loadMoreEnded();
+      await flush();
+      // 失败那次不算翻过页：重试仍然请求第 2 页
+      const morePages = runsMock.mock.calls.filter(([p]) => p.group === 'ended').map(([p]) => p.page);
+      expect(morePages).toEqual([2, 2]);
+      expect(subagentStore.state.ended.map((r) => r.runId)).toEqual([...page1.map((r) => r.runId), 'e21']);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
   it('目录刷新后端删除已翻页 ended：总数变小后移除该 run 并剪掉打开页签（P2-05）', async () => {
     const tid = ref('t1');
     const page1 = Array.from({ length: 20 }, (_, i) =>
@@ -718,6 +765,114 @@ describe('useSubagentPolling：专家团 teamRunId 服务端过滤', () => {
       await flush();
       const pageCall = runsMock.mock.calls[runsMock.mock.calls.length - 1][0];
       expect(pageCall).toMatchObject({ threadId: 't1', teamRunId: 'tr-1', group: 'ended', page: 2 });
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+});
+
+describe('useSubagentPolling：并发竞态（N-01 / N-02）', () => {
+  it('N-01：点开不在首屏的老 run，详情未回时目录轮询不剪掉刚打开的页签', async () => {
+    const tid = ref('t1');
+    const oldDetail = deferred<DirectoryVo>();
+    const firstEnded = Array.from({ length: 20 }, (_, i) =>
+      subRun(`e${i + 1}`, { status: 'completed', endedAt: 1_000 + i, elapsedMs: 1_000 })
+    );
+    runsMock.mockImplementation((params) => {
+      if (params.runId === 'old') {
+        return oldDetail.promise;
+      }
+      return Promise.resolve(dir([subRun('live')], firstEnded, { endedTotal: 30, hasMoreEnded: true }));
+    });
+    eventsMock.mockResolvedValue(eventsResp([], { done: true }));
+    const { app, host } = await mountPoller(tid);
+    try {
+      subagentStore.openChildTab('old');
+      await flush();
+      expect(runsMock).toHaveBeenCalledWith({ threadId: 't1', runId: 'old' });
+      expect(subagentStore.state.openedRunIds).toEqual(['old']);
+
+      // 目录轮询先回来：old 不在首屏，但详情还在飞，页签不能被剪掉
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+      expect(subagentStore.state.openedRunIds).toEqual(['old']);
+
+      // 详情回来补进已结束列表，之后目录刷新仍保留
+      oldDetail.resolve(dir([], [], { detail: subRun('old', { status: 'completed', endedAt: 1_000, elapsedMs: 1_000 }) }));
+      await flush();
+      expect(subagentStore.findRun('old')?.runId).toBe('old');
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+      expect(subagentStore.state.openedRunIds).toEqual(['old']);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('N-02：旧线程迟到的目录请求收尾不清新线程的 inFlightDir，refresh 不会并发再发', async () => {
+    const tid = ref('t1');
+    const p1 = deferred<DirectoryVo>();
+    const p2 = deferred<DirectoryVo>();
+    const p3 = deferred<DirectoryVo>();
+    let call = 0;
+    runsMock.mockImplementation(() => {
+      call++;
+      if (call === 1) return p1.promise;
+      if (call === 2) return p2.promise;
+      return p3.promise;
+    });
+    const { app, host, api } = await mountPoller(tid);
+    try {
+      expect(runsMock).toHaveBeenCalledTimes(1);
+      tid.value = 't2';
+      await flush();
+      expect(runsMock).toHaveBeenCalledTimes(2);
+      p1.resolve(dir([]));
+      await flush();
+      api.refresh();
+      await flush();
+      expect(runsMock).toHaveBeenCalledTimes(2);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('N-02：旧线程迟到的「再显示」收尾不清新线程的 inFlightMore，不会并发多发', async () => {
+    const tid = ref('t1');
+    const dirP2 = deferred<DirectoryVo>();
+    const more1 = deferred<DirectoryVo>();
+    const more2 = deferred<DirectoryVo>();
+    let dirCalls = 0;
+    let moreCalls = 0;
+    runsMock.mockImplementation((params) => {
+      if (params.group === 'ended') {
+        moreCalls++;
+        return moreCalls === 1 ? more1.promise : more2.promise;
+      }
+      dirCalls++;
+      return dirCalls === 1 ? Promise.resolve(dir([])) : dirP2.promise;
+    });
+    const { app, host, api } = await mountPoller(tid);
+    try {
+      const firstLoad = api.loadMoreEnded();
+      await flush();
+      expect(moreCalls).toBe(1);
+
+      tid.value = 't2';
+      await flush();
+      void api.loadMoreEnded();
+      await flush();
+      expect(moreCalls).toBe(2);
+
+      more1.resolve(dir([], [], { endedTotal: 0, hasMoreEnded: false }));
+      await firstLoad;
+      await flush();
+      void api.loadMoreEnded();
+      await flush();
+      expect(moreCalls).toBe(2);
     } finally {
       app.unmount();
       host.remove();

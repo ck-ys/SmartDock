@@ -14,7 +14,7 @@
     </header>
 
     <div class="tm-body">
-      <SubagentChildView :run-id="runId" />
+      <SubagentChildView :run-id="runId" :loading="detailLoading" :error="detailError" />
     </div>
 
     <footer class="tm-foot">
@@ -44,6 +44,8 @@ const props = defineProps<{ runId: string }>();
 const emit = defineEmits<{ close: [] }>();
 
 const live = computed(() => subagentStore.findRun(props.runId) ?? null);
+const detailError = computed(() => subagentStore.state.detailErrorByRun[props.runId] ?? '');
+const detailLoading = computed(() => !live.value && !detailError.value);
 const name = computed(() => live.value?.name || '成员');
 const status = computed(() => String(live.value?.status || ''));
 const statusText = computed(() => (status.value ? memberStatusText(status.value) : '等待中'));

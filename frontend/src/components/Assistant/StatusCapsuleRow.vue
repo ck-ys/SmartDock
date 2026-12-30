@@ -36,6 +36,11 @@
           >
             <span class="cap-dot" aria-hidden="true">
               <IconSpan v-if="d.state === 'done'" name="check" :size="11" />
+              <IconSpan
+                v-else-if="d.state === 'failed' || d.state === 'cancelled' || d.state === 'lost'"
+                name="x"
+                :size="11"
+              />
             </span>
             <span class="cap-dt">
               <b v-if="d.label">{{ d.label }}</b>
@@ -63,6 +68,11 @@
           <div v-else class="cap-li-main">
             <span class="cap-dot" aria-hidden="true">
               <IconSpan v-if="d.state === 'done'" name="check" :size="11" />
+              <IconSpan
+                v-else-if="d.state === 'failed' || d.state === 'cancelled' || d.state === 'lost'"
+                name="x"
+                :size="11"
+              />
             </span>
             <span class="cap-dt">
               <b v-if="d.label">{{ d.label }}</b>
@@ -74,6 +84,7 @@
             v-if="d.canStop && d.runId"
             type="button"
             class="cap-stop"
+            :disabled="!!stopping[d.runId]"
             :aria-label="`停止 ${d.label || '子智能体'}`"
             @click.stop="stopSubagent(d)"
           >
@@ -109,13 +120,14 @@ const props = defineProps<{ items: StatusCapsuleItem[] }>();
 
 const emit = defineEmits<{
   'open-subagent': [runId: string];
-  'stop-subagent': [runId: string];
+  'stop-subagent': [runId: string, done: (ok: boolean) => void];
   'open-directory': [];
   'open-file-diff': [path: string];
 }>();
 
 const rootEl = ref<HTMLElement | null>(null);
 const openId = ref<StatusCapsuleId | ''>('');
+const stopping = ref<Record<string, boolean>>({});
 const tickNow = ref(Date.now());
 let elapsedTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -171,28 +183,42 @@ function closeIfGone() {
     closePop();
   }
 }
+// 这四个入口都是「关掉浮层 + 打开右栏」：浮层连同里面刚点的按钮一起移除，所以关闭时把焦点还给胶囊按钮，
+// 不然键盘用户的焦点会掉到页面底部（审查回修 P2-5 / R5 逻辑席 P2-1：修的是这一类入口，不只「打开子智能体」一处）
 function openAllFiles() {
-  closePop();
+  closePop(true);
   filePanel.openList();
 }
 function openSubagent(d: StatusCapsuleDetail) {
   if (d.runId) {
+    closePop(true);
     emit('open-subagent', d.runId);
   }
 }
 function stopSubagent(d: StatusCapsuleDetail) {
-  if (d.runId) {
-    emit('stop-subagent', d.runId);
+  const runId = d.runId;
+  if (!runId || stopping.value[runId]) {
+    return;
   }
+  stopping.value = { ...stopping.value, [runId]: true };
+  // 父组件在请求结束时回调：成功 → 继续禁用，直到该子体不再可停止（见下方 watch）；失败 → 立刻恢复可点
+  emit('stop-subagent', runId, (ok: boolean) => {
+    if (ok || !stopping.value[runId]) {
+      return;
+    }
+    const next = { ...stopping.value };
+    delete next[runId];
+    stopping.value = next;
+  });
 }
 function openDirectory() {
-  closePop();
+  closePop(true);
   emit('open-directory');
 }
 /** Q10-15：文件变更明细点击 → 右栏审查页签直达该文件的改动 */
 function openFileDiff(d: StatusCapsuleDetail) {
   if (d.path) {
-    closePop();
+    closePop(true);
     emit('open-file-diff', d.path);
   }
 }
@@ -229,6 +255,29 @@ function syncElapsedTimer() {
 }
 
 watch(() => props.items.map((i) => i.id).join(','), closeIfGone);
+// 停止请求完成后该 run 不再活跃/从列表消失：清掉请求中标记，允许后续新状态交互
+watch(
+  () => props.items,
+  (items) => {
+    const ids = Object.keys(stopping.value);
+    if (!ids.length) {
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    let changed = false;
+    for (const id of ids) {
+      const stillStoppable = items.some((it) => it.details.some((d) => d.runId === id && !!d.canStop));
+      if (stillStoppable) {
+        next[id] = true;
+      } else {
+        changed = true;
+      }
+    }
+    if (changed) {
+      stopping.value = next;
+    }
+  }
+);
 
 defineExpose({ hasOpenPop, escClosePop });
 watch(hasActiveElapsed, syncElapsedTimer, { immediate: true });
@@ -452,6 +501,10 @@ html[data-palette='zcode'] .status-caps {
 .cap-stop:hover {
   border-color: var(--el-color-danger);
 }
+.cap-stop:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .cap-foot {
   display: block;
   width: 100%;
@@ -478,6 +531,17 @@ html[data-palette='zcode'] .status-caps {
 .cap-li.done .cap-dot {
   border-color: var(--cap-done-border, var(--el-color-success-light-3));
   background: var(--color-success-surface, var(--el-color-success-light-9));
+}
+.cap-li.failed .cap-dot {
+  border-color: var(--el-color-danger);
+  background: var(--dcs-color-danger-light-9);
+  color: var(--el-color-danger);
+}
+.cap-li.cancelled .cap-dot,
+.cap-li.lost .cap-dot {
+  border-color: var(--dcs-text-placeholder);
+  background: var(--dcs-bg-fill-light);
+  color: var(--dcs-text-secondary);
 }
 .cap-li.active .cap-dot {
   border-color: var(--color-ask-foreground, var(--el-color-primary));
