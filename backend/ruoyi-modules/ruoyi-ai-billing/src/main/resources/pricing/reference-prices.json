@@ -1,0 +1,1753 @@
+{
+  "snapshotDate": "2026-12-29",
+  "currency": "CNY",
+  "exchangeRate": 7.1,
+  "providers": {
+    "QWEN": {
+      "source": "alibaba-cn",
+      "label": "通义千问",
+      "models": {
+        "qwen3.6-plus": {
+          "name": "Qwen3.6 Plus",
+          "input": 1.9596,
+          "cachedInput": 0.19596,
+          "output": 11.7221
+        },
+        "glm-5.3-prime": {
+          "name": "GLM-5.3 Prime",
+          "input": 17.007773,
+          "cachedInput": 17.007773,
+          "output": 59.527202
+        },
+        "kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "input": 13.818815,
+          "cachedInput": 1.38188,
+          "output": 72.283034
+        },
+        "qwen-long": {
+          "name": "Qwen Long",
+          "input": 0.5112,
+          "cachedInput": 0.5112,
+          "output": 2.0377
+        },
+        "qwen3.6-35b-a3b": {
+          "name": "Qwen3.6 35B-A3B",
+          "input": 1.913372,
+          "cachedInput": 1.913372,
+          "output": 11.480246
+        },
+        "qwen-max": {
+          "name": "Qwen Max",
+          "input": 2.4495,
+          "cachedInput": 2.4495,
+          "output": 9.7767
+        },
+        "qwen-plus": {
+          "name": "Qwen Plus",
+          "input": 0.8165,
+          "cachedInput": 0.1633,
+          "output": 2.0377
+        },
+        "qwen3.5-27b": {
+          "name": "Qwen3.5 27B",
+          "input": 0.637793,
+          "cachedInput": 0.637793,
+          "output": 5.10233
+        },
+        "glm-5.2": {
+          "name": "GLM-5.2",
+          "input": 7.81,
+          "cachedInput": 1.9525,
+          "output": 27.3421
+        },
+        "glm-5.4": {
+          "name": "GLM-5.4",
+          "input": 8.496712,
+          "cachedInput": 2.124178,
+          "output": 29.738499
+        },
+        "qwen3-vl-plus": {
+          "name": "Qwen3-VL Plus",
+          "input": 1.017806,
+          "cachedInput": 0.203564,
+          "output": 10.178028
+        },
+        "qwen-flash": {
+          "name": "Qwen Flash",
+          "input": 0.1562,
+          "cachedInput": 0.03124,
+          "output": 1.5336
+        },
+        "qwen3.6-flash": {
+          "name": "Qwen3.6 Flash",
+          "input": 1.1715,
+          "cachedInput": 0.11715,
+          "output": 7.029
+        },
+        "qwen-deep-research": {
+          "name": "Qwen Deep Research",
+          "input": 54.9682,
+          "cachedInput": 54.9682,
+          "output": 165.9057
+        },
+        "qwen3.8-omni-flash": {
+          "name": "Qwen3.8 Omni Flash",
+          "input": 0.8023,
+          "cachedInput": 0.0994,
+          "output": 2.7122
+        },
+        "deepseek-v4.1-flash-1214": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "input": 2.118846,
+          "cachedInput": 0.04238,
+          "output": 8.475391
+        },
+        "qwen3-omni-flash": {
+          "name": "Qwen3-Omni Flash",
+          "input": 1.8318,
+          "cachedInput": 1.8318,
+          "output": 7.0219
+        },
+        "qwen3.8-max": {
+          "name": "Qwen3.8 Max",
+          "input": 12.619824,
+          "cachedInput": 1.577478,
+          "output": 37.859401
+        },
+        "glm-5.2-fast-preview": {
+          "name": "GLM-5.2 Fast Preview",
+          "input": 15.62,
+          "cachedInput": 3.905,
+          "output": 54.6842
+        },
+        "kimi-k3.1-pro-prime": {
+          "name": "Kimi K3.1 Pro Prime",
+          "input": 27.63763,
+          "cachedInput": 1.38188,
+          "output": 144.566068
+        },
+        "qwen4-35b-a3b": {
+          "name": "Qwen4 35B-A3B",
+          "input": 0.425567,
+          "cachedInput": 0.021279,
+          "output": 2.553394
+        },
+        "qwen4-max": {
+          "name": "Qwen4 Max",
+          "input": 10.629857,
+          "cachedInput": 0.531492,
+          "output": 31.889572
+        },
+        "qwen-mt-plus": {
+          "name": "Qwen MT Plus",
+          "input": 1.8389,
+          "cachedInput": 1.8389,
+          "output": 5.5025
+        },
+        "qwen3.5-omni-flash": {
+          "name": "Qwen3.5 Omni Flash",
+          "input": 2.338101,
+          "cachedInput": 2.338101,
+          "output": 14.134893
+        },
+        "qwen3.5-397b-a17b": {
+          "name": "Qwen3.5 397B-A17B",
+          "input": 1.2212,
+          "cachedInput": 1.2212,
+          "output": 7.3272
+        },
+        "qwen3.5-flash": {
+          "name": "Qwen3.5 Flash",
+          "input": 0.2059,
+          "cachedInput": 0.2059,
+          "output": 2.0377
+        },
+        "MiniMax-M2.5": {
+          "name": "MiniMax-M2.5",
+          "input": 2.13,
+          "cachedInput": 2.13,
+          "output": 8.52
+        },
+        "glm-5.1": {
+          "name": "GLM-5.1",
+          "input": 5.8575,
+          "cachedInput": 1.1715,
+          "output": 23.4371
+        },
+        "qwen3.5-plus": {
+          "name": "Qwen3.5 Plus",
+          "input": 0.8165,
+          "cachedInput": 0.8165,
+          "output": 4.8848
+        },
+        "qwen3.7-max": {
+          "name": "Qwen3.7 Max",
+          "input": 11.715,
+          "cachedInput": 2.343,
+          "output": 35.1521
+        },
+        "kimi-k3": {
+          "name": "Kimi K3",
+          "input": 20.0717,
+          "cachedInput": 2.0093,
+          "output": 100.3443
+        },
+        "kimi-k2.5": {
+          "name": "Kimi K2.5",
+          "input": 4.0754,
+          "cachedInput": 0.81508,
+          "output": 21.3781
+        },
+        "qwen-vl-ocr": {
+          "name": "Qwen-VL OCR",
+          "input": 0.3053,
+          "cachedInput": 0.3053,
+          "output": 0.5112
+        },
+        "qwen-plus-character": {
+          "name": "Qwen Plus Character",
+          "input": 0.8165,
+          "cachedInput": 0.1633,
+          "output": 2.0377
+        },
+        "deepseek-v4-pro": {
+          "name": "DeepSeek V4 Pro",
+          "input": 11.715,
+          "cachedInput": 11.715,
+          "output": 23.4371
+        },
+        "glm-5.3": {
+          "name": "GLM-5.3",
+          "input": 7.81,
+          "cachedInput": 1.9525,
+          "output": 27.3421
+        },
+        "qwen3.5-35b-a3b": {
+          "name": "Qwen3.5 35B-A3B",
+          "input": 0.425198,
+          "cachedInput": 0.425198,
+          "output": 3.401553
+        },
+        "qwen3.5-omni-plus": {
+          "name": "Qwen3.5 Omni Plus",
+          "input": 7.439416,
+          "cachedInput": 7.439416,
+          "output": 42.510959
+        },
+        "qwen3.7-plus": {
+          "name": "Qwen3.7 Plus",
+          "input": 1.56768,
+          "cachedInput": 0.313536,
+          "output": 6.25368
+        },
+        "qwen3.8-flash": {
+          "name": "Qwen3.8 Flash",
+          "input": 0.843125,
+          "cachedInput": 0.105392,
+          "output": 2.845183
+        },
+        "deepseek-v4-flash-0731": {
+          "name": "DeepSeek V4 Flash 0731",
+          "input": 3.188958,
+          "cachedInput": 0.318897,
+          "output": 9.566874
+        },
+        "qwen-doc-turbo": {
+          "name": "Qwen Doc Turbo",
+          "input": 0.6177,
+          "cachedInput": 0.6177,
+          "output": 1.0224
+        },
+        "qwen3.5-122b-a10b": {
+          "name": "Qwen3.5 122B-A10B",
+          "input": 0.850388,
+          "cachedInput": 0.850388,
+          "output": 6.803106
+        },
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "input": 2.112534,
+          "cachedInput": 0.042252,
+          "output": 8.450065
+        },
+        "qwen3.6-27b": {
+          "name": "Qwen3.6 27B",
+          "input": 3.188958,
+          "cachedInput": 3.188958,
+          "output": 19.133747
+        },
+        "kimi-k2.6": {
+          "name": "Kimi K2.6",
+          "input": 6.5959,
+          "cachedInput": 1.31918,
+          "output": 27.3918
+        },
+        "tongyi-intent-detect-v3": {
+          "name": "Tongyi Intent Detect V3",
+          "input": 0.4118,
+          "cachedInput": 0.4118,
+          "output": 1.0224
+        },
+        "qwen3-coder-flash": {
+          "name": "Qwen3 Coder Flash",
+          "input": 1.0224,
+          "cachedInput": 0.20448,
+          "output": 4.0754
+        },
+        "qwen3.7-flash": {
+          "name": "Qwen3.7 Flash",
+          "input": 0.210302,
+          "cachedInput": 0.04206,
+          "output": 0.84135
+        },
+        "glm-5": {
+          "name": "GLM-5",
+          "input": 4.0683,
+          "cachedInput": 4.0683,
+          "output": 18.318
+        },
+        "ZHIPU/GLM-5.4": {
+          "name": "GLM-5.4",
+          "input": 8.511303,
+          "cachedInput": 2.127827,
+          "output": 29.789562
+        },
+        "ZHIPU/GLM-5.3-FlashX": {
+          "name": "GLM-5.3-FlashX",
+          "input": 2.125548,
+          "cachedInput": 0.605779,
+          "output": 7.439416
+        },
+        "ZHIPU/GLM-5.3": {
+          "name": "GLM-5.3",
+          "input": 8.502193,
+          "cachedInput": 2.125548,
+          "output": 29.757669
+        },
+        "ZHIPU/GLM-5.3-Flash": {
+          "name": "GLM-5.3-Flash",
+          "input": 0.850935,
+          "cachedInput": 0.244645,
+          "output": 2.97828
+        },
+        "vanchin/deepseek-v4-pro-0813": {
+          "name": "vanchin/deepseek-v4-pro-0813",
+          "input": 9.564964,
+          "cachedInput": 0.318833,
+          "output": 28.694899
+        },
+        "vanchin/deepseek-v4.1-flash-1214": {
+          "name": "vanchin/deepseek-v4.1-flash-1214",
+          "input": 2.125548,
+          "cachedInput": 0.042508,
+          "output": 8.502193
+        },
+        "vanchin/deepseek-v4-pro": {
+          "name": "vanchin/deepseek-v4-pro",
+          "input": 12.75329,
+          "cachedInput": 1.062771,
+          "output": 25.50658
+        },
+        "vanchin/deepseek-v4.1-flash": {
+          "name": "vanchin/deepseek-v4.1-flash",
+          "input": 2.125548,
+          "cachedInput": 0.042508,
+          "output": 8.502193
+        },
+        "antdigital/ling-3.2-air": {
+          "name": "Ling 3.2 Air",
+          "input": 0.530981,
+          "cachedInput": 0.106195,
+          "output": 1.592949
+        },
+        "antdigital/Ling-3.1-flash": {
+          "name": "Ling 3.1 Flash",
+          "input": 0.53272,
+          "cachedInput": 0.106543,
+          "output": 1.59816
+        },
+        "stepfun/step-5": {
+          "name": "Step 5",
+          "input": 7.439416,
+          "cachedInput": 0.743945,
+          "output": 21.255483
+        },
+        "stepfun/step-3.7-flash": {
+          "name": "Step 3.7 Flash",
+          "input": 1.435954,
+          "cachedInput": 0.287188,
+          "output": 8.615744
+        },
+        "kimi/kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "input": 13.81606,
+          "cachedInput": 1.381603,
+          "output": 72.268635
+        },
+        "kimi/kimi-k3": {
+          "name": "Kimi K3",
+          "input": 21.255483,
+          "cachedInput": 2.125548,
+          "output": 106.277401
+        },
+        "kimi/kimi-k3.1-pro-highspeed": {
+          "name": "Kimi K3.1 Pro Highspeed",
+          "input": 27.655466,
+          "cachedInput": 1.382775,
+          "output": 144.659348
+        },
+        "xiaomi/mimo-v2.6-pro-ultraspeed": {
+          "name": "MiMo-V2.6-Pro-UltraSpeed",
+          "input": 31.910148,
+          "cachedInput": 0.265916,
+          "output": 63.820303
+        },
+        "siliconflow/deepseek-r1-0528": {
+          "name": "siliconflow/deepseek-r1-0528",
+          "input": 4.237706,
+          "cachedInput": 4.237706,
+          "output": 16.950831
+        },
+        "siliconflow/deepseek-v3.1-terminus": {
+          "name": "siliconflow/deepseek-v3.1-terminus",
+          "input": 4.237706,
+          "cachedInput": 4.237706,
+          "output": 12.713125
+        },
+        "siliconflow/deepseek-v3-0324": {
+          "name": "siliconflow/deepseek-v3-0324",
+          "input": 2.118853,
+          "cachedInput": 2.118853,
+          "output": 8.475412
+        },
+        "siliconflow/deepseek-v3.2": {
+          "name": "siliconflow/deepseek-v3.2",
+          "input": 2.118853,
+          "cachedInput": 2.118853,
+          "output": 3.17828
+        },
+        "MiniMax/MiniMax-M2.7": {
+          "name": "MiniMax-M2.7",
+          "input": 2.237423,
+          "cachedInput": 0.447485,
+          "output": 8.949699
+        },
+        "MiniMax/MiniMax-M2.1": {
+          "name": "MiniMax-M2.1",
+          "input": 2.23371,
+          "cachedInput": 0.223373,
+          "output": 8.934839
+        },
+        "MiniMax/MiniMax-M4": {
+          "name": "MiniMax-M4",
+          "input": 5.313867,
+          "cachedInput": 0.318833,
+          "output": 21.255483
+        },
+        "MiniMax/MiniMax-M3.1-Flash": {
+          "name": "MiniMax-M3.1-Flash",
+          "input": 1.063672,
+          "cachedInput": 0.106365,
+          "output": 4.254689
+        },
+        "MiniMax/MiniMax-M3": {
+          "name": "MiniMax-M3",
+          "input": 4.442754,
+          "cachedInput": 0.888551,
+          "output": 17.771023
+        }
+      }
+    },
+    "ANTHROPIC": {
+      "source": "anthropic",
+      "label": "Anthropic",
+      "models": {
+        "claude-sonnet-5-5": {
+          "name": "Claude Sonnet 5.5",
+          "input": 14.2,
+          "cachedInput": 0.71,
+          "output": 71.0
+        },
+        "claude-haiku-4-5": {
+          "name": "Claude Haiku 4.5 (latest)",
+          "input": 7.1,
+          "cachedInput": 0.71,
+          "output": 35.5
+        },
+        "claude-opus-5": {
+          "name": "Claude Opus 5",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 177.5
+        },
+        "claude-sonnet-5-6": {
+          "name": "Claude Sonnet 5.6",
+          "input": 14.2,
+          "cachedInput": 0.71,
+          "output": 71.0
+        },
+        "claude-haiku-4-5-20251001": {
+          "name": "Claude Haiku 4.5",
+          "input": 7.1,
+          "cachedInput": 0.71,
+          "output": 35.5
+        },
+        "claude-fable-5": {
+          "name": "Claude Fable 5",
+          "input": 71.0,
+          "cachedInput": 7.1,
+          "output": 355.0
+        },
+        "claude-opus-5-5": {
+          "name": "Claude Opus 5.5",
+          "input": 28.4,
+          "cachedInput": 1.42,
+          "output": 142.0
+        },
+        "claude-haiku-5-5": {
+          "name": "Claude Haiku 5.5",
+          "input": 0.71,
+          "cachedInput": 0.071,
+          "output": 3.55
+        },
+        "claude-fable-5-2": {
+          "name": "Claude Fable 5.2",
+          "input": 56.8,
+          "cachedInput": 1.42,
+          "output": 284.0
+        },
+        "claude-opus-4-8": {
+          "name": "Claude Opus 4.8",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 177.5
+        },
+        "claude-opus-5-6": {
+          "name": "Claude Opus 5.6",
+          "input": 28.4,
+          "cachedInput": 1.42,
+          "output": 142.0
+        },
+        "claude-sonnet-4-6": {
+          "name": "Claude Sonnet 4.6",
+          "input": 21.3,
+          "cachedInput": 2.13,
+          "output": 106.5
+        },
+        "claude-opus-4-5-20251101": {
+          "name": "Claude Opus 4.5",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 177.5
+        },
+        "claude-opus-4-6": {
+          "name": "Claude Opus 4.6",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 177.5
+        },
+        "claude-sonnet-5": {
+          "name": "Claude Sonnet 5",
+          "input": 14.2,
+          "cachedInput": 1.42,
+          "output": 71.0
+        },
+        "claude-fable-5-1": {
+          "name": "Claude Fable 5.1",
+          "input": 71.0,
+          "cachedInput": 1.775,
+          "output": 355.0
+        },
+        "claude-opus-4-7": {
+          "name": "Claude Opus 4.7",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 177.5
+        },
+        "claude-opus-4-5": {
+          "name": "Claude Opus 4.5 (latest)",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 177.5
+        }
+      }
+    },
+    "DEEPSEEK": {
+      "source": "deepseek",
+      "label": "DeepSeek",
+      "models": {
+        "deepseek-v4-flash-vision-exp": {
+          "name": "DeepSeek V4 Flash Vision Exp",
+          "input": 2.0,
+          "cachedInput": 0.04,
+          "output": 8.0
+        },
+        "deepseek-flash": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "input": 2.0,
+          "cachedInput": 0.04,
+          "output": 8.0
+        },
+        "deepseek-v4-pro": {
+          "name": "DeepSeek V4 Pro",
+          "input": 4.686,
+          "cachedInput": 0.1562,
+          "output": 14.058
+        },
+        "deepseek-v4-flash": {
+          "name": "DeepSeek V4 Flash",
+          "input": 2.0,
+          "cachedInput": 0.04,
+          "output": 8.0
+        }
+      }
+    },
+    "MINIMAX": {
+      "source": "minimax-cn",
+      "label": "MiniMax",
+      "models": {
+        "MiniMax-M4-Highspeed": {
+          "name": "MiniMax-M4-Highspeed",
+          "input": 10.63651,
+          "cachedInput": 0.63829,
+          "output": 42.54675
+        },
+        "MiniMax-M2.7": {
+          "name": "MiniMax-M2.7",
+          "input": 2.22727,
+          "cachedInput": 0.44517,
+          "output": 8.90979
+        },
+        "DeepSeek-Flash": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "input": 1.06358,
+          "cachedInput": 0.0213,
+          "output": 4.25503
+        },
+        "MiniMax-M2.7-highspeed": {
+          "name": "MiniMax-M2.7-highspeed",
+          "input": 4.45525,
+          "cachedInput": 0.44517,
+          "output": 17.81958
+        },
+        "MiniMax-M2.1": {
+          "name": "MiniMax-M2.1",
+          "input": 2.22727,
+          "cachedInput": 0.22294,
+          "output": 8.90979
+        },
+        "MiniMax-M2": {
+          "name": "MiniMax-M2",
+          "input": 2.22727,
+          "cachedInput": 0.22294,
+          "output": 8.90979
+        },
+        "MiniMax-M2.5-highspeed": {
+          "name": "MiniMax-M2.5-highspeed",
+          "input": 4.45525,
+          "cachedInput": 0.22294,
+          "output": 17.81958
+        },
+        "MiniMax-M2.5": {
+          "name": "MiniMax-M2.5",
+          "input": 2.22727,
+          "cachedInput": 0.22294,
+          "output": 8.90979
+        },
+        "MiniMax-M4": {
+          "name": "MiniMax-M4",
+          "input": 5.31861,
+          "cachedInput": 0.31879,
+          "output": 21.27373
+        },
+        "MiniMax-M3.1-Flash": {
+          "name": "MiniMax-M3.1-Flash",
+          "input": 1.06074,
+          "cachedInput": 0.10579,
+          "output": 4.24296
+        },
+        "MiniMax-M3": {
+          "name": "MiniMax-M3",
+          "input": 2.22727,
+          "cachedInput": 0.44517,
+          "output": 8.90979
+        }
+      }
+    },
+    "KIMI": {
+      "source": "moonshotai-cn",
+      "label": "月之暗面 Kimi",
+      "models": {
+        "kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "input": 13.80027,
+          "cachedInput": 1.38024,
+          "output": 72.18641
+        },
+        "kimi-k2.7-code": {
+          "name": "Kimi K2.7 Code",
+          "input": 6.89481,
+          "cachedInput": 1.37882,
+          "output": 28.63927
+        },
+        "kimi-k2.7-code-highspeed": {
+          "name": "Kimi K2.7 Code HighSpeed",
+          "input": 13.78891,
+          "cachedInput": 2.75764,
+          "output": 57.27783
+        },
+        "kimi-k3": {
+          "name": "Kimi K3",
+          "input": 21.21409,
+          "cachedInput": 2.12148,
+          "output": 106.07045
+        },
+        "kimi-k3.1-pro-highspeed": {
+          "name": "Kimi K3.1 Pro Highspeed",
+          "input": 27.60054,
+          "cachedInput": 1.38024,
+          "output": 144.37282
+        },
+        "kimi-k3.2-flash": {
+          "name": "Kimi K3.2 Flash",
+          "input": 2.12361,
+          "cachedInput": 0.0426,
+          "output": 8.49586
+        },
+        "kimi-k2.6": {
+          "name": "Kimi K2.6",
+          "input": 6.89481,
+          "cachedInput": 1.16653,
+          "output": 28.63927
+        }
+      }
+    },
+    "OPENAI": {
+      "source": "openai",
+      "label": "OpenAI",
+      "models": {
+        "gpt-4o-2024-08-06": {
+          "name": "GPT-4o (2024-08-06)",
+          "input": 17.75,
+          "cachedInput": 8.875,
+          "output": 71.0
+        },
+        "gpt-5.2": {
+          "name": "GPT-5.2",
+          "input": 12.425,
+          "cachedInput": 1.2425,
+          "output": 99.4
+        },
+        "gpt-6.2-sol": {
+          "name": "GPT-6.2 Sol",
+          "input": 14.2,
+          "cachedInput": 0.71,
+          "output": 71.0
+        },
+        "gpt-5.5": {
+          "name": "GPT-5.5",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 213.0
+        },
+        "gpt-6-luna-healthcare": {
+          "name": "GPT-6 Luna Healthcare",
+          "input": 0.71,
+          "cachedInput": 0.071,
+          "output": 3.55
+        },
+        "gpt-5.6-terra": {
+          "name": "GPT-5.6 Terra",
+          "input": 14.2,
+          "cachedInput": 1.42,
+          "output": 85.2
+        },
+        "gpt-5.4-nano": {
+          "name": "GPT-5.4 nano",
+          "input": 1.42,
+          "cachedInput": 0.142,
+          "output": 8.875
+        },
+        "gpt-4.1-mini": {
+          "name": "GPT-4.1 mini",
+          "input": 2.84,
+          "cachedInput": 0.71,
+          "output": 11.36
+        },
+        "gpt-5.1": {
+          "name": "GPT-5.1",
+          "input": 8.875,
+          "cachedInput": 0.8875,
+          "output": 71.0
+        },
+        "gpt-6-luna": {
+          "name": "GPT-6 Luna",
+          "input": 0.71,
+          "cachedInput": 0.071,
+          "output": 3.55
+        },
+        "gpt-5.6-sol": {
+          "name": "GPT-5.6 Sol",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 213.0
+        },
+        "gpt-daybreak-red-latest": {
+          "name": "Daybreak Red",
+          "input": 88.75,
+          "cachedInput": 8.875,
+          "output": 532.5
+        },
+        "gpt-6.1-sol-healthcare": {
+          "name": "GPT-6.1 Sol Healthcare",
+          "input": 14.2,
+          "cachedInput": 0.71,
+          "output": 71.0
+        },
+        "gpt-5.4-mini": {
+          "name": "GPT-5.4 mini",
+          "input": 5.325,
+          "cachedInput": 0.5325,
+          "output": 31.95
+        },
+        "gpt-6.1-sol": {
+          "name": "GPT-6.1 Sol",
+          "input": 14.2,
+          "cachedInput": 0.71,
+          "output": 71.0
+        },
+        "gpt-5.6-luna": {
+          "name": "GPT-5.6 Luna",
+          "input": 1.42,
+          "cachedInput": 0.142,
+          "output": 8.52
+        },
+        "gpt-6.3-astra-healthcare": {
+          "name": "GPT-6.3 Astra Healthcare",
+          "input": 56.8,
+          "cachedInput": 2.84,
+          "output": 284.0
+        },
+        "gpt-5.4": {
+          "name": "GPT-5.4",
+          "input": 17.75,
+          "cachedInput": 1.775,
+          "output": 106.5
+        },
+        "gpt-5.4-pro": {
+          "name": "GPT-5.4 Pro",
+          "input": 213.0,
+          "cachedInput": 213.0,
+          "output": 1278.0
+        },
+        "gpt-4o-2024-11-20": {
+          "name": "GPT-4o (2024-11-20)",
+          "input": 17.75,
+          "cachedInput": 8.875,
+          "output": 71.0
+        },
+        "gpt-6.2-sol-healthcare": {
+          "name": "GPT-6.2 Sol Healthcare",
+          "input": 14.2,
+          "cachedInput": 0.71,
+          "output": 71.0
+        },
+        "gpt-6-astra": {
+          "name": "GPT-6 Astra",
+          "input": 71.0,
+          "cachedInput": 7.1,
+          "output": 355.0
+        },
+        "gpt-5.5-pro": {
+          "name": "GPT-5.5 Pro",
+          "input": 213.0,
+          "cachedInput": 213.0,
+          "output": 1278.0
+        },
+        "gpt-4o": {
+          "name": "GPT-4o",
+          "input": 17.75,
+          "cachedInput": 8.875,
+          "output": 71.0
+        },
+        "gpt-6-astra-healthcare": {
+          "name": "GPT-6 Astra Healthcare",
+          "input": 71.0,
+          "cachedInput": 7.1,
+          "output": 355.0
+        },
+        "gpt-6.2-astra-healthcare": {
+          "name": "GPT-6.2 Astra Healthcare",
+          "input": 56.8,
+          "cachedInput": 2.84,
+          "output": 284.0
+        },
+        "gpt-5.6": {
+          "name": "GPT-5.6",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 213.0
+        },
+        "gpt-6.1-terra-healthcare": {
+          "name": "GPT-6.1 Terra Healthcare",
+          "input": 7.1,
+          "cachedInput": 0.355,
+          "output": 35.5
+        },
+        "gpt-6.3-astra": {
+          "name": "GPT-6.3 Astra",
+          "input": 56.8,
+          "cachedInput": 2.84,
+          "output": 284.0
+        },
+        "gpt-6.2-astra": {
+          "name": "GPT-6.2 Astra",
+          "input": 56.8,
+          "cachedInput": 2.84,
+          "output": 284.0
+        },
+        "gpt-5.3-codex": {
+          "name": "GPT-5.3 Codex",
+          "input": 12.425,
+          "cachedInput": 1.2425,
+          "output": 99.4
+        },
+        "gpt-4.1": {
+          "name": "GPT-4.1",
+          "input": 14.2,
+          "cachedInput": 3.55,
+          "output": 56.8
+        },
+        "gpt-6-sol": {
+          "name": "GPT-6 Sol",
+          "input": 14.2,
+          "cachedInput": 1.42,
+          "output": 71.0
+        },
+        "gpt-daybreak-blue-latest": {
+          "name": "Daybreak Blue",
+          "input": 35.5,
+          "cachedInput": 3.55,
+          "output": 213.0
+        },
+        "gpt-6.1-terra": {
+          "name": "GPT-6.1 Terra",
+          "input": 7.1,
+          "cachedInput": 0.355,
+          "output": 35.5
+        },
+        "gpt-4o-mini": {
+          "name": "GPT-4o mini",
+          "input": 1.065,
+          "cachedInput": 0.5325,
+          "output": 4.26
+        },
+        "gpt-5.2-pro": {
+          "name": "GPT-5.2 Pro",
+          "input": 149.1,
+          "cachedInput": 149.1,
+          "output": 1192.8
+        }
+      }
+    },
+    "SILICONFLOW": {
+      "source": "siliconflow-cn",
+      "label": "硅基流动",
+      "models": {
+        "moonshotai/Kimi-K2.7-Code": {
+          "name": "Kimi K2.7 Code",
+          "input": 6.919491,
+          "cachedInput": 1.383898,
+          "output": 28.7425
+        },
+        "ByteDance-Seed/Seed-OSS-36B-Instruct": {
+          "name": "ByteDance-Seed/Seed-OSS-36B-Instruct",
+          "input": 1.591616,
+          "cachedInput": 1.591616,
+          "output": 4.244308
+        },
+        "Pro/moonshotai/Kimi-K2.6": {
+          "name": "Pro/moonshotai/Kimi-K2.6",
+          "input": 6.897001,
+          "cachedInput": 1.167185,
+          "output": 28.649081
+        },
+        "Pro/deepseek-ai/DeepSeek-V3.1-Terminus": {
+          "name": "Pro/deepseek-ai/DeepSeek-V3.1-Terminus",
+          "input": 4.244308,
+          "cachedInput": 0.424431,
+          "output": 12.732925
+        },
+        "Pro/deepseek-ai/DeepSeek-V3.2": {
+          "name": "Pro/deepseek-ai/DeepSeek-V3.2",
+          "input": 4.244308,
+          "cachedInput": 0.424431,
+          "output": 6.366463
+        },
+        "Pro/deepseek-ai/DeepSeek-V3": {
+          "name": "Pro/deepseek-ai/DeepSeek-V3",
+          "input": 2.122154,
+          "cachedInput": 0.212215,
+          "output": 8.488617
+        },
+        "Pro/deepseek-ai/DeepSeek-R1": {
+          "name": "Pro/deepseek-ai/DeepSeek-R1",
+          "input": 4.244308,
+          "cachedInput": 0.424431,
+          "output": 16.977233
+        },
+        "deepseek-ai/DeepSeek-V3.1-Terminus": {
+          "name": "deepseek-ai/DeepSeek-V3.1-Terminus",
+          "input": 4.244308,
+          "cachedInput": 0.424431,
+          "output": 12.732925
+        },
+        "deepseek-ai/DeepSeek-V3.2": {
+          "name": "deepseek-ai/DeepSeek-V3.2",
+          "input": 4.244308,
+          "cachedInput": 0.424431,
+          "output": 6.366463
+        },
+        "deepseek-ai/DeepSeek-V4-Flash": {
+          "name": "DeepSeek V4 Flash",
+          "input": 3.183231,
+          "cachedInput": 0.318323,
+          "output": 9.549694
+        },
+        "deepseek-ai/DeepSeek-V4-Pro": {
+          "name": "deepseek-ai/DeepSeek-V4-Pro",
+          "input": 12.732925,
+          "cachedInput": 1.061077,
+          "output": 25.46585
+        },
+        "deepseek-ai/DeepSeek-V3": {
+          "name": "deepseek-ai/DeepSeek-V3",
+          "input": 2.122154,
+          "cachedInput": 0.212215,
+          "output": 8.488617
+        },
+        "deepseek-ai/DeepSeek-R1": {
+          "name": "deepseek-ai/DeepSeek-R1",
+          "input": 4.244308,
+          "cachedInput": 0.424431,
+          "output": 16.977233
+        },
+        "Qwen/Qwen3-VL-32B-Thinking": {
+          "name": "Qwen/Qwen3-VL-32B-Thinking",
+          "input": 1.061077,
+          "cachedInput": 1.061077,
+          "output": 10.610771
+        },
+        "Qwen/Qwen3.5-27B": {
+          "name": "Qwen/Qwen3.5-27B",
+          "input": 0.636646,
+          "cachedInput": 0.636646,
+          "output": 5.09317
+        },
+        "Qwen/Qwen3-VL-32B-Instruct": {
+          "name": "Qwen/Qwen3-VL-32B-Instruct",
+          "input": 1.061077,
+          "cachedInput": 1.061077,
+          "output": 4.244308
+        },
+        "Qwen/Qwen3.6-35B-A3B": {
+          "name": "Qwen/Qwen3.6-35B-A3B",
+          "input": 1.909939,
+          "cachedInput": 1.909939,
+          "output": 11.459633
+        },
+        "Qwen/Qwen3.6-27B": {
+          "name": "Qwen3.6 27B",
+          "input": 3.193611,
+          "cachedInput": 3.193611,
+          "output": 19.161667
+        },
+        "Qwen/Qwen3.5-9B": {
+          "name": "Qwen/Qwen3.5-9B",
+          "input": 0.530539,
+          "cachedInput": 0.530539,
+          "output": 4.244308
+        },
+        "Qwen/Qwen3-30B-A3B-Instruct-2507": {
+          "name": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+          "input": 0.742754,
+          "cachedInput": 0.742754,
+          "output": 2.971016
+        },
+        "Qwen/Qwen3-32B": {
+          "name": "Qwen/Qwen3-32B",
+          "input": 1.061077,
+          "cachedInput": 1.061077,
+          "output": 4.244308
+        },
+        "Qwen/Qwen3-VL-30B-A3B-Instruct": {
+          "name": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+          "input": 0.742754,
+          "cachedInput": 0.742754,
+          "output": 2.971016
+        },
+        "Qwen/Qwen3-VL-8B-Instruct": {
+          "name": "Qwen/Qwen3-VL-8B-Instruct",
+          "input": 0.530539,
+          "cachedInput": 0.530539,
+          "output": 2.122154
+        },
+        "Qwen/Qwen3.8-27B": {
+          "name": "Qwen3.8 27B",
+          "input": 3.193611,
+          "cachedInput": 3.193611,
+          "output": 12.774444
+        },
+        "Qwen/Qwen3-14B": {
+          "name": "Qwen/Qwen3-14B",
+          "input": 0.530539,
+          "cachedInput": 0.530539,
+          "output": 2.122154
+        },
+        "Qwen/Qwen2.5-72B-Instruct": {
+          "name": "Qwen/Qwen2.5-72B-Instruct",
+          "input": 4.382248,
+          "cachedInput": 4.382248,
+          "output": 4.382248
+        },
+        "Qwen/Qwen3.5-35B-A3B": {
+          "name": "Qwen/Qwen3.5-35B-A3B",
+          "input": 0.424431,
+          "cachedInput": 0.424431,
+          "output": 3.395447
+        },
+        "meituan-longcat/LongCat-2.0": {
+          "name": "LongCat-2.0",
+          "input": 5.322685,
+          "cachedInput": 0.106454,
+          "output": 21.290741
+        },
+        "inclusionAI/Ling-flash-2.0": {
+          "name": "inclusionAI/Ling-flash-2.0",
+          "input": 1.061077,
+          "cachedInput": 1.061077,
+          "output": 4.244308
+        },
+        "zai-org/GLM-5.2": {
+          "name": "GLM-5.2",
+          "input": 8.488617,
+          "cachedInput": 2.122154,
+          "output": 29.710159
+        },
+        "zai-org/GLM-4.5-Air": {
+          "name": "zai-org/GLM-4.5-Air",
+          "input": 1.061077,
+          "cachedInput": 1.061077,
+          "output": 6.366463
+        },
+        "zai-org/GLM-5.3": {
+          "name": "GLM-5.3",
+          "input": 8.516296,
+          "cachedInput": 2.129074,
+          "output": 29.807037
+        },
+        "zai-org/GLM-5.3-Flash": {
+          "name": "GLM-5.3-Flash",
+          "input": 0.85163,
+          "cachedInput": 0.244844,
+          "output": 2.980704
+        }
+      }
+    },
+    "STEPFUN": {
+      "source": "stepfun",
+      "label": "阶跃星辰",
+      "models": {
+        "stepaudio-2.5-chat": {
+          "name": "StepAudio 2.5 Chat",
+          "input": 13.81873,
+          "cachedInput": 3.188965,
+          "output": 34.01539
+        },
+        "step-3.5-flash": {
+          "name": "Step 3.5 Flash",
+          "input": 0.742731,
+          "cachedInput": 0.148532,
+          "output": 2.228264
+        },
+        "step-5": {
+          "name": "Step 5",
+          "input": 7.458053,
+          "cachedInput": 0.745784,
+          "output": 21.308804
+        },
+        "step-3.5-flash-2603": {
+          "name": "Step 3.5 Flash 2603",
+          "input": 0.742731,
+          "cachedInput": 0.148532,
+          "output": 2.228264
+        },
+        "stepaudio-3-chat": {
+          "name": "StepAudio 3 Chat",
+          "input": 2.85562,
+          "cachedInput": 0.740317,
+          "output": 23.26812
+        },
+        "step-5-preview": {
+          "name": "Step 5 Preview",
+          "input": 7.427523,
+          "cachedInput": 0.742731,
+          "output": 21.221545
+        },
+        "step-3.7-flash": {
+          "name": "Step 3.7 Flash",
+          "input": 1.432425,
+          "cachedInput": 0.286485,
+          "output": 8.594692
+        },
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "input": 1.057758,
+          "cachedInput": 0.021155,
+          "output": 4.230961
+        },
+        "step-1o-turbo-vision": {
+          "name": "Step-1o Turbo Vision",
+          "input": 2.657459,
+          "cachedInput": 0.531492,
+          "output": 8.50367
+        }
+      }
+    },
+    "TENCENT_TOKENHUB": {
+      "source": "tencent-tokenhub",
+      "label": "腾讯 TokenHub",
+      "models": {
+        "minimax-m3": {
+          "name": "MiniMax-M3",
+          "input": 2.13,
+          "cachedInput": 0.426,
+          "output": 8.52
+        },
+        "kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "input": 14.2,
+          "cachedInput": 1.42,
+          "output": 71.0
+        },
+        "minimax-m4": {
+          "name": "MiniMax-M4",
+          "input": 5.68,
+          "cachedInput": 0.355,
+          "output": 22.01
+        },
+        "hy4-flash": {
+          "name": "Hy4.1 flash",
+          "input": 0.497,
+          "cachedInput": 0.0213,
+          "output": 1.9951
+        },
+        "deepseek-v4.1-flash-1017": {
+          "name": "DeepSeek V4.1 Flash 1017",
+          "input": 1.065,
+          "cachedInput": 0.0213,
+          "output": 4.26
+        },
+        "deepseek-v4-pro-0813": {
+          "name": "DeepSeek V4 Pro 0813",
+          "input": 4.686,
+          "cachedInput": 0.1562,
+          "output": 14.058
+        },
+        "glm-5.3-flash": {
+          "name": "GLM-5.3-Flash",
+          "input": 1.065,
+          "cachedInput": 0.213,
+          "output": 3.55
+        },
+        "glm-5.2": {
+          "name": "GLM-5.2",
+          "input": 9.94,
+          "cachedInput": 1.846,
+          "output": 31.24
+        },
+        "glm-5.4": {
+          "name": "GLM-5.4",
+          "input": 9.94,
+          "cachedInput": 1.846,
+          "output": 31.24
+        },
+        "kimi-k2.7-code": {
+          "name": "Kimi K2.7 Code",
+          "input": 6.745,
+          "cachedInput": 1.349,
+          "output": 28.4
+        },
+        "kimi-k2.7-code-highspeed": {
+          "name": "Kimi K2.7 Code Highspeed",
+          "input": 13.49,
+          "cachedInput": 2.698,
+          "output": 56.8
+        },
+        "deepseek-v4.1-flash-1214": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "input": 1.065,
+          "cachedInput": 0.0213,
+          "output": 4.26
+        },
+        "hy3": {
+          "name": "Hy3",
+          "input": 0.9372,
+          "cachedInput": 0.2343,
+          "output": 3.7488
+        },
+        "glm-5.3-flashx": {
+          "name": "GLM-5.3-FlashX",
+          "input": 2.627,
+          "cachedInput": 0.5325,
+          "output": 8.875
+        },
+        "step-5": {
+          "name": "Step 5",
+          "input": 7.1,
+          "cachedInput": 0.71,
+          "output": 19.17
+        },
+        "kimi-k2.8-preview": {
+          "name": "Kimi K2.8 Preview",
+          "input": 7.1,
+          "cachedInput": 1.775,
+          "output": 28.4
+        },
+        "step-5-preview": {
+          "name": "Step 5 Preview",
+          "input": 7.1,
+          "cachedInput": 0.355,
+          "output": 19.17
+        },
+        "kimi-k3": {
+          "name": "Kimi K3",
+          "input": 21.3,
+          "cachedInput": 2.13,
+          "output": 106.5
+        },
+        "deepseek-v4.1-flash-economy": {
+          "name": "DeepSeek V4.1 Flash Economy",
+          "input": 0.849593,
+          "cachedInput": 0.01699,
+          "output": 3.398372
+        },
+        "deepseek-v4-pro": {
+          "name": "DeepSeek V4 Pro",
+          "input": 12.354,
+          "cachedInput": 1.0295,
+          "output": 24.708
+        },
+        "glm-5.3": {
+          "name": "GLM-5.3",
+          "input": 9.94,
+          "cachedInput": 1.846,
+          "output": 31.24
+        },
+        "hy-mt3-lite": {
+          "name": "Hy-MT3 Lite",
+          "input": 0.3124,
+          "cachedInput": 0.3124,
+          "output": 1.2567
+        },
+        "mimo-v2.6-flash": {
+          "name": "MiMo-V2.6-Flash",
+          "input": 0.994,
+          "cachedInput": 0.01988,
+          "output": 1.988
+        },
+        "hy-mt3-plus": {
+          "name": "Hy-MT3 Plus",
+          "input": 0.5254,
+          "cachedInput": 0.5254,
+          "output": 2.0945
+        },
+        "hy-mt3-pro": {
+          "name": "Hy-MT3 Pro",
+          "input": 0.5254,
+          "cachedInput": 0.5254,
+          "output": 2.0945
+        },
+        "kimi-k3.1-pro-highspeed": {
+          "name": "Kimi K3.1 Pro Highspeed",
+          "input": 28.4,
+          "cachedInput": 1.42,
+          "output": 142.0
+        },
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "input": 1.065,
+          "cachedInput": 0.0213,
+          "output": 4.26
+        },
+        "kimi-k2.6": {
+          "name": "Kimi K2.6",
+          "input": 6.0918,
+          "cachedInput": 1.0295,
+          "output": 25.3186
+        },
+        "mimo-v2.6-pro": {
+          "name": "MiMo-V2.6-Pro",
+          "input": 3.0885,
+          "cachedInput": 0.02556,
+          "output": 6.177
+        },
+        "minimax-m4-highspeed": {
+          "name": "MiniMax-M4-Highspeed",
+          "input": 11.36,
+          "cachedInput": 0.71,
+          "output": 44.02
+        },
+        "minimax-m3.1-flash": {
+          "name": "MiniMax-M3.1-Flash",
+          "input": 1.065,
+          "cachedInput": 0.1065,
+          "output": 4.26
+        },
+        "hy4": {
+          "name": "Hy4",
+          "input": 5.9214,
+          "cachedInput": 0.2982,
+          "output": 17.7571
+        },
+        "deepseek/deepseek-flash": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "input": 1.065,
+          "cachedInput": 0.0213,
+          "output": 4.26
+        },
+        "deepseek/deepseek-v4-pro": {
+          "name": "DeepSeek V4 Pro 0813",
+          "input": 4.686,
+          "cachedInput": 0.1562,
+          "output": 14.058
+        }
+      }
+    },
+    "VOLCENGINE": {
+      "source": "volcengine",
+      "label": "火山引擎",
+      "models": {
+        "kimi-k3-1-pro-261024": {
+          "name": "Kimi K3.1 Pro",
+          "input": 13.818801,
+          "cachedInput": 1.381873,
+          "output": 72.283041
+        },
+        "doubao-seed-2-1-pro-260628": {
+          "name": "Seed 2.1 Pro",
+          "input": 6.32326,
+          "cachedInput": 1.264652,
+          "output": 31.616371
+        },
+        "coze-2-2-turbo-261215": {
+          "name": "Coze 2.2 Turbo",
+          "input": 3.172919,
+          "cachedInput": 0.158614,
+          "output": 15.864666
+        },
+        "doubao-seed-2-0-lite-260428": {
+          "name": "Seed 2.0 Lite",
+          "input": 0.632326,
+          "cachedInput": 0.126451,
+          "output": 3.793956
+        },
+        "deepseek-v4-pro-ga-260813": {
+          "name": "DeepSeek V4 Pro 0813",
+          "input": 9.48489,
+          "cachedInput": 0.316163,
+          "output": 28.454741
+        },
+        "deepseek-v4-flash-ga-260731": {
+          "name": "DeepSeek V4 Flash 0731",
+          "input": 3.16163,
+          "cachedInput": 0.105364,
+          "output": 9.48489
+        },
+        "doubao-seed-2-0-mini-260428": {
+          "name": "Seed 2.0 Mini",
+          "input": 0.210799,
+          "cachedInput": 0.042174,
+          "output": 2.107777
+        },
+        "doubao-seed-2-1-lite-260915": {
+          "name": "Seed 2.1 Lite",
+          "input": 0.850367,
+          "cachedInput": 0.170045,
+          "output": 2.870033
+        },
+        "doubao-seed-2-0-pro-260215": {
+          "name": "Seed 2.0 Pro",
+          "input": 3.372429,
+          "cachedInput": 0.6745,
+          "output": 16.862074
+        },
+        "doubao-seed-evolving": {
+          "name": "Seed Evolving",
+          "input": 3.178315,
+          "cachedInput": 0.158898,
+          "output": 15.891433
+        },
+        "doubao-seed-2-1-pro-260915": {
+          "name": "Seed 2.1 Pro",
+          "input": 6.37793,
+          "cachedInput": 1.275586,
+          "output": 31.889579
+        },
+        "deepseek-v4-1-flash-economy-261017": {
+          "name": "DeepSeek V4.1 Flash 1017 Economy",
+          "input": 0.850367,
+          "cachedInput": 0.01704,
+          "output": 3.401539
+        },
+        "doubao-seed-2-2-turbo-261215": {
+          "name": "Seed 2.2 Turbo",
+          "input": 3.178315,
+          "cachedInput": 0.158898,
+          "output": 15.891433
+        },
+        "glm-5-3-flash-260828": {
+          "name": "GLM-5.3-Flash",
+          "input": 0.843125,
+          "cachedInput": 0.242394,
+          "output": 2.950973
+        },
+        "doubao-seed-character-260628": {
+          "name": "Seed Character",
+          "input": 0.843125,
+          "cachedInput": 0.168625,
+          "output": 2.107777
+        },
+        "doubao-seed-translation-250915": {
+          "name": "Seed Translation",
+          "input": 1.277219,
+          "cachedInput": 1.277219,
+          "output": 3.831586
+        },
+        "glm-5-2-260617": {
+          "name": "GLM-5.2",
+          "input": 8.431037,
+          "cachedInput": 2.107777,
+          "output": 29.508665
+        },
+        "deepseek-v4-1-flash-261017": {
+          "name": "DeepSeek V4.1 Flash 1017",
+          "input": 1.063012,
+          "cachedInput": 0.021229,
+          "output": 4.251906
+        },
+        "deepseek-v4-1-flash-261214": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "input": 1.059462,
+          "cachedInput": 0.021158,
+          "output": 4.237706
+        },
+        "doubao-seed-2-1-turbo-260628": {
+          "name": "Seed 2.1 Turbo",
+          "input": 3.16163,
+          "cachedInput": 0.632326,
+          "output": 15.808221
+        },
+        "doubao-seed-character-251128": {
+          "name": "Seed Character 251128",
+          "input": 0.846107,
+          "cachedInput": 0.169193,
+          "output": 2.115303
+        },
+        "glm-5-4-261123": {
+          "name": "GLM-5.4",
+          "input": 8.506368,
+          "cachedInput": 2.126592,
+          "output": 29.772288
+        },
+        "deepseek-v4-1-flash-economy-261214": {
+          "name": "DeepSeek V4.1 Flash 1214 Economy",
+          "input": 0.847527,
+          "cachedInput": 0.016969,
+          "output": 3.390179
+        },
+        "deepseek-v4-1-flash-260910": {
+          "name": "DeepSeek V4.1 Flash",
+          "input": 1.063012,
+          "cachedInput": 0.021229,
+          "output": 4.251906
+        }
+      }
+    },
+    "XAI": {
+      "source": "xai",
+      "label": "xAI",
+      "models": {
+        "grok-4.6": {
+          "name": "Grok 4.6",
+          "input": 14.2,
+          "cachedInput": 3.55,
+          "output": 42.6
+        },
+        "grok-4.20-multi-agent-0309": {
+          "name": "Grok 4.20 Multi-Agent",
+          "input": 8.875,
+          "cachedInput": 1.42,
+          "output": 17.75
+        },
+        "grok-4.3": {
+          "name": "Grok 4.3",
+          "input": 8.875,
+          "cachedInput": 1.42,
+          "output": 17.75
+        },
+        "grok-4.7": {
+          "name": "Grok 4.7",
+          "input": 14.2,
+          "cachedInput": 3.55,
+          "output": 42.6
+        },
+        "grok-4.5": {
+          "name": "Grok 4.5",
+          "input": 14.2,
+          "cachedInput": 2.13,
+          "output": 42.6
+        },
+        "grok-4.20-0309-non-reasoning": {
+          "name": "Grok 4.20 (Non-Reasoning)",
+          "input": 8.875,
+          "cachedInput": 1.42,
+          "output": 17.75
+        },
+        "grok-4.20-0309-reasoning": {
+          "name": "Grok 4.20 (Reasoning)",
+          "input": 8.875,
+          "cachedInput": 1.42,
+          "output": 17.75
+        }
+      }
+    },
+    "XIAOMI_MIMO": {
+      "source": "xiaomi",
+      "label": "小米 MiMo",
+      "models": {
+        "mimo-v2.6-pro-ultraspeed": {
+          "name": "MiMo-V2.6-Pro-UltraSpeed",
+          "input": 30.885,
+          "cachedInput": 0.2556,
+          "output": 61.77
+        },
+        "mimo-v2.6-flash": {
+          "name": "MiMo-V2.6-Flash",
+          "input": 0.994,
+          "cachedInput": 0.01988,
+          "output": 1.988
+        },
+        "mimo-v2.6-pro": {
+          "name": "MiMo-V2.6-Pro",
+          "input": 3.0885,
+          "cachedInput": 0.02556,
+          "output": 6.177
+        }
+      }
+    },
+    "ZHIPU": {
+      "source": "zhipuai",
+      "label": "智谱",
+      "models": {
+        "glm-5v-turbo": {
+          "name": "GLM-5V-Turbo",
+          "input": 5.303558,
+          "cachedInput": 1.272817,
+          "output": 23.335499
+        },
+        "glm-5.3-flash": {
+          "name": "GLM-5.3-Flash",
+          "input": 0.848592,
+          "cachedInput": 0.243956,
+          "output": 2.970001
+        },
+        "glm-5.2": {
+          "name": "GLM-5.2",
+          "input": 8.485636,
+          "cachedInput": 2.121409,
+          "output": 29.699726
+        },
+        "glm-5.4": {
+          "name": "GLM-5.4",
+          "input": 8.485636,
+          "cachedInput": 2.121409,
+          "output": 29.699726
+        },
+        "glm-5.3-flashx": {
+          "name": "GLM-5.3-FlashX",
+          "input": 2.121409,
+          "cachedInput": 0.604636,
+          "output": 7.424967
+        },
+        "glm-5.3-flashx-legal": {
+          "name": "GLM-5.3-FlashX-Legal",
+          "input": 2.125953,
+          "cachedInput": 0.605914,
+          "output": 7.440871
+        },
+        "glm-4.6": {
+          "name": "GLM-4.6",
+          "input": 4.26,
+          "cachedInput": 0.781,
+          "output": 15.62
+        },
+        "glm-5.1": {
+          "name": "GLM-5.1",
+          "input": 6.364227,
+          "cachedInput": 1.378891,
+          "output": 25.456908
+        },
+        "glm-4.5-air": {
+          "name": "GLM-4.5-Air",
+          "input": 0.848592,
+          "cachedInput": 0.16969,
+          "output": 6.364227
+        },
+        "glm-5.3": {
+          "name": "GLM-5.3",
+          "input": 8.485636,
+          "cachedInput": 2.121409,
+          "output": 29.699726
+        },
+        "glm-4.7": {
+          "name": "GLM-4.7",
+          "input": 3.182149,
+          "cachedInput": 0.636444,
+          "output": 14.849863
+        },
+        "glm-4.5": {
+          "name": "GLM-4.5",
+          "input": 4.26,
+          "cachedInput": 0.781,
+          "output": 15.62
+        },
+        "glm-4.7-flashx": {
+          "name": "GLM-4.7-FlashX",
+          "input": 0.53037,
+          "cachedInput": 0.106074,
+          "output": 3.182149
+        },
+        "glm-4.6v": {
+          "name": "GLM-4.6V",
+          "input": 1.06074,
+          "cachedInput": 0.212148,
+          "output": 3.182149
+        },
+        "glm-4.5v": {
+          "name": "GLM-4.5V",
+          "input": 2.121409,
+          "cachedInput": 0.424296,
+          "output": 6.364227
+        },
+        "glm-5": {
+          "name": "GLM-5",
+          "input": 4.242818,
+          "cachedInput": 1.06074,
+          "output": 19.092681
+        }
+      }
+    }
+  }
+}

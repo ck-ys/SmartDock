@@ -39,7 +39,7 @@ public class AiCreditPlanBo {
     @DecimalMin(value = "0", message = "售价不能为负")
     private BigDecimal priceYuan;
 
-    @NotNull(message = "积分量不能为空")
+    /** 每周积分（可空：2026-12-30 定价中心以 totalCredits 为一期积分主入参，后端可派生 weekly） */
     @Min(value = 0, message = "积分量不能为负")
     @Max(value = 10000000, message = "积分量超出上限")
     private Integer weeklyCredits;
@@ -70,4 +70,10 @@ public class AiCreditPlanBo {
 
     @Size(max = 300, message = "描述不超过 300 字符")
     private String description;
+
+    /** 2026-12-30 定价中心 Q3：保底利润 0–20% 黄条二次确认（不传/ false 时后端 409 提示确认） */
+    private Boolean confirmLowMargin;
+
+    /** 2026-12-30 定价中心 Q3：编辑已有套餐且条款变化、存在生效订阅时必填 true 二次确认 */
+    private Boolean confirmExistingSubscribers;
 }

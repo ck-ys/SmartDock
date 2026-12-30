@@ -30,6 +30,9 @@ public interface IAiCreditService {
     /** 全量档位（含下架行，超管管理视角——下架后仍可见可再上架；step5 P2-5） */
     List<AiCreditPlan> plansAll();
 
+    /** 按主键取档位（含已下架行；P1-6：旧套餐停售后在订租户仍需当前档计算升配差价） */
+    AiCreditPlan planById(Long planId);
+
     /** 生效订阅（status=1 且 end_time>now）；无=Optional.empty（走钱包计费） */
     Optional<AiCreditSubscription> activeSubscription(String tenantId);
 
@@ -199,11 +202,26 @@ public interface IAiCreditService {
     /** 各档位当前生效订阅租户数（管理页改价影响提示：planCode → count） */
     java.util.Map<String, Long> activeTenantCountByPlan();
 
+    /**
+     * 2026-12-30 定价中心 Q5：套餐是否已到期（从未订阅=false；无 active 且最近一条订阅 end_time<=now=true）。
+     * 只由 AiBillingResolver.gate/gateBackground 在 hasPrepaidLayer 前调用，不改变结算分支。
+     */
+    boolean subscriptionExpired(String tenantId);
+
+    /** 2026-12-30 定价中心 Q5：当前租户钱包可用余额（客户页「套餐与加油包」展示） */
+    java.math.BigDecimal walletAvailable(String tenantId);
+
+    /** 2026-12-30 定价中心 Q3：某套餐当前生效订阅人数（编辑条款二次确认用） */
+    long activeSubscriberCount(Long planId);
+
     /** 档位新增/编辑（业务批8 Q4：任何参数可改；id 空=新增） */
     AiCreditPlan savePlan(com.smartdock.domain.bo.AiCreditPlanBo bo, Long operatorId);
 
     /** 档位上下架（enabled 1/0） */
     void changePlanStatus(Long planId, String enabled, Long operatorId);
+
+    /** 档位上下架（带 2026-12-30 定价中心保底利润 0–20% 二次确认） */
+    void changePlanStatus(Long planId, String enabled, Long operatorId, Boolean confirmLowMargin);
 
     record CreditSummary(boolean subscribed, String planCode, String planName, Date endTime,
                          long weeklyUsed, long weeklyCap, long windowUsed, long windowCap,

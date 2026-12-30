@@ -8,6 +8,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.core.service.ConfigService;
 import org.dromara.common.tenant.helper.TenantHelper;
+import com.smartdock.aibilling.domain.vo.PlanProfitVo;
+import com.smartdock.aibilling.domain.vo.ProviderPricingVo;
+import com.smartdock.aibilling.service.PricingConfigStore;
 import com.smartdock.aibilling.support.AiCreditPricing;
 import com.smartdock.domain.AiConfig;
 import com.smartdock.domain.AiCreditLedger;
@@ -39,6 +42,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -62,6 +66,8 @@ public class AiCreditServiceImpl implements IAiCreditService {
     private final IAiModelPriceService priceService;
     /** 额度三级管控批（Q22=1）：平台加价系数存 sys_config（键见 PLATFORM_FACTOR_KEY） */
     private final ConfigService configService;
+    /** 2026-12-30 定价中心 Q3/Q4：套餐双利润与保底护栏（默认 K / 最低生效倍率） */
+    private final PricingConfigStore pricingConfigStore;
 
     /** Q22=1：平台加价系数键——扣分 = 一轮成本 × 100 × 平台系数 × 手工系数；缺省 1.0 */
     public static final String PLATFORM_FACTOR_KEY = "ai.credit.platform-factor";
@@ -82,6 +88,14 @@ public class AiCreditServiceImpl implements IAiCreditService {
         return TenantHelper.ignore(() -> planMapper.selectList(
             new LambdaQueryWrapper<AiCreditPlan>()
                 .orderByAsc(AiCreditPlan::getId)));
+    }
+
+    @Override
+    public AiCreditPlan planById(Long planId) {
+        if (planId == null) {
+            return null;
+        }
+        return TenantHelper.ignore(() -> planMapper.selectById(planId));
     }
 
     @Override
@@ -262,6 +276,39 @@ public class AiCreditServiceImpl implements IAiCreditService {
         // 出现两份套餐都付钱、后提交者把对方刚生效的套餐翻掉。
         ledgerMapper.lockTenantCredit(tenantId);
         AiCreditPlan plan = requirePlan(planCode, "SUBSCRIBE");
+        int weeks = plan.getDurationWeeks() == null || plan.getDurationWeeks() <= 0 ? 12 : plan.getDurationWeeks();
+        Date now = new Date();
+        // 2026-12-30 定价中心 Q5：同档续费原地顺延——不翻旧行、不插新行，保留 start_time（周池起算日不变），
+        // end_time = max(now, 当前到期日) + 周期。
+        Optional<AiCreditSubscription> currentOpt = activeSubscription(tenantId);
+        if (currentOpt.isPresent() && plan.getPlanCode().equals(currentOpt.get().getPlanCode())) {
+            AiCreditSubscription current = currentOpt.get();
+            Date base = current.getEndTime() != null && current.getEndTime().after(now) ? current.getEndTime() : now;
+            Date newEnd = Date.from(base.toInstant().atZone(ZoneId.systemDefault())
+                .toLocalDateTime().plusWeeks(weeks).atZone(ZoneId.systemDefault()).toInstant());
+            TenantHelper.ignore(() -> subscriptionMapper.update(null,
+                new LambdaUpdateWrapper<AiCreditSubscription>()
+                    .eq(AiCreditSubscription::getId, current.getId())
+                    .eq(AiCreditSubscription::getTenantId, tenantId)
+                    .set(AiCreditSubscription::getPlanId, plan.getId())
+                    .set(AiCreditSubscription::getPlanName, plan.getPlanName())
+                    .set(AiCreditSubscription::getEndTime, newEnd)));
+            current.setPlanId(plan.getId());
+            current.setPlanName(plan.getPlanName());
+            current.setEndTime(newEnd);
+            // P0 回修（2026-12-30 预审）：续费钱包扣款幂等 bizId 不能用订阅行 ID——首次订阅已用它
+            // 生成过幂等键，沿用会命中旧流水跳过扣款。先落续费账本行，再用本次账本行 ID 作为 bizId。
+            Long renewalLedgerId = ledgerRow(tenantId, "SUBSCRIBE", 0, "续费顺延 " + plan.getPlanName()
+                + "（" + plan.getWeeklyCredits() + " 积分/周 × " + weeks + " 周，到期 "
+                + new java.text.SimpleDateFormat("yyyy-MM-dd").format(newEnd) + "）"
+                + (grant ? "【赠送续费】" : "【已扣钱包 " + plan.getPriceYuan().stripTrailingZeros().toPlainString() + " 元】"), operatorId);
+            if (grant) {
+                log.info("[AiCredit] 赠送续费顺延(不扣钱包): tenant={} plan={} operator={}", tenantId, planCode, operatorId);
+            } else {
+                chargeWallet(tenantId, plan, "AI_CREDIT_SUBSCRIBE", renewalLedgerId, "续费 " + plan.getPlanName());
+            }
+            return current;
+        }
         // 三审回修（m3 P0/dspro P1-1/glm53 P2 三席合议）：旧 active 行批量翻 0（UPDATE 而非
         // selectOne+updateById——双 active 残留时 selectOne 抛 TooManyResults 使订阅永久 500）；
         // 并发第二条由部分唯一索引 uk_credit_sub_active 兜底撞键，翻友好话术
@@ -270,8 +317,6 @@ public class AiCreditServiceImpl implements IAiCreditService {
                 .eq(AiCreditSubscription::getTenantId, tenantId)
                 .eq(AiCreditSubscription::getStatus, "1")
                 .set(AiCreditSubscription::getStatus, "0")));
-        int weeks = plan.getDurationWeeks() == null || plan.getDurationWeeks() <= 0 ? 12 : plan.getDurationWeeks();
-        Date now = new Date();
         AiCreditSubscription sub = new AiCreditSubscription();
         sub.setId(IdWorker.getId());
         sub.setTenantId(tenantId);
@@ -350,7 +395,8 @@ public class AiCreditServiceImpl implements IAiCreditService {
         sub.setPlanId(newPlan.getId());
         sub.setPlanCode(newPlan.getPlanCode());
         sub.setPlanName(newPlan.getPlanName());
-        sub.setStartTime(now);
+        // 2026-12-30 定价中心 Q5：升档新行沿用原订阅 start_time（周池起算日不变），到期时间也不变
+        sub.setStartTime(current.getStartTime());
         sub.setEndTime(current.getEndTime());
         sub.setStatus("1");
         sub.setCreateBy(operatorId);
@@ -376,6 +422,8 @@ public class AiCreditServiceImpl implements IAiCreditService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void boost(String tenantId, String planCode, Long operatorId, boolean grant) {
+        // 2026-12-30 定价中心 Q5：与订阅/结算共用同一把租户锁，串行化加油包入账
+        ledgerMapper.lockTenantCredit(tenantId);
         AiCreditPlan plan = requirePlan(planCode, "BOOST");
         if (plan.getWeeklyCredits() != null && plan.getWeeklyCredits() > 0) {
             // BOOST 档的积分量借用 weekly_credits 列——语义在 remark 里说人话
@@ -766,7 +814,7 @@ public class AiCreditServiceImpl implements IAiCreditService {
             return;
         }
         List<Long> ids = rows.stream().map(AiCreditLedger::getCreateBy)
-            .filter(java.util.Objects::nonNull).distinct().toList();
+            .filter(Objects::nonNull).distinct().toList();
         if (ids.isEmpty()) {
             return;
         }
@@ -913,6 +961,47 @@ public class AiCreditServiceImpl implements IAiCreditService {
     }
 
     @Override
+    public boolean subscriptionExpired(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return false;
+        }
+        if (activeSubscription(tenantId).isPresent()) {
+            return false;
+        }
+        // P2-1 回修（2026-12-30 预审）：只看 status='1' 的订阅行——切换/升档留下的旧行
+        // status=0 可能 end_time 仍在未来，混入会掩盖已经到期的状态
+        AiCreditSubscription latest = TenantHelper.ignore(() -> subscriptionMapper.selectOne(
+            new LambdaQueryWrapper<AiCreditSubscription>()
+                .eq(AiCreditSubscription::getTenantId, tenantId)
+                .eq(AiCreditSubscription::getStatus, "1")
+                .orderByDesc(AiCreditSubscription::getEndTime)
+                .orderByDesc(AiCreditSubscription::getId)
+                .last("LIMIT 1")));
+        return latest != null && latest.getEndTime() != null && !latest.getEndTime().after(new Date());
+    }
+
+    @Override
+    public BigDecimal walletAvailable(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return BigDecimal.ZERO;
+        }
+        return tenantWalletService.availableBalanceOf(tenantId);
+    }
+
+    @Override
+    public long activeSubscriberCount(Long planId) {
+        if (planId == null) {
+            return 0L;
+        }
+        Long count = TenantHelper.ignore(() -> subscriptionMapper.selectCount(
+            new LambdaQueryWrapper<AiCreditSubscription>()
+                .eq(AiCreditSubscription::getPlanId, planId)
+                .eq(AiCreditSubscription::getStatus, "1")
+                .gt(AiCreditSubscription::getEndTime, new Date())));
+        return count == null ? 0L : count;
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public AiCreditPlan savePlan(AiCreditPlanBo bo, Long operatorId) {
         if (bo.getId() == null) {
@@ -925,6 +1014,10 @@ public class AiCreditServiceImpl implements IAiCreditService {
             plan.setId(IdWorker.getId());
             applyPlanFields(plan, bo, true);
             plan.setEnabled("1");
+            if ("SUBSCRIBE".equals(plan.getKind())) {
+                enforcePlanProfitGuard(plan, evaluatePlanProfit(plan, "1"),
+                    Boolean.TRUE.equals(bo.getConfirmLowMargin()));
+            }
             TenantHelper.ignore(() -> planMapper.insert(plan));
             log.info("[AiCredit] 新增套餐: code={} name={} operator={}", bo.getPlanCode(), bo.getPlanName(), operatorId);
             return plan;
@@ -933,7 +1026,35 @@ public class AiCreditServiceImpl implements IAiCreditService {
         if (plan == null) {
             throw new ServiceException("套餐不存在: " + bo.getId(), 404);
         }
+        BigDecimal oldPrice = plan.getPriceYuan();
+        Integer oldWeekly = plan.getWeeklyCredits();
+        Integer oldWindow = plan.getWindowCredits();
+        Integer oldHours = plan.getWindowHours();
+        Integer oldWeeks = plan.getDurationWeeks();
+        Long oldTotal = plan.getTotalCredits();
+        // P2-3 回修（2026-12-30 预审）：旧行 totalCredits/window/hours 为空时按派生有效值比较，
+        // 否则仅改名称也会被误判为条款变更、前端又没有确认框可用（老套餐永久 409）
+        Long oldTotalEffective = oldTotal != null ? oldTotal
+            : (oldWeekly == null ? null : (long) oldWeekly * Math.max(1, oldWeeks == null ? 4 : oldWeeks));
+        Integer oldWindowEffective = oldWindow != null ? oldWindow
+            : (oldWeekly == null ? null : (int) Math.ceil(oldWeekly * 0.20d));
+        Integer oldHoursEffective = oldHours != null ? oldHours : 5;
         applyPlanFields(plan, bo, false);
+        boolean termsChanged = !sameMoney(oldPrice, plan.getPriceYuan())
+            || !Objects.equals(oldWeekly, plan.getWeeklyCredits())
+            || !Objects.equals(oldWindowEffective, plan.getWindowCredits())
+            || !Objects.equals(oldHoursEffective, plan.getWindowHours())
+            || !Objects.equals(oldWeeks, plan.getDurationWeeks())
+            || !Objects.equals(oldTotalEffective, plan.getTotalCredits());
+        if ("SUBSCRIBE".equals(plan.getKind())) {
+            PlanProfitVo profit = evaluatePlanProfit(plan, plan.getEnabled());
+            long subscribers = profit.getActiveSubscribers() == null ? 0L : profit.getActiveSubscribers();
+            if (termsChanged && subscribers > 0 && !Boolean.TRUE.equals(bo.getConfirmExistingSubscribers())) {
+                throw new ServiceException("套餐「" + plan.getPlanName() + "」条款有变化，当前有 " + subscribers
+                    + " 个租户正在订阅；确认继续保存请勾选二次确认后重试。", 409);
+            }
+            enforcePlanProfitGuard(plan, profit, Boolean.TRUE.equals(bo.getConfirmLowMargin()));
+        }
         TenantHelper.ignore(() -> planMapper.updateById(plan));
         log.info("[AiCredit] 编辑套餐: code={} name={} operator={}", plan.getPlanCode(), bo.getPlanName(), operatorId);
         return plan;
@@ -942,7 +1063,8 @@ public class AiCreditServiceImpl implements IAiCreditService {
     /**
      * BO 字段落实体。planCode/kind 是技术键：新增按 BO 落；编辑忽略（改 code 会让存量
      * 订阅行的 plan_code 断链、改 kind 会漂移扣费语义——前端编辑表单两字段只读）。
-     * 窗口两参数允许 null：编辑=保旧值，新增=窗口时长 5h、窗口上限取周池 20%。
+     * 2026-12-30 定价中心 Q3：totalCredits（一期积分）为主入参，weekly/window 缺省自动派生：
+     * 每周 = ceil(一期积分 ÷ 周期)，5h 窗口上限 = ceil(每周 × 20%)；周期缺省 SUBSCRIBE=4 周、BOOST=0。
      */
     private void applyPlanFields(AiCreditPlan plan, AiCreditPlanBo bo, boolean isNew) {
         if (isNew) {
@@ -951,15 +1073,64 @@ public class AiCreditServiceImpl implements IAiCreditService {
         }
         plan.setPlanName(bo.getPlanName());
         plan.setPriceYuan(bo.getPriceYuan());
-        plan.setWeeklyCredits(bo.getWeeklyCredits());
-        plan.setWindowCredits(bo.getWindowCredits() != null ? bo.getWindowCredits()
-            : (isNew ? Math.max(0, bo.getWeeklyCredits() / 5) : plan.getWindowCredits()));
-        plan.setWindowHours(bo.getWindowHours() != null ? bo.getWindowHours()
-            : (isNew ? 5 : plan.getWindowHours()));
-        plan.setDurationWeeks(bo.getDurationWeeks() != null ? bo.getDurationWeeks()
-            : (isNew ? 12 : plan.getDurationWeeks()));
-        plan.setWebsearchLimitPerUserDaily(bo.getWebsearchLimitPerUserDaily() != null
-            ? bo.getWebsearchLimitPerUserDaily() : (isNew ? 0 : plan.getWebsearchLimitPerUserDaily()));
+        int weeks;
+        if (bo.getDurationWeeks() != null) {
+            weeks = bo.getDurationWeeks();
+        } else if (isNew) {
+            weeks = "BOOST".equals(plan.getKind()) ? 0 : 4;
+        } else {
+            weeks = plan.getDurationWeeks() == null ? 4 : plan.getDurationWeeks();
+        }
+        plan.setDurationWeeks(weeks);
+        if ("SUBSCRIBE".equals(plan.getKind()) && weeks <= 0) {
+            throw new ServiceException("订阅周期至少 1 周", 400);
+        }
+        Long total = bo.getTotalCredits();
+        if (total == null) {
+            if (bo.getWeeklyCredits() != null) {
+                total = (long) bo.getWeeklyCredits() * Math.max(1, weeks);
+            } else if (!isNew && plan.getTotalCredits() != null) {
+                total = plan.getTotalCredits();
+            } else if (!isNew && plan.getWeeklyCredits() != null) {
+                total = (long) plan.getWeeklyCredits() * Math.max(1, weeks);
+            }
+        }
+        if ("SUBSCRIBE".equals(plan.getKind()) && (total == null || total <= 0)) {
+            throw new ServiceException("一期积分必须大于 0", 400);
+        }
+        plan.setTotalCredits(total);
+        int weekly;
+        if (bo.getWeeklyCredits() != null) {
+            weekly = bo.getWeeklyCredits();
+        } else if (total != null && weeks > 0) {
+            weekly = (int) Math.ceil((double) total / weeks);
+        } else if (!isNew && plan.getWeeklyCredits() != null) {
+            weekly = plan.getWeeklyCredits();
+        } else {
+            throw new ServiceException("一期积分与每周积分不能同时为空", 400);
+        }
+        plan.setWeeklyCredits(weekly);
+        int derivedWindow = (int) Math.ceil(weekly * 0.20d);
+        if ("BOOST".equals(plan.getKind())) {
+            // 加油包不受 5h 窗口限制：窗口上限固定 0（除非显式传入）
+            plan.setWindowCredits(bo.getWindowCredits() != null ? bo.getWindowCredits()
+                : (isNew || plan.getWindowCredits() == null ? 0 : plan.getWindowCredits()));
+        } else if (bo.getWindowCredits() != null) {
+            plan.setWindowCredits(bo.getWindowCredits());
+        } else if (isNew || bo.getWeeklyCredits() != null || bo.getTotalCredits() != null
+            || plan.getWindowCredits() == null) {
+            plan.setWindowCredits(derivedWindow);
+        }
+        Integer hours = bo.getWindowHours();
+        if (hours == null) {
+            hours = isNew ? 5 : (plan.getWindowHours() == null ? 5 : plan.getWindowHours());
+        }
+        plan.setWindowHours(hours);
+        Integer wsLimit = bo.getWebsearchLimitPerUserDaily();
+        if (wsLimit == null) {
+            wsLimit = isNew ? Integer.valueOf(0) : plan.getWebsearchLimitPerUserDaily();
+        }
+        plan.setWebsearchLimitPerUserDaily(wsLimit);
         // 额度三级管控批（Q18=1）：建议值同口径——没传=保旧值（新增落 NULL=没建议）
         plan.setSuggestedDailyCreditPerUser(bo.getSuggestedDailyCreditPerUser() != null
             ? bo.getSuggestedDailyCreditPerUser() : (isNew ? null : plan.getSuggestedDailyCreditPerUser()));
@@ -969,6 +1140,12 @@ public class AiCreditServiceImpl implements IAiCreditService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void changePlanStatus(Long planId, String enabled, Long operatorId) {
+        changePlanStatus(planId, enabled, operatorId, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void changePlanStatus(Long planId, String enabled, Long operatorId, Boolean confirmLowMargin) {
         if (!"0".equals(enabled) && !"1".equals(enabled)) {
             throw new ServiceException("状态只能是 0（下架）或 1（在售）", 400);
         }
@@ -976,9 +1153,58 @@ public class AiCreditServiceImpl implements IAiCreditService {
         if (plan == null) {
             throw new ServiceException("套餐不存在: " + planId, 404);
         }
+        if ("1".equals(enabled) && "SUBSCRIBE".equals(plan.getKind())) {
+            enforcePlanProfitGuard(plan, evaluatePlanProfit(plan, "1"),
+                Boolean.TRUE.equals(confirmLowMargin));
+        }
         plan.setEnabled(enabled);
         TenantHelper.ignore(() -> planMapper.updateById(plan));
         log.info("[AiCredit] 套餐{}: code={} operator={}", "1".equals(enabled) ? "上架" : "下架", plan.getPlanCode(), operatorId);
+    }
+
+    /** 2026-12-30 定价中心 Q3/Q4：按平台当前配置算套餐双利润（含所有租户已配置模型参与 minM） */
+    private PlanProfitVo evaluatePlanProfit(AiCreditPlan plan, String enabledOverride) {
+        PricingConfigStore.Snapshot snap = pricingConfigStore.snapshot();
+        List<ProviderPricingVo> providers = pricingConfigStore.buildProviders(snap,
+            pricingConfigStore.listAllConfigs());
+        PricingConfigStore.MinResult min = pricingConfigStore.computeMin(providers, snap.defaultMultiplier());
+        PlanProfitVo vo = pricingConfigStore.toPlanProfitVo(plan, snap.defaultMultiplier(),
+            min.minMultiplier(), pricingConfigStore.activeSubscriberCounts());
+        if (enabledOverride != null) {
+            vo.setEnabled(enabledOverride);
+            vo.setBlocking("1".equals(enabledOverride) && "RED".equals(vo.getProfitLevel()));
+        }
+        return vo;
+    }
+
+    /** 保底利润护栏：<0 拒绝；0–20% 需 confirmLowMargin=true */
+    private static void enforcePlanProfitGuard(AiCreditPlan plan, PlanProfitVo profit, boolean confirmed) {
+        if (profit == null || profit.getFloorProfit() == null) {
+            return;
+        }
+        BigDecimal floor = profit.getFloorProfit();
+        if (floor.signum() < 0) {
+            throw new ServiceException("套餐「" + plan.getPlanName() + "」按当前最低生效倍率计算保底利润为 "
+                + percent(floor) + "，低于 0，不能保存或上架；请提高售价、减少一期积分或调高最低生效倍率。", 409);
+        }
+        if (floor.compareTo(new BigDecimal("0.20")) < 0 && !confirmed) {
+            throw new ServiceException("套餐「" + plan.getPlanName() + "」保底利润仅 " + percent(floor)
+                + "（低于 20%），请确认后重试。", 409);
+        }
+    }
+
+    private static String percent(BigDecimal ratio) {
+        return ratio.multiply(new BigDecimal("100")).setScale(1, RoundingMode.HALF_UP).toPlainString() + "%";
+    }
+
+    private static boolean sameMoney(BigDecimal a, BigDecimal b) {
+        if (a == null && b == null) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        return a.compareTo(b) == 0;
     }
 
     /* ================= 内部 ================= */

@@ -26,6 +26,10 @@ import java.math.RoundingMode;
 @RequiredArgsConstructor
 public class AiBillingResolver {
 
+    /** 2026-12-30 定价中心 Q5：套餐到期且余额兜底关闭时的统一阻断话术 */
+    public static final String SUBSCRIPTION_EXPIRED_MESSAGE =
+        "套餐已到期，已停止套餐积分；请续费或购买新套餐；如要继续用钱包余额请先开启余额兜底。";
+
     private final IAiCreditService creditService;
     private final TenantWalletService walletService;
 
@@ -58,6 +62,13 @@ public class AiBillingResolver {
         String blockedMessage = walletService.walletBlockedMessage(tenantId);
         if (blockedMessage != null) {
             return new Gate(true, blockedMessage, Gate.Source.WALLET_ONLY, 0, 0);
+        }
+        // 2026-12-30 定价中心 Q5：套餐到期即停——到期且兜底关=阻断提示续费；兜底开=按纯钱包走现有逻辑
+        if (creditService.subscriptionExpired(tenantId)) {
+            if (!walletFallbackEnabled(tenantId)) {
+                return new Gate(true, SUBSCRIPTION_EXPIRED_MESSAGE, Gate.Source.WALLET_ONLY, 0, 0);
+            }
+            return new Gate(false, null, Gate.Source.WALLET_ONLY, 0, 0);
         }
         if (!hasPrepaidLayer(tenantId)) {
             return new Gate(false, null, Gate.Source.WALLET_ONLY, 0, 0);
@@ -94,6 +105,13 @@ public class AiBillingResolver {
         String blockedMessage = walletService.walletBlockedMessage(tenantId);
         if (blockedMessage != null) {
             return BackgroundGate.wallet(FallbackDecision.block(blockedMessage));
+        }
+        // 2026-12-30 定价中心 Q5：套餐到期即停（后台调用同样先拦；兜底开才走钱包判定）
+        if (creditService.subscriptionExpired(tenantId)) {
+            if (!walletFallbackEnabled(tenantId)) {
+                return BackgroundGate.wallet(FallbackDecision.block(SUBSCRIPTION_EXPIRED_MESSAGE));
+            }
+            return BackgroundGate.wallet(walletService.checkSufficientOrFallback(tenantId, serviceCode, estimateCny));
         }
         if (!hasPrepaidLayer(tenantId)) {
             return BackgroundGate.wallet(walletService.checkSufficientOrFallback(tenantId, serviceCode, estimateCny));

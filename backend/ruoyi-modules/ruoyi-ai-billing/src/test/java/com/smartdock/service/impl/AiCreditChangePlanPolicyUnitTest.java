@@ -1,5 +1,6 @@
 package com.smartdock.service.impl;
 
+import com.smartdock.aibilling.service.PricingConfigStore;
 import com.smartdock.domain.AiCreditPlan;
 import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.mapper.AiConfigMapper;
@@ -46,6 +47,7 @@ class AiCreditChangePlanPolicyUnitTest {
     private final TenantWalletService tenantWalletService = mock(TenantWalletService.class);
     private final IAiModelPriceService priceService = mock(IAiModelPriceService.class);
     private final ConfigService configService = mock(ConfigService.class);
+    private final PricingConfigStore pricingConfigStore = mock(PricingConfigStore.class);
 
     /** LambdaUpdateWrapper.set(...) 会立即解析列名，纯单测没有 MyBatis 启动流程，先注册表元数据 */
     @BeforeAll
@@ -56,7 +58,7 @@ class AiCreditChangePlanPolicyUnitTest {
 
     private AiCreditServiceImpl service() {
         return new AiCreditServiceImpl(planMapper, subscriptionMapper, ledgerMapper, billingModeMapper,
-            aiConfigMapper, tenantWalletService, priceService, configService);
+            aiConfigMapper, tenantWalletService, priceService, configService, pricingConfigStore);
     }
 
     @Test
