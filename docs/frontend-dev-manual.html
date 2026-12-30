@@ -414,12 +414,12 @@
       </div>
 
       <h3 id="s-2-4">本地起项目</h3>
-      <div class="code"><span class="file">前端（固定 5188，strictPort）</span><pre>cd frontend
+      <div class="code"><span class="file">前端（默认 5188，strictPort）</span><pre>cd frontend
 npm install
 npx vite --port 5188 --host --strictPort</pre></div>
       <div class="callout warn">
         <span class="t">重启前先确认旧进程已退</span>
-        <p>Windows 下 npx 的 vite 子进程会残留占端口。端口被占就清理进程，不要改用 5189 之类的跳号端口。</p>
+        <p>Windows 下 npx 的 vite 子进程会残留占端口。端口被占就清理进程；本机多路并行按仓根 <code>AGENTS-LOCAL.md</code> 登记端口（5188–5197），默认/验收仍用 5188。</p>
       </div>
 
       <h3 id="s-2-5">页面模块地图：99 个 .vue 按域分组</h3>
@@ -1738,16 +1738,16 @@ frontend/src/assets/styles/tokens-baseline.json // 存量豁免，只减不增</
         <table>
           <thead><tr><th>项</th><th>值</th><th>说明</th></tr></thead>
           <tbody>
-            <tr><td>前端端口</td><td>5188</td><td><code>--strictPort</code>，被占就报错</td></tr>
-            <tr><td>后端端口</td><td>8090</td><td>单实例</td></tr>
-            <tr><td>代理前缀</td><td><code>/dev-api</code></td><td>转发到 <code>http://localhost:8090</code></td></tr>
+            <tr><td>前端端口</td><td>5188</td><td><code>--strictPort</code>，被占就报错；多路并行按仓根 <code>AGENTS-LOCAL.md</code> 登记（5188–5197）</td></tr>
+            <tr><td>后端端口</td><td>8090</td><td>默认单实例；多路并行按 <code>AGENTS-LOCAL.md</code> 登记（8090–8099）</td></tr>
+            <tr><td>代理前缀</td><td><code>/dev-api</code></td><td>默认转发到 <code>http://localhost:8090</code>，可用 <code>VITE_API_PROXY_TARGET</code> 覆盖</td></tr>
             <tr><td>生产前缀</td><td><code>VITE_APP_BASE_API</code></td><td>由部署环境注入</td></tr>
           </tbody>
         </table>
       </div>
       <div class="callout danger">
-        <span class="t">不许开第三个端口</span>
-        <p>包括 5189/5190 等跳号端口，以及 <code>python -m http.server</code> 这类临时静态服务。需要预览 HTML 就直接 <code>file://</code> 打开。</p>
+        <span class="t">默认端口与临时服务</span>
+        <p>默认只开 5188 / 8090；本机多路并行的前端 5188–5197、后端 8090–8099 按仓根 <code>AGENTS-LOCAL.md</code> 登记。禁止 <code>python -m http.server</code> 这类临时静态服务；需要预览 HTML 就直接 <code>file://</code> 打开。</p>
       </div>
 
       <h3 id="s-10-2">环境变量</h3>

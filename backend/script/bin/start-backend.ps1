@@ -1,7 +1,8 @@
 ﻿#!/usr/bin/env pwsh
-# 本机/可信服务器启动后端（8090）：自动加载 gitignored 的 backend\config\smartdock.yml。
+# 本机/可信服务器启动后端（默认 8090，可用 SMARTDOCK_SERVER_PORT 覆盖）：自动加载 gitignored 的 backend\config\smartdock.yml。
 # 没有该文件时仍兼容环境变量 SMARTDOCK_AI_CONFIG_KEY / SMARTDOCK_MCP_HEADERS_KEY。
 # 可用 $env:SMARTDOCK_CONFIG_FILE 指定另一份 YAML（相对路径按 backend 目录解析）。
+# 命令行已带 --server.port 时不再追加默认端口参数。
 
 $ErrorActionPreference = 'Stop'
 
@@ -40,9 +41,23 @@ if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+$port = '8090'
+if ($env:SMARTDOCK_SERVER_PORT) {
+    $port = $env:SMARTDOCK_SERVER_PORT
+}
+$hasPortArg = $false
+foreach ($arg in $args) {
+    if ($arg -like '--server.port=*' -or $arg -eq '--server.port') {
+        $hasPortArg = $true
+    }
+}
+
 Push-Location $backendDir
 try {
-    $javaArgs = @('-Duser.timezone=GMT+8', '-Dfile.encoding=UTF-8', '-Dsun.jnu.encoding=UTF-8', '-jar', $jar, '--server.port=8090')
+    $javaArgs = @('-Duser.timezone=GMT+8', '-Dfile.encoding=UTF-8', '-Dsun.jnu.encoding=UTF-8', '-jar', $jar)
+    if (-not $hasPortArg) {
+        $javaArgs += "--server.port=$port"
+    }
     if ($hasConfig) {
         $uriPath = ($configArg -replace '\\', '/')
         $javaArgs += "--spring.config.additional-location=optional:file:$uriPath"
