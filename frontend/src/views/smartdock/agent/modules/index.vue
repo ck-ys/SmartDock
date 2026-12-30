@@ -49,7 +49,7 @@
         <span>
           开关即时生效，不需要重启。关闭模块不删表、不删授权；画像保留期清理在关闭期间暂停，重开后按保留期继续（到期历史会被清理）。
           <!-- 后半句是给能开关的人看的操作提示（企业后台用户管理页上没有「关闭全部业务」按钮，2026-12-14 真机目检） -->
-          <template v-if="canEdit">老库升级后默认全部开着；想一次关完，点「关闭全部业务」，系统会按依赖顺序关、不留下起不来的组合。</template>
+          <template v-if="canEdit">{{ MODULE_DEFAULT_DESC }}；想一次关完，点「关闭全部业务」，系统会按依赖顺序关、不留下起不来的组合。</template>
         </span>
       </div>
 
@@ -124,7 +124,7 @@
               <span>{{ descOf(m) }}</span>
               <!-- 已关闭的模块这里留空：状态已在模块名旁的徽章上；文件安全的徽章是「管理页关 · 审查开」，
                    再补一句「已关闭」反而自相矛盾（2026-12-14 真机目检） -->
-              <button v-if="m.enabled" class="mod-btn primary small" type="button" @click.stop="goUse(m)">去使用</button>
+              <button v-if="canUse(m)" class="mod-btn primary small" type="button" @click.stop="goUse(m)">去使用</button>
             </div>
           </div>
         </div>
@@ -256,6 +256,7 @@ import IconSpan from '@/components/Assistant/IconSpan.vue';
 import Pagination from '@/components/Pagination/index.vue';
 import { copyText } from '@/components/ModuleDisabledState/copyText';
 import { useUserStore } from '@/store/modules/user';
+import { usePermissionStore } from '@/store/modules/permission';
 import { useModuleStore } from '@/store/modules/module';
 import {
   applyModulePreset,
@@ -269,11 +270,13 @@ import {
 } from '@/api/smartdock/module';
 import { moduleMetaOf, requestText, subtitleFor, type ModuleMeta } from '@/api/smartdock/module/moduleMeta';
 import {
+  MODULE_DEFAULT_DESC,
   buildCascadeCloseDialog,
   buildCascadeOpenDialog,
   buildCloseAllDialog,
   buildMinimalDialog,
   buildRestoreDialog,
+  canGoUseModule,
   canViewAudit,
   extraBadges,
   statusBadge,
@@ -287,6 +290,7 @@ import ReasonDialog from './ReasonDialog.vue';
 const router = useRouter();
 const userStore = useUserStore();
 const moduleStore = useModuleStore();
+const permissionStore = usePermissionStore();
 
 const allowed = computed(() => {
   const perms: string[] = userStore.permissions || [];
@@ -565,6 +569,10 @@ function onDrawerCopy() {
 }
 
 /* ---------- 去使用 / 去扩展市场 ---------- */
+function canUse(target: ModuleVo): boolean {
+  return canGoUseModule(target, permissionStore.getRoutes());
+}
+
 function goUse(target: ModuleVo) {
   if (!target.entryPath) {
     ElMessage.warning('这个模块还没有配置入口');

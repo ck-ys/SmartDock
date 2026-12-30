@@ -18,15 +18,18 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 对账告警发布单测(批C 2026-09-24, glm53 P1-1/P2-4 补; 批2 2026-09-25 Q6:A/Q7-⑨ 刷新):
- * ① 默认租户超管直收(事件字段契约+noticeType字面量+每日去重键);
+ * 对账告警发布单测(批C 2026-09-24, glm53 P1-1/P2-4 补; 批2 2026-09-25 Q6:A/Q7-⑨ 刷新;
+ * 2026-12-29 Q6.3 去重键改内容摘要):
+ * ① 默认租户超管直收(事件字段契约+noticeType字面量+内容摘要去重键，键内无日期);
  * ② 无 admin 角色用户的租户(如 900001 仅普通用户)降级平台超管: 通知挂 000000 租户+内容标注真实租户,
- *    去重键仍按真实业务租户(降级收件不影响"每租户每日一告");
- * ③ 发布失败吞异常不外抛(定时链路不中断)。
+ *    去重键仍按真实业务租户(降级收件不影响按差异去重);
+ * ③ 发布失败吞异常不外抛(定时链路不中断);
+ * ④ 同内容同键、内容变化换键(状态变化才重发)。
  *
  * @author smartdock
  */
@@ -59,8 +62,8 @@ class WalletAlertServicePublishReconcileUnitTest {
         assertThat(event.getNoticeType()).isEqualTo("WALLET_RECONCILE_MISMATCH");
         assertThat(event.getRefUrl()).isEqualTo("/tenant/tenant-wallet");
         assertThat(event.getContent()).isEqualTo("明细");
-        // Q6:A 每租户每日一告幂等键: walletReconcile:{tenantId}:{yyyyMMdd 北京日}
-        assertThat(event.getBusinessDedupKey()).matches("walletReconcile:000000:\\d{8}");
+        // Q6.3: 按标题+正文摘要去重（无日期），同一差异内容只告一次
+        assertThat(event.getBusinessDedupKey()).matches("walletReconcile:000000:[0-9a-f]{16}");
     }
 
     @Test
@@ -79,7 +82,26 @@ class WalletAlertServicePublishReconcileUnitTest {
         assertThat(event.getTenantId()).isEqualTo("000000");
         assertThat(event.getRecipientUserIds()).containsExactly(1L);
         assertThat(event.getContent()).startsWith("【租户 900001】明细");
-        assertThat(event.getBusinessDedupKey()).matches("walletReconcile:900001:\\d{8}");
+        assertThat(event.getBusinessDedupKey()).matches("walletReconcile:900001:[0-9a-f]{16}");
+    }
+
+    @Test
+    @Tag("dev")
+    void 同内容同去重键_内容变化换键_键内不含日期() {
+        when(recipientMapper.selectTenantAdminUserIds(eq("000000"))).thenReturn(List.of(1L));
+        WalletAlertService svc = service();
+        svc.publishReconcileAlert("000000", "钱包对账发现新差异", "差异：余额 1 元", Map.of());
+        svc.publishReconcileAlert("000000", "钱包对账发现新差异", "差异：余额 1 元", Map.of());
+        svc.publishReconcileAlert("000000", "钱包对账发现新差异", "差异：余额 2 元", Map.of());
+
+        ArgumentCaptor<WalletAlertEvent> captor = ArgumentCaptor.forClass(WalletAlertEvent.class);
+        verify(eventPublisher, times(3)).publishEvent(captor.capture());
+        List<WalletAlertEvent> events = captor.getAllValues();
+        // 同一内容（同一天或跨天）键稳定 → 下游 notice 唯一索引跳过，同一键不重复落库
+        assertThat(events.get(1).getBusinessDedupKey()).isEqualTo(events.get(0).getBusinessDedupKey());
+        assertThat(events.get(0).getBusinessDedupKey()).matches("walletReconcile:000000:[0-9a-f]{16}");
+        // 差异内容变化（状态变了）→ 换键才能再次提醒
+        assertThat(events.get(2).getBusinessDedupKey()).isNotEqualTo(events.get(0).getBusinessDedupKey());
     }
 
     @Test

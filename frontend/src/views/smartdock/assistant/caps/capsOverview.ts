@@ -17,6 +17,8 @@ export interface CapsOverviewInput {
   loading: boolean;
   canAutomation: boolean;
   canAudit: boolean;
+  /** 知识库尚未配置连接（区别于读取故障）：卡片显示 0 个 · 尚未连接 + 去配置 */
+  knowledgeUnconfigured?: boolean;
 }
 
 export interface CapsOverviewItem {
@@ -33,6 +35,13 @@ function countText(count: number | null, loading: boolean): string {
   if (loading) return '读取中…';
   if (count === null) return '读取失败';
   return `${count} 个`;
+}
+
+/** code=400 且提示「尚未配置知识库连接」= 租户还没配连接，不是接口坏了 */
+export function isKbUnconfiguredError(err: unknown): boolean {
+  const code = (err as { code?: unknown })?.code;
+  const msg = String((err as { message?: unknown })?.message ?? (err as { msg?: unknown })?.msg ?? '');
+  return Number(code) === 400 && msg.includes('尚未配置知识库连接');
 }
 
 export function buildCapsOverviewItems(input: CapsOverviewInput): CapsOverviewItem[] {
@@ -69,9 +78,9 @@ export function buildCapsOverviewItems(input: CapsOverviewInput): CapsOverviewIt
       key: 'knowledge',
       label: '知识库',
       icon: 'book',
-      count: c.knowledge,
-      countText: countText(c.knowledge, input.loading),
-      actionLabel: '去设置管理',
+      count: input.knowledgeUnconfigured ? 0 : c.knowledge,
+      countText: input.knowledgeUnconfigured && !input.loading ? '0 个 · 尚未连接' : countText(c.knowledge, input.loading),
+      actionLabel: input.knowledgeUnconfigured ? '去配置' : '去设置管理',
       to: '/agent/settings?s=knowledge'
     }
   ];

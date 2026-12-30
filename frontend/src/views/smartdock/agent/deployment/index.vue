@@ -4,7 +4,7 @@
       <div v-if="!vo && loading" class="dep-empty">正在读取部署形态…</div>
       <div v-else-if="!vo && error" class="dep-empty">
         <b>部署形态没读出来</b>
-        <p>{{ error }}</p>
+        <p>{{ normalizeDeploymentCopy(error) }}</p>
         <button class="dep-btn dep-btn--primary" type="button" @click="reload">重试</button>
       </div>
 
@@ -88,12 +88,12 @@
 
           <div v-if="checks.length" class="dep-check-grid">
             <div v-for="c in checks" :key="c.key" class="dep-check-cell">
-              <span class="dep-check-label">{{ c.label }}</span>
+              <span class="dep-check-label">{{ normalizeDeploymentCopy(c.label) }}</span>
               <div class="dep-check-value">
                 <b>{{ c.value }}</b>
                 <span class="dep-badge" :class="c.ok ? 'is-ok' : 'is-bad'">{{ c.ok ? '满足' : '不满足' }}</span>
               </div>
-              <p v-if="!c.ok && c.hint" class="dep-check-hint">{{ c.hint }}</p>
+              <p v-if="!c.ok && c.hint" class="dep-check-hint">{{ normalizeDeploymentCopy(c.hint) }}</p>
             </div>
           </div>
 
@@ -129,7 +129,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import IconSpan from '@/components/Assistant/IconSpan.vue';
 import { useDeploymentStore } from '@/store/modules/deployment';
 import { changeDeploymentMode, type DeploymentVo, type DeployMode } from '@/api/smartdock/deployment';
-import { MODE_CARDS, MODE_ORDER } from './modeCards';
+import { MODE_CARDS, MODE_ORDER, normalizeDeploymentCopy } from './modeCards';
 import { getDemoSwitch, updateDemoSwitch } from '@/api/smartdock/demo';
 import { checkPermi } from '@/utils/permission';
 
@@ -211,7 +211,7 @@ async function applyMode(target: DeployMode) {
     if (next) store.apply(next);
     ElMessage.success(`已切换到 ${MODE_CARDS[target].shortLabel}`);
   } catch (e: any) {
-    ElMessage.error(e?.message || '切换失败，请稍后再试');
+    ElMessage.error(normalizeDeploymentCopy(e?.message || '切换失败，请稍后再试'));
   } finally {
     busy.value = false;
   }

@@ -16,7 +16,7 @@ export const START_GUIDE_STEPS: readonly StartGuideStep[] = [
   {
     key: 'modules',
     title: '打开需要的业务模块',
-    desc: '按需开启画像、任务、账单等能力；默认全关，随时可再关',
+    desc: '按需开启画像、任务、账单等能力；新装默认全关，老库升级按原有授权开启',
     action: '去业务模块',
     to: '/tenant/business-modules',
     permission: 'smartdock:module:edit'

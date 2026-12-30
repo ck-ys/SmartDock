@@ -19,6 +19,7 @@ import {
   SCHEDULE_OPTIONS,
   intervalError,
   isIntervalType,
+  supportsWeekdays,
   normalizeInterval,
   normalizeScheduleType,
   scheduleFromRow,
@@ -117,12 +118,11 @@ describe('提交结构与回填', () => {
     ).toEqual({ scheduleType: 'WEEKLY', scheduleTime: '17:00', weekdays: '1,5' });
   });
 
-  it('六种间隔类型都提交 scheduleInterval，且不带 weekdays', () => {
+  it('非周间隔类型提交 scheduleInterval 不带 weekdays；每 N 周（WEEK）同时带 weekdays', () => {
     for (const [type, n] of [
       ['MINUTE', 5],
       ['HOUR', 2],
       ['DAY', 3],
-      ['WEEK', 2],
       ['MONTH', 6],
       ['YEAR', 1]
     ] as const) {
@@ -130,6 +130,32 @@ describe('提交结构与回填', () => {
       expect(out).toEqual({ scheduleType: type, scheduleTime: '09:30', scheduleInterval: n });
       expect('weekdays' in out).toBe(false);
     }
+    expect(toSchedulePayload({ scheduleType: 'WEEK', scheduleTime: '09:30', weekdays: [5, 1, 5], scheduleInterval: 2 })).toEqual({
+      scheduleType: 'WEEK',
+      scheduleTime: '09:30',
+      scheduleInterval: 2,
+      weekdays: '1,5'
+    });
+    expect(supportsWeekdays('WEEKLY')).toBe(true);
+    expect(supportsWeekdays('WEEK')).toBe(true);
+    expect(supportsWeekdays('DAY')).toBe(false);
+    expect(supportsWeekdays('DAILY')).toBe(false);
+  });
+
+  it('WEEK 空周几拒绝组包；回填 WEEK 行保留接口下发的周几列表', () => {
+    expect(() => toSchedulePayload({ scheduleType: 'WEEK', scheduleTime: '09:30', weekdays: [], scheduleInterval: 2 })).toThrow('至少选一天');
+    expect(scheduleFromRow({ scheduleType: 'WEEK', scheduleTime: '09:00', weekdays: '3,5', scheduleInterval: 2 })).toEqual({
+      scheduleType: 'WEEK',
+      scheduleTime: '09:00',
+      weekdays: [3, 5],
+      scheduleInterval: 2
+    });
+  });
+
+  it('edit.vue 对 WEEKLY 与 WEEK 都渲染周几 chips 并做非空校验', () => {
+    expect(edit).toContain('supportsWeekdays(form.scheduleType)');
+    expect(edit).not.toMatch(/v-if="form\.scheduleType === 'WEEKLY'" class="day-chips"/);
+    expect(edit).toMatch(/supportsWeekdays\(form\.scheduleType\) && form\.weekdays\.length === 0/);
   });
 
   it('间隔类型缺合法间隔时拒绝组包（不静默降级）', () => {

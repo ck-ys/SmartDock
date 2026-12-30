@@ -57,18 +57,19 @@ describe('Q3-1 记忆页开关跟随租户总开关', () => {
   });
 });
 
-describe('Q3-2 扩展市场主题卡文案', () => {
-  it('主题确认文案统一指向设置 → 外观管理，不再提固定 ZCode 配色', () => {
+describe('Q3-2 扩展市场主题卡下架（2026-12-29 Q1.3）', () => {
+  it('扩展市场过滤 THEME 卡，确认文案不再出现「仅保留记录」误导说法', () => {
     expect(marketActions).not.toContain('ZCode 配色');
-    const themeTheme = marketActions.slice(marketActions.indexOf("if (item.kind === 'THEME')"));
-    expect(themeTheme).toContain('主题已统一在设置 → 外观管理，本卡仅保留记录');
+    expect(marketActions).not.toContain('仅保留记录');
+    expect(marketActions).toContain("filter((i) => i.kind !== 'THEME')");
   });
 
-  it('官方目录 JSON 两张历史主题卡同步新口径，不再出现固定配色旧口径', () => {
+  it('官方目录历史主题条目已下架标注，不再出现「仅保留记录」旧口径', () => {
     const catalogPath = path.join(ROOT, 'backend/ruoyi-admin/src/main/resources/market/official-catalog.json');
     const catalog = fs.readFileSync(catalogPath, 'utf8');
     expect(catalog).not.toContain('ZCode 配色');
-    expect(catalog).toContain('主题已统一在设置 → 外观管理，本卡仅保留记录');
+    expect(catalog).not.toContain('仅保留记录');
+    expect(catalog).toContain('历史主题已下架');
   });
 });
 

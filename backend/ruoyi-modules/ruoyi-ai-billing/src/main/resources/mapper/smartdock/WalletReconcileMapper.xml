@@ -148,7 +148,7 @@
           FROM (
                 SELECT tenant_id,
                        'NULL_ID' AS kind,
-                       '积分 DEDUCT 流水缺 request_id' AS detail,
+                       '积分扣费流水缺请求编号' AS detail,
                        COUNT(*) AS cnt
                   FROM ai_credit_ledger
                  WHERE biz_type = 'DEDUCT' AND request_id IS NULL AND create_time &gt;= #{since}
@@ -156,7 +156,7 @@
                 UNION ALL
                 SELECT tenant_id,
                        'NULL_ID',
-                       '钱包 DEDUCT 流水缺 request_id',
+                       '钱包扣费流水缺请求编号',
                        COUNT(*)
                   FROM tenant_wallet_ledger
                  WHERE biz_type = 'DEDUCT' AND request_id IS NULL
@@ -166,7 +166,7 @@
                 UNION ALL
                 SELECT tenant_id,
                        'DUP',
-                       '同一 request_id 在积分账本重复: ' || request_id,
+                       '同一请求编号在积分账本重复: ' || request_id,
                        COUNT(*) - 1
                   FROM ai_credit_ledger
                  WHERE request_id IS NOT NULL AND create_time &gt;= #{since}
@@ -175,7 +175,7 @@
                 UNION ALL
                 SELECT tenant_id,
                        'DUP',
-                       '同一 request_id 在钱包账本重复: ' || request_id,
+                       '同一请求编号在钱包账本重复: ' || request_id,
                        COUNT(*) - 1
                   FROM tenant_wallet_ledger
                  WHERE request_id IS NOT NULL AND del_flag = '0' AND create_time &gt;= #{since}
@@ -184,7 +184,7 @@
                 UNION ALL
                 (SELECT DISTINCT c.tenant_id,
                        'CROSS_TENANT',
-                       'request_id ' || c.request_id || ' 跨租户: '
+                       '请求编号 ' || c.request_id || ' 跨租户: '
                            || c.tenant_id || ' / ' || w.tenant_id,
                        1
                   FROM ai_credit_ledger c
@@ -198,7 +198,7 @@
                 UNION ALL
                 (SELECT DISTINCT l.tenant_id,
                        'CROSS_TENANT',
-                       '同一 request_id 跨租户（积分账本）: ' || l.request_id,
+                       '同一请求编号跨租户（积分账本）: ' || l.request_id,
                        1
                   FROM ai_credit_ledger l
                  WHERE l.request_id IS NOT NULL AND l.create_time &gt;= #{since}
@@ -210,7 +210,7 @@
                 UNION ALL
                 (SELECT DISTINCT l.tenant_id,
                        'CROSS_TENANT',
-                       '同一 request_id 跨租户（钱包账本）: ' || l.request_id,
+                       '同一请求编号跨租户（钱包账本）: ' || l.request_id,
                        1
                   FROM tenant_wallet_ledger l
                  WHERE l.request_id IS NOT NULL AND l.del_flag = '0' AND l.create_time &gt;= #{since}

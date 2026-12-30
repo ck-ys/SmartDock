@@ -87,7 +87,7 @@
               <div v-else class="ui-empty">
                 <p class="ui-empty__title">近 7 天没有内容风险事件</p>
                 <p class="ui-empty__hint">机检没命中，或者内容机检还没启用；启用后新提交会自动过机检。</p>
-                <el-button v-hasPermi="['smartdock:risk:config']" plain @click="router.push('/risk/config/content-config')">去机检开关设置</el-button>
+                <el-button v-hasPermi="['smartdock:risk:config']" plain @click="router.push(RISK_ROUTE_CONTENT_CONFIG)">去机检开关设置</el-button>
               </div>
             </el-card>
 
@@ -133,7 +133,7 @@
                     <div class="ui-empty">
                       <p class="ui-empty__title">暂无内容风险事件</p>
                       <p class="ui-empty__hint">机检未命中或内容机检未启用时，这里不会有记录</p>
-                      <el-button v-hasPermi="['smartdock:risk:config']" plain @click="router.push('/risk/config/content-config')">去机检开关设置</el-button>
+                      <el-button v-hasPermi="['smartdock:risk:config']" plain @click="router.push(RISK_ROUTE_CONTENT_CONFIG)">去机检开关设置</el-button>
                     </div>
                   </template>
                 </el-table>
@@ -143,7 +143,7 @@
                   <template #empty>
                     <p class="ui-empty__title">暂无内容风险事件</p>
                     <p class="ui-empty__hint">机检未命中或内容机检未启用时，这里不会有记录</p>
-                    <el-button v-hasPermi="['smartdock:risk:config']" plain @click="router.push('/risk/config/content-config')">去机检开关设置</el-button>
+                    <el-button v-hasPermi="['smartdock:risk:config']" plain @click="router.push(RISK_ROUTE_CONTENT_CONFIG)">去机检开关设置</el-button>
                   </template>
                   <template #title="{ row }">{{ maskSensitiveDetail(row.detail || '-') }}</template>
                   <template #badge="{ row }">
@@ -358,6 +358,7 @@ import { readHiddenColumns, type TableColumnOption } from '@/components/TableCol
 import { getDashboard, type DashboardVO, type RiskEventVO, EVENT_TYPE_LABELS, EVENT_SOURCE_LABELS } from '@/api/smartdock/risk';
 import { safeLoad } from '../utils/safeLoad';
 import { formatRiskRelativeTime } from './riskDashboardPresentation';
+import { RISK_ROUTE_CONTENT_CONFIG } from './riskRoutes';
 import { maskSensitiveDetail, maskToken } from './sensitiveMask';
 import { useChartTokens, alpha } from '@/utils/chart-theme';
 import { useRoute, useRouter } from 'vue-router';
@@ -490,7 +491,7 @@ const headerMetrics = computed<OperationsMetric[]>(() => {
   return [
     { label: `${blockEnabled.value ? '拦截提交' : '阻断级命中'}（今日）`, value: todayBlocked.value, hint: blockHint },
     { label: '复核级命中（今日）', value: todayReview.value, hint: '命中复核词的提交·仅留痕不拦截' },
-    { label: '文件驳回（近 7 天）', value: fileRejected7d.value, hint: '文件审核驳回事件·接入前为 0' },
+    { label: '文件驳回（近 7 天）', value: fileRejected7d.value, hint: '近 7 天文件审核驳回事件' },
     { label: '误报反馈（累计）', value: falseFeedbackCount.value, hint: '审核人在任务明细判误报·用于校准词库' }
   ];
 });

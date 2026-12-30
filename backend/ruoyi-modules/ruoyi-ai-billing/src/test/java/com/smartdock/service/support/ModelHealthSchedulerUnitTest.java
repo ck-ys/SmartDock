@@ -25,17 +25,19 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 模型巡检单测（AI 缺口批 Q9，2026-10-14 拍板全A）：
+ * 模型巡检单测（AI 缺口批 Q9，2026-10-14 拍板全A；2026-12-29 Q6.2/Q6.3 人话化+去日期键）：
  * ① 连败纯函数（OK 归零 / FAIL 累加 / 首败=1 / null 前值=1）；
  * ② 首建档 insert（FAIL 首日 streak=1 不足 3 不告警）；
- * ③ 连败第 3 天触发 MODEL_HEALTH_DOWN（月频键 modelHealthDown:{tenant}:{config}:{yyyyMM}）；
+ * ③ 连败第 3 天触发 MODEL_HEALTH_DOWN（状态键 modelHealthDown:{tenant}:{config}，无日期）；
  * ④ 恢复 OK 归零不告警；
  * ⑤ 停用配置（patrolProbe=null）跳过不建档；
- * ⑥ 三源目标解析（默认+白名单+近7天用量去重）。
+ * ⑥ 三源目标解析（默认+白名单+近7天用量去重）；
+ * ⑦ 告警正文错误详情人话化（不拼原始 error JSON）。
  */
 @Tag("dev")
 @ExtendWith(MockitoExtension.class)
@@ -94,7 +96,7 @@ class ModelHealthSchedulerUnitTest {
     }
 
     @Test
-    void probeOne_thirdConsecutiveFail_alertsMonthlyKey() {
+    void probeOne_thirdConsecutiveFail_alertsStateKeyWithoutDate() {
         ModelHealthScheduler s = scheduler();
         when(aiConfigService.patrolProbe(9L)).thenReturn(new AiTestResultVo(false, "timeout"));
         AiModelHealth prev = new AiModelHealth();
@@ -107,8 +109,68 @@ class ModelHealthSchedulerUnitTest {
         ArgumentCaptor<AiModelHealth> cap = ArgumentCaptor.forClass(AiModelHealth.class);
         verify(healthMapper).updateById(cap.capture());
         assertThat(cap.getValue().getFailStreak()).isEqualTo(3);
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
         verify(walletAlertService).publishCreditAlert(eq("000000"), eq("MODEL_HEALTH_DOWN"),
-            anyString(), anyString(), anyString(), any(), org.mockito.ArgumentMatchers.startsWith("modelHealthDown:000000:9:"));
+            anyString(), content.capture(), anyString(), any(), key.capture());
+        assertThat(key.getValue()).isEqualTo("modelHealthDown:000000:9");
+        assertThat(content.getValue())
+            .contains("请求超时（网络或服务响应过慢）")
+            .doesNotContain("timeout").doesNotContain("error").doesNotContain("{")
+            .doesNotContain("dcs").doesNotContain("SLA").doesNotContain("DEDUCT");
+    }
+
+    @Test
+    void probeOne_rawProviderErrorJsonIsHumanizedInAlert() {
+        ModelHealthScheduler s = scheduler();
+        String raw = "AI调用失败: 404 - {\"error\":{\"code\":null,\"message\":\"magpie no longer serves \\\"group/auto-hy4flash-free\\\"\"}}";
+        when(aiConfigService.patrolProbe(9L)).thenReturn(new AiTestResultVo(false, raw));
+        AiModelHealth prev = new AiModelHealth();
+        prev.setFailStreak(2);
+        when(healthMapper.selectOne(any(Wrapper.class))).thenReturn(prev);
+        lenient().when(aiConfigMapper.selectById(9L)).thenReturn(configRow());
+
+        s.probeOneForTest("000000", 9L);
+
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(walletAlertService).publishCreditAlert(eq("000000"), eq("MODEL_HEALTH_DOWN"),
+            anyString(), content.capture(), anyString(), any(), key.capture());
+        assertThat(key.getValue()).isEqualTo("modelHealthDown:000000:9");
+        assertThat(content.getValue())
+            .contains("接口返回 404（模型不存在或不可用）")
+            .doesNotContain("error").doesNotContain("{").doesNotContain("AI调用失败")
+            .doesNotContain("magpie").doesNotContain("dcs").doesNotContain("SLA").doesNotContain("DEDUCT");
+    }
+
+    @Test
+    void humanizeProbeError_timeoutAndConnectionKeywordsWinOverStatusLikeNumbers() {
+        assertThat(ModelHealthScheduler.humanizeProbeError("request timed out after 500 ms"))
+            .isEqualTo("请求超时（网络或服务响应过慢）");
+        assertThat(ModelHealthScheduler.humanizeProbeError("connect timed out to 10.0.0.1:500"))
+            .isEqualTo("请求超时（网络或服务响应过慢）");
+        assertThat(ModelHealthScheduler.humanizeProbeError("connection refused (status 503)"))
+            .isEqualTo("无法连接接口（请检查网络与接口地址）");
+        assertThat(ModelHealthScheduler.humanizeProbeError("HTTP 429 too many requests"))
+            .isEqualTo("接口返回 429（请求过于频繁或额度不足）");
+    }
+
+    @Test
+    void probeOne_repeatedFailAlertsUseSameKeyWithoutDate() {
+        ModelHealthScheduler s = scheduler();
+        when(aiConfigService.patrolProbe(9L)).thenReturn(new AiTestResultVo(false, "timeout"));
+        AiModelHealth prev = new AiModelHealth();
+        prev.setFailStreak(2);
+        when(healthMapper.selectOne(any(Wrapper.class))).thenReturn(prev);
+        lenient().when(aiConfigMapper.selectById(9L)).thenReturn(configRow());
+
+        s.probeOneForTest("000000", 9L);
+        s.probeOneForTest("000000", 9L);
+
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(walletAlertService, times(2)).publishCreditAlert(eq("000000"), eq("MODEL_HEALTH_DOWN"),
+            anyString(), anyString(), anyString(), any(), key.capture());
+        assertThat(key.getAllValues()).containsExactly("modelHealthDown:000000:9", "modelHealthDown:000000:9");
     }
 
     @Test

@@ -48,9 +48,9 @@ class DeploymentModesTest {
 
     @Test
     void 显示名() {
-        assertEquals("单人", DeploymentModes.label("solo"));
-        assertEquals("小团队", DeploymentModes.label("shared"));
-        assertEquals("组织", DeploymentModes.label("org"));
+        assertEquals("单人部署", DeploymentModes.label("solo"));
+        assertEquals("团队部署", DeploymentModes.label("shared"));
+        assertEquals("组织部署", DeploymentModes.label("org"));
         assertEquals("未设置", DeploymentModes.label(null));
         assertEquals("未设置", DeploymentModes.label("bogus"));
     }

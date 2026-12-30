@@ -8,7 +8,8 @@ import {
   validateApplyAmount,
   validateRemark,
   validateVoucherNo,
-  validateWalletId
+  validateWalletId,
+  walletOptionLabel
 } from './orderForm';
 
 describe('充值申请人话校验', () => {
@@ -25,13 +26,19 @@ describe('充值申请人话校验', () => {
     expect(validateApplyAmount(Number.NaN)).toContain('大于 0');
     expect(validateApplyAmount(100)).toBe('');
   });
-  it('钱包 ID 必填且为正整数（超长雪花 ID 按字符串校验，不丢精度）', () => {
-    expect(validateWalletId('')).toContain('钱包 ID');
-    expect(validateWalletId(0)).toContain('大于 0');
-    expect(validateWalletId(12.5)).toContain('整数');
+  it('钱包必选（下拉选择，不再手填），非法值提示重新选择', () => {
+    expect(validateWalletId('')).toContain('请选择要充值的钱包');
+    expect(validateWalletId(0)).toContain('重新选择');
+    expect(validateWalletId(12.5)).toContain('重新选择');
     expect(validateWalletId(123)).toBe('');
     expect(validateWalletId('900000000000004001')).toBe('');
-    expect(validateWalletId('900000000000004001.5')).toContain('整数');
+    expect(validateWalletId('900000000000004001.5')).toContain('重新选择');
+  });
+  it('钱包下拉选项显示单位名 + 钱包尾号，缺名称回退租户编号', () => {
+    expect(walletOptionLabel({ walletId: '900000000000004001', tenantId: '000000', tenantName: '演示单位' })).toBe(
+      '演示单位（钱包 …4001）'
+    );
+    expect(walletOptionLabel({ walletId: 12345, tenantId: '979000', tenantName: '' })).toBe('租户 979000（钱包 …2345）');
   });
   it('备注可选但最多 200 字，超长提示说人话', () => {
     expect(validateRemark('')).toBe('');

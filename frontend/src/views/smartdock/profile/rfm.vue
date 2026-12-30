@@ -65,9 +65,9 @@
       <el-tag :type="currentModel?.enabled === '1' ? 'success' : 'info'" effect="plain">
         {{ currentModel?.enabled === '1' ? '启用中' : '已停用' }}
       </el-tag>
-      <span class="mono">{{ currentModel?.modelCode }}</span>
+      <span>{{ profileModelCodeLabel(currentModel) }}</span>
       <span class="muted">{{ currentModel?.modelVersion }}</span>
-      <span class="muted">{{ currentModel?.remark || '无说明' }}</span>
+      <span class="muted">{{ profileModelRemark(currentModel?.remark) }}</span>
       <span class="muted">最近计算 {{ overview.lastCalcTime || '尚未运行' }}</span>
     </div>
 
@@ -162,8 +162,7 @@
           <el-table-column label="主体" min-width="190">
             <template #default="{ row }">
               <div class="subject-cell">
-                <span class="subject-name">{{ row.displayName || row.subjectId }}</span>
-                <span class="subject-meta">{{ row.subjectType }} · {{ row.subjectId }}</span>
+                <span class="subject-name">{{ subjectDisplayLabel(row) }}</span>
               </div>
             </template>
           </el-table-column>
@@ -208,12 +207,11 @@
 
         <!-- 2026-11-01 Q3=乙：手机档两行列表，替代 1070px 宽表的横滑 -->
         <mobile-row-list :rows="rows" row-key="subjectId" :loading="tableLoading" empty-text="当前筛选下没有评分主体">
-          <template #title="{ row }">{{ row.displayName || row.subjectId }}</template>
+          <template #title="{ row }">{{ subjectDisplayLabel(row) }}</template>
           <template #badge="{ row }">
             <el-tag :type="levelTagType(row.level)" effect="light">{{ row.level || '未分层' }}</el-tag>
           </template>
           <template #meta="{ row }">
-            <span>{{ row.subjectType }} · {{ row.subjectId }}</span>
             <span>分 {{ formatScore(row.normalizedScore) }}</span>
             <span>{{ row.eventCount }} 次事件</span>
             <span v-for="item in binChips(row)" :key="item.code" class="bin-chip">{{ item.code }} <strong>{{ item.score }}</strong></span>
@@ -329,7 +327,7 @@
             </el-table-column>
           </el-table>
           <el-descriptions :column="2" border size="small" class="drawer-desc">
-            <el-descriptions-item label="主体类型">{{ subjectDetail.latest.subjectType }}</el-descriptions-item>
+            <el-descriptions-item label="主体类型">{{ subjectTypeLabel(subjectDetail.latest.subjectType) }}</el-descriptions-item>
             <el-descriptions-item label="主体 ID">{{ subjectDetail.latest.subjectId }}</el-descriptions-item>
             <el-descriptions-item label="模型版本">{{ subjectDetail.latest.modelVersion }}</el-descriptions-item>
             <el-descriptions-item label="计算时间">{{ subjectDetail.latest.calcTime }}</el-descriptions-item>
@@ -400,8 +398,7 @@
             <el-table-column label="主体" min-width="160">
               <template #default="{ row }">
                 <div class="subject-cell">
-                  <span class="subject-name">{{ row.displayName || row.subjectId }}</span>
-                  <span class="subject-meta">{{ row.subjectType }} · {{ row.subjectId }}</span>
+                  <span class="subject-name">{{ subjectDisplayLabel(row) }}</span>
                 </div>
               </template>
             </el-table-column>
@@ -523,8 +520,7 @@
             <el-table-column label="主体" min-width="160">
               <template #default="{ row }">
                 <div class="subject-cell">
-                  <span class="subject-name">{{ row.displayName || row.subjectId }}</span>
-                  <span class="subject-meta">{{ row.subjectType }} · {{ row.subjectId }}</span>
+                  <span class="subject-name">{{ subjectDisplayLabel(row) }}</span>
                 </div>
               </template>
             </el-table-column>
@@ -636,6 +632,7 @@ import {
 } from '@/api/smartdock/core/profile';
 import { useSourceOptions, autoPickSource } from '@/composables/useProfileSources';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { profileModelCodeLabel, profileModelRemark, subjectDisplayLabel, subjectTypeLabel } from './profileView';
 const { list: sourceOpts, ensureSources } = useSourceOptions('subject');
 
 use([CanvasRenderer, LineChart, GridComponent, TooltipComponent]);

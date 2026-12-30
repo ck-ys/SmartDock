@@ -99,7 +99,7 @@
             <template #empty>
               <div class="ui-empty">
                 <p class="ui-empty__title">该业务源还没有维度</p>
-                <p class="ui-empty__hint">先新建一个 EVENT_AGG 维度</p>
+                <p class="ui-empty__hint">先新建一个事件聚合维度</p>
               </div>
             </template>
             <el-table-column label="维度" min-width="200">
@@ -116,7 +116,7 @@
             <el-table-column label="计算方式" width="130">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.calcMode === 'STRATEGY' ? 'warning' : 'primary'" effect="plain">
-                  {{ row.calcMode }}
+                  {{ profileCalcModeLabel(row.calcMode) }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -175,7 +175,7 @@
             type="info"
             :closable="false"
             show-icon
-            title="EVENT_AGG 维度由事件聚合 + 线性/分档打分得到；STRATEGY 维度由业务 Bean 计算，只在管理面展示，不能试算。"
+            title="事件聚合维度按事件统计与线性/分档打分得到；业务规则计算维度由业务规则直接产出分数，只在管理面展示，不能试算。"
           />
         </el-tab-pane>
 
@@ -185,14 +185,14 @@
               <div class="section-title">
                 <span>当前生效版本</span>
                 <el-tag v-if="currentRule" size="small" type="success" effect="dark">
-                  {{ currentRule.ruleVersion }}
+                  {{ ruleVersionLabel(currentRule.ruleVersion) }}
                 </el-tag>
               </div>
               <div v-if="currentRule" class="rule-card">
                 <div class="rule-head">
                   <div>
-                    <div class="rule-name">{{ currentRule.ruleName || currentRule.ruleVersion }}</div>
-                    <div class="muted small">发布 {{ currentRule.publishedAt || '—' }} · revision {{ currentRule.revision }}</div>
+                    <div class="rule-name">{{ currentRule.ruleName || ruleVersionLabel(currentRule.ruleVersion) }}</div>
+                    <div class="muted small">发布 {{ currentRule.publishedAt || '—' }} · {{ ruleRevisionLabel(currentRule.revision) }}</div>
                   </div>
                   <div class="sum-chip ok">权重合计 {{ formatNumber(weightSumOf(currentRule), 4) }}</div>
                 </div>
@@ -211,7 +211,7 @@
             <div class="rule-col">
               <div class="section-title">
                 <span>草稿与发布</span>
-                <el-tag v-if="draft" size="small" type="warning" effect="dark">DRAFT</el-tag>
+                <el-tag v-if="draft" size="small" type="warning" effect="dark">{{ profileRuleStatusLabel('DRAFT') }}</el-tag>
                 <el-tag v-else size="small" type="info" effect="plain">无草稿</el-tag>
               </div>
 
@@ -225,7 +225,7 @@
                       <el-option
                         v-for="rule in copyableRules"
                         :key="rule.ruleId"
-                        :label="`${rule.ruleVersion} · ${rule.ruleName || '未命名'}`"
+                        :label="`${ruleVersionLabel(rule.ruleVersion)} · ${rule.ruleName || '未命名'}`"
                         :value="String(rule.ruleId)"
                       />
                     </el-select>
@@ -306,20 +306,22 @@
             <el-table-column label="版本" min-width="180">
               <template #default="{ row }">
                 <div class="dim-cell">
-                  <span class="dim-name">{{ row.ruleVersion }}</span>
+                  <span class="dim-name">{{ ruleVersionLabel(row.ruleVersion) }}</span>
                   <span class="muted small">{{ row.ruleName || '未命名' }}</span>
                 </div>
               </template>
             </el-table-column>
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
-                <el-tag size="small" :type="ruleStatusType(row.status)">{{ row.status }}</el-tag>
+                <el-tag size="small" :type="ruleStatusType(row.status)">{{ profileRuleStatusLabel(row.status) }}</el-tag>
               </template>
             </el-table-column>
             <el-table-column label="权重" min-width="280">
               <template #default="{ row }">{{ weightSummary(row) }}</template>
             </el-table-column>
-            <el-table-column label="revision" width="90" prop="revision" />
+            <el-table-column label="版本" width="100">
+              <template #default="{ row }">{{ ruleRevisionLabel(row.revision) }}</template>
+            </el-table-column>
             <el-table-column label="发布时间" width="180">
               <template #default="{ row }">{{ row.publishedAt || '—' }}</template>
             </el-table-column>
@@ -390,8 +392,8 @@
               </el-form-item>
               <el-form-item label="计算方式">
                 <el-select v-model="dimForm.calcMode" style="width: 100%">
-                  <el-option label="EVENT_AGG · 事件聚合" value="EVENT_AGG" />
-                  <el-option label="STRATEGY · 业务 Bean" value="STRATEGY" />
+                  <el-option label="事件聚合" value="EVENT_AGG" />
+                  <el-option label="业务规则计算" value="STRATEGY" />
                 </el-select>
               </el-form-item>
               <el-form-item label="打分上限">
@@ -473,7 +475,7 @@
                 type="warning"
                 :closable="false"
                 show-icon
-                title="STRATEGY 维度由后端 Bean 直接产出分数，管理面只能改名称/上限/启停，不能试算。"
+                title="业务规则计算维度由业务规则直接产出分数，管理面只能改名称/上限/启停，不能试算。"
               />
             </template>
           </el-collapse-item>
@@ -539,14 +541,14 @@
             </el-form-item>
             <el-form-item label="高级 JSON">
               <div class="advanced-block">
-                <el-switch v-model="dimForm.advanced" active-text="直接编辑 calc_config" />
+                <el-switch v-model="dimForm.advanced" active-text="直接编辑计算配置" />
                 <el-input
                   v-if="dimForm.advanced"
                   v-model="dimForm.advancedJson"
                   type="textarea"
                   :rows="9"
                   class="mono"
-                  placeholder="calc_config JSON"
+                  placeholder="计算配置 JSON"
                 />
                 <p v-if="dimForm.advanced" class="muted small">开启后保存以这段 JSON 为准；关闭则按上面的结构化表单生成。</p>
               </div>
@@ -658,8 +660,8 @@
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="权重合计">{{ formatNumber(validation?.weightSum, 4) }}</el-descriptions-item>
           <el-descriptions-item label="启用维度">{{ validation?.dimensionCodes?.length ?? 0 }}</el-descriptions-item>
-          <el-descriptions-item label="revision">{{ validation?.revision }}</el-descriptions-item>
-          <el-descriptions-item label="状态">{{ validation?.status }}</el-descriptions-item>
+          <el-descriptions-item label="版本">{{ ruleRevisionLabel(validation?.revision) }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ validation?.status ? profileRuleStatusLabel(validation.status) : '—' }}</el-descriptions-item>
         </el-descriptions>
       </template>
 
@@ -814,6 +816,8 @@ import {
 } from '@/api/smartdock/core/profile';
 import { useSourceOptions } from '@/composables/useProfileSources';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { profileCalcModeLabel, profileRuleStatusLabel } from '@/utils/domainLabels';
+import { ruleRevisionLabel, ruleVersionLabel } from './profileView';
 const { ensureSources } = useSourceOptions('subject');
 
 const router = useRouter();
@@ -859,7 +863,7 @@ const dimensionRows = computed(() =>
  * 解析 calc_config 的 metric 段(EVENT_AGG), STRATEGY 显示策略 Bean 语义。
  */
 function calcBasisText(dim: ProfileDimension): string {
-  if (dim.calcMode === 'STRATEGY') return '业务策略计算（后端 Bean 产出）';
+  if (dim.calcMode === 'STRATEGY') return '业务规则计算（由系统规则直接产出分数）';
   let metric: any;
   try {
     const cfg = typeof dim.calcConfig === 'string' ? JSON.parse(dim.calcConfig || '{}') : dim.calcConfig || {};
@@ -1159,7 +1163,7 @@ const DIM_TEMPLATES: DimTemplate[] = [
     }
   }
 ];
-// 三审 dspro P2: 新建态开「直接编辑 calc_config」时用当前表单回填文本框——
+// 三审 dspro P2: 新建态开「直接编辑计算配置」时用当前表单回填文本框——
 // 否则模板预填后开高级只见空 placeholder, 保存被"不是合法对象"拦住走不通
 watch(
   () => dimForm.advanced,
@@ -1181,7 +1185,7 @@ const applyDimTemplate = async (key: string) => {
   // 三审 dspro P2: 高级模式下手写的 calc_config 会被 reset 静默清掉——先问一句
   if (dimForm.advanced && dimForm.advancedJson.trim()) {
     try {
-      await ElMessageBox.confirm('你正在直接编辑 calc_config，套模板会清掉手写内容。继续？', '套用模板', { type: 'warning' });
+      await ElMessageBox.confirm('你正在直接编辑计算配置，套模板会清掉手写内容。继续？', '套用模板', { type: 'warning' });
     } catch {
       return;
     }
@@ -1309,7 +1313,7 @@ const disableDim = async (dim: ProfileDimension) => {
 const openPreview = (dim?: ProfileDimension) => {
   if (dim) fillFormFromDimension(dim);
   if (dimForm.calcMode === 'STRATEGY') {
-    ElMessage.info('STRATEGY 维度由业务 Bean 计算，管理面不支持试算');
+    ElMessage.info('业务规则计算维度由系统规则计算，管理面不支持试算');
     return;
   }
   previewResult.value = null;
@@ -1763,7 +1767,7 @@ const copyAsDraft = async (rule: ProfileRule) => {
 };
 
 const archiveRule = async (rule: ProfileRule) => {
-  await ElMessageBox.confirm(`归档「${rule.ruleVersion}」后该版本不再生效。确定归档？`, '归档规则', { type: 'warning' });
+  await ElMessageBox.confirm(`归档「${ruleVersionLabel(rule.ruleVersion)}」后该版本不再生效。确定归档？`, '归档规则', { type: 'warning' });
   await archiveRuleRequest(rule);
 };
 

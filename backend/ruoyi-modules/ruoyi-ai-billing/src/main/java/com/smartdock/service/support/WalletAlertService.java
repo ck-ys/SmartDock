@@ -12,12 +12,13 @@ import com.smartdock.mapper.WalletAlertRecipientMapper;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.DigestUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -141,9 +142,9 @@ public class WalletAlertService {
         try {
             AlertRecipients recipients = resolveRecipients(tenantId);
             String noticeContent = recipients.degraded() ? tenantLabel(tenantId) + content : content;
-            // 每租户每日一告(拍板 Q6:A): 同键重发由 outbox 幂等重放, 不双发; 键用真实业务租户(降级收件不影响)
-            String dedupKey = "walletReconcile:" + tenantId + ":"
-                + LocalDate.now(BEIJING).format(DateTimeFormatter.BASIC_ISO_DATE);
+            // Q6.3: 去重键按标题+正文摘要（无日期）——同一差异内容只告一次，差异变化才换键重告；
+            // 键用真实业务租户（降级收件不影响）；下游 notice 唯一索引永久兜底同一键不重复落库。
+            String dedupKey = reconcileDedupKey(tenantId, title, content);
             eventPublisher.publishEvent(new WalletAlertEvent(recipients.noticeTenantId(), recipients.userIds(),
                 "WALLET_RECONCILE_MISMATCH", title, noticeContent, "/tenant/tenant-wallet", extra, dedupKey));
             log.info("[WalletReconcile] 租户 {} 发送钱包对账差异告警给 {} 个管理员", tenantId, recipients.userIds().size());
@@ -151,6 +152,16 @@ public class WalletAlertService {
             // glm53 P2-2: 带异常对象保堆栈; 对账差异未处理次晚会重告, 单次丢失可容忍
             log.warn("[WalletReconcile] 对账告警发送失败", e);
         }
+    }
+
+    /**
+     * 对账告警去重键：walletReconcile:{tenantId}:{标题+正文摘要前16位}，不含日期。
+     * 同一个差异内容（同一天或跨天）键相同，由 notice 唯一索引跳过；差异变化才换键再提醒。
+     */
+    static String reconcileDedupKey(String tenantId, String title, String content) {
+        String digest = DigestUtils.md5DigestAsHex(
+            (title + "\n" + content).getBytes(StandardCharsets.UTF_8)).substring(0, 16);
+        return "walletReconcile:" + tenantId + ":" + digest;
     }
 
     /**

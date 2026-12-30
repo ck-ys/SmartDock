@@ -83,6 +83,15 @@
         </el-row>
       </template>
 
+      <div v-if="packageError" class="tenant-package-tip">
+        <span>套餐列表暂时读不到</span>
+        <el-button v-if="canViewTenantPackage" link type="primary" @click="getTenantPackage">重试</el-button>
+      </div>
+      <div v-else-if="packageLoaded && packageList.length === 0" class="tenant-package-tip">
+        <span>当前没有套餐</span>
+        <el-button v-if="canViewTenantPackage" link type="primary" @click="goCreatePackage">去创建套餐 →</el-button>
+      </div>
+
       <p class="mobile-scroll-hint">← 左右滑动看更多 →</p>
       <div class="dcs-ops-table-wrap">
         <el-table v-loading="loading" border class="ui-table" :data="tenantList" @selection-change="handleSelectionChange">
@@ -92,7 +101,9 @@
           <el-table-column label="联系人" align="center" prop="contactUserName" />
           <el-table-column label="联系电话" align="center" prop="contactPhone" min-width="130" />
           <el-table-column label="企业名称" align="center" prop="companyName" />
-          <el-table-column label="社会信用代码" align="center" prop="licenseNumber" />
+          <el-table-column label="社会信用代码" align="center" prop="licenseNumber">
+            <template #default="scope">{{ licenseNumberText(scope.row.licenseNumber) }}</template>
+          </el-table-column>
           <el-table-column label="过期时间" align="center" prop="expireTime" width="180">
             <template #default="scope">
               <span>{{ proxy.parseTime(scope.row.expireTime, '{y}-{m}-{d}') }}</span>
@@ -108,9 +119,18 @@
               <el-tooltip content="修改" placement="top">
                 <el-button v-hasPermi="['system:tenant:edit']" link type="primary" icon="Edit" @click="handleUpdate(scope.row)"></el-button>
               </el-tooltip>
-              <el-tooltip content="同步套餐" placement="top">
-                <el-button v-hasPermi="['system:tenant:edit']" link type="primary" icon="Refresh" @click="handleSyncTenantPackage(scope.row)">
-                </el-button>
+              <el-tooltip :content="syncTenantPackageTooltip(packageList.length, scope.row)" placement="top">
+                <span class="sync-package-btn">
+                  <el-button
+                    v-hasPermi="['system:tenant:edit']"
+                    link
+                    type="primary"
+                    icon="Refresh"
+                    :disabled="!canSyncTenantPackage(packageList.length, scope.row)"
+                    @click="handleSyncTenantPackage(scope.row)"
+                  >
+                  </el-button>
+                </span>
               </el-tooltip>
               <el-tooltip content="删除" placement="top">
                 <el-button v-hasPermi="['system:tenant:remove']" link type="primary" icon="Delete" @click="handleDelete(scope.row)"></el-button>
@@ -209,6 +229,7 @@ import { TenantPkgVO } from '@/api/system/tenantPackage/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import { checkPermi } from '@/utils/permission';
 import { buildDeleteConfirmMessage } from '../deleteConfirm';
+import { canSyncTenantPackage, licenseNumberText, syncTenantPackageTooltip } from './tenantPresentation';
 
 const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const { width: viewportWidth } = useWindowSize();
@@ -216,9 +237,15 @@ const { width: viewportWidth } = useWindowSize();
 const isMobile = computed(() => Number(viewportWidth.value ?? 1440) <= 992);
 
 const userStore = useUserStore();
+const router = useRouter();
 const userId = ref(userStore.userId);
 const tenantList = ref<TenantVO[]>([]);
 const packageList = ref<TenantPkgVO[]>([]);
+/** 套餐列表是否已加载完（避免首屏未返回时误显示「当前没有套餐」） */
+const packageLoaded = ref(false);
+/** 套餐列表读取失败（与「确实没有套餐」区分，给重试入口而不是误导性空态） */
+const packageError = ref(false);
+const canViewTenantPackage = checkPermi(['system:tenantPackage:list']);
 const buttonLoading = ref(false);
 const loading = ref(true);
 const showSearch = ref(true);
@@ -289,9 +316,20 @@ const { queryParams, form, rules } = toRefs(data);
 
 /** 查询所有租户套餐 */
 const getTenantPackage = async () => {
-  const res = await selectTenantPackage();
-  packageList.value = res.data;
+  packageError.value = false;
+  try {
+    const res = await selectTenantPackage();
+    packageList.value = res.data || [];
+  } catch {
+    packageList.value = [];
+    packageError.value = true;
+  } finally {
+    packageLoaded.value = true;
+  }
 };
+
+/** 套餐库为空时引导去创建套餐（租户套餐管理页） */
+const goCreatePackage = () => router.push('/tenant/tenantPackage');
 
 /** 查询租户列表 */
 const getList = async () => {
@@ -398,6 +436,10 @@ const handleDelete = async (row?: TenantVO) => {
 
 /** 同步租户套餐按钮操作 */
 const handleSyncTenantPackage = async (row: TenantVO) => {
+  if (!canSyncTenantPackage(packageList.value.length, row)) {
+    proxy?.$modal.msgWarning(syncTenantPackageTooltip(packageList.value.length, row));
+    return;
+  }
   try {
     await proxy?.$modal.confirm('是否确认同步租户套餐租户编号为"' + row.tenantId + '"的数据项？');
     loading.value = true;
@@ -438,6 +480,7 @@ const handleSyncTenantConfig = async () => {
 
 onMounted(() => {
   getList();
+  getTenantPackage();
 });
 </script>
 
@@ -455,5 +498,19 @@ onMounted(() => {
   font-size: 12px;
   line-height: 1.4;
   color: var(--el-text-color-secondary);
+}
+
+.tenant-package-tip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.sync-package-btn {
+  display: inline-flex;
+  margin: 0 4px;
 }
 </style>

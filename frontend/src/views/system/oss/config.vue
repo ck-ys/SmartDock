@@ -5,11 +5,11 @@
       <div v-show="showSearch" class="mb-[10px]">
         <el-card shadow="hover">
           <el-form ref="queryFormRef" :model="queryParams" :inline="true">
-            <el-form-item label="配置key" prop="configKey">
-              <el-input v-model="queryParams.configKey" placeholder="配置key" clearable @keyup.enter="handleQuery" />
+            <el-form-item label="配置标识" prop="configKey">
+              <el-input v-model="queryParams.configKey" placeholder="请输入配置标识" clearable @keyup.enter="handleQuery" />
             </el-form-item>
-            <el-form-item label="桶名称" prop="bucketName">
-              <el-input v-model="queryParams.bucketName" placeholder="请输入桶名称" clearable @keyup.enter="handleQuery" />
+            <el-form-item label="存储桶" prop="bucketName">
+              <el-input v-model="queryParams.bucketName" placeholder="请输入存储桶" clearable @keyup.enter="handleQuery" />
             </el-form-item>
             <el-form-item label="是否默认" prop="status">
               <el-select v-model="queryParams.status" placeholder="请选择状态" clearable>
@@ -46,23 +46,25 @@
         </el-row>
       </template>
 
-      <div class="dcs-ops-table-wrap">
-        <el-table v-loading="loading" border class="ui-table" :data="ossConfigList" @selection-change="handleSelectionChange">
-          <el-table-column type="selection" width="55" align="center" />
-          <el-table-column v-if="columns[0].visible" label="主建" align="center" prop="ossConfigId" />
-          <el-table-column v-if="columns[1].visible" label="配置key" align="center" prop="configKey" />
-          <el-table-column v-if="columns[2].visible" label="访问站点" align="center" prop="endpoint" width="200" />
-          <el-table-column v-if="columns[3].visible" label="自定义域名" align="center" prop="domain" width="200" />
-          <el-table-column v-if="columns[4].visible" label="桶名称" align="center" prop="bucketName" min-width="120" class-name="oss-bucket-col" />
-          <el-table-column v-if="columns[5].visible" label="前缀" align="center" prop="prefix" />
-          <el-table-column v-if="columns[6].visible" label="域" align="center" prop="region" />
-          <el-table-column v-if="columns[7].visible" label="桶权限类型" align="center" prop="accessPolicy" width="120" class-name="oss-policy-col">
-            <template #default="scope">
-              <span v-if="scope.row.accessPolicy === '0'" class="ui-pill ui-pill--warn">private</span>
-              <span v-if="scope.row.accessPolicy === '1'" class="ui-pill ui-pill--pos">public</span>
-              <span v-if="scope.row.accessPolicy === '2'" class="ui-pill ui-pill--muted">custom</span>
-            </template>
-          </el-table-column>
+      <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+      <div class="mobile-table-fade">
+        <div class="dcs-ops-table-wrap">
+          <el-table v-loading="loading" border class="ui-table" :data="ossConfigList" @selection-change="handleSelectionChange">
+            <el-table-column type="selection" width="55" align="center" />
+            <el-table-column v-if="columns[0].visible" label="主键" align="center" prop="ossConfigId" />
+            <el-table-column v-if="columns[1].visible" label="配置标识" align="center" prop="configKey" />
+            <el-table-column v-if="columns[2].visible" label="访问地址" align="center" prop="endpoint" width="200" />
+            <el-table-column v-if="columns[3].visible" label="自定义访问域名" align="center" prop="domain" width="200" />
+            <el-table-column v-if="columns[4].visible" label="存储桶" align="center" prop="bucketName" min-width="120" class-name="oss-bucket-col" />
+            <el-table-column v-if="columns[5].visible" label="路径前缀" align="center" prop="prefix" />
+            <el-table-column v-if="columns[6].visible" label="区域" align="center" prop="region" />
+            <el-table-column v-if="columns[7].visible" label="访问权限" align="center" prop="accessPolicy" width="120" class-name="oss-policy-col">
+              <template #default="scope">
+                <span v-if="scope.row.accessPolicy === '0'" class="ui-pill ui-pill--warn">{{ ossAccessPolicyLabel(scope.row.accessPolicy) }}</span>
+                <span v-else-if="scope.row.accessPolicy === '1'" class="ui-pill ui-pill--pos">{{ ossAccessPolicyLabel(scope.row.accessPolicy) }}</span>
+                <span v-else class="ui-pill ui-pill--muted">{{ ossAccessPolicyLabel(scope.row.accessPolicy) }}</span>
+              </template>
+            </el-table-column>
           <el-table-column v-if="columns[8].visible" label="是否默认" align="center" prop="status">
             <template #default="scope">
               <el-switch v-model="scope.row.status" active-value="0" inactive-value="1" @change="handleStatusChange(scope.row)"></el-switch>
@@ -82,6 +84,7 @@
             <div class="ui-empty">暂无对象存储配置</div>
           </template>
         </el-table>
+        </div>
       </div>
 
       <pagination v-show="total > 0" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" :total="total" @pagination="getList" />
@@ -89,49 +92,49 @@
     <!-- 添加或修改对象存储配置对话框 -->
     <el-dialog v-model="dialog.visible" :title="dialog.title" width="760px" append-to-body>
       <el-form ref="ossConfigFormRef" :model="form" :rules="rules" label-width="120px">
-        <el-form-item label="配置key" prop="configKey">
-          <el-input v-model="form.configKey" placeholder="请输入配置key" />
+        <el-form-item label="配置标识" prop="configKey">
+          <el-input v-model="form.configKey" placeholder="请输入配置标识" />
         </el-form-item>
-        <el-form-item label="访问站点" prop="endpoint">
-          <el-input v-model="form.endpoint" placeholder="请输入访问站点">
+        <el-form-item label="访问地址" prop="endpoint">
+          <el-input v-model="form.endpoint" placeholder="请输入访问地址">
             <template #prefix>
               <span class="prefix-protocol">{{ protocol }}</span>
             </template>
           </el-input>
         </el-form-item>
-        <el-form-item label="自定义域名" prop="domain">
-          <el-input v-model="form.domain" placeholder="请输入自定义域名">
+        <el-form-item label="自定义访问域名" prop="domain">
+          <el-input v-model="form.domain" placeholder="请输入自定义访问域名">
             <template #prefix>
               <span class="prefix-protocol">{{ protocol }}</span>
             </template>
           </el-input>
         </el-form-item>
-        <el-form-item label="accessKey" prop="accessKey">
-          <el-input v-model="form.accessKey" placeholder="请输入accessKey" />
+        <el-form-item label="访问密钥 ID" prop="accessKey">
+          <el-input v-model="form.accessKey" placeholder="请输入访问密钥 ID" />
         </el-form-item>
-        <el-form-item label="secretKey" prop="secretKey">
-          <el-input v-model="form.secretKey" placeholder="请输入秘钥" show-password />
+        <el-form-item label="访问密钥" prop="secretKey">
+          <el-input v-model="form.secretKey" placeholder="请输入访问密钥" show-password />
         </el-form-item>
-        <el-form-item label="桶名称" prop="bucketName">
-          <el-input v-model="form.bucketName" placeholder="请输入桶名称" />
+        <el-form-item label="存储桶" prop="bucketName">
+          <el-input v-model="form.bucketName" placeholder="请输入存储桶" />
         </el-form-item>
-        <el-form-item label="前缀" prop="prefix">
-          <el-input v-model="form.prefix" placeholder="请输入前缀" />
+        <el-form-item label="路径前缀" prop="prefix">
+          <el-input v-model="form.prefix" placeholder="请输入路径前缀" />
         </el-form-item>
         <el-form-item label="是否HTTPS">
           <el-radio-group v-model="form.isHttps">
             <el-radio v-for="dict in sys_yes_no" :key="dict.value" :value="dict.value">{{ dict.label }}</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="桶权限类型">
+        <el-form-item label="访问权限">
           <el-radio-group v-model="form.accessPolicy">
-            <el-radio value="0">private</el-radio>
-            <el-radio value="1">public</el-radio>
-            <el-radio value="2">custom</el-radio>
+            <el-radio value="0">私有读</el-radio>
+            <el-radio value="1">公开读</el-radio>
+            <el-radio value="2">自定义</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="域" prop="region">
-          <el-input v-model="form.region" placeholder="请输入域" />
+        <el-form-item label="区域" prop="region">
+          <el-input v-model="form.region" placeholder="请输入区域" />
         </el-form-item>
         <el-form-item label="备注" prop="remark">
           <el-input v-model="form.remark" type="textarea" placeholder="请输入内容" />
@@ -152,6 +155,7 @@ import { listOssConfig, getOssConfig, delOssConfig, addOssConfig, updateOssConfi
 import { OssConfigForm, OssConfigQuery, OssConfigVO } from '@/api/system/ossConfig/types';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import { buildDeleteConfirmMessage } from '../deleteConfirm';
+import { ossAccessPolicyLabel } from './ossConfigDisplay';
 
 /** 作为文件管理页内签嵌入时不重复页头、不叠加页边距；独立访问时仍显示页头 */
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
@@ -179,14 +183,14 @@ const dialog = reactive<DialogOption>({
 
 // 列显隐信息
 const columns = ref<FieldOption[]>([
-  { key: 0, label: `主建`, visible: false },
-  { key: 1, label: `配置key`, visible: true },
-  { key: 2, label: `访问站点`, visible: true },
-  { key: 3, label: `自定义域名`, visible: true },
-  { key: 4, label: `桶名称`, visible: true },
-  { key: 5, label: `前缀`, visible: true },
-  { key: 6, label: `域`, visible: true },
-  { key: 7, label: `桶权限类型`, visible: true },
+  { key: 0, label: `主键`, visible: false },
+  { key: 1, label: `配置标识`, visible: true },
+  { key: 2, label: `访问地址`, visible: true },
+  { key: 3, label: `自定义访问域名`, visible: true },
+  { key: 4, label: `存储桶`, visible: true },
+  { key: 5, label: `路径前缀`, visible: true },
+  { key: 6, label: `区域`, visible: true },
+  { key: 7, label: `访问权限`, visible: true },
   { key: 8, label: `状态`, visible: true }
 ]);
 
@@ -216,44 +220,44 @@ const data = reactive<PageData<OssConfigForm, OssConfigQuery>>({
     status: ''
   },
   rules: {
-    configKey: [{ required: true, message: 'configKey不能为空', trigger: 'blur' }],
+    configKey: [{ required: true, message: '配置标识不能为空', trigger: 'blur' }],
     accessKey: [
-      { required: true, message: 'accessKey不能为空', trigger: 'blur' },
+      { required: true, message: '访问密钥 ID 不能为空', trigger: 'blur' },
       {
         min: 2,
         max: 200,
-        message: 'accessKey长度必须介于 2 和 100 之间',
+        message: '访问密钥 ID 长度必须介于 2 和 200 之间',
         trigger: 'blur'
       }
     ],
     secretKey: [
-      { required: true, message: 'secretKey不能为空', trigger: 'blur' },
+      { required: true, message: '访问密钥不能为空', trigger: 'blur' },
       {
         min: 2,
         max: 100,
-        message: 'secretKey长度必须介于 2 和 100 之间',
+        message: '访问密钥长度必须介于 2 和 100 之间',
         trigger: 'blur'
       }
     ],
     bucketName: [
-      { required: true, message: 'bucketName不能为空', trigger: 'blur' },
+      { required: true, message: '存储桶不能为空', trigger: 'blur' },
       {
         min: 2,
         max: 100,
-        message: 'bucketName长度必须介于 2 和 100 之间',
+        message: '存储桶长度必须介于 2 和 100 之间',
         trigger: 'blur'
       }
     ],
     endpoint: [
-      { required: true, message: 'endpoint不能为空', trigger: 'blur' },
+      { required: true, message: '访问地址不能为空', trigger: 'blur' },
       {
         min: 2,
         max: 100,
-        message: 'endpoint名称长度必须介于 2 和 100 之间',
+        message: '访问地址长度必须介于 2 和 100 之间',
         trigger: 'blur'
       }
     ],
-    accessPolicy: [{ required: true, message: 'accessPolicy不能为空', trigger: 'blur' }]
+    accessPolicy: [{ required: true, message: '访问权限不能为空', trigger: 'blur' }]
   }
 });
 
@@ -371,6 +375,24 @@ onMounted(() => {
 
 .dcs-ops-table-wrap :deep(.el-table) {
   min-width: 860px;
+}
+
+/* Q7.1：手机档宽表右侧渐隐，提示还有列可横滑 */
+.mobile-table-fade {
+  position: relative;
+}
+
+@media (max-width: 992px) {
+  .mobile-table-fade::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 24px;
+    pointer-events: none;
+    background: linear-gradient(to right, transparent, var(--app-surface));
+  }
 }
 
 /* 2026-12-27 板 Q6 OSS-01：桶名称与「桶权限类型」表头不折行 */

@@ -9,91 +9,94 @@
             <span style="vertical-align: middle">基本信息</span>
           </template>
 
-          <div class="el-table el-table--enable-row-hover el-table--medium ui-table cache-info">
-            <table style="width: 100%">
-              <tbody>
-                <tr>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">Redis版本</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ cache.info.redis_version }}</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">运行模式</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ cache.info.redis_mode === 'standalone' ? '单机' : '集群' }}</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">端口</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ cache.info.tcp_port }}</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">客户端数</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ cache.info.connected_clients }}</div>
-                  </td>
-                </tr>
-                <tr>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">运行时间(天)</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ cache.info.uptime_in_days }}</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">使用内存</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ cache.info.used_memory_human }}</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">累计CPU(秒)</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ (parseFloat(cache.info.used_cpu_sys) + parseFloat(cache.info.used_cpu_user)).toFixed(2) }}</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">内存配置</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ cache.info.maxmemory_human }}</div>
-                  </td>
-                </tr>
-                <tr>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">AOF是否开启</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ cache.info.aof_enabled === '0' ? '否' : '是' }}</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">RDB是否成功</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">{{ cache.info.rdb_last_bgsave_status === 'ok' ? '成功' : '失败' }}</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">Key数量</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.dbSize" class="cell">{{ cache.dbSize }}</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div class="cell">网络入口/出口</div>
-                  </td>
-                  <td class="el-table__cell is-leaf">
-                    <div v-if="cache.info" class="cell">
-                      {{ cache.info.instantaneous_input_kbps }}KB/s/{{ cache.info.instantaneous_output_kbps }}KB/s
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+          <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+          <div class="mobile-table-fade">
+            <div class="el-table el-table--enable-row-hover el-table--medium ui-table cache-info">
+              <table style="width: 100%">
+                <tbody>
+                  <tr>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">Redis版本</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ cache.info.redis_version }}</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">运行模式</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ cache.info.redis_mode === 'standalone' ? '单机' : '集群' }}</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">端口</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ cache.info.tcp_port }}</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">客户端数</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ cache.info.connected_clients }}</div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">运行时间(天)</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ cache.info.uptime_in_days }}</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">使用内存</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ cache.info.used_memory_human }}</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">累计CPU(秒)</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ (parseFloat(cache.info.used_cpu_sys) + parseFloat(cache.info.used_cpu_user)).toFixed(2) }}</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">内存配置</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ cache.info.maxmemory_human }}</div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">AOF是否开启</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ cache.info.aof_enabled === '0' ? '否' : '是' }}</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">RDB是否成功</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">{{ cache.info.rdb_last_bgsave_status === 'ok' ? '成功' : '失败' }}</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">Key数量</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.dbSize" class="cell">{{ cache.dbSize }}</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div class="cell">网络入口/出口</div>
+                    </td>
+                    <td class="el-table__cell is-leaf">
+                      <div v-if="cache.info" class="cell">
+                        {{ cache.info.instantaneous_input_kbps }}KB/s/{{ cache.info.instantaneous_output_kbps }}KB/s
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </el-card>
       </el-col>
@@ -327,6 +330,10 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 2026-10-30 题2：未设上限时的数字卡，替代指针表盘（同卡片同高度，版面不塌） */
 /* 手机档：8 列信息表塞 384px 会把标签折成竖排、数值截半；改成表内横滚（与全站表格口径一致） */
+.mobile-table-fade {
+  position: relative;
+}
+
 @media (max-width: 992px) {
   .cache-info {
     overflow-x: auto;
@@ -334,6 +341,17 @@ onBeforeUnmount(() => {
 
   .cache-info table {
     min-width: 720px;
+  }
+
+  .mobile-table-fade::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 24px;
+    pointer-events: none;
+    background: linear-gradient(to right, transparent, var(--app-surface));
   }
 }
 

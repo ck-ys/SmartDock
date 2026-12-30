@@ -73,7 +73,7 @@ onMounted(async () => {
       </div>
       <!-- 协议入口两行结构(2026-09-07 合规批): 版权行已约满宽, 单行加链接必溢出且换行点不可控(UI 深审裁决) -->
       <footer class="login-panel__footer">
-        <div>Copyright © 2024-2026 SmartDock 演示部署方 All Rights Reserved.</div>
+        <div>Copyright © 2024-2026 SmartDock 部署运营方 All Rights Reserved.</div>
         <nav class="login-panel__footer-links" :aria-label="t('login.legalLinks')">
           <a :href="agreementHref('/agreement/user')" target="_blank" rel="noopener">{{ t('login.userAgreement') }}</a>
           <span aria-hidden="true">｜</span>

@@ -46,6 +46,23 @@ describe('充值订单页签 · add / confirm 接线', () => {
     expect(ordersTab).toContain('申请充值');
     expect(ordersTab).not.toContain('在「账户总览」页签直接点「充值」');
   });
+  it('申请充值弹窗改从钱包下拉选择，沿用现有钱包数据，不再手填钱包 ID', () => {
+    expect(ordersTab).toContain('listTenantWallet');
+    expect(ordersTab).toContain('walletOptionLabel');
+    expect(ordersTab).toMatch(/<el-form-item label="钱包" prop="walletId">[\s\S]{0,320}<el-select/);
+    expect(ordersTab).not.toContain('目标钱包ID（数字，可直接粘贴）');
+    expect(ordersTab).not.toContain('placeholder="目标钱包ID');
+  });
+  it('钱包下拉加载全部分页并在失败时给出重试入口，不把失败静默成空列表', () => {
+    expect(ordersTab).toContain('walletError');
+    expect(ordersTab).toContain('钱包列表暂时读不到');
+    expect(ordersTab).not.toContain('listTenantWallet({ pageNum: 1, pageSize: 100 })');
+    expect(ordersTab).toMatch(/for \(let pageNum = 1; pageNum <= 1000; pageNum\+\+\)[\s\S]{0,260}listTenantWallet\(\{ pageNum, pageSize: WALLET_PAGE_SIZE \}\)/);
+  });
+  it('0 条订单不出 4 张 0 指标卡（指标由 buildOrderMetrics 产出）', () => {
+    expect(ordersTab).toContain('buildOrderMetrics(');
+    expect(ordersTab).not.toContain("label: '订单总数'");
+  });
 });
 
 describe('账户总览 · 直充/购买入口可见性', () => {

@@ -51,6 +51,8 @@ class AssistantDailyDigestJobTest {
         String text = AssistantDailyDigestJob.contentOf(stats(3, 12, 2, 5, 4, 1, 2));
         assertThat(text).isEqualTo(
             "助手：新增会话 3 个，消息 12 条，活跃成员 2 人\n"
-                + "自动化：昨天运行 5 次（成功 4，失败 1 次）；今天计划运行 2 条");
+                + "自建任务：昨天运行 5 次（成功 4，失败 1 次）；今天计划运行 2 条");
+        assertThat(text).doesNotContain("dcs").doesNotContain("SLA").doesNotContain("DEDUCT")
+            .doesNotContain("error").doesNotContain("{");
     }
 }

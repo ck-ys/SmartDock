@@ -89,7 +89,7 @@
     <el-dialog v-model="trailDialog.visible" title="审核轨迹" width="640px">
       <el-timeline>
         <el-timeline-item v-for="t in trailDialog.rows" :key="t.id" :timestamp="t.createTime" :type="t.decision === 'PASS' ? 'success' : 'danger'">
-          {{ t.decision === 'PASS' ? '通过' : '退回' }} · 审核人 {{ t.auditorUserId }}
+          {{ t.decision === 'PASS' ? '通过' : '退回' }} · 审核人 {{ t.auditorName || t.auditorUserId }}
           <div v-if="t.comment" style="color: var(--el-text-color-secondary)">{{ t.comment }}</div>
         </el-timeline-item>
       </el-timeline>

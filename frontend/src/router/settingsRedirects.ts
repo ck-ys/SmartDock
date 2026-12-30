@@ -5,7 +5,8 @@
  * - `/agent/caps?s=automation` → `/agent/automation`（原行为不变）；
  * - `/agent/caps` 其它分节 / 空值不拦截（能力中心独立页 / 工作台概览页承接）；
  * - `/ai/assistant-caps`（旧后台能力中心六节管理页）按 Q4 统一到设置：技能/工具/MCP/记忆 → 设置分节，
- *   自动化 → `/agent/automation`，审计 / 空值 / 未知 → `/agent/caps` 概览页；
+ *   自动化 → `/agent/automation`，`?s=audit` → AI 助手管理「运营与审计」`/ai/assistant-admin?tab=ops`（Q2.3），
+ *   空值 / 未知 → `/agent/caps` 概览页；
  * - `/agent/deployment` 保持独立页，不拦截。
  * 敏感参数（token / password / secret / cookie 等）一律丢弃，不带到新地址。
  */
@@ -92,7 +93,10 @@ export function legacySettingsRedirect(
       }
       return { path: '/agent/settings', query: { ...safe, s: q.s } };
     }
-    // audit 没有独立设置分节：去概览页（审计卡仍指到 /ai/assistant-audit）
+    // Q2.3：`?s=audit` 指到可见叶子菜单「AI 助手管理」的运营与审计页签，不再指到会被改道的能力中心
+    if (q.s === 'audit') {
+      return { path: '/ai/assistant-admin', query: { tab: 'ops' } };
+    }
     return { path: '/agent/caps' };
   }
 

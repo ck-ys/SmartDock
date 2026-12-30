@@ -242,6 +242,56 @@ class AssistantAutomationServiceUnitTest {
     }
 
     @Test
+    void 新建_每N周保留并校验周几_其它类型仍清空() {
+        when(automationMapper.countOwn(TENANT, USER)).thenReturn(0);
+        ArgumentCaptor<Automation> cap = ArgumentCaptor.forClass(Automation.class);
+
+        AutomationBo every2Weeks = bo("双周会", "提示", "WEEK", "09:00", "5,1,3");
+        every2Weeks.setScheduleInterval(2);
+        svc().create(TENANT, USER, every2Weeks);
+        verify(automationMapper).insertOne(cap.capture());
+        assertEquals("1,3,5", cap.getValue().getWeekdays(), "每 N 周必须保留所选周几（排序去重）");
+        assertEquals(Integer.valueOf(2), cap.getValue().getScheduleInterval());
+        assertTrue(cap.getValue().getNextRunAt() != null);
+
+        AutomationBo missing = bo("双周会", "提示", "WEEK", "09:00", null);
+        missing.setScheduleInterval(2);
+        assertEquals(Integer.valueOf(400), assertThrows(ServiceException.class,
+            () -> svc().create(TENANT, USER, missing)).getCode(),
+            "每 N 周不选周几=永远不会跑，必须挡");
+        verify(automationMapper, org.mockito.Mockito.times(1)).insertOne(any(Automation.class));
+
+        AutomationBo dailyWithDays = bo("每天", "提示", "DAILY", "09:00", "1,3");
+        svc().create(TENANT, USER, dailyWithDays);
+        verify(automationMapper, org.mockito.Mockito.times(2)).insertOne(cap.capture());
+        assertNull(cap.getValue().getWeekdays(), "非周类型仍清空 weekdays，避免脏值");
+    }
+
+    @Test
+    void 编辑_每N周保留周几_改周几才换锚点() {
+        Automation row = auto(1L, USER, "0");
+        row.setScheduleType("WEEK");
+        row.setScheduleInterval(2);
+        row.setWeekdays("1,3");
+        row.setScheduleAnchorDate(LocalDate.of(2026, 11, 2));
+        when(automationMapper.selectOne(TENANT, 1L)).thenReturn(row);
+        when(automationMapper.updateOwn(any(Automation.class))).thenReturn(1);
+
+        AutomationBo rename = bo("新名字", "提示", "WEEK", "09:00", "3,1");
+        rename.setScheduleInterval(2);
+        svc().update(TENANT, USER, 1L, rename);
+        assertEquals("1,3", row.getWeekdays(), "每 N 周保留周几（按升序归一）");
+        assertEquals(LocalDate.of(2026, 11, 2), row.getScheduleAnchorDate(), "没改调度不该重置节奏");
+
+        AutomationBo changed = bo("新名字", "提示", "WEEK", "09:00", "5");
+        changed.setScheduleInterval(2);
+        svc().update(TENANT, USER, 1L, changed);
+        assertEquals("5", row.getWeekdays());
+        assertEquals(LocalDate.now(AssistantAutomationService.ZONE), row.getScheduleAnchorDate(),
+            "改了周几从今天重新起算");
+    }
+
+    @Test
     void 新建_每周不选天400() {
         when(automationMapper.countOwn(TENANT, USER)).thenReturn(0);
         assertEquals(Integer.valueOf(400), assertThrows(ServiceException.class,

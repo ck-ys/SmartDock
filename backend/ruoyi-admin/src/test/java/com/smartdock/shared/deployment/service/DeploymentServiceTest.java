@@ -123,7 +123,8 @@ class DeploymentServiceTest {
         assertFalse(service.canManageModules(5L), "租户管理员被挡住");
 
         ServiceException ex = assertThrows(ServiceException.class, () -> service.assertCanManageModules(5L));
-        assertTrue(ex.getMessage().contains("只有平台 owner 或平台管理员"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("只有平台负责人或平台管理员"), ex.getMessage());
+        assertFalse(ex.getMessage().contains("owner"), ex.getMessage());
     }
 
     @Test
@@ -179,7 +180,7 @@ class DeploymentServiceTest {
         assertFalse(service.isOwner(SUPER_ADMIN));
         DeploymentVo vo = service.current(5L);
         assertEquals(DeploymentModes.ORG, vo.getMode());
-        assertEquals("组织", vo.getModeLabel());
+        assertEquals("组织部署", vo.getModeLabel());
         assertEquals(Boolean.FALSE, vo.getOwner());
         assertEquals(Boolean.FALSE, vo.getCanChange());
         assertEquals(Long.valueOf(0L), vo.getVersion());
@@ -192,7 +193,7 @@ class DeploymentServiceTest {
         when(mapper.countActiveUsers()).thenReturn(6L);
 
         DeploymentVo mine = service.current(7L);
-        assertEquals("小团队", mine.getModeLabel());
+        assertEquals("团队部署", mine.getModeLabel());
         assertEquals(Boolean.TRUE, mine.getOwner());
         assertEquals(Boolean.TRUE, mine.getCanChange());
         assertEquals(Long.valueOf(3L), mine.getVersion());
@@ -236,7 +237,8 @@ class DeploymentServiceTest {
         ServiceException ex = assertThrows(ServiceException.class,
             () -> service.changeMode(modeBo(DeploymentModes.SHARED, 2L), 5L));
 
-        assertTrue(ex.getMessage().contains("只有平台 owner 或平台超管"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("只有平台负责人或平台超管"), ex.getMessage());
+        assertFalse(ex.getMessage().contains("owner"), ex.getMessage());
         verifyNothingWritten();
     }
 
@@ -321,7 +323,8 @@ class DeploymentServiceTest {
 
         assertTrue(ex.getMessage().contains("租户管理员"), ex.getMessage());
         assertTrue(ex.getMessage().contains("文件审核员"), ex.getMessage());
-        assertTrue(ex.getMessage().contains("改回「小团队」前"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("改回「团队部署」前"), ex.getMessage());
+        assertFalse(ex.getMessage().contains("小团队"), ex.getMessage());
         verifyNothingWritten();
     }
 
@@ -347,7 +350,8 @@ class DeploymentServiceTest {
             () -> service.changeMode(modeBo(DeploymentModes.SOLO, 0L), SUPER_ADMIN));
 
         assertTrue(ex.getMessage().contains("一级一级来"), ex.getMessage());
-        assertTrue(ex.getMessage().contains("小团队"), "要说清先降到哪一级：" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("团队部署"), "要说清先降到哪一级：" + ex.getMessage());
+        assertFalse(ex.getMessage().contains("小团队"), ex.getMessage());
         verifyNothingWritten();
         verify(mapper, never()).countTenants();
     }
@@ -375,7 +379,8 @@ class DeploymentServiceTest {
         ServiceException ex = assertThrows(ServiceException.class,
             () -> service.changeMode(modeBo(DeploymentModes.SHARED, 0L), SUPER_ADMIN));
 
-        assertTrue(ex.getMessage().contains("owner 账号已停用"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("负责人账号已停用"), ex.getMessage());
+        assertFalse(ex.getMessage().contains("owner"), ex.getMessage());
         verifyNothingWritten();
     }
 
@@ -467,7 +472,11 @@ class DeploymentServiceTest {
         assertFalse(blocked.isAllowed());
         assertFalse(blocked.getChecks().get(0).isOk());
         assertTrue(blocked.getChecks().get(0).getHint().contains("2 个租户"));
+        assertTrue(blocked.getChecks().get(0).getHint().contains("改回「团队部署」前"));
+        assertFalse(blocked.getChecks().get(0).getHint().contains("小团队"));
         assertTrue(blocked.getChecks().get(1).isOk(), "角色那一格照常给出来，不因为前一格不满足就省掉");
+        assertEquals("负责人之外的角色 = 0", blocked.getChecks().get(1).getLabel());
+        assertFalse(blocked.getChecks().get(1).getLabel().contains("owner"));
         assertEquals("", blocked.getChecks().get(1).getHint(), "满足的格子没有提示语");
     }
 
@@ -486,7 +495,9 @@ class DeploymentServiceTest {
         assertEquals(List.of(3L, 1L, 1L), downgrade.getChecks().stream().map(DeploymentCheckVo::getValue).toList());
         assertEquals(List.of(false, true, false), downgrade.getChecks().stream().map(DeploymentCheckVo::isOk).toList());
         assertTrue(downgrade.getChecks().get(0).getHint().contains("3 个启用账号"));
+        assertTrue(downgrade.getChecks().get(0).getHint().contains("改回「单人部署」前"));
         assertTrue(downgrade.getChecks().get(2).getHint().contains("租户管理员"));
+        assertEquals("负责人之外的角色 = 0", downgrade.getChecks().get(2).getLabel());
     }
 
     @Test

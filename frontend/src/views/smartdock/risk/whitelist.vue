@@ -2,7 +2,7 @@
   <div class="dcs-ops-page risk-whitelist">
     <OperationsPageHeader
       title="白名单"
-      subtitle="白名单内的 IP / 用户不参与风控、不触发验证码；IP 支持精确 IPv4/IPv6，USER 使用数字 ID，域名白名单接入后开放。"
+      subtitle="白名单内的 IP / 用户不参与风控、不触发验证码；IP 支持精确 IPv4/IPv6，用户白名单使用数字 ID，域名白名单接入后开放。"
       eyebrow="风控与审计"
     >
       <template #actions>
@@ -26,7 +26,7 @@
         <el-table v-loading="loading" :data="list" class="ui-table risk-table">
           <el-table-column label="类型" width="100" align="center">
             <template #default="{ row }">
-              <span class="ui-pill ui-pill--muted">{{ row.listType }}</span>
+              <span class="ui-pill ui-pill--muted">{{ whitelistTypeLabel(row.listType) }}</span>
             </template>
           </el-table-column>
           <el-table-column label="值" prop="value" min-width="200" show-overflow-tooltip />
@@ -109,6 +109,7 @@ import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
 import { listWhitelist, addWhitelist, updateWhitelist, deleteWhitelist, type RiskWhitelistVO } from '@/api/smartdock/risk';
 import { parseServerTime } from './riskDashboardPresentation';
 import { parseTime } from '@/utils/ruoyi';
+import { whitelistTypeLabel } from '@/utils/domainLabels';
 
 import { checkPermi } from '@/utils/permission';
 

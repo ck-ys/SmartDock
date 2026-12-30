@@ -15,79 +15,82 @@
           <span class="muted small">断点续跑 · 重算幂等（事件账本只追加、不修改）· 完成后前后对比数字</span>
         </div>
       </template>
-      <el-table v-loading="loading" class="ui-table" :data="tasks">
-        <template #empty>
-          <div class="ui-empty">
-            <p class="ui-empty__title">还没有回放任务</p>
-            <p class="ui-empty__hint">选择时间窗发起一次回放，完成后这里会显示前后对比数字</p>
-          </div>
-        </template>
-        <el-table-column label="任务" width="150">
-          <template #default="{ row }">
-            <span class="mono">{{ shortId(row.replayId) }}</span>
+      <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+      <div class="profile-table-scroll">
+        <el-table v-loading="loading" class="ui-table" :data="tasks">
+          <template #empty>
+            <div class="ui-empty">
+              <p class="ui-empty__title">还没有回放任务</p>
+              <p class="ui-empty__hint">选择时间窗发起一次回放，完成后这里会显示前后对比数字</p>
+            </div>
           </template>
-        </el-table-column>
-        <el-table-column label="窗口" width="180">
-          <template #default="{ row }"> {{ day(row.fromDay) }} ~ {{ day(row.toDay) }} </template>
-        </el-table-column>
-        <el-table-column label="链" width="160">
-          <template #default="{ row }">
-            <el-tag v-for="c in row.chains.split(',')" :key="c" size="small" class="chain-tag" type="info">{{ c }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="进度" min-width="140">
-          <template #default="{ row }">
-            <el-progress
-              :percentage="row.daysTotal ? Math.round((row.daysDone / row.daysTotal) * 100) : 0"
-              :status="row.status === 'FAILED' ? 'exception' : row.status === 'DONE' ? 'success' : undefined"
-            />
-            <span class="muted small"
-              >{{ row.daysDone }}/{{ row.daysTotal }} 天<template v-if="row.currentDay && row.status !== 'DONE'">
-                · 断点 {{ day(row.currentDay) }}</template
-              ></span
-            >
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="90">
-          <template #default="{ row }">
-            <el-tag :type="statusType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="对账（前 → 后）" min-width="200">
-          <template #default="{ row }">
-            <template v-if="row.status === 'DONE'">
-              <span class="small"
-                >会话 {{ stat(row.statsBefore, 'sessions') }} → {{ stat(row.statsAfter, 'sessions') }}；PV {{ stat(row.statsBefore, 'pageViews') }} →
-                {{ stat(row.statsAfter, 'pageViews') }}</span
+          <el-table-column label="任务" width="150">
+            <template #default="{ row }">
+              <span class="mono">{{ shortId(row.replayId) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="窗口" width="180">
+            <template #default="{ row }"> {{ day(row.fromDay) }} ~ {{ day(row.toDay) }} </template>
+          </el-table-column>
+          <el-table-column label="链" width="160">
+            <template #default="{ row }">
+              <el-tag v-for="c in row.chains.split(',')" :key="c" size="small" class="chain-tag" type="info">{{ c }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="进度" min-width="140">
+            <template #default="{ row }">
+              <el-progress
+                :percentage="row.daysTotal ? Math.round((row.daysDone / row.daysTotal) * 100) : 0"
+                :status="row.status === 'FAILED' ? 'exception' : row.status === 'DONE' ? 'success' : undefined"
+              />
+              <span class="muted small"
+                >{{ row.daysDone }}/{{ row.daysTotal }} 天<template v-if="row.currentDay && row.status !== 'DONE'">
+                  · 断点 {{ day(row.currentDay) }}</template
+                ></span
               >
             </template>
-            <span v-else-if="row.errorMsg" class="small err">{{ row.errorMsg }}</span>
-            <span v-else class="muted small">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="90">
-          <template #default="{ row }">
-            <el-button v-if="row.status === 'RUNNING'" v-hasPermi="['profile:replay:edit']" link type="warning" size="small" @click="pause(row)"
-              >暂停</el-button
-            >
-            <el-button
-              v-if="row.status === 'PAUSED' || row.status === 'FAILED'"
-              v-hasPermi="['profile:replay:edit']"
-              link
-              type="primary"
-              size="small"
-              @click="resume(row)"
-              >续跑</el-button
-            >
-          </template>
-        </el-table-column>
-      </el-table>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag :type="statusType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="对账（前 → 后）" min-width="200">
+            <template #default="{ row }">
+              <template v-if="row.status === 'DONE'">
+                <span class="small"
+                  >会话 {{ stat(row.statsBefore, 'sessions') }} → {{ stat(row.statsAfter, 'sessions') }}；PV {{ stat(row.statsBefore, 'pageViews') }} →
+                  {{ stat(row.statsAfter, 'pageViews') }}</span
+                >
+              </template>
+              <span v-else-if="row.errorMsg" class="small err">{{ row.errorMsg }}</span>
+              <span v-else class="muted small">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }">
+              <el-button v-if="row.status === 'RUNNING'" v-hasPermi="['profile:replay:edit']" link type="warning" size="small" @click="pause(row)"
+                >暂停</el-button
+              >
+              <el-button
+                v-if="row.status === 'PAUSED' || row.status === 'FAILED'"
+                v-hasPermi="['profile:replay:edit']"
+                link
+                type="primary"
+                size="small"
+                @click="resume(row)"
+                >续跑</el-button
+              >
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
     </el-card>
 
     <el-card shadow="never" class="config-card">
       <template #header>
         <div class="panel-head">
-          <span>数据保留期（本源）</span>
+          <span>数据保留期（按数据源）</span>
           <span class="muted small">每日 03:30 清理 · 0 或空 = 继承全局默认（730 天）· 归档 = 过期先迁冷库可查，直接删 = 找不回</span>
         </div>
       </template>
@@ -119,41 +122,44 @@
           <span class="muted small">合并只迁链接不改历史事件 · 拆分会把误并的匿名事件归属改回并重算（不可逆，需二次确认）</span>
         </div>
       </template>
-      <el-table v-loading="mergeLoading" class="ui-table" :data="merges">
-        <template #empty>
-          <div class="ui-empty">
-            <p class="ui-empty__title">该源还没有身份合并记录</p>
-            <p class="ui-empty__hint">共享浏览器换账号时会自动生成匿名身份链接</p>
-          </div>
-        </template>
-        <el-table-column label="发生时间" width="170">
-          <template #default="{ row }">{{ fmt(row.occurredAt) }}</template>
-        </el-table-column>
-        <el-table-column label="从（被并入）" min-width="180">
-          <template #default="{ row }">
-            <span class="mono small">{{ row.fromSubjectId }}</span>
+      <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+      <div class="profile-table-scroll">
+        <el-table v-loading="mergeLoading" class="ui-table" :data="merges">
+          <template #empty>
+            <div class="ui-empty">
+              <p class="ui-empty__title">该源还没有身份合并记录</p>
+              <p class="ui-empty__hint">共享浏览器换账号时会自动生成匿名身份链接</p>
+            </div>
           </template>
-        </el-table-column>
-        <el-table-column label="并入" min-width="180">
-          <template #default="{ row }">
-            <span class="mono small">{{ row.toSubjectId }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="原因" width="130" prop="reason" />
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <el-tag v-if="row.reversedAt" type="info" size="small">已拆分</el-tag>
-            <el-tag v-else type="success" size="small">生效中</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right">
-          <template #default="{ row }">
-            <el-button v-if="!row.reversedAt" v-hasPermi="['profile:identity:edit']" link type="danger" size="small" @click="confirmUnmerge(row)"
-              >拆分</el-button
-            >
-          </template>
-        </el-table-column>
-      </el-table>
+          <el-table-column label="发生时间" width="170">
+            <template #default="{ row }">{{ fmt(row.occurredAt) }}</template>
+          </el-table-column>
+          <el-table-column label="从（被并入）" min-width="180">
+            <template #default="{ row }">
+              <span class="mono small">{{ row.fromSubjectId }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="并入" min-width="180">
+            <template #default="{ row }">
+              <span class="mono small">{{ row.toSubjectId }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="原因" width="130" prop="reason" />
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag v-if="row.reversedAt" type="info" size="small">已拆分</el-tag>
+              <el-tag v-else type="success" size="small">生效中</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="100" fixed="right">
+            <template #default="{ row }">
+              <el-button v-if="!row.reversedAt" v-hasPermi="['profile:identity:edit']" link type="danger" size="small" @click="confirmUnmerge(row)"
+                >拆分</el-button
+              >
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
     </el-card>
 
     <el-dialog v-model="createVisible" title="发起回放" width="640px" append-to-body>
@@ -485,5 +491,15 @@ onMounted(async () => {
 .config-label {
   font-size: 13px;
   color: var(--el-text-color-regular);
+}
+.profile-table-scroll {
+  min-width: 0;
+}
+@media (max-width: 992px) {
+  .profile-table-scroll {
+    overflow-x: auto;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+  }
 }
 </style>

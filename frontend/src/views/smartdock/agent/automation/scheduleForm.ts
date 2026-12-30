@@ -40,6 +40,11 @@ export function isIntervalType(type: string | null | undefined): type is Interva
   return typeof type === 'string' && INTERVAL_TYPES.has(type);
 }
 
+/** 需要选周几的调度类型：每周 + 每 N 周 */
+export function supportsWeekdays(type: string): boolean {
+  return type === 'WEEKLY' || type === 'WEEK';
+}
+
 export function unitLabelOf(type: string): string {
   return SCHEDULE_OPTIONS.find((o) => o.value === type)?.unit ?? '';
 }
@@ -73,10 +78,19 @@ export interface SchedulePayloadPart {
   scheduleInterval?: number;
 }
 
+/** 组排序去重后的周几串；没有合法周几时抛错，不静默漏字段 */
+function weekdayList(weekdays: number[]): string {
+  const list = [...new Set(weekdays)]
+    .filter((d) => Number.isInteger(d) && d >= 1 && d <= 7)
+    .sort((a, b) => a - b);
+  if (!list.length) throw new Error('至少选一天');
+  return list.join(',');
+}
+
 /**
  * 组调度提交字段（纯函数）：
- * - WEEKLY 带排序去重后的 weekdays；DAILY 不带；
- * - 六种间隔类型带 scheduleInterval（必须先过 1–200 校验，非法直接抛错，不静默降级）、不带 weekdays。
+ * - WEEKLY / WEEK 带排序去重后的 weekdays；其余类型不带；
+ * - 六种间隔类型带 scheduleInterval（必须先过 1–200 校验，非法直接抛错，不静默降级）。
  */
 export function toSchedulePayload(input: {
   scheduleType: ScheduleKind;
@@ -89,11 +103,8 @@ export function toSchedulePayload(input: {
     scheduleType: type,
     scheduleTime: input.scheduleTime
   };
-  if (type === 'WEEKLY') {
-    out.weekdays = [...new Set(input.weekdays)]
-      .filter((d) => Number.isInteger(d) && d >= 1 && d <= 7)
-      .sort((a, b) => a - b)
-      .join(',');
+  if (supportsWeekdays(type)) {
+    out.weekdays = weekdayList(input.weekdays || []);
   }
   if (isIntervalType(type)) {
     const err = intervalError(input.scheduleInterval);

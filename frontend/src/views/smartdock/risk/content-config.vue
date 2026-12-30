@@ -8,7 +8,7 @@
 
     <el-card shadow="never" class="content-config-card">
       <el-alert type="info" :closable="false" show-icon class="config-alert">
-        <template #title> 开关为运行时内存态：后端重启后恢复配置文件默认档（观察模式，只记不拦）。每次修改记入系统操作日志。 </template>
+        <template #title> 开关为运行时内存态：后端重启后恢复当前部署默认档。每次修改记入系统操作日志。 </template>
       </el-alert>
 
       <div v-loading="loading" class="switch-list">
@@ -30,7 +30,7 @@
           <div class="switch-info">
             <div class="switch-name">
               拦截开关
-              <div class="switch-sub">关（默认）= 观察模式：只记事件不拒绝任何提交； 开 = 命中阻断词的行直接拒绝，其余提交零感知</div>
+              <div class="switch-sub">关 = 观察模式：只记事件不拒绝任何提交； 开 = 命中阻断词的行直接拒绝，其余提交零感知</div>
             </div>
           </div>
           <el-switch

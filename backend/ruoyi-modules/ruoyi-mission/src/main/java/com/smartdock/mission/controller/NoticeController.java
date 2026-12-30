@@ -32,8 +32,8 @@ public class NoticeController extends BaseController {
 
     @SaCheckPermission("smartdock:notice:list")
     @GetMapping("/my")
-    public TableDataInfo<Notice> my(String readFlag, PageQuery pq) {
-        return noticeService.myNotices(readFlag, pq, LoginHelper.getUserId());
+    public TableDataInfo<Notice> my(String readFlag, String noticeType, PageQuery pq) {
+        return noticeService.myNotices(readFlag, noticeType, pq, LoginHelper.getUserId());
     }
 
     @RepeatSubmit

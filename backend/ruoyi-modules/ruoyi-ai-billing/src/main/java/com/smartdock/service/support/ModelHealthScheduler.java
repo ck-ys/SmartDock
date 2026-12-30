@@ -17,13 +17,15 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 模型定时巡检（AI 缺口批 Q9，拍板全A，2026-10-14）。
@@ -31,17 +33,17 @@ import java.util.Set;
  * <p>每日 04:00（与钥匙余额刷新 04:30 错峰）探活各租户「在用模型」，结果滚动落到
  * {@code ai_model_health}（每 tenant×config 一行），管理端模型列表读最新行显示健康徽标。
  * 连续 {@link #ALERT_STREAK_DAYS} 天 FAIL → 站内信 MODEL_HEALTH_DOWN（复用批1
- * publishCreditAlert 同款 outbox 管道，键 modelHealthDown:{tenant}:{config}:{yyyyMM} 每模型
- * 每月一告——恢复后连败清零，下一轮再连败跨月自然重报）。</p>
+ * publishCreditAlert 同款 outbox 管道，键 modelHealthDown:{tenant}:{config} 无日期
+ * 每模型只告一次——2026-12-29 Q6.3 去掉月键，同一模型不再按月重复轰炸）。</p>
  *
  * <p>探活目标三源合一（去重）：①租户助手默认模型 ②换模白名单 ③最近 7 天真实用过的配置。
  * 无用量且无设置 = 没人在用，探活纯属花钱，整租户跳过。每次探活是一次极小模型调用
  * （与「测速」同芯），成本随在用模型数线性、量级每天个位数次，可接受。</p>
  *
  * <p>无启动补跑：连败计数容忍空窗（漏跑一天 streak 不涨也不清，次日续跑即可），
- * 告警又是月频去重——补跑只会多花钱不多报信息。</p>
+ * 告警按模型状态键去重——补跑只会多花钱不多报信息。</p>
  *
- * <p>时区口径：cron 用 JVM 默认时区、月键用 BEIJING——两者都以启动参数
+ * <p>时区口径：cron 用 JVM 默认时区、活跃窗口用 BEIJING——两者都以启动参数
  * {@code -Duser.timezone=GMT+8} 为唯一防线（漏参数历史事故两轮，见 AGENTS.md）。</p>
  */
 @Slf4j
@@ -66,7 +68,8 @@ public class ModelHealthScheduler {
      *  包级可见供单测断言防再漂移。 */
     static final String REF_URL = "/tenant/ai-config";
 
-    private static final DateTimeFormatter MONTH_KEY = DateTimeFormatter.ofPattern("yyyyMM");
+    /** 告警正文里识别 HTTP 状态码（原始错误可能长成「AI调用失败: 404 - {...}」或「401 Unauthorized」） */
+    private static final Pattern HTTP_STATUS = Pattern.compile("(?<!\\d)([45]\\d\\d)(?!\\d)");
 
     private final AiModelHealthMapper healthMapper;
     private final AiConfigMapper aiConfigMapper;
@@ -224,7 +227,47 @@ public class ModelHealthScheduler {
         return resolveTargets(tenantId, since);
     }
 
-    /** 连败告警：月频去重（恢复清零后跨月再连败自然重报；同月内不轰炸） */
+    /**
+     * Q6.2: 探活原始错误人话化——告警正文不拼供应商原始 error JSON/异常串，只给可读原因。
+     * 落库 detail 仍保留原文供运维排查（见 {@link #probeOne}）。
+     */
+    static String humanizeProbeError(String raw) {
+        if (StrUtil.isBlank(raw)) {
+            return "接口调用失败（请检查模型配置、密钥与网络）";
+        }
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (lower.contains("timeout") || lower.contains("timed out") || lower.contains("超时")) {
+            return "请求超时（网络或服务响应过慢）";
+        }
+        if (lower.contains("unknownhost") || lower.contains("unknown host")
+            || lower.contains("connection refused") || lower.contains("connect timed out")
+            || lower.contains("failed to connect") || lower.contains("连接失败")) {
+            return "无法连接接口（请检查网络与接口地址）";
+        }
+        Matcher m = HTTP_STATUS.matcher(raw);
+        if (m.find()) {
+            int code = Integer.parseInt(m.group(1));
+            if (code == 401) {
+                return "接口返回 401（密钥无效或未配置）";
+            }
+            if (code == 403) {
+                return "接口返回 403（没有访问权限）";
+            }
+            if (code == 404) {
+                return "接口返回 404（模型不存在或不可用）";
+            }
+            if (code == 429) {
+                return "接口返回 429（请求过于频繁或额度不足）";
+            }
+            if (code >= 500) {
+                return "接口返回 " + code + "（服务暂时不可用）";
+            }
+            return "接口返回 " + code + "（请求被拒绝，请检查模型配置）";
+        }
+        return "接口调用失败（请检查模型配置、密钥与网络）";
+    }
+
+    /** 连败告警：状态键去重（无日期）——同一模型同一状态只告一次 */
     private void publishHealthAlert(String tenantId, Long configId, String modelName,
                                     String provider, int streak, String detail) {
         String display = StrUtil.blankToDefault(modelName, String.valueOf(configId));
@@ -233,11 +276,11 @@ public class ModelHealthScheduler {
         extra.put("provider", provider);
         extra.put("modelName", modelName);
         extra.put("failStreak", streak);
+        String reason = humanizeProbeError(detail);
         walletAlertService.publishCreditAlert(tenantId, "MODEL_HEALTH_DOWN",
             "AI 模型连续异常",
-            "模型「" + display + "」已连续 " + streak + " 天探活失败（最近原因：" + detail + "），"
+            "模型「" + display + "」已连续 " + streak + " 天探活失败（最近原因：" + reason + "），"
                 + "期间调用该模型的对话会自动回退其它可用模型；请到 AI 配置页检查钥匙与网络。",
-            REF_URL, extra, "modelHealthDown:" + tenantId + ":" + configId + ":"
-                + LocalDate.now(BEIJING).format(MONTH_KEY));
+            REF_URL, extra, "modelHealthDown:" + tenantId + ":" + configId);
     }
 }

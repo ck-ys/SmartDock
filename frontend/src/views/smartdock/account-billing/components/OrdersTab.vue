@@ -116,13 +116,19 @@
     <el-dialog v-model="createDialog.visible" title="申请充值" width="640px" append-to-body>
       <p class="form-hint">提交后订单为「待确认」，由负责人或平台管理员核对凭证后确认入账；确认前不会加钱。</p>
       <el-form ref="formRef" :model="createDialog.form" :rules="rules" label-width="90px">
-        <el-form-item label="钱包ID" prop="walletId">
-          <el-input
+        <el-form-item label="钱包" prop="walletId">
+          <el-select
             v-model="createDialog.form.walletId"
-            maxlength="20"
-            clearable
-            placeholder="目标钱包ID（数字，可直接粘贴）"
-          />
+            filterable
+            :loading="walletLoading"
+            placeholder="请选择要充值的钱包"
+            style="width: 100%"
+          >
+            <el-option v-for="w in walletOptions" :key="w.walletId" :label="walletOptionLabel(w)" :value="String(w.walletId)" />
+          </el-select>
+          <p v-if="walletError" class="form-hint">
+            钱包列表暂时读不到，<el-button link type="primary" @click="loadWalletOptions">重试</el-button>
+          </p>
         </el-form-item>
         <el-form-item label="金额" prop="amount">
           <el-input-number v-model="createDialog.form.amount" :min="0.01" :precision="2" :step="100" controls-position="right" style="width: 100%" />
@@ -165,10 +171,13 @@ import {
   addWalletPaymentOrder,
   confirmWalletPaymentOrder,
   closeWalletPaymentOrder,
+  listTenantWallet,
+  type TenantWalletVO,
   type WalletPaymentOrderVO
 } from '@/api/smartdock/account-billing';
 import { orderStatusPill, orderStatusText } from '@/utils/walletStatus';
-import { buildOrderApplyPayload, validateApplyAmount, validateRemark, validateVoucherNo, validateWalletId } from '../orderForm';
+import { buildOrderMetrics } from '../orderMetrics';
+import { buildOrderApplyPayload, validateApplyAmount, validateRemark, validateVoucherNo, validateWalletId, walletOptionLabel } from '../orderForm';
 
 defineOptions({ name: 'AccountBillingOrdersTab' });
 
@@ -212,18 +221,8 @@ const money = (value?: number) => `¥${Number(value || 0).toLocaleString('zh-CN'
 
 const emitMetrics = () => {
   if (metricsDisposed) return;
-  const rows = orderList.value;
-  emit('metrics', [
-    { label: '订单总数', value: total.value, hint: '符合当前筛选条件', tone: 'primary' },
-    { label: '待支付', value: rows.filter((i) => i.status === 'PENDING').length, hint: '当前页待处理订单', tone: 'warning' },
-    { label: '已支付', value: rows.filter((i) => i.status === 'PAID').length, hint: '当前页已完成订单', tone: 'success' },
-    {
-      label: '当前页金额',
-      value: money(rows.reduce((s, i) => s + Number(i.amount || 0), 0)),
-      hint: '当前页订单金额合计',
-      tone: 'neutral'
-    }
-  ]);
+  // Q3.4：0 条订单不出 4 张 0 指标卡（buildOrderMetrics 返回空数组，只留表格区空态）
+  emit('metrics', buildOrderMetrics(total.value, orderList.value));
 };
 
 const getList = async () => {
@@ -259,8 +258,32 @@ const resetQuery = () => {
   getList();
 };
 
-// 申请充值（Q4-1：金额 + 凭证号 → PENDING 订单）
+// 申请充值（Q4-1：金额 + 凭证号 → PENDING 订单；Q3.5：钱包从下拉选，沿用现有钱包数据）
 const formRef = ref<FormInstance>();
+const walletOptions = ref<TenantWalletVO[]>([]);
+const walletLoading = ref(false);
+const walletError = ref(false);
+const WALLET_PAGE_SIZE = 100;
+const loadWalletOptions = async () => {
+  walletLoading.value = true;
+  walletError.value = false;
+  try {
+    const collected: TenantWalletVO[] = [];
+    for (let pageNum = 1; pageNum <= 1000; pageNum++) {
+      const res: any = await listTenantWallet({ pageNum, pageSize: WALLET_PAGE_SIZE });
+      const batch = res.rows || [];
+      collected.push(...batch);
+      const total = Number(res.total || 0);
+      if (batch.length < WALLET_PAGE_SIZE || (total > 0 && collected.length >= total)) break;
+    }
+    walletOptions.value = collected;
+  } catch {
+    walletOptions.value = [];
+    walletError.value = true;
+  } finally {
+    walletLoading.value = false;
+  }
+};
 const createDialog = reactive({
   visible: false,
   submitting: false,
@@ -293,6 +316,7 @@ const rules: FormRules = {
 const openCreate = () => {
   createDialog.form = { walletId: '', amount: 100, channel: 'MANUAL', voucherNo: '', remark: '' };
   createDialog.visible = true;
+  loadWalletOptions();
   nextTick(() => formRef.value?.clearValidate());
 };
 

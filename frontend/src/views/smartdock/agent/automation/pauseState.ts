@@ -80,26 +80,29 @@ export function scheduleLine(row: AutomationRow, moduleOpen: ModuleOpen): Schedu
 }
 
 /**
- * 五筛选。与页面原来的差别只有一处：被模块挡住的（enabled 仍是 1）不算「进行中」、
- * 算「已暂停」——它到点不会运行，摆在「进行中」里是在骗人。
- * 内置项与自建项同口径：按它当前的状态归入对应筛选（2026-12-25 顺手必修 3：不再把内置项从状态筛选里排除）。
+ * 五筛选互斥：ALL 全收；其余四个状态档按卡片徽标同优先级归档——
+ * 暂停（用户关闭或被模块挡住）> 最近运行失败 / 成功 > 进行中（开着且未失败、未完成）。
+ * 内置项与自建项同一优先级，一个任务只归一个状态筛选，徽标文字与所在筛选一致。
  */
 export function matchesAutomationFilter(
   row: AutomationRow,
   key: 'ALL' | 'ENABLED' | 'SUCCESS' | 'PAUSED' | 'FAILED',
   moduleOpen: ModuleOpen
 ): boolean {
-  if (key === 'ENABLED') return row.enabled === '1' && blockedModule(row, moduleOpen) === null;
+  if (key === 'ALL') return true;
+  // 暂停优先级最高：一个任务只归一个状态筛选（关闭 / 被模块挡住时不再同时进已完成或失败）
+  const paused = row.enabled !== '1' || blockedModule(row, moduleOpen) !== null;
+  if (key === 'PAUSED') return paused;
+  if (paused) return false;
+  if (key === 'ENABLED') return row.lastStatus !== 'SUCCESS' && row.lastStatus !== 'FAILED';
   if (key === 'SUCCESS') return row.lastStatus === 'SUCCESS';
-  if (key === 'PAUSED') return row.enabled !== '1' || blockedModule(row, moduleOpen) !== null;
   if (key === 'FAILED') return row.lastStatus === 'FAILED';
   return true;
 }
 
-/** 状态徽标：被模块挡住的归「已暂停」（它的 enabled 仍是 1，不先判就会显示成「还没跑过」） */
+/** 状态徽标：被模块挡住或用户关闭的归「已暂停」（内置任务同样先判 enabled，关闭后不再写「已完成」） */
 export function badgeOf(row: AutomationRow, moduleOpen: ModuleOpen): { text: string; cls: string } {
-  if (blockedModule(row, moduleOpen)) return { text: '已暂停', cls: 'st-paused' };
-  if (row.builtin !== '1' && row.enabled !== '1') return { text: '已暂停', cls: 'st-paused' };
+  if (blockedModule(row, moduleOpen) || row.enabled !== '1') return { text: '已暂停', cls: 'st-paused' };
   if (row.lastStatus === 'SUCCESS') return { text: '已完成', cls: 'st-ok' };
   if (row.lastStatus === 'FAILED') return { text: '失败', cls: 'st-bad' };
   if (row.lastStatus === 'RUNNING') return { text: '运行中', cls: 'st-live' };

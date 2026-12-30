@@ -22,6 +22,7 @@ import com.smartdock.risk.service.SensitiveWordFilterService;
 import com.smartdock.risk.service.ISensitiveWordService;
 import com.smartdock.risk.service.SensitiveWordInputPolicy;
 import com.smartdock.risk.support.SensitiveWordMatcher;
+import com.smartdock.risk.support.SensitiveWordScenes;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -180,17 +181,32 @@ public class SensitiveWordServiceImpl implements ISensitiveWordService {
         String tenantId = currentTenantId();
         List<SensitiveWord> rows = TenantHelper.ignore(() -> wordMapper.selectList(
             new LambdaQueryWrapper<SensitiveWord>()
-                .eq(SensitiveWord::getTenantId, tenantId)
+                .in(SensitiveWord::getTenantId, tenantId, "000000")
                 .eq(SensitiveWord::getDelFlag, "0")));
         SensitiveWordStatsVo vo = new SensitiveWordStatsVo();
         vo.setTotal(rows.size());
-        rows.forEach(row -> {
-            if ("1".equals(row.getEnabled())) vo.setEnabled(vo.getEnabled() + 1);
+        for (SensitiveWord row : rows) {
+            if (!isEffectiveRule(row)) {
+                continue;
+            }
+            vo.setEnabled(vo.getEnabled() + 1);
             if (SensitiveWordMatcher.ACTION_MASK.equals(row.getAction())) vo.setActionMask(vo.getActionMask() + 1);
             if (SensitiveWordMatcher.ACTION_BLOCK.equals(row.getAction())) vo.setActionBlock(vo.getActionBlock() + 1);
             if (SensitiveWordMatcher.ACTION_REVIEW.equals(row.getAction())) vo.setActionReview(vo.getActionReview() + 1);
-        });
+        }
         return vo;
+    }
+
+    /**
+     * Q5.8：当前实际生效规则 = 已启用且场景含 FORM 或 FILE（聊天入口已暂停，CHAT 词不计入生效）。
+     * 与 {@link SensitiveWordFilterService} 的场景装载口径一致；未配置场景按存量默认 CHAT 处理。
+     */
+    static boolean isEffectiveRule(SensitiveWord row) {
+        if (row == null || !"1".equals(row.getEnabled())) {
+            return false;
+        }
+        String scene = row.getScene();
+        return SensitiveWordScenes.sceneHas(scene, "FORM") || SensitiveWordScenes.sceneHas(scene, "FILE");
     }
 
     @Override

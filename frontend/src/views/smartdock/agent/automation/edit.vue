@@ -76,7 +76,7 @@
             <span class="field-hint" style="margin: 0">北京时间</span>
           </div>
           <p class="field-hint" style="margin-top: 6px">可选：每 N 分钟 / 小时 / 天 / 周 / 月 / 年（N 填 1–200）</p>
-          <div v-if="form.scheduleType === 'WEEKLY'" class="day-chips" style="margin-top: 10px">
+          <div v-if="supportsWeekdays(form.scheduleType)" class="day-chips" style="margin-top: 10px">
             <button
               v-for="d in week"
               :key="d.value"
@@ -310,6 +310,7 @@ import {
   intervalError,
   isIntervalType,
   scheduleFromRow,
+  supportsWeekdays,
   toSchedulePayload,
   unitLabelOf,
   type ScheduleKind
@@ -430,7 +431,7 @@ const invalidHint = computed(() => {
     const intervalErr = intervalError(form.scheduleInterval);
     if (intervalErr) return intervalErr;
   }
-  if (form.scheduleType === 'WEEKLY' && form.weekdays.length === 0) return '至少选一天';
+  if (supportsWeekdays(form.scheduleType) && form.weekdays.length === 0) return '至少选一天';
   if (budgetInvalidHint.value) return budgetInvalidHint.value;
   return '';
 });
@@ -461,7 +462,7 @@ function schedulePreview() {
       preview.value = [];
       return;
     }
-    if (form.scheduleType === 'WEEKLY' && form.weekdays.length === 0) {
+    if (supportsWeekdays(form.scheduleType) && form.weekdays.length === 0) {
       preview.value = [];
       return;
     }

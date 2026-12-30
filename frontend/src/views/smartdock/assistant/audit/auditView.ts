@@ -8,6 +8,8 @@
  * - 所有函数不碰浏览器对象，node 环境可单测。
  */
 
+import { cleanupTableLabel } from '@/utils/domainLabels';
+
 export interface CleanupReportRow {
   id?: string | number | null;
   tenantId?: string | null;
@@ -60,7 +62,7 @@ export function formatTableCounts(value: CleanupReportRow['tableCounts']): strin
         const name = String(rec.tableName ?? rec.table ?? rec.name ?? '').trim();
         const count = formatCleanupCount(rec.count ?? rec.value);
         if (!name && count === '--') return '';
-        return `${name || '未命名'} ${count}`;
+        return `${name ? cleanupTableLabel(name) : '未命名数据'} ${count}`;
       })
       .filter(Boolean);
     return parts.length ? parts.join('；') : '无';
@@ -68,7 +70,7 @@ export function formatTableCounts(value: CleanupReportRow['tableCounts']): strin
   if (data && typeof data === 'object') {
     const entries = Object.entries(data as Record<string, unknown>);
     if (!entries.length) return '无';
-    return entries.map(([name, count]) => `${name} ${formatCleanupCount(count)}`).join('；');
+    return entries.map(([name, count]) => `${cleanupTableLabel(name)} ${formatCleanupCount(count)}`).join('；');
   }
   return '—';
 }

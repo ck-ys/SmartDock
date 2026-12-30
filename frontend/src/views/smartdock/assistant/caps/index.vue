@@ -393,7 +393,7 @@ import {
 } from '@/api/smartdock/assistant';
 import { listAutomations, type AutomationRow } from '@/api/smartdock/assistant/automation';
 import { auditCardCount, normalizeCapSection, shouldPrefetchSkillCount, type CapSection } from './capsSections';
-import { buildCapsOverviewItems, type CapsOverviewCounts } from './capsOverview';
+import { buildCapsOverviewItems, isKbUnconfiguredError, type CapsOverviewCounts } from './capsOverview';
 import { getKbConnection, listKbKnowledgeBases } from '@/api/smartdock/assistant/knowledge';
 
 const route = useRoute();
@@ -416,10 +416,12 @@ const scopeText = computed(() => (canConfig.value ? '本页改下一轮新会话
 const ovCounts = ref<CapsOverviewCounts>({ skills: null, tools: null, mcp: null, knowledge: null, automation: null });
 const ovLoading = ref(false);
 const ovFailed = ref(false);
+const knowledgeUnconfigured = ref(false);
 const overviewItems = computed(() =>
   buildCapsOverviewItems({
     counts: ovCounts.value,
     loading: ovLoading.value,
+    knowledgeUnconfigured: knowledgeUnconfigured.value,
     canAutomation: canAutomation.value,
     // 与旧六节页同口径：审计节对 audit:query 或 config 权限都开放（config 权限能看调用记录）
     canAudit: canAudit.value || canConfig.value
@@ -429,6 +431,7 @@ const overviewItems = computed(() =>
 async function loadOverviewCounts() {
   ovLoading.value = true;
   ovFailed.value = false;
+  knowledgeUnconfigured.value = false;
   let failed = false;
   const run = async (p: Promise<unknown>, apply: (v: unknown) => void) => {
     try {
@@ -457,15 +460,30 @@ async function loadOverviewCounts() {
       const data = (res as { data?: unknown[] } | null)?.data;
       ovCounts.value.mcp = Array.isArray(data) ? data.length : 0;
     }),
-    run(canConfig.value ? listKbKnowledgeBases() : getKbConnection(), (res) => {
-      if (canConfig.value) {
-        ovCounts.value.knowledge = Array.isArray(res) ? res.length : 0;
-      } else {
-        // 成员没有列库权限（调管理员接口会 403）：用连接里保存的可用库数量
-        const ids = (res as { allowedKbIds?: unknown } | null)?.allowedKbIds;
-        ovCounts.value.knowledge = Array.isArray(ids) ? ids.length : 0;
+    (async () => {
+      try {
+        const res = await (canConfig.value ? listKbKnowledgeBases() : getKbConnection());
+        if (canConfig.value) {
+          ovCounts.value.knowledge = Array.isArray(res) ? res.length : 0;
+        } else if (!res) {
+          // getKbConnection 在未配置（configured=false）时返回 null，不是读取失败
+          ovCounts.value.knowledge = 0;
+          knowledgeUnconfigured.value = true;
+        } else {
+          // 成员没有列库权限（调管理员接口会 403）：用连接里保存的可用库数量
+          const ids = (res as { allowedKbIds?: unknown } | null)?.allowedKbIds;
+          ovCounts.value.knowledge = Array.isArray(ids) ? ids.length : 0;
+        }
+      } catch (err) {
+        if (isKbUnconfiguredError(err)) {
+          ovCounts.value.knowledge = 0;
+          knowledgeUnconfigured.value = true;
+        } else {
+          ovCounts.value.knowledge = null;
+          failed = true;
+        }
       }
-    })
+    })()
   ]);
   if (canAutomation.value) {
     try {

@@ -62,3 +62,17 @@ export function prevMode(mode: DeployMode): DeployMode | null {
   const idx = MODE_ORDER.indexOf(mode);
   return idx > 0 ? MODE_ORDER[idx - 1] : null;
 }
+
+/**
+ * 统一部署形态相关文案的页面口径（Q8.1 / Q8.11）：
+ * 后端检查项与报错里若仍带旧叫法（owner / 小团队），前端兜底成「负责人」「团队部署」，
+ * 与卡片与按钮的短名保持一致；后端 WS-F 同步改文案后此函数仍可安全兜底。
+ */
+export function normalizeDeploymentCopy(text: string): string {
+  if (!text) {
+    return '';
+  }
+  return String(text)
+    .replace(/\s*owner\s*/gi, '负责人')
+    .replace(/小团队/g, '团队部署');
+}

@@ -67,7 +67,7 @@ UPDATE public.sys_menu SET order_num = 50,
   remark = '转换工人 / 队列 / 最近任务（Docker 转换运行时第一期）；入口菜单=11927（管理→文档转换）',
   update_time = CURRENT_TIMESTAMP WHERE menu_id = 11997;
 UPDATE public.sys_menu SET order_num = 60,
-  remark = '助手写操作审计(动作账本四维查询/CSV导出, 不含工具参数)；入口菜单=12063（能力中心→打开完整审计）',
+  remark = '/ai/assistant-admin；助手写操作审计(动作账本四维查询/CSV导出, 不含工具参数)；入口菜单=12063（能力中心→打开完整审计）',
   update_time = CURRENT_TIMESTAMP WHERE menu_id = 11936;
 
 -- 5) 系统(1)：12075 更名部署形态并隐藏；107 补入口 remark；三组恢复 M 可折叠容器

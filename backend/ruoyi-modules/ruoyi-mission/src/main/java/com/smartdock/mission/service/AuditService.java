@@ -179,9 +179,22 @@ public class AuditService {
         if (!allowed) {
             throw new ServiceException("无权查看该提交的审核轨迹");
         }
-        return auditMapper.selectList(new LambdaQueryWrapper<Audit>()
+        List<Audit> audits = auditMapper.selectList(new LambdaQueryWrapper<Audit>()
             .eq(Audit::getSubmissionId, submissionId)
             .orderByAsc(Audit::getId));
+        // Q5.6：审核人姓名批量回填（无值时保持 null，前端回退显示数字 ID）
+        if (!audits.isEmpty()) {
+            List<Long> auditorIds = audits.stream()
+                .map(Audit::getAuditorUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+            Map<Long, String> names = subjectNameResolver.resolveBatch(auditorIds);
+            for (Audit row : audits) {
+                row.setAuditorName(row.getAuditorUserId() == null ? null : names.get(row.getAuditorUserId()));
+            }
+        }
+        return audits;
     }
 
     private void publishEvent(String eventType, String eventUid, Long subjectUserId, Map<String, Object> props) {

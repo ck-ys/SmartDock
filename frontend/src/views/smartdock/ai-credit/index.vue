@@ -3,7 +3,7 @@
     <OperationsPageHeader
       title="积分套餐"
       eyebrow="AI 配置与用量"
-      subtitle="两层账本：套餐积分先用，用完是否扣钱包余额由「余额兜底」开关决定——不开就停，不会偷偷扣现金。"
+      subtitle="两层账本：套餐积分先用，用完是否扣钱包余额由「自动扣余额」开关决定——不开就停，不会偷偷扣现金。"
       :metrics="headerMetrics"
     >
       <template #actions>
@@ -16,7 +16,7 @@
       <template #header>
         <div class="card-head">
           <span>本周额度</span>
-          <span class="head-sub">扣减顺序：套餐周池 → 加油包 → 钱包余额（需开启余额兜底）</span>
+          <span class="head-sub">扣减顺序：套餐周池 → 加油包 → 钱包余额（需开启自动扣余额）</span>
         </div>
       </template>
 
@@ -68,7 +68,7 @@
             </template>
             <div class="credit-tech__row">
               <span class="credit-tech__k">扣减顺序</span>
-              <span class="credit-tech__v">周池 → 加油包 → 余额（需开启兜底）</span>
+              <span class="credit-tech__v">周池 → 加油包 → 余额（需开启自动扣余额）</span>
             </div>
           </div>
         </el-collapse-item>
@@ -268,7 +268,7 @@
           <span class="head-sub">
             相对价 = 比基准（{{ rateBaselineName }}）贵多少，<b>只给人看</b>；扣分 = 一轮成本 × 100 × 平台系数
             {{ platformFactorText }} × 手工系数。一轮按「输入 2 万 token + 输出 800 token、缓存折扣不计」折算。
-            模型倍率 = 一轮成本 ÷ 标准轮成本；选择器最终倍率 = 厂商倍率 × 模型倍率（本批只展示，不改扣费）
+            模型倍率 = 一轮成本 ÷ 标准轮成本；选择器最终倍率 = 厂商倍率 × 模型倍率
           </span>
         </div>
         <!-- 2026-12-17 模型倍率板 Q1-1：平台统一标准轮成本（默认 0.05 元/轮，仅平台管理员可改） -->
@@ -298,8 +298,8 @@
         <!-- 2026-11-26 活体实测（演示库默认模型是免费档，价目 0/0）：基准成本为 0 时相对价按定义算不出来，
              整列都是「—」。不解释的话看着像坏了——这里直说原因和怎么看；放在标准轮成本行之后，不挤配置行 -->
         <span v-if="baselineIsFree" class="head-warn">
-          基准模型是免费档（价目 0 元），相对价算不出来（分母是 0），所以整列显示「—」；
-          看「约积分/轮」那一列才是实际扣多少。换一个付费模型当默认后相对价自动恢复。
+          当前默认模型免费，没法拿它当基准算相对价，所以这一列显示「—」；
+          看「约积分/轮」那一列就是实际扣多少。换一个付费模型当默认后会恢复显示。
         </span>
       </template>
       <el-empty v-if="modelRates.length === 0" description="还没有可用的对话模型——先在「AI 模型与钥匙」接一个，这里就会出现它的相对价与每轮扣分" :image-size="72" />
@@ -632,7 +632,7 @@ const summary = ref<CreditSummaryVO>({
   totalQuota: 0,
   termUsed: 0
 });
-/** 计费批 Q14：余额兜底开关（/plans 一并下发；决定套餐用完后会不会扣余额） */
+/** 计费批 Q14：自动扣余额开关（/plans 一并下发；决定套餐用完后会不会扣余额） */
 const fallbackEnabled = ref(false);
 /** 五审回修（step5 P2-1）：下单按钮防连点（确认弹窗取消会抛 rejection，须 finally 复位） */
 const busy = ref<string | null>(null);
@@ -741,8 +741,8 @@ const headerMetrics = computed(() => [
     value: summary.value.subscribed ? (fallbackEnabled.value ? '套餐 + 余额' : '套餐积分') : '钱包余额',
     hint: summary.value.subscribed
       ? fallbackEnabled.value
-        ? '套餐用完自动扣余额（余额兜底已开）'
-        : '套餐用完暂停，不扣余额（余额兜底未开）'
+        ? '套餐用完自动扣余额（已开启）'
+        : '套餐用完暂停，不扣余额（未开启）'
       : '按实际用量扣钱包（元）',
     tone: (summary.value.subscribed ? 'primary' : 'neutral') as 'primary' | 'neutral'
   }
@@ -1105,7 +1105,7 @@ const onSubscribe = async (p: CreditPlanVO, grant = false) => {
       await proxy?.$modal.confirm(`确认为当前租户赠送开通「${p.planName}」（不扣钱包，每周 ${fmt(p.weeklyCredits)} 积分）？`);
     } else {
       await proxy?.$modal.confirm(
-        `确认为当前租户订阅「${p.planName}」（¥${Number(p.priceYuan).toFixed(0)} / ${p.durationWeeks} 周，每周 ${fmt(p.weeklyCredits)} 积分）？\n· 费用将从租户钱包扣除 ¥${Number(p.priceYuan).toFixed(0)}（余额不足会提示，不会半单）\n· 订阅后助手对话先扣套餐积分；套餐用完是否扣余额由「余额兜底」开关决定`
+        `确认为当前租户订阅「${p.planName}」（¥${Number(p.priceYuan).toFixed(0)} / ${p.durationWeeks} 周，每周 ${fmt(p.weeklyCredits)} 积分）？\n· 费用将从租户钱包扣除 ¥${Number(p.priceYuan).toFixed(0)}（余额不足会提示，不会半单）\n· 订阅后助手对话先扣套餐积分；套餐用完是否继续扣钱包余额由「自动扣余额」开关决定`
       );
     }
   } catch {

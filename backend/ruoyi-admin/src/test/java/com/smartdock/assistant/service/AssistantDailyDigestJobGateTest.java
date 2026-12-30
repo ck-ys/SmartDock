@@ -132,7 +132,7 @@ class AssistantDailyDigestJobGateTest {
         String day = today.toString().replace("-", "");
         String expectedTitle = "昨日工作摘要（" + yesterday.getMonthValue() + "月" + yesterday.getDayOfMonth() + "日）";
         String expectedContent = "助手：新增会话 2 个，消息 9 条，活跃成员 3 人\n"
-            + "自动化：昨天运行 4 次（成功 3，失败 1 次）；今天计划运行 2 条";
+            + "自建任务：昨天运行 4 次（成功 3，失败 1 次）；今天计划运行 2 条";
         verify(noticeService).notifyIdem("A", 7L, Notice.TYPE_DAILY_DIGEST, expectedTitle, expectedContent,
             null, "digest:A:7:" + day);
         verify(noticeService).notifyIdem("A", 8L, Notice.TYPE_DAILY_DIGEST, expectedTitle, expectedContent,

@@ -60,7 +60,7 @@
             v-model="csvText"
             type="textarea"
             :rows="5"
-            placeholder="eventName,anonymousId,sessionId,occurredTime,pageUrl&#10;page_view,demo-visitor,demo-session,2026-10-19 10:00:00,/home"
+            placeholder="eventName,anonymousId,sessionId,occurredTime,pageUrl&#10;data.submitted,demo-visitor,demo-session,2026-10-19 10:00:00,/home"
           />
           <div class="import-actions">
             <!-- 「问数据」批·题6①：选文件读入文本框，走同一条导入链路（5MB/5000 行上限沿用后端口径） -->
@@ -81,7 +81,7 @@
           </template>
           <div class="ui-kpi-strip analytics-kpi" v-if="crossData?.sources?.length">
             <div class="ui-kpi" v-for="s in crossData.sources" :key="s.source">
-              <span class="ui-kpi__label">{{ s.source }} 事件</span>
+              <span class="ui-kpi__label">{{ sourceText(s.source) }} 事件</span>
               <strong class="ui-kpi__value">{{ formatNumber(s.events) }}</strong>
               <span class="ui-kpi__hint">人数 {{ formatNumber(s.visitors) }} · 最近写入 {{ formatLastAt(s.lastAt) }}</span>
             </div>
@@ -171,7 +171,7 @@
                   <span class="muted">{{ block.hint }} · 点击行下钻使用明细</span>
                 </div>
               </template>
-              <el-table class="ui-table drill-table" :data="breakdowns[block.type] || []" :show-header="true" @row-click="(row: AnalyticsBreakdownRow) => drillToSessions(block.type, row)">
+              <el-table class="ui-table drill-table" :data="breakdownRows(block.type)" :show-header="true" @row-click="(row: AnalyticsBreakdownRow) => drillToSessions(block.type, row)">
                 <el-table-column prop="label" :label="block.label" min-width="140" show-overflow-tooltip />
                 <el-table-column prop="events" label="次数" width="76" align="right" />
                 <el-table-column prop="uv" label="人数" width="76" align="right" />
@@ -190,6 +190,11 @@
                   </el-empty>
                 </template>
               </el-table>
+              <p v-if="breakdownUnknown(block.type).length" class="muted small breakdown-unknown">
+                <span v-for="(u, ui) in breakdownUnknown(block.type)" :key="`unk-${block.type}-${ui}`">
+                  {{ u.label }}：{{ formatNumber(u.events) }} 次事件 · {{ formatNumber(u.uv) }} 人
+                </span>
+              </p>
             </el-card>
           </el-col>
         </el-row>
@@ -206,7 +211,7 @@
               <template #header>
                 <div class="panel-head">
                   <span>页面分析</span>
-                  <span class="muted">按 page_view 统计</span>
+                  <span class="muted">按页面浏览统计</span>
                 </div>
               </template>
               <el-table class="ui-table" :data="pageRows">
@@ -230,7 +235,7 @@
               <template #header>
                 <div class="panel-head">
                   <span>搜索词</span>
-                  <span class="muted">search / keyword</span>
+                  <span class="muted">搜索 / 搜索词</span>
                 </div>
               </template>
               <el-table class="ui-table" :data="searchRows">
@@ -318,7 +323,7 @@
           <div class="funnel-list">
             <div class="funnel-step">
               <div class="funnel-step-head">
-                <div class="funnel-name"><span class="funnel-index">1</span><span>登录过系统</span><code class="mono">user.login</code></div>
+                <div class="funnel-name"><span class="funnel-index">1</span><span>登录过系统</span></div>
                 <div class="funnel-numbers"><strong>{{ formatNumber(adoption?.loginUsers) }}</strong><span class="muted">人</span></div>
               </div>
               <div class="funnel-bar"><div class="funnel-bar-inner" :style="{ width: adoption?.loginUsers ? '100%' : '0%' }" /></div>
@@ -382,8 +387,8 @@
                 <div class="funnel-step-head">
                   <div class="funnel-name">
                     <span class="funnel-index">{{ index + 1 }}</span>
-                    <span>{{ step.name || step.eventName }}</span>
-                    <code class="mono">{{ step.eventName }}</code>
+                    <span>{{ step.name || analyticsEventLabel(step.eventName) }}</span>
+                    <code v-if="step.name && step.name !== analyticsEventLabel(step.eventName)" class="mono">{{ analyticsEventLabel(step.eventName) }}</code>
                   </div>
                   <div class="funnel-numbers">
                     <strong>{{ step.count }}</strong>
@@ -401,11 +406,13 @@
             </div>
             <template v-if="funnelResult.breakdownGroups?.length">
               <el-table class="ui-table" :data="funnelResult.breakdownGroups" style="margin-top: 14px">
-                <el-table-column prop="label" label="拆解组" min-width="120" fixed />
+                <el-table-column prop="label" label="拆解组" min-width="120" fixed>
+                  <template #default="{ row }">{{ funnelGroupLabel(row.label) }}</template>
+                </el-table-column>
                 <el-table-column prop="visitors" label="参与用户" width="96" align="right" />
                 <el-table-column v-for="(gs, gi) in funnelResult.steps" :key="`bg-${gi}`" min-width="104" align="center">
                   <template #header>
-                    <span>第{{ gi + 1 }}步 {{ gs.name || gs.eventName }}</span>
+                    <span>第{{ gi + 1 }}步 {{ gs.name || analyticsEventLabel(gs.eventName) }}</span>
                   </template>
                   <template #default="{ row }">
                     <span>{{ row.steps?.[gi]?.count ?? 0 }}</span>
@@ -433,11 +440,11 @@
           <div v-for="(step, index) in funnelLoss.steps.slice(0, -1)" :key="`loss-${index}`" class="loss-row">
             <div class="loss-head">
               <span class="funnel-index">{{ index + 1 }}</span>
-              <span>{{ step.eventName }}</span>
+              <span>{{ analyticsEventLabel(step.eventName) }}</span>
               <el-tag size="small" type="danger" effect="plain">流失 {{ step.lost }} 人</el-tag>
             </div>
             <div v-if="step.next?.length" class="loss-next">
-              <el-tag v-for="n in step.next" :key="n.label" size="small" effect="plain" class="loss-tag"> {{ n.label }} · {{ n.count }} </el-tag>
+              <el-tag v-for="n in step.next" :key="n.label" size="small" effect="plain" class="loss-tag"> {{ analyticsEventLabel(n.label) }} · {{ n.count }} </el-tag>
             </div>
             <div v-else class="muted small">本步无流失</div>
           </div>
@@ -731,8 +738,8 @@
       <template v-if="sessionDetail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="开始时间">{{ sessionDetail.session.startedAt }}</el-descriptions-item>
-          <el-descriptions-item label="终端">{{ sessionDetail.session.deviceType || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="浏览器">{{ sessionDetail.session.browser || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="终端">{{ analyticsDeviceLabel(sessionDetail.session.deviceType) }}</el-descriptions-item>
+          <el-descriptions-item label="浏览器">{{ analyticsBrowserLabel(sessionDetail.session.browser) }}</el-descriptions-item>
           <el-descriptions-item label="时长">{{ formatDuration(sessionDetail.session.durationSeconds) }}</el-descriptions-item>
           <el-descriptions-item label="起始页">{{ sessionDetail.session.entryPage || '—' }}</el-descriptions-item>
           <el-descriptions-item label="结束页">{{ sessionDetail.session.exitPage || '—' }}</el-descriptions-item>
@@ -765,7 +772,7 @@
           <el-timeline-item v-for="item in sessionDetail.timeline" :key="item.eventId" :timestamp="item.occurredTime" placement="top">
             <div class="timeline-item">
               <div class="timeline-head">
-                <el-tag size="small" effect="plain">{{ item.eventName }}</el-tag>
+                <el-tag size="small" effect="plain">{{ analyticsEventLabel(item.eventName) }}</el-tag>
                 <span class="mono muted small">{{ item.pageUrl || '—' }}</span>
               </div>
               <div v-if="item.title" class="muted small">{{ item.title }}</div>
@@ -795,7 +802,7 @@
           <div class="step-editor">
             <div v-for="(step, index) in funnelForm.steps" :key="index" class="step-row">
               <span class="step-no">{{ index + 1 }}</span>
-              <el-input v-model="step.eventName" placeholder="事件名，如 page_view" />
+              <el-input v-model="step.eventName" placeholder="事件名，如 task.published" />
               <el-input v-model="step.name" placeholder="展示名（可选）" />
               <el-button link type="danger" :disabled="funnelForm.steps.length <= 2" @click="funnelForm.steps.splice(index, 1)"> 删除 </el-button>
             </div>
@@ -867,9 +874,11 @@ import {
   type AnalyticsTrendPoint
 } from '@/api/smartdock/core/analytics';
 import { download } from '@/utils/request';
-import { useSourceOptions, useSourceEmpty, autoPickSource } from '@/composables/useProfileSources';
+import { useSourceOptions, useSourceEmpty, autoPickSource, SOURCE_LABELS } from '@/composables/useProfileSources';
 import { checkPermi } from '@/utils/permission';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { analyticsBrowserLabel, analyticsDeviceLabel, analyticsEventLabel } from '@/utils/domainLabels';
+import { analyticsBreakdownLabel, splitAnalyticsBreakdown } from './profileView';
 const { list: sourceOpts, ensureSources } = useSourceOptions('event');
 const eventEmpty = useSourceEmpty('event');
 const noRealSource = computed(() => eventEmpty.value);
@@ -957,6 +966,19 @@ const breakdownBlocks = [
   { type: 'device', title: '终端类型', label: '终端', hint: '电脑 / 手机 / 平板' },
   { type: 'browser', title: '浏览器', label: '浏览器', hint: '来自事件上下文' }
 ];
+const sourceText = (source?: string | null) => {
+  const raw = String(source ?? '').trim();
+  return SOURCE_LABELS[raw] || raw || '—';
+};
+/** 终端 / 浏览器分布：已知项展示在表格，未识别项拆出单独说明（不再出现 (未知) 100%） */
+const breakdownRows = (type: string) => splitAnalyticsBreakdown(type, breakdowns[type] || []).known;
+const breakdownUnknown = (type: string) => splitAnalyticsBreakdown(type, breakdowns[type] || []).unknown;
+const funnelGroupLabel = (label?: string | null) => {
+  if (funnelBreakdown.value === 'device') return analyticsDeviceLabel(label);
+  if (funnelBreakdown.value === 'browser') return analyticsBrowserLabel(label);
+  const raw = String(label ?? '').trim();
+  return raw || '—';
+};
 
 const pageLoading = ref(false);
 const pageRows = ref<AnalyticsBreakdownRow[]>([]);
@@ -1029,17 +1051,18 @@ const retentionLoading = ref(false);
 
 // R2-4 下钻: 终端/浏览器 两表行点击 → 使用明细带筛选直达
 const sessionRange = ref<[string, string] | null>(null);
-const drillToSessions = (type: string, row: AnalyticsBreakdownRow) => {
+const drillToSessions = (type: string, row: AnalyticsBreakdownRow & { rawLabel?: string }) => {
   // 三审 P2: 「(未知)」是库里空值的展示兜底, 按它当筛选条件必然查空——不下钻
-  if (!row.label || row.label === '(未知)') return;
+  const rawLabel = row.rawLabel ?? row.label;
+  if (!rawLabel || rawLabel === '(未知)') return;
   tab.value = 'sessions';
   Object.assign(sessionQuery, {
     keyword: '', deviceType: '', browser: '', country: '', bounce: '', pageNum: 1
   });  sessionRange.value = null;
   sessionQuery.fromDate = undefined;
   sessionQuery.toDate = undefined;
-  if (type === 'device') sessionQuery.deviceType = row.label;
-  if (type === 'browser') sessionQuery.browser = row.label;
+  if (type === 'device') sessionQuery.deviceType = rawLabel;
+  if (type === 'browser') sessionQuery.browser = rawLabel;
   // 五审回修: 程序化切页签也要落 URL, 分享/刷新才能回到下钻后的视图
   syncQuery();
   loadSessions();
@@ -1311,7 +1334,7 @@ let loadPageAnalysis = async () => {
     ]);
     pageRows.value = page.rows;
     searchRows.value = search.rows;
-    eventRows.value = event.rows;
+    eventRows.value = (event.rows || []).map((row) => ({ ...row, label: analyticsEventLabel(row.label) }));
   } finally {
     pageLoading.value = false;
   }
@@ -1561,7 +1584,10 @@ let loadCustom = async () => {
       metric: customForm.metric,
       limit: customForm.limit
     });
-    customRows.value = res.points || [];
+    customRows.value = (res.points || []).map((point) => ({
+      ...point,
+      label: analyticsBreakdownLabel(customForm.dimension, point.label)
+    }));
   } finally {
     customLoading.value = false;
   }

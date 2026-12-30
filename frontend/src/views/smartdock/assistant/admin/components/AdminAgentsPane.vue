@@ -79,14 +79,14 @@
                       >
                         <option value="">继承默认</option>
                         <option v-for="m in modelOptions" :key="String(m.configId)" :value="String(m.configId)">
-                          {{ m.label || m.modelName }}
+                          {{ subagentModelDisplayLabel(m) }}
                         </option>
                         <option v-if="unlistedSubagentModel(row, modelOptions)" :value="String(row.modelConfigId)">
-                          {{ modelOptionLabel(row.modelConfigId, row.modelName, []) }}
+                          {{ subagentRowModelLabel(row, []) }}
                         </option>
                       </select>
                     </template>
-                    <span v-else>{{ modelOptionLabel(row.modelConfigId, row.modelName, modelOptions) }}</span>
+                    <span v-else>{{ subagentRowModelLabel(row, modelOptions) }}</span>
                   </td>
                   <td data-label="推理档">
                     <template v-if="canEditSubagents">
@@ -560,7 +560,7 @@
               <select id="ag-ef-model" v-model="editForm.modelConfigId" class="ag-ef-input ag-ef-model" data-field="model">
                 <option value="">继承默认</option>
                 <option v-for="m in modelOptions" :key="String(m.configId)" :value="String(m.configId)">
-                  {{ m.label || m.modelName }}
+                  {{ subagentModelDisplayLabel(m) }}
                 </option>
                 <option v-if="editModelFallback" :value="editForm.modelConfigId">{{ editModelFallback }}</option>
               </select>
@@ -827,6 +827,16 @@ import {
   type ExpertListFilter
 } from '../adminAgents';
 import SectionCard from './SectionCard.vue';
+import { modelIdDisplayName, subagentModelDisplayLabel } from '../displayCopy';
+
+/** 子智能体当前模型显示名：优先用中文配置名，回退模型名时把路由 ID / 裸模型 ID 都转成人话 */
+function subagentRowModelLabel(
+  row: { modelConfigId?: string | number | null; modelName?: string | null },
+  models: Parameters<typeof modelOptionLabel>[2]
+): string {
+  const raw = modelOptionLabel(row.modelConfigId, row.modelName, models);
+  return modelIdDisplayName(raw) || raw;
+}
 import StatusPill from './StatusPill.vue';
 
 const router = useRouter();

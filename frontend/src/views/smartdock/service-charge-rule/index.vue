@@ -3,7 +3,7 @@
     <OperationsPageHeader
       eyebrow="钱包与计费"
       title="余额兜底策略"
-      subtitle="只管一件事：钱包余额不足时怎么办。模型本身怎么定价，去「AI 模型与钥匙」看。"
+      subtitle="只管一件事：钱包余额不足时怎么办（拦截 / 算法兜底 / 免费降级）。套餐用完是否自动扣余额，在「积分套餐」里单独设置；模型怎么定价，去「AI 模型与钥匙」看。"
       :metrics="headerMetrics"
     >
       <template #actions>
@@ -17,7 +17,7 @@
       <div class="ui-toolbar">
         <el-form :model="queryParams" :inline="true" class="search-form" @submit.prevent>
           <el-form-item label="服务码">
-            <el-input v-model="queryParams.serviceCode" placeholder="服务码" clearable style="width: 200px" @keyup.enter="handleQuery" />
+            <el-input v-model="queryParams.serviceCode" placeholder="如：画像评分" clearable style="width: 200px" @keyup.enter="handleQuery" />
           </el-form-item>
           <el-form-item label="服务名">
             <el-input v-model="queryParams.serviceName" placeholder="服务名" clearable style="width: 200px" @keyup.enter="handleQuery" />
@@ -35,43 +35,43 @@
         </el-form>
       </div>
 
-      <div class="ui-table-wrap">
-        <el-table v-loading="loading" :data="ruleList" class="ui-table">
-          <el-table-column label="规则ID" prop="ruleId" min-width="172" align="center">
-            <template #default="{ row }"
-              ><span class="dcs-ops-id">{{ row.ruleId }}</span></template
-            >
-          </el-table-column>
-          <el-table-column label="服务码" prop="serviceCode" min-width="160" show-overflow-tooltip />
-          <el-table-column label="服务名" prop="serviceName" min-width="160" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.serviceName || '--' }}</template>
-          </el-table-column>
-          <el-table-column label="兜底策略" width="140" align="center">
-            <template #default="{ row }">
-              <span class="ui-pill" :class="fallbackPolicyPillClass(row.fallbackPolicy)">{{ fallbackPolicyLabel(row.fallbackPolicy) }}</span>
+      <p class="mobile-scroll-hint">← 左右滑动查看全部列 →</p>
+      <div class="table-scroll-shell" :class="{ 'at-end': tableAtEnd, 'has-rows': ruleList.length > 0 }">
+        <div ref="tableWrapRef" class="ui-table-wrap" @scroll.passive="onTableScroll">
+          <el-table v-loading="loading" :data="ruleList" class="ui-table">
+            <el-table-column label="服务码" prop="serviceCode" min-width="160" show-overflow-tooltip>
+              <template #default="{ row }">{{ serviceCodeLabel(row.serviceCode) }}</template>
+            </el-table-column>
+            <el-table-column label="服务名" prop="serviceName" min-width="160" show-overflow-tooltip>
+              <template #default="{ row }">{{ serviceNameLabel(row.serviceName) || '--' }}</template>
+            </el-table-column>
+            <el-table-column label="兜底策略" width="140" align="center">
+              <template #default="{ row }">
+                <span class="ui-pill" :class="fallbackPolicyPillClass(row.fallbackPolicy)">{{ fallbackPolicyLabel(row.fallbackPolicy) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="排序" prop="sortOrder" width="80" align="right" />
+            <el-table-column label="启用" width="80" align="center">
+              <template #default="{ row }">
+                <span class="ui-pill" :class="row.enabled === '1' ? 'ui-pill--pos' : 'ui-pill--muted'">{{
+                  row.enabled === '1' ? '启用' : '停用'
+                }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="150" align="center" fixed="right">
+              <template #default="{ row }">
+                <el-button link class="ui-row-action" @click="openEdit(row)">编辑</el-button>
+                <el-button link type="danger" @click="onDelete(row)">删除</el-button>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <div class="ui-empty">
+                <p class="ui-empty__title">暂无兜底规则</p>
+                <p class="ui-empty__hint">点右上角「新增规则」配置钱包余额不足时的处理方式。</p>
+              </div>
             </template>
-          </el-table-column>
-          <el-table-column label="排序" prop="sortOrder" width="80" align="right" />
-          <el-table-column label="启用" width="80" align="center">
-            <template #default="{ row }">
-              <span class="ui-pill" :class="row.enabled === '1' ? 'ui-pill--pos' : 'ui-pill--muted'">{{
-                row.enabled === '1' ? '启用' : '停用'
-              }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="150" align="center" fixed="right">
-            <template #default="{ row }">
-              <el-button link class="ui-row-action" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" @click="onDelete(row)">删除</el-button>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <div class="ui-empty">
-              <p class="ui-empty__title">暂无兜底规则</p>
-              <p class="ui-empty__hint">点右上角「新增规则」配置钱包余额不足时的处理方式。</p>
-            </div>
-          </template>
-        </el-table>
+          </el-table>
+        </div>
       </div>
 
       <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
@@ -83,7 +83,7 @@
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="服务码" prop="serviceCode">
-              <el-input v-model="form.serviceCode" placeholder="如 AI_CALL / PROFILE_DIAGNOSE" :disabled="!!form.ruleId" />
+              <el-input v-model="form.serviceCode" placeholder="请输入服务码（大写字母、数字、下划线）" :disabled="!!form.ruleId" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -145,6 +145,7 @@ import {
   type ServiceChargeRuleVO
 } from '@/api/smartdock/service-charge-rule';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { serviceCodeLabel, serviceCodeQueryValue, serviceNameLabel } from './serviceChargeRuleDisplay';
 
 defineOptions({ name: 'ServiceChargeRule' });
 
@@ -153,6 +154,19 @@ const { proxy } = getCurrentInstance() as ComponentInternalInstance;
 const loading = ref(false);
 const ruleList = ref<ServiceChargeRuleVO[]>([]);
 const total = ref(0);
+/** Q7.1：390 窄屏表格右缘渐隐，滚到最右收起（不遮最后一列） */
+const tableWrapRef = ref<HTMLElement | null>(null);
+const tableAtEnd = ref(false);
+const updateTableAtEnd = () => {
+  const el = tableWrapRef.value;
+  if (!el) return;
+  tableAtEnd.value = el.scrollWidth - el.clientWidth - el.scrollLeft <= 8;
+};
+const onTableScroll = () => updateTableAtEnd();
+const { width: viewportWidth } = useWindowSize();
+watch(viewportWidth, () => {
+  nextTick(updateTableAtEnd);
+});
 const headerMetrics = computed(() => [
   { label: '规则数量', value: total.value, hint: '符合当前筛选条件', tone: 'primary' as const },
   { label: '已启用', value: ruleList.value.filter((item) => item.enabled === '1').length, hint: '当前页生效规则', tone: 'success' as const },
@@ -193,11 +207,17 @@ const fallbackPolicyPillClass = (p: string) => {
 const getList = async () => {
   loading.value = true;
   try {
-    const res: any = await listServiceChargeRule(queryParams);
+    const res: any = await listServiceChargeRule({
+      ...queryParams,
+      // 搜索框支持输入中文服务名，后端按 service_code 精确匹配
+      serviceCode: serviceCodeQueryValue(queryParams.serviceCode) || undefined
+    });
     ruleList.value = res.rows || [];
     total.value = res.total || 0;
   } finally {
     loading.value = false;
+    await nextTick();
+    updateTableAtEnd();
   }
 };
 
@@ -311,6 +331,32 @@ onMounted(getList);
 /* 375：表格外层容器可横滚，父链 min-width:0 */
 .dcs-ops-table-card {
   min-width: 0;
+}
+.table-scroll-shell {
+  position: relative;
+  min-width: 0;
+}
+/* 表格撑宽后由外层容器横滚，scroll 事件才落在 tableWrapRef 上（Element Plus 内层滚动不冒泡） */
+.table-scroll-shell :deep(.el-table) {
+  min-width: 780px;
+}
+/* Q7.1：390 窄屏右缘渐隐，提示右边还有列；滚到最右（at-end）后淡出 */
+@media (max-width: 992px) {
+  .table-scroll-shell.has-rows::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 28px;
+    pointer-events: none;
+    opacity: 1;
+    background: linear-gradient(to right, transparent, var(--app-surface) 85%);
+    transition: opacity 0.15s ease;
+  }
+  .table-scroll-shell.has-rows.at-end::after {
+    opacity: 0;
+  }
 }
 .ui-table-wrap {
   width: 100%;

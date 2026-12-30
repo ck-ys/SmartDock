@@ -4,7 +4,7 @@
       <div class="mkt-head">
         <div class="mkt-head-txt">
           <h1>扩展市场</h1>
-          <p>这里只有声明式资产（技能包、连接器、主题）：装上就能用，不提供可执行或 UI 代码插件运行时；业务模块在企业后台「平台运营 → 业务模块」里开关，不在这里安装。</p>
+          <p>这里只有声明式资产（技能包、连接器）：装上就能用，不提供可执行或 UI 代码插件运行时；业务模块在企业后台「平台运营 → 业务模块」里开关，不在这里安装。</p>
         </div>
         <div class="mkt-head-actions">
           <!-- 来源管理只给超管：加源 / 删源动的是平台级配置（B6 §4，接口本身就是超管权限） -->
@@ -46,7 +46,7 @@
       <div class="mkt-search-row">
         <div class="mkt-search">
           <IconSpan name="search" :size="14" />
-          <input v-model="q" class="mkt-search-input" type="search" placeholder="搜技能、连接器或主题" aria-label="搜索扩展" />
+          <input v-model="q" class="mkt-search-input" type="search" placeholder="搜技能、连接器" aria-label="搜索扩展" />
         </div>
         <label class="mkt-kind">
           分类
@@ -54,7 +54,6 @@
             <option value="">全部</option>
             <option value="SKILL_PACK">技能包</option>
             <option value="CONNECTOR">连接器</option>
-            <option value="THEME">主题</option>
           </select>
         </label>
       </div>
@@ -175,7 +174,7 @@ import {
   type MarketItem,
   type MarketKind
 } from '@/api/smartdock/market';
-import { buildUpdateBar, cardAction, confirmText, emptyHint, filterTab, kindIcon, kindLabel, type MarketAction, type MarketTab } from './marketActions';
+import { buildUpdateBar, cardAction, confirmText, emptyHint, filterTab, kindIcon, kindLabel, marketVisibleItems, type MarketAction, type MarketTab } from './marketActions';
 import MarketDetailDrawer from './MarketDetailDrawer.vue';
 import SourcePanel from './SourcePanel.vue';
 
@@ -225,9 +224,9 @@ const debouncedLoad = useDebounceFn(() => void load(), 300);
 watch(q, () => debouncedLoad());
 watch(kind, () => void load());
 
-const filtered = computed(() => filterTab(items.value, tab.value));
+const filtered = computed(() => filterTab(marketVisibleItems(items.value), tab.value));
 const updateBar = computed(() => buildUpdateBar(items.value));
-const updateItems = computed(() => items.value.filter((i) => i.installed && i.updateAvailable && !i.sourceMissing));
+const updateItems = computed(() => marketVisibleItems(items.value).filter((i) => i.installed && i.updateAvailable && !i.sourceMissing));
 
 function clearFilters() {
   q.value = '';

@@ -18,7 +18,7 @@ export interface NoticeRow {
   createTime?: string;
 }
 
-export const myNotices = (params?: { readFlag?: string } & Record<string, unknown>): AxiosPromise<NoticeRow[]> =>
+export const myNotices = (params?: { readFlag?: string; noticeType?: string } & Record<string, unknown>): AxiosPromise<NoticeRow[]> =>
   request({ url: `${BASE}/my`, method: 'get', params });
 
 export const markNoticeRead = (id: string | number) =>

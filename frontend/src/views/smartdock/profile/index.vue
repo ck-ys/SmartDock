@@ -116,7 +116,7 @@
           <template #default="{ row }">
             <span v-if="row.pendingReview" class="ui-pill ui-pill--warn">待联系</span>
             <span v-else-if="!Number(row.eventCount ?? 0)" class="ui-pill ui-pill--muted">还没用</span>
-            <span v-else class="muted">已上手</span>
+            <span v-else class="muted">{{ profileStatusLabel(row) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="动作" width="200" fixed="right">
@@ -138,6 +138,7 @@
         <template #badge="{ row }">
           <span v-if="row.pendingReview" class="ui-pill ui-pill--warn">待联系</span>
           <span v-else-if="!Number(row.eventCount ?? 0)" class="ui-pill ui-pill--muted">还没用</span>
+          <span v-else-if="profileStatusLabel(row) === '未评估'" class="ui-pill ui-pill--muted">未评估</span>
         </template>
         <template #meta="{ row }">
           <span>{{ row.userName || row.subjectId }}</span>
@@ -163,7 +164,7 @@
           <template v-if="basisData.found">
             <el-descriptions :column="2" border size="small">
               <el-descriptions-item label="姓名">{{ basisData.displayName || basisData.subjectId }}</el-descriptions-item>
-              <el-descriptions-item label="身份类型">{{ basisData.subjectType }}</el-descriptions-item>
+              <el-descriptions-item label="身份类型">{{ profileIdentityTypeLabel(basisData.subjectType) }}</el-descriptions-item>
               <el-descriptions-item label="操作记录">{{ basisData.eventCount ?? '—' }} 次</el-descriptions-item>
               <el-descriptions-item label="最近活跃">{{ basisData.lastEventTime || '—' }}</el-descriptions-item>
             </el-descriptions>
@@ -175,7 +176,7 @@
                 </div>
                 <div>
                   <span class="muted">规则版本</span>
-                  <strong class="mono">{{ basisData.ruleVersion || '—' }}</strong>
+                  <strong class="mono">{{ ruleVersionLabel(basisData.ruleVersion) }}</strong>
                 </div>
                 <div>
                   <span class="muted">计算时间</span>
@@ -246,6 +247,8 @@ import {
 } from '@/api/smartdock/core/profile';
 import { checkPermi } from '@/utils/permission';
 import { formatScore } from '@/utils/score';
+import { profileIdentityTypeLabel } from '@/utils/domainLabels';
+import { profileStatusLabel, ruleVersionLabel } from './profileView';
 import { useSourceEmpty, invalidateSources, ensureSources } from '@/composables/useProfileSources';
 import ReviewPanel from './review/ReviewPanel.vue';
 import AccessGuideCard from './AccessGuideCard.vue';

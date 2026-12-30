@@ -223,7 +223,7 @@ public class AssistantAutomationService {
         a.setScheduleInterval(intervalOf(bo));
         a.setScheduleAnchorDate(AutomationSchedule.needsAnchor(bo.getScheduleType()) ? now().toLocalDate() : null);
         a.setScheduleTime(bo.getScheduleTime());
-        a.setWeekdays(AutomationSchedule.WEEKLY.equals(bo.getScheduleType())
+        a.setWeekdays(AutomationSchedule.needsWeekdays(bo.getScheduleType())
             ? joinDays(bo.getWeekdays()) : null);
         a.setMcpServers(sanitizeMcpServers(bo.getMcpServers()));
         applyBudget(a, bo);
@@ -255,7 +255,7 @@ public class AssistantAutomationService {
             a.setScheduleAnchorDate(null);
         }
         a.setScheduleTime(bo.getScheduleTime());
-        a.setWeekdays(AutomationSchedule.WEEKLY.equals(bo.getScheduleType())
+        a.setWeekdays(AutomationSchedule.needsWeekdays(bo.getScheduleType())
             ? joinDays(bo.getWeekdays()) : null);
         a.setMcpServers(sanitizeMcpServers(bo.getMcpServers()));
         applyBudget(a, bo);
@@ -849,7 +849,7 @@ public class AssistantAutomationService {
     private String joinDays(String weekdays) {
         List<Integer> days = new ArrayList<>(AutomationSchedule.parseWeekdays(weekdays));
         if (days.isEmpty()) {
-            throw new ServiceException("每周执行至少要选一天", 400);
+            throw new ServiceException("每周 / 每 N 周执行至少要选一天", 400);
         }
         return days.stream().map(String::valueOf).reduce((x, y) -> x + "," + y).orElse("");
     }
@@ -871,7 +871,7 @@ public class AssistantAutomationService {
             && Objects.equals(a.getScheduleInterval(), intervalOf(type, interval))
             && Objects.equals(a.getScheduleTime(), time)
             && Objects.equals(a.getWeekdays(),
-                AutomationSchedule.WEEKLY.equals(type) ? joinDays(weekdays) : null);
+                AutomationSchedule.needsWeekdays(type) ? joinDays(weekdays) : null);
     }
 
     private static Integer intervalOf(String type, Integer interval) {

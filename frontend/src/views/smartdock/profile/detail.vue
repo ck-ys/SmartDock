@@ -7,8 +7,8 @@
       </template>
     </OperationsPageHeader>
     <div class="head-meta">
-      <el-tag effect="plain">{{ source }}</el-tag>
-      <el-tag effect="plain" type="info">{{ subjectType }}</el-tag>
+      <el-tag effect="plain">{{ sourceLabel }}</el-tag>
+      <el-tag effect="plain" type="info">{{ identityTypeLabel }}</el-tag>
       <span class="mono">{{ subjectId }}</span>
       <span v-if="detail?.risk" :class="['ui-pill', riskPillClass(detail.risk.color)]">{{ detail.risk.label }}</span>
     </div>
@@ -36,7 +36,7 @@
       </div>
       <div class="ui-kpi">
         <span class="ui-kpi__label">规则版本</span>
-        <strong class="ui-kpi__value rule-version">{{ detail.latest?.ruleVersion || '—' }}</strong>
+        <strong class="ui-kpi__value rule-version">{{ ruleVersionLabel(detail.latest?.ruleVersion) }}</strong>
         <span class="ui-kpi__hint">算于 {{ formatTime(detail.latest?.calcTime) }}</span>
       </div>
     </div>
@@ -59,7 +59,7 @@
         <template #header>
           <div class="card-head">
             <span class="card-title">维度明细与证据</span>
-            <span class="card-sub">分数按各维度 scoreMax 归一化到 100 后加权</span>
+            <span class="card-sub">分数按各维度满分值归一化到 100 后加权</span>
           </div>
         </template>
         <el-table class="ui-table" :data="dimensions" row-key="dimCode">
@@ -80,8 +80,7 @@
           <el-table-column label="维度" min-width="160">
             <template #default="{ row }">
               <div class="dim-cell">
-                <span class="dim-name">{{ row.dimName }}</span>
-                <span class="dim-code">{{ row.dimCode }}</span>
+                <span class="dim-name">{{ row.dimName || row.dimCode }}</span>
               </div>
             </template>
           </el-table-column>
@@ -115,7 +114,7 @@
           <el-table-column prop="sampleCount" label="样本" width="80" align="right" />
           <el-table-column label="窗口/算子" min-width="150">
             <template #default="{ row }">
-              <span class="dim-code">{{ row.tags?.window || '—' }} · {{ row.tags?.operator || row.tags?.evidence?.operator || '—' }}</span>
+              <span class="dim-code">{{ profileWindowLabel(row.tags?.window) }} · {{ profileOperatorLabel(row.tags?.operator || row.tags?.evidence?.operator) }}</span>
             </template>
           </el-table-column>
         </el-table>
@@ -140,7 +139,7 @@
               <el-progress :percentage="Math.round(item.weight * 100)" :show-text="false" :stroke-width="8" />
               <span class="weight-value">{{ (item.weight * 100).toFixed(0) }}%</span>
             </div>
-            <div class="weight-foot">版本 {{ detail.rule?.ruleVersion }} · {{ detail.rule?.status }}</div>
+            <div class="weight-foot">版本 {{ ruleVersionLabel(detail.rule?.ruleVersion) }} · {{ profileRuleStatusLabel(detail.rule?.status) }}</div>
           </div>
           <el-empty v-else :image-size="60" description="尚未发布权重规则，引擎按维度均分" />
         </el-card>
@@ -163,7 +162,7 @@
           <el-timeline-item v-for="h in detail.history" :key="h.snapshotId" :timestamp="formatTime(h.calcTime)" placement="top">
             <div class="timeline-row">
               <strong>{{ formatScore(h.totalScore) }}</strong>
-              <span class="dim-code">规则 {{ h.ruleVersion || '—' }} · 快照 {{ h.snapshotId }}</span>
+              <span class="dim-code">规则版本 {{ ruleVersionLabel(h.ruleVersion) }}</span>
             </div>
           </el-timeline-item>
         </el-timeline>
@@ -189,6 +188,13 @@ import { useChartTokens, alpha } from '@/utils/chart-theme';
 import { formatScore, formatPercent } from '@/utils/score';
 import { getRiskBands, getScore, type ProfileDetail, type ProfileDimensionRow } from '@/api/smartdock/core/profile';
 import OperationsPageHeader from '@/components/OperationsPageHeader/index.vue';
+import { SOURCE_LABELS } from '@/composables/useProfileSources';
+import {
+  profileIdentityTypeLabel,
+  profileOperatorLabel,
+  profileRuleStatusLabel
+} from '@/utils/domainLabels';
+import { profileFactTagLabel, profileWindowLabel, ruleVersionLabel } from './profileView';
 
 use([CanvasRenderer, LineChart, RadarChart, GridComponent, LegendComponent, TooltipComponent]);
 
@@ -198,6 +204,8 @@ const router = useRouter();
 const source = computed(() => String(route.params.source));
 const subjectId = computed(() => String(route.params.subjectId));
 const subjectType = computed(() => String(route.query.subjectType || 'user'));
+const sourceLabel = computed(() => SOURCE_LABELS[source.value] || source.value);
+const identityTypeLabel = computed(() => profileIdentityTypeLabel(subjectType.value));
 
 const loading = ref(false);
 const detail = ref<ProfileDetail | null>(null);
@@ -277,13 +285,11 @@ const factTags = computed(() => {
   for (const dim of dimensions.value) {
     const tags = dim.tags || {};
     Object.entries(tags).forEach(([key, value]) => {
-      if (key === 'evidence' || value === null || value === undefined) return;
-      if (typeof value === 'object') return;
-      const text = String(value);
-      if (!text || text === 'all-time') return;
+      const label = profileFactTagLabel(dim.dimName, key, value);
+      if (!label) return;
       out.push({
         key: `${dim.dimCode}:${key}`,
-        label: `${dim.dimName} · ${key}=${text}`,
+        label,
         type: key === 'missing' ? 'warning' : key === 'lastText' ? 'info' : 'success'
       });
     });

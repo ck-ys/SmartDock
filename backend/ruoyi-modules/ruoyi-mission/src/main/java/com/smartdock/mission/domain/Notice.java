@@ -48,6 +48,9 @@ public class Notice implements Serializable {
     /** 0=未读 1=已读 */
     private String readFlag;
 
+    /** 归档标记：0=正常展示 1=已归档（保留 read_flag 原值，不计入列表与未读数） */
+    private String archived;
+
     /** 点击跳转的前端路由（可空） */
     private String refUrl;
 

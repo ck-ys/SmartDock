@@ -128,7 +128,7 @@ describe('matchesAutomationFilter · 五筛选与暂停口径', () => {
     expect(matchesAutomationFilter(row({ lastStatus: 'SUCCESS' }), 'SUCCESS', allOpen)).toBe(true);
     expect(matchesAutomationFilter(row({ lastStatus: 'FAILED' }), 'FAILED', allOpen)).toBe(true);
     expect(matchesAutomationFilter(row({ builtin: '1', lastStatus: 'SUCCESS' }), 'SUCCESS', allOpen)).toBe(true);
-    expect(matchesAutomationFilter(row({ builtin: '1', lastStatus: 'SUCCESS' }), 'ENABLED', allOpen)).toBe(true);
+    expect(matchesAutomationFilter(row({ builtin: '1', lastStatus: 'SUCCESS' }), 'ENABLED', allOpen)).toBe(false);
     expect(matchesAutomationFilter(row({ builtin: '1', enabled: '0' }), 'PAUSED', allOpen)).toBe(true);
     expect(matchesAutomationFilter(row({ builtin: '1', lastStatus: 'FAILED' }), 'FAILED', allOpen)).toBe(true);
     expect(matchesAutomationFilter(row({ builtin: '1' }), 'PAUSED', allOpen)).toBe(false);
@@ -142,6 +142,41 @@ describe('badgeOf · 状态徽标', () => {
   it('模块重开后按最近一次运行结果走', () => {
     expect(badgeOf(row({ pausedByModule: 'mission', lastStatus: 'SUCCESS' }), allOpen)).toEqual({ text: '已完成', cls: 'st-ok' });
     expect(badgeOf(row({ pausedByModule: 'mission' }), allOpen)).toEqual({ text: '还没跑过', cls: 'st-none' });
+  });
+  it('关闭后徽标一律「已暂停」：内置任务跑过（lastStatus=SUCCESS）也不例外', () => {
+    expect(badgeOf(row({ builtin: '1', enabled: '0', lastStatus: 'SUCCESS' }), allOpen)).toEqual({ text: '已暂停', cls: 'st-paused' });
+    expect(badgeOf(row({ builtin: '0', enabled: '0', lastStatus: 'FAILED' }), allOpen)).toEqual({ text: '已暂停', cls: 'st-paused' });
+  });
+  it('一个任务只归一个状态筛选：进行中 / 已完成 / 已暂停 / 失败 两两互斥', () => {
+    const keys = ['ENABLED', 'SUCCESS', 'PAUSED', 'FAILED'] as const;
+    const samples = [
+      row({ builtin: '1', enabled: '1', lastStatus: 'SUCCESS' }),
+      row({ builtin: '1', enabled: '0', lastStatus: 'SUCCESS' }),
+      row({ builtin: '0', enabled: '0', lastStatus: 'FAILED' }),
+      row({ builtin: '0', enabled: '1', lastStatus: 'FAILED' }),
+      row({ builtin: '0', enabled: '1', lastStatus: 'SUCCESS' }),
+      row({ builtin: '0', enabled: '1', lastStatus: 'RUNNING' }),
+      row({ builtin: '1', enabled: '1', lastStatus: null }),
+      row({ enabled: '1', pausedByModule: 'mission', lastStatus: 'SUCCESS' })
+    ];
+    for (const r of samples) {
+      const hit = keys.filter((k) => matchesAutomationFilter(r, k, missionClosed));
+      expect(hit.length, JSON.stringify(r)).toBeLessThanOrEqual(1);
+      const badge = badgeOf(r, missionClosed).text;
+      const expectedFilter: Record<string, string[]> = {
+        已暂停: ['PAUSED'],
+        已完成: ['SUCCESS'],
+        失败: ['FAILED'],
+        运行中: ['ENABLED'],
+        错过: ['ENABLED'],
+        还没跑过: ['ENABLED']
+      };
+      expect(hit).toEqual(expectedFilter[badge]);
+      if (r.enabled !== '1' || r.pausedByModule) {
+        expect(matchesAutomationFilter(r, 'PAUSED', missionClosed)).toBe(true);
+        expect(badgeOf(r, missionClosed).text).toBe('已暂停');
+      }
+    }
   });
 });
 

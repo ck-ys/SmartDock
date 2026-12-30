@@ -2,7 +2,7 @@
   <div class="p-2">
     <support-page-head
       title="任务调度中心"
-      :description="url ? '若长时间无法打开或空白，请确认任务调度中心服务已部署并可访问。' : '当前部署未接入任务调度中心。'"
+      :description="url ? '若长时间无法打开或空白，请确认任务调度中心服务已部署并可访问。' : ''"
     />
     <div v-if="url" class="monitor-frame-wrap">
       <i-frame v-model:src="url" />

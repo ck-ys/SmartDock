@@ -16,6 +16,7 @@
  */
 'use strict';
 
+// 服务端登录只按 client_id 查客户端；baseline 的 sys_client.client_secret 已改占位 ******，不影响本脚本
 const CLIENT_ID = 'e5cd7e4891bf95d1d19206ce24a7b32e';
 const DEFAULTS = {
   base: process.env.ANALYTICS_BASE || 'http://localhost:8090',

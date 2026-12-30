@@ -323,7 +323,7 @@ onMounted(() => {
         </div>
       </div>
       <footer class="register-panel__footer">
-        <div>Copyright © 2024-2026 SmartDock 演示部署方 All Rights Reserved.</div>
+        <div>Copyright © 2024-2026 SmartDock 部署运营方 All Rights Reserved.</div>
       </footer>
     </section>
   </main>

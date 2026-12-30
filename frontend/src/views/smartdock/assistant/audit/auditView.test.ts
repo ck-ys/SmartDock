@@ -22,9 +22,9 @@ const read = (rel: string) => fs.readFileSync(path.resolve(HERE, rel), 'utf8');
 
 describe('清理报告字段格式化', () => {
   it('表计数支持对象 / 数组 / JSON 字符串；空值显示占位不伪装成 0', () => {
-    expect(formatTableCounts({ assistant_message: 120, assistant_memory: 8 })).toBe('assistant_message 120；assistant_memory 8');
-    expect(formatTableCounts([{ tableName: 'assistant_message', count: 1200 }])).toBe('assistant_message 1,200');
-    expect(formatTableCounts('{"assistant_conversation":3}')).toBe('assistant_conversation 3');
+    expect(formatTableCounts({ assistant_message: 120, assistant_memory: 8 })).toBe('助手消息 120；助手记忆 8');
+    expect(formatTableCounts([{ tableName: 'assistant_message', count: 1200 }])).toBe('助手消息 1,200');
+    expect(formatTableCounts('{"assistant_conversation":3}')).toBe('助手会话 3');
     expect(formatTableCounts({})).toBe('无');
     expect(formatTableCounts(null)).toBe('—');
     expect(formatTableCounts('not-json')).toBe('not-json');
@@ -49,7 +49,7 @@ describe('清理报告字段格式化', () => {
     });
     expect(view).toEqual({
       id: '1001',
-      tableCountsText: 'assistant_message 5',
+      tableCountsText: '助手消息 5',
       fileCountText: '3',
       automationText: '转交 2 / 取消 1',
       retentionDeadlineText: '2027-06-01',
