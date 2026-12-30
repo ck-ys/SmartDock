@@ -355,6 +355,14 @@ public class BillingModelDecorator implements Model {
                 ? explicitTurnCredits <= 0 : estimate.signum() == 0);
         // 显式积分价 + 预付订阅：即使估分为 0 也走积分轨（不能落到钱包扣人民币）
         boolean prepaidMode = prepaidLayer && (!zeroCostTier || explicitCreditPrice);
+        // 2026-12-30 定价中心 Q5 回修（深审 P0-1）：到期即停——到期后 hasPrepaidLayer=false，
+        // 主链不会进 prepaidMode 分支，必须在这里显式拦，否则会直接走纯钱包扣费；
+        // 到期且余额兜底关 → 阻断提示续费；兜底开 → 继续走下面既有的纯钱包门槛与扣费逻辑。
+        if (billingOpenAtStart && billingResolver != null && !prepaidLayer
+            && billingResolver.subscriptionExpiredBlocked(config.getTenantId())) {
+            log.warn("[AssistantBilling] 套餐到期拦截: 租户 {} 已到期且余额兜底关闭", config.getTenantId());
+            return Flux.error(new ServiceException(AiBillingResolver.SUBSCRIPTION_EXPIRED_MESSAGE));
+        }
         if (!billingOpenAtStart) {
             // Q21：计费关闭不再字面免限额——平台管理员可给关闭单位设每日调用次数兜底上限
             try {

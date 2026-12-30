@@ -120,13 +120,14 @@ class PricingCenterMathTest {
             .isEqualByComparingTo("-11.1");
         assertThat(afterDrop.profitLevel()).isEqualTo("RED");
 
-        // 除零安全：totalCredits<=0 返回 0 安全值不抛异常；kp<=0 利润返回 0 不除零
+        // 除零安全：totalCredits<=0 返回 0 安全值不抛异常，且必须 RED 阻断（不能 YELLOW 静默放行）
         PricingCenterMath.PackageMetrics zero = PricingCenterMath.packageMetrics(new BigDecimal("40"), 0L, K_DEFAULT, K_130);
         assertThat(zero.discount().signum()).isZero();
         assertThat(zero.kpStd().signum()).isZero();
         assertThat(zero.referenceProfit().signum()).isZero();
         assertThat(zero.kpMin().signum()).isZero();
         assertThat(zero.floorProfit().signum()).isZero();
+        assertThat(zero.profitLevel()).isEqualTo("RED");
         assertThat(PricingCenterMath.packageMetrics(BigDecimal.ZERO, 4000L, K_DEFAULT, K_130).floorProfit().signum()).isZero();
 
         // profitLevel 三档边界

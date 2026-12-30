@@ -7,9 +7,9 @@
 --      （tenant_id='000000'，只取一层不相乘；仅当键不存在时插入，不覆盖已调过的值）。
 --   3) 菜单：新增 12084「高级设置」M 可折叠容器（收纳旧页 9060/9069）、
 --      12085「定价中心」C、12086「定价管理」F；11940 改名「套餐与加油包」；平台运营(6) 重排。
---   4) 角色：超管(1)+platform_admin 授 6/12084/12085/12086/11940/11941；
+--   4) 角色/套餐：超管(1)+platform_admin 授 6/12084/12085/12086/11940/11941；
 --      持有 9060/9069 的角色补 12084/6；启用 tenant_admin 授 6/11940/11941；
---      sys_tenant_package.menu_ids 含 11940 的追加 11941。
+--      sys_tenant_package.menu_ids 含 9060/9069 的补 6/12084，含 11940 的追加 11941。
 -- 可重复执行：UPDATE 按主键定位；INSERT 带 WHERE NOT EXISTS / ON CONFLICT DO NOTHING；
 --   套餐按 plan_code 唯一键冲突忽略；不 UPDATE ai_config 价格（价格重算由应用触发）。
 -- 基线同步：baseline/02_reference.sql 的 20261230_PRICING_CENTER_MENU_START 块（含套餐/配置种子行）、
@@ -103,6 +103,14 @@ WHERE r.role_key = 'tenant_admin' AND r.del_flag = '0' AND r.status = '0'
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id)
 ON CONFLICT DO NOTHING;
 UPDATE public.sys_tenant_package p
+SET menu_ids = COALESCE(p.menu_ids, '') || ',6'
+WHERE (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') ~ ',(9060|9069),'
+  AND (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') NOT LIKE '%,6,%';
+UPDATE public.sys_tenant_package p
+SET menu_ids = COALESCE(p.menu_ids, '') || ',12084'
+WHERE (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') ~ ',(9060|9069),'
+  AND (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') NOT LIKE '%,12084,%';
+UPDATE public.sys_tenant_package p
 SET menu_ids = COALESCE(p.menu_ids, '') || ',11941'
 WHERE (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') LIKE '%,11940,%'
   AND (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') NOT LIKE '%,11941,%';
@@ -111,7 +119,10 @@ COMMIT;
 
 -- ============================================================
 -- 逆操作（回滚用，默认注释不执行；需要回滚时取消注释后按执行前备份核对）
--- 1) 套餐：删除新增 BOOST24/BOOST60/BOOST144 三行；旧 LITE/PRO/MAX/BOOST99 的 enabled 改回 '1'。
+-- 警告：以下均为示例，不要直接整段复制执行——先按执行前备份快照逐项核对影响行数。
+-- 1) 套餐：删除新增 BOOST24/BOOST60/BOOST144 三行；旧 LITE/PRO/MAX/BOOST99 的 enabled
+--    不要无条件改回 '1'（会重新上架本已停售的档位），请按执行前备份的 ai_credit_plan 快照恢复，
+--    并明确确认 BOOST24/BOOST60/BOOST144 下架后再切换。
 -- 2) 配置：删除 ai.credit.standard-multiplier（若上线后已在定价中心改过值，删除前先备份该行）。
 -- 3) 菜单：9060/9069 挂回 6（order 40/60）；11940 改回「积分套餐」order 70；
 --    121=10 / 122=20 / 12074=30 / 9066=50 / 9067=80 / 9068=90 / 9096=100（2026-12-26 状态）；
@@ -122,9 +133,10 @@ COMMIT;
 -- ============================================================
 -- BEGIN;
 -- SET LOCAL lock_timeout = '3s';
--- -- 1) 套餐回滚
+-- -- 1) 套餐回滚（先备份再按快照恢复旧档 enabled；不要盲目无条件 UPDATE enabled='1'）
 -- DELETE FROM public.ai_credit_plan WHERE plan_code IN ('BOOST24', 'BOOST60', 'BOOST144');
--- UPDATE public.ai_credit_plan SET enabled = '1' WHERE plan_code IN ('LITE', 'PRO', 'MAX', 'BOOST99');
+-- -- UPDATE public.ai_credit_plan p SET enabled = b.enabled
+-- -- FROM backup_ai_credit_plan b WHERE p.plan_code = b.plan_code AND p.plan_code IN ('LITE', 'PRO', 'MAX', 'BOOST99');
 -- -- 2) 配置回滚
 -- DELETE FROM public.sys_config WHERE tenant_id = '000000' AND config_key = 'ai.credit.standard-multiplier';
 -- -- 3) 菜单回滚（先搬回旧页，再删新菜单）

@@ -151,7 +151,6 @@ public class PricingCenterService {
         if (!applied.isEmpty()) {
             ChangeLogVo latest = applied.get(0);
             vo.setLastAdjustedAt(latest.getOperTime());
-            vo.setLastReason(latest.getReason());
             for (ChangeLogVo item : applied) {
                 PriceNoteVo.Change change = new PriceNoteVo.Change();
                 change.setTime(item.getOperTime());
@@ -223,7 +222,7 @@ public class PricingCenterService {
         }
         store.deleteConfig(pendingKey);
         RecomputeResultVo recompute = recomputeAllTenants();
-        notifyTenants(noticeMultiplier(vc, before));
+        notifyTenants(noticeText(vc, before));
         writeOperLog(vc.scope(), vc.provider(), vc.modelName(), oldValue, logValue, vc.reason(), null,
             "APPLIED", "立即生效，重算租户 " + recompute.getTenants() + " 个，更新 "
                 + recompute.getUpdated() + " 行，跳过 " + recompute.getSkipped() + " 行",
@@ -301,6 +300,10 @@ public class PricingCenterService {
             if (p == null || m == null) {
                 continue;
             }
+            // 2026-12-30 深审 P1-2：按次计费与正成本显式 FREE 是租户手工选择，重算/发布不得覆盖
+            if (isManualPricingOverride(config, snap, p, m)) {
+                continue;
+            }
             PricingConfigStore.NewPrice np = store.computeNewPrice(snap, p, m);
             if (np.missing()) {
                 warnings.add("模型 " + p + "/" + m + " 缺少成本价，保留原显式积分价");
@@ -348,10 +351,17 @@ public class PricingCenterService {
         }
         out.setApplied(true);
         out.setUpdated(updated);
-        writeOperLog("PUBLISH", null, null, null, "更新 " + updated + " 个模型显式积分价",
-            "手动发布当前租户显式积分价", null, "APPLIED",
-            "发布租户 " + tenantId + " 显式积分价，更新 " + updated + " 行",
-            "/pricing-center/publish", "POST", SERVICE_METHOD + ".publish", currentOperName(), tenantId);
+        // DB-01 回修（2026-12-30 数据面审查）：publish 在事务内，日志 insert 失败若被吞会留下
+        // PostgreSQL aborted 事务，COMMIT 静默回滚但接口仍报成功——这里必须让异常打断事务。
+        try {
+            writeOperLogStrict("PUBLISH", null, null, null, "更新 " + updated + " 个模型显式积分价",
+                "手动发布当前租户显式积分价", null, "APPLIED",
+                "发布当前租户显式积分价，更新 " + updated + " 行",
+                "/pricing-center/publish", "POST", SERVICE_METHOD + ".publish", currentOperName(), tenantId);
+        } catch (Exception ex) {
+            log.error("[PricingCenter] 发布留痕失败，整笔发布回滚 err={}", ex.getMessage(), ex);
+            throw new ServiceException("发布失败：写入操作日志异常，本次发布已回滚，请稍后重试", 500);
+        }
         return out;
     }
 
@@ -420,7 +430,7 @@ public class PricingCenterService {
                     throw new IllegalStateException("pending 已被并发修改，跳过删除");
                 }
                 store.deleteConfig(key);
-                notifyTenants(noticeMultiplier(vc, before));
+                notifyTenants(noticeText(vc, before));
                 writeOperLog(vc.scope(), vc.provider(), vc.modelName(), oldValue, logValue, vc.reason(),
                     payload.effectiveAt(), "APPLIED",
                     "预约到点生效，重算租户 " + recompute.getTenants() + " 个，更新 " + recompute.getUpdated() + " 行",
@@ -495,6 +505,10 @@ public class PricingCenterService {
                 skipped++;
                 continue;
             }
+            if (isManualPricingOverride(row, snap, p, m)) {
+                skipped++;
+                continue;
+            }
             PricingConfigStore.NewPrice np = store.computeNewPrice(snap, p, m);
             if (np.missing()) {
                 warnings.add("租户 " + tenantId + " 模型 " + p + "/" + m + " 缺少成本价，已跳过（保留原积分价）");
@@ -509,6 +523,23 @@ public class PricingCenterService {
             updated++;
         }
         return new int[]{updated, skipped};
+    }
+
+    /**
+     * 2026-12-30 深审 P1-2：定价中心自动重算只改「按量积分价」与由成本推导的免费行；
+     * 按次计费（PER_CALL）与正成本模型上的显式免费（FREE）属于租户手工选择，保留原值与 credit_per_call。
+     */
+    private static boolean isManualPricingOverride(AiConfig row, PricingConfigStore.Snapshot snap,
+                                                   String provider, String modelName) {
+        String mode = AiCreditPricing.normalizeMode(row.getCreditPricingMode());
+        if (AiCreditPricing.MODE_PER_CALL.equals(mode)) {
+            return true;
+        }
+        if (AiCreditPricing.MODE_FREE.equals(mode)) {
+            PricingCenterMath.CostValue cost = snap.cost(provider, modelName);
+            return cost != null && !PricingConfigStore.isZeroCost(cost);
+        }
+        return false;
     }
 
     private static void applyPriceUpdate(LambdaUpdateWrapper<AiConfig> uw, PricingConfigStore.NewPrice np) {
@@ -530,7 +561,7 @@ public class PricingCenterService {
     /* ================= 站内通知 ================= */
 
     /** 给每个有 ai_config 或生效订阅的租户插入一条 sys_notice（显式 tenant_id） */
-    public void notifyTenants(BigDecimal defaultK) {
+    public void notifyTenants(String content) {
         Set<String> tenants = new LinkedHashSet<>();
         for (AiConfig c : store.listAllConfigs()) {
             String tid = PricingConfigStore.trimToNull(c.getTenantId());
@@ -544,10 +575,6 @@ public class PricingCenterService {
                 tenants.add(tid);
             }
         }
-        String kText = defaultK == null ? ""
-            : defaultK.setScale(2, RoundingMode.HALF_UP).toPlainString();
-        String content = "平台已调整 AI 模型积分价格，当前生效倍率 " + kText
-            + "，详情见「套餐与加油包 → 价格说明」。";
         for (String tid : tenants) {
             try {
                 SysNotice notice = new SysNotice();
@@ -602,7 +629,7 @@ public class PricingCenterService {
         if (plan == null) {
             throw new ServiceException("套餐不存在: " + bo.getId(), 404);
         }
-        if ("1".equals(enabled)) {
+        if ("1".equals(enabled) && "SUBSCRIBE".equals(plan.getKind())) {
             PlanProfitVo candidate = store.evaluatePlan(plan, "1", currentTenantId(), false);
             if ("RED".equals(candidate.getProfitLevel())) {
                 throw new ServiceException("套餐「" + plan.getPlanName() + "」保底利润 "
@@ -653,7 +680,9 @@ public class PricingCenterService {
         List<ChangeLogVo> all = queryChangeLogs(fetch);
         List<ChangeLogVo> out = new ArrayList<>();
         for (ChangeLogVo item : all) {
-            if (item.getStatus() == null || "APPLIED".equals(item.getStatus())) {
+            // 2026-12-30 深审 P2-4 / 一致性 F-04：价格说明只认四类定价调整，套餐保存/上下架与手工发布不算调价
+            if ((item.getStatus() == null || "APPLIED".equals(item.getStatus()))
+                && isPricingScope(item.getScope())) {
                 out.add(item);
             }
             if (out.size() >= limit) {
@@ -661,6 +690,13 @@ public class PricingCenterService {
             }
         }
         return out;
+    }
+
+    private static boolean isPricingScope(String scope) {
+        return PricingConfigStore.SCOPE_DEFAULT.equals(scope)
+            || PricingConfigStore.SCOPE_PROVIDER.equals(scope)
+            || PricingConfigStore.SCOPE_MODEL.equals(scope)
+            || PricingConfigStore.SCOPE_COST.equals(scope);
     }
 
     private ChangeLogVo toChangeLogVo(SysOperLog row) {
@@ -723,13 +759,18 @@ public class PricingCenterService {
                     + " 倍率 " + display(vo.getOldValue()) + " → " + display(vo.getNewValue());
             case PricingConfigStore.SCOPE_COST ->
                 "模型 " + display(vo.getProvider()) + "/" + display(vo.getModelName()) + " 成本价更新";
+            // DB-03 回修：PUBLISH 的 result 原文可能带租户 ID，客户侧只给固定摘要
+            case "PUBLISH" -> "发布当前租户显式积分价";
             default -> display(vo.getResult());
         };
     }
 
     private static String safeSummary(ChangeLogVo vo) {
         if (PricingConfigStore.SCOPE_COST.equals(vo.getScope())) {
-            return "模型 " + display(vo.getProvider()) + "/" + display(vo.getModelName()) + " 成本价更新";
+            return "模型 " + display(vo.getProvider()) + "/" + display(vo.getModelName()) + " 价格调整";
+        }
+        if ("PUBLISH".equals(vo.getScope())) {
+            return "发布当前租户显式积分价";
         }
         return summaryOf(vo);
     }
@@ -746,41 +787,50 @@ public class PricingCenterService {
                               String operUrl, String requestMethod, String method,
                               String operatorName, String targetTenantId) {
         try {
-            Map<String, Object> param = new LinkedHashMap<>();
-            param.put("scope", scope);
-            param.put("provider", provider);
-            param.put("modelName", modelName);
-            param.put("oldValue", oldValue);
-            param.put("newValue", newValue);
-            param.put("reason", reason);
-            param.put("effectiveAt", effectiveAt);
-            param.put("status", status);
-            param.put("result", result);
-            String json = MAPPER.writeValueAsString(param);
-            if (json.length() > 4000) {
-                json = json.substring(0, 4000);
-            }
-            SysOperLog log = new SysOperLog();
-            log.setOperId(IdWorker.getId());
-            log.setTenantId(PricingConfigStore.PLATFORM_TENANT_ID);
-            log.setTitle(OPER_TITLE);
-            log.setBusinessType(2);
-            log.setMethod(method);
-            log.setRequestMethod(requestMethod);
-            log.setOperatorType(1);
-            String name = operatorName == null || operatorName.isBlank() ? "system" : operatorName;
-            log.setOperName(name);
-            log.setRealOperName(name);
-            log.setOperUrl(operUrl);
-            log.setOperParam(json);
-            log.setStatus(0);
-            log.setOperTime(new Date());
-            log.setLoginTenantId(safeLoginTenantId());
-            log.setTargetTenantId(targetTenantId);
-            TenantHelper.ignore(() -> operLogMapper.insert(log));
+            writeOperLogStrict(scope, provider, modelName, oldValue, newValue, reason, effectiveAt, status,
+                result, operUrl, requestMethod, method, operatorName, targetTenantId);
         } catch (Exception ex) {
             log.error("[PricingCenter] 写操作日志失败 scope={} err={}", scope, ex.getMessage(), ex);
         }
+    }
+
+    /** 与 writeOperLog 同体，但失败向上抛；事务路径（publish）必须用这个，避免吞异常导致 aborted 事务静默回滚 */
+    private void writeOperLogStrict(String scope, String provider, String modelName, String oldValue, String newValue,
+                                    String reason, String effectiveAt, String status, String result,
+                                    String operUrl, String requestMethod, String method,
+                                    String operatorName, String targetTenantId) throws Exception {
+        Map<String, Object> param = new LinkedHashMap<>();
+        param.put("scope", scope);
+        param.put("provider", provider);
+        param.put("modelName", modelName);
+        param.put("oldValue", oldValue);
+        param.put("newValue", newValue);
+        param.put("reason", reason);
+        param.put("effectiveAt", effectiveAt);
+        param.put("status", status);
+        param.put("result", result);
+        String json = MAPPER.writeValueAsString(param);
+        if (json.length() > 4000) {
+            json = json.substring(0, 4000);
+        }
+        SysOperLog log = new SysOperLog();
+        log.setOperId(IdWorker.getId());
+        log.setTenantId(PricingConfigStore.PLATFORM_TENANT_ID);
+        log.setTitle(OPER_TITLE);
+        log.setBusinessType(2);
+        log.setMethod(method);
+        log.setRequestMethod(requestMethod);
+        log.setOperatorType(1);
+        String name = operatorName == null || operatorName.isBlank() ? "system" : operatorName;
+        log.setOperName(name);
+        log.setRealOperName(name);
+        log.setOperUrl(operUrl);
+        log.setOperParam(json);
+        log.setStatus(0);
+        log.setOperTime(new Date());
+        log.setLoginTenantId(safeLoginTenantId());
+        log.setTargetTenantId(targetTenantId);
+        TenantHelper.ignore(() -> operLogMapper.insert(log));
     }
 
     /* ================= 内部：权限 / 上下文 / 值转换 ================= */
@@ -910,9 +960,22 @@ public class PricingCenterService {
         };
     }
 
+    /** 2026-12-30 深审 P2-4：COST 调价不改倍率，通知用中性文案；其余范围带实际生效倍率 */
+    private static String noticeText(PricingConfigStore.ValidatedChange vc,
+                                     PricingConfigStore.Snapshot before) {
+        if (PricingConfigStore.SCOPE_COST.equals(vc.scope())) {
+            return "平台已调整 AI 模型积分价格，详情见「套餐与加油包 → 价格说明」。";
+        }
+        BigDecimal defaultK = noticeMultiplier(vc, before);
+        String kText = defaultK == null ? ""
+            : defaultK.setScale(2, RoundingMode.HALF_UP).toPlainString();
+        return "平台已调整 AI 模型积分价格，当前生效倍率 " + kText
+            + "，详情见「套餐与加油包 → 价格说明」。";
+    }
+
     private static List<String> defaultRules() {
         return List.of(
-            "1 积分 = 1 分钱；积分价 = 成本 × 生效倍率 × 100，四舍五入取整。",
+            "1 积分 = 1 分钱；积分价按平台公布倍率折算，四舍五入取整。",
             "生效倍率只取一层：模型倍率（有值）> 厂商倍率（有值）> 默认倍率，绝不相乘；留空即继承上一层。",
             "套餐折扣与倍率无关；按消费时的生效倍率扣减积分，不锁定购买时的倍率。",
             "套餐到期即停止发放套餐积分，续费后恢复；同档续费顺延，加油包积分不过期但仅在套餐有效期内可用。"

@@ -21,6 +21,7 @@ import org.dromara.common.core.service.ConfigService;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
 import java.math.BigDecimal;
@@ -31,10 +32,13 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -122,6 +126,68 @@ class AiCreditPricingCenterPolicyUnitTest {
     }
 
     @Test
+    void 深审P0_同档续费付费路径_扣钱包用本次账本行新幂等键不复用订阅ID() {
+        AiCreditPlan plan = plan(1L, "PRO4", "标准版", "200.00", "1");
+        plan.setDurationWeeks(4);
+        plan.setWeeklyCredits(5000);
+        plan.setTotalCredits(20000L);
+        long now = System.currentTimeMillis();
+        AiCreditSubscription current = new AiCreditSubscription();
+        current.setId(11L);
+        current.setTenantId("t1");
+        current.setPlanId(1L);
+        current.setPlanCode("PRO4");
+        current.setPlanName("标准版");
+        current.setStartTime(new Date(now - TimeUnit.DAYS.toMillis(10)));
+        current.setEndTime(new Date(now + TimeUnit.DAYS.toMillis(5)));
+        current.setStatus("1");
+        when(subscriptionMapper.selectOne(any())).thenReturn(current);
+        when(planMapper.selectOne(any())).thenReturn(plan);
+
+        service().subscribe("t1", "PRO4", 9L, false);
+
+        ArgumentCaptor<AiCreditLedger> ledgerCap = ArgumentCaptor.forClass(AiCreditLedger.class);
+        verify(ledgerMapper).insert(ledgerCap.capture());
+        ArgumentCaptor<Long> bizIdCap = ArgumentCaptor.forClass(Long.class);
+        verify(tenantWalletService).deductForAiUsageJoinTx(
+            eq("t1"), eq(new BigDecimal("200.0000")), eq("AI_CREDIT_SUBSCRIBE"),
+            bizIdCap.capture(), startsWith("credit-plan:t1:"));
+        assertThat(bizIdCap.getValue()).isNotEqualTo(11L);
+        assertThat(bizIdCap.getValue()).isEqualTo(ledgerCap.getValue().getId());
+    }
+
+    @Test
+    void 深审P1_订阅中不能购买其他档_409且不翻旧行不扣款() {
+        AiCreditPlan lite = plan(1L, "LITE4", "轻量版", "40.00", "1");
+        lite.setDurationWeeks(4);
+        lite.setWeeklyCredits(1000);
+        AiCreditPlan pro = plan(2L, "PRO4", "标准版", "200.00", "1");
+        pro.setDurationWeeks(4);
+        pro.setWeeklyCredits(5000);
+        AiCreditSubscription current = new AiCreditSubscription();
+        current.setId(11L);
+        current.setTenantId("t1");
+        current.setPlanId(1L);
+        current.setPlanCode("LITE4");
+        current.setStartTime(new Date(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(3)));
+        current.setEndTime(new Date(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(25)));
+        current.setStatus("1");
+        when(subscriptionMapper.selectOne(any())).thenReturn(current);
+        when(planMapper.selectOne(any())).thenReturn(pro);
+
+        ServiceException ex = catchThrowableOfType(
+            () -> service().subscribe("t1", "PRO4", 9L, false), ServiceException.class);
+
+        assertThat(ex).isNotNull();
+        assertThat(ex.getCode()).isEqualTo(409);
+        assertThat(ex.getMessage()).contains("不能直接改买其他套餐");
+        verify(subscriptionMapper, never()).update(isNull(), any());
+        verify(subscriptionMapper, never()).insert(any(AiCreditSubscription.class));
+        verify(ledgerMapper, never()).insert(any(AiCreditLedger.class));
+        verify(tenantWalletService, never()).deductForAiUsageJoinTx(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void 套餐到期判定_有生效订阅false_从未订阅false_过期true() {
         AiCreditSubscription active = new AiCreditSubscription();
         active.setId(1L);
@@ -141,6 +207,18 @@ class AiCreditPricingCenterPolicyUnitTest {
         expired.setEndTime(new Date(System.currentTimeMillis() - 86400000L));
         when(subscriptionMapper.selectOne(any())).thenReturn(null, expired);
         assertThat(service().subscriptionExpired("t1")).isTrue();
+    }
+
+    @Test
+    void 深审P2_到期判定查询只取status1_旧停用行不参与() {
+        when(subscriptionMapper.selectOne(any())).thenReturn(null);
+        service().subscriptionExpired("t1");
+        @SuppressWarnings("rawtypes")
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper> cap =
+            ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(subscriptionMapper, atLeast(2)).selectOne(cap.capture());
+        String lastSql = cap.getAllValues().get(cap.getAllValues().size() - 1).getSqlSegment();
+        assertThat(lastSql).contains("status").contains("tenant_id");
     }
 
     @Test
@@ -206,6 +284,7 @@ class AiCreditPricingCenterPolicyUnitTest {
         existing.setTotalCredits(20000L);
         existing.setWindowCredits(1000);
         existing.setWindowHours(5);
+        existing.setDescription("原说明");
         when(planMapper.selectById(5L)).thenReturn(existing);
         when(planMapper.updateById(any(AiCreditPlan.class))).thenReturn(1);
         AiCreditPlanBo bo = bo("PRO4", "标准版", "200.00", 22000L, 4);
@@ -219,7 +298,21 @@ class AiCreditPricingCenterPolicyUnitTest {
         bo.setConfirmExistingSubscribers(true);
         AiCreditPlan saved = service().savePlan(bo, 9L);
         assertThat(saved.getTotalCredits()).isEqualTo(22000L);
+        // 深审 P2-1：编辑弹窗不传 description 时保留原说明
+        assertThat(saved.getDescription()).isEqualTo("原说明");
         verify(planMapper).updateById(any(AiCreditPlan.class));
+    }
+
+    @Test
+    void 深审P2_订阅套餐每周上限0拒绝_不落库() {
+        AiCreditPlanBo bo = bo("PRO4", "标准版", "200.00", 20000L, 4);
+        bo.setWeeklyCredits(0);
+
+        assertThatThrownBy(() -> service().savePlan(bo, 9L))
+            .isInstanceOf(ServiceException.class)
+            .hasMessageContaining("每周上限必须大于 0")
+            .extracting(e -> ((ServiceException) e).getCode()).isEqualTo(400);
+        verify(planMapper, never()).insert(any(AiCreditPlan.class));
     }
 
     @Test

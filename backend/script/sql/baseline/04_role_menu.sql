@@ -732,7 +732,7 @@ BEGIN;
 -- 1) 超管(1) 与 platform_admin（含 role 8）授 6、12084、12085、12086、11940、11941；
 -- 2) 持有旧页 9060 或 9069 的所有角色补 12084 与父节点 6；
 -- 3) 所有启用的 tenant_admin 角色授 11940、11941 与父节点 6（含 role 6）；
--- 4) 租户套餐 menu_ids：含 11940 的追加 11941（幂等、保留原格式、不重复）。
+-- 4) 租户套餐 menu_ids：含 9060 或 9069 的补父节点 6 与 12084；含 11940 的追加 11941（均幂等、不重复）。
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT 1, m.menu_id
 FROM (VALUES (6), (12084), (12085), (12086), (11940), (11941)) AS m(menu_id)
@@ -770,6 +770,14 @@ WHERE r.role_key = 'tenant_admin' AND r.del_flag = '0' AND r.status = '0'
   AND EXISTS (SELECT 1 FROM public.sys_menu sm WHERE sm.menu_id = m.menu_id)
   AND NOT EXISTS (SELECT 1 FROM public.sys_role_menu x WHERE x.role_id = r.role_id AND x.menu_id = m.menu_id)
 ON CONFLICT DO NOTHING;
+UPDATE public.sys_tenant_package p
+SET menu_ids = COALESCE(p.menu_ids, '') || ',6'
+WHERE (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') ~ ',(9060|9069),'
+  AND (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') NOT LIKE '%,6,%';
+UPDATE public.sys_tenant_package p
+SET menu_ids = COALESCE(p.menu_ids, '') || ',12084'
+WHERE (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') ~ ',(9060|9069),'
+  AND (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') NOT LIKE '%,12084,%';
 UPDATE public.sys_tenant_package p
 SET menu_ids = COALESCE(p.menu_ids, '') || ',11941'
 WHERE (',' || regexp_replace(COALESCE(p.menu_ids, ''), '\s+', '', 'g') || ',') LIKE '%,11940,%'

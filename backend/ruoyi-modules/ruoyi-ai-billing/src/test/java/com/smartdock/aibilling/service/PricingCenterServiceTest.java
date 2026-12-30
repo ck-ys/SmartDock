@@ -423,6 +423,8 @@ class PricingCenterServiceTest {
     @Test
     void 校验_倍率小于1_成本负数_原因空_生效时间非法或过去_均400() {
         assertBadRequest(change("DEFAULT", null, null, "0.9", null, "原因"), "倍率必须大于等于 1");
+        // 2026-12-30 深审 P2-6：倍率上界防 long 溢出 / 写坏配置
+        assertBadRequest(change("DEFAULT", null, null, "2000", null, "原因"), "倍率不能超过 1000");
 
         assertBadRequest(change("COST", "ZHIPU", "glm-5.3", null, cost("-1", null, "8"), "原因"), "成本价不能为负数");
 
@@ -608,6 +610,53 @@ class PricingCenterServiceTest {
         assertThat(hasParam(tokenWrapper, BigDecimal.valueOf(expectedIn))).isTrue();
     }
 
+    @Test
+    void 深审P1_重算保留租户按次计费与正成本显式免费_只改按量行() {
+        aiConfigs.add(aiConfig(20L, TENANT_A, "ZHIPU", "glm-5.3", "PER_CALL",
+            new BigDecimal("12"), null, null));
+        aiConfigs.add(aiConfig(21L, TENANT_B, "DEEPSEEK", "deepseek-v4-flash", "FREE",
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO));
+        aiConfigs.add(aiConfig(22L, TENANT_C, "ZHIPU", "glm-5.2", null, null, null, null));
+
+        PricingChangeSaveVo saved = service.save(change("DEFAULT", null, null, "1.8", null, "倍率调整"));
+        RecomputeResultVo recompute = saved.getRecompute();
+
+        assertThat(recompute.getTenants()).isEqualTo(3);
+        assertThat(recompute.getUpdated()).isEqualTo(1);
+        assertThat(recompute.getSkipped()).isEqualTo(2);
+        assertThat(updateWrappers).hasSize(1);
+        assertThat(hasParam(updateWrappers.get(0), TENANT_C)).isTrue();
+        assertThat(hasParam(updateWrappers.get(0), TENANT_A)).isFalse();
+        assertThat(hasParam(updateWrappers.get(0), TENANT_B)).isFalse();
+        assertThat(hasParam(updateWrappers.get(0), "TOKEN")).isTrue();
+    }
+
+    @Test
+    void 深审P2_COST调价通知用中性文案_不带当前生效倍率() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+
+        service.save(change("COST", "ZHIPU", "glm-5.3", null, cost("4", null, "8"), "调成本"));
+
+        assertThat(notices).isNotEmpty();
+        for (SysNotice notice : notices) {
+            assertThat(notice.getNoticeContent()).contains("AI 模型积分价格").contains("价格说明");
+            assertThat(notice.getNoticeContent()).doesNotContain("当前生效倍率");
+        }
+    }
+
+    @Test
+    void 深审P2_立即保存部分租户重算失败_返回failed与warning且配置已应用() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        when(aiConfigMapper.update(isNull(), any())).thenThrow(new RuntimeException("db down"));
+
+        PricingChangeSaveVo saved = service.save(change("DEFAULT", null, null, "1.8", null, "失败验证"));
+
+        assertThat(saved.getApplied()).isTrue();
+        assertThat(saved.getRecompute().getFailed()).isEqualTo(1);
+        assertThat(saved.getRecompute().getWarnings()).anyMatch(w -> w.contains("重算失败"));
+        assertThat(configTable.get(PricingConfigStore.STANDARD_KEY).getConfigValue()).isEqualTo("1.8");
+    }
+
     /* ===== 预约保存 / 取消 ===== */
 
     @Test
@@ -768,6 +817,19 @@ class PricingCenterServiceTest {
         assertThat(jsonValue(operLogs.get(0).getOperParam(), "result")).contains("更新 2 行");
     }
 
+    @Test
+    void 深审DB01_发布写操作日志失败_抛500不静默返回applied() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        when(operLogMapper.insert(any(SysOperLog.class))).thenThrow(new RuntimeException("oper_log insert failed"));
+        PricingPublishBo confirmBo = new PricingPublishBo();
+        confirmBo.setConfirm(true);
+
+        assertThatThrownBy(() -> service.publish(confirmBo))
+            .isInstanceOf(ServiceException.class)
+            .hasMessageContaining("写入操作日志异常")
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+    }
+
     /* ===== 变更记录 ===== */
 
     @Test
@@ -834,6 +896,21 @@ class PricingCenterServiceTest {
             + "\"oldValue\":\"CNY|4|1|8\",\"newValue\":\"CNY|9|1|9\",\"reason\":\"成本调整\","
             + "\"status\":\"APPLIED\",\"result\":\"立即生效\"}");
         operLogs.add(latest);
+        // 2026-12-30 深审 P2-4 / 一致性 F-04：套餐保存与发布日志不算调价，不得混进价格说明
+        SysOperLog planSaved = new SysOperLog();
+        planSaved.setOperId(4L);
+        planSaved.setOperName("admin");
+        planSaved.setOperUrl("/pricing-center/plan/save");
+        planSaved.setOperTime(new Date(4000L));
+        planSaved.setOperParam("{\"scope\":\"PLAN\",\"reason\":\"保存套餐 PRO4\",\"status\":\"APPLIED\"}");
+        operLogs.add(planSaved);
+        SysOperLog published = new SysOperLog();
+        published.setOperId(5L);
+        published.setOperName("admin");
+        published.setOperUrl("/pricing-center/publish");
+        published.setOperTime(new Date(5000L));
+        published.setOperParam("{\"scope\":\"PUBLISH\",\"reason\":\"发布租户价格\",\"status\":\"APPLIED\"}");
+        operLogs.add(published);
 
         // 租户管理员不是平台管理员也可以读
         when(permissionService.isPlatformAdmin(ADMIN_ID)).thenReturn(false);
@@ -843,9 +920,10 @@ class PricingCenterServiceTest {
         assertThat(note.getMinEffectiveMultiplier()).isEqualByComparingTo("1.3");
         assertThat(note.getMaxEffectiveMultiplier()).isEqualByComparingTo("1.666667");
         assertThat(note.getLastAdjustedAt()).isEqualTo(new Date(3000L));
-        assertThat(note.getLastReason()).isEqualTo("成本调整");
+        // F-01：最近变更原因不再原样下发（可能含内部调价口径，客户侧不需要）
+        assertThat(note.getLastReason()).isNull();
         assertThat(note.getRecentChanges()).hasSize(2);
-        assertThat(note.getRecentChanges().get(0).getSummary()).isEqualTo("模型 ZHIPU/glm-5.3 成本价更新");
+        assertThat(note.getRecentChanges().get(0).getSummary()).isEqualTo("模型 ZHIPU/glm-5.3 价格调整");
         assertThat(note.getRecentChanges().get(1).getSummary()).contains("默认倍率 1.666667 → 1.8");
         assertThat(note.getProviderMultipliers()).hasSize(1);
         assertThat(note.getProviderMultipliers().get(0).getProvider()).isEqualTo("ZHIPU");

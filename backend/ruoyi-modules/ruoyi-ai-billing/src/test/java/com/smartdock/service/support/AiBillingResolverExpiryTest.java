@@ -82,4 +82,27 @@ class AiBillingResolverExpiryTest {
         assertThat(gate.blocked()).isFalse();
         assertThat(gate.source()).isEqualTo(AiBillingResolver.Gate.Source.WALLET_ONLY);
     }
+
+    @Test
+    void 深审P0_无预付层主链判定_到期且兜底关返回应阻断() {
+        when(creditService.subscriptionExpired(TENANT)).thenReturn(true);
+        when(creditService.walletFallbackEnabled(TENANT)).thenReturn(false);
+
+        assertThat(resolver.subscriptionExpiredBlocked(TENANT)).isTrue();
+    }
+
+    @Test
+    void 深审P0_无预付层主链判定_到期但兜底开不阻断() {
+        when(creditService.subscriptionExpired(TENANT)).thenReturn(true);
+        when(creditService.walletFallbackEnabled(TENANT)).thenReturn(true);
+
+        assertThat(resolver.subscriptionExpiredBlocked(TENANT)).isFalse();
+    }
+
+    @Test
+    void 深审P0_无预付层主链判定_未到期不阻断() {
+        when(creditService.subscriptionExpired(TENANT)).thenReturn(false);
+
+        assertThat(resolver.subscriptionExpiredBlocked(TENANT)).isFalse();
+    }
 }

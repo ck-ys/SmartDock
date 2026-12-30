@@ -92,6 +92,8 @@ public class PricingConfigStore {
     public static final String SCOPE_PROVIDER = "PROVIDER";
     public static final String SCOPE_MODEL = "MODEL";
     public static final String SCOPE_COST = "COST";
+    /** 2026-12-30 深审 P2-6：倍率上界（防极大值导致积分率 long 溢出或写坏配置） */
+    public static final BigDecimal MAX_MULTIPLIER = new BigDecimal("1000");
     /** 清空恢复继承在预约串里的占位值（厂商/模型倍率传 null 时使用） */
     public static final String CLEAR_VALUE = "CLEAR";
 
@@ -914,6 +916,10 @@ public class PricingConfigStore {
             } else {
                 try {
                     newMultiplier = PricingCenterMath.normalizeMultiplier(bo.getNewMultiplier());
+                    if (newMultiplier != null && newMultiplier.compareTo(MAX_MULTIPLIER) > 0) {
+                        errors.add("倍率不能超过 1000");
+                        newMultiplier = null;
+                    }
                 } catch (IllegalArgumentException e) {
                     errors.add("倍率必须大于等于 1");
                 }
@@ -930,7 +936,11 @@ public class PricingConfigStore {
                     BigDecimal cached = c.getCachedInput() != null ? c.getCachedInput() : c.getInput();
                     String formatted = PricingCenterMath.formatCost(
                         new PricingCenterMath.CostValue(c.getInput(), cached, c.getOutput()));
-                    newCost = PricingCenterMath.parseCost(formatted);
+                    if (formatted.length() > 200) {
+                        errors.add("成本价数值过大");
+                    } else {
+                        newCost = PricingCenterMath.parseCost(formatted);
+                    }
                 } catch (IllegalArgumentException e) {
                     errors.add("成本价格式非法：" + e.getMessage());
                 }

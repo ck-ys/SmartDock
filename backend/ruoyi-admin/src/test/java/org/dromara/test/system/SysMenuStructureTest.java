@@ -1062,6 +1062,13 @@ class SysMenuStructureTest {
                 "租户套餐含 11940 的要幂等追加 11941");
             assertTrue(norm.contains("LIKE '%,11940,%'") && norm.contains("NOT LIKE '%,11941,%'"),
                 "套餐 menu_ids 追加 11941 需避免重复");
+            // 2026-12-30 回归审查 P1-2：含旧页 9060/9069 的租户套餐要补父节点 6 与定价中心 12084，否则新父节点不可见
+            assertTrue(norm.contains("UPDATE public.sys_tenant_package p SET menu_ids = COALESCE(p.menu_ids, '') || ',6'"),
+                "租户套餐含旧页 9060/9069 的要幂等追加父节点 6");
+            assertTrue(norm.contains("UPDATE public.sys_tenant_package p SET menu_ids = COALESCE(p.menu_ids, '') || ',12084'"),
+                "租户套餐含旧页 9060/9069 的要幂等追加 12084");
+            assertTrue(norm.contains("NOT LIKE '%,6,%'") && norm.contains("NOT LIKE '%,12084,%'"),
+                "套餐 menu_ids 追加 6/12084 需避免重复");
         }
         assertTrue(normGrants.contains(PRICING_ROLE_MARK_START) && normGrants.contains(PRICING_ROLE_MARK_END));
     }

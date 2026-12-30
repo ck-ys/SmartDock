@@ -72,6 +72,15 @@ public class AiCreditServiceImpl implements IAiCreditService {
     /** Q22=1：平台加价系数键——扣分 = 一轮成本 × 100 × 平台系数 × 手工系数；缺省 1.0 */
     public static final String PLATFORM_FACTOR_KEY = "ai.credit.platform-factor";
 
+    /** 2026-12-30 深审：升档剩余价值按周期折算，一周毫秒数 */
+    private static final long WEEK_MS = 7L * 24 * 3600 * 1000;
+
+    /** 套餐周期周数（存量缺失按旧套餐默认 12 周） */
+    private static int planWeeksOf(AiCreditPlan plan) {
+        return plan != null && plan.getDurationWeeks() != null && plan.getDurationWeeks() > 0
+            ? plan.getDurationWeeks() : 12;
+    }
+
     /** 两层账本批 Q14=1：余额兜底平台级总闸（默认开；false/0/off=全平台强制关） */
     public static final String WALLET_FALLBACK_GLOBAL_KEY = "ai.billing.wallet-fallback-global-enabled";
 
@@ -143,8 +152,16 @@ public class AiCreditServiceImpl implements IAiCreditService {
         // 期内已用=订阅起算以来周池类消耗（加油包是独立池不掺和）。先软后硬：仅展示+预警
         int weeks = plan == null || plan.getDurationWeeks() == null || plan.getDurationWeeks() <= 0
             ? 12 : plan.getDurationWeeks();
-        long totalQuota = plan != null && plan.getTotalCredits() != null && plan.getTotalCredits() > 0
+        long baseQuota = plan != null && plan.getTotalCredits() != null && plan.getTotalCredits() > 0
             ? plan.getTotalCredits() : weeklyCap * weeks;
+        // 2026-12-30 深审 P2-2：同档续费原地顺延后 end_time 跨多期，整周期总量应乘以期数，
+        // 否则 termUsed 从最初 start_time 累计会提前超过一期总量，客户页误显示耗尽。
+        long termCount = 1L;
+        if (sub.getStartTime() != null && sub.getEndTime() != null) {
+            long span = sub.getEndTime().getTime() - sub.getStartTime().getTime();
+            termCount = Math.max(1L, Math.round(span / (double) (weeks * WEEK_MS)));
+        }
+        long totalQuota = baseQuota * termCount;
         long termUsed = toLong(ledgerMapper.sumDeductSince(tenantId, sub.getStartTime()).get("weekly"));
         return new CreditSummary(true, sub.getPlanCode(), sub.getPlanName(), sub.getEndTime(),
             toLong(weekSum.get("weekly")), weeklyCap,
@@ -309,6 +326,12 @@ public class AiCreditServiceImpl implements IAiCreditService {
             }
             return current;
         }
+        // 2026-12-30 深审 P2-3：已有生效套餐时不能「购买」其他档——旧实现会立刻翻掉当前订阅、
+        // 按全价从今天重开周期，把剩余未用时长直接作废。同档续费走上面的顺延，升档走 changePlan。
+        if (currentOpt.isPresent()) {
+            throw new ServiceException("当前已有生效套餐，不能直接改买其他套餐（剩余时长会作废）："
+                + "同档续费请选当前套餐，升级请走升档补差价；到期后再切换。", 409);
+        }
         // 三审回修（m3 P0/dspro P1-1/glm53 P2 三席合议）：旧 active 行批量翻 0（UPDATE 而非
         // selectOne+updateById——双 active 残留时 selectOne 抛 TooManyResults 使订阅永久 500）；
         // 并发第二条由部分唯一索引 uk_credit_sub_active 兜底撞键，翻友好话术
@@ -370,18 +393,27 @@ public class AiCreditServiceImpl implements IAiCreditService {
         if (newPlan.getPlanCode().equals(current.getPlanCode())) {
             throw new ServiceException("当前已在该套餐，无需升配；续订请走订阅入口（按完整周期收费）。", 409);
         }
-        if (newPrice.compareTo(oldPrice) <= 0) {
-            throw new ServiceException("只能升配到更高档：目标套餐价格需高于当前套餐（同价不算升配）。"
+        // 2026-12-30 深审 P1-3：跨周期套餐（旧 12 周档 → 新 4 周档）按「每周单价」比较高低，
+        // 不能直接比整期总价，否则旧 PRO/MAX（899/3599 每 12 周）永远升不到新档。
+        BigDecimal oldWeeklyPrice = oldPrice.divide(BigDecimal.valueOf(planWeeksOf(oldPlan)), 4, RoundingMode.HALF_UP);
+        BigDecimal newWeeklyPrice = newPrice.divide(BigDecimal.valueOf(planWeeksOf(newPlan)), 4, RoundingMode.HALF_UP);
+        if (newWeeklyPrice.compareTo(oldWeeklyPrice) <= 0) {
+            throw new ServiceException("只能升配到更高档：目标套餐每周单价需高于当前套餐（同价不算升配）。"
                 + "当前周期（到期 " + new java.text.SimpleDateFormat("yyyy-MM-dd").format(current.getEndTime())
                 + "）继续用原套餐，到期后重新选择；已购套餐不按比例退款。", 409);
         }
         Date now = new Date();
-        long totalMs = Math.max(1L, current.getEndTime().getTime() - current.getStartTime().getTime());
         long remainMs = Math.max(0L, current.getEndTime().getTime() - now.getTime());
-        // Q13：旧套餐剩余价值 = 旧价 × 剩余时长 ÷ 总时长；补差价 = 新价 − 剩余价值（最低 0）
-        BigDecimal remainingValue = oldPrice.multiply(BigDecimal.valueOf(remainMs))
-            .divide(BigDecimal.valueOf(totalMs), 4, RoundingMode.HALF_UP);
-        BigDecimal difference = newPrice.subtract(remainingValue).max(BigDecimal.ZERO)
+        // 2026-12-30 深审 P1-1：剩余价值按「周期数」算，不能用 end-start 当分母——
+        // 同档续费保留 start_time、累加 end_time 后会跨多期，旧分母会把续费时长摊薄导致差价失真；
+        // 跨周期升档同时按各自周期长度折算新旧剩余价值（多期续费也按实际剩余期数计费）。
+        BigDecimal oldRemainTerms = BigDecimal.valueOf(remainMs)
+            .divide(BigDecimal.valueOf(planWeeksOf(oldPlan) * WEEK_MS), 6, RoundingMode.HALF_UP);
+        BigDecimal newRemainTerms = BigDecimal.valueOf(remainMs)
+            .divide(BigDecimal.valueOf(planWeeksOf(newPlan) * WEEK_MS), 6, RoundingMode.HALF_UP);
+        BigDecimal remainingValue = oldPrice.multiply(oldRemainTerms).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal newRemainingValue = newPrice.multiply(newRemainTerms).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal difference = newRemainingValue.subtract(remainingValue).max(BigDecimal.ZERO)
             .setScale(4, RoundingMode.HALF_UP);
         // 切订阅：旧生效行翻 0，新行沿用原到期时间（升配即时生效，不重开完整周期）
         TenantHelper.ignore(() -> subscriptionMapper.update(null,
@@ -1101,6 +1133,13 @@ public class AiCreditServiceImpl implements IAiCreditService {
         plan.setTotalCredits(total);
         int weekly;
         if (bo.getWeeklyCredits() != null) {
+            // 2026-12-30 深审 P2-6：显式 weeklyCredits=0 会做出永远不可用的订阅套餐
+            if (!"BOOST".equals(plan.getKind()) && bo.getWeeklyCredits() <= 0) {
+                throw new ServiceException("每周上限必须大于 0", 400);
+            }
+            if (bo.getWeeklyCredits() < 0) {
+                throw new ServiceException("每周上限不能为负数", 400);
+            }
             weekly = bo.getWeeklyCredits();
         } else if (total != null && weeks > 0) {
             weekly = (int) Math.ceil((double) total / weeks);
@@ -1116,6 +1155,9 @@ public class AiCreditServiceImpl implements IAiCreditService {
             plan.setWindowCredits(bo.getWindowCredits() != null ? bo.getWindowCredits()
                 : (isNew || plan.getWindowCredits() == null ? 0 : plan.getWindowCredits()));
         } else if (bo.getWindowCredits() != null) {
+            if (bo.getWindowCredits() < 0) {
+                throw new ServiceException("5h 窗口上限不能为负数", 400);
+            }
             plan.setWindowCredits(bo.getWindowCredits());
         } else if (isNew || bo.getWeeklyCredits() != null || bo.getTotalCredits() != null
             || plan.getWindowCredits() == null) {
@@ -1134,7 +1176,10 @@ public class AiCreditServiceImpl implements IAiCreditService {
         // 额度三级管控批（Q18=1）：建议值同口径——没传=保旧值（新增落 NULL=没建议）
         plan.setSuggestedDailyCreditPerUser(bo.getSuggestedDailyCreditPerUser() != null
             ? bo.getSuggestedDailyCreditPerUser() : (isNew ? null : plan.getSuggestedDailyCreditPerUser()));
-        plan.setDescription(bo.getDescription());
+        // 2026-12-30 深审 P2-1：编辑弹窗不传 description 时保留原说明，不静默清空
+        if (bo.getDescription() != null) {
+            plan.setDescription(bo.getDescription());
+        }
     }
 
     @Override

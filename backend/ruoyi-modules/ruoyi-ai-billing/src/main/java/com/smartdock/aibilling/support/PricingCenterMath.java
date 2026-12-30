@@ -73,21 +73,23 @@ public final class PricingCenterMath {
 
     /**
      * 套餐指标：discount=price×100/total；kpStd=price×100×K/total；referenceProfit=1−1/kpStd；
-     * kpMin/floorProfit 同理用 minM。total&lt;=0 或除数为零时返回 0 安全值（不抛异常）。
+     * kpMin/floorProfit 同理用 minM。total&lt;=0 属非法套餐（服务层亦拒绝保存），返回全 0 + RED
+     * 阻断，不能给 YELLOW 静默放行；kp&lt;=0 利润返回 0 不除零。
      */
     public static PackageMetrics packageMetrics(BigDecimal priceYuan, long totalCredits,
                                                 BigDecimal defaultK, BigDecimal minM) {
+        if (totalCredits <= 0) {
+            return new PackageMetrics(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, "RED");
+        }
         BigDecimal price = priceYuan == null ? BigDecimal.ZERO : priceYuan;
         BigDecimal total = BigDecimal.valueOf(totalCredits);
         BigDecimal k = defaultK == null ? new BigDecimal(DEFAULT_MULTIPLIER) : defaultK;
         BigDecimal m = minM == null ? k : minM;
 
-        BigDecimal discount = totalCredits <= 0 ? BigDecimal.ZERO
-            : price.multiply(HUNDRED).divide(total, DIV_SCALE, RoundingMode.HALF_UP);
-        BigDecimal kpStd = totalCredits <= 0 ? BigDecimal.ZERO
-            : price.multiply(HUNDRED).multiply(k).divide(total, DIV_SCALE, RoundingMode.HALF_UP);
-        BigDecimal kpMin = totalCredits <= 0 ? BigDecimal.ZERO
-            : price.multiply(HUNDRED).multiply(m).divide(total, DIV_SCALE, RoundingMode.HALF_UP);
+        BigDecimal discount = price.multiply(HUNDRED).divide(total, DIV_SCALE, RoundingMode.HALF_UP);
+        BigDecimal kpStd = price.multiply(HUNDRED).multiply(k).divide(total, DIV_SCALE, RoundingMode.HALF_UP);
+        BigDecimal kpMin = price.multiply(HUNDRED).multiply(m).divide(total, DIV_SCALE, RoundingMode.HALF_UP);
         BigDecimal referenceProfit = profitOf(kpStd);
         BigDecimal floorProfit = profitOf(kpMin);
         return new PackageMetrics(discount, kpStd, referenceProfit, kpMin, floorProfit, profitLevel(floorProfit));

@@ -204,7 +204,9 @@ class ModuleEntryGuardTest {
         // 专家团终态收割与汇总（专家团第三期）：助手主链装配，不属于五个业务模块
         "com.smartdock.assistant.service.ExpertTeamRunWatcher#start",
         // 每日工作摘要（Q5 · 2026-12-27）：助手平台能力（助手使用 + 自动化运行），不依赖任务 demo 模块
-        "com.smartdock.assistant.service.AssistantDailyDigestJob#push");
+        "com.smartdock.assistant.service.AssistantDailyDigestJob#push",
+        // 定价中心预约生效调度：平台级定价（平台管理员维护，与租户业务模块开关无关）
+        "com.smartdock.aibilling.service.PricingCenterScheduler#applyPendingJob");
 
     // ---------------------------------------------------------------- 断言
 
@@ -228,9 +230,9 @@ class ModuleEntryGuardTest {
                 + "要么进待接闸名单：\n  " + String.join("\n  ", problems));
         assertEquals(16, counts.getOrDefault(Verdict.GATED.name(), 0), "已接闸入口数变了");
         assertEquals(1, counts.getOrDefault(Verdict.PENDING.name(), 0), "待接闸入口数变了");
-        assertEquals(51, counts.getOrDefault(Verdict.CORE.name(), 0),
+        assertEquals(52, counts.getOrDefault(Verdict.CORE.name(), 0),
             "核心入口数变了");
-        assertEquals(16 + 1 + 51, entries.size(), "扫描范围内的后台入口总数变了");
+        assertEquals(16 + 1 + 52, entries.size(), "扫描范围内的后台入口总数变了");
     }
 
     @Test

@@ -45,6 +45,14 @@ public class AiBillingResolver {
     }
 
     /**
+     * 2026-12-30 定价中心 Q5：到期即停主链判定——仅用于无生效预付层的纯钱包入口。
+     * 到期且余额兜底关 → true（调用方应阻断并提示续费）；兜底开或未到期 → false（走既有纯钱包逻辑）。
+     */
+    public boolean subscriptionExpiredBlocked(String tenantId) {
+        return creditService.subscriptionExpired(tenantId) && !walletFallbackEnabled(tenantId);
+    }
+
+    /**
      * 助手主链进门闸。estimateCredits=本回合估算积分（≥1，按入口快照倍率算）。
      *
      * <p>返回 {@code WALLET_ONLY} 时调用方继续走既有钱包门槛（含欠费地板价）；
