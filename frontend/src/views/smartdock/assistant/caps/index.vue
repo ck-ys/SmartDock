@@ -86,9 +86,9 @@
               <span class="sec-meta">{{ readSkillQuery.trim() ? `${filteredReadSkills.length} / ${readSkills.length}` : readSkills.length }} 个</span>
             </div>
             <ModuleEnableGuide
-              v-if="unavailableReadSkillCount > 0"
+              v-if="moduleUnavailableReadSkillCount > 0"
               class="caps-enable-guide"
-              :count="unavailableReadSkillCount"
+              :count="moduleUnavailableReadSkillCount"
               noun="技能"
               @enabled="onReadSkillsEnabled"
             />
@@ -365,6 +365,7 @@ import { setPendingSkill } from '@/views/smartdock/agent/bridge';
 import { capsBadgeOf, capsNextOf, moduleOpenOf } from '@/views/smartdock/agent/automation/pauseState';
 import {
   availabilityOf,
+  isModuleBlocked,
   normalizeSkillCatalog,
   normalizeSkillDetail,
   unavailableDetailText,
@@ -531,13 +532,14 @@ const readSkillId = ref('');
 const readSkill = ref<AssistantSkillDetailView | null>(null);
 const readSkillQuery = ref('');
 const readRecentSkills = ref<AssistantRecentSkill[]>([]);
-const unavailableReadSkillCount = computed(() => readSkills.value.filter((s) => !s.available).length);
+const moduleUnavailableReadSkillCount = computed(() => readSkills.value.filter((s) => isModuleBlocked(s)).length);
 const readSkillAvailability = computed(() => availabilityOf(readSkill.value));
 const readSkillGuide = computed(() =>
   unavailableDetailText({
     reason: readSkillAvailability.value.disabledReason,
     canEdit: moduleStore.canEdit,
-    editHint: moduleStore.catalog?.editHint ?? ''
+    editHint: moduleStore.catalog?.editHint ?? '',
+    moduleBlocked: isModuleBlocked(readSkillAvailability.value)
   })
 );
 const filteredReadSkills = computed(() => {

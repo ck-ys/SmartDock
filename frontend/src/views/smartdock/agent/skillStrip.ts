@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue';
 import { getAssistantSkillCatalog, getAssistantSkillFailures, getAssistantRecentSkills } from '@/api/smartdock/assistant';
 import { useOnModuleChange } from '@/composables/useModuleChange';
-import { normalizeSkillCatalog } from './availability';
+import { isModuleBlocked, normalizeSkillCatalog } from './availability';
 
 /**
  * 智能体工作台进门页的技能条（平台转向 STEP 3 · Q5 / Q6：技能 chips 不随模块关闭隐藏，标灰给原因，2026-12-15）。
@@ -39,8 +39,10 @@ export function useSkillStrip() {
   const failed = ref(false);
   /** 技能库里坏掉被跳过的条数（0 = 全部正常，不显示任何提示） */
   const skillFailed = ref(0);
-  /** 依赖模块没开、暂不可用的技能数（整份目录口径；>0 时页面显示开启引导） */
+  /** 暂不可用的技能数（整份目录口径；只用于元信息「N 个暂不可用」） */
   const unavailableCount = computed(() => catalog.value.filter((s) => !s.available).length);
+  /** 依赖模块没开、暂不可用的技能数（>0 时才显示模块开启引导；运行环境等其他原因不算） */
+  const moduleUnavailableCount = computed(() => catalog.value.filter((s) => isModuleBlocked(s)).length);
   /** 连续两次读取交错时（快速连开连关两个模块），只认最后一次发起的那一次的结果 */
   let epoch = 0;
 
@@ -95,5 +97,17 @@ export function useSkillStrip() {
     });
   }
 
-  return { catalog, recent, loading, failed, skillFailed, unavailableCount, cando, stripEmptyText, load, followModuleChanges };
+  return {
+    catalog,
+    recent,
+    loading,
+    failed,
+    skillFailed,
+    unavailableCount,
+    moduleUnavailableCount,
+    cando,
+    stripEmptyText,
+    load,
+    followModuleChanges
+  };
 }

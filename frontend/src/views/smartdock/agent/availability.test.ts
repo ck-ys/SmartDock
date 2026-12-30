@@ -13,6 +13,7 @@ import {
   availabilityOf,
   enableRequiredModules,
   enableGuideText,
+  isModuleBlocked,
   normalizeSkillCatalog,
   normalizeSkillDetail,
   unavailableDetailText
@@ -113,6 +114,19 @@ describe('技能可用性归一化', () => {
     ).toBe('');
   });
 
+  it('只有依赖关闭模块的不可用才算模块阻塞；文档技能缺运行环境不算', () => {
+    expect(isModuleBlocked({ available: false, disabledReason: '需开启任务模块（含画像）', moduleKey: 'mission' })).toBe(true);
+    expect(
+      isModuleBlocked({
+        available: false,
+        disabledReason: '需要运行环境（管理员开启运行环境并检测通过后才可用）',
+        moduleKey: ''
+      })
+    ).toBe(false);
+    expect(isModuleBlocked({ available: true, moduleKey: 'mission' })).toBe(false);
+    expect(isModuleBlocked(null)).toBe(false);
+  });
+
   it('normalizeSkillDetail 保留可用性字段，旧后端缺字段按可用', () => {
     expect(
       normalizeSkillDetail({
@@ -168,6 +182,17 @@ describe('开启引导文案', () => {
     const member = unavailableDetailText({ reason: '需开启任务模块（含画像）', canEdit: false, editHint: '' });
     expect(member).toContain('需开启任务模块（含画像）');
     expect(member).toContain('找管理员开启');
+    expect(member).not.toContain('一键开启');
+  });
+
+  it('非模块原因的不可用（如缺运行环境）不引导去点一键开启', () => {
+    const reason = '需要运行环境（管理员开启运行环境并检测通过后才可用）';
+    const admin = unavailableDetailText({ reason, canEdit: true, editHint: '', moduleBlocked: false });
+    expect(admin).toContain(reason);
+    expect(admin).not.toContain('一键开启');
+
+    const member = unavailableDetailText({ reason, canEdit: false, editHint: '', moduleBlocked: false });
+    expect(member).toContain(reason);
     expect(member).not.toContain('一键开启');
   });
 });

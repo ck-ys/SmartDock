@@ -12,9 +12,9 @@
       改完保存立即生效（下一轮新会话起）；「一句话说明」是助手判断什么时候用这个技能的唯一依据。
     </div>
     <ModuleEnableGuide
-      v-if="unavailableCount > 0"
+      v-if="moduleUnavailableCount > 0"
       class="sk-enable-guide"
-      :count="unavailableCount"
+      :count="moduleUnavailableCount"
       noun="技能"
       @enabled="onGuideEnabled"
     />
@@ -186,6 +186,7 @@ import {
   type AssistantSkillAdminRow
 } from '@/api/smartdock/assistant';
 import {
+  isModuleBlocked,
   normalizeSkillCatalog,
   unavailableDetailText,
   type SkillAvailabilityFields
@@ -250,13 +251,16 @@ function rowDisabledReason(skillId: string): string {
   const hit = rowAvailability(skillId);
   return hit && !hit.available ? hit.disabledReason : '';
 }
-const unavailableCount = computed(() => rows.value.filter((r) => rowUnavailable(r.skillId)).length);
+const moduleUnavailableCount = computed(
+  () => rows.value.filter((r) => isModuleBlocked(rowAvailability(r.skillId))).length
+);
 const activeUnavailable = computed(() => !!activeRow.value && rowUnavailable(activeRow.value.skillId));
 const activeUnavailableGuide = computed(() =>
   unavailableDetailText({
     reason: activeRow.value ? rowDisabledReason(activeRow.value.skillId) : '',
     canEdit: moduleStore.canEdit,
-    editHint: moduleStore.catalog?.editHint ?? ''
+    editHint: moduleStore.catalog?.editHint ?? '',
+    moduleBlocked: activeRow.value ? isModuleBlocked(rowAvailability(activeRow.value.skillId)) : true
   })
 );
 

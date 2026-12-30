@@ -30,13 +30,17 @@ describe('技能可用性接线', () => {
   it('工作台技能条归一化可用性并暴露不可用计数（不隐藏）', () => {
     expect(strip).toContain('normalizeSkillCatalog(');
     expect(strip).toContain('unavailableCount');
+    expect(strip).toContain('moduleUnavailableCount');
+    expect(strip).toContain('isModuleBlocked');
     expect(strip).not.toMatch(/filter\(\(s\) => s\.available\)/);
     expect(strip).not.toContain('关闭模块的技能由后端 /assistant/skills 直接过滤');
   });
 
   it('工作台首屏：不可用卡片标灰显示原因，点击去详情而不是预填；顶部有开启引导', () => {
     expect(index).toContain('<ModuleEnableGuide');
-    expect(index).toContain(':count="unavailableSkillCount"');
+    expect(index).toContain('v-if="moduleUnavailableSkillCount > 0"');
+    expect(index).toContain(':count="moduleUnavailableSkillCount"');
+    expect(index).not.toContain(':count="unavailableSkillCount"');
     expect(index).toContain('@enabled="onSkillsEnabled"');
     expect(index).toContain("'is-unavailable': !s.available");
     expect(index).toContain('s.disabledReason');
@@ -48,7 +52,9 @@ describe('技能可用性接线', () => {
 
   it('能力中心只读技能列表/详情：标灰原因可见，点击仍打开详情，详情显示原因与开启指引', () => {
     expect(caps).toContain('<ModuleEnableGuide');
-    expect(caps).toContain(':count="unavailableReadSkillCount"');
+    expect(caps).toContain('v-if="moduleUnavailableReadSkillCount > 0"');
+    expect(caps).toContain(':count="moduleUnavailableReadSkillCount"');
+    expect(caps).not.toContain(':count="unavailableReadSkillCount"');
     expect(caps).toContain('@enabled="onReadSkillsEnabled"');
     expect(caps).toContain("'is-unavailable': !it.available");
     expect(caps).toContain('it.disabledReason');
@@ -56,6 +62,7 @@ describe('技能可用性接线', () => {
     expect(caps).toContain('readSkillAvailability');
     expect(caps).toContain('readSkillGuide');
     expect(caps).toContain('skill-unavail');
+    expect(caps).toContain('moduleBlocked: isModuleBlocked');
   });
 
   it('能力中心管理员技能库：列表标灰显示原因、详情给开启指引、顶部同样有引导', () => {
@@ -65,6 +72,9 @@ describe('技能可用性接线', () => {
     expect(skillLib).toContain('rowDisabledReason(row.skillId)');
     expect(skillLib).toContain('activeUnavailableGuide');
     expect(skillLib).toContain('<ModuleEnableGuide');
+    expect(skillLib).toContain('v-if="moduleUnavailableCount > 0"');
+    expect(skillLib).toContain(':count="moduleUnavailableCount"');
+    expect(skillLib).toContain('moduleBlocked: activeRow.value ? isModuleBlocked');
     expect(skillLib).toContain("route.query.skill");
   });
 });
