@@ -396,7 +396,7 @@
 > 默认 / 验收 / 云端固定：前端 **5188**、后端 **8090**；云服务器端口不得改。
 > 本机四路并行时按路分配，允许范围：前端 **5188–5197**、后端 **8090–8099**；默认主仓 5188/8090，其余路登记在各自仓根的 `AGENTS-LOCAL.md`，不得两路占同一端口。
 > 前端 `npx vite --port <本路端口> --host --strictPort` 直起（strictPort：端口被占就报错清理，不许自动跳号），并用 `VITE_API_PROXY_TARGET=http://localhost:<本路后端端口>` 指向本路后端；重启前端前确认旧实例进程已退（Windows 下 npx 的 vite 子进程会残留占端口）。
-> 后端用 `--server.port=<本路后端端口>`；每路测试/部署完必须停掉本路前后端端口并复核无监听。未说明多路的文档 / 提示词 / 验收步骤只写 5188 / 8090。
+> 后端用 `SMARTDOCK_SERVER_PORT=<本路后端端口>` 覆盖 `backend/script/bin/start-backend.sh` / `backend/script/bin/start-backend.ps1` 的默认 8090，或直接给 java 命令传 `--server.port=<本路后端端口>`（不要重复追加同一参数）；每路测试/部署完必须停掉本路前后端端口并复核无监听。未说明多路的文档 / 提示词 / 验收步骤只写 5188 / 8090。
 > **进程卫生铁律**：ZCode 每开一个会话/子智能体会拉起一套
 > `cmd → npx → node` MCP（vision/z_ai/playwright/context7/dcs-pg/dcs-ssh），Windows 下
 > 子智能体结束后包装器不一定回收；多席审查/工作流跑多了会堆出上百个孤儿进程。

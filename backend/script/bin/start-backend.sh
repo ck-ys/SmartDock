@@ -1,7 +1,8 @@
 #!/bin/sh
-# 本机/可信服务器启动后端（8090）：自动加载 gitignored 的 backend/config/smartdock.yml。
+# 本机/可信服务器启动后端（默认 8090，可用 SMARTDOCK_SERVER_PORT 覆盖）：自动加载 gitignored 的 backend/config/smartdock.yml。
 # 没有该文件时仍兼容环境变量 SMARTDOCK_AI_CONFIG_KEY / SMARTDOCK_MCP_HEADERS_KEY。
 # 可用 SMARTDOCK_CONFIG_FILE 指定另一份 YAML（相对 backend/ 或绝对路径）。
+# 命令行已带 --server.port 时不再追加默认端口参数。
 set -eu
 
 BACKEND_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -28,4 +29,14 @@ fi
 export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
 
-exec java -Duser.timezone=GMT+8 -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -jar "$JAR" --server.port=8090 "$@"
+PORT_ARG="--server.port=${SMARTDOCK_SERVER_PORT:-8090}"
+for arg in "$@"; do
+  case "$arg" in
+    --server.port=*|--server.port) PORT_ARG="" ;;
+  esac
+done
+if [ -n "$PORT_ARG" ]; then
+  set -- "$PORT_ARG" "$@"
+fi
+
+exec java -Duser.timezone=GMT+8 -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -jar "$JAR" "$@"

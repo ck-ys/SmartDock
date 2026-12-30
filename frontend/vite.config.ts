@@ -6,7 +6,8 @@ import path from 'path';
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd());
   const appPort = Number(process.env.VITE_APP_PORT || env.VITE_APP_PORT);
-  const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || 'http://localhost:8090';
+  const apiProxyTarget =
+    process.env.VITE_API_PROXY_TARGET || env.VITE_API_PROXY_TARGET || 'http://localhost:8090';
   return {
     // 部署生产环境和开发环境下的URL。
     // 默认情况下，vite 会假设你的应用是被部署在一个域名的根路径上
