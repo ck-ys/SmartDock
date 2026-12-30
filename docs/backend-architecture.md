@@ -580,7 +580,8 @@ flowchart LR
 | `AiModelPriceController` | `/ai-model-price` | 7 | 模型价格 |
 | `AiPriceController` | `/ai-price` | 2 | 生效价格 |
 | `AiUsageController` | `/ai-usage` | 5 | 用量查询/汇总 |
-| `AiCreditController` | `/ai-credit` | 12 | 积分套餐/订阅/加油包/流水 |
+| `AiCreditController` | `/ai-credit` | 18 | 套餐与加油包（订阅/续费/升档/加油包/流水/价格说明） |
+| `PricingCenterController` | `/pricing-center` | 8 | 定价中心（默认/厂商/模型倍率、成本价、套餐运营、预约与发布） |
 | `TenantWalletController` | `/tenant-wallet` | 8 | 钱包/充值/扣减/阈值 |
 | `TenantWalletLedgerController` | `/tenant-wallet-ledger` | 1 | 钱包流水 |
 | `WalletPaymentOrderController` | `/wallet-payment-order` | 3 | 充值订单 |
@@ -1651,7 +1652,8 @@ shared / disabled ──编辑保存──▶ pending（已发布快照不动）
 | `AiModelPriceController` | `/ai-model-price` | 7 |
 | `AiPriceController` | `/ai-price` | 2 |
 | `AiUsageController` | `/ai-usage` | 5 |
-| `AiCreditController` | `/ai-credit` | 12 |
+| `AiCreditController` | `/ai-credit` | 18 |
+| `PricingCenterController` | `/pricing-center` | 8 |
 | `TenantWalletController` | `/tenant-wallet` | 8 |
 | `TenantWalletLedgerController` | `/tenant-wallet-ledger` | 1 |
 | `WalletPaymentOrderController` | `/wallet-payment-order` | 3 |
