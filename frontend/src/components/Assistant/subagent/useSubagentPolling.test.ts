@@ -313,6 +313,79 @@ describe('useSubagentPolling：失败静默与 hidden 暂停', () => {
     }
   });
 
+  it('目录重试：retryDirectory() 先清掉旧错误并显示加载中，请求在飞时保持；再失败回到错误条、成功回到列表（Q7-2）', async () => {
+    const tid = ref('t1');
+    const retryReq = deferred<DirectoryVo>();
+    runsMock.mockRejectedValueOnce(new Error('网关超时')).mockReturnValueOnce(retryReq.promise);
+    const { api, app, host } = await mountPoller(tid);
+    try {
+      expect(subagentStore.state.loadError).toBe('网关超时');
+      expect(subagentStore.state.loading).toBe(false);
+
+      api.retryDirectory();
+      await flush();
+      // 请求还没回来时就该这样：旧错误条不能原样占着屏，让用户以为按钮没生效
+      expect(subagentStore.state.loadError).toBe('');
+      expect(subagentStore.state.loading).toBe(true);
+      expect(runsMock).toHaveBeenCalledTimes(2);
+
+      // 这次重试又失败：回到错误条，加载中收起
+      retryReq.reject(new Error('网关超时'));
+      await flush();
+      expect(subagentStore.state.loading).toBe(false);
+      expect(subagentStore.state.loadError).toBe('网关超时');
+
+      // 再点一次重试、这次成功：列表出来，错误清空
+      runsMock.mockResolvedValueOnce(dir([subRun('r1')]));
+      api.retryDirectory();
+      await flush();
+      expect(subagentStore.state.running.map((r) => r.runId)).toEqual(['r1']);
+      expect(subagentStore.state.loading).toBe(false);
+      expect(subagentStore.state.loadError).toBe('');
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('普通 refresh() 不置 loading：轮询刷新和停止后的刷新不该闪「加载中」，也不该把「再显示」展开的条数收回去', async () => {
+    const tid = ref('t1');
+    const again = deferred<DirectoryVo>();
+    runsMock.mockResolvedValueOnce(dir([])).mockReturnValueOnce(again.promise);
+    const { api, app, host } = await mountPoller(tid);
+    try {
+      expect(subagentStore.state.loading).toBe(false);
+      api.refresh();
+      await flush();
+      expect(runsMock).toHaveBeenCalledTimes(2);
+      expect(subagentStore.state.loading).toBe(false);
+      again.resolve(dir([]));
+      await flush();
+      expect(subagentStore.state.loading).toBe(false);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('没有线程、或组件已卸载时，retryDirectory() 不置加载中：这两种情况没有请求会来把它收回去', async () => {
+    const { api, app, host } = await mountPoller(ref(''));
+    try {
+      expect(runsMock).not.toHaveBeenCalled();
+      api.retryDirectory();
+      await flush();
+      expect(subagentStore.state.loading).toBe(false);
+      expect(runsMock).not.toHaveBeenCalled();
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+    api.retryDirectory();
+    await flush();
+    expect(subagentStore.state.loading).toBe(false);
+    expect(runsMock).not.toHaveBeenCalled();
+  });
+
   it('页面 hidden 时暂停轮询；恢复可见后补拉一轮', async () => {
     let hidden = false;
     const original = Object.getOwnPropertyDescriptor(document, 'hidden');

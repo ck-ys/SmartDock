@@ -612,6 +612,8 @@ describe('SettingsSubagentList：Q2 锁定观感', () => {
     expect((SFC.match(/class="sa-switch"[\s\S]{0,260}?:disabled="[^"]*"/g) ?? []).length).toBeGreaterThanOrEqual(2);
     expect(desktopStyle).toMatch(/^\.sa-desc-readonly\s*\{[^}]*white-space:\s*pre-wrap;/m);
     expect(desktopStyle).toMatch(/^\.sa-desc-readonly\s*\{[^}]*overflow-wrap:\s*anywhere;/m);
+    // 「不留孤行」：手机档默认描述 26 个字，第一行排得下 25 个，最后一个字会单独掉到第二行；各行排匀
+    expect(desktopStyle).toMatch(/^\.sa-desc-readonly\s*\{[^}]*text-wrap:\s*balance;/m);
   });
 });
 

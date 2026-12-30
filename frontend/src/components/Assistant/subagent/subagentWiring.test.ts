@@ -104,7 +104,7 @@ describe('WP-E 接线：AssistantWorkspace 宿主', () => {
       expect(tag).toContain(':tab="tab"');
       expect(tag).toContain('@update:tab="onSideTab"');
     }
-    expect(workspace).toContain('@retry="subagentPolling.refresh()"');
+    expect(workspace).toContain('@retry="subagentPolling.retryDirectory()"');
     expect(workspace).toContain('@load-more="onDirectoryLoadMore"');
     // 不得再把它直接接到 loadMoreEnded()：那会丢掉面板给的「请求结束」回调，按钮只能靠猜判断请求完了没有
     expect(workspace).not.toContain('@load-more="subagentPolling.loadMoreEnded()"');
@@ -122,6 +122,21 @@ describe('WP-E 接线：AssistantWorkspace 宿主', () => {
     expect(pane).not.toMatch(/\(\) => \[props\.ended\.length, props\.endedTotal/);
     // 右栏壳原样转发回调
     expect(read('../WorkspaceSidePane.vue')).toContain(`@load-more="emit('load-more', $event)"`);
+  });
+  it('目录错误条的「重试」走 retryDirectory()：先清旧错误、显示加载中再重新读取；不再直接绑 refresh()（Q7-2 审查回修）', () => {
+    expect((workspace.match(/@retry="subagentPolling\.retryDirectory\(\)"/g) ?? []).length).toBe(2);
+    // 直接绑 refresh() 时，重试请求在飞期间旧错误条原样占着屏，再失败画面零变化，用户以为按钮没生效
+    expect(workspace).not.toContain('@retry="subagentPolling.refresh()"');
+    const polling = read('./useSubagentPolling.ts');
+    const start = polling.indexOf('function retryDirectory(): void {');
+    expect(start, 'retryDirectory 存在').toBeGreaterThan(-1);
+    const fn = polling.slice(start, polling.indexOf('\n  }', start) + 4);
+    // 守卫在前：没有线程或已卸载时不动 loading（否则「加载中」会卡住）
+    expect(fn).toMatch(/if \(!currentThread \|\| disposed\) \{\s*return;\s*\}\s*subagentStore\.setLoading\(true\);\s*refresh\(\);/);
+    // 普通 refresh() 不许置 loading：轮询刷新会闪「加载中」，还会把「再显示」展开的条数收回去
+    const rs = polling.indexOf('function refresh(): void {');
+    expect(rs).toBeGreaterThan(-1);
+    expect(polling.slice(rs, polling.indexOf('\n  }', rs) + 4)).not.toContain('setLoading(');
   });
 });
 

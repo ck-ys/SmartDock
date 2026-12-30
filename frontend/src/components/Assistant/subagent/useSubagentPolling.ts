@@ -18,8 +18,10 @@ import { siderTabs } from './siderTabs';
 type ThreadIdSource = Ref<string | null | undefined> | (() => string | null | undefined);
 
 export interface SubagentPollingApi {
-  /** 立即拉一轮目录 + 事件（手动重试 / 停止后刷新） */
+  /** 立即拉一轮目录 + 事件（停止后刷新 / 唤醒轮询）；不置 loading */
   refresh: () => void;
+  /** 目录错误条上的「重试」：先清掉旧错误并显示加载中，再重新读取 */
+  retryDirectory: () => void;
   /** 已结束列表下一页（「再显示 20 个」） */
   loadMoreEnded: () => Promise<void>;
 }
@@ -358,6 +360,16 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     void pollCycle();
   }
 
+  /** 目录错误条上的「重试」：先清掉旧错误并显示加载中（setLoading(true) 会清 loadError），再重新读取。
+   * 不并进 refresh()：轮询刷新和停止后的刷新置 loading 会每秒闪「加载中」，还会把「再显示」展开的条数收回去 */
+  function retryDirectory(): void {
+    if (!currentThread || disposed) {
+      return;
+    }
+    subagentStore.setLoading(true);
+    refresh();
+  }
+
   async function loadMoreEnded(): Promise<void> {
     const tid = getThreadId();
     if (!tid || disposed || inFlightMore) {
@@ -468,7 +480,7 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     subagentStore.registerRefreshHandler(null);
   });
 
-  return { refresh, loadMoreEnded };
+  return { refresh, retryDirectory, loadMoreEnded };
 }
 
 function errorText(e: unknown): string {

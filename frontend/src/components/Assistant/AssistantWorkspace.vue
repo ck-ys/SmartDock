@@ -730,7 +730,7 @@
           :sandbox="sandboxBadge"
           @close="filePanel.close()"
           @sandbox-settings="onSandboxSettings"
-          @retry="subagentPolling.refresh()"
+          @retry="subagentPolling.retryDirectory()"
           @load-more="onDirectoryLoadMore"
         >
           <template #file="{ tab }">
@@ -781,7 +781,7 @@
           :sandbox="sandboxBadge"
           @close="filePanel.close()"
           @sandbox-settings="onSandboxSettings"
-          @retry="subagentPolling.refresh()"
+          @retry="subagentPolling.retryDirectory()"
           @load-more="onDirectoryLoadMore"
         >
           <template #file="{ tab }">
