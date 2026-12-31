@@ -1,6 +1,7 @@
 package com.smartdock.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.baomidou.lock.annotation.Lock4j;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.exception.ServiceException;
@@ -195,13 +196,13 @@ public class AiCreditController extends BaseController {
      * 不能强制开（不替租户花钱）。变更写 ADJUST 审计流水。
      */
     @SaCheckPermission("smartdock:wallet:fallback")
-    @Log(title = "AI积分-余额兜底开关", businessType = BusinessType.UPDATE)
+    @Log(title = "AI积分-自动扣余额开关", businessType = BusinessType.UPDATE)
     @RepeatSubmit
     @PostMapping("/wallet-fallback")
     public R<Void> setWalletFallback(@RequestParam boolean enabled) {
         if (enabled && permissionService.isPlatformAdmin(LoginHelper.getUserId())) {
             throw new ServiceException(
-                "平台超级管理员只能强制关闭余额兜底，不能替租户开启；请用租户管理员账号开启。", 403);
+                "平台超级管理员只能强制关闭自动扣余额，不能替租户开启；请用租户管理员账号开启。", 403);
         }
         creditService.setWalletFallback(LoginHelper.getTenantId(), enabled, LoginHelper.getUserId());
         return R.ok();
@@ -213,6 +214,8 @@ public class AiCreditController extends BaseController {
     @SaCheckPermission("smartdock:aicredit:plan-edit")
     @Log(title = "AI积分-套餐改价", businessType = BusinessType.UPDATE)
     @RepeatSubmit
+    // D14：旧写接口跨节点互斥；三个旧接口改的是同一份全平台定价配置，共用一个锁键
+    @Lock4j(keys = {"'pricing-center-write'"})
     @PostMapping("/plan/save")
     public R<AiCreditPlan> savePlan(@RequestBody @jakarta.validation.Valid AiCreditPlanBo bo) {
         // P2-6 回修（2026-12-30 预审）：即使角色被误授 plan-edit，也必须在服务入口前拦住非平台管理员
@@ -223,6 +226,8 @@ public class AiCreditController extends BaseController {
     /** 档位上下架（enabled 1/0） */
     @SaCheckPermission("smartdock:aicredit:plan-edit")
     @Log(title = "AI积分-套餐上下架", businessType = BusinessType.UPDATE)
+    // D14：旧写接口跨节点互斥（与套餐保存共用旧写锁）
+    @Lock4j(keys = {"'pricing-center-write'"})
     @PostMapping("/plan/change-status")
     public R<Void> changePlanStatus(@RequestParam Long id, @RequestParam String enabled) {
         requirePlatformAdminForPlanEdit("套餐上下架");
@@ -366,9 +371,13 @@ public class AiCreditController extends BaseController {
     @SaCheckPermission("smartdock:aicredit:plan-edit")
     @Log(title = "AI积分-模型倍率", businessType = BusinessType.UPDATE)
     @RepeatSubmit
+    // D14：旧写接口跨节点互斥（与套餐保存共用旧写锁）
+    @Lock4j(keys = {"'pricing-center-write'"})
     @PostMapping("/model-rates/multiplier")
     public R<Void> updateModelMultiplier(@RequestParam Long configId,
             @RequestParam(required = false) java.math.BigDecimal multiplier) {
+        // D14：补平台管理员硬闸（改的是全租户扣分口径，与套餐旧写接口同级别）
+        requirePlatformAdminForPlanEdit("修改模型倍率");
         creditService.updateModelMultiplier(LoginHelper.getTenantId(), configId, multiplier);
         return R.ok();
     }

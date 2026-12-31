@@ -4,6 +4,7 @@ import com.smartdock.config.WalletReconcileProperties;
 import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.domain.TenantWallet;
 import com.smartdock.domain.vo.WalletReconcileNetVo;
+import com.smartdock.mapper.AiCreditLedgerMapper;
 import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import com.smartdock.mapper.TenantWalletMapper;
 import com.smartdock.mapper.WalletReconcileMapper;
@@ -134,7 +135,8 @@ class BillingEntryGateTest {
         WalletAlertService alertService = mock(WalletAlertService.class);
 
         new CreditAlertScheduler(subscriptionMapper, mock(IAiCreditService.class),
-            alertService, mock(AiBillingResolver.class), moduleGate).scanCreditState();
+            alertService, mock(AiBillingResolver.class), moduleGate,
+            mock(AiCreditLedgerMapper.class)).scanCreditState();
 
         verifyNoInteractions(subscriptionMapper, alertService);
     }
@@ -142,8 +144,8 @@ class BillingEntryGateTest {
     @Test
     void 积分扫描_只对计费开着的租户发告警() {
         when(moduleGate.openTenantIds(ModuleKeys.BILLING)).thenReturn(List.of("A"));
-        AiCreditSubscription openSub = subscription(1L, "A", 2);
-        AiCreditSubscription closedSub = subscription(2L, "B", 2);
+        AiCreditSubscription openSub = subscription(1L, "A", 7);
+        AiCreditSubscription closedSub = subscription(2L, "B", 7);
         AiCreditSubscriptionMapper subscriptionMapper = mock(AiCreditSubscriptionMapper.class);
         when(subscriptionMapper.selectList(any()))
             .thenReturn(List.of(openSub, closedSub))
@@ -151,10 +153,12 @@ class BillingEntryGateTest {
         WalletAlertService alertService = mock(WalletAlertService.class);
 
         new CreditAlertScheduler(subscriptionMapper, mock(IAiCreditService.class),
-            alertService, mock(AiBillingResolver.class), moduleGate).scanCreditState();
+            alertService, mock(AiBillingResolver.class), moduleGate,
+            mock(AiCreditLedgerMapper.class)).scanCreditState();
 
         verify(alertService).publishCreditAlert(eq("A"), eq("CREDIT_SUBSCRIPTION_EXPIRING"),
-            anyString(), anyString(), anyString(), any(), eq("creditSubExpiring:1"));
+            anyString(), anyString(), anyString(), any(),
+            eq("creditSubExpiring:1:" + openSub.getEndTime().getTime() + ":7"));
         verify(alertService, never()).publishCreditAlert(eq("B"), anyString(), anyString(),
             anyString(), anyString(), any(), anyString());
     }

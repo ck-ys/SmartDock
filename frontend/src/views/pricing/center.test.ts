@@ -121,11 +121,11 @@ describe('积分价 = ROUND_HALF_UP(未取整成本 × 生效倍率 × 100)', ()
 });
 
 describe('套餐按量折扣与双利润（参考利润 / 保底利润）', () => {
-  it('折扣 = 整期价 × 100 ÷ 一期积分：原价 / 91 折 / 75 折', () => {
+  it('折扣 = 整期价 × 100 ÷ 一期积分：原价 / 9.1 折（91%）/ 7.5 折（75%）（D04）', () => {
     expect(computeDiscountRatio(200, 20000)).toBeCloseTo(1, 10);
     expect(formatDiscount(200, 20000)).toBe('按量原价');
-    expect(formatDiscount(200, 22000)).toBe('91 折');
-    expect(formatDiscount(200, 26667)).toBe('75 折');
+    expect(formatDiscount(200, 22000)).toBe('9.1 折（91%）');
+    expect(formatDiscount(200, 26667)).toBe('7.5 折（75%）');
     expect(formatDiscountRatio(null)).toBe('—');
   });
 
@@ -156,7 +156,7 @@ describe('套餐按量折扣与双利润（参考利润 / 保底利润）', () =
       defaultMultiplier: 1.666667,
       minMultiplier: 1.3
     });
-    expect(m.discountLabel).toBe('91 折');
+    expect(m.discountLabel).toBe('9.1 折（91%）');
     expect(formatProfitPct(m.referenceProfit)).toBe('34.0%');
     expect(formatProfitPct(m.floorProfit)).toBe('15.4%');
     expect(m.profitLevel).toBe('YELLOW');
@@ -172,7 +172,7 @@ describe('套餐按量折扣与双利润（参考利润 / 保底利润）', () =
       defaultMultiplier: 1.666667,
       minMultiplier: 1.3
     });
-    expect(m.discountLabel).toBe('75 折');
+    expect(m.discountLabel).toBe('7.5 折（75%）');
     expect(formatProfitPct(m.referenceProfit)).toBe('20.0%');
     expect(formatProfitPct(m.floorProfit)).toBe('-2.6%');
     expect(m.profitLevel).toBe('RED');
@@ -197,7 +197,7 @@ describe('套餐按量折扣与双利润（参考利润 / 保底利润）', () =
     expect(formatProfitPct('-0.026')).toBe('-2.6%');
     expect(formatProfitPct('')).toBe('—');
     expect(formatDiscountRatio('1.0000')).toBe('按量原价');
-    expect(formatDiscountRatio('0.9100')).toBe('91 折');
+    expect(formatDiscountRatio('0.9100')).toBe('9.1 折（91%）');
     expect(profitLevelOf('0.2307692308')).toBe('GREEN');
     expect(profitLevelOf('0.1')).toBe('YELLOW');
     expect(profitLevelOf('-0.02')).toBe('RED');

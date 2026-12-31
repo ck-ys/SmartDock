@@ -15,7 +15,7 @@ export const SERVICE_CODE_LABELS: Readonly<Record<string, string>> = {
   AI_SCORE_RULE_RECOMMEND: '评分规则推荐',
   AI_PROFILE_EMBEDDING: '向量化',
   ADMIN_GIFT: '开户赠送',
-  AI_CREDIT_SUBSCRIBE: '积分套餐订阅扣款',
+  AI_CREDIT_SUBSCRIBE: '套餐与加油包订阅扣款',
   AI_CREDIT_BOOST: '加油包购买'
 };
 
@@ -261,6 +261,7 @@ export const NOTICE_TYPE_LABELS: Readonly<Record<string, string>> = {
   CREDIT_WEEK_LOW: '额度提醒',
   CREDIT_BOTH_ZERO: '额度提醒',
   CREDIT_TANK_LOW: '额度提醒',
+  CREDIT_BOOST_EXPIRING: '加油包到期',
   AUTOMATION: '自动化'
 };
 

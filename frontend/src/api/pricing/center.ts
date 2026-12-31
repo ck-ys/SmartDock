@@ -224,6 +224,8 @@ export interface PricingRecomputeVo {
   skipped: number;
   /** 重算失败的租户数（与缺成本跳过区分） */
   failed?: number;
+  /** 重算失败的租户清单（与 failed 一一对应） */
+  failedTenants?: string[];
   warnings: string[];
 }
 
@@ -236,12 +238,22 @@ export interface PricingChangeSaveVo {
   preview?: PricingChangePreviewVo;
 }
 
+/** 发布阻断缺失清单项（Q3：在用模型缺成本价且未显式标免费） */
+export interface PricingMissingCostVo {
+  provider: string;
+  modelName: string;
+}
+
 export interface PricingPublishDiffVo {
   tenantId?: string | null;
   diffs: PricingTenantPriceDiffVo[];
   applied?: boolean;
   updated?: number;
   warnings?: string[];
+  /** Q3：缺成本且未显式标免费的模型阻止发布 */
+  blocked?: boolean;
+  blockedReasons?: string[];
+  missingCosts?: PricingMissingCostVo[];
 }
 
 export interface PricingPendingCancelBo {
@@ -274,7 +286,11 @@ export interface PricingPlanStatusBo {
   confirmLowMargin?: boolean;
 }
 
-export const getPricingOverview = (): AxiosPromise<PricingCenterOverviewVo> => request({ url: `${BASE}/overview`, method: 'get' });
+/** D12：读接口 403 由页面渲染「仅平台管理员可用」说明页，不弹原始错误 toast */
+const silent403 = { custom: { silentCodes: [403] } };
+
+export const getPricingOverview = (): AxiosPromise<PricingCenterOverviewVo> =>
+  request({ url: `${BASE}/overview`, method: 'get', ...silent403 });
 
 export const previewPricingChange = (data: PricingChangeBo): AxiosPromise<PricingChangePreviewVo> =>
   request({ url: `${BASE}/preview`, method: 'post', data });
@@ -287,7 +303,7 @@ export const publishCurrentTenant = (confirm = false): AxiosPromise<PricingPubli
   request({ url: `${BASE}/publish`, method: 'post', data: { confirm } });
 
 export const getPricingChangeLogs = (limit = 20): AxiosPromise<PricingChangeLogVo[]> =>
-  request({ url: `${BASE}/change-logs`, method: 'get', params: { limit } });
+  request({ url: `${BASE}/change-logs`, method: 'get', params: { limit }, ...silent403 });
 
 export const cancelPendingChange = (data: PricingPendingCancelBo): AxiosPromise<void> =>
   request({ url: `${BASE}/pending/cancel`, method: 'post', data });

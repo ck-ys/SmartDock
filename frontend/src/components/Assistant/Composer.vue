@@ -418,7 +418,7 @@
                   <span
                     class="mbrow"
                     :class="{ warn: creditWeeklyLeft > 0 && creditWeeklyLeftPct <= 20, empty: creditWeeklyLeft <= 0 }"
-                    :title="`本周积分池：剩 ${fmtCredit(creditWeeklyLeft)} / ${fmtCredit(creditSummary.weeklyCap)} · 每周一 0 点整池恢复 · 明细见「租户管理 → 积分套餐」`"
+                    :title="`本周积分池：剩 ${fmtCredit(creditWeeklyLeft)} / ${fmtCredit(creditSummary.weeklyCap)} · 每 7 天整池恢复 · 明细见「平台运营 → 套餐与加油包」`"
                   >
                     <span class="mn">本周积分额度</span>
                     <span class="mtrack"><i :style="{ width: creditWeeklyLeftPct + '%' }" /></span>
@@ -427,13 +427,13 @@
                   <span
                     v-if="creditTankShow"
                     class="mbrow"
-                    :title="`管理员追加的加油包余额：剩 ${fmtCredit(creditSummary?.tankBalance)} · 用完即止不恢复`"
+                    :title="`加油包余额：剩 ${fmtCredit(creditSummary?.tankBalance)} · 自购买起 12 个月有效，过期未用失效`"
                   >
                     <span class="mn">加油包</span>
                     <span class="mtrack"><i style="width: 100%" /></span>
                     <span class="mv">{{ fmtCredit(creditSummary?.tankBalance ?? 0) }}</span>
                   </span>
-                  <span class="mreset">5 小时窗滑动回额 · 周池每周一 0 点恢复</span>
+                  <span class="mreset">5 小时窗滑动回额 · 周池每 7 天恢复</span>
                 </span>
                 <span v-else-if="canSeeCompanyPool" class="ctxsub">三本账待测</span>
               </template>
@@ -521,7 +521,7 @@
                 <!-- Q15=1：消费方式 / 公司池三行 / 三本账说明全收进「展开全部」 -->
                 <template v-if="ctxDetailOpen">
                   <!-- 业务批(1015) Q8：常显消费方式徽标——演示/实测"池子不动"的困惑根因=不知这轮扣哪本账 -->
-                  <span class="ctxrow" title="助手对话当前扣哪本账：有生效订阅=先扣周池/加油包，余额兜底开关开时缺口继续扣钱包；无订阅=扣钱包">
+                  <span class="ctxrow" title="助手对话当前扣哪本账：有生效订阅=先扣周池/加油包，「自动扣余额」开启时缺口继续扣钱包；无订阅=扣钱包">
                     <span class="cl">消费方式</span>
                     <span class="ctx-tag tag-credit">积分订阅</span>
                   </span>
@@ -540,7 +540,7 @@
                     <span
                       class="mbrow"
                       :class="{ warn: creditWeeklyLeft > 0 && creditWeeklyLeftPct <= 20, empty: creditWeeklyLeft <= 0 }"
-                      :title="`本周积分池：剩 ${fmtCredit(creditWeeklyLeft)} / ${fmtCredit(creditSummary.weeklyCap)} · 每周一 0 点整池恢复 · 明细见「租户管理 → 积分套餐」`"
+                      :title="`本周积分池：剩 ${fmtCredit(creditWeeklyLeft)} / ${fmtCredit(creditSummary.weeklyCap)} · 每 7 天整池恢复 · 明细见「平台运营 → 套餐与加油包」`"
                     >
                       <span class="mn">周池</span>
                       <span class="mtrack"><i :style="{ width: creditWeeklyLeftPct + '%' }" /></span>
@@ -549,13 +549,13 @@
                     <span
                       v-if="creditTankShow"
                       class="mbrow"
-                      :title="`管理员追加的加油包余额：剩 ${fmtCredit(creditSummary?.tankBalance)} · 用完即止不恢复`"
+                      :title="`加油包余额：剩 ${fmtCredit(creditSummary?.tankBalance)} · 自购买起 12 个月有效，过期未用失效`"
                     >
                       <span class="mn">加油包</span>
                       <span class="mtrack"><i style="width: 100%" /></span>
                       <span class="mv">{{ fmtCredit(creditSummary?.tankBalance ?? 0) }}</span>
                     </span>
-                    <span class="mreset">5 小时窗滑动回额 · 周池每周一 0 点恢复</span>
+                    <span class="mreset">5 小时窗滑动回额 · 周池每 7 天恢复</span>
                   </span>
                   <!-- dsflash P2-3：summary 未就绪时微条整组不渲染，避免 0 值误报「已用完」。
                        额度三级管控批（Q11=1）：成员看不到公司池，此处不摆「待测」占位（那是在说公司池） -->
@@ -569,7 +569,7 @@
                   <span>{{ used }} / {{ limit }}</span>
                 </span>
                 <!-- Q15=1：钱包分支的「消费方式」同样收进展开层 -->
-                <span v-if="ctxDetailOpen" class="ctxrow" title="助手对话当前扣哪本账：钱包按量=按实际用量扣租户钱包（元）；订阅积分套餐后自动切换为扣积分">
+                <span v-if="ctxDetailOpen" class="ctxrow" title="助手对话当前扣哪本账：钱包按量=按实际用量扣租户钱包（元）；有生效套餐时先扣套餐积分（周池/加油包），用完是否扣钱包看「自动扣余额」">
                   <span class="cl">消费方式</span>
                   <span class="ctx-tag tag-wallet">钱包按量</span>
                 </span>

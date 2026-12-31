@@ -146,6 +146,24 @@ class DeploymentServiceTest {
     }
 
     @Test
+    void 平台管理员统一判据_与权限服务同口径() {
+        when(mapper.selectRow()).thenReturn(row(DeploymentModes.ORG, 7L, 0L));
+        when(mapper.selectRoleKeys(9L)).thenReturn(List.of(DeploymentModes.PLATFORM_ADMIN_ROLE));
+        when(mapper.selectRoleKeys(5L)).thenReturn(List.of("tenant_admin", "member"));
+
+        assertTrue(service.isPlatformAdmin(SUPER_ADMIN), "账号 1");
+        assertTrue(service.isPlatformAdmin(7L), "Org 部署 owner");
+        assertTrue(service.isPlatformAdmin(9L), "Org platform_admin 角色");
+        assertFalse(service.isPlatformAdmin(5L), "租户管理员不是平台管理员");
+        assertFalse(service.isPlatformAdmin(null));
+
+        when(mapper.selectRow()).thenReturn(row(DeploymentModes.SHARED, 7L, 0L));
+        assertTrue(service.isPlatformAdmin(7L), "Shared 下 owner 仍是平台管理员");
+        assertTrue(service.isPlatformAdmin(SUPER_ADMIN), "账号 1 在任何形态都是平台管理员");
+        assertFalse(service.isPlatformAdmin(9L), "Shared 不认 platform_admin 角色");
+    }
+
+    @Test
     void 当前形态_无权改形态的人不下发全平台计数与降级明细() {
         when(mapper.selectRow()).thenReturn(row(DeploymentModes.ORG, 7L, 3L));
         when(mapper.selectRoleKeys(5L)).thenReturn(List.of("member"));

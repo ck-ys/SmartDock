@@ -66,7 +66,10 @@ import java.util.function.Supplier;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -104,9 +107,12 @@ class PricingCenterServiceTest {
     private List<SysNotice> notices;
     private List<AiCreditPlan> plans;
     private List<AiCreditSubscription> subscriptions;
+    /** 配置写操作顺序记录（D08 原子性/顺序断言用） */
+    private List<String> configOps;
 
     private PricingConfigStore store;
     private PricingCenterService service;
+    private FakeTxManager txManager;
     private MockedStatic<TenantHelper> tenantStatic;
     private MockedStatic<LoginHelper> loginStatic;
 
@@ -119,24 +125,60 @@ class PricingCenterServiceTest {
         TableInfoHelper.initTableInfo(assistant, AiCreditSubscription.class);
     }
 
-    private static class FakeTxManager implements PlatformTransactionManager {
+    /**
+     * 假事务管理器：进入时给配置表/操作日志/套餐表拍快照，回滚时还原并计数——
+     * 用来证明「操作日志失败 → 配置键 / 套餐 / 预约键确实回滚」，而不只是「抛了 500」。
+     */
+    private class FakeTxManager implements PlatformTransactionManager {
         int begun;
         int committed;
+        int rolledBack;
+        private final java.util.Deque<Map<String, SysConfig>> configSnapshots = new java.util.ArrayDeque<>();
+        private final java.util.Deque<List<SysOperLog>> logSnapshots = new java.util.ArrayDeque<>();
+        private final java.util.Deque<List<AiCreditPlan>> planSnapshots = new java.util.ArrayDeque<>();
 
         @Override
         public TransactionStatus getTransaction(TransactionDefinition definition) {
             begun++;
+            Map<String, SysConfig> configSnap = new LinkedHashMap<>();
+            for (Map.Entry<String, SysConfig> e : configTable.entrySet()) {
+                SysConfig copy = new SysConfig();
+                copy.setConfigId(e.getValue().getConfigId());
+                copy.setTenantId(e.getValue().getTenantId());
+                copy.setConfigKey(e.getValue().getConfigKey());
+                copy.setConfigValue(e.getValue().getConfigValue());
+                configSnap.put(e.getKey(), copy);
+            }
+            configSnapshots.push(configSnap);
+            logSnapshots.push(new ArrayList<>(operLogs));
+            List<AiCreditPlan> planSnap = new ArrayList<>();
+            for (AiCreditPlan p : plans) {
+                AiCreditPlan copy = plan(p.getId(), p.getPlanCode(), p.getPlanName(), p.getPriceYuan(),
+                    p.getWeeklyCredits(), p.getDurationWeeks(), p.getTotalCredits(), p.getEnabled());
+                copy.setKind(p.getKind());
+                planSnap.add(copy);
+            }
+            planSnapshots.push(planSnap);
             return new SimpleTransactionStatus();
         }
 
         @Override
         public void commit(TransactionStatus status) {
             committed++;
+            configSnapshots.pop();
+            logSnapshots.pop();
+            planSnapshots.pop();
         }
 
         @Override
         public void rollback(TransactionStatus status) {
-            // no-op
+            rolledBack++;
+            configTable.clear();
+            configTable.putAll(configSnapshots.pop());
+            operLogs.clear();
+            operLogs.addAll(logSnapshots.pop());
+            plans.clear();
+            plans.addAll(planSnapshots.pop());
         }
     }
 
@@ -157,10 +199,12 @@ class PricingCenterServiceTest {
         notices = new ArrayList<>();
         plans = new ArrayList<>();
         subscriptions = new ArrayList<>();
+        configOps = new ArrayList<>();
 
         store = new PricingConfigStore(sysConfigMapper, aiConfigMapper, planMapper, subscriptionMapper);
+        txManager = new FakeTxManager();
         service = new PricingCenterService(store, creditService, permissionService, aiConfigMapper,
-            operLogMapper, noticeMapper, new FakeTxManager());
+            operLogMapper, noticeMapper, txManager);
 
         when(permissionService.isPlatformAdmin(ADMIN_ID)).thenReturn(true);
 
@@ -173,6 +217,7 @@ class PricingCenterServiceTest {
                 row.setConfigId(IdWorker.getId());
             }
             configTable.put(row.getConfigKey(), row);
+            configOps.add("insert:" + row.getConfigKey());
             return 1;
         });
         when(sysConfigMapper.updateById(any(SysConfig.class))).thenAnswer(inv -> {
@@ -180,12 +225,14 @@ class PricingCenterServiceTest {
             for (SysConfig row : configTable.values()) {
                 if (Objects.equals(row.getConfigId(), patch.getConfigId())) {
                     row.setConfigValue(patch.getConfigValue());
+                    configOps.add("update:" + row.getConfigKey());
                 }
             }
             return 1;
         });
         when(sysConfigMapper.delete(any())).thenAnswer(inv -> {
             String key = extractKey(inv.getArgument(0));
+            configOps.add("delete:" + key);
             return key != null && configTable.remove(key) != null ? 1 : 0;
         });
 
@@ -645,16 +692,21 @@ class PricingCenterServiceTest {
     }
 
     @Test
-    void 深审P2_立即保存部分租户重算失败_返回failed与warning且配置已应用() {
+    void D09_立即保存部分租户重算失败_applied为false_日志记failed租户() {
         aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
         when(aiConfigMapper.update(isNull(), any())).thenThrow(new RuntimeException("db down"));
 
         PricingChangeSaveVo saved = service.save(change("DEFAULT", null, null, "1.8", null, "失败验证"));
 
-        assertThat(saved.getApplied()).isTrue();
+        assertThat(saved.getApplied()).isFalse();
         assertThat(saved.getRecompute().getFailed()).isEqualTo(1);
+        assertThat(saved.getRecompute().getFailedTenants()).containsExactly(TENANT_A);
         assertThat(saved.getRecompute().getWarnings()).anyMatch(w -> w.contains("重算失败"));
         assertThat(configTable.get(PricingConfigStore.STANDARD_KEY).getConfigValue()).isEqualTo("1.8");
+        assertThat(operLogs).hasSize(1);
+        assertThat(jsonValue(operLogs.get(0).getOperParam(), "status")).isEqualTo("PARTIAL");
+        assertThat(jsonValue(operLogs.get(0).getOperParam(), "result"))
+            .contains("失败 1 个租户").contains(TENANT_A);
     }
 
     /* ===== 预约保存 / 取消 ===== */
@@ -731,7 +783,7 @@ class PricingCenterServiceTest {
     }
 
     @Test
-    void applyPending_到点但被保底拦截_保留pending不写配置不留痕() {
+    void applyPending_到点但被保底拦截_保留pending不写配置但留可见拦截痕() {
         plans.add(plan(1L, "PRO", "标准版", new BigDecimal("150"), 5000, 4, 20000L, "1"));
         aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
         String pendingKey = PricingConfigStore.pendingKeyFor("DEFAULT", null, null);
@@ -741,7 +793,9 @@ class PricingCenterServiceTest {
         assertThat(configTable).containsKey(pendingKey);
         assertThat(configTable).doesNotContainKey(PricingConfigStore.STANDARD_KEY);
         assertThat(updateWrappers).isEmpty();
-        assertThat(operLogs).isEmpty();
+        // 不再静默：写一条不可计为已生效的拦截留痕（BLOCKED / PENDING_CONFIRM），等待人工处理
+        assertThat(operLogs).hasSize(1);
+        assertThat(jsonValue(operLogs.get(0).getOperParam(), "status")).isIn("BLOCKED", "PENDING_CONFIRM");
     }
 
     @Test
@@ -1056,14 +1110,329 @@ class PricingCenterServiceTest {
     }
 
     @Test
-    void applyPending_重算租户失败_保留pending不删除不记APPLIED() {
+    void applyPending_重算租户失败_保留pending待下轮重试_记PARTIAL且不计applied() {
         aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
         String pendingKey = PricingConfigStore.pendingKeyFor("DEFAULT", null, null);
         putConfig(pendingKey, PricingCenterMath.formatPending("1.7", pastIso(), "到点调价"));
         when(aiConfigMapper.update(isNull(), any())).thenThrow(new RuntimeException("db down"));
 
-        assertThat(service.applyPending()).isEqualTo(0);
+        PricingCenterService.ApplyPendingResult result = service.applyPendingResult();
+
+        assertThat(result.applied()).isZero();
+        assertThat(result.failed()).isEqualTo(1);
+        // 重算失败不能把预约删掉：基础键已写、pending 保留，下轮调度自动重试
         assertThat(configTable).containsKey(pendingKey);
+        assertThat(configTable.get(PricingConfigStore.STANDARD_KEY).getConfigValue()).isEqualTo("1.7");
+        assertThat(operLogs).hasSize(1);
+        assertThat(jsonValue(operLogs.get(0).getOperParam(), "status")).isEqualTo("PARTIAL");
+        assertThat(jsonValue(operLogs.get(0).getOperParam(), "result"))
+            .contains("失败 1 个租户").contains(TENANT_A);
+
+        // 库恢复后下一轮重试：重算成功 → 删 pending + APPLIED 留痕，且只通知一次
+        updateWrappers.clear();
+        org.mockito.Mockito.doAnswer(inv -> {
+            updateWrappers.add(inv.getArgument(1));
+            return 1;
+        }).when(aiConfigMapper).update(isNull(), any());
+        PricingCenterService.ApplyPendingResult retry = service.applyPendingResult();
+        assertThat(retry.applied()).isEqualTo(1);
+        assertThat(retry.failed()).isZero();
+        assertThat(configTable).doesNotContainKey(pendingKey);
+        assertThat(updateWrappers).hasSize(1);
+        assertThat(notices).hasSize(1);
+        assertThat(operLogs).hasSize(2);
+        assertThat(jsonValue(operLogs.get(1).getOperParam(), "status")).isEqualTo("APPLIED");
+    }
+
+    /* ===== Q3-1 发布阻断 / D06 预览与发布一致 ===== */
+
+    @Test
+    void Q3_发布缺成本未标免费_confirmFalse返回阻断清单_confirmTrue抛409拒绝() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "MAGPIE", "auto/deepseek-v4.1-flash", null, null, null, null));
+        aiConfigs.add(aiConfig(2L, TENANT_A, "ZHIPU", "glm-5.3", "TOKEN",
+            new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("100")));
+        aiConfigs.add(aiConfig(3L, TENANT_A, "DEEPSEEK", "deepseek-v4-flash", "FREE",
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO));
+        aiConfigs.add(aiConfig(4L, TENANT_A, "ZHIPU", "glm-5.2", "PER_CALL",
+            new BigDecimal("12"), null, null));
+
+        PricingPublishBo previewBo = new PricingPublishBo();
+        previewBo.setConfirm(false);
+        PricingPublishDiffVo preview = service.publish(previewBo);
+
+        assertThat(preview.getBlocked()).isTrue();
+        assertThat(preview.getMissingCosts()).hasSize(1);
+        assertThat(preview.getMissingCosts().get(0).getProvider()).isEqualTo("MAGPIE");
+        assertThat(preview.getMissingCosts().get(0).getModelName()).isEqualTo("auto/deepseek-v4.1-flash");
+        assertThat(preview.getBlockedReasons()).anyMatch(r -> r.contains("MAGPIE/auto/deepseek-v4.1-flash"));
+        assertThat(preview.getWarnings()).anyMatch(w -> w.contains("MAGPIE/auto/deepseek-v4.1-flash"));
+        assertThat(preview.getApplied()).isFalse();
+        assertThat(preview.getUpdated()).isZero();
+        // D06：手工按次（PER_CALL）与正成本显式 FREE 在预览与发布里都被跳过
+        assertThat(preview.getDiffs()).extracting(TenantPriceDiffVo::getModelName)
+            .containsExactly("glm-5.3");
+        assertThat(updateWrappers).isEmpty();
         assertThat(operLogs).isEmpty();
+
+        PricingPublishBo confirmBo = new PricingPublishBo();
+        confirmBo.setConfirm(true);
+        assertThatThrownBy(() -> service.publish(confirmBo))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> {
+                ServiceException se = (ServiceException) e;
+                assertThat(se.getCode()).isEqualTo(409);
+                assertThat(se.getMessage())
+                    .contains("发布被阻断")
+                    .contains("共 1 个")
+                    .contains("MAGPIE/auto/deepseek-v4.1-flash");
+            });
+        assertThat(updateWrappers).isEmpty();
+        assertThat(operLogs).isEmpty();
+
+        // 显式写 0 成本标免费后解除阻断，可正常发布
+        putConfig(PricingConfigStore.costKey("MAGPIE", "auto/deepseek-v4.1-flash"), "CNY|0|0|0");
+        PricingPublishDiffVo unblocked = service.publish(previewBo);
+        assertThat(unblocked.getBlocked()).isFalse();
+        assertThat(unblocked.getMissingCosts()).isEmpty();
+        assertThat(unblocked.getBlockedReasons()).isEmpty();
+        assertThat(unblocked.getDiffs()).hasSize(2);
+        TenantPriceDiffVo freeDiff = unblocked.getDiffs().stream()
+            .filter(d -> "auto/deepseek-v4.1-flash".equals(d.getModelName())).findFirst().orElseThrow();
+        assertThat(freeDiff.getNewMode()).isEqualTo("FREE");
+
+        PricingPublishDiffVo applied = service.publish(confirmBo);
+        assertThat(applied.getBlocked()).isFalse();
+        assertThat(applied.getApplied()).isTrue();
+        assertThat(applied.getUpdated()).isEqualTo(2);
+        assertThat(operLogs).hasSize(1);
+    }
+
+    /* ===== D07 预约黄档 / 阻断不静默 ===== */
+
+    @Test
+    void D07_预约到点黄档_保留pending并写可见拦截留痕不静默应用() {
+        plans.add(plan(1L, "PRO", "标准版", new BigDecimal("150"), 5000, 4, 20000L, "1"));
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        String pendingKey = PricingConfigStore.pendingKeyFor("DEFAULT", null, null);
+        putConfig(pendingKey, PricingCenterMath.formatPending("1.5", pastIso(), "预约降价"));
+
+        PricingCenterService.ApplyPendingResult result = service.applyPendingResult();
+
+        assertThat(result.applied()).isZero();
+        assertThat(result.failed()).isEqualTo(1);
+        assertThat(service.applyPending()).isZero();
+        assertThat(configTable).containsKey(pendingKey);
+        assertThat(configTable).doesNotContainKey(PricingConfigStore.STANDARD_KEY);
+        assertThat(configTable.get(pendingKey).getConfigValue()).contains("1.5");
+        assertThat(updateWrappers).isEmpty();
+        assertThat(notices).isEmpty();
+        // D07 不静默：黄档也落一条可核对的留痕（不计入已生效调价）；同一预约同一状态重复扫描不重复写（避免每分钟刷屏）
+        assertThat(operLogs).hasSize(1);
+        assertThat(operLogs).allSatisfy(o ->
+            assertThat(jsonValue(o.getOperParam(), "status")).isEqualTo("PENDING_CONFIRM"));
+        assertThat(jsonValue(operLogs.get(0).getOperParam(), "result")).contains("黄档");
+        assertThat(service.applyPendingResult().failed()).isEqualTo(1);
+        assertThat(operLogs).hasSize(1);
+    }
+
+    @Test
+    void D07_预约到点被阻断_保留pending并留拦截痕且不打断其他预约() {
+        plans.add(plan(1L, "PRO", "标准版", new BigDecimal("150"), 5000, 4, 20000L, "1"));
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        String blockedKey = PricingConfigStore.pendingKeyFor("DEFAULT", null, null);
+        putConfig(blockedKey, PricingCenterMath.formatPending("1.2", pastIso(), "预约大降价"));
+        String costPendingKey = PricingConfigStore.pendingKeyFor("COST", "ZHIPU", "glm-5.3");
+        putConfig(costPendingKey, PricingCenterMath.formatCostPending(
+            new PricingCenterMath.CostValue(new BigDecimal("9"), new BigDecimal("1"), new BigDecimal("9")),
+            pastIso(), "成本预约"));
+
+        PricingCenterService.ApplyPendingResult result = service.applyPendingResult();
+
+        assertThat(result.applied()).isEqualTo(1);
+        assertThat(result.failed()).isEqualTo(1);
+        assertThat(configTable).containsKey(blockedKey);
+        assertThat(configTable).doesNotContainKey(PricingConfigStore.STANDARD_KEY);
+        assertThat(configTable).doesNotContainKey(costPendingKey);
+        assertThat(configTable.get(PricingConfigStore.costKey("ZHIPU", "glm-5.3")).getConfigValue())
+            .isEqualTo("CNY|9|1|9");
+        assertThat(updateWrappers).hasSize(1);
+        assertThat(notices).hasSize(1);
+        assertThat(operLogs).hasSize(2);
+        assertThat(operLogs).extracting(o -> jsonValue(o.getOperParam(), "status"))
+            .containsExactly("BLOCKED", "APPLIED");
+    }
+
+    /* ===== D08 原子性顺序 ===== */
+
+    @Test
+    void D08_立即保存先删pending再写基础键_旧预约不复活覆盖新值() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        String pendingKey = PricingConfigStore.pendingKeyFor("DEFAULT", null, null);
+        putConfig(pendingKey, PricingCenterMath.formatPending("1.9", futureIso(), "旧预约"));
+
+        PricingChangeSaveVo saved = service.save(change("DEFAULT", null, null, "1.7", null, "立即调价"));
+
+        assertThat(saved.getApplied()).isTrue();
+        assertThat(configTable).doesNotContainKey(pendingKey);
+        assertThat(configTable.get(PricingConfigStore.STANDARD_KEY).getConfigValue()).isEqualTo("1.7");
+        int deleteIdx = configOps.indexOf("delete:" + pendingKey);
+        int writeIdx = Math.max(configOps.indexOf("insert:" + PricingConfigStore.STANDARD_KEY),
+            configOps.indexOf("update:" + PricingConfigStore.STANDARD_KEY));
+        assertThat(deleteIdx).isGreaterThanOrEqualTo(0);
+        assertThat(writeIdx).isGreaterThan(deleteIdx);
+        assertThat(txManager.committed).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void D08_预约套用先写基础键再删pending_pending保到留痕成功才删() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        String pendingKey = PricingConfigStore.pendingKeyFor("DEFAULT", null, null);
+        putConfig(pendingKey, PricingCenterMath.formatPending("1.7", pastIso(), "到点调价"));
+
+        PricingCenterService.ApplyPendingResult result = service.applyPendingResult();
+
+        assertThat(result.applied()).isEqualTo(1);
+        assertThat(result.failed()).isZero();
+        assertThat(configTable).doesNotContainKey(pendingKey);
+        assertThat(configTable.get(PricingConfigStore.STANDARD_KEY).getConfigValue()).isEqualTo("1.7");
+        int deleteIdx = configOps.indexOf("delete:" + pendingKey);
+        int writeIdx = Math.max(configOps.indexOf("insert:" + PricingConfigStore.STANDARD_KEY),
+            configOps.indexOf("update:" + PricingConfigStore.STANDARD_KEY));
+        assertThat(deleteIdx).isGreaterThanOrEqualTo(0);
+        assertThat(writeIdx).isGreaterThanOrEqualTo(0);
+        assertThat(writeIdx).isLessThan(deleteIdx);
+    }
+
+    @Test
+    void D08_预约套用写基础键失败_pending回滚保留不丢预约() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        String pendingKey = PricingConfigStore.pendingKeyFor("DEFAULT", null, null);
+        putConfig(pendingKey, PricingCenterMath.formatPending("1.7", pastIso(), "到点调价"));
+        when(sysConfigMapper.insert(any(SysConfig.class)))
+            .thenThrow(new RuntimeException("config insert down"));
+
+        PricingCenterService.ApplyPendingResult result = service.applyPendingResult();
+
+        assertThat(result.applied()).isZero();
+        assertThat(result.failed()).isEqualTo(1);
+        assertThat(configTable).containsKey(pendingKey);
+        assertThat(configTable).doesNotContainKey(PricingConfigStore.STANDARD_KEY);
+        assertThat(operLogs).isEmpty();
+        assertThat(txManager.rolledBack).isGreaterThanOrEqualTo(1);
+    }
+
+    /* ===== D10 / D11 边界校验 ===== */
+
+    @Test
+    void D10_D11_保存_成本超上界_超长键_pending结尾模型名_均400() {
+        assertBadRequest(change("COST", "ZHIPU", "glm-5.3", null, cost("1000001", null, "8"), "原因"),
+            "成本价不能超过 1000000");
+        assertBadRequest(change("COST", "ZHIPU", "m".repeat(81), null, cost("1", null, "1"), "原因"),
+            "配置键长度不能超过 100");
+        assertBadRequest(change("COST", "ZHIPU", "glm-5.3.pending", null, cost("1", null, "1"), "原因"),
+            ".pending");
+        assertThat(configTable).isEmpty();
+        assertThat(operLogs).isEmpty();
+    }
+
+    /* ===== D16 操作日志严格写 + 事务边界 ===== */
+
+    @Test
+    void D16_立即保存写操作日志失败_500如实说明配置已生效不误导重试() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        when(operLogMapper.insert(any(SysOperLog.class))).thenThrow(new RuntimeException("oper_log down"));
+        assertThatThrownBy(() -> service.save(change("DEFAULT", null, null, "1.8", null, "改倍率")))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> {
+                ServiceException se = (ServiceException) e;
+                assertThat(se.getCode()).isEqualTo(500);
+                // 配置在重算前已提交，不能一边 500 一边说「未生效」让用户重复提交
+                assertThat(se.getMessage()).contains("已保存并生效").contains("请勿重复提交");
+            });
+        assertThat(configTable.get(PricingConfigStore.STANDARD_KEY).getConfigValue()).isEqualTo("1.8");
+    }
+
+    @Test
+    void D16_预约保存写操作日志失败_预约键随事务回滚不留下无留痕预约() {
+        when(operLogMapper.insert(any(SysOperLog.class))).thenThrow(new RuntimeException("oper_log down"));
+        PricingChangeBo bo = change("DEFAULT", null, null, "1.9", null, "预约调价");
+        bo.setEffectiveAt(futureIso());
+        assertThatThrownBy(() -> service.save(bo))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> {
+                ServiceException se = (ServiceException) e;
+                assertThat(se.getCode()).isEqualTo(500);
+                assertThat(se.getMessage()).contains("已回滚未生效");
+            });
+        assertThat(configTable).doesNotContainKey(PricingConfigStore.pendingKeyFor("DEFAULT", null, null));
+        assertThat(txManager.rolledBack).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void D16_预约套用写操作日志失败_删pending随事务回滚_下轮可重试() {
+        aiConfigs.add(aiConfig(1L, TENANT_A, "ZHIPU", "glm-5.3", null, null, null, null));
+        String pendingKey = PricingConfigStore.pendingKeyFor("DEFAULT", null, null);
+        putConfig(pendingKey, PricingCenterMath.formatPending("1.7", pastIso(), "到点调价"));
+        when(operLogMapper.insert(any(SysOperLog.class))).thenThrow(new RuntimeException("oper_log down"));
+
+        PricingCenterService.ApplyPendingResult result = service.applyPendingResult();
+
+        assertThat(result.applied()).isZero();
+        assertThat(result.failed()).isEqualTo(1);
+        // 基础键已写入（幂等），但删 pending 与留痕同事务回滚 → pending 保留，下轮重试补留痕
+        assertThat(configTable).containsKey(pendingKey);
+        assertThat(configTable).containsKey(PricingConfigStore.STANDARD_KEY);
+        assertThat(operLogs).isEmpty();
+        assertThat(txManager.rolledBack).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void D16_套餐保存与上下架写操作日志失败_整笔事务回滚不生效() {
+        AiCreditPlan savedPlan = plan(9L, "PRO4", "标准版", new BigDecimal("200"), 5000, 4, 20000L, "1");
+        when(creditService.savePlan(any(AiCreditPlanBo.class), any())).thenAnswer(inv -> {
+            plans.add(savedPlan);
+            return savedPlan;
+        });
+        when(operLogMapper.insert(any(SysOperLog.class))).thenThrow(new RuntimeException("oper_log down"));
+        AiCreditPlanBo bo = new AiCreditPlanBo();
+        bo.setPlanCode("PRO4");
+        bo.setKind("SUBSCRIBE");
+        bo.setPlanName("标准版");
+        bo.setPriceYuan(new BigDecimal("200"));
+        bo.setTotalCredits(20000L);
+        assertThatThrownBy(() -> service.savePlan(bo))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+        assertThat(plans).isEmpty();
+        assertThat(txManager.rolledBack).isGreaterThanOrEqualTo(1);
+
+        plans.add(plan(3L, "PRO", "标准版", new BigDecimal("200"), 5000, 4, 20000L, "0"));
+        doAnswer(inv -> {
+            plans.get(0).setEnabled(inv.getArgument(1));
+            return null;
+        }).when(creditService).changePlanStatus(anyLong(), anyString(), anyLong(), any());
+        PricingPlanStatusBo status = new PricingPlanStatusBo();
+        status.setId(3L);
+        status.setEnabled(true);
+        assertThatThrownBy(() -> service.changePlanStatus(status))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(500));
+        assertThat(plans).hasSize(1);
+        assertThat(plans.get(0).getEnabled()).isEqualTo("0");
+    }
+
+    @Test
+    void 预览计算溢出_转可读400不冒500() {
+        PricingConfigStore failingStore = mock(PricingConfigStore.class);
+        when(failingStore.preview(any(), any())).thenThrow(new IllegalArgumentException("积分价溢出：测试"));
+        PricingCenterService failingService = new PricingCenterService(failingStore, creditService,
+            permissionService, aiConfigMapper, operLogMapper, noticeMapper, txManager);
+        assertThatThrownBy(() -> failingService.preview(new PricingChangeBo()))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> {
+                ServiceException se = (ServiceException) e;
+                assertThat(se.getCode()).isEqualTo(400);
+                assertThat(se.getMessage()).contains("积分价溢出：测试");
+            });
     }
 }

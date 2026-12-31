@@ -165,7 +165,8 @@ public class WalletAlertService {
     }
 
     /**
-     * 发布积分侧告警(AI 缺口批 Q1/Q2, 2026-10-14): 套餐到期/周池用完/加油包将罀。
+     * 发布积分侧告警(AI 缺口批 Q1/Q2, 2026-10-14; 2026-12-31 定价优化补 14/7/1 天档与加油包临期):
+     * 套餐即将/今日/已到期、周池低额度/用完、加油包将罄/临期/两层都空。
      *
      * <p>与 {@link #publishReconcileAlert} 同配方: 自带 @Transactional(outbox BEFORE_COMMIT
      * 落库红线, 无事务=通知静默丢失), dedupKey 必填(outbox 业务级幂等, 键设计即告警频次),
@@ -173,8 +174,9 @@ public class WalletAlertService {
      * 内部吞异常只告警——单条告警失败不拦调度器当日扫描。</p>
      *
      * @param tenantId 业务真实租户(降级收件不影响键与内容标注)
-     * @param noticeType CREDIT_SUBSCRIPTION_EXPIRING / CREDIT_WEEK_EXHAUSTED / CREDIT_TANK_LOW
-     * @param dedupKey outbox 幂等键(调用方按"每订阅一次/每周/每月"口径构造)
+     * @param noticeType CREDIT_SUBSCRIPTION_EXPIRING / CREDIT_WEEK_LOW / CREDIT_WEEK_EXHAUSTED /
+     *                   CREDIT_TANK_LOW / CREDIT_BOTH_ZERO / CREDIT_BOOST_EXPIRING
+     * @param dedupKey outbox 幂等键(调用方按"每订阅每周期每档/每周/每月/每批加油包"口径构造)
      */
     @Transactional(rollbackFor = Exception.class)
     public void publishCreditAlert(String tenantId, String noticeType, String title, String content,

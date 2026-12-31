@@ -18,6 +18,7 @@ import com.smartdock.domain.AiCreditPlan;
 import com.smartdock.domain.AiCreditSubscription;
 import com.smartdock.domain.AiModelPrice;
 import com.smartdock.domain.bo.AiCreditPlanBo;
+import com.smartdock.aibilling.domain.vo.TankDeductionVo;
 import com.smartdock.mapper.AiCreditLedgerMapper;
 import com.smartdock.mapper.AiConfigMapper;
 import com.smartdock.mapper.AiCreditPlanMapper;
@@ -25,6 +26,7 @@ import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import com.smartdock.mapper.TenantBillingModeMapper;
 import com.smartdock.service.IAiCreditService;
 import com.smartdock.service.IAiModelPriceService;
+import com.smartdock.aibilling.support.BoostGrantAllocator;
 import com.smartdock.service.support.TenantWalletService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -74,6 +76,24 @@ public class AiCreditServiceImpl implements IAiCreditService {
 
     /** 2026-12-30 深审：升档剩余价值按周期折算，一周毫秒数 */
     private static final long WEEK_MS = 7L * 24 * 3600 * 1000;
+
+    /** 2026-12-31 定价优化 Q4：加油包自发放起有效期（月） */
+    static final int BOOST_VALID_MONTHS = 12;
+
+    /** 加油包有效期按北京时间墙上时间顺延（与全站 GMT+8 口径一致，不随后端启动参数漂移） */
+    private static final ZoneId BOOST_ZONE = ZoneId.of("Asia/Shanghai");
+
+    /**
+     * 2026-12-31 Q4：加油包到期时间 = 发放时刻 + 12 个月（Asia/Shanghai 日历月）。
+     * 纯函数便于单测；发放时与 BOOST 账本行 create_time 用同一时刻计算。
+     */
+    static Date boostExpiresAt(Date grantedAt) {
+        if (grantedAt == null) {
+            return null;
+        }
+        return Date.from(grantedAt.toInstant().atZone(BOOST_ZONE)
+            .plusMonths(BOOST_VALID_MONTHS).toInstant());
+    }
 
     /** 套餐周期周数（存量缺失按旧套餐默认 12 周） */
     private static int planWeeksOf(AiCreditPlan plan) {
@@ -189,7 +209,7 @@ public class AiCreditServiceImpl implements IAiCreditService {
                 long days = Math.max(1, Duration.between(LocalDateTime.now(),
                     LocalDateTime.ofInstant(nextCycle.toInstant(), ZoneId.systemDefault())).toDays() + 1);
                 return new GateResult(true, "本周期积分已用完（" + s.weeklyCap() + " 积分/周，约 "
-                    + days + " 天后恢复）。三个立即可用的出口：购买加油包、开启余额兜底（开启后才扣钱包），"
+                    + days + " 天后恢复）。三个立即可用的出口：购买加油包、开启「自动扣余额」（开启后才扣钱包），"
                     + "或联系管理员充值。");
             }
             // 三审回修（dspro P1-2）：恢复时长=窗口内最早一笔扣减老化出窗的时刻——
@@ -466,8 +486,11 @@ public class AiCreditServiceImpl implements IAiCreditService {
         }
         // dspro P2-1：先落 BOOST 入账行、钱包扣款 biz_id 指向该行 id——对账④可按 biz_id
         // 关联「扣了钱」与「入了账」（此前临时雪花号全库无对应单据）；扣款失败同事务整笔回滚
+        // 2026-12-31 Q4：每笔加油包发放带 12 个月有效期（createTime 与 expiresAt 同一时刻）
+        Date now = new Date();
         Long boostLedgerId = ledgerRow(tenantId, "BOOST", credits, "购买加油包 " + plan.getPlanName()
-            + (grant ? "【赠送】" : "【已扣钱包 " + plan.getPriceYuan().stripTrailingZeros().toPlainString() + " 元】"), operatorId);
+            + (grant ? "【赠送】" : "【已扣钱包 " + plan.getPriceYuan().stripTrailingZeros().toPlainString() + " 元】"),
+            operatorId, now, boostExpiresAt(now));
         if (grant) {
             log.info("[AiCredit] 赠送加油包(不扣钱包): tenant={} plan={} operator={}", tenantId, planCode, operatorId);
         } else {
@@ -912,7 +935,7 @@ public class AiCreditServiceImpl implements IAiCreditService {
     @Deprecated
     public void setConsumeMode(String tenantId, String mode, Long operatorId) {
         throw new ServiceException("消费方式二选一已取消：套餐额度与钱包余额分层并存，"
-            + "请用「余额兜底开关」控制预付费额度用完后是否扣钱包。", 410);
+            + "请用「自动扣余额」开关控制预付费额度用完后是否扣钱包。", 410);
     }
 
     @Override
@@ -945,7 +968,7 @@ public class AiCreditServiceImpl implements IAiCreditService {
             throw new ServiceException("租户不能为空", 400);
         }
         if (enabled && !walletFallbackGloballyEnabled()) {
-            throw new ServiceException("平台已全局关闭余额兜底，暂时不能开启；请联系平台管理员。", 409);
+            throw new ServiceException("平台已全局关闭自动扣余额，暂时不能开启；请联系平台管理员。", 409);
         }
         // 读旧值→写新值→写审计是一条 check-then-act；与结算共用租户锁，防两个管理员并发切换
         // 产生重复/丢失审计（2026-12-13 多审 P2 回修）。
@@ -957,7 +980,7 @@ public class AiCreditServiceImpl implements IAiCreditService {
         }
         billingModeMapper.upsertWalletFallback(tenantId, enabled, operatorId, new Date());
         ledgerRow(tenantId, "ADJUST", 0,
-            "余额兜底开关 " + (old ? "开" : "关") + " → " + (enabled ? "开" : "关"), operatorId);
+            "自动扣余额开关 " + (old ? "开" : "关") + " → " + (enabled ? "开" : "关"), operatorId);
         log.info("[AiCredit] 余额兜底开关变更: tenant={} {} -> {} operator={}",
             tenantId, old, enabled, operatorId);
     }
@@ -1256,6 +1279,15 @@ public class AiCreditServiceImpl implements IAiCreditService {
 
     /** @return 行 id（dspro P2-1：钱包流水 biz_id 溯源锚——boost 扣款与本行共用同一 id） */
     private Long ledgerRow(String tenantId, String bizType, long credits, String remark, Long operatorId) {
+        return ledgerRow(tenantId, bizType, credits, remark, operatorId, null, null);
+    }
+
+    /**
+     * 2026-12-31 定价优化 Q4：BOOST 行需要带 12 个月有效期（createTime/expiresAt 同一时刻，
+     * 避免毫秒差导致「发放时间 + 12 个月」对不上）；其余 bizType 的 expiresAt 恒 NULL。
+     */
+    private Long ledgerRow(String tenantId, String bizType, long credits, String remark, Long operatorId,
+                           Date createTime, Date expiresAt) {
         AiCreditLedger row = new AiCreditLedger();
         row.setId(IdWorker.getId());
         row.setTenantId(tenantId);
@@ -1265,7 +1297,8 @@ public class AiCreditServiceImpl implements IAiCreditService {
         row.setTankCredits(0);
         row.setRemark(remark);
         row.setCreateBy(operatorId);
-        row.setCreateTime(new Date());
+        row.setCreateTime(createTime == null ? new Date() : createTime);
+        row.setExpiresAt(expiresAt);
         TenantHelper.ignore(() -> ledgerMapper.insert(row));
         return row.getId();
     }
@@ -1284,9 +1317,16 @@ public class AiCreditServiceImpl implements IAiCreditService {
         return plan;
     }
 
+    /**
+     * 2026-12-31 定价优化 Q4：加油包可用余额 = 批次时间线重放的未过期剩余（过期批次作废、不计入）。
+     * 扣费只吃「发放后、到期前」的可用批次（按发放时间 FIFO），口径收口在纯函数
+     * {@link BoostGrantAllocator}（与 30 天临期提醒同源同口径）。
+     */
     private long tankBalance(String tenantId) {
-        Map<String, Object> weekSum = ledgerMapper.sumDeductSince(tenantId, new Date(0));
-        return Math.max(0, ledgerMapper.sumBoostGranted(tenantId) - toLong(weekSum.get("tank")));
+        List<AiCreditLedger> boosts = TenantHelper.ignore(() -> ledgerMapper.selectBoostGrants(tenantId));
+        List<TankDeductionVo> deductions = TenantHelper.ignore(() -> ledgerMapper.selectTankDeductions(tenantId));
+        return BoostGrantAllocator.replay(BoostGrantAllocator.grantsFrom(boosts),
+            BoostGrantAllocator.deductionsFrom(deductions), new Date()).total();
     }
 
     private static long toLong(Object v) {

@@ -26,9 +26,9 @@ import java.math.RoundingMode;
 @RequiredArgsConstructor
 public class AiBillingResolver {
 
-    /** 2026-12-30 定价中心 Q5：套餐到期且余额兜底关闭时的统一阻断话术 */
+    /** 2026-12-30 定价中心 Q5：套餐到期且未开启「自动扣余额」时的统一阻断话术 */
     public static final String SUBSCRIPTION_EXPIRED_MESSAGE =
-        "套餐已到期，已停止套餐积分；请续费或购买新套餐；如要继续用钱包余额请先开启余额兜底。";
+        "套餐已到期，已停止套餐积分；请续费或购买新套餐；如要继续用钱包余额，请先开启「自动扣余额」。";
 
     private final IAiCreditService creditService;
     private final TenantWalletService walletService;
@@ -96,7 +96,7 @@ public class AiBillingResolver {
                 return new Gate(false, null, Gate.Source.WALLET_FALLBACK, room, gap);
             }
             String msg = "套餐额度已用完（本周期剩 " + s.weeklyRemaining() + " 积分，加油包 "
-                + s.tankBalance() + " 积分）。余额兜底已开启，但钱包可用 " + HumanText.money(available)
+                + s.tankBalance() + " 积分）。「自动扣余额」已开启，但钱包可用 " + HumanText.money(available)
                 + " 元不足以支付本回合预计 " + HumanText.money(need) + " 元，请充值后再试。";
             return new Gate(true, msg, Gate.Source.PREPAID, room, gap);
         }
@@ -134,7 +134,7 @@ public class AiBillingResolver {
         log.info("[AiBilling] 预付费额度用完且余额兜底未开启，后台调用按策略处理: tenant={} service={}",
             tenantId, serviceCode);
         return BackgroundGate.wallet(walletService.fallbackPolicyDecision(tenantId, serviceCode,
-            "套餐额度已用完且余额兜底未开启"));
+            "套餐额度已用完且未开启「自动扣余额」"));
     }
 
     /** 预付费拦截话术：区分「周池用完」与「窗口顶格」，并明确告诉用户余额为什么没被动。 */
@@ -154,10 +154,10 @@ public class AiBillingResolver {
                 + s.tankBalance() + " 积分，本回合预计还需 " + gap + " 积分）";
         }
         if (!allowWalletFallback) {
-            return base + "。当前模型只配置了积分价，不能用钱包余额兜底；请购买加油包或等待周额度恢复。";
+            return base + "。当前模型只配置了积分价，不能用钱包余额支付；请购买加油包或等待周额度恢复。";
         }
-        return base + "。余额兜底未开启，当前不会扣钱包余额。三个可选出口：购买加油包、"
-            + "开启余额兜底（开启后才扣钱包）、或联系管理员充值。";
+        return base + "。未开启「自动扣余额」，当前不会扣钱包余额。三个可选出口：购买加油包、"
+            + "开启「自动扣余额」（开启后才扣钱包）、或联系管理员充值。";
     }
 
     /**

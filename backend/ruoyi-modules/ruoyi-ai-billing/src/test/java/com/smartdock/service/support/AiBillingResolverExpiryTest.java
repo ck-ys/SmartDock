@@ -35,7 +35,12 @@ class AiBillingResolverExpiryTest {
         AiBillingResolver.Gate gate = resolver.gate(TENANT, 10L);
 
         assertThat(gate.blocked()).isTrue();
-        assertThat(gate.message()).contains("套餐已到期").contains("续费");
+        assertThat(gate.message())
+            .isEqualTo(AiBillingResolver.SUBSCRIPTION_EXPIRED_MESSAGE)
+            .contains("套餐已到期").contains("续费")
+            .contains("自动扣余额")
+            .doesNotContain("余额兜底")
+            .doesNotContain("按量计费");
         assertThat(gate.source()).isEqualTo(AiBillingResolver.Gate.Source.WALLET_ONLY);
         verify(creditService, never()).summary(anyString());
     }
@@ -50,7 +55,10 @@ class AiBillingResolverExpiryTest {
 
         assertThat(gate.prepaid()).isFalse();
         assertThat(gate.walletDecision().isBlock()).isTrue();
-        assertThat(gate.walletDecision().getMessage()).contains("套餐已到期");
+        assertThat(gate.walletDecision().getMessage())
+            .isEqualTo(AiBillingResolver.SUBSCRIPTION_EXPIRED_MESSAGE)
+            .contains("自动扣余额")
+            .doesNotContain("余额兜底");
         verify(walletService, never()).fallbackPolicyDecision(anyString(), anyString(), anyString());
     }
 
