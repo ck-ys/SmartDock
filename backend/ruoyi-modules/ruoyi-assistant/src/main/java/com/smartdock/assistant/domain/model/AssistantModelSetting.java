@@ -41,10 +41,10 @@ public class AssistantModelSetting implements Serializable {
      */
     private Long backendDefaultConfigId;
 
-    /** 允许用户在聊天里自选模型：1=开（默认 0 关，开成本闸门；开启后选择器显示单价） */
+    /** 允许用户在聊天里自选模型：1=开（2026-12-31 Q1-1 起没设置过默认开；开启后选择器显示单价） */
     private String allowUserSwitch;
 
-    /** 可选范围（可选）：JSON 数组 config_id 白名单；空=全部可用 CHAT 行。P2 拍板（2026-10-09 Q1:B）：预留未消费——存储链在（实体/upsert/save 接口），消费端（model-choice/options 过滤）未实现，勿按生效字段排查问题 */
+    /** 可选范围（可选）：JSON 数组 config_id 白名单；空=全部可用 CHAT 行。消费端：model-choice/options 过滤与保存校验 */
     private String switchScope;
 
     /**

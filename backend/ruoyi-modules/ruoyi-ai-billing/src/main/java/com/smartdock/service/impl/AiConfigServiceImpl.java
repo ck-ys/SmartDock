@@ -25,6 +25,7 @@ import com.smartdock.domain.vo.AiConfigVo;
 import com.smartdock.domain.vo.AiModelVo;
 import com.smartdock.domain.vo.AiProviderPresetVo;
 import com.smartdock.domain.vo.AiTestResultVo;
+import com.smartdock.enums.AiApiFormat;
 import com.smartdock.enums.AiProvider;
 import com.smartdock.mapper.AssistantBackendDefaultMapper;
 import com.smartdock.mapper.AiConfigMapper;
@@ -32,6 +33,7 @@ import com.smartdock.mapper.AiModelHealthMapper;
 import com.smartdock.mapper.AiProviderAccessMapper;
 import com.smartdock.mapper.AiUsageMapper;
 import com.smartdock.aibilling.service.IAiModelRateService;
+import com.smartdock.aibilling.support.AiConfigEnabledEvent;
 import com.smartdock.aibilling.support.AiCreditPricing;
 import com.smartdock.aibilling.support.AiModelRateMath;
 import com.smartdock.aibilling.support.AiPricingGate;
@@ -41,6 +43,7 @@ import com.smartdock.service.IAiModelPriceService;
 import com.smartdock.domain.AiModelPrice;
 import com.smartdock.service.support.AiChatClientFactory;
 import com.smartdock.service.support.AiProviderProbeClient;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -97,6 +100,8 @@ public class AiConfigServiceImpl implements IAiConfigService {
     private final IAiModelRateService modelRateService;
     /** 订阅态只读（2026-12-29 积分优先：有生效订阅的租户看积分价 / 免费 / 旧人民币价换算） */
     private final IAiCreditService creditService;
+    /** 领域事件发布（2026-12-31 拍板 Q1-1：模型新增/启用时通知助手自动追加开放范围；事务提交后触发） */
+    private final ApplicationEventPublisher eventPublisher;
 
     /**
      * 分页查询 AI 配置(忽略租户隔离, 列表自动 mask API Key)。
@@ -370,6 +375,12 @@ public class AiConfigServiceImpl implements IAiConfigService {
         } catch (DuplicateKeyException e) {
             throw onConfigDuplicateKey(e);
         }
+        // 2026-12-31 拍板 Q1-1：新增即可用的对话模型 → 通知助手模块自动追加开放范围
+        // （监听器 @TransactionalEventListener(AFTER_COMMIT)：本事务提交成功后才执行）
+        // （useType 空按默认 CHAT 口径；apiFormat 空按 Chat Completions 兼容口径）
+        if (chatReadyRow(entity.getEnabled(), entity.getUseType(), entity.getApiFormat())) {
+            eventPublisher.publishEvent(new AiConfigEnabledEvent(entity.getTenantId(), entity.getConfigId()));
+        }
         return entity.getConfigId();
     }
 
@@ -434,6 +445,11 @@ public class AiConfigServiceImpl implements IAiConfigService {
                     creditWrite.set(AiConfig::getCreditMultiplier, BigDecimal.ONE);
                 }
                 aiConfigMapper.update(null, creditWrite);
+            }
+            // 2026-12-31 拍板 Q1-1：本次保存后变成「启用的可用对话行」且保存前不是（原停用/原非 CHAT/原非对话格式）
+            // → 通知助手模块自动追加开放范围（监听器 AFTER_COMMIT：本事务提交成功后才执行）
+            if (updated && becameEnabledChat(origin, patch)) {
+                eventPublisher.publishEvent(new AiConfigEnabledEvent(origin.getTenantId(), bo.getConfigId()));
             }
             return updated;
         });
@@ -1444,6 +1460,38 @@ public class AiConfigServiceImpl implements IAiConfigService {
             }
         }
         return bo;
+    }
+
+    /**
+     * 2026-12-31 拍板 Q1-1 纯函数：这一行算不算「即可用的对话行」（能进助手开放白名单）——
+     * enabled='1' + useType 空按默认 CHAT + apiFormat 空按 Chat Completions 兼容口径。
+     */
+    static boolean chatReadyRow(String enabled, String useType, String apiFormat) {
+        if (!ENABLED.equals(enabled)) {
+            return false;
+        }
+        if (StrUtil.isNotBlank(useType) && !"CHAT".equals(useType)) {
+            return false;
+        }
+        return StrUtil.isBlank(apiFormat) || AiApiFormat.CHAT_COMPLETIONS.name().equals(apiFormat);
+    }
+
+    /**
+     * 2026-12-31 拍板 Q1-1 纯函数：updateByBo 保存后要不要发「模型已可用」事件——
+     * 生效值（origin 与 patch 合并，patch 空字段保持原值）是启用的对话行，且原行不是
+     * 可用对话行（原停用/原非 CHAT/原非 Chat Completions 格式）才发，避免每次普通编辑都重复通知。
+     */
+    static boolean becameEnabledChat(AiConfig origin, AiConfig patch) {
+        if (origin == null || patch == null) {
+            return false;
+        }
+        String effectiveEnabled = StrUtil.isNotBlank(patch.getEnabled()) ? patch.getEnabled() : origin.getEnabled();
+        String effectiveUseType = StrUtil.isNotBlank(patch.getUseType()) ? patch.getUseType() : origin.getUseType();
+        String effectiveApiFormat = StrUtil.isNotBlank(patch.getApiFormat()) ? patch.getApiFormat() : origin.getApiFormat();
+        if (!chatReadyRow(effectiveEnabled, effectiveUseType, effectiveApiFormat)) {
+            return false;
+        }
+        return !chatReadyRow(origin.getEnabled(), origin.getUseType(), origin.getApiFormat());
     }
 
     /**
