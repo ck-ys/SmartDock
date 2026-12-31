@@ -17,6 +17,8 @@ public record KbCallLogVo(
     Integer durationMs,
     String status,
     String errorType,
-    LocalDateTime createTime
+    LocalDateTime createTime,
+    /** 触发方式：SYSTEM=系统先查，TOOL=模型自查；旧行 null */
+    String triggerType
 ) {
 }

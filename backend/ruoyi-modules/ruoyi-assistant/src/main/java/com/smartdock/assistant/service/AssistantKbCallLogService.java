@@ -225,7 +225,7 @@ public class AssistantKbCallLogService {
         String connectionName = row.getConnectionId() == null ? null : names.get(row.getConnectionId());
         return new KbCallLogVo(row.getId(), row.getConnectionId(), connectionName, row.getExpertId(),
             row.getQueryText(), row.getQueryHash(), row.getHitCount(), row.getDurationMs(),
-            row.getStatus(), row.getErrorType(), row.getCreateTime());
+            row.getStatus(), row.getErrorType(), row.getCreateTime(), row.getTriggerType());
     }
 
     private record Acceptance(Integer passed, Integer total, String checkedAt, String method) {

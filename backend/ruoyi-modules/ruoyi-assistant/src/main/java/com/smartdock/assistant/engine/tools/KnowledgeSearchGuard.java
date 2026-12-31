@@ -53,6 +53,21 @@ public final class KnowledgeSearchGuard {
         return true;
     }
 
+    /** 每回合只做一次系统先查：首次调用返回 true 并占位，同回合后续返回 false */
+    public synchronized boolean tryBeginPreSearch(String threadId) {
+        TurnState s = state(threadId);
+        if (s.preSearchStarted) {
+            return false;
+        }
+        s.preSearchStarted = true;
+        return true;
+    }
+
+    /** 本回合系统先查是否已占位（诊断/测试用） */
+    public synchronized boolean isPreSearchStarted(String threadId) {
+        return state(threadId).preSearchStarted;
+    }
+
     /** 标记本回合命中 BLOCK（后续调用直接返回 BLOCKED，不再打检索服务） */
     public synchronized void markBlocked(String threadId) {
         state(threadId).blocked = true;
@@ -89,10 +104,12 @@ public final class KnowledgeSearchGuard {
     private static final class TurnState {
         int calls;
         boolean blocked;
+        boolean preSearchStarted;
 
         void reset() {
             calls = 0;
             blocked = false;
+            preSearchStarted = false;
         }
     }
 }

@@ -176,6 +176,8 @@ public class AssistantAgentFactory {
     private final AssistantExpertService expertService;
     /** 外接知识库检索服务（二期之二 WP3：knowledge_search 工具数据源） */
     private final AssistantKbSearchService kbSearchService;
+    /** 审慎专家系统先查信号仓（Q1）：先查结果在首轮推理前经 enricher 转发 CUSTOM 帧 */
+    private final AssistantKnowledgePreSearchSignal knowledgePreSearchSignal;
     /** 专家团管理/可用性/上下文（第三期，计划 §7.5） */
     private final AssistantExpertTeamService expertTeamService;
     /** 父会话快照内存仓（第三期：根会话装配完成后入仓，确认开团时取用） */
@@ -574,7 +576,11 @@ public class AssistantAgentFactory {
                     return t != null && t.isReadOnly();
                 }, aguiThreadId))
             // 外接知识库（WP3）：BLOCK 后本轮不再继续推理——工具结果 BLOCKED 进前端，acting 批结束发停止事件
+            // 审慎专家系统先查（Q1）：每回合首次推理前自动检索一次，结果以 SYSTEM 注入
             .middleware(new AssistantKnowledgeBlockMiddleware(knowledgeSearchGuard, aguiThreadId))
+            .middleware(new AssistantKnowledgePreSearchMiddleware(
+                kbSearchService, expertId, user.getUserId(), expertSnapshot,
+                knowledgeSearchGuard, aguiThreadId, fileTenantId, knowledgePreSearchSignal))
             // 运行环境与文档工具链板 R4-1（2026-12-08）：工具面按场景裁剪——紧跟 PlanGate 装
             // （PlanGate 先摘计划态写类，本中间件后摘场景无关类）；场景事实每轮重算（Supplier
             // 进 onReasoning 才取），scriptIntent（话里词表 + 上一轮调过 execute）由中间件从

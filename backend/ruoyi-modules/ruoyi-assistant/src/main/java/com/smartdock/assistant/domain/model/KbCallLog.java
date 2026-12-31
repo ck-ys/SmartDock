@@ -22,6 +22,12 @@ public class KbCallLog implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /** 触发方式：系统先查（审慎专家每回合预先检索） */
+    public static final String TRIGGER_SYSTEM = "SYSTEM";
+
+    /** 触发方式：模型自查（knowledge_search 工具调用；历史行为/旧签名默认） */
+    public static final String TRIGGER_TOOL = "TOOL";
+
     @TableId(value = "id", type = IdType.ASSIGN_ID)
     private Long id;
 
@@ -49,6 +55,9 @@ public class KbCallLog implements Serializable {
 
     /** KbErrorType 名称（成功 / 空结果时为 null） */
     private String errorType;
+
+    /** 触发方式：SYSTEM=系统先查，TOOL=模型自查；历史行为 null（不回填） */
+    private String triggerType;
 
     private LocalDateTime createTime;
 }

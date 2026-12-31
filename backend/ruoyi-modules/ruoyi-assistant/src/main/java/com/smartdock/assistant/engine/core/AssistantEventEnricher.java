@@ -80,10 +80,17 @@ public class AssistantEventEnricher implements AguiEventEnricher {
     private final PlatformAdminResolver rejectPlatformAdmin;
     /** 专家团计划信号仓（第三期）：setter 注入，兼容既有直构单测 */
     private AssistantTeamPlanSignal teamPlanSignal;
+    /** 审慎专家系统先查信号仓（Q1）：setter 注入，兼容既有直构单测 */
+    private AssistantKnowledgePreSearchSignal knowledgePreSearchSignal;
 
     @Autowired(required = false)
     public void setTeamPlanSignal(AssistantTeamPlanSignal teamPlanSignal) {
         this.teamPlanSignal = teamPlanSignal;
+    }
+
+    @Autowired(required = false)
+    public void setKnowledgePreSearchSignal(AssistantKnowledgePreSearchSignal knowledgePreSearchSignal) {
+        this.knowledgePreSearchSignal = knowledgePreSearchSignal;
     }
 
     @Autowired
@@ -132,6 +139,14 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             null, null);
     }
 
+    private AssistantKnowledgePreSearchSignal.Payload takeKnowledgePreSearch(
+        io.agentscope.core.agui.adapter.strategy.AguiStreamContext context) {
+        if (knowledgePreSearchSignal == null || context == null || context.getThreadId() == null) {
+            return null;
+        }
+        return knowledgePreSearchSignal.take(context.getThreadId());
+    }
+
     @Override
     public List<AguiEvent> enrich(AgentEvent rawEvent, List<AguiEvent> events,
                                   io.agentscope.core.agui.adapter.strategy.AguiStreamContext context) {
@@ -177,7 +192,14 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             }
         }
         if (events == null || events.isEmpty()) {
-            return events;
+            AssistantKnowledgePreSearchSignal.Payload preSearch = takeKnowledgePreSearch(context);
+            if (preSearch == null) {
+                return events;
+            }
+            List<AguiEvent> only = new ArrayList<>();
+            only.add(new AguiEvent.Custom(context.getThreadId(), context.getRunId(),
+                "knowledge_pre_search", preSearch.toValue()));
+            return only;
         }
         // 批G G2：会话记录（先记录后过滤——过滤只影响出网，不影响落库完整性）；
         // recorder 可空守卫供纯过滤单测直构（生产由 Spring 注入恒非空）
@@ -185,6 +207,13 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             recorder.onEvents(context, events);
         }
         List<AguiEvent> out = events;
+        // 审慎专家系统先查（Q1）：首轮推理前先查结果作为本批第一帧转发，前端来源卡消费
+        AssistantKnowledgePreSearchSignal.Payload preSearch = takeKnowledgePreSearch(context);
+        if (preSearch != null) {
+            out = new ArrayList<>(out);
+            out.add(0, new AguiEvent.Custom(context.getThreadId(), context.getRunId(),
+                "knowledge_pre_search", preSearch.toValue()));
+        }
         // 二站③ AU-51：submit_plan 落的计划信号在同线程下一批事件前转发——前端在
         // 回合进行中就亮出计划卡（TurnBlock.plan → PlanCard 三按钮），批首插入=先于
         // 本批业务事件到达前端；可空守卫供纯过滤单测直构（生产 Spring 注入恒非空）

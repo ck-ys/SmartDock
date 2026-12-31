@@ -130,10 +130,54 @@ class AssistantKbSearchServiceTest {
         assertThat(log.getHitCount()).isEqualTo(2);
         assertThat(log.getStatus()).isEqualTo("OK");
         assertThat(log.getErrorType()).isNull();
+        assertThat(log.getTriggerType()).isEqualTo(KbCallLog.TRIGGER_TOOL);
         assertThat(log.getQueryHash()).isEqualTo(AssistantKbSearchService.sha256Hex("年假有几天"));
         assertThat(log.getQueryHash()).doesNotContain("年假");
         assertThat(log.getQueryText()).isEqualTo("年假有几天");
         assertThat(log.toString()).doesNotContain("年假有几天").doesNotContain("内容-1");
+    }
+
+    @Test
+    void systemTriggerTypeWrittenToCallLog() {
+        when(provider.search(eq(connection), eq(KEY), any())).thenReturn(new KbSearchOutcome(List.of(
+            hit("1", "员工手册.pdf", 0.8, "kb-1", 2))));
+
+        KbSearchResultVo out = service.search(TENANT, USER, EXPERT, degradeBinding(),
+            "年假几天", KbCallLog.TRIGGER_SYSTEM);
+
+        assertThat(out.status()).isEqualTo(KbSearchResultVo.STATUS_OK);
+        ArgumentCaptor<KbCallLog> logCap = ArgumentCaptor.forClass(KbCallLog.class);
+        verify(callLogMapper).insert(logCap.capture());
+        KbCallLog log = logCap.getValue();
+        assertThat(log.getTriggerType()).isEqualTo("SYSTEM");
+        assertThat(log.getStatus()).isEqualTo("OK");
+        assertThat(log.getQueryHash()).isEqualTo(AssistantKbSearchService.sha256Hex("年假几天"));
+
+        // 失败路径同样记录触发方式
+        when(provider.search(any(), anyString(), any()))
+            .thenThrow(new KbProviderException(KbErrorType.TIMEOUT, 0, "timeout"));
+        service.search(TENANT, USER, EXPERT, degradeBinding(), "失败问题", KbCallLog.TRIGGER_SYSTEM);
+        ArgumentCaptor<KbCallLog> allLogs = ArgumentCaptor.forClass(KbCallLog.class);
+        verify(callLogMapper, times(2)).insert(allLogs.capture());
+        assertThat(allLogs.getAllValues().get(1).getTriggerType()).isEqualTo("SYSTEM");
+        assertThat(allLogs.getAllValues().get(1).getStatus()).isEqualTo("DEGRADED");
+    }
+
+    @Test
+    void triggerTypeNormalizedAndDefaultsToTool() {
+        when(provider.search(eq(connection), eq(KEY), any())).thenReturn(new KbSearchOutcome(List.of(
+            hit("1", "员工手册.pdf", 0.8, "kb-1", 2))));
+
+        service.search(TENANT, USER, EXPERT, degradeBinding(), "q1", null);
+        service.search(TENANT, USER, EXPERT, degradeBinding(), "q2", "  ");
+        service.search(TENANT, USER, EXPERT, degradeBinding(), "q3", "system");
+        service.search(TENANT, USER, EXPERT, degradeBinding(), "q4", "UNKNOWN");
+        service.search(TENANT, USER, EXPERT, degradeBinding(), "q5", KbCallLog.TRIGGER_TOOL);
+
+        ArgumentCaptor<KbCallLog> logCap = ArgumentCaptor.forClass(KbCallLog.class);
+        verify(callLogMapper, times(5)).insert(logCap.capture());
+        assertThat(logCap.getAllValues()).extracting(KbCallLog::getTriggerType)
+            .containsExactly("TOOL", "TOOL", "SYSTEM", "TOOL", "TOOL");
     }
 
     @Test
