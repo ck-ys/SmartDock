@@ -1,6 +1,7 @@
 #!/bin/sh
 # ./ry.sh start 启动 stop 停止 restart 重启 status 状态
 AppName=ruoyi-admin.jar
+PORT="${SMARTDOCK_SERVER_PORT:-8090}"
 
 # 中文文件名与本地编码（D14）：JVM 参数与 locale 缺一不可，否则中文路径会 InvalidPathException
 export LANG=C.UTF-8
@@ -30,7 +31,7 @@ function start()
     if [ x"$PID" != x"" ]; then
         echo "$AppName is running..."
     else
-        nohup java $JVM_OPTS -jar $AppName --server.port=8090 > /dev/null 2>&1 &
+        nohup java $JVM_OPTS -jar $AppName --server.port=$PORT > /dev/null 2>&1 &
         echo "Start $AppName success..."
     fi
 }

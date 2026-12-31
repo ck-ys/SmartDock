@@ -3,6 +3,8 @@ rem 使用者应根据自身平台编码自行转换 防止乱码 例如 win使�
 
 rem jar平级目录
 set AppName=ruoyi-admin.jar
+set PORT=8090
+if not "%SMARTDOCK_SERVER_PORT%"=="" set PORT=%SMARTDOCK_SERVER_PORT%
 
 rem JVM参数
 set JVM_OPTS="-Dname=%AppName%  -Duser.timezone=Asia/Shanghai -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -Xms512m -Xmx1024m -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=512m -XX:+HeapDumpOnOutOfMemoryError -XX:+UseZGC"
@@ -34,7 +36,7 @@ PAUSE
 		PAUSE
 	)
 
-start javaw %JVM_OPTS% -jar %AppName% --server.port=8090
+start javaw %JVM_OPTS% -jar %AppName% --server.port=%PORT%
 
 echo  starting……
 echo  Start %AppName% success...

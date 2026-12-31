@@ -392,17 +392,17 @@
 
 > 环境变量、后端构建/启停、单测、前端命令、测试账号、连接串，全部见
 > `.workshop/plans/acceptance-prompt-*.md`（gitignored，敏感信息只在 .workshop 内）。
-> **端口铁律（开发机）**：前端**一律 5188**、后端**一律 8090**——
-> 除这两个端口外**任何端口一律不得开**（含 5189/5190/5192/5193 等跳号/避让口径全部作废）；
-> 前端一律 `npx vite --port 5188 --host --strictPort` 直起（strictPort：端口被占就报错清理，不许自动跳号）；
-> 重启前端前先确认旧实例进程已退（Windows 下 npx 的 vite 子进程会残留占端口，导致新实例跳号）；
-> 后端也固定 8090 单实例。任何文档/提示词/验收步骤写端口只写 5188 / 8090。
+> **端口铁律（开发机，多路并行例外）**：
+> 默认 / 验收 / 云端固定：前端 **5188**、后端 **8090**；云服务器端口不得改。
+> 本机四路并行时按路分配，允许范围：前端 **5188–5197**、后端 **8090–8099**；默认主仓 5188/8090，其余路登记在各自仓根的 `AGENTS-LOCAL.md`，不得两路占同一端口。
+> 前端 `npx vite --port <本路端口> --host --strictPort` 直起（strictPort：端口被占就报错清理，不许自动跳号），并用 `VITE_API_PROXY_TARGET=http://localhost:<本路后端端口>` 指向本路后端；重启前端前确认旧实例进程已退（Windows 下 npx 的 vite 子进程会残留占端口）。
+> 后端用 `SMARTDOCK_SERVER_PORT=<本路后端端口>` 覆盖 `backend/script/bin/start-backend.sh` / `backend/script/bin/start-backend.ps1` 的默认 8090，或直接给 java 命令传 `--server.port=<本路后端端口>`（不要重复追加同一参数）；每路测试/部署完必须停掉本路前后端端口并复核无监听。未说明多路的文档 / 提示词 / 验收步骤只写 5188 / 8090。
 > **进程卫生铁律**：ZCode 每开一个会话/子智能体会拉起一套
 > `cmd → npx → node` MCP（vision/z_ai/playwright/context7/dcs-pg/dcs-ssh），Windows 下
 > 子智能体结束后包装器不一定回收；多席审查/工作流跑多了会堆出上百个孤儿进程。
 > 每批收口/长会话结束必须跑 `.workshop/scripts/cleanup-stale-mcp.ps1 -Hours 6`
 > （默认只清 npx 系、保留当前会话；连旧 dcs-pg/dcs-ssh 一起清加 `-IncludeDcs`），
-> 并 `netstat` 复核除 5188/8090 外无项目监听。
+> 并 `netstat` 复核本路前后端端口已无监听（未跑多路时除 5188/8090 外无项目监听）。
 > **禁止**用 `python -m http.server` 等临时静态服务看拍板页——直接 `file://` 打开，
 > Playwright 用 `page.goto('file:///...')`；此类服务既违反端口铁律，也会留孤儿进程。
 > 高频入口：`.workshop/tmp/package-backend.ps1`（mvn 打包，内部已带本地仓+JDK21）、
