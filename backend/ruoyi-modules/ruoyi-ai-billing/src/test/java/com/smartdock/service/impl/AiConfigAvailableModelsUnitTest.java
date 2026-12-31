@@ -82,7 +82,7 @@ class AiConfigAvailableModelsUnitTest {
     private AiConfigServiceImpl service() {
         return new AiConfigServiceImpl(aiConfigMapper, accessMapper, chatClientFactory,
             providerProbeClient, modelPriceService, keyPool, backendDefaultMapper,
-            healthMapper, usageMapper, permissionService, modelRateService, creditService);
+            healthMapper, usageMapper, permissionService, modelRateService, creditService, event -> {});
     }
 
     @BeforeAll

@@ -949,8 +949,9 @@ const PERSONAL_NAV_LEGACY: Record<string, { key: string; label: string; icon: st
   security: { key: 'security', label: '账号与安全', icon: 'lock', ready: true }
 };
 /**
- * 左栏三组（Q1-1 + Q4-1）：个人（常规 / 外观 / 记忆 / 账号与安全 / 用量与成本）
- * + 工作区（模型设置）+ 智能体七项；成员只读可见、管理员可操作。
+ * 左栏四组（2026-12-31 Q3-1 起管理员首组为「管理」6 个企业后台外链，普通成员无管理组）：
+ * 管理 + 个人（常规 / 外观 / 记忆 / 账号与安全 / 用量与成本）+ 工作区（模型设置）+ 智能体七项；
+ * 成员只读可见、管理员可操作。
  */
 const navGroups = computed<SettingsNavGroupView[]>(() =>
   buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value }).map((g) => ({
