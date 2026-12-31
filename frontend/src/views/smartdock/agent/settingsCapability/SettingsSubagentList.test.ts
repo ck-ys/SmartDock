@@ -612,8 +612,17 @@ describe('SettingsSubagentList：Q2 锁定观感', () => {
     expect((SFC.match(/class="sa-switch"[\s\S]{0,260}?:disabled="[^"]*"/g) ?? []).length).toBeGreaterThanOrEqual(2);
     expect(desktopStyle).toMatch(/^\.sa-desc-readonly\s*\{[^}]*white-space:\s*pre-wrap;/m);
     expect(desktopStyle).toMatch(/^\.sa-desc-readonly\s*\{[^}]*overflow-wrap:\s*anywhere;/m);
-    // 「不留孤行」：手机档默认描述 26 个字，第一行排得下 25 个，最后一个字会单独掉到第二行；各行排匀
-    expect(desktopStyle).toMatch(/^\.sa-desc-readonly\s*\{[^}]*text-wrap:\s*balance;/m);
+    // 「不留孤行」：手机档默认描述 26 个字，第一行排得下 25 个，最后一个字会单独掉到第二行；各行排匀。
+    // 去掉注释再比（注释里提到 text-wrap 不算数）；每条 .sa-desc-readonly 规则里最后一条 text-wrap 必须是 balance
+    // （删掉要红，后面再补一条 wrap / pretty 覆盖回去也要红——含手机档媒体查询里的）；Chromium 实测 6 行及以内排匀、7 行起按普通排法
+    const noComment = style.replace(/\/\*[\s\S]*?\*\//g, '');
+    const descRules = noComment.match(/\.sa-desc-readonly\s*\{[^}]*\}/g) ?? [];
+    expect(descRules.length).toBeGreaterThan(0);
+    for (const rule of descRules) {
+      const wraps = [...rule.matchAll(/text-wrap\s*:\s*([\w-]+)\s*;/g)].map((m) => m[1]);
+      expect(wraps.length).toBeGreaterThan(0);
+      expect(wraps[wraps.length - 1]).toBe('balance');
+    }
   });
 });
 

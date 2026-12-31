@@ -5,7 +5,8 @@
       <button type="button" class="sd-retry" @click="emit('retry')">重试</button>
     </div>
 
-    <div v-if="loading && !hasAny && !error" class="sd-state" role="status" data-state="loading">正在加载子智能体目录…</div>
+    <!-- 加载中且没有错误条就画加载块，目录里已有旧列表时也一样：错误条上的「重试」点下去要让人看见在重新读取（轮询刷新不置 loading，平时不会闪） -->
+    <div v-if="loading && !error" class="sd-state" role="status" data-state="loading">正在加载子智能体目录…</div>
     <div v-else-if="!hasAny && !error" class="sd-state sd-empty" data-state="empty">
       <b>还没有子智能体</b>
       <span>主助手派出的子智能体会出现在这里；运行中与已结束分开看。</span>

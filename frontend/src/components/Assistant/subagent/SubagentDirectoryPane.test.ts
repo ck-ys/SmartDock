@@ -127,6 +127,44 @@ describe('SubagentDirectoryPane：空态 / 加载 / 失败', () => {
       host.remove();
     }
   });
+
+  it('目录里已有列表时读失败、点「重试」：请求在飞期间显示「加载中」、不画旧列表和错误条；再失败错误条和旧列表一起回来，成功只剩列表（终版补审回修：原先只清错误条、没有任何加载提示）', async () => {
+    const props = reactive<Record<string, unknown>>({ running: [subRun('r1')], ended: [subRun('r2', { status: 'completed', endedAt: Date.now() })], endedTotal: 1 });
+    const { host, app } = await mount(props);
+    try {
+      // 读失败：错误条压在旧列表上方，旧数据保留（宿主不清行）
+      props.error = '网关超时';
+      await flush();
+      expect(host.querySelectorAll('.sd-row')).toHaveLength(2);
+      expect(host.querySelector('.sd-error')).not.toBeNull();
+      // 点「重试」：宿主先清掉错误条、置为加载中，请求还没回来——旧列表不能原样占着屏让人以为按钮没生效
+      props.error = '';
+      props.loading = true;
+      await flush();
+      expect(host.querySelector('.sd-state[data-state="loading"]')?.textContent).toContain('正在加载子智能体目录');
+      expect(host.querySelectorAll('.sd-row')).toHaveLength(0);
+      expect(host.querySelector('.sd-error')).toBeNull();
+      // 这次又失败：错误条回来，旧列表也回来，加载块收起
+      props.loading = false;
+      props.error = '网关超时';
+      await flush();
+      expect(host.querySelectorAll('.sd-row')).toHaveLength(2);
+      expect(host.querySelector('.sd-error')).not.toBeNull();
+      expect(host.querySelector('.sd-state[data-state="loading"]')).toBeNull();
+      // 再点一次、这次成功：只剩列表
+      props.error = '';
+      props.loading = true;
+      await flush();
+      props.loading = false;
+      await flush();
+      expect(host.querySelectorAll('.sd-row')).toHaveLength(2);
+      expect(host.querySelector('.sd-error')).toBeNull();
+      expect(host.querySelector('.sd-state')).toBeNull();
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
 });
 
 describe('SubagentDirectoryPane：分组 / 7 态 / 点击打开', () => {

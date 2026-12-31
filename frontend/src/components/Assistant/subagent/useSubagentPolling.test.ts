@@ -313,7 +313,7 @@ describe('useSubagentPolling：失败静默与 hidden 暂停', () => {
     }
   });
 
-  it('目录重试：retryDirectory() 先清掉旧错误并显示加载中，请求在飞时保持；再失败回到错误条、成功回到列表（Q7-2）', async () => {
+  it('目录重试：retryDirectory() 先清掉旧错误并置为加载中，请求在飞时保持；再失败回到错误条、成功回到列表（Q7-2）', async () => {
     const tid = ref('t1');
     const retryReq = deferred<DirectoryVo>();
     runsMock.mockRejectedValueOnce(new Error('网关超时')).mockReturnValueOnce(retryReq.promise);
@@ -348,7 +348,7 @@ describe('useSubagentPolling：失败静默与 hidden 暂停', () => {
     }
   });
 
-  it('普通 refresh() 不置 loading：轮询刷新和停止后的刷新不该闪「加载中」，也不该把「再显示」展开的条数收回去', async () => {
+  it('普通 refresh() 不置 loading：它还被「唤醒轮询 / 停止后刷新 / 专家团状态变化」复用，在那里置 loading 会把「再显示」展开的条数收回去、列表为空时还会画「加载中」', async () => {
     const tid = ref('t1');
     const again = deferred<DirectoryVo>();
     runsMock.mockResolvedValueOnce(dir([])).mockReturnValueOnce(again.promise);
@@ -368,22 +368,66 @@ describe('useSubagentPolling：失败静默与 hidden 暂停', () => {
     }
   });
 
-  it('没有线程、或组件已卸载时，retryDirectory() 不置加载中：这两种情况没有请求会来把它收回去', async () => {
-    const { api, app, host } = await mountPoller(ref(''));
+  it('错误条还在时走普通 refresh()：不置 loading、不清 loadError（清错误条、置加载中只能由点「重试」触发）；请求成功回来错误才被新列表盖掉', async () => {
+    const tid = ref('t1');
+    const again = deferred<DirectoryVo>();
+    runsMock.mockRejectedValueOnce(new Error('网关超时')).mockReturnValueOnce(again.promise);
+    const { api, app, host } = await mountPoller(tid);
     try {
-      expect(runsMock).not.toHaveBeenCalled();
-      api.retryDirectory();
+      expect(subagentStore.state.loadError).toBe('网关超时');
+      api.refresh();
       await flush();
+      expect(runsMock).toHaveBeenCalledTimes(2);
       expect(subagentStore.state.loading).toBe(false);
-      expect(runsMock).not.toHaveBeenCalled();
+      expect(subagentStore.state.loadError).toBe('网关超时');
+      again.resolve(dir([]));
+      await flush();
+      expect(subagentStore.state.loadError).toBe('');
+      expect(subagentStore.state.loading).toBe(false);
     } finally {
       app.unmount();
       host.remove();
     }
-    api.retryDirectory();
+  });
+
+  it('没有线程、或组件已卸载时，retryDirectory() 不置加载中：这两种情况没有请求会来把它收回去', async () => {
+    // ① 没有线程
+    const noThread = await mountPoller(ref(''));
+    try {
+      expect(runsMock).not.toHaveBeenCalled();
+      noThread.api.retryDirectory();
+      await flush();
+      expect(subagentStore.state.loading).toBe(false);
+      expect(runsMock).not.toHaveBeenCalled();
+    } finally {
+      noThread.app.unmount();
+      noThread.host.remove();
+    }
+    // ② 有线程但组件已卸载：线程还在，拦住它的只能是「已卸载」这一条（卸载不会清线程；守卫少了它，就会置一个永远收不回的加载中）
+    const unmounted = await mountPoller(ref('t1'));
+    expect(runsMock).toHaveBeenCalledTimes(1);
+    expect(subagentStore.state.loading).toBe(false);
+    unmounted.app.unmount();
+    unmounted.host.remove();
+    unmounted.api.retryDirectory();
     await flush();
     expect(subagentStore.state.loading).toBe(false);
-    expect(runsMock).not.toHaveBeenCalled();
+    expect(runsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('请求还在飞时组件卸载：共享 store 的「加载中」跟着收起，不留下永远收不回的 true（终版补审回修）', async () => {
+    const tid = ref('t1');
+    const pending = deferred<DirectoryVo>();
+    runsMock.mockReturnValueOnce(pending.promise);
+    const { app, host } = await mountPoller(tid);
+    expect(subagentStore.state.loading).toBe(true);
+    app.unmount();
+    host.remove();
+    // 请求在卸载之后才回来：结果被丢弃（已卸载），但「加载中」不能停在 true（全站共用这一份 store，下一个挂载者会读到它）
+    pending.resolve(dir([subRun('r1')]));
+    await flush();
+    expect(subagentStore.state.loading).toBe(false);
+    expect(subagentStore.state.running).toEqual([]);
   });
 
   it('页面 hidden 时暂停轮询；恢复可见后补拉一轮', async () => {

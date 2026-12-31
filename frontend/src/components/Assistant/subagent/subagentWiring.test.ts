@@ -123,20 +123,25 @@ describe('WP-E 接线：AssistantWorkspace 宿主', () => {
     // 右栏壳原样转发回调
     expect(read('../WorkspaceSidePane.vue')).toContain(`@load-more="emit('load-more', $event)"`);
   });
-  it('目录错误条的「重试」走 retryDirectory()：先清旧错误、显示加载中再重新读取；不再直接绑 refresh()（Q7-2 审查回修）', () => {
+  it('目录错误条的「重试」走 retryDirectory()：先清旧错误、置为加载中再重新读取；不再直接绑 refresh()（Q7-2 审查回修）', () => {
     expect((workspace.match(/@retry="subagentPolling\.retryDirectory\(\)"/g) ?? []).length).toBe(2);
     // 直接绑 refresh() 时，重试请求在飞期间旧错误条原样占着屏，再失败画面零变化，用户以为按钮没生效
     expect(workspace).not.toContain('@retry="subagentPolling.refresh()"');
     const polling = read('./useSubagentPolling.ts');
-    const start = polling.indexOf('function retryDirectory(): void {');
-    expect(start, 'retryDirectory 存在').toBeGreaterThan(-1);
-    const fn = polling.slice(start, polling.indexOf('\n  }', start) + 4);
-    // 守卫在前：没有线程或已卸载时不动 loading（否则「加载中」会卡住）
-    expect(fn).toMatch(/if \(!currentThread \|\| disposed\) \{\s*return;\s*\}\s*subagentStore\.setLoading\(true\);\s*refresh\(\);/);
-    // 普通 refresh() 不许置 loading：轮询刷新会闪「加载中」，还会把「再显示」展开的条数收回去
-    const rs = polling.indexOf('function refresh(): void {');
-    expect(rs).toBeGreaterThan(-1);
-    expect(polling.slice(rs, polling.indexOf('\n  }', rs) + 4)).not.toContain('setLoading(');
+    // 去掉块注释再比：注释里提到的 setLoading 不算数
+    const code = polling.replace(/\/\*[\s\S]*?\*\//g, '');
+    const fn = (name: string): string => {
+      const start = code.indexOf(`function ${name}(): void {`);
+      expect(start, `${name} 存在`).toBeGreaterThan(-1);
+      return code.slice(start, code.indexOf('\n  }', start) + 4);
+    };
+    // retryDirectory 整个函数从上到下只许是这三步：守卫 → 置加载中 → 重新读取（前后多一句、守卫少一半都算改坏）
+    expect(fn('retryDirectory')).toMatch(
+      /^function retryDirectory\(\): void \{\s*if \(!currentThread \|\| disposed\) \{\s*return;\s*\}\s*subagentStore\.setLoading\(true\);\s*refresh\(\);\s*\}\s*$/
+    );
+    // 普通 refresh() 里不许出现 setLoading（连引用都不许：先存进变量再调也算）——
+    // 它还被「派出子智能体后唤醒轮询」「停止后刷新」「专家团状态变化」复用，在那里置 loading 会把「再显示」展开的条数收回去
+    expect(fn('refresh')).not.toMatch(/\bsetLoading\b/);
   });
 });
 
