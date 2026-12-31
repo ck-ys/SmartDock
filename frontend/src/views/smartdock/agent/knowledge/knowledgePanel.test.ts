@@ -1068,6 +1068,25 @@ describe('KnowledgePanel：加载失败与重试', () => {
     expect(root.querySelectorAll('input.kp-kb-check')).toHaveLength(3);
   });
 
+  it('知识库列表失败但连接里已保存允许库：仍按该库显示本地文档与降级提示', async () => {
+    kbApi.listKbKnowledgeBases.mockRejectedValueOnce(new Error('知识库服务异常（503）'));
+    kbApi.listKbDocuments.mockResolvedValueOnce(
+      listVo([makeDoc({ id: 71, fileName: '本地保留.pdf', uploadStatus: 'READY' })], {
+        externalUnavailable: true,
+        externalMessage: '知识库服务暂不可用，下面只显示本系统上传的文档'
+      })
+    );
+    const root = await mount();
+    expect(root.querySelector('.kp-kb-error')?.textContent).toContain('知识库服务异常（503）');
+    expect(kbApi.listKbDocuments).toHaveBeenCalledWith('kb-1');
+    expect(root.querySelector('.kp-doc-title h2')?.textContent).toBe('文档 · 制度手册');
+    const notice = root.querySelector('.kp-doc-external-notice') as HTMLElement;
+    expect(notice?.textContent).toContain('知识库服务暂不可用，下面只显示本系统上传的文档');
+    expect(root.querySelectorAll('tr.kp-doc-row')).toHaveLength(1);
+    expect(textOf(root)).toContain('本地保留.pdf');
+    expect(textOf(root)).toContain('其中 1 份经本系统上传，0 份为外部上传（只读）');
+  });
+
   it('文档列表失败：局部错误 + 重试；重试成功显示文档', async () => {
     kbApi.listKbDocuments.mockRejectedValueOnce(new Error('文档接口挂了'));
     const root = await mount();

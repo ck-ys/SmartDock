@@ -940,12 +940,17 @@ async function loadKbs(): Promise<void> {
     syncCurrentKb(true);
   } catch (e) {
     if (disposed || seq !== kbSeq || conn.value !== c) return;
-    kbs.value = [];
     kbLoaded.value = false;
     kbError.value = kbErrorMessage(e, '知识库列表读取失败，请稍后重试');
-    currentKbId.value = '';
+    // 外库整体不可用时左栏保留错误与重试；右栏仍按连接里已保存的允许库拉文档，
+    // 由文档接口返回 externalUnavailable + 本地台账，避免本地文档被一起藏掉。
+    const fallback = kbsFromConnection(c);
+    kbs.value = fallback;
+    const next = resolveCurrentKbId(fallback, currentKbId.value, form.allowedKbIds);
+    currentKbId.value = next;
     resetDocsState();
     docsError.value = '';
+    if (next) void loadDocuments(next);
   } finally {
     if (!disposed && seq === kbSeq && conn.value === c) kbLoading.value = false;
   }
