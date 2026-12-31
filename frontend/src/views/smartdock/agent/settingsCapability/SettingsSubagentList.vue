@@ -1221,7 +1221,7 @@ async function submitForm() {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   /* Q2：各行排匀，免得手机档最后一行只剩一个字（默认描述 26 个字，第一行排得下 25 个）。
-     Chromium 内核实测：6 行及以内排匀，7 行起按普通排法；别的内核没量过 */
+     Chromium 156 实测（手机档 324px 宽、13px 字）：6 行及以内排匀，7 行起按普通排法；别的宽度 / 字号 / 内核没量过 */
   text-wrap: balance;
   opacity: 0.7;
 }

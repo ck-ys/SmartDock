@@ -218,6 +218,19 @@ describe('WorkspaceSidePane：子会话页签与目录联动', () => {
     }
   });
 
+  it('目录：store 置「加载中」→ 面板画「正在加载子智能体目录…」（:loading 绑定不能断）', async () => {
+    siderTabs.show('directory');
+    subagentStore.setLoading(true);
+    const { host, app } = await mountPane({ showDirectory: true });
+    try {
+      const loading = host.querySelector('.sd-state[data-state="loading"]');
+      expect(loading?.textContent).toContain('正在加载子智能体目录');
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
   it('目录页签：点行打开该 run 只读页签（重复点同一 run 不重复开页签）；retry / load-more 转发给宿主', async () => {
     const ended = Array.from({ length: 21 }, (_, i) =>
       subRun(`e${i + 1}`, {

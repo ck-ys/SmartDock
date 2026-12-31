@@ -368,7 +368,7 @@ describe('useSubagentPolling：失败静默与 hidden 暂停', () => {
     }
   });
 
-  it('错误条还在时走普通 refresh()：不置 loading、不清 loadError（清错误条、置加载中只能由点「重试」触发）；请求成功回来错误才被新列表盖掉', async () => {
+  it('错误条还在时走普通 refresh()：不置 loading、不清 loadError；请求成功回来错误才被新列表盖掉', async () => {
     const tid = ref('t1');
     const again = deferred<DirectoryVo>();
     runsMock.mockRejectedValueOnce(new Error('网关超时')).mockReturnValueOnce(again.promise);
@@ -381,6 +381,35 @@ describe('useSubagentPolling：失败静默与 hidden 暂停', () => {
       expect(subagentStore.state.loading).toBe(false);
       expect(subagentStore.state.loadError).toBe('网关超时');
       again.resolve(dir([]));
+      await flush();
+      expect(subagentStore.state.loadError).toBe('');
+      expect(subagentStore.state.loading).toBe(false);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it('有运行中子体、错误条还在时走普通 refresh()：同样不置 loading、不清 loadError（直接调用 / 别名 / 条件调用都不能绕过）', async () => {
+    const tid = ref('t1');
+    const again = deferred<DirectoryVo>();
+    runsMock
+      .mockResolvedValueOnce(dir([subRun('r1')]))
+      .mockRejectedValueOnce(new Error('网关超时'))
+      .mockReturnValueOnce(again.promise);
+    const { api, app, host } = await mountPoller(tid);
+    try {
+      expect(subagentStore.state.running.map((r) => r.runId)).toEqual(['r1']);
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+      expect(subagentStore.state.loadError).toBe('网关超时');
+      expect(subagentStore.state.running.map((r) => r.runId)).toEqual(['r1']);
+      api.refresh();
+      await flush();
+      expect(runsMock).toHaveBeenCalledTimes(3);
+      expect(subagentStore.state.loading).toBe(false);
+      expect(subagentStore.state.loadError).toBe('网关超时');
+      again.resolve(dir([subRun('r1')]));
       await flush();
       expect(subagentStore.state.loadError).toBe('');
       expect(subagentStore.state.loading).toBe(false);
@@ -428,6 +457,33 @@ describe('useSubagentPolling：失败静默与 hidden 暂停', () => {
     await flush();
     expect(subagentStore.state.loading).toBe(false);
     expect(subagentStore.state.running).toEqual([]);
+  });
+
+  it('同线程卸载重挂：store 里已有缓存列表时不再置加载中（目录页不把旧列表换成加载块，终版补审回修）', async () => {
+    const tid = ref('t1');
+    const pending = deferred<DirectoryVo>();
+    runsMock.mockResolvedValueOnce(dir([subRun('r1')])).mockReturnValueOnce(pending.promise);
+    const first = await mountPoller(tid);
+    expect(subagentStore.state.loaded).toBe(true);
+    expect(subagentStore.state.running.map((r) => r.runId)).toEqual(['r1']);
+    expect(subagentStore.state.loading).toBe(false);
+    first.app.unmount();
+    first.host.remove();
+    // 同一线程重新挂载：右栏页签被复位到「文件」，store 里上一趟的列表还在、首轮目录请求还没回来
+    const second = await mountPoller(tid);
+    try {
+      expect(runsMock).toHaveBeenCalledTimes(2);
+      expect(subagentStore.state.loaded).toBe(true);
+      expect(subagentStore.state.loading).toBe(false);
+      expect(subagentStore.state.running.map((r) => r.runId)).toEqual(['r1']);
+      pending.resolve(dir([subRun('r1')]));
+      await flush();
+      expect(subagentStore.state.loading).toBe(false);
+      expect(subagentStore.state.running.map((r) => r.runId)).toEqual(['r1']);
+    } finally {
+      second.app.unmount();
+      second.host.remove();
+    }
   });
 
   it('页面 hidden 时暂停轮询；恢复可见后补拉一轮', async () => {

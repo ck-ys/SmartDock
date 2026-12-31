@@ -128,7 +128,7 @@ describe('SubagentDirectoryPane：空态 / 加载 / 失败', () => {
     }
   });
 
-  it('目录里已有列表时读失败、点「重试」：请求在飞期间显示「加载中」、不画旧列表和错误条；再失败错误条和旧列表一起回来，成功只剩列表（终版补审回修：原先只清错误条、没有任何加载提示）', async () => {
+  it('目录里已有列表时读失败、宿主进入重试中（清掉错误条并置为加载中）：请求在飞期间显示「加载中」、不画旧列表和错误条；再失败错误条和旧列表一起回来，成功只剩列表（终版补审回修：原先只清错误条、没有任何加载提示）', async () => {
     const props = reactive<Record<string, unknown>>({ running: [subRun('r1')], ended: [subRun('r2', { status: 'completed', endedAt: Date.now() })], endedTotal: 1 });
     const { host, app } = await mount(props);
     try {
@@ -137,7 +137,7 @@ describe('SubagentDirectoryPane：空态 / 加载 / 失败', () => {
       await flush();
       expect(host.querySelectorAll('.sd-row')).toHaveLength(2);
       expect(host.querySelector('.sd-error')).not.toBeNull();
-      // 点「重试」：宿主先清掉错误条、置为加载中，请求还没回来——旧列表不能原样占着屏让人以为按钮没生效
+      // 宿主收到重试后先清掉错误条、置为加载中，请求还没回来——旧列表不能原样占着屏让人以为按钮没生效
       props.error = '';
       props.loading = true;
       await flush();

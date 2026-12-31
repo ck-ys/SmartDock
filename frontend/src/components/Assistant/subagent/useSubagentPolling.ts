@@ -341,8 +341,11 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     if (!next) {
       return;
     }
-    // 首轮目录返回前让目录页显示加载中（轮询刷新不置 loading，避免每秒闪）
-    subagentStore.setLoading(true);
+    // 换到新线程时目录还是空的，首轮返回前让目录页显示加载中；同线程重挂载时 store 里还留着上一趟的列表，不盖住它们
+    // （轮询刷新不置 loading，避免每秒闪）
+    if (!subagentStore.state.loaded) {
+      subagentStore.setLoading(true);
+    }
     void pollCycle();
   }
 
