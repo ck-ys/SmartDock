@@ -1,0 +1,27 @@
+{
+  "name": "bocha-mcp",
+  "version": "1.0.0",
+  "description": "Bocha Web Search MCP server for ZCode (stdio)",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "bocha-mcp": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "node --test test/config.test.mjs test/bocha.test.mjs test/mcp-smoke.test.mjs",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.0",
+    "typescript": "^5.6.3"
+  }
+}
