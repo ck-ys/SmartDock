@@ -128,11 +128,21 @@ describe('模型设置接线（Q2-1 / K-1）', () => {
     expect(card).toContain('listAiProviderAccessKeys');
   });
 
-  it('工作台缺模型与「管理模型」都回企业后台 /tenant/ai-config（设置页只留个人设置）', () => {
+  it('工作台缺模型与「管理模型」都回企业后台 /tenant/ai-config；2026-12-31 Q2-1 有意变更：管理员空态卡「去模型设置」回设置页模型分节', () => {
     expect(workbench).toContain("void router.push('/tenant/ai-config')");
     expect(workbench).not.toContain("void router.push('/agent/settings?s=model')");
     expect(composer).toContain("void router.push('/tenant/ai-config')");
-    expect(composer).not.toContain("void router.push('/agent/settings?s=model')");
+    // Q2-1：管理模型入口仍去企业后台；新增的空态卡按钮只走 goModelSettings → /agent/settings?s=model
+    const manageAt = composer.indexOf('function goManageModels()');
+    expect(manageAt).toBeGreaterThan(-1);
+    const manageBody = composer.slice(manageAt, composer.indexOf('\n}', manageAt));
+    expect(manageBody).toContain("void router.push('/tenant/ai-config')");
+    expect(manageBody).not.toContain('/agent/settings?s=model');
+    const emptyAt = composer.indexOf('function goModelSettings()');
+    expect(emptyAt).toBeGreaterThan(-1);
+    const emptyBody = composer.slice(emptyAt, composer.indexOf('\n}', emptyAt));
+    expect(emptyBody).toContain("void router.push('/agent/settings?s=model')");
+    expect(composer.indexOf("router.push('/agent/settings?s=model')")).toBeGreaterThanOrEqual(emptyAt);
   });
 
   it('普通成员只读、写操作按 api 权限提前禁用；Solo/Shared 非 owner 一律禁用', () => {

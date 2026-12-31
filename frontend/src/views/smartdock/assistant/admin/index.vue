@@ -926,8 +926,8 @@
                 <span class="cell-note">
                   {{
                     allowSwitchOn
-                      ? '已允许：用户在聊天输入条可换模型，换之前就能看到单价'
-                      : '未允许：所有用户固定用上面的助手默认模型（默认关，防钱包被烧）'
+                      ? '已允许（默认开）：成员在聊天输入条可换模型，换之前就能看到单价'
+                      : '未允许：所有用户固定用上面的助手默认模型'
                   }}
                 </span>
               </div>
@@ -940,6 +940,7 @@
                   <span>用户能换哪些模型（勾选=白名单；一个不勾=全部可换）</span>
                   <el-button link type="primary" size="small" @click="gotoPricePage">去「AI 模型与钥匙」页补价格 →</el-button>
                 </div>
+                <div class="scope-tip">新加的模型会自动出现在这里并默认打勾；配好价格后成员马上能选。</div>
                 <el-table
                   :data="scopeGroupedRows"
                   size="small"
@@ -960,7 +961,7 @@
                       <el-checkbox
                         v-else
                         :model-value="scopeChecked.has(String(row.configId))"
-                        :disabled="scopeSaving"
+                        :disabled="scopeSaving || (!scopeSelectable(row) && !scopeChecked.has(String(row.configId)))"
                         @change="(v: boolean | string | number) => toggleScope(String(row.configId), v === true)"
                       />
                     </template>
@@ -2865,7 +2866,7 @@ const allowSwitchOn = computed({
     settingAllowSwitch.value = v ? '1' : '0';
   }
 });
-const settingAllowSwitch = ref('0');
+const settingAllowSwitch = ref('1');
 
 /** 当前选中行（options 里找 configId）——String() 归一比较（批8-3 回修 glm53 P2-6：
  *  19 位雪花经 BigNumberSerializer 转字符串、16 位保持 number，严格 === 端点异构即 miss） */
@@ -2944,7 +2945,7 @@ async function loadModelSection() {
     const sv = s?.data;
     modelForm.assistantDefaultConfigId = sv?.assistantDefaultConfigId ?? undefined;
     lastSavedAssistant.value = modelForm.assistantDefaultConfigId;
-    settingAllowSwitch.value = sv?.allowUserSwitch ?? '0';
+    settingAllowSwitch.value = sv?.allowUserSwitch ?? '1';
     // 业务批4 Q3：开放表勾选集随设置行恢复（switch_scope JSON 数组串）
     parseScope(sv?.switchScope);
     await loadMissingDefaultRow();
@@ -3035,8 +3036,8 @@ function cnyPriceSub(o: AiConfigVO): string {
   return cnyPriceText(o).sub;
 }
 function scopeBlockLabel(o: AiConfigVO): string {
-  if (o.blockReasonCode === 'CREDIT_PRICE_MISSING') return '缺积分价';
-  if (o.blockReasonCode === 'CNY_PRICE_MISSING') return '缺人民币价';
+  if (o.blockReasonCode === 'CREDIT_PRICE_MISSING') return '不可选 · 缺积分价';
+  if (o.blockReasonCode === 'CNY_PRICE_MISSING') return '不可选 · 缺人民币价';
   return '不可选';
 }
 function scopeBlockShort(o: AiConfigVO): string {
@@ -3090,12 +3091,23 @@ async function saveScope(next: Set<string>) {
   }
 }
 function parseScope(raw: string | null | undefined) {
+  // Q1-1：空范围（null / 空白 / "[]" / 坏 JSON fail-open）= 全部可换：显示全部可选行勾选（不可选行不自动勾）；
+  // 显式范围按原数组恢复。调用时 modelOptions 已赋值，可直接按其计算
+  let arr: unknown = null;
   try {
-    const arr = raw ? (JSON.parse(raw) as unknown) : null;
-    scopeChecked.value = new Set(Array.isArray(arr) ? arr.map(String) : []);
+    arr = raw ? JSON.parse(raw) : null;
   } catch {
-    scopeChecked.value = new Set();
+    arr = null;
   }
+  if (Array.isArray(arr) && arr.length > 0) {
+    // 2026-12-31：显式范围只保留当前仍在本租户模型清单里的 id——已停用/删除/改用途的旧 id
+    // 不在表格里（界面上无法取消勾选），若原样放进 scopeChecked 会让下次保存被后端校验拒绝；
+    // 过滤后下次保存顺带把失效旧 id 清掉。清单里仍可见的不可选行（如缺价）保留勾选，供管理员取消
+    const visible = new Set(modelOptions.value.map((o) => String(o.configId)));
+    scopeChecked.value = new Set(arr.map(String).filter((id) => visible.has(id)));
+    return;
+  }
+  scopeChecked.value = new Set(modelOptions.value.filter((o) => scopeSelectable(o)).map((o) => String(o.configId)));
 }
 function gotoPricePage() {
   // 业务批4 Q3-A（2026-10-13 拍板）：后端驱动路由——没授「AI 模型与钥匙」菜单的角色路由表里没有
@@ -4943,6 +4955,17 @@ onMounted(() => {
       margin-bottom: 6px;
       font-size: 12px;
       color: var(--dcs-text-secondary);
+    }
+    /* Q1-1：新模型自动进范围提示（绿色提示条，位于表头下方、开放表上方） */
+    .scope-tip {
+      margin-bottom: 8px;
+      padding: 6px 10px;
+      border: 1px solid var(--el-color-success-light-7);
+      border-radius: var(--dcs-radius-sm);
+      background: var(--dcs-color-success-light-9);
+      color: var(--el-color-success);
+      font-size: 12px;
+      line-height: 1.6;
     }
     .scope-table {
       width: 100%;

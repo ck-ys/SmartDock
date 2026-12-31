@@ -18,7 +18,7 @@ function fnBody(source: string, start: string, end: string): string {
   return source.slice(from, to);
 }
 
-describe('设置页左栏分组（2026-12-17 Q1-1/Q7-1；2026-12-26 Q4-1 恢复「工作区 → 模型设置」为个人/工作区/智能体三组）', () => {
+describe('设置页左栏分组（2026-12-17 Q1-1/Q7-1；2026-12-26 Q4-1 恢复「工作区 → 模型设置」；2026-12-31 Q3-1 管理员首组补回「管理」6 个企业后台外链入口）', () => {
   const settings = read('src/views/smartdock/agent/settings.vue');
 
   it('顶部不再有三段作用域切换或作用域后缀；只留一个轻量进入企业后台按钮', () => {
@@ -35,7 +35,7 @@ describe('设置页左栏分组（2026-12-17 Q1-1/Q7-1；2026-12-26 Q4-1 恢复�
     expect(template).toContain('进入企业后台');
   });
 
-  it('左栏经 buildSettingsNavGroups 渲染分组（Q4-1 三组），不渲染作用域徽标；旧管理入口不再渲染在设置页', () => {
+  it('左栏经 buildSettingsNavGroups 渲染分组（Q3-1 有意变更：管理员首组为管理组，个人/工作区/智能体三组保留），不渲染作用域徽标；旧管理分节 deployment 不渲染在设置页', () => {
     expect(settings).toContain('const navGroups = computed<SettingsNavGroupView[]>');
     expect(settings).toContain('buildSettingsNavGroups({ ...actorInput.value, runtimeAccess: effectiveRuntimeAccess.value })');
     const template = settings.slice(0, settings.indexOf('</main>'));
@@ -47,6 +47,9 @@ describe('设置页左栏分组（2026-12-17 Q1-1/Q7-1；2026-12-26 Q4-1 恢复�
     expect(template).not.toContain('it.badge');
     expect(settings).not.toContain('.set-row-badge');
     expect(template).not.toContain('v-for="it in navItems"');
+    // Q3-1：管理组 6 项都是 to 外链，沿用桌面左栏的通用外链标记与 onNavClick → goTenantLink 跳转接线
+    expect(template).toContain('v-if="it.to" class="set-ext"');
+    expect(settings).toMatch(/function onNavClick\(it: SettingsNavItem\)[\s\S]{0,160}if \(it\.to\)[\s\S]{0,80}goTenantLink\(it\.to\)/);
     // 旧管理分节 deployment 不进左栏（model 已于 Q4-1 经工作区组恢复）
     expect(settings).not.toContain("section: 'deployment'");
     expect(settings).not.toContain("to: '/agent/deployment'");

@@ -1,17 +1,22 @@
 /**
  * 设置页新左栏分组（2026-12-17 三张板并行 Q1-1 / Q7-1；2026-12-19 子智能体批 Q2/Q5/Q10 扩为六项；
  * 2026-12-23 外接知识库批 Q1-1 在 MCP 后、沙箱环境前插入第 7 项「知识库」）：
+ * 2026-12-31 模型默认开放批 Q3-1：管理员首组补回「管理」6 个企业后台外链入口
+ * （业务模块 / 模型与钥匙 / 成员与角色 / 额度设计 / 能力权限（三档开关）/ 计费与钱包，按权限过滤，无权限不显示；无权限的普通成员不出现管理组）；
  * 「个人」保留常规 / 外观 / 记忆 / 账号与安全 / 用量与成本（2026-12-27 对齐 ZCode 板 Q8 加「数据与统计」放分享管理）；
  * 「工作区」放「模型设置」（2026-12-26 拍板 Q4-1 恢复：管理员可改，普通成员只读可见）；
  * 「智能体」按 mock 顺序放子智能体 / 行为与工具 / 技能 / 工具 / MCP / 知识库 / 沙箱环境。
  * 只做显示与导航决策（成员只读可见、管理员可操作）；接口权限仍然后端校验；
  * 左栏不显示作用域徽标（2026-12-19 用户打回，沿用 12-17「只留个人设置、删徽标」结论）。
  */
+import { resolveTenantAdminLinks } from './tenantAdminLinks';
 import {
   buildSettingsNav,
   hasSettingsPerm,
   isPlatformAdminActor,
   resolveSettingsSection,
+  resolveTenantExtraRows,
+  resolveTenantSensitiveRows,
   type RuntimeAccess,
   type SettingsActorInput,
   type SettingsNavItem,
@@ -31,8 +36,8 @@ export interface AgentSettingsNavItem extends SettingsNavItem {
 }
 
 export interface SettingsNavGroupView {
-  key: 'personal' | 'workspace' | 'agent';
-  label: '个人' | '工作区' | '智能体';
+  key: 'admin' | 'personal' | 'workspace' | 'agent';
+  label: '管理' | '个人' | '工作区' | '智能体';
   items: AgentSettingsNavItem[];
 }
 
@@ -89,6 +94,41 @@ export function isMobileNavAtEnd(scrollLeft: number, clientWidth: number, scroll
   const max = scrollWidth - clientWidth;
   if (max <= 1) return true;
   return scrollLeft >= max - 1;
+}
+
+/**
+ * Q3-1：管理组 6 个企业后台外链入口，固定顺序：
+ * 业务模块 → 模型与钥匙 → 成员与角色 → 额度设计 → 能力权限（三档开关） → 计费与钱包。
+ * 复用 tenantAdminLinks.ts / settingsScope.ts 的标题、跳转目标与权限判定；无权限项不出现；不带 badge / hint。
+ */
+function buildAdminNavItems(input: SettingsActorInput): AgentSettingsNavItem[] {
+  const items: AgentSettingsNavItem[] = [];
+  const push = (key: string, label: string, icon: string, to: string) => {
+    items.push({ key, label, icon, scope: 'tenant', to });
+  };
+
+  const modules = resolveTenantAdminLinks(input.permissions ?? []).find((l) => l.key === 'modules');
+  if (modules?.allowed) push('admin-modules', modules.title, 'grid', modules.to);
+
+  const sensitive = resolveTenantSensitiveRows(input);
+  const model = sensitive.find((r) => r.key === 'model');
+  if (model?.allowed) push('admin-model', model.title, 'zap', model.to);
+  const members = sensitive.find((r) => r.key === 'members');
+  if (members?.allowed) push('admin-members', members.title, 'lock', members.to);
+  // 额度设计目标页 /ai/assistant-admin 的菜单（menu 11927）与规则面板只认 assistant:config；
+  // 仅 quota:edit 时点进去是空白/无路由，所以入口与目标页同口径，不单独按 quota:edit 放行
+  const canConfig = isPlatformAdminActor(input)
+    || hasSettingsPerm(input.permissions ?? [], 'smartdock:assistant:config');
+  const quota = sensitive.find((r) => r.key === 'quota');
+  if (quota?.allowed && canConfig) push('admin-quota', quota.title, 'flag', quota.to);
+
+  const caps = resolveTenantExtraRows(input).find((r) => r.key === 'caps');
+  if (caps?.allowed) push('admin-caps', caps.title, 'sparkles', caps.to);
+
+  const billing = sensitive.find((r) => r.key === 'billing');
+  if (billing?.allowed) push('admin-billing', billing.title, 'credit-card', billing.to);
+
+  return items;
 }
 
 export function buildSettingsNavGroups(input: SettingsActorInput & { runtimeAccess: RuntimeAccess }): SettingsNavGroupView[] {
@@ -179,9 +219,12 @@ export function buildSettingsNavGroups(input: SettingsActorInput & { runtimeAcce
     }
   ];
 
-  return [
+  const baseGroups: SettingsNavGroupView[] = [
     { key: 'personal', label: '个人', items: personalItems },
     { key: 'workspace', label: '工作区', items: workspaceItems },
     { key: 'agent', label: '智能体', items: agentItems }
   ];
+  const adminItems = buildAdminNavItems(input);
+  if (adminItems.length === 0) return baseGroups;
+  return [{ key: 'admin', label: '管理', items: adminItems }, ...baseGroups];
 }
