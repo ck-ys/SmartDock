@@ -1458,7 +1458,7 @@ const costSourceLabel = computed(() => {
     case 'WALLET':
       return '钱包余额';
     case 'PREPAID+WALLET':
-      return '套餐积分 + 钱包余额兜底';
+      return '套餐积分 + 钱包余额（已开启「自动扣余额」）';
     case 'NONE':
       return '未扣费';
     default:

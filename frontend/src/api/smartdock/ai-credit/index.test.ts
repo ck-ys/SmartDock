@@ -12,7 +12,6 @@ vi.mock('@/utils/request', () => ({
 import {
   boostCreditPlan,
   changeCreditPlan,
-  changeCreditPlanStatus,
   getCreditPlans,
   getModelRates,
   getMyCreditSummary,
@@ -21,12 +20,9 @@ import {
   getWalletFallback,
   listCreditLedger,
   listLedgerUsers,
-  saveCreditPlan,
   setWalletFallback,
   subscribeCreditPlan,
-  updateModelMultiplier,
   updateStandardRoundCost,
-  type CreditPlanSaveBO,
   type CreditPlansData,
   type PriceNoteVO
 } from './index';
@@ -141,46 +137,15 @@ describe('客户页 API 契约（定价中心批）', () => {
     expect(priceNoteBlock).not.toMatch(/(cost|profit|margin)/i);
   });
 
-  it('CreditPlanSaveBO 增加 confirmLowMargin / confirmExistingSubscribers 且保留旧字段兼容', async () => {
-    expect(apiSource).toContain('confirmLowMargin?: boolean;');
-    expect(apiSource).toContain('confirmExistingSubscribers?: boolean;');
-    const legacyBo: CreditPlanSaveBO = {
-      id: 1,
-      planCode: 'PRO4',
-      kind: 'SUBSCRIBE',
-      planName: '标准版',
-      priceYuan: 200,
-      weeklyCredits: 5000,
-      windowCredits: 1000,
-      windowHours: 5,
-      durationWeeks: 4,
-      description: '适合小团队',
-      totalCredits: 20000
-    };
-    await saveCreditPlan(legacyBo);
-    expect(request.mock.calls[0][0]).toEqual({
-      url: '/ai-credit/plan/save',
-      method: 'post',
-      data: legacyBo
-    });
-
-    const confirmBo: CreditPlanSaveBO = {
-      ...legacyBo,
-      confirmLowMargin: true,
-      confirmExistingSubscribers: true
-    };
-    await saveCreditPlan(confirmBo);
-    expect(request.mock.calls[1][0].data).toMatchObject({
-      confirmLowMargin: true,
-      confirmExistingSubscribers: true
-    });
+  it('D14：已下线页面的旧写包装（套餐保存/上下架、模型倍率）不再导出（统一走定价中心 API）', () => {
+    expect(apiSource).not.toContain('export const saveCreditPlan');
+    expect(apiSource).not.toContain('export const changeCreditPlanStatus');
+    expect(apiSource).not.toContain('export const updateModelMultiplier');
+    expect(apiSource).not.toContain('CreditPlanSaveBO');
   });
 
-  it('保留原有全部导出（旧页面 / 其他调用兼容）', async () => {
-    await changeCreditPlanStatus(2, '0');
+  it('保留客户页在用的导出（旧页面 / 其他调用兼容）', async () => {
     await getModelRates();
-    await updateModelMultiplier(9, 1.2);
-    await updateModelMultiplier(9, null);
     await updateStandardRoundCost(0.05);
     await getWalletFallback();
     await setWalletFallback(true);
@@ -192,9 +157,7 @@ describe('客户页 API 契约（定价中心批）', () => {
     const urls = request.mock.calls.map((c) => (c[0] as { url: string }).url);
     expect(urls).toEqual(
       expect.arrayContaining([
-        '/ai-credit/plan/change-status',
         '/ai-credit/model-rates',
-        '/ai-credit/model-rates/multiplier',
         '/ai-credit/standard-round-cost',
         '/ai-credit/wallet-fallback',
         '/ai-credit/ledger',

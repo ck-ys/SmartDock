@@ -13,6 +13,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.dromara.common.core.constant.CacheNames;
 import org.dromara.common.core.constant.SystemConstants;
+import com.smartdock.shared.deployment.domain.DeploymentModes;
 import com.smartdock.shared.deployment.service.DeploymentService;
 import org.dromara.common.core.constant.TenantConstants;
 import org.dromara.common.core.domain.model.LoginUser;
@@ -237,6 +238,12 @@ public class SysRoleServiceImpl implements ISysRoleService, RoleService {
             && StringUtils.equalsAny(role.getRoleKey(), keys)) {
             throw new ServiceException("不允许使用系统内置管理员角色标识符!");
         }
+        // D17：platform_admin 是平台级保留键，只有平台管理员能建（租户管理员自建即提权，见 DeploymentService#hasPlatformAdminRole）
+        if (ObjectUtil.isNull(role.getRoleId())
+            && DeploymentModes.PLATFORM_ADMIN_ROLE.equals(role.getRoleKey())
+            && !deploymentService.isPlatformAdmin(LoginHelper.getUserId())) {
+            throw new ServiceException("不允许使用平台管理员角色标识符!", 403);
+        }
         // 修改不允许修改 管理员标识符
         if (ObjectUtil.isNotNull(role.getRoleId())) {
             SysRole sysRole = baseMapper.selectById(role.getRoleId());
@@ -246,6 +253,15 @@ public class SysRoleServiceImpl implements ISysRoleService, RoleService {
                     throw new ServiceException("不允许修改系统内置管理员角色标识符!");
                 } else if (StringUtils.equalsAny(role.getRoleKey(), keys)) {
                     throw new ServiceException("不允许使用系统内置管理员角色标识符!");
+                }
+                // D17：非平台管理员不能把别人的角色改名成 platform_admin
+                if (DeploymentModes.PLATFORM_ADMIN_ROLE.equals(role.getRoleKey())
+                    && !deploymentService.isPlatformAdmin(LoginHelper.getUserId())) {
+                    throw new ServiceException("不允许使用平台管理员角色标识符!", 403);
+                }
+                // D17：platform_admin 角色不允许改走（与系统内置管理员角色同级别保护）
+                if (DeploymentModes.PLATFORM_ADMIN_ROLE.equals(sysRole.getRoleKey())) {
+                    throw new ServiceException("不允许修改平台管理员角色标识符!", 403);
                 }
             }
         }
@@ -503,6 +519,10 @@ public class SysRoleServiceImpl implements ISysRoleService, RoleService {
     public int insertAuthUsers(Long roleId, Long[] userIds) {
         // 与改形态互斥：回退检查里有「owner 之外的角色 = 0」，批量授权与改形态排队执行
         deploymentService.lockMode();
+        // D17：批量授权不经过 checkRoleAllowed，platform_admin 角色只能由平台管理员授出
+        if (DeploymentModes.PLATFORM_ADMIN_ROLE.equals(platformRoleKeyOf(roleId))) {
+            throw new ServiceException("平台管理员角色只能由平台管理员分配!", 403);
+        }
         // 新增用户与角色管理
         int rows = 1;
         List<Long> ids = List.of(userIds);
@@ -522,6 +542,17 @@ public class SysRoleServiceImpl implements ISysRoleService, RoleService {
             cleanOnlineUser(ids);
         }
         return rows;
+    }
+
+    /**
+     * D17：取角色的 role_key 用于保留键比对；当前登录人是平台管理员时直接返回 null（放行，不查库）。
+     */
+    private String platformRoleKeyOf(Long roleId) {
+        if (roleId == null || deploymentService.isPlatformAdmin(LoginHelper.getUserId())) {
+            return null;
+        }
+        SysRole role = baseMapper.selectById(roleId);
+        return role == null ? null : role.getRoleKey();
     }
 
     /**

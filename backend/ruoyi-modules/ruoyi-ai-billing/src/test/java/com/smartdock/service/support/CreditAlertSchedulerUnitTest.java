@@ -1,6 +1,7 @@
 package com.smartdock.service.support;
 
 import com.smartdock.domain.AiCreditSubscription;
+import com.smartdock.mapper.AiCreditLedgerMapper;
 import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import com.smartdock.service.IAiCreditService;
 import com.smartdock.shared.module.domain.ModuleGate;
@@ -28,10 +29,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 积分侧告警扫描单测（AI 缺口批 Q1/Q2，2026-10-14 拍板全A）：
- * ① 到期分档纯函数（&gt;3 不告 / 1~3 即将到期 / ≤0 到期）；
- * ② 即将到期与到期各一次（键 creditSubExpiring/creditSubExpired:{subId}）；
- * ③ 周池用完每周一告（仅消费方式 CREDIT 且 weeklyUsed&gt;0）；
+ * 积分侧告警扫描单测（AI 缺口批 Q1/Q2，2026-10-14 拍板全A；2026-12-31 定价优化 Q1 改 14/7/1 天档）：
+ * ① 到期分档纯函数（命中 14/7/1 才告 / ≤0 到期）；
+ * ② 即将到期与到期各一次（键 creditSubExpiring:{subId}:{endEpochMs}:{daysLeft} / creditSubExpired:{subId}:{endEpochMs}）；
+ * ③ 周池用完每周一告（weeklyUsed&gt;0 且周池余 0；旧 consume_mode 二选一已废）；
  * ④ 加油包将罄每月一告（0&lt;余额&lt;10）；充足/有余额不告；
  * ⑤ 单租户失败不断当日扫描（per-tenant 兜底）。
  */
@@ -52,6 +53,9 @@ class CreditAlertSchedulerUnitTest {
     /** 平台转向 §4：入口层用 openTenantIds 取「计费开着的租户」；本文件直接喂名单，不经过入口 */
     @Mock
     private ModuleGate moduleGate;
+    /** 2026-12-31 Q4：加油包临期扫描需要的批次查询 */
+    @Mock
+    private AiCreditLedgerMapper ledgerMapper;
 
     @BeforeAll
     static void seedTenantHelperContext() {
@@ -67,7 +71,8 @@ class CreditAlertSchedulerUnitTest {
     }
 
     private CreditAlertScheduler scheduler() {
-        return new CreditAlertScheduler(subscriptionMapper, creditService, walletAlertService, billingResolver, moduleGate);
+        return new CreditAlertScheduler(subscriptionMapper, creditService, walletAlertService,
+            billingResolver, moduleGate, ledgerMapper);
     }
 
     /** 直接喂「计费开着的租户」名单（入口层的 openTenantIds 过滤由 ruoyi-admin 的 B3 单测覆盖）。 */
@@ -102,9 +107,13 @@ class CreditAlertSchedulerUnitTest {
     @Test
     @Tag("dev")
     void 到期分档纯函数_窗口内外各归其位() {
-        assertThat(CreditAlertScheduler.classifyExpiry(5)).isNull();
-        assertThat(CreditAlertScheduler.classifyExpiry(4)).isNull();
-        assertThat(CreditAlertScheduler.classifyExpiry(3)).isEqualTo("EXPIRING");
+        assertThat(CreditAlertScheduler.classifyExpiry(15)).isNull();
+        assertThat(CreditAlertScheduler.classifyExpiry(14)).isEqualTo("EXPIRING");
+        assertThat(CreditAlertScheduler.classifyExpiry(8)).isNull();
+        assertThat(CreditAlertScheduler.classifyExpiry(7)).isEqualTo("EXPIRING");
+        assertThat(CreditAlertScheduler.classifyExpiry(6)).isNull();
+        assertThat(CreditAlertScheduler.classifyExpiry(3)).isNull();
+        assertThat(CreditAlertScheduler.classifyExpiry(2)).isNull();
         assertThat(CreditAlertScheduler.classifyExpiry(1)).isEqualTo("EXPIRING");
         assertThat(CreditAlertScheduler.classifyExpiry(0)).isEqualTo("EXPIRED");
         assertThat(CreditAlertScheduler.classifyExpiry(-2)).isEqualTo("EXPIRED");
@@ -113,14 +122,14 @@ class CreditAlertSchedulerUnitTest {
     @Test
     @Tag("dev")
     void 即将到期_每订阅一次_键与文案落位() {
-        AiCreditSubscription s = sub(123L, "T1", LocalDate.now(BEIJING).plusDays(2));
+        AiCreditSubscription s = sub(123L, "T1", LocalDate.now(BEIJING).plusDays(7));
         when(subscriptionMapper.selectList(any()))
             .thenReturn(List.of(s))
             .thenReturn(Collections.emptyList()); // 第二次查询(活跃池扫描)为空
         scan("T1");
         verify(walletAlertService).publishCreditAlert(eq("T1"), eq("CREDIT_SUBSCRIPTION_EXPIRING"),
-            eq("AI 积分套餐即将到期"), anyString(), eq("/tenant/ai-credit"), any(),
-            eq("creditSubExpiring:123"));
+            eq("AI 套餐即将到期"), anyString(), eq("/tenant/ai-credit"), any(),
+            eq("creditSubExpiring:123:" + s.getEndTime().getTime() + ":7"));
     }
 
     @Test
@@ -132,7 +141,8 @@ class CreditAlertSchedulerUnitTest {
             .thenReturn(Collections.emptyList());
         scan("T1");
         verify(walletAlertService).publishCreditAlert(eq("T1"), eq("CREDIT_SUBSCRIPTION_EXPIRING"),
-            eq("AI 积分套餐今日到期"), anyString(), anyString(), any(), eq("creditSubExpired:200"));
+            eq("AI 套餐今日到期"), anyString(), anyString(), any(),
+            eq("creditSubExpired:200:" + today.getEndTime().getTime()));
 
         AiCreditSubscription past = sub(201L, "T1", LocalDate.now(BEIJING).minusDays(4));
         org.mockito.Mockito.clearInvocations(walletAlertService);
@@ -141,7 +151,8 @@ class CreditAlertSchedulerUnitTest {
             .thenReturn(Collections.emptyList());
         scan("T1");
         verify(walletAlertService).publishCreditAlert(eq("T1"), eq("CREDIT_SUBSCRIPTION_EXPIRING"),
-            eq("AI 积分套餐已到期"), anyString(), anyString(), any(), eq("creditSubExpired:201"));
+            eq("AI 套餐已到期"), anyString(), anyString(), any(),
+            eq("creditSubExpired:201:" + past.getEndTime().getTime()));
     }
 
     @Test
@@ -157,7 +168,7 @@ class CreditAlertSchedulerUnitTest {
         scan("T9");
         String weekKey = weekStart.format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         verify(walletAlertService).publishCreditAlert(eq("T9"), eq("CREDIT_WEEK_EXHAUSTED"),
-            eq("AI 周池积分已用完"), anyString(), anyString(), any(),
+            eq("AI 本周套餐额度已用尽"), anyString(), anyString(), any(),
             eq("creditWeekExhausted:T9:" + weekKey));
     }
 
@@ -173,10 +184,10 @@ class CreditAlertSchedulerUnitTest {
         scan("T9");
         // 周池用完 + 两层都空：本周各一条
         verify(walletAlertService, org.mockito.Mockito.times(1)).publishCreditAlert(eq("T9"),
-            eq("CREDIT_WEEK_EXHAUSTED"), eq("AI 周池积分已用完"),
+            eq("CREDIT_WEEK_EXHAUSTED"), eq("AI 本周套餐额度已用尽"),
             org.mockito.ArgumentMatchers.contains("不会自动扣余额"), anyString(), any(), anyString());
         verify(walletAlertService, org.mockito.Mockito.times(1)).publishCreditAlert(eq("T9"),
-            eq("CREDIT_BOTH_ZERO"), eq("AI 额度即将停用"),
+            eq("CREDIT_BOTH_ZERO"), eq("AI 本周额度与加油包均已用尽"),
             org.mockito.ArgumentMatchers.contains("会被拦截"), anyString(), any(), anyString());
         assertThat(CreditAlertScheduler.weeklyLowLine(500)).isEqualTo(1000);
         assertThat(CreditAlertScheduler.weeklyLowLine(20000)).isEqualTo(2000);

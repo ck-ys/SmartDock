@@ -58,9 +58,9 @@ CREATE TABLE public.ai_config (
     is_default character(1),
     credit_multiplier numeric(6,2) DEFAULT 1 NOT NULL,
     credit_pricing_mode character varying(16),
-    credit_input_per_million numeric(14,6),
-    credit_cached_input_per_million numeric(14,6),
-    credit_output_per_million numeric(14,6),
+    credit_input_per_million numeric(25,6),
+    credit_cached_input_per_million numeric(25,6),
+    credit_output_per_million numeric(25,6),
     credit_per_call numeric(12,4),
     CONSTRAINT ck_ai_config_api_format CHECK (((api_format)::text = ANY (ARRAY[('CHAT_COMPLETIONS'::character varying)::text, ('ANTHROPIC_MESSAGES'::character varying)::text, ('RESPONSES'::character varying)::text]))),
     CONSTRAINT ck_ai_config_use_type CHECK (((use_type)::text = ANY (ARRAY[('CHAT'::character varying)::text, ('EMBEDDING'::character varying)::text])))
@@ -87,7 +87,8 @@ CREATE TABLE public.ai_credit_ledger (
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     model_name character varying(128),
     credit_multiplier numeric(8,2),
-    unit_price numeric(14,6)
+    unit_price numeric(14,6),
+    expires_at timestamp with time zone
 );
 
 

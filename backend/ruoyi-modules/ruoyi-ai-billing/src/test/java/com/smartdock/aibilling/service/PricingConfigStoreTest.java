@@ -22,6 +22,7 @@ import com.smartdock.mapper.AiConfigMapper;
 import com.smartdock.mapper.AiCreditPlanMapper;
 import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.system.domain.SysConfig;
 import org.dromara.system.mapper.SysConfigMapper;
@@ -43,6 +44,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -680,5 +682,123 @@ class PricingConfigStoreTest {
         assertThat(pending).hasSize(1);
         assertThat(pending.get(0).getNewValue()).isEqualTo("恢复继承");
         assertThat(pending.get(0).getNewMultiplier()).isNull();
+    }
+
+    /* ===== D06 预览与发布共用跳过判定 ===== */
+
+    @Test
+    void D06_预览当前租户价差跳过手工按次与正成本显式免费() {
+        tenantConfigs.add(config(21L, "t1", "ZHIPU", "glm-5.3", "PER_CALL", new BigDecimal("12"), null, null));
+        tenantConfigs.add(config(22L, "t1", "DEEPSEEK", "deepseek-v4-flash", "FREE",
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO));
+        tenantConfigs.add(config(23L, "t1", "ZHIPU", "glm-5.2", "TOKEN",
+            new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("100")));
+
+        PricingChangePreviewVo preview = store.preview(
+            change("DEFAULT", null, null, "1.5", null, null, "降价"), "t1");
+
+        assertThat(preview.getBlocked()).isFalse();
+        assertThat(preview.getCurrentTenantPriceDiff()).hasSize(1);
+        TenantPriceDiffVo diff = preview.getCurrentTenantPriceDiff().get(0);
+        assertThat(diff.getModelName()).isEqualTo("glm-5.2");
+        assertThat(diff.getChanged()).isTrue();
+
+        PricingConfigStore.Snapshot snap = store.snapshot();
+        assertThat(PricingConfigStore.isManualPricingOverride(
+            tenantConfigs.get(0), snap, "ZHIPU", "glm-5.3")).isTrue();
+        assertThat(PricingConfigStore.isManualPricingOverride(
+            tenantConfigs.get(1), snap, "DEEPSEEK", "deepseek-v4-flash")).isTrue();
+        assertThat(PricingConfigStore.isManualPricingOverride(
+            tenantConfigs.get(2), snap, "ZHIPU", "glm-5.2")).isFalse();
+    }
+
+    /* ===== D10 / D11 边界校验 ===== */
+
+    @Test
+    void D10_校验_成本上界与积分价溢出与超长键_均拒绝() {
+        PricingConfigStore.ValidationResult over = store.validate(
+            change("COST", "ZHIPU", "glm-5.3", null, cost("1000001", null, "8"), null, "原因"), true);
+        assertThat(over.valid()).isFalse();
+        assertThat(over.errors()).anyMatch(e -> e.contains("1000000"));
+
+        PricingConfigStore.ValidationResult edge = store.validate(
+            change("COST", "ZHIPU", "glm-5.3", null, cost("1000000", null, "1000000"), null, "原因"), true);
+        assertThat(edge.valid()).isTrue();
+
+        String overlongModel = "m".repeat(81); // ai.credit.cost.(15) + ZHIPU(5) + .(1) + 81 = 102
+        PricingConfigStore.ValidationResult longKey = store.validate(
+            change("COST", "ZHIPU", overlongModel, null, cost("1", null, "1"), null, "原因"), true);
+        assertThat(longKey.valid()).isFalse();
+        assertThat(longKey.errors()).anyMatch(e -> e.contains("配置键长度不能超过 100"));
+
+        String exactModel = "m".repeat(79); // 15 + 5 + 1 + 79 = 100
+        PricingConfigStore.ValidationResult exactKey = store.validate(
+            change("COST", "ZHIPU", exactModel, null, cost("1", null, "1"), null, "原因"), true);
+        assertThat(exactKey.valid()).isTrue();
+
+        // 预约保存实际写入 baseKey + ".pending"（+8）：基础键 93-100 时立即保存合法，预约保存必须在校验阶段就被拒
+        String future = Instant.now().plus(1, ChronoUnit.DAYS).toString();
+        String schedTooLongModel = "m".repeat(74); // 21 + 74 = 95；+8 = 103 > 100
+        PricingConfigStore.ValidationResult schedTooLong = store.validate(
+            change("COST", "ZHIPU", schedTooLongModel, null, cost("1", null, "1"), future, "原因"), true);
+        assertThat(schedTooLong.valid()).isFalse();
+        assertThat(schedTooLong.errors()).anyMatch(e -> e.contains("预约配置键"));
+        PricingConfigStore.ValidationResult immediateSameKey = store.validate(
+            change("COST", "ZHIPU", schedTooLongModel, null, cost("1", null, "1"), null, "原因"), true);
+        assertThat(immediateSameKey.valid()).isTrue();
+        String schedOkModel = "m".repeat(71); // 21 + 71 = 92；+8 = 100
+        PricingConfigStore.ValidationResult schedOk = store.validate(
+            change("COST", "ZHIPU", schedOkModel, null, cost("1", null, "1"), future, "原因"), true);
+        assertThat(schedOk.valid()).isTrue();
+
+        // 积分价溢出前置判定：乘法结果超 long 或为负即视为溢出
+        assertThat(PricingConfigStore.creditRateOverflows(
+            new BigDecimal("9000000000000000000"), new BigDecimal("1.666667"))).isTrue();
+        assertThat(PricingConfigStore.creditRateOverflows(
+            new BigDecimal("4"), new BigDecimal("1.666667"))).isFalse();
+        assertThat(PricingConfigStore.creditRateOverflows(
+            new BigDecimal("-1"), new BigDecimal("1"))).isTrue();
+    }
+
+    @Test
+    void D10_存量异常极大成本_计算积分价抛可读异常不静默回绕() {
+        putConfig(PricingConfigStore.costKey("ZHIPU", "huge-model"),
+            "CNY|9000000000000000000|9000000000000000000|9000000000000000000");
+        PricingConfigStore.Snapshot snap = store.snapshot();
+        assertThatThrownBy(() -> store.computeNewPrice(snap, "ZHIPU", "huge-model"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("积分价溢出");
+    }
+
+    @Test
+    void D10_存量异常极大成本_读视图buildModelVo不500且积分价置空() {
+        putConfig(PricingConfigStore.costKey("ZHIPU", "huge-model"),
+            "CNY|9000000000000000000|9000000000000000000|9000000000000000000");
+        PricingConfigStore.Snapshot snap = store.snapshot();
+        ModelPricingVo vo = store.buildModelVo(snap, "ZHIPU", "huge-model", null, true);
+        assertThat(vo.getCost()).isNotNull();
+        assertThat(vo.getCreditPrice()).isNull();
+    }
+
+    @Test
+    void D10_配置写入_键超长抛可读400不落库() {
+        String key = PricingConfigStore.costKey("ZHIPU", "m".repeat(81));
+        assertThatThrownBy(() -> store.upsertConfig(key, "CNY|1|1|1", "name", "r"))
+            .isInstanceOf(ServiceException.class)
+            .satisfies(e -> assertThat(((ServiceException) e).getCode()).isEqualTo(400));
+        assertThat(configTable).isEmpty();
+    }
+
+    @Test
+    void D11_校验_模型名与厂商名以pending结尾_明确拒绝() {
+        PricingConfigStore.ValidationResult pendingModel = store.validate(
+            change("COST", "ZHIPU", "glm-5.3.pending", null, cost("1", null, "1"), null, "原因"), true);
+        assertThat(pendingModel.valid()).isFalse();
+        assertThat(pendingModel.errors()).anyMatch(e -> e.contains(".pending"));
+
+        PricingConfigStore.ValidationResult pendingProvider = store.validate(
+            change("PROVIDER", "ZHIPU.pending", null, "1.5", null, null, "原因"), true);
+        assertThat(pendingProvider.valid()).isFalse();
+        assertThat(pendingProvider.errors()).anyMatch(e -> e.contains(".pending"));
     }
 }

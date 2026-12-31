@@ -35,6 +35,7 @@ import Page, {
   formatMultiplier,
   planDiscountLabel,
   planTotalCredits,
+  quotaExhaustedHint,
   resolveSubscriptionState,
   walletAfterBalance
 } from './index.vue';
@@ -49,8 +50,9 @@ describe('客户页纯函数', () => {
     expect(planTotalCredits({ weeklyCredits: 4000, durationWeeks: 4 })).toBe(16000);
   });
 
-  it('按量折扣：91 折 / 按量原价，非法输入不出假数', () => {
-    expect(planDiscountLabel(200, 22000)).toBe('91 折');
+  it('按量折扣：9.1 折（91%）/ 按量原价，非法输入不出假数', () => {
+    expect(planDiscountLabel(200, 22000)).toBe('9.1 折（91%）');
+    expect(planDiscountLabel(170, 20000)).toBe('8.5 折（85%）');
     expect(planDiscountLabel(40, 4000)).toBe('按量原价');
     expect(planDiscountLabel(200, 20000)).toBe('按量原价');
     expect(planDiscountLabel(680, 68000)).toBe('按量原价');
@@ -94,6 +96,20 @@ describe('客户页纯函数', () => {
     expect(resolveSubscriptionState(false, false, '2026-12-01 00:00:00')).toBe('expired');
     expect(resolveSubscriptionState(false, false, null)).toBe('none');
     expect(resolveSubscriptionState(false, undefined, '')).toBe('none');
+  });
+
+  it('额度用尽与到期分开：周池/窗口用完各自提示，不承诺自动转钱包', () => {
+    const both = quotaExhaustedHint(5000, 5000, 2500, 2500, false);
+    expect(both).toContain('本周周池已用完（每 7 天恢复）');
+    expect(both).toContain('5h 窗口额度已用完');
+    expect(both).toContain('这是额度用完，不是套餐到期');
+    expect(both).toContain('未开启「自动扣余额」');
+    const weeklyOnly = quotaExhaustedHint(5000, 5000, 0, 2500, true);
+    expect(weeklyOnly).toContain('本周周池已用完');
+    expect(weeklyOnly).not.toContain('5h 窗口额度已用完');
+    expect(weeklyOnly).toContain('已开启「自动扣余额」');
+    expect(quotaExhaustedHint(0, 5000, 0, 2500, false)).toBe('');
+    expect(quotaExhaustedHint(5000, 0, 0, 0, false)).toBe('');
   });
 
   it('价格说明规则过滤成本 / 利润文案，并兜底给客户规则', () => {
@@ -150,8 +166,10 @@ describe('客户页接线守卫', () => {
     expect(page).toContain('生效中');
     expect(page).toContain('未订阅');
     expect(page).toContain('已到期');
-    expect(page).toContain('套餐已到期，已停止套餐积分；续费后恢复');
-    expect(page).toContain('积分不过期，但需套餐生效后可用（到期冻结、续费恢复）');
+    expect(page).toContain('套餐已到期，已停止套餐积分');
+    expect(page).toContain('自行开启「自动扣余额」');
+    expect(page).toContain('加油包自购买起 12 个月有效，过期未用失效');
+    expect(page).toContain('未过期部分暂时冻结，续费后恢复');
     expect(page).toContain('每周剩余');
     expect(page).toContain('5h 窗口');
     expect(page).toContain('整周期总量');
@@ -191,7 +209,8 @@ describe('客户页接线守卫', () => {
     expect(page).toContain('扣后余额');
     expect(page).toContain('到期即停');
     expect(page).toContain('续费顺延');
-    expect(page).toContain('到期冻结');
+    expect(page).toContain('套餐周额度每 7 天清零');
+    expect(page).toContain('过期未用失效');
     expect(page).toContain('按消费时生效倍率扣');
     expect(page).toContain('不锁购买时倍率');
     expect(page).toContain('subscribeCreditPlan');

@@ -11,6 +11,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.smartdock.shared.deployment.domain.DeploymentModes;
 import com.smartdock.shared.deployment.service.DeploymentService;
 import com.smartdock.shared.deployment.service.OwnerSessionKicker;
 import com.smartdock.shared.security.domain.PwdChangeFlags;
@@ -30,6 +31,7 @@ import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.dromara.common.satoken.utils.LoginHelper;
 import org.dromara.common.tenant.helper.TenantHelper;
+import org.dromara.system.domain.SysRole;
 import org.dromara.system.domain.SysUser;
 import org.dromara.system.domain.SysUserPost;
 import org.dromara.system.domain.SysUserRole;
@@ -754,6 +756,15 @@ public class SysUserServiceImpl implements ISysUserService, UserService {
         // 移除超管角色后若无剩余角色，说明仅选了超管角色且不允许分配，显式报错
         if (roleList.isEmpty()) {
             throw new ServiceException("不允许为普通用户分配超级管理员角色，请至少选择一个其他角色");
+        }
+
+        // D17：platform_admin 是平台级角色，只有平台管理员能分配（新增用户 / 编辑用户 / 单独授权三条入口都走这里）
+        if (!deploymentService.isPlatformAdmin(LoginHelper.getUserId())) {
+            List<SysRole> roles = roleMapper.selectByIds(roleList);
+            if (CollUtil.isNotEmpty(roles)
+                && roles.stream().anyMatch(r -> r != null && DeploymentModes.PLATFORM_ADMIN_ROLE.equals(r.getRoleKey()))) {
+                throw new ServiceException("平台管理员角色只能由平台管理员分配!", 403);
+            }
         }
 
         // 校验是否有权限访问这些角色（含数据权限控制）

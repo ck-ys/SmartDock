@@ -29,6 +29,7 @@ import com.smartdock.mapper.AiCreditPlanMapper;
 import com.smartdock.mapper.AiCreditSubscriptionMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.dromara.common.core.exception.ServiceException;
 import org.dromara.common.tenant.helper.TenantHelper;
 import org.dromara.system.domain.SysConfig;
 import org.dromara.system.mapper.SysConfigMapper;
@@ -94,6 +95,10 @@ public class PricingConfigStore {
     public static final String SCOPE_COST = "COST";
     /** 2026-12-30 深审 P2-6：倍率上界（防极大值导致积分率 long 溢出或写坏配置） */
     public static final BigDecimal MAX_MULTIPLIER = new BigDecimal("1000");
+    /** D10：单值成本上界（元/百万 token），超过直接拒绝 */
+    public static final BigDecimal MAX_COST = new BigDecimal("1000000");
+    /** sys_config.config_key / config_name 上限均 varchar(100) */
+    public static final int MAX_KEY_LENGTH = 100;
     /** 清空恢复继承在预约串里的占位值（厂商/模型倍率传 null 时使用） */
     public static final String CLEAR_VALUE = "CLEAR";
 
@@ -103,6 +108,8 @@ public class PricingConfigStore {
 
     private static final String AI_CREDIT_PREFIX = "ai.credit.";
     private static final BigDecimal YELLOW_FLOOR = new BigDecimal("0.20");
+    private static final BigDecimal HUNDRED = new BigDecimal("100");
+    private static final BigDecimal MAX_CREDIT_RATE = BigDecimal.valueOf(Long.MAX_VALUE);
     private static final String REFERENCE_RESOURCE = "pricing/reference-prices.json";
     private static final DateTimeFormatter GMT8_ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
     private static final ZoneOffset GMT8 = ZoneOffset.ofHours(8);
@@ -196,6 +203,12 @@ public class PricingConfigStore {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /** 大小写不敏感后缀判断（厂商名经 normalizeProvider 会转大写，.pending 判断不能区分大小写） */
+    private static boolean endsWithIgnoreCase(String value, String suffix) {
+        return value != null && suffix != null && value.length() >= suffix.length()
+            && value.regionMatches(true, value.length() - suffix.length(), suffix, 0, suffix.length());
+    }
+
     /** 默认 K（配置缺省/坏值时的兜底） */
     public static BigDecimal defaultK() {
         return new BigDecimal(PricingCenterMath.DEFAULT_MULTIPLIER);
@@ -265,13 +278,16 @@ public class PricingConfigStore {
         return out;
     }
 
-    /** 写/改平台配置行（显式 tenant_id='000000'；值长度 ≤500） */
+    /** 写/改平台配置行（显式 tenant_id='000000'；键长 ≤100、值长度 ≤500，超限返回可读 400） */
     public void upsertConfig(String key, String value, String configName, String remark) {
         if (key == null || key.isBlank()) {
-            throw new IllegalArgumentException("配置键不能为空");
+            throw new ServiceException("配置键不能为空", 400);
+        }
+        if (key.length() > MAX_KEY_LENGTH) {
+            throw new ServiceException("配置键长度不能超过 " + MAX_KEY_LENGTH + " 字符（当前 " + key.length() + "）", 400);
         }
         if (value != null && value.length() > 500) {
-            throw new IllegalArgumentException("配置值长度不能超过 500 字符");
+            throw new ServiceException("配置值长度不能超过 500 字符", 400);
         }
         TenantHelper.ignore(() -> {
             SysConfig existing = sysConfigMapper.selectOne(new LambdaQueryWrapper<SysConfig>()
@@ -290,7 +306,8 @@ public class PricingConfigStore {
                 row.setConfigKey(key);
                 row.setConfigValue(value);
                 row.setConfigType("N");
-                row.setConfigName(configName == null || configName.isBlank() ? key : configName);
+                String name = configName == null || configName.isBlank() ? key : configName;
+                row.setConfigName(name.length() > MAX_KEY_LENGTH ? name.substring(0, MAX_KEY_LENGTH) : name);
                 row.setRemark(remark);
                 sysConfigMapper.insert(row);
             }
@@ -584,7 +601,14 @@ public class PricingConfigStore {
         vo.setModelMultiplier(modelM);
         vo.setEffectiveMultiplier(effective);
         vo.setEffectiveFrom(PricingCenterMath.effectiveSource(providerM, modelM));
-        vo.setCreditPrice(cost == null ? null : creditPrice(cost, effective));
+        // 存量/极端成本 × 倍率超 long 时 safeCreditRate 抛 IllegalArgumentException：
+        // 读路径（总览/价格说明/套餐评估）不因此 500，积分价置空并留告警，等待管理员修正成本或标记免费
+        try {
+            vo.setCreditPrice(cost == null ? null : creditPrice(cost, effective));
+        } catch (IllegalArgumentException ex) {
+            log.warn("[PricingStore] 模型 {} / {} 积分价计算溢出，读视图置空 err={}", p, m, ex.getMessage());
+            vo.setCreditPrice(null);
+        }
         return vo;
     }
 
@@ -594,9 +618,9 @@ public class PricingConfigStore {
             return null;
         }
         BigDecimal cached = cost.cachedInput() != null ? cost.cachedInput() : cost.input();
-        long in = PricingCenterMath.creditRate(cost.input(), multiplier);
-        long cachedRate = PricingCenterMath.creditRate(cached, multiplier);
-        long out = PricingCenterMath.creditRate(cost.output(), multiplier);
+        long in = safeCreditRate(cost.input(), multiplier);
+        long cachedRate = safeCreditRate(cached, multiplier);
+        long out = safeCreditRate(cost.output(), multiplier);
         CreditPriceVo vo = new CreditPriceVo();
         vo.setInput(in);
         vo.setCachedInput(cachedRate);
@@ -905,6 +929,25 @@ public class PricingConfigStore {
         if ((SCOPE_MODEL.equals(scope) || SCOPE_COST.equals(scope)) && modelName == null) {
             errors.add("模型名称不能为空");
         }
+        // D11：模型名/厂商名以 .pending 结尾会与预约配置键空间冲突，保存直接拒绝
+        boolean usesProvider = SCOPE_PROVIDER.equals(scope) || SCOPE_MODEL.equals(scope) || SCOPE_COST.equals(scope);
+        boolean usesModel = SCOPE_MODEL.equals(scope) || SCOPE_COST.equals(scope);
+        if (usesProvider && provider != null && endsWithIgnoreCase(provider, PENDING_SUFFIX)) {
+            errors.add("厂商名称不能以 " + PENDING_SUFFIX + " 结尾");
+        }
+        if (usesModel && modelName != null && endsWithIgnoreCase(modelName, PENDING_SUFFIX)) {
+            errors.add("模型名称不能以 " + PENDING_SUFFIX + " 结尾（会与预约配置键冲突）");
+        }
+        // D10：配置键长度前置校验（sys_config.config_key varchar(100)）。
+        // 预约保存实际写入的是 baseKey + ".pending"，两者都要 ≤100，否则校验通过却在校验后的写入处才 400
+        String baseKey = keyFor(scope, provider, modelName);
+        if (baseKey != null && baseKey.length() > MAX_KEY_LENGTH) {
+            errors.add("配置键长度不能超过 " + MAX_KEY_LENGTH + " 字符（当前 " + baseKey.length() + "）");
+        } else if (baseKey != null && trimToNull(bo.getEffectiveAt()) != null
+            && baseKey.length() + PENDING_SUFFIX.length() > MAX_KEY_LENGTH) {
+            errors.add("预约配置键（含 " + PENDING_SUFFIX + "）长度不能超过 " + MAX_KEY_LENGTH
+                + " 字符（当前 " + (baseKey.length() + PENDING_SUFFIX.length()) + "）");
+        }
         BigDecimal newMultiplier = null;
         PricingCenterMath.CostValue newCost = null;
         if (SCOPE_DEFAULT.equals(scope) || SCOPE_PROVIDER.equals(scope) || SCOPE_MODEL.equals(scope)) {
@@ -919,6 +962,10 @@ public class PricingConfigStore {
                     if (newMultiplier != null && newMultiplier.compareTo(MAX_MULTIPLIER) > 0) {
                         errors.add("倍率不能超过 1000");
                         newMultiplier = null;
+                    } else if (newMultiplier != null && creditRateOverflows(MAX_COST, newMultiplier)) {
+                        // D10：极端组合（最大成本 × 新倍率）乘法后超 long / 为负前置拒绝
+                        errors.add("倍率过高导致积分价溢出");
+                        newMultiplier = null;
                     }
                 } catch (IllegalArgumentException e) {
                     errors.add("倍率必须大于等于 1");
@@ -931,15 +978,25 @@ public class PricingConfigStore {
             } else if (c.getInput().signum() < 0 || c.getOutput().signum() < 0
                 || (c.getCachedInput() != null && c.getCachedInput().signum() < 0)) {
                 errors.add("成本价不能为负数");
+            } else if (c.getInput().compareTo(MAX_COST) > 0 || c.getOutput().compareTo(MAX_COST) > 0
+                || (c.getCachedInput() != null && c.getCachedInput().compareTo(MAX_COST) > 0)) {
+                errors.add("成本价不能超过 " + MAX_COST.toPlainString() + " 元/百万 token");
             } else {
                 try {
                     BigDecimal cached = c.getCachedInput() != null ? c.getCachedInput() : c.getInput();
-                    String formatted = PricingCenterMath.formatCost(
-                        new PricingCenterMath.CostValue(c.getInput(), cached, c.getOutput()));
-                    if (formatted.length() > 200) {
-                        errors.add("成本价数值过大");
+                    PricingCenterMath.CostValue candidate =
+                        new PricingCenterMath.CostValue(c.getInput(), cached, c.getOutput());
+                    if (creditRateOverflows(candidate.input(), MAX_MULTIPLIER)
+                        || creditRateOverflows(candidate.cachedInput(), MAX_MULTIPLIER)
+                        || creditRateOverflows(candidate.output(), MAX_MULTIPLIER)) {
+                        errors.add("成本价过高导致积分价溢出");
                     } else {
-                        newCost = PricingCenterMath.parseCost(formatted);
+                        String formatted = PricingCenterMath.formatCost(candidate);
+                        if (formatted.length() > 200) {
+                            errors.add("成本价数值过大");
+                        } else {
+                            newCost = PricingCenterMath.parseCost(formatted);
+                        }
                     }
                 } catch (IllegalArgumentException e) {
                     errors.add("成本价格式非法：" + e.getMessage());
@@ -1233,6 +1290,10 @@ public class PricingConfigStore {
             if (p == null || m == null) {
                 continue;
             }
+            // D06：与发布 / 重算共用同一套跳过判定（手工按次、正成本显式免费），避免预览说会变发布却跳过
+            if (isManualPricingOverride(config, proposed, p, m)) {
+                continue;
+            }
             NewPrice np = computeNewPrice(proposed, p, m);
             if (np.missing()) {
                 continue;
@@ -1323,9 +1384,9 @@ public class PricingConfigStore {
         BigDecimal cached = cost.cachedInput() != null ? cost.cachedInput() : cost.input();
         return new NewPrice(
             AiCreditPricing.MODE_TOKEN,
-            BigDecimal.valueOf(PricingCenterMath.creditRate(cost.input(), mult)),
-            BigDecimal.valueOf(PricingCenterMath.creditRate(cached, mult)),
-            BigDecimal.valueOf(PricingCenterMath.creditRate(cost.output(), mult)),
+            BigDecimal.valueOf(safeCreditRate(cost.input(), mult)),
+            BigDecimal.valueOf(safeCreditRate(cached, mult)),
+            BigDecimal.valueOf(safeCreditRate(cost.output(), mult)),
             false);
     }
 
@@ -1597,6 +1658,52 @@ public class PricingConfigStore {
         public boolean valid() {
             return errors == null || errors.isEmpty();
         }
+    }
+
+    /**
+     * 预览 / 发布 / 重算共用的跳过判定（D06）：按次计费（PER_CALL）与正成本模型上的显式免费（FREE）
+     * 是租户手工选择，自动改价必须跳过；缺成本由调用方用 {@link #computeNewPrice} 的 missing 判定。
+     */
+    public static boolean isManualPricingOverride(AiConfig row, Snapshot snap, String provider, String modelName) {
+        if (row == null || snap == null) {
+            return false;
+        }
+        String mode = AiCreditPricing.normalizeMode(row.getCreditPricingMode());
+        if (AiCreditPricing.MODE_PER_CALL.equals(mode)) {
+            return true;
+        }
+        if (AiCreditPricing.MODE_FREE.equals(mode)) {
+            PricingCenterMath.CostValue cost = snap.cost(provider, modelName);
+            return cost != null && !isZeroCost(cost);
+        }
+        return false;
+    }
+
+    /** D10：积分价 = ROUND_HALF_UP(cost × multiplier × 100)，乘法后超 long 或为负即视为溢出 */
+    public static boolean creditRateOverflows(BigDecimal cost, BigDecimal multiplier) {
+        BigDecimal c = cost == null ? BigDecimal.ZERO : cost;
+        BigDecimal m = multiplier == null ? defaultK() : multiplier;
+        BigDecimal rate = c.multiply(m).multiply(HUNDRED).setScale(0, RoundingMode.HALF_UP);
+        return rate.signum() < 0 || rate.compareTo(MAX_CREDIT_RATE) > 0;
+    }
+
+    /**
+     * D10：调用 {@link PricingCenterMath#creditRate} 前先挡住 long 溢出 / 负值，
+     * 避免其内部 longValue() 静默截断把巨额成本算成 0 积分（存量异常配置兜底）。
+     */
+    private static long safeCreditRate(BigDecimal cost, BigDecimal multiplier) {
+        BigDecimal c = cost == null ? BigDecimal.ZERO : cost;
+        BigDecimal m = multiplier == null ? defaultK() : multiplier;
+        BigDecimal rate = c.multiply(m).multiply(HUNDRED).setScale(0, RoundingMode.HALF_UP);
+        if (rate.signum() < 0) {
+            throw new IllegalArgumentException("积分价不能为负：成本 " + c.toPlainString()
+                + " × 倍率 " + m.toPlainString());
+        }
+        if (rate.compareTo(MAX_CREDIT_RATE) > 0) {
+            throw new IllegalArgumentException("积分价溢出：成本 " + c.toPlainString()
+                + " × 倍率 " + m.toPlainString() + " 超出 long 范围");
+        }
+        return PricingCenterMath.creditRate(cost, multiplier);
     }
 
     /** 新显式积分价 */

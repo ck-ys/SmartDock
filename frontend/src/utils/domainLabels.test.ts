@@ -23,7 +23,7 @@ describe('domainLabels', () => {
   it('服务码全部映射成中文，未知值保留原文', () => {
     expect(serviceCodeLabel('AI_PROFILE_SCORE')).toBe('画像评分');
     expect(serviceCodeLabel('ADMIN_GIFT')).toBe('开户赠送');
-    expect(serviceCodeLabel('AI_CREDIT_SUBSCRIBE')).toBe('积分套餐订阅扣款');
+    expect(serviceCodeLabel('AI_CREDIT_SUBSCRIBE')).toBe('套餐与加油包订阅扣款');
     expect(serviceCodeLabel('UNKNOWN_X')).toBe('UNKNOWN_X');
     expect(serviceCodeLabel(null)).toBe('—');
   });
