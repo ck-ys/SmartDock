@@ -129,6 +129,29 @@ class AssistantKnowledgePreSearchSignalTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void 空事件批不消费先查信号_下一批非空事件仍能带上knowledge_pre_search帧() {
+        AssistantKnowledgePreSearchSignal signal = new AssistantKnowledgePreSearchSignal();
+        signal.submit("th-pre", okPayload());
+        AssistantEventEnricher enricher = new AssistantEventEnricher(
+            null, null, null, null, null, null, null, null, null, null, null);
+        enricher.setKnowledgePreSearchSignal(signal);
+        AguiStreamContext ctx = new AguiStreamContext("th-pre", "run-pre",
+            AguiAdapterConfig.builder().build());
+
+        // 真实链路：空事件批（ModelCallStartEvent 等内部事件）先到，不得消费信号
+        List<AguiEvent> emptyOut = enricher.enrich(null, new ArrayList<>(), ctx);
+        assertThat(emptyOut).isEmpty();
+        List<AguiEvent> out = enricher.enrich(null,
+            new ArrayList<>(List.of(new AguiEvent.TextMessageContent("th-pre", "run-pre", "m1", "你好"))), ctx);
+        assertThat(out).hasSize(2);
+        assertThat(out.get(0)).isInstanceOf(AguiEvent.Custom.class);
+        assertThat(((AguiEvent.Custom) out.get(0)).name()).isEqualTo("knowledge_pre_search");
+        assertThat(((Map<String, Object>) ((AguiEvent.Custom) out.get(0)).value()).get("status")).isEqualTo("OK");
+        assertThat(out.get(1)).isInstanceOf(AguiEvent.TextMessageContent.class);
+    }
+
+    @Test
     void 未配置信号时enricher原样返回事件() {
         AssistantEventEnricher enricher = new AssistantEventEnricher(
             null, null, null, null, null, null, null, null, null, null, null);

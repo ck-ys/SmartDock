@@ -192,14 +192,10 @@ public class AssistantEventEnricher implements AguiEventEnricher {
             }
         }
         if (events == null || events.isEmpty()) {
-            AssistantKnowledgePreSearchSignal.Payload preSearch = takeKnowledgePreSearch(context);
-            if (preSearch == null) {
-                return events;
-            }
-            List<AguiEvent> only = new ArrayList<>();
-            only.add(new AguiEvent.Custom(context.getThreadId(), context.getRunId(),
-                "knowledge_pre_search", preSearch.toValue()));
-            return only;
+            // 空事件批不消费先查信号（与 plan/todo/model_degrade 同口径）：实际链路里
+            // ModelCallStartEvent 等内部事件先于正文到达且转换后为空列表，若在此取走信号，
+            // 仅返回的 custom 帧不会进入前端事件流；留到下一批非空事件插在最前发出。
+            return events;
         }
         // 批G G2：会话记录（先记录后过滤——过滤只影响出网，不影响落库完整性）；
         // recorder 可空守卫供纯过滤单测直构（生产由 Spring 注入恒非空）
