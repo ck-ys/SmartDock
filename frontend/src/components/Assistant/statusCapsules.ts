@@ -26,7 +26,7 @@ export interface StatusCapsuleDetail {
   key: string;
   label?: string;
   text: string;
-  state?: 'pending' | 'active' | 'done';
+  state?: 'pending' | 'active' | 'done' | 'failed' | 'cancelled' | 'lost';
   /** 文件类明细（路径 + 当前版本）：弹层据此画扩展名图标与版本 */
   path?: string;
   version?: number;
@@ -163,11 +163,25 @@ function collectFileStats(turns: AssistantTurn[]): Map<string, FileDiffStat | nu
   return stats;
 }
 
-function subagentDetailState(active: boolean, status: string): 'active' | 'done' | 'pending' {
+function subagentDetailState(
+  active: boolean,
+  status: string
+): 'active' | 'done' | 'failed' | 'cancelled' | 'lost' | 'pending' {
   if (active) {
     return 'active';
   }
-  return status === 'completed' ? 'done' : 'pending';
+  switch (status) {
+    case 'completed':
+      return 'done';
+    case 'failed':
+      return 'failed';
+    case 'cancelled':
+      return 'cancelled';
+    case 'lost':
+      return 'lost';
+    default:
+      return 'pending';
+  }
 }
 
 function todoDetailLabel(status: AssistantTodoItem['status']): string {

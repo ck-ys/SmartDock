@@ -32,7 +32,7 @@
           <p v-if="it.kind === 'text'" class="sc-text">{{ it.text }}</p>
           <div v-else-if="it.kind === 'tool'" class="sc-tool" :class="'st-' + it.status" :data-tool="it.tool" :data-status="it.status">
             <span class="sc-tool-ic" aria-hidden="true"><IconSpan name="wrench" :size="13" /></span>
-            <span class="sc-tool-name">{{ it.tool }}</span>
+            <span class="sc-tool-name" :title="it.tool">{{ toolLabel(it.tool) }}</span>
             <span class="sc-tool-args" :title="it.argsSummary">{{ it.argsSummary }}</span>
             <span class="sc-tool-meta">
               <span v-if="toolDuration(it)" class="sc-tool-dur">{{ toolDuration(it) }}</span>
@@ -73,6 +73,7 @@
         </header>
         <div v-if="f.diff.length" class="sc-diff">
           <div v-for="(row, idx) in f.diff.slice(0, 12)" :key="idx" class="sc-drow" :class="'is-' + row.type">{{ row.text }}</div>
+          <div v-if="f.diff.length > 12" class="sc-diff-more">只显示前 12 行，共 {{ f.diff.length }} 行</div>
         </div>
       </section>
 
@@ -90,9 +91,7 @@
         </span>
       </div>
 
-      <p class="sc-readonly-note">
-        只读回看：子智能体自己设置待办、改文件的过程实时可见；没有输入框，不能替它改待办或停止，停止回主对话活跃中胶囊；手机档不提供子智能体目录。
-      </p>
+      <p class="sc-readonly-note">{{ readonlyNoteLead }}<span class="sc-note-desktop">。</span><span class="sc-note-mobile">{{ READONLY_NOTE_MOBILE }}</span></p>
     </template>
   </div>
 </template>
@@ -120,6 +119,7 @@ import {
   subagentTone
 } from './subagentStore';
 import type { EventVo, RunVo, SubagentToolLine } from './subagentTypes';
+import { DEFAULT_TOOL_OPTIONS } from '@/views/smartdock/agent/settingsCapability/subagentSettings';
 
 const props = withDefaults(
   defineProps<{
@@ -209,6 +209,18 @@ function toolDuration(it: SubagentToolLine): string {
   return `${(it.durationMs / 1000).toFixed(1)}s`;
 }
 
+/** Q5：工具名与设置页「可用工具」同一份对照表（DEFAULT_TOOL_OPTIONS），没登记的照旧显示英文原名 */
+function toolLabel(name: string): string {
+  return DEFAULT_TOOL_OPTIONS.find((t) => t.name === name)?.label || name;
+}
+
+/** Q5：只读说明原文整句（`subagentWiring.test.ts` 原文守卫钉住整句）。拆三段渲染：正文 + 句末标点。
+ *  手机档（<768px）显示「；手机档不提供子智能体目录。」、藏掉句号，拼回来就是原文；桌面档藏掉手机档半句、以句号收尾（审查回修：原先桌面档以分号结尾）。
+ *  见 `.sc-note-mobile` / `.sc-note-desktop` */
+const READONLY_NOTE = '只读回看：子智能体自己设置待办、改文件的过程实时可见；没有输入框，不能替它改待办或停止，停止回主对话活跃中胶囊；手机档不提供子智能体目录。';
+const READONLY_NOTE_MOBILE = '；手机档不提供子智能体目录。';
+const readonlyNoteLead = READONLY_NOTE.slice(0, -READONLY_NOTE_MOBILE.length);
+
 function syncTimer() {
   if (isActive.value) {
     if (!timer) {
@@ -244,6 +256,10 @@ onBeforeUnmount(() => {
   color: var(--dcs-text-primary);
   font-size: var(--dcs-font-base);
   line-height: 21px;
+}
+/* Q5：滚动容器里的直接子块不许被压扁——高度不够时应内部滚动，而不是压缩卡片 */
+.sc > * {
+  flex: none;
 }
 .sc-state {
   display: flex;
@@ -553,6 +569,11 @@ onBeforeUnmount(() => {
 .sc-drow.is-same {
   color: var(--dcs-text-secondary);
 }
+.sc-diff-more {
+  padding-top: 4px;
+  color: var(--dcs-text-secondary);
+  font-size: var(--dcs-font-xs);
+}
 .sc-live {
   display: flex;
   align-items: center;
@@ -595,5 +616,20 @@ onBeforeUnmount(() => {
   font-size: var(--dcs-font-xs);
   line-height: 18px;
   overflow-wrap: anywhere;
+}
+/* Q5：「；手机档不提供子智能体目录。」只在手机档（<768px）显示，桌面默认隐藏；句末句号反过来（手机档藏掉，免得拼出「。；」） */
+.sc-note-mobile {
+  display: none;
+}
+.sc-note-desktop {
+  display: inline;
+}
+@media (max-width: 767px) {
+  .sc-note-mobile {
+    display: inline;
+  }
+  .sc-note-desktop {
+    display: none;
+  }
 }
 </style>

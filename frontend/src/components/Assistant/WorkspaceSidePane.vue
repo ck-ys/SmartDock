@@ -95,9 +95,14 @@
         :error="subagentStore.state.loadError"
         @open-run="onOpenRun"
         @retry="emit('retry')"
-        @load-more="emit('load-more')"
+        @load-more="emit('load-more', $event)"
       />
-      <subagent-child-view v-else-if="activeKind === 'child' && activeRunId" :run-id="activeRunId" />
+      <subagent-child-view
+        v-else-if="activeKind === 'child' && activeRunId"
+        :run-id="activeRunId"
+        :loading="activeChildLoading"
+        :error="activeChildError"
+      />
     </div>
   </aside>
 </template>
@@ -150,7 +155,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   close: [];
   retry: [];
-  'load-more': [];
+  /** 目录「再显示」：面板随事件带上的「请求结束」回调（宿主在请求结束时调用它），这里原样转发给宿主 */
+  'load-more': [done: () => void];
   /** 2026-12-28 拍板 Q1 案 1：沙箱不可用时点「去设置」 */
   'sandbox-settings': [];
 }>();
@@ -192,6 +198,9 @@ const activeKey = computed(() => siderTabs.state.active);
 const activeTab = computed<SideTabEntry>(() => tabs.value.find((t) => t.key === activeKey.value) ?? tabs.value[0]);
 const activeKind = computed(() => activeTab.value?.kind ?? 'files');
 const activeRunId = computed(() => (activeTab.value?.kind === 'child' ? activeTab.value.runId ?? '' : ''));
+const activeChildRun = computed(() => (activeRunId.value ? subagentStore.findRun(activeRunId.value) : undefined));
+const activeChildError = computed(() => (activeRunId.value ? subagentStore.state.detailErrorByRun[activeRunId.value] ?? '' : ''));
+const activeChildLoading = computed(() => !!activeRunId.value && !activeChildRun.value && !activeChildError.value);
 const isFileLike = computed(
   () => activeKind.value === 'files' || activeKind.value === 'review' || activeKind.value === 'file'
 );

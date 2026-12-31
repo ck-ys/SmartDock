@@ -751,6 +751,8 @@ export interface ApplyDirectoryOptions {
   appendEnded?: boolean;
   /** 只更新已结束页，保留现有 running（拉 ended 分页时用） */
   keepRunning?: boolean;
+  /** 已打开但详情还没回来的新开子会话 runId：目录刷新时保留其页签，不按首屏列表误剪 */
+  pendingDetailIds?: string[];
 }
 
 type OpenedListener = (opened: string[]) => void;
@@ -836,6 +838,9 @@ function createSubagentStore() {
       state.pageSize = d.pageSize;
     }
     const alive = [...state.running, ...state.ended].map((r) => r.runId);
+    if (opts?.pendingDetailIds?.length) {
+      alive.push(...opts.pendingDetailIds);
+    }
     const pruned = pruneDeadTabs(state.openedRunIds, alive);
     if (pruned.length !== state.openedRunIds.length || pruned.some((id, i) => id !== state.openedRunIds[i])) {
       state.openedRunIds = pruned;
@@ -869,6 +874,9 @@ function createSubagentStore() {
 
   function setLoading(loading: boolean): void {
     state.loading = loading;
+    if (loading) {
+      state.loadError = '';
+    }
   }
 
   function setLoadError(message: string): void {

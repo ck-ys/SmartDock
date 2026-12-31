@@ -250,6 +250,9 @@ function createSiderTabs() {
     if (!runId) {
       return;
     }
+    if (state.active.startsWith('file:') || state.active.startsWith('plan:')) {
+      state.lastNonChildActive = state.active;
+    }
     subagentStore.openChildTab(runId);
     if (opts?.label) {
       state.labels = { ...state.labels, [runId]: opts.label };

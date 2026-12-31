@@ -843,6 +843,25 @@ describe('TeamMemberDrawer：390 全屏成员过程抽屉', () => {
     expect(emitted.close).toHaveLength(2);
   });
 
+  it('详情未回显示「正在加载子会话…」，失败显示原因', async () => {
+    const emitted: Record<string, unknown[]> = { close: [] };
+    const root = mount(TeamMemberDrawer, { runId: 'ghost-detail' }, emitted);
+    await flush();
+    try {
+      const loading = root.querySelector('.sc-state');
+      expect(loading?.getAttribute('data-state')).toBe('loading');
+      expect(loading?.textContent).toContain('正在加载子会话…');
+
+      subagentStore.setDetailError('ghost-detail', '网络错误');
+      await flush();
+      const err = root.querySelector('.sc-state');
+      expect(err?.getAttribute('data-state')).toBe('error');
+      expect(err?.textContent).toContain('子会话加载失败：网络错误');
+    } finally {
+      unmount();
+    }
+  });
+
   it('没有实时 run：头名回落「成员」、状态「等待中」，仍渲染子过程视图与返回按钮', async () => {
     const emitted: Record<string, unknown[]> = { close: [] };
     const root = mount(TeamMemberDrawer, { runId: 'missing' }, emitted);

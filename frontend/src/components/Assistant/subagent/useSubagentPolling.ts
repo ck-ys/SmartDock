@@ -18,8 +18,10 @@ import { siderTabs } from './siderTabs';
 type ThreadIdSource = Ref<string | null | undefined> | (() => string | null | undefined);
 
 export interface SubagentPollingApi {
-  /** 立即拉一轮目录 + 事件（手动重试 / 停止后刷新） */
+  /** 立即拉一轮目录 + 事件（派出子智能体后唤醒轮询 / 停止后刷新 / 专家团状态变化时调用）；不置 loading */
   refresh: () => void;
+  /** 目录错误条上的「重试」：先清掉旧错误并置为加载中，再重新读取 */
+  retryDirectory: () => void;
   /** 已结束列表下一页（「再显示 20 个」） */
   loadMoreEnded: () => Promise<void>;
 }
@@ -99,6 +101,13 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     return f ? String(f) : undefined;
   }
 
+  /** 已打开但详情还没回来（在飞或仍可重试）的新开 run：目录刷新时保护其页签不被误剪 */
+  function pendingDetailIds(): string[] {
+    return subagentStore.state.openedRunIds.filter(
+      (id) => !subagentStore.findRun(id) && (inFlightDetail.has(id) || (detailFailures[id] ?? 0) < DETAIL_MAX_ATTEMPTS)
+    );
+  }
+
   async function fetchDirectory(tid: string, mine: number): Promise<void> {
     if (inFlightDir) {
       return;
@@ -160,19 +169,24 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
       }
       const ended = [...firstEnded, ...extra];
       const hasMoreEnded = total != null ? ended.length < total : !!dir?.hasMoreEnded;
-      subagentStore.applyDirectory({
-        ...dir,
-        running: firstRunning,
-        ended,
-        hasMoreEnded
-      });
+      subagentStore.applyDirectory(
+        {
+          ...dir,
+          running: firstRunning,
+          ended,
+          hasMoreEnded
+        },
+        { pendingDetailIds: pendingDetailIds() }
+      );
     } catch (e) {
       if (disposed || mine !== epoch) {
         return;
       }
       subagentStore.setLoadError(errorText(e));
     } finally {
-      inFlightDir = false;
+      if (mine === epoch) {
+        inFlightDir = false;
+      }
     }
   }
 
@@ -327,8 +341,11 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
     if (!next) {
       return;
     }
-    // 首轮目录返回前让目录页显示加载中（轮询刷新不置 loading，避免每秒闪）
-    subagentStore.setLoading(true);
+    // 换到新线程时目录还是空的，首轮返回前让目录页显示加载中；同线程重挂载时 store 里还留着上一趟的列表，不盖住它们
+    // （轮询刷新不置 loading，避免每秒闪）
+    if (!subagentStore.state.loaded) {
+      subagentStore.setLoading(true);
+    }
     void pollCycle();
   }
 
@@ -344,6 +361,19 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
       subagentStore.markEventsPending(id);
     }
     void pollCycle();
+  }
+
+  /** 目录错误条上的「重试」：先清掉旧错误并置为加载中（setLoading(true) 会清 loadError），再重新读取。
+   * 目录面板只要在加载中且没有错误条就画「加载中」块，所以目录里已有旧列表时点重试，旧列表会先换成加载提示，
+   * 请求回来再换成新列表（失败时旧列表和错误条一起回来）。
+   * 不并进 refresh()：refresh() 还被「派出子智能体后唤醒轮询」「停止后刷新」「专家团状态变化」复用，
+   * 在那里置 loading 会每次把「再显示」展开的条数收回去，列表为空时还会闪「加载中」 */
+  function retryDirectory(): void {
+    if (!currentThread || disposed) {
+      return;
+    }
+    subagentStore.setLoading(true);
+    refresh();
   }
 
   async function loadMoreEnded(): Promise<void> {
@@ -375,7 +405,7 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
           page: nextPage,
           pageSize: dir?.pageSize ?? subagentStore.state.pageSize ?? 20
         },
-        { appendEnded: true, keepRunning: true }
+        { appendEnded: true, keepRunning: true, pendingDetailIds: pendingDetailIds() }
       );
       loadedEndedPage = nextPage;
     } catch (e) {
@@ -384,7 +414,9 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
       }
       subagentStore.setLoadError(errorText(e));
     } finally {
-      inFlightMore = false;
+      if (mine === epoch) {
+        inFlightMore = false;
+      }
     }
   }
 
@@ -452,9 +484,11 @@ export function useSubagentPolling(threadIdSource: ThreadIdSource): SubagentPoll
       document.removeEventListener('visibilitychange', onVisibilityChange);
     }
     subagentStore.registerRefreshHandler(null);
+    // 请求还在飞时卸载：结果会被丢弃（disposed），把本实例置上的「加载中」收回去，别在共享 store 里留一个永远收不回的 true（终版补审回修）
+    subagentStore.setLoading(false);
   });
 
-  return { refresh, loadMoreEnded };
+  return { refresh, retryDirectory, loadMoreEnded };
 }
 
 function errorText(e: unknown): string {

@@ -470,3 +470,241 @@ describe('SettingsSubagentList：列头与「继承默认」说明（Q2-1）', (
     expect(SFC.match(/class="sa-inherit-note"/g)).toHaveLength(1);
   });
 });
+
+function normText(text: string | null | undefined): string {
+  return (text ?? '').replace(/\s+/g, ' ').trim();
+}
+
+describe('SettingsSubagentList：Q1 五句说明按身份显示', () => {
+  async function openRow(root: HTMLElement, slug: string): Promise<void> {
+    (row(root, slug).querySelector('.sa-row-hit') as HTMLButtonElement).click();
+    await flush();
+  }
+
+  it('① 只读说明：管理员不显示；成员看到「当前为只读：可以查看清单与说明，不能新建或修改。」', async () => {
+    const adminRoot = await mount();
+    expect(adminRoot.querySelector('.sa-readonly-note')).toBeNull();
+    expect(adminRoot.textContent).not.toContain('当前为只读');
+
+    const memberRoot = await mount({ canEdit: false });
+    const note = memberRoot.querySelector<HTMLElement>('.sa-readonly-note');
+    expect(note).not.toBeNull();
+    expect(normText(note!.textContent)).toBe('当前为只读：可以查看清单与说明，不能新建或修改。');
+  });
+
+  it('② 「继承默认」说明：后半句只对管理员显示（桌面档）；成员只看到前半句', async () => {
+    const adminRoot = await mount();
+    const adminNote = adminRoot.querySelector<HTMLElement>('.sa-inherit-note')!;
+    expect(normText(adminNote.textContent)).toBe('『继承默认』= 跟随全局模型与推理档设置；要单独指定，直接在下拉里选。');
+    const adminTail = adminNote.querySelector<HTMLElement>('.sa-inherit-admin');
+    expect(adminTail).not.toBeNull();
+    expect(normText(adminTail!.textContent)).toBe('；要单独指定，直接在下拉里选');
+
+    const memberRoot = await mount({ canEdit: false });
+    const memberNote = memberRoot.querySelector<HTMLElement>('.sa-inherit-note')!;
+    expect(normText(memberNote.textContent)).toBe('『继承默认』= 跟随全局模型与推理档设置。');
+    expect(memberNote.querySelector('.sa-inherit-admin')).toBeNull();
+
+    // 桌面档显示、手机档（<=640px）用样式隐藏后半句
+    const SFC = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'SettingsSubagentList.vue'), 'utf8');
+    const style = (SFC.match(/<style[^>]*>([\s\S]*?)<\/style>\s*$/) ?? [])[1] ?? '';
+    const mobileAt = style.lastIndexOf('@media (max-width: 640px)');
+    expect(mobileAt).toBeGreaterThan(0);
+    expect(style.slice(0, mobileAt)).not.toMatch(/\.sa-inherit-admin\s*\{[^}]*display:\s*none/);
+    expect(style.slice(mobileAt)).toMatch(/\.sa-inherit-admin\s*\{[^}]*display:\s*none/);
+  });
+
+  it('③ 内置说明：管理员看原句；成员看「内置子智能体由管理员维护，这里只能查看。」', async () => {
+    const adminRoot = await mount();
+    await openRow(adminRoot, 'general-purpose');
+    expect(normText(adminRoot.querySelector('.sa-builtin-note')?.textContent)).toBe(
+      '内置子智能体只能修改模型、推理档和启用状态；名称、颜色、描述、工具、系统提示词与注入项目约定不可改。'
+    );
+
+    const memberRoot = await mount({ canEdit: false });
+    await openRow(memberRoot, 'general-purpose');
+    expect(normText(memberRoot.querySelector('.sa-builtin-note')?.textContent)).toBe('内置子智能体由管理员维护，这里只能查看。');
+  });
+
+  it('④ 面包屑：成员看「查看：通用执行」，管理员看「编辑：通用执行」', async () => {
+    const adminRoot = await mount();
+    await openRow(adminRoot, 'general-purpose');
+    expect(normText(adminRoot.querySelector('.sa-form-crumb')?.textContent)).toContain('编辑：通用执行');
+
+    const memberRoot = await mount({ canEdit: false });
+    await openRow(memberRoot, 'general-purpose');
+    const crumb = normText(memberRoot.querySelector('.sa-form-crumb')?.textContent);
+    expect(crumb).toContain('查看：通用执行');
+    expect(crumb).not.toContain('编辑：');
+  });
+
+  it('⑤ 系统提示词：成员看不到占位提示语，小字按成员身份显示（与提示词是否为空无关）；管理员相反', async () => {
+    const adminRoot = await mount();
+    await openRow(adminRoot, 'general-purpose');
+    const adminPrompt = adminRoot.querySelector<HTMLTextAreaElement>('.sa-prompt-input')!;
+    expect(adminPrompt.getAttribute('placeholder')).toBe('写清角色、边界与输出要求（≤ 8000 字）');
+    const adminHints = Array.from(adminRoot.querySelectorAll<HTMLElement>('.sa-hint')).map((el) => normText(el.textContent));
+    expect(adminHints).not.toContain('系统提示词正文仅管理员可见。');
+
+    // 成员编辑页：mock 里 systemPrompt 非空，也要显示小字（旧条件看 systemPrompt == null）
+    const memberRoot = await mount({ canEdit: false });
+    await openRow(memberRoot, 'doc-reader');
+    const memberPrompt = memberRoot.querySelector<HTMLTextAreaElement>('.sa-prompt-input')!;
+    expect(memberPrompt.getAttribute('placeholder')).toBeNull();
+    const memberHints = Array.from(memberRoot.querySelectorAll<HTMLElement>('.sa-hint')).map((el) => normText(el.textContent));
+    expect(memberHints).toContain('系统提示词正文仅管理员可见。');
+  });
+});
+
+describe('SettingsSubagentList：Q2 锁定观感', () => {
+  const HERE = path.dirname(fileURLToPath(import.meta.url));
+  const SFC = fs.readFileSync(path.join(HERE, 'SettingsSubagentList.vue'), 'utf8');
+  const style = (SFC.match(/<style[^>]*>([\s\S]*?)<\/style>\s*$/) ?? [])[1] ?? '';
+  const mobileAt = style.lastIndexOf('@media (max-width: 640px)');
+  const desktopStyle = style.slice(0, mobileAt);
+  const mobileStyle = style.slice(mobileAt);
+
+  it('描述框：锁定时换成多行只读显示（完整文本），可编辑时仍是单行输入框', async () => {
+    const memberRoot = await mount({ canEdit: false });
+    (row(memberRoot, 'doc-reader').querySelector('.sa-row-hit') as HTMLButtonElement).click();
+    await flush();
+    expect(memberRoot.querySelector('.sa-desc-input')).toBeNull();
+    const memberDesc = memberRoot.querySelector<HTMLElement>('.sa-desc-readonly');
+    expect(memberDesc).not.toBeNull();
+    expect(memberDesc!.tagName).not.toBe('INPUT');
+    expect(normText(memberDesc!.textContent)).toBe('读上传的文档，提炼字段与口径');
+
+    const builtinRoot = await mount();
+    (row(builtinRoot, 'general-purpose').querySelector('.sa-row-hit') as HTMLButtonElement).click();
+    await flush();
+    expect(builtinRoot.querySelector('.sa-desc-input')).toBeNull();
+    expect(builtinRoot.querySelector('.sa-desc-readonly')).not.toBeNull();
+
+    const adminRoot = await mount();
+    (row(adminRoot, 'doc-reader').querySelector('.sa-row-hit') as HTMLButtonElement).click();
+    await flush();
+    const input = adminRoot.querySelector<HTMLInputElement>('.sa-desc-input');
+    expect(input).not.toBeNull();
+    expect(input!.tagName).toBe('INPUT');
+    expect(input!.disabled).toBe(false);
+    expect(adminRoot.querySelector('.sa-desc-readonly')).toBeNull();
+  });
+
+  it('样式：输入框 / 文本域 / 下拉禁用时统一为同一套灰（底 var(--app-ground) + opacity 0.7），这几条规则里不新增颜色值', () => {
+    expect(desktopStyle).toMatch(/^\.sa-input,\s*\.sa-textarea\s*\{[\s\S]{0,800}?&:disabled\s*\{\s*background:\s*var\(--app-ground\);\s*opacity:\s*0\.7;/m);
+    expect(desktopStyle).toMatch(/^\.sa-select\s*\{[\s\S]{0,800}?&:disabled\s*\{\s*background:\s*var\(--app-ground\);\s*opacity:\s*0\.7;/m);
+    const selectRule = desktopStyle.match(/^\.sa-select\s*\{[\s\S]*?\n\}/m)?.[0] ?? '';
+    const inputRule = desktopStyle.match(/^\.sa-input,\s*\.sa-textarea\s*\{[\s\S]*?\n\}/m)?.[0] ?? '';
+    expect(selectRule).not.toBe('');
+    expect(inputRule).not.toBe('');
+    expect(selectRule).not.toMatch(/opacity:\s*0\.6/);
+    expect(inputRule).not.toMatch(/opacity:\s*0\.6/);
+    // 「不新增颜色值」：这两条规则里只许引用已有变量，不许出现色值字面量
+    const colorLiteral = /#[0-9a-fA-F]{3,8}\b|rgba?\(/;
+    expect(selectRule).not.toMatch(colorLiteral);
+    expect(inputRule).not.toMatch(colorLiteral);
+  });
+
+  it('样式：禁用的开关淡化（opacity 0.75），开关本身仍是 disabled；只读描述自动换行', () => {
+    expect(desktopStyle).toMatch(/^\.sa-switch\s*\{[\s\S]{0,1600}?&:disabled\s*\{\s*opacity:\s*0\.75;/m);
+    expect(mobileStyle).toMatch(/\.sa-switch:disabled\s*\{\s*opacity:\s*0\.75;/);
+    // 「仍是 disabled」：淡化靠的是 :disabled 伪类，模板里开关按钮照旧按权限 / 忙碌状态禁用
+    expect((SFC.match(/class="sa-switch"[\s\S]{0,260}?:disabled="[^"]*"/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect(desktopStyle).toMatch(/^\.sa-desc-readonly\s*\{[^}]*white-space:\s*pre-wrap;/m);
+    expect(desktopStyle).toMatch(/^\.sa-desc-readonly\s*\{[^}]*overflow-wrap:\s*anywhere;/m);
+    // 「不留孤行」：手机档默认描述 26 个字，第一行排得下 25 个，最后一个字会单独掉到第二行；各行排匀。
+    // 去掉注释再比（注释里提到 text-wrap 不算数）；每条 .sa-desc-readonly 规则里最后一条 text-wrap 必须是 balance
+    // （删掉要红，后面再补一条 wrap / pretty 覆盖回去也要红——含手机档媒体查询里的）；也不许出现长写 text-wrap-style / text-wrap-mode
+    // （长写会覆盖简写，Chromium 实测补一条 text-wrap-style: auto 就退回孤行）；Chromium 实测（手机档 324px 宽、13px 字）6 行及以内排匀、7 行起按普通排法
+    const noComment = style.replace(/\/\*[\s\S]*?\*\//g, '');
+    const descRules = noComment.match(/\.sa-desc-readonly\s*\{[^}]*\}/g) ?? [];
+    expect(descRules.length).toBeGreaterThan(0);
+    for (const rule of descRules) {
+      const wraps = [...rule.matchAll(/text-wrap\s*:\s*([\w-]+)\s*;/g)].map((m) => m[1]);
+      expect(wraps.length).toBeGreaterThan(0);
+      expect(wraps[wraps.length - 1]).toBe('balance');
+      expect(rule).not.toMatch(/text-wrap-style\s*:/);
+      expect(rule).not.toMatch(/text-wrap-mode\s*:/);
+    }
+  });
+});
+
+describe('SettingsSubagentList：Q4 页面文案', () => {
+  it('编辑表单字段名「推理档」不再叫「推理档位」', async () => {
+    const root = await mount();
+    (row(root, 'doc-reader').querySelector('.sa-row-hit') as HTMLButtonElement).click();
+    await flush();
+    const labels = Array.from(root.querySelectorAll<HTMLElement>('.sa-label')).map((el) => normText(el.textContent));
+    expect(labels).toContain('推理档');
+    expect(labels).not.toContain('推理档位');
+  });
+
+  it('「全部工具」说明换成主助手 / 子智能体的人话说法', async () => {
+    const root = await mount();
+    (row(root, 'general-purpose').querySelector('.sa-row-hit') as HTMLButtonElement).click();
+    await flush();
+    const hint = Array.from(root.querySelectorAll<HTMLElement>('.sa-hint')).find((el) => normText(el.textContent).startsWith('全部工具'));
+    expect(normText(hint?.textContent)).toBe(
+      '全部工具 = 主助手能用的工具里，允许子智能体用的那些（只减不增；execute 等脚本工具不会给子智能体用）。'
+    );
+  });
+});
+
+describe('SettingsSubagentList：Q6 键盘焦点框（源码守卫）', () => {
+  const HERE = path.dirname(fileURLToPath(import.meta.url));
+  const SFC = fs.readFileSync(path.join(HERE, 'SettingsSubagentList.vue'), 'utf8');
+  const style = (SFC.match(/<style[^>]*>([\s\S]*?)<\/style>\s*$/) ?? [])[1] ?? '';
+  const template = SFC.slice(0, SFC.indexOf('<script'));
+  // 判定用「去掉注释的样式」：注释里提到的选择器不算规则，花括号配对也不会被注释里的括号带偏（R5 测试席 P2-8）
+  const styleCode = style.replace(/\/\*[\s\S]*?\*\//g, '');
+  const indexPath = path.resolve(HERE, '../../../../assets/styles/index.scss');
+  const INDEX = fs.readFileSync(indexPath, 'utf8');
+  /** 按条件取媒体查询块（花括号配对到块尾）；同一个条件在文件里必须恰好出现一次，多了就是有人另起了一块、守卫会看漏 */
+  const mediaBlock = (cond: string): string => {
+    const needle = `@media ${cond}`;
+    const hits = styleCode.split(needle).length - 1;
+    expect(hits, `@media ${cond} 只能有一块`).toBe(1);
+    const open = styleCode.indexOf('{', styleCode.indexOf(needle));
+    let depth = 0;
+    for (let i = open; i < styleCode.length; i += 1) {
+      if (styleCode[i] === '{') depth += 1;
+      else if (styleCode[i] === '}' && (depth -= 1) === 0) return styleCode.slice(open + 1, i);
+    }
+    throw new Error(`@media ${cond} 块没有配对收尾`);
+  };
+
+  it('输入框 / 文本域 / 下拉 / 搜索框键盘聚焦时显示 2px 正文色焦点框，用 !important 覆盖全局规则', () => {
+    expect(style).toMatch(
+      /\.sa-search-input,\s*\.sa-input,\s*\.sa-textarea,\s*\.sa-select\s*\{\s*&:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--app-text\)\s*!important;[^}]*outline-offset:\s*2px;/m
+    );
+  });
+
+  it('只挂 :focus-visible（唯一例外见下一条：手机档搜索框外层容器），不写裸 :focus 规则', () => {
+    // 整份样式里任何位置的裸 :focus 都算（含 SCSS 嵌套写的「&:focus {」）——只许 :focus-visible / :focus-within
+    expect(styleCode.match(/:focus(?![-\w])/g) ?? []).toEqual([]);
+    const withinRules = styleCode.match(/\.sa-[^{}]*:focus-within[^{}]*\{[^}]*\}/g) ?? [];
+    expect(withinRules).toHaveLength(1);
+    expect(withinRules[0]).toMatch(/^\.sa-search-field:focus-within\s*\{/);
+  });
+
+  it('手机档（≤640px）搜索框的焦点框套在外层带边框的容器上（容器里有放大镜图标和输入框），不再画在里层无边框的输入框上（审查回修 P2-4）', () => {
+    // 「含放大镜图标」不是嘴上说的：模板里放大镜和输入框都在 .sa-search-field 这一层的里面
+    const fieldOpen = template.indexOf('<div class="sa-search-field">');
+    expect(fieldOpen, '模板里有搜索框外层容器').toBeGreaterThan(-1);
+    const fieldHtml = template.slice(fieldOpen, template.indexOf('</div>', fieldOpen));
+    expect(fieldHtml).toMatch(/<IconSpan[^>]*class="sa-search-ico"/);
+    expect(fieldHtml).toMatch(/<input[^>]*class="sa-search-input"/);
+    const mobile = mediaBlock('(max-width: 640px)');
+    expect(mobile).toMatch(/\.sa-search-field:focus-within\s*\{[^}]*outline:\s*2px solid var\(--app-text\);[^}]*outline-offset:\s*2px;/);
+    expect(mobile).toMatch(/\.sa-search-field \.sa-search-input:focus-visible\s*\{[^}]*outline:\s*none\s*!important;/);
+  });
+
+  it('全局 index.scss 未为本批改动：输入框 / 文本域 outline:none !important 仍在，且没有新增 .sa- 选择器', () => {
+    expect(INDEX).toMatch(/input:focus,\s*input:focus-visible,\s*textarea:focus,\s*textarea:focus-visible,[\s\S]{0,500}outline:\s*none\s*!important;/);
+    expect(INDEX).not.toContain('.sa-');
+  });
+
+  it('手机档搜索框不再写 outline: 0 压掉焦点框', () => {
+    expect(mediaBlock('(max-width: 640px)')).not.toMatch(/\.sa-search-input\s*\{[^}]*outline:\s*0/);
+  });
+});

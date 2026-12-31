@@ -46,7 +46,7 @@ async function mountPane(props: Record<string, unknown> = {}) {
           ...props,
           onClose: () => (emitted.close ??= []).push([]),
           onRetry: () => (emitted.retry ??= []).push([]),
-          onLoadMore: () => (emitted['load-more'] ??= []).push([])
+          onLoadMore: (done: () => void) => (emitted['load-more'] ??= []).push([done])
         },
         {
           file: (scope: { tab?: string }) =>

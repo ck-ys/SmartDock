@@ -15,6 +15,7 @@ const filePanel = read('../FilePanel.vue');
 const capsuleRow = read('../StatusCapsuleRow.vue');
 const statusCapsules = read('../statusCapsules.ts');
 const sidePane = read('../WorkspaceSidePane.vue');
+const memberDrawer = read('../TeamMemberDrawer.vue');
 const summaryRow = read('./SubagentSummaryRow.vue');
 const childView = read('./SubagentChildView.vue');
 const directoryPane = read('./SubagentDirectoryPane.vue');
@@ -79,7 +80,7 @@ describe('WP-E 接线：AssistantWorkspace 宿主', () => {
     expect(workspace).toMatch(/function openSubagentDirectory\(\)[\s\S]*?if \(!filePanel\.state\.open\) \{\s*filePanel\.openList\(\);\s*\}[\s\S]*?siderTabs\.show\('directory'\)/);
   });
   it('停止按钮调 stopSubagentRun，成功/失败 toast 人话，最后刷新目录', () => {
-    expect(workspace).toMatch(/async function onStopSubagent\(runId: string\)[\s\S]*?stopSubagentRun\(runId, state\.threadId\)[\s\S]*?ElMessage\.success\([\s\S]*?ElMessage\.error\([\s\S]*?subagentPolling\.refresh\(\)/);
+    expect(workspace).toMatch(/async function onStopSubagent\(runId: string, done\?: \(ok: boolean\) => void\)[\s\S]*?stopSubagentRun\(runId, state\.threadId\)[\s\S]*?ElMessage\.success\([\s\S]*?ElMessage\.error\([\s\S]*?subagentPolling\.refresh\(\)/);
   });
   it('dispatch_subagent 结果出现时按 runId 变化唤醒轮询（新建会话首轮 404 停表后仍能拉回运行态）', () => {
     expect(workspace).toContain('dispatchRunIdsFromTurns');
@@ -103,8 +104,44 @@ describe('WP-E 接线：AssistantWorkspace 宿主', () => {
       expect(tag).toContain(':tab="tab"');
       expect(tag).toContain('@update:tab="onSideTab"');
     }
-    expect(workspace).toContain('@retry="subagentPolling.refresh()"');
-    expect(workspace).toContain('@load-more="subagentPolling.loadMoreEnded()"');
+    expect(workspace).toContain('@retry="subagentPolling.retryDirectory()"');
+    expect(workspace).toContain('@load-more="onDirectoryLoadMore"');
+    // 不得再把它直接接到 loadMoreEnded()：那会丢掉面板给的「请求结束」回调，按钮只能靠猜判断请求完了没有
+    expect(workspace).not.toContain('@load-more="subagentPolling.loadMoreEnded()"');
+  });
+  it('目录「再显示」请求结束由宿主回调面板：onDirectoryLoadMore 无论请求完成或抛错都回调 done（审查回修 P2-1）', () => {
+    expect((workspace.match(/@load-more="onDirectoryLoadMore"/g) ?? []).length).toBe(2);
+    const start = workspace.indexOf('async function onDirectoryLoadMore(done?: () => void)');
+    expect(start, 'onDirectoryLoadMore 签名带 done 回调').toBeGreaterThan(-1);
+    const fn = workspace.slice(start, workspace.indexOf('/* =====', start));
+    expect(fn).toMatch(/try\s*\{\s*await subagentPolling\.loadMoreEnded\(\);\s*\}\s*finally\s*\{\s*done\?\.\(\);\s*\}/);
+    // 面板：load-more 事件带 done；忙碌标记只在回调（且令牌未变）或切换过滤时复位，不再靠监听属性变化去猜
+    const pane = read('./SubagentDirectoryPane.vue');
+    expect(pane).toContain("'load-more': [done: () => void];");
+    expect(pane).toMatch(/emit\('load-more', \(\) => \{\s*if \(token === moreToken\) \{\s*moreBusy\.value = false;\s*\}\s*\}\);/);
+    expect(pane).not.toMatch(/\(\) => \[props\.ended\.length, props\.endedTotal/);
+    // 右栏壳原样转发回调
+    expect(read('../WorkspaceSidePane.vue')).toContain(`@load-more="emit('load-more', $event)"`);
+  });
+  it('目录错误条的「重试」走 retryDirectory()：先清旧错误、置为加载中再重新读取；不再直接绑 refresh()（Q7-2 审查回修）', () => {
+    expect((workspace.match(/@retry="subagentPolling\.retryDirectory\(\)"/g) ?? []).length).toBe(2);
+    // 直接绑 refresh() 时，重试请求在飞期间旧错误条原样占着屏，再失败画面零变化，用户以为按钮没生效
+    expect(workspace).not.toContain('@retry="subagentPolling.refresh()"');
+    const polling = read('./useSubagentPolling.ts');
+    // 去掉块注释再比：注释里提到的 setLoading 不算数
+    const code = polling.replace(/\/\*[\s\S]*?\*\//g, '');
+    const fn = (name: string): string => {
+      const start = code.indexOf(`function ${name}(): void {`);
+      expect(start, `${name} 存在`).toBeGreaterThan(-1);
+      return code.slice(start, code.indexOf('\n  }', start) + 4);
+    };
+    // retryDirectory 整个函数从上到下只许是这三步：守卫 → 置加载中 → 重新读取（前后多一句、守卫少一半都算改坏）
+    expect(fn('retryDirectory')).toMatch(
+      /^function retryDirectory\(\): void \{\s*if \(!currentThread \|\| disposed\) \{\s*return;\s*\}\s*subagentStore\.setLoading\(true\);\s*refresh\(\);\s*\}\s*$/
+    );
+    // 普通 refresh() 里不许出现 setLoading（连引用都不许：先存进变量再调也算）——
+    // 它还被「派出子智能体后唤醒轮询」「停止后刷新」「专家团状态变化」复用，在那里置 loading 会把「再显示」展开的条数收回去
+    expect(fn('refresh')).not.toMatch(/\bsetLoading\b/);
   });
 });
 
@@ -187,13 +224,31 @@ describe('WP-E 约束：只读子会话无输入/无停止；摘要行永不展�
     expect(polling).toContain('afterSeq');
     expect(polling).toContain('siderTabs.reset()');
   });
+  it('子会话宿主把详情加载态与错误传给 SubagentChildView（P1-01）', () => {
+    expect(sidePane).toContain(':loading="activeChildLoading"');
+    expect(sidePane).toContain(':error="activeChildError"');
+    expect(memberDrawer).toContain(':loading="detailLoading"');
+    expect(memberDrawer).toContain(':error="detailError"');
+  });
   it('活动胶囊（statusCapsules）label「活跃中」/ 新「子智能体」胶囊 / 目录计数', () => {
     expect(statusCapsules).toContain("label: '活跃中'");
     expect(statusCapsules).toContain("label: '子智能体'");
     expect(statusCapsules).toContain('directoryCount');
     expect(capsuleRow).toContain("'open-subagent': [runId: string]");
-    expect(capsuleRow).toContain("'stop-subagent': [runId: string]");
+    expect(capsuleRow).toContain("'stop-subagent': [runId: string, done: (ok: boolean) => void]");
     expect(capsuleRow).toContain("'open-directory': []");
     expect(capsuleRow).toContain('子智能体目录 ·');
+  });
+  it('停止请求结束由父组件回调胶囊行：成败都回调，失败才放开按钮（P2-14 失败路径）', () => {
+    // 胶囊行：把 done 交给父组件；成功保持禁用（等状态变化），失败立刻放开
+    expect(capsuleRow).toContain("emit('stop-subagent', runId, (ok: boolean) => {");
+    expect(capsuleRow).toContain('if (ok || !stopping.value[runId]) {');
+    // 父组件：模板直接把处理函数交给事件（包一层箭头会丢第二个参数）；finally 里无论成败都回调
+    expect(tplOf(workspace)).toContain('@stop-subagent="onStopSubagent"');
+    const start = workspace.indexOf('async function onStopSubagent(runId: string, done?: (ok: boolean) => void)');
+    expect(start, 'onStopSubagent 签名带 done 回调').toBeGreaterThan(0);
+    const fn = workspace.slice(start, workspace.indexOf('/* =====', start));
+    expect(fn).toContain('ok = true;');
+    expect(fn).toMatch(/\} finally \{\s*done\?\.\(ok\);\s*subagentPolling\.refresh\(\);/);
   });
 });

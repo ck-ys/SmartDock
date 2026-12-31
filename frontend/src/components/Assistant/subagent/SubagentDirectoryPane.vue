@@ -1,11 +1,12 @@
 <template>
-  <div class="sd" data-testid="subagent-directory">
+  <div class="sd" :class="{ 'is-state-only': !hasAny }" data-testid="subagent-directory">
     <div v-if="error" class="sd-error" role="alert">
       <span class="sd-error-t">无法加载子智能体目录</span>
       <button type="button" class="sd-retry" @click="emit('retry')">重试</button>
     </div>
 
-    <div v-if="loading && !hasAny" class="sd-state" role="status" data-state="loading">正在加载子智能体目录…</div>
+    <!-- 加载中且没有错误条就画加载块，目录里已有旧列表时也一样：错误条上的「重试」点下去要让人看见在重新读取（轮询刷新不置 loading，平时不会闪） -->
+    <div v-if="loading && !error" class="sd-state" role="status" data-state="loading">正在加载子智能体目录…</div>
     <div v-else-if="!hasAny && !error" class="sd-state sd-empty" data-state="empty">
       <b>还没有子智能体</b>
       <span>主助手派出的子智能体会出现在这里；运行中与已结束分开看。</span>
@@ -62,7 +63,7 @@
             </button>
           </li>
         </ul>
-        <button v-if="showMore" type="button" class="sd-more" @click="loadMore">再显示 {{ pageStep }} 个</button>
+        <button v-if="showMore" type="button" class="sd-more" :disabled="moreBusy || loading" @click="loadMore">再显示 {{ pageStep }} 个</button>
       </section>
     </template>
   </div>
@@ -108,11 +109,13 @@ const props = withDefaults(
 const emit = defineEmits<{
   'open-run': [runId: string];
   retry: [];
-  'load-more': [];
+  /** 宿主拉下一页；请求结束（成功 / 失败 / 被忽略）时调用 done 放开「再显示」按钮 */
+  'load-more': [done: () => void];
 }>();
 
 const pageStep = computed(() => (Number.isFinite(props.pageSize) && props.pageSize > 0 ? props.pageSize : 20));
 const visibleCount = ref(pageStep.value);
+const moreBusy = ref(false);
 const now = ref(Date.now());
 let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -168,9 +171,21 @@ function openRun(run: RunVo): void {
   }
 }
 
+let moreToken = 0;
 function loadMore(): void {
+  if (props.loading || moreBusy.value) {
+    return;
+  }
+  moreBusy.value = true;
+  const token = ++moreToken;
   visibleCount.value += pageStep.value;
-  emit('load-more');
+  // 忙碌标记由宿主在这次请求结束时（成功 / 失败 / 被忽略）回调放开，不靠监听属性变化去猜：
+  // 目录轮询每秒换一份新数组会把标记误清掉（请求还在飞就能再点），连续两次同样的报错又不会触发任何变化（按钮永久灰死）
+  emit('load-more', () => {
+    if (token === moreToken) {
+      moreBusy.value = false;
+    }
+  });
 }
 
 const hasActive = computed(() => activeRuns.value.length > 0);
@@ -192,13 +207,19 @@ watch(
   { immediate: true }
 );
 watch(
-  () => endedRuns.value.length === 0 && !props.loading,
-  (empty) => {
-    if (empty) {
+  () => endedRuns.value.length === 0 || props.loading,
+  (emptyOrLoading) => {
+    if (emptyOrLoading) {
       visibleCount.value = pageStep.value;
     }
   }
 );
+watch(teamFilter, () => {
+  visibleCount.value = pageStep.value;
+  // 切换过滤 = 换了一份列表：忙碌标记先复位；切换前那次请求迟到的回调作废（令牌已变），不许放开新请求的标记
+  moreToken += 1;
+  moreBusy.value = false;
+});
 watch(pageStep, (step) => {
   if (visibleCount.value < step) {
     visibleCount.value = step;
@@ -255,6 +276,7 @@ onBeforeUnmount(() => {
 }
 .sd-state {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 4px;
   align-items: center;
@@ -268,6 +290,13 @@ onBeforeUnmount(() => {
   color: var(--dcs-text-primary);
   font-size: var(--dcs-font-lg);
   font-weight: 600;
+}
+.sd-empty span {
+  text-wrap: balance;
+}
+.sd.is-state-only .sd-error {
+  margin-top: auto;
+  margin-bottom: auto;
 }
 .sd-sec {
   display: flex;
@@ -450,5 +479,9 @@ onBeforeUnmount(() => {
 .sd-more:hover {
   border-color: var(--dcs-color-primary);
   color: var(--dcs-color-primary);
+}
+.sd-more:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 </style>

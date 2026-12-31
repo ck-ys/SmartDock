@@ -485,6 +485,39 @@ describe('subagentStore：按 thread 管理、分页 20、事件增量、空态�
     expect(subagentStore.state.eventsDoneByRun.b).toBe(false);
     expect(subagentStore.state.eventsDoneByRun.missing).toBeUndefined();
   });
+
+  it('setLoading(true) 清掉旧 loadError、不动已有列表（已有列表时点重试，再失败旧列表要能回来）；setLoading(false) 不动错误', () => {
+    subagentStore.setThread('t1');
+    subagentStore.applyDirectory(
+      directory({
+        running: [run({ runId: 'live' })],
+        ended: [run({ runId: 'done', status: 'completed', endedAt: 2_000 })]
+      })
+    );
+    subagentStore.setLoadError('上一次失败');
+    expect(subagentStore.state.loadError).toBe('上一次失败');
+    subagentStore.setLoading(true);
+    expect(subagentStore.state.loading).toBe(true);
+    expect(subagentStore.state.loadError).toBe('');
+    expect(subagentStore.state.running.map((r) => r.runId)).toEqual(['live']);
+    expect(subagentStore.state.ended.map((r) => r.runId)).toEqual(['done']);
+    subagentStore.setLoadError('又失败');
+    subagentStore.setLoading(false);
+    expect(subagentStore.state.loading).toBe(false);
+    expect(subagentStore.state.loadError).toBe('又失败');
+    expect(subagentStore.state.running.map((r) => r.runId)).toEqual(['live']);
+    expect(subagentStore.state.ended.map((r) => r.runId)).toEqual(['done']);
+  });
+
+  it('applyDirectory 传 pendingDetailIds 时保留刚打开但详情未回的页签；不传时按目录结果剪枝', () => {
+    subagentStore.setThread('t1');
+    subagentStore.applyDirectory(directory({ running: [run({ runId: 'live' })] }));
+    subagentStore.openChildTab('old');
+    subagentStore.applyDirectory(directory({ running: [run({ runId: 'live' })] }), { pendingDetailIds: ['old'] });
+    expect(subagentStore.state.openedRunIds).toEqual(['old']);
+    subagentStore.applyDirectory(directory({ running: [run({ runId: 'live' })] }));
+    expect(subagentStore.state.openedRunIds).toEqual([]);
+  });
 });
 
 describe('侧栏页签模型 siderTabs', () => {
@@ -543,5 +576,18 @@ describe('侧栏页签模型 siderTabs', () => {
     expect(replaceActiveIfHidden('review', false)).toBe('review');
     expect(replaceActiveIfHidden('directory', true)).toBe('directory');
     expect(replaceActiveIfHidden('child:r1', false)).toBe('child:r1');
+  });
+
+  it('先看文件 / 计划页签再开子会话：关掉子会话页签回落到该文件 / 计划页签', () => {
+    siderTabs.openFile('a.md');
+    siderTabs.openChild('r1', { label: 'A' });
+    expect(siderTabs.state.active).toBe('child:r1');
+    siderTabs.closeChild('r1');
+    expect(siderTabs.state.active).toBe('file:a.md');
+
+    siderTabs.openPlan('p1', { label: '旧计划' });
+    siderTabs.openChild('r2', { label: 'B' });
+    siderTabs.closeChild('r2');
+    expect(siderTabs.state.active).toBe('plan:p1');
   });
 });
