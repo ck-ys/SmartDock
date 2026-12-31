@@ -351,7 +351,10 @@ public class AssistantAgentFactory {
             .keyPool(providerKeyPool)
             // 2026-11-11 Q2-2 补丁：模型失败侧落问题行——框架对服务商故障不出 RUN_ERROR
             // （活体实证见 BillingModelDecorator#issueRecorder 注释），主链接上捕获链
-            .issueRecorder(runLedgerService);
+            .issueRecorder(runLedgerService)
+            // 2026-12-31 Q4：模型失败同步终局化 run（FAILED+问题行+退款），否则 run 挂到
+            // 60s 收割，用户按提示换模型后立刻「再问一次」会被 409 挡成失败
+            .failureFinalizer(runRecorder::finalizeModelFailure);
         Toolkit toolkit = newToolkit();
         // S-3 单点化：工具注册+权限规则同循环生成（ToolRegistry 唯一登记处，
         // 替代原 toolkit.registerTool 散调 + buildPermissionContext 硬编码名数组）

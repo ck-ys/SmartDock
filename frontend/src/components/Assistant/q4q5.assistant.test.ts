@@ -199,6 +199,29 @@ describe('Q4 quota_daily 识别与错误状态', () => {
     expect(turn.phase).toBe('error');
     expect(turn.rateLimited ?? false).toBe(false);
   });
+
+  it('scheduleIssuePull：拉回 rate 码时补 60 秒限流等待态，不误报 quota_daily', async () => {
+    vi.useFakeTimers();
+    issueResponder = () => ({
+      code: 200,
+      msg: 'ok',
+      data: { id: 'i2', code: 'rate', detail: 'RateLimitException 429 please retry in 60s' }
+    });
+    const a = makeAssistant();
+    a.state.gateDone = true;
+    a.send('问一下');
+    await flushMicrotasks(2);
+    const turn = a.cur()!;
+    resolveDone?.('disconnected');
+    await flushMicrotasks();
+    expect(turn.phase).toBe('error');
+    vi.advanceTimersByTime(1500);
+    await flushMicrotasks(12);
+    expect(turn.issueCode).toBe('rate');
+    expect(turn.rateLimited).toBe(true);
+    expect(turn.retryAfterAt).toBeTruthy();
+    expect(turn.errorMsg).toBe(ASSISTANT_ISSUE_COPY.rate.text);
+  });
 });
 
 describe('Q5 modelPin scope key 与发送注入', () => {

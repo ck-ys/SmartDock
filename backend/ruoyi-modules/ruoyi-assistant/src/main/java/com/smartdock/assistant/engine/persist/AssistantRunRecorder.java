@@ -197,6 +197,8 @@ public class AssistantRunRecorder {
      *  已被清，零事件收割器会抢赢真终态（COMPLETED 被改写 client-disconnect+误退额度）；
      *  finishRun 提交前登记、写完撤岗，收割器见此键让行 */
     private final java.util.Set<String> terminalWritePending = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 2026-12-31 Q4：同一 run 只退一次回合额度（模型失败同步终局化与迟到终态可能都回读到 FAILED） */
+    private final java.util.Set<String> refundedRunIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
      * 2026-11-11 拍板 Q4-2：run 级「产出过正文 / 调过工具」标记——正常收尾两者皆无
@@ -841,7 +843,7 @@ public class AssistantRunRecorder {
                 if ("FAILED".equals(status)) {
                     AssistantRun run = runLedgerService.runByRunId(runId);
                     if (run != null && "FAILED".equals(run.getStatus())) {
-                        refundIfWallet(run.getTenantId(), run.getUserId());
+                        refundIfWallet(runId, run.getTenantId(), run.getUserId());
                     }
                 }
             } catch (Exception e) {
@@ -890,11 +892,28 @@ public class AssistantRunRecorder {
         try {
             AssistantRun run = runLedgerService.runByRunId(runId);
             if (run != null && "FAILED".equals(run.getStatus())) {
-                refundIfWallet(run.getTenantId(), run.getUserId());
+                refundIfWallet(runId, run.getTenantId(), run.getUserId());
             }
         } catch (Exception e) {
             log.warn("[AssistantRecorder] 建会话失败回合补偿失败 runId={}: {}", runId, e.getMessage());
         }
+    }
+
+    /**
+     * 2026-12-31 Q4：模型调用失败（框架吞掉错误、只发 RUN_STARTED 就收流的路径）同步终局化。
+     *
+     * <p>背景（活体实证）：AgentScope 2.1.0-beta2 对服务商故障不出 RUN_ERROR，run 行停留
+     * RUNNING 到 60s 收割；用户按提示「换一个模型」后立刻点「再问一次」会被
+     * countOtherRunning 挡成 409「上一轮回答还在生成中」。由 BillingModelDecorator 的
+     * doOnError 回调此方法，把 run 条件迁到 FAILED/error、落问题行并退回合，使下一轮可发。
+     * 流内正常终态（RUN_ERROR/RUN_FINISHED）仍走原终道；重复调用由条件终态与退款集合挡掉。</p>
+     */
+    public void finalizeModelFailure(String runId, String code, String detail) {
+        if (runId == null || runId.isBlank()) {
+            return;
+        }
+        String stepKey = runStepKeys.getOrDefault(runId, runId);
+        finishRun(runId, "FAILED", "error", stepKey, code, detail);
     }
 
     /** 批6-#2：run 侧跟踪键清理（终道/收割共用；stepBuffers 族仍按既有语义单独管） */
@@ -1141,7 +1160,7 @@ public class AssistantRunRecorder {
                 }
                 List<AssistantRun> closed = runLedgerService.finalizeStalledRun(run.getTenantId(), runId);
                 if (!closed.isEmpty()) {
-                    refundIfWallet(run.getTenantId(), run.getUserId());
+                    refundIfWallet(runId, run.getTenantId(), run.getUserId());
                     log.warn("[AssistantRecorder] 零事件兜底收割 runId={}（建行≥{}s 无任何事件=建/流侧同步失败路径）："
                         + "INTERRUPTED/client-disconnect，回合已退", runId, STALL_MS / 1000);
                     // 稳流① Q1：零事件路径也进终态计数（首事件恒缺，诊断行跳过）
@@ -1257,7 +1276,7 @@ public class AssistantRunRecorder {
             if (!closed.isEmpty()) {
                 AssistantRun r = closed.get(0);
                 USER_STOP_MARKS.remove(runId);
-                refundIfWallet(r.getTenantId(), r.getUserId());
+                refundIfWallet(runId, r.getTenantId(), r.getUserId());
                 log.warn("[AssistantRecorder] 失联收割 runId={}（事件停滞≥{}s=客户端断连拆链）："
                     + "INTERRUPTED/client-disconnect，回合已退", runId, STALL_MS / 1000);
                 // 稳流① Q1：收割终局也进诊断+计数（P2-2 租户分桶；P2-6 诊断行只在收割
@@ -1300,7 +1319,16 @@ public class AssistantRunRecorder {
      *  终态/收割侧退款须同口径跳过——退了会误退当天早前钱包期扣的当日计数。
      *  查不到模式（纯函数单测无 Spring 上下文/订阅查询闪断）按钱包口径退，
      *  与 billingAwareLimits 的 fail-open 及既有行为一致。 */
-    private void refundIfWallet(String tenantId, Long userId) {
+    private void refundIfWallet(String runId, String tenantId, Long userId) {
+        if (runId != null) {
+            if (refundedRunIds.size() >= 10000) {
+                refundedRunIds.clear();
+            }
+            if (!refundedRunIds.add(runId)) {
+                log.debug("[AssistantRecorder] 失败回合已退过，跳过重复退款 runId={}", runId);
+                return;
+            }
+        }
         try {
             com.smartdock.assistant.service.AssistantUserQuotaService quotaService =
                 org.dromara.common.core.utils.SpringUtils.getBean(

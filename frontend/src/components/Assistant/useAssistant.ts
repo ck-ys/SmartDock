@@ -3304,6 +3304,13 @@ export function useAssistant(options: UseAssistantOptions = {}) {
                 if (!turn.issueCode) {
                   turn.issueCode = row.code;
                   turn.issueDetail = row.detail ?? null;
+                  if (row.code === 'rate' && !turn.rateLimited && !turn.retryAfterAt) {
+                    // 2026-12-31 Q4：框架吞掉普通 429 时前端只收到断流+问题行，按原 60 秒兜底
+                    // 补回限流等待态（倒计时不自动重发，等完由用户点「再问一次」）
+                    turn.rateLimited = true;
+                    turn.retryAfterAt = Date.now() + 60_000;
+                    turn.errorMsg = ASSISTANT_ISSUE_COPY.rate.text;
+                  }
                 } else if (turn.issueCode === 'quota_daily' && !turn.issueDetail && row.code === 'quota_daily') {
                   turn.issueDetail = row.detail ?? null;
                 }

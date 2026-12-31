@@ -29,8 +29,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -157,5 +159,23 @@ class BillingModelDecoratorDailyQuotaTest {
         ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
         verify(runLedgerService).recordRunIssueForRunningRun(eq("run-q4"), eq("quota_daily"), detail.capture());
         assertThat(detail.getValue()).contains("今日免费额度已用完");
+    }
+
+    @Test
+    void failureFinalizer_usedInsteadOfIssueOnlyPath() {
+        when(delegate.stream(any(), any(), any())).thenReturn(Flux.error(
+            new RuntimeException("HTTP 429 free-models-per-day limit exceeded")));
+        when(runLedgerService.latestRunningRunIdOfThread("000000", 42L, "th-fin")).thenReturn("run-fin");
+        BillingModelDecorator.ModelFailureFinalizer finalizer =
+            mock(BillingModelDecorator.ModelFailureFinalizer.class);
+
+        AtomicReference<Throwable> err = new AtomicReference<>();
+        decorator("th-fin").failureFinalizer(finalizer)
+            .stream(List.of(), List.of(), null).subscribe(v -> { }, err::set);
+
+        assertThat(err.get()).isInstanceOf(ServiceException.class);
+        verify(finalizer).finalizeFailure(eq("run-fin"), eq("quota_daily"), contains("free-models-per-day"));
+        verify(runLedgerService, never()).recordRunIssueForRunningRun(anyString(), anyString(), anyString());
+        verify(delegate, times(1)).stream(any(), any(), any());
     }
 }

@@ -131,6 +131,9 @@ public class BillingModelDecorator implements Model {
     /** 2026-11-11 Q2-2 补丁：模型失败侧落问题行用（null=侧车/单测，不落） */
     private RunLedgerService runLedgerService;
 
+    /** 2026-12-31 Q4：模型失败同步终局化回调（null=旧路径，仅落问题行不终局化） */
+    private ModelFailureFinalizer failureFinalizer;
+
     /** 两层账本批 glm54 P1：自动化运行号（构造时捕获；null=非自动化调用） */
     private Long automationRunId;
 
@@ -210,6 +213,22 @@ public class BillingModelDecorator implements Model {
         return this;
     }
 
+    /** 模型失败同步终局化回调：把 run 迁到 FAILED 并落问题行、退回合（主链注入） */
+    @FunctionalInterface
+    public interface ModelFailureFinalizer {
+        void finalizeFailure(String runId, String code, String detail);
+    }
+
+    /**
+     * 2026-12-31 Q4：注入模型失败同步终局化回调。AgentScope 对服务商错误只发 RUN_STARTED 就
+     * 收流，run 行会挂到 60s 收割前一直 RUNNING，用户点「再问一次」被 409「上一轮回答还在
+     * 生成中」挡住；装饰器是错误必经之路，在此同步把 run 终局化并落问题行。null=旧行为。
+     */
+    public BillingModelDecorator failureFinalizer(ModelFailureFinalizer finalizer) {
+        this.failureFinalizer = finalizer;
+        return this;
+    }
+
     public BillingModelDecorator(Model delegate, AiConfig config, Long userId,
                                  AiBillingService billingService, TenantWalletService walletService,
                                  IAiModelPriceService priceService, AssistantCostLedger costLedger) {
@@ -257,7 +276,13 @@ public class BillingModelDecorator implements Model {
             String code = DailyQuotaDetector.isDailyQuota(err)
                 ? AssistantRunIssues.QUOTA_DAILY
                 : AssistantRunIssues.classify(null, signature);
-            runLedgerService.recordRunIssueForRunningRun(runId, code, signature);
+            if (failureFinalizer != null) {
+                // 2026-12-31 Q4：同步终局化（FAILED + 问题行 + 退款），避免 run 一直 RUNNING
+                // 挡住用户立刻点「再问一次」；走回调而不是再落一条问题行，防同 run 双行
+                failureFinalizer.finalizeFailure(runId, code, signature);
+            } else {
+                runLedgerService.recordRunIssueForRunningRun(runId, code, signature);
+            }
         } catch (Exception e) {
             log.warn("[AssistantBilling] 模型失败问题行落库跳过(不影响主流): {}", e.getMessage());
         }
